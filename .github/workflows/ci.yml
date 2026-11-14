@@ -24,7 +24,7 @@ jobs:
           distribution: temurin
           java-version: '8'
           cache: maven
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
@@ -47,7 +47,7 @@ jobs:
         working-directory: infrastructure-spring-boot-starter/console
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Install
@@ -65,7 +65,7 @@ jobs:
         working-directory: infrastructure-spring-boot-starter/mcp
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Tool contract parity (declared == dispatchable == documented)
@@ -84,7 +84,7 @@ jobs:
           distribution: temurin
           java-version: '8'
           cache: maven
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Package
