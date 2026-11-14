@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureConnectionVerificationAuditMapper">
+
+    <resultMap id="AuditResultMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionVerificationAudit">
+        <id property="id" column="id"/>
+        <result property="sourceKey" column="source_key"/>
+        <result property="targetFingerprint" column="target_fingerprint"/>
+        <result property="environment" column="environment"/>
+        <result property="providerType" column="provider_type"/>
+        <result property="productType" column="product_type"/>
+        <result property="connectivityStatus" column="connectivity_status"/>
+        <result property="reasonCode" column="reason_code"/>
+        <result property="latencyMs" column="latency_ms"/>
+        <result property="verifiedAt" column="verified_at"/>
+        <result property="reuseExpiresAt" column="reuse_expires_at"/>
+        <result property="jobId" column="job_id"/>
+        <result property="initiatedBy" column="initiated_by"/>
+        <result property="createTime" column="create_time"/>
+    </resultMap>
+
+    <sql id="AuditColumns">
+        id, source_key, target_fingerprint, environment, provider_type, product_type,
+        connectivity_status, reason_code, latency_ms, verified_at, reuse_expires_at,
+        job_id, initiated_by, create_time
+    </sql>
+
+    <insert id="insert">
+        insert into infra_connection_verification_audit (
+            source_key, target_fingerprint, environment, provider_type, product_type,
+            connectivity_status, reason_code, latency_ms, verified_at, reuse_expires_at,
+            job_id, initiated_by, create_time
+        ) values (
+            #{record.sourceKey}, #{record.targetFingerprint}, #{record.environment},
+            #{record.providerType}, #{record.productType}, #{record.connectivityStatus},
+            #{record.reasonCode}, #{record.latencyMs}, #{record.verifiedAt},
+            #{record.reuseExpiresAt}, #{record.jobId}, #{record.initiatedBy},
+            #{record.createTime}
+        )
+    </insert>
+
+    <select id="selectLatestReusable" resultMap="AuditResultMap">
+        select <include refid="AuditColumns"/>
+        from infra_connection_verification_audit
+        where source_key = #{sourceKey}
+          and target_fingerprint = #{targetFingerprint}
+          and reuse_expires_at &gt; #{now}
+        order by verified_at desc, id desc
+        limit 1
+    </select>
+
+    <select id="selectHistory" resultMap="AuditResultMap">
+        select <include refid="AuditColumns"/>
+        from infra_connection_verification_audit
+        where source_key = #{sourceKey}
+        order by verified_at desc, id desc
+        limit #{limit}
+    </select>
+
+    <select id="selectTrend" resultMap="AuditResultMap">
+        select <include refid="AuditColumns"/>
+        from infra_connection_verification_audit
+        where source_key = #{sourceKey}
+          and verified_at &gt;= #{since}
+        order by verified_at desc, id desc
+    </select>
+
+    <delete id="deleteExpired">
+        delete from infra_connection_verification_audit
+        where create_time &lt; #{before}
+        limit #{limit}
+    </delete>
+</mapper>

@@ -1,0 +1,149 @@
+package io.github.dengmeiluan.infra.mcp;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * MCP 运营面板（只读）：把「MCP 现在暴露了什么、生产写到底能不能出去」变成可验收的事实。
+ *
+ * <p><b>为什么需要它</b>：MCP 的全部约束此前只写在文档与代码里——运维想知道
+ * 「哪个 key 能写」「连接刷新在生产会不会被拦」，只能读文档或自己发请求试。
+ * 而「生产写永不出 MCP」是本项目最硬的一条不变量（`McpProductionGuard`），
+ * 一条只能靠人相信的不变量，等于没有。
+ *
+ * <h3>三条刻意的设计约束</h3>
+ * <ol>
+ *   <li><b>永远不含 token</b>：只给 {@code tokenConfigured} 布尔位。面板本身是一个 HTTP 端点，
+ *       把 key 回显出去就等于把认证面复制一份到浏览器的历史记录里。</li>
+ *   <li><b>写门禁按「生效值」算，不按「配置值」算</b>：{@code effectiveAllowWrite} =
+ *       {@code allowWrite && 服务端允许写}。若将来引入全局写开关，面板显示的仍然是**当下真能写**的答案。</li>
+ *   <li><b>生产写一律标记为 BLOCKED_BY_POLICY</b>：不是「建议不要」，是「不可能成功」。
+ *       让它在工具面上显式出现，比藏在文档第 4 节有效得多。</li>
+ * </ol>
+ *
+ * <p>纯函数、无 Spring 依赖——因此可以在任何上下文里构造，也便于单元测试逐字断言。
+ */
+public final class McpAdminOverview {
+
+    /** 生产写禁令的对外口径：不是配置项，是硬编码策略。 */
+    static final String PRODUCTION_WRITE_STANCE = "BLOCKED_BY_POLICY";
+
+    private McpAdminOverview() {
+    }
+
+    /**
+     * 组装面板数据。
+     *
+     * @param properties 当前 MCP 配置（可为 null = 未启用）
+     * @param registry   工具面
+     */
+    public static Map<String, Object> of(McpProperties properties, McpToolRegistry registry) {
+        Map<String, Object> overview = new LinkedHashMap<String, Object>();
+        boolean enabled = properties != null && properties.isEnabled();
+        overview.put("enabled", enabled);
+        overview.put("transport", "streamable-http");
+        overview.put("endpoint", "/mcp");
+        overview.put("protocolVersion", McpJsonRpcHandler.PROTOCOL_VERSION);
+        overview.put("serverName", properties == null ? null : properties.getServerName());
+        overview.put("serverVersion", properties == null ? null : properties.getServerVersion());
+        overview.put("productionWrite", PRODUCTION_WRITE_STANCE);
+        overview.put("keys", keys(properties));
+        overview.put("tools", tools(registry, properties));
+        overview.put("summary", summary(properties, registry));
+        return overview;
+    }
+
+    /** key 清单：只有名字、权限串与「能不能真的写」，**没有 token**。 */
+    private static List<Map<String, Object>> keys(McpProperties properties) {
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        if (properties == null || properties.getKeys() == null) {
+            return rows;
+        }
+        for (McpProperties.Key key : properties.getKeys()) {
+            if (key == null) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("name", key.getName());
+            // 只给布尔位：面板是 HTTP 端点，回显 key 等于把认证面复制进浏览器历史
+            row.put("tokenConfigured", key.getToken() != null && !key.getToken().isEmpty());
+            row.put("permissions", new ArrayList<String>(key.getPermissions()));
+            row.put("allowWrite", key.isAllowWrite());
+            // 生效值 == 配置值（当前没有全局写开关）；将来加开关时改这里，面板自动跟随
+            row.put("effectiveAllowWrite", key.isAllowWrite());
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /** 工具面：每个工具的动作 + 每个写动作的生效策略。 */
+    private static List<Map<String, Object>> tools(McpToolRegistry registry, McpProperties properties) {
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        if (registry == null) {
+            return rows;
+        }
+        for (McpToolDefinition definition : registry.listDefinitions()) {
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("name", definition.getName());
+            row.put("readOnly", definition.isReadOnly());
+            row.put("actions", new ArrayList<String>(definition.getActions()));
+            List<Map<String, Object>> actions = new ArrayList<Map<String, Object>>();
+            for (String action : definition.getActions()) {
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("action", action);
+                item.put("write", isWriteAction(action));
+                item.put("productionWrite", isWriteAction(action)
+                        ? PRODUCTION_WRITE_STANCE : "NOT_APPLICABLE");
+                actions.add(item);
+            }
+            row.put("actionPolicy", actions);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /** 读数带三格：key 数 / 其中可写 / 工具数（与页面读数带一一对应）。 */
+    private static Map<String, Object> summary(McpProperties properties, McpToolRegistry registry) {
+        int keyCount = 0;
+        int writeKeys = 0;
+        Set<String> permissionUnion = new LinkedHashSet<String>();
+        if (properties != null && properties.getKeys() != null) {
+            for (McpProperties.Key key : properties.getKeys()) {
+                if (key == null) {
+                    continue;
+                }
+                keyCount += 1;
+                if (key.isAllowWrite()) {
+                    writeKeys += 1;
+                }
+                permissionUnion.addAll(key.getPermissions());
+            }
+        }
+        int toolCount = registry == null ? 0 : registry.listDefinitions().size();
+        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+        summary.put("keys", keyCount);
+        summary.put("writeKeys", writeKeys);
+        summary.put("tools", toolCount);
+        summary.put("permissions", Collections.unmodifiableSet(permissionUnion));
+        return summary;
+    }
+
+    /**
+     * 写动作判定。
+     *
+     * <p>白名单而不是「非 list 即写」：把 `session` / `diff` 这类只读动作误判成写，
+     * 面板就会对运维说谎（显示一个根本不存在的写入口）。
+     */
+    static boolean isWriteAction(String action) {
+        return "refresh".equals(action)
+                || "refresh-single".equals(action)
+                || "create".equals(action)
+                || "update".equals(action)
+                || "delete".equals(action);
+    }
+}

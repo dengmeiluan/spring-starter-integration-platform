@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+/**
+ * 扁平化像素验收预览器（零依赖）。
+ *
+ * 起一个静态服务器：托管 console 生产构建产物，并对 infra API 返回诚实标注的 mock 数据，
+ * 让**真实 React 控制台**在浏览器里渲染，供 computed-style / 截图验收（替代永久 mock 页）。
+ *
+ * 三中心都有形状完整的合成数据（scripts/design-mock-data.mjs）：空页看不出信息密度、
+ * 字阶与行节奏，设计评审与像素取证必须在有内容的状态下做。
+ *
+ * 用法：
+ *   npm run build          # 先产出 static/infrastructure-console
+ *   node scripts/flat-preview.mjs [port]
+ *   打开 http://127.0.0.1:<port>/index.html#/connections
+ *   首次需在控制台执行：
+ *     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'preview-token'},version:0}))
+ *   然后刷新——session 端点会返回全部 infra 权限，页面渲染合成数据。
+ *
+ * 环境变量：
+ *   FLAT_PREVIEW_PORT（默认 8899）
+ *   FLAT_PREVIEW_FAIL=1 —— 所有 /quotehub/api/** 返回 500，用来截图评审**失败态**
+ *   （四页的加载失败/权限不可用面，否则只能在生产事故里第一次看见）。
+ */
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath as toPath } from 'node:url';
+import {
+  CONNECTION_MOCK,
+  CONNECTION_SUGGEST_FACETS,
+  RESOURCE_OPTIONS_MOCK,
+  RESOURCE_SEARCH_MOCK,
+  RESOURCE_CATALOG_STATS_MOCK,
+  RESOURCE_SOURCES_MOCK,
+  resourceDetailMock,
+  tableMetadataMock,
+  PLATFORM_LINK_MOCK,
+  SESSION_MOCK,
+  UNIFIED_SEARCH_MOCK,
+  RECENTS_MOCK,
+  SAVED_VIEWS_MOCK,
+  CONFIG_NAMESPACES_MOCK,
+  configEntriesMock,
+  configContentMock,
+  configDiffMock,
+  MCP_OVERVIEW_MOCK,
+} from './design-mock-data.mjs';
+
+const ROOT = toPath(new URL('../../src/main/resources/static/infrastructure-console/', import.meta.url));
+const PORT = Number(process.env.FLAT_PREVIEW_PORT || process.argv[2] || 8899);
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+};
+
+function json(res, body) {
+  res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}
+
+/** API 路由表：按路径尾段匹配（顺序即优先级）。未命中返回 null（页面按可选降级处理）。 */
+function api(path, search) {
+  if (path === '/quotehub/api/infrastructure/session') return SESSION_MOCK;
+  // MCP 工具面（只读）：面板数据面
+  if (path.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
+  // 服务配置中心：命名空间 / 列表 / 原文（与连接中心是两个入口，前缀不同）
+  if (path.endsWith('/infrastructure/config-center/namespaces')) return CONFIG_NAMESPACES_MOCK;
+  if (path.endsWith('/infrastructure/config-center/configs')) {
+    const records = configEntriesMock(search.get('namespaceId') || 'ns-qa-0001');
+    return { records, total: records.length };
+  }
+  if (path.endsWith('/infrastructure/config-center/diff')) {
+    return configDiffMock(
+      search.get('leftNamespaceId') || 'ns-qa-0001',
+      search.get('leftDataId') || 'quote-trade-service.properties',
+      search.get('rightNamespaceId') || 'ns-uat-0003',
+      search.get('rightDataId') || null,
+    );
+  }
+  if (path.endsWith('/infrastructure/config-center/config')) {
+    return configContentMock(
+      search.get('namespaceId') || 'ns-qa-0001',
+      search.get('group') || 'DEFAULT_GROUP',
+      search.get('dataId') || 'quote-trade-service.properties',
+    );
+  }
+  if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
+  if (path.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
+  if (path.endsWith('/infrastructure/connections')) return CONNECTION_MOCK;
+  if (path.endsWith('/infrastructure/resource-locator/options')) return RESOURCE_OPTIONS_MOCK;
+  if (path.endsWith('/infrastructure/resource-locator/search')) return RESOURCE_SEARCH_MOCK;
+  if (path.endsWith('/infrastructure/resource-locator/catalog-stats')) return RESOURCE_CATALOG_STATS_MOCK;
+  if (path.endsWith('/infrastructure/resource-locator/sources')) return RESOURCE_SOURCES_MOCK;
+  if (path.endsWith('/infrastructure/resource-locator/suggest')) return [];
+  // 资源详情：路径尾段即 resourceKey（抽屉点开才请求；响应与点击项一致）
+  const meta = path.match(/\/infrastructure\/resource-locator\/([^/]+)\/table-metadata$/);
+  if (meta) return tableMetadataMock(decodeURIComponent(meta[1]));
+  const detail = path.match(/\/infrastructure\/resource-locator\/([^/]+)$/);
+  if (detail) return resourceDetailMock(decodeURIComponent(detail[1]));
+  if (path.endsWith('/infrastructure/platform-links')) return PLATFORM_LINK_MOCK;
+  if (path.endsWith('/infrastructure/recents')) return RECENTS_MOCK;
+  if (path.endsWith('/infrastructure/saved-views')) return SAVED_VIEWS_MOCK;
+  if (path.endsWith('/infrastructure/search')) return UNIFIED_SEARCH_MOCK;
+  return null;
+}
+
+http.createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  if (path.startsWith('/quotehub/api/')) {
+    // 失败态预览（FLAT_PREVIEW_FAIL=1）：让四页的加载失败面能被截图评审，
+    // 而不是只在生产事故里第一次看见它。
+    if (process.env.FLAT_PREVIEW_FAIL === '1') {
+      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ code: 500, message: '预览失败态：合成错误' }));
+      return;
+    }
+    const search = new URL(req.url, 'http://x').searchParams;
+    const body = api(path, search);
+    return body === null ? json(res, { code: 200, data: null }) : json(res, { code: 200, data: body });
+  }
+  const abs = normalize(join(ROOT, path === '/' ? '/index.html' : path));
+  if (!abs.startsWith(normalize(ROOT))) {
+    res.writeHead(403); return res.end();
+  }
+  try {
+    const buf = await readFile(abs);
+    res.writeHead(200, { 'content-type': MIME[extname(abs)] || 'application/octet-stream' });
+    res.end(buf);
+  } catch {
+    try {
+      const buf = await readFile(join(ROOT, 'index.html'));
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(buf);
+    } catch {
+      res.writeHead(404); res.end();
+    }
+  }
+}).listen(PORT, '127.0.0.1', () => {
+  process.stdout.write(`flat-preview: http://127.0.0.1:${PORT}/index.html#/connections\n`);
+});

@@ -1,0 +1,1278 @@
+{
+  "generatedAt": "2026-08-12T12:43:36.545Z",
+  "base": "http://localhost:7788/quotehub",
+  "pages": [
+    {
+      "path": "/overview",
+      "name": "概览",
+      "group": "core",
+      "shots": [
+        "overview-w1440.png",
+        "overview-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 16,
+        "cards": 8,
+        "heads": 1
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 7,
+        "cards": 8,
+        "heads": 1
+      },
+      "errors": []
+    },
+    {
+      "path": "/indices",
+      "name": "索引工作区",
+      "group": "core",
+      "shots": [
+        "indices-w1440.png",
+        "indices-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 11,
+        "cards": 2,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 10,
+        "cards": 2,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/workspace",
+      "name": "工作台",
+      "group": "core",
+      "shots": [
+        "workspace-w1440.png",
+        "workspace-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/live",
+      "name": "实时大屏",
+      "group": "core",
+      "shots": [
+        "live-w1440.png",
+        "live-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/favorites",
+      "name": "收藏夹",
+      "group": "core",
+      "shots": [
+        "favorites-w1440.png",
+        "favorites-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/security",
+      "name": "安全中心",
+      "group": "core",
+      "shots": [
+        "security-w1440.png",
+        "security-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 4,
+        "heads": 1
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 4,
+        "heads": 1
+      },
+      "errors": []
+    },
+    {
+      "path": "/search",
+      "name": "查询工作台",
+      "group": "search",
+      "shots": [
+        "search-w1440.png",
+        "search-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/search-templates",
+      "name": "搜索模板中心",
+      "group": "search",
+      "shots": [
+        "search-templates-w1440.png",
+        "search-templates-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/browser",
+      "name": "数据浏览器",
+      "group": "search",
+      "shots": [
+        "browser-w1440.png",
+        "browser-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/mapping",
+      "name": "Mapping",
+      "group": "index",
+      "shots": [
+        "mapping-w1440.png",
+        "mapping-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/mapping-designer",
+      "name": "Mapping 设计器",
+      "group": "index",
+      "shots": [
+        "mapping-designer-w1440.png",
+        "mapping-designer-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 1
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 1
+      },
+      "errors": []
+    },
+    {
+      "path": "/index-settings",
+      "name": "热Setting",
+      "group": "index",
+      "shots": [
+        "index-settings-w1440.png",
+        "index-settings-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/aliases",
+      "name": "别名管控",
+      "group": "index",
+      "shots": [
+        "aliases-w1440.png",
+        "aliases-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 2,
+        "cards": 7,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 7,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/system",
+      "name": "系统索引",
+      "group": "index",
+      "shots": [
+        "system-w1440.png",
+        "system-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 2,
+        "heads": 1
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 2,
+        "heads": 1
+      },
+      "errors": []
+    },
+    {
+      "path": "/templates",
+      "name": "索引模板",
+      "group": "quality",
+      "shots": [
+        "templates-w1440.png",
+        "templates-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 6,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 6,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/templates-gallery",
+      "name": "模板画廊",
+      "group": "quality",
+      "shots": [
+        "templates-gallery-w1440.png",
+        "templates-gallery-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/config-validator",
+      "name": "配置校验器",
+      "group": "quality",
+      "shots": [
+        "config-validator-w1440.png",
+        "config-validator-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/config-drift",
+      "name": "配置漂移",
+      "group": "quality",
+      "shots": [
+        "config-drift-w1440.png",
+        "config-drift-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/optimizer",
+      "name": "优化向导",
+      "group": "quality",
+      "shots": [
+        "optimizer-w1440.png",
+        "optimizer-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/bulk",
+      "name": "Bulk 编辑",
+      "group": "data",
+      "shots": [
+        "bulk-w1440.png",
+        "bulk-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 1
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 1
+      },
+      "errors": []
+    },
+    {
+      "path": "/update-by-query",
+      "name": "UpdateByQuery",
+      "group": "data",
+      "shots": [
+        "update-by-query-w1440.png",
+        "update-by-query-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/doc-diff",
+      "name": "文档 Diff",
+      "group": "data",
+      "shots": [
+        "doc-diff-w1440.png",
+        "doc-diff-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/analyze",
+      "name": "分词验证",
+      "group": "text",
+      "shots": [
+        "analyze-w1440.png",
+        "analyze-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 3,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 3,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/analyzer-lab",
+      "name": "分词实验室",
+      "group": "text",
+      "shots": [
+        "analyzer-lab-w1440.png",
+        "analyzer-lab-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/synonyms",
+      "name": "同义词字典",
+      "group": "text",
+      "shots": [
+        "synonyms-w1440.png",
+        "synonyms-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/analysis-settings",
+      "name": "Analysis 全景",
+      "group": "text",
+      "shots": [
+        "analysis-settings-w1440.png",
+        "analysis-settings-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/score-explain",
+      "name": "打分解剖",
+      "group": "rank",
+      "shots": [
+        "score-explain-w1440.png",
+        "score-explain-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/rank-debug",
+      "name": "排名侦探",
+      "group": "rank",
+      "shots": [
+        "rank-debug-w1440.png",
+        "rank-debug-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/boost-tuner",
+      "name": "Boost 调参沙盒",
+      "group": "rank",
+      "shots": [
+        "boost-tuner-w1440.png",
+        "boost-tuner-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/match-matrix",
+      "name": "子句命中矩阵",
+      "group": "rank",
+      "shots": [
+        "match-matrix-w1440.png",
+        "match-matrix-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/query-xray",
+      "name": "查询 X 光",
+      "group": "rank",
+      "shots": [
+        "query-xray-w1440.png",
+        "query-xray-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/profile-flame",
+      "name": "Profile 火焰图",
+      "group": "rank",
+      "shots": [
+        "profile-flame-w1440.png",
+        "profile-flame-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/adhoc-rebuild",
+      "name": "托管重建",
+      "group": "rebuild",
+      "shots": [
+        "adhoc-rebuild-w1440.png",
+        "adhoc-rebuild-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 1
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 1
+      },
+      "errors": []
+    },
+    {
+      "path": "/xmigrate",
+      "name": "跨集群迁移",
+      "group": "rebuild",
+      "shots": [
+        "xmigrate-w1440.png",
+        "xmigrate-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 2,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 1,
+        "cards": 2,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/reindex-advanced",
+      "name": "Reindex高级",
+      "group": "rebuild",
+      "shots": [
+        "reindex-advanced-w1440.png",
+        "reindex-advanced-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/reindex-preview",
+      "name": "Reindex预估",
+      "group": "rebuild",
+      "shots": [
+        "reindex-preview-w1440.png",
+        "reindex-preview-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/snapshots",
+      "name": "快照",
+      "group": "protect",
+      "shots": [
+        "snapshots-w1440.png",
+        "snapshots-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/slm",
+      "name": "SLM 快照策略",
+      "group": "protect",
+      "shots": [
+        "slm-w1440.png",
+        "slm-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/ilm",
+      "name": "ILM",
+      "group": "protect",
+      "shots": [
+        "ilm-w1440.png",
+        "ilm-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 6,
+        "heads": 8
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 6,
+        "heads": 8
+      },
+      "errors": []
+    },
+    {
+      "path": "/lifecycle",
+      "name": "生命周期",
+      "group": "protect",
+      "shots": [
+        "lifecycle-w1440.png",
+        "lifecycle-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/diag",
+      "name": "诊断",
+      "group": "health",
+      "shots": [
+        "diag-w1440.png",
+        "diag-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 5,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 5,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/health-report",
+      "name": "一键体检",
+      "group": "health",
+      "shots": [
+        "health-report-w1440.png",
+        "health-report-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/topology",
+      "name": "拓扑",
+      "group": "health",
+      "shots": [
+        "topology-w1440.png",
+        "topology-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 6,
+        "cards": 8,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 8,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/cluster-map",
+      "name": "集群拓扑图",
+      "group": "health",
+      "shots": [
+        "cluster-map-w1440.png",
+        "cluster-map-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/watcher",
+      "name": "Watcher 告警",
+      "group": "health",
+      "shots": [
+        "watcher-w1440.png",
+        "watcher-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/tasks",
+      "name": "任务",
+      "group": "cluster",
+      "shots": [
+        "tasks-w1440.png",
+        "tasks-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 8,
+        "cards": 5,
+        "heads": 3
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 5,
+        "cards": 5,
+        "heads": 3
+      },
+      "errors": []
+    },
+    {
+      "path": "/task-tree",
+      "name": "任务树",
+      "group": "cluster",
+      "shots": [
+        "task-tree-w1440.png",
+        "task-tree-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/cluster-settings",
+      "name": "集群设置",
+      "group": "cluster",
+      "shots": [
+        "cluster-settings-w1440.png",
+        "cluster-settings-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/plugins",
+      "name": "插件矩阵",
+      "group": "cluster",
+      "shots": [
+        "plugins-w1440.png",
+        "plugins-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/remote-clusters",
+      "name": "远程集群",
+      "group": "cluster",
+      "shots": [
+        "remote-clusters-w1440.png",
+        "remote-clusters-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/rest",
+      "name": "REST 直连",
+      "group": "devx",
+      "shots": [
+        "rest-w1440.png",
+        "rest-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 1,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/devtools",
+      "name": "Dev Tools",
+      "group": "devx",
+      "shots": [
+        "devtools-w1440.png",
+        "devtools-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    },
+    {
+      "path": "/painless-lab",
+      "name": "Painless 沙盒",
+      "group": "devx",
+      "shots": [
+        "painless-lab-w1440.png",
+        "painless-lab-w900.png"
+      ],
+      "wide": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "narrow": {
+        "overflowX": false,
+        "clipped": [],
+        "truncated": 0,
+        "cards": 0,
+        "heads": 0
+      },
+      "errors": []
+    }
+  ]
+}

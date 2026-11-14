@@ -1,0 +1,336 @@
+# Changelog
+
+本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
+
+## [2.0.99.RELEASE] - 2026-11-13
+
+本轮两件主线：**把坐标变成可公开的**（包名 / 父 POM / 仓库声明 / CI），
+以及 **把 MCP 的生产写路径彻底焊死**。
+
+### Added
+### Added
+
+- **原始需求逐条自检（17 项）变成常驻测试**：`scripts/verify-original-goal.mjs` +
+  `originalGoalEvidence.test.ts`。测试全绿只回答「代码写得对不对」，回答不了
+  「原始承诺还在不在」——这份自检按承诺核对**证据存在**：包名开源化 / 父 POM 公共坐标 /
+  无私有仓库 / **nexus 发布通道保留** / 版本形态 / 服务配置中心端点·页面·MCP 工具 /
+  多命名空间 / 生产写护栏 + 端到端证据 / 匹配规则自定义与声明式 / SPI 契约 /
+  六面页面 / 开源文档 / CI 工作流。
+  **当前 17 / 17 全部有证据**。实证会咬：临时移走 `CITATION.cff` → 测试立刻红 → 还原后绿。
+  自检首跑抓到一个**自己的误报**：把「包名开源化（com.innodealing → io.github.dengmeiluan）」
+  这句**更正说明**当成残留坐标——改为逐行判定 + 更正语义词豁免后通过
+  （第九次「守卫读取口径」问题）。
+
+
+- **guardsBite.test.ts：把「守卫真的会咬」做成常规测试**。对 10 条关键守卫各施加一次**语义破坏**（删短路 / 改文案 / 去掉阻断 / 塞回 scroll.y / 改回 ny / 改文档里的文件名…），断言对应守卫**必须变红**，然后字节级还原。10/10 全部咬住。
+  这条自检自己也踩了两个「假绿」坑：① **NODE_TEST_CONTEXT 会让子进程假绿**——测试跑在 ode --test 里，该变量被子进程继承后它按测试子进程协议运行、不用退出码表达失败，于是「明明破坏了守卫仍然绿」；② 路径算错（join(ROOT, 绝对路径)）报 ENOENT 又被当成「子进程失败」判成通过。
+  另有一条设计决定：**找不到破坏点必须直接失败，不能跳过**——那意味着自检已不覆盖该文件。
+  CONTRIBUTING.md §8 增加「第四条纪律：绿的守卫不算证据，破坏它就红才算」。
+- **生产写禁令的端到端证据**：`McpProductionWriteE2ETest`（5 条）真起 Tomcat、用 `HttpURLConnection`
+  发真实 HTTP 请求，覆盖 Bearer 认证 → JSON-RPC → 工具分发 → action 路由 → 护栏判定 → 错误码映射
+  整条链路。亮点是**反向对照**：qa 环境的 refresh 不被生产禁令拦下，证明拒绝是精准的而非「所有写都拒」。
+  **决定性实证**：临时注释掉 `McpProductionGuard.requireNonProductionConnectionRefresh` 后，
+  生产写请求真的执行成功（响应 `"isError":false`）、测试立刻红；按字节还原后全绿——
+  说明这条测试真的会为红线叫，而不只是「碰巧是绿的」。
+- **测试日志捕获统一 + 隔离守卫**：`testing/LogCapture`（关 additivity + 自己管 level + 幂等还原），
+  替换三份私有拷贝与 ES 测试两处手工 appender。新增 `backendLogCaptureIsolation.test.ts` 四条守卫。
+  修掉的是一次「全量红、单跑绿」：探针打出 `effective=WARN`，根因是某个 Spring 上下文测试把 root
+  抬到了 WARN，`log.info` 在源头被过滤，捕获器收不到任何东西。这类红最贵——它教人「重跑一次就好」。
+  踩坑也记下：`@SpringBootConfiguration` 夹具放同包会污染 19 个无关测试（搬到独立包）、
+  Java 8 无 `java.net.http`、`WriteAllText` 相对路径解析到 session 目录导致先删后建丢了文件。
+- **`CONTRIBUTING.md` §8「前端结构债：三类问题、四条纪律」**：把前几轮的判断方法写进开发文档
+  （重复 / 异时机同动作 / 不对称），每类附一个真实案例与对应守卫文件名，另加三条通用纪律：
+  先钉行为再改结构、调用点要说「为什么」、守卫自己也会说谎。
+  新增 `methodDocContract.test.ts` 五条守卫**文档本身不撒谎**——核对 §8 提到的守卫文件与实现名真的存在。
+  守卫第一版把三个文件名**硬编码在测试里**（只能证明文件存在，证明不了文档说的是真的；实测改掉文档里的名字仍绿），
+  改为从 `CONTRIBUTING.md` 正文提取文件名再核对；重测：改掉名字 → 立刻红 → 还原后 1009/0 绿。
+  这是本项目第五次栽在「守卫没有真正读它要保护的那个东西」上。
+- **MCP 工具面页**（`#/mcp`）+ `GET /api/infrastructure/mcp/overview`（只读，权限串
+  `infra:mcp:overview`，`Cache-Control: no-store`）：把「外部 AI 客户端能调用什么、每个 key 能做什么、
+  生产写是否真的禁止」变成可验收的事实，而不是只写在文档里。
+  安全口径：返回体**永不含 token**（只给 `tokenConfigured`）；写动作按白名单判定（`session`/`diff`
+  这类只读动作不会被误标成写）；生产写恒显示「禁止」而非「建议」；MCP 关闭时如实显示「关着」。
+  配套 `McpAdminOverviewTest`（10）+ `McpAdminControllerTest`（4）+ `mcpToolsPageContract`（8）。
+- **设计评审矩阵四面 → 六面**：补 `#/config-center` 与 `#/mcp`，36 张（6 面 × 3 档 × 亮暗），
+  联系表 6×6；`designReviewScript` 守卫改为**逐面点名**（漏登记一面 = 那一面没有任何视觉证据）。
+- **匹配规则编辑面**（接入与规则页）：点「调整规则」进入编辑态——命中字段多选芯片
+  （可检索实线 / 认识但不可检索虚线）、关键字模式、参与检索开关；本地即时校验三类错误
+  （未知字段 / 不在检索口径 / 一个都没选）各给一句不同的修法；合法时产出与后端同形的
+  yml 片段可复制。数据面新增 `ruleDeclared` / `matchEnabled` / `matchRuleKey` / `matchRuleYaml`，
+  yml 拼装抽成 `InfrastructureSourceMatchRuleYaml`（接口与测试共用一份实现）。
+- **匹配规则自定义**（`infrastructure.resource-catalog.source-match-rules.{source_key}`）：
+  每个来源可声明命中 `fields`、`keyword-mode`（`contains`/`glob`/`regex`）、`conditions` 与 `enabled`；
+  未声明回落内置默认。`/sources` 端点的 `keywordFields` / `keywordMode` 与契约骨架的 `match`
+  段**逐字取实际配置**，不再是常量。字段白名单分两层（认识 ⊃ 可检索），配错**启动即失败**
+  并给出可用清单与定向理由。
+- **服务配置中心**（页面 + 后端 + MCP）：`GET /api/infrastructure/config-center/{namespaces,configs,config,diff}`；
+  页面 `#/config-center`（命名空间 × 分组目录 + Data ID 列表 + 原文抽屉 + 跨环境并排对比）；
+  MCP `infra_config_center`（`list-namespaces` / `list-configs` / `get-config` / `diff`，全只读）。
+  与连接中心的分工是刻意的：连接中心把配置**解析**成连接（解析不了就丢），配置中心**直通原文**
+  （任何 Data ID 都必须能看），两条降级策略相反，所以不合并。
+- **MCP 生产写禁令**（`McpProductionGuard`）：连接刷新、资源单刷、平台链接增改删三条写路径
+  全部压上硬闸。读全部放行（含生产只读观测），写永不出生产。
+  生产判定不是字符串相等——`prod/prd/production/pro` 按分隔符切词比对，`intl-prd`、`cn-prod`、
+  `PROD`、`pre_prod` 全命中，`product` 不误伤。连接刷新留空 `environments`（=全环境）同样拒绝。
+   配套 `McpProductionWriteBanTest`（反射钉死「MCP 配置面不得出现任何生产开关」）。
+- **CI 补齐后端两层**：`backend`（Java 8 公共 runner 跑 mvn test）与 `jar-contract`
+  （`BOOT-INF` 必须 0 + 关键类/资源必须在 jar）。
+- `CITATION.cff` 更新为 2.0.99 / dengmeiluan。
+
+### Fixed
+### Fixed
+
+- **前端生产域判定收成一处，并修掉旧枚举漏判**：`connectionsView` 与 `connectionCapabilities`
+  各有一份 `['prd','prod','production']` 枚举。判错在前端不是展示问题——
+  `hasUsablePermissionProof` 要求生产连接必须持有未过期的仅观察权证明才能「直接使用」，
+  把 `staging` / `prod1` 判成非生产等于让它们跳过这个前置条件。
+  统一到新文件 `features/connections/environmentDomains.ts`（白名单 `dev/qa/uat` 之外一律生产）。
+  守卫 `productionDomainConsistency.test.ts` 五条；实证：在实现里排除 `staging` → 立刻红 → 还原后绿。
+- **「空白算不算生产」上推翻了自己的第一版实现**：第一版让空白也判生产（对齐后端 fail-closed），
+  全量测试红 3 条，其中老测试明确断言 `''`/`null` 不是生产。查证后果后确认**老断言是对的**：
+  `environment` 可空，前端判生产的地方是徽标与探活按钮，空环境判生产会让大量未标环境的记录
+  显示「生产·禁止写入」并禁用探活——那是把界面改坏而不是改安全。
+  改为**三档**（unknown / test / production），互斥且完整，并把这条不变量本身写成守卫。
+  第一版 `isTestDomain = !isProductionDomain` 也是错的：它让空白同时属于「测试」和「未知」，
+  那种 bug 的表现正是「徽标与探活按钮互相矛盾」。
+- **生产域判定又修掉一处漏判（后端）**：`InfrastructureConnectionHealth.isProduction` 原来只比固定枚举
+
+
+- **生产域判定又修掉一处漏判**：`InfrastructureConnectionHealth.isProduction` 原来只比固定枚举
+  `prd/prod/production`，`staging` / `prod1` / 未知名字全漏。它不是展示问题——健康判定里
+  「生产域 + 未验证 → BLOCKED + 要求只读预检」这条闸门会因此被静默跳过，未验证的生产域连接
+  被当作可继续操作。已改为委托 `EnvironmentDomains`（fail-closed 白名单），
+  并新增 `ProductionClassificationConsistencyTest` 四条钉住三处判定一致。
+- **这一轮我差点把对改成错，记在案**：一致性测试第一版把 `intl-qa` / `cn-uat` / `uat_2`
+  列为测试域，报 `intl-qa` 被判生产。我的第一反应是「白名单该支持分词」——查证后该反过来：
+  仓内没有任何地方产出这种值，而扫描器里 15+ 份私有 `isTestEnvironment` 中有几份是
+  **产品 owner 2026-08-21 确认的政策**（生产环境带写权限的连接允许只读元数据扫描，
+  `PROD` 与 dev/qa/uat 同等放行）。**把它们「统一」掉就是推翻政策。**
+  所以那 15 份我一份没动，改为让断言服役于既定语义，并单独记录「带分隔符写法属生产域」。
+  场景差异也写清了：MCP 护栏面对**外部自由输入**（要分词拦 `cn_prod`），
+  域判定面对**仓内规范值**（整串相等）。判据强度可不同，但都必须 fail-closed。
+
+- **MCP 生产写禁令存在真实缺口（已修）**：两套判定口径不一致——业务侧 EnvironmentDomains 用**白名单**（只有 DEV/QA/UAT 是测试，其余一律生产，fail-closed），而 MCP 护栏 McpProductionGuard 用**黑名单**词元（prod/prd/production/pro）。结果是 staging、gray、live、prod1、任意未知名字都被判为非生产，**可经 MCP 触发写操作**——正是红线要禁止的事。仓内测试数据里本就存在 prod1 / prd2-config / production01 这类生产命名。
+  修法：MCP 判定改为与业务侧一致的 fail-closed 白名单（null/空白也算生产；白名单外一律生产），保留词元解析以正确识别 intl-qa / cn_uat 这类带分隔符的测试环境。
+  新判据的代价（qa2 这类无分隔符数字后缀会被当成未知名字拦下）**写进测试而不是悄悄放宽**：umericSuffixWithoutSeparatorIsUnknownAndTreatedAsProduction。
+  新增边界表 McpProductionEnvironmentClassificationTest（6 条）+ E2E 新增 staging 用例；反向验证：把判定改回旧黑名单 → E2E 立刻红 → 还原后绿。
+- **测试日志级别污染隐患收干净（9 处 → 0 处）**：上一轮只修了已经红的两处，这一轮收掉还没红但迟早会红的同类隐患——仓里还有 9 处手工 ddAppender 却不管级别，当时能过只因 root 恰好是 INFO。采用**最小充分修法**：在原挂载点后补 setLevel(TRACE) 并在 teardown 还原（不改任何现有引用与语义），而不是一轮里做 9 次结构改写。守卫上限从「≤8 处」收紧到**必须为零**。
+  值得一提：这个守卫自己错了三次，**全是读取口径问题**——① 按文件判「有没有 setLevel」（被同文件的还原语句 setLevel(__prevLevel) 骗过 → 漏报）；② 只向前看 12 行（实际写法在挂载点之后 → 9 处全误报）；③ 前后各 12 行才正确。**版本 ① 如果留在仓里会比没有守卫更糟**：它一直绿，直到我故意删掉一处 setLevel 才发现它没在守。
+- **预检抽屉静默关闭**：`runPreflight` 里两句相邻分支一处有解释、一处没有——快照轮换导致
+  「冻结的连接被清空」时抽屉直接收起，用户得不到任何说明。补上
+  「快照已轮换，原先冻结的连接已被清空；请重新选择后再预检」。
+  这是历史上「TTL 静默关闭预检」的**第二次出现**：上次只修了那一条路径，没修这类 bug 的土壤。
+  守卫 `connectionPreflightCloseContract.test.ts` 因此写成**逐条遍历** `runPreflight` 里每一处
+  `setPreflightOpen(false)`，其后必须有解释——钉流程而不是钉某一行。
+  实证：删掉新加的解释 → 守卫红并指出行号 → 还原后 1004/0 绿。
+
+### Changed
+
+- **诊断方法沉淀：从「找重复」到「找不对称」**。把页面所有清理类语句抽成序列、用长度 2/3/4 的
+  滑动窗口找重复片段后确认：真正的债不是重复，而是**同义操作在一处解释、在另一处不说**。
+  三类问题的修法据此分开：执行体完全相同 ⇒ 合并成一处；时机不同动作相同 ⇒ 合并成**幂等**动作；
+  **同义操作做法不一致 ⇒ 补齐 + 守卫写成「逐条检查」**。第三类最容易复发，因为它不是「写了两遍」
+  而是「写得不一样」——重复可以一眼看出，不对称只能专门去找。
+- **合并导出凭据处置（第二处去重，但形状不同）**：`executeExport` 里两处作废**时机不同**
+  （download 回调 = 文件落地立刻清；finally = 任何结局都清），所以**不能简单删一处**——
+  只留 finally 会在文件落地到清理之间留窗口，只留 clearSecrets 则失败路径不清。
+  改为**幂等清理器** `disposeExportSecrets`：先跑的那次生效（`disposed` 标记），每轮导出重置，
+  下载时调用 + finally 兜底。`invalidateForReload` 6 → **5**。
+  记录一条判断准则：**完全相同的执行体 ⇒ 合并成一处；时机不同但动作相同 ⇒ 合并成幂等动作**，
+  用错修法会造 bug。守卫 `connectionExportSecretDisposal.test.ts` 三条；实证：删掉 `disposed` 守卫 → 立刻红 → 还原后 1002/0 绿。
+  **两次合并的诚实账**：页面分别 +3 / +17 行——收益是正确性边界更清楚、漏改变得不那么可能，不是行数。
+- **合并快照过期的双路径（第一处去重）**：同一段「过期了要做什么」原来写了两遍
+  （进入即过期 / 定时器到期），**一字不差**。新增 `hooks/useConnectionSnapshotExpiry.ts`：
+  进入即判 + 定时器到期 + 不重复置位（`expiredRef`）+ 清理时取消定时器，两条路径共用同一个 `onExpired`。
+  `invalidateForSnapshotExpiry` 调用 **2 → 1**。重复的代价不是行数而是**漏改**——将来多一步清理，
+  只改一处就会变成「刚进页面过期是好的，挂着挂着过期就漏了」，这种不对称 bug 最难查。
+  守卫 `connectionSnapshotExpiryContract.test.ts` 四条；实证：把定时器改回自己再写一遍清理 → 立刻红 → 还原后 999/0 绿。
+  **一处「改对了却让测试红」也记下**：原断言要求 `discardPreflightOnSnapshotExpiry()` 出现**恰好 2 次**——
+  那是重复的形状而非契约本意；改为「恰好 1 次 + 钩子里两条路径都调同一回调」，
+  这是把断言从「重复的形状」纠正回「它真正要保护的事实」，不是放宽。
+- **作废动作改说「为什么清」（第一次改编排而非搬代码，可观察行为一处未改）**：
+  新增 `hooks/useConnectionSecretActions.ts`，页面不再调 `refreshList / changeFilter / closeDrawer /
+  selectConnection` 四个同义方法名，改说五个具名动词：`invalidateForSnapshotExpiry` ×2 /
+  `invalidateForReload` ×6 / `invalidateForFilterChange` ×1 / `invalidateForSelectionChange` ×1 /
+  `invalidateAll` ×1。**动词数 11 = 旧调用数 11**——不是拆分，是把意图写回调用点
+  （原来 8 处 `refreshList()` 代表 4 种不同原因，读代码看不出来）。底层映射写死在 hook 的一张表里，
+  将来某条要分叉只改一行。守卫 `connectionSecretVerbsContract.test.ts` 四条：页面不得再出现底层方法名 /
+  五动词映射写死 / hook 不得自带 generation 与计时器 / mount-unmount 顺序不变。
+  实证：把 `invalidateForFilterChange` 映射改成 `refreshList()` → 立刻红 → 还原后 995/0 绿。
+  两处自我纠正也记下：契约测试先红（行为表口径从方法名换动词名，非误报）；「只封装」守卫
+  第一版把注释里的 `generation` 算成实现（读取口径要剔除注释，第三次栽在同一类问题上）。
+- **解耦前先把「作废时机」钉成契约（行为零改动）**：`connectionSecretInvalidationContract.test.ts` 五条。
+  发现 `selectConnection` / `refreshList` / `changeFilter` / `closeDrawer` **四个方法实现一行不差**
+  （都是 `invalidate`）——名字不同只是调用方想表达的不同，这正是它被当成通用解绑器的原因。
+  契约钉住：作废粒度表（`refreshList` 8 / `changeFilter` 1 / `closeDrawer` 1 / `selectConnection` 1，
+  **少一处 = 凭据泄漏，多一处 = 乱清**）、四法等价（解耦可逐步进行的前提）、作废必须
+  generation+选中+计时器+已揭示集合**一起清**（不得只清一半）、卸载也是作废、单字段隐藏不越界。
+  实证双向：写表时把 8 数成 7，契约当场纠正；删掉一处 `changeFilter()` → 立刻红 → 还原后 991/0 绿。
+- **先诊断耦合，再下刀**：用 TypeScript 编译器 API 建「谁依赖谁」图后发现——页面 309 个声明里，
+  **一个 889 行 / 62 声明的巨型分量**把几乎所有编排连成一片；耦合中心是 `secretActions`（入度 9），
+  而它其实是被当成**通用解绑器**使用（拉完列表要关抽屉、换筛选要清揭示态、关抽屉也清一次），
+  9 条互不相关的路径因此被迫共享一个对象。诊断结论改变了下一刀的选择。
+- **行内秘密动作闸门下沉**：`hooks/useConnectionSecretGate.ts`——快照门 / 全局互斥 / 只清自己的键，
+  页面 3537 → **3514**。`secretActionKeyRef` 镜像仍留页面（列渲染闭包读 ref 避免重渲染，注释说明原因）。
+  守卫 `connectionSecretGateContract.test.ts` 五条：快照门两条路径同一句话 / 全局互斥两处 /
+  收尾只清自己的键 / 不吞错（只有 try/finally 无 catch）/ 键格式唯一。
+  实证：把收尾改成无条件置空 → 立刻红（那会让后发那次永久转圈）→ 还原后 986/0 绿。
+- **抽屉挂载点下沉（页面 JSX 收口）**：`features/connections/ConnectionDrawerHost.tsx`（204 行），
+  详情 / 探活 / 字段复制 / 导出四个抽屉共 72 个 props 按 `detail / redisProbe / fieldCopy / exportPanel`
+  四组入参。页面净行数 0（分组入参比平铺长）——**收益是页面 `return` 里只剩五块结构图**：
+  外壳 / 页头 / 工具栏 / 表区 / 抽屉 / 命令面板。
+  新守卫 `connectionDrawerHostContract.test.ts` 四条：四个抽屉必须始终挂载（不允许包进 `open ?`
+  条件，否则「打开」那一步丢入场动效与焦点）/ `safeEndpointSummary` 必须共用同一份实现
+  （两份会漂移成一份脱敏、一份漏脱敏）/ 挂载点只转发不持有状态 / 入参按抽屉分组。
+  实证：塞一个 `useState` 进去 → 立刻红 → 还原后 981/0 绿。
+- **命令面板接线块 + 空态命令面下沉**：`features/connections/ConnectionCommandPalette.tsx`（111 行），
+  页面 3552 → **3537**。新守卫 `connectionCommandPaletteContract.test.ts` 五条，钉的是**因果**而非字符串：
+  开关类命令的文案必须反映「点下去会怎样」（`只看命中行` ⇄ `显示全部行`、
+  `自动刷新：每 30 秒` ⇄ `关闭自动刷新`）——写反用户会点出预期外的结果；跳转必须先用
+  `item.environment` 再回查 `records`（顺序反了会静默降级成无条件跳转，看着跳了其实筛选丢了）；
+  空态命令面六条完整；最近使用记录失败不阻塞跳转；模块只接线不持有状态。
+  实证：把文案改成写反的形态 → 立刻红 → 还原后 977/0 绿。行数预算 3600 → **3560**。
+- **工具栏 41 props 的装配收成一处**：新增 `hooks/useConnectionToolbarProps.ts`，页面改为
+  `<ToolbarFilters {...toolbarProps} />` + 两个插槽。页面净 +8 行——**收益完全不在行数**：
+  上一轮冻结的类型契约真正被用起来（返回类型即 `ToolbarFiltersProps`，少一个字段编译不过），
+  「工具栏需要什么」从 41 行散落变成一处清单。三条装配细节原样保留：插槽留在页面渲染
+  （是 UI 不是数据）/ `optionsLoading` 语义是「在途」不是「没数据」/ `filterAllMode` 从选择状态派生。
+  守卫两处「读得不对」当场修掉：装配对象里的 23 个 **ES6 简写字段**被漏读（与上一轮「越界读取」
+  是同一类错误的两面）、「在途≠没数据」的算式随装配搬家后断言仍指旧位置（算式一字未改）。
+- **连接页结构债第六刀**：表格区域壳（结果内查找条 / 后台刷新细条 / 行与列头右键菜单 / 表体 /
+  回到顶部 / 独立分页器，共 275 行）下沉到 `features/connections/ConnectionTableRegion.tsx`，
+  页面 **3613 → 3544**。新守卫 `connectionTableRegionContract.test.ts` 六条全部对应产线踩过的坑：
+  不写 `scroll.y`（iframe 下遮挡分页器）/ `componentSize="small"` 只包 Table（扩到容器会联动筛选行）/
+  分页器必须是 Table 兄弟节点 / 右键菜单 `preventDefault` / 换页长显式重载 + 写 localStorage + 清 URL /
+  换页长与换页两分支不互相吞并。实证：加 `scroll={{ y: 600 }}` → 立刻红 → 还原后绿。行数预算 3700 → **3600**。
+- **调用点守卫改为「按组件名跨文件搜索」**：`ConnectionsTable` 随表区下沉后，只为页面设计的守卫报
+  「应有一处调用」——看似组件丢了，其实是守卫的搜索面没跟着搬家。改为跨文件按组件名找，
+  组件搬到哪守卫就跟到哪（否则下次下沉还得改守卫，而改守卫容易被顺手放宽）。
+- **连接页结构债第五刀**：页头 + 横幅条（会话失效 / 离线 / 跨页来源 / 加载失败 / 快照 / 来源健康）+
+  验证面板 + 任务进度面板（共 416 行）下沉到 `features/connections/ConnectionPageChrome.tsx`，
+  页面 **3835 → 3613**。该模块**只读**：三个注入回调（重新加载 / 刷新来源 / 取消任务）、
+  零请求、零 `useState`（守卫钉住）。
+  新守卫 `connectionPageChromeContract.test.ts` 五条：横幅进常驻插槽且多行面板必须在插槽之外 /
+  禁用可解释（Tooltip+span+tabIndex）/ 无权限给归因 / 会话过期横幅唯一 / 只读模块。
+  实证：把插槽闭合挪到验证面板之后（复刻当年叠压事故）→ 立刻红 → 还原后绿。
+  行数预算 3900 → **3700**。
+- **5 条断言从「格式耦合」中解放**：下沉后长条件为可读性折行，而原断言要求「A && B && C 在同一行」。
+  改为「顺序一致且相邻 40–80 字符内」，变量名仍逐个精确匹配——**只剥掉格式，不留信息损失**。
+  另 `<SessionExpiredNotice />` 随横幅条搬入 chrome，`sessionExpiredContract` 改读 chrome
+  并补一条「页面必须把 sessionExpired 传进去」。
+- **补上「调用点 ↔ 契约」的洞**：上一轮冻结 `ToolbarFilters` 契约时，类型只能保证「传的东西对」，
+  保证不了「该传的都传了」——页面少传一个回调时 TypeScript 仍通过（JSX 传 `undefined` 合法），
+  直到运行时才炸。新增 `componentCallSites.test.ts`：用 **TypeScript 编译器 API** 解析页面，
+  抓出调用点实际传的属性名与契约比对（少传红、多传也红），覆盖 `ToolbarFilters`（41 项逐项）
+  与 `ConnectionsTable`（24）/ `ConnectionBatchBar`（37）的数量下限。
+  实证：删掉调用点一个 prop → 报「漏传了：selectionCount」→ 还原后绿。
+  两处自己的错也记进注释：正则抓不全（只抓到 1/41，改用 AST）、守卫越界读取相邻接口
+  （把 `label`/`value` 误当必填项，改为按花括号配对只取主接口体内）。
+- **连接页结构债第四刀（真正动页面主体）**：`columnRenderers` 407 行（11 个列的渲染器）整段下沉到
+  `features/connections/connectionColumnRenderers.tsx`，13 个闭包依赖换成显式参数
+  `ConnectionColumnRendererInputs`。页面 **4200 → 3835**（407 行 → 38 行调用点）。
+  三条界面契约随实现搬走并由新守卫钉住：健康即沉默（且 silent 判定必须在 quiet 之前）/
+  行内动作阻断冒泡 / 不可用原因可到达（guard span + 可聚焦 hint）；另加「模块不持有状态」
+  （不得 useState/useEffect/fetch）。
+  页面组契约的 `combinedSource` 并入新模块，**11 条断言一条没改**，只承认实现换了位置。
+  行数预算上限跟着实际收紧：4250 → **3900**。实证：删掉 `if (row.silent) return null;` 立刻红 → 还原后绿。
+- **`ToolbarFilters` 的 props 契约冻结**：41 个 `any` → `features/connections/toolbarFiltersProps.ts`
+  （按界面读序分六组：筛选状态 / 关键字建议 / 命令面板 / 选项与维度计数 / 常用视图 / 标签函数）。
+  组件删掉自带 interface 改为 `import type` + 再导出（调用方路径不变，384 → 358 行）。
+  签名**照抄调用点真实形状**（`facetSelectOptions(counts, values, labeler)` 是三实参）。
+  新增 `toolbarPropsContract.test.ts` 五条守卫：契约零 `any` / 组件不得自带接口 / 边界清单完整 /
+  下拉口径三实参 / 分组按界面读序；并实证「改成 `any` 立刻红 → 还原后绿」。
+- **连接页结构债第三刀**：`startLongJob`（REFRESH / VERIFY 启动编排：四道前置门 → 抽屉处置 →
+  验证现场 → 进度起跑 → 失败文案 → `jobStarting` 收尾）搬进 `hooks/useConnectionLongJob.ts`。
+  页面三处 ref（失败扫描 / 快照版本冻结 / 终态处理标记）改成 sink 的四个具名回调——
+  hook 不知道页面有 ref，页面也不暴露 ref。页面 4235 → **4200**。
+  契约 D3 断言按归属改读 hook，并把「未包装的 `error.message` 直出」扩成**两条**否定断言
+  （页面 + hook），页面侧计数从 3 降到 2 并写明理由。
+- **连接页结构债第二刀**：常用视图四段编排（加载 / 应用 / 保存 / 删除 + 三个展示态）搬进
+  `hooks/useConnectionSavedViews.ts`——它只从页面拿「当前 query」与「replaceQuery」两样，
+  三条语义随之搬走（原始 urlFragment 缓存 / 失败必须回响 / 空名不可存）。页面净行数 0（4235），
+  收益在**边界**而非行数：七个 saved-views import 从页面消失，编排只存在于 hook 里；
+  契约测试按归属改读 hook，并新增两条反向守卫（页面不得直接调 saved-views 端点、失败文案必须在 hook 里）。
+- **连接页行数预算**（上限 4250，当前 4235）：与 CSS 预算同一纪律——净增必须随任务评审上调，
+  「又胖回去了」要在 CI 里可见。实证会红：首版把上限写成 4000，测试当场报出真实行数 4235。
+- **连接页结构债第一刀**：WebSocket 在线态与「断线重连后任务一次对齐」搬进
+  `hooks/useConnectionLiveStatus.ts`（三条不变量随之搬走：一次连接周期只对齐一次 / 断线即复位 /
+  `JOB_NOT_FOUND` 诚实收敛）。页面从 4040 → 4031 行，且**在线态从此只有一个来源**——
+  `onStatusChange` / `subscribeUserEventConnectionState` 两个 import 从页面消失。
+  契约测试按归属改读 hook，并新增「页面不得再自己订阅连接状态」一条。
+- **「接入与规则」页读序收口**：接入四步改原生 `<details>` 默认折叠（只在「要接新来源」时展开；
+  单源降级态仍展开），折叠头下沉到左列底部与右列对齐。此前四步常驻页面下半屏，把真正要看的
+  规则挤到首屏之外。
+- **包名 / 坐标开源化**：`com.innodealing.*` → `io.github.dengmeiluan.*`
+  （415 主源 + 198 测试 + demo-host + `_template`，5744 处替换）。**jar 里 `com/innodealing` 命中 0。**
+- **父 POM 换成 `org.springframework.boot:spring-boot-starter-parent:2.7.18`**，
+  **依赖解析不再声明任何私有仓库**（`<repositories>` 整段删除）；发布目标仍为内部 nexus thirdparty，
+  参数化为 `deploy.repository.*`（`-D` 可覆盖到 GitHub Packages）。
+  → 「clone 即构建」成立，这是开源的第一道门；内部发版通道不受影响。
+  Boot 2.7.18 是 Java 8 可用的最后一个 Boot 线，仍是 `javax.*`，宿主不需要 Jakarta 迁移。
+- `_template/pom.xml`、`infrastructure-demo-host/pom.xml`、根 `README`/`README_EN`/`AGENTS`/`CONTRIBUTING`
+  全部跟到新坐标；`AGENTS.md` 增加两条踩坑：JUnit 4 静默不执行、H2 版本钉住的理由。
+
+### Fixed
+
+- **文档一致性守卫**（`console/tests/docsConsistency.test.ts`，5 条）：文档里的 starter 版本必须等于
+  pom 版本、每个相对链接必须指向真实文件、文档声称的 starter 目录必须存在、包名不得写回
+  `com.innodealing.*`。三条都做过「故意改坏 → 红 → 还原」的实证。
+- **交割文档 `docs/HANDOFF.md` 全文重写**：此前列了一个**不在本仓**的目录（es-rebuild starter 在
+  独立仓）、信息停在 1.0.2/2.6.2 时代、还留着一句已过期的「工作区有大量未提交改动，勿动」。
+- starter README 两处依赖版本 `2.0.0.RELEASE` → `2.0.99.RELEASE`。
+- **测试数 3395 → 3323 的静默丢失**：Boot 2.4+ 的 `spring-boot-starter-test` 不再带
+  `junit-vintage-engine`，17 个 JUnit 4 测试类**不报错地不执行**。显式引 vintage 后恢复 3409。
+  「测试变少但全绿」是最危险的假绿，这条已写进 CONTRIBUTING 约定 4。
+- **H2 升 2.1.214 让 6 条 SQL 执行探针失效**：2.x 拒收 MySQL 行内 `COMMENT` / `KEY idx_...`，
+  而这批探针的价值恰恰是「把生产 MySQL/PG DDL 原样喂给 H2」。钉 `h2.version=1.4.200`（test scope），
+  pom 注释写明债务（升 2.x 需换 Testcontainers 起真库）。
+- 2 条 Jackson `InvalidDefinition`：Boot 2.7 裸 `new ObjectMapper()` 不认 `LocalDateTime`，
+  测试改注册 `JavaTimeModule`（与运行时同款）。
+- `DatabaseResourceScannerSqlContractTest` 源码锚点写死包路径 → 改为从测试自身包名推导。
+- `InfrastructureUserRecentServiceTest` 一条**长期潜伏的偶发红**：断言拿 `before` 单边比较
+  「since 不得晚于 before-30d」，而 since 来自服务内部 `now()`，晚一纳秒就不成立——
+  此前靠 Windows 时钟 1ms 粒度巧合才绿。改为 `[before, after]` 双边界夹逼，语义不变。
+- **≤1180 读序错位**（接入与规则页）：目录与侧栏之间被「四步指引」隔开，1024 下侧栏起始
+  位置被推到 ~1500px。改单列流 + `order`：目录 → 侧栏 → 四步指引。
+- **390 横向溢出**（同一页）：匹配字段列 `nowrap` 撑出视口；改窄档换行 + `overflow-wrap`，
+  代码块显式 `max-width: 100%`。
+- `NacosDataPlaneClientSemanticsTest` 的测试替身截错层（`requestMetadata` 而非
+  `requestMetadataPage`），导致新增 `totalCount` 解析后两条浏览语义测试直接红；改在真正的分叉点截。
+
+### Breaking
+
+- **包名与 groupId 变更**：宿主升级需改 import 与依赖坐标
+  （`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter`）。
+- **父 POM 由 Boot 2.3 → 2.7**：宿主需与 starter 用同一条 Boot 线；仍为 `javax.*`，
+  但 Boot 2.7 的依赖仲裁值（H2 2.x、Jackson 2.13、Spring 5.3.31 等）会随之上移。
+- **MCP 写动作语义收紧**：`infra_connections.refresh` 现在**必须**显式给非生产 `environments`，
+  留空即 403；原先「留空 = 全环境」的用法不再可用。
+- **`/sources` 默认命中字段去掉 `instanceName`**：它从未进入检索投影，此前是对接入方的假承诺。
+
+### Notes
+
+- 公开发布（推送公共远端）仍需用户明确授权；`LICENSE` 已是 Apache-2.0。
+- **仍未做**：连接页 4k 行组件深拆；控制台没有 MCP 面板。
+- **设计取舍（不是缺口）**：规则编辑面只产出 yml、不写回配置——这与「控制台不写入来源配置」
+  的硬约定一致：配置与代码是唯一事实源，界面不制造第二份真相。
+
+## [Unreleased before 2.0.99] - 2026-11-12
+
+### Added
+- **微信扁平化设计系统**：`console/src/design/tokens.ts` 亮/暗色板换 `r364-flat` 取值（canvas/surface/hairline/ink/blue），
+  玻璃紫渐变退役；`flatDesignTokens.test.ts` 钉住取值并禁止回潮。结构性扁平原语：分段轨导航、卡片去边框去阴影、
+  面板去投影（`shell.css`/`polish.css`）。
+- **MCP 外部接入**（三中心只读）：Java `POST /mcp`（streamable-HTTP JSON-RPC：initialize/ping/tools/list/tools/call）+
+  `GET /mcp` 发现；API-key Bearer 鉴权 + fail-closed 权限 + `InfrastructureAuditLogger` 审计；
+  零依赖 Node `mcp/infra-mcp-stdio.mjs`（stdio→HTTP 桥）+ `mcp/infra-mcp-cli.mjs`（install/probe）。
+  工具契约 parity 门禁（`mcp/tests/toolContract.test.mjs`）。
+- 主设计文档：`docs/superpowers/specs/2026-11-12-infra-flat-rebuild-mcp-opensource-design.md`。
+
+### Changed
+- 平台链接页薄壳化：卡片/凭据/倒计时下沉 `features/platform-links/PlatformLinkCard`（页面 519→340 行）。
+- 平台链接页扁平化：卡片间距 10px、搜索框无边框软底 + 3px 聚焦环。
+
+### Fixed
+- `McpController` 去构造型（类级 `@RequestMapping` + `@ResponseBody`），修复 `infrastructure.mcp.enabled=false`
+  时被组件扫描导致 8 个 config 测试上下文启动失败。

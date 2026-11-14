@@ -1,0 +1,704 @@
+/* 接入与规则页（2026-11-13 坐标台）：来源目录 + 契约侧栏 + 接入指引。
+   与另三页同一条纸面口径（26/30 padding、自管滚动），不另造一套壳。 */
+.sources-page {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  padding: 26px 30px 12px;
+}
+
+.sources-skeleton {
+  padding: 8px 0 20px;
+}
+
+/* 单源降级态：不是错误，是约定的另一条路径——所以用说明面而不是 Alert */
+.sources-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 0 20px;
+  border-bottom: 1px solid var(--qh-border);
+}
+
+.sources-empty .ant-typography {
+  margin: 0;
+  max-width: 68ch;
+}
+
+.sources-empty code {
+  font-family: var(--qh-mono);
+  font-size: 12px;
+  padding: 0 4px;
+  border-radius: var(--infra-radius-md);
+  background: var(--qh-bg-code);
+}
+
+/* 目录 + 契约：宽面两列（契约侧栏 sticky 跟随），窄面单列 */
+.sources-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 12px 28px;
+  align-items: start;
+}
+
+.sources-directory {
+  min-width: 0;
+}
+
+/* 左列：目录 + 接入指引（指引贴在同一列的目录之后——右列契约是常驻侧栏，
+   让两列各自有内容，而不是把指引甩到整页底部形成一块空窗）。
+   2026-11-13：指引改 <details> 默认折叠后只有 36px，左列比右列（~756px）矮一大截，
+   下方会留一块空白。让折叠头**下沉到列底**（margin-top: auto）：
+   它变成一个「列脚」——既不悬在空白中间，也不占着目录下方的黄金位置。
+   ⚠ 不要用 justify-content: space-between 实现：本列只有两个子项时它与上一条等价，
+   但只要将来插入第三项（例如更丰富的目录说明），space-between 会把空白拆到两处，
+   而 margin-top:auto 永远只把「最后一个」推到底——意图更窄、更不可破。 */
+.sources-main {
+  display: flex;
+  flex-direction: column;
+  /* 本列必须**撑满** grid 行高，否则 margin-top:auto 无处可推——左列高度等于内容高度，
+     「把折叠头推到底部」就退化成了「没有下边距」。
+     2026-11-13 实测：不写这条时 guide.bottom == main.bottom（列高 = 内容高），
+     margin-top 的 auto 被解析成 0px。 */
+  align-self: stretch;
+  min-width: 0;
+}
+
+.sources-main > .sources-guide {
+  margin-top: auto;
+}
+
+.sources-directory-head {
+  display: grid;
+  grid-template-columns: 56px minmax(140px, 1.1fr) minmax(170px, 1.5fr) 88px 68px 56px;
+  gap: 12px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--qh-border-secondary);
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-directory-head .is-num,
+.sources-row .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 来源行：目录条目——默认只有「记录本身」，选中才出现信号色左缘 */
+.sources-row {
+  display: grid;
+  grid-template-columns: 56px minmax(140px, 1.1fr) minmax(170px, 1.5fr) 88px 68px 56px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 11px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--qh-fill);
+  background: transparent;
+  color: var(--qh-text);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: inset 2px 0 0 transparent;
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.sources-row:hover {
+  background: var(--qh-row-hover-bg);
+}
+
+.sources-row.is-active {
+  background: var(--qh-primary-bg);
+  box-shadow: inset 2px 0 0 var(--qh-primary);
+}
+
+.sources-row:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -2px;
+}
+
+.sources-row-priority {
+  font-family: var(--qh-mono);
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+}
+
+.sources-row-ident {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sources-row-ident b {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 扫描状态点：状态是「要不要人管」的二值判断，一个 6px 点足够；文案在 title 里 */
+.sources-row-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: var(--infra-radius-circle);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--qh-border-secondary);
+}
+.sources-row-dot.is-ok { background: var(--qh-success); box-shadow: none; }
+.sources-row-dot.is-warn { background: var(--qh-warning); box-shadow: none; }
+.sources-row-dot.is-error { background: var(--qh-error); box-shadow: none; }
+
+.sources-row-ident em {
+  font-style: normal;
+  font-family: var(--qh-mono);
+  font-size: 11px;
+  color: var(--qh-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sources-row-fields {
+  font-family: var(--qh-mono);
+  font-size: 11.5px;
+  color: var(--qh-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sources-row-mode {
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+}
+
+.sources-row-count {
+  font-size: 12.5px;
+  color: var(--qh-text);
+}
+
+.sources-directory-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  color: var(--qh-text-tertiary);
+}
+
+/* 契约侧栏：等宽骨架 + 规则 KV 列表——「约定」在这里是可读的原文，不是形容词 */
+.sources-contract {
+  position: sticky;
+  top: 0;
+  padding-left: 20px;
+  border-left: 1px solid var(--qh-border);
+  min-width: 0;
+}
+
+.sources-contract-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.sources-contract-title {
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sources-contract-code {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 300px;
+  overflow: auto;
+  /* 代码块是**唯一**允许自带横滚的地方（长 yml 折行会读不懂层级）；其余版式一律不许横滚 */
+  max-width: 100%;
+  background: var(--qh-bg-code);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  font-family: var(--qh-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--qh-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sources-rule-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sources-rule {
+  display: grid;
+  grid-template-columns: 96px 48px minmax(0, 1fr);
+  gap: 8px;
+  font-family: var(--qh-mono);
+  font-size: 11.5px;
+  color: var(--qh-text-secondary);
+}
+
+.sources-rule-field {
+  color: var(--qh-text);
+}
+
+.sources-rule-op {
+  color: var(--qh-primary);
+}
+
+.sources-rule-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 匹配规则：本页唯一可编辑的区块 ────────────────────────────────────────
+   规则是这份配置里唯一需要人反复调的东西，所以给它可编辑性；其余（优先级、条件、
+   契约骨架）保持只读。结构用「定义列表 + 刻度行」，与坐标台其它地方同源，
+   不新造卡片语言。 */
+.sources-rule-editor {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--qh-border);
+}
+
+.sources-rule-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sources-rule-editor-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-rule-editor-spacer {
+  flex: 1 1 auto;
+}
+
+.sources-rule-origin {
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 6px;
+  color: var(--qh-text-tertiary);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-sm);
+  white-space: nowrap;
+}
+
+/* 「已声明」用信号色描边而不是实底：它是事实，不是状态告警 */
+.sources-rule-origin.is-declared {
+  color: var(--qh-primary);
+  border-color: var(--qh-primary);
+}
+
+.sources-rule-origin.is-off {
+  color: var(--qh-warning);
+  border-color: var(--qh-warning-border);
+}
+
+.sources-rule-kv {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 0;
+  margin: 10px 0 6px;
+}
+
+.sources-rule-kv dt {
+  font-size: 11.5px;
+  color: var(--qh-text-tertiary);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--qh-fill);
+}
+
+.sources-rule-kv dd {
+  margin: 0;
+  padding: 6px 0;
+  font-size: 12px;
+  color: var(--qh-text);
+  border-bottom: 1px solid var(--qh-fill);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sources-rule-kv dd.is-mono {
+  font-family: var(--qh-mono);
+  font-size: 11.5px;
+}
+
+.sources-rule-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-style: normal;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-rule-form {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sources-rule-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sources-rule-form-label {
+  font-size: 10.5px;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-rule-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 芯片是**多选控件**，不是装饰标签：所以有边框、有选中态、有 focus 环 */
+.sources-rule-chip {
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 5px 8px;
+  color: var(--qh-text-secondary);
+  background: transparent;
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sources-rule-chip:hover {
+  color: var(--qh-text);
+  border-color: var(--qh-border-secondary);
+}
+
+.sources-rule-chip.is-on {
+  color: var(--qh-primary);
+  border-color: var(--qh-primary);
+  background: var(--qh-primary-bg);
+}
+
+.sources-rule-chip:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--qh-primary);
+}
+
+/* 「认识但不可检索」的字段：虚线边框 = 可选但会付出代价，靠 title 说明为什么 */
+.sources-rule-chip.is-inert {
+  border-style: dashed;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-rule-error {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--qh-error);
+}
+
+.sources-contract-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--qh-text-tertiary);
+}
+
+/* 接入指引：四步是真正的序列，所以编号是信息而不是装饰。
+   ⚠ 这里**不写 margin-top**：它在上方 `.sources-main > .sources-guide { margin-top: auto }`
+   之后声明，会把那条同特异性（0,2,0）的 auto 覆盖成 0——折叠头就贴不回列底。
+   间距意图只保留一处，别在这儿写第二遍。 */
+.sources-guide {
+  padding-top: 18px;
+  border-top: 1px solid var(--qh-border);
+}
+
+/* 折叠态（已有来源时）：四步是「接新来源才用得上」的背景知识，默认收起。
+   用原生 <details>：键盘可达、无 JS 状态、打印时也能展开——不需要为它再写一个 useState。 */
+.sources-guide-fold {
+  display: block;
+}
+
+.sources-guide-fold > summary.sources-guide-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.sources-guide-fold > summary.sources-guide-title::-webkit-details-marker {
+  display: none;
+}
+
+/* 自绘展开指示：三角只表达「这里能展开」，不承担品牌 */
+.sources-guide-fold > summary.sources-guide-title::before {
+  content: '›';
+  display: inline-block;
+  width: 10px;
+  color: var(--qh-text-tertiary);
+  transform: rotate(0deg);
+}
+
+.sources-guide-fold[open] > summary.sources-guide-title::before {
+  transform: rotate(90deg);
+}
+
+.sources-guide-fold > summary.sources-guide-title:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--qh-primary);
+  border-radius: var(--infra-radius-sm);
+}
+
+.sources-guide-fold > summary.sources-guide-title em {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-guide-body {
+  margin-top: 16px;
+}
+
+.sources-guide-title {
+  margin: 0 0 16px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--qh-text);
+}
+
+.sources-guide-steps {
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 22px;
+  counter-reset: source-step;
+}
+
+.sources-guide-steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 22px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--qh-text-secondary);
+}
+
+.sources-guide-steps li::before {
+  counter-increment: source-step;
+  content: "0" counter(source-step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--qh-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--qh-primary);
+}
+
+.sources-guide-steps b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--qh-text);
+}
+
+.sources-spi {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sources-spi-head {
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-spi ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sources-spi li {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--qh-text-secondary);
+}
+
+.sources-spi code {
+  font-family: var(--qh-mono);
+  font-size: 12px;
+  color: var(--qh-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 中宽：契约侧栏落到目录下方（并排会挤压字段列）。
+   2026-11-13 修正：此前 .sources-main（目录 + **四步接入指引**）与侧栏是同一个 grid 的两个格子，
+   收成一列后读序变成「目录 → 四步指引 → 侧栏」，1024 下侧栏起始位置被推到 ~1500px，
+   翻三屏才看到「匹配规则」——而它与目录是同一件事的两面。
+   现在整页成为单列流：目录 → 侧栏（相邻）→ 四步指引/约定（说明性内容排在最后）。
+   读序按「这是什么 → 怎么调 → 怎么新增」，不按 DOM 顺序。 */
+@media (max-width: 1180px) {
+  .sources-body {
+    display: flex;
+    flex-direction: column;
+  }
+  .sources-main {
+    display: contents;
+  }
+  .sources-directory {
+    order: 1;
+  }
+  .sources-contract {
+    position: static;
+    order: 2;
+    padding-left: 0;
+    padding-top: 18px;
+    margin-top: 18px;
+    border-left: 0;
+    border-top: 1px solid var(--qh-border);
+  }
+  .sources-guide {
+    order: 3;
+  }
+}
+
+@media (max-width: 900px) {
+  .sources-guide-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sources-spi li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+/* 窄视口：表头退出，行改两行制（身份 + 出处）——横滚的目录不叫目录 */
+@media (max-width: 760px) {
+  .sources-page {
+    padding: 22px 16px 10px;
+  }
+  .sources-directory-head {
+    display: none;
+  }
+  .sources-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    padding: 10px 8px;
+  }
+  .sources-row-priority {
+    flex: 0 0 auto;
+  }
+  /* 一行一个字段：flex-basis 100% 让身份独占第一行，相关度（字段/模式/计数）
+     顺次排第二行。原先 flex-wrap 自由折行会把「包含匹配 11 2」这类读成
+     一长串无分隔的词，模式与计数还经常被挤到下一行单独成行。 */
+  .sources-row-ident {
+    flex: 1 1 calc(100% - 40px);
+    min-width: 0;
+  }
+  .sources-row-fields {
+    flex: 1 1 100%;
+    order: 2;
+    /* 窄视口字段名很长（resourceName · logicalResourceName · parentPath），原先 nowrap 直接撑出
+       横向溢出，把父级的 overflow 语境改成了可滚动——正确的做法是让它换行，而不是整页横滚。 */
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sources-row-mode,
+  .sources-row-count {
+    flex: 0 0 auto;
+    order: 3;
+    font-size: 11.5px;
+    color: var(--qh-text-tertiary);
+  }
+  /* 计数加分隔符语义：用「·」而不是裸空格（「11 2」会被读成一个数） */
+  .sources-row-count + .sources-row-count::before {
+    content: '· ';
+    color: var(--qh-text-tertiary);
+  }
+}
+
+/* 「约定」小节：四条硬约定（优先级合并/单源降级/只读面/白名单先行） */
+.sources-conventions {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--qh-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sources-conventions-head {
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--qh-text-tertiary);
+}
+
+.sources-conventions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sources-conventions li {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--qh-text-secondary);
+}
+
+.sources-conventions b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--qh-text);
+}

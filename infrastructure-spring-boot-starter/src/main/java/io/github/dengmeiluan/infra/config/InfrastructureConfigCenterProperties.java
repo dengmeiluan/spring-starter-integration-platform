@@ -1,0 +1,85 @@
+package io.github.dengmeiluan.infra.config;
+
+import lombok.Getter;
+import lombok.Setter;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * 服务配置中心配置项（{@code infrastructure.config-center.*}）。
+ *
+ * <p>默认关闭：只有显式 {@code enabled: true} 才装配端点与 MCP 动作——配置中心读的是
+ * 任意 Data ID 的原文，与连接中心（解析成连接）风险面不同，不该被顺手打开。
+ *
+ * <p>{@code scope} 决定命名空间可见范围：
+ * <ul>
+ *   <li>{@code REGISTERED}（默认）：只暴露 {@link #namespaces} 里登记的命名空间；</li>
+ *   <li>{@code ALL}：从 MSE 控制面自动发现全部命名空间——响应必须带 {@code scope=ALL}，
+ *       否则「看到的是全集还是子集」无法区分，是本模块最关键的一条语义。</li>
+ * </ul>
+ */
+@Getter
+@Setter
+public class InfrastructureConfigCenterProperties {
+
+    /** 总开关；默认关闭。 */
+    private boolean enabled = false;
+
+    /**
+     * 命名空间可见范围。
+     *
+     * <p>2026-11-13 用户确认改为默认 {@code ALL}：产品要的是「打开就能看见所有命名空间的配置」，
+     * 而不是先配一遍登记表。代价是 MSE 上新建的命名空间会自动进入所有人视野——
+     * 这是**用户明确接受的风险**，页面侧以常驻横幅把「范围=全部（含未登记）」说清楚。
+     * 需要收口时改回 {@code REGISTERED} 即可。
+     */
+    private ConfigCenterScope scope = ConfigCenterScope.ALL;
+
+    /** {@code scope=REGISTERED} 时生效的登记表。 */
+    private List<Namespace> namespaces = new ArrayList<Namespace>();
+
+    /** 可选：限制可见分组；留空表示该命名空间下全部分组可见。 */
+    private List<String> groups = new ArrayList<String>();
+
+    /** 单份配置原文的截断阈值（字符数）；超过则截断并在响应里标记 truncated。 */
+    private int maxContentChars = 512 * 1024;
+
+    public void setNamespaces(List<Namespace> namespaces) {
+        this.namespaces = namespaces == null
+                ? new ArrayList<Namespace>()
+                : new ArrayList<Namespace>(namespaces);
+    }
+
+    public void setGroups(List<String> groups) {
+        this.groups = groups == null
+                ? new ArrayList<String>()
+                : new ArrayList<String>(groups);
+    }
+
+    public List<Namespace> getNamespaces() {
+        return Collections.unmodifiableList(namespaces);
+    }
+
+    public List<String> getGroups() {
+        return Collections.unmodifiableList(groups);
+    }
+
+    /** 命名空间可见范围。 */
+    public enum ConfigCenterScope {
+        /** 只暴露登记过的命名空间。 */
+        REGISTERED,
+        /** 自动发现全部命名空间（响应须标记 scope=ALL）。 */
+        ALL
+    }
+
+    /** 一条命名空间登记。 */
+    @Getter
+    @Setter
+    public static class Namespace {
+        private String namespaceId;
+        private String namespaceName;
+        private String environment;
+    }
+}

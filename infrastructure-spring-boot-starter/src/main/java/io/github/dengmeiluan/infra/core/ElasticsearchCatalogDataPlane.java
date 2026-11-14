@@ -1,0 +1,112 @@
+package io.github.dengmeiluan.infra.core;
+
+import java.util.List;
+
+/**
+ * Read-only Elasticsearch catalog enumeration (indices/aliases/data streams).
+ *
+ * <p>Uses only list-style {@code _cat} endpoints of the REST API
+ * ({@code _cat/indices}, {@code _cat/aliases}, {@code _cat/data_streams}).
+ * Implementations must fail closed: any non-2xx response, timeout or malformed payload
+ * yields an empty result so the catalog never records speculative rows.</p>
+ */
+public interface ElasticsearchCatalogDataPlane {
+
+    /**
+     * Lists index names (read-only {@code _cat/indices}).
+     *
+     * @param baseUri the ES REST base, e.g. {@code https://es.example.invalid:9200}
+     * @param username optional basic-auth user
+     * @param password optional basic-auth password
+     * @param timeoutSeconds request timeout
+     * @return non-null index name list, empty on failure
+     */
+    List<String> listIndices(
+            String baseUri, String username, char[] password, int timeoutSeconds);
+
+    /**
+     * 2026-09-01 元信息增强：_cat/indices 详列（index/health/pri/rep/docs.count/
+     * store.size/uuid）。返回 Map 键=前端展示白名单名（health/primaryShards/
+     * replicaShards/docsCount/storeSize/uuid + index）。fail-closed：失败返回空列表。
+     */
+    java.util.List<java.util.Map<String, String>> listIndicesDetailed(
+            String baseUri, String username, char[] password, int timeoutSeconds);
+
+    /** 2026-09-01 元信息增强：别名→所属索引计数（_cat/aliases h=alias,index 聚合）。 */
+    java.util.List<java.util.Map<String, String>> listAliasesDetailed(
+            String baseUri, String username, char[] password, int timeoutSeconds);
+
+    /** 2026-09-01 元信息增强：数据流代际/后备索引数（_cat/data_streams h 扩展）。 */
+    java.util.List<java.util.Map<String, String>> listDataStreamsDetailed(
+            String baseUri, String username, char[] password, int timeoutSeconds);
+
+    /**
+     * Lists alias names (read-only {@code _cat/aliases}).
+     *
+     * @return non-null alias name list, empty on failure
+     */
+    List<String> listAliases(
+            String baseUri, String username, char[] password, int timeoutSeconds);
+
+    /**
+     * Lists data stream names (read-only {@code _cat/data_streams}).
+     *
+     * @return non-null data stream name list, empty on failure
+     */
+    List<String> listDataStreams(
+            String baseUri, String username, char[] password, int timeoutSeconds);
+
+    /**
+     * 1.0.5 定义区：单索引 mapping 原文（read-only {@code GET /{index}/_mapping}）。
+     * fail-closed：任何非 2xx/超时/超限返回 null（调用方以空定义文本呈现）。
+     *
+     * @param index 索引名（实现方须按 ES 命名字符集校验，防路径注入）
+     * @return mapping JSON 原文，或 null（失败）
+     */
+    default String getMapping(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        return null;
+    }
+
+    /**
+     * 1.0.19 定义区升级：单索引完整定义（mappings + settings）服务端 pretty-print JSON，
+     * 单一 read-only {@code GET /{index}} 请求提取双子树（用户实测：mapping 要格式化、settings 缺失）。
+     * fail-closed 同 getMapping。
+     *
+     * @param index 索引名（实现方须按 ES 命名字符集校验，防路径注入）
+     * @return pretty JSON 文本（{"mappings":..., "settings":...}），或 null（失败）
+     */
+    default String getIndexDefinition(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        return null;
+    }
+
+    /**
+     * 2026-09-04 元信息面板：单索引分片路由表（{@code _cat/shards/{index}}，行键
+     * shard/prirep/state/docs/store/node/ip）。索引名须按 ES 命名字符集校验（防路径注入）。
+     * fail-closed：失败返回空列表。
+     */
+    default java.util.List<java.util.Map<String, String>> listShardsForIndex(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        return java.util.Collections.emptyList();
+    }
+
+    /**
+     * 2026-09-04 元信息面板：指向该索引的别名行（{@code _cat/aliases/{index}}，行键
+     * alias/index）。fail-closed 同上。
+     */
+    default java.util.List<java.util.Map<String, String>> listAliasesForIndex(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        return java.util.Collections.emptyList();
+    }
+
+    /**
+     * 2026-09-05 元信息面板：单索引 segment 明细（{@code _cat/segments/{index}?bytes=b}，
+     * 行键 shard/prirep/segment/docs.count/size/size.memory/version——size 系列以原始
+     * 字节数返回，供服务端聚合）。fail-closed 同上。
+     */
+    default java.util.List<java.util.Map<String, String>> listSegmentsForIndex(
+            String baseUri, String username, char[] password, int timeoutSeconds, String index) {
+        return java.util.Collections.emptyList();
+    }
+}

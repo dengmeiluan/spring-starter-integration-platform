@@ -1,0 +1,353 @@
+/* 服务配置中心（坐标台设计语言）。只加这一页需要的类，不改既有切片。 */
+
+.infrastructure-config-center-page.page-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: max(calc(100vh - var(--infra-shell-budget)), 400px);
+  overflow-y: auto;
+  min-width: 0;
+}
+
+/* 读数带：沿用连接页的 32px 英雄数字，不新造视觉层级 */
+.config-center-readout {
+  display: flex;
+  align-items: flex-end;
+  gap: 32px;
+  padding: 12px 0 10px;
+  border-bottom: 1px solid var(--qh-fill);
+}
+
+.config-center-readout-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.config-center-readout-value {
+  font-size: 32px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--qh-text);
+}
+
+.config-center-readout-label {
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+}
+
+.config-center-readout-scope .config-center-readout-value {
+  font-size: 20px;
+  color: var(--qh-primary);
+}
+
+.config-center-readout-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.config-center-scope-banner {
+  margin: 10px 0 0;
+}
+
+.config-center-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  padding-top: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.config-center-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  border-right: 1px solid var(--qh-fill);
+  padding-right: 12px;
+}
+
+.config-center-tree-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--qh-text);
+  border-radius: 4px;
+}
+
+.config-center-tree-item:hover {
+  background: var(--qh-row-hover-bg);
+}
+
+/* 选中态只用单一信号色竖线：坐标台里颜色是信息，不是装饰 */
+.config-center-tree-item.is-active {
+  border-left-color: var(--qh-primary);
+  background: var(--qh-primary-bg);
+}
+
+.config-center-tree-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-center-tree-meta {
+  font-size: 11px;
+  color: var(--qh-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.config-center-groups {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.config-center-groups-title {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+}
+
+.config-center-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 目录行：极细分隔线，不用斑马纹——读起来像目录而不是表格 */
+.config-center-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--qh-fill);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--qh-text);
+}
+
+.config-center-row:hover {
+  background: var(--qh-row-hover-bg);
+}
+
+.config-center-row-dataid {
+  font-family: var(--qh-mono);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-center-row-group {
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+}
+
+.config-center-row-size {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+/* 抽屉原文：等宽 + 保留缩进，不做语法高亮（排障看的是字符级内容） */
+.config-center-drawer-meta {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--qh-fill);
+}
+
+.config-center-drawer-truncated {
+  margin: 10px 0;
+}
+
+.config-center-content {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  background: var(--qh-muted-bg);
+  border-radius: 6px;
+  font-family: var(--qh-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  tab-size: 4;
+  overflow-x: auto;
+  white-space: pre;
+  max-height: calc(100vh - 320px);
+  overflow-y: auto;
+}
+
+.config-center-content.is-wrapped {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+}
+
+@media (max-width: 1024px) {
+  .config-center-body {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+
+  .config-center-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .config-center-row-group {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .config-center-readout {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+
+  .config-center-readout-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .config-center-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .config-center-tree {
+    border-right: 0;
+    border-bottom: 1px solid var(--qh-fill);
+    padding-right: 0;
+    padding-bottom: 8px;
+    max-height: 200px;
+  }
+}
+
+/* ── 与环境对比 ────────────────────────────────────────────────── */
+
+/* 行内对比入口：默认隐形，悬停/聚焦时显形，不抢主阅读流 */
+.config-center-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.config-center-row-wrap .config-center-row {
+  flex: 1 1 auto;
+}
+
+.config-center-row-diff {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-right: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--qh-fill);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--qh-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease-in-out;
+}
+
+.config-center-row-wrap:hover .config-center-row-diff,
+.config-center-row-diff:focus-visible {
+  opacity: 1;
+}
+
+.config-center-row-diff:hover {
+  border-color: var(--qh-primary);
+  color: var(--qh-primary);
+}
+
+/* 并排对比：左右各自一列行号 + 内容 */
+.config-center-diff {
+  margin-top: 12px;
+  border: 1px solid var(--qh-fill);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.config-center-diff-head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--qh-muted-bg);
+  border-bottom: 1px solid var(--qh-fill);
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+}
+
+.config-center-diff-body {
+  max-height: calc(100vh - 340px);
+  overflow: auto;
+}
+
+.config-center-diff-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+  font-family: var(--qh-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.config-center-diff-num {
+  padding: 0 6px;
+  text-align: right;
+  color: var(--qh-text-tertiary);
+  background: var(--qh-muted-bg);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.config-center-diff-cell {
+  padding: 0 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* 行级着色：只改底色，不改前景；色带单一信号色系 */
+.config-center-diff-row.is-added .config-center-diff-cell:last-child {
+  background: color-mix(in srgb, var(--qh-primary) 10%, transparent);
+}
+
+.config-center-diff-row.is-removed .config-center-diff-cell:nth-child(2) {
+  background: color-mix(in srgb, var(--qh-error) 12%, transparent);
+}
+
+.config-center-diff-row.is-changed .config-center-diff-cell:nth-child(2),
+.config-center-diff-row.is-changed .config-center-diff-cell:last-child {
+  background: color-mix(in srgb, var(--qh-warning) 14%, transparent);
+}
+
+/* 窄屏降级为行内：右侧内容折到左侧下方，避免横向挤压到不可读 */
+@media (max-width: 900px) {
+  .config-center-diff-head {
+    grid-template-columns: 1fr;
+  }
+
+  .config-center-diff-row {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .config-center-diff-row .config-center-diff-num:nth-child(3),
+  .config-center-diff-row .config-center-diff-cell:last-child {
+    grid-column: 2;
+  }
+}

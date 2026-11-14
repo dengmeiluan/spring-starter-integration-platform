@@ -1,0 +1,750 @@
+/**
+ * 设计验收 mock 数据（三中心全量形状）。
+ *
+ * 用途：让**真实构建产物**在浏览器里渲染出有内容的三页，供设计/像素取证
+ * （空页看不出信息密度、字阶、行节奏，设计评审必须有真实形状的数据）。
+ *
+ * 纪律：一切数据都是**合成**的，不含任何真实地址/账号/凭据；
+ * 形状以 console/src/api/infrastructure.ts 的 VO 为准，字段缺失会让整树崩溃，
+ * 这正是它作为「契约形状样本」的价值。
+ */
+
+const NOW = '2026-11-12T22:10:00';
+
+/** 环境/产品/架构族：与后端枚举一致（code 均为真值域，中文由前端呈现层映射） */
+const PRODUCTS = ['MYSQL', 'POLARDB_POSTGRESQL', 'REDIS', 'KAFKA', 'ELASTICSEARCH', 'ROCKETMQ', 'RABBITMQ', 'MILVUS'];
+
+const CONNECTION_SEEDS = [
+  ['qa2-rocketmq-csci', 'ROCKETMQ', 'qa', 'NACOS', 'MESSAGING', 'REACHABLE', 'PROVEN_REACHABLE', 'HEALTHY'],
+  ['prd-mysql-trade', 'MYSQL', 'prd', 'NACOS', 'DATABASE', 'REACHABLE', 'PROVEN_READ_ONLY', 'HEALTHY'],
+  ['qa-mysql-order', 'MYSQL', 'qa', 'NACOS', 'DATABASE', 'REACHABLE', 'PROVEN_READ_WRITE', 'HEALTHY'],
+  ['uat-pg-settlement', 'POLARDB_POSTGRESQL', 'uat', 'ALIYUN', 'DATABASE', 'REACHABLE', 'PROVEN_READ_ONLY', 'HEALTHY'],
+  ['prd-redis-session', 'REDIS', 'prd', 'NACOS', 'CACHE', 'POLICY_BLOCKED', 'UNPROVEN', 'BLOCKED'],
+  ['qa-redis-cache', 'REDIS', 'qa', 'NACOS', 'CACHE', 'REACHABLE', 'PROVEN_REACHABLE', 'HEALTHY'],
+  ['prd-kafka-quote', 'KAFKA', 'prd', 'SELF_HOSTED', 'MESSAGING', 'REACHABLE', 'UNPROVEN', 'DEGRADED'],
+  ['qa-kafka-csci', 'KAFKA', 'qa', 'SELF_HOSTED', 'MESSAGING', 'REACHABLE', 'PROVEN_REACHABLE', 'HEALTHY'],
+  ['uat-es-quote-log', 'ELASTICSEARCH', 'uat', 'SELF_HOSTED', 'SEARCH', 'REACHABLE', 'PROVEN_REACHABLE', 'HEALTHY'],
+  ['prd-es-cluster', 'ELASTICSEARCH', 'prd', 'SELF_HOSTED', 'SEARCH', 'UNREACHABLE', 'UNPROVEN', 'BLOCKED'],
+  ['qa-rabbitmq-notify', 'RABBITMQ', 'qa', 'SELF_HOSTED', 'MESSAGING', 'REACHABLE', 'PROVEN_REACHABLE', 'HEALTHY'],
+  ['uat-milvus-vector', 'MILVUS', 'uat', 'ALIYUN', 'VECTOR_DATABASE', 'AUTH_FAILED', 'UNPROVEN', 'DEGRADED'],
+  ['prd-pg-ledger', 'POLARDB_POSTGRESQL', 'prd', 'ALIYUN', 'DATABASE', 'REACHABLE', 'PROVEN_READ_ONLY', 'HEALTHY'],
+  ['qa-pg-report', 'POLARDB_POSTGRESQL', 'qa', 'ALIYUN', 'DATABASE', 'REACHABLE', 'PROVEN_READ_WRITE', 'HEALTHY'],
+  ['uat-mysql-bond', 'MYSQL', 'uat', 'NACOS', 'DATABASE', 'PERMISSION_LIMITED', 'UNPROVEN', 'DEGRADED'],
+  ['prd-mysql-position', 'MYSQL', 'prd', 'NACOS', 'DATABASE', 'REACHABLE', 'PROVEN_READ_ONLY', 'HEALTHY'],
+  ['qa-oracle-datasync', 'MYSQL', 'qa', 'SELF_HOSTED', 'DATA_PIPELINE', 'NOT_VERIFIED', 'UNPROVEN', 'UNKNOWN'],
+  ['uat-rocketmq-csci', 'ROCKETMQ', 'uat', 'NACOS', 'MESSAGING', 'REACHABLE', 'PROVEN_REACHABLE', 'HEALTHY'],
+  ['prd-kafka-market', 'KAFKA', 'prd', 'SELF_HOSTED', 'MESSAGING', 'POLICY_BLOCKED', 'UNPROVEN', 'BLOCKED'],
+  ['qa-es-index-smoke', 'ELASTICSEARCH', 'qa', 'SELF_HOSTED', 'SEARCH', 'REACHABLE', 'PROVEN_READ_WRITE', 'HEALTHY'],
+  ['uat-redis-csci', 'REDIS', 'uat', 'NACOS', 'CACHE', 'REACHABLE', 'PROVEN_REACHABLE', 'HEALTHY'],
+  ['prd-milvus-vector', 'MILVUS', 'prd', 'ALIYUN', 'VECTOR_DATABASE', 'NOT_VERIFIED', 'UNPROVEN', 'UNKNOWN'],
+];
+
+const HEALTH_TEXT = {
+  BLOCKED: { reason: 'POLICY_BLOCKED', text: '生产只读预检未通过，需逐条确认后重试', next: 'PRODUCTION_PREFLIGHT', label: '预检' },
+  DEGRADED: { reason: 'TARGET_UNREACHABLE', text: '最近一次只读验证不可达（网络层拒绝）', next: 'RETRY_VERIFY', label: '重试验证' },
+};
+
+const connectionRow = ([
+  name, product, env, provider, architecture, connectivity, proof, health,
+], index) => {
+  const isProd = env === 'prd';
+  const degraded = HEALTH_TEXT[health] || null;
+  return {
+    connectionId: `conn-${String(index + 1).padStart(3, '0')}-${name}`,
+    regionId: provider === 'ALIYUN' ? 'cn-hangzhou' : 'hz-inner',
+    instanceId: `${provider.toLowerCase()}-${env}-${index + 1}`,
+    instanceName: `${env}-${provider.toLowerCase()}-${product.toLowerCase()}-${(index % 3) + 1}`,
+    namespace: `${env}-shared`,
+    group: product === 'ROCKETMQ' ? 'DEFAULT_GROUP' : `csci`,
+    dataId: `${product.toLowerCase()}_csci_conn.properties`,
+    configFormat: 'PROPERTIES',
+    category: architecture,
+    productType: product,
+    displayName: `${name}（${product} · ${env}）`,
+    endpointSummary: `${env}-${product.toLowerCase()}-svc.${provider === 'ALIYUN' ? 'aliyuncs' : 'local'}:${3306 + index * 7}`,
+    principalSummary: degraded && health === 'BLOCKED' ? null : `${product.toLowerCase()}_app`,
+    secretState: degraded && health === 'BLOCKED' ? 'MISSING' : (index % 7 === 3 ? 'NONE' : 'AVAILABLE'),
+    parseStatus: index % 11 === 5 ? 'METADATA_ONLY' : (index % 13 === 7 ? 'ERROR' : 'SUCCESS'),
+    warning: index % 13 === 7 ? '配置里缺必填字段 database' : null,
+    parserType: `${product}_PARSER`,
+    observedFieldNames: ['host', 'port', 'user', 'password'],
+    detailFields: { host: `${env}-${product.toLowerCase()}-svc`, port: '3306', user: `${product.toLowerCase()}_app` },
+    allowedRevealFields: isProd ? [] : ['password'],
+    allowedCopyFormats: ['SAFE_METADATA_JSON', 'SPRING_BOOT_2_4_PROPERTIES'],
+    environment: env,
+    providerType: provider,
+    nacosServerAddress: provider === 'NACOS' ? `mse-${env}.example.com:8848` : null,
+    namespaceId: provider === 'NACOS' ? `${env}-ns-id` : null,
+    namespaceName: `${env}-shared`,
+    architectureType: architecture,
+    accessMode: isProd ? 'READ_ONLY' : (index % 5 === 0 ? 'READ_WRITE' : 'QUERY_ONLY'),
+    connectivityStatus: connectivity,
+    permissionProofStatus: proof,
+    platformActionProfile: 'DEFAULT',
+    credentialHandoffProfile: 'SHORT_LIVED',
+    reasonCode: degraded ? degraded.reason : null,
+    healthState: health,
+    healthReasonCode: degraded ? degraded.reason : null,
+    healthReasonText: degraded ? degraded.text : null,
+    healthNextAction: degraded ? degraded.next : 'NONE',
+    healthNextActionLabel: degraded ? degraded.label : null,
+    resourceCount: index % 6 === 4 ? null : (index * 7) % 40,
+    lastVerifiedAt: health === 'UNKNOWN' ? null : `2026-11-12T${String(8 + (index % 12)).padStart(2, '0')}:20:00`,
+    verificationReusableUntil: health === 'UNKNOWN' ? null : '2026-11-19T09:20:00',
+    latencyMs: connectivity === 'REACHABLE' ? 6 + index * 3 : null,
+    snapshotVersion: 'snapshot-20261112-2210-1',
+    sourceUpdatedAt: `2026-11-12T21:${String(10 + (index % 40)).padStart(2, '0')}:00`,
+    stale: index % 9 === 8,
+    allowedExportFormats: ['SAFE_METADATA_JSON', 'NACOS_COORDINATES'],
+    allowedActions: isProd
+      ? ['VIEW_DETAIL', 'COPY_SAFE', 'EXPORT_METADATA']
+      : ['VIEW_DETAIL', 'COPY_SAFE', 'EXPORT_METADATA', 'REVEAL_SECRET', 'VERIFY', 'LOCAL_DEBUG'],
+  };
+};
+
+const countBy = (rows, key) => rows.reduce((acc, row) => {
+  const value = row[key] ?? 'UNKNOWN';
+  acc[value] = (acc[value] || 0) + 1;
+  return acc;
+}, {});
+
+const ALL_CONNECTIONS = CONNECTION_SEEDS.map(connectionRow);
+
+export const CONNECTION_MOCK = {
+  records: ALL_CONNECTIONS.slice(0, 12),
+  options: {
+    regions: ['cn-hangzhou'],
+    instances: ['qa-nacos-1', 'prd-nacos-1'],
+    namespaces: ['qa-shared', 'uat-shared', 'prd-shared'],
+    groups: ['DEFAULT_GROUP', 'csci'],
+    categories: ['DATABASE', 'CACHE', 'SEARCH', 'MESSAGING', 'VECTOR_DATABASE'],
+    productTypes: PRODUCTS,
+    environments: ['prd', 'uat', 'qa'],
+    providerTypes: ['ALIYUN', 'NACOS', 'SELF_HOSTED'],
+    architectureTypes: ['DATABASE', 'CACHE', 'SEARCH', 'MESSAGING', 'VECTOR_DATABASE'],
+    accessModes: ['READ_WRITE', 'READ_ONLY', 'QUERY_ONLY', 'METADATA_ONLY'],
+    parseStatuses: ['SUCCESS', 'METADATA_ONLY', 'ERROR'],
+    connectivityStatuses: ['NOT_VERIFIED', 'REACHABLE', 'AUTH_FAILED', 'PERMISSION_LIMITED', 'UNREACHABLE', 'POLICY_BLOCKED'],
+    exportFormats: ['SAFE_METADATA_JSON', 'NACOS_COORDINATES', 'SPRING_BOOT_2_4_PROPERTIES'],
+  },
+  warnings: [],
+  cacheExpiresAt: '2026-11-12T22:15:00',
+  fromCache: false,
+  snapshotVersion: 'snapshot-20261112-2210-1',
+  lastAttemptAt: '2026-11-12T22:09:00',
+  lastSuccessfulRefreshAt: '2026-11-12T22:08:30',
+  sourceStatuses: [
+    {
+      sourceKey: 'nacos-qa', sourceDisplayName: 'Nacos · qa', configured: true, available: true,
+      stale: false, lastAttemptAt: '2026-11-12T22:09:00', lastSuccessfulAt: '2026-11-12T22:08:30',
+      recordCount: 118, reasonCode: null, reasonText: null,
+    },
+    {
+      sourceKey: 'nacos-uat', sourceDisplayName: 'Nacos · uat', configured: true, available: true,
+      stale: false, lastAttemptAt: '2026-11-12T22:09:00', lastSuccessfulAt: '2026-11-12T22:08:40',
+      recordCount: 96, reasonCode: null, reasonText: null,
+    },
+    {
+      sourceKey: 'aliyun-prd', sourceDisplayName: '阿里云 · 生产', configured: true, available: true,
+      stale: true, lastAttemptAt: '2026-11-12T21:40:00', lastSuccessfulAt: '2026-11-12T21:39:00',
+      recordCount: 87, reasonCode: 'SOURCE_REFRESH_FAILED', reasonText: '上次扫描部分失败，数据可能滞后',
+    },
+  ],
+  total: ALL_CONNECTIONS.length,
+  facets: {
+    environments: countBy(ALL_CONNECTIONS, 'environment'),
+    products: countBy(ALL_CONNECTIONS, 'productType'),
+    parseStatuses: countBy(ALL_CONNECTIONS, 'parseStatus'),
+    credentialStatuses: countBy(ALL_CONNECTIONS, 'permissionProofStatus'),
+    architectures: countBy(ALL_CONNECTIONS, 'architectureType'),
+  },
+  scopeSummary: {
+    total: ALL_CONNECTIONS.length,
+    directlyUsable: 9,
+    notVerified: 5,
+    metadataOnly: 2,
+    production: countBy(ALL_CONNECTIONS, 'environment').prd || 0,
+  },
+};
+
+export const CONNECTION_SUGGEST_FACETS = {
+  dimensions: [
+    { dimension: 'environment', dimensionLabel: '环境', values: [{ value: 'prd', label: '生产', count: 7 }, { value: 'uat', label: 'UAT', count: 6 }, { value: 'qa', label: 'QA', count: 9 }] },
+    { dimension: 'productType', dimensionLabel: '产品', values: PRODUCTS.slice(0, 5).map((p, i) => ({ value: p, label: p, count: 4 - (i % 4) })) },
+    { dimension: 'architectureType', dimensionLabel: '架构族', values: [{ value: 'DATABASE', label: '数据库', count: 9 }, { value: 'MESSAGING', label: '消息队列', count: 6 }] },
+  ],
+};
+
+const RESOURCE_SEEDS = [
+  ['quote_trade_order', 'MYSQL', 'DATABASE', 'CONSISTENT', ['prd', 'qa'], 3, 42],
+  ['quote_position_summary', 'MYSQL', 'DATABASE', 'CONSISTENT', ['prd'], 2, 18],
+  ['quote_settlement_bill', 'POLARDB_POSTGRESQL', 'DATABASE', 'STRUCTURE_DRIFT', ['uat', 'qa'], 2, 27],
+  ['quote_risk_alert', 'POLARDB_POSTGRESQL', 'DATABASE', 'CONSISTENT', ['prd', 'uat'], 3, 15],
+  ['quote_csci_notify', 'KAFKA', 'TOPIC', 'NOT_APPLICABLE', ['qa', 'uat'], 2, 6],
+  ['quote_market_depth', 'KAFKA', 'TOPIC', 'NOT_APPLICABLE', ['prd'], 1, 4],
+  ['quote_search_doc', 'ELASTICSEARCH', 'INDEX', 'CONSISTENT', ['uat', 'qa'], 2, 12],
+  ['quote_audit_log', 'ELASTICSEARCH', 'INDEX', 'UNFINGERPRINTED', ['prd'], 1, 30],
+  ['quote_session', 'REDIS', 'INSTANCE', 'NOT_APPLICABLE', ['prd', 'qa'], 2, 3],
+  ['quote_cache_price', 'REDIS', 'INSTANCE', 'NOT_APPLICABLE', ['uat'], 1, 2],
+  ['quote_vector_recall', 'MILVUS', 'COLLECTION', 'NOT_APPLICABLE', ['uat'], 1, 5],
+  ['quote_mq_retry', 'ROCKETMQ', 'TOPIC', 'NOT_APPLICABLE', ['qa', 'uat'], 2, 8],
+  ['quote_notify_fanout', 'RABBITMQ', 'TOPIC', 'NOT_APPLICABLE', ['qa'], 1, 3],
+  ['quote_derivative_trade', 'MYSQL', 'TABLE', 'CONSISTENT', ['prd', 'uat', 'qa'], 3, 61],
+  ['quote_bond_valuation', 'POLARDB_POSTGRESQL', 'TABLE', 'STRUCTURE_DRIFT', ['prd'], 1, 22],
+];
+
+const resourceRow = ([name, product, type, structure, envs, instances, physical], index) => ({
+  resourceKey: `res-${String(index + 1).padStart(3, '0')}`,
+  resourceName: name,
+  logicalResourceName: name,
+  productType: product,
+  resourceType: type,
+  environments: envs,
+  instanceCount: instances,
+  physicalResourceCount: physical,
+  structureVariantCount: structure === 'STRUCTURE_DRIFT' ? 2 : 1,
+  structureStatus: structure,
+  shardPatterns: structure === 'STRUCTURE_DRIFT' ? ['PHYSICAL_ONLY', 'NUMERIC_SLOT'] : ['PHYSICAL_ONLY'],
+  databaseCount: type === 'DATABASE' ? 1 : 0,
+  parentPaths: type === 'TABLE' ? ['quote_core'] : [],
+  catalogStatus: 'OK',
+  lastSeenAt: `2026-11-12T2${index % 3}:${String(10 + (index * 3) % 45).padStart(2, '0')}:00`,
+});
+
+const ALL_RESOURCES = RESOURCE_SEEDS.map(resourceRow);
+
+export const RESOURCE_SEARCH_MOCK = {
+  total: ALL_RESOURCES.length,
+  records: ALL_RESOURCES,
+};
+
+export const RESOURCE_OPTIONS_MOCK = {
+  environments: ['prd', 'uat', 'qa'],
+  productTypes: PRODUCTS,
+  resourceTypes: ['INSTANCE', 'DATABASE', 'TABLE', 'TOPIC', 'INDEX', 'COLLECTION'],
+  refreshSources: [
+    { environment: 'qa', providerType: 'NACOS', productType: 'MYSQL', registrationAlias: 'nacos-qa', allowedResourceTypes: ['DATABASE', 'TABLE'] },
+    { environment: 'uat', providerType: 'ALIYUN', productType: 'POLARDB_POSTGRESQL', registrationAlias: 'aliyun-uat', allowedResourceTypes: ['DATABASE', 'TABLE'] },
+    { environment: 'prd', providerType: 'SELF_HOSTED', productType: 'KAFKA', registrationAlias: 'kafka-prd', allowedResourceTypes: ['TOPIC'] },
+  ],
+  productionAvailable: true,
+  catalogUpdatedAt: '2026-11-12T22:05:00',
+  catalogOrigin: 'REAL',
+  scanCoverage: {
+    registeredSourceCount: 9,
+    successCount: 6,
+    partialCount: 2,
+    failedCount: 1,
+    unscheduledCount: 0,
+    failureSources: [
+      { locatorConnectionId: 'conn-010', status: 'FAILED', errorCode: 'TARGET_UNREACHABLE', errorSummary: 'prd-es-cluster 网络不可达', consecutiveFailures: 3 },
+    ],
+  },
+};
+
+export const RESOURCE_CATALOG_STATS_MOCK = {
+  logicalCount: ALL_RESOURCES.length,
+  physicalCount: ALL_RESOURCES.reduce((sum, row) => sum + row.physicalResourceCount, 0),
+  typeCounts: ['DATABASE', 'TABLE', 'TOPIC', 'INDEX', 'INSTANCE', 'COLLECTION'].map((type) => ({
+    resourceType: type,
+    logicalCount: ALL_RESOURCES.filter((row) => row.resourceType === type).length,
+  })),
+  structureCounts: ['CONSISTENT', 'STRUCTURE_DRIFT', 'UNFINGERPRINTED', 'NOT_APPLICABLE'].map((status) => ({
+    structureStatus: status,
+    logicalCount: ALL_RESOURCES.filter((row) => row.structureStatus === status).length,
+  })),
+  productTypeCounts: PRODUCTS.map((product) => ({
+    productType: product,
+    logicalCount: ALL_RESOURCES.filter((row) => row.productType === product).length,
+  })).filter((entry) => entry.logicalCount > 0),
+  productStructureCounts: PRODUCTS.flatMap((product) => ['CONSISTENT', 'STRUCTURE_DRIFT'].map((status) => ({
+    productType: product,
+    structureStatus: status,
+    logicalCount: ALL_RESOURCES.filter((row) => row.productType === product && row.structureStatus === status).length,
+  }))).filter((entry) => entry.logicalCount > 0),
+  sourceCounts: [
+    { sourceId: 'meta-catalog', sourceLabel: '元数据目录（PG）', logicalCount: 11 },
+    { sourceId: 'nacos-qa', sourceLabel: 'Nacos · qa 声明', logicalCount: 4 },
+  ],
+};
+
+/** 多源 SPI 契约：两份不同匹配规则的来源声明（供设计评审多源弹层/规则展示）。 */
+export const RESOURCE_SOURCES_MOCK = {
+  sources: [
+    {
+      sourceId: 'meta-catalog',
+      sourceLabel: '元数据目录（PG）',
+      scanStatus: 'SUCCESS',
+      lastSuccessAt: '2026-11-12T22:05:00',
+      priority: 10,
+      itemCount: 11,
+      keywordFields: ['resourceName', 'logicalResourceName', 'parentPaths'],
+      keywordMode: 'contains',
+      rules: [
+        { field: 'environment', op: 'in', value: ['prd', 'uat', 'qa'] },
+        { field: 'resourceType', op: 'in', value: ['DATABASE', 'TABLE'] },
+      ],
+      contract: 'source: meta-catalog\npriority: 10\nmatch:\n  fields: [resourceName, logicalResourceName, parentPaths]\n  mode: contains\nrules:\n  - environment in [prd, uat, qa]\n  - resourceType in [DATABASE, TABLE]',
+    },
+    {
+      sourceId: 'nacos-qa',
+      sourceLabel: 'Nacos · qa 声明',
+      scanStatus: 'PARTIAL',
+      lastSuccessAt: '2026-11-12T21:40:00',
+      priority: 20,
+      itemCount: 4,
+      keywordFields: ['dataId', 'group'],
+      keywordMode: 'glob',
+      rules: [
+        { field: 'environment', op: 'eq', value: 'qa' },
+        { field: 'dataId', op: 'glob', value: '*_conn.*' },
+      ],
+      contract: 'source: nacos-qa\npriority: 20\nmatch:\n  fields: [dataId, group]\n  mode: glob\nrules:\n  - environment eq qa\n  - dataId glob *_conn.*',
+    },
+    {
+      sourceId: 'self-hosted-kafka',
+      scanStatus: 'SUCCESS',
+      lastSuccessAt: '2026-11-12T20:10:00',
+      sourceLabel: '自建 Kafka 集群',
+      priority: 30,
+      itemCount: 6,
+      keywordFields: ['resourceName', 'clusterAlias'],
+      keywordMode: 'contains',
+      rules: [
+        { field: 'productType', op: 'in', value: ['KAFKA', 'ROCKETMQ'] },
+        { field: 'environment', op: 'in', value: ['prd', 'uat'] },
+      ],
+      contract: 'source: self-hosted-kafka\npriority: 30\nmatch:\n  fields: [resourceName, clusterAlias]\n  mode: contains\nrules:\n  - productType in [KAFKA, ROCKETMQ]\n  - environment in [prd, uat]',
+    },
+    {
+      sourceId: 'aliyun-catalog',
+      scanStatus: 'FAILED',
+      lastSuccessAt: null,
+      sourceLabel: '阿里云资源目录',
+      priority: 40,
+      itemCount: 8,
+      keywordFields: ['resourceName', 'instanceName', 'schemaName'],
+      keywordMode: 'regex',
+      rules: [
+        { field: 'provider', op: 'eq', value: 'ALIYUN' },
+        { field: 'resourceType', op: 'in', value: ['DATABASE', 'SCHEMA', 'TABLE'] },
+        { field: 'regionId', op: 'in', value: ['cn-hangzhou', 'cn-shanghai'] },
+      ],
+      contract: 'source: aliyun-catalog\npriority: 40\nmatch:\n  fields: [resourceName, instanceName, schemaName]\n  mode: regex\nrules:\n  - provider eq ALIYUN\n  - resourceType in [DATABASE, SCHEMA, TABLE]\n  - regionId in [cn-hangzhou, cn-shanghai]',
+    },
+  ],
+};
+
+export const PLATFORM_LINK_MOCK = [
+  { id: 1, platformGroup: '配置中心', linkName: 'Hermes 配置平台', environment: 'production', url: 'https://hermes.example.com/config', account: 'ops@example.com', hasSecret: true, remark: '[mock] 生产配置统一入口', sortNo: 1, updatedBy: '演示用户', updatedAt: '2026-11-10T09:20:00' },
+  { id: 2, platformGroup: '配置中心', linkName: 'Nacos 控制台', environment: 'test', url: 'https://nacos-test.example.com', account: null, hasSecret: false, remark: '[mock] 测试环境注册与配置', sortNo: 2, updatedBy: '演示用户', updatedAt: '2026-11-08T14:05:00' },
+  { id: 3, platformGroup: '配置中心', linkName: 'Apollo 灰度门户', environment: 'uat', url: 'https://apollo-uat.example.com', account: 'release', hasSecret: true, remark: null, sortNo: 3, updatedBy: '演示用户', updatedAt: '2026-11-09T11:10:00' },
+  { id: 4, platformGroup: '可观测', linkName: 'Loki 日志', environment: 'production', url: 'https://loki.example.com/explore', account: null, hasSecret: false, remark: null, sortNo: 4, updatedBy: '演示用户', updatedAt: '2026-11-11T18:40:00' },
+  { id: 5, platformGroup: '可观测', linkName: 'Grafana 大盘', environment: 'production', url: 'https://grafana.example.com', account: 'viewer', hasSecret: true, remark: '[mock] 核心指标看板', sortNo: 5, updatedBy: '演示用户', updatedAt: '2026-11-11T18:42:00' },
+  { id: 6, platformGroup: '可观测', linkName: 'SkyWalking 链路', environment: 'uat', url: 'https://sw-uat.example.com', account: null, hasSecret: false, remark: null, sortNo: 6, updatedBy: '演示用户', updatedAt: '2026-11-07T09:00:00' },
+  { id: 7, platformGroup: '安全', linkName: '代码扫描', environment: 'uat', url: 'https://scan.example.com/projects', account: null, hasSecret: false, remark: '[mock] SAST/依赖扫描', sortNo: 7, updatedBy: '演示用户', updatedAt: '2026-11-05T10:00:00' },
+  { id: 8, platformGroup: '安全', linkName: '凭据轮换平台', environment: 'production', url: 'https://vault.example.com', account: 'admin', hasSecret: true, remark: '[mock] 季度轮换入口', sortNo: 8, updatedBy: '演示用户', updatedAt: '2026-11-01T08:30:00' },
+  { id: 9, platformGroup: '数据服务', linkName: '元数据中心', environment: 'production', url: 'https://meta.example.com', account: 'reader', hasSecret: true, remark: null, sortNo: 9, updatedBy: '演示用户', updatedAt: '2026-11-06T16:20:00' },
+];
+
+export const SESSION_MOCK = {
+  userId: 20,
+  username: '预览用户',
+  permissions: [
+    'infra:connection:view',
+    'infra:connection:refresh',
+    'infra:resource-locator:view',
+    'infra:resource-locator:config',
+    // 2026-11-13：服务配置中心与服务配置页、MCP 工具面各自的独立只读权限串。
+    // 少一个，对应页面在预览里就只剩 403 —— 而 403 截图会被误读成「页面做坏了」。
+    'infra:config:view',
+    'infra:mcp:overview',
+  ],
+};
+
+export const UNIFIED_SEARCH_MOCK = [
+  {
+    groupType: 'CONNECTION',
+    groupLabel: '连接',
+    items: ALL_CONNECTIONS.slice(0, 3).map((row) => ({
+      objectKey: row.connectionId,
+      title: row.displayName,
+      subtitle: row.endpointSummary || '',
+      environment: row.environment,
+      productType: row.productType,
+    })),
+  },
+  {
+    groupType: 'RESOURCE',
+    groupLabel: '资源',
+    items: ALL_RESOURCES.slice(0, 3).map((row) => ({
+      objectKey: row.resourceKey,
+      title: row.resourceName,
+      subtitle: `${row.productType} · ${row.resourceType}`,
+      environment: row.environments[0],
+      productType: row.productType,
+    })),
+  },
+];
+
+export const RECENTS_MOCK = ALL_CONNECTIONS.slice(0, 4).map((row, i) => ({
+  objectType: 'CONNECTION',
+  objectKey: row.connectionId,
+  lastUsedAt: `2026-11-12T2${i}:15:00`,
+  useCount: 12 - i,
+}));
+
+export const SAVED_VIEWS_MOCK = [
+  { id: 1, scope: 'connections', name: '生产 · 待预检', filterJson: '{"environments":["prd"]}', urlFragment: '' },
+  { id: 2, scope: 'connections', name: 'QA 全量', filterJson: '{"environments":["qa"]}', urlFragment: '' },
+];
+
+export const NOW_ISO = NOW;
+
+/**
+ * 资源详情 mock（`GET /resource-locator/{resourceKey}`）。
+ *
+ * 存在的理由：详情抽屉此前在预览里是一片空白（接口返回 null），设计评审看不到
+ * 位置卡、扫描状态与健康随行这三块。这里按真实 VO 形状合成一份，键跟点击的
+ * resourceKey 保持一致，抽屉标题与内容不会打架。
+ */
+export function resourceDetailMock(resourceKey) {
+  const group = ALL_RESOURCES.find((row) => row.resourceKey === resourceKey) || ALL_RESOURCES[0];
+  const aliasFor = (env) => (env === 'prd'
+    ? 'prd-nacos-mysql-2'
+    : env === 'uat' ? 'uat-aliyun-polardb-pg' : 'qa-nacos-mysql-3');
+  const environments = group.environments && group.environments.length ? group.environments : ['qa'];
+  const locations = environments.map((env) => ({
+    resourceKey: `${group.resourceKey}#${env}`,
+    physicalResourceName: group.resourceName,
+    logicalResourceName: group.logicalResourceName,
+    structureVariantId: 'v1',
+    shardPattern: 'PHYSICAL_ONLY',
+    environment: env,
+    providerType: env === 'uat' ? 'ALIYUN' : 'NACOS',
+    productType: group.productType,
+    registrationAlias: aliasFor(env),
+    regionId: env === 'uat' ? 'cn-hangzhou' : 'hz-inner',
+    instanceId: `inst-${env}-1`,
+    instanceName: `${env}-${String(group.productType).toLowerCase()}-1`,
+    parentPath: String(group.productType).includes('SQL') ? 'quote_core' : null,
+    namespaceId: `ns-${env}`,
+    namespace: env,
+    group: env === 'qa' ? 'DATABASE_GROUP' : null,
+    dataId: `${env}-${group.resourceName}.properties`,
+    safeAttributes: { owner: 'infra-team', tier: 'P1' },
+    lastVerifiedAt: '2026-11-12T09:20:00',
+  }));
+  return {
+    resource: group,
+    structureVariants: [{
+      structureVariantId: 'v1',
+      physicalResourceCount: group.physicalResourceCount,
+      environments,
+    }],
+    locations,
+    scanStates: [
+      {
+        sourceKey: 'a'.repeat(64),
+        sourceDisplayName: `${group.productType} · prd`,
+        status: 'SUCCESS',
+        lastAttemptAt: '2026-11-12T22:05:00',
+        lastSuccessAt: '2026-11-12T22:05:00',
+        durationMillis: 1420,
+        resourceCount: group.physicalResourceCount,
+        errorCode: null,
+      },
+      {
+        sourceKey: 'b'.repeat(64),
+        sourceDisplayName: `${group.productType} · uat`,
+        status: 'PARTIAL',
+        lastAttemptAt: '2026-11-12T21:40:00',
+        lastSuccessAt: '2026-11-12T20:10:00',
+        durationMillis: 2600,
+        resourceCount: Math.max(1, group.instanceCount - 1),
+        errorCode: 'SOURCE_PARTIAL',
+      },
+    ],
+    capabilities: {
+      consoleLinkAllowed: true,
+      consoleLinkBlockReason: null,
+      verifyAllowed: true,
+      verifyBlockReason: null,
+      definitionKind: null,
+      panelSupported: false,
+    },
+    locationHealth: locations.map((location) => ({
+      registrationAlias: location.registrationAlias,
+      healthState: location.environment === 'uat' ? 'DEGRADED' : 'HEALTHY',
+      healthReasonText: location.environment === 'uat' ? '只读验证未通过：连接超时' : null,
+      healthNextActionLabel: location.environment === 'uat' ? '重新验证' : null,
+    })),
+  };
+}
+
+/** 表元信息 mock（`/{resourceKey}/table-metadata`）：列、索引、DDL 三段，形状与 VO 一致。 */
+export function tableMetadataMock(resourceKey) {
+  const columns = [
+    ['id', 'bigint', null, null, null, false, 1, false, true, '主键'],
+    ['symbol', 'varchar', 32, null, null, false, null, false, false, '标的代码'],
+    ['trade_time', 'timestamp', null, 3, null, false, null, false, false, '成交时间'],
+    ['side', 'varchar', 8, null, null, false, null, false, false, '买卖方向'],
+    ['price', 'decimal', null, 18, 6, false, null, false, false, '成交价'],
+    ['quantity', 'decimal', null, 18, 4, false, null, false, false, '成交量'],
+    ['account_id', 'varchar', 64, null, null, true, null, false, false, '账户'],
+    ['created_at', 'timestamp', null, 0, null, false, null, false, false, '写入时间'],
+  ].map(([name, type, length, precision, scale, nullable, pk, generated, autoIncrement, comment]) => ({
+    name, type, length, precision, scale, nullable, primaryKeyPosition: pk, generated, autoIncrement, comment,
+  }));
+  const ddl = [
+    'CREATE TABLE `quote_trade_order` (',
+    '  `id` bigint NOT NULL AUTO_INCREMENT,',
+    '  `symbol` varchar(32) NOT NULL,',
+    '  `trade_time` timestamp(3) NOT NULL,',
+    '  `side` varchar(8) NOT NULL,',
+    '  `price` decimal(18,6) NOT NULL,',
+    '  `quantity` decimal(18,4) NOT NULL,',
+    '  `account_id` varchar(64) DEFAULT NULL,',
+    '  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,',
+    '  PRIMARY KEY (`id`),',
+    '  KEY `idx_symbol_time` (`symbol`,`trade_time`)',
+    ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;',
+  ].join('\\n');
+  return {
+    physicalResourceName: String(resourceKey || 'quote_trade_order'),
+    environment: 'prd',
+    providerType: 'NACOS',
+    instanceId: 'inst-prd-1',
+    instanceName: 'prd-mysql-1',
+    parentPath: 'quote_core',
+    inspectedAt: '2026-11-12T20:10:00',
+    tableComment: '成交流水（合成数据）',
+    columns,
+    indexes: [
+      { name: 'PRIMARY', primary: true, unique: true, columns: ['id'], prefixLengths: [null] },
+      { name: 'idx_symbol_time', primary: false, unique: false, columns: ['symbol', 'trade_time'], prefixLengths: [null, null] },
+    ],
+    ddl,
+    ddlSections: null,
+    ddlTruncated: false,
+  };
+}
+
+// ── 服务配置中心（多命名空间 Nacos 配置文件浏览）────────────────────────────
+// 三个命名空间覆盖三种情形：登记过的 qa/prd（配置齐全）、uat（只有 public 分组）、
+// 以及一个「数据面超时」的命名空间——用来把「失败 ≠ 空」这条纪律拍进截图。
+export const CONFIG_NAMESPACES_MOCK = [
+  { namespaceId: 'ns-qa-0001', namespaceName: 'qa', environment: 'qa', configCount: 6, scope: 'REGISTERED' },
+  { namespaceId: 'ns-prd-0002', namespaceName: 'prd', environment: 'prd', configCount: 4, scope: 'REGISTERED' },
+  { namespaceId: 'ns-uat-0003', namespaceName: 'uat', environment: 'uat', configCount: 2, scope: 'REGISTERED' },
+];
+
+const CONFIG_ENTRIES = {
+  'ns-qa-0001': [
+    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2480 },
+    { dataId: 'quote-trade-service.yml', group: 'DEFAULT_GROUP', format: 'YML', publicGroup: true, sizeBytes: 3120 },
+    { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1890 },
+    { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 4530 },
+    { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 980 },
+    { dataId: 'logback-spring.xml', group: 'DEFAULT_GROUP', format: 'XML', publicGroup: true, sizeBytes: 1650 },
+    // 这一条在 uat 里没有对应文件——用来给「未配对」状态取证
+    { dataId: 'unpaired-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 420 },
+  ],
+  'ns-prd-0002': [
+    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2510 },
+    { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1920 },
+    { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 4600 },
+    { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1010 },
+  ],
+  'ns-uat-0003': [
+    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2100 },
+    { dataId: 'feature-flags.json', group: 'DEFAULT_GROUP', format: 'JSON', publicGroup: true, sizeBytes: 620 },
+  ],
+};
+
+export function configEntriesMock(namespaceId) {
+  return CONFIG_ENTRIES[namespaceId] || [];
+}
+
+export function configContentMock(namespaceId, group, dataId) {
+  const entry = configEntriesMock(namespaceId)
+    .find((item) => item.dataId === dataId && item.group === group);
+  const body = [
+    `# ${dataId}  @ ${namespaceId} / ${group}`,
+    '# 这是设计评审用的合成内容，不含真实凭据。',
+    '',
+    'server.port=8080',
+    'server.tomcat.max-threads=200',
+    'spring.datasource.url=jdbc:mysql://mse-qa.example.com:3306/quote',
+    'spring.datasource.username=quote_reader',
+    'spring.datasource.password=******',
+    'quote.cache.ttl-seconds=300',
+    'quote.risk.enabled=true',
+  ].join('\n');
+  return {
+    namespaceId,
+    group,
+    dataId,
+    format: entry ? entry.format : 'PROPERTIES',
+    content: body,
+    sizeBytes: body.length,
+    truncated: false,
+    publicGroup: group === 'DEFAULT_GROUP',
+  };
+}
+
+// 配置对比（跨环境）：两侧内容略有差异，用来给「并排 + 行级高亮」取证。
+export function configDiffMock(leftNamespaceId, leftDataId, rightNamespaceId, rightDataId) {
+  // 缺 rightDataId 且 Data ID 含 'unpaired' 时返回「未配对」——用来给这条状态取证
+  if (!rightDataId && String(leftDataId).includes('unpaired')) {
+    return {
+      paired: false, pairingRule: 'NONE',
+      leftNamespaceId, leftEnvironment: 'qa', leftGroup: 'DEFAULT_GROUP', leftDataId,
+      rightNamespaceId, rightEnvironment: 'uat', rightGroup: 'DEFAULT_GROUP', rightDataId: null,
+      addedLines: 0, removedLines: 0, changedLines: 0, identical: false, truncated: false, lines: [],
+    };
+  }
+  const leftBody = [
+    '# quote-trade-service.properties',
+    'server.port=8080',
+    'quote.cache.ttl-seconds=300',
+    'quote.risk.enabled=true',
+    'quote.risk.threshold=0.85',
+  ].join('\n');
+  const rightBody = [
+    '# quote-trade-service.properties',
+    'server.port=8081',
+    'quote.cache.ttl-seconds=300',
+    'quote.risk.enabled=true',
+    'quote.risk.threshold=0.9',
+    'quote.risk.alert-channel=dingtalk',
+  ].join('\n');
+  const leftLines = leftBody.split('\n');
+  const rightLines = rightBody.split('\n');
+  const lines = [];
+  for (let i = 0; i < Math.max(leftLines.length, rightLines.length); i += 1) {
+    const l = leftLines[i];
+    const r = rightLines[i];
+    if (l === r) {
+      lines.push({ kind: 'SAME', leftNumber: i + 1, rightNumber: i + 1, left: l, right: r });
+    } else if (l !== undefined && r !== undefined) {
+      lines.push({ kind: 'CHANGED', leftNumber: i + 1, rightNumber: i + 1, left: l, right: r });
+    } else if (l !== undefined) {
+      lines.push({ kind: 'REMOVED', leftNumber: i + 1, rightNumber: 0, left: l, right: null });
+    } else {
+      lines.push({ kind: 'ADDED', leftNumber: 0, rightNumber: i + 1, left: null, right: r });
+    }
+  }
+  const changed = lines.filter((x) => x.kind === 'CHANGED').length;
+  const added = lines.filter((x) => x.kind === 'ADDED').length;
+  return {
+    paired: true,
+    pairingRule: 'EXACT',
+    leftNamespaceId,
+    leftEnvironment: 'qa',
+    leftGroup: 'DEFAULT_GROUP',
+    leftDataId,
+    rightNamespaceId,
+    rightEnvironment: 'uat',
+    rightGroup: 'DEFAULT_GROUP',
+    rightDataId: rightDataId || leftDataId,
+    addedLines: added,
+    removedLines: 0,
+    changedLines: changed,
+    identical: changed === 0 && added === 0,
+    truncated: false,
+    lines,
+  };
+}
+
+/**
+ * MCP 工具面的合成数据（2026-11-13）。
+ *
+ * 刻意把三种「值得被看见」的形态都放进来：
+ * ① 一把只读 key（正常）、② 一把 allow-write 的 key（写仍受生产禁令）、
+ * ③ 一把没有 token 的 key（永远 401——面板要说出来，而不是留白）。
+ * 工具面照真实注册表结构，写动作带 BLOCKED_BY_POLICY。
+ */
+export const MCP_OVERVIEW_MOCK = {
+  enabled: true,
+  transport: 'streamable-http',
+  endpoint: '/mcp',
+  protocolVersion: '2024-11-05',
+  serverName: 'infrastructure-console',
+  serverVersion: '2.0.99.RELEASE',
+  productionWrite: 'BLOCKED_BY_POLICY',
+  keys: [
+    {
+      name: 'cursor-readonly',
+      tokenConfigured: true,
+      permissions: ['infra:connection:view', 'infra:resource-locator:view'],
+      allowWrite: false,
+      effectiveAllowWrite: false,
+    },
+    {
+      name: 'ops-bot',
+      tokenConfigured: true,
+      permissions: ['infra:connection:view', 'infra:connection:refresh', 'infra:resource-locator:config'],
+      allowWrite: true,
+      effectiveAllowWrite: true,
+    },
+    {
+      name: 'forgotten-key',
+      tokenConfigured: false,
+      permissions: [],
+      allowWrite: false,
+      effectiveAllowWrite: false,
+    },
+  ],
+  tools: [
+    {
+      name: 'infra_connections',
+      readOnly: false,
+      actions: ['list', 'refresh'],
+      actionPolicy: [
+        { action: 'list', write: false, productionWrite: 'NOT_APPLICABLE' },
+        { action: 'refresh', write: true, productionWrite: 'BLOCKED_BY_POLICY' },
+      ],
+    },
+    {
+      name: 'infra_resources',
+      readOnly: false,
+      actions: ['search', 'refresh-single'],
+      actionPolicy: [
+        { action: 'search', write: false, productionWrite: 'NOT_APPLICABLE' },
+        { action: 'refresh-single', write: true, productionWrite: 'BLOCKED_BY_POLICY' },
+      ],
+    },
+    {
+      name: 'infra_platform_links',
+      readOnly: false,
+      actions: ['list', 'create', 'update', 'delete'],
+      actionPolicy: [
+        { action: 'list', write: false, productionWrite: 'NOT_APPLICABLE' },
+        { action: 'create', write: true, productionWrite: 'BLOCKED_BY_POLICY' },
+        { action: 'update', write: true, productionWrite: 'BLOCKED_BY_POLICY' },
+        { action: 'delete', write: true, productionWrite: 'BLOCKED_BY_POLICY' },
+      ],
+    },
+    {
+      name: 'infra_config_center',
+      readOnly: true,
+      actions: ['list-namespaces', 'list-configs', 'get-config', 'diff'],
+      actionPolicy: [
+        { action: 'list-namespaces', write: false, productionWrite: 'NOT_APPLICABLE' },
+        { action: 'list-configs', write: false, productionWrite: 'NOT_APPLICABLE' },
+        { action: 'get-config', write: false, productionWrite: 'NOT_APPLICABLE' },
+        { action: 'diff', write: false, productionWrite: 'NOT_APPLICABLE' },
+      ],
+    },
+    {
+      name: 'infra_session',
+      readOnly: true,
+      actions: ['session'],
+      actionPolicy: [
+        { action: 'session', write: false, productionWrite: 'NOT_APPLICABLE' },
+      ],
+    },
+  ],
+  summary: { keys: 3, writeKeys: 1, tools: 5, permissions: [] },
+};

@@ -1,0 +1,158 @@
+import type { InfrastructureConnectionVO, InfrastructureExportPreflightCategory } from '../../api/infrastructure';
+
+/**
+ * 连接中心页的纯展示助手（无 React / 无跨模块运行时依赖，仅类型）。
+ * 从 ConnectionsPage 下沉——Phase C 逐页拆分的连接侧第一步，便于单测与复用。
+ */
+export const SECRET_FIELD_PATTERN = /(pass(word|wd)?|secret|token|credential|private.?key)/i;
+export const MASK_PATTERN = /^(?:\*+|\u2022+)$/;
+
+export const PROGRESS_STAGE_LABELS: Record<string, string> = {
+  DISCOVER_SOURCES: '发现来源',
+  LOAD_COORDINATES: '加载坐标',
+  READ_CONTENT: '读取配置',
+  PARSE_AND_CLASSIFY: '解析分类',
+  BUILD_SNAPSHOT: '发布快照',
+  VERIFY: '只读验证',
+};
+
+export const PREFLIGHT_CATEGORIES: InfrastructureExportPreflightCategory[] = [
+  'EXPORTABLE',
+  'METADATA_ONLY',
+  'PRODUCTION_READ_ONLY_CONFIRMATION_REQUIRED',
+  'FORMAT_UNSUPPORTED',
+  'PARSE_FAILED',
+  'PERMISSION_DENIED',
+  'SNAPSHOT_CHANGED',
+];
+
+export const PREFLIGHT_CATEGORY_LABELS: Record<InfrastructureExportPreflightCategory, string> = {
+  EXPORTABLE: '可导出',
+  METADATA_ONLY: '仅安全元数据',
+  PRODUCTION_READ_ONLY_CONFIRMATION_REQUIRED: '生产只读待确认',
+  FORMAT_UNSUPPORTED: '格式不支持',
+  PARSE_FAILED: '解析失败',
+  PERMISSION_DENIED: '权限不足',
+  SNAPSHOT_CHANGED: '快照已变化',
+};
+
+export const selectOptions = <T extends string,>(
+  values: T[],
+  labeler: (value: T) => string = (value) => value,
+) => (
+  values.map((value) => ({ label: labeler(value), value }))
+);
+
+// facets 计数下拉：有服务端计数时显示「label (N)」，无计数（首载/请求失败）回退 options 枚举。
+export const facetSelectOptions = (
+  counts: Record<string, number> | undefined,
+  values: string[],
+  labeler: (value: string) => string = (value) => value,
+) => (counts
+  ? Object.keys(counts).map((value) => ({
+    label: `${labeler(value)} (${counts[value].toLocaleString()})`,
+    value,
+  }))
+  : selectOptions(values, labeler));
+
+export const displayValue = (value: string | null | undefined) => value || '-';
+
+export function revealLabel(field: string) {
+  if (field === 'ro_passwd') return '显示只读密码';
+  if (field === 'password') return '显示密码';
+  if (field === 'apiKey') return '显示 API Key';
+  if (field === 'secretKey') return '显示 Secret Key';
+  if (field === 'token') return '显示 Token';
+  return `显示 ${field}`;
+}
+
+export function copyLabel(format: string) {
+  if (format === 'READ_ONLY_PROPERTIES') return '复制只读 Properties';
+  if (format === 'READ_WRITE_PROPERTIES') return '复制读写 Properties';
+  if (format === 'USERNAME_PASSWORD') return '复制账号密码';
+  if (format === 'CONNECTION_URL') return '复制连接地址';
+  if (format === 'CONNECTION_PROPERTIES') return '复制连接配置';
+  if (format === 'CLIENT_PROPERTIES') return '复制客户端配置';
+  if (format === 'PASSWORD' || format === 'SASL_PASSWORD') return '复制密码';
+  if (format === 'API_KEY') return '复制 API Key';
+  if (format === 'SECRET_KEY') return '复制 Secret Key';
+  return `复制 ${format}`;
+}
+
+export const statusColor = (value: string) => {
+  if (value === 'SUCCESS') return 'success';
+  if (value === 'METADATA_ONLY') return 'processing';
+  if (value === 'ERROR') return 'warning';
+  return 'default';
+};
+
+export const secretStateColor = (value: string) => {
+  if (value === 'AVAILABLE') return 'success';
+  if (value === 'MISSING' || value === 'ENCRYPTED') return 'warning';
+  return 'default';
+};
+
+export const statusAlertType = (value: string): 'success' | 'info' | 'warning' => {
+  if (value === 'SUCCESS') return 'success';
+  if (value === 'METADATA_ONLY') return 'info';
+  return 'warning';
+};
+
+export const connectivityColor = (value: string) => {
+  if (value === 'REACHABLE') return 'success';
+  if (value === 'VERIFYING') return 'processing';
+  if (['AUTH_FAILED', 'UNREACHABLE'].includes(value)) return 'error';
+  if (['PERMISSION_LIMITED', 'POLICY_BLOCKED'].includes(value)) return 'warning';
+  return 'default';
+};
+
+export const accessColor = (value: string) => {
+  if (value === 'READ_WRITE') return 'processing';
+  if (value === 'READ_ONLY') return 'success';
+  if (value === 'QUERY_ONLY') return 'cyan';
+  if (value === 'RESTRICTED') return 'warning';
+  return 'default';
+};
+
+export const credentialStatusColor = (value: string) => {
+  if (value === 'ACTIONABLE') return 'success';
+  if (value === 'ANONYMOUS') return 'success';
+  if (value === 'PENDING_PROOF') return 'processing';
+  if (value === 'POLICY_BLOCKED' || value === 'UNRESOLVED') return 'warning';
+  if (value === 'STALE') return 'warning';
+  if (value === 'EXTERNAL') return 'default';
+  return 'default';
+};
+
+// 只读验证的失败终态（行内诊断展开、「查看失败」筛选与失败计数共用同一口径）。
+export const VERIFICATION_FAILED_CONNECTIVITY_STATUSES = ['AUTH_FAILED', 'UNREACHABLE'];
+
+// 213 批：antd 表格注入列宽（rowSelection columnWidth=44 + expandable 展开图标列 antd6 默认 48）。
+export const ANT_TABLE_INJECTED_COLUMN_WIDTH = 44 + 48;
+
+export const queryFingerprint = (query: Record<string, unknown>) => JSON.stringify(query);
+
+// 214 批审计#13b：结构化分布（前 3 + 其余合并）——供堆叠条编码占比。
+export const distributionSegments = (
+  records: InfrastructureConnectionVO[],
+  valueOf: (record: InfrastructureConnectionVO) => string,
+): Array<{ label: string; count: number }> => {
+  const counts = new Map<string, number>();
+  records.forEach((record) => {
+    const value = valueOf(record);
+    counts.set(value, (counts.get(value) || 0) + 1);
+  });
+  const entries = Array.from(counts.entries()).sort((left, right) => right[1] - left[1]);
+  if (entries.length <= 3) {
+    return entries.map(([label, count]) => ({ label, count }));
+  }
+  const top = entries.slice(0, 3).map(([label, count]) => ({ label, count }));
+  const restCount = entries.slice(3).reduce((sum, [, count]) => sum + count, 0);
+  return [...top, { label: '其他', count: restCount }];
+};
+
+export function createExportRequestId() {
+  return typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `infra-export-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}

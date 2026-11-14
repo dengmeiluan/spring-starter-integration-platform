@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureUserRecentMapper">
+
+    <!-- 显式列映射：infrastructureSqlSessionFactory 未开启 mapUnderscoreToCamelCase，
+         resultType + select * 会让 snake_case 列静默落 null（Task 3 C1 教训，
+         包内先例 UnifiedSearchDocMap / SearchDocMap）。本表六列全部显式声明。 -->
+    <resultMap id="UserRecentMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureUserRecent">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="object_type" property="objectType"/>
+        <result column="object_key" property="objectKey"/>
+        <result column="last_used_at" property="lastUsedAt"/>
+        <result column="use_count" property="useCount"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, user_id, object_type, object_key, last_used_at, use_count
+    </sql>
+
+    <!-- 记录一次取用。冲突时刷新时间戳并累加计数，不追加新行。
+         use_count 取 infra_user_recent.use_count + 1（表上现值），
+         **不是 EXCLUDED.use_count** —— 后者是本次 VALUES 里的常量 1，
+         会把计数每次覆盖回 1，「最近使用」的平局判据就永久失效了。
+         last_used_at 显式写 CURRENT_TIMESTAMP(3)：PG 无 ON UPDATE CURRENT_TIMESTAMP
+         的列级语法，不显式写就会停在插入时刻，用过的东西不会浮到最前面。 -->
+    <insert id="touch">
+        INSERT INTO infra_user_recent
+            (user_id, object_type, object_key, last_used_at, use_count)
+        VALUES (#{userId}, #{objectType}, #{objectKey}, CURRENT_TIMESTAMP(3), 1)
+        ON CONFLICT (user_id, object_type, object_key) DO UPDATE SET
+            last_used_at = CURRENT_TIMESTAMP(3),
+            use_count = infra_user_recent.use_count + 1
+    </insert>
+
+    <!-- 按用户裁尾，只留最新的 keep 行。排序口径与下面 listRecent 逐字相同，
+         否则会裁掉本该在展示范围内的行。子查询限定同一 user_id：
+         漏掉这个条件会用全表的前 keep 行去决定每个用户留谁，等于清空所有人的历史。 -->
+    <delete id="prune">
+        DELETE FROM infra_user_recent
+        WHERE user_id = #{userId}
+          AND id NOT IN (SELECT id FROM infra_user_recent
+                          WHERE user_id = #{userId}
+                          ORDER BY last_used_at DESC, use_count DESC
+                          LIMIT #{keep})
+    </delete>
+
+    <!-- 命令面板空态的「最近使用」分区。
+         三个 WHERE 条件各自对应一个产品口径，缺一不可：
+           user_id      —— 用户维度隔离（漏掉则所有人共用一份历史）
+           last_used_at —— 30 天时间窗（漏掉则「最近」失去边界）
+           object_type  —— 调用者权限白名单，由服务层按权限串裁剪后下推
+                           （漏掉则只有一类权限的用户能枚举另一类对象）
+         objectTypes 非空由调用侧保证：空集合会生成 in () 的非法 SQL。
+         全部 #{} 绑定，无拼接注入面。 -->
+    <select id="listRecent" resultMap="UserRecentMap">
+        select <include refid="BaseColumns"/>
+        from infra_user_recent
+        where user_id = #{userId}
+          and last_used_at &gt;= #{since}
+          and object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        order by last_used_at desc, use_count desc
+        limit #{limit}
+    </select>
+</mapper>

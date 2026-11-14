@@ -1,0 +1,331 @@
+package io.github.dengmeiluan.infra.core;
+
+import io.github.dengmeiluan.infra.model.SourceLocator;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
+
+@Component
+public class InfrastructureConnectionSnapshotCache {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(InfrastructureConnectionSnapshotCache.class);
+
+    private final ConcurrentHashMap<DiscoveryKey, CachedSnapshot> snapshots = new ConcurrentHashMap<>();
+
+    private final InfrastructureConnectionSnapshotStore snapshotStore;
+
+    public InfrastructureConnectionSnapshotCache() {
+        this(InfrastructureConnectionSnapshotStore.noOp());
+    }
+
+    @Autowired
+    public InfrastructureConnectionSnapshotCache(
+            InfrastructureConnectionSnapshotStore snapshotStore) {
+        this.snapshotStore = Objects.requireNonNull(snapshotStore, "snapshotStore");
+    }
+
+    Optional<CachedSnapshot> get(DiscoveryKey key, Instant now) {
+        CachedSnapshot snapshot = snapshots.get(key);
+        if (snapshot == null) {
+            return Optional.empty();
+        }
+        if (!snapshot.getExpiresAt().isAfter(now)) {
+            snapshots.remove(key, snapshot);
+            return Optional.empty();
+        }
+        return Optional.of(snapshot);
+    }
+
+    void put(DiscoveryKey key, CachedSnapshot snapshot) {
+        CachedSnapshot copy = new CachedSnapshot(
+                snapshot.getList(), snapshot.getLocators(), snapshot.getExpiresAt());
+        // B3: 新代际落 L1 即驱逐其他代际条目——publish 后不同筛选条件下的旧代际
+        // 视图不能滞留到 TTL（最长 300s）：旧代际条目不再接收验证写回，
+        // 继续服务就是跨代际不一致。L1 任一时刻只持单一代际。
+        String generation = copy.getList().getSnapshotVersion();
+        snapshots.entrySet().removeIf(entry -> !Objects.equals(
+                generation, entry.getValue().getList().getSnapshotVersion()));
+        snapshots.put(key, copy);
+    }
+
+    Optional<SourceLocator> findLocator(String connectionId, Instant now) {
+        for (Map.Entry<DiscoveryKey, CachedSnapshot> entry : snapshots.entrySet()) {
+            CachedSnapshot snapshot = entry.getValue();
+            if (!snapshot.getExpiresAt().isAfter(now)) {
+                snapshots.remove(entry.getKey(), snapshot);
+                continue;
+            }
+            SourceLocator locator = snapshot.getLocators().get(connectionId);
+            if (locator != null) {
+                return Optional.of(locator);
+            }
+        }
+        return Optional.empty();
+    }
+
+    Optional<CachedSnapshot> findSnapshot(String snapshotVersion, Instant now) {
+        if (snapshotVersion == null || snapshotVersion.trim().isEmpty()) {
+            return Optional.empty();
+        }
+        for (Map.Entry<DiscoveryKey, CachedSnapshot> entry : snapshots.entrySet()) {
+            CachedSnapshot snapshot = entry.getValue();
+            if (!snapshot.getExpiresAt().isAfter(now)) {
+                snapshots.remove(entry.getKey(), snapshot);
+                continue;
+            }
+            if (snapshotVersion.equals(snapshot.getList().getSnapshotVersion())) {
+                return Optional.of(snapshot);
+            }
+        }
+        return Optional.empty();
+    }
+
+    boolean updateVerification(
+            String snapshotVersion,
+            String connectionId,
+            ConnectionVerificationResult result,
+            Instant now) {
+        if (snapshotVersion == null || connectionId == null || result == null || now == null) {
+            return false;
+        }
+        AtomicBoolean updated = new AtomicBoolean();
+        AtomicBoolean generationPresent = new AtomicBoolean();
+        for (DiscoveryKey key : new ArrayList<>(snapshots.keySet())) {
+            snapshots.computeIfPresent(key, (ignored, snapshot) -> {
+                if (!snapshot.getExpiresAt().isAfter(now)) {
+                    return null;
+                }
+                if (!snapshotVersion.equals(snapshot.getList().getSnapshotVersion())) {
+                    return snapshot;
+                }
+                generationPresent.set(true);
+                List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO> records =
+                        new ArrayList<>();
+                boolean found = false;
+                for (io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO record
+                        : snapshot.getList().getRecords()) {
+                    if (connectionId.equals(record.getConnectionId())) {
+                        if (!InfrastructureConnectionVerificationEligibility.isEligible(record)) {
+                            records.add(record);
+                            continue;
+                        }
+                        records.add(record.toBuilder()
+                                .connectivityStatus(result.getConnectivityStatus())
+                                .reasonCode(result.getReasonCode())
+                                .lastVerifiedAt(result.getVerifiedAt())
+                                .latencyMs(result.getLatencyMs())
+                                .verificationOrigin("LIVE")
+                                .verificationReusableUntil(null)
+                                .build());
+                        found = true;
+                    } else {
+                        records.add(record);
+                    }
+                }
+                if (!found) {
+                    return snapshot;
+                }
+                updated.set(true);
+                InfrastructureConnectionListVO list = snapshot.getList();
+                InfrastructureConnectionListVO replacement = new InfrastructureConnectionListVO(
+                        records, list.getOptions(), list.getWarnings(), list.getCacheExpiresAt(),
+                        list.isFromCache(), list.getSnapshotVersion(), list.getLastAttemptAt(),
+                        list.getLastSuccessfulRefreshAt(), list.getSourceStatuses());
+                return new CachedSnapshot(
+                        replacement, snapshot.getLocators(), snapshot.getExpiresAt());
+            });
+        }
+        // B3: 持久化不再以 L1 命中为前提——验证结论是连接的属性而非快照的属性；
+        // mapper 按 connectionId 定位当前 PUBLISHED 行，行不存在时自然 no-op。
+        persistVerification(connectionId, result);
+        if (!updated.get() && !generationPresent.get()) {
+            // 代际不匹配（快照轮换或 L1 已空）：刚写入的是当前 PUBLISHED 代际的行，
+            // L1 持有的同连接视图绕过了这次写入，整体失效强制下次从 DB 重建。
+            invalidateAll();
+        }
+        return updated.get();
+    }
+
+    private void persistVerification(String connectionId, ConnectionVerificationResult result) {
+        try {
+            snapshotStore.updateVerification(connectionId, result);
+        } catch (RuntimeException exception) {
+            // SNAP-07: a durable-store outage must not revoke a live verification
+            // conclusion. Log a safe error code only; never the failure payload.
+            log.error("INFRA_VERIFICATION_PERSISTENCE_FAILED connectionId={}", connectionId);
+        }
+    }
+
+    void invalidate(DiscoveryKey key) {
+        snapshots.remove(key);
+    }
+
+    void invalidateAll() {
+        snapshots.clear();
+    }
+
+    static final class DiscoveryKey {
+        private final List<String> regions;
+        private final List<String> instances;
+        private final List<String> namespaces;
+        private final List<String> groups;
+        private final List<String> categories;
+        private final List<String> productTypes;
+        private final List<String> environments;
+        private final List<String> providerTypes;
+        private final List<String> architectureTypes;
+        private final List<String> accessModes;
+        private final List<String> parseStatuses;
+        private final List<String> connectivityStatuses;
+        private final List<String> exportFormats;
+        private final String keyword;
+
+        DiscoveryKey(List<String> regions,
+                     List<String> instances,
+                     List<String> namespaces,
+                     List<String> groups,
+                     List<String> categories,
+                     List<String> productTypes,
+                     String keyword) {
+            this(regions, instances, namespaces, groups, categories, productTypes,
+                    Collections.emptyList(), Collections.emptyList(), Collections.emptyList(),
+                    Collections.emptyList(), Collections.emptyList(), Collections.emptyList(),
+                    Collections.emptyList(), keyword);
+        }
+
+        DiscoveryKey(List<String> regions,
+                     List<String> instances,
+                     List<String> namespaces,
+                     List<String> groups,
+                     List<String> categories,
+                     List<String> productTypes,
+                     List<String> environments,
+                     List<String> providerTypes,
+                     List<String> architectureTypes,
+                     List<String> accessModes,
+                     List<String> parseStatuses,
+                     List<String> connectivityStatuses,
+                     List<String> exportFormats,
+                     String keyword) {
+            this.regions = normalize(regions);
+            this.instances = normalize(instances);
+            this.namespaces = normalize(namespaces);
+            this.groups = normalize(groups);
+            this.categories = normalize(categories);
+            this.productTypes = normalize(productTypes);
+            this.environments = normalize(environments);
+            this.providerTypes = normalize(providerTypes);
+            this.architectureTypes = normalize(architectureTypes);
+            this.accessModes = normalize(accessModes);
+            this.parseStatuses = normalize(parseStatuses);
+            this.connectivityStatuses = normalize(connectivityStatuses);
+            this.exportFormats = normalize(exportFormats);
+            this.keyword = normalize(keyword);
+        }
+
+        private static List<String> normalize(List<String> values) {
+            if (values == null) {
+                return Collections.emptyList();
+            }
+            List<String> normalized = values.stream()
+                    .filter(Objects::nonNull)
+                    .map(DiscoveryKey::normalize)
+                    .filter(value -> !value.isEmpty())
+                    .distinct()
+                    .sorted()
+                    .collect(Collectors.toList());
+            return Collections.unmodifiableList(new ArrayList<>(normalized));
+        }
+
+        private static String normalize(String value) {
+            return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof DiscoveryKey)) {
+                return false;
+            }
+            DiscoveryKey that = (DiscoveryKey) other;
+            return regions.equals(that.regions)
+                    && instances.equals(that.instances)
+                    && namespaces.equals(that.namespaces)
+                    && groups.equals(that.groups)
+                    && categories.equals(that.categories)
+                    && productTypes.equals(that.productTypes)
+                    && environments.equals(that.environments)
+                    && providerTypes.equals(that.providerTypes)
+                    && architectureTypes.equals(that.architectureTypes)
+                    && accessModes.equals(that.accessModes)
+                    && parseStatuses.equals(that.parseStatuses)
+                    && connectivityStatuses.equals(that.connectivityStatuses)
+                    && exportFormats.equals(that.exportFormats)
+                    && keyword.equals(that.keyword);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(regions, instances, namespaces, groups, categories, productTypes,
+                    environments, providerTypes, architectureTypes, accessModes, parseStatuses,
+                    connectivityStatuses, exportFormats, keyword);
+        }
+
+    }
+
+    static final class CachedSnapshot {
+        private final InfrastructureConnectionListVO list;
+        private final Map<String, SourceLocator> locators;
+        private final Instant expiresAt;
+
+        CachedSnapshot(InfrastructureConnectionListVO list,
+                       Map<String, SourceLocator> locators,
+                       Instant expiresAt) {
+            this.list = new InfrastructureConnectionListVO(
+                    list.getRecords(), list.getOptions(), list.getWarnings(),
+                    list.getCacheExpiresAt(), list.isFromCache(), list.getSnapshotVersion(),
+                    list.getLastAttemptAt(), list.getLastSuccessfulRefreshAt(),
+                    list.getSourceStatuses());
+            this.locators = Collections.unmodifiableMap(new LinkedHashMap<>(
+                    locators == null ? Collections.emptyMap() : locators));
+            this.expiresAt = expiresAt;
+        }
+
+        InfrastructureConnectionListVO getList() {
+            return list;
+        }
+
+        Map<String, SourceLocator> getLocators() {
+            return locators;
+        }
+
+        Instant getExpiresAt() {
+            return expiresAt;
+        }
+
+        @Override
+        public String toString() {
+            return "CachedSnapshot(list=" + list
+                    + ", locators=" + locators
+                    + ", expiresAt=" + expiresAt + ")";
+        }
+    }
+}

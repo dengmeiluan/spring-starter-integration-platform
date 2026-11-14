@@ -1,0 +1,123 @@
+# CI —— 全绿的四层：后端测试 / 前端契约测试 + 生产构建 / MCP 工具契约 parity / 产物卫生
+#
+# 2026-11-13 开源化之后，后端 mvn 构建**不再依赖任何私有仓库**（父 POM 是
+# spring-boot-starter-parent:2.7.18，来自 Maven Central），因此后端测试也可以在公共
+# runner 上跑。此前这一层只能在内部跑，CI 只覆盖前端 + MCP parity——那是开源化的直接代价。
+name: CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (mvn test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: infrastructure-spring-boot-starter/console/package-lock.json
+      # 后端构建在 process-resources 阶段校验 console 产物必须存在（防打出无 console 的空 jar），
+      # 所以先出产物、再 `console.build.skip=true` 跑测试，避免同一套 vite 构建跑两遍。
+      - name: Console assets (required by backend build)
+        run: |
+          cd console
+          npm ci
+          npm run build
+      - name: Tests
+        run: mvn -B clean test "-Dconsole.build.skip=true"
+
+  console:
+    name: Console (contract tests + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter/console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install
+        run: npm ci
+      - name: Contract tests
+        run: node --test tests/*.test.ts
+      - name: Production build
+        run: npm run build
+
+  mcp-parity:
+    name: MCP tool-contract parity
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter/mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Tool contract parity (declared == dispatchable == documented)
+        run: node --test tests/toolContract.test.mjs
+
+  jar-contract:
+    name: Jar contract (no fat jar, classes present)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Package
+        run: mvn -B clean package -DskipTests
+      # 库 jar 一旦被 repackage，类会进 BOOT-INF/classes/，宿主 `<dependency>` 引入后
+      # 一个类都找不到。这条在 CI 里守着，比靠人眼看 pom 可靠。
+      - name: Assert no BOOT-INF in the library jar
+        run: |
+          JAR=target/infrastructure-spring-boot-starter-*.jar
+          COUNT=$(unzip -l $JAR | grep -c "BOOT-INF/" || true)
+          echo "BOOT-INF entries: $COUNT"
+          test "$COUNT" = "0"
+      - name: Assert key classes and resources are packaged
+        run: |
+          JAR=target/infrastructure-spring-boot-starter-*.jar
+          unzip -l $JAR > /tmp/jar.txt
+          for entry in \
+            "META-INF/spring.factories" \
+            "io/github/dengmeiluan/infra/spi/InfrastructureSecurityContext.class" \
+            "io/github/dengmeiluan/infra/mcp/McpProductionGuard.class" \
+            "mapper/infrastructure/" \
+            "static/infrastructure-console/index.html" ; do
+            grep -q "$entry" /tmp/jar.txt || { echo "::error::jar 缺少 $entry"; exit 1; }
+          done
+
+  verify-hooks:
+    name: Verify no forbidden artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No screenshots / archives / credential files tracked
+        run: |
+          if git ls-files | grep -Ei '\.(png|jpe?g|gif|zip|7z|pem|p12|jks)$'; then
+            echo "::error::检出禁止入库的二进制/凭据文件（见 .gitignore 与 .githooks）"
+            exit 1
+          fi

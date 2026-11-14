@@ -1,0 +1,1074 @@
+.infrastructure-resource-locator.page-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  /* 2026-09-02 沉到底对齐连接中心（2.0.46 同款 100vh-74 公式）：此前面板按内容
+     自然高（实测 627px）+ overflow:hidden，把 scroll.y 已算满视口的表格区裁掉
+     190px+——「表格空间太小/主次不分」的主因。40 头+20 上+6 下=66 同连接中心。 */
+  height: calc(100vh - var(--infra-shell-budget));
+  min-height: 400px;
+  overflow: hidden;
+}
+
+.infra-resource-toolbar {
+  flex: 0 0 auto;
+  /* 2026-09-01 布局重排（用户「无美感」反馈）：center 对齐让动作按钮组与筛选
+     流同一视觉中线，不再右上悬空 */
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+
+/* 审计（2026-09-04 用户「顶部尽量紧凑」）：theme.css .toolbar 基类 margin-bottom
+   16px 会插在工具行与横幅插槽之间（横幅悬空 16px）——页域 (0,2,0) 覆盖 8px
+   （.infra-resource-toolbar 单类与 .toolbar 同特异性会被 theme.css 后序压掉，
+   1920 真机实测），横幅与表格间距由 strip margin 承担 */
+.infrastructure-resource-locator .infra-resource-toolbar {
+  margin-bottom: 8px;
+}
+
+.infrastructure-resource-locator .infra-notice-strip {
+  margin-bottom: 8px;
+}
+
+.infra-resource-active-filters {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.infra-resource-active-filters > .ant-space {
+  flex: 1 1 auto;
+}
+
+.infra-resource-toolbar > .ant-space {
+  flex: 0 0 auto;
+  /* 二百五十四批二改：全线左对齐顺排（行尾锚定的 margin-left:auto 会在换行行
+     制造随机空洞——用户实报「零零散散没有审美」）；组间用分隔线表达分组 */
+  max-width: 100%;
+}
+
+/* 二百五十四批二改：工具栏两行（查询行/控件行）的行内节奏统一 10px */
+.infra-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 工具栏分组分隔线：查询组 | 动作组 | 视图组 三簇的视觉边界 */
+.infra-toolbar-divider {
+  align-self: stretch;
+  width: 1px;
+  background: var(--qh-border);
+}
+
+/* 二百五十四批二改：视图组（密度/列设置/导出）并入筛选流——不参与弹性均分 */
+.infra-resource-filters > .infra-view-controls,
+.infra-resource-toolbar > .infra-view-controls {
+  flex: 0 0 auto;
+}
+
+/* 二百五十四批二改：「更多筛选」弹层（环境/产品/资源类型/结构状态四筛选）——2×2 栅格 */
+.infra-resource-more-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 460px;
+}
+
+/* 二百六十五批：激活态可视化——计数之外主色描边提示「有筛选藏在弹层里生效」 */
+.infra-resource-filters > .infra-more-filters-active {
+  color: var(--qh-primary);
+  border-color: var(--qh-primary);
+}
+
+/* 二百七十二批（265 深化定稿）：弹层底部已选摘要条——跨双栏实时预览激活值全文
+   +一键清空；标题（按钮内嵌摘要）截断时这里是全文出口 */
+.infra-more-filters-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--qh-border);
+  padding-top: 8px;
+}
+
+.infra-more-filters-foot-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+}
+
+.infra-more-filters-clear {
+  flex: 0 0 auto;
+  padding: 0;
+}
+
+.infra-resource-filters {
+  /* 筛选流真 flex 容器化（此前无 display，Select 依 inline-block 自然流——
+     「结构状态」孤行与基线不齐的根源）：等宽筛选 + 垂直中线 + 8px 栅格 */
+  display: flex;
+  /* basis 0：容器占动作组以外的全部行宽（basis auto 的内容宽会把动作组挤到
+     第二行），内部筛选再按 flex 均分/换行 */
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  align-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.infra-resource-filters > .ant-select {
+  /* 弹性均分：一行装不下时自然换行等分，不再产生孤行 */
+  flex: 1 1 140px;
+  width: auto;
+}
+
+.infra-match-mode-tag {
+  margin-inline-end: 8px;
+  align-self: center;
+}
+
+.infra-resource-filters .infra-locator-search .ant-select {
+  flex: 0 0 96px;
+  width: 96px;
+}
+
+/* Task 14：共享 SearchBox（.infra-search-box）是搜索组的弹性主项（内部 AutoComplete
+   由 .infra-search-box-input 规则填满）；原 .ant-select-auto-complete / .ant-input-search
+   规则随旧输入形态退役 */
+.infra-resource-filters .infra-locator-search .infra-search-box {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 2026-09-03 统计行并入标题行：家族筛选 chips 右置（stats 之后 margin-auto），
+   窄屏 flex-wrap 自动换行降级；原 .infra-resource-summary-line 独立行删除。
+   审计#3：本行与 .infra-heading-stats 双 margin-left:auto 平分剩余空间——
+   stats 悬在行中、chips 贴右缘中间大空洞，与「同簇」注释相反。删本条 auto，
+   stats 的 auto 把整簇推右，chips 紧跟其后 */
+.infrastructure-resource-locator .infra-heading-chip-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  /* 2026-09-03 对齐标题行 baseline（父级 align-items:baseline，chip 有边框
+     天然基线偏移 2px——align-self:center 拉回与 stats 同中线） */
+  align-self: center;
+}
+/* 审计#3：无漂移平文此前无任何 CSS 定义——裸 span 与相邻 chip 字号/颜色/
+   数字变体全不一致（12px secondary + tabular-nums 与 heading-stats 同源） */
+.infrastructure-resource-locator .infra-heading-drift-plain {
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 多源筛选弹层：每个来源一行可勾选（aria-pressed），激活态软蓝 */
+.infra-source-filter-list { display: flex; flex-direction: column; gap: 2px; min-width: 230px; max-width: 300px; }
+.infra-source-filter-row { display: flex; flex-direction: column; }
+.infra-source-filter-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 5px 8px; border: 0; border-radius: var(--infra-radius-lg); background: transparent; color: inherit;
+  font-size: 12px; text-align: left; cursor: pointer;
+}
+.infra-source-filter-item:hover { background: var(--qh-fill-secondary); }
+.infra-source-filter-item.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); font-weight: 600; }
+.infra-source-filter-count { color: var(--qh-text-secondary); font-variant-numeric: tabular-nums; }
+/* 来源约定摘要：优先级/条目/关键字模式与规则数；契约复制常显（触屏无 hover） */
+.infra-source-filter-meta { display: flex; align-items: center; gap: 4px; padding: 0 4px 5px 8px; }
+.infra-source-filter-rule {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums;
+}
+.infra-source-filter-copy {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; flex: 0 0 auto; border: 0; border-radius: var(--infra-radius-lg);
+  background: transparent; color: var(--qh-text-tertiary); font-size: 12px; cursor: pointer;
+}
+.infra-source-filter-copy:hover { background: var(--qh-fill-secondary); color: var(--qh-text); }
+.infra-source-filter-clear {
+  padding: 5px 8px; border: 0; background: transparent; color: var(--qh-primary);
+  font-size: 12px; text-align: left; cursor: pointer;
+}
+.infra-source-filter-note { padding: 6px 8px 2px; font-size: 11px; color: var(--qh-text-tertiary); }
+/* 空态里的来源范围句：说明“没有”只在所选来源内成立，并给一键清除 */
+.infra-resource-empty-source { font-size: 12px; color: var(--qh-text-tertiary); }
+
+/* 215 批（#13d）：标题行目录覆盖度微条——「已扫 X/Y」迷你进度条（64×4 轨道），
+   嵌在 heading-stats 数字簇尾；warn=有失败来源 amber（红色只留给真异常，
+   214 批同款语义收口）。轨道 fill-secondary、填充主色低透明（41 轮条形同源），
+   纯 CSS 变量级联随主题（69 轮纪律：零 JS 参与换肤） */
+.infra-heading-coverage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+  border-radius: var(--infra-radius-md);
+  cursor: help;
+  outline: none;
+}
+.infra-heading-coverage:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 1px;
+}
+.infra-heading-coverage-track {
+  display: inline-block;
+  width: 64px;
+  height: 4px;
+  border-radius: var(--infra-radius-sm);
+  background: var(--qh-fill-secondary);
+  overflow: hidden;
+}
+.infra-heading-coverage-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--infra-radius-sm);
+  background: var(--qh-primary);
+  opacity: 0.75;
+}
+.infra-heading-coverage.is-warn .infra-heading-coverage-fill {
+  background: var(--qh-warning);
+}
+.infra-heading-coverage-label {
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 坐标台（2026-11-13）：家族/来源 chip 退成「安静的索引标签」——无边框、无底色，
+   只在悬停与激活态显形。页头右侧因此不再出现一条由描边胶囊构成的栅格，
+   身份（标题）重新成为页头唯一的主元素。 */
+.infra-resource-summary-chip {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--qh-text-secondary);
+  border-radius: var(--infra-radius-lg);
+  padding: 2px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.infra-resource-summary-chip:hover {
+  border-color: var(--qh-border-secondary);
+  color: var(--qh-text);
+  background: var(--qh-fill-quaternary);
+}
+
+/* 激活态回执：chip 点击即写入筛选，但此前"已生效"没有任何视觉反馈，
+   也看不出可再点一次取消（aria-pressed 同步供读屏）。
+   --warn 变体激活时保持警告色语义（否则被通用 is-active 覆盖成主题蓝） */
+.infra-resource-summary-chip.is-active {
+  background: var(--qh-primary-bg);
+  border-color: var(--qh-primary);
+  color: var(--qh-primary);
+}
+
+.infra-resource-summary-chip--warn.is-active,
+.infra-resource-summary-chip--warn:hover.is-active {
+  background: var(--qh-warning-bg);
+  border-color: var(--qh-warning-border);
+  color: var(--qh-warning);
+}
+
+/* 字段关键词过滤到 0 条的空态行（结构与字段搜索框同一节奏） */
+.infra-structure-no-match {
+  display: block;
+  padding: 8px 2px;
+}
+
+.infra-resource-summary-chip--warn,
+.infra-resource-summary-chip--warn:hover {
+  border-color: var(--qh-warning-border, var(--qh-warning));
+  color: var(--qh-warning);
+}
+
+/* 坐标台：资源类型/产品是分类字段，用文字不用胶囊——徽标只留给环境/结构状态 */
+.infra-resource-kind {
+  font-size: 12.5px;
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.infra-resource-name-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.infra-resource-name-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.infra-resource-name-line > .ant-typography {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.infra-resource-name-copy {
+  flex: 0 0 auto;
+  color: var(--qh-text);
+  font-size: 11px;
+  padding: 0 2px;
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback);
+}
+
+.infra-resource-name-cell:hover .infra-resource-name-copy {
+  opacity: 0.68;
+}
+
+/* 提一级父选择器与 :hover 0.68 规则同特异性，靠源顺序取胜——不再压 !important */
+.infra-resource-name-cell .infra-resource-name-copy:hover {
+  opacity: 1;
+  color: var(--qh-primary);
+}
+
+/* 213 批审计#15：触屏/无 hover 设备兜底（连接中心同款）——否则复制入口完全不可见 */
+@media (hover: none) {
+  .infra-resource-name-copy {
+    opacity: 1;
+  }
+}
+
+/* Task 14：关键词命中高亮——HighlightText 的 <mark> 承接原 matched 段视觉
+   （主题色 + 粗体），重置浏览器默认黄底，不破坏表格行高节奏。
+   Task 15：选择器挂两页共享的 .infrastructure-table 容器（连接中心与
+   资源中心两处 Table 均带该类，同一条规则，真同款视觉） */
+.infrastructure-table mark {
+  padding: 0;
+  color: var(--qh-primary);
+  background: transparent;
+  font-weight: 700;
+}
+
+/* 二百四十四批：结果内查找的命中游标当前行（es .hit-cur 对位，行级描边）——
+   主色淡染 + 行首 2px 主色边，hover/选中态之外只属于游标；!important 压
+   antd 行底色（fixed 列 color-mix 行底色链路，1440 轮教训：同特异性后序会被压） */
+.tr.infra-hit-cur > td {
+  background: color-mix(in srgb, var(--qh-primary) 7%, transparent) !important;
+}
+.tr.infra-hit-cur > td:first-child {
+  box-shadow: inset 2px 0 0 var(--qh-primary);
+}
+
+/* 二百四十四批表底聚合条规则组随 254 批 tfoot 删除移入分页行（.infra-pager-agg） */
+
+/* 名称 cell 第二行：副标题 + badges 内联为一行，行高从 103px 压回 ~62px（修复列表可视行数过少） */
+.infra-resource-name-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.infra-resource-name-meta > .ant-typography {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.infra-resource-name-badges {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.infra-resource-env-tag {
+  margin-inline-end: 0;
+}
+
+/* 1.0.10：表格空态承载引导叙事（emptyResultGuidance + 行动按钮在 emptyText 位） */
+.infra-resource-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 0 6px;
+  font-size: 12px;
+  color: var(--qh-text-tertiary);
+}
+
+/* 坐标台：空态与失败态的统一规格在 polish.css（antd Result / Empty 全局）；
+   抽屉不再单独覆盖——同一套空态语言只该有一处定义。 */
+
+.infra-resource-alert {
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+}
+
+.infra-refresh-progress {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--qh-border);
+}
+
+.infra-refresh-source-result-list {
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+@media (max-width: 640px) {
+  .infra-refresh-progress-heading {
+    flex-direction: column;
+  }
+
+  .infra-refresh-progress-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* 搜索组定宽 380px 不收缩（polish.css 后导入同特异性），390 实测整框溢出面板
+     ——窄档以页域前缀压过，改满行弹性 */
+  .infrastructure-resource-locator .infra-resource-filters .infra-locator-search {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  /* 390 下首列（~240px）与右冻结操作列（110px）都 sticky 会互相覆盖，把「查看定位」
+     盖到只剩「定位」——窄档只钉操作列，名称列随内容横滚 */
+  .infra-resource-table .ant-table-cell-fix-start {
+    position: static !important;
+  }
+  .infra-resource-table .ant-table-cell-fix-start-shadow {
+    box-shadow: none !important;
+  }
+}
+
+.infra-resource-table {
+  flex: 1 1 auto;
+  min-height: 0;
+  /* 2.0.19：回到顶部悬浮钮的定位锚（absolute 右下角） */
+  position: relative;
+}
+
+/* 行点击开详情的指针态（资源表 onRow 自 1.0.x 已有，补视觉）。
+   2.0.53：virtual 模式行是 div.ant-table-row（非 tr），选择器双形态兜底。 */
+.infra-resource-table .ant-table-tbody > tr,
+.infra-resource-table .ant-table-tbody-virtual .ant-table-row {
+  cursor: pointer;
+}
+
+/* Task 14：独立分页器（Task 13 连接中心 .connection-table-pager 同款视觉）——
+   不再作为 Table 内嵌属性；高度预算由 calculateLocatorTableScrollHeight 的
+   64px 预留（分页器 48px + 间距 16px）覆盖。
+   二百五十四批（紧凑化）：聚合统计并入本行左位（用户实报底部统计占行），
+   表底 tfoot 删除——预留实测无 .ant-table-summary 时自动回落 64。 */
+.infra-resource-table-pager {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 6px 12px 4px;
+  border-top: 1px solid var(--qh-border-secondary);
+}
+
+/* 聚合统计文本（原 tfoot .infra-agg-row 的行内化形态）：mono+弱化色与数据行分层 */
+.infra-pager-agg {
+  font-family: var(--infra-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--infra-text-tertiary);
+}
+
+
+.infra-resource-table-pager .ant-pagination {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  margin: 10px 0 4px;
+}
+
+.infra-resource-table .ant-table-body {
+  min-height: min(320px, calc(100vh - 390px));
+}
+
+.infrastructure-resource-locator
+  .infra-resource-table.ant-table-wrapper
+  .ant-table-thead > tr > th.ant-table-cell[class*='ant-table-cell-fix-'],
+.infrastructure-resource-locator
+  .infra-resource-table.ant-table-wrapper
+  .ant-table-tbody > tr > td.ant-table-cell[class*='ant-table-cell-fix-'],
+.infrastructure-resource-locator
+  .infra-resource-table.ant-table-wrapper
+  .ant-table-tbody-virtual .ant-table-row > .ant-table-cell[class*='ant-table-cell-fix-'] {
+  background-color: var(--row-bg, var(--qh-table-fixed-bg)) !important;
+  background-image: none !important;
+}
+
+/* 行底单一来源（与连接中心同构，2026-11-12）：--row-bg 在行上声明一次，滚动格与
+   右侧固定操作列同读；选中态用软青而不是偶行底色，选中集合才可扫。
+   仪表台（2026-11-12 第二轮）：偶行仍显式声明 --row-bg（单一来源架构不变），
+   取值回到 surface——斑马块退役，行分隔交给数据格底部 1px 刻度线。 */
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row { --row-bg: var(--qh-card-bg); }
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row:nth-child(even) { --row-bg: var(--qh-card-bg); }
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row:hover { --row-bg: var(--qh-row-hover-bg); }
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infra-resource-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 8%, transparent); }
+[data-theme='dark'] .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infra-resource-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 12%, transparent); }
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row > td {
+  background-color: var(--row-bg);
+}
+
+/* 微信扁平：表头底色不分冻结/普通（antd 普通表头 rgba(0,0,0,.04) vs 冻结格白
+   在首列边界形成一道竖缝）；悬停也统一到 muted，冻结格不能透出滚动内容仍用
+   !important 保不透明。 */
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table-thead > tr > th {
+  background: var(--qh-card-bg);
+}
+/* 悬停/选中都由 --row-bg 供给（固定格读同一变量），这里只保留虚拟滚动兜底——
+   虚拟行是 div，没有 tr 行变量。 */
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table-tbody-virtual .ant-table-row:hover > .ant-table-cell {
+  background-color: var(--qh-muted-bg);
+}
+.infrastructure-resource-locator
+  .infra-resource-table.ant-table-wrapper
+  .ant-table-tbody-virtual .ant-table-row:hover > .ant-table-cell[class*='ant-table-cell-fix-'] {
+  background-color: var(--qh-muted-bg) !important;
+}
+/* 冻结首列跟随行变量：固定底改为 var(--row-bg) 兜底，斑马/选中/悬停不再断带。 */
+
+.infrastructure-resource-locator
+  .infra-resource-table-empty.ant-table-wrapper
+  .ant-table-thead > tr > th.ant-table-cell-fix-end-shadow {
+  inset-inline-end: 0 !important;
+}
+
+.infra-structure-tag-action {
+  cursor: pointer;
+}
+
+.infra-structure-tag-action:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+}
+
+.infra-resource-skeleton {
+  flex: 1 1 auto;
+  min-height: 360px;
+  padding: 16px;
+  border-block: 1px solid var(--qh-border);
+  background: var(--qh-muted-bg);
+}
+
+/* 2.0.53 修：虚拟行是 div 无 td，选中高亮需双形态；原生行底已由 --row-bg
+   统一供给（软蓝），这里只保留虚拟模式兜底。 */
+.infra-resource-table .ant-table-tbody-virtual .ant-table-row.infra-resource-row-selected > .ant-table-cell {
+  background: var(--qh-muted-bg) !important;
+}
+
+/* 生产行标识只标行首格：挂全体子单元格会变成"每列之间一条红杠"且内容右移 3px 错位 */
+.infra-resource-row-production > td:first-child,
+.infra-resource-table .ant-table-tbody-virtual .ant-table-row.infra-resource-row-production > .ant-table-cell:first-child {
+  border-left: 3px solid var(--qh-error);
+}
+
+/* 审计#1：资源表行有 tabIndex:0 且 Enter/Space 可激活，但焦点环规则
+   （connections.css .infrastructure-table-row:focus-visible > td）在 virtual 模式
+   永不命中——行是 div 无 td，Tab 走到行上「看不出焦点」，键盘激活失去可视锚点。
+   照 349-352 selected 双形态补 div 形态 */
+.infra-resource-table .ant-table-tbody-virtual .ant-table-row:focus-visible > .ant-table-cell {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -2px;
+}
+
+/* 审计#8：时间列 tabular-nums——small 字号下逐行宽度微抖，纵向扫「最近发现」列
+   易跳字；数据行级统一设置，与 summary chips 的 tabular 口径对齐 */
+.infra-resource-table .ant-table-tbody > tr > td,
+.infra-resource-table .ant-table-tbody-virtual .ant-table-row > .ant-table-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.infra-resource-row-production > td,
+.infra-resource-table .ant-table-tbody-virtual .ant-table-row.infra-resource-row-production > .ant-table-cell {
+  opacity: 0.92;
+}
+
+.infra-resource-drawer .ant-drawer-content {
+  background: var(--qh-panel-bg);
+  backdrop-filter: blur(8px);
+}
+
+.infra-resource-drawer .ant-drawer-header,
+.infra-resource-drawer .ant-drawer-body {
+  border-color: var(--qh-border);
+}
+
+.infra-resource-drawer .ant-drawer-body {
+  padding: 16px;
+}
+
+.infra-resource-drawer .ant-drawer-content-wrapper {
+  max-width: 100vw;
+}
+
+/* 坐标台（2026-11-13）：资源抽屉头与连接抽屉同构——等宽 15px 名字 + 徽标行，
+   关闭钮归位到行尾（见 detail-drawer.css 的 header-title 反向规则）。 */
+.infra-resource-drawer .ant-drawer-header {
+  padding: 16px 24px 14px;
+  border-bottom: 1px solid var(--qh-border);
+}
+.infra-resource-drawer .ant-drawer-header-title {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 12px;
+}
+.infra-resource-drawer .ant-drawer-close {
+  margin: 0;
+  color: var(--qh-text-tertiary);
+}
+
+.infra-resource-drawer-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.infra-resource-drawer-name {
+  display: inline-block;
+  max-width: min(560px, 58vw);
+  overflow: hidden;
+  font-family: var(--qh-mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.infra-resource-drawer-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.infra-resource-drawer-badges .ant-tag {
+  margin-inline-end: 0;
+}
+
+.infra-detail-stack,
+.infra-location-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 位置段不再自带卡片底：软底由内部 KV 分区承担，避免卡中卡的同一灰面叠两层 */
+/* 同构族标记（坐标台 2026-11-13）：同一结构在 N 个环境一致的提示。
+   弱色等宽、不抢环境徽标——它是注解，不是状态。 */
+.infra-location-twin-badge {
+  margin-left: 2px;
+  color: var(--qh-text-tertiary);
+  font-family: var(--qh-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.infra-location-actions {
+  margin-top: 2px;
+}
+.infra-metadata-location {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.infra-metadata-location .infrastructure-detail-list {
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.infra-metadata-location .infrastructure-detail-list > div {
+  grid-template-columns: 88px minmax(0, 1fr);
+  border-bottom: 0;
+}
+.infra-metadata-location .infrastructure-detail-list dt,
+.infra-metadata-location .infrastructure-detail-list dd {
+  padding: 3px 0;
+}
+.infra-metadata-location .infrastructure-detail-list dt {
+  color: var(--qh-text-secondary);
+  background: transparent;
+  font-size: 12px;
+}
+.infra-metadata-location .infrastructure-detail-list dd {
+  color: var(--qh-text);
+  font-size: 13px;
+}
+
+/* 1.0.10：所在库/同库表 chip 可点击直达——键盘用户同权：焦点环 + hover 同款反馈 */
+.infra-parent-db-link {
+  cursor: pointer;
+}
+
+.infra-parent-db-link:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+}
+
+.infra-parent-db-link:hover {
+  color: var(--qh-primary);
+  border-color: var(--qh-primary);
+}
+
+/* 库详情「包含表」：索引栅格（原先 flex + 4px 间距读成一串连写的名字）。
+   每项等宽两列起，长名省略；行距 6px——这是目录，不是句子。 */
+.infra-database-tables-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 2px 18px;
+  padding: 4px 0 2px;
+}
+
+.infra-database-tables-list .infra-database-table-link {
+  justify-content: flex-start;
+  height: 24px;
+  padding: 0;
+  overflow: hidden;
+  color: var(--qh-text);
+  font-family: var(--infra-font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.infra-database-tables-list .infra-database-table-link:hover {
+  color: var(--qh-primary);
+}
+
+@media (max-width: 900px) {
+  .infra-page-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .infra-resource-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .infra-resource-toolbar > .ant-space {
+    justify-content: flex-start;
+    /* 窄视口换行后动作组左对齐：清掉行尾锚定的 margin-left:auto */
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .infra-resource-filters .ant-select {
+    width: min(100%, 240px);
+  }
+
+  .infra-detail-summary-band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .infra-detail-summary-band > div:nth-child(2) {
+    border-right: 0;
+  }
+
+  .infra-detail-summary-band > div:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--qh-border);
+  }
+
+  .infra-drawer-section-heading {
+    flex-direction: column;
+  }
+
+  .infra-location-filters {
+    width: 100%;
+  }
+
+  .infra-source-metadata-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .infra-resource-filters .ant-select,
+  .infra-location-filters .ant-select {
+    width: 100%;
+  }
+}
+
+.infra-locator-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 48px 16px 32px;
+  text-align: center;
+}
+.infra-locator-hero-title { margin: 0; color: var(--qh-text); font-size: 18px; font-weight: 600; }
+.infra-locator-hero-subtitle { margin: 0; color: var(--qh-text-secondary); font-size: 13px; }
+.infra-locator-hero-types { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
+.infra-locator-hero-label { color: var(--qh-text-secondary); font-size: 12px; }
+.infra-locator-hero-chip {
+  border: 1px solid var(--qh-border);
+  background: var(--qh-muted-bg);
+  color: var(--qh-text);
+  border-radius: var(--infra-radius-lg);
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.infra-locator-hero-chip:hover { border-color: var(--qh-primary); color: var(--qh-primary); }
+
+
+/* Plan2-D2 结构预览：纵向列表（字段名等宽+类型灰后缀+主键/索引角标），表格视图为开关备选 */
+/* 结构预览（字段清单）：坐标台——字段是「行」，不是「卡片」。
+   原先每个字段一张描边圆角卡，8 个字段叠成卡片流；改为发丝刻度行 + 等宽字段名。 */
+.infra-structure-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-height: 300px;
+  overflow-y: auto;
+  border-top: 1px solid var(--qh-border);
+}
+.infra-structure-preview-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--qh-fill);
+  border-radius: 0;
+  background: transparent;
+}
+.infra-structure-preview-row:hover {
+  background: var(--qh-row-hover-bg);
+}
+.infra-structure-preview-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.infra-structure-preview-type {
+  font-family: var(--qh-mono);
+  font-size: 11.5px;
+  color: var(--qh-text-secondary);
+}
+.infra-structure-preview-comment {
+  font-size: 11px;
+  padding-left: 2px;
+  color: var(--qh-text-tertiary);
+}
+
+/* T10 凭据失败清单：空态回答「为什么什么都没有」；持续失败红边（单行规则省行数预算） */
+.infra-credential-failures { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.infra-credential-failure { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; padding: 4px 8px; border: 1px solid var(--qh-border-secondary); border-radius: var(--infra-radius-lg); }
+.infra-credential-failure.is-persistent { border-color: var(--qh-error); }
+.infra-credential-failure > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.infra-credential-failure-source { font-family: var(--qh-mono); flex: 0 1 auto; }
+.infra-credential-failure-reason { flex: 1 1 auto; }
+.infra-credential-failure-hint { flex: 0 0 auto; opacity: 0.62; }
+
+/* 2026-09-02 表格区恒撑满面板剩余高（沉到底）：行少时表格框仍占满主区域
+   （内容顶部对齐，框内余白在表格边框内）——主次分明，消灭面板级死区 */
+.infrastructure-resource-locator .infra-resource-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 记忆性 #6（2026-09-04）：资源中心密度/列设置控件行——复用连接中心控件行规格，
+   页域只补与 LoadingTopline 的呼吸间距 */
+
+/* 第三十三轮（2026-09-06）：资源页列宽拖拽手柄（连接中心同款 affordance，
+   页域前缀区分；virtual 虚拟滚动下表头仍是普通 colgroup，拖拽行为一致。
+   二百四十六批：不得设 position:relative——会压过 antd 冻结列的 sticky 规则
+   （表头冻结失效、横滚割裂）；.ant-table-cell 自带 relative 已可锚定手柄。 */
+.infrastructure-resource-locator .ant-table-thead th[data-resizable]::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 20%;
+  height: 60%;
+  width: 5px;
+  cursor: col-resize;
+  border-right: 2px solid transparent;
+}
+.infrastructure-resource-locator .ant-table-thead th[data-resizable]:hover::after {
+  border-right-color: var(--qh-border);
+}
+
+/* 第四十九轮（2026-09-07 可视化轴收官）：产品结构健康热力格——行=产品（总量
+   降序），列=结构状态固定序（一致绿/漂移红/未指纹灰/不适用中性），格内数字，
+   0 显「·」不可点。点击格=联动筛选该产品+该状态（Hero 只在空态渲染，点击后
+   列表接管）。prefers-reduced-motion 禁过渡。 */
+.infra-health-grid {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.infra-health-grid-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.infra-health-grid-legend {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+}
+.infra-health-grid-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.infra-health-grid-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--infra-radius-sm);
+}
+.infra-health-grid-dot.is-ok {
+  background: var(--qh-success);
+}
+.infra-health-grid-dot.is-drift {
+  background: var(--qh-error);
+}
+.infra-health-grid-dot.is-unknown {
+  background: var(--qh-text-tertiary);
+}
+.infra-health-grid-dot.is-na {
+  background: var(--qh-fill);
+}
+.infra-health-grid-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.infra-health-grid-product {
+  width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.infra-health-grid-cells {
+  display: flex;
+  gap: 4px;
+}
+.infra-health-grid-cell {
+  min-width: 44px;
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--infra-radius-md);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.infra-health-grid-cell:hover {
+  opacity: 0.85;
+  transform: translateY(-1px);
+}
+.infra-health-grid-cell.is-empty {
+  cursor: default;
+  color: var(--qh-text-tertiary);
+  background: var(--qh-fill-quaternary);
+}
+.infra-health-grid-cell.is-empty:hover {
+  transform: none;
+}
+/* 213 批审计#1（P0·AA 硬要求）：热力格数字原为白字，亮色 success/error 底上
+   对比 ≈2.3:1/3.3:1、暗色浅填充上 ≈1.6:1/2.6:1，全站唯一成片不达 4.5:1 处。
+   改近黑字（两主题同规）：填充不变，亮色黑字 ≈9.3:1/6.4:1、暗色浅底黑字
+   ≈12.8:1/8:1 全达标——无需主题分叉、不引入新色值。 */
+.infra-health-grid-cell.is-ok {
+  background: var(--qh-success);
+  color: rgba(0, 0, 0, 0.88);
+}
+.infra-health-grid-cell.is-drift {
+  background: var(--qh-error);
+  color: rgba(0, 0, 0, 0.88);
+}
+.infra-health-grid-cell.is-unknown {
+  background: var(--qh-fill-secondary);
+  color: var(--qh-text);
+}
+.infra-health-grid-cell.is-na {
+  background: var(--qh-fill-quaternary);
+  color: var(--qh-text-tertiary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .infra-health-grid-cell {
+    transition: none;
+  }
+}
+
+
+/* 69 轮：资源主表窗口化占位行（原生滚动+窗口切片+占位 tr）。
+   overflow-anchor:none 把占位行排除出滚动锚定候选——占位行高度随窗口滑移变化，
+   若它当选锚节点，锚定会朝错误方向大幅调整（用户实证：拖滚动条「自动滚到
+   顶/到底」）。容器保持默认锚定，锚落在真实数据行上。 */
+.infra-resource-table .infra-window-spacer {
+  cursor: default;
+  overflow-anchor: none;
+}
+.infra-resource-table .infra-window-spacer > td {
+  background: transparent !important;
+  overflow-anchor: none;
+}
+
+/* 二百七十一批（质感 R2）：交互回响微调——按钮/选择器过渡 + 行 hover 提升 */
+.infra-resource-filters .ant-select .ant-select-selector,
+.infra-resource-toolbar .ant-btn {
+  transition: border-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+              box-shadow var(--infra-duration-feedback) var(--infra-ease-feedback),
+              background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+.infra-resource-toolbar .ant-btn:not(.ant-btn-primary):hover {
+  border-color: var(--qh-primary);
+  color: var(--qh-primary);
+}
+
+.infra-resource-table .ant-table-tbody > tr:hover > td {
+  background: var(--qh-fill-secondary);
+}
+

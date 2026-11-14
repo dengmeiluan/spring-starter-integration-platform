@@ -1,0 +1,1100 @@
+package io.github.dengmeiluan.infra.provider;
+
+import io.github.dengmeiluan.infra.config.AliyunCatalogSourceRegistration;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.config.NacosCatalogSourceRegistration;
+import io.github.dengmeiluan.infra.config.SelfHostedRocketMqClusterRegistration;
+import io.github.dengmeiluan.infra.config.SelfHostedRocketMqProperties;
+import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureRefreshScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureScanScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSourceDiscovery;
+import io.github.dengmeiluan.infra.model.SourceLocator;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+class InfrastructureResourcePolicyTest {
+
+    private static final InfrastructureAccessScope VIEW =
+            new InfrastructureAccessScope(true, false);
+    private static final InfrastructureAccessScope BOTH =
+            new InfrastructureAccessScope(true, true);
+
+    private InfrastructureModuleProperties properties;
+    private SelfHostedRocketMqProperties selfHostedProperties;
+    private SelfHostedRocketMqCredentialGuard credentialGuard;
+    private InfrastructureConnectionResolver resolver;
+    private InfrastructureResourcePolicy policy;
+
+    @BeforeEach
+    void setUp() {
+        properties = new InfrastructureModuleProperties();
+        properties.getResourceCatalog().setEnabled(true);
+        selfHostedProperties = validSelfHostedProperties("uat");
+        credentialGuard = new SelfHostedRocketMqCredentialGuard(selfHostedProperties);
+        resolver = mock(InfrastructureConnectionResolver.class);
+        policy = new InfrastructureResourcePolicy(
+                properties, selfHostedProperties, credentialGuard);
+    }
+
+    @Test
+    void catalogMustBeEnabled() {
+        properties.getResourceCatalog().setEnabled(false);
+
+        assertCode(InfrastructureCatalogErrorCode.CATALOG_NOT_READY,
+                policy::requireCatalogEnabled);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"dev", "qa", "uat"})
+    void nacosAcceptsOnlyCanonicalTestEnvironments(String environment) {
+        assertDoesNotThrow(() -> policy.requireNacosEnvironment(environment));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "DEV", " prd ", "prd", "prod", "production", "staging"})
+    void nacosRejectsUnknownInferredOrProductionEnvironments(String environment) {
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID,
+                () -> policy.requireNacosEnvironment(environment));
+    }
+
+    @Test
+    void nacosRejectsNullEnvironment() {
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID,
+                () -> policy.requireNacosEnvironment(null));
+    }
+
+    @Test
+    void productionCloudScopeRequiresFeatureAndProductAllowlist() {
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(Arrays.asList("RDS", "POLARDB"));
+
+        assertDoesNotThrow(() -> policy.requireCloudScope("prod", InfrastructureProductType.RDS));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireCloudScope("prod", InfrastructureProductType.KAFKA));
+        properties.getResourceCatalog().setProductionEnabled(false);
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireCloudScope("prod", InfrastructureProductType.RDS));
+    }
+
+    @Test
+    void productionAccessRequiresBothPermissions() {
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAccess(true, false));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAccess(false, true));
+        assertDoesNotThrow(() -> policy.requireProductionAccess(true, true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"dev", "qa", "uat"})
+    void nonProductionActionDoesNotInspectAccessScope(String environment) {
+        assertDoesNotThrow(() -> policy.requireProductionAction(
+                environment, InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE,
+                InfrastructureCatalogAction.SEARCH, null));
+    }
+
+    @ParameterizedTest(name = "production rejects incompatible {0}/{1}")
+    @MethodSource("incompatibleProductionResources")
+    void productionActionRejectsIncompatibleProductResourceBeforeProductionGates(
+            InfrastructureProductType productType,
+            InfrastructureResourceType resourceType) {
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(
+                Collections.singletonList(productType.name()));
+        properties.getResourceCatalog().setProductionDeepScanProducts(
+                Collections.singletonList(productType.name()));
+
+        assertCode(InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE,
+                () -> policy.requireProductionAction(
+                        "prod", productType, resourceType,
+                        InfrastructureCatalogAction.DEEP_SCAN, BOTH));
+    }
+
+    @Test
+    void productionActionUsesActualPermissionProductResourceAndAction() {
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(Arrays.asList("RDS", "POLARDB"));
+
+        policy.requireProductionAction(
+                "prod", InfrastructureProductType.RDS, InfrastructureResourceType.INSTANCE,
+                InfrastructureCatalogAction.SEARCH, BOTH);
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS, InfrastructureResourceType.TABLE,
+                        InfrastructureCatalogAction.VERIFY, BOTH));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.KAFKA, InfrastructureResourceType.INSTANCE,
+                        InfrastructureCatalogAction.SEARCH, BOTH));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS, InfrastructureResourceType.INSTANCE,
+                        InfrastructureCatalogAction.LIVE_SEARCH, BOTH));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS, InfrastructureResourceType.INSTANCE,
+                        InfrastructureCatalogAction.SEARCH, VIEW));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS, InfrastructureResourceType.INSTANCE,
+                        InfrastructureCatalogAction.SEARCH, null));
+
+        properties.getResourceCatalog().setProductionDeepScanProducts(
+                Collections.singletonList("RDS"));
+        assertDoesNotThrow(() -> policy.requireProductionAction(
+                "prod", InfrastructureProductType.RDS, InfrastructureResourceType.TABLE,
+                InfrastructureCatalogAction.VERIFY, BOTH));
+    }
+
+    @Test
+    void liveSearchAlwaysRejectsProduction() {
+        properties.getResourceCatalog().setProductionEnabled(true);
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireLiveSearchEnvironment("prod"));
+        assertDoesNotThrow(() -> policy.requireLiveSearchEnvironment("uat"));
+    }
+
+    @Test
+    void productionObservationDisabledByDefault() {
+        InfrastructureModuleProperties.ResourceCatalog defaults =
+                new InfrastructureModuleProperties.ResourceCatalog();
+
+        assertFalse(defaults.isProductionObservationEnabled());
+        assertTrue(defaults.getProductionObservationProducts().isEmpty());
+
+        registerProductionAliyunRds();
+
+        assertTrue(policy.allowedCatalogScope(
+                VIEW, InfrastructureCatalogAction.SEARCH,
+                Collections.singleton(InfrastructureResourceType.TABLE)).isEmpty());
+    }
+
+    @Test
+    void productionSearchAllowedWithViewOnlyWhenObservationEnabled() {
+        registerProductionAliyunRds();
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("RDS"));
+
+        List<InfrastructureAllowedLocation> allowed = policy.allowedCatalogScope(
+                VIEW, InfrastructureCatalogAction.SEARCH,
+                Collections.singleton(InfrastructureResourceType.TABLE));
+
+        assertEquals(1, allowed.size());
+        assertEquals("prod", allowed.get(0).getEnvironment());
+        assertEquals(InfrastructureProductType.RDS, allowed.get(0).getProductType());
+        assertTrue(allowed.get(0).getAllowedResourceTypes()
+                .contains(InfrastructureResourceType.TABLE));
+    }
+
+    @Test
+    void productionSearchStillForbiddenWhenObservationDisabled() {
+        registerProductionAliyunRds();
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("RDS"));
+
+        assertTrue(policy.allowedCatalogScope(
+                VIEW, InfrastructureCatalogAction.SEARCH,
+                Collections.singleton(InfrastructureResourceType.TABLE)).isEmpty());
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS,
+                        InfrastructureResourceType.TABLE,
+                        InfrastructureCatalogAction.SEARCH, VIEW));
+    }
+
+    @Test
+    void productionSearchForbiddenForProductOutsideObservationList() {
+        registerProductionAliyunRds();
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("POLARDB"));
+
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS,
+                        InfrastructureResourceType.TABLE,
+                        InfrastructureCatalogAction.SEARCH, VIEW));
+    }
+
+    @Test
+    void productionVerifyAndConsoleLinkStillRequireConfigAfterObservation() {
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("RDS"));
+
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS,
+                        InfrastructureResourceType.TABLE,
+                        InfrastructureCatalogAction.VERIFY, VIEW));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS,
+                        InfrastructureResourceType.INSTANCE,
+                        InfrastructureCatalogAction.CONSOLE_LINK, VIEW));
+    }
+
+    @Test
+    void productionLiveSearchStillForbiddenAfterObservation() {
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("RDS"));
+
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireLiveSearchEnvironment("prod"));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS,
+                        InfrastructureResourceType.INSTANCE,
+                        InfrastructureCatalogAction.LIVE_SEARCH, BOTH));
+    }
+
+    @Test
+    void productionDeepScanStillRequiresDeepScanProducts() {
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(
+                Collections.singletonList("RDS"));
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("RDS"));
+
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionAction(
+                        "prod", InfrastructureProductType.RDS,
+                        InfrastructureResourceType.INSTANCE,
+                        InfrastructureCatalogAction.DEEP_SCAN, BOTH));
+    }
+
+    @Test
+    void nacosProductionEnvironmentAllowedOnlyForObservation() {
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID,
+                () -> policy.requireNacosObservationEnvironment("prod"));
+
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+
+        assertDoesNotThrow(() -> policy.requireNacosObservationEnvironment("prod"));
+        assertDoesNotThrow(() -> policy.requireNacosObservationEnvironment("uat"));
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID,
+                () -> policy.requireNacosObservationEnvironment("staging"));
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID,
+                () -> policy.requireNacosEnvironment("prod"));
+    }
+
+    @Test
+    void productionNacosRegistrationStaysInertWithoutBreakingTestEnvironments() {
+        Map<String, NacosCatalogSourceRegistration> registrations = new LinkedHashMap<>();
+        registrations.put("nacos-a", validNacos());
+        registrations.put("nacos-prod", productionNacos());
+        properties.getResourceCatalog().setNacosSources(registrations);
+
+        List<InfrastructureAllowedLocation> locations = policy.registeredLocations();
+
+        assertEquals(1, countProvider(locations, InfrastructureProviderType.NACOS));
+        assertFalse(locations.stream().anyMatch(location ->
+                "prod".equals(location.getEnvironment())));
+    }
+
+    @Test
+    void productionNacosRegistrationBecomesLocationWhenObservationEnabled() {
+        Map<String, NacosCatalogSourceRegistration> registrations = new LinkedHashMap<>();
+        registrations.put("nacos-a", validNacos());
+        registrations.put("nacos-prod", productionNacos());
+        properties.getResourceCatalog().setNacosSources(registrations);
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("MYSQL"));
+
+        List<InfrastructureAllowedLocation> locations = policy.registeredLocations();
+
+        assertEquals(2, countProvider(locations, InfrastructureProviderType.NACOS));
+        InfrastructureAllowedLocation production = locations.stream()
+                .filter(location -> "prod".equals(location.getEnvironment()))
+                .filter(location ->
+                        location.getProviderType() == InfrastructureProviderType.NACOS)
+                .findFirst()
+                .orElseThrow(AssertionError::new);
+        assertEquals(InfrastructureProductType.MYSQL, production.getProductType());
+        assertEquals("nacos-prod", production.getRegistrationAlias());
+    }
+
+    @ParameterizedTest(name = "revoked Nacos field {0}")
+    @MethodSource("nacosRegistrationMutations")
+    void revokedNacosRegistrationTupleDisappearsOfflineWithoutResolverCall(
+            String description,
+            BiConsumer<Map<String, NacosCatalogSourceRegistration>,
+                    NacosCatalogSourceRegistration> mutation) {
+        NacosCatalogSourceRegistration registration = validNacos();
+        Map<String, NacosCatalogSourceRegistration> registrations = new LinkedHashMap<>();
+        registrations.put("nacos-a", registration);
+        properties.getResourceCatalog().setNacosSources(registrations);
+        assertEquals(1, countProvider(InfrastructureProviderType.NACOS));
+        InfrastructureAllowedLocation original = firstProvider(
+                InfrastructureProviderType.NACOS);
+
+        mutation.accept(registrations, registration);
+        properties.getResourceCatalog().setNacosSources(registrations);
+
+        assertFalse(policy.registeredLocations().contains(original));
+        verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void registeredLocationsAreOfflineImmutableAndUserIndependent() {
+        properties.getResourceCatalog().setAliyunRegions(Collections.singletonList("cn-test-1"));
+        properties.getResourceCatalog().setAliyunSources(
+                Collections.singletonMap("rds-a", validAliyun()));
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos()));
+        when(resolver.discoverSources(any(InfrastructureConnectionQuery.class)))
+                .thenReturn(Collections.singletonList(new SourceLocator(
+                        "connection-a", "locator-source-a", "cn-test-1", "mse-a",
+                        "Cluster Display", "ns-a", "Namespace A", "DATABASE_GROUP",
+                        "mysql-a", "properties", "DATABASE", "MYSQL")));
+        NacosConnectionProvider provider = new NacosConnectionProvider(
+                resolver, properties, policy,
+                Clock.fixed(Instant.parse("2026-07-22T02:00:00Z"), ZoneOffset.UTC));
+        List<InfrastructureAllowedLocation> before = policy.registeredLocations();
+        assertEquals(1, countProvider(before, InfrastructureProviderType.ALIYUN));
+        assertEquals(1, countProvider(before, InfrastructureProviderType.NACOS));
+        assertEquals(1, countProvider(before, InfrastructureProviderType.SELF_HOSTED));
+
+        List<InfrastructureAllowedLocation> visible = policy.allowedCatalogScope(
+                VIEW, InfrastructureCatalogAction.SEARCH,
+                Collections.singleton(InfrastructureResourceType.INSTANCE));
+        assertEquals(2, visible.size());
+        InfrastructureSourceDiscovery discovery = provider.discoverSources(nacosScanScope());
+        assertEquals(1, discovery.getSources().size());
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(Collections.singletonList("RDS"));
+        List<InfrastructureAllowedLocation> elevated = policy.allowedCatalogScope(
+                BOTH, InfrastructureCatalogAction.DETAIL,
+                Collections.singleton(InfrastructureResourceType.INSTANCE));
+        assertEquals(3, elevated.size());
+        List<InfrastructureAllowedLocation> after = policy.registeredLocations();
+
+        assertEquals(before, after);
+        assertThrows(UnsupportedOperationException.class,
+                () -> before.add(InfrastructureAllowedLocation.builder().build()));
+        verify(resolver).discoverSources(any(InfrastructureConnectionQuery.class));
+        verify(resolver, never()).withResolvedConnection(any(), any());
+    }
+
+    @Test
+    void allowedCatalogScopeRequiresViewActualActionAndResourceTypes() {
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos()));
+
+        assertCode(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                () -> policy.allowedCatalogScope(VIEW, InfrastructureCatalogAction.SEARCH,
+                        Collections.emptySet()));
+        assertCode(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                () -> policy.allowedCatalogScope(VIEW, InfrastructureCatalogAction.SEARCH, null));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.allowedCatalogScope(
+                        new InfrastructureAccessScope(false, true),
+                        InfrastructureCatalogAction.SEARCH,
+                        Collections.singleton(InfrastructureResourceType.INSTANCE)));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.allowedCatalogScope(
+                        VIEW, InfrastructureCatalogAction.REFRESH,
+                        Collections.singleton(InfrastructureResourceType.INSTANCE)));
+        List<InfrastructureAllowedLocation> allowed = policy.allowedCatalogScope(
+                VIEW, InfrastructureCatalogAction.SEARCH,
+                Collections.singleton(InfrastructureResourceType.INSTANCE));
+        assertEquals(1, countProvider(allowed, InfrastructureProviderType.NACOS));
+        assertThrows(UnsupportedOperationException.class,
+                () -> allowed.add(InfrastructureAllowedLocation.builder().build()));
+        verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void dataPlaneInstancesBecomeFilteredNonProductionCatalogLocations() {
+        selfHostedProperties.setClusters(Collections.emptyMap());
+        properties.setGroups(Collections.singletonList("public"));
+        Map<String, InfrastructureModuleProperties.NacosDataPlaneInstance> registrations =
+                new LinkedHashMap<>();
+        registrations.put("aliyun-qa", dataPlaneRegistration(
+                "qa", "mse-a1b2c3d4", "qa"));
+        registrations.put("aliyun-prod", dataPlaneRegistration(
+                "prod", "mse-b1c2d3e4", "prod"));
+        properties.setNacosDataPlaneInstances(registrations);
+
+        List<InfrastructureAllowedLocation> registered = policy.registeredLocations();
+        InfrastructureAllowedLocation mysql = registered.stream()
+                .filter(location -> location.getProviderType()
+                        == InfrastructureProviderType.NACOS)
+                .filter(location -> location.getProductType()
+                        == InfrastructureProductType.MYSQL)
+                .findFirst()
+                .orElseThrow(AssertionError::new);
+
+        assertEquals("qa", mysql.getEnvironment());
+        assertEquals("cn-test-1", mysql.getRegionId());
+        assertEquals("aliyun-qa", mysql.getRegistrationAlias());
+        assertEquals("mse-a1b2c3d4", mysql.getInstanceId());
+        assertEquals("qa", mysql.getNamespaceId());
+        assertEquals("qa", mysql.getNamespaceName());
+        assertEquals("public", mysql.getGroup());
+        assertEquals(null, mysql.getDataId());
+        assertTrue(mysql.isConnectionDataIds());
+        assertTrue(registered.stream().noneMatch(location ->
+                "prod".equals(location.getEnvironment())));
+
+        List<InfrastructureAllowedLocation> refreshable = policy.allowedCatalogScope(
+                BOTH, InfrastructureCatalogAction.REFRESH,
+                Collections.singleton(InfrastructureResourceType.TABLE));
+        InfrastructureAllowedLocation scopedMysql = refreshable.stream()
+                .filter(location -> location.getProductType()
+                        == InfrastructureProductType.MYSQL)
+                .findFirst()
+                .orElseThrow(AssertionError::new);
+        assertTrue(scopedMysql.isConnectionDataIds());
+        assertEquals(Collections.singleton(InfrastructureResourceType.TABLE),
+                scopedMysql.getAllowedResourceTypes());
+        assertTrue(refreshable.stream().noneMatch(location ->
+                location.getProductType() == InfrastructureProductType.KAFKA));
+    }
+
+    @Test
+    void dataPlaneWildcardGroupRemainsScopedToRegisteredInstanceAndNamespace() {
+        selfHostedProperties.setClusters(Collections.emptyMap());
+        properties.setGroups(Collections.singletonList("*"));
+        properties.setNacosDataPlaneInstances(Collections.singletonMap(
+                "aliyun-qa", dataPlaneRegistration(
+                        "qa", "mse-a1b2c3d4", "qa")));
+
+        List<InfrastructureAllowedLocation> registered = policy.registeredLocations();
+        InfrastructureAllowedLocation mysql = registered.stream()
+                .filter(location -> location.getProviderType()
+                        == InfrastructureProviderType.NACOS)
+                .filter(location -> location.getProductType()
+                        == InfrastructureProductType.MYSQL)
+                .findFirst()
+                .orElseThrow(AssertionError::new);
+
+        assertEquals("aliyun-qa", mysql.getRegistrationAlias());
+        assertEquals("mse-a1b2c3d4", mysql.getInstanceId());
+        assertEquals("qa", mysql.getNamespaceId());
+        assertEquals("*", mysql.getGroup());
+        assertTrue(mysql.isConnectionDataIds());
+    }
+
+    @Test
+    void allowedCatalogScopeProjectsEachLocationAgainstSupportedMixedResourceTypes() {
+        selfHostedProperties.setClusters(Collections.emptyMap());
+        Map<String, NacosCatalogSourceRegistration> registrations = new LinkedHashMap<>();
+        registrations.put("mysql-a", validNacos(InfrastructureProductType.MYSQL));
+        registrations.put("rocket-a", validNacos(InfrastructureProductType.ROCKETMQ));
+        registrations.put("kafka-a", validNacos(InfrastructureProductType.KAFKA));
+        registrations.put("redis-a", validNacos(InfrastructureProductType.REDIS));
+        properties.getResourceCatalog().setNacosSources(registrations);
+
+        Set<InfrastructureResourceType> requestedResourceTypes =
+                new LinkedHashSet<>(Arrays.asList(
+                        InfrastructureResourceType.TABLE,
+                        InfrastructureResourceType.TOPIC));
+        List<InfrastructureAllowedLocation> allowed = policy.allowedCatalogScope(
+                VIEW, InfrastructureCatalogAction.SEARCH, requestedResourceTypes);
+
+        assertEquals(3, allowed.size());
+        assertTrue(allowed.stream().anyMatch(location ->
+                location.getProductType() == InfrastructureProductType.MYSQL));
+        assertTrue(allowed.stream().anyMatch(location ->
+                location.getProductType() == InfrastructureProductType.ROCKETMQ));
+        assertTrue(allowed.stream().anyMatch(location ->
+                location.getProductType() == InfrastructureProductType.KAFKA));
+        assertFalse(allowed.stream().anyMatch(location ->
+                location.getProductType() == InfrastructureProductType.REDIS));
+    }
+
+    @Test
+    void productionOptionsKeepInstanceScopeWhenDeeperTypesAreDisabled() {
+        selfHostedProperties.setClusters(Collections.emptyMap());
+        properties.getResourceCatalog().setAliyunRegions(Collections.singletonList("cn-test-1"));
+        properties.getResourceCatalog().setAliyunSources(
+                Collections.singletonMap("rds-a", validAliyun()));
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(Collections.singletonList("RDS"));
+        properties.getResourceCatalog().setProductionDeepScanProducts(Collections.emptyList());
+
+        List<InfrastructureAllowedLocation> allowed = policy.allowedCatalogScope(
+                BOTH,
+                InfrastructureCatalogAction.OPTIONS,
+                new LinkedHashSet<>(Arrays.asList(InfrastructureResourceType.values())));
+
+        assertEquals(1, allowed.size());
+        assertEquals("prod", allowed.get(0).getEnvironment());
+        assertEquals(InfrastructureProductType.RDS, allowed.get(0).getProductType());
+    }
+
+    @ParameterizedTest
+    @MethodSource("selfHostedEnvironments")
+    void validSelfHostedRegistrationIsOfflineButProductionVisibilityIsSeparatelyGated(
+            String environment) {
+        selfHostedProperties.setClusters(Collections.singletonMap(
+                "rocket-a", validSelfHosted(environment)));
+        List<InfrastructureAllowedLocation> registered = policy.registeredLocations();
+
+        assertEquals(1, registered.size());
+        assertEquals(environment, registered.get(0).getEnvironment());
+        if ("prod".equals(environment)) {
+            assertTrue(policy.allowedCatalogScope(BOTH, InfrastructureCatalogAction.SEARCH,
+                    Collections.singleton(InfrastructureResourceType.INSTANCE)).isEmpty());
+            properties.getResourceCatalog().setProductionEnabled(true);
+            properties.getResourceCatalog().setProductionProducts(
+                    Collections.singletonList("ROCKETMQ"));
+            assertEquals(1, policy.allowedCatalogScope(
+                    BOTH, InfrastructureCatalogAction.SEARCH,
+                    Collections.singleton(InfrastructureResourceType.INSTANCE)).size());
+            assertTrue(policy.allowedCatalogScope(
+                    BOTH, InfrastructureCatalogAction.VERIFY,
+                    Collections.singleton(InfrastructureResourceType.TOPIC)).isEmpty());
+            properties.getResourceCatalog().setProductionDeepScanProducts(
+                    Collections.singletonList("ROCKETMQ"));
+            assertEquals(1, policy.allowedCatalogScope(
+                    BOTH, InfrastructureCatalogAction.VERIFY,
+                    Collections.singleton(InfrastructureResourceType.TOPIC)).size());
+        } else {
+            assertEquals(1, policy.allowedCatalogScope(
+                    VIEW, InfrastructureCatalogAction.SEARCH,
+                    Collections.singleton(InfrastructureResourceType.INSTANCE)).size());
+        }
+        verifyNoInteractions(resolver);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidSelfHostedMutations")
+    void invalidSelfHostedGuardOrRegistrationYieldsNoOfflineTuple(
+            Consumer<SelfHostedRocketMqProperties> mutation) {
+        mutation.accept(selfHostedProperties);
+
+        assertTrue(policy.registeredLocations().isEmpty());
+        verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void scheduledScanUsesCurrentSelfHostedRegistrationWithoutUserContext() {
+        InfrastructureSource source = selfHostedSource("uat");
+
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                source, Collections.singleton(InfrastructureResourceType.TOPIC)));
+        selfHostedProperties.getClusters().get("rocket-a").setEnabled(false);
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                () -> policy.requireScheduledScan(
+                        source, Collections.singleton(InfrastructureResourceType.TOPIC)));
+        assertCode(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                () -> policy.requireScheduledScan(source, Collections.emptySet()));
+    }
+
+    @Test
+    void scheduledProductionDeepScanRequiresSystemProductionGates() {
+        selfHostedProperties.setClusters(Collections.singletonMap(
+                "rocket-a", validSelfHosted("prod")));
+        InfrastructureSource source = selfHostedSource("prod");
+
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireScheduledScan(
+                        source, Collections.singleton(InfrastructureResourceType.TOPIC)));
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(
+                Collections.singletonList("ROCKETMQ"));
+        properties.getResourceCatalog().setProductionDeepScanProducts(
+                Collections.singletonList("ROCKETMQ"));
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                source, Collections.singleton(InfrastructureResourceType.TOPIC)));
+    }
+
+    @Test
+    void scheduledProductionInstanceRequiresFeatureAndProductAllowlist() {
+        selfHostedProperties.setClusters(Collections.singletonMap(
+                "rocket-a", validSelfHosted("prod")));
+        InfrastructureSource source = selfHostedSource("prod");
+
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireScheduledScan(
+                        source, Collections.singleton(InfrastructureResourceType.INSTANCE)));
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(
+                Collections.singletonList("ROCKETMQ"));
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                source, Collections.singleton(InfrastructureResourceType.INSTANCE)));
+    }
+
+    @Test
+    void scheduledNacosScanRejectsLocatorThatNoLongerMatchesSource() {
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos()));
+        InfrastructureSource source = InfrastructureSource.builder()
+                .sourceKey("source-a")
+                .providerType(InfrastructureProviderType.NACOS)
+                .environment("uat")
+                .regionId("cn-test-1")
+                .productType(InfrastructureProductType.MYSQL)
+                .registrationAlias("nacos-a")
+                .instanceId("mse-a")
+                .namespaceId("ns-a")
+                .namespaceName("Namespace A")
+                .group("DATABASE_GROUP")
+                .dataId("mysql-a")
+                .connectionLocator(new SourceLocator(
+                        "connection-a", "locator-source-a", "cn-test-1", "mse-a",
+                        "Cluster Display", "ns-a", "Namespace A", "OTHER_GROUP",
+                        "mysql-a", "properties", "DATABASE", "MYSQL"))
+                .build();
+
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                () -> policy.requireScheduledScan(
+                        source, Collections.singleton(InfrastructureResourceType.INSTANCE)));
+        verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void refreshRequiresBothPermissionsOneCurrentTrustedRegistrationAndRealTypes() {
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos()));
+        InfrastructureRefreshScope scope = InfrastructureRefreshScope.builder()
+                .environment("uat")
+                .providerType(InfrastructureProviderType.NACOS)
+                .productType(InfrastructureProductType.MYSQL)
+                .registrationAlias("nacos-a")
+                .requestedResourceTypes(Collections.singleton(InfrastructureResourceType.INSTANCE))
+                .build();
+
+        List<InfrastructureAllowedLocation> allowed =
+                policy.requireRefreshScope(scope, BOTH);
+        assertEquals(1, allowed.size());
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireRefreshScope(scope, VIEW));
+        properties.getResourceCatalog().setNacosSources(Collections.emptyMap());
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                () -> policy.requireRefreshScope(scope, BOTH));
+        verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void productionNacosRefreshFollowsObservationSwitch() {
+        // 2.0.10 修正回归锁：定向刷新的 nacos 环境校验改走观察版——与调度器
+        // （productionObservationAllowed 放行 prod nacos）语义对齐。观察关：仍按
+        // 注册无效拒绝（原语义保留）；观察开：放行到后续生产 scope 校验。
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-prod", productionNacos()));
+        InfrastructureRefreshScope scope = InfrastructureRefreshScope.builder()
+                .environment("prod")
+                .providerType(InfrastructureProviderType.NACOS)
+                .productType(InfrastructureProductType.MYSQL)
+                .registrationAlias("nacos-prod")
+                .requestedResourceTypes(Collections.singleton(InfrastructureResourceType.INSTANCE))
+                .build();
+
+        // 观察关（默认）：严格版语义保留
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID,
+                () -> policy.requireRefreshScope(scope, BOTH));
+
+        // 观察开：环境校验放行（通过与否取决于生产 scope 配置，不再死于注册无效）
+        properties.getResourceCatalog().setProductionObservationEnabled(true);
+        properties.getResourceCatalog().setProductionObservationProducts(
+                Collections.singletonList("MYSQL"));
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(
+                Collections.singletonList("MYSQL"));
+        try {
+            policy.requireRefreshScope(scope, BOTH);
+        } catch (InfrastructureCatalogException exception) {
+            org.junit.jupiter.api.Assertions.assertNotEquals(
+                    InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID,
+                    exception.getErrorCode(),
+                    "观察开启后定向刷新 prod nacos 不应再死于注册无效");
+        }
+        verifyNoInteractions(resolver);
+    }
+
+    @ParameterizedTest(name = "persisted Nacos mismatch {0}")
+    @MethodSource("persistedLocationMismatches")
+    void persistedLocationIsRevalidatedAgainstCurrentExactRegistration(
+            String description, Consumer<InfrastructureResourceCatalog> mutation) {
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos()));
+        InfrastructureResourceCatalog row = nacosRow();
+
+        assertDoesNotThrow(() -> policy.requireProductionLocation(
+                row, InfrastructureCatalogAction.DETAIL, VIEW));
+        mutation.accept(row);
+        assertCode(InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                () -> policy.requireProductionLocation(
+                        row, InfrastructureCatalogAction.DETAIL, VIEW));
+        verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void persistedLocationRevalidatesActionPermission() {
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos()));
+        InfrastructureResourceCatalog row = nacosRow();
+
+        assertDoesNotThrow(() -> policy.requireProductionLocation(
+                row, InfrastructureCatalogAction.DETAIL, VIEW));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionLocation(
+                        row, InfrastructureCatalogAction.REFRESH, VIEW));
+        verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void persistedProductionLocationRevalidatesCurrentProductAllowlist() {
+        selfHostedProperties.setClusters(Collections.singletonMap(
+                "rocket-a", validSelfHosted("prod")));
+        properties.getResourceCatalog().setProductionEnabled(true);
+        properties.getResourceCatalog().setProductionProducts(
+                Collections.singletonList("ROCKETMQ"));
+        InfrastructureResourceCatalog row = selfHostedRow("prod");
+
+        assertDoesNotThrow(() -> policy.requireProductionLocation(
+                row, InfrastructureCatalogAction.DETAIL, BOTH));
+        properties.getResourceCatalog().setProductionProducts(Collections.emptyList());
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> policy.requireProductionLocation(
+                        row, InfrastructureCatalogAction.DETAIL, BOTH));
+        verifyNoInteractions(resolver);
+    }
+
+    private static Stream<Arguments> nacosRegistrationMutations() {
+        return Stream.of(
+                Arguments.of("enabled", mutation((map, registration) -> registration.setEnabled(false))),
+                Arguments.of("alias", mutation((map, registration) -> {
+                    map.remove("nacos-a");
+                    map.put("nacos-b", registration);
+                })),
+                Arguments.of("environment", mutation((map, registration) -> registration.setEnvironment("qa"))),
+                Arguments.of("region", mutation((map, registration) -> registration.setRegionId("cn-test-2"))),
+                Arguments.of("mse", mutation((map, registration) -> registration.setMseInstanceId("mse-b"))),
+                Arguments.of("namespace id", mutation((map, registration) -> registration.setNamespaceId("ns-b"))),
+                Arguments.of("namespace name", mutation((map, registration) -> registration.setNamespaceName("Namespace B"))),
+                Arguments.of("group", mutation((map, registration) -> registration.setAllowedGroupDataIds(
+                        Collections.singletonMap("OTHER_GROUP", Collections.singleton("mysql-a"))))),
+                Arguments.of("data id", mutation((map, registration) -> registration.setAllowedGroupDataIds(
+                        Collections.singletonMap("DATABASE_GROUP", Collections.singleton("mysql-b"))))),
+                Arguments.of("product", mutation((map, registration) -> registration.setAllowedProducts(
+                        Collections.singleton(InfrastructureProductType.POSTGRESQL)))));
+    }
+
+    private static Stream<Arguments> incompatibleProductionResources() {
+        return Stream.of(
+                Arguments.of(InfrastructureProductType.RDS, InfrastructureResourceType.TOPIC),
+                Arguments.of(InfrastructureProductType.KAFKA, InfrastructureResourceType.TABLE),
+                Arguments.of(InfrastructureProductType.ELASTICSEARCH,
+                        InfrastructureResourceType.TOPIC));
+    }
+
+    private static Stream<Arguments> persistedLocationMismatches() {
+        return Stream.of(
+                Arguments.of("provider", rowMutation(row -> row.setProviderType(
+                        InfrastructureProviderType.ALIYUN))),
+                Arguments.of("region", rowMutation(row -> row.setRegionId("cn-test-2"))),
+                Arguments.of("product", rowMutation(row -> row.setProductType(
+                        InfrastructureProductType.POSTGRESQL))),
+                Arguments.of("registration alias", rowMutation(
+                        row -> row.setRegistrationAlias("nacos-b"))),
+                Arguments.of("instance id", rowMutation(row -> row.setInstanceId("mse-b"))),
+                Arguments.of("group", rowMutation(row -> row.setConfigGroup("OTHER_GROUP"))));
+    }
+
+    private static Stream<String> selfHostedEnvironments() {
+        return Stream.of("dev", "qa", "uat", "prod");
+    }
+
+    private static Stream<Consumer<SelfHostedRocketMqProperties>> invalidSelfHostedMutations() {
+        return Stream.of(
+                properties -> properties.setEnabled(false),
+                properties -> properties.setUsername(" "),
+                properties -> properties.setPassword(" "),
+                properties -> properties.getClusters().get("rocket-a").setEnabled(false),
+                properties -> properties.getClusters().get("rocket-a").setBaseUri("http://rocket.invalid"));
+    }
+
+    private static BiConsumer<Map<String, NacosCatalogSourceRegistration>,
+            NacosCatalogSourceRegistration> mutation(
+            BiConsumer<Map<String, NacosCatalogSourceRegistration>,
+                    NacosCatalogSourceRegistration> mutation) {
+        return mutation;
+    }
+
+    private static Consumer<InfrastructureResourceCatalog> rowMutation(
+            Consumer<InfrastructureResourceCatalog> mutation) {
+        return mutation;
+    }
+
+    private void registerProductionAliyunRds() {
+        selfHostedProperties.setClusters(Collections.emptyMap());
+        properties.getResourceCatalog().setAliyunRegions(
+                Collections.singletonList("cn-test-1"));
+        properties.getResourceCatalog().setAliyunSources(
+                Collections.singletonMap("rds-a", validAliyun()));
+    }
+
+    private static NacosCatalogSourceRegistration productionNacos() {
+        NacosCatalogSourceRegistration registration = validNacos();
+        registration.setEnvironment("prod");
+        registration.setMseInstanceId("mse-p");
+        registration.setNamespaceId("ns-p");
+        registration.setNamespaceName("Namespace P");
+        registration.setAllowedGroupDataIds(Collections.singletonMap(
+                "DATABASE_GROUP", Collections.singleton("mysql-p")));
+        return registration;
+    }
+
+    private static NacosCatalogSourceRegistration validNacos() {
+        NacosCatalogSourceRegistration registration = new NacosCatalogSourceRegistration();
+        registration.setEnabled(true);
+        registration.setEnvironment("uat");
+        registration.setRegionId("cn-test-1");
+        registration.setMseInstanceId("mse-a");
+        registration.setNamespaceId("ns-a");
+        registration.setNamespaceName("Namespace A");
+        registration.setAllowedGroupDataIds(Collections.singletonMap(
+                "DATABASE_GROUP", Collections.singleton("mysql-a")));
+        registration.setAllowedProducts(Collections.singleton(InfrastructureProductType.MYSQL));
+        return registration;
+    }
+
+    private static NacosCatalogSourceRegistration validNacos(
+            InfrastructureProductType productType) {
+        NacosCatalogSourceRegistration registration = validNacos();
+        registration.setAllowedProducts(Collections.singleton(productType));
+        return registration;
+    }
+
+    private static InfrastructureModuleProperties.NacosDataPlaneInstance dataPlaneRegistration(
+            String environment, String instanceId, String namespaceId) {
+        InfrastructureModuleProperties.NacosDataPlaneInstance registration =
+                new InfrastructureModuleProperties.NacosDataPlaneInstance();
+        registration.setEnabled(true);
+        registration.setEnvironment(environment);
+        registration.setProviderType("ALIYUN_MSE");
+        registration.setRegionId("cn-test-1");
+        registration.setInstanceId(instanceId);
+        registration.setInstanceName(environment + "-config-nacos");
+        registration.setServerAddress(
+                instanceId + "-nacos-ans.mse.aliyuncs.com:8848");
+        registration.setNamespaceIds(Collections.singletonList(namespaceId));
+        return registration;
+    }
+
+    private static AliyunCatalogSourceRegistration validAliyun() {
+        AliyunCatalogSourceRegistration registration = new AliyunCatalogSourceRegistration();
+        registration.setEnabled(true);
+        registration.setEnvironment("prod");
+        registration.setRegionId("cn-test-1");
+        registration.setProductType(InfrastructureProductType.RDS);
+        registration.setInstanceIds(Collections.singleton("rds-a"));
+        return registration;
+    }
+
+    private static SelfHostedRocketMqProperties validSelfHostedProperties(String environment) {
+        SelfHostedRocketMqProperties result = new SelfHostedRocketMqProperties();
+        result.setEnabled(true);
+        result.setUsername("synthetic-readonly-user");
+        result.setPassword("synthetic-readonly-password");
+        result.setClusters(Collections.singletonMap("rocket-a", validSelfHosted(environment)));
+        return result;
+    }
+
+    private static SelfHostedRocketMqClusterRegistration validSelfHosted(String environment) {
+        SelfHostedRocketMqClusterRegistration registration =
+                new SelfHostedRocketMqClusterRegistration();
+        registration.setEnabled(true);
+        registration.setEnvironment(environment);
+        registration.setRegionId("on-premise");
+        registration.setInstanceId("rocket-a");
+        registration.setBaseUri("https://rocket.invalid");
+        return registration;
+    }
+
+    private static InfrastructureSource selfHostedSource(String environment) {
+        return InfrastructureSource.builder()
+                .sourceKey("source-a")
+                .providerType(InfrastructureProviderType.SELF_HOSTED)
+                .environment(environment)
+                .regionId("on-premise")
+                .productType(InfrastructureProductType.ROCKETMQ)
+                .registrationAlias("rocket-a")
+                .clusterAlias("rocket-a")
+                .instanceId("rocket-a")
+                .build();
+    }
+
+    private static InfrastructureResourceCatalog nacosRow() {
+        InfrastructureResourceCatalog row = new InfrastructureResourceCatalog();
+        row.setProviderType(InfrastructureProviderType.NACOS);
+        row.setEnvironment("uat");
+        row.setRegionId("cn-test-1");
+        row.setProductType(InfrastructureProductType.MYSQL);
+        row.setResourceType(InfrastructureResourceType.INSTANCE);
+        row.setRegistrationAlias("nacos-a");
+        row.setInstanceId("mse-a");
+        row.setNamespaceId("ns-a");
+        row.setNamespaceName("Namespace A");
+        row.setConfigGroup("DATABASE_GROUP");
+        row.setDataId("mysql-a");
+        return row;
+    }
+
+    private static InfrastructureResourceCatalog selfHostedRow(String environment) {
+        InfrastructureResourceCatalog row = new InfrastructureResourceCatalog();
+        row.setProviderType(InfrastructureProviderType.SELF_HOSTED);
+        row.setEnvironment(environment);
+        row.setRegionId("on-premise");
+        row.setProductType(InfrastructureProductType.ROCKETMQ);
+        row.setResourceType(InfrastructureResourceType.INSTANCE);
+        row.setRegistrationAlias("rocket-a");
+        row.setInstanceId("rocket-a");
+        return row;
+    }
+
+    private static InfrastructureScanScope nacosScanScope() {
+        return InfrastructureScanScope.builder()
+                .environment("uat")
+                .providerTypes(Collections.singleton(InfrastructureProviderType.NACOS))
+                .productTypes(Collections.singleton(InfrastructureProductType.MYSQL))
+                .requestedResourceTypes(Collections.singleton(
+                        InfrastructureResourceType.INSTANCE))
+                .regionIds(Collections.singleton("cn-test-1"))
+                .registrationAliases(Collections.singleton("nacos-a"))
+                .build();
+    }
+
+    private int countProvider(InfrastructureProviderType providerType) {
+        return countProvider(policy.registeredLocations(), providerType);
+    }
+
+    private InfrastructureAllowedLocation firstProvider(
+            InfrastructureProviderType providerType) {
+        for (InfrastructureAllowedLocation location : policy.registeredLocations()) {
+            if (location.getProviderType() == providerType) {
+                return location;
+            }
+        }
+        throw new AssertionError("Missing provider fixture: " + providerType);
+    }
+
+    private static int countProvider(
+            List<InfrastructureAllowedLocation> locations,
+            InfrastructureProviderType providerType) {
+        int count = 0;
+        for (InfrastructureAllowedLocation location : locations) {
+            if (location.getProviderType() == providerType) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    @Test
+    void scheduledNacosMessagingScanAllowsTopicAndConsumerGroup() {
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos(InfrastructureProductType.KAFKA)));
+
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                nacosMessagingSource(InfrastructureProductType.KAFKA),
+                Collections.singleton(InfrastructureResourceType.TOPIC)));
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                nacosMessagingSource(InfrastructureProductType.KAFKA),
+                Collections.singleton(InfrastructureResourceType.CONSUMER_GROUP)));
+    }
+
+    @Test
+    void scheduledNacosRocketMqScanAllowsTopic() {
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos(InfrastructureProductType.ROCKETMQ)));
+
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                nacosMessagingSource(InfrastructureProductType.ROCKETMQ),
+                Collections.singleton(InfrastructureResourceType.TOPIC)));
+    }
+
+    @Test
+    void scheduledNacosRabbitMqScanAllowsQueueAndExchange() {
+        properties.getResourceCatalog().setNacosSources(
+                Collections.singletonMap("nacos-a", validNacos(InfrastructureProductType.RABBITMQ)));
+
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                nacosMessagingSource(InfrastructureProductType.RABBITMQ),
+                Collections.singleton(InfrastructureResourceType.QUEUE)));
+        assertDoesNotThrow(() -> policy.requireScheduledScan(
+                nacosMessagingSource(InfrastructureProductType.RABBITMQ),
+                Collections.singleton(InfrastructureResourceType.EXCHANGE)));
+    }
+
+    private static InfrastructureSource nacosMessagingSource(
+            InfrastructureProductType productType) {
+        return InfrastructureSource.builder()
+                .sourceKey("source-a")
+                .providerType(InfrastructureProviderType.NACOS)
+                .environment("uat")
+                .regionId("cn-test-1")
+                .productType(productType)
+                .registrationAlias("nacos-a")
+                .instanceId("mse-a")
+                .namespaceId("ns-a")
+                .namespaceName("Namespace A")
+                .group("DATABASE_GROUP")
+                .dataId("mysql-a")
+                .connectionLocator(new SourceLocator(
+                        "connection-a", "locator-source-a", "cn-test-1", "mse-a",
+                        "Cluster Display", "ns-a", "Namespace A", "DATABASE_GROUP",
+                        "mysql-a", "properties", "DATABASE", productType.name()))
+                .build();
+    }
+
+    private static void assertCode(
+            InfrastructureCatalogErrorCode expected, Runnable operation) {
+        InfrastructureCatalogException exception = assertThrows(
+                InfrastructureCatalogException.class, operation::run);
+        assertEquals(expected, exception.getErrorCode());
+        assertEquals(expected.getSafeMessage(), exception.getMessage());
+        assertFalse(exception.toString().contains("synthetic-readonly-password"));
+    }
+}

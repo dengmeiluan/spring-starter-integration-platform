@@ -1,0 +1,2 @@
+占位文件：让 infra-schema-empty 目录存在于 classpath 但不含任何 .sql 迁移脚本。
+供 InfrastructureSchemaMigratorTest#migrateSkippedWhenLocationHasNoSqlScripts 使用。

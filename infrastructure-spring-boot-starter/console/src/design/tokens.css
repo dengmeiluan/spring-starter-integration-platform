@@ -1,0 +1,171 @@
+/* 本文件由 src/design/tokens.ts 生成 —— 请勿手工编辑。
+   重新生成：npm run tokens
+   一致性由 tests/designTokens.test.ts 机械守卫（手改本文件会让测试变红）。 */
+
+:root {
+  /* 色板 · 亮 */
+  --infra-primary: #0b6b5f;
+  --infra-info: #0b6b5f;
+  --infra-sidebar-bg: #f7f9f8;
+  --infra-header-bg: #ffffff;
+  --infra-shell-bg: #e9edeb;
+  --infra-panel-bg: #ffffff;
+  --infra-table-fixed-bg: #ffffff;
+  --infra-border: #e0e6e4;
+  --infra-text: #0d1517;
+  --infra-muted-bg: #f4f7f6;
+  --infra-row-hover-bg: #f2f6f5;
+  --infra-warning: #8a5a00;
+  --infra-warning-bg: #fdf4e3;
+  --infra-warning-border: rgba(138, 90, 0, 0.28);
+  --infra-nav-text: #52605f;
+  --infra-nav-text-hover: #0d1517;
+  --infra-nav-text-active: #0b6b5f;
+  --infra-text-secondary: #4d5a5a;
+  --infra-text-tertiary: #78868a;
+  --infra-border-secondary: #cfd8d6;
+  --infra-card-bg: #ffffff;
+  --infra-card-bg-hover: #f4f7f6;
+  --infra-bg-container: #ffffff;
+  --infra-fill: rgba(13, 21, 23, 0.045);
+  --infra-fill-secondary: rgba(13, 21, 23, 0.075);
+  --infra-fill-quaternary: rgba(13, 21, 23, 0.025);
+  --infra-bg-code: #f4f7f6;
+  --infra-primary-bg: #e7f2ee;
+  --infra-code-type: #0b6b5f;
+  --infra-code-string: #8a5a00;
+  --infra-success: #177a4b;
+  --infra-error: #a92c22;
+
+  /* 字阶 4 级（设计文档 §5） */
+  --infra-font-size-hero: 32px;
+  --infra-font-weight-hero: 600;
+  --infra-font-size-display: 24px;
+  --infra-font-weight-display: 620;
+  --infra-font-size-strong: 13.5px;
+  --infra-font-weight-strong: 600;
+  --infra-font-size-body: 13px;
+  --infra-font-weight-body: 400;
+  --infra-font-size-muted: 12px;
+  --infra-font-weight-muted: 400;
+  --infra-font-size-group: 10.5px;
+  --infra-font-weight-group: 600;
+
+  /* 间距 6 档（设计文档 §5） */
+  --infra-space-1: 4px;
+  --infra-space-2: 6px;
+  --infra-space-3: 8px;
+  --infra-space-4: 12px;
+  --infra-space-5: 16px;
+  --infra-space-6: 24px;
+
+  /* 动效（设计文档 §5；highlight 未给时长，刻意不下发） */
+  --infra-ease-feedback: cubic-bezier(0.2, 0, 0, 1);
+  --infra-duration-feedback: 120ms;
+  --infra-ease-panel: cubic-bezier(0.2, 0, 0, 1);
+  --infra-duration-panel: 180ms;
+  --infra-ease-highlight: cubic-bezier(0.2, 0, 0, 1);
+
+  /* 密度双档（设计文档 §4） */
+  --infra-row-height-standard: 44px;
+  --infra-row-height-compact: 34px;
+
+  /* Radius 1/1: none / sm / md / lg / pill / circle */
+  --infra-radius-none: 0;
+  --infra-radius-sm: 2px;
+  --infra-radius-md: 4px;
+  --infra-radius-lg: 6px;
+  --infra-radius-pill: 999px;
+  --infra-radius-circle: 50%;
+
+  /* Shadow 1/1: none / overlay / drawer (nothing else gets elevation) */
+  --infra-shadow-none: none;
+  --infra-shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --infra-shadow-drawer: 0 3px 8px rgba(0, 0, 0, 0.15);
+
+  /* 等宽字体：所有机器可读字段（设计文档 §5） */
+  --infra-font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "SF Mono", Menlo, ui-monospace, monospace;
+  /* 正文字体族：系统字体 fallback 链（不引 webfont，见 INFRA_FONT_SANS） */
+  --infra-font-sans: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  /* 色板 · 暗 */
+  --infra-primary: #5ec8b4;
+  --infra-info: #5ec8b4;
+  --infra-sidebar-bg: #0f1517;
+  --infra-header-bg: #121a1c;
+  --infra-shell-bg: #0a0f10;
+  --infra-panel-bg: #121a1c;
+  --infra-table-fixed-bg: #121a1c;
+  --infra-border: #1f2a2c;
+  --infra-text: #e6efec;
+  --infra-muted-bg: #172123;
+  --infra-row-hover-bg: #1c2729;
+  --infra-warning: #d9a949;
+  --infra-warning-bg: rgba(217, 169, 73, 0.12);
+  --infra-warning-border: rgba(217, 169, 73, 0.5);
+  --infra-nav-text: #a8b8b6;
+  --infra-nav-text-hover: #e6efec;
+  --infra-nav-text-active: #5ec8b4;
+  --infra-text-secondary: #a8b8b6;
+  --infra-text-tertiary: #7d8f8e;
+  --infra-border-secondary: #2a3739;
+  --infra-card-bg: #121a1c;
+  --infra-card-bg-hover: #172123;
+  --infra-bg-container: #121a1c;
+  --infra-fill: rgba(230, 239, 236, 0.05);
+  --infra-fill-secondary: rgba(230, 239, 236, 0.08);
+  --infra-fill-quaternary: rgba(230, 239, 236, 0.035);
+  --infra-bg-code: #172123;
+  --infra-primary-bg: rgba(94, 200, 180, 0.13);
+  --infra-code-type: #6fd6bf;
+  --infra-code-string: #d9a949;
+  --infra-success: #4fc07b;
+  --infra-error: #ef6b6e;
+  /* 原生滚动条/原生控件随主题：antd darkAlgorithm 管不到浏览器原生层 */
+  color-scheme: dark;
+}
+
+/* --qh-* 兼容别名：infrastructure.css 里 200 多个引用点一处不动，只把值的来源换成语义层。
+   别名只声明一次——暗色由上面的 :root[data-theme='dark'] 覆盖 --infra-*，
+   --qh-* 作为 var() 引用随之解析到暗色值，因此不需要第二份别名块。 */
+:root {
+  --qh-primary: var(--infra-primary);
+  --qh-info: var(--infra-info);
+  --qh-sidebar-bg: var(--infra-sidebar-bg);
+  --qh-header-bg: var(--infra-header-bg);
+  --qh-shell-bg: var(--infra-shell-bg);
+  --qh-panel-bg: var(--infra-panel-bg);
+  --qh-table-fixed-bg: var(--infra-table-fixed-bg);
+  --qh-border: var(--infra-border);
+  --qh-text: var(--infra-text);
+  --qh-muted-bg: var(--infra-muted-bg);
+  --qh-row-hover-bg: var(--infra-row-hover-bg);
+  --qh-warning: var(--infra-warning);
+  --qh-warning-bg: var(--infra-warning-bg);
+  --qh-warning-border: var(--infra-warning-border);
+  --qh-nav-text: var(--infra-nav-text);
+  --qh-nav-text-hover: var(--infra-nav-text-hover);
+  --qh-nav-text-active: var(--infra-nav-text-active);
+  --qh-text-secondary: var(--infra-text-secondary);
+  --qh-text-tertiary: var(--infra-text-tertiary);
+  --qh-border-secondary: var(--infra-border-secondary);
+  --qh-card-bg: var(--infra-card-bg);
+  --qh-card-bg-hover: var(--infra-card-bg-hover);
+  --qh-bg-container: var(--infra-bg-container);
+  --qh-fill: var(--infra-fill);
+  --qh-fill-secondary: var(--infra-fill-secondary);
+  --qh-fill-quaternary: var(--infra-fill-quaternary);
+  --qh-bg-code: var(--infra-bg-code);
+  --qh-primary-bg: var(--infra-primary-bg);
+  --qh-code-type: var(--infra-code-type);
+  --qh-code-string: var(--infra-code-string);
+  --qh-success: var(--infra-success);
+  --qh-error: var(--infra-error);
+  --qh-mono: var(--infra-font-mono);
+}

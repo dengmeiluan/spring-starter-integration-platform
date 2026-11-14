@@ -1,0 +1,412 @@
+package io.github.dengmeiluan.infra.web;
+
+import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.common.Result;
+import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceRefreshRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest;
+import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler;
+import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
+import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceOptionsVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.validation.Valid;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/infrastructure/resource-locator")
+public class InfrastructureResourceLocatorController {
+
+    private static final String VIEW = "infra:resource-locator:view";
+    private static final String CONFIG = "infra:resource-locator:config";
+
+    private final InfrastructureResourceLocatorService service;
+    private final InfrastructureAuditDigestService auditDigestService;
+    private final InfrastructureResourceScanScheduler scanScheduler;
+    private final InfrastructureAuditEnrichment auditEnrichment;
+
+    public InfrastructureResourceLocatorController(
+            InfrastructureResourceLocatorService service,
+            InfrastructureAuditDigestService auditDigestService,
+            InfrastructureResourceScanScheduler scanScheduler,
+            InfrastructureAuditEnrichment auditEnrichment) {
+        this.service = service;
+        this.auditDigestService = auditDigestService;
+        this.scanScheduler = scanScheduler;
+        this.auditEnrichment = auditEnrichment;
+    }
+
+    @GetMapping("/options")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<InfrastructureResourceOptionsVO>> options(
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        auditEnrichment.setResource("action=OPTIONS;status=STARTED");
+        InfrastructureResourceOptionsVO result = service.options(accessScope());
+        auditEnrichment.setResource("action=OPTIONS;status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    @GetMapping("/search")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<PageResult<InfrastructureResourceGroupVO>>> search(
+            @Valid InfrastructureResourceQuery query,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "keyword", "matchMode", "environments", "productTypes", "resourceTypes",
+                "structureStatuses", "parentPath", "pageNum", "pageSize", "cursor");
+        return doSearch(query);
+    }
+
+    /**
+     * POST 双轨（2026-09-04 用户点名 URL 过长是设计问题）：筛选值集合随维度增长
+     * 会逼近 URL 长度边界（浏览器/中间件 8KB header 上限），POST body 无此限制。
+     * GET 保留兼容历史链接与旧调用方；语义与 GET 完全一致。
+     */
+    @PostMapping("/search")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<PageResult<InfrastructureResourceGroupVO>>> searchByPost(
+            @Valid @RequestBody InfrastructureResourceQuery query) {
+        return doSearch(query);
+    }
+
+    private ResponseEntity<Result<PageResult<InfrastructureResourceGroupVO>>> doSearch(
+            InfrastructureResourceQuery query) {
+        String digest = auditDigestService.digestKeyword(query.getKeyword());
+        String scope = ";environments=" + safeEnvironments(query.getEnvironments())
+                + ";products=" + safeEnums(query.getProductTypes())
+                + ";types=" + safeEnums(query.getResourceTypes());
+        auditEnrichment.setResource("action=SEARCH;" + digest + scope + ";status=STARTED");
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, accessScope());
+        int count = result == null || result.getRecords() == null ? 0 : result.getRecords().size();
+        auditEnrichment.setOutcomeCounts(count, count, 0, 0);
+        auditEnrichment.setResource("action=SEARCH;" + digest + scope
+                + ";candidateCount=" + count + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    @GetMapping("/suggest")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<List<InfrastructureResourceSuggestVO>>> suggest(
+            @RequestParam String keyword,
+            @RequestParam(defaultValue = "8") int limit,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request, "keyword", "limit");
+        String digest = auditDigestService.digestKeyword(keyword);
+        auditEnrichment.setResource("action=SUGGEST;" + digest + ";status=STARTED");
+        List<InfrastructureResourceSuggestVO> result = service.suggest(keyword, limit, accessScope());
+        auditEnrichment.setResource("action=SUGGEST;" + digest + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    @GetMapping("/catalog-stats")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<InfrastructureCatalogStatsVO>> catalogStats(
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        auditEnrichment.setResource("action=CATALOG_STATS;status=STARTED");
+        InfrastructureCatalogStatsVO result = service.catalogStats(accessScope());
+        auditEnrichment.setResource("action=CATALOG_STATS;status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 来源声明（控制台「接入与规则」页）：`{ "sources": [ … ] }`。
+     * 只读；单源部署没有该端点时前端按契约降级为接入指引。
+     */
+    @GetMapping("/sources")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<java.util.Map<String, java.util.List<
+            io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO>>>> sources(
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        auditEnrichment.setResource("action=SOURCES;status=STARTED");
+        java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO> result =
+                service.sources(accessScope());
+        auditEnrichment.setResource("action=SOURCES;status=SUCCESS");
+        return noStore(Result.ok(java.util.Collections.singletonMap("sources", result)));
+    }
+
+    @GetMapping("/{resourceKey}")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<InfrastructureResourceDetailVO>> detail(
+            @PathVariable String resourceKey,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=DETAIL;" + digest + ";status=STARTED");
+        InfrastructureResourceDetailVO result = service.detail(resourceKey, accessScope());
+        auditEnrichment.setResource("action=DETAIL;" + digest + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    @GetMapping("/{resourceKey}/table-metadata")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<InfrastructureTableMetadataVO>> tableMetadata(
+            @PathVariable String resourceKey,
+            @RequestParam String structureVariantId,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request, "structureVariantId");
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=TABLE_METADATA;" + digest + ";status=STARTED");
+        InfrastructureTableMetadataVO result = service.tableMetadata(
+                resourceKey, structureVariantId, accessScope());
+        auditEnrichment.setResource("action=TABLE_METADATA;" + digest + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /** 1.0.5：TOPIC 配置定义（懒加载；白名单 KV 文本）。 */
+    @GetMapping("/{resourceKey}/topic-config")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO>> topicConfig(
+            @PathVariable String resourceKey,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=TOPIC_CONFIG;" + digest + ";status=STARTED");
+        io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO result =
+                service.topicConfigs(resourceKey, accessScope());
+        auditEnrichment.setResource("action=TOPIC_CONFIG;" + digest + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /** 1.0.5：ES INDEX mapping 定义（懒加载；JSON 原文）。 */
+    /** 2026-09-01 单资源刷新：定向重扫该资源所属来源，只 reconcile 该资源一行。 */
+    @PostMapping("/{resourceKey}/refresh-single")
+    @PreAuthorize("hasAuthority('infra:resource-locator:refresh')")
+    public ResponseEntity<Result<String>> refreshSingle(
+            @PathVariable String resourceKey,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        String status = service.refreshSingleResource(resourceKey, accessScope());
+        return noStore(Result.ok(status));
+    }
+
+    @GetMapping("/{resourceKey}/consumer-group-detail")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO>> consumerGroupDetail(
+            @PathVariable String resourceKey,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=CONSUMER_GROUP_DETAIL;" + digest + ";status=STARTED");
+        io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO result =
+                service.consumerGroupDetails(resourceKey, accessScope());
+        auditEnrichment.setResource("action=CONSUMER_GROUP_DETAIL;" + digest + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 2026-09-04：资源元信息实时面板（每产品 ResourceDetailPanelProvider 结构化 sections，
+     * 前端通用渲染器驱动抽屉「元信息」tab）。实时取数，响应 no-store 由 noStore 统一保证。
+     */
+    @GetMapping("/{resourceKey}/detail-panels")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO>> detailPanels(
+            @PathVariable String resourceKey,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=DETAIL_PANELS;" + digest + ";status=STARTED");
+        io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO result =
+                service.detailPanels(resourceKey, accessScope());
+        int sectionCount = result == null || result.getSections() == null
+                ? 0 : result.getSections().size();
+        auditEnrichment.setOutcomeCounts(sectionCount, sectionCount, 0, 0);
+        auditEnrichment.setResource("action=DETAIL_PANELS;" + digest
+                + ";sectionCount=" + sectionCount + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    @GetMapping("/{resourceKey}/index-mapping")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO>> indexMapping(
+            @PathVariable String resourceKey,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=INDEX_MAPPING;" + digest + ";status=STARTED");
+        io.github.dengmeiluan.infra.vo.InfrastructureResourceDefinitionVO result =
+                service.indexMapping(resourceKey, accessScope());
+        auditEnrichment.setResource("action=INDEX_MAPPING;" + digest + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    @PostMapping("/verify")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:config')")
+    public ResponseEntity<Result<InfrastructureResourceVerifyVO>> verify(
+            @Valid @RequestBody InfrastructureResourceVerifyRequest request) {
+        String digest = auditDigestService.digestKeyword(request.getResourceKey());
+        auditEnrichment.setResource("action=VERIFY;" + digest
+                + ";scope=" + request.getScope().name() + ";status=STARTED");
+        InfrastructureResourceVerifyVO result = service.verify(request, accessScope());
+        int success = result == null ? 0 : result.getSuccessCount();
+        int failed = result == null ? 0 : result.getFailedCount();
+        int timeout = result == null ? 0 : result.getTimeoutCount();
+        auditEnrichment.setOutcomeCounts(success + failed + timeout, success, failed, timeout);
+        auditEnrichment.setResource("action=VERIFY;" + digest
+                + ";scope=" + request.getScope().name()
+                + ";successCount=" + success + ";failureCount=" + failed
+                + ";timeoutCount=" + timeout + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    @PostMapping("/live-search")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:config')")
+    public ResponseEntity<Result<InfrastructureResourceLiveSearchVO>> liveSearch(
+            @Valid @RequestBody InfrastructureResourceLiveSearchRequest request) {
+        String digest = auditDigestService.digestKeyword(request.getKeyword());
+        String scope = ";environment=" + safeEnvironment(request.getEnvironment())
+                + ";product=" + request.getProductType().name()
+                + ";type=" + request.getResourceType().name();
+        auditEnrichment.setResource("action=LIVE_SEARCH;" + digest + scope + ";status=STARTED");
+        InfrastructureResourceLiveSearchVO result = service.liveSearch(request, accessScope());
+        int candidates = result == null ? 0 : result.getCandidateCount();
+        int success = result == null || result.getRecords() == null ? 0 : result.getRecords().size();
+        auditEnrichment.setOutcomeCounts(candidates, success, Math.max(0, candidates - success), 0);
+        auditEnrichment.setResource("action=LIVE_SEARCH;" + digest + scope
+                + ";candidateCount=" + candidates + ";successCount=" + success
+                + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    @PostMapping("/refresh")
+    // 2.0.51：刷新动作从 config 收紧为专属 refresh 权限（宿主仅授超级管理员）——
+    // config 是配置类读写的面，刷新是服务级重动作（59k 目录全量重扫），分开裁决。
+    @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:refresh')")
+    public ResponseEntity<Result<InfrastructureResourceRefreshVO>> refresh(
+            @Valid @RequestBody InfrastructureResourceRefreshRequest request) {
+        String scope = "environment=" + safeEnvironment(request.getEnvironment())
+                + ";provider=" + request.getProviderType().name()
+                + ";product=" + request.getProductType().name()
+                + ";types=" + safeEnums(request.getRequestedResourceTypes());
+        auditEnrichment.setResource("action=REFRESH;" + scope + ";status=STARTED");
+        InfrastructureResourceRefreshVO result = service.refresh(request, accessScope());
+        int sources = result == null ? 0 : result.getSourceCount();
+        int success = result == null ? 0 : result.getSuccessCount();
+        int failed = result == null ? 0 : result.getFailedCount();
+        auditEnrichment.setOutcomeCounts(sources, success, failed, 0);
+        auditEnrichment.setResource("action=REFRESH;" + scope
+                + ";candidateCount=" + sources + ";successCount=" + success
+                + ";failureCount=" + failed + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 全量重新装载所有已注册来源的资源目录信息，自动覆盖所有环境/Provider/产品组合。
+     * 异步执行，立即返回确认信息；扫描进度通过 WebSocket / 页面轮询获取。
+     */
+    @PostMapping("/refresh-all")
+    // 2.0.51：同 refresh——专属 refresh 权限（宿主仅授超级管理员）。
+    @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:refresh')")
+    public ResponseEntity<Result<Void>> refreshAll() {
+        auditEnrichment.setResource("action=REFRESH_ALL;status=STARTED");
+        // 异步执行避免长时间阻塞 HTTP 请求
+        new Thread(() -> {
+            try {
+                scanScheduler.scanConfiguredSources();
+            } catch (RuntimeException e) {
+                // 调度器内部已记录日志
+            }
+        }, "infrastructure-refresh-all").start();
+        auditEnrichment.setOutcomeCounts(1, 1, 0, 0);
+        auditEnrichment.setResource("action=REFRESH_ALL;status=SUBMITTED");
+        return noStore(Result.ok(null));
+    }
+
+    @PostMapping("/console-link")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<InfrastructureConsoleLinkVO>> consoleLink(
+            @Valid @RequestBody InfrastructureConsoleLinkRequest request) {
+        String digest = auditDigestService.digestKeyword(request.getResourceKey());
+        auditEnrichment.setResource("action=CONSOLE_LINK;" + digest
+                + ";pageType=" + request.getPageType().name() + ";status=STARTED");
+        InfrastructureConsoleLinkVO result = service.consoleLink(request, accessScope());
+        auditEnrichment.setResource("action=CONSOLE_LINK;" + digest
+                + ";pageType=" + request.getPageType().name() + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    private InfrastructureAccessScope accessScope() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        Collection<? extends GrantedAuthority> authorities = authentication == null
+                ? Collections.emptyList() : authentication.getAuthorities();
+        return new InfrastructureAccessScope(
+                containsAuthority(authorities, VIEW), containsAuthority(authorities, CONFIG));
+    }
+
+    private boolean containsAuthority(
+            Collection<? extends GrantedAuthority> authorities, String expected) {
+        for (GrantedAuthority authority : authorities) {
+            if (authority != null && expected.equals(authority.getAuthority())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String safeEnvironments(List<String> environments) {
+        if (environments == null || environments.isEmpty()) {
+            return "ALL";
+        }
+        List<String> safe = new ArrayList<>();
+        for (String environment : environments) {
+            safe.add(safeEnvironment(environment));
+        }
+        return String.join(",", safe);
+    }
+
+    private String safeEnvironment(String environment) {
+        return "dev".equals(environment) || "qa".equals(environment)
+                || "uat".equals(environment) || "prod".equals(environment)
+                ? environment : "INVALID";
+    }
+
+    private String safeEnums(Collection<? extends Enum<?>> values) {
+        if (values == null || values.isEmpty()) {
+            return "ALL";
+        }
+        List<String> names = new ArrayList<>();
+        for (Enum<?> value : values) {
+            names.add(value == null ? "INVALID" : value.name());
+        }
+        return String.join(",", names);
+    }
+
+    private <T> ResponseEntity<Result<T>> noStore(Result<T> body) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header("Pragma", "no-cache")
+                .body(body);
+    }
+}

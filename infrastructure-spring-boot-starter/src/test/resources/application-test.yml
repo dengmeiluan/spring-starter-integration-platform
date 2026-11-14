@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:infrastructure;MODE=MySQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+infrastructure:
+  flyway:
+    enabled: false
+  # 1.0.17：infra 存储强制 PG——测试基座用 H2 PG 模式（讲 PG 方言）+ H2 驱动覆盖
+  datasource:
+    url: jdbc:h2:mem:infrastructure_infra;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+    # H2 内存库无 schema 概念层级与 PG 一致（MODE=PostgreSQL 下 CREATE SCHEMA 可用）；
+    # 测试库直接落 public，schema 留空即不加 search_path
+    schema: ""

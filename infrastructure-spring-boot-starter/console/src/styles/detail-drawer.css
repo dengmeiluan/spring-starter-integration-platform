@@ -1,0 +1,853 @@
+.infrastructure-drawer .ant-drawer-body {
+  padding: 18px 24px 10px;
+}
+
+/* 坐标台（2026-11-13）：抽屉头 = 身份块。标题在左（等宽连接名 + 徽标行），关闭钮在右——
+   antd 6 的 header-title 是 close+title 的 flex，反向后关闭钮自然落到行尾。 */
+.infrastructure-drawer .ant-drawer-header {
+  padding: 16px 24px 14px;
+  border-bottom: 1px solid var(--qh-border);
+}
+.infrastructure-drawer .ant-drawer-header-title {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 12px;
+}
+.infrastructure-drawer .ant-drawer-close {
+  margin: 0;
+  color: var(--qh-text-tertiary);
+}
+
+.infrastructure-drawer .ant-drawer-content {
+  background: var(--qh-panel-bg);
+  backdrop-filter: blur(8px);
+}
+
+.infrastructure-drawer .ant-drawer-header,
+.infrastructure-drawer .ant-drawer-body {
+  border-color: var(--qh-border);
+}
+
+.connection-drawer-title {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 连接名是抽屉的身份：13.5→15px 等宽，主行唯一的重元素；徽标行退为次级 */
+.connection-drawer-title > .ant-typography {
+  overflow: hidden;
+  color: var(--qh-text);
+  font-family: var(--qh-mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-detail-alert {
+  border-color: var(--qh-border);
+}
+
+/* 抽屉内提示条：一条注记而不是一块横幅——左侧 2px 语义色 + 透明底，
+   三条并列时也不形成「横幅墙」。正文限宽 78ch：1080px 抽屉里整行文字会拉起长视线。 */
+.infrastructure-drawer .ant-alert {
+  padding: 6px 0 6px 12px;
+  border: 0;
+  border-left: 2px solid var(--qh-border-secondary);
+  border-radius: 0;
+  background: transparent;
+}
+.infrastructure-drawer .ant-alert-warning { border-left-color: var(--qh-warning); }
+.infrastructure-drawer .ant-alert-info { border-left-color: var(--qh-primary); }
+.infrastructure-drawer .ant-alert-error { border-left-color: var(--qh-error); }
+.infrastructure-drawer .ant-alert .ant-alert-title { font-size: 12.5px; }
+.infrastructure-drawer .ant-alert .ant-alert-description {
+  max-width: 78ch;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--qh-text-secondary);
+}
+.infrastructure-drawer .ant-alert .ant-alert-icon { color: var(--qh-text-tertiary); }
+
+.infrastructure-drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* 抽屉顶部验证状态行：合并原 client/diagnostics 两处重复状态 alert。
+   坐标台：无框无底，只留一行文字与右侧动作。 */
+.infra-connection-drawer-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--qh-border);
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+}
+
+.infra-connection-drawer-status > .ant-typography {
+  min-width: 0;
+}
+
+/* 抽屉内的步骤条：20px 圆点 + 11px 序号（默认 24/14 在 1080px 抽屉里过于抢眼）；
+   宽度收到 560px——三步的进度不该横贯整个抽屉。 */
+.infrastructure-drawer .ant-steps {
+  max-width: 560px;
+}
+.infrastructure-drawer .ant-steps .ant-steps-item-icon {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  line-height: 20px;
+  font-size: 11px;
+}
+.infrastructure-drawer .ant-steps .ant-steps-item-title {
+  font-size: 12px;
+}
+.infrastructure-drawer .ant-steps .ant-steps-item-tail {
+  top: 10px;
+  padding: 0 6px;
+}
+
+/* 抽屉底部动作区：一条发丝与内容分开，动作右对齐（DrawerFooter 已右对齐） */
+.infrastructure-drawer .ant-drawer-footer {
+  padding: 12px 24px;
+  border-top: 1px solid var(--qh-border);
+}
+
+/* 抽屉底部固定动作区（Drawer footer）：验证/查看资源/导出下一步。 */
+.infra-connection-drawer-nextstep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.infrastructure-detail-section {
+  min-width: 0;
+}
+
+.infrastructure-detail-section + .infrastructure-detail-section {
+  padding-top: 16px;
+  border-top: 1px solid var(--qh-border);
+}
+
+.infrastructure-detail-section h5.ant-typography {
+  margin: 0 0 10px;
+  color: var(--qh-text);
+}
+
+.infrastructure-detail-grid,
+.infrastructure-detail-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.infrastructure-detail-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.infrastructure-detail-grid > div,
+.infrastructure-detail-list > div {
+  display: grid;
+  min-width: 0;
+  border-bottom: 1px solid var(--qh-border);
+}
+
+.infrastructure-detail-grid > div {
+  grid-template-columns: 88px minmax(0, 1fr);
+}
+
+.infrastructure-detail-grid > div:nth-last-child(-n + 2),
+.infrastructure-detail-list > div:last-child {
+  border-bottom: 0;
+}
+
+.infrastructure-detail-grid > div:nth-child(odd) {
+  border-right: 1px solid var(--qh-border);
+}
+
+.infrastructure-detail-list > div {
+  grid-template-columns: 160px minmax(0, 1fr);
+}
+
+.infrastructure-detail-grid dt,
+.infrastructure-detail-grid dd,
+.infrastructure-detail-list dt,
+.infrastructure-detail-list dd {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+
+.infrastructure-detail-grid dt,
+.infrastructure-detail-list dt {
+  color: var(--qh-text);
+  background: var(--qh-muted-bg);
+}
+
+.infrastructure-detail-grid dd,
+.infrastructure-detail-list dd {
+  color: var(--qh-text);
+}
+
+.infrastructure-drawer-content > .ant-tabs {
+  min-width: 0;
+}
+
+.infrastructure-drawer-content .ant-tabs-nav {
+  margin-bottom: 14px;
+}
+
+.infrastructure-tab-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.connection-detail-empty {
+  padding: 14px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-verification-history {
+  display: grid;
+  gap: 10px;
+}
+
+.connection-verification-history-heading,
+.connection-verification-history-item-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connection-verification-history-heading > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connection-verification-history-heading h5.ant-typography {
+  margin-bottom: 0;
+}
+
+.connection-verification-history-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 12px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-verification-history-list {
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.connection-verification-history-item {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.connection-verification-history-item dl {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(80px, 0.6fr) minmax(100px, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+
+.connection-verification-history-item dl > div {
+  min-width: 0;
+}
+
+.connection-verification-history-item dt {
+  margin-bottom: 2px;
+  color: var(--qh-text);
+  font-size: 12px;
+}
+
+.connection-verification-history-item dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.infrastructure-secret-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.infrastructure-secret-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 8px 10px;
+  background: var(--qh-muted-bg);
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+}
+
+.infrastructure-secret-row > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* reveal 失败原位持久显示（用户实测「点击显示也看不到」）：toast 转瞬即逝，
+   失败原因留在字段槽位内（红色 12px，跟随 grid 流） */
+.infrastructure-secret-failure {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.infrastructure-secret-row .ant-typography code {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1440px) {
+  /* 审计#7 原使命（1366 保单行）由二百九十六批承接：控件组并入查询行后，
+     收缩口径=搜索 basis 240（polish 权威规则同值，!important 防 antd
+     min-width:0 在合并序后位静默回涨——1920/1366/1280 三档实测），
+     Select 下限 120→104 对齐 296 收缩分配 */
+  .infra-connection-filter-row .infra-search-box {
+    flex-basis: 240px !important;
+  }
+
+  .infra-connection-filter-row .ant-select {
+    min-width: 104px !important;
+  }
+
+  .connection-batch-bar {
+    padding: 5px 10px;
+  }
+
+  .connection-batch-summary {
+    gap: 8px;
+  }
+
+  .connection-local-debug-heading > div:first-child {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .connection-local-debug-heading > div:first-child > .ant-typography:first-child {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .connection-local-debug-heading > div:first-child > .ant-typography:last-child {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .connection-local-debug-heading > .ant-space {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+
+  .connection-local-debug-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .connection-local-debug-step {
+    gap: 5px;
+    padding: 6px 8px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .connection-batch-bar {
+    flex-direction: column;
+  }
+
+  .connection-local-debug-actions {
+    flex: 1 1 auto;
+  }
+
+  .connection-local-debug-actions .ant-space-item,
+  .connection-local-debug-actions .ant-btn {
+    width: auto;
+  }
+
+  .connection-local-debug-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-local-debug-step:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 900px) {
+  .infrastructure-summary {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .connection-batch-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .connection-local-debug-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .connection-local-debug-step:last-child {
+    grid-column: auto;
+  }
+
+  .connection-preflight-counts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .connection-preflight-dedup {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-preflight-counts > div:nth-child(4n) {
+    border-right: 0;
+  }
+
+  .connection-preflight-counts > div:nth-child(-n + 4) {
+    border-bottom: 1px solid var(--qh-border);
+  }
+}
+
+@media (max-width: 760px) {
+  .connection-job-outcome {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .connection-job-outcome > .ant-btn {
+    flex: 1 1 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .connection-job-progress-heading,
+  .connection-job-progress-heading > div,
+  .connection-preflight-template,
+  .connection-local-debug-heading,
+  .connection-provider-breakdown,
+  .connection-preflight-section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .connection-job-stages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-preflight-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .connection-preflight-counts > div:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .connection-preflight-counts > div:nth-child(-n + 6) {
+    border-bottom: 1px solid var(--qh-border);
+  }
+
+  .connection-preflight-reason {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .connection-preflight-reason > .ant-tag {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .connection-list-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .connection-batch-bar > .ant-space {
+    width: 100%;
+  }
+
+  .connection-provider-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .connection-batch-bar > .ant-space .ant-space-item,
+  .connection-batch-bar > .ant-space .ant-btn {
+    flex: 1 1 0;
+  }
+
+  .infrastructure-drawer {
+    max-width: 100vw;
+  }
+
+  .infrastructure-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .infrastructure-detail-grid > div:nth-child(odd) {
+    border-right: 0;
+  }
+
+  .infrastructure-detail-grid > div:nth-last-child(2) {
+    border-bottom: 1px solid var(--qh-border);
+  }
+
+  .infrastructure-detail-list > div {
+    grid-template-columns: 120px minmax(0, 1fr);
+  }
+
+  .infrastructure-secret-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .connection-field-copy-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+/* 2.0.53 折叠头摘要：折叠区全收起时头部即带该区关键值（坐标/最近验证/资源数），
+   用户不必逐个展开扫值。hint 弱化、随头文字基线对齐。 */
+.connection-drawer-fold-head {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.connection-drawer-fold-hint {
+  overflow: hidden;
+  max-width: 380px;
+  color: var(--qh-text-tertiary);
+  font-family: var(--qh-mono);
+  font-size: 11.5px;
+  font-weight: 400;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 2.0.53：抽屉 footer 共享规格（flex 右对齐 + 8 间距）——五抽屉一个动作区语言，
+   替代各处裸 div + marginLeft 内联。 */
+.infra-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 2026-09-04 元信息面板（ResourceDetailPanels 渲染器）：三型 section 紧凑规格 */
+.infra-panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.infra-panel-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 8px;
+  border-left: 2px solid var(--qh-primary);
+}
+.infra-panel-note { font-size: 12px; }
+.infra-panel-kv .ant-descriptions-item { padding-bottom: 4px; }
+/* 抽屉键值区：坐标台（2026-11-13）——不再是一块灰底圆角卡（抽屉里每段都是卡，
+   整页读成表单）。改为「定义列表」：透明底、行间一道发丝、标签是 10.5px 标签板。 */
+.infra-detail-kv {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.infra-detail-kv .ant-descriptions-view { border-radius: 0; }
+.infra-detail-kv .ant-descriptions-view table { table-layout: fixed; }
+.infra-detail-kv .ant-descriptions-item { padding: 7px 0; }
+.infra-detail-kv .ant-descriptions-row:not(:last-child) > .ant-descriptions-item {
+  border-bottom: 1px solid var(--qh-fill);
+}
+.infra-detail-kv .ant-descriptions-item-label {
+  width: 96px;
+  color: var(--qh-text-tertiary);
+  font-size: var(--infra-font-size-group);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.infra-detail-kv .ant-descriptions-item-content {
+  min-width: 0;
+  color: var(--qh-text);
+  font-size: 12.5px;
+}
+/* 键值区里的机器值（实例名/路径/坐标）走等宽——它们是可复制的标识，不是散文 */
+.infra-detail-kv .ant-descriptions-item-content code,
+.infra-detail-kv .ant-typography code {
+  font-family: var(--qh-mono);
+  font-size: 12px;
+}
+/* 面板 KV 标签：antd 暗色默认白 45%（小字 AA 边缘）——统一自研 secondary，亮暗同源 */
+.infra-panel-kv .ant-descriptions-item-label { color: var(--qh-text-secondary); }
+.infra-panel-hint-icon { margin-left: 4px; font-size: 12px; color: var(--qh-text-tertiary); }
+.infra-panel-cell { font-variant-numeric: tabular-nums; }
+/* 第二十六轮：面板值/单元格点击复制（八面通用，onCopy 页面注入） */
+.infra-panel-copyable { cursor: copy; }
+.infra-panel-copyable:hover { text-decoration: underline dotted; }
+/* 第二十七轮：面板子表资源名点击跳转（联动性——面板内一键查该资源） */
+.infra-panel-navigable { cursor: pointer; color: var(--qh-primary); }
+.infra-panel-navigable:hover { text-decoration: underline; }
+.infra-panel-metrics { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 4px 0; }
+.infra-panel-metric-value { font-size: 15px; line-height: 22px; }
+.infra-panel-metric-unit { margin-left: 2px; font-size: 12px; color: var(--qh-text-secondary); }
+.infra-panel-metric-label { font-size: 12px; color: var(--qh-text-secondary); }
+
+/* 第三十六轮（2026-09-06）：抽屉宽度拖拽手柄（记忆性 #12）——左缘全高 6px 热区，
+   拖拽实时跟随意 setState（useResizableDrawer），松手写 localStorage；两页抽屉同款 */
+.infrastructure-drawer .ant-drawer-content,
+.infrastructure-resource-locator .ant-drawer-content {
+  position: relative;
+}
+.infra-drawer-resize-handle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 10;
+}
+.infra-drawer-resize-handle:hover {
+  background: var(--qh-border);
+}
+
+/* 第三十九轮（2026-09-06）：窄视口溢出防护——storage 记忆宽可能大于当前视口
+   （旋转屏/小窗），CSS 兜底钳到视口内（hook 侧读取时同样钳制回默认） */
+.infrastructure-drawer .ant-drawer-content-wrapper,
+.infrastructure-resource-locator .ant-drawer-content-wrapper {
+  max-width: 100vw;
+}
+
+/* 第四十一轮（2026-09-07 可视化轴第一批）：面板堆积列内联条形——相对量级编码
+   （条宽=列内最大值归一化），品牌色低透明度层不压文字；hover 行内条加深。 */
+.infra-panel-bar-cell {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 4px 1px 2px;
+}
+.infra-panel-bar {
+  position: absolute;
+  left: 0;
+  top: 1px;
+  bottom: 1px;
+  background: var(--qh-primary);
+  opacity: 0.14;
+  border-radius: var(--infra-radius-sm);
+  pointer-events: none;
+  transition: width 0.24s ease;
+}
+.infra-panel-bar-value {
+  position: relative;
+}
+.infra-panel-cell:hover .infra-panel-bar {
+  opacity: 0.3;
+}
+
+/* 第四十二轮（2026-09-07 可视化轴第二批）：堆积趋势 sparkline——KV 概览堆积条目
+   值旁内联 SVG 折线（TTL/手动刷新采样最近 N 次），品牌色与 41 轮同源；面积低透明
+   底+末端点标当前值，hover 面积微加深。纯展示层，复制/跳转语义不动。 */
+.infra-panel-kv-value-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.infra-panel-sparkline {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  line-height: 0;
+}
+.infra-panel-sparkline-line {
+  fill: none;
+  stroke: var(--qh-primary);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.infra-panel-sparkline-area {
+  fill: var(--qh-primary);
+  opacity: 0.12;
+}
+.infra-panel-sparkline-dot {
+  fill: var(--qh-primary);
+}
+.infra-panel-sparkline:hover .infra-panel-sparkline-area {
+  opacity: 0.2;
+}
+
+/* 第四十三轮（2026-09-07）：抽屉内表格质感统一层——用户反馈「弹窗里的表格
+   简陋」，面板子表/字段表/索引表/扫描状态表对齐主表格规格：表头滚动吸附
+   （实底防透行）+ 斑马纹 + 行 hover 压回（同特异性后序覆盖斑马）。颜色全走
+   token，亮/暗主题自动适配；前缀用两抽屉自身 className（Drawer portal 到
+   body 时页域前缀不可靠）。 */
+/* 坐标台（2026-11-13）：抽屉内表格与主表同一套皮肤——表头透明 + 结构发丝（只在滚动时
+   需要不透明底，用 table-fixed-bg 兜住 sticky），行间 1px 刻度线，取消斑马。
+   斑马在抽屉里尤其糟：两列数据也会被切成色带，读数变成斑纹。 */
+.infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th,
+.infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--qh-table-fixed-bg);
+  border-bottom: 1px solid var(--qh-border-secondary);
+}
+.infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th .ant-table-column-title,
+.infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th .ant-table-column-title {
+  font-size: var(--infra-font-size-group);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--qh-text-tertiary);
+}
+.infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr:nth-child(even) > td,
+.infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr:nth-child(even) > td {
+  background: transparent;
+}
+.infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr > td,
+.infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr > td {
+  box-shadow: inset 0 -1px 0 var(--qh-fill);
+}
+.infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr:hover > td,
+.infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr:hover > td {
+  background: var(--qh-row-hover-bg);
+}
+
+/* 第四十四轮（2026-09-07 可视化轴第三批）：存储分布占比条——数据/索引双色
+   堆叠（数据=品牌青、索引=琥珀可关注语义），底槽用斑马色收容量；图例色点
+   与段同色，值用服务端格式化原文。 */
+.infra-storage-split {
+  margin-top: 6px;
+}
+.infra-storage-split-bar {
+  display: flex;
+  height: 8px;
+  border-radius: var(--infra-radius-md);
+  overflow: hidden;
+  background: var(--qh-fill-quaternary);
+}
+.infra-storage-split-data {
+  background: var(--qh-primary);
+  opacity: 0.8;
+  transition: width 0.24s ease;
+}
+.infra-storage-split-index {
+  background: var(--qh-warning);
+  opacity: 0.8;
+  transition: width 0.24s ease;
+}
+/* 第四十七轮：面板子表列宽拖拽手柄——th 右缘 8px 热区（sticky 表头兼容，
+   伪元素随 th 定位），hover 显品牌色竖线。 */
+th[data-panel-resizable]::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  border-right: 2px solid transparent;
+}
+th[data-panel-resizable]:hover::after {
+  border-right-color: var(--qh-primary);
+}
+.infra-storage-split-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+}
+.infra-storage-split-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--infra-radius-sm);
+  margin-right: 4px;
+}
+.infra-storage-split-dot-data {
+  background: var(--qh-primary);
+}
+.infra-storage-split-dot-index {
+  background: var(--qh-warning);
+}
+
+/* 第四十六轮（2026-09-07 美感微动效）：可视化元素出现/变化的轻过渡——
+   条形与占比段 width 平滑跟随数据，出现时 180ms 淡入；prefers-reduced-motion
+   用户全部禁用（前庭友好，AA 纪律）。 */
+.infra-panel-bar-cell,
+.infra-panel-sparkline,
+.infra-storage-split {
+  animation: infra-fade-in 0.18s ease-out;
+}
+@keyframes infra-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .infra-panel-bar,
+  .infra-storage-split-data,
+  .infra-storage-split-index,
+  .infra-panel-bar-cell,
+  .infra-panel-sparkline,
+  .infra-storage-split {
+    transition: none;
+    animation: none;
+  }
+}
+

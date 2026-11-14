@@ -1,0 +1,151 @@
+package io.github.dengmeiluan.infra.mapper;
+
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogQuery;
+import org.apache.ibatis.annotations.Param;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+public interface InfrastructureResourceCatalogMapper {
+
+    int upsertBatch(@Param("records") List<InfrastructureResourceCatalog> records);
+
+    /**
+     * V7 源注册表同步写入（2.0.0 性能终局）：与 upsertBatch 同批同事务——从同一批
+     * catalog 行拍平 distinct 坐标（源×resource_type 粒度）。坐标超集语义：多余
+     * key 无害（检索侧 EXISTS 的 catalog.active 过滤兑底），无删除路径。
+     * <p>非空契约：records 必须非空（与 upsertBatch 一致，调用侧分批保证）。</p>
+     */
+    int upsertSourceRegistry(@Param("records") List<InfrastructureResourceCatalog> records);
+
+    /**
+     * 授权 source_key 预解析（V7）：对源注册表（数百行）评估 TrustedLocation
+     * 坐标谓词，返回命中源坐标的 source_key 集合——替代旧「对 catalog 95 万行
+     * 逐行评估 location 谓词」的 EXISTS 形态（实测 600-900ms → 毫秒级解析 +
+     * 143ms 半连接）。
+     * <p>authzLocations 非 null 且非空（调用侧 allowed 为空时短路不触本查询）。</p>
+     */
+    List<String> selectAuthorizedSourceKeys(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzLocations") List<InfrastructureAllowedLocation> authzLocations);
+
+    List<InfrastructureResourceCatalog> selectActiveBySourceKey(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKey") String sourceKey);
+
+    /**
+     * 来源声明端点（`/sources`）的数据源：一次取回授权来源在注册表里的全部行
+     * （每行 = 来源 × 资源类型），供服务层聚合出标签、资源类型集合与规则。
+     *
+     * <p>只读、按授权集合下推；sourceKeys 由调用方保证非空（空集语义是「无来源」，
+     * 不应触 SQL）。
+     */
+    List<io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow> selectSourceRegistryRows(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKeys") List<String> sourceKeys);
+
+    /** T13 reconcile 内存预算：存量比对只取关键列投影（不读 safe_attributes JSON 进堆）。 */
+    List<io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalogKeyProjection>
+            selectActiveKeysBySourceKey(
+                    @Param("origin") InfrastructureCatalogOrigin origin,
+                    @Param("sourceKey") String sourceKey);
+
+    /**
+     * 2.0.21 列表装配去重查询：DISTINCT ON (物理位置列 + 结构指纹)——同位置多连接
+     * 声明只取首行；source_key IN 即权限半连接（与检索投影 EXISTS 同款，调用侧免
+     * matchesAllowed 复核）。仅授权下推模式使用，legacy allowed 路径仍走全量方法。
+     */
+    List<InfrastructureResourceCatalog> selectActivePositionsByIdentities(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("identities") List<String> identities,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
+
+    /** V4：reconcile 双写按 identity 集回表取活跃成员（LogicalGroupMaintenanceService）。 */
+    List<InfrastructureResourceCatalog> selectActiveByLogicalIdentities(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("identities") List<String> identities);
+
+    /** V4：全量重建用 distinct identity 清单（走 idx_infra_resource_logical_identity 索引）。 */
+    List<String> selectDistinctActiveIdentities(@Param("origin") InfrastructureCatalogOrigin origin);
+
+    int incrementMissing(@Param("origin") InfrastructureCatalogOrigin origin,
+                         @Param("resourceKeys") List<String> resourceKeys,
+                         @Param("updateTime") LocalDateTime updateTime);
+
+    int resetMissing(@Param("origin") InfrastructureCatalogOrigin origin,
+                     @Param("resourceKeys") List<String> resourceKeys,
+                     @Param("updateTime") LocalDateTime updateTime);
+
+    int markInactive(@Param("origin") InfrastructureCatalogOrigin origin,
+                     @Param("resourceKeys") List<String> resourceKeys,
+                     @Param("threshold") int threshold,
+                     @Param("updateTime") LocalDateTime updateTime);
+
+    /**
+     * 2026-09-24 stale 失活批：源整体下线后无人调用 markInactive（它只对「本轮
+     * 被扫描的源」生效），其目录行永久 active——按 last_seen_at 全局扫尾失活。
+     * 可自愈：源回归后重扫 upsert ON CONFLICT 刷回 active=true。
+     */
+    int deactivateStaleRows(@Param("origin") InfrastructureCatalogOrigin origin,
+                            @Param("staleBefore") LocalDateTime staleBefore,
+                            @Param("updateTime") LocalDateTime updateTime);
+
+    LocalDateTime selectLatestSeenAt(@Param("query") InfrastructureCatalogQuery query);
+
+    InfrastructureResourceCatalog selectByResourceKey(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("resourceKey") String resourceKey);
+
+    List<InfrastructureResourceCatalog> selectLogicalFamilyLocations(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("logicalFamilyKey") String logicalFamilyKey,
+            @Param("resourceKey") String resourceKey);
+
+    int markOneInactive(@Param("origin") InfrastructureCatalogOrigin origin,
+                        @Param("resourceKey") String resourceKey,
+                        @Param("updateTime") LocalDateTime updateTime);
+
+    int touchVerified(@Param("origin") InfrastructureCatalogOrigin origin,
+                      @Param("resourceKeys") List<String> resourceKeys,
+                      @Param("verifiedAt") LocalDateTime verifiedAt);
+
+    /** 2026-09-01：reconcile 长事务豁免连接级 statement_timeout（SET LOCAL 事务内生效）。 */
+    void setReconcileStatementTimeout(@Param("timeoutMs") int timeoutMs);
+
+    /**
+     * GC 治理（2026-09-14）：读某源全部在册 TABLE 的「schema/表名 → 结构指纹 sha256」。
+     * 结构签名恢复时重组指纹映射，免重枚举重组资源（结构快照同轮写入，信任一致）。
+     */
+    java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureTableFingerprintSha> selectTableFingerprintShas(
+            @Param("catalogOrigin") InfrastructureCatalogOrigin catalogOrigin,
+            @Param("sourceKey") String sourceKey);
+
+    /**
+     * 跨源收养 tier a（2026-09-23）：其他源（source_key 排除本源）已确认分片族的
+     * 同名兄弟计数——同 catalog_origin、同 product_type、同 parent_path 下存在
+     * shard_pattern &lt;&gt; 'PHYSICAL_ONLY' 且 logical_resource_name 相等的活跃 TABLE
+     * 即 count &gt; 0，本源孤行可收养进该族。跨产品/跨 parent_path 不收养（保守）。
+     */
+    int countConfirmedShardSiblings(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKey") String sourceKey,
+            @Param("productType") io.github.dengmeiluan.infra.catalog.InfrastructureProductType productType,
+            @Param("parentPath") String parentPath,
+            @Param("logicalName") String logicalName);
+
+    /**
+     * 跨源收养 tier b（2026-09-23）：tier a 无兄弟时，找其他源同样未确认
+     * （shard_pattern='PHYSICAL_ONLY' 且 logical_resource_name = resource_name）的
+     * 孤悬同伴——resource_name LIKE 前缀（调用侧已把 `_` 转义为 `\_`，SQL 带
+     * ESCAPE '\'），LIMIT 50 防失控；同伴名形态是否同族由 Java 侧 classify 复核。
+     */
+    java.util.List<String> findIsolatedShardPeers(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKey") String sourceKey,
+            @Param("productType") io.github.dengmeiluan.infra.catalog.InfrastructureProductType productType,
+            @Param("parentPath") String parentPath,
+            @Param("namePrefix") String namePrefix);
+}

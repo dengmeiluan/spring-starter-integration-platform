@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper">
+
+    <!-- 显式列映射：infrastructureSqlSessionFactory 未开启 mapUnderscoreToCamelCase，
+         resultType + select * 会让 snake_case 列静默落 null（Task 3 C1 教训，
+         包内先例 SearchDocMap / LogicalGroupMap）。本表九列全部显式声明。 -->
+    <resultMap id="UnifiedSearchDocMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc">
+        <id column="id" property="id"/>
+        <result column="object_type" property="objectType"/>
+        <result column="object_key" property="objectKey"/>
+        <result column="title" property="title"/>
+        <result column="subtitle" property="subtitle"/>
+        <result column="search_text" property="searchText"/>
+        <result column="environment" property="environment"/>
+        <result column="product_type" property="productType"/>
+        <result column="health_state" property="healthState"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, object_type, object_key, title, subtitle, search_text,
+        environment, product_type, health_state, update_time
+    </sql>
+
+    <!-- 整行重写 upsert。update_time 显式推进：V11 文件头写明 PG 无
+         ON UPDATE CURRENT_TIMESTAMP 的列级语法，而本表**会真的 UPDATE 单行**，
+         不显式写就会停在插入时刻、与 MySQL 侧行为分叉。三条写路径（本 upsert +
+         下面两条 set-based 重算）必须一致地推进它。 -->
+    <insert id="upsertBatch">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text,
+             environment, product_type, health_state, update_time)
+        VALUES
+        <foreach collection="docs" item="d" separator=",">
+            (#{d.objectType}, #{d.objectKey}, #{d.title}, #{d.subtitle}, #{d.searchText},
+             #{d.environment}, #{d.productType}, #{d.healthState}, CURRENT_TIMESTAMP)
+        </foreach>
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            product_type = EXCLUDED.product_type,
+            health_state = EXCLUDED.health_state,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <delete id="deleteByObjectType">
+        delete from infra_unified_search_doc where object_type = #{objectType}
+    </delete>
+
+    <select id="countByObjectType" resultType="long">
+        select count(1) from infra_unified_search_doc where object_type = #{objectType}
+    </select>
+
+    <!-- set-based 资源分区重算：从 V5 资源检索投影整表推导，83 万行不进 Java。
+         environment 的取值是有意的降级而非截断：资源逻辑组的 environments 是
+         TEXT[]（一个组可能横跨 dev/qa/prod），而本表 environment 是单值 VARCHAR(32)。
+         跨多环境时写 NULL——写 environments[1] 会给一个横跨三环境的组贴上
+         「dev」的标签，那是**错的**而不只是少的；array_to_string 则可能超出 32 长度
+         被静默截断。宁可让这类组在环境维上不可筛，也不给错误的环境归属。
+         health_state 恒 NULL：V11 定义为仅连接有值。 -->
+    <insert id="rebuildResourceDocs">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text,
+             environment, product_type, health_state, update_time)
+        SELECT 'RESOURCE',
+               d.logical_identity,
+               d.display_name,
+               d.parent_path,
+               d.search_text,
+               CASE WHEN array_length(d.environments, 1) = 1
+                    THEN d.environments[1] ELSE NULL END,
+               d.product_type,
+               NULL,
+               CURRENT_TIMESTAMP
+        FROM infra_resource_search_doc d
+        WHERE d.catalog_origin = #{origin}
+          AND d.active = true
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            product_type = EXCLUDED.product_type,
+            health_state = EXCLUDED.health_state,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <!-- set-based 平台链接分区重算。deleted = false：软删的链接必须同步从命令面板消失。
+         search_text 只拼 link_name / platform_group / remark ——**刻意不含 url 与
+         account**：secret_cipher 自不必说，url 与 account 虽然本就随 selectAllActive
+         直出给同权限用户，但检索正文是另一个暴露面（命中片段会出现在候选列表里，
+         且本表的读者权限由 objectTypes 白名单控制、与链接详情接口不是同一道门）。
+         按最小暴露面取舍：用户按链接名/分组/备注找链接，不按主机名找。
+         product_type / health_state 恒 NULL：平台链接无这两个语义。 -->
+    <insert id="rebuildPlatformLinkDocs">
+        INSERT INTO infra_unified_search_doc
+            (object_type, object_key, title, subtitle, search_text,
+             environment, product_type, health_state, update_time)
+        SELECT 'PLATFORM_LINK',
+               cast(l.id as varchar),
+               l.link_name,
+               l.platform_group,
+               concat_ws(' ', l.link_name, l.platform_group, l.remark),
+               l.environment,
+               NULL,
+               NULL,
+               CURRENT_TIMESTAMP
+        FROM infra_platform_link l
+        WHERE l.deleted = false
+        ON CONFLICT (object_type, object_key) DO UPDATE SET
+            title = EXCLUDED.title,
+            subtitle = EXCLUDED.subtitle,
+            search_text = EXCLUDED.search_text,
+            environment = EXCLUDED.environment,
+            product_type = EXCLUDED.product_type,
+            health_state = EXCLUDED.health_state,
+            update_time = CURRENT_TIMESTAMP
+    </insert>
+
+    <!-- 维护路径超时豁免：SET LOCAL 仅当前事务生效，检索语句仍受连接级 5s 保护
+         （最小特权）。必须在维护事务内首条执行——资源分区重算是 83 万行 × BM25
+         索引维护，与 V5 rebuildProjection 同一量级，实测会被连接级超时掐断。 -->
+    <update id="setMaintenanceStatementTimeout">
+        SET LOCAL statement_timeout = 120000
+    </update>
+
+    <!-- 命令面板检索。
+         召回：search_text @@@ pdb.phrase_prefix(ARRAY[token]) 每 token 独立谓词 AND
+         连接，唯一走 bm25 索引的谓词。
+         2026-09-01 关键修正：此前把全部 token 塞进单个 phrase_prefix 数组——那是
+         「短语+尾前缀」语义，要求 token 按序相邻；而 search_text 的索引分词是
+         jieba（DB 侧），查询侧是边界切分（Java 侧），两者 token 序不对齐：
+         实测 q=tdmysql_tx_spider_conn 拆 4 段短语 0 命中（数据层 3 行明明都在，
+         search_text 补裸名后仍空才暴露这第二层）。独立谓词 AND=「每个 token 各自
+         前缀命中」，与分词器无关，实测 3 命中。
+         排序：title 精确档置顶（title::pdb.literal 那一列的用途），再按 pdb.score。
+         title 只排序不召回——它上面没有独立 B-Tree，OR 进 WHERE 会让 83 万行的
+         RESOURCE 分区退化成顺序扫描；而三类对象的 title 词元本就都在 search_text 里，
+         召回不因此变窄（详见 mapper 接口 javadoc）。
+         objectTypes 由调用侧按调用者权限裁剪（连接/资源分属两个权限域），
+         #{} 绑定，无拼接注入面。 -->
+    <select id="search" resultMap="UnifiedSearchDocMap">
+        select <include refid="BaseColumns"/>
+        from infra_unified_search_doc
+        where object_type in
+        <foreach collection="objectTypes" item="objectType" open="(" separator="," close=")">
+            #{objectType}
+        </foreach>
+        <foreach collection="prefixTokens" item="prefixToken" open=" and " separator=" and " close="">
+            search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
+        </foreach>
+        order by case when title = #{keyword} then 0 else 1 end asc,
+                 pdb.score(id) desc,
+                 title asc
+        limit #{limit}
+    </select>
+</mapper>

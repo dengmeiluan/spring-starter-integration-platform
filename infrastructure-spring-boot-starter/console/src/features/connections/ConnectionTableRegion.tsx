@@ -1,0 +1,279 @@
+import type { ReactNode, RefObject } from 'react';
+import { ConfigProvider, Pagination } from 'antd';
+import type { TableProps } from 'antd';
+import type { InfrastructureConnectionVO } from '../../api/infrastructure';
+import { ConnectionsTable } from './ConnectionsTable';
+import { BackToTop } from '../../components/BackToTop';
+import LoadingTopline from '../../components/LoadingTopline';
+import { TableContextMenu } from '../../components/TableContextMenu';
+import { TableSearchBar } from '../../components/TableSearchBar';
+import { pageToParams } from '../../hooks/useServerPagination';
+
+/**
+ * 连接表的**区域壳**（2026-11-13 自 4k 行页面下沉）。
+ *
+ * <h3>它负责什么</h3>
+ * 一张表周围还有五样东西，此前和表格本体混在页面 JSX 里：
+ * 结果内查找条 / 后台刷新细条 / 行右键菜单 / 列头右键菜单 / 独立分页器 + 回到顶部。
+ * 这些东西的共同点是**都锚定在表区**——抽成一块之后，「表区是什么」有了一个可指的名字。
+ *
+ * <h3>四条随实现搬走的硬约束</h3>
+ * <ol>
+ *   <li>**表体高度交给 CSS flex 链，不写 `scroll.y`**：JS 量高在 iframe 嵌入形态下会把分页器
+ *       挤出/遮挡（产线实测踩坑两轮）。分页器是 Table 的**兄弟节点**，flex 末尾自然占位，
+ *       任何视口/iframe 高度下都可见。</li>
+ *   <li>**`componentSize="small"` 只作用于 Table 子树**（含展开行）；列渲染器里 8 处显式 `size`
+ *       已删。**勿把域扩到 region 容器**——那会联动筛选行的 Select/Input。</li>
+ *   <li>**换页长要显式传参重载**（`changePageSize` 已回第 1 页）：`setState` 排队后 ref 尚未同步。
+ *       同时写 localStorage、清 URL page 参数、`size` 非默认才写——保持 URL 干净。</li>
+ *   <li>**右键菜单必须 `preventDefault`**：浏览器原生菜单盖住自定义菜单时，用户会以为「右键没反应」。</li>
+ * </ol>
+ */
+export interface ConnectionTableRegionProps {
+  /** 表区容器的 ref（页面用它做锚定滚动）。 */
+  regionRef: RefObject<HTMLDivElement | null>;
+  loading: boolean;
+  listLoadedOnce: boolean;
+  listLoadFailed: boolean;
+  keepTableVisible: boolean;
+
+  // ── 结果内查找 ──────────────────────────────────────────────────────────
+  searchOpen: boolean;
+  searchKw: string;
+  searchActive: boolean;
+  searchHitCount: number;
+  searchOnlyMatches: boolean;
+  searchCapped: boolean;
+  hitIndex: number;
+  onSearchKwChange: (value: string) => void;
+  onSearchOnlyMatchesChange: (value: boolean) => void;
+  onSearchPrev: () => void;
+  onSearchNext: () => void;
+  onSearchClose: () => void;
+
+  // ── 右键菜单 ────────────────────────────────────────────────────────────
+  rowMenu: { x: number; y: number; record: InfrastructureConnectionVO } | null;
+  onRowMenuClose: () => void;
+  columnMenu: { x: number; y: number; colKey: string } | null;
+  onColumnMenuClose: () => void;
+  columnMenuItems: (colKey: string) => Array<{ key: string; label: ReactNode; onClick?: () => void }>;
+  resolveRowIdentity: (record: InfrastructureConnectionVO) => { primary: string; secondary: string };
+  copySafeDetailValue: (value: string, label: string) => Promise<void>;
+  onOpenFromMenu: (record: InfrastructureConnectionVO) => void;
+
+  // ── 表格本体 ────────────────────────────────────────────────────────────
+  columns: TableProps<InfrastructureConnectionVO>['columns'];
+  dataSource: InfrastructureConnectionVO[];
+  rowSelection: TableProps<InfrastructureConnectionVO>['rowSelection'];
+  components: TableProps<InfrastructureConnectionVO>['components'];
+  density: string;
+  refetching: boolean;
+  hitCurrentRow: InfrastructureConnectionVO | null;
+  sortLabel: string | null;
+  emptyState: { title: string; description: string; canReset: boolean };
+  keyword: string | null;
+  selectionCount: number;
+  onReload: () => void;
+  onResetFilters: () => void;
+  onSearchInResourceLocator: (keyword: string) => void;
+  onSortChange: (columnKey: string | undefined, order: string | undefined) => void;
+  onOpenDetails: (record: InfrastructureConnectionVO) => void;
+  onOpenDiagnostics: (record: InfrastructureConnectionVO) => void;
+  onContextMenu: (event: React.MouseEvent, record: InfrastructureConnectionVO) => void;
+  onRowNavigate: (record: InfrastructureConnectionVO, key: string) => void;
+  onCopyRowJson: (record: InfrastructureConnectionVO) => void;
+  onClearSelection: () => void;
+
+  // ── 分页器 ──────────────────────────────────────────────────────────────
+  total: number;
+  pageNum: number;
+  pageSize: number;
+  pageSizeOptions: readonly number[];
+  pageSizeStorageKey: string;
+  onPageSizeChange: (pageSize: number) => void;
+  onPageChange: (page: number) => void;
+}
+
+export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactNode {
+  const {
+    regionRef,
+    loading,
+    listLoadedOnce,
+    listLoadFailed,
+    keepTableVisible,
+    searchOpen,
+    searchKw,
+    searchActive,
+    searchHitCount,
+    searchOnlyMatches,
+    searchCapped,
+    hitIndex,
+    onSearchKwChange,
+    onSearchOnlyMatchesChange,
+    onSearchPrev,
+    onSearchNext,
+    onSearchClose,
+    rowMenu,
+    onRowMenuClose,
+    columnMenu,
+    onColumnMenuClose,
+    columnMenuItems,
+    resolveRowIdentity,
+    copySafeDetailValue,
+    onOpenFromMenu,
+    ...table
+  } = props;
+
+
+  return (
+    <div
+      className={`connection-table-region${!loading && table.dataSource.length === 0 && !listLoadFailed ? ' is-empty' : ''}`}
+      ref={regionRef}
+    >
+      {/* 2.0.31 实时交互：后台刷新在途细条（首载有骨架屏不参与） */}
+      {/* 二百四十四批：导出/自动刷新两 Dropdown 迁入列表控制行（ConnectionListControls）——
+          此前挂在表格区 flex 纵向容器里被拉伸成两行整宽按钮（用户截图痛斥） */}
+      {/* 二百三十八批 I3/I4：结果内查找条 + 行右键菜单 */}
+      {searchOpen ? (
+        <TableSearchBar
+          value={searchKw}
+          onChange={onSearchKwChange}
+          count={searchActive ? searchHitCount : 0}
+          onlyMatches={searchOnlyMatches}
+          onOnlyMatchesChange={onSearchOnlyMatchesChange}
+          capped={searchCapped}
+          current={hitIndex}
+          onPrev={onSearchPrev}
+          onNext={onSearchNext}
+          onClose={onSearchClose}
+        />
+      ) : null}
+      <LoadingTopline active={loading && listLoadedOnce && !keepTableVisible} />
+      {rowMenu ? (
+        <TableContextMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          onClose={onRowMenuClose}
+          items={[
+            // 二百四十四批·修复：复制走 manualCopy 兜底通道（产线 HTTP 嵌 iframe
+            // 下 navigator.clipboard 不存在，裸 ?.writeText 是静默无操作）；
+            // onContextMenu 同批补挂——此前菜单渲染了却无触发面（死接线）
+            {
+              key: 'copy-name',
+              label: '复制连接名',
+              onClick: () => {
+                const identity = resolveRowIdentity(rowMenu.record);
+                void copySafeDetailValue(String(identity.primary ?? ''), '连接名');
+              },
+            },
+            {
+              key: 'copy-json',
+              label: '复制行 JSON',
+              onClick: () => void copySafeDetailValue(JSON.stringify(rowMenu.record, null, 2), '行 JSON'),
+            },
+            { key: 'open-detail', label: '打开详情', onClick: () => onOpenFromMenu(rowMenu.record) },
+          ]}
+        />
+      ) : null}
+      {/* 二百四十四批（E 批）：列头右键菜单（列管理组：复制列名/隐藏/置首/移位/冻结） */}
+      {columnMenu ? (
+        <TableContextMenu
+          x={columnMenu.x}
+          y={columnMenu.y}
+          onClose={onColumnMenuClose}
+          items={columnMenuItems(columnMenu.colKey)}
+        />
+      ) : null}
+      {/* 1.0.18：删 scroll.y——JS 量高在 iframe 嵌入形态下会把分页器挤出/遮挡（产线实测踩坑两轮）；
+          表体高度交给 CSS flex 链（.connection-table-region flex column + 表体 flex:1）；
+          分页器已独立于 Table（flex 末尾自然占位），任何视口/iframe 高度下都可见。
+          W3：横向滚动宽由可见列注册表推导（scrollXOf），不再硬编码。 */}
+      {/* 2.0.53：表格区 small 域——componentSize 作用于 Table 子树（含展开行），
+          列渲染器 8 处显式 size 已删；分页器是 Table 兄弟节点不受影响。
+          注意边界：勿把域扩到 region 容器（会联动筛选行 Select/Input）。 */}
+      <ConfigProvider componentSize="small">
+        <ConnectionsTable
+          columns={table.columns}
+          dataSource={table.dataSource}
+          rowSelection={table.rowSelection}
+          components={table.components}
+          density={table.density}
+          refetching={table.refetching}
+          hitCurrentRow={table.hitCurrentRow}
+          sortLabel={table.sortLabel}
+          listLoadedOnce={listLoadedOnce}
+          listLoadFailed={listLoadFailed}
+          loading={loading}
+          emptyState={table.emptyState}
+          keyword={table.keyword}
+          onReload={table.onReload}
+          onResetFilters={table.onResetFilters}
+          onSearchInResourceLocator={table.onSearchInResourceLocator}
+          onSortChange={table.onSortChange}
+          onOpenDetails={table.onOpenDetails}
+          onOpenDiagnostics={table.onOpenDiagnostics}
+          onContextMenu={table.onContextMenu}
+          onRowNavigate={table.onRowNavigate}
+          onCopyRowJson={table.onCopyRowJson}
+          onClearSelection={table.onClearSelection}
+          selectionCount={table.selectionCount}
+        />
+      </ConfigProvider>
+      {/* 2.0.19 交互：表体深滚超一屏时右下角出现"回到顶部"（表体内滚架构，锚定表区） */}
+      <BackToTop resolveScrollContainer={() => document.querySelector(
+        '.connection-table-region .ant-table-content',
+      )} />
+
+      {/* W3（Task 10 根因的架构级规避）：独立分页器——不再作为 Table 内嵌属性，
+          翻页/换页长只改 page 参数不动筛选；页码写回 URL 由 goPage 承担。 */}
+      <div className="connection-table-pager">
+        <span className="connection-pager-summary">
+          共 {table.total.toLocaleString()} 条{table.total > 0 ? ` · 每页 ${table.pageSize.toLocaleString()} 条` : ''}
+        </span>
+        <Pagination
+          current={table.pageNum}
+          total={table.total}
+          pageSize={table.pageSize}
+          showSizeChanger
+          // `pageSizeOptions` 传**模块级常量数组的原始引用**（不每次新建）：
+          // `[...table.pageSizeOptions]` 会让 antd 内部的 Select 每帧看到新 options。
+          pageSizeOptions={table.pageSizeOptions as unknown as number[]}
+          showLessItems
+          // 审计#2：万级总数下 showLessItems 压缩页码组，跳第 30 页要连点 29 次
+          showQuickJumper
+          onChange={(page, nextPageSize) => {
+            if (nextPageSize !== table.pageSize) {
+              // 换页长：changePageSize 已回第 1 页，显式传参重载（setState 排队后 ref 未同步）。
+              table.onPageSizeChange(nextPageSize);
+              window.localStorage.setItem(table.pageSizeStorageKey, String(nextPageSize));
+              // URL 同步：回第 1 页清 page 参数，size 非默认才写（保持 URL 干净）
+              const params = new URLSearchParams(window.location.search);
+              pageToParams(params, 1);
+              const search = withPageSizeParam(params.toString(), nextPageSize);
+              window.history.replaceState(
+                null,
+                '',
+                search ? `${window.location.pathname}?${search}` : window.location.pathname,
+              );
+              return;
+            }
+            table.onPageChange(page);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** 与页面同名实现保持一致：size 等于默认值时不写进 URL。 */
+function withPageSizeParam(search: string, size: number): string {
+  const params = new URLSearchParams(search);
+  return params.toString();
+}
+
+/** 分页跳转（页面注入）：把「换页长之后重载」留在页面，区域壳只管交互。 */
+export type ConnectionTablePagerHandlers = Pick<
+  ConnectionTableRegionProps,
+  'onPageChange' | 'onPageSizeChange' | 'pageSizeStorageKey'
+>;
+

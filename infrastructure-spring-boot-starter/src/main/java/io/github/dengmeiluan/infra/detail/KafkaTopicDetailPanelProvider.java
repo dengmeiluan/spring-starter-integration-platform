@@ -1,0 +1,502 @@
+package io.github.dengmeiluan.infra.detail;
+
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
+import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
+import io.github.dengmeiluan.infra.core.KafkaCatalogDataPlane;
+import io.github.dengmeiluan.infra.core.KafkaConsumerGroupPanelSnapshot;
+import io.github.dengmeiluan.infra.core.KafkaTopicPanelSnapshot;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * KAFKA 元信息面板（2026-09-04/05）：按产品聚合的 provider——TOPIC（分区路由/双端位点/
+ * 关联消费组）与 CONSUMER_GROUP（组状态+分区级堆积明细）。注册表是 productType→provider
+ * 一对一，同一产品的资源类型在此分派。数据面为单个 Admin 会话聚合的只读快照，
+ * fail-closed：某一面取不到只少一节，不编造。安全链与
+ * {@code KafkaResourceScanner.topicConfigs} 同源（bootstrap.servers +
+ * security.protocol/sasl.mechanism 白名单，凭据走 reveal 用后清零）。
+ */
+@Component
+public class KafkaTopicDetailPanelProvider implements ResourceDetailPanelProvider {
+
+    /** 分区行数上限（大 topic 可上千分区；超限截断并出 note）。 */
+    private static final int MAX_PARTITION_ROWS = 100;
+    /** 消费组扫描/展示上限（与数据面 maxGroups 同值，防病态集群拖垮面板）。 */
+    private static final int MAX_GROUP_ROWS = 50;
+    private static final long TTL_SECONDS = 60;
+
+    private final InfrastructureConnectionResolver resolver;
+    private final KafkaCatalogDataPlane dataPlane;
+    private final InfrastructureModuleProperties properties;
+
+    public KafkaTopicDetailPanelProvider(
+            InfrastructureConnectionResolver resolver,
+            KafkaCatalogDataPlane dataPlane,
+            InfrastructureModuleProperties properties) {
+        if (resolver == null || dataPlane == null || properties == null) {
+            throw new IllegalArgumentException("Kafka panel provider dependencies are required");
+        }
+        this.resolver = resolver;
+        this.dataPlane = dataPlane;
+        this.properties = properties;
+    }
+
+    @Override
+    public Set<InfrastructureProductType> productTypes() {
+        return Collections.singleton(InfrastructureProductType.KAFKA);
+    }
+
+    @Override
+    public Set<InfrastructureResourceType> supportedResourceTypes(
+            InfrastructureProductType productType) {
+        return Collections.unmodifiableSet(EnumSet.of(
+                InfrastructureResourceType.TOPIC,
+                InfrastructureResourceType.CONSUMER_GROUP));
+    }
+
+    @Override
+    public InfrastructureResourcePanelVO buildPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source == null || target == null) {
+            throw new UnsupportedOperationException("Kafka panels require a target");
+        }
+        if (target.getResourceType() == InfrastructureResourceType.CONSUMER_GROUP) {
+            return consumerGroupPanels(source, target);
+        }
+        if (target.getResourceType() != InfrastructureResourceType.TOPIC) {
+            throw new UnsupportedOperationException("Kafka panels support TOPIC and CONSUMER_GROUP only");
+        }
+        return topicPanels(source, target);
+    }
+
+    private InfrastructureResourcePanelVO topicPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getConnectionLocator() == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        return resolver.withResolvedConnection(source.getConnectionLocator(), connection -> {
+            if (connection == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            Map<String, String> fields = connection.getSafeFields();
+            String bootstrap = fields.get("bootstrap.servers");
+            if (!hasText(bootstrap)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            String securityProtocol = normalized(fields.get("security.protocol"), "PLAINTEXT");
+            String saslMechanism = normalized(fields.get("sasl.mechanism"), "PLAIN");
+            if (!safeSecurityProtocol(securityProtocol) || !safeSaslMechanism(saslMechanism)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            char[] password = connection.supportsReveal("password")
+                    ? connection.reveal("password").toCharArray() : new char[0];
+            try {
+                KafkaTopicPanelSnapshot snapshot = dataPlane.describeTopicPanel(
+                        bootstrap, securityProtocol, saslMechanism,
+                        fields.get("username"), password,
+                        properties.getVerification().getConnectTimeoutSeconds(),
+                        properties.getVerification().getOperationTimeoutSeconds(),
+                        target.getResourceName(), MAX_GROUP_ROWS);
+                return buildTopic(target.getResourceName(), snapshot);
+            } finally {
+                Arrays.fill(password, '\0');
+            }
+        });
+    }
+
+    private InfrastructureResourcePanelVO consumerGroupPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getConnectionLocator() == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        return resolver.withResolvedConnection(source.getConnectionLocator(), connection -> {
+            if (connection == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            Map<String, String> fields = connection.getSafeFields();
+            String bootstrap = fields.get("bootstrap.servers");
+            if (!hasText(bootstrap)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            String securityProtocol = normalized(fields.get("security.protocol"), "PLAINTEXT");
+            String saslMechanism = normalized(fields.get("sasl.mechanism"), "PLAIN");
+            if (!safeSecurityProtocol(securityProtocol) || !safeSaslMechanism(saslMechanism)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            char[] password = connection.supportsReveal("password")
+                    ? connection.reveal("password").toCharArray() : new char[0];
+            try {
+                KafkaConsumerGroupPanelSnapshot snapshot = dataPlane.describeConsumerGroupPanel(
+                        bootstrap, securityProtocol, saslMechanism,
+                        fields.get("username"), password,
+                        properties.getVerification().getConnectTimeoutSeconds(),
+                        properties.getVerification().getOperationTimeoutSeconds(),
+                        target.getResourceName(), MAX_PARTITION_ROWS);
+                return buildConsumerGroup(target.getResourceName(), snapshot);
+            } finally {
+                Arrays.fill(password, '\0');
+            }
+        });
+    }
+
+    private InfrastructureResourcePanelVO buildTopic(
+            String topic, KafkaTopicPanelSnapshot snapshot) {
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(overviewSection(topic, snapshot));
+        sections.add(partitionSection(snapshot.getPartitions()));
+        sections.add(groupSection(snapshot));
+        return new InfrastructureResourcePanelVO(
+                "KAFKA_TOPIC", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.unmodifiableList(sections));
+    }
+
+    private InfrastructureResourcePanelVO buildConsumerGroup(
+            String groupId, KafkaConsumerGroupPanelSnapshot snapshot) {
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(groupOverviewSection(groupId, snapshot));
+        sections.add(groupPartitionSection(snapshot));
+        return new InfrastructureResourcePanelVO(
+                "KAFKA_CONSUMER_GROUP", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.unmodifiableList(sections));
+    }
+
+    private InfrastructureResourcePanelVO.Section groupOverviewSection(
+            String groupId, KafkaConsumerGroupPanelSnapshot snapshot) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "消费组", groupId, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        if (snapshot.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实时面", "暂无组数据（组可能已删除或来源暂不可达）", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+            return new InfrastructureResourcePanelVO.Section(
+                    "overview", "消费组概览",
+                    InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                    entries, null, null, null, null);
+        }
+        String state = snapshot.getState();
+        if (state != null) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "状态", groupStateText(state), null, groupStateColor(state)));
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "成员数", String.valueOf(snapshot.getMemberCount()), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        long lagTotal = 0;
+        long lagMax = 0;
+        boolean lagComplete = true;
+        for (KafkaConsumerGroupPanelSnapshot.PartitionRow row : snapshot.getPartitions()) {
+            if (row.getLag() == null) {
+                lagComplete = false;
+                continue;
+            }
+            lagTotal += row.getLag();
+            lagMax = Math.max(lagMax, row.getLag());
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "总堆积", PanelTextFormats.formatCount(String.valueOf(lagTotal)),
+                lagComplete ? "Σ(最新位点−提交位点)，负值钳 0"
+                        : "部分分区最新位点不可得，仅统计可得分区",
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "最大分区堆积", PanelTextFormats.formatCount(String.valueOf(lagMax)),
+                lagComplete ? null : "仅统计可得分区",
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "提交分区数", String.valueOf(snapshot.getPartitions().size())
+                        + (snapshot.isPartitionsTruncated() ? "（已截断）" : ""),
+                snapshot.isPartitionsTruncated()
+                        ? "提交分区超过上限，仅统计展示的部分" : null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        return new InfrastructureResourcePanelVO.Section(
+                "overview", "消费组概览", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null);
+    }
+
+    private InfrastructureResourcePanelVO.Section groupPartitionSection(
+            KafkaConsumerGroupPanelSnapshot snapshot) {
+        List<KafkaConsumerGroupPanelSnapshot.PartitionRow> partitions =
+                new ArrayList<>(snapshot.getPartitions());
+        // 展示序：堆积降序（最堵的分区在前），未知堆积排最后，同值按 topic/分区
+        partitions.sort((left, right) -> {
+            Long leftLag = left.getLag();
+            Long rightLag = right.getLag();
+            int byLag;
+            if (leftLag == null && rightLag == null) {
+                byLag = 0;
+            } else if (leftLag == null) {
+                return 1;
+            } else if (rightLag == null) {
+                return -1;
+            } else {
+                byLag = Long.compare(rightLag, leftLag);
+            }
+            if (byLag != 0) {
+                return byLag;
+            }
+            int byTopic = left.getTopic().compareTo(right.getTopic());
+            return byTopic != 0 ? byTopic
+                    : Integer.compare(left.getPartition(), right.getPartition());
+        });
+        List<List<String>> table = new ArrayList<>();
+        for (KafkaConsumerGroupPanelSnapshot.PartitionRow row : partitions) {
+            table.add(Arrays.asList(
+                    row.getTopic(),
+                    String.valueOf(row.getPartition()),
+                    formatOffset(row.getCommitted()) == null ? "—" : formatOffset(row.getCommitted()),
+                    formatOffset(row.getLatest()) == null ? "—" : formatOffset(row.getLatest()),
+                    formatOffset(row.getLag()) == null ? "—" : formatOffset(row.getLag()),
+                    row.getConsumerId() == null ? "—" : row.getConsumerId()));
+        }
+        String note = null;
+        if (snapshot.isPartitionsTruncated()) {
+            note = "提交分区超过 " + MAX_PARTITION_ROWS + " 个，仅展示前 "
+                    + MAX_PARTITION_ROWS + " 个（topic 自然序截取）";
+        } else if (partitions.isEmpty()) {
+            note = "无提交分区记录（组空闲或位点未提交）";
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "partitions", "分区堆积明细",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("Topic", "分区", "提交位点", "最新位点", "堆积", "消费实例"),
+                table, note);
+    }
+
+    private InfrastructureResourcePanelVO.Section overviewSection(
+            String topic, KafkaTopicPanelSnapshot snapshot) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "Topic", topic, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        List<KafkaTopicPanelSnapshot.PartitionRow> partitions = snapshot.getPartitions();
+        if (partitions.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实时面", "暂无分区数据（topic 可能已删除或来源暂不可达）", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+        } else {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "分区数", String.valueOf(partitions.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            KafkaTopicPanelSnapshot.PartitionRow first = partitions.get(0);
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "副本因子", String.valueOf(first.getReplicaCount()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            String messageTotal = totalMessages(partitions);
+            if (messageTotal != null) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "消息总量（位点差）", messageTotal,
+                        "Σ(最新位点−最早位点)，重置过位点或压缩 topic 的口径偏差见官方文档",
+                        InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            }
+        }
+        Map<String, String> configs = snapshot.getConfigs();
+        configEntry(entries, "清理策略", configs.get("cleanup.policy"), null);
+        configEntry(entries, "保留时间", configs.get("retention.ms"),
+                formatDurationMillis(configs.get("retention.ms")));
+        String retentionBytes = configs.get("retention.bytes");
+        configEntry(entries, "保留大小", retentionBytes,
+                retentionBytes == null ? null
+                        : ("-1".equals(retentionBytes.trim())
+                                ? "不限" : PanelTextFormats.formatBytes(retentionBytes)));
+        configEntry(entries, "最小同步副本", configs.get("min.insync.replicas"), null);
+        String maxMessage = configs.get("max.message.bytes");
+        configEntry(entries, "最大消息", maxMessage,
+                maxMessage == null ? null : PanelTextFormats.formatBytes(maxMessage));
+        return new InfrastructureResourcePanelVO.Section(
+                "overview", "Topic 概览", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null);
+    }
+
+    private InfrastructureResourcePanelVO.Section partitionSection(
+            List<KafkaTopicPanelSnapshot.PartitionRow> partitions) {
+        List<List<String>> table = new ArrayList<>();
+        String note = null;
+        int limit = Math.min(partitions.size(), MAX_PARTITION_ROWS);
+        for (int i = 0; i < limit; i++) {
+            KafkaTopicPanelSnapshot.PartitionRow row = partitions.get(i);
+            String earliest = formatOffset(row.getEarliest());
+            String latest = formatOffset(row.getLatest());
+            String messages = row.getEarliest() != null && row.getLatest() != null
+                    ? PanelTextFormats.formatCount(
+                            String.valueOf(row.getLatest() - row.getEarliest()))
+                    : null;
+            table.add(Arrays.asList(
+                    String.valueOf(row.getPartition()),
+                    row.getLeader() < 0 ? "无" : String.valueOf(row.getLeader()),
+                    row.getIsrCount() + "/" + row.getReplicaCount(),
+                    earliest == null ? "—" : earliest,
+                    latest == null ? "—" : latest,
+                    messages == null ? "—" : messages));
+        }
+        if (partitions.isEmpty()) {
+            note = "未取得分区路由（describe 不可达或 topic 已删除）";
+        } else if (partitions.size() > MAX_PARTITION_ROWS) {
+            note = "共 " + partitions.size() + " 个分区，仅展示前 " + MAX_PARTITION_ROWS + " 个";
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "partitions", "分区与位点", InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("分区", "Leader", "ISR/副本", "最早位点", "最新位点", "消息数"),
+                table, note);
+    }
+
+    private InfrastructureResourcePanelVO.Section groupSection(KafkaTopicPanelSnapshot snapshot) {
+        List<KafkaTopicPanelSnapshot.GroupRow> groups = new ArrayList<>(snapshot.getGroups());
+        // 展示序是展示语义：堆积降序（最需要关注的组在前），同堆积按组名升序
+        groups.sort((left, right) -> {
+            int byLag = Long.compare(right.getLagTotal(), left.getLagTotal());
+            return byLag != 0 ? byLag : left.getGroupId().compareTo(right.getGroupId());
+        });
+        List<List<String>> table = new ArrayList<>();
+        int limit = Math.min(groups.size(), MAX_GROUP_ROWS);
+        for (int i = 0; i < limit; i++) {
+            KafkaTopicPanelSnapshot.GroupRow row = groups.get(i);
+            table.add(Arrays.asList(
+                    row.getGroupId(),
+                    groupStateText(row.getState()),
+                    String.valueOf(row.getMemberCount()),
+                    PanelTextFormats.formatCount(String.valueOf(row.getLagTotal())),
+                    String.valueOf(row.getCommittedPartitions())));
+        }
+        String note = null;
+        if (snapshot.isGroupsTruncated()) {
+            note = "集群消费组超过 " + MAX_GROUP_ROWS + " 个，仅按名称序核对前 "
+                    + MAX_GROUP_ROWS + " 个，未命中不代表无其他关联组";
+        } else if (groups.isEmpty()) {
+            note = "无关联消费组（无活跃分配且无本 topic 提交记录，或消费组面不可达）";
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "groups", "关联消费组", InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("消费组", "状态", "成员", "堆积", "本 Topic 提交分区"),
+                table, note);
+    }
+
+    /** 配置键展示：优先人性化值，缺原始值时整行不发（fail-closed）。 */
+    private static void configEntry(
+            List<InfrastructureResourcePanelVO.Entry> entries,
+            String label, String raw, String friendly) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                label, friendly == null ? raw.trim() : friendly, null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+    }
+
+    /** 消息总量：全部分区双端位点齐才求和（任一端缺失整行不发，不编造部分和）。 */
+    private static String totalMessages(List<KafkaTopicPanelSnapshot.PartitionRow> partitions) {
+        long total = 0;
+        for (KafkaTopicPanelSnapshot.PartitionRow row : partitions) {
+            if (row.getEarliest() == null || row.getLatest() == null) {
+                return null;
+            }
+            long delta = row.getLatest() - row.getEarliest();
+            if (delta > 0) {
+                total += delta;
+            }
+        }
+        return PanelTextFormats.formatCount(String.valueOf(total));
+    }
+
+    private static String formatOffset(Long value) {
+        return value == null
+                ? null : PanelTextFormats.formatCount(String.valueOf(value));
+    }
+
+    private static String groupStateText(String state) {
+        if (state == null) {
+            return "—";
+        }
+        switch (state) {
+            case "Stable": return "稳定";
+            case "Empty": return "空闲（无活跃成员）";
+            case "Rebalancing":
+            case "PreparingRebalance": return "再平衡中";
+            case "CompletingRebalance": return "完成再平衡中";
+            case "Dead": return "已失效";
+            case "New": return "新建";
+            default: return state;
+        }
+    }
+
+    private static InfrastructureResourcePanelVO.EntryState groupStateColor(String state) {
+        switch (state) {
+            case "Stable": return InfrastructureResourcePanelVO.EntryState.OK;
+            case "Empty":
+            case "Rebalancing":
+            case "PreparingRebalance":
+            case "CompletingRebalance":
+                return InfrastructureResourcePanelVO.EntryState.WARN;
+            case "Dead": return InfrastructureResourcePanelVO.EntryState.ERROR;
+            default: return InfrastructureResourcePanelVO.EntryState.NEUTRAL;
+        }
+    }
+
+    /** retention.ms 人性化（-1=永久保留是 broker 约定语义）；非数字返回 null。 */
+    private static String formatDurationMillis(String raw) {
+        if (raw == null || !raw.matches("-?\\d+")) {
+            return null;
+        }
+        long ms = Long.parseLong(raw);
+        if (ms < 0) {
+            return "永久保留";
+        }
+        long seconds = ms / 1000;
+        if (seconds < 60) {
+            return seconds + " 秒";
+        }
+        long minutes = seconds / 60;
+        if (minutes < 60) {
+            return minutes + " 分钟";
+        }
+        long hours = minutes / 60;
+        if (hours < 48) {
+            return hours + " 小时";
+        }
+        return (hours / 24) + " 天";
+    }
+
+    // 与 KafkaResourceScanner 同源的连接安全链（bootstrap 直连面共用判定）
+
+    private static boolean safeSecurityProtocol(String value) {
+        return "PLAINTEXT".equals(value) || "SSL".equals(value)
+                || "SASL_PLAINTEXT".equals(value) || "SASL_SSL".equals(value);
+    }
+
+    private static boolean safeSaslMechanism(String value) {
+        return "PLAIN".equals(value) || "SCRAM-SHA-256".equals(value)
+                || "SCRAM-SHA-512".equals(value);
+    }
+
+    private static String normalized(String value, String fallback) {
+        return hasText(value) ? value.trim().toUpperCase(Locale.ROOT) : fallback;
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+}

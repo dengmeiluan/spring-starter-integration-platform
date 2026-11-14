@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureSavedViewMapper">
+
+    <!-- 显式列映射：infrastructureSqlSessionFactory 未开启 mapUnderscoreToCamelCase，
+         resultType + select * 会让 snake_case 列静默落 null（Task 3 C1 教训，
+         包内先例 UserRecentMap / UnifiedSearchDocMap）。本表七列全部显式声明。 -->
+    <resultMap id="SavedViewMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureSavedView">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="scope" property="scope"/>
+        <result column="name" property="name"/>
+        <result column="filter_json" property="filterJson"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, user_id, scope, name, filter_json, create_time, update_time
+    </sql>
+
+    <!-- 保存一个视图；同名即覆盖条件。
+         EXCLUDED.filter_json 在这里是对的 —— 与 InfrastructureUserRecentMapper.touch
+         刻意不用 EXCLUDED.use_count 正好相反：那边要「表上现值 + 1」，
+         这边要的就是「本次提交的新条件」。别照那条注释「修」这一条。
+         create_time 冲突时不动：覆盖条件不等于重新创建。
+         update_time 显式写 CURRENT_TIMESTAMP(3)：PG 无 ON UPDATE CURRENT_TIMESTAMP
+         的列级语法（V13 文件头），而本表会真的 UPDATE 单行，不写就永远停在创建时刻。 -->
+    <insert id="upsert">
+        INSERT INTO infra_saved_view
+            (user_id, scope, name, filter_json, create_time, update_time)
+        VALUES (#{userId}, #{scope}, #{name}, #{filterJson},
+                CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))
+        ON CONFLICT (user_id, scope, name) DO UPDATE SET
+            filter_json = EXCLUDED.filter_json,
+            update_time = CURRENT_TIMESTAMP(3)
+    </insert>
+
+    <!-- 一个用户在一个页面域下的全部视图。
+         两个 WHERE 条件各自对应一个产品口径，缺一不可：
+           user_id —— 视图是私有的（V13 没有 shared 列），漏掉则所有人共用一份视图，
+                      而 filter_json 里装的是环境、实例名这些坐标值本身
+           scope   —— 页面域隔离，漏掉则连接页会列出资源页的视图（今天只有一个域，
+                      但 CHECK 放宽的那天这个条件必须已经在）
+         (user_id, scope) 是唯一键的最左前缀，ORDER BY name 由同一棵树直接给出有序结果。
+         全部 #{} 绑定，无拼接注入面。 -->
+    <select id="listByUserAndScope" resultMap="SavedViewMap">
+        select <include refid="BaseColumns"/>
+        from infra_saved_view
+        where user_id = #{userId}
+          and scope = #{scope}
+        order by name
+    </select>
+
+    <!-- 删除自己的一个视图。
+         user_id 是删除条件的一部分，不是事后校验：只按主键删的话，
+         id 是自增的，猜到一个就能删掉别人的视图。
+         受影响 0 行同时覆盖「不存在」与「不是你的」，刻意不区分。 -->
+    <delete id="deleteByIdAndUser">
+        DELETE FROM infra_saved_view
+        WHERE id = #{id}
+          AND user_id = #{userId}
+    </delete>
+</mapper>

@@ -1,0 +1,22 @@
+/* 二百四十四批（质感工作流 #5）：偏好键白名单注册表——本 console 写入
+   localStorage 的全部键名在此登记（单一事实源）。tests/prefsAllowlist.test.ts
+   扫源码 setItem 调用与本表双向对账：没登记就红（防键空间静默漂移——
+   quotehub localStorage key 硬耦合教训的架构级防线）。
+   键名约定：infra.<域>.<语义>.v<N>——载荷破坏性变更升版本，不原地改语义。 */
+
+export interface PrefKeyEntry {
+  key: string;
+  usedBy: string;
+  purpose: string;
+}
+
+export const PREF_KEYS: readonly PrefKeyEntry[] = [
+  { key: 'infra-console-theme', usedBy: 'ConsoleApp', purpose: '主题（dark/light）' },
+  { key: 'infra.locator.tablePrefs.v1', usedBy: 'ResourceLocatorPage', purpose: '列显隐/密度/列宽/列序/冻结' },
+  { key: 'infra.locator.pageSize.v1', usedBy: 'resourceLocatorView', purpose: '资源页页长记忆' },
+  { key: 'infra.locator.drawerWidth.v1', usedBy: 'ResourceLocatorPage(useResizableDrawer)', purpose: '详情抽屉宽度记忆' },
+  { key: 'infra.locator.defColWidths.v1', usedBy: 'ResourceLocatorPage(useColumnWidths)', purpose: '定义/索引子表列宽记忆' },
+  { key: 'infra.connections.drawerWidth.v1', usedBy: 'ConnectionsPage(useResizableDrawer)', purpose: '详情抽屉宽度记忆' },
+  { key: 'infra.conn.tablePrefs.v2', usedBy: 'ConnectionsPage', purpose: '列显隐/密度/列宽/列序/冻结' },
+  { key: 'infra.conn.pageSize.v1', usedBy: 'ConnectionsPage', purpose: '页长记忆' },
+];

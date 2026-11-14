@@ -1,0 +1,220 @@
+/* MCP 工具面（只读面板）。
+   与坐标台同一套语汇：读数带沿用全局 `.infra-readout-*`，这里只补「目录表 + 状态徽标」。
+   不加卡片、不加阴影、不新造圆角——本页的价值在信息，不在容器。 */
+
+.mcp-tools-page {
+  min-width: 0;
+}
+
+.mcp-tools-skeleton {
+  margin-top: 16px;
+}
+
+/* 未启用提示：说明性区块，用带色左边框的注记而不是弹窗式横幅 */
+.mcp-tools-notice {
+  margin-top: 16px;
+  padding: 12px 0 12px 14px;
+  border-left: 2px solid var(--qh-warning);
+  min-width: 0;
+}
+
+.mcp-tools-notice .ant-typography {
+  display: block;
+  max-width: 78ch;
+}
+
+.mcp-tools-notice code,
+.mcp-tools-note code {
+  font-family: var(--qh-mono);
+  font-size: 11.5px;
+  padding: 1px 4px;
+  background: var(--qh-bg-code);
+  border-radius: var(--infra-radius-sm);
+}
+
+.mcp-tools-body {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+
+.mcp-tools-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+
+.mcp-tools-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--qh-text);
+}
+
+.mcp-tools-section-note {
+  font-size: 11.5px;
+  color: var(--qh-text-tertiary);
+  min-width: 0;
+}
+
+/* 目录表：表头无底色 + 10.5px 标签板，行间 1px 刻度，无斑马——与三中心列表同皮肤 */
+.mcp-tools-table {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--qh-border);
+}
+
+.mcp-tools-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 96px minmax(220px, 1.6fr) minmax(120px, 0.9fr);
+  gap: 12px;
+  align-items: center;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--qh-fill);
+  font-size: 12px;
+  color: var(--qh-text-secondary);
+  min-width: 0;
+}
+
+/* 工具面那张只有三列：用属性选择器区分，而不是加一个新类名 */
+.mcp-tools-surface .mcp-tools-row {
+  grid-template-columns: minmax(160px, 1fr) minmax(240px, 2fr) minmax(96px, auto);
+}
+
+.mcp-tools-row.is-head {
+  border-bottom: 1px solid var(--qh-border);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--qh-text-tertiary);
+  padding-top: 6px;
+  padding-bottom: 8px;
+}
+
+.mcp-tools-key-name,
+.mcp-tools-tool-name {
+  font-family: var(--qh-mono);
+  font-size: 12px;
+  color: var(--qh-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-tools-tool-name em {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--infra-font-sans);
+  font-size: 10.5px;
+  font-style: normal;
+}
+
+.mcp-tools-key-perms {
+  font-family: var(--qh-mono);
+  font-size: 11.5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-tools-muted {
+  font-style: normal;
+  color: var(--qh-text-tertiary);
+}
+
+/* 状态徽标：只有状态才配得上边框；分类字段一律用文字（坐标台约定） */
+.mcp-tools-flag {
+  display: inline-block;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 4px 6px;
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-sm);
+  color: var(--qh-text-tertiary);
+  white-space: nowrap;
+}
+
+.mcp-tools-flag.is-ok {
+  color: var(--qh-primary);
+  border-color: var(--qh-primary);
+}
+
+.mcp-tools-flag.is-warn {
+  color: var(--qh-warning);
+  border-color: var(--qh-warning-border);
+}
+
+/* 「生产写禁止」不靠颜色喊：它是一条硬事实，用墨色 + 描边表达「不可越」 */
+.mcp-tools-flag.is-blocked {
+  color: var(--qh-text);
+  border-color: var(--qh-border-secondary);
+}
+
+.mcp-tools-flag:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--qh-primary);
+}
+
+.mcp-tools-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+/* 动作是分类值：文字 + 弱分隔，不是胶囊 */
+.mcp-tools-action {
+  font-family: var(--qh-mono);
+  font-size: 11.5px;
+  color: var(--qh-text-secondary);
+}
+
+.mcp-tools-action + .mcp-tools-action::before {
+  content: '· ';
+  color: var(--qh-text-tertiary);
+}
+
+.mcp-tools-action.is-write {
+  color: var(--qh-text);
+}
+
+.mcp-tools-note {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--qh-text-tertiary);
+  max-width: 82ch;
+}
+
+/* 单元格标签：宽档隐藏（表头已经说了列名），窄档显现（表头退场后它接管）。
+   这不是装饰——390 下没有它，「已配置」会被读成一个孤立状态而不是「令牌状态」。 */
+.mcp-tools-cell-label {
+  display: none;
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--qh-text-tertiary);
+  margin-right: 6px;
+}
+
+/* 窄视口：表头退场，行改两行制（身份一行、其余一行），不做横滚 */
+@media (max-width: 760px) {
+  .mcp-tools-row,
+  .mcp-tools-surface .mcp-tools-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 10px 6px;
+  }
+
+  .mcp-tools-row.is-head {
+    display: none;
+  }
+
+  .mcp-tools-cell-label {
+    display: inline-block;
+  }
+
+  .mcp-tools-row > [role='cell'] {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

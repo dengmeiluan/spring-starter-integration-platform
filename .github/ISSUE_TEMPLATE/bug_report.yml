@@ -1,0 +1,93 @@
+name: Bug 报告
+description: 报告一个可复现的问题（崩溃 / 报错 / 行为与文档不符）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量把**最小可复现信息**填全——这个项目的多数问题是配置形态相关，
+        缺了版本号与配置片段往往无法定位。
+
+        ⚠ **不要贴真实凭据**：密码、access key、token、连接串里的账号口令请先打码。
+        项目本身承诺「凭据永不展示、复制或导出」，issue 里也请保持这一点。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: `infrastructure-spring-boot-starter` 的版本号（见 pom.xml 或依赖声明）
+      placeholder: 2.0.99.RELEASE
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      description: Java 版本 / Spring Boot 版本 / 数据库（含 pg_search 扩展版本）
+      placeholder: Java 8 / Boot 2.7.18 / PolarDB PG 14 + pg_search 0.15
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响范围
+      options:
+        - 连接中心（连接解析 / 验证 / 安全复制）
+        - 资源中心（目录定位 / 结构快照 / 统一检索）
+        - 服务配置中心（多命名空间配置查看）
+        - 接入与规则（来源登记 / 匹配规则）
+        - MCP 工具面
+        - 平台链接
+        - 宿主接入 / 自动配置 / 迁移
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 越短越好。能一步复现的一步，能贴配置的贴配置（记得打码）
+      placeholder: |
+        1. 在 yml 里这样登记来源：...
+        2. 打开 连接中心 → ...
+        3. 看到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 有报错堆栈请贴关键的几行，不必贴全量
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（可选）
+      description: 启动日志里若出现 `[Infrastructure]` 开头的 WARN/ERROR，请一并贴上
+      render: shell
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已确认贴出的内容**不含真实凭据**（密码 / key / token / 连接串口令）
+          required: true
+        - label: 我已搜索过现有 issue，没有重复
+          required: true

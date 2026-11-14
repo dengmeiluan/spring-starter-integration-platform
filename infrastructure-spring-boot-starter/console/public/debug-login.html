@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<body>
+<script>
+const params = new URLSearchParams(location.search);
+const token = params.get('token');
+if (token) {
+  localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token},version:0}));
+  location.href = 'index.html#/connections';
+} else {
+  document.body.textContent = 'Usage: ?token=<jwt>';
+}
+</script>
+</body>
+</html>

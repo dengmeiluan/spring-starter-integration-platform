@@ -1,0 +1,13 @@
+* text=auto eol=lf
+
+# PowerShell 必须 CRLF：PS5.1 读「无 BOM + LF + 含非 ASCII(中文注释)」的脚本会吞换行，
+# 后续赋值语句被并进注释行 → 变量静默为空、脚本不报错地跑错。
+# .e2e/r83-intl-switch.ps1 三个条件全中(无 BOM、270 个非 ASCII 字节、多行赋值)。
+*.ps1 text eol=crlf
+
+*.png binary
+*.jar binary
+
+# w5-ddl-samples 为 SSMS/pg_dump 导出的 DDL 证据样本（含 UTF-16 与孤立 CR 字节），
+# 显式声明免文本归一化，不再依赖 auto 检测兜底
+infra-w3-audit/w5-ddl-samples/** -text

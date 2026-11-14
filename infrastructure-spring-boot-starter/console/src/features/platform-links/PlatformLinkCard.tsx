@@ -1,0 +1,211 @@
+import React, { useEffect, useState } from 'react';
+import { Button, Popconfirm, Space, Tag, Typography } from 'antd';
+import {
+  CopyOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
+  LinkOutlined,
+} from '@ant-design/icons';
+import { InfoCard } from '../../components/InfoCard';
+import PermissionButton from '../../components/PermissionButton';
+import type { InfrastructurePlatformLinkVO } from '../../api/infrastructure';
+import { connectionEnvironmentLabel } from '../connections/connectionCapabilities';
+import { formatPlatformLinkUpdatedAt, platformLinkEnvironmentTone } from '../../pages/platformLinksView';
+import type { PlatformLinkEnvironmentTone } from '../../pages/platformLinksView';
+import { MASKED_SECRET, isSecretExpired, remainingSeconds } from '../../pages/secretVisibility';
+
+const ENV_TAG_COLOR: Record<PlatformLinkEnvironmentTone, string> = {
+  production: 'volcano',
+  test: 'geekblue',
+  uat: 'gold',
+  neutral: 'default',
+};
+
+const NO_CREDENTIAL_TEXT = '无独立凭据（如 SSO 域账号登录）';
+
+export interface RevealedSecret {
+  value: string;
+  expiresAt: string;
+}
+
+/** 揭示密码的倒计时自持 1s 时钟，到期回调宿主摘除——页面级 1Hz tick 早已下沉于此。 */
+function PlatformSecretCountdown({ expiresAt, onExpire }: {
+  expiresAt: string;
+  onExpire: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      if (isSecretExpired(expiresAt, current)) {
+        onExpire();
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [expiresAt, onExpire]);
+  return (
+    <span className="platform-link-secret-countdown">
+      {remainingSeconds(expiresAt, now)} 秒后自动隐藏
+    </span>
+  );
+}
+
+export interface PlatformLinkCardProps {
+  link: InfrastructurePlatformLinkVO;
+  /** 已揭示的密码（未揭示为 undefined）；倒计时到期由 onHide 摘除。 */
+  secret?: RevealedSecret;
+  revealing: boolean;
+  copying: boolean;
+  deleting: boolean;
+  /** 编辑/删除所需的 config 权限串（由页面下发，保持权限单一口径）。 */
+  configPermission: string;
+  onReveal: () => void;
+  onHide: () => void;
+  onCopySecret: () => void;
+  onCopyText: (value: string, label: string) => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}
+
+/**
+ * 平台链接卡片（features/platform-links）：把原 PlatformLinksPage 内的
+ * 卡片/凭据/倒计时渲染整体下沉——页面只保留状态与动作编排（薄壳）。
+ */
+export function PlatformLinkCard(props: PlatformLinkCardProps) {
+  const { link } = props;
+  const updatedAtText = formatPlatformLinkUpdatedAt(link.updatedAt);
+
+  const credentialNode = (() => {
+    if (!link.account && !link.hasSecret) {
+      return <div className="platform-link-field">{NO_CREDENTIAL_TEXT}</div>;
+    }
+    return (
+      <>
+        {link.account && (
+          <div className="platform-link-field">
+            账号：<Typography.Text code>{link.account}</Typography.Text>
+            <Button
+              size="small" type="text" icon={<CopyOutlined />}
+              aria-label="复制账号"
+              onClick={() => props.onCopyText(link.account || '', '账号')}
+            />
+          </div>
+        )}
+        {link.hasSecret && (
+          <div className="platform-link-field">
+            密码：
+            {props.secret ? (
+              <Space size={8} wrap className="platform-link-secret-row">
+                <Typography.Text code className="platform-link-secret-value">{props.secret.value}</Typography.Text>
+                <PlatformSecretCountdown expiresAt={props.secret.expiresAt} onExpire={props.onHide} />
+                <Button size="small" icon={<EyeInvisibleOutlined />} onClick={props.onHide}>
+                  立即隐藏
+                </Button>
+                <Button size="small" icon={<CopyOutlined />} loading={props.copying} onClick={props.onCopySecret}>
+                  复制
+                </Button>
+              </Space>
+            ) : (
+              <Space size={8}>
+                <span>{MASKED_SECRET}</span>
+                <Button
+                  size="small" icon={<EyeOutlined />}
+                  loading={props.revealing}
+                  onClick={props.onReveal}
+                >
+                  显示
+                </Button>
+                <Button size="small" icon={<CopyOutlined />} loading={props.copying} onClick={props.onCopySecret}>
+                  复制
+                </Button>
+              </Space>
+            )}
+          </div>
+        )}
+      </>
+    );
+  })();
+
+  const footerNode = (
+    <div className="platform-link-footer">
+      <Typography.Text type="secondary">
+        {link.updatedBy
+          ? `最近由 ${link.updatedBy} 更新${updatedAtText ? ` · ${updatedAtText}` : ''}`
+          : '尚未记录更新人'}
+      </Typography.Text>
+      <Space size={4}>
+        <PermissionButton permission={props.configPermission} size="small" onClick={props.onEdit}>
+          编辑
+        </PermissionButton>
+        <Popconfirm
+          title="删除平台链接"
+          description={`删除后「${link.linkName}」将从列表移除（逻辑删除，后台留痕可追）`}
+          okText="删除"
+          cancelText="取消"
+          okButtonProps={{ loading: props.deleting }}
+          onConfirm={props.onDelete}
+        >
+          <PermissionButton permission={props.configPermission} size="small" danger>
+            删除
+          </PermissionButton>
+        </Popconfirm>
+      </Space>
+    </div>
+  );
+
+  return (
+    <InfoCard
+      className="platform-link-card"
+      ariaLabel={`平台链接 ${link.linkName}`}
+      footer={footerNode}
+      title={(
+        <Space size={8} wrap>
+          <Typography.Text strong className="platform-link-title-text" ellipsis={{ tooltip: link.linkName }}>
+            {link.linkName}
+          </Typography.Text>
+          {link.environment && (
+            <Tag color={ENV_TAG_COLOR[platformLinkEnvironmentTone(link.environment)]}>
+              {connectionEnvironmentLabel(link.environment)}
+            </Tag>
+          )}
+        </Space>
+      )}
+    >
+      {/* 坐标台（2026-11-13）：卡片体收敛为「身份列（头）+ 目标列（体）+ 动作列（脚）」
+          三列一行——平台链接是目录条目，不是浮起的卡片。三段各自成列，行高由
+          两行内容决定（地址 + 凭据），列高不再被邻居撑开。 */}
+      <div className="platform-link-main">
+        <div className="platform-link-field">
+          <LinkOutlined />
+          <Typography.Text className="platform-link-url" ellipsis={{ tooltip: link.url }}>{link.url}</Typography.Text>
+          <Button
+            size="small" type="link"
+            onClick={() => window.open(link.url, '_blank', 'noopener,noreferrer')}
+          >
+            打开
+          </Button>
+          <Button
+            size="small" type="text" icon={<CopyOutlined />}
+            aria-label="复制链接"
+            onClick={() => props.onCopyText(link.url, '链接')}
+          />
+        </div>
+        {credentialNode}
+        {link.remark && (
+          <div className="platform-link-field platform-link-remark">
+            <Typography.Paragraph
+              type="secondary"
+              className="platform-link-remark-text"
+              ellipsis={{ rows: 2, tooltip: link.remark }}
+            >
+              备注：{link.remark}
+            </Typography.Paragraph>
+          </div>
+        )}
+      </div>
+    </InfoCard>
+  );
+}

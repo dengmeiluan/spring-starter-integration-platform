@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { isAbsolute, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+/**
+ * **守卫有效性自检**：绿的守卫不算证据，**破坏它就红**才算。
+ *
+ * <h3>为什么需要这一条</h3>
+ * 这个仓里已经有过一次教训（见 `CONTRIBUTING.md` §8 纪律三）：一个守卫按「文件里出现过
+ * setLevel 就算管了级别」来判，被同文件的还原语句骗过，**一直绿**——直到我故意删掉一处
+ * 才发视它根本没在守。**没在守的守卫比没有守卫更糟**：它给出虚假的安心。
+ *
+ * 所以本条测试对每个关键守卫施加一次**语义破坏**，期望它变红，然后按字节还原。
+ * 破坏点找不到时**直接失败**（而不是跳过）——因为「找不到破坏点」意味着重构后这条
+ * 自检已经不再覆盖那个文件，是自检本身失效。
+ *
+ * <h3>实现要点</h3>
+ * <ul>
+ *   <li>用 `readFileSync` 拿 Buffer 备份，`writeFileSync` 写回原始 Buffer——**字节级还原**，
+ *       不经任何文本往返（本仓有过 `Get-Content | Set-Content` 弄坏编码的事故）；</li>
+ *   <li>`finally` 里还原：断言失败也不能把破坏留在工作区；</li>
+ *   <li>子进程跑守卫用 `execFileSync`（不经 shell，避免路径/引号问题）。</li>
+ * </ul>
+ */
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '..');
+
+/**
+ * 仓根：按标记文件向上找，不写死深度。
+ *
+ * 第一版用 `join(ROOT, '..', '..', 'CONTRIBUTING.md')` —— 算出来是
+ * `<starter>/CONTRIBUTING.md`（不存在），于是「破坏文档」那条一写就抛，被算进「仍是绿的」里。
+ * **路径算错会伪装成「守卫没生效」**，这是本文件最容易误判的地方。
+ */
+function findRepoRoot(start) {
+  let current = start;
+  for (let depth = 0; depth < 8; depth += 1) {
+    try {
+      readFileSync(join(current, 'CONTRIBUTING.md'));
+      return current;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+  throw new Error('找不到仓根（向上未找到 CONTRIBUTING.md）');
+}
+
+const REPO_ROOT = findRepoRoot(HERE);
+
+const CASES = [
+  {
+    name: '健康即沉默',
+    file: 'src/features/connections/connectionColumnRenderers.tsx',
+    find: '        if (row.silent) return null;',
+    replace: '',
+    guard: 'tests/connectionColumnRenderersContract.test.ts',
+  },
+  {
+    name: '秘密闸门只清自己的键',
+    file: 'src/hooks/useConnectionSecretGate.ts',
+    find: '      setSecretActionKey((current) => (current === actionKey ? null : current));',
+    replace: '      setSecretActionKey(null);',
+    guard: 'tests/connectionSecretGateContract.test.ts',
+  },
+  {
+    name: '快照过期两条路径共用回调',
+    file: 'src/hooks/useConnectionSnapshotExpiry.ts',
+    find: '    const timer = window.setTimeout(handleExpired, Math.max(0, expiresAtMs - Date.now()));',
+    replace: '    const timer = window.setTimeout(() => { expiredRef.current = false; handleExpired(); }, expiresAtMs - Date.now());',
+    guard: 'tests/connectionSnapshotExpiryContract.test.ts',
+  },
+  {
+    name: '预检关闭必有解释',
+    file: 'src/pages/ConnectionsPage.tsx',
+    find: "          messageApi.warning('快照已轮换，原先冻结的连接已被清空；请重新选择后再预检');\n",
+    replace: '',
+    guard: 'tests/connectionPreflightCloseContract.test.ts',
+  },
+  {
+    name: '开关命令文案反映后果',
+    file: 'src/features/connections/ConnectionCommandPalette.tsx',
+    find: "          label: searchOnlyMatches ? '显示全部行（关闭只看命中行）' : '只看命中行',",
+    replace: "          label: searchOnlyMatches ? '只看命中行' : '显示全部行（关闭只看命中行）',",
+    guard: 'tests/connectionCommandPaletteContract.test.ts',
+  },
+  {
+    name: '表区不写 scroll.y',
+    file: 'src/features/connections/ConnectionTableRegion.tsx',
+    find: '          columns={table.columns}',
+    replace: '          scroll={{ y: 600 }}\n          columns={table.columns}',
+    guard: 'tests/connectionTableRegionContract.test.ts',
+  },
+  {
+    name: '多行面板不进横幅插槽',
+    file: 'src/features/connections/ConnectionPageChrome.tsx',
+    find: '      </div>\n\n      {/* 2.0.53 第八轮',
+    replace: '      {/* 2.0.53 第八轮',
+    guard: 'tests/connectionPageChromeContract.test.ts',
+  },
+  {
+    name: '工具栏契约零 any',
+    file: 'src/features/connections/toolbarFiltersProps.ts',
+    find: '  savingView: boolean;',
+    replace: '  savingView: any;',
+    guard: 'tests/toolbarPropsContract.test.ts',
+  },
+  {
+    name: '作废动词不得回退成底层方法名',
+    file: 'src/pages/ConnectionsPage.tsx',
+    find: '    secretActions.invalidateForFilterChange();',
+    replace: '    secretActions.changeFilter();',
+    guard: 'tests/connectionSecretVerbsContract.test.ts',
+  },
+  {
+    name: '方法文档点名真实存在的守卫',
+    file: join(REPO_ROOT, 'CONTRIBUTING.md'),
+    find: 'connectionPreflightCloseContract.test.ts',
+    replace: 'connectionPreflightCloseContract-GONE.test.ts',
+    guard: 'tests/methodDocContract.test.ts',
+  },
+];
+
+for (const testCase of CASES) {
+  test(`守卫真的会咬：${testCase.name}`, () => {
+    const file = isAbsolute(testCase.file) ? testCase.file : join(ROOT, testCase.file);
+    const original = readFileSync(file);
+    const text = original.toString('utf8');
+    assert.ok(
+      text.includes(testCase.find),
+      `找不到破坏点（${testCase.file}）——自检已不覆盖该文件，需更新破坏点，否则这条守卫失守`,
+    );
+    try {
+      writeFileSync(file, text.replace(testCase.find, testCase.replace), 'utf8');
+      let guardFailed = false;
+      try {
+        // **必须剥掉 NODE_TEST_CONTEXT**：本测试本身跑在 `node --test` 里，
+        // 该环境变量会被子进程继承，使子进程按「测试子进程」协议运行（把结果写进
+        // IPC 而不是用退出码表达），于是 execFileSync 永远看不到失败——
+        // 表现为「明明破坏了，守卫却仍然绿」。这是本条自检第一版的假绿来源。
+        const env = { ...process.env };
+        delete env.NODE_TEST_CONTEXT;
+        execFileSync(process.execPath, ['--test', testCase.guard], {
+          cwd: ROOT,
+          stdio: 'pipe',
+          env,
+        });
+      } catch {
+        guardFailed = true;
+      }
+      assert.ok(
+        guardFailed,
+        `施加破坏后 ${testCase.guard} 仍然是绿的——这条守卫没有在守它声称守的事`,
+      );
+    } finally {
+      // 字节级还原：断言失败也不能把破坏留在工作区
+      writeFileSync(file, original);
+    }
+  });
+}

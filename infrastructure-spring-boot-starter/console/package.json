@@ -1,0 +1,40 @@
+{
+  "name": "infrastructure-console",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "tokens": "node scripts/generate-tokens-css.ts",
+    "test": "node --test tests/*.test.ts",
+    "preview": "node scripts/flat-preview.mjs",
+    "design-review": "node scripts/capture-design-review.mjs",
+    "design-review:sheet": "node scripts/build-design-review-sheet.mjs",
+    "design-review:rule-editor": "node scripts/capture-rule-editor.mjs",
+    "preflight:ci": "node scripts/preflight-ci.mjs",
+    "preflight:ci:fast": "node scripts/preflight-ci.mjs --skip-backend",
+    "verify:clean-clone": "node scripts/verify-clean-clone.mjs",
+    "verify:pages-render": "node scripts/verify-pages-render.mjs",
+    "verify:mcp-ban": "MCP_GUARD_BITE=1 node --test tests/mcpProductionBanBites.test.ts"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^6.0.0",
+    "antd": "^6.4.5",
+    "axios": "^1.13.2",
+    "dayjs": "^1.11.13",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
+    "zustand": "^5.0.9"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.1",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0"
+  }
+}

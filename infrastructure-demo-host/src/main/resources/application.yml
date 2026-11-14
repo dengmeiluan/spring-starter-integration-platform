@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: infrastructure-demo-host
+  # 关闭 Spring Boot 自带 Flyway 自动配置（starter 迁移已关闭，改用 H2 空库做启动冒烟）
+  flyway:
+    enabled: false
+
+infrastructure:
+  enabled: true
+  # 独立/本机运行：无宿主安全设施时由 starter 提供内置控制台用户（见 docs/MODES.md，切勿用于生产）
+  mode: console
+  flyway:
+    # 独立示例用 H2，不跑 PG 迁移、也不触发 pg_search 探针
+    enabled: false
+  datasource:
+    url: "jdbc:h2:mem:infra;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  mcp:
+    enabled: true
+    keys:
+      - name: demo
+        token: demo-token
+        permissions:
+          - infra:connection:view
+          - infra:resource-locator:view
+          - infra:resource-locator:config
