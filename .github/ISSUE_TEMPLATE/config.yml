@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 接入指南（宿主如何用起来）
+    url: https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/infrastructure-spring-boot-starter/AGENTS.md
+    about: 实现 SecurityContext SPI、放行端点、配置来源登记——接入前先读这份
+  - name: 自定义接入与匹配规则
+    url: https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/docs/SPI-CONTRACT.md
+    about: 新增来源 / 改写匹配规则，多数情况下不需要动核心代码
+  - name: 安全问题（请勿公开提 issue）
+    url: https://github.com/dengmeiluan/spring-starter-integration-platform/blob/master/SECURITY.md
+    about: 凭据泄露、越权、生产写绕过等，请按 SECURITY.md 的渠道私下报告

@@ -1,0 +1,1195 @@
+import axios from 'axios';
+import { useAuthStore } from '../store/auth';
+import request, { resolveApiBaseUrl } from './request';
+import { serializeInfrastructureQuery } from './infrastructureQuery';
+
+/**
+ * 命中字段的**严格口径**（与后端 `InfrastructureMatchRuleRegistry` 同步）。
+ *
+ * 为什么前端要再做一次：契约样例与规则编辑面都必须只列出「真能被检索到」的字段。
+ * instanceName 曾经被当成命中字段写了一轮，而它从来不在检索投影的 search_text 里——
+ * 页面承诺了一个不存在的能力。现在窄口径在上，宽口径（KNOWN，认识但不保证检索）
+ * 只用于校验报错时给出可用清单。
+ */
+export const SEARCHABLE_KEYWORD_FIELDS = [
+  'resourceName',
+  'logicalResourceName',
+  'parentPath',
+] as const;
+
+/** 认识的字段全集：检索口径 + 认识但不可检索的三个（用于报错清单，不用于展示/装配）。 */
+export const KNOWN_KEYWORD_FIELDS = [
+  ...SEARCHABLE_KEYWORD_FIELDS,
+  'displayName',
+  'aliasText',
+  'instanceName',
+  'namespaceId',
+  'dataId',
+] as const;
+
+export type KeywordMode = 'contains' | 'glob' | 'regex';
+
+export const KEYWORD_MODES = ['contains', 'glob', 'regex'] as const;
+
+/** 模式的一句话说明：接入方第一次见这三个词，必须知道它们实际怎么作用。 */
+export const KEYWORD_MODE_HINT: Record<KeywordMode, string> = {
+  contains: '检索词作为子串命中，中文友好',
+  glob: '检索词里的 * 与 ? 作通配符，其余字符按字面匹配',
+  regex: '检索词按正则解释；坏正则会整次检索失败',
+};
+
+/** 条件可用操作（与后端 KNOWN_OPS 同步）。 */
+export const CONDITION_OPS = ['in', 'eq', 'ne', 'prefix'] as const;
+
+export interface InfrastructureConnectionQuery {
+  regions?: string[];
+  instances?: string[];
+  namespaces?: string[];
+  groups?: string[];
+  categories?: string[];
+  productTypes?: string[];
+  environments?: string[];
+  providerTypes?: string[];
+  architectureTypes?: InfrastructureConnectionArchitectureType[];
+  accessModes?: InfrastructureConnectionAccessMode[];
+  parseStatuses?: string[];
+  connectivityStatuses?: InfrastructureConnectionConnectivityStatus[];
+  /** 服务端分页新契约 2.0.0：凭据状态筛选下推投影列 credential_status。 */
+  credentialStatuses?: string[];
+  /**
+   * 健康结论筛选。「只看异常」= ['DEGRADED','BLOCKED']，下推 V8 部分索引，
+   * 不再全量拉回前端过滤。未知值后端抛错而非静默丢弃——
+   * 静默丢弃会让用户以为已筛选却看到全量列表，是最难排查的一类错觉。
+   */
+  healthStates?: InfrastructureConnectionHealthState[];
+  exportFormats?: string[];
+  keyword?: string;
+}
+
+export type InfrastructureConnectionArchitectureType =
+  | 'DATABASE' | 'CACHE' | 'SEARCH' | 'MESSAGING' | 'VECTOR_DATABASE'
+  | 'OBJECT_STORAGE' | 'DATA_PIPELINE' | 'INTEGRATION';
+export type InfrastructureConnectionAccessMode =
+  | 'READ_WRITE' | 'READ_ONLY' | 'QUERY_ONLY' | 'METADATA_ONLY' | 'RESTRICTED';
+export type InfrastructureConnectionConnectivityStatus =
+  | 'NOT_VERIFIED' | 'VERIFYING' | 'REACHABLE' | 'AUTH_FAILED'
+  | 'PERMISSION_LIMITED' | 'UNREACHABLE' | 'POLICY_BLOCKED' | 'UNSUPPORTED';
+/**
+ * 健康结论四态，取值域与后端 V8/V5 迁移的 CHECK 约束一致。
+ * 由后端 InfrastructureConnectionHealth.evaluate 在快照轮转时派生并落库，
+ * 前端不再自行合成——此前 connectionsView.ts 散落 9 处判定的问题由此收口。
+ */
+export type InfrastructureConnectionHealthState =
+  | 'HEALTHY' | 'DEGRADED' | 'BLOCKED' | 'UNKNOWN';
+
+export interface InfrastructureConnectionVO {
+  connectionId: string;
+  regionId: string;
+  instanceId: string;
+  instanceName: string;
+  namespace: string;
+  group: string;
+  dataId: string;
+  configFormat: string;
+  category: string;
+  productType: string;
+  displayName: string;
+  endpointSummary: string | null;
+  principalSummary: string | null;
+  secretState: 'AVAILABLE' | 'MISSING' | 'ENCRYPTED' | 'EXTERNAL_REFERENCE' | 'UNSUPPORTED' | 'NONE';
+  parseStatus: string;
+  warning: string | null;
+  parserType: string | null;
+  observedFieldNames: string[];
+  detailFields: Record<string, string>;
+  allowedRevealFields: string[];
+  allowedCopyFormats: string[];
+  environment: string | null;
+  providerType: string | null;
+  nacosServerAddress: string | null;
+  namespaceId: string | null;
+  namespaceName: string | null;
+  architectureType: InfrastructureConnectionArchitectureType | null;
+  accessMode: InfrastructureConnectionAccessMode;
+  connectivityStatus: InfrastructureConnectionConnectivityStatus;
+  permissionProofStatus: string | null;
+  platformActionProfile: string | null;
+  credentialHandoffProfile: string | null;
+  reasonCode: string | null;
+  /** 健康结论。HEALTHY 时前端不得渲染任何状态元素——健康即沉默。 */
+  healthState: InfrastructureConnectionHealthState;
+  /** 机器可读原因码，健康时为 null。 */
+  healthReasonCode: string | null;
+  /**
+   * 人话说明，直接渲染到行内。
+   * null 有两种来源，前端必须区分：(a) 健康——正常态，不渲染任何东西；
+   * (b) 后端文案表查不到该码——属于失效，应给出可执行兜底。
+   */
+  healthReasonText: string | null;
+  /** 下一步动作码；'NONE' 表示无可执行动作。 */
+  healthNextAction: string | null;
+  /** 下一步按钮文案（≤6 字），由后端给出，前端不再自行拼。 */
+  healthNextActionLabel: string | null;
+  /**
+   * 归属资源物化计数（快照装配随行下发）。null 是「不知道」（缺席/超阈值），
+   * 0 是「确实没有」——两者渲染必须不同，前端不得把 null 兜成 0。
+   */
+  resourceCount: number | null;
+  lastVerifiedAt: string | null;
+  verificationReusableUntil: string | null;
+  latencyMs: number | null;
+  snapshotVersion: string | null;
+  sourceUpdatedAt: string | null;
+  stale: boolean;
+  allowedExportFormats: string[];
+  allowedActions: string[];
+}
+
+export interface InfrastructureConnectionOptionsVO {
+  regions: string[];
+  instances: string[];
+  namespaces: string[];
+  groups: string[];
+  categories: string[];
+  productTypes: string[];
+  environments: string[];
+  providerTypes: string[];
+  architectureTypes: InfrastructureConnectionArchitectureType[];
+  accessModes: InfrastructureConnectionAccessMode[];
+  parseStatuses: string[];
+  connectivityStatuses: InfrastructureConnectionConnectivityStatus[];
+  exportFormats: string[];
+}
+
+export interface InfrastructureConnectionSourceStatusVO {
+  sourceKey: string;
+  sourceDisplayName: string;
+  configured: boolean;
+  available: boolean;
+  stale: boolean;
+  lastAttemptAt: string | null;
+  lastSuccessfulAt: string | null;
+  recordCount: number;
+  reasonCode: string | null;
+  /** Plan2-B1：健康域文案随行下发（后端 narrative 单点）；流程域码为 null，前端流程文案兜底。 */
+  reasonText: string | null;
+}
+
+/**
+ * 服务端分页新契约 2.0.0：投影五维 facets（Task 8 后端 GROUP BY 一次产出）。
+ * 键为投影列原值（如 MYSQL/uat/SUCCESS），计数为该快照版本下的全量口径（不受当前筛选影响）。
+ */
+export interface ConnectionFacets {
+  environments?: Record<string, number>;
+  products?: Record<string, number>;
+  parseStatuses?: Record<string, number>;
+  credentialStatuses?: Record<string, number>;
+  architectures?: Record<string, number>;
+}
+
+export interface InfrastructureConnectionListVO {
+  records: InfrastructureConnectionVO[];
+  options: InfrastructureConnectionOptionsVO;
+  warnings: string[];
+  cacheExpiresAt: string;
+  fromCache: boolean;
+  snapshotVersion: string | null;
+  lastAttemptAt: string | null;
+  lastSuccessfulRefreshAt: string | null;
+  sourceStatuses: InfrastructureConnectionSourceStatusVO[];
+  /** 筛选命中总数（服务端 count，分页前口径）。records 为当前页，非全量。 */
+  total: number;
+  facets: ConnectionFacets;
+  /** 2.0.32 筛选范围 KPI 聚合（分页前口径）；超阈值/降级时缺失，前端回退本页口径。 */
+  scopeSummary?: {
+    total: number;
+    directlyUsable: number;
+    notVerified: number;
+    metadataOnly: number;
+    production: number;
+  };
+}
+
+export type InfrastructureConnectionSelectionRequest =
+  | { selectionMode: 'EXPLICIT_IDS'; connectionIds: string[]; snapshotVersion: string }
+  | {
+      selectionMode: 'FILTER_ALL';
+      filter: InfrastructureConnectionQuery;
+      excludedIds: string[];
+      snapshotVersion: string;
+    };
+
+export interface InfrastructureExportPreflightRequest {
+  selection: InfrastructureConnectionSelectionRequest;
+  templateKeys: InfrastructureTemplateKey[];
+  includeCredentials: boolean;
+  deduplicationMode: InfrastructureExportDeduplicationMode;
+  preferredProvider?: string;
+  providerSelectionMode: InfrastructureProviderSelectionMode;
+}
+
+export type InfrastructureExportDeduplicationMode =
+  | 'UNIQUE_CONNECTION' | 'SOURCE_REFERENCE';
+
+export type InfrastructureProviderSelectionMode =
+  | 'PREFER_WITH_FALLBACK' | 'ONLY_PREFERRED';
+
+export type InfrastructureExportPreflightCategory =
+  | 'EXPORTABLE'
+  | 'METADATA_ONLY'
+  | 'PRODUCTION_READ_ONLY_CONFIRMATION_REQUIRED'
+  | 'FORMAT_UNSUPPORTED'
+  | 'PARSE_FAILED'
+  | 'PERMISSION_DENIED'
+  | 'SNAPSHOT_CHANGED';
+
+export interface InfrastructureExportPreflightItemVO {
+  connectionId: string;
+  category: InfrastructureExportPreflightCategory;
+  reasonCode: string | null;
+  /** Plan2-B1：健康域文案随行下发（后端 narrative 单点）；流程域码为 null，前端流程文案兜底。 */
+  reasonText: string | null;
+  environment: string | null;
+  productType: string | null;
+  providerType: string | null;
+  displayName: string | null;
+  instanceName: string | null;
+  namespace: string | null;
+  sourceReferenceCount: number;
+  compatibleTemplateCount: number;
+  skippedTemplateCount: number;
+}
+
+export interface InfrastructureExportFormatRiskVO {
+  formatKey: string;
+  targetTool: string;
+  riskLevel: 'SAFE_METADATA' | 'SHORT_LIVED_SECRET' | 'HIGH_RISK_ADMIN';
+  containsShortLivedSecret: boolean;
+}
+
+export interface InfrastructureExportPreflightVO {
+  status: 'READY' | 'SNAPSHOT_CHANGED';
+  snapshotVersion: string;
+  selectionDigest: string;
+  items: InfrastructureExportPreflightItemVO[];
+  counts: Record<InfrastructureExportPreflightCategory, number>;
+  productionConfirmationRequired: boolean;
+  auditReceiptId: string;
+  confirmationToken: string | null;
+  inputReferenceCount: number;
+  candidateReferenceCount: number;
+  uniqueConnectionCount: number;
+  duplicateReferenceCount: number;
+  providerExcludedReferenceCount: number;
+  preferredProviderConnectionCount: number;
+  fallbackProviderConnectionCount: number;
+  preferredProvider: string | null;
+  providerSelectionMode: InfrastructureProviderSelectionMode;
+  formatRisks: InfrastructureExportFormatRiskVO[];
+}
+
+export interface InfrastructureExportRequest extends InfrastructureExportPreflightRequest {
+  requestId: string;
+  confirmationToken?: string;
+}
+
+export interface InfrastructureConnectionJobVO {
+  jobId: string;
+  requestId: string;
+  action: string;
+  status: string;
+  startedAt: string;
+  completedAt: string | null;
+  completed: number;
+  total: number;
+  reasonCode: string | null;
+  auditReceiptId: string;
+}
+
+export interface InfrastructureExportDownload {
+  blob: Blob;
+  auditReceiptId: string | null;
+  filename: string;
+}
+
+export interface InfrastructureConnectionTemplatePreviewRequest {
+  connectionId: string;
+  snapshotVersion: string;
+  templateKey: InfrastructureTemplateKey;
+}
+
+export interface InfrastructureExportTemplatePreviewVO {
+  renderable: boolean;
+  blockReason: string | null;
+  filename: string | null;
+  content: string | null;
+  truncated: boolean;
+}
+
+export type InfrastructureTemplateCompatibility =
+  | 'NATIVE_TEMPLATE'
+  | 'VALIDATED_IMPORT'
+  | 'ASSISTED_COPY'
+  | 'UNSUPPORTED';
+
+export interface InfrastructureTemplateKey {
+  productType: string;
+  stack: string;
+  stackVersion: string;
+  outputFormat: string;
+  credentialMode: string;
+}
+
+export interface InfrastructureConnectionTemplateVO {
+  key: InfrastructureTemplateKey;
+  compatibility: InfrastructureTemplateCompatibility;
+  requiresCredential: boolean;
+  files: string[];
+}
+
+export interface InfrastructureSecretVO {
+  value: string;
+  expiresAt: string;
+}
+
+export interface InfrastructureConnectionVerificationHistoryVO {
+  connectivityStatus: InfrastructureConnectionConnectivityStatus;
+  reasonCode: string | null;
+  verifiedAt: string;
+  latencyMs: number | null;
+  sourceLabel: string;
+}
+
+export interface InfrastructureVerificationHistoryResultVO {
+  records: InfrastructureConnectionVerificationHistoryVO[];
+  status: 'AVAILABLE' | 'NOT_CONFIGURED' | 'STORAGE_UNAVAILABLE' | 'DISABLED';
+  reasonCode: string | null;
+}
+
+/**
+ * Plan2-C2：facet 值域 suggest（后端 InfrastructureSuggestService）。
+ * 输入中文值反查「维度 = 值」候选，支撑「+ 加条件」与命令面板「敲值不敲 key」。
+ * dimension 是后端的单数维度名（environment/productType/...，14 维）。
+ */
+export interface InfrastructureSuggestVO {
+  dimension: string;
+  dimensionLabel: string;
+  value: string;
+  label: string;
+  count: number;
+  /** 该值占快照总数的占比；后端刻意不钳制（钳制是渲染层职责，clampFacetShare 接管）。 */
+  share: number;
+}
+
+export function suggestConnectionFacets(q: string, limit = 8) {
+  return request.get<unknown, InfrastructureSuggestVO[]>(
+    '/infrastructure/connections/suggest-facets',
+    { params: { q, limit }, suppressGlobalError: true },
+  );
+}
+
+/** Plan2-C3：统一搜索分组（连接 + 平台链接两类；RESOURCE 行级授权缺口，后端不下发）。 */
+export interface InfrastructureUnifiedSearchItemVO {
+  objectType: string;
+  objectKey: string;
+  title: string;
+  subtitle: string | null;
+  environment: string | null;
+  productType: string | null;
+  healthState: string | null;
+}
+
+export interface InfrastructureUnifiedSearchGroupVO {
+  objectType: string;
+  label: string;
+  items: InfrastructureUnifiedSearchItemVO[];
+}
+
+export function searchInfrastructure(keyword: string, limit = 8) {
+  return request.get<unknown, InfrastructureUnifiedSearchGroupVO[]>('/infrastructure/search', {
+    params: { q: keyword, limit },
+    suppressGlobalError: true,
+  });
+}
+
+/** Plan2-C3：最近使用（infra_user_recent；服务侧已排序截 RECENT_LIMIT）。 */
+export interface InfrastructureUserRecentVO {
+  objectType: string;
+  objectKey: string;
+  lastUsedAt: string;
+  useCount: number;
+}
+
+export function listRecentObjects() {
+  return request.get<unknown, InfrastructureUserRecentVO[]>('/infrastructure/recents', {
+    suppressGlobalError: true,
+  });
+}
+
+/** 火后即忘的副作用埋点：失败返回 false，调用方不处理。 */
+export function recordRecentObject(objectType: string, objectKey: string) {
+  return request.post<unknown, boolean>(
+    `/infrastructure/recents/${encodeURIComponent(objectType)}/${encodeURIComponent(objectKey)}`,
+    null,
+    { suppressGlobalError: true },
+  );
+}
+
+/** Plan2-C4：常用视图（saved-views）。分页与排序不被存（codec 契约），只有筛选。 */
+export interface InfrastructureSavedViewVO {
+  id: number;
+  scope: string;
+  name: string;
+  filterJson: string;
+  /** 可分享片段：#/connections?environments=...&keyword=...（重复键、百分号编码）。 */
+  urlFragment: string;
+}
+
+export function listSavedViews(scope = 'connections') {
+  return request.get<unknown, InfrastructureSavedViewVO[]>('/infrastructure/saved-views', {
+    params: { scope },
+    suppressGlobalError: true,
+  });
+}
+
+/**
+ * 保存当前视图。🔴 保存端点 consumes=!application/json 且无 @RequestBody——筛选条件
+ * 必须走 query string（与列表 GET 同形参数），发 JSON 会静默存下空视图（415 是故意的）。
+ */
+export function saveSavedView(name: string, query: InfrastructureConnectionQuery) {
+  const filterQs = serializeInfrastructureQuery(query as unknown as Record<string, unknown>);
+  const search = filterQs
+    ? `${filterQs}&name=${encodeURIComponent(name)}`
+    : `name=${encodeURIComponent(name)}`;
+  return request.post<unknown, InfrastructureSavedViewVO>(
+    `/infrastructure/saved-views?${search}`,
+    null,
+    { suppressGlobalError: true },
+  );
+}
+
+/** 返回 false = 不存在或不属于你（后端刻意不区分，避免探测口子）。 */
+export function deleteSavedView(id: number) {
+  return request.delete<unknown, boolean>(`/infrastructure/saved-views/${id}`, {
+    suppressGlobalError: true,
+  });
+}
+
+export function listInfrastructureConnections(params: InfrastructureConnectionQuery) {
+  // 2026-09-04 URL 过长治理：查询走 POST body（筛选维度×值集合增长不再受 URL 长度限制）
+  return request.post<unknown, InfrastructureConnectionListVO>('/infrastructure/connections', params, {
+    suppressGlobalError: true,
+  });
+}
+
+/**
+ * 2.0.51 会话权限自省：当前用户 infra: 权限集（按钮级门禁真值源）。
+ * suppressGlobalError——失败时由引导方（ConsoleApp）决定降级（fail-closed 置空）。
+ */
+export interface InfrastructureSessionVO {
+  userId: number;
+  username: string;
+  permissions: string[];
+}
+
+export function fetchInfrastructureSession() {
+  return request.get<unknown, InfrastructureSessionVO>('/infrastructure/session', {
+    suppressGlobalError: true,
+  });
+}
+
+/** 服务端分页查询：records 为当前页，total 为筛选命中总数，facets 为全量口径计数。 */
+export interface InfrastructureConnectionPageQuery extends InfrastructureConnectionQuery {
+  pageNum: number;
+  pageSize: number;
+  /** 后端白名单：name/verifiedAt/latency（未知键回退 name）。 */
+  sortBy?: string;
+  /** asc/desc（后端归一，非 desc 收敛 asc）。 */
+  sortOrder?: 'asc' | 'desc';
+}
+
+/**
+ * 服务端分页新契约（W3 Task 13）：连接中心列表按页拉取。
+ * abort 由 useServerPagination 的 AbortController 接管——新请求发出前序即取消。
+ */
+export function fetchConnectionsPage(
+  query: InfrastructureConnectionPageQuery,
+  signal: AbortSignal,
+) {
+  // 2026-09-04 URL 过长治理：查询走 POST body；abort 语义由 axios signal 保留
+  return request.post<unknown, InfrastructureConnectionListVO>('/infrastructure/connections', query, {
+    signal,
+    suppressGlobalError: true,
+  });
+}
+
+export function refreshInfrastructureConnections(params: InfrastructureConnectionQuery) {
+  return request.post<unknown, InfrastructureConnectionListVO>(
+    '/infrastructure/connections/refresh',
+    params,
+    { suppressGlobalError: true },
+  );
+}
+
+export function revealInfrastructureSecret(connectionId: string, field: string) {
+  return request.post<unknown, InfrastructureSecretVO>(
+    `/infrastructure/connections/${encodeURIComponent(connectionId)}/secret/reveal`,
+    { field },
+    { suppressGlobalError: true },
+  );
+}
+
+export function copyInfrastructureSecret(connectionId: string, format: string) {
+  return request.post<unknown, InfrastructureSecretVO>(
+    `/infrastructure/connections/${encodeURIComponent(connectionId)}/secret/copy`,
+    { format },
+    { suppressGlobalError: true },
+  );
+}
+
+export function getInfrastructureVerificationHistory(connectionId: string) {
+  return request.get<unknown, InfrastructureVerificationHistoryResultVO>(
+    `/infrastructure/connections/${encodeURIComponent(connectionId)}/verification-history`,
+    { suppressGlobalError: true },
+  );
+}
+
+// 与后端 RedisKeyProbeResultVO 对齐：单 key 精确探活（EXISTS/TYPE/TTL），服务端强制
+// dev/qa/uat 范围；响应不携带任何 Key 列表或值内容，前端同样不得展示 Key 内容。
+export type RedisKeyProbeOutcome =
+  | 'FOUND' | 'NOT_FOUND' | 'AUTH_FAILED' | 'PERMISSION_LIMITED'
+  | 'UNREACHABLE' | 'POLICY_BLOCKED' | 'CONNECTION_NOT_FOUND';
+
+export interface RedisKeyProbeResult {
+  connectionId: string;
+  key: string;
+  outcome: RedisKeyProbeOutcome;
+  type: string | null;
+  ttlSeconds: number | null;
+  message: string | null;
+}
+
+export function previewConnectionTemplate(
+  connectionId: string,
+  snapshotVersion: string,
+  templateKey: InfrastructureTemplateKey,
+) {
+  return request.post<unknown, InfrastructureExportTemplatePreviewVO>(
+    `/infrastructure/connections/${encodeURIComponent(connectionId)}/template-preview`,
+    { connectionId, snapshotVersion, templateKey },
+    { suppressGlobalError: true },
+  );
+}
+
+export function probeRedisKey(connectionId: string, key: string) {
+  return request.post<unknown, RedisKeyProbeResult>(
+    `/infrastructure/connections/${encodeURIComponent(connectionId)}/redis-key/probe`,
+    { key },
+    { suppressGlobalError: true },
+  );
+}
+
+// 导出失败并不总是以 HTTP 错误回来：GlobalExceptionHandler 把 BizException 写成
+// Result.fail(400, ...)，但响应状态码仍然是 200。对着运行中的后端实测：
+// 用过期快照发起导出会得到 200 + application/json +
+// {"code":400,"message":"SNAPSHOT_CHANGED"}。axios 只看状态码，于是这 53 字节 JSON
+// 曾被当成压缩包保存到本地，页面还弹“导出完成”。
+// 因此返回给页面之前必须先确认响应体真的是压缩包。
+export class InfrastructureExportError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(reason || 'INFRASTRUCTURE_EXPORT_FAILED');
+    this.name = 'InfrastructureExportError';
+    this.reason = reason;
+  }
+}
+
+async function infrastructureExportFailureReason(payload: unknown) {
+  if (!(payload instanceof Blob)) {
+    return '';
+  }
+  try {
+    const parsed = JSON.parse(await payload.text()) as { message?: unknown };
+    return typeof parsed.message === 'string' ? parsed.message : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function downloadInfrastructureExport(
+  exportRequest: InfrastructureExportRequest,
+): Promise<InfrastructureExportDownload> {
+  const token = useAuthStore.getState().token;
+  const response = await axios.post<Blob>(
+    `${resolveApiBaseUrl()}/infrastructure/connections/export`,
+    exportRequest,
+    {
+      responseType: 'blob',
+      timeout: 60000,
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    },
+  ).catch(async (error: unknown) => {
+    const payload = (error as { response?: { data?: unknown } }).response?.data;
+    throw new InfrastructureExportError(
+      await infrastructureExportFailureReason(payload),
+    );
+  });
+  const contentType = String(response.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('zip')) {
+    throw new InfrastructureExportError(
+      await infrastructureExportFailureReason(response.data),
+    );
+  }
+  return {
+    blob: response.data,
+    auditReceiptId: safeHeader(response.headers['x-infrastructure-audit-receipt']),
+    filename: safeExportFilename(response.headers['content-disposition']),
+  };
+}
+
+function safeHeader(value: unknown) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
+    ? value : null;
+}
+
+function safeExportFilename(contentDisposition: unknown) {
+  if (typeof contentDisposition === 'string') {
+    const match = /filename="?([^";]+)"?/i.exec(contentDisposition);
+    const filename = match?.[1]?.trim();
+    if (filename && /^[A-Za-z0-9_.-]{1,128}$/.test(filename)) {
+      return filename;
+    }
+  }
+  return 'infrastructure-connections.zip';
+}
+
+export type InfrastructureProviderType = 'ALIYUN' | 'NACOS' | 'SELF_HOSTED';
+export type InfrastructureProductType = 'MYSQL' | 'POSTGRESQL' | 'POLARDB_MYSQL'
+  | 'POLARDB_POSTGRESQL' | 'RDS' | 'POLARDB' | 'KAFKA' | 'ROCKETMQ'
+  | 'RABBITMQ' | 'ELASTICSEARCH' | 'REDIS' | 'MILVUS';
+export type InfrastructureResourceType = 'INSTANCE' | 'DATABASE' | 'SCHEMA' | 'TABLE'
+  | 'TOPIC' | 'CONSUMER_GROUP' | 'INDEX' | 'ALIAS' | 'DATA_STREAM' | 'COLLECTION';
+export type InfrastructureShardPattern =
+  | 'PHYSICAL_ONLY' | 'NUMERIC_SLOT' | 'MONTH' | 'DAY' | 'PARTITION';
+export type InfrastructureStructureStatus =
+  | 'CONSISTENT' | 'STRUCTURE_DRIFT' | 'UNFINGERPRINTED' | 'NOT_APPLICABLE';
+export type InfrastructureConsolePageType = 'INSTANCE' | 'TOPIC' | 'CONSUMER_GROUP'
+  | 'INDEX' | 'ALIAS' | 'DATA_STREAM';
+export type InfrastructureCatalogOrigin = 'REAL' | 'E2E';
+
+export interface InfrastructureResourceRefreshSourceVO {
+  environment: string;
+  providerType: InfrastructureProviderType;
+  productType: InfrastructureProductType;
+  registrationAlias: string;
+  allowedResourceTypes: InfrastructureResourceType[];
+}
+
+/** 2026-09-02 来源粒度扫描覆盖度（授权筛选后的可见来源集；null=不可考不编造）。 */
+export interface InfrastructureResourceScanFailureSourceVO {
+  locatorConnectionId: string | null;
+  status: string | null;
+  errorCode: string | null;
+  errorSummary: string | null;
+  consecutiveFailures: number | null;
+}
+
+export interface InfrastructureResourceScanCoverageVO {
+  registeredSourceCount: number;
+  successCount: number;
+  partialCount: number;
+  failedCount: number;
+  unscheduledCount: number;
+  failureSources: InfrastructureResourceScanFailureSourceVO[];
+}
+
+export interface InfrastructureResourceOptionsVO {
+  environments: string[];
+  productTypes: InfrastructureProductType[];
+  resourceTypes: InfrastructureResourceType[];
+  refreshSources: InfrastructureResourceRefreshSourceVO[];
+  productionAvailable: boolean;
+  catalogUpdatedAt: string | null;
+  catalogOrigin: InfrastructureCatalogOrigin;
+  scanCoverage?: InfrastructureResourceScanCoverageVO | null;
+}
+
+export type InfrastructureMatchMode = 'CONTAINS' | 'EXACT' | 'PREFIX';
+
+export interface InfrastructureResourceQuery {
+  keyword?: string;
+  matchMode?: InfrastructureMatchMode;
+  /** 1.0.10：父级路径精确过滤（「库包含表」——搜某库下的全部表） */
+  parentPath?: string;
+  environments?: string[];
+  productTypes?: InfrastructureProductType[];
+  resourceTypes?: InfrastructureResourceType[];
+  structureStatuses?: InfrastructureStructureStatus[];
+  /** 多源接入：按来源过滤（SPI 契约扩展；旧后端忽略时不改变结果）。 */
+  sourceIds?: string[];
+  pageNum?: number;
+  pageSize?: number;
+  /** 二百四十四批 F：显式排序键（服务端白名单 instanceCount/lastSeenAt/displayName；未知键忽略） */
+  sortBy?: string;
+  sortOrder?: 'asc' | 'desc';
+}
+
+export interface InfrastructureResourceGroupVO {
+  resourceKey: string;
+  resourceName: string;
+  logicalResourceName: string;
+  productType: InfrastructureProductType;
+  resourceType: InfrastructureResourceType;
+  environments: string[];
+  instanceCount: number;
+  physicalResourceCount: number;
+  structureVariantCount: number;
+  structureStatus: InfrastructureStructureStatus;
+  shardPatterns: InfrastructureShardPattern[];
+  databaseCount: number;
+  parentPaths: string[];
+  catalogStatus: string;
+  lastSeenAt: string | null;
+}
+
+export interface InfrastructureResourceLocationVO {
+  resourceKey: string;
+  physicalResourceName: string;
+  logicalResourceName: string;
+  structureVariantId: string;
+  shardPattern: InfrastructureShardPattern;
+  environment: string;
+  providerType: InfrastructureProviderType;
+  productType: InfrastructureProductType;
+  registrationAlias: string;
+  regionId: string | null;
+  instanceId: string | null;
+  instanceName: string | null;
+  parentPath: string | null;
+  namespaceId: string | null;
+  namespace: string | null;
+  group: string | null;
+  dataId: string | null;
+  safeAttributes: Record<string, string>;
+  lastVerifiedAt: string | null;
+}
+
+export interface InfrastructureResourceStructureVariantVO {
+  structureVariantId: string;
+  physicalResourceCount: number;
+  environments: string[];
+}
+
+export interface InfrastructureResourceScanStateVO {
+  sourceKey: string;
+  sourceDisplayName: string | null;
+  status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  durationMillis: number;
+  resourceCount: number;
+  errorCode: string | null;
+}
+
+export interface InfrastructureResourceActionCapabilitiesVO {
+  consoleLinkAllowed: boolean;
+  consoleLinkBlockReason: string | null;
+  verifyAllowed: boolean;
+  verifyBlockReason: string | null;
+  /** 1.0.6 定义区能力位：TOPIC_CONFIG / INDEX_MAPPING / null（1.0.6 以下版本不下发，可选） */
+  definitionKind?: string | null;
+  /** 2026-09-04 元信息面板能力位：ResourceDetailPanelProvider 注册表静态判定（旧版本不下发，可选） */
+  panelSupported?: boolean;
+}
+
+/** 2026-09-04 资源元信息面板（每产品 provider 结构化 sections，前端通用渲染器消费）。 */
+export interface InfrastructureResourcePanelVO {
+  panelKind: string;
+  generatedAtEpochMs: number;
+  ttlSeconds: number;
+  sections: InfrastructureResourcePanelSectionVO[];
+}
+
+export type InfrastructureResourcePanelSectionType = 'KV_TABLE' | 'CHILD_TABLE' | 'METRICS';
+export type InfrastructureResourcePanelEntryState = 'OK' | 'WARN' | 'ERROR' | 'NEUTRAL';
+
+export interface InfrastructureResourcePanelSectionVO {
+  key: string;
+  title: string;
+  type: InfrastructureResourcePanelSectionType;
+  entries?: { label: string; value: string; hint: string | null; state: InfrastructureResourcePanelEntryState }[] | null;
+  metrics?: { label: string; value: string; unit: string | null; hint: string | null; state: InfrastructureResourcePanelEntryState }[] | null;
+  columns?: string[] | null;
+  rows?: string[][] | null;
+  note?: string | null;
+}
+
+/** 2026-09-01 位置级连接健康（服务端 join 下发，前端无 join 键）。 */
+export interface InfrastructureResourceLocationHealthVO {
+  registrationAlias: string;
+  healthState: 'HEALTHY' | 'DEGRADED' | 'BLOCKED' | 'UNKNOWN';
+  healthReasonText: string | null;
+  healthNextActionLabel: string | null;
+}
+
+export interface InfrastructureResourceDetailVO {
+  resource: InfrastructureResourceGroupVO;
+  structureVariants: InfrastructureResourceStructureVariantVO[];
+  locations: InfrastructureResourceLocationVO[];
+  scanStates: InfrastructureResourceScanStateVO[];
+  capabilities?: InfrastructureResourceActionCapabilitiesVO | null;
+  locationHealth?: InfrastructureResourceLocationHealthVO[] | null;
+}
+
+export interface InfrastructureTableColumnVO {
+  name: string;
+  type: string;
+  length: number | null;
+  precision: number | null;
+  scale: number | null;
+  nullable: boolean;
+  primaryKeyPosition: number | null;
+  generated: boolean;
+  autoIncrement: boolean;
+  comment: string | null;
+}
+
+export interface InfrastructureTableIndexVO {
+  name: string;
+  primary: boolean;
+  unique: boolean;
+  columns: string[];
+  prefixLengths: Array<number | null>;
+}
+
+export interface InfrastructureTableMetadataVO {
+  physicalResourceName: string;
+  environment: string;
+  providerType: InfrastructureProviderType;
+  instanceId: string | null;
+  instanceName: string | null;
+  parentPath: string;
+  inspectedAt: string;
+  tableComment: string | null;
+  columns: InfrastructureTableColumnVO[];
+  indexes: InfrastructureTableIndexVO[];
+  /** 1.0.5：完整 DDL（在线拉取；失败为 null——前端显示诚实留白而非隐藏区块） */
+  ddl?: string | null;
+  /** 1.0.5：PG 附加定义段（触发器/规则/RLS） */
+  ddlSections?: { name: string; text: string }[] | null;
+  /** 1.0.5：DDL 超 512KB 被截断 */
+  ddlTruncated?: boolean;
+}
+
+/** 1.0.5：资源定义文本（KAFKA TOPIC 配置 / ES INDEX mapping）。 */
+export interface InfrastructureResourceDefinitionVO {
+  definitionText: string;
+}
+
+export interface InfrastructureResourceVerifyRequest {
+  resourceKey: string;
+  scope: 'RESOURCE_ONLY' | 'ALL_LOCATIONS';
+}
+
+export interface InfrastructureResourceVerifyVO {
+  resourceKey: string;
+  status: string;
+  successCount: number;
+  failedCount: number;
+  timeoutCount: number;
+  errorCode: string | null;
+  verifiedAt: string | null;
+}
+
+export interface InfrastructureResourceRefreshRequest {
+  environment: string;
+  providerType: InfrastructureProviderType;
+  productType: InfrastructureProductType;
+  registrationAlias: string;
+  requestedResourceTypes: InfrastructureResourceType[];
+}
+
+export interface InfrastructureResourceRefreshVO {
+  status: string;
+  sourceCount: number;
+  successCount: number;
+  failedCount: number;
+  errorCode: string | null;
+}
+
+export interface InfrastructureConsoleLinkRequest {
+  resourceKey: string;
+  pageType: InfrastructureConsolePageType;
+}
+
+export interface InfrastructureConsoleLinkVO {
+  url: string;
+}
+
+export function getInfrastructureResourceOptions() {
+  return request.get<unknown, InfrastructureResourceOptionsVO>(
+    '/infrastructure/resource-locator/options',
+    { suppressGlobalError: true },
+  );
+}
+
+export function searchInfrastructureResources(params: InfrastructureResourceQuery) {
+  // 2026-09-04 URL 过长治理：查询走 POST body（POST 双轨端点，语义与 GET 一致）
+  return request.post<unknown, { total: number; records: InfrastructureResourceGroupVO[] }>(
+    '/infrastructure/resource-locator/search',
+    params,
+    { suppressGlobalError: true },
+  );
+}
+
+// 与后端 InfrastructureResourceSuggestVO 对齐：搜索框建议项，
+// memberCount 是该逻辑资源下的物理成员数，下拉选项中以 ×N 展示
+export interface ResourceSuggestItem {
+  resourceName: string;
+  resourceType: string;
+  memberCount: number;
+}
+
+// 与后端 InfrastructureCatalogStatsVO 对齐：目录全局统计，驱动 Hero 空态的实时数字
+export interface CatalogStats {
+  logicalCount: number;
+  physicalCount: number;
+  typeCounts: Array<{ resourceType: string; logicalCount: number }>;
+  structureCounts: Array<{ structureStatus: string; logicalCount: number }>;
+  productTypeCounts: Array<{ productType: string; logicalCount: number }>;
+  /** 第四十九轮健康热力格：产品×结构状态交叉计数（旧后端兼容：可能缺省）。 */
+  productStructureCounts?: Array<{ productType: string; structureStatus: string; logicalCount: number }>;
+  /** 多源接入：已合并来源与各源逻辑计数（旧后端/单源可缺省，不渲染多源入口）。 */
+  sourceCounts?: Array<{ sourceId: string; sourceLabel: string; logicalCount: number }>;
+}
+
+// 建议与统计都只是页面增强：调用方自行 catch 降级，不打全局错误提示。
+// signal 透传给 axios：SearchBox 的建议请求（buildSuggestionFetcher）连续输入时取消前序。
+export function suggestResources(
+  keyword: string,
+  limit = 8,
+  signal?: AbortSignal,
+) {
+  return request.get<unknown, ResourceSuggestItem[]>(
+    '/infrastructure/resource-locator/suggest',
+    { params: { keyword, limit }, signal, suppressGlobalError: true },
+  );
+}
+
+/**
+ * 共享 SearchBox 的建议适配层（Task 14）：limit 钉 8（后端 MAX_SUGGEST_LIMIT=20 内的
+ * 安全载荷），abort signal 由组件内的 buildSuggestionFetcher 接管。
+ */
+export function fetchResourceSuggestions(
+  keyword: string,
+  signal: AbortSignal,
+) {
+  return suggestResources(keyword, 8, signal);
+}
+
+export function getCatalogStats() {
+  return request.get<unknown, CatalogStats>(
+    '/infrastructure/resource-locator/catalog-stats',
+    { suppressGlobalError: true },
+  );
+}
+
+/**
+ * 多源 SPI：来源声明（匹配关键字字段/模式、查询规则、优先级、字段映射）。
+ * `contract` 是去掉数据的声明原文，供接入方复制为适配器起点。
+ * 单源后端没有该端点，调用方静默降级为仅计数的来源筛选。
+ */
+export interface ResourceSourceDescriptor {
+  sourceId: string;
+  sourceLabel: string;
+  priority: number;
+  itemCount: number;
+  keywordFields: string[];
+  keywordMode: 'contains' | 'glob' | 'regex';
+  rules: Array<{ field: string; op: string; value?: string | number | string[] }>;
+  contract: string;
+  /** 扫描状态（SUCCESS / PARTIAL / FAILED）；来源从未扫描时为 null/缺省。 */
+  scanStatus?: string | null;
+  /** 最近一次成功扫描时间（ISO 本地时间串，展示用）。 */
+  lastSuccessAt?: string | null;
+  /**
+   * 该来源是否**自定义了**匹配规则（yml `source-match-rules` 里有这一项）。
+   * false = 展示的是内置默认值，页面上不得把它标成「已配置」。
+   */
+  ruleDeclared?: boolean;
+  /** 该来源是否参与检索（yml `enabled`）。false = 规则声明了但不生效。 */
+  matchEnabled?: boolean;
+  /** 可复制的 yml 键（不含取值），例：`infrastructure.resource-catalog.source-match-rules.<key>`。 */
+  matchRuleKey?: string | null;
+  /** 匹配规则的 yml 片段——生效值的转录，可直接粘贴。 */
+  matchRuleYaml?: string | null;
+}
+
+export async function getLocatorSources(): Promise<ResourceSourceDescriptor[]> {
+  const payload = await request.get<unknown, { sources: ResourceSourceDescriptor[] }>(
+    '/infrastructure/resource-locator/sources',
+    { suppressGlobalError: true },
+  );
+  return Array.isArray(payload?.sources) ? payload.sources : [];
+}
+
+export function getInfrastructureResourceDetail(resourceKey: string) {
+  return request.get<unknown, InfrastructureResourceDetailVO>(
+    `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}`,
+    { suppressGlobalError: true },
+  );
+}
+
+export function getInfrastructureTableMetadata(
+  resourceKey: string,
+  structureVariantId: string,
+) {
+  return request.get<unknown, InfrastructureTableMetadataVO>(
+    `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/table-metadata`,
+    { params: { structureVariantId }, suppressGlobalError: true },
+  );
+}
+
+export function verifyInfrastructureResource(params: InfrastructureResourceVerifyRequest) {
+  return request.post<unknown, InfrastructureResourceVerifyVO>(
+    '/infrastructure/resource-locator/verify', params,
+    { suppressGlobalError: true },
+  );
+}
+
+export function getInfrastructureTopicConfig(resourceKey: string) {
+  return request.get<unknown, InfrastructureResourceDefinitionVO>(
+    `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/topic-config`,
+    { suppressGlobalError: true },
+  );
+}
+
+export function getInfrastructureIndexMapping(resourceKey: string) {
+  return request.get<unknown, InfrastructureResourceDefinitionVO>(
+    `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/index-mapping`,
+    { suppressGlobalError: true },
+  );
+}
+
+/** 2026-09-01：KAFKA 消费组详情（state/成员/lag 只读快照 KV 文本）。 */
+/** 2026-09-01 单资源刷新：定向重扫该资源所属来源，只 reconcile 该资源一行。
+ *  同步返回终态 status（SUCCESS/PARTIAL）。 */
+export function refreshInfrastructureResourceSingle(resourceKey: string) {
+  return request.post<unknown, string>(
+    `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/refresh-single`,
+    null,
+    { suppressGlobalError: true },
+  );
+}
+
+export function getInfrastructureConsumerGroupDetail(resourceKey: string) {
+  return request.get<unknown, InfrastructureResourceDefinitionVO>(
+    `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/consumer-group-detail`,
+    { suppressGlobalError: true },
+  );
+}
+
+/** 2026-09-04：资源元信息实时面板（服务端实时取数，TTL 由 provider 下发）。 */
+export function getInfrastructureResourcePanels(resourceKey: string) {
+  return request.get<unknown, InfrastructureResourcePanelVO>(
+    `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/detail-panels`,
+    { suppressGlobalError: true },
+  );
+}
+
+export function refreshInfrastructureResources(params: InfrastructureResourceRefreshRequest) {
+  return request.post<unknown, InfrastructureResourceRefreshVO>(
+    '/infrastructure/resource-locator/refresh', params,
+    { suppressGlobalError: true },
+  );
+}
+
+export function refreshAllInfrastructureResources() {
+  return request.post<unknown, null>(
+    '/infrastructure/resource-locator/refresh-all', {},
+    { suppressGlobalError: true },
+  );
+}
+
+export function getInfrastructureConsoleLink(params: InfrastructureConsoleLinkRequest) {
+  return request.post<unknown, InfrastructureConsoleLinkVO>(
+    '/infrastructure/resource-locator/console-link', params,
+    { suppressGlobalError: true },
+  );
+}
+
+// ---------- 平台链接（Platform Links） ----------
+// 与后端 InfrastructurePlatformLinkVO 对齐：结构性防泄漏——没有 secret 字段，
+// 凭据只有 hasSecret 布尔位；明文只可能来自 reveal/copy 端点的 InfrastructureSecretVO。
+export interface InfrastructurePlatformLinkVO {
+  id: number;
+  platformGroup: string;
+  linkName: string;
+  environment: string;
+  url: string;
+  account: string | null;
+  hasSecret: boolean;
+  remark: string | null;
+  sortNo: number;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface InfrastructurePlatformLinkSavePayload {
+  // 与后端 InfrastructurePlatformLinkSaveRequest 对齐，password 三态：
+  // undefined/null=不改动（create=不设凭据）、''=清除、非空=重设。
+  platformGroup: string;
+  linkName: string;
+  environment: string;
+  url: string;
+  account: string | null;
+  password?: string | null;
+  remark: string | null;
+  sortNo: number;
+}
+
+export function listPlatformLinks() {
+  return request.get<unknown, InfrastructurePlatformLinkVO[]>(
+    '/infrastructure/platform-links',
+    { suppressGlobalError: true },
+  );
+}
+
+export function createPlatformLink(payload: InfrastructurePlatformLinkSavePayload) {
+  return request.post<unknown, InfrastructurePlatformLinkVO>(
+    '/infrastructure/platform-links', payload,
+    { suppressGlobalError: true },
+  );
+}
+
+export function updatePlatformLink(
+  id: number,
+  payload: InfrastructurePlatformLinkSavePayload,
+) {
+  return request.put<unknown, InfrastructurePlatformLinkVO>(
+    `/infrastructure/platform-links/${encodeURIComponent(id)}`, payload,
+    { suppressGlobalError: true },
+  );
+}
+
+export function deletePlatformLink(id: number) {
+  return request.delete<unknown, null>(
+    `/infrastructure/platform-links/${encodeURIComponent(id)}`,
+    { suppressGlobalError: true },
+  );
+}
+
+export function revealPlatformLinkSecret(id: number) {
+  return request.post<unknown, InfrastructureSecretVO>(
+    `/infrastructure/platform-links/${encodeURIComponent(id)}/secret/reveal`, {},
+    { suppressGlobalError: true },
+  );
+}
+
+export function copyPlatformLinkSecret(id: number) {
+  return request.post<unknown, InfrastructureSecretVO>(
+    `/infrastructure/platform-links/${encodeURIComponent(id)}/secret/copy`, {},
+    { suppressGlobalError: true },
+  );
+}

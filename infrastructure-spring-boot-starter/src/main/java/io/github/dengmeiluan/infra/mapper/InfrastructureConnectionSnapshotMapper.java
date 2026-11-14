@@ -1,0 +1,74 @@
+package io.github.dengmeiluan.infra.mapper;
+
+import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshot;
+import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshotRecord;
+import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSourceState;
+import org.apache.ibatis.annotations.Param;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+public interface InfrastructureConnectionSnapshotMapper {
+
+    int insertBuildingSnapshot(
+            @Param("snapshot") InfrastructureConnectionSnapshot snapshot);
+
+    int insertSnapshotRecords(
+            @Param("records") List<InfrastructureConnectionSnapshotRecord> records);
+
+    InfrastructureConnectionSnapshot selectPublishedSnapshotForUpdate();
+
+    int markPublishedSnapshotSuperseded(
+            @Param("snapshotId") Long snapshotId,
+            @Param("supersededAt") LocalDateTime supersededAt);
+
+    int markSnapshotPublished(
+            @Param("snapshotId") Long snapshotId,
+            @Param("publishedAt") LocalDateTime publishedAt);
+
+    InfrastructureConnectionSnapshot selectPublishedSnapshot();
+
+    List<InfrastructureConnectionSnapshotRecord> selectRecordsBySnapshotId(
+            @Param("snapshotId") Long snapshotId);
+
+    InfrastructureConnectionSnapshotRecord selectPublishedRecordByConnectionId(
+            @Param("connectionId") String connectionId);
+
+    /**
+     * 按 dataId 批量取已发布记录（与 selectPublishedRecordByConnectionId 同族，单条→批量）。
+     *
+     * <p>一个 dataId 可登记多条连接，故返回集合而非单行；SQL 按健康严重度倒序排出，
+     * 调用方取每个 dataId 的首行即得最坏态。
+     */
+    List<InfrastructureConnectionSnapshotRecord> selectPublishedRecordsByDataIds(
+            @Param("dataIds") List<String> dataIds);
+
+    int updatePublishedRecordVerification(
+            @Param("record") InfrastructureConnectionSnapshotRecord record);
+
+    /**
+     * publish 切换时把上一 published 快照的验证结论继承到新快照的 staged 行
+     * （仅旧行 last_verified_at 非空时）。
+     */
+    int carryOverVerification(@Param("previousSnapshotId") Long previousSnapshotId,
+                              @Param("newSnapshotId") Long newSnapshotId,
+                              @Param("now") LocalDateTime now);
+
+    int upsertSourceState(
+            @Param("state") InfrastructureConnectionSourceState state);
+
+    List<InfrastructureConnectionSourceState> selectAllSourceStates();
+
+    int deleteBuildingSnapshot(@Param("snapshotId") Long snapshotId);
+
+    /**
+     * 按发布时间倒序跳过保留窗口后，返回超出窗口的快照 id（快照主表保留，
+     * 仅用于驱动 record 表清理）。
+     */
+    List<Long> selectExpiredSnapshotIds(@Param("keepLatest") int keepLatest);
+
+    /**
+     * 按快照 id 批量删除快照记录（调用方负责分批控制单批大小）。
+     */
+    int deleteRecordsBySnapshotIds(@Param("ids") List<Long> ids);
+}

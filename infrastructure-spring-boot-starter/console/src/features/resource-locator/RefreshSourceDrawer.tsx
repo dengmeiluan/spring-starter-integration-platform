@@ -1,0 +1,172 @@
+import { Alert, Button, Drawer, Progress, Skeleton, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { DrawerFooter } from '../../components/DrawerFooter';
+import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { INFRA_TERMS } from '../../pages/infraTerms.ts';
+import { RESOURCE_SCAN_STAGES, resourceScanStageLabel, scanFailurePresentation, sourceOutcomeStatusText } from './resourceLocatorView.ts';
+
+/**
+ * Plan2-壳瘦身：刷新来源进度抽屉（2.0.36 起自弹窗降级），自 ResourceLocatorPage
+ * 拆出的自包含区块。进度状态与 WS 取消处理器由宿主页传入。
+ */
+export interface RefreshSourceDrawerProps {
+  refreshModalOpen: boolean;
+  closeRefreshModal: () => void;
+  progress: any;
+  refreshOutcome: any;
+  socketConnected: boolean;
+  startResourceRefresh: () => void;
+  cancelResourceRefresh: () => void;
+  /** 同一动作在工具栏入口已有 loading 反馈——抽屉内重试钮对齐同一来源，防连点重发 */
+  refreshStarting?: string;
+  /** 取消请求在途：按钮 loading+禁用，防连发多条 CANCEL_JOB/重复 toast */
+  cancellingRefresh?: boolean;
+}
+
+export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
+  const {
+    refreshModalOpen, closeRefreshModal, progress, refreshOutcome,
+    socketConnected, startResourceRefresh, cancelResourceRefresh, refreshStarting,
+    cancellingRefresh,
+  } = props;
+  return (
+    <>
+        {/* 2.0.36 交互产品化：从弹窗改右侧抽屉——点遮罩/ESC 即关，不再遮挡全表。 */}
+        <Drawer
+          width="min(720px, 100vw)"
+          title={INFRA_TERMS.refreshSources}
+          open={refreshModalOpen}
+          onClose={closeRefreshModal}
+          footer={(
+            /* 2.0.53：三态统一套 .infra-drawer-footer（右对齐+gap8）；兜底态主操作
+               （重试）右置，与全站 footer 语言一致。 */
+            <DrawerFooter>
+              {progress.status === 'RUNNING' || progress.status === 'STARTING'
+                || progress.status === 'QUEUED' ? (
+                <Tooltip title={socketConnected ? undefined : '连接已断开，无法发送取消请求'} trigger={['hover', 'focus']}>
+                  <span
+                    className="infra-refresh-guard"
+                    tabIndex={!socketConnected ? 0 : -1}
+                    aria-label={!socketConnected ? '取消任务不可用：连接已断开，无法发送取消请求' : undefined}
+                  >
+                    <Button
+                      icon={<StopOutlined />}
+                      danger
+                      disabled={!socketConnected || cancellingRefresh}
+                      loading={cancellingRefresh}
+                      onClick={() => void cancelResourceRefresh()}
+                    >
+                      取消任务
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : progress.status === 'COMPLETED' ? (
+                <Button type="primary" onClick={closeRefreshModal}>查看更新后的目录</Button>
+              ) : (
+                <>
+                  <Button onClick={closeRefreshModal}>关闭</Button>
+                  <Button
+                    type="primary"
+                    icon={<ReloadOutlined />}
+                    loading={refreshStarting === 'refresh'}
+                    onClick={() => void startResourceRefresh()}
+                  >
+                    {/* 该动作是 59k 目录全量重扫（服务级重动作）——叫「重试」会让用户
+                        以为只补失败来源 */}
+                    重新扫描全部来源
+                  </Button>
+                </>
+              )}
+            </DrawerFooter>
+          )}
+          destroyOnHidden
+        >
+          {!socketConnected && ['RUNNING', 'STARTING', 'QUEUED'].includes(progress.status) ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+              title="连接已断开，进度暂停更新"
+              description="任务仍在后台执行；连接恢复后进度自动继续，完成结果以目录刷新为准。"
+            />
+          ) : null}
+          {progress.status === 'RUNNING' || progress.status === 'STARTING' ? (
+            <div className="infra-refresh-progress">
+              <Progress
+                percent={progress.totalResources
+                  ? Math.round(((progress.processedResources || 0) / progress.totalResources) * 100)
+                  : 0}
+                status="active"
+              />
+              <Typography.Text type="secondary">
+                {resourceScanStageLabel(progress.currentStage)} · 已处理 {progress.processedResources || 0}
+                {progress.totalResources !== null ? ` / ${progress.totalResources.toLocaleString()} 张表` : ' 张表'}
+              </Typography.Text>
+              <div className="infra-refresh-stages">
+                {RESOURCE_SCAN_STAGES.map((stage: any) => (
+                  <Tag
+                    key={stage.key}
+                    color={progress.currentStage === stage.key ? 'processing' : undefined}
+                  >
+                    {/* 2.0.53：只出中文 label（旧版直出机器 key，与全站「枚举不出裸码」
+                        纪律相悖）；恒真 active 变量一并删除，激活态单条件判定 */}
+                    {stage.label}
+                  </Tag>
+                ))}
+              </div>
+              {progress.currentSourceDisplayName ? (
+                <Typography.Text type="secondary">
+                  当前来源：{progress.currentSourceDisplayName}
+                </Typography.Text>
+              ) : null}
+            </div>
+          ) : progress.status === 'QUEUED' ? (
+            <div className="infra-refresh-progress">
+              <Spin />
+              <Typography.Text type="secondary">任务已受理，正在发现来源…</Typography.Text>
+            </div>
+          ) : (
+            <div className="infra-refresh-progress">
+              {refreshOutcome ? (
+                <>
+                  <div>
+                    <Tag
+                      color={refreshOutcome.tone === 'success'
+                        ? 'success'
+                        : refreshOutcome.tone === 'error' ? 'error' : 'warning'}
+                    >
+                      {refreshOutcome.title}
+                    </Tag>
+                    {progress.reasonCode
+                      && scanFailurePresentation(progress.reasonCode)?.label ? (
+                      <Tag>{scanFailurePresentation(progress.reasonCode)?.label}</Tag>
+                    ) : null}
+                  </div>
+                  <Typography.Text type="secondary">
+                    {refreshOutcome.description}
+                  </Typography.Text>
+                </>
+              ) : null}
+              <Typography.Text type="secondary">
+                成功 {progress.successCount.toLocaleString()} · 失败 {progress.failedCount.toLocaleString()} ·
+                耗时 {Math.round(progress.elapsedMs / 1000)}s
+              </Typography.Text>
+              {Object.values(progress.sourceOutcomes).length ? (
+                <div className="infra-refresh-outcomes">
+                  <Typography.Text strong>来源结果</Typography.Text>
+                  {Object.values(progress.sourceOutcomes).map((sourceOutcome: any) => (
+                    <div key={sourceOutcome.sourceKey}>
+                      <span>{sourceOutcome.sourceDisplayName || sourceOutcome.sourceKey}</span>
+                      <span> · {sourceOutcomeStatusText(sourceOutcome.status)}</span>
+                      {sourceOutcome.reasonCode ? (
+                        <span> · {scanFailurePresentation(sourceOutcome.reasonCode)?.label}</span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          )}
+        </Drawer>
+    </>
+  );
+}

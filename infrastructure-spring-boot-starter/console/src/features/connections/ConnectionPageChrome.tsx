@@ -1,0 +1,417 @@
+import type { ReactNode } from 'react';
+import { Alert, Button, Popover, Progress, Space, Tag, Tooltip, Typography } from 'antd';
+import { InfoCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import SessionExpiredNotice from '../../components/SessionExpiredNotice';
+import PermissionButton from '../../components/PermissionButton';
+import type { InfrastructureConnectionProgressState } from './connectionProgress';
+import SemanticTag from '../../components/SemanticTag';
+
+/**
+ * 连接页的**页头 + 横幅条 + 任务面板**（2026-11-13 自 4k 行页面下沉）。
+ *
+ * <h3>这一块为什么值得先抽</h3>
+ * 它只**读**状态、只发 3 个回调（重新加载 / 刷新来源 / 取消任务），没有任何写回路径——
+ * 是整页里唯一「抽走不需要改数据流」的一大块。抽走之后，页面主体剩下工具栏、表格、
+ * 抽屉挂载三块，读起来像一张结构图而不是一段长文。
+ *
+ * <h3>五条随实现搬走的展示纪律（每一条都来自一次实测事故）</h3>
+ * <ol>
+ *   <li>**横幅进常驻插槽**（`infra-notice-strip`，min-height 固定）：横幅出现/消失不推动下方内容——
+ *       刷新点击后两次全页 reflow 的终修，与资源页同款。</li>
+ *   <li>**多行面板不进插槽**：验证面板与任务进度走正常文档流。插槽是 30px 单行纪律，
+ *       多行内容塞进去会被 flex 压至 min-height 后**叠压 KPI 行**（窄视口实测截图）。</li>
+ *   <li>**禁用可解释**：验证按钮禁用时，原因走 Tooltip + `span` 包装（disabled 按钮不派发鼠标事件），
+ *       且 `tabIndex` 在禁用时置 0——键盘用户也要能看到原因。</li>
+ *   <li>**无权限不装作坏了**：快照横幅在没有刷新权限时给一句话交代归因，
+ *       而不是留空动作区让人以为前端坏了。</li>
+ *   <li>**会话过期时横幅唯一**：已过期就抑制衍生错误条，避免三条同根因提示堆叠。</li>
+ * </ol>
+ */
+export interface ConnectionPageChromeProps {
+  /** antd message 的 contextHolder（页面级消息容器，必须挂在页面根）。 */
+  contextHolder: ReactNode;
+  sessionExpired: boolean;
+  /** 实时通道离线（socket.io 层）。 */
+  socketOffline: boolean;
+  dismissedBanners: Set<string>;
+  dismissBanner: (key: string) => void;
+  /** 跨页跳转来源（资源页「查找连接」带来的一条来路信息）。 */
+  fromTarget: { label: string; path: string } | null;
+  fromBannerDismissed: boolean;
+  setFromBannerDismissed: (dismissed: boolean) => void;
+  navigate: (path: string) => void;
+
+  loading: boolean;
+  listLoadFailed: boolean;
+  listLoadedOnce: boolean;
+  socketConnected: boolean;
+  longJobActive: boolean;
+  canRefreshConnections: boolean;
+  jobStarting: string | null;
+  refreshPermission: string;
+
+  /** 快照横幅（已由页面从快照状态算出）。 */
+  snapshotBanner: {
+    kind: string;
+    tone: 'success' | 'info' | 'warning' | 'error';
+    text: string;
+    showRefreshEntry?: boolean;
+  };
+  unavailableConfiguredSources: Array<{
+    sourceKey: string;
+    sourceDisplayName?: string | null;
+    stale?: boolean;
+    reasonCode?: string | null;
+    reasonText?: string | null;
+  }>;
+
+  // ── 验证面板 ────────────────────────────────────────────────────────────
+  pendingExpanded: boolean;
+  verifyPercent: number;
+  verificationTally: { reachable: number; failed: number; pending: number };
+  lastRunFailedCount: number;
+  filterVerifyBlockedReason: string | null;
+  pageVerifyBlockedReason: string | null;
+  verifyCurrentFilter: () => void;
+  verifyCurrentPage: () => void;
+  showVerificationFailures: () => void;
+
+  // ── 任务进度面板 ────────────────────────────────────────────────────────
+  detailedProgressVisible: boolean;
+  progress: InfrastructureConnectionProgressState;
+  currentStageProgress: { completed: number; total: number } | null;
+  progressStageLabels: Record<string, string>;
+  reasonText: (code: string) => string | null;
+  genericReasonText: string;
+  cancelLongJob: () => void;
+
+  /** 三个回调：这一块只读，写操作全在页面。 */
+  onReload: () => void;
+  onRefreshSources: () => void;
+}
+
+export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNode {
+  const {
+    contextHolder,
+    sessionExpired,
+    socketOffline,
+    dismissedBanners,
+    dismissBanner,
+    fromTarget,
+    fromBannerDismissed,
+    setFromBannerDismissed,
+    navigate,
+    loading,
+    listLoadFailed,
+    listLoadedOnce,
+    socketConnected,
+    longJobActive,
+    canRefreshConnections,
+    jobStarting,
+    refreshPermission,
+    snapshotBanner,
+    unavailableConfiguredSources,
+    pendingExpanded,
+    verifyPercent,
+    verificationTally,
+    lastRunFailedCount,
+    filterVerifyBlockedReason,
+    pageVerifyBlockedReason,
+    verifyCurrentFilter,
+    verifyCurrentPage,
+    showVerificationFailures,
+    detailedProgressVisible,
+    progress,
+    currentStageProgress,
+    progressStageLabels,
+    reasonText,
+    genericReasonText,
+    cancelLongJob,
+    onReload,
+    onRefreshSources,
+  } = props;
+
+  return (
+    <>
+      {contextHolder}
+
+      {/* 2.0.51 预留横幅插槽：常驻 min-height，横幅出现/消失（快照轮转提示、来源
+          健康等）不再推动下方内容——刷新点击后两次全页 reflow 的终修，与资源页同款。 */}
+      <div className="infra-notice-strip">
+        <SessionExpiredNotice />
+        {socketOffline && !sessionExpired && !dismissedBanners.has('offline') ? (
+          <Alert
+            className="infra-connection-offline-bar infra-slim-alert"
+            type="warning"
+            showIcon
+            closable
+            onClose={() => dismissBanner('offline')}
+            title="实时推送已断开，列表浏览不受影响，正在重连…"
+          />
+        ) : null}
+        {/* 跨页跳转来源条：来自资源定位页「查找连接」时标识来路，可一键返回。 */}
+        {fromTarget && !fromBannerDismissed ? (
+          <Alert
+            className="infra-connection-from-banner infra-slim-alert"
+            type="info"
+            showIcon
+            closable
+            onClose={() => setFromBannerDismissed(true)}
+            title={`来自资源：${fromTarget.label}`}
+            action={(
+              <Button size="small" onClick={() => navigate(fromTarget.path)}>
+                返回资源
+              </Button>
+            )}
+          />
+        ) : null}
+        {/* 2.0.25：会话过期根因时抑制衍生错误，横幅唯一；
+            2.0.27：单行细条——说明文字收进 Tooltip，动作内联 */}
+        {!sessionExpired && listLoadFailed && !dismissedBanners.has('list-error') ? (
+          <Alert
+            className="connection-list-load-error infra-slim-alert"
+            type="error"
+            showIcon
+            closable
+            onClose={() => dismissBanner('list-error')}
+            title={(
+              <Tooltip title="最新连接数据加载失败，当前统计不能代表实际资源数量。请先重新加载；若来源本身不可达，可直接刷新来源重新生成快照。">
+                <span>连接数据未加载——统计不代表实际资源数量（悬停看处置建议）</span>
+              </Tooltip>
+            )}
+            action={(
+              <Space size={6}>
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={loading}
+                  disabled={sessionExpired}
+                  onClick={onReload}
+                >
+                  重新加载
+                </Button>
+                <PermissionButton
+                  permission={refreshPermission}
+                  size="small"
+                  className="infra-refresh-btn"
+                  icon={<ReloadOutlined />}
+                  loading={jobStarting === 'REFRESH'}
+                  disabled={sessionExpired || !socketConnected || longJobActive}
+                  onClick={onRefreshSources}
+                >
+                  刷新来源
+                </PermissionButton>
+              </Space>
+            )}
+          />
+        ) : null}
+
+        {listLoadedOnce && snapshotBanner.kind !== 'PUBLISHED' && !dismissedBanners.has('snapshot') ? (
+          <Alert
+            className="connection-snapshot-banner infra-slim-alert"
+            type={snapshotBanner.tone}
+            showIcon
+            closable
+            onClose={() => dismissBanner('snapshot')}
+            title={snapshotBanner.text}
+            action={snapshotBanner.showRefreshEntry ? (
+              <PermissionButton
+                permission={refreshPermission}
+                size="small"
+                className="infra-refresh-btn"
+                onClick={onRefreshSources}
+              >
+                刷新来源
+              </PermissionButton>
+            ) : !canRefreshConnections ? (
+              // 无刷新权限时动作区为 null 会让人以为前端坏了——一句话交代归因
+              <Typography.Text type="secondary">您没有刷新权限，如需手动刷新请联系管理员授权</Typography.Text>
+            ) : null}
+          />
+        ) : null}
+
+        {listLoadedOnce && snapshotBanner.kind === 'DEGRADED'
+          && unavailableConfiguredSources.length && !dismissedBanners.has('source-detail') ? (
+          <Alert
+            className="connection-source-health-detail infra-slim-alert"
+            type="warning"
+            showIcon
+            closable
+            onClose={() => dismissBanner('source-detail')}
+            title={(
+              <Popover
+                trigger="click"
+                title="需关注的来源"
+                content={(
+                  <ul className="connection-source-health-list">
+                    {unavailableConfiguredSources.map((source) => (
+                      <li key={source.sourceKey}>
+                        <Typography.Text strong>{source.sourceDisplayName || source.sourceKey}</Typography.Text>
+                        <Typography.Text type="secondary">
+                          {source.stale ? ' · 含旧数据' : ' · 不可用'}
+                          {source.reasonCode
+                            ? ` · ${source.reasonText || reasonText(source.reasonCode) || genericReasonText}`
+                            : ''}
+                        </Typography.Text>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              >
+                <span>需关注的来源 {unavailableConfiguredSources.length.toLocaleString()} 个——点击查看清单与原因</span>
+              </Popover>
+            )}
+          />
+        ) : null}
+      </div>
+
+      {/* 2.0.53 第八轮：常驻健康带移出 notice-strip（与验证面板同款教训）——插槽是
+          30px 单行纪律，空间不足被 flex 压至 min-height 时多行内容溢出叠压 KPI 行
+          （窄视口实测截图）。健康带是常驻信息带非瞬态横幅，走正常文档流。 */}
+
+      {/* 2.0.53：验证面板移出 notice-strip——插槽是 30px 单行纪律，多行高面板
+          塞进来与 KPI 行同位叠压（h4 实测整行重叠、按钮被「全部快照」遮死）。
+          面板走正常文档流，出现时把表格自然下推。 */}
+      {pendingExpanded ? (
+        <div className="infra-connection-verify-panel">
+          <Progress percent={verifyPercent} size="small" />
+          <Typography.Text type="secondary">
+            可达 {verificationTally.reachable.toLocaleString()}
+            {' · '}失败 {verificationTally.failed.toLocaleString()}
+            {' · '}待验证 {verificationTally.pending.toLocaleString()}
+          </Typography.Text>
+          {/* W2 回归动作：禁用原因与批量按钮同模式（Tooltip + span 包装），禁用时可解释。 */}
+          <Tooltip title={filterVerifyBlockedReason} trigger={['hover', 'focus']}>
+            <span
+              className="connection-quick-action-guard"
+              tabIndex={filterVerifyBlockedReason ? 0 : -1}
+              aria-label={filterVerifyBlockedReason
+                ? `只读验证不可用：${filterVerifyBlockedReason}`
+                : undefined}
+            >
+              <Button
+                loading={jobStarting === 'VERIFY'}
+                disabled={Boolean(filterVerifyBlockedReason)}
+                onClick={verifyCurrentFilter}
+              >
+                验证当前筛选
+              </Button>
+            </span>
+          </Tooltip>
+          <Tooltip title={pageVerifyBlockedReason} trigger={['hover', 'focus']}>
+            <span
+              className="connection-quick-action-guard"
+              tabIndex={pageVerifyBlockedReason ? 0 : -1}
+              aria-label={pageVerifyBlockedReason
+                ? `只读验证不可用：${pageVerifyBlockedReason}`
+                : undefined}
+            >
+              <Button
+                loading={jobStarting === 'VERIFY'}
+                disabled={Boolean(pageVerifyBlockedReason)}
+                onClick={verifyCurrentPage}
+              >
+                验证当前页
+              </Button>
+            </span>
+          </Tooltip>
+          {lastRunFailedCount > 0 ? (
+            <Button danger onClick={showVerificationFailures}>
+              查看失败 ({lastRunFailedCount.toLocaleString()})
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {detailedProgressVisible ? (
+        <section className="connection-job-progress" aria-label="基础设施任务进度">
+          <div className="connection-job-progress-heading">
+            <div>
+              <Typography.Text strong>
+                {progress.action === 'VERIFY' ? '只读验证' : '刷新来源'}
+              </Typography.Text>
+              <Typography.Text type="secondary">
+                {progress.currentSourceDisplayName
+                  ? `正在处理 ${progress.currentSourceDisplayName}${currentStageProgress
+                    ? ` · ${currentStageProgress.completed}/${currentStageProgress.total}`
+                    : ''}`
+                  : (progress.message || '任务已进入安全队列')}
+              </Typography.Text>
+            </div>
+            {longJobActive ? (
+              <Button
+                size="small"
+                danger
+                icon={<StopOutlined />}
+                onClick={cancelLongJob}
+              >
+                取消任务
+              </Button>
+            ) : (
+              <SemanticTag tone={progress.status === 'COMPLETED' ? 'success' : (progress.status === 'FAILED' ? 'error' : 'warning')}>
+                {progress.status === 'COMPLETED'
+                  ? '已完成'
+                  : (progress.status === 'CANCELLED'
+                    ? '已取消'
+                    : (progress.status === 'PARTIAL' ? '部分完成' : '失败'))}
+              </SemanticTag>
+            )}
+          </div>
+          <Progress
+            percent={progress.percent}
+            size="small"
+            status={progress.status === 'FAILED'
+              ? 'exception'
+              : (progress.status === 'COMPLETED' ? 'success' : 'active')}
+          />
+          <div className="connection-job-stages">
+            {Object.entries(progressStageLabels)
+              .filter(([stage]) => (progress.action === 'VERIFY' ? stage === 'VERIFY' : stage !== 'VERIFY'))
+              .map(([stage, label]) => (
+                <span
+                  className={progress.stages[stage] ? 'is-reached' : ''}
+                  key={stage}
+                >
+                  {label}
+                </span>
+              ))}
+          </div>
+          {progress.reasonCode ? (
+            <Typography.Text type="secondary">
+              {reasonText(progress.reasonCode) || genericReasonText}
+            </Typography.Text>
+          ) : null}
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+/** 页头：标题 + 口径说明 + 副题。独立导出，因为它几乎不依赖任何状态。 */
+export function ConnectionPageMasthead({
+  title,
+  subtitle,
+  policyTooltip,
+}: {
+  title: string;
+  subtitle: string;
+  policyTooltip: string;
+}): ReactNode {
+  return (
+    <header className="page-masthead">
+      <div className="page-masthead-main">
+        <div className="page-masthead-title-row">
+          <Typography.Title level={4} className="page-masthead-title">{title}</Typography.Title>
+          <Tooltip trigger={['hover', 'focus']} title={policyTooltip}>
+            <span className="infra-heading-info" tabIndex={0} role="note" aria-label="连接中心口径说明">
+              <InfoCircleOutlined /> 目录口径
+            </span>
+          </Tooltip>
+        </div>
+        <Typography.Text type="secondary" className="page-masthead-subtitle">
+          {subtitle}
+        </Typography.Text>
+      </div>
+    </header>
+  );
+}

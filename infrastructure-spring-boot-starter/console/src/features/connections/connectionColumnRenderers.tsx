@@ -1,0 +1,515 @@
+import type { TableProps } from 'antd';
+import { Button, Dropdown, Tag, Tooltip, Typography } from 'antd';
+import { CopyOutlined, InfoCircleOutlined, MoreOutlined, SearchOutlined } from '@ant-design/icons';
+import type { InfrastructureConnectionVO } from '../../api/infrastructure';
+import { HighlightText } from '../../components/HighlightText';
+import PermissionButton from '../../components/PermissionButton';
+import EnvTag from '../../components/EnvTag';
+import HitSegments from '../../components/HitSegments';
+import { MASKED_SECRET } from '../../pages/secretVisibility';
+import {
+  connectionArchitectureLabel,
+  connectionClientConfigBlockedReason,
+  connectionCopyActionHint,
+  connectionProviderLabel,
+} from './connectionCapabilities';
+import {
+  connectionCredentialPresentation,
+  connectionHealthRowPresentation,
+  connectionNamespaceIdentity,
+  connectionProductLabel,
+  connectionProductionBadge,
+  preferredConnectionCopyFormat,
+} from './connectionsView';
+import {
+  copyLabel,
+  credentialStatusColor,
+  credentialStatusTone,
+  displayValue,
+} from './connectionPagePresentation';
+import type { ConnectionVerificationTarget } from './connectionWorkbenchGuidance';
+import SemanticTag from '../../components/SemanticTag';
+
+/**
+ * 连接表「每一格怎么画」——列渲染器集合（2026-11-13 自 4k 行页面下沉）。
+ *
+ * <h3>边界（这一层只做一件事）</h3>
+ * 输入一行连接 + 一组注入的回调，输出一个单元格。它**不持有状态、不发请求、不做派生计算**：
+ * 健康/凭据/身份的判定都在各自的 presentation helper 里，页面负责把结果传进来。
+ *
+ * <h3>三条随实现搬走的界面契约（丢一条就是回归）</h3>
+ * <ol>
+ *   <li>**健康即沉默**：HEALTHY 行渲染 `null`——主行零状态元素。谁在这里给健康行加
+ *       Tag/文字，「HEALTHY 行零状态元素」的契约测试立刻红。</li>
+ *   <li>**行内动作必须阻断冒泡**：行点击会开抽屉，复制钮/验证钮不 `stopPropagation`
+ *       会「点一下就跳到抽屉」，用户实测过这个。</li>
+ *   <li>**不可用要说明原因**：客户端配置复制不可用时，Tooltip 挂在 guard `<span>` 上
+ *       （disabled 按钮不派发鼠标事件），且 hint 必须 `tabIndex={0}`——键盘用户也要能看到原因。</li>
+ * </ol>
+ */
+export interface ConnectionColumnRendererInputs {
+  /** 是否紧凑布局（窄视口精简列内容）。 */
+  compactLayout: boolean;
+  /** 当前是否处于结果内查找激活态（决定命中段高亮）。 */
+  searchActive: boolean;
+  /** 已生效的查找关键词（已防抖）。 */
+  searchAppliedKw: string;
+  /** 快照是否过期（过期时复制动作不可用）。 */
+  snapshotExpired: boolean;
+  /** 行身份解析（连接名列的主/副标识）。 */
+  resolveRowIdentity: (record: InfrastructureConnectionVO) => { primary: string; secondary: string };
+  /** 页面关键词（非查找态的高亮源）。 */
+  keyword: string | null | undefined;
+  copySafeDetailValue: (value: string, label: string) => Promise<void>;
+  copySafeCoordinates: (records: InfrastructureConnectionVO[]) => Promise<void>;
+  copySafeFields: (records: InfrastructureConnectionVO[]) => Promise<void>;
+  copySecret: (record: InfrastructureConnectionVO, format: string) => Promise<void>;
+  openDetails: (record: InfrastructureConnectionVO) => void;
+  verifyOne: (record: InfrastructureConnectionVO) => void;
+  openConnectionInResourceLocator: (record: InfrastructureConnectionVO) => void;
+  /** 凭据动作在途键（决定行内 loading）。 */
+  secretActionKeyRef: { current: string | null };
+  /** 任务启动态（决定行内验证按钮 loading）。 */
+  jobStarting: string | null;
+}
+
+/** 列渲染器集合：key 与列定义里的 `key` 一一对应。 */
+export type ConnectionColumnRenderers =
+  Record<string, NonNullable<TableProps<InfrastructureConnectionVO>['columns']>[number]>;
+
+/** 构建列渲染器集合。纯函数：同一组输入 → 同一组渲染器。 */
+export function buildConnectionColumnRenderers(
+  inputs: ConnectionColumnRendererInputs,
+): ConnectionColumnRenderers {
+  const {
+    compactLayout,
+    searchActive,
+    searchAppliedKw,
+    snapshotExpired,
+    resolveRowIdentity,
+    keyword,
+    copySafeDetailValue,
+    copySafeCoordinates,
+    copySafeFields,
+    copySecret,
+    openDetails,
+    verifyOne,
+    openConnectionInResourceLocator,
+    secretActionKeyRef,
+    jobStarting,
+  } = inputs;
+
+  return {
+    provider: {
+      title: '提供商',
+      dataIndex: 'providerType',
+      render: (value: string | null, record) => (
+        <div className="connection-compact-cell connection-compact-cell-stacked">
+          <Typography.Text ellipsis={{ tooltip: connectionProviderLabel(value) }}>
+            <HitSegments text={connectionProviderLabel(value)} kw={searchAppliedKw} active={searchActive} />
+          </Typography.Text>
+          <Typography.Text type="secondary" ellipsis={{ tooltip: displayValue(record.regionId) }}>
+            {displayValue(record.regionId)}
+          </Typography.Text>
+        </div>
+      ),
+    },
+    product: {
+      title: '产品',
+      dataIndex: 'productType',
+      // title 兜底：列宽收紧后长品名（Elasticsearch）Tag 截断时仍有原生提示
+      render: (value: string) => (
+        <Tag title={connectionProductLabel(value)}>
+          <HitSegments text={connectionProductLabel(value)} kw={searchAppliedKw} active={searchActive} />
+        </Tag>
+      ),
+    },
+    name: {
+      title: '连接名',
+      dataIndex: 'displayName',
+      sorter: true,
+      sortDirections: ['descend', 'ascend'],
+      render: (_: string, record) => {
+        const identity = resolveRowIdentity(record);
+        // Plan2-B3 槽 1 = 连接名+环境。2.0.53：改上下堆叠（水平 flex 里 tag 组与名称
+        // 互挤，「tdmy…」截断的根源）；「凭据来源」后缀移除——与凭据列（同列已承载
+        // 来源与可用性说明）重复，一格一话。生产徽标紧随环境标签（「生产 禁止写入」
+        // 连读红线不变）。
+        const productionBadge = connectionProductionBadge(record);
+        return (
+          <div className="connection-compact-cell connection-compact-cell-stacked connection-name-cell">
+            {/* 质感轮：身份先行——名称是行的主角，环境/权限徽标与区域降为第二行 */}
+            <Typography.Text strong ellipsis={{ tooltip: identity.primary }} className="connection-name-primary">
+              {/* 二百四十四批：搜索态下命中段 <mark> 切分，非搜索态沿用页面关键词高亮 */}
+              {searchActive
+                ? <HitSegments text={identity.primary} kw={searchAppliedKw} active />
+                : <HighlightText text={identity.primary} keyword={keyword} />}
+            </Typography.Text>
+            <div className="connection-name-meta">
+              <div className="connection-name-tags">
+                {/* 213 批审计#2：环境徽标统一 EnvTag（生产=琥珀、测试=蓝），与资源中心同口径 */}
+                <EnvTag environment={record.environment} />
+                {productionBadge ? (
+                  <SemanticTag
+                    tone={productionBadge.tone === 'error' ? 'error' : 'warning'}
+                    title={productionBadge.tooltip}
+                  >
+                    {productionBadge.label}
+                  </SemanticTag>
+                ) : null}
+                {record.stale ? (
+                  <SemanticTag tone="warning" title="连接来自旧快照，重新解析后恢复实时状态">旧快照</SemanticTag>
+                ) : null}
+              </div>
+              {compactLayout ? (
+                <Typography.Text
+                  type="secondary"
+                  className="connection-name-region"
+                  ellipsis={{ tooltip: `${connectionProviderLabel(record.providerType)} · ${connectionProductLabel(record.productType)}` }}
+                >
+                  {connectionProviderLabel(record.providerType)} · {connectionProductLabel(record.productType)}
+                </Typography.Text>
+              ) : null}
+              {identity.secondary ? (
+                <Typography.Text type="secondary" ellipsis={{ tooltip: identity.secondary }} className="connection-name-region">
+                  {searchActive
+                    ? <HitSegments text={identity.secondary} kw={searchAppliedKw} active />
+                    : <HighlightText text={identity.secondary} keyword={keyword} />}
+                </Typography.Text>
+              ) : null}
+            </div>
+            <Button
+              className="connection-name-hover-actions"
+              size="small"
+              type="text"
+              aria-label="复制连接名"
+              title="复制连接名"
+              icon={<CopyOutlined />}
+              onClick={(event) => {
+                event.stopPropagation();
+                void copySafeDetailValue(identity.primary, '连接名');
+              }}
+            />
+          </div>
+        );
+      },
+    },
+    health: {
+      title: '健康',
+      dataIndex: 'healthState',
+      // 审计#4：入口挂健康列——「按最近验证排」是健康排查最高频排序诉求，
+      // 后端白名单早有 verifiedAt（服务端排序，与 name 列同机制）
+      sorter: true,
+      sortDirections: ['descend', 'ascend'],
+      render: (_: string | null, record) => {
+        const row = connectionHealthRowPresentation(record);
+        // 健康即沉默（机械守卫）：HEALTHY 行渲染 null——主行零状态元素。
+        // 谁在这里给健康行加 Tag/文字，「HEALTHY 行零状态元素」的契约测试就会红。
+        if (row.silent) return null;
+        // 2.0.53 降噪：UNKNOWN（未验证/不适用）是主导状态，缩为一枚弱化徽标（人话进
+        // tooltip），逐行验证入口降为 hover 显形——不与 DEGRADED/BLOCKED 抢注意力。
+        if (row.quiet) {
+          return (
+            <div className="connection-health-cell is-quiet" data-tone="quiet">
+              <Tag
+                className="connection-health-quiet-tag"
+                title={row.text || '尚未执行只读验证'}
+              >
+                {record.reasonCode === 'VERIFICATION_NOT_APPLICABLE' ? '免验证' : '尚未验证'}
+              </Tag>
+              {record.healthNextAction && record.healthNextActionLabel ? (
+                <PermissionButton
+                  className="connection-row-quiet-action"
+                  permission="infra:connection:view"
+                  // 行内也要 loading：verifyOne 有 longJobActive 防重入，但无视觉
+                  // 反馈时用户会连点（与抽屉内同动作 loading 对齐）
+                  loading={jobStarting === 'VERIFY'}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (['RETRY_VERIFY', 'RUN_VERIFY', 'READONLY_PRECHECK'].includes(record.healthNextAction!)) {
+                      verifyOne(record);
+                    } else {
+                      openDetails(record);
+                    }
+                  }}
+                >
+                  {record.healthNextActionLabel}
+                </PermissionButton>
+              ) : null}
+            </div>
+          );
+        }
+        return (
+          <div className="connection-health-cell" data-tone={row.tone}>
+            <Typography.Text type="secondary" ellipsis={{ tooltip: row.text }}>
+              <HitSegments text={row.text || ''} kw={searchAppliedKw} active={searchActive} />
+            </Typography.Text>
+            {row.action ? (
+              <PermissionButton
+                permission="infra:connection:view"
+                onClick={(event) => {
+                  // 行点击会开抽屉，行内动作钮必须阻断冒泡。
+                  event.stopPropagation();
+                  if (['RETRY_VERIFY', 'RUN_VERIFY', 'READONLY_PRECHECK'].includes(row.action!.code)) {
+                    verifyOne(record);
+                  } else {
+                    // COMPLETE_CREDENTIAL / VIEW_SOURCE_CONFIG：抽屉里有对应的下一步引导
+                    openDetails(record);
+                  }
+                }}
+              >
+                {row.action.label}
+              </PermissionButton>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    credential: {
+      title: '凭据',
+      render: (_, record) => {
+        const presentation = connectionCredentialPresentation(record);
+        return (
+          <div className="connection-compact-cell connection-compact-cell-stacked">
+            <SemanticTag tone={credentialStatusTone(presentation.status)}>
+              <HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} />
+            </SemanticTag>
+            <Typography.Text type="secondary" ellipsis={{ tooltip: presentation.description }}>
+              {presentation.description}
+            </Typography.Text>
+          </div>
+        );
+      },
+    },
+    architecture: {
+      title: '架构',
+      dataIndex: 'architectureType',
+      render: (value) => connectionArchitectureLabel(value),
+    },
+    instance: {
+      title: '实例坐标',
+      dataIndex: 'nacosServerAddress',
+      render: (value: string | null, record) => {
+        const addressSummary = safeEndpointSummary(value);
+        const addressCopyable = Boolean(addressSummary)
+          && addressSummary !== '-'
+          && addressSummary !== MASKED_SECRET;
+        return (
+          <div className="connection-compact-cell connection-compact-cell-stacked">
+            <Typography.Text ellipsis={{ tooltip: displayValue(record.instanceName || record.instanceId) }}>
+              <HighlightText
+                text={displayValue(record.instanceName || record.instanceId)}
+                keyword={keyword}
+              />
+            </Typography.Text>
+            <div className="connection-address-line">
+              <Typography.Text type="secondary" ellipsis={{ tooltip: addressSummary }}>
+                {addressSummary}
+              </Typography.Text>
+              {addressCopyable ? (
+                <Tooltip title="复制 Nacos 地址">
+                  <Button
+                    aria-label={`复制 Nacos 地址 ${addressSummary}`}
+                    className="connection-address-copy"
+                    type="text"
+                    icon={<CopyOutlined />}
+                    onClick={(event) => {
+                      // 行点击会打开抽屉，复制钮必须阻断冒泡。
+                      event.stopPropagation();
+                      void copySafeDetailValue(addressSummary, 'Nacos 地址');
+                    }}
+                  />
+                </Tooltip>
+              ) : null}
+            </div>
+          </div>
+        );
+      },
+    },
+    namespace: {
+      title: 'Namespace',
+      dataIndex: 'namespaceId',
+      render: (_: string | null, record) => {
+        const namespaceIdentity = connectionNamespaceIdentity(record);
+        const nsCopyable = Boolean(namespaceIdentity.primary) && namespaceIdentity.primary !== '-';
+        return (
+          <div className="connection-compact-cell">
+            <div className="connection-address-line">
+              <Typography.Text ellipsis={{ tooltip: namespaceIdentity.primary }}>
+                {namespaceIdentity.primary}
+              </Typography.Text>
+              {nsCopyable ? (
+                <Tooltip title="复制 Namespace">
+                  <Button
+                    aria-label={`复制 Namespace ${namespaceIdentity.primary}`}
+                    className="connection-address-copy"
+                    type="text"
+                    icon={<CopyOutlined />}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void copySafeDetailValue(namespaceIdentity.primary, 'Namespace');
+                    }}
+                  />
+                </Tooltip>
+              ) : null}
+            </div>
+            {namespaceIdentity.secondary ? (
+              <Typography.Text
+                type="secondary"
+                ellipsis={{ tooltip: namespaceIdentity.secondary }}
+              >
+                {namespaceIdentity.secondary}
+              </Typography.Text>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    dataId: {
+      title: 'Data ID',
+      dataIndex: 'dataId',
+      render: (value: string, record) => {
+        const rendered = displayValue(value);
+        const copyable = Boolean(rendered) && rendered !== '-';
+        return (
+          <div className="connection-compact-cell">
+            <div className="connection-address-line">
+              <Typography.Text ellipsis={{ tooltip: rendered }}>
+                {rendered}
+              </Typography.Text>
+              {copyable ? (
+                <Tooltip title="复制 Data ID">
+                  <Button
+                    aria-label={`复制 Data ID ${rendered}`}
+                    className="connection-address-copy"
+                    type="text"
+                    icon={<CopyOutlined />}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void copySafeDetailValue(rendered, 'Data ID');
+                    }}
+                  />
+                </Tooltip>
+              ) : null}
+            </div>
+            <Typography.Text type="secondary" ellipsis={{ tooltip: displayValue(record.configFormat) }}>
+              {displayValue(record.configFormat)}
+            </Typography.Text>
+          </div>
+        );
+      },
+    },
+    actions: {
+      title: '操作',
+      render: (_, record) => {
+        const preferredFormat = preferredConnectionCopyFormat(record);
+        const copyBusy = Boolean(secretActionKeyRef.current);
+        const copyDisabled = copyBusy || snapshotExpired;
+        return (
+          <div className="connection-quick-actions" onClick={(event) => event.stopPropagation()}>
+            {preferredFormat ? (
+              // The disabled button dispatches no mouse events, so the tooltip has to hang
+              // on a wrapper span; otherwise a greyed copy icon explains nothing.
+              <Tooltip
+                title={connectionCopyActionHint({
+                  formatLabel: copyLabel(preferredFormat),
+                  snapshotExpired,
+                  otherActionRunning: copyBusy,
+                })}
+                trigger={['hover', 'focus']}
+              >
+                <span
+                  className="connection-quick-action-guard"
+                  tabIndex={copyDisabled ? 0 : -1}
+                  aria-label={copyDisabled
+                    ? `复制客户端配置不可用：${connectionCopyActionHint({
+                      formatLabel: copyLabel(preferredFormat),
+                      snapshotExpired,
+                      otherActionRunning: copyBusy,
+                    })}`
+                    : undefined}
+                >
+                  <PermissionButton
+                    permission="infra:connection:config"
+                    aria-label="复制首选客户端配置"
+                    type="text"
+                    icon={<CopyOutlined />}
+                    loading={secretActionKeyRef.current === `copy:${record.connectionId}:${preferredFormat}`}
+                    disabled={copyDisabled}
+                    onClick={() => void copySecret(record, preferredFormat)}
+                  />
+                </span>
+              </Tooltip>
+            ) : (
+              // Never let the primary action vanish without its reason: the record's own
+              // reasonCode is the only thing that tells the user what to do next.
+              // The hint is focusable, so it must also open on focus; hover alone would
+              // hide the reason from keyboard users.
+              <Tooltip title={connectionClientConfigBlockedReason(record)} trigger={['hover', 'focus']}>
+                <span
+                  className="connection-quick-action-hint"
+                  tabIndex={0}
+                  role="note"
+                  aria-label={`客户端配置不可用：${connectionClientConfigBlockedReason(record)}`}
+                >
+                  <InfoCircleOutlined />
+                </span>
+              </Tooltip>
+            )}
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  {
+                    key: 'copy-safe-fields',
+                    icon: <CopyOutlined />,
+                    label: '复制安全字段',
+                    onClick: () => void copySafeFields([record]),
+                  },
+                  {
+                    key: 'copy-nacos-coordinates',
+                    icon: <CopyOutlined />,
+                    label: '复制 Nacos 坐标',
+                    disabled: !record.allowedActions.includes('COPY_NACOS_COORDINATES'),
+                    onClick: () => void copySafeCoordinates([record]),
+                  },
+                  { type: 'divider' },
+                  {
+                    key: 'find-in-resource-locator',
+                    icon: <SearchOutlined />,
+                    label: '在资源中心查找',
+                    onClick: () => openConnectionInResourceLocator(record),
+                  },
+                ],
+              }}
+            >
+              <Button
+                aria-label="更多连接操作"
+                type="text"
+                icon={<MoreOutlined />}
+              />
+            </Dropdown>
+          </div>
+        );
+      },
+    },
+  };
+}
+
+/**
+ * `safeEndpointSummary` 内联到此模块：它只服务「实例坐标」这一格，
+ * 留在页面里会让新模块倒挂依赖页面（页面 → 模块 → 页面）。
+ */
+function safeEndpointSummary(value: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  const schemeEnd = value.indexOf('://');
+  if (schemeEnd >= 0) {
+    const authority = value.slice(schemeEnd + 3).split(/[/?#]/, 1)[0];
+    if (authority.includes('@')) {
+      return MASKED_SECRET;
+    }
+  }
+  return value;
+}

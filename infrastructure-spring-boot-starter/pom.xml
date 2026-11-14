@@ -1,0 +1,434 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- 开源父 POM：只从 Maven Central 解析，任何人 clone 即可构建。
+         2026-11-13 之前继承内部 `com.innodealing:dm-boot-parent`（Boot 2.3.12 仲裁），
+         那使本仓在公共网络里**无法构建**——开源第一道门就过不去。
+         Boot 2.7 是 Java 8 可用的最后一个 Boot 线（2.7.x 支持 Java 8+），
+         对宿主是「最小可用升级」：仍是 javax.* 命名空间，不需要 Jakarta 迁移。 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>2.7.18</version>
+        <relativePath/>
+    </parent>
+
+    <!-- 目录名 = artifactId；版本形态 x.y.z.RELEASE（沿用本仓历史版本形态）。 -->
+    <groupId>io.github.dengmeiluan.infra</groupId>
+    <artifactId>infrastructure-spring-boot-starter</artifactId>
+    <version>2.0.100.RELEASE</version>
+    <packaging>jar</packaging>
+    <name>infrastructure-spring-boot-starter</name>
+    <description>基础设施连接中心与资源目录 starter（console 内嵌）</description>
+
+    <properties>
+        <java.version>1.8</java.version>
+        <!-- javac 默认平台编码（Windows 为 GBK），中文注释会乱码编译失败，必须显式 UTF-8。 -->
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <!-- console 已预构建时传 -Dconsole.build.skip=true 免双重构建；默认 false 自带最新前端产物。 -->
+        <console.build.skip>false</console.build.skip>
+        <!-- 测试并行度（2026-11-16）：3458 个测试串行 57s，4 进程 51s、6 进程 32s、8 进程 25s。
+             默认 4 = GitHub Actions 4 vCPU 的合理值；本机核多时可 -Dsurefire.forkCount=8 再快 25%。
+             用 fork（进程级隔离）而不是 threadCount：测试之间有静态状态与 Spring 上下文，
+             进程隔离才不需要逐个证明「这个测试是线程安全」的。 -->
+        <surefire.forkCount>4</surefire.forkCount>
+        <mybatis.version>2.3.2</mybatis.version>
+        <!-- H2 钉 1.4.200（Boot 2.7 默认 2.1.214 会改掉这批测试的前提）。
+             这里的 H2 不是「随手用的内存库」，而是 SQL 执行探针的载体：
+             `FacetValueSqlExecutionTest` / `SavedViewSqlExecutionTest` 等**故意**把生产的
+             MySQL 方言 DDL（`AUTO_INCREMENT` / 行内 `COMMENT` / `KEY idx_...`）与 PG 的
+             `ON CONFLICT DO UPDATE` 原样喂给 H2，用来证明「迁移脚本真的能跑」「PG 语法在 H2
+             上确实跑不了，所以必须维护双 SQL」。
+             H2 2.x 收紧了这些方言（行内 COMMENT 不再接受），会把「探针失效」伪装成「脚本写错」；
+             而这些脚本本来就是给 MySQL/PG 用的，改成 H2 2.x 语法等于把探针要守的东西改掉。
+             故钉回 1.4.200，**test scope 专用**，不进运行时、不影响宿主。
+             债务：若将来要升 H2 2.x，需要把这批探针改为用 Testcontainers 起真 MySQL/PG。 -->
+        <h2.version>1.4.200</h2.version>
+        <!-- 部署目标：默认**内部 nexus thirdparty**（用户明确要求保留既有发布通道）。
+             要发布到 GitHub Packages 时用 -D 覆盖三项即可，无需改 pom。 -->
+        <deploy.repository.id>nexus</deploy.repository.id>
+        <deploy.repository.name>Team Nexus Repository</deploy.repository.name>
+        <deploy.repository.url>http://nexus.innodealing.com/nexus/content/repositories/thirdparty/</deploy.repository.url>
+        <!-- npm 可执行名：默认 Linux/macOS 的 `npm`，Windows profile 覆盖为 `npm.cmd`。
+             硬编码任一个都会在另一个平台失败（GitHub ubuntu runner 实测：
+             `Cannot run program "npm.cmd": error=2`）。 -->
+        <npm.executable>npm</npm.executable>
+    </properties>
+
+    <profiles>
+        <!-- Windows：npm 是 npm.cmd，裸 `npm` 在 exec-maven-plugin 下不可执行 -->
+        <profile>
+            <id>npm-windows</id>
+            <activation>
+                <os>
+                    <family>windows</family>
+                </os>
+            </activation>
+            <properties>
+                <npm.executable>npm.cmd</npm.executable>
+            </properties>
+        </profile>
+    </profiles>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+        <!-- 连接中心/资源目录的 Web 端点与静态面板。
+             compile 是「宿主必带栈一律 provided」政策的有意例外：starter 自带 controller，
+             若 provided 而宿主漏配 web 栈，端点会静默缺失；compile 保证引入即暴露端点。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <!-- 宿主必带栈一律 provided：版本决定权交回宿主，避免两套版本被 Maven 就近原则静默裁决。
+             WS 推送通道由宿主按需自带。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mybatis.spring.boot</groupId>
+            <artifactId>mybatis-spring-boot-starter</artifactId>
+            <version>${mybatis.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- provided：宿主 quotehub 主仓已带 flyway-core（Boot 2.7 BOM 仲裁 8.5.x）。
+             worktree 分支暂缺时由 starter 侧 @ConditionalOnClass 优雅降级并 WARN（Task 2 实现），
+             不得改 compile——避免 starter 自带旧版 flyway 激活宿主 Boot 自动配置后与编程式迁移打架。 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <!-- scanner 经 java.sql 标准 API 使用；provided 交宿主决定，钉 8.0.33 与 quotehub 对齐 -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <version>8.0.33</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 1.0.17：infra 存储底座强制 PG（资源目录检索迁 PG，内存检索退役）。
+             starter 自带 DataSource 必须用 PG 驱动——compile 保证引入即用（与 web 栈同一例外逻辑）；
+             版本由 BOM 仲裁。scanner 探测 PG 系产品也复用此驱动。 -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+        </dependency>
+        <!-- 宿主 quotehub 已带 kafka-clients（Boot 2.7.18 BOM 仲裁 3.1.2，dependency:list 实证）；provided 把版本决定权交回宿主（平台约定 6），编译期钉 3.1.2 与宿主对齐 -->
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+            <version>3.1.2</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- ===== Task 3 迁入代码依赖缺口补齐（C2 规程：宿主必带栈一律 provided；版本=worktree backend mvn -o dependency:list 实证仲裁值） ===== -->
+        <!-- 迁入 DTO/VO/model 大量使用 lombok 注解；对齐宿主声明（1.18.32 + optional），dependency:list 实证 1.18.32 (optional) -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <version>1.18.32</version>
+            <optional>true</optional>
+        </dependency>
+        <!-- 迁入 DTO 使用 javax.validation 约束注解（@Size/@NotBlank/@Valid 等）；编译期只需注解 API。
+             不引 spring-boot-starter-validation：其传递 tomcat-embed-el 被 dm-boot-parent 仲裁 9.0.46
+             （本地仓库无，离线不可解析），且 EL 实现属宿主运行期职责。
+             对齐宿主 provided，dependency:list 实证 jakarta.validation-api 2.0.2（宿主 validation starter 传递值） -->
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+            <version>2.0.2</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- controller @PreAuthorize 与 AccessDeniedException 仅需 security-core 两个类；宿主安全栈必带，dependency:list 实证 5.7.11 -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-core</artifactId>
+            <version>5.7.11</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- RocketMQ 只读探针 DefaultMQAdminExt/AclClientRPCHook；对齐宿主 provided，dependency:list 实证 4.9.8（tools 传递 client/acl/common/remoting 4.9.8） -->
+        <dependency>
+            <groupId>org.apache.rocketmq</groupId>
+            <artifactId>rocketmq-tools</artifactId>
+            <version>4.9.8</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- LettuceRedisReadOnlyProbe 直连 Redis；宿主 data-redis 传递 lettuce，dependency:list 实证 6.1.10.RELEASE -->
+        <dependency>
+            <groupId>io.lettuce</groupId>
+            <artifactId>lettuce-core</artifactId>
+            <version>6.1.10.RELEASE</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- RedisInfrastructureCache 自动配置的编译锚点；宿主技术栈，版本交回宿主 BOM -->
+        <dependency>
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-redis</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <!-- Nacos catalog 源注册/发现；对齐宿主 provided，dependency:list 实证 2.1.0 -->
+        <dependency>
+            <groupId>com.alibaba.nacos</groupId>
+            <artifactId>nacos-client</artifactId>
+            <version>2.1.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 阿里云 MSE Nacos 数据面与云资源盘点网关；对齐宿主 provided，dependency:list 实证 7.24.0（传递 tea-openapi 0.3.12 / credentials-java 1.0.3 / tea 1.4.1，dependency:tree 实证） -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>mse20190531</artifactId>
+            <version>7.24.0</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- ===== Task 3 第二轮（C2）：DefaultAliyunCloudInventoryGateway 的 6 个阿里云产品 SDK + ConfigDocumentDecoder 的 YAML 解析。
+             版本均为 worktree backend mvn -o dependency:list 实证仲裁值，provided 交回宿主。 ===== -->
+        <!-- 对齐宿主 provided，dependency:list 实证 10.3.2 -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>rds20140815</artifactId>
+            <version>10.3.2</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 对齐宿主 provided，dependency:list 实证 5.8.0 -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>polardb20170801</artifactId>
+            <version>5.8.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 对齐宿主 provided，dependency:list 实证 1.11.0 -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>alikafka20190916</artifactId>
+            <version>1.11.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 对齐宿主 provided，dependency:list 实证 2.0.2 -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>ons20190214</artifactId>
+            <version>2.0.2</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 对齐宿主 provided，dependency:list 实证 3.0.3 -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>elasticsearch20170613</artifactId>
+            <version>3.0.3</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 对齐宿主 provided，dependency:list 实证 5.0.0 -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>r_kvstore20150101</artifactId>
+            <version>5.0.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 版本交 dm-boot-parent（Boot 2.3 BOM）仲裁 2.11.4：ConfigDocumentDecoder 仅用
+             YAMLFactory/YAMLMapper 公开 API（2.11/2.13 交集）。曾钉 2.13.5（宿主 dependency:list 实证值），
+             但 starter 测试 classpath 的 jackson-core 由 Boot 2.3 仲裁 2.11.4，yaml 2.13.5 内部调
+             core 2.13 专有方法 _createContentReference → 运行期 NoSuchMethodError。
+             宿主运行期 2.13.5 全套对 2.11 编译目标向前兼容；provided 版本决定权仍归宿主。 -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.dataformat</groupId>
+            <artifactId>jackson-dataformat-yaml</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- 配置项元数据（IDE 提示），编译期生成、不参与运行 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-configuration-processor</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 只有 junit 写 version，其余由 BOM 仲裁。 -->
+        <dependency>
+            <groupId>junit</groupId>
+            <artifactId>junit</artifactId>
+            <version>4.13.2</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 存量测试里有 17 个类是 JUnit 4（`import org.junit.Test`）。Boot 2.3 的
+             spring-boot-starter-test 会自动带上 vintage 引擎，Boot 2.7 **不再自动带**——
+             少了它这 17 个类不会报错，只是**静默不执行**（3395 → 3323，掉了 72 条）。
+             这种「测试数变少但全绿」是最危险的假绿，所以显式声明 vintage 引擎。
+             版本由 Boot 的依赖 BOM 仲裁，不写 version。 -->
+        <dependency>
+            <groupId>org.junit.vintage</groupId>
+            <artifactId>junit-vintage-engine</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 测试期 JSR-303 Provider：InfrastructureResourceLocatorServiceImplTest 直接持 Validator 校验请求 DTO 约束注解
+             （宿主 quotehub 由 spring-boot-starter-validation 传递 hibernate-validator）。
+             版本由 dm-boot-parent import 的 Boot 2.3 BOM 仲裁：hibernate-validator 6.1.7.Final + org.glassfish:jakarta.el 3.0.3，
+             二者及传递链（jboss-logging 3.4.2.Final / classmate 1.5.1）本地仓库实证离线可解析。
+             绕开 spring-boot-starter-validation：其 tomcat-embed-el 9.0.46 本地仓库无（见上文 validation-api 注记）。
+             仅 test scope：Provider/EL 属宿主运行期职责，不进 starter 运行期，与 provided validation-api 口径一致。 -->
+        <dependency>
+            <groupId>org.hibernate.validator</groupId>
+            <artifactId>hibernate-validator</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.glassfish</groupId>
+            <artifactId>jakarta.el</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 测试并行：fork 进程级隔离，按机器核数拉开（默认值见 properties 的 surefire.forkCount）。
+                 reuseForks=true 让每个 fork 复用 JVM，省掉反复启动的 2-4s。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <forkCount></forkCount>
+                    <reuseForks>true</reuseForks>
+                </configuration>
+            </plugin>
+            <!-- 关键：dm-boot-parent 在 <build><plugins> 直接绑定了 repackage goal，库 jar 若被
+                 repackage 会把类塞进 BOOT-INF/classes/、变成不可被依赖的可执行 fat jar。
+                 用 skip=true 关闭（对所有 execution 生效）。不要「顺手」删掉这段。 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
+            <!-- console 前端接入 maven 生命周期：generate-resources 阶段调本机 npm 跑 vite build，
+                 产物直出 src/main/resources/static/infrastructure-console/，随后 resources 阶段自然打包。
+                 用 exec 调系统 npm 而非 frontend-maven-plugin：打包机已有 node，免下载、兼容 -o 离线。 -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>console-vite-build</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${console.build.skip}</skip>
+                            <!-- ⚠ 平台差异（2026-11-14 GitHub CI 实测踩到）：
+                                 Windows 上 npm 是 `npm.cmd`，Linux/macOS 上是 `npm`。
+                                 这里曾硬编码 `npm.cmd`，导致 GitHub 的 ubuntu runner 报
+                                 `Cannot run program "npm.cmd": error=2, No such file or directory`。
+                                 用属性 + 下面的 profile 按 OS 切换，两边都对。 -->
+                            <executable>${npm.executable}</executable>
+                            <workingDirectory>${project.basedir}/console</workingDirectory>
+                            <arguments>
+                                <argument>run</argument>
+                                <argument>build</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- console 构建产物（static/infrastructure-console/）不入库。上面 exec 默认会现构；
+                 这里在 exec 之后（process-resources）兜底校验 index.html 存在，防 skip=true 且未预构建时打出空 jar。
+                 用 antrun 而非 enforcer：enforcer 3.x 的 requireFilesExist 做规范路径大小写比对，
+                 Windows 下用小写盘符调用会对存在的文件误报缺失。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>1.8</version>
+                <executions>
+                    <execution>
+                        <id>require-console-assets</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <available file="${project.basedir}/src/main/resources/static/infrastructure-console/index.html" property="console.assets.present"/>
+                                <!-- 豁免开关（2026-11-16）：CI 的 backend 作业只跑测试、不打包，
+                                     产物存在性由 jar-contract 作业对**真 jar** 断言（更强）。
+                                     让它为满足本校验先跑一遍 npm ci + vite build 是纯浪费（实测 35-40s）。
+                                     默认为「必须校验」，豁免要显式传参，不会有人「顺手」丢掉这条防线。 -->
+                                <condition property="console.assets.waived">
+                                    <equals arg1="${console.assets.require}" arg2="false"/>
+                                </condition>
+                                <fail message="缺少 console 前端构建产物（static/infrastructure-console/index.html）！产物不入库，请先 cd console &amp;&amp; npm run build；只有在别的环节已校验产物时才可传 -Dconsole.assets.require=false 豁免。">
+                                    <condition>
+                                        <and>
+                                            <not>
+                                                <isset property="console.assets.present"/>
+                                            </not>
+                                            <not>
+                                                <isset property="console.assets.waived"/>
+                                            </not>
+                                        </and>
+                                    </condition>
+                                </fail>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <!-- 清掉「上一代 console 产物」（2026-11-16 实测缺陷）：
+                         Vite 产物带内容哈希（index-DANsWrQF.js），`emptyOutDir` 只清源目录，
+                         而 `process-resources` 把源目录**叠加**拷进 target/classes——旧哈希文件不会被删。
+                         于是不带 clean 的 `mvn package/install` 会把历代产物一起打进 jar：
+                         实测已发布的 2.0.99 jar 里同一个页面有 3 份 chunk，白占 0.75MB。
+                         这里在打包前把 target/classes 下的产物目录删掉再整目录重拷，
+                         使 jar 内容与「当前这一份源产物」严格一致，不再依赖用户记得 clean。 -->
+                    <execution>
+                        <id>purge-stale-console-assets</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <delete dir="${project.build.outputDirectory}/static/infrastructure-console" quiet="true"/>
+                                <copy todir="${project.build.outputDirectory}/static/infrastructure-console" failonerror="false" quiet="true">
+                                    <fileset dir="${project.basedir}/src/main/resources/static/infrastructure-console" erroronmissingdir="false"/>
+                                </copy>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <!-- 开源后**不声明任何私有仓库**：依赖全部来自 Maven Central（或用户 settings.xml 里的镜像）。
+         2026-11-13 之前这里指向内部 nexus，导致 clone 后无法解析依赖。
+         内部构建仍可用 `mvn -Dnexus.deploy.url=... deploy` 覆盖部署地址（见下 distributionManagement）。 -->
+    <distributionManagement>
+        <repository>
+            <id>${deploy.repository.id}</id>
+            <name>${deploy.repository.name}</name>
+            <url>${deploy.repository.url}</url>
+        </repository>
+        <snapshotRepository>
+            <id>${deploy.repository.id}</id>
+            <name>${deploy.repository.name}</name>
+            <url>${deploy.repository.url}</url>
+        </snapshotRepository>
+    </distributionManagement>
+</project>

@@ -1,0 +1,737 @@
+package io.github.dengmeiluan.infra.core;
+
+import com.alibaba.nacos.api.PropertyKeyConst;
+import com.alibaba.nacos.client.auth.ram.RamClientAuthServiceImpl;
+import com.alibaba.nacos.plugin.auth.api.LoginIdentityContext;
+import com.alibaba.nacos.plugin.auth.api.RequestResource;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
+import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
+import io.github.dengmeiluan.infra.security.InfrastructureAliyunCredentialProvider;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.Proxy;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Properties;
+import java.util.regex.Pattern;
+
+@Slf4j
+@Component
+public class DefaultNacosDataPlaneClient implements NacosDataPlaneClient {
+
+    private static final String CONFIG_PATH = "/nacos/v1/cs/configs";
+    private static final String MSE_HOST_SUFFIX = "-nacos-ans.mse.aliyuncs.com:8848";
+    private static final String SEARCH_TERM = "*_conn.*";
+    private static final String WILDCARD_GROUP = "*";
+    private static final int MAX_PAGE_SIZE = 100;
+    /**
+     * 浏览语义的单页上限。与服务配置中心的 MAX_PAGE_SIZE 必须一致——
+     * 2026-11-13 事故：service 允许 200、client 硬上限 100，页面按 200 请求 → 每次都抛，
+     * 列表永远加载不出来。两处上限现在钉在同一个数上（浏览用 500，数据面通常也支持）。
+     */
+    private static final int BROWSER_MAX_PAGE_SIZE = 500;
+    private static final int MAX_LIST_RESPONSE_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_CONFIG_RESPONSE_BYTES = 2 * 1024 * 1024;
+    private static final Pattern INSTANCE_ID = Pattern.compile("^mse-[a-z0-9]{8,64}$");
+    private static final Pattern COORDINATE = Pattern.compile("^[A-Za-z0-9._-]{1,256}$");
+    private static final Pattern TEST_NAMESPACE = Pattern.compile(
+            "^(dev|qa|uat|intl-qa|qa-spider)$");
+    private static final Pattern CONNECTION_DATA_ID = Pattern.compile(
+            "^[A-Za-z0-9._-]+_conn\\.(properties|yaml|yml|json)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final String[] AUTH_HEADERS = {
+            "Spas-AccessKey", "Spas-Signature", "Timestamp"
+    };
+
+    private final InfrastructureModuleProperties properties;
+    private final InfrastructureAliyunCredentialProvider credentialProvider;
+    private final ConnectionFactory connectionFactory;
+    private final JsonFactory jsonFactory = new JsonFactory()
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+
+    @Autowired
+    public DefaultNacosDataPlaneClient(
+            InfrastructureModuleProperties properties,
+            InfrastructureAliyunCredentialProvider credentialProvider) {
+        this(properties, credentialProvider,
+                (url, proxy) -> (HttpURLConnection) url.openConnection(proxy));
+    }
+
+    DefaultNacosDataPlaneClient(
+            InfrastructureModuleProperties properties,
+            InfrastructureAliyunCredentialProvider credentialProvider,
+            ConnectionFactory connectionFactory) {
+        this.properties = properties;
+        this.credentialProvider = credentialProvider;
+        this.connectionFactory = connectionFactory;
+    }
+
+    @Override
+    public List<NacosConfigMetadata> listConfigs(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            int pageNum,
+            int pageSize) {
+        return requestMetadata(domain, serverAddress, instanceId, namespaceId, group,
+                SEARCH_TERM, pageNum, pageSize, true);
+    }
+
+    /**
+     * 列配置的唯一实现，两种语义只差两个开关：<b>检索词</b>与<b>是否按连接规则过筛</b>。
+     *
+     * <p>把它抽成一个方法是为了让这条边界可被测试（子类覆写本方法记录实际参数），
+     * 也为了让后人一眼看到「两种语义的唯一差别在哪」——当初事故就是因为它们被写成两份。
+     *
+     * @param pattern                 数据面模糊检索词
+     * @param filterConnectionDataIds true=连接语义（只留 *_conn.*）
+     */
+    protected List<NacosConfigMetadata> requestMetadata(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String pattern,
+            int pageNum,
+            int pageSize,
+            boolean filterConnectionDataIds) {
+        return requestMetadataPage(domain, serverAddress, instanceId, namespaceId, group,
+                pattern, pageNum, pageSize, filterConnectionDataIds).getItems();
+    }
+
+    /**
+     * 与 {@link #requestMetadata} 同一条请求，但把数据面声明的总数一起带出来。
+     *
+     * <p>服务配置中心的分页需要真实总数（调用方据此判断「还有没有下一页」）；
+     * {@code totalCount} 为 -1 表示数据面这次没给，调用方不得把它当成 0。
+     */
+    protected PageMetadata requestMetadataPage(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String pattern,
+            int pageNum,
+            int pageSize,
+            boolean filterConnectionDataIds) {
+        validateListCoordinates(domain, serverAddress, instanceId, namespaceId, group);
+        int maxPageSize = filterConnectionDataIds ? MAX_PAGE_SIZE : BROWSER_MAX_PAGE_SIZE;
+        if (pageNum < 1 || pageSize < 1 || pageSize > maxPageSize) {
+            throw registrationInvalid();
+        }
+        String requestGroup = WILDCARD_GROUP.equals(group) ? "" : group;
+        URL url = requestUrl(serverAddress,
+                "search", "blur",
+                "dataId", pattern,
+                "group", requestGroup,
+                "tenant", namespaceId,
+                "pageNo", String.valueOf(pageNum),
+                "pageSize", String.valueOf(pageSize));
+        HttpURLConnection connection = null;
+        int statusCode = -1;
+        try {
+            connection = openSigned(domain, url, namespaceId, group, pattern);
+            statusCode = connection.getResponseCode();
+            if (statusCode != HttpURLConnection.HTTP_OK) {
+                log.warn("Nacos data plane list failed "
+                                + "reasonCode=SOURCE_DISCOVERY_FAILED "
+                                + "statusClass={} outcome={}",
+                        statusClass(statusCode), statusOutcome(statusCode));
+                throw discoveryFailed();
+            }
+            requireContentLength(connection, MAX_LIST_RESPONSE_BYTES);
+            try (InputStream input = new BoundedInputStream(
+                    connection.getInputStream(), MAX_LIST_RESPONSE_BYTES)) {
+                PageMetadata page = parseMetadataPage(
+                        input, group, pageSize, filterConnectionDataIds);
+                log.info("Nacos data plane list completed "
+                                + "statusClass={} metadataCount={} totalCount={} filterConnectionDataIds={}",
+                        statusClass(statusCode), page.getItems().size(),
+                        page.getTotalCount(), filterConnectionDataIds);
+                return page;
+            }
+        } catch (InfrastructureCatalogException exception) {
+            if (statusCode == HttpURLConnection.HTTP_OK) {
+                logInvalidListResponse();
+            }
+            throw exception;
+        } catch (Exception exception) {
+            if (statusCode == HttpURLConnection.HTTP_OK) {
+                logInvalidListResponse();
+            }
+            throw discoveryFailed();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private void logInvalidListResponse() {
+        log.warn("Nacos data plane list failed "
+                + "reasonCode=SOURCE_DISCOVERY_FAILED "
+                + "statusClass=HTTP_2XX outcome=INVALID_RESPONSE");
+    }
+
+    // ── 配置浏览语义（服务配置中心）─────────────────────────────────────────
+    // 与上面两个连接语义的方法**刻意分开**：检索词由调用方给、Data ID 不过筛。
+    // 2026-11-13 事故：配置中心复用连接语义，application.yml 一个都看不到。
+
+    @Override
+    public List<NacosConfigMetadata> browseConfigs(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataIdPattern,
+            int pageNum,
+            int pageSize) {
+        return browseConfigPage(domain, serverAddress, instanceId, namespaceId, group,
+                dataIdPattern, pageNum, pageSize).getItems();
+    }
+
+    @Override
+    public ConfigPage browseConfigPage(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataIdPattern,
+            int pageNum,
+            int pageSize) {
+        String searchTerm = dataIdPattern == null || dataIdPattern.trim().isEmpty()
+                ? "*"
+                : dataIdPattern.trim();
+        // 唯一的差别就在这两个参数：检索词由调用方给、不过筛
+        return requestMetadataPage(domain, serverAddress, instanceId, namespaceId, group,
+                searchTerm, pageNum, pageSize, false);
+    }
+
+    @Override
+    public String readConfig(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId) {
+        validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
+        // 浏览语义不校验 isConnectionDataId：任意 Data ID 都要能读
+        URL url = requestUrl(serverAddress,
+                "dataId", dataId,
+                "group", group,
+                "tenant", namespaceId);
+        HttpURLConnection connection = null;
+        try {
+            connection = openSigned(domain, url, namespaceId, group, dataId);
+            requireOk(connection);
+            requireContentLength(connection, MAX_CONFIG_RESPONSE_BYTES);
+            try (InputStream input = new BoundedInputStream(
+                    connection.getInputStream(), MAX_CONFIG_RESPONSE_BYTES)) {
+                return decodeUtf8(readAll(input));
+            }
+        } catch (InfrastructureCatalogException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw discoveryFailed();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /** 浏览语义的解析：与 {@link #parseMetadata} 相同，但**不做** {@code isConnectionDataId} 过筛。 */
+    private static String statusClass(int statusCode) {
+        if (statusCode >= 200 && statusCode < 300) {
+            return "HTTP_2XX";
+        }
+        if (statusCode >= 400 && statusCode < 500) {
+            return "HTTP_4XX";
+        }
+        if (statusCode >= 500 && statusCode < 600) {
+            return "HTTP_5XX";
+        }
+        return "HTTP_OTHER";
+    }
+
+    private static String statusOutcome(int statusCode) {
+        if (statusCode == HttpURLConnection.HTTP_UNAUTHORIZED
+                || statusCode == HttpURLConnection.HTTP_FORBIDDEN) {
+            return "ACCESS_DENIED";
+        }
+        if (statusCode == HttpURLConnection.HTTP_NOT_FOUND) {
+            return "NOT_FOUND";
+        }
+        if (statusCode == 429) {
+            return "RATE_LIMITED";
+        }
+        if (statusCode >= 400 && statusCode < 500) {
+            return "REQUEST_REJECTED";
+        }
+        if (statusCode >= 500 && statusCode < 600) {
+            return "UPSTREAM_FAILURE";
+        }
+        return "UNEXPECTED_STATUS";
+    }
+
+    @Override
+    public String getConfigContent(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId) {
+        validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
+        if (!isConnectionDataId(dataId)) {
+            throw registrationInvalid();
+        }
+        URL url = requestUrl(serverAddress,
+                "dataId", dataId,
+                "group", group,
+                "tenant", namespaceId);
+        HttpURLConnection connection = null;
+        try {
+            connection = openSigned(domain, url, namespaceId, group, dataId);
+            requireOk(connection);
+            requireContentLength(connection, MAX_CONFIG_RESPONSE_BYTES);
+            try (InputStream input = new BoundedInputStream(
+                    connection.getInputStream(), MAX_CONFIG_RESPONSE_BYTES)) {
+                return decodeUtf8(readAll(input));
+            }
+        } catch (InfrastructureCatalogException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw discoveryFailed();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private HttpURLConnection openSigned(
+            AliyunCredentialDomain domain,
+            URL url, String namespaceId, String group, String dataId) throws Exception {
+        HttpURLConnection connection = connectionFactory.open(url, Proxy.NO_PROXY);
+        int timeoutMillis = timeoutMillis();
+        connection.setConnectTimeout(timeoutMillis);
+        connection.setReadTimeout(timeoutMillis);
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setDoOutput(false);
+        connection.setRequestMethod("GET");
+        connection.setRequestProperty("Accept", "application/json, text/plain");
+        applyAuthHeaders(domain, connection, namespaceId, group, dataId);
+        return connection;
+    }
+
+    private void applyAuthHeaders(
+            AliyunCredentialDomain domain,
+            HttpURLConnection connection,
+            String namespaceId,
+            String group,
+            String dataId) {
+        Properties authProperties = new Properties();
+        try {
+            com.aliyun.credentials.Client credential =
+                    credentialProvider.create(domain);
+            String accessKey = credential == null ? null : credential.getAccessKeyId();
+            String secretKey = credential == null ? null : credential.getAccessKeySecret();
+            if (!safeHeaderValue(accessKey) || !safeHeaderValue(secretKey)) {
+                throw sourceDisabled();
+            }
+            authProperties.setProperty(PropertyKeyConst.ACCESS_KEY, accessKey);
+            authProperties.setProperty(PropertyKeyConst.SECRET_KEY, secretKey);
+            RamClientAuthServiceImpl authService = new RamClientAuthServiceImpl();
+            if (!Boolean.TRUE.equals(authService.login(authProperties))) {
+                throw sourceDisabled();
+            }
+            RequestResource resource = RequestResource.configBuilder()
+                    .setNamespace(namespaceId)
+                    .setGroup(group)
+                    .setResource(dataId)
+                    .build();
+            LoginIdentityContext identity =
+                    authService.getLoginIdentityContext(resource);
+            for (String header : AUTH_HEADERS) {
+                String value = identity.getParameter(header);
+                if (!safeHeaderValue(value)) {
+                    throw sourceDisabled();
+                }
+                connection.setRequestProperty(header, value);
+            }
+        } catch (InfrastructureCatalogException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw sourceDisabled();
+        } finally {
+            authProperties.clear();
+        }
+    }
+
+    private List<NacosConfigMetadata> parseMetadata(
+            InputStream input, String expectedGroup, int pageSize,
+            boolean filterConnectionDataIds) throws IOException {
+        return parseMetadataPage(input, expectedGroup, pageSize, filterConnectionDataIds).getItems();
+    }
+
+    /**
+     * 解析一页配置，**同时把数据面返回的 {@code totalCount} 带出来**。
+     *
+     * <p>2026-11-13：此前 {@code parseMetadata} 用 {@code skipChildren()} 把 totalCount 整个丢弃，
+     * 于是上层只能拿「本页长度」冒充总数——调用方据此判断「还有没有下一页」会在第一页就停。
+     * Nacos 的 `search=blur` 响应本来就带 `totalCount`，丢掉纯属解析层疏忽。
+     */
+    private PageMetadata parseMetadataPage(
+            InputStream input, String expectedGroup, int pageSize,
+            boolean filterConnectionDataIds) throws IOException {
+        try (JsonParser parser = jsonFactory.createParser(input)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                throw discoveryFailed();
+            }
+            List<NacosConfigMetadata> result = new ArrayList<>();
+            boolean pageItemsSeen = false;
+            long totalCount = -1L;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.FIELD_NAME) {
+                    throw discoveryFailed();
+                }
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if ("pageItems".equals(field)) {
+                    if (pageItemsSeen || value != JsonToken.START_ARRAY) {
+                        throw discoveryFailed();
+                    }
+                    pageItemsSeen = true;
+                    parsePageItems(parser, expectedGroup, pageSize, result, filterConnectionDataIds);
+                } else if ("totalCount".equals(field)) {
+                    if (value == JsonToken.VALUE_NUMBER_INT) {
+                        totalCount = parser.getLongValue();
+                    } else {
+                        // 类型不对就当没给（-1），不猜
+                        parser.skipChildren();
+                    }
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (!pageItemsSeen || parser.nextToken() != null) {
+                throw discoveryFailed();
+            }
+            return new PageMetadata(Collections.unmodifiableList(result), totalCount);
+        }
+    }
+
+    /** 一页解析结果：条目 + 数据面声明的总数（-1 表示数据面没给）。 */
+    static final class PageMetadata implements ConfigPage {
+        private final List<NacosConfigMetadata> items;
+        private final long totalCount;
+
+        PageMetadata(List<NacosConfigMetadata> items, long totalCount) {
+            this.items = items;
+            this.totalCount = totalCount;
+        }
+
+        @Override
+        public List<NacosConfigMetadata> getItems() {
+            return items;
+        }
+
+        @Override
+        public long getTotalCount() {
+            return totalCount;
+        }
+    }
+
+    private void parsePageItems(
+            JsonParser parser,
+            String expectedGroup,
+            int pageSize,
+            List<NacosConfigMetadata> result,
+            boolean filterConnectionDataIds) throws IOException {
+        int itemCount = 0;
+        while (parser.nextToken() != JsonToken.END_ARRAY) {
+            if (parser.currentToken() != JsonToken.START_OBJECT || ++itemCount > pageSize) {
+                throw discoveryFailed();
+            }
+            String dataId = null;
+            String group = null;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.FIELD_NAME) {
+                    throw discoveryFailed();
+                }
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if ("dataId".equals(field)) {
+                    dataId = requireText(parser, value);
+                } else if ("group".equals(field)) {
+                    group = requireText(parser, value);
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (!WILDCARD_GROUP.equals(expectedGroup) && !expectedGroup.equals(group)) {
+                throw discoveryFailed();
+            }
+            if (!filterConnectionDataIds || isConnectionDataId(dataId)) {
+                result.add(new NacosConfigMetadata(
+                        dataId, group, formatOf(dataId)));
+            }
+        }
+    }
+
+    private String requireText(JsonParser parser, JsonToken token) throws IOException {
+        if (token != JsonToken.VALUE_STRING) {
+            throw discoveryFailed();
+        }
+        String value = parser.getText();
+        if (!safeCoordinate(value)) {
+            throw discoveryFailed();
+        }
+        return value;
+    }
+
+    private void validateListCoordinates(
+            AliyunCredentialDomain domain,
+            String serverAddress, String instanceId, String namespaceId, String group) {
+        validateEndpointCoordinates(domain, serverAddress, instanceId, namespaceId);
+        if (!WILDCARD_GROUP.equals(group) && !safeCoordinate(group)) {
+            throw registrationInvalid();
+        }
+    }
+
+    private void validateExactCoordinates(
+            AliyunCredentialDomain domain,
+            String serverAddress, String instanceId, String namespaceId, String group) {
+        validateEndpointCoordinates(domain, serverAddress, instanceId, namespaceId);
+        if (!safeCoordinate(group)) {
+            throw registrationInvalid();
+        }
+    }
+
+    private void validateEndpointCoordinates(
+            AliyunCredentialDomain domain,
+            String serverAddress, String instanceId, String namespaceId) {
+        if (serverAddress == null || instanceId == null
+                || !INSTANCE_ID.matcher(instanceId).matches()
+                || !(instanceId + MSE_HOST_SUFFIX).equals(serverAddress)
+                || namespaceId == null
+                || !namespaceAllowed(domain, namespaceId)) {
+            throw registrationInvalid();
+        }
+    }
+
+    private boolean namespaceAllowed(
+            AliyunCredentialDomain domain, String namespaceId) {
+        if (domain == AliyunCredentialDomain.TEST) {
+            return TEST_NAMESPACE.matcher(namespaceId).matches();
+        }
+        if (domain == AliyunCredentialDomain.PROD) {
+            return safeCoordinate(namespaceId);
+        }
+        return false;
+    }
+
+    public List<NacosConfigMetadata> listConfigs(
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            int pageNum,
+            int pageSize) {
+        return listConfigs(AliyunCredentialDomain.TEST, serverAddress, instanceId,
+                namespaceId, group, pageNum, pageSize);
+    }
+
+    public String getConfigContent(
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId) {
+        return getConfigContent(AliyunCredentialDomain.TEST, serverAddress, instanceId,
+                namespaceId, group, dataId);
+    }
+
+    private boolean safeCoordinate(String value) {
+        return value != null
+                && value.equals(value.trim())
+                && value.equals(Normalizer.normalize(value, Normalizer.Form.NFC))
+                && COORDINATE.matcher(value).matches();
+    }
+
+    private boolean isConnectionDataId(String dataId) {
+        return dataId != null
+                && dataId.equals(dataId.trim())
+                && dataId.equals(Normalizer.normalize(dataId, Normalizer.Form.NFC))
+                && CONNECTION_DATA_ID.matcher(dataId).matches();
+    }
+
+    private String formatOf(String dataId) {
+        return dataId.substring(dataId.lastIndexOf('.') + 1)
+                .toLowerCase(Locale.ROOT);
+    }
+
+    private URL requestUrl(String serverAddress, String... query) {
+        try {
+            StringBuilder builder = new StringBuilder(
+                    "http://").append(serverAddress).append(CONFIG_PATH).append('?');
+            for (int index = 0; index < query.length; index += 2) {
+                if (index > 0) {
+                    builder.append('&');
+                }
+                builder.append(encode(query[index]))
+                        .append('=')
+                        .append(encode(query[index + 1]));
+            }
+            return new URL(builder.toString());
+        } catch (Exception exception) {
+            throw registrationInvalid();
+        }
+    }
+
+    private String encode(String value) throws Exception {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8.name());
+    }
+
+    private int timeoutMillis() {
+        int seconds = properties == null ? 0 : properties.getRequestTimeoutSeconds();
+        if (seconds < 1 || seconds > 60) {
+            throw registrationInvalid();
+        }
+        return seconds * 1000;
+    }
+
+    private void requireOk(HttpURLConnection connection) throws IOException {
+        if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
+            throw discoveryFailed();
+        }
+    }
+
+    private void requireContentLength(HttpURLConnection connection, int maximum) {
+        long contentLength = connection.getContentLengthLong();
+        if (contentLength > maximum) {
+            throw discoveryFailed();
+        }
+    }
+
+    private boolean safeHeaderValue(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        for (int index = 0; index < value.length(); index++) {
+            if (Character.isISOControl(value.charAt(index))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private byte[] readAll(InputStream input) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            output.write(buffer, 0, count);
+        }
+        return output.toByteArray();
+    }
+
+    private String decodeUtf8(byte[] bytes) throws CharacterCodingException {
+        return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
+    }
+
+    private InfrastructureCatalogException registrationInvalid() {
+        return new InfrastructureCatalogException(
+                InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID);
+    }
+
+    private InfrastructureCatalogException sourceDisabled() {
+        return new InfrastructureCatalogException(
+                InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+    }
+
+    private static InfrastructureCatalogException discoveryFailed() {
+        return new InfrastructureCatalogException(
+                InfrastructureCatalogErrorCode.SOURCE_DISCOVERY_FAILED);
+    }
+
+    @FunctionalInterface
+    interface ConnectionFactory {
+        HttpURLConnection open(URL url, Proxy proxy) throws IOException;
+    }
+
+    private static final class BoundedInputStream extends FilterInputStream {
+        private long remaining;
+
+        private BoundedInputStream(InputStream input, long maximumBytes) {
+            super(input);
+            this.remaining = maximumBytes;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining == 0) {
+                if (super.read() == -1) {
+                    return -1;
+                }
+                throw new IOException("response exceeds limit");
+            }
+            int value = super.read();
+            if (value != -1) {
+                remaining--;
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (remaining == 0) {
+                if (super.read() == -1) {
+                    return -1;
+                }
+                throw new IOException("response exceeds limit");
+            }
+            int allowed = (int) Math.min(length, remaining);
+            int count = super.read(buffer, offset, allowed);
+            if (count != -1) {
+                remaining -= count;
+            }
+            return count;
+        }
+    }
+}

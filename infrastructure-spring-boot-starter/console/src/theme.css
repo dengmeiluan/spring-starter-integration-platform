@@ -1,0 +1,83 @@
+/* console 壳布局 —— 仪表台（2026-11-12 第二轮）：
+   56px 纸面顶栏（品牌标记 + 分段轨导航 + 右侧集群）· 底盘 canvas 上浮一张仪表面板。
+   页面内部滚动规则不变（见 styles/*.css）。
+
+   ⚠️ 设计令牌（--infra-* 与 --qh-* 两块 :root）已迁至 src/design/tokens.css，
+   而后者由 src/design/tokens.ts 生成——令牌只有一个来源，它同时喂 antd ConfigProvider
+   的 token 与这里所有的 var()。要改颜色/字阶/间距/动效/密度，改 tokens.ts 再跑
+   `npm run tokens`，别在本文件里加 :root 声明。
+   （原 2.0.30 暗色修复的结论一并搬过去了：自定义组件拿不到 var(--ant-*)，
+   两个主题必须成对供色。） */
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--qh-shell-bg);
+  color: var(--qh-text);
+  font-family: var(--infra-font-sans);
+  font-size: var(--infra-font-size-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 壳层预算单点：面板高度 = 视口 - 预算。坐标台把顶栏让给左轨后，预算归零——
+   面板贴底、贴右缘，整条视口高度都归数据面（分页器永远落在屏幕底端）。 */
+:root {
+  --infra-shell-budget: 0px;
+}
+
+/* 纸面：贴左轨、贴边，不再是一张浮起的圆角卡片。
+   深度由「发丝 + 下沉带 + 量级」表达，纸面本身零投影零圆角——浮起的卡片是
+   后台模板的签名，不是仪器的。 */
+.page-panel {
+  min-height: calc(100vh - var(--infra-shell-budget));
+  padding: 26px 30px 10px;
+  background: var(--qh-panel-bg);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.toolbar-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 坐标台：左轨（spine）+ 纸面（main）。壳层不再有横向顶栏——垂直空间全部让给数据面。 */
+.infra-console-shell {
+  display: flex;
+  flex-direction: row;
+  height: 100vh;
+  background: var(--qh-shell-bg);
+}
+
+.infra-console-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100vh;
+}
+
+.infra-console-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}

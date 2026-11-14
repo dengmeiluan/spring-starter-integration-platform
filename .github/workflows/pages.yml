@@ -1,0 +1,65 @@
+name: Demo site
+
+# GitHub Pages 在线演示站：手动触发，发布「同一份构建产物 + 合成数据层」。
+#
+# 为什么不随每次 push 发布：演示站不是发行物，每次滚动更新都新增一条 deployment
+# 记录只会让环境页变成噪音。需要看效果时手动跑一次（与参考仓 esquerystudio 同策略）。
+#
+# 演示站**不连任何后端**：所有 /quotehub/api/** 请求由 `console/scripts/demo-backend.mjs`
+# 在浏览器里就地应答（数据与设计评审截图同源，见 design-mock-data.mjs）。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build demo site
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter/console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: infrastructure-spring-boot-starter/console/package-lock.json
+      - name: Install
+        run: npm ci
+      # 验证步骤需要无头 Chrome。ubuntu runner 自带 chrome，但显式装一次更稳
+      # （首次 CI 实测：没装时脚本报「Chrome 启动后仍拿不到调试目标」）。
+      - uses: browser-actions/setup-chrome@v1
+        with:
+          install-chromedriver: false
+      - name: Build static demo (real build output + synthetic data layer)
+        run: node scripts/build-demo-site.mjs
+      - name: Verify the demo renders without any backend
+        run: |
+          # 用无头 Chrome + 一个**不实现任何 API** 的静态服务器跑一遍六页，
+          # 断言每页都有真实内容、且没有任何请求漏到网络层。
+          # 这一步是这条工作流最值钱的部分：没有它，发布出去的可能是一张白屏。
+          node scripts/verify-demo-site.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: infrastructure-spring-boot-starter/console/dist/demo
+
+  deploy:
+    name: Deploy to Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

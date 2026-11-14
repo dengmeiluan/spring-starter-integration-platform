@@ -1,0 +1,474 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * A2（拆 infrastructure.css）的机械守卫。拆分前是 2557 行单文件，级联序=行为：
+ * 拆成本身零收益，价值全在这些不变量被钉死——
+ * 1. 切片只从 ConsoleApp.tsx 单点按固定顺序导入（谁重排级联序、谁绕过入口散装导入，谁红）
+ * 2. 全站无重复选择器（2.0.29 审计证明「三代重复定义」就是级联混乱的存活土壤）
+ * 3. 总行数预算（拆分不许带来净增长；后续任务加样式时随评审有意识地上调）
+ */
+
+const STYLE_FILES = [
+  'connections.css',
+  'detail-drawer.css',
+  'resource-locator.css',
+  'shell.css',
+  'platform-links.css',
+  // 2026-11-13 坐标台：接入与规则页（来源目录 + 契约侧栏 + 接入指引）
+  'sources.css',
+  // 2026-11-13 服务配置中心：多命名空间配置文件浏览 + 原文抽屉
+  'config-center.css',
+  // 2026-11-13 MCP 工具面：只读面板（key 清单 / 工具面 / 生产写禁令的生效值）
+  'mcp-tools.css',
+  'polish.css',
+  // 68 轮：antd 暗色变量静态覆盖表（生成物）——主题切换纯 CSS 级联的关键，
+  // 必须最后导入；令牌变化时用 console/scripts/gen-dark-vars.mjs 再生成（二百四十四批 I4 收编入仓）。
+  'antd-dark-vars.css',
+] as const;
+
+const stylesDir = new URL('../src/styles/', import.meta.url);
+const styleSource = (f: string) => readFileSync(new URL(`../src/styles/${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const consoleAppSource = () =>
+  readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+/** 逐字符解析顶层规则与 @media 内一层规则，返回 (media, selector) 序列。注释剔除。 */
+export function parseCssRules(css: string, minRules = 4): Array<{ media: string | null; selector: string }> {
+  let depth = 0;
+  let sel = '';
+  let media: string | null = null;
+  let inComment = false;
+  const rules: Array<{ media: string | null; selector: string }> = [];
+  for (const line of css.split('\n')) {
+    for (let j = 0; j < line.length; j++) {
+      if (inComment) {
+        if (line[j] === '*' && line[j + 1] === '/') {
+          inComment = false;
+          j++;
+        }
+        continue;
+      }
+      const ch = line[j];
+      if (ch === '/' && line[j + 1] === '*') {
+        inComment = true;
+        j++;
+        continue;
+      }
+      if (ch === '{') {
+        depth++;
+        const s = sel.trim().replace(/\s+/g, ' ');
+        if (depth === 1) {
+          if (/^@(media|supports)/.test(s)) {
+            media = s;
+          } else if (!/^@/.test(s)) {
+            rules.push({ media: null, selector: s });
+          }
+        } else if (depth === 2 && media) {
+          rules.push({ media, selector: s });
+        }
+        sel = '';
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0 && media) media = null;
+        sel = '';
+      } else if (ch === ';' && depth === 0) {
+        sel = ''; // @import 等语句
+      } else {
+        sel += ch;
+      }
+    }
+  }
+  assert.ok(
+    rules.length > 3 || minRules === 1,
+    `解析出的规则数异常（${rules.length}）——解析器或切片文件坏了，判据空转`,
+  );
+  return rules;
+}
+
+test('六个切片只从 ConsoleApp.tsx 按固定级联序单点导入', () => {
+  const app = consoleAppSource();
+  const importLines = app
+    .split('\n')
+    .filter((l) => l.match(/^import\s+'\.\/styles\//));
+  assert.deepEqual(
+    importLines.map((l) => l.replace(/^import\s+'\.\/styles\//, '').replace(/';$/, '')),
+    [...STYLE_FILES],
+    '切片导入与固定级联序不一致——顺序即行为，不得重排；新增切片请同步 STYLE_FILES',
+  );
+  // 单点导入：其余任何 src 文件都不得再引 styles/*.css（双重导入会随模块图顺序漂移级联）
+  const offenders: string[] = [];
+  for (const f of readdirSync(new URL('../src', import.meta.url), { recursive: true }) as string[]) {
+    if (!/\.(tsx?|css)$/.test(f) || f === 'ConsoleApp.tsx') continue;
+    const src = readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
+    if (/import\s+'\.\/styles\/|import\s+'\.\.\/styles\//.test(src)) offenders.push(f);
+  }
+  assert.deepEqual(offenders, [], 'styles/ 只允许 ConsoleApp.tsx 单点导入，发现绕过入口的引用');
+});
+
+// 机器生成的单规则切片（一条覆盖规则承载全部变量）：不适用 >3 规则启发式
+const GENERATED_STYLE_FILES = ['antd-dark-vars.css'] as const;
+
+test('全站无重复选择器——同 (媒体上下文, 选择器) 只允许出现一次', () => {
+  const seen = new Map<string, number>();
+  let total = 0;
+  for (const f of STYLE_FILES) {
+    const min = (GENERATED_STYLE_FILES as readonly string[]).includes(f) ? 1 : 4;
+    for (const r of parseCssRules(styleSource(f), min)) {
+      total++;
+      const key = (r.media ? `${r.media} | ` : '') + r.selector;
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+    }
+  }
+  const dups = [...seen.entries()].filter(([, n]) => n > 1);
+  assert.ok(total > 300, `联合规则数仅 ${total}——切片可能整目录丢失，判据空转`);
+  assert.deepEqual(
+    dups.map(([k, n]) => `${n}x ${k}`),
+    [],
+    '出现重复选择器——后块静默覆盖前块正是 2.0.29 审计铲掉的「三代重复」土壤；请合并到既有块',
+  );
+});
+
+test('切片目录之外无孤儿样式文件、切片内不得再 @import', () => {
+  const files = readdirSync(stylesDir).filter((f) => f.endsWith('.css'));
+  assert.deepEqual(
+    files.filter((f) => !(STYLE_FILES as readonly string[]).includes(f)),
+    [],
+    'styles/ 下出现未登记的切片——请加入 STYLE_FILES 并接进 ConsoleApp 导入序',
+  );
+  for (const f of STYLE_FILES) {
+    assert.doesNotMatch(styleSource(f), /^\s*@import/m, `${f} 内部不得再 @import（保持单层结构）`);
+  }
+});
+
+/**
+ * 样式总行数的**基线 + 余量**（2026-11-15 机制修正）。
+ *
+ * 旧机制是「一个数字顶死」：每次新增就上调那个数字，最后预算 == 实际值、余量 0，
+ * 守卫从「防膨胀」退化成「记录当前值」。
+ *
+ * 新机制：基线（实测值）+ 固定余量（40 行）。好处是——
+ * - 小幅新增（≤40 行）不必改预算，减少无意义的数字维护；
+ * - 超过余量时必须**先想能不能删**，这比「上调一个数」有价值。
+ */
+// 2026-11-15 +12：连接页表格「已知限制」注释（15px 横向溢出根因 + 三种无效修法）。
+// 该限制是实测发现、暂时无 CSS 解，注释留在这里是为了**阻止下一个人再试一遍**。
+const STYLE_LINE_BASELINE = 7280;
+const STYLE_LINE_HEADROOM = 40;
+
+test('样式总行数不增（基线 + 余量口径）', () => {
+  // A2 拆分当天：2554 行（合并 4 组重复选择器后）+ 0 行入口。上限钉在拆分前原文件行数。
+  // 后续任务加样式导致超预算时，随评审有意识地上调这个数，而不是静默膨胀。
+  const total = [...STYLE_FILES].reduce((n, f) => n + styleSource(f).trimEnd().split('\n').length, 0);
+  assert.ok(
+    // 2.0.53（2716→2937）：堆叠单元格样式命令面板浮卡化+键盘导航底栏、UNKNOWN 静默档弱化徽标、
+    // 抽屉折叠头摘要、更多筛选弹层说明位——四项有意识的体验增量，非静默膨胀。
+    // 2.0.53 第五轮（2965→3036）：暗色覆盖特异性修复+focus-visible 三处+守卫 span、
+    // 卡片原语间距收口、平台链接页截断收缩链路（含实测补的 Space max-width 钳制）。
+    // 第六轮（3036→3050）：chips 激活态/空字段态/生产行首格标识/页头字阶统一/
+    // SearchBox 收编，同时清掉 ~40 行死样式（死响应式块/凭据来源/重复 region 块）。
+    // 第八轮（3050→3051）：健康带移出横幅插槽+插槽/健康带禁 shrink（重叠修复）。
+    // 手动复制轮（3051→3073）：复制兜底抽屉两规则——产线实测非安全上下文+iframe
+    // 焦点丢失下 execCommand 必败，兜底面（只读 textarea 全选待 Ctrl+C）是新增功能面。
+    // 五 agent 可用性轮（3073→3075）：手动复制抽屉 content-wrapper max-width 钳制
+    // （窄视口/iframe 二道防线，与五抽屉同款）+2 行。
+    // 工具栏布局重排轮（3075→3090）：筛选流真 flex 容器化（孤行/基线不齐根治）、
+    // match-mode-tag 规则回补、动作组行尾锚定与窄视口清锚——净增 15 行。
+    // 工具栏布局重排轮（3090→3093）：filters basis 0 与窄视口锚定清理的说明行。
+    // DDL 语法高亮轮（3093→3097）：反引号字段名（信息蓝）与数字字面量（警示金）两个
+    // token 颜色类 + 2 行说明——字段名/数值是 DDL 阅读的高频视觉锚点，四层分层有意识新增。
+    // 凭据失败清单轮（3097→3105）：空态失败清单两规则组（瞬时弱化/持续红边）——
+    // P2 收口「回答为什么什么都没有」的新功能面，单行规则压缩落位。
+    // KeepAlive 保活轮（3105→3110）：保活包装两规则（contents 透明/hidden 强制）——
+    // 切 tab 卸载重挂闪屏的根治面，5 行有意识新增。
+    // 资源中心沉到底轮（3110→3115）：面板 100vh-74 固定高+注释——裁切 190px 表格的
+    // 主次不分根治，4 行有意识新增。
+    // KPI 移入标题行轮（3115→3130）：五卡紧凑化标题行右侧（独立 48px 行删除，
+    // 净删卡片规则后 +7 行）。
+    // 表格区恒撑满轮（3130→3135）：wrap flex:1 沉到底（行少时框内留白代替面板死区）+5 行。
+    // 工具层压缩轮（3140→3141）：分段器 margin 清零+健康带 padding 原地收紧+注释。
+    // 元信息面板轮（3447→3471）：ResourceDetailPanels 渲染器三型 section 规格
+    // （toolbar/section-head/kv/metrics/note），新功能面有意识新增 24 行。
+    // 记忆性 #6 轮（3471→3475）：资源中心密度/列设置控件行页域间距 1 规则+说明。
+    // 面板复制轮（3475→3478）：面板值/单元格点击复制 hover 态 2 规则+说明。
+    // 面板跳转轮（3478→3481）：面板子表资源名点击跳转 affordance 2 规则+说明。
+    // 列宽拖拽轮（3486→3500）：连接页表头右缘热区视觉 3 规则+说明 2 行——手柄
+    // affordance（col-resize+hover 竖条）是拖拽功能的必要组成，14 行有意识新增。
+    // 资源页同款（3500→3519）：页域前缀 2 规则组+说明——拖拽上量到资源页。
+    // 抽屉宽度手柄轮（3519→3531）：左缘 6px 热区 3 规则+说明——记忆性 #12。
+    // 3531→3538：hover 背景反馈 1 规则+内容区 relative 2 页域合并说明。
+    // 堆积条形轮（3545→3570）：面板子表堆积列内联条形 4 规则+说明——可视化轴第一批。
+    // 堆积趋势 sparkline 轮（3570→3603）：KV 值行内联布局+折线/面积/末端点
+    // 3 规则组+hover+说明——可视化轴第二批（时间维度编码）。
+    // 抽屉表格质感轮（3603→3625）：表头 sticky+斑马纹+hover 压回——弹窗内
+    // 表格对齐主表格规格（用户反馈「不能因为弹窗而降低质量」）。
+    // 存储占比条轮（3625→3668）：数据/索引双色堆叠条+图例——可视化轴第三批。
+    // KPI 分布条轮（3668→3703）：连接页 KPI 状态分布堆叠条+段色+焦点环——可视化轴第四批。
+    // 微动效轮（3703→3730）：条形/占比段 width 过渡+fade-in+prefers-reduced-motion——美感轴。
+    // 子表列宽手柄轮（3730→3745）：面板子表列宽拖拽手柄视觉——「表格可以调节」。
+    // 健康热力格轮（3745→3852）：产品结构健康热力格+图例+四档语义色——可视化轴收官。
+    // 行 hover 柔和过渡轮（3852→3889）：主表/资源表/抽屉表行背景过渡+reduced-motion——微动效第二批。
+    // 卡顿根治轮（3889→4261）：68 轮移除 CV/主题过渡规则（-21）+ 新增生成切片
+    // antd-dark-vars.css（+372，机器生成勿手改，令牌变化时 console/scripts/gen-dark-vars.mjs 再生成）。
+    // 窗口化渲染轮（4261→4273）：占位行光标/背景隔离（滚动路径零 React 的配套）。
+    // 69 轮用户反馈修复（4273→4280）：翻转原子化过渡禁用帧（shell.css）。
+    // 213 批体验轮（4296→4330）：验证构成三段堆积条 4 规则+说明、健康热力格 AA
+    // 对比度改近黑字（注释 4 行）、资源名复制钮 hover:none 兜底、主色写死值
+    // color-mix token 化注释——可视化轴第五批+AA 硬要求修复，34 行有意识新增。
+    // 214 批体验轮（4330→4415）：批量分布堆叠条 8 规则组+页身份标题 3 规则组
+    // ——可视化轴第六批+页身份，85 行有意识新增。
+    // 215 批体验轮（4415→4457）：#13d 目录覆盖度微条——标题行「已扫 X/Y」
+    // 迷你进度条 6 规则组（轨道/填充/warn 档/焦点环/标签），可视化轴第七批，
+    // 42 行有意识新增。
+    // 221 批（4457→4476）：复制诊断报告区（.infra-copy-diag-report 单规则组，
+    // shell.css）——诊断面板配套样式，19 行有意识新增。
+    // 二百四十四批（4476→4486）：结果内查找命中游标当前行两规则组（.infra-hit-cur
+    // 主色淡染+行首主色边，resource-locator.css）——es .hit-cur 对位的搜索反馈面，10 行有意识新增。
+    // 二百四十四批续（4486→4499）：表底聚合条规则组（.infra-agg-row 弱化底色/mono/tabular-nums）
+    // ——es 状态栏聚合对位的所析面，13 行有意识新增。
+    // 二百四十四批 H（4499→4506）：宽松密度档（.connection-density-loose 行 padding）
+    // ——es 239 批行高三档对位，7 行有意识新增。
+    // 二百五十批质感 R1（4506→4534）：面板分层微阴影（感知深度，廉价感主诉）+
+    // 筛选行选择器统一弹性宽度（孤儿选择器独占整行根治）+说明——28 行有意识新增。
+    // 二百五十四批二改（4534→4537）：工具栏分组分隔线+视图组并入筛选流规则——
+    // 250 批面板阴影/筛选行宽度与 254 批 tfoot 删除净减后的余量，3 行有意识新增。
+    // 二百五十四批二改续（4537→4545）：更多筛选弹层（资源类型/结构状态收纳，
+    // 工具栏 2 行定稿）纵向容器+说明 8 行有意识新增。
+    // 二百五十八批（4545→4556）：连接中心两行工具栏统一——视图/动作控件行独立
+    // 规则+说明，与资源中心 2 行制同构，11 行有意识新增。
+    // 二百六十三批（4556→4564）：工具栏行内节奏统一——.infra-toolbar-row 基础规则
+    // （flex+wrap+gap 10px+中线）补齐两行制的行内容器，8 行有意识新增。
+    // 二百六十五批（4564→4570）：更多筛选弹层改 2×2 栅格（四筛选收纳定稿）+
+    // 激活态主色描边规则——计数/摘要之外的第二重「有筛选生效」提示，6 行有意识新增。
+    // 二百六十批（4570→4572）：密度 !important 修复的注释行——antd small 基线
+    // (0,4,1) 压死密度规则 (0,2,1) 的特异性战争实录，2 行有意识新增。
+    // 二百六十六批架构修正（4572→4578）：密度三档规则从 connections.css 迁入
+    // 共享切片 polish.css（跨页共用规则不住单页切片）
+    // 二百七十一批质感 R2（+14，补入账）+二百七十二批弹层摘要条（+28）→4620
+    // 二百八十六批 kbd 键帽迁移 connections→polish（注释记录裁决，净+2）→4622
+    // 二百九十六批控件组并入查询行（右锚+搜索弹性 240~620+Select 110 基线）→4641
+    // 微信扁平化轮（2026-11-12）：导航分段轨 + 卡片去边框去阴影 + 面板去投影，
+    // 扁平语言的定义性结构组成，有意识新增；预算 4641→4660。
+    // 真实渲染取证轮：.infra-card 显式吃 --qh-card-bg（绕开陈旧 antd-dark-vars 暗紫）
+    // + 说明注释，预算 4660→4670。暗色覆盖层/表单令牌化轮：+~18 行，预算 4670→4690。
+    // 暗色主色（按钮/开关/链接）令牌化轮：+~9 行，预算 4690→4705。
+    // 窄视口导航收窄轮：+6 行，预算 4705→4720。品牌/主题开关不竖排轮：+~6 行，预算 4720→4730。
+    // 扁平按钮质感轮：+~30 行，预算 4730→4765。标签去边框 + 表格描边令牌化：+~4 行，预算 4765→4775。
+    // 无线数据行 + 淡斑马：+~7 行，预算 4775→4788。表单控件统一扁平：+~26 行，预算 4788→4815。
+    // 提示条软化 + 行 hover 过渡：+~12 行，预算 4815→4828。
+    // 质感轮（2026-11-12）：命令面板暗色表面（antd6 drawer-section 层级）+ KPI 标签常显
+    // 微指标列 + 资源表表头/悬停/斑马首列统一 + 平台链接 auto-fit + 暗色主按钮墨字
+    // + 窄档状态带/控件组堆叠 + 视图组右锚 + 暗色空态/tooltip/下拉表面 + 窄档单冻结列
+    // + 常用视图下拉收口 + 资源面板/表头层级 + 查找条 + 行身份先行 + 兜底复制焦点环，
+    // + 多源筛选弹层，预算 4828→5090（新增应同步回收旧行）。
+    // 来源约定行（2026-11-12）：弹层内展示优先级/关键字模式/规则数 + 契约复制按钮，
+    // +12 行，预算 5090→5110。
+    // 固定列行带连续（2026-11-12）：斑马/异常/勾选态在固定格上的同色补齐（常量固定底
+    // 会把行带切成列块），+42 行，预算 5110→5170。
+    // 仪表台第二轮（2026-11-12）：壳层 56px + 面板契约单点化 + 按钮回边界 + 表头
+    // 下沉标签板 + 去斑马改刻度行线 + 读数 20px 量级 + 局部排版说明，净 +28 行，
+    // 预算 5170→5210（同时对账：三条 KPI 亮色 AA 补偿裸色值随量级升档退役）。
+    // 坐标台第三轮（2026-11-13）：左轨（spine）替换横向顶栏 + 读数带原语
+    // （band/cell/value/label/note）+ 目录行（悬停动作、行底刻度）+ 窄视口读数栅格
+    // 重排；同步删除 chips 行状态条 / 窄版 KPI 覆盖 / heading-stats / 斑马 四组旧规则。
+    // 第四轮（同日）：接入与规则页新增独立切片 sources.css（来源目录 + 契约侧栏 +
+    // 接入指引 + 四条约定），是新页面而不是皮肤增量；预算 5400→5900。
+    // 第五轮（同日）：抽屉按坐标台重排——身份块表头（关闭钮归位）、提示条改注记线、
+    // 折叠区改分段行、步骤条收窄，净 +40 行；预算 5900→5980。
+    // 第六轮（同日）：资源详情抽屉对齐——KV 改定义列表、包含表改索引栅格、
+    // 小节标题去色条、空态去大图标，净 +25 行；预算 5980→6040。
+    // 第八轮（同日）：表结构 tab——字段清单从卡片改刻度行 + 左轨焦点环，净 +20 行；
+    // 预算 6040→6080。
+    // 第九轮（同日）：读序（页头在横幅之前，order:-1）+ 平台链接管理动作悬停显现 +
+    // 抽屉内表格去斑马同皮肤，净 +15 行；预算 6080→6120。
+    // 2026-11-13 服务配置中心（新页 + 原文抽屉 + 窄视口折叠）：净 +226 行，预算 6180→6406。
+    // 这是新功能页而非拆分类改动，属于「确需新增」；数字上调本身要在评审里被看见。
+    // 2026-11-13 同名续：与环境对比（并排行级高亮 + 行内对比入口 + 窄屏降级）净 +116，6406→6522。
+    // 2026-11-13 匹配规则编辑面（接入与规则页）：规则从「只读 KV」变成可编辑区块
+    // （来源徽标 / 定义列表 / 多选芯片 / 错误行 / 窄视口换行）净 +155，6522→6677。
+    // 这是新交互面而非拆分类改动，属于「确需新增」：芯片是三态控件（选中/可选/不可检索），
+    // 不复用 antd Tag 是刻意的——Tag 无语义化的 focus 环与 aria-pressed。
+    // 2026-11-13 同轮读序修正：≤1180 时目录与侧栏必须相邻（此前被四步指引隔开，
+    // 1024 下侧栏起始位置被推到 ~1500px），改 flex + order + display:contents，净 +17，6677→6694。
+    // 2026-11-13 同轮窄视口取证修复：390 下匹配字段列 nowrap 撑出横向溢出（把父级 overflow
+    // 语境改成可滚动），改换行 + overflow-wrap，代码块显式 max-width:100% 收口，净 +6，6694→6700。
+    // 2026-11-13 读序收口：已有来源时「接入四步」是背景知识（只在接新来源时用得上），改原生
+    // <details> 默认折叠——它此前一直占着后半屏，把真正要看的规则挤走；单源降级态仍展开。
+    // 净 +49（折叠头 + 焦点环 + 指示三角），6700→6749。
+    // 同轮：折叠后左列比右列矮一大截，折叠头下沉到列底。踩了两层坑（都写进样式注释）：
+    // ① `.sources-guide` 里那条会覆盖它的 `margin-top: 22px`；② grid item 默认 `align-self:start`
+    // 让列高 = 内容高，`margin-top:auto` 无处可推（实测被解析成 0px）。加 `align-self: stretch`
+    // 后才真正对齐：实测 guide.bottom == contract.bottom == 962。6761→6766。
+    // 2026-11-13 MCP 工具面（新页：key 清单 + 工具面 + 生产写禁令生效值）：
+    // 新切片 206 行，6766→6972。这是新功能页而非拆分类改动，属「确需新增」；
+    // 目录表刻意不新造卡片/圆角/阴影——表头 10.5px 标签板 + 行间 1px 刻度，与三中心列表同皮肤。
+    // 同轮窄档复核：390 下表头退场后单元格失去列名，新增 `.mcp-tools-cell-label`
+    // （宽档 display:none，≤760 显现）——「已配置」孤零零一行会被读成状态而非「令牌状态」。+14，6972→6986。
+    // 2026-11-14 深色横幅修复：实测深色模式下 `infra-slim-alert` 系列（连接页 5 处 Alert）
+    // 仍是浅色底 + 深色字，与整页深色画面割裂。根因是作用域错位——`antd-dark-vars.css`
+    // 的暗色变量只作用于 `[class*='css-var-']` 容器内，这些 Alert 渲染在 ConfigProvider 之外。
+    // 新增 33 行深色覆盖（warning/error/info 三语气 + 标题/关闭按钮），6986→7019。
+    // 这是视觉缺陷修复而非拆分类改动，属「确需新增」。
+    // 2026-11-14 v3 克制派重制：字阶从 6 档扩到 7 档（新增 tag），字号全站收敛（152 处
+    // 硬编码 px 归到令牌），左轨 76→88 与读数带 32→40 的视觉改造，净 +34 行。
+    // 这是**有意识的视觉重制**而非拆分类改动，属「确需新增」。
+    // 2026-11-14 v3 续：超宽屏内容收束（min-width 1680 时把 page-panel 收到 1440 并居中），
+    // 实测 1600 视口下表格已撑满 96%，但内容聚在左侧显得「没排满」，收束后两侧留白均匀。净 +22，7053→7075。
+    // 2026-11-14 v3 续二：环境徽标从 antd 预设色名改为自研语义色（production 琥珀 /
+    // test 中性 / uat 墨绿 / neutral 中性），消除全站最后一处 antd 默认色泄漏
+    // （UAT 原本是 rgb(255,251,230) 暖黄）。净 +31，7075→7106。
+    // 2026-11-14 v3 续三：环境徽标 + 通用语义徽标（infra-tag-warn/danger/key/neutral）
+    // 全部替代 antd 预设色名，消除最后一处调色板泄漏（资源页 gold/red/blue × 3 处）。
+    // 净 +38，7106→7144。
+    // 2026-11-14 v3 续四：交互反馈补全（4 处 hover 缺过渡）+ reduced-motion 全局兜底
+    // （逐选择器加保护必然漏，改为 :where() 零特异性总兜底）。净 +24，7144→7168。
+    // 2026-11-15 v3 可访问性修正：环境徽标 + 语义徽标改为不透明淡底（修 WCAG 对比度），
+    // text-tertiary 提深一档（3.77:1 → 5.00:1）。全站文字对比度不达标 170 → 19 处。净 +65，7168→7233。
+    // 2026-11-15 令牌收口：圆角 5 处 / 字号 6 处 / 阴影 1 处硬编码改为令牌（+2 行注释）。
+    // 2026-11-15 对比度收尾：sources 页淡底上的辅助文字提深一档（+2 行注释）。
+    // 2026-11-15：768 窄视口换行兜底（出处簇 min-width:0 + 读数说明可换行），修两处真实溢出。
+    // 2026-11-15 密度审计：双行 cell 与配置中心目录树 gap 2px→4px（实测双行间隙为 0，文字贴在一起）。
+    // 2026-11-15 排版秩序审计：两处超宽行加 78ch 上限（告警条 107 字符/行、说明 95 字符/行）。
+    // 2026-11-15 视觉层次修正：环境/语义徽标字重 400→600、高 18→20px（判断依据不得比表头轻）。
+    // 2026-11-15 读数带一致性：服务配置页 24px→40px/300，连接页字重 600→300。
+    //
+    // ⚠ 2026-11-15 机制修正：此前预算被设成**等于实际值**（7308 = 7308），余量 0——
+    // 那意味着下次加一行样式就红，守卫退化成「记录当前值」而不是「防止膨胀」。
+    // 现在改为「实测基线 + 固定余量」，余量 40 行（约单次合理增量的上限）。
+    // 仍超时请**先想能不能删**（死样式/重复规则），确有功能面需求再上调基线。
+    total <= STYLE_LINE_BASELINE + STYLE_LINE_HEADROOM,
+    `样式总行数 ${total} 超过 ${STYLE_LINE_BASELINE} + 余量 ${STYLE_LINE_HEADROOM}`
+      + `——先看能否删掉死样式；确需新增请随任务评审上调 STYLE_LINE_BASELINE`,
+  );
+});
+
+test('二百六十八批：页面切片裸色值基线封顶（HARDCOLOR 防回潮守卫）', () => {
+  // 质感轨收口：页面切片的十六进制色值基线=6（KPI 亮色三值 3[AA 论证保留]+
+  // muted-bg fallback 1+注释叙述 2）。新增颜色一律走 --infra/--qh token；
+  // 确需字面量请随评审上调基线，不许静默膨胀。
+  const files = ['connections.css', 'resource-locator.css', 'polish.css', 'detail-drawer.css', 'platform-links.css', 'shell.css'];
+  let total = 0;
+  for (const f of files) {
+    for (const line of styleSource(f).split('\n')) {
+      const t = line.trim();
+      if (t.startsWith('/*') || t.startsWith('*') || t.startsWith('//')) continue;
+      const m = t.match(/#[0-9a-fA-F]{3,8}\b/g);
+      if (m) total += m.length;
+    }
+  }
+  assert.ok(
+    total <= 6,
+    `页面切片裸色值 ${total} 超过基线 6（二百六十八批实测）——新增颜色请走 --infra/--qh token；确需字面量随评审上调基线`,
+  );
+});
+
+test('二百七十二批：更多筛选弹层摘要条守卫（265 深化定稿防拆）', () => {
+  const css = styleSource('resource-locator.css');
+  assert.ok(css.includes('.infra-more-filters-foot {'), '弹层摘要条规则缺失——265 深化（跨双栏实时预览+一键清空）被拆');
+  assert.ok(css.includes('.infra-more-filters-foot-summary'), '摘要文本规则缺失');
+  assert.ok(css.includes('.infra-more-filters-clear'), '清空钮规则缺失');
+  const page = readFileSync(new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(page.includes('infra-more-filters-foot'), '页面未挂载弹层摘要条');
+  assert.ok(page.includes('clearMoreFilters'), '一键清空动作缺失');
+  assert.ok(page.includes('已选 {moreFilterCount} 类'), '摘要文案口径变更未同步守卫');
+});
+
+test('二百七十三批：密度三档 !important 回潮守卫（260 根治防退化）', () => {
+  // 260 批 CDP getMatchedStylesForNode 实证：antd small 基线 padding 规则经 :where
+  // 归零后仍以 (0,4,1) 特异度压过密度规则 (0,2,1)——缺 !important 即「三钮无效」回归。
+  const css = styleSource('polish.css');
+  for (const tier of ['compact', 'standard', 'loose']) {
+    const rule = css.match(new RegExp(`\\.connection-density-${tier} [^{]+\\{[^}]*\\}`));
+    assert.ok(rule, `密度 ${tier} 档规则缺失——260 根治的载体被拆`);
+    assert.ok(
+      rule[0].includes('!important'),
+      `密度 ${tier} 档缺 !important——antd small 基线 (0,4,1) 将再次压过密度规则（260 用户实报「三钮无效」回归）`,
+    );
+  }
+  // 266 架构裁决：密度是跨页共用规则，住共享切片 polish.css，不得回流单页切片
+  assert.ok(
+    !styleSource('connections.css').includes('.connection-density-compact'),
+    '密度规则回流 connections.css 单页切片——266 架构裁决被拆',
+  );
+});
+test('每个切片括号严格配平（多余闭括号会让本守卫对其后 ~470 行规则致盲）', () => {
+  // 2.0.53 第五轮实测：connections.css 一行多余 `}` 使 depth 变 -1，其后所有规则的
+  // 「无重复选择器」检查静默失效。depth 允许 <0 或收尾非 0 都判红——解析器成功≠文件没坏。
+  for (const f of STYLE_FILES) {
+    const css = styleSource(f);
+    let depth = 0;
+    let inComment = false;
+    let minDepth = 0;
+    for (let i = 0; i < css.length; i++) {
+      const ch = css[i];
+      if (inComment) {
+        if (ch === '*' && css[i + 1] === '/') inComment = false;
+        continue;
+      }
+      if (ch === '/' && css[i + 1] === '*') { inComment = true; i++; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') { depth--; minDepth = Math.min(minDepth, depth); }
+    }
+    assert.ok(
+      minDepth >= 0 && depth === 0,
+      `${f} 括号不配平（minDepth=${minDepth}, endDepth=${depth}）——多余闭括号会让结构守卫致盲`,
+    );
+  }
+});
+
+test('every var() reference resolves to a declared custom property', () => {
+  // 「被引用未定义令牌」机械守卫（2026-08-31 手动复制轮挖出 --qh-font-mono/
+  // --infra-spacing-panel 两个拼错引用后立此）：styles/ 引用的 CSS 变量必须能
+  // 解析到 tokens.css/theme.css 的声明；--ant-* 是 antd 运行时变量、--qh-font-*
+  // 等不存在于本仓命名空间的按名单豁免。
+  const declared = new Set<string>();
+  // 声明面 = 六切片 + src/theme.css + src/design/tokens.css（npm run tokens 生成物，
+  // --qh-*/--infra-* 的唯一事实源）
+  const themeCss = readFileSync(new URL('../src/theme.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const tokensCss = readFileSync(new URL('../src/design/tokens.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  for (const css of [...STYLE_FILES.map((f) => styleSource(f)), themeCss, tokensCss]) {
+    for (const match of css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) {
+      declared.add(match[1]);
+    }
+  }
+  const missing = new Map<string, string[]>();
+  for (const f of STYLE_FILES) {
+    // 剥注释再比对：注释里提到的变量名（如跨版本说明）不是真实引用
+    const css = styleSource(f).replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const match of css.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)\s*[,)]/g)) {
+      const name = match[1];
+      if (declared.has(name)) {
+        continue;
+      }
+      missing.set(name, [...(missing.get(name) || []), f]);
+    }
+  }
+  assert.deepEqual(
+    [...missing.keys()],
+    [],
+    `styles/ 引用了未声明的 CSS 变量（暗色/亮色都可能静默回落）：${[...missing.entries()].map(([k, v]) => `${k} ← ${v.join(', ')}`).join('；')}。请在 tokens.ts/tokens.css 补声明或修正拼写`,
+  );
+});
+
+test('第三十九轮：抽屉窄视口溢出防护 CSS 存在', () => {
+  const content = [
+    'connections.css', 'detail-drawer.css', 'resource-locator.css',
+    'shell.css', 'platform-links.css', 'polish.css',
+  ].map((f) => readFileSync(
+    path.resolve(here, `../src/styles/${f}`), 'utf8',
+  )).join('\n');
+  assert.ok(content.includes('.ant-drawer-content-wrapper {\n  max-width: 100vw;\n}'));
+});
+
+
+test('暗色气泡表面钉住 antd6 的 -container 层（旧的 -inner 已不存在）', () => {
+  const css = styleSource('polish.css');
+  // antd 6.5.4 把气泡/抽屉表面下移一层（-container / -section）；只钉旧类名
+  // 会让暗色气泡保持白面。用实底色断言，不接受 transparent/继承。
+  assert.match(css, /html\[data-theme='dark'\] \.ant-popover-container,[\s\S]{0,200}?background: var\(--qh-muted-bg\)/);
+  assert.match(css, /html\[data-theme='dark'\] \.ant-popover-arrow::before \{\s*background: var\(--qh-muted-bg\)/);
+});

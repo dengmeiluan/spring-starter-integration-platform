@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper">
+
+    <resultMap id="InfrastructureResourceScanStateMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState">
+        <id column="id" property="id"/>
+        <result column="catalog_origin" property="catalogOrigin"/>
+        <result column="source_key" property="sourceKey"/>
+        <result column="locator_connection_id" property="locatorConnectionId"/>
+        <result column="locator_source_key" property="locatorSourceKey"/>
+        <result column="locator_config_format" property="locatorConfigFormat"/>
+        <result column="locator_category" property="locatorCategory"/>
+        <result column="status" property="status"/>
+        <result column="error_code" property="errorCode"/>
+        <result column="error_summary" property="errorSummary"/>
+        <result column="last_attempt_at" property="lastAttemptAt"/>
+        <result column="last_success_at" property="lastSuccessAt"/>
+        <result column="duration_millis" property="durationMillis"/>
+        <result column="resource_count" property="resourceCount"/>
+        <result column="consecutive_failures" property="consecutiveFailures"/>
+        <result column="next_attempt_after" property="nextAttemptAfter"/>
+        <result column="structure_signature" property="structureSignature"/>
+        <result column="structure_signature_millis" property="structureSignatureMillis"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, catalog_origin, source_key, locator_connection_id, locator_source_key,
+        locator_config_format, locator_category, status, error_code, error_summary,
+        last_attempt_at, last_success_at, duration_millis, resource_count,
+        consecutive_failures, next_attempt_after,
+        create_time, update_time
+    </sql>
+
+    <insert id="upsert">
+        INSERT INTO infra_resource_scan_state
+            (catalog_origin, source_key, locator_connection_id, locator_source_key,
+             locator_config_format, locator_category, status, error_code, error_summary,
+             last_attempt_at, last_success_at, duration_millis, resource_count,
+             consecutive_failures, next_attempt_after,
+             create_time, update_time)
+        VALUES
+            (#{state.catalogOrigin}, #{state.sourceKey},
+             #{state.locatorConnectionId}, #{state.locatorSourceKey},
+             #{state.locatorConfigFormat}, #{state.locatorCategory},
+             #{state.status}, #{state.errorCode}, #{state.errorSummary},
+             #{state.lastAttemptAt}, #{state.lastSuccessAt}, #{state.durationMillis},
+             #{state.resourceCount}, #{state.consecutiveFailures}, #{state.nextAttemptAfter},
+             #{state.createTime}, #{state.updateTime})
+        ON CONFLICT (catalog_origin, source_key) DO UPDATE SET
+            locator_connection_id = COALESCE(EXCLUDED.locator_connection_id, infra_resource_scan_state.locator_connection_id),
+            locator_source_key = COALESCE(EXCLUDED.locator_source_key, infra_resource_scan_state.locator_source_key),
+            locator_config_format = COALESCE(EXCLUDED.locator_config_format, infra_resource_scan_state.locator_config_format),
+            locator_category = COALESCE(EXCLUDED.locator_category, infra_resource_scan_state.locator_category),
+            status = EXCLUDED.status,
+            error_code = EXCLUDED.error_code,
+            error_summary = EXCLUDED.error_summary,
+            last_attempt_at = EXCLUDED.last_attempt_at,
+            last_success_at = COALESCE(EXCLUDED.last_success_at, infra_resource_scan_state.last_success_at),
+            duration_millis = EXCLUDED.duration_millis,
+            resource_count = EXCLUDED.resource_count,
+            consecutive_failures = EXCLUDED.consecutive_failures,
+            next_attempt_after = EXCLUDED.next_attempt_after,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <select id="selectBackoffBlockedSourceKeys" resultType="string">
+        select source_key
+        from infra_resource_scan_state
+        where catalog_origin = #{origin}
+          and next_attempt_after is not null
+          and next_attempt_after &gt; #{now}
+    </select>
+
+    <!-- GC 治理（2026-09-14）：结构签名幂等落库——有行只动签名两列，无行插占位行（状态列随后被协调器回写） -->
+    <insert id="upsertStructureSignature">
+        INSERT INTO infra_resource_scan_state
+            (catalog_origin, source_key, status,
+             structure_signature, structure_signature_millis, create_time, update_time)
+        VALUES
+            (#{catalogOrigin}, #{sourceKey}, 'SUCCESS',
+             #{signature}, #{signatureMillis}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT (catalog_origin, source_key) DO UPDATE SET
+            structure_signature = EXCLUDED.structure_signature,
+            structure_signature_millis = EXCLUDED.structure_signature_millis,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <select id="selectStructureSignature" resultMap="InfrastructureResourceScanStateMap">
+        select structure_signature, structure_signature_millis
+        from infra_resource_scan_state
+        where catalog_origin = #{catalogOrigin}
+          and source_key = #{sourceKey}
+    </select>
+
+    <select id="selectBySourceKeys" resultMap="InfrastructureResourceScanStateMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_scan_state
+        <choose>
+            <when test="sourceKeys != null and sourceKeys.size > 0">
+                where catalog_origin = #{origin}
+                  and source_key in
+                <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+                    #{sourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                where catalog_origin = #{origin}
+                  and 1 = 0
+            </otherwise>
+        </choose>
+        order by source_key asc
+    </select>
+
+    <!-- 失败来源行（连续失败降序封顶 20）——凭据失败清单；空授权集 fail-closed 1=0 -->
+    <select id="selectFailureRowsBySourceKeys" resultMap="InfrastructureResourceScanStateMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_scan_state
+        <choose>
+            <when test="sourceKeys != null and sourceKeys.size > 0">
+                where catalog_origin = #{origin}
+                  and status != 'SUCCESS'
+                  and source_key in
+                <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+                    #{sourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                where catalog_origin = #{origin}
+                  and 1 = 0
+            </otherwise>
+        </choose>
+        order by consecutive_failures desc nulls last
+        limit 20
+    </select>
+
+    <select id="aggregateStatusCounts" resultType="io.github.dengmeiluan.infra.catalog.InfrastructureScanCoverage$StatusCount">
+        select status, count(*) as count
+        from infra_resource_scan_state
+        <choose>
+            <when test="sourceKeys != null and sourceKeys.size > 0">
+                where catalog_origin = #{origin}
+                  and source_key in
+                <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+                    #{sourceKey}
+                </foreach>
+            </when>
+            <otherwise>
+                where catalog_origin = #{origin}
+                  and 1 = 0
+            </otherwise>
+        </choose>
+        group by status
+    </select>
+</mapper>

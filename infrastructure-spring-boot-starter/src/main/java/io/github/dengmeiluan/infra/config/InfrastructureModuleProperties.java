@@ -1,0 +1,316 @@
+package io.github.dengmeiluan.infra.config;
+
+import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
+import lombok.Data;
+import lombok.ToString;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
+
+import javax.annotation.PostConstruct;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 业务模块属性（连接中心/资源目录）。
+ *
+ * <p>本类由 worktree config.InfrastructureProperties 改名迁入，与总开关类
+ * {@link InfrastructureProperties}（enabled 默认 true + flyway 嵌套）同前缀
+ * infrastructure 共存——控制器 R2 裁决锁定为合法形态，不再合并：Spring 宽松绑定
+ * 各自取键，infrastructure.enabled 同键双绑恰好联动（开 starter 即开业务），
+ * 业务键（cache-seconds 等）只进本类，flyway.* 只进总开关类，互不串扰。
+ * 绑定行为由 PropertiesBindingTest 锁定。
+ */
+@Data
+@Component
+@ConfigurationProperties(prefix = "infrastructure")
+public class InfrastructureModuleProperties {
+    private boolean enabled = false;
+    private List<String> regions = new ArrayList<>();
+    private List<String> instances = new ArrayList<>();
+    private List<String> namespaces = new ArrayList<>(Arrays.asList("dev", "qa", "uat"));
+    private List<String> groups = new ArrayList<>(Arrays.asList("public"));
+    private int cacheSeconds = 300;
+    private int revealSeconds = 30;
+    private int pageSize = 100;
+    private int requestTimeoutSeconds = 10;
+    private Map<String, NacosDataPlaneInstance> nacosDataPlaneInstances = Collections.emptyMap();
+    private ResourceCatalog resourceCatalog = new ResourceCatalog();
+    private Export export = new Export();
+    private Jobs jobs = new Jobs();
+    private Verification verification = new Verification();
+    private ConnectionSnapshot connectionSnapshot = new ConnectionSnapshot();
+    private Snapshots snapshots = new Snapshots();
+    private PlatformLink platformLink = new PlatformLink();
+    private InfrastructureConfigCenterProperties configCenter = new InfrastructureConfigCenterProperties();
+
+    public InfrastructureConfigCenterProperties getConfigCenter() {
+        return configCenter;
+    }
+
+    public void setConfigCenter(InfrastructureConfigCenterProperties configCenter) {
+        this.configCenter = configCenter == null
+                ? new InfrastructureConfigCenterProperties()
+                : configCenter;
+    }
+
+    public void setNacosDataPlaneInstances(
+            Map<String, NacosDataPlaneInstance> nacosDataPlaneInstances) {
+        this.nacosDataPlaneInstances = nacosDataPlaneInstances == null
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(nacosDataPlaneInstances));
+    }
+
+    /**
+     * ENV-05: every registered data-plane instance must map through
+     * {@link AliyunCredentialDomain#forEnvironment} — the single mapping
+     * fact — so registration properties can never smuggle a non-canonical
+     * environment alias (such as "prd") past the credential domain wall.
+     * Runs at startup; a bad registration fails application boot.
+     */
+    @PostConstruct
+    public void validateNacosDataPlaneInstances() {
+        for (Map.Entry<String, NacosDataPlaneInstance> entry
+                : nacosDataPlaneInstances.entrySet()) {
+            AliyunCredentialDomain.forEnvironment(entry.getValue().getEnvironment());
+        }
+        validateConfigCenter();
+    }
+
+    /**
+     * 服务配置中心启动期校验：启用了登记制却没登记任何命名空间时——页面会是一片空白，
+     * 而空白会被读成「没有配置」。宁可启动失败并把修法写进报文。
+     */
+    public void validateConfigCenter() {
+        if (configCenter == null || !configCenter.isEnabled()) {
+            return;
+        }
+        if (configCenter.getScope() == InfrastructureConfigCenterProperties.ConfigCenterScope.REGISTERED
+                && configCenter.getNamespaces().isEmpty()) {
+            throw new IllegalStateException(
+                    "infrastructure.config-center 已启用但未登记任何命名空间；"
+                            + "请配置 namespaces 或将 scope 置为 ALL");
+        }
+    }
+
+    @Data
+    public static class NacosDataPlaneInstance {
+        private boolean enabled = false;
+        private String environment;
+        private String providerType;
+        private String regionId;
+        private String instanceId;
+        private String instanceName;
+        private String serverAddress;
+        private List<String> namespaceIds = Collections.emptyList();
+        private List<String> groups = Collections.emptyList();
+        private String namespaceId;
+        private String namespaceName;
+    }
+
+    @Data
+    public static class ConnectionSnapshot {
+        private boolean enabled = false;
+        private long refreshInitialDelayMillis = 60_000L;
+        private long refreshFixedDelayMillis = 3_600_000L;
+
+        public void validate() {
+            if (refreshInitialDelayMillis < 10_000L || refreshInitialDelayMillis > 1_800_000L) {
+                throw new IllegalArgumentException(
+                        "Infrastructure connection snapshot refresh initial delay must be"
+                                + " between 10 seconds and 30 minutes");
+            }
+            if (refreshFixedDelayMillis < 300_000L || refreshFixedDelayMillis > 86_400_000L) {
+                throw new IllegalArgumentException(
+                        "Infrastructure connection snapshot refresh fixed delay must be"
+                                + " between 5 minutes and 24 hours");
+            }
+        }
+    }
+
+    @Data
+    public static class Snapshots {
+        private int keepLatestSnapshots = 50;
+        private int keepStructureVersions = 2;
+        private int cleanupBatchSize = 500;
+
+        public void validate() {
+            if (keepLatestSnapshots < 1 || keepLatestSnapshots > 1000) {
+                throw new IllegalArgumentException(
+                        "Infrastructure snapshot retention count must be between 1 and 1000");
+            }
+            if (keepStructureVersions < 1 || keepStructureVersions > 10) {
+                throw new IllegalArgumentException(
+                        "Infrastructure structure version retention must be between 1 and 10");
+            }
+            if (cleanupBatchSize < 1 || cleanupBatchSize > 5000) {
+                throw new IllegalArgumentException(
+                        "Infrastructure snapshot cleanup batch size must be between 1 and 5000");
+            }
+        }
+    }
+
+    @Data
+    public static class Export {
+        private int maxRecords = 1000;
+        private long maxBytes = 10L * 1024L * 1024L;
+    }
+
+    @Data
+    public static class Jobs {
+        private int maxJobs = 200;
+        private int retentionSeconds = 300;
+    }
+
+    @Data
+    public static class Verification {
+        private int maxConcurrency = 2;
+        private int connectTimeoutSeconds = 3;
+        private int operationTimeoutSeconds = 5;
+        private int maxSelectedRecords = 100;
+        private Audit audit = new Audit();
+
+        @Data
+        public static class Audit {
+            private int reuseHours = 24;
+            private int retentionDays = 90;
+            private int cleanupBatchSize = 500;
+
+            public void validate() {
+                if (reuseHours < 1 || reuseHours > 168) {
+                    throw new IllegalArgumentException(
+                            "Infrastructure verification audit reuse hours must be between 1 and 168");
+                }
+                if (retentionDays < 1 || retentionDays > 365) {
+                    throw new IllegalArgumentException(
+                            "Infrastructure verification audit retention days must be between 1 and 365");
+                }
+                if (cleanupBatchSize < 1 || cleanupBatchSize > 5000) {
+                    throw new IllegalArgumentException(
+                            "Infrastructure verification audit cleanup batch size must be between 1 and 5000");
+                }
+            }
+        }
+    }
+
+    @Data
+    public static class ResourceCatalog {
+        private boolean enabled = false;
+        private boolean productionEnabled = false;
+        private List<String> productionProducts =
+                Collections.unmodifiableList(new ArrayList<>(Arrays.asList("RDS", "POLARDB")));
+        private List<String> productionDeepScanProducts = Collections.emptyList();
+        private boolean productionObservationEnabled = false;
+        private List<String> productionObservationProducts = Collections.emptyList();
+        private List<String> aliyunRegions = Collections.emptyList();
+        private Map<String, AliyunCatalogSourceRegistration> aliyunSources = Collections.emptyMap();
+        private Map<String, NacosCatalogSourceRegistration> nacosSources = Collections.emptyMap();
+        /**
+         * 来源合并优先级（source_key → 数字，小者先命中）。
+         *
+         * <p>2026-11-13：`/sources` 端点的优先级此前只按授权顺序编号；这里给出真实的
+         * 配置面——接入方在 yml 里写 `infrastructure.resource-catalog.source-priority.{key}: 10`
+         * 即可表达「谁先命中」。未配置的来源回落到授权顺序 ×10，不改变既有行为。
+         */
+        private Map<String, Integer> sourcePriority = Collections.emptyMap();
+        /**
+         * 来源级关键字匹配规则（source_key → 规则），**自定义匹配规则的真实配置面**。
+         *
+         * <p>2026-11-13：此前 `/sources` 端点下发的「匹配字段 / 关键字模式」是**写死的常量**
+         * （`SOURCE_KEYWORD_FIELDS` + `contains`），页面上看起来是可配置的规则、实际一份都改不了。
+         * 那是最坏的一种「配置面」：看得见、改不动、还不报错。
+         *
+         * <p>现在每个来源可以声明自己的命中字段与匹配模式；未声明的来源回落到内置默认
+         * （四个身份字段 + `contains`），所以既有宿主**零配置行为不变**。
+         *
+         * <p>字段名会被下推到 SQL（{@code search_text} 之类），因此**必须**在
+         * {@link io.github.dengmeiluan.infra.catalog.InfrastructureMatchRuleRegistry#KNOWN_FIELDS}
+         * 白名单内——未知字段在启动期直接失败，不静默丢弃（否则接入方以为规则生效了）。
+         */
+        private Map<String, io.github.dengmeiluan.infra.catalog.InfrastructureSourceMatchRule>
+                sourceMatchRules = Collections.emptyMap();
+        private int scanFixedDelayMillis = 300_000;
+        private int scanTimeoutSeconds = 30;
+        private int perSourceTimeoutSeconds = 5;
+        private int maxConcurrentSources = 4;
+        private int maxLiveSearchSources = 20;
+        private int maxSearchGroups = 1_000_000;
+        private int maxResourcesPerSource = 10_000;
+        /** V4 内存快照行数上限：超出拒载（防逻辑组暴涨压堆）。
+         *  2.0.0：memory-search-enabled 开关已移除——投影维护链无条件装配，
+         *  本上限仅剩快照加载的堆保护语义（维护链 diff 与批量选择缓存仍在用快照）。 */
+        private int memorySearchMaxGroups = 200_000;
+        /** V4 扫描治理：失败来源指数退避封顶秒数（5min 起 2 的幂至此封顶）。 */
+        private int scanBackoffMaxSeconds = 3600;
+        /** V4 扫描治理：单来源扫描时长预算秒数，超出中断记 PARTIAL。 */
+        private int scanSourceBudgetSeconds = 600;
+        /** 2026-09-14 GC 治理：结构签名未变时跳过列/索引重枚举的 TTL 秒数；<=0 关闭跳过。 */
+        private int scanStructureSkipTtlSeconds = 1800;
+        /** 2026-09-24 stale 失活批：last_seen_at 早于 N 天的目录行由维护任务置
+         *  active=false（源整体下线后无人触发连续缺失失活的机制洞）。<=0 关闭。
+         *  失活可自愈：源回归后重扫 upsert ON CONFLICT 刷回 active=true。 */
+        private int staleRowDeactivationDays = 14;
+        /** stale 失活批调度间隔毫秒（fixedDelay；首轮由 initial-delay 常量错开启动扫描）。 */
+        private int staleDeactivationFixedDelayMillis = 21_600_000;
+
+        public void setProductionProducts(List<String> productionProducts) {
+            this.productionProducts = immutableList(productionProducts);
+        }
+
+        public void setProductionDeepScanProducts(List<String> productionDeepScanProducts) {
+            this.productionDeepScanProducts = immutableList(productionDeepScanProducts);
+        }
+
+        public void setProductionObservationProducts(
+                List<String> productionObservationProducts) {
+            this.productionObservationProducts =
+                    immutableList(productionObservationProducts);
+        }
+
+        public void setAliyunRegions(List<String> aliyunRegions) {
+            this.aliyunRegions = immutableList(aliyunRegions);
+        }
+
+        public void setAliyunSources(Map<String, AliyunCatalogSourceRegistration> aliyunSources) {
+            this.aliyunSources = immutableMap(aliyunSources);
+        }
+
+        public void setNacosSources(Map<String, NacosCatalogSourceRegistration> nacosSources) {
+            this.nacosSources = immutableMap(nacosSources);
+        }
+
+        public void setSourceMatchRules(Map<String,
+                io.github.dengmeiluan.infra.catalog.InfrastructureSourceMatchRule> sourceMatchRules) {
+            this.sourceMatchRules = immutableMap(sourceMatchRules);
+        }
+
+        public void setSourcePriority(Map<String, Integer> sourcePriority) {
+            this.sourcePriority = immutableMap(sourcePriority);
+        }
+
+        private static List<String> immutableList(List<String> values) {
+            return values == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(values));
+        }
+
+        private static <T> Map<String, T> immutableMap(Map<String, T> values) {
+            return values == null
+                    ? Collections.emptyMap()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(values));
+        }
+    }
+
+    @Data
+    public static class PlatformLink {
+        /** AES-GCM 密钥材料（宿主 yml infrastructure.platform-link.secret-key 注入）。 */
+        @ToString.Exclude
+        private String secretKey;
+        /** reveal 明文前端展示 TTL 秒数。 */
+        private int revealSeconds = 30;
+    }
+
+}

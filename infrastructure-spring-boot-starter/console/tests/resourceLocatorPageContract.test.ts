@@ -1,0 +1,1193 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const source = fs.readFileSync(
+  path.resolve(here, '../src/pages/ResourceLocatorPage.tsx'),
+  'utf8',
+);
+// Plan2-壳瘦身：刷新来源进度抽屉已拆为子组件，其断言读合并源。
+const drawerSource = fs.readFileSync(
+  path.resolve(here, '../src/features/resource-locator/RefreshSourceDrawer.tsx'),
+  'utf8',
+);
+// 深拆：资源表列装配下沉为纯工厂（buildResourceColumns），列相关断言改读该模块源，
+// 断言强度与原页面源一致（列代码逐字迁移，未删改任何锚点）。
+const cols = fs.readFileSync(
+  path.resolve(here, '../src/features/resource-locator/resourceColumns.tsx'),
+  'utf8',
+);
+const combinedSource = [source, drawerSource].join(String.fromCharCode(10));
+// A2 起 infrastructure.css 按域拆至 src/styles/，契约检索按级联序拼接全部切片。
+const styles = [
+  'connections.css',
+  'detail-drawer.css',
+  'resource-locator.css',
+  'shell.css',
+  'platform-links.css',
+  'polish.css',
+]
+  .map((f) => fs.readFileSync(path.resolve(here, `../src/styles/${f}`), 'utf8'))
+  .join('\n');
+// Task 14：搜索框行为（防抖/斜杠聚焦/Escape 守卫/建议下拉）内建于共享 SearchBox，
+// 行为断言读组件源码；页面契约只锁接线。
+const searchBoxSource = fs.readFileSync(
+  path.resolve(here, '../src/components/SearchBox.tsx'),
+  'utf8',
+);
+
+test('resource refresh uses the shared websocket task instead of synchronous HTTP waiting', () => {
+  assert.match(source, /requestUserEvent<InfrastructureConnectionJobVO>/);
+  assert.match(source, /'RESOURCE_REFRESH'/);
+  assert.match(source, /socket\/infraSocket/);
+  assert.doesNotMatch(source, /INFRASTRUCTURE_USER_EVENT_TYPES/);
+  assert.doesNotMatch(source, /userEventRequestProtocol/);
+  assert.match(source, /INFRA_CONNECTION_PROGRESS/);
+  assert.match(source, /'CANCEL_JOB'/);
+  // 2026-09-01 指定刷新收口：HTTP 死端点 refreshInfrastructureResources 复活为
+  // 「按筛选范围指定刷新」（同步逐源），全局重动作仍走 WS 异步——两通道并存
+  assert.match(source, /refreshInfrastructureResources\(\{/);
+});
+
+test('resource refresh drawer renders progress and source outcome counts', () => {
+  assert.match(combinedSource, /<Progress/);
+  assert.match(combinedSource, /progress\.successCount/);
+  assert.match(combinedSource, /progress\.failedCount/);
+  assert.match(combinedSource, /progress\.elapsedMs/);
+  assert.match(combinedSource, /progress\.currentSourceDisplayName/);
+  assert.match(combinedSource, /来源结果/);
+  assert.match(combinedSource, /Object\.values\(progress\.sourceOutcomes\)/);
+  assert.match(combinedSource, /sourceOutcome\.sourceDisplayName/);
+  // 源/扫描类 reasonCode 走 scanFailurePresentation（运维可执行文案），不再落到通用 errorPresentation
+  assert.match(combinedSource, /scanFailurePresentation\(sourceOutcome\.reasonCode/);
+  assert.doesNotMatch(combinedSource, />\{sourceOutcome\.sourceKey\}</);
+  assert.doesNotMatch(combinedSource, /sourceOutcome\.message/);
+});
+
+test('resource refresh explains real scan stages and processed table counts', () => {
+  // 2.0.53：阶段 key 词表唯一出处是 RESOURCE_SCAN_STAGES（resourceLocatorView），
+  // 抽屉只渲染中文 label——枚举 key 不再直出（全站「枚举不出裸码」纪律）
+  assert.doesNotMatch(combinedSource, /\{stage\.key\}: \{stage\.label\}/);
+  assert.match(combinedSource, /\{stage\.label\}/);
+  assert.match(combinedSource, /progress\.processedResources/);
+  assert.match(combinedSource, /progress\.totalResources/);
+  assert.match(combinedSource, /张表/);
+  assert.match(combinedSource, /progress\.totalResources !== null/);
+});
+
+test('manual requery re-applies the committed keyword instead of replaying stale query state', () => {
+  // 用 SyncOutlined 与「刷新来源」的 ReloadOutlined 明确区分：前者只针对当前筛选再查一次目录。
+  // Task 14：输入草稿内化于 SearchBox，重新查询按已提交关键词重查（关键词变化必重置页码）。
+  assert.match(
+    source,
+    /<Button[^>]*icon=\{<SyncOutlined \/>\}[^>]*onClick=\{\(\) => applyKeyword\(query\.keyword \|\| ''\)\}/,
+  );
+  assert.doesNotMatch(
+    source,
+    /<Button[^>]*icon=\{<SyncOutlined \/>\}[^>]*onClick=\{\(\) => void loadResources\(query\)\}/,
+  );
+  // 重新查询只在有筛选/关键词驱动时才值得出现，避免与自动查询和「刷新来源」争抢工具栏
+  assert.match(source, /requeryAffordance\.visible/);
+  assert.match(source, /const requeryAffordance = catalogRequeryAffordance\(\{/);
+});
+
+test('logical resources drill into structure variants, fields, indexes, and physical members', () => {
+  assert.match(source, /Skeleton/);
+  assert.match(source, /逻辑资源/);
+  assert.match(source, /物理成员/);
+  assert.match(source, /结构漂移/);
+  assert.match(source, /结构变体/);
+  assert.match(source, /物理分片/);
+  assert.match(source, /字段结构/);
+  assert.match(source, /索引/);
+  assert.match(source, /physicalResourceName/);
+  assert.match(source, /getInfrastructureTableMetadata/);
+  assert.match(source, /scroll=\{\{[\s\S]*?y:/s);
+  // 2.0.53 纪律正向锁：x 必须由列定义求和（「库/Schema」条件列不脱节）——
+  // 上面的宽松匹配只保证 scroll 对象存在，x 缺失也绿
+  assert.match(source, /x: \(columns \?\? \[\]\)\.reduce\(\(sum, column\) => sum \+ \(Number\(column\.width\) \|\| 0\), 0\)/);
+  assert.doesNotMatch(source, /structureFingerprint/);
+});
+
+test('resource detail distinguishes physical members from discovery locations and sources', () => {
+  // 2.0.53：三头并立（物理成员/发现位置/共 N 处）合并为单标题+右对齐计数
+  assert.match(source, /物理成员与发现位置/);
+  assert.doesNotMatch(source, /<span>发现位置<\/span>/);
+  assert.match(source, /title: '配置来源'/);
+  assert.match(source, /state\.sourceDisplayName \|\| state\.sourceKey/);
+  assert.match(source, /坐标行已由元数据段紧凑呈现/);
+});
+
+test('resource table keeps one clear row action instead of copy-button clutter', () => {
+  assert.match(cols, /查看定位/);
+  assert.doesNotMatch(source, />复制字段名</);
+  assert.doesNotMatch(source, />复制物理表名</);
+});
+
+test('field rows copy field name with a single click (1.0.15)', () => {
+  // 一键复制直出：单菜单项 Dropdown（多点一次、零选择感）已退役
+  assert.match(source, /aria-label=\{`复制字段名 \$\{column\.name\}`\}/);
+  assert.match(source, /copySafeIdentifier\(column\.name, '字段名'\)/);
+  assert.doesNotMatch(source, /字段更多操作/);
+});
+
+test('resource detail drawer merges overview into locations with decision-ordered tabs', () => {
+  // 元信息轮（2026-09-04）：panels 入 tab 键集——panelSupported 能力位驱动显隐
+  assert.match(source, /type ResourceDetailTabKey = 'locations' \| 'structure' \| 'definition' \| 'panels' \| 'sources'/);
+  assert.doesNotMatch(source, /定位概览/);
+  assert.match(cols, /openDetail\(record, 'structure'\)/);
+  assert.match(cols, /aria-label="查看结构变体"/);
+  assert.match(source, /activeKey=\{detailTabKey\}/);
+});
+
+test('structure status filters the full server result before pagination', () => {
+  assert.match(source, /mode="multiple"/);
+  assert.match(source, /value=\{query\.structureStatuses\}/);
+  assert.match(
+    source,
+    /updateFilter\(\s*'structureStatuses',\s*values\.length\s*\?\s*values\s*:\s*undefined,?\s*\)/,
+  );
+  assert.doesNotMatch(source, /records\.filter\([\s\S]{0,160}structureStatus/);
+  // 68 轮窗口化：dataSource 只喂窗口切片（服务端结果不在前端二次过滤的语义不变）
+  assert.match(source, /dataSource=\{windowedRecords\}/);
+});
+
+test('resource detail footer offers find-connection as the primary next step', () => {
+  // 2.0.53 第六轮：主操作从头部 extra 沉底 DrawerFooter（连接侧五抽屉同款语言）
+  assert.match(source, /<DrawerFooter>/);
+  assert.match(source, /buildResourceToConnectionUrl\(/);
+  assert.match(source, />\s*查找连接\s*<\/Button>/);
+  assert.match(source, /type="primary"/);
+  assert.match(source, /icon=\{<DatabaseOutlined \/>\}/);
+  assert.doesNotMatch(source, /infra-resource-drawer-nextstep/);
+});
+
+test('resource locator uses current Ant Design alert and modal APIs', () => {
+  assert.doesNotMatch(source, /<Alert[^>]*\bmessage=/s);
+  assert.doesNotMatch(source, /\bmaskClosable=/);
+});
+
+test('catalog-not-ready state avoids false zero metrics and unsafe refresh actions', () => {
+  // 2.0.27：说明详情从 description 降级进 Tooltip（单行横幅纪律），全文仍可达
+  assert.match(source, /Tooltip title=\{listError\.description \|\| listError\.message\}/);
+  // 摘要行统计 2026-09-03 已并入标题行并删除独立统计行——目录升级中的
+  // 加载失败不再存在伪 0 指标面（原 records.length > 0 && !listError 门面随行删除）
+  assert.doesNotMatch(source, /records\.length > 0 && !listError/);
+  assert.match(
+    source,
+    /catalogRefreshAffordance\(\{\s*sourceCount: hasConfigPermission \? options\.refreshSources\.length : null,\s*errorKind: listError\?\.kind,/,
+  );
+});
+
+test('catalog-not-ready state disables controls that cannot produce resource results', () => {
+  assert.match(source, /const catalogQueryBlocked = listError\?\.kind === 'not-ready'/);
+  assert.equal(
+    source.match(/disabled=\{catalogQueryBlocked\}/g)?.length,
+    7,
+  );
+});
+
+test('catalog-not-ready alert links users to the still-available connection center', () => {
+  // 2.0.16: 页面回归 react-router（vite alias 指向 shell/reactRouterShim），
+  // shim 保证 query 落真实 search——2.0.15 的 useHashNavigate 把 query 关进 hash、
+  // 跨模块筛选全部丢失，此契约锁住不再回退。
+  assert.match(source, /const navigate = useNavigate\(\)/);
+  assert.doesNotMatch(source, /useHashNavigate/);
+  assert.match(source, /\{listError\.kind === 'not-ready' \? \(/);
+  assert.match(source, /navigate\(CONNECTION_CENTER_PATH\)/);
+  assert.match(source, />\s*前往连接中心\s*<\/Button>/);
+});
+
+test('catalog-not-ready state labels the retained timestamp as a previous catalog record', () => {
+  assert.match(
+    source,
+    /const freshnessLabel = catalogQueryBlocked\s*\? '上次目录记录'\s*: '目录更新时间'/,
+  );
+  assert.match(source, /options\.catalogUpdatedAt/);
+  assert.match(source, /formatDateTime\(options\.catalogUpdatedAt\)/);
+  assert.match(source, /目录尚未完成首次扫描/);
+});
+
+test('fixed resource columns are opaque so scrolled headers cannot show through', () => {
+  // 2.0.53：拆两条独立断言——原单正则锚定类首现位置，虚拟滚动 div 兼容选择器
+  // 插入后距离漂移超窗导致误报。意图不变：固定列不透明。
+  assert.match(styles, /\.ant-table-thead > tr > th\.ant-table-cell\[class\*='ant-table-cell-fix-'\][^}]*background-color:\s*var\(--row-bg,\s*var\(--qh-table-fixed-bg\)\)\s*!important;/);
+  assert.match(styles, /\.infrastructure-resource-locator/);
+});
+
+test('empty resource tables close the reserved scrollbar gutter beside the fixed action', () => {
+  assert.match(
+    source,
+    // 2026-09-04 表格交互轮：追加 is-refetching 在途反馈类（表头降透明度）
+    // 记忆性 #6 轮：追加 connection-density-${tablePrefs.density} 密度类（与连接中心同款 CSS 档位）
+    /className=\{`infrastructure-table infra-resource-table connection-density-\$\{tablePrefs\.density\}\$\{records\.length\s*\?\s*''\s*:\s*' infra-resource-table-empty'\}\$\{loading && records\.length \? ' is-refetching' : ''\}`\}/,
+  );
+  assert.match(
+    styles,
+    /\.infra-resource-table-empty[\s\S]{0,260}\.ant-table-cell-fix-end-shadow[\s\S]{0,140}inset-inline-end:\s*0\s*!important;/,
+  );
+});
+
+test('separates rescanning sources from re-querying the catalog', () => {
+  assert.doesNotMatch(source, /刷新资源源/);
+  assert.doesNotMatch(source, /重新扫描来源/);
+  assert.match(source, />\s*\{INFRA_TERMS\.refreshSources\}\s*<\/PermissionButton>/);
+  // 两个入口用不同图标与文案区分：重扫来源是 ReloadOutlined，重查目录是 SyncOutlined +
+  // 动态提示（catalogRequeryAffordance），并只对「筛选/关键词驱动」的查询出现
+  assert.match(source, /icon=\{<ReloadOutlined \/>\}/);
+  assert.match(source, /icon=\{<SyncOutlined \/>\}/);
+  assert.match(source, /title=\{requeryAffordance\.hint\}/);
+  assert.match(source, /title=\{refreshAffordance\.hint\}/);
+  assert.match(source, /title=\{INFRA_TERMS\.refreshSources\}/);
+});
+
+test('every resource drawer action explains itself before it is clicked', () => {
+  assert.match(source, /title="带当前资源的产品与环境上下文跳转连接中心"/);
+  // 缺陷 F 语义更新：console/verify 的可用性由后端能力位驱动（渲染即禁用+解释），
+  // 放行态 title 文案迁移至 view 层 resourceActionAffordances，禁用时机码译中文常显
+  const viewSource = fs.readFileSync(
+    path.resolve(here, '../src/features/resource-locator/resourceLocatorView.ts'),
+    'utf8',
+  );
+  assert.match(source, /resourceActionAffordances\(detail\.capabilities\)/);
+  assert.match(source, /disabled=\{actionAffordances\.consoleLink\.disabled\}/);
+  assert.match(source, /title=\{actionAffordances\.consoleLink\.hint\}/);
+  assert.match(source, /disabled=\{actionAffordances\.verify\.disabled\}/);
+  assert.match(source, /title=\{actionAffordances\.verify\.hint\}/);
+  assert.match(source, /\{disabledActionHints\.join/);
+  assert.match(viewSource, /在新窗口打开该资源所在实例的只读控制台/);
+  assert.match(viewSource, /发起一次只读查询，确认这些位置当前仍然存在/);
+  // M12：抽屉刷新是全局 RESOURCE_REFRESH，title 同步为全局口径（原「重新扫描该资源关联的来源…」随 M12 下线）
+  // 2026-08-31 门控统一：抽屉入口与工具栏同款 refreshAffordance（禁用+解释），
+  // title 走 hint 回退表达式而非固定文案
+  assert.match(source, /disabled=\{refreshAffordance\.disabled\}/);
+  assert.match(source, /title=\{refreshAffordance\.hint \|\| '刷新全部已登记来源，更新资源目录与结构指纹（全局操作，不限于当前资源）'\}/);
+});
+
+test('locator table height is measured so pagination stays reachable', () => {
+  // 布局缺陷实证（layout-measure w1440x900/700）：calc(100vh - 330px) 少扣 ~64px，
+  // 分页器被挤出视口且页面 overflow:hidden 不可滚动；行高三行堆叠 103px 压缩可视行数
+  assert.match(source, /calculateLocatorTableScrollHeight/);
+  // 2.0.44:虚拟滚动下滚动容器是 .ant-table-tbody-virtual——双选择器防再卡初始值
+  assert.match(source, /ant-table-tbody-virtual/);
+  assert.match(source, /y: locatorTableScrollHeight/);
+  assert.doesNotMatch(source, /100vh - 330px/);
+  assert.match(source, /new ResizeObserver/);
+  assert.match(cols, /infra-resource-name-meta/);
+  // 二百四十五批：表底聚合条（244 批新增 div.ant-table-summary，约 35px）实高并入
+  // 预留——固定 64 少扣它，聚合条压住分页器上沿且 pager 被 page 裁切（产线截图圈红）
+  assert.match(source, /\.infra-resource-table \.ant-table-summary/);
+  assert.match(source, /aggFooter \? aggFooter\.offsetHeight : 0/);
+});
+
+test('二百四十六批：测量行按列宽签名重挂——表头 colgroup 随宽度变更收敛（横滚割裂根治）', () => {
+  // antd 6 MeasureCell 只在挂载时上报列宽；列填充/列宽拖拽是挂载后变更，
+  // 表头 colgroup 停在挂载宽导致表头/表体逐列错位（用户实报横滚割裂）。
+  assert.match(source, /const declaredWidthSignature = useMemo\(/);
+  assert.match(source, /mapMeasureRowKey\(children, declaredWidthSignature\)/);
+  // 拖拽手柄样式不得覆盖冻结列的 sticky 定位（resource-locator.css）
+  const cssSource = fs.readFileSync(
+    new URL('../src/styles/resource-locator.css', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(cssSource, /th\[data-resizable\]\s*\{\s*position:\s*relative/);
+});
+
+test('structure drift metric reports comparison coverage instead of a false zero', () => {
+  assert.match(
+    source,
+    /const driftMetric = structureDriftPresentation\(overviewMetrics, Boolean\(listError\)\)/,
+  );
+  // 漂移指标收敛为摘要行中的可点击 chip，点击即按结构漂移筛选（2.0.28 数字千分位）
+  // 坐标台（2026-11-13）：读数在「目录未就绪/查询失败」时一律「—」——假零比空白更危险，`n  // 所以漂移文本也走 readoutValue，而不是直接 toLocaleString。`n  assert.match(source, /结构漂移 \{readoutValue\(driftCount\)\}/);
+  assert.match(source, /updateFilter\('structureStatuses', driftChipActive \? \[\] : \['STRUCTURE_DRIFT'\]\)/);
+  // 0（健康）与 --（未比对）不渲染警告样式、不可点击，避免语义相反与空结果筛选
+  assert.match(source, /driftCountFromStats\(catalogStats\?\.structureCounts\)/);
+  assert.match(source, /const hasDrift = Number\.isFinite\(driftCount\) && driftCount > 0/);
+  assert.match(source, /\{hasDrift \? \(/);
+  // 2026-09-03 统计行并入标题行：else 分支（无漂移）为带类的纯文本档
+  assert.match(source, /<span className="infra-heading-drift-plain">结构漂移 \{readoutValue\(driftCount\)\}<\/span>/);
+  assert.doesNotMatch(source, /resourceMetricValue\(overviewMetrics\.driftResources/);
+  assert.match(source, /structureVariantCountLabel\(detail\.resource\)/);
+  assert.match(source, /structureVariantSummary\(detail\.structureVariants\.map\(/);
+});
+
+test('same-named tables are told apart by the database that owns them', () => {
+  assert.match(cols, /resourceIdentitySubtitle\(record\)/);
+  assert.match(source, /const resourceLocation = resourceLocationSummary\(detail\.resource\)/);
+  assert.match(source, /label=\{resourceLocation\.label\}/);
+});
+
+test('catalog enums and scan failures reach users already translated', () => {
+  assert.match(cols, /resourceTypeLabel\(record\.resourceType\)/);
+  // 二百四十四批：searchCols 必须带 dataIndex fallback——RL 字面量列无 key，
+  // 纯 key 提取产生空串列键，搜索/导出管道整体失效（244 批冒烟实锤的 238 批遗留）
+  assert.match(source, /as \{ key\?: string \}\)\.key[\s\S]{0,60}as \{ dataIndex\?: string \| string\[\] \}\)\.dataIndex/);
+  assert.match(source, /shardPatternSummary\(detail\.resource\.shardPatterns\)/);
+  assert.match(source, /shardPatternLabel\(value\)/);
+  assert.match(source, /scanStatusPresentation\(value\)/);
+  assert.match(source, /title: '失败原因'/);
+  assert.match(source, /scanFailurePresentation\(state\.errorCode\)/);
+  assert.match(source, /<Tooltip title=\{failure\.hint\}>/);
+  assert.doesNotMatch(source, /title: '错误码'/);
+  assert.doesNotMatch(source, /<Tag>\{record\.resourceType\}<\/Tag>/);
+});
+
+test('resource type filter labels and orders options through the shared helper', () => {
+  assert.match(source, /options=\{resourceTypeOptions\(options\.resourceTypes\)\}/);
+  assert.doesNotMatch(source, /options=\{valueOptions\(options\.resourceTypes\)\}/);
+});
+
+test('empty state is a guided hero backed by real catalog data instead of a warning', () => {
+  // 真空态（无关键词无筛选）从「黄色警告 + 4 个 0 卡片」翻转为引导页 Hero；
+  // Hero 文案与结构在 LocatorHero 组件内，页面侧只断言接线 token
+  const heroSource = fs.readFileSync(
+    path.resolve(here, '../src/pages/LocatorHero.tsx'),
+    'utf8',
+  );
+  assert.match(source, /LocatorHero/);
+  assert.match(heroSource, /infra-locator-hero/);
+  assert.match(heroSource, /搜索全部逻辑资源与物理成员/);
+  // D10：死示例词（前宿主数据画像）已删除，新宿主 FTUE 第一个动作不得是必然失败的动作；
+  // 类型浏览 chip 由 catalog-stats 数据驱动，是真实入口
+  assert.doesNotMatch(heroSource, /EXAMPLE_KEYWORDS/);
+  assert.doesNotMatch(heroSource, /onExampleSelect/);
+  assert.doesNotMatch(source, /onExampleSelect/);
+  assert.match(heroSource, /onTypeBrowse/);
+  assert.match(styles, /\.infra-locator-hero\s*{/);
+  // 空态不再先看到黄色警告横幅
+  assert.doesNotMatch(source, /受限实时搜索还差一步/);
+});
+
+test('resource locator adopts the shared SearchBox with live backend suggestions (Task 14)', () => {
+  // 资源侧 suggest 端点已上线（/suggest?keyword&limit，phrase_prefix + BM25）：
+  // 建议下拉接真数据而非降级空；防抖/斜杠聚焦/Escape 守卫由 SearchBox 内建。
+  assert.match(source, /<SearchBox/);
+  assert.match(source, /value=\{query\.keyword \|\| ''\}/);
+  assert.match(source, /onDebouncedChange=\{applyKeyword\}/);
+  assert.match(source, /fetchSuggestions=\{fetchSuggestions\}/);
+  assert.match(source, /fetchResourceSuggestions/);
+  // 建议映射纯函数（ResourceSuggestVO → SuggestionItem）住在 view 层，可直测
+  assert.match(source, /resourceSuggestionItems\(/);
+  // 建议失败静默置空（下拉不出现），输入与搜索行为完全不受影响
+  assert.match(source, /catch \{\s*return \[\];/);
+  // 选中建议即搜：label 即完整资源名
+  assert.match(source, /onSelectSuggestion=\{\(item\) => applyKeyword\(item\.label\)\}/);
+  // 旧的自持防抖/建议状态机随组件化退役，防双轨
+  assert.doesNotMatch(source, /keywordDebounceRef/);
+  assert.doesNotMatch(source, /suggestDebounceRef/);
+  assert.doesNotMatch(source, /suggestNavigatedRef/);
+  assert.doesNotMatch(source, /scheduleSuggestions/);
+});
+
+test('escape on the search input never resets the applied keyword to the full catalog', () => {
+  // P2 修复随 Task 14 迁入共享 SearchBox：capture 阶段 preventDefault 阻断 input
+  // 原生 Escape 清空（防抖后按 '' 重搜，已生效查询被静默重置为全目录）；Escape 分支
+  // 不 stopPropagation，rc-select 照常收 Escape 关下拉。页面不再自持 handleSearchKeyDownCapture。
+  assert.match(searchBoxSource, /onKeyDownCapture=\{handleKeyDownCapture\}/);
+  const guard = searchBoxSource.match(/const handleKeyDownCapture = useCallback\([\s\S]*?\n  \}, \[[^\]]*\]\);/);
+  assert.ok(guard, 'SearchBox handleKeyDownCapture should exist');
+  const escapeBranch = guard[0].match(/if \(event\.key === 'Escape'\) \{[\s\S]*?return;/);
+  assert.ok(escapeBranch, 'escape branch should exist');
+  assert.match(escapeBranch[0], /event\.preventDefault\(\)/);
+  // Escape 分支不 stopPropagation（rc-select 照常关下拉）；Task 15 移植的 Enter 拦截
+  // 分支 stopPropagation 是有意的——阻断 rc-select 收到 Enter 的回显首项选中
+  assert.doesNotMatch(escapeBranch[0], /event\.stopPropagation\(\)/);
+  assert.doesNotMatch(source, /handleSearchKeyDownCapture/);
+});
+
+test('enter semantics move into the shared SearchBox, page drops the private enter guard', () => {
+  // P3 的 Enter 守卫（未导航时拦截 rc-select 回显选中、按输入词提交）随自持 AutoComplete
+  // 一起退役：Task 14 起键盘导航/选中/提交由共享 SearchBox 的 rc-select 原生承担。
+  // Task 15（Task 14 审查 I1）把该守卫移植回共享 SearchBox（决策函数住在
+  // searchBoxLogic.shouldSubmitKeywordOnEnter），页面仍不自持任何键盘状态机。
+  assert.doesNotMatch(source, /shouldSubmitKeywordOnEnter/);
+  assert.doesNotMatch(source, /applyKeyword\(keywordInput\)/);
+  assert.match(searchBoxSource, /defaultActiveFirstOption=\{false\}/);
+  assert.match(searchBoxSource, /onSelectSuggestion/);
+  assert.match(searchBoxSource, /shouldSubmitKeywordOnEnter\(/);
+  // Task 15 审查 I1：改词必须弃旧导航态——非空输入分支同样重置，否则「输入 → ↓ 导航 →
+  // 改词 → Enter」被当作已导航而放行 rc-select 回显首项选中（守卫原始痛点回归）。
+  const inputBranch = searchBoxSource.match(/if \(query\) \{[\s\S]*?\} else \{/);
+  assert.ok(inputBranch, 'handleInput non-empty branch should exist');
+  assert.match(inputBranch[0], /suggestNavigatedRef\.current = false/);
+  // Task 15 审查 I2：clearSuggestions 翻代，在途建议响应代际不符即丢弃——Enter 拦截后
+  // 挂起请求的旧响应不得把已清空的建议下拉复张开。
+  assert.match(searchBoxSource, /suggestEpochRef\.current \+= 1/);
+  assert.match(searchBoxSource, /epoch === suggestEpochRef\.current\) setSuggestions/);
+});
+
+test('console link failure is attributed through consoleLinkErrorPresentation', () => {
+  // P3 修复：宿主 catch-all 把 CONSOLE_LINK_UNAVAILABLE 包成 code:500 + 英文 message，
+  // domainCode 丢失 → 不得再落「资源定位请求失败」通用文案（未配置与网络异常必须可区分）
+  const openConsoleBody = source.match(/const openConsole = useCallback\(async \(\) => \{[\s\S]*?\n  \}, \[/);
+  assert.ok(openConsoleBody, 'openConsole should exist');
+  assert.match(openConsoleBody[0], /consoleLinkErrorPresentation\(/);
+  assert.doesNotMatch(openConsoleBody[0], /messageApi\.error\(errorPresentation\(/);
+});
+
+test('hero shows live catalog totals when stats load succeeds', () => {
+  assert.match(source, /getCatalogStats/);
+  assert.match(source, /catalogStats/);
+});
+
+test('names searchable resource kinds with the localized filter wording', () => {
+  // placeholder 现在由 searchPlaceholder(effectiveBreakdown) 动态生成，根据目录实际数据维度调整
+  assert.match(source, /placeholder=\{dynamicSearchPlaceholder\}/);
+  assert.match(source, /const dynamicSearchPlaceholder = useMemo/);
+  assert.match(source, /searchPlaceholder\(effectiveBreakdown\)/);
+  assert.doesNotMatch(source, /Consumer Group/);
+  // 关键词输入 300ms 防抖实时搜索（Task 14 起由 SearchBox 内建，页面只保留 applyKeyword
+  // 提交路径——关键词变化必重置页码）；旧的自持防抖链路已退役
+  assert.doesNotMatch(source, /const handleKeywordInput = useCallback/);
+  // 当前筛选一目了然 + 一键清除：多条件叠加时不应靠分散的 Select tag 才能确认
+  assert.match(source, /const activeChips = useMemo\(\(\) => activeResourceFilterChips\(query\), \[query\]\)/);
+  assert.match(source, /className="infra-resource-active-filters"/);
+  assert.match(source, /activeChips\.map\(\(chip\) =>/);
+  assert.match(source, /清除/);
+  assert.match(styles, /\.infra-resource-active-filters\s*\{/);
+});
+
+test('exposes an explicit keyword match mode switcher next to the search box', () => {
+  assert.match(source, /MATCH_MODE_OPTIONS/);
+  // Task 14：Space.Compact 换为 flex 容器——matchMode Select 与共享 SearchBox 并排
+  //（与 BM25 默认匹配并存；SearchBox 的语法指示器独立展示）
+  assert.match(source, /<div className="infra-locator-search">/);
+  assert.match(source, /aria-label="检索匹配模式"/);
+  assert.match(source, /onChange=\{applyMatchMode\}/);
+  assert.match(styles, /\.infra-locator-search \{[\s\S]{0,200}display: flex/);
+  // 有关键词时给出常驻的匹配语义标签，用户不用点开下拉才知道当前如何匹配
+  assert.match(source, /const matchDisplay = activeMatchDisplay\(/);
+  assert.match(source, /className="infra-match-mode-tag"/);
+  assert.match(source, /\{matchDisplay\.label\}匹配/);
+  assert.match(styles, /\.infra-match-mode-tag/);
+});
+
+test('match mode is only sent alongside a keyword and resets with the filters', () => {
+  assert.match(source, /updateFilter\('matchMode', mode\)/);
+  assert.match(source, /setMatchMode\('CONTAINS'\)/);
+  assert.match(source, /matchMode !== 'CONTAINS'/);
+});
+
+test('production scope is labelled as read-only observation wherever it appears', () => {
+  assert.match(source, /PRODUCTION_OBSERVE_NOTICE/);
+  // 2.0.28：三个静态政策 tag 收进标题行信息图标 Tooltip（PRODUCTION_OBSERVE_NOTICE 全文在内）
+  assert.match(
+    source,
+    /options\.productionAvailable \? <div>\{PRODUCTION_OBSERVE_NOTICE\}<\/div> : null/,
+  );
+  assert.match(source, /productionNoticeVisible\(selectedEnvironments\)/);
+  // 2.0.25：全文降为单行横幅的 Tooltip(信息不丢,错误墙根治)
+  assert.match(source, /Tooltip title=\{PRODUCTION_OBSERVE_NOTICE\}/);
+});
+
+test('manual source refresh explains why production cannot be refreshed by hand', () => {
+  assert.match(source, /catalogRefreshAffordance\(\{/);
+  assert.match(source, /disabled=\{refreshAffordance\.disabled\}/);
+  assert.match(source, /title=\{refreshAffordance\.hint\}/);
+  assert.doesNotMatch(source, /disabled=\{!catalogRefreshAvailable\}/);
+});
+
+test('results render a compact summary line instead of metric cards and bucket cards', () => {
+  // 2026-09-02 主次重整：KPI 卡片带删除（59px 独立带是留白重灾区），统计上提
+  // 标题行（infra-heading-stats），summary 行只留家族筛选 chips（筛选器归工具层）
+  // 2026-09-03 统计行并入标题行：独立统计行删除，家族 chips 右置于标题行
+  // 坐标台（2026-11-13）：统计搬进读数带（与连接中心同一条带、同一套量级），
+  // 标题行只留身份 + 目录口径。
+  assert.match(source, /infra-readout-band/);
+  assert.match(source, /\{total\.toLocaleString\(\)\}/);
+  assert.match(source, /逻辑资源/);
+  assert.match(source, /本页物理成员/);
+  assert.match(source, /catalogUpdatedAtShort/);
+  // 215 批（#13d）：覆盖度微条——投影下沉 scanCoverageBadge 纯函数，页面只渲染；
+  // Tooltip hover+focus 双触发（键盘可达）+ aria-label 全文兜底
+  assert.match(source, /scanCoverageBadge\(/);
+  assert.match(source, /infra-heading-coverage/);
+  assert.match(source, /coverageBadge\.fillPct/);
+  assert.match(source, /aria-label=\{`目录覆盖度/);
+  assert.doesNotMatch(source, /infra-resource-summary-line/);
+  assert.match(source, /infra-heading-chip-row/);
+  assert.match(source, /结构漂移/);
+  assert.doesNotMatch(source, /infra-resource-total/);
+  assert.doesNotMatch(source, /infra-resource-freshness/);
+  assert.doesNotMatch(styles, /infra-resource-freshness/);
+  // 族 chip 聚合下沉到 resourceLocatorView 纯函数，固定 ARCHITECTURE_FAMILIES 顺序
+  assert.match(source, /familyFilterChips\(records\)/);
+  assert.doesNotMatch(source, /architectureFamilyOf/);
+  // 分桶区与 4 指标卡移除
+  assert.doesNotMatch(source, /infra-family-bucket/);
+  assert.doesNotMatch(source, /bucketResourcesByFamily/);
+  assert.doesNotMatch(styles, /\.infra-resource-summary-line\s*{/);
+  assert.match(styles, /\.infra-heading-chip-row\s*{/);
+  // 215 批：微条样式落地 resource-locator.css（warn 档/焦点环/轨道三件套）
+  assert.match(styles, /\.infra-heading-coverage\s*{/);
+  assert.match(styles, /\.infra-heading-coverage\.is-warn \.infra-heading-coverage-fill/);
+  assert.match(styles, /\.infra-heading-coverage:focus-visible/);
+});
+
+test('resource name column keeps keyword-aware truncation and shard badge, highlight moves to HighlightText (Task 14)', () => {
+  // 1.0.13 keyword-aware 截断保留（长名围绕关键词开窗口，Tooltip 给全名）；
+  // Task 14 起 matched CSS class 换为共享 HighlightText 的 <mark>；Task 15 起规则挂
+  // 两页共享的 .infrastructure-table 容器（连接中心同一条 mark 规则，真同款视觉）
+  // 深拆：名称列代码在 resourceColumns.tsx，列相关锚点改读该模块源。
+  assert.match(cols, /truncateAroundKeyword\(/);
+  // 环境徽标不再随名字区重复渲染（独立「环境」列承担）；抽屉标题区 envBadges 保留
+  assert.match(cols, /shardBadge\(/);
+  assert.doesNotMatch(cols, /\{envs\.map\(\(env\) => <Tag/);
+  assert.match(cols, /<HighlightText text=\{truncatedName\} keyword=\{query\.keyword\} \/>/);
+  assert.doesNotMatch(cols, /infra-resource-name-segment--matched/);
+  assert.match(styles, /\.infrastructure-table mark\s*\{/);
+});
+
+test('database column distinguishes same-named tables across databases (1.0.17)', () => {
+  // 同名表跨库三行不可区分实测痛点（v5 三行截图）：「库/Schema」独立列，
+  // 单库直出、多库「N 个库」tooltip 展开，截断不再藏住区分信息
+  assert.match(cols, /title: '库\/Schema'/);
+  assert.match(cols, /databaseColumnText\(/);
+});
+
+test('empty result with active filters offers next-step actions', () => {
+  assert.match(source, /切换为前缀匹配/);
+  assert.match(source, /清除全部筛选/);
+  // 空结果解释文案由 emptyResultGuidance 按目录构成动态生成，不再硬编码
+  assert.match(source, /emptyResultGuidance\(/);
+});
+
+test('empty result area is driven by emptyResultGuidance, not hardcoded copy', () => {
+  assert.match(source, /emptyResultGuidance\(/);
+  assert.doesNotMatch(source, /目录只收录已扫描来源的结果/);
+});
+
+test('empty guidance lives in the table empty state (1.0.10)', () => {
+  // 空态叙事唯一位：emptyResultGuidance 迁入表格 emptyText（原表外引导条与 antd
+  // 默认「暂无数据」双重并存的视觉重复消除）；错误态独占文案位；loading 时 antd
+  // 天然以骨架/spinning 覆盖 emptyText，无需显式守卫
+  assert.match(source, /emptyText: listError/);
+  // 坐标台（2026-11-13）：失败不再让表格空着（null）——表体给「资源配置未加载 + 重试」`n  assert.match(source, /emptyText: listError[\s\S]{0,400}?资源配置未加载/);
+  assert.match(source, /infra-resource-empty-state/);
+  assert.match(source, /emptyResultGuidance\(guidanceBreakdown/);
+  // 表外引导条已移除
+  assert.doesNotMatch(source, /infra-resource-empty-actions/);
+  assert.doesNotMatch(source, /未找到资源/);
+});
+
+test('窄档列折叠：≤640 只留身份与状态四列，操作列不再右冻结（2026-11-13）', () => {
+  // 390 实测：7 列 1140px 在 390 里只剩名称半截 + 固定操作列，中间全要横滚。
+  assert.match(cols, /const COMPACT_KEYS = new Set\(\['resourceName', 'environments', 'catalogStatus', 'lastSeenAt'\]\)/);
+  assert.match(cols, /compact = false/);
+  assert.match(cols, /const columns = compact\s*\n?\s*\? base\.filter/);
+  // 操作列不再 fixed:right——固定 110px 在 390 下吃掉近三分之一视口
+  assert.doesNotMatch(cols, /title: '操作', key: 'actions', width: \d+, fixed: 'right'/);
+  assert.match(cols, /title: '操作', key: 'actions', width: 96,/);
+  // 页面侧按 640 断点下发
+  assert.match(source, /matchMedia\('\(max-width: 640px\)'\)\.matches/);
+});
+
+test('catalog refresh hint explains the disabled reason to every user', () => {
+  // D8：hint 承载禁用归因（登记不可用/非法扫描请求等），只读用户同样需要看到；
+  // 不再随 PermissionButton 的权限门控一起隐藏（按钮本身仍按权限渲染）。
+  // 本用例原锁定「hint 随按钮权限门控」，Task 15 决策翻转后改写为反向锁。
+  assert.match(source, /\{refreshAffordance\.hint \? \(/);
+  assert.doesNotMatch(source, /refreshAffordance\.hint && hasConfigPermission/);
+});
+
+test('mount consumes the cross-page url query instead of leaving a dead end', () => {
+  // 连接中心「去资源定位搜索"{keyword}"」与行菜单「在资源中心查找」跳转
+  // buildConnectionToResourceUrl 产出的 ?q=...&env=...&product=...&type=... URL；
+  // 页面挂载时必须用 parseLocatorQuery 读回，否则关键词不生效、用户只能手动重输——死胡同。
+  assert.match(source, /parseLocatorQuery/);
+  assert.match(source, /window\.location\.search/);
+  // query 用懒初始化在挂载时解析一次（后续用户操作不被 URL 覆写），不再是静态默认值
+  // 记忆性审计#5（2026-09-04）：懒初始化块追加 localStorage 页长兜底（URL 无显式 size 时）
+  assert.match(source, /const parsed = parseLocatorQuery\(params\)/);
+  assert.match(source, /readPersistedLocatorPageSize\(\)/);
+  assert.match(source, /hasExplicitPageSize\(params\)/);
+  assert.doesNotMatch(
+    source,
+    /useState<InfrastructureResourceQuery>\(\{ pageNum: 1, pageSize: 20 \}\)/,
+  );
+  // 带关键词/筛选进入时 Hero 空态不出现：showLocatorHero 条件已排除 query.keyword 与 activeChips
+  assert.match(source, /showLocatorHero = records\.length === 0 && !listError && !hasActiveFilters && !query\.keyword/);
+  // Task 14：关键词回显改由 SearchBox 受控 value 承担（草稿内化于组件），
+  // 页面不再自持 keywordInput 镜像 state
+  assert.match(source, /<SearchBox/);
+  assert.doesNotMatch(source, /useState\(\(\) => query\.keyword \|\| ''\)/);
+});
+
+test('resource locator page uses current antd destroy API', () => {
+  // antd 6 已废弃 destroyOnClose，统一走 destroyOnHidden，消除运行时废弃警告
+  assert.doesNotMatch(source, /destroyOnClose/);
+  assert.match(source, /destroyOnHidden/);
+});
+
+test('resource refresh completion auto-reloads catalog and options once per job', () => {
+  // 终态 effect：COMPLETED 时刷新目录+选项，handledRefreshJobRef 防重入
+  assert.match(source, /handledRefreshJobRef\.current === progress\.jobId/);
+  assert.match(source, /progress\.status !== 'COMPLETED'/);
+  assert.match(source, /void loadResources\(query\)/);
+  // 防重入三件套：比较 + 赋值 + startResourceRefresh 重置，缺一不可
+  assert.match(source, /handledRefreshJobRef\.current = progress\.jobId/);
+  assert.match(source, /handledRefreshJobRef\.current = null/);
+  assert.match(source, /void loadOptions\(\)/);
+});
+
+test('resource refresh completed modal offers a primary view-updated-catalog action', () => {
+  assert.match(combinedSource, /查看更新后的目录/);
+});
+
+test('resource refresh drawer renders every job status honestly', () => {
+  const modal = drawerSource.match(/<Drawer[\s\S]*?title=\{INFRA_TERMS\.refreshSources\}[\s\S]*?<\/Drawer>/);
+  assert.ok(modal, 'refresh drawer should exist');
+  // QUEUED 是进行态：发现文案（阶段一静默发现中）+ 不出现假百分比，绝不落入「任务结束」兜底
+  assert.match(modal[0], /任务已受理，正在发现来源…/);
+  assert.doesNotMatch(modal[0], /正在排队启动/);
+  assert.doesNotMatch(modal[0], /任务结束/);
+  // 终态四态的主标题与说明统一来自 connectionJobOutcome
+  assert.match(combinedSource, /connectionJobOutcome\(progress\)/);
+  // FAILED/PARTIAL/CANCELLED 的 footer 提供「重试」并重新接线 startResourceRefresh
+  assert.match(modal[0], /重试/);
+  assert.match(modal[0], /void startResourceRefresh\(\)/);
+});
+
+test('queued refresh job cancel action is not a silently-dead control', () => {
+  // footer 对 QUEUED 展示「取消任务」按钮，cancelResourceRefresh 守卫必须放行 QUEUED；
+  // 否则排队中点击取消静默 return，成为死胡同控件（后端 cancel 对非终态 job 语义支持）
+  assert.match(
+    source,
+    /if \(!progress\.jobId \|\| \(progress\.status !== 'QUEUED' && !longJobActive\)\) \{\s*return;/,
+  );
+  // 锚定旧守卫形态，防止 QUEUED 放行被回退仍假绿
+  assert.doesNotMatch(source, /if \(!progress\.jobId \|\| !longJobActive\)/);
+});
+
+test('options failure keeps its own retry affordance out of list error state', () => {
+  // options 失败不再借用 listErrorCode（列表错误与选项错误互不污染）
+  assert.match(source, /optionsLoadFailed/);
+  assert.match(source, /setOptionsLoadFailed\(true\)/);
+  // 重试成功后错误位消失（spec 行为契约）：唯一复位点是成功路径的 setOptionsLoadFailed(false)
+  assert.match(source, /setOptionsLoadFailed\(false\)/);
+  // 等价断言（替代计划原文中与当前代码结构不吻合的正则）：
+  // 直接截取 loadOptions 函数体，断言其中不再出现 setListErrorCode
+  const loadOptionsBody = source.match(
+    /const loadOptions = useCallback\(async \(\) => \{[\s\S]*?\n  \}, \[\]\);/,
+  );
+  assert.ok(loadOptionsBody, 'loadOptions useCallback should exist');
+  assert.doesNotMatch(loadOptionsBody[0], /setListErrorCode/);
+});
+
+test('options failure alert retries loadOptions', () => {
+  assert.match(source, /筛选选项加载失败/);
+  assert.match(source, /onClick=\{\(\) => void loadOptions\(\)\}/);
+});
+
+// 2.0.27 横幅纪律：页面级常驻错误提示一律单行细条（infra-slim-alert），
+// 说明详情收进 Tooltip——与连接中心同一纪律（两页统一，用户实测反馈）。
+test('locator page standing error banners are single-line slim bars', () => {
+  assert.match(source, /infra-resource-alert infra-slim-alert[\s\S]*alertType\(listError\.kind\)/);
+  assert.match(source, /infra-slim-alert[\s\S]{0,400}筛选选项加载失败/);
+});
+
+// 2.0.29 搜索框类名一致性契约：AutoComplete 自定义类渲染为 .ant-select.infra-search-box-input
+// （DOM 实测）。2.0.25 曾把 CSS 选择器写成 .infra-search-box-in（DOM 上不存在、从未生效），
+// 致连接页输入框 110px/占位符截断三轮未修——此契约锁死组件 className 与 CSS 选择器一致。
+test('search box CSS selectors match the real AutoComplete class name', () => {
+  assert.match(searchBoxSource, /className="infra-search-box-input"/);
+  // 死类名不得回归
+  assert.doesNotMatch(styles, /infra-search-box-in[^p]/);
+  // 两页的防连坐规则都在（连接页 .ant-select 通用规则/资源页 96px 定宽规则都命中内部 AutoComplete）
+  assert.match(styles, /\.infra-connection-filter-row \.ant-select\.infra-search-box-input/);
+  assert.match(styles, /\.infra-locator-search \.ant-select\.infra-search-box-input/);
+});
+
+// 2.0.28 首屏产品化：标题行只留标题——三个长期静态政策 tag（目录来源/测试环境口径/
+// 生产只读）收进一个信息图标 Tooltip；目录更新时间（freshnessText）作为数据出处
+// 前缀并入摘要行（数据与出处同行，单一信息源）。
+// 2.0.33 状态持久化（用户实测反馈：切换浏览器/刷新后筛选状态跳转丢失）：
+// 资源页此前"筛选变化不重写 URL"（只同步页码）——筛选/关键词/匹配模式全在内存，
+// 刷新/切页签/跨页返回时直接跳回 URL 里的旧筛选。修复：全量 query 经
+// serializeLocatorQuery 回写 URL（与连接中心 replaceQuery 同款纪律）。
+test('locator syncs the full working query to the URL, not just the page number', () => {
+  assert.match(source, /serializeLocatorQuery\(query\)/);
+  assert.doesNotMatch(source, /筛选变化不重写 URL/);
+  // 页码/页长由 serializeLocatorQuery 内置（pageToParams 对偶契约 + size 白名单）
+  assert.match(source, /serializeLocatorQuery\(query\)\.toString\(\)/);
+});
+
+test('locator heading is title-only; policy tags collapse into one info tooltip', () => {
+  // 标题区不再常驻渲染三个政策 tag
+  assert.doesNotMatch(source, /<Tag>\{scopeLabel\('uat'\)\}<\/Tag>/);
+  assert.doesNotMatch(source, /<Tag color=\{options\.catalogOrigin === 'REAL'/);
+  // 信息图标承载政策全文
+  assert.match(source, /infra-page-heading[\s\S]{0,1200}InfoCircleOutlined/);
+  // 2026-11-13 坐标台：目录更新时间随读数带右端呈现（页头不再堆统计），
+  // 断言锚点改为「页头之后 2400 字符内出现紧凑时间」——位置变了，事实不变。
+  assert.match(source, /catalogUpdatedAtShort/);
+  assert.match(source, /infra-readout-note[\s\S]{0,160}catalogUpdatedAtShort/);
+});
+
+test('detail and table-metadata failures both offer in-place retry', () => {
+  // 详情抽屉错误位
+  assert.match(source, /void loadDetail\(selectedResourceKey\)/);
+  // 表元信息错误位（带完整实参，只匹配重试按钮的新调用，不匹配 selectVariant 里的既有调用；
+  // D11 起重试用 effectiveVariantId——未手选变体时回退首个变体，自动首载失败也可重试）
+  assert.match(source, /void loadTableMetadata\(selectedResourceKey, effectiveVariantId\)/);
+  // 三处 Alert 都带 action 重试（options / 详情 / 表元信息，与连接中心验证记录重试同款标准）
+  const alertRetryCount = (source.match(/>\s*重试\s*<\/Button>/g) || []).length;
+  assert.ok(alertRetryCount >= 3, `expected >=3 retry buttons, got ${alertRetryCount}`);
+});
+
+test('locator search box wires slash-focus binding and mount autofocus', () => {
+  // Task 14：/ 聚焦与挂载自动聚焦内建于共享 SearchBox，页面不再自持 inputRef
+  assert.match(searchBoxSource, /bindSlashFocus/);
+  assert.match(searchBoxSource, /shouldAutoSelectKeyword/);
+  assert.match(source, /<SearchBox/);
+  assert.doesNotMatch(source, /searchInputRef/);
+});
+
+test('standalone pagination below the table syncs the page param via pageToParams (Task 14)', () => {
+  // Task 10 根因的架构级规避（连接中心先例）：分页器不再作为 Table 内嵌属性，
+  // 翻页/换页长只改 page 参数不动筛选；页码写回 URL 统一走 pageToParams（对偶契约）。
+  assert.match(source, /pagination=\{false\}/);
+  assert.match(source, /<Pagination/);
+  assert.match(source, /className="infra-resource-table-pager"/);
+  assert.match(source, /showSizeChanger/);
+  // 2.0.18 产品化：档位 100/200/500/1000（默认 DEFAULT_PAGE_SIZE=100）
+  assert.match(source, /pageSizeOptions=\{\[100, 200, 500, 1000\]\}/);
+  assert.match(source, /showLessItems/);
+  // 换页长回第 1 页（页长变大后原页码大概率越界）
+  assert.match(source, /nextPageSize !== current\.pageSize \? 1 : page/);
+  // URL 同步唯一入口：pageToParams 写回（>1 落参 / <=1 删参），replaceState 不产生历史条目
+  // 2.0.33：页码写回并入全量同步 effect（serializeLocatorQuery 内置 pageToParams），
+  // 不再有独立的 pageToParams(params...) 调用点
+  assert.match(source, /serializeLocatorQuery\(query\)\.toString\(\)/);
+  assert.match(source, /window\.history\.replaceState/);
+  // 旧的内嵌 pagination 对象形态防回退
+  assert.doesNotMatch(source, /pagination=\{\{\s*current: query\.pageNum/);
+  assert.match(styles, /\.infra-resource-table-pager\s*\{/);
+});
+
+test('keyword hits highlight in the name and database columns via the shared HighlightText', () => {
+  // 名称列（keyword-aware 截断后）与「库/Schema」列（databaseColumnText）都以
+  // query.keyword 为高亮锚点，与连接中心共享同一 HighlightText 视觉。
+  // 深拆：两处高亮都在 resourceColumns.tsx（纯工厂），断言读该模块源，强度不变。
+  const highlightUses = cols.match(/<HighlightText text=\{[\s\S]{0,120}?keyword=\{query\.keyword\} \/>/g) || [];
+  assert.ok(highlightUses.length >= 2, `expected >=2 HighlightText uses, got ${highlightUses.length}`);
+  assert.match(cols, /<HighlightText text=\{truncatedName\} keyword=\{query\.keyword\} \/>/);
+  assert.match(cols, /<HighlightText text=\{text\} keyword=\{query\.keyword\} \/>/);
+  // 模块位于 features/resource-locator/ 下，共享组件相对路径多一层（断言仍精确匹配）。
+  assert.match(cols, /import \{ HighlightText \} from '\.\.\/\.\.\/components\/HighlightText';/);
+});
+
+test('list and detail load failures always carry an attributable error code', () => {
+  // L3 防线：任何失败（超时/断网/5xx/无码 400）都必须落到可归因错误位，
+  // 不得再出现 domainCode=undefined → 假空态的路径。
+  assert.match(source, /setListErrorCode\(error instanceof ApiError && error\.domainCode \? error\.domainCode : 'REQUEST_FAILED'\)/);
+  assert.match(source, /setDetailErrorCode\(error instanceof ApiError && error\.domainCode \? error\.domainCode : 'REQUEST_FAILED'\)/);
+  assert.doesNotMatch(source, /setListErrorCode\(error instanceof ApiError \? error\.domainCode : undefined\)/);
+});
+
+test('structure status column renders backend enum via structureStatusPresentation', () => {
+  // L1：列呈现必须经 view helper 与后端枚举一一对应，禁止前端自创平行枚举。
+  // 深拆：列渲染代码在 resourceColumns.tsx，枚举映射相关性断言读该模块源。
+  assert.match(cols, /structureStatusPresentation\(/);
+  // 旧形态双锁：永不命中的 UNVERIFIED 判定与 else 假成功不再出现
+  assert.doesNotMatch(source, /UNVERIFIED/);
+  assert.doesNotMatch(source, /value === 'UNVERIFIED'/);
+  // STRUCTURE_DRIFT 保留可点击直达结构 tab 的入口
+  assert.match(cols, /aria-label="查看结构变体"/);
+  assert.match(cols, /openDetail\(record, 'structure'\)/);
+  // 过滤器选项必须来自 view 层权威数据源，禁止内联平行枚举
+  assert.match(source, /options=\{STRUCTURE_FILTER_OPTIONS\}/);
+  assert.doesNotMatch(source, /STRUCTURE_CONSISTENT/);
+});
+
+test('table metadata loads on detail arrival with a request-id guard', () => {
+  // L2②/BACKLOG7：自动首载 effect + 竞态守卫
+  assert.match(source, /tableMetadataRequestRef/);
+  assert.match(source, /const requestId = \+\+tableMetadataRequestRef\.current/);
+  assert.match(source, /if \(requestId === tableMetadataRequestRef\.current\)/);
+  // 自动首载：TABLE 资源 detail 到达且未选变体时自动加载首个变体
+  assert.match(source, /detail\.resource\.resourceType !== 'TABLE'/);
+  assert.match(source, /variants\[0\]\.structureVariantId/);
+  // 评审修订：换资源/关抽屉必须作废旧表元请求（防跨资源污染）
+  assert.match(source, /tableMetadataRequestRef\.current \+= 1/);
+});
+
+test('detail tabs memo tracks every structure-tab state it renders', () => {
+  // L2①：memo 依赖必须含元数据状态，否则结构 tab 内容冻结
+  // 1.0.5 语义更新：DDL 卡片与定义区状态（definition*/loadDefinition）一并入依赖
+  // 2.0.53：「包含表」失败态与重试加载器（databaseTablesError/loadDatabaseTables）入依赖；
+  // 第六轮：structureView（预览/表格视图切换）入依赖——漏掉会让 Segmented 变死开关
+  // 元信息轮（2026-09-04）：detailTabKey 入依赖——panels tab 的 active 由它驱动
+  assert.match(
+    source,
+    /\}, \[actionLoading, columnKeyword, copySafeIdentifier, databaseTables, databaseTablesError, databaseTablesLoading, definitionErrorCode, definitionLoading, definitionText, detail, detailTabKey, loadDatabaseTables, loadDefinition, locationsExpanded, openConsole, openParentDatabase, runRefresh, runVerify, selectVariant, selectedVariantId, sessionExpired, showAllTablesOfDatabase, structureView, tableMetadata, tableMetadataErrorCode, tableMetadataLoading\]\);/,
+  );
+});
+
+test('verify failure toast routes through verifyErrorPresentation with raw message fallback', () => {
+  // 缺陷 E：宿主打包丢 domainCode 时，verify 的 toast 曾落 default 误译。
+  // catch 必须走 verifyErrorPresentation（域码优先、rawMessage 兑底分档）。
+  assert.match(
+    source,
+    /verifyErrorPresentation\(\s*error instanceof ApiError \? error\.domainCode : undefined,\s*error instanceof Error \? error\.message : '',?\s*\)/,
+  );
+  // 双锁：裸 errorPresentation(domainCode) 的旧形态不得回归。
+  assert.doesNotMatch(
+    source,
+    /errorPresentation\(error instanceof ApiError \? error\.domainCode : undefined\)/,
+  );
+});
+
+test('table metadata error slot is attributable and retries with the effective variant', () => {
+  // D11：错误位经 errorPresentation 分 kind；forbidden 不给必败重试
+  assert.match(source, /errorPresentation\(tableMetadataErrorCode\)/);
+  // 重试 guard 用 effectiveVariantId（未手选变体时也可重试），旧 guard 双锁
+  assert.match(source, /void loadTableMetadata\(selectedResourceKey, effectiveVariantId\)/);
+  assert.doesNotMatch(source, /if \(selectedResourceKey && selectedVariantId\)/);
+  // 无变体空态（L2 修复四态之一）
+  assert.match(source, /该资源未采集到结构指纹/);
+});
+
+test('D3 fast-follow: 资源页 WS 动作失败同样不直出原始 error.message', () => {
+  assert.doesNotMatch(source, /messageApi\.error\(error instanceof Error/);
+  assert.equal(
+    (source.match(/messageApi\.error\(wsActionErrorPresentation\(error instanceof Error \? error\.message : ''\)\)/g) || []).length,
+    2,
+  );
+});
+
+test('structure status filter uses backend enum options only', () => {
+  // D9：手写选项 STRUCTURE_CONSISTENT/UNVERIFIED 非后端枚举，提交必 400（绑定异常）。
+  // 接线已随 L1（217d885）落地，本用例作为防回退锁。
+  assert.match(source, /options=\{STRUCTURE_FILTER_OPTIONS\}/);
+  assert.match(source, /STRUCTURE_FILTER_OPTIONS,/);
+  assert.doesNotMatch(source, /STRUCTURE_CONSISTENT/);
+  assert.doesNotMatch(source, /value: 'UNVERIFIED'/);
+});
+
+test('prefix-match fallback is only offered from exact match', () => {
+  // D7：CONTAINS 已是最宽匹配，空结果后切 PREFIX 结果集只会更小（必败动作）；
+  // 仅 EXACT → PREFIX 是放宽
+  assert.match(source, /query\.matchMode === 'EXACT'/);
+  assert.doesNotMatch(source, /query\.matchMode !== 'PREFIX'/);
+});
+
+test('empty catalog guidance explains registration and first refresh to every user', () => {
+  // D8：空目录引导对全部用户可见（含只读），不再按权限隐藏；
+  // 分档文案在 view 层 emptyCatalogGuidance（单测锁定），页面侧断言接线
+  assert.match(source, /emptyCatalogGuidance\(\{/);
+  // 无刷新权限账号登记状况不可考（null），view 层按目录刷新时间分档不断言登记状态
+  assert.match(source, /registeredSourceCount: hasConfigPermission \? options\.refreshSources\.length : null/);
+  assert.match(source, /catalogUpdatedAt: options\.catalogUpdatedAt/);
+  assert.match(source, /catalogGuidance\.showRefreshAction/);
+  // 工具栏 hint 不再按权限隐藏（只读用户同样需要禁用归因）
+  assert.doesNotMatch(source, /refreshAffordance\.hint && hasConfigPermission/);
+});
+
+test('scan coverage feeds empty-state progress and credential failure list (P2 收口)', () => {
+  // T8/T9：覆盖度随 options 下发，不可考（null/undefined）时传 null——view 层回退既有文案
+  assert.match(source, /scanCoverage: options\.scanCoverage/);
+  assert.match(source, /totalSources: options\.scanCoverage\.registeredSourceCount/);
+  // T10：失败清单投影进页面（瞬时/持续分档在 scanCoverageView 单测锁定）
+  assert.match(source, /credentialFailureRows\(options\.scanCoverage\?\.failureSources\)/);
+  assert.match(source, /infra-credential-failures/);
+  assert.match(styles, /\.infra-credential-failure\.is-persistent\s*\{/);
+});
+
+test('options failure attributes the cause and hides retry when forbidden', () => {
+  // M6：catch 记录 domainCode 驱动分档文案；forbidden 重试必败不渲染按钮
+  assert.match(source, /setOptionsErrorCode\(error instanceof ApiError \? error\.domainCode : undefined\)/);
+  assert.match(source, /setOptionsErrorCode\(undefined\)/);
+  assert.match(source, /optionsErrorPresentation\.kind === 'forbidden'/);
+  assert.match(source, /当前账号无筛选选项加载权限/);
+  // noticeTiers 死代码防复活（BACKLOG 5 勾销）
+  assert.doesNotMatch(source, /locatorNoticeTiers/);
+  assert.doesNotMatch(source, /noticeTiers/);
+});
+
+test('list error alert always offers retry except forbidden, and catalog status is localized', () => {
+  // M7：统一带「重试」重发当前 query；not-ready 保留「前往连接中心」
+  assert.match(source, /listError\.kind !== 'forbidden'/);
+  assert.match(source, /void loadResources\(query\)/);
+  assert.match(source, /前往连接中心/);
+  assert.doesNotMatch(source, /action=\{listError\.kind === 'not-ready' \? \(/);
+  // M8：列表列与详情都不过直出英文枚举——213 批升级 catalogStatusPresentation
+  // （已知生命周期 Tag+tone，未知枚举原文+tooltip）；详情仍走 label 纯文本（降噪）
+  // 深拆：列表列渲染在 resourceColumns.tsx，列断言读该模块源。
+  assert.match(cols, /const presentation = catalogStatusPresentation\(value\)/);
+  assert.match(cols, /catalogStatusPresentation/);
+  assert.match(source, /catalogStatusLabel\(detail\.resource\.catalogStatus\)/);
+});
+
+test('queued refresh modal close asks for confirmation instead of silently dropping tracking', () => {
+  // M10：QUEUED 关弹窗二次确认——RESET 后事件被丢弃、A2 自动刷新断链，必须明示
+  assert.match(source, /if \(progress\.status === 'QUEUED'\) \{/);
+  assert.match(source, /Modal\.confirm\(\{/);
+  assert.match(source, /关闭不等于取消，任务将在后台继续/);
+});
+
+test('refresh modal surfaces disconnect and disables cancel while offline', () => {
+  // M11：断连期进度不再冻在 RUNNING 无提示；取消按钮断连即时禁用并归因
+  assert.match(combinedSource, /连接已断开，进度暂停更新/);
+  assert.match(combinedSource, /连接已断开，无法发送取消请求/);
+  assert.match(combinedSource, /disabled=\{!socketConnected \|\| cancellingRefresh\}/);
+  assert.doesNotMatch(combinedSource, /<Button icon=\{<StopOutlined \/>\} danger onClick/);
+});
+
+test('drawer refresh action is honest about its global scope and live spinner', () => {
+  // M12：实际行为是全局 RESOURCE_REFRESH，文案不得暗示只扫关联来源；
+  // spinner 绑 refreshStarting（startResourceRefresh 唯一置位点）
+  assert.match(source, /\{INFRA_TERMS\.refreshSources\}（全局）/);
+  assert.match(source, /loading=\{refreshStarting === 'refresh'\}/);
+  assert.doesNotMatch(source, /重新扫描关联来源/);
+  assert.doesNotMatch(source, /loading=\{actionLoading === 'refresh'\}/);
+});
+
+test('structure tab renders ddl card with highlight copy and truncation notice', () => {
+  // 1.0.5 DDL 卡片：等宽高亮块 + 复制 + 截断标注 + PG 附加段
+  assert.match(source, /infra-ddl-card/);
+  assert.match(source, /sqlHighlightTokens/);
+  assert.match(source, /ddlTruncated/);
+  assert.match(source, /ddlSections/);
+  assert.match(styles, /\.infra-ddl-text/);
+});
+
+test('topic and index detail expose lazy definition tabs wired to new endpoints', () => {
+  // 1.0.5 定义区：TOPIC 配置 / INDEX mapping 懒加载（切到定义 Tab 才请求）
+  assert.match(source, /getInfrastructureTopicConfig/);
+  assert.match(source, /getInfrastructureIndexMapping/);
+  assert.match(source, /definitionText/);
+  assert.match(source, /'definition'/);
+});
+
+test('definition tab visibility driven by backend definitionKind capability (1.0.6)', () => {
+  // 1.0.6：定义 Tab 显隐改由后端 capabilities.definitionKind 能力位驱动——
+  // 前端不再硬猜 resourceType（ROCKETMQ TOPIC 无定义实现，出 Tab 即死 Tab）。
+  assert.match(source, /detail\.capabilities\?\.definitionKind/);
+  // 2026-09-01 三分路由：TOPIC_CONFIG→配置定义、CONSUMER_GROUP_DETAIL→消费组详情、
+  // 其余（INDEX_MAPPING）→Mapping & Settings（ES 定义 1.0.19 起含 settings，标签可见化）
+  assert.match(source, /definitionKind === 'TOPIC_CONFIG'[\s\S]{0,20}\? '配置定义'/);
+  assert.match(source, /definitionKind === 'CONSUMER_GROUP_DETAIL'[\s\S]{0,20}\? '消费组详情'/);
+  assert.match(source, /'Mapping & Settings'/);
+  // loadDefinition 按能力位路由到对应懒加载端点（三分）
+  assert.match(source, /definitionKind === 'TOPIC_CONFIG'[\s\S]{0,20}\? await getInfrastructureTopicConfig/);
+  assert.match(source, /definitionKind === 'CONSUMER_GROUP_DETAIL'/);
+  assert.match(source, /getInfrastructureConsumerGroupDetail/);
+  // 懒加载触发守卫同样走能力位（无能力位不发请求）
+  assert.match(source, /const definitionKind = detail\.capabilities\?\.definitionKind;\s*\n\s*if \(!definitionKind\)/);
+  // 旧的前端硬猜判定必须移除
+  assert.doesNotMatch(source, /isDefinitionType/);
+});
+
+test('detail overview and location cards render canonical labels (1.0.8)', () => {
+  // 可读性：详情概览与位置卡不再直出全大写枚举——资源类型/产品/Provider 走 label 函数
+  assert.match(source, /resourceTypeLabel\(detail\.resource\.resourceType\)/);
+  assert.match(source, /productTypeLabel\(detail\.resource\.productType\)/);
+  assert.match(source, /providerTypeLabel\(location\.providerType\)/);
+  // 列表产品列同译（与详情一致）；第三十三轮 width 字面量升级 widthOf 覆写
+  // 深拆：列表列在 resourceColumns.tsx，列断言读该模块源。
+  assert.match(cols, /title: '产品', dataIndex: 'productType', width: widthOf\(\{ key: 'productType', width: 120 \}, tablePrefs\.widths\)/);
+  // 二百四十四批：产品列接 HitSegments（结果内查找逐格 <mark>），标签仍走 label 函数。
+  // 坐标台（2026-11-13）：分类字段改文字（.infra-resource-kind），徽标只留给有状态的字段。
+  assert.match(cols, /<span className="infra-resource-kind"><HitSegments text=\{productTypeLabel\(value\)\}/);
+  // 动作禁用提示同因合并（同 blockReason 只念一遍）
+  assert.match(source, /disabledActionSummary\(actionAffordances\)/);
+  // 1.0.19：位置按真实物理位置归并（同位置多配置重复声明的聚合错误修复），prod 组排最前+生产徽标；
+  // 组内来源配置穷举，每配置独立查找连接（以生产为准，无 prod 用户自己选）
+  assert.match(source, /groupLocationsByPosition\(detail\.locations\)/);
+  // 213 批审计#2：生产身份徽标统一 EnvTag（琥珀），红线红只留给 error 语义
+  assert.match(source, /<EnvTag environment="prod" \/>/);
+  // 坐标台（2026-11-13）：环境徽标改由（可能折叠过的）环境集合渲染——同构族一次给全
+  assert.match(source, /<EnvTag key=\{env\} environment=\{env\} \/>/);
+  assert.doesNotMatch(source, /<Tag color="red">生产<\/Tag>/);
+  assert.match(source, /该位置被 \{group\.sources\.length\} 个连接配置声明，请选择要查看的配置/);
+});
+
+test('location cards compact coordinates and collapse long lists (1.0.9)', () => {
+  // 位置卡 Descriptions 两列化（920px 抽屉），无框软底（2026-11-12 去 bordered 网格）
+  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv">/);
+  assert.doesNotMatch(source, /<Descriptions bordered/);
+  assert.doesNotMatch(source, /label="Nacos 坐标">\{\[location\.group/);
+  // >4 处默认展示 3 处 + 展开/收起按钮；切换资源复位（1.0.19 起按归并组计数）
+  assert.match(source, /allLocationGroups\.length > 4/);
+  assert.match(source, /allLocationGroups\.slice\(0, 3\)/);
+  assert.match(source, /展开其余 \{hiddenLocationCount\} 处位置/);
+  assert.match(source, /收起位置列表/);
+  assert.match(source, /setLocationsExpanded\(false\);\s*\n\s*\}, \[detail\?\.resource\.resourceKey\]/);
+});
+
+test('database detail exposes contained tables and parent-database chip navigates (1.0.10)', () => {
+  // DATABASE 详情「包含表」：parentPath 精确过滤懒加载，表名链接直开表详情
+  // 2.0.53：加载器抽成 loadDatabaseTables（requestRef 作废竞态），失败独立成态给重试——
+  // 失败渲染成空区块会把"加载失败"伪装成"该库没有表"
+  assert.match(source, /parentPath: resourceName/);
+  assert.match(source, /loadDatabaseTables/);
+  assert.match(source, /databaseTablesError/);
+  assert.match(source, /该库的表清单加载失败/);
+  assert.match(source, /包含表/);
+  assert.match(source, /infra-database-table-link/);
+  assert.match(source, /查看全部 \{databaseTables\.total\.toLocaleString\(\)\} 张表/);
+  // 同名表跨产品去重（双源注册不重复念名，重名以 ×N 徽标 + tooltip 标注）
+  assert.match(source, /dedupeDatabaseTables\(databaseTables\.records\)/);
+  // 1.0.15：SCHEMA 详情同享「包含表」（PG 表的父级路径是 schema，库/schema 是 PG 筛选单位）
+  assert.match(source, /\['DATABASE', 'SCHEMA'\]\.includes\(detail\.resource\.resourceType\)/);
+  // 「所在库」chip 可点：唯一命中直开库详情，多命中退化为列表筛选；
+  // 2.0.53：键盘同权（role/tabIndex/Enter+Space）——它是进父库详情的唯一入口
+  assert.match(source, /openParentDatabase/);
+  assert.match(source, /resourceLocation\.label === '所在库'/);
+  assert.match(source, /resourceTypes: \['DATABASE'\]/);
+  assert.match(source, /infra-parent-db-link"[\s\S]{0,400}role="button"[\s\S]{0,400}tabIndex=\{0\}/);
+});
+
+test('table row keyboard opens detail only from the row itself (2.0.53)', () => {
+  // 行 onKeyDown 必须带 target 守卫：行内可聚焦子元素（复制资源名/查看定位/结构漂移 Tag）
+  // 的 Enter/Space 冒泡上来不能被劫持成开抽屉——此前 Tab 到复制钮回车，复制没执行
+  // 反而打开了详情抽屉
+  const rowHandler = source.match(/onKeyDown: \(event\) => \{[\s\S]{0,400}?openDetail\(record\)/);
+  assert.ok(rowHandler, '行 onKeyDown 处理器缺失');
+  assert.match(rowHandler[0], /event\.target !== event\.currentTarget/);
+  assert.match(rowHandler[0], /event\.key === 'Enter' \|\| event\.key === ' '/);
+});
+
+test('table detail offers sibling-tables chip and per-location connection lookup (1.0.14)', () => {
+  // 「同库表」chip：单库归属的表一步筛 parentPath+TABLE（URL 态 parent 同步）
+  assert.match(source, /parentPaths\[0\]\}/);
+  assert.match(source, /同库表/);
+  assert.match(source, /parentPath: databaseName/);
+  // 位置卡「查找连接」：位置级跳转（dataId 关键词由 crossModuleNav 承担）
+  assert.match(source, /buildResourceToConnectionUrl\(location\)/);
+});
+
+test('scan state table fills drawer width and duration reads with unit (1.0.10)', () => {
+  // 扫描状态表：scroll.x=720 已移除（抽屉 920 下右侧大片空白实测），「最近成功」自适应撑满
+  assert.doesNotMatch(source, /scroll=\{\{ x: 720 \}\}/);
+  // 耗时列头不背英文括号单位；213 批审计#11 进位格式（<1s=ms，≥1s=秒两位）；
+  // 214 批审计#13c 资源数/耗时列内归一化条形（复用面板 .infra-panel-bar 范式）
+  assert.match(source, /title: '耗时', dataIndex: 'durationMillis'/);
+  assert.match(source, /render: \(value: number \| null\) => scanBarCell\(value, scanDurationMax, formatDuration\(value\)\)/);
+  assert.match(source, /scanBarCell\(value, scanResourceMax,/);
+});
+
+test('detail overview uses two-column descriptions with name spanning full row (1.0.13)', () => {
+  // 发现位置概览与位置卡同为双列（比例统一）；资源名称长值 span=2 独占一行
+  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv">\s*\n\s*\{\/\* 资源名称长值/);
+  assert.match(source, /<Descriptions.Item label="资源名称" span=\{2\}>/);
+});
+
+test('search box surfaces a connection-config intent and links to the connection center', () => {
+  // 资源目录不收录 Nacos 连接配置；把 xxx.properties 打进资源搜索框时，必须点破意图
+  // 并给出「去连接中心查找」的直达路径，而不是让他撞 0 行空态。
+  // Task 14：输入草稿内化于 SearchBox，意图判定改钩已提交关键词（300ms 防抖后生效，
+  // 与检索同步），不再依赖页面自持 keywordInput 镜像。
+  const viewSource = fs.readFileSync(
+    path.resolve(here, '../src/features/resource-locator/resourceLocatorView.ts'),
+    'utf8',
+  );
+  assert.match(source, /detectSearchIntent\(query\.keyword\)/);
+  assert.match(source, /searchIntent\.kind === 'connection-config'/);
+  assert.match(source, /buildConnectionUrlQuery\(\{ keyword: \(query\.keyword \|\| ''\)\.trim\(\) \}\)/);
+  assert.match(source, /CONNECTIONS_PATH/);
+  assert.match(source, /连接配置去连接中心查找/);
+  // 意图判定是纯函数，住在 view 层，带配置后缀才触发
+  assert.match(viewSource, /export const detectSearchIntent/);
+  assert.match(viewSource, /CONNECTION_CONFIG_SUFFIXES/);
+});
+
+test('resource name row exposes an inline copy action for the full name (6.6 #4)', () => {
+  // 长资源名截断后 tooltip 有全名但不可复制——hover 出现内联复制钮，阻断行冒泡避免误开抽屉。
+  // 深拆：名称列在 resourceColumns.tsx，列内联复制断言读该模块源。
+  assert.match(cols, /aria-label=\{`复制资源名/);
+  assert.match(cols, /infra-resource-name-copy/);
+  assert.match(cols, /copySafeIdentifier\(name, '资源名'\)/);
+  assert.match(styles, /\.infra-resource-name-copy\s*\{/);
+  assert.match(styles, /\.infra-resource-name-cell:hover \.infra-resource-name-copy\s*\{/);
+});
+
+test('refresh actions are gated by the dedicated refresh permission (2.0.51)', () => {
+  // 刷新来源是服务级重动作（59k 目录全量重扫），服务端 HTTP/WS 均已收紧为
+  // infra:resource-locator:refresh（宿主仅授超级管理员）；前端同权限门控可见性。
+  assert.match(source, /const REFRESH_PERMISSION = 'infra:resource-locator:refresh'/);
+  // 所有刷新入口都挂 REFRESH_PERMISSION，不再借用 CONFIG_PERMISSION
+  assert.doesNotMatch(source, /permission=\{CONFIG_PERMISSION\}[^}]*刷新来源/);
+  const refreshEntries = source.match(/permission=\{REFRESH_PERMISSION\}/g) || [];
+  if (refreshEntries.length < 3) {
+    throw new Error(`expected >=3 REFRESH_PERMISSION entries, got ${refreshEntries.length}`);
+  }
+});
+
+test('notice banners render inside a height-reserved strip (2.0.51)', () => {
+  // 横幅出现/消失不得推动下方内容（刷新点击两次全页 reflow 终修）：
+  // 预留插槽常驻 min-height，gap 统一间距。
+  assert.match(source, /className="infra-notice-strip"/);
+  assert.match(styles, /\.infra-notice-strip\s*\{[\s\S]*?min-height:\s*30px/);
+  assert.match(styles, /\.infra-notice-strip > \*\s*\{/);
+  // 刷新任务在途抑制 not-ready 闪现（目录重转的瞬时缺口是刷新自身副作用）
+  assert.match(source, /longJobActive && listError\.kind === 'not-ready'/);
+});
+
+test('第三十三轮：资源页列宽拖拽上量——onHeaderCell 接线+widths 持久化+页域 CSS', () => {
+  // 与连接中心同构：列装配 widthOf 覆写 + onHeaderCell 工厂 + widths 进载荷
+  assert.match(source, /const resourceColumnResize = useCallback\(/);
+  // 深拆：列装配在 resourceColumns.tsx（widthOf 覆写/onHeaderCell 接线），断言读该模块源。
+  // 默认列宽合计 1330 < 1440 内容宽 1360：桌面整表一屏放下（此前 1580 永远横向滚、
+  // 「最近发现」默认不可见）；用户拖拽覆写仍走 tablePrefs.widths。
+  assert.match(cols, /width: widthOf\(\{ key: 'resourceName', width: 220 \}, tablePrefs\.widths\)/);
+  assert.match(cols, /onHeaderCell: \(\) => resourceColumnResize\('resourceType'/);
+  assert.match(source, /widths: next\.widths,/);
+  assert.match(source, /startColumnResize\(event, key, baseWidth\)/);
+  // 68 轮（2026-09-08 卡顿根治）：rc-virtual-list 每滚轮事件全量重渲 Body
+  // （6×CPU 实测 p95 180ms）——替换为窗口化渲染（原生滚动+窗口切片+占位行），
+  // 拖拽与窗口化并存前提不变。
+  assert.doesNotMatch(source, /virtual=\{/);
+  assert.match(source, /dataSource=\{windowedRecords\}/);
+  assert.match(source, /components=\{windowTbodyComponents\}/);
+  // 页域手柄 affordance CSS（styles 是按级联序拼接的切片字符串）
+  assert.ok(styles.includes('.infrastructure-resource-locator .ant-table-thead th[data-resizable]'));
+});
+
+test('第三十四轮：资源页恢复默认列宽入口（连接中心同款）', () => {
+  assert.match(source, /const resetColumnWidths = useCallback\(\(\) => \{/);
+  assert.match(source, /applyTablePrefs\(\{ \.\.\.tablePrefs, widths: undefined \}\)/);
+  assert.match(source, /tablePrefs\.widths && Object\.keys\(tablePrefs\.widths\)\.length \? \(/);
+  assert.match(source, /恢复默认列宽/);
+});
+
+test('第三十八轮：资源页抽屉宽度恢复默认——双击手柄（连接中心同款）', () => {
+  assert.match(source, /onDoubleClick=\{resetDrawerWidth\}/);
+  assert.match(source, /aria-label="拖拽调整抽屉宽度，双击恢复默认"/);
+});
+
+test('多源弹层展示 SPI 来源约定并可复制契约骨架', () => {
+  // 声明端点独立拉取，失败静默降级（单源/旧后端无 /sources）
+  assert.match(source, /getLocatorSources\(\)/);
+  assert.match(source, /catch\(\(\) => \{\}\)/);
+  assert.match(source, /sourceDescriptorById/);
+  // 摘要行：优先级/条目数/关键字模式与规则数；契约复制不带数据
+  assert.match(source, /infra-source-filter-meta/);
+  assert.match(source, /infra-source-filter-rule/);
+  assert.match(source, /descriptor\.contract/);
+  assert.match(source, /复制来源约定（不含数据）/);
+  assert.match(source, /SOURCE_KEYWORD_MODE_LABEL/);
+  assert.ok(styles.includes('.infra-source-filter-copy:hover'));
+});
+
+test('位置卡同构折叠：结构相同的多环境位置只渲染一次，并在环境行给全（2026-11-13）', () => {
+  // 跨环境部署时同一个表每个环境一张卡、只有环境/Region/实例不同——十几张卡读十几遍。
+  assert.match(source, /const locationShape = \(group: typeof allLocationGroups\[number\]\)/);
+  assert.match(source, /provider: group\.representative\.providerType/);
+  assert.match(source, /product: group\.representative\.productType/);
+  // 元数据（Nacos 坐标含 dataId）不得入签名——按文本替换环境前缀并不可靠
+  assert.match(source, /元数据（命名空间 \/ Nacos 坐标）刻意\*\*不入签名\*\*/);
+  assert.match(source, /const twins = visibleShapeGroups\.get\(locationShape\(group\)\) \?\? \[group\]/);
+  assert.match(source, /infra-location-twin-badge/);
+  assert.match(source, /同构 ×\{twins\.length\}/);
+  // 同构族只渲染一次（其余环境已并入头部徽标）
+  assert.match(source, /\.filter\(\(group, index, list\) => list\.findIndex\(\(candidate\) => \(/);
+  // 同构族里随环境变化的坐标值标记为「代表」
+  assert.match(source, /label=\{collapsed \? '代表 Region' : 'Region'\}/);
+  assert.match(source, /label=\{collapsed \? '代表实例' : '实例'\}/);
+});

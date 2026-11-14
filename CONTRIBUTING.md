@@ -1,0 +1,247 @@
+# 新增 starter 的约定
+
+本仓采用**并列目录、互不引用**：仓根没有 Maven pom，每个 starter 一个顶层目录、
+各自的 pom 直接继承 **Spring Boot 官方父 POM**（`spring-boot-starter-parent`，
+只从 Maven Central 解析）。任何人 clone 下来都能构建，不需要任何私有仓库。
+`_template/` 是**拷贝源**，不是父 pom。
+
+新增 starter = 拷 `_template/` 改名，然后遵守下面 7 条。
+
+## 1. 目录名 = artifactId
+
+坐标 `io.github.dengmeiluan.*`。目录 `foo-spring-boot-starter/` 对应 artifactId
+`foo-spring-boot-starter`。
+
+> 2026-11-13 此前是 `com.innodealing.*`（内部组织坐标）。开源第一件事就是把它换掉：
+> 一个公开项目用别人的组织域名做包名，等于把「这不是我的东西」写在每个 import 上。
+
+## 2. 库 jar 必须明确关掉 repackage
+
+`spring-boot-starter-parent` **不会**自动绑 `repackage`，所以默认已经是对的。但仍然
+显式写 `<skip>true</skip>` —— 这是**防呆**，不是修复：将来有人把父 POM 换成会绑
+repackage 的 BOM（内部 BOM、公司统一父 POM 都很常见），这条兜底还在。
+
+库 jar 一旦被 repackage，类会被塞进 `BOOT-INF/classes/`，变成可执行 fat jar —— 宿主
+`<dependency>` 引入后一个类都找不到。
+
+```xml
+<plugin>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-maven-plugin</artifactId>
+    <configuration>
+        <skip>true</skip>
+    </configuration>
+</plugin>
+```
+
+用 `<configuration><skip>` 而非按 execution id 关闭 —— 对所有 execution 生效，不依赖父 pom 的 id 命名。
+
+**自检**（写完必跑，别靠眼看 pom）：
+
+```bash
+unzip -l target/<artifactId>-<version>.jar | grep -c "BOOT-INF/"
+# 必须输出 0
+```
+
+## 3. 版本形态 `x.y.z.RELEASE`
+
+本仓历史版本形态，`2.0.100.RELEASE` 这类。**发布目标默认是内部 nexus thirdparty（保留）**，
+但 `pom.xml` 里用属性 `deploy.repository.*` 参数化，所以换地方不用改 pom：
+
+```bash
+# 发布到默认（内部 nexus thirdparty，~/.m2/settings.xml 里配 nexus server 凭据）
+mvn clean deploy
+
+# 发布到 GitHub Packages（开源分发）
+mvn clean deploy \
+  -Ddeploy.repository.id=github \
+  -Ddeploy.repository.name="GitHub Packages" \
+  -Ddeploy.repository.url=https://maven.pkg.github.com/<owner>/<repo>
+```
+
+**依赖解析与发布通道是分开的两件事**：`<repositories>` 不再声明任何私有仓库（依赖全来自
+Maven Central，`mvn test` / `install` 完全不碰 nexus）；`distributionManagement` 只在
+`mvn deploy` 时才被读取。开源的可用性由前者决定，内部发布能力由后者保留。
+
+`release` 与 `snapshot` 两个 repository 指向同一 url 是**有意**的：release-only
+仓库会拒收 SNAPSHOT，与其让上传时莫名 400，不如在两处都写清楚。
+
+## 4. 测试依赖的 version 由 BOM 仲裁
+
+父 POM 是 `spring-boot-starter-parent:2.7.18`，`spring-boot-test`、`assertj-core`、
+`h2`、`junit-jupiter` 的版本全部由它仲裁，**不写 version**。要写 version 的只有两类：
+
+1. 本仓刻意钉住的（例：`junit:junit:4.13.2`，以及 `h2.version=1.4.200` ——
+   H2 2.x 会改掉 SQL 执行探针的前提，见 `infrastructure-spring-boot-starter/pom.xml` 注释）；
+2. 宿主栈的**编译期**版本（见第 6 条，`provided`）。
+
+`spring-boot-test` 把 assertj 声明为 optional 不会传递，用 `ApplicationContextRunner`
+时编译期必须显式补 `assertj-core`。
+
+**Boot 2.7 的一个陷阱**：`spring-boot-starter-test` 从 Boot 2.4 起**不再自动带
+junit-vintage-engine**。用 JUnit 4 写的测试不会报错，只会**静默不执行**——测试数
+变少而全绿，是最危险的假绿。仓库里有 17 个 JUnit 4 测试类，所以 pom 显式声明了
+`junit-vintage-engine`（版本由 BOM 仲裁）。改测试框架时先数测试数。
+
+## 5. 显式声明 UTF-8
+
+javac 默认平台编码（Windows 上是 GBK），中文注释会乱码编译失败：
+
+```xml
+<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+<project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+```
+
+## 6. 宿主可能自带的栈用 `provided`
+
+凡宿主几乎必然自带的技术栈（ES、Kafka 等），依赖 scope 一律 `provided`，把版本决定权
+交回宿主。若 starter 也用 `compile` 声明，两套版本会被 Maven 就近原则**静默**裁决，
+错配只在运行时特定路径炸 —— 实案：`spring-data-elasticsearch 4.4.18` 配
+`elasticsearch 7.10.2` → `NoSuchFieldError: INDEX_CONTENT_TYPE`，且炸在**建出目标
+索引之后**，留下半拷贝。
+
+代价是 starter 从「引入即可用」变成「引入后需自备该栈」，README 必须写明。
+
+## 7. 自动配置用 `META-INF/spring.factories` 注册
+
+```
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+io.github.dengmeiluan.example.ExampleAutoConfiguration
+```
+
+不用 Boot 2.7+ 专有的 `META-INF/spring/...AutoConfiguration.imports` —— `spring.factories`
+在 Boot 2.3 / 2.7 都认，而接入方两个版本都有。
+
+## 8. 前端结构债：三类问题、五条纪律
+
+> console 连接页从 4k 行下来，一共下刀十余次。踩过的坑有一半不是「代码放错地方」，
+> 而是**同一件事被写了两次、写得还不一样**。本节把判据与修法固定下来，
+> 免得下一个加分支的人再漏第三次。
+
+### 先分清是哪一类
+
+| 症状 | 怎么发现 | 修法 | 用错修法的后果 |
+|---|---|---|---|
+| **执行体一字不差** | 找完全相同的语句序列 | 合并成一处 | —— |
+| **时机不同、动作相同** | 看同一动作在多处出现的原因 | 合并成**幂等**动作（先跑的那次生效） | 删一处 → 留窗口或留泄漏路径 |
+| **同义操作一处解释、一处不说** | 找相邻分支的做法差异 | 补齐 + 守卫写成**逐条遍历** | 只修那一条 → 下次加分支再漏 |
+
+### 三个真实案例（都在 `console/` 里，守卫可查）
+
+**① 执行体一字不差 → 合并**
+
+快照过期的清理（置过期态 / 清在途键 / 作废凭据 / 丢预检）原来写了两遍：
+「进入页面就过期」一遍、「挂着挂着到期」一遍，**字节级相同**。
+挂得越长越容易只改一处 → 变成「刚进页面是好的，挂着就漏了」这种**不对称 bug**。
+现在合并为 `useConnectionSnapshotExpiry` 的单一 `onExpired`
+（守卫 `connectionSnapshotExpiryContract.test.ts`）。
+
+**② 时机不同、动作相同 → 幂等**
+
+导出流程里两处作废**时机不同**：`download` 回调（文件落地立刻清）与 `finally`（任何结局都清）。
+看似重复，实则各有作用——只留 `finally` 会在文件落地到清理之间留窗口；
+只留 `download` 则失败路径不清。正确修法是**幂等动作**：
+
+```ts
+const dispose = () => { if (ref.current.disposed) return; ref.current.disposed = true; doIt(); };
+```
+
+（守卫 `connectionExportSecretDisposal.test.ts`）
+
+**③ 同义操作一处解释一处不说 → 补齐 + 逐条守卫**
+
+`runPreflight` 里两句相邻分支：快照同步失败**有提示**，冻结选择失效**静默关闭抽屉**。
+用户看到「点预检 → 抽屉开了 → 自己关掉 → 什么都没有」。
+注意：**这类 bug 会复发**——历史上「TTL 静默关闭预检」修过一次，当时只补了那一条路径。
+所以守卫必须**遍历所有实例**，而不是钉住刚修的那一个：
+
+```ts
+// 遍历每一处 setPreflightOpen(false)，其后必须有 messageApi.* 解释，否则列出违例行号
+```
+
+（守卫 `connectionPreflightCloseContract.test.ts`）
+
+### 前三条纪律
+
+1. **先钉行为，再改结构**：改调用点之前，先用测试把「现在到底是什么行为」写成表
+   （例：`connectionSecretInvalidationContract.test.ts` 的作废粒度表）。
+   表变了就是行为变更，必须单独评审，不能混在重构里过去。
+2. **调用点要说「为什么」，不要只说「做什么」**：`refreshList()` ×8 里有 4 种不同原因，
+   读代码看不出来。改成 `invalidateForReload()` / `invalidateForFilterChange()` 之后，
+   任何人读调用点都能一眼看到意图——**这是后来发现重复的前提**。
+3. **守卫自己也会说谎**：本项目已经栽过四次——越界读取相邻接口、漏读 ES6 简写字段、
+   把注释里的词算成实现、正则抓不全 JSX 属性。守卫红了先怀疑守卫的读取口径，
+   确认是产品问题时再改产品；**但不要为了让守卫变绿而放宽断言**——
+   要把断言从「形状」纠正回「它真正要保护的事实」（例：`discardPreflight…` 出现 2 次
+   → 1 次 + 钩子里两条路径共用回调）。
+
+### 第四条纪律：绿的守卫不算证据，**破坏它就红**才算
+
+有了前三条，仍会漏掉最坏的一种：**守卫根本没在守**。它一直绿，因为它的判定条件恰好
+总能成立——你只有在故意破坏一次时才发现。
+
+所以本仓把「反向验证」做成常规测试：`guardsBite.test.ts` 对 10 条关键守卫各施加一次
+**语义破坏**（删短路、改文案、去掉阻断、塞回 `scroll.y`、改回 `any`、改文档里的文件名…），
+断言对应守卫**必须变红**，然后字节级还原。
+
+它自己踩过的坑也值得记：
+- **`NODE_TEST_CONTEXT` 会让子进程「假绿」**：测试本身跑在 `node --test` 里，该环境变量被
+  子进程继承后，子进程按测试子进程协议运行、不用退出码表达失败，于是 `execFileSync`
+  永远看不到失败——表现是「明明破坏了，守卫仍然绿」。剥掉该变量才看得到真实结果。
+- **路径算错会伪装成「守卫没生效」**：`join(ROOT, 绝对路径)` 会拼出畸形路径，
+  报 `ENOENT` 又被当成「子进程失败」判成通过。
+- **找不到破坏点必须直接失败**，不能跳过：那意味着重构后这条自检已不覆盖该文件，
+  自检本身失效了。
+
+### 第五条纪律：**读源码的测试证明不了「页面能打开」**
+
+2026-11-14 的教训，代价最高的一次：
+
+连接页**整页白屏**（`rootChildren=0`、`bodyText=""`），根因是 React #185
+（Maximum update depth exceeded）——`messageApi`、`navigate`、内联对象字面量
+这些**每次渲染都换引用**的值进了 `useMemo` / `useCallback` 依赖数组，形成
+`render → setState → render` 无限循环。
+
+**当时仓库里有 1059 个前端测试，全部通过。** 因为它们全部读源码文本：
+
+| 当时的验证手段 | 为什么对白屏完全失明 |
+|---|---|
+| 1059 个契约测试 | 只 `readFileSync` + 正则匹配，**没有一个执行组件** |
+| 36 张设计实拍 | 白屏也能**成功产出**一张空白 PNG，退出码还是 0 |
+| 几何断言（row=64px / overflow=0） | 在空页面上恰好都成立 |
+| `vite build` | 编译通过，运行时才炸 |
+| 干净 clone 全量测试 | 跑的是 node 测试，不渲染页面 |
+
+**「截图脚本退出码 0」不等于「页面渲染正常」** —— 一张全白的 PNG 和一张正常的
+PNG 在退出码上没有任何区别。这是本仓最贵的一次验证盲区。
+
+补救：`console/scripts/verify-pages-render.mjs`（`npm run verify:pages-render`）
+真开 Chrome，对六个路由各断言 6 项：URL 落在被测路由上、root 有子元素、有可见文本、
+关键面板节点存在、**存在有实际面积的元素**、无运行时异常。36 项全绿才算过。
+
+它自己也踩过一次坑，值得同记：第一版把路由写成 `#/resources`、`#/links`（凭中文名臆测），
+实际是 `#/resource-locator`、`#/platform-links`。hash 落到未知路由后被 ConsoleApp
+回退到连接页，于是「有内容/有文本/无异常」三条全绿，**测的却是另一个页面**。
+所以现在第一条断言就是「URL 必须落在被测路由上」。
+
+由此得到一条可直接套用的判据：
+
+> **凡「用户能看见」的东西，守卫必须真的看一眼。**
+> 编译通过、类型通过、源码匹配通过，都不构成「它能显示」的证据。
+
+## 发布
+
+```bash
+cd <starter-目录>
+mvn clean deploy
+```
+
+自带全量测试。上传后核字节 —— 查刚打出的产物，确认你改的类/资源真在里面：
+
+```bash
+unzip -l target/<artifactId>-<version>.jar | grep <你改的类或资源>
+```
+
+也可核本地仓里的副本。**注意本地仓不一定在 `~/.m2/repository`** —— 以
+`~/.m2/settings.xml` 的 `<localRepository>` 为准；`~/.m2/repository` 常是过期残留，
+拿它核字节会误判「字节没更新」。

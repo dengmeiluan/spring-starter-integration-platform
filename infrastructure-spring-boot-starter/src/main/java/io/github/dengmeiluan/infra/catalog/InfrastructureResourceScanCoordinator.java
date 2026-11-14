@@ -1,0 +1,694 @@
+package io.github.dengmeiluan.infra.catalog;
+
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.scanner.InfrastructureScanProgress;
+import io.github.dengmeiluan.infra.scanner.InfrastructureResourceScanner;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import javax.annotation.PreDestroy;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+@Component
+public class InfrastructureResourceScanCoordinator {
+    private static final Logger log = LoggerFactory.getLogger(
+            InfrastructureResourceScanCoordinator.class);
+    private final InfrastructureResourceScannerRegistry scannerRegistry;
+    private final InfrastructureResourceCatalogService catalogService;
+    private final ThreadPoolExecutor executor;
+    private final Clock clock;
+    private final long timeoutMillis;
+    private final ConcurrentHashMap<String, Object> inFlight = new ConcurrentHashMap<>();
+    /**
+     * Task 11：连接→资源关联计数的重算挂点。两者都可空（旧 5 参构造 = 跳过重算，
+     * 行为与历史一致），Spring 装配路径上一定非空。
+     */
+    private final InfrastructureCatalogRuntime runtime;
+    private final InfraConnectionResourceCountMaintainer resourceCountMaintainer;
+    /**
+     * 2026-09-15 GC 治理·统一批次复用缓存：sourceKey → 最近一次 SUCCESS 批次 + 时间。
+     * TTL 内直接复用上轮批次（跳过 scanner.scan + reconcile），全扫描器一处生效——
+     * DB/ES 内部还有更细的签名跳过，但协调器层先拦截可再省一轮连接+探针。
+     * 上限 256 源防膨胀（超出整体清空退回一轮全量）。
+     */
+    private final ConcurrentHashMap<String, CachedScanBatch> batchReuseCache =
+            new ConcurrentHashMap<>();
+    private final long batchReuseTtlSeconds;
+    private static final int BATCH_REUSE_CACHE_MAX = 256;
+
+    @Autowired
+    public InfrastructureResourceScanCoordinator(
+            InfrastructureResourceScannerRegistry scannerRegistry,
+            InfrastructureResourceCatalogService catalogService,
+            InfrastructureModuleProperties properties,
+            Clock clock,
+            InfrastructureCatalogRuntime runtime,
+            InfraConnectionResourceCountMaintainer resourceCountMaintainer) {
+        this(scannerRegistry, catalogService, createExecutor(workerCount(properties)),
+                clock, timeoutMillis(properties), runtime, resourceCountMaintainer,
+                properties.getResourceCatalog() == null
+                        ? 1800 : properties.getResourceCatalog()
+                                .getScanStructureSkipTtlSeconds());
+    }
+
+    InfrastructureResourceScanCoordinator(
+            InfrastructureResourceScannerRegistry scannerRegistry,
+            InfrastructureResourceCatalogService catalogService,
+            ThreadPoolExecutor executor,
+            Clock clock,
+            long timeoutMillis,
+            InfrastructureCatalogRuntime runtime,
+            InfraConnectionResourceCountMaintainer resourceCountMaintainer,
+            long batchReuseTtlSeconds) {
+        if (scannerRegistry == null || catalogService == null || executor == null || clock == null) {
+            throw new IllegalArgumentException("Infrastructure scan dependencies are required");
+        }
+        if (timeoutMillis <= 0L) {
+            throw new IllegalArgumentException("Infrastructure scan timeout must be positive");
+        }
+        this.scannerRegistry = scannerRegistry;
+        this.catalogService = catalogService;
+        this.executor = executor;
+        this.clock = clock;
+        this.timeoutMillis = timeoutMillis;
+        this.runtime = runtime;
+        this.resourceCountMaintainer = resourceCountMaintainer;
+        this.batchReuseTtlSeconds = batchReuseTtlSeconds;
+    }
+
+    /**
+     * 历史 4 参构造保留：本类是 starter 里的公开类型，宿主可能直接 new。
+     * 缺失计数依赖时跳过重算，行为与 Task 11 之前一致。
+     */
+    public InfrastructureResourceScanCoordinator(
+            InfrastructureResourceScannerRegistry scannerRegistry,
+            InfrastructureResourceCatalogService catalogService,
+            InfrastructureModuleProperties properties,
+            Clock clock) {
+        this(scannerRegistry, catalogService, properties, clock, null, null);
+    }
+
+    InfrastructureResourceScanCoordinator(
+            InfrastructureResourceScannerRegistry scannerRegistry,
+            InfrastructureResourceCatalogService catalogService,
+            ThreadPoolExecutor executor,
+            Clock clock,
+            long timeoutMillis) {
+        this(scannerRegistry, catalogService, executor, clock, timeoutMillis, null, null);
+    }
+
+    InfrastructureResourceScanCoordinator(
+            InfrastructureResourceScannerRegistry scannerRegistry,
+            InfrastructureResourceCatalogService catalogService,
+            ThreadPoolExecutor executor,
+            Clock clock,
+            long timeoutMillis,
+            InfrastructureCatalogRuntime runtime,
+            InfraConnectionResourceCountMaintainer resourceCountMaintainer) {
+        if (scannerRegistry == null || catalogService == null || executor == null || clock == null) {
+            throw new IllegalArgumentException("Infrastructure scan dependencies are required");
+        }
+        if (timeoutMillis <= 0L) {
+            throw new IllegalArgumentException("Infrastructure scan timeout must be positive");
+        }
+        this.scannerRegistry = scannerRegistry;
+        this.catalogService = catalogService;
+        this.executor = executor;
+        this.clock = clock;
+        this.timeoutMillis = timeoutMillis;
+        this.runtime = runtime;
+        this.resourceCountMaintainer = resourceCountMaintainer;
+        this.batchReuseTtlSeconds = 0;
+    }
+
+    public InfrastructureScanBatch scanAndReconcile(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requestedResourceTypes) {
+        return scanAndReconcile(source, requestedResourceTypes, ignored -> { });
+    }
+
+    /**
+     * 2026-09-01 单资源刷新：全源拉取后按资源名过滤，只 reconcile 目标行——
+     * 「资源本身单刷新」的轻量通道（拉取一次 _cat/系统目录，落库只动该行），
+     * 避免全局重扫牵一发动全身。name 为 null 等价于全量 reconcile。
+     */
+    public InfrastructureScanBatch scanAndReconcileSingle(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requestedResourceTypes,
+            String resourceNameFilter) {
+        InfrastructureScanBatch batch = scanAndReconcile(source, requestedResourceTypes);
+        if (resourceNameFilter == null || batch == null
+                || batch.getStatus() != InfrastructureScanStatus.SUCCESS) {
+            return batch;
+        }
+        java.util.List<ScannedInfrastructureResource> filtered = new java.util.ArrayList<>();
+        for (ScannedInfrastructureResource resource : batch.getResources()) {
+            if (resourceNameFilter.equals(resource.getResourceName())) {
+                filtered.add(resource);
+            }
+        }
+        return InfrastructureScanBatch.builder()
+                .status(batch.getStatus())
+                .resources(filtered)
+                .errorCode(null)
+                .errorSummary(null)
+                .attemptedAt(batch.getAttemptedAt())
+                .durationMillis(batch.getDurationMillis())
+                .build();
+    }
+
+    public InfrastructureScanBatch scanAndReconcile(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requestedResourceTypes,
+            Consumer<InfrastructureScanProgress> progressObserver) {
+        Instant attemptedAt = clock.instant();
+        Consumer<InfrastructureScanProgress> observer = progressObserver == null
+                ? ignored -> { } : progressObserver;
+        InfrastructureCatalogErrorCode inputError = validateSource(source);
+        Set<InfrastructureResourceType> requested = immutableRequested(requestedResourceTypes);
+        if (inputError != null) {
+            return InfrastructureScanBatch.failed(inputError, attemptedAt);
+        }
+        Object token = new Object();
+        if (inFlight.putIfAbsent(source.getSourceKey(), token) != null) {
+            InfrastructureScanBatch batch = InfrastructureScanBatch.failed(
+                    InfrastructureCatalogErrorCode.SOURCE_BUSY, attemptedAt);
+            catalogService.reconcile(source, batch);
+            return batch;
+        }
+        // 2026-09-15 GC 治理·统一批次复用：TTL 内上轮 SUCCESS → 直接返回缓存批次，
+        // 跳过 scanner.scan（连接+枚举+关闭）与 reconcile（同数据重写无意义），
+        // catalog 保留上轮数据（正确：数据未变）。全扫描器统一生效。
+        CachedScanBatch cachedBatch = reuseCacheGet(source);
+        if (cachedBatch != null) {
+            log.info("[SCAN-REUSE] hit sourceKey={} resources={} ageSeconds={} ttlSeconds={}",
+                    source.getSourceKey(), cachedBatch.batch.getResources().size(),
+                    Duration.between(cachedBatch.cachedAt, clock.instant()).getSeconds(),
+                    batchReuseTtlSeconds);
+            // 2026-09-18 修正：命中路径此前直接 return，漏清 inFlight token——该源
+            // 后续所有扫描永久 SOURCE_BUSY（一直被 TTL 死代码掩盖，TTL 生效后即暴露）。
+            inFlight.remove(source.getSourceKey(), token);
+            return cachedBatch.batch;
+        }
+        OperationState operation = new OperationState();
+        try {
+            InfrastructureScanBatch batch = executeScan(
+                    source, requested, attemptedAt, token, operation, observer);
+            int resourceCount = batch.getResources().size();
+            observer.accept(new InfrastructureScanProgress(
+                    "RECONCILE_CATALOG", "RUNNING", 0, resourceCount));
+            catalogService.reconcile(source, batch);
+            observer.accept(new InfrastructureScanProgress(
+                    "RECONCILE_CATALOG", "COMPLETED",
+                    resourceCount, resourceCount));
+            // Task 11：连接→资源关联计数重算，**刻意放在 reconcile 返回之后**。
+            // reconcile 是 @Transactional；挂进去的话一次计数失败会连坐回滚整批资源
+            // 落库，把「抽屉少一个数字」放大成「这次扫描白扫」——失效放大方向反了
+            // （Task 6 在 facet 上踩过，Task 8b 在统一搜索文档上做过同款判断）。
+            // 维护方自身永不上抛；这里再兜一层，是不让本类依赖别人守约。
+            refreshResourceCountsQuietly(source);
+            cacheBatchReuse(source, batch);
+            return batch;
+        } catch (RuntimeException exception) {
+            log.error("[SCAN-RECONCILE] failed sourceKey={} type={} msg={}",
+                    source == null ? "null" : source.getSourceKey(),
+                    exception.getClass().getSimpleName(),
+                    exception.getMessage(), exception);
+            throw exception;
+        } finally {
+            reconciliationFinished(source.getSourceKey(), token, operation);
+        }
+    }
+
+    /** 统一批次复用的缓存 key。 */
+    private static String reuseKey(InfrastructureSource source) {
+        return source.getSourceKey() + '\u0000' + source.getProductType().name();
+    }
+
+    private CachedScanBatch reuseCacheGet(InfrastructureSource source) {
+        if (batchReuseTtlSeconds <= 0) {
+            return null;
+        }
+        CachedScanBatch cached = batchReuseCache.get(reuseKey(source));
+        if (cached == null) {
+            return null;
+        }
+        // 2026-09-18 修正：接入 TTL 判定（原 withinReuseTtl 为死代码，条目一旦入缓存
+        // 就永久复用直到重启/256 上限清空，数据停在首轮）。过期条目移除并重扫。
+        if (!withinReuseTtl(cached)) {
+            batchReuseCache.remove(reuseKey(source), cached);
+            return null;
+        }
+        return cached;
+    }
+
+    private boolean withinReuseTtl(CachedScanBatch cached) {
+        long ageSeconds = Duration.between(cached.cachedAt, clock.instant()).getSeconds();
+        return ageSeconds <= batchReuseTtlSeconds;
+    }
+
+    private void cacheBatchReuse(InfrastructureSource source, InfrastructureScanBatch batch) {
+        if (batchReuseTtlSeconds <= 0) {
+            return;
+        }
+        // 2026-09-18 修正：仅缓存 SUCCESS（与本字段注释一致）。失败批次一旦入缓存，
+        // 坏源直到重启都不再重试、数据永久陈旧；失败源的重试节奏由 T14 退避在
+        // 调度器侧压制，协调器必须放行下一轮真实扫描。
+        if (batch.getStatus() != InfrastructureScanStatus.SUCCESS) {
+            return;
+        }
+        if (batchReuseCache.size() >= BATCH_REUSE_CACHE_MAX) {
+            batchReuseCache.clear();
+        }
+        batchReuseCache.put(reuseKey(source),
+                new CachedScanBatch(batch, clock.instant()));
+    }
+
+    /** 统一批次复用缓存条目：仅最近一次 SUCCESS 批次（全扫描器统一生效）。 */
+    private static final class CachedScanBatch {
+        final InfrastructureScanBatch batch;
+        final Instant cachedAt;
+
+        CachedScanBatch(InfrastructureScanBatch batch, Instant cachedAt) {
+            this.batch = batch;
+            this.cachedAt = cachedAt;
+        }
+    }
+
+    /**
+     * 重算本次对账涉及的那一个源的归属资源计数（V14 物化表）。
+     *
+     * <p>一次扫描就是一个源，所以受影响的 key 集合恒为单元素。</p>
+     *
+     * <p>未装配（旧 5 参构造）时跳过，行为与历史一致。维护方的契约是永不上抛，
+     * 这里的 catch 是<b>不依赖别人守约</b>——计数是抽屉里的一个数字，
+     * 没有任何主干读路径依赖它，它绝不该让一次成功的扫描变成失败。</p>
+     */
+    private void refreshResourceCountsQuietly(InfrastructureSource source) {
+        if (resourceCountMaintainer == null || runtime == null || source == null) {
+            return;
+        }
+        try {
+            resourceCountMaintainer.refreshQuietly(runtime.origin(),
+                    Collections.singletonList(source.getSourceKey()));
+        } catch (RuntimeException failure) {
+            log.warn("[SCAN-RECONCILE] 连接资源计数重算异常，已降级跳过 sourceKey={} msg={}",
+                    source.getSourceKey(), failure.getMessage(), failure);
+        }
+    }
+
+    public InfrastructureVerificationResult verify(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            InfrastructureVerifyScope scope) {
+        Instant attemptedAt = clock.instant();
+        InfrastructureCatalogErrorCode inputError = validateVerification(source, target, scope);
+        if (inputError != null) {
+            return verificationFailure(source, target, inputError, attemptedAt);
+        }
+        if (!supportsExactRoute(source, target)) {
+            return verificationFailure(source, target,
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED, attemptedAt);
+        }
+        return executeVerification(source, target, scope, attemptedAt);
+    }
+
+    @PreDestroy
+    void shutdown() {
+        executor.shutdownNow();
+    }
+
+    private InfrastructureScanBatch executeScan(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requested,
+            Instant attemptedAt,
+            Object token,
+            OperationState operation,
+            Consumer<InfrastructureScanProgress> progressObserver) {
+        Future<InfrastructureScanBatch> future;
+        try {
+            future = executor.submit(() -> {
+                try {
+                    if (!operation.begin()) {
+                        return InfrastructureScanBatch.failed(
+                                InfrastructureCatalogErrorCode.SOURCE_TIMEOUT, attemptedAt);
+                    }
+                    InfrastructureResourceScanner scanner =
+                            scannerRegistry.require(source.getProductType());
+                    Set<InfrastructureResourceType> effective =
+                            intersectSupported(scanner, source.getProductType(), requested);
+                    if (effective.isEmpty()) {
+                        // 请求的类型全部超出 scanner 能力（如只问 MySQL 要 SCHEMA）——
+                        // 真正的非法请求，快速失败，不调用 scanner。
+                        return InfrastructureScanBatch.failed(
+                                InfrastructureCatalogErrorCode.INVALID_REQUEST, attemptedAt);
+                    }
+                    return scanner.scan(source, effective, progressObserver);
+                } finally {
+                    workerFinished(source.getSourceKey(), token, operation);
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            workerFinished(source.getSourceKey(), token, operation);
+            return InfrastructureScanBatch.failed(
+                    InfrastructureCatalogErrorCode.SOURCE_BUSY, attemptedAt);
+        }
+        try {
+            InfrastructureScanBatch result = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            return result == null
+                    ? InfrastructureScanBatch.failed(
+                    InfrastructureCatalogErrorCode.INTERNAL_ERROR, attemptedAt)
+                    : result;
+        } catch (TimeoutException exception) {
+            // 缺陷 A 收窄：超时点先读状态再取消——任务从未 begin（QUEUED 全程）说明它
+            // 在有界池队列里排完了整个超时窗口，是「系统繁忙」SOURCE_BUSY；已开始执行
+            // 的超时才是扫描/源端超时 SOURCE_TIMEOUT。
+            InfrastructureCatalogErrorCode timeoutCode = timeoutErrorCode(operation);
+            cancelScan(future, operation, source.getSourceKey(), token);
+            return InfrastructureScanBatch.failed(timeoutCode, attemptedAt);
+        } catch (InterruptedException exception) {
+            cancelScan(future, operation, source.getSourceKey(), token);
+            Thread.currentThread().interrupt();
+            return InfrastructureScanBatch.failed(
+                    InfrastructureCatalogErrorCode.INTERNAL_ERROR, attemptedAt);
+        } catch (CancellationException exception) {
+            InfrastructureCatalogErrorCode timeoutCode = timeoutErrorCode(operation);
+            cancelScan(future, operation, source.getSourceKey(), token);
+            return InfrastructureScanBatch.failed(timeoutCode, attemptedAt);
+        } catch (ExecutionException exception) {
+            return InfrastructureScanBatch.failed(errorCode(exception.getCause()), attemptedAt);
+        }
+    }
+
+    private static InfrastructureCatalogErrorCode timeoutErrorCode(OperationState operation) {
+        return operation.neverStarted()
+                ? InfrastructureCatalogErrorCode.SOURCE_BUSY
+                : InfrastructureCatalogErrorCode.SOURCE_TIMEOUT;
+    }
+
+    /**
+     * 请求类型集与 scanner 声明能力集求交集（缺陷 G 修复）。scheduler/手动刷新对全部数据库
+     * 产品发「最大请求」（含 SCHEMA），而 MySQL 系 scanner 不含 SCHEMA——不在此处收口，
+     * scanner 契约校验会抛 INVALID_REQUEST 且 scan() 上半段无 catch，整轮静默零收录。
+     * scanner 未声明能力（返回 null）时原样透传，由 scan() 自身契约校验兜底。
+     */
+    private static Set<InfrastructureResourceType> intersectSupported(
+            InfrastructureResourceScanner scanner,
+            InfrastructureProductType productType,
+            Set<InfrastructureResourceType> requested) {
+        Set<InfrastructureResourceType> supported = scanner.supportedResourceTypes(productType);
+        if (supported == null) {
+            return requested;
+        }
+        Set<InfrastructureResourceType> effective = EnumSet.noneOf(InfrastructureResourceType.class);
+        for (InfrastructureResourceType type : requested) {
+            if (type != null && supported.contains(type)) {
+                effective.add(type);
+            }
+        }
+        return effective;
+    }
+
+    private InfrastructureVerificationResult executeVerification(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            InfrastructureVerifyScope scope,
+            Instant attemptedAt) {
+        Object token = new Object();
+        if (inFlight.putIfAbsent(source.getSourceKey(), token) != null) {
+            return verificationFailure(source, target,
+                    InfrastructureCatalogErrorCode.SOURCE_BUSY, attemptedAt);
+        }
+        OperationState operation = new OperationState();
+        Future<InfrastructureVerificationResult> future;
+        try {
+            future = executor.submit(() -> {
+                if (!operation.begin()) {
+                    return verificationFailure(source, target,
+                            InfrastructureCatalogErrorCode.SOURCE_TIMEOUT, attemptedAt);
+                }
+                try {
+                    InfrastructureResourceScanner scanner =
+                            scannerRegistry.require(source.getProductType());
+                    return scanner.verify(source, target, scope);
+                } finally {
+                    inFlight.remove(source.getSourceKey(), token);
+                }
+            });
+        } catch (RejectedExecutionException exception) {
+            inFlight.remove(source.getSourceKey(), token);
+            return verificationFailure(source, target,
+                    InfrastructureCatalogErrorCode.SOURCE_BUSY, attemptedAt);
+        }
+        try {
+            InfrastructureVerificationResult result =
+                    future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            return result == null
+                    ? verificationFailure(source, target,
+                    InfrastructureCatalogErrorCode.INTERNAL_ERROR, attemptedAt)
+                    : result;
+        } catch (TimeoutException exception) {
+            InfrastructureCatalogErrorCode timeoutCode = timeoutErrorCode(operation);
+            cancelVerification(future, operation, source.getSourceKey(), token);
+            return verificationFailure(source, target, timeoutCode, attemptedAt);
+        } catch (InterruptedException exception) {
+            cancelVerification(future, operation, source.getSourceKey(), token);
+            Thread.currentThread().interrupt();
+            return verificationFailure(source, target,
+                    InfrastructureCatalogErrorCode.INTERNAL_ERROR, attemptedAt);
+        } catch (CancellationException exception) {
+            InfrastructureCatalogErrorCode timeoutCode = timeoutErrorCode(operation);
+            cancelVerification(future, operation, source.getSourceKey(), token);
+            return verificationFailure(source, target, timeoutCode, attemptedAt);
+        } catch (ExecutionException exception) {
+            return verificationFailure(source, target,
+                    errorCode(exception.getCause()), attemptedAt);
+        }
+    }
+
+    private void cancelScan(
+            Future<?> future,
+            OperationState operation,
+            String sourceKey,
+            Object token) {
+        boolean cancelledBeforeStart = operation.cancelBeforeStart();
+        future.cancel(true);
+        if (cancelledBeforeStart) {
+            workerFinished(sourceKey, token, operation);
+        }
+    }
+
+    private void cancelVerification(
+            Future<?> future,
+            OperationState operation,
+            String sourceKey,
+            Object token) {
+        boolean cancelledBeforeStart = operation.cancelBeforeStart();
+        future.cancel(true);
+        if (cancelledBeforeStart) {
+            inFlight.remove(sourceKey, token);
+        }
+    }
+
+    private void workerFinished(
+            String sourceKey,
+            Object token,
+            OperationState operation) {
+        if (operation.markWorkerFinished()) {
+            inFlight.remove(sourceKey, token);
+        }
+    }
+
+    private void reconciliationFinished(
+            String sourceKey,
+            Object token,
+            OperationState operation) {
+        if (operation.markReconciliationFinished()) {
+            inFlight.remove(sourceKey, token);
+        }
+    }
+
+    private InfrastructureVerificationResult verificationFailure(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            InfrastructureCatalogErrorCode errorCode,
+            Instant attemptedAt) {
+        return InfrastructureVerificationResult.builder()
+                .status(InfrastructureVerificationStatus.FAILED)
+                .sourceKey(source == null ? null : source.getSourceKey())
+                .resourceKey(target == null ? null : target.getResourceKey())
+                .errorCode(errorCode)
+                .attemptedAt(attemptedAt)
+                .durationMillis(elapsed(attemptedAt))
+                .build();
+    }
+
+    private long elapsed(Instant attemptedAt) {
+        try {
+            return Math.max(0L, Duration.between(attemptedAt, clock.instant()).toMillis());
+        } catch (DateTimeException | ArithmeticException exception) {
+            return 0L;
+        }
+    }
+
+    private static InfrastructureCatalogErrorCode validateSource(InfrastructureSource source) {
+        if (source == null || blank(source.getSourceKey()) || source.getProductType() == null
+                || source.getProviderType() == null) {
+            return InfrastructureCatalogErrorCode.INVALID_REQUEST;
+        }
+        return null;
+    }
+
+    private static InfrastructureCatalogErrorCode validateVerification(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            InfrastructureVerifyScope scope) {
+        InfrastructureCatalogErrorCode sourceError = validateSource(source);
+        if (sourceError != null) {
+            return sourceError;
+        }
+        if (target == null || target.getProductType() == null
+                || target.getProductType() != source.getProductType()
+                || target.getResourceType() == null || blank(target.getResourceName())
+                || scope == null) {
+            return InfrastructureCatalogErrorCode.INVALID_REQUEST;
+        }
+        return null;
+    }
+
+    private static Set<InfrastructureResourceType> immutableRequested(
+            Set<InfrastructureResourceType> requested) {
+        if (requested == null || requested.isEmpty() || requested.contains(null)) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.INVALID_REQUEST);
+        }
+        return Collections.unmodifiableSet(EnumSet.copyOf(requested));
+    }
+
+    private static boolean supportsExactRoute(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target) {
+        InfrastructureProductType product = source.getProductType();
+        if (source.getProviderType() == InfrastructureProviderType.ALIYUN) {
+            if (product == InfrastructureProductType.RDS
+                    || product == InfrastructureProductType.POLARDB
+                    || product == InfrastructureProductType.ELASTICSEARCH
+                    || product == InfrastructureProductType.REDIS) {
+                return target.getResourceType() == InfrastructureResourceType.INSTANCE;
+            }
+            return product == InfrastructureProductType.KAFKA
+                    || product == InfrastructureProductType.ROCKETMQ;
+        }
+        return source.getProviderType() == InfrastructureProviderType.NACOS
+                && (product == InfrastructureProductType.MYSQL
+                || product == InfrastructureProductType.POSTGRESQL
+                || product == InfrastructureProductType.POLARDB_MYSQL
+                || product == InfrastructureProductType.POLARDB_POSTGRESQL);
+    }
+
+    private static InfrastructureCatalogErrorCode errorCode(Throwable throwable) {
+        if (throwable instanceof InfrastructureCatalogException) {
+            InfrastructureCatalogErrorCode errorCode =
+                    ((InfrastructureCatalogException) throwable).getErrorCode();
+            return errorCode == null
+                    ? InfrastructureCatalogErrorCode.INTERNAL_ERROR : errorCode;
+        }
+        return InfrastructureCatalogErrorCode.INTERNAL_ERROR;
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    private static int workerCount(InfrastructureModuleProperties properties) {
+        if (properties == null || properties.getResourceCatalog() == null) {
+            throw new IllegalArgumentException("Infrastructure properties are required");
+        }
+        return Math.max(1, properties.getResourceCatalog().getMaxConcurrentSources());
+    }
+
+    private static long timeoutMillis(InfrastructureModuleProperties properties) {
+        if (properties == null || properties.getResourceCatalog() == null) {
+            throw new IllegalArgumentException("Infrastructure properties are required");
+        }
+        return TimeUnit.SECONDS.toMillis(Math.max(
+                1, properties.getResourceCatalog().getScanTimeoutSeconds()));
+    }
+
+    private static ThreadPoolExecutor createExecutor(int workers) {
+        return new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(workers), new ScanThreadFactory(),
+                new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    private static final class ScanThreadFactory implements ThreadFactory {
+        private final AtomicInteger sequence = new AtomicInteger();
+
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable,
+                    "infrastructure-scan-" + sequence.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        }
+    }
+
+    private static final class OperationState {
+        private static final int QUEUED = 0;
+        private static final int RUNNING = 1;
+        private static final int CANCELLED_BEFORE_START = 2;
+
+        private final AtomicInteger state = new AtomicInteger(QUEUED);
+        private boolean workerFinished;
+        private boolean reconciliationFinished;
+
+        private boolean begin() {
+            return state.compareAndSet(QUEUED, RUNNING);
+        }
+
+        private boolean cancelBeforeStart() {
+            return state.compareAndSet(QUEUED, CANCELLED_BEFORE_START);
+        }
+
+        private boolean neverStarted() {
+            return state.get() == QUEUED;
+        }
+
+        private synchronized boolean markWorkerFinished() {
+            if (workerFinished) {
+                return false;
+            }
+            workerFinished = true;
+            return reconciliationFinished;
+        }
+
+        private synchronized boolean markReconciliationFinished() {
+            if (reconciliationFinished) {
+                return false;
+            }
+            reconciliationFinished = true;
+            return workerFinished;
+        }
+    }
+}

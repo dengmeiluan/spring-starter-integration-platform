@@ -1,0 +1,356 @@
+import type {
+  InfrastructureConnectionQuery,
+  InfrastructureProductType,
+  InfrastructureResourceGroupVO,
+  InfrastructureResourceLocationVO,
+  InfrastructureResourceQuery,
+} from '../api/infrastructure';
+
+export const CONNECTIONS_PATH = '/infrastructure/connections';
+export const RESOURCE_LOCATOR_PATH = '/infrastructure/resource-locator';
+
+/**
+ * 「新开页签」的跨模块入口共用：把 shim 路径（/infrastructure/xxx?query）落成部署
+ * 真实的完整 URL（当前 console 页面路径 + 目标 search + hash 路由）。
+ * window.open 直接用根相对路径在真实部署（{ctx}/infrastructure-console/index.html）
+ * 下落在宿主 404，dev 里被 vite fallback 掩盖——实测事故；search 只带目标页参数，
+ * 当前页 URL 上的同名参数（c-* / page / size 等）不随行。
+ */
+export function openShimPathNewTab(shimUrl: string): void {
+  const [path, qs = ''] = shimUrl.split('?');
+  const target = `${window.location.pathname}${qs ? `?${qs}` : ''}#${path}`;
+  window.open(target, '_blank', 'noopener,noreferrer');
+}
+
+/**
+ * 220 批（用户实测 IAB 内「查找连接跳过去但没过滤」驱动）：跨模块跳转双轨制。
+ *
+ * console 嵌入门户 iframe 时，iframe 内部 shim 跳转（pushState+手动 hashchange）
+ * 在某些嵌入形态下 query 会丢失（门户/工作台对 iframe 的路由重置、标签页壳的
+ * 重建等不可枚举的宿主行为）。升级为：同站父窗存在时先 postMessage 请门户自己
+ * 切到目标路由并透传 query（门户级 tab 切换=用户预期体验），同时保留 iframe
+ * 内部 shim 跳转作兜底——独立打开 console（无父窗监听）时行为与此前一致。
+ * 门户侧侦听见 quotehub frontend AdminLayout（infra-console-nav）。
+ */
+export function postCrossModuleNavToHost(shimUrl: string): boolean {
+  if (typeof window === 'undefined' || window.parent === window.self) {
+    return false;
+  }
+  const queryStart = shimUrl.indexOf('?');
+  const path = queryStart >= 0 ? shimUrl.slice(0, queryStart) : shimUrl;
+  const query = queryStart >= 0 ? shimUrl.slice(queryStart + 1) : '';
+  // 只放行三个站内路由，path 白名单与门户侧一致
+  if (![CONNECTIONS_PATH, RESOURCE_LOCATOR_PATH, '/infrastructure/platform-links'].includes(path)) {
+    return false;
+  }
+  try {
+    window.parent.postMessage(
+      { type: 'infra-console-nav', path, query },
+      window.location.origin,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 跨页跳转的来源信息（来源条 + 可返回）：UI 元信息，不是筛选字段——
+ * 连接中心的筛选 query 会原样发给后端，from 绝不进入筛选状态，只在 URL 里往返。
+ */
+export interface ConnectionNavFrom {
+  path: string;
+  label: string;
+}
+
+/** 连接中心 URL query 的完整解析结果：筛选字段 + 可选来源元信息。 */
+export type ConnectionUrlQuery = InfrastructureConnectionQuery & {
+  from?: ConnectionNavFrom;
+};
+
+/**
+ * 只接受站内绝对路径的 from：`//` 开头是协议相对 URL，`https:`/`javascript:` 等
+ * 不以 `/` 开头，一并丢弃；含 `#` 的 path 会被 shim navigate 的 `?` 切分拼成双 hash
+ * 坏 URL，同样丢弃。path 最终会喂给 navigate()，这里做双侧（序列化/解析）防御。
+ */
+function normalizeFromTarget(input: unknown): ConnectionNavFrom | undefined {
+  if (!input || typeof input !== 'object') {
+    return undefined;
+  }
+  const candidate = input as Record<string, unknown>;
+  const path = typeof candidate.path === 'string' ? candidate.path.trim() : '';
+  const label = typeof candidate.label === 'string' ? candidate.label.trim() : '';
+  if (!label || !path.startsWith('/') || path.startsWith('//') || path.includes('#')) {
+    return undefined;
+  }
+  return { path, label };
+}
+
+/** 解析 URL 里的 from 参数；坏 JSON / 不安全 path 一律丢弃，不影响筛选字段的解析。 */
+function parseFromParam(raw: string | null): ConnectionNavFrom | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    return normalizeFromTarget(JSON.parse(raw));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 跨模块跳转携带的筛选通过 URL query 传递，两端各自解析。连接中心本来不把筛选同步到
+ * URL（筛选全在内存），所以这里用一组独立、带前缀的 query 参数，避免与资源中心的参数
+ * 名（env/product/type/q）在共享链接时混淆，也避免连接中心未来若要同步 URL 时冲突。
+ *
+ * 约定：跳转到连接中心的参数历史上用裸名（region/env/product/...），仅与资源中心冲突的
+ * keyword 用 `c-q`；跳转到资源中心用 `r-` 前缀。收件人和从分享链接打开的人看到的就是
+ * 目标页自己可解析的条件；两侧参数互不影响。
+ */
+
+export const CONNECTION_URL_FIELDS: Array<{
+  field: keyof InfrastructureConnectionQuery;
+  param: string;
+}> = [
+  { field: 'regions', param: 'region' },
+  { field: 'instances', param: 'instance' },
+  { field: 'namespaces', param: 'namespace' },
+  { field: 'groups', param: 'group' },
+  { field: 'categories', param: 'category' },
+  { field: 'productTypes', param: 'product' },
+  { field: 'environments', param: 'env' },
+  { field: 'providerTypes', param: 'provider' },
+  { field: 'accessModes', param: 'access' },
+  { field: 'parseStatuses', param: 'parse' },
+  { field: 'connectivityStatuses', param: 'connectivity' },
+  // 2.0.0 服务端分页新增下推的两维：凭据状态/架构族（值即投影列原值，照抄数组字段惯例）。
+  { field: 'credentialStatuses', param: 'credential' },
+  { field: 'architectureTypes', param: 'architecture' },
+  { field: 'exportFormats', param: 'format' },
+  // Plan2-C1：健康结论也是可分享的筛选维度——「只看异常」此前不落 URL，
+  // 刷新/分享即丢。值域 HEALTHY/DEGRADED/BLOCKED/UNKNOWN 与后端 V8 CHECK 一致。
+  { field: 'healthStates', param: 'health' },
+];
+
+const RESOURCE_URL_FIELDS: Array<{
+  key: keyof InfrastructureResourceQuery;
+  param: string;
+}> = [
+  { key: 'environments', param: 'env' },
+  { key: 'productTypes', param: 'product' },
+  { key: 'resourceTypes', param: 'type' },
+];
+
+/** 一次最多携带多少个筛选值；超过后其余值丢弃，避免 URL 过长。
+ *  记忆性审计#8（2026-09-05 收口）：8→10→25 对齐后端资源查询 @Size(max=25)、
+ *  filterState MAX_FILTER_VALUES 与资源页 MAX_LIST_VALUES 四方同口径。 */
+const MAX_CROSS_MODULE_VALUES = 25;
+
+/** 只把筛选维度里非空字符串值纳入，并限制数量，保证跳转链接不会膨胀。 */
+function collectValues(
+  values: readonly (string | null | undefined)[] | null | undefined,
+): string[] | null {
+  if (!values) {
+    return null;
+  }
+  const collected: string[] = [];
+  [...new Set(values)].forEach((value) => {
+    const normalized = (value || '').trim();
+    if (!normalized) {
+      return;
+    }
+    if (collected.length >= MAX_CROSS_MODULE_VALUES) {
+      return;
+    }
+    collected.push(normalized);
+  });
+  return collected.length ? collected : null;
+}
+
+/**
+ * 把一个「连接的筛选条件」转成连接中心的 URL query 字符串（`?` 之后的部分）。
+ * 规则：若某维度只有 1 个值，用单值参数；多个值用逗号拼接。keyword 用 `c-q`。
+ */
+export function buildConnectionUrlQuery(query: ConnectionUrlQuery): string {
+  const params = new URLSearchParams();
+  CONNECTION_URL_FIELDS.forEach(({ field, param }) => {
+    const key = field as keyof InfrastructureConnectionQuery;
+    const values = Array.isArray(query[key]) ? collectValues(query[key] as string[]) : null;
+    if (values) {
+      params.set(param, values.join(','));
+    }
+  });
+  const keyword = (query.keyword || '').trim();
+  if (keyword) {
+    params.set('c-q', keyword);
+  }
+  // from 是 UI 元信息（不经 CONNECTION_URL_FIELDS 白名单），序列化前同样过安全校验。
+  // 参数名用裸 `from` 而非 `c-` 前缀：筛选字段历史上就用裸名（仅 keyword 因冲突用 c-q），
+  // 且 parse 侧只识别白名单字段+from、外来值被 normalizeFromTarget 丢弃，不存在误读面。
+  const from = normalizeFromTarget(query.from);
+  if (from) {
+    params.set('from', JSON.stringify(from));
+  }
+  return params.toString();
+}
+
+/**
+ * 从连接中心 URL query 反解出连接筛选条件（跳转时写入 URL，目标页挂载时读回）。
+ * 只识别约定的 `c-` 相关参数，忽略其他参数，因此不会误读普通页面参数。
+ */
+export function parseConnectionUrlQuery(search: string): ConnectionUrlQuery {
+  const params = new URLSearchParams(search);
+  const query: ConnectionUrlQuery = {};
+  CONNECTION_URL_FIELDS.forEach(({ field, param }) => {
+    const raw = params.get(param) || '';
+    const values = raw.split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (values.length) {
+      (query as Record<string, unknown>)[field] = values.slice(0, MAX_CROSS_MODULE_VALUES);
+    }
+  });
+  const keyword = (params.get('c-q') || '').trim();
+  if (keyword) {
+    query.keyword = keyword;
+  }
+  const from = parseFromParam(params.get('from'));
+  if (from) {
+    query.from = from;
+  }
+  return query;
+}
+
+/** 从资源中心详情里的一个物理位置，推导「到连接中心找该连接的筛选条件」。 */
+export function connectionQueryFromResourceLocation(
+  location: InfrastructureResourceLocationVO,
+): InfrastructureConnectionQuery {
+  const query: InfrastructureConnectionQuery = {};
+  const environments = collectValues([location.environment]);
+  if (environments) {
+    query.environments = environments;
+  }
+  const products = collectValues([location.productType]);
+  if (products) {
+    query.productTypes = products;
+  }
+  // 1.0.14：不带 providerTypes——资源目录与连接中心的 provider 枚举不同构
+  // （目录记 NACOS 坐标体系，连接记 TENCENT_MSE 等宿主 provider），带上必全灭（实测）。
+  const instances = collectValues([location.instanceName || location.instanceId || location.registrationAlias]);
+  if (instances) {
+    query.instances = instances;
+  }
+  // 1.0.14：keyword 优先取 dataId——「可到达的连接」即该位置所在的连接配置，
+  // 连接中心按名称/Data ID 检索，连接配置名即 dataId（xxx_conn.properties）；
+  // 物理资源名命不中连接配置名，仅作无 dataId 时的兜底。
+  const keyword = (location.dataId || location.physicalResourceName || '').trim();
+  if (keyword) {
+    query.keyword = keyword;
+  }
+  return query;
+}
+
+/**
+ * 从逻辑资源推导「到连接中心找相关连接」的筛选条件：只携带产品 + 环境上下文，
+ * 不带实例/关键词——逻辑资源（如分片表）的物理名未必命中连接配置名，避免主按钮跳过去一片空白。
+ */
+export function connectionQueryFromResourceGroup(
+  resource: Pick<InfrastructureResourceGroupVO, 'productType' | 'environments'>,
+): InfrastructureConnectionQuery {
+  const query: InfrastructureConnectionQuery = {};
+  const environments = collectValues(resource.environments);
+  if (environments) {
+    query.environments = environments;
+  }
+  const products = collectValues([resource.productType]);
+  if (products) {
+    query.productTypes = products;
+  }
+  return query;
+}
+
+/**
+ * 资源中心跳链接中心：返回带筛选 query 的目标路径。
+ * 入参既可以是单个物理位置（精确到环境/产品/Provider/实例 + 物理名关键词），
+ * 也可以是整个逻辑资源（产品 + 全量环境上下文），按调用方决策粒度选择。
+ */
+export function buildResourceToConnectionUrl(
+  source: (InfrastructureResourceLocationVO | InfrastructureResourceGroupVO) & {
+    from?: ConnectionNavFrom;
+  },
+): string {
+  // 判别前提：location VO 只有单数 environment 字段、没有 environments，
+  // 而 group VO 必有 environments: string[]，故 `'environments' in source` 可稳定区分两者。
+  const query = 'environments' in source
+    ? connectionQueryFromResourceGroup(source)
+    : connectionQueryFromResourceLocation(source);
+  // 来源元信息随 URL 透传，让连接中心渲染来源条并提供返回入口。
+  const search = buildConnectionUrlQuery({ ...query, from: source.from });
+  return search ? `${CONNECTIONS_PATH}?${search}` : CONNECTIONS_PATH;
+}
+
+/** 从连接记录推导「到资源中心找同资源」的筛选条件。 */
+export function resourceQueryFromConnection(input: {
+  keyword?: string | null;
+  environments?: string[] | null;
+  productTypes?: string[] | null;
+  resourceTypes?: string[] | null;
+}): InfrastructureResourceQuery {
+  const query: InfrastructureResourceQuery = { pageNum: 1, pageSize: 20 };
+  // 环境值域规范化：连接侧环境保留原始值（prd/prod/production 三变体并存），
+  // 资源目录只认 prod/dev/qa/uat——不归一的话 env=prd 的过滤必然空结果且无解释
+  const environments = collectValues(input.environments)?.map(catalogEnvironmentOf);
+  if (environments) {
+    query.environments = environments;
+  }
+  const productTypes = collectValues(input.productTypes);
+  if (productTypes) {
+    query.productTypes = productTypes as InfrastructureProductType[];
+  }
+  const resourceTypes = collectValues(input.resourceTypes);
+  if (resourceTypes) {
+    query.resourceTypes = resourceTypes as InfrastructureResourceQuery['resourceTypes'];
+  }
+  const keyword = (input.keyword || '').trim();
+  if (keyword) {
+    query.keyword = keyword;
+  }
+  return query;
+}
+
+/**
+ * 连接侧环境值 → 资源目录值域（prod/dev/qa/uat）。目录侧枚举是闭集：
+ * 值域外的（如未来新环境别名）原样返回，交由后端裁决。
+ */
+export function catalogEnvironmentOf(environment: string | null | undefined): string {
+  const value = (environment || '').trim();
+  if (value === 'prd' || value === 'production') {
+    return 'prod';
+  }
+  return value;
+}
+
+/** 把资源中心筛选条件序列化为其自身可解析的 URL query（复用资源中心约定）。 */
+export function serializeResourceQueryForNav(query: InfrastructureResourceQuery): string {
+  const params = new URLSearchParams();
+  const keyword = (query.keyword || '').trim();
+  if (keyword) {
+    params.set('q', keyword);
+  }
+  RESOURCE_URL_FIELDS.forEach(({ key, param }) => {
+    const values = collectValues(query[key] as string[] | undefined);
+    if (values) {
+      params.set(param, values.join(','));
+    }
+  });
+  return params.toString();
+}
+
+/** 连接中心跳转资源中心：返回带筛选 query 的目标路径。 */
+export function buildConnectionToResourceUrl(
+  input: Parameters<typeof resourceQueryFromConnection>[0],
+): string {
+  const query = resourceQueryFromConnection(input);
+  const search = serializeResourceQueryForNav(query);
+  return search ? `${RESOURCE_LOCATOR_PATH}?${search}` : RESOURCE_LOCATOR_PATH;
+}

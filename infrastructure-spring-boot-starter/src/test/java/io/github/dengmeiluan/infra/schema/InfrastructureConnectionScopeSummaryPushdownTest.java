@@ -1,0 +1,304 @@
+package io.github.dengmeiluan.infra.schema;
+
+import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSearchDoc;
+import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSearchDocMapper;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionScopeSummaryVO;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.InputStream;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+/**
+ * Plan2-C0：scopeSummary 聚合下推的<b>端到端一致性</b>——
+ * {@code selectScopeSummary}（V16 投影列上的条件聚合 SQL，经真实 MyBatis mapper 执行）
+ * 与「同库同 where 逐行取回后按镜像谓词复算」的五个数必须完全一致。
+ *
+ * <p>这是「各层单测全绿证明不了链路通」这条教训的
+ * 直接应用：聚合谓词从 Java 循环搬到 SQL 后，各任务单测全绿证明不了链路通——
+ * 这里用真 SQL 执行钉住它。<b>变异检查</b>：删掉 XML 里任一谓词子句，本类必红。</p>
+ *
+ * <p>夹具覆盖每条谓词的边界：生产/非生产与大小写、PROVEN_OBSERVE_ONLY 只在生产侧起作用、
+ * stale 一票否决、access_mode 三种可写读查形态、connectivity 阻断集、CSV 边界安全匹配、
+ * 合取结论列（has_copyable/has_revealable）任一开放、以及<b>全 NULL 旧投影行</b>
+ * （NULL 按 false/非生产计——与逐行 VO 的 null 语义同形）。</p>
+ *
+ * <p>H2 执行注意：upsertBatch 里有 {@code ::jsonb} 强转（PG 方言），H2 吃不下——
+ * 本类种子走原生 JDBC INSERT，被测的两条读语句（selectPage / selectScopeSummary）
+ * 无方言强转，真实经 mapper XML 执行。</p>
+ *
+ * <p>Java 8：无 {@code var} / {@code List.of} / 文本块。</p>
+ */
+class InfrastructureConnectionScopeSummaryPushdownTest {
+
+    private static final String ORIGIN = "DEFAULT";
+    private static final String SNAPSHOT = "snapshot-pushdown-v1";
+
+    private static JdbcDataSource dataSource;
+    private static SqlSessionFactory factory;
+
+    /** 夹具行：列值 → 期望贡献（DU=可直接复用 / NV=待验证 / MD=仅元数据 / PR=生产）。 */
+    private static final String[][] ROWS = {
+            // connection_id, environment, parse, connectivity, access, proof, csv, copy, reveal, stale
+            // 1) 非生产·读写·可达·可复制 → DU；未验证? 否（REACHABLE）→ 不计 NV。等下：NV 要求 NOT_VERIFIED——本行 connectivity=REACHABLE 不计
+            {"r1", "qa", "SUCCESS", "REACHABLE", "READ_WRITE", null,
+                    "COPY_CONNECTION,VERIFY_CONNECTION", "true", "false", "false"},
+            // 2) 生产·大写 PRD·PROVEN_OBSERVE_ONLY·只读·可显示 → DU（生产+证明+通道）；production
+            {"r2", "PRD", "SUCCESS", "REACHABLE", "READ_ONLY", "PROVEN_OBSERVE_ONLY",
+                    "REVEAL_SECRET", "false", "true", "false"},
+            // 3) 生产·不可达（阻断集）→ 非 DU；production
+            {"r3", "prod", "SUCCESS", "UNREACHABLE", "READ_WRITE", null,
+                    "", "false", "false", "false"},
+            // 4) 旧快照一票否决：即便全部条件齐也不 DU；NOT_VERIFIED+VERIFY_CONNECTION 但 stale → 非 NV
+            {"r4", "uat", "SUCCESS", "NOT_VERIFIED", "READ_WRITE", null,
+                    "VERIFY_CONNECTION", "false", "false", "true"},
+            // 5) 仅元数据
+            {"r5", "uat", "SUCCESS", "REACHABLE", "METADATA_ONLY", null,
+                    "COPY_CONNECTION", "true", "false", "false"},
+            // 6) 全 NULL 旧投影行：stale NULL 按 false、access NULL 不可写读查、csv NULL 不含动作、
+            //    environment NULL 按非生产——五项计数全不贡献（NULL 语义与逐行 VO 同形）
+            {"r6", null, "SUCCESS", "NOT_VERIFIED", null, null, null, null, null, null},
+            // 7) 生产·证明可用但连通阻断 → 非 DU；production
+            {"r7", "production", "SUCCESS", "AUTH_FAILED", "QUERY_ONLY", "PROVEN_OBSERVE_ONLY",
+                    "COPY_CONNECTION", "true", "false", "false"},
+            // 8) 合格待验证行：NOT_VERIFIED + SUCCESS + 非旧快照 + CSV 含 VERIFY_CONNECTION → NV
+            {"r8", "uat", "SUCCESS", "NOT_VERIFIED", "READ_WRITE", null,
+                    "COPY_CONNECTION,VERIFY_CONNECTION", "true", "false", "false"},
+    };
+
+    @BeforeAll
+    static void setUp() throws Exception {
+        dataSource = new JdbcDataSource();
+        // DATABASE_TO_UPPER=false：让 MyBatis 构造器映射按小写列别名取值（PG 惯例）。
+        // 注：H2 1.4 所有模式都拒绝 `offset ?/limit ?` 里的绑定参数（生产 PgJDBC 没问题），
+        // 所以复算侧行集走原生 JDBC 读（selectScopeSummary 无 limit 子句，正常走 mapper）。
+        dataSource.setURL("jdbc:h2:mem:conn_scope_pushdown;DATABASE_TO_UPPER=false"
+                + ";DB_CLOSE_DELAY=-1");
+        dataSource.setUser("sa");
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("create table infra_connection_search_doc ("
+                    + "id bigint generated by default as identity primary key,"
+                    + " catalog_origin varchar(32) not null,"
+                    + " connection_id varchar(128) not null,"
+                    + " snapshot_version varchar(64) not null,"
+                    + " search_text varchar(4096), name_exact varchar(256), display_name varchar(256),"
+                    + " environment varchar(64), provider_type varchar(64), product_type varchar(64),"
+                    + " category varchar(64), parse_status varchar(32), connectivity_status varchar(32),"
+                    + " credential_status varchar(64), architecture varchar(32),"
+                    + " last_verified_at timestamp, latency_ms bigint,"
+                    + " detail_json clob, health_state varchar(16), health_reason_code varchar(64),"
+                    + " health_reason_text varchar(512), health_next_action varchar(32),"
+                    + " stale boolean, access_mode varchar(16), permission_proof_status varchar(32),"
+                    + " allowed_actions_csv varchar(512), has_copyable boolean, has_revealable boolean,"
+                    + " update_time timestamp,"
+                    + " constraint uk_conn_doc unique (catalog_origin, connection_id))");
+            for (String[] row : ROWS) {
+                try (PreparedStatement insert = connection.prepareStatement(
+                        "insert into infra_connection_search_doc (catalog_origin, connection_id,"
+                                + " snapshot_version, environment, parse_status, connectivity_status,"
+                                + " access_mode, permission_proof_status, allowed_actions_csv,"
+                                + " has_copyable, has_revealable, stale) "
+                                + "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                    insert.setString(1, ORIGIN);
+                    insert.setString(2, row[0]);
+                    insert.setString(3, SNAPSHOT);
+                    insert.setString(4, row[1]);
+                    insert.setString(5, row[2]);
+                    insert.setString(6, row[3]);
+                    insert.setString(7, row[4]);
+                    insert.setString(8, row[5]);
+                    insert.setString(9, row[6]);
+                    insert.setString(10, row[7]);
+                    insert.setString(11, row[8]);
+                    insert.setString(12, row[9]);
+                    insert.executeUpdate();
+                }
+            }
+        }
+        Configuration configuration = new Configuration();
+        // 裸 Configuration 的默认 Environment 无 DataSource——openSession 即 NPE，须显式挂上
+        configuration.setEnvironment(new Environment(
+                "pushdown", new JdbcTransactionFactory(), dataSource));
+        try (InputStream stream = InfrastructureConnectionScopeSummaryPushdownTest.class
+                .getClassLoader()
+                .getResourceAsStream("mapper/infrastructure/InfrastructureConnectionSearchDocMapper.xml")) {
+            assertNotNull(stream, "mapper XML 缺失——判据空转");
+            new XMLMapperBuilder(stream, configuration,
+                    "mapper/infrastructure/InfrastructureConnectionSearchDocMapper.xml",
+                    configuration.getSqlFragments()).parse();
+        }
+        // XML 的 namespace 在 parse() 末尾已绑定 mapper 接口，无需再 addMapper（重复绑定即抛错）
+        factory = new SqlSessionFactoryBuilder().build(configuration);
+    }
+
+    @AfterAll
+    static void tearDown() {
+        // DB_CLOSE_DELAY=-1 的具名库跨 runner 复用；显式 shutdown 防泄漏
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("shutdown");
+        } catch (Exception ignored) {
+            // 关闭失败不影响断言语义
+        }
+    }
+
+    @Test
+    void pushdownAggregationMatchesRowByRowRecomputeOnTheSameWhere() {
+        try (SqlSession session = factory.openSession()) {
+            InfrastructureConnectionSearchDocMapper mapper =
+                    session.getMapper(InfrastructureConnectionSearchDocMapper.class);
+            assertSummaryEqualsRecompute(mapper, "");
+            // ${whereSql} 透传口径：同一 where 片段两条路径必须同集合
+            assertSummaryEqualsRecompute(mapper, " and lower(environment) in ('prd')");
+        }
+    }
+
+    private static void assertSummaryEqualsRecompute(
+            InfrastructureConnectionSearchDocMapper mapper, String whereSql) {
+        InfrastructureConnectionScopeSummaryVO pushed =
+                mapper.selectScopeSummary(ORIGIN, SNAPSHOT, whereSql);
+        assertNotNull(pushed, "聚合下推返回 null——判据空转");
+        List<InfrastructureConnectionSearchDoc> rows = readRows(whereSql);
+
+        long directlyUsable = 0;
+        long notVerified = 0;
+        long metadataOnly = 0;
+        long production = 0;
+        for (InfrastructureConnectionSearchDoc doc : rows) {
+            boolean stale = Boolean.TRUE.equals(doc.getStale());
+            boolean parseSuccess = "SUCCESS".equals(doc.getParseStatus());
+            String accessMode = doc.getAccessMode();
+            boolean writableAccess = "READ_WRITE".equals(accessMode)
+                    || "READ_ONLY".equals(accessMode) || "QUERY_ONLY".equals(accessMode);
+            String connectivity = doc.getConnectivityStatus();
+            boolean blockedConnectivity = connectivity != null
+                    && BLOCKED_DIRECT_USE.contains(connectivity);
+            String environment = doc.getEnvironment() == null
+                    ? "" : doc.getEnvironment().trim().toLowerCase(Locale.ROOT);
+            boolean productionEnvironment = environment.equals("prd")
+                    || environment.equals("prod") || environment.equals("production");
+            boolean proofUsable = !productionEnvironment
+                    || "PROVEN_OBSERVE_ONLY".equals(doc.getPermissionProofStatus());
+            List<String> actions = csvActions(doc.getAllowedActionsCsv());
+            if (!stale && parseSuccess && writableAccess && !blockedConnectivity
+                    && proofUsable
+                    && (Boolean.TRUE.equals(doc.getHasCopyable())
+                        || Boolean.TRUE.equals(doc.getHasRevealable()))) {
+                directlyUsable++;
+            }
+            if ("NOT_VERIFIED".equals(connectivity) && !stale && parseSuccess
+                    && actions.contains("VERIFY_CONNECTION")) {
+                notVerified++;
+            }
+            if ("METADATA_ONLY".equals(accessMode)) {
+                metadataOnly++;
+            }
+            if (productionEnvironment) {
+                production++;
+            }
+        }
+
+        assertEquals(rows.size(), pushed.getTotal(), "total 口径分裂: " + whereSql);
+        assertEquals(directlyUsable, pushed.getDirectlyUsable(), "directlyUsable 分裂: " + whereSql);
+        assertEquals(notVerified, pushed.getNotVerified(), "notVerified 分裂: " + whereSql);
+        assertEquals(metadataOnly, pushed.getMetadataOnly(), "metadataOnly 分裂: " + whereSql);
+        assertEquals(production, pushed.getProduction(), "production 分裂: " + whereSql);
+    }
+
+    /** 夹具行数是手工盘点的：行集变了这里必须跟着重盘，否则下面的字面期望就是空对空。 */
+    @Test
+    void fixtureCoversPredicateBoundariesWithHandCountedExpectations() {
+        try (SqlSession session = factory.openSession()) {
+            InfrastructureConnectionSearchDocMapper mapper =
+                    session.getMapper(InfrastructureConnectionSearchDocMapper.class);
+            InfrastructureConnectionScopeSummaryVO summary =
+                    mapper.selectScopeSummary(ORIGIN, SNAPSHOT, "");
+            assertEquals(ROWS.length, summary.getTotal());
+            // r1（qa 可复制）+ r2（生产·PROVEN_OBSERVE_ONLY·可显示）
+            // r1 + r2 + r8（NOT_VERIFIED 不在阻断集，可直接复用口径照常计入）
+            assertEquals(3L, summary.getDirectlyUsable(), "可直接复用口径分裂");
+            // 仅 r8：NOT_VERIFIED+SUCCESS+VERIFY_CONNECTION+非旧快照；
+            // r4 同款条件但 stale 一票否决，r6 被 NULL csv 否决
+            assertEquals(1L, summary.getNotVerified(), "待验证口径分裂");
+            // r5
+            assertEquals(1L, summary.getMetadataOnly(), "仅元数据口径分裂");
+            // r2/r3/r7（PRD 大写归一 + prod + production）
+            assertEquals(3L, summary.getProduction(), "生产计数分裂");
+        }
+    }
+
+    /**
+     * 复算侧的行集：原生 JDBC 读（selectPage 的 offset/limit 带绑定参数是 H2 1.4 死穴，
+     * 生产 PgJDBC 无此限制；聚合语句本身不带 limit，走 mapper 真执行）。
+     */
+    private static List<InfrastructureConnectionSearchDoc> readRows(String whereSql) {
+        List<InfrastructureConnectionSearchDoc> rows = new java.util.ArrayList<InfrastructureConnectionSearchDoc>();
+        String sql = "select connection_id, environment, parse_status, connectivity_status,"
+                + " access_mode, permission_proof_status, allowed_actions_csv,"
+                + " has_copyable, has_revealable, stale"
+                + " from infra_connection_search_doc"
+                + " where catalog_origin = ? and snapshot_version = ?" + whereSql
+                + " order by id";
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, ORIGIN);
+            statement.setString(2, SNAPSHOT);
+            try (java.sql.ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    InfrastructureConnectionSearchDoc doc = new InfrastructureConnectionSearchDoc();
+                    doc.setConnectionId(rs.getString("connection_id"));
+                    doc.setEnvironment(rs.getString("environment"));
+                    doc.setParseStatus(rs.getString("parse_status"));
+                    doc.setConnectivityStatus(rs.getString("connectivity_status"));
+                    doc.setAccessMode(rs.getString("access_mode"));
+                    doc.setPermissionProofStatus(rs.getString("permission_proof_status"));
+                    doc.setAllowedActionsCsv(rs.getString("allowed_actions_csv"));
+                    doc.setHasCopyable((Boolean) rs.getObject("has_copyable"));
+                    doc.setHasRevealable((Boolean) rs.getObject("has_revealable"));
+                    doc.setStale((Boolean) rs.getObject("stale"));
+                    rows.add(doc);
+                }
+            }
+        } catch (java.sql.SQLException exception) {
+            throw new IllegalStateException("复算侧行集读取失败: " + whereSql, exception);
+        }
+        return rows;
+    }
+
+    /** 与 ServiceImpl 历史 BLOCKED_DIRECT_USE_STATUSES 同款闭集（测试镜像）。 */
+    private static final Set<String> BLOCKED_DIRECT_USE = new HashSet<String>(Arrays.asList(
+            "AUTH_FAILED", "PERMISSION_LIMITED", "UNREACHABLE", "POLICY_BLOCKED", "UNSUPPORTED"));
+
+    private static List<String> csvActions(String csv) {
+        List<String> out = new java.util.ArrayList<String>();
+        if (csv == null || csv.isEmpty()) {
+            return out;
+        }
+        for (String item : csv.split(",")) {
+            if (!item.trim().isEmpty()) {
+                out.add(item.trim());
+            }
+        }
+        return out;
+    }
+}

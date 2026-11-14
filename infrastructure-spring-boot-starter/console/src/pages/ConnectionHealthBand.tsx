@@ -1,0 +1,125 @@
+import { Tag, Tooltip } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
+import SemanticTag from '../components/SemanticTag';
+
+export interface ConnectionHealthBandProps {
+  sourceOk: number;
+  sourceTotal: number;
+  snapshotLabel: string;
+  /** 2.0.28：快照新鲜度全文（最近成功刷新/有效期时间戳）——页头瘦身后的单点承载，
+   *  悬停快照槽位可见，不再在标题下占一行常驻文字。 */
+  snapshotDetail?: string;
+  reachableCount: number;
+  failedCount: number;
+  totalCount: number;
+  pendingCount: number;
+  pendingExpanded: boolean;
+  onTogglePending: () => void;
+  onRefresh: () => void;
+  refreshDisabled: boolean;
+  refreshHint: string;
+  /** 2.0.51：无 refresh 权限（服务端仅超管授予）时隐藏刷新入口整钮。 */
+  refreshHidden?: boolean;
+  /** F1: 首次响应到达前为 false——计数位渲染「-」，不渲染绿色 0/0 假象。 */
+  loaded: boolean;
+  /** F1: 首次加载失败——与 loaded=false 组合时，占位态 Tooltip 改述失败事实而非声称加载进行中。 */
+  loadFailed?: boolean;
+}
+
+// 首屏状态健康带：把来源可用性、快照标识、验证覆盖与「待验证」入口压缩到一行，
+// 替代原 10 格 KPI 按钮区与验证横幅。动作只有「刷新来源」；验证动作 W2 在展开面板回归。
+export default function ConnectionHealthBand(props: ConnectionHealthBandProps) {
+  // 数据驱动：可达/失败都为 0 说明「一条都还没验证」——此时「可达 0/N」会误导成全部失联，
+  // 改述「尚未验证」并把解释留给 tooltip，把待验证计数作为主信号。
+  const nothingVerifiedYet = props.loaded && props.reachableCount === 0 && props.failedCount === 0;
+  const meterLabel = !props.loaded
+    ? '-/-'
+    : nothingVerifiedYet
+      ? `尚未验证 0/${props.totalCount}`
+      : `可达 ${props.reachableCount}/${props.totalCount}`;
+  const meterTooltip = props.loaded
+    ? (nothingVerifiedYet
+      ? `尚未产生验证结果：执行验证后这里会显示可达/失败统计。当前待验证 ${props.pendingCount} 条。`
+      : `可达 ${props.reachableCount} · 失败 ${props.failedCount} · 待验证 ${props.pendingCount}`)
+    : props.loadFailed ? '加载失败，请使用上方错误提示重新加载' : '正在加载';
+  // 213 批审计#13：单色 percent 条升级三段堆积条（可达=绿/失败=红/待验证=轨道灰）
+  // ——三态互斥且和=总数，可堆叠（1601-1604 教训只禁「互相重叠的维度」）；
+  // 失败占比一眼可辨，不再只活在 Tooltip 里。未加载/零总数=整条轨道灰。
+  const meterTotal = Math.max(props.totalCount, 0);
+  const seg = (count: number) => (meterTotal > 0
+    ? `${Math.round((count / meterTotal) * 100)}%`
+    : '0%');
+  const pendingSegWidth = meterTotal > 0
+    ? `${100 - Math.round((props.reachableCount / meterTotal) * 100) - Math.round((props.failedCount / meterTotal) * 100)}%`
+    : '100%';
+  return (
+    <div className="infra-connection-health-band">
+      <SemanticTag tone={!props.loaded || props.sourceTotal === 0 ? 'neutral' : props.sourceOk === props.sourceTotal ? 'success' : 'warning'}>
+        {!props.loaded ? '来源 -/-' : props.sourceTotal === 0 ? '未配置来源' : `来源 ${props.sourceOk}/${props.sourceTotal}`}
+      </SemanticTag>
+      {/* #9: 快照槽位同受 loaded 门槛——首次响应到达前 snapshotVersion 初值 '' 会被
+          snapshotBandLabel 算成「尚未生成快照」的过早断言，与来源/验证计数同族渲染占位。
+          2026-09-03 审计#3：计数位补键盘可达（快照详情/验证构成只在 Tooltip 里） */}
+      <Tooltip title={props.snapshotDetail} trigger={['hover', 'focus']}>
+        <span className="infra-connection-health-snapshot" tabIndex={0} aria-label={`快照：${props.loaded ? props.snapshotLabel : '加载中'}`}>
+          {props.loaded ? props.snapshotLabel : '快照 -'}
+        </span>
+      </Tooltip>
+      <Tooltip title={meterTooltip} trigger={['hover', 'focus']}>
+        <span className="infra-connection-health-meter" tabIndex={0} aria-label={meterTooltip.replace(/\n/g, '，')}>
+          验证{' '}
+          <span className="infra-health-meter-bar" aria-hidden="true">
+            {props.loaded && props.reachableCount > 0 ? (
+              <i className="is-reachable" style={{ width: seg(props.reachableCount) }} />
+            ) : null}
+            {props.loaded && props.failedCount > 0 ? (
+              <i className="is-failed" style={{ width: seg(props.failedCount) }} />
+            ) : null}
+            <i className="is-pending" style={{ width: props.loaded ? pendingSegWidth : '100%' }} />
+          </span>
+          {' '}{meterLabel}
+        </span>
+      </Tooltip>
+      {props.loaded && props.failedCount > 0 ? (
+        <Tooltip title={`${props.failedCount} 条连接已确认不可达或认证失败，可点击下方「待验证」展开面板定位`} trigger={['hover', 'focus']}>
+          <span className="infra-connection-health-failed" aria-label={`失败 ${props.failedCount}`} tabIndex={0}>
+            失败 {props.failedCount}
+          </span>
+        </Tooltip>
+      ) : null}
+      <button
+        type="button"
+        className="infra-connection-health-pending"
+        aria-expanded={props.pendingExpanded}
+        disabled={!props.loaded}
+        onClick={props.onTogglePending}
+      >
+        {props.loaded ? props.pendingCount : '-'} 待验证 {props.pendingExpanded ? '▴' : '▾'}
+      </button>
+      <span style={{ flex: 1 }} />
+      {/* 禁用归因恰恰只在 disabled 时需要，而 disabled 按钮不派发鼠标事件、原生 title 不显示——必须 Tooltip+span 包裹才能触达（同上方验证计数位范式）。
+          2.0.51：refreshHidden=无 refresh 权限（服务端仅超主授）——入口整钮隐藏，非置灰。
+          2.0.53：disabled 时 span 才进 tab 序（connection-quick-action-guard 同款）——
+          此前键盘用户 Tab 直接跳过该钮，永远读不到禁用原因。 */}
+      {props.refreshHidden ? null : (
+        <Tooltip title={props.refreshHint} trigger={['hover', 'focus']}>
+          <span
+            className="infra-refresh-guard"
+            tabIndex={props.refreshDisabled ? 0 : -1}
+            aria-label={props.refreshDisabled ? `刷新来源不可用：${props.refreshHint}` : undefined}
+          >
+            <button
+              type="button"
+              className="infra-connection-health-refresh infra-refresh-btn"
+              disabled={props.refreshDisabled}
+              onClick={props.onRefresh}
+            >
+              {/* 裸 Unicode ⟳ 的字形基线随字体回退漂移——与另两个刷新入口同用 antd 图标 */}
+              <ReloadOutlined /> 刷新来源
+            </button>
+          </span>
+        </Tooltip>
+      )}
+    </div>
+  );
+}

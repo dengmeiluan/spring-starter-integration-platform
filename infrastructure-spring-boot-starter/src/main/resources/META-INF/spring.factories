@@ -1,0 +1,4 @@
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+io.github.dengmeiluan.infra.config.InfrastructureAutoConfiguration,\
+io.github.dengmeiluan.infra.config.InfrastructureMcpAutoConfiguration,\
+io.github.dengmeiluan.infra.config.InfrastructureConsoleModeAutoConfiguration

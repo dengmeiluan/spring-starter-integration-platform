@@ -1,0 +1,82 @@
+import axios from 'axios';
+import { message } from 'antd';
+import { useAuthStore } from '../store/auth';
+import type { ApiResult } from '../types';
+import { ApiError, shouldPresentRequestError, toApiError } from './apiError';
+
+export { ApiError, toApiError } from './apiError';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    optionalAuthProbe?: boolean;
+    suppressGlobalError?: boolean;
+  }
+}
+
+/**
+ * 推导部署上下文路径：console 静态资源挂在 `<contextPath>/infrastructure-console/` 下，
+ * 从 location.pathname 去掉 `/infrastructure-console` 起后缀即后端 contextPath；
+ * vite dev（资源挂在根路径）回退 `/quotehub`，与 vite.config 的 dev proxy 约定一致。
+ */
+export function resolveContextPath(): string {
+  if (typeof window === 'undefined') {
+    return '/quotehub';
+  }
+  // 路径段边界匹配（marker 后必须紧跟 `/` 或路径结尾），防止
+  // `/foo/infrastructure-consoleBar` 这类同前缀路径被误切。
+  const match = /\/infrastructure-console(?=\/|$)/.exec(window.location.pathname);
+  if (match) {
+    return match.index > 0 ? window.location.pathname.slice(0, match.index) : '';
+  }
+  return '/quotehub';
+}
+
+export function resolveApiBaseUrl(): string {
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  return `${origin}${resolveContextPath()}/api`;
+}
+
+const request = axios.create({
+  baseURL: resolveApiBaseUrl(),
+  timeout: 15000,
+});
+
+request.interceptors.request.use((config) => {
+  const token = useAuthStore.getState().token;
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+request.interceptors.response.use(
+  (response): any => {
+    const result = response.data as ApiResult<unknown>;
+    if (result.code !== 200) {
+      const apiError = toApiError(result, response.status);
+      if (shouldPresentRequestError(response.config)) {
+        message.error(apiError.message);
+      }
+      return Promise.reject(apiError);
+    }
+    return result.data;
+  },
+  (error) => {
+    const apiError = error instanceof ApiError
+      ? error
+      : toApiError(
+        error.response?.data || { message: error.message || '网络异常' },
+        error.response?.status,
+      );
+    if (error.response?.status === 401 && !error.config?.optionalAuthProbe) {
+      // console 无独立登录页（嵌入门户或匿名直达）：置会话失效显式位，
+      // 错误由各页面自行呈现，不做 quotehub 的 /login 跳转。
+      useAuthStore.getState().markSessionExpired();
+    } else if (shouldPresentRequestError(error.config)) {
+      message.error(apiError.message);
+    }
+    return Promise.reject(apiError);
+  },
+);
+
+export default request;

@@ -1,0 +1,382 @@
+import { useState } from 'react';
+import { Alert, Button, Drawer, Space, Table, Tag, Typography, Skeleton } from 'antd';
+import { DrawerFooter } from '../../components/DrawerFooter';
+import {
+  connectionEnvironmentLabel,
+  connectionProviderLabel,
+  connectionReasonText,
+  connectionGenericReasonText,
+} from './connectionCapabilities.ts';
+import { previewConnectionTemplate } from '../../api/infrastructure';
+import type { InfrastructureExportPreflightCategory, InfrastructureExportPreflightVO, InfrastructureTemplateKey, InfrastructureExportTemplatePreviewVO } from '../../api/infrastructure';
+import { jsonHighlightTokens } from '../resource-locator/resourceLocatorView.ts';
+import { connectionTemplateLabel } from './connectionTemplateView.ts';
+import { connectionProductLabel } from './connectionsView.ts';
+import { connectionSourceCoordinate } from './connectionsView.ts';
+import { localDebugProviderStrategyDescription } from './connectionLocalDebugPlan.ts';
+import SemanticTag from '../../components/SemanticTag';
+
+/**
+ * Plan2-E1：导出预检抽屉（自 1040px 巨弹窗降级而来的右侧抽屉），自 ConnectionsPage
+ * 拆出的自包含区块。派生聚合（summary/reasons/providerBreakdown 等）由宿主页
+ * useMemo 传入；transition 类型标注待后续收紧。
+ */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export interface ExportDrawerProps {
+  preflightOpen: boolean;
+  setPreflightOpen: (open: boolean) => void;
+  preflight: InfrastructureExportPreflightVO | null;
+  setPreflight: (preflight: InfrastructureExportPreflightVO | null) => void;
+  /** 预检往返失败——抽屉内就地呈现（toast 转瞬即逝，骨架不能替失败撒谎） */
+  preflightError?: boolean;
+  /** 失败重试入口：不关抽屉原地重跑 */
+  runPreflight?: () => void;
+  exporting: boolean;
+  /** 2026-09-02：预览用所选模板键（首键；空=不提供预览入口） */
+  selectedTemplateKey?: InfrastructureTemplateKey | null;
+  includeCredentials: boolean;
+  preferredProvider?: string | null;
+  providerSelectionMode?: string;
+  snapshotExpired: boolean;
+  confirmAndExport: () => void;
+  preflightSummary?: any;
+  preflightReasons?: any[] | null;
+  preflightProviderBreakdown: any;
+  preflightProviderExclusionGuidance?: string | null;
+  selectedTemplateTargets?: any[] | null;
+  PREFLIGHT_CATEGORIES: string[];
+  PREFLIGHT_CATEGORY_LABELS: Record<string, string>;
+}
+
+export function ExportDrawer(props: ExportDrawerProps) {
+  const {
+    preflightOpen, setPreflightOpen, preflight, setPreflight, preflightError, runPreflight, exporting,
+    includeCredentials, preferredProvider, providerSelectionMode, snapshotExpired,
+    confirmAndExport, preflightSummary, preflightReasons, preflightProviderBreakdown,
+    preflightProviderExclusionGuidance, selectedTemplateTargets,
+    PREFLIGHT_CATEGORIES, PREFLIGHT_CATEGORY_LABELS,
+  } = props;
+  // 2026-09-02「先看后拿」：行内预览所选模板的渲染产物（safeFields 渲染，无凭据）
+  const [previewState, setPreviewState] = useState<{
+    open: boolean;
+    loading: boolean;
+    result: InfrastructureExportTemplatePreviewVO | null;
+  }>({ open: false, loading: false, result: null });
+  // 2026-09-03 行级 loading：点中的「预览」钮转圈，其余行不受影响
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  const previewTemplateKey = selectedTemplateTargets?.[0]?.key ?? null;
+  const runItemPreview = async (connectionId: string) => {
+    if (!previewTemplateKey || !preflight) {
+      return;
+    }
+    setPreviewState({ open: true, loading: true, result: null });
+    try {
+      const result = await previewConnectionTemplate(
+        connectionId, preflight.snapshotVersion, previewTemplateKey);
+      setPreviewState({ open: true, loading: false, result });
+    } catch {
+      setPreviewState({
+        open: true, loading: false,
+        result: { renderable: false, blockReason: 'PREVIEW_REQUEST_FAILED', filename: null, content: null, truncated: false },
+      });
+    } finally {
+      setPreviewLoadingId(null);
+    }
+  };
+  return (
+    <>
+  {/* 2.0.36 交互产品化：预检从 1040px 巨弹窗改为右侧抽屉——点遮罩/ESC 即关，
+      弹窗遮挡全表且关闭路径单一的"关闭很麻烦"根治（用户指令：不要弹窗）。
+      2.0.53：宽度钳制 100vw——窄视口/iframe 下固定 1040px 溢出出横向滚动。 */}
+  <Drawer
+    width="min(1040px, 100vw)"
+    title="本地调试方案 · 导出预检"
+    open={preflightOpen}
+    footer={(
+      <DrawerFooter>
+        <Button onClick={() => { setPreflightOpen(false); setPreflight(null); }} disabled={exporting}>
+          返回调整
+        </Button>
+        <Button
+          type="primary"
+          loading={exporting}
+          disabled={!preflight
+            || snapshotExpired
+            || preflight.status !== 'READY'
+            || preflightSummary.downloadable === 0
+            || preflightSummary.snapshotChanged}
+          onClick={() => void confirmAndExport()}
+
+        >
+          {preflight?.productionConfirmationRequired ? '进入生产只读确认' : '生成调试包'}
+        </Button>
+      </DrawerFooter>
+    )}
+    onClose={() => {
+      if (!exporting) {
+        setPreflightOpen(false);
+        setPreflight(null);
+      }
+    }}
+  >
+    {preflight ? (
+      <div className="connection-preflight">
+        <Alert
+          type={preflight.status === 'READY' ? 'info' : 'warning'}
+          showIcon
+          title={preflight.status === 'READY'
+            ? `可生成 ${preflightSummary.downloadable.toLocaleString()} 条，受限 ${preflightSummary.blocked.toLocaleString()} 条`
+            : '连接快照已再次变化，本次预检不可用于导出，请重新预检'}
+          description={preflight.productionConfirmationRequired
+            ? '包含生产只读记录，导出前还会校验一次权限、快照、格式和只读策略。'
+            : localDebugProviderStrategyDescription(
+              preflight.providerSelectionMode,
+              preflight.preferredProvider
+                ? connectionProviderLabel(preflight.preferredProvider)
+                : undefined,
+            )}
+        />
+        <div className="connection-preflight-template">
+          <Typography.Text type="secondary">目标工具与模板</Typography.Text>
+          <Space size={[4, 4]} wrap>
+            {(selectedTemplateTargets || []).map((target) => (
+              <Tag key={target.id}>{connectionTemplateLabel(target.key)}</Tag>
+            ))}
+          </Space>
+          <Tag>{includeCredentials ? '权限范围内凭据' : '安全元数据与环境变量引用'}</Tag>
+        </div>
+        <div className="connection-preflight-dedup" aria-label="去重预览">
+          <div>
+            <Typography.Text type="secondary">配置引用</Typography.Text>
+            <strong>{preflight.inputReferenceCount}</strong>
+          </div>
+          <div>
+            <Typography.Text type="secondary">Provider 候选</Typography.Text>
+            <strong>{preflight.candidateReferenceCount}</strong>
+          </div>
+          <div>
+            <Typography.Text type="secondary">唯一连接</Typography.Text>
+            <strong>{preflight.uniqueConnectionCount}</strong>
+          </div>
+          <div>
+            <Typography.Text type="secondary">重复引用</Typography.Text>
+            <strong>{preflight.duplicateReferenceCount}</strong>
+          </div>
+          <div>
+            <Typography.Text type="secondary">Provider 排除</Typography.Text>
+            <strong>{preflight.providerExcludedReferenceCount}</strong>
+          </div>
+          <div>
+            <Typography.Text type="secondary">目标 Provider 连接</Typography.Text>
+            <strong>{preflight.preferredProviderConnectionCount}</strong>
+          </div>
+          <div>
+            <Typography.Text type="secondary">其他 Provider 回退</Typography.Text>
+            <strong>{preflight.fallbackProviderConnectionCount}</strong>
+          </div>
+        </div>
+        {preflightProviderExclusionGuidance ? (
+          <Alert
+            className="connection-provider-exclusion-guidance"
+            type="warning"
+            showIcon
+            title={`Provider 策略已排除 ${preflight.providerExcludedReferenceCount} 条配置引用`}
+            description={preflightProviderExclusionGuidance}
+          />
+        ) : null}
+        <div className="connection-provider-breakdown" aria-label="Provider 分布">
+          <Typography.Text type="secondary">去重后 Provider 分布</Typography.Text>
+          <Space size={[4, 4]} wrap>
+            {preflightProviderBreakdown.map((item: any) => (
+              <Tag key={item.providerType}>
+                {connectionProviderLabel(item.providerType)} · 唯一 {item.uniqueConnections}
+                {' / '}来源引用 {item.sourceReferences}
+              </Tag>
+            ))}
+          </Space>
+        </div>
+        <div className="connection-preflight-counts">
+          {PREFLIGHT_CATEGORIES.map((category) => (
+            <div key={category}>
+              <Typography.Text type="secondary">
+                {PREFLIGHT_CATEGORY_LABELS[category]}
+              </Typography.Text>
+              <strong>{(preflight.counts as Record<string, number>)[category] || 0}</strong>
+            </div>
+          ))}
+        </div>
+        <section className="connection-preflight-items" aria-label="唯一连接明细">
+          <div className="connection-preflight-section-heading">
+            <Typography.Text strong>唯一连接明细</Typography.Text>
+            <Typography.Text type="secondary">
+              每行只代表一个最终连接；来源引用显示它被多少个 Nacos 配置复用
+            </Typography.Text>
+          </div>
+          <Table
+            size="small"
+            rowKey="connectionId"
+            dataSource={preflight.items}
+            scroll={{ x: 908, y: 240 }}
+            pagination={preflight.items.length > 8 ? { pageSize: 8, size: 'small' } : false}
+            columns={[
+              {
+                title: '连接',
+                dataIndex: 'displayName',
+                width: 268,
+                render: (value: string | null, item) => {
+                  // 这张表没有 Data ID / Namespace 列，又是确认导出凭据的最后一道关口：
+                  // 只写“配置名 + 环境”会把同一环境下不同实例的同名配置渲染成一模一样的几行。
+                  const source = [
+                    connectionEnvironmentLabel(item.environment),
+                    connectionSourceCoordinate(item),
+                  ].filter(Boolean).join(' · ');
+                  return (
+                    <div className="connection-compact-cell">
+                      <Typography.Text strong ellipsis={{ tooltip: value || item.connectionId }}>
+                        {value || item.connectionId}
+                      </Typography.Text>
+                      <Typography.Text type="secondary" ellipsis={{ tooltip: source }}>
+                        {source}
+                      </Typography.Text>
+                    </div>
+                  );
+                },
+              },
+              {
+                title: 'Provider',
+                dataIndex: 'providerType',
+                width: 160,
+                render: (value: string | null) => connectionProviderLabel(value),
+              },
+              {
+                title: '产品',
+                dataIndex: 'productType',
+                width: 130,
+                render: (value: string | null) => connectionProductLabel(value || ''),
+              },
+              {
+                title: '来源引用',
+                dataIndex: 'sourceReferenceCount',
+                width: 110,
+                render: (value: number) => <SemanticTag tone={value > 1 ? 'info' : 'neutral'}>{value}</SemanticTag>,
+              },
+              {
+                title: '适配工具',
+                key: 'templateCompatibility',
+                width: 150,
+                render: (_, item) => (
+                  <Typography.Text>
+                    {item.compatibleTemplateCount.toLocaleString()} 可用
+                    {item.skippedTemplateCount ? ` · ${item.skippedTemplateCount} 跳过` : ''}
+                  </Typography.Text>
+                ),
+              },
+              {
+                title: '内容',
+                key: 'templatePreview',
+                width: 90,
+                render: (_, item) => (
+                  <Button
+                    size="small"
+                    loading={previewLoadingId === item.connectionId}
+                    disabled={!previewTemplateKey || (item.category !== 'EXPORTABLE' && item.category !== 'METADATA_ONLY')}
+                    onClick={() => void runItemPreview(item.connectionId)}
+                  >
+                    预览
+                  </Button>
+                ),
+              },
+              {
+                title: '预检结果',
+                dataIndex: 'category',
+                width: 180,
+                render: (value: InfrastructureExportPreflightCategory) => (
+                  <Tag>{PREFLIGHT_CATEGORY_LABELS[value]}</Tag>
+                ),
+              },
+            ]}
+          />
+        </section>
+        {previewState.open && (
+          <section className="connection-preflight-reasons" aria-label="模板内容预览">
+            <Typography.Text strong>
+              模板内容预览{previewState.loading ? '（加载中…）' : previewState.result?.renderable ? '' : '（当前不可预览）'}
+            </Typography.Text>
+            {previewState.result?.renderable ? (
+              <pre className="infra-ddl-text">
+                {jsonHighlightTokens(previewState.result.content || '').map((token, index) => (
+                  <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
+                ))}
+              </pre>
+            ) : previewState.result ? (
+              <Typography.Text type="secondary">
+                不可预览：{previewState.result.blockReason === 'PREVIEW_REQUEST_FAILED' || previewState.result.blockReason === 'REQUEST_FAILED'
+                  ? '预览请求失败，可点「预览」重试'
+                  : previewState.result.blockReason}
+              </Typography.Text>
+            ) : null}
+          </section>
+        )}
+        {(preflightReasons || []).length ? (
+          <section className="connection-preflight-reasons" aria-label="受限原因">
+            <Typography.Text strong>受限原因</Typography.Text>
+            <div>
+              {(preflightReasons || []).map((reason) => (
+                <div
+                  className="connection-preflight-reason"
+                  key={`${reason.category}:${reason.reasonCode}`}
+                >
+                  <Tag>{PREFLIGHT_CATEGORY_LABELS[reason.category]}</Tag>
+                  <div>
+                    <Typography.Text strong>
+                      {reason.reasonText || connectionReasonText(reason.reasonCode) || connectionGenericReasonText}
+                    </Typography.Text>
+                    <Typography.Text type="secondary">
+                      环境：{reason.environments.length
+                        ? reason.environments.map(connectionEnvironmentLabel).join('、')
+                        : '未标注'}
+                      {' · '}
+                      产品：{reason.productTypes.length
+                        ? reason.productTypes.map(connectionProductLabel).join('、')
+                        : '未标注'}
+                    </Typography.Text>
+                  </div>
+                  <strong>{reason.count.toLocaleString()}</strong>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+        {preflight.productionConfirmationRequired ? (
+          <Alert
+            type="warning"
+            showIcon
+            title={`生产只读 ${preflightSummary.productionConfirmationCount} 条待二次确认`}
+            description="确认令牌短时有效且仅可使用一次；不会导出生产写权限或权限未知账号。"
+          />
+        ) : null}
+        <Typography.Text code copyable>
+          审计回执：{preflight.auditReceiptId}
+        </Typography.Text>
+      </div>
+    ) : preflightError ? (
+      <Alert
+        type="error"
+        showIcon
+        title="预检生成失败"
+        description="实时通道往返失败（超时或连接断开）——不是选择有问题。可原地重试，或返回调整后再试。"
+        action={runPreflight ? (
+          <Button size="small" onClick={() => void runPreflight()}>重试</Button>
+        ) : undefined}
+      />
+    ) : (
+      <div className="connection-preflight-loading" aria-label="导出预检加载中">
+        <Skeleton active title={false} paragraph={{ rows: 6 }} />
+        <Typography.Text type="secondary">正在按当前选择生成预检…</Typography.Text>
+      </div>
+    )}
+
+  </Drawer>
+    </>
+  );
+}

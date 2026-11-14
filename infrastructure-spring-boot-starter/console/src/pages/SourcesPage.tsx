@@ -1,0 +1,696 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Result, Skeleton, Tooltip, Typography, message } from 'antd';
+import { CopyOutlined, ReloadOutlined } from '@ant-design/icons';
+import {
+  KEYWORD_MODES,
+  KEYWORD_MODE_HINT,
+  KNOWN_KEYWORD_FIELDS,
+  SEARCHABLE_KEYWORD_FIELDS,
+  getLocatorSources,
+} from '../api/infrastructure';
+import type { KeywordMode, ResourceSourceDescriptor } from '../api/infrastructure';
+import { ApiError } from '../api/request';
+import { useAuthStore } from '../store/auth';
+import { copyWithManualFallback } from '../utils/manualCopy';
+
+const VIEW_PERMISSION = 'infra:resource-locator:view';
+
+/**
+ * 白名单只在**一处**定义（`api/infrastructure.ts`），这里只做别名，不再复制一份。
+ * 上一版在页面里又抄了一遍 SEARCHABLE_FIELDS，结果两份同时过期——
+ * 字段口径这种东西，复制一次就多一个会漂的真相源。
+ */
+const SEARCHABLE_FIELDS = SEARCHABLE_KEYWORD_FIELDS;
+const KNOWN_FIELDS = KNOWN_KEYWORD_FIELDS;
+
+const KEYWORD_MODE_LABEL: Record<KeywordMode, string> = {
+  contains: '包含匹配',
+  glob: '通配匹配',
+  regex: '正则匹配',
+};
+
+interface RuleDraft {
+  fields: string[];
+  mode: KeywordMode;
+  enabled: boolean;
+}
+
+/**
+ * 规则草稿的本地校验。返回**人能直接改**的句子，而不是「校验失败」。
+ *
+ * 三类错误各自有不同修法，所以必须分开说：
+ * - 未知字段 → 可能是名字拼错，**也可能是后端读到了不认识的旧配置**（数据面按原样下发配置，
+ *   页面不偷偷改写它）。所以文案要把两种可能都说出来，并给出方向：
+ *   想改 → 照清单改；认为没问题 → 去查 yml。只说「不认识」会让人以为是页面的锅。
+ * - 认识但不可检索 → 引擎限制，给能检索的子集；
+ * - 一个字段都没选 → BM25 无从检索，等于关掉了这个来源的关键词命中。
+ */
+function validateDraft(draft: RuleDraft): string | null {
+  if (!draft.fields.length) {
+    return '至少选一个命中字段；一个都不选等于关掉关键词命中（要停用来源请用「参与检索」开关）。';
+  }
+  const unknown = draft.fields.filter(
+    (field) => !(KNOWN_FIELDS as readonly string[]).includes(field),
+  );
+  if (unknown.length) {
+    return `服务器返回了页面不认识的字段 ${unknown.join('、')}：可能是名字拼错，也可能是 yml 里的旧配置。`
+      + `按清单改写：${KNOWN_FIELDS.join(' / ')}。`;
+  }
+  const unsearchable = draft.fields.filter(
+    (field) => !(SEARCHABLE_FIELDS as readonly string[]).includes(field),
+  );
+  if (unsearchable.length) {
+    return `${unsearchable.join('、')} 不在检索投影口径内（BM25 只检索 search_text），可检索的是：${SEARCHABLE_FIELDS.join(' / ')}`;
+  }
+  return null;
+}
+
+/** 把草稿渲染成 yml：与后端 `InfrastructureSourceMatchRuleYaml` 同形。 */
+function draftToYaml(sourceId: string, draft: RuleDraft): string {
+  return [
+    'infrastructure:',
+    '  resource-catalog:',
+    '    source-match-rules:',
+    `      ${sourceId}:`,
+    `        fields: [${draft.fields.join(', ')}]`,
+    `        keyword-mode: ${draft.mode}`,
+    `        enabled: ${draft.enabled}`,
+  ].join('\n');
+}
+
+/** 扫描状态 → 点的语气（颜色只表达「要不要人管」，状态词在 title 里）。 */
+function scanTone(status?: string | null) {
+  if (status === 'SUCCESS') return 'ok';
+  if (status === 'PARTIAL') return 'warn';
+  if (status === 'FAILED') return 'error';
+  return 'unknown';
+}
+
+function scanLabel(status?: string | null) {
+  if (status === 'SUCCESS') return '扫描成功';
+  if (status === 'PARTIAL') return '部分成功';
+  if (status === 'FAILED') return '扫描失败';
+  return '尚未扫描';
+}
+
+/**
+ * 接入与规则（Sources & Rules）。
+ *
+ * 存在的理由：多源接入是本产品的核心卖点，但它在界面上此前只活在一个弹层的一行小字里
+ * （「P10 · 11 项 · 2 条规则 · 包含匹配 resourceName/…」）。一个「约定优先」的 SPI 产品
+ * 需要一张能自证的页：**注册了哪些来源、每个来源按什么规则命中、契约骨架长什么样、
+ * 新增一个来源要走哪几步**。
+ *
+ * 数据面是后端公开契约 `GET /infrastructure/resource-locator/sources`（ResourceSourceDescriptor）：
+ * 单源部署没有该端点时静默降级为「接入指引」——那是约定，不是故障，所以这里不弹错误。
+ * 写操作一律不在这里：来源是 yml + SPI Bean 声明的，控制台只读——「约定优先」的含义
+ * 就是「配置与代码是唯一事实源，界面不制造第二份真相」。
+ */
+/**
+ * 接入四步 + SPI 清单。
+ *
+ * 抽成组件是为了能「折叠 / 展开」两处复用：**已有来源时**这四步是背景知识（只有在接新来源时
+ * 才用得上），默认折叠——它此前一直占着页面下半屏，把真正要看的规则挤走；**没有来源时**
+ * （单源部署降级态）它就是整页内容，必须展开。同一份内容，两种默认。
+ */
+function GuideBody() {
+  return (
+    <>
+      <ol className="sources-guide-steps">
+        <li>
+          <b>实现 Provider</b>
+          <span>把一处注册声明解析成来源：sourceKey、产品类型、环境与坐标。</span>
+        </li>
+        <li>
+          <b>实现 Scanner</b>
+          <span>按产品类型产出资源身份，并提供只读验证（能验证什么就声明什么）。</span>
+        </li>
+        <li>
+          <b>声明规则</b>
+          <span>匹配字段、关键字模式（包含/通配/正则）与命中条件；优先级数字小的先命中。</span>
+        </li>
+        <li>
+          <b>登记来源</b>
+          <span>yml 里登记来源与白名单，重启即生效——控制台不写入任何来源配置。</span>
+        </li>
+      </ol>
+      <div className="sources-spi" aria-label="SPI 接口清单">
+        <span className="sources-spi-head">SPI 接口</span>
+        <ul>
+          <li>
+            <code>InfrastructureSourceProvider</code>
+            <span>发现来源：一处注册声明 → 一个来源坐标</span>
+          </li>
+          <li>
+            <code>InfrastructureResourceScanner</code>
+            <span>扫描与验证：资源身份、结构快照、只读验证</span>
+          </li>
+          <li>
+            <code>ResourceDetailPanelProvider</code>
+            <span>资源详情面板：为特定产品补齐专属只读信息</span>
+          </li>
+        </ul>
+      </div>
+    </>
+  );
+}
+
+export default function SourcesPage() {
+  const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
+  const sessionExpired = useAuthStore((state) => state.sessionExpired);
+  // 权限三态（同平台链接页）：未加载不报「无权限」，加载失败报「状态不可用」
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
+  // 没有 token = 根本没建立会话（直接开页面/门户未注入）：不能转骨架，也不能说无权限
+  const token = useAuthStore((state) => state.token);
+  const [messageApi, contextHolder] = message.useMessage();
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [sources, setSources] = useState<ResourceSourceDescriptor[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 规则草稿：null = 未编辑（展示后端生效值）。一旦编辑就以草稿为准，直到「重置」或切换来源。
+  const [draft, setDraft] = useState<RuleDraft | null>(null);
+  const [draftSourceId, setDraftSourceId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    try {
+      const list = await getLocatorSources();
+      setSources(list);
+      setSelectedId((current) => (
+        current && list.some((item) => item.sourceId === current)
+          ? current
+          : (list[0]?.sourceId ?? null)
+      ));
+    } catch (error) {
+      // 404/405 = 该后端没有多源端点（单源部署），属于约定的降级路径，不算加载失败
+      const apiError = error instanceof ApiError ? error : null;
+      const status = apiError?.httpStatus;
+      const missingEndpoint = status === 404 || status === 405;
+      setSources([]);
+      setLoadFailed(!missingEndpoint);
+      setSelectedId(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const ordered = useMemo(
+    () => [...sources].sort((a, b) => a.priority - b.priority || a.sourceId.localeCompare(b.sourceId)),
+    [sources],
+  );
+  const selected = useMemo(
+    () => ordered.find((item) => item.sourceId === selectedId) ?? ordered[0] ?? null,
+    [ordered, selectedId],
+  );
+
+  const totals = useMemo(() => {
+    const ruleCount = ordered.reduce((sum, item) => sum + item.rules.length, 0);
+    const fieldCount = new Set(ordered.flatMap((item) => item.keywordFields)).size;
+    const priorities = ordered.map((item) => item.priority);
+    return {
+      sources: ordered.length,
+      rules: ruleCount,
+      fields: fieldCount,
+      priorityRange: priorities.length
+        ? (Math.min(...priorities) === Math.max(...priorities)
+          ? `P${Math.min(...priorities)}`
+          : `P${Math.min(...priorities)}–P${Math.max(...priorities)}`)
+        : '—',
+    };
+  }, [ordered]);
+
+  const copy = async (value: string, label: string) => {
+    const outcome = await copyWithManualFallback(value, label);
+    if (outcome !== 'manual') {
+      messageApi.success(`${label} 已复制`);
+    }
+  };
+
+  // 切换来源时丢掉上一份草稿：草稿是**这个来源**的规则，带过去会让两边的值互相污染。
+  const selectSource = (sourceId: string) => {
+    setSelectedId(sourceId);
+    setDraft(null);
+    setDraftSourceId(null);
+  };
+
+  const beginEdit = (item: ResourceSourceDescriptor) => {
+    setDraft({
+      fields: [...item.keywordFields],
+      mode: (item.keywordMode ?? 'contains') as KeywordMode,
+      enabled: item.matchEnabled !== false,
+    });
+    setDraftSourceId(item.sourceId);
+  };
+
+  const draftError = draft ? validateDraft(draft) : null;
+  const editingCurrent = draft !== null && draftSourceId === selected?.sourceId;
+
+  const guide = (
+    <section className="sources-guide" aria-label="接入指引">
+      {ordered.length ? (
+        <details className="sources-guide-fold" open={false}>
+          <summary className="sources-guide-title">
+            新增一个来源，四步
+            <em>（接入新来源时才需要展开）</em>
+          </summary>
+          <div className="sources-guide-body">
+            <GuideBody />
+          </div>
+        </details>
+      ) : (
+        <>
+          <h2 className="sources-guide-title">新增一个来源，四步</h2>
+          <GuideBody />
+        </>
+      )}
+    </section>
+  );
+
+  // 会话失效时 permissionsLoaded 被置回 false——那种情况要立刻说「会话已失效」，
+  // 而不是继续转骨架（骨架无限循环是比报错更糟的一种沉默）。
+  if (!token) {
+    return (
+      <div className="sources-page page-panel">
+        {contextHolder}
+        <Result
+          status="warning"
+          title="未建立控制台会话"
+          subTitle="请从门户「基础设施控制台」入口进入；直接打开本页不带会话凭据。"
+          extra={<Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>重新加载</Button>}
+        />
+      </div>
+    );
+  }
+
+  if (!permissionsLoaded && !sessionExpired) {
+    return (
+      <div className="sources-page page-panel">
+        {contextHolder}
+        <div className="infra-state-loading" aria-busy="true">
+          <Skeleton active title={false} paragraph={{ rows: 6 }} />
+        </div>
+      </div>
+    );
+  }
+
+  if (!canView) {
+    return (
+      <div className="sources-page page-panel">
+        {contextHolder}
+        {permissionsFailed || sessionExpired ? (
+          <Result
+            status="warning"
+            title="会话或权限状态不可用"
+            subTitle={sessionExpired
+              ? '门户会话已失效，请回到门户重新进入本控制台'
+              : '权限集未成功加载（网络或服务异常）。这不代表缺少授权——刷新重试即可。'}
+            extra={<Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>重新加载</Button>}
+          />
+        ) : (
+          <Result
+            status="403"
+            title="无来源目录查看权限"
+            subTitle="来源与规则属于资源目录配置面，需要 infra:resource-locator:view 权限"
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="sources-page page-panel">
+      {contextHolder}
+      <header className="page-masthead">
+        <div className="page-masthead-main">
+          <div className="page-masthead-title-row">
+            <Typography.Title level={4} className="page-masthead-title">接入与规则</Typography.Title>
+            <Tooltip
+              trigger={['hover', 'focus']}
+              title={(
+                <div className="infra-policy-tooltip">
+                  <div>来源由 yml 与 SPI Bean 声明，控制台只读——配置与代码是唯一事实源</div>
+                  <div>跨源按优先级合并：数字小的先命中，重复资源只保留高优先级来源</div>
+                </div>
+              )}
+            >
+              <Typography.Text type="secondary" className="infra-heading-info" tabIndex={0}>
+                约定优先
+              </Typography.Text>
+            </Tooltip>
+          </div>
+          <Typography.Text type="secondary" className="page-masthead-subtitle">
+            每个来源声明自己的匹配字段、关键字模式与命中条件；新增来源只写一个 Provider 与一个 Scanner
+          </Typography.Text>
+        </div>
+        <div className="page-masthead-aside">
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={loading}
+            onClick={() => void load()}
+          >
+            重新读取
+          </Button>
+        </div>
+      </header>
+
+      <section className="infra-readout-band" aria-label="来源与规则读数">
+        <div className="infra-readout-cell">
+          <span className="infra-readout-value">{totals.sources.toLocaleString()}</span>
+          <span className="infra-readout-label">已登记来源</span>
+        </div>
+        <div className="infra-readout-cell">
+          <span className="infra-readout-value">{totals.rules.toLocaleString()}</span>
+          <span className="infra-readout-label">命中规则</span>
+        </div>
+        <div className="infra-readout-cell">
+          <span className="infra-readout-value">{totals.fields.toLocaleString()}</span>
+          <span className="infra-readout-label">匹配字段</span>
+        </div>
+        <div className="infra-readout-cell">
+          <span className="infra-readout-value">{totals.priorityRange}</span>
+          <span className="infra-readout-label">优先级跨度</span>
+        </div>
+        <span className="infra-readout-note">
+          {sessionExpired ? '会话已失效，读数为只读缓存' : '声明式接入 · 只读'}
+        </span>
+      </section>
+
+      {loading && !ordered.length ? (
+        <div className="sources-skeleton">
+          <Skeleton active title={false} paragraph={{ rows: 6 }} />
+        </div>
+      ) : null}
+
+      {loadFailed ? (
+        <Result
+          status="warning"
+          title="来源目录读取失败"
+          subTitle="接口未返回可解析的来源声明；这不影响检索与连接中心的使用"
+          extra={<Button icon={<ReloadOutlined />} onClick={() => void load()}>重试</Button>}
+        />
+      ) : null}
+
+      {!loading && !loadFailed && ordered.length === 0 ? (
+        <section className="sources-empty" aria-label="单源模式说明">
+          <Typography.Text strong>当前部署未声明多源目录</Typography.Text>
+          <Typography.Paragraph type="secondary">
+            单源部署不提供来源声明端点，界面按约定降级为接入指引。要启用多源，
+            实现一个 <code>InfrastructureSourceProvider</code> 与一个
+            <code> InfrastructureResourceScanner</code>，在 yml 里登记来源即可——无需改控制台。
+          </Typography.Paragraph>
+        </section>
+      ) : null}
+
+      {ordered.length ? (
+        <div className="sources-body">
+          <div className="sources-main">
+          <section className="sources-directory" aria-label="来源目录">
+            <div className="sources-directory-head" aria-hidden="true">
+              <span>优先级</span>
+              <span>来源</span>
+              <span>匹配字段</span>
+              <span>关键字模式</span>
+              <span className="is-num">命中项</span>
+              <span className="is-num">规则</span>
+            </div>
+            {ordered.map((item) => {
+              const active = selected?.sourceId === item.sourceId;
+              return (
+                <button
+                  key={item.sourceId}
+                  type="button"
+                  className={`sources-row${active ? ' is-active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => selectSource(item.sourceId)}
+                >
+                  <span className="sources-row-priority">P{item.priority}</span>
+                  <span className="sources-row-ident">
+                    <b title={`${scanLabel(item.scanStatus)}${item.lastSuccessAt ? ` · 最近成功 ${item.lastSuccessAt}` : ''}`}>
+                      <i
+                        className={`sources-row-dot is-${scanTone(item.scanStatus)}`}
+                        aria-hidden="true"
+                      />
+                      {item.sourceLabel}
+                    </b>
+                    <em>{item.sourceId}</em>
+                  </span>
+                  <span className="sources-row-fields" title={item.keywordFields.join(' · ')}>
+                    {item.keywordFields.length
+                      ? item.keywordFields.join(' · ')
+                      : '未声明'}
+                  </span>
+                  <span className="sources-row-mode">{KEYWORD_MODE_LABEL[item.keywordMode]}</span>
+                  <span className="sources-row-count is-num">{item.itemCount.toLocaleString()}</span>
+                  <span className="sources-row-count is-num">{item.rules.length.toLocaleString()}</span>
+                </button>
+              );
+            })}
+            <p className="sources-directory-note">
+              跨源按优先级合并：数字小的先命中，重复资源只保留高优先级来源。
+            </p>
+          </section>
+          {guide}
+          </div>
+
+          <aside className="sources-contract" aria-label="来源契约">
+            {selected ? (
+              <>
+                <div className="sources-contract-head">
+                  <span className="sources-contract-title">{selected.sourceLabel}</span>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<CopyOutlined />}
+                    aria-label="复制契约骨架"
+                    onClick={() => void copy(selected.contract, `${selected.sourceLabel}契约`)}
+                  >
+                    复制契约
+                  </Button>
+                </div>
+                <pre className="sources-contract-code">{selected.contract}</pre>
+
+                {/* 匹配规则：生效值 + 可编辑草稿 + 可复制的 yml。
+                    这里不是「展示一张表」——规则是这份配置里唯一需要人反复调的东西，
+                    所以它是本页唯一可编辑的区块，其余（优先级、条件、契约）保持只读。 */}
+                <section className="sources-rule-editor" aria-label="匹配规则">
+                  <div className="sources-rule-editor-head">
+                    <span className="sources-rule-editor-title">匹配规则</span>
+                    <span
+                      className={`sources-rule-origin${selected.ruleDeclared ? ' is-declared' : ''}`}
+                      title={selected.ruleDeclared
+                        ? '该来源在 yml source-match-rules 里声明了规则'
+                        : '该来源未声明规则：下面展示的是内置默认值'}
+                    >
+                      {selected.ruleDeclared ? '已声明' : '内置默认'}
+                    </span>
+                    {selected.matchEnabled === false ? (
+                      <span className="sources-rule-origin is-off">不参与检索</span>
+                    ) : null}
+                    <span className="sources-rule-editor-spacer" />
+                    {editingCurrent ? (
+                      <>
+                        <Button
+                          size="small"
+                          type="text"
+                          onClick={() => { setDraft(null); setDraftSourceId(null); }}
+                        >
+                          重置
+                        </Button>
+                        <Button
+                          size="small"
+                          type="text"
+                          icon={<CopyOutlined />}
+                          disabled={!!draftError}
+                          onClick={() => void copy(
+                            draftToYaml(selected.sourceId, draft as RuleDraft),
+                            '规则 yml',
+                          )}
+                        >
+                          复制改后的 yml
+                        </Button>
+                      </>
+                    ) : (
+                      <Button size="small" type="text" onClick={() => beginEdit(selected)}>
+                        调整规则
+                      </Button>
+                    )}
+                  </div>
+
+                  {!editingCurrent ? (
+                    <>
+                      <dl className="sources-rule-kv">
+                        <dt>命中字段</dt>
+                        <dd className="is-mono">
+                          {selected.keywordFields.length
+                            ? selected.keywordFields.join(', ')
+                            : '未声明'}
+                        </dd>
+                        <dt>关键字模式</dt>
+                        <dd>
+                          {KEYWORD_MODE_LABEL[(selected.keywordMode ?? 'contains') as KeywordMode]}
+                          <i className="sources-rule-hint">
+                            {KEYWORD_MODE_HINT[(selected.keywordMode ?? 'contains') as KeywordMode]}
+                          </i>
+                        </dd>
+                      </dl>
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<CopyOutlined />}
+                        disabled={!selected.matchRuleYaml}
+                        onClick={() => void copy(selected.matchRuleYaml ?? '', '规则 yml')}
+                      >
+                        复制生效的 yml
+                      </Button>
+                    </>
+                  ) : (
+                    <div className="sources-rule-form">
+                      <div className="sources-rule-form-row" role="group" aria-label="命中字段">
+                        <span className="sources-rule-form-label">命中字段</span>
+                        <div className="sources-rule-chips">
+                          {KNOWN_FIELDS.map((field) => {
+                            const searchable = (SEARCHABLE_FIELDS as readonly string[])
+                              .includes(field);
+                            const picked = (draft as RuleDraft).fields.includes(field);
+                            return (
+                              <button
+                                key={field}
+                                type="button"
+                                className={`sources-rule-chip${picked ? ' is-on' : ''}${
+                                  searchable ? '' : ' is-inert'
+                                }`}
+                                aria-pressed={picked}
+                                title={searchable
+                                  ? `在检索投影口径内：${field}`
+                                  : `${field} 认识但不在检索投影口径内，选它会让启动失败`}
+                                onClick={() => {
+                                  const current = draft as RuleDraft;
+                                  setDraft({
+                                    ...current,
+                                    fields: picked
+                                      ? current.fields.filter((each) => each !== field)
+                                      : [...current.fields, field],
+                                  });
+                                }}
+                              >
+                                {field}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="sources-rule-form-row" role="group" aria-label="关键字模式">
+                        <span className="sources-rule-form-label">关键字模式</span>
+                        <div className="sources-rule-chips">
+                          {KEYWORD_MODES.map((mode) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              className={`sources-rule-chip${
+                                (draft as RuleDraft).mode === mode ? ' is-on' : ''
+                              }`}
+                              aria-pressed={(draft as RuleDraft).mode === mode}
+                              title={KEYWORD_MODE_HINT[mode]}
+                              onClick={() => setDraft({ ...(draft as RuleDraft), mode })}
+                            >
+                              {KEYWORD_MODE_LABEL[mode]}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="sources-rule-form-row">
+                        <span className="sources-rule-form-label">参与检索</span>
+                        <button
+                          type="button"
+                          className={`sources-rule-chip${
+                            (draft as RuleDraft).enabled ? ' is-on' : ''
+                          }`}
+                          aria-pressed={(draft as RuleDraft).enabled}
+                          onClick={() => setDraft({
+                            ...(draft as RuleDraft),
+                            enabled: !(draft as RuleDraft).enabled,
+                          })}
+                        >
+                          {(draft as RuleDraft).enabled ? '是' : '否，仅保留目录可见'}
+                        </button>
+                      </div>
+                      {draftError ? (
+                        <p className="sources-rule-error" role="alert">{draftError}</p>
+                      ) : null}
+                      <p className="sources-rule-hint">
+                        规则保存到 yml 的
+                        <code>{selected.matchRuleKey}</code>
+                        ；控制台不写入配置——复制下面的片段到宿主
+                        <code>application.yml</code>，重启后生效。
+                      </p>
+                      <pre className="sources-contract-code">
+                        {draftError ? '（先修正上面的问题，再复制）' : draftToYaml(selected.sourceId, draft as RuleDraft)}
+                      </pre>
+                    </div>
+                  )}
+                </section>
+                {selected.rules.length ? (
+                  <ul className="sources-rule-list">
+                    {selected.rules.map((rule) => (
+                      <li key={`${rule.field}-${rule.op}`} className="sources-rule">
+                        <span className="sources-rule-field">{rule.field}</span>
+                        <span className="sources-rule-op">{rule.op}</span>
+                        <span className="sources-rule-value">
+                          {Array.isArray(rule.value)
+                            ? `[${rule.value.join(', ')}]`
+                            : String(rule.value ?? '—')}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="sources-contract-note">该来源未声明额外命中条件：按匹配字段直接命中。</p>
+                )}
+                <p className="sources-contract-note">
+                  契约是去掉数据的声明原文：接入方复制后填入自己的字段映射即可起步。
+                </p>
+              </>
+            ) : null}
+            {/* 「约定优先」的四条硬约定：写在这里，而不是只写在 README 里——
+                界面是接入方第一次接触这套 SPI 的地方。 */}
+            <div className="sources-conventions" aria-label="接入约定">
+              <span className="sources-conventions-head">约定</span>
+              <ul>
+                <li>
+                  <b>优先级合并</b>
+                  <span>数字小的先命中；重复资源只保留高优先级来源。</span>
+                </li>
+                <li>
+                  <b>单源降级</b>
+                  <span>后端没有 sources 端点时，本页只显示接入指引，不报错。</span>
+                </li>
+                <li>
+                  <b>规则可配</b>
+                  <span>
+                    yml <code>source-match-rules</code> 声明命中字段与模式；字段必须在检索口径内，
+                    配错启动即失败。
+                  </span>
+                </li>
+                <li>
+                  <b>只读面</b>
+                  <span>控制台不写入来源配置；yml 与 SPI Bean 是唯一事实源。</span>
+                </li>
+                <li>
+                  <b>白名单先行</b>
+                  <span>未登记的区域/实例/命名空间按 fail-closed 不参与检索。</span>
+                </li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      ) : guide}
+    </div>
+  );
+}

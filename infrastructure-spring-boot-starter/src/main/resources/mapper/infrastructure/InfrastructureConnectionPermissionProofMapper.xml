@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureConnectionPermissionProofMapper">
+
+    <resultMap id="ProofResultMap"
+               type="io.github.dengmeiluan.infra.entity.InfraConnectionPermissionProof">
+        <id property="id" column="id"/>
+        <result property="connectionId" column="connection_id"/>
+        <result property="credentialDomain" column="credential_domain"/>
+        <result property="productType" column="product_type"/>
+        <result property="proofStatus" column="proof_status"/>
+        <result property="evidenceCodes" column="evidence_codes"/>
+        <result property="reasonCode" column="reason_code"/>
+        <result property="proofSource" column="proof_source"/>
+        <result property="principal" column="principal"/>
+        <result property="provedAt" column="proved_at"/>
+        <result property="expiresAt" column="expires_at"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateTime" column="update_time"/>
+    </resultMap>
+
+    <sql id="proofColumns">
+        id, connection_id, credential_domain, product_type, proof_status,
+        evidence_codes, reason_code, proof_source, principal, proved_at, expires_at,
+        create_time, update_time
+    </sql>
+
+    <insert id="upsertProof">
+        INSERT INTO infra_connection_permission_proof (
+            connection_id, credential_domain, product_type, proof_status,
+            evidence_codes, reason_code, proof_source, principal, proved_at, expires_at,
+            create_time, update_time
+        ) VALUES (
+            #{proof.connectionId}, #{proof.credentialDomain}, #{proof.productType},
+            #{proof.proofStatus}, #{proof.evidenceCodes}, #{proof.reasonCode},
+            #{proof.proofSource}, #{proof.principal}, #{proof.provedAt}, #{proof.expiresAt},
+            NOW(), NOW()
+        )
+        ON CONFLICT (connection_id, credential_domain) DO UPDATE SET
+            product_type = EXCLUDED.product_type,
+            proof_status = EXCLUDED.proof_status,
+            evidence_codes = EXCLUDED.evidence_codes,
+            reason_code = EXCLUDED.reason_code,
+            proof_source = EXCLUDED.proof_source,
+            principal = EXCLUDED.principal,
+            proved_at = EXCLUDED.proved_at,
+            expires_at = EXCLUDED.expires_at,
+            update_time = NOW()
+    </insert>
+
+    <select id="selectByConnectionAndDomain" resultMap="ProofResultMap">
+        SELECT <include refid="proofColumns"/>
+        FROM infra_connection_permission_proof
+        WHERE connection_id = #{connectionId}
+          AND credential_domain = #{credentialDomain}
+    </select>
+
+    <select id="selectByConnectionIds" resultMap="ProofResultMap">
+        SELECT <include refid="proofColumns"/>
+        FROM infra_connection_permission_proof
+        WHERE connection_id IN
+        <foreach collection="connectionIds" item="cid" open="(" separator="," close=")">
+            #{cid}
+        </foreach>
+    </select>
+
+    <delete id="deleteExpiredBefore">
+        DELETE FROM infra_connection_permission_proof
+        WHERE expires_at IS NOT NULL
+          AND expires_at &lt; #{cutoff}
+    </delete>
+</mapper>

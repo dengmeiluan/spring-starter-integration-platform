@@ -1,0 +1,13 @@
+spring-starter-integration-platform
+Copyright (c) innodealing
+
+This product includes software developed by third parties under their respective licenses,
+including (non-exhaustively):
+- Spring Boot (Apache License 2.0)
+- MyBatis (Apache License 2.0)
+- React, antd (MIT License)
+- Vite (MIT License)
+- PolarDB pg_search (per its license)
+
+MCP designs referenced from the Model Context Protocol specification.
+See individual starter directories and dependency lockfiles for the full set.

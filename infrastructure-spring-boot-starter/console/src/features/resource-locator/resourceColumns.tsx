@@ -1,0 +1,284 @@
+/**
+ * 资源目录表格列装配（深拆自 ResourceLocatorPage 的内联 useMemo）：纯工厂，
+ * 只读入参 deps（列偏好/结果集/查询排序/搜索态/页面回调），无 hook、无副作用。
+ * 页面用 useMemo 包裹以保持原记忆语义——列定义与文案逐字沿用原内联实现。
+ */
+import { CopyOutlined } from '@ant-design/icons';
+import { Button, Space, Tag, Tooltip, Typography } from 'antd';
+import type { TableProps } from 'antd';
+import type { MouseEvent as ReactMouseEvent } from 'react';
+import SemanticTag from '../../components/SemanticTag';
+import type {
+  InfrastructureResourceGroupVO,
+  InfrastructureResourceQuery,
+  InfrastructureStructureStatus,
+} from '../../api/infrastructure';
+import ColumnTitle from '../../components/ColumnTitle';
+import EnvTag from '../../components/EnvTag';
+import HitSegments from '../../components/HitSegments';
+import { HighlightText } from '../../components/HighlightText';
+import { RelativeTime } from '../../utils/RelativeTime';
+import { computeLastColumnFill } from '../windowedTable';
+import type { TablePrefs } from '../tablePrefs';
+import { displayValue } from './resourcePagePresentation';
+import {
+  catalogStatusPresentation,
+  databaseColumnText,
+  productTypeLabel,
+  resourceDisplayName,
+  resourceIdentitySubtitle,
+  resourceTypeLabel,
+  structureStatusPresentation,
+} from './resourceLocatorView.ts';
+import { shardBadge, truncateAroundKeyword } from './resourceNameView';
+import { widthOf } from './resourceTablePrefs';
+
+/** onHeaderCell 工厂的返回值形状（页面 resourceColumnResize 同构）。 */
+export interface ResourceColumnHeaderCell {
+  'data-resizable': string;
+  onMouseDown: (event: ReactMouseEvent<HTMLTableCellElement>) => void;
+  onContextMenu: (event: ReactMouseEvent<Element>) => void;
+}
+
+export interface ResourceColumnDeps {
+  /** 列宽记忆/显隐偏好（widths 是列宽的单一事实源）。 */
+  tablePrefs: TablePrefs;
+  /** 当前页结果集：「库/Schema」列按它是否含 parentPaths 条件出列。 */
+  records: InfrastructureResourceGroupVO[];
+  /** 列渲染只读 keyword/sortBy/sortOrder 三项。 */
+  query: Pick<InfrastructureResourceQuery, 'keyword' | 'sortBy' | 'sortOrder'>;
+  /** 结果内查找激活态与生效关键词（逐格 <mark> 高亮）。 */
+  searchActive: boolean;
+  searchAppliedKw: string;
+  /** 表内容实测宽——宽屏列填充（资源名列吃差值）。 */
+  tableContentWidth: number;
+  /** 列头拖拽/右键菜单工厂。 */
+  resourceColumnResize: (key: string, baseWidth: number) => ResourceColumnHeaderCell;
+  /** 打开详情抽屉（结构漂移 Tag 直达 structure tab）。 */
+  openDetail: (
+    record: Pick<InfrastructureResourceGroupVO, 'resourceKey'>,
+    tabKey?: 'structure',
+  ) => void;
+  /** 资源名内联复制（共享兜底 toast）。 */
+  copySafeIdentifier: (value: string, label: string) => Promise<void>;
+  /**
+   * 窄档（≤640）：只留「身份 + 状态」的列集。
+   * 390 实测：7 列 1140px 在 390 里只剩名称半截 + 操作列，中间全要横滚——
+   * 等于把桌面布局裁掉一半。窄档按信息优先级折叠：名称、环境、目录状态、最近发现。
+   */
+  compact?: boolean;
+}
+
+export function buildResourceColumns(
+  deps: ResourceColumnDeps,
+): NonNullable<TableProps<InfrastructureResourceGroupVO>['columns']> {
+  const {
+    openDetail,
+    query,
+    records,
+    tablePrefs,
+    resourceColumnResize,
+    tableContentWidth,
+    searchActive,
+    searchAppliedKw,
+    copySafeIdentifier,
+    compact = false,
+  } = deps;
+
+  const base: NonNullable<TableProps<InfrastructureResourceGroupVO>['columns']> = [
+    {
+      title: '资源名称', dataIndex: 'resourceName', width: widthOf({ key: 'resourceName', width: 220 }, tablePrefs.widths), fixed: 'left', ellipsis: true,
+      onHeaderCell: () => resourceColumnResize('resourceName', widthOf({ key: 'resourceName', width: 220 }, tablePrefs.widths)),
+      render: (_value: string, record) => {
+        // 主显剥后缀逻辑名（合并分片组不再显示组内字典序最小的物理名），高亮/截断/复制仍用主显名
+        const name = displayValue(resourceDisplayName(record));
+        // Task 14：keyword-aware 截断保留（长名围绕关键词开窗口，Tooltip 给全名），
+        // 命中高亮交给共享 HighlightText（<mark>，与连接中心同款视觉）
+        const truncatedName = truncateAroundKeyword(name, query.keyword, 32)
+          .map((segment) => segment.text)
+          .join('');
+        const shard = shardBadge(record.shardPatterns ?? [], record.physicalResourceCount);
+        const copyable = Boolean(name) && name !== '-' && name.length > 0;
+        // 二百四十四批：搜索态下名称命中段 <mark> 切分（splitMark），非搜索态沿用页面关键词高亮
+        const nameText = searchActive
+          ? <HitSegments text={truncatedName} kw={searchAppliedKw} active />
+          : <HighlightText text={truncatedName} keyword={query.keyword} />;
+        return (
+          <div className="infra-resource-name-cell">
+            <div className="infra-resource-name-line">
+              <Tooltip title={name}>
+                <Typography.Text strong>
+                  {nameText}
+                </Typography.Text>
+              </Tooltip>
+              {copyable ? (
+                <Tooltip title="复制资源名">
+                  <Button
+                    aria-label={`复制资源名 ${name}`}
+                    className="infra-resource-name-copy"
+                    type="text"
+                    size="small"
+                    icon={<CopyOutlined />}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void copySafeIdentifier(name, '资源名');
+                    }}
+                  />
+                </Tooltip>
+              ) : null}
+            </div>
+            <span className="infra-resource-name-meta">
+              <Typography.Text type="secondary" ellipsis={{ tooltip: true }}>
+                {resourceIdentitySubtitle(record)}
+              </Typography.Text>
+              <span className="infra-resource-name-badges">
+                {/* 1.0.13 信息去重：环境徽标不再随名字区重复（环境列已承担），名字副行只留身份辅助 */}
+                {shard ? (
+                  <Tag bordered={false} className={shard.tone === 'warning' ? 'infra-tag-warn' : 'infra-tag-neutral'}>{shard.label}</Tag>
+                ) : null}
+              </span>
+            </span>
+          </div>
+        );
+      },
+    },
+    { title: '资源类型', dataIndex: 'resourceType', width: widthOf({ key: 'resourceType', width: 110 }, tablePrefs.widths),
+      onHeaderCell: () => resourceColumnResize('resourceType', widthOf({ key: 'resourceType', width: 110 }, tablePrefs.widths)), render: (_, record) => <span className="infra-resource-kind"><HitSegments text={resourceTypeLabel(record.resourceType)} kw={searchAppliedKw} active={searchActive} /></span> },
+    { title: '产品', dataIndex: 'productType', width: widthOf({ key: 'productType', width: 120 }, tablePrefs.widths),
+      onHeaderCell: () => resourceColumnResize('productType', widthOf({ key: 'productType', width: 120 }, tablePrefs.widths)), render: (value) => <span className="infra-resource-kind"><HitSegments text={productTypeLabel(value)} kw={searchAppliedKw} active={searchActive} /></span> },
+    {
+      title: '环境', dataIndex: 'environments', width: widthOf({ key: 'environments', width: 150 }, tablePrefs.widths),
+      onHeaderCell: () => resourceColumnResize('environments', widthOf({ key: 'environments', width: 150 }, tablePrefs.widths)),
+      // 213 批审计#2：环境徽标与连接中心同一口径（生产=琥珀、测试=蓝），
+      // 此前资源表环境列无色 Tag，同一概念两页两套视觉
+      render: (values: string[]) => <Space size={[4, 4]} wrap>{values.map((value) => <EnvTag key={value} environment={value} />)}</Space>,
+    },
+    // 2.0.53：当前页全空（如纯 ES 索引目录）时「库/Schema」零信息量，整列剔除省出
+    // 170px 给被 fixed 操作列遮挡的「最近发现」。
+    ...((records.some((r) => (r.parentPaths || []).some(Boolean))) ? [{
+      // 1.0.17：「库/Schema」独立列——同名表跨库多行必须可区分（v5 三行同名实测痛点），
+      // 截断不再藏住区分信息；多库 tooltip 展示全量归属
+      title: '库/Schema', dataIndex: 'parentPaths', width: widthOf({ key: 'parentPaths', width: 150 }, tablePrefs.widths),
+      onHeaderCell: () => resourceColumnResize('parentPaths', widthOf({ key: 'parentPaths', width: 150 }, tablePrefs.widths)),
+      render: (_: unknown, record: InfrastructureResourceGroupVO) => {
+        const text = databaseColumnText(record);
+        if (!text) {
+          return <Typography.Text type="secondary">-</Typography.Text>;
+        }
+        // Task 14：父级路径命中同样高亮（parentPath 关键词检索的反馈闭环）
+        const paths = (record.parentPaths || []).filter(Boolean);
+        const pathText = searchActive
+          ? <HitSegments text={text} kw={searchAppliedKw} active />
+          : <HighlightText text={text} keyword={query.keyword} />;
+        return paths.length > 1 ? (
+          <Tooltip title={paths.join(' / ')}>
+            <Typography.Text>{pathText}</Typography.Text>
+          </Tooltip>
+        ) : (
+          <Typography.Text>{pathText}</Typography.Text>
+        );
+      },
+    }] : []),
+    { title: <ColumnTitle title="实例数" hint="该逻辑资源跨环境/实例的物理成员总数；同名分片表并入合并组后按逻辑口径计数" />, dataIndex: 'instanceCount', width: widthOf({ key: 'instanceCount', width: 90 }, tablePrefs.widths), align: 'right',
+      // 二百四十四批 F：服务端跨页排序下推（客户端 sorter 在窗口化切片上是假排序，已摘除）；
+      // sortOrder 受控由 query.sortBy/sortOrder 驱动，URL r-sort/dir 往返
+      sorter: true,
+      sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
+      sortOrder: query.sortBy === 'instanceCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
+      onHeaderCell: () => resourceColumnResize('instanceCount', widthOf({ key: 'instanceCount', width: 90 }, tablePrefs.widths)), render: (value: number) => value.toLocaleString() },
+    { title: <ColumnTitle title="目录状态" hint="资源在目录中的生命周期：目录已发现（扫描入册）/待发现/已退场" />, dataIndex: 'catalogStatus', width: widthOf({ key: 'catalogStatus', width: 110 }, tablePrefs.widths),
+      onHeaderCell: () => resourceColumnResize('catalogStatus', widthOf({ key: 'catalogStatus', width: 110 }, tablePrefs.widths)),
+      render: (value: string | null) => {
+        const presentation = catalogStatusPresentation(value);
+        const tag = <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'} title={presentation.hint}><HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} /></SemanticTag>;
+        return presentation.hint ? <Tooltip title={presentation.hint}>{tag}</Tooltip> : tag;
+      } },
+    {
+      title: <ColumnTitle title="结构状态" hint="物理表结构与已采集指纹的比对结果：无需比对（非表类）/一致/结构漂移（字段或索引发生变化）/未指纹" />, dataIndex: 'structureStatus', width: widthOf({ key: 'structureStatus', width: 110 }, tablePrefs.widths),
+      onHeaderCell: () => resourceColumnResize('structureStatus', widthOf({ key: 'structureStatus', width: 110 }, tablePrefs.widths)),
+      render: (value: string | null, record) => {
+        if (value === 'STRUCTURE_DRIFT') {
+          return (
+            <Tag
+              bordered={false}
+              className="infra-structure-tag-action infra-semantic-tag infra-semantic-tag--warning"
+              aria-label="查看结构变体"
+              role="button"
+              tabIndex={0}
+              onClick={() => openDetail(record, 'structure')}
+              onKeyDown={(event) => {
+                // 2.0.53：阻断冒泡——否则 Enter/Space 会二次触发行 onKeyDown 的
+                // openDetail，把已切到 structure 的 tabKey 重置回 locations
+                event.stopPropagation();
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  openDetail(record, 'structure');
+                }
+              }}
+            >
+              结构漂移
+            </Tag>
+          );
+        }
+        if (!value) {
+          return <Tag>状态未上报</Tag>;
+        }
+        const presentation = structureStatusPresentation(value as InfrastructureStructureStatus);
+        return <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'}><HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} /></SemanticTag>;
+      },
+    },
+    {
+      title: <ColumnTitle title="最近发现" hint="最近一轮扫描确认到该资源的时间；超时未再见会按目录策略退场" />, dataIndex: 'lastSeenAt', width: widthOf({ key: 'lastSeenAt', width: 160 }, tablePrefs.widths),
+      onHeaderCell: () => resourceColumnResize('lastSeenAt', widthOf({ key: 'lastSeenAt', width: 160 }, tablePrefs.widths)),
+      // 213 批审计#5：相对时间为主文案（多久没见了一眼即得），绝对时间进 Tooltip；
+      // 二百四十四批 F：服务端跨页排序下推（窗口化切片上的客户端假排序已摘除）
+      sorter: true,
+      sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
+      sortOrder: query.sortBy === 'lastSeenAt' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
+      render: (value: string | null) => <RelativeTime value={value} />,
+    },
+    {
+      // 坐标台（2026-11-13）：操作列不再右边的冻结列。行点击本身开抽屉（既有行为），
+      // 按钮只是给键盘/读屏的显式入口；固定 110px 在 390 下要吃掉近三分之一的视口，
+      // 只为了让用户点一个「点行也能完成」的动作。改为随表滚动、窄档整列让位给身份。
+      title: '操作', key: 'actions', width: 96,
+      render: (_, record) => (
+        <Button size="small" className="infra-resource-row-action" onClick={() => openDetail(record)}>查看定位</Button>
+      ),
+    },
+    // records 必须入依赖：「库/Schema」是按当前结果集条件出列的——漏掉会把列集
+    // 冻结在上次 keyword 时刻（新结果有 parentPaths 也不出列，scroll.x 同步脱节）
+  ];
+
+  // 窄档折叠（坐标台 2026-11-13）：只留身份与状态四列，其余进抽屉——
+  // 「一屏能读完四行」比「七列全在但每列都被裁」有用得多。
+  const COMPACT_KEYS = new Set(['resourceName', 'environments', 'catalogStatus', 'lastSeenAt']);
+  const columns = compact
+    ? base.filter((column) => COMPACT_KEYS.has(
+      String((column as { dataIndex?: string; key?: string }).dataIndex
+        ?? (column as { key?: string }).key ?? ''),
+    ))
+    : base;
+  // 71 轮续（宽屏列填充·React 状态驱动）：容器宽于列宽和时差值并入列——
+  // 列定义直接携带最终宽度，scroll.y 双表结构的 header/body colgroup 由同一
+  // 列定义渲染，天然对齐（无 DOM mutation/观察器竞争）。
+  // 213 批审计#7：填充靶从末列（操作列）改为资源名列——宽屏下 88px 按钮悬在
+  // 300-400px 大空格里、fixed 右列拖出长 sticky 阴影；资源名列吃填充后长名
+  // 截断显著减少，操作列回归紧凑本宽。
+  if (columns.length >= 2 && tableContentWidth > 0) {
+    // scroll.y 恒定 → 垂直滚动条恒占 ~16px；填充必须扣掉它，否则列宽和=容器宽时
+    // 表体多出滚动条宽度，横向滚动条出现且固定操作列右缘被裁（1440 实测）。
+    const fill = computeLastColumnFill(
+      Math.max(0, tableContentWidth - 16),
+      columns.map((column) => Number(column.width) || 0),
+    );
+    const fillTargetIndex = columns.findIndex(
+      (column) => (column as { dataIndex?: string }).dataIndex === 'resourceName',
+    );
+    if (fill > 0 && fillTargetIndex >= 0) {
+      const target = columns[fillTargetIndex];
+      columns[fillTargetIndex] = { ...target, width: Number(target.width) + fill };
+    }
+  }
+  return columns;
+}

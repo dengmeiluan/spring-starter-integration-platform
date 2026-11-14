@@ -1,0 +1,68 @@
+# 宿主 application.yml 配置契约样本（starter 化随迁，仅测试用）。
+# 来源：quotehub backend/src/main/resources/application.yml 行 45-137——
+#   前缀 quotehub.infrastructure → 根级 infrastructure（starter 绑定前缀）；
+#   环境变量占位符展开为字面量默认值（测试 Binder 直绑，无需环境变量）。
+# 消费方：
+#   InfrastructureNacosDataPlaneConfigurationTest —— 5 个固定数据面映射 + 凭证域单映射事实；
+#   InfrastructureLoggingContractTest —— catalog/scan-state mapper 日志钉 info（防 DEBUG 泄 SQL 参数，
+#   包名已从 com.quotehub.admin.mapper 随迁为 io.github.dengmeiluan.infra.mapper）。
+infrastructure:
+  instances: dev-qa-config-nacos,uat-config-nacos,qa2-config-nacos,uat2-config-nacos
+  namespaces: intl-qa,qa,qa-spider,uat
+  groups: public
+  nacos-data-plane-instances:
+    aliyun-qa:
+      enabled: false
+      environment: qa
+      provider-type: ALIYUN_MSE
+      region-id: cn-shanghai
+      instance-id: ""
+      instance-name: dev-qa-config-nacos
+      server-address: ""
+      namespace-ids: intl-qa,qa,qa-spider
+      groups: public
+    aliyun-uat:
+      enabled: false
+      environment: uat
+      provider-type: ALIYUN_MSE
+      region-id: cn-shanghai
+      instance-id: ""
+      instance-name: uat-config-nacos
+      server-address: ""
+      namespace-ids: uat
+      groups: public
+    tencent-qa:
+      enabled: false
+      environment: qa
+      provider-type: TENCENT_MSE
+      region-id: cn-shanghai
+      instance-id: ""
+      instance-name: qa2-config-nacos
+      server-address: ""
+      namespace-ids: qa
+      groups: '*'
+    tencent-uat:
+      enabled: false
+      environment: uat
+      provider-type: TENCENT_MSE
+      region-id: cn-shanghai
+      instance-id: ""
+      instance-name: uat2-config-nacos
+      server-address: ""
+      namespace-ids: uat
+      groups: '*'
+    aliyun-prod:
+      enabled: false
+      environment: prod
+      provider-type: ALIYUN_MSE
+      region-id: cn-shanghai
+      instance-id: ""
+      instance-name: prd-config-nacos
+      server-address: ""
+      namespace-ids: prd
+      groups: '*'
+
+logging:
+  level:
+    io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper: info
+    io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper: info

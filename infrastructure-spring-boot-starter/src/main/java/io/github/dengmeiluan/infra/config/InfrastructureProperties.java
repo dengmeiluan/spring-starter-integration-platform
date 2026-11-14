@@ -1,0 +1,159 @@
+package io.github.dengmeiluan.infra.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@ConfigurationProperties(prefix = "infrastructure")
+public class InfrastructureProperties {
+    /** 总开关。宿主引入 starter 但未完成切换时置 false，端点/WS/迁移全部不注册。 */
+    private boolean enabled = true;
+    private final Flyway flyway = new Flyway();
+    private final Schema schema = new Schema();
+    private final Datasource datasource = new Datasource();
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    public Flyway getFlyway() {
+        return flyway;
+    }
+
+    public Schema getSchema() {
+        return schema;
+    }
+
+    public Datasource getDatasource() {
+        return datasource;
+    }
+
+    /**
+     * 1.0.17：infra 存储底座强制 PG——starter 独立数据源（不再跟随宿主 MySQL）。
+     * 资源目录检索迁 PG 后内存检索退役（POC 实证：87 万行任意子串 LIKE/归并分页均 <200ms）。
+     * url 缺省时装配期校验失败并给出接入指引；测试基座可配 H2（MODE=PostgreSQL）+ H2 驱动。
+     */
+    public static class Datasource {
+        private String url;
+        private String username;
+        private String password;
+        /** PG 检索对象落位 schema（独立于宿主业务表；Flyway 同步 defaultSchema）。 */
+        private String schema = "infra";
+        /** 默认 PG 驱动；测试基座（H2 PG 模式）可覆盖为 org.h2.Driver。 */
+        private String driverClassName = "org.postgresql.Driver";
+
+        public String getUrl() {
+            return url;
+        }
+
+        public void setUrl(String url) {
+            this.url = url;
+        }
+
+        public String getUsername() {
+            return username;
+        }
+
+        public void setUsername(String username) {
+            this.username = username;
+        }
+
+        public String getPassword() {
+            return password;
+        }
+
+        public void setPassword(String password) {
+            this.password = password;
+        }
+
+        public String getSchema() {
+            return schema;
+        }
+
+        public void setSchema(String schema) {
+            this.schema = schema;
+        }
+
+        public String getDriverClassName() {
+            return driverClassName;
+        }
+
+        public void setDriverClassName(String driverClassName) {
+            this.driverClassName = driverClassName;
+        }
+    }
+
+    public static class Flyway {
+        private boolean enabled = true;
+        /**
+         * 不得落在 classpath:db/migration 下：宿主 flyway locations 递归扫描子目录会撞 history。
+         * 单值，不支持逗号分隔多路径。
+         * 1.0.17：默认切 PG 方言目录（infra-schema-pg）；旧 infra-schema（MySQL 方言）废弃保留，
+         * 仅供存量 MySQL 库的历史追溯，不再被默认装配执行。
+         */
+        private String locations = "classpath:infra-schema-pg";
+        private String table = "infrastructure_schema_history";
+        // 1.0.17：PG 版版本序自 V1 起（全新库）——baseline 0 保证 V1 不被基线跳过
+        // （MySQL 时代 baseline=1 是因 V1 归宿主迁移，PG 切换后该前提不存）
+        private String baselineVersion = "0";
+        private boolean baselineOnMigrate = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getLocations() {
+            return locations;
+        }
+
+        public void setLocations(String locations) {
+            this.locations = locations;
+        }
+
+        public String getTable() {
+            return table;
+        }
+
+        public void setTable(String table) {
+            this.table = table;
+        }
+
+        public String getBaselineVersion() {
+            return baselineVersion;
+        }
+
+        public void setBaselineVersion(String baselineVersion) {
+            this.baselineVersion = baselineVersion;
+        }
+
+        public boolean isBaselineOnMigrate() {
+            return baselineOnMigrate;
+        }
+
+        public void setBaselineOnMigrate(boolean baselineOnMigrate) {
+            this.baselineOnMigrate = baselineOnMigrate;
+        }
+    }
+
+    public static class Schema {
+        /**
+         * flyway-core 缺席宿主的自动建表开关：true 时启动期按版本序执行
+         * flyway.locations（默认 classpath:infra-schema）下的 V*.sql；默认 false 仅 WARN。
+         */
+        private boolean autoDdl = false;
+
+        public boolean isAutoDdl() {
+            return autoDdl;
+        }
+
+        public void setAutoDdl(boolean autoDdl) {
+            this.autoDdl = autoDdl;
+        }
+    }
+}

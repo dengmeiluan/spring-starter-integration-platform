@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructurePlatformLinkMapper">
+
+    <resultMap id="InfrastructurePlatformLinkMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructurePlatformLink">
+        <id column="id" property="id"/>
+        <result column="platform_group" property="platformGroup"/>
+        <result column="link_name" property="linkName"/>
+        <result column="environment" property="environment"/>
+        <result column="url" property="url"/>
+        <result column="account" property="account"/>
+        <result column="secret_cipher" property="secretCipher"/>
+        <result column="remark" property="remark"/>
+        <result column="sort_no" property="sortNo"/>
+        <result column="created_by" property="createdBy"/>
+        <result column="updated_by" property="updatedBy"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+        <result column="deleted" property="deleted"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id, platform_group, link_name, environment, url, account, secret_cipher,
+        remark, sort_no, created_by, updated_by, created_at, updated_at, deleted
+    </sql>
+
+    <select id="selectAllActive" resultMap="InfrastructurePlatformLinkMap">
+        select <include refid="BaseColumns"/>
+        from infra_platform_link
+        where deleted = false
+        order by platform_group asc, sort_no asc, id asc
+    </select>
+
+    <select id="selectActiveById" resultMap="InfrastructurePlatformLinkMap">
+        select <include refid="BaseColumns"/>
+        from infra_platform_link
+        where deleted = false and id = #{id}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="link.id" keyColumn="id">
+        INSERT INTO infra_platform_link
+            (platform_group, link_name, environment, url, account, secret_cipher,
+             remark, sort_no, created_by, updated_by, created_at, updated_at, deleted)
+        VALUES
+            (#{link.platformGroup}, #{link.linkName}, #{link.environment},
+             #{link.url}, #{link.account}, #{link.secretCipher},
+             #{link.remark}, #{link.sortNo}, #{link.createdBy}, #{link.updatedBy},
+             #{link.createdAt}, #{link.updatedAt}, false)
+    </insert>
+
+    <update id="updateActive">
+        UPDATE infra_platform_link
+        SET platform_group = #{link.platformGroup},
+            link_name = #{link.linkName},
+            environment = #{link.environment},
+            url = #{link.url},
+            account = #{link.account},
+            secret_cipher = #{link.secretCipher},
+            remark = #{link.remark},
+            sort_no = #{link.sortNo},
+            updated_by = #{link.updatedBy},
+            updated_at = #{link.updatedAt}
+        WHERE id = #{link.id} AND deleted = false
+    </update>
+
+    <update id="logicalDelete">
+        UPDATE infra_platform_link
+        SET deleted = true, updated_by = #{updatedBy}, updated_at = CURRENT_TIMESTAMP(3)
+        WHERE id = #{id} AND deleted = false
+    </update>
+</mapper>

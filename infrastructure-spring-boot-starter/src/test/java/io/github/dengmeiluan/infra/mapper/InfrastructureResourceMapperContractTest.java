@@ -1,0 +1,752 @@
+package io.github.dengmeiluan.infra.mapper;
+
+import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogQuery;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.io.Resources;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.mapping.ResultMapping;
+import org.apache.ibatis.reflection.MetaObject;
+import org.apache.ibatis.reflection.SystemMetaObject;
+import org.apache.ibatis.session.Configuration;
+import org.junit.jupiter.api.Test;
+import org.springframework.util.StreamUtils;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Parameter;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class InfrastructureResourceMapperContractTest {
+
+    private static final String CATALOG_NAMESPACE =
+            "io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper";
+    private static final String SCAN_STATE_NAMESPACE =
+            "io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper";
+
+    @Test
+    void catalogMappersExposeEveryRequiredStatement() throws Exception {
+        Configuration configuration = parse(
+                "mapper/infrastructure/InfrastructureResourceCatalogMapper.xml",
+                "mapper/infrastructure/InfrastructureResourceScanStateMapper.xml");
+
+        assertStatementIds(configuration, CATALOG_NAMESPACE,
+                "upsertBatch", "selectActiveBySourceKey", "incrementMissing", "resetMissing",
+                "markInactive", "selectLatestSeenAt",
+                "selectByResourceKey",
+                "selectLogicalFamilyLocations", "markOneInactive", "touchVerified");
+        assertStatementIds(configuration, SCAN_STATE_NAMESPACE, "upsert", "selectBySourceKeys",
+                "selectBackoffBlockedSourceKeys", "aggregateStatusCounts");
+    }
+
+    @Test
+    void mapperXmlUsesBoundValuesAndTheRequiredCatalogPredicates() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String scanStateXml = readResource("mapper/infrastructure/InfrastructureResourceScanStateMapper.xml");
+
+        assertFalse(catalogXml.contains("${"));
+        assertFalse(scanStateXml.contains("${"));
+        // 2.0.0：物理表 LIKE 检索（keywordLike/ESCAPE）已随投影迁移退役删除
+        assertFalse(catalogXml.contains("keywordLike"));
+        assertFalse(catalogXml.contains("ESCAPE"));
+        assertTrue(catalogXml.contains("active = true"));
+        assertTrue(catalogXml.contains("product_type"));
+        assertTrue(catalogXml.contains("resource_type"));
+        assertTrue(catalogXml.contains("resource_name"));
+        assertTrue(catalogXml.contains("parent_path"));
+        assertTrue(catalogXml.contains("query.allowedCatalogLocations"));
+        assertTrue(catalogXml.contains("location.providerType"));
+        assertTrue(catalogXml.contains("location.environment"));
+        assertTrue(catalogXml.contains("location.regionId"));
+        assertTrue(catalogXml.contains("location.productType"));
+        assertTrue(catalogXml.contains("location.registrationAlias"));
+        assertTrue(catalogXml.contains("location.instanceId"));
+        assertTrue(catalogXml.contains("location.namespaceId"));
+        assertTrue(catalogXml.contains("location.namespaceName"));
+        assertTrue(catalogXml.contains("location.group"));
+        assertTrue(catalogXml.contains("location.dataId"));
+        assertTrue(catalogXml.contains(
+                "location.connectionDataIds == false or location.group != &quot;*&quot;"));
+        // 2.0.0：分页（LIMIT/OFFSET）由投影表 mapper 承载，物理表 mapper 不再分页
+        assertFalse(catalogXml.toUpperCase()
+                .contains("LIMIT #{QUERY.PAGESIZE} OFFSET #{QUERY.OFFSET}".toUpperCase()));
+        // 2.0.0：ScopeWhere 收敛为纯 scope 过滤——检索过滤分支（环境/产品/资源类型/父路径）已删
+        assertFalse(catalogXml.contains("query.environments"));
+        assertFalse(catalogXml.contains("query.productTypes"));
+        assertFalse(catalogXml.contains("query.resourceTypes"));
+        assertFalse(catalogXml.contains("query.parentPath"));
+        assertNoUnboundInterpolation(catalogXml);
+        assertNoUnboundInterpolation(scanStateXml);
+    }
+
+    @Test
+    void catalogOriginIsMandatoryInPersistenceAndEveryReadPartition() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String scanStateXml = readResource("mapper/infrastructure/InfrastructureResourceScanStateMapper.xml");
+
+        assertTrue(catalogXml.contains(
+                "column=\"catalog_origin\" property=\"catalogOrigin\""));
+        assertTrue(scanStateXml.contains(
+                "column=\"catalog_origin\" property=\"catalogOrigin\""));
+        assertTrue(between(catalogXml, "<insert id=\"upsertBatch\"", "</insert>")
+                .contains("#{record.catalogOrigin}"));
+        assertTrue(between(scanStateXml, "<insert id=\"upsert\"", "</insert>")
+                .contains("#{state.catalogOrigin}"));
+        assertTrue(between(catalogXml, "<sql id=\"ScopeWhere\"", "</sql>")
+                .contains("catalog_origin = #{query.catalogOrigin}"));
+        assertTrue(between(catalogXml, "<sql id=\"SearchWhere\"", "</sql>")
+                .contains("<include refid=\"ScopeWhere\"/>"));
+        // 2.0.0：ScopeWhere 唯一消费方为 selectLatestSeenAt 链（selectAuthorizedIdentities 已退役）
+        assertTrue(statement(catalogXml, "selectLatestSeenAt")
+                .contains("<include refid=\"SearchWhere\"/>"));
+
+        for (String statementId : Arrays.asList(
+                "selectActiveBySourceKey", "incrementMissing", "resetMissing",
+                "markInactive", "selectByResourceKey", "selectLogicalFamilyLocations",
+                "markOneInactive", "touchVerified")) {
+            assertTrue(statement(catalogXml, statementId)
+                    .contains("catalog_origin = #{origin}"), statementId);
+        }
+        assertTrue(statement(scanStateXml, "selectBySourceKeys")
+                .contains("catalog_origin = #{origin}"));
+    }
+
+    @Test
+    void catalogResultMapKeepsNamespaceIdentityAndDisplayNameSeparate() throws Exception {
+        Configuration configuration = parse("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+
+        assertTrue(catalogXml.contains("column=\"namespace_id\" property=\"namespaceId\""));
+        assertTrue(catalogXml.contains("column=\"namespace_name\" property=\"namespaceName\""));
+        assertFalse(catalogXml.contains("safeAttributes.namespaceId"));
+        assertFalse(catalogXml.contains("safeAttributes.namespaceName"));
+        // 命名空间列只允许在 catalog resultMap 里出现一次；2026-11-13 起同文件还有
+        // 源注册表投影 resultMap（/sources），所以断言按 resultMap 块切片而不是整文件计数。
+        int catalogMapStart = catalogXml.indexOf("InfrastructureResourceCatalogMap");
+        String catalogMapBlock = catalogXml.substring(
+                catalogMapStart, catalogXml.indexOf("</resultMap>", catalogMapStart));
+        assertEquals(1, occurrences(catalogMapBlock, "property=\"namespaceId\""));
+        assertEquals(1, occurrences(catalogMapBlock, "property=\"namespaceName\""));
+
+        Map<String, String> propertiesByColumn = configuration
+                .getResultMap(CATALOG_NAMESPACE + ".InfrastructureResourceCatalogMap")
+                .getResultMappings().stream()
+                .collect(Collectors.toMap(ResultMapping::getColumn, ResultMapping::getProperty));
+        Object record = Class.forName("io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog")
+                .getDeclaredConstructor().newInstance();
+        MetaObject fixture = SystemMetaObject.forObject(record);
+        fixture.setValue(propertiesByColumn.get("namespace_id"), "ns-physical-id");
+        fixture.setValue(propertiesByColumn.get("namespace_name"), "Namespace Display Name");
+        fixture.setValue(propertiesByColumn.get("safe_attributes"),
+                "{\"namespaceId\":\"wrong-id\",\"namespaceName\":\"wrong-name\"}");
+        assertEquals("ns-physical-id", fixture.getValue("namespaceId"));
+        assertEquals("Namespace Display Name", fixture.getValue("namespaceName"));
+    }
+
+    @Test
+    void catalogLogicalMetadataIsMappedSelectedInsertedAndRefreshed() throws Exception {
+        Configuration configuration = parse("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        Map<String, String> propertiesByColumn = configuration
+                .getResultMap(CATALOG_NAMESPACE + ".InfrastructureResourceCatalogMap")
+                .getResultMappings().stream()
+                .collect(Collectors.toMap(ResultMapping::getColumn, ResultMapping::getProperty));
+
+        assertEquals("logicalResourceName", propertiesByColumn.get("logical_resource_name"));
+        assertEquals("logicalFamilyKey", propertiesByColumn.get("logical_family_key"));
+        assertEquals("structureFingerprint", propertiesByColumn.get("structure_fingerprint"));
+        assertEquals("shardPattern", propertiesByColumn.get("shard_pattern"));
+
+        String baseColumns = between(catalogXml, "<sql id=\"BaseColumns\">", "</sql>");
+        String upsert = between(catalogXml, "<insert id=\"upsertBatch\"", "</insert>");
+        // 1.0.17 PG 方言：ON CONFLICT DO UPDATE SET + EXCLUDED 列引用
+        String updateClause = upsert.substring(upsert.indexOf("DO UPDATE SET"));
+        for (String column : Arrays.asList(
+                "logical_resource_name", "logical_family_key",
+                "structure_fingerprint", "shard_pattern")) {
+            assertTrue(baseColumns.contains(column), column);
+            assertTrue(upsert.contains(column), column);
+            assertTrue(updateClause.contains(column + " = EXCLUDED." + column), column);
+        }
+        for (String property : Arrays.asList(
+                "logicalResourceName", "logicalFamilyKey",
+                "structureFingerprint", "shardPattern")) {
+            assertTrue(upsert.contains("#{record." + property + "}"), property);
+        }
+    }
+
+    @Test
+    void scanStatePersistsOnlyTheFourBoundedLocatorSnapshotFields() throws Exception {
+        Configuration configuration = parse("mapper/infrastructure/InfrastructureResourceScanStateMapper.xml");
+        String scanStateXml = readResource("mapper/infrastructure/InfrastructureResourceScanStateMapper.xml");
+        String upsert = between(scanStateXml, "<insert id=\"upsert\"", "</insert>");
+        String normalizedUpsert = upsert.replaceAll("\\s+", " ");
+
+        Map<String, String> propertiesByColumn = configuration
+                .getResultMap(SCAN_STATE_NAMESPACE + ".InfrastructureResourceScanStateMap")
+                .getResultMappings().stream()
+                .collect(Collectors.toMap(ResultMapping::getColumn, ResultMapping::getProperty));
+        assertEquals("locatorConnectionId",
+                propertiesByColumn.get("locator_connection_id"));
+        assertEquals("locatorSourceKey",
+                propertiesByColumn.get("locator_source_key"));
+        assertEquals("locatorConfigFormat",
+                propertiesByColumn.get("locator_config_format"));
+        assertEquals("locatorCategory",
+                propertiesByColumn.get("locator_category"));
+        assertTrue(upsert.contains("#{state.locatorConnectionId}"));
+        assertTrue(upsert.contains("#{state.locatorSourceKey}"));
+        assertTrue(upsert.contains("#{state.locatorConfigFormat}"));
+        assertTrue(upsert.contains("#{state.locatorCategory}"));
+        assertTrue(normalizedUpsert.contains("locator_connection_id = COALESCE("
+                + "EXCLUDED.locator_connection_id, infra_resource_scan_state.locator_connection_id)"));
+        assertTrue(normalizedUpsert.contains("locator_source_key = COALESCE("
+                + "EXCLUDED.locator_source_key, infra_resource_scan_state.locator_source_key)"));
+        assertTrue(normalizedUpsert.contains("locator_config_format = COALESCE("
+                + "EXCLUDED.locator_config_format, infra_resource_scan_state.locator_config_format)"));
+        assertTrue(normalizedUpsert.contains("locator_category = COALESCE("
+                + "EXCLUDED.locator_category, infra_resource_scan_state.locator_category)"));
+        assertFalse(scanStateXml.toLowerCase().contains("password"));
+        assertFalse(scanStateXml.toLowerCase().contains("endpoint"));
+        assertFalse(scanStateXml.toLowerCase().contains("token"));
+    }
+
+    @Test
+    void upsertDoesNotMutateStableCatalogIdentity() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String upsert = between(catalogXml, "<insert id=\"upsertBatch\"", "</insert>");
+        String updateClause = upsert.substring(upsert.indexOf("DO UPDATE SET"));
+
+        assertTrue(upsert.contains("INSERT INTO infra_resource_catalog"));
+        assertTrue(upsert.contains("ON CONFLICT (catalog_origin, resource_key) DO UPDATE SET"));
+        assertFalse(updateClause.contains("resource_key"));
+        assertFalse(updateClause.contains("source_key"));
+        assertFalse(updateClause.contains("first_seen_at"));
+    }
+
+    @Test
+    void partialUpsertCannotResetMissingStateOrReactivateExistingRows() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String upsert = between(catalogXml, "<insert id=\"upsertBatch\"", "</insert>");
+        String updateClause = upsert.substring(upsert.indexOf("DO UPDATE SET"));
+
+        assertFalse(updateClause.matches("(?s).*\\bactive\\s*=.*"));
+        assertFalse(updateClause.matches(
+                "(?s).*\\bconsecutive_missing_count\\s*=.*"));
+    }
+
+    @Test
+    void missingStateUpdatesImplementTwoSuccessInvalidationAndFailClosedEmptyKeys()
+            throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String reset = between(catalogXml, "<update id=\"resetMissing\"", "</update>");
+        String increment = between(catalogXml, "<update id=\"incrementMissing\"", "</update>");
+        String deactivate = between(catalogXml, "<update id=\"markInactive\"", "</update>");
+
+        assertTrue(reset.matches(
+                "(?s).*consecutive_missing_count\\s*=\\s*0\\s*,\\s*active\\s*=\\s*true.*"));
+        assertTrue(increment.matches(
+                "(?s).*consecutive_missing_count\\s*=\\s*consecutive_missing_count\\s*\\+\\s*1.*"));
+        assertTrue(increment.matches(
+                "(?s).*where\\s+catalog_origin\\s*=\\s*#\\{origin}"
+                        + "\\s+and\\s+active\\s*=\\s*true.*"));
+        assertTrue(deactivate.matches("(?s).*set\\s+active\\s*=\\s*false.*"));
+        assertTrue(deactivate.matches(
+                "(?s).*where\\s+catalog_origin\\s*=\\s*#\\{origin}"
+                        + "\\s+and\\s+active\\s*=\\s*true.*"));
+        assertTrue(deactivate.contains("consecutive_missing_count &gt;= #{threshold}"));
+        assertBoundNonEmptyKeyList(reset);
+        assertBoundNonEmptyKeyList(increment);
+        assertBoundNonEmptyKeyList(deactivate);
+    }
+
+    @Test
+    void staleRowDeactivationSweepsGloballyByLastSeen() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String deactivate = between(catalogXml, "<update id=\"deactivateStaleRows\"", "</update>");
+
+        assertTrue(deactivate.matches("(?s).*set\\s+active\\s*=\\s*false.*"));
+        assertTrue(deactivate.matches(
+                "(?s).*where\\s+catalog_origin\\s*=\\s*#\\{origin}"
+                        + "\\s+and\\s+active\\s*=\\s*true"
+                        + "\\s+and\\s+last_seen_at\\s*&lt;\\s*#\\{staleBefore}.*"));
+        // 全局扫（源消失场景没有 key 清单可给）——不带 resource_keys 限定，
+        // 与 markInactive 的 per-source 口径相区分。
+        assertFalse(deactivate.contains("resource_key"));
+        assertFalse(deactivate.contains("consecutive_missing_count"));
+    }
+
+    @Test
+    void logicalFamilyLocationsUseFamilyKeyWithLegacyResourceKeyFallback() throws Exception {
+        Configuration configuration = parse("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String locations = between(
+                catalogXml, "<select id=\"selectLogicalFamilyLocations\"", "</select>");
+
+        assertTrue(locations.contains("test=\"logicalFamilyKey != null\""));
+        assertTrue(locations.contains("logical_family_key = #{logicalFamilyKey}"));
+        assertTrue(locations.contains("<otherwise>"));
+        assertTrue(locations.contains("resource_key = #{resourceKey}"));
+
+        MappedStatement statement = configuration.getMappedStatement(
+                CATALOG_NAMESPACE + ".selectLogicalFamilyLocations");
+        Map<String, Object> parameters = new LinkedHashMap<>();
+        parameters.put("logicalFamilyKey", null);
+        parameters.put("resourceKey", "physical-key");
+        BoundSql legacy = statement.getBoundSql(parameters);
+        assertTrue(legacy.getSql().replaceAll("\\s+", " ").contains("resource_key = ?"));
+        assertTrue(legacy.getParameterMappings().stream()
+                .anyMatch(mapping -> "resourceKey".equals(mapping.getProperty())));
+
+        parameters.put("logicalFamilyKey",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        BoundSql logical = statement.getBoundSql(parameters);
+        assertTrue(logical.getSql().replaceAll("\\s+", " ")
+                .contains("logical_family_key = ?"));
+        assertTrue(logical.getParameterMappings().stream()
+                .anyMatch(mapping -> "logicalFamilyKey".equals(mapping.getProperty())));
+    }
+
+    @Test
+    void latestSeenAtQueryRendersPureScopeFilterOnly() throws Exception {
+        InfrastructureCatalogQuery query = InfrastructureCatalogQuery.builder()
+                .catalogOrigin(InfrastructureCatalogOrigin.REAL)
+                .build();
+
+        String sql = renderSql(query, "selectLatestSeenAt");
+
+        assertTrue(sql.contains("select max(last_seen_at)"));
+        // 2.0.0：ScopeWhere 收敛为纯 scope 过滤——检索过滤分支（环境/类型/父路径）不再渲染
+        assertFalse(sql.contains("environment in"));
+        assertFalse(sql.contains("product_type in"));
+        assertFalse(sql.contains("parent_path"));
+        assertFalse(sql.contains("logical_resource_name"));
+    }
+
+    private String renderSql(InfrastructureCatalogQuery query, String statementId)
+            throws Exception {
+        Configuration configuration = parse("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        return configuration.getMappedStatement(CATALOG_NAMESPACE + "." + statementId)
+                .getBoundSql(Collections.singletonMap("query", query))
+                .getSql()
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    @Test
+    void sameNameAndParentResourcesRemainIsolatedByProduct() {
+        List<ResourceGroupFixture> fixtures = Arrays.asList(
+                new ResourceGroupFixture("KAFKA", "TOPIC", "orders", "trade"),
+                new ResourceGroupFixture("ROCKETMQ", "TOPIC", "orders", "trade"));
+
+        List<ResourceGroupFixture> kafkaMatches = fixtures.stream()
+                .filter(fixture -> "KAFKA".equals(fixture.productType))
+                .filter(fixture -> "TOPIC".equals(fixture.resourceType))
+                .filter(fixture -> "orders".equals(fixture.resourceName))
+                .filter(fixture -> "trade".equals(fixture.parentPath))
+                .collect(Collectors.toList());
+
+        assertEquals(1, kafkaMatches.size());
+        assertEquals("KAFKA", kafkaMatches.get(0).productType);
+    }
+
+    @Test
+    void emptyTrustedLocationListIsFailClosed() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String locationFilter = between(catalogXml, "<sql id=\"TrustedLocationFilter\">", "</sql>");
+
+        assertTrue(locationFilter.contains("size > 0"));
+        assertTrue(catalogXml.contains("1 = 0"));
+    }
+
+    @Test
+    void trustedLocationFilterRestrictsEachLocationToItsAllowedResourceTypes() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String locationFilter = between(catalogXml, "<sql id=\"TrustedLocationFilter\">", "</sql>");
+
+        assertTrue(locationFilter.contains("location.allowedResourceTypes"));
+        assertTrue(locationFilter.contains("resource_type in"));
+    }
+
+    @Test
+    void trustedLocationFilterKeepsDynamicNacosScopeOnConnectionDataIdsOnly() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String locationFilter = between(catalogXml, "<sql id=\"TrustedLocationFilter\">", "</sql>");
+
+        assertTrue(locationFilter.contains("location.connectionDataIds"));
+        // 1.0.17 PG 方言：~ POSIX 正则（MySQL regexp 等价）
+        assertTrue(locationFilter.contains("data_id ~"));
+        assertTrue(locationFilter.contains("_conn"));
+        assertTrue(locationFilter.contains("properties|yaml|yml|json"));
+    }
+
+    @Test
+    void wildcardDynamicNacosLocationBuildsTrustedLatestSeenSqlWithoutExactGroupPredicate()
+            throws Exception {
+        Configuration configuration = parse("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        MappedStatement statement = configuration.getMappedStatement(
+                CATALOG_NAMESPACE + ".selectLatestSeenAt");
+        InfrastructureAllowedLocation location = InfrastructureAllowedLocation.builder()
+                .providerType(InfrastructureProviderType.NACOS)
+                .environment("qa")
+                .regionId("test-region")
+                .productType(InfrastructureProductType.MYSQL)
+                .registrationAlias("test-registration")
+                .instanceId("test-instance")
+                .namespaceId("test-namespace")
+                .namespaceName("Test Namespace")
+                .group("*")
+                .connectionDataIds(true)
+                .allowedResourceTypes(EnumSet.of(
+                        InfrastructureResourceType.INSTANCE,
+                        InfrastructureResourceType.DATABASE,
+                        InfrastructureResourceType.TABLE))
+                .build();
+        InfrastructureCatalogQuery query = InfrastructureCatalogQuery.builder()
+                .catalogOrigin(InfrastructureCatalogOrigin.REAL)
+                .allowedCatalogLocations(Collections.singletonList(location))
+                .build();
+        Map<String, Object> parameters = Collections.singletonMap("query", query);
+
+        BoundSql boundSql = statement.getBoundSql(parameters);
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").trim();
+
+        assertTrue(sql.contains("provider_type = ?"));
+        assertTrue(sql.contains("environment = ?"));
+        assertTrue(sql.contains("region_id = ?"));
+        assertTrue(sql.contains("product_type = ?"));
+        assertTrue(sql.contains("registration_alias = ?"));
+        assertTrue(sql.contains("instance_id = ?"));
+        assertTrue(sql.contains("namespace_id = ?"));
+        assertTrue(sql.contains("namespace_name = ?"));
+        assertTrue(sql.contains("resource_type in"));
+        // 1.0.17 PG 方言：~ POSIX 正则
+        assertTrue(sql.contains("data_id ~"));
+        assertTrue(sql.contains("_conn"));
+        assertFalse(sql.contains("config_group = ?"));
+    }
+
+    @Test
+    void exactVerificationTimestampsAreWrittenOnlyByTheVerificationUpdates() throws Exception {
+        String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String markOneInactive = between(catalogXml, "<update id=\"markOneInactive\"", "</update>");
+        String touchVerified = between(catalogXml, "<update id=\"touchVerified\"", "</update>");
+        String incrementMissing = between(catalogXml, "<update id=\"incrementMissing\"", "</update>");
+        String markInactive = between(catalogXml, "<update id=\"markInactive\"", "</update>");
+
+        assertTrue(markOneInactive.contains("active = false"));
+        assertTrue(markOneInactive.contains("last_verified_at = #{updateTime}"));
+        assertTrue(touchVerified.contains("last_verified_at = #{verifiedAt}"));
+        assertFalse(incrementMissing.contains("last_verified_at"));
+        assertFalse(markInactive.contains("last_verified_at"));
+    }
+
+    @Test
+    void suggestStatementRendersTokenizedPrefixArray() throws Exception {
+        // 2026-08-20 事故回归锁（2.0.3 已发勿用）：suggest 的 foreach close 属性误写
+        // ")" 曾渲染出 pdb.phrase_prefix( ARRAY[ ? ) ) 的非法 SQL——2,557 个单测全部
+        // mock mapper、无一真正渲染动态 SQL，直接漏到 nexus。本测试执行真实
+        // MyBatis BoundSql 渲染，锁定 token 数组形态。
+        Configuration configuration = parse(
+                "mapper/infrastructure/InfrastructureResourceSearchDocMapper.xml");
+        MappedStatement statement = configuration.getMappedStatement(
+                "io.github.dengmeiluan.infra.mapper.InfrastructureResourceSearchDocMapper.suggest");
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("origin", InfrastructureCatalogOrigin.REAL);
+        params.put("prefixTokens", Arrays.asList("send", "exchange", "bond"));
+        params.put("limit", 8);
+        params.put("authzSourceKeys", null);
+        BoundSql boundSql = statement.getBoundSql(params);
+        String sql = boundSql.getSql().replaceAll("\\s+", " ").trim();
+        assertTrue(sql.contains("pdb.phrase_prefix( ARRAY[ ? , ? , ? ] )"),
+                "token 数组必须渲染为 ARRAY[? , ? , ?] 方括号闭合——实际: " + sql);
+
+        params.put("prefixTokens", Collections.singletonList("bo"));
+        String single = statement.getBoundSql(params).getSql()
+                .replaceAll("\\s+", " ").trim();
+        assertTrue(single.contains("pdb.phrase_prefix( ARRAY[ ? ] )"),
+                "单 token 同样须方括号闭合——实际: " + single);
+    }
+
+    @Test
+    void mapperInterfacesExposeOnlyTheApprovedPersistenceContract() throws Exception {
+        Class<?> catalogMapper = Class.forName(CATALOG_NAMESPACE);
+        // 2.0.0：检索/统计/建议的物理表派生方法（selectGroupPage/countGroups/suggestBy*/
+        // catalog*/catalogGroup*）已随投影迁移退役删除——集合缩减为维护与回表批准项；
+        // 权限下推重构后 selectAuthorizedIdentities 亦退役（EXISTS 半连接替代 identity 物化）。
+        // V7 源注册表：upsertSourceRegistry（reconcile 同批同步写入）+
+        // selectAuthorizedSourceKeys（授权 source_key 预解析，检索侧数组下推）。
+        Set<String> expectedCatalogMethods = new HashSet<>(Arrays.asList(
+                "upsertBatch", "selectActiveBySourceKey", "incrementMissing", "resetMissing",
+                "markInactive", "selectLatestSeenAt",
+                "selectByResourceKey",
+                "selectLogicalFamilyLocations", "markOneInactive", "touchVerified",
+                // V4/T13 新增批准项：reconcile 回表与投影维护
+                "selectActiveByLogicalIdentities", "selectDistinctActiveIdentities",
+                "selectActiveKeysBySourceKey",
+                // 2.0.21 新批准项:列表装配 DISTINCT ON 去重(source_key 半连接内置)
+                "selectActivePositionsByIdentities",
+                // V7 源注册表新增批准项
+                "upsertSourceRegistry", "selectAuthorizedSourceKeys",
+                // 2026-11-13 /sources：来源声明端点读源注册表（来源 × 资源类型）
+                "selectSourceRegistryRows",
+                // 2.0.22 reconcile 性能优化:超时控制
+                "setReconcileStatementTimeout",
+                // 2.0.60 GC 治理:表级结构指纹投影(签名持久化恢复用)
+                "selectTableFingerprintShas",
+                // 2026-09-23 跨源收养:扫描期未确认孤行的两级确认(审计缺口②)
+                "countConfirmedShardSiblings", "findIsolatedShardPeers",
+                // 2026-09-24 stale 失活批:源下线后按 last_seen_at 全局扫尾(审计遗漏①)
+                "deactivateStaleRows"));
+        assertEquals(expectedCatalogMethods,
+                Arrays.stream(catalogMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
+        Map<String, List<String>> expectedParamNames = new LinkedHashMap<>();
+        expectedParamNames.put("upsertBatch", Collections.singletonList("records"));
+        expectedParamNames.put("selectActiveBySourceKey", Arrays.asList("origin", "sourceKey"));
+        expectedParamNames.put("incrementMissing", Arrays.asList("origin", "resourceKeys", "updateTime"));
+        expectedParamNames.put("resetMissing", Arrays.asList("origin", "resourceKeys", "updateTime"));
+        expectedParamNames.put("markInactive", Arrays.asList(
+                "origin", "resourceKeys", "threshold", "updateTime"));
+        expectedParamNames.put("selectLatestSeenAt", Collections.singletonList("query"));
+        expectedParamNames.put("selectByResourceKey", Arrays.asList("origin", "resourceKey"));
+        expectedParamNames.put("selectLogicalFamilyLocations",
+                Arrays.asList("origin", "logicalFamilyKey", "resourceKey"));
+        expectedParamNames.put("markOneInactive", Arrays.asList(
+                "origin", "resourceKey", "updateTime"));
+        expectedParamNames.put("touchVerified", Arrays.asList(
+                "origin", "resourceKeys", "verifiedAt"));
+        // V4/T13 新批准项的参数名单
+        expectedParamNames.put("selectActiveByLogicalIdentities", Arrays.asList("origin", "identities"));
+        expectedParamNames.put("selectActivePositionsByIdentities", Arrays.asList("origin", "identities", "authzSourceKeys"));
+        expectedParamNames.put("selectDistinctActiveIdentities", Collections.singletonList("origin"));
+        expectedParamNames.put("selectActiveKeysBySourceKey", Arrays.asList("origin", "sourceKey"));
+        // V7 源注册表新批准项的参数名单
+        expectedParamNames.put("upsertSourceRegistry", Collections.singletonList("records"));
+        expectedParamNames.put("selectAuthorizedSourceKeys", Arrays.asList("origin", "authzLocations"));
+        expectedParamNames.put("selectSourceRegistryRows", Arrays.asList("origin", "sourceKeys"));
+        // 2.0.22 reconcile 性能优化:超时控制
+        expectedParamNames.put("setReconcileStatementTimeout", Collections.singletonList("timeoutMs"));
+        // 2.0.60 GC 治理:表级结构指纹投影(签名持久化恢复用)
+        expectedParamNames.put("selectTableFingerprintShas", Arrays.asList("catalogOrigin", "sourceKey"));
+        // 2026-09-23 跨源收养:孤行两级确认的参数名单
+        expectedParamNames.put("countConfirmedShardSiblings", Arrays.asList(
+                "origin", "sourceKey", "productType", "parentPath", "logicalName"));
+        expectedParamNames.put("findIsolatedShardPeers", Arrays.asList(
+                "origin", "sourceKey", "productType", "parentPath", "namePrefix"));
+        expectedParamNames.put("deactivateStaleRows", Arrays.asList(
+                "origin", "staleBefore", "updateTime"));
+        for (Method method : catalogMapper.getDeclaredMethods()) {
+            assertTrue(Modifier.isPublic(method.getModifiers()));
+            assertEquals(expectedParamNames.get(method.getName()), paramNames(method));
+        }
+
+        Class<?> scanMapper = Class.forName(SCAN_STATE_NAMESPACE);
+        Set<String> expectedScanMethods = new HashSet<>(Arrays.asList(
+                "upsert", "selectBySourceKeys", "selectBackoffBlockedSourceKeys",
+                "aggregateStatusCounts", "selectFailureRowsBySourceKeys",
+                "upsertStructureSignature", "selectStructureSignature"));
+        assertEquals(expectedScanMethods,
+                Arrays.stream(scanMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
+        Map<String, List<String>> expectedScanParams = new LinkedHashMap<>();
+        expectedScanParams.put("upsert", Collections.singletonList("state"));
+        expectedScanParams.put("selectBySourceKeys", Arrays.asList("origin", "sourceKeys"));
+        expectedScanParams.put("selectBackoffBlockedSourceKeys", Arrays.asList("origin", "now"));
+        expectedScanParams.put("aggregateStatusCounts", Arrays.asList("origin", "sourceKeys"));
+        expectedScanParams.put("selectFailureRowsBySourceKeys", Arrays.asList("origin", "sourceKeys"));
+        // 2.0.60 GC 治理:结构签名持久化
+        expectedScanParams.put("upsertStructureSignature",
+                Arrays.asList("catalogOrigin", "sourceKey", "signature", "signatureMillis"));
+        expectedScanParams.put("selectStructureSignature",
+                Arrays.asList("catalogOrigin", "sourceKey"));
+        for (Method method : scanMapper.getDeclaredMethods()) {
+            assertEquals(expectedScanParams.get(method.getName()), paramNames(method));
+        }
+    }
+
+    @Test
+    void catalogAndScanStateEntitiesContainNoSecretFields() throws Exception {
+        Set<String> catalogFields = fieldsOf("io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog");
+        assertTrue(catalogFields.containsAll(Arrays.asList(
+                "id", "catalogOrigin", "resourceKey", "sourceKey", "providerType",
+                "environment", "regionId",
+                "productType", "resourceType", "resourceName", "logicalResourceName",
+                "logicalFamilyKey", "structureFingerprint", "shardPattern",
+                "parentPath", "registrationAlias",
+                "instanceId", "instanceName", "namespaceId", "namespaceName", "configGroup", "dataId",
+                "safeAttributes", "active", "consecutiveMissingCount", "firstSeenAt", "lastSeenAt",
+                "lastVerifiedAt", "createTime", "updateTime")));
+        Set<String> scanStateFields = fieldsOf("io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState");
+        assertTrue(scanStateFields.containsAll(Arrays.asList(
+                "id", "catalogOrigin", "sourceKey", "status", "errorCode", "errorSummary", "lastAttemptAt",
+                "lastSuccessAt", "durationMillis", "resourceCount", "createTime", "updateTime")));
+        for (String className : Arrays.asList(
+                "io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog",
+                "io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState")) {
+            Class<?> type = Class.forName(className);
+            for (Field field : type.getDeclaredFields()) {
+                assertFalse(field.getName().toLowerCase().contains("password"));
+                assertFalse(field.getName().toLowerCase().contains("secret"));
+                assertFalse(field.getName().toLowerCase().contains("token"));
+                assertFalse(field.getName().toLowerCase().contains("credential"));
+            }
+        }
+    }
+
+    @Test
+    void catalogQueryCarriesOnlyOriginAndLocationWhitelist() throws Exception {
+        // 2.0.0：死字段收敛——检索过滤由投影表 Router whereSql 承载（消费 NormalizedQuery），
+        // 本类仅剩 catalogOrigin + allowedCatalogLocations 两类参数。
+        assertEquals(new HashSet<>(Arrays.asList(
+                        "catalogOrigin", "allowedCatalogLocations")),
+                fieldsOf("io.github.dengmeiluan.infra.catalog.InfrastructureCatalogQuery"));
+    }
+
+    @Test
+    void catalogQueryIsImmutableAndCopiesItsCollections() throws Exception {
+        Class<?> queryType = Class.forName("io.github.dengmeiluan.infra.catalog.InfrastructureCatalogQuery");
+        Method builderMethod = queryType.getMethod("builder");
+        Object builder = builderMethod.invoke(null);
+        List<InfrastructureAllowedLocation> locations = new java.util.ArrayList<>(
+                Collections.singletonList(InfrastructureAllowedLocation.builder().build()));
+        builder.getClass().getMethod("allowedCatalogLocations", List.class)
+                .invoke(builder, locations);
+        Object query = builder.getClass().getMethod("build").invoke(builder);
+        locations.add(InfrastructureAllowedLocation.builder().build());
+
+        @SuppressWarnings("unchecked")
+        List<InfrastructureAllowedLocation> copied =
+                (List<InfrastructureAllowedLocation>) queryType
+                        .getMethod("getAllowedCatalogLocations").invoke(query);
+        assertEquals(1, copied.size());
+        assertThrowsUnsupported(copied);
+        assertTrue(Modifier.isFinal(
+                queryType.getDeclaredField("allowedCatalogLocations").getModifiers()));
+    }
+
+    private static Configuration parse(String... resources) throws IOException {
+        Configuration configuration = new Configuration();
+        for (String resource : resources) {
+            try (InputStream input = Resources.getResourceAsStream(resource)) {
+                XMLMapperBuilder parser = new XMLMapperBuilder(
+                        input, configuration, resource, configuration.getSqlFragments());
+                parser.parse();
+            }
+        }
+        return configuration;
+    }
+
+    private static String readResource(String resource) throws IOException {
+        try (InputStream input = Resources.getResourceAsStream(resource)) {
+            return StreamUtils.copyToString(input, StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void assertStatementIds(Configuration configuration, String namespace, String... ids) {
+        for (String id : ids) {
+            assertTrue(configuration.hasStatement(namespace + "." + id), namespace + "." + id);
+        }
+    }
+
+    private static void assertNoUnboundInterpolation(String xml) {
+        assertFalse(xml.matches("(?s).*\\$\\{[^}]+}.*"));
+    }
+
+    private static String statement(String xml, String statementId) {
+        for (String tag : Arrays.asList("select", "update", "insert")) {
+            String start = "<" + tag + " id=\"" + statementId + "\"";
+            if (xml.contains(start)) {
+                return between(xml, start, "</" + tag + ">");
+            }
+        }
+        throw new AssertionError("Missing mapper statement: " + statementId);
+    }
+
+    private static String between(String text, String start, String end) {
+        int from = text.indexOf(start);
+        assertTrue(from >= 0, "missing XML section: " + start);
+        int to = text.indexOf(end, from);
+        assertTrue(to >= 0, "missing XML section end: " + end);
+        return text.substring(from, to);
+    }
+
+    private static int occurrences(String value, String needle) {
+        int count = 0;
+        int offset = 0;
+        while ((offset = value.indexOf(needle, offset)) >= 0) {
+            count++;
+            offset += needle.length();
+        }
+        return count;
+    }
+
+    private static void assertBoundNonEmptyKeyList(String statement) {
+        assertTrue(statement.contains("resourceKeys != null and resourceKeys.size > 0"));
+        assertTrue(statement.contains("resource_key in"));
+        assertTrue(statement.matches("(?s).*<otherwise>\\s*(?:and\\s+)?1\\s*=\\s*0\\s*</otherwise>.*"));
+    }
+
+    private static List<String> paramNames(Method method) {
+        return Arrays.stream(method.getParameters())
+                .map(Parameter::getAnnotations)
+                .map(annotations -> Arrays.stream(annotations)
+                        .filter(annotation -> annotation instanceof org.apache.ibatis.annotations.Param)
+                        .map(annotation -> ((org.apache.ibatis.annotations.Param) annotation).value())
+                        .findFirst().orElse(null))
+                .collect(Collectors.toList());
+    }
+
+    private static Set<String> fieldsOf(String className) throws ClassNotFoundException {
+        return Arrays.stream(Class.forName(className).getDeclaredFields())
+                .filter(field -> !field.isSynthetic())
+                .map(Field::getName)
+                .collect(Collectors.toSet());
+    }
+
+    private static void assertThrowsUnsupported(List<?> value) {
+        try {
+            @SuppressWarnings("unchecked")
+            List<Object> mutable = (List<Object>) value;
+            mutable.add(new Object());
+            throw new AssertionError("expected an unmodifiable list");
+        } catch (UnsupportedOperationException expected) {
+            // expected
+        }
+    }
+
+    private static final class ResourceGroupFixture {
+        private final String productType;
+        private final String resourceType;
+        private final String resourceName;
+        private final String parentPath;
+
+        private ResourceGroupFixture(String productType, String resourceType,
+                                     String resourceName, String parentPath) {
+            this.productType = productType;
+            this.resourceType = resourceType;
+            this.resourceName = resourceName;
+            this.parentPath = parentPath;
+        }
+    }
+}

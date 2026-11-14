@@ -1,0 +1,50 @@
+package io.github.dengmeiluan.infra.dto;
+
+import com.fasterxml.jackson.annotation.JsonAnySetter;
+import io.github.dengmeiluan.infra.core.InfrastructureTemplateKey;
+import io.github.dengmeiluan.infra.core.InfrastructureExportDeduplicationMode;
+import io.github.dengmeiluan.infra.core.InfrastructureProviderSelectionMode;
+import lombok.Data;
+
+import javax.validation.Valid;
+import javax.validation.constraints.NotBlank;
+import javax.validation.constraints.NotEmpty;
+import javax.validation.constraints.NotNull;
+import javax.validation.constraints.Size;
+import javax.validation.constraints.Pattern;
+import java.util.ArrayList;
+import java.util.List;
+
+@Data
+public class InfrastructureExportPreflightRequest {
+
+    @NotBlank
+    private String requestId;
+
+    @Valid
+    @NotNull
+    private InfrastructureBatchSelectionRequest selection;
+
+    @NotEmpty
+    @Size(max = 20)
+    private List<InfrastructureTemplateKey> templateKeys = new ArrayList<>();
+
+    private boolean includeCredentials;
+
+    @NotNull
+    private InfrastructureExportDeduplicationMode deduplicationMode =
+            InfrastructureExportDeduplicationMode.UNIQUE_CONNECTION;
+
+    @Size(max = 64)
+    @Pattern(regexp = "[A-Za-z0-9_]*")
+    private String preferredProvider;
+
+    @NotNull
+    private InfrastructureProviderSelectionMode providerSelectionMode =
+            InfrastructureProviderSelectionMode.PREFER_WITH_FALLBACK;
+
+    @JsonAnySetter
+    public void rejectUnknownField(String name, Object value) {
+        throw new IllegalArgumentException("导出预检包含不支持的字段");
+    }
+}

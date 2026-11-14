@@ -1,0 +1,60 @@
+package io.github.dengmeiluan.infra.dto;
+
+import io.github.dengmeiluan.infra.common.PageQuery;
+
+import io.github.dengmeiluan.infra.catalog.InfrastructureMatchMode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus;
+import lombok.Data;
+
+import javax.validation.constraints.Size;
+import java.util.ArrayList;
+import java.util.List;
+
+@Data
+public class InfrastructureResourceQuery extends PageQuery {
+
+    @Size(max = 128)
+    private String keyword;
+
+    /** 1.0.10：父级路径精确过滤（「库包含表」场景——搜某库下的全部表）。 */
+    @Size(max = 256)
+    private String parentPath;
+
+    private InfrastructureMatchMode matchMode;
+
+    /** 2026-09-05 记忆性#8 收口：10→25——资源类型 12 个/产品类型 11 个，全选即撞 10 上限；25 覆盖全枚举+余量，防滥用边界仍在。 */
+    @Size(max = 25)
+    private List<String> environments = new ArrayList<>();
+
+    @Size(max = 25)
+    private List<InfrastructureProductType> productTypes = new ArrayList<>();
+
+    @Size(max = 25)
+    private List<InfrastructureResourceType> resourceTypes = new ArrayList<>();
+
+    @Size(max = 4)
+    private List<InfrastructureStructureStatus> structureStatuses = new ArrayList<>();
+
+    /**
+     * keyset 分页游标（2.0.13 可选参数）：上一页末条 display_name。
+     * 提供时服务端走 keyset（display_name > cursor ORDER BY display_name LIMIT pageSize，
+     * 恒定 O(1) 深页性能）；不提供时走原 offset 分页（完全向后兼容）。
+     * 仅字典序排序（默认模式）下有效。
+     */
+    @Size(max = 256)
+    private String cursor;
+
+    /**
+     * 二百四十四批 F：显式排序键（跨页排序下推——此前页内客户端 sorter 在窗口化
+     * 渲染下只重排渲染窗切片，排序语义是假的）。白名单 instanceCount/lastSeenAt/
+     * displayName 在服务端 resourceOrderByOf；未知键忽略回退既有排序。
+     */
+    @Size(max = 32)
+    private String sortBy;
+
+    /** asc/desc（大小写不敏感）；缺省 asc */
+    @Size(max = 8)
+    private String sortOrder;
+}

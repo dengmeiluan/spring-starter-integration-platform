@@ -1,0 +1,62 @@
+package io.github.dengmeiluan.infra.mapper;
+
+import io.github.dengmeiluan.infra.catalog.InfrastructureScanCoverage;
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin;
+import org.apache.ibatis.annotations.Param;
+
+import java.util.List;
+import java.util.Set;
+
+public interface InfrastructureResourceScanStateMapper {
+
+    int upsert(@Param("state") InfrastructureResourceScanState state);
+
+    List<InfrastructureResourceScanState> selectBySourceKeys(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKeys") List<String> sourceKeys);
+
+    /** T14：退避中（next_attempt_after 未到）的来源键——调度器跳过。 */
+    List<String> selectBackoffBlockedSourceKeys(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("now") java.time.LocalDateTime now);
+    /**
+     * 按授权后的来源集聚合扫描状态计数。
+     * <p>
+     * 重要：sourceKeys 必须是调用方已授权可见的来源集（经过业务层过滤），
+     * 否则会泄漏调用方无权限看到的来源扫描状态（授权后门）。
+     *
+     * @param origin     目录来源
+     * @param sourceKeys 已授权来源键集（LinkedHashSet 去重+保序）
+     * @return 各状态的计数（只含 scan_state 中存在的状态）
+     */
+    List<InfrastructureScanCoverage.StatusCount> aggregateStatusCounts(
+        @Param("origin") InfrastructureCatalogOrigin origin,
+        @Param("sourceKeys") Set<String> sourceKeys
+    );
+
+    /**
+     * 授权来源集内的失败来源行（FAILED/PARTIAL，连续失败降序封顶 20）——
+     * 凭据失败清单投影。授权纪律同 {@link #aggregateStatusCounts}。
+     */
+    List<InfrastructureResourceScanState> selectFailureRowsBySourceKeys(
+        @Param("origin") InfrastructureCatalogOrigin origin,
+        @Param("sourceKeys") Set<String> sourceKeys
+    );
+
+    /**
+     * GC 治理（2026-09-14）：幂等持久化最近一次全量深扫的结构签名。
+     * 无状态行时插入占位行（status=SUCCESS，随后被协调器状态回写覆盖其余列）；
+     * 有行时只动签名两列，不碰退避/成败状态。
+     */
+    int upsertStructureSignature(
+            @Param("catalogOrigin") InfrastructureCatalogOrigin catalogOrigin,
+            @Param("sourceKey") String sourceKey,
+            @Param("signature") String signature,
+            @Param("signatureMillis") Long signatureMillis);
+
+    /** GC 治理（2026-09-14）：读回签名两列（无记录返回 null）。 */
+    InfrastructureResourceScanState selectStructureSignature(
+            @Param("catalogOrigin") InfrastructureCatalogOrigin catalogOrigin,
+            @Param("sourceKey") String sourceKey);
+}

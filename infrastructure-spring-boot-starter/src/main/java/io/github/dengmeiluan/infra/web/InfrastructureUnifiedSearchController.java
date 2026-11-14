@@ -1,0 +1,69 @@
+package io.github.dengmeiluan.infra.web;
+
+import io.github.dengmeiluan.infra.common.Result;
+import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService;
+import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * 命令面板跨对象搜索端点（Task 8b）。
+ *
+ * <h3>为什么是独立控制器</h3>
+ * <p>本端点横跨连接 / 资源 / 平台链接三类对象，**不属于**任何一个既有控制器的域。
+ * 挂进 {@code /connections} 或 {@code /resource-locator} 会让下一个人顺手给它套上
+ * 那个控制器的单一权限——而那正是 Task 7 记过的失效模式（简报把两个控制器的权限
+ * 坐标混在一起，照做会让只有资源定位权限的用户枚举连接维度分布）。独立落位使
+ * 「这里必须是两个权限的或」在代码形态上就成立，不依赖后人记得。</p>
+ *
+ * <h3>门禁是「或」，裁剪在服务层</h3>
+ * <p>{@code @PreAuthorize} 只负责挡住两权皆无的调用者；**真正的授权发生在
+ * {@code InfrastructureUnifiedSearchQueryService}**，它按调用者权限串裁出可检索的
+ * object_type 白名单并下推进 SQL。
+ * 单挂 {@code infra:connection:view} 会让只有该权限的用户搜到平台链接；
+ * 单挂 {@code infra:resource-locator:view} 则反过来泄露连接清单。
+ * 用 {@code and} 也不对——那会把只有一类权限的用户整个挡在门外，
+ * 而他本就有权搜自己那一类。</p>
+ *
+ * <p>{@code no-store}：候选里含连接标识与健康状态，与本模块其余读端点同款，不进缓存。</p>
+ */
+@RestController
+@RequestMapping("/api/infrastructure/search")
+public class InfrastructureUnifiedSearchController {
+
+    private final InfrastructureUnifiedSearchQueryService queryService;
+
+    public InfrastructureUnifiedSearchController(
+            InfrastructureUnifiedSearchQueryService queryService) {
+        this.queryService = queryService;
+    }
+
+    /**
+     * 跨对象搜索。
+     *
+     * @param keyword 用户原始输入；空白/超长/含控制字符返回空分组而非报错
+     * @param limit   条目总数上限，服务层收敛到 [1, 20]
+     */
+    @GetMapping
+    @PreAuthorize("hasAuthority('infra:connection:view')"
+            + " or hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<List<InfrastructureUnifiedSearchGroupVO>>> search(
+            @RequestParam("q") String keyword,
+            @RequestParam(value = "limit", required = false, defaultValue = "8") int limit) {
+        return noStore(Result.ok(queryService.search(keyword, limit)));
+    }
+
+    private <T> ResponseEntity<Result<T>> noStore(Result<T> body) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header("Pragma", "no-cache")
+                .body(body);
+    }
+}

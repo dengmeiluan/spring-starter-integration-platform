@@ -1,0 +1,189 @@
+# CI —— 全绿的四层：后端测试 / 前端契约测试 + 生产构建 / MCP 工具契约 parity / 产物卫生
+#
+# 2026-11-13 开源化之后，后端 mvn 构建**不再依赖任何私有仓库**（父 POM 是
+# spring-boot-starter-parent:2.7.18，来自 Maven Central），因此后端测试也可以在公共
+# runner 上跑。此前这一层只能在内部跑，CI 只覆盖前端 + MCP parity——那是开源化的直接代价。
+name: CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend (mvn test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+      # 本作业**只跑测试、不打包**，所以不为「console 产物必须存在」这条 pom 校验
+      # 先跑一遍 npm ci + vite build（实测白花 35-40 秒）：
+      #   - `-Dconsole.build.skip=true` 关掉 exec 的现构；
+      #   - `-Dconsole.assets.require=false` 显式豁免 process-resources 的 antrun 校验。
+      # 该不变量没有失去覆盖——`jar-contract` 作业对**真打出的 jar** 断言
+      # `static/infrastructure-console/index.html` 在包内，比「源目录里有产物」更强。
+      - name: Tests
+        run: mvn -B clean test "-Dconsole.build.skip=true" "-Dconsole.assets.require=false"
+
+  console:
+    name: Console (contract tests + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter/console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: infrastructure-spring-boot-starter/console/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Contract tests
+        # `npm test` → scripts/run-tests.mjs，两阶段执行（2026-11-16）：
+        #   ① 只读测试并行（并发 = CPU 并行度）；
+        #   ② **改写源码**的测试（guardsBite / mcpProductionBanBites）独占串行。
+        # 必须分阶段的原因：这两个测试会临时改写磁盘源文件再还原，用来验证「守卫真的会咬」；
+        # 若与并行读者同跑，别的测试会读到被破坏的中间态（2026-11-14 CI 偶发红：
+        # methodDocContract 读到 141765 字符而文件实际 141826，同 commit 重跑就绿）。
+        # 全量串行的老做法是对的但慢（20.3s）；两阶段实测 8.8s，通过数一字不差。
+        run: npm test
+      - name: Production build
+        run: npm run build
+      # 这个作业是全仓**唯一**构建 console 产物的地方；jar-contract 与 demo-host 直接复用，
+      # 不再各自 npm ci + vite build（每个省 20-25s）。
+      - name: Share console assets with downstream jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: console-dist
+          path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
+          retention-days: 1
+
+  mcp-parity:
+    name: MCP tool-contract parity
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter/mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Tool contract parity (declared == dispatchable == documented)
+        run: node --test tests/toolContract.test.mjs
+
+  jar-contract:
+    name: Jar contract (no fat jar, classes present)
+    runs-on: ubuntu-latest
+    needs: console          # 复用 console 作业的产物，不重复 npm ci + vite build
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+      - name: Console assets from the console job
+        uses: actions/download-artifact@v4
+        with:
+          name: console-dist
+          path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
+      # 产物已由 console 作业构建好，这里只需关掉 exec 的现构：
+      # 也就**不需要** node_modules（vite 不会被调用），因此不再 npm ci。
+      - name: Package
+        run: mvn -B clean package -DskipTests "-Dconsole.build.skip=true"
+      # 库 jar 一旦被 repackage，类会进 BOOT-INF/classes/，宿主 `<dependency>` 引入后
+      # 一个类都找不到。这条在 CI 里守着，比靠人眼看 pom 可靠。
+      - name: Assert no BOOT-INF in the library jar
+        run: |
+          JAR=target/infrastructure-spring-boot-starter-*.jar
+          COUNT=$(unzip -l $JAR | grep -c "BOOT-INF/" || true)
+          echo "BOOT-INF entries: $COUNT"
+          test "$COUNT" = "0"
+      - name: Assert key classes and resources are packaged
+        run: |
+          JAR=target/infrastructure-spring-boot-starter-*.jar
+          unzip -l $JAR > /tmp/jar.txt
+          for entry in \
+            "META-INF/spring.factories" \
+            "io/github/dengmeiluan/infra/spi/InfrastructureSecurityContext.class" \
+            "io/github/dengmeiluan/infra/mcp/McpProductionGuard.class" \
+            "mapper/infrastructure/" \
+            "static/infrastructure-console/index.html" ; do
+            grep -q "$entry" /tmp/jar.txt || { echo "::error::jar 缺少 $entry"; exit 1; }
+          done
+
+  verify-hooks:
+    name: Verify no forbidden artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No screenshots / archives / credential files tracked
+        run: |
+          if git ls-files | grep -Ei '\.(png|jpe?g|gif|zip|7z|pem|p12|jks)$'; then
+            echo "::error::检出禁止入库的二进制/凭据文件（见 .gitignore 与 .githooks）"
+            exit 1
+          fi
+
+  # ── 第三方视角：demo host 能不能真的跑起来 ────────────────────────────────
+  #
+  # `infrastructure-demo-host` 是**接入方会照抄的唯一完整示例**：
+  # 它演示「引依赖 + 写 application.yml + 一个 SPI」就能起一个有控制台和 MCP 的宿主。
+  #
+  # 此前 CI 完全没有覆盖它——示例挂了没人知道，而它恰恰是新用户的第一站。
+  # 这个 job 按「外人克隆仓库后的顺序」跑：先 install starter，再跑 demo host 的测试
+  # （含真实 Spring 上下文启动），任何一步失败都意味着「照着 README 做跑不起来」。
+  demo-host:
+    name: Demo host (third-party walkthrough)
+    runs-on: ubuntu-latest
+    needs: console          # 同上：复用 console 产物，不重复构建前端
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # demo host 依赖 starter 的产物；starter 打包需要 console 静态资源，
+      # 直接复用 console 作业的产物（省掉 npm ci + vite build ≈ 25s）。
+      - name: Console assets from the console job
+        uses: actions/download-artifact@v4
+        with:
+          name: console-dist
+          path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
+      - name: Install starter into the local repository
+        run: mvn -B install -DskipTests "-Dconsole.build.skip=true"
+        working-directory: infrastructure-spring-boot-starter
+      - name: Demo host boots (real Spring context, H2, no external deps)
+        run: mvn -B test
+        working-directory: infrastructure-demo-host
+      # 上面那步只证明「Spring 上下文能加载」，不证明「java -jar 能起」——
+      # 两者走的是不同路径：前者不经过 repackage。实测曾经 pom 缺 <build> 段，
+      # 打出 5KB 的普通 jar，README 说「可独立运行」而 java -jar 根本起不来，
+      # 而所有测试全绿。这一步真的 package + java -jar + 打三个端点。
+      - name: Demo host is runnable (package → java -jar → three endpoints)
+        run: node scripts/verify-demo-host.mjs
+        working-directory: infrastructure-spring-boot-starter/console
+      # README 里的运行命令是**新用户唯一会照抄的东西**。实测抓到三处错：
+      # 参数名 console-build-skip（真实是 console.build.skip，Maven 会静默忽略）、
+      # 三条命令都带 -o（干净环境离线必败）、cd ../ 少了一层（MissingProjectException）。
+      # 这三处在"本机"都能过——因为本机有 node_modules 与完整 ~/.m2 缓存。
+      - name: README run commands actually work (clean clone, verbatim execution)
+        run: node scripts/verify-readme-runnable.mjs
+        working-directory: infrastructure-spring-boot-starter/console

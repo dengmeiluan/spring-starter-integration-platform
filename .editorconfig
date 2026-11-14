@@ -1,0 +1,45 @@
+# EditorConfig —— https://editorconfig.org
+#
+# 这个仓库横跨 Java（后端）、TypeScript/TSX（console 前端）、CSS、YAML 与 Markdown。
+# 下面按文件类型分别约束，避免出现「同一文件在不同机器上换行符不同」的脏 diff。
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# Java：本仓统一 4 空格（与既有代码一致，不引入格式化战争）
+[*.java]
+indent_size = 4
+max_line_length = 140
+
+[*.{xml,yml,yaml,json}]
+indent_size = 2
+
+[*.md]
+# Markdown 的行尾空格是有意义的（硬换行），不能裁掉
+trim_trailing_whitespace = false
+
+[*.{ts,tsx,js,jsx,mjs,cjs}]
+indent_size = 2
+max_line_length = 120
+
+[*.css]
+indent_size = 2
+
+# Windows 批处理必须是 CRLF，否则 cmd 解析异常
+[*.{bat,cmd}]
+end_of_line = crlf
+
+# PowerShell：PS 5.1 读「无 BOM + LF + 含中文」的脚本会吞换行、变量静默为空，
+# 所以本仓约定 .ps1 一律 CRLF（详见 CONTRIBUTING 的踩坑记录）
+[*.ps1]
+end_of_line = crlf
+
+[*.{sh,bash}]
+end_of_line = lf

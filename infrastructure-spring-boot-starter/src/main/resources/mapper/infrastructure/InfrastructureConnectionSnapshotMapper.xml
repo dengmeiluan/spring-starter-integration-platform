@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSnapshotMapper">
+
+    <resultMap id="SnapshotMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshot">
+        <id column="id" property="id"/>
+        <result column="snapshot_version" property="snapshotVersion"/>
+        <result column="status" property="status"/>
+        <result column="record_count" property="recordCount"/>
+        <result column="warnings_json" property="warningsJson"/>
+        <result column="options_json" property="optionsJson"/>
+        <result column="last_attempt_at" property="lastAttemptAt"/>
+        <result column="last_success_at" property="lastSuccessAt"/>
+        <result column="published_at" property="publishedAt"/>
+        <result column="superseded_at" property="supersededAt"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <resultMap id="SnapshotRecordMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshotRecord">
+        <id column="id" property="id"/>
+        <result column="snapshot_id" property="snapshotId"/>
+        <result column="connection_id" property="connectionId"/>
+        <result column="connection_source_key" property="connectionSourceKey"/>
+        <result column="environment" property="environment"/>
+        <result column="provider_type" property="providerType"/>
+        <result column="product_type" property="productType"/>
+        <result column="category" property="category"/>
+        <result column="parse_status" property="parseStatus"/>
+        <result column="connectivity_status" property="connectivityStatus"/>
+        <result column="reason_code" property="reasonCode"/>
+        <result column="last_verified_at" property="lastVerifiedAt"/>
+        <result column="latency_ms" property="latencyMs"/>
+        <result column="verification_origin" property="verificationOrigin"/>
+        <result column="verification_reusable_until" property="verificationReusableUntil"/>
+        <result column="region_id" property="regionId"/>
+        <result column="instance_id" property="instanceId"/>
+        <result column="instance_name" property="instanceName"/>
+        <result column="namespace_id" property="namespaceId"/>
+        <result column="namespace_name" property="namespaceName"/>
+        <result column="config_group" property="configGroup"/>
+        <result column="data_id" property="dataId"/>
+        <result column="config_format" property="configFormat"/>
+        <result column="health_state" property="healthState"/>
+        <result column="health_reason_code" property="healthReasonCode"/>
+        <result column="health_reason_text" property="healthReasonText"/>
+        <result column="health_next_action" property="healthNextAction"/>
+        <result column="record_json" property="recordJson"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <resultMap id="SourceStateMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionSourceState">
+        <id column="id" property="id"/>
+        <result column="connection_source_key" property="connectionSourceKey"/>
+        <result column="connection_id" property="connectionId"/>
+        <result column="environment" property="environment"/>
+        <result column="provider_type" property="providerType"/>
+        <result column="product_type" property="productType"/>
+        <result column="instance_name" property="instanceName"/>
+        <result column="namespace_name" property="namespaceName"/>
+        <result column="config_group" property="configGroup"/>
+        <result column="data_id" property="dataId"/>
+        <result column="status" property="status"/>
+        <result column="reason_code" property="reasonCode"/>
+        <result column="last_attempt_at" property="lastAttemptAt"/>
+        <result column="last_success_at" property="lastSuccessAt"/>
+        <result column="duration_millis" property="durationMillis"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+    </resultMap>
+
+    <sql id="SnapshotColumns">
+        id, snapshot_version, status, record_count, warnings_json, options_json,
+        last_attempt_at, last_success_at, published_at, superseded_at,
+        create_time, update_time
+    </sql>
+
+    <sql id="SnapshotRecordColumns">
+        id, snapshot_id, connection_id, connection_source_key,
+        environment, provider_type, product_type, category, parse_status,
+        connectivity_status, reason_code, last_verified_at, latency_ms,
+        verification_origin, verification_reusable_until,
+        region_id, instance_id, instance_name, namespace_id, namespace_name,
+        config_group, data_id, config_format,
+        health_state, health_reason_code, health_reason_text, health_next_action,
+        record_json, create_time, update_time
+    </sql>
+
+    <sql id="SourceStateColumns">
+        id, connection_source_key, connection_id, environment, provider_type,
+        product_type, instance_name, namespace_name, config_group, data_id,
+        status, reason_code, last_attempt_at, last_success_at, duration_millis,
+        create_time, update_time
+    </sql>
+
+    <insert id="insertBuildingSnapshot" useGeneratedKeys="true"
+            keyProperty="snapshot.id" keyColumn="id">
+        INSERT INTO infra_connection_snapshot
+            (snapshot_version, status, record_count, warnings_json, options_json,
+             last_attempt_at, last_success_at, create_time, update_time)
+        VALUES
+            (#{snapshot.snapshotVersion}, 'BUILDING', #{snapshot.recordCount},
+             #{snapshot.warningsJson}::jsonb, #{snapshot.optionsJson}::jsonb,
+             #{snapshot.lastAttemptAt}, #{snapshot.lastSuccessAt},
+             #{snapshot.createTime}, #{snapshot.updateTime})
+    </insert>
+
+    <insert id="insertSnapshotRecords">
+        INSERT INTO infra_connection_snapshot_record
+            (snapshot_id, connection_id, connection_source_key,
+             environment, provider_type, product_type, category, parse_status,
+             connectivity_status, reason_code, last_verified_at, latency_ms,
+             verification_origin, verification_reusable_until,
+             region_id, instance_id, instance_name, namespace_id, namespace_name,
+             config_group, data_id, config_format,
+             health_state, health_reason_code, health_reason_text, health_next_action,
+             record_json, create_time, update_time)
+        VALUES
+        <foreach collection="records" item="record" separator=",">
+            (#{record.snapshotId}, #{record.connectionId}, #{record.connectionSourceKey},
+             #{record.environment}, #{record.providerType}, #{record.productType},
+             #{record.category}, #{record.parseStatus}, #{record.connectivityStatus},
+             #{record.reasonCode}, #{record.lastVerifiedAt}, #{record.latencyMs},
+             #{record.verificationOrigin}, #{record.verificationReusableUntil},
+             #{record.regionId}, #{record.instanceId}, #{record.instanceName},
+             #{record.namespaceId}, #{record.namespaceName}, #{record.configGroup},
+             #{record.dataId}, #{record.configFormat},
+             #{record.healthState}, #{record.healthReasonCode},
+             #{record.healthReasonText}, #{record.healthNextAction},
+             #{record.recordJson}::jsonb,
+             #{record.createTime}, #{record.updateTime})
+        </foreach>
+    </insert>
+
+    <select id="selectPublishedSnapshotForUpdate" resultMap="SnapshotMap">
+        SELECT <include refid="SnapshotColumns"/>
+        FROM infra_connection_snapshot
+        WHERE status = 'PUBLISHED'
+        ORDER BY published_at DESC, id DESC
+        LIMIT 1
+        FOR UPDATE
+    </select>
+
+    <update id="markPublishedSnapshotSuperseded">
+        UPDATE infra_connection_snapshot
+        SET status = 'SUPERSEDED',
+            superseded_at = #{supersededAt},
+            update_time = #{supersededAt}
+        WHERE id = #{snapshotId}
+          AND status = 'PUBLISHED'
+    </update>
+
+    <update id="markSnapshotPublished">
+        UPDATE infra_connection_snapshot
+        SET status = 'PUBLISHED',
+            published_at = #{publishedAt},
+            update_time = #{publishedAt}
+        WHERE id = #{snapshotId}
+          AND status = 'BUILDING'
+    </update>
+
+    <select id="selectPublishedSnapshot" resultMap="SnapshotMap">
+        SELECT <include refid="SnapshotColumns"/>
+        FROM infra_connection_snapshot
+        WHERE status = 'PUBLISHED'
+        ORDER BY published_at DESC, id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectRecordsBySnapshotId" resultMap="SnapshotRecordMap">
+        SELECT <include refid="SnapshotRecordColumns"/>
+        FROM infra_connection_snapshot_record
+        WHERE snapshot_id = #{snapshotId}
+        ORDER BY id ASC
+    </select>
+
+    <select id="selectPublishedRecordByConnectionId" resultMap="SnapshotRecordMap">
+        SELECT r.id, r.snapshot_id, r.connection_id, r.connection_source_key,
+               r.environment, r.provider_type, r.product_type, r.category, r.parse_status,
+               r.connectivity_status, r.reason_code, r.last_verified_at, r.latency_ms,
+               r.verification_origin, r.verification_reusable_until,
+               r.region_id, r.instance_id, r.instance_name, r.namespace_id, r.namespace_name,
+               r.config_group, r.data_id, r.config_format,
+               r.health_state, r.health_reason_code, r.health_reason_text, r.health_next_action,
+               r.record_json,
+               r.create_time, r.update_time
+        FROM infra_connection_snapshot_record r
+        INNER JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        WHERE s.status = 'PUBLISHED'
+          AND r.connection_id = #{connectionId}
+        ORDER BY s.published_at DESC, s.id DESC
+        LIMIT 1
+    </select>
+
+    <!-- 批量版：dataId 非唯一（一份配置可登记多条连接），故不加 LIMIT 1。
+         ORDER BY 是承重的、不是装饰：调用方按 dataId 首行优先去重，只有把最坏态
+         排在首行，健康的兄弟行才不会掩盖真故障；同严重度再按 data_id/connection_id
+         定序，保证同一入参多次调用结果稳定。 -->
+    <select id="selectPublishedRecordsByDataIds" resultMap="SnapshotRecordMap">
+        SELECT r.id, r.snapshot_id, r.connection_id, r.connection_source_key,
+               r.environment, r.provider_type, r.product_type, r.category, r.parse_status,
+               r.connectivity_status, r.reason_code, r.last_verified_at, r.latency_ms,
+               r.verification_origin, r.verification_reusable_until,
+               r.region_id, r.instance_id, r.instance_name, r.namespace_id, r.namespace_name,
+               r.config_group, r.data_id, r.config_format,
+               r.health_state, r.health_reason_code, r.health_reason_text, r.health_next_action,
+               r.record_json,
+               r.create_time, r.update_time
+        FROM infra_connection_snapshot_record r
+        INNER JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        WHERE s.status = 'PUBLISHED'
+          AND r.data_id IN
+          <foreach item="dataId" collection="dataIds" open="(" separator="," close=")">
+              #{dataId}
+          </foreach>
+        ORDER BY CASE r.health_state
+                     WHEN 'BLOCKED' THEN 0
+                     WHEN 'DEGRADED' THEN 1
+                     WHEN 'UNKNOWN' THEN 2
+                     ELSE 3
+                 END,
+                 r.data_id, r.connection_id
+    </select>
+
+    <!-- PG 方言（UPDATE ... FROM）：底座强制 PG（InfrastructureDataSourceConfig），
+         MySQL 的 UPDATE ... INNER JOIN 在 PG 上直接语法报错。语义与原 MySQL 版
+         逐位等价：目标行 = PUBLISHED 快照内 connection_id 命中的行，SET 仅安全验证列。
+         健康四列（V8 派生列）跟着 connectivity 一起前进：它们是 connectivity 的派生值，
+         只改源不改派生值，记录表里就会留下「可达 + 未验证」这样自相矛盾的一行。
+         值由调用侧 reprojectHealth 重算；算不出来时 healthState 为 null，整块 SET
+         被 <if> 跳过——写一批 null 会把上次快照轮转算出的结论抹掉，比略旧更坏。 -->
+    <update id="updatePublishedRecordVerification">
+        UPDATE infra_connection_snapshot_record r
+        SET connectivity_status = #{record.connectivityStatus},
+            reason_code = #{record.reasonCode},
+            last_verified_at = #{record.lastVerifiedAt},
+            latency_ms = #{record.latencyMs},
+            verification_origin = #{record.verificationOrigin},
+            verification_reusable_until = #{record.verificationReusableUntil},
+            <if test="record.healthState != null">
+            health_state = #{record.healthState},
+            health_reason_code = #{record.healthReasonCode},
+            health_reason_text = #{record.healthReasonText},
+            health_next_action = #{record.healthNextAction},
+            </if>
+            update_time = #{record.updateTime}
+        FROM infra_connection_snapshot s
+        WHERE s.id = r.snapshot_id
+          AND s.status = 'PUBLISHED'
+          AND r.connection_id = #{record.connectionId}
+    </update>
+
+    <!-- B2: publish 切换时继承上一快照的验证状态。只继承有验证记录的行（last_verified_at 非空），
+         新连接保持扫描默认待验证；UPDATE 是当前读，切换前已提交的 LIVE 写回均可被继承。
+         PG 方言（UPDATE ... FROM）：同表自联接继承，(snapshot_id, connection_id) 唯一键
+         保证每行至多命中一条来源行，语义与 MySQL 版 INNER JOIN 逐位等价。 -->
+    <update id="carryOverVerification">
+        UPDATE infra_connection_snapshot_record new_row
+        SET connectivity_status = old_row.connectivity_status,
+            reason_code = old_row.reason_code,
+            last_verified_at = old_row.last_verified_at,
+            latency_ms = old_row.latency_ms,
+            verification_origin = old_row.verification_origin,
+            verification_reusable_until = old_row.verification_reusable_until,
+            update_time = #{now}
+        FROM infra_connection_snapshot_record old_row
+        WHERE new_row.snapshot_id = #{newSnapshotId}
+          AND old_row.snapshot_id = #{previousSnapshotId}
+          AND old_row.connection_id = new_row.connection_id
+          AND old_row.last_verified_at IS NOT NULL
+    </update>
+
+    <insert id="upsertSourceState">
+        INSERT INTO infra_connection_source_state
+            (connection_source_key, connection_id, environment, provider_type,
+             product_type, instance_name, namespace_name, config_group, data_id,
+             status, reason_code, last_attempt_at, last_success_at, duration_millis,
+             create_time, update_time)
+        VALUES
+            (#{state.connectionSourceKey}, #{state.connectionId}, #{state.environment},
+             #{state.providerType}, #{state.productType}, #{state.instanceName},
+             #{state.namespaceName}, #{state.configGroup}, #{state.dataId},
+             #{state.status}, #{state.reasonCode}, #{state.lastAttemptAt},
+             #{state.lastSuccessAt}, #{state.durationMillis},
+             #{state.createTime}, #{state.updateTime})
+        ON CONFLICT (connection_source_key) DO UPDATE SET
+            connection_id = EXCLUDED.connection_id,
+            environment = EXCLUDED.environment,
+            provider_type = EXCLUDED.provider_type,
+            product_type = EXCLUDED.product_type,
+            instance_name = EXCLUDED.instance_name,
+            namespace_name = EXCLUDED.namespace_name,
+            config_group = EXCLUDED.config_group,
+            data_id = EXCLUDED.data_id,
+            status = EXCLUDED.status,
+            reason_code = EXCLUDED.reason_code,
+            last_attempt_at = EXCLUDED.last_attempt_at,
+            last_success_at = COALESCE(EXCLUDED.last_success_at, infra_connection_source_state.last_success_at),
+            duration_millis = EXCLUDED.duration_millis,
+            update_time = EXCLUDED.update_time
+    </insert>
+
+    <select id="selectAllSourceStates" resultMap="SourceStateMap">
+        SELECT <include refid="SourceStateColumns"/>
+        FROM infra_connection_source_state
+        ORDER BY environment, provider_type, product_type, connection_source_key
+    </select>
+
+    <delete id="deleteBuildingSnapshot">
+        DELETE FROM infra_connection_snapshot
+        WHERE id = #{snapshotId}
+          AND status = 'BUILDING'
+    </delete>
+
+    <select id="selectExpiredSnapshotIds" resultType="long">
+        select s.id from infra_connection_snapshot s
+        where s.published_at is not null
+        order by s.published_at desc
+        limit 100000 offset #{keepLatest}
+    </select>
+
+    <delete id="deleteRecordsBySnapshotIds">
+        delete from infra_connection_snapshot_record
+        where snapshot_id in
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+</mapper>

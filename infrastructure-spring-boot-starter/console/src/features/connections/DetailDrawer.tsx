@@ -1,0 +1,376 @@
+import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Space, Steps, Tag, Tooltip, Typography } from 'antd';
+import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import React, { useState } from 'react';
+import { DrawerFooter } from '../../components/DrawerFooter';
+import { CopyOutlined, DownloadOutlined, EyeOutlined, MoreOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
+import PermissionButton from '../../components/PermissionButton';
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import type { InfrastructureConnectionVO } from '../../api/infrastructure';
+import { INFRA_TERMS } from '../../pages/infraTerms';
+import {
+  connectionAccessLabel,
+  connectionConnectivityLabel,
+  isProductionEnvironment,
+  isRedisFamily,
+  permissionProofBadge,
+} from './connectionCapabilities';
+import { connectionPrimaryName, connectionProductLabel, connectionResourceCountLabel } from './connectionsView';
+import { exportStepsProgress, nowPossibleActions } from './connectionDrawerView';
+import SemanticTag from '../../components/SemanticTag';
+import { connectivityTone } from './connectionPagePresentation';
+
+/**
+ * Plan2-E1 壳瘦身：连接详情抽屉（两态呈现 + 四折叠区），自 ConnectionsPage 拆出。
+ * 状态、处理器与派生内容经显式 props 传入；多数 props 类型待收紧（any 过渡标注）。
+ */
+export interface DetailDrawerProps {
+  REFRESH_PERMISSION: any;
+  accessColor: any;
+  closeDetails: any;
+  connectivityColor: any;
+  copySafeCoordinates: any;
+  copySafeDetailValue: any;
+  drawerDecision: any;
+  drawerOpen: any;
+  drawerPrimaryAction: any;
+  drawerStatusText: any;
+  drawerStatusTooltip: any;
+  drawerStatusTone: any;
+  drawerTabs: any;
+  drawerVerificationTarget: any;
+  drawerVerifyBlockedReason: any;
+  exportFamily: any;
+  exportOne: any;
+  jobStarting: any;
+  longJobActive: any;
+  messageApi: any;
+  openConnectionInResourceLocator: any;
+  openRedisKeyProbe: any;
+  preflight: any;
+  safeEndpointSummary: any;
+  selected: any;
+  selectionCount: any;
+  snapshotExpired: any;
+  socketConnected: any;
+  startLongJob: any;
+  verifyOne: any;
+}
+
+/** 折叠头摘要用的时间格式（zh-CN 日期+时分秒——与页面 formatDateTime 同精度，
+ *  此前折叠头只到分钟，同一抽屉里同一个「最近验证」一处分钟一处秒）。 */
+function drawerFoldTime(value: string) {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    return '-';
+  }
+  return new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(parsed));
+}
+
+export function DetailDrawer(props: DetailDrawerProps) {
+  const {
+    REFRESH_PERMISSION,
+    accessColor,
+    accessTone,
+    closeDetails,
+    connectivityColor,
+    copySafeCoordinates,
+    copySafeDetailValue,
+    drawerDecision,
+    drawerOpen,
+    drawerPrimaryAction,
+    drawerStatusText,
+    drawerStatusTooltip,
+    drawerStatusTone,
+    drawerTabs,
+    drawerVerificationTarget,
+    drawerVerifyBlockedReason,
+    exportFamily,
+    exportOne,
+    jobStarting,
+    longJobActive,
+    messageApi,
+    openConnectionInResourceLocator,
+    openRedisKeyProbe,
+    preflight,
+    safeEndpointSummary,
+    selected,
+    selectionCount,
+    snapshotExpired,
+    socketConnected,
+    startLongJob,
+    verifyOne,
+  } = props;
+  // 记忆性审计#2：折叠区展开态跨抽屉开合保留（组件不随 destroyOnHidden 卸载）
+  const [drawerFoldKeys, setDrawerFoldKeys] = useState<string[]>([]);
+  // 记忆性 #12（2026-09-06）：抽屉宽度拖拽+记忆（undefined=回默认，43 轮起 1080）
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.drawerWidth.v1');
+  return (
+        <Drawer
+          className="infrastructure-drawer"
+          width={drawerWidth ?? 'min(1080px, 100vw)'}
+          title={selected ? (
+            <div className="connection-drawer-title">
+              {/* 审计#5：长连接名单行截断后全名无处可看——Tooltip 兜底（资源侧抽屉同位已做） */}
+              <Typography.Text strong ellipsis={{ tooltip: true }}>
+                {connectionPrimaryName(selected)}
+              </Typography.Text>
+              <Space size={4} wrap>
+                <Tag>{connectionProductLabel(selected.productType)}</Tag>
+                <SemanticTag tone={accessTone(selected.accessMode)}>
+                  {connectionAccessLabel(selected.accessMode)}
+                </SemanticTag>
+                {(() => {
+                  const proof = permissionProofBadge(
+                    selected.permissionProofStatus,
+                    selected.verificationReusableUntil,
+                    new Date().toISOString(),
+                  );
+                  if (proof.tone === 'default' && (proof.label === '未验证' || proof.label === '无法验证')) {
+                    return null;
+                  }
+                  return (
+                    <SemanticTag tone={proof.tone === 'default' ? 'neutral' : proof.tone as 'success' | 'warning' | 'error' | 'info'} title={proof.tooltip}>{proof.label}</SemanticTag>
+                  );
+                })()}
+                <SemanticTag tone={connectivityTone(selected.connectivityStatus)}>
+                  {connectionConnectivityLabel(selected.connectivityStatus)}
+                </SemanticTag>
+                {(() => {
+                  if (!isProductionEnvironment(selected.environment)) return null;
+                  return (
+                    <SemanticTag tone="error" title="生产环境：只读观测，禁止任何写入操作">
+                      生产·禁止写入
+                    </SemanticTag>
+                  );
+                })()}
+              </Space>
+            </div>
+          ) : null}
+          open={drawerOpen}
+          destroyOnHidden
+          onClose={closeDetails}
+          footer={selected ? (
+            <DrawerFooter className="infra-connection-drawer-nextstep">
+              <Tooltip title={drawerVerifyBlockedReason} trigger={['hover', 'focus']}>
+                <span
+                  className="connection-quick-action-guard"
+                  tabIndex={drawerVerifyBlockedReason ? 0 : -1}
+                  aria-label={drawerVerifyBlockedReason
+                    ? `只读验证不可用：${drawerVerifyBlockedReason}`
+                    : undefined}
+                >
+                  <Button
+                    icon={<SafetyCertificateOutlined />}
+                    loading={jobStarting === 'VERIFY'}
+                    disabled={Boolean(drawerVerifyBlockedReason)}
+                    onClick={() => verifyOne(selected)}
+                  >
+                    {INFRA_TERMS.verifyReadonly}
+                  </Button>
+                </span>
+              </Tooltip>
+              <Button
+                icon={<SearchOutlined />}
+                onClick={() => openConnectionInResourceLocator(selected)}
+              >
+                {connectionResourceCountLabel(selected.resourceCount) ?? '查看资源'}
+              </Button>
+              {selectionCount > 0 ? (
+                <Popconfirm
+                  title="替换导出范围"
+                  description={`当前已选 ${selectionCount} 条连接，导出此项会清空已有选择并仅保留当前连接。确定替换？`}
+                  onConfirm={() => exportOne(selected)}
+                  okText="替换"
+                  cancelText="取消"
+                >
+                  <Button type="primary" icon={<DownloadOutlined />}>导出此项</Button>
+                </Popconfirm>
+              ) : (
+                <Button
+                  // 审计落选备注对齐：资源/导出/手动复制抽屉 footer 均有 primary，
+                  // 本抽屉四动作曾全 default 无主次——导出此项（详情→产出）即主动作
+                  type="primary"
+                  icon={<DownloadOutlined />}
+                  onClick={() => exportOne(selected)}
+                >
+                  导出此项
+                </Button>
+              )}
+              {isRedisFamily(selected.productType) && !isProductionEnvironment(selected.environment) ? (
+                <PermissionButton
+                  permission="infra:connection:config"
+                  onClick={() => openRedisKeyProbe(selected)}
+                >
+                  Key 探活
+                </PermissionButton>
+              ) : null}
+            </DrawerFooter>
+          ) : null}
+        >
+        <div
+          className="infra-drawer-resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调整抽屉宽度，双击恢复默认"
+          title="拖拽调整抽屉宽度；双击恢复默认宽度"
+          onMouseDown={startDrawerResize}
+          onDoubleClick={resetDrawerWidth}
+        />
+
+          {/* 2.0.53：抽屉 body small 域——footer prop 在 children 之外，不受联动。 */}
+          <ConfigProvider componentSize="small">
+          {selected ? (
+            <div className="infrastructure-drawer-content">
+              {snapshotExpired ? (
+                <Alert
+                  className="connection-drawer-snapshot-alert"
+                  type="warning"
+                  showIcon
+                  title="连接快照已过期"
+                  description="安全元数据仍可查看；显示或复制凭据、只读验证和导出需要先刷新来源。"
+                  action={(
+                    <Tooltip
+                      title={!socketConnected
+                        ? '实时连接已断开，无法发起刷新；恢复后可重试'
+                        : longJobActive ? '已有任务在执行，请等待完成' : undefined}
+                      trigger={['hover', 'focus']}
+                    >
+                      {/* 禁用钮不派发鼠标事件，Tooltip+span 包裹才能触达（同验证钮范式） */}
+                      <span
+                        tabIndex={!socketConnected || longJobActive ? 0 : -1}
+                        aria-label={!socketConnected || longJobActive
+                          ? '刷新来源不可用：实时连接已断开或任务执行中'
+                          : undefined}
+                      >
+                        <PermissionButton
+                          permission={REFRESH_PERMISSION}
+                          className="infra-refresh-btn"
+                          icon={<ReloadOutlined />}
+                          loading={jobStarting === 'REFRESH'}
+                          disabled={!socketConnected || longJobActive}
+                          onClick={() => void startLongJob('REFRESH')}
+                        >
+                          刷新来源
+                        </PermissionButton>
+                      </span>
+                    </Tooltip>
+                  )}
+                />
+              ) : null}
+              <div className="infra-connection-drawer-status">
+                <Tooltip title={drawerStatusTooltip}
+                  trigger={['hover', 'focus']}>
+                  <Typography.Text type={drawerStatusTone}>{drawerStatusText}</Typography.Text>
+                </Tooltip>
+                {drawerVerificationTarget ? (
+                  <Tooltip title={drawerVerifyBlockedReason} trigger={['hover', 'focus']}>
+                    <span
+                      className="connection-quick-action-guard"
+                      tabIndex={drawerVerifyBlockedReason ? 0 : -1}
+                      aria-label={drawerVerifyBlockedReason
+                        ? `只读验证不可用：${drawerVerifyBlockedReason}`
+                        : undefined}
+                    >
+                      <Button
+                        loading={jobStarting === 'VERIFY'}
+                        disabled={Boolean(drawerVerifyBlockedReason)}
+                        onClick={() => verifyOne(selected)}
+                      >
+                        {INFRA_TERMS.verifyReadonly}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : null}
+              </div>
+              {/* Plan2-D1：畅通态顶部=连接串预览+复制动作；受阻态=三步进度+「现在就能做的」。
+                  字段收进四个默认折叠区（全部默认收起）。 */}
+              {drawerPrimaryAction}
+              {selected && drawerDecision.state === 'blocked' ? (
+                <section className="connection-drawer-blocked" aria-label="拿取进度与现在就能做的">
+                  <Steps
+                    size="small"
+                    items={exportStepsProgress({
+                      frameChosen: Boolean(exportFamily),
+                      preflightDone: Boolean(preflight),
+                      productionConfirmed: Boolean(preflight && !preflight.productionConfirmationRequired),
+                    }).map((step) => ({
+                      title: step.label,
+                      status: step.done ? 'finish' as const : step.current ? 'process' as const : 'wait' as const,
+                    }))}
+                  />
+                  {nowPossibleActions(selected).length ? (
+                  <div className="connection-drawer-now-possible">
+                    <Typography.Text type="secondary">现在就能做的</Typography.Text>
+                    {nowPossibleActions(selected).map((action: any) => (
+                      <Button
+                        key={action.key}
+                        onClick={() => {
+                          if (action.key === 'copy-endpoint') {
+                            void copySafeDetailValue(safeEndpointSummary(selected.endpointSummary), '安全端点');
+                          } else if (action.key === 'copy-coordinates') {
+                            void copySafeCoordinates([selected]);
+                          } else {
+                            messageApi.info('账号摘要在下方「客户端属性」折叠区内');
+                          }
+                        }}
+                      >
+                        {action.label}
+                      </Button>
+                    ))}
+                  </div>
+                  ) : null}
+                </section>
+              ) : null}
+              {(() => {
+                const byKey = new Map(drawerTabs.map((tab: any) => [tab.key, tab.children]));
+                // 2.0.53 折叠头摘要：折叠区全收起时不该是四条光秃秃的横条——头部即给出
+                // 该区最关键的一行值（坐标/最近验证/资源数），用户不必逐个展开扫值。
+                const lastVerified = selected?.lastVerifiedAt
+                  ? `最近验证 ${drawerFoldTime(selected.lastVerifiedAt)}`
+                  // 从未验证时给状态词而非占位符「—」——占位符读起来像"有个值被截断了"
+                  : '尚未验证';
+                const foldHint = (text: string | null | undefined) => (text ? (
+                  <span className="connection-drawer-fold-hint">{text}</span>
+                ) : null);
+                const folds = [
+                  // 2.0.53 补：safeEndpointSummary 是函数——此前漏调用把函数本体当 child
+                  // 传给 foldHint，摘要恒为空且每次开抽屉 console 报 React child 错误
+                  { key: 'coords', label: (<span className="connection-drawer-fold-head">连接坐标{foldHint(safeEndpointSummary(selected.endpointSummary))}</span>), children: byKey.get('nacos') },
+                  { key: 'client', label: (<span className="connection-drawer-fold-head">客户端属性</span>), children: (<>{byKey.get('client')}{byKey.get('framework')}</>) },
+                  { key: 'history', label: (<span className="connection-drawer-fold-head">验证历史{foldHint(lastVerified)}</span>), children: byKey.get('diagnostics') },
+                  { key: 'resources', label: (<span className="connection-drawer-fold-head">关联资源{foldHint(connectionResourceCountLabel(selected?.resourceCount))}</span>), children: (
+                    <div className="infrastructure-tab-content">
+                      <Typography.Text type="secondary">归属资源与物理位置在资源中心：</Typography.Text>
+                      <Button
+                        icon={<SearchOutlined />}
+                        onClick={() => selected && openConnectionInResourceLocator(selected)}
+                      >
+                        查看资源
+                      </Button>
+                    </div>
+                  ) },
+                ];
+                // 记忆性审计#2：折叠区受控+跨开关保留（destroyOnHidden 卸载的是 body，
+                // 本 state 挂在组件顶层不受影响）——「客户端属性」等高频折叠区每次重开
+                // 都要重新展开的记忆负担消除
+                return <Collapse
+                  className="connection-drawer-folds"
+                  activeKey={drawerFoldKeys}
+                  onChange={(keys) => setDrawerFoldKeys(Array.isArray(keys) ? keys as string[] : [keys as string])}
+                  items={folds as any}
+                />;
+              })()}
+            </div>
+          ) : null}
+          </ConfigProvider>
+        </Drawer>
+  );
+}
