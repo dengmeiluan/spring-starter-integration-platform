@@ -1,0 +1,403 @@
+package io.github.dengmeiluan.infra.catalog;
+
+import org.junit.platform.suite.api.SelectClasses;
+import org.junit.platform.suite.api.Suite;
+
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.provider.InfrastructureSourceProvider;
+import io.github.dengmeiluan.infra.provider.InfrastructureSourceProviderRegistry;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.mock.env.MockEnvironment;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.*;
+import java.time.LocalDateTime;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/**
+ * ScanPolicyTests 域套件容器：成员为原有测试类，原样收录为静态嵌套类。
+ * 容器经 @SelectClasses 显式选中嵌套成员，由 platform suite 引擎逐类执行；
+ * 每个嵌套类由 surefire 按 *Test.class 模式独立发现、独立生命周期——
+ * jupiter 与 vintage 各按自身注解执行，互不干扰。
+ * @see InfrastructureResourceScanSchedulerTest
+ * @see InfrastructureScanCoverageTest
+ * @see ScanBackoffPolicyTest
+ * @see InfrastructureCatalogRuntimeTest
+ */
+@Suite
+@SelectClasses({ScanPolicyTests.InfrastructureResourceScanSchedulerTest.class, ScanPolicyTests.InfrastructureScanCoverageTest.class, ScanPolicyTests.ScanBackoffPolicyTest.class, ScanPolicyTests.InfrastructureCatalogRuntimeTest.class})
+public final class ScanPolicyTests {
+    private ScanPolicyTests() {
+    }
+
+    // ──── InfrastructureResourceScanSchedulerTest ────
+
+    static class InfrastructureResourceScanSchedulerTest {
+
+        private InfrastructureModuleProperties properties;
+        private InfrastructureSourceProvider nacosProvider;
+        private InfrastructureResourceScanCoordinator coordinator;
+        private io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper scanStateMapper;
+        private InfrastructureResourceScanScheduler scheduler;
+
+        @BeforeEach
+        void setUp() {
+            properties = new InfrastructureModuleProperties();
+            properties.getResourceCatalog().setEnabled(true);
+            nacosProvider = mock(InfrastructureSourceProvider.class);
+            when(nacosProvider.providerType()).thenReturn(InfrastructureProviderType.NACOS);
+            when(nacosProvider.discoverSources(any())).thenReturn(
+                    InfrastructureSourceDiscovery.success(
+                            Collections.emptyList(), Instant.parse("2026-07-31T00:00:00Z")));
+            coordinator = mock(InfrastructureResourceScanCoordinator.class);
+            scanStateMapper = mock(io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper.class);
+            scheduler = new InfrastructureResourceScanScheduler(
+                    properties,
+                    new InfrastructureSourceProviderRegistry(
+                            Collections.singletonList(nacosProvider)),
+                    coordinator,
+                    new InfrastructureCatalogRuntime(new MockEnvironment()),
+                    scanStateMapper);
+        }
+
+        @Test
+        void scheduledScanDeclaresConfigurableInitialDelay() {
+            // 1.0.8：首轮扫描 initialDelay 可配（默认 0 保持产线行为）。本地调试栈需要跳过
+            // 首轮全量扫描——fixedDelay 只管间隔管不了首轮，首轮与手动验证互抢线程池实证过。
+            org.springframework.scheduling.annotation.Scheduled scheduled =
+                    Arrays.stream(InfrastructureResourceScanScheduler.class.getDeclaredMethods())
+                            .filter(method -> method.getName().equals("scanConfiguredSources"))
+                            .findFirst().orElseThrow(AssertionError::new)
+                            .getAnnotation(
+                                    org.springframework.scheduling.annotation.Scheduled.class);
+            assertNotNull(scheduled);
+            assertEquals(
+                    "${infrastructure.resource-catalog.scan-initial-delay-millis:0}",
+                    scheduled.initialDelayString());
+        }
+
+        @Test
+        void skipsProductionNacosWhenObservationDisabled() {
+            properties.getResourceCatalog().setProductionEnabled(true);
+            properties.getResourceCatalog().setProductionProducts(
+                    Collections.singletonList("MYSQL"));
+
+            scheduler.scanConfiguredSources();
+
+            assertFalse(scannedEnvironments().contains("prod"));
+        }
+
+        @Test
+        void scansProductionNacosWhenObservationEnabled() {
+            properties.getResourceCatalog().setProductionObservationEnabled(true);
+            properties.getResourceCatalog().setProductionObservationProducts(
+                    Collections.singletonList("MYSQL"));
+
+            scheduler.scanConfiguredSources();
+
+            List<InfrastructureScanScope> production = new ArrayList<>();
+            for (InfrastructureScanScope scope : capturedScopes()) {
+                if ("prod".equals(scope.getEnvironment())
+                        && scope.getProductTypes().contains(InfrastructureProductType.MYSQL)) {
+                    production.add(scope);
+                }
+            }
+            assertFalse(production.isEmpty());
+            assertTrue(production.get(0).getRequestedResourceTypes()
+                    .contains(InfrastructureResourceType.TABLE));
+        }
+
+        @Test
+        void keepsProductionNacosSkippedForProductsOutsideObservationList() {
+            properties.getResourceCatalog().setProductionObservationEnabled(true);
+            properties.getResourceCatalog().setProductionObservationProducts(
+                    Collections.singletonList("POSTGRESQL"));
+
+            scheduler.scanConfiguredSources();
+
+            boolean observed = false;
+            for (InfrastructureScanScope scope : capturedScopes()) {
+                if (!"prod".equals(scope.getEnvironment())) {
+                    continue;
+                }
+                assertFalse(scope.getProductTypes().contains(
+                        InfrastructureProductType.MYSQL));
+                observed = observed || scope.getProductTypes().contains(
+                        InfrastructureProductType.POSTGRESQL);
+            }
+            assertTrue(observed);
+        }
+
+        @Test
+        void keepsNonProductionScansUnchangedWhenObservationDisabled() {
+            scheduler.scanConfiguredSources();
+
+            List<String> environments = scannedEnvironments();
+            assertTrue(environments.contains("dev"));
+            assertTrue(environments.contains("qa"));
+            assertTrue(environments.contains("uat"));
+            assertFalse(environments.contains("prod"));
+        }
+
+        @Test
+        void skipsEverythingWhenCatalogDisabled() {
+            properties.getResourceCatalog().setEnabled(false);
+
+            scheduler.scanConfiguredSources();
+
+            verify(nacosProvider, never()).discoverSources(any());
+        }
+
+        @Test
+        void skipsSourcesStillInBackoffWindow() {
+            // T14：退避未到期的来源本轮不提交扫描——失败来源不再每轮白打网络不通的目标
+            InfrastructureSource blocked = InfrastructureSource.builder()
+                    .sourceKey("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+                    .providerType(InfrastructureProviderType.NACOS)
+                    .environment("qa")
+                    .productType(InfrastructureProductType.MYSQL)
+                    .build();
+            when(nacosProvider.discoverSources(any())).thenReturn(
+                    InfrastructureSourceDiscovery.success(
+                            Collections.singletonList(blocked), Instant.parse("2026-07-31T00:00:00Z")));
+            when(scanStateMapper.selectBackoffBlockedSourceKeys(
+                    org.mockito.ArgumentMatchers.eq(InfrastructureCatalogOrigin.REAL),
+                    org.mockito.ArgumentMatchers.any()))
+                    .thenReturn(Collections.singletonList(blocked.getSourceKey()));
+
+            scheduler.scanConfiguredSources();
+
+            verify(coordinator, never()).scanAndReconcile(
+                    org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anySet());
+        }
+
+        private List<InfrastructureScanScope> capturedScopes() {
+            ArgumentCaptor<InfrastructureScanScope> captor =
+                    ArgumentCaptor.forClass(InfrastructureScanScope.class);
+            verify(nacosProvider, org.mockito.Mockito.atLeastOnce()).discoverSources(captor.capture());
+            return captor.getAllValues();
+        }
+
+        private List<String> scannedEnvironments() {
+            List<String> environments = new ArrayList<>();
+            for (InfrastructureScanScope scope : capturedScopes()) {
+                if (!environments.contains(scope.getEnvironment())) {
+                    environments.add(scope.getEnvironment());
+                }
+            }
+            return environments;
+        }
+
+        @Test
+        void productionDeepScanListStillDrivesDeepTypesWhenObservationDisabled() {
+            properties.getResourceCatalog().setProductionEnabled(true);
+            properties.getResourceCatalog().setProductionProducts(
+                    Arrays.asList("MYSQL", "RDS"));
+            properties.getResourceCatalog().setProductionDeepScanProducts(
+                    Collections.singletonList("RDS"));
+
+            scheduler.scanConfiguredSources();
+
+            assertFalse(scannedEnvironments().contains("prod"));
+        }
+
+        @Test
+        void requestsQueueAndExchangeForRabbitMqDeepScanInTestEnvironments() {
+            scheduler.scanConfiguredSources();
+
+            List<InfrastructureScanScope> rabbitScopes = new ArrayList<>();
+            for (InfrastructureScanScope scope : capturedScopes()) {
+                if (scope.getProductTypes().contains(InfrastructureProductType.RABBITMQ)) {
+                    rabbitScopes.add(scope);
+                }
+            }
+            assertFalse(rabbitScopes.isEmpty(), "RABBITMQ 应被纳入调度扫描");
+            for (InfrastructureScanScope scope : rabbitScopes) {
+                assertTrue(scope.getRequestedResourceTypes().contains(
+                        InfrastructureResourceType.QUEUE),
+                        scope.getEnvironment() + " 应请求 QUEUE 深扫");
+                assertTrue(scope.getRequestedResourceTypes().contains(
+                        InfrastructureResourceType.EXCHANGE),
+                        scope.getEnvironment() + " 应请求 EXCHANGE 深扫");
+            }
+        }
+
+        @Test
+        void requestsCollectionForMilvusDeepScanInTestEnvironments() {
+            scheduler.scanConfiguredSources();
+
+            List<InfrastructureScanScope> milvusScopes = new ArrayList<>();
+            for (InfrastructureScanScope scope : capturedScopes()) {
+                if (scope.getProductTypes().contains(InfrastructureProductType.MILVUS)) {
+                    milvusScopes.add(scope);
+                }
+            }
+            assertFalse(milvusScopes.isEmpty(), "MILVUS 应被纳入调度扫描");
+            for (InfrastructureScanScope scope : milvusScopes) {
+                assertTrue(scope.getRequestedResourceTypes().contains(
+                        InfrastructureResourceType.COLLECTION),
+                        scope.getEnvironment() + " 应请求 COLLECTION 深扫");
+            }
+        }
+    }
+
+
+    // ──── InfrastructureScanCoverageTest ────
+
+    /**
+     * {@link InfrastructureScanCoverage} 合约测试——输入边界验证与值对象不变式。
+     */
+    static class InfrastructureScanCoverageTest {
+
+        @Test
+        void computesUnscheduledAsRegistryMinusScanned() {
+            // 已登记 10 个来源,其中 SUCCESS 3 / PARTIAL 2 / FAILED 1,则 6 个已调度,4 个未调度
+            InfrastructureScanCoverage coverage = InfrastructureScanCoverage.of(10, Arrays.asList(
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.SUCCESS, 3),
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.PARTIAL, 2),
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.FAILED, 1)
+            ));
+
+            assertEquals(10, coverage.getRegisteredSourceCount());
+            assertEquals(3, coverage.getSuccessCount());
+            assertEquals(2, coverage.getPartialCount());
+            assertEquals(1, coverage.getFailedCount());
+            assertEquals(4, coverage.getUnscheduledCount());
+        }
+
+        @Test
+        void neverReportsNegativeUnscheduledWhenScanStateOutrunsRegistry() {
+            // scan_state 有 10 行,但已登记来源只有 7 个(可能刚退役了 3 个)——未调度数不得为负
+            InfrastructureScanCoverage coverage = InfrastructureScanCoverage.of(7, Arrays.asList(
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.SUCCESS, 6),
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.PARTIAL, 3),
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.FAILED, 1)
+            ));
+
+            assertEquals(0, coverage.getUnscheduledCount(), "扫描状态行数超出已登记来源时,未调度数应为 0 而非负数");
+        }
+
+        @Test
+        void emptyRegistryProducesZeroAcrossAllMetrics() {
+            // 无已登记来源时,所有维度为 0
+            InfrastructureScanCoverage coverage = InfrastructureScanCoverage.of(0, Collections.emptyList());
+            assertEquals(0, coverage.getRegisteredSourceCount());
+            assertEquals(0, coverage.getSuccessCount());
+            assertEquals(0, coverage.getPartialCount());
+            assertEquals(0, coverage.getFailedCount());
+            assertEquals(0, coverage.getUnscheduledCount());
+        }
+
+        @Test
+        void countsAllThreeStatusesSeparately() {
+            // 验证三种已知状态各自计数互不混淆
+            InfrastructureScanCoverage coverage = InfrastructureScanCoverage.of(20, Arrays.asList(
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.SUCCESS, 8),
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.PARTIAL, 5),
+                new InfrastructureScanCoverage.StatusCount(InfrastructureScanStatus.FAILED, 3)
+            ));
+
+            assertEquals(20, coverage.getRegisteredSourceCount());
+            assertEquals(8, coverage.getSuccessCount());
+            assertEquals(5, coverage.getPartialCount());
+            assertEquals(3, coverage.getFailedCount());
+            assertEquals(4, coverage.getUnscheduledCount(), "20 已登记 - 16 已扫描 = 4 未调度");
+        }
+    }
+
+
+    // ──── ScanBackoffPolicyTest ────
+
+    /**
+     * 退避梯度锁（T14）：300/600/1200/2400/3600 封顶、成功复位、防御分支。
+     */
+    static class ScanBackoffPolicyTest {
+
+        private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 13, 12, 0, 0);
+        private static final int MAX = 3600;
+
+        @Test
+        void failuresGrowExponentiallyAndCapAtMax() {
+            int[] expectedSeconds = {300, 600, 1200, 2400, 3600, 3600, 3600};
+            for (int previous = 0; previous < expectedSeconds.length; previous++) {
+                ScanBackoffPolicy.Decision decision =
+                        ScanBackoffPolicy.next(previous, false, NOW, MAX);
+                assertEquals(previous + 1, decision.getConsecutiveFailures());
+                assertEquals(NOW.plusSeconds(expectedSeconds[previous]), decision.getNextAttemptAfter(),
+                        "previous=" + previous);
+            }
+        }
+
+        @Test
+        void tenthConsecutiveFailureStaysCapped() {
+            ScanBackoffPolicy.Decision decision = ScanBackoffPolicy.next(9, false, NOW, MAX);
+            assertEquals(10, decision.getConsecutiveFailures());
+            assertEquals(NOW.plusSeconds(MAX), decision.getNextAttemptAfter());
+        }
+
+        @Test
+        void successResetsBackoff() {
+            ScanBackoffPolicy.Decision decision = ScanBackoffPolicy.next(7, true, NOW, MAX);
+            assertEquals(0, decision.getConsecutiveFailures());
+            assertNull(decision.getNextAttemptAfter());
+        }
+
+        @Test
+        void negativeFailuresAreTreatedAsZero() {
+            ScanBackoffPolicy.Decision decision = ScanBackoffPolicy.next(-3, false, NOW, MAX);
+            assertEquals(1, decision.getConsecutiveFailures());
+            assertEquals(NOW.plusSeconds(300), decision.getNextAttemptAfter());
+        }
+
+        @Test
+        void invalidMaxBackoffIsRejected() {
+            assertThrows(IllegalArgumentException.class,
+                    () -> ScanBackoffPolicy.next(0, false, NOW, 60));
+        }
+    }
+
+
+    // ──── InfrastructureCatalogRuntimeTest ────
+
+    static class InfrastructureCatalogRuntimeTest {
+
+        @Test
+        void normalRuntimeIsAlwaysReal() {
+            InfrastructureCatalogRuntime runtime =
+                    new InfrastructureCatalogRuntime(new MockEnvironment());
+
+            assertEquals(InfrastructureCatalogOrigin.REAL, runtime.origin());
+        }
+
+        @Test
+        void e2eProfileIsAlwaysE2eAndRejectsRealProviderActions() {
+            MockEnvironment environment = new MockEnvironment();
+            environment.setActiveProfiles("e2e");
+            InfrastructureCatalogRuntime runtime =
+                    new InfrastructureCatalogRuntime(environment);
+
+            assertEquals(InfrastructureCatalogOrigin.E2E, runtime.origin());
+            InfrastructureCatalogException exception = assertThrows(
+                    InfrastructureCatalogException.class,
+                    runtime::requireRealProviderAction);
+            assertEquals(InfrastructureCatalogErrorCode.SOURCE_DISABLED,
+                    exception.getErrorCode());
+        }
+    }
+
+}

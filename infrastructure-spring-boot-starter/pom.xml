@@ -263,8 +263,19 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- 域套件容器（*Tests.java）用 @Suite + @SelectClasses 显式选中嵌套成员类：
+             surefire 默认类路径扫描会跳过一切带 $ 的嵌套类（实测 includes 也拉不回来），
+             显式选择是唯一可靠通路；jupiter 与 vintage 对显式选中的类都执行。
+             junit-platform-suite 不在 Boot BOM 管理清单里，与 vintage 引擎同代（1.8.x），
+             钉 1.8.2 对齐 junit-bom 5.8.2（Boot 2.7.18 仲裁的 jupiter 代际）。 -->
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-suite</artifactId>
+            <version>1.8.2</version>
+            <scope>test</scope>
+        </dependency>
         <!-- 存量测试里有 17 个类是 JUnit 4（`import org.junit.Test`）。Boot 2.3 的
-             spring-boot-starter-test 会自动带上 vintage 引擎，Boot 2.7 **不再自动带**——
+             spring-boot-starter-test 会自动带上 vintage 引擎， Boot 2.7 **不再自动带**——
              少了它这 17 个类不会报错，只是**静默不执行**（3395 → 3323，掉了 72 条）。
              这种「测试数变少但全绿」是最危险的假绿，所以显式声明 vintage 引擎。
              版本由 Boot 的依赖 BOM 仲裁，不写 version。 -->

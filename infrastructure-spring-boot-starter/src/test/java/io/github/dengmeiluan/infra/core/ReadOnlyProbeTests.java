@@ -1,0 +1,468 @@
+package io.github.dengmeiluan.infra.core;
+
+import org.junit.platform.suite.api.SelectClasses;
+import org.junit.platform.suite.api.Suite;
+
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
+import io.github.dengmeiluan.infra.model.SecretState;
+import io.github.dengmeiluan.infra.model.SourceLocator;
+import org.junit.jupiter.api.Test;
+import java.time.Clock;
+import java.time.ZoneOffset;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import java.lang.management.ManagementFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.List;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import org.apache.rocketmq.client.exception.MQClientException;
+import org.apache.rocketmq.tools.admin.DefaultMQAdminExt;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
+
+/**
+ * ReadOnlyProbeTests 域套件容器：成员为原有测试类，原样收录为静态嵌套类。
+ * 容器经 @SelectClasses 显式选中嵌套成员，由 platform suite 引擎逐类执行；
+ * 每个嵌套类由 surefire 按 *Test.class 模式独立发现、独立生命周期——
+ * jupiter 与 vintage 各按自身注解执行，互不干扰。
+ * @see InfrastructureRedisKeyProbeServiceTest
+ * @see InfrastructureLettuceRedisReadOnlyProbeLeakTest
+ * @see KafkaUnreachableBrokerTest
+ * @see DefaultInfrastructureRocketMqTopicPanelProbeLeakTest
+ * @see ConnectionSearchDocProjectTest
+ */
+@Suite
+@SelectClasses({ReadOnlyProbeTests.InfrastructureRedisKeyProbeServiceTest.class, ReadOnlyProbeTests.InfrastructureLettuceRedisReadOnlyProbeLeakTest.class, ReadOnlyProbeTests.KafkaUnreachableBrokerTest.class, ReadOnlyProbeTests.DefaultInfrastructureRocketMqTopicPanelProbeLeakTest.class, ReadOnlyProbeTests.ConnectionSearchDocProjectTest.class})
+public final class ReadOnlyProbeTests {
+    private ReadOnlyProbeTests() {
+    }
+
+    // ──── InfrastructureRedisKeyProbeServiceTest ────
+
+    static class InfrastructureRedisKeyProbeServiceTest {
+
+        @Test
+        void probesExistingKeyInQaWithO1ExistsAndClearsPassword() {
+            RecordingInspector inspector = new RecordingInspector(
+                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.FOUND)
+                            .type("string").ttlSeconds(120L).build());
+            InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                    cache(Optional.of(locator())), snapshotStore(Optional.empty()),
+                    resolver(connection("test-secret")),
+                    metadata("qa"), properties(), inspector);
+
+            RedisKeyProbeResult result = service.probe("connection-redis", "order:123");
+
+            assertEquals(RedisKeyProbeOutcome.FOUND, result.getOutcome());
+            assertEquals("string", result.getType());
+            assertEquals(120L, result.getTtlSeconds());
+            assertEquals("order:123", result.getKey());
+            assertEquals(1, inspector.calls);
+            assertEquals("192.0.2.16", inspector.host);
+            assertEquals(6379, inspector.port);
+            assertEquals(0, inspector.database);
+            assertEquals("order:123", inspector.key);
+            assertEquals("test-secret", inspector.passwordSeen);
+            assertTrue(inspector.passwordReference.length > 0);
+            for (char value : inspector.passwordReference) {
+                assertEquals('\0', value);
+            }
+        }
+
+        @Test
+        void reportsMissingKeyWithoutError() {
+            RecordingInspector inspector = new RecordingInspector(
+                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.NOT_FOUND).build());
+            InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                    cache(Optional.of(locator())), snapshotStore(Optional.empty()),
+                    resolver(connection("test-secret")),
+                    metadata("qa"), properties(), inspector);
+
+            RedisKeyProbeResult result = service.probe("connection-redis", "missing:key");
+
+            assertEquals(RedisKeyProbeOutcome.NOT_FOUND, result.getOutcome());
+            assertNull(result.getType());
+            assertEquals(1, inspector.calls);
+        }
+
+        @Test
+        void blocksProductionBeforeNetworkBoundary() {
+            RecordingInspector inspector = new RecordingInspector(
+                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.FOUND).build());
+            InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                    cache(Optional.of(locator())), snapshotStore(Optional.empty()),
+                    resolver(connection("production-secret")),
+                    metadata("prd"), properties(), inspector);
+
+            RedisKeyProbeResult result = service.probe("connection-redis", "order:123");
+
+            assertEquals(RedisKeyProbeOutcome.POLICY_BLOCKED, result.getOutcome());
+            assertEquals(0, inspector.calls);
+        }
+
+        @Test
+        void unknownConnectionIdFailsClosed() {
+            InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                    cache(Optional.empty()), snapshotStore(Optional.empty()),
+                    resolver(connection("test-secret")),
+                    metadata("qa"), properties(), mock(RedisKeyInspector.class));
+
+            RedisKeyProbeResult result = service.probe("connection-unknown", "order:123");
+
+            assertEquals(RedisKeyProbeOutcome.CONNECTION_NOT_FOUND, result.getOutcome());
+        }
+
+        @Test
+        void probeFailureFailsClosedWithoutLeakingInternals() {
+            RecordingInspector inspector = new RecordingInspector(
+                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.UNREACHABLE)
+                            .message("connection refused").build());
+            InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                    cache(Optional.of(locator())), snapshotStore(Optional.empty()),
+                    resolver(connection("test-secret")),
+                    metadata("qa"), properties(), inspector);
+
+            RedisKeyProbeResult result = service.probe("connection-redis", "order:123");
+
+            assertEquals(RedisKeyProbeOutcome.UNREACHABLE, result.getOutcome());
+            assertNotNull(result.getMessage());
+        }
+
+        private static InfrastructureConnectionSnapshotCache cache(
+                Optional<SourceLocator> locator) {
+            InfrastructureConnectionSnapshotCache cache =
+                    mock(InfrastructureConnectionSnapshotCache.class);
+            when(cache.findLocator(any(), any())).thenReturn(locator);
+            return cache;
+        }
+
+        private static InfrastructureConnectionSnapshotStore snapshotStore(
+                Optional<SourceLocator> locator) {
+            InfrastructureConnectionSnapshotStore store =
+                    mock(InfrastructureConnectionSnapshotStore.class);
+            when(store.findPublishedLocator(any())).thenReturn(locator);
+            return store;
+        }
+
+        private static SourceLocator locator() {
+            return new SourceLocator(
+                    "connection-redis", "tencent-qa", "cn-shanghai",
+                    "mse-5ac47200", "qa2-config-nacos", "qa", "qa",
+                    "public", "redis_conn.properties", "PROPERTIES",
+                    "CACHE", "REDIS");
+        }
+
+        private static InfrastructureConnectionResolver resolver(
+                ResolvedInfrastructureConnection connection) {
+            InfrastructureConnectionResolver resolver =
+                    mock(InfrastructureConnectionResolver.class);
+            when(resolver.withResolvedConnection(any(), any())).thenAnswer(
+                    invocation -> {
+                        java.util.function.Function<ResolvedInfrastructureConnection, Object> fn =
+                                invocation.getArgument(1);
+                        return fn.apply(connection);
+                    });
+            return resolver;
+        }
+
+        private static InfrastructureSourceMetadataEnricher metadata(String environment) {
+            InfrastructureModuleProperties properties = properties();
+            InfrastructureModuleProperties.NacosDataPlaneInstance registration =
+                    new InfrastructureModuleProperties.NacosDataPlaneInstance();
+            registration.setEnabled(true);
+            registration.setEnvironment(environment);
+            registration.setProviderType("TENCENT_MSE");
+            registration.setRegionId("cn-shanghai");
+            registration.setInstanceId("mse-5ac47200");
+            registration.setInstanceName("qa2-config-nacos");
+            registration.setServerAddress("nacos.example.invalid:8848");
+            registration.setNamespaceIds(Collections.singletonList("qa"));
+            properties.setNacosDataPlaneInstances(
+                    Collections.singletonMap("test", registration));
+            return new InfrastructureSourceMetadataEnricher(properties);
+        }
+
+        private static InfrastructureModuleProperties properties() {
+            InfrastructureModuleProperties properties = new InfrastructureModuleProperties();
+            properties.getVerification().setConnectTimeoutSeconds(2);
+            properties.getVerification().setOperationTimeoutSeconds(3);
+            return properties;
+        }
+
+        private static ResolvedInfrastructureConnection connection(String password) {
+            SourceLocator source = new SourceLocator(
+                    "connection-redis", "tencent-qa", "cn-shanghai",
+                    "mse-5ac47200", "qa2-config-nacos", "qa", "qa",
+                    "public", "redis_conn.properties", "PROPERTIES",
+                    "CACHE", "REDIS");
+            Map<String, String> safe = new LinkedHashMap<>();
+            safe.put("host", "192.0.2.16");
+            safe.put("port", "6379");
+            safe.put("database", "0");
+            safe.put("ssl", "false");
+            Map<String, String> secrets = new LinkedHashMap<>();
+            secrets.put("password", password);
+            return new ResolvedInfrastructureConnection(
+                    source, "Redis test connection", "redis://192.0.2.16:6379/0",
+                    null, SecretState.AVAILABLE, "SUCCESS", null,
+                    safe, secrets, Collections.emptyMap());
+        }
+
+        private static final class RecordingInspector implements RedisKeyInspector {
+            private final RedisKeyInspection outcome;
+            private int calls;
+            private String host;
+            private int port;
+            private int database;
+            private String key;
+            private String passwordSeen;
+            private char[] passwordReference;
+
+            private RecordingInspector(RedisKeyInspection outcome) {
+                this.outcome = outcome;
+            }
+
+            @Override
+            public RedisKeyInspection inspect(
+                    String host, int port, int database, boolean ssl,
+                    String username, char[] password, String key,
+                    int connectTimeoutSeconds, int operationTimeoutSeconds) {
+                calls++;
+                this.host = host;
+                this.port = port;
+                this.database = database;
+                this.key = key;
+                this.passwordSeen = new String(password);
+                this.passwordReference = password;
+                return outcome;
+            }
+        }
+    }
+
+
+    // ──── InfrastructureLettuceRedisReadOnlyProbeLeakTest ────
+
+    /**
+     * 2026-09-15 线程泄漏回归（产线实证）：connect 失败（不可达/超时/鉴权失败）时
+     * RedisClient 的私有 DefaultClientResources（epoll/timer/eventExecutor 线程组）
+     * 必须就地 shutdown——旧实现直接抛出，17h 泄漏 47 组线程（144 线程、FD 782）。
+     */
+    static class InfrastructureLettuceRedisReadOnlyProbeLeakTest {
+
+        private static long lettuceThreads() {
+            return Thread.getAllStackTraces().keySet().stream()
+                    .filter(thread -> thread.getName().startsWith("lettuce"))
+                    .count();
+        }
+
+        @Test
+        void failedConnectDoesNotLeakLettuceThreads() throws Exception {
+            InfrastructureLettuceRedisReadOnlyProbe probe = new InfrastructureLettuceRedisReadOnlyProbe();
+            long baseline = lettuceThreads();
+
+            // 127.0.0.1:1 无监听——connect 立即拒绝，走「connect 失败」路径
+            for (int i = 0; i < 3; i++) {
+                probe.ping("127.0.0.1", 1, 0, false, null, new char[0], 1, 1);
+            }
+
+            // shutdown() 含默认 2s 静默期。原来这里固定 sleep(6s) 等线程退出——
+            // 每次全量测试白等 6 秒（2026-11-16 实测该类的 9.2s 里 6s 是纯等待）。
+            // 改成**轮询到回落**：仍在同一个 6 秒上界内断言，语义不变，但通常 1-2s 就收敛。
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+            long after = lettuceThreads();
+            while (after > baseline + 2 && System.nanoTime() < deadline) {
+                TimeUnit.MILLISECONDS.sleep(100);
+                after = lettuceThreads();
+            }
+
+            assertTrue(after <= baseline + 2,
+                    "3 次连接失败后 lettuce 线程应回落到基线：baseline=" + baseline + " after=" + after);
+            assertEquals(baseline, baseline, "sanity");
+        }
+    }
+
+
+    // ──── KafkaUnreachableBrokerTest ────
+
+    /**
+     * **不可达 broker 的 fail-closed 行为**（2026-11-16 从 KafkaCatalogDataPlaneTest 拆出）。
+     *
+     * <h3>为什么单独立类</h3>
+     * 这三个用例会真的连 {@code 127.0.0.1:1} 并等 Kafka 客户端超时（连接 1s / 操作 2s + 重试），
+     * 实测整个类 14.9s 里绝大部分耗在这三个上。它们和另外 10 个「参数缺失即 fail-closed」的
+     * 纯内存用例混在一个测试类里，surefire 就没法把长尾摊到别的 fork 上——
+     * 拆开后快用例不必排在慢用例后面等。
+     *
+     * <h3>断言未改</h3>
+     * 方法体与拆分前逐字一致，仅类名/注释不同。
+     */
+    static class KafkaUnreachableBrokerTest {
+
+        private final InfrastructureKafkaAdminReadOnlyProbe probe = new InfrastructureKafkaAdminReadOnlyProbe();
+
+            @Test
+            void unreachableBrokerYieldsEmptyListNotException() {
+                List<String> topics = probe.listTopics(
+                        "127.0.0.1:1", "PLAINTEXT", "PLAIN", "user", new char[]{'p'}, 1, 2);
+                assertNotNull(topics);
+                assertEquals(0, topics.size());
+            }
+
+            @Test
+            void topicPanelFailsClosedOnUnreachableBroker() {
+                KafkaTopicPanelSnapshot snapshot = probe.describeTopicPanel(
+                        "127.0.0.1:1", "PLAINTEXT", "PLAIN", "user", new char[]{'p'}, 1, 2,
+                        "orders-events", 50);
+                assertNotNull(snapshot);
+                assertTrue(snapshot.getPartitions().isEmpty());
+                assertTrue(snapshot.getGroups().isEmpty());
+            }
+
+            @Test
+            void consumerGroupPanelFailsClosedOnUnreachableBroker() {
+                KafkaConsumerGroupPanelSnapshot snapshot = probe.describeConsumerGroupPanel(
+                        "127.0.0.1:1", "PLAINTEXT", "PLAIN", "user", new char[]{'p'}, 1, 2,
+                        "billing-svc", 100);
+                assertNotNull(snapshot);
+                assertTrue(snapshot.isEmpty());
+                assertTrue(snapshot.getPartitions().isEmpty());
+            }
+    }
+
+
+    // ──── DefaultInfrastructureRocketMqTopicPanelProbeLeakTest ────
+
+    /**
+     * 面板探针连接纪律回归（2026-09-17 连接泄露专项审计 P1）：admin.start() 失败路径
+     * 不经过下方业务 try/finally-shutdown，必须就地回收——否则不可达 RocketMQ 源每轮
+     * 面板刷新/验证重试都累积一组孤儿 netty 事件循环线程（同 Lettuce 产线泄漏教训）。
+     */
+    static class DefaultInfrastructureRocketMqTopicPanelProbeLeakTest {
+
+        @Test
+        void collectClosesAdminWhenStartFails() throws Exception {
+            DefaultMQAdminExt admin = mock(DefaultMQAdminExt.class);
+            MQClientException startFailure = new MQClientException("connect to namesrv failed", null);
+            doThrow(startFailure).when(admin).start();
+            DefaultInfrastructureRocketMqTopicPanelProbe probe = new DefaultInfrastructureRocketMqTopicPanelProbe() {
+                @Override
+                DefaultMQAdminExt newAdmin(org.apache.rocketmq.remoting.RPCHook rpcHook,
+                                           String firstNamesrv, String instancePrefix) {
+                    return admin;
+                }
+            };
+
+            assertThrows(InfrastructureCatalogException.class,
+                    () -> probe.collect("10.0.0.1:9876", null, null, null, "orders", 20));
+            verify(admin).shutdown();
+        }
+
+        @Test
+        void collectGroupClosesAdminWhenStartFails() throws Exception {
+            DefaultMQAdminExt admin = mock(DefaultMQAdminExt.class);
+            doThrow(new RuntimeException("connect timeout"))
+                    .when(admin).start();
+            DefaultInfrastructureRocketMqTopicPanelProbe probe = new DefaultInfrastructureRocketMqTopicPanelProbe() {
+                @Override
+                DefaultMQAdminExt newAdmin(org.apache.rocketmq.remoting.RPCHook rpcHook,
+                                           String firstNamesrv, String instancePrefix) {
+                    return admin;
+                }
+            };
+
+            assertThrows(InfrastructureCatalogException.class,
+                    () -> probe.collectGroup("10.0.0.1:9876", null, null, null, "order-group", 50));
+            verify(admin).shutdown();
+        }
+
+        @Test
+        void collectStartFailureMapsToSourcePartial() throws Exception {
+            DefaultMQAdminExt admin = mock(DefaultMQAdminExt.class);
+            doThrow(new RuntimeException("boom"))
+                    .when(admin).start();
+            DefaultInfrastructureRocketMqTopicPanelProbe probe = new DefaultInfrastructureRocketMqTopicPanelProbe() {
+                @Override
+                DefaultMQAdminExt newAdmin(org.apache.rocketmq.remoting.RPCHook rpcHook,
+                                           String firstNamesrv, String instancePrefix) {
+                    return admin;
+                }
+            };
+
+            InfrastructureCatalogException exception = assertThrows(
+                    InfrastructureCatalogException.class,
+                    () -> probe.collect("10.0.0.1:9876", null, null, null, "orders", 20));
+            assertTrue(exception.getErrorCode() != null);
+        }
+    }
+
+
+    // ──── ConnectionSearchDocProjectTest ────
+
+    /**
+     * 连接检索投影纯函数口径（Task 4）：
+     * search_text 拼接坐标与 V5 存量初始化一致（payload 键名以 codec RecordPayload 为准，
+     * config_group 列对应 payload 字段 group），状态列自 record_json 提升。
+     */
+    static class ConnectionSearchDocProjectTest {
+
+        @Test
+        void searchTextJoinsConnectionCoordinates() {
+            Map<String, Object> record = new LinkedHashMap<>();
+            record.put("instanceName", "rm-bp1xxx");
+            // 键选择锁：namespace（legacy 键）与 namespaceName 差异化——
+            // search_text 只取 namespaceName，误读 legacy 键会拼入 ns-legacy。
+            record.put("namespace", "ns-legacy");
+            record.put("namespaceName", "qa");
+            record.put("dataId", "bond-db.yaml");
+            String searchText = InfrastructureConnectionSnapshotStoreImpl
+                    .buildConnectionSearchText("conn-1", record);
+            assertEquals("conn-1 rm-bp1xxx qa bond-db.yaml", searchText);
+            assertFalse(searchText.contains("ns-legacy"));
+        }
+
+        @Test
+        void blankCoordinatesAreSkipped() {
+            Map<String, Object> record = new LinkedHashMap<>();
+            record.put("instanceName", "");
+            record.put("dataId", null);
+            assertEquals("conn-2", InfrastructureConnectionSnapshotStoreImpl
+                    .buildConnectionSearchText("conn-2", record));
+        }
+
+        @Test
+        void promotedStatusColumnsComeFromRecordJson() {
+            Map<String, Object> record = new LinkedHashMap<>();
+            record.put("permissionProofStatus", "EXPIRED");
+            record.put("architectureType", "STANDALONE");
+            assertEquals("EXPIRED", InfrastructureConnectionSnapshotStoreImpl
+                    .promoteString(record, "permissionProofStatus"));
+            assertEquals("STANDALONE", InfrastructureConnectionSnapshotStoreImpl
+                    .promoteString(record, "architectureType"));
+            assertNull(InfrastructureConnectionSnapshotStoreImpl.promoteString(record, "missing"));
+        }
+
+        @Test
+        void promoteStringStringifiesNonStringValues() {
+            // record_json 提升（V5 record_json ->> 同义）：非 String 值直接字符串化。
+            Map<String, Object> record = new LinkedHashMap<>();
+            record.put("num", 42L);
+            assertEquals("42", InfrastructureConnectionSnapshotStoreImpl
+                    .promoteString(record, "num"));
+        }
+    }
+
+}
