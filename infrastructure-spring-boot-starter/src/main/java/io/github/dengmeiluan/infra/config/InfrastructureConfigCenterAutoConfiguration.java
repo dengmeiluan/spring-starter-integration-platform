@@ -6,7 +6,7 @@ import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterServic
 import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -20,10 +20,16 @@ import org.springframework.context.annotation.Configuration;
  *
  * <p>bean 挂 {@code @ConditionalOnMissingBean}：宿主可替换实现（换成自己的配置后端），
  * starter 不锁死。
+ *
+ * <p>主闸门对齐（2026-11-16，与 MCP 自动配置同因同修）：本配置依赖组件扫描装配的
+ * {@code MseNacosGateway} / {@code NacosDataPlaneClient}。若 config-center 单独开门而
+ * {@code infrastructure.enabled} 显式 false，核心未装配、这里却要注入它们——宿主启动
+ * 直接失败。@ConditionalOnProperty 不可重复标注，用等值表达式锁双闸：总闸缺省 true
+ * （与主自动配置 matchIfMissing 同语义）、功能闸缺省 false。
  */
 @Configuration
-@ConditionalOnProperty(prefix = "infrastructure.config-center", name = "enabled",
-        havingValue = "true")
+@ConditionalOnExpression("'${infrastructure.enabled:true}'.equals('true')"
+        + " && '${infrastructure.config-center.enabled:false}'.equals('true')")
 public class InfrastructureConfigCenterAutoConfiguration {
 
     @Bean

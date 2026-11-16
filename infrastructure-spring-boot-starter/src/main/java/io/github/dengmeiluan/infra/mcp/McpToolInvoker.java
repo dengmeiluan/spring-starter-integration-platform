@@ -60,6 +60,14 @@ public class McpToolInvoker implements McpToolDispatcher {
         Map<String, Object> args = arguments == null ? new LinkedHashMap<String, Object>() : arguments;
 
         if ("infra_platform_links".equals(tool)) {
+            if (platformLinkService == null) {
+                // 与 infra_config_center 的 null 检查同理：不能报「action 不支持」——
+                // 那会把「宿主只开 MCP、核心未装配」误导成「工具没实现」。明说缺什么。
+                // （2026-11-16 真实宿主 boot 实证：MCP 独立开门是合法形态，本依赖必须可缺。）
+                throw McpException.forbidden(
+                        "平台链接模块未装配：infrastructure.enabled=false 时核心组件不装配，"
+                                + "平台链接工具不可用；如需使用请开启基础设施核心装配");
+            }
             if ("list".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
                 return platformLinkService.list();

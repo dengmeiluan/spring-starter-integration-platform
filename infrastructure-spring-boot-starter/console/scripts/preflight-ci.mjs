@@ -106,8 +106,10 @@ console.log('\n=== jar-contract ===');
   if (jars.length === 0) {
     record('jar-contract', 'jar 存在', false, '打包后 target/ 下仍没有 jar');
   } else {
-    const jar = join(jarDir, jars[0]);
-    const entries = execFileSync('tar', ['-tf', jar], { encoding: 'utf8' }).split('\n');
+    // unzip -l（与 ci.yml 的 jar-contract 同口径）：jar 是 zip 归档，Windows 下 GNU tar
+    // 读不了 zip（且会把 `D:` 盘符当远程主机）；unzip 在 Git Bash 与 Linux CI 都可用。
+    const listing = execFileSync('unzip', ['-l', jars[0]], { encoding: 'utf8', cwd: jarDir });
+    const entries = listing.split('\n');
     const bootInf = entries.filter((e) => e.includes('BOOT-INF/')).length;
     record('jar-contract', '无 BOOT-INF（不是 fat jar）', bootInf === 0, `BOOT-INF=${bootInf}`);
 

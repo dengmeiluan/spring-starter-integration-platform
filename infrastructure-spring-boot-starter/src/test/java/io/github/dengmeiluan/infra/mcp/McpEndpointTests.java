@@ -41,6 +41,7 @@ import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -345,6 +346,36 @@ public final class McpEndpointTests {
                 assertThat(context).hasSingleBean(McpToolRegistry.class);
                 assertThat(context).hasSingleBean(McpAccessService.class);
             });
+        }
+
+        /**
+         * MCP 独立开门回归（2026-11-16 真实宿主 boot 实证）：mcp.enabled=true 而
+         * infrastructure.enabled=false 是合法形态（E2E 即此形态）。此时核心组件
+         * （含平台链接服务）不装配——MCP 仍须能启动，平台链接工具调用须优雅拒绝
+         * （明确报「未装配」），绝不能在启动期因注入失败炸掉宿主。
+         */
+        @Test
+        void mcpBootsWithoutCoreAndPlatformLinkToolRefusesGracefully() {
+            new ApplicationContextRunner()
+                    .withConfiguration(AutoConfigurations.of(InfrastructureMcpAutoConfiguration.class))
+                    .withBean(ObjectMapper.class, ObjectMapper::new)
+                    .withBean(InfrastructureAuditLogger.class, NoOpInfrastructureAuditLogger::new)
+                    .withBean(InfrastructureConnectionService.class,
+                            () -> mock(InfrastructureConnectionService.class))
+                    .withBean(InfrastructureResourceLocatorService.class,
+                            () -> mock(InfrastructureResourceLocatorService.class))
+                    .withPropertyValues(
+                            "infrastructure.enabled=false",
+                            "infrastructure.mcp.enabled=true")
+                    .run(context -> {
+                        assertThat(context).hasSingleBean(McpController.class);
+                        assertThat(context).hasSingleBean(McpToolRegistry.class);
+                        McpToolDispatcher dispatcher = context.getBean(McpToolDispatcher.class);
+                        McpException ex = catchThrowableOfType(
+                                () -> dispatcher.invoke(null, "infra_platform_links", "list", null),
+                                McpException.class);
+                        assertThat(ex).hasMessageContaining("平台链接模块未装配");
+                    });
         }
     }
 

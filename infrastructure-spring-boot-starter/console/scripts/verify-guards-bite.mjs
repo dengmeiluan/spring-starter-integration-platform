@@ -127,7 +127,7 @@ if (!only || only === 'jar') {
       }
       // 用 jar tf 数 BOOT-INF
       try {
-        const out = execFileSync('jar', ['tf', 'target/infrastructure-spring-boot-starter-2.0.99.RELEASE.jar'], {
+        const out = execFileSync('jar', ['tf', 'target/infrastructure-spring-boot-starter-2.0.100.RELEASE.jar'], {
           cwd: STARTER, encoding: 'utf8', shell: true, timeout: 120_000, maxBuffer: 64 * 1024 * 1024,
         });
         const bootInf = out.split('\n').filter((l) => l.includes('BOOT-INF/')).length;

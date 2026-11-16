@@ -44,13 +44,17 @@ public class InfrastructureMcpAutoConfiguration {
 
     @Bean("infrastructureMcpToolDispatcher")
     @ConditionalOnMissingBean
-    public McpToolDispatcher mcpToolDispatcher(InfrastructurePlatformLinkService platformLinkService,
+    public McpToolDispatcher mcpToolDispatcher(ObjectProvider<InfrastructurePlatformLinkService> platformLinkProvider,
                                                InfrastructureConnectionService connectionService,
                                                InfrastructureResourceLocatorService resourceLocatorService,
                                                ObjectProvider<InfrastructureConfigCenterService> configCenterProvider) {
         // 配置中心默认关闭：用 ObjectProvider 取值，未装配时传 null——
         // infra_config_center 的每个 action 都会 fail-closed，不会误放行
-        return new McpToolInvoker(platformLinkService, connectionService, resourceLocatorService,
+        // 平台链接同理软注入（2026-11-16 真实宿主 boot 实证）：MCP 允许独立于核心开门
+        // （infrastructure.enabled=false + mcp.enabled=true 是合法形态，见
+        // McpProductionWriteE2ETest），核心未装配时平台链接工具优雅拒绝而非炸启动。
+        return new McpToolInvoker(platformLinkProvider == null ? null : platformLinkProvider.getIfAvailable(),
+                connectionService, resourceLocatorService,
                 configCenterProvider == null ? null : configCenterProvider.getIfAvailable());
     }
 

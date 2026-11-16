@@ -24,7 +24,38 @@
   （原来四个作业各跑一遍 `npm ci` + `vite build`）；`backend` 作业不再为
   「产物存在」校验先构建前端（改为显式豁免，由 `jar-contract` 对真 jar 断言）。
 - **文档收敛**：删除全部历史文档与一次性产物（交接材料、实施流水账、审计取证、
-  按日期编号的计划稿，共 120+ 文件），只保留 9 份常青文档；新增守卫禁止历史稿回流。
+  按日期编号的计划稿，共 120+ 文件），新增守卫禁止历史稿回流；二次收敛再删三份
+  历史件（ACCEPTANCE 交割报告 / BACKLOG 遗留账本 / PRODUCTIZATION 章程原稿，常青
+  规约迁入 CONTRIBUTING §9 与 ARCHITECTURE / DESIGN-SYSTEM），MCP.md 升根 docs/，
+  根 docs/ 终态 6 份常青。
+
+### 宿主冲突最小化（bean 命名规范）
+
+- **55 个内部组件类统一 `Infrastructure` 前缀**（bean 名随之全量带 infra 标记，
+  如 `kafkaResourceScanner` → `infrastructureKafkaResourceScanner`），宿主同名 bean
+  冲突面清零；新增 `InfrastructureBeanNamingContractTest` 守卫——类路径扫描 +
+  `AnnotationBeanNameGenerator` 语义断言全部组件 bean 名与 @Bean 方法名带 infra 标记，
+  未来加回裸名组件直接红。quotehub 零联动已实证（宿主 import 面全部是 SPI/VO/接口）。
+- **MCP 平台链接依赖软化**（真实宿主 boot 实证回归）：`mcpToolDispatcher` 对
+  `InfrastructurePlatformLinkService` 改 `ObjectProvider` 软注入——MCP 独立开门
+  （`infrastructure.enabled=false` + `mcp.enabled=true`，E2E 即此形态）时核心不装配，
+  硬依赖会让宿主启动直接炸；现平台链接工具在该形态下优雅拒绝（明确报「未装配」）。
+- **服务配置中心闸门对齐**：`InfrastructureConfigCenterAutoConfiguration` 叠加与主
+  自动配置同语义的总闸（`infrastructure.enabled` 缺省 true）——config-center 单独开门
+  而核心关死的组合从「启动期注入失败」变为「不装配」。
+- quotehub 真宿主回归：boot_local.mjs 冒烟全 PASS（console 静态页 / 会话 / 连接 /
+  MCP 路由 + 发现），`infrastructure.mcp.enabled` 开关与总闸随 2.0.100 接入。
+
+### 测试深度重组（文件数收敛，测试数字与断言零增减）
+
+- 后端 206 → 80 个测试文件：50 个 `@Suite` 域套件容器（`@SelectClasses` 显式选中
+  静态嵌套成员类，jupiter/vintage 混装各自执行、独立生命周期）；机制踩坑实测留档：
+  surefire 默认扫描跳过一切 `$` 嵌套类、注解内嵌套类简单名须限定名。
+- console 100 → 49 个测试文件：13 个域合并件（裸块作用域隔离成员、import 按模块
+  并集）；misc 三杂烩语义化退役；全局操纵型/reactRouterShim 类与 guardsBite 改写
+  目标等 25 个路径耦合件保持独立。
+- forkCount 梯度实测定论：套件化后调度单元=套件容器，forkCount 4≈8（约 84s/3460），
+  瓶颈为最大套件串行时长；CI 加 concurrency cancel-in-progress。
 
 ## [2.0.99.RELEASE] - 2026-11-13
 
