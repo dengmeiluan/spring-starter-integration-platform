@@ -157,7 +157,11 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  */
 // 2026-11-15 +12：连接页表格「已知限制」注释（15px 横向溢出根因 + 三种无效修法）。
 // 该限制是实测发现、暂时无 CSS 解，注释留在这里是为了**阻止下一个人再试一遍**。
-const STYLE_LINE_BASELINE = 7280;
+// 2026-11-16 +20：短视口布局修复（`min-height: min(240px, 15vh)`）+ 事故说明。
+// 这不只是「加了几行注释就上调」——那条规则是 bug 修复（宿主 iframe 606px 内高时
+// 分页器被挤出视口），修复点必须带实测数字说明，否则下一个人会把 240px 写回去。
+// 同时新增了一条守卫（`.connection-table-region` 的 min-height 必须是钳制形式）。
+const STYLE_LINE_BASELINE = 7300;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {
@@ -471,4 +475,34 @@ test('暗色气泡表面钉住 antd6 的 -container 层（旧的 -inner 已不�
   // 会让暗色气泡保持白面。用实底色断言，不接受 transparent/继承。
   assert.match(css, /html\[data-theme='dark'\] \.ant-popover-container,[\s\S]{0,200}?background: var\(--qh-muted-bg\)/);
   assert.match(css, /html\[data-theme='dark'\] \.ant-popover-arrow::before \{\s*background: var\(--qh-muted-bg\)/);
+});
+
+/**
+ * **短视口下表格区不得撑破固定高页面**（2026-11-16 宿主实测）。
+ *
+ * <h3>事故</h3>
+ * 连接中心页面是固定高（=100vh）的 flex 列，顶部 chrome 实测占 384px、分页器约 46px。
+ * 表格区原来写死 {@code min-height: 240px}：在 560/606 视口下
+ * 384+240+46 超过页面高度，页面自身溢出 74/28px，**分页器被推出视口、末行被拦腰裁断**。
+ * quotehub 的 iframe 内高恰好 606（calc(100vh-136px)），所以宿主里必现。
+ *
+ * <h3>钉什么</h3>
+ * min-height 必须是「像素下限与视口比例取小」的钳制形式（如 min(240px, 15vh)），
+ * 而不是裸的 240px —— 裸值会让页面在短视口下溢出。
+ */
+test('表格区 min-height 必须按视口比例钳制（裸 240px 会让短视口下分页器出视口）', () => {
+  const css = readFileSync(path.join(here, '..', 'src', 'styles', 'connections.css'), 'utf8');
+  const block = /\.infrastructure-connections-page \.connection-table-region\s*\{[\s\S]{0,900}?\n\}/.exec(css);
+  assert.ok(block, '找不到 .infrastructure-connections-page .connection-table-region 规则块');
+  // 先剥掉注释：块内的说明文字里含有「240px」示例，不剥会把注释当属性值（第一版就踩了）
+  const rule = block[0].replace(/\/\*[\s\S]*?\*\//g, '');
+  const minHeight = /min-height:\s*([^;]+);/.exec(rule);
+  assert.ok(minHeight, '该规则块缺少 min-height');
+  const value = minHeight[1].trim();
+  assert.match(
+    value,
+    /^min\(\s*\d+px\s*,\s*\d+(?:\.\d+)?(?:vh|dvh)\s*\)$/,
+    'min-height 必须是 min(<下限px>, <视口比例>v h) 形式，当前是「' + value
+      + '」——裸像素值在短视口下会撑破页面，把分页器挤出视口',
+  );
 });

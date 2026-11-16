@@ -15,13 +15,30 @@ import java.util.Set;
  */
 public class ConsoleSecurityContext implements InfrastructureSecurityContext {
 
+    /**
+     * 独立模式内置用户的权限全集。
+     *
+     * <p><b>2026-11-16 修正</b>：这里此前只给了 5 个（connection:view/config/refresh、
+     * resource-locator:view/config），但类注释写的是「授予全部 infra:* 权限」——
+     * 实测后果是独立/demo 模式下有两个页面直接变成权限死页：
+     * <ul>
+     *   <li>服务配置中心页（{@code InfrastructureConfigCenterController} 要 {@code infra:config:view}）</li>
+     *   <li>MCP 工具面（{@code McpAdminController} 要 {@code infra:mcp:overview}）</li>
+     * </ul>
+     * 还差一个 {@code infra:resource-locator:refresh}（WS 资源刷新）。
+     * 现在按「全量」补齐，并有一条守卫测试（console 的 spiContractAccuracy）
+     * 要求本集合覆盖主代码里出现的每一个 {@code infra:*} 权限串——再漏就会红。
+     */
     static final Set<String> ALL_INFRA_PERMISSIONS = Collections.unmodifiableSet(
             new HashSet<String>(Arrays.asList(
                     "infra:connection:view",
                     "infra:connection:config",
                     "infra:connection:refresh",
                     "infra:resource-locator:view",
-                    "infra:resource-locator:config")));
+                    "infra:resource-locator:config",
+                    "infra:resource-locator:refresh",
+                    "infra:config:view",
+                    "infra:mcp:overview")));
 
     private final InfraUser consoleUser =
             new InfraUser(0L, "console", ALL_INFRA_PERMISSIONS);

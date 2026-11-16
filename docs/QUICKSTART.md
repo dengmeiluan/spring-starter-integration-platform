@@ -102,8 +102,16 @@ http.authorizeRequests()
 // 主配置类加 @EnableWebSocket
 ```
 
-权限串要落进宿主角色：`infra:connection:view`、`infra:connection:config`、
-`infra:resource-locator:view`、`infra:resource-locator:config`。
+权限串要落进宿主角色（**8 个，一个都不能漏**——漏授不会报错，只是对应页面变成「无权限」死页）：
+
+```
+infra:connection:view          infra:connection:config         infra:connection:refresh
+infra:resource-locator:view    infra:resource-locator:config   infra:resource-locator:refresh
+infra:config:view              infra:mcp:overview
+```
+
+最容易漏的是后两个：漏 `infra:mcp:overview` → MCP 工具面只剩一行「需要权限」；
+漏 `infra:config:view` → 服务配置中心同样打不开。
 
 ---
 

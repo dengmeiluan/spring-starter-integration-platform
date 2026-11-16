@@ -158,15 +158,20 @@ public class HostInfrastructureSecurityContext implements InfrastructureSecurity
 ```
 
 `InfraUser(Long id, String username, Set<String> permissions)`：permissions 为宿主权限串全集。
-starter 只消费 4 个权限串，宿主需将其纳入角色授权体系：
+starter 一共消费 **8 个**权限串，宿主需将它们全部纳入角色授权体系——
+漏授不会报错，只会让对应页面/动作变成「无权限」死页（2026-11-16 实测：漏授
+`infra:mcp:overview` 时 MCP 工具面只剩一行红字提示）：
 
 | 权限串 | 控制面 |
 |---|---|
 | `infra:connection:view` | 连接中心只读（列表 / 历史 / Redis 探活 / WS REFRESH、CANCEL_JOB） |
 | `infra:connection:config` | 连接中心写（秘钥 reveal/copy、导出、WS VERIFY、EXPORT_PREFLIGHT） |
+| `infra:connection:refresh` | 连接刷新（触发全量刷新 / 单连接刷新、MCP `infra_connections` 的 `refresh`） |
 | `infra:resource-locator:view` | 资源中心只读（搜索 / 详情 / 元数据 / 跳转链接） |
 | `infra:resource-locator:config` | 资源中心写（verify / live-search / refresh / refresh-all、WS RESOURCE_REFRESH） |
+| `infra:resource-locator:refresh` | 资源刷新（WS `RESOURCE_REFRESH` 的刷新动作） |
 | `infra:config:view` | 服务配置中心只读（命名空间 / Data ID 列表 / 配置原文、MCP `infra_config_center` 三个 action） |
+| `infra:mcp:overview` | MCP 工具面（只读查看有哪些工具 / key / 审计；**看配置面 ≠ 能用 MCP 写**） |
 
 > 建议同步实现 `InfrastructureAuditEnrichment` SPI（默认行为与语义见「SPI 语义」表）：
 > 无适配器时审计增强静默缺位（仅启动期一行 WARN），平台链接等写操作的审计增强

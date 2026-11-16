@@ -20,7 +20,11 @@
    其 flex 恒打不过本规则，唯一生效的 overflow:clip 是防表格把面板撑破的关键，一并收编 */
 .infrastructure-connections-page .connection-table-region {
   flex: 1 1 auto;
-  min-height: 240px;
+  /* 2026-11-16 修「短视口分页器悬空 / 末行被拦腰裁断」：原来写死 240px，而页面是固定高
+     （=100vh）flex 列，顶部 chrome 实测 384px + 分页器 ~46px，560/606 视口下 384+240+46
+     超页面高度 → 页面溢出 74/28px、分页器被推出视口（quotehub iframe 内高恰为 606，必现）。
+     改为与 15vh 取小：正常视口仍 240px 下限，短视口按比例收缩（560→84、606→91）。 */
+  min-height: min(240px, 15vh);
   display: flex;
   flex-direction: column;
   overflow: clip;

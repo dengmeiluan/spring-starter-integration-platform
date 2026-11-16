@@ -1384,3 +1384,78 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
   );
 });
 }
+
+// ── 追加：权限串覆盖守卫（2026-11-16）────────────────────────────────────────
+/**
+ * **主代码用到的每个 infra:* 权限串，都必须同时写进 README 权限表与 ConsoleSecurityContext**。
+ *
+ * <h3>为什么补这条（真实事故）</h3>
+ * 宿主实况截图：MCP 工具面只剩一行「无 MCP 配置查看权限，需要 infra:mcp:overview」。
+ * 查下去是两个漂移同时存在：
+ * <ol>
+ *   <li>README 权限表只列了 5 个，主代码实际用 8 个 —— 宿主管理员照文档授权，
+ *       永远不会给出 {@code infra:mcp:overview} / {@code infra:connection:refresh} /
+ *       {@code infra:resource-locator:refresh}，对应页面就成死页；</li>
+ *   <li>{@code ConsoleSecurityContext} 类注释写「授予全部 infra:* 权限」，实际只给了 5 个 ——
+ *       独立/demo 模式下服务配置中心与 MCP 工具面同样打不开。</li>
+ * </ol>
+ * 这类漂移不会让任何测试变红，只会让人在页面上看到「无权限」。所以钉死：
+ * 主代码里出现的权限串 = README 表格里的 = 内置用户拥有的。
+ */
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const repo = join(here, '..', '..', '..');
+  const mainJava = join(repo, 'infrastructure-spring-boot-starter', 'src', 'main', 'java');
+
+  const walk = (dir, out = []) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p, out);
+      else if (e.name.endsWith('.java')) out.push(p);
+    }
+    return out;
+  };
+
+  /** 主代码里出现过的权限串（只认字面量，注释里的示例不算）。 */
+  const permissionsInCode = new Set();
+  for (const file of walk(mainJava)) {
+    const text = readFileSync(file, 'utf8');
+    for (const line of text.split(String.fromCharCode(10))) {
+      if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+      for (const m of line.matchAll(/"(infra:[a-z-]+:[a-z-]+)"/g)) permissionsInCode.add(m[1]);
+    }
+  }
+
+  test('权限串扫描非空转（主代码里应当扫到多个 infra:*）', () => {
+    assert.ok(
+      permissionsInCode.size >= 6,
+      '只扫到 ' + permissionsInCode.size + ' 个权限串，扫描逻辑可能失效了',
+    );
+  });
+
+  test('README 权限表覆盖主代码里的每一个 infra:* 权限串', () => {
+    const readme = readFileSync(join(repo, 'infrastructure-spring-boot-starter', 'README.md'), 'utf8');
+    const missing = [...permissionsInCode].filter((p) => !readme.includes(p)).sort();
+    assert.deepEqual(
+      missing,
+      [],
+      '这些权限串主代码在用、README 权限表却没写——宿主照文档授权会让页面变死页：\n  '
+        + missing.join('\n  '),
+    );
+  });
+
+  test('ConsoleSecurityContext 的「全部权限」必须真的是全部', () => {
+    const ctx = readFileSync(
+      join(mainJava, 'io', 'github', 'dengmeiluan', 'infra', 'spi', 'ConsoleSecurityContext.java'),
+      'utf8',
+    );
+    const granted = new Set([...ctx.matchAll(/"(infra:[a-z-]+:[a-z-]+)"/g)].map((m) => m[1]));
+    const missing = [...permissionsInCode].filter((p) => !granted.has(p)).sort();
+    assert.deepEqual(
+      missing,
+      [],
+      'ConsoleSecurityContext 声称「授予全部 infra:*」，却没给这些——独立/demo 模式下对应页面会打不开：\n  '
+        + missing.join('\n  '),
+    );
+  });
+}
