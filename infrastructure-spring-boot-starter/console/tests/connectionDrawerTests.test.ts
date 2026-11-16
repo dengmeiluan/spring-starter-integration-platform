@@ -1,9 +1,16 @@
+// connectionDrawerTests：域合并测试文件。成员为原测试文件整块收录（裸块作用域隔离，
+// 顶层 const/function 互不可见——与单文件时代语义一致）。合并由脚本生成，
+// 改动请改到成员块内并保持「原 X」标记可追溯。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import test from 'node:test';
+import { DRAWER_FOLD_TITLES, drawerStateOf, exportStepsProgress, nowPossibleActions } from '../src/features/connections/connectionDrawerView.ts';
+import { balanceWidthToViewport, VIEWPORT_MAIN_PANE_MIN } from '../src/hooks/drawerWidthBalance.ts';
 
+// ── 原 connectionDrawerView.test.ts ────────────────────────────
+{
 const here = path.dirname(fileURLToPath(import.meta.url));
 const hookSource = readFileSync(
   path.resolve(here, '../src/hooks/useResizableDrawer.ts'),
@@ -14,12 +21,6 @@ const drawerSource = readFileSync(
   'utf8',
 );
 // @ts-expect-error Node's native TypeScript test runner requires the explicit extension.
-import {
-  DRAWER_FOLD_TITLES,
-  drawerStateOf,
-  exportStepsProgress,
-  nowPossibleActions,
-} from '../src/features/connections/connectionDrawerView.ts';
 
 /** Plan2-D1：抽屉两态的纯逻辑守卫——畅通/受阻判定、三步进度、现在就能做的、四折叠区。 */
 
@@ -88,3 +89,79 @@ test('第三十九轮：抽屉宽度窄视口溢出防护——hook 视口钳制
   // 存量宽 > 当前视口（旋转屏/小窗）回默认，防 antd 数值像素溢出屏幕
   assert.match(hookSource, /value > window\.innerWidth/);
 });
+}
+
+// ── 原 connectionDrawerHostContract.test.ts ────────────────────────────
+{
+/**
+ * 抽屉挂载点（`ConnectionDrawerHost`）的约束守卫（2026-11-13 自 4k 行页面下沉）。
+ *
+ * 两条都不是风格问题：
+ *
+ * 1. **同一份安全摘要只算一次**：`safeEndpointSummary` 被详情与探活两个抽屉共用，
+ *    由页面传入而不是各自实现——两份实现迟早漂移成两种口径（一份脱敏、一份漏脱敏）。
+ * 2. **四个抽屉必须始终挂载**：`open` 为假只是内部不渲染内容（`destroyOnHidden`），
+ *    组件本身不在树上时，「打开」那一步会丢掉入场动效与焦点。
+ * 3. **挂载点不持有状态**：它只做 props 转发，任何 `useState` 都意味着有状态悄悄搬到了这里。
+ */
+const source = readFileSync(
+  new URL('../src/features/connections/ConnectionDrawerHost.tsx', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n');
+
+test('四个抽屉都在挂载点上（不是按需条件渲染）', () => {
+  for (const drawer of ['DetailDrawer', 'RedisProbeDrawer', 'FieldCopyDrawer', 'ExportDrawer']) {
+    assert.match(source, new RegExp(`<${drawer}\\b`), `挂载点缺少 ${drawer}`);
+  }
+  // 不允许把抽屉包进条件表达式：打开那一步会丢入场动效与焦点
+  assert.doesNotMatch(source, /\{\s*\w+(Open|Visible)\s*\?\s*\(\s*<DetailDrawer/);
+});
+
+test('安全摘要共用同一份实现（两份就会漂移成两种口径）', () => {
+  // 详情与探活都从入参拿 same 个函数，而不是各自在本地定义
+  assert.doesNotMatch(source, /function safeEndpointSummary/, '挂载点内又定义了一份安全摘要');
+  assert.match(source, /safeEndpointSummary={detail\.safeEndpointSummary}/);
+  assert.match(source, /safeEndpointSummary={redisProbe\.safeEndpointSummary}/);
+});
+
+test('挂载点只转发，不持有状态', () => {
+  assert.doesNotMatch(source, /\buseState\(/);
+  assert.doesNotMatch(source, /\buseEffect\(/);
+  assert.doesNotMatch(source, /\bfetch\(/);
+});
+
+test('分组入参按抽屉划分：detail / redisProbe / fieldCopy / exportPanel', () => {
+  where: {
+    for (const group of ['detail', 'redisProbe', 'fieldCopy', 'exportPanel']) {
+      assert.match(source, new RegExp(`\\b${group}: \\{`), `缺少分组 ${group}`);
+    }
+  }
+});
+}
+
+// ── 原 drawerWidthBalance.test.ts ────────────────────────────
+{
+// 第六十轮（2026-09-07）：抽屉宽度视口平衡纯函数契约——保留拖宽意图与
+// 主表最小可见宽的平衡；极窄视口交给渲染层 min(…,100vw) 兜底。
+
+test('balance clamps over-wide memory to viewport minus main pane reserve', () => {
+  assert.equal(VIEWPORT_MAIN_PANE_MIN, 360);
+  // 1600 视口：1600 记忆钳到 1240（主表保留 360 可见）
+  assert.equal(balanceWidthToViewport(1600, 1600), 1240);
+  // 1440 视口：1600 记忆钳到 1080
+  assert.equal(balanceWidthToViewport(1600, 1440), 1080);
+  // 未超限的宽度原样返回
+  assert.equal(balanceWidthToViewport(1080, 1600), 1080);
+});
+
+test('balance degrades honestly on tiny viewports (CSS bottom line takes over)', () => {
+  // 极窄视口（780 以下）：钳制无意义，原样返回交由渲染层 min(…,100vw) 兜底
+  assert.equal(balanceWidthToViewport(1600, 700), 1600);
+  assert.equal(balanceWidthToViewport(500, 300), 500);
+});
+
+test('balance tolerates non-finite inputs without throwing', () => {
+  assert.equal(balanceWidthToViewport(Number.NaN, 1600), Number.NaN);
+  assert.equal(balanceWidthToViewport(100, 0), 100);
+});
+}

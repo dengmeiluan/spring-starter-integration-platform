@@ -95,10 +95,14 @@ const registry = readFileSync(
 // 现在钉三样具体的东西：工具名、它声明的动作、以及守护它的测试文件。
 const hasToolRegistration = /register\("infra_config_center",/.test(registry);
 const declaresActions = /"infra_config_center"[\s\S]{0,600}?Arrays\.asList\([^)]*"get-config"/.test(registry);
-const configCenterToolTest = existsSync(join(
+// 2026-11-16 批2 测试套件化：测试类 McpConfigCenterToolTest 移入 McpToolingTests 域套件
+// （静态嵌套类），判据从「原文件存在」改为「套件文件存在且确实收录该测试类」。
+const mcpToolingSuite = join(
   ROOT,
-  'infrastructure-spring-boot-starter/src/test/java/io/github/dengmeiluan/infra/mcp/McpConfigCenterToolTest.java',
-));
+  'infrastructure-spring-boot-starter/src/test/java/io/github/dengmeiluan/infra/mcp/McpToolingTests.java',
+);
+const configCenterToolTest = existsSync(mcpToolingSuite)
+  && /class\s+McpConfigCenterToolTest\b/.test(readFileSync(mcpToolingSuite, 'utf8'));
 hasToolRegistration && declaresActions && configCenterToolTest
   ? ok('服务配置中心 MCP 工具', '登记了 infra_config_center 且声明 get-config 动作，测试在')
   : fail(
@@ -127,13 +131,18 @@ if (!existsSync(configCenterServiceFile)) {
   const serviceSource = readFileSync(configCenterServiceFile, 'utf8');
   const hasGuardMethod = /private\s+\w+\s+requireVisibleNamespace\s*\(/.test(serviceSource);
   const throwsNotVisible = (serviceSource.match(/NAMESPACE_NOT_VISIBLE/g) || []).length >= 2;
-  const namespaceTests = [
-    'ConfigCenterNamespaceResolutionTest.java',
-    'ConfigCenterReadTest.java',
-  ].filter((name) => existsSync(join(
+  // 2026-11-16 批2 测试套件化：两个测试类移入 ConfigCenterReadTests 域套件（静态嵌套类），
+  // 判据改为「套件文件存在且确实收录两个测试类」。
+  const configCenterReadSuite = join(
     ROOT,
-    `infrastructure-spring-boot-starter/src/test/java/io/github/dengmeiluan/infra/configcenter/${name}`,
-  )));
+    'infrastructure-spring-boot-starter/src/test/java/io/github/dengmeiluan/infra/configcenter/ConfigCenterReadTests.java',
+  );
+  const namespaceTests = existsSync(configCenterReadSuite)
+    ? [
+        /class\s+ConfigCenterNamespaceResolutionTest\b/.test(readFileSync(configCenterReadSuite, 'utf8')),
+        /class\s+ConfigCenterReadTest\b/.test(readFileSync(configCenterReadSuite, 'utf8')),
+      ].filter(Boolean)
+    : [];
   if (hasGuardMethod && throwsNotVisible && namespaceTests.length === 2) {
     ok('多命名空间查看', 'requireVisibleNamespace 隔离 + NAMESPACE_NOT_VISIBLE 不泄露存在性 + 两个测试在');
   } else {

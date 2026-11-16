@@ -1,0 +1,597 @@
+// appShellContracts：域合并测试文件。成员为原测试文件整块收录（裸块作用域隔离，
+// 顶层 const/function 互不可见——与单文件时代语义一致）。合并由脚本生成，
+// 改动请改到成员块内并保持「原 X」标记可追溯。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { EMPTY_STATE_COMMANDS, PALETTE_OBJECT_TYPES, PALETTE_SYNTAX_HINTS, paletteObjectTypeLabel, paletteStateOf, recentPaletteItems, secondaryActionsFor, visibleResultGroups } from '../src/pages/commandPaletteView.ts';
+import { serializeInfrastructureQuery } from '../src/api/infrastructureQuery.ts';
+import * as apiError from '../src/api/apiError.ts';
+import { isRawNetworkFailureMessage } from '../src/api/apiError.ts';
+import fs, { readFileSync, existsSync } from 'node:fs';
+import path, { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { INFRA_TERMS } from '../src/pages/infraTerms.ts';
+import { stripTypeScriptTypes } from 'node:module';
+import { bindSlashFocus, isEditableTarget, shouldAutoSelectKeyword } from '../src/pages/searchFocus.ts';
+import { parseSearchSyntax, SYNTAX_LABELS } from '../src/pages/searchSyntax.ts';
+import { mergeSuggestions, shouldSubmitKeywordOnEnter } from '../src/pages/searchBoxLogic.ts';
+
+// ── 原 commandPaletteView.test.ts ────────────────────────────
+{
+// @ts-expect-error Node's native TypeScript test runner requires the explicit extension.
+
+/**
+ * Plan2-C3：命令面板四态的纯逻辑守卫——状态判定、对象类型闭合（RESOURCE 可渲染，
+ * 数据源限 resource-locator 端点）、最近使用映射、二级动作清单。
+ * 2.0.53 契约修复：objectType 与后端 V11 chk 约束逐字一致（SCREAMING_SNAKE）——
+ * 此前前端写 camelCase，统一搜索结果分组被 fail-closed 全量丢弃（面板对象搜索
+ * 自上线起静默空转）。本文件所有字面量按后端契约书写；再回退 camelCase 会红。
+ */
+
+const item = (objectType: string, key: string) => ({ objectType, objectKey: key, title: key, subtitle: null });
+
+test('对象类型闭集与后端 V11 chk 约束逐字一致', () => {
+  assert.deepEqual(PALETTE_OBJECT_TYPES, ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE']);
+});
+
+test('四态判定：空态/输入态/筛选流/二级', () => {
+  assert.equal(paletteStateOf({ keyword: '', groups: [], suggestItems: [], selected: null }), 'empty');
+  assert.equal(
+    paletteStateOf({ keyword: 'orders', groups: [{ objectType: 'CONNECTION', label: '连接', items: [item('CONNECTION', 'c1')] }], suggestItems: [], selected: null }),
+    'input',
+  );
+  assert.equal(paletteStateOf({ keyword: '生产', groups: [], suggestItems: [{ dimension: 'environment' }], selected: null }), 'filter');
+  assert.equal(
+    paletteStateOf({ keyword: 'orders', groups: [{ objectType: 'CONNECTION', label: '连接', items: [item('CONNECTION', 'c1')] }], suggestItems: [], selected: item('CONNECTION', 'c1') }),
+    'secondary',
+  );
+  // 空白关键词即空态（哪怕残留候选）；无对象命中但有候选 → 筛选流
+  assert.equal(paletteStateOf({ keyword: '   ', groups: [], suggestItems: [{}], selected: null }), 'empty');
+});
+
+test('对象类型闭合：未登记类型 fail-closed 丢弃；空组收敛', () => {
+  const groups = visibleResultGroups([
+    { objectType: 'CONNECTION', label: '连接', items: [item('CONNECTION', 'c1')] },
+    { objectType: 'SECRET_STORE', label: '密钥', items: [item('SECRET_STORE', 's1')] },
+    { objectType: 'PLATFORM_LINK', label: '平台链接', items: [] },
+    { objectType: 'PLATFORM_LINK', label: '平台链接', items: [item('PLATFORM_LINK', 'p1')] },
+  ]);
+  assert.deepEqual(groups.map((group) => group.objectType), ['CONNECTION', 'PLATFORM_LINK']);
+  assert.ok(groups.every((group) => group.items.every((it) => PALETTE_TYPE_GUARD(it.objectType))), '未登记类型漏出');
+});
+
+const PALETTE_TYPE_GUARD = (type: string) => ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE'].includes(type);
+
+test('最近使用映射：未登记类型与重复 key 丢弃', () => {
+  const items = recentPaletteItems([
+    { objectType: 'CONNECTION', objectKey: 'conn-1', useCount: 3 },
+    { objectType: 'CONNECTION', objectKey: 'conn-1', useCount: 3 },
+    { objectType: 'SECRET_STORE', objectKey: 's9' },
+    { objectType: 'PLATFORM_LINK', objectKey: 'wiki' },
+  ]);
+  assert.deepEqual(items.map((it) => `${it.objectType}:${it.objectKey}`), [
+    'CONNECTION:conn-1',
+    'PLATFORM_LINK:wiki',
+  ]);
+});
+
+test('二级动作清单与常用命令', () => {
+  assert.deepEqual(secondaryActionsFor(item('CONNECTION', 'c1')).map((a) => a.key), ['open-connections', 'open-resources']);
+  assert.deepEqual(secondaryActionsFor(item('PLATFORM_LINK', 'p1')).map((a) => a.key), ['open-platform-links']);
+  assert.deepEqual(secondaryActionsFor(item('unknown', 'x')), []);
+  assert.ok(EMPTY_STATE_COMMANDS.some((command) => command.label === '只看异常'));
+  assert.ok(PALETTE_SYNTAX_HINTS.join(' ').includes('~ 容错'));
+  assert.ok(PALETTE_SYNTAX_HINTS.join(' ').includes('空格 AND'));
+});
+
+// Task 4：RESOURCE 若返回空数组，二级面板只剩标题、无处可去——「搜到→点开」主流程
+// 就断在二级态，onOpenItem 仅剩空态最近使用一条路。此断言钉住该分支不许退回空。
+test('RESOURCE 二级动作有唯一出口：打开资源定位抽屉', () => {
+  assert.deepEqual(
+    secondaryActionsFor(item('RESOURCE', 'MYSQL|qa|bond_info')).map((a) => a.key),
+    ['open-resource-detail'],
+  );
+  assert.equal(
+    secondaryActionsFor(item('RESOURCE', 'MYSQL|qa|bond_info'))[0].label,
+    '打开资源定位抽屉',
+  );
+});
+
+test('keeps RESOURCE groups so the resource palette can render results', () => {
+  const groups = visibleResultGroups([
+    {
+      objectType: 'RESOURCE',
+      label: '资源',
+      items: [{
+        objectType: 'RESOURCE',
+        objectKey: 'MYSQL|qa|bond_info',
+        title: 'bond_info',
+        subtitle: 'qa · MYSQL',
+        environment: 'qa',
+        productType: 'MYSQL',
+      }],
+    },
+  ]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].objectType, 'RESOURCE');
+  assert.equal(groups[0].items[0].objectKey, 'MYSQL|qa|bond_info');
+});
+
+test('still drops unknown object types fail-closed', () => {
+  const groups = visibleResultGroups([
+    { objectType: 'SECRET_STORE', label: '密钥', items: [
+      { objectType: 'SECRET_STORE', objectKey: 'k1', title: 't', subtitle: null,
+        environment: null, productType: null },
+    ] },
+  ]);
+  assert.equal(groups.length, 0);
+});
+
+test('对象类型标签函数覆盖三类已登记类型与未登记回退', () => {
+  assert.equal(paletteObjectTypeLabel('CONNECTION'), '连接');
+  assert.equal(paletteObjectTypeLabel('PLATFORM_LINK'), '平台链接');
+  assert.equal(paletteObjectTypeLabel('RESOURCE'), '资源');
+  assert.equal(paletteObjectTypeLabel('SECRET_STORE'), 'SECRET_STORE', '未登记类型原文直出');
+});
+}
+
+// ── 原 infrastructureQuery.test.ts ────────────────────────────
+{
+test('serializes array filters as repeated exact field names without bracket aliases', () => {
+  const serialized = serializeInfrastructureQuery({
+    keyword: '订单%',
+    environments: ['uat', 'qa'],
+    productTypes: ['MYSQL'],
+    resourceTypes: ['TABLE'],
+    pageNum: 2,
+    pageSize: 20,
+  });
+  const params = new URLSearchParams(serialized);
+
+  assert.deepEqual(params.getAll('environments'), ['uat', 'qa']);
+  assert.deepEqual(params.getAll('productTypes'), ['MYSQL']);
+  assert.deepEqual(params.getAll('resourceTypes'), ['TABLE']);
+  assert.equal(params.get('keyword'), '订单%');
+  assert.equal(params.get('pageNum'), '2');
+  assert.equal(serialized.includes('environments%5B%5D'), false);
+  assert.equal(serialized.includes('environments[]'), false);
+});
+
+test('omits undefined and empty array values from resource queries', () => {
+  assert.equal(serializeInfrastructureQuery({
+    keyword: undefined,
+    environments: [],
+    pageNum: 1,
+  }), 'pageNum=1');
+});
+
+test('suppresses the global error toast when the page owns error presentation', () => {
+  const shouldPresentRequestError = (apiError as unknown as {
+    shouldPresentRequestError?: (config?: {
+      optionalAuthProbe?: boolean;
+      suppressGlobalError?: boolean;
+    }) => boolean;
+  }).shouldPresentRequestError;
+
+  assert.equal(typeof shouldPresentRequestError, 'function');
+  assert.equal(shouldPresentRequestError!({ suppressGlobalError: true }), false);
+  assert.equal(shouldPresentRequestError!({ optionalAuthProbe: true }), false);
+  assert.equal(shouldPresentRequestError!({}), true);
+});
+}
+
+// ── 原 infraTerms.test.ts ────────────────────────────
+{
+const here = path.dirname(fileURLToPath(import.meta.url));
+const readSource = (name: string) => fs.readFileSync(
+  path.resolve(here, `../src/pages/${name}`),
+  'utf8',
+);
+// Plan2-E1 壳瘦身：连接域组件迁入 features/connections/，字阶断言一并覆盖
+const readFeature = (name: string) => fs.readFileSync(
+  path.resolve(here, `../src/features/connections/${name}`),
+  'utf8',
+);
+
+test('infra terms are the single wording for source and readonly verify', () => {
+  assert.equal(INFRA_TERMS.source, '来源');
+  assert.equal(INFRA_TERMS.refreshSources, '刷新来源');
+  assert.equal(INFRA_TERMS.verifyReadonly, '只读验证');
+  assert.equal(INFRA_TERMS.verifiedReadonly, '已只读验证');
+});
+
+test('all infrastructure page sources avoid drifted wording', () => {
+  const pagesDir = path.resolve(here, '../src/pages');
+  const files = fs.readdirSync(pagesDir)
+    // infraTerms.ts 自身注释合法引用旧词，排除
+    .filter((name) => /\.tsx?$/.test(name) && name !== 'infraTerms.ts');
+  assert.ok(files.length > 0, 'expected infrastructure page sources to scan');
+  for (const name of files) {
+    const source = readSource(name);
+    assert.doesNotMatch(source, /资源源/, `${name} still uses 资源源`);
+    assert.doesNotMatch(source, /实时确认/, `${name} still uses 实时确认`);
+    assert.doesNotMatch(source, /验证此连接/, `${name} still uses 验证此连接`);
+    assert.doesNotMatch(source, /立即验证/, `${name} still uses 立即验证`);
+    assert.doesNotMatch(source, /重新扫描来源/, `${name} still uses 重新扫描来源`);
+  }
+});
+
+test('worded actions reference the shared terms constants', () => {
+  const locator = readSource('ResourceLocatorPage.tsx');
+  assert.match(locator, /INFRA_TERMS\.refreshSources/);
+  assert.match(locator, /INFRA_TERMS\.verifyReadonly/);
+  const connections = readSource('ConnectionsPage.tsx') + readFeature('DetailDrawer.tsx');
+  assert.match(connections, /INFRA_TERMS\.verifyReadonly/);
+});
+}
+
+// ── 原 sessionExpiredContract.test.ts ────────────────────────────
+{
+const authStore = readFileSync(new URL('../src/store/auth.ts', import.meta.url), 'utf8');
+const request = readFileSync(new URL('../src/api/request.ts', import.meta.url), 'utf8');
+const socket = readFileSync(new URL('../src/socket/infraSocket.ts', import.meta.url), 'utf8');
+const connectionsPage = readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8');
+// 2026-11-13：连接页的横幅条（含 SessionExpiredNotice）下沉到 ConnectionPageChrome。
+// 「两页都挂载失效位」的契约不变，只是连接页那一份现在住在这个模块里——按归属读取。
+const connectionsChrome = readFileSync(
+  new URL('../src/features/connections/ConnectionPageChrome.tsx', import.meta.url),
+  'utf8',
+);
+const locatorPage = readFileSync(new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url), 'utf8');
+const capabilities = readFileSync(new URL('../src/features/connections/connectionCapabilities.ts', import.meta.url), 'utf8');
+const notice = readFileSync(new URL('../src/components/SessionExpiredNotice.tsx', import.meta.url), 'utf8');
+
+test('D1: auth store 持有 sessionExpired 显式态且不持久化', () => {
+  assert.match(authStore, /sessionExpired: boolean/);
+  assert.match(authStore, /markSessionExpired/);
+  // 不持久化：partialize 仍只存 token，页面重开天然复位
+  assert.match(authStore, /partialize: \(state\) => \(\{ token: state\.token \}\)/);
+});
+
+test('D1: HTTP 401 与 WS 握手 1008 两条路径均置位', () => {
+  assert.match(request, /markSessionExpired\(\)/);
+  assert.match(socket, /event\.code === 1008/);
+});
+
+test('D1: 两页挂载会话失效位，入口守卫优先于连接承诺', () => {
+  // 连接页的失效位随横幅条下沉到 ConnectionPageChrome；页面负责把 sessionExpired 传进去。
+  assert.match(connectionsChrome, /<SessionExpiredNotice \/>/);
+  assert.match(connectionsPage, /<ConnectionPageChrome[\s\S]{0,400}?sessionExpired=\{sessionExpired\}/);
+  assert.match(locatorPage, /<SessionExpiredNotice \/>/);
+  assert.match(connectionsPage, /if \(sessionExpired\) \{/);
+  assert.match(locatorPage, /if \(sessionExpired\) \{/);
+  // 「正在重连」承诺删除（token 清空后不再重连，文案必须与行为一致）
+  assert.doesNotMatch(connectionsPage, /实时通道正在重连/);
+  assert.doesNotMatch(connectionsChrome, /实时通道正在重连/);
+  assert.doesNotMatch(locatorPage, /实时通道正在重连/);
+  // 禁用理由模块同样不得残留「正在重连」承诺（按钮 tooltip 与同屏 Notice 矛盾且永不兑现）
+  assert.doesNotMatch(capabilities, /实时通道正在重连/);
+});
+
+test('D1: 失效位无重试类按钮（重试必败=死胡同）', () => {
+  assert.match(notice, /门户会话已失效，数据接口与实时通道已暂停/);
+  assert.doesNotMatch(notice, /重试|重新加载/);
+  // 资源定位页五处「重试」按钮（表元信息/筛选选项/详情/列表错误/定义区 Alert）直发 axios，
+  // 失效期间必 401，必须与连接页「重新加载」同模式禁用；计数式防新增入口漏守
+  // 1.0.5：定义区（TOPIC 配置/INDEX mapping）重试入口同样带 disabled={sessionExpired}，计数 4→5
+  assert.equal((locatorPage.match(/disabled=\{sessionExpired\}/g) || []).length, 5);
+});
+}
+
+// ── 原 apiError.test.ts ────────────────────────────
+{
+test('raw axios network wording is flagged for replacement', () => {
+  assert.equal(isRawNetworkFailureMessage('timeout of 15000ms exceeded'), true);
+  assert.equal(isRawNetworkFailureMessage('Network Error'), true);
+  assert.equal(isRawNetworkFailureMessage('只读凭据已过期，请重新验证'), false);
+  assert.equal(isRawNetworkFailureMessage('请求未能完成（网络或服务异常），可重试'), false);
+});
+
+test('raw axios empty-body status wording is flagged for replacement', () => {
+  assert.equal(isRawNetworkFailureMessage('Request failed with status code 500'), true);
+});
+}
+
+// ── 原 errorStateContract.test.ts ────────────────────────────
+{
+/**
+ * **错误态必须有「出了什么问题 + 怎么办」**（2026-11-15）。
+ *
+ * <h3>为什么单独为错误态写守卫</h3>
+ * 前十几轮改的都是正常态的视觉（字阶、留白、对比度…），**错误态一直没人看**。
+ * 而错误态恰恰是「质感」最容易崩的地方：接口一挂，用户看到的是空白还是
+ * 一句能照着做的话，决定了他觉得这个产品靠不靠得住。
+ *
+ * 实测（`verify-error-state.mjs`，让所有 API 返回 500）：
+ * 六页在接口全挂时都仍有可用界面，且都给出了可行动指引。
+ *
+ * <h3>本守卫钉三条</h3>
+ * <ol>
+ *   <li>六页都必须有失败态的显式呈现（不能白屏、不能永远卡在骨架屏）；</li>
+ *   <li>失败态必须给「怎么办」（重试 / 重新加载 / 回门户）；</li>
+ *   <li>**必须区分「会话失效」与「网络失败」**——两者的处置完全不同：
+ *       前者要回门户重新登录，后者重试即可。混在一起会让用户反复重试一个
+ *       永远不会成功的请求。（`ConfigCenterPage` 曾经就缺这条）</li>
+ * </ol>
+ */
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SRC = join(HERE, '..', 'src');
+
+const PAGES = [
+  ['连接中心', 'pages/ConnectionsPage.tsx'],
+  ['资源中心', 'pages/ResourceLocatorPage.tsx'],
+  ['平台链接', 'pages/PlatformLinksPage.tsx'],
+  ['接入与规则', 'pages/SourcesPage.tsx'],
+  ['服务配置', 'pages/ConfigCenterPage.tsx'],
+  ['MCP 工具面', 'pages/McpToolsPage.tsx'],
+];
+
+test('六页都必须有失败态的显式呈现', () => {
+  const missing = [];
+  for (const [label, rel] of PAGES) {
+    const file = join(SRC, rel);
+    assert.ok(existsSync(file), `页面文件不存在：${rel}`);
+    const src = readFileSync(file, 'utf8');
+    // 至少要有一种失败态呈现：Result / Alert / Failed 状态 / 失败文案
+    const hasFailureUi = /<Result|<Alert|ant-alert|Failed|failed|加载失败|请求失败|读取失败|未加载/.test(src);
+    if (!hasFailureUi) missing.push(`${label}（${rel}）`);
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    '这些页面没有失败态呈现——接口挂了会白屏或永远卡骨架屏：\n' + missing.join('\n'),
+  );
+});
+
+test('失败态必须给出「怎么办」', () => {
+  const missing = [];
+  for (const [label, rel] of PAGES) {
+    const src = readFileSync(join(SRC, rel), 'utf8');
+    const hasAction = /重试|重新加载|再试|重新读取|重新进入/.test(src);
+    if (!hasAction) missing.push(label);
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    '这些页面的失败态没有重试入口——用户只能刷新整个页面：\n' + missing.join('\n'),
+  );
+});
+
+test('必须区分「会话失效」与「网络失败」（处置完全不同）', () => {
+  // 会话失效要回门户重新登录；网络失败重试即可。
+  // 混在一起 = 用户反复重试一个永远不会成功的请求。
+  //
+  // ⚠ 判据演进（两版都不对，这是第三版）：
+  //   v1 匹配 /SessionExpiredNotice|sessionExpired|会话已失效|重新进入/
+  //      → 删掉横幅后仍因 import 语句而通过（守卫失效）。
+  //   v2 要求 `<SessionExpiredNotice />` 出现在 JSX
+  //      → 误报：McpToolsPage / SourcesPage 用的是**内联 Result**而不是共享组件，
+  //        但那不是缺陷——它们同样明确说了「会话已失效，请回门户重新进入」。
+  //   v3（本版）改为验证**行为契约**：会话失效时必须有明确的「回门户」指引。
+  //      「用不用某个组件」是实现选择，「有没有说清怎么办」才是契约。
+  const missing = [];
+  for (const [label, rel] of PAGES) {
+    const src = readFileSync(join(SRC, rel), 'utf8');
+    // 两种合法实现：共享组件，或内联文案里明确指向「回门户 / 重新进入」
+    const usesSharedComponent = /<SessionExpiredNotice[^>]*\/?>/.test(src);
+    const hasInlineGuidance = /会话已失效[\s\S]{0,40}(回|重新进入)|回到门户|从门户/.test(src);
+    if (!usesSharedComponent && !hasInlineGuidance) missing.push(`${label}（${rel}）`);
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    '这些页面没有给出「会话失效 → 回门户重新进入」的指引——'
+      + '登录过期时用户会反复重试一个永不成功的请求：\n' + missing.join('\n'),
+  );
+});
+
+test('错误态验证脚本存在且能构造真实失败', () => {
+  const script = join(HERE, '..', 'scripts', 'verify-error-state.mjs');
+  assert.ok(existsSync(script), '缺少 scripts/verify-error-state.mjs');
+  const src = readFileSync(script, 'utf8');
+  // 必须排在 demo 数据层之后接管 XHR（否则会被它的合成数据绕过）
+  assert.match(
+    src,
+    /XMLHttpRequest/,
+    '错误态脚本必须接管 XMLHttpRequest——axios 走这条，只换 fetch 无效',
+  );
+  assert.match(
+    src,
+    /DOMContentLoaded[\s\S]{0,200}setTimeout/,
+    '错误态脚本必须排在 demo 数据层之后（DOMContentLoaded + setTimeout 0），否则被绕过',
+  );
+  assert.match(src, /status['"]?\s*[,:]\s*500|define\('status',\s*500\)/, '脚本没有真的返回 500');
+});
+}
+
+// ── 原 highlightText.test.ts ────────────────────────────
+{
+/**
+ * HighlightText 分词逻辑直测。node 的 TS 类型剥离（amaro）不支持 JSX、模块解析也不认
+ * .tsx 扩展名，组件文件无法被直接 import——把源码截到 JSX 组件定义之前
+ * （highlightSegments 纯函数段自包含、无 import），剥离类型后经 data: URL 动态加载执行。
+ * 截取锚点同时是源码锁：纯函数被改名/挪到组件之后都会让本文件立刻红。
+ */
+const source = readFileSync(
+  new URL('../src/components/HighlightText.tsx', import.meta.url),
+  'utf8',
+);
+const pureSource = source.slice(0, source.indexOf('export function HighlightText'));
+assert.ok(
+  pureSource.includes('export function highlightSegments'),
+  '截取锚点失效：highlightSegments 必须导出且位于 HighlightText 组件定义之前',
+);
+const { highlightSegments } = await import(
+  `data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(pureSource))}`
+);
+
+test('整串字面优先：snake_case 关键词连下划线整段点亮', () => {
+  const segments = highlightSegments('com_filter_result_10', 'com_filter_result');
+  const hits = segments.filter((s) => s.hit);
+  // 恰好一段命中，且段文本保留下划线（不再被拆成 com/filter/result 三段）
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].text, 'com_filter_result');
+  // 各段拼回等于原文，不丢字符
+  assert.equal(segments.map((s) => s.text).join(''), 'com_filter_result_10');
+});
+
+test('整串命中大小写不敏感', () => {
+  const segments = highlightSegments('com_filter_result_10', 'COM_Filter');
+  const hits = segments.filter((s) => s.hit).map((s) => s.text);
+  assert.deepEqual(hits, ['com_filter']);
+});
+
+test('整串不命中回落分词：长词优先吞并内部短词位置', () => {
+  const segments = highlightSegments('nacos config 启动', 'na nacos');
+  const hits = segments.filter((s) => s.hit).map((s) => s.text);
+  // 命中段集合只能是分词结果 {'na','nacos'} 之一；'na' 只出现在 'nacos' 内部、
+  // 被长词优先匹配吞并不单独点亮（旧版语义保留：不排序只会点亮 'na' 即高亮残缺）
+  assert.deepEqual(hits, ['nacos']);
+  assert.ok(hits.every((h) => h === 'na' || h === 'nacos'));
+});
+
+test('keyword 为空/纯空白：整串单段不点亮', () => {
+  for (const keyword of ['', '   ', null, undefined]) {
+    assert.deepEqual(
+      highlightSegments('com_filter_result_10', keyword),
+      [{ text: 'com_filter_result_10', hit: false }],
+    );
+  }
+});
+
+test('单字面量 "_"：走整串路径点亮每个下划线', () => {
+  const segments = highlightSegments('com_filter_result_10', '_');
+  const hits = segments.filter((s) => s.hit).map((s) => s.text);
+  assert.deepEqual(hits, ['_', '_', '_']);
+  assert.equal(segments.map((s) => s.text).join(''), 'com_filter_result_10');
+});
+
+test('整串路径对正则元字符关键词转义，不炸不误匹配', () => {
+  const segments = highlightSegments('count(v1)', 'count(v1)');
+  const hits = segments.filter((s) => s.hit).map((s) => s.text);
+  assert.deepEqual(hits, ['count(v1)']);
+});
+}
+
+// ── 原 searchFocus.test.ts ────────────────────────────
+{
+test('isEditableTarget recognises form controls and plain areas', () => {
+  // 以 tagName 判定为最小契约；DOM 实例判定在浏览器侧生效
+  assert.equal(isEditableTarget({ tagName: 'INPUT' } as never), true);
+  assert.equal(isEditableTarget({ tagName: 'TEXTAREA' } as never), true);
+  assert.equal(isEditableTarget({ tagName: 'SELECT' } as never), true);
+  assert.equal(isEditableTarget({ tagName: 'DIV' } as never), false);
+  assert.equal(isEditableTarget(null), false);
+});
+
+test('shouldAutoSelectKeyword only when url prefilled a keyword', () => {
+  assert.equal(shouldAutoSelectKeyword('mysql'), true);
+  assert.equal(shouldAutoSelectKeyword('  '), false);
+  assert.equal(shouldAutoSelectKeyword(''), false);
+  assert.equal(shouldAutoSelectKeyword(undefined), false);
+});
+
+test('bindSlashFocus focuses on slash and respects editable targets, overlays and modifiers', () => {
+  const listeners: Array<(event: unknown) => void> = [];
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  (globalThis as Record<string, unknown>).window = {
+    addEventListener: (_type: string, fn: (event: unknown) => void) => listeners.push(fn),
+    removeEventListener: () => undefined,
+  };
+  let overlayOpen = false;
+  (globalThis as Record<string, unknown>).document = {
+    querySelector: () => (overlayOpen ? {} : null),
+  };
+  try {
+    let focused = 0;
+    const selectedInput = { focus: () => { focused += 1; } };
+    const unbind = bindSlashFocus(() => selectedInput as never);
+    assert.equal(listeners.length, 1);
+    const fire = (event: Record<string, unknown>) => listeners[0]({
+      preventDefault: () => undefined,
+      ...event,
+    });
+
+    // 普通区域按 / → 聚焦
+    fire({ key: '/', target: { tagName: 'DIV' } });
+    assert.equal(focused, 1);
+    // 输入控件内按 / → 不抢
+    fire({ key: '/', target: { tagName: 'INPUT' } });
+    assert.equal(focused, 1);
+    // 修饰键组合 → 不抢
+    fire({ key: '/', ctrlKey: true, target: { tagName: 'DIV' } });
+    assert.equal(focused, 1);
+    // 浮层打开 → 不抢
+    overlayOpen = true;
+    fire({ key: '/', target: { tagName: 'DIV' } });
+    assert.equal(focused, 1);
+    // 浮层关闭恢复
+    overlayOpen = false;
+    fire({ key: '/', target: { tagName: 'DIV' } });
+    assert.equal(focused, 2);
+    unbind();
+  } finally {
+    (globalThis as Record<string, unknown>).window = originalWindow;
+    (globalThis as Record<string, unknown>).document = originalDocument;
+  }
+});
+}
+
+// ── 原 searchSyntax.test.ts ────────────────────────────
+{
+test('plain keyword is default mode', () => {
+  assert.deepEqual(parseSearchSyntax('bond'), { kind: 'plain', value: 'bond' });
+});
+
+test('multi-word is all-match (AND)', () => {
+  assert.deepEqual(parseSearchSyntax('bond user'), { kind: 'all', value: 'bond user' });
+});
+
+test('wildcard keeps raw and flags mode', () => {
+  assert.deepEqual(parseSearchSyntax('qa_*bond'), { kind: 'wildcard', value: 'qa_*bond' });
+});
+
+test('~ prefix flags fuzzy and strips marker', () => {
+  assert.deepEqual(parseSearchSyntax('~bond'), { kind: 'fuzzy', value: 'bond' });
+});
+
+test('blank collapses to empty', () => {
+  assert.deepEqual(parseSearchSyntax('   '), { kind: 'empty', value: '' });
+});
+
+test('labels cover all kinds', () => {
+  for (const kind of ['empty', 'plain', 'all', 'wildcard', 'fuzzy'] as const) {
+    assert.ok(typeof SYNTAX_LABELS[kind] === 'string');
+  }
+});
+
+test('mergeSuggestions keeps the first item per label', () => {
+  assert.deepEqual(
+    mergeSuggestions([
+      { key: 'a', label: 'bond-user', extra: 'MySQL · prod' },
+      { key: 'b', label: 'bond-user', extra: 'MySQL · uat' },
+      { key: 'c', label: 'bond-order' },
+    ]),
+    [
+      { key: 'a', label: 'bond-user', extra: 'MySQL · prod' },
+      { key: 'c', label: 'bond-order' },
+    ],
+  );
+});
+
+test('mergeSuggestions tolerates empty input', () => {
+  assert.deepEqual(mergeSuggestions([]), []);
+});
+
+test('shouldSubmitKeywordOnEnter intercepts Enter only when suggestions are open and un-navigated', () => {
+  // W3 Task 15（Task 14 审查 I1，守卫自旧 ResourceLocatorPage 移植）：
+  // rc-select combobox 输入后「单选回显」effect 会把首个 startsWith 建议设为 active，
+  // defaultActiveFirstOption={false} 管不住；未导航时 Enter 的心智是「搜索我打的词」。
+  assert.equal(shouldSubmitKeywordOnEnter({ suggestionCount: 0, navigated: false }), false);
+  assert.equal(shouldSubmitKeywordOnEnter({ suggestionCount: 0, navigated: true }), false);
+  assert.equal(shouldSubmitKeywordOnEnter({ suggestionCount: 3, navigated: false }), true);
+  // 导航过 = 用户明确指向某个建议，放行 rc-select 选中行为（AutoComplete 标准心智）
+  assert.equal(shouldSubmitKeywordOnEnter({ suggestionCount: 3, navigated: true }), false);
+});
+}
