@@ -10,6 +10,12 @@ on:
     branches: [ master, main ]
   pull_request:
 
+# 连续 push 时取消同分支上仍在跑的旧 run——免费 runner 分钟数是公共资源，
+# 过期 run 只会排队拖慢最新提交的反馈。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     name: Backend (mvn test)

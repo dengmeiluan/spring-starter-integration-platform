@@ -310,7 +310,10 @@
     <build>
         <plugins>
             <!-- 测试并行：fork 进程级隔离，按机器核数拉开（默认值见 properties 的 surefire.forkCount）。
-                 reuseForks=true 让每个 fork 复用 JVM，省掉反复启动的 2-4s。 -->
+                 reuseForks=true 让每个 fork 复用 JVM，省掉反复启动的 2-4s。
+                 2026-11-16 套件化后实测（28 核 / 3460 测试）：forkCount 4 与 8 均约 84s——
+                 调度单元是套件容器（76 个），瓶颈在最大套件的串行时长，堆 fork 无增益；
+                 默认 4 与 CI 4 vCPU 对齐即可。 -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
