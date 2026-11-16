@@ -13,7 +13,7 @@ const read = (relative) => readFileSync(fileURLToPath(new URL(relative, import.m
 
 const registry = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpToolRegistry.java');
 const invoker = read('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpToolInvoker.java');
-const docs = read('../../docs/MCP.md');
+const docs = read('../../../docs/MCP.md');
 
 const declared = [...registry.matchAll(/register\("(infra_[a-z_]+)"/g)].map((m) => m[1]);
 const dispatchable = [...invoker.matchAll(/"(infra_[a-z_]+)"\.equals\(tool\)/g)].map((m) => m[1]);

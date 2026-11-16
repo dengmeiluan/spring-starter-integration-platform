@@ -10,14 +10,14 @@
 [![Java](https://img.shields.io/badge/Java-8%2B-007396?logo=openjdk&logoColor=white)](https://openjdk.java.net)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-2.7.x-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
 [![PolarDB](https://img.shields.io/badge/PolarDB-pg__search%20BM25-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
-[![MCP](https://img.shields.io/badge/MCP-streamable--HTTP-6E56CF)](infrastructure-spring-boot-starter/docs/MCP.md)
+[![MCP](https://img.shields.io/badge/MCP-streamable--HTTP-6E56CF)](docs/MCP.md)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#-贡献)
 
 **[🎪 在线演示（合成数据，点开即玩）](https://dengmeiluan.github.io/spring-starter-integration-platform/)** ——
 同一份构建产物 + 浏览器内合成数据层，**不连接任何后端**，六个页面都可以直接点。
 
-**直达**：[5 分钟接入](#-5-分钟接入) · [接入指南](docs/QUICKSTART.md) · [自定义接入与匹配规则](docs/SPI-CONTRACT.md) · [MCP 接入](infrastructure-spring-boot-starter/docs/MCP.md) · [English](README_EN.md)
+**直达**：[5 分钟接入](#-5-分钟接入) · [接入指南](docs/QUICKSTART.md) · [自定义接入与匹配规则](docs/SPI-CONTRACT.md) · [MCP 接入](docs/MCP.md) · [English](README_EN.md)
 
 ---
 
@@ -31,7 +31,7 @@
 | **自定义接入** | 每来源一条声明式匹配规则（命中字段 / 关键字模式 / 命中条件），**约定优先** | 新增来源只写一个 Provider 加一个 Scanner；规则写错在**启动期** fail-fast 并列出可用值，不静默失效 |
 | **MCP 工具面** | `POST /mcp`（streamable-HTTP JSON-RPC）+ `GET /mcp` 发现；Bearer API-key（fail-closed）+ 按工具/动作权限 + 审计 | **生产写是硬不变量**：环境判定用 fail-closed 白名单（未知即生产），并有真实 HTTP 端到端证据 |
 | **宿主优先** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` 等 SPI，`@ConditionalOnMissingBean` 装配；缺 SPI 且未显式关闭则 fail-fast | 不是「换个 logo 的伪嵌入」，控制台共享宿主登录态、路由与权限 |
-| **可验证交付** | 后端 3458 / console 1205 个测试；六页**真实渲染** 36 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
+| **可验证交付** | 后端 3460 / console 1197 个测试；六页**真实渲染** 36 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
 
 ### 六个页面实际长什么样（合成数据，非示意图）
 
@@ -190,9 +190,9 @@ infrastructure:
 
 ```bash
 cd infrastructure-spring-boot-starter
-mvn -o clean test                      # 后端（3458 个测试，surefire 并行）
+mvn -o clean test                      # 后端（3460 个测试，surefire 并行）
 mvn clean package                      # 完整构建（含前端产物）
-cd console && npm test   # 控制台契约（1199 个，Node ≥ 22.6）
+cd console && npm test   # 控制台契约（1197 个，Node ≥ 22.6）
 cd ../mcp && node --test tests/toolContract.test.mjs   # MCP 工具 parity
 ```
 

@@ -64,7 +64,7 @@ const DOCS = [
   'docs/SPI-CONTRACT.md',
   'infrastructure-spring-boot-starter/README.md',
   'infrastructure-spring-boot-starter/AGENTS.md',
-  'infrastructure-spring-boot-starter/docs/MCP.md',
+  'docs/MCP.md',
   'infrastructure-demo-host/README.md',
   '_template/README.md',
 ];
@@ -305,14 +305,11 @@ const HISTORICAL_NAME = [
 /** 允许存在的常青文档白名单（新增常青文档请同步这里）。 */
 const EVERGREEN = new Set([
   'README.md',
-  'ACCEPTANCE.md',
   'ARCHITECTURE.md',
   'DESIGN-SYSTEM.md',
   'QUICKSTART.md',
   'SPI-CONTRACT.md',
-  'BACKLOG.md',
   'MCP.md',
-  'PRODUCTIZATION.md',
 ]);
 
 const mdFiles = (dir) => readdirSync(dir).filter((f) => f.endsWith('.md') && statSync(join(dir, f)).isFile());

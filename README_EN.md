@@ -11,12 +11,12 @@
 [![Java](https://img.shields.io/badge/Java-8%2B-007396?logo=openjdk&logoColor=white)](https://openjdk.java.net)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-2.7.x-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
 [![PolarDB](https://img.shields.io/badge/PolarDB-pg__search%20BM25-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
-[![MCP](https://img.shields.io/badge/MCP-streamable--HTTP-6E56CF)](infrastructure-spring-boot-starter/docs/MCP.md)
+[![MCP](https://img.shields.io/badge/MCP-streamable--HTTP-6E56CF)](docs/MCP.md)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 \n**[🎪 Live demo (synthetic data, click and play)](https://dengmeiluan.github.io/spring-starter-integration-platform/)** —
 the same build output plus an in-browser synthetic data layer; **no backend**, all six pages are clickable.
 
-**Shortcuts**: [5-minute setup](#-5-minute-setup) · [Integration guide](docs/QUICKSTART.md) · [Custom sources & match rules](docs/SPI-CONTRACT.md) · [MCP](infrastructure-spring-boot-starter/docs/MCP.md) · [中文](README.md)
+**Shortcuts**: [5-minute setup](#-5-minute-setup) · [Integration guide](docs/QUICKSTART.md) · [Custom sources & match rules](docs/SPI-CONTRACT.md) · [MCP](docs/MCP.md) · [中文](README.md)
 
 ---
 
@@ -30,7 +30,7 @@ the same build output plus an in-browser synthetic data layer; **no backend**, a
 | **Custom sources** | One declarative match rule per source (fields / keyword mode / conditions), **convention over configuration** | A new source needs one Provider and one Scanner; a bad rule **fails fast at startup** and lists the valid values instead of silently doing nothing |
 | **MCP surface** | `POST /mcp` (streamable-HTTP JSON-RPC) + `GET /mcp` discovery; Bearer API-key (fail-closed) + per-tool/action permissions + audit | **The production-write ban is a hard invariant**: environment classification uses a fail-closed allow-list (unknown counts as production), with real-HTTP end-to-end evidence |
 | **Host-first** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` SPIs with `@ConditionalOnMissingBean`; missing SPI without explicit opt-out fails fast | Not a logo swap: the console shares the host's login, routing, and permissions |
-| **Verifiable delivery** | 3458 backend tests / 1205 console contract tests; **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
+| **Verifiable delivery** | 3460 backend tests / 1197 console contract tests; **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
 
 ## 🧭 Console design: Coordinate Desk
 
@@ -176,9 +176,9 @@ about the backend. Call the API directly or use MCP, per [SPI-CONTRACT](docs/SPI
 
 ```bash
 cd infrastructure-spring-boot-starter
-mvn -o clean test                            # backend (3458 tests, parallel surefire)
+mvn -o clean test                            # backend (3460 tests, parallel surefire)
 mvn clean package                            # full build (includes console assets)
-cd console && npm test    # console contracts (1199, Node >= 22.6)
+cd console && npm test    # console contracts (1197, Node >= 22.6)
 cd ../mcp && node --test tests/toolContract.test.mjs   # MCP tool parity
 ```
 

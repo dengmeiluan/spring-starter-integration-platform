@@ -3,7 +3,7 @@
 > 本文面向 AI coding 助手：当用户要求「为某个 Spring Boot 宿主接入基础设施连接中心 /
 > 资源目录」「实现 InfrastructureSecurityContext」「接入 infrastructure starter」时，
 > 按本文流程执行。人读概览、配置项全表与端点清单见 [README.md](./README.md)；
-> 产品化规约见 [docs/PRODUCTIZATION.md](docs/PRODUCTIZATION.md)。
+> 产品化规约已并入仓根 [CONTRIBUTING.md](../CONTRIBUTING.md) 的「产品化纪律」一节。
 
 ## ⚠ 开工前必须知道的三件事
 

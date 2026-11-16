@@ -181,12 +181,68 @@ infrastructure-spring-boot-starter/
 
 ---
 
+## 运行模式（client / console）
+
+`infrastructure.mode` 决定安全上下文（SPI）的来源。
+
+### mode=client（默认）
+
+嵌入宿主运行。**宿主必须提供 `InfrastructureSecurityContext`**（以及可选的
+`InfrastructureAuditLogger` / `InfrastructureCache`）。缺失时 `InfrastructureSpiGuard`
+启动期 fail-fast——这是防「端点上线但鉴权悬空」的有意设计。
+
+```yaml
+infrastructure:
+  enabled: true
+  mode: client   # 默认，可省略
+```
+
+### mode=console（独立/本机运行）
+
+用于独立 server / demo host 等**无宿主安全设施**的场景。宿主未提供 SPI 时，starter
+自动补一个内置控制台用户（授予全部 `infra:*` 权限），使 `SpiGuard` 通过。
+
+```yaml
+infrastructure:
+  enabled: true
+  mode: console
+```
+
+**安全边界（务必读）**
+
+- 内置鉴权 = 固定全权用户，**仅限独立/本机运行**。生产宿主**绝不可**开启 `mode=console`。
+- 宿主若同时提供了 `InfrastructureSecurityContext`，它经 `@ConditionalOnMissingBean`
+  **优先**，内置用户不会顶替宿主鉴权。
+- 真正对外暴露 MCP 时，MCP 仍有独立的 API-key + 权限 + 审计门禁（见
+  [MCP.md](MCP.md)），与 `mode` 解耦。
+
+## 控制台实时协同协议（HTTP 首查 + WS 增量）
+
+console 的实时协同（锚点：`web/ws/InfrastructureConnectionWebSocketHandler`、
+`web/ws/InfraEventType`）四轮迭代后定型如下：
+
+- **HTTP GET 只用于首屏与断线恢复的全量基线**；后续 CRUD / 长任务一律走 WS action。
+- **信封**：请求 `type=INFRA_CONNECTION_REQUEST`，`data={requestId, action, payload}`；
+  响应 `type=INFRA_CONNECTION_RESPONSE`，`data={requestId, action, success, payload, error}`；
+  `requestId` 必填（缺了返回 `REQUEST_ID_REQUIRED`），用于请求-响应配对。
+- **广播增量不广播全量**：`INFRA_CONNECTION_UPDATED` 只推变化条目；全量刷新走显式首查。
+  大列表全量广播曾被证实是性能与一致性双输。
+- **每个 action 重新校验权限**（握手通过 ≠ 永久授权），且**每条消息重新
+  `authenticateToken`**——连接存活期内令牌吊销对下一条消息即时生效。
+- **WS 写操作显式审计**：`method="WS"`，`url="/ws/infrastructure#<ACTION>"`（锚点：
+  `core/InfrastructureConnectionAuditService.recordWebSocket`），成功失败都记录。
+- 错误码闭集：`REQUEST_ID_REQUIRED / ACTION_REQUIRED / SESSION_INVALID /
+  PERMISSION_DENIED / ACTION_UNSUPPORTED / INFRA_REQUEST_FAILED`；新增 action 时错误
+  语义必须落入既有码或显式扩展，禁止自由文本当错误码。
+
+---
+
 ## 延伸阅读
 
 - [QUICKSTART](QUICKSTART.md) — 三步接进来
 - [SPI-CONTRACT](SPI-CONTRACT.md) — 扩展点的完整契约
 - [starter README](../infrastructure-spring-boot-starter/README.md) — 配置项全表与端点清单
-- [MCP 接入](../infrastructure-spring-boot-starter/docs/MCP.md) — 客户端视角
+- [MCP 接入](MCP.md) — 客户端视角
 
 ---
 

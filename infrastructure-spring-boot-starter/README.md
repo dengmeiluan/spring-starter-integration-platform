@@ -30,8 +30,6 @@
 - 坐标：`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.100.RELEASE`
 - 编译基线：Java 8，parent `org.springframework.boot:spring-boot-starter-parent:2.7.18`（Maven Central，公共可构建）
 - AI 接入指南：[AGENTS.md](AGENTS.md)
-- 产品化章程：[docs/PRODUCTIZATION.md](docs/PRODUCTIZATION.md)
-- 遗留清单：[docs/BACKLOG.md](docs/BACKLOG.md)
 
 ## 功能简介
 
@@ -210,7 +208,7 @@ HTTP 请求拦截器（`console/src/api/request.ts`，加 `Authorization: Bearer
   `POLICY_VIOLATION` 断开——这不是端点缺失，是宿主会话未注入。
 
 > 长期解法（console 支持可配置 key / URL token 参数注入）跟踪于
-> [docs/BACKLOG.md](docs/BACKLOG.md)「接入 / 发布待办」的 console 会话去耦条目。
+> console 会话与宿主登录态去耦的既有决议（原遗留清单已清偿完毕，条目随 2.0.100 清档）。
 
 ## 配置项全表（前缀 `infrastructure`）
 
@@ -445,21 +443,3 @@ console 产物**不入库**（仓根 `.gitignore`：`*/src/main/resources/static
 免双重构建；`skip=true` 且未预构建时 antrun 直接 fail（防打出无 console 的空 jar）。
 console 前端测试：`cd console; node --test tests/*.test.ts`（Node ≥ 22.6，`node:test` 内置）。
 
-## 首个宿主：quotehub（接入示例）
-
-> **本节为迁移计划 Task 7 的计划形态**：quotehub 仓当前尚无现成代码可参照，
-> 落地前以下清单仅作目标态说明，不要照抄。
-
-quotehub（`D:\idea_project\quotehub`）是本 starter 的迁出来源与首个宿主，接入形态：
-
-- **adapter 两件套**（宿主侧，迁移计划 Task 7 落地）：
-  `QuoteHubInfrastructureSecurityContext`（桥接宿主 JWT + 黑名单 + UserDetailsService）、
-  `QuoteHubInfrastructureAuditLogger`（落宿主审计表）。
-  缓存无需适配器：1.0.1 起三级链检测到 quotehub 的 RedisTemplate 即自动走 Redis。
-- **enabled 两阶段切换**：
-  ① 引依赖 + `infrastructure.enabled: false`——与旧代码编译共存，无端点 / 迁移冲突；
-  ② 置 `true`（yml 键前缀 `quotehub.infrastructure` → `infrastructure` 同步改名，占位符不变）
-  + 删除旧实现（后端 257 文件 + 前端 24 文件）。
-- 宿主侧配套：SecurityConfig 放行 `/ws/infrastructure` 与 `/infrastructure-console/**`、
-  `@EnableWebSocket`、审计切面消费 `InfraErrorCodeExtractor` 钩子、
-  前端 iframe 壳指 `{ctx}/infrastructure-console/index.html#/<route>`。

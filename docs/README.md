@@ -4,14 +4,13 @@
 
 | 你是 | 从这里开始 | 读完大概要 |
 |---|---|---|
-| **要验收这一版交付** | [验收报告](ACCEPTANCE.md)（每项都可复现） | 5 分钟 |
 | **第一次听说这个项目** | 仓根 [README](../README.md) → [QUICKSTART](QUICKSTART.md) | 10 分钟 |
 | **要把 console 接进宿主** | [QUICKSTART](QUICKSTART.md) → [starter README](../infrastructure-spring-boot-starter/README.md) | 30 分钟 |
 | **要接入自己的数据源** | [SPI 契约](SPI-CONTRACT.md) | 20 分钟 |
-| **要让 AI 客户端用 MCP** | [MCP 接入](../infrastructure-spring-boot-starter/docs/MCP.md) | 15 分钟 |
+| **要让 AI 客户端用 MCP** | [MCP 接入](../docs/MCP.md) | 15 分钟 |
 | **想先看懂整体怎么搭的** | [架构](ARCHITECTURE.md) | 15 分钟 |
 | **想改这个项目** | [CONTRIBUTING](../CONTRIBUTING.md) → [AGENTS.md](../AGENTS.md) | 20 分钟 |
-| **关心设计与界面** | [设计系统](DESIGN-SYSTEM.md) → [验收报告](ACCEPTANCE.md) 的界面一节 | 18 分钟 |
+| **关心设计与界面** | [设计系统](DESIGN-SYSTEM.md) → [MCP](MCP.md) | 18 分钟 |
 
 ---
 
@@ -36,7 +35,7 @@
 
 ## MCP 接入方
 
-### [MCP.md](../infrastructure-spring-boot-starter/docs/MCP.md)
+### [MCP.md](../docs/MCP.md)
 
 `POST /mcp`（streamable-HTTP JSON-RPC）+ `GET /mcp` 发现；Bearer API-key；
 按工具/动作两级权限；审计事件形状。**端点路径可用 `infrastructure.mcp.path` 改**

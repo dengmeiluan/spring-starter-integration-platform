@@ -749,7 +749,7 @@ test('章节骨架对等：英文版不得少掉任一主要章节', () => {
   for (const target of [
     'docs/QUICKSTART.md',
     'docs/SPI-CONTRACT.md',
-    'infrastructure-spring-boot-starter/docs/MCP.md',
+    'docs/MCP.md',
     'CONTRIBUTING.md',
     'CONTRIBUTORS.md',
     'LICENSE',

@@ -11,7 +11,7 @@
 |---|---|
 | `pom.xml` | 继承 `spring-boot-starter-parent:2.7.18`，依赖 `infrastructure-spring-boot-starter` + `spring-boot-starter-web` + `h2`；本模块是**可运行 app**（保留 repackage，区别于库 jar 的 `skip=true`） |
 | `src/main/java/io/github/dengmeiluan/demohost/DemoHostApplication.java` | 普通 `@SpringBootApplication`；放在 **io.github.dengmeiluan.demohost**（不在 `io.github.dengmeiluan.infra` 下，避免被 starter 的 `@ComponentScan("io.github.dengmeiluan.infra")` 扫到主类） |
-| `src/main/resources/application.yml` | `infrastructure.enabled=true` + `mode=console`（内置鉴权，见 starter `docs/PRODUCTIZATION.md#9-运行模式client--console`）+ `flyway.enabled=false`（用 H2，不跑 PG、不触发 pg_search 探针）+ H2 数据源 + `infrastructure.mcp.enabled=true` 与示例 key |
+| `src/main/resources/application.yml` | `infrastructure.enabled=true` + `mode=console`（内置鉴权，见 仓库 [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)「运行模式」一节）+ `flyway.enabled=false`（用 H2，不跑 PG、不触发 pg_search 探针）+ H2 数据源 + `infrastructure.mcp.enabled=true` 与示例 key |
 | `src/test/java/.../DemoHostBootTest.java` | 零接线启动冒烟：上下文加载、console 鉴权 bean 就位、MCP 端点就位 |
 
 ## 运行

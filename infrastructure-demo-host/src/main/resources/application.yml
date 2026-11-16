@@ -7,7 +7,7 @@ spring:
 
 infrastructure:
   enabled: true
-  # 独立/本机运行：无宿主安全设施时由 starter 提供内置控制台用户（见 docs/docs/PRODUCTIZATION.md（运行模式章节），切勿用于生产）
+  # 独立/本机运行：无宿主安全设施时由 starter 提供内置控制台用户（见 docs/ARCHITECTURE.md「运行模式」一节，切勿用于生产）
   mode: console
   flyway:
     # 独立示例用 H2，不跑 PG 迁移、也不触发 pg_search 探针
