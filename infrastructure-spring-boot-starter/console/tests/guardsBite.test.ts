@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -191,6 +191,13 @@ const CASES = [
 
 for (const testCase of CASES) {
   test(`守卫真的会咬：${testCase.name}`, () => {
+    // 守卫文件必须真实存在（2026-11-16 真空洞实证：connectionColumnRenderersContract
+    // 曾长期缺失——子进程对不存在文件报错退出，被 catch 判成「守卫失败」，本测试
+    // 空转通过。缺文件 = 该守卫已失守，必须显式红出来逼人补齐或下线用例。）
+    assert.ok(
+      existsSync(join(ROOT, testCase.guard)),
+      `守卫文件不存在：${testCase.guard}——自检在空转（破坏它永远“成功”），请补齐守卫或移除该用例`,
+    );
     const file = isAbsolute(testCase.file) ? testCase.file : join(ROOT, testCase.file);
     const original = readFileSync(file);
     const text = original.toString('utf8');
