@@ -134,6 +134,7 @@ import {
   ConnectionPageMasthead,
 } from '../features/connections/ConnectionPageChrome';
 import { pageFromParams, pageToParams } from '../hooks/useServerPagination';
+import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import ConnectionHealthBand from './ConnectionHealthBand';
 import { INFRA_TERMS } from './infraTerms';
 import { copyWithManualFallback, copiedToastText, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
@@ -659,6 +660,7 @@ export default function ConnectionsPage() {
   ));
   // 健康带「待验证」展开面板开关（W1 只读统计；W2 在面板内回归验证动作）。
   const [pendingExpanded, setPendingExpanded] = useState(false);
+  const { collapsed: chromeCollapsed, toggle: toggleChrome } = useChromeCollapse();
   // W2 验证面板：上一轮只读验证完成后的失败行数（当前筛选口径）。新一轮验证启动时清零，
   // 完成事件触发的列表刷新在 applyList 里重新统计；「查看失败」只读它、不改变它。
   const [lastRunFailedCount, setLastRunFailedCount] = useState(0);
@@ -3325,10 +3327,11 @@ export default function ConnectionsPage() {
         title="连接中心"
         subtitle="检索、验证并安全复制所有环境的连接配置"
         policyTooltip="连接配置目录：来自已登记来源的快照解析；验证与刷新均为只读操作，生产凭据永不展示、复制或导出"
+        chromeCollapsed={chromeCollapsed} onToggleChrome={toggleChrome}
       />
       <ToolbarFilters
         {...toolbarProps}
-        leadingSlot={(
+        leadingSlot={chromeCollapsed ? null : (
           <>
             <ConnectionKpiRow
               overviewConclusion={overviewConclusion}

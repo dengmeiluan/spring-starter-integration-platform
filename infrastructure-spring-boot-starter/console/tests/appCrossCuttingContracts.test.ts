@@ -1459,3 +1459,49 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
     );
   });
 }
+
+// ── 追加：概览区可收起（2026-11-16 宿主实况）──────────────────────────────────
+/**
+ * **连接页上半部分必须可收起**。
+ *
+ * <h3>为什么</h3>
+ * 宿主 iframe 内高 606px 时，页头 54 + 横幅 30 + 读数带 98 + 分段/筛选 ~188 ≈ 370px，
+ * 表格区只剩 211px（约 3 行）。用户实况反馈「上半部分篇幅过大，却无法收起」。
+ * 现在页头右侧有「收起概览」按钮（aria-expanded 表达状态，localStorage 记忆），
+ * 收起后读数带 + 来源健康条不渲染，实测表区 211 → 374px。
+ *
+ * <h3>钉什么</h3>
+ * <ol>
+ *   <li>页头组件渲染带 data-infra-chrome-toggle 的按钮，且有 aria-expanded；</li>
+ *   <li>连接页有持久化 key，并把 collapsed 状态传给页头；</li>
+ *   <li>收起时 leadingSlot 必须为 null（否则「收起」只是视觉假象，高度没让出来）。</li>
+ * </ol>
+ */
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const src = join(here, '..', 'src');
+  const chrome = readFileSync(join(src, 'features', 'connections', 'ConnectionPageChrome.tsx'), 'utf8');
+  const page = readFileSync(join(src, 'pages', 'ConnectionsPage.tsx'), 'utf8');
+  const hook = readFileSync(join(src, 'hooks', 'useChromeCollapse.ts'), 'utf8');
+
+  test('页头有「收起概览」按钮且带 aria-expanded', () => {
+    assert.match(chrome, /data-infra-chrome-toggle/, '缺少 data-infra-chrome-toggle 钩子');
+    assert.match(chrome, /aria-expanded=\{chromeCollapsed/, '按钮必须用 aria-expanded 表达展开/收起');
+    assert.match(chrome, /收起概览|展开概览/, '按钮文案缺失（读屏与视觉都要能认出它是什么）');
+  });
+
+  test('连接页把收起状态持久化并传给页头', () => {
+    assert.match(hook, /infra\.conn\.overviewCollapsed\.v1/, '缺少持久化 key（状态与持久化在 hooks/useChromeCollapse）');
+    assert.match(hook, /localStorage\.setItem\(KEY/, '切换后必须写回 localStorage');
+    assert.match(page, /chromeCollapsed=\{chromeCollapsed\}/, '必须把 collapsed 状态传给页头');
+    assert.match(page, /onToggleChrome=\{/, '必须把切换回调传给页头');
+  });
+
+  test('收起时概览槽必须真的不渲染（不是只隐藏视觉）', () => {
+    assert.match(
+      page,
+      /leadingSlot=\{chromeCollapsed \? null :/,
+      '收起态必须把 leadingSlot 置空，否则读数带仍占高度，「收起」等于没做',
+    );
+  });
+}
