@@ -435,7 +435,7 @@
     <!-- 2026-09-24 stale 失活批：源整体下线/失联后 markInactive 无人触发（它只覆盖
          「本轮被扫描的源」的缺失行），其目录行永久 active 污染目录与检索——按
          last_seen_at 全局扫尾。可自愈：源回归后重扫 upsertBatch ON CONFLICT 刷回
-         active=true + last_seen_at=now。消费方 StaleCatalogRowMaintainer 同事务内
+         active=true + last_seen_at=now。消费方 InfrastructureStaleCatalogRowMaintainer 同事务内
          跟 logical_group 重建与检索投影重灌。 -->
     <update id="deactivateStaleRows">
         update infra_resource_catalog

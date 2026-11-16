@@ -13,7 +13,7 @@ import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
 import io.github.dengmeiluan.infra.model.SecretState;
 import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
-import io.github.dengmeiluan.infra.security.PermissionProofService;
+import io.github.dengmeiluan.infra.security.InfrastructurePermissionProofService;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.parser.DatabaseConnectionParser;
 import io.github.dengmeiluan.infra.parser.ElasticsearchConnectionParser;
@@ -950,8 +950,8 @@ class DefaultInfrastructureConnectionResolverTest {
                             InfrastructureConnectionSnapshotStore.noOp()));
             context.registerBean(InfrastructureVerificationAuditService.class,
                     () -> mock(InfrastructureVerificationAuditService.class));
-            context.registerBean(PermissionProofService.class,
-                    () -> mock(PermissionProofService.class));
+            context.registerBean(InfrastructurePermissionProofService.class,
+                    () -> mock(InfrastructurePermissionProofService.class));
             context.registerBean(InfrastructureConnectionAuditService.class,
                     () -> mock(InfrastructureConnectionAuditService.class));
             context.registerBean(InfrastructureSecurityContext.class,

@@ -6,17 +6,17 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.config.SelfHostedRocketMqClusterRegistration;
-import io.github.dengmeiluan.infra.config.SelfHostedRocketMqProperties;
+import io.github.dengmeiluan.infra.config.InfrastructureSelfHostedRocketMqProperties;
 import io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProvider;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProviderRegistry;
-import io.github.dengmeiluan.infra.provider.SelfHostedRocketMqCredentialGuard;
+import io.github.dengmeiluan.infra.provider.InfrastructureSelfHostedRocketMqCredentialGuard;
 import io.github.dengmeiluan.infra.provider.SelfHostedRocketMqGateway;
-import io.github.dengmeiluan.infra.provider.SelfHostedRocketMqProvider;
+import io.github.dengmeiluan.infra.provider.InfrastructureSelfHostedRocketMqProvider;
 import io.github.dengmeiluan.infra.scanner.InfrastructureScanProgress;
 import io.github.dengmeiluan.infra.scanner.InfrastructureResourceScanner;
-import io.github.dengmeiluan.infra.scanner.RocketMqResourceScanner;
+import io.github.dengmeiluan.infra.scanner.InfrastructureRocketMqResourceScanner;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -1008,7 +1008,7 @@ class InfrastructureResourceScanCoordinatorTest {
 
     @Test
     void selfHostedDiscoveryIsOfflineAndSchedulerPolicyBlocksBothListCalls() {
-        SelfHostedRocketMqProperties selfHosted = new SelfHostedRocketMqProperties();
+        InfrastructureSelfHostedRocketMqProperties selfHosted = new InfrastructureSelfHostedRocketMqProperties();
         selfHosted.setEnabled(true);
         selfHosted.setUsername("synthetic-readonly-user");
         selfHosted.setPassword("synthetic-readonly-value");
@@ -1020,9 +1020,9 @@ class InfrastructureResourceScanCoordinatorTest {
         registration.setInstanceId("rocket-instance-a");
         registration.setBaseUri("https://rocket.example.invalid");
         selfHosted.setClusters(Collections.singletonMap("rocket-a", registration));
-        SelfHostedRocketMqCredentialGuard credentialGuard =
-                new SelfHostedRocketMqCredentialGuard(selfHosted);
-        SelfHostedRocketMqProvider provider = new SelfHostedRocketMqProvider(
+        InfrastructureSelfHostedRocketMqCredentialGuard credentialGuard =
+                new InfrastructureSelfHostedRocketMqCredentialGuard(selfHosted);
+        InfrastructureSelfHostedRocketMqProvider provider = new InfrastructureSelfHostedRocketMqProvider(
                 selfHosted, credentialGuard, CLOCK);
         RecordingSelfHostedGateway gateway = new RecordingSelfHostedGateway();
         AliyunCloudInventoryGateway cloudGateway = mock(AliyunCloudInventoryGateway.class);
@@ -1034,7 +1034,7 @@ class InfrastructureResourceScanCoordinatorTest {
         doThrow(new InfrastructureCatalogException(
                 InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN))
                 .when(policy).requireScheduledScan(any(InfrastructureSource.class), eq(requested));
-        RocketMqResourceScanner scanner = new RocketMqResourceScanner(
+        InfrastructureRocketMqResourceScanner scanner = new InfrastructureRocketMqResourceScanner(
                 cloudGateway, gateway, policy,
                 mock(io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver.class),
                 mock(io.github.dengmeiluan.infra.core.RocketMqCatalogDataPlane.class),

@@ -16,7 +16,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureResourceRefreshProgress
 import io.github.dengmeiluan.infra.core.InfrastructureBatchSelectionResolver.ResolvedSelection;
 import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
 import io.github.dengmeiluan.infra.model.SourceLocator;
-import io.github.dengmeiluan.infra.security.PermissionProofService;
+import io.github.dengmeiluan.infra.security.InfrastructurePermissionProofService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionJobVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionProgressVO;
@@ -59,7 +59,7 @@ public class InfrastructureConnectionCoordinator {
     private final InfrastructureConnectionVerificationRegistry verificationRegistry;
     private final InfrastructureVerificationAuditService verificationAuditService;
     @Autowired(required = false)
-    private PermissionProofService permissionProofService;
+    private InfrastructurePermissionProofService permissionProofService;
     private final InfrastructureConnectionSnapshotCache snapshotCache;
     private final InfrastructureConnectionJobRegistry jobs;
     private final Executor executor;
@@ -523,7 +523,7 @@ public class InfrastructureConnectionCoordinator {
         try {
             connectionResolver.withResolvedConnection(task.locator, resolved -> {
                 permissionProofService.markReachableIfUnproven(resolved,
-                        PermissionProofService.credentialDomainOf(
+                        InfrastructurePermissionProofService.credentialDomainOf(
                                 task.record.getEnvironment()));
                 return null;
             });

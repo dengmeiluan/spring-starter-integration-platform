@@ -12,8 +12,8 @@ import java.time.LocalDateTime;
 
 /**
  * infra_resource_logical_group 行：逻辑资源组汇总（一组一行）。
- * 归组与派生状态在 reconcile 入库时由 LogicalGroupMaintenanceService 算好；
- * 检索侧（LogicalGroupSnapshotStore）全量加载进内存投影，替代每次搜索的全表扫+GROUP BY。
+ * 归组与派生状态在 reconcile 入库时由 InfrastructureLogicalGroupMaintenanceService 算好；
+ * 检索侧（InfrastructureLogicalGroupSnapshotStore）全量加载进内存投影，替代每次搜索的全表扫+GROUP BY。
  */
 @Data
 public class InfrastructureResourceLogicalGroup {

@@ -37,7 +37,7 @@ class ConfigCenterPageSizeContractTest {
     void serviceLimitNeverExceedsTheBrowsingChannelLimit() {
         int serviceLimit = constantOf(DefaultInfrastructureConfigCenterService.class, "MAX_PAGE_SIZE");
         int channelLimit = constantOf(
-                io.github.dengmeiluan.infra.core.DefaultNacosDataPlaneClient.class, "BROWSER_MAX_PAGE_SIZE");
+                io.github.dengmeiluan.infra.core.DefaultInfrastructureNacosDataPlaneClient.class, "BROWSER_MAX_PAGE_SIZE");
 
         assertTrue(serviceLimit <= channelLimit,
                 "service 允许的页长(" + serviceLimit + ") 超过浏览通道上限(" + channelLimit

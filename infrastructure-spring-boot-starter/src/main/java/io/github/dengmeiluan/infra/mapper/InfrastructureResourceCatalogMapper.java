@@ -63,7 +63,7 @@ public interface InfrastructureResourceCatalogMapper {
             @Param("identities") List<String> identities,
             @Param("authzSourceKeys") List<String> authzSourceKeys);
 
-    /** V4：reconcile 双写按 identity 集回表取活跃成员（LogicalGroupMaintenanceService）。 */
+    /** V4：reconcile 双写按 identity 集回表取活跃成员（InfrastructureLogicalGroupMaintenanceService）。 */
     List<InfrastructureResourceCatalog> selectActiveByLogicalIdentities(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("identities") List<String> identities);

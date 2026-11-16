@@ -22,7 +22,7 @@ class ReadOnlyCredentialVerifierTest {
 
     @Test
     void mysqlAllowsOnlyReviewedReadPrivileges() throws Exception {
-        MySqlReadOnlyCredentialVerifier verifier = new MySqlReadOnlyCredentialVerifier();
+        InfrastructureMySqlReadOnlyCredentialVerifier verifier = new InfrastructureMySqlReadOnlyCredentialVerifier();
 
         assertTrue(verifier.supports(InfrastructureProductType.MYSQL));
         assertTrue(verifier.supports(InfrastructureProductType.POLARDB_MYSQL));
@@ -34,14 +34,14 @@ class ReadOnlyCredentialVerifierTest {
 
     @Test
     void mysqlRejectsWriteUnknownGrantOptionAndMissingRows() throws Exception {
-        MySqlReadOnlyCredentialVerifier verifier = new MySqlReadOnlyCredentialVerifier();
+        InfrastructureMySqlReadOnlyCredentialVerifier verifier = new InfrastructureMySqlReadOnlyCredentialVerifier();
 
         assertThrows(BizException.class, () -> verifier.verify(mysqlConnection(
                 "GRANT SELECT, UPDATE ON `demo`.* TO `reader`@`%`")));
         assertThrows(BizException.class, () -> verifier.verify(mysqlConnection(
                 "GRANT ALL PRIVILEGES ON *.* TO `admin`@`%` WITH GRANT OPTION")));
         // 2.0.40:纯未知词(连 SELECT 都没证到)仍拒绝——fail closed 语义由
-        // readSeen 缺失兜底(与 SqlCatalogPermissionProofEvaluatorTest 的补充测试同语义)
+        // readSeen 缺失兜底(与 InfrastructureSqlCatalogPermissionProofEvaluatorTest 的补充测试同语义)
         assertThrows(BizException.class, () -> verifier.verify(mysqlConnection(
                 "GRANT EXECUTE ON PROCEDURE `demo`.`p` TO `reader`@`%`")));
         assertThrows(BizException.class, () -> verifier.verify(mysqlConnection()));
@@ -56,13 +56,13 @@ class ReadOnlyCredentialVerifierTest {
         Connection connection = mysqlConnection();
 
         assertThrows(BizException.class,
-                () -> new MySqlReadOnlyCredentialVerifier().verify(connection));
+                () -> new InfrastructureMySqlReadOnlyCredentialVerifier().verify(connection));
         verify(connection).setReadOnly(true);
     }
 
     @Test
     void postgresqlAllowsOnlyUnprivilegedSelectRole() throws Exception {
-        PostgreSqlReadOnlyCredentialVerifier verifier = new PostgreSqlReadOnlyCredentialVerifier();
+        InfrastructurePostgreSqlReadOnlyCredentialVerifier verifier = new InfrastructurePostgreSqlReadOnlyCredentialVerifier();
         Connection connection = postgresConnection(false, new String[]{"SELECT"}, false, false);
 
         assertTrue(verifier.supports(InfrastructureProductType.POSTGRESQL));
@@ -77,14 +77,14 @@ class ReadOnlyCredentialVerifierTest {
         for (int flag = 1; flag <= 5; flag++) {
             final int currentFlag = flag;
             assertThrows(BizException.class, () ->
-                    new PostgreSqlReadOnlyCredentialVerifier().verify(
+                    new InfrastructurePostgreSqlReadOnlyCredentialVerifier().verify(
                             postgresConnectionWithRoleFlag(currentFlag)));
         }
     }
 
     @Test
     void postgresqlRejectsWriteTableDatabaseAndSchemaPrivileges() throws Exception {
-        PostgreSqlReadOnlyCredentialVerifier verifier = new PostgreSqlReadOnlyCredentialVerifier();
+        InfrastructurePostgreSqlReadOnlyCredentialVerifier verifier = new InfrastructurePostgreSqlReadOnlyCredentialVerifier();
 
         assertThrows(BizException.class, () -> verifier.verify(
                 postgresConnection(false, new String[]{"SELECT", "UPDATE"}, false, false)));
@@ -104,26 +104,26 @@ class ReadOnlyCredentialVerifierTest {
      */
     @Test
     void postgresqlRejectsColumnSequenceRoutineAndInheritedRolePrivileges() throws Exception {
-        PostgreSqlReadOnlyCredentialVerifier verifier = new PostgreSqlReadOnlyCredentialVerifier();
+        InfrastructurePostgreSqlReadOnlyCredentialVerifier verifier = new InfrastructurePostgreSqlReadOnlyCredentialVerifier();
 
         // 列级写仍判写（红线）
         assertThrows(BizException.class, () -> verifier.verify(
-                postgresWithRows(PostgreSqlReadOnlyCredentialVerifier.COLUMN_PRIVILEGES_SQL,
+                postgresWithRows(InfrastructurePostgreSqlReadOnlyCredentialVerifier.COLUMN_PRIVILEGES_SQL,
                         new String[]{"UPDATE"})));
         assertThrows(BizException.class, () -> verifier.verify(
-                postgresWithRows(PostgreSqlReadOnlyCredentialVerifier.COLUMN_PRIVILEGES_SQL,
+                postgresWithRows(InfrastructurePostgreSqlReadOnlyCredentialVerifier.COLUMN_PRIVILEGES_SQL,
                         new String[]{"INSERT"})));
         // 序列 UPDATE（setval 改序号）判写
         assertThrows(BizException.class, () -> verifier.verify(
-                postgresWithRows(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
+                postgresWithRows(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
                         new String[]{"UPDATE"})));
 
         // 序列 USAGE / routine EXECUTE → 无任何证据，放行
         assertDoesNotThrow(() -> verifier.verify(
-                postgresWithRows(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
+                postgresWithRows(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
                         new String[]{"USAGE"})));
         assertDoesNotThrow(() -> verifier.verify(
-                postgresWithRows(PostgreSqlReadOnlyCredentialVerifier.ROUTINE_PRIVILEGES_SQL,
+                postgresWithRows(InfrastructurePostgreSqlReadOnlyCredentialVerifier.ROUTINE_PRIVILEGES_SQL,
                         new String[]{"EXECUTE", "EXECUTE"})));
 
         // 继承角色：无旗标且无表级写授权 → 忽略不计，放行
@@ -138,49 +138,49 @@ class ReadOnlyCredentialVerifierTest {
 
     @Test
     void postgresqlEnumeratesSequenceAclFromPgCatalog() throws Exception {
-        assertTrue(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
+        assertTrue(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
                 .contains("pg_catalog.pg_class"));
-        assertTrue(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
+        assertTrue(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
                 .contains("aclexplode"));
-        assertTrue(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
+        assertTrue(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
                 .contains("acldefault('s'"));
-        assertFalse(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
+        assertFalse(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
                 .contains("acldefault('S'"));
-        assertFalse(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
+        assertFalse(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL
                 .contains("information_schema.usage_privileges"));
 
-        PostgreSqlReadOnlyCredentialVerifier verifier = new PostgreSqlReadOnlyCredentialVerifier();
+        InfrastructurePostgreSqlReadOnlyCredentialVerifier verifier = new InfrastructurePostgreSqlReadOnlyCredentialVerifier();
         // 301 批：序列 USAGE（连同 SELECT）只支撑 nextval/currval 序号读取一致性
         // ——pg_dump 只读配方 GRANT USAGE,SELECT ON ALL SEQUENCES 是只读，放行；
         // 序列 UPDATE 维持判写拒绝。
         assertDoesNotThrow(() -> verifier.verify(
-                postgresWithRows(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
+                postgresWithRows(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
                         new String[]{"USAGE"})));
         assertThrows(BizException.class, () -> verifier.verify(
-                postgresWithRows(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
+                postgresWithRows(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
                         new String[]{"UPDATE"})));
 
         assertDoesNotThrow(() -> verifier.verify(
-                postgresWithRows(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
+                postgresWithRows(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL,
                         new String[]{"SELECT"})));
     }
 
     @Test
     void postgresqlNullBooleanResultsFailClosed() throws Exception {
-        PostgreSqlReadOnlyCredentialVerifier verifier = new PostgreSqlReadOnlyCredentialVerifier();
+        InfrastructurePostgreSqlReadOnlyCredentialVerifier verifier = new InfrastructurePostgreSqlReadOnlyCredentialVerifier();
 
         Connection roleConnection = postgresConnection(false, new String[]{"SELECT"}, false, false);
         ResultSet role = singleBooleanRow(false, false, false, false, false);
         when(role.wasNull()).thenReturn(true);
         Statement roleStatement = roleConnection.createStatement();
-        when(roleStatement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.ROLE_FLAGS_SQL)).thenReturn(role);
+        when(roleStatement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.ROLE_FLAGS_SQL)).thenReturn(role);
         assertThrows(BizException.class, () -> verifier.verify(roleConnection));
 
         Connection databaseConnection = postgresConnection(false, new String[]{"SELECT"}, false, false);
         ResultSet database = singleBooleanRow(false, false);
         when(database.wasNull()).thenReturn(true);
         Statement databaseStatement = databaseConnection.createStatement();
-        when(databaseStatement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.DATABASE_PRIVILEGES_SQL))
+        when(databaseStatement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.DATABASE_PRIVILEGES_SQL))
                 .thenReturn(database);
         assertThrows(BizException.class, () -> verifier.verify(databaseConnection));
 
@@ -188,7 +188,7 @@ class ReadOnlyCredentialVerifierTest {
         ResultSet schema = singleBooleanRow(false);
         when(schema.wasNull()).thenReturn(true);
         Statement schemaStatement = schemaConnection.createStatement();
-        when(schemaStatement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.SCHEMA_PRIVILEGES_SQL))
+        when(schemaStatement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SCHEMA_PRIVILEGES_SQL))
                 .thenReturn(schema);
         assertThrows(BizException.class, () -> verifier.verify(schemaConnection));
     }
@@ -199,9 +199,9 @@ class ReadOnlyCredentialVerifierTest {
         when(connection.createStatement()).thenThrow(new SQLException("synthetic failure"));
 
         assertThrows(BizException.class,
-                () -> new MySqlReadOnlyCredentialVerifier().verify(connection));
+                () -> new InfrastructureMySqlReadOnlyCredentialVerifier().verify(connection));
         assertThrows(BizException.class,
-                () -> new PostgreSqlReadOnlyCredentialVerifier().verify(connection));
+                () -> new InfrastructurePostgreSqlReadOnlyCredentialVerifier().verify(connection));
     }
 
     private static Connection mysqlConnection(String... grants) throws Exception {
@@ -224,7 +224,7 @@ class ReadOnlyCredentialVerifierTest {
         for (int index = 1; index <= 5; index++) {
             when(role.getBoolean(index)).thenReturn(index == flag);
         }
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.ROLE_FLAGS_SQL))
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.ROLE_FLAGS_SQL))
                 .thenReturn(role);
         return connection;
     }
@@ -245,14 +245,14 @@ class ReadOnlyCredentialVerifierTest {
         ResultSet sequences = stringRows(new String[0]);
         ResultSet routines = stringRows(new String[0]);
         ResultSet memberships = stringRows(new String[0]);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.ROLE_FLAGS_SQL)).thenReturn(role);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.TABLE_PRIVILEGES_SQL)).thenReturn(tables);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.DATABASE_PRIVILEGES_SQL)).thenReturn(database);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.SCHEMA_PRIVILEGES_SQL)).thenReturn(schemas);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.COLUMN_PRIVILEGES_SQL)).thenReturn(columns);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL)).thenReturn(sequences);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.ROUTINE_PRIVILEGES_SQL)).thenReturn(routines);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.ROLE_MEMBERSHIP_SQL)).thenReturn(memberships);
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.ROLE_FLAGS_SQL)).thenReturn(role);
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.TABLE_PRIVILEGES_SQL)).thenReturn(tables);
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.DATABASE_PRIVILEGES_SQL)).thenReturn(database);
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SCHEMA_PRIVILEGES_SQL)).thenReturn(schemas);
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.COLUMN_PRIVILEGES_SQL)).thenReturn(columns);
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.SEQUENCE_PRIVILEGES_SQL)).thenReturn(sequences);
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.ROUTINE_PRIVILEGES_SQL)).thenReturn(routines);
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.ROLE_MEMBERSHIP_SQL)).thenReturn(memberships);
         return connection;
     }
 
@@ -307,7 +307,7 @@ class ReadOnlyCredentialVerifierTest {
         Statement statement = connection.createStatement();
         // 先完成行集的嵌套 stub 再打桩 executeQuery，避免 UnfinishedStubbing
         ResultSet rows = membershipRows(roleName, elevatedFlags, tableWrite);
-        when(statement.executeQuery(PostgreSqlReadOnlyCredentialVerifier.ROLE_MEMBERSHIP_SQL))
+        when(statement.executeQuery(InfrastructurePostgreSqlReadOnlyCredentialVerifier.ROLE_MEMBERSHIP_SQL))
                 .thenReturn(rows);
         return connection;
     }

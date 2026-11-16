@@ -4,7 +4,7 @@ import io.github.dengmeiluan.infra.config.AliyunCatalogSourceRegistration;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.config.NacosCatalogSourceRegistration;
 import io.github.dengmeiluan.infra.config.SelfHostedRocketMqClusterRegistration;
-import io.github.dengmeiluan.infra.config.SelfHostedRocketMqProperties;
+import io.github.dengmeiluan.infra.config.InfrastructureSelfHostedRocketMqProperties;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
@@ -62,8 +62,8 @@ class InfrastructureResourcePolicyTest {
             new InfrastructureAccessScope(true, true);
 
     private InfrastructureModuleProperties properties;
-    private SelfHostedRocketMqProperties selfHostedProperties;
-    private SelfHostedRocketMqCredentialGuard credentialGuard;
+    private InfrastructureSelfHostedRocketMqProperties selfHostedProperties;
+    private InfrastructureSelfHostedRocketMqCredentialGuard credentialGuard;
     private InfrastructureConnectionResolver resolver;
     private InfrastructureResourcePolicy policy;
 
@@ -72,7 +72,7 @@ class InfrastructureResourcePolicyTest {
         properties = new InfrastructureModuleProperties();
         properties.getResourceCatalog().setEnabled(true);
         selfHostedProperties = validSelfHostedProperties("uat");
-        credentialGuard = new SelfHostedRocketMqCredentialGuard(selfHostedProperties);
+        credentialGuard = new InfrastructureSelfHostedRocketMqCredentialGuard(selfHostedProperties);
         resolver = mock(InfrastructureConnectionResolver.class);
         policy = new InfrastructureResourcePolicy(
                 properties, selfHostedProperties, credentialGuard);
@@ -394,7 +394,7 @@ class InfrastructureResourcePolicyTest {
                         "connection-a", "locator-source-a", "cn-test-1", "mse-a",
                         "Cluster Display", "ns-a", "Namespace A", "DATABASE_GROUP",
                         "mysql-a", "properties", "DATABASE", "MYSQL")));
-        NacosConnectionProvider provider = new NacosConnectionProvider(
+        InfrastructureNacosConnectionProvider provider = new InfrastructureNacosConnectionProvider(
                 resolver, properties, policy,
                 Clock.fixed(Instant.parse("2026-07-22T02:00:00Z"), ZoneOffset.UTC));
         List<InfrastructureAllowedLocation> before = policy.registeredLocations();
@@ -609,7 +609,7 @@ class InfrastructureResourcePolicyTest {
     @ParameterizedTest
     @MethodSource("invalidSelfHostedMutations")
     void invalidSelfHostedGuardOrRegistrationYieldsNoOfflineTuple(
-            Consumer<SelfHostedRocketMqProperties> mutation) {
+            Consumer<InfrastructureSelfHostedRocketMqProperties> mutation) {
         mutation.accept(selfHostedProperties);
 
         assertTrue(policy.registeredLocations().isEmpty());
@@ -846,7 +846,7 @@ class InfrastructureResourcePolicyTest {
         return Stream.of("dev", "qa", "uat", "prod");
     }
 
-    private static Stream<Consumer<SelfHostedRocketMqProperties>> invalidSelfHostedMutations() {
+    private static Stream<Consumer<InfrastructureSelfHostedRocketMqProperties>> invalidSelfHostedMutations() {
         return Stream.of(
                 properties -> properties.setEnabled(false),
                 properties -> properties.setUsername(" "),
@@ -933,8 +933,8 @@ class InfrastructureResourcePolicyTest {
         return registration;
     }
 
-    private static SelfHostedRocketMqProperties validSelfHostedProperties(String environment) {
-        SelfHostedRocketMqProperties result = new SelfHostedRocketMqProperties();
+    private static InfrastructureSelfHostedRocketMqProperties validSelfHostedProperties(String environment) {
+        InfrastructureSelfHostedRocketMqProperties result = new InfrastructureSelfHostedRocketMqProperties();
         result.setEnabled(true);
         result.setUsername("synthetic-readonly-user");
         result.setPassword("synthetic-readonly-password");

@@ -105,9 +105,9 @@ class InfrastructureProductCapabilityRegistryTest {
         // evaluator lands, only SQL_CATALOG descriptors may ever reach a proof
         // evaluator, so ACL_METADATA/UNVERIFIABLE products can never produce a
         // PROVEN_* fact through the SQL catalog evaluator.
-        io.github.dengmeiluan.infra.security.SqlCatalogPermissionProofEvaluator
+        io.github.dengmeiluan.infra.security.InfrastructureSqlCatalogPermissionProofEvaluator
                 sqlCatalogEvaluator =
-                new io.github.dengmeiluan.infra.security.SqlCatalogPermissionProofEvaluator(
+                new io.github.dengmeiluan.infra.security.InfrastructureSqlCatalogPermissionProofEvaluator(
                         java.time.Duration.ofHours(24));
         for (String key : registry.productKeys()) {
             InfrastructureProductDescriptor descriptor = registry.describe(key);

@@ -17,7 +17,7 @@ import io.github.dengmeiluan.infra.model.SecretState;
 import io.github.dengmeiluan.infra.parser.ConnectionDisplayName;
 import io.github.dengmeiluan.infra.parser.InfrastructureConnectionParseException;
 import io.github.dengmeiluan.infra.model.SourceLocator;
-import io.github.dengmeiluan.infra.security.PermissionProofService;
+import io.github.dengmeiluan.infra.security.InfrastructurePermissionProofService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionScopeSummaryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO.ConnectionFacets;
@@ -105,7 +105,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
     private final InfrastructureConnectionCapabilityClassifier capabilityClassifier;
     private final InfrastructureVerificationAuditService verificationAuditService;
     private final InfrastructureConnectionSnapshotStore snapshotStore;
-    private final PermissionProofService permissionProofService;
+    private final InfrastructurePermissionProofService permissionProofService;
     private final InfrastructureConnectionAuditService connectionAuditService;
     private final InfrastructureSecurityContext securityContext;
     /**
@@ -135,7 +135,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                                                InfrastructureConnectionCapabilityClassifier capabilityClassifier,
                                                InfrastructureVerificationAuditService verificationAuditService,
                                                InfrastructureConnectionSnapshotStore snapshotStore,
-                                               PermissionProofService permissionProofService,
+                                               InfrastructurePermissionProofService permissionProofService,
                                                InfrastructureConnectionAuditService connectionAuditService,
                                                InfrastructureSecurityContext securityContext,
                                                InfrastructureConnectionSearchDocMapper connDocMapper,
@@ -168,7 +168,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                                                InfrastructureConnectionCapabilityClassifier capabilityClassifier,
                                                InfrastructureVerificationAuditService verificationAuditService,
                                                InfrastructureConnectionSnapshotStore snapshotStore,
-                                               PermissionProofService permissionProofService) {
+                                               InfrastructurePermissionProofService permissionProofService) {
         // 便捷构造器无投影依赖（connDocMapper/codec=null）：list/refresh 由
         // requireConnDocMapper/requireCodec 运行期守卫显式拒绝，其余能力不受影响。
         // 末位 resourceCountService=null：无计数不是拒绝的理由，装配层静默留空。
@@ -835,7 +835,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         }
         if ("READ_ONLY_PREFIX".equals(resolved.getSafeFields().get("credentialMode"))) {
             return PermissionProofFact.unproven(
-                    PermissionProofService.REASON_PROOF_LEGACY_UNATTRIBUTABLE);
+                    InfrastructurePermissionProofService.REASON_PROOF_LEGACY_UNATTRIBUTABLE);
         }
         return proof;
     }

@@ -19,7 +19,7 @@ import io.github.dengmeiluan.infra.model.PermissionProofFact;
 import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
 import io.github.dengmeiluan.infra.model.SecretState;
 import io.github.dengmeiluan.infra.model.SourceLocator;
-import io.github.dengmeiluan.infra.security.PermissionProofService;
+import io.github.dengmeiluan.infra.security.InfrastructurePermissionProofService;
 import io.github.dengmeiluan.infra.parser.DatabaseConnectionParser;
 import io.github.dengmeiluan.infra.parser.ElasticsearchConnectionParser;
 import io.github.dengmeiluan.infra.parser.InfrastructureConnectionParserRegistry;
@@ -2076,7 +2076,7 @@ class InfrastructureConnectionServiceImplTest {
 
     @Test
     void productionRevealAndCopyAllowedForReadOnlyAnnotatedWithoutProof() {
-        PermissionProofService proofService = mock(PermissionProofService.class);
+        InfrastructurePermissionProofService proofService = mock(InfrastructurePermissionProofService.class);
         when(proofService.currentProof(eq("connection-prod-proof"), eq("PROD"),
                 eq("synthetic-user"), any(Instant.class)))
                 .thenReturn(PermissionProofFact.unproven("PROOF_NOT_ATTEMPTED"));
@@ -2091,7 +2091,7 @@ class InfrastructureConnectionServiceImplTest {
 
     @Test
     void productionRevealAndCopyFailClosedWhenProvenReadWriteDespiteReadOnlyAnnotation() {
-        PermissionProofService proofService = mock(PermissionProofService.class);
+        InfrastructurePermissionProofService proofService = mock(InfrastructurePermissionProofService.class);
         // 红线（20260921 裁决收窄后）：账号归属清晰、且归属=当前账号的写证明
         // 压过只读标注，交付仍拒。遗留无归属写证明的解锁由下两个用例锁定。
         when(proofService.currentProof(eq("connection-prod-proof"), eq("PROD"),
@@ -2115,7 +2115,7 @@ class InfrastructureConnectionServiceImplTest {
 
     @Test
     void productionRevealSucceedsWithFreshObserveOnlyProofAndClassifierSeesStoredProof() {
-        PermissionProofService proofService = mock(PermissionProofService.class);
+        InfrastructurePermissionProofService proofService = mock(InfrastructurePermissionProofService.class);
         when(proofService.currentProof(eq("connection-prod-proof"), eq("PROD"),
                 eq("synthetic-user"), any(Instant.class)))
                 .thenReturn(PermissionProofFact.provenObserveOnly(
@@ -2143,7 +2143,7 @@ class InfrastructureConnectionServiceImplTest {
      */
     @Test
     void legacyReadWriteProofWithoutPrincipalFailsClosedToUnprovenForReadOnlyAnnotated() {
-        PermissionProofService proofService = mock(PermissionProofService.class);
+        InfrastructurePermissionProofService proofService = mock(InfrastructurePermissionProofService.class);
         // 遗留行：PROVEN_READ_WRITE 且 principal 为空（工厂默认即遗留形态）
         when(proofService.currentProof(eq("connection-prod-proof"), eq("PROD"),
                 eq("synthetic-user"), any(Instant.class)))
@@ -2164,7 +2164,7 @@ class InfrastructureConnectionServiceImplTest {
     void legacyReadWriteProofUnlocksReadOnlyAnnotatedDeliveryAfterDegrade() {
         // 遗留降级后的交付通道同步解锁：分类层 ANNOTATED 之外，显示/复制只读
         // 制品也不再被残留写证明拒绝——这是 15 条误拦连接的最终解锁面。
-        PermissionProofService proofService = mock(PermissionProofService.class);
+        InfrastructurePermissionProofService proofService = mock(InfrastructurePermissionProofService.class);
         when(proofService.currentProof(eq("connection-prod-proof"), eq("PROD"),
                 eq("synthetic-user"), any(Instant.class)))
                 .thenReturn(PermissionProofFact.provenReadWrite(
@@ -2182,7 +2182,7 @@ class InfrastructureConnectionServiceImplTest {
     @Test
     void attributedReadWriteProofWithMatchingPrincipalStillBlocksClassifierHandoff() {
         // 红线保持：账号归属清晰的新写证明不因遗留降级被误伤，分类层仍阻断。
-        PermissionProofService proofService = mock(PermissionProofService.class);
+        InfrastructurePermissionProofService proofService = mock(InfrastructurePermissionProofService.class);
         when(proofService.currentProof(eq("connection-prod-proof"), eq("PROD"),
                 eq("synthetic-user"), any(Instant.class)))
                 .thenReturn(PermissionProofFact.withPrincipal(
@@ -2200,7 +2200,7 @@ class InfrastructureConnectionServiceImplTest {
 
     @Test
     void revealHandoffDecisionsWriteAllowAndDenyAuditRowsWithoutSecretBodies() {
-        PermissionProofService proofService = mock(PermissionProofService.class);
+        InfrastructurePermissionProofService proofService = mock(InfrastructurePermissionProofService.class);
         // deny 腿=账号归属清晰的写证明（红线仍在）；allow 腿=无证明的只读标注直通。
         when(proofService.currentProof(eq("connection-prod-proof"), eq("PROD"),
                 eq("synthetic-user"), any(Instant.class)))
@@ -2238,12 +2238,12 @@ class InfrastructureConnectionServiceImplTest {
     }
 
     private InfrastructureConnectionServiceImpl productionProofService(
-            PermissionProofService proofService) {
+            InfrastructurePermissionProofService proofService) {
         return productionProofService(proofService, null);
     }
 
     private InfrastructureConnectionServiceImpl productionProofService(
-            PermissionProofService proofService,
+            InfrastructurePermissionProofService proofService,
             InfrastructureConnectionAuditService connectionAuditService) {
         InfrastructureModuleProperties properties = new InfrastructureModuleProperties();
         properties.setEnabled(true);

@@ -3,7 +3,7 @@ package io.github.dengmeiluan.infra.tools;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.ConfigDocumentDecoder;
-import io.github.dengmeiluan.infra.core.DefaultNacosDataPlaneClient;
+import io.github.dengmeiluan.infra.core.DefaultInfrastructureNacosDataPlaneClient;
 import io.github.dengmeiluan.infra.core.InfrastructureSecretClassifier;
 import io.github.dengmeiluan.infra.core.InfrastructureTypeDetector;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
@@ -46,7 +46,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * 连接中心全量连接文件校准——真实内容落盘 + 机器判定工具（20260921）。
  * ⚠仅手工触发：必须设置 CONN_CALIB_DUMP_DIR 才运行（否则跳过，全量套件零网络）。
  * 数据源=生产 Nacos 数据面（qa2/uat2/prd 三个已启用实例），链路与生产完全同源：
- * DefaultNacosDataPlaneClient（RAM 签名）→ ConfigDocumentDecoder →
+ * DefaultInfrastructureNacosDataPlaneClient（RAM 签名）→ ConfigDocumentDecoder →
  * InfrastructureTypeDetector → 八解析器注册表（含 scopedValues 前缀剥离语义）。
  * 产出：
  * ①{dumpDir}/dump/{env}__{ns}__{dataId}——真实配置文件原文（含密码，仅供本地
@@ -86,7 +86,7 @@ class ConnectionInventoryDumpTool {
         properties.setNacosDataPlaneInstances(instances);
 
         InfrastructureAliyunCredentialProvider provider = provider(env);
-        DefaultNacosDataPlaneClient client = new DefaultNacosDataPlaneClient(
+        DefaultInfrastructureNacosDataPlaneClient client = new DefaultInfrastructureNacosDataPlaneClient(
                 properties, provider);
         ConfigDocumentDecoder decoder = new ConfigDocumentDecoder();
         InfrastructureTypeDetector detector = new InfrastructureTypeDetector();

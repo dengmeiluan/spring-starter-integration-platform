@@ -595,7 +595,7 @@ class InfrastructureResourceCatalogServiceImplTest {
         when(catalogMapper.selectActiveKeysBySourceKey(
                 InfrastructureCatalogOrigin.REAL, source.getSourceKey()))
                 .thenReturn(keys("resource-missing"));
-        LogicalGroupMaintenanceService maintenance = mock(LogicalGroupMaintenanceService.class);
+        InfrastructureLogicalGroupMaintenanceService maintenance = mock(InfrastructureLogicalGroupMaintenanceService.class);
         service = new InfrastructureResourceCatalogServiceImpl(
                 catalogMapper, scanStateMapper, identityValidator, safeValidator,
                 keyFactory, objectMapper, runtime, maintenance);
@@ -616,7 +616,7 @@ class InfrastructureResourceCatalogServiceImplTest {
         ScannedInfrastructureResource seen = resource(
                 InfrastructureResourceType.INSTANCE, "seen-instance", "");
         when(keyFactory.resourceKey(source, seen)).thenReturn("resource-seen");
-        LogicalGroupMaintenanceService maintenance = mock(LogicalGroupMaintenanceService.class);
+        InfrastructureLogicalGroupMaintenanceService maintenance = mock(InfrastructureLogicalGroupMaintenanceService.class);
         service = new InfrastructureResourceCatalogServiceImpl(
                 catalogMapper, scanStateMapper, identityValidator, safeValidator,
                 keyFactory, objectMapper, runtime, maintenance);
@@ -633,7 +633,7 @@ class InfrastructureResourceCatalogServiceImplTest {
 
     @Test
     void failedReconcileSkipsLogicalGroupMaintenance() {
-        LogicalGroupMaintenanceService maintenance = mock(LogicalGroupMaintenanceService.class);
+        InfrastructureLogicalGroupMaintenanceService maintenance = mock(InfrastructureLogicalGroupMaintenanceService.class);
         service = new InfrastructureResourceCatalogServiceImpl(
                 catalogMapper, scanStateMapper, identityValidator, safeValidator,
                 keyFactory, objectMapper, runtime, maintenance);

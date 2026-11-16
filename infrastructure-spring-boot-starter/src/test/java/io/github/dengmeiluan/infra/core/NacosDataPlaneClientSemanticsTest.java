@@ -80,7 +80,7 @@ class NacosDataPlaneClientSemanticsTest {
     }
 
     /** 记录「实际发出去的检索词」，其余全部走真实实现。 */
-    private static final class RecordingClient extends DefaultNacosDataPlaneClient {
+    private static final class RecordingClient extends DefaultInfrastructureNacosDataPlaneClient {
 
         private String lastPattern;
 

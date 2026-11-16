@@ -18,8 +18,8 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureResourceCatalogService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceLocatorServiceImpl;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanCoordinator;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceScannerRegistry;
-import io.github.dengmeiluan.infra.link.AliyunConsoleLinkBuilder;
-import io.github.dengmeiluan.infra.link.SelfHostedConsoleLinkBuilder;
+import io.github.dengmeiluan.infra.link.InfrastructureAliyunConsoleLinkBuilder;
+import io.github.dengmeiluan.infra.link.InfrastructureSelfHostedConsoleLinkBuilder;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProviderRegistry;
 import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsAggregateVO;
@@ -86,9 +86,9 @@ class InfrastructureResourceCatalogStatsServiceTest {
     @Mock
     private InfrastructureResourceCatalogService catalogService;
     @Mock
-    private AliyunConsoleLinkBuilder aliyunLinkBuilder;
+    private InfrastructureAliyunConsoleLinkBuilder aliyunLinkBuilder;
     @Mock
-    private SelfHostedConsoleLinkBuilder selfHostedLinkBuilder;
+    private InfrastructureSelfHostedConsoleLinkBuilder selfHostedLinkBuilder;
     @Mock
     private InfrastructureResourceSearchDocMapper docMapper;
 

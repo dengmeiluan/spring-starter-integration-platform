@@ -16,7 +16,7 @@ import java.util.List;
  * 事实表→检索投影同事务维护（规格 D2）：reconcile 落 infra_resource_logical_group
  * 的同一事务内整行重写 infra_resource_search_doc。调用方必须已在写事实表的同一事务内
  * （REQUIRED 加入外务），禁止 REQUIRES_NEW——投影漂移的根源就是脱离事实事务；
- * 未覆盖的漂移由启动对账（LogicalGroupBootstrapChecker 行数判异→删后全量重灌）兜底。
+ * 未覆盖的漂移由启动对账（InfrastructureLogicalGroupBootstrapChecker 行数判异→删后全量重灌）兜底。
  *
  * <p>拼接口径（search_text/display_name/environments）与 V5 存量初始化
  * （infra-schema-pg/V5__search_doc_projection.sql 的 concat_ws/coalesce/string_to_array）
@@ -30,7 +30,7 @@ import java.util.List;
 @Component
 public class InfraSearchDocMaintainer {
 
-    /** 单批 upsert 行数（对齐 LogicalGroupMaintenanceService.IDENTITY_BATCH 的 IN 上限保护）。 */
+    /** 单批 upsert 行数（对齐 InfrastructureLogicalGroupMaintenanceService.IDENTITY_BATCH 的 IN 上限保护）。 */
     static final int UPSERT_BATCH = 500;
 
     private final InfrastructureResourceSearchDocMapper docMapper;

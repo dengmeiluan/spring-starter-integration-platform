@@ -293,7 +293,7 @@ HTTP 请求拦截器（`console/src/api/request.ts`，加 `Authorization: Bearer
 | `infrastructure.audit.hmac-key` | 空 | 审计摘要 HMAC 键（`InfrastructureAuditProperties`，toString 不回显密钥） |
 | `infrastructure.credential-domains.test.*` / `infrastructure.credential-domains.prod.*` | 未配置 | 阿里云凭据域（`enabled` / `access-key-id` / `access-key-secret`），`InfrastructureAliyunCredentialProperties` |
 | `infrastructure.self-hosted-rocket-mq.*` | `enabled=false` | 自建 RocketMQ 集群登记（`username` / `password` / `clusters`），`SelfHostedRocketMqProperties` |
-| `infrastructure.proof-ttl-hours` | `24` | 权限证明 TTL（`@Value` 占位，`SqlCatalogPermissionProofEvaluator`） |
+| `infrastructure.proof-ttl-hours` | `24` | 权限证明 TTL（`@Value` 占位，`InfrastructureSqlCatalogPermissionProofEvaluator`） |
 
 ### 服务配置中心（Nacos 配置文件浏览）
 

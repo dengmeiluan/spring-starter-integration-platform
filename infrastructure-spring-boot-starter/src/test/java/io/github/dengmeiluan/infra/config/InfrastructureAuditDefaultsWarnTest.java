@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * F2 审计 no-op 静默防护：宿主未提供审计 SPI 而走默认 no-op 注册分支时，启动期
  * 必须各打一行 WARN（审计事件被丢弃是 SAFE-12 合规风险，不得静默）；宿主提供
  * 实现时一行都不打。日志捕获用仓内既有 ListAppender 基建
- * （同 SelfHostedRocketMqCredentialGuardTest），切片配方同
+ * （同 InfrastructureSelfHostedRocketMqCredentialGuardTest），切片配方同
  * InfrastructureAutoConfigurationOrderingTest（关注点非迁移，显式关闭 Flyway）。
  */
 class InfrastructureAuditDefaultsWarnTest {

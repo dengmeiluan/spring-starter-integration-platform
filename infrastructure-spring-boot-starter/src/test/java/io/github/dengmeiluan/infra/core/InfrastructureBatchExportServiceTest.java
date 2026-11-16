@@ -21,7 +21,7 @@ import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
 import io.github.dengmeiluan.infra.model.SecretState;
 import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.registry.InfrastructureProductCapabilityRegistry;
-import io.github.dengmeiluan.infra.security.PermissionProofService;
+import io.github.dengmeiluan.infra.security.InfrastructurePermissionProofService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureExportFormatRiskVO;
@@ -87,7 +87,7 @@ class InfrastructureBatchExportServiceTest {
     private InfrastructureExportConfirmationService confirmationService;
     private InfrastructureConnectionAuditService auditService;
     private InfrastructureAuditLogger auditLogger;
-    private PermissionProofService proofService;
+    private InfrastructurePermissionProofService proofService;
     private InfrastructureBatchExportService exportService;
 
     @BeforeEach
@@ -96,7 +96,7 @@ class InfrastructureBatchExportServiceTest {
         connectionService = mock(InfrastructureConnectionService.class);
         resolver = new RecordingResolver();
         confirmationService = mock(InfrastructureExportConfirmationService.class);
-        proofService = mock(PermissionProofService.class);
+        proofService = mock(InfrastructurePermissionProofService.class);
         auditLogger = mock(InfrastructureAuditLogger.class);
         auditService = new InfrastructureConnectionAuditService(auditLogger,
                 mock(InfrastructureAuditEnrichment.class));

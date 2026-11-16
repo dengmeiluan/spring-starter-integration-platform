@@ -1,0 +1,627 @@
+package io.github.dengmeiluan.infra.scanner;
+
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
+import io.github.dengmeiluan.infra.core.RabbitMqCatalogDataPlane;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceIdentityValidator;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceKeyFactory;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureScanBatch;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
+import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationStatus;
+import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
+import io.github.dengmeiluan.infra.catalog.InfrastructureVerifyScope;
+import io.github.dengmeiluan.infra.catalog.SafeResourceAttributeValidator;
+import io.github.dengmeiluan.infra.catalog.ScannedInfrastructureResource;
+import io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway;
+import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
+import io.github.dengmeiluan.infra.provider.model.CloudInfrastructureInstance;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Closed, read-only RabbitMQ resource scanner.
+ *
+ * <p>Instance metadata is always derived from the {@link InfrastructureSource} so a
+ * connection-backed RabbitMQ source is immediately searchable without any data plane
+ * access. QUEUE/EXCHANGE enumeration uses the read-only RabbitMQ management HTTP API
+ * through {@link RabbitMqCatalogDataPlane} for NACOS sources in test environments;
+ * ALIYUN sources still fail closed until a cloud queue API lands.</p>
+ */
+@Component
+public class InfrastructureRabbitMqResourceScanner implements InfrastructureResourceScanner {
+    private static final Logger log = LoggerFactory.getLogger(InfrastructureRabbitMqResourceScanner.class);
+    private static final Set<InfrastructureResourceType> RESOURCE_TYPES =
+            Collections.unmodifiableSet(EnumSet.of(
+                    InfrastructureResourceType.INSTANCE,
+                    InfrastructureResourceType.QUEUE,
+                    InfrastructureResourceType.EXCHANGE));
+
+    private static final int DEFAULT_MANAGEMENT_PORT = 15672;
+    private static final int TLS_MANAGEMENT_PORT = 15671;
+
+    private final AliyunCloudInventoryGateway cloudGateway;
+    private final InfrastructureResourcePolicy policy;
+    private final InfrastructureConnectionResolver resolver;
+    private final RabbitMqCatalogDataPlane dataPlane;
+    private final InfrastructureModuleProperties properties;
+    private final InfrastructureResourceIdentityValidator identityValidator =
+            new InfrastructureResourceIdentityValidator();
+    private final InfrastructureResourceKeyFactory keyFactory =
+            new InfrastructureResourceKeyFactory();
+    private final SafeResourceAttributeValidator attributeValidator =
+            new SafeResourceAttributeValidator();
+
+    public InfrastructureRabbitMqResourceScanner(
+            AliyunCloudInventoryGateway cloudGateway,
+            InfrastructureResourcePolicy policy,
+            InfrastructureConnectionResolver resolver,
+            RabbitMqCatalogDataPlane dataPlane,
+            InfrastructureModuleProperties properties) {
+        if (cloudGateway == null || policy == null || resolver == null
+                || dataPlane == null || properties == null) {
+            throw new IllegalArgumentException("RabbitMQ scanner dependencies are required");
+        }
+        this.cloudGateway = cloudGateway;
+        this.policy = policy;
+        this.resolver = resolver;
+        this.dataPlane = dataPlane;
+        this.properties = properties;
+    }
+
+    @Override
+    public Set<InfrastructureProductType> productTypes() {
+        return Collections.singleton(InfrastructureProductType.RABBITMQ);
+    }
+
+    @Override
+    public InfrastructureScanBatch scan(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requestedResourceTypes) {
+        Instant started = Instant.now();
+        log.info("[RABBITMQ-SCAN] scan called sourceKey={} provider={} env={} requested={} source={}",
+                source == null ? "null" : source.getSourceKey(),
+                source == null ? "null" : source.getProviderType(),
+                source == null ? "null" : source.getEnvironment(),
+                requestedResourceTypes, source);
+        try {
+            return scanInternal(source, requestedResourceTypes, started);
+        } catch (RuntimeException exception) {
+            log.error("[RABBITMQ-SCAN] scan failed sourceKey={} type={} msg={}",
+                    source == null ? "null" : source.getSourceKey(),
+                    exception.getClass().getSimpleName(), exception.getMessage(), exception);
+            throw exception;
+        }
+    }
+
+    private InfrastructureScanBatch scanInternal(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requestedResourceTypes,
+            Instant started) {
+        Set<InfrastructureResourceType> requested =
+                validateRequested(source, requestedResourceTypes);
+        InfrastructureCatalogErrorCode policyError = scheduledPolicyError(source, requested);
+        if (policyError != null) {
+            return InfrastructureScanBatch.failed(policyError, started);
+        }
+        if (source.getProviderType() != InfrastructureProviderType.ALIYUN
+                && source.getProviderType() != InfrastructureProviderType.NACOS) {
+            return InfrastructureScanBatch.failed(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
+        }
+
+        List<ScannedInfrastructureResource> resources = new ArrayList<>();
+        Set<String> identities = new LinkedHashSet<>();
+        append(resources, identities, instance(source));
+        Set<InfrastructureResourceType> deep = EnumSet.copyOf(requested);
+        deep.remove(InfrastructureResourceType.INSTANCE);
+        if (deep.isEmpty()) {
+            return success(resources, started);
+        }
+        // NACOS: enumerate QUEUE/EXCHANGE through the read-only management API
+        // (test environments only; production keeps instance-only observation).
+        if (source.getProviderType() == InfrastructureProviderType.NACOS) {
+            return nacosDeepScan(resources, identities, source, deep, started);
+        }
+        // ALIYUN: the typed gateway exposes no RabbitMQ queue/exchange methods yet.
+        // Fail closed with an explicit code instead of inventing an API; wire
+        // cloudGateway.listRabbitQueues(...)/listRabbitExchanges(...) here when they land.
+        return partial(resources, InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
+    }
+
+    private InfrastructureScanBatch nacosDeepScan(
+            List<ScannedInfrastructureResource> resources,
+            Set<String> identities,
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> deep,
+            Instant started) {
+        if (!isTestEnvironment(source.getEnvironment())
+                || source.getConnectionLocator() == null) {
+            log.warn("[RABBITMQ-DEEP-SCAN] skipped sourceKey={} environment={} locator={}",
+                    source.getSourceKey(), source.getEnvironment(),
+                    source.getConnectionLocator() == null);
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_DISABLED, started);
+        }
+        InfrastructureCatalogErrorCode error;
+        try {
+            error = resolver.withResolvedConnection(
+                    source.getConnectionLocator(), connection -> {
+                        if (connection == null) {
+                            log.warn("[RABBITMQ-DEEP-SCAN] resolved connection is NULL sourceKey={}",
+                                    source.getSourceKey());
+                            return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
+                        }
+                        Map<String, String> fields = connection.getSafeFields();
+                        String host = fields.get("host");
+                        String port = fields.get("port");
+                        if (!hasText(host) || !digitsOnly(port)) {
+                            log.warn("[RABBITMQ-DEEP-SCAN] host/port unavailable sourceKey={} fields={}",
+                                    source.getSourceKey(), fields.keySet());
+                            return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
+                        }
+                        boolean ssl = "true".equalsIgnoreCase(fields.get("ssl"));
+                        String managementBase = managementBaseUri(host, port, ssl);
+                        if (managementBase == null) {
+                            log.warn("[RABBITMQ-DEEP-SCAN] management base unavailable host={} port={}",
+                                    host, port);
+                            return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
+                        }
+                        if (isTencentTdmq(host)) {
+                            log.info("[RABBITMQ-DEEP-SCAN] Tencent TDMQ host has no standard "
+                                    + "RabbitMQ management API, keeping instance-only sourceKey={}",
+                                    source.getSourceKey());
+                            return InfrastructureCatalogErrorCode.SOURCE_DISABLED;
+                        }
+                        String virtualHost = fields.get("virtualHost");
+                        String username = fields.get("username");
+                        char[] password = connection.supportsReveal("password")
+                                ? connection.reveal("password").toCharArray()
+                                : new char[0];
+                        log.info("[RABBITMQ-DEEP-SCAN] starting enumeration sourceKey={} base={} "
+                                        + "username={} vhost={} deep={} passwordPresent={}",
+                                source.getSourceKey(), managementBase, username,
+                                virtualHost, deep, password.length > 0);
+                        try {
+                            int timeout = properties.getVerification()
+                                    .getOperationTimeoutSeconds();
+                            if (deep.contains(InfrastructureResourceType.QUEUE)) {
+                                List<String> queues = dataPlane.listQueues(
+                                        managementBase, virtualHost,
+                                        username, password, timeout);
+                                log.info("[RABBITMQ-DEEP-SCAN] queues={} sourceKey={}",
+                                        queues == null ? "null" : queues.size(),
+                                        source.getSourceKey());
+                                appendStrings(resources, identities,
+                                        InfrastructureResourceType.QUEUE, queues);
+                            }
+                            if (deep.contains(InfrastructureResourceType.EXCHANGE)) {
+                                List<String> exchanges = dataPlane.listExchanges(
+                                        managementBase, virtualHost,
+                                        username, password, timeout);
+                                log.info("[RABBITMQ-DEEP-SCAN] exchanges={} sourceKey={}",
+                                        exchanges == null ? "null" : exchanges.size(),
+                                        source.getSourceKey());
+                                appendStrings(resources, identities,
+                                        InfrastructureResourceType.EXCHANGE, exchanges);
+                            }
+                            return null;
+                        } finally {
+                            Arrays.fill(password, '\0');
+                        }
+                    });
+        } catch (InfrastructureCatalogException exception) {
+            // 2026-09-18 降噪批（与 DB scanner 同口径）：不可达/枚举失败是运行态，
+            // 降 WARN 不进 ERROR 告警面板。
+            log.warn("[RABBITMQ-DEEP-SCAN] catalog exception sourceKey={} code={} msg={}",
+                    source.getSourceKey(), exception.getErrorCode(),
+                    exception.getMessage(), exception);
+            return partial(resources, sourceErrorCode(exception.getErrorCode()), started);
+        } catch (RuntimeException exception) {
+            log.error("[RABBITMQ-DEEP-SCAN] runtime exception sourceKey={} type={} msg={}",
+                    source.getSourceKey(), exception.getClass().getSimpleName(),
+                    exception.getMessage(), exception);
+            return partial(resources, InfrastructureCatalogErrorCode.SOURCE_PARTIAL, started);
+        }
+        log.info("[RABBITMQ-DEEP-SCAN] finished sourceKey={} error={} resourceCount={}",
+                source.getSourceKey(), error, resources.size());
+        return error == null ? success(resources, started)
+                : partial(resources, error, started);
+    }
+
+    private static String managementBaseUri(String host, String port, boolean ssl) {
+        int amqpPort;
+        try {
+            amqpPort = Integer.parseInt(port);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+        if (amqpPort < 1 || amqpPort > 65_535) {
+            return null;
+        }
+        int managementPort = ssl ? TLS_MANAGEMENT_PORT : DEFAULT_MANAGEMENT_PORT;
+        return (ssl ? "https" : "http") + "://" + host + ":" + managementPort;
+    }
+
+    /**
+     * Tencent TDMQ instances advertise RabbitMQ-compatible AMQP endpoints but do
+     * not expose the standard management HTTP API ({@code /api/queues}). Deep
+     * enumeration would hang against the conventional 15672/15671 port, so those
+     * sources stay instance-only instead of pretending to fail closed after a
+     * connection timeout.
+     */
+    private static boolean isTencentTdmq(String host) {
+        if (host == null || host.trim().isEmpty()) {
+            return false;
+        }
+        String value = host.trim().toLowerCase(Locale.ROOT);
+        return value.contains(".amqp.tencenttdmq.com")
+                || value.startsWith("amqp-")
+                || value.startsWith("amqps-");
+    }
+
+    private void appendStrings(
+            List<ScannedInfrastructureResource> resources,
+            Set<String> identities,
+            InfrastructureResourceType type,
+            List<String> values) {
+        if (values == null) {
+            throw sourcePartial();
+        }
+        for (String value : values) {
+            if (value == null || value.trim().isEmpty()) {
+                continue;
+            }
+            ScannedInfrastructureResource resource = ScannedInfrastructureResource.builder()
+                    .resourceType(type)
+                    .resourceName(value)
+                    .parentPath(null)
+                    .safeAttributes(attributeValidator.validate(
+                            InfrastructureProductType.RABBITMQ, type,
+                            Collections.emptyMap()))
+                    .build();
+            identityValidator.validateResource(resource);
+            append(resources, identities, resource);
+        }
+    }
+
+    private static boolean isTestEnvironment(String value) {
+        // 政策修订（2026-08-21 产品 owner 确认）：生产环境带写权限的连接允许
+        // 元数据扫描（资源定位/生成）——本扫描器对源只发元数据读（listTopics/
+        // describeTopics 等），结构性无写。prod 与 dev/qa/uat 同等放行。
+        if (!hasText(value)) {
+            return false;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        return "DEV".equals(normalized) || "QA".equals(normalized)
+                || "UAT".equals(normalized) || "PROD".equals(normalized);
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
+    private static boolean digitsOnly(String value) {
+        return hasText(value) && value.matches("[0-9]{1,5}");
+    }
+
+    @Override
+    public InfrastructureVerificationResult verify(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            InfrastructureVerifyScope scope) {
+        Instant started = Instant.now();
+        validateTarget(source, target, scope);
+        if (scope == InfrastructureVerifyScope.ALL_LOCATIONS) {
+            throw invalidRequest();
+        }
+        InfrastructureCatalogErrorCode policyError = scheduledPolicyError(
+                source, Collections.singleton(target.getResourceType()));
+        if (policyError != null) {
+            return result(source, target, InfrastructureVerificationStatus.FAILED,
+                    policyError, null, started);
+        }
+        if (source.getProviderType() == InfrastructureProviderType.NACOS) {
+            return verifyNacosNamed(source, target, started);
+        }
+        if (source.getProviderType() != InfrastructureProviderType.ALIYUN) {
+            return result(source, target, InfrastructureVerificationStatus.FAILED,
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED, null, started);
+        }
+
+        try {
+            if (target.getResourceType() == InfrastructureResourceType.INSTANCE) {
+                return verifyInstance(source, target, started);
+            }
+            // No RabbitMQ queue/exchange lookup exists on the gateway yet; fail closed
+            // rather than returning NOT_FOUND for resources we could never see.
+            return result(source, target, InfrastructureVerificationStatus.FAILED,
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED, null, started);
+        } catch (InfrastructureCatalogException exception) {
+            return result(source, target, InfrastructureVerificationStatus.PARTIAL,
+                    sourceErrorCode(exception.getErrorCode()), null, started);
+        } catch (RuntimeException exception) {
+            return result(source, target, InfrastructureVerificationStatus.PARTIAL,
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL, null, started);
+        }
+    }
+
+    private InfrastructureVerificationResult verifyNacosNamed(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Instant started) {
+        if (!isTestEnvironment(source.getEnvironment())
+                || source.getConnectionLocator() == null) {
+            return result(source, target, InfrastructureVerificationStatus.FAILED,
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED, null, started);
+        }
+        try {
+            Boolean found = resolver.withResolvedConnection(
+                    source.getConnectionLocator(), connection -> {
+                        if (connection == null) {
+                            throw new InfrastructureCatalogException(
+                                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+                        }
+                        Map<String, String> fields = connection.getSafeFields();
+                        String host = fields.get("host");
+                        String port = fields.get("port");
+                        if (!hasText(host) || !digitsOnly(port)) {
+                            throw new InfrastructureCatalogException(
+                                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+                        }
+                        boolean ssl = "true".equalsIgnoreCase(fields.get("ssl"));
+                        String managementBase = managementBaseUri(host, port, ssl);
+                        if (managementBase == null) {
+                            throw new InfrastructureCatalogException(
+                                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+                        }
+                        String virtualHost = fields.get("virtualHost");
+                        String username = fields.get("username");
+                        char[] password = connection.supportsReveal("password")
+                                ? connection.reveal("password").toCharArray()
+                                : new char[0];
+                        try {
+                            int timeout = properties.getVerification()
+                                    .getOperationTimeoutSeconds();
+                            if (target.getResourceType() == InfrastructureResourceType.QUEUE) {
+                                return dataPlane.listQueues(managementBase, virtualHost,
+                                        username, password, timeout)
+                                        .contains(target.getResourceName());
+                            }
+                            if (target.getResourceType() == InfrastructureResourceType.EXCHANGE) {
+                                return dataPlane.listExchanges(managementBase, virtualHost,
+                                        username, password, timeout)
+                                        .contains(target.getResourceName());
+                            }
+                            return Boolean.FALSE;
+                        } finally {
+                            Arrays.fill(password, '\0');
+                        }
+                    });
+            if (Boolean.TRUE.equals(found)) {
+                ScannedInfrastructureResource resource = namedResource(
+                        target.getResourceType(), target.getResourceName());
+                return result(source, target, InfrastructureVerificationStatus.FOUND,
+                        null, resource, started);
+            }
+            return result(source, target, InfrastructureVerificationStatus.NOT_FOUND,
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND, null, started);
+        } catch (InfrastructureCatalogException exception) {
+            return result(source, target, InfrastructureVerificationStatus.FAILED,
+                    sourceErrorCode(exception.getErrorCode()), null, started);
+        } catch (RuntimeException exception) {
+            return result(source, target, InfrastructureVerificationStatus.PARTIAL,
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL, null, started);
+        }
+    }
+
+    private ScannedInfrastructureResource namedResource(
+            InfrastructureResourceType type, String name) {
+        ScannedInfrastructureResource resource = ScannedInfrastructureResource.builder()
+                .resourceType(type)
+                .resourceName(name)
+                .parentPath(null)
+                .safeAttributes(attributeValidator.validate(
+                        InfrastructureProductType.RABBITMQ, type, Collections.emptyMap()))
+                .build();
+        identityValidator.validateResource(resource);
+        return resource;
+    }
+
+    private InfrastructureVerificationResult verifyInstance(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Instant started) {
+        Optional<CloudInfrastructureInstance> found = cloudGateway.findInstance(
+                source.getEnvironment(), source.getRegionId(),
+                InfrastructureProductType.RABBITMQ, source.getInstanceId());
+        if (found == null) {
+            throw sourcePartial();
+        }
+        if (!found.isPresent()) {
+            return result(source, target, InfrastructureVerificationStatus.NOT_FOUND,
+                    InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND, null, started);
+        }
+        if (!source.getInstanceId().equals(found.get().getInstanceId())) {
+            throw sourcePartial();
+        }
+        ScannedInfrastructureResource resource = instance(source);
+        return resourceMatches(target, source, resource)
+                ? result(source, target, InfrastructureVerificationStatus.FOUND,
+                null, resource, started)
+                : result(source, target, InfrastructureVerificationStatus.NOT_FOUND,
+                InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND, null, started);
+    }
+
+    private Set<InfrastructureResourceType> validateRequested(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requested) {
+        validateSource(source);
+        if (requested == null || requested.isEmpty() || requested.contains(null)) {
+            throw invalidRequest();
+        }
+        Set<InfrastructureResourceType> result =
+                EnumSet.noneOf(InfrastructureResourceType.class);
+        for (InfrastructureResourceType type : requested) {
+            if (!RESOURCE_TYPES.contains(type)) {
+                throw invalidRequest();
+            }
+            result.add(type);
+        }
+        result.add(InfrastructureResourceType.INSTANCE);
+        return result;
+    }
+
+    private void validateTarget(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            InfrastructureVerifyScope scope) {
+        validateSource(source);
+        if (target == null || scope == null
+                || target.getProductType() != InfrastructureProductType.RABBITMQ
+                || target.getResourceType() == null
+                || !RESOURCE_TYPES.contains(target.getResourceType())
+                || target.getResourceName() == null
+                || target.getResourceName().trim().isEmpty()
+                || target.getParentPath() != null
+                && !target.getParentPath().trim().isEmpty()) {
+            throw invalidRequest();
+        }
+        identityValidator.validateResource(ScannedInfrastructureResource.builder()
+                .resourceType(target.getResourceType())
+                .resourceName(target.getResourceName())
+                .parentPath(null)
+                .safeAttributes(Collections.emptyMap())
+                .build());
+    }
+
+    private void validateSource(InfrastructureSource source) {
+        identityValidator.validateSource(source);
+        if (source.getProductType() != InfrastructureProductType.RABBITMQ
+                || source.getSourceKey() == null
+                || !source.getSourceKey().equals(keyFactory.sourceKey(source))) {
+            throw invalidRequest();
+        }
+        attributeValidator.validate(InfrastructureProductType.RABBITMQ,
+                InfrastructureResourceType.INSTANCE, source.getSafeAttributes());
+    }
+
+    private ScannedInfrastructureResource instance(InfrastructureSource source) {
+        ScannedInfrastructureResource resource = ScannedInfrastructureResource.builder()
+                .resourceType(InfrastructureResourceType.INSTANCE)
+                .resourceName(source.getInstanceId())
+                .parentPath(null)
+                .safeAttributes(attributeValidator.validate(
+                        InfrastructureProductType.RABBITMQ,
+                        InfrastructureResourceType.INSTANCE, source.getSafeAttributes()))
+                .build();
+        identityValidator.validateResource(resource);
+        return resource;
+    }
+
+    private void append(
+            List<ScannedInfrastructureResource> resources,
+            Set<String> identities,
+            ScannedInfrastructureResource resource) {
+        String identity = resource.getResourceType() + "\u0000"
+                + (resource.getParentPath() == null ? "" : resource.getParentPath())
+                + "\u0000" + resource.getResourceName();
+        if (identities.add(identity)) {
+            resources.add(resource);
+        }
+    }
+
+    private boolean resourceMatches(
+            InfrastructureVerificationTarget target,
+            InfrastructureSource source,
+            ScannedInfrastructureResource resource) {
+        if (target.getResourceType() != resource.getResourceType()
+                || !target.getResourceName().equals(resource.getResourceName())) {
+            return false;
+        }
+        return target.getResourceKey() == null || target.getResourceKey().trim().isEmpty()
+                || target.getResourceKey().equals(keyFactory.resourceKey(source, resource));
+    }
+
+    private InfrastructureCatalogErrorCode scheduledPolicyError(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requested) {
+        try {
+            policy.requireScheduledScan(source, requested);
+            return null;
+        } catch (InfrastructureCatalogException exception) {
+            return exception.getErrorCode();
+        } catch (RuntimeException exception) {
+            return InfrastructureCatalogErrorCode.INTERNAL_ERROR;
+        }
+    }
+
+    private InfrastructureVerificationResult result(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            InfrastructureVerificationStatus status,
+            InfrastructureCatalogErrorCode error,
+            ScannedInfrastructureResource resource,
+            Instant started) {
+        return InfrastructureVerificationResult.builder()
+                .status(status).sourceKey(source.getSourceKey())
+                .resourceKey(target.getResourceKey()).resource(resource)
+                .errorCode(error).attemptedAt(started).durationMillis(elapsed(started)).build();
+    }
+
+    private InfrastructureScanBatch success(
+            List<ScannedInfrastructureResource> resources, Instant started) {
+        return InfrastructureScanBatch.success(resources, started, elapsed(started));
+    }
+
+    private InfrastructureScanBatch partial(
+            List<ScannedInfrastructureResource> resources,
+            InfrastructureCatalogErrorCode error,
+            Instant started) {
+        return InfrastructureScanBatch.partial(resources, error, started, elapsed(started));
+    }
+
+    private long elapsed(Instant started) {
+        return Math.max(0L, System.currentTimeMillis() - started.toEpochMilli());
+    }
+
+    private static InfrastructureCatalogErrorCode sourceErrorCode(
+            InfrastructureCatalogErrorCode errorCode) {
+        if (errorCode == InfrastructureCatalogErrorCode.SOURCE_TIMEOUT
+                || errorCode == InfrastructureCatalogErrorCode.SOURCE_BUSY
+                || errorCode == InfrastructureCatalogErrorCode.RATE_LIMITED
+                || errorCode == InfrastructureCatalogErrorCode.SOURCE_PARTIAL
+                || errorCode == InfrastructureCatalogErrorCode.SOURCE_DISABLED
+                || errorCode == InfrastructureCatalogErrorCode.SOURCE_DISCOVERY_FAILED
+                || errorCode == InfrastructureCatalogErrorCode.READONLY_CREDENTIAL_REQUIRED
+                || errorCode == InfrastructureCatalogErrorCode.READONLY_VERIFICATION_FAILED) {
+            return errorCode;
+        }
+        return InfrastructureCatalogErrorCode.SOURCE_PARTIAL;
+    }
+
+    private static InfrastructureCatalogException invalidRequest() {
+        return new InfrastructureCatalogException(InfrastructureCatalogErrorCode.INVALID_REQUEST);
+    }
+
+    private static InfrastructureCatalogException sourcePartial() {
+        return new InfrastructureCatalogException(InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+    }
+}

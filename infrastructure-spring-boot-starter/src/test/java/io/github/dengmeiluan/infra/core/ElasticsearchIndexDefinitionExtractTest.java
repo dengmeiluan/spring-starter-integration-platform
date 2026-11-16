@@ -12,8 +12,8 @@ import static org.junit.Assert.assertTrue;
  */
 public class ElasticsearchIndexDefinitionExtractTest {
 
-    private final DefaultElasticsearchCatalogDataPlane dataPlane =
-            new DefaultElasticsearchCatalogDataPlane();
+    private final DefaultInfrastructureElasticsearchCatalogDataPlane dataPlane =
+            new DefaultInfrastructureElasticsearchCatalogDataPlane();
 
     @Test
     public void extractsMappingsAndSettingsAsPrettyJson() {

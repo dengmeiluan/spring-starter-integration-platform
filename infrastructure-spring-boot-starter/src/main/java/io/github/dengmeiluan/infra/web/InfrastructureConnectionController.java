@@ -10,7 +10,7 @@ import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureBatchExportService;
 import io.github.dengmeiluan.infra.core.InfrastructureSuggestFacade;
-import io.github.dengmeiluan.infra.core.RedisKeyProbeService;
+import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureVerificationHistoryResultVO;
@@ -41,14 +41,14 @@ public class InfrastructureConnectionController {
 
     private final InfrastructureConnectionService service;
     private final InfrastructureBatchExportService batchExportService;
-    private final RedisKeyProbeService redisKeyProbeService;
+    private final InfrastructureRedisKeyProbeService redisKeyProbeService;
     private final InfrastructureSecurityContext securityContext;
     private final InfrastructureSuggestFacade suggestService;
 
     public InfrastructureConnectionController(
             InfrastructureConnectionService service,
             InfrastructureBatchExportService batchExportService,
-            RedisKeyProbeService redisKeyProbeService,
+            InfrastructureRedisKeyProbeService redisKeyProbeService,
             InfrastructureSecurityContext securityContext,
             InfrastructureSuggestFacade suggestService) {
         this.service = service;

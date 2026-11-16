@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class KafkaCatalogDataPlaneTest {
 
-    private final KafkaAdminReadOnlyProbe probe = new KafkaAdminReadOnlyProbe();
+    private final InfrastructureKafkaAdminReadOnlyProbe probe = new InfrastructureKafkaAdminReadOnlyProbe();
 
     @Test
     void listTopicsFailsClosedWhenBootstrapServersAreMissing() {

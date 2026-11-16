@@ -10,7 +10,7 @@ import io.github.dengmeiluan.infra.core.KafkaCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.MilvusCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.RabbitMqCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.RedisKeyInspector;
-import io.github.dengmeiluan.infra.core.RedisKeyProbeService;
+import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.core.RedisCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.RocketMqCatalogDataPlane;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
@@ -41,7 +41,7 @@ import static org.mockito.Mockito.mock;
 
 /**
  * 扫描器安全护栏统一套件：禁含危险命令、禁持客户端字段、公共方法白名单。
- * 断言自各 scanner 测试类与 RedisKeyProbeServiceTest 原样迁入，行为不变；
+ * 断言自各 scanner 测试类与 InfrastructureRedisKeyProbeServiceTest 原样迁入，行为不变；
  * 构造依赖从未在护栏断言路径上被调用，故以未 stub 的 mock 替代原私有 Recording Gateway。
  * 约定：新增 scanner 或涉连接面服务时，必须在本套件登记对应护栏方法。
  */
@@ -52,7 +52,7 @@ class InfrastructureScannerGuardrailTest {
         // 2026-09-02 契约修订（用户政策口径：有权限≠用权限去写，仅做账号元数据
         // 提取）：Redis scanner 对齐其余五个 scanner 的形态——允许 resolver 与
         // 专用数据面，但数据面只允许 INFO 只读节读取，危险命令仍源码级禁绝。
-        RedisMetadataScanner scanner = new RedisMetadataScanner(
+        InfrastructureRedisMetadataScanner scanner = new InfrastructureRedisMetadataScanner(
                 mock(AliyunCloudInventoryGateway.class),
                 mock(InfrastructureResourcePolicy.class),
                 mock(InfrastructureConnectionResolver.class),
@@ -60,13 +60,13 @@ class InfrastructureScannerGuardrailTest {
 
         assertEquals(Collections.singleton(InfrastructureProductType.REDIS),
                 scanner.productTypes());
-        for (Field field : RedisMetadataScanner.class.getDeclaredFields()) {
+        for (Field field : InfrastructureRedisMetadataScanner.class.getDeclaredFields()) {
             String type = field.getType().getName().toLowerCase();
             assertFalse(type.contains("redisclient") || type.contains("redistemplate")
                     || type.contains("jedis") || type.contains("lettuce"), type);
         }
         Set<String> publicMethods = new LinkedHashSet<>();
-        for (Method method : RedisMetadataScanner.class.getDeclaredMethods()) {
+        for (Method method : InfrastructureRedisMetadataScanner.class.getDeclaredMethods()) {
             if (Modifier.isPublic(method.getModifiers())) {
                 publicMethods.add(method.getName());
             }
@@ -79,7 +79,7 @@ class InfrastructureScannerGuardrailTest {
                 publicMethods);
 
         String source = new String(Files.readAllBytes(Paths.get(
-                "src/main/java/io/github/dengmeiluan/infra/scanner/RedisMetadataScanner.java")),
+                "src/main/java/io/github/dengmeiluan/infra/scanner/InfrastructureRedisMetadataScanner.java")),
                 StandardCharsets.UTF_8);
         assertFalse(Pattern.compile("\b(?:KEYS|SCAN|CONFIG|DEL|FLUSHALL|FLUSHDB|SUBSCRIBE|PUBLISH)\b")
                 .matcher(source).find());
@@ -90,7 +90,7 @@ class InfrastructureScannerGuardrailTest {
 
     @Test
     void exposesOnlyElasticsearchAndHasNoClusterClientSurface() throws IOException {
-        ElasticsearchResourceScanner scanner = new ElasticsearchResourceScanner(
+        InfrastructureElasticsearchResourceScanner scanner = new InfrastructureElasticsearchResourceScanner(
                 mock(AliyunCloudInventoryGateway.class),
                 mock(InfrastructureResourcePolicy.class),
                 mock(InfrastructureConnectionResolver.class),
@@ -99,7 +99,7 @@ class InfrastructureScannerGuardrailTest {
 
         assertEquals(Collections.singleton(InfrastructureProductType.ELASTICSEARCH),
                 scanner.productTypes());
-        for (Field field : ElasticsearchResourceScanner.class.getDeclaredFields()) {
+        for (Field field : InfrastructureElasticsearchResourceScanner.class.getDeclaredFields()) {
             String type = field.getType().getName().toLowerCase();
             assertFalse(type.contains("resttemplate") || type.contains("restclient")
                     || type.contains("webclient") || type.contains("httpclient")
@@ -109,7 +109,7 @@ class InfrastructureScannerGuardrailTest {
             assertFalse(field.getName().toLowerCase().contains("endpoint"), field.getName());
         }
         Set<String> publicMethods = new LinkedHashSet<>();
-        for (Method method : ElasticsearchResourceScanner.class.getDeclaredMethods()) {
+        for (Method method : InfrastructureElasticsearchResourceScanner.class.getDeclaredMethods()) {
             if (Modifier.isPublic(method.getModifiers())) {
                 publicMethods.add(method.getName());
             }
@@ -125,7 +125,7 @@ class InfrastructureScannerGuardrailTest {
                 publicMethods);
 
         String source = new String(Files.readAllBytes(Paths.get(
-                "src/main/java/io/github/dengmeiluan/infra/scanner/ElasticsearchResourceScanner.java")),
+                "src/main/java/io/github/dengmeiluan/infra/scanner/InfrastructureElasticsearchResourceScanner.java")),
                 StandardCharsets.UTF_8).toLowerCase();
         for (String forbidden : Arrays.asList("resttemplate", "restclient", "webclient",
                 "httpclient", "authorization", "elasticsearchclient", "/_cat", "/_alias",
@@ -136,7 +136,7 @@ class InfrastructureScannerGuardrailTest {
 
     @Test
     void exposesOnlyKafkaAndHasNoGenericConnectionOrMutationSurface() {
-        KafkaResourceScanner scanner = new KafkaResourceScanner(
+        InfrastructureKafkaResourceScanner scanner = new InfrastructureKafkaResourceScanner(
                 mock(AliyunCloudInventoryGateway.class),
                 mock(InfrastructureResourcePolicy.class),
                 mock(InfrastructureConnectionResolver.class),
@@ -144,14 +144,14 @@ class InfrastructureScannerGuardrailTest {
                 new InfrastructureModuleProperties());
 
         assertEquals(Collections.singleton(InfrastructureProductType.KAFKA), scanner.productTypes());
-        for (Field field : KafkaResourceScanner.class.getDeclaredFields()) {
+        for (Field field : InfrastructureKafkaResourceScanner.class.getDeclaredFields()) {
             String type = field.getType().getName();
             assertFalse(type.contains("ResolvedInfrastructureConnection"), type);
-            assertFalse(type.contains("KafkaConnectionVerifier"), type);
+            assertFalse(type.contains("InfrastructureKafkaConnectionVerifier"), type);
             assertFalse(type.startsWith("org.apache.kafka"), type);
         }
         Set<String> publicMethods = new LinkedHashSet<>();
-        for (Method method : KafkaResourceScanner.class.getDeclaredMethods()) {
+        for (Method method : InfrastructureKafkaResourceScanner.class.getDeclaredMethods()) {
             if (Modifier.isPublic(method.getModifiers())) {
                 publicMethods.add(method.getName());
             }
@@ -170,7 +170,7 @@ class InfrastructureScannerGuardrailTest {
 
     @Test
     void exposesOnlyRocketMqAndAClosedReadOnlySurface() {
-        RocketMqResourceScanner scanner = new RocketMqResourceScanner(
+        InfrastructureRocketMqResourceScanner scanner = new InfrastructureRocketMqResourceScanner(
                 mock(AliyunCloudInventoryGateway.class),
                 mock(SelfHostedRocketMqGateway.class),
                 mock(InfrastructureResourcePolicy.class),
@@ -180,14 +180,14 @@ class InfrastructureScannerGuardrailTest {
 
         assertEquals(Collections.singleton(InfrastructureProductType.ROCKETMQ),
                 scanner.productTypes());
-        for (Field field : RocketMqResourceScanner.class.getDeclaredFields()) {
+        for (Field field : InfrastructureRocketMqResourceScanner.class.getDeclaredFields()) {
             String type = field.getType().getName();
             assertFalse(type.contains("ResolvedInfrastructureConnection"), type);
             assertFalse(type.contains("RestTemplate"), type);
             assertFalse(type.startsWith("org.apache.rocketmq"), type);
         }
         Set<String> publicMethods = new LinkedHashSet<>();
-        for (Method method : RocketMqResourceScanner.class.getDeclaredMethods()) {
+        for (Method method : InfrastructureRocketMqResourceScanner.class.getDeclaredMethods()) {
             if (Modifier.isPublic(method.getModifiers())) {
                 publicMethods.add(method.getName());
             }
@@ -204,7 +204,7 @@ class InfrastructureScannerGuardrailTest {
 
     @Test
     void exposesOnlyRabbitMqAndHasNoGenericConnectionOrMutationSurface() {
-        RabbitMqResourceScanner scanner = new RabbitMqResourceScanner(
+        InfrastructureRabbitMqResourceScanner scanner = new InfrastructureRabbitMqResourceScanner(
                 mock(AliyunCloudInventoryGateway.class),
                 mock(InfrastructureResourcePolicy.class),
                 mock(InfrastructureConnectionResolver.class),
@@ -213,14 +213,14 @@ class InfrastructureScannerGuardrailTest {
 
         assertEquals(Collections.singleton(InfrastructureProductType.RABBITMQ),
                 scanner.productTypes());
-        for (Field field : RabbitMqResourceScanner.class.getDeclaredFields()) {
+        for (Field field : InfrastructureRabbitMqResourceScanner.class.getDeclaredFields()) {
             String type = field.getType().getName();
             assertFalse(type.contains("ResolvedInfrastructureConnection"), type);
             assertFalse(type.contains("ConnectionFactory"), type);
             assertFalse(type.startsWith("com.rabbitmq"), type);
         }
         Set<String> publicMethods = new LinkedHashSet<>();
-        for (Method method : RabbitMqResourceScanner.class.getDeclaredMethods()) {
+        for (Method method : InfrastructureRabbitMqResourceScanner.class.getDeclaredMethods()) {
             if (Modifier.isPublic(method.getModifiers())) {
                 publicMethods.add(method.getName());
             }
@@ -237,7 +237,7 @@ class InfrastructureScannerGuardrailTest {
 
     @Test
     void exposesOnlyMilvusAndHasNoGenericConnectionOrMutationSurface() {
-        MilvusResourceScanner scanner = new MilvusResourceScanner(
+        InfrastructureMilvusResourceScanner scanner = new InfrastructureMilvusResourceScanner(
                 mock(AliyunCloudInventoryGateway.class),
                 mock(InfrastructureResourcePolicy.class),
                 mock(InfrastructureConnectionResolver.class),
@@ -246,7 +246,7 @@ class InfrastructureScannerGuardrailTest {
 
         assertEquals(Collections.singleton(InfrastructureProductType.MILVUS),
                 scanner.productTypes());
-        for (Field field : MilvusResourceScanner.class.getDeclaredFields()) {
+        for (Field field : InfrastructureMilvusResourceScanner.class.getDeclaredFields()) {
             // 与其他护栏一致先转小写再匹配：原始大小写下 "milvusclient" 永不命中（空转护栏）
             String type = field.getType().getName().toLowerCase();
             assertFalse(type.contains("resolvedinfrastructureconnection"), type);
@@ -254,7 +254,7 @@ class InfrastructureScannerGuardrailTest {
             assertFalse(type.contains("milvusclient"), type);
         }
         Set<String> publicMethods = new LinkedHashSet<>();
-        for (Method method : MilvusResourceScanner.class.getDeclaredMethods()) {
+        for (Method method : InfrastructureMilvusResourceScanner.class.getDeclaredMethods()) {
             if (Modifier.isPublic(method.getModifiers())) {
                 publicMethods.add(method.getName());
             }
@@ -272,7 +272,7 @@ class InfrastructureScannerGuardrailTest {
 
     @Test
     void redisKeyProbeServiceHasNoDangerousCommandSurfaceOrClientFields() throws Exception {
-        RedisKeyProbeService service = new RedisKeyProbeService(
+        InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
                 mock(InfrastructureConnectionSnapshotCache.class),
                 mock(InfrastructureConnectionSnapshotStore.class),
                 mock(InfrastructureConnectionResolver.class),
@@ -281,12 +281,12 @@ class InfrastructureScannerGuardrailTest {
                 mock(RedisKeyInspector.class));
 
         assertNotNull(service);
-        for (Field field : RedisKeyProbeService.class.getDeclaredFields()) {
+        for (Field field : InfrastructureRedisKeyProbeService.class.getDeclaredFields()) {
             String type = field.getType().getName().toLowerCase();
             assertFalse(type.contains("redisclient") || type.contains("redistemplate"), type);
         }
         Set<String> publicMethods = new LinkedHashSet<>();
-        for (Method method : RedisKeyProbeService.class.getDeclaredMethods()) {
+        for (Method method : InfrastructureRedisKeyProbeService.class.getDeclaredMethods()) {
             if (Modifier.isPublic(method.getModifiers())) {
                 publicMethods.add(method.getName());
                 String signature = method.toGenericString().toLowerCase();
@@ -298,7 +298,7 @@ class InfrastructureScannerGuardrailTest {
         assertEquals(new LinkedHashSet<>(Arrays.asList("probe")), publicMethods);
 
         String source = new String(Files.readAllBytes(Paths.get(
-                "src/main/java/io/github/dengmeiluan/infra/core/RedisKeyProbeService.java")),
+                "src/main/java/io/github/dengmeiluan/infra/core/InfrastructureRedisKeyProbeService.java")),
                 StandardCharsets.UTF_8);
         assertFalse(Pattern.compile("\\b(?:KEYS|SCAN|GET|CONFIG)\\b").matcher(source).find(),
                 "service must not invoke dangerous Redis commands");
@@ -309,19 +309,19 @@ class InfrastructureScannerGuardrailTest {
         // 2026-09-18 用户裁决:对「已注册但网络长期不通」连接的深扫失败是运行态而非缺陷,
         // 降 WARN 不进 ERROR 告警面板(RecentErrorCollector 只收 ERROR);反复压制由
         // T14 退避承担。未分类 RuntimeException 兜底保持 ERROR(真缺陷信号)。
-        assertWarnNotError("DatabaseResourceScanner",
+        assertWarnNotError("InfrastructureDatabaseResourceScanner",
                 Arrays.asList("[DEEP-SCAN] InfrastructureCatalogException",
                         "[DEEP-SCAN] BizException",
                         "[DEEP-SCAN] metadata listing failed",
                         "[DEEP-SCAN] SQLException in scanInsideResolver"),
                 "[DEEP-SCAN] RuntimeException");
-        assertWarnNotError("ElasticsearchResourceScanner",
+        assertWarnNotError("InfrastructureElasticsearchResourceScanner",
                 Collections.singletonList("[ES-DEEP-SCAN] catalog exception"),
                 "[ES-DEEP-SCAN] runtime exception");
-        assertWarnNotError("MilvusResourceScanner",
+        assertWarnNotError("InfrastructureMilvusResourceScanner",
                 Collections.singletonList("[MILVUS-DEEP-SCAN] catalog exception"),
                 "[MILVUS-DEEP-SCAN] runtime exception");
-        assertWarnNotError("RabbitMqResourceScanner",
+        assertWarnNotError("InfrastructureRabbitMqResourceScanner",
                 Collections.singletonList("[RABBITMQ-DEEP-SCAN] catalog exception"),
                 "[RABBITMQ-DEEP-SCAN] runtime exception");
     }

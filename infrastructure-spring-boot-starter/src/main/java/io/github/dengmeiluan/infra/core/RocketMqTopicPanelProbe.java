@@ -8,7 +8,7 @@ import java.util.Map;
 /**
  * RocketMQ topic 面板数据探针（2026-09-04 元信息产品化）。
  *
- * <p>与 {@link RocketMqAdminReadOnlyProbe} 同纪律：DefaultMQAdminExt 只读调用
+ * <p>与 {@link InfrastructureRocketMqAdminReadOnlyProbe} 同纪律：DefaultMQAdminExt 只读调用
  * （路由/配置/消费位点），ACL hook 按 AK/SK 可选拼装、实例名隔离、用完即关。
  * seam 化是为了面板 provider 可单测（admin 客户端为 concrete 类，无法 stub）。
  */

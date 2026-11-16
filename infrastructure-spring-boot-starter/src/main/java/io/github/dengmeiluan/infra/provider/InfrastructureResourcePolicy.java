@@ -4,7 +4,7 @@ import io.github.dengmeiluan.infra.config.AliyunCatalogSourceRegistration;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.config.NacosCatalogSourceRegistration;
 import io.github.dengmeiluan.infra.config.SelfHostedRocketMqClusterRegistration;
-import io.github.dengmeiluan.infra.config.SelfHostedRocketMqProperties;
+import io.github.dengmeiluan.infra.config.InfrastructureSelfHostedRocketMqProperties;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionPolicy;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
@@ -60,15 +60,15 @@ public class InfrastructureResourcePolicy {
                     InfrastructureProductType.MILVUS));
 
     private final InfrastructureModuleProperties properties;
-    private final SelfHostedRocketMqProperties selfHostedProperties;
-    private final SelfHostedRocketMqCredentialGuard selfHostedCredentialGuard;
+    private final InfrastructureSelfHostedRocketMqProperties selfHostedProperties;
+    private final InfrastructureSelfHostedRocketMqCredentialGuard selfHostedCredentialGuard;
     private final InfrastructureResourceIdentityValidator identityValidator =
             new InfrastructureResourceIdentityValidator();
 
     public InfrastructureResourcePolicy(
             InfrastructureModuleProperties properties,
-            SelfHostedRocketMqProperties selfHostedProperties,
-            SelfHostedRocketMqCredentialGuard selfHostedCredentialGuard) {
+            InfrastructureSelfHostedRocketMqProperties selfHostedProperties,
+            InfrastructureSelfHostedRocketMqCredentialGuard selfHostedCredentialGuard) {
         this.properties = properties;
         this.selfHostedProperties = selfHostedProperties;
         this.selfHostedCredentialGuard = selfHostedCredentialGuard;

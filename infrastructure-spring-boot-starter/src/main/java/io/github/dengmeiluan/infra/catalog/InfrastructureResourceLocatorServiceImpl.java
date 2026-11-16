@@ -21,8 +21,8 @@ import io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapp
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceSearchDocMapper;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
-import io.github.dengmeiluan.infra.link.AliyunConsoleLinkBuilder;
-import io.github.dengmeiluan.infra.link.SelfHostedConsoleLinkBuilder;
+import io.github.dengmeiluan.infra.link.InfrastructureAliyunConsoleLinkBuilder;
+import io.github.dengmeiluan.infra.link.InfrastructureSelfHostedConsoleLinkBuilder;
 import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProvider;
@@ -38,7 +38,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationHealthVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceOptionsVO;
-import io.github.dengmeiluan.infra.detail.ResourceDetailPanelProviderRegistry;
+import io.github.dengmeiluan.infra.detail.InfrastructureResourceDetailPanelProviderRegistry;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshSourceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceScanCoverageVO;
@@ -134,8 +134,8 @@ public class InfrastructureResourceLocatorServiceImpl
     private final InfrastructureResourceScannerRegistry scannerRegistry;
     private final InfrastructureResourceScanCoordinator coordinator;
     private final InfrastructureResourceCatalogService catalogService;
-    private final AliyunConsoleLinkBuilder aliyunLinkBuilder;
-    private final SelfHostedConsoleLinkBuilder selfHostedLinkBuilder;
+    private final InfrastructureAliyunConsoleLinkBuilder aliyunLinkBuilder;
+    private final InfrastructureSelfHostedConsoleLinkBuilder selfHostedLinkBuilder;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final InfrastructureCatalogRuntime runtime;
@@ -167,7 +167,7 @@ public class InfrastructureResourceLocatorServiceImpl
     /** 快照 mapper：详情随行下发位置健康。未注入时（如窄构造用例）健康下发降级为空集。 */
     private InfrastructureConnectionSnapshotMapper snapshotMapper;
     /** 面板 provider 注册表（2026-09-04 元信息产品化）。未注入时 panelSupported 能力位降级 false、面板端点按不支持拒绝。 */
-    private ResourceDetailPanelProviderRegistry panelRegistry;
+    private InfrastructureResourceDetailPanelProviderRegistry panelRegistry;
 
     @Autowired
     public InfrastructureResourceLocatorServiceImpl(
@@ -178,8 +178,8 @@ public class InfrastructureResourceLocatorServiceImpl
             InfrastructureResourceScannerRegistry scannerRegistry,
             InfrastructureResourceScanCoordinator coordinator,
             InfrastructureResourceCatalogService catalogService,
-            AliyunConsoleLinkBuilder aliyunLinkBuilder,
-            SelfHostedConsoleLinkBuilder selfHostedLinkBuilder,
+            InfrastructureAliyunConsoleLinkBuilder aliyunLinkBuilder,
+            InfrastructureSelfHostedConsoleLinkBuilder selfHostedLinkBuilder,
             InfrastructureModuleProperties properties,
             ObjectMapper objectMapper,
             Clock clock,
@@ -200,8 +200,8 @@ public class InfrastructureResourceLocatorServiceImpl
             InfrastructureResourceScannerRegistry scannerRegistry,
             InfrastructureResourceScanCoordinator coordinator,
             InfrastructureResourceCatalogService catalogService,
-            AliyunConsoleLinkBuilder aliyunLinkBuilder,
-            SelfHostedConsoleLinkBuilder selfHostedLinkBuilder,
+            InfrastructureAliyunConsoleLinkBuilder aliyunLinkBuilder,
+            InfrastructureSelfHostedConsoleLinkBuilder selfHostedLinkBuilder,
             InfrastructureModuleProperties properties,
             ObjectMapper objectMapper,
             Clock clock,
@@ -276,7 +276,7 @@ public class InfrastructureResourceLocatorServiceImpl
     /** 面板 provider 注册表注入：元信息面板能力位与端点分发的唯一来源。 */
     @Autowired
     public void setPanelResourceRegistry(
-            ResourceDetailPanelProviderRegistry panelRegistry) {
+            InfrastructureResourceDetailPanelProviderRegistry panelRegistry) {
         this.panelRegistry = panelRegistry;
     }
 
@@ -786,9 +786,9 @@ public class InfrastructureResourceLocatorServiceImpl
                     || (!pushdown && !matchesAllowed(location, allowed))) {
                 continue;
             }
-            // 复用 LogicalGroupMaintenanceService.logicalIdentityOf（同包既有实现，语义同生成列）
+            // 复用 InfrastructureLogicalGroupMaintenanceService.logicalIdentityOf（同包既有实现，语义同生成列）
             locationsByIdentity.computeIfAbsent(
-                    LogicalGroupMaintenanceService.logicalIdentityOf(location),
+                    InfrastructureLogicalGroupMaintenanceService.logicalIdentityOf(location),
                     key -> new ArrayList<>()).add(location);
         }
         List<InfrastructureResourceGroupVO> records = new ArrayList<>(pageIdentities.size());

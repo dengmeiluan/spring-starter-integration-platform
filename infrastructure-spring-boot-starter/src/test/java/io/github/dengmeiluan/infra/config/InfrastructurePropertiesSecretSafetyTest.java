@@ -81,10 +81,10 @@ class InfrastructurePropertiesSecretSafetyTest {
     @Test
     void secretBearingPropertiesAreIndependentAndSafeToString() {
         ConfigurationProperties rocketAnnotation =
-                SelfHostedRocketMqProperties.class.getAnnotation(ConfigurationProperties.class);
+                InfrastructureSelfHostedRocketMqProperties.class.getAnnotation(ConfigurationProperties.class);
         ConfigurationProperties auditAnnotation =
                 InfrastructureAuditProperties.class.getAnnotation(ConfigurationProperties.class);
-        SelfHostedRocketMqProperties rocket = new SelfHostedRocketMqProperties();
+        InfrastructureSelfHostedRocketMqProperties rocket = new InfrastructureSelfHostedRocketMqProperties();
         rocket.setEnabled(true);
         rocket.setUsername("synthetic-user");
         rocket.setPassword("synthetic-password");

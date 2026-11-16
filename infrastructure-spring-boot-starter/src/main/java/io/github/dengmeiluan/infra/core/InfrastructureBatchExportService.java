@@ -14,7 +14,7 @@ import io.github.dengmeiluan.infra.model.PermissionProofFact;
 import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
 import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.parser.JavaPropertiesEncoder;
-import io.github.dengmeiluan.infra.security.PermissionProofService;
+import io.github.dengmeiluan.infra.security.InfrastructurePermissionProofService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureExportFormatRiskVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureExportManifestVO;
@@ -66,7 +66,7 @@ public class InfrastructureBatchExportService {
     private final InfrastructureConnectionAuditService auditService;
     private final InfrastructureModuleProperties properties;
     private final ObjectMapper objectMapper;
-    private final PermissionProofService permissionProofService;
+    private final InfrastructurePermissionProofService permissionProofService;
     private final InfrastructureConnectionDeduplicator deduplicator =
             new InfrastructureConnectionDeduplicator();
 
@@ -80,7 +80,7 @@ public class InfrastructureBatchExportService {
             InfrastructureConnectionAuditService auditService,
             InfrastructureModuleProperties properties,
             ObjectMapper objectMapper,
-            PermissionProofService permissionProofService) {
+            InfrastructurePermissionProofService permissionProofService) {
         this.selectionResolver = selectionResolver;
         this.resolver = resolver;
         this.templateRegistry = templateRegistry;

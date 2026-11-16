@@ -54,7 +54,7 @@ public class InfrastructureResourceCatalogServiceImpl
     private final ObjectMapper objectMapper;
     private final InfrastructureCatalogRuntime runtime;
     /** V4 汇总表双写；null（旧 7 参构造）= 跳过双写，行为与历史一致。 */
-    private final LogicalGroupMaintenanceService logicalGroupMaintenance;
+    private final InfrastructureLogicalGroupMaintenanceService logicalGroupMaintenance;
     /** T14 退避封顶秒数（默认 3600；properties 可空——旧构造兜底）。 */
     private final int scanBackoffMaxSeconds;
     /** 跨源收养（2026-09-23）：孤行表名形态判定的纯内存实例。 */
@@ -65,7 +65,7 @@ public class InfrastructureResourceCatalogServiceImpl
      * Spring wiring uses the existing application ObjectMapper and the closed validators/factory.
      */
     /**
-     * 1.0.17：LogicalGroupMaintenanceService 默认不装配（内存检索退役，开关默认关）——
+     * 1.0.17：InfrastructureLogicalGroupMaintenanceService 默认不装配（内存检索退役，开关默认关）——
      * ObjectProvider 可空注入，缺席时跳过双写（与旧 7 参构造语义一致）。
      */
     @Autowired
@@ -74,7 +74,7 @@ public class InfrastructureResourceCatalogServiceImpl
             InfrastructureResourceScanStateMapper scanStateMapper,
             ObjectMapper objectMapper,
             InfrastructureCatalogRuntime runtime,
-            org.springframework.beans.factory.ObjectProvider<LogicalGroupMaintenanceService> logicalGroupMaintenance,
+            org.springframework.beans.factory.ObjectProvider<InfrastructureLogicalGroupMaintenanceService> logicalGroupMaintenance,
             io.github.dengmeiluan.infra.config.InfrastructureModuleProperties properties) {
         this(catalogMapper, scanStateMapper,
                 new InfrastructureResourceIdentityValidator(),
@@ -103,7 +103,7 @@ public class InfrastructureResourceCatalogServiceImpl
             InfrastructureResourceKeyFactory keyFactory,
             ObjectMapper objectMapper,
             InfrastructureCatalogRuntime runtime,
-            LogicalGroupMaintenanceService logicalGroupMaintenance) {
+            InfrastructureLogicalGroupMaintenanceService logicalGroupMaintenance) {
         this(catalogMapper, scanStateMapper, identityValidator, safeAttributeValidator,
                 keyFactory, objectMapper, runtime, logicalGroupMaintenance, null);
     }
@@ -116,7 +116,7 @@ public class InfrastructureResourceCatalogServiceImpl
             InfrastructureResourceKeyFactory keyFactory,
             ObjectMapper objectMapper,
             InfrastructureCatalogRuntime runtime,
-            LogicalGroupMaintenanceService logicalGroupMaintenance,
+            InfrastructureLogicalGroupMaintenanceService logicalGroupMaintenance,
             io.github.dengmeiluan.infra.config.InfrastructureModuleProperties properties) {
         this.catalogMapper = require(catalogMapper);
         this.scanStateMapper = require(scanStateMapper);
@@ -283,7 +283,7 @@ public class InfrastructureResourceCatalogServiceImpl
         }
         Set<String> touched = new LinkedHashSet<>();
         for (InfrastructureResourceCatalog row : incoming) {
-            touched.add(LogicalGroupMaintenanceService.logicalIdentityOf(row));
+            touched.add(InfrastructureLogicalGroupMaintenanceService.logicalIdentityOf(row));
         }
         for (InfrastructureResourceCatalogKeyProjection row : activeKeys) {
             touched.add(row.getLogicalIdentity());

@@ -27,7 +27,7 @@ public class LogicalGroupRollupTest {
 
     @Test
     public void consistentWhenTablesShareFingerprint() {
-        InfrastructureResourceLogicalGroup group = LogicalGroupMaintenanceService.rollup(
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, Arrays.asList(
                         member("orders", "qa", "fp-a", InfrastructureResourceType.TABLE),
                         member("orders", "uat", "fp-a", InfrastructureResourceType.TABLE)));
@@ -37,7 +37,7 @@ public class LogicalGroupRollupTest {
 
     @Test
     public void unfingerprintedWhenAnyTableFingerprintMissing() {
-        InfrastructureResourceLogicalGroup group = LogicalGroupMaintenanceService.rollup(
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, Arrays.asList(
                         member("orders", "qa", "fp-a", InfrastructureResourceType.TABLE),
                         member("orders", "uat", null, InfrastructureResourceType.TABLE)));
@@ -46,7 +46,7 @@ public class LogicalGroupRollupTest {
 
     @Test
     public void driftWhenTableFingerprintsDiffer() {
-        InfrastructureResourceLogicalGroup group = LogicalGroupMaintenanceService.rollup(
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, Arrays.asList(
                         member("orders", "qa", "fp-a", InfrastructureResourceType.TABLE),
                         member("orders", "uat", "fp-b", InfrastructureResourceType.TABLE)));
@@ -55,7 +55,7 @@ public class LogicalGroupRollupTest {
 
     @Test
     public void notApplicableWhenNoTableMember() {
-        InfrastructureResourceLogicalGroup group = LogicalGroupMaintenanceService.rollup(
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, Collections.singletonList(
                         member("topic-a", "qa", null, InfrastructureResourceType.TOPIC)));
         assertEquals(InfrastructureStructureStatus.NOT_APPLICABLE, group.getStructureStatus());
@@ -63,7 +63,7 @@ public class LogicalGroupRollupTest {
 
     @Test
     public void environmentsOrderedByFixedSequenceAndDistinct() {
-        InfrastructureResourceLogicalGroup group = LogicalGroupMaintenanceService.rollup(
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, Arrays.asList(
                         member("orders", "uat", null, InfrastructureResourceType.TOPIC),
                         member("orders", "prod", null, InfrastructureResourceType.TOPIC),
@@ -74,7 +74,7 @@ public class LogicalGroupRollupTest {
 
     @Test
     public void unknownEnvironmentSortsAfterKnownOnesAlphabetically() {
-        InfrastructureResourceLogicalGroup group = LogicalGroupMaintenanceService.rollup(
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, Arrays.asList(
                         member("orders", "staging", null, InfrastructureResourceType.TOPIC),
                         member("orders", "qa", null, InfrastructureResourceType.TOPIC),
@@ -90,7 +90,7 @@ public class LogicalGroupRollupTest {
                         InfrastructureShardPattern.NUMERIC_SLOT),
                 memberAt("orders_2", "prod", "inst-1", "db_a", "2026-01-03", "2026-08-03",
                         InfrastructureShardPattern.NUMERIC_SLOT));
-        InfrastructureResourceLogicalGroup group = LogicalGroupMaintenanceService.rollup(
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, members);
         assertEquals("orders_1", group.getResourceName());
         assertEquals(Integer.valueOf(3), group.getMemberCount());
@@ -105,7 +105,7 @@ public class LogicalGroupRollupTest {
 
     @Test
     public void logicalNameStaysNullWhenAllMembersLackIt() {
-        InfrastructureResourceLogicalGroup group = LogicalGroupMaintenanceService.rollup(
+        InfrastructureResourceLogicalGroup group = InfrastructureLogicalGroupMaintenanceService.rollup(
                 ORIGIN, IDENTITY, Collections.singletonList(
                         member("orders", "qa", null, InfrastructureResourceType.TABLE)));
         assertNull(group.getLogicalResourceName());

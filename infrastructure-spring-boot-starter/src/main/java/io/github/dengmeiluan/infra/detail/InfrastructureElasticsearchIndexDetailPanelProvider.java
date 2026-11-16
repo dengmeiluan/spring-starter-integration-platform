@@ -1,0 +1,329 @@
+package io.github.dengmeiluan.infra.detail;
+
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
+import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.ElasticsearchCatalogDataPlane;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * ES 索引元信息面板（2026-09-04）：与官方控制台对齐的概览健康/分片路由/别名。
+ * 数据面全部只读 {@code _cat} 端点，fail-closed：某一路取不到只少一节，不编造。
+ */
+@Component
+public class InfrastructureElasticsearchIndexDetailPanelProvider implements ResourceDetailPanelProvider {
+
+    /** 分片子表行数上限（大索引可上千分片；超限截断并出 note）。 */
+    private static final int MAX_SHARD_ROWS = 100;
+
+    private final ElasticsearchCatalogDataPlane dataPlane;
+    private final InfrastructureConnectionResolver resolver;
+    private final InfrastructureModuleProperties properties;
+
+    public InfrastructureElasticsearchIndexDetailPanelProvider(
+            ElasticsearchCatalogDataPlane dataPlane,
+            InfrastructureConnectionResolver resolver,
+            InfrastructureModuleProperties properties) {
+        if (dataPlane == null || resolver == null || properties == null) {
+            throw new IllegalArgumentException("ES panel provider dependencies are required");
+        }
+        this.dataPlane = dataPlane;
+        this.resolver = resolver;
+        this.properties = properties;
+    }
+
+    @Override
+    public Set<InfrastructureProductType> productTypes() {
+        return Collections.singleton(InfrastructureProductType.ELASTICSEARCH);
+    }
+
+    @Override
+    public Set<InfrastructureResourceType> supportedResourceTypes(
+            InfrastructureProductType productType) {
+        return Collections.singleton(InfrastructureResourceType.INDEX);
+    }
+
+    @Override
+    public InfrastructureResourcePanelVO buildPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source == null || target == null
+                || target.getResourceType() != InfrastructureResourceType.INDEX) {
+            throw new UnsupportedOperationException("ES panels support INDEX only");
+        }
+        if (source.getConnectionLocator() == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        String index = target.getResourceName();
+        int timeout = properties.getVerification().getOperationTimeoutSeconds();
+        return resolver.withResolvedConnection(source.getConnectionLocator(), connection -> {
+            if (connection == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            Map<String, String> fields = connection.getSafeFields();
+            String baseUri = esBaseUri(fields);
+            if (baseUri == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            char[] password = connection.supportsReveal("password")
+                    ? connection.reveal("password").toCharArray()
+                    : new char[0];
+            try {
+                return build(baseUri, fields.get("username"), password, timeout, index);
+            } finally {
+                Arrays.fill(password, '\0');
+            }
+        });
+    }
+
+    private InfrastructureResourcePanelVO build(
+            String baseUri, String username, char[] password, int timeout, String index) {
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        // 概览：详列行内取本索引行（同一 _cat 请求，零额外端点）
+        Map<String, String> row = findIndexRow(baseUri, username, password, timeout, index);
+        List<Map<String, String>> segmentRows =
+                dataPlane.listSegmentsForIndex(baseUri, username, password, timeout, index);
+        sections.add(overviewSection(index, row, segmentRows));
+        boolean zeroDocs = "0".equals(row.get("docsCount"));
+        // 分片路由
+        List<Map<String, String>> shardRows =
+                dataPlane.listShardsForIndex(baseUri, username, password, timeout, index);
+        sections.add(childSection("shards", "分片路由",
+                Arrays.asList("分片", "主/副", "状态", "文档数", "存储", "节点"),
+                shardRows == null ? Collections.<Map<String, String>>emptyList()
+                        : shardRows,
+                MAX_SHARD_ROWS));
+        // Segment 明细（2026-09-05：与官方控制台 index→segments 视图对齐）
+        sections.add(segmentSection(segmentRows, zeroDocs));
+        // 别名
+        List<Map<String, String>> aliasRows =
+                dataPlane.listAliasesForIndex(baseUri, username, password, timeout, index);
+        sections.add(childSection("aliases", "别名",
+                Collections.singletonList("别名"),
+                aliasRows == null ? Collections.<Map<String, String>>emptyList()
+                        : aliasRows,
+                MAX_SHARD_ROWS));
+        return new InfrastructureResourcePanelVO(
+                "ELASTICSEARCH_INDEX", System.currentTimeMillis(), 60, sections);
+    }
+
+    private Map<String, String> findIndexRow(
+            String baseUri, String username, char[] password, int timeout, String index) {
+        List<Map<String, String>> rows =
+                dataPlane.listIndicesDetailed(baseUri, username, password, timeout);
+        if (rows == null) {
+            return Collections.emptyMap();
+        }
+        for (Map<String, String> row : rows) {
+            if (index.equals(row.get("index"))) {
+                return row;
+            }
+        }
+        return Collections.emptyMap();
+    }
+
+    /** 与 InfrastructureElasticsearchResourceScanner.esBaseUri 同源：uris 首地址 + scheme 补全。 */
+    private static String esBaseUri(Map<String, String> fields) {
+        String uris = fields.get("uris");
+        if (uris == null || uris.trim().isEmpty()) {
+            return null;
+        }
+        String first = uris.split(",", -1)[0].trim();
+        String scheme = fields.get("scheme");
+        if (scheme != null && !scheme.trim().isEmpty()
+                && !first.startsWith(scheme + "://")) {
+            first = scheme + "://" + first;
+        }
+        return first;
+    }
+
+    private InfrastructureResourcePanelVO.Section overviewSection(
+            String index, Map<String, String> row, List<Map<String, String>> segmentRows) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "索引名", index, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        if (row.isEmpty()) {
+            // 概览行取不到（详列失败/索引已消失）如实标注，不编造其余键
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "概览", "暂无详列数据（索引可能已删除或来源暂不可达）", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+        } else {
+            String health = row.get("health");
+            if (health != null) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "健康", healthText(health), null, healthState(health)));
+            }
+            String status = row.get("status");
+            if (status != null) {
+                boolean open = "OPEN".equals(status);
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "状态", open ? "开启" : "关闭", null,
+                        open ? InfrastructureResourcePanelVO.EntryState.OK
+                                : InfrastructureResourcePanelVO.EntryState.WARN));
+            }
+            addPair(entries, "主分片", row.get("primaryShards"), null);
+            addPair(entries, "副本分片", row.get("replicaShards"), null);
+            addPair(entries, "文档数",
+                    PanelTextFormats.formatCount(row.get("docsCount")), null);
+            addPair(entries, "存储", PanelTextFormats.formatBytes(row.get("storeSize")), null);
+            addPair(entries, "UUID", row.get("uuid"), null);
+        }
+        // Segment 聚合（2026-09-05）：明细见下节；空列表=segments 面不可得，键不发
+        if (segmentRows != null && !segmentRows.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "Segment 数", String.valueOf(segmentRows.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "Segment 存储", PanelTextFormats.formatBytes(
+                            sumBytes(segmentRows, "size")), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "Segment 内存", PanelTextFormats.formatBytes(
+                            sumBytes(segmentRows, "size.memory")), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "overview", "索引概览", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null);
+    }
+
+    /** Segment 明细子表：上限 100 行+截断 note；0 文档索引无 segment 是 ES 事实语义（与故障区分）。 */
+    private InfrastructureResourcePanelVO.Section segmentSection(
+            List<Map<String, String>> segmentRows, boolean zeroDocs) {
+        List<Map<String, String>> rows =
+                segmentRows == null ? Collections.<Map<String, String>>emptyList()
+                        : segmentRows;
+        List<List<String>> table = new ArrayList<>();
+        int limit = Math.min(rows.size(), MAX_SHARD_ROWS);
+        for (int i = 0; i < limit; i++) {
+            Map<String, String> row = rows.get(i);
+            String store = PanelTextFormats.formatBytes(row.get("size"));
+            String memory = PanelTextFormats.formatBytes(row.get("size.memory"));
+            String docs = PanelTextFormats.formatCount(row.get("docs.count"));
+            table.add(Arrays.asList(
+                    row.get("shard") == null ? "—" : row.get("shard"),
+                    "p".equals(row.get("prirep")) ? "主" : "副",
+                    row.get("segment") == null ? "—" : row.get("segment"),
+                    docs == null ? "—" : docs,
+                    store == null ? "—" : store,
+                    memory == null ? "—" : memory,
+                    row.get("version") == null ? "—" : row.get("version")));
+        }
+        String note = null;
+        if (rows.isEmpty()) {
+            note = zeroDocs
+                    ? "索引无文档，无 segment（0 文档索引的正常形态）"
+                    : "未取得 segment 明细（索引无 segment 或 _cat/segments 不可达）";
+        } else if (rows.size() > MAX_SHARD_ROWS) {
+            note = "共 " + rows.size() + " 个 segment，仅展示前 " + MAX_SHARD_ROWS + " 个";
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "segments", "Segment 明细", InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("分片", "主/副", "Segment", "文档数", "大小", "内存", "版本"),
+                table, note);
+    }
+
+    /** 列字节求和（非数字行跳过——部分行缺列时给部分和，与「键不发」纪律独立）。 */
+    private static String sumBytes(
+            List<Map<String, String>> rows, String key) {
+        long total = 0;
+        for (Map<String, String> row : rows) {
+            String value = row.get(key);
+            if (value != null && value.matches("\\d+")) {
+                total += Long.parseLong(value);
+            }
+        }
+        return String.valueOf(total);
+    }
+
+    private InfrastructureResourcePanelVO.Section childSection(
+            String key, String title, List<String> columns,
+            List<Map<String, String>> rows, int maxRows) {
+        List<List<String>> table = new ArrayList<>();
+        String note = null;
+        int limit = Math.min(rows.size(), maxRows);
+        for (int i = 0; i < limit; i++) {
+            Map<String, String> row = rows.get(i);
+            List<String> values = new ArrayList<>(columns.size());
+            for (String column : columns) {
+                String raw = row.get(rawKey(column));
+                if ("存储".equals(column)) {
+                    raw = PanelTextFormats.formatBytes(row.get("store"));
+                    values.add(raw == null ? "—" : raw);
+                } else if ("文档数".equals(column)) {
+                    String docs = PanelTextFormats.formatCount(row.get("docs"));
+                    values.add(docs == null ? "—" : docs);
+                } else if ("主/副".equals(column)) {
+                    values.add("p".equals(raw) ? "主" : "副");
+                } else {
+                    values.add(raw == null ? "—" : raw);
+                }
+            }
+            table.add(values);
+        }
+        if (rows.size() > maxRows) {
+            note = "共 " + rows.size() + " 行，仅展示前 " + maxRows + " 行";
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                key, title, InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null, columns, table, note);
+    }
+
+    /** 中文列名 → _cat 原始列键（存储/文档数列在渲染层单独换算）。 */
+    private static String rawKey(String column) {
+        switch (column) {
+            case "分片": return "shard";
+            case "主/副": return "prirep";
+            case "状态": return "state";
+            case "节点": return "node";
+            case "别名": return "alias";
+            default: return column;
+        }
+    }
+
+    private static void addPair(
+            List<InfrastructureResourcePanelVO.Entry> entries,
+            String label, String value, String hint) {
+        if (value == null) {
+            return;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                label, value, hint, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+    }
+
+    private static String healthText(String health) {
+        switch (health) {
+            case "GREEN": return "绿色（全部主副分片已分配）";
+            case "YELLOW": return "黄色（副本分片未分配）";
+            case "RED": return "红色（主分片未分配）";
+            default: return health;
+        }
+    }
+
+    private static InfrastructureResourcePanelVO.EntryState healthState(String health) {
+        switch (health) {
+            case "GREEN": return InfrastructureResourcePanelVO.EntryState.OK;
+            case "YELLOW": return InfrastructureResourcePanelVO.EntryState.WARN;
+            case "RED": return InfrastructureResourcePanelVO.EntryState.ERROR;
+            default: return InfrastructureResourcePanelVO.EntryState.NEUTRAL;
+        }
+    }
+
+}

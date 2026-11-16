@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * F2 审计 no-op 静默防护（DEBUG 粒度）：默认 no-op 实现每丢弃一条审计事件/一组
  * 增强字段必须留 DEBUG 痕迹（事件经 InfraAuditEvent 手写 toString 输出字段摘要），
  * 供排障时确认「事件确实到达适配点但被丢弃」。日志捕获用仓内既有 ListAppender
- * 基建（同 SelfHostedRocketMqCredentialGuardTest）。
+ * 基建（同 InfrastructureSelfHostedRocketMqCredentialGuardTest）。
  */
 class NoOpInfrastructureAuditDefaultsTest {
 

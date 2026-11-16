@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * 2026-09-24 中间件分片族确认（topic/CG 漏合根治）：Kafka/RocketMQ 扫描器的
  * 批量出口统一调用——对 TOPIC/CONSUMER_GROUP 资源做「扫描桶内同 type+pattern+
- * logicalName ≥2 成员才归族」确认，与表侧 DatabaseResourceScanner 的桶门槛同构。
+ * logicalName ≥2 成员才归族」确认，与表侧 InfrastructureDatabaseResourceScanner 的桶门槛同构。
  * 命中者重建为分片成员（logicalResourceName/shardPattern 改写，名字与属性不动），
  * 孤例保持物理形态。名字分类走 {@link LogicalTableNameClassifier#classifyTopicName}
  * （topic 名合法字符含 '-'/'.'）；'%RETRY%'/'%DLQ%' 系统名含非法字符天然不匹配。
