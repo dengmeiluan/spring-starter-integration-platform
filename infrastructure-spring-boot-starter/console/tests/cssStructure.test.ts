@@ -506,3 +506,32 @@ test('表格区 min-height 必须按视口比例钳制（裸 240px 会让短视�
       + '」——裸像素值在短视口下会撑破页面，把分页器挤出视口',
   );
 });
+
+/**
+ * **冻结表头必须不透明**（2026-11-16 定案）。
+ *
+ * <h3>事故</h3>
+ * 连接页表头是 `position: sticky`，但 `polish.css` 里一条同特异性的全局规则
+ * （`.ant-table-wrapper .ant-table .ant-table-thead > tr > th { background: transparent }`，
+ * 更靠后）把它的底色压成透明。于是滚动时下面滚过的数据行**从表头文字里透出来**，
+ * 观感就是「表头没冻住 / 行压表头」——用户宿主截图里被红框圈出的就是它。
+ * 实测：修前普通列表头 computed background 是 `rgba(0, 0, 0, 0)`，修后 `rgb(255, 255, 255)`。
+ *
+ * <h3>钉什么</h3>
+ * 连接页表头规则必须同时满足：`position: sticky` + 不透明底色 + `!important`
+ * （不 `!important` 就会被那条全局透明规则压掉，已实测）。
+ */
+test('连接页 sticky 表头必须用 !important 的不透明底色（否则数据行会透出来）', () => {
+  const css = readFileSync(path.join(here, '..', 'src', 'styles', 'connections.css'), 'utf8');
+  const block = /\.infrastructure-connections-page \.connection-table-region \.ant-table-thead > tr > th\s*\{[\s\S]{0,900}?\n\}/.exec(css);
+  assert.ok(block, '找不到连接页表头规则块');
+  const rule = block[0].replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(rule, /position:\s*sticky/, '表头必须仍是 sticky（冻结表头）');
+  const bg = /background-color:\s*([^;]+);/.exec(rule);
+  assert.ok(bg, '表头规则缺少 background-color —— 透明表头在冻结时会被数据行穿透');
+  assert.match(
+    bg[1].trim(),
+    /var\(--[\w-]+\)\s*!important$/,
+    '底色必须是「令牌 + !important」：polish.css 有一条同特异性的全局透明规则会压掉它',
+  );
+});

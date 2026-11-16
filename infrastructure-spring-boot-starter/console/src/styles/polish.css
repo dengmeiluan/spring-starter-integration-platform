@@ -24,7 +24,17 @@
 /* 4) 表格：行悬浮高亮、单元格纵向呼吸。
    坐标台：悬停是「中性提亮」而不是「信号色染色」——品牌色只留给选中与可交互元素，
    悬停染色会让指针每移过一行都亮一次重点。 */
-.infrastructure-connections-page .ant-table-thead > tr > th,
+/* 表头字重 + 底色。
+   ⚠ 2026-11-16 修「冻结表头透数据」：这里原来对**连接页**也写 `background: transparent`，
+   而连接页表头是 `position: sticky`（滚动时冻结在表区顶部）。透明表头 = 冻结期间
+   下面滚过的数据行从表头文字里**透出来**，视觉上就是「表头没冻住、行压表头」
+   （宿主实况截图痛点）。改成不透明令牌（深色模式同一令牌自动跟随），
+   资源页表头不冻结，保持透明不变。 */
+.infrastructure-connections-page .ant-table-thead > tr > th {
+  font-weight: 600;
+  background: var(--qh-table-fixed-bg);
+}
+
 .infra-resource-table.ant-table-wrapper .ant-table-thead > tr > th {
   font-weight: 600;
   background: transparent;

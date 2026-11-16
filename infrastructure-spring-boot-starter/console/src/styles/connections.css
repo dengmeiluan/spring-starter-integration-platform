@@ -124,7 +124,14 @@
   position: sticky;
   top: 0;
   z-index: 3;
-  background-color: var(--qh-table-fixed-bg);
+  /* ⚠ !important 不是偷懒：polish.css 有一条全局
+     `.ant-table-wrapper .ant-table .ant-table-thead > tr > th { background: transparent }`
+     （特异性同为 0,3,2 但更靠后），会把这里的底色压成透明。
+     表头是 sticky——**透明 = 滚动时下面滚过的数据行从表头文字里透出来**，
+     视觉上就是「表头没冻住 / 行压表头」（宿主实况截图痛点，2026-11-16 定案）。
+     粘性表头的底色是正确性要求，不是装饰，所以压 !important；
+     深色模式由 --qh-table-fixed-bg 令牌跟随，无需第二套值。 */
+  background-color: var(--qh-table-fixed-bg) !important;
   /* 2.0.53：sticky 表头滚动时与数据的分隔——antd 默认 1px #f0f0f0 在滚动中不可见，
      表头「粘」在数据上（zcode 浏览器实测）。用令牌边框加强分隔。 */
   border-bottom: 1px solid var(--qh-border);
