@@ -1545,3 +1545,38 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
     assert.doesNotMatch(deniedBlock[1], /重新加载/, '权限态里不要给重试按钮——403 重试一百次也一样');
   });
 }
+
+// ── 追加：404 = 宿主未启用，必须与网络异常分开（2026-11-17 生产实测）───────────
+/**
+ * **404 与 403 与网络异常是三件不同的事**。
+ *
+ * 生产实测（2026-11-17，quotehub.innodealing.com，账号 deng_test_x1）：
+ * `GET /quotehub/api/infrastructure/config-center/namespaces` 返回 **404**，
+ * 而页面显示「请求失败（网络或服务异常），可重新加载」。真因是
+ * `InfrastructureConfigCenterAutoConfiguration` 被
+ * `infrastructure.config-center.enabled`（**缺省 false**）闸住 → 控制器根本没注册。
+ * 授权与重试都无效，正确处置是在宿主打开该开关。
+ */
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const page = readFileSync(join(here, '..', 'src', 'pages', 'ConfigCenterPage.tsx'), 'utf8');
+
+  test('服务配置页把 404 识别为「宿主未启用」并给出开关名', () => {
+    assert.match(page, /const isFeatureDisabled = \(error: unknown\): boolean =>/, '缺少 404 判定');
+    assert.match(page, /httpStatus === 404/, '404 判定必须基于 httpStatus');
+    assert.equal((page.match(/setNamespacesDisabled\(isFeatureDisabled\(error\)\)/g) || []).length, 1,
+      '命名空间加载器必须把 404 落到独立状态');
+    assert.equal((page.match(/setEntriesDisabled\(isFeatureDisabled\(error\)\)/g) || []).length, 1,
+      '配置文件加载器必须把 404 落到独立状态');
+    assert.match(page, /服务配置中心未启用/, '缺少「未启用」文案');
+    assert.match(page, /infrastructure\.config-center\.enabled=true/,
+      '文案必须点出要打开的配置键，否则读者无从修');
+  });
+
+  test('网络异常分支必须排除 403 与 404（否则又混在一起）', () => {
+    assert.match(page, /namespacesFailed && !namespacesDenied && !namespacesDisabled/,
+      '命名空间网络异常分支必须排除 denied/disabled');
+    assert.match(page, /entriesFailed && !entriesDenied && !entriesDisabled/,
+      '配置文件网络异常分支必须排除 denied/disabled');
+  });
+}

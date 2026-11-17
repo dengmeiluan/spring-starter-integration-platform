@@ -30,13 +30,19 @@ import { useAuthStore } from '../store/auth';
  * 加载中给骨架；失败给「未加载 + 重试」；真空给引导。**「没拿到」绝不能显示成「没有」。**
  */
 /**
- * 403 = 没有 `infra:config:view`（配置面只读权限）。
+ * 失败原因三分：403=没权限、404=宿主没开这个功能、其余=网络/服务异常。
  *
- * 必须与「网络/服务异常」区分开：前者的正确处置是**找管理员授权**，
- * 后者才是重试。混在一起会导致「反复重试一个永远不会成功的请求」——生产实况踩过。
+ * 三者处置完全不同，混成一句「请求失败（网络或服务异常）」就会把人带偏：
+ * - 403：找管理员授权 `infra:config:view`；
+ * - 404：宿主配置没开 `infrastructure.config-center.enabled=true`（该键缺省 false，
+ *   控制器根本不会注册）——重试与授权都无用，得改宿主配置；
+ * - 其余：真网络/服务问题，重试有意义。
  */
 const isPermissionDenied = (error: unknown): boolean =>
   (error as { httpStatus?: number } | null)?.httpStatus === 403;
+
+const isFeatureDisabled = (error: unknown): boolean =>
+  (error as { httpStatus?: number } | null)?.httpStatus === 404;
 
 export default function ConfigCenterPage() {
   const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
@@ -47,6 +53,7 @@ export default function ConfigCenterPage() {
      「请求失败（网络或服务异常），可重新加载」——用户会反复点重试一个永远不会成功的请求，
      而真正要做的是找管理员授权。403 单独建态，文案直接给权限串、且不给重试按钮。 */
   const [namespacesDenied, setNamespacesDenied] = useState(false);
+  const [namespacesDisabled, setNamespacesDisabled] = useState(false);
 
   const [activeNamespaceId, setActiveNamespaceId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
@@ -55,6 +62,7 @@ export default function ConfigCenterPage() {
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [entriesFailed, setEntriesFailed] = useState(false);
   const [entriesDenied, setEntriesDenied] = useState(false);
+  const [entriesDisabled, setEntriesDisabled] = useState(false);
   const [keyword, setKeyword] = useState('');
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -128,6 +136,7 @@ export default function ConfigCenterPage() {
     setNamespacesLoading(true);
     setNamespacesFailed(false);
     setNamespacesDenied(false);
+    setNamespacesDisabled(false);
     listConfigNamespaces()
       .then((list) => {
         setNamespaces(list);
@@ -137,6 +146,7 @@ export default function ConfigCenterPage() {
         setNamespaces([]);
         setNamespacesFailed(true);
         setNamespacesDenied(isPermissionDenied(error));
+        setNamespacesDisabled(isFeatureDisabled(error));
       })
       .finally(() => setNamespacesLoading(false));
   }, []);
@@ -149,6 +159,7 @@ export default function ConfigCenterPage() {
     setEntriesLoading(true);
     setEntriesFailed(false);
     setEntriesDenied(false);
+    setEntriesDisabled(false);
     listConfigEntries({
       namespaceId,
       ...(group ? { group } : {}),
@@ -162,6 +173,7 @@ export default function ConfigCenterPage() {
         setEntries([]);
         setEntriesFailed(true);
         setEntriesDenied(isPermissionDenied(error));
+        setEntriesDisabled(isFeatureDisabled(error));
       })
       .finally(() => setEntriesLoading(false));
   }, []);
@@ -294,7 +306,17 @@ export default function ConfigCenterPage() {
               </Typography.Text>
             </div>
           ) : null}
-          {!namespacesLoading && namespacesFailed && !namespacesDenied ? (
+          {!namespacesLoading && namespacesDisabled ? (
+            <div className="connection-empty-state">
+              <Typography.Text strong>服务配置中心未启用</Typography.Text>
+              <Typography.Text type="secondary">
+                宿主未开启该功能：接口未注册（404）。需在宿主置
+                infrastructure.config-center.enabled=true 后重启——该键缺省 false。
+                与权限无关，授权与重试都不会生效。
+              </Typography.Text>
+            </div>
+          ) : null}
+          {!namespacesLoading && namespacesFailed && !namespacesDenied && !namespacesDisabled ? (
             <div className="connection-empty-state">
               <Typography.Text strong>命名空间未加载</Typography.Text>
               <Typography.Text type="secondary">请求失败（网络或服务异常），可重新加载。</Typography.Text>
@@ -363,7 +385,15 @@ export default function ConfigCenterPage() {
               </Typography.Text>
             </div>
           ) : null}
-          {!entriesLoading && entriesFailed && !entriesDenied ? (
+          {!entriesLoading && entriesDisabled ? (
+            <div className="connection-empty-state">
+              <Typography.Text strong>服务配置中心未启用</Typography.Text>
+              <Typography.Text type="secondary">
+                宿主未开启该功能（接口 404）：需置 infrastructure.config-center.enabled=true 后重启。
+              </Typography.Text>
+            </div>
+          ) : null}
+          {!entriesLoading && entriesFailed && !entriesDenied && !entriesDisabled ? (
             <div className="connection-empty-state">
               <Typography.Text strong>配置文件未加载</Typography.Text>
               <Typography.Text type="secondary">
