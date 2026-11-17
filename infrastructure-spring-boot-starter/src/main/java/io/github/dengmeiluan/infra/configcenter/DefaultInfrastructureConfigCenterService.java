@@ -40,6 +40,16 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
 
     /** 分组名等于它即视为 public 分组（大小写不敏感）。 */
     static final String PUBLIC_GROUP = "DEFAULT_GROUP";
+    /**
+     * 「全分组」通配。客户端（{@code DefaultInfrastructureNacosDataPlaneClient} 的
+     * {@code WILDCARD_GROUP}）把它翻译成「请求不带 group 参数」，即 Nacos 的全分组语义。
+     *
+     * <p>2026-11-17 宿主实测：这里原来在 group 为空时传 {@code null}，而客户端坐标校验
+     * 要求 group 必须是合法坐标或该通配符，{@code null} 直接抛
+     * {@code SOURCE_REGISTRATION_INVALID}——生产表现是「取配置列表 19ms 就返回 504
+     * 数据面超时」，把排查引向完全错误的方向。
+     */
+    static final String ALL_GROUPS = "*";
 
     private static final int MAX_PAGE_SIZE = 200;
     private static final int DEFAULT_PAGE_SIZE = 50;
@@ -396,7 +406,10 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             // *_conn.*（见 NacosDataPlaneClient 的注释），配置中心用它等于一个文件都看不到。
             NacosDataPlaneClient.ConfigPage pageResult = dataPlaneClient.browseConfigPage(
                     ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
-                    isBlank(group) ? null : group,
+                    // 「未指定分组」= 全分组，用客户端认的通配符 `*`（它会翻译成「请求不带 group」）。
+                    // 2026-11-17 宿主实测：这里原来传 null，客户端坐标校验直接判非法 →
+                    // 抛 SOURCE_REGISTRATION_INVALID，而服务层把它当「数据面超时」报出去。
+                    isBlank(group) ? ALL_GROUPS : group,
                     isBlank(keyword) ? null : keyword,
                     page, size);
             List<NacosConfigMetadata> items = pageResult == null ? null : pageResult.getItems();

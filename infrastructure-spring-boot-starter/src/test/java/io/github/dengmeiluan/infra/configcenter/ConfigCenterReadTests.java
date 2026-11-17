@@ -78,7 +78,7 @@ public final class ConfigCenterReadTests {
 
         @Test
         void everyDataIdOnTheServerIsListedEvenIfNoParserUnderstandsIt() {
-            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), isNull(), isNull(), anyInt(), anyInt()))
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), eq("*"), isNull(), anyInt(), anyInt()))
                     .thenReturn(page(Collections.singletonList(
                             new NacosConfigMetadata("weird.bin", "DEFAULT_GROUP", "UNKNOWN"))));
 
@@ -92,7 +92,7 @@ public final class ConfigCenterReadTests {
 
         @Test
         void publicGroupIsFlaggedSoThePageCanLabelVisibility() {
-            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), isNull(), isNull(), anyInt(), anyInt()))
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), eq("*"), isNull(), anyInt(), anyInt()))
                     .thenReturn(page(Arrays.asList(
                             new NacosConfigMetadata("a.properties", "DEFAULT_GROUP", "PROPERTIES"),
                             new NacosConfigMetadata("b.properties", "ORDER_GROUP", "PROPERTIES"))));
@@ -108,7 +108,7 @@ public final class ConfigCenterReadTests {
         void keywordIsPushedDownToTheDataPlaneInsteadOfFilteringAfterPaging() {
             // 2026-11-13 审查修复：keyword 曾在「取页后」在内存里过滤，导致
             // 「第一页没有但后面有」的命中项永远看不到。现在必须下推给数据面。
-            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), isNull(),
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), eq("*"),
                     eq("ORDER"), anyInt(), anyInt()))
                     .thenReturn(page(Collections.singletonList(
                             new NacosConfigMetadata("order-service.properties", "DEFAULT_GROUP", "PROPERTIES"))));
@@ -119,14 +119,14 @@ public final class ConfigCenterReadTests {
             assertEquals(1, records.size());
             assertEquals("order-service.properties", records.get(0).getDataId());
             org.mockito.Mockito.verify(client).browseConfigPage(any(), anyString(), anyString(),
-                    eq("n-qa"), isNull(), eq("ORDER"), anyInt(), anyInt());
+                    eq("n-qa"), eq("*"), eq("ORDER"), anyInt(), anyInt());
         }
 
         @Test
         void groupsWhitelistHidesNonListedGroupsFromTheList() {
             // README 承诺「groups 可限制可见分组」——这条必须真的生效（此前是死代码）
             props.setGroups(Collections.singletonList("DEFAULT_GROUP"));
-            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), isNull(), isNull(), anyInt(), anyInt()))
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), eq("*"), isNull(), anyInt(), anyInt()))
                     .thenReturn(page(Arrays.asList(
                             new NacosConfigMetadata("a.properties", "DEFAULT_GROUP", "PROPERTIES"),
                             new NacosConfigMetadata("b.properties", "ORDER_GROUP", "PROPERTIES"))));
@@ -176,7 +176,7 @@ public final class ConfigCenterReadTests {
 
         @Test
         void dataPlaneTimeoutSurfacesAsTimeoutNotEmptyList() {
-            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), isNull(), isNull(), anyInt(), anyInt()))
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), eq("*"), isNull(), anyInt(), anyInt()))
                     .thenThrow(new RuntimeException("Read timed out"));
 
             InfrastructureConfigCenterException ex = assertThrows(
@@ -200,12 +200,12 @@ public final class ConfigCenterReadTests {
 
         @Test
         void pageSizeIsClampedAndInvalidPageFallsBackToFirst() {
-            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), isNull(), isNull(), eq(1), eq(200)))
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), eq("*"), isNull(), eq(1), eq(200)))
                     .thenReturn(page(Collections.<NacosConfigMetadata>emptyList()));
 
             service.listConfigs("n-qa", null, null, 0, 9999);
             org.mockito.Mockito.verify(client).browseConfigPage(any(), anyString(), anyString(),
-                    eq("n-qa"), isNull(), isNull(), eq(1), eq(200));
+                    eq("n-qa"), eq("*"), isNull(), eq(1), eq(200));
             // 连接语义的方法不得被配置中心调用——它与浏览语义的检索词/过筛规则不同
             org.mockito.Mockito.verify(client, org.mockito.Mockito.never())
                     .listConfigs(any(), anyString(), anyString(), eq("n-qa"), isNull(), anyInt(), anyInt());
@@ -214,7 +214,7 @@ public final class ConfigCenterReadTests {
         @Test
         void totalComesFromTheDataPlaneInsteadOfThePageLength() {
             // 数据面声明 137 条、本页只回 2 条：total 必须是 137，否则调用方会在第一页就停
-            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), isNull(),
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), eq("*"),
                     isNull(), anyInt(), anyInt()))
                     .thenReturn(page(Arrays.asList(
                             new NacosConfigMetadata("a.properties", "DEFAULT_GROUP", "PROPERTIES"),
@@ -231,7 +231,7 @@ public final class ConfigCenterReadTests {
         @Test
         void missingTotalFallsBackToPageLengthButSaysItIsUnreliable() {
             // 数据面没给 totalCount：回退本页长度，但必须显式标记不可信
-            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), isNull(),
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), eq("*"),
                     isNull(), anyInt(), anyInt()))
                     .thenReturn(page(Collections.singletonList(
                             new NacosConfigMetadata("a.properties", "DEFAULT_GROUP", "PROPERTIES")), -1L));
