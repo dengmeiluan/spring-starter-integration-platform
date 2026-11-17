@@ -9,14 +9,13 @@
   min-width: 0;
 }
 
-/* 读数带：沿用连接页的 32px 英雄数字，不新造视觉层级。
-   扁平语言 v2（2026-11-17）：下缘发丝线删除——读数带的身份由 40px 数字与
-   上下留白承担，一条横线只会在「读数 → 目录」之间造出一层假边框。 */
+/* 读数带：沿用连接页的 32px 英雄数字，不新造视觉层级 */
 .config-center-readout {
   display: flex;
   align-items: flex-end;
   gap: 32px;
-  padding: 12px 0 var(--infra-space-3);
+  padding: 12px 0 10px;
+  border-bottom: 1px solid var(--qh-fill);
 }
 
 .config-center-readout-cell {
@@ -79,9 +78,6 @@
   padding-right: 12px;
 }
 
-/* 左树条目：目录导航项，圆角走控件档 lg（徽标才用 md）。
-   扁平语言 v2（2026-11-17）：上一版是 md(4px)——同一个视觉族在壳层左轨用 lg、
-   这里用 md，是越档而非层级。 */
 .config-center-tree-item {
   display: flex;
   flex-direction: column;
@@ -93,7 +89,7 @@
   text-align: left;
   cursor: pointer;
   color: var(--qh-text);
-  border-radius: var(--infra-radius-lg);
+  border-radius: var(--infra-radius-md);
 }
 
 .config-center-tree-item:hover {
