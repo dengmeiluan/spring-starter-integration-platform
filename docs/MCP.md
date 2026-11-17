@@ -154,3 +154,68 @@ INFRA_MCP_URL=http://127.0.0.1:5602/mcp INFRA_MCP_TOKEN=<token> node mcp/infra-m
 - **secret-reveal / copy 默认完全不进 MCP 工具面**（最敏感能力）。
 - key 比对定长比较；key 从密管/环境注入，勿明文入库。
 - 多实例部署时 key 配置应一致（或改由 `McpKeyStore` SPI 统一管理，后续切片）。
+
+## 8. 目标形态：对齐 esquerystudio 的「MCP 接入控制台」（设计契约）
+
+> 为什么单列一节：本 starter 的 MCP 目前只有**服务端一个接入面 + yml 声明式 key**，
+> 而参考实现（`es-rebuild-spring-boot-starter`）把 MCP 做成了**产品的一等公民**：
+> 三接入面 + 面板实时签发 key + 配额 + 调用审计 + 客户端接入矩阵。
+> 用户实报「MCP 功能设计、页面设计完全没对齐」，下面这一节就是对齐后的契约。
+> 逐条出处见仓内调研 `.recon/mcp-alignment.md`（不入库，可复现）。
+
+### 8.1 五工作台（页面信息架构，固定 5 个，不增不减）
+
+| # | 标签 | 回答什么问题 | 关键区块 |
+|---|---|---|---|
+| 01 | 接入总览 | 「外部客户端能不能连上、连的是哪条路」 | 三接入面矩阵（服务端 / 页面内桥 / 本地 Node）+ 连接体检四步 + 协议基线 + 30 秒验证命令 |
+| 02 | 工具目录 | 「它们能调用什么」 | 工具清单（按 action 分组，可展开到动作）+ 试跑面板 + 资源与提示词 |
+| 03 | 客户端接入 | 「我该把什么粘到哪里」 | 三步指示 + 客户端矩阵（20 家：配置路径 / 片段类型）+ 排障三段 |
+| 04 | 密钥 | 「谁、能做什么、用到多少」 | KPI 行 + 近 7 天用量账本 + 签发/编辑表单（连接×读写矩阵 + 工具白名单）+ 台账 + Inspector |
+| 05 | 调用审计 | 「谁在什么时候调了什么、成没成」 | KPI 五格 + 工具条（时间窗/状态/来源/实时）+ 九列表格 + 行内展开排障包 |
+
+页头常驻一条**信号链**：`CLIENT → TRANSPORT → AUTH → SCOPE → AUDIT`，每段可点跳转到对应标签。
+它存在的理由只有一个：把「**签发的范围 = 执行的边界**」变成一条看得见的链路。
+
+### 8.2 密钥生命周期（后端契约）
+
+| Method + Path | 语义 | 关键约束 |
+|---|---|---|
+| `GET /api/infrastructure/mcp/keys` | 当前身份可见的 key（redacted） | ADMIN 见全部，其余仅本人；**永不回显明文与哈希** |
+| `POST /api/infrastructure/mcp/keys` | 签发 | 明文**只在响应里出现一次**；角色/配额不得超过签发人上限；活跃 key 有数量上限 |
+| `PUT /api/infrastructure/mcp/keys/{id}` | 原地改权限/配额 | 保留 id、哈希与用量；已撤销/已过期一律 409 |
+| `POST /api/infrastructure/mcp/keys/{id}/rotate` | 轮换 | 旧明文立即失效；保留权限与用量 |
+| `POST /api/infrastructure/mcp/keys/{id}/revoke` | 撤销 | `enabled=false`；记录 `revokedAt` 与管理审计 |
+| `GET /api/infrastructure/mcp/keys/calls` | 调用审计 | 默认保留 30 天（最低 7 天），`limit` 夹 1..2000 |
+
+key 记录字段：`id / prefix / name / owner / role / keyHash / secretEncrypted /
+allowedTools / permissions / requestsPerMinute / dailyQuota / monthlyQuota /
+enabled / createdAt / expiresAt / lastUsedAt / revokedAt / requestCount /
+errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
+
+- 认证只认 `SHA-256(明文)`；落盘另存 `AES-256-GCM` 密文（`v1:` + base64(iv‖ct)），
+  供 owner/ADMIN 随时取回——**认证与回显是两条独立的链**。
+- 限流：固定 60 秒窗口 → UTC 日配额 → UTC 月配额，超限 429（带 `Retry-After`）。
+- 计量口径：`tools/call` + `resources/read` 计费；资源/提示词**列表**不计。
+- 多实例每实例独立计数——这是**显式部署边界**，不伪装成分布式配额。
+
+### 8.3 与参考实现的差异（本仓必须保留的）
+
+| 差异 | 原因 |
+|---|---|
+| **生产写禁令不变**（§4.1） | 参考实现用「连接级 read/write + 角色门」表达边界；本仓多一条**代码里的硬不变量**：生产写永不出 MCP。签发面板要如实展示这条，不能因为「可写」就暗示生产可写 |
+| key 存宿主数据库（JDBC），不存 ES 索引 | 本仓是连接/资源目录控制台，ES 不是它的控制点 |
+| 工具面 5 个工具 / 15 个动作，不是 130 个 | 能力面跟着本 starter 的三个中心走，不继承 ES 的工具宇宙 |
+| 无「浏览器直连 ES」演示分支 | 本仓 console 的写能力一律经服务端，页面内不存在裸凭据 |
+
+### 8.4 分期（每一期都要能独立验收）
+
+| 期 | 内容 | 验收 |
+|---|---|---|
+| P1 | `McpKeyStore` SPI + 记录模型 + 诊断/存储实现；`/keys` 六个端点；认证从「yml key 列表」迁到 store（yml 保留为 bootstrap key） | 后端测试：签发→调用→轮换→撤销全链路；明文只出现一次；哈希不落响应 |
+| P2 | 配额/限流 + 调用审计存储（保留期、prune）+ `[mcp-call]` / `[mcp-denied]` 日志 + `X-Request-Id` | 429 三档、审计一条调用一条、失败不影响执行 |
+| P3 | 协议面补齐：`GET /mcp` 服务卡、`server/discover`、版本矩阵、`resources/*`、`prompts/*`、`?surface=compact` | 与参考实现同形的发现文档；精简面只影响 discovery |
+| P4 | 页面五工作台（新扁平语言 F1–F8）+ 客户端接入矩阵 + 一次性明文弹窗三铁律 | `npm test` + 六页渲染 + 截图；quotehub 实机验收 |
+| P5 | 文档与 CLI：`mcp/infra-mcp-cli.mjs` 补 `list / detect --json / probe / install / config` | `probe` 打印协议/工具数/key 角色；`installed` 可为 `null` 的诚实语义 |
+
+**P1–P2 是硬骨头**（涉及认证主链改造），P3 其次，P4 是设计与实现的合流点。
+
