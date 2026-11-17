@@ -12,7 +12,9 @@ import SemanticTag from '../../components/SemanticTag';
  * 1. **不做语法高亮**——排障看的是字符级内容（缩进、换行、空白），高亮会让人误读；
  *    只做等宽字体与软换行开关。
  * 2. **截断必须明示**：`truncated` 为真时顶部红字说明，否则读者会以为看到的是全文。
- * 3. **public 徽标常驻**：原文不打码是既定口径，那更要让人一眼看清自己在看什么范围的内容。
+ * 3. **public 徽标常驻**：让人一眼看清自己在看什么范围的内容。
+ * 4. **脱敏必须明示**：生产命名空间下账号/密钥类键的值由服务端打码（`masked`）。
+ *    这是与连接中心一致的凭据纪律——配置原文不能成为「凭据不外泄」的旁路。
  */
 export default function ConfigContentDrawer({
   open,
@@ -93,6 +95,15 @@ export default function ConfigContentDrawer({
               <Typography.Text type="secondary">{content.sizeBytes} 字符</Typography.Text>
             </Space>
           </div>
+          {content.masked ? (
+            <Alert
+              type="info"
+              showIcon
+              className="config-center-drawer-masked"
+              message="生产凭据已脱敏"
+              description="该命名空间属生产环境：账号/密钥类配置项的值已打码为 ******，键名与结构保持原样。这是与连接中心一致的凭据纪律，不是配置缺失或读取失败。"
+            />
+          ) : null}
           {content.truncated ? (
             <Alert
               type="warning"

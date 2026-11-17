@@ -416,40 +416,47 @@
   min-width: 0;
 }
 
-/* 芯片是**多选控件**，不是装饰标签：所以有边框、有选中态、有 focus 环 */
+/* 芯片是**多选控件**：有选中态、有 focus 环、有「可选但不可检索」态，
+   但**不是**空心小签。扁平语言 v2（2026-11-17）：上一版 `border: 1px solid` +
+   hover/is-on 改 `border-color`，选中靠「换描边色」——与「柔底无描边」直接冲突。
+   现在语义全部由底色承担：未选 = 下沉柔底，选中 = 品牌淡底 + 品牌词面，
+   悬停 = 再深一档的中性底。圆角走徽标档 md。 */
 .sources-rule-chip {
   font: inherit;
   font-size: var(--infra-font-size-tag);
   line-height: 1;
   padding: 5px 8px;
   color: var(--qh-text-secondary);
-  background: transparent;
-  border: 1px solid var(--qh-border);
-  border-radius: var(--infra-radius-sm);
+  background: var(--qh-muted-bg);
+  border: 0;
+  border-radius: var(--infra-radius-md);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .sources-rule-chip:hover {
   color: var(--qh-text);
-  border-color: var(--qh-border-secondary);
+  background: var(--qh-fill-secondary);
+}
+
+/* 「认识但不可检索」的字段：可选，但检索投影里不存在，选了也搜不到。
+   上一版用虚线边框表达（空心 + 装饰虚线，两重违反）；现在用**比同类更淡的底**
+   表达「这一格更弱」，为什么弱写在 title 与校验行里。
+   顺序在 is-on 之前：已选中优先显示品牌淡底——否则用户点完看不到反馈。 */
+.sources-rule-chip.is-inert {
+  color: var(--qh-text-tertiary);
+  background: var(--qh-fill-quaternary);
 }
 
 .sources-rule-chip.is-on {
   color: var(--qh-primary);
-  border-color: var(--qh-primary);
   background: var(--qh-primary-bg);
 }
 
+/* 容器内收环：焦点不能外扩（会被相邻芯片裁切），这条是审计明令保留的断言点 */
 .sources-rule-chip:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--qh-primary);
-}
-
-/* 「认识但不可检索」的字段：虚线边框 = 可选但会付出代价，靠 title 说明为什么 */
-.sources-rule-chip.is-inert {
-  border-style: dashed;
-  color: var(--qh-text-tertiary);
 }
 
 .sources-rule-error {
@@ -467,12 +474,13 @@
 }
 
 /* 接入指引：四步是真正的序列，所以编号是信息而不是装饰。
+   扁平语言 v2（2026-11-17）：上缘发丝线删除——它在这里只切出一条「另一个区块」的
+   暗示，而指引本来就是目录列的一部分；分组交给 16px 留白。
    ⚠ 这里**不写 margin-top**：它在上方 `.sources-main > .sources-guide { margin-top: auto }`
    之后声明，会把那条同特异性（0,2,0）的 auto 覆盖成 0——折叠头就贴不回列底。
    间距意图只保留一处，别在这儿写第二遍。 */
 .sources-guide {
-  padding-top: 18px;
-  border-top: 1px solid var(--qh-border);
+  padding-top: var(--infra-space-4);
 }
 
 /* 折叠态（已有来源时）：四步是「接新来源才用得上」的背景知识，默认收起。
@@ -632,10 +640,9 @@
     position: static;
     order: 2;
     padding-left: 0;
-    padding-top: 18px;
-    margin-top: 18px;
+    padding-top: var(--infra-space-4);
+    margin-top: var(--infra-space-5);
     border-left: 0;
-    border-top: 1px solid var(--qh-border);
   }
   .sources-guide {
     order: 3;
@@ -699,11 +706,12 @@
   }
 }
 
-/* 「约定」小节：四条硬约定（优先级合并/单源降级/只读面/白名单先行） */
+/* 「约定」小节：四条硬约定（优先级合并/单源降级/只读面/白名单先行）。
+   扁平语言 v2（2026-11-17）：上缘发丝线删除，与上方契约块的分离交给 24+8px 留白
+   （总量与旧版 18+14px 一档：撤线不缩间距，只是不再用线分组）。 */
 .sources-conventions {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--qh-border);
+  margin-top: var(--infra-space-5);
+  padding-top: var(--infra-space-2);
   display: flex;
   flex-direction: column;
   gap: 10px;

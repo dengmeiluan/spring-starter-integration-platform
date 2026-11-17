@@ -42,6 +42,12 @@ export interface ConfigContent {
   /** 为真表示 content 已被截断，界面必须明示。 */
   truncated: boolean;
   publicGroup: boolean;
+  /**
+   * 为真表示内容已脱敏：生产命名空间下账号/密钥类键的值被服务端打码为 `******`。
+   *
+   * 界面必须明示——否则读者会把 `******` 当成真实配置内容去比对。
+   */
+  masked?: boolean;
 }
 
 const BASE = '/infrastructure/config-center';
