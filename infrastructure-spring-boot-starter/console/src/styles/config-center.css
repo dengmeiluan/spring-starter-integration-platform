@@ -9,13 +9,14 @@
   min-width: 0;
 }
 
-/* 读数带：沿用连接页的 32px 英雄数字，不新造视觉层级 */
+/* 读数带：沿用连接页的 32px 英雄数字，不新造视觉层级。
+   扁平语言 v2（2026-11-17）：下缘发丝线删除——读数带的身份由 40px 数字与
+   上下留白承担，一条横线只会在「读数 → 目录」之间造出一层假边框。 */
 .config-center-readout {
   display: flex;
   align-items: flex-end;
   gap: 32px;
-  padding: 12px 0 10px;
-  border-bottom: 1px solid var(--qh-fill);
+  padding: 12px 0 var(--infra-space-3);
 }
 
 .config-center-readout-cell {
@@ -78,28 +79,46 @@
   padding-right: 12px;
 }
 
+/* 左树条目：目录导航项，圆角走控件档 lg（徽标才用 md）。
+   扁平语言 v2（2026-11-17）：上一版是 md(4px)——同一个视觉族在壳层左轨用 lg、
+   这里用 md，是越档而非层级。 */
 .config-center-tree-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
   border: 0;
-  border-left: 2px solid transparent;
   background: transparent;
   text-align: left;
   cursor: pointer;
   color: var(--qh-text);
-  border-radius: var(--infra-radius-md);
+  border-radius: var(--infra-radius-lg);
 }
 
 .config-center-tree-item:hover {
   background: var(--qh-row-hover-bg);
 }
 
-/* 选中态只用单一信号色竖线：坐标台里颜色是信息，不是装饰 */
+/* 选中态：与左轨 / 来源目录同一条语言——柔底（通道一）+ 2×16px 品牌短竖条
+   （通道二），零投影。扁平语言 v2（2026-11-17）：上一版给 `border-left` 上色，
+   而左缘边框会随 lg 圆角弯成一段弧、并随内容高度拉成通栏色带；短竖条是独立几何件，
+   高度不随条目内容变化。 */
 .config-center-tree-item.is-active {
-  border-left-color: var(--qh-primary);
   background: var(--qh-primary-bg);
+  box-shadow: none;
+}
+
+.config-center-tree-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 16px;
+  border-radius: var(--infra-radius-sm);
+  background: var(--qh-primary);
 }
 
 .config-center-tree-name {
@@ -137,7 +156,11 @@
   overflow-y: auto;
 }
 
-/* 目录行：极细分隔线，不用斑马纹——读起来像目录而不是表格 */
+/* 扁平语言 v2（2026-11-17）：上一版这里写着「极细分隔线，不用斑马纹——读起来像
+   目录而不是表格」。**这条判断本轮被推翻**：4.5% 墨的逐行线在长列表里会让眼睛跟着
+   线走而不是跟着 Data ID 走，密度上等于「每行都框起来了」；引用项目实测把行线归零、
+   改由斑马底承担分隔后，长表可读性反而更好。行线归零，隔行底色由 --qh-row-stripe-bg
+   承担，行距仍由 padding 保证。 */
 .config-center-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 160px auto;
@@ -145,11 +168,22 @@
   gap: 12px;
   padding: 8px 10px;
   border: 0;
-  border-bottom: 1px solid var(--qh-fill);
+  border-bottom: 0;
   background: transparent;
   text-align: left;
   cursor: pointer;
   color: var(--qh-text);
+}
+
+/* 斑马底挂在行容器（.config-center-row-wrap）上而不是行按钮上：行按钮只占
+   容器的一部分，剩下那段属于「与环境对比」入口——挂在按钮上会让色带右端被截断。
+   `:not(:hover)` 让悬停色不被同族规则压掉：斑马是分组信号，悬停是交互信号。 */
+.config-center-list > .config-center-row-wrap:nth-child(even):not(:hover) {
+  background: var(--qh-row-stripe-bg);
+}
+
+.config-center-list > .config-center-row-wrap:hover {
+  background: var(--qh-row-hover-bg);
 }
 
 .config-center-row:hover {
@@ -174,10 +208,11 @@
   font-size: var(--infra-font-size-group);
 }
 
-/* 抽屉原文：等宽 + 保留缩进，不做语法高亮（排障看的是字符级内容） */
+/* 抽屉原文：等宽 + 保留缩进，不做语法高亮（排障看的是字符级内容）。
+   扁平语言 v2（2026-11-17）：元信息行下缘的发丝线删除——元信息与原文之间
+   靠 12px 留白分组（下面 .config-center-content 自带 margin-top）。 */
 .config-center-drawer-meta {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--qh-fill);
+  padding-bottom: var(--infra-space-3);
 }
 
 .config-center-drawer-truncated {
@@ -236,9 +271,9 @@
 
   .config-center-tree {
     border-right: 0;
-    border-bottom: 1px solid var(--qh-fill);
+    border-bottom: 0;
     padding-right: 0;
-    padding-bottom: 8px;
+    padding-bottom: var(--infra-space-3);
     max-height: 200px;
   }
 }
@@ -262,7 +297,8 @@
   margin-right: 8px;
   padding: 2px 8px;
   border: 1px solid var(--qh-fill);
-  border-radius: var(--infra-radius-md);
+  /* 扁平语言 v2（2026-11-17）：行内动作钮与左树条目/按钮同族，圆角归控件档 lg */
+  border-radius: var(--infra-radius-lg);
   background: transparent;
   color: var(--qh-text-secondary);
   font-size: var(--infra-font-size-group);
@@ -289,13 +325,16 @@
   overflow: hidden;
 }
 
+/* 扁平语言 v2（2026-11-17）：对比表头是**表头**，保留唯一一条下缘线，但改用
+   --qh-border-secondary——行/列表分隔线全部归零之后，表头线是「标题 / 数据」的
+   唯一分组线，也是全页最后一条横向发丝线。 */
 .config-center-diff-head {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   padding: 8px 10px;
   background: var(--qh-muted-bg);
-  border-bottom: 1px solid var(--qh-fill);
+  border-bottom: 1px solid var(--qh-border-secondary);
   font-size: var(--infra-font-size-group);
   color: var(--qh-text-secondary);
 }

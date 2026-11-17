@@ -38,7 +38,9 @@
     rgba(255, 255, 255, 0.92) 0 2px,
     transparent 2px 5px
   );
-  border-radius: 1px;
+  /* 扁平语言 v2（2026-11-17）：刻线场的角不再写 1px 裸值——它是 2px 刻度的几何件，
+     归 sm（2px）档；1px 全域字面量是审计点名的越档值。 */
+  border-radius: var(--infra-radius-sm);
 }
 .infra-spine-wordmark {
   font-size: var(--infra-font-size-tag);
@@ -47,13 +49,16 @@
   text-transform: uppercase;
   color: var(--qh-text-tertiary);
 }
+/* 导航分组：上缘原来有一条 1px 边框线。扁平语言 v2（2026-11-17）把它撤了——
+   左轨上「品牌 / 导航 / 速查」三段的分组靠留白说话（space-4 = 16px），
+   因为整条左轨只剩右缘那一根结构分界线（见 .infra-spine），再叠横线就不是「分组」
+   而是「抽屉格」。 */
 .infra-spine-nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 4px 8px;
-  border-top: 1px solid var(--qh-border);
-  padding-top: 12px;
+  padding-top: var(--infra-space-4);
 }
 .infra-spine-item {
   position: relative;
@@ -75,7 +80,8 @@
 }
 /* 当前项（2026-11-14 v3）：上一版是「白底 + 1px 环」，在浅灰轨道里几乎看不出差别。
    现在改成**品牌色淡底 + 品牌色图标与文字**——一眼能认出在哪一页，
-   同时因为只有淡底（不是实色块），不会抢走读数带的注意力。 */
+   同时因为只有淡底（不是实色块），不会抢走读数带的注意力。
+   扁平语言 v2（2026-11-17）：双通道识别（色 + 位置）保留，投影保持归零。 */
 .infra-spine-item.active {
   background: var(--qh-primary-bg);
   color: var(--qh-primary);
@@ -97,16 +103,21 @@
 .infra-spine-item:focus-visible .infra-spine-label {
   color: var(--qh-nav-text-active);
 }
-/* 当前项：左缘一道 3px 信号条。v3 把 2px 加到 3px 并让它撑满上下留白——
-   与「淡底」一起构成双通道识别（色 + 位置），色弱用户也能靠位置辨认。 */
+/* 当前项：左缘一道独立短竖条。
+   扁平语言 v2（2026-11-17）：上一版是 3px 宽、靠 top/bottom:10px 撑满上下留白的
+   **通栏色带**——它随条目高度伸缩，和淡底叠在一起读起来像「一条边」而不是「一个标记」，
+   且右缘两个角还挂着 `0 sm sm 0` 的复合圆角（越档值）。现在改成 2×16px 的独立
+   几何件（引用项目 test_cfg_search_flat.py 定案形态）：垂直居中、高度与条目高度无关、
+   四角同档 sm。与淡底一起仍构成双通道识别（色 + 位置），色弱用户靠位置也能辨认。 */
 .infra-spine-item.active::before {
   content: '';
   position: absolute;
   left: -8px;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 0 var(--infra-radius-sm) var(--infra-radius-sm) 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 16px;
+  border-radius: var(--infra-radius-sm);
   background: var(--qh-primary);
 }
 .infra-spine-icon {
@@ -126,8 +137,7 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--qh-border);
+  padding-top: var(--infra-space-3);
   margin-left: 10px;
   margin-right: 10px;
 }
@@ -287,7 +297,9 @@
   .infra-spine { flex-basis: 58px; width: 58px; padding-top: 12px; }
   .infra-spine-nav { padding: 10px 6px 4px; }
   .infra-spine-item { height: 46px; }
-  .infra-spine-item.active::before { left: -6px; top: 12px; bottom: 12px; }
+  /* 扁平语言 v2（2026-11-17）：短竖条是 2×16px 固定几何件，只跟着轨道内边距平移；
+     高度不再随窄档条目高度（46px）伸缩，所以不再写 top/bottom。 */
+  .infra-spine-item.active::before { left: -6px; }
   .infra-spine-label { display: none; }
   .infra-spine-wordmark { display: none; }
   .infra-spine-mark { width: 26px; height: 26px; }

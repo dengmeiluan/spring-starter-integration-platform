@@ -1,4 +1,4 @@
-.infrastructure-drawer .ant-drawer-body {
+﻿.infrastructure-drawer .ant-drawer-body {
   padding: 18px 24px 10px;
 }
 
@@ -79,15 +79,19 @@
 }
 
 /* 抽屉顶部验证状态行：合并原 client/diagnostics 两处重复状态 alert。
-   坐标台：无框无底，只留一行文字与右侧动作。 */
+   坐标台：无框无底，只留一行文字与右侧动作。
+   扁平语言 v2（2026-11-17）：行下缘那条发丝归零——它紧贴抽屉头自己的
+   border-bottom 下方约 18px，两条平行线正是「分割线多」的典型形态；语义边界
+   只保留抽屉头/脚各一条，状态行的分组改由 0 0 12px 的留白承担（审计维度 4
+   分组 C 曾把它列为「抽屉状态行」保留项，本轮按「最多一条」判据收口）。 */
 .infra-connection-drawer-status {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 0 10px;
+  padding: 0 0 12px;
   border: 0;
-  border-bottom: 1px solid var(--qh-border);
+  border-bottom: 0;
   border-radius: 0;
   background: transparent;
   font-size: var(--infra-font-size-group);
@@ -135,9 +139,12 @@
   min-width: 0;
 }
 
+/* 扁平语言 v2（2026-11-17）：小节之间的分割线归零（审计维度 4 分组 B 点名的
+   detail-drawer.css:140）——小节分组由 16px 上内边距 + 标题 10px 下边距承担，
+   线圈起来的「卡中卡」正是抽屉读成表单的主因。 */
 .infrastructure-detail-section + .infrastructure-detail-section {
   padding-top: 16px;
-  border-top: 1px solid var(--qh-border);
+  border-top: 0;
 }
 
 .infrastructure-detail-section h5.ant-typography {
@@ -145,13 +152,18 @@
   color: var(--qh-text);
 }
 
+/* 扁平语言 v2（2026-11-17）：键值栅格从「描边框」改为「底色差 + 留白」——
+   容器描边归零（审计 R1：卡片零边框，深度只靠 画布→表面→发丝 三层底色差），
+   逐格行线/列线一并归零（审计维度 4 分组 B 点名的 detail-drawer.css:166）。
+   结构由 dt 的 muted-bg 标签槽 + 8px/10px 单元格内边距承担；
+   border-radius + overflow:hidden 保留，让标签槽的四个外角跟容器一起收圆。 */
 .infrastructure-detail-grid,
 .infrastructure-detail-list {
   display: grid;
   gap: 0;
   margin: 0;
   overflow: hidden;
-  border: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
 }
 
@@ -163,7 +175,7 @@
 .infrastructure-detail-list > div {
   display: grid;
   min-width: 0;
-  border-bottom: 1px solid var(--qh-border);
+  border-bottom: 0;
 }
 
 .infrastructure-detail-grid > div {
@@ -175,8 +187,11 @@
   border-bottom: 0;
 }
 
+/* 两列栅格的中间竖线也归零：行线都撤了之后，孤零零一条竖线会把标签槽切成两半，
+   读成「半个表格」。两列的分组由 8px 列间距语境（dt 底色槽左右各 10px 内边距）
+   与内容对位表达。 */
 .infrastructure-detail-grid > div:nth-child(odd) {
-  border-right: 1px solid var(--qh-border);
+  border-right: 0;
 }
 
 .infrastructure-detail-list > div {
@@ -219,10 +234,13 @@
   min-width: 0;
 }
 
+/* 扁平语言 v2（2026-11-17）：抽屉内的行/小块一律「柔底无描边」——下面四处
+   （空态块、验证历史加载块、历史条目、凭据行）本来就带 muted-bg，再各描一圈
+   1px 是把同一层分组画了两遍（审计 R1/R15：嵌套层只用底色差）。 */
 .connection-detail-empty {
   padding: 14px;
   background: var(--qh-muted-bg);
-  border: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
 }
 
@@ -256,7 +274,7 @@
   min-height: 52px;
   padding: 12px;
   background: var(--qh-muted-bg);
-  border: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
 }
 
@@ -273,7 +291,7 @@
   gap: 8px;
   padding: 10px;
   background: var(--qh-muted-bg);
-  border: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
 }
 
@@ -314,7 +332,7 @@
   min-height: 42px;
   padding: 8px 10px;
   background: var(--qh-muted-bg);
-  border: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
 }
 
@@ -447,7 +465,10 @@
   }
 
   .connection-preflight-counts > div:nth-child(-n + 4) {
-    border-bottom: 1px solid var(--qh-border);
+    /* 扁平语言 v2（2026-11-17）：换行后的行线归零（审计维度 4 分组 B 点名的
+       detail-drawer.css:450）——两行之间由单元格 8px 内边距 + 列分隔线分组，
+       不再叠一条横线（它与 :490 的窄档规则曾叠成双线风险）。 */
+    border-bottom: 0;
   }
 }
 
@@ -487,7 +508,8 @@
   }
 
   .connection-preflight-counts > div:nth-child(-n + 6) {
-    border-bottom: 1px solid var(--qh-border);
+    /* 扁平语言 v2（2026-11-17）：同上，窄档也不画换行线（审计维度 4 分组 B）。 */
+    border-bottom: 0;
   }
 
   .connection-preflight-reason {
@@ -530,7 +552,10 @@
   }
 
   .infrastructure-detail-grid > div:nth-last-child(2) {
-    border-bottom: 1px solid var(--qh-border);
+    /* 扁平语言 v2（2026-11-17）：单列降级后这条补线没有意义了——逐格行线已整体
+       归零（审计维度 4 分组 B 点名的 detail-drawer.css:533），格子靠 dt 标签槽
+       底色与 8px 内边距分组。 */
+    border-bottom: 0;
   }
 
   .infrastructure-detail-list > div {
@@ -601,7 +626,10 @@
 .infra-panel-note { font-size: var(--infra-font-size-group); }
 .infra-panel-kv .ant-descriptions-item { padding-bottom: 4px; }
 /* 抽屉键值区：坐标台（2026-11-13）——不再是一块灰底圆角卡（抽屉里每段都是卡，
-   整页读成表单）。改为「定义列表」：透明底、行间一道发丝、标签是 10.5px 标签板。 */
+   整页读成表单）。改为「定义列表」：透明底、行间一道发丝、标签是 10.5px 标签板。
+   扁平语言 v2（2026-11-17）：那道行间发丝也归零（审计维度 4 分组 A 点名的
+   detail-drawer.css:614）——descriptions 是两列排布，斑马会把两列数据切成色带，
+   所以这里不接斑马，逐行分隔改由 .ant-descriptions-item 的 8px 纵向内边距承担。 */
 .infra-detail-kv {
   padding: 0;
   border-radius: 0;
@@ -611,7 +639,7 @@
 .infra-detail-kv .ant-descriptions-view table { table-layout: fixed; }
 .infra-detail-kv .ant-descriptions-item { padding: 8px 0; }
 .infra-detail-kv .ant-descriptions-row:not(:last-child) > .ant-descriptions-item {
-  border-bottom: 1px solid var(--qh-fill);
+  border-bottom: 0;
 }
 .infra-detail-kv .ant-descriptions-item-label {
   width: 96px;
@@ -687,7 +715,9 @@
   bottom: 1px;
   background: var(--qh-primary);
   opacity: 0.14;
-  border-radius: var(--infra-radius-sm);
+  /* 扁平语言 v2（2026-11-17）：比例条是胶囊几何，走 pill（原 sm=2px 是越档，
+     2px 只留给「2px 宽的竖条」这类真几何件）。 */
+  border-radius: var(--infra-radius-pill);
   pointer-events: none;
   transition: width 0.24s ease;
 }
@@ -733,12 +763,14 @@
 
 /* 第四十三轮（2026-09-07）：抽屉内表格质感统一层——用户反馈「弹窗里的表格
    简陋」，面板子表/字段表/索引表/扫描状态表对齐主表格规格：表头滚动吸附
-   （实底防透行）+ 斑马纹 + 行 hover 压回（同特异性后序覆盖斑马）。颜色全走
-   token，亮/暗主题自动适配；前缀用两抽屉自身 className（Drawer portal 到
-   body 时页域前缀不可靠）。 */
-/* 坐标台（2026-11-13）：抽屉内表格与主表同一套皮肤——表头透明 + 结构发丝（只在滚动时
-   需要不透明底，用 table-fixed-bg 兜住 sticky），行间 1px 刻度线，取消斑马。
-   斑马在抽屉里尤其糟：两列数据也会被切成色带，读数变成斑纹。 */
+   （实底防透行）+ 行 hover 反馈。颜色全走 token，亮/暗主题自动适配；前缀用两抽屉
+   自身 className（Drawer portal 到 body 时页域前缀不可靠）。
+   注：本轮的「+ 斑马纹」已被 2026-11-13 坐标台与扁平语言 v2 两轮先后推翻
+   （见下一条注释），这里只保留仍然成立的「吸附表头 + hover」。 */
+/* 抽屉内表格与主表同一套皮肤：表头透明 + sticky 时不透明底。
+   扁平语言 v2（2026-11-17）：行间那条「1px 刻度线」是 inset 阴影画的（审计维度 1
+   点名的 detail-drawer.css:763），已归零——抽屉里两列数据被切成色带是最难看的形态，
+   所以这里连斑马也不铺（全局斑马已在本轮撤掉，分隔交给单元格纵向留白）。 */
 .infrastructure-drawer .ant-drawer-body .ant-table-thead > tr > th,
 .infra-resource-drawer .ant-drawer-body .ant-table-thead > tr > th {
   position: sticky;
@@ -760,7 +792,7 @@
 }
 .infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr > td,
 .infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr > td {
-  box-shadow: inset 0 -1px 0 var(--qh-fill);
+  box-shadow: none;
 }
 .infrastructure-drawer .ant-drawer-body .ant-table-tbody > tr:hover > td,
 .infra-resource-drawer .ant-drawer-body .ant-table-tbody > tr:hover > td {
@@ -776,7 +808,8 @@
 .infra-storage-split-bar {
   display: flex;
   height: 8px;
-  border-radius: var(--infra-radius-md);
+  /* 扁平语言 v2（2026-11-17）：堆叠条是胶囊轨道，走 pill（原 md=4px 是越档）。 */
+  border-radius: var(--infra-radius-pill);
   overflow: hidden;
   background: var(--qh-fill-quaternary);
 }
@@ -817,7 +850,8 @@ th[data-panel-resizable]:hover::after {
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: var(--infra-radius-sm);
+  /* 扁平语言 v2（2026-11-17）：圆点走 circle（原 sm 在 8px 方点上仍是方角）。 */
+  border-radius: var(--infra-radius-circle);
   margin-right: 4px;
 }
 .infra-storage-split-dot-data {

@@ -1,4 +1,4 @@
-/* MCP 工具面（只读面板）。
+﻿/* MCP 工具面（只读面板）。
    与坐标台同一套语汇：读数带沿用全局 `.infra-readout-*`，这里只补「目录表 + 状态徽标」。
    不加卡片、不加阴影、不新造圆角——本页的价值在信息，不在容器。 */
 
@@ -64,10 +64,9 @@
   min-width: 0;
 }
 
-/* 目录表：表头无底色 + 11px 标签板。
-   扁平语言 v2（2026-11-17）：表的上缘线归零——上一版「行间 1px 刻度、无斑马」把线
-   当分隔，引用项目已定案反了：线是给「表格框」看的，底色是给「列表」读的。这里的分组
-   改由小节标题下的留白（12px）与行斑马承担，见 .mcp-tools-section-head / .mcp-tools-row。 */
+/* 目录表：表头无底色 + 11px 标签板。扁平语言 v2（2026-11-17）：上缘线与行线全归零——
+   上一版「行间 1px 刻度、无斑马」把线当分隔，引用项目定案反了：线是给「表格框」看的，
+   底色是给「列表」读的。分组改由小节留白（12px）与行斑马承担。 */
 .mcp-tools-table {
   display: flex;
   flex-direction: column;
@@ -91,18 +90,16 @@
   grid-template-columns: minmax(160px, 1fr) minmax(240px, 2fr) minmax(96px, auto);
 }
 
-/* 扁平语言 v2（2026-11-17）：数据行分隔 = 斑马底，与主表同一条语言
-   （polish.css「数据行分隔交给斑马底」）。--qh-row-stripe-bg 只比纸面低 2% 明度，
-   是分组信号不是装饰条；悬停由 --qh-row-hover-bg 再深一档，两者不会互相吞掉。
-   本页是 div 表（不是 <table>），所以直接对行本身 :nth-child(even) 上底——
-   .is-head 是首个兄弟，斑马从第一条数据行起算。 */
+/* 扁平语言 v2（2026-11-17）：行分隔 = 斑马底（与主表同一条语言，polish.css 已定案）。
+   本页是 div 表而非 <table>，所以直接对行本身 :nth-child(even) 上底——.is-head 是首个
+   兄弟，斑马从第一条数据行起算；--qh-row-stripe-bg 只比纸面低 2%，是分组信号不是装饰条。 */
 .mcp-tools-table > .mcp-tools-row:nth-child(even) {
   background: var(--qh-row-stripe-bg);
 }
 
 .mcp-tools-row.is-head {
-  /* 扁平语言 v2（2026-11-17）：表头下缘线归零——表头靠 11px/600/弱色与
-     12px 下留白分组（本页表头不是 sticky，没有「滚动压盖」这条保留理由） */
+  /* 扁平语言 v2（2026-11-17）：表头下缘线归零——靠 11px/600/弱色与 12px 下留白分组
+     （本页表头不是 sticky，没有「滚动压盖」这条保留理由） */
   border-bottom: 0;
   font-size: var(--infra-font-size-tag);
   font-weight: 600;
@@ -125,7 +122,6 @@
   margin-top: 2px;
   font-family: var(--infra-font-sans);
   font-size: var(--infra-font-size-tag);
-  font-style: normal;
 }
 
 .mcp-tools-key-perms {
@@ -136,13 +132,12 @@
 }
 
 .mcp-tools-muted {
-  font-style: normal;
   color: var(--qh-text-tertiary);
 }
 
 /* 状态徽标：只有状态才配得上柔底；分类字段一律用文字（坐标台约定）。
-   扁平语言 v2（2026-11-17）：小签不许空心——上一版是「透明底 + 1px 描边，四个变体
-   只换 border-color」，在斑马行里就是一面空心环小签墙。现在语义全部由柔底承载。 */
+   扁平语言 v2（2026-11-17）：小签不许空心——上一版「透明底 + 1px 描边、四个变体只换
+   border-color」是一面空心小签墙，现在语义全部由柔底承载。 */
 .mcp-tools-flag {
   display: inline-block;
   font-size: var(--infra-font-size-tag);
@@ -165,10 +160,9 @@
   background: var(--qh-warning-bg);
 }
 
-/* 「生产写禁止」不靠颜色喊：它是一条硬事实。
-   扁平语言 v2（2026-11-17）：上一版用 `border-color: --qh-border-secondary` 画一圈浅环
-   说「不可越」——环又细又灰，在斑马行里几乎读不出来。改用「深一档柔底 + 墨色 + 600」：
-   比同行「否」的中性柔底更重，但不染琥珀/红（那会把它读成告警或「建议」）。 */
+/* 「生产写禁止」不靠颜色喊：它是一条硬事实。扁平语言 v2（2026-11-17）：上一版用
+   `border-color: --qh-border-secondary` 画浅环说「不可越」，环又细又灰、在斑马行里读不出来。
+   改用「深一档柔底 + 墨色 + 600」：比同行「否」的中性柔底更重，但不染琥珀/红（会被读成建议）。 */
 .mcp-tools-flag.is-blocked {
   color: var(--qh-text);
   background: var(--qh-fill-secondary);
@@ -215,7 +209,6 @@
    这不是装饰——390 下没有它，「已配置」会被读成一个孤立状态而不是「令牌状态」。 */
 .mcp-tools-cell-label {
   display: none;
-  font-style: normal;
   font-size: var(--infra-font-size-tag);
   color: var(--qh-text-tertiary);
   margin-right: 6px;

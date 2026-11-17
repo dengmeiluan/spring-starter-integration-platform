@@ -94,9 +94,8 @@
 /* ===== 坐标台（2026-11-13 第三轮）：读数带 = 全页唯一的大号元素 =====
    二轮的 KPI 是「五个小方盒」；这一轮是**一条连续的刻度窗**：单元格之间只有 1px 竖发丝，
    没有边框、圆角、投影与底色。数字 40px/300 tabular，标签 12px 弱色。
-   扁平语言 v2（2026-11-17）：带自己的上下两条**满宽线归零**——连同带内健康带上缘线
-   与读数格下缘线，一条带曾有四重线（单屏最密集处）。分隔改由 28px 外边距承担：
-   40px 的读数本身就是这条带的名字，不需要再画框。 */
+   扁平语言 v2（2026-11-17）：上下两条满宽线归零——连同带内健康带上缘线与读数格下缘线，
+   一条带曾有四重线。分隔改由 28px 外边距承担：40px 的读数本身就是这条带的名字。 */
 .infra-readout-band {
   display: flex;
   align-items: stretch;
@@ -124,9 +123,8 @@
   min-width: 0;
 }
 
-/* 1280 以下：一条带放不下「五格读数 + 出处簇」，改为两行——读数在上、出处在下。
-   宁可多一行，也不要窄成竖排的数字。
-   扁平语言 v2（2026-11-17）：两行之间不再画线，上下各 10px 留白已足够分组。 */
+/* 1280 以下：一条带放不下「五格读数 + 出处簇」，改为两行——读数在上、出处在下（扁平语言 v2：
+   两行之间不画线，上下各 10px 留白分组；宁可多一行，也不要窄成竖排的数字）。 */
 @media (max-width: 1280px) {
   .infra-readout-band:has(.connection-kpi-row) {
     flex-direction: column;
@@ -252,8 +250,7 @@
   margin-top: 8px;
   width: 44px;
   height: 2px;
-  /* 扁平语言 v2：2px 微条是几何件，圆角走 sm 档（旧值 1px 是裸字面量） */
-  border-radius: var(--infra-radius-sm);
+  border-radius: var(--infra-radius-sm); /* 扁平语言 v2：2px 微条是几何件，走 sm 档（旧值 1px 裸字面量） */
   background: var(--qh-fill-secondary);
   overflow: hidden;
 }
@@ -437,8 +434,7 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   align-items: center;
   gap: 5px;
   padding: 2px 10px;
-  /* 扁平语言 v2（2026-11-17）：空心红环改柔底——小签的空心描边是本轮清零对象，
-     危险语义由 --qh-error-bg 柔底 + 字色承担，可点击性不变（整块仍是可聚焦按钮语义）。 */
+  /* 扁平语言 v2（2026-11-17）：空心红环改柔底——危险语义由 --qh-error-bg + 字色承担，可点击性不变 */
   border: 0;
   border-radius: var(--infra-radius-pill);
   background: var(--qh-error-bg);
@@ -967,20 +963,22 @@ html[data-theme='dark'] .ant-empty-image {
   letter-spacing: inherit;
 }
 
-/* ===== 扁平语言 v2：数据行分隔交给斑马底，行线归零（2026-11-17）=====
+/* ===== 扁平语言 v2：数据行不再画线（2026-11-17）=====
    上一版是「行透明 + 一条 1px 4% 墨刻度线（inset 阴影）」，注释写着「斑马纹是表格
    皮肤的廉价来源」。**这个判断被引用项目推翻了**：ticket-monitoring 实测把明细页横线
-   从 121 条压到 1 条、改由斑马承担分隔后，长表的可读性反而更好——线是给「表格框」
-   看的，底色是给「列表」读的，控制台要的是后者。
-   所以：td 不再画任何线（border 与 inset 阴影都不画），隔行底色由 --qh-row-stripe-bg
-   承担，悬停仍是更深的 --qh-row-hover-bg，两者不会互相吞掉。
-   固定列（.ant-table-cell-fix-*）另有不透明底规则，斑马不破坏横向滚动的遮挡。 */
+   从 121 条压到 1 条后，长表的可读性反而更好——线是给「表格框」看的，底色是给「列表」
+   读的，控制台要的是后者。
+
+   所以 td 不画任何线（border 与 inset 阴影都不画）。**分隔信号在这里只有一条，就是留白**：
+   全局不再铺斑马——两个大表（连接中心 / 资源中心）都是**窗口化渲染**
+   （features/windowedTable.ts 只挂可视窗口），DOM 奇偶随滚动起点漂移，
+   `:nth-child(even)` 的色带会跟着滚动「爬」（实测：固定列拿到 --row-bg、滚动列拿到斑马，
+   同一条行带被切成白|灰|白三块）。
+   需要斑马的列表（抽屉、来源目录、配置中心行、MCP 台账、结构预览）各自在组件层声明，
+   它们都是整表渲染、奇偶稳定。 */
 .ant-table-wrapper .ant-table .ant-table-tbody > tr > td {
   border-bottom: 0;
   box-shadow: none;
-}
-.ant-table-wrapper .ant-table .ant-table-tbody > tr:nth-child(even):not(.ant-table-placeholder):not(.ant-table-measure-row) > td {
-  background: var(--qh-row-stripe-bg);
 }
 
 /* ===== 坐标台：空态与失败态（antd Result / Empty）=====
@@ -1121,8 +1119,7 @@ html[data-theme='dark'] .ant-empty-image {
   }
   .connection-kpi-card,
   .infra-readout-cell {
-    /* 扁平语言 v2（2026-11-17）：栅格行间不画满宽线——下留白 12px档 + 下一行 10px 上留白分组 */
-    padding: 10px 10px var(--infra-space-3) 0;
+    padding: 10px 10px var(--infra-space-3) 0; /* 扁平语言 v2：栅格行间不画线，12px 下留白分组 */
     margin-right: 0;
     border-right: 0;
   }

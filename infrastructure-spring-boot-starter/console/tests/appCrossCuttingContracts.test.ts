@@ -1007,7 +1007,11 @@ test('壳层登记了接入与规则路由与左轨导航项', () => {
 
 test('样式：目录行/选中左缘/契约块/窄视口降级都在', () => {
   assert.match(css, /\.sources-row \{/);
-  assert.match(css, /\.sources-row\.is-active \{[\s\S]{0,120}?inset 2px 0 0 var\(--qh-primary\)/, '选中态缺少左缘信号条');
+  // 2026-11-17 扁平语言 v2：选中信号条从 `inset 2px 0 0` 阴影改成 ::before 2×16px 短竖条。
+  // 原写法的问题：inset 阴影会把「一条 2px 竖线」表达成「四面等宽内描边」，行高一变就
+  // 拉伸成通栏色带；且与别处三种选中语言并存，读作散乱。
+  assert.match(css, /\.sources-row\.is-active::before \{[\s\S]{0,160}?width: 2px;/, '选中态缺少 2px 信号条');
+  assert.match(css, /\.sources-row\.is-active::before \{[\s\S]{0,240}?height: 16px/, '信号条高度不是 16px（短竖线被拉成通栏）');
   assert.match(css, /\.sources-row:focus-visible \{/, '行不可键盘聚焦');
   assert.match(css, /\.sources-contract-code \{/);
   assert.match(css, /@media \(max-width: 760px\) \{[\s\S]{0,200}?\.sources-row \{[\s\S]{0,80}?display: flex/, '窄视口未改两行制');
@@ -1042,9 +1046,12 @@ test('规则编辑：字段/模式/参与检索三组控件，且都有 aria-pre
   assert.match(page, /aria-pressed=\{picked\}/);
   assert.match(page, /aria-pressed=\{\(draft as RuleDraft\)\.mode === mode\}/);
   assert.match(css, /\.sources-rule-chip:focus-visible \{[\s\S]{0,80}?box-shadow/, '芯片无键盘焦点环');
-  // 「认识但不可检索」的字段必须有视觉区分（虚线）与被拒后果的说明
+  // 「认识但不可检索」的字段必须有视觉区分与被拒后果的说明。
+  // 2026-11-17 扁平语言 v2：区分通道从「虚线描边」改成「更淡的底」（--qh-fill-quaternary，
+  // 比可检索芯片的 muted-bg 再低一档）。虚线在扁平语言里只该表示「空位/占位」，
+  // 拿它当「不可用」是第三个含义，且是装饰性描边。
   assert.match(page, /is-inert/);
-  assert.match(css, /\.sources-rule-chip\.is-inert \{[\s\S]{0,60}?border-style: dashed/);
+  assert.match(css, /\.sources-rule-chip\.is-inert \{[\s\S]{0,120}?background: var\(--qh-fill-quaternary\)/);
 });
 
 test('规则校验在本地就挡住：未知字段与不可检索字段分别给不同修法', () => {

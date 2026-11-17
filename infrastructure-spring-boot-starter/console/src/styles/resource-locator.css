@@ -41,7 +41,9 @@
   padding: 8px 12px;
   margin-bottom: 10px;
   background: var(--qh-muted-bg);
-  border: 1px solid var(--qh-border);
+  /* 扁平语言 v2（2026-11-17）：柔底面不再自带一圈描边——底色已经承担了「这是
+     一条独立回执带」的分组，边框出现只剩「框」的观感（审计 R1/R12 同一判据）。 */
+  border: 0;
   border-radius: var(--infra-radius-lg);
 }
 
@@ -85,10 +87,14 @@
   width: 460px;
 }
 
-/* 二百六十五批：激活态可视化——计数之外主色描边提示「有筛选藏在弹层里生效」 */
+/* 二百六十五批：激活态可视化——计数之外提示「有筛选藏在弹层里生效」。
+   扁平语言 v2（2026-11-17）：主色描边换成品牌柔底。激活/选中只有一种符号
+   （柔底 + 品牌词面），描边不再承担状态——审计维度 6 把「border-color 表达选中」
+   与 inset 竖条并列为必须收敛的语言，本页收敛到 2 种：柔底 / 2×16px 竖条。 */
 .infra-resource-filters > .infra-more-filters-active {
   color: var(--qh-primary);
-  border-color: var(--qh-primary);
+  background: var(--qh-primary-bg);
+  border-color: transparent;
 }
 
 /* 二百七十二批（265 深化定稿）：弹层底部已选摘要条——跨双栏实时预览激活值全文
@@ -99,8 +105,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-top: 1px solid var(--qh-border);
-  padding-top: 8px;
+  /* 扁平语言 v2（2026-11-17）：弹层底部的上缘分割线归零——「摘要条与筛选栅格」
+     的分组由 10px 上内边距承担（区块线是「分割线多」的主源，审计维度 4 分组 B）。 */
+  border-top: 0;
+  padding-top: 10px;
 }
 
 .infra-more-filters-foot-summary {
@@ -219,7 +227,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 2px;
-  border-radius: var(--infra-radius-md);
+  border-radius: var(--infra-radius-lg);
   cursor: help;
   outline: none;
 }
@@ -231,14 +239,16 @@
   display: inline-block;
   width: 64px;
   height: 4px;
-  border-radius: var(--infra-radius-sm);
+  /* 扁平语言 v2（2026-11-17）：微型轨道/填充是胶囊几何（轨道与填充必须同档，
+     否则填充两端会在轨道圆角内露出直角），一起走 pill；原 sm(2px) 是越档。 */
+  border-radius: var(--infra-radius-pill);
   background: var(--qh-fill-secondary);
   overflow: hidden;
 }
 .infra-heading-coverage-fill {
   display: block;
   height: 100%;
-  border-radius: var(--infra-radius-sm);
+  border-radius: var(--infra-radius-pill);
   background: var(--qh-primary);
   opacity: 0.75;
 }
@@ -254,12 +264,15 @@
 
 /* 坐标台（2026-11-13）：家族/来源 chip 退成「安静的索引标签」——无边框、无底色，
    只在悬停与激活态显形。页头右侧因此不再出现一条由描边胶囊构成的栅格，
-   身份（标题）重新成为页头唯一的主元素。 */
+   身份（标题）重新成为页头唯一的主元素。
+   扁平语言 v2（2026-11-17）：① 那圈「透明占位描边」退役——
+   它是无边框基线上预留的换色槽，状态改由底色承担后只剩误导；② 圆角从 lg 收到
+   徽标档 md（同族徽标只许一档，审计维度 3/5）。 */
 .infra-resource-summary-chip {
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
   color: var(--qh-text-secondary);
-  border-radius: var(--infra-radius-lg);
+  border-radius: var(--infra-radius-md);
   padding: 2px 8px;
   font-size: var(--infra-font-size-group);
   font-variant-numeric: tabular-nums;
@@ -267,24 +280,23 @@
 }
 
 .infra-resource-summary-chip:hover {
-  border-color: var(--qh-border-secondary);
   color: var(--qh-text);
   background: var(--qh-fill-quaternary);
 }
 
 /* 激活态回执：chip 点击即写入筛选，但此前"已生效"没有任何视觉反馈，
    也看不出可再点一次取消（aria-pressed 同步供读屏）。
-   --warn 变体激活时保持警告色语义（否则被通用 is-active 覆盖成主题蓝） */
+   --warn 变体激活时保持警告色语义（否则被通用 is-active 覆盖成主题蓝）。
+   扁平语言 v2（2026-11-17）：激活 = 柔底 + 品牌词面；`border-color` 表达选中的
+   写法在这里清零（审计维度 6 点名 resource-locator.css:278）。 */
 .infra-resource-summary-chip.is-active {
   background: var(--qh-primary-bg);
-  border-color: var(--qh-primary);
   color: var(--qh-primary);
 }
 
 .infra-resource-summary-chip--warn.is-active,
 .infra-resource-summary-chip--warn:hover.is-active {
   background: var(--qh-warning-bg);
-  border-color: var(--qh-warning-border);
   color: var(--qh-warning);
 }
 
@@ -294,9 +306,11 @@
   padding: 8px 2px;
 }
 
+/* 扁平语言 v2（2026-11-17）：警告变体只留词面。原来那句警告描边色除了画空心边，
+   还带一个**死 fallback**（--qh-warning-border 在 tokens.ts 里已定义，兜底值永不
+   生效）——审计维度 3 点名的同款缺陷，这里随空心边一起删掉。 */
 .infra-resource-summary-chip--warn,
 .infra-resource-summary-chip--warn:hover {
-  border-color: var(--qh-warning-border, var(--qh-warning));
   color: var(--qh-warning);
 }
 
@@ -369,14 +383,26 @@
   font-weight: 700;
 }
 
-/* 二百四十四批：结果内查找的命中游标当前行（es .hit-cur 对位，行级描边）——
-   主色淡染 + 行首 2px 主色边，hover/选中态之外只属于游标；!important 压
-   antd 行底色（fixed 列 color-mix 行底色链路，1440 轮教训：同特异性后序会被压） */
+/* 二百四十四批：结果内查找的命中游标当前行（es .hit-cur 对位）。
+   扁平语言 v2（2026-11-17）：① 行首竖条从「伪装成描边的 inset 阴影」改成独立的
+   ::before 2×16px 品牌竖条——阴影不再画边/画条，且全站「位置竖条」只剩这一种几何
+   （与导航类选中态同一套语言）；② 淡染的混色基由 transparent 换成
+   var(--qh-card-bg)：半透明底会让固定列在横向滚动时透出滚动内容（不透明约束）。
+   !important 保留：压 antd 行底色（fixed 列 color-mix 行底色链路，1440 轮教训：
+   同特异性后序会被压）。 */
 .tr.infra-hit-cur > td {
-  background: color-mix(in srgb, var(--qh-primary) 7%, transparent) !important;
+  background: color-mix(in srgb, var(--qh-primary) 7%, var(--qh-card-bg)) !important;
 }
-.tr.infra-hit-cur > td:first-child {
-  box-shadow: inset 2px 0 0 var(--qh-primary);
+.tr.infra-hit-cur > td:first-child::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: var(--infra-radius-sm);
+  background: var(--qh-primary);
 }
 
 /* 二百四十四批表底聚合条规则组随 254 批 tfoot 删除移入分页行（.infra-pager-agg） */
@@ -429,7 +455,9 @@
   gap: 12px;
   margin-top: 18px;
   padding-top: 16px;
-  border-top: 1px solid var(--qh-border);
+  /* 扁平语言 v2（2026-11-17）：进度区上缘的分割线归零——与上方按钮组的分组由
+     18px 外边距 + 16px 内边距承担（审计维度 4 分组 B：区块线优先归零靠间距）。 */
+  border-top: 0;
 }
 
 .infra-refresh-source-result-list {
@@ -529,14 +557,24 @@
 
 /* 行底单一来源（与连接中心同构，2026-11-12）：--row-bg 在行上声明一次，滚动格与
    右侧固定操作列同读；选中态用软青而不是偶行底色，选中集合才可扫。
-   仪表台（2026-11-12 第二轮）：偶行仍显式声明 --row-bg（单一来源架构不变），
-   取值回到 surface——斑马块退役，行分隔交给数据格底部 1px 刻度线。 */
+   扁平语言 v2（2026-11-17）：① 行线已归零（polish.css 的 td 归零同步生效），
+   分隔交给密度档 12px 纵向留白 + 悬停实底；② 本表**不接奇偶斑马**——行是窗口切片
+   渲染的（windowedRecords.slice(start, start+count)），DOM 奇偶随滚动起点漂移，
+   nth-child 斑马会在滚动中「爬色」；③ 选中软染的混色基必须是 card-bg 而不是
+   transparent——半透明底会让固定列在横向滚动时透出内容（不透明约束）。 */
 .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row { --row-bg: var(--qh-card-bg); }
 .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row:nth-child(even) { --row-bg: var(--qh-card-bg); }
 .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row:hover { --row-bg: var(--qh-row-hover-bg); }
-.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infra-resource-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 8%, transparent); }
-[data-theme='dark'] .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infra-resource-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 12%, transparent); }
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infra-resource-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 8%, var(--qh-card-bg)); }
+[data-theme='dark'] .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infra-resource-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 12%, var(--qh-card-bg)); }
 .infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row > td {
+  background-color: var(--row-bg);
+}
+/* 扁平语言 v2（2026-11-17）：上面那条 (0,6,2) 与 polish.css 的全局斑马同特异性、
+   而 polish 后序导入——偶行会被斑马抢走底色，悬停/选中在偶行失效。多带一个
+   .infrastructure-table-row（rowClassName 给每行都挂）抬到 (0,7,2)，把「行上声明、
+   格子只读」的单一来源守回来，同时让本表的斑马退出对 --row-bg 的争夺。 */
+.infrastructure-resource-locator .infra-resource-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.infrastructure-table-row > td {
   background-color: var(--row-bg);
 }
 
@@ -748,9 +786,12 @@
   outline-offset: 2px;
 }
 
+/* 扁平语言 v2（2026-11-17）：hover 从「换描边色」改为「换柔底」。原来的
+   border-color 是死声明——polish.css 的 .ant-tag{border:0} 已把边宽归零，只改颜色
+   什么都不会画出来；小签的反馈只能由底色+词面承担（审计维度 5/6）。 */
 .infra-parent-db-link:hover {
   color: var(--qh-primary);
-  border-color: var(--qh-primary);
+  background: var(--qh-primary-bg);
 }
 
 /* 库详情「包含表」：索引栅格（原先 flex + 4px 间距读成一串连写的名字）。
@@ -809,7 +850,11 @@
   }
 
   .infra-detail-summary-band > div:nth-child(-n + 2) {
-    border-bottom: 1px solid var(--qh-border);
+    /* 扁平语言 v2（2026-11-17）：摘要带格线归零（审计维度 4 分组 B 点名的
+       resource-locator.css:812）。两列重排后「行」本身就是分组，格子不需要再画线。
+       注：本族三条规则没有对应的容器基础规则、页面也未挂载该类，属遗留死样式——
+       按「不删整条规则」的纪律只归零，留给后续清理。 */
+    border-bottom: 0;
   }
 
   .infra-drawer-section-heading {
@@ -844,39 +889,52 @@
 .infra-locator-hero-subtitle { margin: 0; color: var(--qh-text-secondary); font-size: var(--infra-font-size-muted); }
 .infra-locator-hero-types { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
 .infra-locator-hero-label { color: var(--qh-text-secondary); font-size: var(--infra-font-size-group); }
+/* 扁平语言 v2（2026-11-17）：首屏类型小签去空心——审计维度 5 点名的「真 1px 描边
+   小签」之一（resource-locator.css:848）。柔底（muted-bg）已能承载「可选」
+   的分组，描边只是把页面读成按钮栅格；圆角同时收到徽标档 md（族内只许一档）。 */
 .infra-locator-hero-chip {
-  border: 1px solid var(--qh-border);
+  border: 0;
   background: var(--qh-muted-bg);
   color: var(--qh-text);
-  border-radius: var(--infra-radius-lg);
+  border-radius: var(--infra-radius-md);
   padding: 4px 12px;
   font-size: var(--infra-font-size-group);
   cursor: pointer;
-  transition: border-color var(--infra-duration-feedback) var(--infra-ease-feedback), color var(--infra-duration-feedback) var(--infra-ease-feedback);
+  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback), color var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
-.infra-locator-hero-chip:hover { border-color: var(--qh-primary); color: var(--qh-primary); }
+.infra-locator-hero-chip:hover { background: var(--qh-primary-bg); color: var(--qh-primary); }
 
 
 /* Plan2-D2 结构预览：纵向列表（字段名等宽+类型灰后缀+主键/索引角标），表格视图为开关备选 */
 /* 结构预览（字段清单）：坐标台——字段是「行」，不是「卡片」。
-   原先每个字段一张描边圆角卡，8 个字段叠成卡片流；改为发丝刻度行 + 等宽字段名。 */
+   原先每个字段一张描边圆角卡，8 个字段叠成卡片流；改为刻度行 + 等宽字段名。
+   扁平语言 v2（2026-11-17）：容器上缘的 1px 发丝归零（审计维度 4 分组 B 点名的
+   resource-locator.css:869），与上方工具行的分组改由 6px 上内边距承担。 */
 .infra-structure-preview {
   display: flex;
   flex-direction: column;
   gap: 0;
   max-height: 300px;
   overflow-y: auto;
-  border-top: 1px solid var(--qh-border);
+  padding-top: 6px;
+  border-top: 0;
 }
+/* 扁平语言 v2（2026-11-17）：逐行那条 1px / 4% 墨的刻度线归零
+   （审计维度 4 分组 A 点名 resource-locator.css:877）——「把线压到 4% 墨」仍是每行
+   一条线，密度没变。分隔改由斑马底承担（引用项目定案：线是给「表格框」看的，
+   底色是给「列表」读的）。列表是稳定 DOM 序（非窗口切片），奇偶斑马安全。 */
 .infra-structure-preview-row {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 8px 2px;
   border: 0;
-  border-bottom: 1px solid var(--qh-fill);
+  border-bottom: 0;
   border-radius: 0;
   background: transparent;
+}
+.infra-structure-preview-row:nth-child(even) {
+  background: var(--qh-row-stripe-bg);
 }
 .infra-structure-preview-row:hover {
   background: var(--qh-row-hover-bg);
@@ -898,10 +956,12 @@
   color: var(--qh-text-tertiary);
 }
 
-/* T10 凭据失败清单：空态回答「为什么什么都没有」；持续失败红边（单行规则省行数预算） */
+/* T10 凭据失败清单：空态回答「为什么什么都没有」（单行规则省行数预算）。
+   扁平语言 v2（2026-11-17）：行从「空心描边」改为柔底——持续失败不再是换描边色，
+   而是换语义淡底（error-bg），与 .infra-semantic-tag--* 是同一套语言。 */
 .infra-credential-failures { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.infra-credential-failure { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--infra-font-size-group); padding: 4px 8px; border: 1px solid var(--qh-border-secondary); border-radius: var(--infra-radius-lg); }
-.infra-credential-failure.is-persistent { border-color: var(--qh-error); }
+.infra-credential-failure { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--infra-font-size-group); padding: 4px 8px; border: 0; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); }
+.infra-credential-failure.is-persistent { background: var(--qh-error-bg); }
 .infra-credential-failure > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .infra-credential-failure-source { font-family: var(--qh-mono); flex: 0 1 auto; }
 .infra-credential-failure-reason { flex: 1 1 auto; }
@@ -965,7 +1025,9 @@
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: var(--infra-radius-sm);
+  /* 扁平语言 v2（2026-11-17）：圆点走 circle（原 sm 的 2px 在 8px 方点上仍是方角，
+     图例色点与格内状态点不同源）。 */
+  border-radius: var(--infra-radius-circle);
 }
 .infra-health-grid-dot.is-ok {
   background: var(--qh-success);
@@ -1002,7 +1064,8 @@
   height: 22px;
   padding: 0 8px;
   border: none;
-  border-radius: var(--infra-radius-md);
+  /* 扁平语言 v2（2026-11-17）：可点格子是控件族，圆角走 lg（原 md 是越档）。 */
+  border-radius: var(--infra-radius-lg);
   font-size: var(--infra-font-size-group);
   font-variant-numeric: tabular-nums;
   cursor: pointer;

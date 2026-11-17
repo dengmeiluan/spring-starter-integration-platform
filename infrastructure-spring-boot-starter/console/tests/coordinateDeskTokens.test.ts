@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 // @ts-expect-error Node's native TypeScript test runner requires the explicit extension.
@@ -112,6 +112,7 @@ test('结构契约：左轨 + 读数带 + 目录行三件套必须在（壳层/�
   const app = source('ConsoleApp.tsx');
   const shell = source('styles/shell.css');
   const polish = source('styles/polish.css');
+  const connectionsCss = source('styles/connections.css');
   // 1) 壳层：横向顶栏退役，左轨承担身份与导航
   assert.match(app, /className="infra-spine"/, '左轨未挂载');
   assert.match(app, /infra-spine-nav/, '左轨导航未挂载');
@@ -123,8 +124,16 @@ test('结构契约：左轨 + 读数带 + 目录行三件套必须在（壳层/�
   assert.match(polish, /\.infra-readout-cell \{/, '读数格原语缺失');
   assert.match(polish, /\.connection-kpi-value \{[\s\S]{0,200}?--infra-font-size-hero/, 'KPI 读数未吃 hero 字阶');
   assert.match(polish, /\.infra-readout-band > \.connection-kpi-row/, '读数带与 KPI 行的组合规则缺失');
-  // 3) 目录行：行底刻度、动作悬停显现
-  assert.match(polish, /\.ant-table-wrapper \.ant-table \.ant-table-tbody > tr > td \{[\s\S]{0,160}?inset 0 -1px 0 var\(--qh-fill\)/, '行底刻度线缺失');
+  // 3) 目录行：行线归零（扁平语言 v2）、动作悬停显现
+  //    2026-11-17：原判据要求 td 带 `inset 0 -1px 0 var(--qh-fill)` 刻度线。审计实测那是
+  //    「把 border 换成 inset 阴影」——线还在，密度没变（引用项目同款改动删掉 121 条横线）。
+  //    现在钉的是反向断言：**不许再有任何线**，分隔交给斑马底或留白。
+  assert.match(polish, /\.ant-table-wrapper \.ant-table \.ant-table-tbody > tr > td \{[\s\S]{0,160}?border-bottom: 0;[\s\S]{0,80}?box-shadow: none;/, '行仍在线/阴影上做分隔（扁平语言 v2 要求行线归零）');
+  // 斑马**不铺在两个窗口化主表上**（DOM 奇偶随滚动窗口漂移，色带会「爬」），
+  // 只给整表渲染的列表；这里钉的是「行线删掉后确实有替代信号」这件事的存在性。
+  const sourcesCss = source('styles/sources.css');
+  assert.match(sourcesCss, /\.sources-row:nth-child\(even\) \{[\s\S]{0,80}?var\(--qh-row-stripe-bg\)/, '斑马底规则缺失——行线删了却没有替代的分隔信号');
+  assert.doesNotMatch(connectionsCss, /tr[^{]*:nth-child\(even\)[^{]*\{[^{]*var\(--qh-row-stripe-bg\)/, '窗口化主表接了 nth-child 斑马——滚动时色带会漂移');
   assert.match(polish, /\.ant-table-row:hover \.connection-quick-actions/, '行动作悬停显现缺失');
   assert.match(polish, /@media \(hover: none\)/, '触屏没有常显兜底');
   // 4) 窄视口：读数带重排（横滚的仪表是假响应式）
@@ -140,16 +149,24 @@ test('交互质量：左轨焦点环 + 结构预览是刻度行而不是卡片',
     /\.infra-spine-item:focus-visible \{[\s\S]{0,80}?outline: 2px solid var\(--qh-primary\)/,
     '左轨导航缺焦点环——键盘用户在轨道里看不到焦点',
   );
-  // 字段清单是「行」不是「卡」：8 个字段叠成卡片流是最典型的模板感
+  // 字段清单是「行」不是「卡」：8 个字段叠成卡片流是最典型的模板感。
+  // 2026-11-17 扁平语言 v2：判据从「有一条 4% 墨发丝」改成「零边框 + 斑马/留白」——
+  // 发丝行线本身就是第 9 条分割线，删掉后靠 padding 与隔行底色分组。
   assert.match(
     resource,
-    /\.infra-structure-preview-row \{[\s\S]{0,240}?border: 0;[\s\S]{0,120}?border-bottom: 1px solid var\(--qh-fill\)/,
-    '结构预览字段回潮成描边卡片',
+    /\.infra-structure-preview-row \{[\s\S]{0,240}?border: 0;[\s\S]{0,120}?border-bottom: 0;/,
+    '结构预览字段回潮成描边/发丝行',
+  );
+  assert.match(
+    resource,
+    /\.infra-structure-preview-row:nth-child\(even\) \{[\s\S]{0,80}?var\(--qh-row-stripe-bg\)/,
+    '结构预览行删了线却没有斑马底——字段会糊成一片',
   );
 });
 
 test('读数带在 1024 不会塌成一列：出处簇可收缩 + ≤1280 改两行制', () => {
   const polish = source('styles/polish.css');
+  const connectionsCss = source('styles/connections.css');
   // 读数被压成一列（带高 440px）。它必须可收缩。
   assert.match(
     polish,
@@ -165,6 +182,7 @@ test('读数带在 1024 不会塌成一列：出处簇可收缩 + ≤1280 改两
 
 test('窄视口读数栅格：≤480 两列，分界线跟着列数走（390 实测悬空切线）', () => {
   const polish = source('styles/polish.css');
+  const connectionsCss = source('styles/connections.css');
   const narrow = polish.slice(polish.indexOf('@media (max-width: 480px)'));
   assert.match(narrow, /repeat\(2, minmax\(0, 1fr\)\)/, '≤480 未降到两列');
   // 两列时 3n 分界线会落在第三格左侧形成一条不属于任何分界的竖线
@@ -194,6 +212,7 @@ test('接入与规则页窄档：目录行按「身份 / 相关度」两行排�
 
 test('读序：页头排在横幅之前；平台链接的管理动作悬停显现', () => {
   const polish = source('styles/polish.css');
+  const connectionsCss = source('styles/connections.css');
   const links = source('styles/platform-links.css');
   // 首屏第一眼必须是「你在看什么」，不是「刚发生了什么」（1024 实测：一片黄色提示条）
   assert.match(

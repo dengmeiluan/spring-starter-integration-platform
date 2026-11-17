@@ -44,7 +44,9 @@
   grid-template-columns: 148px minmax(0, 1fr);
   column-gap: 20px;
   align-items: start;
-  margin-top: 4px;
+  /* 扁平语言 v2（2026-11-17）：分组间不再靠上缘发丝线划分，靠留白——间距令牌
+     --infra-space-3（12px）替代原来那条 border-top（见 .platform-links-grid）。 */
+  margin-top: var(--infra-space-3);
 }
 .platform-link-group > .ant-typography {
   margin: 12px 0 0;
@@ -53,14 +55,16 @@
   letter-spacing: 0.02em;
   color: var(--qh-text-tertiary);
 }
+/* 扁平语言 v2（2026-11-17）：网格上缘发丝线删除——分组由组名（左列标签）与留白
+   承担，一条横贯整组的上缘线只会让每组看起来像一张「表格框」。 */
 .platform-links-grid {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-top: 1px solid var(--qh-border);
 }
 /* 条目行：身份列（头）+ 目标列（体）+ 动作列（脚），三列一行。
-   无圆角、无投影、无卡片底——行与行之间只有一道发丝刻度。 */
+   无圆角、无投影、无卡片底。扁平语言 v2（2026-11-17）：行与行之间不再有发丝刻度，
+   分隔交给斑马底（与主表 polish.css 同一套表格语言）。 */
 .platform-link-card {
   border-radius: 0;
   box-shadow: none;
@@ -71,7 +75,10 @@
   align-items: center;
   gap: 20px;
   padding: 12px 2px;
-  border-bottom: 1px solid var(--qh-border);
+  border-bottom: 0;
+}
+.platform-links-grid > .platform-link-card:nth-child(even) {
+  background: var(--qh-row-stripe-bg);
 }
 .platform-link-main {
   flex: 1 1 auto;
@@ -217,31 +224,37 @@
 /* 环境徽标（v3）：旧实现用 antd 预设色名 volcano/geekblue/gold，
    实测 UAT 底色是 antd 默认暖黄 rgb(255,251,230)，在一屏墨绿里是外来色。
    新实现走语义色，色值由 --qh-* 决定，亮暗自动跟随。
-   production 用琥珀不用大红——红是错误色，生产 ≠ 错误。 */
+   production 用琥珀不用大红——红是错误色，生产 ≠ 错误。
+
+   扁平语言 v2（2026-11-17）：三个变体原来都是**空心小签**——基类用
+   `box-shadow: inset 0 0 0 1px currentcolor` 冒充描边，变体再各自描一条
+   `--qh-border`/`--qh-border-secondary` 环（test/neutral 甚至连底色都没有）。
+   「用阴影画边界」与「空心小签」是审计点名清零的两种形态，现在语义只由
+   柔底 + 词面承担：基类下沉底，三个变体各自一档语义淡底，环全部删除。
+   圆角归徽标档 md——旧写法 `var(--infra-radius-sm, 4px)` 是**死 fallback**
+   （INFRA_RADIUS_SCALE.sm 已定义为 2px，fallback 永不生效：源码读 4px、渲染 2px）。 */
 .platform-link-env.ant-tag {
   margin-inline-end: 0;
   font-size: var(--infra-font-size-tag);
   line-height: 18px;
   padding-inline: 6px;
-  border-radius: var(--infra-radius-sm, 4px);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px currentcolor;
+  border-radius: var(--infra-radius-md);
+  background: var(--qh-muted-bg);
+  box-shadow: none;
 }
 .platform-link-env--production.ant-tag {
   color: var(--qh-warning);
   background: var(--qh-warning-bg);
-  box-shadow: none;
 }
 .platform-link-env--test.ant-tag {
   color: var(--qh-text-tertiary);
-  box-shadow: inset 0 0 0 1px var(--qh-border);
+  background: var(--qh-muted-bg);
 }
 .platform-link-env--uat.ant-tag {
   color: var(--qh-primary);
   background: var(--qh-primary-bg);
-  box-shadow: none;
 }
 .platform-link-env--neutral.ant-tag {
   color: var(--qh-text-tertiary);
-  box-shadow: inset 0 0 0 1px var(--qh-border-secondary);
+  background: var(--qh-fill);
 }

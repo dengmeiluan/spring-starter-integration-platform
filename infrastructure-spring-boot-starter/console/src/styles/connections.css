@@ -308,7 +308,8 @@
   width: 96px;
   height: 6px;
   background: var(--qh-fill-secondary);
-  border-radius: var(--infra-radius-sm);
+  /* 扁平语言 v2（2026-11-17）：轨道属控件/面板族，圆角归口 lg（sm 是拿小档当小圆角） */
+  border-radius: var(--infra-radius-lg);
 }
 
 .infra-health-meter-bar i {
@@ -335,7 +336,8 @@
   font-size: var(--infra-font-size-group);
   background: transparent;
   border: 0;
-  border-radius: var(--infra-radius-md);
+  /* 扁平语言 v2（2026-11-17）：这是控件（内联按钮），圆角归口 lg */
+  border-radius: var(--infra-radius-lg);
   cursor: pointer;
 }
 
@@ -384,7 +386,8 @@
 .infra-refresh-guard:focus-visible {
   outline: 2px solid var(--qh-primary);
   outline-offset: 2px;
-  border-radius: var(--infra-radius-md);
+  /* 扁平语言 v2（2026-11-17）：焦点环跟随承载元素（守卫 span 包着按钮）→ 控件档 lg */
+  border-radius: var(--infra-radius-lg);
 }
 
 .infra-connection-verify-panel {
@@ -605,6 +608,8 @@
   gap: 6px;
 }
 
+/* 扁平语言 v2（2026-11-17）：阶段签去空心——未到 = 中性柔底（0.6 弱化）、已到 = 品牌柔底，
+   语义只由底色承载（上一版 1px 描边 + 到达态换 border-color 是五枚空心环）。 */
 .connection-job-stages span {
   overflow: hidden;
   padding: 3px 8px;
@@ -614,15 +619,15 @@
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: var(--qh-panel-bg);
-  border: 1px solid var(--qh-border);
+  background: var(--qh-fill-secondary);
+  border: 0;
   border-radius: var(--infra-radius-md);
   opacity: 0.6;
 }
 
 .connection-job-stages span.is-reached {
   color: var(--qh-primary);
-  border-color: var(--qh-primary);
+  background: var(--qh-primary-bg);
   opacity: 1;
 }
 
@@ -927,8 +932,12 @@
    同一条行带被切成「白|灰|白」列块，勾选行的固定格是 7% 品牌色、滚动格却是
    antd 默认选中蓝。状态优先级由声明顺序决定（hover > 选中 > 异常 > 斑马）。 */
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row { --row-bg: var(--qh-card-bg); }
-/* 坐标台（2026-11-13）：偶行仍显式声明 --row-bg（单一来源架构不许退化），但取值回到
-   surface——斑马块退役，行分隔交给数据格底部的 1px 刻度线。 */
+/* 扁平语言 v2（2026-11-17）：偶行**不铺斑马**——本表是窗口化渲染
+   （features/windowedTable.ts 只挂可视窗口内的行），DOM 奇偶随滚动起点漂移，
+   `:nth-child(even)` 会让色带随滚动「爬」。行分隔因此交给**密度留白 + 悬停实底**，
+   与资源中心主表同一口径（真正的斑马只用在非窗口化列表：抽屉表、来源目录、MCP 台账）。
+   偶行仍显式声明 --row-bg：斑马在别处可以由容器变量关掉，但这里必须是不透明实底，
+   固定列才不会透出滚动内容。 */
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row:nth-child(even) { --row-bg: var(--qh-card-bg); }
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row:hover { --row-bg: var(--qh-row-hover-bg); }
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 7%, transparent); }
@@ -1213,12 +1222,14 @@
   min-width: 0;
 }
 
+/* 扁平语言 v2（2026-11-17）：主操作区下缘线归零（抽屉里最密的一条横条）——
+   分组交留白：padding-bottom 12 → 16。 */
 .connection-detail-primary-action {
   display: flex;
   align-items: center;
   min-height: 40px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--qh-border);
+  padding-bottom: 16px;
+  border-bottom: 0;
 }
 
 .connection-detail-blocked-reason {
@@ -1274,9 +1285,12 @@
 /* 2.0.53 降噪三档：UNKNOWN 主导状态缩为弱化徽标（不染色），逐行验证入口 hover 才显形——
    不与 DEGRADED/BLOCKED 的常显按钮抢注意力；键盘可达（focus-within 同样显形）。 */
 .connection-health-cell.is-quiet { gap: 6px; }
+/* 扁平语言 v2（2026-11-17）：UNKNOWN 徽标改柔底（--qh-muted-bg）、无描边——
+   弱化靠色阶不靠虚线空环。 */
 .connection-health-quiet-tag {
-  color: var(--qh-text-tertiary); background: transparent;
-  border-style: dashed; border-color: var(--qh-border-secondary);
+  color: var(--qh-text-tertiary);
+  background: var(--qh-muted-bg);
+  border: 0;
   font-weight: 400;
 }
 .connection-row-quiet-action { opacity: 0; transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback); }
@@ -1364,11 +1378,13 @@
   padding: 8px 12px;
   white-space: normal;
 }
+/* 扁平语言 v2（2026-11-17）：菜单页脚的上缘线归零——页脚与列表项的分隔改由留白承担
+   （padding 8 → 12/8/8）。页脚与列表同色，边界由「距离」而不是「线」表达。 */
 .infra-saved-view-menu-foot {
   display: flex;
   gap: 6px;
-  padding: 8px;
-  border-top: 1px solid var(--qh-border-secondary);
+  padding: 12px 8px 8px;
+  border-top: 0;
 }
 .infra-saved-view-menu-foot .ant-input {
   flex: 1;
@@ -1435,10 +1451,25 @@ html[data-theme='dark'] .infra-saved-view-menu {
   transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
 .command-palette-item:hover { background: var(--qh-row-hover-bg); }
-/* 选中项吃全站唯一的蓝：与表格勾选同一语言（灰悬停 / 蓝选中），左侧 2px 主色锚点 */
+/* 扁平语言 v2（2026-11-17）：键盘选中态收敛到「导航/目录类」唯一符号——透明底 +
+   2×16px 品牌短竖线 + 品牌词面，box-shadow 归零（上一版是品牌软底 + `inset 2px 0 0`
+   阴影冒充竖条，与左轨/来源目录的伪元素竖线不是一套几何）。软底只留给同屏并排的选项。 */
 .command-palette-item.is-active {
-  background: var(--qh-primary-bg);
-  box-shadow: inset 2px 0 0 var(--qh-primary);
+  position: relative;
+  background: transparent;
+  box-shadow: none;
+  color: var(--qh-primary);
+}
+.command-palette-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: var(--infra-radius-sm);
+  background: var(--qh-primary);
 }
 .command-palette-hints .command-palette-hint {
   padding: 1px 6px;
@@ -1456,7 +1487,9 @@ html[data-theme='dark'] .infra-saved-view-menu {
   display: flex; gap: 16px; align-items: center;
   flex: 0 0 auto;
   padding: 8px 16px;
-  border-top: 1px solid var(--qh-border-secondary);
+  /* 扁平语言 v2（2026-11-17）：页脚是保留的语义边界，但全站只许一条 var(--qh-border)——
+     上一版用 border-secondary，比表头/分页器的分区线深一档，读起来像第二层边框。 */
+  border-top: 1px solid var(--qh-border);
   background: var(--qh-fill-quaternary);
   color: var(--qh-text-tertiary);
   font-size: var(--infra-font-size-tag);
@@ -1478,18 +1511,20 @@ html[data-theme='dark'] .infra-saved-view-menu {
   background: transparent;
 }
 /* 坐标台（2026-11-13）：折叠区不再是一张张软底卡——四条横条读起来像按钮列表。
-   改为「分段行」：透明底 + 一条发丝 + 40px 行高，标签左、摘要右，展开内容无内缩背景。 */
+   改为「分段行」：透明底 + 40px 行高，标签左、摘要右，展开内容无内缩背景。
+   扁平语言 v2（2026-11-17）：上缘线归零（审计原话：保留线只解决了观感一半），
+   分段改由行距分组——折叠头 padding 12 → 16（见下一条规则）。 */
 .connection-drawer-folds .ant-collapse-item {
   margin-bottom: 0;
   border: 0;
-  border-top: 1px solid var(--qh-border);
   border-radius: 0;
   background: transparent;
   overflow: visible;
 }
 .connection-drawer-folds .ant-collapse-item:last-child { margin-bottom: 0; }
 .connection-drawer-folds .ant-collapse-header {
-  padding: 12px 2px !important;
+  /* 扁平语言 v2（2026-11-17）：上缘线归零后的间距补偿（12 → 16），靠行距分组 */
+  padding: 16px 2px !important;
   border-radius: 0;
   color: var(--qh-text);
   transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
@@ -1593,7 +1628,8 @@ html[data-theme='dark'] .infra-saved-view-menu {
 .infra-connection-health-band span:focus-visible {
   outline: 2px solid var(--qh-primary);
   outline-offset: 1px;
-  border-radius: var(--infra-radius-sm);
+  /* 扁平语言 v2（2026-11-17）：焦点环跟随卡片/读数格（控件档 lg），不再用 sm 档 */
+  border-radius: var(--infra-radius-lg);
 }
 
 
@@ -1710,14 +1746,15 @@ html[data-theme='dark'] .infra-saved-view-menu {
   align-self: center;
   width: 36px;
   height: 3px;
-  border-radius: var(--infra-radius-sm);
+  /* 扁平语言 v2（2026-11-17）：轨道与填充同档 lg（与分布条/健康条一致），去掉 sm 越档 */
+  border-radius: var(--infra-radius-lg);
   overflow: hidden;
   background: var(--qh-fill-quaternary);
 }
 .connection-kpi-share-fill {
   display: block;
   height: 100%;
-  border-radius: var(--infra-radius-sm);
+  border-radius: var(--infra-radius-lg);
   transition: width 0.24s ease;
 }
 .connection-kpi-share.is-usable .connection-kpi-share-fill {
@@ -1761,7 +1798,8 @@ html[data-theme='dark'] .infra-saved-view-menu {
   width: 96px;
   height: 8px;
   background: var(--qh-fill-secondary);
-  border-radius: var(--infra-radius-md);
+  /* 扁平语言 v2（2026-11-17）：与健康条/占比条同档（lg），不再用 md 越档 */
+  border-radius: var(--infra-radius-lg);
   cursor: default;
 }
 
@@ -1792,11 +1830,13 @@ html[data-theme='dark'] .infra-saved-view-menu {
 }
 
 /* 坐标台（2026-11-13）：凭据列收成一枚徽标——行级说明（「默认脱敏，点击后…」）
-   在每一行重复一遍，把状态挤成了噪音；说明进 tooltip（可聚焦，键盘可达）。 */
+   在每一行重复一遍，把状态挤成了噪音；说明进 tooltip（可聚焦，键盘可达）。
+   扁平语言 v2（2026-11-17）：它是徽标载体（内含 .ant-tag），圆角归口 md——
+   上一版 lg 让同一枚徽标出现两道圆角。 */
 .connection-credential-chip {
   display: inline-flex;
   align-items: center;
-  border-radius: var(--infra-radius-lg);
+  border-radius: var(--infra-radius-md);
 }
 .connection-credential-chip:focus-visible {
   outline: 2px solid var(--qh-primary);

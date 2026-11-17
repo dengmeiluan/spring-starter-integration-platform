@@ -64,12 +64,17 @@ test('徽标高度不得低于 20px（18px 在表格行里太薄）', () => {
   }
 });
 
-test('生产态环境徽标必须有描边（「注意」语义需要被看见）', () => {
+test('生产态环境徽标靠底色与字重被看见，不靠描边', () => {
   const b = block('.infra-env-tag--production.ant-tag');
+  // 2026-11-17 扁平语言 v2：原判据要求这一块里必须有 `box-shadow:`（用 inset 1px 环
+  // 冒充描边）。审计把它列为「空心小签」反例：一屏里多个空环就是小签墙，而「注意」
+  // 语义本来就能由**不透明琥珀底 + 字重 600** 表达。判据反向钉住：不许再出现环。
+  assert.doesNotMatch(b, /box-shadow:/, '生产态又用阴影画描边（扁平语言 v2：小签不空心）');
+  assert.match(b, /background:\s*var\(--qh-warning-bg\)/, '生产态丢了琥珀柔底——它与「测试」的唯一区分没了');
   assert.match(
-    b,
-    /box-shadow:/,
-    '生产态环境徽标没有描边——它与「测试」只靠底色区分，在表格里不够醒目',
+    block('.infra-env-tag.ant-tag'),
+    /font-weight:\s*600/,
+    '环境徽标字重不是 600——「被看见」的第二个通道也没了',
   );
 });
 

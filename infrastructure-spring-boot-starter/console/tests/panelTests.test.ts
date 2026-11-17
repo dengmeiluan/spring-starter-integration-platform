@@ -1,4 +1,4 @@
-// **panelTests 合集**（2026-11-16 合并）
+﻿// **panelTests 合集**（2026-11-16 合并）
 //
 // 由 6 个「无文档/脚本引用」的独立测试文件合并：
 //   - panelBarContract.test.ts
@@ -519,9 +519,16 @@ test('drawer tables share a polish css layer: sticky head, zebra, hover override
     zebraBlock[0].includes('background: transparent;'),
     '偶行仍在铺底色（斑马回潮）——抽屉内两列表也会被切成色带',
   );
+  // 扁平语言 v2（2026-11-17）：抽屉内表格也不再画行线——上一版是 td 上的
+  // `inset 0 -1px 0 var(--qh-fill)` 刻度线（审计维度 1 点名），现改为零线 + 留白；
+  // 抽屉里连斑马也不铺（两列数据被切成色带是最难看的形态）。
   assert.ok(
-    cssSource.includes('box-shadow: inset 0 -1px 0 var(--qh-fill);'),
-    '抽屉内表格缺行底刻度线',
+    cssSource.includes('box-shadow: none;'),
+    '抽屉内表格仍在线/阴影上做行分隔（扁平语言 v2 要求行线归零）',
+  );
+  assert.ok(
+    !cssSource.includes('var(--qh-row-stripe-bg)'),
+    '抽屉表格又铺斑马——两列数据会被切成色带',
   );
   // hover 压回：必须有且晚于偶行声明（同特异性后序胜）
   const hoverAt = cssSource.indexOf('.ant-table-tbody > tr:hover > td');
