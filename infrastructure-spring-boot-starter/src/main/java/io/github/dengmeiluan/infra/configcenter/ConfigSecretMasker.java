@@ -33,11 +33,40 @@ public final class ConfigSecretMasker {
             "(?i).*(pass(word|wd)?|pwd|secret|token|access[._-]?key|secret[._-]?key"
                     + "|private[._-]?key|credential|authorization|api[._-]?key).*");
 
+    /**
+     * 只读凭据键：连接中心对 {@code credentialMode=READ_ONLY_PREFIX} 的通道是**放行**的
+     * （{@code InfrastructureSecretAccessPolicy} 会交付 {@code ro_passwd} 并留 WARN 审计，
+     * 2.0.21 起的既定设计——只读账号泄露风险低）。配置中心必须同一口径，否则同一个
+     * 只读口令在连接中心点「显示」能拿到、在配置原文里却被打码，两处自相矛盾。
+     *
+     * <p>注意只放行**明确带 {@code ro_} 前缀**的键：{@code rw_passwd}/{@code passwd}
+     * 这类读写凭据仍然打码。
+     */
+    private static final Pattern READ_ONLY_KEY = Pattern.compile("(?i)^ro[._-].*");
+
     private ConfigSecretMasker() {
     }
 
+    /**
+     * 键名是否属于「必须打码」的凭据。
+     *
+     * <p>判定用**最后一段**而不是整串：配置键普遍带命名空间前缀
+     * （{@code public.mysql_innodealing_conn.ro_passwd}），按整串匹配会让
+     * {@code ro_} 的只读豁免永远命中不了。
+     */
     public static boolean isSecretKey(String key) {
-        return key != null && SECRET_KEY.matcher(key).matches();
+        if (key == null) {
+            return false;
+        }
+        String leaf = key;
+        int dot = key.lastIndexOf('.');
+        if (dot >= 0 && dot < key.length() - 1) {
+            leaf = key.substring(dot + 1);
+        }
+        if (READ_ONLY_KEY.matcher(leaf).matches()) {
+            return false;
+        }
+        return SECRET_KEY.matcher(key).matches();
     }
 
     /** 返回脱敏后的文本；无命中时原样返回（调用方可据此判断是否真的改动了内容）。 */

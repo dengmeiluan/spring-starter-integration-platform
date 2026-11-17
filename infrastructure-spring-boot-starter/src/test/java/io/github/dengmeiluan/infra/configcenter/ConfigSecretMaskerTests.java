@@ -52,5 +52,11 @@ class ConfigSecretMaskerTests {
         for (String key : new String[]{"host", "port", "url", "database", "username", "timeout"}) {
             assertFalse(ConfigSecretMasker.isSecretKey(key), key + " 不应被视为凭据");
         }
+        // 只读凭据必须与连接中心同口径：那里 READ_ONLY_PREFIX 通道是放行 ro_passwd 的，
+        // 配置原文若把它打码，同一个口令在两处自相矛盾。
+        assertFalse(ConfigSecretMasker.isSecretKey("ro_passwd"), "ro_ 前缀只读凭据不应打码");
+        assertFalse(ConfigSecretMasker.isSecretKey("public.mysql_conn.ro_passwd"), "带命名空间的 ro_ 键同理");
+        assertTrue(ConfigSecretMasker.isSecretKey("rw_passwd"), "读写凭据仍须打码");
+        assertTrue(ConfigSecretMasker.isSecretKey("public.mysql_conn.rw_passwd"), "带命名空间的读写凭据仍须打码");
     }
 }
