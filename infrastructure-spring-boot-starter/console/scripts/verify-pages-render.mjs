@@ -41,7 +41,7 @@ const REQUIRED_SELECTOR = {
   'platform-links': '.platform-links-page',
   sources: '.infrastructure-sources-page, .sources-page',
   'config-center': '.infrastructure-config-center-page, .config-center-page',
-  mcp: '.infrastructure-mcp-tools-page, .mcp-tools-page',
+  mcp: '.mcp-tools-page',
 };
 
 async function openCdp() {

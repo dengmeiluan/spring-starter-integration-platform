@@ -22,6 +22,22 @@ public class McpException extends RuntimeException {
         return new McpException(-32003, "FORBIDDEN: " + message);
     }
 
+    /**
+     * 资源不存在（P3 新增，MCP 规范预留的 -32002）。
+     *
+     * <p>为什么与 -32602 INVALID_PARAMS 分开：客户端对两者的反应不同——
+     * 参数非法意味着「改参数再试」，资源不存在意味着「这个 URI 根本不该请求」
+     * （通常是模板拼错或引用了已被删除的连接）。合成一个码会让客户端反复重试一个
+     * 永远不存在的地址。
+     */
+    public static McpException resourceNotFound(String uri) {
+        return new McpException(-32002, "RESOURCE_NOT_FOUND: " + uri);
+    }
+
+    public static McpException promptNotFound(String name) {
+        return new McpException(-32602, "PROMPT_NOT_FOUND: " + name);
+    }
+
     public static McpException toolNotFound(String tool) {
         return new McpException(-32601, "TOOL_NOT_FOUND: " + tool);
     }

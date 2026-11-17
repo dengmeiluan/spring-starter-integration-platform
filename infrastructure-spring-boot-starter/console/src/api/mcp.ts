@@ -1,20 +1,31 @@
 import request from './request';
 
 /**
- * MCP 运营面板的数据面（只读）。
+ * MCP 接入面的数据层（2026-11-17 五工作台重做）。
  *
- * 与其它三中心页面同构：单一 GET、`{code,data}` 信封由 axios 拦截器解包，
- * 这里**只读一层**——拦截器已经解过 `{code,data}`，再读一次 `.data` 会得到 undefined
- * （这个坑在服务配置中心那轮踩过，断言已禁止再犯）。
+ * <h3>与旧的「只读工具面」差在哪</h3>
+ * 旧版只有一个 `GET /overview`，页面因此只能是「看板」；本轮 MCP 接入控制台要能
+ * **签发/轮换/撤销 key 与读调用审计**，所以这里补上 P1 已落库的六个密钥端点。
+ * 旧做法（只读面板）在页面注释里保留说明，不在这里复述。
+ *
+ * <h3>信封与解包</h3>
+ * 拦截器已把 `{code,data}` 解成 `data` 本身，这里**只读一层**（再读 `.data` 会得到
+ * undefined——服务配置中心那轮踩过，断言已禁止再犯）。
+ *
+ * <h3>为什么每个读接口都做形状兜底</h3>
+ * P2/P3 正在并行落地（审计表、协议面）。字段缺失时必须**降级成空/未读**并让页面
+ * 说出「暂无留档」，而不是抛异常白屏——「没拿到」与「没有」是两件事，页面要分得开。
  */
+
+/** yml 横幅 key（overview.keys）——与台账（`GET /keys`）是两套来源，刻意分开。 */
 export interface McpKeyRow {
   name: string;
-  /** 只给布尔位：面板是 HTTP 端点，回显 token 等于把认证面复制一份进浏览器历史。 */
+  /** 只给布尔位：端点回显 token 等于把认证面复制一份进浏览器历史。 */
   tokenConfigured: boolean;
   permissions: string[];
-  /** 配置值（API-key 上写的 allowWrite）。 */
+  /** 配置值（yml 上写的 allow-write）。 */
   allowWrite: boolean;
-  /** 生效值（服务端当下真正放不放行）。两者并列存在，面板要能区分「配置说要写」与「真能写」。 */
+  /** 生效值（服务端当下真正放不放行）。两者并列存在，要能区分「配置说要写」与「真能写」。 */
   effectiveAllowWrite: boolean;
 }
 
@@ -43,6 +54,12 @@ export interface McpOverview {
   productionWrite: 'BLOCKED_BY_POLICY';
   keys: McpKeyRow[];
   tools: McpToolRow[];
+  /**
+   * 资源/提示词面（P3 协议面）。当前 P1 的 overview 还没有这两个字段，
+   * 所以声明成可选，页面显示「—」而不是 0——「没暴露」与「没有」是两件事。
+   */
+  resources?: unknown[];
+  prompts?: unknown[];
   summary: {
     keys: number;
     writeKeys: number;
@@ -51,7 +68,200 @@ export interface McpOverview {
   };
 }
 
+/** 台账里的一把 key（`McpKeyRecord.redacted()`，永不含 keyHash 与明文）。 */
+export interface McpKeyRecord {
+  id: string;
+  /** 明文前缀，可复制用于日志检索——它不是完整 key。 */
+  prefix: string;
+  name: string;
+  owner: string;
+  role: string;
+  allowedTools: string[];
+  permissions: string[];
+  requestsPerMinute: number;
+  dailyQuota: number;
+  monthlyQuota: number;
+  enabled: boolean;
+  createdAt: number | null;
+  expiresAt: number | null;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
+  requestCount: number;
+  errorCount: number;
+  /** 按工具计数（后端只回 top20）。 */
+  toolCounts: Record<string, number>;
+  /** 最近 31 天 UTC 每日请求。 */
+  dailyCounts: Record<string, number>;
+  auditLog: Array<Record<string, unknown>>;
+  recentCalls: McpCallRow[];
+  lastTool: string | null;
+  /** 密文是否可回显（旧版未存密文的 key 为 false，只能轮换）。 */
+  secretSaved: boolean;
+  todayCount: number;
+  monthCount: number;
+  expired: boolean;
+  revoked: boolean;
+  allowWrite: boolean;
+}
+
+export interface McpCaller {
+  username: string;
+  role: string;
+  canManageAll: boolean;
+  canIssue?: boolean;
+  canRevoke?: boolean;
+}
+
+export interface McpRoleCap {
+  requestsPerMinute: number;
+  dailyQuota: number;
+  monthlyQuota: number;
+  maxExpiresInDays: number;
+}
+
+export interface McpKeyLimits {
+  maxKeysPerOwner?: number;
+  adminMaxKeysPerOwner?: number;
+  roleCaps?: Record<string, McpRoleCap>;
+}
+
+export interface McpAvailableTool {
+  name: string;
+  readOnly: boolean;
+  actions: string[];
+}
+
+/** `GET /keys` 的整体形状（台账 + 伴生信息）。 */
+export interface McpKeysEnvelope {
+  keys: McpKeyRecord[];
+  caller: McpCaller | null;
+  limits: McpKeyLimits;
+  availableTools: McpAvailableTool[];
+  auditRetentionDays: number;
+}
+
+/** 一条调用留档。字段按 P1 的 `recentCalls` 与 P2 审计表取并集，缺一个不影响渲染。 */
+export interface McpCallRow {
+  at: number;
+  method?: string;
+  tool?: string;
+  ok: boolean;
+  ms: number;
+  requestId?: string;
+  ip?: string;
+  remoteIp?: string;
+  ua?: string;
+  http?: string;
+  origin?: string;
+  transport?: string;
+  keyId?: string;
+  keyName?: string;
+  owner?: string;
+  billable?: boolean;
+}
+
+export interface McpCallsEnvelope {
+  calls: McpCallRow[];
+  count: number;
+  retentionDays: number;
+  /** P1 为 `key-recent-calls`（预览），P2 为独立审计表——页面要如实标出来源。 */
+  source: string;
+}
+
+/** 签发/编辑请求体（字段名与后端 McpKeySpec 逐字一致）。 */
+export interface McpKeySpecInput {
+  name: string;
+  owner?: string;
+  role?: string;
+  allowedTools: string[];
+  permissions: string[];
+  requestsPerMinute: number;
+  dailyQuota: number;
+  monthlyQuota: number;
+  expiresInDays: number;
+}
+
+/** 签发/轮换响应：`secret` 是**唯一一次**的完整明文。 */
+export interface McpIssuedKey {
+  secret: string;
+  key: McpKeyRecord;
+}
+
+const BASE = '/infrastructure/mcp';
+
+/**
+ * 页面自己拥有失败呈现，所以读接口一律 `suppressGlobalError`：
+ * 否则一次 500 会同时弹出全局 toast 与页面失败态，两处说法还可能不一致。
+ */
+const quiet = { suppressGlobalError: true } as const;
+
+const asArray = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
+
 export async function getMcpOverview(): Promise<McpOverview> {
-  // 拦截器已解包 {code,data}：这里拿到的就是 data 本身
-  return request.get<unknown, McpOverview>('/infrastructure/mcp/overview');
+  return request.get<unknown, McpOverview>(`${BASE}/overview`, quiet);
+}
+
+export async function listMcpKeys(): Promise<McpKeysEnvelope> {
+  const data = await request.get<unknown, Partial<McpKeysEnvelope> | null>(`${BASE}/keys`, quiet);
+  const body = data ?? {};
+  return {
+    keys: asArray<McpKeyRecord>(body.keys),
+    caller: (body.caller ?? null) as McpCaller | null,
+    limits: (body.limits ?? {}) as McpKeyLimits,
+    // 后端 P1 的 availableTools 只有 name/readOnly/actions；P3 之后可能带更多，不影响这里。
+    availableTools: asArray<McpAvailableTool>(body.availableTools),
+    auditRetentionDays: Number(body.auditRetentionDays ?? 30),
+  };
+}
+
+export async function listMcpKeyCalls(params: { keyId?: string; limit?: number } = {}): Promise<McpCallsEnvelope> {
+  const data = await request.get<unknown, Partial<McpCallsEnvelope> | null>(`${BASE}/keys/calls`, {
+    ...quiet,
+    params: {
+      ...(params.keyId ? { keyId: params.keyId } : {}),
+      limit: params.limit ?? 500,
+    },
+  });
+  const body = data ?? {};
+  return {
+    calls: asArray<McpCallRow>(body.calls),
+    count: Number(body.count ?? 0),
+    retentionDays: Number(body.retentionDays ?? 30),
+    // 缺 source 时说「未标注」，不假装是全量账本
+    source: typeof body.source === 'string' ? body.source : 'unlabeled',
+  };
+}
+
+export async function issueMcpKey(spec: McpKeySpecInput): Promise<McpIssuedKey> {
+  return request.post<unknown, McpIssuedKey>(`${BASE}/keys`, spec, quiet);
+}
+
+export async function updateMcpKey(id: string, spec: Partial<McpKeySpecInput>): Promise<McpKeyRecord> {
+  const data = await request.put<unknown, { key?: McpKeyRecord } | null>(`${BASE}/keys/${id}`, spec, quiet);
+  return (data?.key ?? ({} as McpKeyRecord));
+}
+
+export async function rotateMcpKey(id: string): Promise<McpIssuedKey> {
+  return request.post<unknown, McpIssuedKey>(`${BASE}/keys/${id}/rotate`, undefined, quiet);
+}
+
+export async function revokeMcpKey(id: string): Promise<McpKeyRecord> {
+  const data = await request.post<unknown, { key?: McpKeyRecord } | null>(`${BASE}/keys/${id}/revoke`, undefined, quiet);
+  return (data?.key ?? ({} as McpKeyRecord));
+}
+
+/**
+ * 取回完整明文（owner 或 ADMIN）。
+ *
+ * <p>这不是冗余接口：面板上「复制 key」是高频动作，明文只在签发时出现一次的话，
+ * 用户丢了就必须轮换——而轮换意味着要改所有已配置的客户端。认证只认哈希，
+ * 所以「随时可取回」并不削弱认证面。
+ */
+export async function revealMcpKeySecret(id: string): Promise<string> {
+  const data = await request.get<unknown, { secret?: string } | null>(`${BASE}/keys/${id}/secret`, quiet);
+  const secret = data?.secret;
+  if (typeof secret !== 'string' || !secret) {
+    throw new Error('该密钥没有可回显的密文（旧版未存密文），请轮换一次取回新明文');
+  }
+  return secret;
 }

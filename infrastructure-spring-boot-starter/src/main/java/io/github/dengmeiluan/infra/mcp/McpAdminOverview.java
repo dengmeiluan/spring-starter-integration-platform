@@ -42,12 +42,24 @@ public final class McpAdminOverview {
      * @param properties 当前 MCP 配置（可为 null = 未启用）
      * @param registry   工具面
      */
+    /**
+     * 兼容旧的纯函数调用：没有 properties path 时使用协议默认值。
+     * 管理端点会调用带 path 的重载，避免 quotehub 这类多 MCP 宿主把实际路径藏掉。
+     */
     public static Map<String, Object> of(McpProperties properties, McpToolRegistry registry) {
+        return of(properties, registry, properties == null ? "/mcp" : properties.getPath());
+    }
+
+    /** 组装面板数据，并如实回报宿主实际配置的 MCP 路径。 */
+    public static Map<String, Object> of(McpProperties properties,
+                                         McpToolRegistry registry,
+                                         String endpointPath) {
         Map<String, Object> overview = new LinkedHashMap<String, Object>();
         boolean enabled = properties != null && properties.isEnabled();
         overview.put("enabled", enabled);
         overview.put("transport", "streamable-http");
-        overview.put("endpoint", "/mcp");
+        overview.put("endpoint", endpointPath == null || endpointPath.trim().isEmpty()
+                ? "/mcp" : endpointPath.trim());
         overview.put("protocolVersion", McpJsonRpcHandler.PROTOCOL_VERSION);
         overview.put("serverName", properties == null ? null : properties.getServerName());
         overview.put("serverVersion", properties == null ? null : properties.getServerVersion());
@@ -57,6 +69,7 @@ public final class McpAdminOverview {
         overview.put("summary", summary(properties, registry));
         return overview;
     }
+
 
     /** key 清单：只有名字、权限串与「能不能真的写」，**没有 token**。 */
     private static List<Map<String, Object>> keys(McpProperties properties) {

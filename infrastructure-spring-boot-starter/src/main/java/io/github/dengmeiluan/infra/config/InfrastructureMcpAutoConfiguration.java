@@ -5,9 +5,14 @@ import io.github.dengmeiluan.infra.mcp.McpAccessService;
 import io.github.dengmeiluan.infra.mcp.McpController;
 import io.github.dengmeiluan.infra.mcp.McpJsonRpcHandler;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
+import io.github.dengmeiluan.infra.mcp.McpResourceReader;
 import io.github.dengmeiluan.infra.mcp.McpToolDispatcher;
 import io.github.dengmeiluan.infra.mcp.McpToolInvoker;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
+import io.github.dengmeiluan.infra.mcp.audit.InMemoryMcpCallAuditStore;
+import io.github.dengmeiluan.infra.mcp.audit.JdbcMcpCallAuditStore;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditStore;
 import io.github.dengmeiluan.infra.mcp.key.InMemoryMcpKeyStore;
 import io.github.dengmeiluan.infra.mcp.key.JdbcMcpKeyStore;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyAdminController;
@@ -108,9 +113,67 @@ public class InfrastructureMcpAutoConfiguration {
                                                      McpKeyStore keyStore,
                                                      McpSecretCipher cipher,
                                                      ObjectProvider<McpToolRegistry> registryProvider,
-                                                     ObjectProvider<InfrastructureAuditLogger> auditProvider) {
+                                                     ObjectProvider<InfrastructureAuditLogger> auditProvider,
+                                                     ObjectProvider<McpCallAuditRecorder> auditRecorderProvider) {
         return new McpKeyService(properties, keyStore, cipher,
-                registryProvider.getIfAvailable(), auditProvider.getIfAvailable());
+                registryProvider.getIfAvailable(), auditProvider.getIfAvailable(),
+                defaultMcpClock(), auditRecorderProvider.getIfAvailable());
+    }
+
+    /** 默认时钟（可被宿主替换的真实毫秒时钟）。 */
+    private static java.util.function.LongSupplier defaultMcpClock() {
+        return new java.util.function.LongSupplier() {
+            @Override
+            public long getAsLong() {
+                return System.currentTimeMillis();
+            }
+        };
+    }
+
+    /**
+     * 调用审计存储（P2）：宿主主 DataSource 可用时落库（{@code infra_mcp_call}，启动期幂等建表），
+     * 否则进程内环形档（容量见 {@link InMemoryMcpCallAuditStore#CAPACITY}）。
+     *
+     * <p>与 key 存储同一个「一个方法里显式选档」的理由（见 {@code infrastructureMcpKeyStore}）：
+     * 按类型数候选会把选择逻辑交给条件注解的解析顺序，那只有到宿主现场才暴露。
+     *
+     * <p><b>建表失败不阻断启动</b>：审计丢的是历史，不该让应用起不来。降级到内存档 + WARN，
+     * 报文写清后果（重启即空）与修法（给主库建表权限或自行建表）。
+     */
+    @Bean("infrastructureMcpCallAuditStore")
+    @ConditionalOnMissingBean(McpCallAuditStore.class)
+    public McpCallAuditStore infrastructureMcpCallAuditStore(ObjectProvider<DataSource> dataSources) {
+        DataSource hostDataSource = dataSources.getIfUnique();
+        if (hostDataSource != null && ClassUtils.isPresent(JDBC_TEMPLATE_CLASS, getClass().getClassLoader())) {
+            try {
+                JdbcMcpCallAuditStore store = new JdbcMcpCallAuditStore(hostDataSource);
+                log.info("[Infrastructure] MCP 调用审计存储：jdbc（宿主主 DataSource，表 {}）", "infra_mcp_call");
+                return store;
+            } catch (RuntimeException ex) {
+                log.warn("[Infrastructure] MCP 调用审计落库失败（表 infra_mcp_call 建不起来），已退回内存档："
+                        + "审计仍会写，但进程重启后历史全部丢失，且面板 source=memory。"
+                        + "修法：给宿主主 DataSource 开建表权限，或自行建表（DDL 见 "
+                        + "JdbcMcpCallAuditStore.CREATE_TABLE_SQL）。原因：{}", ex.getMessage());
+                return new InMemoryMcpCallAuditStore();
+            }
+        }
+        log.warn("[Infrastructure] MCP 调用审计存储：memory（未检测到宿主 DataSource）——"
+                + "进程重启后审计历史全部丢失；多实例部署请提供 DataSource 或替换 McpCallAuditStore Bean");
+        return new InMemoryMcpCallAuditStore();
+    }
+
+    /**
+     * 审计写入器（P2）：一条 JSON-RPC 调用一条 + 两族日志 + 懒 prune。
+     *
+     * <p>**刻意不在 starter 里起调度线程**（没有 {@code @Scheduled}、没有
+     * {@code ScheduledExecutorService}）：宿主关掉 {@code @EnableScheduling} 就静默不跑，
+     * 多实例时又是 N 个实例定时同时 DELETE；改成「下次请求顺带判定」，有请求才有必要维护。
+     */
+    @Bean("infrastructureMcpCallAuditRecorder")
+    @ConditionalOnMissingBean
+    public McpCallAuditRecorder infrastructureMcpCallAuditRecorder(McpProperties properties,
+                                                                  McpCallAuditStore auditStore) {
+        return new McpCallAuditRecorder(auditStore, properties);
     }
 
     /**
@@ -159,15 +222,40 @@ public class InfrastructureMcpAutoConfiguration {
     public McpJsonRpcHandler mcpJsonRpcHandler(McpToolRegistry registry,
                                                McpAccessService accessService,
                                                McpToolDispatcher dispatcher,
-                                               ObjectMapper objectMapper) {
-        return new McpJsonRpcHandler(registry, accessService, dispatcher, objectMapper);
+                                               ObjectMapper objectMapper,
+                                               McpProperties properties,
+                                               ObjectProvider<McpCallAuditRecorder> auditRecorderProvider,
+                                               ObjectProvider<McpResourceReader> resourceReaderProvider) {
+        return new McpJsonRpcHandler(registry, accessService, dispatcher, objectMapper,
+                auditRecorderProvider.getIfAvailable(), resourceReaderProvider.getIfAvailable(),
+                properties, properties.getPath());
+    }
+
+    /**
+     * 资源面读取器（P3）：{@code resources/read} 的实现。
+     *
+     * <p>三个中心服务全部软注入（{@code ObjectProvider}）：MCP 允许独立于核心开门，
+     * 核心未装配时资源面应当**优雅拒绝**（明确报「模块未装配」）而不是启动期炸掉宿主。
+     * 这与平台链接工具的处理是同一个判例（见 {@code mcpToolDispatcher}）。
+     */
+    @Bean("infrastructureMcpResourceReader")
+    @ConditionalOnMissingBean
+    public McpResourceReader infrastructureMcpResourceReader(
+            ObjectProvider<InfrastructureConnectionService> connectionProvider,
+            ObjectProvider<InfrastructureResourceLocatorService> resourceProvider,
+            ObjectProvider<InfrastructurePlatformLinkService> platformLinkProvider,
+            ObjectMapper objectMapper) {
+        return new McpResourceReader(connectionProvider.getIfAvailable(),
+                resourceProvider.getIfAvailable(), platformLinkProvider.getIfAvailable(), objectMapper);
     }
 
     @Bean("infrastructureMcpController")
     @ConditionalOnMissingBean
-    public McpController mcpController(McpJsonRpcHandler handler, McpProperties properties) {
+    public McpController mcpController(McpJsonRpcHandler handler, McpProperties properties,
+                                       ObjectProvider<McpCallAuditRecorder> auditRecorderProvider) {
         // 端点路径随 infrastructure.mcp.path 走（宿主可能与其它 MCP 共存，需可配置）
-        return new McpController(handler, properties.getPath());
+        return new McpController(handler, properties.getPath(), properties,
+                auditRecorderProvider.getIfAvailable());
     }
 
     /**

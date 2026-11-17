@@ -114,6 +114,18 @@ public class McpProperties {
         return Math.max(7, auditRetentionDays);
     }
 
+    /**
+     * 配置里**原样**写的保留期（未夹取）。
+     *
+     * <p>为什么单独开一个 getter：{@link #getAuditRetentionDays()} 静默夹取，
+     * 运维写了个无效值（比如 3）却永远不会知道——「配置错了但没人发现」是这类问题
+     * 最典型的失败形态。P2 的 {@code McpCallAuditRecorder} 用原值判断是否需要 WARN，
+     * 夹取与告警由此分开：对外行为统一（>=7），对内可解释（你写错了，这是修法）。
+     */
+    public int rawAuditRetentionDays() {
+        return auditRetentionDays;
+    }
+
     public void setAuditRetentionDays(int auditRetentionDays) {
         this.auditRetentionDays = auditRetentionDays;
     }

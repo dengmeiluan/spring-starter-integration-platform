@@ -3,6 +3,8 @@ package io.github.dengmeiluan.infra.mcp.key;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
 import io.github.dengmeiluan.infra.mcp.McpToolDefinition;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
 import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import org.slf4j.Logger;
@@ -65,28 +67,48 @@ public class McpKeyService {
     private final McpToolRegistry registry;
     private final InfrastructureAuditLogger auditLogger;
     private final LongSupplier clock;
+    /**
+     * P2 审计存储（可为 null = 未装配，此时 {@link #calls} 回落 P1 的 recentCalls 预览）。
+     *
+     * <p>为什么放在这里而不是让面板控制器自己拼：{@code /keys/calls} 的**权限裁决**
+     * （非 ADMIN 指定他人 key → 403）与**数据来源**必须由同一处决定。
+     * 拆到控制器就意味着「换数据源时要记得同步改越权判定」，而漏改的方向是泄漏。
+     */
+    private final McpCallAuditRecorder auditRecorder;
     private final SecureRandom random = new SecureRandom();
 
     public McpKeyService(McpProperties properties, McpKeyStore store, McpSecretCipher cipher,
                          McpToolRegistry registry, InfrastructureAuditLogger auditLogger) {
-        this(properties, store, cipher, registry, auditLogger, new LongSupplier() {
-            @Override
-            public long getAsLong() {
-                return System.currentTimeMillis();
-            }
-        });
+        this(properties, store, cipher, registry, auditLogger, defaultClock(), null);
     }
 
     /** 时钟可注入：限流窗口与有效期必须能在测试里「推进时间」，而不是靠 Thread.sleep 撞运气。 */
     public McpKeyService(McpProperties properties, McpKeyStore store, McpSecretCipher cipher,
                          McpToolRegistry registry, InfrastructureAuditLogger auditLogger,
                          LongSupplier clock) {
+        this(properties, store, cipher, registry, auditLogger, clock, null);
+    }
+
+    /** P2 主构造：带审计存储。 */
+    public McpKeyService(McpProperties properties, McpKeyStore store, McpSecretCipher cipher,
+                         McpToolRegistry registry, InfrastructureAuditLogger auditLogger,
+                         LongSupplier clock, McpCallAuditRecorder auditRecorder) {
         this.properties = properties;
         this.store = store;
         this.cipher = cipher;
         this.registry = registry;
         this.auditLogger = auditLogger;
         this.clock = clock;
+        this.auditRecorder = auditRecorder;
+    }
+
+    private static LongSupplier defaultClock() {
+        return new LongSupplier() {
+            @Override
+            public long getAsLong() {
+                return System.currentTimeMillis();
+            }
+        };
     }
 
     // ───────────────────────── 身份模型 ─────────────────────────
@@ -344,12 +366,89 @@ public class McpKeyService {
     /**
      * 调用审计预览。
      *
-     * <p>P1 的审计事实来自 key 记录上的 {@code recentCalls}（每 key 最近 100 条），
-     * 不是独立审计表——所以返回体如实标注 {@code source=key-recent-calls}：
-     * 面板不能把「预览」当成「全量账本」，P2 才接独立存储与 prune。
+     * <p><b>P2 起改读独立审计存储</b>（{@code McpCallAuditStore}），不再读 key 记录上的
+     * {@code recentCalls}。旧实现的 {@code source=key-recent-calls} 只覆盖「每把 key 最近 100 条」
+     * 且不含 {@code initialize}/{@code tools/list} 这类无 key 归属的调用——拿它当审计账本
+     * 会让面板在 key 被轮换/删除后凭空丢历史。
+     *
+     * <p>权限口径不变：非 ADMIN 指定他人 key → 403（不是返回空列表）。空列表会让人误以为
+     * 「没有调用」，而事实是「你没权看」——那是两个完全不同的事实。
+     *
+     * <p>{@code recorder} 为 null（宿主未装配审计存储）时回落旧行为并如实标注来源。
      */
     public Map<String, Object> calls(Caller caller, String keyId, Integer limit) {
         int effectiveLimit = limit == null ? 500 : Math.max(1, Math.min(2000, limit.intValue()));
+        if (keyId != null) {
+            // 越权判定必须在读存储之前：先读再过滤仍然会执行查询，而 403 应该是零副作用
+            McpKeyRecord record = store.findById(keyId);
+            if (record == null) {
+                throw McpKeyException.notFound(keyId);
+            }
+            if (!caller.canManageAll() && !caller.owns(record)) {
+                throw McpKeyException.forbidden("查看他人密钥的调用记录需要权限串 "
+                        + McpKeyPermissions.KEY_MANAGE_ALL + "（key id=" + keyId + "）");
+            }
+        }
+        if (auditRecorder != null) {
+            return auditCalls(caller, keyId, effectiveLimit);
+        }
+        return legacyCalls(caller, keyId, effectiveLimit);
+    }
+
+    /** P2 主路径：读独立审计存储。 */
+    private Map<String, Object> auditCalls(Caller caller, String keyId, int limit) {
+        if (keyId == null && !caller.canManageAll()) {
+            // 非 ADMIN 只能看自己的 key：把范围收窄到「本人 key 的 id 集合」，
+            // 而不是在全量账本上过滤——后者要求存储支持「按多个 keyId 查」，
+            // 而那会把 SPI 的形状绑死在宿主实现的查询能力上。
+            return ownCalls(caller, limit);
+        }
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        for (McpCallAudit record : auditRecorder.list(keyId, limit)) {
+            rows.add(record.toMap());
+        }
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        view.put("calls", rows);
+        view.put("count", Integer.valueOf(rows.size()));
+        view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
+        view.put("source", auditRecorder.source());
+        view.put("durable", Boolean.valueOf(auditRecorder.isDurable()));
+        view.put("store", auditRecorder.storeKind());
+        return view;
+    }
+
+    /** 非 ADMIN + 未指定 keyId：逐把本人 key 取，再按时间倒序合并。 */
+    private Map<String, Object> ownCalls(Caller caller, int limit) {
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        for (McpKeyRecord record : store.list()) {
+            if (!caller.owns(record)) {
+                continue;
+            }
+            for (McpCallAudit audit : auditRecorder.list(record.getId(), limit)) {
+                rows.add(audit.toMap());
+            }
+        }
+        Collections.sort(rows, new Comparator<Map<String, Object>>() {
+            @Override
+            public int compare(Map<String, Object> left, Map<String, Object> right) {
+                return Long.compare(numberOf(right.get("at")), numberOf(left.get("at")));
+            }
+        });
+        if (rows.size() > limit) {
+            rows = new ArrayList<Map<String, Object>>(rows.subList(0, limit));
+        }
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        view.put("calls", rows);
+        view.put("count", Integer.valueOf(rows.size()));
+        view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
+        view.put("source", auditRecorder.source());
+        view.put("durable", Boolean.valueOf(auditRecorder.isDurable()));
+        view.put("store", auditRecorder.storeKind());
+        return view;
+    }
+
+    /** 未装配审计存储时的回落（P1 行为，来源如实标注）。 */
+    private Map<String, Object> legacyCalls(Caller caller, String keyId, int effectiveLimit) {
         long now = clock.getAsLong();
         long floor = now - Math.max(7, properties.getAuditRetentionDays()) * DAY_MILLIS;
 
@@ -394,6 +493,8 @@ public class McpKeyService {
         view.put("count", rows.size());
         view.put("retentionDays", Math.max(7, properties.getAuditRetentionDays()));
         view.put("source", "key-recent-calls");
+        view.put("durable", Boolean.FALSE);
+        view.put("store", "key-recent-calls");
         return view;
     }
 

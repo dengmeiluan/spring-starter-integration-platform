@@ -491,6 +491,15 @@ public final class McpToolingTests {
         }
 
         @Test
+        void configuredEndpointPathIsReportedVerbatim() {
+            McpProperties properties = properties(true);
+            properties.setPath("/infra-mcp");
+            Map<String, Object> overview = McpAdminOverview.of(properties, new McpToolRegistry());
+            assertEquals("/infra-mcp", overview.get("endpoint"),
+                    "quotehub 等多 MCP 宿主必须复制实际路径，不能把另一个 starter 的 /mcp 写回去");
+        }
+
+        @Test
         void disabledMcpStillRendersHonestly() {
             Map<String, Object> overview = McpAdminOverview.of(properties(false), new McpToolRegistry());
             assertEquals(false, overview.get("enabled"), "关着就说关着——这是运维最需要看到的一条");

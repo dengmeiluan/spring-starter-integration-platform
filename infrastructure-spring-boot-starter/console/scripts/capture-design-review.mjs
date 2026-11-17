@@ -34,7 +34,7 @@ const ALL_ROUTES = [
   ['links', '#/platform-links'],
   ['sources', '#/sources'],
   ['config-center', '#/config-center'],
-  // 2026-11-13 MCP 工具面：只读面板（key 清单 / 工具面 / 生产写禁令生效值）
+  // 2026-11-13 MCP 接入：只读面板（key 清单 / 工具面 / 生产写禁令生效值）
   ['mcp', '#/mcp'],
 ];
 const ROUTE_FILTER = (process.env.ROUTES || '')

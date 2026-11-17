@@ -1,21 +1,23 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
-import java.util.LinkedHashMap;
+import javax.servlet.http.HttpServletRequest;
 import java.util.Map;
 
 /**
- * MCP streamable-HTTP 端点。POST /mcp 承载 JSON-RPC；GET /mcp 给发现信息。
+ * MCP streamable-HTTP 端点。POST 承载 JSON-RPC；GET 返回**服务卡**（P3）。
  * 认证在 handler 内按请求头 Bearer 校验（非 Spring Security 会话）。
  *
  * <p><b>刻意不用 @RestController/@Controller 构造型</b>：构造型会让组件扫描无条件注册本类，
@@ -24,6 +26,18 @@ import java.util.Map;
  * @ResponseBody（非构造型，不被扫描），仅由 InfrastructureMcpAutoConfiguration 的 @Bean 在
  * 开关开启时注册；Spring MVC 的 AbstractHandlerMethodMapping 依据类级 @RequestMapping 仍能
  * 把它识别为 handler。请求映射/JSON 序列化行为不变。
+ *
+ * <h3>P2：X-Request-Id 三处一致</h3>
+ * 客户端传了就用、没传就生成，然后**必须**回写到响应头（见 {@link McpCallContext}）。
+ * 响应头 + 审计记录 + {@code [mcp-call]}/{@code [mcp-denied]} 日志三处同源，
+ * 「用户拿着一个 id 来问这次请求怎么了」才有答案。
+ *
+ * <h3>P3：GET /mcp 是服务卡；{@code Accept: text/event-stream} 不做 SSE</h3>
+ * 发现信息从 P1 的三字段升级成完整服务卡（协议/能力/工具/资源/模板/提示词/推荐工具）。
+ * 参考实现在 {@code Accept: text/event-stream} 时自动切 SSE 推送，本仓**不做**：
+ * 本端点是无状态的 request/response，没有任何服务端推送（{@code resources.subscribe=false}），
+ * 开一条 SSE 通道只会让客户端以为「有事件会来」而一直挂着等。
+ * 响应仍是 JSON，{@code transport} 如实报 {@code streamable-http}。
  */
 @RequestMapping
 @ResponseBody
@@ -32,20 +46,37 @@ public class McpController {
     private final McpJsonRpcHandler handler;
     /** 实际端点路径（来自 infrastructure.mcp.path）——发现文档必须如实回报，不能写死。 */
     private final String endpointPath;
+    private final McpProperties properties;
+    /** 可为 null（未装配审计时仍要能出服务卡）。 */
+    private final McpCallAuditRecorder auditRecorder;
+
+    public McpController(McpJsonRpcHandler handler, String endpointPath) {
+        this(handler, endpointPath, null, null);
+    }
 
     public McpController(McpJsonRpcHandler handler,
-                         @Value("${infrastructure.mcp.path:/mcp}") String endpointPath) {
+                         @Value("${infrastructure.mcp.path:/mcp}") String endpointPath,
+                         McpProperties properties,
+                         McpCallAuditRecorder auditRecorder) {
         this.handler = handler;
         this.endpointPath = endpointPath;
+        this.properties = properties;
+        this.auditRecorder = auditRecorder;
     }
 
     @PostMapping(value = "${infrastructure.mcp.path:/mcp}", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, Object>> handle(
             @RequestBody(required = false) String body,
-            @RequestHeader(value = "Authorization", required = false) String authorization) {
-        Map<String, Object> response = handler.handle(body, authorization);
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            HttpServletRequest request) {
+        // 传输事实在这里抽取一次：requestId 由 ensureRequestId 定案，后续审计/日志/响应头同源
+        McpCallContext context = McpCallContext.of(request);
+        String requestId = context.ensureRequestId();
+        Map<String, Object> response = handler.handle(body, authorization, context);
         if (response == null) {
-            return ResponseEntity.status(HttpStatus.ACCEPTED).build();
+            return ResponseEntity.status(HttpStatus.ACCEPTED)
+                    .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                    .build();
         }
         if (isRateLimited(response)) {
             // 配额超限必须落成 HTTP 429 + Retry-After（docs/MCP.md §8.2）：MCP 客户端的
@@ -54,12 +85,46 @@ public class McpController {
             // 「HTTP 200 + error 体」的解析假设。
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .header("Retry-After", String.valueOf(retryAfterSeconds(response)))
-                    .header("MCP-Protocol-Version", McpJsonRpcHandler.PROTOCOL_VERSION)
+                    .header("MCP-Protocol-Version", McpProtocol.BASELINE)
+                    .header(McpCallContext.REQUEST_ID_HEADER, requestId)
                     .body(response);
         }
         return ResponseEntity.ok()
-                .header("MCP-Protocol-Version", McpJsonRpcHandler.PROTOCOL_VERSION)
+                .header("MCP-Protocol-Version", McpProtocol.BASELINE)
+                .header(McpCallContext.REQUEST_ID_HEADER, requestId)
                 .body(response);
+    }
+
+    /**
+     * 服务卡（P3）。不带 {@code Accept: text/event-stream} 时返回 JSON；
+     * 带了也仍返回 JSON（见类注释：本端点无服务端推送）。
+     *
+     * <p>{@code surface=compact} 也可用请求头 {@code X-MCP-Surface: compact} 指定——
+     * GUI 客户端通常只方便改请求头，而 curl/浏览器只方便加参数，两条路都给。
+     */
+    @GetMapping(value = "${infrastructure.mcp.path:/mcp}", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Map<String, Object>> discovery(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestHeader(value = "X-MCP-Surface", required = false) String surfaceHeader,
+            @RequestParam(value = "surface", required = false) String surfaceParam,
+            HttpServletRequest request) {
+        McpCallContext context = McpCallContext.of(request);
+        context.setCompact(McpCallContext.isCompact(surfaceParam, surfaceHeader));
+        String requestId = context.ensureRequestId();
+
+        // 匿名可用（客户端先协商再带 key）；带了 key 时工具面按白名单收窄
+        McpPrincipal principal = null;
+        if (properties != null) {
+            principal = handler.authenticateForDiscovery(authorization);
+        }
+        Map<String, Object> card = McpServerCard.build(properties, handler.getRegistry(), principal,
+                context.isCompact(), endpointPath);
+        return ResponseEntity.ok()
+                .header(McpCallContext.REQUEST_ID_HEADER, requestId)
+                .header("MCP-Protocol-Version", McpProtocol.BASELINE)
+                // 同一 URL 对不同 key 看到的面不同（工具白名单会收窄）→ private
+                .header("Cache-Control", "private, max-age=" + (McpProtocol.TTL_MS / 1000L))
+                .body(card);
     }
 
     private boolean isRateLimited(Map<String, Object> response) {
@@ -83,15 +148,5 @@ public class McpController {
             }
         }
         return 1;
-    }
-
-    @GetMapping(value = "${infrastructure.mcp.path:/mcp}", produces = MediaType.APPLICATION_JSON_VALUE)
-    public Map<String, Object> discovery() {
-        Map<String, Object> info = new LinkedHashMap<String, Object>();
-        info.put("mcp", true);
-        info.put("transport", "streamable-http");
-        info.put("endpoint", endpointPath);
-        info.put("protocolVersion", McpJsonRpcHandler.PROTOCOL_VERSION);
-        return info;
     }
 }

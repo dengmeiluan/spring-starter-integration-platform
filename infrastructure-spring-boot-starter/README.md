@@ -328,7 +328,7 @@ MCP 默认关闭（fail-closed）。P1 起 key 可以在面板里按登录人实
 | `infrastructure.mcp.server-version` | `2.0.5` | 发现信息里的版本 |
 | `infrastructure.mcp.keys[]` | `[]` | bootstrap key（`name` / `token` / `permissions[]` / `allow-write`）。**不受配额约束**，用于「升级那一刻还没有 store key」的过渡与应急 |
 | `infrastructure.mcp.key-encryption-key` | 空 | key 明文回显用的主密钥（AES-256-GCM 派生源）。**留空 = 进程内随机 + WARN：重启后旧密文不可解**（取回返回 409 `MCP_KEY_SECRET_UNREADABLE`，只能轮换重签）。建议 `${INFRA_MCP_KEY_ENCRYPTION_KEY}` 注入 |
-| `infrastructure.mcp.audit-retention-days` | `30` | 调用审计保留天数，**最小 7**（低于 7 夹到 7——事故复盘期不够等于没留） |
+| `infrastructure.mcp.audit-retention-days` | `30` | 调用审计保留天数，**最小 7**（低于 7 夹到 7 **并 WARN**——事故复盘期不够等于没留）。prune 每小时最多一次，由下一次请求顺带判定（**不起后台线程**，避免与宿主调度器抢配置） |
 | `infrastructure.mcp.max-keys-per-owner` | `10` | 每个 owner 的活跃 key 上限（不含已撤销/已过期），超限 429 `MCP_KEY_LIMIT` |
 | `infrastructure.mcp.admin-max-keys-per-owner` | `100` | 持 `infra:mcp:key:manage-all` 的身份的活跃 key 上限 |
 
@@ -435,16 +435,36 @@ infrastructure:
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | （根路径） | `infra:mcp:overview` | 可见 key 台账（ADMIN 见全部，其余仅本人）+ `caller` / `limits` / `availableTools` / `auditRetentionDays` |
-| GET | `/calls?keyId&limit` | overview | 调用审计预览（默认保留 30 天、最小 7 天；`limit` 夹 1..2000；`source=key-recent-calls`，**P2 才接独立审计存储**） |
+| GET | `/calls?keyId&limit` | overview | **读独立审计存储**（P2）：`source=persistent`（落主库）/ `memory`（进程内）、`retentionDays`（生效值 >=7）、`count`、`durable`、`store`；`limit` 夹 1..2000；非 ADMIN 指定他人 key → **403** |
 | GET | `/{id}/secret` | overview | 取回明文（owner 或 ADMIN）。未存密文→409 `MCP_KEY_SECRET_NOT_SAVED`；解不开→409 `MCP_KEY_SECRET_UNREADABLE` |
 | POST | （根路径） | `infra:mcp:key:issue` | 签发，`201`：`{secret, key}`。角色/配额不得超过签发人档位，活跃 key 数有上限（429 `MCP_KEY_LIMIT`） |
 | PUT | `/{id}` | issue | 原地改权限/配额（保留 id、哈希与用量）；已撤销/已过期 409 |
 | POST | `/{id}/rotate` | issue | 轮换：旧明文立即失效（换的是哈希），保留权限与用量 |
 | POST | `/{id}/revoke` | `infra:mcp:key:revoke` | 撤销：`enabled=false` + `revokedAt`，不可逆 |
 
-**MCP 端点侧的配额**：`tools/call` 计费（`tools/list`、`initialize`、`ping` 不计），超限时
+**MCP 端点侧的配额**：`tools/call` 与 `resources/read` 计费（`tools/list`、`resources/list`、
+`prompts/list`、`initialize`、`ping`、`server/discover` 不计），超限时
 JSON-RPC 返回 `-32029` 且 HTTP 落 **429 + `Retry-After`**（`MCP_RATE_LIMITED` /
 `MCP_DAILY_QUOTA_EXCEEDED` / `MCP_MONTHLY_QUOTA_EXCEEDED`，判定顺序：60s 窗口 → UTC 日 → UTC 月）。
+
+### MCP 端点协议面（P2 审计 / P3 服务卡）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/mcp` | JSON-RPC 2.0：`initialize` / `ping` / `server/discover` / `tools/*` / `resources/*` / `prompts/*` / `completion/complete` / `notifications/*` |
+| GET | `/mcp` | 服务卡：`protocolVersion` / `supportedVersions` / `serverInfo` / `capabilities` / `instructions` / `tools` / `resources` / `resourceTemplates` / `prompts` / `recommendedTools` / `ttlMs` / `cacheScope` |
+
+- **`X-Request-Id`**：客户端传了就用、没传就生成，**回写响应头**，并同时进审计与
+  `[mcp-call]` / `[mcp-denied]` 日志（三处可关联）。
+- **`?surface=compact` 或 `X-MCP-Surface: compact`**：只保留工具面，`resources` /
+  `resourceTemplates` / `prompts` 置空。**只影响 discovery，不改变已签发 key 的权限**。
+- 所有成功 `result` 统一带 `resultType: "complete"`；未知协议版本回落**实现基线**
+  `2024-11-05` 并带 `fallbackReason`（见 docs/MCP.md §3.1）。
+- 审计：**每条 JSON-RPC 调用一条**（`initialize`/列表也留档，`billable` 单独一位）；
+  `McpCallAuditStore` 两档（内存环形 5000 / 宿主主库 `infra_mcp_call`），保留期
+  `audit-retention-days`（>=7），prune 每小时最多一次且**由请求顺带触发**（无后台线程）；
+  写失败**不影响工具执行**。
+
 
 ### WebSocket `/ws/infrastructure`
 

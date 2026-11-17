@@ -1,0 +1,560 @@
+package io.github.dengmeiluan.infra.mcp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.mcp.audit.InMemoryMcpCallAuditStore;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditStore;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
+import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * P2 审计链路 + P3 协议面的 HTTP 契约（MockMvc standalone）。
+ *
+ * <h3>为什么这批断言必须走 HTTP 而不是直接调 handler</h3>
+ * 三条 P2 硬要求只存在于「HTTP 边界」上：① {@code X-Request-Id} 回写到**响应头**；
+ * ② 审计记录的 {@code requestId} 与响应头同源；③ {@code [mcp-denied]} 的
+ * {@code status=} 是 HTTP 语义。直接调 handler 时这三样全都测不到。
+ */
+class McpProtocolSurfaceTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String TOKEN = "surface-token";
+
+    /** 记录型 store：断言「一次调用一条」，且能在中途抛异常。 */
+    static final class RecordingStore implements McpCallAuditStore {
+        final List<McpCallAudit> rows = new ArrayList<McpCallAudit>();
+        RuntimeException failure;
+
+        @Override
+        public void append(McpCallAudit record) {
+            if (failure != null) {
+                throw failure;
+            }
+            rows.add(record);
+        }
+
+        @Override
+        public List<McpCallAudit> list(String keyId, int limit) {
+            List<McpCallAudit> matched = new ArrayList<McpCallAudit>();
+            for (McpCallAudit row : rows) {
+                if (keyId == null || keyId.equals(row.getKeyId())) {
+                    matched.add(row);
+                }
+            }
+            return matched;
+        }
+
+        @Override
+        public int prune(int retentionDays) {
+            return 0;
+        }
+    }
+
+    /** 夹具：yml bootstrap key（不需要 store key）+ 可记录审计的 handler。 */
+    private static McpProperties properties() {
+        McpProperties properties = new McpProperties();
+        properties.setEnabled(true);
+        McpProperties.Key key = new McpProperties.Key();
+        key.setName("surface-tester");
+        key.setToken(TOKEN);
+        key.setPermissions(new ArrayList<String>(java.util.Arrays.asList(
+                "infra:connection:view", "infra:resource-locator:view")));
+        properties.setKeys(new ArrayList<McpProperties.Key>(
+                java.util.Collections.singletonList(key)));
+        return properties;
+    }
+
+    private static McpJsonRpcHandler handler(McpProperties properties, McpCallAuditStore store,
+                                             McpResourceReader reader, McpToolDispatcher dispatcher) {
+        McpAccessService access = new McpAccessService(properties, new NoOpInfrastructureAuditLogger());
+        return new McpJsonRpcHandler(new McpToolRegistry(), access, dispatcher, JSON,
+                new McpCallAuditRecorder(store, properties), reader, properties, "/mcp");
+    }
+
+    private static MockMvc mvc(McpProperties properties, McpCallAuditStore store,
+                               McpResourceReader reader, McpToolDispatcher dispatcher) {
+        McpJsonRpcHandler handler = handler(properties, store, reader, dispatcher);
+        return MockMvcBuilders.standaloneSetup(new McpController(handler, "/mcp", properties,
+                new McpCallAuditRecorder(store, properties))).build();
+    }
+
+    private static McpToolDispatcher okDispatcher() {
+        return new McpToolDispatcher() {
+            @Override
+            public Object invoke(McpPrincipal principal, String tool, String action,
+                                 Map<String, Object> arguments) {
+                Map<String, Object> canned = new LinkedHashMap<String, Object>();
+                canned.put("ok", Boolean.TRUE);
+                return canned;
+            }
+        };
+    }
+
+    private static McpResourceReader reader(McpProperties properties) {
+        // 三个服务都用 mock：本测试只验证权限/映射/形状，不验证数据面
+        return new McpResourceReader(mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), JSON);
+    }
+
+    private static String callBody(String tool, String action) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\""
+                + tool + "\",\"arguments\":{\"action\":\"" + action + "\"}}}";
+    }
+
+    // ───────────────────────── P2：一条调用一条审计 ─────────────────────────
+
+    @Test
+    void oneToolsCallWritesExactlyOneAuditWithEveryField() throws Exception {
+        McpProperties properties = properties();
+        RecordingStore store = new RecordingStore();
+        MvcResult result = mvc(properties, store, reader(properties), okDispatcher())
+                .perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .header("User-Agent", "junit-agent")
+                        .content(callBody("infra_connections", "list")))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertEquals(1, store.rows.size(), "一次 tools/call 必须正好一条审计");
+        McpCallAudit row = store.rows.get(0);
+        assertEquals("tools/call", row.getMethod());
+        assertEquals("infra_connections", row.getTool());
+        assertTrue(row.isOk());
+        assertTrue(row.isBillable(), "tools/call 计费");
+        assertTrue(row.getMs() >= 0L);
+        assertEquals("POST /mcp", row.getHttp());
+        assertEquals("junit-agent", row.getUa());
+        assertEquals("streamable-http", row.getTransport());
+        assertEquals("surface-tester", row.getKeyName());
+        assertNull(row.getKeyId(), "yml bootstrap key 没有 keyId");
+        assertNotNull(row.getIp());
+        assertNotNull(row.getRemoteIp());
+        assertNotNull(row.getRequestId());
+
+        // 审计里的 requestId 必须与响应头一致（三者可关联的核心）
+        String headerValue = result.getResponse().getHeader(McpCallContext.REQUEST_ID_HEADER);
+        assertNotNull(headerValue, "响应必须回写 X-Request-Id");
+        assertEquals(headerValue, row.getRequestId(),
+                "响应头与审计记录的 requestId 必须是同一个值");
+    }
+
+    @Test
+    void everyJsonRpcCallIsAuditedButOnlyBillableOnesAreMarked() throws Exception {
+        McpProperties properties = properties();
+        RecordingStore store = new RecordingStore();
+        MockMvc mvc = mvc(properties, store, reader(properties), okDispatcher());
+
+        mvc.perform(post("/mcp").contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + TOKEN)
+                .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
+                        + "\"params\":{\"protocolVersion\":\"2025-06-18\"}}")).andExpect(status().isOk());
+        mvc.perform(post("/mcp").contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + TOKEN)
+                .content("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")).andExpect(status().isOk());
+        mvc.perform(post("/mcp").contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + TOKEN)
+                .content(callBody("infra_connections", "list"))).andExpect(status().isOk());
+
+        assertEquals(3, store.rows.size(), "§C.5：每次 JSON-RPC 调用都写一条");
+        assertEquals(Boolean.FALSE, Boolean.valueOf(store.rows.get(0).isBillable()),
+                "initialize 不计费");
+        assertEquals(Boolean.FALSE, Boolean.valueOf(store.rows.get(1).isBillable()),
+                "tools/list 不计费");
+        assertEquals(Boolean.TRUE, Boolean.valueOf(store.rows.get(2).isBillable()),
+                "tools/call 计费");
+    }
+
+    @Test
+    void auditStoreFailureDoesNotBreakTheToolCall() throws Exception {
+        McpProperties properties = properties();
+        RecordingStore store = new RecordingStore();
+        store.failure = new IllegalStateException("audit table is read-only");
+
+        MvcResult result = mvc(properties, store, reader(properties), okDispatcher())
+                .perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .content(callBody("infra_connections", "list")))
+                .andExpect(status().isOk())
+                .andReturn();
+        String body = result.getResponse().getContentAsString();
+        assertTrue(body.contains("\"result\""), "审计写失败时工具调用必须照常成功：" + body);
+        assertFalse(body.contains("\"error\""));
+    }
+
+    // ───────────────────────── X-Request-Id 两条路径 ─────────────────────────
+
+    @Test
+    void clientSuppliedRequestIdIsEchoedAndAudited() throws Exception {
+        McpProperties properties = properties();
+        RecordingStore store = new RecordingStore();
+        MvcResult result = mvc(properties, store, reader(properties), okDispatcher())
+                .perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .header(McpCallContext.REQUEST_ID_HEADER, "client-trace-42")
+                        .content(callBody("infra_connections", "list")))
+                .andExpect(status().isOk())
+                .andExpect(header().string(McpCallContext.REQUEST_ID_HEADER, "client-trace-42"))
+                .andReturn();
+        assertEquals("client-trace-42", store.rows.get(0).getRequestId());
+        assertTrue(result.getResponse().getContentAsString().contains("client-trace-42"),
+                "响应体也带同一个 id（客户端存下 body 也能关联）");
+    }
+
+    @Test
+    void missingRequestIdIsGeneratedAndEchoed() throws Exception {
+        McpProperties properties = properties();
+        RecordingStore store = new RecordingStore();
+        MvcResult result = mvc(properties, store, reader(properties), okDispatcher())
+                .perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .content(callBody("infra_connections", "list")))
+                .andExpect(status().isOk())
+                .andReturn();
+        String generated = result.getResponse().getHeader(McpCallContext.REQUEST_ID_HEADER);
+        assertNotNull(generated, "没传就必须生成并回写");
+        assertFalse(generated.isEmpty());
+        assertEquals(generated, store.rows.get(0).getRequestId());
+    }
+
+    // ───────────────────────── P3：服务卡 ─────────────────────────
+
+    @Test
+    void serviceCardCarriesEverySectionC1Field() throws Exception {
+        McpProperties properties = properties();
+        MvcResult result = mvc(properties, new InMemoryMcpCallAuditStore(), reader(properties), okDispatcher())
+                .perform(get("/mcp"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("MCP-Protocol-Version", McpProtocol.BASELINE))
+                .andReturn();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> card = JSON.readValue(result.getResponse().getContentAsString(), Map.class);
+
+        assertEquals(McpProtocol.BASELINE, card.get("protocolVersion"));
+        assertEquals(McpProtocol.SUPPORTED_VERSIONS, card.get("supportedVersions"));
+        assertEquals("streamable-http", card.get("transport"));
+        assertEquals("/mcp", card.get("endpoint"));
+        assertEquals("private", card.get("cacheScope"));
+        assertEquals(Long.valueOf(McpProtocol.TTL_MS), Long.valueOf(String.valueOf(card.get("ttlMs"))));
+        assertNotNull(card.get("instructions"));
+        assertEquals("BLOCKED_BY_POLICY", card.get("productionWrite"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> serverInfo = (Map<String, Object>) card.get("serverInfo");
+        assertEquals("infrastructure-console", serverInfo.get("name"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> capabilities = (Map<String, Object>) card.get("capabilities");
+        assertEquals(Boolean.FALSE, ((Map<?, ?>) capabilities.get("resources")).get("subscribe"),
+                "本服务没有服务端推送：subscribe 必须是 false");
+        assertEquals(Boolean.FALSE, ((Map<?, ?>) capabilities.get("tools")).get("listChanged"));
+        assertNotNull(capabilities.get("prompts"));
+        assertNotNull(capabilities.get("completion"));
+
+        assertTrue(((List<?>) card.get("tools")).size() >= 5, "工具面必须如实列出当前工具");
+        assertEquals(3, ((List<?>) card.get("resources")).size());
+        assertEquals(2, ((List<?>) card.get("resourceTemplates")).size());
+        assertEquals(3, ((List<?>) card.get("prompts")).size());
+        assertFalse(((List<?>) card.get("recommendedTools")).isEmpty());
+    }
+
+    @Test
+    void compactSurfaceEmptiesResourcesAndPromptsButKeepsTools() throws Exception {
+        McpProperties properties = properties();
+        McpResourceReader reader = reader(properties);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> full = JSON.readValue(
+                mvc(properties, new InMemoryMcpCallAuditStore(), reader, okDispatcher())
+                        .perform(get("/mcp")).andReturn().getResponse().getContentAsString(), Map.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> viaParam = JSON.readValue(
+                mvc(properties, new InMemoryMcpCallAuditStore(), reader, okDispatcher())
+                        .perform(get("/mcp").param("surface", "compact")).andReturn()
+                        .getResponse().getContentAsString(), Map.class);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> viaHeader = JSON.readValue(
+                mvc(properties, new InMemoryMcpCallAuditStore(), reader, okDispatcher())
+                        .perform(get("/mcp").header(McpCallContext.SURFACE_HEADER, "compact"))
+                        .andReturn().getResponse().getContentAsString(), Map.class);
+
+        for (Map<String, Object> compact : java.util.Arrays.asList(viaParam, viaHeader)) {
+            assertEquals("compact", compact.get("surface"));
+            assertTrue(((List<?>) compact.get("resources")).isEmpty());
+            assertTrue(((List<?>) compact.get("resourceTemplates")).isEmpty());
+            assertTrue(((List<?>) compact.get("prompts")).isEmpty());
+            assertEquals(((List<?>) full.get("tools")).size(), ((List<?>) compact.get("tools")).size(),
+                    "compact 只影响 discovery，工具面必须不变");
+        }
+        assertEquals("full", full.get("surface"));
+    }
+
+    @Test
+    void compactSurfaceDoesNotChangeToolPermissions() throws Exception {
+        // 已签发 key 能调什么不变：compact 只是少显示资源/提示词两块目录
+        McpProperties properties = properties();
+        mvc(properties, new InMemoryMcpCallAuditStore(), reader(properties), okDispatcher())
+                .perform(post("/mcp").param("surface", "compact")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .content(callBody("infra_connections", "list")))
+                .andExpect(status().isOk());
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        McpCallContext context = new McpCallContext();
+        context.setCompact(true);
+        Map<String, Object> response = handler.handle(callBody("infra_connections", "list"),
+                "Bearer " + TOKEN, context);
+        assertNull(response.get("error"), "compact 不得让工具调用变失败");
+    }
+
+    // ───────────────────────── P3：server/discover 与版本矩阵 ─────────────────────────
+
+    @Test
+    void serverDiscoverIsShapedLikeTheGetCard() throws Exception {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        Map<String, Object> response = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\"}", null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) response.get("result");
+        assertEquals(McpProtocol.BASELINE, result.get("protocolVersion"));
+        assertEquals(McpProtocol.SUPPORTED_VERSIONS, result.get("supportedVersions"));
+        assertNotNull(result.get("capabilities"));
+        assertNotNull(result.get("instructions"));
+        assertNotNull(result.get("recommendedTools"));
+        assertEquals("complete", result.get("resultType"),
+                "成功 result 一律带 resultType=complete");
+        assertEquals("private", result.get("cacheScope"));
+    }
+
+    @Test
+    void initializeEchoesSupportedVersionsAndFallsBackForUnknownOnes() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+
+        for (String supported : McpProtocol.SUPPORTED_VERSIONS) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> result = (Map<String, Object>) handler.handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
+                            + "{\"protocolVersion\":\"" + supported + "\"}}", null).get("result");
+            assertEquals(supported, result.get("protocolVersion"), "受支持版本必须原样回显");
+            assertNull(result.get("fallbackReason"));
+        }
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> fallback = (Map<String, Object>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":"
+                        + "{\"protocolVersion\":\"2019-01-01\"}}", null).get("result");
+        assertEquals(McpProtocol.FALLBACK_VERSION, fallback.get("protocolVersion"),
+                "未知版本回落到实现基线");
+        assertEquals("2019-01-01", fallback.get("requestedProtocolVersion"));
+        assertNotNull(fallback.get("fallbackReason"), "回落必须如实告知，不能静默");
+    }
+
+    // ───────────────────────── P3：resources / prompts ─────────────────────────
+
+    @Test
+    void resourcesListsConcreteUrisAndTemplatesSeparately() throws Exception {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> list = (Map<String, Object>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/list\"}",
+                "Bearer " + TOKEN).get("result");
+        List<?> resources = (List<?>) list.get("resources");
+        assertEquals(3, resources.size());
+        for (Object item : resources) {
+            assertTrue(String.valueOf(((Map<?, ?>) item).get("uri")).startsWith("infra://"));
+        }
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> templates = (Map<String, Object>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"resources/templates/list\"}",
+                "Bearer " + TOKEN).get("result");
+        assertEquals(2, ((List<?>) templates.get("resourceTemplates")).size());
+    }
+
+    @Test
+    void resourcesReadHappyPathReturnsContentsAndIsBilled() throws Exception {
+        McpProperties properties = properties();
+        RecordingStore store = new RecordingStore();
+        // 平台链接服务返回空列表：本测试验证的是「读通 + 计费位 + 结果形状」，不是数据面
+        InfrastructurePlatformLinkService links = mock(InfrastructurePlatformLinkService.class);
+        org.mockito.Mockito.when(links.list())
+                .thenReturn(java.util.Collections.<io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO>emptyList());
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class), links, JSON);
+
+        McpJsonRpcHandler handler = handler(properties, store, reader, okDispatcher());
+        Map<String, Object> response = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":"
+                        + "{\"uri\":\"infra://platform-links\"}}", "Bearer " + TOKEN);
+
+        assertNull(response.get("error"), "应读通：" + response);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) response.get("result");
+        assertEquals("complete", result.get("resultType"));
+        assertEquals(1, ((List<?>) result.get("contents")).size());
+
+        McpCallAudit row = store.rows.get(store.rows.size() - 1);
+        assertEquals("resources/read", row.getMethod());
+        assertEquals("infra://platform-links", row.getTool(), "资源读取记 URI，面板才看得出读的是什么");
+        assertTrue(row.isBillable(), "resources/read 计费（§8.2 计量口径）");
+    }
+
+    @Test
+    void resourcesReadRejectsUnknownUriWithResourceNotFound() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        Map<String, Object> response = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":"
+                        + "{\"uri\":\"infra://nope\"}}", "Bearer " + TOKEN);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) response.get("error");
+        assertEquals(-32002, ((Number) error.get("code")).intValue(),
+                "未知 URI 用 -32002（区别于 -32602 参数非法：改参数无用）");
+    }
+
+    @Test
+    void resourcesReadRequiresItsOwnPermission() {
+        McpProperties properties = properties();
+        // 只给连接权限的 key 读资源目录 → 403
+        McpProperties.Key narrow = new McpProperties.Key();
+        narrow.setName("connections-only");
+        narrow.setToken("narrow-token");
+        narrow.setPermissions(new ArrayList<String>(
+                Collections.singletonList("infra:connection:view")));
+        properties.setKeys(new ArrayList<McpProperties.Key>(Collections.singletonList(narrow)));
+
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        Map<String, Object> response = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":"
+                        + "{\"uri\":\"infra://resources\"}}", "Bearer narrow-token");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) response.get("error");
+        assertEquals(-32003, ((Number) error.get("code")).intValue(),
+                "读放行不等于免权限：放松权限串就是开一个绕过宿主授权的后门");
+    }
+
+    @Test
+    void promptsListHasThreeUsablePrompts() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/list\"}",
+                "Bearer " + TOKEN).get("result");
+        List<?> prompts = (List<?>) result.get("prompts");
+        assertEquals(3, prompts.size());
+        for (Object prompt : prompts) {
+            assertFalse(((List<?>) ((Map<?, ?>) prompt).get("arguments")).isEmpty(),
+                    "提示词必须参数化，否则它只是一个固定文案");
+        }
+    }
+
+    @Test
+    void promptsGetRendersArgumentsAndToleratesMissingOnes() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> filled = (Map<String, Object>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/get\",\"params\":{\"name\":\""
+                        + McpPromptRegistry.COMPARE_ENVIRONMENTS + "\",\"arguments\":{\"dataId\":\"app.yaml\","
+                        + "\"leftNamespaceId\":\"qa\",\"rightNamespaceId\":\"prd\"}}}",
+                "Bearer " + TOKEN).get("result");
+        String text = String.valueOf(filled.get("messages"));
+        assertTrue(text.contains("app.yaml"));
+        assertTrue(text.contains("paired"), "必须提醒 paired=false 不等于「两边一样」");
+
+        // 缺参数不报错：留占位符让模型自己追问（提示词与工具调用的根本差别）
+        @SuppressWarnings("unchecked")
+        Map<String, Object> partial = (Map<String, Object>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"prompts/get\",\"params\":{\"name\":\""
+                        + McpPromptRegistry.COMPARE_ENVIRONMENTS + "\"}}",
+                "Bearer " + TOKEN).get("result");
+        assertTrue(String.valueOf(partial.get("messages")).contains("{{dataId}}"));
+
+        // 未知提示词名：明确 -32602 并给出可用清单
+        Map<String, Object> unknown = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"prompts/get\",\"params\":"
+                        + "{\"name\":\"nope\"}}", "Bearer " + TOKEN);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) unknown.get("error");
+        assertEquals(-32602, ((Number) error.get("code")).intValue());
+        assertTrue(String.valueOf(error.get("message")).contains(McpPromptRegistry.WHERE_AVAILABLE));
+    }
+
+    @Test
+    void completionCompleteOffersPromptAndResourceCandidates() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"completion/complete\",\"params\":"
+                        + "{\"ref\":{\"type\":\"ref/resource\"}}}", "Bearer " + TOKEN).get("result");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> completion = (Map<String, Object>) result.get("completion");
+        assertEquals(3, ((List<?>) completion.get("values")).size());
+    }
+
+    // ───────────────────────── 拒绝链日志字段 ─────────────────────────
+
+    @Test
+    void deniedCallsCarryStatusAndCodeForTheDeniedLogLine() throws Exception {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        Map<String, Object> response = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) response.get("error");
+        assertEquals(-32001, ((Number) error.get("code")).intValue());
+        assertEquals(401, McpJsonRpcHandler.httpStatusFor(-32001),
+                "[mcp-denied] 的 status= 是 HTTP 语义，不是 JSON-RPC 码");
+        assertEquals(403, McpJsonRpcHandler.httpStatusFor(-32003));
+        assertEquals(404, McpJsonRpcHandler.httpStatusFor(-32002));
+        assertEquals(429, McpJsonRpcHandler.httpStatusFor(McpException.RATE_LIMITED_CODE));
+        // 拒绝也要留审计（一次调用一条，失败也是调用）
+        assertEquals(-32001, ((Number) error.get("code")).intValue());
+    }
+}

@@ -1,238 +1,250 @@
-﻿/* MCP 工具面（只读面板）。
-   与坐标台同一套语汇：读数带沿用全局 `.infra-readout-*`，这里只补「目录表 + 状态徽标」。
-   不加卡片、不加阴影、不新造圆角——本页的价值在信息，不在容器。 */
+/* MCP 接入控制台（2026-11-17 五工作台重做）。
+ *
+ * 上一版是「只读工具面」（238 行：一张 key 清单 + 一张工具面目录）。本轮改成五工作台
+ * 接入控制台后页面结构变了——信号链 / 编号竖排 tab / 台账 + Inspector 双栏 / 九列审计表
+ * / 一次性明文弹窗，所以这个切片整体重写。
+ *
+ * 两处刻意保留的旧决定：**类名前缀仍是 mcp-**、**文件名仍是 mcp-tools.css**。
+ * 换文件名会动 ConsoleApp 的固定导入序（级联序即行为，cssStructure.test.ts 钉着它）。
+ *
+ * 视觉纪律（docs/DESIGN-SYSTEM.md §9 扁平语言 v2）：
+ *   零装饰投影（只允许 `box-shadow: none`）；零空心小签（状态一律柔底 + md 圆角，不描边）；
+ *   圆角只用令牌（徽标 md / 控件与面板 lg / 胶囊 pill / 圆点 circle）；行线归零，
+ *   分隔交给 `--qh-row-stripe-bg` 斑马底；选中态只有一种语言（柔底 + 品牌色，
+ *   导航项另加 2×16px 品牌竖条）；字号只走 `--infra-font-size-*`，颜色只走 `--qh-*`；
+ *   焦点环不自定义（theme.css 的 `:where(...):focus-visible` 已全局兜底）。
+ *
+ * 写法说明：短规则压成一行。本文件承载五个工作台的表/卡/网格/弹窗，逐属性换行会把
+ * 样式预算（7614 + 40）撑爆，而「一行一规则」在 40 行×5 台的密度下反而更难扫读。 */
 
-.mcp-tools-page {
-  min-width: 0;
+.mcp-tools-page { min-width: 0; }
+
+/* 页头端点 chip：可点即复制，是「地址到底该写什么」的第一现场。
+   实心柔底而不是描边胶囊——扁平语言 v2 里小签不许空心。 */
+.mcp-endpoint-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 340px; padding: 6px 10px; border: 0; background: var(--qh-muted-bg); color: var(--qh-text-secondary); border-radius: var(--infra-radius-md); cursor: pointer; font: inherit; }
+.mcp-endpoint-chip:hover { background: var(--qh-primary-bg); color: var(--qh-primary); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-endpoint-chip code { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-endpoint-method { font-size: var(--infra-font-size-tag); font-weight: 600; color: var(--qh-primary); }
+.mcp-endpoint-copy { font-size: var(--infra-font-size-tag); opacity: 0.7; }
+
+/* ===== 信号链：全页唯一的「图」 =====
+   五段按钮节点 + 箭头。它不是装饰：`签发的范围 = 端点实际执行的范围` 只有摆成一条链
+   才有说服力，所以整页不再画第二张图（流程图/架构图会把这条链路的信号淹掉）。 */
+.mcp-signal-chain { display: flex; align-items: stretch; gap: 8px; margin: 0 0 18px; min-width: 0; flex-wrap: wrap; }
+.mcp-signal { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 0; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text); font: inherit; }
+/* 选中/悬停只走一种语言：柔底 + 品牌色（F6 通道一） */
+.mcp-signal:hover, .mcp-signal.is-active { background: var(--qh-primary-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-signal.is-active .mcp-signal-main { color: var(--qh-primary); }
+.mcp-signal-main { font-size: var(--infra-font-size-body); font-weight: 500; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-signal-sub { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-signal-arrow { align-self: center; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); }
+
+/* ===== 工作台骨架：左编号竖排 tab + 右 stage ===== */
+.mcp-workbench { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+.mcp-rail { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* 导航项：透明底 + 2×16px 品牌短竖条（F6 通道二）。用 border-left 上色会随 lg 圆角
+   弯成一段弧、并随内容高度拉成通栏色带；短竖条是独立几何件，高度不随条目内容变化。 */
+.mcp-rail-item { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 8px 10px; border: 0; background: transparent; border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text-secondary); font: inherit; }
+.mcp-rail-item:hover { background: var(--qh-row-hover-bg); color: var(--qh-text); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-rail-item.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); }
+.mcp-rail-item.is-active::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 16px; border-radius: var(--infra-radius-sm); background: var(--qh-primary); }
+.mcp-rail-no { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-rail-label { font-size: var(--infra-font-size-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-rail-badge { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); white-space: nowrap; }
+.mcp-rail-meta { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding: 0 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); line-height: 1.6; }
+.mcp-stage { min-width: 0; }
+.mcp-stage-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; min-width: 0; }
+.mcp-stage-title.ant-typography { margin: 0; font-size: var(--infra-font-size-strong); font-weight: 600; color: var(--qh-text); }
+.mcp-stage-desc { max-width: 82ch; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); line-height: 1.7; }
+.mcp-stage-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* 分段：并排选项的唯一语言（柔底 + 品牌色；不许下划线、不许实心块） */
+.mcp-segmented { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 2px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); }
+.mcp-segment { border: 0; background: transparent; padding: 5px 10px; border-radius: var(--infra-radius-md); font: inherit; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); cursor: pointer; white-space: nowrap; }
+.mcp-segment:hover { color: var(--qh-text); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-segment.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); font-weight: 600; }
+
+/* ===== 卡片与小签原语 ===== */
+.mcp-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: var(--qh-card-bg); border-radius: var(--infra-radius-lg); min-width: 0; }
+.mcp-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.mcp-card-head-sub { margin-top: 6px; }
+.mcp-eyebrow { font-size: var(--infra-font-size-tag); letter-spacing: 0.06em; text-transform: uppercase; color: var(--qh-text-tertiary); }
+.mcp-card-title { font-size: var(--infra-font-size-muted); font-weight: 600; color: var(--qh-text); }
+.mcp-card-note { margin-left: auto; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums; }
+/* 小签族：柔底 + md 圆角，零描边零环（F5）。上一版是「透明底 + 1px 描边、只换
+   border-color」，一面空心小签墙，行里读不出来；状态语义必须由 --qh-*-bg 承载。 */
+.mcp-flag { display: inline-block; padding: 3px 6px; font-size: var(--infra-font-size-tag); line-height: 1.4; border: 0; border-radius: var(--infra-radius-md); background: var(--qh-muted-bg); color: var(--qh-text-secondary); white-space: nowrap; }
+.mcp-flag.is-ok { color: var(--qh-primary); background: var(--qh-primary-bg); }
+.mcp-flag.is-warn, .mcp-flag.is-write { color: var(--qh-warning); background: var(--qh-warning-bg); }
+/* 「生产写禁止」不靠颜色喊：它是一条硬事实。用比同行更重一档的墨色 + 600，但不染琥珀/红
+   ——染了会被读成「建议」，而它没有商量的余地。 */
+.mcp-flag.is-blocked { color: var(--qh-text); background: var(--qh-fill-secondary); font-weight: 600; }
+.mcp-dot { width: 7px; height: 7px; border-radius: var(--infra-radius-circle); background: var(--qh-text-tertiary); flex: 0 0 auto; }
+.mcp-dot.is-ok { background: var(--qh-success); }
+.mcp-dot.is-warn { background: var(--qh-warning); }
+.mcp-muted { color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); }
+.mcp-note { margin: 0; max-width: 82ch; font-size: var(--infra-font-size-tag); line-height: 1.7; color: var(--qh-text-tertiary); }
+.mcp-note-tight { margin-top: -2px; }
+.mcp-note code, .mcp-card code { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); padding: 1px 4px; background: var(--qh-bg-code); border-radius: var(--infra-radius-md); }
+.mcp-empty { margin: 0; padding: 10px 0; font-size: var(--infra-font-size-tag); line-height: 1.7; color: var(--qh-text-tertiary); max-width: 82ch; }
+.mcp-inline-alert { margin: 0; }
+.mcp-link-button { border: 0; background: transparent; padding: 0 2px; font: inherit; font-size: var(--infra-font-size-tag); color: var(--qh-primary); cursor: pointer; }
+.mcp-link-button:hover { color: var(--qh-text); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-link-button.is-danger { color: var(--qh-error); }
+.mcp-actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.mcp-actions-end { margin-left: auto; }
+
+/* ===== 表格原语：行线归零 + 斑马底承担分隔（F3） ===== */
+.mcp-table { display: flex; flex-direction: column; min-width: 0; }
+.mcp-table-row > [role='cell'], .mcp-table-row > [role='columnheader'] { min-width: 0; overflow-wrap: anywhere; }
+.mcp-table-row { display: grid; gap: 10px; align-items: start; padding: 8px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); min-width: 0; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr); }
+.mcp-table-row-3 { grid-template-columns: minmax(120px, 1fr) minmax(80px, auto) minmax(120px, auto); }
+.mcp-table-row.is-head { font-weight: 600; color: var(--qh-text-tertiary); padding-bottom: 6px; }
+/* 斑马：整表渲染（DOM 奇偶稳定），色带不会随滚动窗口漂移 */
+.mcp-table > .mcp-table-row:nth-child(even) { background: var(--qh-row-stripe-bg); }
+.mcp-cell-strong { color: var(--qh-text); font-weight: 500; overflow-wrap: anywhere; }
+.mcp-cell-mono { font-family: var(--qh-mono); color: var(--qh-text); overflow-wrap: anywhere; }
+.mcp-code-block { margin: 0; padding: 10px 12px; background: var(--qh-bg-code); border-radius: var(--infra-radius-lg); font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); line-height: 1.6; color: var(--qh-text-secondary); overflow-x: auto; max-width: 100%; }
+
+/* ===== 双栏：1024 以下降成单列（Inspector 折进台账下方，不做抽屉） ===== */
+.mcp-split { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr); gap: 16px; align-items: start; min-width: 0; }
+.mcp-split-tools, .mcp-split-clients { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+.mcp-split-ledger { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); }
+
+/* ===== 体检 / 步骤 ===== */
+.mcp-doctor-readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.mcp-doctor-readout { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mcp-doctor-value { font-size: var(--infra-font-size-strong); font-weight: 300; font-variant-numeric: tabular-nums; color: var(--qh-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-doctor-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-steps { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.mcp-steps-horizontal { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+.mcp-steps-horizontal > .mcp-step { flex: 1 1 180px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); padding: 8px 10px; }
+.mcp-step { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; min-width: 0; }
+.mcp-step-no { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-step.is-done .mcp-step-no { color: var(--qh-success); }
+.mcp-step-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.mcp-step-label { font-size: var(--infra-font-size-tag); color: var(--qh-text); }
+.mcp-step-hint { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow-wrap: anywhere; }
+.mcp-details { min-width: 0; }
+.mcp-details-summary { cursor: pointer; font-size: var(--infra-font-size-tag); font-weight: 600; color: var(--qh-text-secondary); padding: 2px 0; }
+.mcp-details-body { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; font-size: var(--infra-font-size-tag); line-height: 1.7; color: var(--qh-text-secondary); max-width: 82ch; }
+.mcp-command-list { display: flex; flex-direction: column; gap: 6px; }
+.mcp-command-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-width: 0; }
+.mcp-command-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-command-code { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text); background: var(--qh-bg-code); border-radius: var(--infra-radius-md); padding: 4px 8px; overflow-x: auto; white-space: nowrap; }
+
+/* ===== 工具目录 ===== */
+.mcp-filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.mcp-filter-row-wide { gap: 6px; }
+.mcp-live-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); }
+.mcp-tool-list { display: flex; flex-direction: column; gap: 1px; max-height: 420px; overflow-y: auto; min-width: 0; }
+.mcp-tool-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 0; background: transparent; border-radius: var(--infra-radius-md); text-align: left; cursor: pointer; font: inherit; color: var(--qh-text-secondary); min-width: 0; }
+.mcp-tool-row:hover { background: var(--qh-row-hover-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-tool-row.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); }
+.mcp-tool-name { display: flex; align-items: baseline; gap: 6px; font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text); min-width: 0; overflow-wrap: anywhere; }
+/* 动作后缀：<em> 的正体由 theme.css 的全局重置负责，这里不再逐处缝补 font-style */
+.mcp-tool-action { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-tool-meta { display: inline-flex; align-items: center; gap: 6px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); white-space: nowrap; }
+
+/* ===== 客户端接入 ===== */
+.mcp-client-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; max-height: 380px; overflow-y: auto; min-width: 0; }
+.mcp-client-chip { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 0; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; font: inherit; color: var(--qh-text-secondary); min-width: 0; }
+.mcp-client-chip:hover { background: var(--qh-row-hover-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-client-chip.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); }
+.mcp-client-initial { font-size: var(--infra-font-size-strong); font-weight: 600; line-height: 1.1; color: var(--qh-primary); }
+.mcp-client-name, .mcp-client-kind { font-size: var(--infra-font-size-tag); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-client-name { color: var(--qh-text); }
+.mcp-client-kind { color: var(--qh-text-tertiary); }
+.mcp-detail-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--infra-font-size-tag); min-width: 0; }
+.mcp-detail-label { flex: 0 0 64px; color: var(--qh-text-tertiary); }
+.mcp-trouble-list { display: flex; flex-direction: column; gap: 8px; }
+.mcp-trouble { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); min-width: 0; }
+.mcp-trouble-title { font-size: var(--infra-font-size-tag); font-weight: 600; color: var(--qh-text); }
+.mcp-trouble-body { font-size: var(--infra-font-size-tag); line-height: 1.7; color: var(--qh-text-secondary); max-width: 82ch; }
+/* 边界块：反色陈述而不是藏起来（`MCP Server 不是客户端`） */
+.mcp-boundary { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--qh-fill-quaternary); border-radius: var(--infra-radius-lg); min-width: 0; }
+.mcp-boundary p { margin: 0; max-width: 82ch; font-size: var(--infra-font-size-tag); line-height: 1.7; color: var(--qh-text-secondary); }
+
+/* ===== 密钥工作台 ===== */
+.mcp-kpi-row { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; min-width: 0; }
+.mcp-kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mcp-kpi-value { font-size: var(--infra-font-size-hero); font-weight: 300; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--qh-text); white-space: nowrap; }
+.mcp-kpi.is-warn .mcp-kpi-value { color: var(--qh-warning); }
+.mcp-kpi-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); }
+.mcp-kpi-note { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); padding-bottom: 4px; }
+.mcp-usage { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mcp-usage-bars { display: flex; align-items: flex-end; gap: 8px; height: 72px; min-width: 0; }
+.mcp-usage-bar { flex: 1 1 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; height: 100%; min-width: 0; }
+.mcp-usage-fill { width: 100%; background: var(--qh-primary); border-radius: var(--infra-radius-sm) var(--infra-radius-sm) 0 0; min-height: 2px; }
+/* 0 值柱不画满宽实底：它必须是「没有」，不是「有一点」 */
+.mcp-usage-fill.is-zero { background: var(--qh-fill-secondary); }
+.mcp-usage-day { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums; }
+.mcp-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; min-width: 0; }
+.mcp-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mcp-field-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mcp-field-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 12px; min-width: 0; }
+.mcp-key-list { display: flex; flex-direction: column; gap: 8px; max-height: 620px; overflow-y: auto; min-width: 0; }
+.mcp-key-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); cursor: pointer; min-width: 0; }
+.mcp-key-card:hover { background: var(--qh-row-hover-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-key-card.is-active { background: var(--qh-primary-bg); }
+.mcp-key-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.mcp-key-name { font-family: var(--qh-mono); font-size: var(--infra-font-size-muted); color: var(--qh-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-key-sub { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow-wrap: anywhere; }
+.mcp-key-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcp-key-scope { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.mcp-meter-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; }
+.mcp-meter-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-meter { display: block; height: 3px; background: var(--qh-fill-secondary); border-radius: var(--infra-radius-pill); overflow: hidden; }
+.mcp-meter-fill { display: block; height: 100%; background: var(--qh-primary); border-radius: var(--infra-radius-pill); }
+.mcp-meter-fill.is-warn { background: var(--qh-warning); }
+.mcp-meter-value { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mcp-key-foot { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums; }
+.mcp-inspector { position: sticky; top: 0; }
+.mcp-inspector-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mcp-inspector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mcp-inspector-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.mcp-inspector-value { font-size: var(--infra-font-size-strong); font-weight: 300; font-variant-numeric: tabular-nums; color: var(--qh-text); }
+.mcp-inspector-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-lifecycle { display: flex; flex-direction: column; gap: 2px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); font-variant-numeric: tabular-nums; }
+.mcp-scope-list { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.mcp-call-mini-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mcp-call-mini { display: flex; align-items: center; gap: 6px; font-size: var(--infra-font-size-tag); min-width: 0; }
+.mcp-call-mini-tool { font-family: var(--qh-mono); color: var(--qh-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-log-row { display: flex; align-items: center; gap: 8px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); min-width: 0; }
+
+/* ===== 调用审计：九列 + 行展开排障包 ===== */
+.mcp-audit-grid { grid-template-columns: minmax(120px, 1fr) minmax(110px, 1fr) minmax(140px, 1.2fr) minmax(64px, auto) minmax(64px, auto) minmax(110px, 1fr) minmax(120px, 1fr) minmax(64px, auto) minmax(90px, 0.9fr); }
+.mcp-audit-row-wrap { display: flex; flex-direction: column; min-width: 0; }
+.mcp-table-audit > .mcp-audit-row-wrap:nth-child(even) { background: var(--qh-row-stripe-bg); }
+.mcp-audit-row { cursor: pointer; }
+.mcp-audit-row.is-expanded { background: var(--qh-primary-bg); }
+.mcp-audit-row em { display: block; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-audit-detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 12px; min-width: 0; }
+.mcp-audit-detail-grid { display: grid; grid-template-columns: minmax(80px, auto) minmax(0, 1fr); gap: 2px 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); min-width: 0; }
+.mcp-audit-detail-grid code { font-family: var(--qh-mono); overflow-wrap: anywhere; }
+
+/* ===== 一次性明文弹窗 ===== */
+.mcp-secret-modal { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.mcp-secret-lead { margin: 0; font-size: var(--infra-font-size-muted); color: var(--qh-text-secondary); overflow-wrap: anywhere; }
+.mcp-secret-plain { display: block; padding: 10px 12px; background: var(--qh-bg-code); border-radius: var(--infra-radius-lg); font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text); overflow-wrap: anywhere; cursor: text; user-select: all; }
+
+/* ===== 窄视口：1024 以下 Inspector 折进台账（不做抽屉），760 以下全单列 ===== */
+@media (max-width: 1024px) {
+  .mcp-workbench { grid-template-columns: minmax(0, 1fr); }
+  .mcp-rail { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+  .mcp-rail-item { flex: 1 1 132px; }
+  .mcp-rail-meta { display: none; }
+  .mcp-split, .mcp-split-tools, .mcp-split-clients, .mcp-split-ledger { grid-template-columns: minmax(0, 1fr); }
+  .mcp-inspector { position: static; }
 }
 
-.mcp-tools-skeleton {
-  margin-top: 16px;
-}
-
-/* 未启用提示：说明性区块，用带色左边框的注记而不是弹窗式横幅 */
-.mcp-tools-notice {
-  margin-top: 16px;
-  padding: 12px 0 12px 14px;
-  border-left: 2px solid var(--qh-warning);
-  min-width: 0;
-}
-
-.mcp-tools-notice .ant-typography {
-  display: block;
-  max-width: 78ch;
-}
-
-.mcp-tools-notice code,
-.mcp-tools-note code {
-  font-family: var(--qh-mono);
-  font-size: var(--infra-font-size-tag);
-  padding: 1px 4px;
-  background: var(--qh-bg-code);
-  /* 扁平语言 v2（2026-11-17）：行内代码是「小签」族，圆角归口到徽标档 md（4px） */
-  border-radius: var(--infra-radius-md);
-}
-
-.mcp-tools-body {
-  margin-top: 18px;
-  display: flex;
-  flex-direction: column;
-  /* 扁平语言 v2（2026-11-17）：22px（不在 4px 网格上）→ 间距令牌 24px——
-     各小节上缘线归零后，段与段的区分全靠距离 */
-  gap: var(--infra-space-5);
-  min-width: 0;
-}
-
-.mcp-tools-section-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-  /* 同上：目录表上缘线归零的间距补偿（8 → 12） */
-  margin-bottom: 12px;
-}
-
-.mcp-tools-section-title {
-  font-size: var(--infra-font-size-muted);
-  font-weight: 600;
-  color: var(--qh-text);
-}
-
-.mcp-tools-section-note {
-  font-size: var(--infra-font-size-tag);
-  color: var(--qh-text-tertiary);
-  min-width: 0;
-}
-
-/* 目录表：表头无底色 + 11px 标签板。扁平语言 v2（2026-11-17）：上缘线与行线全归零——
-   上一版「行间 1px 刻度、无斑马」把线当分隔，引用项目定案反了：线是给「表格框」看的，
-   底色是给「列表」读的。分组改由小节留白（12px）与行斑马承担。 */
-.mcp-tools-table {
-  display: flex;
-  flex-direction: column;
-}
-
-.mcp-tools-row {
-  display: grid;
-  grid-template-columns: minmax(140px, 1fr) 96px minmax(220px, 1.6fr) minmax(120px, 0.9fr);
-  gap: 12px;
-  align-items: center;
-  padding: 8px 8px;
-  /* 扁平语言 v2（2026-11-17）：逐行线归零——分隔交给下面的斑马底规则 */
-  border-bottom: 0;
-  font-size: var(--infra-font-size-group);
-  color: var(--qh-text-secondary);
-  min-width: 0;
-}
-
-/* 工具面那张只有三列：用属性选择器区分，而不是加一个新类名 */
-.mcp-tools-surface .mcp-tools-row {
-  grid-template-columns: minmax(160px, 1fr) minmax(240px, 2fr) minmax(96px, auto);
-}
-
-/* 扁平语言 v2（2026-11-17）：行分隔 = 斑马底（与主表同一条语言，polish.css 已定案）。
-   本页是 div 表而非 <table>，所以直接对行本身 :nth-child(even) 上底——.is-head 是首个
-   兄弟，斑马从第一条数据行起算；--qh-row-stripe-bg 只比纸面低 2%，是分组信号不是装饰条。 */
-.mcp-tools-table > .mcp-tools-row:nth-child(even) {
-  background: var(--qh-row-stripe-bg);
-}
-
-.mcp-tools-row.is-head {
-  /* 扁平语言 v2（2026-11-17）：表头下缘线归零——靠 11px/600/弱色与 12px 下留白分组
-     （本页表头不是 sticky，没有「滚动压盖」这条保留理由） */
-  border-bottom: 0;
-  font-size: var(--infra-font-size-tag);
-  font-weight: 600;
-  color: var(--qh-text-tertiary);
-  padding-top: 6px;
-  padding-bottom: 12px;
-}
-
-.mcp-tools-key-name,
-.mcp-tools-tool-name {
-  font-family: var(--qh-mono);
-  font-size: var(--infra-font-size-group);
-  color: var(--qh-text);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.mcp-tools-tool-name em {
-  display: block;
-  margin-top: 2px;
-  font-family: var(--infra-font-sans);
-  font-size: var(--infra-font-size-tag);
-}
-
-.mcp-tools-key-perms {
-  font-family: var(--qh-mono);
-  font-size: var(--infra-font-size-tag);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.mcp-tools-muted {
-  color: var(--qh-text-tertiary);
-}
-
-/* 状态徽标：只有状态才配得上柔底；分类字段一律用文字（坐标台约定）。
-   扁平语言 v2（2026-11-17）：小签不许空心——上一版「透明底 + 1px 描边、四个变体只换
-   border-color」是一面空心小签墙，现在语义全部由柔底承载。 */
-.mcp-tools-flag {
-  display: inline-block;
-  font-size: var(--infra-font-size-tag);
-  line-height: 1;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: var(--infra-radius-md);
-  background: var(--qh-muted-bg);
-  color: var(--qh-text-tertiary);
-  white-space: nowrap;
-}
-
-.mcp-tools-flag.is-ok {
-  color: var(--qh-primary);
-  background: var(--qh-primary-bg);
-}
-
-.mcp-tools-flag.is-warn {
-  color: var(--qh-warning);
-  background: var(--qh-warning-bg);
-}
-
-/* 「生产写禁止」不靠颜色喊：它是一条硬事实。扁平语言 v2（2026-11-17）：上一版用
-   `border-color: --qh-border-secondary` 画浅环说「不可越」，环又细又灰、在斑马行里读不出来。
-   改用「深一档柔底 + 墨色 + 600」：比同行「否」的中性柔底更重，但不染琥珀/红（会被读成建议）。 */
-.mcp-tools-flag.is-blocked {
-  color: var(--qh-text);
-  background: var(--qh-fill-secondary);
-  font-weight: 600;
-}
-
-.mcp-tools-flag:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--qh-primary);
-}
-
-.mcp-tools-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  min-width: 0;
-}
-
-/* 动作是分类值：文字 + 弱分隔，不是胶囊 */
-.mcp-tools-action {
-  font-family: var(--qh-mono);
-  font-size: var(--infra-font-size-tag);
-  color: var(--qh-text-secondary);
-}
-
-.mcp-tools-action + .mcp-tools-action::before {
-  content: '· ';
-  color: var(--qh-text-tertiary);
-}
-
-.mcp-tools-action.is-write {
-  color: var(--qh-text);
-}
-
-.mcp-tools-note {
-  margin: 10px 0 0;
-  font-size: var(--infra-font-size-tag);
-  line-height: 1.7;
-  color: var(--qh-text-tertiary);
-  max-width: 82ch;
-}
-
-/* 单元格标签：宽档隐藏（表头已经说了列名），窄档显现（表头退场后它接管）。
-   这不是装饰——390 下没有它，「已配置」会被读成一个孤立状态而不是「令牌状态」。 */
-.mcp-tools-cell-label {
-  display: none;
-  font-size: var(--infra-font-size-tag);
-  color: var(--qh-text-tertiary);
-  margin-right: 6px;
-}
-
-/* 窄视口：表头退场，行改两行制（身份一行、其余一行），不做横滚 */
 @media (max-width: 760px) {
-  .mcp-tools-row,
-  .mcp-tools-surface .mcp-tools-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-    padding: 10px 6px;
-  }
-
-  .mcp-tools-row.is-head {
-    display: none;
-  }
-
-  .mcp-tools-cell-label {
-    display: inline-block;
-  }
-
-  .mcp-tools-row > [role='cell'] {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
+  .mcp-table-row, .mcp-table-row-3, .mcp-audit-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 10px 8px; }
+  .mcp-table-row.is-head { display: none; }
+  .mcp-table-row > [role='cell'] { min-width: 0; overflow-wrap: anywhere; }
+  .mcp-command-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .mcp-doctor-readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mcp-signal-chain { flex-direction: column; }
+  .mcp-signal-arrow { display: none; }
 }

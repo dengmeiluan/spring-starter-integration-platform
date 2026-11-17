@@ -71,7 +71,16 @@ public class McpKeyAdminController {
         });
     }
 
-    /** 调用审计预览（默认保留 30 天，最低 7 天；limit 夹 1..2000）。 */
+    /**
+     * 调用审计（P2：读独立审计存储 {@code McpCallAuditStore}，不再是 key 记录上的 100 条预览）。
+     *
+     * <p>响应带 {@code source}（persistent / memory）、{@code retentionDays}（生效值，&gt;=7）、
+     * {@code count}，以及 {@code durable}/{@code store} 两个排障位——
+     * 「这份账本重启后还在吗」必须能从响应里直接读出来，而不是靠人记住本次部署的选档。
+     *
+     * <p>非 ADMIN 指定他人 key → 403：判定在 service 内完成（越权必须在**读存储之前**判定，
+     * 先读再过滤仍然会产生查询副作用），这里只负责把异常落成 HTTP 状态。
+     */
     @GetMapping("/calls")
     @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
     public ResponseEntity<Result<Map<String, Object>>> calls(

@@ -70,18 +70,38 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/mcp` | JSON-RPC 2.0：`initialize` / `ping` / `tools/list` / `tools/call` / `notifications/*` |
-| GET | `/mcp` | 发现信息（`transport=streamable-http`、`protocolVersion`） |
+| POST | `/mcp` | JSON-RPC 2.0：`initialize` / `ping` / `server/discover` / `tools/list` / `tools/call` / `resources/list` / `resources/templates/list` / `resources/read` / `prompts/list` / `prompts/get` / `completion/complete` / `notifications/*` |
+| GET | `/mcp` | **服务卡**（发现信息）：`protocolVersion` / `supportedVersions` / `serverInfo` / `capabilities` / `instructions` / `tools` / `resources` / `resourceTemplates` / `prompts` / `recommendedTools` / `ttlMs` / `cacheScope` |
 
-- 认证：请求头 `Authorization: Bearer <token>`；`tools/list`、`tools/call` 必须携带有效 key。
-  `initialize` / `ping` 允许匿名（先协商再带 key），但不泄露工具面以外的能力。
+- 认证：请求头 `Authorization: Bearer <token>`；`tools/list`、`tools/call`、`resources/*`、
+  `prompts/*` 必须携带有效 key。`initialize` / `ping` / `server/discover` 允许匿名
+  （先协商再带 key），但不泄露工具面以外的能力。
+- **`X-Request-Id`**：客户端传了就用、没传就生成，并**回写到响应头**；同一个值同时进
+  审计记录与 `[mcp-call]`/`[mcp-denied]` 日志（三处可关联）。
+- **`?surface=compact` / `X-MCP-Surface: compact`**：只保留工具面，`resources` /
+  `resourceTemplates` / `prompts` 列表置空（GUI 客户端侧栏不被铺满）。
+  **只影响 discovery，不改变已签发 key 的权限**。
 - 通知（`notifications/*`，无 `id`）返回 **202 空体**。
-- 错误走 JSON-RPC `error`（HTTP 仍 200）：`-32001` 未授权、`-32003` 无权限、
-  `-32601` 方法/工具不存在、`-32602` 动作不支持/参数非法、`-32700` 解析错误。
+- 错误走 JSON-RPC `error`（HTTP 仍 200）：`-32001` 未授权、`-32002` 资源不存在、
+  `-32003` 无权限、`-32601` 方法/工具不存在、`-32602` 动作不支持/参数非法、`-32700` 解析错误。
 - 唯一例外是配额超限：`-32029`（`MCP_RATE_LIMITED` / `MCP_DAILY_QUOTA_EXCEEDED` /
   `MCP_MONTHLY_QUOTA_EXCEEDED`），HTTP 落 **429 + `Retry-After`**，`error.data` 带
   `quotaCode` 与 `retryAfter`。与 `-32003` 分开是刻意的：403 改参数无用，429 等一会儿就能过——
   合成一个码会让客户端把可重试的限流当成永久拒绝。
+- 所有成功 `result` 统一带 **`resultType: "complete"`**（明确承诺「已完整，不必等更多块」）；
+  响应对对象另带顶层 `requestId`。
+- 响应头另带 `MCP-Protocol-Version: 2024-11-05`（实现基线，见 §3.1）。
+
+### 3.1 版本矩阵（`initialize` / 服务卡）
+
+| 项 | 值 | 理由 |
+|---|---|---|
+| 实现基线 `protocolVersion` | `2024-11-05` | 报「这个服务真的按哪版写的」，不是报最新版；报最新会诱导客户端调用未实现的特性 |
+| `supportedVersions` | `2025-06-18` / `2025-03-26` / `2024-11-05` | 三者在工具面 inputSchema、错误码区间、initialize 结果形状上同形，故受支持版本**原样回显** |
+| 未知/过旧版本的回落目标 | `2024-11-05` | 未知版本无法判断它期待什么形状，回落到**自己真的实现的那版**是唯一能确定行为的选择。参考实现回落最新版（2025-06-18）；本仓刻意不同：没有 tasks / elicitation / sampling，报新版本等于承诺不存在的特性 |
+
+回落时 `result` 会带 `requestedProtocolVersion` 与 `fallbackReason`——如实告知，不静默改写。
+
 
 ## 4. 工具面（当前切片：只读）
 
@@ -121,11 +141,61 @@ MCP 的调用方在进程之外、不在任何一次评审里——生产写漂�
 
 拒绝时返回 JSON-RPC `-32003 FORBIDDEN`，报文里带**具体环境名**，便于调用方直接改参数重试。
 
-## 5. 审计
+## 5. 审计（P2：一条调用一条）
 
-每次 `tools/call` 经既有的 `InfrastructureAuditLogger` SPI 落一条审计：
-`module=infrastructure-mcp`、`action=<tool>.<action>`、`method=MCP`、`url=/mcp#<tool>.<action>`、
-成功失败都记。宿主未实现该 SPI 时走 no-op（启动 WARN，SAFE-12 合规风险）。
+**每次 JSON-RPC 调用都写一条**独立审计（§C.5），不只是 `tools/call`：
+`initialize` / `ping` / `server.discover` / 列表类方法也留档，只是 `billable=false`。
+审计挂在 handler 的最外层，不可能漏记；`billable` 由 `tools/call` + `resources/read` 两项判定。
+
+字段（`mcp/audit/McpCallAudit`）：`method / tool / at / ok / ms / billable / requestId / ip /
+remoteIp / ua / http / origin / transport / keyId / keyName`。
+`tool` 为空时回填 `method`（否则 `initialize` 这类调用在任何「按工具筛选」下都会消失）。
+
+- 存储：`McpCallAuditStore` SPI。默认 `InMemoryMcpCallAuditStore`（环形 5000 条，丢最旧）；
+  宿主主 `DataSource` 可用时自动换 `JdbcMcpCallAuditStore`（表 `infra_mcp_call`，启动幂等建表，
+  建表失败 WARN 降级内存档）。`source=persistent` 仅当落库；内存档如实标 `source=memory`
+  ——两档都不再是「key 记录上的 100 条预览」。
+- 保留期：`infrastructure.mcp.audit-retention-days`（默认 30，**低于 7 按 7 处理并 WARN**）。
+- prune：**每小时最多一次**，由 `McpCallAuditRecorder.maybePrune()` 在每次写的最后顺带判定。
+  **刻意不起后台线程**：starter 里的 `@Scheduled` 会跟宿主调度器抢配置（宿主关掉
+  `@EnableScheduling` 就静默不跑），多实例时又变成 N 个实例定时同时 DELETE。
+- 写失败**绝不影响工具执行**（`record` 内部 catch + WARN），读失败按空列表降级。
+- 日志两族（同一 `requestId` 可关联）：
+  `[mcp-call] key=… method=… tool=… requestId=… ip=… ua=… http=… ms=…`、
+  `[mcp-denied] status=… code=… keyPrefix=… requestId=… ip=… method=… path=… ua=…`
+  （`status` 是 HTTP 语义：401/403/404/429/400/500；`keyPrefix` 绝不出现完整 key）。
+
+`tools/call` 另经既有的 `InfrastructureAuditLogger` SPI 落一条业务审计
+（`module=infrastructure-mcp`、`action=<tool>.<action>`、`method=MCP`、`url=/mcp#<tool>.<action>`，
+成功失败都记）。宿主未实现该 SPI 时走 no-op（启动 WARN，SAFE-12 合规风险）。
+
+## 5.1 资源面与提示词面（P3）
+
+**资源面只读、只覆盖三中心**，URI 前缀 `infra://`：
+
+| URI / 模板 | 内容 | 所需权限 |
+|---|---|---|
+| `infra://connections` | 连接目录分页（可带 `?keyword=&pageNum=&pageSize=`） | `infra:connection:view` |
+| `infra://connections/{connectionId}` | 单连接（按 id 精确匹配，找不到报 `-32002`） | `infra:connection:view` |
+| `infra://resources` | 资源目录分页（BM25） | `infra:resource-locator:view` |
+| `infra://resources/{resourceKey}` | 单资源详情（含位置与安全属性） | `infra:resource-locator:view` |
+| `infra://platform-links` | 平台链接全量列表 | `infra:resource-locator:view` |
+
+- **生产写禁令不适用于读**（§4.1：读全部放行），但**权限串照旧校验**——
+  「读放行」说的是生产写禁令不拦读，不是「MCP key 免权限」。
+- **秘钥明文永远不进资源**：出参一律白名单式组装（不整体序列化 VO），
+  自由 Map 再叠一道 `sanitize`（`password/passwd/pwd/secret/token/apikey/accesskey/
+  privatekey/credential/authorization/cookie`，大小写与 `- _ . 空格` 均不敏感）。
+  掩码串也不行——一个能看出「这里有密码」的掩码仍会诱导模型追问。
+
+提示词面（`prompts/list` / `prompts/get`）三条，均参数化且带「生产写被硬禁」的措辞：
+`infra_where_service_available`（跨环境定位服务）、
+`infra_compare_config_environments`（按 Data ID 对比两套环境，**提醒 `paired=false` ≠ 两边一样**）、
+`infra_production_change_risk`（生产要不要动：先查实际环境，再给不可写的固定结论）。
+缺参数不报错，留 `{{arg}}` 占位符让模型自己追问——提示词与工具调用的根本差别：
+工具缺参数必须失败（错调用有副作用），提示词缺参数只是不具体。
+
+`completion/complete` 只补「提示词名 / 资源 URI」这两类可枚举值，不猜运行时 id。
 
 ## 6. 客户端接入（复制即用）
 
@@ -189,7 +259,7 @@ INFRA_MCP_URL=http://127.0.0.1:5602/mcp INFRA_MCP_TOKEN=<token> node mcp/infra-m
 | `PUT /api/infrastructure/mcp/keys/{id}` | 原地改权限/配额 | 保留 id、哈希与用量；已撤销/已过期一律 409 |
 | `POST /api/infrastructure/mcp/keys/{id}/rotate` | 轮换 | 旧明文立即失效；保留权限与用量 |
 | `POST /api/infrastructure/mcp/keys/{id}/revoke` | 撤销 | `enabled=false`；记录 `revokedAt` 与管理审计 |
-| `GET /api/infrastructure/mcp/keys/calls` | 调用审计 | 默认保留 30 天（最低 7 天），`limit` 夹 1..2000 |
+| `GET /api/infrastructure/mcp/keys/calls` | 调用审计（**读独立审计存储**） | 默认保留 30 天（最低 7 天），`limit` 夹 1..2000；非 ADMIN 指定他人 key → 403 |
 
 key 记录字段：`id / prefix / name / owner / role / keyHash / secretEncrypted /
 allowedTools / permissions / requestsPerMinute / dailyQuota / monthlyQuota /
@@ -234,7 +304,23 @@ README「MCP 外部接入」与「HTTP：MCP 密钥」两节）。与实际实�
 | 配额 | 60s 窗口 → UTC 日 → UTC 月，**三档都判过才记账**；`tools/call` 计费，`tools/list` 不计 | 先记账再判日/月会让被拒的请求白吃窗口额度（自锁限流器） |
 | 角色档 | 只有 VIEWER / OPERATOR / ADMIN 三档，由权限串推导（`manage-all`→ADMIN、`issue`→OPERATOR） | `InfrastructureSecurityContext` 只承诺权限串，没有角色字段；凭空加一个角色 SPI 会把「只差一个接口」的宿主挡在门外。参考实现的 rank3 是 ES 工作台角色，已砍 |
 | 存储 | 内存（默认）/ 宿主主 DataSource 的 `infra_mcp_key` 表，启动期 `CREATE TABLE IF NOT EXISTS` | 这张表在**宿主主库**上，starter 自己的 Flyway locations 跑不到它；分布式 starter 也无法预知宿主迁移目录 |
-| 审计 | P1 的「调用审计」= key 记录上的 `recentCalls`（每 key 最近 100 条），响应标 `source=key-recent-calls` | 独立审计表 + prune + `[mcp-call]` 日志是 P2 的内容，P1 不假装已经具备 |
+| 审计 | ~~P1 的「调用审计」= key 记录上的 `recentCalls`，标 `source=key-recent-calls`~~ **已被 P2 取代**（见 §5 与 §8.6） | P1 当时刻意不假装已有独立审计表；预览不是账本，标成同一件事会让面板在 key 轮换后凭空丢历史 |
 | 生产写禁令 | **一行未改**（`McpProductionGuard` 与 `McpProductionWriteBanTest` 原样） | 签发面板只改变「谁拿得到 key」，不改变「写能不能出生产」 |
 
+### 8.6 P2 / P3 落地说明（2026-11-17）
 
+P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §3 / §5 / §5.1。
+与参考实现的差异，逐条写清原因：
+
+| 项 | 落地形态 | 为什么 |
+|---|---|---|
+| 审计存储 | `McpCallAuditStore` SPI：内存环形 5000 条 / 宿主主库 `infra_mcp_call` | 与 `McpKeyStore` 同一「显式选档 + 启动日志可见」口径；表在宿主主库上，starter 的 Flyway 跑不到它，只能启动幂等建表 |
+| 审计粒度 | **每条 JSON-RPC 调用一条**（含 `initialize`/列表类），`billable` 单独一位 | §C.5 要求「每次 JSON-RPC 调用都写一条」；计费位落库而不是让面板按 method 硬编码推断 |
+| `source` 取值 | `persistent`（落库）/ `memory`（进程内），另带 `durable` / `store` | 参考实现只有 persistent 一档；本仓内存兜底确实不持久，标成 persistent 是撒谎 |
+| prune 时机 | 每次写的最后顺带判定，**每小时最多一次**，无后台线程 | starter 里藏调度器会跟宿主调度器抢配置、多实例时重复 DELETE；「有请求才维护」在无流量时也无成本 |
+| 版本回落 | 未知版本回落**实现基线** `2024-11-05` | 参考实现回落最新版；本仓没有 tasks/elicitation/sampling，报新版本等于承诺不存在的特性 |
+| `resources.subscribe` | **false** | 本端点无服务端推送；声明 true 会让客户端开一条永远不来的订阅 |
+| `server/discover` | 与 `GET /mcp` **同一份构造逻辑** | 不同形会让「老客户端看到的工具面 ≠ 新客户端」只在特定客户端复现 |
+| `Accept: text/event-stream` | 仍返回 JSON | 无状态端点没有事件可推；切 SSE 会让客户端挂着等（参考实现有 http+sse 兼容面，本仓未做） |
+| 提示词 | 3 条，全部含「生产写被硬禁」措辞 | 模型先读提示词再决定调用；让它一开始就知道边界，比撞 403 再解释便宜 |
+| `resources/read` 计费 | 与 `tools/call` 同为计费口径 | 参考实现 §C.4 明确：`tools/call` + `resources/read` 计费，列表不计 |

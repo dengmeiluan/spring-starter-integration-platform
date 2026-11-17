@@ -33,6 +33,8 @@ import {
   configContentMock,
   configDiffMock,
   MCP_OVERVIEW_MOCK,
+  MCP_KEYS_MOCK,
+  MCP_CALLS_MOCK,
 } from './design-mock-data.mjs';
 
 /** ISO 时间串（秒精度、无时区后缀），相对当前时刻——避免写死日期随时间劣化。 */
@@ -47,6 +49,11 @@ const minutesFromNow = (m) => {
 function resolveApi(pathname, search) {
   if (pathname === '/quotehub/api/infrastructure/session') return SESSION_MOCK;
   if (pathname.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
+  // 2026-11-17 五工作台重做：密钥台账与调用留档两条读接口。
+  // 少了它们，演示站上「密钥」与「调用审计」两个工作台会只剩「未加载」——
+  // 而这两个 tab 恰好是本轮新增的全部交互面（签发/轮换/撤销/展开排障包）。
+  if (pathname.endsWith('/infrastructure/mcp/keys/calls')) return MCP_CALLS_MOCK;
+  if (pathname.endsWith('/infrastructure/mcp/keys')) return MCP_KEYS_MOCK;
   if (pathname.endsWith('/infrastructure/config-center/namespaces')) return CONFIG_NAMESPACES_MOCK;
   if (pathname.endsWith('/infrastructure/config-center/configs')) {
     const records = configEntriesMock(search.get('namespaceId') || 'ns-qa-0001');

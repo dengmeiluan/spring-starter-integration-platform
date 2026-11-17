@@ -54,6 +54,6 @@ public class McpAdminController {
     public ResponseEntity<Result<Map<String, Object>>> overview() {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(Result.ok(McpAdminOverview.of(properties, registry)));
+                .body(Result.ok(McpAdminOverview.of(properties, registry, properties.getPath())));
     }
 }

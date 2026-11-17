@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+/**
+ * MCP 接入控制台（五工作台）的机器守卫。
+ *
+ * <h3>为什么重写而不是删掉</h3>
+ * 上一版（`mcpToolsPageContract`）守的是「只读工具面」：不回显 token、生产写必须显示成
+ * 「禁止」、关闭/失败态如实说明。**那些断言全部继续成立**，只是页面从「一张看板」
+ * 变成了「能签发/轮换/撤销 + 看审计」的控制台，所以要守的东西多了一层：
+ * <ol>
+ *   <li>五工作台固定且顺序固定（IA 就是产品承诺，少一个 tab 等于少一条入口）；</li>
+ *   <li>信号链五节点与 tab 用**同一个 setter**——否则「点链路跳过去」是两套状态；</li>
+ *   <li>一次性明文弹窗三铁律（maskClosable/keyboard/closable 全 false），
+ *       少一条就是「明文可能被误关后再也拿不回来」；</li>
+ *   <li>权限串门禁：无 `infra:mcp:key:issue` 时签发入口**不渲染**，而不是点了再 403；</li>
+ *   <li>生产写禁令仍在页面上可见（硬不变量只能靠可见性证明它还活着）；</li>
+ *   <li>零硬编码色值 / 零裸圆角字面量（扁平语言 v2 F4/F8）。</li>
+ * </ol>
+ *
+ * 本仓测试是对**源码文本**做静态断言（不引 vitest / react-test-renderer），
+ * 这是既有风格：读 .tsx 文本断言结构契约。
+ */
+
+const page = readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const api = readFileSync(new URL('../src/api/mcp.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const app = readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+/** 从源码里取 `const X: T[] = [ ... ];` 的那一段文本（够用即可，不求完整 JS 解析）。 */
+function arrayLiteral(name) {
+  const start = page.indexOf(`const ${name}`);
+  assert.ok(start > 0, `找不到 ${name} 的定义——IA 定义被改名或删除了`);
+  return page.slice(start, start + 4000);
+}
+
+test('客户端配置使用 overview 的真实 endpoint，而不是写死 /mcp', () => {
+  assert.match(api, /endpoint:\s*string/, 'McpOverview 缺 endpoint 字段');
+  assert.match(page, /const configuredPath = overview\?\.endpoint \|\| '\/mcp'/, '页面没有优先使用宿主配置路径');
+  assert.match(page, /return `\$\{origin\}\$\{contextPath\}\$\{endpointPath\}`/, 'context-path 与 endpointPath 没有组合成完整 URL');
+  assert.doesNotMatch(page, /\/mcp\/sse|\$\{endpointUrl\}\/sse|HTTP \/ SSE/, '页面宣传了未实现的 SSE 端点');
+});
+
+test('五工作台齐全且顺序固定（01–05）', () => {
+  const workbenches = arrayLiteral('WORKBENCHES');
+  for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
+    assert.ok(workbenches.includes(`label: '${label}'`), `WORKBENCHES 缺「${label}」工作台`);
+  }
+  // 顺序即 IA：用 index 关系断言，而不是数个数（数个数漏掉「顺序被调换」这种退化）
+  const order = ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']
+    .map((label) => workbenches.indexOf(`label: '${label}'`));
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+    '五工作台的顺序被调换了——IA 是产品承诺，顺序变了等于换了一套信息架构',
+  );
+  // tab 内角标编号固定 01–05
+  for (const no of ['01', '02', '03', '04', '05']) {
+    assert.ok(workbenches.includes(`no: '${no}'`), `WORKBENCHES 缺编号 ${no}`);
+  }
+  assert.doesNotMatch(workbenches, /no: '06'/, '多出了第 6 个工作台——本轮口径是固定五个，不增不减');
+});
+
+test('左轨 tablist 支持 ←/→/Home/End 键切', () => {
+  assert.match(page, /role="tablist"/, '左轨必须是 tablist（这是键盘用户唯一的入口语义）');
+  assert.match(page, /role="tab"/, 'tab 项必须声明 role="tab"');
+  for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+    assert.ok(page.includes(`'${key}'`), `键盘切换缺少 ${key} —— 只支持方向键一半等于没有无障碍`);
+  }
+  // 焦点必须跟着选中项走（否则键盘用户按了键但焦点留在旧 tab 上）
+  assert.match(page, /tabRefs\.current\[next\]\?\.focus\(\)/, '键盘切换后没有把焦点移过去');
+});
+
+test('信号链五节点存在，且与 tab 共用同一个 setter', () => {
+  const signal = arrayLiteral('signalNodes');
+  for (const label of ['客户端', '传输', '身份', '范围', '留档']) {
+    assert.ok(signal.includes(`label: '${label}'`), `信号链缺「${label}」节点`);
+  }
+  // 每个节点都带落点 tab
+  const tabTargets = [...signal.matchAll(/tab: '(\w+)'/g)].map((m) => m[1]);
+  assert.equal(tabTargets.length, 5, `信号链节点没有全部声明落点 tab（只找到 ${tabTargets.length} 个）`);
+  // ⚠ 关键：链路点击与 tab 点击必须是同一个 setter（setActiveTab），
+  // 否则「点链路跳转」只是把某处局部状态改了，页面不动。
+  assert.match(
+    page,
+    /onClick=\{\(\) => setActiveTab\(node\.tab\)\}/,
+    '信号链节点没有调用 setActiveTab(node.tab)——链路与 tab 会是两套状态',
+  );
+  const setterUses = [...page.matchAll(/setActiveTab\(/g)].length;
+  assert.ok(setterUses >= 5, `setActiveTab 只被调用 ${setterUses} 次，链路/快捷入口不可能都接上`);
+});
+
+test('一次性明文弹窗三铁律：不可遮罩关、不可 Esc 关、无关闭按钮', () => {
+  // 明文只出现一次，误关 = 只能轮换，而轮换要改一圈客户端配置
+  assert.match(page, /maskClosable=\{false\}/, '缺少 maskClosable={false}——点遮罩就能关掉明文');
+  assert.match(page, /keyboard=\{false\}/, '缺少 keyboard={false}——Esc 就能关掉明文');
+  assert.match(page, /closable=\{false\}/, '缺少 closable={false}——右上角 × 就能关掉明文');
+  // 复制失败必须全选并提示 Ctrl+C（而不是只说一句「复制失败」）
+  assert.match(page, /Ctrl\+C/, '复制失败时没有提示 Ctrl+C——用户拿不到明文');
+  assert.match(page, /selectSecretText/, '缺少全选明文的落点');
+  assert.match(page, /完整 key 只显示这一次/, '缺少「只显示这一次」的警示文案');
+  // 下载 .env 与可粘贴配置两段都要有（§A.3）
+  assert.match(page, /下载 \.env/, '缺少「下载 .env」出口');
+  assert.match(page, /可直接粘贴的客户端配置/, '缺少可折叠的客户端配置段');
+  assert.match(page, /我已保存，关闭/, '缺少唯一的关闭出口');
+});
+
+test('权限串门禁：无 infra:mcp:key:issue 时签发入口不渲染', () => {
+  assert.match(page, /const ISSUE_PERMISSION = 'infra:mcp:key:issue'/, '签发权限串常量缺失或改名');
+  assert.match(page, /const REVOKE_PERMISSION = 'infra:mcp:key:revoke'/, '撤销权限串常量缺失或改名');
+  assert.match(page, /const VIEW_PERMISSION = 'infra:mcp:overview'/, '台账查看权限串常量缺失或改名');
+  assert.match(page, /const AUDIT_PERMISSION = 'infra:mcp:key:audit'/, '审计权限串常量缺失或改名');
+  // 三枚权限串必须分别裁决（能看台账 ≠ 能签发 ≠ 能撤销）
+  assert.match(
+    page,
+    /const canIssue = useAuthStore\(\(state\) => state\.permissions\.includes\(ISSUE_PERMISSION\)\)/,
+    'canIssue 不是按权限串真值计算的——按钮可见性会失控',
+  );
+  assert.match(
+    page,
+    /const canRevoke = useAuthStore\(\(state\) => state\.permissions\.includes\(REVOKE_PERMISSION\)\)/,
+    'canRevoke 不是按权限串真值计算的',
+  );
+  // 签发按钮与签发入口都必须包在 canIssue 条件里（渲染期裁决，不是点击后 403）
+  const issueGates = [...page.matchAll(/\{canIssue \?/g)].length;
+  assert.ok(issueGates >= 2, `签发入口只在 ${issueGates} 处受 canIssue 门禁——页头/台账/表单漏了任一处都不算裁决`);
+  assert.match(page, /canRevoke \?/, '撤销入口没有按 canRevoke 门禁');
+  // 反向：不许「先渲染再靠 403 兜」——页面里不得出现 disable 化的签发替代
+  assert.doesNotMatch(page, /签发密钥[^\n]*\n[^\n]*disabled=\{!canIssue\}/, '签发入口是禁用而不是不渲染');
+});
+
+test('生产写禁令在页面上可见（工具目录与接入总览各一处）', () => {
+  assert.match(page, /const PRODUCTION_WRITE_LABEL = '生产写禁止'/, '标签常量缺失或改名');
+  const occurrences = [...page.matchAll(/\{PRODUCTION_WRITE_LABEL\}/g)].length;
+  assert.ok(
+    occurrences >= 3,
+    `「生产写禁止」只在 ${occurrences} 处渲染——它是本项目唯一硬不变量，必须在总览/工具目录/签发表单都看得见`,
+  );
+  // 写动作的策略列必须逐行动态渲染，而不是一句总说明
+  assert.match(page, /policy\.write\s*\n?\s*\? <span className="mcp-flag is-blocked">\{PRODUCTION_WRITE_LABEL\}<\/span>/, '写动作没有逐行显示生产写禁令');
+  // 不得出现软化措辞——软一级运维就会去试
+  assert.doesNotMatch(page, /建议不要|尽量避免生产写/);
+});
+
+test('密钥数据面只用台账端点，且永不回显哈希', () => {
+  assert.match(api, /const BASE = '\/infrastructure\/mcp'/, 'api/mcp.ts 的端点基址被改名或删除了');
+  for (const path of [
+    '`${BASE}/overview`',
+    '`${BASE}/keys`',
+    '`${BASE}/keys/calls`',
+    '`${BASE}/keys/${id}/rotate`',
+    '`${BASE}/keys/${id}/revoke`',
+    '`${BASE}/keys/${id}/secret`',
+  ]) {
+    assert.ok(api.includes(path), `api/mcp.ts 缺少端点 ${path}`);
+  }
+  // 永不含 keyHash / 明文：类型层就该没有这两个字段
+  assert.doesNotMatch(api, /^\s*keyHash\??:/m, 'API 类型里出现了 keyHash——面板不该有这个字段');
+  assert.doesNotMatch(page, /\{key\.token\}/, '页面渲染了 token 值');
+  // 页面自己不拼 HTTP：写操作一律经 api/mcp.ts（拦截器负责解包与错误归一）
+  assert.doesNotMatch(page, /request\.(post|put|delete|patch)\(/, '页面里直接发写请求——应经 api/mcp.ts');
+});
+
+test('四态分离：会话 / 加载 / 403 / 功能未开 / 失败各有落点', () => {
+  assert.match(page, /未建立控制台会话/);
+  assert.match(page, /infra-state-loading/);
+  assert.match(page, /会话或权限状态不可用/);
+  assert.match(page, /无 MCP 接入查看权限/);
+  assert.match(page, /MCP 功能未启用/);
+  assert.match(page, /infrastructure\.mcp\.enabled=true/);
+  assert.match(page, /MCP 配置读取失败/);
+  // 失败必须带原因与重试
+  assert.match(page, /onClick=\{\(\) => void loadOverview\(\)\}>重试<\/Button>/);
+  // 空台账要说明「任何请求都会 401」，而不是留白
+  assert.match(page, /fail-closed/);
+  // 审计空态要区分「没有调用」与「端点坏了」
+  assert.match(page, /还没有调用留档/);
+});
+
+test('客户端矩阵 ≥12 家且含配置路径与片段类型', () => {
+  const clients = arrayLiteral('CLIENTS');
+  const count = [...clients.matchAll(/\{ id: '/g)].length;
+  assert.ok(count >= 12, `客户端矩阵只有 ${count} 家——§D 要求 12–16 家`);
+  assert.ok(count <= 16, `客户端矩阵有 ${count} 家——超过 16 家会让矩阵退化成一张清单`);
+  for (const field of ['kind:', 'configPath:', 'snippet:', 'note:']) {
+    assert.ok(clients.includes(field), `客户端项缺字段 ${field}`);
+  }
+  // 边界块必须写成反色陈述，而不是藏起来
+  assert.match(page, /MCP Server 不是客户端/);
+  // 排障三段齐全
+  for (const hint of ['context-path', 'Unexpected token', 'MCP_KEY_REVOKED']) {
+    assert.ok(page.includes(hint), `排障段缺「${hint}」`);
+  }
+});
+
+test('样式：扁平语言 v2 合规（零硬编码色、零裸圆角、斑马承担分隔）', () => {
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{6}/, 'mcp-tools.css 出现硬编码色值，请走语义令牌');
+  assert.doesNotMatch(css, /border-radius:\s*\d+px/, 'mcp-tools.css 出现裸圆角字面量，请走 --infra-radius-*');
+  // 逐条查 box-shadow 声明：扁平语言 v2 只允许 none（浮层投影由 antd 令牌承担）
+  const shadows = [...css.matchAll(/box-shadow:\s*([^;\n]+);/g)].map((match) => match[1].trim());
+  assert.deepEqual(
+    shadows.filter((value) => value !== 'none'),
+    [],
+    `出现装饰性投影（只允许 box-shadow: none）：${shadows.join(' | ')}`,
+  );
+  // 行线归零，分隔交给斑马（本页整表渲染，nth-child(even) 安全）。
+  // 正则不绑行内格式：切片为压预算把「只含声明」的规则块写成单行，换行与否不是契约。
+  assert.match(
+    css,
+    /:nth-child\(even\)\s*\{[^}]*background:\s*var\(--qh-row-stripe-bg\)/,
+    '缺少斑马底承担行分隔',
+  );
+  assert.doesNotMatch(css, /td[^{]*\{\s*[^}]*border-bottom:\s*1px/, '表格单元格仍画行线');
+  // 徽标族统一 md 档、无描边（F5）
+  const flagBlock = /\.mcp-flag \{([\s\S]*?)\}/.exec(css);
+  assert.ok(flagBlock, '找不到 .mcp-flag 规则');
+  assert.match(flagBlock[1], /border-radius: var\(--infra-radius-md\)/, '徽标圆角不是 md 档');
+  assert.match(flagBlock[1], /border: 0/, '徽标带描边（空心小签）');
+  // 字号只走令牌
+  assert.doesNotMatch(css, /font-size:\s*\d+px/, '出现裸字号，请走 --infra-font-size-*');
+});
+
+test('壳层登记了 MCP 路由、新页面名与左轨标签', () => {
+  assert.match(app, /'#\/mcp'/);
+  assert.match(app, /MCP 接入/);
+  assert.match(app, /McpAccessPage/);
+  assert.doesNotMatch(app, /McpToolsPage/, 'ConsoleApp 仍引用旧页面名——lazy import 会解析失败');
+  const imports = app.split('\n').filter((line) => /^import\s+'\.\/styles\//.test(line));
+  const mcpAt = imports.findIndex((line) => line.includes('mcp-tools.css'));
+  const polishAt = imports.findIndex((line) => line.includes('polish.css'));
+  assert.ok(mcpAt >= 0 && polishAt >= 0 && mcpAt < polishAt, 'mcp-tools.css 未接进固定级联序');
+});

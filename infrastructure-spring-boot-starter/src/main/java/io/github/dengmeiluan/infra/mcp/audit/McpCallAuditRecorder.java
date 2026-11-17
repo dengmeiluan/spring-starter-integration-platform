@@ -1,0 +1,265 @@
+package io.github.dengmeiluan.infra.mcp.audit;
+
+import io.github.dengmeiluan.infra.mcp.McpProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
+
+/**
+ * 审计落库的统一入口（P2）：**一条 JSON-RPC 调用写一条**，外加两族日志。
+ *
+ * <p>本类存在的理由是三条「必须一起成立」的约束，任何一条单独实现都会漏：
+ *
+ * <ol>
+ *   <li><b>写失败绝不影响工具执行</b>（§C.5 末条）：{@link #record} 把 store 的异常全吃掉，
+ *       只 WARN。若让异常冒泡，一次审计库抖动会让所有工具调用失败——把「记账」变成单点故障，
+ *       是审计系统最常见的自伤。</li>
+ *   <li><b>保留期下限 7 天</b>：{@link #retentionDays()} 把配置值抬到 7 并只 WARN 一次
+ *       （每次请求都 WARN 会把日志刷成不可读）。下限存在的理由：事故复盘期不够等于没留。</li>
+ *   <li><b>prune 每小时最多一次</b>：见 {@link #maybePrune()}。这里**刻意不起后台线程** ——
+ *       starter 里藏一个 {@code @Scheduled} 会跟宿主的调度器抢配置（宿主关掉
+ *       {@code @EnableScheduling} 就静默不跑，多实例时又是 N 个实例同时 DELETE）。
+ *       改成「下一次请求顺带判定」：有请求才有必要维护，没请求时表也不会长。</li>
+ * </ol>
+ *
+ * <h3>为什么 source 是 persistent / memory 两档而不是恒为 persistent</h3>
+ * {@code .recon/mcp-alignment.md} §C.2 的响应契约里 {@code source:"persistent"} 意为
+ * 「这份数据来自独立审计存储，不是 key 文档上的 100 条预览」。本仓的审计存储有两档：
+ * 落主库的 {@link JdbcMcpCallAuditStore}（真持久）与进程内的
+ * {@link InMemoryMcpCallAuditStore}（重启即空）。两档都**不是**预览，但只有前者能
+ * 承诺「重启后还在」。把它们标成同一个字符串就是在面板上撒谎，所以：
+ * {@code source=persistent} + {@code durable=true} 仅当落库；内存档为
+ * {@code source=memory} + {@code durable=false}，面板据此显示「进程内，重启清空」。
+ */
+public class McpCallAuditRecorder {
+
+    private static final Logger log = LoggerFactory.getLogger(McpCallAuditRecorder.class);
+
+    /** prune 的最小间隔：1 小时（§C.5「每小时最多 prune 一次」）。 */
+    static final long PRUNE_INTERVAL_MILLIS = 3_600_000L;
+
+    /** 保留期硬下限（天）：低于它一律按它处理。 */
+    static final int MIN_RETENTION_DAYS = 7;
+
+    private final McpCallAuditStore store;
+    private final McpProperties properties;
+    private final boolean durable;
+    private final LongSupplier clock;
+    private final AtomicLong lastPruneAt = new AtomicLong(0L);
+    /** WARN 只打一次：配置错误是「一次性事实」，不是「每次请求都要喊的事故」。 */
+    private volatile boolean retentionWarned;
+
+    public McpCallAuditRecorder(McpCallAuditStore store, McpProperties properties) {
+        this(store, properties, new LongSupplier() {
+            @Override
+            public long getAsLong() {
+                return System.currentTimeMillis();
+            }
+        });
+    }
+
+    /** 时钟可注入：小时级 prune 闸门要能在测试里推进，而不是 {@code Thread.sleep(3_600_000)}。 */
+    public McpCallAuditRecorder(McpCallAuditStore store, McpProperties properties, LongSupplier clock) {
+        this.store = store == null ? new InMemoryMcpCallAuditStore() : store;
+        this.properties = properties == null ? new McpProperties() : properties;
+        this.durable = store instanceof JdbcMcpCallAuditStore;
+        this.clock = clock;
+        // 构造期就把「配置被夹」喊出来，而不是等到第一条审计写进来：
+        // 审计可能一整天都没有（服务刚上线、客户端还没接），而配置错误越早暴露越便宜。
+        if (this.properties.rawAuditRetentionDays() < MIN_RETENTION_DAYS) {
+            retentionWarned = true;
+            log.warn("[Infrastructure] infrastructure.mcp.audit-retention-days={} 低于下限，按 {} 天处理——"
+                            + "事故复盘期不够等于没留（改配置到 >= {} 即可消除本告警）",
+                    Integer.valueOf(this.properties.rawAuditRetentionDays()),
+                    Integer.valueOf(MIN_RETENTION_DAYS), Integer.valueOf(MIN_RETENTION_DAYS));
+        }
+    }
+
+    // ───────────────────────── 写 ─────────────────────────
+
+    /**
+     * 落一条审计。**异常一律吞掉**（见类注释第 1 条），并顺带做懒 prune。
+     *
+     * <p>顺序是先 append 再 prune：反过来时，若 append 抛异常我们就再也不会 prune，
+     * 而 append 失败（比如库只读）恰恰是最需要清理的时候。
+     */
+    public void record(McpCallAudit audit) {
+        if (audit == null) {
+            return;
+        }
+        try {
+            store.append(audit);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 调用审计写入失败（不影响本次调用结果）：{}", ex.getMessage());
+        }
+        maybePrune();
+    }
+
+    /**
+     * 懒 prune：距上次不足 1 小时直接返回 false。
+     *
+     * <p>多实例下 N 个实例各 prune 一次是**可接受的**：DELETE 带 {@code at < floor} 条件，
+     * 重复执行只是删到 0 行。用共享存储做「只会有一个实例 prune」的协调，
+     * 收益是省几条 DELETE，代价是给审计链引入一个分布式锁——不值。
+     *
+     * @return 本次是否真的执行了 prune
+     */
+    public boolean maybePrune() {
+        long now = clock.getAsLong();
+        long last = lastPruneAt.get();
+        if (last > 0L && now - last < PRUNE_INTERVAL_MILLIS) {
+            return false;
+        }
+        // CAS 而不是直接 set：并发请求下只让一个线程真的去 DELETE
+        if (!lastPruneAt.compareAndSet(last, now)) {
+            return false;
+        }
+        pruneNow(retentionDays());
+        return true;
+    }
+
+    /** 立即 prune（面板「立即清理」/测试用），返回删除条数。 */
+    public int pruneNow(int retentionDays) {
+        try {
+            int removed = store.prune(Math.max(MIN_RETENTION_DAYS, retentionDays));
+            if (removed > 0) {
+                log.info("[Infrastructure] MCP 调用审计清理：删除 {} 条超过 {} 天的记录",
+                        Integer.valueOf(removed), Integer.valueOf(Math.max(MIN_RETENTION_DAYS, retentionDays)));
+            }
+            return removed;
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 调用审计清理失败（保留原记录）：{}", ex.getMessage());
+            return 0;
+        }
+    }
+
+    // ───────────────────────── 读 ─────────────────────────
+
+    /** 按时间倒序取最近 N 条（读失败不抛：面板显示空列表 + WARN 胜过整页 500）。 */
+    public List<McpCallAudit> list(String keyId, int limit) {
+        int effective = Math.max(1, Math.min(2000, limit));
+        try {
+            return store.list(keyId, effective);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 调用审计读取失败（按空结果返回）：{}", ex.getMessage());
+            return java.util.Collections.emptyList();
+        }
+    }
+
+    /**
+     * 生效保留期（天）：小于 7 抬到 7 并 WARN 一次。
+     *
+     * <p>夹取放在这一层而不是 {@code McpProperties}：属性类的 getter 静默夹取，
+     * 运维永远不会知道自己写了个无效值——这正是「配置错了却没人知道」的经典形态。
+     */
+    public int retentionDays() {
+        int raw = properties.rawAuditRetentionDays();
+        if (raw < MIN_RETENTION_DAYS) {
+            if (!retentionWarned) {
+                retentionWarned = true;
+                log.warn("[Infrastructure] infrastructure.mcp.audit-retention-days={} 低于下限，按 {} 天处理——"
+                        + "事故复盘期不够等于没留（改配置到 >= {} 即可消除本告警）",
+                        Integer.valueOf(raw), Integer.valueOf(MIN_RETENTION_DAYS),
+                        Integer.valueOf(MIN_RETENTION_DAYS));
+            }
+            return MIN_RETENTION_DAYS;
+        }
+        return raw;
+    }
+
+    /** {@code persistent}（落主库）或 {@code memory}（进程内）——见类注释。 */
+    public String source() {
+        return durable ? "persistent" : "memory";
+    }
+
+    public boolean isDurable() {
+        return durable;
+    }
+
+    /** {@code jdbc} / {@code memory}——给启动日志与面板排障用（source 是契约，store 是事实）。 */
+    public String storeKind() {
+        return durable ? "jdbc" : "memory";
+    }
+
+    public McpCallAuditStore getStore() {
+        return store;
+    }
+
+    // ───────────────────────── 两族日志 ─────────────────────────
+
+    /**
+     * 成功链（§C.5：{@code [mcp-call]}）。
+     *
+     * <p>格式固定为 {@code key=… method=… tool=… requestId=… ip=… ua=… http=… ms=…}：
+     * 字段顺序与名字都别改——运维与日志检索是按位置/键名写的 grep，
+     * 改一个字就断掉所有既有看板。
+     */
+    public void logCall(String keyName, String method, String tool, McpCallContextView view, long ms) {
+        log.info("[mcp-call] key={} method={} tool={} requestId={} ip={} ua={} http={} ms={}",
+                keyName == null ? "-" : keyName,
+                method,
+                tool == null || tool.isEmpty() ? method : tool,
+                view == null ? "-" : view.requestId,
+                view == null ? "-" : view.ip,
+                view == null ? "-" : view.ua,
+                view == null ? "-" : view.http,
+                Long.valueOf(ms));
+    }
+
+    /**
+     * 拒绝链（§C.5：{@code [mcp-denied]}）。
+     *
+     * <p>与 {@code [mcp-call]} 共用同一个 {@code requestId}：用户拿着响应头里的
+     * {@code X-Request-Id} 来问「这次为什么 403」，一条 grep 就能拿到拒绝原因。
+     * {@code keyPrefix} 只放**前缀**（不是完整 key）：日志是会外流的，审计定位又不需要完整值。
+     */
+    public void logDenied(int status, int code, String keyPrefix, McpCallContextView view,
+                          String method, String path) {
+        log.warn("[mcp-denied] status={} code={} keyPrefix={} requestId={} ip={} method={} path={} ua={}",
+                Integer.valueOf(status),
+                Integer.valueOf(code),
+                keyPrefix == null ? "-" : keyPrefix,
+                view == null ? "-" : view.requestId,
+                view == null ? "-" : view.ip,
+                method == null ? "-" : method,
+                path == null ? "-" : path,
+                view == null ? "-" : view.ua);
+    }
+
+    /**
+     * 日志侧只需要三个字段，但 {@code McpCallContext} 在别的包——
+     * 用这个最小视图解耦，避免 audit 包反向依赖 mcp 包的传输对象。
+     */
+    public static final class McpCallContextView {
+        private final String requestId;
+        private final String ip;
+        private final String ua;
+        private final String http;
+
+        public McpCallContextView(String requestId, String ip, String ua, String http) {
+            this.requestId = requestId;
+            this.ip = ip;
+            this.ua = ua;
+            this.http = http;
+        }
+
+        public String getRequestId() {
+            return requestId;
+        }
+
+        public String getIp() {
+            return ip;
+        }
+
+        public String getUa() {
+            return ua;
+        }
+
+        public String getHttp() {
+            return http;
+        }
+    }
+}

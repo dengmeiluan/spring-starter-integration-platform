@@ -197,7 +197,7 @@ existsSync(join(ROOT, 'infrastructure-spring-boot-starter/src/main/java/io/githu
   : fail('SPI 契约', '未找到 src/main/java/**/spi/InfrastructureSecurityContext.java');
 
 // 10) 前端页面：六面
-const routes = ['ConnectionsPage', 'ResourceLocatorPage', 'PlatformLinksPage', 'SourcesPage', 'ConfigCenterPage', 'McpToolsPage'];
+const routes = ['ConnectionsPage', 'ResourceLocatorPage', 'PlatformLinksPage', 'SourcesPage', 'ConfigCenterPage', 'McpAccessPage'];
 const missingRoutes = routes.filter(
   (name) => !existsSync(join(ROOT, `infrastructure-spring-boot-starter/console/src/pages/${name}.tsx`)),
 );

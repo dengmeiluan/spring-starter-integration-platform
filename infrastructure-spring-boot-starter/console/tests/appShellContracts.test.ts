@@ -323,7 +323,7 @@ const PAGES = [
   ['平台链接', 'pages/PlatformLinksPage.tsx'],
   ['接入与规则', 'pages/SourcesPage.tsx'],
   ['服务配置', 'pages/ConfigCenterPage.tsx'],
-  ['MCP 工具面', 'pages/McpToolsPage.tsx'],
+  ['MCP 接入', 'pages/McpAccessPage.tsx'],
 ];
 
 test('六页都必须有失败态的显式呈现', () => {

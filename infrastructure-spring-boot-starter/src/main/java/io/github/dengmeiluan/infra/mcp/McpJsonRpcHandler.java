@@ -5,37 +5,115 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder.McpCallContextView;
+
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * JSON-RPC 2.0 / MCP streamable-HTTP 处理器（不依赖 Spring，便于单测）。
  *
- * <p>协议面：initialize / ping / tools/list / tools/call / notifications/*。
- * 认证 fail-closed：tools/list 与 tools/call 必须携带有效 Bearer key；initialize/ping 允许匿名
- * （客户端先协商再带 key），但不会泄露工具面以外的能力。
- * 通知（notifications/*，无 id）返回 null，调用方回 202 空体。
+ * <p>协议面（P3 补齐后）：
+ * {@code initialize} / {@code ping} / {@code server/discover} / {@code tools/list} /
+ * {@code tools/call} / {@code resources/list} / {@code resources/templates/list} /
+ * {@code resources/read} / {@code prompts/list} / {@code prompts/get} /
+ * {@code completion/complete} / {@code notifications/*}。
+ * 认证 fail-closed：除 {@code initialize} / {@code ping} / {@code server/discover} 外，
+ * 一律要求有效 Bearer key。
+ *
+ * <h3>P2：一条 JSON-RPC 调用一条审计</h3>
+ * §C.5 要求「每次 JSON-RPC 调用都写一条」，所以审计不是挂在 {@code tools/call} 分支里，
+ * 而是包在整个 {@link #handle} 外层——{@code initialize} / {@code ping} / 列表类方法
+ * 也留档，只是 {@code billable=false}。计费口径仍然是 §8.2 的两项
+ * （{@code tools/call} + {@code resources/read}），在 {@link #isBillable} 里统一判定，
+ * 而不是每个分支各写一次（漏一处就是一条白吃额度的路径）。
+ *
+ * <p>审计写失败绝不影响工具执行：异常在 {@link McpCallAuditRecorder#record} 内被吞掉。
+ *
+ * <h3>P3：所有成功 result 统一带 {@code resultType:"complete"}</h3>
+ * 2025-06-18 起 MCP 允许「分块/渐进」结果。加这个字段是明确承诺
+ * 「这条 result 已经完整，不需要再等更多块」；缺省字段会让严格的客户端挂着等。
  */
 public class McpJsonRpcHandler {
 
-    public static final String PROTOCOL_VERSION = "2024-11-05";
+    /** 实现基线（协议身份仍以 {@link McpProtocol#BASELINE} 为唯一真相）。 */
+    public static final String PROTOCOL_VERSION = McpProtocol.BASELINE;
 
     private final McpToolRegistry registry;
     private final McpAccessService accessService;
     private final McpToolDispatcher dispatcher;
     private final ObjectMapper objectMapper;
+    /** 审计写入器；null = 未装配（老构造器路径），此时不落审计但仍打日志。 */
+    private final McpCallAuditRecorder auditRecorder;
+    /** 资源读取器；null = 未装配，{@code resources/read} 报「未装配」。 */
+    private final McpResourceReader resourceReader;
+    private final McpProperties properties;
+    /** 端点路径（服务卡如实回报，不写死 /mcp）。 */
+    private final String endpointPath;
 
+    /** 兼容旧签名（既有测试与宿主自定义装配）：无审计、无资源面。 */
     public McpJsonRpcHandler(McpToolRegistry registry, McpAccessService accessService,
                              McpToolDispatcher dispatcher, ObjectMapper objectMapper) {
+        this(registry, accessService, dispatcher, objectMapper, null, null, null, "/mcp");
+    }
+
+    public McpJsonRpcHandler(McpToolRegistry registry, McpAccessService accessService,
+                             McpToolDispatcher dispatcher, ObjectMapper objectMapper,
+                             McpCallAuditRecorder auditRecorder, McpResourceReader resourceReader,
+                             McpProperties properties, String endpointPath) {
         this.registry = registry;
         this.accessService = accessService;
         this.dispatcher = dispatcher;
         this.objectMapper = objectMapper;
+        this.auditRecorder = auditRecorder;
+        this.resourceReader = resourceReader;
+        this.properties = properties;
+        this.endpointPath = endpointPath == null ? "/mcp" : endpointPath;
     }
 
+    /** 无传输上下文的入口（单测/嵌入调用）：requestId 内部生成，审计照写。 */
     public Map<String, Object> handle(String body, String authorizationHeader) {
+        return handle(body, authorizationHeader, null);
+    }
+
+    /**
+     * 发现类请求的认证（{@code GET /mcp} 服务卡用）：有 key 就解析、没有/无效返回 null。
+     *
+     * <p>为什么服务卡要「认得出 key」：带白名单的 key 看到的工具面必须收窄，
+     * 否则客户端会看到一个自己调不动的工具（然后每次撞 403）。
+     * 但发现请求本身允许匿名（先协商再带 key），所以无效 key 不当错误。
+     */
+    public McpPrincipal authenticateForDiscovery(String authorizationHeader) {
+        return accessService.authenticateQuietly(authorizationHeader);
+    }
+
+    /** 工具面（服务卡构造用；不暴露给外部客户端，仅同包控制器使用）。 */
+    McpToolRegistry getRegistry() {
+        return registry;
+    }
+
+    /**
+     * 主入口。
+     *
+     * <p>整个方法被一层「调用记录」包围：无论成功、JSON-RPC 错误还是 429，
+     * 都会落一条审计 + 一条 {@code [mcp-call]} 或 {@code [mcp-denied]} 日志。
+     * 这样做的代价是多一次 try/finally，收益是**不可能漏记**——
+     * 而「漏记」在审计系统里是最难被发现的一类缺陷（它表现为「看起来一切正常」）。
+     */
+    public Map<String, Object> handle(String body, String authorizationHeader, McpCallContext transport) {
+        McpCallContext context = transport == null ? new McpCallContext() : transport;
+        String requestId = context.ensureRequestId();
+        long startedAt = System.currentTimeMillis();
         Object id = null;
+        String method = null;
+        String tool = null;
+        McpPrincipal principal = null;
+        Map<String, Object> response;
         try {
             JsonNode root = objectMapper.readTree(body == null ? "" : body);
             if (root == null || !root.isObject()) {
@@ -47,36 +125,88 @@ public class McpJsonRpcHandler {
             if (methodNode == null || !methodNode.isTextual()) {
                 throw new McpException(-32600, "INVALID_REQUEST: method 缺失");
             }
-            String method = methodNode.asText();
+            method = methodNode.asText();
             JsonNode params = root.get("params");
 
             if (method.startsWith("notifications/")) {
+                // 通知没有 id、没有响应体，但它照样是一次调用：留档（不计费）
+                audit(method, null, true, false, startedAt, context, null);
                 return null;
             }
             if ("initialize".equals(method)) {
-                return success(id, initializeResult(params));
-            }
-            if ("ping".equals(method)) {
-                return success(id, new LinkedHashMap<String, Object>());
-            }
-            if ("tools/list".equals(method)) {
-                McpPrincipal principal = accessService.authenticate(authorizationHeader);
+                response = success(id, initializeResult(params));
+            } else if ("ping".equals(method)) {
+                response = success(id, new LinkedHashMap<String, Object>());
+            } else if ("server/discover".equals(method)) {
+                // 无状态发现（2026 代客户端跳过 initialize 时走这里）：与 GET /mcp 同形
+                principal = accessService.authenticateQuietly(authorizationHeader);
+                response = success(id, McpServerCard.build(properties, registry, principal,
+                        context.isCompact(), endpointPath));
+            } else if ("tools/list".equals(method)) {
+                principal = accessService.authenticate(authorizationHeader);
                 Map<String, Object> result = new LinkedHashMap<String, Object>();
                 result.put("tools", visibleTools(principal));
-                return success(id, result);
+                response = success(id, result);
+            } else if ("tools/call".equals(method)) {
+                tool = toolName(params);
+                return toolCall(id, params, authorizationHeader, context, startedAt, requestId);
+            } else if ("resources/list".equals(method)) {
+                principal = accessService.authenticate(authorizationHeader);
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("resources", McpResourceRegistry.list());
+                response = success(id, result);
+            } else if ("resources/templates/list".equals(method)) {
+                principal = accessService.authenticate(authorizationHeader);
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("resourceTemplates", McpResourceRegistry.templates());
+                response = success(id, result);
+            } else if ("resources/read".equals(method)) {
+                return resourceRead(id, params, authorizationHeader, context, startedAt, requestId);
+            } else if ("prompts/list".equals(method)) {
+                principal = accessService.authenticate(authorizationHeader);
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("prompts", McpPromptRegistry.list());
+                response = success(id, result);
+            } else if ("prompts/get".equals(method)) {
+                principal = accessService.authenticate(authorizationHeader);
+                response = success(id, promptGet(params));
+            } else if ("completion/complete".equals(method)) {
+                principal = accessService.authenticate(authorizationHeader);
+                response = success(id, complete(params));
+            } else {
+                throw new McpException(-32601, "METHOD_NOT_FOUND: " + method);
             }
-            if ("tools/call".equals(method)) {
-                return toolCall(id, params, authorizationHeader);
-            }
-            throw new McpException(-32601, "METHOD_NOT_FOUND: " + method);
         } catch (McpException ex) {
-            return failure(id, ex);
+            response = failure(id, ex);
+            audit(method, tool, false, false, startedAt, context, principal);
+            logDenied(ex, principal, method, context);
+            return withProtocolFields(response, context);
         } catch (JsonProcessingException ex) {
-            return failure(id, -32700, "PARSE_ERROR: " + ex.getOriginalMessage());
+            response = failure(id, -32700, "PARSE_ERROR: " + ex.getOriginalMessage());
+            audit(method, tool, false, false, startedAt, context, principal);
+            if (auditRecorder != null) {
+                auditRecorder.logDenied(400, -32700, null, view(context), method, context.getHttp());
+            }
+            return withProtocolFields(response, context);
         } catch (RuntimeException ex) {
-            return failure(id, -32603, "INTERNAL_ERROR: " + ex.getMessage());
+            response = failure(id, -32603, "INTERNAL_ERROR: " + ex.getMessage());
+            audit(method, tool, false, false, startedAt, context, principal);
+            if (auditRecorder != null) {
+                auditRecorder.logDenied(500, -32603, null, view(context), method, context.getHttp());
+            }
+            return withProtocolFields(response, context);
         }
+
+        boolean rateLimited = isRateLimited(response);
+        audit(method, tool, true, isBillable(method), startedAt, context, principal);
+        if (!rateLimited && auditRecorder != null) {
+            auditRecorder.logCall(principal == null ? null : principal.getName(), method, tool,
+                    view(context), System.currentTimeMillis() - startedAt);
+        }
+        return withProtocolFields(response, context);
     }
+
+    // ───────────────────────── tools ─────────────────────────
 
     /**
      * 工具面按 key 白名单收窄。
@@ -85,13 +215,12 @@ public class McpJsonRpcHandler {
      * 客户端 {@code tools/list} 仍会看到自己调不动的工具，于是每次都撞一次 403——
      * 那不是安全，是噪声。列表层直接不展示，执行层再校验一次（fail-closed 双保险）。
      */
-    private java.util.List<Map<String, Object>> visibleTools(McpPrincipal principal) {
-        java.util.List<Map<String, Object>> tools = registry.list();
+    private List<Map<String, Object>> visibleTools(McpPrincipal principal) {
+        List<Map<String, Object>> tools = registry.list();
         if (principal == null || principal.getAllowedTools().isEmpty()) {
             return tools;
         }
-        java.util.List<Map<String, Object>> filtered =
-                new java.util.ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> filtered = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> tool : tools) {
             if (principal.allowsTool(String.valueOf(tool.get("name")))) {
                 filtered.add(tool);
@@ -100,7 +229,8 @@ public class McpJsonRpcHandler {
         return filtered;
     }
 
-    private Map<String, Object> toolCall(Object id, JsonNode params, String authorizationHeader)
+    private Map<String, Object> toolCall(Object id, JsonNode params, String authorizationHeader,
+                                         McpCallContext context, long startedAt, String requestId)
             throws JsonProcessingException {
         // authorizeCall 而不是 authenticate：tools/call 是唯一计费口径（§C.4），
         // 配额在这里预占，超限直接抛 -32029（控制器落成 HTTP 429 + Retry-After）
@@ -130,46 +260,281 @@ public class McpJsonRpcHandler {
             throw McpException.actionUnsupported(tool, action);
         }
 
-        long startedAt = System.currentTimeMillis();
+        long invokeStartedAt = System.currentTimeMillis();
         Object data;
         try {
             data = dispatcher.invoke(principal, tool, action, arguments);
         } catch (McpException ex) {
             accessService.audit(principal, tool, action, false, ex.getMessage());
-            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - startedAt);
-            throw ex;
+            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
+            audit("tools/call", tool, false, true, startedAt, context, principal);
+            if (auditRecorder != null) {
+                auditRecorder.logDenied(httpStatusFor(ex.getCode()), ex.getCode(),
+                        keyPrefix(principal), view(context), "tools/call", context.getHttp());
+            }
+            return withProtocolFields(failure(id, ex), context);
         } catch (RuntimeException ex) {
             // 非领域异常也要落账：错误计数是「这把 key 不好用」的唯一证据
-            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - startedAt);
+            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
+            audit("tools/call", tool, false, true, startedAt, context, principal);
+            if (auditRecorder != null) {
+                auditRecorder.logDenied(500, -32603, keyPrefix(principal), view(context),
+                        "tools/call", context.getHttp());
+            }
             throw ex;
         }
         accessService.audit(principal, tool, action, true, "ok");
-        accessService.recordCall(principal, tool, true, System.currentTimeMillis() - startedAt);
+        accessService.recordCall(principal, tool, true, System.currentTimeMillis() - invokeStartedAt);
+        audit("tools/call", tool, true, true, startedAt, context, principal);
+        if (auditRecorder != null) {
+            auditRecorder.logCall(principal.getName(), "tools/call", tool, view(context),
+                    System.currentTimeMillis() - startedAt);
+        }
+        return withProtocolFields(success(id, contentResult(data)), context);
+    }
 
+    private Map<String, Object> contentResult(Object data) throws JsonProcessingException {
         Map<String, Object> content = new LinkedHashMap<String, Object>();
         content.put("type", "text");
         content.put("text", objectMapper.writeValueAsString(data));
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("content", Collections.singletonList(content));
         result.put("isError", false);
-        return success(id, result);
+        return result;
     }
 
+    // ───────────────────────── resources / prompts ─────────────────────────
+
+    private Map<String, Object> resourceRead(Object id, JsonNode params, String authorizationHeader,
+                                             McpCallContext context, long startedAt, String requestId) {
+        // resources/read 与 tools/call 同为计费口径（§8.2）：先预占配额，再读。
+        // 顺序不能反：先读后计费时，被配额拒掉的请求已经读完了数据。
+        McpPrincipal principal = accessService.authorizeCall(authorizationHeader);
+        if (resourceReader == null) {
+            throw McpException.forbidden("资源面未装配（McpResourceReader 缺失）");
+        }
+        if (params == null || !params.hasNonNull("uri")) {
+            throw McpException.invalidParams("uri 缺失（形如 infra://connections）");
+        }
+        String uri = params.get("uri").asText();
+        long readStartedAt = System.currentTimeMillis();
+        Map<String, Object> result;
+        try {
+            result = resourceReader.read(principal, uri);
+        } catch (McpException ex) {
+            accessService.recordCall(principal, "resources/read", false,
+                    System.currentTimeMillis() - readStartedAt);
+            audit("resources/read", uri, false, true, startedAt, context, principal);
+            if (auditRecorder != null) {
+                auditRecorder.logDenied(httpStatusFor(ex.getCode()), ex.getCode(),
+                        keyPrefix(principal), view(context), "resources/read", context.getHttp());
+            }
+            return withProtocolFields(failure(id, ex), context);
+        }
+        accessService.recordCall(principal, "resources/read", true,
+                System.currentTimeMillis() - readStartedAt);
+        audit("resources/read", uri, true, true, startedAt, context, principal);
+        if (auditRecorder != null) {
+            auditRecorder.logCall(principal.getName(), "resources/read", uri, view(context),
+                    System.currentTimeMillis() - startedAt);
+        }
+        return withProtocolFields(success(id, result), context);
+    }
+
+    private Map<String, Object> promptGet(JsonNode params) {
+        if (params == null || !params.hasNonNull("name")) {
+            throw McpException.invalidParams("name 缺失（可用提示词：" + McpPromptRegistry.names() + "）");
+        }
+        String name = params.get("name").asText();
+        Map<String, Object> arguments = params.has("arguments") && params.get("arguments").isObject()
+                ? objectMapper.convertValue(params.get("arguments"),
+                        new TypeReference<Map<String, Object>>() { })
+                : new LinkedHashMap<String, Object>();
+        Map<String, Object> result = McpPromptRegistry.get(name, arguments);
+        if (result == null) {
+            throw McpException.promptNotFound(name + "（可用：" + McpPromptRegistry.names() + "）");
+        }
+        return result;
+    }
+
+    /**
+     * {@code completion/complete}：提示词参数补全。
+     *
+     * <p>只做一件事——把提示词的**参数名**与**已注册资源 URI** 补出来。
+     * 不做模糊值补全：连接 id 与 resourceKey 都是运行时数据，替客户端猜会把它引到错误的对象上，
+     * 而它本来就能用 {@code resources/list} 自己取。
+     */
+    private Map<String, Object> complete(JsonNode params) {
+        String type = params != null && params.hasNonNull("ref")
+                && params.get("ref").hasNonNull("type") ? params.get("ref").get("type").asText() : null;
+        List<String> candidates = new ArrayList<String>();
+        if ("ref/prompt".equals(type)) {
+            candidates.addAll(McpPromptRegistry.names());
+        } else if ("ref/resource".equals(type)) {
+            candidates.add(McpResourceRegistry.CONNECTIONS);
+            candidates.add(McpResourceRegistry.RESOURCES);
+            candidates.add(McpResourceRegistry.PLATFORM_LINKS);
+        }
+        Map<String, Object> completion = new LinkedHashMap<String, Object>();
+        completion.put("values", candidates);
+        completion.put("total", Integer.valueOf(candidates.size()));
+        completion.put("hasMore", Boolean.FALSE);
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("completion", completion);
+        return result;
+    }
+
+    // ───────────────────────── initialize ─────────────────────────
+
+    /**
+     * 版本协商（§C.1）：受支持版本原样回显，未知回落 {@link McpProtocol#FALLBACK_VERSION}。
+     *
+     * <p>回落目标就是**实现基线**（{@code 2024-11-05}），理由见 {@link McpProtocol} 类注释：
+     * 未知版本无法判断它期待什么形状，回落到自己真的实现的那版是唯一可预测的选择。
+     * 参考实现回落到 2025-06-18，本仓刻意不同——我们没有 tasks/elicitation/sampling，
+     * 报新版本等于对客户端承诺不存在的特性。
+     */
     private Map<String, Object> initializeResult(JsonNode params) {
         String requested = params != null && params.hasNonNull("protocolVersion")
-                ? params.get("protocolVersion").asText() : PROTOCOL_VERSION;
-        Map<String, Object> toolsCapability = new LinkedHashMap<String, Object>();
-        toolsCapability.put("listChanged", false);
-        Map<String, Object> capabilities = new LinkedHashMap<String, Object>();
-        capabilities.put("tools", toolsCapability);
-        Map<String, Object> serverInfo = new LinkedHashMap<String, Object>();
-        serverInfo.put("name", "infrastructure-console");
-        serverInfo.put("version", "2.0.5");
+                ? params.get("protocolVersion").asText() : McpProtocol.BASELINE;
+        String negotiated = McpProtocol.negotiate(requested);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("protocolVersion", requested);
-        result.put("capabilities", capabilities);
-        result.put("serverInfo", serverInfo);
+        result.put("protocolVersion", negotiated);
+        result.put("capabilities", McpServerCard.capabilities());
+        result.put("serverInfo", McpServerCard.serverInfo(properties));
+        result.put("instructions", McpProtocol.INSTRUCTIONS);
+        result.put("supportedVersions", McpProtocol.SUPPORTED_VERSIONS);
+        if (!negotiated.equals(requested)) {
+            // 如实告知回落：客户端据此知道「我以为在用的版本没生效」，
+            // 而不是在后续某个方法上报一个无法归因的 -32601
+            result.put("requestedProtocolVersion", requested);
+            result.put("fallbackReason", "不支持的协议版本，已回落到实现基线 " + negotiated
+                    + "（本服务未实现 2025-03-26 / 2025-06-18 之外的新特性）");
+        }
         return result;
+    }
+
+    // ───────────────────────── 审计 / 日志 ─────────────────────────
+
+    /**
+     * 落一条审计（一条 JSON-RPC 调用一条，§C.5）。
+     *
+     * <p>{@code tool} 为空时回填 {@code method}——见 {@code McpCallAudit} 类注释。
+     * {@code billable} 由 {@link #isBillable} 判定，不在这里按 method 猜。
+     */
+    private void audit(String method, String tool, boolean ok, boolean billable, long startedAt,
+                       McpCallContext context, McpPrincipal principal) {
+        if (auditRecorder == null || method == null) {
+            return;
+        }
+        McpCallAudit record = new McpCallAudit();
+        record.setMethod(method);
+        record.setTool(tool == null || tool.isEmpty() ? method : tool);
+        record.setAt(System.currentTimeMillis());
+        record.setOk(ok);
+        record.setMs(Math.max(0L, System.currentTimeMillis() - startedAt));
+        record.setBillable(billable);
+        record.setRequestId(context.getRequestId());
+        record.setIp(context.getIp());
+        record.setRemoteIp(context.getRemoteIp());
+        record.setUa(context.getUa());
+        record.setHttp(context.getHttp());
+        record.setOrigin(context.getOrigin());
+        record.setTransport(context.getTransport());
+        record.setKeyId(principal == null ? null : principal.getKeyId());
+        record.setKeyName(principal == null ? null : principal.getName());
+        auditRecorder.record(record);
+    }
+
+    /**
+     * 计量口径（§8.2 / §C.4）：只有 {@code tools/call} 与 {@code resources/read} 计费。
+     *
+     * <p>列表类（{@code tools/list} / {@code resources/list} / {@code prompts/list}）、
+     * 协商类（{@code initialize} / {@code ping} / {@code server/discover}）不计——
+     * 把探活变成付费操作会让客户端连一次工具面都不敢刷。
+     */
+    static boolean isBillable(String method) {
+        return "tools/call".equals(method) || "resources/read".equals(method);
+    }
+
+    private void logDenied(McpException ex, McpPrincipal principal, String method, McpCallContext context) {
+        if (auditRecorder == null) {
+            return;
+        }
+        auditRecorder.logDenied(httpStatusFor(ex.getCode()), ex.getCode(), keyPrefix(principal),
+                view(context), method, context.getHttp());
+    }
+
+    private static McpCallContextView view(McpCallContext context) {
+        return new McpCallContextView(context.getRequestId(), context.getIp(),
+                context.getUa(), context.getHttp());
+    }
+
+    /**
+     * key 前缀：{@code [mcp-denied]} 里绝不出现完整 key。
+     *
+     * <p>store key 用记录 id 的前 6 位（能与面板台账对上，又不构成凭据）；
+     * yml bootstrap key 没有 id，用名字——它的名字本来就是给运维看的。
+     */
+    private static String keyPrefix(McpPrincipal principal) {
+        if (principal == null) {
+            return "-";
+        }
+        String keyId = principal.getKeyId();
+        if (keyId != null) {
+            return keyId.length() <= 6 ? keyId : keyId.substring(0, 6);
+        }
+        return principal.getName();
+    }
+
+    /** JSON-RPC 错误码 → 语义 HTTP 状态（只用于日志里的 {@code status=}，不影响响应）。 */
+    static int httpStatusFor(int code) {
+        if (code == -32001) {
+            return 401;
+        }
+        if (code == -32003) {
+            return 403;
+        }
+        if (code == -32002) {
+            return 404;
+        }
+        if (code == McpException.RATE_LIMITED_CODE) {
+            return 429;
+        }
+        if (code == -32601 || code == -32602) {
+            return 400;
+        }
+        return 500;
+    }
+
+    private static String toolName(JsonNode params) {
+        if (params == null || !params.hasNonNull("name")) {
+            return null;
+        }
+        return params.get("name").asText();
+    }
+
+    // ───────────────────────── 响应封装 ─────────────────────────
+
+    /**
+     * 所有成功 result 统一补 {@code resultType:"complete"}（P3 硬要求）。
+     *
+     * <p>为什么放在最外层的响应封装而不是每个 result 各自加：
+     * 加漏一处就会让那个方法的客户端挂在「等更多块」上——而这种缺陷只在
+     * 严格实现的新客户端上复现。集中加，就不可能漏。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> withProtocolFields(Map<String, Object> response, McpCallContext context) {
+        if (response == null) {
+            return null;
+        }
+        Object result = response.get("result");
+        if (result instanceof Map && !((Map<String, Object>) result).containsKey("resultType")) {
+            ((Map<String, Object>) result).put("resultType", "complete");
+        }
+        // requestId 回写到响应体：与响应头同源，客户端把 body 存下来也能关联
+        response.put("requestId", context.getRequestId());
+        return response;
     }
 
     private Map<String, Object> success(Object id, Object result) {
@@ -211,5 +576,14 @@ public class McpJsonRpcHandler {
         response.put("id", id);
         response.put("error", error);
         return response;
+    }
+
+    private boolean isRateLimited(Map<String, Object> response) {
+        Object error = response == null ? null : response.get("error");
+        if (!(error instanceof Map)) {
+            return false;
+        }
+        Object code = ((Map<?, ?>) error).get("code");
+        return code instanceof Integer && ((Integer) code).intValue() == McpException.RATE_LIMITED_CODE;
     }
 }

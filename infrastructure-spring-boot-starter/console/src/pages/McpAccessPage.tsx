@@ -1,0 +1,2505 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Input,
+  InputNumber,
+  Modal,
+  Result,
+  Select,
+  Skeleton,
+  Switch,
+  Tooltip,
+  Typography,
+  message,
+} from 'antd';
+import { CopyOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import {
+  getMcpOverview,
+  issueMcpKey,
+  listMcpKeyCalls,
+  listMcpKeys,
+  revealMcpKeySecret,
+  revokeMcpKey,
+  rotateMcpKey,
+  updateMcpKey,
+  type McpCallRow,
+  type McpCaller,
+  type McpKeyLimits,
+  type McpKeyRecord,
+  type McpKeySpecInput,
+  type McpOverview,
+  type McpRoleCap,
+  type McpToolRow,
+} from '../api/mcp';
+import { ApiError } from '../api/request';
+import SemanticTag from '../components/SemanticTag';
+import SessionExpiredNotice from '../components/SessionExpiredNotice';
+import { useAuthStore } from '../store/auth';
+import { writeClipboardText } from '../utils/clipboard';
+import { copyWithManualFallback } from '../utils/manualCopy';
+import { formatDuration } from '../utils/datetime';
+import { downloadText } from '../features/table-align/tableExport';
+
+/**
+ * MCP 接入控制台（2026-11-17 五工作台重做）。
+ *
+ * <h3>为什么从「只读工具面」改成「接入控制台」</h3>
+ * 上一版只有一个 `GET /overview`：它能让「生产写禁止」这条硬不变量可见（那仍然是对的，
+ * 见下方 PRODUCTION_WRITE_LABEL），但**签发、轮换、撤销、看调用留档都只能在 yml 里做**。
+ * 参考实现（es-rebuild 的 McpPanel）把这件事做成了产品面：三接入面 + 面板签发 +
+ * 配额 + 调用审计 + 客户端矩阵。本轮按 `.recon/mcp-alignment.md` §A 的 IA 复刻五工作台，
+ * 并按 `docs/MCP.md` §8.3 保留本仓三条差异：
+ * <ol>
+ *   <li>**生产写禁令不变**——签发面板只改变「谁拿得到 key」，不改变「写能不能出生产」；</li>
+ *   <li>工具面是 **5 组 / 15 动作**，不是参考实现的 130 个 ES 动作；</li>
+ *   <li>**没有「浏览器裸凭据直连」这一面**——本仓 console 的写能力一律经服务端，
+ *       所以三接入面是「服务端 HTTP / stdio 桥 / 本地 CLI」，而不是「浏览器页面内桥」。</li>
+ * </ol>
+ *
+ * <h3>信号链是全页唯一的「图」</h3>
+ * `客户端 → 传输 → 身份 → 范围 → 留档` 五个节点，点击各自跳到负责它的工作台。
+ * 它存在的理由只有一个：把「**签发的范围 = 端点实际执行的范围**」变成一条看得见的链路。
+ * 再加第二张图（流程/架构）就会把这条链路的信号淹掉——所以整页只有这一处图形化表达。
+ *
+ * <h3>为什么砍掉「工具试跑」表单</h3>
+ * 参考实现的试跑价值建立在 130 个 ES 动作 + 大量 schema 参数上；本仓工具面 5 组、
+ * 每组 2–4 个动作、参数少，试跑表单的维护成本高于收益，而且必须发**真实请求**
+ * （不能造假响应）才诚实。本期明确砍掉，并在工具目录里写明「试跑请用 CLI / curl」。
+ *
+ * <h3>状态四态不许合并</h3>
+ * 加载中 = 骨架；失败 = 原因 + 重试；403 = 权限串（无重试按钮）；404 = 功能未开
+ * （改宿主配置才有用）。把四者混成一句「请求失败」会让人反复重试一个永远不会成功的请求
+ * ——这条纪律来自服务配置中心那一轮的事故，这里照搬。
+ */
+
+const VIEW_PERMISSION = 'infra:mcp:overview';
+const ISSUE_PERMISSION = 'infra:mcp:key:issue';
+const REVOKE_PERMISSION = 'infra:mcp:key:revoke';
+const AUDIT_PERMISSION = 'infra:mcp:key:audit';
+/** 生产写口径：硬策略，不是配置项。页面上必须能看见（工具目录与接入总览各一处）。 */
+const PRODUCTION_WRITE_LABEL = '生产写禁止';
+
+type WorkbenchKey = 'overview' | 'tools' | 'clients' | 'keys' | 'audit';
+
+interface Workbench {
+  key: WorkbenchKey;
+  no: string;
+  label: string;
+  eyebrow: string;
+  title: string;
+  desc: string;
+}
+
+/**
+ * 五个工作台（固定 5 个，不增不减）。
+ *
+ * 顺序即信息架构：先回答「连得上吗」（01）、再「能调什么」（02）、
+ * 再「我怎么接进来」（03）、再「谁拿得到钥匙」（04）、最后「谁调了什么」（05）。
+ * 每栏的副标题都写清「它回答什么问题」，因为五个 tab 的名字本身并不自解释。
+ */
+const WORKBENCHES: Workbench[] = [
+  {
+    key: 'overview',
+    no: '01',
+    label: '接入总览',
+    eyebrow: 'CONNECT',
+    title: '连接 MCP',
+    desc: '确认端点、传输方式与鉴权；同一套工具在服务端 HTTP、stdio 桥和本地 CLI 三种形态下运行',
+  },
+  {
+    key: 'tools',
+    no: '02',
+    label: '工具目录',
+    eyebrow: 'TOOL REGISTRY',
+    title: '工具目录',
+    desc: '客户端只看到 5 个 action 型工具；写动作的生效策略恒为「生产写禁止」',
+  },
+  {
+    key: 'clients',
+    no: '03',
+    label: '客户端接入',
+    eyebrow: 'ONBOARDING',
+    title: '客户端接入',
+    desc: '选一个 Agent，复制官方配置或检测命令；配置路径与片段类型都是它自己的规矩',
+  },
+  {
+    key: 'keys',
+    no: '04',
+    label: '密钥',
+    eyebrow: 'CREDENTIALS',
+    title: '密钥',
+    desc: '按登录人、角色、连接与工具白名单签发；明文只在签发/轮换时显示一次',
+  },
+  {
+    key: 'audit',
+    no: '05',
+    label: '调用审计',
+    eyebrow: 'CALL LEDGER',
+    title: '调用审计',
+    desc: '每次调用留档方法、工具、IP、UA、HTTP 与 requestId——一条调用一条记录',
+  },
+];
+
+interface SignalNode {
+  key: string;
+  label: string;
+  main: string;
+  sub: string;
+  tab: WorkbenchKey;
+}
+
+/**
+ * 客户端矩阵（取自 `.recon/mcp-alignment.md` §D 的 20 项，裁到本仓真实可用的 15 项 + 边界块）。
+ *
+ * 裁掉的是纯 ES 工作台入口（DBX 边界保留成「不是客户端」的说明块）。每项四个字段：
+ * `configPath` 是官方配置文件位置（CLI 类可写入的也标它），`snippet` 是片段类型，
+ * `kind` 是它和 MCP 的关系（CLI 可写入 / IDE 配置文件 / 桌面 GUI / stdio 桥 / 非客户端）。
+ */
+interface ClientProfile {
+  id: string;
+  name: string;
+  kind: string;
+  configPath: string;
+  snippet: 'json' | 'toml' | 'command' | 'yaml' | 'none';
+  note: string;
+}
+
+const CLIENTS: ClientProfile[] = [
+  { id: 'generic-http', name: '通用 HTTP', kind: '通用远程 MCP', configPath: '（任意支持 streamable HTTP 的客户端）', snippet: 'json', note: '只有 mcpServers + Authorization: Bearer 两个约定，别的都靠客户端自己' },
+  { id: 'claude-code', name: 'Claude Code', kind: 'CLI 可写入', configPath: '项目 .mcp.json 或 ~/.claude.json', snippet: 'command', note: 'claude mcp add --transport http 一条命令写进项目配置' },
+  { id: 'cursor', name: 'Cursor', kind: 'IDE / 配置文件', configPath: '~/.cursor/mcp.json', snippet: 'json', note: '全局配置，改完需重启窗口才会重新握手' },
+  { id: 'vscode', name: 'VS Code', kind: 'IDE / 配置文件', configPath: '.vscode/mcp.json', snippet: 'json', note: '用 servers 而不是 mcpServers，且 type 可写 http/sse' },
+  { id: 'windsurf', name: 'Windsurf', kind: 'IDE / 配置文件', configPath: '~/.codeium/windsurf/mcp_config.json', snippet: 'json', note: '配置文件叫 mcp_config.json，不是 mcp.json' },
+  { id: 'codex', name: 'Codex', kind: 'CLI 可写入', configPath: '~/.codex/config.toml', snippet: 'toml', note: 'TOML 表 [mcp_servers.<name>]，不是 JSON' },
+  { id: 'deepseek-runtime', name: 'DeepSeekRuntime', kind: 'CLI 可写入', configPath: 'cordis.yml', snippet: 'yaml', note: '插件条目 dsh-mcp-client，transport 写 streamable-http' },
+  { id: 'opencode', name: 'OpenCode', kind: 'CLI 可写入', configPath: '~/.config/opencode/opencode.json', snippet: 'json', note: 'mcp.servers + type: remote（不是 http）' },
+  { id: 'trae', name: 'TRAE', kind: 'CLI 可写入', configPath: '.trae/mcp.json', snippet: 'json', note: '项目级配置，随仓库走' },
+  { id: 'codebuddy', name: 'CodeBuddy Code CLI', kind: 'CLI 可写入', configPath: '~/.codebuddy/.mcp.json', snippet: 'json', note: 'mcpServers + type: http' },
+  { id: 'qoder', name: 'Qoder', kind: 'CLI 可写入', configPath: '~/.qoder/settings.json', snippet: 'json', note: 'settings.json 里的 mcpServers 段' },
+  { id: 'cherry-studio', name: 'Cherry Studio', kind: '桌面 GUI', configPath: '面板内粘贴', snippet: 'json', note: '没有配置文件可改，只能粘贴 JSON 片段' },
+  { id: 'antigravity', name: 'Antigravity', kind: 'IDE / 配置文件', configPath: '~/.gemini/config/mcp_config.json', snippet: 'json', note: '挂在 gemini 配置目录下' },
+  { id: 'stdio-bridge', name: 'stdio 桥', kind: 'stdio 桥', configPath: '指向本仓 mcp/infra-mcp-stdio.mjs', snippet: 'command', note: '给只支持 stdio 的客户端用：command: node + ESQ_MCP_URL/ESQ_MCP_TOKEN' },
+  { id: 'local-node', name: '本地 Node CLI', kind: '本机直连', configPath: 'mcp/infra-mcp-cli.mjs', snippet: 'command', note: 'probe/install 两条命令，零依赖、可直接排障' },
+  {
+    id: 'not-a-client',
+    name: 'MCP Server 不是客户端',
+    kind: '非客户端',
+    configPath: '—',
+    snippet: 'none',
+    note: '本控制台本身就是 MCP Server（/mcp 由它提供）。它不消费自己的工具面，所以这里没有「把它配进来」这回事',
+  },
+];
+
+/** 排障三段：这三条占了「客户端连不上」的绝大多数，且都有确定的判据。 */
+const TROUBLESHOOTING: Array<{ title: string; body: string }> = [
+  {
+    title: '① context-path 漏了',
+    body: '端点不是 /mcp，而是 {context-path}/mcp。宿主 context-path 为 /quotehub 时完整地址是 /quotehub/mcp；粘错会得到 404，而 404 在客户端里常被显示成「连不上」。',
+  },
+  {
+    title: "② 拿到 HTML 而不是 JSON（Unexpected token '<'）",
+    body: '典型是打到了 console 静态目录或登录页：响应体以 <!doctype 开头。核对地址是否少了 /mcp，或是否被网关重写到了前端路由。',
+  },
+  {
+    title: '③ MCP_KEY_REVOKED / 401',
+    body: 'key 被撤销、过期，或粘贴时漏了前缀。认证只认完整明文（SHA-256 命中），前缀只能用于日志检索——不能当凭据用。',
+  },
+];
+
+interface KeyDraft {
+  name: string;
+  owner: string;
+  role: string;
+  allowedTools: string[];
+  permissions: string[];
+  requestsPerMinute: number;
+  dailyQuota: number;
+  monthlyQuota: number;
+  expiresInDays: number;
+}
+
+const EMPTY_DRAFT: KeyDraft = {
+  name: '',
+  owner: '',
+  role: '',
+  // 只读分析的默认值：最小权限起步，比「全选」更像一个安全默认
+  allowedTools: [],
+  permissions: ['infra:connection:view'],
+  requestsPerMinute: 60,
+  dailyQuota: 5000,
+  monthlyQuota: 100000,
+  expiresInDays: 0,
+};
+
+const asPercent = (used: number, quota: number): number => {
+  if (!quota || quota <= 0) {
+    return 0;
+  }
+  return Math.min(100, Math.round((used / quota) * 100));
+};
+
+/** 时间戳（毫秒）→ 本地完整时间。密钥台账/审计都用毫秒，不套 ISO 解析。 */
+const formatEpoch = (value: number | null | undefined): string => {
+  if (!value) {
+    return '—';
+  }
+  return new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(value));
+};
+
+/** 最近 7 天（UTC 日键），与后端 dailyCounts 的日键口径一致。 */
+const lastSevenUtcDays = (): string[] => {
+  const days: string[] = [];
+  const now = Date.now();
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    days.push(new Date(now - offset * 86_400_000).toISOString().slice(0, 10));
+  }
+  return days;
+};
+
+/** 403 识别：宿主可能把 AccessDenied 包成 200 + code 500 的报文（服务配置中心实测过）。 */
+const isPermissionDenied = (error: unknown): boolean => {
+  const e = error as { httpStatus?: number; message?: string } | null;
+  if (e?.httpStatus === 403) {
+    return true;
+  }
+  return /access is denied|无权限|没有权限|禁止访问|forbidden/i.test(String(e?.message ?? ''));
+};
+
+const isFeatureDisabled = (error: unknown): boolean =>
+  (error as { httpStatus?: number } | null)?.httpStatus === 404;
+
+const errorText = (error: unknown, fallback: string): string =>
+  (error instanceof ApiError ? error.message : null) ?? fallback;
+
+/** 审计行的「来源」：transport 优先，缺了按 origin 回退推断（如实标注推断结果）。 */
+const callSource = (call: McpCallRow): string => {
+  if (call.transport) {
+    return call.transport;
+  }
+  if (call.origin) {
+    return 'browser';
+  }
+  return 'http';
+};
+
+const keyStatus = (key: McpKeyRecord): { label: string; tone: 'success' | 'warning' | 'neutral' } => {
+  if (key.revoked || key.enabled === false) {
+    return { label: '已撤销', tone: 'neutral' };
+  }
+  if (key.expired) {
+    return { label: '已过期', tone: 'warning' };
+  }
+  return { label: '启用', tone: 'success' };
+};
+
+const AUDIT_ACTION_LABEL: Record<string, string> = {
+  create: '签发',
+  update: '修改',
+  rotate: '轮换',
+  revoke: '撤销',
+};
+
+export default function McpAccessPage() {
+  const canView = useAuthStore((state) => state.permissions.includes(VIEW_PERMISSION));
+  // 权限串裁决按钮可见性：没权限就不渲染，而不是让人点了再吃 403。
+  // 三枚分开（overview / issue / revoke / audit）：能看台账 ≠ 能签发 ≠ 能撤销。
+  const canIssue = useAuthStore((state) => state.permissions.includes(ISSUE_PERMISSION));
+  const canRevoke = useAuthStore((state) => state.permissions.includes(REVOKE_PERMISSION));
+  const canAudit = useAuthStore((state) => state.permissions.includes(AUDIT_PERMISSION));
+  const sessionExpired = useAuthStore((state) => state.sessionExpired);
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
+  const token = useAuthStore((state) => state.token);
+
+  const [messageApi, messageHolder] = message.useMessage();
+
+  const [activeTab, setActiveTab] = useState<WorkbenchKey>('overview');
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  /**
+   * 部署上下文路径：console 静态资源挂在 `<contextPath>/infrastructure-console/` 下。
+   * MCP 路径则读 overview 的真实配置值；quotehub 同时接入多个 MCP starter 时，路径是
+   * `/infra-mcp`，不能从 context path 猜成 `/mcp`。
+   */
+  const contextPath = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return '';
+    }
+    const match = /\/infrastructure-console(?=\/|$)/.exec(window.location.pathname);
+    if (match) {
+      return match.index > 0 ? window.location.pathname.slice(0, match.index) : '';
+    }
+    return '';
+  }, []);
+
+  // ── 总览（overview）：四态分离 ────────────────────────────────────────────
+  const [overview, setOverview] = useState<McpOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [overviewFailed, setOverviewFailed] = useState<string | null>(null);
+  const [overviewDenied, setOverviewDenied] = useState(false);
+  const [overviewDisabled, setOverviewDisabled] = useState(false);
+
+  const endpointUrl = useMemo(() => {
+    const origin = typeof window === 'undefined' ? '' : window.location.origin;
+    const configuredPath = overview?.endpoint || '/mcp';
+    const endpointPath = configuredPath.startsWith('/') ? configuredPath : `/${configuredPath}`;
+    return `${origin}${contextPath}${endpointPath}`;
+  }, [contextPath, overview?.endpoint]);
+
+  // ── 密钥台账：自己的四态（overview 成功、keys 失败是可能的：两枚权限串不同） ──
+  const [keys, setKeys] = useState<McpKeyRecord[]>([]);
+  const [caller, setCaller] = useState<McpCaller | null>(null);
+  const [limits, setLimits] = useState<McpKeyLimits>({});
+  const [availableTools, setAvailableTools] = useState<Array<{ name: string; readOnly: boolean; actions: string[] }>>([]);
+  const [auditRetentionDays, setAuditRetentionDays] = useState(30);
+  const [keysLoading, setKeysLoading] = useState(true);
+  const [keysFailed, setKeysFailed] = useState<string | null>(null);
+  const [keysDenied, setKeysDenied] = useState(false);
+  const [keysDisabled, setKeysDisabled] = useState(false);
+
+  // ── 调用审计 ────────────────────────────────────────────────────────────
+  const [calls, setCalls] = useState<McpCallRow[]>([]);
+  const [callsLoading, setCallsLoading] = useState(false);
+  const [callsFailed, setCallsFailed] = useState<string | null>(null);
+  const [callsSource, setCallsSource] = useState<string>('unlabeled');
+  const [callsRetentionDays, setCallsRetentionDays] = useState(30);
+  const [liveEnabled, setLiveEnabled] = useState(false);
+  const [expandedCall, setExpandedCall] = useState<string | null>(null);
+
+  // ── 工具目录 ────────────────────────────────────────────────────────────
+  const [toolView, setToolView] = useState<'group' | 'detail'>('group');
+  const [toolKeyword, setToolKeyword] = useState('');
+  const [toolFilter, setToolFilter] = useState<'all' | 'readonly' | 'write'>('all');
+  const [selectedTool, setSelectedTool] = useState<string | null>(null);
+
+  // ── 客户端接入 ──────────────────────────────────────────────────────────
+  const [clientKeyword, setClientKeyword] = useState('');
+  const [selectedClient, setSelectedClient] = useState<string>('cursor');
+  const [clientSurface, setClientSurface] = useState<'compact' | 'full'>('compact');
+  const [copiedClientConfig, setCopiedClientConfig] = useState(false);
+  const [onboardingSecret, setOnboardingSecret] = useState<string>('');
+
+  // ── 密钥：筛选 + 表单 + Inspector ────────────────────────────────────────
+  const [keyKeyword, setKeyKeyword] = useState('');
+  const [keyStatusFilter, setKeyStatusFilter] = useState<'all' | 'active' | 'revoked'>('all');
+  const [keySort, setKeySort] = useState<'created' | 'lastUsed' | 'today' | 'name'>('created');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<KeyDraft>(EMPTY_DRAFT);
+  const [submitting, setSubmitting] = useState(false);
+  const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<'summary' | 'scope' | 'calls' | 'log'>('summary');
+
+  // ── 一次性明文弹窗（三铁律见 JSX） ────────────────────────────────────────
+  const [secretModal, setSecretModal] = useState<{ key: McpKeyRecord; secret: string; rotated: boolean } | null>(null);
+  const [secretConfigOpen, setSecretConfigOpen] = useState(false);
+  const secretRef = useRef<HTMLElement | null>(null);
+
+  // ── 体检 ────────────────────────────────────────────────────────────────
+  const [doctorRunning, setDoctorRunning] = useState(false);
+  const [doctorReport, setDoctorReport] = useState<string | null>(null);
+
+  // ─────────────────────────── 数据加载 ───────────────────────────────────
+
+  const loadOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    setOverviewFailed(null);
+    setOverviewDenied(false);
+    setOverviewDisabled(false);
+    try {
+      setOverview(await getMcpOverview());
+    } catch (error) {
+      // 失败绝不落成空面板：空面板会被读成「没有工具 / 没有 key」
+      setOverview(null);
+      setOverviewFailed(errorText(error, '接口未返回可解析的 MCP 配置'));
+      setOverviewDenied(isPermissionDenied(error));
+      setOverviewDisabled(isFeatureDisabled(error));
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, []);
+
+  const loadKeys = useCallback(async () => {
+    setKeysLoading(true);
+    setKeysFailed(null);
+    setKeysDenied(false);
+    setKeysDisabled(false);
+    try {
+      const envelope = await listMcpKeys();
+      setKeys(envelope.keys);
+      setCaller(envelope.caller);
+      setLimits(envelope.limits);
+      setAvailableTools(envelope.availableTools);
+      setAuditRetentionDays(envelope.auditRetentionDays);
+      setSelectedKeyId((current) => (current && envelope.keys.some((k) => k.id === current)
+        ? current
+        : envelope.keys[0]?.id ?? null));
+    } catch (error) {
+      setKeys([]);
+      setKeysFailed(errorText(error, '密钥台账未加载'));
+      setKeysDenied(isPermissionDenied(error));
+      setKeysDisabled(isFeatureDisabled(error));
+    } finally {
+      setKeysLoading(false);
+    }
+  }, []);
+
+  const loadCalls = useCallback(async (keyId?: string) => {
+    setCallsLoading(true);
+    setCallsFailed(null);
+    try {
+      const envelope = await listMcpKeyCalls({ ...(keyId ? { keyId } : {}), limit: 500 });
+      setCalls(envelope.calls);
+      setCallsSource(envelope.source);
+      setCallsRetentionDays(envelope.retentionDays);
+    } catch (error) {
+      setCalls([]);
+      setCallsFailed(errorText(error, '调用留档未加载'));
+    } finally {
+      setCallsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!canView) {
+      return;
+    }
+    void loadOverview();
+    void loadKeys();
+  }, [canView, loadOverview, loadKeys]);
+
+  // 审计面按需拉：进入 05 或 Inspector 的「调用」时才发一次请求。
+  useEffect(() => {
+    if (!canView) {
+      return;
+    }
+    if (activeTab === 'audit' || (activeTab === 'keys' && inspectorTab === 'calls')) {
+      void loadCalls();
+    }
+  }, [canView, activeTab, inspectorTab, loadCalls]);
+
+  // 实时开关：10s 轮询。放在 effect 里而不是组件体，避免每次渲染重建定时器。
+  useEffect(() => {
+    if (!liveEnabled || activeTab !== 'audit' || !canView) {
+      return;
+    }
+    const timer = window.setInterval(() => void loadCalls(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [liveEnabled, activeTab, canView, loadCalls]);
+
+  // ─────────────────────────── 复制 / 下载 ─────────────────────────────────
+
+  const copyText = useCallback(async (value: string, label: string): Promise<boolean> => {
+    try {
+      const confidence = await writeClipboardText(value);
+      messageApi.success(confidence === 'verified'
+        ? `${label}已复制`
+        : `${label}已复制（若非安全上下文，粘贴为空时请再点一次）`);
+      return true;
+    } catch {
+      // 自动复制被拒：落全站手动复制抽屉（已全选 + Ctrl+C 指引），不再弹一条转瞬即逝的失败
+      await copyWithManualFallback(value, label);
+      return false;
+    }
+  }, [messageApi]);
+
+  /** 明文全选：复制失败时的确定性逃生——用户直接 Ctrl+C。 */
+  const selectSecretText = useCallback(() => {
+    const node = secretRef.current;
+    if (!node) {
+      return;
+    }
+    const selection = window.getSelection();
+    if (!selection) {
+      return;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }, []);
+
+  const copySecret = useCallback(async (secret: string) => {
+    try {
+      await writeClipboardText(secret);
+      messageApi.success('完整 key 已复制——它只在这个窗口里出现，请存进密码管理器');
+    } catch {
+      // 铁律二：复制失败必须全选并明确提示 Ctrl+C，而不是只说一句「复制失败」
+      selectSecretText();
+      messageApi.warning('复制被浏览器拒绝：已为你全选完整 key，请按 Ctrl+C（Mac 为 ⌘C）');
+    }
+  }, [messageApi, selectSecretText]);
+
+  const downloadEnv = useCallback((key: McpKeyRecord, secret: string) => {
+    const env = [
+      `# ${key.name} · 角色 ${key.role} · 前缀 ${key.prefix}`,
+      `INFRA_MCP_URL=${endpointUrl}`,
+      `INFRA_MCP_TOKEN=${secret}`,
+      '',
+    ].join('\n');
+    downloadText(`mcp-${key.name || key.id}.env`, env, 'text/plain;charset=utf-8');
+  }, [endpointUrl]);
+
+  // ─────────────────────────── 派生数据 ───────────────────────────────────
+
+  const tools: McpToolRow[] = useMemo(() => overview?.tools ?? [], [overview]);
+
+  const writeActionCount = useMemo(
+    () => tools.reduce((sum, tool) => sum + tool.actionPolicy.filter((p) => p.write).length, 0),
+    [tools],
+  );
+  const actionCount = useMemo(
+    () => tools.reduce((sum, tool) => sum + tool.actionPolicy.length, 0),
+    [tools],
+  );
+
+  const filteredTools = useMemo(() => {
+    const kw = toolKeyword.trim().toLowerCase();
+    return tools
+      .filter((tool) => {
+        if (toolFilter === 'readonly') {
+          return tool.readOnly;
+        }
+        if (toolFilter === 'write') {
+          return tool.actionPolicy.some((p) => p.write);
+        }
+        return true;
+      })
+      .filter((tool) => {
+        if (!kw) {
+          return true;
+        }
+        return tool.name.toLowerCase().includes(kw)
+          || tool.actionPolicy.some((p) => p.action.toLowerCase().includes(kw));
+      });
+  }, [tools, toolKeyword, toolFilter]);
+
+  const activeTool = useMemo(
+    () => tools.find((tool) => tool.name === selectedTool) ?? filteredTools[0] ?? null,
+    [tools, selectedTool, filteredTools],
+  );
+
+  const usageSeries = useMemo(() => {
+    const acc: Record<string, number> = {};
+    keys.forEach((key) => {
+      Object.entries(key.dailyCounts ?? {}).forEach(([day, count]) => {
+        acc[day] = (acc[day] ?? 0) + Number(count ?? 0);
+      });
+    });
+    return lastSevenUtcDays().map((day) => ({ day, count: acc[day] ?? 0 }));
+  }, [keys]);
+  const usageTotal = usageSeries.reduce((sum, item) => sum + item.count, 0);
+  const usagePeak = usageSeries.reduce((max, item) => Math.max(max, item.count), 0);
+
+  const filteredKeys = useMemo(() => {
+    const kw = keyKeyword.trim().toLowerCase();
+    const rows = keys.filter((key) => {
+      if (keyStatusFilter === 'active') {
+        return key.enabled && !key.revoked && !key.expired;
+      }
+      if (keyStatusFilter === 'revoked') {
+        return key.revoked || !key.enabled;
+      }
+      return true;
+    }).filter((key) => !kw
+      || key.name.toLowerCase().includes(kw)
+      || key.prefix.toLowerCase().includes(kw)
+      || key.owner.toLowerCase().includes(kw));
+    const sorted = [...rows];
+    sorted.sort((left, right) => {
+      if (keySort === 'name') {
+        return left.name.localeCompare(right.name);
+      }
+      if (keySort === 'today') {
+        return (right.todayCount ?? 0) - (left.todayCount ?? 0);
+      }
+      if (keySort === 'lastUsed') {
+        return (right.lastUsedAt ?? 0) - (left.lastUsedAt ?? 0);
+      }
+      return (right.createdAt ?? 0) - (left.createdAt ?? 0);
+    });
+    return sorted;
+  }, [keys, keyKeyword, keyStatusFilter, keySort]);
+
+  const activeKey = useMemo(
+    () => keys.find((key) => key.id === selectedKeyId) ?? null,
+    [keys, selectedKeyId],
+  );
+
+  const activeCap: McpRoleCap | null = useMemo(() => {
+    const role = draft.role || caller?.role || 'OPERATOR';
+    return limits.roleCaps?.[role] ?? null;
+  }, [draft.role, caller, limits]);
+
+  const kpi = useMemo(() => {
+    const active = keys.filter((k) => k.enabled && !k.revoked && !k.expired);
+    const today = keys.reduce((sum, key) => sum + (key.todayCount ?? 0), 0);
+    const month = keys.reduce((sum, key) => sum + (key.monthCount ?? 0), 0);
+    const nearLimit = keys.filter((key) => asPercent(key.todayCount ?? 0, key.dailyQuota) >= 80
+      || asPercent(key.monthCount ?? 0, key.monthlyQuota) >= 80).length;
+    return { total: keys.length, active: active.length, today, month, nearLimit };
+  }, [keys]);
+
+  const healthSteps = useMemo(() => ([
+    {
+      no: '01',
+      label: '端点可发现',
+      done: Boolean(overview?.enabled),
+      hint: overview?.enabled ? `${overview?.transport ?? 'streamable-http'} · ${overview?.protocolVersion ?? '—'}` : '宿主未开启 MCP 端点',
+      action: '看总览',
+      tab: 'overview' as WorkbenchKey,
+    },
+    {
+      no: '02',
+      label: '凭证已签发',
+      done: keys.length > 0,
+      hint: keys.length ? `台账 ${keys.length} 把` : '台账为空：任何请求都会 401（fail-closed）',
+      action: canIssue ? '签发密钥' : '看密钥',
+      tab: 'keys' as WorkbenchKey,
+    },
+    {
+      no: '03',
+      label: '客户端配置已复制',
+      done: copiedClientConfig,
+      hint: copiedClientConfig ? '已复制，粘到客户端后重启它' : '去 03 选一个客户端复制配置',
+      action: '客户端接入',
+      tab: 'clients' as WorkbenchKey,
+    },
+    {
+      no: '04',
+      label: '首次调用有留档',
+      done: calls.length > 0,
+      hint: calls.length ? `最近 ${calls.length} 条` : '还没有调用留档（P2 之前只有预览）',
+      action: '调用审计',
+      tab: 'audit' as WorkbenchKey,
+    },
+  ]), [overview, keys.length, copiedClientConfig, calls.length, canIssue]);
+
+  const readyCount = healthSteps.filter((step) => step.done).length;
+
+  const signalNodes: SignalNode[] = useMemo(() => ([
+    {
+      key: 'client',
+      label: '客户端',
+      main: `${CLIENTS.filter((c) => c.snippet !== 'none').length} 家可选`,
+      sub: CLIENTS.find((c) => c.id === selectedClient)?.name ?? '未选择',
+      tab: 'clients',
+    },
+    {
+      key: 'transport',
+      label: '传输',
+      main: 'Streamable HTTP',
+      sub: `surface=${clientSurface}`,
+      tab: 'overview',
+    },
+    {
+      key: 'auth',
+      label: '身份',
+      main: keys[0]?.prefix ?? '未签发',
+      sub: keys.length ? `${keys.length} 把 key · 当前 ${caller?.username ?? '—'}` : '还没有任何 key',
+      tab: 'keys',
+    },
+    {
+      key: 'scope',
+      label: '范围',
+      main: activeKey ? `${activeKey.allowedTools.length || tools.length} 工具 · ${activeKey.permissions.length} 权限` : `${tools.length} 工具 · ${actionCount} 动作`,
+      sub: activeKey ? `该 key 的实际范围（${activeKey.role}）` : '全局工具面（未选 key）',
+      tab: 'tools',
+    },
+    {
+      key: 'audit',
+      label: '留档',
+      main: `${calls.length} 条`,
+      sub: `保留 ${callsRetentionDays} 天 · ${callsSource === 'key-recent-calls' ? '预览口径' : '持久化'}`,
+      tab: 'audit',
+    },
+  ]), [selectedClient, clientSurface, keys, caller, activeKey, tools.length, actionCount, calls.length, callsRetentionDays, callsSource]);
+
+  const filteredClients = useMemo(() => {
+    const kw = clientKeyword.trim().toLowerCase();
+    return CLIENTS.filter((client) => !kw
+      || client.name.toLowerCase().includes(kw)
+      || client.kind.toLowerCase().includes(kw));
+  }, [clientKeyword]);
+
+  const client = CLIENTS.find((item) => item.id === selectedClient) ?? CLIENTS[0];
+
+  /** 客户端配置：本 starter 当前提供 Streamable HTTP；旧式 /sse 订阅端点没有实现，因此不显示假选项。 */
+  const clientConfig = useMemo(() => {
+    const url = endpointUrl;
+    const secret = onboardingSecret || '<YOUR_MCP_TOKEN>';
+    if (client.snippet === 'toml') {
+      return [
+        '[mcp_servers.infrastructure]',
+        'command = "node"',
+        'args = ["mcp/infra-mcp-stdio.mjs"]',
+        '',
+        '[mcp_servers.infrastructure.env]',
+        `INFRA_MCP_URL = "${url}"`,
+        `INFRA_MCP_TOKEN = "${secret}"`,
+      ].join('\n');
+    }
+    if (client.snippet === 'yaml') {
+      return [
+        'plugins:',
+        '  - id: infrastructure-mcp',
+        '    name: "@deepseek-ai/dsh-mcp-client"',
+        '    config:',
+        '      transport: streamable-http',
+        `      url: "${url}"`,
+        '      headers:',
+        `        Authorization: "Bearer ${secret}"`,
+      ].join('\n');
+    }
+    if (client.snippet === 'command') {
+      return client.id === 'stdio-bridge'
+        ? [
+          'node mcp/infra-mcp-stdio.mjs',
+          `# 环境变量：INFRA_MCP_URL=${url}  INFRA_MCP_TOKEN=${secret}`,
+        ].join('\n')
+        : [
+          `node mcp/infra-mcp-cli.mjs probe --url ${url} --token ${secret}`,
+          `node mcp/infra-mcp-cli.mjs install --client ${client.id} --print`,
+        ].join('\n');
+    }
+    if (client.snippet === 'none') {
+      return '（这一项不产出接入片段——它是边界说明块，不是客户端）';
+    }
+    const compactUrl = clientSurface === 'compact' ? `${url}?surface=compact` : url;
+    return JSON.stringify({
+      mcpServers: {
+        infrastructure: {
+          type: 'http',
+          url: compactUrl,
+          headers: { Authorization: `Bearer ${secret}` },
+        },
+      },
+    }, null, 2);
+  }, [client, clientSurface, endpointUrl, onboardingSecret]);
+
+  const detectCommand = useMemo(
+    () => `node mcp/infra-mcp-cli.mjs probe --url ${endpointUrl} --token <YOUR_MCP_TOKEN> --json`,
+    [endpointUrl],
+  );
+
+  const verifyCommands = useMemo(() => ([
+    {
+      label: 'curl',
+      code: `curl -s -H "Authorization: Bearer $INFRA_MCP_TOKEN" -H "Accept: application/json, text/event-stream" ${endpointUrl}`,
+    },
+    {
+      label: 'probe',
+      code: `node mcp/infra-mcp-cli.mjs probe --url ${endpointUrl} --token $INFRA_MCP_TOKEN --json`,
+    },
+    {
+      label: 'stdio',
+      code: `INFRA_MCP_URL=${endpointUrl} INFRA_MCP_TOKEN=$INFRA_MCP_TOKEN node mcp/infra-mcp-stdio.mjs`,
+    },
+  ]), [endpointUrl]);
+
+  // ─────────────────────────── 动作 ───────────────────────────────────────
+
+  const openIssueForm = useCallback(() => {
+    setEditingId(null);
+    setDraft({
+      ...EMPTY_DRAFT,
+      // 默认把全部工具勾上：白名单为空在后端等于「全部工具」，但面板显式勾选更能被读懂
+      allowedTools: tools.map((tool) => tool.name),
+      role: caller?.role ?? '',
+    });
+    setFormOpen(true);
+  }, [tools, caller]);
+
+  const openEditForm = useCallback((key: McpKeyRecord) => {
+    // 台账只有绝对到期时间，没有「剩余天数」；编辑表单要的是天数，所以这里换算。
+    // 不换算成 0（0 在语义上是「永不过期」）：那会让一把 30 天后到期的 key
+    // 在编辑保存后变成永不过期，是一次静默的权限放大。
+    const remainingDays = key.expiresAt
+      ? Math.max(1, Math.ceil((key.expiresAt - Date.now()) / 86_400_000))
+      : 0;
+    setEditingId(key.id);
+    setDraft({
+      name: key.name,
+      owner: key.owner,
+      role: key.role,
+      allowedTools: key.allowedTools ?? [],
+      permissions: key.permissions ?? [],
+      requestsPerMinute: key.requestsPerMinute,
+      dailyQuota: key.dailyQuota,
+      monthlyQuota: key.monthlyQuota,
+      expiresInDays: remainingDays,
+    });
+    setFormOpen(true);
+  }, []);
+
+  const submitDraft = useCallback(async () => {
+    if (!draft.name.trim() || draft.allowedTools.length === 0) {
+      return;
+    }
+    setSubmitting(true);
+    const spec: McpKeySpecInput = {
+      name: draft.name.trim(),
+      ...(draft.owner.trim() && caller?.canManageAll ? { owner: draft.owner.trim() } : {}),
+      ...(draft.role ? { role: draft.role } : {}),
+      allowedTools: draft.allowedTools,
+      permissions: draft.permissions,
+      requestsPerMinute: draft.requestsPerMinute,
+      dailyQuota: draft.dailyQuota,
+      monthlyQuota: draft.monthlyQuota,
+      expiresInDays: draft.expiresInDays,
+    };
+    try {
+      if (editingId) {
+        await updateMcpKey(editingId, spec);
+        messageApi.success('已保存修改（id、哈希与用量都保留）');
+        setFormOpen(false);
+        await loadKeys();
+      } else {
+        const issued = await issueMcpKey(spec);
+        // 一次性明文：只在这里给一次，之后只能「复制 key」取回（走密文回显）
+        setSecretModal({ key: issued.key, secret: issued.secret, rotated: false });
+        setFormOpen(false);
+        await loadKeys();
+      }
+    } catch (error) {
+      messageApi.error(errorText(error, '签发/保存失败'));
+    } finally {
+      setSubmitting(false);
+    }
+  }, [draft, caller, editingId, messageApi, loadKeys]);
+
+  const runRotate = useCallback((key: McpKeyRecord) => {
+    Modal.confirm({
+      title: `轮换「${key.name}」？`,
+      content: '旧明文立即失效。所有已配置这个 key 的客户端都要换成新明文——这通常意味着要改一圈配置。',
+      okText: '轮换',
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          const issued = await rotateMcpKey(key.id);
+          setSecretModal({ key: issued.key, secret: issued.secret, rotated: true });
+          await loadKeys();
+        } catch (error) {
+          messageApi.error(errorText(error, '轮换失败'));
+        }
+      },
+    });
+  }, [messageApi, loadKeys]);
+
+  const runRevoke = useCallback((key: McpKeyRecord) => {
+    Modal.confirm({
+      title: `撤销「${key.name}」？`,
+      content: '撤销不可逆：这把 key 立即失效且无法恢复，只能重新签发一把。',
+      okText: '撤销',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await revokeMcpKey(key.id);
+          messageApi.success('已撤销');
+          await loadKeys();
+        } catch (error) {
+          messageApi.error(errorText(error, '撤销失败'));
+        }
+      },
+    });
+  }, [messageApi, loadKeys]);
+
+  /**
+   * 复制 key：先走 `GET /{id}/secret`（密文回显，owner/ADMIN 才有），失败时给可照做的原因。
+   *
+   * <p>为什么不直接用签发时的明文：那块内存早已释放，而「复制 key」是高频动作，
+   * 只能靠轮换取回的话，用户每复制一次就要改一圈客户端。
+   */
+  const copyKeySecret = useCallback(async (key: McpKeyRecord) => {
+    try {
+      const secret = await revealMcpKeySecret(key.id);
+      setOnboardingSecret(secret);
+      await copyText(secret, `「${key.name}」的完整 key`);
+    } catch (error) {
+      messageApi.error(errorText(error, '无法取回明文：该 key 没有可回显的密文，请轮换一次'));
+    }
+  }, [copyText, messageApi]);
+
+  const runDoctor = useCallback(async () => {
+    setDoctorRunning(true);
+    const startedAt = Date.now();
+    try {
+      const [nextOverview, envelope] = await Promise.all([getMcpOverview(), listMcpKeys()]);
+      setOverview(nextOverview);
+      setKeys(envelope.keys);
+      setCaller(envelope.caller);
+      setLimits(envelope.limits);
+      setAvailableTools(envelope.availableTools);
+      setAuditRetentionDays(envelope.auditRetentionDays);
+      setDoctorReport(JSON.stringify({
+        checkedAt: new Date().toISOString(),
+        elapsedMs: Date.now() - startedAt,
+        endpoint: nextOverview.endpoint,
+        transport: nextOverview.transport,
+        protocolVersion: nextOverview.protocolVersion,
+        serverName: nextOverview.serverName,
+        serverVersion: nextOverview.serverVersion,
+        enabled: nextOverview.enabled,
+        tools: nextOverview.tools.length,
+        actions: nextOverview.tools.reduce((sum, tool) => sum + tool.actionPolicy.length, 0),
+        keys: envelope.keys.length,
+        productionWrite: nextOverview.productionWrite,
+      }, null, 2));
+      messageApi.success('体检通过：端点可发现、凭证可读');
+    } catch (error) {
+      setDoctorReport(JSON.stringify({
+        checkedAt: new Date().toISOString(),
+        elapsedMs: Date.now() - startedAt,
+        failed: true,
+        message: errorText(error, '体检失败'),
+      }, null, 2));
+      messageApi.error(errorText(error, '体检失败'));
+    } finally {
+      setDoctorRunning(false);
+    }
+  }, [messageApi]);
+
+  // ─────────────────────────── 键盘切换 ───────────────────────────────────
+
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const index = WORKBENCHES.findIndex((item) => item.key === activeTab);
+    if (index < 0) {
+      return;
+    }
+    let next = index;
+    if (event.key === 'ArrowRight') {
+      next = (index + 1) % WORKBENCHES.length;
+    } else if (event.key === 'ArrowLeft') {
+      next = (index - 1 + WORKBENCHES.length) % WORKBENCHES.length;
+    } else if (event.key === 'Home') {
+      next = 0;
+    } else if (event.key === 'End') {
+      next = WORKBENCHES.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    setActiveTab(WORKBENCHES[next].key);
+    tabRefs.current[next]?.focus();
+  };
+
+  // ─────────────────────────── 四态早退 ───────────────────────────────────
+
+  if (!token) {
+    return (
+      <div className="mcp-tools-page page-panel">
+        <Result
+          status="warning"
+          title="未建立控制台会话"
+          subTitle="请从门户「基础设施控制台」入口进入；直接打开本页不带会话凭据。"
+          extra={<Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>重新加载</Button>}
+        />
+      </div>
+    );
+  }
+
+  if (!permissionsLoaded && !sessionExpired) {
+    return (
+      <div className="mcp-tools-page page-panel">
+        <div className="infra-state-loading" aria-busy="true">
+          <Skeleton active title={false} paragraph={{ rows: 8 }} />
+        </div>
+      </div>
+    );
+  }
+
+  if (!canView) {
+    return (
+      <div className="mcp-tools-page page-panel">
+        {permissionsFailed || sessionExpired ? (
+          <Result
+            status="warning"
+            title="会话或权限状态不可用"
+            subTitle={sessionExpired
+              ? '门户会话已失效，请回到门户重新进入本控制台'
+              : '权限集未成功加载（网络或服务异常）。这不代表缺少授权——刷新重试即可。'}
+            extra={<Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>重新加载</Button>}
+          />
+        ) : (
+          <Result
+            status="403"
+            title="无 MCP 接入查看权限"
+            subTitle="MCP 接入属于接入配置面，需要 infra:mcp:overview 权限；签发/撤销另有独立权限串"
+          />
+        )}
+      </div>
+    );
+  }
+
+  // ─────────────────────────── 渲染：01 接入总览 ────────────────────────────
+
+  const renderOverview = () => {
+    const surfaces = [
+      {
+        name: '服务端 HTTP',
+        entry: `POST ${endpointUrl}（streamable-http）`,
+        identity: 'Authorization: Bearer <key>（SHA-256 命中即认证）',
+        ledger: `IP · UA · HTTP · requestId；保留 ${auditRetentionDays} 天`,
+        fit: '通用客户端与远程 Agent 的正路',
+      },
+      {
+        name: 'stdio 桥',
+        entry: 'node mcp/infra-mcp-stdio.mjs',
+        identity: 'ESQ_MCP_URL + ESQ_MCP_TOKEN（stdio→HTTP 桥）',
+        ledger: '桥自身不落账，服务端按 HTTP 调用记',
+        fit: '只支持 stdio 的客户端（桌面版多数）',
+      },
+      {
+        name: '本地 Node CLI',
+        entry: 'node mcp/infra-mcp-cli.mjs probe|install',
+        identity: '命令行 --token / 环境变量',
+        ledger: '按本机调用记账；无浏览器 origin',
+        fit: '排障与非交互脚本',
+      },
+    ];
+    return (
+      <div className="mcp-stage-body">
+        <div className="mcp-split">
+          <section className="mcp-card" aria-label="三接入面矩阵">
+            <div className="mcp-card-head">
+              <span className="mcp-eyebrow">SURFACES</span>
+              <span className="mcp-card-title">三种接入面，一套权限</span>
+              <span className="mcp-card-note">
+                CONTRACT {overview?.protocolVersion ?? '—'}
+              </span>
+            </div>
+            <div className="mcp-table" role="table" aria-label="三接入面矩阵">
+              <div className="mcp-table-row is-head" role="row">
+                <span role="columnheader">接入面</span>
+                <span role="columnheader">入口</span>
+                <span role="columnheader">身份</span>
+                <span role="columnheader">调用留档</span>
+                <span role="columnheader">适用与边界</span>
+              </div>
+              {surfaces.map((surface) => (
+                <div className="mcp-table-row" role="row" key={surface.name}>
+                  <span className="mcp-cell-strong" role="cell">{surface.name}</span>
+                  <span className="mcp-cell-mono" role="cell">{surface.entry}</span>
+                  <span role="cell">{surface.identity}</span>
+                  <span role="cell">{surface.ledger}</span>
+                  <span role="cell">{surface.fit}</span>
+                </div>
+              ))}
+            </div>
+            {/* 生产写禁令在总览里必须可见：读者先知道边界，再去签发 */}
+            <p className="mcp-note">
+              <span className="mcp-flag is-blocked">{PRODUCTION_WRITE_LABEL}</span>
+              {' '}是硬策略，不是配置项：三种接入面共用同一条拦截链，
+              任何 <code>prod</code> / <code>prd</code> / <code>intl-prd</code> 别名一律拦下，
+              连接刷新的 <code>environments</code> 留空（＝全环境）同样拒绝。
+            </p>
+            {overview && !overview.enabled ? (
+              <Alert
+                type="warning"
+                showIcon
+                className="mcp-inline-alert"
+                title="MCP 端点未启用"
+                description={(
+                  <span>
+                    当前部署没有开启 MCP（<code>infrastructure.mcp.enabled=false</code>）。
+                    下面是配置面现状，不是可调用的工具：没有任何客户端能连进来。
+                  </span>
+                )}
+              />
+            ) : null}
+          </section>
+
+          <aside className="mcp-card" aria-label="连接体检">
+            <div className="mcp-card-head">
+              <span className="mcp-eyebrow">DOCTOR</span>
+              <span className="mcp-card-title">连接体检</span>
+              <span className="mcp-card-note">{readyCount}/4</span>
+            </div>
+            <div className="mcp-doctor-readouts">
+              <div className="mcp-doctor-readout">
+                <span className="mcp-doctor-value">{overview?.protocolVersion ?? '—'}</span>
+                <span className="mcp-doctor-label">协议</span>
+              </div>
+              <div className="mcp-doctor-readout">
+                <span className="mcp-doctor-value">{tools.length}</span>
+                <span className="mcp-doctor-label">工具</span>
+              </div>
+              <div className="mcp-doctor-readout">
+                <span className="mcp-doctor-value">{overview?.resources?.length ?? '—'}</span>
+                <span className="mcp-doctor-label">资源</span>
+              </div>
+              <div className="mcp-doctor-readout">
+                <span className="mcp-doctor-value">{overview?.prompts?.length ?? '—'}</span>
+                <span className="mcp-doctor-label">提示词</span>
+              </div>
+            </div>
+            <p className="mcp-note mcp-note-tight">
+              资源/提示词一栏来自 overview；当前后端还没在 overview 暴露（P3 协议面补齐后自动有值），
+              所以显示「—」而不是 0——「没暴露」与「没有」是两件事。
+            </p>
+            <ol className="mcp-steps">
+              {healthSteps.map((step) => (
+                <li key={step.no} className={`mcp-step${step.done ? ' is-done' : ''}`}>
+                  <span className="mcp-step-no">{step.no}</span>
+                  <span className="mcp-step-main">
+                    <span className="mcp-step-label">{step.label}</span>
+                    <span className="mcp-step-hint">{step.hint}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="mcp-link-button"
+                    onClick={() => setActiveTab(step.tab)}
+                  >
+                    {step.action}
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <div className="mcp-actions-row">
+              <Button size="small" loading={doctorRunning} onClick={() => void runDoctor()}>
+                运行体检
+              </Button>
+              <Button size="small" disabled={!doctorReport} onClick={() => doctorReport && void copyText(doctorReport, '体检报告')}>
+                复制报告
+              </Button>
+            </div>
+          </aside>
+        </div>
+
+        <section className="mcp-card" aria-label="协议基线">
+          <details className="mcp-details">
+            <summary className="mcp-details-summary">
+              协议基线：{overview?.protocolVersion ?? '—'}（兼容 2025-06-18 / 2025-03-26 / 2024-11-05）
+            </summary>
+            <div className="mcp-details-body">
+              <p>
+                <strong>版本协商</strong>：客户端 <code>initialize</code> 声明的版本若在支持列表内，
+                服务端<b>原样回显</b>；未知版本一律回落到实现基线
+                <code> 2024-11-05 </code>——回落到自己真的实现的那版，是唯一能确定行为的选择。
+              </p>
+              <p>
+                <strong>传输</strong>：Streamable HTTP（<code>POST {endpointUrl}</code>）；旧式 SSE 订阅端点没有实现。
+                <code>?surface=compact</code> 只影响发现面（收窄到 action 组），不影响权限裁决。
+              </p>
+              <p>
+                <strong>本仓边界</strong>：不提供 MCP Apps（<code>ui://</code>）HTML 资源；
+                不提供浏览器内裸凭据直连——写能力一律经服务端，页面里没有可被拿走的连接密码。
+              </p>
+            </div>
+          </details>
+        </section>
+
+        <section className="mcp-card" aria-label="30 秒验证命令">
+          <div className="mcp-card-head">
+            <span className="mcp-eyebrow">30 SECONDS</span>
+            <span className="mcp-card-title">三条命令验证端点</span>
+          </div>
+          <div className="mcp-command-list">
+            {verifyCommands.map((command) => (
+              <div className="mcp-command-row" key={command.label}>
+                <span className="mcp-command-label">{command.label}</span>
+                <code className="mcp-command-code">{command.code}</code>
+                <button type="button" className="mcp-link-button" onClick={() => void copyText(command.code, command.label)}>
+                  复制
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    );
+  };
+
+  // ─────────────────────────── 渲染：02 工具目录 ────────────────────────────
+
+  const renderTools = () => (
+    <div className="mcp-stage-body">
+      <div className="mcp-split mcp-split-tools">
+        <section className="mcp-card" aria-label="工具清单">
+          <div className="mcp-card-head">
+            <span className="mcp-eyebrow">LIST</span>
+            <span className="mcp-card-title">
+              工具清单（{tools.length} 组 · {actionCount} 动作）
+            </span>
+          </div>
+          <div className="mcp-segmented" role="group" aria-label="工具视图">
+            <button
+              type="button"
+              className={`mcp-segment${toolView === 'group' ? ' is-active' : ''}`}
+              aria-pressed={toolView === 'group'}
+              onClick={() => setToolView('group')}
+            >
+              分组视图（{tools.length}）
+            </button>
+            <button
+              type="button"
+              className={`mcp-segment${toolView === 'detail' ? ' is-active' : ''}`}
+              aria-pressed={toolView === 'detail'}
+              onClick={() => setToolView('detail')}
+            >
+              细粒度兼容（{actionCount}）
+            </button>
+          </div>
+          <div className="mcp-filter-row">
+            <Input
+              allowClear
+              size="small"
+              placeholder="按工具名 / 动作过滤"
+              value={toolKeyword}
+              onChange={(event) => setToolKeyword(event.target.value)}
+            />
+            <Select
+              size="small"
+              value={toolFilter}
+              onChange={(value) => setToolFilter(value)}
+              options={[
+                { value: 'all', label: '全部' },
+                { value: 'readonly', label: '只读' },
+                { value: 'write', label: '含写动作' },
+              ]}
+            />
+          </div>
+          {tools.length === 0 ? (
+            <p className="mcp-empty">没有可见工具：端点未启用，或当前身份没有可签发的工具面。</p>
+          ) : null}
+          {toolView === 'group' ? (
+            <div className="mcp-tool-list">
+              {filteredTools.map((tool) => (
+                <button
+                  key={tool.name}
+                  type="button"
+                  className={`mcp-tool-row${activeTool?.name === tool.name ? ' is-active' : ''}`}
+                  onClick={() => setSelectedTool(tool.name)}
+                >
+                  <span className="mcp-tool-name">{tool.name}</span>
+                  <span className="mcp-tool-meta">
+                    {tool.actionPolicy.length} 动作
+                    {tool.readOnly
+                      ? <span className="mcp-flag">只读</span>
+                      : <span className="mcp-flag is-write">含写</span>}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="mcp-tool-list">
+              {filteredTools.flatMap((tool) => tool.actionPolicy.map((policy) => (
+                <button
+                  key={`${tool.name}.${policy.action}`}
+                  type="button"
+                  className={`mcp-tool-row${activeTool?.name === tool.name ? ' is-active' : ''}`}
+                  onClick={() => setSelectedTool(tool.name)}
+                >
+                  <span className="mcp-tool-name">{tool.name}<em className="mcp-tool-action">{policy.action}</em></span>
+                  <span className="mcp-tool-meta">
+                    {policy.write
+                      ? <span className="mcp-flag is-blocked">{PRODUCTION_WRITE_LABEL}</span>
+                      : <span className="mcp-flag">只读</span>}
+                  </span>
+                </button>
+              )))}
+            </div>
+          )}
+        </section>
+
+        <section className="mcp-card" aria-label="工具详情">
+          {activeTool ? (
+            <>
+              <div className="mcp-card-head">
+                <span className="mcp-eyebrow">SELECTED TOOL</span>
+                <span className="mcp-card-title">{activeTool.name}</span>
+                {activeTool.readOnly
+                  ? <span className="mcp-flag">只读工具</span>
+                  : <span className="mcp-flag is-write">含写动作</span>}
+              </div>
+              <div className="mcp-table" role="table" aria-label="动作策略">
+                <div className="mcp-table-row is-head mcp-table-row-3" role="row">
+                  <span role="columnheader">动作</span>
+                  <span role="columnheader">类型</span>
+                  <span role="columnheader">生产写策略</span>
+                </div>
+                {activeTool.actionPolicy.map((policy) => (
+                  <div className="mcp-table-row mcp-table-row-3" role="row" key={policy.action}>
+                    <span className="mcp-cell-mono" role="cell">{policy.action}</span>
+                    <span role="cell">
+                      {policy.write
+                        ? <span className="mcp-flag is-write">写</span>
+                        : <span className="mcp-flag">只读</span>}
+                    </span>
+                    <span role="cell">
+                      {policy.write
+                        ? <span className="mcp-flag is-blocked">{PRODUCTION_WRITE_LABEL}</span>
+                        : <span className="mcp-muted">不适用</span>}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="mcp-card-head mcp-card-head-sub">
+                <span className="mcp-eyebrow">SAMPLE CALL</span>
+                <span className="mcp-card-title">一次真实调用的形状</span>
+                <button
+                  type="button"
+                  className="mcp-link-button"
+                  onClick={() => void copyText(JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: 1,
+                    method: 'tools/call',
+                    params: {
+                      name: activeTool.name,
+                      arguments: { action: activeTool.actionPolicy[0]?.action ?? 'list' },
+                    },
+                  }, null, 2), '示例 JSON')}
+                >
+                  复制示例 JSON
+                </button>
+              </div>
+              <pre className="mcp-code-block">{JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: {
+                  name: activeTool.name,
+                  arguments: { action: activeTool.actionPolicy[0]?.action ?? 'list' },
+                },
+              }, null, 2)}</pre>
+              <p className="mcp-note">
+                试跑请用 CLI / curl：<code>node mcp/infra-mcp-cli.mjs probe --url {'<endpoint>'} --token {'<key>'} --json</code>。
+                本页<b>不做试跑表单</b>——工具面只有 5 组、参数少，表单价值低于它必须发真实请求带来的维护成本；
+                而要「试一下能不能写」，试错本身会被审计记录，不如直接看这里的策略列。
+              </p>
+            </>
+          ) : (
+            <p className="mcp-empty">左侧没有可展示的工具。</p>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+
+  // ─────────────────────────── 渲染：03 客户端接入 ──────────────────────────
+
+  const renderClients = () => (
+    <div className="mcp-stage-body">
+      <ol className="mcp-steps mcp-steps-horizontal">
+        {[
+          { no: '1', label: '选择客户端', hint: client.name, done: true },
+          { no: '2', label: '带入密钥', hint: onboardingSecret ? '已带入完整明文' : '台账里的 key 前缀', done: Boolean(onboardingSecret) },
+          { no: '3', label: '复制并验证', hint: copiedClientConfig ? '已复制配置' : '还没复制', done: copiedClientConfig },
+        ].map((step) => (
+          <li key={step.no} className={`mcp-step${step.done ? ' is-done' : ''}`}>
+            <span className="mcp-step-no">{step.no}</span>
+            <span className="mcp-step-main">
+              <span className="mcp-step-label">{step.label}</span>
+              <span className="mcp-step-hint">{step.hint}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      <div className="mcp-split mcp-split-clients">
+        <aside className="mcp-card" aria-label="客户端矩阵">
+          <div className="mcp-card-head">
+            <span className="mcp-eyebrow">CLIENTS</span>
+            <span className="mcp-card-title">客户端矩阵</span>
+            <span className="mcp-card-note">{filteredClients.length}/{CLIENTS.length}</span>
+          </div>
+          <Input
+            allowClear
+            size="small"
+            placeholder="搜索客户端"
+            value={clientKeyword}
+            onChange={(event) => setClientKeyword(event.target.value)}
+          />
+          <div className="mcp-client-grid">
+            {filteredClients.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`mcp-client-chip${item.id === selectedClient ? ' is-active' : ''}`}
+                aria-pressed={item.id === selectedClient}
+                onClick={() => setSelectedClient(item.id)}
+              >
+                <span className="mcp-client-initial">{item.name.slice(0, 1)}</span>
+                <span className="mcp-client-name">{item.name}</span>
+                <span className="mcp-client-kind">{item.kind}</span>
+              </button>
+            ))}
+          </div>
+        </aside>
+
+        <section className="mcp-card" aria-label="客户端详情">
+          <div className="mcp-card-head">
+            <span className="mcp-eyebrow">SELECTED CLIENT</span>
+            <span className="mcp-card-title">{client.name}</span>
+            <span className="mcp-flag">{client.kind}</span>
+          </div>
+          <p className="mcp-note mcp-note-tight">{client.note}</p>
+          <div className="mcp-detail-line">
+            <span className="mcp-detail-label">配置路径</span>
+            <code className="mcp-cell-mono">{client.configPath}</code>
+          </div>
+          <div className="mcp-detail-line">
+            <span className="mcp-detail-label">片段类型</span>
+            <span>{client.snippet === 'none' ? '不产出片段' : client.snippet.toUpperCase()}</span>
+          </div>
+          <div className="mcp-detail-line">
+            <span className="mcp-detail-label">传输</span>
+            <span className="mcp-flag is-ok">Streamable HTTP</span>
+            <span className="mcp-note">本端点是无状态 request/response，不提供旧式 SSE 订阅通道。</span>
+          </div>
+          <div className="mcp-detail-line">
+            <span className="mcp-detail-label">工具面</span>
+            <div className="mcp-segmented" role="group" aria-label="工具面">
+              <button
+                type="button"
+                className={`mcp-segment${clientSurface === 'compact' ? ' is-active' : ''}`}
+                onClick={() => setClientSurface('compact')}
+              >
+                精简工具面（推荐 GUI）
+              </button>
+              <button
+                type="button"
+                className={`mcp-segment${clientSurface === 'full' ? ' is-active' : ''}`}
+                onClick={() => setClientSurface('full')}
+              >
+                完整工具面
+              </button>
+            </div>
+          </div>
+          <p className="mcp-note mcp-note-tight">
+            {clientSurface === 'compact'
+              ? `精简面 = ${tools.length} 组工具 · 0 资源 · 0 prompts（只影响发现面，权限裁决不变）`
+              : `完整面 = ${tools.length} 组工具 + 资源/提示词（P3 补齐后可见）`}
+          </p>
+          <div className="mcp-actions-row">
+            <Button
+              size="small"
+              type="primary"
+              onClick={async () => {
+                const ok = await copyText(clientConfig, `${client.name} 配置`);
+                if (ok) {
+                  setCopiedClientConfig(true);
+                }
+              }}
+            >
+              复制配置
+            </Button>
+            <Button
+              size="small"
+              onClick={() => {
+                downloadText(`${client.id}-mcp.json`, clientConfig, 'application/json;charset=utf-8');
+              }}
+            >
+              下载配置
+            </Button>
+            <Button size="small" onClick={() => void copyText(detectCommand, '检测命令')}>
+              复制检测命令
+            </Button>
+            {canIssue ? (
+              <Button size="small" onClick={() => setActiveTab('keys')}>
+                去签发密钥
+              </Button>
+            ) : null}
+          </div>
+          <pre className="mcp-code-block">{clientConfig}</pre>
+
+          <div className="mcp-card-head mcp-card-head-sub">
+            <span className="mcp-eyebrow">TROUBLESHOOT</span>
+            <span className="mcp-card-title">客户端连不上？先核对三件事</span>
+            <button type="button" className="mcp-link-button" onClick={() => void copyText(endpointUrl, '完整端点')}>
+              复制完整端点
+            </button>
+          </div>
+          <div className="mcp-trouble-list">
+            {TROUBLESHOOTING.map((item) => (
+              <div className="mcp-trouble" key={item.title}>
+                <span className="mcp-trouble-title">{item.title}</span>
+                <span className="mcp-trouble-body">{item.body}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="mcp-boundary">
+            <span className="mcp-eyebrow">BOUNDARY</span>
+            <p>
+              <strong>MCP Server 不是客户端。</strong>
+              本控制台提供 <code>/mcp</code>，它不消费自己的工具面——所以这里没有「把控制台配进控制台」
+              这回事。同理，任何「DBX 直连」形态在本仓不存在：写能力一律经服务端，
+              页面里没有可被拿走的连接密码（这也是本仓与参考实现的一处刻意差异）。
+            </p>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+
+  // ─────────────────────────── 渲染：04 密钥 ───────────────────────────────
+
+  const usageBars = (
+    <div className="mcp-usage" aria-label="近 7 天用量">
+      <div className="mcp-card-head">
+        <span className="mcp-eyebrow">7 DAYS</span>
+        <span className="mcp-card-title">近 7 天用量</span>
+        <span className="mcp-card-note">
+          {usageTotal > 0 ? `合计 ${usageTotal} 次 · UTC 日 · 当前筛选 ${filteredKeys.length} 把 key` : '暂无留档'}
+        </span>
+      </div>
+      {usageTotal > 0 ? (
+        <div className="mcp-usage-bars">
+          {usageSeries.map((item) => (
+            <div className="mcp-usage-bar" key={item.day} title={`${item.day} · ${item.count} 次`}>
+              <span
+                className={`mcp-usage-fill${item.count === 0 ? ' is-zero' : ''}`}
+                style={{ height: `${usagePeak ? Math.max(4, Math.round((item.count / usagePeak) * 100)) : 4}%` }}
+              />
+              <span className="mcp-usage-day">{item.day.slice(5)}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="mcp-empty">
+          暂无留档：没有任何 key 在这 7 天里被调用过（或 P2 的日账单还没落库）。
+          这里不画空柱——空柱会被读成「有 7 天数据且都是 0」。
+        </p>
+      )}
+    </div>
+  );
+
+  const keyForm = formOpen ? (
+    <section className="mcp-card mcp-form" aria-label="签发或编辑密钥">
+      <div className="mcp-card-head">
+        <span className="mcp-eyebrow">{editingId ? 'EDIT KEY' : 'ISSUE KEY'}</span>
+        <span className="mcp-card-title">{editingId ? `编辑「${draft.name}」` : '签发新 key'}</span>
+        <button type="button" className="mcp-link-button" onClick={() => setFormOpen(false)}>收起</button>
+      </div>
+      <div className="mcp-form-grid">
+        <label className="mcp-field">
+          <span className="mcp-field-label">名称（≤80）</span>
+          <Input
+            size="small"
+            maxLength={80}
+            value={draft.name}
+            placeholder="cursor-readonly"
+            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+          />
+        </label>
+        {!editingId && caller?.canManageAll ? (
+          <label className="mcp-field">
+            <span className="mcp-field-label">归属用户（代签）</span>
+            <Input
+              size="small"
+              value={draft.owner}
+              placeholder={caller?.username ?? '留空 = 自己'}
+              onChange={(event) => setDraft({ ...draft, owner: event.target.value })}
+            />
+          </label>
+        ) : null}
+        <label className="mcp-field">
+          <span className="mcp-field-label">角色</span>
+          <Select
+            size="small"
+            value={draft.role}
+            disabled={Boolean(editingId)}
+            onChange={(value) => setDraft({ ...draft, role: value })}
+            options={[
+              { value: '', label: '跟随签发人档位' },
+              ...Object.keys(limits.roleCaps ?? {}).map((role) => ({ value: role, label: role })),
+            ]}
+          />
+        </label>
+        <label className="mcp-field">
+          <span className="mcp-field-label">每分钟请求</span>
+          <InputNumber
+            size="small"
+            min={1}
+            max={activeCap?.requestsPerMinute}
+            value={draft.requestsPerMinute}
+            onChange={(value) => setDraft({ ...draft, requestsPerMinute: Number(value ?? 60) })}
+          />
+        </label>
+        <label className="mcp-field">
+          <span className="mcp-field-label">每日配额</span>
+          <InputNumber
+            size="small"
+            min={1}
+            max={activeCap?.dailyQuota}
+            value={draft.dailyQuota}
+            onChange={(value) => setDraft({ ...draft, dailyQuota: Number(value ?? 5000) })}
+          />
+        </label>
+        <label className="mcp-field">
+          <span className="mcp-field-label">每月配额</span>
+          <InputNumber
+            size="small"
+            min={1}
+            max={activeCap?.monthlyQuota}
+            value={draft.monthlyQuota}
+            onChange={(value) => setDraft({ ...draft, monthlyQuota: Number(value ?? 100000) })}
+          />
+        </label>
+        <label className="mcp-field">
+          <span className="mcp-field-label">有效期（天，0=不过期）</span>
+          <InputNumber
+            size="small"
+            min={0}
+            max={activeCap?.maxExpiresInDays ?? 3650}
+            value={draft.expiresInDays}
+            onChange={(value) => setDraft({ ...draft, expiresInDays: Number(value ?? 0) })}
+          />
+        </label>
+      </div>
+      {activeCap ? (
+        <p className="mcp-note mcp-note-tight">
+          角色上限：{activeCap.requestsPerMinute}/min · 日 {activeCap.dailyQuota} · 月 {activeCap.monthlyQuota} ·
+          有效期 {activeCap.maxExpiresInDays} 天。超过上限的提交会被 400 拒绝——这里先把上限显示出来，
+          而不是让人提交后才知道。
+        </p>
+      ) : null}
+
+      <div className="mcp-field-group">
+        <span className="mcp-field-label">工具白名单（{draft.allowedTools.length}/{tools.length}）</span>
+        <div className="mcp-check-grid">
+          {tools.map((tool) => (
+            <Checkbox
+              key={tool.name}
+              checked={draft.allowedTools.includes(tool.name)}
+              onChange={(event) => setDraft({
+                ...draft,
+                allowedTools: event.target.checked
+                  ? [...draft.allowedTools, tool.name]
+                  : draft.allowedTools.filter((name) => name !== tool.name),
+              })}
+            >
+              {tool.name}
+            </Checkbox>
+          ))}
+        </div>
+      </div>
+
+      <div className="mcp-field-group">
+        <span className="mcp-field-label">
+          权限串（{draft.permissions.length}）—— 与工具白名单是两级授权，缺一个都会被 403
+        </span>
+        <Select
+          mode="tags"
+          size="small"
+          value={draft.permissions}
+          onChange={(value) => setDraft({ ...draft, permissions: value })}
+          options={(overview?.summary.permissions ?? []).map((permission) => ({ value: permission, label: permission }))}
+          placeholder="infra:connection:view"
+        />
+      </div>
+
+      <p className="mcp-note mcp-note-tight">
+        <span className="mcp-flag is-blocked">{PRODUCTION_WRITE_LABEL}</span>
+        {' '}与这里的选择无关：勾了写工具也只放行<b>非生产</b>写，生产写在代码层硬禁。
+      </p>
+
+      <div className="mcp-actions-row">
+        <Button
+          size="small"
+          type="primary"
+          loading={submitting}
+          disabled={!draft.name.trim() || draft.allowedTools.length === 0 || draft.permissions.length === 0}
+          onClick={() => void submitDraft()}
+        >
+          {editingId ? '保存修改' : '创建 key'}
+        </Button>
+        <Button size="small" onClick={() => setFormOpen(false)}>取消</Button>
+        <span className="mcp-muted">
+          名称必填、至少 1 个工具、至少 1 个权限串——这三条同时满足提交按钮才可用（前端先拦，后端复核）。
+        </span>
+      </div>
+    </section>
+  ) : null;
+
+  const ledger = (
+    <section className="mcp-card mcp-ledger" aria-label="密钥台账">
+      <div className="mcp-card-head">
+        <span className="mcp-eyebrow">LEDGER</span>
+        <span className="mcp-card-title">密钥台账</span>
+        <span className="mcp-card-note">{filteredKeys.length}/{keys.length}</span>
+      </div>
+      <div className="mcp-filter-row">
+        <Input
+          allowClear
+          size="small"
+          placeholder="搜索名称 / 前缀 / 归属"
+          value={keyKeyword}
+          onChange={(event) => setKeyKeyword(event.target.value)}
+        />
+        <Select
+          size="small"
+          value={keyStatusFilter}
+          onChange={(value) => setKeyStatusFilter(value)}
+          options={[
+            { value: 'all', label: '全部状态' },
+            { value: 'active', label: '启用' },
+            { value: 'revoked', label: '已撤销' },
+          ]}
+        />
+        <Select
+          size="small"
+          value={keySort}
+          onChange={(value) => setKeySort(value)}
+          options={[
+            { value: 'created', label: '按创建时间' },
+            { value: 'lastUsed', label: '按最近使用' },
+            { value: 'today', label: '按今日请求' },
+            { value: 'name', label: '按名称' },
+          ]}
+        />
+      </div>
+      {keysLoading ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : null}
+      {!keysLoading && keysDenied ? (
+        <p className="mcp-empty">无密钥台账查看权限：需要 infra:mcp:overview。</p>
+      ) : null}
+      {!keysLoading && keysDisabled ? (
+        <p className="mcp-empty">密钥面板未启用（接口 404）：需在宿主置 infrastructure.mcp.enabled=true。</p>
+      ) : null}
+      {!keysLoading && keysFailed && !keysDenied && !keysDisabled ? (
+        <p className="mcp-empty">
+          密钥台账未加载：{keysFailed}
+          <button type="button" className="mcp-link-button" onClick={() => void loadKeys()}>重新加载</button>
+        </p>
+      ) : null}
+      {!keysLoading && !keysFailed && keys.length === 0 ? (
+        <p className="mcp-empty">
+          还没有任何 key：任何请求都会 401（fail-closed）。yaml 里声明的 bootstrap key 也会出现在台账里，
+          所以「台账为空」意味着这个端点当前谁都认证不了。
+        </p>
+      ) : null}
+      <div className="mcp-key-list">
+        {filteredKeys.map((key) => {
+          const status = keyStatus(key);
+          const todayPercent = asPercent(key.todayCount ?? 0, key.dailyQuota);
+          const monthPercent = asPercent(key.monthCount ?? 0, key.monthlyQuota);
+          return (
+            <div
+              key={key.id}
+              className={`mcp-key-card${selectedKeyId === key.id ? ' is-active' : ''}`}
+              role="button"
+              tabIndex={0}
+              onClick={() => setSelectedKeyId(key.id)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  setSelectedKeyId(key.id);
+                }
+              }}
+            >
+              <div className="mcp-key-head">
+                <span className={`mcp-dot${status.tone === 'success' ? ' is-ok' : status.tone === 'warning' ? ' is-warn' : ''}`} />
+                <span className="mcp-key-name">{key.name || '（未命名）'}</span>
+                <SemanticTag tone={status.tone}>{status.label}</SemanticTag>
+                <span className="mcp-flag">{key.role}</span>
+                {key.allowWrite ? <span className="mcp-flag is-write">可写</span> : null}
+              </div>
+              <div className="mcp-key-sub">
+                {key.owner} · {key.prefix || '—'} · {key.allowedTools.length || tools.length} 工具
+              </div>
+              <div className="mcp-key-actions">
+                <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); void copyText(key.prefix, '前缀'); }}>
+                  前缀
+                </button>
+                <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); void copyKeySecret(key); }}>
+                  复制 key
+                </button>
+                <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); setSelectedClient('cursor'); setActiveTab('clients'); }}>
+                  接入配置
+                </button>
+                <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); setSelectedKeyId(key.id); setInspectorTab('calls'); setActiveTab('keys'); }}>
+                  审计
+                </button>
+                {canIssue ? (
+                  <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); openEditForm(key); }}>
+                    编辑
+                  </button>
+                ) : null}
+                {canIssue ? (
+                  <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); runRotate(key); }}>
+                    轮换
+                  </button>
+                ) : null}
+                {canRevoke ? (
+                  <button type="button" className="mcp-link-button is-danger" onClick={(event) => { event.stopPropagation(); runRevoke(key); }}>
+                    撤销
+                  </button>
+                ) : null}
+              </div>
+              <div className="mcp-key-scope">
+                {(key.permissions ?? []).map((permission) => (
+                  <span className="mcp-flag" key={permission}>{permission}</span>
+                ))}
+                {key.allowedTools.length ? (
+                  <span className="mcp-flag">{key.allowedTools.join(' · ')}</span>
+                ) : (
+                  <span className="mcp-muted">全部工具（白名单为空）</span>
+                )}
+              </div>
+              <div className="mcp-meter-row">
+                <span className="mcp-meter-label">今日</span>
+                <span className="mcp-meter" aria-hidden="true">
+                  <span className={`mcp-meter-fill${todayPercent >= 80 ? ' is-warn' : ''}`} style={{ width: `${todayPercent}%` }} />
+                </span>
+                <span className="mcp-meter-value">
+                  {key.todayCount ?? 0}/{key.dailyQuota || '∞'} · {todayPercent}%
+                </span>
+              </div>
+              <div className="mcp-meter-row">
+                <span className="mcp-meter-label">本月</span>
+                <span className="mcp-meter" aria-hidden="true">
+                  <span className={`mcp-meter-fill${monthPercent >= 80 ? ' is-warn' : ''}`} style={{ width: `${monthPercent}%` }} />
+                </span>
+                <span className="mcp-meter-value">
+                  {key.monthCount ?? 0}/{key.monthlyQuota || '∞'} · {monthPercent}%
+                </span>
+              </div>
+              <div className="mcp-key-foot">
+                <span>{key.requestsPerMinute}/min</span>
+                <span>最近使用 {formatEpoch(key.lastUsedAt)}</span>
+                <span>有效期 {key.expiresAt ? formatEpoch(key.expiresAt) : '长期'}</span>
+                <span>{key.requestCount} 次调用 · {key.errorCount} 次失败</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+
+  const inspector = (
+    <aside className="mcp-card mcp-inspector" aria-label="密钥检查器">
+      <div className="mcp-card-head">
+        <span className="mcp-eyebrow">KEY INSPECTOR</span>
+        <span className="mcp-card-title">{activeKey?.name || '未选择密钥'}</span>
+        {activeKey ? <span className="mcp-card-note">{activeKey.owner} · {activeKey.role} · {activeKey.prefix}</span> : null}
+      </div>
+      {activeKey ? (
+        <>
+          <div className="mcp-actions-row">
+            <Button size="small" onClick={() => void copyKeySecret(activeKey)}>复制 key</Button>
+            <Button size="small" onClick={() => { setSelectedClient('cursor'); setActiveTab('clients'); }}>接入配置</Button>
+            {canIssue ? <Button size="small" onClick={() => runRotate(activeKey)}>轮换</Button> : null}
+            {canRevoke ? <Button size="small" danger onClick={() => runRevoke(activeKey)}>撤销</Button> : null}
+          </div>
+          <div className="mcp-segmented" role="group" aria-label="检查器视图">
+            {([
+              ['summary', '概览'],
+              ['scope', '范围'],
+              ['calls', '调用'],
+              ['log', '记录'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={`mcp-segment${inspectorTab === value ? ' is-active' : ''}`}
+                aria-pressed={inspectorTab === value}
+                onClick={() => setInspectorTab(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {inspectorTab === 'summary' ? (
+            <div className="mcp-inspector-body">
+              <div className="mcp-inspector-grid">
+                <div className="mcp-inspector-cell">
+                  <span className="mcp-inspector-value">{activeKey.requestCount}</span>
+                  <span className="mcp-inspector-label">累计调用</span>
+                </div>
+                <div className="mcp-inspector-cell">
+                  <span className="mcp-inspector-value">{Object.keys(activeKey.toolCounts ?? {}).length}</span>
+                  <span className="mcp-inspector-label">工具种类</span>
+                </div>
+                <div className="mcp-inspector-cell">
+                  <span className="mcp-inspector-value">{activeKey.permissions.length}</span>
+                  <span className="mcp-inspector-label">权限串</span>
+                </div>
+                <div className="mcp-inspector-cell">
+                  <span className="mcp-inspector-value">{activeKey.allowedTools.length || tools.length}</span>
+                  <span className="mcp-inspector-label">工具白名单</span>
+                </div>
+              </div>
+              <div className="mcp-lifecycle">
+                <span>创建 {formatEpoch(activeKey.createdAt)}</span>
+                <span>到期 {activeKey.expiresAt ? formatEpoch(activeKey.expiresAt) : '长期'}</span>
+                <span>最近工具 {activeKey.lastTool || '—'}</span>
+                <span>错误 {activeKey.errorCount}</span>
+              </div>
+              {canIssue ? (
+                <Button size="small" onClick={() => openEditForm(activeKey)}>以此为模板签发</Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {inspectorTab === 'scope' ? (
+            <div className="mcp-inspector-body">
+              <div className="mcp-scope-list">
+                {(activeKey.allowedTools.length ? activeKey.allowedTools : tools.map((tool) => tool.name)).map((name) => {
+                  const tool = tools.find((item) => item.name === name);
+                  const writeCount = tool ? tool.actionPolicy.filter((p) => p.write).length : 0;
+                  return (
+                    <span className="mcp-flag" key={name}>
+                      {name} · {tool ? tool.actionPolicy.length : '—'}
+                      {writeCount ? ` · 写${writeCount}` : ''}
+                    </span>
+                  );
+                })}
+              </div>
+              <div className="mcp-scope-list">
+                {(activeKey.permissions ?? []).map((permission) => (
+                  <span className="mcp-flag" key={permission}>{permission}</span>
+                ))}
+                {activeKey.permissions.length === 0 ? <span className="mcp-muted">无权限串（任何动作都会被拒）</span> : null}
+              </div>
+              <p className="mcp-note mcp-note-tight">
+                写动作即使全部勾上，也只在非生产生效——<b>{PRODUCTION_WRITE_LABEL}</b>。
+              </p>
+            </div>
+          ) : null}
+
+          {inspectorTab === 'calls' ? (
+            <div className="mcp-inspector-body">
+              {Object.entries(activeKey.toolCounts ?? {}).map(([toolName, count]) => (
+                <span className="mcp-flag" key={toolName}>{toolName} × {count}</span>
+              ))}
+              {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> : null}
+              <div className="mcp-call-mini-list">
+                {calls.slice(0, 10).map((call, index) => (
+                  <div className="mcp-call-mini" key={`${call.at}-${index}`}>
+                    <span className={`mcp-dot${call.ok ? ' is-ok' : ' is-warn'}`} />
+                    <span className="mcp-call-mini-tool">{call.tool || call.method || '—'}</span>
+                    <span className="mcp-muted">{formatEpoch(call.at)}</span>
+                  </div>
+                ))}
+                {!callsLoading && calls.length === 0 ? <span className="mcp-muted">暂无调用留档</span> : null}
+              </div>
+            </div>
+          ) : null}
+
+          {inspectorTab === 'log' ? (
+            <div className="mcp-inspector-body">
+              {(activeKey.auditLog ?? []).slice(-8).reverse().map((entry, index) => (
+                <div className="mcp-log-row" key={`${String(entry.at)}-${index}`}>
+                  <span className="mcp-flag">{AUDIT_ACTION_LABEL[String(entry.action)] ?? String(entry.action ?? '—')}</span>
+                  <span>{String(entry.actor ?? '—')}</span>
+                  <span className="mcp-muted">{formatEpoch(Number(entry.at) || null)}</span>
+                </div>
+              ))}
+              {(activeKey.auditLog ?? []).length === 0 ? <span className="mcp-muted">暂无管理动作记录</span> : null}
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <p className="mcp-empty">选择一把密钥看它的范围与用量。签发后面板会把它设成当前选中项。</p>
+      )}
+    </aside>
+  );
+
+  const renderKeys = () => (
+    <div className="mcp-stage-body">
+      <div className="mcp-kpi-row">
+        <div className="mcp-kpi">
+          <span className="mcp-kpi-value">{kpi.total}</span>
+          <span className="mcp-kpi-label">共 N 把</span>
+        </div>
+        <div className="mcp-kpi">
+          <span className="mcp-kpi-value">{kpi.active}</span>
+          <span className="mcp-kpi-label">启用</span>
+        </div>
+        <div className="mcp-kpi">
+          <span className="mcp-kpi-value">{kpi.today}</span>
+          <span className="mcp-kpi-label">今日请求</span>
+        </div>
+        <div className="mcp-kpi">
+          <span className="mcp-kpi-value">{kpi.month}</span>
+          <span className="mcp-kpi-label">本月请求</span>
+        </div>
+        <div className={`mcp-kpi${kpi.nearLimit > 0 ? ' is-warn' : ''}`}>
+          <span className="mcp-kpi-value">{kpi.nearLimit}</span>
+          <span className="mcp-kpi-label">即将耗尽</span>
+        </div>
+        <div className="mcp-kpi-note">
+          当前身份 {caller?.username ?? '—'} · {caller?.role ?? '—'}
+          {caller?.canManageAll ? '（可见全部）' : '（仅本人）'}
+        </div>
+        <div className="mcp-actions-row mcp-actions-end">
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => { void loadKeys(); void loadCalls(); }}>刷新</Button>
+          {canIssue ? (
+            formOpen
+              ? <Button size="small" onClick={() => setFormOpen(false)}>收起表单</Button>
+              : <Button size="small" type="primary" icon={<SafetyCertificateOutlined />} onClick={openIssueForm}>签发密钥</Button>
+          ) : null}
+        </div>
+      </div>
+
+      {usageBars}
+      {keyForm}
+
+      <div className="mcp-split mcp-split-ledger">
+        {ledger}
+        {inspector}
+      </div>
+    </div>
+  );
+
+  // ─────────────────────────── 渲染：05 调用审计 ────────────────────────────
+
+  const renderAudit = () => {
+    const failed = calls.filter((call) => !call.ok).length;
+    const successRate = calls.length ? Math.round(((calls.length - failed) / calls.length) * 100) : null;
+    const ips = new Set(calls.map((call) => call.ip || call.remoteIp).filter(Boolean)).size;
+    const last = calls.reduce((max, call) => Math.max(max, call.at ?? 0), 0);
+    return (
+      <div className="mcp-stage-body">
+        <div className="mcp-kpi-row">
+          <div className="mcp-kpi">
+            <span className="mcp-kpi-value">{calls.length}</span>
+            <span className="mcp-kpi-label">调用 · 保留 {callsRetentionDays} 天</span>
+          </div>
+          <div className={`mcp-kpi${failed > 0 ? ' is-warn' : ''}`}>
+            <span className="mcp-kpi-value">{failed}</span>
+            <span className="mcp-kpi-label">失败</span>
+          </div>
+          <div className="mcp-kpi">
+            <span className="mcp-kpi-value">{successRate === null ? '—' : `${successRate}%`}</span>
+            <span className="mcp-kpi-label">成功率</span>
+          </div>
+          <div className="mcp-kpi">
+            <span className="mcp-kpi-value">{ips}</span>
+            <span className="mcp-kpi-label">来源 IP</span>
+          </div>
+          <div className="mcp-kpi">
+            <span className="mcp-kpi-value">{last ? formatEpoch(last) : '—'}</span>
+            <span className="mcp-kpi-label">最近调用</span>
+          </div>
+        </div>
+        {!canAudit ? (
+          <p className="mcp-note">
+            当前身份没有 <code>infra:mcp:key:audit</code>：这里展示的是 key 记录上的最近调用预览
+            （口径 {callsSource}），独立审计导出需要该权限串。
+          </p>
+        ) : null}
+        <div className="mcp-filter-row mcp-filter-row-wide">
+          <Input allowClear size="small" placeholder="按工具 / 方法 / IP / requestId 过滤" disabled value="" />
+          <Select
+            size="small"
+            value={selectedKeyId ?? ''}
+            onChange={(value) => { setSelectedKeyId(value || null); void loadCalls(value || undefined); }}
+            options={[
+              { value: '', label: '全部 key' },
+              ...keys.map((key) => ({ value: key.id, label: `${key.name}（${key.prefix}）` })),
+            ]}
+          />
+          <Select
+            size="small"
+            value="all"
+            options={[
+              { value: 'all', label: '全部时间' },
+              { value: '1h', label: '近 1 小时' },
+              { value: '24h', label: '近 24 小时' },
+              { value: '7d', label: '近 7 天' },
+            ]}
+          />
+          <Select
+            size="small"
+            value="all"
+            options={[
+              { value: 'all', label: '全部状态' },
+              { value: 'ok', label: '成功' },
+              { value: 'fail', label: '失败' },
+            ]}
+          />
+          <span className="mcp-live-toggle">
+            实时
+            <Switch size="small" checked={liveEnabled} onChange={setLiveEnabled} />
+            <span className="mcp-muted">10s</span>
+          </span>
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadCalls(selectedKeyId ?? undefined)}>刷新</Button>
+        </div>
+
+        {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}
+        {!callsLoading && callsFailed ? (
+          <p className="mcp-empty">
+            调用留档未加载：{callsFailed}
+            <button type="button" className="mcp-link-button" onClick={() => void loadCalls(selectedKeyId ?? undefined)}>重新加载</button>
+          </p>
+        ) : null}
+        {!callsLoading && !callsFailed && calls.length === 0 ? (
+          <p className="mcp-empty">
+            还没有调用留档：任何客户端都还没调过这个端点。留档按调用一条一条记，
+            「空」不等于「端点坏了」——先去 01 跑一次体检，或按 03 配一个客户端发一次请求。
+          </p>
+        ) : null}
+
+        {calls.length > 0 ? (
+          <div className="mcp-table mcp-table-audit" role="table" aria-label="调用审计">
+            <div className="mcp-table-row is-head mcp-audit-grid" role="row">
+              <span role="columnheader">时间</span>
+              <span role="columnheader">KEY</span>
+              <span role="columnheader">方法·工具</span>
+              <span role="columnheader">状态</span>
+              <span role="columnheader">来源</span>
+              <span role="columnheader">IP·主机</span>
+              <span role="columnheader">UA·HTTP</span>
+              <span role="columnheader">耗时</span>
+              <span role="columnheader">requestId</span>
+            </div>
+            {calls.map((call, index) => {
+              const rowKey = `${call.at}-${call.requestId ?? index}`;
+              const expanded = expandedCall === rowKey;
+              return (
+                <div key={rowKey} className="mcp-audit-row-wrap">
+                  <div
+                    className={`mcp-table-row mcp-audit-grid mcp-audit-row${expanded ? ' is-expanded' : ''}`}
+                    role="row"
+                    tabIndex={0}
+                    onClick={() => setExpandedCall(expanded ? null : rowKey)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setExpandedCall(expanded ? null : rowKey);
+                      }
+                    }}
+                  >
+                    <span className="mcp-cell-mono" role="cell">{formatEpoch(call.at)}</span>
+                    <span role="cell">
+                      {call.keyName || '—'}
+                      <em className="mcp-muted">{call.keyId ? call.keyId.slice(0, 8) : ''}</em>
+                    </span>
+                    <span role="cell">
+                      {call.method || '—'}
+                      {call.tool && call.tool !== call.method ? <em className="mcp-muted">{call.tool}</em> : null}
+                    </span>
+                    <span role="cell">
+                      <SemanticTag tone={call.ok ? 'success' : 'warning'}>{call.ok ? '成功' : '失败'}</SemanticTag>
+                    </span>
+                    <span role="cell">{callSource(call)}</span>
+                    <span role="cell">{call.ip || call.remoteIp || '—'}{call.remoteIp && call.ip ? <em className="mcp-muted">{call.remoteIp}</em> : null}</span>
+                    <span role="cell">{call.ua || '—'}{call.http ? <em className="mcp-muted">{call.http}</em> : null}</span>
+                    <span className="mcp-cell-mono" role="cell">{formatDuration(call.ms)}</span>
+                    <span className="mcp-cell-mono" role="cell">
+                      <button
+                        type="button"
+                        className="mcp-link-button"
+                        onClick={(event) => { event.stopPropagation(); void copyText(call.requestId || '', 'requestId'); }}
+                      >
+                        {call.requestId || '—'}
+                      </button>
+                    </span>
+                  </div>
+                  {expanded ? (
+                    <div className="mcp-audit-detail">
+                      <div className="mcp-audit-detail-grid">
+                        <span>requestId</span><code>{call.requestId || '—'}</code>
+                        <span>transport</span><span>{call.transport || '—'}</span>
+                        <span>origin</span><span>{call.origin || '—'}</span>
+                        <span>HTTP</span><span>{call.http || '—'}</span>
+                        <span>UA</span><span>{call.ua || '—'}</span>
+                        <span>主机</span><span>{call.remoteIp || call.ip || '—'}</span>
+                      </div>
+                      <div className="mcp-actions-row">
+                        <Button
+                          size="small"
+                          onClick={() => void copyText([
+                            `requestId: ${call.requestId || '—'}`,
+                            `time: ${formatEpoch(call.at)}`,
+                            `key: ${call.keyName || '—'} (${call.keyId || '—'})`,
+                            `method: ${call.method || '—'}`,
+                            `tool: ${call.tool || '—'}`,
+                            `ok: ${call.ok}`,
+                            `ms: ${call.ms}`,
+                            `transport: ${call.transport || '—'}`,
+                            `ip: ${call.ip || '—'}`,
+                            `remoteIp: ${call.remoteIp || '—'}`,
+                            `ua: ${call.ua || '—'}`,
+                          ].join('\n'), '排障包')}
+                        >
+                          复制排障包
+                        </Button>
+                        <Button size="small" onClick={() => void copyText(JSON.stringify(call, null, 2), '整条 JSON')}>
+                          复制整条 JSON
+                        </Button>
+                        <Button size="small" onClick={() => { setSelectedKeyId(call.keyId ?? null); setActiveTab('keys'); }}>
+                          定位密钥
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+
+        <p className="mcp-note">
+          留档口径：一条调用一条记录，写入失败<b>不影响</b>工具执行结果（账写不进去不该把成功变成失败）。
+          来源列按 <code>transport</code> 判断，缺失时按 <code>origin</code> 回退推断——
+          推断值会在这一列如实标注，不伪装成实测值。
+        </p>
+      </div>
+    );
+  };
+
+  const stage = (() => {
+    if (overviewLoading && !overview) {
+      return <Skeleton active title={false} paragraph={{ rows: 8 }} />;
+    }
+    if (overviewDenied) {
+      return (
+        <Result
+          status="403"
+          title="无 MCP 配置查看权限"
+          subTitle="MCP 接入属于接入配置面，需要 infra:mcp:overview 权限。授权后刷新本页即可，无需重新部署。"
+        />
+      );
+    }
+    if (overviewDisabled) {
+      return (
+        <Result
+          status="warning"
+          title="MCP 功能未启用"
+          subTitle="宿主未开启 MCP（接口 404）：需置 infrastructure.mcp.enabled=true 后重启。与权限无关，授权与重试都不会生效。"
+        />
+      );
+    }
+    if (overviewFailed && !overview) {
+      return (
+        <Result
+          status="warning"
+          title="MCP 配置读取失败"
+          subTitle={overviewFailed}
+          extra={<Button icon={<ReloadOutlined />} onClick={() => void loadOverview()}>重试</Button>}
+        />
+      );
+    }
+    if (activeTab === 'tools') {
+      return renderTools();
+    }
+    if (activeTab === 'clients') {
+      return renderClients();
+    }
+    if (activeTab === 'keys') {
+      return renderKeys();
+    }
+    if (activeTab === 'audit') {
+      return renderAudit();
+    }
+    return renderOverview();
+  })();
+
+  const current = WORKBENCHES.find((item) => item.key === activeTab) ?? WORKBENCHES[0];
+
+  return (
+    <div className="mcp-tools-page page-panel">
+      {messageHolder}
+      <header className="page-masthead">
+        <div className="page-masthead-main">
+          <div className="page-masthead-title-row">
+            <Typography.Title level={4} className="page-masthead-title">MCP 接入</Typography.Title>
+            <span className="infra-heading-info" tabIndex={0} role="note">
+              {overview?.enabled ? '端点在线' : '端点未启用'}
+            </span>
+          </div>
+          <Typography.Text type="secondary" className="page-masthead-subtitle">
+            签发的范围，就是端点实际执行的范围
+          </Typography.Text>
+        </div>
+        <div className="page-masthead-aside">
+          {canIssue ? (
+            <Button type="primary" size="small" icon={<SafetyCertificateOutlined />} onClick={() => { setActiveTab('keys'); openIssueForm(); }}>
+              签发密钥
+            </Button>
+          ) : null}
+          <Button size="small" onClick={() => setActiveTab('clients')}>客户端接入</Button>
+          <Tooltip title={`点击复制完整端点：${endpointUrl}`}>
+            <button type="button" className="mcp-endpoint-chip" onClick={() => void copyText(endpointUrl, '端点')}>
+              <span className="mcp-endpoint-method">HTTP</span>
+              <code>{endpointUrl}</code>
+              <CopyOutlined className="mcp-endpoint-copy" />
+            </button>
+          </Tooltip>
+          <Button size="small" loading={doctorRunning} onClick={() => void runDoctor()}>协议自检</Button>
+        </div>
+      </header>
+
+      <div className="infra-notice-strip">
+        <SessionExpiredNotice />
+      </div>
+
+      {/* 信号链：全页唯一的「图」。五个节点各自跳到负责它的工作台。 */}
+      <nav className="mcp-signal-chain" aria-label="接入信号链">
+        {signalNodes.map((node, index) => (
+          <React.Fragment key={node.key}>
+            {index > 0 ? <span className="mcp-signal-arrow" aria-hidden="true">→</span> : null}
+            <button
+              type="button"
+              className={`mcp-signal${activeTab === node.tab ? ' is-active' : ''}`}
+              onClick={() => setActiveTab(node.tab)}
+            >
+              <span className="mcp-eyebrow">{node.label}</span>
+              <span className="mcp-signal-main">{node.main}</span>
+              <span className="mcp-signal-sub">{node.sub}</span>
+            </button>
+          </React.Fragment>
+        ))}
+      </nav>
+
+      <div className="mcp-workbench">
+        <div className="mcp-rail" role="tablist" aria-label="MCP 工作台" onKeyDown={onTabKeyDown}>
+          {WORKBENCHES.map((item, index) => (
+            <button
+              key={item.key}
+              ref={(node) => { tabRefs.current[index] = node; }}
+              type="button"
+              role="tab"
+              id={`mcp-tab-${item.key}`}
+              aria-selected={activeTab === item.key}
+              aria-controls={`mcp-panel-${item.key}`}
+              tabIndex={activeTab === item.key ? 0 : -1}
+              className={`mcp-rail-item${activeTab === item.key ? ' is-active' : ''}`}
+              onClick={() => setActiveTab(item.key)}
+            >
+              <span className="mcp-rail-no">{item.no}</span>
+              <span className="mcp-rail-label">{item.label}</span>
+              <span className="mcp-rail-badge">
+                {item.key === 'overview' ? (overview?.enabled ? 'Streamable HTTP' : '未启用')
+                  : item.key === 'tools' ? `${tools.length} 组`
+                    : item.key === 'clients' ? `${CLIENTS.length} 家`
+                      : item.key === 'keys' ? `${keys.length} 把`
+                        : `${calls.length} 条`}
+              </span>
+            </button>
+          ))}
+          <div className="mcp-rail-meta">
+            <span>{tools.length} 组 · {actionCount} 动作</span>
+            <span>{writeActionCount} 个写动作恒 {PRODUCTION_WRITE_LABEL}</span>
+          </div>
+        </div>
+
+        <section
+          className="mcp-stage"
+          role="tabpanel"
+          id={`mcp-panel-${activeTab}`}
+          aria-labelledby={`mcp-tab-${activeTab}`}
+        >
+          <div className="mcp-stage-head">
+            <span className="mcp-eyebrow">{current.no} / {current.eyebrow}</span>
+            <Typography.Title level={5} className="mcp-stage-title">{current.title}</Typography.Title>
+            <span className="mcp-stage-desc">{current.desc}</span>
+          </div>
+          {stage}
+        </section>
+      </div>
+
+      {/*
+        一次性明文弹窗（§A.3 三条铁律）：
+        ① maskClosable={false}——点遮罩不能关；
+        ② keyboard={false}——Esc 不能关；
+        ③ closable={false}——没有右上角 ×。
+        理由：明文只在这里出现一次，误关就是一次「永远拿不回来」的损失（只能轮换，
+        而轮换要改一圈客户端）。三个 props 缺一条，这条铁律就只是文案。
+      */}
+      <Modal
+        open={Boolean(secretModal)}
+        title={null}
+        footer={null}
+        width={660}
+        maskClosable={false}
+        keyboard={false}
+        closable={false}
+        destroyOnHidden
+        onCancel={() => setSecretModal(null)}
+      >
+        {secretModal ? (
+          <div className="mcp-secret-modal">
+            <div className="mcp-card-head">
+              <span className="mcp-eyebrow">ONE-TIME SECRET · {secretModal.key.role}</span>
+              <span className="mcp-card-title">{secretModal.rotated ? '密钥已轮换' : '密钥已生成'}</span>
+            </div>
+            <p className="mcp-secret-lead">
+              {secretModal.key.name} · 完整 key 只显示这一次
+            </p>
+            <Alert
+              type="warning"
+              showIcon
+              className="mcp-inline-alert"
+              title={secretModal.rotated
+                ? '旧明文已立即失效：所有用到旧 key 的客户端都要换成下面这一串，否则它们会开始 401。'
+                : '关闭本窗口后不会再显示完整明文。之后可以用「复制 key」取回（走密文回显），但请现在存进密码管理器。'}
+            />
+            <code
+              ref={(node) => { secretRef.current = node; }}
+              className="mcp-secret-plain"
+              tabIndex={0}
+              onClick={selectSecretText}
+              onFocus={selectSecretText}
+            >
+              {secretModal.secret}
+            </code>
+            <div className="mcp-actions-row">
+              <Button type="primary" size="small" onClick={() => void copySecret(secretModal.secret)}>复制 key</Button>
+              <Button size="small" onClick={() => { setOnboardingSecret(secretModal.secret); setSecretModal(null); setActiveTab('clients'); }}>
+                去客户端接入
+              </Button>
+              <Button size="small" onClick={() => downloadEnv(secretModal.key, secretModal.secret)}>下载 .env</Button>
+              <Button size="small" onClick={selectSecretText}>全选 key</Button>
+            </div>
+            <p className="mcp-note mcp-note-tight">
+              HTTP 形态放进 <code>Authorization: Bearer</code>；stdio 桥放进 <code>ESQ_MCP_TOKEN</code>。
+              前缀 <code>{secretModal.key.prefix}</code> 只用于日志检索，不能当凭据用。
+            </p>
+            <details className="mcp-details" onToggle={(event) => setSecretConfigOpen((event.target as HTMLDetailsElement).open)}>
+              <summary className="mcp-details-summary">
+                {secretConfigOpen ? '收起可直接粘贴的客户端配置' : '查看可直接粘贴的客户端配置'}
+              </summary>
+              <div className="mcp-details-body">
+                <span className="mcp-field-label">HTTP（Cursor / VS Code / TRAE 等）</span>
+                <pre className="mcp-code-block">{JSON.stringify({
+                  mcpServers: {
+                    infrastructure: {
+                      type: 'http',
+                      url: endpointUrl,
+                      headers: { Authorization: `Bearer ${secretModal.secret}` },
+                    },
+                  },
+                }, null, 2)}</pre>
+                <span className="mcp-field-label">stdio 桥（只支持 stdio 的客户端）</span>
+                <pre className="mcp-code-block">{JSON.stringify({
+                  mcpServers: {
+                    infrastructure: {
+                      command: 'node',
+                      args: ['mcp/infra-mcp-stdio.mjs'],
+                      env: {
+                        INFRA_MCP_URL: endpointUrl,
+                        INFRA_MCP_TOKEN: secretModal.secret,
+                      },
+                    },
+                  },
+                }, null, 2)}</pre>
+              </div>
+            </details>
+            <div className="mcp-actions-row mcp-actions-end">
+              <Button type="primary" onClick={() => { setSecretModal(null); setSecretConfigOpen(false); }}>
+                我已保存，关闭
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+    </div>
+  );
+}

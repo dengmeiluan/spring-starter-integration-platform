@@ -21,7 +21,7 @@ const ROUTES = [
   // 2026-11-13：取证器加了这两面，联系表必须同步——否则联系表里永远缺两行，
   // 评审时看成「这两面没问题」，实际是根本没拼进来。
   ['config-center', '服务配置'],
-  ['mcp', 'MCP 工具面'],
+  ['mcp', 'MCP 接入'],
 ];
 const WIDTHS = [1440, 1024, 390];
 const THEMES = ['light', 'dark'];

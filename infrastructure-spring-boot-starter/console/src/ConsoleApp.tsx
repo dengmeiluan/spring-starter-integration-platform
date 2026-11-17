@@ -11,7 +11,7 @@ const ResourceLocatorPage = React.lazy(() => import('./pages/ResourceLocatorPage
 const PlatformLinksPage = React.lazy(() => import('./pages/PlatformLinksPage'));
 const ConfigCenterPage = React.lazy(() => import('./pages/ConfigCenterPage'));
 const SourcesPage = React.lazy(() => import('./pages/SourcesPage'));
-const McpToolsPage = React.lazy(() => import('./pages/McpToolsPage'));
+const McpAccessPage = React.lazy(() => import('./pages/McpAccessPage'));
 import { startUserEventSocket, stopUserEventSocket } from './socket/infraSocket';
 import { fetchInfrastructureSession } from './api/infrastructure';
 import { useAuthStore } from './store/auth';
@@ -65,10 +65,12 @@ const ROUTES: Record<string, React.ReactNode> = {
       <ConfigCenterPage />
     </Suspense>
   ),
-  // MCP 工具面：外部 AI 客户端能调用什么、生产写禁令的当前生效值（只读）
+  // MCP 接入：五工作台控制台（信号链 + 工具目录 + 客户端矩阵 + 密钥台账 + 调用审计）。
+  // 2026-11-17 从「只读工具面」重做：hash 保持 #/mcp（外部链接与书签不失效），
+  // 页面名与左轨标签改成「MCP 接入」——页面已经不只是「看工具」了。
   '#/mcp': (
     <Suspense fallback={PageSkeleton}>
-      <McpToolsPage />
+      <McpAccessPage />
     </Suspense>
   ),
 };
@@ -79,7 +81,7 @@ const NAV_ITEMS = [
   { hash: '#/platform-links', label: '平台链接', icon: <LinkOutlined /> },
   { hash: '#/sources', label: '接入与规则', icon: <DeploymentUnitOutlined /> },
   { hash: '#/config-center', label: '服务配置', icon: <FileTextOutlined /> },
-  { hash: '#/mcp', label: 'MCP 工具面', icon: <ApiOutlined /> },
+  { hash: '#/mcp', label: 'MCP 接入', icon: <ApiOutlined /> },
 ];
 
 const THEME_KEY = 'infra-console-theme';

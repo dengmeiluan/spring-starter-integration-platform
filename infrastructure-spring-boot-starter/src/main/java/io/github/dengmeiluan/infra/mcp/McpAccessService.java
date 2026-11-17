@@ -70,6 +70,28 @@ public class McpAccessService {
     }
 
     /**
+     * 认证但**允许匿名**（P3 服务卡用）：有 Bearer 就解析出 principal（工具白名单要据此收窄），
+     * 没有或无效则返回 null。
+     *
+     * <p>为什么 discovery 需要它：{@code GET /mcp} 与 {@code server/discover} 允许匿名访问
+     * （客户端先协商再带 key），但当它**带了** key 时，服务卡里的工具面必须按白名单收窄——
+     * 否则客户端会看到一个自己调不动的工具，然后每次都撞 403。
+     * 注意这里的「无效 key 不报错」只适用于发现类请求：任何有副作用或读取数据的请求
+     * 走的仍是 {@link #authenticate} / {@link #authorizeCall} 的 fail-closed 路径。
+     */
+    public McpPrincipal authenticateQuietly(String authorizationHeader) {
+        if (authorizationHeader == null
+                || !authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return null;
+        }
+        try {
+            return authenticate(authorizationHeader);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /**
      * 认证 + 配额预占（计量口径：tools/call）。超限抛 {@link McpException}（错误码 -32029，
      * HTTP 429 + Retry-After 由 {@link McpController} 落位）。
      */

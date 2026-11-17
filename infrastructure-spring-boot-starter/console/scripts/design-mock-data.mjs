@@ -404,6 +404,12 @@ export const SESSION_MOCK = {
     // 少一个，对应页面在预览里就只剩 403 —— 而 403 截图会被误读成「页面做坏了」。
     'infra:config:view',
     'infra:mcp:overview',
+    // 2026-11-17 MCP 接入重做：签发/撤销/审计三枚权限串。少一枚，演示站上对应的
+    // 按钮就**整体不渲染**（按权限串裁决可见性，不是点了再 403）——
+    // 于是「本页最核心的能力」在截图里根本看不到，而测试不会红。
+    'infra:mcp:key:issue',
+    'infra:mcp:key:revoke',
+    'infra:mcp:key:audit',
   ],
 };
 
@@ -703,12 +709,13 @@ export function configDiffMock(leftNamespaceId, leftDataId, rightNamespaceId, ri
 }
 
 /**
- * MCP 工具面的合成数据（2026-11-13）。
+ * MCP 接入（2026-11-17 五工作台）。
  *
- * 刻意把三种「值得被看见」的形态都放进来：
+ * 刻意把四种「值得被看见」的形态都放进来：
  * ① 一把只读 key（正常）、② 一把 allow-write 的 key（写仍受生产禁令）、
- * ③ 一把没有 token 的 key（永远 401——面板要说出来，而不是留白）。
- * 工具面照真实注册表结构，写动作带 BLOCKED_BY_POLICY。
+ * ③ 一把没有 token 的 bootstrap key（永远 401——面板要说出来，而不是留白）、
+ * ④ 一把已撤销的 key（撤销态的视觉与「启用」必须能区分）。
+ * 工具面照真实注册表结构（5 组），写动作带 BLOCKED_BY_POLICY。
  */
 export const MCP_OVERVIEW_MOCK = {
   enabled: true,
@@ -792,4 +799,194 @@ export const MCP_OVERVIEW_MOCK = {
     },
   ],
   summary: { keys: 3, writeKeys: 1, tools: 5, permissions: [] },
+};
+
+/**
+ * MCP 密钥台账（`GET /infrastructure/mcp/keys` 的合成形状）。
+ *
+ * 形状严格对齐 `McpKeyRecord.redacted()`：**绝不含 keyHash 与明文**，只给 prefix。
+ * 演示站上这一份让「台账 + Inspector + 一次性明文弹窗」三条链路都能被真实点击，
+ * 而不是只有一张空态截图。
+ */
+const MCP_KEY_MOCK = [
+  {
+    id: 'kb-readonly01',
+    prefix: 'infra_mcp_ro01',
+    name: 'cursor-readonly',
+    owner: 'zhangsan',
+    role: 'OPERATOR',
+    allowedTools: ['infra_connections', 'infra_resources', 'infra_config_center'],
+    permissions: ['infra:connection:view', 'infra:resource-locator:view', 'infra:config:view'],
+    requestsPerMinute: 60,
+    dailyQuota: 5000,
+    monthlyQuota: 100000,
+    enabled: true,
+    createdAt: NOW_MS - 12 * DAY,
+    expiresAt: NOW_MS + 78 * DAY,
+    lastUsedAt: NOW_MS - 42 * MIN,
+    revokedAt: null,
+    requestCount: 1843,
+    errorCount: 27,
+    toolCounts: { infra_connections: 1204, infra_resources: 512, infra_config_center: 127 },
+    dailyCounts: {
+      [new Date(NOW_MS).toISOString().slice(0, 10)]: 128,
+      [new Date(NOW_MS - DAY).toISOString().slice(0, 10)]: 96,
+      [new Date(NOW_MS - 2 * DAY).toISOString().slice(0, 10)]: 143,
+    },
+    auditLog: [
+      { action: 'create', actor: 'zhangsan', role: 'OPERATOR', at: NOW_MS - 12 * DAY },
+    ],
+    recentCalls: [
+      {
+        at: NOW_MS - 42 * MIN, method: 'tools/call', tool: 'infra_connections', ok: true, ms: 38,
+        requestId: 'req-9f2c1a', ip: '10.20.31.7', remoteIp: '10.20.31.7', ua: 'cursor/0.47', http: 'POST /quotehub/mcp',
+        transport: 'http', keyId: 'kb-readonly01', keyName: 'cursor-readonly', billable: true,
+      },
+    ],
+    lastTool: 'infra_connections',
+    secretSaved: true,
+    todayCount: 128,
+    monthCount: 902,
+    expired: false,
+    revoked: false,
+    allowWrite: false,
+  },
+  {
+    id: 'kb-opswrite1',
+    prefix: 'infra_mcp_rw02',
+    name: 'ops-bot',
+    owner: 'lisi',
+    role: 'ADMIN',
+    allowedTools: ['infra_connections', 'infra_resources', 'infra_platform_links'],
+    permissions: ['infra:connection:view', 'infra:connection:refresh', 'infra:resource-locator:config'],
+    requestsPerMinute: 120,
+    dailyQuota: 20000,
+    monthlyQuota: 500000,
+    enabled: true,
+    createdAt: NOW_MS - 5 * DAY,
+    expiresAt: null,
+    lastUsedAt: NOW_MS - 3 * MIN,
+    revokedAt: null,
+    requestCount: 4210,
+    errorCount: 118,
+    toolCounts: { infra_connections: 2900, infra_resources: 1180, infra_platform_links: 130 },
+    dailyCounts: {
+      [new Date(NOW_MS).toISOString().slice(0, 10)]: 402,
+      [new Date(NOW_MS - DAY).toISOString().slice(0, 10)]: 511,
+      [new Date(NOW_MS - 3 * DAY).toISOString().slice(0, 10)]: 288,
+      [new Date(NOW_MS - 5 * DAY).toISOString().slice(0, 10)]: 176,
+    },
+    auditLog: [
+      { action: 'rotate', actor: 'lisi', role: 'ADMIN', at: NOW_MS - 2 * DAY },
+      { action: 'create', actor: 'lisi', role: 'ADMIN', at: NOW_MS - 5 * DAY },
+    ],
+    recentCalls: [
+      {
+        at: NOW_MS - 3 * MIN, method: 'tools/call', tool: 'infra_resources', ok: true, ms: 214,
+        requestId: 'req-7d10bb', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27', http: 'POST /quotehub/mcp',
+        transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot', billable: true,
+      },
+      {
+        at: NOW_MS - 21 * MIN, method: 'tools/call', tool: 'infra_connections', ok: false, ms: 1400,
+        requestId: 'req-4aa901', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27', http: 'POST /quotehub/mcp',
+        transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot', billable: true,
+      },
+    ],
+    lastTool: 'infra_resources',
+    secretSaved: true,
+    todayCount: 402,
+    monthCount: 1377,
+    expired: false,
+    revoked: false,
+    allowWrite: true,
+  },
+  {
+    id: 'kb-revoked01',
+    prefix: 'infra_mcp_old03',
+    name: 'legacy-dashboard',
+    owner: 'zhangsan',
+    role: 'VIEWER',
+    allowedTools: ['infra_connections'],
+    permissions: ['infra:connection:view'],
+    requestsPerMinute: 30,
+    dailyQuota: 2000,
+    monthlyQuota: 50000,
+    enabled: false,
+    createdAt: NOW_MS - 40 * DAY,
+    expiresAt: NOW_MS - 8 * DAY,
+    lastUsedAt: NOW_MS - 9 * DAY,
+    revokedAt: NOW_MS - 8 * DAY,
+    requestCount: 311,
+    errorCount: 4,
+    toolCounts: { infra_connections: 311 },
+    dailyCounts: {},
+    auditLog: [
+      { action: 'revoke', actor: 'zhangsan', role: 'OPERATOR', at: NOW_MS - 8 * DAY },
+    ],
+    recentCalls: [],
+    lastTool: 'infra_connections',
+    secretSaved: false,
+    todayCount: 0,
+    monthCount: 0,
+    expired: true,
+    revoked: true,
+    allowWrite: false,
+  },
+];
+
+/** `GET /infrastructure/mcp/keys` 的整体包（台账 + 伴生信息）。 */
+export const MCP_KEYS_MOCK = {
+  keys: MCP_KEY_MOCK,
+  caller: { username: 'zhangsan', role: 'OPERATOR', canManageAll: false, canIssue: true, canRevoke: true },
+  canManageAll: false,
+  limits: {
+    maxKeysPerOwner: 10,
+    adminMaxKeysPerOwner: 100,
+    roleCaps: {
+      VIEWER: { requestsPerMinute: 30, dailyQuota: 2000, monthlyQuota: 50000, maxExpiresInDays: 7 },
+      OPERATOR: { requestsPerMinute: 120, dailyQuota: 20000, monthlyQuota: 500000, maxExpiresInDays: 90 },
+      ADMIN: { requestsPerMinute: 600, dailyQuota: 200000, monthlyQuota: 5000000, maxExpiresInDays: 3650 },
+    },
+  },
+  availableTools: [
+    { name: 'infra_connections', readOnly: false, actions: ['list', 'refresh'] },
+    { name: 'infra_resources', readOnly: false, actions: ['search', 'refresh-single'] },
+    { name: 'infra_platform_links', readOnly: false, actions: ['list', 'create', 'update', 'delete'] },
+    { name: 'infra_config_center', readOnly: true, actions: ['list-namespaces', 'list-configs', 'get-config', 'diff'] },
+    { name: 'infra_session', readOnly: true, actions: ['session'] },
+  ],
+  auditRetentionDays: 30,
+};
+
+/** `GET /infrastructure/mcp/keys/calls` 的合成包（source 如实标 P1 的预览口径）。 */
+export const MCP_CALLS_MOCK = {
+  calls: [
+    {
+      at: NOW_MS - 3 * MIN, method: 'tools/call', tool: 'infra_resources', ok: true, ms: 214,
+      requestId: 'req-7d10bb', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27',
+      http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot',
+      owner: 'lisi', billable: true,
+    },
+    {
+      at: NOW_MS - 21 * MIN, method: 'tools/call', tool: 'infra_connections', ok: false, ms: 1400,
+      requestId: 'req-4aa901', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27',
+      http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot',
+      owner: 'lisi', billable: true,
+    },
+    {
+      at: NOW_MS - 42 * MIN, method: 'tools/call', tool: 'infra_connections', ok: true, ms: 38,
+      requestId: 'req-9f2c1a', ip: '10.20.31.7', remoteIp: '10.20.31.7', ua: 'cursor/0.47',
+      http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-readonly01', keyName: 'cursor-readonly',
+      owner: 'zhangsan', billable: true,
+    },
+    {
+      at: NOW_MS - 90 * MIN, method: 'tools/list', tool: 'tools/list', ok: true, ms: 6,
+      requestId: 'req-1c33de', ip: '10.20.31.7', remoteIp: '10.20.31.7', ua: 'cursor/0.47',
+      http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-readonly01', keyName: 'cursor-readonly',
+      owner: 'zhangsan', billable: false,
+    },
+  ],
+  count: 4,
+  retentionDays: 30,
+  source: 'key-recent-calls',
 };

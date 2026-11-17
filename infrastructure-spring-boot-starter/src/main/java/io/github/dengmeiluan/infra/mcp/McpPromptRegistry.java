@@ -1,0 +1,161 @@
+package io.github.dengmeiluan.infra.mcp;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * MCP 提示词面（P3）：{@code prompts/list} + {@code prompts/get}。
+ *
+ * <h3>为什么是「三条真实有用的引导」而不是一堆模板</h3>
+ * 提示词在这里的职责不是替模型写答案，而是把**本服务擅长的三类问题**变成
+ * 一句可以直接执行的话——模型的工具编排能力很强，弱的是「不知道这里有什么」。
+ * 三条分别覆盖：服务可用性（跨环境定位）、配置差异（按 Data ID 对比）、
+ * 变更风险（生产要不要动）。它们共同的前提是：答案必须来自工具调用，不能凭空回答。
+ *
+ * <p>参数一律「可缺省即缺省」：{@code get} 时缺参数不报错，而是把可选参数留成
+ * 占位符（{@code {{service}}}），让模型自己追问或从上下文补——这是提示词与
+ * 工具调用的根本差别：工具缺参数必须失败（错调用有副作用），提示词缺参数只是不具体。
+ *
+ * <p>三条都**显式包含「生产写被硬禁」**的措辞：模型看到提示词就会去尝试，
+ * 而它撞一次 403 再解释的成本远高于一开始就知道边界。
+ */
+public final class McpPromptRegistry {
+
+    /** 「某个服务在哪些环境可用」。 */
+    public static final String WHERE_AVAILABLE = "infra_where_service_available";
+    /** 「按 Data ID 对比两套环境配置」。 */
+    public static final String COMPARE_ENVIRONMENTS = "infra_compare_config_environments";
+    /** 「生产要不要动」。 */
+    public static final String PRODUCTION_RISK = "infra_production_change_risk";
+
+    private McpPromptRegistry() {
+    }
+
+    /** {@code prompts/list} 的条目（name / description / arguments）。 */
+    public static List<Map<String, Object>> list() {
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        rows.add(prompt(WHERE_AVAILABLE,
+                "定位某个服务/资源在哪些环境可用：先用连接目录与资源目录交叉检索，"
+                        + "再按环境汇总可用性。只读，不含生产写。",
+                argument("service", "服务名 / 资源名 / 关键词", true),
+                argument("productType", "产品类型枚举名（如 MYSQL / KAFKA），可缺省", false)));
+        rows.add(prompt(COMPARE_ENVIRONMENTS,
+                "按 Data ID 对比两套环境的配置差异：用服务配置中心的 diff 动作，"
+                        + "并明确区分「没配上对」与「两边一样」。只读。",
+                argument("dataId", "要对比的 Data ID", true),
+                argument("leftNamespaceId", "左侧（通常是基线环境）命名空间 ID", true),
+                argument("rightNamespaceId", "右侧（通常是变更环境）命名空间 ID", true),
+                argument("group", "分组名，可缺省表示不限", false)));
+        rows.add(prompt(PRODUCTION_RISK,
+                "判断一次变更会不会碰生产：先用工具查目标环境与既有行，再给出结论。"
+                        + "注意生产写的结论是固定的「不可以」——本服务在代码层硬禁，"
+                        + "不存在绕过方式，也不需要再尝试写动作。",
+                argument("tool", "拟调用的工具名（如 infra_platform_links）", true),
+                argument("action", "拟调用的动作（如 update / refresh）", true),
+                argument("target", "目标对象描述（连接名 / 资源键 / 链接 id 或环境）", true)));
+        return rows;
+    }
+
+    /**
+     * {@code prompts/get}。
+     *
+     * @param name      提示词名
+     * @param arguments 参数表（可为 null）
+     * @return MCP 形状的 get 结果；名字不认识时返回 null（调用方报 -32602）
+     */
+    public static Map<String, Object> get(String name, Map<String, Object> arguments) {
+        Map<String, Object> args = arguments == null ? new LinkedHashMap<String, Object>() : arguments;
+        String description;
+        String text;
+        if (WHERE_AVAILABLE.equals(name)) {
+            String service = value(args, "service", "{{service}}");
+            String productType = value(args, "productType", "（不限产品类型）");
+            description = "定位服务在哪些环境可用";
+            text = "请用 infra_connections（action=list，keyword 填「" + service + "」）"
+                    + "检索连接目录" + productTypeHint(productType) + "；"
+                    + "再用 infra_resources（action=search，keyword 填「" + service + "」）检索资源目录。"
+                    + "然后回答：这个服务在哪些环境（environment 字段）出现过，各自对应哪些实例/库表，"
+                    + "以及有没有哪个环境只在资源目录里有、连接目录里没有（那说明配置没纳管）。"
+                    + "只做只读检索：不要调用任何写动作。";
+        } else if (COMPARE_ENVIRONMENTS.equals(name)) {
+            String dataId = value(args, "dataId", "{{dataId}}");
+            String left = value(args, "leftNamespaceId", "{{leftNamespaceId}}");
+            String right = value(args, "rightNamespaceId", "{{rightNamespaceId}}");
+            String group = value(args, "group", null);
+            description = "按 Data ID 对比两套环境的配置差异";
+            text = "请用 infra_config_center（action=diff）对比配置："
+                    + "leftNamespaceId=" + left + "，rightNamespaceId=" + right + "，"
+                    + "leftDataId=" + dataId + "，rightDataId=" + dataId
+                    + (group == null ? "" : "，group=" + group) + "。"
+                    + "拿到结果后：①先看 paired 字段——paired=false 表示两边没配上对，"
+                    + "**绝不能解释成「两边一样」**，而要说明配对失败的原因并建议显式给 rightDataId；"
+                    + "②paired=true 时按 diff 逐条列出差异并判断影响面；③只读取原文，不要尝试写入。";
+        } else if (PRODUCTION_RISK.equals(name)) {
+            String tool = value(args, "tool", "{{tool}}");
+            String action = value(args, "action", "{{action}}");
+            String target = value(args, "target", "{{target}}");
+            description = "判断一次变更会不会碰生产";
+            text = "我要评估一个变更：" + tool + "." + action + "，目标「" + target + "」。请按顺序做："
+                    + "①用只读工具查清目标对象**实际所在的环境**（连接目录 keyword 检索 / "
+                    + "infra_resources 的 detail 看 locations；不要相信请求参数里自报的环境）；"
+                    + "②如果任何一侧落在生产（prod/prd/production/pro 及其带序号/前缀的变体），"
+                    + "直接给结论「不可以」并说明是本服务代码层的硬禁，不存在配置开关；"
+                    + "③如果都在非生产，再说明需要哪些条件（allow-write、对应权限串、confirm=true）；"
+                    + "④不要尝试直接发起写调用去「试试看」——试错本身会被审计记录。";
+        } else {
+            return null;
+        }
+
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("description", description);
+        Map<String, Object> message = new LinkedHashMap<String, Object>();
+        message.put("role", "user");
+        Map<String, Object> content = new LinkedHashMap<String, Object>();
+        content.put("type", "text");
+        content.put("text", text);
+        message.put("content", content);
+        result.put("messages", Collections.singletonList(message));
+        result.put("resultType", "complete");
+        return result;
+    }
+
+    /** 未知提示词名的可用清单（错误报文里给，便于直接改）。 */
+    public static List<String> names() {
+        return Collections.unmodifiableList(Arrays.asList(
+                WHERE_AVAILABLE, COMPARE_ENVIRONMENTS, PRODUCTION_RISK));
+    }
+
+    private static String productTypeHint(String productType) {
+        return productType == null ? "" : "（productTypes=[" + productType + "]）";
+    }
+
+    private static String value(Map<String, Object> args, String key, String fallback) {
+        Object value = args.get(key);
+        if (value == null) {
+            return fallback;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? fallback : text;
+    }
+
+    private static Map<String, Object> prompt(String name, String description,
+                                              Map<String, Object>... arguments) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("name", name);
+        row.put("description", description);
+        row.put("arguments", Arrays.asList(arguments));
+        return row;
+    }
+
+    private static Map<String, Object> argument(String name, String description, boolean required) {
+        Map<String, Object> argument = new LinkedHashMap<String, Object>();
+        argument.put("name", name);
+        argument.put("description", description);
+        argument.put("required", Boolean.valueOf(required));
+        return argument;
+    }
+}

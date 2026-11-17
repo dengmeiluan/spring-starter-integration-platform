@@ -155,7 +155,7 @@ for (const [mode, label] of MODES) {
     const res = await send('Runtime.evaluate', {
       expression: `JSON.stringify((() => {
         const txt = (document.body.innerText || '').replace(/\\s+/g, ' ').trim();
-        const shellChrome = txt.replace(/INFRA 连接中心 资源中心 平台链接 接入与规则 服务配置 MCP 工具面/, '')
+        const shellChrome = txt.replace(/INFRA 连接中心 资源中心 平台链接 接入与规则 服务配置 MCP 接入/, '')
           .replace(/演示数据：本页不连接任何后端，全部内容为合成数据。知道了/, '').trim();
         return {
           chars: txt.length,
