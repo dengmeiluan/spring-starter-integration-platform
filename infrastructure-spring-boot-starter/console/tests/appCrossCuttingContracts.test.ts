@@ -1529,6 +1529,7 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
 
   test('服务配置页有 403 → 权限态判定，且两个加载器都用它', () => {
     assert.match(page, /const isPermissionDenied = \(error: unknown\): boolean =>/, '缺少 403 判定函数');
+    assert.match(page, /access is denied/i, '必须兼容宿主把 AccessDenied 包成 HTTP 200 + code 500 的情形（quotehub 实测）');
     assert.match(page, /httpStatus === 403/, '403 判定必须基于 httpStatus');
     const uses = page.match(/setNamespacesDenied\(isPermissionDenied\(error\)\)/g) || [];
     const entryUses = page.match(/setEntriesDenied\(isPermissionDenied\(error\)\)/g) || [];

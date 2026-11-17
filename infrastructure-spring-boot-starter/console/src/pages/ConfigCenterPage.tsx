@@ -38,8 +38,17 @@ import { useAuthStore } from '../store/auth';
  *   控制器根本不会注册）——重试与授权都无用，得改宿主配置；
  * - 其余：真网络/服务问题，重试有意义。
  */
-const isPermissionDenied = (error: unknown): boolean =>
-  (error as { httpStatus?: number } | null)?.httpStatus === 403;
+const isPermissionDenied = (error: unknown): boolean => {
+  const e = error as { httpStatus?: number; message?: string; domainCode?: unknown } | null;
+  if (e?.httpStatus === 403) {
+    return true;
+  }
+  // 宿主包装差异（2026-11-17 生产实测 quotehub）：Spring Security 的 AccessDenied
+  // 被全局异常处理包成 **HTTP 200 + {"code":500,"message":"Access is denied"}**，
+  // 于是 httpStatus 是 200、拿不到 403。只按状态码分流会把「没权限」又显示成网络异常，
+  // 所以再认一层报文：Access is denied / 无权限 / 禁止 / forbidden。
+  return /access is denied|无权限|没有权限|禁止访问|forbidden/i.test(String(e?.message ?? ''));
+};
 
 const isFeatureDisabled = (error: unknown): boolean =>
   (error as { httpStatus?: number } | null)?.httpStatus === 404;
