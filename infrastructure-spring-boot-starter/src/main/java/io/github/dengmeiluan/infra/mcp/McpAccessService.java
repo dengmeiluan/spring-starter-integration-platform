@@ -1,5 +1,8 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import io.github.dengmeiluan.infra.mcp.key.McpKeyException;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import org.slf4j.Logger;
@@ -7,11 +10,34 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HashSet;
 
 /**
- * MCP 访问控制：API-key 认证（Bearer）+ 审计。默认 fail-closed——无 key 集合即一律 401。
- * key 比对用定长比较，避免时序侧信道。
+ * MCP 访问控制：API-key 认证（Bearer）+ 配额预占 + 审计。
+ *
+ * <p><b>P1 改造的判定顺序（顺序本身就是契约）</b>：
+ * <ol>
+ *   <li>取 {@code Authorization: Bearer <token>}，缺失/空 → 401；</li>
+ *   <li>查 {@link io.github.dengmeiluan.infra.mcp.key.McpKeyStore}（按 {@code SHA-256(明文)} 命中）
+ *       → 命中且未撤销未过期 → 通过，principal 标 {@code source=store}；</li>
+ *   <li><b>未命中</b>才回落宿主 yml 的 {@code keys}（bootstrap，定长比较）→ 通过则
+ *       {@code source=config}；</li>
+ *   <li>两条都没命中 → 401。</li>
+ * </ol>
+ *
+ * <p>为什么 store 在前而不是「两边都试一遍取第一个命中」：yml key 不受配额约束，
+ * 若把 yml 放在前面，一把 bootstrap key 就能绕过所有配额；而 store 在前意味着
+ * 「面板里能撤销的 key」优先于「只能改 yml 重启才能改的 key」——撤销必须真的生效。
+ *
+ * <h3>为什么认证与计量是两个方法</h3>
+ * 契约规定只有 {@code tools/call}（以及将来的 {@code resources/read}）计费，
+ * {@code tools/list}、发现、{@code initialize}/{@code ping} 都不计（§C.4 计量口径）。
+ * 若把配额预占塞进 {@code authenticate}，客户端每刷一次工具列表就吃掉一次额度——
+ * 那是把「探活」变成「付费操作」。
+ *
+ * <p>不变式：yml key **不受配额约束**（但它照样受写门禁与生产写禁令约束，
+ * 那两条不在本类）。
  */
 public class McpAccessService {
 
@@ -19,29 +45,59 @@ public class McpAccessService {
 
     private final McpProperties properties;
     private final InfrastructureAuditLogger auditLogger;
+    /** 可为 null（宿主未装配 store 时退化为纯 yml 认证，兼容既有两参构造的调用方）。 */
+    private final McpKeyService keyService;
 
     public McpAccessService(McpProperties properties, InfrastructureAuditLogger auditLogger) {
-        this.properties = properties;
-        this.auditLogger = auditLogger;
+        this(properties, auditLogger, null);
     }
 
+    public McpAccessService(McpProperties properties, InfrastructureAuditLogger auditLogger,
+                            McpKeyService keyService) {
+        this.properties = properties;
+        this.auditLogger = auditLogger;
+        this.keyService = keyService;
+    }
+
+    /** 只认证（不计费）：用于 tools/list 与发现类请求。 */
     public McpPrincipal authenticate(String authorizationHeader) {
-        if (authorizationHeader == null
-                || !authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            throw McpException.unauthorized();
+        String token = bearerToken(authorizationHeader);
+        McpPrincipal principal = principalFromStore(token);
+        if (principal != null) {
+            return principal;
         }
-        String token = authorizationHeader.substring(7).trim();
-        if (token.isEmpty()) {
-            throw McpException.unauthorized();
-        }
-        for (McpProperties.Key key : properties.getKeys()) {
-            if (key.getToken() != null && !key.getToken().isEmpty()
-                    && constantTimeEquals(token, key.getToken())) {
-                return new McpPrincipal(key.getName(), new HashSet<String>(key.getPermissions()),
-                        key.isAllowWrite());
+        return principalFromConfig(token);
+    }
+
+    /**
+     * 认证 + 配额预占（计量口径：tools/call）。超限抛 {@link McpException}（错误码 -32029，
+     * HTTP 429 + Retry-After 由 {@link McpController} 落位）。
+     */
+    public McpPrincipal authorizeCall(String authorizationHeader) {
+        String token = bearerToken(authorizationHeader);
+        McpKeyRecord record = keyService == null ? null : keyService.authenticate(token);
+        if (record != null) {
+            try {
+                keyService.reserveQuota(record);
+            } catch (McpKeyException ex) {
+                throw McpException.rateLimited(ex.getCode(), ex.getMessage(), ex.getRetryAfterSeconds());
             }
+            return storePrincipal(record);
         }
-        throw McpException.unauthorized();
+        return principalFromConfig(token);
+    }
+
+    /** 一次调用的计量落账（成功失败都记；yml key 不计）。异常不得改变业务结果。 */
+    public void recordCall(McpPrincipal principal, String tool, boolean success, long elapsedMillis) {
+        if (principal == null || keyService == null || !principal.isStoreKey()) {
+            return;
+        }
+        try {
+            McpKeyRecord record = keyService.findById(principal.getKeyId());
+            keyService.recordCall(record, tool, success, elapsedMillis);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 计量落账失败（不影响本次调用结果）：{}", ex.getMessage());
+        }
     }
 
     /** 审计 MCP 调用（成功失败都记）。审计失败吞掉——不得改变业务结果。 */
@@ -59,6 +115,54 @@ public class McpAccessService {
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] MCP 审计写入失败（不改变业务结果）：{}", ex.getMessage());
         }
+    }
+
+    // ───────────────────────── 内部 ─────────────────────────
+
+    private String bearerToken(String authorizationHeader) {
+        if (authorizationHeader == null
+                || !authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            throw McpException.unauthorized();
+        }
+        String token = authorizationHeader.substring(7).trim();
+        if (token.isEmpty()) {
+            throw McpException.unauthorized();
+        }
+        return token;
+    }
+
+    private McpPrincipal principalFromStore(String token) {
+        if (keyService == null) {
+            return null;
+        }
+        McpKeyRecord record = keyService.authenticate(token);
+        return record == null ? null : storePrincipal(record);
+    }
+
+    /**
+     * store 记录 → principal。
+     *
+     * <p>{@code allowWrite} 由「被签发了哪些写权限串」派生（见 {@code McpKeyRecord.allowWrite()}）：
+     * 面板签发时没有 allow-write 开关，边界就是权限串本身。写门禁与生产写禁令对
+     * store key 与 yml key **完全同构**，因此没有第二条判定路径要维护。
+     */
+    private McpPrincipal storePrincipal(McpKeyRecord record) {
+        return new McpPrincipal(record.getName(), new HashSet<String>(record.getPermissions()),
+                record.allowWrite(), McpPrincipal.SOURCE_KEY_STORE,
+                new ArrayList<String>(record.getAllowedTools()), record.getId());
+    }
+
+    /** 回落：宿主 yml 的 bootstrap key（不受配额约束，principal 标注 source=config）。 */
+    private McpPrincipal principalFromConfig(String token) {
+        for (McpProperties.Key key : properties.getKeys()) {
+            if (key.getToken() != null && !key.getToken().isEmpty()
+                    && constantTimeEquals(token, key.getToken())) {
+                return new McpPrincipal(key.getName(), new HashSet<String>(key.getPermissions()),
+                        key.isAllowWrite(), McpPrincipal.SOURCE_CONFIG,
+                        new ArrayList<String>(), null);
+            }
+        }
+        throw McpException.unauthorized();
     }
 
     static boolean constantTimeEquals(String left, String right) {

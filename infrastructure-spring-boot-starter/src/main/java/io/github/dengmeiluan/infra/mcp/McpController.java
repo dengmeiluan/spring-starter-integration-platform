@@ -47,9 +47,42 @@ public class McpController {
         if (response == null) {
             return ResponseEntity.status(HttpStatus.ACCEPTED).build();
         }
+        if (isRateLimited(response)) {
+            // 配额超限必须落成 HTTP 429 + Retry-After（docs/MCP.md §8.2）：MCP 客户端的
+            // 重试策略读的是 HTTP 状态与 Retry-After，只给 JSON-RPC error 会被当成逻辑错误
+            // 而不重试；反过来，把其它业务错误也变成非 200，则会破坏既有客户端对
+            // 「HTTP 200 + error 体」的解析假设。
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header("Retry-After", String.valueOf(retryAfterSeconds(response)))
+                    .header("MCP-Protocol-Version", McpJsonRpcHandler.PROTOCOL_VERSION)
+                    .body(response);
+        }
         return ResponseEntity.ok()
                 .header("MCP-Protocol-Version", McpJsonRpcHandler.PROTOCOL_VERSION)
                 .body(response);
+    }
+
+    private boolean isRateLimited(Map<String, Object> response) {
+        Object error = response.get("error");
+        if (!(error instanceof Map)) {
+            return false;
+        }
+        Object code = ((Map<?, ?>) error).get("code");
+        return code instanceof Integer && ((Integer) code).intValue() == McpException.RATE_LIMITED_CODE;
+    }
+
+    private int retryAfterSeconds(Map<String, Object> response) {
+        Object error = response.get("error");
+        if (error instanceof Map) {
+            Object data = ((Map<?, ?>) error).get("data");
+            if (data instanceof Map) {
+                Object retryAfter = ((Map<?, ?>) data).get("retryAfter");
+                if (retryAfter instanceof Number) {
+                    return Math.max(1, ((Number) retryAfter).intValue());
+                }
+            }
+        }
+        return 1;
     }
 
     @GetMapping(value = "${infrastructure.mcp.path:/mcp}", produces = MediaType.APPLICATION_JSON_VALUE)

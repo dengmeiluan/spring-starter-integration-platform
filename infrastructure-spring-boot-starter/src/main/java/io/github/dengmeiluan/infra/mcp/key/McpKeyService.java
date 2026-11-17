@@ -1,0 +1,791 @@
+package io.github.dengmeiluan.infra.mcp.key;
+
+import io.github.dengmeiluan.infra.mcp.McpProperties;
+import io.github.dengmeiluan.infra.mcp.McpToolDefinition;
+import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
+import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
+import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.util.StringUtils;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.LongSupplier;
+
+/**
+ * MCP 密钥生命周期服务：签发 / 轮换 / 撤销 / 原地改 / 认证 / 配额。
+ *
+ * <p>契约出处：{@code docs/MCP.md} §8.2 与 {@code .recon/mcp-alignment.md} §C.2–§C.4、§C.6。
+ * 本类把那些条目落成可验收的行为，其中三条是**不可谈判**的：
+ *
+ * <ol>
+ *   <li><b>明文只在 create/rotate 响应里出现一次</b>：落库只存 {@code SHA-256}（认证）与
+ *       AES-GCM 密文（回显），明文不进记录、不进日志、不进 redacted。</li>
+ *   <li><b>轮换让旧明文立即失效</b>：轮换换掉的是 {@code keyHash}，认证只认哈希——
+ *       旧 key 下一次请求就 401，不需要任何黑名单/宽限期。</li>
+ *   <li><b>配额顺序严格</b>：60s 固定窗口 → UTC 日 → UTC 月。<b>先判三项、再统一记账</b>：
+ *       若先自增窗口计数再判日配额，被日配额拒掉的请求会白吃掉本分钟的额度，
+ *       调用方在 429 之后换来的还是 429（一个自锁的限流器）。</li>
+ * </ol>
+ *
+ * <h3>为什么配额是「每实例独立」</h3>
+ * 与参考实现一致（§C.4 末条、§8.2）：计数在进程内推进，多实例各算各的。
+ * 这是**显式部署边界**而不是 bug——伪装成分布式配额（比如每次调用去库里 UPDATE 一行）
+ * 只在低并发下看起来对，一旦有热点 key 就会把库变成串行瓶颈，且仍然不是精确的。
+ * 需要严格配额的宿主应当换掉 {@link McpKeyStore} 并在自己那一层做限流。
+ *
+ * <h3>为什么管理动作要留 auditLog</h3>
+ * 「谁在什么时候给谁签了一把能写的 key」是这条链路上最该被追问的事实，
+ * 而它不属于 {@code InfrastructureAuditLogger} 的一次 tools/call。两者都写：
+ * 记录内 30 条尾巴给面板看，SPI 一条给宿主的审计库看（未实现则 no-op + 启动 WARN）。
+ */
+public class McpKeyService {
+
+    private static final Logger log = LoggerFactory.getLogger(McpKeyService.class);
+
+    private static final int AUDIT_LOG_LIMIT = 30;
+    private static final int RECENT_CALLS_LIMIT = 100;
+    private static final int DAILY_COUNTS_LIMIT = 31;
+    private static final long WINDOW_MILLIS = 60_000L;
+    private static final long DAY_MILLIS = 86_400_000L;
+
+    private final McpProperties properties;
+    private final McpKeyStore store;
+    private final McpSecretCipher cipher;
+    private final McpToolRegistry registry;
+    private final InfrastructureAuditLogger auditLogger;
+    private final LongSupplier clock;
+    private final SecureRandom random = new SecureRandom();
+
+    public McpKeyService(McpProperties properties, McpKeyStore store, McpSecretCipher cipher,
+                         McpToolRegistry registry, InfrastructureAuditLogger auditLogger) {
+        this(properties, store, cipher, registry, auditLogger, new LongSupplier() {
+            @Override
+            public long getAsLong() {
+                return System.currentTimeMillis();
+            }
+        });
+    }
+
+    /** 时钟可注入：限流窗口与有效期必须能在测试里「推进时间」，而不是靠 Thread.sleep 撞运气。 */
+    public McpKeyService(McpProperties properties, McpKeyStore store, McpSecretCipher cipher,
+                         McpToolRegistry registry, InfrastructureAuditLogger auditLogger,
+                         LongSupplier clock) {
+        this.properties = properties;
+        this.store = store;
+        this.cipher = cipher;
+        this.registry = registry;
+        this.auditLogger = auditLogger;
+        this.clock = clock;
+    }
+
+    // ───────────────────────── 身份模型 ─────────────────────────
+
+    /**
+     * 调用者（面板会话身份）。角色由权限串推导，见 {@link McpKeyRole#of}。
+     *
+     * <p>{@code canManageAll} 是「跨人可见 + 代签」的唯一开关：它替代了参考实现里的
+     * ADMIN 角色名，因为 {@code InfrastructureSecurityContext} 不承诺角色字段。
+     */
+    public static final class Caller {
+
+        private final String username;
+        private final McpKeyRole role;
+        private final Set<String> permissions;
+
+        public Caller(String username, Set<String> permissions) {
+            this.username = username == null ? "" : username;
+            this.permissions = permissions == null ? Collections.<String>emptySet() : permissions;
+            this.role = McpKeyRole.of(this.permissions);
+        }
+
+        public String getUsername() {
+            return username;
+        }
+
+        public McpKeyRole getRole() {
+            return role;
+        }
+
+        public Set<String> getPermissions() {
+            return permissions;
+        }
+
+        public boolean canManageAll() {
+            return permissions.contains(McpKeyPermissions.KEY_MANAGE_ALL);
+        }
+
+        public boolean canIssue() {
+            return canManageAll() || permissions.contains(McpKeyPermissions.KEY_ISSUE);
+        }
+
+        public boolean canRevoke() {
+            return canManageAll() || permissions.contains(McpKeyPermissions.KEY_REVOKE);
+        }
+
+        public boolean owns(McpKeyRecord record) {
+            return record != null && username.equals(record.getOwner());
+        }
+    }
+
+    /** 签发/轮换结果：明文只在这里出现一次。 */
+    public static final class Issued {
+
+        private final McpKeyRecord record;
+        private final String secret;
+
+        Issued(McpKeyRecord record, String secret) {
+            this.record = record;
+            this.secret = secret;
+        }
+
+        public McpKeyRecord getRecord() {
+            return record;
+        }
+
+        /** 完整明文 key（调用方必须一次性交付给用户，不要写日志）。 */
+        public String getSecret() {
+            return secret;
+        }
+    }
+
+    // ───────────────────────── 签发 / 轮换 / 撤销 / 更新 ─────────────────────────
+
+    /**
+     * 签发。校验顺序刻意是「名称 → 角色 → 越权 → 配额 → 权限 → 工具 → 数量上限」：
+     * 先做便宜的、纯本地的判定，最后才碰 store——报文错在最便宜的地方停下。
+     */
+    public Issued issue(Caller caller, McpKeySpec spec) {
+        McpKeySpec request = spec == null ? new McpKeySpec() : spec;
+        String name = requireName(request.getName());
+
+        McpKeyRole callerRole = caller.getRole();
+        McpKeyRole requestedRole = McpKeyRole.parse(request.getRole());
+        if (requestedRole == null && StringUtils.hasText(request.getRole())) {
+            throw invalidRole(request.getRole());
+        }
+        McpKeyRole targetRole = requestedRole == null ? callerRole : requestedRole;
+        if (targetRole.exceeds(callerRole)) {
+            throw McpKeyException.roleTooHigh(targetRole.name(), callerRole.name());
+        }
+
+        String owner = StringUtils.hasText(request.getOwner())
+                ? request.getOwner().trim() : caller.getUsername();
+        if (!owner.equals(caller.getUsername()) && !caller.canManageAll()) {
+            throw McpKeyException.forbidden("代签他人密钥需要权限串 "
+                    + McpKeyPermissions.KEY_MANAGE_ALL + "（当前身份：" + caller.getUsername()
+                    + "）；请去掉 owner 字段为自己签发，或申请该权限");
+        }
+
+        List<String> permissions = normalizePermissions(caller, request.getPermissions());
+        List<String> allowedTools = normalizeAllowedTools(request.getAllowedTools());
+
+        int rpm = request.getRequestsPerMinute() == null
+                ? Math.min(60, targetRole.getRequestsPerMinute())
+                : (int) clampQuota("requestsPerMinute", request.getRequestsPerMinute().longValue(),
+                        targetRole.getRequestsPerMinute(), targetRole);
+        long daily = request.getDailyQuota() == null
+                ? Math.min(5000L, targetRole.getDailyQuota())
+                : clampQuota("dailyQuota", request.getDailyQuota(), targetRole.getDailyQuota(), targetRole);
+        long monthly = request.getMonthlyQuota() == null
+                ? Math.min(100000L, targetRole.getMonthlyQuota())
+                : clampQuota("monthlyQuota", request.getMonthlyQuota(), targetRole.getMonthlyQuota(), targetRole);
+
+        long now = clock.getAsLong();
+        long expiresAt = resolveExpiresAt(request.getExpiresInDays(), targetRole, now);
+        assertKeyCountWithinLimit(owner, caller.canManageAll());
+
+        String secret = generateSecret();
+        McpKeyRecord record = new McpKeyRecord();
+        record.setId(generateId());
+        record.setPrefix(secret.length() <= 16 ? secret : secret.substring(0, 16));
+        record.setName(name);
+        record.setOwner(owner);
+        record.setRole(targetRole.name());
+        record.setKeyHash(sha256Hex(secret));
+        // 加密失败 → null（secretSaved=false），绝不退化成存明文
+        record.setSecretEncrypted(cipher.encrypt(secret));
+        record.setAllowedTools(allowedTools);
+        record.setPermissions(permissions);
+        record.setRequestsPerMinute(rpm);
+        record.setDailyQuota(daily);
+        record.setMonthlyQuota(monthly);
+        record.setEnabled(true);
+        record.setCreatedAt(now);
+        record.setExpiresAt(expiresAt);
+
+        // 先记账再落库：签发本身也要在 auditLog 里留下「谁发的」，一次写入写完
+        appendAudit(record, "create", caller, now);
+        store.create(record);
+        audit(caller, "key.create", true, "id=" + record.getId() + " owner=" + owner);
+        return new Issued(record, secret);
+    }
+
+    /**
+     * 原地修改权限/配额/名称/有效期。**保留 id、哈希与全部用量**——改的是边界，不是凭据本身。
+     * 已撤销/已过期一律 409（撤销不可逆、过期要续期而不是改别的字段）。
+     */
+    public McpKeyRecord update(Caller caller, String id, McpKeySpec spec) {
+        McpKeyRecord record = requireAccessible(caller, id);
+        long now = clock.getAsLong();
+        assertUsable(record, now);
+        McpKeySpec request = spec == null ? new McpKeySpec() : spec;
+
+        McpKeyRole role = McpKeyRole.parse(record.getRole());
+        if (role == null) {
+            role = McpKeyRole.VIEWER;
+        }
+        if (StringUtils.hasText(request.getName())) {
+            record.setName(requireName(request.getName()));
+        }
+        if (request.getAllowedTools() != null) {
+            record.setAllowedTools(normalizeAllowedTools(request.getAllowedTools()));
+        }
+        if (request.getPermissions() != null) {
+            record.setPermissions(normalizePermissions(caller, request.getPermissions()));
+        }
+        if (request.getRequestsPerMinute() != null) {
+            record.setRequestsPerMinute((int) clampQuota("requestsPerMinute",
+                    request.getRequestsPerMinute().longValue(), role.getRequestsPerMinute(), role));
+        }
+        if (request.getDailyQuota() != null) {
+            record.setDailyQuota(clampQuota("dailyQuota", request.getDailyQuota(),
+                    role.getDailyQuota(), role));
+        }
+        if (request.getMonthlyQuota() != null) {
+            record.setMonthlyQuota(clampQuota("monthlyQuota", request.getMonthlyQuota(),
+                    role.getMonthlyQuota(), role));
+        }
+        if (request.getExpiresInDays() != null) {
+            record.setExpiresAt(resolveExpiresAt(request.getExpiresInDays(), role, now));
+        }
+
+        appendAudit(record, "update", caller, now);
+        store.update(record);
+        audit(caller, "key.update", true, "id=" + record.getId());
+        return record;
+    }
+
+    /**
+     * 轮换：换明文与哈希，**保留权限、配额与全部用量**。
+     *
+     * <p>旧明文立即失效的机制就是哈希被替换——没有宽限期，也没有「双 key 并存」，
+     * 因为并存期一旦忘记清理，就等于撤销从未发生。
+     */
+    public Issued rotate(Caller caller, String id) {
+        McpKeyRecord record = requireAccessible(caller, id);
+        long now = clock.getAsLong();
+        assertUsable(record, now);
+
+        String secret = generateSecret();
+        record.setPrefix(secret.length() <= 16 ? secret : secret.substring(0, 16));
+        record.setKeyHash(sha256Hex(secret));
+        record.setSecretEncrypted(cipher.encrypt(secret));
+
+        appendAudit(record, "rotate", caller, now);
+        store.update(record);
+        audit(caller, "key.rotate", true, "id=" + record.getId());
+        return new Issued(record, secret);
+    }
+
+    /** 撤销。幂等：重复撤销不改 {@code revokedAt}（第一次发生的时间才是审计事实）。 */
+    public McpKeyRecord revoke(Caller caller, String id) {
+        McpKeyRecord record = requireAccessible(caller, id);
+        long now = clock.getAsLong();
+        if (record.isRevoked()) {
+            return record;
+        }
+        McpKeyRecord revoked = store.revoke(record.getId(), now);
+        if (revoked == null) {
+            throw McpKeyException.notFound(id);
+        }
+        appendAudit(revoked, "revoke", caller, now);
+        store.update(revoked);
+        audit(caller, "key.revoke", true, "id=" + revoked.getId());
+        return revoked;
+    }
+
+    // ───────────────────────── 读面 ─────────────────────────
+
+    /** 可见范围：manage-all 见全部，其余只见本人（与 §8.2 GET 契约一致）。 */
+    public List<McpKeyRecord> list(Caller caller) {
+        List<McpKeyRecord> visible = new ArrayList<McpKeyRecord>();
+        for (McpKeyRecord record : store.list()) {
+            if (caller.canManageAll() || caller.owns(record)) {
+                visible.add(record);
+            }
+        }
+        return visible;
+    }
+
+    /** 明文取回（owner 或 ADMIN）。两条独立链的另一半：认证不依赖它。 */
+    public String revealSecret(Caller caller, String id) {
+        McpKeyRecord record = requireAccessible(caller, id);
+        if (!StringUtils.hasText(record.getSecretEncrypted())) {
+            throw McpKeyException.secretNotSaved(id);
+        }
+        String secret = cipher.decrypt(record.getSecretEncrypted());
+        if (secret == null) {
+            throw McpKeyException.secretUnreadable(id);
+        }
+        return secret;
+    }
+
+    /**
+     * 调用审计预览。
+     *
+     * <p>P1 的审计事实来自 key 记录上的 {@code recentCalls}（每 key 最近 100 条），
+     * 不是独立审计表——所以返回体如实标注 {@code source=key-recent-calls}：
+     * 面板不能把「预览」当成「全量账本」，P2 才接独立存储与 prune。
+     */
+    public Map<String, Object> calls(Caller caller, String keyId, Integer limit) {
+        int effectiveLimit = limit == null ? 500 : Math.max(1, Math.min(2000, limit.intValue()));
+        long now = clock.getAsLong();
+        long floor = now - Math.max(7, properties.getAuditRetentionDays()) * DAY_MILLIS;
+
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        for (McpKeyRecord record : store.list()) {
+            boolean visible = caller.canManageAll() || caller.owns(record);
+            if (keyId != null && !keyId.equals(record.getId())) {
+                continue;
+            }
+            if (!visible) {
+                if (keyId != null) {
+                    // 指定了他人 key：明确 403，而不是返回空列表让人以为「没有调用」
+                    throw McpKeyException.forbidden("查看他人密钥的调用记录需要权限串 "
+                            + McpKeyPermissions.KEY_MANAGE_ALL + "（key id=" + keyId + "）");
+                }
+                continue;
+            }
+            for (Map<String, Object> call : record.getRecentCalls()) {
+                long at = numberOf(call.get("at"));
+                if (at < floor) {
+                    continue;
+                }
+                Map<String, Object> row = new LinkedHashMap<String, Object>(call);
+                row.put("keyId", record.getId());
+                row.put("keyName", record.getName());
+                row.put("owner", record.getOwner());
+                rows.add(row);
+            }
+        }
+        Collections.sort(rows, new Comparator<Map<String, Object>>() {
+            @Override
+            public int compare(Map<String, Object> left, Map<String, Object> right) {
+                return Long.compare(numberOf(right.get("at")), numberOf(left.get("at")));
+            }
+        });
+        if (rows.size() > effectiveLimit) {
+            rows = new ArrayList<Map<String, Object>>(rows.subList(0, effectiveLimit));
+        }
+
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        view.put("calls", rows);
+        view.put("count", rows.size());
+        view.put("retentionDays", Math.max(7, properties.getAuditRetentionDays()));
+        view.put("source", "key-recent-calls");
+        return view;
+    }
+
+    /** GET /keys 的伴生信息（调用者、上限、可签发工具面、保留期）。 */
+    public Map<String, Object> envelope(Caller caller) {
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        Map<String, Object> callerView = new LinkedHashMap<String, Object>();
+        callerView.put("username", caller.getUsername());
+        callerView.put("role", caller.getRole().name());
+        callerView.put("canManageAll", caller.canManageAll());
+        callerView.put("canIssue", caller.canIssue());
+        callerView.put("canRevoke", caller.canRevoke());
+        view.put("caller", callerView);
+        view.put("canManageAll", caller.canManageAll());
+
+        Map<String, Object> limits = new LinkedHashMap<String, Object>();
+        limits.put("maxKeysPerOwner", properties.getMaxKeysPerOwner());
+        limits.put("adminMaxKeysPerOwner", properties.getAdminMaxKeysPerOwner());
+        limits.put("roleCaps", roleCaps());
+        view.put("limits", limits);
+
+        List<Map<String, Object>> tools = new ArrayList<Map<String, Object>>();
+        if (registry != null) {
+            for (McpToolDefinition definition : registry.listDefinitions()) {
+                Map<String, Object> tool = new LinkedHashMap<String, Object>();
+                tool.put("name", definition.getName());
+                tool.put("readOnly", definition.isReadOnly());
+                tool.put("actions", new ArrayList<String>(definition.getActions()));
+                tools.add(tool);
+            }
+        }
+        view.put("availableTools", tools);
+        view.put("auditRetentionDays", Math.max(7, properties.getAuditRetentionDays()));
+        return view;
+    }
+
+    private Map<String, Object> roleCaps() {
+        Map<String, Object> caps = new LinkedHashMap<String, Object>();
+        for (McpKeyRole role : McpKeyRole.values()) {
+            Map<String, Object> cap = new LinkedHashMap<String, Object>();
+            cap.put("requestsPerMinute", role.getRequestsPerMinute());
+            cap.put("dailyQuota", role.getDailyQuota());
+            cap.put("monthlyQuota", role.getMonthlyQuota());
+            cap.put("maxExpiresInDays", role.getMaxExpiresInDays());
+            caps.put(role.name(), cap);
+        }
+        return caps;
+    }
+
+    // ───────────────────────── 认证 / 计量 ─────────────────────────
+
+    /**
+     * 按主键取记录（计量落账用：一次调用结束后才知道结果，此时按 id 重取再记账）。
+     * 不做权限裁决——认证链与计量链不需要宿主会话身份。
+     */
+    public McpKeyRecord findById(String id) {
+        return id == null ? null : store.findById(id);
+    }
+
+    /**
+     * 按明文认证：命中返回记录，未命中/已撤销/已过期返回 null。
+     *
+     * <p>为什么「已撤销/已过期」也返回 null 而不是各自的异常：外部客户端只应知道
+     * 「这把 key 不好使了」——区分过期与撤销等于告诉攻击者这把 key 曾经真实存在过。
+     * 管理面要区分，那条链走 {@link #requireAccessible}，两者刻意不同。
+     */
+    public McpKeyRecord authenticate(String plaintext) {
+        if (!StringUtils.hasText(plaintext)) {
+            return null;
+        }
+        McpKeyRecord record = store.findByHash(sha256Hex(plaintext));
+        if (record == null) {
+            return null;
+        }
+        return record.isUsable(clock.getAsLong()) ? record : null;
+    }
+
+    /**
+     * 配额预占（60s 窗口 → UTC 日 → UTC 月，顺序严格）。
+     *
+     * <p>{@code synchronized (record)}：同一 key 的并发请求在进程内串行化计数。
+     * 内存档下 record 是全进程共享的唯一实例，锁有效；JDBC 档下每次请求都是新对象，
+     * 锁只保护本次调用的原子性——这正是「每实例独立计数」的显式边界（见类注释）。
+     *
+     * <p>记账在**三项都通过之后**才发生（见类注释第 3 条）。
+     */
+    public void reserveQuota(McpKeyRecord record) {
+        if (record == null) {
+            return;
+        }
+        long now = clock.getAsLong();
+        synchronized (record) {
+            if (now - record.getWindowStart() >= WINDOW_MILLIS || record.getWindowStart() == 0L) {
+                record.setWindowStart(now);
+                record.setWindowCount(0L);
+            }
+            int rpm = record.getRequestsPerMinute();
+            if (rpm > 0 && record.getWindowCount() >= rpm) {
+                long elapsed = now - record.getWindowStart();
+                int retryAfter = (int) Math.max(1L, (WINDOW_MILLIS - elapsed + 999L) / 1000L);
+                throw McpKeyException.rateLimited(retryAfter, rpm);
+            }
+
+            String dayKey = McpKeyRecord.utcDayKey(now);
+            if (!dayKey.equals(record.getDayKey())) {
+                record.setDayKey(dayKey);
+                record.setDayCount(0L);
+            }
+            if (record.getDailyQuota() > 0 && record.getDayCount() >= record.getDailyQuota()) {
+                throw McpKeyException.dailyQuotaExceeded(record.getDailyQuota());
+            }
+
+            String monthKey = McpKeyRecord.utcMonthKey(now);
+            if (!monthKey.equals(record.getMonthKey())) {
+                record.setMonthKey(monthKey);
+                record.setMonthCount(0L);
+            }
+            if (record.getMonthlyQuota() > 0 && record.getMonthCount() >= record.getMonthlyQuota()) {
+                throw McpKeyException.monthlyQuotaExceeded(record.getMonthlyQuota());
+            }
+
+            record.setWindowCount(record.getWindowCount() + 1L);
+            record.setDayCount(record.getDayCount() + 1L);
+            record.setMonthCount(record.getMonthCount() + 1L);
+            record.setRequestCount(record.getRequestCount() + 1L);
+            record.getDailyCounts().put(dayKey, Long.valueOf(record.getDayCount()));
+            pruneDailyCounts(record);
+        }
+        // 预占立即落账：否则重启/换实例后计数回退，额度等于被重置
+        store.update(record);
+    }
+
+    /**
+     * 落一次调用的计量（成功失败都记，失败不影响执行）。
+     *
+     * <p>审计/计量异常一律吞掉：一条写不进去的账不该让已经成功的工具调用变成失败响应。
+     */
+    public void recordCall(McpKeyRecord record, String tool, boolean success, long elapsedMillis) {
+        if (record == null) {
+            return;
+        }
+        long now = clock.getAsLong();
+        try {
+            synchronized (record) {
+                record.setLastUsedAt(now);
+                record.setLastTool(tool);
+                Long previous = record.getToolCounts().get(tool);
+                record.getToolCounts().put(tool,
+                        Long.valueOf(previous == null ? 1L : previous.longValue() + 1L));
+                if (!success) {
+                    record.setErrorCount(record.getErrorCount() + 1L);
+                }
+                Map<String, Object> call = new LinkedHashMap<String, Object>();
+                call.put("at", Long.valueOf(now));
+                call.put("tool", tool);
+                call.put("ok", Boolean.valueOf(success));
+                call.put("ms", Long.valueOf(elapsedMillis));
+                record.getRecentCalls().add(call);
+                trimTail(record.getRecentCalls(), RECENT_CALLS_LIMIT);
+                pruneCallsByRetention(record, now);
+            }
+            store.recordCall(record);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 调用计量写入失败（不影响本次调用结果）：{}", ex.getMessage());
+        }
+    }
+
+    // ───────────────────────── 内部工具 ─────────────────────────
+
+    private McpKeyRecord requireAccessible(Caller caller, String id) {
+        McpKeyRecord record = id == null ? null : store.findById(id);
+        if (record == null) {
+            throw McpKeyException.notFound(id);
+        }
+        if (!caller.canManageAll() && !caller.owns(record)) {
+            throw McpKeyException.forbidden("只能管理自己签发的密钥（key id=" + id + "，owner="
+                    + record.getOwner() + "）；跨人操作需要权限串 "
+                    + McpKeyPermissions.KEY_MANAGE_ALL);
+        }
+        return record;
+    }
+
+    private void assertUsable(McpKeyRecord record, long now) {
+        if (record.isRevoked()) {
+            throw McpKeyException.revoked(record.getId());
+        }
+        if (record.isExpired(now)) {
+            throw McpKeyException.expired(record.getId(), record.getExpiresAt());
+        }
+    }
+
+    private String requireName(String name) {
+        if (!StringUtils.hasText(name)) {
+            throw McpKeyException.invalidRequest("name 必填：请给这把 key 一个能认出用途的名字（≤80 字符），"
+                    + "例如 \"cursor-readonly\"");
+        }
+        String trimmed = name.trim();
+        if (trimmed.length() > 80) {
+            throw McpKeyException.invalidRequest("name 超长（" + trimmed.length()
+                    + " > 80）：请缩短到 80 字符以内，例如 \"cursor-readonly\"");
+        }
+        return trimmed;
+    }
+
+    private McpKeyException invalidRole(String role) {
+        StringBuilder valid = new StringBuilder();
+        for (McpKeyRole candidate : McpKeyRole.values()) {
+            if (valid.length() > 0) {
+                valid.append(" / ");
+            }
+            valid.append(candidate.name());
+        }
+        return McpKeyException.invalidRequest("role=\"" + role + "\" 无法识别：合法值是 " + valid
+                + "（留空 = 沿用签发人自己的档位）");
+    }
+
+    /** 权限串：只收 infra:*，且（非 manage-all 时）不得超出签发人自己拥有的集合。 */
+    private List<String> normalizePermissions(Caller caller, List<String> requested) {
+        if (requested == null) {
+            return null;
+        }
+        List<String> permissions = McpKeySpec.normalize(requested);
+        for (String permission : permissions) {
+            if (!McpKeyPermissions.isInfraPermission(permission)) {
+                throw McpKeyException.invalidRequest("权限串 \"" + permission
+                        + "\" 不是 MCP 权限：只接受 infra: 命名空间下的串，例如 "
+                        + "infra:resource-locator:view / infra:connection:config");
+            }
+            if (!caller.canManageAll() && !caller.getPermissions().contains(permission)) {
+                throw McpKeyException.forbidden("不能签发超出自身权限的串：\"" + permission
+                        + "\" 不在当前身份的权限集里；请去掉该串，或申请 "
+                        + McpKeyPermissions.KEY_MANAGE_ALL + " 后由管理员代签");
+            }
+        }
+        return permissions;
+    }
+
+    private List<String> normalizeAllowedTools(List<String> requested) {
+        List<String> tools = McpKeySpec.normalize(requested);
+        if (tools.isEmpty() || registry == null) {
+            return tools;
+        }
+        List<String> available = new ArrayList<String>();
+        for (McpToolDefinition definition : registry.listDefinitions()) {
+            available.add(definition.getName());
+        }
+        for (String tool : tools) {
+            if (!available.contains(tool)) {
+                throw McpKeyException.invalidRequest("工具 \"" + tool + "\" 不在工具面里：可用工具是 "
+                        + available + "（留空 allowedTools = 全部工具）");
+            }
+        }
+        return tools;
+    }
+
+    private long clampQuota(String field, long requested, long max, McpKeyRole role) {
+        if (requested <= 0L) {
+            throw McpKeyException.invalidRequest(field + "=" + requested
+                    + " 不合法：必须 > 0（想「不限」请给一个足够大的正数，本仓不提供无限配额档）");
+        }
+        if (requested > max) {
+            throw McpKeyException.quotaInvalid(field, requested, max, role.name());
+        }
+        return requested;
+    }
+
+    private long resolveExpiresAt(Integer expiresInDays, McpKeyRole role, long now) {
+        if (expiresInDays == null || expiresInDays.intValue() == 0) {
+            return 0L;
+        }
+        if (expiresInDays.intValue() < 0) {
+            throw McpKeyException.invalidRequest("expiresInDays=" + expiresInDays
+                    + " 不合法：0 表示不过期，正数表示多少天后过期");
+        }
+        if (expiresInDays.intValue() > role.getMaxExpiresInDays()) {
+            throw McpKeyException.invalidRequest("expiresInDays=" + expiresInDays + " 超过 "
+                    + role.name() + " 档上限 " + role.getMaxExpiresInDays()
+                    + " 天；请调小有效期，或改用更高角色档签发");
+        }
+        return now + expiresInDays.longValue() * DAY_MILLIS;
+    }
+
+    /** 每用户活跃 key 数上限（C.4：10 / ADMIN 100）。 */
+    private void assertKeyCountWithinLimit(String owner, boolean admin) {
+        int limit = admin ? properties.getAdminMaxKeysPerOwner() : properties.getMaxKeysPerOwner();
+        long now = clock.getAsLong();
+        int active = 0;
+        for (McpKeyRecord record : store.list()) {
+            if (owner.equals(record.getOwner()) && record.isUsable(now)) {
+                active++;
+            }
+        }
+        if (active >= Math.max(1, limit)) {
+            throw McpKeyException.keyLimit(Math.max(1, limit), owner, admin);
+        }
+    }
+
+    private void pruneDailyCounts(McpKeyRecord record) {
+        List<String> keys = new ArrayList<String>(record.getDailyCounts().keySet());
+        Collections.sort(keys);
+        while (keys.size() > DAILY_COUNTS_LIMIT) {
+            record.getDailyCounts().remove(keys.remove(0));
+        }
+    }
+
+    private void pruneCallsByRetention(McpKeyRecord record, long now) {
+        long floor = now - Math.max(7, properties.getAuditRetentionDays()) * DAY_MILLIS;
+        List<Map<String, Object>> kept = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> call : record.getRecentCalls()) {
+            if (numberOf(call.get("at")) >= floor) {
+                kept.add(call);
+            }
+        }
+        record.setRecentCalls(kept);
+    }
+
+    private static void trimTail(List<Map<String, Object>> rows, int limit) {
+        while (rows.size() > limit) {
+            rows.remove(0);
+        }
+    }
+
+    private void appendAudit(McpKeyRecord record, String action, Caller caller, long now) {
+        Map<String, Object> entry = new LinkedHashMap<String, Object>();
+        entry.put("action", action);
+        entry.put("actor", caller.getUsername());
+        entry.put("role", caller.getRole().name());
+        entry.put("at", Long.valueOf(now));
+        record.getAuditLog().add(entry);
+        trimTail(record.getAuditLog(), AUDIT_LOG_LIMIT);
+    }
+
+    /** 管理动作进宿主审计 SPI（未实现则 no-op）；异常不得改变业务结果。 */
+    private void audit(Caller caller, String action, boolean success, String detail) {
+        if (auditLogger == null) {
+            return;
+        }
+        try {
+            auditLogger.audit(InfraAuditEvent.builder()
+                    .module("infrastructure-mcp")
+                    .action(action)
+                    .username(caller == null ? "anonymous" : caller.getUsername())
+                    .method("HTTP")
+                    .url("/api/infrastructure/mcp/keys")
+                    .success(success)
+                    .resource(detail == null ? "" : detail)
+                    .build());
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 密钥管理审计写入失败（不改变业务结果）：{}", ex.getMessage());
+        }
+    }
+
+    private String generateSecret() {
+        byte[] bytes = new byte[24];
+        random.nextBytes(bytes);
+        return McpKeyRecord.PLAINTEXT_PREFIX
+                + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private String generateId() {
+        byte[] bytes = new byte[12];
+        random.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /** 认证唯一依据：SHA-256(明文) 的小写十六进制。 */
+    public static String sha256Hex(String plaintext) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(plaintext.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                hex.append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        } catch (Exception ex) {
+            throw new IllegalStateException("[Infrastructure] SHA-256 不可用，MCP key 无法认证", ex);
+        }
+    }
+
+    private static long numberOf(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
+    }
+}

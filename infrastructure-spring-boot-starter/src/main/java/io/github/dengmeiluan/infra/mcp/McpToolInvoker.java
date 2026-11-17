@@ -207,6 +207,12 @@ public class McpToolInvoker implements McpToolDispatcher {
                 session.put("name", principal.getName());
                 session.put("permissions", new ArrayList<String>(principal.getPermissions()));
                 session.put("allowWrite", principal.isAllowWrite());
+                // P1：标注 key 来源（store=面板签发 / config=宿主 yml bootstrap）。
+                // 两者配额语义不同（yml key 不受配额、不可撤销），混成一个数字会让接入方
+                // 以为「面板里没有这把 key」；allowedTools 空表示不限制。
+                session.put("source", principal.getSource());
+                session.put("allowedTools", new ArrayList<String>(principal.getAllowedTools()));
+                session.put("keyId", principal.getKeyId());
                 return session;
             }
             throw McpException.actionUnsupported(tool, action);

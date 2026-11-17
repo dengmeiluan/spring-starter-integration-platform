@@ -78,6 +78,10 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 - 通知（`notifications/*`，无 `id`）返回 **202 空体**。
 - 错误走 JSON-RPC `error`（HTTP 仍 200）：`-32001` 未授权、`-32003` 无权限、
   `-32601` 方法/工具不存在、`-32602` 动作不支持/参数非法、`-32700` 解析错误。
+- 唯一例外是配额超限：`-32029`（`MCP_RATE_LIMITED` / `MCP_DAILY_QUOTA_EXCEEDED` /
+  `MCP_MONTHLY_QUOTA_EXCEEDED`），HTTP 落 **429 + `Retry-After`**，`error.data` 带
+  `quotaCode` 与 `retryAfter`。与 `-32003` 分开是刻意的：403 改参数无用，429 等一会儿就能过——
+  合成一个码会让客户端把可重试的限流当成永久拒绝。
 
 ## 4. 工具面（当前切片：只读）
 
@@ -218,4 +222,19 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 | P5 | 文档与 CLI：`mcp/infra-mcp-cli.mjs` 补 `list / detect --json / probe / install / config` | `probe` 打印协议/工具数/key 角色；`installed` 可为 `null` 的诚实语义 |
 
 **P1–P2 是硬骨头**（涉及认证主链改造），P3 其次，P4 是设计与实现的合流点。
+
+### 8.5 P1 落地说明（2026-11-17）
+
+P1 的后端部分已实现，落在 `io.github.dengmeiluan.infra.mcp.key` 包（配置项与端点表见 starter
+README「MCP 外部接入」与「HTTP：MCP 密钥」两节）。与实际实现的差异，逐条写清原因：
+
+| 项 | 落地形态 | 为什么 |
+|---|---|---|
+| 认证顺序 | 先 `McpKeyStore`（SHA-256 命中）→ 未命中回落 yml `keys`；principal 标 `source=store\|config` | store 在后会让 yml 的一把 bootstrap key 绕过全部配额；撤销也必须真的生效 |
+| 配额 | 60s 窗口 → UTC 日 → UTC 月，**三档都判过才记账**；`tools/call` 计费，`tools/list` 不计 | 先记账再判日/月会让被拒的请求白吃窗口额度（自锁限流器） |
+| 角色档 | 只有 VIEWER / OPERATOR / ADMIN 三档，由权限串推导（`manage-all`→ADMIN、`issue`→OPERATOR） | `InfrastructureSecurityContext` 只承诺权限串，没有角色字段；凭空加一个角色 SPI 会把「只差一个接口」的宿主挡在门外。参考实现的 rank3 是 ES 工作台角色，已砍 |
+| 存储 | 内存（默认）/ 宿主主 DataSource 的 `infra_mcp_key` 表，启动期 `CREATE TABLE IF NOT EXISTS` | 这张表在**宿主主库**上，starter 自己的 Flyway locations 跑不到它；分布式 starter 也无法预知宿主迁移目录 |
+| 审计 | P1 的「调用审计」= key 记录上的 `recentCalls`（每 key 最近 100 条），响应标 `source=key-recent-calls` | 独立审计表 + prune + `[mcp-call]` 日志是 P2 的内容，P1 不假装已经具备 |
+| 生产写禁令 | **一行未改**（`McpProductionGuard` 与 `McpProductionWriteBanTest` 原样） | 签发面板只改变「谁拿得到 key」，不改变「写能不能出生产」 |
+
 

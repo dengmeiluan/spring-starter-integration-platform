@@ -37,4 +37,37 @@ public class McpException extends RuntimeException {
     public static McpException internal(String message) {
         return new McpException(-32603, "INTERNAL_ERROR: " + message);
     }
+
+    /**
+     * 配额/限流超限（P1 新增）。
+     *
+     * <p><b>为什么单列一个码而不是复用 -32003 FORBIDDEN</b>：两者对客户端的含义完全不同——
+     * 403 是「你这把 key 永远做不了这件事」（改参数无用），429 是「过 X 秒再来」。
+     * 用同一个码会让 MCP 客户端把可重试的限流当成永久拒绝，直接放弃该工具。
+     *
+     * <p>{@link #RATE_LIMITED_CODE} 与其它 {@code -32xxx} 不冲突（MCP 规范里 -32000..-32099
+     * 属于「服务端自定义错误」区间）。{@link McpController} 据此把 HTTP 状态落成 429 +
+     * {@code Retry-After}，其余错误仍走 200 + JSON-RPC error。
+     */
+    public static final int RATE_LIMITED_CODE = -32029;
+
+    /** 限流时的 Retry-After 秒数；0 = 不适用。 */
+    private int retryAfterSeconds;
+    /** 429 的细分稳定码（MCP_RATE_LIMITED / MCP_DAILY_QUOTA_EXCEEDED / MCP_MONTHLY_QUOTA_EXCEEDED）。 */
+    private String quotaCode;
+
+    public static McpException rateLimited(String quotaCode, String message, int retryAfterSeconds) {
+        McpException exception = new McpException(RATE_LIMITED_CODE, message);
+        exception.retryAfterSeconds = Math.max(1, retryAfterSeconds);
+        exception.quotaCode = quotaCode;
+        return exception;
+    }
+
+    public int getRetryAfterSeconds() {
+        return retryAfterSeconds;
+    }
+
+    public String getQuotaCode() {
+        return quotaCode;
+    }
 }

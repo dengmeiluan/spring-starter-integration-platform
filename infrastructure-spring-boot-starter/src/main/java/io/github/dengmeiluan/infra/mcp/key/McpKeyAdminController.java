@@ -1,0 +1,235 @@
+package io.github.dengmeiluan.infra.mcp.key;
+
+import io.github.dengmeiluan.infra.common.Result;
+import io.github.dengmeiluan.infra.spi.InfraUser;
+import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * MCP 密钥面板数据面：{@code /api/infrastructure/mcp/keys}（六个端点，契约见 docs/MCP.md §8.2）。
+ *
+ * <p>与 {@code McpAdminController} 同一个门禁口径：走**宿主会话权限**（不是 MCP 的 Bearer key）——
+ * 「签一把新 key」的人必须先是一个登录态的人，否则外部客户端就能自我扩张权限。
+ *
+ * <h3>三条安全口径（缺一条面板就是新的泄漏面）</h3>
+ * <ol>
+ *   <li>成功响应一律 {@code Cache-Control: no-store}：签发/轮换响应体里有**完整明文**，
+ *       任何中间缓存留存都等于把凭据抄了一份到日志/代理里。</li>
+ *   <li>明文只在 {@code POST /} 与 {@code POST /{id}/rotate} 的响应里出现；
+ *       列表与详情走 {@link McpKeyRecord#redacted()}（永不含 keyHash 与密文）。</li>
+ *   <li>权限分离：看台账（{@code infra:mcp:overview}）≠ 能签发（{@code infra:mcp:key:issue}）
+ *       ≠ 能撤销（{@code infra:mcp:key:revoke}）。</li>
+ * </ol>
+ *
+ * <h3>为什么不是构造型（@RestController）</h3>
+ * 同 {@code McpAdminController}/{@code McpController}：{@code @ComponentScan("io.github.dengmeiluan.infra")}
+ * 会**无条件**收录构造型 bean，绕过 {@code infrastructure.mcp.enabled} 闸门，于是关闭态宿主里
+ * 这个 bean 会被创建却拿不到 {@code McpKeyService} → 启动失败。故用类级 {@code @RequestMapping} +
+ * {@code @ResponseBody}，仅由自动配置的 {@code @Bean} 在开关打开时注册。
+ */
+@RequestMapping("/api/infrastructure/mcp/keys")
+@ResponseBody
+public class McpKeyAdminController {
+
+    private final McpKeyService service;
+    /** 宿主安全上下文；未提供时为 null（MCP 可独立于核心开门，见自动配置注释）。 */
+    private final InfrastructureSecurityContext securityContext;
+
+    public McpKeyAdminController(McpKeyService service, InfrastructureSecurityContext securityContext) {
+        this.service = service;
+        this.securityContext = securityContext;
+    }
+
+    /** key 台账（redacted）+ 面板伴生信息（调用者 / 上限 / 可签发工具面 / 保留期）。 */
+    @GetMapping
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
+    public ResponseEntity<Result<Map<String, Object>>> list() {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                McpKeyService.Caller caller = caller();
+                Map<String, Object> body = service.envelope(caller);
+                body.put("keys", redacted(service.list(caller)));
+                return body;
+            }
+        });
+    }
+
+    /** 调用审计预览（默认保留 30 天，最低 7 天；limit 夹 1..2000）。 */
+    @GetMapping("/calls")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
+    public ResponseEntity<Result<Map<String, Object>>> calls(
+            @RequestParam(value = "keyId", required = false) final String keyId,
+            @RequestParam(value = "limit", required = false) final Integer limit) {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                return service.calls(caller(), keyId, limit);
+            }
+        });
+    }
+
+    /**
+     * 取回明文（owner 或 ADMIN）。
+     *
+     * <p>这不是「为了方便」的冗余接口：面板上「复制 key」是高频动作，而明文只在签发时
+     * 出现一次的话，用户丢了就得轮换——轮换意味着要改所有已配置的客户端。
+     * 认证与回显是两条独立的链（认证只认哈希），所以随时取回并不削弱认证面。
+     */
+    @GetMapping("/{id}/secret")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
+    public ResponseEntity<Result<Map<String, Object>>> secret(@PathVariable("id") final String id) {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                String secret = service.revealSecret(caller(), id);
+                Map<String, Object> body = new LinkedHashMap<String, Object>();
+                body.put("id", id);
+                body.put("secret", secret);
+                body.put("secretSaved", Boolean.TRUE);
+                return body;
+            }
+        });
+    }
+
+    /** 签发：明文只在此响应出现一次（{@code secret}），同时给 redacted 快照供面板即时渲染。 */
+    @PostMapping
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.KEY_ISSUE + "')")
+    public ResponseEntity<Result<Map<String, Object>>> create(
+            @RequestBody(required = false) final McpKeySpec spec) {
+        return created(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                return issued(service.issue(caller(), spec));
+            }
+        });
+    }
+
+    /** 原地改权限/配额（保留 id、哈希与用量）。 */
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.KEY_ISSUE + "')")
+    public ResponseEntity<Result<Map<String, Object>>> update(
+            @PathVariable("id") final String id,
+            @RequestBody(required = false) final McpKeySpec spec) {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                Map<String, Object> body = new LinkedHashMap<String, Object>();
+                body.put("key", service.update(caller(), id, spec).redacted());
+                return body;
+            }
+        });
+    }
+
+    /** 轮换：旧明文立即失效，新明文只在此响应出现一次。 */
+    @PostMapping("/{id}/rotate")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.KEY_ISSUE + "')")
+    public ResponseEntity<Result<Map<String, Object>>> rotate(@PathVariable("id") final String id) {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                return issued(service.rotate(caller(), id));
+            }
+        });
+    }
+
+    /** 撤销：不可逆，{@code enabled=false} + {@code revokedAt}。 */
+    @PostMapping("/{id}/revoke")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.KEY_REVOKE + "')")
+    public ResponseEntity<Result<Map<String, Object>>> revoke(@PathVariable("id") final String id) {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                Map<String, Object> body = new LinkedHashMap<String, Object>();
+                body.put("key", service.revoke(caller(), id).redacted());
+                return body;
+            }
+        });
+    }
+
+    // ───────────────────────── 内部 ─────────────────────────
+
+    /** 控制器内部的动作体（Java 8 无 lambda 也照样可读；异常统一由 {@link #failure} 落位）。 */
+    private interface Body {
+        Map<String, Object> get();
+    }
+
+    private ResponseEntity<Result<Map<String, Object>>> ok(Body body) {
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Result.ok(body.get()));
+        } catch (McpKeyException ex) {
+            return failure(ex);
+        }
+    }
+
+    private ResponseEntity<Result<Map<String, Object>>> created(Body body) {
+        try {
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .cacheControl(CacheControl.noStore()).body(Result.ok(body.get()));
+        } catch (McpKeyException ex) {
+            return failure(ex);
+        }
+    }
+
+    /**
+     * 错误落位：HTTP 状态取异常自带的状态（400/401/403/404/409/429），
+     * 响应体沿用 {@code Result} 形状，{@code data} 里带稳定 {@code errorCode} 与可照做的报文。
+     */
+    private ResponseEntity<Result<Map<String, Object>>> failure(McpKeyException ex) {
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("errorCode", ex.getCode());
+        data.put("message", ex.getMessage());
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(ex.getStatus())
+                .cacheControl(CacheControl.noStore());
+        if (ex.getRetryAfterSeconds() > 0) {
+            builder.header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()));
+        }
+        return builder.body(new Result<Map<String, Object>>(ex.getStatus().value(), ex.getMessage(), data));
+    }
+
+    private Map<String, Object> issued(McpKeyService.Issued issued) {
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("secret", issued.getSecret());
+        body.put("key", issued.getRecord().redacted());
+        return body;
+    }
+
+    private List<Map<String, Object>> redacted(List<McpKeyRecord> records) {
+        long now = System.currentTimeMillis();
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        for (McpKeyRecord record : records) {
+            rows.add(record.redacted(now));
+        }
+        return rows;
+    }
+
+    /** 宿主会话身份 → 密钥面调用者。缺失即 fail-closed：不签、不改、不撤。 */
+    private McpKeyService.Caller caller() {
+        if (securityContext == null) {
+            throw McpKeyException.forbidden("宿主未提供 InfrastructureSecurityContext 实现，无法确认操作人："
+                    + "请实现该 SPI（见 README「宿主接入」第 2 步）后再使用密钥面板");
+        }
+        InfraUser user = securityContext.currentUser();
+        if (user == null) {
+            throw McpKeyException.unauthorized("未取到宿主登录态：密钥面板要求已登录会话"
+                    + "（请确认网关/宿主 Security 放行了 /api/infrastructure/mcp/** 且会话有效）");
+        }
+        return new McpKeyService.Caller(user.getUsername(), user.getPermissions());
+    }
+}

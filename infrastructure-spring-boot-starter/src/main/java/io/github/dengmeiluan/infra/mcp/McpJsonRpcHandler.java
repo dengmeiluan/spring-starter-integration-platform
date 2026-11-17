@@ -60,9 +60,9 @@ public class McpJsonRpcHandler {
                 return success(id, new LinkedHashMap<String, Object>());
             }
             if ("tools/list".equals(method)) {
-                accessService.authenticate(authorizationHeader);
+                McpPrincipal principal = accessService.authenticate(authorizationHeader);
                 Map<String, Object> result = new LinkedHashMap<String, Object>();
-                result.put("tools", registry.list());
+                result.put("tools", visibleTools(principal));
                 return success(id, result);
             }
             if ("tools/call".equals(method)) {
@@ -70,7 +70,7 @@ public class McpJsonRpcHandler {
             }
             throw new McpException(-32601, "METHOD_NOT_FOUND: " + method);
         } catch (McpException ex) {
-            return failure(id, ex.getCode(), ex.getMessage());
+            return failure(id, ex);
         } catch (JsonProcessingException ex) {
             return failure(id, -32700, "PARSE_ERROR: " + ex.getOriginalMessage());
         } catch (RuntimeException ex) {
@@ -78,9 +78,33 @@ public class McpJsonRpcHandler {
         }
     }
 
+    /**
+     * 工具面按 key 白名单收窄。
+     *
+     * <p>「签发的范围 = 执行的边界」（docs/MCP.md §8.1 的信号链）：白名单若只在执行时校验，
+     * 客户端 {@code tools/list} 仍会看到自己调不动的工具，于是每次都撞一次 403——
+     * 那不是安全，是噪声。列表层直接不展示，执行层再校验一次（fail-closed 双保险）。
+     */
+    private java.util.List<Map<String, Object>> visibleTools(McpPrincipal principal) {
+        java.util.List<Map<String, Object>> tools = registry.list();
+        if (principal == null || principal.getAllowedTools().isEmpty()) {
+            return tools;
+        }
+        java.util.List<Map<String, Object>> filtered =
+                new java.util.ArrayList<Map<String, Object>>();
+        for (Map<String, Object> tool : tools) {
+            if (principal.allowsTool(String.valueOf(tool.get("name")))) {
+                filtered.add(tool);
+            }
+        }
+        return filtered;
+    }
+
     private Map<String, Object> toolCall(Object id, JsonNode params, String authorizationHeader)
             throws JsonProcessingException {
-        McpPrincipal principal = accessService.authenticate(authorizationHeader);
+        // authorizeCall 而不是 authenticate：tools/call 是唯一计费口径（§C.4），
+        // 配额在这里预占，超限直接抛 -32029（控制器落成 HTTP 429 + Retry-After）
+        McpPrincipal principal = accessService.authorizeCall(authorizationHeader);
         if (params == null || !params.hasNonNull("name")) {
             throw McpException.invalidParams("name 缺失");
         }
@@ -96,18 +120,31 @@ public class McpJsonRpcHandler {
         if (definition == null) {
             throw McpException.toolNotFound(tool);
         }
+        if (!principal.allowsTool(tool)) {
+            throw McpException.forbidden("该 key 的工具白名单不包含 " + tool
+                    + "（allowedTools=" + principal.getAllowedTools()
+                    + "）：请让签发人 PUT /api/infrastructure/mcp/keys/" + principal.getKeyId()
+                    + " 把 " + tool + " 加进 allowedTools，或换一把具备该工具的 key");
+        }
         if (action == null || !definition.getActions().contains(action)) {
             throw McpException.actionUnsupported(tool, action);
         }
 
+        long startedAt = System.currentTimeMillis();
         Object data;
         try {
             data = dispatcher.invoke(principal, tool, action, arguments);
         } catch (McpException ex) {
             accessService.audit(principal, tool, action, false, ex.getMessage());
+            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - startedAt);
+            throw ex;
+        } catch (RuntimeException ex) {
+            // 非领域异常也要落账：错误计数是「这把 key 不好用」的唯一证据
+            accessService.recordCall(principal, tool, false, System.currentTimeMillis() - startedAt);
             throw ex;
         }
         accessService.audit(principal, tool, action, true, "ok");
+        accessService.recordCall(principal, tool, true, System.currentTimeMillis() - startedAt);
 
         Map<String, Object> content = new LinkedHashMap<String, Object>();
         content.put("type", "text");
@@ -147,6 +184,28 @@ public class McpJsonRpcHandler {
         Map<String, Object> error = new LinkedHashMap<String, Object>();
         error.put("code", code);
         error.put("message", message);
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        response.put("jsonrpc", "2.0");
+        response.put("id", id);
+        response.put("error", error);
+        return response;
+    }
+
+    /**
+     * 带配额细节的错误响应：{@code data} 里放 {@code quotaCode} 与 {@code retryAfter}，
+     * 让客户端与 {@link McpController}（落 HTTP 429 + {@code Retry-After}）都能据实行动，
+     * 而不是从一句中文里猜「要等多久」。
+     */
+    private Map<String, Object> failure(Object id, McpException ex) {
+        Map<String, Object> error = new LinkedHashMap<String, Object>();
+        error.put("code", ex.getCode());
+        error.put("message", ex.getMessage());
+        if (ex.getCode() == McpException.RATE_LIMITED_CODE) {
+            Map<String, Object> data = new LinkedHashMap<String, Object>();
+            data.put("quotaCode", ex.getQuotaCode());
+            data.put("retryAfter", ex.getRetryAfterSeconds());
+            error.put("data", data);
+        }
         Map<String, Object> response = new LinkedHashMap<String, Object>();
         response.put("jsonrpc", "2.0");
         response.put("id", id);

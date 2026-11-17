@@ -8,26 +8,48 @@ import io.github.dengmeiluan.infra.mcp.McpProperties;
 import io.github.dengmeiluan.infra.mcp.McpToolDispatcher;
 import io.github.dengmeiluan.infra.mcp.McpToolInvoker;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
+import io.github.dengmeiluan.infra.mcp.key.InMemoryMcpKeyStore;
+import io.github.dengmeiluan.infra.mcp.key.JdbcMcpKeyStore;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyAdminController;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyStore;
+import io.github.dengmeiluan.infra.mcp.key.McpSecretCipher;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
+import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.util.ClassUtils;
+
+import javax.sql.DataSource;
 
 /**
  * MCP 外部接入自动装配。默认关闭：仅当 infrastructure.mcp.enabled=true 时装配。
  * 所有 bean 均 @ConditionalOnMissingBean——宿主可替换（如自定义 McpToolDispatcher 接自有能力）。
+ *
+ * <p>P1（docs/MCP.md §8.4）新增密钥生命周期组件：{@code McpSecretCipher} /
+ * {@code McpKeyStore} / {@code McpKeyService} / {@code McpKeyAdminController}。
+ * bean 名一律 {@code infrastructure} 前缀——宿主可能同时引入别的 MCP starter
+ * （实测过 {@code mcpAccessService} 这类通用名直接撞车启动失败）。
  */
 @Configuration
 @ConditionalOnProperty(prefix = "infrastructure.mcp", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(McpProperties.class)
 public class InfrastructureMcpAutoConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(InfrastructureMcpAutoConfiguration.class);
+
+    /** spring-jdbc 缺席的宿主（纯内存控制台）不该被密钥面拖死：按类名探测，不引编译期硬依赖。 */
+    private static final String JDBC_TEMPLATE_CLASS = "org.springframework.jdbc.core.JdbcTemplate";
 
     @Bean("infrastructureMcpToolRegistry")
     @ConditionalOnMissingBean
@@ -35,11 +57,85 @@ public class InfrastructureMcpAutoConfiguration {
         return new McpToolRegistry();
     }
 
+    /** key 明文回显用的加密器（主密钥缺失时进程内随机 + WARN，见 McpSecretCipher）。 */
+    @Bean("infrastructureMcpSecretCipher")
+    @ConditionalOnMissingBean
+    public McpSecretCipher infrastructureMcpSecretCipher(McpProperties properties) {
+        return new McpSecretCipher(properties.getKeyEncryptionKey());
+    }
+
+    /**
+     * 密钥存储：宿主 DataSource 可用时落库（{@code infra_mcp_key}，启动期幂等建表），
+     * 否则退回进程内。
+     *
+     * <p>为什么在**一个方法里**做选档而不是两个 {@code @ConditionalOnBean(DataSource)} /
+     * {@code @ConditionalOnMissingBean} 的 Bean 方法：starter 自己还有一个
+     * {@code infrastructureDataSource}（且被标记为非自动装配候选），按类型「数候选」判档
+     * 会把选择逻辑交给条件注解的解析顺序——那是一个只有到宿主现场才会暴露的坑。
+     * 这里显式解析、显式决策、显式打日志，运维一眼能看出自己落到了哪一档。
+     */
+    @Bean("infrastructureMcpKeyStore")
+    @ConditionalOnMissingBean(McpKeyStore.class)
+    public McpKeyStore infrastructureMcpKeyStore(ObjectProvider<DataSource> dataSources,
+                                                 ObjectProvider<ObjectMapper> objectMappers) {
+        DataSource hostDataSource = dataSources.getIfUnique();
+        if (hostDataSource != null && ClassUtils.isPresent(JDBC_TEMPLATE_CLASS, getClass().getClassLoader())) {
+            try {
+                ObjectMapper mapper = objectMappers.getIfAvailable();
+                JdbcMcpKeyStore store = new JdbcMcpKeyStore(hostDataSource, mapper);
+                log.info("[Infrastructure] MCP key 存储：jdbc（宿主主 DataSource，表 {}）", "infra_mcp_key");
+                return store;
+            } catch (RuntimeException ex) {
+                // 建表失败不阻断启动：密钥面板仍可用（内存档），但必须说清后果与修法
+                log.warn("[Infrastructure] MCP key 落库失败（表 infra_mcp_key 建不起来），已退回内存档："
+                        + "签发/撤销仍可用，但进程重启后密钥全部失效。修法：给宿主主 DataSource 开建表权限，"
+                        + "或自行建表（列定义见 JdbcMcpKeyStore.CREATE_TABLE_SQL）。原因：{}", ex.getMessage());
+                return new InMemoryMcpKeyStore();
+            }
+        }
+        log.warn("[Infrastructure] MCP key 存储：memory（未检测到宿主 DataSource）——进程重启后已签发的 key 全部失效；"
+                + "多实例部署请提供 DataSource 或替换 McpKeyStore Bean");
+        return new InMemoryMcpKeyStore();
+    }
+
+    /**
+     * 密钥生命周期服务。弱依赖 {@code McpToolRegistry}（工具白名单校验）与审计 SPI：
+     * 两者缺席时服务仍可用——白名单不校验比「签不出 key」更可接受，而审计缺席是既有口径（no-op + WARN）。
+     */
+    @Bean("infrastructureMcpKeyService")
+    @ConditionalOnMissingBean
+    public McpKeyService infrastructureMcpKeyService(McpProperties properties,
+                                                     McpKeyStore keyStore,
+                                                     McpSecretCipher cipher,
+                                                     ObjectProvider<McpToolRegistry> registryProvider,
+                                                     ObjectProvider<InfrastructureAuditLogger> auditProvider) {
+        return new McpKeyService(properties, keyStore, cipher,
+                registryProvider.getIfAvailable(), auditProvider.getIfAvailable());
+    }
+
+    /**
+     * 密钥面板数据面。安全上下文用 ObjectProvider 软取：
+     * MCP 允许独立于核心开门（{@code infrastructure.enabled=false} + {@code mcp.enabled=true}），
+     * 此时 {@code InfrastructureSecurityContext} 可能不存在——控制器收到 null 后 fail-closed（403 + 修法报文），
+     * 而不是启动即炸。
+     */
+    @Bean("infrastructureMcpKeyAdminController")
+    @ConditionalOnMissingBean
+    public McpKeyAdminController infrastructureMcpKeyAdminController(
+            McpKeyService keyService,
+            ObjectProvider<InfrastructureSecurityContext> securityContextProvider) {
+        return new McpKeyAdminController(keyService,
+                securityContextProvider == null ? null : securityContextProvider.getIfAvailable());
+    }
+
     @Bean("infrastructureMcpAccessService")
     @ConditionalOnMissingBean
     public McpAccessService mcpAccessService(McpProperties properties,
-                                             InfrastructureAuditLogger auditLogger) {
-        return new McpAccessService(properties, auditLogger);
+                                             InfrastructureAuditLogger auditLogger,
+                                             ObjectProvider<McpKeyService> keyServiceProvider) {
+        // store 存在时认证先查 store、未命中回落 yml bootstrap key（见 McpAccessService 类注释）
+        return new McpAccessService(properties, auditLogger,
+                keyServiceProvider == null ? null : keyServiceProvider.getIfAvailable());
     }
 
     @Bean("infrastructureMcpToolDispatcher")

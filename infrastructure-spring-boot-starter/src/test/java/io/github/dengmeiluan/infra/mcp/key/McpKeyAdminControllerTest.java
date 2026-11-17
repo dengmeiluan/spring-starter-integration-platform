@@ -1,0 +1,327 @@
+package io.github.dengmeiluan.infra.mcp.key;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.spi.InfraUser;
+import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Controller;
+import org.springframework.stereotype.Service;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.HashSet;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 面板数据面契约：{@code /api/infrastructure/mcp/keys} 六个端点的状态码、报文形状与安全口径
+ * （docs/MCP.md §8.2；错误码 400/401/403/404/409/429）。
+ *
+ * <p>这里跑 MockMvc（standalone）而不是 @SpringBootTest：Web 绑定（路径变量、请求体、
+ * 状态码）必须被真的走一遍，而 Spring 容器本身对这批断言没有增量——反而会引入
+ * 「测试夹具被组件扫描收走」的经典事故（见 McpProductionWriteE2ETest 的类注释）。
+ * {@code @PreAuthorize} 在 standalone 下不生效，故权限门禁由反射断言钉住（同 McpAdminControllerTest 口径）。
+ */
+class McpKeyAdminControllerTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final long T0 = 1_700_000_000_000L;
+
+    /** 夹具：可登录的宿主安全上下文（MockMvc 下 currentUser 决定调用者）。 */
+    private static InfrastructureSecurityContext securityContext(final String username,
+                                                                 final String... permissions) {
+        return new InfrastructureSecurityContext() {
+            @Override
+            public InfraUser currentUser() {
+                return new InfraUser(Long.valueOf(1L), username,
+                        new HashSet<String>(Arrays.asList(permissions)));
+            }
+
+            @Override
+            public InfraUser authenticateToken(String token) {
+                return null;
+            }
+        };
+    }
+
+    private static InfrastructureSecurityContext anonymous() {
+        return new InfrastructureSecurityContext() {
+            @Override
+            public InfraUser currentUser() {
+                return null;
+            }
+
+            @Override
+            public InfraUser authenticateToken(String token) {
+                return null;
+            }
+        };
+    }
+
+    private static McpKeyService service(McpKeyStore store) {
+        return KeyFixtures.service(store, new KeyFixtures.TestClock(T0));
+    }
+
+    private static MockMvc mvc(McpKeyService service, InfrastructureSecurityContext context) {
+        return MockMvcBuilders.standaloneSetup(new McpKeyAdminController(service, context)).build();
+    }
+
+    private static MockMvc adminMvc(McpKeyService service) {
+        return mvc(service, securityContext(KeyFixtures.OP_USER,
+                McpKeyPermissions.OVERVIEW, McpKeyPermissions.KEY_ISSUE,
+                McpKeyPermissions.KEY_REVOKE,
+                "infra:connection:view", "infra:resource-locator:view"));
+    }
+
+    private static String spec(String name, String... permissions) throws Exception {
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<String, Object>();
+        body.put("name", name);
+        body.put("permissions", Arrays.asList(permissions));
+        return JSON.writeValueAsString(body);
+    }
+
+    private static JsonNode body(MvcResult result) throws Exception {
+        return JSON.readTree(result.getResponse().getContentAsString());
+    }
+
+    // ───────────── 装配形态：不能是构造型 bean ─────────────
+
+    @Test
+    void controllerIsNotAComponentScannableStereotype() {
+        assertNull(McpKeyAdminController.class.getAnnotation(Component.class),
+                "不能是 @Component：组件扫描会绕过 infrastructure.mcp.enabled，关闭态宿主启动即失败");
+        assertNull(McpKeyAdminController.class.getAnnotation(Controller.class));
+        assertNull(McpKeyAdminController.class.getAnnotation(Service.class));
+        assertNotNull(McpKeyAdminController.class.getAnnotation(
+                org.springframework.web.bind.annotation.RequestMapping.class),
+                "仍需类级 @RequestMapping 才能被 Spring MVC 识别成 handler");
+    }
+
+    @Test
+    void endpointsCarryTheirOwnPermissionStrings() throws Exception {
+        Method list = McpKeyAdminController.class.getMethod("list");
+        assertTrue(list.getAnnotation(PreAuthorize.class).value().contains(McpKeyPermissions.OVERVIEW));
+        Method create = McpKeyAdminController.class.getMethod("create", McpKeySpec.class);
+        assertTrue(create.getAnnotation(PreAuthorize.class).value().contains(McpKeyPermissions.KEY_ISSUE),
+                "签发走 infra:mcp:key:issue");
+        Method revoke = McpKeyAdminController.class.getMethod("revoke", String.class);
+        assertTrue(revoke.getAnnotation(PreAuthorize.class).value().contains(McpKeyPermissions.KEY_REVOKE),
+                "撤销走独立的 infra:mcp:key:revoke（能发不能撤 = 事故时无人能止血）");
+    }
+
+    // ───────────── 主链 ─────────────
+
+    @Test
+    void createReturnsSecretOnceAndListNeverCarriesIt() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+
+        MvcResult created = mvc.perform(post("/api/infrastructure/mcp/keys")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(spec("cursor-readonly", "infra:connection:view")))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.secret").exists())
+                .andExpect(jsonPath("$.data.key.id").exists())
+                .andReturn();
+        String secret = body(created).path("data").path("secret").asText();
+        String id = body(created).path("data").path("key").path("id").asText();
+        assertTrue(secret.startsWith(McpKeyRecord.PLAINTEXT_PREFIX));
+
+        MvcResult list = mvc.perform(get("/api/infrastructure/mcp/keys"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.caller.username").value(KeyFixtures.OP_USER))
+                .andExpect(jsonPath("$.data.auditRetentionDays").value(30))
+                .andExpect(jsonPath("$.data.limits.maxKeysPerOwner").value(10))
+                .andExpect(jsonPath("$.data.availableTools").isArray())
+                .andReturn();
+        String rendered = list.getResponse().getContentAsString();
+        assertFalse(rendered.contains(secret), "列表里出现了明文");
+        assertFalse(rendered.contains("keyHash"), "列表里出现了 keyHash 字段名");
+        assertFalse(rendered.contains("secretEncrypted"), "列表里出现了密文字段名");
+        assertTrue(rendered.contains(id));
+    }
+
+    @Test
+    void secretEndpointReturnsThePlaintext() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+
+        mvc.perform(get("/api/infrastructure/mcp/keys/" + issued.getRecord().getId() + "/secret"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.secret").value(issued.getSecret()))
+                .andExpect(jsonPath("$.data.secretSaved").value(true));
+    }
+
+    @Test
+    void corruptedCiphertextIs409WithErrorCode() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        // 内存档共享实例：直接改记录即等于「密文被写坏/主密钥换了」
+        service.findById(issued.getRecord().getId()).setSecretEncrypted("v1:bm90LXZhbGlk");
+
+        mvc.perform(get("/api/infrastructure/mcp/keys/" + issued.getRecord().getId() + "/secret"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.data.errorCode")
+                        .value(McpKeyException.SECRET_UNREADABLE));
+    }
+
+    @Test
+    void updateOnRevokedKeyIs409() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.revoke(KeyFixtures.operator(), issued.getRecord().getId());
+
+        mvc.perform(put("/api/infrastructure/mcp/keys/" + issued.getRecord().getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"whatever\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.REVOKED));
+    }
+
+    @Test
+    void rotateAndRevokeFlow() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        String id = issued.getRecord().getId();
+
+        MvcResult rotated = mvc.perform(post("/api/infrastructure/mcp/keys/" + id + "/rotate"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.secret").exists())
+                .andReturn();
+        String newSecret = body(rotated).path("data").path("secret").asText();
+        assertFalse(newSecret.equals(issued.getSecret()), "轮换必须换明文");
+        assertNull(service.authenticate(issued.getSecret()), "旧明文立即失效");
+        assertNotNull(service.authenticate(newSecret));
+
+        mvc.perform(post("/api/infrastructure/mcp/keys/" + id + "/revoke"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.key.enabled").value(false));
+
+        assertNull(service.authenticate(newSecret), "撤销后认证失败");
+    }
+
+    @Test
+    void unknownIdIs404() throws Exception {
+        MockMvc mvc = adminMvc(service(new InMemoryMcpKeyStore()));
+        mvc.perform(post("/api/infrastructure/mcp/keys/nope/revoke"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.NOT_FOUND));
+    }
+
+    @Test
+    void quotaAboveRoleCapIs400WithTheCapInTheMessage() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+
+        mvc.perform(post("/api/infrastructure/mcp/keys")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"huge\",\"permissions\":[\"infra:connection:view\"],"
+                                + "\"requestsPerMinute\":99999}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.QUOTA_INVALID));
+    }
+
+    @Test
+    void keyLimitIs429() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+        mvc.perform(post("/api/infrastructure/mcp/keys")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(spec("first", "infra:connection:view")))
+                .andExpect(status().isCreated());
+        // 上限默认 10：再签 9 把就满，第 11 把 429
+        for (int index = 2; index <= 10; index++) {
+            mvc.perform(post("/api/infrastructure/mcp/keys")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(spec("key-" + index, "infra:connection:view")))
+                    .andExpect(status().isCreated());
+        }
+        mvc.perform(post("/api/infrastructure/mcp/keys")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(spec("key-11", "infra:connection:view")))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.KEY_LIMIT));
+    }
+
+    @Test
+    void callsEndpointReportsSourceAndRetention() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_connections", true, 3L);
+
+        mvc.perform(get("/api/infrastructure/mcp/keys/calls"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.source").value("key-recent-calls"))
+                .andExpect(jsonPath("$.data.retentionDays").value(30))
+                .andExpect(jsonPath("$.data.count").value(1));
+    }
+
+    @Test
+    void missingLoginIs401() throws Exception {
+        MockMvc mvc = mvc(service(new InMemoryMcpKeyStore()), anonymous());
+        mvc.perform(get("/api/infrastructure/mcp/keys"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.UNAUTHORIZED));
+    }
+
+    @Test
+    void missingSecurityContextFailsClosed() throws Exception {
+        // MCP 可独立于核心开门（infrastructure.enabled=false + mcp.enabled=true）：
+        // 此时没有 InfrastructureSecurityContext，面板必须 fail-closed 而不是炸启动
+        MockMvc mvc = mvc(service(new InMemoryMcpKeyStore()), null);
+        mvc.perform(get("/api/infrastructure/mcp/keys"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.FORBIDDEN));
+    }
+
+    @Test
+    void otherOwnersKeyIsForbidden() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        MockMvc otherMvc = mvc(service, securityContext(KeyFixtures.OTHER_USER,
+                McpKeyPermissions.OVERVIEW, McpKeyPermissions.KEY_REVOKE));
+
+        otherMvc.perform(post("/api/infrastructure/mcp/keys/" + issued.getRecord().getId() + "/revoke"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.FORBIDDEN));
+        assertEquals(1, service.list(KeyFixtures.operator()).size(), "越权撤销不得真的生效");
+    }
+
+    @Test
+    void roleTooHighIs403() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+        mvc.perform(post("/api/infrastructure/mcp/keys")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"escalate\",\"role\":\"ADMIN\","
+                                + "\"permissions\":[\"infra:connection:view\"]}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.ROLE_TOO_HIGH));
+    }
+}

@@ -1,0 +1,304 @@
+package io.github.dengmeiluan.infra.mcp.key;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import javax.sql.DataSource;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 宿主主 {@code DataSource} 上的实现（表名 {@code infra_mcp_key}）。
+ *
+ * <p>出处：{@code .recon/mcp-alignment.md} §C.6 末条「{@code store=jdbc} 时改用宿主 DataSource
+ * 的 {@code esquerystudio_mcp_key} 表」；本仓按 §8.3 的差异表**反向保留 jdbc 档、砍掉 ES 档**——
+ * 本仓是连接/资源目录控制台，ES 不是它的控制点。
+ *
+ * <h3>为什么自己建表，而不是写一个 Flyway 迁移</h3>
+ * starter 的迁移链（{@code classpath:infra-schema-pg}）属于 **starter 自己的 PG 库**，
+ * 而这张表要落在**宿主主库**上。宿主未启 Flyway、或 Flyway 的 locations 被宿主接管时，
+ * 把「宿主库的建表」塞进 starter 的迁移目录里根本跑不到；写在宿主的 {@code db/migration}
+ * 更不可能（分布式 starter 无法预知宿主目录）。所以启动期用
+ * {@code CREATE TABLE IF NOT EXISTS} 兜住，**幂等且与迁移工具解耦**——先有表，再谈演进；
+ * 真要加列，宿主用自有迁移体系改这张表即可（DDL 已按通用方言书写）。
+ *
+ * <h3>方言口径</h3>
+ * 只用 {@code VARCHAR / BIGINT / INT / BOOLEAN / TEXT} 与 {@code CREATE TABLE IF NOT EXISTS}，
+ * PG / MySQL / H2 三处都能跑。索引单独 try-catch：MySQL 8 不支持
+ * {@code CREATE INDEX IF NOT EXISTS}，缺索引只是慢，不该让「签发 key」这件事启动即失败。
+ *
+ * <p>复杂字段（工具白名单、权限串、日账、审计尾巴、最近调用）以 JSON 文本落列：
+ * 这些字段是「整块读写、不参与检索」的账本，拆成关系表只会增加迁移面而不增加能力。
+ */
+public class JdbcMcpKeyStore implements McpKeyStore {
+
+    private static final Logger log = LoggerFactory.getLogger(JdbcMcpKeyStore.class);
+
+    static final String TABLE = "infra_mcp_key";
+
+    private static final String CREATE_TABLE_SQL = "CREATE TABLE IF NOT EXISTS " + TABLE + " ("
+            + "id VARCHAR(64) NOT NULL PRIMARY KEY,"
+            + "prefix VARCHAR(64),"
+            + "name VARCHAR(128),"
+            + "owner_name VARCHAR(128),"
+            + "role_name VARCHAR(32),"
+            + "key_hash VARCHAR(128),"
+            + "secret_encrypted TEXT,"
+            + "allowed_tools TEXT,"
+            + "permissions TEXT,"
+            + "requests_per_minute INT NOT NULL,"
+            + "daily_quota BIGINT NOT NULL,"
+            + "monthly_quota BIGINT NOT NULL,"
+            + "enabled BOOLEAN NOT NULL,"
+            + "created_at BIGINT NOT NULL,"
+            + "expires_at BIGINT NOT NULL,"
+            + "last_used_at BIGINT NOT NULL,"
+            + "revoked_at BIGINT NOT NULL,"
+            + "request_count BIGINT NOT NULL,"
+            + "error_count BIGINT NOT NULL,"
+            + "tool_counts TEXT,"
+            + "daily_counts TEXT,"
+            + "audit_log TEXT,"
+            + "recent_calls TEXT,"
+            + "last_tool VARCHAR(128),"
+            + "window_start BIGINT NOT NULL,"
+            + "window_count BIGINT NOT NULL,"
+            + "day_key VARCHAR(16),"
+            + "day_count BIGINT NOT NULL,"
+            + "month_key VARCHAR(16),"
+            + "month_count BIGINT NOT NULL"
+            + ")";
+
+    private static final String INSERT_SQL = "INSERT INTO " + TABLE
+            + " (id, prefix, name, owner_name, role_name, key_hash, secret_encrypted, allowed_tools,"
+            + " permissions, requests_per_minute, daily_quota, monthly_quota, enabled, created_at,"
+            + " expires_at, last_used_at, revoked_at, request_count, error_count, tool_counts,"
+            + " daily_counts, audit_log, recent_calls, last_tool, window_start, window_count,"
+            + " day_key, day_count, month_key, month_count)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+
+    private static final String UPDATE_SQL = "UPDATE " + TABLE
+            + " SET prefix=?, name=?, owner_name=?, role_name=?, key_hash=?, secret_encrypted=?,"
+            + " allowed_tools=?, permissions=?, requests_per_minute=?, daily_quota=?, monthly_quota=?,"
+            + " enabled=?, created_at=?, expires_at=?, last_used_at=?, revoked_at=?, request_count=?,"
+            + " error_count=?, tool_counts=?, daily_counts=?, audit_log=?, recent_calls=?, last_tool=?,"
+            + " window_start=?, window_count=?, day_key=?, day_count=?, month_key=?, month_count=?"
+            + " WHERE id=?";
+
+    private static final String SELECT_COLUMNS = "SELECT id, prefix, name, owner_name, role_name,"
+            + " key_hash, secret_encrypted, allowed_tools, permissions, requests_per_minute,"
+            + " daily_quota, monthly_quota, enabled, created_at, expires_at, last_used_at, revoked_at,"
+            + " request_count, error_count, tool_counts, daily_counts, audit_log, recent_calls,"
+            + " last_tool, window_start, window_count, day_key, day_count, month_key, month_count"
+            + " FROM " + TABLE;
+
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper objectMapper;
+
+    public JdbcMcpKeyStore(DataSource dataSource, ObjectMapper objectMapper) {
+        this.jdbc = new JdbcTemplate(dataSource);
+        this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
+        ensureSchema();
+    }
+
+    /** 幂等建表（见类注释：不能依赖宿主侧 Flyway 迁移）。 */
+    private void ensureSchema() {
+        jdbc.execute(CREATE_TABLE_SQL);
+        try {
+            jdbc.execute("CREATE INDEX IF NOT EXISTS idx_infra_mcp_key_hash ON " + TABLE + " (key_hash)");
+        } catch (RuntimeException ex) {
+            // MySQL 8 无 IF NOT EXISTS 语法：索引缺失只影响认证时的全表扫描，不影响正确性
+            log.debug("[Infrastructure] infra_mcp_key 索引创建跳过（方言不支持 IF NOT EXISTS）：{}",
+                    ex.getMessage());
+        }
+    }
+
+    @Override
+    public List<McpKeyRecord> list() {
+        return jdbc.query(SELECT_COLUMNS + " ORDER BY created_at DESC",
+                (rs, rowNum) -> toRecord(rs));
+    }
+
+    @Override
+    public McpKeyRecord findById(String id) {
+        List<McpKeyRecord> rows = jdbc.query(SELECT_COLUMNS + " WHERE id = ?",
+                (rs, rowNum) -> toRecord(rs), id);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    @Override
+    public McpKeyRecord findByHash(String keyHash) {
+        if (keyHash == null) {
+            return null;
+        }
+        List<McpKeyRecord> rows = jdbc.query(SELECT_COLUMNS + " WHERE key_hash = ?",
+                (rs, rowNum) -> toRecord(rs), keyHash);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    @Override
+    public McpKeyRecord create(McpKeyRecord record) {
+        jdbc.update(INSERT_SQL, insertArgs(record));
+        return record;
+    }
+
+    @Override
+    public McpKeyRecord update(McpKeyRecord record) {
+        Object[] args = updateArgs(record);
+        int rows = jdbc.update(UPDATE_SQL, args);
+        if (rows == 0) {
+            // 宿主手工删过行 / 并发撤销：按「未命中」返回，由 service 决定报文（不静默复活）
+            return null;
+        }
+        return record;
+    }
+
+    @Override
+    public McpKeyRecord revoke(String id, long revokedAt) {
+        int rows = jdbc.update("UPDATE " + TABLE + " SET enabled=?, revoked_at=? WHERE id=?",
+                Boolean.FALSE, revokedAt, id);
+        return rows == 0 ? null : findById(id);
+    }
+
+    @Override
+    public void recordCall(McpKeyRecord record) {
+        update(record);
+    }
+
+    // ───────────── 行 ↔ 记录 ─────────────
+
+    private McpKeyRecord toRecord(java.sql.ResultSet rs) throws java.sql.SQLException {
+        McpKeyRecord record = new McpKeyRecord();
+        record.setId(rs.getString("id"));
+        record.setPrefix(rs.getString("prefix"));
+        record.setName(rs.getString("name"));
+        record.setOwner(rs.getString("owner_name"));
+        record.setRole(rs.getString("role_name"));
+        record.setKeyHash(rs.getString("key_hash"));
+        record.setSecretEncrypted(rs.getString("secret_encrypted"));
+        record.setAllowedTools(readList(rs.getString("allowed_tools")));
+        record.setPermissions(readList(rs.getString("permissions")));
+        record.setRequestsPerMinute(rs.getInt("requests_per_minute"));
+        record.setDailyQuota(rs.getLong("daily_quota"));
+        record.setMonthlyQuota(rs.getLong("monthly_quota"));
+        record.setEnabled(rs.getBoolean("enabled"));
+        record.setCreatedAt(rs.getLong("created_at"));
+        record.setExpiresAt(rs.getLong("expires_at"));
+        record.setLastUsedAt(rs.getLong("last_used_at"));
+        record.setRevokedAt(rs.getLong("revoked_at"));
+        record.setRequestCount(rs.getLong("request_count"));
+        record.setErrorCount(rs.getLong("error_count"));
+        record.setToolCounts(readCounts(rs.getString("tool_counts")));
+        record.setDailyCounts(readCounts(rs.getString("daily_counts")));
+        record.setAuditLog(readMapList(rs.getString("audit_log")));
+        record.setRecentCalls(readMapList(rs.getString("recent_calls")));
+        record.setLastTool(rs.getString("last_tool"));
+        record.setWindowStart(rs.getLong("window_start"));
+        record.setWindowCount(rs.getLong("window_count"));
+        record.setDayKey(rs.getString("day_key"));
+        record.setDayCount(rs.getLong("day_count"));
+        record.setMonthKey(rs.getString("month_key"));
+        record.setMonthCount(rs.getLong("month_count"));
+        return record;
+    }
+
+    private Object[] insertArgs(McpKeyRecord record) {
+        List<Object> args = new ArrayList<Object>();
+        args.add(record.getId());
+        args.addAll(java.util.Arrays.asList(commonArgs(record)));
+        return args.toArray();
+    }
+
+    private Object[] updateArgs(McpKeyRecord record) {
+        List<Object> args = new ArrayList<Object>(java.util.Arrays.asList(commonArgs(record)));
+        args.add(record.getId());
+        return args.toArray();
+    }
+
+    /** INSERT 与 UPDATE 的列序一致部分（id 除外）。 */
+    private Object[] commonArgs(McpKeyRecord record) {
+        return new Object[] {
+                record.getPrefix(),
+                record.getName(),
+                record.getOwner(),
+                record.getRole(),
+                record.getKeyHash(),
+                record.getSecretEncrypted(),
+                writeJson(record.getAllowedTools()),
+                writeJson(record.getPermissions()),
+                record.getRequestsPerMinute(),
+                record.getDailyQuota(),
+                record.getMonthlyQuota(),
+                Boolean.valueOf(record.isEnabled()),
+                record.getCreatedAt(),
+                record.getExpiresAt(),
+                record.getLastUsedAt(),
+                record.getRevokedAt(),
+                record.getRequestCount(),
+                record.getErrorCount(),
+                writeJson(record.getToolCounts()),
+                writeJson(record.getDailyCounts()),
+                writeJson(record.getAuditLog()),
+                writeJson(record.getRecentCalls()),
+                record.getLastTool(),
+                record.getWindowStart(),
+                record.getWindowCount(),
+                record.getDayKey(),
+                record.getDayCount(),
+                record.getMonthKey(),
+                record.getMonthCount()
+        };
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value == null ? new LinkedHashMap<String, Object>() : value);
+        } catch (Exception ex) {
+            // 账本类字段序列化失败不该让一次签发/一次调用失败：落 null，读回时按空集合处理
+            log.warn("[Infrastructure] MCP key 账本字段序列化失败，按空值落库：{}", ex.getMessage());
+            return null;
+        }
+    }
+
+    private List<String> readList(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return new ArrayList<String>();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() { });
+        } catch (Exception ex) {
+            log.warn("[Infrastructure] MCP key 列表字段反序列化失败，按空集合处理：{}", ex.getMessage());
+            return new ArrayList<String>();
+        }
+    }
+
+    private Map<String, Long> readCounts(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return new LinkedHashMap<String, Long>();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<Map<String, Long>>() { });
+        } catch (Exception ex) {
+            log.warn("[Infrastructure] MCP key 计数账本反序列化失败，按空账本处理：{}", ex.getMessage());
+            return new LinkedHashMap<String, Long>();
+        }
+    }
+
+    private List<Map<String, Object>> readMapList(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        try {
+            return objectMapper.readValue(json,
+                    new TypeReference<List<Map<String, Object>>>() { });
+        } catch (Exception ex) {
+            log.warn("[Infrastructure] MCP key 审计尾巴反序列化失败，按空集合处理：{}", ex.getMessage());
+            return new ArrayList<Map<String, Object>>();
+        }
+    }
+}

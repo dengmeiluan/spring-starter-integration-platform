@@ -32,8 +32,34 @@ public class McpProperties {
      */
     private String path = "/mcp";
 
-    /** API-key 清单：每个 key 绑定权限串子集与是否允许写。 */
+    /**
+     * yml 声明式 API-key 清单——P1 起**降级为 bootstrap key**：
+     * 面板签发的 key 走 {@code McpKeyStore}，认证时先查 store、未命中再回落这里。
+     *
+     * <p>为什么保留而不是删掉：宿主升级到 P1 的那一刻，面板里一把 store key 都还没有，
+     * 删掉 yml key 就是「升级即锁死自己」。bootstrap key 因此不受配额约束（它的作用是
+     * 保证「总有一把能进门的钥匙」），但与 store key 走同一套写门禁与生产写禁令。
+     */
     private List<Key> keys = new ArrayList<>();
+
+    /**
+     * key 明文回显用的主密钥（AES-256-GCM 派生源）。
+     *
+     * <p>留空 = 进程内随机生成并 WARN：**重启后旧密文不可解**，面板取回会返回
+     * 409 {@code MCP_KEY_SECRET_UNREADABLE}，只能轮换重签。生产应配置固定值
+     * （建议 {@code ${INFRA_MCP_KEY_ENCRYPTION_KEY}} 从环境变量/密管注入）。
+     * 认证只认 SHA-256，不受本项影响——配错主密钥不会让人进不来，只会让明文取不回。
+     */
+    private String keyEncryptionKey;
+
+    /** 调用审计保留天数：默认 30，最小 7（低于 7 会被夹到 7——事故复盘期不够等于没留）。 */
+    private int auditRetentionDays = 30;
+
+    /** 每个 owner 的活跃 key 数上限（不含已撤销/已过期）。 */
+    private int maxKeysPerOwner = 10;
+
+    /** 持 {@code infra:mcp:key:manage-all} 的身份（宿主 ADMIN 的投影）的活跃 key 上限。 */
+    private int adminMaxKeysPerOwner = 100;
 
     public String getPath() {
         return path;
@@ -73,6 +99,39 @@ public class McpProperties {
 
     public void setKeys(List<Key> keys) {
         this.keys = keys == null ? new ArrayList<Key>() : keys;
+    }
+
+    public String getKeyEncryptionKey() {
+        return keyEncryptionKey;
+    }
+
+    public void setKeyEncryptionKey(String keyEncryptionKey) {
+        this.keyEncryptionKey = keyEncryptionKey;
+    }
+
+    /** 保留期最小 7 天：配置成 1 天时夹到 7，而不是照着错误配置丢审计。 */
+    public int getAuditRetentionDays() {
+        return Math.max(7, auditRetentionDays);
+    }
+
+    public void setAuditRetentionDays(int auditRetentionDays) {
+        this.auditRetentionDays = auditRetentionDays;
+    }
+
+    public int getMaxKeysPerOwner() {
+        return maxKeysPerOwner;
+    }
+
+    public void setMaxKeysPerOwner(int maxKeysPerOwner) {
+        this.maxKeysPerOwner = maxKeysPerOwner;
+    }
+
+    public int getAdminMaxKeysPerOwner() {
+        return adminMaxKeysPerOwner;
+    }
+
+    public void setAdminMaxKeysPerOwner(int adminMaxKeysPerOwner) {
+        this.adminMaxKeysPerOwner = adminMaxKeysPerOwner;
     }
 
     /** 单个 MCP API-key。permissions 为 infra:* 权限串（如 infra:resource-locator:view）。 */

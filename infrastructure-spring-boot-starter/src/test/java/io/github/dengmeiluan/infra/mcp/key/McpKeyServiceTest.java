@@ -1,0 +1,330 @@
+package io.github.dengmeiluan.infra.mcp.key;
+
+import io.github.dengmeiluan.infra.mcp.McpProperties;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 密钥生命周期主链：签发 → 认证 → 轮换 → 撤销 → 明文回显。
+ *
+ * <p>断言的核心不是「接口能调通」，而是三条**只能靠实测确认**的性质：
+ * 明文只在签发/轮换响应出现一次、redacted 永不含哈希、轮换让旧明文立刻失效。
+ */
+class McpKeyServiceTest {
+
+    private static final long T0 = 1_700_000_000_000L;
+
+    private final KeyFixtures.TestClock clock = new KeyFixtures.TestClock(T0);
+    private final McpKeyStore store = new InMemoryMcpKeyStore();
+    private final McpProperties properties = KeyFixtures.properties();
+    private final McpKeyService service = KeyFixtures.service(store, properties, clock);
+
+    @Test
+    void issuedPlaintextAuthenticatesAndMatchesStoredHash() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+
+        assertNotNull(issued.getSecret());
+        assertTrue(issued.getSecret().startsWith(McpKeyRecord.PLAINTEXT_PREFIX),
+                "明文必须以 infra_mcp_ 为前缀，便于日志与误提交扫描识别");
+        assertEquals(McpKeyService.sha256Hex(issued.getSecret()), issued.getRecord().getKeyHash(),
+                "认证只认 SHA-256(明文)");
+
+        McpKeyRecord authenticated = service.authenticate(issued.getSecret());
+        assertNotNull(authenticated, "刚签发的明文必须能认证成功");
+        assertEquals(issued.getRecord().getId(), authenticated.getId());
+        assertNull(service.authenticate("infra_mcp_wrong"), "错误明文不得命中");
+        assertNull(service.authenticate(""), "空明文不得命中");
+    }
+
+    @Test
+    void rotateInvalidatesOldPlaintextAndKeepsPermissionsAndUsage() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        // 先打一次调用，制造「用量」以证明轮换不清零
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_connections", true, 7L);
+
+        McpKeyService.Issued rotated = service.rotate(KeyFixtures.operator(), issued.getRecord().getId());
+
+        assertEquals(issued.getRecord().getId(), rotated.getRecord().getId(), "轮换保留 id");
+        assertTrue(!issued.getSecret().equals(rotated.getSecret()), "轮换必须换明文");
+        assertNull(service.authenticate(issued.getSecret()), "旧明文必须立即失效（哈希已被替换）");
+        assertNotNull(service.authenticate(rotated.getSecret()), "新明文必须可用");
+        assertEquals(issued.getRecord().getPermissions(), rotated.getRecord().getPermissions(),
+                "轮换保留权限");
+        assertEquals(1L, rotated.getRecord().getRequestCount(), "轮换保留用量");
+        assertEquals("infra_connections", rotated.getRecord().getLastTool());
+    }
+
+    @Test
+    void revokedKeyCanNoLongerAuthenticate() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        assertNotNull(service.authenticate(issued.getSecret()));
+
+        McpKeyRecord revoked = service.revoke(KeyFixtures.operator(), issued.getRecord().getId());
+
+        assertFalse(revoked.isEnabled());
+        assertEquals(T0, revoked.getRevokedAt());
+        assertNull(service.authenticate(issued.getSecret()), "撤销后必须认证失败（401 的来源）");
+        // 重复撤销幂等：revokedAt 不被刷新（第一次发生的时间才是审计事实）
+        clock.advance(60_000L);
+        assertEquals(T0, service.revoke(KeyFixtures.operator(), issued.getRecord().getId()).getRevokedAt());
+    }
+
+    @Test
+    void expiredKeyStopsAuthenticating() {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("short-lived");
+        spec.setPermissions(Arrays.asList("infra:connection:view"));
+        spec.setExpiresInDays(Integer.valueOf(1));
+        McpKeyService.Issued issued = service.issue(KeyFixtures.operator(), spec);
+        assertNotNull(service.authenticate(issued.getSecret()));
+
+        clock.advance(2L * 86_400_000L);
+
+        assertNull(service.authenticate(issued.getSecret()), "过期后不得认证");
+    }
+
+    @Test
+    void redactedViewNeverCarriesHashOrSecret() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        Map<String, Object> redacted = service.findById(issued.getRecord().getId())
+                .redacted(clock.getAsLong());
+
+        assertFalse(redacted.containsKey("keyHash"), "redacted 不得出现 keyHash");
+        assertFalse(redacted.containsKey("secretEncrypted"), "redacted 不得出现密文");
+        String rendered = String.valueOf(redacted);
+        assertFalse(rendered.contains(issued.getRecord().getKeyHash()), "渲染后的视图里不得出现哈希值");
+        assertFalse(rendered.contains(issued.getSecret()), "渲染后的视图里不得出现明文");
+        assertEquals(Boolean.TRUE, redacted.get("secretSaved"), "密文已存 → secretSaved=true");
+        assertEquals(0L, redacted.get("todayCount"));
+        assertNotNull(redacted.get("monthCount"));
+        assertEquals(Boolean.FALSE, redacted.get("expired"));
+        assertEquals(Boolean.FALSE, redacted.get("revoked"));
+        assertEquals(Boolean.FALSE, redacted.get("allowWrite"), "只读权限串 → 派生 allowWrite=false");
+    }
+
+    @Test
+    void writePermissionGrantsAllowWrite() {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("writer");
+        spec.setPermissions(Arrays.asList("infra:connection:view", "infra:connection:refresh"));
+        McpKeyRecord record = service.issue(KeyFixtures.admin(), spec).getRecord();
+        assertTrue(record.allowWrite(), "授予写权限串 → allowWrite 派生为 true");
+    }
+
+    @Test
+    void revealSecretReturnsTheOriginalPlaintext() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        assertEquals(issued.getSecret(),
+                service.revealSecret(KeyFixtures.operator(), issued.getRecord().getId()),
+                "密文必须能解回原文（回显链路与认证链路独立）");
+    }
+
+    @Test
+    void corruptedCiphertextIsConflictNotServerError() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        McpKeyRecord record = service.findById(issued.getRecord().getId());
+        record.setSecretEncrypted("v1:bm90LWEtcmVhbC1wYXlsb2Fk");
+        store.update(record);
+
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.revealSecret(KeyFixtures.operator(), record.getId()));
+        assertEquals(McpKeyException.SECRET_UNREADABLE, failure.getCode());
+        assertEquals(409, failure.getStatus().value(), "密文损坏必须是 409（可预期的运维状态），不是 500");
+        assertTrue(failure.getMessage().contains("key-encryption-key"), "报文必须给出修法");
+    }
+
+    @Test
+    void missingCiphertextReportsSecretNotSaved() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        McpKeyRecord record = service.findById(issued.getRecord().getId());
+        record.setSecretEncrypted(null);
+        store.update(record);
+
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.revealSecret(KeyFixtures.operator(), record.getId()));
+        assertEquals(McpKeyException.SECRET_NOT_SAVED, failure.getCode());
+        assertEquals(409, failure.getStatus().value());
+    }
+
+    @Test
+    void rotateRejectedAfterRevoke() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.revoke(KeyFixtures.operator(), issued.getRecord().getId());
+
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.rotate(KeyFixtures.operator(), issued.getRecord().getId()));
+        assertEquals(McpKeyException.REVOKED, failure.getCode());
+        assertEquals(409, failure.getStatus().value());
+    }
+
+    @Test
+    void nameIsRequired() {
+        McpKeySpec spec = new McpKeySpec();
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.issue(KeyFixtures.operator(), spec));
+        assertEquals(McpKeyException.INVALID_REQUEST, failure.getCode());
+        assertEquals(400, failure.getStatus().value());
+    }
+
+    @Test
+    void cannotIssueBeyondOwnRoleOrPermissions() {
+        McpKeySpec adminRole = new McpKeySpec();
+        adminRole.setName("escalate");
+        adminRole.setRole("ADMIN");
+        McpKeyException roleFailure = assertThrows(McpKeyException.class,
+                () -> service.issue(KeyFixtures.operator(), adminRole));
+        assertEquals(McpKeyException.ROLE_TOO_HIGH, roleFailure.getCode());
+        assertEquals(403, roleFailure.getStatus().value());
+
+        McpKeySpec foreignPermission = new McpKeySpec();
+        foreignPermission.setName("grant-more");
+        foreignPermission.setPermissions(Arrays.asList("infra:connection:config"));
+        McpKeyException permissionFailure = assertThrows(McpKeyException.class,
+                () -> service.issue(KeyFixtures.operator(), foreignPermission));
+        assertEquals(McpKeyException.FORBIDDEN, permissionFailure.getCode(),
+                "不能签发自己都没有的权限串");
+    }
+
+    @Test
+    void cannotIssueForAnotherOwnerWithoutManageAll() {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("for-bob");
+        spec.setOwner(KeyFixtures.OTHER_USER);
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.issue(KeyFixtures.operator(), spec));
+        assertEquals(McpKeyException.FORBIDDEN, failure.getCode());
+        assertTrue(failure.getMessage().contains(McpKeyPermissions.KEY_MANAGE_ALL));
+    }
+
+    @Test
+    void adminCanIssueForAnotherOwnerAndSeesAllKeys() {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("for-bob");
+        spec.setOwner(KeyFixtures.OTHER_USER);
+        spec.setPermissions(Arrays.asList("infra:connection:view"));
+        McpKeyService.Issued issued = service.issue(KeyFixtures.admin(), spec);
+        assertEquals(KeyFixtures.OTHER_USER, issued.getRecord().getOwner());
+
+        assertEquals(1, service.list(KeyFixtures.admin()).size(), "manage-all 见全部");
+        assertEquals(0, service.list(KeyFixtures.operator()).size(), "普通身份只见自己的");
+    }
+
+    @Test
+    void quotaAboveRoleCapIsRejectedWithTheCapInTheMessage() {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("too-much");
+        spec.setPermissions(Arrays.asList("infra:connection:view"));
+        spec.setRequestsPerMinute(Integer.valueOf(9999));
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.issue(KeyFixtures.operator(), spec));
+        assertEquals(McpKeyException.QUOTA_INVALID, failure.getCode());
+        assertEquals(400, failure.getStatus().value());
+        assertTrue(failure.getMessage().contains("OPERATOR"), "报文要给出角色档位");
+        assertTrue(failure.getMessage().contains("120"), "报文要给出上限值");
+    }
+
+    @Test
+    void unknownToolInWhitelistIsRejectedWithAvailableTools() {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("bogus-tool");
+        spec.setPermissions(Arrays.asList("infra:connection:view"));
+        spec.setAllowedTools(new ArrayList<String>(Arrays.asList("infra_nope")));
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.issue(KeyFixtures.operator(), spec));
+        assertEquals(McpKeyException.INVALID_REQUEST, failure.getCode());
+        assertTrue(failure.getMessage().contains("infra_connections"), "报文要列出可选工具");
+    }
+
+    @Test
+    void updateKeepsIdHashAndUsage() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        String hashBefore = issued.getRecord().getKeyHash();
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("renamed");
+        spec.setRequestsPerMinute(Integer.valueOf(10));
+        McpKeyRecord updated = service.update(KeyFixtures.operator(), issued.getRecord().getId(), spec);
+
+        assertEquals("renamed", updated.getName());
+        assertEquals(10, updated.getRequestsPerMinute());
+        assertEquals(hashBefore, updated.getKeyHash(), "改配额不得换凭据");
+        assertEquals(1L, updated.getRequestCount(), "改配额不得清用量");
+        assertNotNull(service.authenticate(issued.getSecret()), "改配额后旧明文仍然可用");
+    }
+
+    @Test
+    void activeKeyLimitPerOwnerIsEnforced() {
+        properties.setMaxKeysPerOwner(1);
+        KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> KeyFixtures.issueReadOnly(service, KeyFixtures.operator()));
+        assertEquals(McpKeyException.KEY_LIMIT, failure.getCode());
+        assertEquals(429, failure.getStatus().value());
+        assertTrue(failure.getMessage().contains("max-keys-per-owner"), "报文要指出改哪个配置项");
+    }
+
+    @Test
+    void callsPreviewReportsSourceHonestly() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", false, 12L);
+
+        Map<String, Object> view = service.calls(KeyFixtures.operator(), null, Integer.valueOf(10));
+
+        assertEquals("key-recent-calls", view.get("source"),
+                "P1 的审计来自 key 记录预览，不是独立审计表——必须如实标注");
+        assertEquals(30, view.get("retentionDays"));
+        assertEquals(1, view.get("count"));
+        Map<?, ?> call = (Map<?, ?>) ((java.util.List<?>) view.get("calls")).get(0);
+        assertEquals("infra_resources", call.get("tool"));
+        assertEquals(Boolean.FALSE, call.get("ok"));
+    }
+
+    @Test
+    void callsForAnotherOwnersKeyIsForbidden() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.calls(KeyFixtures.otherOperator(), issued.getRecord().getId(), null));
+        assertEquals(McpKeyException.FORBIDDEN, failure.getCode());
+    }
+
+    @Test
+    void unknownIdIsNotFound() {
+        McpKeyException failure = assertThrows(McpKeyException.class,
+                () -> service.revoke(KeyFixtures.operator(), "nope"));
+        assertEquals(McpKeyException.NOT_FOUND, failure.getCode());
+        assertEquals(404, failure.getStatus().value());
+    }
+
+    @Test
+    void auditRetainsThirtyEntriesAndDailyCountsAreBounded() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        for (int index = 0; index < 40; index++) {
+            McpKeySpec spec = new McpKeySpec();
+            spec.setName("rename-" + index);
+            service.update(KeyFixtures.operator(), issued.getRecord().getId(), spec);
+        }
+        java.util.List<Map<String, Object>> auditLog =
+                service.findById(issued.getRecord().getId()).getAuditLog();
+        assertEquals(30, auditLog.size(), "auditLog 只保留最近 30 条");
+        assertEquals("update", auditLog.get(auditLog.size() - 1).get("action"));
+    }
+
+    @Test
+    void auditRetentionBelowSevenDaysIsClamped() {
+        properties.setAuditRetentionDays(1);
+        assertEquals(7, properties.getAuditRetentionDays(), "最低 7 天：低于 7 夹到 7 而不是照配置丢审计");
+    }
+}

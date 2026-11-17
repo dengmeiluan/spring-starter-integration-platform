@@ -158,7 +158,7 @@ public class HostInfrastructureSecurityContext implements InfrastructureSecurity
 ```
 
 `InfraUser(Long id, String username, Set<String> permissions)`：permissions 为宿主权限串全集。
-starter 一共消费 **8 个**权限串，宿主需将它们全部纳入角色授权体系——
+starter 一共消费 **11 个**权限串，宿主需将它们全部纳入角色授权体系——
 漏授不会报错，只会让对应页面/动作变成「无权限」死页（2026-11-16 实测：漏授
 `infra:mcp:overview` 时 MCP 工具面只剩一行红字提示）：
 
@@ -171,7 +171,10 @@ starter 一共消费 **8 个**权限串，宿主需将它们全部纳入角色�
 | `infra:resource-locator:config` | 资源中心写（verify / live-search / refresh / refresh-all、WS RESOURCE_REFRESH） |
 | `infra:resource-locator:refresh` | 资源刷新（WS `RESOURCE_REFRESH` 的刷新动作） |
 | `infra:config:view` | 服务配置中心只读（命名空间 / Data ID 列表 / 配置原文、MCP `infra_config_center` 三个 action） |
-| `infra:mcp:overview` | MCP 工具面（只读查看有哪些工具 / key / 审计；**看配置面 ≠ 能用 MCP 写**） |
+| `infra:mcp:overview` | MCP 工具面与密钥台账（只读查看有哪些工具 / key / 调用预览、`GET /api/infrastructure/mcp/keys` 与 `/calls`、取回明文；**看配置面 ≠ 能用 MCP 写**） |
+| `infra:mcp:key:issue` | **P1 新增**：签发 / 轮换 / 原地改配额（`POST /keys`、`PUT /keys/{id}`、`POST /keys/{id}/rotate`） |
+| `infra:mcp:key:revoke` | **P1 新增**：撤销（`POST /keys/{id}/revoke`）。刻意与签发分开——能发不能撤，事故时无人能止血 |
+| `infra:mcp:key:manage-all` | **P1 新增**：跨用户可见 / 代签（宿主 ADMIN 的投影）。角色档位（VIEWER/OPERATOR/ADMIN）由这三枚权限串推导，见 `McpKeyRole` |
 
 > 建议同步实现 `InfrastructureAuditEnrichment` SPI（默认行为与语义见「SPI 语义」表）：
 > 无适配器时审计增强静默缺位（仅启动期一行 WARN），平台链接等写操作的审计增强
@@ -311,6 +314,47 @@ HTTP 请求拦截器（`console/src/api/request.ts`，加 `Authorization: Bearer
 > 与连接中心是**两个入口**：连接中心把配置解析成连接（解析不了就丢），
 > 配置中心直通原文（任何 Data ID 都必须能看）。权限点也是分开的：`infra:config:view`。
 
+### MCP 外部接入（`infrastructure.mcp`，`McpProperties`）
+
+MCP 默认关闭（fail-closed）。P1 起 key 可以在面板里按登录人实时签发，yml 的 `keys`
+降级为 **bootstrap key**（认证先查 store、未命中才回落 yml；yml key 不受配额约束，
+但仍受写门禁与生产写禁令约束）。
+
+| 键 | 默认值 | 含义 |
+|---|---|---|
+| `infrastructure.mcp.enabled` | `false` | 总开关；关闭时端点、密钥面板、存储组件全部不装配 |
+| `infrastructure.mcp.path` | `/mcp` | JSON-RPC 端点路径（宿主同时引入别的 MCP starter 时必须改，否则 Spring MVC 报 Ambiguous mapping） |
+| `infrastructure.mcp.server-name` | `infrastructure-console` | 发现信息里的服务名 |
+| `infrastructure.mcp.server-version` | `2.0.5` | 发现信息里的版本 |
+| `infrastructure.mcp.keys[]` | `[]` | bootstrap key（`name` / `token` / `permissions[]` / `allow-write`）。**不受配额约束**，用于「升级那一刻还没有 store key」的过渡与应急 |
+| `infrastructure.mcp.key-encryption-key` | 空 | key 明文回显用的主密钥（AES-256-GCM 派生源）。**留空 = 进程内随机 + WARN：重启后旧密文不可解**（取回返回 409 `MCP_KEY_SECRET_UNREADABLE`，只能轮换重签）。建议 `${INFRA_MCP_KEY_ENCRYPTION_KEY}` 注入 |
+| `infrastructure.mcp.audit-retention-days` | `30` | 调用审计保留天数，**最小 7**（低于 7 夹到 7——事故复盘期不够等于没留） |
+| `infrastructure.mcp.max-keys-per-owner` | `10` | 每个 owner 的活跃 key 上限（不含已撤销/已过期），超限 429 `MCP_KEY_LIMIT` |
+| `infrastructure.mcp.admin-max-keys-per-owner` | `100` | 持 `infra:mcp:key:manage-all` 的身份的活跃 key 上限 |
+
+```yaml
+# 面板签发 key 的最小可用配置：开关 + 固定主密钥（key 本身不再需要写在 yml 里）
+infrastructure:
+  mcp:
+    enabled: true
+    # 留空会 WARN 并用进程内随机主密钥：重启后已签发 key 的明文将无法取回（认证不受影响）
+    key-encryption-key: ${INFRA_MCP_KEY_ENCRYPTION_KEY:}
+    audit-retention-days: 30          # 最小 7
+    max-keys-per-owner: 10            # 普通身份活跃 key 上限
+    admin-max-keys-per-owner: 100     # manage-all 身份的上限
+    # 只保留一把应急 bootstrap key：面板/数据库都不可用时的最后入口
+    keys:
+      - name: bootstrap-break-glass
+        token: ${INFRA_MCP_BOOTSTRAP_TOKEN:}
+        permissions: [infra:resource-locator:view]
+        allow-write: false
+```
+
+**存储选档（启动日志可见）**：宿主主 `DataSource` 可用 → `jdbc`（表 `infra_mcp_key`，
+启动期 `CREATE TABLE IF NOT EXISTS` 幂等建表，**不依赖宿主 Flyway**）；否则 `memory`
+（进程重启后已签发 key 全部失效，多实例请提供 DataSource 或替换 `McpKeyStore` Bean）。
+限流计数为**每实例独立**（显式部署边界，不伪装成分布式配额）。
+
 ## 端点清单
 
 所有 HTTP 响应均带 `Cache-Control: no-store`（controller 显式设置 +
@@ -382,6 +426,26 @@ HTTP 请求拦截器（`console/src/api/request.ts`，加 `Authorization: Bearer
 
 **宿主接入注意（advice 注册序）**：1.0.6 起 starter 的 `@RestControllerAdvice(basePackages = "io.github.dengmeiluan.infra.web")` 已钉 `@Order(HIGHEST_PRECEDENCE)`（含 guardrail 测试锁），宿主裸 catch-all `@ExceptionHandler(Exception.class)` 不再遮蔽域码分层——infra 包异常恒走 starter Advice，响应体带 `data.errorCode` 供前端归因。历史实证：quotehub 宿主裸 catch-all 曾致 `PLATFORM_LINK_*` 全域码失效（W5 冒烟 M4，sys_audit_log 拒绝行 174102/174103）、ROCKETMQ topic-config 的 `UNSUPPORTED_RESOURCE_TYPE` 被包成 HTTP 200 + code=500（1.0.6 修复链实证）。1.0.5 及之前版本的处置：宿主全局处理器加 `@Order` 后置，或为 `io.github.dengmeiluan.infra.web` 包放行。
 
+### HTTP：MCP 密钥 `/api/infrastructure/mcp/keys`（P1）
+
+契约见 [docs/MCP.md](../docs/MCP.md) §8.2。全部 `no-store`；错误体带稳定 `data.errorCode`
+与可直接照做的报文。**明文只在 `POST /` 与 `POST /{id}/rotate` 的响应里出现一次**；
+台账与详情走 redacted（永不含 `keyHash` 与密文）。
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| GET | （根路径） | `infra:mcp:overview` | 可见 key 台账（ADMIN 见全部，其余仅本人）+ `caller` / `limits` / `availableTools` / `auditRetentionDays` |
+| GET | `/calls?keyId&limit` | overview | 调用审计预览（默认保留 30 天、最小 7 天；`limit` 夹 1..2000；`source=key-recent-calls`，**P2 才接独立审计存储**） |
+| GET | `/{id}/secret` | overview | 取回明文（owner 或 ADMIN）。未存密文→409 `MCP_KEY_SECRET_NOT_SAVED`；解不开→409 `MCP_KEY_SECRET_UNREADABLE` |
+| POST | （根路径） | `infra:mcp:key:issue` | 签发，`201`：`{secret, key}`。角色/配额不得超过签发人档位，活跃 key 数有上限（429 `MCP_KEY_LIMIT`） |
+| PUT | `/{id}` | issue | 原地改权限/配额（保留 id、哈希与用量）；已撤销/已过期 409 |
+| POST | `/{id}/rotate` | issue | 轮换：旧明文立即失效（换的是哈希），保留权限与用量 |
+| POST | `/{id}/revoke` | `infra:mcp:key:revoke` | 撤销：`enabled=false` + `revokedAt`，不可逆 |
+
+**MCP 端点侧的配额**：`tools/call` 计费（`tools/list`、`initialize`、`ping` 不计），超限时
+JSON-RPC 返回 `-32029` 且 HTTP 落 **429 + `Retry-After`**（`MCP_RATE_LIMITED` /
+`MCP_DAILY_QUOTA_EXCEEDED` / `MCP_MONTHLY_QUOTA_EXCEEDED`，判定顺序：60s 窗口 → UTC 日 → UTC 月）。
+
 ### WebSocket `/ws/infrastructure`
 
 - 握手：query 参数 `token` 经 SPI `authenticateToken` 鉴权，无效即以 `POLICY_VIOLATION` 关闭
@@ -425,6 +489,11 @@ adapter 应传 nickname/显示名而非登录名）；`resource` 为 SAFE-12 合
 
 审计 SPI 走默认 no-op 分支时，自动配置在启动期各打一行 WARN——审计事件被丢弃是
 SAFE-12 合规风险，不允许静默。
+
+> 另有 **MCP 密钥存储 SPI** `io.github.dengmeiluan.infra.mcp.key.McpKeyStore`（P1）：
+> 默认档按宿主主 `DataSource` 是否可用自动选 `JdbcMcpKeyStore` 或 `InMemoryMcpKeyStore`，
+> 宿主提供自己的 `McpKeyStore` Bean 即可整体接管（多实例共享、接外部密管都走这条）。
+> 启动日志 `[Infrastructure] MCP key 存储：jdbc|memory` 可见实际选档。
 
 ### 缓存与建表（1.0.1 起零配置增强）
 
