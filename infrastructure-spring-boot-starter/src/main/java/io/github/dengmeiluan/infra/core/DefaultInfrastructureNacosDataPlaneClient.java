@@ -154,9 +154,20 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
         //   · 不带 group 参数      → 400 "Parameter 'group' is missing"。
         // 早前把它翻成空 group，直接导致「prd 只能看到 public 的 150 条」这类漏看。
         String requestGroup = group;
+
+        // Nacos blur 检索**只认带通配的 dataId**：`conn` → 0 条，`*conn*` → 109 条
+        // （2026-11-17 宿主实测，prd 命名空间 group=*）。调用方给的是「关键字」，
+        // 这里必须补成 `*关键字*`，否则页面的搜索框永远是空结果。
+        // 已经自带通配的（连接语义里写死的 `*_conn.*` 之类）保持原样，避免二次包裹。
+        String requestPattern = pattern == null ? "" : pattern.trim();
+        if (requestPattern.isEmpty()) {
+            requestPattern = "*";
+        } else if (!requestPattern.contains("*")) {
+            requestPattern = "*" + requestPattern + "*";
+        }
         URL url = requestUrl(serverAddress,
                 "search", "blur",
-                "dataId", pattern,
+                "dataId", requestPattern,
                 "group", requestGroup,
                 "tenant", namespaceId,
                 "pageNo", String.valueOf(pageNum),
