@@ -244,7 +244,20 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         InfrastructureConfigContentVO right = getConfig(
                 rightRef.namespaceId, pairing.rightGroup, pairing.rightDataId);
 
-        List<ConfigDiffEngine.DiffLine> raw = ConfigDiffEngine.diff(left.getContent(), right.getContent());
+        // 对比两侧的凭据口径必须一致：只要**任一侧是生产**，另一侧也要脱敏。
+        // 否则「生产 vs 联调」的对比会把联调侧真实口令原样显示出来——虽然那不是生产值，
+        // 但凭据纪律的落点是「真实口令不出现在任何返回体里」，不是「只护生产那一侧」。
+        // 生产侧在 getConfig 里已脱敏，重复施加是幂等的。
+        String leftContent = left.getContent();
+        String rightContent = right.getContent();
+        if (properties.isMaskProductionSecrets()
+                && (isProductionEnvironment(leftRef.environment)
+                        || isProductionEnvironment(rightRef.environment))) {
+            leftContent = ConfigSecretMasker.mask(leftContent);
+            rightContent = ConfigSecretMasker.mask(rightContent);
+        }
+
+        List<ConfigDiffEngine.DiffLine> raw = ConfigDiffEngine.diff(leftContent, rightContent);
         ConfigDiffEngine.Summary summary = ConfigDiffEngine.summarize(raw);
         List<InfrastructureConfigDiffVO.DiffLineVO> lines =
                 new ArrayList<InfrastructureConfigDiffVO.DiffLineVO>();
