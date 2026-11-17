@@ -1,75 +1,182 @@
 #!/usr/bin/env node
 /**
- * 安装 / 探测 CLI（零依赖）。
+ * Infrastructure MCP CLI（零依赖，P5）。
  *
- *   infra-mcp install   打印主流 MCP 客户端的 mcpServers 配置片段（复制即用）
- *   infra-mcp probe     对服务端 /mcp 跑 initialize + tools/list，验证连通与工具面
+ * 子命令：
+ *   list    列出支持的客户端与配置形状
+ *   detect  检查本机命令/官方配置路径（installed 无法可靠判断时为 null）
+ *   probe   GET 服务卡 + initialize + tools/list，失败返回非零退出码
+ *   install 生成指定客户端配置片段
+ *   config  install 的别名，便于脚本语义更清楚
  *
- * 环境变量：INFRA_MCP_URL（默认 http://127.0.0.1:5602/mcp）、INFRA_MCP_TOKEN。
+ * URL/token：--url/--token 优先，其次 INFRA_MCP_URL/INFRA_MCP_TOKEN。
  */
 import process from 'node:process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const MCP_URL = process.env.INFRA_MCP_URL || 'http://127.0.0.1:5602/mcp';
-const MCP_TOKEN = process.env.INFRA_MCP_TOKEN || '';
 const BRIDGE_PATH = fileURLToPath(new URL('./infra-mcp-stdio.mjs', import.meta.url));
+const DEFAULT_URL = process.env.INFRA_MCP_URL || 'http://127.0.0.1:5602/mcp';
+const DEFAULT_TOKEN = process.env.INFRA_MCP_TOKEN || '';
 
-function headers() {
-  const result = {
-    'content-type': 'application/json',
-    accept: 'application/json, text/event-stream',
-  };
-  if (MCP_TOKEN) {
-    result.authorization = `Bearer ${MCP_TOKEN}`;
+const CLIENTS = [
+  { id: 'generic-http', name: '通用 HTTP', kind: 'remote', configPath: '任意支持 Streamable HTTP 的客户端', snippet: 'json' },
+  { id: 'cursor', name: 'Cursor', kind: 'ide', configPath: join(homedir(), '.cursor', 'mcp.json'), snippet: 'json' },
+  { id: 'claude-desktop', name: 'Claude Desktop', kind: 'desktop', configPath: process.platform === 'win32'
+    ? join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
+    : join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'), snippet: 'json' },
+  { id: 'vscode', name: 'VS Code', kind: 'ide', configPath: join(process.cwd(), '.vscode', 'mcp.json'), snippet: 'vscode' },
+  { id: 'windsurf', name: 'Windsurf', kind: 'ide', configPath: join(homedir(), '.codeium', 'windsurf', 'mcp_config.json'), snippet: 'json' },
+  { id: 'codex', name: 'Codex', kind: 'cli', configPath: join(homedir(), '.codex', 'config.toml'), snippet: 'toml' },
+  { id: 'deepseek-runtime', name: 'DeepSeekRuntime', kind: 'cli', configPath: join(process.cwd(), 'cordis.yml'), snippet: 'yaml' },
+  { id: 'opencode', name: 'OpenCode', kind: 'cli', configPath: join(homedir(), '.config', 'opencode', 'opencode.json'), snippet: 'json' },
+  { id: 'trae', name: 'TRAE', kind: 'ide', configPath: join(process.cwd(), '.trae', 'mcp.json'), snippet: 'json' },
+  { id: 'codebuddy', name: 'CodeBuddy Code CLI', kind: 'cli', configPath: join(homedir(), '.codebuddy', '.mcp.json'), snippet: 'json' },
+  { id: 'qoder', name: 'Qoder', kind: 'cli', configPath: join(homedir(), '.qoder', 'settings.json'), snippet: 'json' },
+  { id: 'cherry-studio', name: 'Cherry Studio', kind: 'desktop', configPath: '面板内粘贴', snippet: 'json' },
+  { id: 'antigravity', name: 'Antigravity', kind: 'ide', configPath: join(homedir(), '.gemini', 'config', 'mcp_config.json'), snippet: 'json' },
+  { id: 'stdio-bridge', name: 'stdio 桥', kind: 'bridge', configPath: BRIDGE_PATH, snippet: 'command' },
+  { id: 'local-node', name: '本地 Node CLI', kind: 'cli', configPath: fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url)), snippet: 'command' },
+];
+
+function parseArgs(argv) {
+  const args = { command: argv[0] || 'help', json: false, surface: 'full', client: 'generic-http', url: DEFAULT_URL, token: DEFAULT_TOKEN };
+  for (let i = 1; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--json') args.json = true;
+    else if (value === '--client') args.client = argv[++i] || args.client;
+    else if (value === '--url') args.url = argv[++i] || args.url;
+    else if (value === '--token') args.token = argv[++i] || args.token;
+    else if (value === '--surface') args.surface = argv[++i] || args.surface;
   }
+  return args;
+}
+
+function print(value, jsonOutput) {
+  if (jsonOutput) console.log(JSON.stringify(value, null, 2));
+  else if (typeof value === 'string') console.log(value);
+  else console.log(JSON.stringify(value, null, 2));
+}
+
+function commandFound(command) {
+  if (!command) return false;
+  const names = process.platform === 'win32' ? [command, `${command}.cmd`, `${command}.exe`] : [command];
+  return String(process.env.PATH || '').split(delimiter).some((dir) => names.some((name) => existsSync(join(dir, name))));
+}
+
+function clientById(id) {
+  const client = CLIENTS.find((item) => item.id === id);
+  if (!client) throw new Error(`未知客户端 ${id}；先运行 infra-mcp list 查看可用 id`);
+  return client;
+}
+
+function detect() {
+  return CLIENTS.map((client) => ({
+    id: client.id,
+    name: client.name,
+    kind: client.kind,
+    commandFound: client.kind === 'cli' || client.kind === 'bridge' ? commandFound('node') : null,
+    configPath: client.configPath,
+    configFound: client.kind === 'remote' || client.configPath.includes('面板内') ? null : existsSync(client.configPath),
+    // 配置格式跨版本且常含 JSON/TOML/YAML 多种布局；无法稳定解析时必须诚实回 null。
+    installed: null,
+  }));
+}
+
+function endpoint(url, surface) {
+  if (surface !== 'compact') return url;
+  return `${url}${url.includes('?') ? '&' : '?'}surface=compact`;
+}
+
+function jsonConfig(client, url, token, surface) {
+  const value = token || '<YOUR_MCP_TOKEN>';
+  const target = endpoint(url, surface);
+  if (client.id === 'vscode') {
+    return { servers: { infrastructure: { type: 'http', url: target, headers: { Authorization: `Bearer ${value}` } } } };
+  }
+  return { mcpServers: { infrastructure: { type: 'http', url: target, headers: { Authorization: `Bearer ${value}` } } } };
+}
+
+function configFor(client, url, token, surface) {
+  const value = token || '<YOUR_MCP_TOKEN>';
+  const target = endpoint(url, surface);
+  if (client.snippet === 'toml') {
+    return `[mcp_servers.infrastructure]\ncommand = "node"\nargs = ["${BRIDGE_PATH.replaceAll('\\', '\\\\')}"]\n\n[mcp_servers.infrastructure.env]\nINFRA_MCP_URL = "${target}"\nINFRA_MCP_TOKEN = "${value}"`;
+  }
+  if (client.snippet === 'yaml') {
+    return `plugins:\n  - id: infrastructure-mcp\n    name: "@deepseek-ai/dsh-mcp-client"\n    config:\n      transport: streamable-http\n      url: "${target}"\n      headers:\n        Authorization: "Bearer ${value}"`;
+  }
+  if (client.snippet === 'command') {
+    if (client.id === 'stdio-bridge') {
+      return `node "${BRIDGE_PATH}"\n# INFRA_MCP_URL=${target}\n# INFRA_MCP_TOKEN=${value}`;
+    }
+    return `node "${fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url))}" probe --url "${target}" --token "${value}" --json`;
+  }
+  return JSON.stringify(jsonConfig(client, url, token, surface), null, 2);
+}
+
+function extractJson(text) {
+  if (!text) return null;
+  const lines = text.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim()).filter(Boolean);
+  const payload = lines.length ? lines[lines.length - 1] : text;
+  try { return JSON.parse(payload); } catch { return null; }
+}
+
+function headers(token) {
+  const result = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  if (token) result.authorization = `Bearer ${token}`;
   return result;
 }
 
-async function rpc(method, params, id) {
-  const response = await fetch(MCP_URL, {
-    method: 'POST',
-    headers: headers(),
-    body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
-  });
-  return await response.text();
+async function request(url, token, method, payload) {
+  const response = await fetch(url, { method, headers: headers(token), ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) });
+  const text = await response.text();
+  const data = extractJson(text);
+  return { response, text, data };
 }
 
-function installConfig() {
-  const bridge = {
-    command: 'node',
-    args: [BRIDGE_PATH],
-    env: { INFRA_MCP_URL: MCP_URL, INFRA_MCP_TOKEN: '<YOUR_MCP_TOKEN>' },
-  };
+async function probe(args) {
+  const card = await request(args.url, args.token, 'GET');
+  if (!card.response.ok || !card.data) throw new Error(`服务卡失败：HTTP ${card.response.status} ${card.text.slice(0, 200)}`);
+  const init = await request(args.url, args.token, 'POST', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'infra-mcp-cli', version: '1.0.0' } } });
+  const tools = await request(args.url, args.token, 'POST', { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+  if (!init.response.ok || !init.data || init.data.error) throw new Error(`initialize 失败：${init.text.slice(0, 300)}`);
+  if (!tools.response.ok || !tools.data || tools.data.error) throw new Error(`tools/list 失败：${tools.text.slice(0, 300)}`);
   return {
-    'Claude Desktop / Cursor (~/.cursor/mcp.json, claude_desktop_config.json)': {
-      mcpServers: { 'infrastructure-console': bridge },
-    },
-    'VS Code (.vscode/mcp.json)': {
-      'mcp.servers': { 'infrastructure-console': bridge },
-    },
+    ok: true,
+    url: args.url,
+    protocolVersion: card.data.protocolVersion || init.data.result?.protocolVersion || 'unknown',
+    serverInfo: card.data.serverInfo || null,
+    toolCount: Array.isArray(tools.data.result?.tools) ? tools.data.result.tools.length : 0,
+    keyPrefix: args.token ? `${args.token.slice(0, 14)}…` : null,
+    surface: card.data.surface || 'full',
   };
 }
 
-async function probe() {
-  const init = await rpc('initialize', {
-    protocolVersion: '2024-11-05',
-    capabilities: {},
-    clientInfo: { name: 'infra-mcp-cli', version: '1.0.0' },
-  }, 1);
-  const tools = await rpc('tools/list', {}, 2);
-  console.log('URL      :', MCP_URL);
-  console.log('initialize:', init);
-  console.log('tools/list:', tools);
+function usage() {
+  return '用法：infra-mcp <list|detect|probe|install|config> [--client ID] [--url URL] [--token TOKEN] [--surface compact|full] [--json]';
 }
 
-const command = process.argv[2] || 'help';
-if (command === 'install') {
-  console.log(JSON.stringify(installConfig(), null, 2));
-} else if (command === 'probe') {
-  await probe();
-} else {
-  console.log('用法: infra-mcp <install|probe>');
-  console.log('  install  打印 MCP 客户端 mcpServers 配置片段');
-  console.log('  probe    验证 /mcp 连通性（initialize + tools/list）');
-  console.log('环境变量: INFRA_MCP_URL, INFRA_MCP_TOKEN');
+const args = parseArgs(process.argv.slice(2));
+try {
+  if (args.command === 'list') {
+    print({ clients: CLIENTS }, args.json);
+  } else if (args.command === 'detect') {
+    print({ clients: detect() }, args.json);
+  } else if (args.command === 'install' || args.command === 'config') {
+    const client = clientById(args.client);
+    print({ client: client.id, url: endpoint(args.url, args.surface), config: configFor(client, args.url, args.token, args.surface) }, args.json);
+  } else if (args.command === 'probe') {
+    const result = await probe(args);
+    print(result, args.json);
+  } else {
+    console.log(usage());
+    process.exitCode = args.command === 'help' ? 0 : 2;
+  }
+} catch (error) {
+  if (args.json) print({ ok: false, error: error.message }, true);
+  else console.error(`infra-mcp: ${error.message}`);
+  process.exitCode = 1;
 }

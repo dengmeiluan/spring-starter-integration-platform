@@ -9,8 +9,11 @@
     "infra-mcp": "infra-mcp-cli.mjs"
   },
   "scripts": {
+    "list": "node infra-mcp-cli.mjs list",
+    "detect": "node infra-mcp-cli.mjs detect --json",
     "probe": "node infra-mcp-cli.mjs probe",
-    "install-config": "node infra-mcp-cli.mjs install"
+    "install-config": "node infra-mcp-cli.mjs install",
+    "config": "node infra-mcp-cli.mjs config"
   },
   "engines": {
     "node": ">=18"

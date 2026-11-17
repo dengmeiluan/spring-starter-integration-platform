@@ -291,7 +291,29 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 | P4 | 页面五工作台（新扁平语言 F1–F8）+ 客户端接入矩阵 + 一次性明文弹窗三铁律 | `npm test` + 六页渲染 + 截图；quotehub 实机验收 |
 | P5 | 文档与 CLI：`mcp/infra-mcp-cli.mjs` 补 `list / detect --json / probe / install / config` | `probe` 打印协议/工具数/key 角色；`installed` 可为 `null` 的诚实语义 |
 
-**P1–P2 是硬骨头**（涉及认证主链改造），P3 其次，P4 是设计与实现的合流点。
+### 8.7 P5 CLI 落地说明（2026-11-18）
+
+`mcp/infra-mcp-cli.mjs` 现在与页面客户端矩阵共用一套接入命令面：
+
+```bash
+# 列出客户端 id、配置路径与片段类型
+node mcp/infra-mcp-cli.mjs list --json
+
+# 检查本机命令/官方配置路径；installed 无法可靠判断时返回 null
+node mcp/infra-mcp-cli.mjs detect --json
+
+# 真实跑服务卡 + initialize + tools/list；HTTP/JSON-RPC 失败返回非零
+node mcp/infra-mcp-cli.mjs probe --url http://127.0.0.1:7788/quotehub/infra-mcp --token "$INFRA_MCP_TOKEN" --json
+
+# 输出指定客户端配置；compact 只给 endpoint 加 surface=compact，不改权限
+node mcp/infra-mcp-cli.mjs install --client cursor --url http://127.0.0.1:7788/quotehub/infra-mcp --surface compact
+node mcp/infra-mcp-cli.mjs config --client codex --url http://127.0.0.1:7788/quotehub/infra-mcp --token "$INFRA_MCP_TOKEN"
+```
+
+- `--url` / `--token` 优先于 `INFRA_MCP_URL` / `INFRA_MCP_TOKEN`。
+- `probe` 输出 `protocolVersion`、`serverInfo`、`toolCount`、脱敏 `keyPrefix` 与 `surface`；完整 token 永不进入默认输出。
+- `detect` 不猜配置内容：配置存在但无法可靠判断是否已安装时，`installed` 保持 `null`，而不是伪造 `true/false`。
+- `install` 与 `config` 都支持 `--client`、`--url`、`--token`、`--surface compact|full`；`config` 是脚本语义更明确的别名。
 
 ### 8.5 P1 落地说明（2026-11-17）
 

@@ -41,3 +41,35 @@ test('MCP.md 记录端点、协议与安全姿态', () => {
   assert.match(docs, /POST\s*\|\s*`?\/mcp`?/, 'MCP.md 未记录 POST /mcp 端点');
   assert.match(docs, /fail-closed/i, 'MCP.md 未声明 fail-closed 安全姿态');
 });
+
+const cli = read('../infra-mcp-cli.mjs');
+
+
+test('P5 CLI 暴露五个稳定子命令与 JSON 输出开关', () => {
+  for (const command of ['list', 'detect', 'probe', 'install', 'config']) {
+    assert.match(cli, new RegExp(`command === ['"]${command}['"]`), `CLI 缺少 ${command} 子命令`);
+  }
+  assert.match(cli, /--json|jsonOutput/, 'CLI 缺少 --json 机器输出路径');
+});
+
+test('P5 detect 输出 commandFound/configFound/installed 三个诚实字段', () => {
+  assert.match(cli, /commandFound/, 'detect 缺 commandFound');
+  assert.match(cli, /configFound/, 'detect 缺 configFound');
+  assert.match(cli, /installed/, 'detect 缺 installed');
+  assert.match(cli, /null/, 'detect 必须允许 installed=null 表示配置无法解析');
+  assert.match(cli, /kind === 'remote'|kind !== 'remote'/, 'detect 必须区分没有官方配置路径的远程客户端');
+});
+
+test('P5 probe 失败返回非零且成功输出协议/工具数/key 角色', () => {
+  assert.match(cli, /process\.exitCode\s*=\s*1|process\.exit\(1\)/, 'probe 失败没有非零退出语义');
+  assert.match(cli, /protocolVersion|protocol/, 'probe 缺协议输出');
+  assert.match(cli, /toolCount|tools/, 'probe 缺工具数输出');
+  assert.match(cli, /role|keyPrefix|key/, 'probe 缺 key 身份输出');
+});
+
+test('P5 install/config 支持指定客户端、URL、token 与 compact surface', () => {
+  assert.match(cli, /--client/, 'install 缺 --client');
+  assert.match(cli, /--url/, 'install 缺 --url');
+  assert.match(cli, /--token/, 'install 缺 --token');
+  assert.match(cli, /surface=compact|surface/, 'config 缺 compact surface');
+});
