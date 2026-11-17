@@ -78,7 +78,7 @@ public final class ConfigCenterDiffTests {
         void unpairedConfigIsNeverReportedAsIdentical() {
             // 右侧命名空间里根本没有可配对的候选
             when(client.browseConfigPage(any(), anyString(), anyString(), eq("uat"),
-                    eq("*"), isNull(), anyInt(), anyInt()))
+                    eq("public"), isNull(), anyInt(), anyInt()))
                     .thenReturn(page(Collections.<NacosConfigMetadata>emptyList()));
 
             InfrastructureConfigDiffVO result = service.diffConfig(
@@ -95,7 +95,7 @@ public final class ConfigCenterDiffTests {
         @Test
         void exactSameDataIdPairsWithExactRule() {
             when(client.browseConfigPage(any(), anyString(), anyString(), eq("uat"),
-                    eq("*"), isNull(), anyInt(), anyInt()))
+                    eq("public"), isNull(), anyInt(), anyInt()))
                     .thenReturn(page(Collections.singletonList(
                             new NacosConfigMetadata("order.properties", "DEFAULT_GROUP", "PROPERTIES"))));
             when(client.readConfig(any(), anyString(), anyString(), eq("qa"),
@@ -117,7 +117,7 @@ public final class ConfigCenterDiffTests {
         void environmentPrefixedDataIdPairsViaNormalization() {
             // qa 叫 qa-order.properties，uat 叫 uat-order.properties —— 应能配成一对
             when(client.browseConfigPage(any(), anyString(), anyString(), eq("uat"),
-                    eq("*"), isNull(), anyInt(), anyInt()))
+                    eq("public"), isNull(), anyInt(), anyInt()))
                     .thenReturn(page(Collections.singletonList(
                             new NacosConfigMetadata("uat-order.properties", "DEFAULT_GROUP", "PROPERTIES"))));
             when(client.readConfig(any(), anyString(), anyString(), eq("qa"),

@@ -51,6 +51,28 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
      */
     static final String ALL_GROUPS = "*";
 
+    /**
+     * 列表的默认分组：**必须是具体分组，不能用通配**。
+     *
+     * <p>2026-11-17 生产实测（阿里云 MSE `mse-2e1b1f50`）——鉴权粒度是 (namespace, group)：
+     * <ul>
+     *   <li>{@code group=public} + {@code dataId=*} blur 列表 → <b>200</b>（totalCount=150）；</li>
+     *   <li>不带 group（通配 {@code *}） → <b>403</b>
+     *       {@code authorization failed: subaccount, resource is unauthorized}。</li>
+     * </ul>
+     * 即「不指定分组」在这些实例上不是一个可授权的资源。取宿主配置里第一个**具体**分组
+     * （quotehub：{@code QUOTEHUB_MSE_GROUPS=public,*} → public）；全是通配时退回
+     * {@link #PUBLIC_GROUP}。
+     */
+    private String defaultListGroup() {
+        for (String configured : moduleProperties.getGroups()) {
+            if (!isBlank(configured) && !ALL_GROUPS.equals(configured.trim())) {
+                return configured.trim();
+            }
+        }
+        return PUBLIC_GROUP;
+    }
+
     private static final int MAX_PAGE_SIZE = 200;
     private static final int DEFAULT_PAGE_SIZE = 50;
 
@@ -409,7 +431,7 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     // 「未指定分组」= 全分组，用客户端认的通配符 `*`（它会翻译成「请求不带 group」）。
                     // 2026-11-17 宿主实测：这里原来传 null，客户端坐标校验直接判非法 →
                     // 抛 SOURCE_REGISTRATION_INVALID，而服务层把它当「数据面超时」报出去。
-                    isBlank(group) ? ALL_GROUPS : group,
+                    isBlank(group) ? defaultListGroup() : group,
                     isBlank(keyword) ? null : keyword,
                     page, size);
             List<NacosConfigMetadata> items = pageResult == null ? null : pageResult.getItems();
