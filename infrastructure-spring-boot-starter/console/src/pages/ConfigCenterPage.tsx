@@ -169,14 +169,36 @@ export default function ConfigCenterPage() {
     setEntriesFailed(false);
     setEntriesDenied(false);
     setEntriesDisabled(false);
-    listConfigEntries({
-      namespaceId,
-      ...(group ? { group } : {}),
-      ...(kw ? { keyword: kw } : {}),
-      pageNum: 1,
-      pageSize: 200,
-    })
-      .then((page) => setEntries(page.records))
+    // 逐页拉全量，不能只取第一页。
+    // 2026-11-17 生产实测：prd 有 443 条配置，只取第一页（200 条）时左侧目录只能看到
+    // 120 个分组，而实际有 239 个——**一半分组的配置在界面上根本进不去**，且看不出异常
+    // （页面只显示「200 配置文件」，像是全量）。连接中心那侧早就是逐页拉取的契约，
+    // 这里对齐：按 pageNum 递增取到累计条数达到 total 为止，并设一道硬上限防失控。
+    // 翻页上限 30 页（×200）≈ 6000 条，远超当前任何命名空间，只为防后端 total 异常时死循环。
+    const MAX_PAGES = 30;
+    const fetchPage = (pageNum: number): Promise<ConfigEntry[]> =>
+      listConfigEntries({
+        namespaceId,
+        ...(group ? { group } : {}),
+        ...(kw ? { keyword: kw } : {}),
+        pageNum,
+        pageSize: 200,
+      }).then((page) => {
+        const records = page.records ?? [];
+        const total = typeof page.total === 'number' ? page.total : records.length;
+        const reachedEnd = records.length < 200 || pageNum >= MAX_PAGES;
+        if (reachedEnd) {
+          return records;
+        }
+        const enough = total >= 0 && pageNum * 200 >= total;
+        if (enough) {
+          return records;
+        }
+        return fetchPage(pageNum + 1).then((rest) => records.concat(rest));
+      });
+
+    fetchPage(1)
+      .then((all) => setEntries(all))
       .catch((error: unknown) => {
         // 失败绝不落成空列表：空列表会被读成「该命名空间没有配置」
         setEntries([]);
