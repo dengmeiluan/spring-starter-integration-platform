@@ -51,31 +51,9 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
      */
     static final String ALL_GROUPS = "*";
 
-    /**
-     * 列表的默认分组：**必须是具体分组，不能用通配**。
-     *
-     * <p>2026-11-17 生产实测（阿里云 MSE `mse-2e1b1f50`）——鉴权粒度是 (namespace, group)：
-     * <ul>
-     *   <li>{@code group=public} + {@code dataId=*} blur 列表 → <b>200</b>（totalCount=150）；</li>
-     *   <li>不带 group（通配 {@code *}） → <b>403</b>
-     *       {@code authorization failed: subaccount, resource is unauthorized}。</li>
-     * </ul>
-     * 即「不指定分组」在这些实例上不是一个可授权的资源。取宿主配置里第一个**具体**分组
-     * （quotehub：{@code QUOTEHUB_MSE_GROUPS=public,*} → public）；全是通配时退回
-     * {@link #PUBLIC_GROUP}。
-     */
     /** 生产环境判定：宿主里环境名由 instances 的 environment 字段给出（quotehub 用 prod）。 */
     private static boolean isProductionEnvironment(String environment) {
         return environment != null && "prod".equalsIgnoreCase(environment.trim());
-    }
-
-    private String defaultListGroup() {
-        for (String configured : moduleProperties.getGroups()) {
-            if (!isBlank(configured) && !ALL_GROUPS.equals(configured.trim())) {
-                return configured.trim();
-            }
-        }
-        return PUBLIC_GROUP;
     }
 
     private static final int MAX_PAGE_SIZE = 200;
@@ -450,28 +428,12 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
 
     private PageFetch fetchPage(
             NamespaceRef ref, String group, String keyword, int page, int size) {
-        if (!isBlank(group)) {
-            return fetchOnce(ref, group, keyword, page, size);
-        }
-        // 未指定分组：先按「全分组」试（普通 Nacos 支持空 group，能一次列出所有分组），
-        // 被拒再退回宿主声明的具体分组。2026-11-17 生产实测两种实例行为不同：
-        //   - 普通 Nacos（qa/uat）：空 group → 200（该命名空间全部 486 条，跨多个分组）；
-        //   - 阿里云 MSE：空 group → 403 subaccount/resource unauthorized，只有具体分组
-        //     （public）可授权。退一步也不能丢数据，所以这里做一次有边界的重试。
-        try {
-            return fetchOnce(ref, ALL_GROUPS, keyword, page, size);
-        } catch (RuntimeException wildcardFailure) {
-            String fallback = defaultListGroup();
-            if (ALL_GROUPS.equals(fallback)) {
-                throw wildcardFailure instanceof InfrastructureConfigCenterException
-                        ? (InfrastructureConfigCenterException) wildcardFailure
-                        : translate(wildcardFailure,
-                                InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
-            }
-            log.info("[ConfigCenter] 全分组被拒，退回具体分组 group={} namespace={} instance={}",
-                    fallback, ref.namespaceId, ref.instanceId);
-            return fetchOnce(ref, fallback, keyword, page, size);
-        }
+        // 未指定分组 = 全分组，通配符是**字面 `*`**（客户端原样发给数据面）。
+        // 2026-11-17 生产实测：`group=*` 在三个实例上都是 200（prd 443 条 / 约 130 个分组，
+        // qa 486，uat 406），空 group 反而会让 prd 403 并漏掉 public 之外的全部配置。
+        // 因此这里单一路径直接取全分组——曾有的「先试通配、被拒退回具体分组」的兜底
+        // 在通配修复后已无必要，留着只会在失败时多发一次请求并多行误导日志。
+        return fetchOnce(ref, isBlank(group) ? ALL_GROUPS : group, keyword, page, size);
     }
 
     /** 单次数据面取页：group 原样下发（{@code "*"} = 全分组，客户端翻译成「请求不带 group」）。 */
