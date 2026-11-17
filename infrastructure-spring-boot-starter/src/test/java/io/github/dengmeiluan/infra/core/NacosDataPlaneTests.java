@@ -926,15 +926,17 @@ public final class NacosDataPlaneTests {
                             "mysql_demo_conn.properties", "team-a", "properties"),
                     new NacosConfigMetadata(
                             "redis_cache_conn.yaml", "team-b", "yaml")), result);
-            assertEquals("", query(connections.url).get("group"));
-            assertFalse(connections.url.getQuery().contains("group=*"));
+            // 2026-11-17 生产实测（阿里云 MSE 三实例）：通配分组必须以**字面 `*`** 发出。
+            // 翻成空 group 会让 prd 直接 403、并漏掉 public 之外的全部配置
+            // （prd 实际 443 条 / 约 130 个分组，只发空 group 时只剩 public 的 150 条）。
+            assertEquals("*", query(connections.url).get("group"));
             // 2026-11-17 生产实测：签名资源必须与**发出去的 group**一致。group 为空时
             // 官方 RAM 插件会把 resource 退化成 tenant 本身（签 `tenant+ts`），而 MSE 服务端
             // 恒按 `tenant + "+" + group` 组织 resource（空分组 = `tenant+`，即 `tenant++ts`），
             // 两者不一致 → 403 `Check Signature failed` → 表现为数据面 ACCESS_DENIED。
             // 因此空分组必须自己算：resource 传 `namespace + "+"`。
             assertEquals(
-                    SpasAdapter.signWithHmacSha1Encrypt("qa+", SECRET_KEY),
+                    SpasAdapter.signWithHmacSha1Encrypt("qa+*", SECRET_KEY),
                     connections.connection.getRequestProperty("Spas-Signature"));
             assertFalse(result.toString().contains(secretContent));
         }

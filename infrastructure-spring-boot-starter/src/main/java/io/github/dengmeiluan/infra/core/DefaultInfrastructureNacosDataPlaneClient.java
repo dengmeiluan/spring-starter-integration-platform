@@ -146,7 +146,14 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
         if (pageNum < 1 || pageSize < 1 || pageSize > maxPageSize) {
             throw registrationInvalid();
         }
-        String requestGroup = WILDCARD_GROUP.equals(group) ? "" : group;
+        // 通配分组按**字面 `*`** 发给数据面，绝不翻译成空 group。
+        // 2026-11-17 宿主实测（阿里云 MSE 三个实例，逐条签名比对）：
+        //   · `group=*`            → 200，返回该命名空间**全部分组**的配置
+        //                            （prd 443 条 / 约 130 个分组，qa 486，uat 406）；
+        //   · `group=`（空值）     → prd 403 unauthorized，qa/uat 也会漏掉非 public 分组；
+        //   · 不带 group 参数      → 400 "Parameter 'group' is missing"。
+        // 早前把它翻成空 group，直接导致「prd 只能看到 public 的 150 条」这类漏看。
+        String requestGroup = group;
         URL url = requestUrl(serverAddress,
                 "search", "blur",
                 "dataId", pattern,
