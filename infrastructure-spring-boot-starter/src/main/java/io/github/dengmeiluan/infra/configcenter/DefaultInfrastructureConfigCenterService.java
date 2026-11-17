@@ -64,6 +64,11 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
      * （quotehub：{@code QUOTEHUB_MSE_GROUPS=public,*} → public）；全是通配时退回
      * {@link #PUBLIC_GROUP}。
      */
+    /** 生产环境判定：宿主里环境名由 instances 的 environment 字段给出（quotehub 用 prod）。 */
+    private static boolean isProductionEnvironment(String environment) {
+        return environment != null && "prod".equalsIgnoreCase(environment.trim());
+    }
+
     private String defaultListGroup() {
         for (String configured : moduleProperties.getGroups()) {
             if (!isBlank(configured) && !ALL_GROUPS.equals(configured.trim())) {
@@ -180,6 +185,14 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         int maxChars = properties.getMaxContentChars() <= 0 ? 512 * 1024 : properties.getMaxContentChars();
         boolean truncated = content.length() > maxChars;
         String body = truncated ? content.substring(0, maxChars) : content;
+        // 生产命名空间默认脱敏（见 ConfigSecretMasker 的类注释：配置原文不能成为
+        // 「凭据不外泄」这条纪律的旁路）。
+        boolean masked = false;
+        if (properties.isMaskProductionSecrets() && isProductionEnvironment(ref.environment)) {
+            String maskedBody = ConfigSecretMasker.mask(body);
+            masked = !maskedBody.equals(body);
+            body = maskedBody;
+        }
         return InfrastructureConfigContentVO.builder()
                 .namespaceId(ref.namespaceId)
                 .group(resolvedGroup)
@@ -189,6 +202,7 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                 .sizeBytes(content.length())
                 .truncated(truncated)
                 .publicGroup(isPublicGroup(resolvedGroup))
+                .masked(masked)
                 .build();
     }
 
@@ -423,15 +437,39 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
 
     private PageFetch fetchPage(
             NamespaceRef ref, String group, String keyword, int page, int size) {
+        if (!isBlank(group)) {
+            return fetchOnce(ref, group, keyword, page, size);
+        }
+        // 未指定分组：先按「全分组」试（普通 Nacos 支持空 group，能一次列出所有分组），
+        // 被拒再退回宿主声明的具体分组。2026-11-17 生产实测两种实例行为不同：
+        //   - 普通 Nacos（qa/uat）：空 group → 200（该命名空间全部 486 条，跨多个分组）；
+        //   - 阿里云 MSE：空 group → 403 subaccount/resource unauthorized，只有具体分组
+        //     （public）可授权。退一步也不能丢数据，所以这里做一次有边界的重试。
+        try {
+            return fetchOnce(ref, ALL_GROUPS, keyword, page, size);
+        } catch (RuntimeException wildcardFailure) {
+            String fallback = defaultListGroup();
+            if (ALL_GROUPS.equals(fallback)) {
+                throw wildcardFailure instanceof InfrastructureConfigCenterException
+                        ? (InfrastructureConfigCenterException) wildcardFailure
+                        : translate(wildcardFailure,
+                                InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
+            }
+            log.info("[ConfigCenter] 全分组被拒，退回具体分组 group={} namespace={} instance={}",
+                    fallback, ref.namespaceId, ref.instanceId);
+            return fetchOnce(ref, fallback, keyword, page, size);
+        }
+    }
+
+    /** 单次数据面取页：group 原样下发（{@code "*"} = 全分组，客户端翻译成「请求不带 group」）。 */
+    private PageFetch fetchOnce(
+            NamespaceRef ref, String group, String keyword, int page, int size) {
         try {
             // 走**浏览语义**：任意 Data ID、检索词由这里给。连接语义的方法会硬过滤
             // *_conn.*（见 NacosDataPlaneClient 的注释），配置中心用它等于一个文件都看不到。
             NacosDataPlaneClient.ConfigPage pageResult = dataPlaneClient.browseConfigPage(
                     ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
-                    // 「未指定分组」= 全分组，用客户端认的通配符 `*`（它会翻译成「请求不带 group」）。
-                    // 2026-11-17 宿主实测：这里原来传 null，客户端坐标校验直接判非法 →
-                    // 抛 SOURCE_REGISTRATION_INVALID，而服务层把它当「数据面超时」报出去。
-                    isBlank(group) ? defaultListGroup() : group,
+                    group,
                     isBlank(keyword) ? null : keyword,
                     page, size);
             List<NacosConfigMetadata> items = pageResult == null ? null : pageResult.getItems();

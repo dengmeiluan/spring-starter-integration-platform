@@ -46,6 +46,15 @@ public class InfrastructureConfigCenterProperties {
     /** 单份配置原文的截断阈值（字符数）；超过则截断并在响应里标记 truncated。 */
     private int maxContentChars = 512 * 1024;
 
+    /**
+     * 生产命名空间读配置原文时是否对账号/密钥类键脱敏（默认 **true**）。
+     *
+     * <p>配置中心是「原文、不过滤」的只读视图，但生产配置里有 DB 口令、AK/SK 等凭据；
+     * 连接中心/资源中心的纪律是「凭据不随列表与详情外泄」，配置原文不能成为旁路。
+     * 需要看真值时应走单独的授权与审计，而不是把开关关掉。
+     */
+    private boolean maskProductionSecrets = true;
+
     public void setNamespaces(List<Namespace> namespaces) {
         this.namespaces = namespaces == null
                 ? new ArrayList<Namespace>()

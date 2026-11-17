@@ -15,6 +15,7 @@
   --infra-text: #0d1517;
   --infra-muted-bg: #f6f8f7;
   --infra-row-hover-bg: #f2f6f5;
+  --infra-row-stripe-bg: #fafbfa;
   --infra-warning: #8a5a00;
   --infra-warning-bg: #fdf4e3;
   --infra-warning-border: rgba(138, 90, 0, 0.28);
@@ -111,6 +112,7 @@
   --infra-text: #e6efec;
   --infra-muted-bg: #172123;
   --infra-row-hover-bg: #1c2729;
+  --infra-row-stripe-bg: #161f21;
   --infra-warning: #d9a949;
   --infra-warning-bg: rgba(217, 169, 73, 0.12);
   --infra-warning-border: rgba(217, 169, 73, 0.5);
@@ -153,6 +155,7 @@
   --qh-text: var(--infra-text);
   --qh-muted-bg: var(--infra-muted-bg);
   --qh-row-hover-bg: var(--infra-row-hover-bg);
+  --qh-row-stripe-bg: var(--infra-row-stripe-bg);
   --qh-warning: var(--infra-warning);
   --qh-warning-bg: var(--infra-warning-bg);
   --qh-warning-border: var(--infra-warning-border);

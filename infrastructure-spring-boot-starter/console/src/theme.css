@@ -17,6 +17,26 @@ body,
   margin: 0;
 }
 
+/* ===== 扁平语言 v2 的两条全局重置（2026-11-17）=====
+   它们必须写在这里、且只有这一处——逐处缝补必然漏，这是引用项目
+   （ticket-monitoring test_flat_design_contract.py）用两次回归换来的结论。
+
+   ① `<i>` / `<em>` 全站正体：本项目把它们当**状态容器**用（单元格标签、计数徽标、
+      会话槽），浏览器默认 italic 会把这些本该是 UI 文本的东西渲染成斜体。
+      审计实测当时靠 6 处逐处 `font-style:normal` 撑着 20 个 `<i>/<em>`——
+      任何新增一处就立刻变斜，是「修完这页那页又露」的同款病灶。
+   ② 键盘焦点环单点：全站 16 处各写 `outline: 2px solid var(--qh-primary)`，
+      3 处写软环，另有 6 处「先 outline:none 再补环」的补丁。现在统一成
+      「元素用 outline、容器用软环」两套，且都从这一条派生。 */
+i,
+em {
+  font-style: normal;
+}
+:where(a, button, [role='button'], [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+}
+
 body {
   background: var(--qh-shell-bg);
   color: var(--qh-text);

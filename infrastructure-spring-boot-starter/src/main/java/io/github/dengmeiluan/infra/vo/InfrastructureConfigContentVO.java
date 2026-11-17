@@ -22,4 +22,11 @@ public class InfrastructureConfigContentVO {
     long sizeBytes;
     boolean truncated;
     boolean publicGroup;
+
+    /**
+     * 内容是否已脱敏（生产命名空间默认脱敏：账号/密钥类键的值被打码）。
+     *
+     * <p>页面必须显式提示，否则读者会把打码值当成真实配置内容去比对。
+     */
+    boolean masked;
 }

@@ -43,6 +43,11 @@ const LIGHT_COLORS = {
   /* 行悬停专用实底：半透明 fill 会破坏固定列不透明约束（横向滚动时透出内容），
      所以悬停色必须是实色令牌。 */
   'row-hover-bg': '#f2f6f5',
+  /* 斑马底（2026-11-17 扁平语言 v2）：数据行的分隔**不再画线**，改由隔行底色承担。
+     引用项目（ticket-monitoring）实测定案：行线归零 + 斑马底，比「每行一条 4% 墨刻度线」
+     少一层视觉噪音，且不随列宽变化产生断线。取值只比纸面低 2% 明度——斑马是分组信号，
+     不是装饰条；悬停（#f2f6f5）仍比它深一档，两者不会互相吞掉。 */
+  'row-stripe-bg': '#fafbfa',
   'warning': '#8a5a00',
   'warning-bg': '#fdf4e3',
   'warning-border': 'rgba(138, 90, 0, 0.28)',
@@ -98,6 +103,8 @@ const DARK_COLORS: ColorPalette = {
   'text': '#e6efec',
   'muted-bg': '#172123',
   'row-hover-bg': '#1c2729',
+  /* 暗色斑马：比纸面（#121a1c）亮 3%，与悬停（#1c2729）保持一档差。 */
+  'row-stripe-bg': '#161f21',
   'warning': '#d9a949',
   'warning-bg': 'rgba(217, 169, 73, 0.12)',
   'warning-border': 'rgba(217, 169, 73, 0.5)',
@@ -206,8 +213,17 @@ export const INFRA_DENSITY = {
  *
  * <p>Six tiers, each with a meaning rather than just a number:
  * none = table cells / flush edges (rounding would show a seam);
- * sm = badges and inline tags; md = controls; lg = cards and panels;
- * pill = segmented controls; circle = icon buttons.
+ * sm = 行内标记（如选中竖条 2px 宽的那类几何件，不是容器）;
+ * md = **徽标/小签专用档**（chip / tag / 环境标记 / 状态胶囊以外的小面）;
+ * lg = **控件与面板专用档**（按钮、输入、卡片、抽屉）;
+ * pill = 状态胶囊（计数徽标、危险提示条）;
+ * circle = 图标按钮 / 圆点。
+ *
+ * <p>**扁平语言 v2（2026-11-17）判据**：同一个视觉族只许一档。徽标族一律 md、
+ * 控件与面板一律 lg；出现 `sm` 的地方必须真的是几何件（2px 竖条、1px 分隔标记），
+ * 不许拿来当「小一点的圆角」。这条判据由 tests/flatLanguage.test.ts 机械守卫——
+ * 审计实测曾有 34 条越档（sm 18 / md 13 / 1px 字面量 2 / 复合 1），
+ * 同一族徽标出现 2px / 4px / 6px / 999px 四档圆角。
  */
 export const INFRA_RADIUS_SCALE = {
   none: '0',
@@ -227,6 +243,11 @@ export type RadiusTokenName = keyof typeof INFRA_RADIUS_SCALE;
  * to express hierarchy, which is exactly what this design language avoids.
  * none = default (hairlines and background steps do the layering);
  * overlay = dropdowns, popovers, context menus; drawer = edge-sliding panels.
+ *
+ * <p>**扁平语言 v2（2026-11-17）**：投影**只能**出现在浮层。审计实测我们有 8 处
+ * 用 `box-shadow: inset 0 0 0 1px` 冒充描边、2 处用 `inset 0 -1px 0` 冒充行线——
+ * 这类「用阴影画边/画线」的写法一律视为违反：边界只能用底色差与留白表达，
+ * 小签用柔底（`--qh-*-bg`）而不是空心环。守卫见 tests/flatLanguage.test.ts。
  */
 export const INFRA_SHADOW_SCALE = {
   none: 'none',

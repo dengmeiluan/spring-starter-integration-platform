@@ -11,13 +11,14 @@
   padding: 8px 0 20px;
 }
 
-/* 单源降级态：不是错误，是约定的另一条路径——所以用说明面而不是 Alert */
+/* 单源降级态：不是错误，是约定的另一条路径——所以用说明面而不是 Alert。
+   扁平语言 v2（2026-11-17）：下缘发丝线删除——它把「说明面」切成了独立区块，
+   而它本来就是读者读到的第一段（下面紧跟目录）；分组交给 18/20px 留白。 */
 .sources-empty {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 18px 0 20px;
-  border-bottom: 1px solid var(--qh-border);
 }
 
 .sources-empty .ant-typography {
@@ -86,8 +87,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 来源行：目录条目——默认只有「记录本身」，选中才出现信号色左缘 */
+/* 来源行：目录条目——默认只有「记录本身」，选中才出现信号色短竖条。
+   扁平语言 v2（2026-11-17）：行线归零，分隔交给斑马底（与主表 polish.css 同一套
+   表格语言）；上一版的 `box-shadow: inset 2px 0 0 transparent` 是「用阴影预留一条
+   竖条槽位」——槽位是零宽度的伪元素职责，不是阴影。竖条改 ::before 独立短竖线，
+   因此本行需要定位上下文。 */
 .sources-row {
+  position: relative;
   display: grid;
   grid-template-columns: 56px minmax(140px, 1.1fr) minmax(170px, 1.5fr) 88px 68px 56px;
   gap: 12px;
@@ -95,22 +101,42 @@
   width: 100%;
   padding: 12px 10px;
   border: 0;
-  border-bottom: 1px solid var(--qh-fill);
+  border-bottom: 0;
   background: transparent;
   color: var(--qh-text);
   text-align: left;
   cursor: pointer;
-  box-shadow: inset 2px 0 0 transparent;
   transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+
+/* 斑马底：写在 hover / is-active 之前——同特异性（0,2,0）下后者胜，
+   否则选中行会被斑马条吞掉。 */
+.sources-row:nth-child(even) {
+  background: var(--qh-row-stripe-bg);
 }
 
 .sources-row:hover {
   background: var(--qh-row-hover-bg);
 }
 
+/* 选中态：柔底（通道一）+ 2×16px 品牌短竖条（通道二），零投影。
+   竖条走 ::before 而不是 inset 阴影——2px 宽的独立竖线不该由「四面等宽内描边」
+   的阴影语法表达，且阴影版会随行高拉伸成一条通栏色带。 */
 .sources-row.is-active {
   background: var(--qh-primary-bg);
-  box-shadow: inset 2px 0 0 var(--qh-primary);
+  box-shadow: none;
+}
+
+.sources-row.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 16px;
+  border-radius: var(--infra-radius-sm);
+  background: var(--qh-primary);
 }
 
 .sources-row:focus-visible {
@@ -141,19 +167,20 @@
   white-space: nowrap;
 }
 
-/* 扫描状态点：状态是「要不要人管」的二值判断，一个 6px 点足够；文案在 title 里 */
+/* 扫描状态点：状态是「要不要人管」的二值判断，一个 6px 点足够；文案在 title 里。
+   扁平语言 v2（2026-11-17）：未知态原用 `inset 0 0 0 1px` 环冒充描边——改为
+   `--qh-fill-secondary` 实底。边界依然可见（点比纸面深一档），但不再用阴影画边界。 */
 .sources-row-dot {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
   margin-right: 8px;
   border-radius: var(--infra-radius-circle);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--qh-border-secondary);
+  background: var(--qh-fill-secondary);
 }
-.sources-row-dot.is-ok { background: var(--qh-success); box-shadow: none; }
-.sources-row-dot.is-warn { background: var(--qh-warning); box-shadow: none; }
-.sources-row-dot.is-error { background: var(--qh-error); box-shadow: none; }
+.sources-row-dot.is-ok { background: var(--qh-success); }
+.sources-row-dot.is-warn { background: var(--qh-warning); }
+.sources-row-dot.is-error { background: var(--qh-error); }
 
 .sources-row-ident em {
   font-style: normal;
@@ -274,12 +301,10 @@
 
 /* ── 匹配规则：本页唯一可编辑的区块 ────────────────────────────────────────
    规则是这份配置里唯一需要人反复调的东西，所以给它可编辑性；其余（优先级、条件、
-   契约骨架）保持只读。结构用「定义列表 + 刻度行」，与坐标台其它地方同源，
-   不新造卡片语言。 */
+   契约骨架）保持只读。结构是定义列表 + 留白分组，与坐标台其它地方同源，
+   不新造卡片语言（扁平语言 v2 起也不再用「刻度行」——行线已归零）。 */
 .sources-rule-editor {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--qh-border);
+  margin-top: var(--infra-space-5);
 }
 
 .sources-rule-editor-head {
@@ -300,27 +325,34 @@
   flex: 1 1 auto;
 }
 
+/* 扁平语言 v2（2026-11-17）：小签去空心。上一版是 `border: 1px solid` + 变体改
+   `border-color`——空心小签墙，且状态靠描边色承载。现在语义全由柔底 + 词面承载：
+   已声明 = 品牌淡底 + 品牌词面，不参与检索 = 警示淡底 + 警示词面。
+   圆角走徽标档 md。 */
 .sources-rule-origin {
   font-size: var(--infra-font-size-tag);
   line-height: 1;
   padding: 3px 6px;
   color: var(--qh-text-tertiary);
-  border: 1px solid var(--qh-border);
-  border-radius: var(--infra-radius-sm);
+  background: var(--qh-muted-bg);
+  border-radius: var(--infra-radius-md);
   white-space: nowrap;
 }
 
-/* 「已声明」用信号色描边而不是实底：它是事实，不是状态告警 */
+/* 「已声明」用品牌柔底而不是实底：它是事实，不是状态告警 */
 .sources-rule-origin.is-declared {
   color: var(--qh-primary);
-  border-color: var(--qh-primary);
+  background: var(--qh-primary-bg);
 }
 
 .sources-rule-origin.is-off {
   color: var(--qh-warning);
-  border-color: var(--qh-warning-border);
+  background: var(--qh-warning-bg);
 }
 
+/* 扁平语言 v2（2026-11-17）：定义列表不再逐行画线（上一条 1px 4.5% 墨的「刻度行」），
+   成对关系的分组交给 8px 上下留白——行线在 2 列定义列表里切出的是「碎格」，
+   不是可读的分组。 */
 .sources-rule-kv {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
@@ -331,16 +363,16 @@
 .sources-rule-kv dt {
   font-size: var(--infra-font-size-tag);
   color: var(--qh-text-tertiary);
-  padding: 6px 0;
-  border-bottom: 1px solid var(--qh-fill);
+  padding: 8px 0;
+  border-bottom: 0;
 }
 
 .sources-rule-kv dd {
   margin: 0;
-  padding: 6px 0;
+  padding: 8px 0;
   font-size: var(--infra-font-size-group);
   color: var(--qh-text);
-  border-bottom: 1px solid var(--qh-fill);
+  border-bottom: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }

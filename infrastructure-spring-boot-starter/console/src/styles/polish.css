@@ -53,9 +53,9 @@
   padding-top: 8px;
 }
 
-/* 6) 抽屉小节标题：标题在左、计数在右。
-      坐标台（2026-11-13）：去掉左侧 3px 强调条——抽屉里已经有发丝、等宽值与弱色标签，
-      再加一条色条就是第三层装饰。层级改由「字重 + 上缘发丝」表达。 */
+/* 6) 抽屉小节标题：标题在左、计数在右。坐标台（2026-11-13）去掉左侧 3px 强调条；
+      扁平语言 v2（2026-11-17）：上缘发丝也归零——多小节抽屉里每节一条满宽横线读起来
+      就是「一排按钮」，层级只由「字重 600 + padding-top 12px」表达，小节靠留白分组。 */
 .infra-detail-section-heading {
   display: flex;
   align-items: baseline;
@@ -63,7 +63,6 @@
   gap: 12px;
   min-width: 0;
   padding-top: 12px;
-  border-top: 1px solid var(--qh-border);
 }
 
 .infra-detail-section-heading .ant-typography {
@@ -93,18 +92,17 @@
 }
 
 /* ===== 坐标台（2026-11-13 第三轮）：读数带 = 全页唯一的大号元素 =====
-   二轮的 KPI 是「五个小方盒」；这一轮是**一条连续的刻度窗**：单元格之间只有 1px 发丝，
-   没有边框、圆角、投影与底色。数字 32px/600 tabular，标签 10.5px 弱色。 */
-/* 读数带（2026-11-14 v3）：上下细线保留（它是「带」而不是「块」，线在这里是身份），
-   但把外边距从 14px 加到 28px —— 读数带需要呼吸，否则 40px 的数字会被上下内容夹住。 */
+   二轮的 KPI 是「五个小方盒」；这一轮是**一条连续的刻度窗**：单元格之间只有 1px 竖发丝，
+   没有边框、圆角、投影与底色。数字 40px/300 tabular，标签 12px 弱色。
+   扁平语言 v2（2026-11-17）：带自己的上下两条**满宽线归零**——连同带内健康带上缘线
+   与读数格下缘线，一条带曾有四重线（单屏最密集处）。分隔改由 28px 外边距承担：
+   40px 的读数本身就是这条带的名字，不需要再画框。 */
 .infra-readout-band {
   display: flex;
   align-items: stretch;
   flex: 0 0 auto;
   min-width: 0;
   margin: 0 0 28px;
-  border-top: 1px solid var(--qh-border);
-  border-bottom: 1px solid var(--qh-border);
 }
 
 /* 连接页把读数带塞进工具区（chips 行）作为首行：此时它必须独占整行宽度 */
@@ -127,7 +125,8 @@
 }
 
 /* 1280 以下：一条带放不下「五格读数 + 出处簇」，改为两行——读数在上、出处在下。
-   宁可多一行，也不要窄成竖排的数字。 */
+   宁可多一行，也不要窄成竖排的数字。
+   扁平语言 v2（2026-11-17）：两行之间不再画线，上下各 10px 留白已足够分组。 */
 @media (max-width: 1280px) {
   .infra-readout-band:has(.connection-kpi-row) {
     flex-direction: column;
@@ -138,7 +137,6 @@
     padding-top: 10px;
     padding-bottom: 10px;
     border-left: 0;
-    border-top: 1px solid var(--qh-border);
   }
 }
 
@@ -254,7 +252,8 @@
   margin-top: 8px;
   width: 44px;
   height: 2px;
-  border-radius: 1px;
+  /* 扁平语言 v2：2px 微条是几何件，圆角走 sm 档（旧值 1px 是裸字面量） */
+  border-radius: var(--infra-radius-sm);
   background: var(--qh-fill-secondary);
   overflow: hidden;
 }
@@ -438,9 +437,11 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   align-items: center;
   gap: 5px;
   padding: 2px 10px;
-  border: 1px solid var(--qh-error);
+  /* 扁平语言 v2（2026-11-17）：空心红环改柔底——小签的空心描边是本轮清零对象，
+     危险语义由 --qh-error-bg 柔底 + 字色承担，可点击性不变（整块仍是可聚焦按钮语义）。 */
+  border: 0;
   border-radius: var(--infra-radius-pill);
-  background: transparent;
+  background: var(--qh-error-bg);
   color: var(--qh-error);
   font-size: var(--infra-font-size-group);
   line-height: 18px;
@@ -633,11 +634,12 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   font-weight: 650;
 }
 
-/* 2.0.53：提示位可聚焦后给可见焦点环（th 内 outline 不被裁剪，offset 内收防溢出表头） */
+/* 2.0.53：提示位可聚焦后给可见焦点环（th 内 outline 不被裁剪，offset 内收防溢出表头）。
+   扁平语言 v2（2026-11-17）：焦点环圆角跟着「小签」档走 md（旧值 sm 是越档的 2px）。 */
 .infra-column-title:focus-visible {
   outline: 2px solid var(--qh-primary);
   outline-offset: -1px;
-  border-radius: var(--infra-radius-sm);
+  border-radius: var(--infra-radius-md);
 }
 
 .infra-column-title-icon {
@@ -678,8 +680,10 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   left: 0;
   width: 40%;
   height: 100%;
-  background: linear-gradient(90deg, transparent, var(--qh-primary), transparent);
-  /* 2.0.53：left→transform——left 每帧触发 layout，transform 走合成器通道 */
+  /* 扁平语言 v2：上一版是「中间亮、两头透」的渐变色光条（装饰渐变，引用项目明令
+     主按钮/进度条不许用渐变模拟质感）。改成**纯实心品牌条** + 位移，仍然表达「在途」，
+     但不再是一团光晕。 */
+  background: var(--qh-primary);
   animation: infra-topline-sweep 1.1s ease-in-out infinite;
 }
 
@@ -933,10 +937,11 @@ html[data-theme='dark'] .ant-empty-image {
   opacity: 0.22;
 }
 
-/* 标签：去边框软底胶囊（暗色下 antd 的 --ant-tag 描边是旧紫，令牌直管） */
+/* 标签：去边框软底（暗色下 antd 的 --ant-tag 描边是旧紫，令牌直管）。
+   圆角走**徽标档** md(4px)：徽标族统一一档，别让同一屏出现 2/4/6/999 四种角。 */
 .ant-tag {
   border: 0;
-  border-radius: var(--infra-radius-lg);
+  border-radius: var(--infra-radius-md);
 }
 
 /* ===== 坐标台：表头是「标签板」，数据行是「刻度」 ===== */
@@ -962,13 +967,20 @@ html[data-theme='dark'] .ant-empty-image {
   letter-spacing: inherit;
 }
 
-/* ===== 坐标台：数据行 = 刻度线，不是斑马块 =====
-   斑马纹把长表切成一条条横带——那是「表格皮肤」的廉价来源。改为：行透明 +
-   一条 1px 4% 墨色刻度线（inset 阴影而非 border，不参与 antd 的 td 描边特异性
-   战争，也不影响固定列 --row-bg 的不透明底）。 */
+/* ===== 扁平语言 v2：数据行分隔交给斑马底，行线归零（2026-11-17）=====
+   上一版是「行透明 + 一条 1px 4% 墨刻度线（inset 阴影）」，注释写着「斑马纹是表格
+   皮肤的廉价来源」。**这个判断被引用项目推翻了**：ticket-monitoring 实测把明细页横线
+   从 121 条压到 1 条、改由斑马承担分隔后，长表的可读性反而更好——线是给「表格框」
+   看的，底色是给「列表」读的，控制台要的是后者。
+   所以：td 不再画任何线（border 与 inset 阴影都不画），隔行底色由 --qh-row-stripe-bg
+   承担，悬停仍是更深的 --qh-row-hover-bg，两者不会互相吞掉。
+   固定列（.ant-table-cell-fix-*）另有不透明底规则，斑马不破坏横向滚动的遮挡。 */
 .ant-table-wrapper .ant-table .ant-table-tbody > tr > td {
   border-bottom: 0;
-  box-shadow: inset 0 -1px 0 var(--qh-fill);
+  box-shadow: none;
+}
+.ant-table-wrapper .ant-table .ant-table-tbody > tr:nth-child(even):not(.ant-table-placeholder):not(.ant-table-measure-row) > td {
+  background: var(--qh-row-stripe-bg);
 }
 
 /* ===== 坐标台：空态与失败态（antd Result / Empty）=====
@@ -1109,10 +1121,10 @@ html[data-theme='dark'] .ant-empty-image {
   }
   .connection-kpi-card,
   .infra-readout-cell {
-    padding: 10px 10px 10px 0;
+    /* 扁平语言 v2（2026-11-17）：栅格行间不画满宽线——下留白 12px档 + 下一行 10px 上留白分组 */
+    padding: 10px 10px var(--infra-space-3) 0;
     margin-right: 0;
     border-right: 0;
-    border-bottom: 1px solid var(--qh-border);
   }
   .connection-kpi-row > .connection-kpi-card:nth-child(3n + 2),
   .infra-readout-band > .infra-readout-cell:nth-child(3n + 2) {
@@ -1200,8 +1212,10 @@ html[data-theme='dark'] .ant-empty-image {
   line-height: 18px;
   color: var(--qh-error);
   border: 0;
-  box-shadow: inset 0 0 0 1px var(--qh-error);
-  background: transparent;
+  /* 扁平语言 v2：小签不许空心。上一版用 inset 1px 环冒充描边（透明底 + 红环），
+     一屏里 6 个这样的空环就成「小签墙」。危险语义由柔底 + 字重承担。 */
+  background: var(--qh-error-bg);
+  border-radius: var(--infra-radius-md);
 }
 .infra-tag-key.ant-tag {
   margin-inline-end: 0;
@@ -1216,9 +1230,9 @@ html[data-theme='dark'] .ant-empty-image {
   font-size: var(--infra-font-size-tag);
   line-height: 18px;
   color: var(--qh-text-tertiary);
-  background: transparent;
+  background: var(--qh-muted-bg);
   border: 0;
-  box-shadow: inset 0 0 0 1px var(--qh-border);
+  border-radius: var(--infra-radius-md);
 }
 
 /* ══ 减少动效的全局兜底（2026-11-14 v3）══════════════════════════════════
@@ -1257,18 +1271,17 @@ html[data-theme='dark'] .ant-empty-image {
   line-height: 20px;
   padding-inline: 8px;
   border: 0;
-  border-radius: var(--infra-radius-sm, 4px);
+  border-radius: var(--infra-radius-md);
 }
 .infra-env-tag--production.ant-tag {
   color: var(--qh-warning);
   background: var(--qh-warning-bg);
-  /* 生产态描边：与「注意」语义相称，也让它在表格行里先被看见 */
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--qh-warning) 35%, transparent);
+  /* 扁平语言 v2：生产态不再加环。上一版用 inset 1px 琥珀环「让它在表格行里先被看见」，
+     但「被看见」应由**底色 + 字重 600**承担；环在小签上就是空心边框，一屏多个即成噪点。 */
 }
 .infra-env-tag--test.ant-tag {
   color: var(--qh-text-secondary);
   background: var(--qh-muted-bg);
-  box-shadow: inset 0 0 0 1px var(--qh-border);
 }
 
 /* 语义徽标（v3）：替代 <Tag color="warning|success|error|processing">。
@@ -1285,7 +1298,7 @@ html[data-theme='dark'] .ant-empty-image {
   line-height: 20px;
   padding-inline: 8px;
   border: 0;
-  border-radius: var(--infra-radius-sm, 4px);
+  border-radius: var(--infra-radius-md);
 }
 .infra-semantic-tag--success.ant-tag {
   color: var(--qh-success);
@@ -1306,7 +1319,6 @@ html[data-theme='dark'] .ant-empty-image {
 .infra-semantic-tag--neutral.ant-tag {
   color: var(--qh-text-secondary);
   background: var(--qh-muted-bg);
-  box-shadow: inset 0 0 0 1px var(--qh-border);
 }
 /* 暗色：淡底改用低透明叠加（深色下不透明浅底会刺眼），文字提亮保证对比度 */
 [data-theme='dark'] .infra-semantic-tag--success.ant-tag {
