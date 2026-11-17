@@ -29,10 +29,24 @@ import { useAuthStore } from '../store/auth';
  * 三种状态必须分开呈现（沿用连接表已固化的纪律）：
  * 加载中给骨架；失败给「未加载 + 重试」；真空给引导。**「没拿到」绝不能显示成「没有」。**
  */
+/**
+ * 403 = 没有 `infra:config:view`（配置面只读权限）。
+ *
+ * 必须与「网络/服务异常」区分开：前者的正确处置是**找管理员授权**，
+ * 后者才是重试。混在一起会导致「反复重试一个永远不会成功的请求」——生产实况踩过。
+ */
+const isPermissionDenied = (error: unknown): boolean =>
+  (error as { httpStatus?: number } | null)?.httpStatus === 403;
+
 export default function ConfigCenterPage() {
   const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
   const [namespacesLoading, setNamespacesLoading] = useState(true);
   const [namespacesFailed, setNamespacesFailed] = useState(false);
+  /* 2026-11-17：「没权限」与「网络/服务异常」必须分开。
+     生产实况：账号缺 infra:config:view 时接口返 403，页面却显示
+     「请求失败（网络或服务异常），可重新加载」——用户会反复点重试一个永远不会成功的请求，
+     而真正要做的是找管理员授权。403 单独建态，文案直接给权限串、且不给重试按钮。 */
+  const [namespacesDenied, setNamespacesDenied] = useState(false);
 
   const [activeNamespaceId, setActiveNamespaceId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
@@ -40,6 +54,7 @@ export default function ConfigCenterPage() {
   const [entries, setEntries] = useState<ConfigEntry[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [entriesFailed, setEntriesFailed] = useState(false);
+  const [entriesDenied, setEntriesDenied] = useState(false);
   const [keyword, setKeyword] = useState('');
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -112,14 +127,16 @@ export default function ConfigCenterPage() {
   const loadNamespaces = useCallback(() => {
     setNamespacesLoading(true);
     setNamespacesFailed(false);
+    setNamespacesDenied(false);
     listConfigNamespaces()
       .then((list) => {
         setNamespaces(list);
         setActiveNamespaceId((current) => current ?? list[0]?.namespaceId ?? null);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         setNamespaces([]);
         setNamespacesFailed(true);
+        setNamespacesDenied(isPermissionDenied(error));
       })
       .finally(() => setNamespacesLoading(false));
   }, []);
@@ -131,6 +148,7 @@ export default function ConfigCenterPage() {
   const loadEntries = useCallback((namespaceId: string, group: string | null, kw: string) => {
     setEntriesLoading(true);
     setEntriesFailed(false);
+    setEntriesDenied(false);
     listConfigEntries({
       namespaceId,
       ...(group ? { group } : {}),
@@ -139,10 +157,11 @@ export default function ConfigCenterPage() {
       pageSize: 200,
     })
       .then((page) => setEntries(page.records))
-      .catch(() => {
+      .catch((error: unknown) => {
         // 失败绝不落成空列表：空列表会被读成「该命名空间没有配置」
         setEntries([]);
         setEntriesFailed(true);
+        setEntriesDenied(isPermissionDenied(error));
       })
       .finally(() => setEntriesLoading(false));
   }, []);
@@ -266,7 +285,16 @@ export default function ConfigCenterPage() {
       <div className="config-center-body">
         <aside className="config-center-tree">
           {namespacesLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}
-          {!namespacesLoading && namespacesFailed ? (
+          {!namespacesLoading && namespacesDenied ? (
+            <div className="connection-empty-state">
+              <Typography.Text strong>无服务配置查看权限</Typography.Text>
+              <Typography.Text type="secondary">
+                服务配置属于接入配置面，需要 infra:config:view 权限。
+                请联系管理员授权；授权后刷新本页即可，无需重新部署。
+              </Typography.Text>
+            </div>
+          ) : null}
+          {!namespacesLoading && namespacesFailed && !namespacesDenied ? (
             <div className="connection-empty-state">
               <Typography.Text strong>命名空间未加载</Typography.Text>
               <Typography.Text type="secondary">请求失败（网络或服务异常），可重新加载。</Typography.Text>
@@ -327,7 +355,15 @@ export default function ConfigCenterPage() {
 
         <section className="config-center-list">
           {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
-          {!entriesLoading && entriesFailed ? (
+          {!entriesLoading && entriesDenied ? (
+            <div className="connection-empty-state">
+              <Typography.Text strong>无服务配置查看权限</Typography.Text>
+              <Typography.Text type="secondary">
+                服务配置属于接入配置面，需要 infra:config:view 权限。请联系管理员授权。
+              </Typography.Text>
+            </div>
+          ) : null}
+          {!entriesLoading && entriesFailed && !entriesDenied ? (
             <div className="connection-empty-state">
               <Typography.Text strong>配置文件未加载</Typography.Text>
               <Typography.Text type="secondary">

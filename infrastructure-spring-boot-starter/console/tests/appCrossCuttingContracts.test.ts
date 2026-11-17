@@ -1505,3 +1505,43 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
     );
   });
 }
+
+// ── 追加：服务配置页 403 必须与网络异常分开（2026-11-17 生产实况）────────────
+/**
+ * **「没权限」不能显示成「网络异常」**。
+ *
+ * <h3>事故</h3>
+ * 生产账号缺 `infra:config:view` 时，`/api/infrastructure/config-center/namespaces` 返 403，
+ * 而页面把所有失败都渲染成「请求失败（网络或服务异常），可重新加载」并给重试按钮 ——
+ * 用户会反复点一个永远不会成功的请求，真正该做的是找管理员授权。
+ * 用户截图里的「请求失败 + 0 命名空间」就是这个。
+ *
+ * <h3>钉什么</h3>
+ * <ol>
+ *   <li>页面必须有 403 判定（httpStatus === 403）；</li>
+ *   <li>两个加载器（命名空间 / 配置文件）的 catch 都要把 403 落到独立状态；</li>
+ *   <li>denied 分支的文案必须点出 `infra:config:view`，且**不给重试按钮**（重试没用）。</li>
+ * </ol>
+ */
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const page = readFileSync(join(here, '..', 'src', 'pages', 'ConfigCenterPage.tsx'), 'utf8');
+
+  test('服务配置页有 403 → 权限态判定，且两个加载器都用它', () => {
+    assert.match(page, /const isPermissionDenied = \(error: unknown\): boolean =>/, '缺少 403 判定函数');
+    assert.match(page, /httpStatus === 403/, '403 判定必须基于 httpStatus');
+    const uses = page.match(/setNamespacesDenied\(isPermissionDenied\(error\)\)/g) || [];
+    const entryUses = page.match(/setEntriesDenied\(isPermissionDenied\(error\)\)/g) || [];
+    assert.equal(uses.length, 1, '命名空间加载器必须把 403 落到独立状态');
+    assert.equal(entryUses.length, 1, '配置文件加载器必须把 403 落到独立状态');
+  });
+
+  test('权限态文案点明权限串，且不给「重新加载」（重试无用）', () => {
+    assert.match(page, /无服务配置查看权限/, '缺少权限态标题');
+    assert.match(page, /infra:config:view/, '权限态文案必须写出需要的权限串，用户才知道找管理员要什么');
+    // denied 分支内不得出现重试按钮：截取从 denied 判定到下一个 ) : null} 的片段
+    const deniedBlock = /namespacesDenied \? \(([\s\S]{0,600}?)\)\s*:\s*null\}/.exec(page);
+    assert.ok(deniedBlock, '找不到命名空间权限态分支');
+    assert.doesNotMatch(deniedBlock[1], /重新加载/, '权限态里不要给重试按钮——403 重试一百次也一样');
+  });
+}
