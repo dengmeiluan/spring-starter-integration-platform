@@ -907,7 +907,7 @@ public final class NacosDataPlaneTests {
         }
 
         @Test
-        void wildcardListUsesEmptyRequestGroupButSignsWildcardResource() {
+        void wildcardListUsesEmptyGroupForBothRequestAndSignature() {
             String secretContent = "password=must-not-be-returned";
             RecordingConnectionFactory connections = new RecordingConnectionFactory(200,
                     "{\"pageItems\":["
@@ -928,10 +928,13 @@ public final class NacosDataPlaneTests {
                             "redis_cache_conn.yaml", "team-b", "yaml")), result);
             assertEquals("", query(connections.url).get("group"));
             assertFalse(connections.url.getQuery().contains("group=*"));
-            String timestamp = connections.connection.getRequestProperty("Timestamp");
+            // 2026-11-17 生产实测：签名资源必须与**发出去的 group**一致。group 为空时
+            // 官方 RAM 插件会把 resource 退化成 tenant 本身（签 `tenant+ts`），而 MSE 服务端
+            // 恒按 `tenant + "+" + group` 组织 resource（空分组 = `tenant+`，即 `tenant++ts`），
+            // 两者不一致 → 403 `Check Signature failed` → 表现为数据面 ACCESS_DENIED。
+            // 因此空分组必须自己算：resource 传 `namespace + "+"`。
             assertEquals(
-                    SpasAdapter.signWithHmacSha1Encrypt(
-                            "qa+*+" + timestamp, SECRET_KEY),
+                    SpasAdapter.signWithHmacSha1Encrypt("qa+", SECRET_KEY),
                     connections.connection.getRequestProperty("Spas-Signature"));
             assertFalse(result.toString().contains(secretContent));
         }

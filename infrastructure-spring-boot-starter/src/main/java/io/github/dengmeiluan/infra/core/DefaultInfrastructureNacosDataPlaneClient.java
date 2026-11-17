@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.core;
 
 import com.alibaba.nacos.api.PropertyKeyConst;
 import com.alibaba.nacos.client.auth.ram.RamClientAuthServiceImpl;
+import com.alibaba.nacos.client.auth.ram.utils.SpasAdapter;
 import com.alibaba.nacos.plugin.auth.api.LoginIdentityContext;
 import com.alibaba.nacos.plugin.auth.api.RequestResource;
 import com.fasterxml.jackson.core.JsonFactory;
@@ -156,7 +157,11 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
         HttpURLConnection connection = null;
         int statusCode = -1;
         try {
-            connection = openSigned(domain, url, namespaceId, group, pattern);
+            // 签名必须用**实际发出去的 group**（requestGroup），不能用原始值：
+            // 2026-11-17 生产实测，通配 `*` 在请求里被翻译成空 group，这里原本仍拿 `*`
+            // 当签名资源 → 客户端算 `ns+*+ts`、服务端算 `ns++ts` → MSE 403
+            // `Check Signature failed`，表现为数据面 ACCESS_DENIED（与「没有权限」难以区分）。
+            connection = openSigned(domain, url, namespaceId, requestGroup, pattern);
             statusCode = connection.getResponseCode();
             if (statusCode != HttpURLConnection.HTTP_OK) {
                 log.warn("Nacos data plane list failed "
@@ -389,6 +394,15 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
                     throw sourceDisabled();
                 }
                 connection.setRequestProperty(header, value);
+            }
+            // 空分组（= 全分组）必须自己算签名：官方 RAM 插件在 group 为空时把 resource
+            // 退化成 `tenant` 本身（签出来是 `tenant+ts`），而 MSE 服务端恒按
+            // `tenant + "+" + group` 组织 resource —— 空分组时是 `tenant+`，应为 `tenant++ts`。
+            // 两者必然不一致 → 403 `Check Signature failed`，表现为数据面 ACCESS_DENIED。
+            // 2026-11-17 生产实测：以 `tenant+` 作 resource 手工签名可被服务端接受。
+            if (group == null || group.trim().isEmpty()) {
+                connection.setRequestProperty("Spas-Signature",
+                        SpasAdapter.signWithHmacSha1Encrypt(namespaceId + "+", secretKey));
             }
         } catch (InfrastructureCatalogException exception) {
             throw exception;
