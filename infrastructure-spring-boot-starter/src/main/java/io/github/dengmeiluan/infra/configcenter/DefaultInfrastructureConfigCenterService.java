@@ -405,6 +405,13 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     items == null ? Collections.<NacosConfigMetadata>emptyList() : items, total);
         } catch (RuntimeException ex) {
             // 超时绝不能变成空列表——空列表会被读成「该命名空间没有配置」
+            // 2026-11-17（生产实测教训）：这里原来**不留任何痕迹**，于是宿主上只表现为
+            // 一律 `DATA_PLANE_TIMEOUT`（19ms 就返回的「超时」，显然不是超时），排查时既看不到
+            // 真实异常类型也看不到报文，只能一层层猜。现在把坐标 + 异常类名/报文记下来
+            // （不含任何凭据），再按原语义翻译。
+            log.warn("[ConfigCenter] 数据面调用失败 instance={} namespace={} group={} domain={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId, group, ref.domain,
+                    ex.getClass().getName(), ex.getMessage());
             throw translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
         }
     }
