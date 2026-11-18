@@ -106,6 +106,10 @@ export default function ResourceLocatorPage() {
     navigate(shimUrl);
   }, [navigate]);
   const [messageApi, contextHolder] = message.useMessage();
+  // 2026-11-18：antd `useMessage()` 返回的 messageApi **每次渲染都是新对象**（连接中心那次白屏事故的根因）。
+  // 依赖它的 useCallback 因此不稳定；这里同样用 ref 持有最新值，让下游回调真正稳定。
+  const messageApiRef = useRef(messageApi);
+  messageApiRef.current = messageApi;
   // 手动复制兜底（manualCopy）：'manual' 时抽屉已弹出（内容全选待 Ctrl+C），
   // 不再叠加 error toast——两条反馈只会干扰，不会补救。
   const copySafeIdentifier = useCallback(async (value: string, label: string) => {
@@ -114,9 +118,9 @@ export default function ResourceLocatorPage() {
       // 第五十三批：toast 带内容摘要——execCommand 假成功（返回 true 但剪贴板为空）
       // 当场可核对，不再「toast 成功、粘贴为空」两头骗；
       // 216 批 copiedToastText 统一出口：unverified 追加自救指引
-      messageApi.success(copiedToastText(label, value, outcome));
+      messageApiRef.current.success(copiedToastText(label, value, outcome));
     }
-  }, [messageApi]);
+  }, []);
 
   const hasConfigPermission = useAuthStore((state) => state.hasPermission(CONFIG_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
@@ -1309,7 +1313,8 @@ export default function ResourceLocatorPage() {
   // 列装配下沉到 features/resource-locator/resourceColumns（纯工厂，便于单测/复用）；
   // 依赖数组与原内联 memo 等价：records 必须入依赖——「库/Schema」按当前结果集条件
   // 出列；startColumnResize 变化即 resourceColumnResize 变化（后者 deps 仅前者）；
-  // copySafeIdentifier 由 useCallback([messageApi]) 稳定，无需入依赖。
+  // copySafeIdentifier 2026-11-18 起**真正**稳定：内部改用 messageApiRef（antd 的 messageApi
+  // 每次渲染都是新对象，原先「依赖 [messageApi] 即稳定」的说法是错的），故它现在可以安全入依赖。
   const columns = useMemo<TableProps<InfrastructureResourceGroupVO>['columns']>(
     () => buildResourceColumns({
       tablePrefs,
@@ -1324,7 +1329,7 @@ export default function ResourceLocatorPage() {
       // 窄档只留身份与状态四列（见 resourceColumns 注释）
       compact: typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches,
     }),
-    [openDetail, query.keyword, query.sortBy, query.sortOrder, records, tablePrefs, startColumnResize, tableContentWidth, searchActive, searchAppliedKw],
+  [copySafeIdentifier, openDetail, query, records, tablePrefs, resourceColumnResize, tableContentWidth, searchActive, searchAppliedKw],
   );
 
   // 记忆性 #6：列偏好过滤层——条件列（库/Schema）逻辑之上，用户显隐偏好独立生效。
