@@ -66,6 +66,91 @@ function json(res, body) {
   res.end(JSON.stringify(body));
 }
 
+/**
+ * 预览站的**可变台账**：签发 / 编辑 / 轮换 / 撤销会真的改它。
+ *
+ * <p>2026-11-19 之前这里只读：POST 一律落到 `{code:200,data:null}`，于是
+ * 「撤销」会显示「已撤销」toast 而台账数量不变、「轮换」什么也不弹——
+ * 面板看起来正常、实际行为无法在预览站验证。加了内存态后，
+ * 这几条路径才真的能被截图评审。
+ */
+// 归一化：面板读的是 revoked / enabled，而 mock 数据里只写了 revokedAt。
+// **必须在读取时算**：如果在初始化时算一次，之后的变更（撤销）不会重算，
+// 页面就会把一把刚撤销的 key 继续显示成「启用」。
+const normalizeKey = (k) => ({
+  ...k,
+  revoked: Boolean(k.revokedAt),
+  enabled: k.revokedAt ? false : k.enabled,
+});
+const mockKeys = () => MCP_KEYS_MOCK.keys.map((k) => ({ ...k }));
+let liveKeys = null;
+const keysState = () => {
+  if (!liveKeys) liveKeys = mockKeys();
+  return liveKeys;
+};
+/** 模拟明文：形状像真的（前缀 + 随机段），但**不是**任何真实凭据。 */
+function fakeSecret() {
+  const rand = Math.random().toString(36).slice(2).padEnd(24, 'x');
+  return 'infra_mcp_' + rand;
+}
+function fakeKeyRecord(spec) {
+  const now = Date.now();
+  return {
+    id: 'preview-' + Math.random().toString(36).slice(2, 10),
+    name: (spec && spec.name) || 'preview-key',
+    owner: (spec && spec.owner) || 'zhangsan',
+    role: (spec && spec.role) || 'OPERATOR',
+    allowedTools: (spec && spec.allowedTools) || [],
+    permissions: (spec && spec.permissions) || [],
+    requestsPerMinute: (spec && spec.requestsPerMinute) || 60,
+    dailyQuota: (spec && spec.dailyQuota) || 0,
+    monthlyQuota: (spec && spec.monthlyQuota) || 0,
+    todayCount: 0,
+    monthCount: 0,
+    requestCount: 0,
+    errorCount: 0,
+    allowWrite: false,
+    prefix: 'preview',
+    createdAt: now,
+    lastUsedAt: null,
+    expiresAt: spec && spec.expiresInDays ? now + spec.expiresInDays * 86400000 : null,
+    revokedAt: null,
+    lastTool: '',
+  };
+}
+/** 变更端点：按「方法 + 路径形状」分发；命中就返回 body，否则 null。 */
+function mutate(method, path, body) {
+  if (method !== 'POST' && method !== 'PUT') return null;
+  const keys = keysState();
+  const rotate = path.match(/\/mcp\/keys\/([^/]+)\/rotate$/);
+  const revoke = path.match(/\/mcp\/keys\/([^/]+)\/revoke$/);
+  const update = path.match(/\/mcp\/keys\/([^/]+)$/);
+  if (rotate) {
+    const index = keys.findIndex((k) => k.id === rotate[1]);
+    if (index < 0) return { __status: 404, message: '预览：没有这把 key' };
+    keys[index] = { ...keys[index], createdAt: Date.now() };
+    return { key: keys[index], secret: fakeSecret() };
+  }
+  if (revoke) {
+    const index = keys.findIndex((k) => k.id === revoke[1]);
+    if (index < 0) return { __status: 404, message: '预览：没有这把 key' };
+    keys[index] = { ...keys[index], revokedAt: Date.now(), enabled: false };
+    return { key: keys[index] };
+  }
+  if (update && !/\/calls/.test(path)) {
+    const index = keys.findIndex((k) => k.id === update[1]);
+    if (index < 0) return { __status: 404, message: '预览：没有这把 key' };
+    keys[index] = { ...keys[index], ...(body || {}) };
+    return { key: keys[index] };
+  }
+  if (/\/mcp\/keys$/.test(path)) {
+    const record = fakeKeyRecord(body);
+    keys.unshift(record);
+    return { key: record, secret: fakeSecret() };
+  }
+  return null;
+}
+
 /** API 路由表：按路径尾段匹配（顺序即优先级）。未命中返回 null（页面按可选降级处理）。 */
 function api(path, search) {
   if (path === '/quotehub/api/infrastructure/session') return SESSION_MOCK;
@@ -260,7 +345,7 @@ function api(path, search) {
       truncated: offset + page.length < scoped.length,
     };
   }
-  if (path.endsWith('/infrastructure/mcp/keys')) return MCP_KEYS_MOCK;
+  if (path.endsWith('/infrastructure/mcp/keys')) return { ...MCP_KEYS_MOCK, keys: keysState().map(normalizeKey) };
   // 服务配置中心：命名空间 / 列表 / 原文（与连接中心是两个入口，前缀不同）
   if (path.endsWith('/infrastructure/config-center/namespaces')) return CONFIG_NAMESPACES_MOCK;
   if (path.endsWith('/infrastructure/config-center/configs')) {
@@ -324,6 +409,23 @@ http.createServer(async (req, res) => {
       return undefined;
     }
     const search = new URL(req.url, 'http://x').searchParams;
+    // 变更端点优先：POST/PUT 打到台账时真的改内存态（否则预览站「撤销成功」但数据不变）
+    let requestBody = null;
+    if (req.method === 'POST' || req.method === 'PUT') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (raw) { try { requestBody = JSON.parse(raw); } catch { requestBody = null; } }
+    }
+    const mutated = mutate(req.method, path, requestBody);
+    if (mutated) {
+      if (mutated.__status) {
+        res.writeHead(mutated.__status, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ code: mutated.__status, message: mutated.message }));
+        return undefined;
+      }
+      return json(res, { code: 200, data: mutated });
+    }
     const body = api(path, search);
     // CSV 导出走原文（不是 JSON 包一层）：与后端端点同形，前端拿到的就是文件内容
     if (body && body.__csv) {

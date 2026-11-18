@@ -153,9 +153,11 @@ test('「没验过的」清单必须存在、被索引、且写清四类', () =>
   assert.match(gaps, /至少|为什么没验/, '没写「为什么没验」这一列');
   assert.match(gaps, /间接证据/, '没写「间接证据」这一列——读者没法自己判断风险');
   for (const [label, hint] of [
+    // 分类名会随清单演进（例如「会改动 mock 状态」在 mock 支持变更后被改写成
+    // 「预览站模拟不了的东西」），所以这里钉的是**该类缺口的核心事实**，不是标题文字。
     ['真实凭据或真实环境', '凭据'],
     ['浏览器环境限制', 'headless'],
-    ['会改动 mock 状态', 'mock'],
+    ['预览站模拟不了', '内存态'],
   ]) {
     assert.ok(gaps.includes(label), `缺「${label}」这一类`);
     assert.ok(gaps.includes(hint), `「${label}」这一类里没提到「${hint}」`);
