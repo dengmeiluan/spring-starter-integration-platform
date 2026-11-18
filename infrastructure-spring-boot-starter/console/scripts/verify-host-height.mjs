@@ -66,6 +66,41 @@ const ROUTES = [
 ];
 
 const AUTH = JSON.stringify({ state: { token: 'design-review' }, version: 0 });
+
+/**
+ * **等内容稳定**再测量，而不是固定 sleep。
+ *
+ * <p>2026-11-18 实测的时序盲区：给审计页注入一个必然横滚的容器后，手动探测能看到
+ * `stage 340 > 257`，但守卫仍全绿——因为留档列表是**异步加载**的，守卫点完 rail
+ * 只等了 1500ms，那一刻汇总带还没渲染，测的是一个「还没长出来」的页面。
+ *
+ * <p>判据用「页面几何签名连续两次相同」：签名取 `.mcp-stage-body` 的
+ * `scrollHeight + 后代元素数`。它同时反映「长高了」和「多/少了节点」，
+ * 比单纯等时间靠谱，也比等某个选择器出现更通用（有些页面本来就没有该元素）。
+ */
+async function waitForStable(send, waitFn, timeoutMs = 8000) {
+  const signal = `(() => {
+    const root = document.querySelector('.mcp-stage-body') || document.body;
+    if (!root) return null;
+    return root.scrollHeight + ':' + root.querySelectorAll('*').length;
+  })()`;
+  let previous = null;
+  let stableTicks = 0;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const probe = await send('Runtime.evaluate', { expression: signal, returnByValue: true });
+    const value = probe.result?.result?.value;
+    if (value !== null && value === previous) {
+      stableTicks += 1;
+      if (stableTicks >= 2) return true;
+    } else {
+      stableTicks = 0;
+      previous = value;
+    }
+    await waitFn(200);
+  }
+  return false;
+}
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function connect() {
@@ -264,13 +299,15 @@ for (const profile of PROFILES) {
     await wait(1500);
     await send('Runtime.evaluate', { expression: `localStorage.setItem('quote-hub-admin-auth', ${JSON.stringify(AUTH)})` });
     await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${hash}` });
-    await wait(3500);
+    await wait(600);
+    await waitForStable(send, wait);
     // 需要先进某个工作台再测：点 rail 后等它渲染完（否则测的还是默认那个）
     if (railIndex !== undefined) {
       await send('Runtime.evaluate', {
         expression: `document.querySelectorAll('.mcp-rail-item')[${railIndex}]?.click()`,
       });
-      await wait(1500);
+      await wait(300);
+      await waitForStable(send, wait);
     }
 
     const probe = await send('Runtime.evaluate', { expression: PROBE, returnByValue: true });
@@ -297,7 +334,13 @@ for (const profile of PROFILES) {
     // 但条目本身仍必须是具体类名，不接受通配。
     const unknown = scrollers.filter((raw) => {
       const head = raw.split(' ')[0];
-      return ![...KNOWN_SCROLLERS].some((entry) => head.includes(entry.split('.').slice(1).join('.')));
+      // 取「点之后的类名片段」；条目本身就是裸类名时直接用整条。
+      // **不许出现空片段**：空串会让 includes('') 恒真，把白名单变成「全部放行」——
+      // 2026-11-18 我把条目从 div.mcp-xxx 改成裸类名后正是这么把断言弄成假绿的。
+      return ![...KNOWN_SCROLLERS].some((entry) => {
+        const fragment = entry.includes('.') ? entry.split('.').slice(1).join('.') : entry;
+        return fragment.length > 0 && head.includes(fragment);
+      });
     });
     record(
       `${tag} 无「需要内部横滚」的容器`,
