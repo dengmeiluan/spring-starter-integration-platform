@@ -2,6 +2,8 @@ package io.github.dengmeiluan.infra.scanner;
 
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceStructureSnapshot;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceStructureSnapshotMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,8 +20,11 @@ import java.util.List;
  * JSON codec（序列化列/索引明细）。collect 批量缓冲，flush 一次性提交。
  * 仅当扫描器已构造结构明细（指纹非空）时才落库，未采字段的产品不写。
  */
+
 @Component
 public class InfrastructureStructureSnapshotPersister implements StructureSnapshotSink {
+
+    private static final Logger log = LoggerFactory.getLogger(InfrastructureStructureSnapshotPersister.class);
 
     /**
      * 增量刷盘阈值（2.0.7 内存防护）：collect 原为「攒完整个扫描再 flush」——
@@ -87,6 +92,26 @@ public class InfrastructureStructureSnapshotPersister implements StructureSnapsh
                 snapshotMapper.upsertBatch(batch);
             } catch (org.springframework.dao.DataAccessResourceFailureException transientFailure) {
                 snapshotMapper.upsertBatch(batch);
+            } catch (org.springframework.dao.QueryTimeoutException timeout) {
+                /*
+                 * 2026-11-18：生产日志实测每天 2,159 次 statement timeout，其中最多的一类就是
+                 * 这条结构快照批量 upsert（254 次/日）。此前只对「连接级故障」重试一次，
+                 * 而 SQLState 57014（statement timeout）在 Spring 里映射为 QueryTimeoutException，
+                 * 不被上面那个 catch 捕获 → 一条语句超时就让**整轮扫描中断**，
+                 * 于是投影表长期不完整、页面数据陈旧。
+                 *
+                 * 这里的处置不是把它吞掉，而是**对半拆批再试**：批越大单语句越接近阈值，
+                 * 拆开通常就能落库（每行数据本身很小，是条数与 jsonb 转换把时间堆上去的）。
+                 * 拆到单行仍超时则照常抛出——那是真的连一行都写不进去，需要人介入。
+                 */
+                int half = batch.size() / 2;
+                if (half == 0) {
+                    throw timeout;
+                }
+                log.warn("[Infrastructure] 结构快照批量 upsert 超时，拆批重试：{} 行 → {} + {} 行",
+                        batch.size(), half, batch.size() - half);
+                snapshotMapper.upsertBatch(new ArrayList<>(batch.subList(0, half)));
+                snapshotMapper.upsertBatch(new ArrayList<>(batch.subList(half, batch.size())));
             }
         } finally {
             buffer.clear();

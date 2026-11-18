@@ -63,6 +63,40 @@ public final class StructureSnapshotTests {
         }
 
         @Test
+        void flushSplitsBatchAndRetriesWhenStatementTimesOut() {
+            // 2026-11-18 线上回归锁：生产每天 2,159 次 statement timeout，其中最多的一类就是
+            // 这条结构快照批量 upsert（254 次/日）。SQLState 57014 在 Spring 里映射为
+            // QueryTimeoutException，此前只 catch 连接级故障 → 一条语句超时就让整轮扫描中断，
+            // 投影表长期不完整、页面数据陈旧。现在应「对半拆批重试」，把能写的行写进去。
+            InfrastructureResourceStructureSnapshotMapper mapper = mock(
+                    InfrastructureResourceStructureSnapshotMapper.class);
+            List<Integer> batchSizes = new ArrayList<>();
+            java.util.concurrent.atomic.AtomicBoolean firstAttempt =
+                    new java.util.concurrent.atomic.AtomicBoolean(true);
+            when(mapper.upsertBatch(anyList())).thenAnswer(invocation -> {
+                List<InfrastructureResourceStructureSnapshot> rows = invocation.getArgument(0);
+                if (firstAttempt.getAndSet(false)) {
+                    throw new org.springframework.dao.QueryTimeoutException("statement timeout");
+                }
+                batchSizes.add(rows.size());
+                return rows.size();
+            });
+            InfrastructureCatalogRuntime runtime = mock(InfrastructureCatalogRuntime.class);
+            when(runtime.origin()).thenReturn(InfrastructureCatalogOrigin.E2E);
+            InfrastructureStructureSnapshotPersister persister =
+                    new InfrastructureStructureSnapshotPersister(runtime, mapper, new ObjectMapper());
+
+            persister.collect(source("uat"), "key-1", fingerprint(), Instant.parse("2026-08-03T10:00:00Z"));
+            persister.collect(source("uat"), "key-2", fingerprint(), Instant.parse("2026-08-03T10:00:00Z"));
+            persister.flush();
+
+            // 首次超时后应拆成 1+1 两次写入——既不整批丢弃，也不让异常冒泡中断整轮扫描
+            assertEquals(2, batchSizes.size(), "超时后应拆批重试，写入次数应为 2");
+            assertEquals(1, batchSizes.get(0));
+            assertEquals(1, batchSizes.get(1));
+        }
+
+        @Test
         void flushPersistsCollectedSnapshotsWithSerializedJsonAndOrigin() {
             InfrastructureResourceStructureSnapshotMapper mapper = mock(
                     InfrastructureResourceStructureSnapshotMapper.class);
