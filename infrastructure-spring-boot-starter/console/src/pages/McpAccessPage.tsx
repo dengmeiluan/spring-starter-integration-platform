@@ -2185,6 +2185,15 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             ) : null}
           </div>
           <pre className="mcp-code-block">{clientConfig}</pre>
+          {onboardingSecret ? (
+            // 从一次性明文弹层「去客户端接入」过来时，这一段与「下载配置」写出的文件里
+            // **是真 key**，而页面上原来只写「已带入完整明文」——不够：用户很容易把它贴进
+            // 工单或群聊。这里必须明说。
+            <p className="mcp-note mcp-note-tight">
+              ⚠ 这一段（以及「下载配置」写出的文件）里是<b>刚生成的完整明文</b>，不要贴进共享文档、工单或群聊；
+              贴进客户端后建议关掉页面——明文只在签发 / 轮换时给一次，怀疑泄露就轮换。
+            </p>
+          ) : null}
           <div className="mcp-detail-line">
             <span className="mcp-detail-label">工具面</span>
             <div className="mcp-segmented" role="group" aria-label="工具面">
