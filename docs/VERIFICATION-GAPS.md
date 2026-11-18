@@ -22,7 +22,7 @@
 | 项 | 为什么没验 | 间接证据 |
 |---|---|---|
 | **portal 浮层的实际位置**（导出 CSV 下拉、Select 弹层） | headless + CDP 视口仿真下，程序化测量读到 `left = -10×视口宽`、尺寸 `0×0`，而截图里菜单根本没打开（§10.18） | 浮层由 antd 负责定位；**要判"跑出屏幕"必须用真实浏览器人工看** |
-| **「下载配置」是否真的落盘** | `downloadText` 用离屏 `<a download>` 点击，DOM 里查不到；headless 默认不落盘 | 逻辑与导出 CSV 共用同一套 anchor 写法；导出 CSV 在真机上人验过能落盘 |
+| **「下载配置」的文件是否真的落到用户磁盘** | 沙箱不允许 Chrome 往工作区写文件，headless 也默认丢弃下载 | **触发与内容都验过**：CDP `Browser.downloadWillBegin` 证明按钮真的发起了下载；拦截 `URL.createObjectURL` 拿到 219 字符的**合法 JSON**（顶层 `mcpServers`，`Authorization` 是占位符 `<YOUR_MCP_TOKEN>` 而不是明文）。只剩「文件落盘」这一步没在自动化里看到 |
 | **剪贴板写入是否成功** | headless 下 `navigator.clipboard` 行为不稳定，有时成功有时被拒 | 两条路径都验到过：成功时静默 + toast；被拒时弹"手动复制"兜底（含全选与复制诊断） |
 
 ## 三、预览站模拟不了的东西

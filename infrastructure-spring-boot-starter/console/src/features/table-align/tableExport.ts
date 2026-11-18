@@ -37,8 +37,14 @@ export function downloadText(filename: string, content: string, mime: string, op
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  // 离屏 anchor 也要插进文档再点：部分浏览器对「不在文档里」的 anchor 会忽略 click。
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  // **撤销要延后**：紧挨着 click() 立刻 revoke 会把还没开始的下载掐掉
+  // （浏览器在这中间还要解析 blob 并起下载任务）。这是 downloadText 的标准写法。
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 export function downloadXlsx(filename: string, sheets: { name: string; head: string[]; rows: unknown[][] }[]): void {
