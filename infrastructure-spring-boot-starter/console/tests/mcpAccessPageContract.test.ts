@@ -475,6 +475,18 @@ test('留档按 key 汇总：服务端算、前端只渲染、口径写明窗口
   assert.match(page, /void loadCalls\(row\.keyId \?\? undefined\)/, '汇总项没有下钻到该 key 的留档');
 });
 
+test('「运行体检」必须做判定，不能只把两个响应打印出来就报通过', () => {
+  // 实测缺陷：原来它只是 JSON.stringify(overview + keys) 然后无条件提示「体检通过」——
+  // 零可用 key（所有请求 401）也照样「通过」。体检不体检，比没有体检更危险。
+  assert.match(page, /import \{ runMcpDoctor, type DoctorInput, type DoctorReport \} from '\.\/mcpDoctor'/, '页面没有接判定模块');
+  assert.match(page, /const report = runMcpDoctor\(input\)/, '体检没有调用判定函数');
+  assert.match(page, /report\.verdict === 'fail'/, '体检没有按结论分流提示');
+  // 结果必须显示出来（逐条「结论 + 建议」），不能只弹一条 toast
+  assert.match(page, /className={`mcp-verdict is-\$\{doctorReport\.verdict\}`}/, '体检结果没有渲染成列表');
+  assert.match(page, /check\.action \?/, '体检列表没有渲染「下一步做什么」');
+  // 判定规则本身在独立模块里有 8 条单测（tests/mcpDoctor.test.ts）
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

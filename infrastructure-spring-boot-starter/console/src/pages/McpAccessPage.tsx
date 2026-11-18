@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import { CopyOutlined, DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import type { InputRef } from 'antd';
+import { runMcpDoctor, type DoctorInput, type DoctorReport } from './mcpDoctor';
 import {
   exportMcpCallsCsv,
   getMcpOverview,
@@ -470,7 +471,9 @@ export default function McpAccessPage() {
 
   // ── 体检 ────────────────────────────────────────────────────────────────
   const [doctorRunning, setDoctorRunning] = useState(false);
-  const [doctorReport, setDoctorReport] = useState<string | null>(null);
+  const [doctorReport, setDoctorReport] = useState<DoctorReport | null>(null);
+  /** 体检结果区块：出结果后滚到可见（606 宿主高度下它落在按钮下方，不滚就看不见）。 */
+  const doctorRef = useRef<HTMLDivElement | null>(null);
 
   // ─────────────────────────── 数据加载 ───────────────────────────────────
 
@@ -1150,33 +1153,50 @@ export default function McpAccessPage() {
       setLimits(envelope.limits);
       setAvailableTools(envelope.availableTools);
       setAuditRetentionDays(envelope.auditRetentionDays);
-      setDoctorReport(JSON.stringify({
-        checkedAt: new Date().toISOString(),
-        elapsedMs: Date.now() - startedAt,
+      // 体检要做判定，不是把两个响应打印出来。判定规则的唯一出处：pages/mcpDoctor.ts
+      const issueRow = nextOverview.permissionMatrix?.find((row) => row.key === 'issue');
+      const input: DoctorInput = {
+        enabled: Boolean(nextOverview.enabled),
         endpoint: nextOverview.endpoint,
-        transport: nextOverview.transport,
-        protocolVersion: nextOverview.protocolVersion,
-        serverName: nextOverview.serverName,
-        serverVersion: nextOverview.serverVersion,
-        enabled: nextOverview.enabled,
-        tools: nextOverview.tools.length,
-        actions: nextOverview.tools.reduce((sum, tool) => sum + tool.actionPolicy.length, 0),
-        keys: envelope.keys.length,
+        toolCount: nextOverview.tools.length,
+        actionCount: nextOverview.tools.reduce((sum, tool) => sum + tool.actionPolicy.length, 0),
+        keys: envelope.keys,
+        canIssue: issueRow ? issueRow.granted : undefined,
         productionWrite: nextOverview.productionWrite,
-      }, null, 2));
-      messageApi.success('体检通过：端点可发现、凭证可读');
+        auditRetentionDays: envelope.auditRetentionDays,
+      };
+      const report = runMcpDoctor(input);
+      setDoctorReport(report);
+      if (report.verdict === 'fail') {
+        messageApi.error(report.summary);
+      } else {
+        messageApi.success(report.summary);
+      }
     } catch (error) {
-      setDoctorReport(JSON.stringify({
-        checkedAt: new Date().toISOString(),
-        elapsedMs: Date.now() - startedAt,
-        failed: true,
-        message: errorText(error, '体检失败'),
-      }, null, 2));
-      messageApi.error(errorText(error, '体检失败'));
+      // 接口本身失败也是一种体检结论：环境连不上，谈不上「通过」
+      const message = errorText(error, '体检失败');
+      setDoctorReport({
+        verdict: 'fail',
+        summary: message,
+        checks: [{ key: 'request', label: '体检请求', level: 'fail', detail: message }],
+      });
+      messageApi.error(message);
     } finally {
       setDoctorRunning(false);
     }
   }, [messageApi]);
+
+  /**
+   * 体检结果滚到可见。
+   *
+   * <p>必须用 effect 而不是 setState 之后立刻 rAF：那一帧 DOM 还没提交，
+   * `doctorRef.current` 仍是 null（实测 top=649 > 视口 606，等于没滚）。
+   */
+  useEffect(() => {
+    if (doctorReport) {
+      doctorRef.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [doctorReport]);
 
   // ─────────────────────────── 键盘切换 ───────────────────────────────────
 
@@ -1379,10 +1399,36 @@ export default function McpAccessPage() {
               <Button size="small" loading={doctorRunning} onClick={() => void runDoctor()}>
                 运行体检
               </Button>
-              <Button size="small" disabled={!doctorReport} onClick={() => doctorReport && void copyText(doctorReport, '体检报告')}>
+              <Button
+                size="small"
+                disabled={!doctorReport}
+                onClick={() => doctorReport && void copyText(
+                  [
+                    `体检结论：${doctorReport.summary}`,
+                    ...doctorReport.checks.map((check) => `${check.level === 'ok' ? '✓' : check.level === 'warn' ? '!' : '✗'} ${check.label}：${check.detail}${check.action ? ` → ${check.action}` : ''}`),
+                  ].join('\n'),
+                  '体检报告',
+                )}
+              >
                 复制报告
               </Button>
             </div>
+            {/* 体检结果必须显示出来，而不是只弹一条 toast：
+                用户要能逐条看到「哪一项不合格、下一步做什么」。 */}
+            {doctorReport ? (
+              <div className={`mcp-verdict is-${doctorReport.verdict}`} role="status" ref={doctorRef}>
+                <p className="mcp-verdict-summary">{doctorReport.summary}</p>
+                <ul className="mcp-verdict-list">
+                  {doctorReport.checks.map((check) => (
+                    <li key={check.key} className={`mcp-verdict-item is-${check.level}`}>
+                      <span className="mcp-verdict-label">{check.label}</span>
+                      <span className="mcp-verdict-detail">{check.detail}</span>
+                      {check.action ? <span className="mcp-verdict-action">→ {check.action}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </aside>
         </div>
 
