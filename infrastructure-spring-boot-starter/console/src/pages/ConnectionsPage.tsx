@@ -944,7 +944,7 @@ export default function ConnectionsPage() {
       }
       setLoading(false);
     }
-  }, [applyList, goPage, load, messageApi, secretActions]);
+  }, [applyList, clearSecretActionKey, goPage, load, messageApi, secretActions]);
 
   useEffect(() => {
     if (
@@ -1340,7 +1340,7 @@ export default function ConnectionsPage() {
     setSelected(record);
     setDrawerOpen(true);
     void loadVerificationHistory(record.connectionId);
-  }, [loadVerificationHistory, secretActions]);
+  }, [clearSecretActionKey, loadVerificationHistory, secretActions]);
 
   // Plan2-D1 tab 退休：行内诊断的下一跳即打开抽屉（诊断内容收进「验证历史」折叠区）。
   const openDiagnostics = useCallback((record: InfrastructureConnectionVO) => {
@@ -1353,7 +1353,7 @@ export default function ConnectionsPage() {
     clearVerificationHistory();
     setDrawerOpen(false);
     setSelected(null);
-  }, [clearVerificationHistory, secretActions]);
+  }, [clearSecretActionKey, clearVerificationHistory, secretActions]);
 
 
   // D2：断连恢复对齐——重连成功且本地任务非终态时，一次性发 JOB_STATUS 对齐真实状态。
@@ -1683,7 +1683,7 @@ export default function ConnectionsPage() {
     setDrawerOpen(false);
     setSelected(null);
   }, []);
-  const clearSecretActionKeyForJob = useCallback(() => clearSecretActionKey(), []);
+  const clearSecretActionKeyForJob = useCallback(() => clearSecretActionKey(), [clearSecretActionKey]);
   const refreshSecretListForJob = useCallback(() => secretActions.invalidateForReload(), [secretActions]);
   const setPreflightOpenForJob = useCallback((open: boolean) => setPreflightOpen(open), []);
   const longJobSink = useMemo<LongJobSink>(() => ({
@@ -2057,6 +2057,7 @@ export default function ConnectionsPage() {
       setExporting(false);
     }
   }, [
+    disposeExportSecrets,
     includeCredentials,
     deduplicationMode,
     messageApi,
