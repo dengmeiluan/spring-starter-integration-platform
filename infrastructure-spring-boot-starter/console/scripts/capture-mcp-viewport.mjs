@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 /**
- * MCP 面窄档（390×844）**走查取证**：五个工作台各一张图 + 一份文字摘要。
+ * MCP 面**走查取证**：五个工作台各一张图 + 一份文字摘要（默认 390×844，可用 `--width/--height` 换档）。
+ *
+ * <p>为什么参数化：同一条取证链在 768 / 1280 上一样有用（平板与笔记本的观感问题各不相同），
+ * 而把它写死成 390 意味着换个档位就得复制一份脚本。**一份脚本 + 一个参数**，比两份脚本好维护。
  *
  * <p>为什么是脚本而不是「我看过了」：截图不能入库（`.gitignore` 拦图片），
  * 口头结论又会过期。把「怎么看」固化成脚本，任何人随时能重新生成同一份证据。
@@ -15,7 +18,7 @@
  * </ul>
  *
  * <p>前置：预览站已起（`npm run preview`），或用 `--start-preview` 让它自己起。
- * 用法：`node scripts/capture-mcp-390.mjs [--start-preview]`
+ * 用法：`node scripts/capture-mcp-viewport.mjs [--width 390] [--height 844] [--start-preview]`
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -26,7 +29,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const CDP_PORT = Number(process.env.CDP_PORT || 9475);
 const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
 const START_PREVIEW = process.argv.includes('--start-preview');
-const OUT_DIR = 'D:/idea_project/spring-starter-integration-platform/.design-review/mcp-390';
+const argOf = (name, fallback) => {
+  const index = process.argv.indexOf('--' + name);
+  if (index < 0) return fallback;
+  const next = process.argv[index + 1];
+  return next === undefined || next.startsWith('--') ? fallback : Number(next);
+};
+const WIDTH = argOf('width', 390);
+const HEIGHT = argOf('height', 844);
+const TIER = WIDTH + 'x' + HEIGHT;
+const OUT_DIR = 'D:/idea_project/spring-starter-integration-platform/.design-review/mcp-' + TIER;
 const TABS = ['01-overview', '02-tools', '03-clients', '04-keys', '05-audit'];
 
 const CANDIDATES = [
@@ -99,11 +111,11 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'design-review' }, version: 0 }));`,
   });
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `http://127.0.0.1:${PREVIEW_PORT}/index.html#/mcp` });
   await sleep(5200);
 
-  const lines = ['# MCP 面 390×844 走查摘要（由 scripts/capture-mcp-390.mjs 生成）', ''];
+  const lines = ['# MCP 面 ' + TIER + ' 走查摘要（由 scripts/capture-mcp-viewport.mjs 生成）', ''];
   for (let index = 0; index < TABS.length; index += 1) {
     await evaluate(`document.querySelectorAll('.mcp-rail-item')[${index}]?.click()`);
     await sleep(1600);

@@ -384,7 +384,8 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 768×1024 / 390×844）× 十个路由（六个页面，MCP 面拆到五个工作台）× 五项断言逐档检查，
 任一处「内容比容器宽且没人负责滚」即红。下面的表说明**每一档发生什么**，不重复条数。
 
-窄档的**实拍证据可随时重新生成**：`node scripts/capture-mcp-390.mjs`（五个工作台各一张 390×844
+窄档的**实拍证据可随时重新生成**：`npm run capture:mcp-viewport`（默认 390×844；
+`-- --width 768 --height 1024` 换档。五个工作台各一张
 实拍 + `digest.txt` 摘要，产物落在 `.design-review/mcp-390/`，不入库）。截图不能入库，
 所以固化的不是图，而是「怎么看」。
 
