@@ -70,6 +70,7 @@ localStorage.setItem('quote-hub-admin-auth',
 | 真实几何（读数带高度、行高、读数行数、无横滚） | `npm run design-review` → `.design-review/manifest.json` |
 | 演示数据的时间口径（`MIN/HOUR/DAY` 是**分钟**；禁止 `NOW_MS ± N * DAY` 毫秒算术；近 7 天日键必须真的分布在多天） | `tests/appCrossCuttingContracts.test.ts` |
 | 可达性（host 1440×606 与 mobile 390×844 下，每页都不许出现「超出视口且无滚动祖先」的内容） | `npm run verify:host-height` |
+| 源码文本断言前先剥注释（`tests/helpers/sourceText.ts` 的 `stripComments`；不剥会把「解释为什么改掉它」的注释当成违规，也可能被注释喂成假绿） | `tests/sourceTextHelper.test.ts` |
 
 **演示数据的时间纪律**（2026-11-18 实际缺陷）：MCP 那批 mock 曾把分钟常量当毫秒减，
 于是「12 天前」等于 17 秒前、`dailyCounts` 的七个日键塌成同一天互相覆盖——

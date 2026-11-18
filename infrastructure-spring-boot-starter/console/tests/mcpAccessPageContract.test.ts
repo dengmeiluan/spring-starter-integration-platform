@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { stripComments } from './helpers/sourceText.ts';
+
 /**
  * MCP 接入控制台（五工作台）的机器守卫。
  *
@@ -23,7 +25,15 @@ import test from 'node:test';
  * 这是既有风格：读 .tsx 文本断言结构契约。
  */
 
-const page = readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+/**
+ * 页面源码**已剥注释**：本文件的守卫全是「读源码文本做断言」，而本仓的注释文化是
+ * 「把为什么推翻旧做法写清楚」——同一段文字会同时出现在代码（该出现）与解释它的注释
+ * （不该算数）里。2026-11-18 两天内因此误判三次（role="button" / 配置路径 / P3 字样），
+ * 所以统一在入口剥一次，而不是每个断言各写一遍 `filter(...)`。
+ */
+const page = stripComments(
+  readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
+);
 const api = readFileSync(new URL('../src/api/mcp.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const app = readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -67,10 +77,7 @@ test('排障段用真实端点，不许举例写死别的宿主路径', () => {
   // 实测缺陷：排障①原写「宿主 context-path 为 /quotehub 时完整地址是 /quotehub/mcp」，
   // 而 quotehub 实际是 /quotehub/infra-mcp —— 排障段写错地址是代价最大的错。
   // 判据要剥掉注释：解释「曾经写错什么」的注释不该被当成违规（守卫咬错人是另一种 bug）。
-  const code = page.split('\n')
-    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
-    .join('\n');
-  assert.doesNotMatch(code, /完整地址是\s*\/quotehub\/mcp/, '排障段仍在举例写死 /quotehub/mcp');
+  assert.doesNotMatch(page, /完整地址是\s*\/quotehub\/mcp/, '排障段仍在举例写死 /quotehub/mcp');
   assert.match(page, /body: \(endpoint\) =>/, '排障段没有接收真实端点参数');
   assert.match(page, /\{item\.body\(endpointUrl\)\}/, '排障段渲染时没有传入当前端点');
 });
@@ -201,12 +208,9 @@ test('密钥卡片不许把卡片本身做成 button 再嵌套 7 个按钮', () 
   // 正确做法：卡片是普通容器（保留鼠标点击），**名称**是唯一的选择按钮（带 aria-pressed）。
   // 判据要剥掉注释：解释「为什么不再是 role=button」的注释里就写着这四个字，
   // 不剥会把解释本身当成违规（守卫咬错人是另一种 bug）。
-  const code = page.split('\n')
-    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
-    .join('\n');
-  const cardStart = code.indexOf('className={`mcp-key-card');
+  const cardStart = page.indexOf('className={`mcp-key-card');
   assert.ok(cardStart > 0, '找不到密钥卡片');
-  const cardSlice = code.slice(cardStart, cardStart + 700);
+  const cardSlice = page.slice(cardStart, cardStart + 700);
   assert.doesNotMatch(cardSlice, /role="button"/, '密钥卡片仍是 role=button（内部按钮会失去语义）');
   assert.doesNotMatch(cardSlice, /tabIndex=\{0\}/, '密钥卡片仍可 Tab 聚焦（与内部按钮抢焦点）');
   assert.match(page, /className="mcp-key-name-button"[\s\S]{0,160}?aria-pressed=/, '名称不是带 aria-pressed 的选择按钮');
@@ -216,19 +220,16 @@ test('审计行不许做成可聚焦行（table 模式下展开要有显式按�
   // 实测（2026-11-18）：行是 role="row" + tabIndex=0 + Enter/Space 展开，行内还有
   // requestId 复制按钮。role="table" 的 row 不该可聚焦（那是 grid 模式），
   // 且「可聚焦行 + 行内按钮」与密钥卡片同一个坑。
-  const code = page.split('\n')
-    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
-    .join('\n');
-  const rowStart = code.indexOf('mcp-audit-grid mcp-audit-row');
+  const rowStart = page.indexOf('mcp-audit-grid mcp-audit-row');
   assert.ok(rowStart > 0, '找不到审计行');
-  const rowSlice = code.slice(rowStart, rowStart + 500);
+  const rowSlice = page.slice(rowStart, rowStart + 500);
   assert.doesNotMatch(rowSlice, /tabIndex=\{0\}/, '审计行仍可 Tab 聚焦（与行内按钮抢焦点）');
   assert.doesNotMatch(rowSlice, /onKeyDown=/, '审计行仍自己处理 Enter/Space（应交给展开按钮）');
   // 展开必须由显式按钮承担，并被读屏识别
-  assert.match(code, /className=\{`mcp-audit-expander/, '缺行首展开按钮');
-  assert.match(code, /aria-expanded=\{expanded\}/, '展开按钮没有 aria-expanded');
-  assert.match(code, /aria-controls=\{`mcp-call-detail-\$\{index\}`\}/, '展开按钮没有指向详情区的 aria-controls');
-  assert.match(code, /id=\{`mcp-call-detail-\$\{index\}`\}/, '详情区没有对应 id');
+  assert.match(page, /className=\{`mcp-audit-expander/, '缺行首展开按钮');
+  assert.match(page, /aria-expanded=\{expanded\}/, '展开按钮没有 aria-expanded');
+  assert.match(page, /aria-controls=\{`mcp-call-detail-\$\{index\}`\}/, '展开按钮没有指向详情区的 aria-controls');
+  assert.match(page, /id=\{`mcp-call-detail-\$\{index\}`\}/, '详情区没有对应 id');
 });
 
 test('签发表单要说清「还差哪一条」，而不是只把按钮置灰', () => {
@@ -248,12 +249,9 @@ test('客户端家数三处必须同一口径（边界说明卡不算客户端�
   // 实测（2026-11-18）：信号链写 16 家，左轨角标与矩阵表头写 17 ——
   // 因为 CLIENTS 里混着「MCP Server 不是客户端」那张卡。同一屏两个家数，读者只能猜。
   assert.match(page, /const CLIENT_COUNT = CLIENTS\.filter\(\(client\) => client\.snippet !== 'none'\)\.length/, '没有统一口径常量');
-  const code = page.split('\n')
-    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
-    .join('\n');
-  assert.doesNotMatch(code, /CLIENTS\.length/, '仍有地方直接读 CLIENTS.length（会把边界卡算进家数）');
-  assert.match(code, /`\$\{CLIENT_COUNT\} 家可选`/, '信号链没有读统一定义');
-  assert.match(code, /`\$\{CLIENT_COUNT\} 家`/, '左轨角标没有读统一定义');
+  assert.doesNotMatch(page, /CLIENTS\.length/, '仍有地方直接读 CLIENTS.length（会把边界卡算进家数）');
+  assert.match(page, /`\$\{CLIENT_COUNT\} 家可选`/, '信号链没有读统一定义');
+  assert.match(page, /`\$\{CLIENT_COUNT\} 家`/, '左轨角标没有读统一定义');
 });
 
 test('工具细粒度视图的选中态必须只亮被点的那一行', () => {
@@ -304,12 +302,9 @@ test('客户端接入：片段必须排在元数据之前，且完整面不再�
   // `pre` 从 589 才开始（只露 7px）——这一页的核心产出根本看不见。
   // 判据必须剥注释、且用 JSX 锚点而不是裸词：解释「片段必须排在配置路径之前」的
   // 注释里就写着「配置路径」，不剥会把解释本身当成违规（第二次踩这个坑了）。
-  const code = page.split('\n')
-    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
-    .join('\n');
-  const sectionStart = code.indexOf('aria-label="客户端详情"');
+  const sectionStart = page.indexOf('aria-label="客户端详情"');
   assert.ok(sectionStart > 0, '找不到客户端详情区块');
-  const section = code.slice(sectionStart, sectionStart + 3000);
+  const section = page.slice(sectionStart, sectionStart + 3000);
   const preIdx = section.indexOf('mcp-code-block');
   const pathIdx = section.indexOf('mcp-detail-label">配置路径');
   const toggleIdx = section.indexOf('aria-label="工具面"');
@@ -317,9 +312,9 @@ test('客户端接入：片段必须排在元数据之前，且完整面不再�
   assert.ok(preIdx < pathIdx, '片段排在了「配置路径」之后（宿主高度下看不见）');
   assert.ok(preIdx < toggleIdx, '片段排在了「工具面」切换之后（宿主高度下看不见）');
   // 过期的承诺必须删掉：资源与提示词早已上线
-  assert.doesNotMatch(code, /P3 补齐后可见/, '仍有「P3 补齐后可见」的过期承诺');
-  assert.match(code, /overview\?\.summary\.resources \?\? 0/, '完整面没有如实报资源数');
-  assert.match(code, /overview\?\.summary\.prompts \?\? 0/, '完整面没有如实报 prompts 数');
+  assert.doesNotMatch(page, /P3 补齐后可见/, '仍有「P3 补齐后可见」的过期承诺');
+  assert.match(page, /overview\?\.summary\.resources \?\? 0/, '完整面没有如实报资源数');
+  assert.match(page, /overview\?\.summary\.prompts \?\? 0/, '完整面没有如实报 prompts 数');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
