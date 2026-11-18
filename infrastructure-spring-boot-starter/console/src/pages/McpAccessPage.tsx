@@ -580,9 +580,12 @@ export default function McpAccessPage() {
       void loadCalls(selectedKeyId ?? undefined);
     }, 300);
     return () => window.clearTimeout(timer);
-    // selectedKeyId 由下钻/下拉各自触发加载，这里只跟筛选三件套
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callKeyword, callWindow, callStatus, callMinMs]);
+    // 2026-11-18 实测：**必须**把 selectedKeyId 算进来。之前只跟筛选三件套，
+    // 首次挂载时 selectedKeyId 还是 null（keys 尚未回到），这次重拉就用「全部 key」
+    // 覆盖了随后按选中 key 取回的数据——下拉显示 cursor-readonly、表格却是全部 key 的行，
+    // 而两者都「看起来正常」。是「复制摘要」把筛选写成 key=cursor-readonly、
+    // 表格却列出两个 key 才暴露出来。
+  }, [callKeyword, callWindow, callStatus, callMinMs, selectedKeyId]);
 
   /**
    * 加载更早的留档（服务端 offset）。
@@ -693,8 +696,8 @@ export default function McpAccessPage() {
     void loadKeys();
     // 留档预取一次：信号链的「留档」节点是页面抬头的事实之一，等用户点开 05
     // 才去读会让它长期停在「读取中」，也让「首次调用有留档」这一步永远算不出来。
-    void loadCalls();
-  }, [canView, loadOverview, loadKeys, loadCalls]);
+    void loadCalls(selectedKeyId ?? undefined);
+  }, [canView, loadOverview, loadKeys, loadCalls, selectedKeyId]);
 
   // 审计面按需拉：进入 05 或 Inspector 的「调用」时才发一次请求。
   useEffect(() => {
@@ -702,18 +705,20 @@ export default function McpAccessPage() {
       return;
     }
     if (activeTab === 'audit' || (activeTab === 'keys' && inspectorTab === 'calls')) {
-      void loadCalls();
+      // 必须带作用域：裸调用会拉「全部 key」，而下拉框显示的是某一把——
+      // 「下拉 cursor-readonly、表格却是全部 key」两者都看起来正常，不会报错。
+      void loadCalls(selectedKeyId ?? undefined);
     }
-  }, [canView, activeTab, inspectorTab, loadCalls]);
+  }, [canView, activeTab, inspectorTab, loadCalls, selectedKeyId]);
 
   // 实时开关：10s 轮询。放在 effect 里而不是组件体，避免每次渲染重建定时器。
   useEffect(() => {
     if (!liveEnabled || activeTab !== 'audit' || !canView) {
       return;
     }
-    const timer = window.setInterval(() => void loadCalls(), 10_000);
+    const timer = window.setInterval(() => void loadCalls(selectedKeyId ?? undefined), 10_000);
     return () => window.clearInterval(timer);
-  }, [liveEnabled, activeTab, canView, loadCalls]);
+  }, [liveEnabled, activeTab, canView, loadCalls, selectedKeyId]);
 
   // ─────────────────────────── 复制 / 下载 ─────────────────────────────────
 
@@ -2551,7 +2556,7 @@ export default function McpAccessPage() {
               {caller?.canManageAll ? '（可见全部）' : '（仅本人）'}
             </div>
             <div className="mcp-actions-row mcp-actions-end">
-              <Button size="small" icon={<ReloadOutlined />} onClick={() => { void loadKeys(); void loadCalls(); }}>刷新</Button>
+              <Button size="small" icon={<ReloadOutlined />} onClick={() => { void loadKeys(); void loadCalls(selectedKeyId ?? undefined); }}>刷新</Button>
               {canIssue ? (
                 formOpen
                   ? <Button size="small" onClick={() => setFormOpen(false)}>收起表单</Button>
@@ -2663,6 +2668,66 @@ export default function McpAccessPage() {
     ? (callSort.dir === 'asc' ? 'ascending' as const : 'descending' as const)
     : 'none' as const);
   const sortMark = (by: 'at' | 'ms') => (callSort.by === by ? (callSort.dir === 'asc' ? ' ↑' : ' ↓') : '');
+
+  /**
+   * 把当前筛选的读数与汇总压成一段 Markdown，直接贴进 IM/工单。
+   *
+   * <p>为什么值得做：运维排查完要把结论发给别人，「截图 + 口述」是最常见的做法，
+   * 而截图里的数字脱离了筛选条件就没法复核。摘要把**筛选条件与口径**一起带走——
+   * 别人看到「命中 3 条」时也知道这是哪个范围下的 3 条。
+   */
+  const copyAuditDigest = useCallback(async () => {
+    const failedCount = filteredCalls.filter((call) => !call.ok).length;
+    const rate = filteredCalls.length
+      ? Math.round(((filteredCalls.length - failedCount) / filteredCalls.length) * 100)
+      : null;
+    const slowest = filteredCalls.reduce((max, call) => Math.max(max, call.ms ?? 0), 0);
+    const avg = filteredCalls.length
+      ? Math.round(filteredCalls.reduce((sum, call) => sum + (call.ms ?? 0), 0) / filteredCalls.length)
+      : 0;
+    const conditions = [
+      selectedKeyId ? `key=${keys.find((key) => key.id === selectedKeyId)?.name ?? selectedKeyId}` : '全部 key',
+      callWindow === 'all' ? '全部时间' : `近 ${callWindow}`,
+      callStatus === 'all' ? '全部状态' : (callStatus === 'ok' ? '成功' : '失败'),
+      callMinMs > 0 ? `≥${callMinMs}ms` : '全部耗时',
+      callKeyword.trim() ? `关键字「${callKeyword.trim()}」` : '',
+    ].filter(Boolean).join(' · ');
+
+    const table = (title: string, rows: Array<{ name: string; count: number; failed: number; avgMs: number; maxMs: number }>) => [
+      `**${title}**`,
+      '| 名称 | 次数 | 失败 | 均 (ms) | 峰 (ms) |',
+      '| --- | --- | --- | --- | --- |',
+      ...rows.map((row) => `| ${row.name} | ${row.count} | ${row.failed} | ${row.avgMs} | ${row.maxMs} |`),
+    ].join('\n');
+
+    const parts = [
+      '### MCP 调用留档摘要',
+      '',
+      `- 筛选：${conditions}`,
+      `- 读数：命中 ${filteredCalls.length} 条 · 失败 ${failedCount} 条 · 成功率 ${rate === null ? '—' : `${rate}%`} · 均 ${avg}ms · 峰 ${slowest}ms`,
+      `- 口径：扫描 ${callsScanned} 条（${callsSource}）${callsTruncated ? '，窗口已截断——更早的留档未取回' : ''}`,
+    ];
+    if (callsByKey.length) {
+      parts.push('', table('按 key', callsByKey.map((row) => ({
+        name: row.keyName || row.keyId || '未知',
+        count: row.count,
+        failed: row.failed,
+        avgMs: row.avgMs,
+        maxMs: row.maxMs,
+      }))));
+    }
+    if (callsByTool.length) {
+      parts.push('', table('按工具（慢的在前）', callsByTool.slice(0, 5).map((row) => ({
+        name: row.tool || '未知工具',
+        count: row.count,
+        failed: row.failed,
+        avgMs: row.avgMs,
+        maxMs: row.maxMs,
+      }))));
+    }
+    parts.push('', `> 生成时间 ${new Date().toISOString()}（UTC）；数字为本次取回的窗口内统计，非全量账本。`);
+    await copyText(parts.join('\n'), '调用摘要');
+  }, [filteredCalls, selectedKeyId, keys, callWindow, callStatus, callMinMs, callKeyword, callsScanned, callsSource, callsTruncated, callsByKey, callsByTool, copyText]);
 
   const renderAudit = () => {
     const failed = filteredCalls.filter((call) => !call.ok).length;
@@ -2855,6 +2920,7 @@ export default function McpAccessPage() {
               导出 CSV
             </Button>
           </Dropdown>
+          <Button size="small" onClick={() => void copyAuditDigest()}>复制摘要</Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadCalls(selectedKeyId ?? undefined)}>刷新</Button>
         </div>
 

@@ -70,7 +70,8 @@ test('留档读数在加载前不冒充「0 条」', () => {
   // 把「还没读」画成 `0 条` 会让运维以为客户端一次都没连上过；callsLoaded 就是这个区分位。
   assert.match(page, /const \[callsLoaded, setCallsLoaded\] = useState\(false\)/, '缺少 callsLoaded 显式位');
   assert.match(page, /callsLoaded \? `\$\{calls\.length\} 条` : '读取中…'/, '信号链留档节点没有区分「未加载」与「0 条」');
-  assert.match(page, /void loadCalls\(\);/, '页面挂载时没有预取留档（信号链会长期停在读取中）');
+  // 2026-11-18：预取现在带作用域（裸调用会拉全部 key，与下拉显示不一致）
+  assert.match(page, /void loadCalls\(selectedKeyId \?\? undefined\);/, '页面挂载时没有预取留档（信号链会长期停在读取中）');
 });
 
 test('排障段用真实端点，不许举例写死别的宿主路径', () => {
@@ -564,6 +565,23 @@ test('工具目录 → 留档：查这个工具，且一并解掉 key 作用域'
   assert.match(page, /setCallKeyword\(activeTool\.name\)/, '跳转没有把工具名带进关键字');
   // 工具行本身是 button：入口放在详情面板，避免嵌套 button 的无效结构
   assert.match(page, /className="mcp-link-button mcp-tool-ledger-link"/, '入口应是详情面板里的链接按钮');
+});
+
+test('「复制摘要」把筛选条件与口径一起带走', () => {
+  // 运维排查完要把结论发给别人。截图里的数字脱离筛选条件就无法复核——
+  // 摘要必须同时带上「这是哪个范围下的数字」。
+  assert.match(page, /const copyAuditDigest = useCallback/, '没有摘要生成器');
+  assert.match(page, /筛选：\$\{conditions\}/, '摘要没有写筛选条件');
+  assert.match(page, /扫描 \$\{callsScanned\} 条/, '摘要没有写扫描口径');
+  assert.match(page, /非全量账本/, '摘要没有声明窗口口径');
+});
+
+test('留档请求必须带当前 key 作用域——裸调用会拉全部 key 却不报错', () => {
+  // 实测：下拉显示 cursor-readonly、表格却是全部 key 的行，两者都「看起来正常」。
+  // 是「复制摘要」把筛选写成 key=cursor-readonly、表格却列出两个 key 才暴露。
+  const bare = page.match(/loadCalls\(\)/g) ?? [];
+  assert.equal(bare.length, 0, `仍有 ${bare.length} 处裸 loadCalls()：作用域不跟随，会让筛选显示与数据不一致`);
+  assert.match(page, /loadCalls\(selectedKeyId \?\? undefined\)/, '调用点没有带作用域');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
