@@ -1,5 +1,17 @@
 {
-  "total": 24,
+  "total": 31,
   "capturedAt": "2026-11-18",
-  "note": "ESLint 问题基线（仅允许下降）。规则集见 eslint.config.js，只开错误即 bug 的几条。清理时按规则逐类修，每修一批把 total 下调。"
+  "note": "ESLint 问题基线（只降不升）。规则集见 eslint.config.js，只开「错了就是 bug」的几条。",
+  "debt": [
+    {
+      "file": "src/pages/McpAccessPage.tsx",
+      "count": 11,
+      "detail": [
+        "5 × react-hooks/rules-of-hooks：全部位于第 2498 行 `const renderKeys = () => (` 这个普通箭头函数内。hooks 写在非组件的函数里是真实违规——目前只是恰好按稳定顺序调用才没炸，任何条件调用或提前 return 都会触发 React #310。",
+        "3 × react-hooks/exhaustive-deps：审计列表的 effect / callback 依赖不全。",
+        "3 × @typescript-eslint/no-unused-vars：availableTools / startedAt / CALL_WINDOW_MS。"
+      ],
+      "fixPlan": "把 renderKeys 里那段（含 hooks 的审计工作台）抽成独立组件 KeysWorkbench 并提升到模块级；抽完规则违例自然消失。该文件 2026-11-18 由并行任务持续修改中，重构需与其协调，故先记账不擅自动手。"
+    }
+  ]
 }
