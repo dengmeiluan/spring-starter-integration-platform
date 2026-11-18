@@ -416,6 +416,8 @@ export default function ConfigCenterPage() {
   const [xnsRows, setXnsRows] = useState<Array<{
     namespaceId: string; group: string; dataId: string;
   }>>([]);
+  /** 渐进加载进度：已完成的命名空间数 / 总数（用于「正在汇总 2/5」）。 */
+  const [xnsProgress, setXnsProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
 
   useEffect(() => {
     if (!xnsMode || xnsRows.length > 0 || namespaces.length === 0) {
@@ -424,6 +426,8 @@ export default function ConfigCenterPage() {
     let cancelled = false;
     setXnsLoading(true);
     setXnsFailed(false);
+    setXnsRows([]);
+    setXnsProgress({ done: 0, total: namespaces.length });
     const fetchNamespace = (namespaceId: string) => {
       const page = (pageNum: number) => listConfigEntries({
         namespaceId, pageNum, pageSize: 200,
@@ -440,23 +444,34 @@ export default function ConfigCenterPage() {
         namespaceId, group: entry.group, dataId: entry.dataId,
       })));
     };
-    Promise.all(namespaces.map((ns) => fetchNamespace(ns.namespaceId)))
-      .then((chunk) => {
-        if (cancelled) {
-          return;
-        }
-        setXnsRows(chunk.flat());
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setXnsFailed(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setXnsLoading(false);
-        }
-      });
+    // 2026-11-18：**逐命名空间渐进呈现**。此前用 Promise.all 等全部 5 个命名空间
+    // （合计 ~1351 条、约 7 次分页请求）都回来才一次性渲染——用户盯着「正在汇总…」
+    // 十几秒，且中途看不到任何结果。现在每个命名空间回来就并入列表并更新进度。
+    let done = 0;
+    namespaces.forEach((ns) => {
+      fetchNamespace(ns.namespaceId)
+        .then((chunk) => {
+          if (cancelled) {
+            return;
+          }
+          setXnsRows((prev) => prev.concat(chunk));
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setXnsFailed(true);
+          }
+        })
+        .finally(() => {
+          if (cancelled) {
+            return;
+          }
+          done += 1;
+          setXnsProgress({ done, total: namespaces.length });
+          if (done >= namespaces.length) {
+            setXnsLoading(false);
+          }
+        });
+    });
     return () => {
       cancelled = true;
     };
@@ -772,7 +787,7 @@ export default function ConfigCenterPage() {
           <section className="config-center-list" aria-label="跨命名空间检索结果">
             <Typography.Text type="secondary">
               {xnsLoading
-                ? '正在汇总全部命名空间的配置…'
+                ? `正在汇总全部命名空间的配置…（${xnsProgress.done}/${xnsProgress.total} 个命名空间已完成，已汇总 ${xnsRows.length} 条，可先检索已到的部分）`
                 : xnsFailed
                   ? '汇总失败：请关闭后重试（各命名空间仍需 infra:config:view 权限）'
                   : `跨命名空间命中 ${xnsMatches.length} 条（已汇总 ${xnsRows.length} 条配置；用上方 group 检索框过滤）`}
