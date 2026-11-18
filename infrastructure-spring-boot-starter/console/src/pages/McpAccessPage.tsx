@@ -396,6 +396,10 @@ export default function McpAccessPage() {
   const [callsFailed, setCallsFailed] = useState<string | null>(null);
   const [callsSource, setCallsSource] = useState<string>('unlabeled');
   const [callsRetentionDays, setCallsRetentionDays] = useState(30);
+  /** 后端是否因 limit 截断了留档（true = 还可能更早的记录没取回来）。 */
+  const [callsTruncated, setCallsTruncated] = useState(false);
+  /** 后端本次生效的取回上限（默认 500、上限 2000）——提示里要报真实数字。 */
+  const [callsLimit, setCallsLimit] = useState<number | null>(null);
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [expandedCall, setExpandedCall] = useState<string | null>(null);
   /**
@@ -517,6 +521,10 @@ export default function McpAccessPage() {
       setCalls(envelope.calls);
       setCallsSource(envelope.source);
       setCallsRetentionDays(envelope.retentionDays);
+      // 后端默认 limit 500、上限 2000，且会用 truncated 如实标注是否被截断。
+      // 过去面板拿 count 直接渲染成「共 N 条」——5000 条的账本会被说成「共 500 条」。
+      setCallsTruncated(Boolean(envelope.truncated));
+      setCallsLimit(envelope.limit ?? null);
     } catch (error) {
       setCalls([]);
       setCallsFailed(errorText(error, '调用留档未加载'));
@@ -2373,7 +2381,12 @@ export default function McpAccessPage() {
           <div className="mcp-kpi">
             <span className="mcp-kpi-value">{filteredCalls.length}</span>
             <span className="mcp-kpi-label">
-              {callFilterActive ? `命中 · 共 ${calls.length} 条` : `调用 · 保留 ${callsRetentionDays} 天`}
+              {callFilterActive
+                ? `命中 · 共 ${calls.length} 条`
+                // 被截断时不许写「保留 30 天」这种全局口径：那是「全部」的语气。
+                : callsTruncated
+                  ? `最近 ${calls.length} 条 · 可能还有更多`
+                  : `调用 · 保留 ${callsRetentionDays} 天`}
             </span>
           </div>
           <div className={`mcp-kpi${failed > 0 ? ' is-warn' : ''}`}>
@@ -2397,6 +2410,14 @@ export default function McpAccessPage() {
           <p className="mcp-note">
             当前身份没有 <code>infra:mcp:key:audit</code>：这里展示的是 key 记录上的最近调用预览
             （口径 {callsSource}），独立审计导出需要该权限串。
+          </p>
+        ) : null}
+        {/* 截断必须说出来：后端有 limit（默认 500、上限 2000），拿 count 当「一共这么多」
+            就是把「最近 N 条」说成「全部」——与「空 ≠ 没有」是同一类谎。 */}
+        {!callsLoading && !callsFailed && callsTruncated ? (
+          <p className="mcp-note">
+            仅显示最近 {calls.length} 条（本次取回上限 {callsLimit ?? 500}）：更早的留档可能没取回来。
+            可用「全部 key / 时间窗 / 关键字」收窄，或按 key 逐把查。
           </p>
         ) : null}
         <div className="mcp-filter-row mcp-filter-row-wide">

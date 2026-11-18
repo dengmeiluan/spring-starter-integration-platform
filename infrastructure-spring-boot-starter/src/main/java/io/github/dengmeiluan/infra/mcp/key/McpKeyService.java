@@ -395,6 +395,21 @@ public class McpKeyService {
         return legacyCalls(caller, keyId, effectiveLimit);
     }
 
+    /**
+     * 把「这次给了多少、是否可能还有更多」如实写进响应。
+     *
+     * <p>为什么不能只给 count：默认 limit 是 500、上限 2000，而面板过去拿 count
+     * 直接渲染成「共 N 条」——当账本里有 5000 条时，界面说的是「一共 500 条」
+     * 而不是「最近 500 条，还有更多」。「截断」被说成「全部」，与「空不等于没有」是同一类谎。
+     *
+     * <p>truncated 的语义是**可能还有更多**（恰好取满即视为可能截断）：宁可多说一句，
+     * 也不要让运维以为翻到最后一页就等于看完了。
+     */
+    private static void putPaging(Map<String, Object> view, int count, int limit) {
+        view.put("count", Integer.valueOf(count));
+        view.put("limit", Integer.valueOf(limit));
+        view.put("truncated", Boolean.valueOf(count >= limit));
+    }
     /** P2 主路径：读独立审计存储。 */
     private Map<String, Object> auditCalls(Caller caller, String keyId, int limit) {
         if (keyId == null && !caller.canManageAll()) {
@@ -409,7 +424,7 @@ public class McpKeyService {
         }
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
-        view.put("count", Integer.valueOf(rows.size()));
+        putPaging(view, rows.size(), limit);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
         view.put("source", auditRecorder.source());
         view.put("durable", Boolean.valueOf(auditRecorder.isDurable()));
@@ -439,7 +454,7 @@ public class McpKeyService {
         }
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
-        view.put("count", Integer.valueOf(rows.size()));
+        putPaging(view, rows.size(), limit);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
         view.put("source", auditRecorder.source());
         view.put("durable", Boolean.valueOf(auditRecorder.isDurable()));
@@ -490,7 +505,7 @@ public class McpKeyService {
 
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
-        view.put("count", rows.size());
+        putPaging(view, rows.size(), effectiveLimit);
         view.put("retentionDays", Math.max(7, properties.getAuditRetentionDays()));
         view.put("source", "key-recent-calls");
         view.put("durable", Boolean.FALSE);

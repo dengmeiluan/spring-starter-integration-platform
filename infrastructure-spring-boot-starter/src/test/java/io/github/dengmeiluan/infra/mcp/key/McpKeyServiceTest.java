@@ -287,9 +287,28 @@ class McpKeyServiceTest {
                 "P1 的审计来自 key 记录预览，不是独立审计表——必须如实标注");
         assertEquals(30, view.get("retentionDays"));
         assertEquals(1, view.get("count"));
+        // 只有 count 是不够的：面板过去拿它渲染成「共 N 条」，截断会被说成全部。
+        assertEquals(10, view.get("limit"), "响应必须带上本次生效的 limit");
+        assertEquals(Boolean.FALSE, view.get("truncated"), "1 条 < limit 10，不该标成截断");
         Map<?, ?> call = (Map<?, ?>) ((java.util.List<?>) view.get("calls")).get(0);
         assertEquals("infra_resources", call.get("tool"));
         assertEquals(Boolean.FALSE, call.get("ok"));
+    }
+
+    @Test
+    void callsPreviewFlagsTruncationWhenItFillsTheLimit() {
+        // 恰好取满即视为**可能还有更多**：宁可多说一句，也不要让运维以为翻到底就是全部。
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        for (int i = 0; i < 3; i++) {
+            service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 5L);
+        }
+
+        Map<String, Object> view = service.calls(KeyFixtures.operator(), null, Integer.valueOf(2));
+
+        assertEquals(2, view.get("count"), "limit 2 只该回 2 条");
+        assertEquals(2, view.get("limit"));
+        assertEquals(Boolean.TRUE, view.get("truncated"), "取满 limit 必须标成可能还有更多");
     }
 
     @Test

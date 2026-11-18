@@ -203,6 +203,14 @@ export interface McpCallsEnvelope {
   retentionDays: number;
   /** P1 为 `key-recent-calls`（预览），P2 为独立审计表——页面要如实标出来源。 */
   source: string;
+  /** 本次生效的取回上限（后端默认 500、上限 2000）。 */
+  limit?: number;
+  /**
+   * 是否**可能还有更多**（取满 limit 即为 true）。
+   *
+   * <p>只有 `count` 时，「最近 500 条」会被渲染成「共 500 条」——截断被说成全部。
+   */
+  truncated?: boolean;
 }
 
 /** 签发/编辑请求体（字段名与后端 McpKeySpec 逐字一致）。 */
@@ -266,6 +274,10 @@ export async function listMcpKeyCalls(params: { keyId?: string; limit?: number }
     retentionDays: Number(body.retentionDays ?? 30),
     // 缺 source 时说「未标注」，不假装是全量账本
     source: typeof body.source === 'string' ? body.source : 'unlabeled',
+    limit: body.limit == null ? undefined : Number(body.limit),
+    // 后端没给 truncated 时按「可能被截断」处理：老版本后端只有 count，
+    // 把「只有 count」当成「这就是全部」正是这次要修的那个谎。
+    truncated: body.truncated == null ? true : Boolean(body.truncated),
   };
 }
 

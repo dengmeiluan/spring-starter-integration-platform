@@ -331,6 +331,20 @@ test('审计表必须分页——2000 条一次铺开会到 3.4 万 DOM 节点',
   assert.match(page, /\{filteredCalls\.length\}\s*<\/span>\s*<span className="mcp-kpi-label">/, 'KPI 没有读全量命中数');
 });
 
+test('留档被 limit 截断时必须说出来，不许把「最近 N 条」写成「一共 N 条」', () => {
+  // 实测（2026-11-18）：后端 limit 默认 500、上限 2000，响应只给 count。
+  // 面板拿 count 渲染成「调用 · 保留 30 天 500」——5000 条的账本会被说成「共 500 条」。
+  // 「截断」被说成「全部」与「空 ≠ 没有」是同一类谎。
+  assert.match(api, /truncated\?: boolean/, '回包类型没有 truncated');
+  assert.match(api, /limit\?: number/, '回包类型没有 limit');
+  assert.match(api, /truncated: body\.truncated == null \? true : Boolean\(body\.truncated\)/, '后端没给 truncated 时默认当成「可能被截断」');
+  assert.match(page, /setCallsTruncated\(Boolean\(envelope\.truncated\)\)/, '页面没有接收 truncated');
+  assert.match(page, /最近 \$\{calls\.length\} 条 · 可能还有更多/, 'KPI 没有在截断时改口径');
+  // 提示条是 JSX 文本，插值写法是 {calls.length}（没有 $），别按模板字符串写
+  assert.match(page, /仅显示最近 \{calls\.length\} 条/, '没有截断提示条');
+  assert.match(page, /本次取回上限 \{callsLimit \?\? 500\}/, '提示没有报出真实上限');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

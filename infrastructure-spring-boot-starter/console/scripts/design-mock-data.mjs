@@ -1078,6 +1078,9 @@ export const MCP_CALLS_MOCK = {
     },
   ],
   count: 4,
+  // 后端真实响应带 limit 与 truncated：只有 count 时界面会把「最近 500 条」说成「共 500 条」
+  limit: 500,
+  truncated: false,
   retentionDays: 30,
   source: 'key-recent-calls',
 };
@@ -1107,5 +1110,6 @@ export function scaleCalls(base, n) {
       requestId: `req-${(0x100000 + i).toString(16)}`,
     };
   });
-  return { ...base, calls, count: total };
+  // 扩量后必然取满上限：truncated 为 true，界面据此说「可能还有更多」
+  return { ...base, calls, count: total, limit: total, truncated: true };
 }
