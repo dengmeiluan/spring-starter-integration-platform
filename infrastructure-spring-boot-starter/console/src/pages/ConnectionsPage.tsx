@@ -3362,6 +3362,10 @@ export default function ConnectionsPage() {
           />
         )}
       />
+      {/* 2026-11-18 修复生产白屏：批量条的 onInvalidate 原写 `resetPreflight`，但页面里
+          根本没有这个标识符——**勾选任意一行**（selectionCount 变真、批量条开始渲染）就会
+          求值它 → Uncaught ReferenceError → 整页白屏（生产实测：勾选前 bodyLen 3545、勾选后 0）。
+          onInvalidate 的语义是「导出格式/凭据等任一改动都要让预检失效」，对应动作即清空预检结果。 */}
       {selectionCount ? (
         <ConnectionBatchBar
           selection={selection}
@@ -3422,7 +3426,7 @@ export default function ConnectionsPage() {
           }}
           onPreflight={() => void runPreflight()}
           onClear={() => dispatchSelection({ type: 'CLEAR' })}
-          onInvalidate={resetPreflight}
+          onInvalidate={() => setPreflight(null)}
         />
       ) : null}
 
