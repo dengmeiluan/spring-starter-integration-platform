@@ -44,8 +44,10 @@ APP_URL=http://127.0.0.1:8899/index.html npm run design-review
 #   Pillow 是可选增强（缺失时只产出 spec 与索引，不阻断评审）
 npm run design-review:sheet
 
-# 可达性核查：六页 × 两档视口（host 1440×606 = quotehub iframe 内高；mobile 390×844）
+# 可达性核查：六页 × 三档视口（host 1440×606 = quotehub iframe 内高；
+#   tablet 768×1024 = 断点之间最窄的桌面布局；mobile 390×844）
 #   判据：页面级不滚 + scrollY=0 + 每个超出视口的元素都有可滚祖先
+#        + 没有「内容比自身宽且自己不管溢出」的元素（已知 8 处冻结在 KNOWN_OVERFLOWS）
 #   2026-11-18 实测它抓到两类真缺陷：MCP 页在 606px 下 44 个元素够不到；
 #   资源中心在 390 宽下表格被压到 130px、底部（含分页器）被裁。
 #   前置同上（preview 8899 + Chrome 9333）

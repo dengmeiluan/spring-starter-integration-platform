@@ -38,6 +38,14 @@ const APP_URL = process.env.APP_URL || 'http://127.0.0.1:8899/index.html';
  */
 const PROFILES = [
   { name: 'host', width: 1440, height: Number(process.env.HOST_HEIGHT || 606) },
+  /**
+   * 平板竖屏（2026-11-18 补）。
+   *
+   * <p>此前只有 1440×606 与 390×844 两档，中间 400–1000 宽是空的；而样式断点正好在
+   * 560 / 640 / 760 / 1024 —— 768 落在「760 之上、1024 之下」，是断点之间最窄的
+   * 桌面布局：两栏会保留、单栏密度又不够，最容易出「内容超出容器且没人滚」。
+   */
+  { name: 'tablet', width: 768, height: 1024 },
   { name: 'mobile', width: 390, height: 844 },
 ];
 
@@ -128,8 +136,68 @@ const PROBE = `(() => {
     scrollers: scrollers.slice(0, 6),
     unreachableCount: unreachable.length,
     unreachableSample: [...new Set(unreachable)].slice(0, 4),
+    overflows: (() => {
+      // 横向溢出：元素内容比自身宽，而它自己**不**管溢出（overflow-x 是 visible/隐藏）——
+      // 那种内容会被静默裁掉或压到邻居上。2026-11-18 在 1024 宽下就踩过：
+      // 九列审计表比 stage 宽 94px，溢出交给 stage，横向滚动把吸附表头一起推走。
+      // 允许的形态：元素自己 overflow-x: auto/scroll，或祖先里有人在横向滚。
+      //
+      // 两类必须排除，否则报的全是噪音（首次跑出 18 条、绝大多数是假警报）：
+      //   ① antd 组件内部（ant-* 前缀；开关滑块带 transform，scrollWidth 天然大于
+      //      clientWidth）；
+      //   ② 自己就在做文本截断的（text-overflow: ellipsis / white-space: nowrap）——
+      //      「截断」是它的设计，不是溢出。
+      const OURS = /^(mcp|infra|page|sources|platform|console|shell|demo|rs)-/;
+      const bad = [];
+      for (const el of document.querySelectorAll('body *')) {
+        if (el.scrollWidth <= el.clientWidth + 1) continue;
+        const cls = typeof el.className === 'string' ? el.className : '';
+        // antd 内部实现不归本仓管
+        if (/(^|\s)ant-/.test(cls)) continue;
+        // 只看自有布局容器：其它元素的溢出多半来自内部组件
+        if (!OURS.test(cls)) continue;
+        const s = getComputedStyle(el);
+        if (s.overflowX === 'auto' || s.overflowX === 'scroll') continue;
+        if (s.textOverflow === 'ellipsis' || s.whiteSpace === 'nowrap') continue;
+        // 祖先有人横向可滚 → 不是裁切，是正常的内层滚动
+        let node = el.parentElement;
+        let covered = false;
+        while (node && node !== document.documentElement) {
+          const ps = getComputedStyle(node);
+          if ((ps.overflowX === 'auto' || ps.overflowX === 'scroll') && node.scrollWidth > node.clientWidth + 1) {
+            covered = true;
+            break;
+          }
+          node = node.parentElement;
+        }
+        if (!covered) bad.push(describe(el) + ' ' + el.clientWidth + '<' + el.scrollWidth);
+      }
+      return [...new Set(bad)];
+    })(),
   };
 })()`;
+
+/**
+ * 已知横向溢出（**基线，只减不增**）。
+ *
+ * <p>2026-11-18 首次开启「无横向裁切」断言时查出 8 处，全部是**既有**缺陷
+ * （不是本批改动引入的）：两处 2px 级（页头 aside）、几处 20–30px（筛选条 / 表格容器）、
+ * 一处 267px（连接页在 390 宽下整页内容比容器宽）。
+ *
+ * <p>不在这批一并修的理由：它们分布在四个页面，改法各不相同（有的是 min-width，
+ * 有的是 chip 不换行），需要逐页看真实截图；混在「加断言」这次改动里会看不清是谁的锅。
+ * 冻结在这里，新溢出照样红——后续每次修掉一个就从这里删一条。
+ */
+const KNOWN_OVERFLOWS = new Set([
+  'tablet/connections/div.infra-filter-chip-row',
+  'tablet/sources/div.sources-body',
+  'mobile/connections/div.page-panel.infrastructure-connections-page',
+  'mobile/connections/div.infra-filter-chip-row',
+  'mobile/resources/div.page-panel.infrastructure-resource-locator',
+  'mobile/resources/div.infra-resource-table-wrap',
+  'mobile/mcp/header.page-masthead',
+  'mobile/mcp/div.page-masthead-aside',
+]);
 
 const results = [];
 const record = (name, ok, detail) => {
@@ -169,6 +237,21 @@ for (const profile of PROFILES) {
       value.unreachableCount === 0
         ? (value.scrollers.length ? `内部滚动容器：${value.scrollers.join(' / ')}` : '没有超出视口的内容')
         : `${value.unreachableCount} 个元素超出视口且没有可滚祖先，例如 ${value.unreachableSample.join(' ; ')}`,
+    );
+    // 横向裁切：已知的 8 处冻结在基线里，**新增**一律红
+    const overflowKeys = value.overflows.map((item) => {
+      const el = item.split(' ')[0];
+      return { el, key: `${profile.name}/${name}/${el}`, raw: item };
+    });
+    const newOverflows = overflowKeys.filter((o) => !KNOWN_OVERFLOWS.has(o.key));
+    record(
+      `${tag} 无横向裁切`,
+      newOverflows.length === 0,
+      newOverflows.length === 0
+        ? (overflowKeys.length
+          ? `${overflowKeys.length} 处已知基线（见 KNOWN_OVERFLOWS），无新增`
+          : '没有「内容比自身宽且自己不管溢出」的元素')
+        : `${newOverflows.length} 个元素横向溢出且没人负责滚，例如 ${newOverflows.slice(0, 4).map((o) => o.raw).join(' ; ')}`,
     );
   }
 }
