@@ -71,6 +71,11 @@ jobs:
         # 错误数超过 typecheck-baseline.json 的 total 即失败，并逐条列出。
         run: npm run typecheck:guard
 
+      - name: Dead modules guard (no orphan source files)
+        # 2026-11-18：整份模块没人 import 时，构建、类型检查（它自身自洽）、1242 条契约测试
+        # 都不会报错。我为修一处性能问题改过一份没人引用的文件，部署后测量毫无变化才发现。
+        # 这里守住「src 下每个文件都至少被一个文件 import」；动态拼接引用抓不到（宁可漏报）。
+        run: npm run dead-modules:guard
       - name: Production build
         run: npm run build
       # 这个作业是全仓**唯一**构建 console 产物的地方；jar-contract 与 demo-host 直接复用，

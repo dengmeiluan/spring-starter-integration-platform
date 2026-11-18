@@ -12,6 +12,7 @@
     "tokens": "node scripts/generate-tokens-css.ts",
     "test": "node scripts/run-tests.mjs",
     "typecheck:guard": "node scripts/typecheck-guard.mjs",
+    "dead-modules:guard": "node scripts/dead-modules-guard.mjs",
     "preview": "node scripts/flat-preview.mjs",
     "design-review": "node scripts/capture-design-review.mjs",
     "design-review:sheet": "node scripts/build-design-review-sheet.mjs",
