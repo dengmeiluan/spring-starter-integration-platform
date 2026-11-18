@@ -1054,6 +1054,7 @@
   min-width: 0;
 }
 
+.connection-cell-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connection-compact-cell > .ant-typography {
   flex: 0 1 auto;
   min-width: 0;

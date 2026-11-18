@@ -105,10 +105,10 @@ export function buildConnectionColumnRenderers(
       dataIndex: 'providerType',
       render: (value: string | null, record) => (
         <div className="connection-compact-cell connection-compact-cell-stacked">
-          <Typography.Text ellipsis={{ tooltip: connectionProviderLabel(value) }}>
+          <Typography.Text title={connectionProviderLabel(value)} className="connection-cell-text">
             <HitSegments text={connectionProviderLabel(value)} kw={searchAppliedKw} active={searchActive} />
           </Typography.Text>
-          <Typography.Text type="secondary" ellipsis={{ tooltip: displayValue(record.regionId) }}>
+          <Typography.Text type="secondary" title={displayValue(record.regionId)} className="connection-cell-text">
             {displayValue(record.regionId)}
           </Typography.Text>
         </div>
@@ -139,7 +139,7 @@ export function buildConnectionColumnRenderers(
         return (
           <div className="connection-compact-cell connection-compact-cell-stacked connection-name-cell">
             {/* 质感轮：身份先行——名称是行的主角，环境/权限徽标与区域降为第二行 */}
-            <Typography.Text strong ellipsis={{ tooltip: identity.primary }} className="connection-name-primary">
+            <Typography.Text strong title={identity.primary} className="connection-cell-text connection-name-primary">
               {/* 二百四十四批：搜索态下命中段 <mark> 切分，非搜索态沿用页面关键词高亮 */}
               {searchActive
                 ? <HitSegments text={identity.primary} kw={searchAppliedKw} active />
@@ -164,14 +164,14 @@ export function buildConnectionColumnRenderers(
               {compactLayout ? (
                 <Typography.Text
                   type="secondary"
-                  className="connection-name-region"
-                  ellipsis={{ tooltip: `${connectionProviderLabel(record.providerType)} · ${connectionProductLabel(record.productType)}` }}
+                  className="connection-name-region connection-cell-text"
+                  title={`${connectionProviderLabel(record.providerType)} · ${connectionProductLabel(record.productType)}`}
                 >
                   {connectionProviderLabel(record.providerType)} · {connectionProductLabel(record.productType)}
                 </Typography.Text>
               ) : null}
               {identity.secondary ? (
-                <Typography.Text type="secondary" ellipsis={{ tooltip: identity.secondary }} className="connection-name-region">
+                <Typography.Text type="secondary" title={identity.secondary} className="connection-cell-text connection-name-region">
                   {searchActive
                     ? <HitSegments text={identity.secondary} kw={searchAppliedKw} active />
                     : <HighlightText text={identity.secondary} keyword={keyword} />}
@@ -241,7 +241,7 @@ export function buildConnectionColumnRenderers(
         }
         return (
           <div className="connection-health-cell" data-tone={row.tone}>
-            <Typography.Text type="secondary" ellipsis={{ tooltip: row.text }}>
+            <Typography.Text type="secondary" title={row.text} className="connection-cell-text">
               <HitSegments text={row.text || ''} kw={searchAppliedKw} active={searchActive} />
             </Typography.Text>
             {row.action ? (
@@ -274,7 +274,7 @@ export function buildConnectionColumnRenderers(
             <SemanticTag tone={credentialStatusTone(presentation.status)}>
               <HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} />
             </SemanticTag>
-            <Typography.Text type="secondary" ellipsis={{ tooltip: presentation.description }}>
+            <Typography.Text type="secondary" title={presentation.description} className="connection-cell-text">
               {presentation.description}
             </Typography.Text>
           </div>
@@ -296,14 +296,14 @@ export function buildConnectionColumnRenderers(
           && addressSummary !== MASKED_SECRET;
         return (
           <div className="connection-compact-cell connection-compact-cell-stacked">
-            <Typography.Text ellipsis={{ tooltip: displayValue(record.instanceName || record.instanceId) }}>
+            <Typography.Text title={displayValue(record.instanceName || record.instanceId)} className="connection-cell-text">
               <HighlightText
                 text={displayValue(record.instanceName || record.instanceId)}
                 keyword={keyword}
               />
             </Typography.Text>
             <div className="connection-address-line">
-              <Typography.Text type="secondary" ellipsis={{ tooltip: addressSummary }}>
+              <Typography.Text type="secondary" title={addressSummary} className="connection-cell-text">
                 {addressSummary}
               </Typography.Text>
               {addressCopyable ? (
@@ -335,7 +335,7 @@ export function buildConnectionColumnRenderers(
         return (
           <div className="connection-compact-cell">
             <div className="connection-address-line">
-              <Typography.Text ellipsis={{ tooltip: namespaceIdentity.primary }}>
+              <Typography.Text title={namespaceIdentity.primary} className="connection-cell-text">
                 {namespaceIdentity.primary}
               </Typography.Text>
               {nsCopyable ? (
@@ -356,7 +356,7 @@ export function buildConnectionColumnRenderers(
             {namespaceIdentity.secondary ? (
               <Typography.Text
                 type="secondary"
-                ellipsis={{ tooltip: namespaceIdentity.secondary }}
+                title={namespaceIdentity.secondary} className="connection-cell-text"
               >
                 {namespaceIdentity.secondary}
               </Typography.Text>
@@ -374,7 +374,7 @@ export function buildConnectionColumnRenderers(
         return (
           <div className="connection-compact-cell">
             <div className="connection-address-line">
-              <Typography.Text ellipsis={{ tooltip: rendered }}>
+              <Typography.Text title={rendered} className="connection-cell-text">
                 {rendered}
               </Typography.Text>
               {copyable ? (
@@ -392,7 +392,7 @@ export function buildConnectionColumnRenderers(
                 </Tooltip>
               ) : null}
             </div>
-            <Typography.Text type="secondary" ellipsis={{ tooltip: displayValue(record.configFormat) }}>
+            <Typography.Text type="secondary" title={displayValue(record.configFormat)} className="connection-cell-text">
               {displayValue(record.configFormat)}
             </Typography.Text>
           </div>
