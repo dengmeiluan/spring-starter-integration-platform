@@ -33,7 +33,7 @@ const read = (path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 const contributing = read(join(REPO_ROOT, 'CONTRIBUTING.md'));
 
 test('§8 存在且三类修法各自有一节', () => {
-  assert.match(contributing, /## 8\. 前端结构债：三类问题、七条纪律/);
+  assert.match(contributing, /## 8\. 前端结构债：三类问题、八条纪律/);
   for (const heading of ['执行体一字不差', '时机不同、动作相同', '同义操作一处解释、一处不说']) {
     assert.ok(contributing.includes(heading), `§8 缺少「${heading}」这一类的说明`);
   }
