@@ -2564,7 +2564,27 @@ export default function McpAccessPage() {
                         <Button size="small" onClick={() => void copyText(JSON.stringify(call, null, 2), '整条 JSON')}>
                           复制整条 JSON
                         </Button>
-                        <Button size="small" onClick={() => { setSelectedKeyId(call.keyId ?? null); setActiveTab('keys'); }}>
+                        <Button
+                          size="small"
+                          disabled={!call.keyId}
+                          title={call.keyId ? undefined : '这条留档没有 keyId（早期记录或未认证调用），无法定位'}
+                          onClick={() => {
+                            const keyId = call.keyId;
+                            if (!keyId) {
+                              return;
+                            }
+                            // 只在台账里**真有**这把 key 时才跳转：否则用户会落到密钥页却什么都没选中，
+                            // 只能猜「是我点错了，还是这把 key 没了」。撤销后分页出界就是这么丢的。
+                            if (!keys.some((key) => key.id === keyId)) {
+                              messageApi.warning(
+                                `这把 key 不在当前台账（${call.keyName || keyId}）：可能已撤销，或不在你的可见范围`,
+                              );
+                              return;
+                            }
+                            setSelectedKeyId(keyId);
+                            setActiveTab('keys');
+                          }}
+                        >
                           定位密钥
                         </Button>
                       </div>

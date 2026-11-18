@@ -289,6 +289,16 @@ test('示例调用要跟着选中的动作走，且只有一份 JSON', () => {
   assert.match(page, /<pre className="mcp-code-block">\{JSON\.stringify\(sampleCall, null, 2\)\}/, '<pre> 没有用同一份示例');
 });
 
+test('「定位密钥」不许在台帐里找不到 key 时静默跳转', () => {
+  // 实测（2026-11-18）：原先无条件 setSelectedKeyId(call.keyId ?? null) + 切页。
+  // keyId 缺失时落到密钥页什么都未选中；key 已撤销/不在可见范围时同样静默——
+  // 用户只能猜「是我点错了，还是这把 key 没了」。
+  assert.match(page, /disabled=\{!call\.keyId\}/, '没有 keyId 时按钮仍可点');
+  assert.match(page, /keys\.some\(\(key\) => key\.id === keyId\)/, '没有先确认台账里真有这把 key');
+  assert.match(page, /这把 key 不在当前台账/, '找不到时没有说明原因');
+  assert.match(page, /messageApi\.warning\(/, '找不到时没有提示（静默跳转）');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
