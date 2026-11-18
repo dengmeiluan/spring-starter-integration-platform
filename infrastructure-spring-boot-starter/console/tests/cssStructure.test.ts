@@ -172,7 +172,18 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * 复核口径：`src/styles/*.css` 合计 7614 行。真正的反向判据不在本文件，而在
  * `tests/flatLanguage.test.ts`（阴影/圆角/行线/小签四条硬规则）——这里只留总量护栏，
  * 防止「扁平化」变成无上限的样式膨胀。 */
-const STYLE_LINE_BASELINE = 7614;
+/* **2026-11-18 宿主内高修复上调：7614 → 7670。**
+ *
+ * 这一轮的净增全部是「内容可达性」的修复，不是新装饰：
+ *   ① `.mcp-tools-page` / `.mcp-workbench` / `.mcp-stage` 的滚动链——宿主 606px 内高下
+ *      原本有 44 个元素永远够不到（守卫：`scripts/verify-host-height.mjs`）；
+ *   ② 窄档信号链改横向紧凑条（原本纵向堆叠会把工作台挤出可视区）；
+ *   ③ 资源中心 ≤640 的整页滚动（原本表格被压到 130px、底部被裁）。
+ * 三处都在文件里留了「实测数字 + 为什么」的注释，注释占增量约一半。
+ *
+ * 复核口径：`src/styles/*.css` 合计 7670 行；可达性判据在 `verify:host-height`，
+ * 扁平四条硬规则在 `tests/flatLanguage.test.ts` —— 这里只留总量护栏。 */
+const STYLE_LINE_BASELINE = 7670;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

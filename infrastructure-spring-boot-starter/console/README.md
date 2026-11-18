@@ -36,10 +36,11 @@ APP_URL=http://127.0.0.1:8899/index.html npm run design-review
 #   Pillow 是可选增强（缺失时只产出 spec 与索引，不阻断评审）
 npm run design-review:sheet
 
-# 宿主内高可达性：六页 × 1440×606（quotehub iframe 的真实内高）
+# 可达性核查：六页 × 两档视口（host 1440×606 = quotehub iframe 内高；mobile 390×844）
 #   判据：页面级不滚 + scrollY=0 + 每个超出视口的元素都有可滚祖先
-#   2026-11-18 实测它能抓到「页面比 iframe 高且无内部滚动」——那种页面下半屏永远够不到，
-#   而 1440×900 的常规取证完全看不出来。前置同上（preview 8899 + Chrome 9333）
+#   2026-11-18 实测它抓到两类真缺陷：MCP 页在 606px 下 44 个元素够不到；
+#   资源中心在 390 宽下表格被压到 130px、底部（含分页器）被裁。
+#   前置同上（preview 8899 + Chrome 9333）
 APP_URL=http://127.0.0.1:8899/index.html npm run verify:host-height
 
 # 交互态取证：「接入与规则」页的匹配规则编辑面（会点开「调整规则」再截图）
@@ -65,7 +66,7 @@ localStorage.setItem('quote-hub-admin-auth',
 | 页面结构（左轨 / 页头 / 读数带 / 目录行 / 抽屉身份块 / 权限四态） | `tests/*PageContract.test.ts` |
 | 真实几何（读数带高度、行高、读数行数、无横滚） | `npm run design-review` → `.design-review/manifest.json` |
 | 演示数据的时间口径（`MIN/HOUR/DAY` 是**分钟**；禁止 `NOW_MS ± N * DAY` 毫秒算术；近 7 天日键必须真的分布在多天） | `tests/appCrossCuttingContracts.test.ts` |
-| 宿主内高可达性（1440×606 下每页都不许出现「超出视口且无滚动祖先」的内容） | `npm run verify:host-height` |
+| 可达性（host 1440×606 与 mobile 390×844 下，每页都不许出现「超出视口且无滚动祖先」的内容） | `npm run verify:host-height` |
 
 **演示数据的时间纪律**（2026-11-18 实际缺陷）：MCP 那批 mock 曾把分钟常量当毫秒减，
 于是「12 天前」等于 17 秒前、`dailyCounts` 的七个日键塌成同一天互相覆盖——

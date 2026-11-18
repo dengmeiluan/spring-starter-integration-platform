@@ -274,6 +274,12 @@
   .mcp-table-row > [role='cell'] { min-width: 0; overflow-wrap: anywhere; }
   .mcp-command-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .mcp-doctor-readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mcp-signal-chain { flex-direction: column; }
+  /* 信号链在窄档**保持横向**并自己横滚，不要改成纵向堆叠：
+     页面已经是固定高度 + overflow:hidden，纵向堆叠会把 4–5 个节点撑满整屏，
+     把下面的工作台整体挤出可视区（2026-11-18 在 390×844 实测到这一幕）。
+     链路的语义本来就是「一条链」，横向也更贴这个隐喻。 */
+  .mcp-signal-chain { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding-bottom: 2px; }
+  .mcp-signal { flex: 0 0 132px; padding: 8px; }
   .mcp-signal-arrow { display: none; }
+  .mcp-signal-sub { display: none; }
 }

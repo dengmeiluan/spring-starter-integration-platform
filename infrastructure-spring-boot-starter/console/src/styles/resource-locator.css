@@ -974,6 +974,22 @@
   min-height: 0;
 }
 
+/* 窄视口（≤640）宿主实况：页面上方工具区在手机上会折成很多行，把表格区压到 130px，
+   而 antd 表格自身仍有 357px 高 —— 超出部分被 .page-panel 的 overflow:hidden 裁掉，
+   底部（含分页器）永远够不到（2026-11-18 在 390×844 实测：表格 bottom=973 > 视口 844）。
+   做法与「平台链接 / 接入与规则」同口径：**窄档把整页变成滚动容器**，表格不再被压扁。
+   桌面档保持原样（表格区撑满剩余高、由 antd 内部滚动）。 */
+@media (max-width: 640px) {
+  .infrastructure-resource-locator.page-panel {
+    overflow-y: auto;
+  }
+  .infrastructure-resource-locator .infra-resource-table-wrap {
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: visible;
+  }
+}
+
 /* 记忆性 #6（2026-09-04）：资源中心密度/列设置控件行——复用连接中心控件行规格，
    页域只补与 LoadingTopline 的呼吸间距 */
 

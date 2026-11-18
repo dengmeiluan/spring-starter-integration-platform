@@ -29,8 +29,17 @@ import process from 'node:process';
 const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 const APP_URL = process.env.APP_URL || 'http://127.0.0.1:8899/index.html';
-const HOST_HEIGHT = Number(process.env.HOST_HEIGHT || 606);
-const WIDTH = Number(process.env.HOST_WIDTH || 1440);
+
+/**
+ * 两个必须过的视口档：
+ * - `host` 1440×606：quotehub iframe 的真实内高（AdminLayout 留了 136px 上下预算）；
+ * - `mobile` 390×844：手机浏览器。窄档下页面同样是「固定高度 + 禁止页面滚动」，
+ *   任何一个**不可滚的**前置区块（例如把信号链改成纵向堆叠）都会把工作台整体挤出可视区。
+ */
+const PROFILES = [
+  { name: 'host', width: 1440, height: Number(process.env.HOST_HEIGHT || 606) },
+  { name: 'mobile', width: 390, height: 844 },
+];
 
 const ROUTES = [
   ['connections', '#/connections'],
@@ -131,37 +140,42 @@ const record = (name, ok, detail) => {
 const { ws, send } = await connect();
 await send('Page.enable');
 await send('Runtime.enable');
-await send('Emulation.setDeviceMetricsOverride', {
-  width: WIDTH, height: HOST_HEIGHT, deviceScaleFactor: 1, mobile: false,
-});
 
-for (const [name, hash] of ROUTES) {
-  await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${hash}` });
-  await wait(1500);
-  await send('Runtime.evaluate', { expression: `localStorage.setItem('quote-hub-admin-auth', ${JSON.stringify(AUTH)})` });
-  await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${hash}` });
-  await wait(3500);
+for (const profile of PROFILES) {
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: profile.width, height: profile.height, deviceScaleFactor: 1, mobile: false,
+  });
+  console.log(`\n--- ${profile.name} ${profile.width}×${profile.height} ---`);
 
-  const probe = await send('Runtime.evaluate', { expression: PROBE, returnByValue: true });
-  const value = probe.result?.result?.value;
-  if (!value) {
-    record(`[${name}] 探针`, false, '拿不到页面几何（导航失败或页面未挂载）');
-    continue;
+  for (const [name, hash] of ROUTES) {
+    await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${hash}` });
+    await wait(1500);
+    await send('Runtime.evaluate', { expression: `localStorage.setItem('quote-hub-admin-auth', ${JSON.stringify(AUTH)})` });
+    await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${hash}` });
+    await wait(3500);
+
+    const probe = await send('Runtime.evaluate', { expression: PROBE, returnByValue: true });
+    const value = probe.result?.result?.value;
+    const tag = `[${profile.name}/${name}]`;
+    if (!value) {
+      record(`${tag} 探针`, false, '拿不到页面几何（导航失败或页面未挂载）');
+      continue;
+    }
+    record(`${tag} 页面级不滚`, value.docScrollH <= value.winH + 1, `docScrollH=${value.docScrollH} win=${value.winH}`);
+    record(`${tag} scrollY 归零`, value.scrollY === 0, `scrollY=${value.scrollY}`);
+    record(
+      `${tag} 视口外内容可达`,
+      value.unreachableCount === 0,
+      value.unreachableCount === 0
+        ? (value.scrollers.length ? `内部滚动容器：${value.scrollers.join(' / ')}` : '没有超出视口的内容')
+        : `${value.unreachableCount} 个元素超出视口且没有可滚祖先，例如 ${value.unreachableSample.join(' ; ')}`,
+    );
   }
-  record(`[${name}] 页面级不滚`, value.docScrollH <= value.winH + 1, `docScrollH=${value.docScrollH} win=${value.winH}`);
-  record(`[${name}] scrollY 归零`, value.scrollY === 0, `scrollY=${value.scrollY}`);
-  record(
-    `[${name}] 视口外内容可达`,
-    value.unreachableCount === 0,
-    value.unreachableCount === 0
-      ? (value.scrollers.length ? `内部滚动容器：${value.scrollers.join(' / ')}` : '没有超出视口的内容')
-      : `${value.unreachableCount} 个元素超出视口且没有可滚祖先，例如 ${value.unreachableSample.join(' ; ')}`,
-  );
 }
 
 ws.close();
 const failed = results.filter((item) => !item.ok);
-console.log(`\n=== 宿主内高 ${WIDTH}×${HOST_HEIGHT}：${results.length - failed.length}/${results.length} 通过 ===`);
+console.log(`\n=== 可达性（${PROFILES.map((p) => `${p.name} ${p.width}×${p.height}`).join(' + ')}）：${results.length - failed.length}/${results.length} 通过 ===`);
 if (failed.length) {
   failed.forEach((item) => console.log(`  失败：${item.name} — ${item.detail}`));
   process.exitCode = 1;
