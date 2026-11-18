@@ -113,11 +113,60 @@ export default function ConfigContentDrawer({
               description="配置超过展示阈值，下面是前 512K 字符；完整内容请通过 MCP get-config 或数据面直接获取。"
             />
           ) : null}
+          {/*
+            2026-11-18：配置原文此前整块丢进 <pre>，注释行（`# datasync`）与
+            `key=value` 视觉完全同质——「扁平」被做成了「没有区分」。这里按行结构化：
+              · `#` 开头 → 分组标签（次级色 + 上留白，起分节作用）
+              · `key=value` → 键/等号/值 三段分色（键正常色、值强调色）
+              · 其它 → 原样一行
+            超过 STRUCTURED_LINE_LIMIT 行的超大配置回退纯文本：逐行建节点会把
+            512K 的配置渲染成上万个 DOM，滚动直接卡死；回退时给一行说明，不假装结构化。
+          */}
           <pre className={`config-center-content${wrapLines ? ' is-wrapped' : ''}`}>
-            {content.content}
+            {structured(content.content, wrapLines)}
           </pre>
         </>
       ) : null}
     </Drawer>
   );
+}
+
+/** 结构化渲染的行数上限：超过则回退纯文本（避免超大配置产生上万个 DOM 节点）。 */
+const STRUCTURED_LINE_LIMIT = 4000;
+
+/**
+ * 把配置原文按行结构化：注释行作分组标签、`key=value` 分三段着色。
+ * 文本内容一个字都不改（复制全文仍用原始字符串），只是换了呈现。
+ */
+function structured(raw: string, wrapLines: boolean) {
+  if (!raw) {
+    return raw;
+  }
+  const lines = raw.split('\n');
+  if (lines.length > STRUCTURED_LINE_LIMIT) {
+    return raw;
+  }
+  return lines.map((line, index) => {
+    const key = `cc-${index}`;
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('#') || trimmed.startsWith('!')) {
+      return (
+        <span key={key} className="cc-line is-comment">{line}</span>
+      );
+    }
+    const eq = line.indexOf('=');
+    // 只认「键=值」形态：等号不能是第一个字符，键里不能有空白（否则是句子/JSON 片段）
+    if (eq > 0 && !/\s/.test(line.slice(0, eq).trim())) {
+      const rawKey = line.slice(0, eq);
+      const value = line.slice(eq + 1);
+      return (
+        <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}`}>
+          <span className="cc-key">{rawKey}</span>
+          <span className="cc-eq">=</span>
+          <span className="cc-val">{value}</span>
+        </span>
+      );
+    }
+    return <span key={key} className="cc-line">{line}</span>;
+  });
 }

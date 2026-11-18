@@ -397,3 +397,11 @@
     grid-column: 2;
   }
 }
+
+/* 2026-11-18 键值区分：注释行当分组标签、键/等号/值分色——靠颜色与留白分层，不加边框底色块 */
+.config-center-content .cc-line{display:block}
+.config-center-content .cc-line.is-comment{margin-top:10px;color:var(--infra-text-tertiary);font-weight:500}
+.config-center-content .cc-key{color:var(--qh-text)}
+.config-center-content .cc-eq{color:var(--infra-text-tertiary)}
+.config-center-content .cc-val{color:var(--qh-primary)}
+.config-center-content.is-wrapped .cc-line{white-space:pre-wrap;word-break:break-word}
