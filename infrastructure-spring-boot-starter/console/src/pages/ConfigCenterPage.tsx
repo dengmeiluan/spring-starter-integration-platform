@@ -13,6 +13,8 @@ import {
 } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
+// 浏览位置记忆（命名空间 + 分组）：刷新后不再被拉回列表首项。
+import { persistConfigView, readPersistedConfigView } from '../features/config-center/configCenterView';
 // 页头复用连接页组件：收起开关只有一处实现（含 aria/tooltip/持久化），
 // 两个页面各记各的偏好键，视觉与行为天然一致。
 import { ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
@@ -71,8 +73,15 @@ export default function ConfigCenterPage() {
   const [namespacesDenied, setNamespacesDenied] = useState(false);
   const [namespacesDisabled, setNamespacesDisabled] = useState(false);
 
-  const [activeNamespaceId, setActiveNamespaceId] = useState<string | null>(null);
-  const [activeGroup, setActiveGroup] = useState<string | null>(null);
+  // 惰性读一次偏好：用 useState 的初值函数而不是每次渲染都读 localStorage。
+  const [initialView] = useState(readPersistedConfigView);
+  const [activeNamespaceId, setActiveNamespaceId] = useState<string | null>(initialView.namespaceId);
+  const [activeGroup, setActiveGroup] = useState<string | null>(initialView.group);
+
+  // 记住「在哪个命名空间、看哪个分组」：刷新/会话过期重进后不再被拉回列表首项。
+  useEffect(() => {
+    persistConfigView({ namespaceId: activeNamespaceId, group: activeGroup });
+  }, [activeNamespaceId, activeGroup]);
 
   /**
    * 命名空间条数（惰性补齐）。
@@ -174,7 +183,13 @@ export default function ConfigCenterPage() {
     listConfigNamespaces()
       .then((list) => {
         setNamespaces(list);
-        setActiveNamespaceId((current) => current ?? list[0]?.namespaceId ?? null);
+        setActiveNamespaceId((current) => (
+          // 记住的位置优先，但必须**仍在可见列表里**（权限被回收/登记被移除时旧值失效，
+          // 硬认会让页面停在一个读不到任何东西的命名空间上，看起来像「配置全没了」）。
+          current && list.some((item) => item.namespaceId === current)
+            ? current
+            : (list[0]?.namespaceId ?? null)
+        ));
       })
       .catch((error: unknown) => {
         setNamespaces([]);
