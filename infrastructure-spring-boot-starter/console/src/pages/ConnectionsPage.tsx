@@ -2746,7 +2746,7 @@ export default function ConnectionsPage() {
               <Space size={[6, 6]} wrap>
                 {selected.allowedCopyFormats.map((format) => (
                   <Tooltip key={format} title={`后端枚举：${format}`}>
-                    <Tag>{copyLabel(format)}</Tag>
+                    <SemanticTag tone="neutral">{copyLabel(format)}</SemanticTag>
                   </Tooltip>
                 ))}
               </Space>

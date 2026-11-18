@@ -113,7 +113,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
                 {connectionPrimaryName(selected)}
               </Typography.Text>
               <Space size={4} wrap>
-                <Tag>{connectionProductLabel(selected.productType)}</Tag>
+                <SemanticTag tone="neutral">{connectionProductLabel(selected.productType)}</SemanticTag>
                 <SemanticTag tone={accessTone(selected.accessMode)}>
                   {connectionAccessLabel(selected.accessMode)}
                 </SemanticTag>

@@ -143,7 +143,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
               <Tag key={target.id}>{connectionTemplateLabel(target.key)}</Tag>
             ))}
           </Space>
-          <Tag>{includeCredentials ? '权限范围内凭据' : '安全元数据与环境变量引用'}</Tag>
+          <SemanticTag tone="neutral">{includeCredentials ? '权限范围内凭据' : '安全元数据与环境变量引用'}</SemanticTag>
         </div>
         <div className="connection-preflight-dedup" aria-label="去重预览">
           <div>
@@ -291,7 +291,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
                 dataIndex: 'category',
                 width: 180,
                 render: (value: InfrastructureExportPreflightCategory) => (
-                  <Tag>{PREFLIGHT_CATEGORY_LABELS[value]}</Tag>
+                  <SemanticTag tone="neutral">{PREFLIGHT_CATEGORY_LABELS[value]}</SemanticTag>
                 ),
               },
             ]}
@@ -326,7 +326,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
                   className="connection-preflight-reason"
                   key={`${reason.category}:${reason.reasonCode}`}
                 >
-                  <Tag>{PREFLIGHT_CATEGORY_LABELS[reason.category]}</Tag>
+                  <SemanticTag tone="neutral">{PREFLIGHT_CATEGORY_LABELS[reason.category]}</SemanticTag>
                   <div>
                     <Typography.Text strong>
                       {reason.reasonText || connectionReasonText(reason.reasonCode) || connectionGenericReasonText}
