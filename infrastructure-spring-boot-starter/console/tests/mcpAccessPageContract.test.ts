@@ -165,6 +165,13 @@ test('审计工具条不许有「看着能筛、其实是死的」控件', () =>
   assert.match(page, /没有命中/, '筛不到结果时没有说清「是筛选未命中」而不是「没有留档」');
 });
 
+test('宽审计表在表格内横滚，不推走整个 stage', () => {
+  // 实测（2026-11-18，1024×768）：九列表比 stage 宽 94px，当时溢出交给 stage →
+  // 横向滚动会把吸附的 stage 标题一起推走。宽表应在**自己**身上滚（同 antd scroll.x）。
+  assert.match(css, /\.mcp-table-audit \{[^}]*overflow-x: auto/, '审计表没有局部横向滚动');
+  assert.match(css, /\.mcp-audit-grid \{ grid-template-columns:/, '审计表格栅格定义被删了');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

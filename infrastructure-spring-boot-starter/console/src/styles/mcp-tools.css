@@ -246,6 +246,10 @@
 
 /* ===== 调用审计：九列 + 行展开排障包 ===== */
 .mcp-audit-grid { grid-template-columns: minmax(120px, 1fr) minmax(110px, 1fr) minmax(140px, 1.2fr) minmax(64px, auto) minmax(64px, auto) minmax(110px, 1fr) minmax(120px, 1fr) minmax(64px, auto) minmax(90px, 0.9fr); }
+/* 九列审计表在 1024 宽下比 stage 宽约 94px。让**表格自己**横向滚，而不是让整个 stage 滚：
+   stage 里还有吸附的表头（stage-head），stage 横向滚动会把标题一起推走。
+   与 antd 的 scroll.x 同一思路：宽表在局部滚动，容器其余部分保持不动。 */
+.mcp-table-audit { overflow-x: auto; }
 .mcp-audit-row-wrap { display: flex; flex-direction: column; min-width: 0; }
 .mcp-table-audit > .mcp-audit-row-wrap:nth-child(even) { background: var(--qh-row-stripe-bg); }
 .mcp-audit-row { cursor: pointer; }
