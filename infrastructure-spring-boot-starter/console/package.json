@@ -34,7 +34,8 @@
     "verify:host": "node scripts/verify-host.mjs",
     "verify:reachability:bite": "node scripts/verify-reachability-bite.mjs",
     "scripts:index": "node scripts/build-scripts-index.mjs",
-    "capture:mcp-390": "node scripts/capture-mcp-390.mjs"
+    "capture:mcp-390": "node scripts/capture-mcp-390.mjs",
+    "console:changed": "node scripts/console-changed.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",
