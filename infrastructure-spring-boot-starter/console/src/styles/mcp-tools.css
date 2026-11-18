@@ -364,4 +364,11 @@
   .mcp-signal { flex: 0 0 132px; padding: 8px; }
   .mcp-signal-arrow { display: none; }
   .mcp-signal-sub { display: none; }
+  /* 2026-11-18 实测（390×844）：KPI 里的「最近调用」是完整时间戳（2026/11/18 21:39:06），
+     在 --infra-font-size-hero 下单独一项就有 331px，而容器只有 257 —— 整行折不开，
+     把舞台撑出横向滚动，右侧数字被裁掉半截。
+     窄档把 hero 字号收一档并允许值本身折行：读数完整比字号大气更重要。 */
+  .mcp-kpi-row { gap: 16px; }
+  .mcp-kpi { flex: 1 1 92px; }
+  .mcp-kpi-value { font-size: var(--infra-font-size-strong); overflow-wrap: anywhere; }
 }
