@@ -87,6 +87,31 @@ const REVOKE_PERMISSION = 'infra:mcp:key:revoke';
 /** 生产写口径：硬策略，不是配置项。页面上必须能看见（工具目录与接入总览各一处）。 */
 const PRODUCTION_WRITE_LABEL = '生产写禁止';
 
+/**
+ * 调用留档的「数据口径」说人话。
+ *
+ * <p>服务端给的是 token（`persistent` / `key-recent-calls` / 其它未标注值），直接印在页面上
+ * 读者只看到个英文单词，而**它决定了能不能翻到更早的留档**——这是要能看懂的。
+ */
+const describeCallsSource = (source: string): { label: string; hint: string } => {
+  if (source === 'persistent') {
+    return {
+      label: '持久化留档',
+      hint: '来自审计表，能按时间窗 / 关键字翻页查更早的记录。',
+    };
+  }
+  if (source === 'key-recent-calls') {
+    return {
+      label: 'key 记录上的最近调用预览',
+      hint: '取的是 key 上记的最近几条，不是独立审计导出，翻不到更早的。',
+    };
+  }
+  return {
+    label: '服务端未标注',
+    hint: '这个宿主返回的留档没带口径字段（旧版本或未实现），因此不保证能翻页。',
+  };
+};
+
 type WorkbenchKey = 'overview' | 'tools' | 'clients' | 'keys' | 'audit';
 
 interface Workbench {
@@ -1035,7 +1060,7 @@ export default function McpAccessPage() {
       label: '留档',
       // 没读过之前显示「读取中…」：把「还没读」画成 `0 条` 会让运维以为客户端从没连上过
       main: callsLoaded ? `${calls.length} 条` : '读取中…',
-      sub: `保留 ${callsRetentionDays} 天 · ${callsSource === 'key-recent-calls' ? '预览口径' : '持久化'}`,
+      sub: `保留 ${callsRetentionDays} 天 · ${describeCallsSource(callsSource).label}`,
       tab: 'audit',
     },
   ]), [selectedClient, clientSurface, keys, caller, activeKey, tools.length, actionCount, calls.length, callsLoaded, callsRetentionDays, callsSource]);
@@ -3241,7 +3266,9 @@ export default function McpAccessPage() {
           </div>
         ) : null}
         <p className="mcp-note">
-          数据口径：{callsSource}——展示的是 key 记录上的最近调用预览，不是独立审计导出。
+          {/* 原来直接印服务端 token（persistent / key-recent-calls / unlabeled）——读者看到的是
+              一个英文单词，不知道它意味着「能不能翻到更早的」。 */}
+          数据口径：{describeCallsSource(callsSource).label}——{describeCallsSource(callsSource).hint}
         </p>
         {/* 截断必须说出来：后端有 limit（默认 500、上限 2000），拿 count 当「一共这么多」
             就是把「最近 N 条」说成「全部」——与「空 ≠ 没有」是同一类谎。 */}

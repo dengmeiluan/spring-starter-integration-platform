@@ -914,6 +914,17 @@ test('首次使用态：0 条留档时不许说「可能还有更多」', () => 
   assert.ok(gates >= 3, `截断相关判断都应加「有数据」前置，现在只有 ${gates} 处`);
 });
 
+test('「数据口径」不许直接印服务端 token', () => {
+  // 页面原来写「数据口径：{callsSource}」，读者看到的是 persistent / key-recent-calls 这种
+  // 英文单词——而它决定「能不能翻到更早的留档」，必须说人话。
+  assert.match(page, /describeCallsSource/, '缺口径翻译函数');
+  assert.ok(!page.includes('数据口径：{callsSource}'), '口径行还在直接印 token');
+  assert.match(page, /label: '持久化留档'/, 'persistent 没有中文说明');
+  assert.match(page, /label: 'key 记录上的最近调用预览'/, 'key-recent-calls 没有中文说明');
+  assert.match(page, /label: '服务端未标注'/, '未标注值没有兜底说明');
+  assert.match(page, /翻不到更早的/, '没说清预览口径的后果');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
