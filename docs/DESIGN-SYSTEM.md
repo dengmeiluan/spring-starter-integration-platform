@@ -518,10 +518,14 @@ node console/scripts/verify-deployed-console.mjs --port 8899 --base=            
 - 窗口口径与截断诚实性、`loadCalls` 裸调用计数为 0（作用域跟随）
 - 导出跟随筛选、幽灵权限（页面用到的权限串必须存在于后端）
 - 三态互斥（无权限下面不许再跟「还没有留档」）
-- 文档漂移（控制器里的端点必须写进 `docs/MCP.md`）
+- 文档漂移（`tests/mcpDocsDrift.test.ts`：控制器里的端点必须写进 `docs/MCP.md`，
+  交互契约与守卫清单也不许落后于实现）
 - 可达性（三档 × **六页 × 五个 MCP 工作台** × 五项，共 150 条）——`npm run verify:reachability`
   自带起预览与 headless Chrome，**已进 CI**（`reachability` 作业）与 `preflight:ci`；
   早前它只能本地手动跑，于是第 66 轮「审计页 KPI 被裁」全靠截图才发现
+- **api 参数映射**（`tests/apiParamMappingContracts.test.ts`）：`params: { a?: T }` 里每个可选字段
+  都必须在函数体里被读到 `params.<字段>`。同一 bug 出现过三次（`byKey` / `minMs` / `limit`），
+  三次都是 tsc 全绿、值静默丢失——类型说「可选」，映射忘了，只有真机能发现
 - **耦合数值**（`tests/coupledNumericContracts.test.ts`）：同一规则里 `calc(100% - N)` 必须与
   `margin-left/padding-left` 用同一个 N，或统一走 CSS 变量——第 73 轮那个 2px 溢出的机械化版本
 - 死样式、样式预算
