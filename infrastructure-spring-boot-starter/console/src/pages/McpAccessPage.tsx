@@ -2718,7 +2718,9 @@ export default function McpAccessPage() {
                 <div className="mcp-scope-head">
                   <span className="mcp-scope-title">按工具（累计）</span>
                   <span className="mcp-scope-hint">
-                    与上方「累计调用」同源；这里是该 key 名下的累计次数，不是本次窗口
+                    {/* 原写「与上方『累计调用』同源」——错的：累计调用在**概览页签**里，
+                        切到「调用」页签时它根本不在屏幕上。方位词必须指向真的在眼前的东西。 */}
+                    与「概览」页签里的「累计调用」同源；这里是该 key 名下的累计次数，不是本次窗口
                   </span>
                 </div>
                 <div className="mcp-scope-list">
