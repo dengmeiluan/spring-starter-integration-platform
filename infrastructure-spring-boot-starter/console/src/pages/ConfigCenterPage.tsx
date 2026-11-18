@@ -67,12 +67,30 @@ export default function ConfigCenterPage() {
   const [activeNamespaceId, setActiveNamespaceId] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
 
+  /**
+   * 命名空间条数（惰性补齐）。
+   *
+   * 后端 `/namespaces` 只回登记信息、不回条数（`configCount=-1`，逐个计数要打 5 次数据面），
+   * 于是页面此前每个命名空间都显示「未知条数」——读者无法判断哪个空间有内容、该先点哪个。
+   * 这里在列表出来之后**并行**补一次 `pageSize=1` 的轻请求读 `total`（每页 1 条，不搬数据），
+   * 拿到就填、失败就保持未知（计数是增强信息，不该让它把页面搞成错误态）。
+   */
+  const [namespaceCounts, setNamespaceCounts] = useState<Record<string, number>>({});
+
   const [entries, setEntries] = useState<ConfigEntry[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [entriesFailed, setEntriesFailed] = useState(false);
   const [entriesDenied, setEntriesDenied] = useState(false);
   const [entriesDisabled, setEntriesDisabled] = useState(false);
   const [keyword, setKeyword] = useState('');
+  /**
+   * 分组目录的本地筛选。
+   *
+   * 生产 prd 一个命名空间就有 239 个分组，左侧目录是一次性平铺的按钮列表——
+   * 找某一个分组只能靠滚动翻找。分组数超过阈值时给一个本地筛选框（纯前端过滤，
+   * 不再打接口：分组列表本来就是当前命名空间的全量）。
+   */
+  const [groupFilter, setGroupFilter] = useState('');
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [content, setContent] = useState<ConfigContent | null>(null);
@@ -164,6 +182,36 @@ export default function ConfigCenterPage() {
     loadNamespaces();
   }, [loadNamespaces]);
 
+  // 条数补齐：只针对后端没给条数的（configCount < 0），并行发、谁先回来谁先填。
+  useEffect(() => {
+    const missing = namespaces
+      .filter((item) => item.configCount < 0)
+      .map((item) => item.namespaceId)
+      .filter((id) => namespaceCounts[id] === undefined);
+    if (!missing.length) {
+      return;
+    }
+    let cancelled = false;
+    missing.forEach((namespaceId) => {
+      listConfigEntries({ namespaceId, pageNum: 1, pageSize: 1 })
+        .then((page) => {
+          if (cancelled) {
+            return;
+          }
+          setNamespaceCounts((prev) => (
+            prev[namespaceId] === undefined ? { ...prev, [namespaceId]: page.total } : prev
+          ));
+        })
+        .catch(() => {
+          // 读不到就保持「未知」：这里的失败不该把整页拖进错误态，
+          // 也不该伪造成 0 条（0 会被读成「该空间没有配置」）。
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [namespaces, namespaceCounts]);
+
   const loadEntries = useCallback((namespaceId: string, group: string | null, kw: string) => {
     setEntriesLoading(true);
     setEntriesFailed(false);
@@ -235,6 +283,16 @@ export default function ConfigCenterPage() {
     });
     return Array.from(seen.entries()).sort((left, right) => left[0].localeCompare(right[0]));
   }, [entries]);
+
+  // 分组数超过这个量级才给筛选框：小目录多一个输入框只是噪音。
+  const GROUP_FILTER_THRESHOLD = 12;
+  const visibleGroups = useMemo(() => {
+    const needle = groupFilter.trim().toLowerCase();
+    if (!needle) {
+      return groups;
+    }
+    return groups.filter(([group]) => group.toLowerCase().includes(needle));
+  }, [groups, groupFilter]);
 
   const openConfig = useCallback((entry: ConfigEntry) => {
     if (!activeNamespaceId) {
@@ -363,27 +421,45 @@ export default function ConfigCenterPage() {
               </Typography.Text>
             </div>
           ) : null}
-          {namespaces.map((namespace) => (
-            <button
-              key={namespace.namespaceId}
-              type="button"
-              className={`config-center-tree-item${namespace.namespaceId === activeNamespaceId ? ' is-active' : ''}`}
-              onClick={() => {
-                setActiveNamespaceId(namespace.namespaceId);
-                setActiveGroup(null);
-              }}
-            >
-              <span className="config-center-tree-name">{namespace.namespaceName || namespace.namespaceId}</span>
-              <span className="config-center-tree-meta">
-                {namespace.environment || '—'}
-                {' · '}
-                {namespace.configCount < 0 ? '未知条数' : `${namespace.configCount} 条`}
-              </span>
-            </button>
-          ))}
+          {namespaces.map((namespace) => {
+            const known = namespace.configCount >= 0
+              ? namespace.configCount
+              : namespaceCounts[namespace.namespaceId];
+            return (
+              <button
+                key={namespace.namespaceId}
+                type="button"
+                className={`config-center-tree-item${namespace.namespaceId === activeNamespaceId ? ' is-active' : ''}`}
+                onClick={() => {
+                  setActiveNamespaceId(namespace.namespaceId);
+                  setActiveGroup(null);
+                  // 切命名空间必须清掉分组筛选：上一空间的关键字留在框里，
+                  // 新空间的分组列表会「看起来是空的」，而实际只是被旧关键字过滤掉了。
+                  setGroupFilter('');
+                }}
+              >
+                <span className="config-center-tree-name">{namespace.namespaceName || namespace.namespaceId}</span>
+                <span className="config-center-tree-meta">
+                  {namespace.environment || '—'}
+                  {' · '}
+                  {known === undefined ? '条数统计中' : `${known} 条`}
+                </span>
+              </button>
+            );
+          })}
           {groups.length ? (
             <div className="config-center-groups">
               <Typography.Text type="secondary" className="config-center-groups-title">分组</Typography.Text>
+              {groups.length > GROUP_FILTER_THRESHOLD ? (
+                <Input
+                  allowClear
+                  size="small"
+                  value={groupFilter}
+                  onChange={(event) => setGroupFilter(event.target.value)}
+                  placeholder={`筛选 ${groups.length} 个分组`}
+                  aria-label="筛选分组"
+                />
+              ) : null}
               <button
                 type="button"
                 className={`config-center-tree-item${activeGroup === null ? ' is-active' : ''}`}
@@ -391,7 +467,7 @@ export default function ConfigCenterPage() {
               >
                 <span className="config-center-tree-name">全部分组</span>
               </button>
-              {groups.map(([group, count]) => (
+              {visibleGroups.map(([group, count]) => (
                 <button
                   key={group}
                   type="button"
@@ -402,6 +478,11 @@ export default function ConfigCenterPage() {
                   <span className="config-center-tree-meta">{count} 条</span>
                 </button>
               ))}
+              {groups.length > 0 && visibleGroups.length === 0 ? (
+                <Typography.Text type="secondary" className="config-center-tree-meta">
+                  没有匹配的分组
+                </Typography.Text>
+              ) : null}
             </div>
           ) : null}
         </aside>
