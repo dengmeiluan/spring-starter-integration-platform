@@ -32,11 +32,6 @@ const TESTS = join(ROOT, 'tests');
 const ENTRY_ALLOWLIST = new Set([
   'src/main.tsx',
   'src/ConsoleApp.tsx',
-  // 2026-11-18 记录：页面已不再 import 它，但 connectionsPageContract 仍在**读取它的源码**
-  // 断言「断连细条 / 一次连接周期只对齐一次 / JOB_NOT_FOUND 收敛」三条不变量。
-  // 也就是说这三条不变量现在被守在一份没人调用的 hook 上——需要先决定它们该落在哪里
-  // （页面内联？还是搬进别的 hook？），删 hook 与改契约必须同一个提交做。在此之前白名单放行。
-  'src/hooks/useConnectionLiveStatus.ts',
 ]);
 
 const walk = (dir, out = []) => {

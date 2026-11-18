@@ -146,6 +146,7 @@ import {
   getUserEventConnectionState,
   requestUserEvent,
   subscribeUserEvent,
+  subscribeUserEventConnectionState,
 } from '../socket/infraSocket';
 import {
   createConnectionSecretActions,
@@ -577,6 +578,15 @@ export default function ConnectionsPage() {
     getUserEventConnectionState() === 'CONNECTED',
   );
   const [socketOffline, setSocketOffline] = useState(false);
+  // 2026-11-18 修复：此前订阅连接状态的逻辑只存在于 hooks/useConnectionLiveStatus，
+  // 而那个 hook 已无人 import（契约测试却仍在读它）——结果是 socketConnected 只在初始化读一次、
+  // socketOffline 永远为 false：断连细条不出现，重连后的任务对齐也不会触发。
+  // 现在订阅回到页面（唯一来源），与资源页同一写法。
+  useEffect(() => subscribeUserEventConnectionState((state) => {
+    const connected = state === 'CONNECTED';
+    setSocketConnected(connected);
+    setSocketOffline(!connected);
+  }), []);
   const jobStatusSyncRef = useRef('');
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   // 2.0.51：刷新入口按真实权限显隐（响应式——session 权限拉取完成后自动更新）。

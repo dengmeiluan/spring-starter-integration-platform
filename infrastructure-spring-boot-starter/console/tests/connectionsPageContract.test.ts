@@ -1395,25 +1395,26 @@ test('D2: 断连恢复对齐——重连后 JOB_STATUS 一次性对齐任务真�
   assert.match(combinedSource, /jobStatusSyncEvent\(/);
 });
 
-test('D2: 断连细条接线 onStatusChange，会话失效时让位失效位', () => {
-  // 2026-11-13：接线从页面搬进 hooks/useConnectionLiveStatus（「一次连接周期只对齐一次 /
-  // 断线即复位 / JOB_NOT_FOUND 诚实收敛」三条不变量随之搬走）。断言按归属改读 hook，
-  // 另加一条钉住「页面只通过 hook 拿在线态」——强度不变，只换读取源。
-  const liveStatusSource = readFileSync(
-    new URL('../src/hooks/useConnectionLiveStatus.ts', import.meta.url), 'utf8',
-  ).replace(/\r\n/g, '\n');
-  assert.match(liveStatusSource, /onStatusChange\(/);
-  assert.match(liveStatusSource, /subscribeUserEventConnectionState\(/);
+test('D2: 断连细条接线订阅连接状态，会话失效时让位失效位', () => {
+  // 2026-11-18 修正读取源：这段订阅原本搬进了 hooks/useConnectionLiveStatus，但那个 hook
+  // 后来变成**无人 import**（页面不再引用它），契约却还在读它的源码——等于守着一份
+  // 不在运行路径上的代码。后果是静默的：`socketConnected` 只在初始化读一次、
+  // `socketOffline` 永远 false，断连细条不出现、重连后也不会对齐任务。
+  // 现在订阅回到页面（唯一来源），断言改读页面：
+  assert.match(source, /subscribeUserEventConnectionState\(/);
   // 三不变量：断线复位 / 一次连接周期只对齐一次 / 任务不可考时收敛
-  assert.match(liveStatusSource, /syncedJobRef\.current = ''/);
-  assert.match(liveStatusSource, /syncedJobRef\.current === jobId/);
-  assert.match(liveStatusSource, /JOB_NOT_FOUND/);
+  assert.match(source, /jobStatusSyncRef\.current = ''/);
+  assert.match(source, /jobStatusSyncRef\.current === progress\.jobId/);
+  assert.match(source, /JOB_NOT_FOUND/);
   // 页面接线：离线细条与「会话失效优先」仍在页面里（那是展示判断，不属于状态机）
   assert.match(combinedSource, /实时推送已断开，列表浏览不受影响，正在重连…/);
   assert.match(combinedSource, /socketOffline && !sessionExpired/);
-  // 页面不得再自己订阅连接状态（否则两处订阅会造成 toggle 抖动）
-  assert.doesNotMatch(source, /useEffect\(\(\) => onStatusChange\(/,
-    '页面又自己订阅了连接状态——在线态必须只有 useConnectionLiveStatus 一个来源');
+  // 唯一来源：订阅只能有一处（两处订阅会让在线态来回切，造成细条抖动）
+  assert.equal(
+    (source.match(/subscribeUserEventConnectionState\(/g) || []).length,
+    1,
+    '页面内订阅连接状态出现多次——在线态必须只有一处订阅来源',
+  );
 });
 
 test('D6: 预检响应的新 snapshotVersion 被采纳，EXPLICIT_IDS 自动按最新快照重跑一次', () => {
