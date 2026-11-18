@@ -108,7 +108,11 @@
 .mcp-verdict-item.is-fail .mcp-verdict-label { color: var(--qh-error); font-weight: 600; }
 .mcp-verdict-item.is-warn .mcp-verdict-label { color: var(--qh-warning, var(--qh-text-secondary)); }
 .mcp-verdict-detail { flex: 1 1 auto; min-width: 0; color: var(--qh-text-secondary); }
-.mcp-verdict-action { flex: 0 0 auto; color: var(--qh-text-tertiary); }
+/* 2026-11-19 实测：跑完「协议自检」后舞台横向溢出 73px，越界的正是这一行——
+   它里面有 `mcp/infra-mcp-cli.mjs probe --url <endpoint> …` 这种长串。
+   `flex: 0 0 auto` 让它既不能收缩也不肯换行，于是整行把 stage 撑宽。
+   改成可收缩 + 允许在任意处断词：这一行是**命令**，断行比横向滚动好。 */
+.mcp-verdict-action { flex: 0 1 auto; min-width: 0; color: var(--qh-text-tertiary); overflow-wrap: anywhere; }
 /* 可排序列头：看起来仍是表头（字重/字号/颜色继承），只在 hover/focus 时显出可点——
    列头是信息，不是按钮；但「哪列能排」又必须能被摸到，所以用 hover 与 aria-sort 双通道。 */
 /* transition 是硬要求（hover 改色无过渡会被守卫拦）：鼠标移上去不该「啪」地跳色。 */

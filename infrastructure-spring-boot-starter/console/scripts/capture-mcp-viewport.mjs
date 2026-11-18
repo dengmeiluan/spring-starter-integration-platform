@@ -150,6 +150,46 @@ try {
       lines.push(`${TABS[index]}: 取不到舞台（${digest.error}）`);
       continue;
     }
+    // 01 接入总览：额外拍「跑完协议自检」之后的状态。
+    // 2026-11-19 实测：那一步会在体检卡里插入一张判定报告，其中一行是长命令
+    // （`mcp/infra-mcp-cli.mjs probe --url …`），它曾把舞台撑出 73px 横向滚动——
+    // 默认态干净、交互态不干净。已修，这里留一份可重复的证据。
+    if (TABS[index] === '01-overview') {
+      const checkRan = await evaluate(`(() => {
+        const button = [...document.querySelectorAll('button')].find((el) => el.textContent.includes('协议自检'));
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await sleep(2200);
+      if (checkRan) {
+        const after = await evaluate(`(() => {
+          const stage = document.querySelector('.mcp-stage');
+          if (!stage) return { error: 'no-stage' };
+          const sr = stage.getBoundingClientRect();
+          const offenders = [];
+          for (const el of stage.querySelectorAll('*')) {
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.right > sr.right + 0.5) {
+              if (el.closest('.mcp-table-audit, .mcp-signal-chain, .infra-resource-table-wrap, code, pre')) continue;
+              offenders.push((String(el.className) || el.tagName).slice(0, 26));
+            }
+          }
+          return {
+            verdict: document.querySelector('.mcp-verdict-summary')?.textContent?.trim() ?? '',
+            scroll: stage.scrollWidth > stage.clientWidth + 1,
+            offenders: [...new Set(offenders)].slice(0, 4),
+          };
+        })()`);
+        const shot = await send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(OUT_DIR, '01-overview-after-check.png'), Buffer.from(shot.result.data, 'base64'));
+        lines.push(
+          `01-overview-after-check | 判定=${after.verdict || '—'} | 舞台横滚=${after.scroll ? 'YES' : 'no'}`
+          + ` | 越界=${after.offenders.length ? after.offenders.join(',') : '无'}`,
+        );
+      }
+    }
+
     if (TABS[index] === '05-audit') {
       // 三个交互态，各自都可能挤坏窄档布局，而默认态看不出来：
       // ① 展开排障包（插入一块 6 字段的详情网格）② 筛选到 0 条（空态文案是否诚实）
