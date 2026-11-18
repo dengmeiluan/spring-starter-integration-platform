@@ -510,6 +510,20 @@ export default function ConfigCenterPage() {
       prev.includes(namespaceId) ? prev.filter((id) => id !== namespaceId) : prev.concat(namespaceId)
     ));
   }, []);
+  /**
+   * 每个命名空间**分批显示**（2026-11-18）：qa 一展开就是 268 行，整屏都是同名家族，
+   * 找东西反而更难。默认每组先给 30 行，按需「显示更多」——折叠解决"总量"，分批解决"单组太长"。
+   * 归零由 setXnsRev[key] 记录；关闭跨命名空间模式或换关键字时重置（见下方 effect）。
+   */
+  const XNS_REVEAL_STEP = 30;
+  const [xnsReveal, setXnsReveal] = useState<Record<string, number>>({});
+  const revealMore = useCallback((namespaceId: string, current: number) => {
+    setXnsReveal((prev) => ({ ...prev, [namespaceId]: current + XNS_REVEAL_STEP }));
+  }, []);
+  useEffect(() => {
+    // 关键字变了就回到"每组 30 行"的初始视图，避免残留旧的展开量让人以为筛漏了
+    setXnsReveal({});
+  }, [groupFilter, xnsMode]);
 
   /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
   const openConfigIn = useCallback((namespaceId: string, group: string, dataId: string) => {
@@ -832,7 +846,7 @@ export default function ConfigCenterPage() {
                       {nsGroup.rows.length} 个分组 / {nsGroup.totalConfigs} 条
                     </span>
                   </button>
-                  {collapsed ? null : nsGroup.rows.map((row) => (
+                  {collapsed ? null : nsGroup.rows.slice(0, xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP).map((row) => (
                     <button
                       key={`${row.namespaceId}/${row.group}`}
                       type="button"
@@ -849,6 +863,23 @@ export default function ConfigCenterPage() {
                       </span>
                     </button>
                   ))}
+                  {(() => {
+                    const revealed = xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP;
+                    const rest = nsGroup.rows.length - revealed;
+                    if (collapsed || rest <= 0) {
+                      return null;
+                    }
+                    return (
+                      <button
+                        type="button"
+                        className="config-center-xns-more"
+                        onClick={() => revealMore(nsGroup.namespaceId, revealed)}
+                        style={{ display: 'block', width: '100%', padding: '6px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
+                      >
+                        显示更多（还有 {rest} 个）
+                      </button>
+                    );
+                  })()}
                 </div>
               );
             })}
