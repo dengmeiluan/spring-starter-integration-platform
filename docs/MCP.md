@@ -111,7 +111,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 | `infra_resources` | `search`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
 | `infra_platform_links` | `list`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接列表；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
-| `infra_config_center` | `list-namespaces` / `list-configs` / `get-config` / `diff`（全部只读） | `infra:config:view`（四个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
+| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `diff`（全部只读） | `infra:config:view`（五个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
 > 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`
 > 均需 API-key `allow-write: true` + 对应权限 + 参数 `confirm: true` 显式确认 + 审计。
 > **生产写被硬禁（见 §4.1）**，读不受影响。
