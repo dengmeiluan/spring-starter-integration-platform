@@ -738,6 +738,14 @@ test('「即将耗尽」是可点读数：读到数字后的下一个问题就�
   assert.match(page, /取消这个筛选/, '没有取消出口');
 });
 
+test('配额读数要回答「还剩多少」与「80% 是谁的线」', () => {
+  // 「402/450 · 89%」只说了用了多少。运维真正要判断的是「还能撑多久」，
+  // 而 80% 这个阈值又是 KPI「即将耗尽」的判据——不写出来，两个读数的关系没人知道。
+  assert.match(page, /剩 \$\{Math\.max\(0, key\.dailyQuota - \(key\.todayCount \?\? 0\)\)\} 次/, '日配额没写剩余次数');
+  assert.match(page, /剩 \$\{Math\.max\(0, key\.monthlyQuota - \(key\.monthCount \?\? 0\)\)\} 次/, '月配额没写剩余次数');
+  assert.match(page, /占比达到 80% 即计入上方「即将耗尽」读数；配额在 UTC 零点重置/, '没有把 80% 阈值与重置时机写出来');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

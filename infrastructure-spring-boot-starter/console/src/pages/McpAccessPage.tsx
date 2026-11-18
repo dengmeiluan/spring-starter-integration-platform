@@ -2451,8 +2451,14 @@ export default function McpAccessPage() {
                 <span className="mcp-meter" aria-hidden="true">
                   <span className={`mcp-meter-fill${todayPercent >= 80 ? ' is-warn' : ''}`} style={{ width: `${todayPercent}%` }} />
                 </span>
-                <span className="mcp-meter-value">
+                {/* 「402/450 · 89%」只回答了「用了多少」，没回答「还剩多少」「80% 是谁的线」。
+                    这里补两句，并把阈值与 KPI 的关系写在 title 上（同一口径的唯一出处）。 */}
+                <span
+                  className="mcp-meter-value"
+                  title="占比达到 80% 即计入上方「即将耗尽」读数；配额在 UTC 零点重置"
+                >
                   {key.todayCount ?? 0}/{key.dailyQuota || '∞'} · {todayPercent}%
+                  {key.dailyQuota ? ` · 剩 ${Math.max(0, key.dailyQuota - (key.todayCount ?? 0))} 次` : ''}
                 </span>
               </div>
               <div className="mcp-meter-row">
@@ -2460,8 +2466,12 @@ export default function McpAccessPage() {
                 <span className="mcp-meter" aria-hidden="true">
                   <span className={`mcp-meter-fill${monthPercent >= 80 ? ' is-warn' : ''}`} style={{ width: `${monthPercent}%` }} />
                 </span>
-                <span className="mcp-meter-value">
+                <span
+                  className="mcp-meter-value"
+                  title="占比达到 80% 即计入上方「即将耗尽」读数；配额在 UTC 月初重置"
+                >
                   {key.monthCount ?? 0}/{key.monthlyQuota || '∞'} · {monthPercent}%
+                  {key.monthlyQuota ? ` · 剩 ${Math.max(0, key.monthlyQuota - (key.monthCount ?? 0))} 次` : ''}
                 </span>
               </div>
               <div className="mcp-key-foot">
