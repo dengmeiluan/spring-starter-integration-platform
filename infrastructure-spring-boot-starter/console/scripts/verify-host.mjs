@@ -27,7 +27,21 @@ const argOf = (name, fallback) => {
 const BASE = argOf('base', 'http://127.0.0.1:7788/quotehub').replace(/\/$/, '');
 const url = new URL(BASE);
 const PORT = url.port || '80';
+/**
+ * 上下文路径：宿主是 `/quotehub`；**预览站是空串**。
+ *
+ * <p>这两个场景的产物位置不同，必须分开传参——
+ * 宿主在 `<ctx>/infrastructure-console/`，预览站的根目录**就是**产物目录：
+ * <ul>
+ *   <li>有 ctx：`verify-deployed-console --context /quotehub`（它自己拼 `/infrastructure-console`）</li>
+ *   <li>无 ctx：`verify-deployed-console --base=`（显式空，不拼前缀）</li>
+ * </ul>
+ * <p>2026-11-19 我在这里踩过：以为 `--base http://127.0.0.1:8899` 就能验预览站，
+ * 结果它被拼成 `…:8899/infrastructure-console`，报「入口 chunk 返回的是 HTML」——
+ * 看着像产物坏了，其实是路径算错了。
+ */
 const CONTEXT = url.pathname.replace(/\/$/, '');
+const SKIP_GATE = args.includes('--skip-session-gate') || CONTEXT === '';
 
 const run = (label, script, scriptArgs) => new Promise((resolve) => {
   console.log(`\n── ${label} ─────────────────────────────────────────`);
@@ -35,7 +49,9 @@ const run = (label, script, scriptArgs) => new Promise((resolve) => {
   child.on('exit', (code) => resolve(code ?? 1));
 });
 
-const deployed = await run('产物指纹', 'scripts/verify-deployed-console.mjs', ['--port', PORT, '--context', CONTEXT]);
+const deployed = await run('产物指纹', 'scripts/verify-deployed-console.mjs', CONTEXT
+  ? ['--port', PORT, '--context', CONTEXT]
+  : ['--port', PORT, '--base=']);
 if (deployed !== 0) {
   // 措辞要准确：产物校验有三种失败（宿主不是这一版 / 源码比构建新 / 标记缺失），
   // 一律说成「不是这一版」会误导排查方向。
@@ -43,15 +59,21 @@ if (deployed !== 0) {
   process.exit(1);
 }
 
-const gate = await run('会话闸门', 'scripts/verify-host-session-gate.mjs', ['--base', BASE]);
-if (gate !== 0) {
-  console.error('\n[FAIL] 会话闸门不通过（见上）');
-  process.exit(1);
+if (SKIP_GATE) {
+  // 会话闸门验的是「宿主拒掉无效 token 之后页面怎么说」——预览站没有鉴权，验不了。
+  // 与其给一个恒过的假结果，不如明说跳过了哪一道。
+  console.log('\n── 会话闸门：跳过（预览站没有鉴权，这一道只对宿主有意义）──');
+} else {
+  const gate = await run('会话闸门', 'scripts/verify-host-session-gate.mjs', ['--base', BASE]);
+  if (gate !== 0) {
+    console.error('\n[FAIL] 会话闸门不通过（见上）');
+    process.exit(1);
+  }
 }
 
 // 把「本次验的是哪个提交」记下来：下一次的 console:changed 需要它，
 // 而这个 ref 一直靠我记（记错就会得出关于旧产物的结论）。
 const head = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
 console.log('');
-console.log(`=== PASS：产物指纹 + 会话闸门 均通过（本次验的提交 ${head}）===`);
+console.log(`=== PASS：${SKIP_GATE ? '产物指纹' : '产物指纹 + 会话闸门'} 通过（本次验的提交 ${head}）===`);
 console.log(`下次复验前先跑：npm run console:changed -- --since ${head}`);
