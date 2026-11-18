@@ -28,6 +28,7 @@ import {
   rotateMcpKey,
   updateMcpKey,
   type McpCallKeySummary,
+  type McpCallToolSummary,
   type McpCallRow,
   type McpCaller,
   type McpKeyLimits,
@@ -403,6 +404,8 @@ export default function McpAccessPage() {
   const [callsByKey, setCallsByKey] = useState<McpCallKeySummary[]>([]);
   /** 筛前扫描行数：区分「筛选没命中」与「本来就没有留档」。 */
   const [callsScanned, setCallsScanned] = useState(0);
+  /** 按工具汇总（服务端算，按最大耗时倒序）：回答「哪个工具慢」。 */
+  const [callsByTool, setCallsByTool] = useState<McpCallToolSummary[]>([]);
   /** 后端本次生效的取回上限（默认 500、上限 2000）——提示里要报真实数字。 */
   const [callsLimit, setCallsLimit] = useState<number | null>(null);
   /** 「加载更早」进行中：避免连点造成重复追加。 */
@@ -552,6 +555,7 @@ export default function McpAccessPage() {
       setCallsTruncated(Boolean(envelope.truncated));
       setCallsLimit(envelope.limit ?? null);
       setCallsByKey(envelope.byKey ?? []);
+      setCallsByTool(envelope.byTool ?? []);
     } catch (error) {
       setCalls([]);
       setCallsFailed(errorText(error, '调用留档未加载'));
@@ -2692,6 +2696,27 @@ export default function McpAccessPage() {
                     {row.keyName || row.keyId}
                   </button>
                 ) : <b>{row.keyName || '未知 key'}</b>}
+                <span className="mcp-muted">
+                  {row.count} 次 · 失败 {row.failed} · 均 {row.avgMs}ms · 峰 {row.maxMs}ms
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {/* 按工具汇总：阈值筛出慢调用后，真正要回答的是「哪个工具慢」。
+            点工具名把关键字设成该工具，等价于下钻（与按 key 汇总同一套交互）。 */}
+        {callsByTool.length > 1 ? (
+          <div className="mcp-bysum" aria-label="按工具汇总">
+            <span className="mcp-bysum-title">按工具（窗口内，慢的在前）</span>
+            {callsByTool.slice(0, 4).map((row) => (
+              <span className="mcp-bysum-item" key={row.tool ?? 'unknown'}>
+                <button
+                  type="button"
+                  className="mcp-link-button"
+                  onClick={() => { setCallKeyword(row.tool ?? ''); setCallPage(0); }}
+                >
+                  {row.tool || '未知工具'}
+                </button>
                 <span className="mcp-muted">
                   {row.count} 次 · 失败 {row.failed} · 均 {row.avgMs}ms · 峰 {row.maxMs}ms
                 </span>

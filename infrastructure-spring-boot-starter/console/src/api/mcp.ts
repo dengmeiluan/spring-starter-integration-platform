@@ -222,6 +222,16 @@ export interface McpCallKeySummary {
   maxMs: number;
 }
 
+/** 按工具汇总（窗口内口径，按最大耗时倒序）。 */
+export interface McpCallToolSummary {
+  tool?: string;
+  method?: string;
+  count: number;
+  failed: number;
+  avgMs: number;
+  maxMs: number;
+}
+
 export interface McpCallsEnvelope {
   calls: McpCallRow[];
   count: number;
@@ -239,6 +249,8 @@ export interface McpCallsEnvelope {
   /** 按 key 聚合（服务端算，与 calls 同源；byKeyScope 说明口径）。 */
   byKey?: McpCallKeySummary[];
   byKeyScope?: string;
+  /** 按工具汇总（服务端算，按最大耗时倒序）：回答「哪个工具慢」。 */
+  byTool?: McpCallToolSummary[];
   /** 筛前扫描行数：区分「筛选没命中」与「本来没有留档」。 */
   scanned?: number;
   /** 服务端是否应用了筛选。 */
@@ -361,6 +373,7 @@ export async function listMcpKeyCalls(params: {
     // 而类型检查不会报错（可选字段）。本轮 byKey 就是这么被吞掉的。
     byKey: asArray<McpCallKeySummary>(body.byKey),
     byKeyScope: typeof body.byKeyScope === "string" ? body.byKeyScope : undefined,
+    byTool: asArray<McpCallToolSummary>(body.byTool),
     // scanned = 筛前扫描了多少行。它是「筛选没命中」与「本来就没有留档」的唯一区分依据。
     scanned: typeof body.scanned === "number" ? body.scanned : asArray<McpCallRow>(body.calls).length,
     filtered: body.filtered === true,

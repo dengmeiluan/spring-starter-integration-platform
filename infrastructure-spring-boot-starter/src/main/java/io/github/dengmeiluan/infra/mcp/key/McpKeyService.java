@@ -406,6 +406,7 @@ public class McpKeyService {
         view.put("calls", kept);
         // 汇总跟着筛后的行走：否则「按 key 汇总」与表格会互相矛盾
         view.put("byKey", summarizeByKey(kept));
+        view.put("byTool", summarizeByTool(kept));
         view.put("count", Integer.valueOf(kept.size()));
         view.put("scanned", Integer.valueOf(all.size()));
         view.put("filtered", Boolean.TRUE);
@@ -472,6 +473,7 @@ public class McpKeyService {
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
         view.put("byKey", summarizeByKey(rows));
+        view.put("byTool", summarizeByTool(rows));
         view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
@@ -479,6 +481,62 @@ public class McpKeyService {
         view.put("durable", Boolean.valueOf(auditRecorder.isDurable()));
         view.put("store", auditRecorder.storeKind());
         return view;
+    }
+
+    /**
+     * 按**工具**汇总当前这一页留档（窗口内口径）。
+     *
+     * <p>为什么与 byKey 并列：byKey 回答「谁在打最多」，而「哪条慢得离谱」的下一步
+     * 一定是「哪个工具慢」——两个问题在同一屏上先后出现。放服务端算的理由与 byKey 相同：
+     * 前端再算一遍就是第二套口径，一旦与截断不一致，两个数字会互相矛盾。
+     *
+     * <p>排序按**最大耗时**倒序（不是调用量）：这条带的用途是定位慢工具，
+     * 而「调用量大但每次都快」的工具排在最前面只会挡路。
+     */
+    private static List<Map<String, Object>> summarizeByTool(List<Map<String, Object>> rows) {
+        Map<String, Map<String, Object>> acc = new LinkedHashMap<String, Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            String tool = row.get("tool") == null ? "unknown" : String.valueOf(row.get("tool"));
+            Map<String, Object> bucket = acc.get(tool);
+            if (bucket == null) {
+                bucket = new LinkedHashMap<String, Object>();
+                bucket.put("tool", tool);
+                bucket.put("method", row.get("method"));
+                bucket.put("count", Integer.valueOf(0));
+                bucket.put("failed", Integer.valueOf(0));
+                bucket.put("totalMs", Long.valueOf(0L));
+                bucket.put("maxMs", Long.valueOf(0L));
+                acc.put(tool, bucket);
+            }
+            bucket.put("count", Integer.valueOf(((Integer) bucket.get("count")).intValue() + 1));
+            if (!Boolean.TRUE.equals(row.get("ok"))) {
+                bucket.put("failed", Integer.valueOf(((Integer) bucket.get("failed")).intValue() + 1));
+            }
+            long ms = numberOf(row.get("ms"));
+            bucket.put("totalMs", Long.valueOf(((Long) bucket.get("totalMs")).longValue() + ms));
+            bucket.put("maxMs", Long.valueOf(Math.max(((Long) bucket.get("maxMs")).longValue(), ms)));
+        }
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> bucket : acc.values()) {
+            int count = ((Integer) bucket.get("count")).intValue();
+            long total = ((Long) bucket.get("totalMs")).longValue();
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("tool", bucket.get("tool"));
+            row.put("method", bucket.get("method"));
+            row.put("count", Integer.valueOf(count));
+            row.put("failed", bucket.get("failed"));
+            row.put("avgMs", Long.valueOf(count == 0 ? 0L : total / count));
+            row.put("maxMs", bucket.get("maxMs"));
+            out.add(row);
+        }
+        Collections.sort(out, new Comparator<Map<String, Object>>() {
+            @Override
+            public int compare(Map<String, Object> left, Map<String, Object> right) {
+                return Long.compare(((Long) right.get("maxMs")).longValue(),
+                        ((Long) left.get("maxMs")).longValue());
+            }
+        });
+        return out;
     }
 
     /**
@@ -566,6 +624,7 @@ public class McpKeyService {
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
         view.put("byKey", summarizeByKey(rows));
+        view.put("byTool", summarizeByTool(rows));
         view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
@@ -622,6 +681,7 @@ public class McpKeyService {
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
         view.put("byKey", summarizeByKey(rows));
+        view.put("byTool", summarizeByTool(rows));
         view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Math.max(7, properties.getAuditRetentionDays()));

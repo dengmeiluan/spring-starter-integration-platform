@@ -530,6 +530,15 @@ test('「只看慢调用」阈值筛选随请求下发（客户端不再筛第�
   assert.match(page, /setCallMinMs\(0\);/, '清空筛选没有复位阈值');
 });
 
+test('按工具汇总：阈值筛出慢调用后回答「哪个工具慢」，并可下钻', () => {
+  // byKey 回答「谁在打最多」，byTool 回答「哪个工具慢」——同一屏上先后出现的两个问题。
+  assert.match(api, /byTool\?: McpCallToolSummary\[\]/, '类型缺 byTool');
+  assert.match(api, /byTool: asArray<McpCallToolSummary>\(body\.byTool\)/, '映射没有透传 byTool');
+  assert.match(page, /aria-label="按工具汇总"/, '没有渲染按工具汇总');
+  assert.match(page, /慢的在前/, '没有说明排序口径（按最大耗时倒序）');
+  assert.match(page, /setCallKeyword\(row\.tool \?\? ''\)/, '工具名不可下钻');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

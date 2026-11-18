@@ -318,6 +318,29 @@ class McpKeyServiceTest {
     }
 
     @Test
+    void callsPreviewSummarisesByToolSortedBySlowest() {
+        // 「哪条慢得离谱」的下一步一定是「哪个工具慢」。这条带按**最大耗时**倒序，
+        // 不是按调用量：调用量大但每次都快的工具排在前面只会挡路。
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 5L);
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 7L);
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_connections", false, 900L);
+
+        Map<String, Object> view = service.calls(KeyFixtures.operator(), null, Integer.valueOf(50));
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> byTool = (java.util.List<Map<String, Object>>) view.get("byTool");
+        assertNotNull(byTool);
+        assertEquals(2, byTool.size());
+        assertEquals("infra_connections", byTool.get(0).get("tool"), "最慢的工具必须排第一");
+        assertEquals(1, byTool.get(0).get("failed"));
+        assertEquals(900L, byTool.get(0).get("maxMs"));
+        assertEquals("infra_resources", byTool.get(1).get("tool"));
+        assertEquals(2, byTool.get(1).get("count"));
+        assertEquals(6L, byTool.get(1).get("avgMs"));
+    }
+
+    @Test
     void callsPreviewDoesNotFilterWhenNoFilterGiven() {
         McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
         service.reserveQuota(service.findById(issued.getRecord().getId()));

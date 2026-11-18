@@ -159,6 +159,20 @@ function api(path, search) {
       bucket.maxMs = Math.max(bucket.maxMs, Number(call.ms || 0));
       buckets.set(id, bucket);
     }
+    // 与后端同口径的「按工具汇总」：按最大耗时倒序（回答「哪个工具慢」）
+    const toolBuckets = new Map();
+    for (const call of page) {
+      const tool = call.tool || "unknown";
+      const bucket = toolBuckets.get(tool) || { tool, method: call.method, count: 0, failed: 0, totalMs: 0, maxMs: 0 };
+      bucket.count += 1;
+      if (!call.ok) bucket.failed += 1;
+      bucket.totalMs += Number(call.ms || 0);
+      bucket.maxMs = Math.max(bucket.maxMs, Number(call.ms || 0));
+      toolBuckets.set(tool, bucket);
+    }
+    const byTool = [...toolBuckets.values()]
+      .map((b) => ({ tool: b.tool, method: b.method, count: b.count, failed: b.failed, avgMs: b.count ? Math.round(b.totalMs / b.count) : 0, maxMs: b.maxMs }))
+      .sort((a, b) => b.maxMs - a.maxMs);
     const byKey = [...buckets.values()]
       .map((b) => ({ keyId: b.keyId, keyName: b.keyName, count: b.count, failed: b.failed, avgMs: b.count ? Math.round(b.totalMs / b.count) : 0, maxMs: b.maxMs }))
       .sort((a, b) => b.count - a.count);
@@ -169,6 +183,7 @@ function api(path, search) {
       limit,
       offset,
       byKey,
+      byTool,
       byKeyScope: "window",
       scanned: keyScoped.length,
       filtered: Boolean(kw) || win !== "all" || st !== "all",
