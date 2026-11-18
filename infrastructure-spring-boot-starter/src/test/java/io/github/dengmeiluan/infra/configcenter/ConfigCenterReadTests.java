@@ -13,6 +13,7 @@ import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.util.Arrays;
@@ -136,6 +137,73 @@ public final class ConfigCenterReadTests {
 
             assertEquals(1, records.size());
             assertEquals("DEFAULT_GROUP", records.get(0).getGroup());
+        }
+
+        // ──── 跨命名空间分组索引（2026-11-18 新增 /config-center/groups）────
+
+        @Test
+        void groupIndexAggregatesCountsAndReportsFreshness() {
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(),
+                    isNull(), anyInt(), anyInt()))
+                    .thenReturn(page(Arrays.asList(
+                            new NacosConfigMetadata("a.properties", "GROUP_A", "PROPERTIES"),
+                            new NacosConfigMetadata("b.properties", "GROUP_A", "PROPERTIES"),
+                            new NacosConfigMetadata("c.properties", "GROUP_B", "PROPERTIES"))));
+
+            List<InfrastructureConfigGroupVO> groups = service.listGroups(null);
+
+            assertEquals(2, groups.size());
+            assertEquals("GROUP_A", groups.get(0).getGroup());
+            assertEquals(2, groups.get(0).getConfigCount());
+            assertEquals("GROUP_B", groups.get(1).getGroup());
+            assertEquals(1, groups.get(1).getConfigCount());
+            assertTrue(groups.get(0).getStaleAfterMillis() >= 0, "索引必须自报新鲜度，不能假装实时");
+            assertEquals("n-qa", groups.get(0).getNamespaceId());
+        }
+
+        @Test
+        void groupIndexKeywordIsCaseInsensitiveSubstringMatch() {
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(),
+                    isNull(), anyInt(), anyInt()))
+                    .thenReturn(page(Arrays.asList(
+                            new NacosConfigMetadata("a.properties", "ORDER_GROUP", "PROPERTIES"),
+                            new NacosConfigMetadata("b.properties", "USER_GROUP", "PROPERTIES"))));
+
+            List<InfrastructureConfigGroupVO> hits = service.listGroups("order");
+
+            assertEquals(1, hits.size());
+            assertEquals("ORDER_GROUP", hits.get(0).getGroup());
+        }
+
+        @Test
+        void groupIndexIsCachedWithinTtlSoRepeatedSearchesDoNotTouchTheDataPlane() {
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(),
+                    isNull(), anyInt(), anyInt()))
+                    .thenReturn(page(Collections.singletonList(
+                            new NacosConfigMetadata("a.properties", "GROUP_A", "PROPERTIES"))));
+
+            service.listGroups(null);
+            service.listGroups("group");
+            service.listGroups("GROUP");
+
+            org.mockito.Mockito.verify(client, org.mockito.Mockito.times(1))
+                    .browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(),
+                            isNull(), anyInt(), anyInt());
+        }
+
+        @Test
+        void groupIndexRespectsGroupWhitelist() {
+            props.setGroups(Collections.singletonList("DEFAULT_GROUP"));
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(),
+                    isNull(), anyInt(), anyInt()))
+                    .thenReturn(page(Arrays.asList(
+                            new NacosConfigMetadata("a.properties", "DEFAULT_GROUP", "PROPERTIES"),
+                            new NacosConfigMetadata("b.properties", "ORDER_GROUP", "PROPERTIES"))));
+
+            List<InfrastructureConfigGroupVO> groups = service.listGroups(null);
+
+            assertEquals(1, groups.size());
+            assertEquals("DEFAULT_GROUP", groups.get(0).getGroup());
         }
 
         @Test
