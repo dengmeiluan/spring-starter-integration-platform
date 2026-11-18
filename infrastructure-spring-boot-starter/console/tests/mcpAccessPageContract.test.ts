@@ -965,6 +965,17 @@ test('「以此为模板签发」必须真的签发新 key，不是编辑原 key
   assert.match(page, /placeholder=\{templateFrom \? `可填 \$\{templateFrom\}-copy` : '请输入名称（必填）'\}/);
 });
 
+test('审计表的两个可排序列：按钮能点、aria-sort 跟着走', () => {
+  // 2026-11-19 实测：点「时间」内层按钮 → 升序（行序翻转）→ 再点 → 降序，`aria-sort` 同步变化。
+  // 注意表头 `span` 本身没有 onClick，可点的是里面的 `.mcp-sort-button`——
+  // 我第一版探针点的是 span，白跑一轮。
+  for (const [key, label] of [['at', '时间'], ['ms', '耗时']]) {
+    assert.match(page, new RegExp(`aria-sort=\\{sortAria\\('${key}'\\)\\}`), `${label} 列没绑 aria-sort`);
+    assert.match(page, new RegExp(`onClick=\\{\\(\\) => toggleCallSort\\('${key}'\\)\\}`), `${label} 列没有排序开关`);
+  }
+  assert.match(page, /className="mcp-sort-button"/, '排序按钮类名丢了——样式与可点击性都挂在它上面');
+});
+
 test('一次性明文弹层：关闭即从页面消失，全选与复制都给到那一串', () => {
   // 2026-11-19 实测（轮换后弹出）：①「全选 key」→ selection 恰好是那 34 字符明文；
   // ②「复制 key」→ 剪贴板内容与明文逐字相同，toast 说「完整 key 已复制——它只在这个窗口里出现」；
