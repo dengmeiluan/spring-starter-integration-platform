@@ -398,3 +398,23 @@ node scripts/verify-density.mjs           # 视觉密度 · 相邻元素间距�
 - **密度令牌化**：`line-height` 仍有 15 个离散值，`--infra-row-height-*` 消费 0 次、
   `--infra-space-*` 只用 4 次，而 `padding` 声明有 161 条。这是下一轮的事。
 - **焦点环二分**（元素 outline / 容器软环）只做了全局兜底，16 处显式 `outline` 未收敛。
+
+## 10. 表格「冻结 / 吸顶 / 撑满」的实测口径（antd 6，2026-11-18）
+
+这三件事**都已实现并有守卫**，但它们的实现位置很容易被量错——2026-11-18 我连着两轮
+用 CDP 探针测出「冻结列 0 个」「表头不吸顶」，据此还改了一次代码，事后证明**两次都是探针写错**，
+功能本身一直正常。把口径记在这里，避免下一个人（或下一个 AI）重复：
+
+| 要点 | 事实 | 量错会怎样 |
+|---|---|---|
+| 固定列的类名 | antd **6.x** 用 `ant-table-cell-fix-start` / `-fix-end`；`-fix-left` / `-fix-right` 是 antd 5 的 | 查旧类名会得到 0，误判「没有冻结列」 |
+| sticky 挂在哪 | `.ant-table-thead > tr > **th**`（见 `connections.css`），不是 `<thead>` | 量 `thead` 的 computed `position` 永远是 `static` |
+| 纵向滚动发生在 | `.connection-table-region .ant-table-content`（`overflow-y: auto !important`），**不是 window** | 滚 window 看表头位移，得到「不吸顶」的假结论 |
+| 冻结由谁控制 | `connectionColumns.tsx`：`freezeCount = Math.max(tablePrefs.freezeN ?? 0, 1)`，首列恒冻结 | 以为要加 `fixed: 'left'`，其实是冗余改动 |
+| 撑满的判据 | `.ant-table-content` 的 `clientWidth` 与内部 `<table>` 宽度对齐（`min-width: 0 !important` 压掉 rc-table 的百分比溢出） | 拿外层 wrapper 宽比，会以为差 15px 是 bug |
+
+守卫位置：`tests/connectionsPageContract.test.ts`（sticky th 规则、flex 链保住分页器、
+冻结列不与拖拽手柄冲突）。
+
+**口诀**：测这三件事，先确认「量的是哪个元素、滚的是哪个容器、antd 是哪个大版本」，
+三者任一错，结论就与事实相反。
