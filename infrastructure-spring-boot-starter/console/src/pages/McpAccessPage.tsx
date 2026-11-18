@@ -1424,6 +1424,20 @@ export default function McpAccessPage() {
                       <span className="mcp-verdict-label">{check.label}</span>
                       <span className="mcp-verdict-detail">{check.detail}</span>
                       {check.action ? <span className="mcp-verdict-action">→ {check.action}</span> : null}
+                      {/* 「真实调用验证」这一条光说「去跑 probe」不够：把带真实端点的命令
+                          直接给出来，用户复制即可执行。面板不持有明文，所以 token 留占位符。 */}
+                      {check.key === 'liveCall' ? (
+                        <button
+                          type="button"
+                          className="mcp-link-button"
+                          onClick={() => void copyText(
+                            `node mcp/infra-mcp-cli.mjs probe --url ${endpointUrl} --token <key> --json`,
+                            'probe 命令',
+                          )}
+                        >
+                          复制 probe 命令
+                        </button>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

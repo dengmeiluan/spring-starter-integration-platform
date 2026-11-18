@@ -485,6 +485,9 @@ test('「运行体检」必须做判定，不能只把两个响应打印出来�
   assert.match(page, /className={`mcp-verdict is-\$\{doctorReport\.verdict\}`}/, '体检结果没有渲染成列表');
   assert.match(page, /check\.action \?/, '体检列表没有渲染「下一步做什么」');
   // 判定规则本身在独立模块里有 8 条单测（tests/mcpDoctor.test.ts）
+  // 「真实调用验证」光说「去跑 probe」不够：给出带真实端点的命令，复制即可执行
+  assert.match(page, /复制 probe 命令/, '体检没有提供可复制的 probe 命令');
+  assert.match(page, /probe --url \$\{endpointUrl\} --token <key> --json/, 'probe 命令没有带真实端点');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
