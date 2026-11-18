@@ -198,3 +198,19 @@ test('文档里引用的 MCP 错误码必须在 Java 里真实存在（别让运
   }
   assert.deepEqual([...new Set(offenders)], [], '这些文档引用了 Java 里不存在的错误码：\n  ' + [...new Set(offenders)].join('\n  '));
 });
+
+test('docs/MCP.md 的生产判定口径必须与 McpProductionGuard 一致（白名单，不是黑名单）', () => {
+  const guard = read('infrastructure-spring-boot-starter/src/main/java/io/github/dengmeiluan/infra/mcp/McpProductionGuard.java');
+  // 测试白名单：从 Java 常量里取，文档必须逐个点名
+  const testTokens = (guard.match(/TEST_TOKENS[\s\S]{0,200}?Arrays\.asList\(([^)]*)\)/) ?? [])[1] ?? '';
+  const tokens = [...testTokens.matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
+  assert.ok(tokens.length >= 5, `只解析到 ${tokens.length} 个测试白名单词元，解析可能失效`);
+
+  const doc = read('docs/MCP.md');
+  const missing = tokens.filter((token) => !doc.includes(token));
+  assert.deepEqual(missing, [], `docs/MCP.md 没写到测试白名单词元：${missing.join(', ')}`);
+
+  // 必须说明这是**白名单**语义（其余一律生产），而不是「命中 prod 才是生产」
+  assert.match(doc, /生产判定是白名单，不是黑名单/, '文档没有点明这是白名单语义——按黑名单理解会漏判 staging / prod1');
+  assert.match(doc, /其余一律算生产/, '文档没有写「其余一律算生产」这条 fail-closed 规则');
+});

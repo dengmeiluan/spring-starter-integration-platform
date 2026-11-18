@@ -135,9 +135,20 @@ MCP 的调用方在进程之外、不在任何一次评审里——生产写漂�
 | `infra_platform_links.update` | **既有行 + 新值两侧都查** | 既有行在生产 → 拒绝（改到 qa 也算对生产行的写）；新值指向生产 → 拒绝 |
 | `infra_platform_links.delete` | 既有行 | 既有行在生产 → 拒绝 |
 
-**生产判定不靠字符串相等**：`prod` / `prd` / `production` / `pro` 都算生产；环境名按
-`_ . / \ : 空格` 归一成 `-` 后切词比对，于是 `intl-prd`、`cn-prod`、`PROD`、`pre_prod`
-全部命中，而 `product` 不会被误伤（整词不在集合里）。
+**生产判定是白名单，不是黑名单**（2026-11-14 改的，别按旧口径理解）：
+
+1. `null` / 空白 → **算生产**（没写环境不等于不是生产）；
+2. 切词后**任一词元**落在测试白名单 `dev / qa / uat / test / testing / sit` → 不算生产；
+3. **其余一律算生产**——包括 `prod1` / `production01` / `staging` / `gray` / `live` / 任意未知名字。
+
+早期实现只匹配 `prod` / `prd` / `production` / `pro`，于是 `prod1`（数字后缀切不出词元）与
+`staging`（压根不在黑名单里）都**漏判**；而业务侧 `EnvironmentDomains.isProductionDomain`
+用的是白名单——两套口径不一致，意味着「业务侧认为是生产、MCP 侧认为不是」的环境
+可以**通过 MCP 触发写操作**。现在两侧口径一致，`McpProductionGuard` 是 fail-closed 的那一半。
+
+词元解析保留不改成字符串相等：`intl-qa`、`cn_uat`、`qa2` 这类带前后缀的测试环境仍要被
+正确识别为测试（否则会把它们误锁），而归一化（`_ . / \ : 空格` → `-` 后切词）让
+`intl-prd`、`cn-prod`、`PROD`、`pre_prod` 全部落到「其余 = 生产」。
 
 拒绝时返回 JSON-RPC `-32003 FORBIDDEN`，报文里带**具体环境名**，便于调用方直接改参数重试。
 
