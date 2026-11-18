@@ -374,7 +374,15 @@ function api(path, search) {
   }
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (path.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
-  if (path.endsWith('/infrastructure/connections')) return CONNECTION_MOCK;
+  if (path.endsWith('/infrastructure/connections')) {
+    // 预览站也必须**应用 keyword**：否则「搜一个不存在的连接」在预览里永远搜不到空态，
+    // 那条「筛选到 0 条怎么说」的判据在这里根本验不了（2026-11-19 踩到）。
+    const kw = (search.get('keyword') || '').trim().toLowerCase();
+    if (!kw) return CONNECTION_MOCK;
+    const hit = CONNECTION_MOCK.records.filter((row) => Object.values(row)
+      .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)));
+    return { ...CONNECTION_MOCK, records: hit, total: hit.length };
+  }
   if (path.endsWith('/infrastructure/resource-locator/options')) return RESOURCE_OPTIONS_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/search')) return RESOURCE_SEARCH_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/catalog-stats')) return RESOURCE_CATALOG_STATS_MOCK;
