@@ -752,7 +752,7 @@ MCP 接入  126 节点 / 0 处   接入与规则 1469 / 0 处
 连接中心  252 / 0 处        资源中心   229 / 0 处        服务配置 3003 / 0 处
 ```
 
-### 10.12 「按筛选批量验证连接」——能力缺口的确切坐标
+### 10.12 「按筛选批量验证连接」——**能力已存在**（上一版结论有误，已更正）
 
 用户抱怨「能力过于简单弱化」时，最典型的一处是：连接中心**没法一键验证"当前筛选下全部未验证的连接"**。
 本轮把缺口查到字段级，记录在此，避免下次重新摸索。
@@ -783,3 +783,27 @@ FILTER_ALL     // 配合 filter(InfrastructureConnectionQuery) + excludedIds
 
 **本轮没有实现的原因**：第 1 步（找调用链）在本轮预算内没做完，而验证是有门禁的写动作，
 不适合在"链路没看清"的情况下动手。
+
+**更正（2026-11-19 同日）**：上一版把这里写成"缺口"，是因为我 grep 的关键词太窄
+（只搜 `FILTER_ALL` 与 `verifyInfrastructure*` 函数名），漏掉了真实实现链。
+
+真实实现（代码级证据）：
+
+```
+ConnectionsPage.tsx
+  filterVerificationTarget = filteredVerificationTarget(records, query, snapshotVersion, 'all')
+  verifyCurrentFilter = useCallback(...)   // 「验证当前筛选」
+  pageVerificationTarget = currentPageVerificationTarget(records, snapshotVersion)  // 「验证当前页」
+connectionWorkbenchGuidance.ts:97 filteredVerificationTarget(...)
+  workbenchMode === 'all' → { selection: { selectionMode: 'FILTER_ALL', filter: freezeQuery(query), excludedIds: [] } }
+```
+
+也就是说：**后端 `FILTER_ALL`、前端 target 构建、门禁解释（`filterVerifyBlockedReason`）三者都在**。
+这条不需要新做。
+
+**仍然没确认的**：这两个动作在界面上的**可达性**。生产探针在页面上只看到
+`「100 待验证 ▾」` 与行内「立即验证」，而点击该控件没有展开（疑似 hover 触发或另有承载面）。
+下一轮用 hover/长按或直接查 `ConnectionListControls` 的形态确认，并把结论写回本节。
+
+**教训**：判定"某能力缺失"之前，先按**能力名**（验证/筛选验证）而不是按**枚举/函数名**搜一遍代码，
+否则很容易得出"后端支持、前端没接"这种半对半错的结论。
