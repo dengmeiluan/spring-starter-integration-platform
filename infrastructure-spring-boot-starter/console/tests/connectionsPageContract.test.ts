@@ -2,78 +2,80 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const source = readFileSync(
+import { stripComments } from './helpers/sourceText.ts';
+
+const source = stripComments(readFileSync(
   new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
   'utf8',
-);
+));
 // A2 起 infrastructure.css 按域拆至 src/styles/，契约检索按级联序拼接全部切片。
 // Plan2-E1：导出预检抽屉已拆为 features/connections/ExportDrawer.tsx，
 // 其行为断言读组件源码（exportDrawerSource），接线断言读页面源码。
-const exportDrawerSource = readFileSync(
+const exportDrawerSource = stripComments(readFileSync(
   new URL('../src/features/connections/ExportDrawer.tsx', import.meta.url),
   'utf8',
-);
-const detailDrawerSource = readFileSync(
+));
+const detailDrawerSource = stripComments(readFileSync(
   new URL('../src/features/connections/DetailDrawer.tsx', import.meta.url),
   'utf8',
-);
-const listControlsSource = readFileSync(
+));
+const listControlsSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionListControls.tsx', import.meta.url),
   'utf8',
-);
-const toolbarSource = readFileSync(
+));
+const toolbarSource = stripComments(readFileSync(
   new URL('../src/features/connections/ToolbarFilters.tsx', import.meta.url),
   'utf8',
-);
-const kpiRowSource = readFileSync(
+));
+const kpiRowSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionKpiRow.tsx', import.meta.url),
   'utf8',
-);
-const probeDrawerSource = readFileSync(
+));
+const probeDrawerSource = stripComments(readFileSync(
   new URL('../src/features/connections/RedisProbeDrawer.tsx', import.meta.url),
   'utf8',
-);
-const fieldCopyDrawerSource = readFileSync(
+));
+const fieldCopyDrawerSource = stripComments(readFileSync(
   new URL('../src/features/connections/FieldCopyDrawer.tsx', import.meta.url),
   'utf8',
-);
-const batchBarSource = readFileSync(
+));
+const batchBarSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionBatchBar.tsx', import.meta.url),
   'utf8',
-);
-const tableComponentSource = readFileSync(
+));
+const tableComponentSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionsTable.tsx', import.meta.url),
   'utf8',
-);
+));
 // 2026-11-13：列渲染器（每格怎么画）整段下沉到 connectionColumnRenderers.tsx。
 // 页面组契约读的是「这些界面契约在哪个文件成立」，所以按归属把它并入 combinedSource——
 // **断言的严格程度一条都没动**，只是承认实现换了位置。
-const columnRenderersSource = readFileSync(
+const columnRenderersSource = stripComments(readFileSync(
   new URL('../src/features/connections/connectionColumnRenderers.tsx', import.meta.url),
   'utf8',
-);
+));
 // 2026-11-13：页头 + 横幅条 + 任务面板整块下沉到 connectionColumnRenderers 的同级模块。
 // 页面组契约读的是「这些界面契约在哪个文件成立」，所以按归属并入 combinedSource——
 // 断言的严格程度一条都没动。
 // 2026-11-13：表格区域（查找条/右键菜单/表体/分页器）下沉到 ConnectionTableRegion。
 // 2026-11-13：命令面板接线块（含空态命令面）下沉到 ConnectionCommandPalette。
 // 2026-11-13：四个抽屉的挂载收进 ConnectionDrawerHost。
-const drawerHostSource = readFileSync(
+const drawerHostSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionDrawerHost.tsx', import.meta.url),
   'utf8',
-);
-const paletteModuleSource = readFileSync(
+));
+const paletteModuleSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionCommandPalette.tsx', import.meta.url),
   'utf8',
-);
-const regionSource = readFileSync(
+));
+const regionSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionTableRegion.tsx', import.meta.url),
   'utf8',
-);
-const chromeSource = readFileSync(
+));
+const chromeSource = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionPageChrome.tsx', import.meta.url),
   'utf8',
-);
+));
 const combinedSource = [
   batchBarSource,
   tableComponentSource,
@@ -100,50 +102,50 @@ const styles = [
   'platform-links.css',
   'polish.css',
 ]
-  .map((f) => readFileSync(new URL(`../src/styles/${f}`, import.meta.url), 'utf8'))
+  .map((f) => stripComments(readFileSync(new URL(`../src/styles/${f}`, import.meta.url), 'utf8')))
   .join('\n');
 // KPI wording lives in the view module so the page renders one label per mode; the
 // safety-critical phrasing still has to be pinned somewhere.
-const viewSource = readFileSync(
+const viewSource = stripComments(readFileSync(
   new URL('../src/features/connections/connectionsView.ts', import.meta.url),
   'utf8',
-);
+));
 // 健康带已抽成独立组件，结构断言读组件源码，接线断言读页面源码。
-const bandSource = readFileSync(
+const bandSource = stripComments(readFileSync(
   new URL('../src/pages/ConnectionHealthBand.tsx', import.meta.url),
   'utf8',
-);
+));
 // 架构族 Segmented 选项的聚合/构建已抽成独立 helper，桶语义断言读 helper 源码。
-const familySegmentSource = readFileSync(
+const familySegmentSource = stripComments(readFileSync(
   new URL('../src/pages/familySegmentOptions.ts', import.meta.url),
   'utf8',
-);
+));
 // reveal/copy 失败文案与 revealed 行 TTL/立即隐藏断言读动作模块源码。
-const secretActionsSource = readFileSync(
+const secretActionsSource = stripComments(readFileSync(
   new URL('../src/features/connections/connectionSecretActions.ts', import.meta.url),
   'utf8',
-);
+));
 // 2.0.53 第七轮：TTL 时钟下沉后的组件源码单独读取
-const secretTtlSource = readFileSync(
+const secretTtlSource = stripComments(readFileSync(
   new URL('../src/features/connections/SecretTtlText.tsx', import.meta.url),
   'utf8',
-);
+));
 // W3：列定义（密度/列可见性/冻结列）抽成纯逻辑模块，结构断言读模块源码。
-const columnPrefsSource = readFileSync(
+const columnPrefsSource = stripComments(readFileSync(
   new URL('../src/features/connections/connectionTablePrefs.ts', import.meta.url),
   'utf8',
-);
+));
 // 深拆：连接列装配已下沉 features/connections/connectionColumns.tsx（纯工厂），
 // 列头拖拽/右键菜单/排序受控等装配层断言读该模块源码（页面只保留 useMemo 包裹）。
-const connectionColumnsSource = readFileSync(
+const connectionColumnsSource = stripComments(readFileSync(
   new URL('../src/features/connections/connectionColumns.tsx', import.meta.url),
   'utf8',
-);
+));
 // W3：搜索框（防抖/斜杠聚焦/建议下拉）已组件化（Task 12），行为断言读组件源码。
-const searchBoxSource = readFileSync(
+const searchBoxSource = stripComments(readFileSync(
   new URL('../src/components/SearchBox.tsx', import.meta.url),
   'utf8',
-);
+));
 
 test('connection page wires backend snapshot and source-health facts into the header', () => {
   assert.match(combinedSource, /snapshotVersion/);
@@ -288,10 +290,10 @@ test('an expiring snapshot never discards an open export preflight in silence', 
     1,
     '过期清理必须只有一处（两条触发路径共用同一个 onExpired）',
   );
-  const expiryHook = readFileSync(
+  const expiryHook = stripComments(readFileSync(
     new URL('../src/hooks/useConnectionSnapshotExpiry.ts', import.meta.url),
     'utf8',
-  );
+  ));
   // 钩子必须覆盖「进入即判」与「定时器到期」两条路径，并各自触发同一个回调
   assert.match(expiryHook, /if \(!cacheExpiresAt \|\| isSecretExpired\(cacheExpiresAt\)\) \{\s*\n\s*handleExpired\(\);/);
   assert.match(expiryHook, /window\.setTimeout\(handleExpired/);
@@ -543,10 +545,10 @@ test('connection drawer reuses the product-facing credential classification', ()
 test('sensitive reveal and copy actions expose one guarded in-flight state', () => {
   // 2026-11-13：闸门（快照门 / 全局互斥 / 只清自己的键）下沉到 useConnectionSecretGate。
   // 断言按归属改读 hook，**三条语义逐条保留**；行内 loading 的接线仍在页面，断言不动。
-  const gateSource = readFileSync(
+  const gateSource = stripComments(readFileSync(
     new URL('../src/hooks/useConnectionSecretGate.ts', import.meta.url),
     'utf8',
-  );
+  ));
   assert.match(gateSource, /const \[secretActionKey, setSecretActionKey\] = useState<string \| null>\(null\)/);
   assert.match(gateSource, /`reveal:\$\{record\.connectionId\}:\$\{field\}`/);
   assert.match(gateSource, /`copy:\$\{record\.connectionId\}:\$\{format\}`/);
@@ -1071,10 +1073,10 @@ test('filter changes load immediately; keyword debounce is owned by SearchBox', 
   assert.match(combinedSource, /setLoading\(true\);\s*setQuery\(nextQuery\)/);
   assert.doesNotMatch(combinedSource, /void loadConnections\(query\);\s*\}\)?, \[loadConnections, query\]\)\n\s*const replaceQuery/);
   // 守卫前提正向锁：防抖必须由 SearchBox 内建承担（删掉它=每击键直发请求，测试也绿）
-  const searchBoxSource = readFileSync(
+  const searchBoxSource = stripComments(readFileSync(
     new URL('../src/components/SearchBox.tsx', import.meta.url),
     'utf8',
-  );
+  ));
   assert.match(searchBoxSource, /debounceRef\.current = window\.setTimeout/);
   assert.match(searchBoxSource, /window\.clearTimeout\(debounceRef\.current\)/);
 });
@@ -1346,9 +1348,9 @@ test('L4: 首屏加载完成前不播报快照/空态结论（listLoadedOnce 门
 test('D3: WS 动作失败统一走 wsActionErrorPresentation，不直出原始 error.message', () => {
   // 2026-11-13：startLongJob 的失败分支随编排搬进 hooks/useConnectionLongJob。
   // 页面剩下的两处是取消任务与探活；hook 里一处。总数仍是 3——少一处就说明有人漏包了。
-  const longJobSource = readFileSync(
+  const longJobSource = stripComments(readFileSync(
     new URL('../src/hooks/useConnectionLongJob.ts', import.meta.url), 'utf8',
-  ).replace(/\r\n/g, '\n');
+  )).replace(/\r\n/g, '\n');
   assert.doesNotMatch(combinedSource, /messageApi\.error\(error instanceof Error/);
   assert.doesNotMatch(longJobSource, /\.error\(error instanceof Error/);
   assert.match(longJobSource, /sink\.error\(wsActionErrorPresentation\(error instanceof Error \? error\.message : ''\)\)/);
@@ -1596,14 +1598,14 @@ test('connection refresh entries are gated by the dedicated refresh permission (
 test('session permissions bootstrap fetches real infra permissions (2.0.51)', () => {
   // hasPermission 恒 true 时代结束：ConsoleApp 启动拉取 /infrastructure/session，
   // 权限集不持久化、拉取前 fail-closed。
-  const appSource = readFileSync(
+  const appSource = stripComments(readFileSync(
     new URL('../src/ConsoleApp.tsx', import.meta.url),
     'utf8',
-  );
-  const authSource = readFileSync(
+  ));
+  const authSource = stripComments(readFileSync(
     new URL('../src/store/auth.ts', import.meta.url),
     'utf8',
-  );
+  ));
   assert.match(appSource, /fetchInfrastructureSession/);
   assert.match(appSource, /applySessionPermissions/);
   assert.match(authSource, /permissions\.includes\(permission\)/);
@@ -1631,19 +1633,19 @@ test('Plan2-C3 命令面板：四态组件接线、快捷键、最近使用与�
   // 筛选流/常用命令全部落回 replaceQuery 单口（与 chips 行同一提交口）
   assert.match(combinedSource, /replaceQuery\(toggleFilterChip\(query, field, value\)\)/);
   // 「最近使用」的记录埋点在面板组件内（打开对象即记一次）
-  const paletteSource = readFileSync(
+  const paletteSource = stripComments(readFileSync(
     new URL('../src/components/CommandPalette.tsx', import.meta.url),
     'utf8',
-  );
+  ));
   assert.match(paletteSource, /recordRecentObject\(/);
 });
 
 test('Plan2-C4 常用视图：GET/POST/DELETE 接线、应用=反解回 replaceQuery', () => {
   // 2026-11-13：四段编排搬进 hooks/useConnectionSavedViews（「原始 urlFragment 缓存 /
   // 失败必须回响 / 空名不可存」三条语义随之搬走）。断言按归属改读 hook，强度不变。
-  const savedViewsSource = readFileSync(
+  const savedViewsSource = stripComments(readFileSync(
     new URL('../src/hooks/useConnectionSavedViews.ts', import.meta.url), 'utf8',
-  ).replace(/\r\n/g, '\n');
+  )).replace(/\r\n/g, '\n');
   assert.match(savedViewsSource, /listSavedViews\('connections'\)/);
   // 保存端点 consumes=!json：筛选走 query string（saveSavedView 内部拼接），不发请求体
   assert.match(savedViewsSource, /saveSavedView\(name, query\)/);
@@ -1665,10 +1667,10 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
   assert.match(source, /preflightError,/);
   assert.match(source, /runPreflight,/);
   // ② 命令面板：二次打开必须聚焦搜索框（autoFocus 只在首挂载生效，Drawer 不卸载内容）
-  const paletteSource = readFileSync(
+  const paletteSource = stripComments(readFileSync(
     new URL('../src/components/CommandPalette.tsx', import.meta.url),
     'utf8',
-  );
+  ));
   assert.match(paletteSource, /ref=\{inputRef\}/);
   assert.match(paletteSource, /inputRef\.current\?\.focus\(\)/);
   // 搜索失败与真实零结果不可同貌；二级态 Esc 先退回结果列表
@@ -1681,17 +1683,17 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
   assert.match(source, /loaded=\{listLoadedOnce\}/);
   // ④ 筛选下拉与常用视图下拉：加载/失败/空三态不再同貌
   // 2026-11-13：optionsLoading 的「在途≠没数据」语义随装配搬进 useConnectionToolbarProps
-  assert.match(readFileSync(new URL('../src/hooks/useConnectionToolbarProps.ts', import.meta.url), 'utf8'), /optionsLoading,/);
+  assert.match(stripComments(readFileSync(new URL('../src/hooks/useConnectionToolbarProps.ts', import.meta.url), 'utf8')), /optionsLoading,/);
   // 工具栏 props 契约里 optionsLoading 是可选布尔位（装配处在 hook 里）
-  assert.match(readFileSync(new URL('../src/features/connections/toolbarFiltersProps.ts', import.meta.url), 'utf8'), /optionsLoading\?: boolean/);
+  assert.match(stripComments(readFileSync(new URL('../src/features/connections/toolbarFiltersProps.ts', import.meta.url), 'utf8')), /optionsLoading\?: boolean/);
   assert.match(toolbarSource, /savedViewsLoading/);
   assert.match(toolbarSource, /savedViewsFailed/);
   assert.match(toolbarSource, /还没有保存过视图/);
   // 2026-11-13：装配搬进 useConnectionToolbarProps —— 这条「在途≠没数据」的算式随之外移。
   // 断言按归属改指 hook，算式本身**一字不改**。
   assert.match(
-    readFileSync(new URL('../src/hooks/useConnectionToolbarProps.ts', import.meta.url), 'utf8').length > 0
-      ? readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8')
+    stripComments(readFileSync(new URL('../src/hooks/useConnectionToolbarProps.ts', import.meta.url), 'utf8')).length > 0
+      ? stripComments(readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8'))
       : '',
     /optionsLoading: !listLoadedOnce && !listLoadFailed/,
   );
@@ -1699,7 +1701,7 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
   assert.match(toolbarSource, /disabled=\{!String\(savedViewName \|\| ''\)\.trim\(\)\}/);
   // 保存失败必须有回响——文案随编排搬进 hook，断言按归属改读 hook（强度不变）
   assert.match(
-    readFileSync(new URL('../src/hooks/useConnectionSavedViews.ts', import.meta.url), 'utf8'),
+    stripComments(readFileSync(new URL('../src/hooks/useConnectionSavedViews.ts', import.meta.url), 'utf8')),
     /视图保存失败，请稍后重试/,
   );
   // ⑤ 常用视图菜单孤儿骨架消失：单 divider + 空表不出组头
@@ -1765,7 +1767,7 @@ test('第三十四轮：恢复默认列宽入口——只清 widths 保留显隐
 test('KPI cards embed per-card share bars (round 45, overlap-safe)', () => {
   // 状态计数维度相互重叠——只允许每卡独立占比编码，禁止堆叠形态回归
   assert.doesNotMatch(source, /ConnectionKpiDistribution/);
-  const kpiSource = readFileSync(new URL('../src/features/connections/ConnectionKpiRow.tsx', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  const kpiSource = stripComments(readFileSync(new URL('../src/features/connections/ConnectionKpiRow.tsx', import.meta.url), 'utf8')).replace(/\s+/g, ' ');
   // 同门槛：paused/未加载不编码（share 为 null）
   assert.ok(kpiSource.includes('const share = (value: number) => (live ? null : kpiSharePct(value, summary.total));'));
   // 同源：占比相对五卡同一 summary 总量
@@ -1773,7 +1775,7 @@ test('KPI cards embed per-card share bars (round 45, overlap-safe)', () => {
   // 每卡轨道+填充；production 是环境维度不编码
   assert.ok(kpiSource.includes('connection-kpi-share is-'));
   assert.ok(kpiSource.includes('style={{ width:'));
-  const css = readFileSync(new URL('../src/styles/connections.css', import.meta.url), 'utf8');
+  const css = stripComments(readFileSync(new URL('../src/styles/connections.css', import.meta.url), 'utf8'));
   assert.ok(css.includes('.connection-kpi-share.is-usable .connection-kpi-share-fill'));
   assert.ok(css.includes('background: var(--qh-success);'));
   assert.ok(css.includes('.connection-kpi-share.is-pending .connection-kpi-share-fill'));
@@ -1788,9 +1790,9 @@ test('perf root-cause guards: no content-visibility on rows, no theme transition
   // ② .theme-transitioning 250ms 门控过渡（66 轮用 2.0.53 规则）= 主题切换真凶——
   //    数千元素并发颜色过渡：6×CPU 冻结 13.5s；无过渡瞬时翻转 p95 70ms。
   // 两处都是「CSS 级优化」反向劣化，禁止以任何形态回加。
-  const appSource = readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8');
-  const connCss = readFileSync(new URL('../src/styles/connections.css', import.meta.url), 'utf8');
-  const shellCss = readFileSync(new URL('../src/styles/shell.css', import.meta.url), 'utf8');
+  const appSource = stripComments(readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8'));
+  const connCss = stripComments(readFileSync(new URL('../src/styles/connections.css', import.meta.url), 'utf8'));
+  const shellCss = stripComments(readFileSync(new URL('../src/styles/shell.css', import.meta.url), 'utf8'));
   assert.doesNotMatch(connCss, /content-visibility/);
   assert.doesNotMatch(appSource, /theme-transitioning/);
   assert.doesNotMatch(shellCss, /theme-transitioning/);
