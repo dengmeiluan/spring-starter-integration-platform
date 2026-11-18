@@ -2865,6 +2865,18 @@ export default function McpAccessPage() {
     expanders[next]?.focus();
   };
 
+  /**
+   * 首次引导只列**实际渲染出来的**那几条汇总带。
+   *
+   * <p>为什么：单 key 作用域下「按 key 汇总」不会渲染（只有一行没信息量），
+   * 而引导若照抄三条，就等于**承诺屏幕上不存在的东西**——用户会去找那一块。
+   */
+  const firstRunHints = [
+    callsByKey.length > 1 ? '谁在打最多 → 按 key' : null,
+    callsByTool.length > 1 ? '哪个工具慢 → 按工具' : null,
+    callsByHour.length > 1 ? '几点开始慢 → 按小时' : null,
+  ].filter((hint): hint is string => hint !== null);
+
   const renderAudit = () => {
     const failed = filteredCalls.filter((call) => !call.ok).length;
     const successRate = filteredCalls.length ? Math.round(((filteredCalls.length - failed) / filteredCalls.length) * 100) : null;
@@ -2915,11 +2927,19 @@ export default function McpAccessPage() {
         {/* 这里曾经写过「当前身份没有 infra:mcp:key:audit」——那个权限串后端从来没定义过，
             等于永远告诉管理员「你缺一个无法被授予的权限」。真实门禁是 infra:mcp:overview
             （/keys/calls 的 @PreAuthorize），所以这里只如实说明数据口径，不再编造权限。 */}
+        {/* 首次进入引导：只在「有数据 + 还没筛」时出现——它解释这三条读数各自回答什么问题。
+            一旦开始筛选就自动消失，不会变成常驻噪音。 */}
+        {!callFilterActive && callsScanned > 0 && firstRunHints.length ? (
+          <p className="mcp-note mcp-note-tight">
+            这块可以这样问：{firstRunHints.join(' ｜ ')}。这些读数都只统计
+            <b>本次取回的窗口</b>，点名字可直接下钻到明细。
+          </p>
+        ) : null}
         {/* 按 key 汇总：服务端算（与 calls 同源），面板只渲染。
             口径写死在标题里——它统计的是**本次取回的行**，不是全量账本。 */}
         {callsByKey.length > 1 ? (
           <div className="mcp-bysum">
-            <span className="mcp-bysum-title">按 key 汇总（窗口内）</span>
+            <span className="mcp-bysum-title">谁在打最多 · 按 key（窗口内，点名字下钻）</span>
             {callsByKey.map((row) => (
               <span className="mcp-bysum-item" key={row.keyId ?? row.keyName ?? 'unknown'}>
                 {/* 汇总不是装饰：点 key 名直接下钻到这把 key 的留档——
@@ -2951,7 +2971,7 @@ export default function McpAccessPage() {
             点工具名把关键字设成该工具，等价于下钻（与按 key 汇总同一套交互）。 */}
         {callsByTool.length > 1 ? (
           <div className="mcp-bysum" aria-label="按工具汇总">
-            <span className="mcp-bysum-title">按工具（窗口内，慢的在前）</span>
+            <span className="mcp-bysum-title">哪个工具慢 · 按工具（慢的在前，点名字下钻）</span>
             {callsByTool.slice(0, 4).map((row) => (
               <span className="mcp-bysum-item" key={row.tool ?? 'unknown'}>
                 <button
@@ -2973,7 +2993,7 @@ export default function McpAccessPage() {
             只画出现过的小时（后端不补空档）：空柱会被读成「有数据且都是 0」。 */}
         {callsByHour.length > 1 ? (
           <div className="mcp-bysum" aria-label="按小时分布">
-            <span className="mcp-bysum-title">按小时（UTC，只列出现过的小时）</span>
+            <span className="mcp-bysum-title">几点开始慢 · 按小时（UTC，只列出现过的小时）</span>
             {callsByHour.slice(0, 8).map((row) => (
               <span className="mcp-bysum-item" key={row.hour}>
                 <b>{new Date(row.hour).toISOString().slice(11, 16)}</b>

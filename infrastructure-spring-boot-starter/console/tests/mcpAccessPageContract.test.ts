@@ -471,7 +471,9 @@ test('导出要把当前筛选一并传过去，并报真实条数', () => {
 test('留档按 key 汇总：服务端算、前端只渲染、口径写明窗口', () => {
   // 为什么必须在服务端算：放前端就是第二套统计口径，一旦与截断/窗口不一致，
   // 「面板 3 条」和「汇总说 47 次」会互相矛盾，而不会报错。
-  assert.match(page, /按 key 汇总（窗口内）/, '汇总标题没有写明口径');
+  // 2026-11-18：标题改成「谁在打最多 · 按 key（窗口内，点名字下钻）」——
+  // 既保留口径，又把「这条读数回答什么问题 / 能不能点」说出来
+  assert.match(page, /谁在打最多 · 按 key（窗口内，点名字下钻）/, '汇总标题没有写明口径与可下钻');
   assert.match(page, /callsByKey\.length > 1/, '汇总没有按「多 key 才显示」渲染');
   assert.match(page, /row\.avgMs/, '汇总没有渲染平均耗时');
   // 逐字段重建返回体时**必须显式透传**：漏一个可选字段，tsc 不会报，页面永远拿不到
@@ -686,6 +688,18 @@ test('体检 JSON 带上下文快照（结论脱离现场就读不懂）', () =>
   assert.match(page, /usableKeys: doctorInput \? usableKeyCount\(doctorInput\) : null/, 'usableKeys 没有复用体检的判定');
   // 体检输入要被记住，否则复制 JSON 时拿不到快照
   assert.match(page, /const \[doctorInput, setDoctorInput\] = useState<DoctorInput \| null>\(null\)/, '没有记住体检输入');
+});
+
+test('首次进入引导：只列屏幕上真有的汇总带，且筛选后自动消失', () => {
+  // 引导若照抄三条，就等于**承诺屏幕上不存在的东西**——单 key 作用域下「按 key 汇总」
+  // 本来就不渲染（只有一行没信息量），用户会去找那一块。
+  assert.match(page, /const firstRunHints = \[/, '没有自适应引导内容');
+  assert.match(page, /callsByKey\.length > 1 \? '谁在打最多 → 按 key' : null/, '引导没有按实际渲染决定是否列「按 key」');
+  assert.match(page, /callsByTool\.length > 1 \? '哪个工具慢 → 按工具' : null/, '引导没有按实际渲染决定是否列「按工具」');
+  // 自擦除：一开筛就消失，避免变成常驻噪音
+  assert.match(page, /!callFilterActive && callsScanned > 0 && firstRunHints\.length/, '引导没有「未筛选」条件');
+  // 措辞不能写死数量（可能只列两条）
+  assert.doesNotMatch(page, /这些读数都只统计[\s\S]{0,40}?三条都/, '引导措辞写死了「三条」');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
