@@ -1355,6 +1355,38 @@ class InfrastructureResourceLocatorServiceImplTest {
     }
 
     @Test
+    void optionsDegradePerFacetDimensionWhenOneQueryTimesOut() {
+        // 2026-11-18 线上事故回归：环境维度的 unnest 聚合撞 PG statement timeout，
+        // 整条 /options 曾以 500 返回，导致读数带全「—」、所有筛选下拉为空。
+        // 期望：失败维度退化为空，其余维度照常返回，接口不整体失败。
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS, "rds-test", "instance-test");
+        when(policy.allowedCatalogScope(eq(VIEW),
+                eq(InfrastructureCatalogAction.OPTIONS), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectEnvironmentFacet(
+                eq(InfrastructureCatalogOrigin.REAL), any()))
+                .thenThrow(new RuntimeException(
+                        "canceling statement due to statement timeout"));
+        when(docMapper.selectProductFacet(
+                eq(InfrastructureCatalogOrigin.REAL), any()))
+                .thenReturn(Collections.singletonList(facet("RDS")));
+        when(docMapper.selectResourceTypeFacet(
+                eq(InfrastructureCatalogOrigin.REAL), any()))
+                .thenReturn(Collections.singletonList(facet("TABLE")));
+
+        InfrastructureResourceOptionsVO options = service.options(VIEW);
+
+        assertTrue(options.getEnvironments().isEmpty(),
+                "超时维度应降级为空列表，而不是让整条 /options 500");
+        assertTrue(options.getProductTypes().contains(InfrastructureProductType.RDS),
+                "其它维度必须照常返回（产品）");
+        assertTrue(options.getResourceTypes().contains(InfrastructureResourceType.TABLE),
+                "其它维度必须照常返回（资源类型）");
+    }
+
+    @Test
     void optionsExposeConfigAuthorizedRefreshSourcesWithoutCatalogRows() {
         InfrastructureAllowedLocation first = InfrastructureAllowedLocation.builder()
                 .providerType(InfrastructureProviderType.ALIYUN)
