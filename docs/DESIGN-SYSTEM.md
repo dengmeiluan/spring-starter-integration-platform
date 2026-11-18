@@ -517,7 +517,10 @@ node console/scripts/verify-deployed-console.mjs --port 8899 --base=            
 - 导出跟随筛选、幽灵权限（页面用到的权限串必须存在于后端）
 - 三态互斥（无权限下面不许再跟「还没有留档」）
 - 文档漂移（控制器里的端点必须写进 `docs/MCP.md`）
-- 可达性（三档 × **六页 × 五个 MCP 工作台** × 五项）、死样式、样式预算
+- 可达性（三档 × **六页 × 五个 MCP 工作台** × 五项，共 150 条）——`npm run verify:reachability`
+  自带起预览与 headless Chrome，**已进 CI**（`reachability` 作业）与 `preflight:ci`；
+  早前它只能本地手动跑，于是第 66 轮「审计页 KPI 被裁」全靠截图才发现
+- 死样式、样式预算
 - **守卫的元守卫**（`tests/guardMetaContracts.test.ts`）：白名单片段不许为空、匹配逻辑必须显式拒绝空片段、
   白名单条目必须还能在源码里找到对应类名——「判据恒真」这种假绿比没写断言更危险
 

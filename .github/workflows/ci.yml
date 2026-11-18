@@ -106,6 +106,36 @@ jobs:
       - name: Tool contract parity (declared == dispatchable == documented)
         run: node --test tests/toolContract.test.mjs
 
+  # 可达性：三档 × 六页（含 MCP 五个工作台）× 五项，共 150 条断言。
+  #
+  # 2026-11-18 之前这一组**从来没有在 CI 里跑过**，只能靠本地手起预览 + Chrome，
+  # 于是「审计页 KPI 时间戳被裁」这类缺陷全靠截图才发现。守卫不跑＝没有把关。
+  # verify-reachability.mjs 自带起预览与 headless Chrome，用完收掉；
+  # runner 上 Chrome 已预装（CHROME_PATH 可覆盖）。
+  reachability:
+    name: Reachability (3 viewports × 6 pages × 5 checks)
+    runs-on: ubuntu-latest
+    needs: console          # 复用 console 作业构建好的产物
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter/console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: infrastructure-spring-boot-starter/console/package-lock.json
+      - name: Console assets from the console job
+        uses: actions/download-artifact@v4
+        with:
+          name: console-dist
+          path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
+      - name: Install
+        run: npm ci
+      - name: Reachability guard
+        run: npm run verify:reachability
+
   jar-contract:
     name: Jar contract (no fat jar, classes present)
     runs-on: ubuntu-latest
