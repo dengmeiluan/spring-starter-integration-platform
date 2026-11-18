@@ -849,7 +849,7 @@ export default function ConfigCenterPage() {
                 ? '正在读取服务端分组索引…'
                 : xnsFailed
                   ? '索引读取失败：请关闭后重试（需要 infra:config:view 权限）'
-                  : `命中 ${xnsMatches.length} 个分组，分布在 ${xnsGroups.length} 个命名空间（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
+                  : `命中 ${xnsGroups.reduce((sum, g) => sum + g.rows.length, 0)} 个分组${xnsNamespaceFilter ? `（已筛选命名空间 ${xnsNamespaceFilter}）` : ''}，分布在 ${xnsGroups.length} 个命名空间（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
             </Typography.Text>
             {/* 2026-11-18：命名空间快捷筛选 chips（全部 + 每个命名空间的分组数），点击即只看该命名空间 */}
             {xnsNamespaceStats.length > 1 ? (
@@ -923,9 +923,10 @@ export default function ConfigCenterPage() {
                         setKeyword('');
                       }}
                     >
-                      <span className="config-center-row-dataid" title={row.group}>{row.group}</span>
-                      <span className="config-center-row-group" title={row.namespaceId}>
-                        {row.namespaceId} · {row.configCount} 条
+                      <span className="config-center-row-dataid" title={`${row.namespaceId} / ${row.group}`}>{row.group}</span>
+                      {/* 命名空间已在组表头显示，行内不再重复——把宽度留给 group 名（"名字看不全"的直接来源） */}
+                      <span className="config-center-row-group" title={`${row.configCount} 条配置`}>
+                        {row.configCount} 条
                       </span>
                     </button>
                   ))}
