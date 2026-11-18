@@ -3054,9 +3054,11 @@ export default function McpAccessPage() {
               <span role="columnheader">KEY</span>
               <span role="columnheader">方法·工具</span>
               <span role="columnheader">状态</span>
-              <span role="columnheader">来源</span>
+              {/* 表头把口径带到读者所在位置：页脚那句「来源按 transport 判断、缺失时按 origin 推断」
+                  只有滚到表底才看得到，而读这一列的时候就需要知道。 */}
+              <span role="columnheader" title="按 transport 判断；缺失时按 origin 回退推断（推断值会如实标注）">来源</span>
               <span role="columnheader">IP·主机</span>
-              <span role="columnheader">UA·HTTP</span>
+              <span role="columnheader" title="UA 原样记录；HTTP 是请求方法 + 路径，未记录时显示 —">UA·HTTP</span>
               <span role="columnheader" aria-sort={sortAria('ms')}>
                 <button type="button" className="mcp-sort-button" onClick={() => toggleCallSort('ms')}>
                   耗时{sortMark('ms')}
