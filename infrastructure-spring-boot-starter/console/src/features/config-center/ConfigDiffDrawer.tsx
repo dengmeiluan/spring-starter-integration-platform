@@ -102,12 +102,22 @@ export default function ConfigDiffDrawer({
         <Alert
           type="error"
           showIcon
-          message="对比未能完成"
+          message="对比请求失败"
           description={(
             <Space direction="vertical" size={6} style={{ width: '100%' }}>
               <Typography.Text>
-                请求失败、数据面超时，或目标命名空间没有可配对的同名配置（后端把「未找到」当失败返回）。
-                <Typography.Text strong>这不代表两份配置相同</Typography.Text>。
+                这次请求没有拿到结果（数据面超时或服务端异常）。
+                <Typography.Text strong>这不代表两份配置相同</Typography.Text>，也不代表它们配不上对。
+              </Typography.Text>
+              {/*
+                2026-11-18：这句文案此前把三种状态合并成一句
+                「请求失败、数据面超时，或目标命名空间没有可配对的同名配置（后端把「未找到」当失败返回）」。
+                实际上「没配上对」由下方 paired=false 分支单独表达，混在这里会让人以为
+                "对比失败＝没有同名配置"——我自己就被它误导了三轮，去查配对逻辑而不是查分组。
+                这里只描述**这一支真正代表的事**：请求失败。
+              */}
+              <Typography.Text type="secondary">
+                想确认是"配不上"还是"内容有差异"：先重试一次；仍失败时用下面的手动指定右侧 Data ID。
               </Typography.Text>
               <Space size={8} wrap>
                 <Typography.Text type="secondary">手动指定右侧 Data ID：</Typography.Text>

@@ -93,6 +93,35 @@ public final class ConfigCenterDiffTests {
         }
 
         @Test
+        void autoPairingUsesTheCandidatesOwnGroupNotTheDefaultGroupFallback() {
+            /*
+             * 2026-11-18 线上事故回归锁：自动配对成功后，此前一律用 resolvedRightGroup
+             * （未指定右侧分组时 = DEFAULT_GROUP）去取右侧原文，而数据面返回的真实分组
+             * 是 `public` 这类名字 → getConfig 必然 CONFIG_NOT_FOUND，
+             * 用户侧表现为「跨环境对比」几乎每次都失败（实测 111ms 快失败，不是超时）。
+             * 正确行为：跟着候选自己的 group 走。
+             */
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("uat"),
+                    anyString(), isNull(), anyInt(), anyInt()))
+                    .thenReturn(page(Collections.singletonList(
+                            new NacosConfigMetadata("kafka_conn.properties", "public", "PROPERTIES"))));
+            when(client.readConfig(any(), anyString(), anyString(), eq("qa"),
+                    eq("public"), eq("kafka_conn.properties"))).thenReturn("a=1");
+            when(client.readConfig(any(), anyString(), anyString(), eq("uat"),
+                    eq("public"), eq("kafka_conn.properties"))).thenReturn("a=2");
+
+            InfrastructureConfigDiffVO result = service.diffConfig(
+                    "qa", "public", "kafka_conn.properties",
+                    "uat", null, null);
+
+            assertTrue(result.isPaired(), "同名候选应配对成功");
+            assertEquals("EXACT", result.getPairingRule());
+            assertEquals("public", result.getRightGroup(),
+                    "右侧分组必须取自候选自己的 group，而不是 DEFAULT_GROUP 兜底");
+            assertEquals(1, result.getChangedLines());
+        }
+
+        @Test
         void exactSameDataIdPairsWithExactRule() {
             when(client.browseConfigPage(any(), anyString(), anyString(), eq("uat"),
                     anyString(), isNull(), anyInt(), anyInt()))
