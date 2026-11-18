@@ -1,4 +1,5 @@
 import { Alert, Button, Drawer, Progress, Spin, Tag, Tooltip, Typography } from 'antd';
+import SemanticTag from '../../components/SemanticTag';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { INFRA_TERMS } from '../../pages/infraTerms.ts';
@@ -138,7 +139,7 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
                     </Tag>
                     {progress.reasonCode
                       && scanFailurePresentation(progress.reasonCode)?.label ? (
-                      <Tag>{scanFailurePresentation(progress.reasonCode)?.label}</Tag>
+                      <SemanticTag tone="warning">{scanFailurePresentation(progress.reasonCode)?.label}</SemanticTag>
                     ) : null}
                   </div>
                   <Typography.Text type="secondary">

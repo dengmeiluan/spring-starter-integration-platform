@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Button, Drawer, Skeleton, Space, Tag, Typography, message } from 'antd';
+import { Alert, Button, Drawer, Skeleton, Space, Typography, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { ConfigContent } from '../../api/configCenter';
 import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';

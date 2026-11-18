@@ -2310,7 +2310,7 @@ export default function ResourceLocatorPage() {
                       {item.badges.map((badge) => (
                         <Tag key={badge} bordered={false} className={badge === '主键' ? 'infra-tag-key' : 'infra-tag-neutral'}>{badge}</Tag>
                       ))}
-                      {!item.nullable ? <Tag>非空</Tag> : null}
+                      {!item.nullable ? <SemanticTag tone="neutral">非空</SemanticTag> : null}
                       <Typography.Text
                         type="secondary"
                         className="infra-structure-preview-type"
@@ -3615,7 +3615,7 @@ export default function ResourceLocatorPage() {
                 </Typography.Text>
               </Tooltip>
               <span className="infra-resource-drawer-badges">
-                <Tag>{resourceTypeLabel(detail.resource.resourceType)}</Tag>
+                <SemanticTag tone="neutral">{resourceTypeLabel(detail.resource.resourceType)}</SemanticTag>
                 {titleEnvBadges.map((env) => (
                   <Tag key={env} className="infra-resource-env-tag">{env}</Tag>
                 ))}
@@ -3648,7 +3648,7 @@ export default function ResourceLocatorPage() {
                     </Tooltip>
                   ) : (
                     <Tooltip title={`${resourceLocation.label} ${resourceLocation.value}`}>
-                      <Tag>{resourceLocation.label}</Tag>
+                      <SemanticTag tone="neutral">{resourceLocation.label}</SemanticTag>
                     </Tooltip>
                   )
                 ) : null}

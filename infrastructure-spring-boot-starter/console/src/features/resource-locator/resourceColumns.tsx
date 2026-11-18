@@ -221,7 +221,7 @@ export function buildResourceColumns(
           );
         }
         if (!value) {
-          return <Tag>状态未上报</Tag>;
+          return <SemanticTag tone="warning">状态未上报</SemanticTag>;
         }
         const presentation = structureStatusPresentation(value as InfrastructureStructureStatus);
         return <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'}><HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} /></SemanticTag>;

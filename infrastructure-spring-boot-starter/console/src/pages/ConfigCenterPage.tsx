@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, Skeleton, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Input, Skeleton, Space, Typography } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';

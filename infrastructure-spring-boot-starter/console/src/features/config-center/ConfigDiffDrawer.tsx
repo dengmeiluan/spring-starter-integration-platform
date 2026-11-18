@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Drawer, Select, Skeleton, Space, Tag, Typography } from 'antd';
+import { Alert, Drawer, Select, Skeleton, Space, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import type { ConfigDiff } from '../../api/configCenter';
 

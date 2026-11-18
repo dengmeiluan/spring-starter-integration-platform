@@ -1,4 +1,4 @@
-import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Space, Steps, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Space, Steps, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import React, { useState } from 'react';
 import { DrawerFooter } from '../../components/DrawerFooter';
