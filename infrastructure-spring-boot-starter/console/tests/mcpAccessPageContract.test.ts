@@ -231,6 +231,19 @@ test('审计行不许做成可聚焦行（table 模式下展开要有显式按�
   assert.match(code, /id=\{`mcp-call-detail-\$\{index\}`\}/, '详情区没有对应 id');
 });
 
+test('签发表单要说清「还差哪一条」，而不是只把按钮置灰', () => {
+  // 实测（2026-11-18）：提交按钮在三条件不满足时置灰，但只有一句静态说明
+  // 「名称必填、至少 1 个工具、至少 1 个权限串」——用户得自己逐条比对。
+  assert.match(page, /const draftMissing: string\[\] = \[\]/, '没有派生「还差什么」');
+  assert.match(page, /draftMissing\.push\('名称'\)/, '缺「名称」判定');
+  assert.match(page, /draftMissing\.push\('至少 1 个工具'\)/, '缺「工具」判定');
+  assert.match(page, /draftMissing\.push\('至少 1 个权限串'\)/, '缺「权限串」判定');
+  assert.match(page, /还差：\$\{draftMissing\.join/, '提示没有列出具体缺项');
+  // 读屏要能听到条件变化
+  assert.match(page, /role="status"/, '校验提示没有 role=status');
+  assert.match(page, /aria-describedby="mcp-key-form-hint"/, '提交按钮没有把提示关联到自身');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

@@ -106,6 +106,8 @@
 /* 空态区块：解释 + 就地下一步。柔底而不是描边盒子（扁平语言 v2：边界只靠底色差）。 */
 .mcp-empty-block { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); min-width: 0; }
 .mcp-empty-block > .mcp-empty { padding: 0; }
+/* 表单校验反馈：说「还差哪一条」而不是只说「三条都满足才可提交」。 */
+.mcp-field-error { font-size: var(--infra-font-size-tag); color: var(--qh-error); font-weight: 600; }
 .mcp-inline-alert { margin: 0; }
 .mcp-link-button { border: 0; background: transparent; padding: 0 2px; font: inherit; font-size: var(--infra-font-size-tag); color: var(--qh-primary); cursor: pointer; }
 .mcp-link-button:hover { color: var(--qh-text); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }

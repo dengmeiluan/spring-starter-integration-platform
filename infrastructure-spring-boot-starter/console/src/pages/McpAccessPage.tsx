@@ -1745,6 +1745,23 @@ export default function McpAccessPage() {
     </div>
   );
 
+  /**
+   * 提交前置条件（前端先拦，后端复核）。
+   *
+   * <p>三条都满足按钮才可用——但「为什么是灰的」必须说出来：一个灰按钮配一句
+   * 静态说明，用户得自己逐条比对。这里把**差哪一条**列出来，动态跟着草稿变。
+   */
+  const draftMissing: string[] = [];
+  if (!draft.name.trim()) {
+    draftMissing.push('名称');
+  }
+  if (draft.allowedTools.length === 0) {
+    draftMissing.push('至少 1 个工具');
+  }
+  if (draft.permissions.length === 0) {
+    draftMissing.push('至少 1 个权限串');
+  }
+
   const keyForm = formOpen ? (
     <section className="mcp-card mcp-form" aria-label="签发或编辑密钥" ref={formRef}>
       <div className="mcp-card-head">
@@ -1881,14 +1898,23 @@ export default function McpAccessPage() {
           size="small"
           type="primary"
           loading={submitting}
-          disabled={!draft.name.trim() || draft.allowedTools.length === 0 || draft.permissions.length === 0}
+          disabled={draftMissing.length > 0}
+          aria-describedby="mcp-key-form-hint"
           onClick={() => void submitDraft()}
         >
           {editingId ? '保存修改' : '创建 key'}
         </Button>
         <Button size="small" onClick={() => setFormOpen(false)}>取消</Button>
-        <span className="mcp-muted">
-          名称必填、至少 1 个工具、至少 1 个权限串——这三条同时满足提交按钮才可用（前端先拦，后端复核）。
+        {/* 动态说出**还差哪一条**：原来只有一句静态说明，按钮为什么是灰的得自己去猜。
+            role=status 让读屏在条件变化时播报（不是每次渲染都打断）。 */}
+        <span
+          id="mcp-key-form-hint"
+          role="status"
+          className={draftMissing.length ? 'mcp-field-error' : 'mcp-muted'}
+        >
+          {draftMissing.length
+            ? `还差：${draftMissing.join(' · ')}`
+            : '三条都满足，可以提交（后端仍会复核）'}
         </span>
       </div>
     </section>
