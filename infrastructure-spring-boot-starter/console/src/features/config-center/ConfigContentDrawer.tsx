@@ -46,6 +46,34 @@ export default function ConfigContentDrawer({
   const [copying, setCopying] = useState(false);
   // 2026-11-18：配置原文内检索（key / 值都能搜），只显示命中行并高亮。
   const [needle, setNeedle] = useState('');
+  /*
+   * 命中导航（2026-11-18 补完整）：上一版只有「过滤 + 标记」，用户不知道命中几处、
+   * 也没法在命中之间跳。这里维护命中总数与当前序号，用 ‹ › 逐个滚动定位——
+   * 对几千行的生产配置，「第 3/8 处」比"高亮一片"有用得多。
+   */
+  const contentRef = React.useRef<HTMLPreElement | null>(null);
+  const [hitTotal, setHitTotal] = useState(0);
+  const [hitIndex, setHitIndex] = useState(0);
+  React.useEffect(() => {
+    const marks = contentRef.current ? contentRef.current.querySelectorAll('mark') : [];
+    setHitTotal(marks.length);
+    setHitIndex(0);
+    marks.forEach((mark) => {
+      (mark as HTMLElement).style.outline = '';
+    });
+  }, [needle, content]);
+  const goHit = (step: number) => {
+    const marks = contentRef.current ? contentRef.current.querySelectorAll('mark') : [];
+    if (!marks.length) {
+      return;
+    }
+    const next = ((hitIndex + step) % marks.length + marks.length) % marks.length;
+    marks.forEach((mark, index) => {
+      (mark as HTMLElement).style.outline = index === next ? '2px solid #f59e0b' : '';
+    });
+    (marks[next] as HTMLElement).scrollIntoView({ block: 'center' });
+    setHitIndex(next);
+  };
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
   // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
@@ -68,6 +96,20 @@ export default function ConfigContentDrawer({
             placeholder="在配置里搜 key / 值"
             aria-label="在配置原文里检索"
           />
+          {/* 命中计数 + 上/下一个：高亮一片不如「第 n/m 处」可跳 */}
+          {needle.trim() ? (
+            <Space size={2}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {hitTotal ? `${hitIndex + 1}/${hitTotal}` : '无命中'}
+              </Typography.Text>
+              <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(-1)} aria-label="上一个命中">
+                ‹
+              </Button>
+              <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(1)} aria-label="下一个命中">
+                ›
+              </Button>
+            </Space>
+          ) : null}
           <Button size="small" onClick={onToggleWrap}>
             {wrapLines ? '关闭软换行' : '开启软换行'}
           </Button>
@@ -169,7 +211,7 @@ export default function ConfigContentDrawer({
             超过 STRUCTURED_LINE_LIMIT 行的超大配置回退纯文本：逐行建节点会把
             512K 的配置渲染成上万个 DOM，滚动直接卡死；回退时给一行说明，不假装结构化。
           */}
-          <pre className={`config-center-content${wrapLines ? ' is-wrapped' : ''}`}>
+          <pre className={`config-center-content${wrapLines ? ' is-wrapped' : ''}`} ref={contentRef}>
             {structured(content.content, wrapLines, needle)}
           </pre>
         </>
