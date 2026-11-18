@@ -389,7 +389,17 @@ function api(path, search, requestBody) {
     return { ...CONNECTION_MOCK, records: hit, total: hit.length };
   }
   if (path.endsWith('/infrastructure/resource-locator/options')) return RESOURCE_OPTIONS_MOCK;
-  if (path.endsWith('/infrastructure/resource-locator/search')) return RESOURCE_SEARCH_MOCK;
+  if (path.endsWith('/infrastructure/resource-locator/search')) {
+    // 与连接检索同一类问题：检索走 **POST + body**（`{pageNum,pageSize,keyword,...}`），
+    // 只认 URL 参数的话「搜不到时页面写什么」在预览站永远看不到（2026-11-19 实测）。
+    const payload = requestBody && typeof requestBody === 'object' ? requestBody : {};
+    const kw = String(payload.keyword ?? '').trim().toLowerCase();
+    const rows = RESOURCE_SEARCH_MOCK.records || [];
+    if (!kw) return RESOURCE_SEARCH_MOCK;
+    const hit = rows.filter((row) => Object.values(row)
+      .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)));
+    return { ...RESOURCE_SEARCH_MOCK, records: hit, total: hit.length };
+  }
   if (path.endsWith('/infrastructure/resource-locator/catalog-stats')) return RESOURCE_CATALOG_STATS_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/sources')) return RESOURCE_SOURCES_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/suggest')) return [];
