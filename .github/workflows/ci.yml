@@ -63,6 +63,14 @@ jobs:
         # methodDocContract 读到 141765 字符而文件实际 141826，同 commit 重跑就绿）。
         # 全量串行的老做法是对的但慢（20.3s）；两阶段实测 8.8s，通过数一字不差。
         run: npm test
+      - name: Typecheck guard (no new type errors)
+        # 2026-11-18：构建（vite）与契约测试都**不做类型检查**，CI 里没有任何关卡跑 tsc。
+        # 实测 `tsc --noEmit` 报 47 处既有类型错误，且拦不住新增——同日就出现过
+        # 「页面用了 useRef 却忘记 import」而 build + 1232 条契约全绿，那类错误只在运行时炸。
+        # 这里不要求清零（47 处涉及真实语义，需逐个判断），只要求**不新增**：
+        # 错误数超过 typecheck-baseline.json 的 total 即失败，并逐条列出。
+        run: npm run typecheck:guard
+
       - name: Production build
         run: npm run build
       # 这个作业是全仓**唯一**构建 console 产物的地方；jar-contract 与 demo-host 直接复用，
