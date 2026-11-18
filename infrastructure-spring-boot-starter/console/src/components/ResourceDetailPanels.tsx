@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Spin, Table, Tooltip, Typography } from 'antd';
+import { Alert, Button, Descriptions, Input, Spin, Table, Tooltip, Typography } from 'antd';
 import { QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ApiError } from '../api/request';
 import EmptyState from './EmptyState';
@@ -463,13 +463,23 @@ function ChildTable({
 }) {
   const columns = section.columns || [];
   const rows = section.rows || [];
+  /*
+   * 2026-11-18：字段表检索。表结构动辄几十上百行（prd 里有 60+ 字段的表），
+   * 找一个字段此前只能肉眼翻。这里在**行数 ≥ 20 时**才给检索框（小表多一个输入框只是噪音），
+   * 过滤按「任意单元格子串命中」，大小写不敏感。
+   */
+  const [needle, setNeedle] = useState('');
+  const lowerNeedle = needle.trim().toLowerCase();
+  const visibleRows = lowerNeedle
+    ? rows.filter((row) => row.some((cell) => (cell || '').toLowerCase().includes(lowerNeedle)))
+    : rows;
   const barMaxByColumn = new Map<number, number>();
   columns.forEach((title, columnIndex) => {
     if (!BAR_COLUMN_KEYWORDS.some((keyword) => title.includes(keyword))) {
       return;
     }
     let max = 0;
-    rows.forEach((row) => {
+    visibleRows.forEach((row) => {
       const value = barValueOf(row[columnIndex]);
       if (value !== null && value > max) {
         max = value;
@@ -485,11 +495,25 @@ function ChildTable({
     );
   }
   return (
-    <Table
+    <>
+      {rows.length >= 20 ? (
+        <div style={{ marginBottom: 8 }}>
+          <Input
+            allowClear
+            size="small"
+            style={{ width: 280 }}
+            value={needle}
+            onChange={(event) => setNeedle(event.target.value)}
+            placeholder={`在 ${rows.length} 行里搜字段 / 值（命中 ${visibleRows.length} 行）`}
+            aria-label="在字段表里检索"
+          />
+        </div>
+      ) : null}
+      <Table
       size="small"
       rowKey={(_, index) => String(index)}
       pagination={false}
-      dataSource={rows.map((row, rowIndex) => {
+      dataSource={visibleRows.map((row, rowIndex) => {
         const record: Record<string, string> = {};
         columns.forEach((_, columnIndex) => {
           record[`c${columnIndex}`] = row[columnIndex] ?? '—';
@@ -581,6 +605,7 @@ function ChildTable({
         };
       })}
     />
+    </>
   );
 }
 
