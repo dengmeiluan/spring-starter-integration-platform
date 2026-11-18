@@ -266,7 +266,13 @@ test('工具细粒度视图的选中态必须只亮被点的那一行', () => {
     '细粒度行的选中判定仍只看工具名',
   );
   assert.match(page, /setSelectedAction\(policy\.action\)/, '点细粒度行没有记录动作');
-  // 分组视图（工具级）要先清掉动作，否则从细粒度切回分组会留下「半个选中」
+  // 分组视图（工具级）不受动作选中影响：否则从细粒度切回来时残留的 selectedAction
+  // 会让所有分组行都不高亮（那是我第一版的回归）。
+  assert.match(
+    page,
+    /activeTool\?\.name === tool\.name \? ' is-active' : ''/,
+    '分组视图的选中判定被动作状态污染了',
+  );
   assert.match(page, /setSelectedAction\(null\)/, '分组视图没有清空动作选中');
   // 右侧策略表要同步高亮同一动作
   assert.match(page, /selectedAction === policy\.action \? ' is-picked' : ''/, '右侧策略表没有同步高亮');

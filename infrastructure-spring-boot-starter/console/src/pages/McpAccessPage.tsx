@@ -1395,7 +1395,7 @@ export default function McpAccessPage() {
                 <button
                   key={tool.name}
                   type="button"
-                  className={`mcp-tool-row${activeTool?.name === tool.name && selectedAction === null ? ' is-active' : ''}`}
+                  className={`mcp-tool-row${activeTool?.name === tool.name ? ' is-active' : ''}`}
                   onClick={() => { setSelectedTool(tool.name); setSelectedAction(null); }}
                 >
                   <span className="mcp-tool-name">{tool.name}</span>
