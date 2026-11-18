@@ -598,7 +598,28 @@ export default function ConfigCenterPage() {
     return groups.filter(([group]) => group.toLowerCase().includes(needle));
   }, [groups, groupFilter]);
 
-  const openConfig = useCallback((entry: ConfigEntry) => {
+    /*
+   * 2026-11-19：抽屉内上一条/下一条。位置按「当前列表顺序」计算，
+   * 只在本页 entries 内移动（不跨页、不跨命名空间），与列表所见一致。
+   */
+  const adjacentHint = useMemo(() => {
+    if (!pendingEntry) {
+      return null;
+    }
+    const index = entries.findIndex((entry) => (
+      entry.dataId === pendingEntry.dataId && entry.group === pendingEntry.group
+    ));
+    if (index < 0) {
+      return null;
+    }
+    return {
+      hasPrev: index > 0,
+      hasNext: index < entries.length - 1,
+      position: `${index + 1}/${entries.length}`,
+    };
+  }, [entries, pendingEntry]);
+
+const openConfig = useCallback((entry: ConfigEntry) => {
     if (!activeNamespaceId) {
       return;
     }
@@ -617,6 +638,20 @@ export default function ConfigCenterPage() {
       })
       .finally(() => setContentLoading(false));
   }, [activeNamespaceId]);
+
+  /* 2026-11-19：抽屉内上一条/下一条——按当前列表顺序移动，不跨页、不跨命名空间。 */
+  const navigateAdjacent = useCallback((step: number) => {
+    if (!pendingEntry) {
+      return;
+    }
+    const index = entries.findIndex((entry) => (
+      entry.dataId === pendingEntry.dataId && entry.group === pendingEntry.group
+    ));
+    const target = index >= 0 ? entries[index + step] : undefined;
+    if (target) {
+      openConfig(target);
+    }
+  }, [entries, pendingEntry, openConfig]);
 
   const refreshAll = () => {
     loadNamespaces();
@@ -1107,6 +1142,8 @@ export default function ConfigCenterPage() {
         onToggleWrap={() => setWrapLines((current) => !current)}
         // 2026-11-18：对比入口。openDiff 内部会自动选「另一个命名空间」并由后端配对同名配置。
         onCompare={pendingEntry ? () => openDiff(pendingEntry) : undefined}
+        onNavigateAdjacent={navigateAdjacent}
+        adjacentHint={adjacentHint}
         onRetry={() => {
           // 失败态下 content 为 null，必须用记住的那一条重发；否则重试是死键
           if (pendingEntry) {

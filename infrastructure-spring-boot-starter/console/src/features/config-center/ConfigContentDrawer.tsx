@@ -33,6 +33,8 @@ export default function ConfigContentDrawer({
   onToggleWrap,
   onRetry,
   onCompare,
+  onNavigateAdjacent,
+  adjacentHint,
 }: {
   open: boolean;
   onClose: () => void;
@@ -44,6 +46,13 @@ export default function ConfigContentDrawer({
   onRetry: () => void;
   /** 跨环境对比（可选）：不传则不渲染入口。 */
   onCompare?: () => void;
+  /**
+   * 抽屉内上一条/下一条（2026-11-19）：连续翻看同一批配置时，
+   * 此前必须关抽屉→在列表里找下一条→再打开，动线长得离谱。
+   */
+  onNavigateAdjacent?: (step: number) => void;
+  /** 位置提示（`第 n/m 条`）与两端可用性；为空则不渲染导航。 */
+  adjacentHint?: { hasPrev: boolean; hasNext: boolean; position: string } | null;
 }) {
   const [copying, setCopying] = useState(false);
   // 2026-11-18：配置原文内检索（key / 值都能搜），只显示命中行并高亮。
@@ -154,6 +163,33 @@ export default function ConfigContentDrawer({
             <Button size="small" onClick={onCompare} disabled={!content}>
               跨环境对比
             </Button>
+          ) : null}
+          {onNavigateAdjacent && adjacentHint ? (
+            <Space size={2}>
+              <Button
+                size="small"
+                type="text"
+                disabled={!adjacentHint.hasPrev}
+                onClick={() => onNavigateAdjacent(-1)}
+                title="上一条配置（同当前列表顺序）"
+                aria-label="上一条配置"
+              >
+                ‹
+              </Button>
+              <Typography.Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                {adjacentHint.position}
+              </Typography.Text>
+              <Button
+                size="small"
+                type="text"
+                disabled={!adjacentHint.hasNext}
+                onClick={() => onNavigateAdjacent(1)}
+                title="下一条配置（同当前列表顺序）"
+                aria-label="下一条配置"
+              >
+                ›
+              </Button>
+            </Space>
           ) : null}
           <Button
             size="small"
