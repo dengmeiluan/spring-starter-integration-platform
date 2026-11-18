@@ -429,6 +429,27 @@ test('守卫：页面用到的 infra 权限串必须在后端常量里真实存�
   );
 });
 
+test('留档导出走后端渲染（前端只能拼「已加载的那部分」）', () => {
+  // 面板一次只加载窗口内留档（limit 上限 2000）。前端拼 CSV 只能导出窗口内那部分，
+  // 而导出的典型用途恰恰是「把一段时间的账交给别人」。
+  assert.match(api, /export async function exportMcpCallsCsv/, 'api 缺导出函数');
+  assert.match(api, /responseType: 'text'/, '导出必须按文本取，不要经 JSON 解析');
+  assert.match(page, /const exportCalls = useCallback/, '页面缺导出实现');
+  assert.match(page, /导出 CSV/, '审计工具条没有导出入口');
+  // 导出范围要如实说明（与面板同口径），不能说成「全量导出」
+  assert.match(page, /范围与面板同口径/, '导出后的提示没有交代范围口径');
+});
+
+test('请求拦截器只对 JSON 信封负责——否则 CSV/附件会被判成失败', () => {
+  // 实测（2026-11-18）：导出接口返回 200 + text/csv，前端却报「导出失败」——
+  // 因为拦截器把 `response.data`（字符串）当信封读 `result.code`，undefined !== 200 → reject。
+  // 任何二进制的接口（CSV/文件/文本）都会踩这一条。
+  const requestLayer = readFileSync(new URL('../src/api/request.ts', import.meta.url), 'utf8');
+  assert.match(requestLayer, /const isJsonEnvelope = contentType\.includes\('application\/json'\) \|\| contentType\.includes\('\+json'\)/,
+    '拦截器没有区分 JSON 信封与非 JSON 响应');
+  assert.match(requestLayer, /if \(!isJsonEnvelope\) \{\s*\n\s*return response\.data;/, '非 JSON 响应没有被原样返回');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

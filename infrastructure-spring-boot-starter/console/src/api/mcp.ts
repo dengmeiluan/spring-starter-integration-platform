@@ -274,6 +274,24 @@ export async function listMcpKeys(): Promise<McpKeysEnvelope> {
   };
 }
 
+/**
+ * 导出调用留档（CSV 文本，已含 UTF-8 BOM）。
+ *
+ * <p>走后端渲染而不是前端拼：面板一次只加载窗口内留档，前端拼只能导出「已加载的部分」；
+ * 导出的典型用途恰恰是「把一段时间的账交给别人」。后端复用同一套权限与夹取，
+ * 并在响应头标注实际条数（本函数不需要读那个头，条数已在文本行数里）。
+ */
+export async function exportMcpCallsCsv(params: { keyId?: string } = {}): Promise<string> {
+  const data = await request.get<unknown, string>(`${BASE}/keys/calls/export`, {
+    ...quiet,
+    params: { ...(params.keyId ? { keyId: params.keyId } : {}) },
+    responseType: 'text',
+    // 不做 JSON 解析：CSV 原文直接交给下载端，避免多一次「解析再序列化」
+    transformResponse: [(raw: string) => raw],
+  });
+  return typeof data === 'string' ? data : '';
+}
+
 export async function listMcpKeyCalls(params: { keyId?: string; limit?: number; offset?: number } = {}): Promise<McpCallsEnvelope> {
   const data = await request.get<unknown, Partial<McpCallsEnvelope> | null>(`${BASE}/keys/calls`, {
     ...quiet,

@@ -14,9 +14,10 @@ import {
   Typography,
   message,
 } from 'antd';
-import { CopyOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { CopyOutlined, DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import type { InputRef } from 'antd';
 import {
+  exportMcpCallsCsv,
   getMcpOverview,
   issueMcpKey,
   listMcpKeyCalls,
@@ -571,6 +572,33 @@ export default function McpAccessPage() {
       setCallsLoadingMore(false);
     }
   }, [calls.length, selectedKeyId, messageApi]);
+
+  /** 导出进行中（防连点：导出的响应体是全量留档，重复点会白拉几次）。 */
+  const [exportingCalls, setExportingCalls] = useState(false);
+
+  /**
+   * 导出当前 key 范围的调用留档（CSV）。
+   *
+   * <p>走后端渲染而不是前端拼：面板只加载窗口内留档，前端拼只能导出「已加载的部分」。
+   * 文件名带 UTC 时间戳，便于归档时区分批次。
+   */
+  const exportCalls = useCallback(async () => {
+    setExportingCalls(true);
+    try {
+      const csv = await exportMcpCallsCsv(selectedKeyId ? { keyId: selectedKeyId } : {});
+      if (!csv) {
+        messageApi.warning('没有可导出的留档');
+        return;
+      }
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+      downloadText(`mcp-calls-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+      messageApi.success('已导出（范围与面板同口径：最近一次夹取的结果）');
+    } catch (error) {
+      messageApi.error(errorText(error, '导出失败'));
+    } finally {
+      setExportingCalls(false);
+    }
+  }, [selectedKeyId, messageApi]);
 
   useEffect(() => {
     if (!canView) {
@@ -2576,6 +2604,16 @@ export default function McpAccessPage() {
             <Switch size="small" checked={liveEnabled} onChange={setLiveEnabled} />
             <span className="mcp-muted">10s</span>
           </span>
+          {/* 导出走后端渲染：面板只加载窗口内留档，前端拼 CSV 只能导出「已加载的部分」，
+              而导出的典型用途恰恰是「把一段时间的账交给别人」。 */}
+          <Button
+            size="small"
+            icon={<DownloadOutlined />}
+            loading={exportingCalls}
+            onClick={() => void exportCalls()}
+          >
+            导出 CSV
+          </Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadCalls(selectedKeyId ?? undefined)}>刷新</Button>
         </div>
 

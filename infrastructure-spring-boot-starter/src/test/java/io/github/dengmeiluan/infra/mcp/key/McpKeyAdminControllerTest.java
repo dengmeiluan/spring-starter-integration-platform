@@ -126,6 +126,40 @@ class McpKeyAdminControllerTest {
                 "撤销走独立的 infra:mcp:key:revoke（能发不能撤 = 事故时无人能止血）");
     }
 
+    @Test
+    void exportEndpointIsGuardedByOverviewAndCarriesItsOwnPermission() throws Exception {
+        java.lang.reflect.Method export = McpKeyAdminController.class
+                .getMethod("exportCalls", String.class, Integer.class);
+        assertTrue(export.getAnnotation(PreAuthorize.class).value().contains(McpKeyPermissions.OVERVIEW),
+                "导出复用 overview 权限，不另发明一个可能没人能授予的导出权限");
+    }
+
+    @Test
+    void exportReturnsCsvAttachmentWithHonestRowCount() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+
+        MvcResult created = mvc.perform(post("/api/infrastructure/mcp/keys")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(spec("cursor-readonly", "infra:connection:view")))
+                .andExpect(status().isCreated()).andReturn();
+        String id = body(created).path("data").path("key").path("id").asText();
+        service.recordCall(service.findById(id), "infra_connections", true, 11L);
+
+        MvcResult export = mvc.perform(get("/api/infrastructure/mcp/keys/calls/export"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().exists("Content-Disposition"))
+                .andExpect(header().exists("X-MCP-Export-Rows"))
+                .andReturn();
+
+        String csv = export.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(csv.startsWith("\uFEFF"), "CSV 必须带 UTF-8 BOM，否则 Excel 打开中文乱码");
+        assertTrue(csv.contains("requestId,keyName,keyId"), "表头列顺序是对外口径");
+        assertEquals("1", export.getResponse().getHeader("X-MCP-Export-Rows"),
+                "响应头必须如实报条数，别让人以为导全了");
+    }
+
     // ───────────── 主链 ─────────────
 
     @Test

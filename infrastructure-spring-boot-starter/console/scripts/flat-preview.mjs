@@ -79,6 +79,27 @@ function api(path, search) {
       return { ...MCP_KEYS_MOCK, keys: [] };
     }
   }
+  if (path.endsWith('/infrastructure/mcp/keys/calls/export')) {
+    // 导出 CSV：与后端同口径（BOM + 表头 + 逐行），让「导出」按钮在演示站里真的能点出文件。
+    const header = 'at,requestId,keyName,keyId,method,tool,ok,ms,transport,ip,remoteIp,ua,http,origin';
+    const lines = (MCP_CALLS_MOCK.calls || []).map((call) => [
+      new Date(call.at).toISOString(),
+      call.requestId || '',
+      call.keyName || '',
+      call.keyId || '',
+      call.method || '',
+      call.tool || '',
+      String(Boolean(call.ok)),
+      String(call.ms ?? ''),
+      call.transport || '',
+      call.ip || '',
+      call.remoteIp || '',
+      call.ua || '',
+      call.http || '',
+      call.origin || '',
+    ].map((cell) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell)).join(','));
+    return { __csv: `${'\uFEFF'}${header}\r\n${lines.join('\r\n')}\r\n` };
+  }
   if (path.endsWith('/infrastructure/mcp/keys/calls')) {
     // FLAT_PREVIEW_CALLS=2000：按真实上限扩量，用来量渲染耗时与筛选正确性
     // （演示数据只有 4 条，2000 条这条路径从来没有被走过）。
@@ -153,6 +174,17 @@ http.createServer(async (req, res) => {
     }
     const search = new URL(req.url, 'http://x').searchParams;
     const body = api(path, search);
+    // CSV 导出走原文（不是 JSON 包一层）：与后端端点同形，前端拿到的就是文件内容
+    if (body && body.__csv) {
+      res.writeHead(200, {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': 'attachment; filename="mcp-calls-preview.csv"',
+        'x-mcp-export-rows': String((MCP_CALLS_MOCK.calls || []).length),
+        'cache-control': 'no-store',
+      });
+      res.end(body.__csv);
+      return undefined;
+    }
     return body === null ? json(res, { code: 200, data: null }) : json(res, { code: 200, data: body });
   }
   const abs = normalize(join(ROOT, path === '/' ? '/index.html' : path));

@@ -51,6 +51,15 @@ request.interceptors.request.use((config) => {
 
 request.interceptors.response.use(
   (response): any => {
+    // 拦截器只对 **JSON 信封**（{code, data}）负责。CSV / 附件 / 纯文本必须原样返回：
+    // 否则 `result.code` 是 undefined，会被当成失败响应 reject 掉——
+    // 2026-11-18 实测：留档导出接口 200 + text/csv，前端却报「导出失败」，
+    // 因为信封判定把它当成了 `code !== 200`。
+    const contentType = String(response.headers?.['content-type'] ?? '');
+    const isJsonEnvelope = contentType.includes('application/json') || contentType.includes('+json');
+    if (!isJsonEnvelope) {
+      return response.data;
+    }
     const result = response.data as ApiResult<unknown>;
     if (result.code !== 200) {
       const apiError = toApiError(result, response.status);

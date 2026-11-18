@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.mcp.key;
 
 import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.spi.InfraUser;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallCsv;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -93,6 +94,37 @@ public class McpKeyAdminController {
                 return service.calls(caller(), keyId, limit, offset);
             }
         });
+    }
+
+    /**
+     * 导出调用留档（CSV）。
+     *
+     * <p>为什么单独一个端点而不是让前端拼：面板一次只加载窗口内留档（limit 上限 2000），
+     * 前端拼只能导出「已加载的那部分」；而导出的典型用途是「把一段时间的账交给别人」。
+     * 这里复用 {@link McpKeyService#calls} 的同一套夹取与越权判定——
+     * 导出范围与面板口径一致，并在响应头里如实标注条数与被截断。
+     *
+     * <p>权限复用 {@code infra:mcp:overview}：能看到留档的人就能导出留档，
+     * 不额外发明一个「导出权限」（那会变成又一个可能没人能授予的幽灵权限）。
+     */
+    @GetMapping(value = "/calls/export", produces = "text/csv;charset=UTF-8")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
+    public ResponseEntity<byte[]> exportCalls(
+            @RequestParam(value = "keyId", required = false) final String keyId,
+            @RequestParam(value = "limit", required = false) final Integer limit) {
+        Map<String, Object> view = service.calls(caller(), keyId, limit, Integer.valueOf(0));
+        byte[] body = McpCallCsv.render(view).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String fileName = "mcp-calls-" + java.time.format.DateTimeFormatter
+                .ofPattern("yyyyMMdd-HHmmss")
+                .withZone(java.time.ZoneOffset.UTC)
+                .format(java.time.Instant.now()) + ".csv";
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header("Content-Disposition", "attachment; filename=\"" + fileName + "\"")
+                .header("X-MCP-Export-Rows", String.valueOf(McpCallCsv.rowCount(view)))
+                .header("X-MCP-Export-Truncated", String.valueOf(Boolean.TRUE.equals(view.get("truncated"))))
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .body(body);
     }
 
     /**
