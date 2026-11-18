@@ -2778,9 +2778,19 @@ export default function McpAccessPage() {
         maxMs: row.maxMs,
       }))));
     }
+    if (callsByHour.length) {
+      // 小时段：名字用 HH:00 UTC（与面板一致），不发 epoch 数字——摘要要能直接贴进工单。
+      parts.push('', table('按小时（UTC）', callsByHour.slice(0, 8).map((row) => ({
+        name: `${new Date(row.hour).toISOString().slice(11, 16)} UTC`,
+        count: row.count,
+        failed: row.failed,
+        avgMs: row.avgMs,
+        maxMs: row.maxMs,
+      }))));
+    }
     parts.push('', `> 生成时间 ${new Date().toISOString()}（UTC）；数字为本次取回的窗口内统计，非全量账本。`);
     await copyText(parts.join('\n'), '调用摘要');
-  }, [filteredCalls, selectedKeyId, keys, callWindow, callStatus, callMinMs, callKeyword, callsScanned, callsSource, callsTruncated, callsByKey, callsByTool, copyText]);
+  }, [filteredCalls, selectedKeyId, keys, callWindow, callStatus, callMinMs, callKeyword, callsScanned, callsSource, callsTruncated, callsByKey, callsByTool, callsByHour, copyText]);
 
   const renderAudit = () => {
     const failed = filteredCalls.filter((call) => !call.ok).length;

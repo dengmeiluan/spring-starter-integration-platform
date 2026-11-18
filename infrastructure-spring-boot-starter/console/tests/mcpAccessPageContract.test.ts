@@ -640,6 +640,16 @@ test('用 §11 审自己：步骤名必须兑现它声称的事', () => {
   assert.match(page, /title="按 transport 判断；缺失时按 origin 回退推断（推断值会如实标注）"/, '来源列没有把推断口径带到表头');
 });
 
+test('复制摘要里三张表齐全（按 key / 按工具 / 按小时）', () => {
+  // 摘要贴进 IM/工单是排查结论的载体：少一张表，读的人就得回面板再问一遍。
+  assert.match(page, /table\('按 key'/, '摘要缺按 key 表');
+  assert.match(page, /table\('按工具（慢的在前）'/, '摘要缺按工具表');
+  assert.match(page, /table\('按小时（UTC）'/, '摘要缺按小时表');
+  // 小时用 HH:00 UTC，不发 epoch 数字——摘要要能直接贴进工单被读懂
+  assert.match(page, /new Date\(row\.hour\)\.toISOString\(\)\.slice\(11, 16\)/, '摘要里的小时没有格式化成 HH:mm');
+  assert.match(page, /callsByHour, copyText\]/, '摘要的依赖里漏了 callsByHour（改了数据不重算）');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
