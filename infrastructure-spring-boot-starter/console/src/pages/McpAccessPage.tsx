@@ -2792,6 +2792,35 @@ export default function McpAccessPage() {
     await copyText(parts.join('\n'), '调用摘要');
   }, [filteredCalls, selectedKeyId, keys, callWindow, callStatus, callMinMs, callKeyword, callsScanned, callsSource, callsTruncated, callsByKey, callsByTool, callsByHour, copyText]);
 
+  /**
+   * 在展开按钮之间用 ↑/↓ 跳行。
+   *
+   * <p>50 行表格里，键盘用户要展开第 40 行只能 Tab 40 次——展开按钮本身可达（有 aria-expanded），
+   * 但「可达」不等于「可用」。↑/↓ 是表格类控件的既有习惯（与 §grid 惯例同源），
+   * Home/End 直达首末行。行本身仍不可聚焦：role="table" 的行不该是 Tab 停靠点。
+   */
+  const onAuditExpanderKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+    if (!keys.includes(event.key)) {
+      return;
+    }
+    const table = event.currentTarget.closest('.mcp-table-audit');
+    const expanders = table ? Array.from(table.querySelectorAll<HTMLButtonElement>('.mcp-audit-expander')) : [];
+    const current = expanders.indexOf(event.currentTarget);
+    if (current < 0) {
+      return;
+    }
+    const next = event.key === 'ArrowDown' ? Math.min(current + 1, expanders.length - 1)
+      : event.key === 'ArrowUp' ? Math.max(current - 1, 0)
+        : event.key === 'Home' ? 0
+          : expanders.length - 1;
+    if (next === current) {
+      return;
+    }
+    event.preventDefault();
+    expanders[next]?.focus();
+  };
+
   const renderAudit = () => {
     const failed = filteredCalls.filter((call) => !call.ok).length;
     const successRate = filteredCalls.length ? Math.round(((filteredCalls.length - failed) / filteredCalls.length) * 100) : null;
@@ -3094,8 +3123,9 @@ export default function McpAccessPage() {
                         className={`mcp-audit-expander${expanded ? ' is-open' : ''}`}
                         aria-expanded={expanded}
                         aria-controls={`mcp-call-detail-${index}`}
-                        title={expanded ? '收起排障包' : '展开排障包'}
+                        title={expanded ? '收起排障包（↑/↓ 换行）' : '展开排障包（↑/↓ 换行）'}
                         onClick={(event) => { event.stopPropagation(); setExpandedCall(expanded ? null : rowKey); }}
+                        onKeyDown={onAuditExpanderKeyDown}
                       >
                         {formatEpoch(call.at)}
                       </button>

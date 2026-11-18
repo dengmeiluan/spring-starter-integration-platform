@@ -650,6 +650,17 @@ test('复制摘要里三张表齐全（按 key / 按工具 / 按小时）', () =
   assert.match(page, /callsByHour, copyText\]/, '摘要的依赖里漏了 callsByHour（改了数据不重算）');
 });
 
+test('审计表行间可用 ↑/↓ 跳转（50 行表格里 Tab 40 次不可用）', () => {
+  // 展开按钮本身可达（有 aria-expanded），但「可达」不等于「可用」：
+  // 要展开第 40 行只能 Tab 40 次。↑/↓ 是表格类控件的既有习惯，Home/End 直达首末。
+  assert.match(page, /const onAuditExpanderKeyDown = /, '没有行间跳转处理器');
+  assert.match(page, /\['ArrowDown', 'ArrowUp', 'Home', 'End'\]/, '快捷键不全');
+  assert.match(page, /onKeyDown=\{onAuditExpanderKeyDown\}/, '处理器没有接到展开按钮上');
+  assert.match(page, /expanders\[next\]\?\.focus\(\)/, '没有真正移动焦点');
+  // 行本身仍不可聚焦：role="table" 的行不该成为 Tab 停靠点
+  assert.doesNotMatch(page, /className=\{`mcp-table-row mcp-audit-grid mcp-audit-row[^`]*`\}\s*\n\s*role="row"\s*\n\s*tabIndex=/, '行不该成为 Tab 停靠点');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
