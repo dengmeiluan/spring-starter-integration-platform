@@ -193,11 +193,10 @@ const KNOWN_OVERFLOWS = new Set([
   'tablet/sources/div.sources-body',
   'mobile/connections/div.page-panel.infrastructure-connections-page',
   'mobile/connections/div.infra-filter-chip-row',
-  'mobile/resources/div.page-panel.infrastructure-resource-locator',
-  'mobile/resources/div.infra-resource-table-wrap',
-  'mobile/mcp/header.page-masthead',
-  'mobile/mcp/div.page-masthead-aside',
 ]);
+
+/** 本轮真正命中的已知条目：跑完与基线比对，能发现「修好了但没删」的失效条目。 */
+const seenOverflowKeys = new Set();
 
 const results = [];
 const record = (name, ok, detail) => {
@@ -244,6 +243,11 @@ for (const profile of PROFILES) {
       return { el, key: `${profile.name}/${name}/${el}`, raw: item };
     });
     const newOverflows = overflowKeys.filter((o) => !KNOWN_OVERFLOWS.has(o.key));
+    for (const o of overflowKeys) {
+      if (KNOWN_OVERFLOWS.has(o.key)) {
+        seenOverflowKeys.add(o.key);
+      }
+    }
     record(
       `${tag} 无横向裁切`,
       newOverflows.length === 0,
@@ -258,6 +262,20 @@ for (const profile of PROFILES) {
 
 ws.close();
 const failed = results.filter((item) => !item.ok);
+
+// 基线不许有失效条目：修好了却没删，等价于把「已修」重新算成「已知债」。
+// 与 deadStyleSelectors 的「基线只减不增」同一个纪律——基线自己能证明它该缩小。
+const staleOverflows = [...KNOWN_OVERFLOWS].filter((key) => !seenOverflowKeys.has(key));
+if (staleOverflows.length) {
+  results.push({
+    name: '横向溢出基线无失效条目',
+    ok: false,
+    detail: `这些已不再溢出，请从 KNOWN_OVERFLOWS 删除：${staleOverflows.join(' ; ')}`,
+  });
+}
+failed.length = 0;
+failed.push(...results.filter((item) => !item.ok));
+
 console.log(`\n=== 可达性（${PROFILES.map((p) => `${p.name} ${p.width}×${p.height}`).join(' + ')}）：${results.length - failed.length}/${results.length} 通过 ===`);
 if (failed.length) {
   failed.forEach((item) => console.log(`  失败：${item.name} — ${item.detail}`));

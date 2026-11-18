@@ -32,7 +32,10 @@
 }
 /* 页头端点 chip：可点即复制，是「地址到底该写什么」的第一现场。
    实心柔底而不是描边胶囊——扁平语言 v2 里小签不许空心。 */
-.mcp-endpoint-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 340px; padding: 6px 10px; border: 0; background: var(--qh-muted-bg); color: var(--qh-text-secondary); border-radius: var(--infra-radius-md); cursor: pointer; font: inherit; }
+/* min-width: 0 是必需的：chip 是 inline-flex 且内容 nowrap，默认最小宽度取内容宽度，
+   在 390 宽下会撑到 274 而容器只有 272 —— 2px 溢出，页面级 overflow:hidden 会把它切掉。
+   允许收缩后由内部 code 的 ellipsis 负责截断。 */
+.mcp-endpoint-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 340px; min-width: 0; flex: 0 1 auto; padding: 6px 10px; border: 0; background: var(--qh-muted-bg); color: var(--qh-text-secondary); border-radius: var(--infra-radius-md); cursor: pointer; font: inherit; }
 .mcp-endpoint-chip:hover { background: var(--qh-primary-bg); color: var(--qh-primary); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-endpoint-chip code { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-endpoint-method { font-size: var(--infra-font-size-tag); font-weight: 600; color: var(--qh-primary); }

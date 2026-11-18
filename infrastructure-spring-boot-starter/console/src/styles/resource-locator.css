@@ -946,10 +946,23 @@
   .infrastructure-resource-locator.page-panel {
     overflow-y: auto;
   }
+  /* 表格内容比容器宽 30px（列宽是固定的，窄档必然超）：让**容器自己**横向滚，
+     而不是让内容溢出到页面上被 page-panel 的 overflow:hidden 静默裁掉。
+     高度仍是内容驱动（flex: 0 0 auto），所以纵向不会多出一个滚动条。 */
   .infrastructure-resource-locator .infra-resource-table-wrap {
     flex: 0 0 auto;
     min-height: 0;
-    overflow: visible;
+    overflow-x: auto;
+  }
+  /* 工具栏行在窄档被内容撑到 292（容器 257）：行本身要占满宽度并可收缩，
+     antd Space 要允许换行——否则整行溢出，overflow:hidden 会把右侧按钮切掉。 */
+  .infrastructure-resource-locator .infra-resource-toolbar .infra-toolbar-row {
+    width: 100%;
+    min-width: 0;
+  }
+  .infrastructure-resource-locator .infra-resource-toolbar .ant-space {
+    flex-wrap: wrap;
+    min-width: 0;
   }
 }
 
