@@ -1,8 +1,11 @@
 import type { ReactNode } from 'react';
 import { CommandPalette } from '../../components/CommandPalette';
-import type { FilterField, InfrastructureConnectionQuery, InfrastructureConnectionVO } from '../../api/infrastructure';
+import type { InfrastructureConnectionQuery, InfrastructureConnectionVO } from '../../api/infrastructure';
+// FilterField 不在 api 层（此前从这里导入 → 运行时是 undefined，类型上也不存在）
+import type { FilterField } from '../../search/filterState';
 import { EMPTY_STATE_COMMANDS } from '../../pages/commandPaletteView';
-import type { PaletteCommand, PaletteResultItem } from '../../pages/commandPaletteView';
+import type { PaletteCommand, PaletteResultItem, PaletteResultGroup } from '../../pages/commandPaletteView';
+import type { InfrastructureSuggestVO } from '../../api/infrastructure';
 import { buildConnectionToResourceUrl } from '../../pages/crossModuleNav';
 
 /**
@@ -64,6 +67,12 @@ export function ConnectionCommandPalette(props: ConnectionCommandPaletteProps): 
     navigate,
   } = props;
 
+  // 父级 provider 目前返回 Promise<unknown>（未标注，已记入 typecheck-baseline 的债）。
+  // 命令面板自身要求精确类型：在**这一处边界**显式转型，而不是把面板参数放宽成 unknown
+  // ——放宽会让面板内部彻底失去类型，转型只影响这次调用。
+  const searchFnTyped = searchFn as (keyword: string) => Promise<PaletteResultGroup[]>;
+  const suggestFnTyped = suggestFn as ((keyword: string) => Promise<InfrastructureSuggestVO[]>) | undefined;
+
   return (
     <CommandPalette
       open={open}
@@ -90,8 +99,8 @@ export function ConnectionCommandPalette(props: ConnectionCommandPaletteProps): 
         },
       ]}
       onOpenItem={onOpenItem}
-      searchFn={searchFn}
-      suggestFn={suggestFn}
+      searchFn={searchFnTyped}
+      suggestFn={suggestFnTyped}
       onOpenResources={(item) => {
         // 记最近访问失败不阻塞跳转（用户要的是「去到那」，不是审计成功）
         onRecordRecentObject(item.objectType, item.objectKey);

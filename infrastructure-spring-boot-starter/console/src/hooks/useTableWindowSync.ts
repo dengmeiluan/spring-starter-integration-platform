@@ -31,7 +31,9 @@ export function useTableWindowSync({
   renderWindow,
   setRenderWindow,
 }: {
-  regionRef: RefObject<HTMLElement>;
+  /** 页面用 useRef<HTMLDivElement>(null) 建 ref，React 19 下其类型是
+   *  RefObject<HTMLDivElement | null>——这里必须接受可空，否则调用处报不可赋值。 */
+  regionRef: RefObject<HTMLElement | null>;
   /** 滚动容器选择器（相对 regionRef 内部查询）。 */
   scrollerSelector: string;
   /** 总行数。 */

@@ -1,11 +1,14 @@
 import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 
 /* 二百三十八批 I4：表格右键菜单壳（es CellContextMenu 对位——mask+定位+动作后自动关闭）。
    自绘列表（不依赖 Dropdown），Esc/mask 点击关闭，动作执行后自动关。 */
 
 export interface TableCellMenuItem {
   key: string;
-  label: string;
+  // ReactNode 而非 string：列头菜单项里有带图标/多段的标签（调用方传 JSX），
+  // 原先声明成 string 只是把不匹配藏在「构建不查类型」里。
+  label: ReactNode;
   danger?: boolean;
   onClick?: () => void;
 }

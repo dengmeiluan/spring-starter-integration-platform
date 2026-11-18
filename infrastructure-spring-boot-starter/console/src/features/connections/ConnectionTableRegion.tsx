@@ -193,6 +193,7 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
           注意边界：勿把域扩到 region 容器（会联动筛选行 Select/Input）。 */}
       <ConfigProvider componentSize="small">
         <ConnectionsTable
+          total={props.total}
           columns={table.columns}
           dataSource={table.dataSource}
           rowSelection={table.rowSelection}

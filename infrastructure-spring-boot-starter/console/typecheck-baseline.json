@@ -1,13 +1,10 @@
 {
-  "total": 43,
+  "total": 35,
   "capturedAt": "2026-11-18",
   "note": "tsc --noEmit 的类型错误基线（仅允许下降，不允许新增）。构建（Vite）与契约测试都不做类型检查，缺口见 scripts/typecheck-guard.mjs 的说明。清理时按文件逐个修，每修完一批把 total 下调。byFile 仅作施工参考，守卫只比对 total。",
   "byFile": {
-    "src/pages/ConnectionsPage.tsx": 24,
+    "src/pages/ConnectionsPage.tsx": 23,
     "src/features/connections/ConnectionDrawerHost.tsx": 8,
-    "src/features/connections/ConnectionBatchBar.tsx": 4,
-    "src/features/connections/ConnectionCommandPalette.tsx": 3,
-    "src/hooks/useConnectionLiveStatus.ts": 2,
-    "src/features/connections/ConnectionTableRegion.tsx": 2
+    "src/features/connections/ConnectionBatchBar.tsx": 4
   }
 }

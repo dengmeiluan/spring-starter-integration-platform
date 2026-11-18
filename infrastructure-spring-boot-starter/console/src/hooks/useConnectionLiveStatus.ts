@@ -5,8 +5,9 @@ import {
   subscribeUserEventConnectionState,
 } from '../socket/infraSocket';
 import { jobStatusSyncEvent } from '../features/connections/connectionProgress';
+import type { InfrastructureConnectionJobVO } from '../api/infrastructure';
 import type {
-  InfrastructureConnectionJobVO,
+  InfrastructureConnectionProgressAction,
   InfrastructureConnectionProgressEvent,
 } from '../features/connections/connectionProgress';
 
@@ -40,7 +41,9 @@ export interface ConnectionLiveStatusParams {
   /** 当前长任务状态（只对齐 QUEUED/RUNNING）。 */
   status: string | undefined;
   /** 原始进度事件分发（含节流通道）。 */
-  dispatchProgress: (event: InfrastructureConnectionProgressEvent) => void;
+  // 实际传的是 reducer 动作（{type:'PROGRESS', event}），不是事件本身——
+  // 原先声明成事件类型，使调用处报 TS2353（'type' 不存在于该类型）。
+  dispatchProgress: (action: InfrastructureConnectionProgressAction) => void;
   /** 清空进度（任务已不可考时）。 */
   resetProgress: () => void;
   /** 按最新后端数据重拉列表。 */
