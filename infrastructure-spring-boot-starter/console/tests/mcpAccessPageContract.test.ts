@@ -547,6 +547,15 @@ test('导出分「明细 / 汇总」两档，汇总是独立文件而不是塞�
   assert.match(api, /params\.minMs && params\.minMs > 0 \? \{ minMs: params\.minMs \}/, '导出没有透传 minMs');
 });
 
+test('导出文件名带筛选条件，但关键字只留标记', () => {
+  // 归档时「这是哪一批」不该靠记忆。关键字只留 kw 标记不留原值：
+  // 关键字可能含路径/引号等字符，而文件名非法字符在部分系统上会让保存直接失败。
+  assert.match(page, /const filterTag = \[/, '文件名没有筛选标记');
+  assert.match(page, /callMinMs > 0 \? `ge\$\{callMinMs\}ms` : ''/, '文件名没有耗时阈值');
+  assert.match(page, /callKeyword\.trim\(\) \? 'kw' : ''/, '关键字应当只留标记');
+  assert.doesNotMatch(page, /filterTag[\s\S]{0,120}?callKeyword\.trim\(\) : ''\}/, '关键字原值不该进文件名');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

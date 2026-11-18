@@ -655,7 +655,17 @@ export default function McpAccessPage() {
       }
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
       const prefix = format === 'summary' ? 'mcp-summary' : 'mcp-calls';
-      downloadText(`${prefix}-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+      // 文件名带上筛选条件：归档时不必靠记忆去认「这是哪一批」。
+      // 关键字只留标记不留原值——它可能含路径/引号等不适合进文件名的字符，
+      // 而文件名里的非法字符在部分系统上会让保存直接失败。
+      const filterTag = [
+        callStatus !== 'all' ? callStatus : '',
+        callMinMs > 0 ? `ge${callMinMs}ms` : '',
+        callWindow !== 'all' ? callWindow : '',
+        callKeyword.trim() ? 'kw' : '',
+      ].filter(Boolean).join('-');
+      const suffix = filterTag ? `-${filterTag}` : '';
+      downloadText(`${prefix}-${stamp}${suffix}.csv`, csv, 'text/csv;charset=utf-8');
       // 条数从 CSV 里数（表头之外的非空行），不猜后端夹取结果：
       // 说「已导出 N 条」就必须真的是 N 条。
       const rows = csv.split('\r\n').filter((line, index) => index > 0 && line.trim() !== '').length;
