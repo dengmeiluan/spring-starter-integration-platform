@@ -299,6 +299,29 @@ test('「定位密钥」不许在台帐里找不到 key 时静默跳转', () => 
   assert.match(page, /messageApi\.warning\(/, '找不到时没有提示（静默跳转）');
 });
 
+test('客户端接入：片段必须排在元数据之前，且完整面不再写「P3 补齐后可见」', () => {
+  // 实测（2026-11-18，1440×606）：右栏原本 7 行元数据 + 2 条说明打头，
+  // `pre` 从 589 才开始（只露 7px）——这一页的核心产出根本看不见。
+  // 判据必须剥注释、且用 JSX 锚点而不是裸词：解释「片段必须排在配置路径之前」的
+  // 注释里就写着「配置路径」，不剥会把解释本身当成违规（第二次踩这个坑了）。
+  const code = page.split('\n')
+    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
+    .join('\n');
+  const sectionStart = code.indexOf('aria-label="客户端详情"');
+  assert.ok(sectionStart > 0, '找不到客户端详情区块');
+  const section = code.slice(sectionStart, sectionStart + 3000);
+  const preIdx = section.indexOf('mcp-code-block');
+  const pathIdx = section.indexOf('mcp-detail-label">配置路径');
+  const toggleIdx = section.indexOf('aria-label="工具面"');
+  assert.ok(preIdx > 0 && pathIdx > 0 && toggleIdx > 0, '详情区块结构变了，请同步这条守卫');
+  assert.ok(preIdx < pathIdx, '片段排在了「配置路径」之后（宿主高度下看不见）');
+  assert.ok(preIdx < toggleIdx, '片段排在了「工具面」切换之后（宿主高度下看不见）');
+  // 过期的承诺必须删掉：资源与提示词早已上线
+  assert.doesNotMatch(code, /P3 补齐后可见/, '仍有「P3 补齐后可见」的过期承诺');
+  assert.match(code, /overview\?\.summary\.resources \?\? 0/, '完整面没有如实报资源数');
+  assert.match(code, /overview\?\.summary\.prompts \?\? 0/, '完整面没有如实报 prompts 数');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
