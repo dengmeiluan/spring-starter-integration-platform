@@ -13,6 +13,7 @@ import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import lombok.extern.slf4j.Slf4j;
 
@@ -63,6 +64,14 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
     private final InfrastructureModuleProperties moduleProperties;
     private final MseNacosGateway gateway;
     private final NacosDataPlaneClient dataPlaneClient;
+
+    /** 分组索引缓存（2026-11-18）：volatile 双字段，读写都在本类内，不需要锁。 */
+    private volatile java.util.List<InfrastructureConfigGroupVO> groupIndexCache;
+    private volatile long groupIndexCachedAt;
+    /** 索引 TTL：60s。新建分组最多延迟一个 TTL 出现，VO 里带 staleAfterMillis 如实告知。 */
+    private static final long GROUP_INDEX_TTL_MS = 60_000L;
+    /** 索引构建时每命名空间最多翻多少页（×200）——防 total 异常时失控。 */
+    private static final int GROUP_INDEX_MAX_PAGES = 40;
 
     public DefaultInfrastructureConfigCenterService(
             InfrastructureConfigCenterProperties properties,
@@ -594,5 +603,61 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             }
         }
         return groups;
+    }
+
+    @Override
+    public java.util.List<InfrastructureConfigGroupVO> listGroups(String keyword) {
+        long now = System.currentTimeMillis();
+        java.util.List<InfrastructureConfigGroupVO> index = groupIndexCache;
+        if (index == null || now - groupIndexCachedAt > GROUP_INDEX_TTL_MS) {
+            index = buildGroupIndex();
+            groupIndexCache = index;
+            groupIndexCachedAt = System.currentTimeMillis();
+        }
+        String needle = keyword == null ? "" : keyword.trim().toLowerCase();
+        if (needle.isEmpty()) {
+            return index;
+        }
+        java.util.List<InfrastructureConfigGroupVO> hits = new ArrayList<InfrastructureConfigGroupVO>();
+        for (InfrastructureConfigGroupVO item : index) {
+            if (item.getGroup() != null && item.getGroup().toLowerCase().contains(needle)) {
+                hits.add(item);
+            }
+        }
+        return hits;
+    }
+
+    /** 构建分组索引：逐命名空间分页扫一遍（每页 MAX_PAGE_SIZE），只统计可见分组。 */
+    private java.util.List<InfrastructureConfigGroupVO> buildGroupIndex() {
+        java.util.List<InfrastructureConfigGroupVO> all = new ArrayList<InfrastructureConfigGroupVO>();
+        long builtAt = System.currentTimeMillis();
+        for (NamespaceRef ref : resolveVisibleNamespaces()) {
+            java.util.Map<String, Integer> counts = new java.util.LinkedHashMap<String, Integer>();
+            for (int page = 1; page <= GROUP_INDEX_MAX_PAGES; page++) {
+                PageFetch fetched = fetchPage(ref, null, null, page, MAX_PAGE_SIZE);
+                if (fetched.items == null || fetched.items.isEmpty()) {
+                    break;
+                }
+                for (NacosConfigMetadata item : fetched.items) {
+                    if (item == null || isBlank(item.getGroup()) || !groupVisible(item.getGroup())) {
+                        continue;
+                    }
+                    Integer prev = counts.get(item.getGroup());
+                    counts.put(item.getGroup(), prev == null ? 1 : prev + 1);
+                }
+                if (fetched.items.size() < MAX_PAGE_SIZE) {
+                    break;
+                }
+            }
+            for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
+                all.add(InfrastructureConfigGroupVO.builder()
+                        .namespaceId(ref.namespaceId)
+                        .group(entry.getKey())
+                        .configCount(entry.getValue())
+                        .staleAfterMillis(System.currentTimeMillis() - builtAt)
+                        .build());
+            }
+        }
+        return all;
     }
 }

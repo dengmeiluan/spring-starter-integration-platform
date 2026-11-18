@@ -8,6 +8,7 @@ import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.CacheControl;
@@ -143,5 +144,20 @@ public class InfrastructureConfigCenterController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(body);
+    }
+
+    /**
+     * 跨命名空间的分组索引（服务端缓存 60s）。
+     *
+     * <p>前端据此做「跨命名空间按 group 检索」，不必再把各命名空间的配置全量拉到浏览器里过滤。
+     * 索引非实时：VO 里带 {@code staleAfterMillis}，调用方应如实告知「结果有多新」。
+     */
+    @GetMapping("/groups")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<List<InfrastructureConfigGroupVO>>> groups(
+            @RequestParam(required = false) String keyword,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request, "keyword");
+        return noStore(Result.ok(service.listGroups(keyword)));
     }
 }

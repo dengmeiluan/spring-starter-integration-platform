@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.configcenter;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 
@@ -49,4 +50,18 @@ public interface InfrastructureConfigCenterService {
     InfrastructureConfigDiffVO diffConfig(
             String leftNamespaceId, String leftGroup, String leftDataId,
             String rightNamespaceId, String rightGroup, String rightDataId);
+
+    /**
+     * 跨命名空间的「分组索引」检索（服务端缓存，默认 60s 刷新）。
+     *
+     * <p>为什么要这个端点：前端做跨命名空间按 group 检索时只能全量拉配置再过滤
+     * （qa/uat/prd 合计约 1351 条），既是流量放大，也让换关键字每次都重拉。
+     * 服务端缓存索引后，关键字检索在内存完成。
+     *
+     * <p>为什么不走 Nacos 通配：实测 {@code group=*kw*} 在 MSE 上直接 504 网关超时，
+     * {@code group=kw} 又是精确匹配——索引是唯一不依赖通配的可行路径。
+     *
+     * @param keyword 可空；为空返回全部分组
+     */
+    List<InfrastructureConfigGroupVO> listGroups(String keyword);
 }
