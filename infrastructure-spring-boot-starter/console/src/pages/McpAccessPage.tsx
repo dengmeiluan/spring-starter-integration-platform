@@ -388,6 +388,19 @@ export default function McpAccessPage() {
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [expandedCall, setExpandedCall] = useState<string | null>(null);
   /**
+   * 审计工具条的三维筛选（2026-11-18 补齐）。
+   *
+   * <p>此前关键字框是 `disabled`、时间窗与状态两个下拉写死 `value="all"` 且没有 onChange——
+   * 三个控件**看着能筛、实际全死**。死控件比没有控件更糟：用户会以为「没有匹配」
+   * 或「筛选坏了」，而真相是它从来没接过任何东西。
+   *
+   * <p>三个都在前端对已拉取的留档做过滤（一次最多 2000 条，够用且不额外打接口）；
+   * KPI 也跟着筛——否则「筛了 24 小时」但读数还是全量，两个数字会对不上。
+   */
+  const [callKeyword, setCallKeyword] = useState('');
+  const [callWindow, setCallWindow] = useState<'all' | '1h' | '24h' | '7d'>('all');
+  const [callStatus, setCallStatus] = useState<'all' | 'ok' | 'fail'>('all');
+  /**
    * 留档是否已经读过一次。
    *
    * <p>信号链的「留档」节点在审计数据没加载时曾经显示 `0 条`——那是把「还没读」
@@ -1905,10 +1918,27 @@ export default function McpAccessPage() {
         </p>
       ) : null}
       {!keysLoading && !keysFailed && keys.length === 0 ? (
-        <p className="mcp-empty">
-          还没有任何 key：任何请求都会 401（fail-closed）。yaml 里声明的 bootstrap key 也会出现在台账里，
-          所以「台账为空」意味着这个端点当前谁都认证不了。
-        </p>
+        // 首次使用时这一屏最容易被读成「页面坏了」。除了说清后果（fail-closed），
+        // 还必须给出**就地**的下一步：能签发的人直接在这里签，不能签发的人拿到权限串。
+        <div className="mcp-empty-block">
+          <p className="mcp-empty">
+            还没有任何 key：任何请求都会 401（fail-closed）。yaml 里声明的 bootstrap key 也会出现在台账里，
+            所以「台账为空」意味着这个端点当前谁都认证不了。
+          </p>
+          {canIssue ? (
+            <div className="mcp-actions-row">
+              <Button type="primary" size="small" icon={<SafetyCertificateOutlined />} onClick={openIssueForm}>
+                签发第一把 key
+              </Button>
+              <Button size="small" onClick={() => setActiveTab('clients')}>先看客户端怎么接</Button>
+            </div>
+          ) : (
+            <p className="mcp-note">
+              签发需要 <code>{ISSUE_PERMISSION}</code> 权限：请联系持有该权限的管理员，
+              或让其在 04 密钥页为你签发一把只读 key。
+            </p>
+          )}
+        </div>
       ) : null}
       <div className="mcp-key-list">
         {filteredKeys.map((key) => {
@@ -2139,44 +2169,58 @@ export default function McpAccessPage() {
     </aside>
   );
 
+  /**
+   * 首次使用（台账为空且不是加载中/失败）：**不要先铺一排 0**。
+   *
+   * <p>实测（1440×606 宿主内高）：KPI 五个 0 + 「近 7 天用量」占掉首屏，真正的
+   * 「签发第一把 key」被顶到折叠线以下——新用户第一眼看到的是「全是零」，而不是
+   * 「我该点哪」。零不是信息；空台账时唯一有用的是入口，所以把动作提到最前，
+   * KPI 与用量让位（有 key 之后它们才承载判断）。
+   */
+  const firstRun = !keysLoading && !keysFailed && keys.length === 0;
+
   const renderKeys = () => (
     <div className="mcp-stage-body">
-      <div className="mcp-kpi-row">
-        <div className="mcp-kpi">
-          <span className="mcp-kpi-value">{kpi.total}</span>
-          <span className="mcp-kpi-label">共 N 把</span>
-        </div>
-        <div className="mcp-kpi">
-          <span className="mcp-kpi-value">{kpi.active}</span>
-          <span className="mcp-kpi-label">启用</span>
-        </div>
-        <div className="mcp-kpi">
-          <span className="mcp-kpi-value">{kpi.today}</span>
-          <span className="mcp-kpi-label">今日请求</span>
-        </div>
-        <div className="mcp-kpi">
-          <span className="mcp-kpi-value">{kpi.month}</span>
-          <span className="mcp-kpi-label">本月请求</span>
-        </div>
-        <div className={`mcp-kpi${kpi.nearLimit > 0 ? ' is-warn' : ''}`}>
-          <span className="mcp-kpi-value">{kpi.nearLimit}</span>
-          <span className="mcp-kpi-label">即将耗尽</span>
-        </div>
-        <div className="mcp-kpi-note">
-          当前身份 {caller?.username ?? '—'} · {caller?.role ?? '—'}
-          {caller?.canManageAll ? '（可见全部）' : '（仅本人）'}
-        </div>
-        <div className="mcp-actions-row mcp-actions-end">
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => { void loadKeys(); void loadCalls(); }}>刷新</Button>
-          {canIssue ? (
-            formOpen
-              ? <Button size="small" onClick={() => setFormOpen(false)}>收起表单</Button>
-              : <Button size="small" type="primary" icon={<SafetyCertificateOutlined />} onClick={openIssueForm}>签发密钥</Button>
-          ) : null}
-        </div>
-      </div>
+      {firstRun ? null : (
+        <>
+          <div className="mcp-kpi-row">
+            <div className="mcp-kpi">
+              <span className="mcp-kpi-value">{kpi.total}</span>
+              <span className="mcp-kpi-label">共 N 把</span>
+            </div>
+            <div className="mcp-kpi">
+              <span className="mcp-kpi-value">{kpi.active}</span>
+              <span className="mcp-kpi-label">启用</span>
+            </div>
+            <div className="mcp-kpi">
+              <span className="mcp-kpi-value">{kpi.today}</span>
+              <span className="mcp-kpi-label">今日请求</span>
+            </div>
+            <div className="mcp-kpi">
+              <span className="mcp-kpi-value">{kpi.month}</span>
+              <span className="mcp-kpi-label">本月请求</span>
+            </div>
+            <div className={`mcp-kpi${kpi.nearLimit > 0 ? ' is-warn' : ''}`}>
+              <span className="mcp-kpi-value">{kpi.nearLimit}</span>
+              <span className="mcp-kpi-label">即将耗尽</span>
+            </div>
+            <div className="mcp-kpi-note">
+              当前身份 {caller?.username ?? '—'} · {caller?.role ?? '—'}
+              {caller?.canManageAll ? '（可见全部）' : '（仅本人）'}
+            </div>
+            <div className="mcp-actions-row mcp-actions-end">
+              <Button size="small" icon={<ReloadOutlined />} onClick={() => { void loadKeys(); void loadCalls(); }}>刷新</Button>
+              {canIssue ? (
+                formOpen
+                  ? <Button size="small" onClick={() => setFormOpen(false)}>收起表单</Button>
+                  : <Button size="small" type="primary" icon={<SafetyCertificateOutlined />} onClick={openIssueForm}>签发密钥</Button>
+              ) : null}
+            </div>
+          </div>
 
-      {usageBars}
+          {usageBars}
+        </>
+      )}
       {keyForm}
 
       <div className="mcp-split mcp-split-ledger">
@@ -2188,17 +2232,51 @@ export default function McpAccessPage() {
 
   // ─────────────────────────── 渲染：05 调用审计 ────────────────────────────
 
+  const CALL_WINDOW_MS: Record<'all' | '1h' | '24h' | '7d', number> = {
+    all: Number.POSITIVE_INFINITY,
+    '1h': 3_600_000,
+    '24h': 86_400_000,
+    '7d': 604_800_000,
+  };
+
+  /** 被筛过的留档集合：表格与 KPI 共用，避免「筛了表、读数没变」。 */
+  const filteredCalls = useMemo(() => {
+    const kw = callKeyword.trim().toLowerCase();
+    const span = CALL_WINDOW_MS[callWindow];
+    const now = Date.now();
+    return calls.filter((call) => {
+      if (callWindow !== 'all' && now - (call.at ?? 0) > span) {
+        return false;
+      }
+      if (callStatus === 'ok' && !call.ok) {
+        return false;
+      }
+      if (callStatus === 'fail' && call.ok) {
+        return false;
+      }
+      if (!kw) {
+        return true;
+      }
+      return [call.tool, call.method, call.ip, call.remoteIp, call.requestId, call.keyName]
+        .some((value) => String(value ?? '').toLowerCase().includes(kw));
+    });
+  }, [calls, callKeyword, callWindow, callStatus]);
+
+  const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all';
+
   const renderAudit = () => {
-    const failed = calls.filter((call) => !call.ok).length;
-    const successRate = calls.length ? Math.round(((calls.length - failed) / calls.length) * 100) : null;
-    const ips = new Set(calls.map((call) => call.ip || call.remoteIp).filter(Boolean)).size;
-    const last = calls.reduce((max, call) => Math.max(max, call.at ?? 0), 0);
+    const failed = filteredCalls.filter((call) => !call.ok).length;
+    const successRate = filteredCalls.length ? Math.round(((filteredCalls.length - failed) / filteredCalls.length) * 100) : null;
+    const ips = new Set(filteredCalls.map((call) => call.ip || call.remoteIp).filter(Boolean)).size;
+    const last = filteredCalls.reduce((max, call) => Math.max(max, call.at ?? 0), 0);
     return (
       <div className="mcp-stage-body">
         <div className="mcp-kpi-row">
           <div className="mcp-kpi">
-            <span className="mcp-kpi-value">{calls.length}</span>
-            <span className="mcp-kpi-label">调用 · 保留 {callsRetentionDays} 天</span>
+            <span className="mcp-kpi-value">{filteredCalls.length}</span>
+            <span className="mcp-kpi-label">
+              {callFilterActive ? `命中 · 共 ${calls.length} 条` : `调用 · 保留 ${callsRetentionDays} 天`}
+            </span>
           </div>
           <div className={`mcp-kpi${failed > 0 ? ' is-warn' : ''}`}>
             <span className="mcp-kpi-value">{failed}</span>
@@ -2224,7 +2302,13 @@ export default function McpAccessPage() {
           </p>
         ) : null}
         <div className="mcp-filter-row mcp-filter-row-wide">
-          <Input allowClear size="small" placeholder="按工具 / 方法 / IP / requestId 过滤" disabled value="" />
+          <Input
+            allowClear
+            size="small"
+            placeholder="按工具 / 方法 / IP / requestId 过滤"
+            value={callKeyword}
+            onChange={(event) => setCallKeyword(event.target.value)}
+          />
           <Select
             size="small"
             value={selectedKeyId ?? ''}
@@ -2234,9 +2318,10 @@ export default function McpAccessPage() {
               ...keys.map((key) => ({ value: key.id, label: `${key.name}（${key.prefix}）` })),
             ]}
           />
-          <Select
+          <Select<'all' | '1h' | '24h' | '7d'>
             size="small"
-            value="all"
+            value={callWindow}
+            onChange={(value) => setCallWindow(value)}
             options={[
               { value: 'all', label: '全部时间' },
               { value: '1h', label: '近 1 小时' },
@@ -2244,15 +2329,24 @@ export default function McpAccessPage() {
               { value: '7d', label: '近 7 天' },
             ]}
           />
-          <Select
+          <Select<'all' | 'ok' | 'fail'>
             size="small"
-            value="all"
+            value={callStatus}
+            onChange={(value) => setCallStatus(value)}
             options={[
               { value: 'all', label: '全部状态' },
               { value: 'ok', label: '成功' },
               { value: 'fail', label: '失败' },
             ]}
           />
+          {callFilterActive ? (
+            <Button
+              size="small"
+              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); }}
+            >
+              清空筛选
+            </Button>
+          ) : null}
           <span className="mcp-live-toggle">
             实时
             <Switch size="small" checked={liveEnabled} onChange={setLiveEnabled} />
@@ -2274,8 +2368,21 @@ export default function McpAccessPage() {
             「空」不等于「端点坏了」——先去 01 跑一次体检，或按 03 配一个客户端发一次请求。
           </p>
         ) : null}
+        {/* 「没有数据」与「没有命中」必须分开：筛不到时说「没有留档」会让人以为记录丢了。 */}
+        {!callsLoading && !callsFailed && calls.length > 0 && filteredCalls.length === 0 ? (
+          <p className="mcp-empty">
+            当前筛选没有命中：{calls.length} 条留档里没有符合条件的一条。
+            <button
+              type="button"
+              className="mcp-link-button"
+              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); }}
+            >
+              清空筛选
+            </button>
+          </p>
+        ) : null}
 
-        {calls.length > 0 ? (
+        {filteredCalls.length > 0 ? (
           <div className="mcp-table mcp-table-audit" role="table" aria-label="调用审计">
             <div className="mcp-table-row is-head mcp-audit-grid" role="row">
               <span role="columnheader">时间</span>
@@ -2288,7 +2395,7 @@ export default function McpAccessPage() {
               <span role="columnheader">耗时</span>
               <span role="columnheader">requestId</span>
             </div>
-            {calls.map((call, index) => {
+            {filteredCalls.map((call, index) => {
               const rowKey = `${call.at}-${call.requestId ?? index}`;
               const expanded = expandedCall === rowKey;
               return (
@@ -2308,7 +2415,9 @@ export default function McpAccessPage() {
                     <span className="mcp-cell-mono" role="cell">{formatEpoch(call.at)}</span>
                     <span role="cell">
                       {call.keyName || '—'}
-                      <em className="mcp-muted">{call.keyId ? call.keyId.slice(0, 8) : ''}</em>
+                      {/* 不再截成 8 位：id 本身只有 16 字符左右，截断反而让「轮换前后是两把 key」
+                          这件事看不出来；溢出交给 ellipsis，完整值放 title。 */}
+                      <em className="mcp-muted" title={call.keyId || undefined}>{call.keyId || ''}</em>
                     </span>
                     <span role="cell">
                       {call.method || '—'}
@@ -2318,17 +2427,29 @@ export default function McpAccessPage() {
                       <SemanticTag tone={call.ok ? 'success' : 'warning'}>{call.ok ? '成功' : '失败'}</SemanticTag>
                     </span>
                     <span role="cell">{callSource(call)}</span>
-                    <span role="cell">{call.ip || call.remoteIp || '—'}{call.remoteIp && call.ip ? <em className="mcp-muted">{call.remoteIp}</em> : null}</span>
+                    <span role="cell">
+                      {call.ip || call.remoteIp || '—'}
+                      {/* 只有两个地址**不同**时才画第二行：实测多数请求 ip === remoteIp，
+                          同一地址画两遍只会让人以为「有两条来源」。不同的时候补上标签，
+                          否则读者无法判断哪个是转发链、哪个是直连对端。 */}
+                      {call.remoteIp && call.remoteIp !== call.ip
+                        ? <em className="mcp-muted">remoteIp {call.remoteIp}</em>
+                        : null}
+                    </span>
                     <span role="cell">{call.ua || '—'}{call.http ? <em className="mcp-muted">{call.http}</em> : null}</span>
                     <span className="mcp-cell-mono" role="cell">{formatDuration(call.ms)}</span>
                     <span className="mcp-cell-mono" role="cell">
-                      <button
-                        type="button"
-                        className="mcp-link-button"
-                        onClick={(event) => { event.stopPropagation(); void copyText(call.requestId || '', 'requestId'); }}
-                      >
-                        {call.requestId || '—'}
-                      </button>
+                      {/* 没有 requestId 就不给复制按钮：点下去复制空串是死控件。 */}
+                      {call.requestId ? (
+                        <button
+                          type="button"
+                          className="mcp-link-button"
+                          onClick={(event) => { event.stopPropagation(); void copyText(call.requestId || '', 'requestId'); }}
+                          title="点击复制 requestId"
+                        >
+                          {call.requestId}
+                        </button>
+                      ) : <span className="mcp-muted">—</span>}
                     </span>
                   </div>
                   {expanded ? (

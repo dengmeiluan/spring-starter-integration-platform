@@ -974,7 +974,7 @@ const MCP_KEY_MOCK = [
     recentCalls: [
       {
         at: minutesAgo(3 * MIN), method: 'tools/call', tool: 'infra_resources', ok: true, ms: 214,
-        requestId: 'req-7d10bb', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27', http: 'POST /quotehub/mcp',
+        requestId: 'req-7d10bb', ip: '10.20.31.90', remoteIp: '10.20.9.4', ua: 'python-httpx/0.27', http: 'POST /quotehub/mcp',
         transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot', billable: true,
       },
       {
@@ -1054,7 +1054,7 @@ export const MCP_CALLS_MOCK = {
   calls: [
     {
       at: minutesAgo(3 * MIN), method: 'tools/call', tool: 'infra_resources', ok: true, ms: 214,
-      requestId: 'req-7d10bb', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27',
+      requestId: 'req-7d10bb', ip: '10.20.31.90', remoteIp: '10.20.9.4', ua: 'python-httpx/0.27',
       http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot',
       owner: 'lisi', billable: true,
     },

@@ -19,6 +19,8 @@
  * 环境变量：
  *   FLAT_PREVIEW_PORT（默认 8899）
  *   FLAT_PREVIEW_FAIL=1 —— 所有 /quotehub/api/** 返回 500，用来截图评审**失败态**
+ *   FLAT_PREVIEW_EMPTY_MCP=1 —— MCP 台账与留档返回空，用来评审**首次使用态**
+ *   （空态必须给出下一步动作，而不是只说「什么都没有」）
  *   （四页的加载失败/权限不可用面，否则只能在生产事故里第一次看见）。
  */
 import http from 'node:http';
@@ -65,6 +67,17 @@ function api(path, search) {
   if (path === '/quotehub/api/infrastructure/session') return SESSION_MOCK;
   // MCP 接入：总览 + 密钥台账 + 审计（页面按需拉 /keys 与 /keys/calls）
   if (path.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
+  // 首次使用态（FLAT_PREVIEW_EMPTY_MCP=1）：台账与留档都为空。
+  // 这一档专门用来评审「空态有没有给出下一步」——空台账时说「任何请求都会 401」是对的，
+  // 但只说到后果、不给动作，用户会卡在「我该点哪」上。
+  if (process.env.FLAT_PREVIEW_EMPTY_MCP === '1') {
+    if (path.endsWith('/infrastructure/mcp/keys/calls')) {
+      return { calls: [], count: 0, retentionDays: 30, source: 'persistent' };
+    }
+    if (path.endsWith('/infrastructure/mcp/keys')) {
+      return { ...MCP_KEYS_MOCK, keys: [] };
+    }
+  }
   if (path.endsWith('/infrastructure/mcp/keys/calls')) return MCP_CALLS_MOCK;
   if (path.endsWith('/infrastructure/mcp/keys')) return MCP_KEYS_MOCK;
   // 服务配置中心：命名空间 / 列表 / 原文（与连接中心是两个入口，前缀不同）

@@ -27,6 +27,9 @@ npm run preview
 # 失败态预览：所有接口返回 500——加载失败/权限不可用面由此可评审
 FLAT_PREVIEW_FAIL=1 npm run preview
 
+# 首次使用态预览：MCP 台账与留档返回空——空态必须给出下一步动作，由此可评审
+FLAT_PREVIEW_EMPTY_MCP=1 npm run preview
+
 # 设计评审取证：四面 × 1440/1024/390 × 亮/暗 = 24 张图 + 几何断言 manifest
 #   需要一台带 --remote-debugging-port=9333 的 Chrome；产物进 .design-review/（不入库）
 #   任一张出现横向溢出即退出码 1，可直接进 CI

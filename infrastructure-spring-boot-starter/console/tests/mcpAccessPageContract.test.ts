@@ -121,6 +121,50 @@ test('claude-code 给的是 mcp add 接入命令，不是 probe 诊断命令', (
   }
 });
 
+test('审计行不重复显示同一事实，也不渲染空的可点控件', () => {
+  // 实测噪音（2026-11-18，1440 截图）：IP 与主机相同时同一地址被画两遍
+  // （"10.20.31.90 / 10.20.31.90"）；requestId 为空时仍是一个按钮，
+  // 点下去复制空串——死控件比没有控件更糟。
+  assert.match(
+    page,
+    /call\.remoteIp && call\.remoteIp !== call\.ip\s*\?/,
+    'IP 单元格没有在 ip 与 remoteIp 相同时只显示一次',
+  );
+  assert.doesNotMatch(
+    page,
+    /call\.remoteIp && call\.ip\s*\?/,
+    'IP 单元格仍是「两个都有就都画」——相同地址会重复',
+  );
+  // requestId：有值才给复制按钮，空值落纯文本
+  assert.match(page, /call\.requestId \? \(/, 'requestId 为空时没有降级成纯文本');
+});
+
+test('首次使用空态必须给下一步，而不是只说「什么都没有」', () => {
+  // 实测：空台账原本只解释「任何请求都会 401（fail-closed）」——说清了后果，
+  // 但用户卡在「我该点哪」。空态至少要有签发入口（无权限时给权限串）。
+  assert.match(page, /mcp-empty-block/, '密钥空态没有用「解释 + 动作」区块');
+  assert.match(page, /签发第一把 key/, '密钥空态缺签发入口');
+  assert.match(page, /canIssue \?/, '密钥空态的签发入口没有按权限串门禁');
+  assert.match(page, /\{ISSUE_PERMISSION\}/, '无签发权限时空态没有点明需要的权限串');
+  // 审计空态已经自带下一步（去 01 体检 / 去 03 配客户端），这条防止回退
+  assert.match(page, /先去 01 跑一次体检/, '审计空态丢了下一步指引');
+});
+
+test('审计工具条不许有「看着能筛、其实是死的」控件', () => {
+  // 实测（2026-11-18）：关键字框 `disabled value=""`、时间窗与状态两个 Select 都写死
+  // value="all" 且没有 onChange——三个控件都能被点，但不会筛任何东西。
+  // 死控件比没有控件更糟：用户会以为「没有匹配」或「筛选坏了」。
+  assert.doesNotMatch(page, /disabled value="" \/>/, '审计关键字框仍是 disabled 死控件');
+  assert.match(page, /const \[callKeyword, setCallKeyword\] = useState/, '审计关键字没有状态');
+  assert.match(page, /const \[callWindow, setCallWindow\] = useState/, '时间窗没有状态');
+  assert.match(page, /const \[callStatus, setCallStatus\] = useState/, '状态筛选没有状态');
+  assert.match(page, /const filteredCalls = useMemo/, '没有派生被筛选的留档集合');
+  // 表格与 KPI 都要读被筛选集合，否则筛了也看不出变化
+  assert.match(page, /filteredCalls\.map\(/, '表格仍在渲染未筛选的 calls');
+  // 「没有数据」与「没有匹配」必须分开
+  assert.match(page, /没有命中/, '筛不到结果时没有说清「是筛选未命中」而不是「没有留档」');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

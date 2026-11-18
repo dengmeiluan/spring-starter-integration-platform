@@ -103,6 +103,9 @@
 .mcp-note-tight { margin-top: -2px; }
 .mcp-note code, .mcp-card code { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); padding: 1px 4px; background: var(--qh-bg-code); border-radius: var(--infra-radius-md); }
 .mcp-empty { margin: 0; padding: 10px 0; font-size: var(--infra-font-size-tag); line-height: 1.7; color: var(--qh-text-tertiary); max-width: 82ch; }
+/* 空态区块：解释 + 就地下一步。柔底而不是描边盒子（扁平语言 v2：边界只靠底色差）。 */
+.mcp-empty-block { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); min-width: 0; }
+.mcp-empty-block > .mcp-empty { padding: 0; }
 .mcp-inline-alert { margin: 0; }
 .mcp-link-button { border: 0; background: transparent; padding: 0 2px; font: inherit; font-size: var(--infra-font-size-tag); color: var(--qh-primary); cursor: pointer; }
 .mcp-link-button:hover { color: var(--qh-text); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
