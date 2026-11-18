@@ -3,7 +3,11 @@ import { DetailDrawer } from './DetailDrawer';
 import { RedisProbeDrawer } from './RedisProbeDrawer';
 import { FieldCopyDrawer } from './FieldCopyDrawer';
 import { ExportDrawer } from './ExportDrawer';
-import type { InfrastructureConnectionVO } from '../../api/infrastructure';
+import type {
+  InfrastructureConnectionVO,
+  InfrastructureExportPreflightVO,
+} from '../../api/infrastructure';
+import type { ConnectionCopyField } from './connectionTableActions';
 
 /**
  * 连接页的**四个抽屉挂载点**（2026-11-13 自 4k 行页面下沉）。
@@ -46,7 +50,7 @@ export interface ConnectionDrawerHostProps {
     messageApi: unknown;
     openConnectionInResourceLocator: (record: InfrastructureConnectionVO) => void;
     openRedisKeyProbe: () => void;
-    preflight: unknown;
+    preflight: InfrastructureExportPreflightVO | null;
     safeEndpointSummary: (value: string | null) => string;
     selected: InfrastructureConnectionVO | null;
     selectionCount: number;
@@ -76,8 +80,8 @@ export interface ConnectionDrawerHostProps {
 
   // ── 字段复制抽屉 ────────────────────────────────────────────────────────
   fieldCopy: {
-    copyFieldOptions: unknown;
-    copySafeFields: unknown;
+    copyFieldOptions: Array<{ value: string; label: string }>;
+    copySafeFields: (targetRecords: InfrastructureConnectionVO[], fields?: ConnectionCopyField[]) => Promise<void>;
     fieldCopyFields: string[];
     fieldCopyOpen: boolean;
     fieldCopyRecords: InfrastructureConnectionVO[];
@@ -91,8 +95,8 @@ export interface ConnectionDrawerHostProps {
   exportPanel: {
     preflightOpen: boolean;
     setPreflightOpen: (open: boolean) => void;
-    preflight: unknown;
-    setPreflight: (preflight: unknown) => void;
+    preflight: InfrastructureExportPreflightVO | null;
+    setPreflight: (preflight: InfrastructureExportPreflightVO | null) => void;
     preflightError: boolean;
     runPreflight: () => void;
     exporting: boolean;
@@ -102,12 +106,12 @@ export interface ConnectionDrawerHostProps {
     snapshotExpired: boolean;
     confirmAndExport: () => void;
     preflightSummary: unknown;
-    preflightReasons: unknown;
+    preflightReasons: any[] | null;
     preflightProviderBreakdown: unknown;
-    preflightProviderExclusionGuidance: unknown;
-    selectedTemplateTargets: unknown;
-    preflightCategories: unknown;
-    preflightCategoryLabels: unknown;
+    preflightProviderExclusionGuidance: string | null;
+    selectedTemplateTargets: any[] | null;
+    preflightCategories: string[];
+    preflightCategoryLabels: Record<string, string>;
   };
 }
 

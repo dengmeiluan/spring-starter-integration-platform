@@ -13,10 +13,10 @@ import type {
   InfrastructureTemplateKey,
 } from '../../api/infrastructure';
 import type { ConnectionSelection } from './connectionSelection';
-import type {
-  ConnectionTemplateFamily,
-  ConnectionVerificationTarget,
-} from './connectionPagePresentation';
+// 这两个类型不在 connectionPagePresentation：TemplateFamily 在 connectionTemplateView，
+// VerificationTarget 在 connectionWorkbenchGuidance。原先的导入在运行时其实是 undefined。
+import type { ConnectionTemplateFamily } from './connectionTemplateView';
+import type { ConnectionVerificationTarget } from './connectionWorkbenchGuidance';
 import DistributionBar from '../../components/DistributionBar';
 import SemanticTag from '../../components/SemanticTag';
 
@@ -123,7 +123,9 @@ export function ConnectionBatchBar(props: ConnectionBatchBarProps): ReactNode {
             {/* 214 批审计#13b：文本 Tag→堆叠条+Tooltip 图例 */}
             <DistributionBar dimension="环境" items={props.selectedEnvironmentSegments} />
             <DistributionBar dimension="产品" items={props.selectedProductSegments} />
-            {selectionMode === 'FILTER_ALL' && selection.excludedIds.length ? (
+            {/* 窄化必须落在 selection.mode 上：selectionMode 是另一个 prop（ConnectionsPage 从
+              selection.mode 派生），TS 不能据此窄化联合类型；此前若两者不一致还会读 undefined.length。 */}
+            {selection.mode === 'FILTER_ALL' && selection.excludedIds.length ? (
               <SemanticTag tone="warning">手工排除 {selection.excludedIds.length}</SemanticTag>
             ) : null}
           </Space>
