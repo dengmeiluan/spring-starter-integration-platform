@@ -20,9 +20,30 @@ import { PREF_KEYS } from '../features/prefsKeys';
 const DEFAULT_KEY = PREF_KEYS.find((entry) => entry.key === 'infra.conn.overviewCollapsed.v1')?.key
   ?? 'infra.conn.overviewCollapsed.v1';
 
+/**
+ * 短视口的收起阈值：内高低于此值时，**没设置过偏好**的用户默认收起概览。
+ *
+ * <p>依据（2026-11-18 生产实测，1280×606 宿主 iframe 尺寸）：
+ * 展开态表格区只有 195px、可见 2 行；收起后 358px、可见 4 行。
+ * 「默认展开」在短视口里等于「默认只给 2 行」，而多数读者不会去找那个开关。
+ *
+ * <p>偏好优先：只要用户点过开关（localStorage 有值），一律以用户的选择为准——
+ * 自动默认只用于「从没表达过偏好」的人，绝不能覆盖已经表达过的偏好。
+ */
+export const SHORT_VIEWPORT_COLLAPSE_BELOW = 720;
+
 const readInitial = (key: string): boolean => {
   try {
-    return window.localStorage.getItem(key) === '1';
+    const stored = window.localStorage.getItem(key);
+    if (stored !== null) {
+      return stored === '1';
+    }
+  } catch {
+    // 读不出来就按「没有偏好」继续走视口判断，不因此白屏
+  }
+  try {
+    const height = window.innerHeight;
+    return height > 0 && height < SHORT_VIEWPORT_COLLAPSE_BELOW;
   } catch {
     return false;
   }
