@@ -157,6 +157,15 @@ public class McpToolInvoker implements McpToolDispatcher {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 return configCenterService.listNamespaces();
             }
+            if ("list-groups".equals(action)) {
+                /*
+                 * 2026-11-19：跨命名空间的分组索引（服务端 60s TTL 缓存）。
+                 * 为什么单独给这个 action：外部调用方最常问「有哪些分组 / 某关键字下有哪些分组」，
+                 * 而 list-configs 需要先知道 namespaceId 且只返回 Data ID——两者不能互相替代。
+                 */
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                return configCenterService.listGroups(str(args, "keyword"));
+            }
             if ("list-configs".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 String namespaceId = str(args, "namespaceId");

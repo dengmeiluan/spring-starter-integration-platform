@@ -47,7 +47,7 @@ public class McpToolRegistry {
                         + "get-config 读取单份原文（超长会截断并标记 truncated）；"
                         + "diff 跨环境对比两份配置（rightDataId 可空＝按同名/去环境前后缀自动配对；"
                         + "返回 paired=false 表示没配上对——绝不可当成「两边一样」）。全部只读。",
-                Arrays.asList("list-namespaces", "list-configs", "get-config", "diff"), true,
+                Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config", "diff"), true,
                 configCenterProperties());
     }
 
@@ -57,7 +57,7 @@ public class McpToolRegistry {
         properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config 必填）"));
         properties.put("group", property("string", "分组名，可空表示不限"));
         properties.put("dataId", property("string", "Data ID（get-config 必填）"));
-        properties.put("keyword", property("string", "Data ID 子串过滤"));
+        properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名"));
         properties.put("pageNum", property("integer", "页码，默认 1"));
         properties.put("pageSize", property("integer", "每页条数，默认 50，上限 200"));
         properties.put("leftNamespaceId", property("string", "对比左侧命名空间 ID（diff 必填）"));

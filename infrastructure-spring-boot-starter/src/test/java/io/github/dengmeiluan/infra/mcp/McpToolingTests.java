@@ -422,7 +422,7 @@ public final class McpToolingTests {
         void writeActionsAreWhitelistedNotInferred() {
             // 只读动作不能被当成写：误标会让面板显示一个根本不存在的写入口
             for (String read : Arrays.asList("list", "search", "session", "list-namespaces",
-                    "list-configs", "get-config", "diff")) {
+                    "list-groups", "list-configs", "get-config", "diff")) {
                 assertFalse(McpAdminOverview.isWriteAction(read), read + " 是只读动作，不得标成写");
             }
             for (String write : Arrays.asList("refresh", "refresh-single", "create", "update", "delete")) {
@@ -632,8 +632,10 @@ public final class McpToolingTests {
             McpToolDefinition definition = new McpToolRegistry().find("infra_config_center");
             assertNotNull(definition, "infra_config_center 必须已注册");
             assertTrue(definition.isReadOnly(), "配置中心不得有写动作");
+        // 2026-11-19：新增 list-groups（跨命名空间分组索引，只读）——外部调用方最常问
+        // 「有哪些分组 / 某关键字下有哪些分组」，list-configs 需要先知道 namespaceId 且只回 Data ID，不能替代。
             assertEquals(new LinkedHashSet<String>(
-                            java.util.Arrays.asList("list-namespaces", "list-configs", "get-config", "diff")),
+                            java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config", "diff")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 
