@@ -1871,7 +1871,18 @@ export default function McpAccessPage() {
               </p>
             </>
           ) : (
-            <p className="mcp-empty">左侧没有可展示的工具。</p>
+            // 原来写「左侧没有可展示的工具」——「左侧」是布局假设：≤1024 是单栏，
+            // 那时屏幕上根本没有「左」。而且没有出口，过滤完只能手动删字符。
+            <p className="mcp-empty">
+              {toolKeyword.trim()
+                ? `没有匹配「${toolKeyword.trim()}」的工具（共 ${tools.length} 组）。`
+                : '没有可展示的工具——清单来自服务端的发现结果。'}
+              {toolKeyword.trim() ? (
+                <button type="button" className="mcp-link-button" onClick={() => setToolKeyword('')}>
+                  清除过滤
+                </button>
+              ) : null}
+            </p>
           )}
         </section>
       </div>
@@ -2560,6 +2571,24 @@ export default function McpAccessPage() {
             </div>
           );
         })}
+        {/* 过滤到 0 条时台账只剩空白：标题处的「0/3」是唯一线索，列表区什么也不说。
+            补两种空：没命中（带关键字 + 出口）与真的一把都没有。 */}
+        {filteredKeys.length === 0 ? (
+          <p className="mcp-empty">
+            {keyKeyword.trim() || nearLimitOnly
+              ? `没有符合当前条件的密钥（共 ${keys.length} 把）。`
+              : '还没有密钥——点右上角「签发密钥」建一把。'}
+            {keyKeyword.trim() || nearLimitOnly ? (
+              <button
+                type="button"
+                className="mcp-link-button"
+                onClick={() => { setKeyKeyword(''); setKeyStatusFilter('all'); setNearLimitOnly(false); }}
+              >
+                清除筛选
+              </button>
+            ) : null}
+          </p>
+        ) : null}
       </div>
     </section>
   );
