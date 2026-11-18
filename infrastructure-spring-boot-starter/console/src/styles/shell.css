@@ -121,6 +121,8 @@
   background: var(--qh-primary);
 }
 .infra-spine-icon {
+  /* 2026-11-19：这是**图标字形尺寸**，不是文字层级——塞进 INFRA_TYPE_SCALE 会污染字号档的语义。
+     typographyScale 守卫因此只对 -icon 规则放行裸值，其余一律要求令牌。 */
   font-size: 18px;
   line-height: 1;
   display: inline-flex;
