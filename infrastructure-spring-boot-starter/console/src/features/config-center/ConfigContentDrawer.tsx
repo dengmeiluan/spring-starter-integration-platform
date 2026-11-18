@@ -4,6 +4,7 @@ import { ReloadOutlined } from '@ant-design/icons';
 import type { ConfigContent } from '../../api/configCenter';
 import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
 import SemanticTag from '../../components/SemanticTag';
+import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 
 /**
  * 配置原文抽屉。
@@ -11,6 +12,10 @@ import SemanticTag from '../../components/SemanticTag';
  * 三个决定，都是有意为之：
  * 1. **不做语法高亮**——排障看的是字符级内容（缩进、换行、空白），高亮会让人误读；
  *    只做等宽字体与软换行开关。
+ *    **2026-11-18 修正**：这条被用户诉求推翻了一半——原文整块同色，# datasync 这类
+ *    注释与 key=value 完全分不开，满屏等宽文字没有任何层次。现在只做**键/等号/值三段
+ *    分色 + 注释行当分组标签**，仍然不做「值内部」的语法高亮：排障要看的字符本身
+ *    （缩进/空白/转义）一个未改，只是把「这是键、这是值」在视觉上分开。
  * 2. **截断必须明示**：`truncated` 为真时顶部红字说明，否则读者会以为看到的是全文。
  * 3. **public 徽标常驻**：让人一眼看清自己在看什么范围的内容。
  * 4. **脱敏必须明示**：生产命名空间下账号/密钥类键的值由服务端打码（`masked`）。
@@ -36,13 +41,17 @@ export default function ConfigContentDrawer({
   onRetry: () => void;
 }) {
   const [copying, setCopying] = useState(false);
+  // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
+  // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      width={860}
+      width={drawerWidth ?? 860}
       title={content ? content.dataId : '配置原文'}
       destroyOnHidden
+      // 左缘拖拽手柄：与连接中心/资源中心同款（.infra-drawer-resize-handle 由 detail-drawer.css 提供）
       extra={(
         <Space size={8}>
           <Button size="small" onClick={onToggleWrap}>
@@ -74,6 +83,20 @@ export default function ConfigContentDrawer({
         </Space>
       )}
     >
+      {/*
+        左缘拖拽手柄：与连接中心/资源中心同款。样式由 detail-drawer.css 的
+        `.infra-drawer-resize-handle`（absolute; left:0; height:100%; cursor:ew-resize）提供，
+        由 ConsoleApp 全局引入，无需在本组件重复声明。双击恢复默认宽度。
+      */}
+      <div
+        className="infra-drawer-resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整抽屉宽度，双击恢复默认"
+        title="拖拽调整抽屉宽度；双击恢复默认宽度"
+        onMouseDown={startDrawerResize}
+        onDoubleClick={resetDrawerWidth}
+      />
       {loading ? <Skeleton active title={false} paragraph={{ rows: 12 }} /> : null}
       {!loading && failed ? (
         <Alert

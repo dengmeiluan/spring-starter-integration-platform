@@ -22,4 +22,5 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.conn.overviewCollapsed.v1', usedBy: 'ConnectionsPage', purpose: '概览区（读数带+健康条）收起状态' },
   { key: 'infra.config.overviewCollapsed.v1', usedBy: 'ConfigCenterPage', purpose: '服务配置页读数带收起状态' },
   { key: 'infra.config.view.v1', usedBy: 'ConfigCenterPage', purpose: '浏览位置记忆（命名空间 + 分组）' },
+  { key: 'infra.config.drawerWidth.v1', usedBy: 'ConfigContentDrawer(useResizableDrawer)', purpose: '配置原文抽屉宽度记忆' },
 ];
