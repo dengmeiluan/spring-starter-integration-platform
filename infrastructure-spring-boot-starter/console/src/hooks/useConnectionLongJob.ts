@@ -4,7 +4,6 @@ import { wsActionErrorPresentation } from '../features/connections/connectionCap
 import type { ConnectionVerificationTarget } from '../features/connections/connectionWorkbenchGuidance';
 import type {
   InfrastructureConnectionJobVO,
-  InfrastructureConnectionProgressEvent,
   InfrastructureConnectionQuery,
   InfrastructureConnectionSelectionRequest,
 } from '../api/infrastructure';
@@ -33,6 +32,21 @@ import type {
  */
 export type LongJobAction = 'REFRESH' | 'VERIFY';
 
+/**
+ * 长任务「已启动」的进度事件（本 hook 对外报告的最小形状）。
+ *
+ * 原先这里 import 了 InfrastructureConnectionProgressEvent——**api 层根本没有这个导出**，
+ * tsc 报 TS2724，而构建不跑类型检查所以一直没被拦。api 层确实没有对应 DTO，
+ * 这里按实际传出的字段定义窄接口，并用它约束 startProgress。
+ */
+export interface ConnectionProgressEvent {
+  type: 'START';
+  jobId: string;
+  requestId: string;
+  action: LongJobAction;
+  total: number;
+}
+
 export interface LongJobGuards {
   sessionExpired: boolean;
   socketConnected: boolean;
@@ -52,7 +66,7 @@ export interface LongJobContext {
 export interface LongJobSink {
   warn: (message: string) => void;
   error: (message: string) => void;
-  startProgress: (event: InfrastructureConnectionProgressEvent) => void;
+  startProgress: (event: ConnectionProgressEvent) => void;
   setJobStarting: (action: LongJobAction | null) => void;
   setLastVerificationTarget: (target: ConnectionVerificationTarget | null) => void;
   /** 收起抽屉与选中（`keepDrawer` 为 false 时）。 */
@@ -152,7 +166,7 @@ export function useConnectionLongJob(
         requestId: job.requestId,
         action,
         total: job.total,
-      } as InfrastructureConnectionProgressEvent);
+      });
     } catch (error) {
       sink.error(wsActionErrorPresentation(error instanceof Error ? error.message : ''));
     } finally {

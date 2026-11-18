@@ -87,8 +87,11 @@ export interface ConfigDiff {
 }
 
 export async function listConfigNamespaces(): Promise<ConfigNamespace[]> {
-  const data = await request.get(`${BASE}/namespaces`);
-  return (data ?? []) as ConfigNamespace[];
+  // 响应拦截器已把 `{code,data}` 解包成 data 本身，所以这里用 `get<unknown, T>` 直接声明
+  // 解包后的类型（与 api/infrastructure.ts 的写法一致）。此前的 `(data ?? []) as T`
+  // 是把 AxiosResponse 硬转成数组——tsc 会报 TS2352，只是构建不跑类型检查所以一直没被拦。
+  const data = await request.get<unknown, ConfigNamespace[]>(`${BASE}/namespaces`);
+  return data ?? [];
 }
 
 export async function listConfigEntries(params: {

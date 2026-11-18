@@ -17,7 +17,7 @@ import {
 import { connectionPrimaryName, connectionProductLabel, connectionResourceCountLabel } from './connectionsView';
 import { exportStepsProgress, nowPossibleActions } from './connectionDrawerView';
 import SemanticTag from '../../components/SemanticTag';
-import { connectivityTone } from './connectionPagePresentation';
+import { accessTone, connectivityTone } from './connectionPagePresentation';
 
 /**
  * Plan2-E1 壳瘦身：连接详情抽屉（两态呈现 + 四折叠区），自 ConnectionsPage 拆出。
@@ -78,7 +78,6 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const {
     REFRESH_PERMISSION,
     accessColor,
-    accessTone,
     closeDetails,
     connectivityColor,
     copySafeCoordinates,

@@ -100,7 +100,7 @@ export interface ToolbarFiltersProps {
   // ── 常用视图（保存的筛选）──────────────────────────────────────────────
   savedViews: SavedViewItem[];
   savedViewName: string;
-  setSavedViewName: Dispatch<SetStateAction<string>>;
+  setSavedViewName: (value: string) => void;
   savingView: boolean;
   /** 下拉三态：加载中 / 失败 / 从未保存，三者不得同貌。 */
   savedViewsLoading?: boolean;
