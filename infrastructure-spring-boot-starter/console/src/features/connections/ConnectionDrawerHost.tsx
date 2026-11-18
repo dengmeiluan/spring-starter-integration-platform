@@ -8,6 +8,7 @@ import type {
   InfrastructureExportPreflightVO,
 } from '../../api/infrastructure';
 import type { ConnectionCopyField } from './connectionTableActions';
+import type { ConnectionTemplateFamily } from './connectionTemplateView';
 
 /**
  * 连接页的**四个抽屉挂载点**（2026-11-13 自 4k 行页面下沉）。
@@ -43,13 +44,16 @@ export interface ConnectionDrawerHostProps {
     drawerTabs: unknown;
     drawerVerificationTarget: unknown;
     drawerVerifyBlockedReason: string | null;
-    exportFamily: () => void;
-    exportOne: () => void;
+    /** 导出模板族：DetailDrawer 只用它做 Boolean(exportFamily) 判断，是**值**不是回调。 */
+    exportFamily: ConnectionTemplateFamily;
+    /** 单个连接导出：DetailDrawer 以 exportOne(selected) 调用，必须收记录。 */
+    exportOne: (record: InfrastructureConnectionVO) => void;
     jobStarting: string | null;
     longJobActive: boolean;
     messageApi: unknown;
     openConnectionInResourceLocator: (record: InfrastructureConnectionVO) => void;
-    openRedisKeyProbe: () => void;
+    /** Redis 探活：DetailDrawer 以 openRedisKeyProbe(selected) 调用。 */
+    openRedisKeyProbe: (record: InfrastructureConnectionVO) => void;
     preflight: InfrastructureExportPreflightVO | null;
     safeEndpointSummary: (value: string | null) => string;
     selected: InfrastructureConnectionVO | null;
