@@ -53,7 +53,7 @@
 .mcp-signal:hover, .mcp-signal.is-active { background: var(--qh-primary-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-signal.is-active .mcp-signal-main { color: var(--qh-primary); }
 .mcp-signal-main { font-size: var(--infra-font-size-body); font-weight: 500; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcp-signal-sub { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-signal-sub { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-signal-arrow { align-self: center; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); }
 
 /* ===== 工作台骨架：左编号竖排 tab + 右 stage =====
@@ -68,9 +68,9 @@
 .mcp-rail-item:hover { background: var(--qh-row-hover-bg); color: var(--qh-text); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-rail-item.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); }
 .mcp-rail-item.is-active::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 16px; border-radius: var(--infra-radius-sm); background: var(--qh-primary); }
-.mcp-rail-no { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-rail-no { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); }
 .mcp-rail-label { font-size: var(--infra-font-size-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcp-rail-badge { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); white-space: nowrap; }
+.mcp-rail-badge { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); white-space: nowrap; }
 .mcp-rail-meta { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding: 0 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); line-height: 1.6; }
 /* stage 同时是滚动容器（宿主 606px 内高下内容 643–1005px，见文件头注释），
    所以它必须是 flex 列 + min-height:0；表头吸附用不透明纸面底，否则内容会从标题下透出来。 */
@@ -132,7 +132,7 @@
 .mcp-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: var(--qh-card-bg); border-radius: var(--infra-radius-lg); min-width: 0; }
 .mcp-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .mcp-card-head-sub { margin-top: 6px; }
-.mcp-eyebrow { font-size: var(--infra-font-size-tag); letter-spacing: 0.06em; text-transform: uppercase; color: var(--qh-text-tertiary); }
+.mcp-eyebrow { font-size: var(--infra-font-size-tag); letter-spacing: 0.06em; text-transform: uppercase; color: var(--qh-text-secondary); }
 .mcp-card-title { font-size: var(--infra-font-size-muted); font-weight: 600; color: var(--qh-text); }
 .mcp-card-note { margin-left: auto; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums; }
 /* 小签族：柔底 + md 圆角，零描边零环（F5）。上一版是「透明底 + 1px 描边、只换
