@@ -210,6 +210,62 @@ export default function ConfigCenterPage() {
       .finally(() => setDiffLoading(false));
   }, [activeNamespaceId, diffLeft, diffRightNamespaceId]);
 
+  /** 切换对比目标环境：qa→prd 这类常用路径此前做不到（旧实现固定取「第一个其它命名空间」）。 */
+  const switchDiffRightNamespace = useCallback((namespaceId: string) => {
+    if (!activeNamespaceId || !diffLeft) {
+      return;
+    }
+    setDiffRightNamespaceId(namespaceId);
+    setDiffLoading(true);
+    setDiffFailed(false);
+    setDiff(null);
+    diffConfig({
+      leftNamespaceId: activeNamespaceId,
+      leftGroup: diffLeft.group,
+      leftDataId: diffLeft.dataId,
+      rightNamespaceId: namespaceId,
+    })
+      .then((result) => setDiff(result))
+      .catch(() => {
+        setDiff(null);
+        setDiffFailed(true);
+      })
+      .finally(() => setDiffLoading(false));
+  }, [activeNamespaceId, diffLeft]);
+
+  /**
+   * 右侧候选 Data ID 必须来自**目标命名空间**。
+   * 旧实现传的是当前命名空间的 entries——选出来的 ID 在目标环境根本不存在，点了必然失败。
+   */
+  const [diffCandidates, setDiffCandidates] = useState<string[]>([]);
+  const [diffCandidatesLoading, setDiffCandidatesLoading] = useState(false);
+  useEffect(() => {
+    if (!diffOpen || !diffRightNamespaceId) {
+      return;
+    }
+    let cancelled = false;
+    setDiffCandidatesLoading(true);
+    listConfigEntries({ namespaceId: diffRightNamespaceId, pageNum: 1, pageSize: 200 })
+      .then((page) => {
+        if (!cancelled) {
+          setDiffCandidates(page.records.map((entry) => entry.dataId));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDiffCandidates([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setDiffCandidatesLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [diffOpen, diffRightNamespaceId]);
+
   const loadNamespaces = useCallback(() => {
     setNamespacesLoading(true);
     setNamespacesFailed(false);
@@ -839,7 +895,11 @@ export default function ConfigCenterPage() {
         diff={diff}
         loading={diffLoading}
         failed={diffFailed}
-        candidateDataIds={entries.map((entry) => entry.dataId)}
+        candidateDataIds={diffCandidates}
+        candidatesLoading={diffCandidatesLoading}
+        rightNamespaceId={diffRightNamespaceId}
+        namespaceOptions={namespaces.filter((item) => item.namespaceId !== activeNamespaceId).map((item) => ({ label: item.namespaceId, value: item.namespaceId }))}
+        onPickRightNamespace={switchDiffRightNamespace}
         onPickRightDataId={(dataId) => rerunDiff(dataId)}
         onRetry={() => rerunDiff()}
       />

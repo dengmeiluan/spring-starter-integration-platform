@@ -24,6 +24,10 @@ export default function ConfigDiffDrawer({
   candidateDataIds,
   onPickRightDataId,
   onRetry,
+  rightNamespaceId,
+  namespaceOptions,
+  onPickRightNamespace,
+  candidatesLoading,
 }: {
   open: boolean;
   onClose: () => void;
@@ -33,6 +37,15 @@ export default function ConfigDiffDrawer({
   candidateDataIds: string[];
   onPickRightDataId: (dataId: string) => void;
   onRetry: () => void;
+  /**
+   * 2026-11-18：目标环境可选。
+   * 此前 `openDiff` 固定拿「第一个其它命名空间」，想要 qa→prd 只能听天由命；
+   * 候选 Data ID 也用错了侧（拿的是**当前**命名空间的列表，右侧候选应当是目标环境的）。
+   */
+  rightNamespaceId?: string | null;
+  namespaceOptions?: Array<{ label: string; value: string }>;
+  onPickRightNamespace?: (namespaceId: string) => void;
+  candidatesLoading?: boolean;
 }) {
   const summary = diff
     ? `+${diff.addedLines} −${diff.removedLines} ~${diff.changedLines}`
@@ -54,6 +67,27 @@ export default function ConfigDiffDrawer({
         </Space>
       ) : null}
     >
+      {/*
+        目标环境选择：此前只能对比「第一个其它命名空间」，qa→prd 这种最常见的对比路径反而做不到。
+        选中后由页面重新发起对比（右侧 Data ID 交给后端按同名/去环境前后缀配对）。
+      */}
+      {onPickRightNamespace && namespaceOptions && namespaceOptions.length > 0 ? (
+        <Space size={8} style={{ marginBottom: 12 }} wrap>
+          <Typography.Text type="secondary">目标环境</Typography.Text>
+          <Select
+            size="small"
+            style={{ minWidth: 200 }}
+            value={rightNamespaceId ?? undefined}
+            options={namespaceOptions}
+            onChange={onPickRightNamespace}
+            placeholder="选择要对比的命名空间"
+          />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            右侧 Data ID 由后端按「同名 → 去环境前后缀」自动配对
+          </Typography.Text>
+        </Space>
+      ) : null}
+
       {loading ? <Skeleton active title={false} paragraph={{ rows: 12 }} /> : null}
 
       {!loading && failed ? (
@@ -61,7 +95,27 @@ export default function ConfigDiffDrawer({
           type="error"
           showIcon
           message="对比未能完成"
-          description="请求失败、数据面超时，或目标命名空间没有可配对的同名配置（后端把「未找到」当失败返回）。这不代表两份配置相同——若右侧未配对，请在下方显式选一个 Data ID 再重试。"
+          description={(
+            <Space direction="vertical" size={6} style={{ width: '100%' }}>
+              <Typography.Text>
+                请求失败、数据面超时，或目标命名空间没有可配对的同名配置（后端把「未找到」当失败返回）。
+                <Typography.Text strong>这不代表两份配置相同</Typography.Text>。
+              </Typography.Text>
+              <Space size={8} wrap>
+                <Typography.Text type="secondary">手动指定右侧 Data ID：</Typography.Text>
+                <Select
+                  showSearch
+                  size="small"
+                  loading={candidatesLoading}
+                  disabled={!candidateDataIds.length}
+                  placeholder={candidateDataIds.length ? '选择要对比的 Data ID' : '该命名空间暂无可用 Data ID'}
+                  style={{ minWidth: 320 }}
+                  options={candidateDataIds.map((dataId) => ({ label: dataId, value: dataId }))}
+                  onChange={onPickRightDataId}
+                />
+              </Space>
+            </Space>
+          )}
           action={<Typography.Link onClick={onRetry}>重试</Typography.Link>}
         />
       ) : null}
