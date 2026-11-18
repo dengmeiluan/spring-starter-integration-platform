@@ -1054,8 +1054,6 @@
   min-width: 0;
 }
 
-/* 行内文本省略：纯 CSS + 原生 title。此前用 antd Typography ellipsis，它每次挂载都测量尺寸并改写 class（窗口化滑移时 120 帧实测 1966 次属性写入），是滚动脚本耗时的大头。 */
-.connection-cell-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connection-compact-cell > .ant-typography {
   flex: 0 1 auto;
   min-width: 0;

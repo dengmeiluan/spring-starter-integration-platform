@@ -66,10 +66,10 @@ export function buildConnectionCellRenderers(deps: ConnectionCellDeps): Connecti
   return {
     provider: (value, record) => (
       <div className="connection-compact-cell connection-compact-cell-stacked">
-        <Typography.Text title={connectionProviderLabel(value as string | null)} className="connection-cell-text">
+        <Typography.Text ellipsis={{ tooltip: connectionProviderLabel(value as string | null) }}>
           {highlighted(connectionProviderLabel(value as string | null))}
         </Typography.Text>
-        <Typography.Text type="secondary" title={deps.displayValue(record.regionId)} className="connection-cell-text">
+        <Typography.Text type="secondary" ellipsis={{ tooltip: deps.displayValue(record.regionId) }}>
           {deps.displayValue(record.regionId)}
         </Typography.Text>
       </div>
@@ -89,11 +89,11 @@ export function buildConnectionCellRenderers(deps: ConnectionCellDeps): Connecti
         && addressSummary !== deps.maskedSecret;
       return (
         <div className="connection-compact-cell connection-compact-cell-stacked">
-          <Typography.Text title={deps.displayValue(record.instanceName || record.instanceId)} className="connection-cell-text">
+          <Typography.Text ellipsis={{ tooltip: deps.displayValue(record.instanceName || record.instanceId) }}>
             {highlighted(deps.displayValue(record.instanceName || record.instanceId))}
           </Typography.Text>
           <div className="connection-address-line">
-            <Typography.Text type="secondary" title={addressSummary} className="connection-cell-text">
+            <Typography.Text type="secondary" ellipsis={{ tooltip: addressSummary }}>
               {addressSummary}
             </Typography.Text>
             {addressCopyable ? (
@@ -156,7 +156,7 @@ export function buildConnectionCellRenderers(deps: ConnectionCellDeps): Connecti
       }
       return (
         <div className="connection-health-cell" data-tone={row.tone}>
-          <Typography.Text type="secondary" title={row.text} className="connection-cell-text">
+          <Typography.Text type="secondary" ellipsis={{ tooltip: row.text }}>
             {highlighted(row.text || '')}
           </Typography.Text>
           {row.action ? deps.renderVerifyAction(record, row.action.code, row.action.label) : null}
@@ -188,7 +188,7 @@ export function renderConnectionNameCell(
   const highlighted = deps.renderText;
   return (
     <div className="connection-compact-cell connection-compact-cell-stacked connection-name-cell">
-      <Typography.Text strong title={deps.identity.primary} className="connection-cell-text" className="connection-name-primary">
+      <Typography.Text strong ellipsis={{ tooltip: deps.identity.primary }} className="connection-name-primary">
         {highlighted(deps.identity.primary)}
       </Typography.Text>
       <div className="connection-name-meta">
@@ -211,14 +211,15 @@ export function renderConnectionNameCell(
           <Typography.Text
             type="secondary"
             className="connection-name-region"
-            title={`${deps.connectionProviderLabel(record.providerType)} · ${deps.connectionProductLabel(record.productType)}` }}
+            ellipsis={{ tooltip: `${deps.connectionProviderLabel(record.providerType)} · ${deps.connectionProductLabel(record.productType)}` }}
           >
             {deps.connectionProviderLabel(record.providerType)} · {deps.connectionProductLabel(record.productType)}
-          </Typography.Text>} className="connection-cell-text" : null}
+          </Typography.Text>
+        ) : null}
         {deps.identity.secondary ? (
           <Typography.Text
             type="secondary"
-            title={deps.identity.secondary} className="connection-cell-text"
+            ellipsis={{ tooltip: deps.identity.secondary }}
             className="connection-name-region"
           >
             {highlighted(deps.identity.secondary)}
