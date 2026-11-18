@@ -66,6 +66,26 @@ test('设计系统 §11「不可兑现的承诺」在，且引用的守卫真实
   }
 });
 
+test('体检契约写进 docs/MCP.md，且检查项 key 一个不漏', () => {
+  // 脚本按 checks[].key 断言，所以文档必须列全所有 key——漏一个，接的人就以为
+  // 「没有这项检查」。这一条直接从 mcpDoctor.ts 抽出真实 key 去对账，而不是抄一份清单。
+  const doc = read('docs/MCP.md');
+  const doctor = read('infrastructure-spring-boot-starter/console/src/pages/mcpDoctor.ts');
+
+  assert.match(doc, /#### 体检契约/, 'docs/MCP.md 缺体检契约小节');
+
+  const keys = new Set([...doctor.matchAll(/key: '([a-zA-Z]+)'/g)].map((m) => m[1]));
+  assert.ok(keys.size >= 6, `只解析到 ${keys.size} 个检查项，解析逻辑可能失效`);
+  const missing = [...keys].filter((key) => !doc.includes('`' + key + '`'));
+  assert.deepEqual(missing, [], '这些检查项 key 没有写进文档：\n  ' + missing.join('\n  '));
+
+  // JSON 字段与级别语义是对外契约
+  for (const token of ['verdict', 'checkedAt', 'snapshot', 'checks[].key', 'usableKeys']) {
+    assert.ok(doc.includes(token), `体检契约没写 ${token}`);
+  }
+  assert.match(doc, /恒为 warn/, '没有写清 liveCall 为什么恒为 warn');
+});
+
 test('docs/MCP.md 写到筛选参数与三条汇总的口径', () => {
   const doc = read('docs/MCP.md');
   // 参数名与字段名都是对外契约：漏写会让接入方以为「没有这个能力」

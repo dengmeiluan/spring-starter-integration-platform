@@ -339,6 +339,58 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 与之配套的机械守卫（都在 `console/tests/`）：窗口口径与截断诚实性、裸 `loadCalls()` 计数为 0、
 导出跟随筛选、`loadCalls` 作用域、可达性（三档 × 六页 × 四项）、死样式、样式预算、文档漂移。
 
+#### 体检契约（运维脚本按这份读）
+
+控制台「运行体检」把「这套配置现在能不能用」判成可断言的结论。它有四个出口，
+**全部由同一份报告生成**（`console/src/pages/mcpDoctor.ts`），不会各说一套：
+
+| 出口 | 消费者 | 内容 |
+|---|---|---|
+| 面板列表 | 人（现场） | 逐条「结论 + 事实 + 下一步」 |
+| 复制报告 | 人（转述） | Markdown 文本 |
+| 复制 JSON | 程序（巡检 / CI） | 结论 + **现场快照** |
+| probe 命令 | 人 / CLI | 真实验证入口（面板不持有明文，只能由外部执行） |
+
+**JSON 形状**（脚本按 `checks[].key` 断言，不要匹配中文标签——标签会改，key 不会）：
+
+```json
+{
+  "verdict": "ok | warn | fail",
+  "summary": "体检通过（N 项需人工确认）",
+  "checkedAt": "2026-11-18T13:16:14.188Z",
+  "snapshot": {
+    "endpoint": "/infra-mcp", "transport": "streamable-http",
+    "protocolVersion": "2024-11-05", "serverName": "…", "serverVersion": "…",
+    "toolGroups": 5, "actions": 13, "resources": 3, "prompts": 3,
+    "keys": 3, "usableKeys": 2,
+    "productionWrite": "BLOCKED_BY_POLICY", "auditRetentionDays": 30
+  },
+  "checks": [
+    { "key": "enabled", "label": "端点已启用", "level": "ok", "detail": "已启用，路径 /infra-mcp" },
+    { "key": "liveCall", "label": "真实调用验证", "level": "warn", "detail": "…", "action": "…" }
+  ]
+}
+```
+
+**检查项 key（稳定契约）**：
+
+| key | 回答什么 | 不合格意味着 |
+|---|---|---|
+| `enabled` | 端点开没开 | 全部 MCP 接口 404 |
+| `tools` | 工具面是否非空 | 客户端连上也调不到任何能力 |
+| `credentials` | 有没有一把可用 key（启用 + 未撤销 + 未过期） | 任何请求都会 401 |
+| `productionWrite` | 生产写禁令口径是否仍是 `BLOCKED_BY_POLICY` | 代码层硬约束被改，属事故 |
+| `issuePermission` | 调用者有没有 `infra:mcp:key:issue` | 能看不能发；权限未知时只记 warn，不冤枉人 |
+| `audit` | 留档保留期与是否落库 | 保留 < 7 天或仅内存档 → 事故复盘窗口不够 |
+| `liveCall` | 有没有做过**真实调用**验证 | **恒为 warn**：面板刻意不持有明文 key，无法代替客户端发请求 |
+
+级别语义：`fail` 表示端点对外不可用或口径异常；`warn` 表示需要人确认但不阻塞；
+`ok` 表示有证据支持。`action` 字段只在 `warn`/`fail` 时出现——缺省时**省略该字段**，
+不写空串（空串会让脚本误判「有建议」）。
+
+**为什么 `liveCall` 恒为 warn**：把它报成 `ok` 就是伪造证据。面板能证明的是「配置自洽」，
+不能证明「端点真能应答」——后者只能由 `mcp/infra-mcp-cli.mjs probe` 或在真实客户端里发一次请求来证明。
+
 ### 8.3 与参考实现的差异（本仓必须保留的）
 
 | 差异 | 原因 |
