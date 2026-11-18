@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, Skeleton, Space, Typography, Modal } from 'antd';
+import { Alert, Button, Dropdown, Input, Skeleton, Space, Typography, Modal } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
@@ -460,6 +460,29 @@ export default function ConfigCenterPage() {
   }, []);
 
   const [xnsMode, setXnsMode] = useState(() => readConfigCenterUrlState(window.location.search).mode === 'xns');
+  /** 右键菜单操作的结果提示（1.6s 后自动消失；不依赖 antd 静态 message）。 */
+  const [ctxStatus, setCtxStatus] = useState<string | null>(null);
+  const showCtxStatus = useCallback((text: string) => {
+    setCtxStatus(text);
+    window.setTimeout(() => setCtxStatus(null), 1800);
+  }, []);
+  const copyToClipboard = useCallback((text: string, okMessage: string) => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(() => showCtxStatus(okMessage))
+        .catch(() => showCtxStatus('复制失败，请手动选中文本复制'));
+    } else {
+      showCtxStatus('复制失败，请手动选中文本复制');
+    }
+  }, [showCtxStatus]);
+  /** 某个分组的可分享链接（复用 cc-* 深链参数）。 */
+  const groupShareLink = useCallback((group: string) => {
+    const search = writeConfigCenterUrlSearch(window.location.search, {
+      namespaceId: activeNamespaceId ?? undefined,
+      group,
+    });
+    return `${window.location.origin}${window.location.pathname}${search}#/config-center`;
+  }, [activeNamespaceId]);
   useEffect(() => {
     const next = writeConfigCenterUrlSearch(window.location.search, {
       namespaceId: activeNamespaceId ?? undefined,
@@ -806,7 +829,12 @@ const openConfig = useCallback((entry: ConfigEntry) => {
       >
         {railCollapsed ? null : (
         <aside className="config-center-tree" data-roving-selector="button.config-center-tree-item" onKeyDown={handleRovingKeyDown}>
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            {ctxStatus ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }} title={ctxStatus}>
+                {ctxStatus}
+              </Typography.Text>
+            ) : <span />}
             <Button type="text" size="small" onClick={() => setRailCollapsed(true)} aria-label="收起分组栏">
               收起 ‹
             </Button>
@@ -911,15 +939,42 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                 <span className="config-center-tree-name">全部分组</span>
               </button>
               {visibleGroups.map(([group, count]) => (
-                <button
+                /*
+                 * 2026-11-19：分组项加右键菜单。此前只能"点一下选中"，想复制组名得手动选中文字，
+                 * 想把"这个分组的链接"发给同事更是没法做。
+                 * 反馈用页头一行状态文字，不用 antd 静态 message（无 App 上下文时静默不显示）。
+                 */
+                <Dropdown
                   key={group}
-                  type="button"
-                  className={`config-center-tree-item${activeGroup === group ? ' is-active' : ''}`}
-                  onClick={() => setActiveGroup(group)}
+                  trigger={['contextMenu']}
+                  menu={{
+                    items: [
+                      { key: 'copy-name', label: '复制分组名' },
+                      { key: 'copy-link', label: '复制该分组链接' },
+                      { key: 'only', label: '只看该分组' },
+                    ],
+                    onClick: ({ key, domEvent }) => {
+                      domEvent.stopPropagation();
+                      if (key === 'copy-name') {
+                        copyToClipboard(group, `已复制分组名：${group}`);
+                      } else if (key === 'copy-link') {
+                        copyToClipboard(groupShareLink(group), '已复制该分组的链接');
+                      } else if (key === 'only') {
+                        setActiveGroup(group);
+                      }
+                    },
+                  }}
                 >
-                <span className="config-center-tree-name" title={group}>{group}</span>
-                  <span className="config-center-tree-meta">{count} 条</span>
-                </button>
+                  <button
+                    type="button"
+                    className={`config-center-tree-item${activeGroup === group ? ' is-active' : ''}`}
+                    onClick={() => setActiveGroup(group)}
+                    title={`${group}（右键：复制分组名 / 复制链接）`}
+                  >
+                    <span className="config-center-tree-name" title={group}>{group}</span>
+                    <span className="config-center-tree-meta">{count} 条</span>
+                  </button>
+                </Dropdown>
               ))}
               {groups.length > 0 && visibleGroups.length === 0 ? (
                 <Typography.Text type="secondary" className="config-center-tree-meta">
