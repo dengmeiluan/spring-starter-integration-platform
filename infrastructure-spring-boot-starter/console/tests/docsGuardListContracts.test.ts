@@ -84,3 +84,28 @@ test('CONTRIBUTING 的守卫纪律必须在，且点名的是真实存在的守�
     read(`infrastructure-spring-boot-starter/console/tests/${guard}.test.ts`);
   }
 });
+
+test('CONTRIBUTING §8 的纪律条数必须与正文一致，且引用的守卫文件都存在', () => {
+  const contributing = read('CONTRIBUTING.md');
+  // 2026-11-19 实测：标题写「五条纪律」，正文已有七条（前三条 + 第四~第七）。
+  // 同一份文档里，我刚在 §7 修过「清单说小」，§8 的标题是同一个毛病。
+  const heading = contributing.match(/## 8\. 前端结构债：三类问题、([一二三四五六七八九十])条纪律/);
+  assert.ok(heading, 'CONTRIBUTING 找不到 §8 标题（或条数写法变了）');
+  const CN = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+  const declared = CN[heading[1]];
+  // 「前三条」是一段编号列表（1./2./3.），从第四条起才是独立小节标题——
+  // 只数 `### 第N条纪律` 会漏掉前三，得到「实际 4 条」的假红。两侧都要算上。
+  const hasFirstThree = /^### 前三条纪律/m.test(contributing);
+  const explicit = [...contributing.matchAll(/^### 第([一二三四五六七八九十])条纪律/gm)]
+    .map((m) => CN[m[1]])
+    .filter((n) => n > 3);
+  const actual = (hasFirstThree ? 3 : 0) + explicit.length;
+  assert.ok(actual > 0, '一条纪律都没数出来，解析可能失效');
+  assert.equal(actual, declared, `§8 标题写「${heading[1]}条纪律」，正文实际 ${actual} 条——标题说小了`);
+  // 正文点名的守卫文件必须真实存在（点错了等于没写）
+  const referenced = [...new Set([...contributing.matchAll(/([A-Za-z]+\.test\.ts)/g)].map((m) => m[1]))];
+  assert.ok(referenced.length >= 5, `只解析到 ${referenced.length} 个守卫文件引用`);
+  for (const file of referenced) {
+    read(`infrastructure-spring-boot-starter/console/tests/${file}`);
+  }
+});

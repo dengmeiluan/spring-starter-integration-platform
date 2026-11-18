@@ -112,7 +112,7 @@ io.github.dengmeiluan.example.ExampleAutoConfiguration
 不用 Boot 2.7+ 专有的 `META-INF/spring/...AutoConfiguration.imports` —— `spring.factories`
 在 Boot 2.3 / 2.7 都认，而接入方两个版本都有。
 
-## 8. 前端结构债：三类问题、五条纪律
+## 8. 前端结构债：三类问题、七条纪律
 
 > console 连接页从 4k 行下来，一共下刀十余次。踩过的坑有一半不是「代码放错地方」，
 > 而是**同一件事被写了两次、写得还不一样**。本节把判据与修法固定下来，
