@@ -460,21 +460,7 @@
   border-top: 0;
 }
 
-.infra-refresh-source-result-list {
-  gap: 8px;
-  max-height: 220px;
-  overflow-y: auto;
-}
-
 @media (max-width: 640px) {
-  .infra-refresh-progress-heading {
-    flex-direction: column;
-  }
-
-  .infra-refresh-progress-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   /* 搜索组定宽 380px 不收缩（polish.css 后导入同特异性），390 实测整框溢出面板
      ——窄档以页域前缀压过，改满行弹性 */
   .infrastructure-resource-locator .infra-resource-filters .infra-locator-search {
@@ -841,38 +827,15 @@
     width: min(100%, 240px);
   }
 
-  .infra-detail-summary-band {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .infra-detail-summary-band > div:nth-child(2) {
-    border-right: 0;
-  }
-
-  .infra-detail-summary-band > div:nth-child(-n + 2) {
-    /* 扁平语言 v2（2026-11-17）：摘要带格线归零（审计维度 4 分组 B 点名的
-       resource-locator.css:812）。两列重排后「行」本身就是分组，格子不需要再画线。
-       注：本族三条规则没有对应的容器基础规则、页面也未挂载该类，属遗留死样式——
-       按「不删整条规则」的纪律只归零，留给后续清理。 */
-    border-bottom: 0;
-  }
-
-  .infra-drawer-section-heading {
-    flex-direction: column;
-  }
-
-  .infra-location-filters {
-    width: 100%;
-  }
-
-  .infra-source-metadata-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  /* 2026-11-18：本块原有的 7 条「遗留死样式」（infra-detail-summary-band 三条、
+     infra-drawer-section-heading、infra-location-filters、infra-source-metadata-grid、
+     infra-refresh-progress-*）已删除——源码里从未挂载过这些类名。
+     原注释写着「按不删整条规则的纪律只归零，留给后续清理」，本次就是那次清理；
+     现在由 `tests/deadStyleSelectors.test.ts` 机械守住「CSS 声明的类名必须有源码引用」。 */
 }
 
 @media (max-width: 560px) {
-  .infra-resource-filters .ant-select,
-  .infra-location-filters .ant-select {
+  .infra-resource-filters .ant-select {
     width: 100%;
   }
 }

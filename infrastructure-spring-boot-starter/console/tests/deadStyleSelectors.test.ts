@@ -28,20 +28,12 @@ const OWNABLE = /^(mcp|infra|qh|page|console|shell|demo|rs)-/;
 /**
  * 已知遗留死样式（**基线，只减不增**）。
  *
- * <p>都在 `resource-locator.css` 里，且该文件自己留了注释：
- * 「本族三条规则没有对应的容器基础规则、页面也未挂载该类，属遗留死样式——
- * 按「不删整条规则」的纪律只归零，留给后续清理」。
- * 本守卫把它们冻结在这里，其余文件一律不许新增。
+ * <p>2026-11-18：原有 7 条 `resource-locator.css` 遗留死样式（`infra-detail-summary-band`
+ * 一族的 3 条、`infra-drawer-section-heading`、`infra-location-filters`、
+ * `infra-source-metadata-grid`、`infra-refresh-progress-*` 两条）已全部删除——
+ * 源码里从未挂载过这些类名。基线因此清零，从今往后**任何**死样式都会直接报错。
  */
-const KNOWN_DEAD = new Map([
-  ['infra-refresh-source-result-list', 'resource-locator.css 遗留（见该文件「留给后续清理」注释）'],
-  ['infra-refresh-progress-heading', 'resource-locator.css 遗留'],
-  ['infra-refresh-progress-metrics', 'resource-locator.css 遗留'],
-  ['infra-detail-summary-band', 'resource-locator.css 遗留'],
-  ['infra-drawer-section-heading', 'resource-locator.css 遗留'],
-  ['infra-location-filters', 'resource-locator.css 遗留'],
-  ['infra-source-metadata-grid', 'resource-locator.css 遗留'],
-]);
+const KNOWN_DEAD = new Map<string, string>([]);
 
 function collectSources(): string {
   const parts: string[] = [];

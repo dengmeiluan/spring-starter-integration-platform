@@ -199,7 +199,19 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *
  * 复核口径：`src/styles/*.css` 合计 7711 行；可达性判据在 `verify:host-height`，
  * 扁平四条硬规则在 `tests/flatLanguage.test.ts` —— 这里只留总量护栏。 */
-const STYLE_LINE_BASELINE = 7711;
+/* **2026-11-18 清理遗留死样式后回调：7711 → 7676。**
+ *
+ * 不是"又涨了"，而是删干净之后把基线**收回**到实际值：
+ *   - `resource-locator.css` 里 7 条从未被挂载的遗留死样式（摘要带三条、
+ *     抽屉小节标题、位置筛选、来源元数据网格、刷新进度两条）已删除；
+ *   - 基线从 7711 下调到 7676，把腾出的余量收回去，避免它变成新的"可用额度"。
+ *
+ * 死样式由 `tests/deadStyleSelectors.test.ts` 机械守住（基线已清零）——
+ * 以后再出现"声明了但没人用"的类名会直接报错，不必等预算爆掉才发现。
+ *
+ * 复核口径：`src/styles/*.css` 合计 7676 行；可达性判据在 `verify:host-height`，
+ * 扁平四条硬规则在 `tests/flatLanguage.test.ts` —— 这里只留总量护栏。 */
+const STYLE_LINE_BASELINE = 7676;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {
