@@ -83,6 +83,7 @@ export interface XlsxSheet { name: string; head: string[]; rows: any[][] }
 
 /** sheets → xlsx 字节（sheet 名按 ECMA-376 限制清洗：≤31 字符、去 []:*?/\） */
 export function buildXlsx(sheets: XlsxSheet[]): Uint8Array {
+  // eslint-disable-next-line no-useless-escape -- 这条是误报：字符类里的 \] 必须转义，去掉 \[ 会让 ] 提前闭合字符类（实测 TS1127/TS1161）
   const safe = (n: string) => (n.replace(/[\[\]:*?/\\]/g, '_').slice(0, 31) || 'Sheet1');
   const names = sheets.map(s => safe(s.name));
   const files: ZipEntry[] = [

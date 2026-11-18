@@ -2072,7 +2072,7 @@ const SQL_TYPES = new Set([
 
 function classifySqlWords(segment: string): SqlHighlightToken[] {
   const out: SqlHighlightToken[] = [];
-  const re = /[A-Za-z_][A-Za-z0-9_\$]*(?:\[\])?|\d+(?:\.\d+)?/g;
+  const re = /[A-Za-z_][A-Za-z0-9_$]*(?:\[\])?|\d+(?:\.\d+)?/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = re.exec(segment)) !== null) {
@@ -2147,7 +2147,7 @@ export function jsonHighlightTokens(json: string): SqlHighlightToken[] {
     if (/[0-9-]/.test(ch) && /[0-9]/.test(json[i + 1] ?? '')) {
       flush();
       let j = i + 1;
-      while (j < json.length && /[0-9.eE+\-]/.test(json[j])) {
+      while (j < json.length && /[0-9.eE+-]/.test(json[j])) {
         j += 1;
       }
       tokens.push({ text: json.slice(i, j), kind: 'number' });
