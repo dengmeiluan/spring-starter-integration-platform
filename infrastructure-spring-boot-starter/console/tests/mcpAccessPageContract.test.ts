@@ -859,6 +859,22 @@ test('「生产写策略」列要能被读懂：两个取值都带解释', () =>
   }
 });
 
+test('KEY INSPECTOR「调用」「记录」两页签要说清「这是什么」', () => {
+  // 「调用」原来把两组数据挤在一起、且用「× 1204」表示次数——没单位也没口径。
+  assert.match(page, /按工具（累计）/, '「调用」页签缺「按工具（累计）」标题');
+  assert.match(page, /与上方「累计调用」同源；这里是该 key 名下的累计次数，不是本次窗口/, '没有写明口径（累计 vs 窗口）');
+  assert.match(page, /\{toolName\} · <b>\{count\}<\/b> 次/, '次数没有单位（「× 1204」会被读成倍数）');
+  assert.match(page, /最近调用/, '「调用」页签缺「最近调用」分组标题');
+  // 源码是**模板字符串**（反引号 + 美元花括号），不是 JSX 插值——断言要按它的真实写法写
+  assert.match(page, /本次已加载 \$\{calls\.length\} 条，这里只列前/, '没有说明最近调用只列前 N 条');
+  // 工具与方法原来混在同一列（一条写工具名、一条写方法名）
+  assert.match(page, /call\.tool && call\.method && call\.tool !== call\.method/, '工具与方法没有合并展示');
+
+  // 「记录」只有几行动作，没有说明它在记什么
+  assert.match(page, /管理动作（最近 \{Math\.min\(8, \(activeKey\.auditLog \?\? \[\]\)\.length\)\} 条，倒序）/, '「记录」页签缺标题与口径');
+  assert.match(page, /调用的证据在「调用」页签与 05 调用审计/, '没有把「管理动作」与「调用留档」区分开');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

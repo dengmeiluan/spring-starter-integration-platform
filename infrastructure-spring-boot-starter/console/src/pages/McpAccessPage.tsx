@@ -2657,25 +2657,67 @@ export default function McpAccessPage() {
 
           {inspectorTab === 'calls' ? (
             <div className="mcp-inspector-body">
-              {Object.entries(activeKey.toolCounts ?? {}).map(([toolName, count]) => (
-                <span className="mcp-flag" key={toolName}>{toolName} × {count}</span>
-              ))}
-              {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> : null}
-              <div className="mcp-call-mini-list">
-                {calls.slice(0, 10).map((call, index) => (
-                  <div className="mcp-call-mini" key={`${call.at}-${index}`}>
-                    <span className={`mcp-dot${call.ok ? ' is-ok' : ' is-warn'}`} />
-                    <span className="mcp-call-mini-tool">{call.tool || call.method || '—'}</span>
-                    <span className="mcp-muted">{formatEpoch(call.at)}</span>
-                  </div>
-                ))}
-                {!callsLoading && calls.length === 0 ? <span className="mcp-muted">暂无调用留档</span> : null}
+              {/* 这一页原来把两组数据挤在一起：先是「工具 × 次数」，紧接「最近调用」，
+                  中间没有标题；而且「× 1204」既没单位也没口径（会被读成倍数）。
+                  按已定的判据（读数必须落到含义）补三件事：分组标题、口径、单位。 */}
+              <div className="mcp-scope-group">
+                <div className="mcp-scope-head">
+                  <span className="mcp-scope-title">按工具（累计）</span>
+                  <span className="mcp-scope-hint">
+                    与上方「累计调用」同源；这里是该 key 名下的累计次数，不是本次窗口
+                  </span>
+                </div>
+                <div className="mcp-scope-list">
+                  {Object.entries(activeKey.toolCounts ?? {}).map(([toolName, count]) => (
+                    <span className="mcp-flag" key={toolName}>{toolName} · <b>{count}</b> 次</span>
+                  ))}
+                  {Object.keys(activeKey.toolCounts ?? {}).length === 0
+                    ? <span className="mcp-muted">还没有按工具的累计记录</span>
+                    : null}
+                </div>
+              </div>
+              <div className="mcp-scope-group">
+                <div className="mcp-scope-head">
+                  <span className="mcp-scope-title">最近调用</span>
+                  <span className="mcp-scope-hint">
+                    {callsLoading
+                      ? '读取中…'
+                      : `本次已加载 ${calls.length} 条，这里只列前 ${Math.min(10, calls.length)} 条`}
+                  </span>
+                </div>
+                {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> : null}
+                <div className="mcp-call-mini-list">
+                  {calls.slice(0, 10).map((call, index) => (
+                    <div className="mcp-call-mini" key={`${call.at}-${index}`}>
+                      <span className={`mcp-dot${call.ok ? ' is-ok' : ' is-warn'}`} />
+                      {/* 工具与方法原来混在同一列（一条写工具名、一条写方法名），
+                          读者没法比较。两者都在且不同时一起写出来。 */}
+                      <span className="mcp-call-mini-tool">
+                        {call.tool && call.method && call.tool !== call.method
+                          ? `${call.tool} · ${call.method}`
+                          : (call.tool || call.method || '—')}
+                      </span>
+                      <span className="mcp-muted">{formatEpoch(call.at)}</span>
+                    </div>
+                  ))}
+                  {!callsLoading && calls.length === 0 ? <span className="mcp-muted">暂无调用留档</span> : null}
+                </div>
               </div>
             </div>
           ) : null}
 
           {inspectorTab === 'log' ? (
             <div className="mcp-inspector-body">
+              {/* 这一页原来只有几行「动作 / 操作人 / 时间」，没有说明它在记什么。
+                  补标题与口径：**管理动作**（不含调用），留最近 8 条，按时间倒序。 */}
+              <div className="mcp-scope-head">
+                <span className="mcp-scope-title">
+                  管理动作（最近 {Math.min(8, (activeKey.auditLog ?? []).length)} 条，倒序）
+                </span>
+                <span className="mcp-scope-hint">
+                  签发 / 轮换 / 撤销 / 改配额这类<b>管理</b>动作；调用的证据在「调用」页签与 05 调用审计
+                </span>
+              </div>
               {(activeKey.auditLog ?? []).slice(-8).reverse().map((entry, index) => (
                 <div className="mcp-log-row" key={`${String(entry.at)}-${index}`}>
                   <span className="mcp-flag">{AUDIT_ACTION_LABEL[String(entry.action)] ?? String(entry.action ?? '—')}</span>
