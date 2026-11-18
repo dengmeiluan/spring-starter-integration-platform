@@ -1388,3 +1388,18 @@ html[data-theme='dark'] .ant-empty-image {
   word-break: break-word;
   line-height: 1.45;
 }
+/* 2026-11-18 对比度审计修正：浅色主题没有覆盖 antd 次级文字色，落到 antd 默认灰，
+   实测 11px 仅 2.69:1、13px 3.35:1（WCAG AA 小字要求 4.5）；五页共 104 处不达标，
+   绝大多数是 .ant-typography-secondary。取值用 tokens.ts 已审计令牌，不写裸色值。 */
+/* 2026-11-18：只在 html 上改 --ant-color-text-secondary 无效——antd 把它定义在组件作用域
+   （元素上读到 rgba(0,0,0,0.65)），局部值盖住 html 级。改覆盖类规则；antd 用 :where()
+   包裹（特异性 0），html[data-theme]+类 必胜，无需 !important。 */
+html[data-theme='light'] .ant-typography.ant-typography-secondary,
+html[data-theme='light'] .ant-typography-secondary {
+  color: var(--qh-text-tertiary);
+}
+/* 占位符同病：antd 默认灰 1.83:1，是审计里最差的一处 */
+html[data-theme='light'] .ant-select-placeholder,
+html[data-theme='light'] .ant-input::placeholder {
+  color: var(--qh-text-tertiary);
+}
