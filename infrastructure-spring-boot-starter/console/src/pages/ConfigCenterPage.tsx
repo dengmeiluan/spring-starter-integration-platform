@@ -13,6 +13,7 @@ import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix } from '../features/config-center/groupPrefix';
+import { readConfigCenterUrlState, writeConfigCenterUrlSearch } from '../features/config-center/configCenterUrlState';
 import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
 // 2026-11-15：补上「会话失效」区分。此前服务配置页在登录过期时只说
@@ -113,7 +114,19 @@ export default function ConfigCenterPage() {
   const [namespacesDisabled, setNamespacesDisabled] = useState(false);
 
   // 惰性读一次偏好：用 useState 的初值函数而不是每次渲染都读 localStorage。
-  const [initialView] = useState(readPersistedConfigView);
+    /*
+   * 2026-11-19：URL 深链优先于本地记忆。本地记忆只解决"我自己刷新不丢"，
+   * 解决不了"把这一屏发给同事"——而 741 个分组靠口头描述找不到。
+   */
+  const [initialView] = useState(() => {
+    const persisted = readPersistedConfigView();
+    const fromUrl = readConfigCenterUrlState(window.location.search);
+    return {
+      ...persisted,
+      namespaceId: fromUrl.namespaceId ?? persisted.namespaceId ?? null,
+      group: fromUrl.group ?? persisted.group ?? null,
+    };
+  });
   const [activeNamespaceId, setActiveNamespaceId] = useState<string | null>(initialView.namespaceId);
   const [activeGroup, setActiveGroup] = useState<string | null>(initialView.group);
 
@@ -139,7 +152,7 @@ export default function ConfigCenterPage() {
   const [entriesErrorReason, setEntriesErrorReason] = useState<string | null>(null);
   const [entriesDenied, setEntriesDenied] = useState(false);
   const [entriesDisabled, setEntriesDisabled] = useState(false);
-  const [keyword, setKeyword] = useState('');
+  const [keyword, setKeyword] = useState(() => readConfigCenterUrlState(window.location.search).keyword ?? '');
   /**
    * 分组目录的本地筛选。
    *
@@ -445,7 +458,18 @@ export default function ConfigCenterPage() {
     buttons[target]?.focus();
   }, []);
 
-  const [xnsMode, setXnsMode] = useState(false);
+  const [xnsMode, setXnsMode] = useState(() => readConfigCenterUrlState(window.location.search).mode === 'xns');
+  useEffect(() => {
+    const next = writeConfigCenterUrlSearch(window.location.search, {
+      namespaceId: activeNamespaceId ?? undefined,
+      group: activeGroup ?? undefined,
+      keyword,
+      mode: xnsMode ? 'xns' : undefined,
+    });
+    if (next !== window.location.search) {
+      window.history.replaceState(null, '', `${window.location.pathname}${next}${window.location.hash}`);
+    }
+  }, [activeNamespaceId, activeGroup, keyword, xnsMode]);
   const [xnsLoading, setXnsLoading] = useState(false);
   const [xnsFailed, setXnsFailed] = useState(false);
   /**
