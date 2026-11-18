@@ -1,7 +1,8 @@
-import React from 'react';
-import { Alert, Drawer, Select, Skeleton, Space, Typography } from 'antd';
+import React, { useState } from 'react';
+import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import type { ConfigDiff } from '../../api/configCenter';
+import { diffLinesForView } from './diffView';
 
 /**
  * 跨环境配置对比抽屉。
@@ -51,6 +52,12 @@ export default function ConfigDiffDrawer({
   const summary = diff
     ? `+${diff.addedLines} −${diff.removedLines} ~${diff.changedLines}`
     : '';
+  /*
+   * 2026-11-18：长配置对比里真正变化的可能只有几行，其余全是 EQUAL 上下文。
+   * 「只看差异」开关 + 差异计数由纯函数 diffView 计算（有单测）。
+   */
+  const [onlyDiff, setOnlyDiff] = useState(false);
+  const viewSummary = diffLinesForView(diff?.lines ?? [], onlyDiff);
 
   return (
     <Drawer
@@ -169,10 +176,19 @@ export default function ConfigDiffDrawer({
         <div className="config-center-diff">
           <div className="config-center-diff-head">
             <span>{diff.leftEnvironment || diff.leftNamespaceId} · {diff.leftGroup}</span>
+            <Button
+              size="small"
+              type={onlyDiff ? 'primary' : 'default'}
+              onClick={() => setOnlyDiff((prev) => !prev)}
+              aria-pressed={onlyDiff}
+              title="只显示新增/删除/变更的行，隐藏未变化的上下文"
+            >
+              只看差异（{viewSummary.changedCount}）
+            </Button>
             <span>{diff.rightEnvironment || diff.rightNamespaceId} · {diff.rightGroup}</span>
           </div>
           <div className="config-center-diff-body">
-            {diff.lines.map((line, index) => (
+            {viewSummary.lines.map((line, index) => (
               <div
                 key={`${line.leftNumber}-${line.rightNumber}-${index}`}
                 className={`config-center-diff-row is-${line.kind.toLowerCase()}`}
