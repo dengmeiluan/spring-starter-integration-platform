@@ -30,6 +30,7 @@ export default function ConfigContentDrawer({
   wrapLines,
   onToggleWrap,
   onRetry,
+  onCompare,
 }: {
   open: boolean;
   onClose: () => void;
@@ -39,6 +40,8 @@ export default function ConfigContentDrawer({
   wrapLines: boolean;
   onToggleWrap: () => void;
   onRetry: () => void;
+  /** 跨环境对比（可选）：不传则不渲染入口。 */
+  onCompare?: () => void;
 }) {
   const [copying, setCopying] = useState(false);
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
@@ -57,6 +60,16 @@ export default function ConfigContentDrawer({
           <Button size="small" onClick={onToggleWrap}>
             {wrapLines ? '关闭软换行' : '开启软换行'}
           </Button>
+          {/*
+            2026-11-18：对比能力一直在（`openDiff` + ConfigDiffDrawer + /config/diff 自动配对同名），
+            但**没有任何界面入口**——`setDiffOpen(true)` 只被内部重跑调用，用户根本触达不到。
+            这里补一个入口：拿当前这条，与另一个命名空间的同名配置对比（后端做去环境前后缀配对）。
+          */}
+          {onCompare ? (
+            <Button size="small" onClick={onCompare} disabled={!content}>
+              跨环境对比
+            </Button>
+          ) : null}
           <Button
             size="small"
             loading={copying}

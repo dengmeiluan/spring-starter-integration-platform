@@ -61,7 +61,7 @@ export default function ConfigDiffDrawer({
           type="error"
           showIcon
           message="对比未能完成"
-          description="请求失败或数据面超时——这不代表两份配置相同，请重试。"
+          description="请求失败、数据面超时，或目标命名空间没有可配对的同名配置（后端把「未找到」当失败返回）。这不代表两份配置相同——若右侧未配对，请在下方显式选一个 Data ID 再重试。"
           action={<Typography.Link onClick={onRetry}>重试</Typography.Link>}
         />
       ) : null}

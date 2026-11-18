@@ -823,6 +823,8 @@ export default function ConfigCenterPage() {
         failed={contentFailed}
         wrapLines={wrapLines}
         onToggleWrap={() => setWrapLines((current) => !current)}
+        // 2026-11-18：对比入口。openDiff 内部会自动选「另一个命名空间」并由后端配对同名配置。
+        onCompare={pendingEntry ? () => openDiff(pendingEntry) : undefined}
         onRetry={() => {
           // 失败态下 content 为 null，必须用记住的那一条重发；否则重试是死键
           if (pendingEntry) {
