@@ -538,12 +538,14 @@ test('产物不入库：.design-review/ 在仓根 .gitignore 里', () => {
   assert.match(script, /OUT_DIR/);
 });
 
-test('联系表：24 格全覆盖 + 索引含几何断言 + 缺 Pillow 不阻断', () => {
+test('联系表：每个已登记页面 × 三档 × 亮暗全覆盖 + 索引含几何断言 + 缺 Pillow 不阻断', () => {
   const sheet = readFileSync(
     new URL('../scripts/build-design-review-sheet.mjs', import.meta.url), 'utf8',
   ).replace(/\r\n/g, '\n');
   assert.equal(pkg.scripts['design-review:sheet'], 'node scripts/build-design-review-sheet.mjs');
-  // 四面 × 三档 × 亮暗 = 24（与取证器同一矩阵；少一档联系表就缺证据）
+  // 面数 × 三档 × 亮暗（与取证器同一矩阵；少一档联系表就缺证据）。
+    // 面数不写死：2026-11-13 从四面涨到六面，写死的「24」当场成了假话；
+    // 现在总数由 README 声明、由 docsGuardListContracts 从取证器现算对账。
   assert.match(sheet, /\[1440, 1024, 390\]/);
   assert.match(sheet, /\['light', 'dark'\]/);
   assert.match(sheet, /review-index\.md/);

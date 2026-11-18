@@ -125,3 +125,21 @@ test('两份 README 的数字必须与 ci.yml / 权限串集合一致（中英�
   // 英文版同样不许把权限串说小（曾经是 four，中文版早已 11）
   assert.ok(en.includes('11 `infra:*`'), 'README_EN.md 的权限串数量没有跟上（应为 11）');
 });
+
+test('README 的视觉取证矩阵数必须与取证器一致（面数会涨，写死的数会变成假话）', () => {
+  const capture = read('infrastructure-spring-boot-starter/console/scripts/capture-design-review.mjs');
+  // 面数从路由清单现算；档位与主题来自取证器的常量。
+  const pages = [...capture.matchAll(/\['[a-z-]+', '#\//g)].length;
+  const hasThreeWidths = /\[\[1440, 900\], \[1024, 768\], \[390, 844\]\]/.test(capture);
+  const hasTwoThemes = /\['light', 'dark'\]/.test(capture);
+  assert.ok(pages >= 4, `只解析到 ${pages} 个取证页面，解析可能失效`);
+  assert.ok(hasThreeWidths && hasTwoThemes, '取证器的档位/主题常量变了，本守卫需要同步');
+  const total = pages * 3 * 2;
+  // 2026-11-19 实测：面数从四面涨到六面，而 README 已经写 36、联系表脚本注释还写「24 张」。
+  const zh = read('README.md');
+  assert.ok(zh.includes(`${total} 张`) || zh.includes(`${total} 项`),
+    `README.md 没有写取证矩阵的真实规模 ${total}（${pages} 面 × 3 档 × 亮暗）`);
+  const sheet = read('infrastructure-spring-boot-starter/console/scripts/build-design-review-sheet.mjs');
+  // 联系表脚本里不许再出现写死的旧总数（它自己的逻辑是从 manifest 推的）
+  assert.ok(!/24 张图|四面 × 三档/.test(sheet), '联系表脚本的注释还停留在四面/24 张');
+});

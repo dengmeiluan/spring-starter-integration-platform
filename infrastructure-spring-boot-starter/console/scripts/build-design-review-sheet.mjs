@@ -3,10 +3,10 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
 /**
- * 设计评审图册（零依赖）：把 design-review 的 24 张图拼成一张联系表（contact sheet）
+ * 设计评审图册（零依赖）：把 design-review 的图拼成一张联系表（contact sheet）
  * + 一个 Markdown 索引，供人工一眼过一遍、也便于贴进 PR 描述。
  *
- * 为什么需要它：24 张图逐张点开是评审里最贵的动作。联系表把「四面 × 三档 × 亮暗」
+ * 为什么需要它：逐张点开是评审里最贵的动作。联系表把「每个已登记页面 × 三档 × 亮暗」
  * 压成一张可整屏浏览的图，缺图 / 截断 / 溢出会在一眼之内暴露。
  *
  * 用法：node scripts/build-design-review-sheet.mjs [.design-review]
