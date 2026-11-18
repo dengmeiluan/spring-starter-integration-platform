@@ -183,6 +183,17 @@ test('打开签发/编辑表单时要滚入视口，且不被粘性表头压住'
   assert.match(page, /formNameRef\.current\?\.focus\(\{ preventScroll: true \}\)/, '打开表单没有聚焦名称输入');
 });
 
+test('撤销这类不可逆动作，确认框默认焦点必须在「取消」', () => {
+  // antd 的 Modal.confirm 默认把焦点放在 OK 按钮上：打开后顺手回车就会撤销一把 key。
+  // 撤销是**不可逆**的（文案自己写着），默认焦点必须落在取消上。
+  assert.match(page, /撤销不可逆/, '撤销确认框没有说明不可逆——文案与焦点要同时成立');
+  assert.match(
+    page,
+    /okButtonProps: \{ danger: true \},[\s\S]{0,200}?autoFocusButton: 'cancel'/,
+    '撤销确认框没有把默认焦点放到「取消」',
+  );
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

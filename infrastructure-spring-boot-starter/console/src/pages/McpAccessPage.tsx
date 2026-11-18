@@ -983,6 +983,9 @@ export default function McpAccessPage() {
       okText: '撤销',
       okButtonProps: { danger: true },
       cancelText: '取消',
+      // 默认焦点放「取消」：antd 默认聚焦 OK，打开后顺手回车就会撤销一把 key，
+      // 而撤销是不可逆的（文案自己写着）。误触成本 >> 多点一次的代价。
+      autoFocusButton: 'cancel',
       onOk: async () => {
         try {
           await revokeMcpKey(key.id);
