@@ -191,8 +191,6 @@ const PROBE = `(() => {
 const KNOWN_OVERFLOWS = new Set([
   'tablet/connections/div.infra-filter-chip-row',
   'tablet/sources/div.sources-body',
-  'mobile/connections/div.page-panel.infrastructure-connections-page',
-  'mobile/connections/div.infra-filter-chip-row',
 ]);
 
 /** 本轮真正命中的已知条目：跑完与基线比对，能发现「修好了但没删」的失效条目。 */

@@ -1320,6 +1320,22 @@
   border-radius: 0;
   font-size: var(--infra-font-size-group);
   scrollbar-width: thin;
+  /* 2026-11-18 实测：本行里的 antd Segmented（家族筛选）不换行也不收缩——
+     390 宽时它自己要 552px（行只有 257），整页内容被撑到 584，
+     而 page-panel 是 overflow:hidden，于是右侧按钮被静默裁掉。
+     Segmented 是「一排互斥选项」，换行会破坏语义，所以让它**自己横向滚**。 */
+  min-width: 0;
+}
+/* 双写类名提高特异性：antd v6 是运行时注入 CSS-in-JS，它的 `.ant-segmented` 规则
+   排在我们的样式表之后，单类名压不过（实测第一次加 overflow-x 完全没生效）。
+   仓里有 !important 守卫，所以按惯例用特异性而不是 !important。 */
+.infra-filter-chip-row .ant-segmented.ant-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.infra-filter-chip-row .ant-segmented-group.ant-segmented-group {
+  flex-wrap: nowrap;
 }
 /* 2.0.53：受控摘除的离场动画（preventDefault 杀了 Tag 自卸载 motion 的补偿） */
 .infra-filter-chip-row .ant-tag.is-leaving {
