@@ -9,6 +9,14 @@
  * 纯函数便于逐字断言，也让「什么算通过」有唯一出处。
  */
 
+/**
+ * 体检 JSON 的**对外契约版本**。
+ *
+ * <p>巡检脚本按 `checks[].key` 断言，字段一旦增删改语义，脚本必须能判断自己读到的是哪一版。
+ * 加字段（向后兼容）→ 不动版本；改字段含义或删字段 → **必须 +1**，并在 docs/MCP.md 记一句。
+ */
+export const DOCTOR_SCHEMA_VERSION = 1;
+
 export type DoctorLevel = 'ok' | 'warn' | 'fail';
 
 export interface DoctorCheck {

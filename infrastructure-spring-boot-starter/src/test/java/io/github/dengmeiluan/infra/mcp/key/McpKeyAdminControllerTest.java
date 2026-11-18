@@ -151,6 +151,7 @@ class McpKeyAdminControllerTest {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(header().exists("Content-Disposition"))
                 .andExpect(header().exists("X-MCP-Export-Rows"))
+                .andExpect(header().string("X-MCP-Export-Schema", "1"))
                 .andReturn();
 
         String csv = export.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);

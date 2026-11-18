@@ -145,6 +145,9 @@ public class McpKeyAdminController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header("Content-Disposition", "attachment; filename=\"" + fileName + "\"")
+                // 导出文件的**契约版本**：列顺序/段含义变化时，脚本要能判断自己读到的是哪一版。
+                // 加列向后兼容不动版本；改列含义或删列**必须 +1**（docs/MCP.md 有同一条规则）。
+                .header("X-MCP-Export-Schema", "1")
                 .header("X-MCP-Export-Rows", String.valueOf(summary
                         ? McpCallCsv.summaryRowCount(filtered)
                         : McpCallCsv.rowCount(filtered)))

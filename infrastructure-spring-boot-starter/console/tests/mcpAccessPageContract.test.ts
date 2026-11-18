@@ -665,6 +665,8 @@ test('审计表行间可用 ↑/↓ 跳转（50 行表格里 Tab 40 次不可用
 test('体检结果可复制为 JSON（机器消费者要结构化，不是 Markdown）', () => {
   // Markdown 给人看，JSON 给巡检脚本/CI 看。两者都从同一份 doctorReport 生成，不会各说一套。
   assert.match(page, /复制 JSON/, '没有 JSON 复制入口');
+  // JSON 是对外契约，就该有版本号：加字段不动版本，改语义必须 +1
+  assert.match(page, /schemaVersion: DOCTOR_SCHEMA_VERSION/, 'JSON 缺 schemaVersion');
   assert.match(page, /verdict: doctorReport\.verdict/, 'JSON 缺 verdict');
   assert.match(page, /checkedAt: new Date\(\)\.toISOString\(\)/, 'JSON 缺 checkedAt（巡检要能判断新鲜度）');
   // checks 的每一项都要有稳定 key：脚本按 key 断言，而不是按中文标签

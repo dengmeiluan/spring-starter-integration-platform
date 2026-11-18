@@ -330,6 +330,8 @@ http.createServer(async (req, res) => {
       res.writeHead(200, {
         'content-type': 'text/csv; charset=utf-8',
         'content-disposition': 'attachment; filename="mcp-calls-preview.csv"',
+        // 与后端同形：导出文件的契约版本
+        'x-mcp-export-schema': '1',
         'x-mcp-export-rows': String(body.__rows ?? (MCP_CALLS_MOCK.calls || []).length),
         'x-mcp-export-scanned': String(body.__scanned ?? (MCP_CALLS_MOCK.calls || []).length),
         // 与后端同口径：任一筛选参数非空即 filtered=true（漏了 minMs 会让「筛过」这条信息丢失）

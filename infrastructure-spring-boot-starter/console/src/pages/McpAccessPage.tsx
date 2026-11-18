@@ -17,7 +17,7 @@ import {
 } from 'antd';
 import { CopyOutlined, DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import type { InputRef } from 'antd';
-import { runMcpDoctor, usableKeyCount, type DoctorInput, type DoctorReport } from './mcpDoctor';
+import { DOCTOR_SCHEMA_VERSION, runMcpDoctor, usableKeyCount, type DoctorInput, type DoctorReport } from './mcpDoctor';
 import {
   exportMcpCallsCsv,
   getMcpOverview,
@@ -1529,6 +1529,7 @@ export default function McpAccessPage() {
                 disabled={!doctorReport}
                 onClick={() => doctorReport && void copyText(
                   JSON.stringify({
+                    schemaVersion: DOCTOR_SCHEMA_VERSION,
                     verdict: doctorReport.verdict,
                     summary: doctorReport.summary,
                     checkedAt: new Date().toISOString(),

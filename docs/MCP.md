@@ -286,7 +286,7 @@ INFRA_MCP_URL=http://127.0.0.1:5602/mcp INFRA_MCP_TOKEN=<token> node mcp/infra-m
 | `POST /api/infrastructure/mcp/keys/{id}/revoke` | 撤销 | `enabled=false`；记录 `revokedAt` 与管理审计 |
 | `GET /api/infrastructure/mcp/keys/{id}/secret` | 取回明文（owner 或 ADMIN） | 明文只在签发/轮换响应里出现、丢了就得轮换的话，用户要改所有客户端；认证只认哈希，回显是另一条链，随时取回不削弱认证面 |
 | `GET /api/infrastructure/mcp/keys/calls` | 调用审计（**读独立审计存储**） | 默认保留 30 天（最低 7 天），`limit` 夹 1..2000；非 ADMIN 指定他人 key → 403；筛选参数见 §5 分页/筛选一段 |
-| `GET /api/infrastructure/mcp/keys/calls/export` | 导出 CSV（**服务端渲染**） | 复用 `infra:mcp:overview`（不另造「导出权限」）；`format=detail`（默认）或 `format=summary`；跟随全部筛选参数；响应头 `X-MCP-Export-Rows` / `-Scanned` / `-Filtered` |
+| `GET /api/infrastructure/mcp/keys/calls/export` | 导出 CSV（**服务端渲染**） | 复用 `infra:mcp:overview`（不另造「导出权限」）；`format=detail`（默认）或 `format=summary`；跟随全部筛选参数；响应头 `X-MCP-Export-Schema`（契约版本）/ `-Rows` / `-Scanned` / `-Filtered` / `-Truncated` |
 
 key 记录字段：`id / prefix / name / owner / role / keyHash / secretEncrypted /
 allowedTools / permissions / requestsPerMinute / dailyQuota / monthlyQuota /
@@ -355,6 +355,7 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 
 ```json
 {
+  "schemaVersion": 1,
   "verdict": "ok | warn | fail",
   "summary": "体检通过（N 项需人工确认）",
   "checkedAt": "2026-11-18T13:16:14.188Z",
@@ -371,6 +372,10 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
   ]
 }
 ```
+
+**版本规则**：`schemaVersion` 是这份 JSON 的契约版本。加字段（向后兼容）不动版本；
+改字段含义或删字段**必须 +1**，并在本节记一句「第 N 版改了什么」。
+脚本读到不认识的版本应当**告警而不是静默忽略**——静默忽略会把语义变化当成数据缺失。
 
 **检查项 key（稳定契约）**：
 
