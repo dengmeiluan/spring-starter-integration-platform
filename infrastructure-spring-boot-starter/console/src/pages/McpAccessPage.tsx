@@ -227,6 +227,12 @@ const CLIENT_COUNT = CLIENTS.filter((client) => client.snippet !== 'none').lengt
  */
 const EXPORT_MAX_LIMIT = 2000;
 
+/**
+ * 留档一次取多少条（= 服务端默认 limit）。列表首屏、「加载更多」、提示里的
+ * 兜底数字都引用它——写成字面量就会出现「提示说 500、分页取 200」这种漂移。
+ */
+const CALLS_PAGE_SIZE = 500;
+
 /** 排障三段：这三条占了「客户端连不上」的绝大多数，且都有确定的判据。 */
 const TROUBLESHOOTING: Array<{ title: string; body: (endpoint: string) => string }> = [
   {
@@ -584,7 +590,7 @@ export default function McpAccessPage() {
       // 筛选随请求下发：一页 500 行带 UA/IP 接近 800KB，被筛掉的行不该占带宽
       const envelope = await listMcpKeyCalls({
         ...(keyId ? { keyId } : {}),
-        limit: 500,
+        limit: CALLS_PAGE_SIZE,
         ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
         ...(callWindow !== 'all' ? { window: callWindow } : {}),
         ...(callStatus !== 'all' ? { status: callStatus } : {}),
@@ -643,7 +649,7 @@ export default function McpAccessPage() {
     setCallsLoadingMore(true);
     try {
       const envelope = await listMcpKeyCalls({
-        limit: 500,
+        limit: CALLS_PAGE_SIZE,
         offset: calls.length,
         ...(selectedKeyId ? { keyId: selectedKeyId } : {}),
         ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
@@ -3123,13 +3129,13 @@ export default function McpAccessPage() {
             就是把「最近 N 条」说成「全部」——与「空 ≠ 没有」是同一类谎。 */}
         {!callsLoading && !callsFailed && callsTruncated ? (
           <p className="mcp-note">
-            仅显示最近 {calls.length} 条（本次取回上限 {callsLimit ?? 500}）：更早的留档可能没取回来。
+            仅显示最近 {calls.length} 条（本次取回上限 {callsLimit ?? CALLS_PAGE_SIZE}）：更早的留档可能没取回来。
             <Button
               size="small"
               loading={callsLoadingMore}
               onClick={() => void loadMoreCalls()}
             >
-              加载更早的 500 条
+              加载更早的 {CALLS_PAGE_SIZE} 条
             </Button>
             {' '}也可用「全部 key / 时间窗 / 关键字」收窄，或按 key 逐把查。
           </p>

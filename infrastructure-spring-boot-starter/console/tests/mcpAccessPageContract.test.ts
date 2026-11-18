@@ -346,7 +346,8 @@ test('留档被 limit 截断时必须说出来，不许把「最近 N 条」写�
   assert.match(page, /最近 \$\{calls\.length\} 条 · 可能还有更多/, 'KPI 没有在截断时改口径');
   // 提示条是 JSX 文本，插值写法是 {calls.length}（没有 $），别按模板字符串写
   assert.match(page, /仅显示最近 \{calls\.length\} 条/, '没有截断提示条');
-  assert.match(page, /本次取回上限 \{callsLimit \?\? 500\}/, '提示没有报出真实上限');
+  // 兜底数字必须走常量（CALLS_PAGE_SIZE），写死 500 会与分页漂移
+  assert.match(page, /本次取回上限 \{callsLimit \?\? CALLS_PAGE_SIZE\}/, '提示没有报出真实上限（且必须引用常量）');
 });
 
 test('截断提示要能「加载更早」，不能只建议收窄筛选', () => {
@@ -356,7 +357,8 @@ test('截断提示要能「加载更早」，不能只建议收窄筛选', () =>
   assert.match(page, /const loadMoreCalls = useCallback/, '没有加载更早的实现');
   assert.match(page, /offset: calls\.length/, '加载更早没有按已加载条数取 offset');
   assert.match(page, /const seen = new Set\(previous\.map\(\(call\) => `\$\{call\.at\}-\$\{call\.requestId \?\? ''\}`\)\)/, '追加时没有去重（offset 分页会重叠）');
-  assert.match(page, /加载更早的 500 条/, '提示条没有可点的「加载更早」');
+  // 按钮文案也必须引用常量：写死 500 时，改分页大小就会变成假话
+  assert.match(page, /加载更早的 \{CALLS_PAGE_SIZE\} 条/, '提示条没有可点的「加载更早」（且必须引用常量）');
 });
 
 test('筛选态读数也要按「已加载窗口」说，不许当成全量命中', () => {
@@ -778,6 +780,15 @@ test('导出必须带上「面板已加载行数」，否则 1500 行眼前、50
   // 三处引用同一个常量，不许各写一遍 2000（第 73 轮就是这样漂出 2px 的）
   assert.match(page, /const EXPORT_MAX_LIMIT = 2000;/, '没有导出上限常量');
   assert.match(page, /已达 \$\{EXPORT_MAX_LIMIT\} 条上限，更早的留档未包含/, '顶到上限时没有说明「还有更多」');
+});
+
+test('分页大小与导出上限必须是常量，不许各写一遍字面量', () => {
+  // 第 73 轮的 2px 溢出、第 82 轮的导出 limit，都是「同一个数写多遍」漂出来的。
+  assert.match(page, /const CALLS_PAGE_SIZE = 500;/, '没有分页大小常量');
+  // 首屏与「加载更多」两处都必须引用常量
+  const literalLimits = [...page.matchAll(/limit: \d+/g)].map((m) => m[0]);
+  assert.deepEqual(literalLimits, [], `分页上限被写成了字面量：${literalLimits.join(' / ')}`);
+  assert.doesNotMatch(page, /加载更早的 500 条/, '按钮文案写死了条数');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
