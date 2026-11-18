@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Skeleton, Space, Tag, Typography } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { diffConfig, getConfigContent, listConfigEntries, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigNamespace } from '../api/configCenter';
+import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
 // 浏览位置记忆（命名空间 + 分组）：刷新后不再被拉回列表首项。
@@ -413,82 +413,56 @@ export default function ConfigCenterPage() {
   const [xnsMode, setXnsMode] = useState(false);
   const [xnsLoading, setXnsLoading] = useState(false);
   const [xnsFailed, setXnsFailed] = useState(false);
-  const [xnsRows, setXnsRows] = useState<Array<{
-    namespaceId: string; group: string; dataId: string;
-  }>>([]);
-  /** 渐进加载进度：已完成的命名空间数 / 总数（用于「正在汇总 2/5」）。 */
-  const [xnsProgress, setXnsProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
+  /**
+   * 2026-11-18：改吃**服务端 group 索引**（`GET /config-center/groups`，60s TTL）。
+   * 之前是前端逐命名空间分页拉配置再在浏览器里过滤（qa/uat/prd 合计约 1351 条），
+   * 换关键字就重拉一遍。现在一次请求拿到索引，关键字过滤在内存完成。
+   */
+  const [xnsIndex, setXnsIndex] = useState<ConfigGroupRef[]>([]);
+  /** 索引生成至今的毫秒数：索引非实时，界面必须如实说明「有多新」。 */
+  const [xnsStaleMs, setXnsStaleMs] = useState(0);
 
   useEffect(() => {
-    if (!xnsMode || xnsRows.length > 0 || namespaces.length === 0) {
+    if (!xnsMode) {
       return;
     }
     let cancelled = false;
     setXnsLoading(true);
     setXnsFailed(false);
-    setXnsRows([]);
-    setXnsProgress({ done: 0, total: namespaces.length });
-    const fetchNamespace = (namespaceId: string) => {
-      const page = (pageNum: number) => listConfigEntries({
-        namespaceId, pageNum, pageSize: 200,
-      });
-      return page(1).then((first) => {
-        const pageCount = Math.min(30, Math.max(1, Math.ceil(first.total / 200)));
-        if (pageCount <= 1 || first.records.length < 200) {
-          return first.records;
+    listConfigGroups()
+      .then((rows) => {
+        if (cancelled) {
+          return;
         }
-        return Promise.all(
-          Array.from({ length: pageCount - 1 }, (_, i) => page(i + 2)),
-        ).then((rest) => first.records.concat(...rest.map((p) => p.records)));
-      }).then((records) => records.map((entry) => ({
-        namespaceId, group: entry.group, dataId: entry.dataId,
-      })));
-    };
-    // 2026-11-18：**逐命名空间渐进呈现**。此前用 Promise.all 等全部 5 个命名空间
-    // （合计 ~1351 条、约 7 次分页请求）都回来才一次性渲染——用户盯着「正在汇总…」
-    // 十几秒，且中途看不到任何结果。现在每个命名空间回来就并入列表并更新进度。
-    let done = 0;
-    namespaces.forEach((ns) => {
-      fetchNamespace(ns.namespaceId)
-        .then((chunk) => {
-          if (cancelled) {
-            return;
-          }
-          setXnsRows((prev) => prev.concat(chunk));
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setXnsFailed(true);
-          }
-        })
-        .finally(() => {
-          if (cancelled) {
-            return;
-          }
-          done += 1;
-          setXnsProgress({ done, total: namespaces.length });
-          if (done >= namespaces.length) {
-            setXnsLoading(false);
-          }
-        });
-    });
+        setXnsIndex(rows);
+        setXnsStaleMs(rows.length ? rows[0].staleAfterMillis : 0);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setXnsFailed(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setXnsLoading(false);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [xnsMode, namespaces, xnsRows.length]);
+  }, [xnsMode]);
 
-  /** 跨命名空间命中的行（group 与 dataId 都参与匹配；最多渲染 300 行防卡顿）。 */
+  /** 命中行：只匹配 group 名（服务端索引的语义边界），最多渲染 300 行防卡顿。 */
   const xnsMatches = useMemo(() => {
     if (!xnsMode) {
-      return [];
+      return [] as ConfigGroupRef[];
     }
     const needle = groupFilter.trim().toLowerCase();
     const rows = needle
-      ? xnsRows.filter((row) => row.group.toLowerCase().includes(needle)
-        || row.dataId.toLowerCase().includes(needle))
-      : xnsRows;
+      ? xnsIndex.filter((row) => row.group.toLowerCase().includes(needle))
+      : xnsIndex;
     return rows.slice(0, 300);
-  }, [xnsMode, xnsRows, groupFilter]);
+  }, [xnsMode, xnsIndex, groupFilter]);
 
   /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
   const openConfigIn = useCallback((namespaceId: string, group: string, dataId: string) => {
@@ -787,20 +761,26 @@ export default function ConfigCenterPage() {
           <section className="config-center-list" aria-label="跨命名空间检索结果">
             <Typography.Text type="secondary">
               {xnsLoading
-                ? `正在汇总全部命名空间的配置…（${xnsProgress.done}/${xnsProgress.total} 个命名空间已完成，已汇总 ${xnsRows.length} 条，可先检索已到的部分）`
+                ? '正在读取服务端分组索引…'
                 : xnsFailed
-                  ? '汇总失败：请关闭后重试（各命名空间仍需 infra:config:view 权限）'
-                  : `跨命名空间命中 ${xnsMatches.length} 条（已汇总 ${xnsRows.length} 条配置；用上方 group 检索框过滤）`}
+                  ? '索引读取失败：请关闭后重试（需要 infra:config:view 权限）'
+                  : `命中 ${xnsMatches.length} 个分组（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
             </Typography.Text>
             {xnsMatches.map((row) => (
               <button
-                key={`${row.namespaceId}/${row.group}/${row.dataId}`}
+                key={`${row.namespaceId}/${row.group}`}
                 type="button"
                 className="config-center-row"
-                onClick={() => openConfigIn(row.namespaceId, row.group, row.dataId)}
+onClick={() => {
+                  setActiveNamespaceId(row.namespaceId);
+                  setActiveGroup(row.group);
+                  setKeyword('');
+                }}
               >
-                <span className="config-center-row-dataid" title={row.dataId}>{row.dataId}</span>
-                <span className="config-center-row-group" title={row.namespaceId + ' · ' + row.group}>{row.namespaceId} · {row.group}</span>
+                <span className="config-center-row-dataid" title={row.group}>{row.group}</span>
+                <span className="config-center-row-group" title={row.namespaceId}>
+                  {row.namespaceId} · {row.configCount} 条
+                </span>
               </button>
             ))}
           </section>

@@ -117,6 +117,29 @@ export async function listConfigEntries(params: {
   };
 }
 
+/**
+ * 跨命名空间的分组索引（服务端缓存 60s）。
+ *
+ * <p>这是「服务端 group 索引」的消费端：前端不再把各命名空间配置全量拉到浏览器过滤
+ * （qa/uat/prd 合计约 1351 条），换关键字也不必重拉。索引非实时——每条带
+ * `staleAfterMillis`，界面需要如实说明"结果有多新"。
+ *
+ * <p>语义边界：只匹配 **group 名**（不含 dataId）。要连 dataId 一起搜，仍需走配置列表接口。
+ */
+export async function listConfigGroups(keyword?: string): Promise<ConfigGroupRef[]> {
+  const data = await request.get<unknown, ConfigGroupRef[]>(`${BASE}/groups`, {
+    params: keyword && keyword.trim() ? { keyword: keyword.trim() } : {},
+    timeout: 60_000,
+  });
+  return data ?? [];
+}
+
+export interface ConfigGroupRef {
+  namespaceId: string;
+  group: string;
+  configCount: number;
+  staleAfterMillis: number;
+}
 export async function getConfigContent(params: {
   namespaceId: string;
   group: string;
