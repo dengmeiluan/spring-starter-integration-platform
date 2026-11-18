@@ -128,7 +128,10 @@ function api(path, search) {
     const params = new URLSearchParams(search || '');
     const offset = Math.max(0, Number(params.get('offset') || 0));
     const limit = Math.max(1, Number(params.get('limit') || 500));
-    const page = base.calls.slice(offset, offset + limit);
+    // 与真实后端一致地按 keyId 过滤：否则「点汇总下钻」在预览里点了没反应，教出错误预期
+    const keyIdFilter = params.get("keyId");
+    const scoped = keyIdFilter ? base.calls.filter((call) => call.keyId === keyIdFilter) : base.calls;
+    const page = scoped.slice(offset, offset + limit);
     // 与后端同口径的「按 key 汇总」：只统计本次返回的这些行（窗口内）
     const buckets = new Map();
     for (const call of page) {
@@ -151,7 +154,7 @@ function api(path, search) {
       offset,
       byKey,
       byKeyScope: "window",
-      truncated: offset + page.length < base.calls.length,
+      truncated: offset + page.length < scoped.length,
     };
   }
   if (path.endsWith('/infrastructure/mcp/keys')) return MCP_KEYS_MOCK;

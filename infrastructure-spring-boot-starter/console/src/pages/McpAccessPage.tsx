@@ -2561,7 +2561,21 @@ export default function McpAccessPage() {
             <span className="mcp-bysum-title">按 key 汇总（窗口内）</span>
             {callsByKey.map((row) => (
               <span className="mcp-bysum-item" key={row.keyId ?? row.keyName ?? 'unknown'}>
-                <b>{row.keyName || row.keyId || '未知 key'}</b>
+                {/* 汇总不是装饰：点 key 名直接下钻到这把 key 的留档——
+                    看到「ops-bot 失败 1」的下一步就是想看那一条。 */}
+                {row.keyId ? (
+                  <button
+                    type="button"
+                    className="mcp-link-button"
+                    onClick={() => {
+                      setSelectedKeyId(row.keyId ?? null);
+                      setCallPage(0);
+                      void loadCalls(row.keyId ?? undefined);
+                    }}
+                  >
+                    {row.keyName || row.keyId}
+                  </button>
+                ) : <b>{row.keyName || '未知 key'}</b>}
                 <span className="mcp-muted">
                   {row.count} 次 · 失败 {row.failed} · 均 {row.avgMs}ms · 峰 {row.maxMs}ms
                 </span>

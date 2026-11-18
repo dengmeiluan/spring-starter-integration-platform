@@ -471,6 +471,8 @@ test('留档按 key 汇总：服务端算、前端只渲染、口径写明窗口
   // 逐字段重建返回体时**必须显式透传**：漏一个可选字段，tsc 不会报，页面永远拿不到
   assert.match(api, /byKey: asArray<McpCallKeySummary>\(body\.byKey\)/, 'api 映射没有透传 byKey');
   assert.match(api, /byKeyScope: typeof body\.byKeyScope === "string"/, 'api 映射没有透传 byKeyScope');
+  // 汇总不是装饰：点 key 名要能下钻到那把 key 的留档（看到「失败 1」的下一步就是看那一条）
+  assert.match(page, /void loadCalls\(row\.keyId \?\? undefined\)/, '汇总项没有下钻到该 key 的留档');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
