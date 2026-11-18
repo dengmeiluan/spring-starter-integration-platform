@@ -141,11 +141,25 @@ async function connect() {
  * （overflow-y 为 auto/scroll 且内容溢出）。找不到的，就是够不到的内容。
  */
 const PROBE = `(() => {
+  const shortCls = (el) => (el.className && typeof el.className === 'string'
+    ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.')
+    : '');
+  /**
+   * 失败信息要能定位到人。
+   *
+   * 2026-11-19 实测：[mobile/resources] div.infra-search-box 7<28 只有类名，
+   * 为了找出「谁把谁挤窄」，我在路由、祖先链、flex 值之间试探了二十分钟。
+   * 断言的价值一半在「红」，另一半在「红得能直接行动」——所以带上三层祖先及各自宽度。
+   */
   const describe = (el) => {
-    const cls = el.className && typeof el.className === 'string'
-      ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.')
-      : '';
-    return el.tagName.toLowerCase() + cls;
+    const chain = [];
+    let node = el;
+    for (let i = 0; i < 3 && node && node !== document.body; i += 1) {
+      const width = Math.round(node.getBoundingClientRect().width);
+      chain.push(node.tagName.toLowerCase() + shortCls(node) + '(' + width + ')');
+      node = node.parentElement;
+    }
+    return chain.join(' < ');
   };
   const scrollers = [];
   for (const el of document.querySelectorAll('*')) {

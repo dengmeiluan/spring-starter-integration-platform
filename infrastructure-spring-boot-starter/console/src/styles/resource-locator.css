@@ -467,6 +467,16 @@
     flex: 1 1 100%;
     width: 100%;
     max-width: 100%;
+    /* 2026-11-19 实测（可达性守卫抓到）：工具栏加「复制视图链接」之后，
+       这一行放着「匹配模式 96px + 搜索框 + 按钮」且不换行 —— 搜索框被挤到 7px
+       （div.infra-search-box(7) < div.infra-locator-search(257)）。
+       窄档让搜索框独占一行：宁可多一行，也不要一个 7px 的输入框。 */
+    flex-wrap: wrap;
+  }
+
+  .infrastructure-resource-locator .infra-resource-filters .infra-locator-search .infra-search-box {
+    flex: 1 1 100%;
+    min-width: 0;
   }
 
   /* 390 下首列（~240px）与右冻结操作列（110px）都 sticky 会互相覆盖，把「查看定位」
