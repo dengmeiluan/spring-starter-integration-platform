@@ -2422,7 +2422,11 @@ export default function McpAccessPage() {
             <span className="mcp-kpi-value">{filteredCalls.length}</span>
             <span className="mcp-kpi-label">
               {callFilterActive
-                ? `命中 · 共 ${calls.length} 条`
+                // 筛选只在**已加载窗口**内做（后端有 limit，见下方截断提示）。
+                // 窗口被截断时写「共 N 条」会被读成全量命中数——与「最近 N 条」同类的谎。
+                ? callsTruncated
+                  ? `命中 · 已加载 ${calls.length} 条内`
+                  : `命中 · 共 ${calls.length} 条`
                 // 被截断时不许写「保留 30 天」这种全局口径：那是「全部」的语气。
                 : callsTruncated
                   ? `最近 ${calls.length} 条 · 可能还有更多`
@@ -2537,7 +2541,10 @@ export default function McpAccessPage() {
         {/* 「没有数据」与「没有命中」必须分开：筛不到时说「没有留档」会让人以为记录丢了。 */}
         {!callsLoading && !callsFailed && calls.length > 0 && filteredCalls.length === 0 ? (
           <p className="mcp-empty">
-            当前筛选没有命中：{calls.length} 条留档里没有符合条件的一条。
+            当前筛选没有命中：{calls.length} 条留档里没有符合条件的一条
+            {callsTruncated
+              ? `（只搜到已加载的 ${calls.length} 条，更早的还没取回来——可先「加载更早」再筛）`
+              : ''}。
             <button
               type="button"
               className="mcp-link-button"
