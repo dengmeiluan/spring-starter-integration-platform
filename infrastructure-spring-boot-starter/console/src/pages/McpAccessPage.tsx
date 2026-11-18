@@ -375,6 +375,14 @@ export default function McpAccessPage() {
   const [callsRetentionDays, setCallsRetentionDays] = useState(30);
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [expandedCall, setExpandedCall] = useState<string | null>(null);
+  /**
+   * 留档是否已经读过一次。
+   *
+   * <p>信号链的「留档」节点在审计数据没加载时曾经显示 `0 条`——那是把「还没读」
+   * 显示成「一条都没有」，而调用留档恰恰是运维用来确认「客户端到底连过没有」的证据。
+   * 现在加载前显示「读取中…」，并且页面挂载时就预取一次（不等用户点开 05）。
+   */
+  const [callsLoaded, setCallsLoaded] = useState(false);
 
   // ── 工具目录 ────────────────────────────────────────────────────────────
   const [toolView, setToolView] = useState<'group' | 'detail'>('group');
@@ -467,6 +475,7 @@ export default function McpAccessPage() {
       setCallsFailed(errorText(error, '调用留档未加载'));
     } finally {
       setCallsLoading(false);
+      setCallsLoaded(true);
     }
   }, []);
 
@@ -476,7 +485,10 @@ export default function McpAccessPage() {
     }
     void loadOverview();
     void loadKeys();
-  }, [canView, loadOverview, loadKeys]);
+    // 留档预取一次：信号链的「留档」节点是页面抬头的事实之一，等用户点开 05
+    // 才去读会让它长期停在「读取中」，也让「首次调用有留档」这一步永远算不出来。
+    void loadCalls();
+  }, [canView, loadOverview, loadKeys, loadCalls]);
 
   // 审计面按需拉：进入 05 或 Inspector 的「调用」时才发一次请求。
   useEffect(() => {
@@ -553,6 +565,16 @@ export default function McpAccessPage() {
   // ─────────────────────────── 派生数据 ───────────────────────────────────
 
   const tools: McpToolRow[] = useMemo(() => overview?.tools ?? [], [overview]);
+
+  /**
+   * 资源面 / 模板面 / 提示词面（P3）。
+   *
+   * <p>三者的空数组与 `undefined` 必须分开：`undefined` = 这次没读到（功能未开或没权限），
+   * 空数组 = 真的一个都没有。页面据此显示「—」还是「0」，不能把两者混成一句话。
+   */
+  const resources = useMemo(() => overview?.resources ?? [], [overview]);
+  const resourceTemplates = useMemo(() => overview?.resourceTemplates ?? [], [overview]);
+  const prompts = useMemo(() => overview?.prompts ?? [], [overview]);
 
   const writeActionCount = useMemo(
     () => tools.reduce((sum, tool) => sum + tool.actionPolicy.filter((p) => p.write).length, 0),
@@ -679,11 +701,15 @@ export default function McpAccessPage() {
       no: '04',
       label: '首次调用有留档',
       done: calls.length > 0,
-      hint: calls.length ? `最近 ${calls.length} 条` : '还没有调用留档（P2 之前只有预览）',
+      hint: !callsLoaded
+        ? '正在读取留档…'
+        : calls.length
+          ? `最近 ${calls.length} 条`
+          : '还没有调用留档：任一客户端调一次就会出现（保留 30 天）',
       action: '调用审计',
       tab: 'audit' as WorkbenchKey,
     },
-  ]), [overview, keys.length, copiedClientConfig, calls.length, canIssue]);
+  ]), [overview, keys.length, copiedClientConfig, calls.length, callsLoaded, canIssue]);
 
   const readyCount = healthSteps.filter((step) => step.done).length;
 
@@ -719,11 +745,12 @@ export default function McpAccessPage() {
     {
       key: 'audit',
       label: '留档',
-      main: `${calls.length} 条`,
+      // 没读过之前显示「读取中…」：把「还没读」画成 `0 条` 会让运维以为客户端从没连上过
+      main: callsLoaded ? `${calls.length} 条` : '读取中…',
       sub: `保留 ${callsRetentionDays} 天 · ${callsSource === 'key-recent-calls' ? '预览口径' : '持久化'}`,
       tab: 'audit',
     },
-  ]), [selectedClient, clientSurface, keys, caller, activeKey, tools.length, actionCount, calls.length, callsRetentionDays, callsSource]);
+  ]), [selectedClient, clientSurface, keys, caller, activeKey, tools.length, actionCount, calls.length, callsLoaded, callsRetentionDays, callsSource]);
 
   const filteredClients = useMemo(() => {
     const kw = clientKeyword.trim().toLowerCase();
@@ -1145,8 +1172,9 @@ export default function McpAccessPage() {
               </div>
             </div>
             <p className="mcp-note mcp-note-tight">
-              资源/提示词一栏来自 overview；当前后端还没在 overview 暴露（P3 协议面补齐后自动有值），
-              所以显示「—」而不是 0——「没暴露」与「没有」是两件事。
+              资源与提示词来自管理端 overview（与 <code>GET {endpointUrl}</code> 服务卡同形）。
+              计数与列表同源：显示 <code>0</code> 就是真的一个都没有，显示 <code>—</code>
+              才代表这次没读到（功能未开或权限不足）。
             </p>
             <ol className="mcp-steps">
               {healthSteps.map((step) => (
@@ -1382,6 +1410,91 @@ export default function McpAccessPage() {
           ) : (
             <p className="mcp-empty">左侧没有可展示的工具。</p>
           )}
+        </section>
+      </div>
+
+      {/*
+        资源与提示词（P3）：docs/MCP.md §8.1 的 IA 里，02 工具目录回答的是
+        「它们能调用什么」——只列 tools 会把这条回答讲一半。资源是可寻址的只读事实，
+        提示词是「这个服务擅长回答什么问题」的入口，两者都是客户端会看到的面。
+      */}
+      <div className="mcp-surface-split">
+        <section className="mcp-card" aria-label="资源与提示词">
+          <div className="mcp-card-head">
+            <span className="mcp-eyebrow">RESOURCES</span>
+            <span className="mcp-card-title">资源（{resources.length}）</span>
+            <span className="mcp-card-note">{resourceTemplates.length} 个模板</span>
+          </div>
+          {resources.length === 0 ? (
+            <p className="mcp-empty">
+              {overview?.resources === undefined
+                ? '这次没读到资源面（功能未启用或权限不足）。资源面只读、只覆盖三中心，秘钥永不出现。'
+                : '资源面为空：本部署没有登记任何可读资源。'}
+            </p>
+          ) : (
+            // 行式而不是三列表格：URI 是等宽长串、描述是整句，压进三列会把 URI 折成三行
+            // （实测 infra://connections 被切成「infra://connectio / ns」）。两行制里
+            // URI 与权限同一行（一眼对上），描述独占一行（可读长度足够）。
+            <div className="mcp-tool-list">
+              {resources.map((resource) => (
+                <div className="mcp-resource-row" key={resource.uri}>
+                  <code className="mcp-cell-mono">{resource.uri}</code>
+                  {resource.requiredPermission
+                    ? <span className="mcp-flag mcp-resource-perm">{resource.requiredPermission}</span>
+                    : <span className="mcp-muted">—</span>}
+                  <span className="mcp-note mcp-note-tight">{resource.description ?? '—'}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {resourceTemplates.length > 0 ? (
+            <p className="mcp-note">
+              模板：{resourceTemplates.map((template) => template.uriTemplate).join(' · ')}
+              {' '}——带变量的地址只能走 <code>resources/templates/list</code>，不能当具体资源读。
+            </p>
+          ) : null}
+        </section>
+
+        <section className="mcp-card" aria-label="提示词面">
+          <div className="mcp-card-head">
+            <span className="mcp-eyebrow">PROMPTS</span>
+            <span className="mcp-card-title">提示词（{prompts.length}）</span>
+            {prompts.length > 0 ? (
+              <button
+                type="button"
+                className="mcp-link-button mcp-card-note"
+                onClick={() => void copyText(
+                  JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'prompts/list' }, null, 2),
+                  '提示词列表请求',
+                )}
+              >
+                复制 prompts/list
+              </button>
+            ) : null}
+          </div>
+          {prompts.length === 0 ? (
+            <p className="mcp-empty">
+              {overview?.prompts === undefined
+                ? '这次没读到提示词面（功能未启用或权限不足）。'
+                : '提示词面为空：本部署没有登记任何引导提示词。'}
+            </p>
+          ) : (
+            <div className="mcp-tool-list">
+              {prompts.map((prompt) => (
+                <div className="mcp-prompt-row" key={prompt.name}>
+                  <span className="mcp-tool-name">{prompt.name}</span>
+                  <span className="mcp-note mcp-note-tight">{prompt.description ?? '—'}</span>
+                  <span className="mcp-tool-meta">
+                    {(prompt.arguments ?? []).length} 参数 · 只读
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="mcp-note">
+            提示词缺参数不会失败，只留 <code>{'{{arg}}'}</code> 占位符——与工具调用的根本差别：
+            工具缺参数必须报错（错调用有副作用），提示词缺参数只是不具体。
+          </p>
         </section>
       </div>
     </div>
@@ -2380,7 +2493,7 @@ export default function McpAccessPage() {
                   : item.key === 'tools' ? `${tools.length} 组`
                     : item.key === 'clients' ? `${CLIENTS.length} 家`
                       : item.key === 'keys' ? `${keys.length} 把`
-                        : `${calls.length} 条`}
+                        : callsLoaded ? `${calls.length} 条` : '读取中'}
               </span>
             </button>
           ))}

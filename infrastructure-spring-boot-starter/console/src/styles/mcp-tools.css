@@ -110,6 +110,18 @@
 .mcp-split { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr); gap: 16px; align-items: start; min-width: 0; }
 .mcp-split-tools, .mcp-split-clients { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 .mcp-split-ledger { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); }
+/* 资源面 / 提示词面：02 工具目录的第三段。两栏等宽——它们是同一层级的两个目录，
+   用 1.65/1 那种「主次」比例会把提示词读成附注。 */
+.mcp-surface-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; min-width: 0; }
+.mcp-prompt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px; border-radius: var(--infra-radius-md); }
+.mcp-prompt-row:nth-child(even) { background: var(--qh-row-stripe-bg); }
+.mcp-prompt-row > .mcp-note { grid-column: 1 / -1; }
+/* 资源行：URI 与权限同一行、描述独占一行（见页面注释：三列表格会把 URI 折成三行）。 */
+.mcp-resource-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px; border-radius: var(--infra-radius-md); }
+.mcp-resource-row:nth-child(even) { background: var(--qh-row-stripe-bg); }
+.mcp-resource-row > .mcp-cell-mono { white-space: nowrap; overflow-x: auto; }
+.mcp-resource-row > .mcp-note { grid-column: 1 / -1; }
+.mcp-resource-perm { font-family: var(--qh-mono); }
 
 /* ===== 体检 / 步骤 ===== */
 .mcp-doctor-readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
@@ -236,6 +248,7 @@
   .mcp-rail-item { flex: 1 1 132px; }
   .mcp-rail-meta { display: none; }
   .mcp-split, .mcp-split-tools, .mcp-split-clients, .mcp-split-ledger { grid-template-columns: minmax(0, 1fr); }
+  .mcp-surface-split { grid-template-columns: minmax(0, 1fr); }
   .mcp-inspector { position: static; }
 }
 

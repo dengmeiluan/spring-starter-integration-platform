@@ -43,6 +43,37 @@ export interface McpToolRow {
   actionPolicy: McpActionPolicy[];
 }
 
+/**
+ * 资源面条目（P3，`resources/list` 与 overview 同形）。
+ *
+ * <p>`requiredPermission` 不是 MCP 规范字段，而是本仓的诚实补充：资源面按权限收窄，
+ * 客户端看到列表却调不动是噪声。面板把它显示出来，运维才知道「这个 key 缺哪枚权限」。
+ */
+export interface McpResourceRow {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+  requiredPermission?: string;
+}
+
+/** 资源模板条目（RFC 6570 变量，`resources/templates/list`）。 */
+export interface McpResourceTemplateRow {
+  uriTemplate: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+  requiredPermission?: string;
+  arguments?: Array<{ name: string; description?: string; required?: boolean }>;
+}
+
+/** 提示词条目（`prompts/list`）。 */
+export interface McpPromptRow {
+  name: string;
+  description?: string;
+  arguments?: Array<{ name: string; description?: string; required?: boolean }>;
+}
+
 export interface McpOverview {
   enabled: boolean;
   transport: string;
@@ -55,15 +86,21 @@ export interface McpOverview {
   keys: McpKeyRow[];
   tools: McpToolRow[];
   /**
-   * 资源/提示词面（P3 协议面）。当前 P1 的 overview 还没有这两个字段，
-   * 所以声明成可选，页面显示「—」而不是 0——「没暴露」与「没有」是两件事。
+   * 资源面/模板面/提示词面（P3）。管理端 overview 与 `GET /mcp` 服务卡同形，
+   * 所以这里用真类型而不是 `unknown[]`——`unknown[]` 只能拿到 `.length`，
+   * 面板因此没法显示「这个资源要哪枚权限」。
    */
-  resources?: unknown[];
-  prompts?: unknown[];
+  resources?: McpResourceRow[];
+  resourceTemplates?: McpResourceTemplateRow[];
+  prompts?: McpPromptRow[];
   summary: {
     keys: number;
     writeKeys: number;
     tools: number;
+    /** 计数与上面三个列表同源（后端同一注册表），不是另设的数字。 */
+    resources?: number;
+    resourceTemplates?: number;
+    prompts?: number;
     permissions: string[];
   };
 }

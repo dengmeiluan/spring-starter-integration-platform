@@ -36,6 +36,20 @@ const MIN = 1;
 const HOUR = 60;
 const DAY = 24 * HOUR;
 
+/**
+ * 分钟偏移 → 毫秒时间戳。
+ *
+ * <p>`MIN / HOUR / DAY` 的单位是**分钟**（配合 `at(offsetMinutes)`）。曾有 mock 直接把
+ * 它们当毫秒减（写成「当前时间 − 12 × DAY 毫秒」），于是「12 天前」实际是 17 秒前、
+ * `dailyCounts` 的七个日键全部塌成同一天并互相覆盖——演示站的「近 7 天用量」只剩一根柱、
+ * 审计里四条调用时间完全相同。这类错误不会让任何测试变红，只会让演示数据安静地撒谎，
+ * 所以时间戳一律经 `at()` / `minutesAgo()`，不再自己算毫秒。
+ */
+const minutesAgo = (offsetMinutes) => NOW_MS - offsetMinutes * 60_000;
+
+/** 分钟偏移 → UTC 日键（`YYYY-MM-DD`），与页面 `lastSevenUtcDays()` 同一口径。 */
+const utcDayKey = (offsetMinutes) => new Date(NOW_MS + offsetMinutes * 60_000).toISOString().slice(0, 10);
+
 const NOW = at(0);
 
 /** 环境/产品/架构族：与后端枚举一致（code 均为真值域，中文由前端呈现层映射） */
@@ -720,7 +734,9 @@ export function configDiffMock(leftNamespaceId, leftDataId, rightNamespaceId, ri
 export const MCP_OVERVIEW_MOCK = {
   enabled: true,
   transport: 'streamable-http',
-  endpoint: '/mcp',
+  // 刻意用 /infra-mcp 而不是 /mcp：quotehub 同时接入 esquerystudio starter 时就是这个路径，
+  // 演示站必须能证明页面读的是 endpoint 字段，而不是写死 /mcp。
+  endpoint: '/infra-mcp',
   protocolVersion: '2024-11-05',
   serverName: 'infrastructure-console',
   serverVersion: '2.0.100.RELEASE',
@@ -798,7 +814,82 @@ export const MCP_OVERVIEW_MOCK = {
       ],
     },
   ],
-  summary: { keys: 3, writeKeys: 1, tools: 5, permissions: [] },
+  // 资源面 / 模板面 / 提示词面（P3）。形状与 McpResourceRegistry / McpPromptRegistry 一致：
+  // 少了这三项，演示站上 02 工具目录的资源与提示词区块会只剩空态，
+  // 而那正是本轮新加的两块内容。
+  resources: [
+    {
+      uri: 'infra://connections',
+      name: 'infra-connections',
+      description: '连接目录：本 starter 发现到的全部基础设施连接（分页）。只读；秘钥永不出现在资源里。',
+      mimeType: 'application/json',
+      requiredPermission: 'infra:connection:view',
+    },
+    {
+      uri: 'infra://resources',
+      name: 'infra-resource-catalog',
+      description: '资源目录：库/表/Topic/索引等资源分组（BM25 检索分页）。只读。',
+      mimeType: 'application/json',
+      requiredPermission: 'infra:resource-locator:view',
+    },
+    {
+      uri: 'infra://platform-links',
+      name: 'infra-platform-links',
+      description: '平台链接：公司内部平台的跳转地址与账号（结构性防泄漏，不含任何秘钥字段）。只读。',
+      mimeType: 'application/json',
+      requiredPermission: 'infra:resource-locator:view',
+    },
+  ],
+  resourceTemplates: [
+    {
+      uriTemplate: 'infra://connections/{connectionId}',
+      name: 'infra-connection',
+      description: '单条连接详情（按 connectionId 精确取）。',
+      mimeType: 'application/json',
+      requiredPermission: 'infra:connection:view',
+      arguments: [{ name: 'connectionId', description: '连接 ID，形如 infra-<digest>', required: true }],
+    },
+    {
+      uriTemplate: 'infra://resources/{resourceKey}',
+      name: 'infra-resource',
+      description: '单个资源分组的详情（含所在位置与结构变体）。',
+      mimeType: 'application/json',
+      requiredPermission: 'infra:resource-locator:view',
+      arguments: [{ name: 'resourceKey', description: '资源键（resourceKey）', required: true }],
+    },
+  ],
+  prompts: [
+    {
+      name: 'infra_where_service_available',
+      description: '定位某个服务/资源在哪些环境可用：先用连接目录与资源目录交叉检索，再按环境汇总可用性。只读，不含生产写。',
+      arguments: [
+        { name: 'service', description: '服务名 / 资源名 / 关键词', required: true },
+        { name: 'productType', description: '产品类型枚举名（如 MYSQL / KAFKA），可缺省', required: false },
+      ],
+    },
+    {
+      name: 'infra_compare_config_environments',
+      description: '按 Data ID 对比两套环境的配置差异：用服务配置中心的 diff 动作，并明确区分「没配上对」与「两边一样」。只读。',
+      arguments: [
+        { name: 'dataId', description: '要对比的 Data ID', required: true },
+        { name: 'leftNamespaceId', description: '左侧（通常是基线环境）命名空间 ID', required: true },
+        { name: 'rightNamespaceId', description: '右侧（通常是变更环境）命名空间 ID', required: true },
+        { name: 'group', description: '分组名，可缺省表示不限', required: false },
+      ],
+    },
+    {
+      name: 'infra_production_change_risk',
+      description: '判断一次变更会不会碰生产：先用工具查目标环境与既有行，再给出结论。生产写在代码层硬禁。',
+      arguments: [
+        { name: 'tool', description: '拟调用的工具名（如 infra_platform_links）', required: true },
+        { name: 'action', description: '拟调用的动作（如 update / refresh）', required: true },
+        { name: 'target', description: '目标对象描述（连接名 / 资源键 / 链接 id 或环境）', required: true },
+      ],
+    },
+  ],
+  summary: {
+    keys: 3, writeKeys: 1, tools: 5, resources: 3, resourceTemplates: 2, prompts: 3, permissions: [],
+  },
 };
 
 /**
@@ -821,24 +912,24 @@ const MCP_KEY_MOCK = [
     dailyQuota: 5000,
     monthlyQuota: 100000,
     enabled: true,
-    createdAt: NOW_MS - 12 * DAY,
-    expiresAt: NOW_MS + 78 * DAY,
-    lastUsedAt: NOW_MS - 42 * MIN,
+    createdAt: minutesAgo(12 * DAY),
+    expiresAt: minutesAgo(-78 * DAY),
+    lastUsedAt: minutesAgo(42 * MIN),
     revokedAt: null,
     requestCount: 1843,
     errorCount: 27,
     toolCounts: { infra_connections: 1204, infra_resources: 512, infra_config_center: 127 },
     dailyCounts: {
-      [new Date(NOW_MS).toISOString().slice(0, 10)]: 128,
-      [new Date(NOW_MS - DAY).toISOString().slice(0, 10)]: 96,
-      [new Date(NOW_MS - 2 * DAY).toISOString().slice(0, 10)]: 143,
+      [utcDayKey(0)]: 128,
+      [utcDayKey(-DAY)]: 96,
+      [utcDayKey(-2 * DAY)]: 143,
     },
     auditLog: [
-      { action: 'create', actor: 'zhangsan', role: 'OPERATOR', at: NOW_MS - 12 * DAY },
+      { action: 'create', actor: 'zhangsan', role: 'OPERATOR', at: minutesAgo(12 * DAY) },
     ],
     recentCalls: [
       {
-        at: NOW_MS - 42 * MIN, method: 'tools/call', tool: 'infra_connections', ok: true, ms: 38,
+        at: minutesAgo(42 * MIN), method: 'tools/call', tool: 'infra_connections', ok: true, ms: 38,
         requestId: 'req-9f2c1a', ip: '10.20.31.7', remoteIp: '10.20.31.7', ua: 'cursor/0.47', http: 'POST /quotehub/mcp',
         transport: 'http', keyId: 'kb-readonly01', keyName: 'cursor-readonly', billable: true,
       },
@@ -863,31 +954,31 @@ const MCP_KEY_MOCK = [
     dailyQuota: 20000,
     monthlyQuota: 500000,
     enabled: true,
-    createdAt: NOW_MS - 5 * DAY,
+    createdAt: minutesAgo(5 * DAY),
     expiresAt: null,
-    lastUsedAt: NOW_MS - 3 * MIN,
+    lastUsedAt: minutesAgo(3 * MIN),
     revokedAt: null,
     requestCount: 4210,
     errorCount: 118,
     toolCounts: { infra_connections: 2900, infra_resources: 1180, infra_platform_links: 130 },
     dailyCounts: {
-      [new Date(NOW_MS).toISOString().slice(0, 10)]: 402,
-      [new Date(NOW_MS - DAY).toISOString().slice(0, 10)]: 511,
-      [new Date(NOW_MS - 3 * DAY).toISOString().slice(0, 10)]: 288,
-      [new Date(NOW_MS - 5 * DAY).toISOString().slice(0, 10)]: 176,
+      [utcDayKey(0)]: 402,
+      [utcDayKey(-DAY)]: 511,
+      [utcDayKey(-3 * DAY)]: 288,
+      [utcDayKey(-5 * DAY)]: 176,
     },
     auditLog: [
-      { action: 'rotate', actor: 'lisi', role: 'ADMIN', at: NOW_MS - 2 * DAY },
-      { action: 'create', actor: 'lisi', role: 'ADMIN', at: NOW_MS - 5 * DAY },
+      { action: 'rotate', actor: 'lisi', role: 'ADMIN', at: minutesAgo(2 * DAY) },
+      { action: 'create', actor: 'lisi', role: 'ADMIN', at: minutesAgo(5 * DAY) },
     ],
     recentCalls: [
       {
-        at: NOW_MS - 3 * MIN, method: 'tools/call', tool: 'infra_resources', ok: true, ms: 214,
+        at: minutesAgo(3 * MIN), method: 'tools/call', tool: 'infra_resources', ok: true, ms: 214,
         requestId: 'req-7d10bb', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27', http: 'POST /quotehub/mcp',
         transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot', billable: true,
       },
       {
-        at: NOW_MS - 21 * MIN, method: 'tools/call', tool: 'infra_connections', ok: false, ms: 1400,
+        at: minutesAgo(21 * MIN), method: 'tools/call', tool: 'infra_connections', ok: false, ms: 1400,
         requestId: 'req-4aa901', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27', http: 'POST /quotehub/mcp',
         transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot', billable: true,
       },
@@ -912,16 +1003,16 @@ const MCP_KEY_MOCK = [
     dailyQuota: 2000,
     monthlyQuota: 50000,
     enabled: false,
-    createdAt: NOW_MS - 40 * DAY,
-    expiresAt: NOW_MS - 8 * DAY,
-    lastUsedAt: NOW_MS - 9 * DAY,
-    revokedAt: NOW_MS - 8 * DAY,
+    createdAt: minutesAgo(40 * DAY),
+    expiresAt: minutesAgo(8 * DAY),
+    lastUsedAt: minutesAgo(9 * DAY),
+    revokedAt: minutesAgo(8 * DAY),
     requestCount: 311,
     errorCount: 4,
     toolCounts: { infra_connections: 311 },
     dailyCounts: {},
     auditLog: [
-      { action: 'revoke', actor: 'zhangsan', role: 'OPERATOR', at: NOW_MS - 8 * DAY },
+      { action: 'revoke', actor: 'zhangsan', role: 'OPERATOR', at: minutesAgo(8 * DAY) },
     ],
     recentCalls: [],
     lastTool: 'infra_connections',
@@ -962,25 +1053,25 @@ export const MCP_KEYS_MOCK = {
 export const MCP_CALLS_MOCK = {
   calls: [
     {
-      at: NOW_MS - 3 * MIN, method: 'tools/call', tool: 'infra_resources', ok: true, ms: 214,
+      at: minutesAgo(3 * MIN), method: 'tools/call', tool: 'infra_resources', ok: true, ms: 214,
       requestId: 'req-7d10bb', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27',
       http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot',
       owner: 'lisi', billable: true,
     },
     {
-      at: NOW_MS - 21 * MIN, method: 'tools/call', tool: 'infra_connections', ok: false, ms: 1400,
+      at: minutesAgo(21 * MIN), method: 'tools/call', tool: 'infra_connections', ok: false, ms: 1400,
       requestId: 'req-4aa901', ip: '10.20.31.90', remoteIp: '10.20.31.90', ua: 'python-httpx/0.27',
       http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-opswrite1', keyName: 'ops-bot',
       owner: 'lisi', billable: true,
     },
     {
-      at: NOW_MS - 42 * MIN, method: 'tools/call', tool: 'infra_connections', ok: true, ms: 38,
+      at: minutesAgo(42 * MIN), method: 'tools/call', tool: 'infra_connections', ok: true, ms: 38,
       requestId: 'req-9f2c1a', ip: '10.20.31.7', remoteIp: '10.20.31.7', ua: 'cursor/0.47',
       http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-readonly01', keyName: 'cursor-readonly',
       owner: 'zhangsan', billable: true,
     },
     {
-      at: NOW_MS - 90 * MIN, method: 'tools/list', tool: 'tools/list', ok: true, ms: 6,
+      at: minutesAgo(90 * MIN), method: 'tools/list', tool: 'tools/list', ok: true, ms: 6,
       requestId: 'req-1c33de', ip: '10.20.31.7', remoteIp: '10.20.31.7', ua: 'cursor/0.47',
       http: 'POST /quotehub/mcp', transport: 'http', keyId: 'kb-readonly01', keyName: 'cursor-readonly',
       owner: 'zhangsan', billable: false,

@@ -58,6 +58,12 @@ localStorage.setItem('quote-hub-admin-auth',
 | CSS 单一导入序、无重复选择器、行数预算、零硬编码色 | `tests/cssStructure.test.ts` |
 | 页面结构（左轨 / 页头 / 读数带 / 目录行 / 抽屉身份块 / 权限四态） | `tests/*PageContract.test.ts` |
 | 真实几何（读数带高度、行高、读数行数、无横滚） | `npm run design-review` → `.design-review/manifest.json` |
+| 演示数据的时间口径（`MIN/HOUR/DAY` 是**分钟**；禁止 `NOW_MS ± N * DAY` 毫秒算术；近 7 天日键必须真的分布在多天） | `tests/appCrossCuttingContracts.test.ts` |
+
+**演示数据的时间纪律**（2026-11-18 实际缺陷）：MCP 那批 mock 曾把分钟常量当毫秒减，
+于是「12 天前」等于 17 秒前、`dailyCounts` 的七个日键塌成同一天互相覆盖——
+演示站「近 7 天用量」只剩一根柱、审计四条调用时间完全相同，而**没有任何测试变红**。
+时间戳一律走 `at(offsetMinutes)` / `minutesAgo(offsetMinutes)` / `utcDayKey(offsetMinutes)`。
 
 **纪律**：设计类改动必须同时更新「设计稿 §对应小节 + 守卫断言 + 一张取证截图」——
 三者缺一，下一个人就只剩「感觉不对」可依据。

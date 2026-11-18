@@ -1379,6 +1379,57 @@ test('mock 必须提供 at() 助手（相对时间的唯一入口）', () => {
   );
 });
 
+/**
+ * **时间偏移的单位必须是分钟，不许直接对 `NOW_MS` 做毫秒算术**（2026-11-18 实际缺陷）。
+ *
+ * <p>`MIN / HOUR / DAY` 的单位是分钟（配合 `at(offsetMinutes)`）。MCP 那批 mock 曾写成
+ * `NOW_MS - 12 * DAY`，把它当毫秒：于是「12 天前」变成 17 秒前，`dailyCounts` 的
+ * 七个日键塌成同一天并互相覆盖——演示站「近 7 天用量」只剩一根柱、审计里四条调用
+ * 时间完全相同。全程没有任何测试变红，只有人看截图才发现。
+ *
+ * <p>判据：源码里除 helpers 自身，不允许出现 `NOW_MS -` / `NOW_MS +` 的算术；
+ * 时间戳一律走 `at()` 或 `minutesAgo()`。
+ */
+test('时间偏移必须是分钟口径（禁止对 NOW_MS 直接做毫秒算术）', () => {
+  const code = MOCK.split('\n')
+    .filter((line) => {
+      const t = line.trimStart();
+      return !t.startsWith('//') && !t.startsWith('*') && !t.startsWith('/*');
+    })
+    .join('\n');
+  const offenders = code.split('\n')
+    .filter((line) => /NOW_MS\s*[-+]/.test(line))
+    // helpers 自己的定义与内部 Date 构造是唯一合法处
+    .filter((line) => !/const (at|minutesAgo|utcDayKey) =/.test(line))
+    .filter((line) => !/new Date\(NOW_MS/.test(line));
+  assert.deepEqual(
+    offenders.map((line) => line.trim()).slice(0, 5),
+    [],
+    '这里把分钟当毫秒用了：`NOW_MS ± N * DAY` 会把「N 天前」算成「N 倍分钟数毫秒前」。'
+      + '请改用 at(offsetMinutes) / minutesAgo(offsetMinutes) / utcDayKey(offsetMinutes)。',
+  );
+  assert.match(MOCK, /const minutesAgo = \(offsetMinutes\) =>/, '缺少 minutesAgo() 助手');
+  assert.match(MOCK, /const utcDayKey = \(offsetMinutes\) =>/, '缺少 utcDayKey() 助手');
+});
+
+test('MCP 演示数据的近 7 天日键必须真的分布在多天（否则用量柱只剩一根）', async () => {
+  const mod = await import('../scripts/design-mock-data.mjs');
+  const keys = mod.MCP_KEYS_MOCK?.keys ?? [];
+  const days = new Set();
+  for (const key of keys) {
+    for (const day of Object.keys(key.dailyCounts ?? {})) {
+      days.add(day);
+    }
+  }
+  assert.ok(
+    days.size >= 3,
+    `近 7 天日键只有 ${days.size} 个不同日期（${[...days].join(', ')}）——`
+      + '演示站的用量柱图会退化成一根柱，读起来像「只有今天有人在用」',
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  assert.ok(days.has(today), '今天的日键必须存在，否则「今日请求」与柱图对不上');
+});
+
 test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮全禁用）', async () => {
   const mod = await import('../scripts/design-mock-data.mjs');
   const exp = mod.CONNECTION_MOCK?.cacheExpiresAt;

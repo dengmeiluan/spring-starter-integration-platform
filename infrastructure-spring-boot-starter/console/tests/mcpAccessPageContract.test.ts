@@ -42,6 +42,27 @@ test('客户端配置使用 overview 的真实 endpoint，而不是写死 /mcp',
   assert.doesNotMatch(page, /\/mcp\/sse|\$\{endpointUrl\}\/sse|HTTP \/ SSE/, '页面宣传了未实现的 SSE 端点');
 });
 
+test('资源面与提示词面在面板上可见（P3 已交付，不许再写“补齐后才有值”）', () => {
+  // 2026-11-18：P3 把 resources/prompts 注册表落地了，但管理端 overview 一度没暴露，
+  // 页面只好显示「—」并在备注里写「P3 协议面补齐后自动有值」——已经交付的能力
+  // 在运维眼里等于不存在。这条守卫钉两件事：类型面有真字段、页面不再说那句过期的话。
+  assert.match(api, /resources\?: McpResourceRow\[\]/, 'api 的 overview 缺 resources 类型');
+  assert.match(api, /resourceTemplates\?: McpResourceTemplateRow\[\]/, 'api 的 overview 缺 resourceTemplates 类型');
+  assert.match(api, /prompts\?: McpPromptRow\[\]/, 'api 的 overview 缺 prompts 类型');
+  assert.doesNotMatch(page, /P3 协议面补齐后自动有值/, '页面仍写着「P3 补齐后才有值」——P3 已交付');
+  assert.doesNotMatch(page, /P2 之前只有预览/, '页面仍写着「P2 之前只有预览」——P2 已交付独立审计');
+  // 工具目录必须能看见资源与提示词（docs/MCP.md §8.1 的 IA）
+  assert.match(page, /aria-label="资源与提示词"/, '工具目录缺资源/提示词区块');
+  assert.match(page, /prompts\.length/, '工具目录没有渲染提示词数量');
+});
+
+test('留档读数在加载前不冒充「0 条」', () => {
+  // 把「还没读」画成 `0 条` 会让运维以为客户端一次都没连上过；callsLoaded 就是这个区分位。
+  assert.match(page, /const \[callsLoaded, setCallsLoaded\] = useState\(false\)/, '缺少 callsLoaded 显式位');
+  assert.match(page, /callsLoaded \? `\$\{calls\.length\} 条` : '读取中…'/, '信号链留档节点没有区分「未加载」与「0 条」');
+  assert.match(page, /void loadCalls\(\);/, '页面挂载时没有预取留档（信号链会长期停在读取中）');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

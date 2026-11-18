@@ -66,6 +66,12 @@ public final class McpAdminOverview {
         overview.put("productionWrite", PRODUCTION_WRITE_STANCE);
         overview.put("keys", keys(properties));
         overview.put("tools", tools(registry, properties));
+        // P3 的资源面/提示词面必须进管理端 overview：面板的「资源/提示词」读数与工具目录
+        // 都读这里。不暴露只有一个后果——页面永远显示「—」，于是已经交付的能力
+        // 在运维眼里不存在（这条曾经真发生过：页面还写着「P3 补齐后自动有值」）。
+        overview.put("resources", McpResourceRegistry.list());
+        overview.put("resourceTemplates", McpResourceRegistry.templates());
+        overview.put("prompts", McpPromptRegistry.list());
         overview.put("summary", summary(properties, registry));
         return overview;
     }
@@ -120,7 +126,7 @@ public final class McpAdminOverview {
         return rows;
     }
 
-    /** 读数带三格：key 数 / 其中可写 / 工具数（与页面读数带一一对应）。 */
+    /** 读数带三格：key 数 / 其中可写 / 工具数（与页面读数带一一对应），另带资源/模板/提示词计数。 */
     private static Map<String, Object> summary(McpProperties properties, McpToolRegistry registry) {
         int keyCount = 0;
         int writeKeys = 0;
@@ -142,6 +148,10 @@ public final class McpAdminOverview {
         summary.put("keys", keyCount);
         summary.put("writeKeys", writeKeys);
         summary.put("tools", toolCount);
+        // 资源/模板/提示词计数与列表同源（同一 static 注册表），不另设可漂移的数字
+        summary.put("resources", McpResourceRegistry.list().size());
+        summary.put("resourceTemplates", McpResourceRegistry.templates().size());
+        summary.put("prompts", McpPromptRegistry.list().size());
         summary.put("permissions", Collections.unmodifiableSet(permissionUnion));
         return summary;
     }

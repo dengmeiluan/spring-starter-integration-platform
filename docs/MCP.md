@@ -346,3 +346,4 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 | `Accept: text/event-stream` | 仍返回 JSON | 无状态端点没有事件可推；切 SSE 会让客户端挂着等（参考实现有 http+sse 兼容面，本仓未做） |
 | 提示词 | 3 条，全部含「生产写被硬禁」措辞 | 模型先读提示词再决定调用；让它一开始就知道边界，比撞 403 再解释便宜 |
 | `resources/read` 计费 | 与 `tools/call` 同为计费口径 | 参考实现 §C.4 明确：`tools/call` + `resources/read` 计费，列表不计 |
+| 管理端 overview 暴露资源/提示词 | `GET /api/infrastructure/mcp/overview` 的 `resources` / `resourceTemplates` / `prompts` 与 `GET /mcp` 服务卡同形，`summary` 的计数与列表同源 | 面板的「资源/提示词」读数与 02 工具目录都读这里。曾经 P3 已交付但 overview 没暴露，页面只好显示「—」并写着「P3 补齐后自动有值」——**已交付的能力在运维眼里等于不存在**；这条不是风格问题，是可见性缺陷 |

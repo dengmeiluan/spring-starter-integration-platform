@@ -491,6 +491,42 @@ public final class McpToolingTests {
         }
 
         @Test
+        void overviewExposesResourcesTemplatesAndPrompts() {
+            Map<String, Object> overview = McpAdminOverview.of(properties(true), new McpToolRegistry());
+
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> resources = (List<Map<String, Object>>) overview.get("resources");
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> templates = (List<Map<String, Object>>) overview.get("resourceTemplates");
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> prompts = (List<Map<String, Object>>) overview.get("prompts");
+
+            assertNotNull(resources, "overview 缺 resources——面板只能显示「—」，与 P3 已交付的资源面不符");
+            assertNotNull(templates, "overview 缺 resourceTemplates");
+            assertNotNull(prompts, "overview 缺 prompts");
+            assertEquals(McpResourceRegistry.list().size(), resources.size());
+            assertEquals(McpResourceRegistry.templates().size(), templates.size());
+            assertEquals(McpPromptRegistry.list().size(), prompts.size());
+
+            // 计数与列表同源：另起一个数字就会和列表漂移
+            @SuppressWarnings("unchecked")
+            Map<String, Object> summary = (Map<String, Object>) overview.get("summary");
+            assertEquals(resources.size(), summary.get("resources"));
+            assertEquals(templates.size(), summary.get("resourceTemplates"));
+            assertEquals(prompts.size(), summary.get("prompts"));
+        }
+
+        @Test
+        void resourcesAndPromptsDoNotLeakSecrets() {
+            Map<String, Object> overview = McpAdminOverview.of(properties(true), new McpToolRegistry());
+            String rendered = String.valueOf(overview).toLowerCase();
+            for (String forbidden : Arrays.asList("password", "secret", "token=", "keyhash")) {
+                assertFalse(rendered.contains(forbidden),
+                        "overview 的资源/提示词面泄漏了敏感字段：" + forbidden);
+            }
+        }
+
+        @Test
         void configuredEndpointPathIsReportedVerbatim() {
             McpProperties properties = properties(true);
             properties.setPath("/infra-mcp");
