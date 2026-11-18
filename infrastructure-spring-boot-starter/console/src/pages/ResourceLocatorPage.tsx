@@ -908,9 +908,11 @@ export default function ResourceLocatorPage() {
     }
   }, [detail, messageApi]);
 
-  const selectedEnvironments = query.environments || [];
-  const selectedProducts = query.productTypes || [];
-  const selectedTypes = query.resourceTypes || [];
+  // 2026-11-18：`query.x || []` 每次渲染都新建空数组——进 useCallback 依赖后每次都被判定为
+  // 「变了」，下游回调与 effect 连锁重建。改为 useMemo 按字段稳定引用。
+  const selectedEnvironments = useMemo(() => query.environments ?? [], [query.environments]);
+  const selectedProducts = useMemo(() => query.productTypes ?? [], [query.productTypes]);
+  const selectedTypes = useMemo(() => query.resourceTypes ?? [], [query.resourceTypes]);
 
   // listError / refreshAffordance 声明在此（而非各自的旧位置）：抽屉详情装配
   // （detailTabs，~1146 行）在工具栏装配段之前求值，其中「刷新来源（全局）」按钮
