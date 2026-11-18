@@ -581,3 +581,38 @@ focus(行0) → TR idx 0 → (End) → TR idx 14（末行，正确）→ 下一�
 若立刻就不是，说明 antd 6 的 `tr` 在跳跃场景下不可靠地可聚焦，属另一类修法。
 
 **投入产出判断**：键盘用户占比小，↑↓ 已可用，此缺陷暂列“已知限制”，不再反复试探。
+
+### 10.7 生产慢查询的真实分布（2026-11-18 日志取证，纠正过一次误判）
+
+**方法**：`quotehub-ops/log_scan.py` + `log_scan2.py`（走 `.env` 发布凭据 SSH 到服务器，
+只读 grep；服务器上**没有 psql**，库是 RDS，所以先看日志再决定要不要碰库）。
+
+**实测**（当日日志）：
+
+| 指标 | 数值 |
+|---|---|
+| `statement timeout` 次数 | 今日 **2,159** 次（11-14 至 11-17 分别 1271 / 961 / 565 / 542） |
+| 其中带 SQL 上下文的报错 | 640 条 |
+| 应用侧 `statement_timeout` 配置 | **未配置**，用 RDS 参数组默认值 |
+
+**按 SQL 归类（前 7）**：
+
+```
+254  INSERT INTO infra_resource_structure_snapshot …
+133  INSERT INTO infra_connection_resource_count …
+106  select parent_path, resource_name, structure_fingerprint from infra_resource_catalog …
+ 52  update infra_resource_catalog set active = false …
+ 52  select count(*) from infra_resource_catalog where catalog_origin = ? and active …
+ 22  INSERT INTO infra_resource_logical_group …
+ 21  select id, catalog_origin, resource_key, source_key, … from infra_resource_catalog …
+```
+
+**结论（同时也是对我先前判断的纠正）**：超时**几乎全部发生在扫描/投影维护的写路径**，
+不是读路径。所以「资源中心列表时快时慢」不是孤立的缓存问题，而是**扫描长期跑不完**
+导致投影表不新鲜、缓冲池也温不起来。
+
+**因此**：
+- 客户端重试（2026-11-18 已上线）只是让用户少撞一次错误，不是根治；
+- 加索引方向也要重新评估——瓶颈在写入批次与并发，不在读侧索引；
+- 下一步应查清扫描写路径的单条语句为何在 RDS 默认阈值下超时：
+  快照写入是否单事务过大、与快照保留任务是否有行锁竞争、批量大小（当前 `UPSERT_BATCH=500`）是否合适。
