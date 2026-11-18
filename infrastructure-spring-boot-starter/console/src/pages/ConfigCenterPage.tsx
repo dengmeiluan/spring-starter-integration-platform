@@ -508,7 +508,7 @@ export default function ConfigCenterPage() {
    * 顶部给一排 chips（全部 + 每个命名空间及其分组数），点一下只看那一个——数据全部来自服务端索引，
    * 不需要新接口（服务端索引没有 publicGroup，所以不能做"仅非 public"这类过滤，别硬凑）。
    */
-  const [xnsNamespaceFilter, setXnsNamespaceFilter] = useState<string | null>(null);
+  const [xnsNamespaceFilter, setXnsNamespaceFilter] = useState<string[]>([]);
   const xnsNamespaceStats = useMemo(() => {
     const counters = new Map<string, number>();
     for (const row of xnsBaseMatches) {
@@ -520,8 +520,8 @@ export default function ConfigCenterPage() {
   }, [xnsBaseMatches]);
   const xnsGroups = useMemo(
     () => groupRowsByNamespace(
-      xnsNamespaceFilter
-        ? xnsBaseMatches.filter((row) => row.namespaceId === xnsNamespaceFilter)
+      xnsNamespaceFilter.length
+        ? xnsBaseMatches.filter((row) => xnsNamespaceFilter.includes(row.namespaceId))
         : xnsBaseMatches,
     ),
     [xnsBaseMatches, xnsNamespaceFilter],
@@ -546,7 +546,7 @@ export default function ConfigCenterPage() {
   useEffect(() => {
     // 关键字变了就回到"每组 30 行"的初始视图，避免残留旧的展开量让人以为筛漏了
     setXnsReveal({});
-    setXnsNamespaceFilter(null);
+    setXnsNamespaceFilter([]);
   }, [groupFilter, xnsMode]);
 
   /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
@@ -849,7 +849,7 @@ export default function ConfigCenterPage() {
                 ? '正在读取服务端分组索引…'
                 : xnsFailed
                   ? '索引读取失败：请关闭后重试（需要 infra:config:view 权限）'
-                  : `命中 ${xnsGroups.reduce((sum, g) => sum + g.rows.length, 0)} 个分组${xnsNamespaceFilter ? `（已筛选命名空间 ${xnsNamespaceFilter}）` : ''}，分布在 ${xnsGroups.length} 个命名空间（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
+                  : `命中 ${xnsGroups.reduce((sum, g) => sum + g.rows.length, 0)} 个分组${xnsNamespaceFilter.length ? `（已筛选命名空间 ${xnsNamespaceFilter.join(' + ')}）` : ''}，分布在 ${xnsGroups.length} 个命名空间（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
             </Typography.Text>
             {/* 2026-11-18：命名空间快捷筛选 chips（全部 + 每个命名空间的分组数），点击即只看该命名空间 */}
             {xnsNamespaceStats.length > 1 ? (
@@ -857,15 +857,15 @@ export default function ConfigCenterPage() {
                 <button
                   type="button"
                   className="config-center-xns-filter"
-                  aria-pressed={xnsNamespaceFilter === null}
-                  onClick={() => setXnsNamespaceFilter(null)}
+                  aria-pressed={xnsNamespaceFilter.length === 0}
+                  onClick={() => setXnsNamespaceFilter([])}
                   style={{
                     padding: '2px 10px',
                     borderRadius: 999,
                     border: '1px solid transparent',
                     cursor: 'pointer',
-                    fontWeight: xnsNamespaceFilter === null ? 600 : 400,
-                    background: xnsNamespaceFilter === null ? 'rgba(11,107,95,0.12)' : 'transparent',
+                    fontWeight: xnsNamespaceFilter.length === 0 ? 600 : 400,
+                    background: xnsNamespaceFilter.length === 0 ? 'rgba(11,107,95,0.12)' : 'transparent',
                   }}
                 >
                   全部 {xnsBaseMatches.length}
@@ -875,17 +875,20 @@ export default function ConfigCenterPage() {
                     key={stat.namespaceId}
                     type="button"
                     className="config-center-xns-filter"
-                    aria-pressed={xnsNamespaceFilter === stat.namespaceId}
-                    onClick={() => setXnsNamespaceFilter(
-                      xnsNamespaceFilter === stat.namespaceId ? null : stat.namespaceId,
-                    )}
+                    aria-pressed={xnsNamespaceFilter.includes(stat.namespaceId)}
+                    onClick={() => setXnsNamespaceFilter((prev) => (
+                      prev.includes(stat.namespaceId)
+                        ? prev.filter((id) => id !== stat.namespaceId)
+                        : prev.concat(stat.namespaceId)
+                    ))}
+                    title={`点击${xnsNamespaceFilter.includes(stat.namespaceId) ? '取消' : '加入'}筛选（可多选）`}
                     style={{
                       padding: '2px 10px',
                       borderRadius: 999,
                       border: '1px solid transparent',
                       cursor: 'pointer',
-                      fontWeight: xnsNamespaceFilter === stat.namespaceId ? 600 : 400,
-                      background: xnsNamespaceFilter === stat.namespaceId ? 'rgba(11,107,95,0.12)' : 'transparent',
+                      fontWeight: xnsNamespaceFilter.includes(stat.namespaceId) ? 600 : 400,
+                      background: xnsNamespaceFilter.includes(stat.namespaceId) ? 'rgba(11,107,95,0.12)' : 'transparent',
                     }}
                   >
                     {stat.namespaceId} {stat.count}
