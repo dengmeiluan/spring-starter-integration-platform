@@ -20,7 +20,7 @@
 2. **库 jar 必须关掉 repackage**（`<skip>true</skip>`）。
    一旦被 repackage，类会被塞进 `BOOT-INF/classes/`，宿主引入后**一个类都找不到**。
    CI 的 `jar-contract` 作业会拦住这种提交。
-3. **前端结构债：三类问题、五条纪律**（CONTRIBUTING §8）。
+3. **前端结构债：三类问题、七条纪律**（CONTRIBUTING §8）。
    那里写着本仓最贵的一类 bug 是怎么产生的，以及为什么「绿的守卫不算证据」。
 
 ### 加一个新来源

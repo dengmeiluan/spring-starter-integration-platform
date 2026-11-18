@@ -228,7 +228,7 @@ npm run preflight:ci:fast     # 跳过 backend，只查 console/mcp/jar/产物�
 特别值得先读的三条：
 1. **仓根没有 Maven pom 是有意的**，请 `cd <starter>` 再跑，不要建聚合 pom；
 2. **库 jar 必须关掉 repackage**，否则宿主引入后一个类都找不到；
-3. **[CONTRIBUTING §8「前端结构债：三类问题、五条纪律」](CONTRIBUTING.md#8-前端结构债三类问题五条纪律)** ——
+3. **[CONTRIBUTING §8「前端结构债：三类问题、七条纪律」](CONTRIBUTING.md#8-前端结构债三类问题七条纪律)** ——
    本仓最贵的一类 bug 怎么产生的，以及为什么「绿的守卫不算证据」。
 
 ## 📄 License
