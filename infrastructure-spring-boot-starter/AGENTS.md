@@ -146,7 +146,7 @@ public class HostInfrastructureCache implements InfrastructureCache {
 }
 ```
 
-## 自检与验证（写完必做，4 步）
+## 自检与验证（写完必做，5 步）
 
 1. **starter 构建绿**：`cd infrastructure-spring-boot-starter; mvn -o clean test`
    （改了 starter 代码时）；console 契约测试 `cd console; npm test`
@@ -168,6 +168,11 @@ public class HostInfrastructureCache implements InfrastructureCache {
    `GET {ctx}/infrastructure-console/index.html`（200）、WS 握手
    `{ctx}/ws/infrastructure?token=<有效token>`（101 而非 403）。
    token 获取：从宿主门户 localStorage 复制（key 与格式见前置侦察 #7）。
+5. **声称"验证通过"之前，先读 [docs/VERIFICATION-GAPS.md](../docs/VERIFICATION-GAPS.md)**。
+   那个文件列着**本仓没有验证过**的东西（需要真实凭据的整链交互、headless 探不到的
+   浮层位置、只能人工看的观感……）。守卫再多也不等于都验过；把没验的当成验过的去汇报，
+   比不汇报更糟。改到清单里涉及的区域时，**先说清你在验哪一半**——例如
+   「按钮触发了下载、内容是合法 JSON，只是没看到文件落盘」，而不是一句"下载验过了"。
 
 向用户汇报：构建结果、jar 核对结论、宿主启动日志关键行、三端点冒烟状态。
 
