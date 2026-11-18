@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, Skeleton, Space, Typography } from 'antd';
+import { Alert, Button, Input, Skeleton, Space, Typography, Modal } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
@@ -531,7 +531,53 @@ export default function ConfigCenterPage() {
   );
   /** 折叠的命名空间集合（默认全展开）。 */
   const [collapsedNamespaces, setCollapsedNamespaces] = useState<string[]>([]);
-  const toggleNamespace = useCallback((namespaceId: string) => {
+  /*
+   * 2026-11-19：Ctrl/⌘+K 快速跳转到分组。连接中心与资源中心都有命令面板，配置中心没有——
+   * 而这里恰恰最容易"在 741 个分组里找不到"。这里用轻量实现：打开时拉一次服务端 group 索引
+   * （已有 60s TTL 缓存），本地过滤，回车直达该命名空间+分组。
+   */
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
+  const [paletteRows, setPaletteRows] = useState<ConfigGroupRef[]>([]);
+  const [paletteLoading, setPaletteLoading] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {
+        event.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+  useEffect(() => {
+    if (!paletteOpen || paletteRows.length > 0) {
+      return;
+    }
+    let cancelled = false;
+    setPaletteLoading(true);
+    listConfigGroups()
+      .then((rows) => { if (!cancelled) setPaletteRows(rows); })
+      .catch(() => { if (!cancelled) setPaletteRows([]); })
+      .finally(() => { if (!cancelled) setPaletteLoading(false); });
+    return () => { cancelled = true; };
+  }, [paletteOpen, paletteRows.length]);
+  const paletteMatches = useMemo(() => {
+    const needle = paletteQuery.trim().toLowerCase();
+    const rows = needle
+      ? paletteRows.filter((row) => (
+        row.group.toLowerCase().includes(needle) || row.namespaceId.toLowerCase().includes(needle)
+      ))
+      : paletteRows;
+    return rows.slice(0, 20);
+  }, [paletteRows, paletteQuery]);
+  const jumpToGroup = useCallback((row: ConfigGroupRef) => {
+    setActiveNamespaceId(row.namespaceId);
+    setActiveGroup(row.group);
+    setKeyword('');
+    setPaletteOpen(false);
+    setPaletteQuery('');
+  }, []);  const toggleNamespace = useCallback((namespaceId: string) => {
     setCollapsedNamespaces((prev) => (
       prev.includes(namespaceId) ? prev.filter((id) => id !== namespaceId) : prev.concat(namespaceId)
     ));
@@ -1047,6 +1093,44 @@ const openConfig = useCallback((entry: ConfigEntry) => {
             })}
           </section>
         ) : null}
+
+        {/* 2026-11-19：Ctrl/⌘+K 快速跳转（轻量版命令面板）——741 个分组里靠滚动找太慢 */}
+        <Modal
+          open={paletteOpen}
+          onCancel={() => setPaletteOpen(false)}
+          footer={null}
+          title="跳转到分组（Ctrl/⌘+K）"
+          width={520}
+          destroyOnHidden
+        >
+          <Input
+            autoFocus
+            allowClear
+            placeholder="输入分组名或命名空间，回车打开第一个结果"
+            value={paletteQuery}
+            onChange={(event) => setPaletteQuery(event.target.value)}
+            onPressEnter={() => { if (paletteMatches[0]) { jumpToGroup(paletteMatches[0]); } }}
+          />
+          <div style={{ marginTop: 8, maxHeight: 320, overflowY: 'auto' }}>
+            {paletteLoading ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : null}
+            {!paletteLoading && paletteMatches.length === 0 ? (
+              <Typography.Text type="secondary">没有匹配的分组</Typography.Text>
+            ) : null}
+            {!paletteLoading && paletteMatches.map((row) => (
+              <button
+                key={`${row.namespaceId}/${row.group}`}
+                type="button"
+                className="config-center-row"
+                onClick={() => jumpToGroup(row)}
+              >
+                <span className="config-center-row-dataid" title={row.group}>{row.group}</span>
+                <span className="config-center-row-group" title={row.namespaceId}>
+                  {row.namespaceId} · {row.configCount} 条
+                </span>
+              </button>
+            ))}
+          </div>
+        </Modal>
 
         <section className="config-center-list" hidden={xnsMode} data-roving-selector="button.config-center-row" onKeyDown={handleRovingKeyDown}>
           {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
