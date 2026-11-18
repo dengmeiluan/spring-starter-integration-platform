@@ -48,6 +48,7 @@ import {
   MCP_OVERVIEW_MOCK,
   MCP_KEYS_MOCK,
   MCP_CALLS_MOCK,
+  scaleCalls,
 } from './design-mock-data.mjs';
 
 const ROOT = toPath(new URL('../../src/main/resources/static/infrastructure-console/', import.meta.url));
@@ -78,7 +79,13 @@ function api(path, search) {
       return { ...MCP_KEYS_MOCK, keys: [] };
     }
   }
-  if (path.endsWith('/infrastructure/mcp/keys/calls')) return MCP_CALLS_MOCK;
+  if (path.endsWith('/infrastructure/mcp/keys/calls')) {
+    // FLAT_PREVIEW_CALLS=2000：按真实上限扩量，用来量渲染耗时与筛选正确性
+    // （演示数据只有 4 条，2000 条这条路径从来没有被走过）。
+    return process.env.FLAT_PREVIEW_CALLS
+      ? scaleCalls(MCP_CALLS_MOCK, Number(process.env.FLAT_PREVIEW_CALLS))
+      : MCP_CALLS_MOCK;
+  }
   if (path.endsWith('/infrastructure/mcp/keys')) return MCP_KEYS_MOCK;
   // 服务配置中心：命名空间 / 列表 / 原文（与连接中心是两个入口，前缀不同）
   if (path.endsWith('/infrastructure/config-center/namespaces')) return CONFIG_NAMESPACES_MOCK;

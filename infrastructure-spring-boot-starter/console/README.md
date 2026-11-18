@@ -30,6 +30,11 @@ FLAT_PREVIEW_FAIL=1 npm run preview
 # 首次使用态预览：MCP 台账与留档返回空——空态必须给出下一步动作，由此可评审
 FLAT_PREVIEW_EMPTY_MCP=1 npm run preview
 
+# 大留档量预览：把留档扩到 2000 条（后端单次上限），用来量渲染规模与筛选表现
+#   实测（2026-11-18）：不分页时 2000 行 = 34,277 DOM 节点 / stage 高 82,891px / 首屏 812ms；
+#   分页后 50 行 = 1,134 节点 / 2,432px / 101ms
+FLAT_PREVIEW_CALLS=2000 npm run preview
+
 # 设计评审取证：四面 × 1440/1024/390 × 亮/暗 = 24 张图 + 几何断言 manifest
 #   需要一台带 --remote-debugging-port=9333 的 Chrome；产物进 .design-review/（不入库）
 #   任一张出现横向溢出即退出码 1，可直接进 CI

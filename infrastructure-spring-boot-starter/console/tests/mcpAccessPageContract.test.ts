@@ -317,6 +317,20 @@ test('客户端接入：片段必须排在元数据之前，且完整面不再�
   assert.match(page, /overview\?\.summary\.prompts \?\? 0/, '完整面没有如实报 prompts 数');
 });
 
+test('审计表必须分页——2000 条一次铺开会到 3.4 万 DOM 节点', () => {
+  // 实测（2026-11-18，FLAT_PREVIEW_CALLS=2000）：一次渲染 2000 行 →
+  // 34,277 个 DOM 节点、stage 滚动高度 82,891px、首屏 812ms。
+  // 用户要滚 8 万像素才能看到旧记录，滚动本身也掉帧。
+  // 判据：渲染按页切片（筛选仍全量），且筛选变化回到第一页。
+  assert.match(page, /const CALL_PAGE_SIZE = 50;/, '没有分页常量');
+  assert.match(page, /const pageCalls = filteredCalls\.slice\(/, '表格没有按页切片');
+  assert.match(page, /\{pageCalls\.map\(/, '表格仍在渲染未切片的集合');
+  assert.match(page, /共 \{filteredCalls\.length\} 条 · 第 \{safeCallPage \+ 1\}\/\{callPageCount\} 页/, '分页条没有说清共多少条、第几页');
+  assert.match(page, /setCallPage\(0\)/, '筛选变化没有回到第一页（会停在越界页，看到空表）');
+  // KPI 读的仍是全量命中数：分页不该改变「命中多少”这个读数
+  assert.match(page, /\{filteredCalls\.length\}\s*<\/span>\s*<span className="mcp-kpi-label">/, 'KPI 没有读全量命中数');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

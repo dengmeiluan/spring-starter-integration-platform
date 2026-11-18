@@ -1081,3 +1081,31 @@ export const MCP_CALLS_MOCK = {
   retentionDays: 30,
   source: 'key-recent-calls',
 };
+
+/**
+ * 把留档 mock 扩到 n 条（同一批样本循环 + 改写时间与 requestId）。
+ *
+ * <p>为什么需要：真实后端一次最多返回 2000 条留档，而演示数据只有 4 条——
+ * 「2000 条时页面还转得动吗、筛选还准吗」从来没被测过。用 `FLAT_PREVIEW_CALLS=2000`
+ * 打开这一档可以直接量渲染耗时与 DOM 规模。
+ *
+ * <p>时间按每轮 7 分钟往回铺，保证「近 1 小时 / 近 24 小时」这类时间窗筛选
+ * 在扩量后仍然有真实的分布，而不是所有行挤在同一秒。
+ */
+export function scaleCalls(base, n) {
+  const total = Number(n);
+  if (!Number.isFinite(total) || total <= base.calls.length) {
+    return base;
+  }
+  const calls = Array.from({ length: total }, (_, i) => {
+    const src = base.calls[i % base.calls.length];
+    const round = Math.floor(i / base.calls.length);
+    return {
+      ...src,
+      // MIN 是「分钟数」，换算成毫秒要乘 60_000（2026-11-18 修过同类单位错）
+      at: src.at - round * 7 * 60_000,
+      requestId: `req-${(0x100000 + i).toString(16)}`,
+    };
+  });
+  return { ...base, calls, count: total };
+}

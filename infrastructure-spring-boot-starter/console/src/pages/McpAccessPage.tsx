@@ -2343,6 +2343,25 @@ export default function McpAccessPage() {
 
   const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all';
 
+  /**
+   * 客户端分页（2026-11-18 实测驱动）。
+   *
+   * <p>后端一次最多返回 2000 条留档。实测把 2000 条一次性铺进表格：
+   * **34,277 个 DOM 节点、stage 滚动高度 82,891px**、点击「调用审计」后首屏 812ms——
+   * 用户要滚 8 万像素才能看到旧记录，滚动本身也会掉帧。
+   *
+   * <p>所以：**筛选仍在前端全量做**（KPI 读的是命中数，语义不变），
+   * 只有渲染分页。50 条/页在 606px 宿主高度下正好约 4 屏，翻页成本可接受。
+   */
+  const CALL_PAGE_SIZE = 50;
+  const [callPage, setCallPage] = useState(0);
+  const callPageCount = Math.max(1, Math.ceil(filteredCalls.length / CALL_PAGE_SIZE));
+  const safeCallPage = Math.min(callPage, callPageCount - 1);
+  const pageCalls = filteredCalls.slice(
+    safeCallPage * CALL_PAGE_SIZE,
+    safeCallPage * CALL_PAGE_SIZE + CALL_PAGE_SIZE,
+  );
+
   const renderAudit = () => {
     const failed = filteredCalls.filter((call) => !call.ok).length;
     const successRate = filteredCalls.length ? Math.round(((filteredCalls.length - failed) / filteredCalls.length) * 100) : null;
@@ -2386,7 +2405,7 @@ export default function McpAccessPage() {
             size="small"
             placeholder="按工具 / 方法 / IP / requestId 过滤"
             value={callKeyword}
-            onChange={(event) => setCallKeyword(event.target.value)}
+            onChange={(event) => { setCallKeyword(event.target.value); setCallPage(0); }}
           />
           <Select
             size="small"
@@ -2400,7 +2419,7 @@ export default function McpAccessPage() {
           <Select<'all' | '1h' | '24h' | '7d'>
             size="small"
             value={callWindow}
-            onChange={(value) => setCallWindow(value)}
+            onChange={(value) => { setCallWindow(value); setCallPage(0); }}
             options={[
               { value: 'all', label: '全部时间' },
               { value: '1h', label: '近 1 小时' },
@@ -2411,7 +2430,7 @@ export default function McpAccessPage() {
           <Select<'all' | 'ok' | 'fail'>
             size="small"
             value={callStatus}
-            onChange={(value) => setCallStatus(value)}
+            onChange={(value) => { setCallStatus(value); setCallPage(0); }}
             options={[
               { value: 'all', label: '全部状态' },
               { value: 'ok', label: '成功' },
@@ -2421,7 +2440,7 @@ export default function McpAccessPage() {
           {callFilterActive ? (
             <Button
               size="small"
-              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); }}
+              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallPage(0); }}
             >
               清空筛选
             </Button>
@@ -2454,7 +2473,7 @@ export default function McpAccessPage() {
             <button
               type="button"
               className="mcp-link-button"
-              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); }}
+              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallPage(0); }}
             >
               清空筛选
             </button>
@@ -2474,7 +2493,7 @@ export default function McpAccessPage() {
               <span role="columnheader">耗时</span>
               <span role="columnheader">requestId</span>
             </div>
-            {filteredCalls.map((call, index) => {
+            {pageCalls.map((call, index) => {
               const rowKey = `${call.at}-${call.requestId ?? index}`;
               const expanded = expandedCall === rowKey;
               return (
@@ -2598,6 +2617,30 @@ export default function McpAccessPage() {
                 </div>
               );
             })}
+          </div>
+        ) : null}
+
+        {/* 分页条：只在超过一页时出现。说清「共多少、第几页、每页多少」——
+            2000 条时不给分页，用户要滚 8 万像素。 */}
+        {filteredCalls.length > CALL_PAGE_SIZE ? (
+          <div className="mcp-actions-row mcp-pager">
+            <Button
+              size="small"
+              disabled={safeCallPage === 0}
+              onClick={() => setCallPage(Math.max(0, safeCallPage - 1))}
+            >
+              上一页
+            </Button>
+            <span className="mcp-muted">
+              共 {filteredCalls.length} 条 · 第 {safeCallPage + 1}/{callPageCount} 页 · 每页 {CALL_PAGE_SIZE} 条
+            </span>
+            <Button
+              size="small"
+              disabled={safeCallPage >= callPageCount - 1}
+              onClick={() => setCallPage(Math.min(callPageCount - 1, safeCallPage + 1))}
+            >
+              下一页
+            </Button>
           </div>
         ) : null}
 
