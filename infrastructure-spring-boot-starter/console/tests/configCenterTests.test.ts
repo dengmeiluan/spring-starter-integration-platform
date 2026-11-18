@@ -9,13 +9,14 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { stripComments } from './helpers/sourceText.ts';
 
 // ── 原 configCenterApi.test.ts ───────────────────────────
 {
-const source = readFileSync(
+const source = stripComments(readFileSync(
   new URL('../src/api/configCenter.ts', import.meta.url),
   'utf8',
-);
+));
 
 test('config center endpoints use their own prefix, never the connections prefix', () => {
   // 配置中心与连接中心是两个入口：前缀混用会让权限点也一起混掉
@@ -53,26 +54,26 @@ test('content type admits truncation so the UI must say it', () => {
 
 // ── 原 configCenterPage.test.ts ──────────────────────────
 {
-const pageSource = readFileSync(
+const pageSource = stripComments(readFileSync(
   new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
   'utf8',
-);
-const drawerSource = readFileSync(
+));
+const drawerSource = stripComments(readFileSync(
   new URL('../src/features/config-center/ConfigContentDrawer.tsx', import.meta.url),
   'utf8',
-);
-const diffDrawerSource = readFileSync(
+));
+const diffDrawerSource = stripComments(readFileSync(
   new URL('../src/features/config-center/ConfigDiffDrawer.tsx', import.meta.url),
   'utf8',
-);
-const consoleAppSource = readFileSync(
+));
+const consoleAppSource = stripComments(readFileSync(
   new URL('../src/ConsoleApp.tsx', import.meta.url),
   'utf8',
-);
-const styles = readFileSync(
+));
+const styles = stripComments(readFileSync(
   new URL('../src/styles/config-center.css', import.meta.url),
   'utf8',
-);
+));
 
 test('config center page keeps the coordinate-desk readout band', () => {
   // 坐标台纪律：页头身份 + 大数字读数带 + 目录行列表，不为这一页新造视觉层级。

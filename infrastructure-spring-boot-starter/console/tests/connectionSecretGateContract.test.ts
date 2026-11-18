@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { stripComments } from './helpers/sourceText.ts';
 
 /**
  * 行内秘密动作闸门（`useConnectionSecretGate`）的语义守卫（2026-11-13 下沉时随实现搬走）。
@@ -12,10 +13,10 @@ import test from 'node:test';
  *    用户看到图标闪两次、不知道点没点上。
  * 3. **收尾只清自己的键**：无条件置空会抹掉后发那条的 loading ——**后发的那次永久转圈**。
  */
-const source = readFileSync(
+const source = stripComments(readFileSync(
   new URL('../src/hooks/useConnectionSecretGate.ts', import.meta.url),
   'utf8',
-).replace(/\r\n/g, '\n');
+)).replace(/\r\n/g, '\n');
 
 test('快照过期两条路径都给同一句话，且不发起动作', () => {
   assert.match(source, /const SNAPSHOT_EXPIRED_TEXT = '连接快照已过期，请刷新来源后继续';/);

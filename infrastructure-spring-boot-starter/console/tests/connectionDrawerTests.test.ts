@@ -8,18 +8,19 @@ import path from 'node:path';
 import test from 'node:test';
 import { DRAWER_FOLD_TITLES, drawerStateOf, exportStepsProgress, nowPossibleActions } from '../src/features/connections/connectionDrawerView.ts';
 import { balanceWidthToViewport, VIEWPORT_MAIN_PANE_MIN } from '../src/hooks/drawerWidthBalance.ts';
+import { stripComments } from './helpers/sourceText.ts';
 
 // ── 原 connectionDrawerView.test.ts ────────────────────────────
 {
 const here = path.dirname(fileURLToPath(import.meta.url));
-const hookSource = readFileSync(
+const hookSource = stripComments(readFileSync(
   path.resolve(here, '../src/hooks/useResizableDrawer.ts'),
   'utf8',
-);
-const drawerSource = readFileSync(
+));
+const drawerSource = stripComments(readFileSync(
   path.resolve(here, '../src/features/connections/DetailDrawer.tsx'),
   'utf8',
-);
+));
 // @ts-expect-error Node's native TypeScript test runner requires the explicit extension.
 
 /** Plan2-D1：抽屉两态的纯逻辑守卫——畅通/受阻判定、三步进度、现在就能做的、四折叠区。 */
@@ -70,7 +71,11 @@ test('第三十六轮：抽屉宽度拖拽+记忆——hook 契约（范围钳�
   assert.match(hookSource, /DRAWER_WIDTH_RANGE = \[DRAWER_MIN_WIDTH, 1600\]/);
   assert.match(hookSource, /window\.innerWidth - move\.clientX/);
   assert.match(hookSource, /window\.localStorage\.setItem\(storageKey, String\(finalWidth\)\)/);
-  assert.match(hookSource, /回退默认 size/);
+  // 原判据 /回退默认 size/ 只命中 hook 顶部的文档注释（第 8 行），
+  // 真实回退逻辑是「非法载荷返回 undefined + 渲染时回落 DRAWER_DEFAULT_WIDTH」。
+  // 剥注释后暴露成假绿，改为断言真实代码。
+  assert.match(hookSource, /if \(!Number\.isFinite\(value\) \|\| value < DRAWER_WIDTH_RANGE\[0\]/);
+  assert.match(hookSource, /widthRef\.current \?\? DRAWER_DEFAULT_WIDTH/);
   // 两页手柄渲染（aria 可达）
   assert.match(drawerSource, /className="infra-drawer-resize-handle"/);
   assert.match(drawerSource, /aria-label="拖拽调整抽屉宽度，双击恢复默认"/);
@@ -104,10 +109,10 @@ test('第三十九轮：抽屉宽度窄视口溢出防护——hook 视口钳制
  *    组件本身不在树上时，「打开」那一步会丢掉入场动效与焦点。
  * 3. **挂载点不持有状态**：它只做 props 转发，任何 `useState` 都意味着有状态悄悄搬到了这里。
  */
-const source = readFileSync(
+const source = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionDrawerHost.tsx', import.meta.url),
   'utf8',
-).replace(/\r\n/g, '\n');
+)).replace(/\r\n/g, '\n');
 
 test('四个抽屉都在挂载点上（不是按需条件渲染）', () => {
   for (const drawer of ['DetailDrawer', 'RedisProbeDrawer', 'FieldCopyDrawer', 'ExportDrawer']) {

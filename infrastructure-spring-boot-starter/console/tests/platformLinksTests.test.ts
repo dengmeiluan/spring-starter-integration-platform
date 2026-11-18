@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import type { InfrastructurePlatformLinkVO } from '../src/api/infrastructure.ts';
 import { buildPlatformLinkSavePayload, filterPlatformLinks, formatPlatformLinkUpdatedAt, groupPlatformLinks, platformLinkEnvironmentTone, platformLinkErrorText } from '../src/pages/platformLinksView.ts';
+import { stripComments } from './helpers/sourceText.ts';
 
 // ── 原 platformLinkTests.test.ts ────────────────────────────
 {
@@ -21,14 +22,14 @@ import { buildPlatformLinkSavePayload, filterPlatformLinks, formatPlatformLinkUp
 
 // ── 原 platformLinksApiContract.test.ts ──────────────────
 {
-const api = readFileSync(
+const api = stripComments(readFileSync(
   new URL('../src/api/infrastructure.ts', import.meta.url),
   'utf8',
-);
-const view = readFileSync(
+));
+const view = stripComments(readFileSync(
   new URL('../src/pages/platformLinksView.ts', import.meta.url),
   'utf8',
-);
+));
 
 test('platform link api wraps the six backend endpoints with suppressed global errors', () => {
   assert.match(api, /export function listPlatformLinks\(\)/);
@@ -76,10 +77,10 @@ test('error text mapping covers every user-reachable platform link code', () => 
 
 // ── 原 platformLinksEditModal.test.ts ────────────────────
 {
-const modal = readFileSync(
+const modal = stripComments(readFileSync(
   new URL('../src/pages/PlatformLinkEditModal.tsx', import.meta.url),
   'utf8',
-);
+));
 
 test('group field is an AutoComplete seeded with existing groups but free-input', () => {
   assert.match(modal, /existingGroups\.map/);
@@ -167,20 +168,20 @@ test('edit surface is a Drawer with DrawerFooter——全站 Modal=0 的补漏�
 // 静态文本锁只能杀灭「删除/替换字符串」类突变，杀不死逻辑反转类突变；
 // 行为正确性由评审与 e2e 取证兜底。
 
-const page = readFileSync(
+const page = stripComments(readFileSync(
   new URL('../src/pages/PlatformLinksPage.tsx', import.meta.url),
   'utf8',
-);
+));
 // Phase C 拆分试点：卡片/凭据/倒计时渲染下沉到 features/platform-links/PlatformLinkCard，
 // 卡片级断言改读该文件（断言强度不变，不因搬家而放宽）。
-const card = readFileSync(
+const card = stripComments(readFileSync(
   new URL('../src/features/platform-links/PlatformLinkCard.tsx', import.meta.url),
   'utf8',
-);
-const shell = readFileSync(
+));
+const shell = stripComments(readFileSync(
   new URL('../src/ConsoleApp.tsx', import.meta.url),
   'utf8',
-);
+));
 // A2 起 infrastructure.css 按域拆至 src/styles/，契约检索按级联序拼接全部切片。
 const css = [
   'connections.css',
@@ -190,7 +191,7 @@ const css = [
   'platform-links.css',
   'polish.css',
 ]
-  .map((f) => readFileSync(new URL(`../src/styles/${f}`, import.meta.url), 'utf8'))
+  .map((f) => stripComments(readFileSync(new URL(`../src/styles/${f}`, import.meta.url), 'utf8')))
   .join('\n');
 
 test('permission gates reuse the resource-locator view/config permission points', () => {
@@ -309,18 +310,18 @@ test('Plan2-D3 平台链接对齐：共享卡片 primitive、令牌化、并入�
   assert.match(page, /<PlatformLinkCard/);
   assert.doesNotMatch(page, /footer=\{footerNode\}/);
   // 统一令牌：平台链接样式零硬编码色（DDL 高亮走 code-type/code-string 语义令牌）
-  const platformCss = readFileSync(
+  const platformCss = stripComments(readFileSync(
     new URL('../src/styles/platform-links.css', import.meta.url),
     'utf8',
-  );
+  ));
   assert.doesNotMatch(platformCss, /#[0-9a-fA-F]{6}/, 'platform-links.css 出现硬编码色，请走语义令牌');
   assert.match(platformCss, /var\(--qh-code-type/);
   assert.match(platformCss, /var\(--qh-code-string/);
   // 并入命令面板：面板项点击跳平台链接页（shim 路由已登记）
-  const shim = readFileSync(
+  const shim = stripComments(readFileSync(
     new URL('../src/shell/reactRouterShim.ts', import.meta.url),
     'utf8',
-  );
+  ));
   assert.match(shim, /'\/infrastructure\/platform-links': '#\/platform-links'/);
 });
 }

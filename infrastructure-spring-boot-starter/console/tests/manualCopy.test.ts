@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { stripComments } from './helpers/sourceText.ts';
 
 /**
  * 手动复制兜底契约（2026-08-31 产线事故驱动）：
@@ -58,7 +59,7 @@ test('closeManualCopy 清空 value/label——残留内容会误导下一次 Ctr
 
 test('ManualCopyDrawer 全选必须轮询夺焦而非单次 select（rc-drawer 焦点竞态）', async () => {
   const { readFileSync } = await import('node:fs');
-  const source = readFileSync(new URL('../src/components/ManualCopyDrawer.tsx', import.meta.url), 'utf8');
+  const source = stripComments(readFileSync(new URL('../src/components/ManualCopyDrawer.tsx', import.meta.url), 'utf8'));
   // 2026-08-31 嵌套抽屉实测：rAF 单次 select 会被 rc-drawer 打开末尾的容器聚焦顶掉
   // （selectedLen=0，用户 Ctrl+C 拿不到内容）——必须轮询直到 textarea 持焦。
   assert.match(source, /attempts >= 12/);
@@ -177,9 +178,9 @@ test('216 批：copiedToastText——unverified 追加自救指引，verified �
 
 test('216 批源码锚点：57 轮短路已移除，isSecureContext 仅用于 unverified 标记', async () => {
   const { readFileSync } = await import('node:fs');
-  const src = readFileSync(
+  const src = stripComments(readFileSync(
     new URL('../src/utils/clipboard.ts', import.meta.url), 'utf8',
-  ).replace(/\s+/g, ' ');
+  )).replace(/\s+/g, ' ');
   // 老短路形态（isSecureContext===false 直接 return false）不得复活——
   // 它让产线每次复制都弹窗，正是 216 批要消灭的体验
   assert.ok(!src.includes("isSecureContext === false) { return false; }"));
@@ -212,9 +213,9 @@ test('219b：clipboard API 缺失时同步直走 fallback——primary 一次都
 
 test('219b 源码锚点：缺失直走分支必须先于 writeWithTimeout', async () => {
   const { readFileSync } = await import('node:fs');
-  const src = readFileSync(
+  const src = stripComments(readFileSync(
     new URL('../src/utils/clipboard.ts', import.meta.url), 'utf8',
-  ).split('\n').filter((line) => !line.trim().startsWith('//')).join(' ').replace(/\s+/g, ' ');
+  )).split('\n').filter((line) => !line.trim().startsWith('//')).join(' ').replace(/\s+/g, ' ');
   const directAt = src.indexOf("!navigator.clipboard?.writeText");
   const raceAt = src.indexOf('writeWithTimeout(');
   assert.ok(directAt > 0 && raceAt > 0 && directAt < raceAt,
@@ -224,9 +225,9 @@ test('219b 源码锚点：缺失直走分支必须先于 writeWithTimeout', asyn
 test('222 批源码锚点：抽屉宿主优选+选区落地验证+重试，禁 window.focus 回潮', async () => {
   const { readFileSync } = await import('node:fs');
   // 剥注释再断言——注释里会以「禁用 xxx」形式提到这些字面量，不剥会误伤
-  const src = readFileSync(
+  const src = stripComments(readFileSync(
     new URL('../src/utils/clipboard.ts', import.meta.url), 'utf8',
-  ).split('\n').filter((line) => !line.trim().startsWith('//')).join(' ').replace(/\s+/g, ' ');
+  )).split('\n').filter((line) => !line.trim().startsWith('//')).join(' ').replace(/\s+/g, ' ');
   // 产线插桩实锤（222 前置实验）：真实点击链路 execCommand 瞬间 getSelection()=空、
   // activeElement=BUTTON——宿主夺选区是假成功真根因。
   assert.ok(src.includes("querySelector('.ant-drawer-open .ant-drawer-body')"),

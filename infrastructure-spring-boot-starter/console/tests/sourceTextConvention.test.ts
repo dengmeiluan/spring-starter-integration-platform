@@ -38,17 +38,22 @@ function testFileNames() {
  * 迁移一个就从基线里删一个——基线必须只减不增。
  */
 const KNOWN_UNMIGRATED = new Set([
-  'configCenterTests.test.ts',
-  'connectionCommandPaletteContract.test.ts',
-  'connectionDrawerTests.test.ts',
-  'connectionPageChromeContract.test.ts',
-  'connectionPreflightCloseContract.test.ts',
-  'connectionSecretGateContract.test.ts',
-  'designTokenContracts.test.ts',
-  'formattingAndBannerContracts.test.ts',
-  'manualCopy.test.ts',
-  'platformLinksTests.test.ts',
   'styleBudgetAndGuardrailContracts.test.ts',
+]);
+
+/**
+ * 豁免名单：读的是**文档或生成物**，注释就是内容，剥掉反而破坏契约。
+ *
+ * <p>与「欠债」分开。2026-11-18 实测 `designTokenContracts` 一剥就红两条：
+ * <ol>
+ *   <li>「文档里提到的守卫名必须真实存在」——它读 README / DESIGN-SYSTEM，
+ *       而 Markdown 的 `*` 项目符号会被 stripComments 当成续行注释删掉，条目凭空消失；</li>
+ *   <li>「tokens.css 与 tokens.ts 逐字节同步」——生成物比对的是原文，剥注释改变了字节。</li>
+ * </ol>
+ * 这类文件**不该**剥注释。豁免必须写理由，否则豁免名单会变成藏污纳垢的地方。
+ */
+const EXEMPT = new Map([
+  ['designTokenContracts.test.ts', '读 Markdown 文档与 tokens.css 生成物：注释/项目符号就是内容'],
 ]);
 
 test('读 src 源码 + 中文断言的测试文件必须剥注释（基线外一律不许新增）', () => {
@@ -71,7 +76,7 @@ test('读 src 源码 + 中文断言的测试文件必须剥注释（基线外一
       offenders.push(name);
     }
   }
-  const added = offenders.filter((name) => !KNOWN_UNMIGRATED.has(name));
+  const added = offenders.filter((name) => !KNOWN_UNMIGRATED.has(name) && !EXEMPT.has(name));
   assert.deepEqual(
     added,
     [],

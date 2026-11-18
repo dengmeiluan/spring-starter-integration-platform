@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { stripComments } from './helpers/sourceText.ts';
 
 /**
  * 命令面板接线块（`ConnectionCommandPalette`）的语义守卫（2026-11-13 下沉时随实现搬走）。
@@ -12,10 +13,10 @@ import test from 'node:test';
  * 2. **跳转优先用搜索 VO 自带的环境/产品**：命中连接常不在当前页 `records` 里，
  *    先查 records 会静默降级成「无条件跳转」——看起来跳了，其实筛选丢了。
  */
-const source = readFileSync(
+const source = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionCommandPalette.tsx', import.meta.url),
   'utf8',
-).replace(/\r\n/g, '\n');
+)).replace(/\r\n/g, '\n');
 
 test('开关类命令的文案反映「点下去会怎样」，不是当前状态', () => {
   assert.match(
@@ -51,10 +52,10 @@ test('空态命令面完整：四种导出 + 两个开关', () => {
 test('「最近使用」记录失败不阻塞跳转', () => {
   assert.match(source, /onRecordRecentObject\(item\.objectType, item\.objectKey\)/);
   // 页面侧接的是 catch 兜底（记不上也要去）
-  const page = readFileSync(
+  const page = stripComments(readFileSync(
     new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
     'utf8',
-  ).replace(/\r\n/g, '\n');
+  )).replace(/\r\n/g, '\n');
   assert.match(page, /void recordRecentObject\(objectType, objectKey\)\.catch\(\(\) => undefined\)/);
 });
 

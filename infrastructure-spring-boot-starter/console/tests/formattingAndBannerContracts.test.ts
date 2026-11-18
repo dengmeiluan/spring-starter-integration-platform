@@ -20,6 +20,7 @@ import { toCsv, toJson, toMarkdown } from '../src/features/table-align/tableExpo
 import { createSearchDebounceCore } from '../src/features/table-align/searchDebounce.ts';
 import { aggCellText, rowCountText } from '../src/features/table-align/aggSummary.ts';
 import { targetRowIndex } from '../src/features/table-align/rowNav.ts';
+import { stripComments } from './helpers/sourceText.ts';
 
 // ── 原 darkModeBanner.test.ts ────────────────────────────
 {
@@ -46,7 +47,7 @@ import { targetRowIndex } from '../src/features/table-align/rowNav.ts';
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONSOLE = join(HERE, '..');
-const polish = readFileSync(join(CONSOLE, 'src', 'styles', 'polish.css'), 'utf8').replace(/\r\n/g, '\n');
+const polish = stripComments(readFileSync(join(CONSOLE, 'src', 'styles', 'polish.css'), 'utf8')).replace(/\r\n/g, '\n');
 
 test('深色下横幅必须有作用域覆盖（否则浅色底与整页割裂）', () => {
   assert.match(
@@ -81,7 +82,7 @@ test('覆盖值来自令牌或 color-mix，不得硬编码颜色', () => {
 });
 
 test('深色横幅用到的每个 var() 都在 tokens.css 里声明过', () => {
-  const tokens = readFileSync(join(CONSOLE, 'src', 'design', 'tokens.css'), 'utf8');
+  const tokens = stripComments(readFileSync(join(CONSOLE, 'src', 'design', 'tokens.css'), 'utf8'));
   const blocks = [...polish.matchAll(/html\[data-theme='dark'\][^{]*\.infra-slim-alert[^{]*\{([^}]*)\}/g)]
     .map((m) => m[1])
     .join('\n');
@@ -156,18 +157,18 @@ test('formatDuration：秒以下 ms 原值，以上进位秒（万级毫秒一�
 // 横幅关闭记忆 sessionStorage 化（hook 存在+两页接线+独立 key+降级守卫），
 // 三段能力面板的「快照时点」口径标注锚定（拿走标注=对账口径失明）。
 
-const hookSource = readFileSync(
+const hookSource = stripComments(readFileSync(
   new URL('../src/hooks/useSessionDismissedBanners.ts', import.meta.url),
   'utf8',
-);
-const connectionsSource = readFileSync(
+));
+const connectionsSource = stripComments(readFileSync(
   new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
   'utf8',
-);
-const locatorSource = readFileSync(
+));
+const locatorSource = stripComments(readFileSync(
   new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
   'utf8',
-);
+));
 
 test('session banner hook persists through sessionStorage with degraded fallback', () => {
   assert.ok(hookSource.includes('sessionStorage.getItem'));

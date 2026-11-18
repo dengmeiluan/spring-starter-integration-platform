@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { stripComments } from './helpers/sourceText.ts';
 
 /**
  * 页头 / 横幅条 / 任务面板（`ConnectionPageChrome`）的展示纪律守卫（2026-11-13 下沉时随实现搬走）。
@@ -15,10 +16,10 @@ import test from 'node:test';
  * 4. **无权限不装作坏了**：快照横幅在无刷新权限时给一句归因，而不是空动作区。
  * 5. **只在只读区域**：这个模块不得发请求、不得改状态——它只读、只发回调。
  */
-const source = readFileSync(
+const source = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionPageChrome.tsx', import.meta.url),
   'utf8',
-).replace(/\r\n/g, '\n');
+)).replace(/\r\n/g, '\n');
 
 test('横幅进常驻插槽，多行面板走文档流', () => {
   assert.match(source, /<div className="infra-notice-strip">/);

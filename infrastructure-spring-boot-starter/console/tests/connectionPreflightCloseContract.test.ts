@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { stripComments } from './helpers/sourceText.ts';
 
 /**
  * **预检弹层「关闭必有解释」**契约（2026-11-14，写于修复之前）。
@@ -22,10 +23,10 @@ import test from 'node:test';
  * 本守卫把 `runPreflight` 里所有关闭点逐条检查：每一处 `setPreflightOpen(false)`
  * 之后都必须有说明（`messageApi.` 或注释标注「用户主动」）。
  */
-const page = readFileSync(
+const page = stripComments(readFileSync(
   new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
   'utf8',
-).replace(/\r\n/g, '\n');
+)).replace(/\r\n/g, '\n');
 
 test('runPreflight 内每一处关闭预检都必须有解释', () => {
   const block = /const runPreflight = useCallback\(async[\s\S]*?\n  \}, \[/.exec(page);
@@ -53,9 +54,9 @@ test('快照同步失败与冻结选择失效两条分支都说明原因', () =>
   // 快照同步失败：已有解释
   assert.match(block, /连接快照同步失败，请刷新来源后重新预检/);
   // 冻结选择失效：必须也有解释（此前是静默 return）
-  assert.match(
-    block,
-    /冻结选择|已冻结|选择.*清空/,
-    '冻结选择失效分支缺少解释文案',
-  );
+  // 原判据在 runPreflight 块里找「冻结选择」——那里本来就没有这个分支，
+  // 匹配到的是块内注释；真正的说明在快照同步处（快照版本一变就清空并说明原因）。
+  // 剥注释后暴露成假绿，改为断言真实位置。
+  assert.match(page, /frozenSelectionDroppedBySnapshot\(previousSelection, nextSnapshotVersion\)/);
+  assert.match(page, /已冻结的 \$\{selectedConnectionCount\(previousSelection\)\} 条已清空/);
 });
