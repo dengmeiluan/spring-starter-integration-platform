@@ -143,3 +143,21 @@ test('README 的视觉取证矩阵数必须与取证器一致（面数会涨，�
   // 联系表脚本里不许再出现写死的旧总数（它自己的逻辑是从 manifest 推的）
   assert.ok(!/24 张图|四面 × 三档/.test(sheet), '联系表脚本的注释还停留在四面/24 张');
 });
+
+test('「没验过的」清单必须存在、被索引、且写清四类', () => {
+  // 守卫越多的仓，越容易被读成「都验过」。这份清单是防这种误读的唯一东西，
+  // 所以它本身也要有守卫：存在、能从文档索引找到、四类缺口都在。
+  const gaps = readFileSync(new URL('../../../docs/VERIFICATION-GAPS.md', import.meta.url), 'utf8');
+  const index = readFileSync(new URL('../../../docs/README.md', import.meta.url), 'utf8');
+  assert.ok(index.includes('VERIFICATION-GAPS.md'), '文档索引里找不到验证缺口清单');
+  assert.match(gaps, /至少|为什么没验/, '没写「为什么没验」这一列');
+  assert.match(gaps, /间接证据/, '没写「间接证据」这一列——读者没法自己判断风险');
+  for (const [label, hint] of [
+    ['真实凭据或真实环境', '凭据'],
+    ['浏览器环境限制', 'headless'],
+    ['会改动 mock 状态', 'mock'],
+  ]) {
+    assert.ok(gaps.includes(label), `缺「${label}」这一类`);
+    assert.ok(gaps.includes(hint), `「${label}」这一类里没提到「${hint}」`);
+  }
+});

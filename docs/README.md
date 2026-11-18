@@ -11,6 +11,7 @@
 | **想先看懂整体怎么搭的** | [架构](ARCHITECTURE.md) | 15 分钟 |
 | **想改这个项目** | [CONTRIBUTING](../CONTRIBUTING.md) → [AGENTS.md](../AGENTS.md) | 20 分钟 |
 | **关心设计与界面** | [设计系统](DESIGN-SYSTEM.md) → [MCP](MCP.md) | 18 分钟 |
+| **想知道「哪些东西其实没验过」** | [验证缺口](VERIFICATION-GAPS.md) | 5 分钟 |
 
 ---
 
