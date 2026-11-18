@@ -814,7 +814,8 @@ test('窄档藏了表头，列名就得跟着值走（data-label）', () => {
   assert.match(css, /\.mcp-table-row > \[role='cell'\]\[data-label\]::before/, '窄档没有把 data-label 渲染成列名');
   // 列名的取值必须与表头一致，否则两套说法
   for (const header of ['动作', '类型', '生产写策略']) {
-    assert.match(page, new RegExp(`role="columnheader">${header}<`), `表头缺「${header}」`);
+    // 表头可能带 title 等属性，所以只要求「role=columnheader 且文本是它」
+    assert.match(page, new RegExp(`role="columnheader"[^>]*>${header}<`), `表头缺「${header}」`);
   }
 });
 
@@ -839,6 +840,23 @@ test('rail 徽标是「状态」不是「传输方式」——否则入口项被
   // 传输方式在信号带的「传输」节点里有专门一格，rail 徽标该报状态。
   assert.match(page, /item\.key === 'overview' \? \(overview\?\.enabled \? '在线' : '未启用'\)/, 'rail 徽标应报状态（在线/未启用）');
   assert.doesNotMatch(page, /item\.key === 'overview' \? \(overview\?\.enabled \? 'Streamable HTTP'/, 'rail 徽标又变回传输方式了');
+});
+
+test('「生产写策略」列要能被读懂：两个取值都带解释', () => {
+  // 「生产写禁止」四个字很容易被读成「写全禁」——实际是非生产白名单可执行。
+  // 「不适用」也容易被读成「被禁」。两者都要能悬停看解释，列头还要说明这一列在回答什么。
+  assert.match(page, /这一列回答「这个动作在生产环境能不能跑」/, '列头没有说明这一列在回答什么');
+  assert.match(page, /仅 dev \/ qa \/ uat \/ test \/ sit 可执行/, '「生产写禁止」没有写出非生产白名单');
+  assert.match(page, /白名单之外一律按生产拦下/, '没有体现 fail-closed 语义');
+  assert.match(page, /读动作没有写策略：它不会被生产护栏拦/, '「不适用」没有解释——读者会以为是被禁');
+  // 白名单必须与后端护栏一致，别在面板上编一套
+  const guard = readFileSync(
+    new URL('../../src/main/java/io/github/dengmeiluan/infra/mcp/McpProductionGuard.java', import.meta.url),
+    'utf8',
+  );
+  for (const env of ['dev', 'qa', 'uat', 'test', 'testing', 'sit']) {
+    assert.ok(guard.includes(`"${env}"`), `后端护栏的非生产白名单里没有 "${env}"，面板的说明要与它一致`);
+  }
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {

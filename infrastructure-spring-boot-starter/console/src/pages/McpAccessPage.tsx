@@ -1821,7 +1821,7 @@ export default function McpAccessPage() {
                 <div className="mcp-table-row is-head mcp-table-row-3" role="row">
                   <span role="columnheader">动作</span>
                   <span role="columnheader">类型</span>
-                  <span role="columnheader">生产写策略</span>
+                  <span role="columnheader" title="这一列回答「这个动作在生产环境能不能跑」——不是「能不能用这个工具」">生产写策略</span>
                 </div>
                 {activeTool.actionPolicy.map((policy) => (
                   <div className={`mcp-table-row mcp-table-row-3${selectedAction === policy.action ? ' is-picked' : ''}`} role="row" key={policy.action}>
@@ -1833,8 +1833,12 @@ export default function McpAccessPage() {
                     </span>
                     <span role="cell" data-label="生产写策略">
                       {policy.write
-                        ? <span className="mcp-flag is-blocked">{PRODUCTION_WRITE_LABEL}</span>
-                        : <span className="mcp-muted">不适用</span>}
+                        // 「生产写禁止」容易被读成「写全禁」：实际是**非生产白名单**（dev/qa/uat/test/sit）
+                        // 可执行、且需该 key 允许写；白名单之外一律按生产拦下（fail-closed）。
+                        // 单看四个字看不出来，所以带一句 title。
+                        ? <span className="mcp-flag is-blocked" title="仅 dev / qa / uat / test / sit 可执行（还需该 key 允许写）；白名单之外一律按生产拦下，拒绝理由会说明是生产原因">{PRODUCTION_WRITE_LABEL}</span>
+                        // 读动作没有「写策略」这回事——不是被禁，而是不适用。
+                        : <span className="mcp-muted" title="读动作没有写策略：它不会被生产护栏拦，也不受 allow-write 影响">不适用</span>}
                     </span>
                   </div>
                 ))}
