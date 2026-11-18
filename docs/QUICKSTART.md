@@ -155,16 +155,45 @@ infrastructure:
 
 ### ③ 打开 MCP 工具面
 
+MCP 端点默认关闭。开启它，并**配一把固定的主密钥**：
+
 ```yaml
 infrastructure:
   mcp:
     enabled: true
+    path: /mcp
+    # 明文回显用的 AES-256-GCM 派生源。留空 = 进程内随机生成并 WARN：
+    # **重启后旧密文不可解**，面板「取回明文」会返回 409 MCP_KEY_SECRET_UNREADABLE，
+    # 只能轮换重签。生产必须配固定值（从环境变量/密管注入）。
+    key-encryption-key: ${INFRA_MCP_KEY_ENCRYPTION_KEY}
+    audit-retention-days: 30      # 调用留档保留天数，最小 7（低于 7 会被夹到 7）
+```
+
+> 认证只认 SHA-256，**配错主密钥不会让人进不来，只会让明文取不回**——所以这条容易漏。
+
+**取得 key 的两条路**：
+
+| 方式 | 适用 | 说明 |
+|---|---|---|
+| 面板签发（推荐） | 生产 | 「MCP 接入 → 04 密钥」签发：明文**只在签发/轮换时出现一次**，库里只存 SHA-256 哈希；可撤销、带日/月配额、每次调用留档 |
+| yml 静态 key | 本地 / 联调 | `infrastructure.mcp.keys[]` 写 `name` / `token` / `permissions`，明文在配置文件里，不进库、也不能在面板撤销 |
+```yaml
+infrastructure:
+  mcp:
     keys:
       - name: readonly-agent
         token: ${MCP_TOKEN}
         allow-write: false      # 只读
         permissions: [infra:connection:view, infra:resource-locator:view]
 ```
+
+**面板签发/撤销要先把三枚权限授进宿主角色**：`infra:mcp:key:issue`（签发/轮换）、
+`infra:mcp:key:revoke`（撤销，刻意与签发分开——能发不能撤，事故时无人止血）、
+`infra:mcp:key:manage-all`（跨用户可见/代签）。漏授不会报错，只是按钮不渲染。
+
+**客户端接入**：面板「03 客户端接入」按 Agent 给出官方配置片段（Cursor / Claude 等），
+复制后重启客户端即可；「体检」里那一项「真实调用验证」恒为警告——面板刻意不持有明文 key，
+无法替你发一次真实请求，报成通过就是给了「已验证」的错觉。
 
 > **生产写通过 MCP 永远不可用**，这不是配置项。
 > 护栏按 fail-closed 白名单判定环境：`dev/qa/uat` 之外一律按生产拦下，

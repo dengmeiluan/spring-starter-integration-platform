@@ -147,3 +147,33 @@ test('响应式一节点名的断点必须与 mcp-tools.css 里的真实断点�
   const undocumented = [...real].filter((n) => !cited.has(n));
   assert.deepEqual(undocumented, [], `mcp-tools.css 里有断点 ${undocumented.join(', ')} 没写进文档——新断点必须说明它让什么改变`);
 });
+
+test('QUICKSTART 的 MCP 配置示例必须与 McpProperties 的真实字段一致', () => {
+  const props = read('infrastructure-spring-boot-starter/src/main/java/io/github/dengmeiluan/infra/mcp/McpProperties.java');
+  // 从 Java 字段名推 kebab-case（Spring relaxed binding 的写法）
+  const javaFields = [...props.matchAll(/private\s+[\w<>, .]+?\s+(\w+)\s*(?:=|;)/g)].map((m) => m[1]);
+  assert.ok(javaFields.length >= 8, `只解析到 ${javaFields.length} 个属性字段，解析可能失效`);
+  const kebab = (name) => name.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+  const allowed = new Set(javaFields.flatMap((name) => [name, kebab(name)]));
+
+  const quickstart = read('docs/QUICKSTART.md');
+  const section = quickstart.split('### ③ 打开 MCP 工具面')[1]?.split('## 常见问题')[0] ?? '';
+  assert.ok(section.length > 0, 'QUICKSTART 缺少「③ 打开 MCP 工具面」一节');
+  // 只校验 yaml 代码块内的键
+  const yaml = [...section.matchAll(/```yaml([\s\S]*?)```/g)].map((m) => m[1]).join('\n');
+  assert.ok(yaml.length > 0, 'MCP 一节里没有 yaml 示例');
+  const cited = [...yaml.matchAll(/^\s*([a-z][a-z0-9-]*):/gm)]
+    .map((m) => m[1])
+    // 配置前缀本身不是属性：`infrastructure:` / `mcp:` 只是路径
+    .filter((key) => key !== 'infrastructure' && key !== 'mcp');
+  assert.ok(cited.length >= 5, `只解析到 ${cited.length} 个 yaml 键`);
+  const unknown = cited.filter((key) => !allowed.has(key));
+  assert.deepEqual(unknown, [], `QUICKSTART 的 yaml 用了 McpProperties 里不存在的键：${unknown.join(', ')}`);
+
+  // 三条「漏了会出事」的事实必须在文档里
+  assert.ok(section.includes('key-encryption-key'), '没有写 key-encryption-key——留空会导致重启后明文取不回');
+  assert.ok(section.includes('MCP_KEY_SECRET_UNREADABLE'), '没有写取回失败的 409 错误码，运维看到时会无从下手');
+  for (const permission of ['infra:mcp:key:issue', 'infra:mcp:key:revoke', 'infra:mcp:key:manage-all']) {
+    assert.ok(section.includes(permission), `没有说清签发/撤销需要 ${permission}（漏授只会让按钮不渲染）`);
+  }
+});
