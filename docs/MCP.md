@@ -367,6 +367,9 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
   只有内容哈希能分辨）；
 - **宿主真机复验（一条命令）**：`npm run verify:host -- --base http://127.0.0.1:7788/quotehub`
   —— 串起「产物指纹 + 会话闸门」两道（前者不过就直接停，因为供出的不是这一版时后面没有意义）
+  - 也能验**预览站**：`--base http://127.0.0.1:8899`——产物在根目录（不拼 `/infrastructure-console`），
+    会话闸门自动跳过（预览站没有鉴权，那一道只对宿主有意义），结尾写「产物指纹 通过」而不是「均通过」。
+    通过后它会打印本次验的提交号，下一次 `console:changed --since` 直接用它。
   - 省时判据：先跑 `npm run console:changed -- --since <上次复验的提交>`——它回答「这次要不要重建」：
     退出码 0 = 产物未变，可直接用**已有 jar** 启动复验（产物带内容哈希，chunk 名应与上次一致，
     不一致说明判断错了，停下来查）；退出码 2 = 已变，才走 build → install → package。
