@@ -71,6 +71,7 @@
 }
 
 .config-center-tree {
+  position: relative; /* 2026-11-18：右缘拖宽手柄的定位父级 */
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -405,3 +406,7 @@
 .config-center-content .cc-eq{color:var(--infra-text-tertiary)}
 .config-center-content .cc-val{color:var(--qh-primary)}
 .config-center-content.is-wrapped .cc-line{white-space:pre-wrap;word-break:break-word}
+
+/* 2026-11-18 分组栏右缘拖宽手柄（6px，双击由 JSX 复位 240px） */
+.cc-rail-handle{height:100%;cursor:ew-resize;z-index:5;transition:background .15s ease}
+.cc-rail-handle:hover{background:var(--qh-border)}

@@ -53,6 +53,51 @@ export default function ConfigCenterPage() {
   // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
     useChromeCollapse('infra.config.overviewCollapsed.v1');
+  // 2026-11-18：分组栏（命名空间 + 分组树）此前固定 240px（≤1024 时 180px）、且不可收起——
+  // 左侧占了近半屏高度，右侧列表反而看不了几行。这里补两件事：
+  //   · 拖右缘调宽（双击恢复 240），宽度记忆进 localStorage
+  //   · 一键收起/展开，状态同样记忆（与「收起概览」同一套偏好键纪律）
+  const RAIL_DEFAULT_WIDTH = 240;
+  const [railWidth, setRailWidth] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem('infra.config.railWidth.v1'));
+      return Number.isFinite(raw) && raw >= 160 && raw <= 520 ? Math.round(raw) : RAIL_DEFAULT_WIDTH;
+    } catch {
+      return RAIL_DEFAULT_WIDTH;
+    }
+  });
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('infra.config.railCollapsed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.config.railWidth.v1', String(railWidth));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [railWidth]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.config.railCollapsed.v1', railCollapsed ? '1' : '0');
+    } catch { /* 隐私模式：忽略 */ }
+  }, [railCollapsed]);
+  const startRailResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = railWidth;
+    const onMove = (move: MouseEvent) => {
+      const next = Math.min(520, Math.max(160, Math.round(startWidth + (move.clientX - startX))));
+      setRailWidth(next);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [railWidth]);
   const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
   const [namespacesLoading, setNamespacesLoading] = useState(true);
   const [namespacesFailed, setNamespacesFailed] = useState(false);
@@ -416,8 +461,17 @@ export default function ConfigCenterPage() {
         />
       ) : null}
 
-      <div className="config-center-body">
+      <div
+        className="config-center-body"
+        style={{ gridTemplateColumns: railCollapsed ? 'minmax(0, 1fr)' : `${railWidth}px 6px minmax(0, 1fr)` }}
+      >
+        {railCollapsed ? null : (
         <aside className="config-center-tree">
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Button type="text" size="small" onClick={() => setRailCollapsed(true)} aria-label="收起分组栏">
+              收起 ‹
+            </Button>
+          </div>
           {namespacesLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}
           {!namespacesLoading && namespacesDenied ? (
             <div className="connection-empty-state">
@@ -523,6 +577,27 @@ export default function ConfigCenterPage() {
             </div>
           ) : null}
         </aside>
+        )}
+        {/*
+          2026-11-18：拖宽手柄做成 grid 独立一列（6px），而不是 aside 内的 absolute——
+          aside 是滚动容器，`right:-3px` 的绝对定位子元素会被裁掉，实测根本点不到（Δ=0px）。
+        */}
+        {railCollapsed ? null : (
+          <div
+            className="cc-rail-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整分组栏宽度，双击恢复默认"
+            title="拖拽调整宽度；双击恢复 240px"
+            onMouseDown={startRailResize}
+            onDoubleClick={() => setRailWidth(RAIL_DEFAULT_WIDTH)}
+          />
+        )}
+        {railCollapsed ? (
+          <Button type="text" size="small" onClick={() => setRailCollapsed(false)} aria-label="展开分组栏">
+            展开分组栏 ›
+          </Button>
+        ) : null}
 
         <section className="config-center-list">
           {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
