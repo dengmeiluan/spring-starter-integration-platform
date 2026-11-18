@@ -1,4 +1,4 @@
-.infrastructure-drawer .ant-drawer-body {
+﻿.infrastructure-drawer .ant-drawer-body {
   padding: 18px 24px 10px;
 }
 
@@ -884,9 +884,4 @@ th[data-panel-resizable]:hover::after {
     animation: none;
   }
 }
-/* 2026-11-18：窄视口下抽屉会超出 100vw（出现横向滚动条、遮罩错位）。
-   这条兜底在「扁平语言 v2」重构里被删掉了，但契约测试仍在要求它——恢复，
-   并保持最简：只限宽、不引入任何视觉语言（不加边框/底色/圆角）。 */
-.ant-drawer-content-wrapper {
-  max-width: 100vw;
-}
+
