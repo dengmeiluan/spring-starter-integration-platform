@@ -1,6 +1,7 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
+import jsxA11y from 'eslint-plugin-jsx-a11y';
 
 /**
  * 只开**高价值、低噪音**的规则。
@@ -30,12 +31,21 @@ export default tseslint.config(
       'vite.config.ts',
     ],
   },
+  {
+    // 2026-11-18：源码里原本就有若干 eslint-disable-next-line ... 注释，指向本仓此前
+    // 从未启用过的规则（如 @typescript-eslint/no-explicit-any、jsx-a11y/*）。一旦某条规则
+    // 处在「关闭」或「插件不存在」状态，那些指令就变成 fatal（Unused eslint-disable /
+    // Definition for rule not found），会把真正的信号挤出视野。这里明确关掉该报告，
+    // 并注册 jsx-a11y 让指令名可解析——不是放宽检查，规则仍然全部保持 off。
+    linterOptions: { reportUnusedDisableDirectives: 'off' },
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
     files: ['src/**/*.{ts,tsx}'],
-    plugins: { 'react-hooks': reactHooks },
+    plugins: { 'react-hooks': reactHooks, 'jsx-a11y': jsxA11y },
     rules: {
+      'jsx-a11y/no-noninteractive-element-interactions': 'off',
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
       'no-undef': 'off',
