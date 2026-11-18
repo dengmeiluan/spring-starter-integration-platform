@@ -134,6 +134,11 @@ function mutate(method, path, body) {
   if (revoke) {
     const index = keys.findIndex((k) => k.id === revoke[1]);
     if (index < 0) return { __status: 404, message: '预览：没有这把 key' };
+    // 与后端一致：重复撤销是冲突（MCP_KEY_REVOKED / 409），不是又一次成功。
+    // 宽容地返回 200 会让「两个标签页同时操作」这种真实场景在预览站里看不出问题。
+    if (keys[index].revokedAt) {
+      return { __status: 409, code: 'MCP_KEY_REVOKED', message: '预览：这把 key 已经撤销过了' };
+    }
     keys[index] = { ...keys[index], revokedAt: Date.now(), enabled: false };
     return { key: keys[index] };
   }
@@ -421,7 +426,7 @@ http.createServer(async (req, res) => {
     if (mutated) {
       if (mutated.__status) {
         res.writeHead(mutated.__status, { 'content-type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ code: mutated.__status, message: mutated.message }));
+        res.end(JSON.stringify({ code: mutated.code ?? mutated.__status, message: mutated.message }));
         return undefined;
       }
       return json(res, { code: 200, data: mutated });

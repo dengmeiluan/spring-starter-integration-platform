@@ -1305,6 +1305,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           await loadKeys();
         } catch (error) {
           messageApi.error(errorText(error, '轮换失败'));
+          // 失败后重新同步：最常见的失败是「这把 key 已被别人改过/撤销」（按 409 返回），
+          // 此时页面上的还是旧数据——不刷新的话用户会以为是偶发错误，反复点。
+          await loadKeys();
         }
       },
     });
@@ -1327,6 +1330,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           await loadKeys();
         } catch (error) {
           messageApi.error(errorText(error, '撤销失败'));
+          // 同「轮换」：失败往往是「已经被别处撤销了」（409 MCP_KEY_REVOKED），
+          // 页面必须重新同步，否则看到的还是「启用」，用户会一直点。
+          await loadKeys();
         }
       },
     });
