@@ -108,6 +108,9 @@
 .mcp-sort-button { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; transition: color 120ms var(--infra-ease-feedback); }
 .mcp-sort-button:hover { color: var(--qh-primary); }
 .mcp-sort-button:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; border-radius: var(--infra-radius-sm); }
+
+/* 工具 → 留档的跳转：贴在详情头部右端，不占标题行宽度（606 高度下标题行很紧）。 */
+.mcp-tool-ledger-link { margin-left: auto; flex: 0 0 auto; white-space: nowrap; }
 /* 按 key 汇总：一行安静的事实带（不是卡片）——它是读数，不是可操作区块。 */
 .mcp-bysum { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 10px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-md); min-width: 0; }
 .mcp-bysum-title { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }

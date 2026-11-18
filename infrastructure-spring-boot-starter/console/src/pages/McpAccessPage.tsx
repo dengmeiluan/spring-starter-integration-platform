@@ -1654,6 +1654,22 @@ export default function McpAccessPage() {
                 {activeTool.readOnly
                   ? <span className="mcp-flag">只读工具</span>
                   : <span className="mcp-flag is-write">含写动作</span>}
+                {/* 工具 → 留档的闭环：「这个工具最近在干什么」是看完策略后的下一个问题。
+                    留在详情面板而不是行内：工具行本身是 button，嵌套 button 是无效结构。 */}
+                <button
+                  type="button"
+                  className="mcp-link-button mcp-tool-ledger-link"
+                  onClick={() => {
+                    // 一起解掉 key 作用域：从工具进来问的是「这个工具整体怎么样」，
+                    // 若还锁在某把 key 上，用户很可能看到 0 条并以为「没调用过」。
+                    setSelectedKeyId(null);
+                    setActiveTab('audit');
+                    setCallKeyword(activeTool.name);
+                    setCallPage(0);
+                  }}
+                >
+                  查这个工具的留档
+                </button>
               </div>
               <div className="mcp-table" role="table" aria-label="动作策略">
                 <div className="mcp-table-row is-head mcp-table-row-3" role="row">

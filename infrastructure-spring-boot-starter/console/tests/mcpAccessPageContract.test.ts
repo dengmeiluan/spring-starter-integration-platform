@@ -556,6 +556,16 @@ test('导出文件名带筛选条件，但关键字只留标记', () => {
   assert.doesNotMatch(page, /filterTag[\s\S]{0,120}?callKeyword\.trim\(\) : ''\}/, '关键字原值不该进文件名');
 });
 
+test('工具目录 → 留档：查这个工具，且一并解掉 key 作用域', () => {
+  // 看完工具策略后的下一个问题就是「它最近在干什么」。若跳过去还锁在某把 key 上，
+  // 用户很可能看到 0 条并以为「没调用过」——空结果被误读成事实。
+  assert.match(page, /查这个工具的留档/, '工具详情没有到留档的入口');
+  assert.match(page, /setSelectedKeyId\(null\);\s*\n\s*setActiveTab\('audit'\);/, '跳转没有解掉 key 作用域');
+  assert.match(page, /setCallKeyword\(activeTool\.name\)/, '跳转没有把工具名带进关键字');
+  // 工具行本身是 button：入口放在详情面板，避免嵌套 button 的无效结构
+  assert.match(page, /className="mcp-link-button mcp-tool-ledger-link"/, '入口应是详情面板里的链接按钮');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
