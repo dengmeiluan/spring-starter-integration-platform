@@ -419,9 +419,17 @@ export default function ConfigCenterPage() {
    * <p>挂在**容器**上而不是每个按钮上：两棵树共用一个处理器，新增树项不必记得接线；
    * 索引计算在纯函数 `nextTreeIndex` 里，边界（单项/空表/无关按键/越界）都有单测。
    */
-  const handleTreeKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+  const handleRovingKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+    /*
+     * 泛化为「容器 + 选择器」：树与列表共用一个处理器。
+     * 选择器写在容器的 data-roving-selector 上，新增可导航容器只要加属性，不必再写一份逻辑。
+     */
+    const selector = (event.currentTarget as HTMLElement).dataset.rovingSelector;
+    if (!selector) {
+      return;
+    }
     const buttons = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('button.config-center-tree-item'),
+      event.currentTarget.querySelectorAll<HTMLButtonElement>(selector),
     );
     const currentIndex = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (currentIndex < 0) {
@@ -633,7 +641,7 @@ export default function ConfigCenterPage() {
         style={{ gridTemplateColumns: railCollapsed ? 'minmax(0, 1fr)' : `${railWidth}px 6px minmax(0, 1fr)` }}
       >
         {railCollapsed ? null : (
-        <aside className="config-center-tree" onKeyDown={handleTreeKeyDown}>
+        <aside className="config-center-tree" data-roving-selector="button.config-center-tree-item" onKeyDown={handleRovingKeyDown}>
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Button type="text" size="small" onClick={() => setRailCollapsed(true)} aria-label="收起分组栏">
               收起 ‹
@@ -783,7 +791,7 @@ export default function ConfigCenterPage() {
           行内展示「命名空间 · 分组」+ dataId，点击直接打开该配置（命名空间由行决定）。
         */}
         {xnsMode ? (
-          <section className="config-center-list" aria-label="跨命名空间检索结果">
+          <section className="config-center-list" aria-label="跨命名空间检索结果" data-roving-selector="button.config-center-row" onKeyDown={handleRovingKeyDown}>
             <Typography.Text type="secondary">
               {xnsLoading
                 ? '正在读取服务端分组索引…'
@@ -811,7 +819,7 @@ onClick={() => {
           </section>
         ) : null}
 
-        <section className="config-center-list" hidden={xnsMode}>
+        <section className="config-center-list" hidden={xnsMode} data-roving-selector="button.config-center-row" onKeyDown={handleRovingKeyDown}>
           {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
           {!entriesLoading && entriesDenied ? (
             <div className="connection-empty-state">
