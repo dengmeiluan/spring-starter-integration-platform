@@ -584,6 +584,18 @@ test('留档请求必须带当前 key 作用域——裸调用会拉全部 key �
   assert.match(page, /loadCalls\(selectedKeyId \?\? undefined\)/, '调用点没有带作用域');
 });
 
+test('按小时分布：回答「几点开始慢」，且不补空小时', () => {
+  // 知道「哪个工具慢」之后，下一个问题就是「几点开始慢」——
+  // 持续性抖动 vs 某个整点开始，决定下一步查容量还是查外部依赖。
+  assert.match(api, /byHour\?: McpCallHourSummary\[\]/, '类型缺 byHour');
+  assert.match(api, /byHour: asArray<McpCallHourSummary>\(body\.byHour\)/, '映射没有透传 byHour');
+  assert.match(page, /aria-label="按小时分布"/, '没有渲染按小时分布');
+  assert.match(page, /UTC，只列出现过的小时/, '没有说明口径（UTC / 只列出现过的小时）');
+  // 空档不许补：补出来的空柱会被读成「这些小时有数据且都是 0」
+  assert.match(page, /callsByHour\.length > 1/, '单桶时不该画分布图');
+  assert.match(page, /只列出现过的小时/, '没有声明「不补空档」的口径');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

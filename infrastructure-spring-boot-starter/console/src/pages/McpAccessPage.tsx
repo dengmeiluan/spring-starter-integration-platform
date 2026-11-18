@@ -29,6 +29,7 @@ import {
   rotateMcpKey,
   updateMcpKey,
   type McpCallKeySummary,
+  type McpCallHourSummary,
   type McpCallToolSummary,
   type McpCallRow,
   type McpCaller,
@@ -407,6 +408,8 @@ export default function McpAccessPage() {
   const [callsScanned, setCallsScanned] = useState(0);
   /** 按工具汇总（服务端算，按最大耗时倒序）：回答「哪个工具慢」。 */
   const [callsByTool, setCallsByTool] = useState<McpCallToolSummary[]>([]);
+  /** 按小时汇总（UTC 整点）：回答「几点开始慢」。 */
+  const [callsByHour, setCallsByHour] = useState<McpCallHourSummary[]>([]);
   /** 后端本次生效的取回上限（默认 500、上限 2000）——提示里要报真实数字。 */
   const [callsLimit, setCallsLimit] = useState<number | null>(null);
   /** 「加载更早」进行中：避免连点造成重复追加。 */
@@ -557,6 +560,7 @@ export default function McpAccessPage() {
       setCallsLimit(envelope.limit ?? null);
       setCallsByKey(envelope.byKey ?? []);
       setCallsByTool(envelope.byTool ?? []);
+      setCallsByHour(envelope.byHour ?? []);
     } catch (error) {
       setCalls([]);
       setCallsFailed(errorText(error, '调用留档未加载'));
@@ -2820,6 +2824,23 @@ export default function McpAccessPage() {
                 </span>
               </span>
             ))}
+          </div>
+        ) : null}
+        {/* 按小时分布：知道「哪个工具慢」之后，下一个问题就是「几点开始慢」——
+            持续性抖动还是某个整点开始的，决定下一步查容量还是查外部依赖。
+            只画出现过的小时（后端不补空档）：空柱会被读成「有数据且都是 0」。 */}
+        {callsByHour.length > 1 ? (
+          <div className="mcp-bysum" aria-label="按小时分布">
+            <span className="mcp-bysum-title">按小时（UTC，只列出现过的小时）</span>
+            {callsByHour.slice(0, 8).map((row) => (
+              <span className="mcp-bysum-item" key={row.hour}>
+                <b>{new Date(row.hour).toISOString().slice(11, 16)}</b>
+                <span className="mcp-muted">
+                  {row.count} 次{row.failed > 0 ? ` · 失败 ${row.failed}` : ''} · 峰 {row.maxMs}ms
+                </span>
+              </span>
+            ))}
+            {callsByHour.length > 8 ? <span className="mcp-muted">…共 {callsByHour.length} 个小时</span> : null}
           </div>
         ) : null}
         <p className="mcp-note">

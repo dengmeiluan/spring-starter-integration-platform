@@ -341,6 +341,37 @@ class McpKeyServiceTest {
     }
 
     @Test
+    void callsPreviewSummarisesByUtcHourWithoutFillingGaps() {
+        // 「几点开始慢」：桶按 UTC 整点对齐；**不补齐空小时**——补空柱会被读成
+        // 「这些小时有数据且都是 0」，与「空 ≠ 没有」是同一类谎。
+        InMemoryMcpKeyStore store = new InMemoryMcpKeyStore();
+        KeyFixtures.TestClock clock = new KeyFixtures.TestClock(T0);
+        McpKeyService service = KeyFixtures.service(store, clock);
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+
+        // 同小时内两条（时钟前进 60s / 再前进 60s），然后跳过一整个小时再来一条
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 10L);
+        clock.advance(60_000L);
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", false, 30L);
+        clock.advance(2 * 3_600_000L);
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 50L);
+
+        Map<String, Object> view = service.calls(KeyFixtures.operator(), null, Integer.valueOf(50));
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> byHour = (java.util.List<Map<String, Object>>) view.get("byHour");
+        assertNotNull(byHour);
+        assertEquals(2, byHour.size(), "只输出出现过的小时，不补空档");
+        long hourStart = T0 - (T0 % 3_600_000L);
+        assertEquals(Long.valueOf(hourStart), byHour.get(0).get("hour"), "桶按 UTC 整点对齐");
+        assertEquals(2, byHour.get(0).get("count"));
+        assertEquals(1, byHour.get(0).get("failed"));
+        assertEquals(20L, byHour.get(0).get("avgMs"));
+        assertEquals(30L, byHour.get(0).get("maxMs"));
+        assertEquals(Long.valueOf(hourStart + 3_600_000L * 2), byHour.get(1).get("hour"), "升序，第二个桶是隔了一小时的那个");
+    }
+
+    @Test
     void callsPreviewDoesNotFilterWhenNoFilterGiven() {
         McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
         service.reserveQuota(service.findById(issued.getRecord().getId()));

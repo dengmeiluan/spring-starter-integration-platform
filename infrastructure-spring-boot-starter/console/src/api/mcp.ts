@@ -222,6 +222,15 @@ export interface McpCallKeySummary {
   maxMs: number;
 }
 
+/** 按小时汇总（UTC 整点，窗口内口径；只含出现过的小时）。 */
+export interface McpCallHourSummary {
+  hour: number;
+  count: number;
+  failed: number;
+  avgMs: number;
+  maxMs: number;
+}
+
 /** 按工具汇总（窗口内口径，按最大耗时倒序）。 */
 export interface McpCallToolSummary {
   tool?: string;
@@ -251,6 +260,8 @@ export interface McpCallsEnvelope {
   byKeyScope?: string;
   /** 按工具汇总（服务端算，按最大耗时倒序）：回答「哪个工具慢」。 */
   byTool?: McpCallToolSummary[];
+  /** 按小时汇总（UTC 整点，只含出现过的小时）：回答「几点开始慢」。 */
+  byHour?: McpCallHourSummary[];
   /** 筛前扫描行数：区分「筛选没命中」与「本来没有留档」。 */
   scanned?: number;
   /** 服务端是否应用了筛选。 */
@@ -380,6 +391,7 @@ export async function listMcpKeyCalls(params: {
     byKey: asArray<McpCallKeySummary>(body.byKey),
     byKeyScope: typeof body.byKeyScope === "string" ? body.byKeyScope : undefined,
     byTool: asArray<McpCallToolSummary>(body.byTool),
+    byHour: asArray<McpCallHourSummary>(body.byHour),
     // scanned = 筛前扫描了多少行。它是「筛选没命中」与「本来就没有留档」的唯一区分依据。
     scanned: typeof body.scanned === "number" ? body.scanned : asArray<McpCallRow>(body.calls).length,
     filtered: body.filtered === true,

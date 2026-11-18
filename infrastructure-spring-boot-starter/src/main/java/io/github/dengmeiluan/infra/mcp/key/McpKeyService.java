@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.Set;
 import java.util.function.LongSupplier;
 
@@ -407,6 +408,7 @@ public class McpKeyService {
         // 汇总跟着筛后的行走：否则「按 key 汇总」与表格会互相矛盾
         view.put("byKey", summarizeByKey(kept));
         view.put("byTool", summarizeByTool(kept));
+        view.put("byHour", summarizeByHour(kept));
         view.put("count", Integer.valueOf(kept.size()));
         view.put("scanned", Integer.valueOf(all.size()));
         view.put("filtered", Boolean.TRUE);
@@ -474,6 +476,7 @@ public class McpKeyService {
         view.put("calls", rows);
         view.put("byKey", summarizeByKey(rows));
         view.put("byTool", summarizeByTool(rows));
+        view.put("byHour", summarizeByHour(rows));
         view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
@@ -482,6 +485,60 @@ public class McpKeyService {
         view.put("store", auditRecorder.storeKind());
         return view;
     }
+
+    /**
+     * 按**小时**汇总（UTC，窗口内口径）。
+     *
+     * <p>为什么这条带存在：知道「哪个工具慢」之后，下一个问题必然是「几点开始慢」——
+     * 是持续性的，还是某个整点开始的抖动，决定下一步该查容量还是查外部依赖。
+     *
+     * <p>桶按 **UTC 整点**对齐并显式标注（面板所有时间都按 UTC 说，不猜读者时区）；
+     * 只输出**出现过的**小时，不补齐空小时——补空柱会被读成「这些小时有数据且都是 0」，
+     * 与「空 ≠ 没有」是同一类谎。按小时升序，方便从左到右读时间走向。
+     */
+    private static List<Map<String, Object>> summarizeByHour(List<Map<String, Object>> rows) {
+        Map<Long, Map<String, Object>> acc = new TreeMap<Long, Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            long at = numberOf(row.get("at"));
+            if (at <= 0L) {
+                continue;
+            }
+            long bucketStart = at - (at % HOUR_MILLIS);
+            Map<String, Object> bucket = acc.get(Long.valueOf(bucketStart));
+            if (bucket == null) {
+                bucket = new LinkedHashMap<String, Object>();
+                bucket.put("hour", Long.valueOf(bucketStart));
+                bucket.put("count", Integer.valueOf(0));
+                bucket.put("failed", Integer.valueOf(0));
+                bucket.put("totalMs", Long.valueOf(0L));
+                bucket.put("maxMs", Long.valueOf(0L));
+                acc.put(Long.valueOf(bucketStart), bucket);
+            }
+            bucket.put("count", Integer.valueOf(((Integer) bucket.get("count")).intValue() + 1));
+            if (!Boolean.TRUE.equals(row.get("ok"))) {
+                bucket.put("failed", Integer.valueOf(((Integer) bucket.get("failed")).intValue() + 1));
+            }
+            long ms = numberOf(row.get("ms"));
+            bucket.put("totalMs", Long.valueOf(((Long) bucket.get("totalMs")).longValue() + ms));
+            bucket.put("maxMs", Long.valueOf(Math.max(((Long) bucket.get("maxMs")).longValue(), ms)));
+        }
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> bucket : acc.values()) {
+            int count = ((Integer) bucket.get("count")).intValue();
+            long total = ((Long) bucket.get("totalMs")).longValue();
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("hour", bucket.get("hour"));
+            row.put("count", Integer.valueOf(count));
+            row.put("failed", bucket.get("failed"));
+            row.put("avgMs", Long.valueOf(count == 0 ? 0L : total / count));
+            row.put("maxMs", bucket.get("maxMs"));
+            out.add(row);
+        }
+        return out;
+    }
+
+    /** 一小时的毫秒数：整点对齐用，写成常量避免魔数散落。 */
+    private static final long HOUR_MILLIS = 3_600_000L;
 
     /**
      * 按**工具**汇总当前这一页留档（窗口内口径）。
@@ -625,6 +682,7 @@ public class McpKeyService {
         view.put("calls", rows);
         view.put("byKey", summarizeByKey(rows));
         view.put("byTool", summarizeByTool(rows));
+        view.put("byHour", summarizeByHour(rows));
         view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
@@ -682,6 +740,7 @@ public class McpKeyService {
         view.put("calls", rows);
         view.put("byKey", summarizeByKey(rows));
         view.put("byTool", summarizeByTool(rows));
+        view.put("byHour", summarizeByHour(rows));
         view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Math.max(7, properties.getAuditRetentionDays()));

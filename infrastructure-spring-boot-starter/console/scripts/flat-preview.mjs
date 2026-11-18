@@ -204,6 +204,20 @@ function api(path, search) {
     const byTool = [...toolBuckets.values()]
       .map((b) => ({ tool: b.tool, method: b.method, count: b.count, failed: b.failed, avgMs: b.count ? Math.round(b.totalMs / b.count) : 0, maxMs: b.maxMs }))
       .sort((a, b) => b.maxMs - a.maxMs);
+    // 与后端同口径的「按小时汇总」：UTC 整点桶，只含出现过的小时（不补空档）
+    const hourBuckets = new Map();
+    for (const call of page) {
+      const bucketStart = call.at - (call.at % 3_600_000);
+      const bucket = hourBuckets.get(bucketStart) || { hour: bucketStart, count: 0, failed: 0, totalMs: 0, maxMs: 0 };
+      bucket.count += 1;
+      if (!call.ok) bucket.failed += 1;
+      bucket.totalMs += Number(call.ms || 0);
+      bucket.maxMs = Math.max(bucket.maxMs, Number(call.ms || 0));
+      hourBuckets.set(bucketStart, bucket);
+    }
+    const byHour = [...hourBuckets.values()]
+      .sort((a, b) => a.hour - b.hour)
+      .map((b) => ({ hour: b.hour, count: b.count, failed: b.failed, avgMs: b.count ? Math.round(b.totalMs / b.count) : 0, maxMs: b.maxMs }));
     const byKey = [...buckets.values()]
       .map((b) => ({ keyId: b.keyId, keyName: b.keyName, count: b.count, failed: b.failed, avgMs: b.count ? Math.round(b.totalMs / b.count) : 0, maxMs: b.maxMs }))
       .sort((a, b) => b.count - a.count);
@@ -215,6 +229,7 @@ function api(path, search) {
       offset,
       byKey,
       byTool,
+      byHour,
       byKeyScope: "window",
       scanned: keyScoped.length,
       filtered: Boolean(kw) || win !== "all" || st !== "all",
