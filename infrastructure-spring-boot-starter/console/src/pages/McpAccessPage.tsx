@@ -1522,7 +1522,13 @@ export default function McpAccessPage() {
             <div className="mcp-card-head">
               <span className="mcp-eyebrow">DOCTOR</span>
               <span className="mcp-card-title">连接体检</span>
-              <span className="mcp-card-note">{readyCount}/4</span>
+              {/* 「3/4」单独摆着没人知道是谁的 3/4——补单位与口径。 */}
+              <span
+                className="mcp-card-note"
+                title="四项就绪判据：端点可发现 / 凭证已签发 / 客户端配置已复制 / 发生过一次真实调用"
+              >
+                {readyCount}/4 项就绪
+              </span>
             </div>
             <div className="mcp-doctor-readouts">
               <div className="mcp-doctor-readout">
