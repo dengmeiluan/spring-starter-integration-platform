@@ -376,6 +376,21 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
   .mcp-inspector { position: static; }
 }
 
+/* 审计表在 ≤900 就用紧凑形态：2026-11-19 实测（可达性守卫的四档）
+   768 宽下 9 列全显示要横拖 335px（635/970）——平板是最难受的一档，
+   而紧凑形态原本只在 ≤760 生效，差 8px 就错过。
+   行首五列（时间/KEY/方法/状态/耗时）带列名，其余四列进排障包。 */
+@media (max-width: 900px) {
+  .mcp-audit-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .mcp-table-row.is-head.mcp-audit-grid { display: none; }
+  .mcp-audit-row > [role='cell'][data-narrow='hide'] { display: none; }
+  .mcp-audit-row > [role='cell'][data-label]::before {
+    content: attr(data-label) ' ';
+    font-size: var(--infra-font-size-tag);
+    color: var(--qh-text-tertiary);
+  }
+}
+
 @media (max-width: 760px) {
   .mcp-table-row, .mcp-table-row-3, .mcp-audit-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 10px 8px; }
   .mcp-table-row.is-head { display: none; }
