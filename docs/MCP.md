@@ -186,6 +186,11 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
   ——**把账导出去这件事本身也是审计对象**：调用留档记的是客户端调用，
   而「谁在什么时候导走了哪一批账」是另一件事，合规视角下同样是审计对象。
   刻意**不记导出内容本身**（日志不是数据的第二副本），只记范围与条件。
+  同时经 `InfrastructureAuditLogger` 落一条宿主审计事件：`module=infrastructure-mcp-key`、
+  `action=export`、`method=INTERNAL`、`url=/mcp/keys/calls/export#<format>`，
+  `resource` 是 SAFE-12 摘要（`format=…,filters=…,rows=…,scanned=…`）。
+  **不混进 `tools/call` 审计**：调用审计记「客户端调了什么」，导出记「人把哪一批账拿走了」——
+  主体与用途都不同，混在一起按 action 过滤就会漏。
 
 `tools/call` 另经既有的 `InfrastructureAuditLogger` SPI 落一条业务审计
 （`module=infrastructure-mcp`、`action=<tool>.<action>`、`method=MCP`、`url=/mcp#<tool>.<action>`，

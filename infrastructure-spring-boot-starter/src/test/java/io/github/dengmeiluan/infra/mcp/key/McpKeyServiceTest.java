@@ -372,6 +372,36 @@ class McpKeyServiceTest {
     }
 
     @Test
+    void exportAuditGoesToHostAuditLoggerWithItsOwnAction() {
+        // 导出留痕不只写日志文件，还要进宿主的审计 SPI。
+        // 但**不能混进 tools/call 审计**：调用审计记「客户端调了什么」，
+        // 导出记「人把哪一批账拿走了」——主体与用途都不同，混在一起按 action 过滤就会漏。
+        java.util.List<io.github.dengmeiluan.infra.spi.InfraAuditEvent> events = new java.util.ArrayList<>();
+        InMemoryMcpKeyStore store = new InMemoryMcpKeyStore();
+        McpKeyService service = new McpKeyService(
+                KeyFixtures.properties(), store,
+                new McpSecretCipher(KeyFixtures.properties().getKeyEncryptionKey()),
+                KeyFixtures.registry(),
+                events::add,
+                new KeyFixtures.TestClock(T0));
+
+        service.recordExport(KeyFixtures.operator(), "kb-1", "summary",
+                "keyword=-,window=24h,status=fail,minMs=500", 3, 40, true);
+
+        assertEquals(1, events.size(), "必须发出且只发出一条审计事件");
+        io.github.dengmeiluan.infra.spi.InfraAuditEvent event = events.get(0);
+        assertEquals("infrastructure-mcp-key", event.getModule());
+        assertEquals("export", event.getAction(), "导出要有自己的 action，不混进工具调用");
+        assertEquals("INTERNAL", event.getMethod(), "导出是控制台动作，不是 MCP 协议调用");
+        assertTrue(event.isSuccess());
+        // resource 是 SAFE-12 摘要：只留范围与条数，不含秘钥/换行
+        assertTrue(event.getResource().contains("format=summary"));
+        assertTrue(event.getResource().contains("rows=3"));
+        assertTrue(event.getResource().contains("scanned=40"));
+        assertFalse(event.getResource().contains("\n"), "resource 不能有换行（SAFE-12）");
+    }
+
+    @Test
     void callsPreviewDoesNotFilterWhenNoFilterGiven() {
         McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
         service.reserveQuota(service.findById(issued.getRecord().getId()));

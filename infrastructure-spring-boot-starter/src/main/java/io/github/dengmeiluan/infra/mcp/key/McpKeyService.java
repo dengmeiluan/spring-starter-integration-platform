@@ -444,6 +444,42 @@ public class McpKeyService {
     }
 
     /**
+     * 导出留痕（日志 + 宿主审计 SPI）。
+     *
+     * <p><b>为什么单独一个 action 而不是混进 tools/call 审计</b>：调用审计记的是
+     * 「客户端调了什么」，导出记的是「人把哪一批账拿走了」——两者的主体、语义与
+     * 合规用途都不同。混在一起会让宿主的审计表出现既不是调用也不是拒绝的第三种行，
+     * 事后按 action 过滤就会漏。
+     *
+     * <p>方法口径取 {@code INTERNAL}：导出由登录态的人在控制台点出来，不是 MCP 协议里的调用。
+     *
+     * @param filtersSummary 已格式化好的筛选摘要（可为 {@code none}）
+     */
+    public void recordExport(Caller caller, String keyId, String format,
+                             String filtersSummary, int rows, int scanned, boolean truncated) {
+        String user = caller == null ? "-" : caller.getUsername();
+        log.info("[mcp-export] user={} keyId={} format={} filters={} rows={} scanned={} truncated={} schema={}",
+                user, keyId == null ? "-" : keyId, format, filtersSummary,
+                Integer.valueOf(rows), Integer.valueOf(scanned), Boolean.valueOf(truncated),
+                Integer.valueOf(1));
+        if (auditLogger == null) {
+            return;
+        }
+        // resource 是 SAFE-12 摘要：不含秘钥/URL/换行，只留范围与条数
+        String resource = "format=" + format + ",filters=" + filtersSummary
+                + ",rows=" + rows + ",scanned=" + scanned;
+        auditLogger.audit(InfraAuditEvent.builder()
+                .module("infrastructure-mcp-key")
+                .action("export")
+                .username(user)
+                .method("INTERNAL")
+                .url("/mcp/keys/calls/export#" + format)
+                .success(true)
+                .resource(resource)
+                .build());
+    }
+
+    /**
      * 把「这次给了多少、是否可能还有更多」如实写进响应。
      *
      * <p>为什么不能只给 count：默认 limit 是 500、上限 2000，而面板过去拿 count

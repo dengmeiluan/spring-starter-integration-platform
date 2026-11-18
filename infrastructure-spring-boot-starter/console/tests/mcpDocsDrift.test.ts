@@ -89,10 +89,15 @@ test('体检契约写进 docs/MCP.md，且检查项 key 一个不漏', () => {
 test('[mcp-export] 留痕存在且写进文档', () => {
   // 「把账导出去」本身也是审计对象。这条守卫盯两件事：
   // ① 控制器真的发这条日志；② 文档写了它的字段——否则运维不知道要 grep 什么。
+  // 留痕落在 service（日志 + 宿主审计 SPI 一处写），控制器只负责调用
   const controller = read('infrastructure-spring-boot-starter/src/main/java/io/github/dengmeiluan/infra/mcp/key/McpKeyAdminController.java');
-  assert.match(controller, /\[mcp-export\]/, '导出没有留痕');
+  const service = read('infrastructure-spring-boot-starter/src/main/java/io/github/dengmeiluan/infra/mcp/key/McpKeyService.java');
+  assert.match(controller, /service\.recordExport\(/, '控制器没有触发导出留痕');
+  assert.match(service, /\[mcp-export\]/, '导出没有写日志');
+  assert.match(service, /\.action\("export"\)/, '没有落宿主审计事件');
+  assert.match(service, /\.action\("export"\)[\s\S]{0,400}?\.method\("INTERNAL"\)/, '导出审计的 method 应为 INTERNAL');
   for (const field of ['user=', 'keyId=', 'format=', 'filters=', 'rows=', 'scanned=', 'truncated=', 'schema=']) {
-    assert.ok(controller.includes(field), `[mcp-export] 缺字段 ${field}`);
+    assert.ok(service.includes(field), `[mcp-export] 缺字段 ${field}`);
   }
   // 日志不是数据的第二副本：不许把导出内容写进日志
   assert.doesNotMatch(controller, /\[mcp-export\][\s\S]{0,400}?rows\.toString\(\)/, '[mcp-export] 疑似记录了内容本身');

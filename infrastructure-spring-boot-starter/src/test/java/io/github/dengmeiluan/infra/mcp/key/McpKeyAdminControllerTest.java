@@ -219,16 +219,17 @@ class McpKeyAdminControllerTest {
     void exportLeavesATraceOfWhoExportedWhat() throws Exception {
         // 「把账导出去」本身也是审计对象：谁在什么时候导走了哪一批。
         // 这里用 logback 的 ListAppender 抓真实日志行——不是断言源码里有那么一句。
-        ch.qos.logback.classic.Logger controllerLogger =
-                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(McpKeyAdminController.class);
+        // 日志现在发在 service（日志 + 宿主审计 SPI 一处写），所以挂 service 的 logger
+        ch.qos.logback.classic.Logger serviceLogger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(McpKeyService.class);
         ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
                 new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
         appender.start();
-        controllerLogger.addAppender(appender);
+        serviceLogger.addAppender(appender);
         // 必须**同时管级别**：只挂 appender 不改级别时，root 一旦被抬到 WARN，
         // 这条 INFO 就捕获不到——测试会假绿（守卫 ciContractTests 钉住了这条）。
-        ch.qos.logback.classic.Level previousLevel = controllerLogger.getLevel();
-        controllerLogger.setLevel(ch.qos.logback.classic.Level.INFO);
+        ch.qos.logback.classic.Level previousLevel = serviceLogger.getLevel();
+        serviceLogger.setLevel(ch.qos.logback.classic.Level.INFO);
         try {
             McpKeyService service = service(new InMemoryMcpKeyStore());
             MockMvc mvc = adminMvc(service);
@@ -255,8 +256,8 @@ class McpKeyAdminControllerTest {
             assertTrue(line.contains("scanned="), "必须记下扫描了多少条：" + line);
             assertTrue(line.contains("schema=1"), "必须记下契约版本：" + line);
         } finally {
-            controllerLogger.detachAppender(appender);
-            controllerLogger.setLevel(previousLevel);
+            serviceLogger.detachAppender(appender);
+            serviceLogger.setLevel(previousLevel);
         }
     }
 
