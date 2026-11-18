@@ -135,6 +135,7 @@ import {
 } from '../features/connections/ConnectionPageChrome';
 import { pageFromParams, pageToParams } from '../hooks/useServerPagination';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { useTableWindowSync } from '../hooks/useTableWindowSync';
 import ConnectionHealthBand from './ConnectionHealthBand';
 import { INFRA_TERMS } from './infraTerms';
 import { copyWithManualFallback, copiedToastText, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
@@ -687,42 +688,16 @@ export default function ConnectionsPage() {
   const [tableContentWidth, setTableContentWidth] = useState(0);
   const nominalRowHeight = 87; // 产线实测行高（双行内容列）；校准 effect 会以首行实高覆盖
   const effectiveRowHeight = measuredRowHeight || nominalRowHeight;
-  // 滚动→窗口同步：scroll 事件 rAF 合帧；窗口仍覆盖可见区（±3 行余量）时短路
-  // 返回原窗口（该帧零重渲）。滑移经 startTransition 降优先级——滚动手感不被
-  // 新行挂载阻塞，过扫缓冲吸收渲染延迟。
-  useEffect(() => {
-    const region = tableRegionRef.current;
-    const scroller = region?.querySelector<HTMLElement>('.connection-table-region .ant-table-content');
-    if (!scroller || records.length === 0) {
-      return;
-    }
-    let frame = 0;
-    const sync = () => {
-      window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(() => {
-        // startTransition：滑移渲染降为可中断低优先级——滚动手感不被新行挂载阻塞，
-        // 过扫缓冲吸收渲染延迟（covers 短路的帧不产生任何渲染工作）。
-        startTransition(() => {
-          setRenderWindow((prev) => {
-            if (renderWindowCovers(
-              prev, scroller.scrollTop, scroller.clientHeight, effectiveRowHeight, records.length,
-            )) {
-              return prev;
-            }
-            const next = calculateRenderWindow(
-              scroller.scrollTop, scroller.clientHeight, effectiveRowHeight, records.length);
-            return prev.start === next.start && prev.count === next.count ? prev : next;
-          });
-        });
-      });
-    };
-    sync();
-    scroller.addEventListener('scroll', sync, { passive: true });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      scroller.removeEventListener('scroll', sync);
-    };
-  }, [records.length, effectiveRowHeight]);
+  // 滚动→窗口同步下沉到 hooks/useTableWindowSync（页面有 3620 行硬预算；那里同时承载
+  // 「覆盖得住就整帧零工作」的快路径——理由与实测见该 hook 的文件注释）。
+  useTableWindowSync({
+    regionRef: tableRegionRef,
+    scrollerSelector: '.connection-table-region .ant-table-content',
+    total: records.length,
+    rowHeight: effectiveRowHeight,
+    renderWindow,
+    setRenderWindow,
+  });
   // 行高校准：读渲染后的首行实高（一次性读，不在滚动路径上）。
   useLayoutEffect(() => {
     if (records.length === 0) {
