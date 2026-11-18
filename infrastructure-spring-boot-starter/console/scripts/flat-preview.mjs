@@ -157,7 +157,7 @@ function mutate(method, path, body) {
 }
 
 /** API 路由表：按路径尾段匹配（顺序即优先级）。未命中返回 null（页面按可选降级处理）。 */
-function api(path, search) {
+function api(path, search, requestBody) {
   if (path === '/quotehub/api/infrastructure/session') return SESSION_MOCK;
   // MCP 接入：总览 + 密钥台账 + 审计（页面按需拉 /keys 与 /keys/calls）
   if (path.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
@@ -375,12 +375,17 @@ function api(path, search) {
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (path.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
   if (path.endsWith('/infrastructure/connections')) {
-    // 预览站也必须**应用 keyword**：否则「搜一个不存在的连接」在预览里永远搜不到空态，
-    // 那条「筛选到 0 条怎么说」的判据在这里根本验不了（2026-11-19 踩到）。
-    const kw = (search.get('keyword') || '').trim().toLowerCase();
-    if (!kw) return CONNECTION_MOCK;
-    const hit = CONNECTION_MOCK.records.filter((row) => Object.values(row)
-      .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)));
+    // 连接检索走 **POST，参数在 body 里**——只在 URL 上找 keyword 会永远返回全量，
+    // 于是「搜不到时页面上写什么」这条判据在预览站根本验不了（2026-11-19 实测）。
+    const payload = requestBody && typeof requestBody === 'object' ? requestBody : {};
+    const kw = String(payload.keyword ?? search.get('keyword') ?? '').trim().toLowerCase();
+    const rows = CONNECTION_MOCK.records || [];
+    const hit = kw
+      ? rows.filter((row) => Object.values(row)
+        .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)))
+      : rows;
+    // total 与 records 必须自冾：mock 原来写死 total=22 而 records 只有 12 条，
+    // 页面据此显示「共 22 条」，看的人没法判断是分页还是数据对不上。
     return { ...CONNECTION_MOCK, records: hit, total: hit.length };
   }
   if (path.endsWith('/infrastructure/resource-locator/options')) return RESOURCE_OPTIONS_MOCK;
@@ -439,7 +444,7 @@ http.createServer(async (req, res) => {
       }
       return json(res, { code: 200, data: mutated });
     }
-    const body = api(path, search);
+    const body = api(path, search, requestBody);
     // CSV 导出走原文（不是 JSON 包一层）：与后端端点同形，前端拿到的就是文件内容
     if (body && body.__csv) {
       res.writeHead(200, {
