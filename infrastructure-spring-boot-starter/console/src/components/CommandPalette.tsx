@@ -125,6 +125,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       stale = true;
       window.clearTimeout(timer);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- props 是父组件每次渲染的新对象，入依赖会让 200ms 防抖在父重渲时反复重启；本 effect 只关心 keyword 与 open
   }, [keyword, props.open]);
 
   // 空态的「最近使用」：面板打开且空态时拉一次

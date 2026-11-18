@@ -2063,7 +2063,6 @@ export default function ConnectionsPage() {
     deduplicationMode,
     messageApi,
     preflight,
-    secretActions,
     selectionRequest,
     selectedTemplateKeys,
     preferredProvider,
