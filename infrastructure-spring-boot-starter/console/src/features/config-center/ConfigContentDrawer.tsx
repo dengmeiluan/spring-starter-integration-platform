@@ -178,12 +178,18 @@ export default function ConfigContentDrawer({
       {!loading && !failed && content ? (
         <>
           <div className="config-center-drawer-meta">
+            {/*
+              2026-11-18 可阅读性：此前是五个裸值并列（`qa` / `分组名` / `PROPERTIES` /
+              `# public` / `1308 字符`），不熟悉这套界面的人看不出哪段是什么——尤其中间的分组名
+              形似 Data ID。现在给每个值加**行内标签**（`命名空间 · X`、`格式 · Y`），
+              不增高、不加边框，仍是同一行 chips；大小用等宽数字便于与列表里的量级对齐。
+            */}
             <Space size={8} wrap>
-              <Tag>{content.namespaceId}</Tag>
-              <Tag>{content.group}</Tag>
-              <Tag>{content.format}</Tag>
+              <Tag>命名空间 · {content.namespaceId}</Tag>
+              <Tag title={content.group}>分组 · {content.group}</Tag>
+              <SemanticTag tone="neutral">格式 · {content.format}</SemanticTag>
               {content.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
-              <Typography.Text type="secondary">{content.sizeBytes} 字符</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{content.sizeBytes} 字符</Typography.Text>
             </Space>
           </div>
           {content.masked ? (
