@@ -1359,7 +1359,9 @@ export default function ConnectionsPage() {
 
   // D2：断连恢复对齐——重连成功且本地任务非终态时，一次性发 JOB_STATUS 对齐真实状态。
   // 同一 jobId 只对齐一次；终态走既有终态 effect（含重拉列表），JOB_NOT_FOUND 诚实收敛。
-  // ⚠ 顺序约束：本 effect 依赖 resetProgress / loadConnections，必须排在它们定义之后，
+// ⚠ 依赖约束（2026-11-18 校正）：`resetProgress` 声明在本 effect **之后**，但它只在
+// `.catch` 回调里被调用——那时早已初始化，运行时安全；可一旦写进依赖数组，
+// 求值依赖时就会 TDZ（tsc 实测 TS2448/TS2454），所以它**不能**入依赖。
   // 否则 const 的 TDZ 会让整块在首次渲染时抛 "Cannot access before initialization"。
   useEffect(() => {
     if (!socketConnected) {
@@ -1393,6 +1395,7 @@ export default function ConnectionsPage() {
           jobStatusSyncRef.current = '';
         }
       });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- resetProgress 声明在本 effect 之后，入依赖会 TDZ（见上方说明）
   }, [socketConnected, progress.jobId, progress.requestId, progress.status, loadConnections, messageApi]);
 
   // 第七轮性能：VERIFY/REFRESH 期间每条 WS 进度消息都会 setState——全页（含千行

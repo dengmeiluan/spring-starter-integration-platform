@@ -125,7 +125,7 @@ export function SearchBox({
       lastEmittedRef.current = null;
       onSelectSuggestionRef.current?.(item);
     }
-  }, []);
+  }, [clearSuggestions]);
 
   // 搜索区键盘守卫（capture 阶段，先于 rc-select 与 Input 的 keydown 处理）：
   const handleKeyDownCapture = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
