@@ -109,3 +109,19 @@ test('CONTRIBUTING §8 的纪律条数必须与正文一致，且引用的守卫
     read(`infrastructure-spring-boot-starter/console/tests/${file}`);
   }
 });
+
+test('两份 README 的数字必须与 ci.yml / 权限串集合一致（中英不许各说一套）', () => {
+  const ci = read('infrastructure-spring-boot-starter/../.github/workflows/ci.yml');
+  const jobs = [...ci.matchAll(/^  ([a-z-]+):$/gm)].map((m) => m[1]).filter((job) => job !== 'push');
+  // 2026-11-19 实测：ci.yml 已有 7 个作业，而中英两份 README 分别还写着「5 个 job」/「all five」。
+  // 数字不靠人记——这里从 ci.yml 现算。
+  assert.ok(jobs.length >= 6, `只解析到 ${jobs.length} 个 CI 作业，解析可能失效`);
+  const zh = read('README.md');
+  const en = read('README_EN.md');
+  assert.ok(zh.includes(`${jobs.length} 个 job`), `README.md 没有写「${jobs.length} 个 job」（实际 ${jobs.join(",")}）`);
+  const enWords = { 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten' };
+  assert.ok(en.includes(`all ${enWords[jobs.length]} \`ci.yml\` jobs`) || en.includes(`${jobs.length} \`ci.yml\` jobs`),
+    `README_EN.md 的 ci.yml 作业数没有跟上（应为 ${jobs.length}）`);
+  // 英文版同样不许把权限串说小（曾经是 four，中文版早已 11）
+  assert.ok(en.includes('11 `infra:*`'), 'README_EN.md 的权限串数量没有跟上（应为 11）');
+});
