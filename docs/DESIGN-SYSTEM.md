@@ -459,6 +459,18 @@ node scripts/verify-density.mjs           # 视觉密度 · 相邻元素间距�
 | **用 `.Content` 校验部署产物** | `Invoke-WebRequest` 的 `.Content` 会按错误的编码解 gzip 响应：**ASCII 串能对上、中文全丢** | 用 `RawContentStream` 自己按 UTF-8 解码；且优先挑 **ASCII 标记**（类名/`mcp-sr-only` 之类）当判据，中文只作辅助 |
 
 第二条最阴：它给出的是**假红**（让你以为改动没上线），而假红会诱使你重跑一遍构建——正好掩盖真问题。
+
+两条都已固化成脚本，**不要再手搓 HTTP 请求校验产物**：
+
+```bash
+node console/scripts/verify-deployed-console.mjs --port 7788 --context /quotehub   # 宿主
+node console/scripts/verify-deployed-console.mjs --port 8899 --base=              # 预览站
+```
+
+它做三件事：原始字节按 UTF-8 解码；用**跨版本的 ASCII 类名**当指纹（`mcp-sr-only` /
+`mcp-bysum` / `mcp-sort-button` / `mcp-verdict` / `mcp-doctor` / `schemaVersion`）；
+再用一条**中文探针**确认「解码方式对不对」（中文丢了就是解码错，不是产物旧，脚本会直说）。
+另外它连读两次入口 chunk，chunk 名不一致时报告「产物正在被并发构建」。
 顺带一条：压缩后**常量名会被 minify 掉**（`DOCTOR_SCHEMA_VERSION` 在 bundle 里找不到是正常的），
 要校验就查**字符串字面量**，不要查标识符。
 
