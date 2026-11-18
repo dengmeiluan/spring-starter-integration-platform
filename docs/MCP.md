@@ -354,6 +354,9 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 - **产物校验**：`npm run verify:deployed`（原始字节 UTF-8 + ASCII 指纹 + 中文探针）；
 - **宿主真机复验（一条命令）**：`npm run verify:host -- --base http://127.0.0.1:7788/quotehub`
   —— 串起「产物指纹 + 会话闸门」两道（前者不过就直接停，因为供出的不是这一版时后面没有意义）
+  - 省时判据：若自上次真机复验以来 `console/src` 未改（`git diff --name-only <ref>..HEAD -- console/src`
+    为空），可直接用**已有 jar** 启动复验，不必重建；产物带内容哈希，chunk 名相同即同一份。
+    这条实测过：先由 git 判断「产物不会变」，启动后 chunk 仍是 `McpAccessPage-DZRB2mvz.js`——预判与运行时一致
 - **宿主会话闸门**：`npm run verify:host-session-gate`（需宿主已启动；用**无效 token** 验证
   错误路径诚实——闸门渲染、确实在打宿主接口、会话过期按钮是「重新检测」而不是「重新加载」）；
 - **api 参数映射**：类型里有的可选字段必须在函数体里被读到（`byKey` / `minMs` / `limit` 都栽过）；
