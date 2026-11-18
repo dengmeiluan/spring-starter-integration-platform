@@ -1,3 +1,4 @@
+import type { InfrastructureConnectionQuery } from '../../api/infrastructure';
 import type { InfrastructureConnectionVO, InfrastructureExportPreflightCategory } from '../../api/infrastructure';
 
 /**
@@ -37,16 +38,17 @@ export const PREFLIGHT_CATEGORY_LABELS: Record<InfrastructureExportPreflightCate
 };
 
 export const selectOptions = <T extends string,>(
-  values: T[],
+  // values 可能为空（首载/筛选未选）：调用方（工具栏契约）按 string[] | undefined 传
+  values: T[] | undefined,
   labeler: (value: T) => string = (value) => value,
 ) => (
-  values.map((value) => ({ label: labeler(value), value }))
+  (values ?? []).map((value) => ({ label: labeler(value), value }))
 );
 
 // facets 计数下拉：有服务端计数时显示「label (N)」，无计数（首载/请求失败）回退 options 枚举。
 export const facetSelectOptions = (
   counts: Record<string, number> | undefined,
-  values: string[],
+  values: string[] | undefined,
   labeler: (value: string) => string = (value) => value,
 ) => (counts
   ? Object.keys(counts).map((value) => ({
@@ -186,7 +188,7 @@ export const VERIFICATION_FAILED_CONNECTIVITY_STATUSES = ['AUTH_FAILED', 'UNREAC
 // 213 批：antd 表格注入列宽（rowSelection columnWidth=44 + expandable 展开图标列 antd6 默认 48）。
 export const ANT_TABLE_INJECTED_COLUMN_WIDTH = 44 + 48;
 
-export const queryFingerprint = (query: Record<string, unknown>) => JSON.stringify(query);
+export const queryFingerprint = (query: InfrastructureConnectionQuery) => JSON.stringify(query);
 
 // 214 批审计#13b：结构化分布（前 3 + 其余合并）——供堆叠条编码占比。
 export const distributionSegments = (

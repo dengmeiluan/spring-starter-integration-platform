@@ -1,8 +1,6 @@
 {
-  "total": 7,
+  "total": 0,
   "capturedAt": "2026-11-18",
-  "note": "tsc --noEmit 的类型错误基线（仅允许下降，不允许新增）。构建（Vite）与契约测试都不做类型检查，缺口见 scripts/typecheck-guard.mjs 的说明。清理时按文件逐个修，每修完一批把 total 下调。byFile 仅作施工参考，守卫只比对 total。",
-  "byFile": {
-    "src/pages/ConnectionsPage.tsx": 7
-  }
+  "note": "tsc --noEmit 的类型错误基线已归零：从此刻起 CI 要求**零类型错误**，不再是「不新增」。构建（Vite）与契约测试都不做类型检查，缺口说明见 scripts/typecheck-guard.mjs。清理过程：47 → 43 → 35 → 22 → 21 → 18 → 13 → 7 → 0，每批都同步下调本文件。",
+  "byFile": {}
 }

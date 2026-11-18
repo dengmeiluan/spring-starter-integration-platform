@@ -133,8 +133,11 @@ export const connectionAccessLabel = (
 ) => (value ? ACCESS_LABELS[value] : '待判定');
 
 export const connectionConnectivityLabel = (
-  value: InfrastructureConnectionConnectivityStatus | null | undefined,
-) => (value ? CONNECTIVITY_LABELS[value] : CONNECTIVITY_LABELS.NOT_VERIFIED);
+  // 参数放宽到 string：工具栏契约把标签函数当作 ConnectionLabelOf（string | null | undefined）使用
+  value: string | null | undefined,
+) => (value
+  ? CONNECTIVITY_LABELS[value as InfrastructureConnectionConnectivityStatus]
+  : CONNECTIVITY_LABELS.NOT_VERIFIED);
 
 export const connectionEnvironmentLabel = (value: string | null | undefined) => {
   if (!value) return '待识别环境';

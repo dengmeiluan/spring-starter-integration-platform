@@ -506,7 +506,9 @@ export const filterConnectionsByMode = (
   return records;
 };
 
-export const connectionProductLabel = (value: string) => PRODUCT_LABELS[value] || value || '-';
+// 参数接受 nullish：工具栏契约以 ConnectionLabelOf 形状使用它（原声明过窄导致接不上）
+export const connectionProductLabel = (value: string | null | undefined) =>
+  PRODUCT_LABELS[value as string] || value || '-';
 
 // 后端的 displayName 一度优先取 Nacos 实例名，而一个实例下挂着上百条配置：当前快照实测
 // 483 条连接只有 17 个不同的 displayName，其中 5 个值覆盖 459 条，于是 sticky 主标识列
@@ -759,7 +761,8 @@ export const connectionEmptyState = (input: {
 
 export const connectionCategoryLabel = (value: string) => CATEGORY_LABELS[value] || value || '-';
 
-export const connectionStatusLabel = (value: string) => STATUS_LABELS[value] || value || '-';
+export const connectionStatusLabel = (value: string | null | undefined) =>
+  STATUS_LABELS[value as string] || value || '-';
 
 export const connectionRecordStatusLabel = (record: InfrastructureConnectionVO) => (
   isSourceRefreshFailureSnapshot(record)
