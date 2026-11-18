@@ -64,6 +64,8 @@ const DEFAULT_MARKERS = [
   ['aria-pressed', '可点读数的按下态（「即将耗尽」下钻）'],
   ['mcp-meter-value', '配额读数（含「剩 N 次」）'],
   ['mcp-scope-group', 'KEY INSPECTOR「范围」页签的分组标题'],
+  ['data-label', '窄档表格的列名（表头藏了列名跟着值走）'],
+  ['data-narrow', '窄档收起的次要列（值都在排障包里）'],
 ];
 
 /** 中文探针：解码方式错了这一条必红。 */
