@@ -2608,7 +2608,16 @@ export default function McpAccessPage() {
             {overview.permissionMatrix.map((row) => (
               <div className={`mcp-perm${row.granted ? ' is-granted' : ''}`} key={row.key}>
                 <span className="mcp-perm-label">{row.label}</span>
-                <code className="mcp-perm-code">{row.permission}</code>
+                {/* 这个串是**要拿去宿主角色里配置**的值：窄档被省略成 infra:mcp:mana… 时，
+                    既看不见全文也没法复制——悬停给全文，点击直接复制。 */}
+                <button
+                  type="button"
+                  className="mcp-perm-code"
+                  title={`点击复制 ${row.permission}`}
+                  onClick={() => void copyText(row.permission, '权限串')}
+                >
+                  {row.permission}
+                </button>
                 <span className={`mcp-flag${row.granted ? '' : ' is-blocked'}`}>
                   {row.granted ? '已授' : '未授'}
                 </span>

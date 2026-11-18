@@ -705,6 +705,15 @@ test('首次进入引导：只列屏幕上真有的汇总带，且筛选后自�
   assert.doesNotMatch(page, /这些读数都只统计[\s\S]{0,40}?三条都/, '引导措辞写死了「三条」');
 });
 
+test('能力矩阵的权限串必须能看全、能复制（它是要拿去宿主配置的值）', () => {
+  // 实测（768/390 截图）：权限串被省略成 infra:mcp:mana…，而它恰恰是用户要粘贴到
+  // 宿主角色里的那个值——把关键信息藏在一个省略号后面，等于让人去猜。
+  assert.match(page, /title=\{`点击复制 \$\{row\.permission\}`\}/, '权限串没有悬停显示全文');
+  assert.match(page, /onClick=\{\(\) => void copyText\(row\.permission, '权限串'\)\}/, '权限串不可复制');
+  // 窄档必须折行显示全文，而不是继续省略
+  assert.match(css, /\.mcp-perm-code \{ white-space: normal; overflow-wrap: anywhere; overflow: visible; \}/, '窄档没有让权限串折行');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

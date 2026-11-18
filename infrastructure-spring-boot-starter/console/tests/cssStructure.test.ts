@@ -228,7 +228,9 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * 死样式在 `deadStyleSelectors`，扁平四条硬规则在 `tests/flatLanguage.test.ts`。 */
 // 2026-11-18 +3：读数带「结构漂移」改为可点下钻，新增 4 条（cursor/hover/focus/is-active）
 // + 1 行注释；同时压缩了 polish/mcp 两处历史注释。基线随之上调到实测值。
-const STYLE_LINE_BASELINE = 7817;
+// 2026-11-18 +4：本轮窄档可达性批次净增——权限串改可点复制（button 化 + hover/focus 三条）、
+// 窄档折行两条、平台链接页页头/页脚折行一组；已跑 deadStyleSelectors 确认 0 死样式后上调。
+const STYLE_LINE_BASELINE = 7862;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {
