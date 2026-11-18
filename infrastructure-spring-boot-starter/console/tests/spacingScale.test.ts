@@ -24,8 +24,8 @@ import test from 'node:test';
 const STYLES_DIR = new URL('../src/styles/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const ALLOWED_PX = new Set([0, 1, 2, 4, 6, 8, 10, 12, 16, 24, 32, 40]);
 
-/** 基线（2026-11-18 实测 74 → 当日烧掉 connections.css 的 12 处后降到 62）。**只允许下调**。 */
-const OFF_SCALE_BASELINE = 62;
+/** 基线（2026-11-18：74 → connections.css 后 62 → detail-drawer.css 后 55）。**只允许下调**。 */
+const OFF_SCALE_BASELINE = 57;
 /** 已存在的离标尺取值集合：新增取值即失败（即使总数没涨，也说明引入了新"半格"）。 */
 const KNOWN_OFF_SCALE_VALUES = new Set([3, 5, 14, 18, 20, 22, 26, 28, 30, 48]);
 

@@ -1,11 +1,11 @@
-﻿.infrastructure-drawer .ant-drawer-body {
-  padding: 18px 24px 10px;
+.infrastructure-drawer .ant-drawer-body {
+  padding: 16px 24px 10px;
 }
 
 /* 坐标台（2026-11-13）：抽屉头 = 身份块。标题在左（等宽连接名 + 徽标行），关闭钮在右——
    antd 6 的 header-title 是 close+title 的 flex，反向后关闭钮自然落到行尾。 */
 .infrastructure-drawer .ant-drawer-header {
-  padding: 16px 24px 14px;
+  padding: 16px 24px 12px;
   border-bottom: 1px solid var(--qh-border);
 }
 .infrastructure-drawer .ant-drawer-header-title {
@@ -224,7 +224,7 @@
 }
 
 .infrastructure-drawer-content .ant-tabs-nav {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .infrastructure-tab-content {
@@ -238,7 +238,7 @@
    （空态块、验证历史加载块、历史条目、凭据行）本来就带 muted-bg，再各描一圈
    1px 是把同一层分组画了两遍（审计 R1/R15：嵌套层只用底色差）。 */
 .connection-detail-empty {
-  padding: 14px;
+  padding: 12px;
   background: var(--qh-muted-bg);
   border: 0;
   border-radius: var(--infra-radius-lg);
@@ -338,7 +338,7 @@
 
 .infrastructure-secret-row > div {
   display: grid;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
 }
 
