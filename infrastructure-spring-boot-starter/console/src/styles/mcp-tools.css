@@ -85,7 +85,9 @@
 .mcp-pager { position: sticky; bottom: 0; z-index: 1; background: var(--qh-panel-bg); padding: 8px 0; margin: 0; }
 /* 能力矩阵：一行一项能力（标签 + 权限串 + 授没授）。用柔底区块而不是表格——
    它只有四行，表格会把「这里只是说明」读成「这里能操作」。 */
-.mcp-perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px; }
+/* min(240px, 100%)：minmax 的下限不能比容器还宽——390 宽下容器只有 225，
+   写死 240 就是 15px 溢出（2026-11-18 由「无横向裁切」断言在密钥工作台抓到）。 */
+.mcp-perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 6px; }
 .mcp-perm { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-md); min-width: 0; }
 .mcp-perm-label { font-size: var(--infra-font-size-tag); color: var(--qh-text); white-space: nowrap; }
 .mcp-perm-code { flex: 1 1 auto; min-width: 0; font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -369,6 +371,8 @@
      把舞台撑出横向滚动，右侧数字被裁掉半截。
      窄档把 hero 字号收一档并允许值本身折行：读数完整比字号大气更重要。 */
   .mcp-kpi-row { gap: 16px; }
+  /* 权限标签在窄档允许折行：nowrap 会把行撑宽（同上，390 下实测） */
+  .mcp-perm-label { white-space: normal; }
   .mcp-kpi { flex: 1 1 92px; }
   .mcp-kpi-value { font-size: var(--infra-font-size-strong); overflow-wrap: anywhere; }
 }

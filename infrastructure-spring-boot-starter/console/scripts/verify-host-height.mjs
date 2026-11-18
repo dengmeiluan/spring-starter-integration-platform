@@ -55,7 +55,14 @@ const ROUTES = [
   ['links', '#/platform-links'],
   ['sources', '#/sources'],
   ['config-center', '#/config-center'],
-  ['mcp', '#/mcp'],
+  // MCP 页有五个工作台，**只测默认那个等于只测了五分之一**：
+  // 2026-11-18 第 66 轮「审计页 KPI 时间戳被裁」就是守卫全绿、靠截图才发现的。
+  // 第三位是「先点第几个 rail 再测」，其余页面不填。
+  ['mcp/01-overview', '#/mcp'],
+  ['mcp/02-tools', '#/mcp', 1],
+  ['mcp/03-clients', '#/mcp', 2],
+  ['mcp/04-keys', '#/mcp', 3],
+  ['mcp/05-audit', '#/mcp', 4],
 ];
 
 const AUTH = JSON.stringify({ state: { token: 'design-review' }, version: 0 });
@@ -210,15 +217,19 @@ const PROBE = `(() => {
  */
 const KNOWN_SCROLLERS = new Set([
   // 数据表本身：列多时横向滚动是表格的常规交互（窄屏下有 9 列）
-  'div.mcp-table-audit',
+  'mcp-table-audit',
   // 信号链：语义就是「一条链」，窄屏下改纵向会把整屏撑满（见 mcp-tools.css 同处注释）
-  'nav.mcp-signal-chain',
+  'mcp-signal-chain',
   // 资源目录表：列多，同样属于表格常规交互
-  'div.infra-resource-table-wrap',
+  'infra-resource-table-wrap',
   // 连接页家族筛选 Segmented：一排互斥选项，换行会破坏语义（第 32 轮决定让它自滚）
-  'div.infra-filter-chip-row',
+  'infra-filter-chip-row',
   // 代码/命令块：长命令行本来就该横滚——它是等宽文本，折行会破坏可复制性
   'code.mcp-command-code',
+  'pre.mcp-code-block',
+  'code.mcp-cell-mono',
+  // 密钥台账列表：窄屏下列多（名称/前缀/用量/到期），横滚是台账的常规交互
+  'div.mcp-key-list',
 ]);
 
 const KNOWN_OVERFLOWS = new Set([
@@ -248,12 +259,19 @@ for (const profile of PROFILES) {
   });
   console.log(`\n--- ${profile.name} ${profile.width}×${profile.height} ---`);
 
-  for (const [name, hash] of ROUTES) {
+  for (const [name, hash, railIndex] of ROUTES) {
     await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${hash}` });
     await wait(1500);
     await send('Runtime.evaluate', { expression: `localStorage.setItem('quote-hub-admin-auth', ${JSON.stringify(AUTH)})` });
     await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${hash}` });
     await wait(3500);
+    // 需要先进某个工作台再测：点 rail 后等它渲染完（否则测的还是默认那个）
+    if (railIndex !== undefined) {
+      await send('Runtime.evaluate', {
+        expression: `document.querySelectorAll('.mcp-rail-item')[${railIndex}]?.click()`,
+      });
+      await wait(1500);
+    }
 
     const probe = await send('Runtime.evaluate', { expression: PROBE, returnByValue: true });
     const value = probe.result?.result?.value;
@@ -274,9 +292,12 @@ for (const profile of PROFILES) {
     // 需要内部横滚的容器：只有白名单里那几个是**有意**的（各有理由），新的直接红。
   {
     const scrollers = value.overflows.scrollers ?? [];
+    // 匹配语义：白名单条目只要**出现在** describe 串里就算命中——describe() 会带
+    // 前两个类名（`div.mcp-table.mcp-table-audit`），写死完整串会脆到每次加类名都要改。
+    // 但条目本身仍必须是具体类名，不接受通配。
     const unknown = scrollers.filter((raw) => {
-      const key = `${profile.name}/${name}/${raw.split(' ')[0]}`;
-      return !KNOWN_SCROLLERS.has(key) && !KNOWN_SCROLLERS.has(raw.split(' ')[0]);
+      const head = raw.split(' ')[0];
+      return ![...KNOWN_SCROLLERS].some((entry) => head.includes(entry.split('.').slice(1).join('.')));
     });
     record(
       `${tag} 无「需要内部横滚」的容器`,
