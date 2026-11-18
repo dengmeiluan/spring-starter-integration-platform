@@ -1519,6 +1519,29 @@ export default function McpAccessPage() {
               >
                 复制报告
               </Button>
+              {/* 机器消费者（巡检脚本 / CI）需要结构化结果：Markdown 是给人看的，
+                  JSON 是给程序看的。两者都从同一份 doctorReport 生成，不会各说一套。 */}
+              <Button
+                size="small"
+                disabled={!doctorReport}
+                onClick={() => doctorReport && void copyText(
+                  JSON.stringify({
+                    verdict: doctorReport.verdict,
+                    summary: doctorReport.summary,
+                    checkedAt: new Date().toISOString(),
+                    checks: doctorReport.checks.map((check) => ({
+                      key: check.key,
+                      label: check.label,
+                      level: check.level,
+                      detail: check.detail,
+                      ...(check.action ? { action: check.action } : {}),
+                    })),
+                  }, null, 2),
+                  '体检 JSON',
+                )}
+              >
+                复制 JSON
+              </Button>
             </div>
             {/* 体检结果必须显示出来，而不是只弹一条 toast：
                 用户要能逐条看到「哪一项不合格、下一步做什么」。 */}

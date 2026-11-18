@@ -661,6 +661,17 @@ test('审计表行间可用 ↑/↓ 跳转（50 行表格里 Tab 40 次不可用
   assert.doesNotMatch(page, /className=\{`mcp-table-row mcp-audit-grid mcp-audit-row[^`]*`\}\s*\n\s*role="row"\s*\n\s*tabIndex=/, '行不该成为 Tab 停靠点');
 });
 
+test('体检结果可复制为 JSON（机器消费者要结构化，不是 Markdown）', () => {
+  // Markdown 给人看，JSON 给巡检脚本/CI 看。两者都从同一份 doctorReport 生成，不会各说一套。
+  assert.match(page, /复制 JSON/, '没有 JSON 复制入口');
+  assert.match(page, /verdict: doctorReport\.verdict/, 'JSON 缺 verdict');
+  assert.match(page, /checkedAt: new Date\(\)\.toISOString\(\)/, 'JSON 缺 checkedAt（巡检要能判断新鲜度）');
+  // checks 的每一项都要有稳定 key：脚本按 key 断言，而不是按中文标签
+  assert.match(page, /key: check\.key,[\s\S]{0,120}?level: check\.level/, 'JSON 的 checks 缺稳定键或缺级别');
+  // action 只在不合格/需注意时才有：缺省不能被写成空字符串
+  assert.match(page, /\.\.\.\(check\.action \? \{ action: check\.action \} : \{\}\)/, 'action 缺省时应省略而不是空串');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
