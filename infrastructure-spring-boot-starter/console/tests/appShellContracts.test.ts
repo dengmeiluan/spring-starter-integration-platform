@@ -15,6 +15,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { bindSlashFocus, isEditableTarget, shouldAutoSelectKeyword } from '../src/pages/searchFocus.ts';
 import { parseSearchSyntax, SYNTAX_LABELS } from '../src/pages/searchSyntax.ts';
 import { mergeSuggestions, shouldSubmitKeywordOnEnter } from '../src/pages/searchBoxLogic.ts';
+import { stripComments } from './helpers/sourceText.ts';
 
 // ── 原 commandPaletteView.test.ts ────────────────────────────
 {
@@ -227,19 +228,19 @@ test('worded actions reference the shared terms constants', () => {
 
 // ── 原 sessionExpiredContract.test.ts ────────────────────────────
 {
-const authStore = readFileSync(new URL('../src/store/auth.ts', import.meta.url), 'utf8');
-const request = readFileSync(new URL('../src/api/request.ts', import.meta.url), 'utf8');
-const socket = readFileSync(new URL('../src/socket/infraSocket.ts', import.meta.url), 'utf8');
-const connectionsPage = readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8');
+const authStore = stripComments(readFileSync(new URL('../src/store/auth.ts', import.meta.url), 'utf8'));
+const request = stripComments(readFileSync(new URL('../src/api/request.ts', import.meta.url), 'utf8'));
+const socket = stripComments(readFileSync(new URL('../src/socket/infraSocket.ts', import.meta.url), 'utf8'));
+const connectionsPage = stripComments(readFileSync(new URL('../src/pages/ConnectionsPage.tsx', import.meta.url), 'utf8'));
 // 2026-11-13：连接页的横幅条（含 SessionExpiredNotice）下沉到 ConnectionPageChrome。
 // 「两页都挂载失效位」的契约不变，只是连接页那一份现在住在这个模块里——按归属读取。
-const connectionsChrome = readFileSync(
+const connectionsChrome = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionPageChrome.tsx', import.meta.url),
   'utf8',
-);
-const locatorPage = readFileSync(new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url), 'utf8');
-const capabilities = readFileSync(new URL('../src/features/connections/connectionCapabilities.ts', import.meta.url), 'utf8');
-const notice = readFileSync(new URL('../src/components/SessionExpiredNotice.tsx', import.meta.url), 'utf8');
+));
+const locatorPage = stripComments(readFileSync(new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url), 'utf8'));
+const capabilities = stripComments(readFileSync(new URL('../src/features/connections/connectionCapabilities.ts', import.meta.url), 'utf8'));
+const notice = stripComments(readFileSync(new URL('../src/components/SessionExpiredNotice.tsx', import.meta.url), 'utf8'));
 
 test('D1: auth store 持有 sessionExpired 显式态且不持久化', () => {
   assert.match(authStore, /sessionExpired: boolean/);
@@ -331,7 +332,7 @@ test('六页都必须有失败态的显式呈现', () => {
   for (const [label, rel] of PAGES) {
     const file = join(SRC, rel);
     assert.ok(existsSync(file), `页面文件不存在：${rel}`);
-    const src = readFileSync(file, 'utf8');
+    const src = stripComments(readFileSync(file, 'utf8'));
     // 至少要有一种失败态呈现：Result / Alert / Failed 状态 / 失败文案
     const hasFailureUi = /<Result|<Alert|ant-alert|Failed|failed|加载失败|请求失败|读取失败|未加载/.test(src);
     if (!hasFailureUi) missing.push(`${label}（${rel}）`);
@@ -346,7 +347,7 @@ test('六页都必须有失败态的显式呈现', () => {
 test('失败态必须给出「怎么办」', () => {
   const missing = [];
   for (const [label, rel] of PAGES) {
-    const src = readFileSync(join(SRC, rel), 'utf8');
+    const src = stripComments(readFileSync(join(SRC, rel), 'utf8'));
     const hasAction = /重试|重新加载|再试|重新读取|重新进入/.test(src);
     if (!hasAction) missing.push(label);
   }
@@ -371,7 +372,7 @@ test('必须区分「会话失效」与「网络失败」（处置完全不同�
   //      「用不用某个组件」是实现选择，「有没有说清怎么办」才是契约。
   const missing = [];
   for (const [label, rel] of PAGES) {
-    const src = readFileSync(join(SRC, rel), 'utf8');
+    const src = stripComments(readFileSync(join(SRC, rel), 'utf8'));
     // 两种合法实现：共享组件，或内联文案里明确指向「回门户 / 重新进入」
     const usesSharedComponent = /<SessionExpiredNotice[^>]*\/?>/.test(src);
     const hasInlineGuidance = /会话已失效[\s\S]{0,40}(回|重新进入)|回到门户|从门户/.test(src);
@@ -388,7 +389,7 @@ test('必须区分「会话失效」与「网络失败」（处置完全不同�
 test('错误态验证脚本存在且能构造真实失败', () => {
   const script = join(HERE, '..', 'scripts', 'verify-error-state.mjs');
   assert.ok(existsSync(script), '缺少 scripts/verify-error-state.mjs');
-  const src = readFileSync(script, 'utf8');
+  const src = stripComments(readFileSync(script, 'utf8'));
   // 必须排在 demo 数据层之后接管 XHR（否则会被它的合成数据绕过）
   assert.match(
     src,

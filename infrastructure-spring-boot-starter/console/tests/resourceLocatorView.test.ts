@@ -65,6 +65,7 @@ import {
   detectSearchIntent,
 } from '../src/features/resource-locator/resourceLocatorView.ts';
 import * as resourceLocatorView from '../src/features/resource-locator/resourceLocatorView.ts';
+import { stripComments } from './helpers/sourceText.ts';
 
 test('labels production and test scopes without implying credential access', () => {
   assert.equal(scopeLabel('prod'), '生产：资源定位只读');
@@ -1512,10 +1513,10 @@ test('sql highlight marks backtick identifiers and numeric literals (2026-09-01 
 });
 
 test('ddl download button saves full sql as a file', () => {
-  const source = readFileSync(
+  const source = stripComments(readFileSync(
     new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
     'utf8',
-  );
+  ));
   // DDL 卡片双通道导出：复制（剪贴板）+ 下载（Blob 文件，不受剪贴板限制）
   assert.match(source, /DownloadOutlined/);
   assert.match(source, /anchor\.download = /);

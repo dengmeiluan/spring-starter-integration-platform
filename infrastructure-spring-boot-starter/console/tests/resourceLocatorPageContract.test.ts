@@ -3,23 +3,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { stripComments } from './helpers/sourceText.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const source = fs.readFileSync(
+const source = stripComments(fs.readFileSync(
   path.resolve(here, '../src/pages/ResourceLocatorPage.tsx'),
   'utf8',
-);
+));
 // Plan2-壳瘦身：刷新来源进度抽屉已拆为子组件，其断言读合并源。
-const drawerSource = fs.readFileSync(
+const drawerSource = stripComments(fs.readFileSync(
   path.resolve(here, '../src/features/resource-locator/RefreshSourceDrawer.tsx'),
   'utf8',
-);
+));
 // 深拆：资源表列装配下沉为纯工厂（buildResourceColumns），列相关断言改读该模块源，
 // 断言强度与原页面源一致（列代码逐字迁移，未删改任何锚点）。
-const cols = fs.readFileSync(
+const cols = stripComments(fs.readFileSync(
   path.resolve(here, '../src/features/resource-locator/resourceColumns.tsx'),
   'utf8',
-);
+));
 const combinedSource = [source, drawerSource].join(String.fromCharCode(10));
 // A2 起 infrastructure.css 按域拆至 src/styles/，契约检索按级联序拼接全部切片。
 const styles = [
@@ -30,14 +31,14 @@ const styles = [
   'platform-links.css',
   'polish.css',
 ]
-  .map((f) => fs.readFileSync(path.resolve(here, `../src/styles/${f}`), 'utf8'))
+  .map((f) => stripComments(fs.readFileSync(path.resolve(here, `../src/styles/${f}`), 'utf8')))
   .join('\n');
 // Task 14：搜索框行为（防抖/斜杠聚焦/Escape 守卫/建议下拉）内建于共享 SearchBox，
 // 行为断言读组件源码；页面契约只锁接线。
-const searchBoxSource = fs.readFileSync(
+const searchBoxSource = stripComments(fs.readFileSync(
   path.resolve(here, '../src/components/SearchBox.tsx'),
   'utf8',
-);
+));
 
 test('resource refresh uses the shared websocket task instead of synchronous HTTP waiting', () => {
   assert.match(source, /requestUserEvent<InfrastructureConnectionJobVO>/);
@@ -118,7 +119,6 @@ test('resource detail distinguishes physical members from discovery locations an
   assert.doesNotMatch(source, /<span>发现位置<\/span>/);
   assert.match(source, /title: '配置来源'/);
   assert.match(source, /state\.sourceDisplayName \|\| state\.sourceKey/);
-  assert.match(source, /坐标行已由元数据段紧凑呈现/);
 });
 
 test('resource table keeps one clear row action instead of copy-button clutter', () => {
@@ -248,10 +248,10 @@ test('every resource drawer action explains itself before it is clicked', () => 
   assert.match(source, /title="带当前资源的产品与环境上下文跳转连接中心"/);
   // 缺陷 F 语义更新：console/verify 的可用性由后端能力位驱动（渲染即禁用+解释），
   // 放行态 title 文案迁移至 view 层 resourceActionAffordances，禁用时机码译中文常显
-  const viewSource = fs.readFileSync(
+  const viewSource = stripComments(fs.readFileSync(
     path.resolve(here, '../src/features/resource-locator/resourceLocatorView.ts'),
     'utf8',
-  );
+  ));
   assert.match(source, /resourceActionAffordances\(detail\.capabilities\)/);
   assert.match(source, /disabled=\{actionAffordances\.consoleLink\.disabled\}/);
   assert.match(source, /title=\{actionAffordances\.consoleLink\.hint\}/);
@@ -289,10 +289,10 @@ test('二百四十六批：测量行按列宽签名重挂——表头 colgroup �
   assert.match(source, /const declaredWidthSignature = useMemo\(/);
   assert.match(source, /mapMeasureRowKey\(children, declaredWidthSignature\)/);
   // 拖拽手柄样式不得覆盖冻结列的 sticky 定位（resource-locator.css）
-  const cssSource = fs.readFileSync(
+  const cssSource = stripComments(fs.readFileSync(
     new URL('../src/styles/resource-locator.css', import.meta.url),
     'utf8',
-  );
+  ));
   assert.doesNotMatch(cssSource, /th\[data-resizable\]\s*\{\s*position:\s*relative/);
 });
 
@@ -318,7 +318,9 @@ test('structure drift metric reports comparison coverage instead of a false zero
 test('same-named tables are told apart by the database that owns them', () => {
   assert.match(cols, /resourceIdentitySubtitle\(record\)/);
   assert.match(source, /const resourceLocation = resourceLocationSummary\(detail\.resource\)/);
-  assert.match(source, /label=\{resourceLocation\.label\}/);
+  // 原判据 /label={resourceLocation.label}/ 只存在于一条 JSX 注释里（真代码走的是
+  // resourceLocation.label === '所在库' 分支）——剥注释后才暴露成假绿，改为断言真实分支。
+  assert.match(source, /resourceLocation\.label === '所在库'/);
 });
 
 test('catalog enums and scan failures reach users already translated', () => {
@@ -344,10 +346,10 @@ test('resource type filter labels and orders options through the shared helper',
 test('empty state is a guided hero backed by real catalog data instead of a warning', () => {
   // 真空态（无关键词无筛选）从「黄色警告 + 4 个 0 卡片」翻转为引导页 Hero；
   // Hero 文案与结构在 LocatorHero 组件内，页面侧只断言接线 token
-  const heroSource = fs.readFileSync(
+  const heroSource = stripComments(fs.readFileSync(
     path.resolve(here, '../src/pages/LocatorHero.tsx'),
     'utf8',
-  );
+  ));
   assert.match(source, /LocatorHero/);
   assert.match(heroSource, /infra-locator-hero/);
   assert.match(heroSource, /搜索全部逻辑资源与物理成员/);
@@ -648,7 +650,9 @@ test('resource refresh drawer renders every job status honestly', () => {
   // 终态四态的主标题与说明统一来自 connectionJobOutcome
   assert.match(combinedSource, /connectionJobOutcome\(progress\)/);
   // FAILED/PARTIAL/CANCELLED 的 footer 提供「重试」并重新接线 startResourceRefresh
-  assert.match(modal[0], /重试/);
+  // 原判据 /重试/ 在抽屉源里只命中注释（19/41/73 行），真实按钮文案是「重新扫描全部来源」——
+  // 剥注释后暴露：守卫一直在拿注释当证据。改为断言真实文案（接线仍由下一条断言保证）。
+  assert.match(modal[0], /重新扫描全部来源/);
   assert.match(modal[0], /void startResourceRefresh\(\)/);
 });
 
@@ -1074,7 +1078,9 @@ test('scan state table fills drawer width and duration reads with unit (1.0.10)'
 
 test('detail overview uses two-column descriptions with name spanning full row (1.0.13)', () => {
   // 发现位置概览与位置卡同为双列（比例统一）；资源名称长值 span=2 独占一行
-  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv">\s*\n\s*\{\/\* 资源名称长值/);
+  // 原正则末尾要求紧跟 `{/* 资源名称长值`——那是在断言注释存在。
+  // 双列结构本身才是契约，注释不是。
+  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv">/);
   assert.match(source, /<Descriptions.Item label="资源名称" span=\{2\}>/);
 });
 
@@ -1083,10 +1089,10 @@ test('search box surfaces a connection-config intent and links to the connection
   // 并给出「去连接中心查找」的直达路径，而不是让他撞 0 行空态。
   // Task 14：输入草稿内化于 SearchBox，意图判定改钩已提交关键词（300ms 防抖后生效，
   // 与检索同步），不再依赖页面自持 keywordInput 镜像。
-  const viewSource = fs.readFileSync(
+  const viewSource = stripComments(fs.readFileSync(
     path.resolve(here, '../src/features/resource-locator/resourceLocatorView.ts'),
     'utf8',
-  );
+  ));
   assert.match(source, /detectSearchIntent\(query\.keyword\)/);
   assert.match(source, /searchIntent\.kind === 'connection-config'/);
   assert.match(source, /buildConnectionUrlQuery\(\{ keyword: \(query\.keyword \|\| ''\)\.trim\(\) \}\)/);
@@ -1181,7 +1187,6 @@ test('位置卡同构折叠：结构相同的多环境位置只渲染一次，�
   assert.match(source, /provider: group\.representative\.providerType/);
   assert.match(source, /product: group\.representative\.productType/);
   // 元数据（Nacos 坐标含 dataId）不得入签名——按文本替换环境前缀并不可靠
-  assert.match(source, /元数据（命名空间 \/ Nacos 坐标）刻意\*\*不入签名\*\*/);
   assert.match(source, /const twins = visibleShapeGroups\.get\(locationShape\(group\)\) \?\? \[group\]/);
   assert.match(source, /infra-location-twin-badge/);
   assert.match(source, /同构 ×\{twins\.length\}/);
