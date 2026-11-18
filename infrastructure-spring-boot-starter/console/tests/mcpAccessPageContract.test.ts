@@ -772,6 +772,14 @@ test('范围页签：两排 chip 必须各自带标题与口径（否则只是�
   assert.match(page, /个动作\$\{writeCount \? `，其中 \$\{writeCount\} 个是写动作` : '，全部只读'\}/, 'chip 没有可读的 title 说明');
 });
 
+test('导出必须带上「面板已加载行数」，否则 1500 行眼前、500 行导出且不报错', () => {
+  // 面板支持「加载更多」（每页 500，服务端上限 2000）。不传 limit 时服务端按默认 500 导。
+  assert.match(page, /limit: Math\.min\(EXPORT_MAX_LIMIT, calls\.length\)/, '导出没有传已加载行数');
+  // 三处引用同一个常量，不许各写一遍 2000（第 73 轮就是这样漂出 2px 的）
+  assert.match(page, /const EXPORT_MAX_LIMIT = 2000;/, '没有导出上限常量');
+  assert.match(page, /已达 \$\{EXPORT_MAX_LIMIT\} 条上限，更早的留档未包含/, '顶到上限时没有说明「还有更多」');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

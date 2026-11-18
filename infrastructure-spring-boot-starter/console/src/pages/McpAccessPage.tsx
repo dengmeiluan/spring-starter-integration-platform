@@ -219,6 +219,14 @@ const CLIENTS: ClientProfile[] = [
  */
 const CLIENT_COUNT = CLIENTS.filter((client) => client.snippet !== 'none').length;
 
+/**
+ * 留档一次最多取多少条（服务端 `McpKeyService.calls` 的夹取上限）。
+ *
+ * <p>面板分页、导出 limit、以及「已达上限」的提示都引用它——
+ * 三处写死同一个 2000 会漂（第 73 轮的 2px 溢出就是这么来的）。
+ */
+const EXPORT_MAX_LIMIT = 2000;
+
 /** 排障三段：这三条占了「客户端连不上」的绝大多数，且都有确定的判据。 */
 const TROUBLESHOOTING: Array<{ title: string; body: (endpoint: string) => string }> = [
   {
@@ -684,6 +692,10 @@ export default function McpAccessPage() {
       // 而不是「整段账自己回 Excel 再筛一遍」。
       const csv = await exportMcpCallsCsv({
         ...(selectedKeyId ? { keyId: selectedKeyId } : {}),
+        // 面板支持「加载更多」（每页 500，服务端上限 2000）：不传 limit 的话
+        // 服务端按默认 500 导——眼前 1500 行、导出 500 行，且不报错。
+        // 传「已加载条数」才能保证导出覆盖你看到的那一批。
+        ...(calls.length > 0 ? { limit: Math.min(EXPORT_MAX_LIMIT, calls.length) } : {}),
         ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
         ...(callWindow !== 'all' ? { window: callWindow } : {}),
         ...(callStatus !== 'all' ? { status: callStatus } : {}),
@@ -714,10 +726,14 @@ export default function McpAccessPage() {
         messageApi.success(`已导出汇总 ${rows} 行（按 key / 工具 / 小时）`);
         return;
       }
+      // 导出上限与面板加载上限同为 2000：顶到上限时必须说明「还有更多」，
+      // 否则这句话会被读成「全部就这些」（§11 第 3 条：截断要说可能还有更多）。
+      const capped = calls.length >= EXPORT_MAX_LIMIT;
+      const capNote = capped ? `；已达 ${EXPORT_MAX_LIMIT} 条上限，更早的留档未包含` : '';
       messageApi.success(
         callFilterActive
-          ? `已导出当前筛选结果 ${rows} 条（与面板同口径）`
-          : `已导出最近 ${rows} 条（与面板同口径）`,
+          ? `已导出当前筛选结果 ${rows} 条（与面板同口径）${capNote}`
+          : `已导出最近 ${rows} 条（与面板同口径）${capNote}`,
       );
     } catch (error) {
       messageApi.error(errorText(error, '导出失败'));

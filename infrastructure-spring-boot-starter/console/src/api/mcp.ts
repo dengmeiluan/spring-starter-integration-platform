@@ -324,6 +324,14 @@ export async function listMcpKeys(): Promise<McpKeysEnvelope> {
 export async function exportMcpCallsCsv(
   params: {
     keyId?: string;
+    /**
+     * 导出条数上限（服务端默认 500、夹到 2000）。
+     *
+     * <p>面板必须传「当前已加载的行数」：它支持连续「加载更多」（每页 500），
+     * 不传的话服务端按默认 500 导——用户眼前有 1500 行、导出只有 500 行，
+     * 而且不会报错（§11「导出的必须就是看到的」）。
+     */
+    limit?: number;
     keyword?: string;
     window?: string;
     status?: string;
@@ -338,6 +346,10 @@ export async function exportMcpCallsCsv(
     // 「面板显示 3 条、导出 47 条」——不会报错，只会让人开始不信任这两个数字。
     params: {
       ...(params.keyId ? { keyId: params.keyId } : {}),
+      // 逐字段映射，容易漏：2026-11-18 我在类型里加了 limit 却忘了这里，
+      // 于是「导出带上已加载行数」静默失效（面板 1500 行、导出 500 行）。
+      // apiParamMappingContracts 现在守着这条。
+      ...(params.limit && params.limit > 0 ? { limit: params.limit } : {}),
       ...(params.keyword && params.keyword.trim() ? { keyword: params.keyword.trim() } : {}),
       ...(params.window && params.window !== 'all' ? { window: params.window } : {}),
       ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
