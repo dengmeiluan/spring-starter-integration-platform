@@ -696,6 +696,9 @@ test('首次进入引导：只列屏幕上真有的汇总带，且筛选后自�
   assert.match(page, /const firstRunHints = \[/, '没有自适应引导内容');
   assert.match(page, /callsByKey\.length > 1 \? '谁在打最多 → 按 key' : null/, '引导没有按实际渲染决定是否列「按 key」');
   assert.match(page, /callsByTool\.length > 1 \? '哪个工具慢 → 按工具' : null/, '引导没有按实际渲染决定是否列「按工具」');
+  assert.match(page, /callsByHour\.length > 1 \? '几点开始慢 → 按小时' : null/, '引导没有按实际渲染决定是否列「按小时」');
+  // 引导段落自己不许再写死区块名：必须是 firstRunHints 拼出来的
+  assert.match(page, /这块可以这样问：\{firstRunHints\.join/, '引导段落不是由 firstRunHints 生成的');
   // 自擦除：一开筛就消失，避免变成常驻噪音
   assert.match(page, /!callFilterActive && callsScanned > 0 && firstRunHints\.length/, '引导没有「未筛选」条件');
   // 措辞不能写死数量（可能只列两条）
