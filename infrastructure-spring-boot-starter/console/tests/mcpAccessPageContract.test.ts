@@ -165,7 +165,9 @@ test('审计工具条不许有「看着能筛、其实是死的」控件', () =>
   assert.match(page, /const \[callKeyword, setCallKeyword\] = useState/, '审计关键字没有状态');
   assert.match(page, /const \[callWindow, setCallWindow\] = useState/, '时间窗没有状态');
   assert.match(page, /const \[callStatus, setCallStatus\] = useState/, '状态筛选没有状态');
-  assert.match(page, /const filteredCalls = useMemo/, '没有派生被筛选的留档集合');
+  // 2026-11-18 筛选下推到服务端：断言从「有 useMemo 在客户端筛」改成
+  // 「筛选真的下发了 + 渲染集合来自服务端结果」——本意是「控件不许是死的」，不是钉死实现。
+  assert.match(page, /\.\.\.\(callStatus !== 'all' \? \{ status: callStatus \} : \{\}\)/, '筛选没有下发到服务端');
   // 表格与 KPI 都要读被筛选集合，否则筛了也看不出变化
   assert.match(page, /filteredCalls\.map\(/, '表格仍在渲染未筛选的 calls');
   // 「没有数据」与「没有匹配」必须分开
@@ -361,7 +363,9 @@ test('筛选态读数也要按「已加载窗口」说，不许当成全量命�
   assert.match(page, /命中 · 已加载 \$\{calls\.length\} 条内/, '筛选态没有按已加载窗口说');
   assert.match(page, /\? callsTruncated\s*\n\s*\? `命中 · 已加载/, '筛选态的两种口径没有按 truncated 分流');
   // 「没有命中」同样要说清只搜了窗口：否则用户以为「整个账本里没有这条」
-  assert.match(page, /只搜到已加载的 \$\{calls\.length\} 条/, '无命中提示没有说明只搜了已加载窗口');
+  // 下推后「已加载多少条」由服务端 scanned 给出（筛前扫描行数），措辞随之调整
+  assert.match(page, /扫描了 \{callsScanned\} 条留档/, '无命中提示没有说明扫了多少条');
+  assert.match(page, /只扫到已加载的这一页/, '无命中提示没有说明只扫了已加载窗口');
 });
 
 test('翻页后视图要退回表格顶部（分页条在表格下方）', () => {
@@ -488,6 +492,19 @@ test('「运行体检」必须做判定，不能只把两个响应打印出来�
   // 「真实调用验证」光说「去跑 probe」不够：给出带真实端点的命令，复制即可执行
   assert.match(page, /复制 probe 命令/, '体检没有提供可复制的 probe 命令');
   assert.match(page, /probe --url \$\{endpointUrl\} --token <key> --json/, 'probe 命令没有带真实端点');
+});
+
+test('留档筛选下推到服务端，前端不再筛第二遍', () => {
+  // 一页 500 行带 UA/IP 接近 800KB。运维常做的动作是「只看今天失败的」，
+  // 而原来的做法是把整页传到浏览器再丢进垃圾桶。
+  assert.match(api, /\.\.\.\(params\.status && params\.status !== 'all' \? \{ status: params\.status \} : \{\}\)/, 'api 没有把状态透传到 /keys/calls');
+  assert.match(page, /\.\.\.\(callStatus !== 'all' \? \{ status: callStatus \} : \{\}\)/, '页面没有把当前筛选下发给服务端');
+  // 两套筛选实现一旦漂移，会出现「表格 3 条、提示说命中 47」这种不报错的矛盾
+  assert.match(page, /const filteredCalls = calls;/, '页面仍在客户端筛第二遍');
+  assert.doesNotMatch(page, /const filteredCalls = useMemo/, '客户端筛选没有删掉');
+  // scanned 是「筛选没命中」与「本来没有留档」的唯一区分依据
+  assert.match(page, /setCallsScanned\(envelope\.scanned \?\? envelope\.calls\.length\)/, '页面没有记录筛前扫描行数');
+  assert.match(page, /callsScanned > 0 && filteredCalls\.length === 0/, '空态没有用 scanned 区分两种「空」');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {

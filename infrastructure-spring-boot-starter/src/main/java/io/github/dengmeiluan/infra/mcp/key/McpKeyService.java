@@ -381,6 +381,39 @@ public class McpKeyService {
     }
 
     /**
+     * 带展示层筛选的分页版（keyword / window / status）。
+     *
+     * <p><b>为什么筛选要下推到服务端</b>：面板默认一次取 500 条、上限 2000，
+     * 每行带工具名/IP/UA/requestId，一页接近 800KB。运维常见的动作是「只看今天失败的」，
+     * 而原来的做法是把整页都传到浏览器再丢进垃圾桶——网络与前端解析都在为被筛掉的行付费。
+     *
+     * <p><b>语义不变</b>：筛选仍作用在**已取回的这一页**上（存储 SPI 不支持下推查询语法，
+     * 见 {@link McpCallAuditStore} 类注释）。所以 {@code truncated} 继续按取回窗口判定——
+     * 筛后条数变少**不代表**账本到头了，这一点必须在响应里分开表达（{@code scanned}）。
+     */
+    public Map<String, Object> calls(Caller caller, String keyId, Integer limit, Integer offset,
+                                     String keyword, String window, String status) {
+        Map<String, Object> view = calls(caller, keyId, limit, offset);
+        if (io.github.dengmeiluan.infra.mcp.audit.McpCallFilter.isNoop(keyword, window, status)) {
+            view.put("filtered", Boolean.FALSE);
+            return view;
+        }
+        Object rawRows = view.get("calls");
+        java.util.List<?> all = rawRows instanceof java.util.List
+                ? (java.util.List<?>) rawRows : java.util.Collections.emptyList();
+        java.util.List<java.util.Map<String, Object>> kept = io.github.dengmeiluan.infra.mcp.audit.McpCallFilter
+                .apply(all, keyword, window, status, clock.getAsLong());
+        view.put("calls", kept);
+        // 汇总跟着筛后的行走：否则「按 key 汇总」与表格会互相矛盾
+        view.put("byKey", summarizeByKey(kept));
+        view.put("count", Integer.valueOf(kept.size()));
+        view.put("scanned", Integer.valueOf(all.size()));
+        view.put("filtered", Boolean.TRUE);
+        // truncated 保持原值（按取回窗口判定）：筛后变少 ≠ 账本到头
+        return view;
+    }
+
+    /**
      * 分页版：offset 是「跳过最近多少条」。
      *
      * <p>为什么需要它：只有 limit 时，面板拿到的是「最近 500 条」，更早的留档**翻不到**——

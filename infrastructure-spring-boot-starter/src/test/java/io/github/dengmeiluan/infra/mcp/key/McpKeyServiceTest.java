@@ -296,6 +296,39 @@ class McpKeyServiceTest {
     }
 
     @Test
+    void callsPreviewAppliesFiltersButKeepsTruncationAboutTheFetchedWindow() {
+        // 筛选下推后有两个数字必须分开表达：
+        //   count   = 筛后条数（表格要显示的）
+        //   scanned = 筛前扫描行数（「筛选没命中」与「本来没有留档」的唯一区分依据）
+        // 而 truncated 继续按取回窗口判定——筛后变少**不代表**账本到头。
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        for (int i = 0; i < 40; i += 1) {
+            service.recordCall(service.findById(issued.getRecord().getId()),
+                    "infra_resources", i % 4 != 0, Long.valueOf(10L + i));
+        }
+
+        Map<String, Object> failedOnly = service.calls(KeyFixtures.operator(), null,
+                Integer.valueOf(20), Integer.valueOf(0), null, null, "fail");
+        // 取回的是**最近** 20 条（i = 20..39），其中 i%4==0 的有 20/24/28/32/36 → 5 条失败
+        assertEquals(5, failedOnly.get("count"), "最近 20 条里 i%4==0 的是 5 条，筛后只该剩这 5 条");
+        assertEquals(20, failedOnly.get("scanned"), "扫描行数必须是筛前的 20");
+        assertEquals(Boolean.TRUE, failedOnly.get("filtered"));
+        assertEquals(Boolean.TRUE, failedOnly.get("truncated"), "取满 20 条即视为可能还有更多，与筛选无关");
+    }
+
+    @Test
+    void callsPreviewDoesNotFilterWhenNoFilterGiven() {
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 10L);
+
+        Map<String, Object> view = service.calls(KeyFixtures.operator(), null,
+                Integer.valueOf(10), Integer.valueOf(0), null, "all", "all");
+        assertEquals(Boolean.FALSE, view.get("filtered"), "没给筛选时不该声称筛过");
+    }
+
+    @Test
     void callsPreviewSummarisesByKeyWithinTheWindow() {
         // 面板把「哪把 key 打得最多、失败几次、最慢多少」当第一眼判断依据。
         // 这份聚合必须在服务端算：放前端就是第二套统计口径，一旦与截断/窗口不一致，

@@ -130,7 +130,21 @@ function api(path, search) {
     const limit = Math.max(1, Number(params.get('limit') || 500));
     // 与真实后端一致地按 keyId 过滤：否则「点汇总下钻」在预览里点了没反应，教出错误预期
     const keyIdFilter = params.get("keyId");
-    const scoped = keyIdFilter ? base.calls.filter((call) => call.keyId === keyIdFilter) : base.calls;
+    const keyScoped = keyIdFilter ? base.calls.filter((call) => call.keyId === keyIdFilter) : base.calls;
+    // 与后端同口径的展示层筛选（keyword/window/status）：筛选已下推，预览不能自己不做
+    const kw = (params.get("keyword") || "").trim().toLowerCase();
+    const win = params.get("window") || "all";
+    const st = params.get("status") || "all";
+    const windowSpan = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000 }[win] ?? -1;
+    const nowMs = Date.now();
+    const scoped = keyScoped.filter((call) => {
+      if (windowSpan >= 0 && nowMs - call.at > windowSpan) return false;
+      if (st === "ok" && !call.ok) return false;
+      if (st === "fail" && call.ok) return false;
+      if (!kw) return true;
+      return [call.tool, call.method, call.ip, call.remoteIp, call.requestId, call.keyName]
+        .some((value) => String(value || "").toLowerCase().includes(kw));
+    });
     const page = scoped.slice(offset, offset + limit);
     // 与后端同口径的「按 key 汇总」：只统计本次返回的这些行（窗口内）
     const buckets = new Map();
@@ -154,6 +168,8 @@ function api(path, search) {
       offset,
       byKey,
       byKeyScope: "window",
+      scanned: keyScoped.length,
+      filtered: Boolean(kw) || win !== "all" || st !== "all",
       truncated: offset + page.length < scoped.length,
     };
   }

@@ -401,6 +401,8 @@ export default function McpAccessPage() {
   const [callsTruncated, setCallsTruncated] = useState(false);
   /** 按 key 汇总（服务端算，窗口内口径）；空表示还没加载或只有一个 key。 */
   const [callsByKey, setCallsByKey] = useState<McpCallKeySummary[]>([]);
+  /** 筛前扫描行数：区分「筛选没命中」与「本来就没有留档」。 */
+  const [callsScanned, setCallsScanned] = useState(0);
   /** 后端本次生效的取回上限（默认 500、上限 2000）——提示里要报真实数字。 */
   const [callsLimit, setCallsLimit] = useState<number | null>(null);
   /** 「加载更早」进行中：避免连点造成重复追加。 */
@@ -524,8 +526,16 @@ export default function McpAccessPage() {
     setCallsLoading(true);
     setCallsFailed(null);
     try {
-      const envelope = await listMcpKeyCalls({ ...(keyId ? { keyId } : {}), limit: 500 });
+      // 筛选随请求下发：一页 500 行带 UA/IP 接近 800KB，被筛掉的行不该占带宽
+      const envelope = await listMcpKeyCalls({
+        ...(keyId ? { keyId } : {}),
+        limit: 500,
+        ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
+        ...(callWindow !== 'all' ? { window: callWindow } : {}),
+        ...(callStatus !== 'all' ? { status: callStatus } : {}),
+      });
       setCalls(envelope.calls);
+      setCallsScanned(envelope.scanned ?? envelope.calls.length);
       setCallsSource(envelope.source);
       setCallsRetentionDays(envelope.retentionDays);
       // 后端默认 limit 500、上限 2000，且会用 truncated 如实标注是否被截断。
@@ -540,7 +550,25 @@ export default function McpAccessPage() {
       setCallsLoading(false);
       setCallsLoaded(true);
     }
-  }, []);
+  }, [callKeyword, callWindow, callStatus]);
+
+  /**
+   * 筛选变化即重拉。
+   *
+   * <p>筛选下推到服务端之后，「改了下拉框却不重新请求」会留下上一份筛选的数据——
+   * 界面与筛选条件不一致，比慢一点糟得多。关键字按 300ms 防抖：逐字敲不该逐字打请求。
+   */
+  useEffect(() => {
+    if (!callsLoaded) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      void loadCalls(selectedKeyId ?? undefined);
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // selectedKeyId 由下钻/下拉各自触发加载，这里只跟筛选三件套
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [callKeyword, callWindow, callStatus]);
 
   /**
    * 加载更早的留档（服务端 offset）。
@@ -555,6 +583,9 @@ export default function McpAccessPage() {
         limit: 500,
         offset: calls.length,
         ...(selectedKeyId ? { keyId: selectedKeyId } : {}),
+        ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
+        ...(callWindow !== 'all' ? { window: callWindow } : {}),
+        ...(callStatus !== 'all' ? { status: callStatus } : {}),
       });
       if (envelope.calls.length > 0) {
         // 按 at + requestId 去重：offset 分页在并发写入时可能返回与上一页重叠的行
@@ -2503,27 +2534,10 @@ export default function McpAccessPage() {
   };
 
   /** 被筛过的留档集合：表格与 KPI 共用，避免「筛了表、读数没变」。 */
-  const filteredCalls = useMemo(() => {
-    const kw = callKeyword.trim().toLowerCase();
-    const span = CALL_WINDOW_MS[callWindow];
-    const now = Date.now();
-    return calls.filter((call) => {
-      if (callWindow !== 'all' && now - (call.at ?? 0) > span) {
-        return false;
-      }
-      if (callStatus === 'ok' && !call.ok) {
-        return false;
-      }
-      if (callStatus === 'fail' && call.ok) {
-        return false;
-      }
-      if (!kw) {
-        return true;
-      }
-      return [call.tool, call.method, call.ip, call.remoteIp, call.requestId, call.keyName]
-        .some((value) => String(value ?? '').toLowerCase().includes(kw));
-    });
-  }, [calls, callKeyword, callWindow, callStatus]);
+  // 服务端已按同一套规则筛过（keyword/window/status 随请求下发），这里**不再筛第二遍**：
+  // 两套实现一旦漂移，就会出现「表格 3 条、提示说命中 47」这种互相矛盾又不会报错的数字。
+  // 变量名保留，只为少改十处调用点。
+  const filteredCalls = calls;
 
   const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all';
 
@@ -2739,11 +2753,11 @@ export default function McpAccessPage() {
           </p>
         ) : null}
         {/* 「没有数据」与「没有命中」必须分开：筛不到时说「没有留档」会让人以为记录丢了。 */}
-        {!callsLoading && !callsFailed && calls.length > 0 && filteredCalls.length === 0 ? (
+        {!callsLoading && !callsFailed && callsScanned > 0 && filteredCalls.length === 0 ? (
           <p className="mcp-empty">
-            当前筛选没有命中：{calls.length} 条留档里没有符合条件的一条
+            当前筛选没有命中：扫描了 {callsScanned} 条留档，没有符合条件的一条
             {callsTruncated
-              ? `（只搜到已加载的 ${calls.length} 条，更早的还没取回来——可先「加载更早」再筛）`
+              ? '（只扫到已加载的这一页，更早的还没取回来——可先「加载更早」再筛）'
               : ''}。
             <button
               type="button"

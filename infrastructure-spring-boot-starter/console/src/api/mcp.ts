@@ -239,6 +239,10 @@ export interface McpCallsEnvelope {
   /** 按 key 聚合（服务端算，与 calls 同源；byKeyScope 说明口径）。 */
   byKey?: McpCallKeySummary[];
   byKeyScope?: string;
+  /** 筛前扫描行数：区分「筛选没命中」与「本来没有留档」。 */
+  scanned?: number;
+  /** 服务端是否应用了筛选。 */
+  filtered?: boolean;
 }
 
 /** 签发/编辑请求体（字段名与后端 McpKeySpec 逐字一致）。 */
@@ -303,6 +307,10 @@ export async function exportMcpCallsCsv(
     // 「面板显示 3 条、导出 47 条」——不会报错，只会让人开始不信任这两个数字。
     params: {
       ...(params.keyId ? { keyId: params.keyId } : {}),
+      // 服务端筛选：一页 500 行带 UA/IP 接近 800KB，不该为被筛掉的行付传输成本
+      ...(params.keyword && params.keyword.trim() ? { keyword: params.keyword.trim() } : {}),
+      ...(params.window && params.window !== 'all' ? { window: params.window } : {}),
+      ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
       ...(params.keyword && params.keyword.trim() ? { keyword: params.keyword.trim() } : {}),
       ...(params.window && params.window !== 'all' ? { window: params.window } : {}),
       ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
@@ -314,7 +322,14 @@ export async function exportMcpCallsCsv(
   return typeof data === 'string' ? data : '';
 }
 
-export async function listMcpKeyCalls(params: { keyId?: string; limit?: number; offset?: number } = {}): Promise<McpCallsEnvelope> {
+export async function listMcpKeyCalls(params: {
+  keyId?: string;
+  limit?: number;
+  offset?: number;
+  keyword?: string;
+  window?: string;
+  status?: string;
+} = {}): Promise<McpCallsEnvelope> {
   const data = await request.get<unknown, Partial<McpCallsEnvelope> | null>(`${BASE}/keys/calls`, {
     ...quiet,
     params: {
@@ -322,6 +337,10 @@ export async function listMcpKeyCalls(params: { keyId?: string; limit?: number; 
       limit: params.limit ?? 500,
       // offset 是「跳过最近多少条」：没有它，更早的留档翻不到（只能建议收窄筛选）
       ...(params.offset ? { offset: params.offset } : {}),
+      // 服务端筛选：一页 500 行带 UA/IP 接近 800KB，被筛掉的行不该占带宽与解析成本
+      ...(params.keyword && params.keyword.trim() ? { keyword: params.keyword.trim() } : {}),
+      ...(params.window && params.window !== 'all' ? { window: params.window } : {}),
+      ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
     },
   });
   const body = data ?? {};
@@ -339,6 +358,9 @@ export async function listMcpKeyCalls(params: { keyId?: string; limit?: number; 
     // 而类型检查不会报错（可选字段）。本轮 byKey 就是这么被吞掉的。
     byKey: asArray<McpCallKeySummary>(body.byKey),
     byKeyScope: typeof body.byKeyScope === "string" ? body.byKeyScope : undefined,
+    // scanned = 筛前扫描了多少行。它是「筛选没命中」与「本来就没有留档」的唯一区分依据。
+    scanned: typeof body.scanned === "number" ? body.scanned : asArray<McpCallRow>(body.calls).length,
+    filtered: body.filtered === true,
   };
 }
 
