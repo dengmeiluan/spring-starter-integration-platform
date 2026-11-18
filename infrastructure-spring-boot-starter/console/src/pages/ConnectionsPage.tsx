@@ -2262,36 +2262,13 @@ export default function ConnectionsPage() {
     const target = targetRowIndex(current, visibleRowKeys.length, navKey);
     if (target === null) return;
     const targetKey = visibleRowKeys[target];
-    /*
-     * 2026-11-18 修：Home/End 跳跃后焦点会掉到 <body>。
-     * 原因——目标行恰好还在渲染缓冲里（findRowElement 命中），于是立即 focus；
-     * 紧接着滚动触发窗口化重渲，**那个被聚焦的行被卸载**，焦点随元素消失落到 body，
-     * 用户再按 ↓ 毫无反应。而 pendingFocus 此前只在"找不到行"时才登记，没人收场。
-     * 改法：无论是否命中，都先登记 pendingFocus；命中时也把"重渲后再兜一次焦"留给 effect。
-     * effect 落焦后自行清空，不会残留。
-     */
-    pendingFocusKeyRef.current = targetKey;
-    /*
-     * 2026-11-18 兜底：`scrollIntoView` 会触发表格重渲（固定列/窗口化），被聚焦的行随之被替换，
-     * 焦点落到 <body>，用户再按 ↓ 毫无反应。pendingFocus 的 effect 只依赖 `windowedRecords`，
-     * 记录没变就不会跑，所以补一个 rAF 兜底：下一帧再查一次，若焦点已丢就重新落焦。
-     * 幂等（只在 activeElement 不是目标时才动），不会与前一次聚焦打架。
-     */
-    const refocusAfterRender = () => {
-      window.requestAnimationFrame(() => {
-        const el = findRowElement(tableRegionRef.current, targetKey);
-        if (el && document.activeElement !== el) {
-          el.focus({ preventScroll: true });
-        }
-      });
-    };
     const rowEl = findRowElement(tableRegionRef.current, targetKey);
     if (rowEl) {
       rowEl.focus({ preventScroll: true });
       rowEl.scrollIntoView({ block: 'nearest' });
-      refocusAfterRender();
       return;
     }
+    pendingFocusKeyRef.current = targetKey;
     const scroller = document.querySelector<HTMLElement>('.connection-table-region .ant-table-content');
     if (!scroller) return;
     const rowH = effectiveRowHeight || 87;

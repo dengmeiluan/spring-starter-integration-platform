@@ -527,3 +527,32 @@ node scripts/verify-density.mjs           # 视觉密度 · 相邻元素间距�
 
 这条边界已由 `tests/tokenContrastSurfaces.test.ts` 钉住：标准面断言 ≥4.5，
 深纹面断言 tertiary < 4.5（已知限制）且 secondary ≥4.5（正确选择）。改令牌值时该测试会先红。
+
+### 10.6 未解决：连接中心 Home/End 跳跃后焦点掉到 body（2026-11-18，三次尝试失败）
+
+**现象**（生产可复现）：连接中心表格行 ↑↓ 正常，但按 End / Home 后焦点落到 `<body>`，
+再按 ↓ 毫无反应。轨迹实测（每 40ms 采样 activeElement）：
+
+```
+focus(行0) → TR idx 0 → (End) → TR idx 14（末行，正确）→ 下一拍 → BODY
+```
+
+也就是说**跳跃其实生效过**，是之后一次延迟重渲把该行换掉，焦点随元素消失。
+
+**三次尝试，全部无效**（已回退，未留在代码里）：
+
+| 尝试 | 思路 | 结果 |
+|---|---|---|
+| 1 | 无论是否找到目标行都登记 pendingFocusKeyRef | 无效（effect 只依赖 `windowedRecords`，记录没变就不跑） |
+| 2 | `requestAnimationFrame` 单次补焦 / 60·150·320ms 重试 | 无效（赶不上那次重渲的时间点） |
+| 3 | 监听 `focusout`，保护窗口内若焦点落 body 就放回 | 无效 |
+
+**已排除的错误结论**：我用「`prevented: false`」当作“按键处理器没执行”的证据——
+那是在**捕获阶段**读的 `defaultPrevented`，React 处理器在冒泡阶段才跑，这个证据天然为假。
+真正的判定必须靠 activeElement 轨迹。
+
+**下一步该做的**（不再从外部猜）：在行内 `onKeyDown` 里打点，确认 `targetRowIndex` 返回值、
+`findRowElement` 命中与否，以及**`focus()` 之后立刻读 activeElement 是否就是该行**。
+若立刻就不是，说明 antd 6 的 `tr` 在跳跃场景下不可靠地可聚焦，属另一类修法。
+
+**投入产出判断**：键盘用户占比小，↑↓ 已可用，此缺陷暂列“已知限制”，不再反复试探。
