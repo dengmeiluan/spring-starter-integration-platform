@@ -1,0 +1,142 @@
+#!/usr/bin/env node
+/**
+ * MCP 页面「按钮逐个点」探针：列出每个工作台里的按钮，点一下，报告**发生了什么**。
+ *
+ * <p>为什么需要它：布局守卫看不见「按钮文案与行为不一致」这类缺陷——布局对、文案对、
+ * 能点、不报错，唯一错的是「点了之后发生的事」不是按钮上写的那件。
+ * 2026-11-19 就是靠手工点才发现「密钥卡片的『审计』其实留在 04、打开的是检查器的调用页签」。
+ *
+ * <p>用法：`node scripts/probe-mcp-buttons.mjs [工作台序号 0-4] [只测某个按钮文案]`
+ * 前置：预览站已起（`npm run preview`）。
+ *
+ * <p>**它只负责「有没有反应」，不负责「内容对不对」**：判据是
+ * ①是否切了工作台 ②是否开弹层/抽屉 ③是否有 toast ④正文长度是否明显变化。
+ * 「内容变了但长度差不多」（例如换一个客户端芯片）它看不出来——那种要人读。
+ * 所以它的定位是**筛掉死按钮**，不是替代人看。
+ */
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { existsSync } from 'node:fs';
+
+const CDP_PORT = Number(process.env.CDP_PORT || 9535);
+const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
+const TAB_INDEX = Number(process.argv[2] ?? 0);
+const ONLY = process.argv[3] ?? '';
+
+const chromePath = [
+  process.env.CHROME_PATH,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+].filter(Boolean).find((path) => existsSync(path));
+if (!chromePath) {
+  console.error('[FAIL] 找不到 Chrome（设置 CHROME_PATH）');
+  process.exit(1);
+}
+
+const chrome = spawn(chromePath, [
+  '--headless=new', `--remote-debugging-port=${CDP_PORT}`, '--no-first-run', '--no-sandbox',
+  `--user-data-dir=${join(tmpdir(), 'dsh-mcp-buttons-' + Date.now())}`,
+], { stdio: 'ignore' });
+
+let ws;
+try {
+  let target;
+  for (let i = 0; i < 60 && !target; i += 1) {
+    try {
+      target = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()).find((x) => x.type === 'page');
+    } catch { /* 还没起来 */ }
+    if (!target) await sleep(300);
+  }
+  if (!target) throw new Error(`Chrome CDP 在 ${CDP_PORT} 没有就绪`);
+
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve);
+    ws.addEventListener('error', reject);
+  });
+  let id = 0;
+  const pending = new Map();
+  ws.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id && pending.has(message.id)) {
+      pending.get(message.id)(message);
+      pending.delete(message.id);
+    }
+  });
+  const send = (method, params = {}) => new Promise((resolve) => {
+    const current = ++id;
+    pending.set(current, resolve);
+    ws.send(JSON.stringify({ id: current, method, params }));
+  });
+  const evaluate = async (expression) => (await send('Runtime.evaluate', {
+    expression, returnByValue: true, awaitPromise: true,
+  })).result?.result?.value;
+
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'design-review' }, version: 0 }));`,
+  });
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
+  /** 每次都从干净状态开始：整页导航 → 点 rail → 等渲染。 */
+  const reset = async () => {
+    await send('Page.navigate', { url: `http://127.0.0.1:${PREVIEW_PORT}/index.html?t=${Date.now()}#/mcp` });
+    await sleep(3200);
+    await evaluate(`document.querySelectorAll('.mcp-rail-item')[${TAB_INDEX}]?.click()`);
+    await sleep(1500);
+  };
+  const snapshot = () => evaluate(`(() => {
+    const active = (document.querySelector('.mcp-rail-item.is-active')?.innerText || '').replace(/\\s+/g, ' ').split(' ')[0];
+    const modal = document.querySelector('.ant-modal') ? 'modal' : (document.querySelector('.ant-drawer-open') ? 'drawer' : '-');
+    const toast = document.querySelector('.ant-message')?.innerText.replace(/\\s+/g, ' ').slice(0, 46) ?? '';
+    const stageLen = (document.querySelector('.mcp-stage')?.innerText || '').length;
+    return { active, modal, toast, stageLen };
+  })()`);
+
+  await reset();
+  const labels = JSON.parse(await evaluate(`(() => {
+    const stage = document.querySelector('.mcp-stage');
+    if (!stage) return '[]';
+    const names = [...stage.querySelectorAll('button')]
+      .filter((b) => b.offsetParent !== null)
+      .map((b) => (b.textContent || '').trim().replace(/\\s+/g, ' '))
+      .filter((t) => t && t.length <= 14);
+    return JSON.stringify([...new Set(names)]);
+  })()`));
+  console.log(`工作台 ${TAB_INDEX} 的按钮（${labels.length}）：`, labels.join(' | '));
+
+  for (const label of labels) {
+    if (ONLY && label !== ONLY) continue;
+    // 破坏性动作不在这里点：它们要单独验（确认框、默认焦点、失败后是否重新同步）
+    if (/撤销|轮换|签发|创建 key/.test(label)) {
+      console.log(`  跳过破坏性：${label}`);
+      continue;
+    }
+    await reset();
+    const before = await snapshot();
+    const clicked = await evaluate(`(() => {
+      const stage = document.querySelector('.mcp-stage');
+      const b = [...stage.querySelectorAll('button')].find((el) => (el.textContent || '').trim().replace(/\\s+/g, ' ') === ${JSON.stringify(label)});
+      if (!b || b.offsetParent === null) return false;
+      b.click();
+      return true;
+    })()`);
+    await sleep(1500);
+    const after = await snapshot();
+    const delta = [];
+    if (after.active !== before.active) delta.push(`跳到 ${after.active}`);
+    if (after.modal !== '-') delta.push(after.modal);
+    if (after.toast) delta.push(`toast「${after.toast}」`);
+    if (Math.abs(after.stageLen - before.stageLen) > 40) delta.push(`内容 ${before.stageLen}→${after.stageLen}`);
+    console.log(`  「${label}」${clicked ? '' : '（点不到/已禁用）'} → ${delta.length ? delta.join(' / ') : '没有任何可见变化'}`);
+  }
+} catch (error) {
+  console.error('[FAIL] ' + error.message);
+  process.exitCode = 1;
+} finally {
+  try { ws?.close(); } catch { /* 已关 */ }
+  chrome.kill('SIGKILL');
+}
