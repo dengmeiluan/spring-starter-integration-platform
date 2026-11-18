@@ -21,7 +21,7 @@
  * </pre>
  * 退出码：0 全中；1 有缺失或请求失败。
  */
-import { readdirSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const args = process.argv.slice(2);
@@ -141,9 +141,9 @@ async function main() {
  * 标记检查对旧产物**可能照样通过**（旧版也有那些标记），只有哈希能分辨。
  * 本地没有产物时不判（提示一下即可）——那时无法比较，不能假装比过。
  */
+let localChunks = [];
 if (chunkName) {
   const localAssets = new URL('../../src/main/resources/static/infrastructure-console/assets/', import.meta.url);
-  let localChunks = [];
   try {
     localChunks = readdirSync(localAssets).filter((name) => /^McpAccessPage-.*\.js$/.test(name));
   } catch {
@@ -153,6 +153,43 @@ if (chunkName) {
     failures.push(
       '宿主供出的不是工作区这一版：本地 ' + localChunks.join(' / ') + '，宿主 ' + chunkName
       + ' —— 先 build → install → package 再启动，否则你验的是旧产物',
+    );
+  }
+}
+/**
+ * **源码不能比产物新**（2026-11-19 补）。
+ *
+ * <p>上一个检查只能发现「宿主和本地构建不是同一份」；如果**本地构建本身就落后于源码**
+ * （改了 src 但没跑 build），两边会一致地旧——版本比对照样通过，而改动根本没进产物。
+ * 这里比对文件时间：`console/src` 里最新的 mtime 若晚于本地 chunk 的 mtime，说明构建早于源码。
+ *
+ * <p>不用 git 状态判断，是因为它看不出发工作区/未提交的改动；时间戳直接反映「谁更新」。
+ */
+if (chunkName && localChunks.includes(chunkName)) {
+  const chunkMtime = statSync(new URL('../../src/main/resources/static/infrastructure-console/assets/' + chunkName, import.meta.url)).mtimeMs;
+  // 注意层级：本脚本在 console/scripts/ 下，console/src 是 ../src/；../../src/ 会跑到 starter 根。
+  const srcRoot = new URL('../src/', import.meta.url);
+  let newest = 0;
+  let newestFile = null;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const child = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
+      if (entry.isDirectory()) { walk(child); continue; }
+      if (!/\.(tsx?|css)$/.test(entry.name)) continue;
+      const mtime = statSync(child).mtimeMs;
+      if (mtime > newest) { newest = mtime; newestFile = entry.name; }
+    }
+  };
+  try {
+    // src/styles 与 src/pages 等都在 console/src 下；这里从 console/src 起走
+    walk(srcRoot);
+  } catch {
+    // 走不动就跳过（不判）
+  }
+  if (newest > chunkMtime + 1000) {
+    failures.push(
+      '源码比产物新：' + newestFile + ' 的修改时间晚于 ' + chunkName
+      + ' —— 改了源码却没重建，产物里没有这些改动（先 npm run build）',
     );
   }
 }
