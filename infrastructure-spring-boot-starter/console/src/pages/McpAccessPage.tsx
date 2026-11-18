@@ -2029,6 +2029,25 @@ export default function McpAccessPage() {
               </button>
             ))}
           </div>
+          {/* 搜索没命中时网格会**整片空白**，什么也不说——读者不知道是自己搜错了、
+              还是客户端真的没了。这与 05 审计的空态处理不一致（那边会说「筛选没命中」）。
+              这里补两种：搜到 0 个（带关键字 + 清除出口）与根本没有客户端列表。 */}
+          {filteredClients.length === 0 ? (
+            <p className="mcp-empty">
+              {clientKeyword.trim()
+                ? `没有匹配「${clientKeyword.trim()}」的客户端。`
+                : '还没有可选的客户端——客户端清单来自管理端配置。'}
+              {clientKeyword.trim() ? (
+                <button
+                  type="button"
+                  className="mcp-link-button"
+                  onClick={() => setClientKeyword('')}
+                >
+                  清除搜索
+                </button>
+              ) : null}
+            </p>
+          ) : null}
         </aside>
 
         <section className="mcp-card" aria-label="客户端详情">
