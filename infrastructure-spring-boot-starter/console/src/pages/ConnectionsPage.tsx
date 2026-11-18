@@ -9,6 +9,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { copyInfrastructureSecret, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
 import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
+import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import PermissionButton from '../components/PermissionButton';
 /* 二百三十八批 I3/I4：表格底座对齐——结果内查找（Ctrl+F）、行右键菜单、表数据导出族 */
 import { computeMatchedRows, capMatched, isSearching } from '../features/table-align/searchCore';
@@ -2829,6 +2830,7 @@ export default function ConnectionsPage() {
                   历史结论用于识别近期变化，不替代本轮实时只读验证。
                 </Typography.Text>
               </div>
+              <CopyViewLinkButton />
               <Button
                 aria-label="刷新验证记录"
                 type="text"
