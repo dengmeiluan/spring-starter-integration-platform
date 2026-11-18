@@ -76,6 +76,11 @@ jobs:
         # 都不会报错。我为修一处性能问题改过一份没人引用的文件，部署后测量毫无变化才发现。
         # 这里守住「src 下每个文件都至少被一个文件 import」；动态拼接引用抓不到（宁可漏报）。
         run: npm run dead-modules:guard
+      - name: ESLint guard (no new lint problems)
+        # 2026-11-18 首次接入 ESLint：此前只有 tsc 与手工守卫。现状 172 条（多为未使用导入），
+        # 先冻结现状、只拦**新增**，再把基线逐轮下压。规则集只开「错了就是 bug」的几条：
+        # react-hooks/exhaustive-deps、react-hooks/rules-of-hooks、no-unused-vars 等。
+        run: npm run lint:guard
       - name: Production build
         run: npm run build
       # 这个作业是全仓**唯一**构建 console 产物的地方；jar-contract 与 demo-host 直接复用，
