@@ -101,7 +101,7 @@
   align-items: stretch;
   flex: 0 0 auto;
   min-width: 0;
-  margin: 0 0 28px;
+  margin: 0 0 24px;
 }
 
 /* 连接页把读数带塞进工具区（chips 行）作为首行：此时它必须独占整行宽度 */
@@ -149,7 +149,7 @@
   justify-content: center;
   gap: 8px;
   flex: 0 0 auto;
-  padding: 20px 32px 18px 0;
+  padding: 16px 32px 16px 0;
   margin-right: 32px;
   border-right: 1px solid var(--qh-border);
 }
@@ -204,8 +204,8 @@
   gap: 0;
   min-width: 0;
   flex: 0 0 auto;
-  padding: 14px 20px 12px 0;
-  margin-right: 20px;
+  padding: 12px 16px 12px 0;
+  margin-right: 16px;
   border: 0;
   border-right: 1px solid var(--qh-border);
   border-radius: 0;
@@ -432,7 +432,7 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
   align-self: center;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 2px 10px;
   /* 扁平语言 v2（2026-11-17）：空心红环改柔底——危险语义由 --qh-error-bg + 字色承担，可点击性不变 */
   border: 0;
@@ -529,7 +529,7 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
 .page-masthead-main {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 .page-masthead-title-row {
@@ -762,8 +762,8 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
 }
 
 .connection-density-loose .ant-table-tbody > tr > td {
-  padding-top: 18px !important;
-  padding-bottom: 18px !important;
+  padding-top: 16px !important;
+  padding-bottom: 16px !important;
 }
 /* 二百八十六批架构修正：.infra-kbd-hint 从 connections.css 迁入——消费者是
    资源中心命令面板钮与全局 HotkeyPanel（跨页组件，266 裁决：跨页共用规则住
@@ -771,7 +771,7 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
 .infra-kbd-hint {
   display: inline-block;
   margin-left: 6px;
-  padding: 0 5px;
+  padding: 0 4px;
   border: 1px solid var(--qh-border-secondary);
   border-bottom-width: 2px;
   border-radius: var(--infra-radius-md);
@@ -985,7 +985,7 @@ html[data-theme='dark'] .ant-empty-image {
    72px 状态插画 + 居中大标题是「模板空态」的签名，在数据控制台里比内容还响。
    这里只保留一句话标题 + 一句解释 + 动作：眼睛先看到「发生了什么」，再看到「怎么办」。 */
 .ant-result {
-  padding: 28px 16px 20px;
+  padding: 24px 16px 16px;
 }
 .ant-result .ant-result-icon {
   display: none;
@@ -1003,16 +1003,16 @@ html[data-theme='dark'] .ant-empty-image {
   line-height: 1.7;
 }
 .ant-result .ant-result-extra {
-  margin-top: 14px;
+  margin-top: 12px;
 }
 
 /* 权限/会话状态未知时的加载面：只占一段骨架，不冒充「无权限」 */
 .infra-state-loading {
-  padding: 18px 0;
+  padding: 16px 0;
 }
 
 .ant-empty {
-  margin: 22px 0;
+  margin: 24px 0;
 }
 .ant-empty .ant-empty-image {
   display: none;
