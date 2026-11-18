@@ -194,6 +194,24 @@ test('撤销这类不可逆动作，确认框默认焦点必须在「取消」',
   );
 });
 
+test('密钥卡片不许把卡片本身做成 button 再嵌套 7 个按钮', () => {
+  // 实测（2026-11-18）：卡片是 role="button" tabIndex=0，里面又塞了
+  // 前缀/复制 key/接入配置/审计/编辑/轮换/撤销 七个真按钮——嵌套交互是无效 ARIA，
+  // 屏幕阅读器会把整卡读成一个按钮、把内层按钮读丢；Tab 次序也变成「卡 + 7 个」。
+  // 正确做法：卡片是普通容器（保留鼠标点击），**名称**是唯一的选择按钮（带 aria-pressed）。
+  // 判据要剥掉注释：解释「为什么不再是 role=button」的注释里就写着这四个字，
+  // 不剥会把解释本身当成违规（守卫咬错人是另一种 bug）。
+  const code = page.split('\n')
+    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
+    .join('\n');
+  const cardStart = code.indexOf('className={`mcp-key-card');
+  assert.ok(cardStart > 0, '找不到密钥卡片');
+  const cardSlice = code.slice(cardStart, cardStart + 700);
+  assert.doesNotMatch(cardSlice, /role="button"/, '密钥卡片仍是 role=button（内部按钮会失去语义）');
+  assert.doesNotMatch(cardSlice, /tabIndex=\{0\}/, '密钥卡片仍可 Tab 聚焦（与内部按钮抢焦点）');
+  assert.match(page, /className="mcp-key-name-button"[\s\S]{0,160}?aria-pressed=/, '名称不是带 aria-pressed 的选择按钮');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

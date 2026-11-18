@@ -1976,19 +1976,21 @@ export default function McpAccessPage() {
             <div
               key={key.id}
               className={`mcp-key-card${selectedKeyId === key.id ? ' is-active' : ''}`}
-              role="button"
-              tabIndex={0}
+              // 卡片不再是 role="button"：它内部有七个真按钮，嵌套交互是无效 ARIA
+              // （屏幕阅读器会把整卡读成一个按钮、把内层按钮读丢）。鼠标点整卡仍能选中，
+              // 键盘/读屏的路径是里面的「名称」按钮。
               onClick={() => setSelectedKeyId(key.id)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  setSelectedKeyId(key.id);
-                }
-              }}
             >
               <div className="mcp-key-head">
                 <span className={`mcp-dot${status.tone === 'success' ? ' is-ok' : status.tone === 'warning' ? ' is-warn' : ''}`} />
-                <span className="mcp-key-name">{key.name || '（未命名）'}</span>
+                <button
+                  type="button"
+                  className="mcp-key-name-button"
+                  aria-pressed={selectedKeyId === key.id}
+                  onClick={(event) => { event.stopPropagation(); setSelectedKeyId(key.id); }}
+                >
+                  {key.name || '（未命名）'}
+                </button>
                 <SemanticTag tone={status.tone}>{status.label}</SemanticTag>
                 <span className="mcp-flag">{key.role}</span>
                 {key.allowWrite ? <span className="mcp-flag is-write">可写</span> : null}

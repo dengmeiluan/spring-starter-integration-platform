@@ -221,6 +221,24 @@
 .mcp-key-card.is-active { background: var(--qh-primary-bg); }
 .mcp-key-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .mcp-key-name { font-family: var(--qh-mono); font-size: var(--infra-font-size-muted); color: var(--qh-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 名称是卡片里**唯一**的选择控件（卡片本身不再是按钮：内部有七个真按钮，
+   嵌套交互是无效 ARIA）。视觉与原来的文本一致，只有键盘聚焦时才多一圈焦点环。 */
+.mcp-key-name-button {
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-muted);
+  color: var(--qh-text);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--infra-radius-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mcp-key-name-button[aria-pressed='true'] { color: var(--qh-primary); font-weight: 600; }
 .mcp-key-sub { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow-wrap: anywhere; }
 .mcp-key-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mcp-key-scope { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
