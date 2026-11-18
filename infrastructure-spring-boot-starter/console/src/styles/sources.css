@@ -1,4 +1,4 @@
-﻿/* 接入与规则页（2026-11-13 坐标台）：来源目录 + 契约侧栏 + 接入指引。
+/* 接入与规则页（2026-11-13 坐标台）：来源目录 + 契约侧栏 + 接入指引。
    与另三页同一条纸面口径（26/30 padding、自管滚动），不另造一套壳。 */
 .sources-page {
   box-sizing: border-box;
@@ -627,6 +627,22 @@
   .sources-body {
     display: flex;
     flex-direction: column;
+    /* 2026-11-18 实测（768 宽）：基础样式是 grid + `align-items: start`，改成 flex 列时
+       没有重置它 —— 于是每张卡按**内容宽度**（658）而不是拉伸（635），整块溢出 23px。
+       flex 列下要的是「撑满行宽」，所以这里显式改回 stretch。 */
+    align-items: stretch;
+  }
+  .sources-directory,
+  .sources-contract,
+  .sources-guide {
+    min-width: 0;
+  }
+  /* 2026-11-18 实测（768 宽）：单列后可用宽度 635，而来源行六列栅格带 140/170 两个硬下限，
+     最小合计约 638 —— 差 3px 就整块溢出 23px。中段让它们可收缩；两行制仍只在 ≤760 生效，
+     768–900 保持表格式排布，不为一个 3px 的差把整档布局换掉。 */
+  .sources-row,
+  .sources-directory-head {
+    grid-template-columns: 56px minmax(0, 1.1fr) minmax(0, 1.5fr) 88px 68px 56px;
   }
   .sources-main {
     display: contents;

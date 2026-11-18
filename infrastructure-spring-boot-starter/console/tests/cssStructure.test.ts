@@ -211,20 +211,22 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *
  * 复核口径：`src/styles/*.css` 合计 7676 行；可达性判据在 `verify:host-height`，
  * 扁平四条硬规则在 `tests/flatLanguage.test.ts` —— 这里只留总量护栏。 */
-/* **2026-11-18 MCP 能力矩阵批次上调：7676 → 7724。**
+/* **2026-11-18 窄档可达性批次上调：7724 → 7774。**
  *
- * 先按仓规删死样式再上调：`deadStyleSelectors` 通过（0 死类名），没有可删的。
+ * 先按仓规确认无死样式（`deadStyleSelectors` 全绿）再上调。
  *
  * 本批净增来源：
- *   ① 能力矩阵 `.mcp-perm-*` 五条（把「你为什么看不到某个按钮」变成可读事实）；
- *   ② 端点 chip 的 `min-width: 0` 与表格容器横向自滚等窄档修复（都是行为修复，
- *      注释里带实测数字）；
- *   ③ 并行任务同期新增的样式（同在 master 上推进，总量口径只能一起算）。
+ *   ① 来源页单列时的 `align-items: stretch` 与中段可收缩栅格（768 宽下六列最小 638 > 可用 635，
+ *      差 3px 整块溢出 23px）；
+ *   ② 连接页家族筛选 Segmented 的横向自滚（antd v6 运行时注入，需双写类名提特异性）；
+ *   ③ 健康带 `max-width: calc(100% - 22px)`（它自带 22px 左边距做发丝分隔）；
+ *   ④ 能力矩阵 / 按 key 汇总 / 分页粘底等 MCP 面规则；
+ *   ⑤ 并行任务同期新增（同在 master 推进，总量口径只能一起算）。
+ * 每条都在原处留了「实测数字 + 为什么」。
  *
- * 复核口径：`src/styles/*.css` 合计 7724 行；可达性判据在 `verify:host-height`，
- * 死样式在 `deadStyleSelectors`，扁平四条硬规则在 `tests/flatLanguage.test.ts`
- * —— 这里只留总量护栏。 */
-const STYLE_LINE_BASELINE = 7724;
+ * 复核口径：`src/styles/*.css` 合计 7774 行；可达性在 `verify:host-height`，
+ * 死样式在 `deadStyleSelectors`，扁平四条硬规则在 `tests/flatLanguage.test.ts`。 */
+const STYLE_LINE_BASELINE = 7774;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

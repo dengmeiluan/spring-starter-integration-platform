@@ -1092,7 +1092,9 @@ test('规则来源标注：未声明必须说「内置默认」，不得冒充�
 
 test('≤1180 读序修正：目录与侧栏相邻，四步指引排在最后', () => {
   // 此前 .sources-main（目录+指引）与侧栏是 grid 两格，收成一列后侧栏被推到 ~1500px
-  assert.match(css, /@media \(max-width: 1180px\) \{[\s\S]{0,200}?\.sources-main \{[\s\S]{0,40}?display: contents/);
+  // 窗口从 200 放宽到 800：2026-11-18 该块里新增了 align-items 与栅格可收缩两条规则，
+  // 位置变了但断言的本意（同一 @media 块内）没变——别让守卫因为「多插入几条规则」而红。
+  assert.match(css, /@media \(max-width: 1180px\) \{[\s\S]{0,800}?\.sources-main \{[\s\S]{0,40}?display: contents/);
   assert.match(css, /\.sources-directory \{[\s\S]{0,40}?order: 1/);
   assert.match(css, /\.sources-contract \{[\s\S]{0,80}?order: 2/);
   assert.match(css, /\.sources-guide \{[\s\S]{0,40}?order: 3/);

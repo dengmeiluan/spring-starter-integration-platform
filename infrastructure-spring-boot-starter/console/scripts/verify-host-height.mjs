@@ -189,7 +189,6 @@ const PROBE = `(() => {
  * 冻结在这里，新溢出照样红——后续每次修掉一个就从这里删一条。
  */
 const KNOWN_OVERFLOWS = new Set([
-  'tablet/sources/div.sources-body',
 ]);
 
 /** 本轮真正命中的已知条目：跑完与基线比对，能发现「修好了但没删」的失效条目。 */
