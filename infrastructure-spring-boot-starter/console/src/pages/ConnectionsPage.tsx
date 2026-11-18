@@ -565,7 +565,7 @@ export default function ConnectionsPage() {
     () => goToHit(nextCursor(hitIdx, hitCount)),
     [goToHit, hitIdx, hitCount],
   );
-  function exportTable(fmt: 'csv' | 'json' | 'md' | 'xlsx') {
+  const exportTable = useCallback((fmt: 'csv' | 'json' | 'md' | 'xlsx') => {
     const head = ['connectionId', ...searchCols];
     const rows = visibleSource.map(r => head.map((col) => searchGetText(r, col)));
     const stamp = new Date().toISOString().slice(0, 10);
@@ -584,7 +584,7 @@ export default function ConnectionsPage() {
         ['可见列', head.join(',')],
       ] },
     ]);
-  }
+  }, [query, searchActive, searchCols, searchGetText, searchOnlyMatches, visibleSource]);
   const windowedRecords = useMemo(
     () => (visibleSource.length === 0
       ? visibleSource
@@ -1150,7 +1150,7 @@ export default function ConnectionsPage() {
     if (command.kind === 'cp-auto-refresh-off') {
       setAutoRefreshSec(0);
     }
-  }, [query, replaceQuery]);
+  }, [exportTable, query, replaceQuery]);
   const openPaletteItem = useCallback((item: PaletteResultItem) => {
     // objectType = 后端 V11 snake 契约（CONNECTION/PLATFORM_LINK）。
     // 「打开连接（按名称检索）」= 同页动作：navigate 同页只改 search、组件不重挂载
