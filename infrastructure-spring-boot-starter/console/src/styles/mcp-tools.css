@@ -121,6 +121,14 @@
 
 /* 只给读屏用的文本：视觉隐藏但留在无障碍树里。
    不用 display:none / visibility:hidden——那会把内容从读屏那边一起删掉。 */
+/* 短名与全名同样自带 ellipsis：它是 grid 的一项，容器极窄时仍要能自己截断，
+   而不是把内容溢出出去（溢出会被「无横向裁切」断言判成缺陷——它确实是）。 */
+.mcp-rail-label-short { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 900px) {
+  .mcp-rail-label { display: none; }
+  .mcp-rail-label-short { display: inline; }
+}
+
 .mcp-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 /* 按 key 汇总：一行安静的事实带（不是卡片）——它是读数，不是可操作区块。 */

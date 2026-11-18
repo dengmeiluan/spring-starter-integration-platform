@@ -93,6 +93,8 @@ interface Workbench {
   key: WorkbenchKey;
   no: string;
   label: string;
+  /** rail 在窄档用的正式短名（不让浏览器省略成「01 接…」） */
+  railLabel: string;
   eyebrow: string;
   title: string;
   desc: string;
@@ -110,6 +112,8 @@ const WORKBENCHES: Workbench[] = [
     key: 'overview',
     no: '01',
     label: '接入总览',
+    // rail 在窄档用正式短名：让浏览器省略会得到「01 接…」——那不是信息，是噪声
+    railLabel: '接入',
     eyebrow: 'CONNECT',
     title: '连接 MCP',
     desc: '确认端点、传输方式与鉴权；同一套工具在服务端 HTTP、stdio 桥和本地 CLI 三种形态下运行',
@@ -118,6 +122,7 @@ const WORKBENCHES: Workbench[] = [
     key: 'tools',
     no: '02',
     label: '工具目录',
+    railLabel: '工具',
     eyebrow: 'TOOL REGISTRY',
     title: '工具目录',
     desc: '客户端只看到 5 个 action 型工具；写动作的生效策略恒为「生产写禁止」',
@@ -126,6 +131,7 @@ const WORKBENCHES: Workbench[] = [
     key: 'clients',
     no: '03',
     label: '客户端接入',
+    railLabel: '客户端',
     eyebrow: 'ONBOARDING',
     title: '客户端接入',
     desc: '选一个 Agent，复制官方配置或检测命令；配置路径与片段类型都是它自己的规矩',
@@ -134,6 +140,7 @@ const WORKBENCHES: Workbench[] = [
     key: 'keys',
     no: '04',
     label: '密钥',
+    railLabel: '密钥',
     eyebrow: 'CREDENTIALS',
     title: '密钥',
     desc: '按登录人、角色、连接与工具白名单签发；明文只在签发/轮换时显示一次',
@@ -142,6 +149,7 @@ const WORKBENCHES: Workbench[] = [
     key: 'audit',
     no: '05',
     label: '调用审计',
+    railLabel: '审计',
     eyebrow: 'CALL LEDGER',
     title: '调用审计',
     desc: '每次调用留档方法、工具、IP、UA、HTTP 与 requestId——一条调用一条记录',
@@ -3456,10 +3464,14 @@ export default function McpAccessPage() {
               aria-controls={`mcp-panel-${item.key}`}
               tabIndex={activeTab === item.key ? 0 : -1}
               className={`mcp-rail-item${activeTab === item.key ? ' is-active' : ''}`}
+              // 读屏用全名：短名只解决窄档排版，不该改变用户听到的名字
+              aria-label={`${item.no} ${item.label}`}
               onClick={() => setActiveTab(item.key)}
             >
               <span className="mcp-rail-no">{item.no}</span>
+              {/* 宽档显示全名，窄档换成正式短名——不是靠 text-overflow 省略成「01 接…」 */}
               <span className="mcp-rail-label">{item.label}</span>
+              <span className="mcp-rail-label-short">{item.railLabel}</span>
               <span className="mcp-rail-badge">
                 {item.key === 'overview' ? (overview?.enabled ? 'Streamable HTTP' : '未启用')
                   : item.key === 'tools' ? `${tools.length} 组`

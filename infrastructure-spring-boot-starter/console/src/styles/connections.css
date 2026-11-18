@@ -262,14 +262,18 @@
 /* 首屏健康带：读数带右半——来源状态、快照标识、验证覆盖与「待验证」展开入口。
    坐标台（2026-11-13）：无底色无圆角，靠左侧一道发丝与读数区分开；字号退到 12px。 */
 .infra-connection-health-band {
+  /* 左侧发丝分隔的缩进量。**必须只在这里定义一次**：
+     它同时决定 padding-left、margin-left 和「留出它之后的最大宽度」——
+     过去这三处各写一遍，两次上线后就漂成 24 / 24 / 22，于是每次窄档都多出 2px 溢出。 */
+  --health-band-inset: 24px;
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 0;
-  padding: 12px 0 12px 24px;
-  margin-left: 24px;
+  padding: 12px 0 12px var(--health-band-inset);
+  margin-left: var(--health-band-inset);
   background: transparent;
   border-left: 1px solid var(--qh-border);
   border-radius: 0;
@@ -277,7 +281,7 @@
   /* 2026-11-18 实测（768 宽）：margin-left 22px 把这条 100% 宽的带子顶出所在行右边界
      22px（client 650 / right 672），整行随之溢出。把左边距算进上限即可——
      左侧那道发丝分隔照旧保留，只是不再撑破容器。 */
-  max-width: calc(100% - 22px);
+  max-width: calc(100% - var(--health-band-inset));
   min-width: 0;
 }
 

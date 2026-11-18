@@ -714,6 +714,18 @@ test('能力矩阵的权限串必须能看全、能复制（它是要拿去宿�
   assert.match(css, /\.mcp-perm-code \{ white-space: normal; overflow-wrap: anywhere; overflow: visible; \}/, '窄档没有让权限串折行');
 });
 
+test('rail 窄档用正式短名，不靠省略号（「01 接…」不是信息）', () => {
+  // 实测（768 截图）：rail 第一项被 text-overflow 省略成「01 接…」——
+  // 那不是信息，是噪声。给每个工作台一个正式短名，按宽度切换。
+  assert.match(page, /railLabel: '接入'/, '缺 01 的短名');
+  assert.match(page, /railLabel: '客户端'/, '缺 03 的短名');
+  assert.match(page, /railLabel: '审计'/, '缺 05 的短名');
+  assert.match(page, /className="mcp-rail-label-short">\{item\.railLabel\}/, 'rail 没有渲染短名');
+  // 读屏仍用全名：短名只解决排版，不该改变用户听到的名字
+  assert.match(page, /aria-label=\{`\$\{item\.no\} \$\{item\.label\}`\}/, 'rail 的可访问名没有用全名');
+  assert.match(css, /@media \(max-width: 900px\) \{\s*\n\s*\.mcp-rail-label \{ display: none; \}/, '没有按宽度切换全名/短名');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
