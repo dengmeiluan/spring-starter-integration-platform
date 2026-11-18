@@ -11,6 +11,7 @@ import { persistConfigView, readPersistedConfigView } from '../features/config-c
 import { ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
+import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
 // 2026-11-15：补上「会话失效」区分。此前服务配置页在登录过期时只说
@@ -485,17 +486,30 @@ export default function ConfigCenterPage() {
     };
   }, [xnsMode]);
 
-  /** 命中行：只匹配 group 名（服务端索引的语义边界），最多渲染 300 行防卡顿。 */
+  /**
+   * 2026-11-18：不再硬截断 300 条——服务端索引一次给 741 个分组，截断会让第 301 名之后
+   * 永远不可达（用户最初的抱怨正是"列表看不全/不能收起"）。改为**按命名空间分组 + 可折叠**：
+   * 屏上首屏只展开看得到的部分，其余按需展开，总量不再被砍。
+   */
   const xnsMatches = useMemo(() => {
     if (!xnsMode) {
       return [] as ConfigGroupRef[];
     }
     const needle = groupFilter.trim().toLowerCase();
-    const rows = needle
+    return needle
       ? xnsIndex.filter((row) => row.group.toLowerCase().includes(needle))
       : xnsIndex;
-    return rows.slice(0, 300);
   }, [xnsMode, xnsIndex, groupFilter]);
+
+  /** 按命名空间分组（分组数降序、桶内按配置数降序）；排序规则在纯函数里，有单测。 */
+  const xnsGroups = useMemo(() => groupRowsByNamespace(xnsMatches), [xnsMatches]);
+  /** 折叠的命名空间集合（默认全展开）。 */
+  const [collapsedNamespaces, setCollapsedNamespaces] = useState<string[]>([]);
+  const toggleNamespace = useCallback((namespaceId: string) => {
+    setCollapsedNamespaces((prev) => (
+      prev.includes(namespaceId) ? prev.filter((id) => id !== namespaceId) : prev.concat(namespaceId)
+    ));
+  }, []);
 
   /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
   const openConfigIn = useCallback((namespaceId: string, group: string, dataId: string) => {
@@ -797,25 +811,47 @@ export default function ConfigCenterPage() {
                 ? '正在读取服务端分组索引…'
                 : xnsFailed
                   ? '索引读取失败：请关闭后重试（需要 infra:config:view 权限）'
-                  : `命中 ${xnsMatches.length} 个分组（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
+                  : `命中 ${xnsMatches.length} 个分组，分布在 ${xnsGroups.length} 个命名空间（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
             </Typography.Text>
-            {xnsMatches.map((row) => (
-              <button
-                key={`${row.namespaceId}/${row.group}`}
-                type="button"
-                className="config-center-row"
-onClick={() => {
-                  setActiveNamespaceId(row.namespaceId);
-                  setActiveGroup(row.group);
-                  setKeyword('');
-                }}
-              >
-                <span className="config-center-row-dataid" title={row.group}>{row.group}</span>
-                <span className="config-center-row-group" title={row.namespaceId}>
-                  {row.namespaceId} · {row.configCount} 条
-                </span>
-              </button>
-            ))}
+            {/* 2026-11-18：按命名空间分组 + 可折叠；表头用内联样式（样式预算已贴上限），类名与行区分避免被 roving 选中 */}
+            {xnsGroups.map((nsGroup) => {
+              const collapsed = collapsedNamespaces.includes(nsGroup.namespaceId);
+              return (
+                <div key={nsGroup.namespaceId}>
+                  <button
+                    type="button"
+                    className="config-center-xns-head"
+                    aria-expanded={!collapsed}
+                    onClick={() => toggleNamespace(nsGroup.namespaceId)}
+                    title={`${nsGroup.namespaceId}：${nsGroup.rows.length} 个分组 / ${nsGroup.totalConfigs} 条配置，点击${collapsed ? '展开' : '收起'}`}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 8, padding: '4px 6px', background: 'transparent', border: 0, cursor: 'pointer', fontWeight: 600, textAlign: 'left' }}
+                  >
+                    <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+                    <span>{nsGroup.namespaceId}</span>
+                    <span style={{ fontWeight: 400, opacity: 0.7 }}>
+                      {nsGroup.rows.length} 个分组 / {nsGroup.totalConfigs} 条
+                    </span>
+                  </button>
+                  {collapsed ? null : nsGroup.rows.map((row) => (
+                    <button
+                      key={`${row.namespaceId}/${row.group}`}
+                      type="button"
+                      className="config-center-row"
+                      onClick={() => {
+                        setActiveNamespaceId(row.namespaceId);
+                        setActiveGroup(row.group);
+                        setKeyword('');
+                      }}
+                    >
+                      <span className="config-center-row-dataid" title={row.group}>{row.group}</span>
+                      <span className="config-center-row-group" title={row.namespaceId}>
+                        {row.namespaceId} · {row.configCount} 条
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
           </section>
         ) : null}
 
