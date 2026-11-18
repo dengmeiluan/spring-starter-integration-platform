@@ -2688,28 +2688,28 @@ const readoutHints = {
     optionsLoaded,
     statsLogicalCount: catalogStats?.logicalCount ?? null,
     pagePhysicalCount: overviewMetrics.physicalResources,
-    hasSourceDimension: (catalogStats?.sourceCounts?.length || 0) > 0,
+    hasSourceDimension: sourceDescriptors.length > 0,
   }),
   physical: readoutHint('physical', {
     listErrorReason: listError ? (catalogStatsErrorDetail ?? '列表查询失败') : null,
     optionsLoaded,
     statsLogicalCount: catalogStats?.logicalCount ?? null,
     pagePhysicalCount: overviewMetrics.physicalResources,
-    hasSourceDimension: (catalogStats?.sourceCounts?.length || 0) > 0,
+    hasSourceDimension: sourceDescriptors.length > 0,
   }),
   source: readoutHint('source', {
     listErrorReason: listError ? (catalogStatsErrorDetail ?? '列表查询失败') : null,
     optionsLoaded,
     statsLogicalCount: catalogStats?.logicalCount ?? null,
     pagePhysicalCount: overviewMetrics.physicalResources,
-    hasSourceDimension: (catalogStats?.sourceCounts?.length || 0) > 0,
+    hasSourceDimension: sourceDescriptors.length > 0,
   }),
   drift: readoutHint('drift', {
     listErrorReason: listError ? (catalogStatsErrorDetail ?? '列表查询失败') : null,
     optionsLoaded,
     statsLogicalCount: catalogStats?.logicalCount ?? null,
     pagePhysicalCount: overviewMetrics.physicalResources,
-    hasSourceDimension: (catalogStats?.sourceCounts?.length || 0) > 0,
+    hasSourceDimension: sourceDescriptors.length > 0,
   }),
 };
   const readoutValue = (value: number) => (
@@ -2999,20 +2999,19 @@ const readoutHints = {
           <span className="infra-readout-label">本页物理成员</span>
         </div>
         {/*
-          2026-11-18 复核结论：后端 `catalog-stats`（InfrastructureResourceLocatorServiceImpl.catalogStats）
-          **只产出 typeCounts / structureCounts / productTypeCounts / productStructureCounts 四类**，
-          从来没有 sourceCounts —— 也就是说这一格此前**恒显示 0**，而不是"真的没有来源"。
-          按本仓原则（假零比空白更危险）：数据维度不存在时显示「—」并在 tooltip 里说明原因，
-          而不是给一个看起来像结论的 0。数据一旦补上，下面的 Popover 会自动生效。
+          2026-11-18：后端 `catalog-stats` 没有 sourceCounts 这一维，这里改用**已有的**来源声明接口
+          （`/resource-locator/sources`，页面本来就加载到 `sourceDescriptors`），它带
+          `sourceLabel` 与 `itemCount`——比硬凑一个后端新维度更省、也更准。
+          没有来源声明时显示「—」并说明原因，绝不给假零。
         */}
-        {(catalogStats?.sourceCounts?.length || 0) > 0 ? (
+        {sourceDescriptors.length > 0 ? (
           <Popover
             trigger="click"
             placement="bottomLeft"
             title="按来源筛选"
             content={(
               <Space direction="vertical" size={2}>
-                {(catalogStats?.sourceCounts || []).map((source) => (
+                {sourceDescriptors.map((source) => (
                   <Button
                     key={source.sourceId}
                     type="text"
@@ -3022,7 +3021,7 @@ const readoutHints = {
                     onClick={() => updateFilter('sourceIds', [source.sourceId])}
                   >
                     <span>{source.sourceLabel}</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{source.logicalCount.toLocaleString()}</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{source.itemCount.toLocaleString()}</span>
                   </Button>
                 ))}
               </Space>
@@ -3032,18 +3031,15 @@ const readoutHints = {
               className="infra-readout-cell infra-readout-cell--action"
               role="button"
               tabIndex={0}
-              aria-label={`查看各来源及其资源数（共 ${catalogStats?.sourceCounts?.length || 0} 个来源）`}
+              aria-label={`共 ${sourceDescriptors.length} 个来源，点击查看各来源的资源数`}
               title="点击查看各来源的资源数，并可一键按来源筛选"
             >
-              <span className="infra-readout-value">{readoutValue(catalogStats?.sourceCounts?.length || 0)}</span>
+              <span className="infra-readout-value">{sourceDescriptors.length.toLocaleString()}</span>
               <span className="infra-readout-label">来源</span>
             </div>
           </Popover>
         ) : (
-          <div
-            className="infra-readout-cell"
-            title={readoutHints.source ?? '来源维度不可用'}
-          >
+          <div className="infra-readout-cell" title={readoutHints.source ?? '来源不可用'}>
             <span className="infra-readout-value">—</span>
             <span className="infra-readout-label">来源</span>
           </div>
