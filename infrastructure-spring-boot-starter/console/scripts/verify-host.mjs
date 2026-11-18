@@ -14,7 +14,7 @@
  *
  * <p>退出码：两道都过才是 0；任一失败即 1。
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 
 const args = process.argv.slice(2);
 const argOf = (name, fallback) => {
@@ -49,4 +49,9 @@ if (gate !== 0) {
   process.exit(1);
 }
 
-console.log('\n=== PASS：产物指纹 + 会话闸门 均通过 ===');
+// 把「本次验的是哪个提交」记下来：下一次的 console:changed 需要它，
+// 而这个 ref 一直靠我记（记错就会得出关于旧产物的结论）。
+const head = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+console.log('');
+console.log(`=== PASS：产物指纹 + 会话闸门 均通过（本次验的提交 ${head}）===`);
+console.log(`下次复验前先跑：npm run console:changed -- --since ${head}`);
