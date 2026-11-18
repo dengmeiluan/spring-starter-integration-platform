@@ -20,8 +20,14 @@ export const WINDOW_TABLE_OVERSCAN_ROWS = 6;
  * 滑移阈值 = overscan − margin。margin 由 3 降到 1 后阈值 3 行→5 行，
  * 滑移次数约减 40%，而**挂载行数不变**（重渲单次成本不涨）；
  * 缓冲区仍有 6 行（≈425px）吸收渲染延迟，不会露白。
- * 注意方向：margin 越大阈值越小、滑移越频繁——上一版把这条理解反了。 */
-export const WINDOW_TABLE_SLIDE_MARGIN_ROWS = 1;
+ * 注意方向：margin 越大阈值越小、滑移越频繁——上一版把这条理解反了。
+ *
+ * 2026-11-18 实验结论（margin 1 已试，**已回退**）：生产三次取样，
+ * 40px/帧 p95 76→53.7ms 但长帧数 8→8 不变，80px/帧 6→8、141px/帧 4→5 反而略差
+ * ——落在测量噪声内，不构成保留理由。真正的成本是整表重渲本身，
+ * 微调阈值只是在挪动它的发生次数。**下一步应做结构性收敛**（把 renderWindow
+ * 状态下沉到只包表格体的小组件，让滑移不重渲整页），而不是继续调这两个常数。 */
+export const WINDOW_TABLE_SLIDE_MARGIN_ROWS = 3;
 
 export interface WindowedRenderView {
   start: number;
@@ -84,46 +90,11 @@ export const calculateWindowSpacers = (
   };
 };
 
-/* 宽屏列填充 watcher：fixed 布局下 colgroup 各列宽合计小于表宽时，剩余宽度
-   不分配、以表尾空白呈现（69 轮用户圈红）。对 scroller 内的每一个 colgroup
-   （scroll.y 时 header/body 各一）把差值补给末列；MutationObserver 抗
-   rc-table 重渲对 colgroup 的重建/覆写（写值不变即收敛，无循环）。
-   返回清理函数。 */
-export const watchTableFillLastColumn = (scroller: HTMLElement): (() => void) => {
-  const fill = () => {
-    for (const table of scroller.querySelectorAll('table')) {
-      const cols = table.querySelectorAll<HTMLElement>('colgroup > col');
-      if (cols.length < 2) {
-        continue;
-      }
-      let others = 0;
-      for (let i = 0; i < cols.length - 1; i++) {
-        others += parseFloat(cols[i].style.width) || cols[i].getBoundingClientRect().width || 0;
-      }
-      const tableWidth = table.getBoundingClientRect().width;
-      if (tableWidth <= 0) {
-        continue;
-      }
-      const last = cols[cols.length - 1];
-      const lastSpecified = parseFloat(last.style.width) || 0;
-      const need = Math.round(Math.max(lastSpecified, tableWidth - others));
-      if (Math.abs((parseFloat(last.style.width) || 0) - need) > 1) {
-        last.style.width = `${need}px`;
-      }
-    }
-  };
-  fill();
-  const resizeObserver = new ResizeObserver(fill);
-  resizeObserver.observe(scroller);
-  const mutationObserver = new MutationObserver(fill);
-  mutationObserver.observe(scroller, {
-    childList: true, subtree: true, attributes: true, attributeFilter: ['style'],
-  });
-  return () => {
-    resizeObserver.disconnect();
-    mutationObserver.disconnect();
-  };
-};
+/* 2026-11-18：这里删掉了 `watchTableFillLastColumn`（DOM 观察器版列填充）。
+   它在 71 轮就被 React 状态驱动的 `computeLastColumnFill` 取代，此后**零调用**，
+   却还留着 MutationObserver + 每列 getBoundingClientRect 的实现——那是滚动帧里
+   强制同步布局的经典写法，一旦有人看到它就「顺手接回去」，等于把卡顿重新引入。
+   宽屏列填充请用下面的 computeLastColumnFill。 */
 
 /* 第七十一轮续（宽屏列填充·React 状态驱动）：容器宽于「列宽合计」时把差值
    并入末列宽度——由列定义直接算出（React 渲染自带，无 DOM mutation、无观察器
