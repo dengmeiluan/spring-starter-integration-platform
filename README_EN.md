@@ -164,7 +164,7 @@ access leaves no trace.
 ### Can the production write ban be turned off?
 
 No. It is a hard invariant, not a setting — no switch lets MCP write in production.
-Environment classification uses a fail-closed allow-list (only `dev`/`qa`/`uat` count as test).
+Environment classification uses a fail-closed allow-list (only `dev` / `qa` / `uat` / `test` / `testing` / `sit` count as test; **everything else counts as production**).
 
 ### I do not want the bundled console, only the backend capabilities
 

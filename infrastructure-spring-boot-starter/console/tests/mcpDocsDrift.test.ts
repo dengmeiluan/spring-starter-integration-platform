@@ -214,3 +214,25 @@ test('docs/MCP.md 的生产判定口径必须与 McpProductionGuard 一致（白
   assert.match(doc, /生产判定是白名单，不是黑名单/, '文档没有点明这是白名单语义——按黑名单理解会漏判 staging / prod1');
   assert.match(doc, /其余一律算生产/, '文档没有写「其余一律算生产」这条 fail-closed 规则');
 });
+
+test('「非生产白名单」这一事实写在三处文档里，三处都得列全', () => {
+  const guard = read('infrastructure-spring-boot-starter/src/main/java/io/github/dengmeiluan/infra/mcp/McpProductionGuard.java');
+  const testTokens = (guard.match(/TEST_TOKENS[\s\S]{0,200}?Arrays\.asList\(([^)]*)\)/) ?? [])[1] ?? '';
+  const tokens = [...testTokens.matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
+  assert.ok(tokens.length >= 5, `只解析到 ${tokens.length} 个白名单词元`);
+
+  // 2026-11-19 实测：README 与 README_EN 都写着「只有 dev/qa/uat 算测试」——
+  // 白名单少了 test / testing / sit。这类「同一事实的多处副本」最容易只修一处。
+  const docs = {
+    'docs/MCP.md': read('docs/MCP.md'),
+    'README.md': read('README.md'),
+    'README_EN.md': read('README_EN.md'),
+  };
+  const offenders = [];
+  for (const [name, content] of Object.entries(docs)) {
+    const missing = tokens.filter((token) => !content.includes(token));
+    if (missing.length) offenders.push(`${name} 缺：${missing.join(
+)}`);
+  }
+  assert.deepEqual(offenders, [], '这些文档没有把非生产白名单列全：\n  ' + offenders.join('\n  '));
+});
