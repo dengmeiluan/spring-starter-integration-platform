@@ -63,6 +63,28 @@ class McpCallAuditStoreTest {
         }
     }
 
+    // ───────────────────────── 分页（offset）─────────────────────────
+
+    @Test
+    void offsetSkipsNewestRowsOnBothStores() {
+        InMemoryMcpCallAuditStore memory = new InMemoryMcpCallAuditStore();
+        for (long at = 1000L; at <= 5000L; at += 1000L) {
+            memory.append(audit("tools/call", "infra_connections", "k1", at, true));
+        }
+        assertEquals(5000L, memory.list(null, 2, 0).get(0).getAt(), "第一页从最新开始");
+        assertEquals(3000L, memory.list(null, 2, 2).get(0).getAt(), "offset 2 必须跳过最近两条");
+        assertTrue(memory.list(null, 2, 10).isEmpty(), "offset 越界返回空，而不是悄悄回到第一页");
+
+        JdbcMcpCallAuditStore jdbc = new JdbcMcpCallAuditStore(dataSource());
+        for (long at = 1000L; at <= 5000L; at += 1000L) {
+            jdbc.append(audit("tools/call", "infra_connections", "k1", at, true));
+        }
+        // JDBC 覆盖成真正的 LIMIT ? OFFSET ?：语义必须与默认实现一致
+        assertEquals(5000L, jdbc.list(null, 2, 0).get(0).getAt());
+        assertEquals(3000L, jdbc.list(null, 2, 2).get(0).getAt(), "JDBC 的 OFFSET 生效");
+        assertEquals(1000L, jdbc.list("k1", 2, 4).get(0).getAt(), "按 key 过滤 + offset 同时生效");
+        assertTrue(jdbc.list(null, 2, 10).isEmpty(), "JDBC offset 越界同样返回空");
+    }
     // ───────────────────────── 内存档 ─────────────────────────
 
     @Test

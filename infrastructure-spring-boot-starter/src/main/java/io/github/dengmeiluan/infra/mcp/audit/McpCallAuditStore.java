@@ -31,6 +31,28 @@ public interface McpCallAuditStore {
     List<McpCallAudit> list(String keyId, int limit);
 
     /**
+     * 分页取：按时间倒序跳过前 offset 条，再取 limit 条。
+     *
+     * <p>为什么给默认实现而不是加抽象方法：这是宿主可实现的 SPI，加抽象方法会让已有实现
+     * 编译不过。默认实现用「多读 offset+limit 条再跳过前 offset 条」拿到等价结果，代价是
+     * offset 大时多读一些；JdbcMcpCallAuditStore 覆盖成真正的 LIMIT ? OFFSET ?。
+     *
+     * <p>注意这**不是**把筛选下推：时间窗/状态/来源仍然在展示层做（见类注释）。
+     * 分页是「取多少」，筛选是「取哪些」——前者是存储天然该会的事。
+     */
+    default List<McpCallAudit> list(String keyId, int limit, int offset) {
+        int skip = Math.max(0, offset);
+        if (skip == 0) {
+            return list(keyId, limit);
+        }
+        List<McpCallAudit> window = list(keyId, limit + skip);
+        if (window.size() <= skip) {
+            return java.util.Collections.emptyList();
+        }
+        return window.subList(skip, window.size());
+    }
+
+    /**
      * 删除早于 {@code retentionDays} 天的记录，返回删除条数。
      *
      * <p>保留期语义：**小于 7 天按 7 天算**（事故复盘期不够等于没留）。夹取由

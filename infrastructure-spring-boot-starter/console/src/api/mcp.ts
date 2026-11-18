@@ -259,12 +259,14 @@ export async function listMcpKeys(): Promise<McpKeysEnvelope> {
   };
 }
 
-export async function listMcpKeyCalls(params: { keyId?: string; limit?: number } = {}): Promise<McpCallsEnvelope> {
+export async function listMcpKeyCalls(params: { keyId?: string; limit?: number; offset?: number } = {}): Promise<McpCallsEnvelope> {
   const data = await request.get<unknown, Partial<McpCallsEnvelope> | null>(`${BASE}/keys/calls`, {
     ...quiet,
     params: {
       ...(params.keyId ? { keyId: params.keyId } : {}),
       limit: params.limit ?? 500,
+      // offset 是「跳过最近多少条」：没有它，更早的留档翻不到（只能建议收窄筛选）
+      ...(params.offset ? { offset: params.offset } : {}),
     },
   });
   const body = data ?? {};

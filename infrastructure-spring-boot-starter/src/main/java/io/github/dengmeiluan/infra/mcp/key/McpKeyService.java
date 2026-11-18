@@ -377,7 +377,19 @@ public class McpKeyService {
      * <p>{@code recorder} 为 null（宿主未装配审计存储）时回落旧行为并如实标注来源。
      */
     public Map<String, Object> calls(Caller caller, String keyId, Integer limit) {
+        return calls(caller, keyId, limit, null);
+    }
+
+    /**
+     * 分页版：offset 是「跳过最近多少条」。
+     *
+     * <p>为什么需要它：只有 limit 时，面板拿到的是「最近 500 条」，更早的留档**翻不到**——
+     * 提示条只能建议「收窄筛选」。offset 让「加载更早」成为可能，
+     * 而筛选仍然留在展示层（不把查询语法下推给宿主实现）。
+     */
+    public Map<String, Object> calls(Caller caller, String keyId, Integer limit, Integer offset) {
         int effectiveLimit = limit == null ? 500 : Math.max(1, Math.min(2000, limit.intValue()));
+        int effectiveOffset = offset == null ? 0 : Math.max(0, offset.intValue());
         if (keyId != null) {
             // 越权判定必须在读存储之前：先读再过滤仍然会执行查询，而 403 应该是零副作用
             McpKeyRecord record = store.findById(keyId);
@@ -390,9 +402,9 @@ public class McpKeyService {
             }
         }
         if (auditRecorder != null) {
-            return auditCalls(caller, keyId, effectiveLimit);
+            return auditCalls(caller, keyId, effectiveLimit, effectiveOffset);
         }
-        return legacyCalls(caller, keyId, effectiveLimit);
+        return legacyCalls(caller, keyId, effectiveLimit, effectiveOffset);
     }
 
     /**
@@ -405,26 +417,28 @@ public class McpKeyService {
      * <p>truncated 的语义是**可能还有更多**（恰好取满即视为可能截断）：宁可多说一句，
      * 也不要让运维以为翻到最后一页就等于看完了。
      */
-    private static void putPaging(Map<String, Object> view, int count, int limit) {
+    private static void putPaging(Map<String, Object> view, int count, int limit, int offset) {
         view.put("count", Integer.valueOf(count));
         view.put("limit", Integer.valueOf(limit));
+        view.put("offset", Integer.valueOf(offset));
+        // 取满 limit 即视为「可能还有更多」：宁可多说一句，也不让运维以为翻到底就是全部
         view.put("truncated", Boolean.valueOf(count >= limit));
     }
     /** P2 主路径：读独立审计存储。 */
-    private Map<String, Object> auditCalls(Caller caller, String keyId, int limit) {
+    private Map<String, Object> auditCalls(Caller caller, String keyId, int limit, int offset) {
         if (keyId == null && !caller.canManageAll()) {
             // 非 ADMIN 只能看自己的 key：把范围收窄到「本人 key 的 id 集合」，
             // 而不是在全量账本上过滤——后者要求存储支持「按多个 keyId 查」，
             // 而那会把 SPI 的形状绑死在宿主实现的查询能力上。
-            return ownCalls(caller, limit);
+            return ownCalls(caller, limit, offset);
         }
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
-        for (McpCallAudit record : auditRecorder.list(keyId, limit)) {
+        for (McpCallAudit record : auditRecorder.list(keyId, limit, offset)) {
             rows.add(record.toMap());
         }
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
-        putPaging(view, rows.size(), limit);
+        putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
         view.put("source", auditRecorder.source());
         view.put("durable", Boolean.valueOf(auditRecorder.isDurable()));
@@ -433,13 +447,15 @@ public class McpKeyService {
     }
 
     /** 非 ADMIN + 未指定 keyId：逐把本人 key 取，再按时间倒序合并。 */
-    private Map<String, Object> ownCalls(Caller caller, int limit) {
+    private Map<String, Object> ownCalls(Caller caller, int limit, int offset) {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         for (McpKeyRecord record : store.list()) {
             if (!caller.owns(record)) {
                 continue;
             }
-            for (McpCallAudit audit : auditRecorder.list(record.getId(), limit)) {
+            // 每把 key 各取 limit+offset 条：合并排序后再统一跳过 offset，
+            // 这样跨 key 的合并分页与单 key 分页语义一致。
+            for (McpCallAudit audit : auditRecorder.list(record.getId(), limit + offset)) {
                 rows.add(audit.toMap());
             }
         }
@@ -449,12 +465,15 @@ public class McpKeyService {
                 return Long.compare(numberOf(right.get("at")), numberOf(left.get("at")));
             }
         });
-        if (rows.size() > limit) {
-            rows = new ArrayList<Map<String, Object>>(rows.subList(0, limit));
+        if (offset >= rows.size()) {
+            rows = new ArrayList<Map<String, Object>>();
+        } else {
+            int end = Math.min(rows.size(), offset + limit);
+            rows = new ArrayList<Map<String, Object>>(rows.subList(offset, end));
         }
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
-        putPaging(view, rows.size(), limit);
+        putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
         view.put("source", auditRecorder.source());
         view.put("durable", Boolean.valueOf(auditRecorder.isDurable()));
@@ -463,7 +482,7 @@ public class McpKeyService {
     }
 
     /** 未装配审计存储时的回落（P1 行为，来源如实标注）。 */
-    private Map<String, Object> legacyCalls(Caller caller, String keyId, int effectiveLimit) {
+    private Map<String, Object> legacyCalls(Caller caller, String keyId, int limit, int offset) {
         long now = clock.getAsLong();
         long floor = now - Math.max(7, properties.getAuditRetentionDays()) * DAY_MILLIS;
 
@@ -499,13 +518,16 @@ public class McpKeyService {
                 return Long.compare(numberOf(right.get("at")), numberOf(left.get("at")));
             }
         });
-        if (rows.size() > effectiveLimit) {
-            rows = new ArrayList<Map<String, Object>>(rows.subList(0, effectiveLimit));
+        if (offset >= rows.size()) {
+            rows = new ArrayList<Map<String, Object>>();
+        } else {
+            int end = Math.min(rows.size(), offset + limit);
+            rows = new ArrayList<Map<String, Object>>(rows.subList(offset, end));
         }
 
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
-        putPaging(view, rows.size(), effectiveLimit);
+        putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Math.max(7, properties.getAuditRetentionDays()));
         view.put("source", "key-recent-calls");
         view.put("durable", Boolean.FALSE);

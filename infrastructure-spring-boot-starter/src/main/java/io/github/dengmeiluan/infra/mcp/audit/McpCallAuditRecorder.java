@@ -139,6 +139,23 @@ public class McpCallAuditRecorder {
     // ───────────────────────── 读 ─────────────────────────
 
     /** 按时间倒序取最近 N 条（读失败不抛：面板显示空列表 + WARN 胜过整页 500）。 */
+    /**
+     * 分页取（offset 版）。
+     *
+     * <p>与 {@link #list(String, int)} 同一套夹取与降级：读失败按空结果返回，
+     * 不让「审计读不出来」把整个面板打成 500。
+     */
+    public List<McpCallAudit> list(String keyId, int limit, int offset) {
+        int effective = Math.max(1, Math.min(2000, limit));
+        int skip = Math.max(0, offset);
+        try {
+            return store.list(keyId, effective, skip);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] MCP 调用审计读取失败（按空结果返回）：{}", ex.getMessage());
+            return java.util.Collections.emptyList();
+        }
+    }
+
     public List<McpCallAudit> list(String keyId, int limit) {
         int effective = Math.max(1, Math.min(2000, limit));
         try {

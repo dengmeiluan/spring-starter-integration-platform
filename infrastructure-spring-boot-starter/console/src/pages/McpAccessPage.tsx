@@ -400,6 +400,8 @@ export default function McpAccessPage() {
   const [callsTruncated, setCallsTruncated] = useState(false);
   /** 后端本次生效的取回上限（默认 500、上限 2000）——提示里要报真实数字。 */
   const [callsLimit, setCallsLimit] = useState<number | null>(null);
+  /** 「加载更早」进行中：避免连点造成重复追加。 */
+  const [callsLoadingMore, setCallsLoadingMore] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [expandedCall, setExpandedCall] = useState<string | null>(null);
   /**
@@ -533,6 +535,44 @@ export default function McpAccessPage() {
       setCallsLoaded(true);
     }
   }, []);
+
+  /**
+   * 加载更早的留档（服务端 offset）。
+   *
+   * <p>没有这个动作时，截断提示只能建议「收窄筛选」——用户想看的恰恰是被截掉的那部分。
+   * 追加而不是替换：筛选与分页都基于已加载的窗口，替换会让上一屏凭空消失。
+   */
+  const loadMoreCalls = useCallback(async () => {
+    setCallsLoadingMore(true);
+    try {
+      const envelope = await listMcpKeyCalls({
+        limit: 500,
+        offset: calls.length,
+        ...(selectedKeyId ? { keyId: selectedKeyId } : {}),
+      });
+      if (envelope.calls.length > 0) {
+        // 按 at + requestId 去重：offset 分页在并发写入时可能返回与上一页重叠的行
+        setCalls((previous) => {
+          const seen = new Set(previous.map((call) => `${call.at}-${call.requestId ?? ''}`));
+          const merged = [...previous];
+          for (const call of envelope.calls) {
+            const key = `${call.at}-${call.requestId ?? ''}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              merged.push(call);
+            }
+          }
+          return merged;
+        });
+      }
+      setCallsTruncated(Boolean(envelope.truncated));
+      setCallsLimit(envelope.limit ?? null);
+    } catch (error) {
+      messageApi.error(errorText(error, '更早的留档未加载'));
+    } finally {
+      setCallsLoadingMore(false);
+    }
+  }, [calls.length, selectedKeyId, messageApi]);
 
   useEffect(() => {
     if (!canView) {
@@ -2417,7 +2457,14 @@ export default function McpAccessPage() {
         {!callsLoading && !callsFailed && callsTruncated ? (
           <p className="mcp-note">
             仅显示最近 {calls.length} 条（本次取回上限 {callsLimit ?? 500}）：更早的留档可能没取回来。
-            可用「全部 key / 时间窗 / 关键字」收窄，或按 key 逐把查。
+            <Button
+              size="small"
+              loading={callsLoadingMore}
+              onClick={() => void loadMoreCalls()}
+            >
+              加载更早的 500 条
+            </Button>
+            {' '}也可用「全部 key / 时间窗 / 关键字」收窄，或按 key 逐把查。
           </p>
         ) : null}
         <div className="mcp-filter-row mcp-filter-row-wide">

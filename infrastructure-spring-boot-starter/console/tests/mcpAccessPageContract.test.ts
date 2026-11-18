@@ -345,6 +345,16 @@ test('留档被 limit 截断时必须说出来，不许把「最近 N 条」写�
   assert.match(page, /本次取回上限 \{callsLimit \?\? 500\}/, '提示没有报出真实上限');
 });
 
+test('截断提示要能「加载更早」，不能只建议收窄筛选', () => {
+  // 上一轮只做到「说出来」，但用户想看的恰恰是被截掉的那部分——提示条是死路。
+  // 本轮加服务端 offset：追加而不是替换，并按 at + requestId 去重（offset 分页可能重叠）。
+  assert.match(api, /offset\?: number/, 'api 没有 offset 参数');
+  assert.match(page, /const loadMoreCalls = useCallback/, '没有加载更早的实现');
+  assert.match(page, /offset: calls\.length/, '加载更早没有按已加载条数取 offset');
+  assert.match(page, /const seen = new Set\(previous\.map\(\(call\) => `\$\{call\.at\}-\$\{call\.requestId \?\? ''\}`\)\)/, '追加时没有去重（offset 分页会重叠）');
+  assert.match(page, /加载更早的 500 条/, '提示条没有可点的「加载更早」');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

@@ -127,6 +127,22 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
                 (rs, rowNum) -> toRecord(rs), keyId);
     }
 
+    /** 真分页：LIMIT ? OFFSET ?（默认实现是「多读再跳过」，offset 大时会白读很多行）。 */
+    @Override
+    public List<McpCallAudit> list(String keyId, int limit, int offset) {
+        int effective = Math.max(1, limit);
+        int skip = Math.max(0, offset);
+        if (skip == 0) {
+            return list(keyId, effective);
+        }
+        if (keyId == null) {
+            return jdbc.query(SELECT_COLUMNS + " ORDER BY at_ms DESC LIMIT " + effective + " OFFSET " + skip,
+                    (rs, rowNum) -> toRecord(rs));
+        }
+        return jdbc.query(SELECT_COLUMNS + " WHERE key_id = ? ORDER BY at_ms DESC LIMIT " + effective + " OFFSET " + skip,
+                (rs, rowNum) -> toRecord(rs), keyId);
+    }
+
     @Override
     public int prune(int retentionDays) {
         long floor = System.currentTimeMillis() - Math.max(1, retentionDays) * 86_400_000L;

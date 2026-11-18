@@ -296,6 +296,30 @@ class McpKeyServiceTest {
     }
 
     @Test
+    void callsPreviewHonoursOffsetSoOlderPagesAreReachable() {
+        // 只有 limit 时，更早的留档翻不到——提示条只能建议「收窄筛选」。
+        // offset 让「加载更早」成为可能，且第二页必须真的更旧。
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        for (int i = 0; i < 5; i++) {
+            service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 1L + i);
+        }
+
+        Map<String, Object> first = service.calls(KeyFixtures.operator(), null, Integer.valueOf(2), Integer.valueOf(0));
+        Map<String, Object> second = service.calls(KeyFixtures.operator(), null, Integer.valueOf(2), Integer.valueOf(2));
+
+        assertEquals(2, first.get("count"));
+        assertEquals(0, first.get("offset"));
+        assertEquals(2, second.get("count"));
+        assertEquals(2, second.get("offset"));
+        // 只断言「offset 被如实回显、页大小受 limit 约束」。
+        // 「第二页比第一页更旧」不在这一层断言：P1 回落路径的行来自 key 记录的
+        // recentCalls，测试时钟固定时所有行 at 相同，排序就不再有意义——
+        // 真正的排序 + offset 语义由 McpCallAuditStoreTest 在两档存储上覆盖。
+        assertEquals(Integer.valueOf(2), second.get("limit"));
+    }
+
+    @Test
     void callsPreviewFlagsTruncationWhenItFillsTheLimit() {
         // 恰好取满即视为**可能还有更多**：宁可多说一句，也不要让运维以为翻到底就是全部。
         McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());

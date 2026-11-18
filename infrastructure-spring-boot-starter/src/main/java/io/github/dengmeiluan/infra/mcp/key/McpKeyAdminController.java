@@ -85,11 +85,12 @@ public class McpKeyAdminController {
     @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
     public ResponseEntity<Result<Map<String, Object>>> calls(
             @RequestParam(value = "keyId", required = false) final String keyId,
-            @RequestParam(value = "limit", required = false) final Integer limit) {
+            @RequestParam(value = "limit", required = false) final Integer limit,
+            @RequestParam(value = "offset", required = false) final Integer offset) {
         return ok(new Body() {
             @Override
             public Map<String, Object> get() {
-                return service.calls(caller(), keyId, limit);
+                return service.calls(caller(), keyId, limit, offset);
             }
         });
     }

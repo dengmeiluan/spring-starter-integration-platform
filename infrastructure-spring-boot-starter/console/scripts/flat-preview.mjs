@@ -82,9 +82,22 @@ function api(path, search) {
   if (path.endsWith('/infrastructure/mcp/keys/calls')) {
     // FLAT_PREVIEW_CALLS=2000：按真实上限扩量，用来量渲染耗时与筛选正确性
     // （演示数据只有 4 条，2000 条这条路径从来没有被走过）。
-    return process.env.FLAT_PREVIEW_CALLS
+    const base = process.env.FLAT_PREVIEW_CALLS
       ? scaleCalls(MCP_CALLS_MOCK, Number(process.env.FLAT_PREVIEW_CALLS))
       : MCP_CALLS_MOCK;
+    // 与真实后端同语义地支持 offset/limit：否则「加载更早」在预览里点了没反应
+    const params = new URLSearchParams(search || '');
+    const offset = Math.max(0, Number(params.get('offset') || 0));
+    const limit = Math.max(1, Number(params.get('limit') || 500));
+    const page = base.calls.slice(offset, offset + limit);
+    return {
+      ...base,
+      calls: page,
+      count: page.length,
+      limit,
+      offset,
+      truncated: offset + page.length < base.calls.length,
+    };
   }
   if (path.endsWith('/infrastructure/mcp/keys')) return MCP_KEYS_MOCK;
   // 服务配置中心：命名空间 / 列表 / 原文（与连接中心是两个入口，前缀不同）
