@@ -2601,7 +2601,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); setSelectedClient('cursor'); setActiveTab('clients'); }}>
                   接入配置
                 </button>
-                <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); setSelectedKeyId(key.id); setInspectorTab('calls'); setActiveTab('keys'); }}>
+                {/* 2026-11-19 实测：这个按钮原来 `setActiveTab('keys')` + 把检查器切到「调用」页签——
+                    也就是**留在 04 页**，而它写的是「审计」。用户在 05 调用审计 里才找得到真正的
+                    台账；这里改成带 key 跳过去，让按钮兑现它写的字。 */}
+                <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); setSelectedKeyId(key.id); setActiveTab('audit'); }}>
                   审计
                 </button>
                 {canIssue ? (

@@ -965,6 +965,21 @@ test('「以此为模板签发」必须真的签发新 key，不是编辑原 key
   assert.match(page, /placeholder=\{templateFrom \? `可填 \$\{templateFrom\}-copy` : '请输入名称（必填）'\}/);
 });
 
+test('密钥卡片的「审计」必须真的跳去 05，而不是留在 04', () => {
+  // 2026-11-19 实测：它原来 `setActiveTab('keys')` + 把检查器切到「调用」页签——**留在 04**，
+  // 而按钮写的是「审计」。用户要找的台账在 05。改成带 key 跳过去后，05 的筛选显示
+  // 「ops-bot（infra_mcp_rw02）」，行数也按该 key 收窄。
+  assert.match(
+    page,
+    /setSelectedKeyId\(key\.id\); setActiveTab\('audit'\)/,
+    '「审计」没有跳到 05 调用审计',
+  );
+  assert.ok(
+    !/setInspectorTab\('calls'\); setActiveTab\('keys'\)/.test(page),
+    '「审计」还留在 04（那是检查器的「调用」页签，不是审计台账）',
+  );
+});
+
 test('带入了完整明文时，片段下方必须警告「这是真凭据」', () => {
   // 2026-11-19 实测：「去客户端接入」把刚生成的明文带进 03 页，片段里就是真 key
   // （下载配置写出的文件也是），而页面上原来只说「已带入完整明文」——不够，
