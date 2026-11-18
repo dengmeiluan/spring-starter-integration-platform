@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { INFRA_DESIGN_TOKENS } from '../src/design/tokens.ts';
+
+/**
+ * 文字令牌的对比度边界（2026-11-18）。
+ *
+ * <h3>为什么需要这条守卫</h3>
+ * 我曾在 MCP 页实测到 11px 徽标只有 **4.36:1**，一度以为令牌本身不达标。
+ * 算过才明白：`--qh-text-tertiary` 在**标准面**上是达标的（白 5.00 / 条纹 4.82 / 卡片 4.69），
+ * 那 4.36 发生在**更深一档的底纹**上。也就是说令牌有一个「适用面」边界，
+ * 而这条边界此前只存在于我的记忆里——下一个改样式的人还会再踩一次。
+ *
+ * 这里把边界写成断言，两个方向都钉住：
+ *   ① 标准面上，次级/三级文字都必须 ≥ 4.5:1；
+ *   ② 在更深的底纹上，三级文字**会掉到 4.5 以下**（这是已知限制，不是 bug），
+ *      所以那种底上的小字必须用次级文字色——断言 ② 就是为了让这条规则无法被忘记。
+ */
+
+const WHITE = '#ffffff';
+const STRIPE = '#fafbfa';
+const CARD = '#f6f8f7';
+/** 比标准卡片更深一档的底纹（MCP 页实测出现过的那类）。 */
+const DARK_TINT = '#eef1f0';
+
+function luminance(hex: string): number {
+  const value = parseInt(hex.replace('#', ''), 16);
+  const channel = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel((value >> 16) & 255)
+    + 0.7152 * channel((value >> 8) & 255)
+    + 0.0722 * channel(value & 255);
+}
+
+function contrast(a: string, b: string): number {
+  const l1 = luminance(a);
+  const l2 = luminance(b);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+const token = (name: string): string => {
+  const value = (INFRA_DESIGN_TOKENS.colors.light as unknown as Record<string, unknown>)[name];
+  assert.equal(typeof value, 'string', `令牌 ${name} 必须是字符串色值`);
+  return value as string;
+};
+
+test('标准面上：次级与三级文字都达到 WCAG AA 4.5:1', () => {
+  for (const name of ['text-secondary', 'text-tertiary']) {
+    for (const [surfaceName, surface] of [['白', WHITE], ['条纹', STRIPE], ['卡片', CARD]] as const) {
+      const got = contrast(token(name), surface);
+      assert.ok(got >= 4.5, `${name} 在${surfaceName}底上只有 ${got.toFixed(2)}:1，低于 4.5`);
+    }
+  }
+});
+
+test('更深底纹上：三级文字会掉到 4.5 以下——这是已知边界，不是 bug', () => {
+  const tertiary = contrast(token('text-tertiary'), DARK_TINT);
+  assert.ok(tertiary < 4.5, `若三级文字在深纹底上已达 ${tertiary.toFixed(2)}:1，请更新本条边界说明`);
+  // 同样的底纹上，次级文字必须仍然达标——这就是「深底小字用次级色」的判据来源
+  const secondary = contrast(token('text-secondary'), DARK_TINT);
+  assert.ok(secondary >= 4.5, `次级文字在深纹底上只有 ${secondary.toFixed(2)}:1`);
+});
+
+test('主文字在任何面上都远高于 AA（不靠"差不多"过关）', () => {
+  const primary = token('text');
+  for (const surface of [WHITE, STRIPE, CARD, DARK_TINT]) {
+    assert.ok(contrast(primary, surface) >= 7, `主文字在 ${surface} 上不足 7:1`);
+  }
+});
