@@ -206,6 +206,64 @@ export default function ResourceLocatorPage() {
   const [structureView, setStructureView] = useState<StructureViewMode>('preview');
   // 1.0.5 定义区（TOPIC 配置 / INDEX mapping）：懒加载——切到定义 Tab 才请求
   const [definitionText, setDefinitionText] = useState<string>();
+  /*
+   * 2026-11-18：定义/映射视图检索。
+   * 上一轮把检索加在 `ResourceDetailPanels` 的 SectionTable 上，但 ES 的「Mapping & Settings」
+   * 渲染的是 `jsonHighlightTokens` 拼的 <pre>——走不到那个组件，等于对最常见的资源类型摸不到。
+   * 这里按同一体验补上：**高亮 + 命中计数**。JSON 是 token 拼接，过滤会破坏结构，故不隐藏未命中部分。
+   */
+  const [definitionNeedle, setDefinitionNeedle] = useState('');
+  const definitionView = useMemo(() => {
+    if (!definitionText) {
+      return { nodes: [] as ReactNode[], count: 0 };
+    }
+    const needle = definitionNeedle.trim().toLowerCase();
+    const tokens = jsonHighlightTokens(definitionText);
+    if (!needle) {
+      return {
+        nodes: tokens.map((token, index) => (
+          <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
+        )),
+        count: 0,
+      };
+    }
+    let count = 0;
+    const nodes: ReactNode[] = [];
+    tokens.forEach((token, tokenIndex) => {
+      const lowerText = token.text.toLowerCase();
+      let from = 0;
+      let hit = lowerText.indexOf(needle);
+      let seq = 0;
+      if (hit < 0) {
+        nodes.push(
+          <span key={`t${tokenIndex}`} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>,
+        );
+        return;
+      }
+      while (hit >= 0) {
+        if (hit > from) {
+          nodes.push(
+            <span key={`t${tokenIndex}p${seq}`} className={`infra-ddl-token-${token.kind}`}>
+              {token.text.slice(from, hit)}
+            </span>,
+          );
+        }
+        nodes.push(<mark key={`t${tokenIndex}m${seq}`}>{token.text.slice(hit, hit + needle.length)}</mark>);
+        count += 1;
+        from = hit + needle.length;
+        seq += 1;
+        hit = lowerText.indexOf(needle, from);
+      }
+      if (from < token.text.length) {
+        nodes.push(
+          <span key={`t${tokenIndex}s`} className={`infra-ddl-token-${token.kind}`}>
+            {token.text.slice(from)}
+          </span>,
+        );
+      }
+    });
+    return { nodes, count };
+  }, [definitionText, definitionNeedle]);
   const [definitionLoading, setDefinitionLoading] = useState(false);
   const [definitionErrorCode, setDefinitionErrorCode] = useState<string>();
   const [definitionLoadedKey, setDefinitionLoadedKey] = useState<string>();
@@ -2498,12 +2556,27 @@ export default function ResourceLocatorPage() {
               />
             ) : null}
             {definitionText ? (
+              <>
+              <div style={{ marginBottom: 8 }}>
+                <Input
+                  allowClear
+                  size="small"
+                  style={{ width: 300 }}
+                  value={definitionNeedle}
+                  onChange={(inputEvent) => setDefinitionNeedle(inputEvent.target.value)}
+                  placeholder={
+                    definitionNeedle.trim()
+                      ? `命中 ${definitionView.count} 处（共 ${definitionText.length} 字符）`
+                      : '在定义 / 映射里搜字段或值'
+                  }
+                  aria-label="在定义映射里检索"
+                />
+              </div>
               <pre className="infra-ddl-text">
                 {/* 2026-09-01 语法高亮补齐：Mapping/Topic 定义文本与 DDL 同享着色 */}
-                {jsonHighlightTokens(definitionText).map((token, index) => (
-                  <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
-                ))}
+                {definitionView.nodes}
               </pre>
+              </>
             ) : null}
             {!definitionLoading && !definitionError && !definitionText ? (
               <Empty
