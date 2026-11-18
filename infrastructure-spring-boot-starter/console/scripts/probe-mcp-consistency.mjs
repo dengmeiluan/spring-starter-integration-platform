@@ -101,17 +101,46 @@ try {
     };
   })()`);
 
+  // 各工作台自己的读数：KPI 行与清单标题。它们和 rail/信号带是同源但不同路径算出来的。
+  const perTab = [];
+  for (let index = 0; index < 5; index += 1) {
+    await evaluate(`document.querySelectorAll('.mcp-rail-item')[${index}]?.click()`);
+    await sleep(1600);
+    perTab.push(await evaluate(`(() => {
+      const stage = document.querySelector('.mcp-stage');
+      if (!stage) return { tab: ${index} };
+      const text = stage.innerText.replace(/\\s+/g, ' ');
+      const kpi = [...stage.querySelectorAll('.mcp-kpi')].map((el) => el.innerText.replace(/\\s+/g, ' ').trim());
+      // 清单标题：03 的「CLIENTS 客户端矩阵 16/16」、02 的「工具清单（5 组 · 13 动作）」
+      const matrix = text.match(/客户端矩阵 (\\d+)\\/(\\d+)/);
+      const list = text.match(/工具清单（(\\d+) 组/);
+      return {
+        tab: ${index},
+        kpi,
+        matrix: matrix ? Number(matrix[1]) : null,
+        matrixTotal: matrix ? Number(matrix[2]) : null,
+        toolGroups: list ? Number(list[1]) : null,
+      };
+    })()`));
+  }
+
+  const tabOf = (index) => perTab.find((row) => row.tab === index) ?? {};
   const checks = [
     ['客户端家数（rail vs 信号带）', readings.rail.clients, readings.signal.clients],
     ['密钥把数（rail vs 信号带）', readings.rail.keys, readings.signal.keys],
     ['留档条数（rail vs 信号带）', readings.rail.calls, readings.signal.calls],
+    ['客户端家数（rail vs 03 矩阵）', readings.rail.clients, tabOf(2).matrix],
+    ['工具组数（rail vs 02 清单标题）', readings.rail.tools, tabOf(1).toolGroups],
+    // 04 的 KPI 首格是「3 共 N 把」——第一个数是把数
+    ['密钥把数（rail vs 04 KPI）', readings.rail.keys,
+      Number((tabOf(3).kpi ?? [])[0]?.match(/^(\d+)/)?.[1] ?? NaN) || null],
   ];
 
   let mismatches = 0;
   for (const [label, left, right] of checks) {
     const ok = left !== null && left === right;
     if (!ok) mismatches += 1;
-    console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${label}：rail=${left} · 信号带=${right}`);
+    console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${label}：rail=${left} · 对照=${right}`);
   }
   console.log(`\n读数：${JSON.stringify(readings)}`);
 
