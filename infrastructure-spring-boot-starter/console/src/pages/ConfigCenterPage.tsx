@@ -13,6 +13,10 @@ import {
 } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
+// 页头复用连接页组件：收起开关只有一处实现（含 aria/tooltip/持久化），
+// 两个页面各记各的偏好键，视觉与行为天然一致。
+import { ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
+import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import SemanticTag from '../components/SemanticTag';
 // 2026-11-15：补上「会话失效」区分。此前服务配置页在登录过期时只说
 // 「请求失败或超时，请重试」——用户会反复重试一个永远不会成功的请求，
@@ -54,6 +58,9 @@ const isFeatureDisabled = (error: unknown): boolean =>
   (error as { httpStatus?: number } | null)?.httpStatus === 404;
 
 export default function ConfigCenterPage() {
+  // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。
+  const { collapsed: overviewCollapsed, toggle: toggleOverview } =
+    useChromeCollapse('infra.config.overviewCollapsed.v1');
   const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
   const [namespacesLoading, setNamespacesLoading] = useState(true);
   const [namespacesFailed, setNamespacesFailed] = useState(false);
@@ -334,19 +341,19 @@ export default function ConfigCenterPage() {
 
   return (
     <div className="infrastructure-config-center-page page-panel">
-      <header className="page-masthead">
-        <div className="page-masthead-main">
-          <div className="page-masthead-title-row">
-            <Typography.Title level={4} className="page-masthead-title">服务配置</Typography.Title>
-            <span className="infra-heading-info" tabIndex={0} role="note" aria-label="服务配置中心口径说明">
-              配置原文 · 只读
-            </span>
-          </div>
-          <Typography.Text type="secondary" className="page-masthead-subtitle">
-            按命名空间浏览 Nacos 配置文件本身——不解析、不过滤，服务端有什么就看什么
-          </Typography.Text>
-        </div>
-      </header>
+      {/* 页头与连接页同一个组件：此前这里手写 header，没有「收起概览」开关——
+          宿主实况同样是「上半部分篇幅过大，却无法收起」（606px 的 iframe 里
+          页头 + 横幅 + 读数带占掉一半以上视口）。复用组件而不是再抄一份按钮，
+          收起状态写自己的偏好键（infra.config.overviewCollapsed.v1）。 */}
+      <ConnectionPageMasthead
+        title="服务配置"
+        subtitle="按命名空间浏览 Nacos 配置文件本身——不解析、不过滤，服务端有什么就看什么"
+        policyTooltip="配置原文视图：只读、不解析、不过滤；生产命名空间的账号/密钥类值按凭据纪律打码"
+        policyLabel="配置原文 · 只读"
+        policyAriaLabel="服务配置中心口径说明"
+        chromeCollapsed={overviewCollapsed}
+        onToggleChrome={toggleOverview}
+      />
 
       {/* 会话失效横幅（三页同款，2026-11-15 补齐）：登录过期时明确告诉用户
           「回门户重新进入」，而不是让它和普通网络失败混在一起反复重试。 */}
@@ -355,22 +362,27 @@ export default function ConfigCenterPage() {
       </div>
 
       <div className="infra-readout-band config-center-readout">
-        <div className="config-center-readout-cell">
-          <span className="config-center-readout-value">{namespaces.length}</span>
-          <span className="config-center-readout-label">命名空间</span>
-        </div>
-        <div className="config-center-readout-cell">
-          <span className="config-center-readout-value">{entries.length}</span>
-          <span className="config-center-readout-label">配置文件</span>
-        </div>
-        <div className="config-center-readout-cell">
-          <span className="config-center-readout-value">{groups.length}</span>
-          <span className="config-center-readout-label">分组</span>
-        </div>
-        <div className="config-center-readout-cell config-center-readout-scope">
-          <span className="config-center-readout-value">{scopeIsAll ? '全部' : '登记'}</span>
-          <span className="config-center-readout-label">当前范围</span>
-        </div>
+        {/* 收起时只藏数字格，**保留右侧筛选/刷新**——把搜索框一起藏掉等于让人没法检索。 */}
+        {overviewCollapsed ? null : (
+          <>
+            <div className="config-center-readout-cell">
+              <span className="config-center-readout-value">{namespaces.length}</span>
+              <span className="config-center-readout-label">命名空间</span>
+            </div>
+            <div className="config-center-readout-cell">
+              <span className="config-center-readout-value">{entries.length}</span>
+              <span className="config-center-readout-label">配置文件</span>
+            </div>
+            <div className="config-center-readout-cell">
+              <span className="config-center-readout-value">{groups.length}</span>
+              <span className="config-center-readout-label">分组</span>
+            </div>
+            <div className="config-center-readout-cell config-center-readout-scope">
+              <span className="config-center-readout-value">{scopeIsAll ? '全部' : '登记'}</span>
+              <span className="config-center-readout-label">当前范围</span>
+            </div>
+          </>
+        )}
         <div className="config-center-readout-actions">
           <Input
             allowClear

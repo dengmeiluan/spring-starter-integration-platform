@@ -394,12 +394,18 @@ export function ConnectionPageMasthead({
   title,
   subtitle,
   policyTooltip,
+  policyLabel = '目录口径',
+  policyAriaLabel = '连接中心口径说明',
   chromeCollapsed = false,
   onToggleChrome,
 }: {
   title: string;
   subtitle: string;
   policyTooltip: string;
+  /** 口径标识的可见文字。默认是连接页的「目录口径」；服务配置页用「配置原文 · 只读」。 */
+  policyLabel?: string;
+  /** 口径标识的读屏文案。默认连接页口径。 */
+  policyAriaLabel?: string;
   /** 概览区（KPI 读数带 + 来源健康条）是否已收起。 */
   chromeCollapsed?: boolean;
   /** 提供时才渲染收起/展开按钮——不给就保持原样（宿主可自行决定是否暴露）。 */
@@ -411,8 +417,8 @@ export function ConnectionPageMasthead({
         <div className="page-masthead-title-row">
           <Typography.Title level={4} className="page-masthead-title">{title}</Typography.Title>
           <Tooltip trigger={['hover', 'focus']} title={policyTooltip}>
-            <span className="infra-heading-info" tabIndex={0} role="note" aria-label="连接中心口径说明">
-              <InfoCircleOutlined /> 目录口径
+            <span className="infra-heading-info" tabIndex={0} role="note" aria-label={policyAriaLabel}>
+              <InfoCircleOutlined /> {policyLabel}
             </span>
           </Tooltip>
           {onToggleChrome ? (

@@ -79,7 +79,11 @@ test('config center page keeps the coordinate-desk readout band', () => {
   // 2026-11-15：字号从硬编码 32px 改为 `var(--infra-font-size-display)`——
   // 断言改为「必须走字阶令牌」，而不是钉死某个像素值（钉字面量会让每次字阶调整都假红）。
   assert.match(pageSource, /infra-readout-band/);
-  assert.match(pageSource, /page-masthead/);
+  // 2026-11-18：页头改为复用连接页的 `ConnectionPageMasthead`（同一条视觉纪律，
+  // 且「收起概览」开关只保留一处实现）。断言因此接受两种写法：页内直接写
+  // `page-masthead`，或引用那个组件——两者渲染出的都是同一个 `.page-masthead` 页头。
+  // 不靠删断言放行：页头身份仍在被守护，只是落点从内联 HTML 换成组件引用。
+  assert.match(pageSource, /page-masthead|ConnectionPageMasthead/);
   assert.match(
     styles,
     /\.config-center-readout-value\s*\{[^}]*font-size:\s*var\(--infra-font-size-/,

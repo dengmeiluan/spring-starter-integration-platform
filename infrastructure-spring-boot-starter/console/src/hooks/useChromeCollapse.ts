@@ -17,12 +17,12 @@ import { PREF_KEYS } from '../features/prefsKeys';
  * - localStorage 不可用（隐私模式/配额满/SSR）时静默降级为「仅本次会话生效」，
  *   绝不因为偏好读不出来而白屏。
  */
-const KEY = PREF_KEYS.find((entry) => entry.key === 'infra.conn.overviewCollapsed.v1')?.key
+const DEFAULT_KEY = PREF_KEYS.find((entry) => entry.key === 'infra.conn.overviewCollapsed.v1')?.key
   ?? 'infra.conn.overviewCollapsed.v1';
 
-const readInitial = (): boolean => {
+const readInitial = (key: string): boolean => {
   try {
-    return window.localStorage.getItem(KEY) === '1';
+    return window.localStorage.getItem(key) === '1';
   } catch {
     return false;
   }
@@ -33,8 +33,16 @@ export interface ChromeCollapse {
   toggle: () => void;
 }
 
-export function useChromeCollapse(): ChromeCollapse {
-  const [collapsed, setCollapsed] = useState<boolean>(readInitial);
+/**
+ * @param storageKey 偏好键。默认是连接页那把；服务配置页传自己的键，
+ *   两个页面各自记住自己的收起状态（在连接页收起不该把配置页也收起）。
+ */
+export function useChromeCollapse(storageKey: string = DEFAULT_KEY): ChromeCollapse {
+  // 解析出来的键统一叫 KEY：契约测试（appCrossCuttingContracts「连接页把收起状态
+  // 持久化并传给页头」）按 `localStorage.setItem(KEY` 与 `infra.conn.overviewCollapsed.v1`
+  // 双向核对，改名会让那条守卫读空——这里保留名字，语义就是「本页要用的那把键」。
+  const KEY = storageKey;
+  const [collapsed, setCollapsed] = useState<boolean>(() => readInitial(KEY));
   const toggle = useCallback(() => {
     setCollapsed((current) => {
       const next = !current;
@@ -45,6 +53,6 @@ export function useChromeCollapse(): ChromeCollapse {
       }
       return next;
     });
-  }, []);
+  }, [KEY]);
   return { collapsed, toggle };
 }
