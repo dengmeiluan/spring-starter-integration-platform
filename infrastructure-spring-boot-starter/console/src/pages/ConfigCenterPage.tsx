@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Skeleton, Space, Typography, Modal } from 'antd';
-import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
@@ -1247,11 +1247,32 @@ const openConfig = useCallback((entry: ConfigEntry) => {
             </div>
           ) : null}
           {!entriesLoading && !entriesFailed && entries.length === 0 ? (
+            /*
+             * 2026-11-19：空状态此前只有一句话，没有任何出口——而这一页有 4 层筛选
+             * （命名空间 / 分组 / Data ID 关键字 / 前缀族），手动逐个清很烦。
+             * 连接中心的空状态早就有「清除全部筛选」，这里对齐。
+             */
             <div className="connection-empty-state">
               <Typography.Text strong>没有匹配的配置文件</Typography.Text>
               <Typography.Text type="secondary">
                 当前命名空间/分组下没有 Data ID，或关键字未命中。
               </Typography.Text>
+              <Space size={8} wrap>
+                <Button
+                  icon={<ClearOutlined />}
+                  onClick={() => {
+                    setKeyword('');
+                    setGroupFilter('');
+                    setXnsNamespaceFilter([]);
+                    setXnsPrefixFilter({});
+                  }}
+                >
+                  清除筛选
+                </Button>
+                <Button type="text" onClick={() => setPaletteOpen(true)}>
+                  按 ⌘K 跳转到其它分组
+                </Button>
+              </Space>
             </div>
           ) : null}
           {entries
