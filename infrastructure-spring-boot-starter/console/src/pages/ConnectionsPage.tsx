@@ -144,9 +144,9 @@ import EnvTag from '../components/EnvTag';
 import DistributionBar from '../components/DistributionBar';
 import {
   getUserEventConnectionState,
+  onStatusChange,
   requestUserEvent,
   subscribeUserEvent,
-  subscribeUserEventConnectionState,
 } from '../socket/infraSocket';
 import {
   createConnectionSecretActions,
@@ -581,9 +581,10 @@ export default function ConnectionsPage() {
   // 2026-11-18 修复：此前订阅连接状态的逻辑只存在于 hooks/useConnectionLiveStatus，
   // 而那个 hook 已无人 import（契约测试却仍在读它）——结果是 socketConnected 只在初始化读一次、
   // socketOffline 永远为 false：断连细条不出现，重连后的任务对齐也不会触发。
-  // 现在订阅回到页面（唯一来源），与资源页同一写法。
-  useEffect(() => subscribeUserEventConnectionState((state) => {
-    const connected = state === 'CONNECTED';
+  // 用 onStatusChange 而不是 subscribeUserEventConnectionState：前者传的是**已含
+  // 「是否曾连上 / 是否手动关闭」细化的 connected 布尔**（socket 内部 isUserEventSocketOffline
+  // 的结论），且注册即回调。若只看 state === 'CONNECTED'，首屏 CONNECTING 阶段会误报「已断开」。
+  useEffect(() => onStatusChange((connected) => {
     setSocketConnected(connected);
     setSocketOffline(!connected);
   }), []);

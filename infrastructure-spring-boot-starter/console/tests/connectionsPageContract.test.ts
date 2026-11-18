@@ -1401,7 +1401,9 @@ test('D2: 断连细条接线订阅连接状态，会话失效时让位失效位'
   // 不在运行路径上的代码。后果是静默的：`socketConnected` 只在初始化读一次、
   // `socketOffline` 永远 false，断连细条不出现、重连后也不会对齐任务。
   // 现在订阅回到页面（唯一来源），断言改读页面：
-  assert.match(source, /subscribeUserEventConnectionState\(/);
+  // 用 onStatusChange：它传的 connected 布尔已含「曾连上/手动关闭」细化，且注册即回调。
+  // 只看 state === 'CONNECTED' 会让首屏 CONNECTING 阶段误报「已断开」。
+  assert.match(source, /onStatusChange\(/);
   // 三不变量：断线复位 / 一次连接周期只对齐一次 / 任务不可考时收敛
   assert.match(source, /jobStatusSyncRef\.current = ''/);
   assert.match(source, /jobStatusSyncRef\.current === progress\.jobId/);
@@ -1411,7 +1413,7 @@ test('D2: 断连细条接线订阅连接状态，会话失效时让位失效位'
   assert.match(combinedSource, /socketOffline && !sessionExpired/);
   // 唯一来源：订阅只能有一处（两处订阅会让在线态来回切，造成细条抖动）
   assert.equal(
-    (source.match(/subscribeUserEventConnectionState\(/g) || []).length,
+    (source.match(/onStatusChange\(/g) || []).length,
     1,
     '页面内订阅连接状态出现多次——在线态必须只有一处订阅来源',
   );
