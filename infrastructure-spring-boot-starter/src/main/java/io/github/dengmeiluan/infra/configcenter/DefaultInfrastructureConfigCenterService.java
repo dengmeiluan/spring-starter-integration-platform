@@ -305,32 +305,56 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             return new Pairing(true, "MANUAL", resolvedLeftGroup, resolvedRightGroup, rightDataId);
         }
         // 自动配对：右侧候选集里找严格同名，再找环境归一化后同名
-        List<NacosConfigMetadata> candidates = fetchItems(
-                rightRef, null, null, 1, MAX_PAGE_SIZE);
+        /*
+         * 2026-11-18 线上修复（两个独立缺陷，都会让「跨环境对比」不可用）：
+         * ① **分组用错**：此前配对成功后一律拿 resolvedRightGroup（未指定时 = DEFAULT_GROUP）
+         *    去取右侧原文，而数据面返回的真实分组是 `public` 这类名字 → getConfig 必然
+         *    CONFIG_NOT_FOUND，用户侧表现为「对比未能完成」（实测 111ms 就失败，不是超时）。
+         *    正确做法是**跟着候选取它自己的 group**。
+         * ② **候选集只扫第一页**：原实现 `fetchItems(..., 1, MAX_PAGE_SIZE)` 只取 200 条，
+         *    而 uat 406 条、prd 443 条，排在后面的配置永远配不上。改为逐页扫到命中或扫尽。
+         */
         String normalizedLeft = ConfigDiffEngine.normalizeDataId(leftDataId, leftRef.environment);
         String exact = null;
+        String exactGroup = null;
         String normalized = null;
-        for (NacosConfigMetadata candidate : candidates) {
-            if (candidate == null || isBlank(candidate.getDataId())) {
-                continue;
+        String normalizedGroup = null;
+        for (int page = 1; page <= GROUP_INDEX_MAX_PAGES && exact == null; page++) {
+            PageFetch fetched = fetchPage(rightRef, null, null, page, MAX_PAGE_SIZE);
+            List<NacosConfigMetadata> candidates = fetched.items;
+            if (candidates == null || candidates.isEmpty()) {
+                break;
             }
-            if (candidate.getDataId().equals(leftDataId)) {
-                exact = candidate.getDataId();
-                if (resolvedRightGroup.equalsIgnoreCase(candidate.getGroup())) {
-                    break;
+            for (NacosConfigMetadata candidate : candidates) {
+                if (candidate == null || isBlank(candidate.getDataId())) {
+                    continue;
                 }
-            } else if (normalized == null
-                    && normalizedLeft.equals(ConfigDiffEngine.normalizeDataId(
-                            candidate.getDataId(), rightRef.environment))) {
-                normalized = candidate.getDataId();
+                if (candidate.getDataId().equals(leftDataId)) {
+                    if (exact == null) {
+                        exact = candidate.getDataId();
+                        exactGroup = candidate.getGroup();
+                    }
+                    if (resolvedRightGroup.equalsIgnoreCase(candidate.getGroup())) {
+                        exactGroup = candidate.getGroup();
+                        break;
+                    }
+                } else if (normalized == null
+                        && normalizedLeft.equals(ConfigDiffEngine.normalizeDataId(
+                                candidate.getDataId(), rightRef.environment))) {
+                    normalized = candidate.getDataId();
+                    normalizedGroup = candidate.getGroup();
+                }
+            }
+            if (candidates.size() < MAX_PAGE_SIZE) {
+                break;
             }
         }
         if (exact != null) {
-            return new Pairing(true, "EXACT", resolvedLeftGroup, resolvedRightGroup, exact);
+            return new Pairing(true, "EXACT", resolvedLeftGroup, exactGroup, exact);
         }
         if (normalized != null) {
             return new Pairing(true, "ENVIRONMENT_NORMALIZED",
-                    resolvedLeftGroup, resolvedRightGroup, normalized);
+                    resolvedLeftGroup, normalizedGroup, normalized);
         }
         return new Pairing(false, "NONE", resolvedLeftGroup, resolvedRightGroup, null);
     }
