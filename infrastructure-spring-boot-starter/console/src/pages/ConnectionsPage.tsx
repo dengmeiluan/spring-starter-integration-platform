@@ -1,119 +1,27 @@
-import {
-  ClearOutlined,
-  ClockCircleOutlined,
-  CopyOutlined,
-  DownloadOutlined,
-  EyeOutlined,
-  InfoCircleOutlined,
-  MoreOutlined,
-  ReloadOutlined,
-  SafetyCertificateOutlined,
-  SearchOutlined,
-  SettingOutlined,
-  StopOutlined,
-} from '@ant-design/icons';
-import {
-  AutoComplete,
-  Alert,
-  Button,
-  Checkbox,
-  Drawer,
-  Dropdown,
-  Input,
-  Modal,
-  Pagination,
-  Popconfirm,
-  Popover,
-  Progress,
-  Radio,
-  Segmented,
-  Select,
-  Skeleton,
-  Space,
-  Spin,
-  Table,
-  Steps,
-  Collapse,
-  Tag,
-  Tooltip,
-  Typography,
-  message,
-  ConfigProvider,
-} from 'antd';
+import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Modal, Popconfirm, Segmented, Space, Spin, Tag, Tooltip, Typography, message } from 'antd';
 import type { TableProps } from 'antd';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-  startTransition,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
-import type {
-  CSSProperties,
-  MouseEvent as ReactMouseEvent,
-  ReactNode,
-} from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
 // navigate('/infrastructure/...') 由 shim 落成壳 hash + 真实 search。
 import { useNavigate } from 'react-router';
-import {
-  copyInfrastructureSecret,
-  downloadInfrastructureExport,
-  fetchConnectionsPage,
-  recordRecentObject,
-  searchInfrastructure,
-  suggestConnectionFacets,
-  getInfrastructureVerificationHistory,
-  InfrastructureExportError,
-  probeRedisKey,
-  revealInfrastructureSecret,
-  type InfrastructureSuggestVO,
-} from '../api/infrastructure';
-import type {
-  ConnectionFacets,
-  InfrastructureConnectionListVO,
-  InfrastructureConnectionJobVO,
-  InfrastructureConnectionOptionsVO,
-  InfrastructureConnectionQuery,
-  InfrastructureConnectionSourceStatusVO,
-  InfrastructureConnectionVO,
-  InfrastructureVerificationHistoryResultVO,
-  InfrastructureExportPreflightCategory,
-  InfrastructureExportDeduplicationMode,
-  InfrastructureExportPreflightVO,
-  InfrastructureExportRequest,
-  InfrastructureProviderSelectionMode,
-  InfrastructureTemplateKey,
-  RedisKeyProbeResult,
-} from '../api/infrastructure';
-import { BackToTop } from '../components/BackToTop';
-import { HighlightText } from '../components/HighlightText';
+import { copyInfrastructureSecret, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
+import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
 import PermissionButton from '../components/PermissionButton';
-import LoadingTopline from '../components/LoadingTopline';
 /* 二百三十八批 I3/I4：表格底座对齐——结果内查找（Ctrl+F）、行右键菜单、表数据导出族 */
 import { computeMatchedRows, capMatched, isSearching } from '../features/table-align/searchCore';
 import { useSearchDebounce } from '../features/table-align/searchDebounce';
 import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
 import { nextCursor, prevCursor } from '../utils/table-core/hitCursor';
 import { targetRowIndex, findRowElement, type RowNavKey } from '../features/table-align/rowNav';
-import HitSegments from '../components/HitSegments';
-import { TableSearchBar } from '../components/TableSearchBar';
-import { TableContextMenu } from '../components/TableContextMenu';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
-import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { useAuthStore } from '../store/auth';
 import { useServerPagination } from '../hooks/useServerPagination';
-import { ConnectionsTable } from '../features/connections/ConnectionsTable';
 import { ConnectionBatchBar } from '../features/connections/ConnectionBatchBar';
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
-import {
-  useConnectionSavedViews,
-  type SavedViewsFeedback,
-} from '../hooks/useConnectionSavedViews';
+import { useConnectionSavedViews, type SavedViewsFeedback } from '../hooks/useConnectionSavedViews';
 import { useConnectionLongJob, type LongJobSink } from '../hooks/useConnectionLongJob';
 import { ConnectionTableRegion } from '../features/connections/ConnectionTableRegion';
 import { ConnectionCommandPalette } from '../features/connections/ConnectionCommandPalette';
@@ -121,216 +29,46 @@ import { ConnectionDrawerHost } from '../features/connections/ConnectionDrawerHo
 import { useConnectionToolbarProps } from '../hooks/useConnectionToolbarProps';
 import { useConnectionSecretGate } from '../hooks/useConnectionSecretGate';
 import { useConnectionSnapshotExpiry } from '../hooks/useConnectionSnapshotExpiry';
-import {
-  useConnectionSecretActions,
-  type SecretActionsFactoryDependencies,
-} from '../hooks/useConnectionSecretActions';
-import {
-  buildConnectionColumnRenderers,
-  type ConnectionColumnRenderers,
-} from '../features/connections/connectionColumnRenderers';
-import {
-  ConnectionPageChrome,
-  ConnectionPageMasthead,
-} from '../features/connections/ConnectionPageChrome';
-import { pageFromParams, pageToParams } from '../hooks/useServerPagination';
+import { useConnectionSecretActions, type SecretActionsFactoryDependencies } from '../hooks/useConnectionSecretActions';
+import { buildConnectionColumnRenderers, type ConnectionColumnRenderers } from '../features/connections/connectionColumnRenderers';
+import { ConnectionPageChrome, ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
+import { pageFromParams } from '../hooks/useServerPagination';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { useTableWindowSync } from '../hooks/useTableWindowSync';
 import ConnectionHealthBand from './ConnectionHealthBand';
-import { INFRA_TERMS } from './infraTerms';
 import { copyWithManualFallback, copiedToastText, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
 import { formatDateTime, formatDuration } from '../utils/datetime';
-import EnvTag from '../components/EnvTag';
-import DistributionBar from '../components/DistributionBar';
-import {
-  getUserEventConnectionState,
-  onStatusChange,
-  requestUserEvent,
-  subscribeUserEvent,
-} from '../socket/infraSocket';
-import {
-  createConnectionSecretActions,
-} from '../features/connections/connectionSecretActions';
+import { getUserEventConnectionState, onStatusChange, requestUserEvent, subscribeUserEvent } from '../socket/infraSocket';
 import type { RevealedSecretState } from '../features/connections/connectionSecretActions';
-import {
-  connectionAccessLabel,
-  connectionAllowedActionSummary,
-  connectionAllowedActions,
-  connectionArchitectureLabel,
-  connectionBatchActionBlockedReason,
-  connectionClientConfigBlockedReason,
-  connectionConnectivityLabel,
-  connectionCopyActionHint,
-  connectionEnvironmentLabel,
-  connectionProfileLines,
-  connectionGenericReasonText,
-  connectionHealthReasonText,
-  connectionProviderLabel,
-  connectionReasonText,
-  isProductionEnvironment,
-  isRedisFamily,
-  permissionProofBadge,
-  redisKeyProbePresentation,
-  redisProbeFailureText,
-  wsActionErrorPresentation,
-} from '../features/connections/connectionCapabilities';
-import {
-  connectionSelectionReducer,
-  emptyConnectionSelection,
-  frozenSelectionDroppedBySnapshot,
-  selectedConnectionCount,
-} from '../features/connections/connectionSelection';
-import {
-  buildInfrastructureSelectionRequest,
-  infrastructureExportFailureText,
-  infrastructureExportSuccessText,
-  infrastructurePreflightSummary,
-  saveInfrastructureExport,
-  summarizeInfrastructurePreflightReasons,
-} from '../features/connections/connectionExportWorkflow';
-import {
-  connectionJobOutcome,
-  connectionProgressReducer,
-  connectionSnapshotBanner,
-  emptyConnectionProgress,
-  jobStatusSyncEvent,
-  parseConnectionProgressEvent,
-  type InfrastructureConnectionProgressEvent,
-} from '../features/connections/connectionProgress';
-import {
-  currentPageVerificationTarget,
-  filteredVerificationTarget,
-  rebaseVerificationTarget,
-} from '../features/connections/connectionWorkbenchGuidance';
+import { connectionAccessLabel, connectionAllowedActionSummary, connectionAllowedActions, connectionArchitectureLabel, connectionBatchActionBlockedReason, connectionClientConfigBlockedReason, connectionConnectivityLabel, connectionEnvironmentLabel, connectionProfileLines, connectionGenericReasonText, connectionHealthReasonText, connectionProviderLabel, connectionReasonText, isProductionEnvironment, redisKeyProbePresentation, redisProbeFailureText, wsActionErrorPresentation } from '../features/connections/connectionCapabilities';
+import { connectionSelectionReducer, emptyConnectionSelection, frozenSelectionDroppedBySnapshot, selectedConnectionCount } from '../features/connections/connectionSelection';
+import { buildInfrastructureSelectionRequest, infrastructureExportFailureText, infrastructureExportSuccessText, infrastructurePreflightSummary, saveInfrastructureExport, summarizeInfrastructurePreflightReasons } from '../features/connections/connectionExportWorkflow';
+import { connectionJobOutcome, connectionProgressReducer, connectionSnapshotBanner, emptyConnectionProgress, jobStatusSyncEvent, parseConnectionProgressEvent, type InfrastructureConnectionProgressEvent } from '../features/connections/connectionProgress';
+import { currentPageVerificationTarget, filteredVerificationTarget, rebaseVerificationTarget } from '../features/connections/connectionWorkbenchGuidance';
 import type { ConnectionVerificationTarget } from '../features/connections/connectionWorkbenchGuidance';
-import {
-  CONNECTION_TEMPLATE_FAMILY_LABELS,
-  CONNECTION_TEMPLATE_TARGETS,
-  ConnectionTemplateFamily,
-  templateFamilyOf,  DEFAULT_CONNECTION_TEMPLATE_ID,
-  connectionTemplateSelectOptions,
-  connectionTemplateTargetById,
-  connectionTemplateTargetsForConnection,
-  connectionTemplateLabel,
-} from '../features/connections/connectionTemplateView';
+import { CONNECTION_TEMPLATE_FAMILY_LABELS, CONNECTION_TEMPLATE_TARGETS, ConnectionTemplateFamily, templateFamilyOf, connectionTemplateSelectOptions, connectionTemplateTargetById } from '../features/connections/connectionTemplateView';
 import type { ConnectionTemplateTarget } from '../features/connections/connectionTemplateView';
-import {
-  localDebugProviderBreakdown,
-  localDebugProviderExclusionGuidance,
-  localDebugProviderStrategyDescription,
-} from '../features/connections/connectionLocalDebugPlan';
-import {
-  DEFAULT_CONNECTION_COPY_FIELDS,
-  buildSafeConnectionFieldCopy,
-  connectionCopyFieldOptions,
-} from '../features/connections/connectionTableActions';
+import { localDebugProviderBreakdown, localDebugProviderExclusionGuidance, localDebugProviderStrategyDescription } from '../features/connections/connectionLocalDebugPlan';
+import { DEFAULT_CONNECTION_COPY_FIELDS, buildSafeConnectionFieldCopy, connectionCopyFieldOptions } from '../features/connections/connectionTableActions';
 import type { ConnectionCopyField } from '../features/connections/connectionTableActions';
-import {
-  activeConnectionFilterLabels,
-  buildSafeNacosCoordinates,
-  canCopy,
-  canReveal,
-  connectionCategoryLabel,
-  connectionCredentialPresentation,
-  connectionDetailLabel,
-  connectionEmptyState,
-  connectionNamespaceIdentity,
-  connectionOverviewConclusion,
-  connectionOverviewScope,
-  connectionPrimaryName,
-  connectionProductLabel,
-  connectionPrincipalSummary,
-  connectionProductionBadge,
-  connectionRefreshHint,
-  connectionHealthRowPresentation,
-  connectionResourceCountLabel,
-  connectionRecordStatusLabel,
-  connectionResolutionGuidance,
-  connectionRowIdentityResolver,
-  connectionSnapshotFreshnessText,
-  connectionSourceCoordinate,
-  connectionStatusDescription,
-  connectionStatusLabel,
-  connectionVerificationPresentation,
-  connectionVerificationSummary,
-  connectionVerificationTally,
-  preferredConnectionCopyFormat,
-  snapshotRotationNotice,
-  summarizeConnections,
-  summarizeConnectionWorkbench,
-  verificationHistoryPresentation,
-} from '../features/connections/connectionsView';
-import {
-  calculateRenderWindow,
-  calculateWindowSpacers,
-  renderWindowCovers,
-  type WindowedRenderView,
-} from '../features/windowedTable';
-import {
-  buildConnectionFamilySegmentOptions,
-} from './familySegmentOptions';
-import {
-  DEFAULT_COLUMNS,
-  DENSITIES,
-  mergeColumnPrefs,
-  scrollXOf,
-  visibleColumns,
-} from '../features/connections/connectionTablePrefs';
+import { activeConnectionFilterLabels, buildSafeNacosCoordinates, canCopy, canReveal, connectionCredentialPresentation, connectionDetailLabel, connectionEmptyState, connectionNamespaceIdentity, connectionOverviewConclusion, connectionOverviewScope, connectionProductLabel, connectionPrincipalSummary, connectionRefreshHint, connectionHealthRowPresentation, connectionRecordStatusLabel, connectionResolutionGuidance, connectionRowIdentityResolver, connectionSnapshotFreshnessText, connectionStatusLabel, connectionVerificationPresentation, connectionVerificationSummary, connectionVerificationTally, preferredConnectionCopyFormat, snapshotRotationNotice, summarizeConnections, summarizeConnectionWorkbench, verificationHistoryPresentation } from '../features/connections/connectionsView';
+import { calculateWindowSpacers, type WindowedRenderView } from '../features/windowedTable';
+import { buildConnectionFamilySegmentOptions } from './familySegmentOptions';
+import { DEFAULT_COLUMNS, mergeColumnPrefs, visibleColumns } from '../features/connections/connectionTablePrefs';
 import type { Density, TablePrefs } from '../features/connections/connectionTablePrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
 import { reorderArr } from '../utils/table-core/reorderArr';
-import { buildConnectionToResourceUrl, CONNECTIONS_PATH, parseConnectionUrlQuery } from './crossModuleNav';
-import {
-  filterChipItemsOf,
-  removeFilterChip,
-  suggestMenuItems,
-  toggleFilterChip,
-  type FilterChipItem,
-  type SuggestMenuItem,
-  type FilterField,
-} from '../features/connections/filterChipsView';
-import { CommandPalette } from '../components/CommandPalette';
-import { ExportDrawer } from '../features/connections/ExportDrawer';
-import { DetailDrawer } from '../features/connections/DetailDrawer';
+import { buildConnectionToResourceUrl, parseConnectionUrlQuery } from './crossModuleNav';
+import { filterChipItemsOf, removeFilterChip, suggestMenuItems, toggleFilterChip, type FilterChipItem, type SuggestMenuItem, type FilterField } from '../features/connections/filterChipsView';
 import { ConnectionKpiRow } from '../features/connections/ConnectionKpiRow';
 import { ToolbarFilters } from '../features/connections/ToolbarFilters';
 import { ConnectionListControls } from '../features/connections/ConnectionListControls';
 import { buildConnectionColumns } from '../features/connections/connectionColumns';
-import { RedisProbeDrawer } from '../features/connections/RedisProbeDrawer';
-import { FieldCopyDrawer } from '../features/connections/FieldCopyDrawer';
-import {
-  DRAWER_FOLD_TITLES,
-  drawerStateOf,
-  exportStepsProgress,
-  nowPossibleActions,
-} from '../features/connections/connectionDrawerView';
-import { EMPTY_STATE_COMMANDS, type PaletteCommand, type PaletteResultItem } from './commandPaletteView';
-import EmptyState from '../components/EmptyState';
+import { drawerStateOf } from '../features/connections/connectionDrawerView';
+import { type PaletteCommand, type PaletteResultItem } from './commandPaletteView';
 import { chipsOfQuery, searchOfChips } from '../search/filterState.ts';
 import { MASKED_SECRET, isSecretExpired, remainingSeconds } from './secretVisibility';
-import {
-  MASK_PATTERN,
-  PREFLIGHT_CATEGORIES,
-  PREFLIGHT_CATEGORY_LABELS,
-  PROGRESS_STAGE_LABELS,
-  SECRET_FIELD_PATTERN,
-  VERIFICATION_FAILED_CONNECTIVITY_STATUSES,
-  accessColor,
-  connectivityColor,
-  connectivityTone,
-  copyLabel,
-  createExportRequestId,
-  credentialStatusColor,
-  displayValue,
-  distributionSegments,
-  facetSelectOptions,
-  queryFingerprint,
-  revealLabel,
-  secretStateColor,
-  selectOptions,
-  statusAlertType,
-  statusColor,
-} from '../features/connections/connectionPagePresentation';
+import { MASK_PATTERN, PREFLIGHT_CATEGORIES, PREFLIGHT_CATEGORY_LABELS, PROGRESS_STAGE_LABELS, SECRET_FIELD_PATTERN, VERIFICATION_FAILED_CONNECTIVITY_STATUSES, accessColor, connectivityColor, connectivityTone, copyLabel, createExportRequestId, displayValue, distributionSegments, facetSelectOptions, queryFingerprint, revealLabel, selectOptions, statusAlertType } from '../features/connections/connectionPagePresentation';
 import { SecretTtlText } from '../features/connections/SecretTtlText';
 import SemanticTag from '../components/SemanticTag';
 

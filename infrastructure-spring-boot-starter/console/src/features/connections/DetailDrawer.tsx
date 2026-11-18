@@ -2,22 +2,13 @@ import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Space, Ste
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import React, { useState } from 'react';
 import { DrawerFooter } from '../../components/DrawerFooter';
-import { CopyOutlined, DownloadOutlined, EyeOutlined, MoreOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
-import PermissionButton from '../../components/PermissionButton';
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import type { InfrastructureConnectionVO } from '../../api/infrastructure';
+import { DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
+import PermissionButton from '../../components/PermissionButton'; /* eslint-disable @typescript-eslint/no-explicit-any */
 import { INFRA_TERMS } from '../../pages/infraTerms';
-import {
-  connectionAccessLabel,
-  connectionConnectivityLabel,
-  isProductionEnvironment,
-  isRedisFamily,
-  permissionProofBadge,
-} from './connectionCapabilities';
+import { connectionAccessLabel, connectionConnectivityLabel, isProductionEnvironment, isRedisFamily, permissionProofBadge } from './connectionCapabilities';
 import { connectionPrimaryName, connectionProductLabel, connectionResourceCountLabel } from './connectionsView';
 import { exportStepsProgress, nowPossibleActions } from './connectionDrawerView';
-import SemanticTag from '../../components/SemanticTag';
-import { accessTone, connectivityTone } from './connectionPagePresentation';
+import SemanticTag from '../../components/SemanticTag'; import { accessTone, connectivityTone } from './connectionPagePresentation';
 
 /**
  * Plan2-E1 壳瘦身：连接详情抽屉（两态呈现 + 四折叠区），自 ConnectionsPage 拆出。

@@ -1633,43 +1633,10 @@ export default function McpAccessPage() {
             <span className="mcp-flag">{client.kind}</span>
           </div>
           <p className="mcp-note mcp-note-tight">{client.note}</p>
-          <div className="mcp-detail-line">
-            <span className="mcp-detail-label">配置路径</span>
-            <code className="mcp-cell-mono">{client.configPath}</code>
-          </div>
-          <div className="mcp-detail-line">
-            <span className="mcp-detail-label">片段类型</span>
-            <span>{client.snippet === 'none' ? '不产出片段' : client.snippet.toUpperCase()}</span>
-          </div>
-          <div className="mcp-detail-line">
-            <span className="mcp-detail-label">传输</span>
-            <span className="mcp-flag is-ok">Streamable HTTP</span>
-            <span className="mcp-note">本端点是无状态 request/response，不提供旧式 SSE 订阅通道。</span>
-          </div>
-          <div className="mcp-detail-line">
-            <span className="mcp-detail-label">工具面</span>
-            <div className="mcp-segmented" role="group" aria-label="工具面">
-              <button
-                type="button"
-                className={`mcp-segment${clientSurface === 'compact' ? ' is-active' : ''}`}
-                onClick={() => setClientSurface('compact')}
-              >
-                精简工具面（推荐 GUI）
-              </button>
-              <button
-                type="button"
-                className={`mcp-segment${clientSurface === 'full' ? ' is-active' : ''}`}
-                onClick={() => setClientSurface('full')}
-              >
-                完整工具面
-              </button>
-            </div>
-          </div>
-          <p className="mcp-note mcp-note-tight">
-            {clientSurface === 'compact'
-              ? `精简面 = ${tools.length} 组工具 · 0 资源 · 0 prompts（只影响发现面，权限裁决不变）`
-              : `完整面 = ${tools.length} 组工具 + 资源/提示词（P3 补齐后可见）`}
-          </p>
+          {/* 宿主内高 606px 下，这一栏原本是「7 行元数据 + 2 条说明」打头，
+              `pre` 从 589 才开始（只露 7px）——用户在「客户端接入」页看不到要复制的片段。
+              所以顺序改成：动作 → 片段 → 工具面 → 元数据。片段的用途就是被复制，
+              它必须比「配置路径在哪」更靠前。 */}
           <div className="mcp-actions-row">
             <Button
               size="small"
@@ -1701,6 +1668,44 @@ export default function McpAccessPage() {
             ) : null}
           </div>
           <pre className="mcp-code-block">{clientConfig}</pre>
+          <div className="mcp-detail-line">
+            <span className="mcp-detail-label">工具面</span>
+            <div className="mcp-segmented" role="group" aria-label="工具面">
+              <button
+                type="button"
+                className={`mcp-segment${clientSurface === 'compact' ? ' is-active' : ''}`}
+                onClick={() => setClientSurface('compact')}
+              >
+                精简工具面（推荐 GUI）
+              </button>
+              <button
+                type="button"
+                className={`mcp-segment${clientSurface === 'full' ? ' is-active' : ''}`}
+                onClick={() => setClientSurface('full')}
+              >
+                完整工具面
+              </button>
+            </div>
+          </div>
+          <p className="mcp-note mcp-note-tight">
+            {clientSurface === 'compact'
+              ? `精简面 = ${tools.length} 组工具 · 0 资源 · 0 prompts（只影响发现面，权限裁决不变）`
+              // 原来的「P3 补齐后可见」是过期承诺：资源与提示词早已上线，这里如实报数字。
+              : `完整面 = ${tools.length} 组工具 + ${overview?.summary.resources ?? 0} 资源 + ${overview?.summary.prompts ?? 0} prompts`}
+          </p>
+          <div className="mcp-detail-line">
+            <span className="mcp-detail-label">配置路径</span>
+            <code className="mcp-cell-mono">{client.configPath}</code>
+          </div>
+          <div className="mcp-detail-line">
+            <span className="mcp-detail-label">片段类型</span>
+            <span>{client.snippet === 'none' ? '不产出片段' : client.snippet.toUpperCase()}</span>
+          </div>
+          <div className="mcp-detail-line">
+            <span className="mcp-detail-label">传输</span>
+            <span className="mcp-flag is-ok">Streamable HTTP</span>
+            <span className="mcp-note">本端点是无状态 request/response，不提供旧式 SSE 订阅通道。</span>
+          </div>
 
           <div className="mcp-card-head mcp-card-head-sub">
             <span className="mcp-eyebrow">TROUBLESHOOT</span>

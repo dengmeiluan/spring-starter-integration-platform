@@ -1,4 +1,4 @@
-import { Alert, Button, Drawer, Progress, Skeleton, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Drawer, Progress, Spin, Tag, Tooltip, Typography } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { INFRA_TERMS } from '../../pages/infraTerms.ts';

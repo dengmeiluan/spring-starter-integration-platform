@@ -1,4 +1,4 @@
-import { Tag, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import SemanticTag from '../components/SemanticTag';
 

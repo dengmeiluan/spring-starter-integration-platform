@@ -1,54 +1,7 @@
-import {
-  DownloadOutlined,
-  CopyOutlined,
-  DatabaseOutlined,
-  FilterOutlined,
-  InfoCircleOutlined,
-  LinkOutlined,
-  MoreOutlined,
-  ReloadOutlined,
-  SafetyCertificateOutlined,
-  StopOutlined,
-  ClockCircleOutlined,
-  SyncOutlined,
-  WarningOutlined,
-} from '@ant-design/icons';
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Collapse,
-  Descriptions,
-  Drawer,
-  Dropdown,
-  Empty,
-  Input,
-  Modal,
-  Pagination,
-  Popover,
-  Progress,
-  Select,
-  Skeleton,
-  Space,
-  Spin,
-  Table,
-  Tabs,
-  Tag,
-  Tooltip,
-  Typography,
-  message,
-  Segmented,
-} from 'antd';
-import type {
-  CSSProperties,
-  ReactNode,
-} from 'react';
-import {
-  calculateRenderWindow,
-  calculateWindowSpacers,
-  renderWindowCovers,
-  type WindowedRenderView,
-} from '../features/windowedTable';
+import { DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons';
+import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, message, Segmented } from 'antd';
+import type { CSSProperties, ReactNode } from 'react';
+import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
 
 import type { TableProps } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
@@ -59,72 +12,26 @@ import { useNavigate } from 'react-router';
 import { RefreshSourceDrawer } from '../features/resource-locator/RefreshSourceDrawer';
 import { SettingOutlined } from '@ant-design/icons';
 import { DrawerFooter } from '../components/DrawerFooter';
-import {
-  normalizeStructureView,
-  structurePreviewItems,
-  type StructureViewMode,
-} from './resourceStructurePreview.ts';
+import { normalizeStructureView, structurePreviewItems, type StructureViewMode } from './resourceStructurePreview.ts';
 import { ApiError } from '../api/request';
 import type { InfrastructureConnectionJobVO } from '../api/infrastructure';
-import {
-  subscribeUserEvent,
-  subscribeUserEventConnectionState,
-  requestUserEvent,
-} from '../socket/infraSocket';
+import { subscribeUserEvent, subscribeUserEventConnectionState, requestUserEvent } from '../socket/infraSocket';
 import { wsActionErrorPresentation } from '../features/connections/connectionCapabilities';
-import {
-  connectionJobOutcome,
-  connectionProgressReducer,
-  emptyConnectionProgress,
-  parseConnectionProgressEvent,
-} from '../features/connections/connectionProgress';
+import { connectionJobOutcome, connectionProgressReducer, emptyConnectionProgress, parseConnectionProgressEvent } from '../features/connections/connectionProgress';
 import { INFRA_TERMS } from './infraTerms';
-import {
-  fetchResourceSuggestions,
-  getCatalogStats,
-  getLocatorSources,
-  getInfrastructureConsoleLink,
-  getInfrastructureConsumerGroupDetail,
-  getInfrastructureIndexMapping,
-  getInfrastructureResourceDetail,
-  getInfrastructureResourceOptions,
-  getInfrastructureTableMetadata,
-  getInfrastructureTopicConfig,
-  searchInfrastructureResources,
-  verifyInfrastructureResource,
-  refreshInfrastructureResources,
-} from '../api/infrastructure';
-import type {
-  CatalogStats,
-  InfrastructureConsolePageType,
-  InfrastructureMatchMode,
-  InfrastructureProductType,
-  InfrastructureProviderType,
-  InfrastructureResourceDetailVO,
-  InfrastructureResourceGroupVO,
-  InfrastructureResourceOptionsVO,
-  InfrastructureResourceQuery,
-  InfrastructureResourceType,
-  InfrastructureStructureStatus,
-  InfrastructureTableMetadataVO,
-  ResourceSourceDescriptor,
-} from '../api/infrastructure';
+import { fetchResourceSuggestions, getCatalogStats, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource, refreshInfrastructureResources } from '../api/infrastructure';
+import type { CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureProviderType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, ResourceSourceDescriptor } from '../api/infrastructure';
 import { BackToTop } from '../components/BackToTop';
 import PermissionButton from '../components/PermissionButton';
 import { SearchBox } from '../components/SearchBox';
 import LoadingTopline from '../components/LoadingTopline';
 import { ResourceDetailPanels } from '../components/ResourceDetailPanels';
-import {
-  RESOURCE_DEFAULT_COLUMNS,
-  RESOURCE_TABLE_PREFS_STORAGE_KEY,
-  mergeResourceTablePrefs,
-} from '../features/resource-locator/resourceTablePrefs';
+import { RESOURCE_DEFAULT_COLUMNS, RESOURCE_TABLE_PREFS_STORAGE_KEY, mergeResourceTablePrefs } from '../features/resource-locator/resourceTablePrefs';
 import { buildResourceColumns } from '../features/resource-locator/resourceColumns';
 import { DENSITIES, applyColumnOrder, type Density, type TablePrefs } from '../features/tablePrefs';
 import { reorderArr } from '../utils/table-core/reorderArr';
 import type { SuggestionItem } from '../components/SearchBox';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
-import { pageToParams } from '../hooks/useServerPagination';
 /* 二百三十八批 I3/I4：表格底座对齐——结果内查找（Ctrl+F）、右键菜单、表数据导出 */
 import { computeMatchedRows, capMatched, isSearching } from '../features/table-align/searchCore';
 import { useSearchDebounce } from '../features/table-align/searchDebounce';
@@ -133,7 +40,6 @@ import { nextCursor, prevCursor } from '../utils/table-core/hitCursor';
 import { aggCellText, rowCountText } from '../features/table-align/aggSummary';
 import { targetRowIndex, findRowElement, type RowNavKey } from '../features/table-align/rowNav';
 import { envBadges, shardBadge, truncateAroundKeyword } from '../features/resource-locator/resourceNameView';
-import EmptyState from '../components/EmptyState';
 import { TableSearchBar } from '../components/TableSearchBar';
 import { TableContextMenu } from '../components/TableContextMenu';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
@@ -147,82 +53,11 @@ import { RelativeTime } from '../utils/RelativeTime';
 import EnvTag from '../components/EnvTag';
 import { refreshInfrastructureResourceSingle } from '../api/infrastructure';
 import { refreshSourceTargets } from '../features/resource-locator/resourceLocatorView';
-import {
-  RESOURCE_COLUMN_SEARCH_TEXT,
-  alertType,
-  consolePageType,
-  displayValue,
-} from '../features/resource-locator/resourcePagePresentation';
-import {
-  MATCH_MODE_OPTIONS,
-  STRUCTURE_FILTER_OPTIONS,
-  activeMatchDisplay,
-  activeResourceFilterChips,
-  familyFilterChips,
-  familyFilterChipsFromStats,
-  driftCountFromStats,
-  catalogOriginLabel,
-  catalogStatusLabel,
-  catalogRefreshAffordance,
-  catalogRequeryAffordance,
-  detailMetadataRows,
-  disabledActionSummary,
-  collapseRedactedLocations,
-    groupLocationsByPosition,
-    primaryPositionSummary,
-  dedupeDatabaseTables,
-  errorPresentation,
-  openSafeConsoleLink,
-  productTypeLabel,
-  providerTypeLabel,
-  resourceTypeBreakdown,
-  searchPlaceholder,
-  structureDriftPresentation,
-  structureVariantCountLabel,
-  structureVariantSummary,
-  shouldShowVariantSelector,
-  structureVariantOptionLabel,
-  resourceOverview,
-  scopeLabel,
-  productionNoticeVisible,
-  PRODUCTION_OBSERVE_NOTICE,
-  scanFailurePresentation,
-  scanStatusPresentation,
-  shardPatternLabel,
-  shardPatternSummary,
-  resourceScanStageLabel,
-  RESOURCE_SCAN_STAGES,
-  resourceTypeOptions,
-  resourceTypeLabel,
-  resourceLocationSummary,
-  parseLocatorQuery,
-  serializeLocatorQuery,
-  persistLocatorPageSize,
-  readPersistedLocatorPageSize,
-  hasExplicitPageSize,
-  DEFAULT_PAGE_SIZE,
-  locatorReturnPath,
-  resourceVerifyOutcome,
-  emptyResultGuidance,
-  emptyCatalogGuidance,
-  resourceSuggestionItems,
-  consoleLinkErrorPresentation,
-  resourceActionAffordances,
-  calculateLocatorTableScrollHeight,
-  verifyErrorPresentation,
-  sqlHighlightTokens,
-  jsonHighlightTokens,
-  type SqlHighlightToken,
-  detectSearchIntent,
-} from '../features/resource-locator/resourceLocatorView';
+import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue } from '../features/resource-locator/resourcePagePresentation';
+import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
 import { credentialFailureRows, scanCoverageBadge } from '../features/resource-locator/scanCoverageView';
-import {
-  buildResourceToConnectionUrl,
-  buildConnectionUrlQuery,
-  postCrossModuleNavToHost,
-  CONNECTIONS_PATH,
-} from './crossModuleNav';
+import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH } from './crossModuleNav';
 import LocatorHero from './LocatorHero';
 import HealthHeatGrid from './HealthHeatGrid';
 import { CommandPalette } from '../components/CommandPalette';

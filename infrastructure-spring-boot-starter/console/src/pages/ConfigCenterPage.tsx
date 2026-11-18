@@ -1,16 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Skeleton, Space, Tag, Typography } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import {
-  diffConfig,
-  getConfigContent,
-  listConfigEntries,
-  listConfigNamespaces,
-  type ConfigContent,
-  type ConfigDiff,
-  type ConfigEntry,
-  type ConfigNamespace,
-} from '../api/configCenter';
+import { diffConfig, getConfigContent, listConfigEntries, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
 // 浏览位置记忆（命名空间 + 分组）：刷新后不再被拉回列表首项。
@@ -24,7 +15,6 @@ import SemanticTag from '../components/SemanticTag';
 // 「请求失败或超时，请重试」——用户会反复重试一个永远不会成功的请求，
 // 因为真正的问题是会话失效、需要回门户重新登录。其余四页早已区分，这里补上。
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
-import { useAuthStore } from '../store/auth';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。

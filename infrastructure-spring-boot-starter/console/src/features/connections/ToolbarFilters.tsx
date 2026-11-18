@@ -1,11 +1,6 @@
-import { AutoComplete, Button, Dropdown, Input, Modal, Popover, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd';
-import { CopyOutlined, DownloadOutlined, EyeOutlined, MoreOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
+import { AutoComplete, Button, Dropdown, Input, Modal, Popover, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
 import { SearchBox } from '../../components/SearchBox';
-import PermissionButton from '../../components/PermissionButton';
-import { connectionAccessLabel, connectionConnectivityLabel, connectionEnvironmentLabel, connectionProviderLabel, isProductionEnvironment, isRedisFamily, permissionProofBadge } from './connectionCapabilities';
-import { connectionPrimaryName, connectionProductLabel, connectionResourceCountLabel, connectionStatusLabel } from './connectionsView';
 import type { SuggestMenuItem } from './filterChipsView';
-import { INFRA_TERMS } from '../../pages/infraTerms';
 import { useEffect, useRef, useState } from 'react';
 
 import type { ToolbarFiltersProps } from './toolbarFiltersProps';

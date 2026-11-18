@@ -1,17 +1,8 @@
 import type { ReactNode } from 'react';
-import {
-  Button, Checkbox, Dropdown, Radio, Segmented, Select, Space, Tag, Tooltip, Typography,
-} from 'antd';
+import { Button, Checkbox, Dropdown, Radio, Segmented, Select, Space, Tooltip, Typography } from 'antd';
 import { ClearOutlined, CopyOutlined, DownloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import PermissionButton from '../../components/PermissionButton';
-import type {
-  InfrastructureConnectionQuery,
-  InfrastructureConnectionVO,
-  InfrastructureExportDeduplicationMode,
-  InfrastructureExportPreflightVO,
-  InfrastructureProviderSelectionMode,
-  InfrastructureTemplateKey,
-} from '../../api/infrastructure';
+import type { InfrastructureConnectionVO, InfrastructureExportDeduplicationMode, InfrastructureProviderSelectionMode } from '../../api/infrastructure';
 import type { ConnectionSelection } from './connectionSelection';
 // 这两个类型不在 connectionPagePresentation：TemplateFamily 在 connectionTemplateView，
 // VerificationTarget 在 connectionWorkbenchGuidance。原先的导入在运行时其实是 undefined。

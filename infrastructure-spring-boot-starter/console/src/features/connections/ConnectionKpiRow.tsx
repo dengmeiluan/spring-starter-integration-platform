@@ -1,4 +1,4 @@
-import { Button, Tag, Tooltip, Typography } from 'antd';
+import { Tag, Tooltip } from 'antd';
 import { isProductionEnvironment } from './connectionCapabilities';
 import { useAuthStore } from '../../store/auth';
 import { kpiSharePct } from './connectionsView.ts';

@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
-import { Alert, Button, Popover, Progress, Space, Tag, Tooltip, Typography } from 'antd';
-import {
-  DownOutlined, InfoCircleOutlined, ReloadOutlined, StopOutlined, UpOutlined,
-} from '@ant-design/icons';
+import { Alert, Button, Popover, Progress, Space, Tooltip, Typography } from 'antd';
+import { DownOutlined, InfoCircleOutlined, ReloadOutlined, StopOutlined, UpOutlined } from '@ant-design/icons';
 import SessionExpiredNotice from '../../components/SessionExpiredNotice';
 import PermissionButton from '../../components/PermissionButton';
 import type { InfrastructureConnectionProgressState } from './connectionProgress';

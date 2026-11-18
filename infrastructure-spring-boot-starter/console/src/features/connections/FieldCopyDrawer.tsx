@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Drawer, Space, Tag } from 'antd';
+import { Alert, Button, Checkbox, Drawer } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Plan2-E1 壳瘦身：复制所选字段抽屉，自 ConnectionsPage 拆出。

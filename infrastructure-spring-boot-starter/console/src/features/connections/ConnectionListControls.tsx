@@ -1,4 +1,4 @@
-import { Button, Checkbox, Dropdown, Popover, Segmented, Space, Tooltip, Typography } from 'antd';
+import { Button, Checkbox, Dropdown, Popover, Segmented, Space, Typography } from 'antd';
 import { ClearOutlined, ClockCircleOutlined, DownloadOutlined, SettingOutlined } from '@ant-design/icons';
 import { DENSITIES } from './connectionTablePrefs.ts';
 import type { Density } from './connectionTablePrefs';

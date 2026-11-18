@@ -7,27 +7,9 @@ import PermissionButton from '../../components/PermissionButton';
 import EnvTag from '../../components/EnvTag';
 import HitSegments from '../../components/HitSegments';
 import { MASKED_SECRET } from '../../pages/secretVisibility';
-import {
-  connectionArchitectureLabel,
-  connectionClientConfigBlockedReason,
-  connectionCopyActionHint,
-  connectionProviderLabel,
-} from './connectionCapabilities';
-import {
-  connectionCredentialPresentation,
-  connectionHealthRowPresentation,
-  connectionNamespaceIdentity,
-  connectionProductLabel,
-  connectionProductionBadge,
-  preferredConnectionCopyFormat,
-} from './connectionsView';
-import {
-  copyLabel,
-  credentialStatusColor,
-  credentialStatusTone,
-  displayValue,
-} from './connectionPagePresentation';
-import type { ConnectionVerificationTarget } from './connectionWorkbenchGuidance';
+import { connectionArchitectureLabel, connectionClientConfigBlockedReason, connectionCopyActionHint, connectionProviderLabel } from './connectionCapabilities';
+import { connectionCredentialPresentation, connectionHealthRowPresentation, connectionNamespaceIdentity, connectionProductLabel, connectionProductionBadge, preferredConnectionCopyFormat } from './connectionsView';
+import { copyLabel, credentialStatusTone, displayValue } from './connectionPagePresentation';
 import SemanticTag from '../../components/SemanticTag';
 
 /**
