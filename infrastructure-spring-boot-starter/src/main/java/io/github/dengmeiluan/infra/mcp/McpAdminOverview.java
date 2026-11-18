@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions;
+
 /**
  * MCP 运营面板（只读）：把「MCP 现在暴露了什么、生产写到底能不能出去」变成可验收的事实。
  *
@@ -54,6 +56,27 @@ public final class McpAdminOverview {
     public static Map<String, Object> of(McpProperties properties,
                                          McpToolRegistry registry,
                                          String endpointPath) {
+        return of(properties, registry, endpointPath, null);
+    }
+
+    /**
+     * 组装面板数据，并带上「调用者到底有哪些 MCP 权限」的能力矩阵。
+     *
+     * <p><b>为什么需要矩阵</b>：权限不足时前端只是**默默隐藏按钮**，用户看到的是
+     * 「我没有权限」，看不出根因可能是「宿主库里根本没有这一行权限点」——
+     * 2026-11-18 就有一位超级管理员因此找不到「签发密钥」：页面上没有任何线索说明
+     * 他缺的是 {@code infra:mcp:key:issue} 这个串，而不是「你不是管理员」。
+     *
+     * <p>矩阵只回答「这个权限串你现在有没有」，不替宿主判断该不该给——
+     * 授权仍然属于宿主的角色模型（sys_menu / 角色绑定那套）。
+     *
+     * @param grantedPermissions 调用者的权限串集合；传 {@code null} 表示**不知道**，
+     *                           此时不输出矩阵（宁可不说，也不冤枉谁缺权限）
+     */
+    public static Map<String, Object> of(McpProperties properties,
+                                         McpToolRegistry registry,
+                                         String endpointPath,
+                                         java.util.Collection<String> grantedPermissions) {
         Map<String, Object> overview = new LinkedHashMap<String, Object>();
         boolean enabled = properties != null && properties.isEnabled();
         overview.put("enabled", enabled);
@@ -73,7 +96,36 @@ public final class McpAdminOverview {
         overview.put("resourceTemplates", McpResourceRegistry.templates());
         overview.put("prompts", McpPromptRegistry.list());
         overview.put("summary", summary(properties, registry));
+        if (grantedPermissions != null) {
+            overview.put("permissionMatrix", permissionMatrix(grantedPermissions));
+        }
         return overview;
+    }
+
+    /**
+     * 能力 → 权限串 → 是否已授。
+     *
+     * <p>只列**后端真的在校验**的权限串（{@link McpKeyPermissions} 里的常量）。
+     * 曾经前端还 gate 了一个 {@code infra:mcp:key:audit}，后端从来没定义过它——
+     * 那种「前端要求一个无法被授予的权限」是纯粹的误导，矩阵里不收录。
+     */
+    private static List<Map<String, Object>> permissionMatrix(java.util.Collection<String> granted) {
+        Set<String> grantedSet = new LinkedHashSet<String>(granted);
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        rows.add(matrixRow("overview", "查看 MCP 配置面", McpKeyPermissions.OVERVIEW, grantedSet));
+        rows.add(matrixRow("issue", "签发 / 轮换密钥", McpKeyPermissions.KEY_ISSUE, grantedSet));
+        rows.add(matrixRow("revoke", "撤销密钥", McpKeyPermissions.KEY_REVOKE, grantedSet));
+        rows.add(matrixRow("manageAll", "查看/管理他人密钥", McpKeyPermissions.KEY_MANAGE_ALL, grantedSet));
+        return rows;
+    }
+
+    private static Map<String, Object> matrixRow(String key, String label, String permission, Set<String> granted) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("key", key);
+        row.put("label", label);
+        row.put("permission", permission);
+        row.put("granted", Boolean.valueOf(granted.contains(permission)));
+        return row;
     }
 
 

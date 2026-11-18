@@ -93,6 +93,8 @@ export interface McpOverview {
   resources?: McpResourceRow[];
   resourceTemplates?: McpResourceTemplateRow[];
   prompts?: McpPromptRow[];
+  /** 调用者的 MCP 能力矩阵；后端不知道调用者权限时缺省（不猜）。 */
+  permissionMatrix?: McpPermissionRow[];
   summary: {
     keys: number;
     writeKeys: number;
@@ -195,6 +197,19 @@ export interface McpCallRow {
   keyName?: string;
   owner?: string;
   billable?: boolean;
+}
+
+/**
+ * 能力 → 权限串 → 是否已授（后端 overview.permissionMatrix）。
+ *
+ * <p>存在理由：权限不足时前端只是默默隐藏按钮，用户看到的是「我没有权限」，
+ * 看不出根因可能是「宿主库里根本没有这一行权限点」。矩阵把「缺哪个串」变成可读事实。
+ */
+export interface McpPermissionRow {
+  key: string;
+  label: string;
+  permission: string;
+  granted: boolean;
 }
 
 export interface McpCallsEnvelope {

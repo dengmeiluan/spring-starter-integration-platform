@@ -418,12 +418,11 @@ export const SESSION_MOCK = {
     // 少一个，对应页面在预览里就只剩 403 —— 而 403 截图会被误读成「页面做坏了」。
     'infra:config:view',
     'infra:mcp:overview',
-    // 2026-11-17 MCP 接入重做：签发/撤销/审计三枚权限串。少一枚，演示站上对应的
+    // 2026-11-17 MCP 接入重做：签发/撤销两枚权限串。少一枚，演示站上对应的
     // 按钮就**整体不渲染**（按权限串裁决可见性，不是点了再 403）——
     // 于是「本页最核心的能力」在截图里根本看不到，而测试不会红。
     'infra:mcp:key:issue',
     'infra:mcp:key:revoke',
-    'infra:mcp:key:audit',
   ],
 };
 
@@ -886,6 +885,14 @@ export const MCP_OVERVIEW_MOCK = {
         { name: 'target', description: '目标对象描述（连接名 / 资源键 / 链接 id 或环境）', required: true },
       ],
     },
+  ],
+  // 能力矩阵：后端按调用者的 authorities 生成。演示档与 SESSION_MOCK 保持一致（三授一缺）——
+  // 缺的那项用来演示「未授能力按钮不显示」，同时矩阵本身不撒谎。
+  permissionMatrix: [
+    { key: 'overview', label: '查看 MCP 配置面', permission: 'infra:mcp:overview', granted: true },
+    { key: 'issue', label: '签发 / 轮换密钥', permission: 'infra:mcp:key:issue', granted: true },
+    { key: 'revoke', label: '撤销密钥', permission: 'infra:mcp:key:revoke', granted: true },
+    { key: 'manageAll', label: '查看/管理他人密钥', permission: 'infra:mcp:key:manage-all', granted: false },
   ],
   summary: {
     keys: 3, writeKeys: 1, tools: 5, resources: 3, resourceTemplates: 2, prompts: 3, permissions: [],

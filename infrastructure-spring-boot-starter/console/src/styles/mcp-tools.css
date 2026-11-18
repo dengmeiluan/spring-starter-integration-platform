@@ -83,6 +83,13 @@
    要看第 2 页得先滚 50 行。粘底后它一直贴在 stage 底部——与顶部粘性表头同一个套路，
    底色必须不透明（否则下面滚过的行会透出来）。 */
 .mcp-pager { position: sticky; bottom: 0; z-index: 1; background: var(--qh-panel-bg); padding: 8px 0; margin: 0; }
+/* 能力矩阵：一行一项能力（标签 + 权限串 + 授没授）。用柔底区块而不是表格——
+   它只有四行，表格会把「这里只是说明」读成「这里能操作」。 */
+.mcp-perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px; }
+.mcp-perm { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-md); min-width: 0; }
+.mcp-perm-label { font-size: var(--infra-font-size-tag); color: var(--qh-text); white-space: nowrap; }
+.mcp-perm-code { flex: 1 1 auto; min-width: 0; font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-perm.is-granted .mcp-perm-label { color: var(--qh-primary); }
 
 /* 分段：并排选项的唯一语言（柔底 + 品牌色；不许下划线、不许实心块） */
 .mcp-segmented { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 2px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); }

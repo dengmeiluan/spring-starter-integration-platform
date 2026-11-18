@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 import { stripComments } from './helpers/sourceText.ts';
@@ -383,6 +383,52 @@ test('分页条要粘底常驻（长表下不能靠滚到底才够得到）', ()
   assert.match(css, /\.mcp-pager \{[^}]*background: var\(--qh-panel-bg\)/, '粘底没有不透明底色');
 });
 
+test('能力矩阵：把「缺哪个权限串」显示出来，而不是默默隐藏按钮', () => {
+  // 2026-11-18：一位超级管理员看不到「签发密钥」，页面没有任何线索说明他缺的是
+  // infra:mcp:key:issue（宿主库里根本没这一行权限点）。矩阵把缺失变成可读事实。
+  assert.match(page, /aria-label="能力与权限"/, '缺能力矩阵区块');
+  assert.match(page, /overview\?\.permissionMatrix\?\.length/, '矩阵没有读 overview.permissionMatrix');
+  assert.match(page, /className="mcp-perm-code"/, '矩阵没有显示权限串本身');
+  assert.match(page, /未授的能力按钮不显示/, '矩阵没有解释「为什么按钮不见了」');
+  // 后端不知道调用者权限时不下发矩阵——页面不能凭空造
+  assert.match(api, /permissionMatrix\?: McpPermissionRow\[\]/, '回包类型缺 permissionMatrix');
+});
+
+test('守卫：页面用到的 infra 权限串必须在后端常量里真实存在（不许有幽灵权限）', () => {
+  // 实测缺陷：前端曾 gate 过 infra:mcp:key:audit，后端从来没有定义过它——
+  // 于是页面永远告诉管理员「你缺一个无法被授予的权限」。这类串必须机械拦住。
+  //
+  // 参考集取**整个后端 Java 树**里的 infra: 字面量，而不只是 McpKeyPermissions：
+  // 页面会引用别的域（例如 infra:connection:view 出现在工具面说明里），
+  // 只认一个文件会把这些合法串误判成幽灵。
+  const javaRoot = new URL('../../src/main/java/', import.meta.url);
+  const declared = new Set();
+  const walk = (dirUrl) => {
+    for (const entry of readdirSync(dirUrl, { withFileTypes: true })) {
+      const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dirUrl);
+      if (entry.isDirectory()) {
+        walk(child);
+      } else if (entry.name.endsWith('.java')) {
+        const text = readFileSync(child, 'utf8');
+        for (const m of text.matchAll(/"(infra:[a-z:\-]+)"/g)) {
+          declared.add(m[1]);
+        }
+      }
+    }
+  };
+  walk(javaRoot);
+  assert.ok(declared.size >= 8, `后端只解析到 ${declared.size} 个权限串，判据可能失效`);
+
+  const used = new Set([...page.matchAll(/'(infra:[a-z:\-]+)'/g)].map((m) => m[1]));
+  const phantom = [...used].filter((permission) => !declared.has(permission));
+  assert.deepEqual(
+    phantom,
+    [],
+    '页面门禁用到了后端不存在的权限串——它永远无法被授予，等于把「缺权限」说成「没资格」：\n'
+      + phantom.join('\n'),
+  );
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
@@ -451,7 +497,6 @@ test('权限串门禁：无 infra:mcp:key:issue 时签发入口不渲染', () =>
   assert.match(page, /const ISSUE_PERMISSION = 'infra:mcp:key:issue'/, '签发权限串常量缺失或改名');
   assert.match(page, /const REVOKE_PERMISSION = 'infra:mcp:key:revoke'/, '撤销权限串常量缺失或改名');
   assert.match(page, /const VIEW_PERMISSION = 'infra:mcp:overview'/, '台账查看权限串常量缺失或改名');
-  assert.match(page, /const AUDIT_PERMISSION = 'infra:mcp:key:audit'/, '审计权限串常量缺失或改名');
   // 三枚权限串必须分别裁决（能看台账 ≠ 能签发 ≠ 能撤销）
   assert.match(
     page,

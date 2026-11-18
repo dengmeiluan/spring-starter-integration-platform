@@ -211,7 +211,20 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *
  * 复核口径：`src/styles/*.css` 合计 7676 行；可达性判据在 `verify:host-height`，
  * 扁平四条硬规则在 `tests/flatLanguage.test.ts` —— 这里只留总量护栏。 */
-const STYLE_LINE_BASELINE = 7676;
+/* **2026-11-18 MCP 能力矩阵批次上调：7676 → 7724。**
+ *
+ * 先按仓规删死样式再上调：`deadStyleSelectors` 通过（0 死类名），没有可删的。
+ *
+ * 本批净增来源：
+ *   ① 能力矩阵 `.mcp-perm-*` 五条（把「你为什么看不到某个按钮」变成可读事实）；
+ *   ② 端点 chip 的 `min-width: 0` 与表格容器横向自滚等窄档修复（都是行为修复，
+ *      注释里带实测数字）；
+ *   ③ 并行任务同期新增的样式（同在 master 上推进，总量口径只能一起算）。
+ *
+ * 复核口径：`src/styles/*.css` 合计 7724 行；可达性判据在 `verify:host-height`，
+ * 死样式在 `deadStyleSelectors`，扁平四条硬规则在 `tests/flatLanguage.test.ts`
+ * —— 这里只留总量护栏。 */
+const STYLE_LINE_BASELINE = 7724;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

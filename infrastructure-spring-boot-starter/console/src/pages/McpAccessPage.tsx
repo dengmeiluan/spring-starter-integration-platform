@@ -78,7 +78,6 @@ import { downloadText } from '../features/table-align/tableExport';
 const VIEW_PERMISSION = 'infra:mcp:overview';
 const ISSUE_PERMISSION = 'infra:mcp:key:issue';
 const REVOKE_PERMISSION = 'infra:mcp:key:revoke';
-const AUDIT_PERMISSION = 'infra:mcp:key:audit';
 /** 生产写口径：硬策略，不是配置项。页面上必须能看见（工具目录与接入总览各一处）。 */
 const PRODUCTION_WRITE_LABEL = '生产写禁止';
 
@@ -338,7 +337,6 @@ export default function McpAccessPage() {
   // 三枚分开（overview / issue / revoke / audit）：能看台账 ≠ 能签发 ≠ 能撤销。
   const canIssue = useAuthStore((state) => state.permissions.includes(ISSUE_PERMISSION));
   const canRevoke = useAuthStore((state) => state.permissions.includes(REVOKE_PERMISSION));
-  const canAudit = useAuthStore((state) => state.permissions.includes(AUDIT_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
@@ -2308,6 +2306,37 @@ export default function McpAccessPage() {
 
   const renderKeys = () => (
     <div className="mcp-stage-body">
+      {/* 能力矩阵：把「你为什么看不到某个按钮」变成可读事实。
+          权限不足时按钮只是消失，用户只会以为「我没有权限」——根因可能是宿主库里
+          根本没有那一行权限点（2026-11-18 一位超管就因此找不到「签发密钥」）。 */}
+      {overview?.permissionMatrix?.length ? (
+        <section className="mcp-card" aria-label="能力与权限">
+          <div className="mcp-card-head">
+            <span className="mcp-eyebrow">CAPABILITIES</span>
+            <span className="mcp-card-title">能力与权限</span>
+            <span className="mcp-card-note">
+              {overview.permissionMatrix.filter((row) => row.granted).length}/{overview.permissionMatrix.length} 已授
+            </span>
+          </div>
+          <div className="mcp-perm-grid">
+            {overview.permissionMatrix.map((row) => (
+              <div className={`mcp-perm${row.granted ? ' is-granted' : ''}`} key={row.key}>
+                <span className="mcp-perm-label">{row.label}</span>
+                <code className="mcp-perm-code">{row.permission}</code>
+                <span className={`mcp-flag${row.granted ? '' : ' is-blocked'}`}>
+                  {row.granted ? '已授' : '未授'}
+                </span>
+              </div>
+            ))}
+          </div>
+          {overview.permissionMatrix.some((row) => !row.granted) ? (
+            <p className="mcp-note mcp-note-tight">
+              未授的能力按钮不显示。授权在宿主的角色模型里做（本仓口径：权限串进角色）；
+              若宿主权限表里根本没有这一行，怎么授都不会生效——先把权限点建出来。
+            </p>
+          ) : null}
+        </section>
+      ) : null}
       {firstRun ? null : (
         <>
           <div className="mcp-kpi-row">
@@ -2475,12 +2504,12 @@ export default function McpAccessPage() {
             <span className="mcp-kpi-label">最近调用</span>
           </div>
         </div>
-        {!canAudit ? (
-          <p className="mcp-note">
-            当前身份没有 <code>infra:mcp:key:audit</code>：这里展示的是 key 记录上的最近调用预览
-            （口径 {callsSource}），独立审计导出需要该权限串。
-          </p>
-        ) : null}
+        {/* 这里曾经写过「当前身份没有 infra:mcp:key:audit」——那个权限串后端从来没定义过，
+            等于永远告诉管理员「你缺一个无法被授予的权限」。真实门禁是 infra:mcp:overview
+            （/keys/calls 的 @PreAuthorize），所以这里只如实说明数据口径，不再编造权限。 */}
+        <p className="mcp-note">
+          数据口径：{callsSource}——展示的是 key 记录上的最近调用预览，不是独立审计导出。
+        </p>
         {/* 截断必须说出来：后端有 limit（默认 500、上限 2000），拿 count 当「一共这么多」
             就是把「最近 N 条」说成「全部」——与「空 ≠ 没有」是同一类谎。 */}
         {!callsLoading && !callsFailed && callsTruncated ? (

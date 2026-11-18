@@ -472,6 +472,55 @@ public final class McpToolingTests {
         }
 
         @Test
+        void permissionMatrixTellsExactlyWhichStringIsMissing() {
+            // 2026-11-18：一位超级管理员看不到「签发密钥」，页面上没有任何线索说明
+            // 他缺的是 infra:mcp:key:issue 这个串（宿主库里根本没这一行权限点）。
+            // 矩阵就是把「缺哪个串」变成可读事实。
+            Map<String, Object> overview = McpAdminOverview.of(
+                    properties(true, key("reader", "t1", false, "infra:connection:view")),
+                    new McpToolRegistry(),
+                    "/mcp",
+                    java.util.Arrays.asList("infra:mcp:overview"));
+
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> matrix = (List<Map<String, Object>>) overview.get("permissionMatrix");
+            assertNotNull(matrix, "传了权限集合就必须输出矩阵");
+            assertEquals(4, matrix.size(), "矩阵四项：总览/签发/撤销/管理他人");
+
+            Map<String, Object> issue = matrix.stream()
+                    .filter(row -> "issue".equals(row.get("key"))).findFirst().orElse(null);
+            assertNotNull(issue);
+            assertEquals("infra:mcp:key:issue", issue.get("permission"));
+            assertEquals(Boolean.FALSE, issue.get("granted"), "只有 overview 时必须显示缺 key:issue");
+
+            Map<String, Object> view = matrix.stream()
+                    .filter(row -> "overview".equals(row.get("key"))).findFirst().orElse(null);
+            assertEquals(Boolean.TRUE, view.get("granted"));
+        }
+
+        @Test
+        void permissionMatrixIsAbsentWhenCallerPermissionsUnknown() {
+            // 不知道调用者权限时**不输出**矩阵：宁可不说，也不冤枉谁缺权限。
+            Map<String, Object> overview = McpAdminOverview.of(properties(true), new McpToolRegistry(), "/mcp");
+            assertNull(overview.get("permissionMatrix"));
+        }
+
+        @Test
+        void permissionMatrixOnlyListsPermissionsTheBackendActuallyChecks() {
+            // 曾经前端 gate 过 infra:mcp:key:audit，后端从来没定义它——
+            // 「前端要求一个无法被授予的权限」是纯误导，矩阵里不许出现这种串。
+            Map<String, Object> overview = McpAdminOverview.of(
+                    properties(true), new McpToolRegistry(), "/mcp", java.util.Collections.<String>emptyList());
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> matrix = (List<Map<String, Object>>) overview.get("permissionMatrix");
+            for (Map<String, Object> row : matrix) {
+                String permission = String.valueOf(row.get("permission"));
+                assertTrue(permission.startsWith("infra:mcp:"), "权限串前缀必须是 infra:mcp:");
+                assertFalse("infra:mcp:key:audit".equals(permission), "phantom 权限不许进矩阵");
+            }
+        }
+
+        @Test
         void summaryCountsKeysWriteKeysAndTools() {
             Map<String, Object> overview = McpAdminOverview.of(
                     properties(true,

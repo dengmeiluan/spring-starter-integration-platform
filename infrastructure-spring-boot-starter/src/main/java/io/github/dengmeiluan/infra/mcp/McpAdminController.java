@@ -54,6 +54,27 @@ public class McpAdminController {
     public ResponseEntity<Result<Map<String, Object>>> overview() {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(Result.ok(McpAdminOverview.of(properties, registry, properties.getPath())));
+                .body(Result.ok(McpAdminOverview.of(
+                        properties, registry, properties.getPath(), currentAuthorities())));
+    }
+
+    /**
+     * 当前调用者的权限串（即 {@code @PreAuthorize} 检查的那一撮）。
+     *
+     * <p>取 Spring Security 的 authorities 而不是宿主 SPI 的 permissions：
+     * 门禁就是按 authorities 判的，报「你有什么」必须与「拦不拦你」同源，
+     * 否则矩阵会出现「显示有权限但按钮 403」这种更糟的错。
+     */
+    private static java.util.Collection<String> currentAuthorities() {
+        org.springframework.security.core.Authentication authentication =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || authentication.getAuthorities() == null) {
+            return java.util.Collections.emptyList();
+        }
+        java.util.List<String> granted = new java.util.ArrayList<String>();
+        for (org.springframework.security.core.GrantedAuthority authority : authentication.getAuthorities()) {
+            granted.add(authority.getAuthority());
+        }
+        return granted;
     }
 }
