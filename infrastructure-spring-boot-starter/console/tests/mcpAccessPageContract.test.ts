@@ -965,6 +965,27 @@ test('「以此为模板签发」必须真的签发新 key，不是编辑原 key
   assert.match(page, /placeholder=\{templateFrom \? `可填 \$\{templateFrom\}-copy` : '请输入名称（必填）'\}/);
 });
 
+test('信号链五节点各自跳对工作台，箭头不许可点', () => {
+  // 2026-11-19 实测（逐个点）：客户端→03、传输→01、身份→04、范围→02、留档→05，箭头是 span。
+  // 这条链是「读这张图的人能直接去到负责它的那一页」的唯一入口，映射错了就是死胡同。
+  for (const [label, tab] of [
+    ['客户端', 'clients'],
+    ['传输', 'overview'],
+    ['身份', 'keys'],
+    ['范围', 'tools'],
+    ['留档', 'audit'],
+  ]) {
+    assert.match(
+      page,
+      new RegExp(`label: '${label}'[\\s\\S]{0,400}?tab: '${tab}'`),
+      `信号链「${label}」没有指向 ${tab} 工作台`,
+    );
+  }
+  // 箭头是装饰：不该是按钮，也不该进无障碍树
+  assert.match(page, /className="mcp-signal-arrow" aria-hidden="true"/, '箭头缺少 aria-hidden，读屏会念「箭头」');
+  assert.ok(!/mcp-signal-arrow"[^>]*onClick/.test(page), '箭头被做成了可点元素');
+});
+
 test('密钥卡片的「审计」必须真的跳去 05，而不是留在 04', () => {
   // 2026-11-19 实测：它原来 `setActiveTab('keys')` + 把检查器切到「调用」页签——**留在 04**，
   // 而按钮写的是「审计」。用户要找的台账在 05。改成带 key 跳过去后，05 的筛选显示
