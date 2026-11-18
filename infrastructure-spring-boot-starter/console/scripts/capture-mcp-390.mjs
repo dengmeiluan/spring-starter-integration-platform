@@ -138,6 +138,86 @@ try {
       lines.push(`${TABS[index]}: 取不到舞台（${digest.error}）`);
       continue;
     }
+    if (TABS[index] === '05-audit') {
+      // 三个交互态，各自都可能挤坏窄档布局，而默认态看不出来：
+      // ① 展开排障包（插入一块 6 字段的详情网格）② 筛选到 0 条（空态文案是否诚实）
+      // ③ 导出菜单（下拉面板是否落到视口外）
+      const expander = await evaluate(`(() => {
+        const button = document.querySelector('.mcp-audit-expander');
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await sleep(800);
+      if (expander) {
+        const expanded = await evaluate(`(() => {
+          const detail = document.querySelector('.mcp-audit-detail');
+          if (!detail) return { visible: false };
+          const rect = detail.getBoundingClientRect();
+          return { visible: true, width: Math.round(rect.width), height: Math.round(rect.height) };
+        })()`);
+        const expandedShot = await send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(OUT_DIR, '05-audit-expanded.png'), Buffer.from(expandedShot.result.data, 'base64'));
+        lines.push(`05-audit-expanded | 排障包可见=${expanded.visible ? 'yes' : 'NO'} | 尺寸=${expanded.width ?? 0}×${expanded.height ?? 0}`);
+        await evaluate(`(() => { document.querySelector('.mcp-audit-expander')?.click(); })()`);
+        await sleep(400);
+      }
+
+      // 筛选到 0 条：用原生 setter + input 事件驱动 React 受控输入（直接改 value 不生效）
+      const filtered = await evaluate(`(() => {
+        const input = [...document.querySelectorAll('input')].find((el) => (el.placeholder || '').includes('requestId') || (el.placeholder || '').includes('按工具'));
+        if (!input) return false;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'zzz-not-exist');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await sleep(1200);
+      if (filtered) {
+        const empty = await evaluate(`(() => {
+          const text = (document.querySelector('.mcp-stage')?.innerText || '').replace(/\\s+/g, ' ');
+          return {
+            saysFiltered: text.includes('筛选') || text.includes('没有命中') || text.includes('命中 0'),
+            saysNoHistory: text.includes('还没有留档'),
+            rows: document.querySelectorAll('.mcp-audit-row').length,
+          };
+        })()`);
+        const emptyShot = await send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(OUT_DIR, '05-audit-empty.png'), Buffer.from(emptyShot.result.data, 'base64'));
+        lines.push(
+          `05-audit-empty | 行数=${empty.rows} | 说的是「筛选没命中」=${empty.saysFiltered ? 'yes' : 'NO'}`
+          + ` | 说的是「还没有留档」=${empty.saysNoHistory ? 'YES（把筛选说成没数据？）' : 'no'}`,
+        );
+        await evaluate(`(() => {
+          const input = [...document.querySelectorAll('input')].find((el) => (el.placeholder || '').includes('requestId') || (el.placeholder || '').includes('按工具'));
+          if (!input) return;
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(input, '');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await sleep(900);
+      }
+
+      // 导出菜单：**只截图，不下结论**。
+      // 2026-11-19 实测教训：antd 的浮层挂在 body（portal）里，程序化点击后立刻测量并不可靠——
+      // 同一段探针在 1440 与 390 分别读出 left = -10×视口宽、尺寸 0×0，而截图里菜单其实没打开。
+      // 与其报一个我证明不了的「首项在视口外」，不如把图留给人工看。
+      const menuOpened = await evaluate(`(() => {
+        const button = [...document.querySelectorAll('button')].find((el) => el.textContent.includes('导出 CSV'));
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await sleep(1200);
+      if (menuOpened) {
+        const menuShot = await send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(OUT_DIR, '05-audit-export-menu.png'), Buffer.from(menuShot.result.data, 'base64'));
+        lines.push('05-audit-export-menu | 已点击并截图（**需人工看图**：portal 浮层的程序化测量不可靠，见脚本注释）');
+        await evaluate(`(() => { document.body.click(); })()`);
+        await sleep(400);
+      }
+    }
+
     lines.push(
       `${TABS[index]} | 标题=${digest.title || '—'} | 读数=${digest.readouts.join('/') || '—'}`
       + ` | 舞台横滚=${digest.stageScroll ? 'YES' : 'no'} | 越界=${digest.offenders.length ? digest.offenders.join(',') : '无'}`,
