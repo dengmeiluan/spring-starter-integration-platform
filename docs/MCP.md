@@ -352,6 +352,8 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 - **可达性**：四档（1440×606 / 1280×720 / 768×1024 / 390×844）× 六页（含 MCP 五个工作台）× **五项**，共 200 条断言
   （`npm run verify:reachability`，自带预览与 headless Chrome，已进 CI）；
 - **产物校验**：`npm run verify:deployed`（原始字节 UTF-8 + ASCII 指纹 + 中文探针）；
+- **宿主真机复验（一条命令）**：`npm run verify:host -- --base http://127.0.0.1:7788/quotehub`
+  —— 串起「产物指纹 + 会话闸门」两道（前者不过就直接停，因为供出的不是这一版时后面没有意义）
 - **宿主会话闸门**：`npm run verify:host-session-gate`（需宿主已启动；用**无效 token** 验证
   错误路径诚实——闸门渲染、确实在打宿主接口、会话过期按钮是「重新检测」而不是「重新加载」）；
 - **api 参数映射**：类型里有的可选字段必须在函数体里被读到（`byKey` / `minMs` / `limit` 都栽过）；
