@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { installHashPreservingHistory, preserveHash } from '../src/shell/reactRouterShim.ts';
+import { stripComments } from './helpers/sourceText.ts';
 
 // ── 原 budgetMechanism.test.ts ───────────────────────────
 {
@@ -681,22 +682,22 @@ test('release 与 snapshot 两个 repository 都配了（release-only 仓库会�
 
 // ── 原 pageSizeTierAlignment.test.ts ─────────────────────
 {
-const connectionsPage = readFileSync(
+const connectionsPage = stripComments(readFileSync(
   new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
   'utf8',
-);
-const resourcePage = readFileSync(
+));
+const resourcePage = stripComments(readFileSync(
   new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
   'utf8',
-);
-const locatorView = readFileSync(
+));
+const locatorView = stripComments(readFileSync(
   new URL('../src/features/resource-locator/resourceLocatorView.ts', import.meta.url),
   'utf8',
-);
-const configCenterPage = readFileSync(
+));
+const configCenterPage = stripComments(readFileSync(
   new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
   'utf8',
-);
+));
 
 /**
  * 页长档位与后端上限的对齐守卫。
@@ -967,15 +968,15 @@ test('源码里必须留下「为什么不做成可点」的说明', () => {
 {
 /** Plan2-D2：资源中心对齐的页面契约——结构预览开关、空态双段叙事、Modal=0、行同构基础。 */
 
-const page = readFileSync(
+const page = stripComments(readFileSync(
   new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
   'utf8',
-);
+));
 // 深拆：资源表列装配下沉为纯工厂，名称 cell 类族等列内结构断言改读该模块源。
-const cols = readFileSync(
+const cols = stripComments(readFileSync(
   new URL('../src/features/resource-locator/resourceColumns.tsx', import.meta.url),
   'utf8',
-);
+));
 
 test('结构预览：纵向列表与表格视图开关，主键/索引角标来自纯模块', () => {
   assert.match(page, /structureView === 'preview'/);
@@ -1015,10 +1016,10 @@ test('EmptyState 重写：为什么空与下一步成对出现', () => {
 
 test('卡片行与连接中心同构的结构基础：名称 cell/环境标签/紧凑行模式共用类族', () => {
   // 与连接中心同构的结构类（B3 后两页共用 compact/名称行/环境标签形态）
-  const styles = readFileSync(
+  const styles = stripComments(readFileSync(
     new URL('../src/styles/resource-locator.css', import.meta.url),
     'utf8',
-  );
+  ));
   assert.match(cols, /infra-resource-name-cell/);
   assert.match(page, /infra-resource-env-tag|infra-resource-env/);
   assert.match(styles, /infra-structure-preview-row/);
@@ -1027,10 +1028,10 @@ test('卡片行与连接中心同构的结构基础：名称 cell/环境标签/�
 
 // ── 原 shellShim.test.ts ─────────────────────────────────
 {
-const shimSource = readFileSync(
+const shimSource = stripComments(readFileSync(
   new URL('../src/shell/reactRouterShim.ts', import.meta.url),
   'utf8',
-);
+));
 
 // I-1 契约锚点：迁入页面以 BrowserRouter 语义 replaceState(pathname?query) 回写筛选，
 // 目标 URL 不含 #，会把壳 hash 路由（#/connections）从地址栏抹掉。壳层 shim 必须在
