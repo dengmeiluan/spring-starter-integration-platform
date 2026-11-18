@@ -65,3 +65,15 @@ test('白名单里的类名必须真能在源码里找到（防止条目腐烂�
   });
   assert.deepEqual(stale, [], '这些白名单条目在源码里找不到对应类名（类名改了或元素删了）：\n  ' + stale.join('\n  '));
 });
+
+test('白名单条目不许替真缺陷挡枪（密钥卡片列表不该横滚）', () => {
+  // 2026-11-19：`div.mcp-key-list` 曾被写成「列多的台账，横滚是常规交互」——
+  // 实际它是**纵向卡片列表**：390 实测 210/292，溢出的是一枚 chip 与配额行。
+  // 白名单写错比没有白名单更危险：它把真缺陷变成「已知可接受」。
+  assert.ok(!whitelistEntries().some((entry) => entry.includes('mcp-key-list')),
+    'mcp-key-list 又进了滚白名单——它是纵向卡片列表，溢出必须靠折行解决，不该横滚');
+  // 折行规则必须在（撤掉它守卫会立刻报红，自证过）
+  const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8');
+  assert.match(css, /\.mcp-key-card \.mcp-flag \{ white-space: normal; overflow-wrap: anywhere; \}/,
+    '密钥卡片里的 chip 没有折行规则，长权限串会把卡片撑出横滚');
+});

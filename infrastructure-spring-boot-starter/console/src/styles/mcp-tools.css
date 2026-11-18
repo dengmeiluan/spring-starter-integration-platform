@@ -408,6 +408,11 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
   .mcp-kpi-row { gap: 16px; }
   /* 权限标签在窄档允许折行：nowrap 会把行撑宽（同上，390 下实测） */
   .mcp-perm-label { white-space: normal; flex: 1 1 100%; }
+  /* 2026-11-19 实测（390）：密钥卡片里一枚 `infra:resource-locator:view` 撑出 82px、
+     配额行「剩 4872 次」撑出 9px —— 卡片是纵向列表，不是表格，**不该横滚**。
+     窄档让 chip 与配额值折行，把「需要横拉才能看全」变成「换行能看全」。 */
+  .mcp-key-card .mcp-flag { white-space: normal; overflow-wrap: anywhere; }
+  .mcp-key-card .mcp-meter-value { white-space: normal; }
   /* 权限串同理，而且更重要：它是**要复制到宿主角色里**的值，
      省略成 infra:mcp:mana… 等于把关键信息藏起来。窄档直接折行显示全文。 */
   .mcp-perm-code { white-space: normal; overflow-wrap: anywhere; overflow: visible; }

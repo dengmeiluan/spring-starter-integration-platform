@@ -285,8 +285,10 @@ const KNOWN_SCROLLERS = new Set([
   'code.mcp-command-code',
   'pre.mcp-code-block',
   'code.mcp-cell-mono',
-  // 密钥台账列表：窄屏下列多（名称/前缀/用量/到期），横滚是台账的常规交互
-  'div.mcp-key-list',
+  // （2026-11-19 删除 mcp-key-list 这一条：它当时是我凭印象写的「列多的台账」，
+  //   实际是**纵向卡片列表**——390 实测 210/292，溢出的是一枚 chip 与配额行。
+  //   卡片不该横滚，已改为折行。白名单条目错了会**替真缺陷挡枪**。
+  //   注意：本块内的引号字符串都会被解析成白名单条目，注释里不要带引号。）
 ]);
 
 const KNOWN_OVERFLOWS = new Set([
