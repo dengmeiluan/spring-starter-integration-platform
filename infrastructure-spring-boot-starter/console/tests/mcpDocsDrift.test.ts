@@ -41,6 +41,31 @@ test('MCP 端点全部写进 docs/MCP.md', () => {
   assert.deepEqual(missing, [], '这些 MCP 端点没有写进 docs/MCP.md：\n  ' + missing.join('\n  '));
 });
 
+test('设计系统 §11「不可兑现的承诺」在，且引用的守卫真实存在', () => {
+  // 这一节是 15 轮迭代沉淀的判据。写下来不算数——它必须指向真实存在的守卫，
+  // 否则半年后有人读到「已有机械守卫」却找不到任何一个，比没写更糟。
+  const doc = read('docs/DESIGN-SYSTEM.md');
+  assert.match(doc, /## 11\. 界面不给出它无法兑现的承诺/, '设计系统缺少第 11 节');
+
+  for (const criterion of ['未授就不渲染', '403 / 404 不给重试', '可能还有更多', '三件事', '口径必须跟着数字走', '别声称验证过', '排序必须发生在分页之前', '导出的必须就是看到的']) {
+    assert.ok(doc.includes(criterion), `§11 少了判据：${criterion}`);
+  }
+
+  // 引用的文档必须存在
+  for (const target of ['docs/MCP.md', 'console/tests/']) {
+    assert.ok(doc.includes(target), `§11 没有指向 ${target}`);
+  }
+  // §11 声称的守卫清单里，至少这几个文件得真的在
+  const guards = [
+    'infrastructure-spring-boot-starter/console/tests/mcpAccessPageContract.test.ts',
+    'infrastructure-spring-boot-starter/console/tests/mcpDocsDrift.test.ts',
+    'infrastructure-spring-boot-starter/console/tests/deadStyleSelectors.test.ts',
+  ];
+  for (const guard of guards) {
+    assert.doesNotThrow(() => read(guard), `§11 引用的守卫不存在：${guard}`);
+  }
+});
+
 test('docs/MCP.md 写到筛选参数与三条汇总的口径', () => {
   const doc = read('docs/MCP.md');
   // 参数名与字段名都是对外契约：漏写会让接入方以为「没有这个能力」
