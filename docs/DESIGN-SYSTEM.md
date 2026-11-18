@@ -751,3 +751,35 @@ focus(行0) → TR idx 0 → (End) → TR idx 14（末行，正确）→ 下一�
 MCP 接入  126 节点 / 0 处   接入与规则 1469 / 0 处
 连接中心  252 / 0 处        资源中心   229 / 0 处        服务配置 3003 / 0 处
 ```
+
+### 10.12 「按筛选批量验证连接」——能力缺口的确切坐标
+
+用户抱怨「能力过于简单弱化」时，最典型的一处是：连接中心**没法一键验证"当前筛选下全部未验证的连接"**。
+本轮把缺口查到字段级，记录在此，避免下次重新摸索。
+
+**后端已经支持**：`InfrastructureBatchSelectionRequest.SelectionMode` 枚举里有
+
+```java
+EXPLICIT_IDS,
+FILTER_ALL     // 配合 filter(InfrastructureConnectionQuery) + excludedIds
+```
+
+**前端只用了一半**：`FILTER_ALL` 只接给了**导出**（`connectionExportWorkflow.ts` 里
+`selection.mode === 'FILTER_ALL'` → 组装 `selectionMode: 'FILTER_ALL', filter`）；
+验证路径没有任何 `FILTER_ALL` 分支。
+
+**而且 console 侧根本没有连接验证的 API 函数**：`src/api/infrastructure.ts` 里与验证相关的只有
+`getInfrastructureVerificationHistory`（历史）与 `verifyInfrastructureResource`（**资源**验证，另一个面）。
+连接批量验证走的是另一条链（疑似 job 端点），需要继续追。
+
+**下一步（有明确验收判据）**：
+
+1. 找出连接批量验证的真实调用链（`ConnectionBatchBar` 的验证动作 → 哪个 api 函数 → 哪个端点）；
+2. 若端点是同一 `InfrastructureBatchSelectionRequest`，则前端补 `FILTER_ALL` 分支即可，
+   并在批量条上给「验证全部筛选（N）」入口，N 来自 `total`；
+3. 验证是**写性质动作**（有生产只读预检门禁），所以新入口必须复用既有的
+   生产确认 + `allow-write` 门禁，不得绕开；
+4. 验收：DOM 可点到该入口，且请求体含 `selectionMode=FILTER_ALL` 与 `filter`（用网络事件断言）。
+
+**本轮没有实现的原因**：第 1 步（找调用链）在本轮预算内没做完，而验证是有门禁的写动作，
+不适合在"链路没看清"的情况下动手。
