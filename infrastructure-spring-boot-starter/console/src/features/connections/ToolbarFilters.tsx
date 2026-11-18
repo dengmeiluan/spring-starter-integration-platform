@@ -284,7 +284,13 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                 allowClear
                 maxTagCount="responsive"
                 loading={optionsLoading}
-                placeholder="状态"
+                /*
+                 * 2026-11-18：占位符此前只写「状态」，而同一维度在筛选 chips 里叫「连通状态」，
+                 * 页面上另有「凭据状态」维度 —— 名字含糊到用户（和我）都分不清它指哪个。
+                 * 统一成 chip 的口径「连通状态」，并用 title 说明取值为什么可能只有一种。
+                 */
+                placeholder="连通状态"
+                title="按只读验证的连通结果筛选；若只有「尚未验证」一个取值，说明这批连接还没执行过验证"
                 value={query.connectivityStatuses || []}
                 options={selectOptions(options.connectivityStatuses, connectionConnectivityLabel)}
                 onChange={(values: any) => updateArrayFilter('connectivityStatuses', values)}
