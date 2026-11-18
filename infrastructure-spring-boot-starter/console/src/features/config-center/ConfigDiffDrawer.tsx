@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import type { ConfigDiff } from '../../api/configCenter';
@@ -59,11 +60,16 @@ export default function ConfigDiffDrawer({
   const [onlyDiff, setOnlyDiff] = useState(false);
   const viewSummary = diffLinesForView(diff?.lines ?? [], onlyDiff);
 
+  // 2026-11-19：对比抽屉此前固定 1080px，而"两栏并排看差异"恰恰是最需要宽度的场景。
+  // 与配置原文抽屉/连接抽屉/资源抽屉同款：左缘拖拽调宽 + 双击恢复（偏好按 key 记忆）。
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } =
+    useResizableDrawer('infra.config.diffDrawer.width.v1');
+
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      width={1080}
+      width={drawerWidth ?? 1080}
       destroyOnHidden
       title={diff ? `${diff.leftDataId} ↔ ${diff.rightDataId ?? '未配对'}` : '配置对比'}
       extra={diff && diff.paired ? (
@@ -75,6 +81,15 @@ export default function ConfigDiffDrawer({
         </Space>
       ) : null}
     >
+      <div
+        className="infra-drawer-resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整抽屉宽度，双击恢复默认"
+        title="拖拽调整抽屉宽度；双击恢复默认宽度"
+        onMouseDown={startDrawerResize}
+        onDoubleClick={resetDrawerWidth}
+      />
       {/*
         目标环境选择：此前只能对比「第一个其它命名空间」，qa→prd 这种最常见的对比路径反而做不到。
         选中后由页面重新发起对比（右侧 Data ID 交给后端按同名/去环境前后缀配对）。
