@@ -187,6 +187,39 @@ const CASES = [
     replace: 'connectionPreflightCloseContract-GONE.test.ts',
     guard: 'tests/methodDocContract.test.ts',
   },
+  // ── 2026-11-19 新增的四条：它们都在这一周里救过人，必须先证明自己会咬 ──────────
+  {
+    // 同一 bug 出现过三次（byKey / minMs / limit）：类型里有可选字段，函数体里忘了读。
+    name: 'api 参数映射漏字段会被抓到',
+    file: 'src/api/mcp.ts',
+    find: '...(params.limit && params.limit > 0 ? { limit: params.limit } : {}),',
+    replace: '',
+    guard: 'tests/apiParamMappingContracts.test.ts',
+  },
+  {
+    // 第 73 轮的真身：同一个缩进量写三遍，改一处忘两处 → 窄档 2px 溢出。
+    name: 'calc 扣减量与左右缩进必须同值',
+    file: 'src/styles/connections.css',
+    find: 'max-width: calc(100% - var(--health-band-inset));',
+    replace: 'max-width: calc(100% - 30px);',
+    guard: 'tests/coupledNumericContracts.test.ts',
+  },
+  {
+    // 第 94 轮：文档把权限串说成 8 个，宿主照此接入 → 漏授 3 枚 → 死页。
+    name: '权限串数量说小了会被抓到',
+    file: join(REPO_ROOT, 'infrastructure-spring-boot-starter/README.md'),
+    find: '**11 个**权限串',
+    replace: '**8 个**权限串',
+    guard: 'tests/permissionDocsDrift.test.ts',
+  },
+  {
+    // 第 88 轮：文档里的断言条数不许靠人记，必须与守卫脚本自算的一致。
+    name: '文档断言条数落后于守卫会被抓到',
+    file: join(REPO_ROOT, 'docs/DESIGN-SYSTEM.md'),
+    find: '共 200 条',
+    replace: '共 90 条',
+    guard: 'tests/docsGuardListContracts.test.ts',
+  },
 ];
 
 for (const testCase of CASES) {
