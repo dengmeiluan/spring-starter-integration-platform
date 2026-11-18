@@ -520,6 +520,8 @@ node console/scripts/verify-deployed-console.mjs --port 8899 --base=            
 - 可达性（三档 × **六页 × 五个 MCP 工作台** × 五项，共 150 条）——`npm run verify:reachability`
   自带起预览与 headless Chrome，**已进 CI**（`reachability` 作业）与 `preflight:ci`；
   早前它只能本地手动跑，于是第 66 轮「审计页 KPI 被裁」全靠截图才发现
+- **耦合数值**（`tests/coupledNumericContracts.test.ts`）：同一规则里 `calc(100% - N)` 必须与
+  `margin-left/padding-left` 用同一个 N，或统一走 CSS 变量——第 73 轮那个 2px 溢出的机械化版本
 - 死样式、样式预算
 - **守卫的元守卫**（`tests/guardMetaContracts.test.ts`）：白名单片段不许为空、匹配逻辑必须显式拒绝空片段、
   白名单条目必须还能在源码里找到对应类名——「判据恒真」这种假绿比没写断言更危险
