@@ -451,6 +451,17 @@ node scripts/verify-density.mjs           # 视觉密度 · 相邻元素间距�
 
 可复用实现：`quotehub-ops/lib/cdp.mjs` 的 `launch()` / `openResourceDetail()`（带上述三条保护）。
 
+### 10.4 产物校验的两个陷阱（2026-11-18 各踩一次）
+
+| 陷阱 | 表现 | 判据 |
+|---|---|---|
+| **宿主占用 jar** | `mvn package` 在 `repackage` 阶段报 `Unable to rename ... .original`，而脚本因为只看「有没有 ERROR 字样」把「已打包」打印了出来；随后启动的却是**半成品 jar**（`NoClassDefFoundError: ch/qos/logback/...`） | 打包前**先停宿主**；且必须断言 `BUILD SUCCESS`，不能无条件打印「packaged」 |
+| **用 `.Content` 校验部署产物** | `Invoke-WebRequest` 的 `.Content` 会按错误的编码解 gzip 响应：**ASCII 串能对上、中文全丢** | 用 `RawContentStream` 自己按 UTF-8 解码；且优先挑 **ASCII 标记**（类名/`mcp-sr-only` 之类）当判据，中文只作辅助 |
+
+第二条最阴：它给出的是**假红**（让你以为改动没上线），而假红会诱使你重跑一遍构建——正好掩盖真问题。
+顺带一条：压缩后**常量名会被 minify 掉**（`DOCTOR_SCHEMA_VERSION` 在 bundle 里找不到是正常的），
+要校验就查**字符串字面量**，不要查标识符。
+
 ## 11. 界面不给出它无法兑现的承诺（2026-11-18，MCP 面板 15 轮迭代沉淀）
 
 这一节不是风格问题，而是**可信度问题**：界面上每个数字、每个按钮都在向用户承诺一件事。
