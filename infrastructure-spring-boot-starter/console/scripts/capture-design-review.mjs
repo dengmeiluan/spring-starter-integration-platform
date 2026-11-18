@@ -43,6 +43,9 @@ const ROUTES = ROUTE_FILTER.length
   ? ALL_ROUTES.filter(([name]) => ROUTE_FILTER.includes(name))
   : ALL_ROUTES;
 
+// 宿主内高（1440×606）不在这里取证：它会让 1440 宽出现两个同名文件（互相覆盖），
+// 也会打破「6 面 × 3 视口 × 亮暗 = 36 张」的既有契约。宿主档由
+// scripts/verify-host-height.mjs 单独核查——它断言的是「内容可达」，不是截图张数。
 const VIEWPORTS = [[1440, 900], [1024, 768], [390, 844]];
 const THEMES = ['light', 'dark'];
 const AUTH = JSON.stringify({ state: { token: 'design-review' }, version: 0 });

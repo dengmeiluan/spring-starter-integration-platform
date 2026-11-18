@@ -318,6 +318,18 @@ node scripts/verify-density.mjs           # 视觉密度 · 相邻元素间距�
 不允许出现——长内容在表格/面板内部滚。页面级 Table 必配 `scroll.y`
 （`calc(100vh - Npx)`，N 按页面上方占位实测）；验收硬指标 **`window.scrollY === 0`**。
 
+**宿主内高是真约束（2026-11-18 实测）**：console 主要以 iframe 嵌在 quotehub 里，
+那边留了 136px 上下预算 → **实际内高约 606px**。页面比 606px 高、又没有内部滚动容器时，
+下半屏**永远够不到**，而 1440×900 的常规取证完全看不出来。
+
+锚点事故：MCP 接入页内容 838–1200px，`pageScrollable=false`、`stageScrollable=false`、
+`window.scrollY` 恒 0 —— 五个工作台的下半屏全部不可达。
+
+因此每个页面都必须满足「**页面 flex 列 + 高度 `calc(100vh - var(--infra-shell-budget))`
++ `overflow: hidden`，由内部区域承担滚动**」这一条（资源中心与 MCP 页已是这套做法）。
+判据不靠肉眼：`npm run verify:host-height` 逐页、逐元素检查「超出视口的元素有没有可滚祖先」，
+六页 × 1440×606 全过才算通过。
+
 **主题变量绑定**：
 
 - 只许用 `--qh-*` 变量，禁止硬编码色值；变量唯一来源 `console/src/theme.css`。

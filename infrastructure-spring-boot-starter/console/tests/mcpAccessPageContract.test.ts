@@ -75,6 +75,18 @@ test('排障段用真实端点，不许举例写死别的宿主路径', () => {
   assert.match(page, /\{item\.body\(endpointUrl\)\}/, '排障段渲染时没有传入当前端点');
 });
 
+test('宿主内高下内容可达：页面不滚、stage 内部滚', () => {
+  // 实测缺陷（2026-11-18，quotehub iframe 内高 606px）：本页内容 838–1200px，
+  // 而壳层 body 是 overflow:hidden 且禁止页面级滚动 → 606px 以下的内容永远够不到
+  // （pageScrollable=false 且 stageScrollable=false，window.scrollY 恒 0）。
+  // 修法是「页面 flex 列 + 100vh-budget + overflow:hidden，stage 承担滚动」，
+  // 与资源中心同一套做法。三条缺一，滚动就不会真的发生。
+  assert.match(css, /\.mcp-tools-page\.page-panel \{[\s\S]{0,260}?height: calc\(100vh - var\(--infra-shell-budget\)\)/, '页面没有按壳层预算给高度');
+  assert.match(css, /\.mcp-tools-page\.page-panel \{[\s\S]{0,260}?overflow: hidden/, '页面级滚动没有关掉（设计纪律禁止）');
+  assert.match(css, /\.mcp-workbench \{[^}]*grid-template-rows: minmax\(0, 1fr\)/, 'grid 行没被约束，stage 会跟着内容长高而不滚动');
+  assert.match(css, /\.mcp-stage \{[^}]*overflow-y: auto/, 'stage 不是滚动容器');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

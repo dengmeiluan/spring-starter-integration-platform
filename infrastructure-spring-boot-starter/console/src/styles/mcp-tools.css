@@ -17,8 +17,19 @@
  * 写法说明：短规则压成一行。本文件承载五个工作台的表/卡/网格/弹窗，逐属性换行会把
  * 样式预算（7614 + 40）撑爆，而「一行一规则」在 40 行×5 台的密度下反而更难扫读。 */
 
-.mcp-tools-page { min-width: 0; }
-
+/* 宿主内高（quotehub iframe 实测 606px）下，本页内容实测 838–1200px。
+   壳层 body 是 overflow:hidden，且设计纪律禁止页面级滚动——所以本页必须自带内部滚动区，
+   否则 606px 之外的内容**永远够不到**（2026-11-18 实测：pageScrollable=false 且
+   stageScrollable=false，`window.scrollY` 恒 0）。这与资源中心同一套做法：
+   页面 flex 列 + 高度 100vh-budget + overflow:hidden，由 stage 承担滚动。 */
+.mcp-tools-page.page-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--infra-shell-budget));
+  min-height: 0;
+  overflow: hidden;
+}
 /* 页头端点 chip：可点即复制，是「地址到底该写什么」的第一现场。
    实心柔底而不是描边胶囊——扁平语言 v2 里小签不许空心。 */
 .mcp-endpoint-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 340px; padding: 6px 10px; border: 0; background: var(--qh-muted-bg); color: var(--qh-text-secondary); border-radius: var(--infra-radius-md); cursor: pointer; font: inherit; }
@@ -39,8 +50,11 @@
 .mcp-signal-sub { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-signal-arrow { align-self: center; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); }
 
-/* ===== 工作台骨架：左编号竖排 tab + 右 stage ===== */
-.mcp-workbench { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+/* ===== 工作台骨架：左编号竖排 tab + 右 stage =====
+   行用 `minmax(0, 1fr)` 且 align-items: stretch：stage 必须被**约束**在剩余高度里，
+   才能成为滚动容器。只写 overflow-y:auto 不够——grid 隐式行是 auto，会跟着内容长高，
+   于是 stage 永远"不需要"滚动（2026-11-18 实测 stageScrollH === stageClientH）。 */
+.mcp-workbench { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 176px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 16px; align-items: stretch; min-width: 0; }
 .mcp-rail { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 /* 导航项：透明底 + 2×16px 品牌短竖条（F6 通道二）。用 border-left 上色会随 lg 圆角
    弯成一段弧、并随内容高度拉成通栏色带；短竖条是独立几何件，高度不随条目内容变化。 */
@@ -52,8 +66,10 @@
 .mcp-rail-label { font-size: var(--infra-font-size-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-rail-badge { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); white-space: nowrap; }
 .mcp-rail-meta { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding: 0 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); line-height: 1.6; }
-.mcp-stage { min-width: 0; }
-.mcp-stage-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; min-width: 0; }
+/* stage 同时是滚动容器（宿主 606px 内高下内容 643–1005px，见文件头注释），
+   所以它必须是 flex 列 + min-height:0；表头吸附用不透明纸面底，否则内容会从标题下透出来。 */
+.mcp-stage { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; min-width: 0; }
+.mcp-stage-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; min-width: 0; position: sticky; top: 0; z-index: 1; background: var(--qh-panel-bg); padding-bottom: 10px; }
 .mcp-stage-title.ant-typography { margin: 0; font-size: var(--infra-font-size-strong); font-weight: 600; color: var(--qh-text); }
 .mcp-stage-desc { max-width: 82ch; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); line-height: 1.7; }
 .mcp-stage-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -243,7 +259,7 @@
 
 /* ===== 窄视口：1024 以下 Inspector 折进台账（不做抽屉），760 以下全单列 ===== */
 @media (max-width: 1024px) {
-  .mcp-workbench { grid-template-columns: minmax(0, 1fr); }
+  .mcp-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .mcp-rail { flex-direction: row; flex-wrap: wrap; gap: 4px; }
   .mcp-rail-item { flex: 1 1 132px; }
   .mcp-rail-meta { display: none; }
