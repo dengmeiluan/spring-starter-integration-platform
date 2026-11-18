@@ -69,6 +69,26 @@ const rows = files.map((name) => {
 
 const missing = rows.filter((row) => row.description.startsWith('**缺头注释**')).length;
 
+/**
+ * 「常见场景该跑哪个」里的每条命令都要能被验证，否则它就是一句会过期的建议。
+ *
+ * <p>做法：把表格文本里出现的 `npm run <name>` 逐个对照 `package.json` 的 scripts——
+ * 名字不存在就在该行末尾标 `⚠ 命令不存在`，并让生成器以非零码退出。
+ * 守卫（`tests/scriptsIndexContracts.test.ts`）再断言 README 里不许留下这个标记，
+ * 于是「删了个 npm script 却没改索引」会当场红。
+ */
+const pkg = JSON.parse(readFileSync(new URL('../package.json', DIR), 'utf8'));
+const missingScripts = new Set();
+const checkCommand = (line) => {
+  let checked = line;
+  for (const match of line.matchAll(/npm run ([a-z:-]+)/g)) {
+    if (!(match[1] in pkg.scripts)) {
+      missingScripts.add(match[1]);
+      checked = checked.replace(line, line + ' ⚠ 命令不存在');
+    }
+  }
+  return checked;
+};
 const doc = [
   '# scripts/ 索引（自动生成，勿手改）',
   '',
@@ -85,14 +105,18 @@ const doc = [
   '',
   '| 场景 | 命令 |',
   '|---|---|',
-  '| 提交前 | `npm test`（契约 + 元守卫 + 破坏自检） |',
-  '| 只改样式/布局 | `npm run verify:reachability`（四档 × 十路由 × 五项，自带预览与 Chrome） |',
-  '| 要确认可达性守卫自己还活着 | `npm run verify:reachability:bite`（约 6 分钟） |',
-  '| 部署到宿主后 | `npm run verify:host -- --base http://127.0.0.1:7788/quotehub` |',
-  '| 只想确认宿主供出的是最新产物 | `npm run verify:deployed -- --port 7788 --context /quotehub` |',
-  '| 想看真实渲染效果 | `npm run preview` 后开 `http://127.0.0.1:8899/index.html#/mcp` |',
+  checkCommand('| 提交前 | `npm test`（契约 + 元守卫 + 破坏自检） |'),
+  checkCommand('| 只改样式/布局 | `npm run verify:reachability`（四档 × 十路由 × 五项，自带预览与 Chrome） |'),
+  checkCommand('| 要确认可达性守卫自己还活着 | `npm run verify:reachability:bite`（约 6 分钟） |'),
+  checkCommand('| 部署到宿主后 | `npm run verify:host -- --base http://127.0.0.1:7788/quotehub` |'),
+  checkCommand('| 只想确认宿主供出的是最新产物 | `npm run verify:deployed -- --port 7788 --context /quotehub` |'),
+  checkCommand('| 想看真实渲染效果 | `npm run preview` 后开 `http://127.0.0.1:8899/index.html#/mcp` |'),
   '',
 ].join('\n');
 
 writeFileSync(OUT, doc, 'utf8');
 console.log(`OK scripts/README.md（${rows.length} 个脚本，${missing} 个缺头注释）`);
+if (missingScripts.size > 0) {
+  console.error('⚠ 场景表里引用了不存在的 npm script：' + [...missingScripts].join(', '));
+  process.exitCode = 1;
+}

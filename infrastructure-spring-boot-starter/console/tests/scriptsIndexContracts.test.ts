@@ -52,3 +52,15 @@ test('每个脚本的说明不是空话（缺头注释的必须如实标注）',
     .map(([, name]) => name);
   assert.deepEqual(bad, [], `这些脚本的说明太短、也没标缺头注释：${bad.join(', ')}`);
 });
+
+test('scripts/README.md 里的每条命令都必须真实存在（建议不能是空头支票）', () => {
+  const index = READ('README.md');
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  // 生成器会把不存在的命令标成「⚠ 命令不存在」；表里残留这个标记就说明有人删了 npm script
+  assert.ok(!index.includes('命令不存在'), '场景表里引用了不存在的 npm script——跑 node scripts/build-scripts-index.mjs 看是哪条');
+
+  const cited = [...index.matchAll(/npm run ([a-z:-]+)/g)].map((m) => m[1]);
+  assert.ok(cited.length >= 4, `只解析到 ${cited.length} 条 npm run 命令，解析可能失效`);
+  const missing = [...new Set(cited)].filter((name) => !(name in pkg.scripts));
+  assert.deepEqual(missing, [], `这些被点名的命令在 package.json 里不存在：${missing.join(', ')}`);
+});
