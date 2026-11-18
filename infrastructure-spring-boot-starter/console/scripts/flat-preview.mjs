@@ -85,12 +85,15 @@ function api(path, search) {
     const keyword = (params.get('keyword') || '').trim().toLowerCase();
     const window = params.get('window') || 'all';
     const status = params.get('status') || 'all';
+    const minMs = Math.max(0, Number(params.get('minMs') || 0));
+    const summaryFormat = (params.get('format') || 'detail') === 'summary';
     const span = { '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000 }[window] ?? -1;
     const now = Date.now();
     const rows = (MCP_CALLS_MOCK.calls || []).filter((call) => {
       if (span >= 0 && now - call.at > span) return false;
       if (status === 'ok' && !call.ok) return false;
       if (status === 'fail' && call.ok) return false;
+      if (minMs > 0 && Number(call.ms || 0) < minMs) return false;
       if (!keyword) return true;
       return [call.tool, call.method, call.ip, call.remoteIp, call.requestId, call.keyName]
         .some((value) => String(value || '').toLowerCase().includes(keyword));
@@ -112,6 +115,34 @@ function api(path, search) {
       call.http || '',
       call.origin || '',
     ].map((cell) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell)).join(','));
+    if (summaryFormat) {
+      // 汇总 CSV：单行表头 + group 列区分两段（与后端 renderSummary 同形，绝不塞前言）
+      const agg = (keyOf) => {
+        const map = new Map();
+        for (const call of rows) {
+          const name = keyOf(call);
+          const b = map.get(name) || { name, count: 0, failed: 0, totalMs: 0, maxMs: 0 };
+          b.count += 1;
+          if (!call.ok) b.failed += 1;
+          b.totalMs += Number(call.ms || 0);
+          b.maxMs = Math.max(b.maxMs, Number(call.ms || 0));
+          map.set(name, b);
+        }
+        return [...map.values()].map((b) => [
+          b.name, String(b.count), String(b.failed),
+          String(b.count ? Math.round(b.totalMs / b.count) : 0), String(b.maxMs),
+        ].join(','));
+      };
+      const body = [
+        ...agg((c) => c.keyName || c.keyId || 'unknown').map((row) => 'byKey,' + row),
+        ...agg((c) => c.tool || 'unknown').map((row) => 'byTool,' + row),
+      ];
+      return {
+        __csv: `${'\uFEFF'}group,name,count,failed,avgMs,maxMs\r\n${body.join('\r\n')}${body.length ? '\r\n' : ''}`,
+        __rows: body.length,
+        __scanned: (MCP_CALLS_MOCK.calls || []).length,
+      };
+    }
     return {
       __csv: `${'\uFEFF'}${header}\r\n${lines.join('\r\n')}${lines.length ? '\r\n' : ''}`,
       __rows: rows.length,
@@ -251,6 +282,13 @@ http.createServer(async (req, res) => {
         'content-disposition': 'attachment; filename="mcp-calls-preview.csv"',
         'x-mcp-export-rows': String(body.__rows ?? (MCP_CALLS_MOCK.calls || []).length),
         'x-mcp-export-scanned': String(body.__scanned ?? (MCP_CALLS_MOCK.calls || []).length),
+        // 与后端同口径：任一筛选参数非空即 filtered=true（漏了 minMs 会让「筛过」这条信息丢失）
+        'x-mcp-export-filtered': String(Boolean(
+          (search.get('keyword') || '').trim()
+          || (search.get('window') && search.get('window') !== 'all')
+          || (search.get('status') && search.get('status') !== 'all')
+          || Number(search.get('minMs') || 0) > 0,
+        )),
         'cache-control': 'no-store',
       });
       res.end(body.__csv);

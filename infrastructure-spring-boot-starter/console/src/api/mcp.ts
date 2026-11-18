@@ -311,7 +311,15 @@ export async function listMcpKeys(): Promise<McpKeysEnvelope> {
  * 并在响应头标注实际条数（本函数不需要读那个头，条数已在文本行数里）。
  */
 export async function exportMcpCallsCsv(
-  params: { keyId?: string; keyword?: string; window?: string; status?: string } = {},
+  params: {
+    keyId?: string;
+    keyword?: string;
+    window?: string;
+    status?: string;
+    minMs?: number;
+    /** detail（默认）= 明细；summary = 按 key + 按工具的聚合。 */
+    format?: 'detail' | 'summary';
+  } = {},
 ): Promise<string> {
   const data = await request.get<unknown, string>(`${BASE}/keys/calls/export`, {
     ...quiet,
@@ -319,13 +327,11 @@ export async function exportMcpCallsCsv(
     // 「面板显示 3 条、导出 47 条」——不会报错，只会让人开始不信任这两个数字。
     params: {
       ...(params.keyId ? { keyId: params.keyId } : {}),
-      // 服务端筛选：一页 500 行带 UA/IP 接近 800KB，不该为被筛掉的行付传输成本
       ...(params.keyword && params.keyword.trim() ? { keyword: params.keyword.trim() } : {}),
       ...(params.window && params.window !== 'all' ? { window: params.window } : {}),
       ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
-      ...(params.keyword && params.keyword.trim() ? { keyword: params.keyword.trim() } : {}),
-      ...(params.window && params.window !== 'all' ? { window: params.window } : {}),
-      ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
+      ...(params.minMs && params.minMs > 0 ? { minMs: params.minMs } : {}),
+      ...(params.format === 'summary' ? { format: 'summary' } : {}),
     },
     responseType: 'text',
     // 不做 JSON 解析：CSV 原文直接交给下载端，避免多一次「解析再序列化」

@@ -75,6 +75,33 @@ class McpCallCsvTest {
     }
 
     @Test
+    void summaryCsvIsSingleHeaderAndDistinguishesGroups() {
+        // 汇总不塞进明细开头：CSV 没有注释行，前言会被解析器当成数据，列全部错位且不报错。
+        // 这里两段用 group 列区分，表头仍是单行。
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        view.put("byKey", Arrays.asList(call("keyName", "ops-bot", "count", Integer.valueOf(3),
+                "failed", Integer.valueOf(1), "avgMs", Long.valueOf(120L), "maxMs", Long.valueOf(900L))));
+        view.put("byTool", Arrays.asList(call("tool", "infra_connections", "count", Integer.valueOf(2),
+                "failed", Integer.valueOf(0), "avgMs", Long.valueOf(40L), "maxMs", Long.valueOf(60L))));
+
+        String csv = McpCallCsv.renderSummary(view);
+        assertTrue(csv.startsWith("\uFEFF"));
+        String[] lines = csv.substring(1).split("\r\n");
+        assertEquals("group,name,count,failed,avgMs,maxMs", lines[0], "汇总表头必须单行、机器可读");
+        assertEquals(3, lines.length, "表头 + 两段各一行");
+        assertTrue(lines[1].startsWith("byKey,ops-bot,"), "按 key 段：group 列区分");
+        assertTrue(lines[2].startsWith("byTool,infra_connections,"), "按工具段：同样单行");
+        assertEquals(2, McpCallCsv.summaryRowCount(view));
+    }
+
+    @Test
+    void summaryCsvToleratesMissingGroups() {
+        assertEquals("\uFEFFgroup,name,count,failed,avgMs,maxMs\r\n".replace("\r\n", "\r\n"),
+                McpCallCsv.renderSummary(null).replace("\n", "\n"), "没有数据时只有表头");
+        assertEquals(0, McpCallCsv.summaryRowCount(null));
+    }
+
+    @Test
     void toleratesNonMapRowsWithoutBlowingUp() {
         // 存储实现若返回了非 Map（宿主自定义实现），导出不该 500——顶多少一行。
         Map<String, Object> view = new LinkedHashMap<String, Object>();

@@ -64,6 +64,60 @@ public final class McpCallCsv {
         return rows instanceof List ? ((List<?>) rows).size() : 0;
     }
 
+    /**
+     * 渲染**汇总** CSV（按 key 与按工具两段，各自带 group 列）。
+     *
+     * <p><b>为什么不把汇总塞进明细 CSV 的开头</b>：CSV 没有「注释行」这个概念，
+     * 前言会变成一行数据，让 Excel/pandas 的列全部错位——解析器不会报错，只会算错。
+     * 所以汇总单独一个文件，两段用 {@code group} 列区分（{@code byKey} / {@code byTool}），
+     * 表头与明细一样是单行、机器可读。
+     */
+    public static String renderSummary(Map<String, Object> view) {
+        StringBuilder out = new StringBuilder();
+        out.append('\uFEFF');
+        out.append("group,name,count,failed,avgMs,maxMs\r\n");
+        appendGroup(out, "byKey", view == null ? null : view.get("byKey"), "keyName", "keyId");
+        appendGroup(out, "byTool", view == null ? null : view.get("byTool"), "tool", "tool");
+        return out.toString();
+    }
+
+    /** 汇总 CSV 的数据行数（不含表头）：响应头用。 */
+    public static int summaryRowCount(Map<String, Object> view) {
+        int total = 0;
+        Object byKey = view == null ? null : view.get("byKey");
+        Object byTool = view == null ? null : view.get("byTool");
+        if (byKey instanceof List) {
+            total += ((List<?>) byKey).size();
+        }
+        if (byTool instanceof List) {
+            total += ((List<?>) byTool).size();
+        }
+        return total;
+    }
+
+    private static void appendGroup(StringBuilder out, String group, Object rows, String nameField, String fallbackField) {
+        if (!(rows instanceof List)) {
+            return;
+        }
+        for (Object row : (List<?>) rows) {
+            if (!(row instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> entry = (Map<?, ?>) row;
+            Object name = entry.get(nameField);
+            if (name == null) {
+                name = entry.get(fallbackField);
+            }
+            out.append(group).append(',')
+                    .append(escape(name == null ? "" : String.valueOf(name))).append(',')
+                    .append(escape(String.valueOf(entry.get("count")))).append(',')
+                    .append(escape(String.valueOf(entry.get("failed")))).append(',')
+                    .append(escape(String.valueOf(entry.get("avgMs")))).append(',')
+                    .append(escape(String.valueOf(entry.get("maxMs"))))
+                    .append("\r\n");
+        }
+    }
+
     private static String value(Object raw, String column) {
         if (raw == null) {
             return "";

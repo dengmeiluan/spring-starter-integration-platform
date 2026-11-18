@@ -121,27 +121,35 @@ public class McpKeyAdminController {
             @RequestParam(value = "limit", required = false) final Integer limit,
             @RequestParam(value = "keyword", required = false) final String keyword,
             @RequestParam(value = "window", required = false) final String window,
-            @RequestParam(value = "status", required = false) final String status) {
+            @RequestParam(value = "status", required = false) final String status,
+            @RequestParam(value = "minMs", required = false) final Integer minMs,
+            @RequestParam(value = "format", required = false) final String format) {
         Map<String, Object> view = service.calls(caller(), keyId, limit, Integer.valueOf(0));
         Object rawRows = view.get("calls");
         java.util.List<java.util.Map<String, Object>> rows = McpCallFilter.apply(
                 rawRows instanceof java.util.List ? (java.util.List<?>) rawRows : java.util.Collections.emptyList(),
-                keyword, window, status, System.currentTimeMillis());
+                keyword, window, status, minMs, System.currentTimeMillis());
         int scanned = rawRows instanceof java.util.List ? ((java.util.List<?>) rawRows).size() : 0;
         Map<String, Object> filtered = new java.util.LinkedHashMap<String, Object>(view);
         filtered.put("calls", rows);
         filtered.put("count", Integer.valueOf(rows.size()));
-        byte[] body = McpCallCsv.render(filtered).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        String fileName = "mcp-calls-" + java.time.format.DateTimeFormatter
+        // format=summary 导「汇总」（按 key + 按工具的聚合），默认导明细。两个都是单行表头的
+        // 纯 CSV——汇总若塞进明细开头，那一行会变成数据，让解析器静默算错。
+        boolean summary = "summary".equalsIgnoreCase(format);
+        byte[] body = (summary ? McpCallCsv.renderSummary(filtered) : McpCallCsv.render(filtered))
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String fileName = (summary ? "mcp-summary-" : "mcp-calls-") + java.time.format.DateTimeFormatter
                 .ofPattern("yyyyMMdd-HHmmss")
                 .withZone(java.time.ZoneOffset.UTC)
                 .format(java.time.Instant.now()) + ".csv";
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header("Content-Disposition", "attachment; filename=\"" + fileName + "\"")
-                .header("X-MCP-Export-Rows", String.valueOf(McpCallCsv.rowCount(filtered)))
+                .header("X-MCP-Export-Rows", String.valueOf(summary
+                        ? McpCallCsv.summaryRowCount(filtered)
+                        : McpCallCsv.rowCount(filtered)))
                 .header("X-MCP-Export-Scanned", String.valueOf(scanned))
-                .header("X-MCP-Export-Filtered", String.valueOf(!McpCallFilter.isNoop(keyword, window, status)))
+                .header("X-MCP-Export-Filtered", String.valueOf(!McpCallFilter.isNoop(keyword, window, status, minMs)))
                 .header("X-MCP-Export-Truncated", String.valueOf(Boolean.TRUE.equals(view.get("truncated"))))
                 .contentType(org.springframework.http.MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .body(body);

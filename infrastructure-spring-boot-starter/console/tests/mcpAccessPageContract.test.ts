@@ -539,6 +539,14 @@ test('按工具汇总：阈值筛出慢调用后回答「哪个工具慢」，�
   assert.match(page, /setCallKeyword\(row\.tool \?\? ''\)/, '工具名不可下钻');
 });
 
+test('导出分「明细 / 汇总」两档，汇总是独立文件而不是塞前言', () => {
+  // CSV 没有注释行：把汇总塞进明细开头，那一行会被解析器当成数据，列全部错位且不报错。
+  assert.match(page, /导出汇总 CSV（按 key \+ 按工具）/, '导出菜单没有汇总档');
+  assert.match(api, /format\?: 'detail' \| 'summary'/, 'api 没有 format 参数');
+  // 阈值必须跟着导出走，否则「导出的」和「看到的」不是同一批
+  assert.match(api, /params\.minMs && params\.minMs > 0 \? \{ minMs: params\.minMs \}/, '导出没有透传 minMs');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

@@ -129,7 +129,7 @@ class McpKeyAdminControllerTest {
     @Test
     void exportEndpointIsGuardedByOverviewAndCarriesItsOwnPermission() throws Exception {
         java.lang.reflect.Method export = McpKeyAdminController.class
-                .getMethod("exportCalls", String.class, Integer.class, String.class, String.class, String.class);
+                .getMethod("exportCalls", String.class, Integer.class, String.class, String.class, String.class, Integer.class, String.class);
         assertTrue(export.getAnnotation(PreAuthorize.class).value().contains(McpKeyPermissions.OVERVIEW),
                 "导出复用 overview 权限，不另发明一个可能没人能授予的导出权限");
     }

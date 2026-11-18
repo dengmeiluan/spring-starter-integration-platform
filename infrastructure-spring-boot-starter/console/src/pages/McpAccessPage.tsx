@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Checkbox,
+  Dropdown,
   Input,
   InputNumber,
   Modal,
@@ -635,7 +636,7 @@ export default function McpAccessPage() {
    * <p>走后端渲染而不是前端拼：面板只加载窗口内留档，前端拼只能导出「已加载的部分」。
    * 文件名带 UTC 时间戳，便于归档时区分批次。
    */
-  const exportCalls = useCallback(async () => {
+  const exportCalls = useCallback(async (format: 'detail' | 'summary' = 'detail') => {
     setExportingCalls(true);
     try {
       // 把面板当前筛选一并传过去：导出的就是「你眼前这一屏」的规则，
@@ -646,16 +647,22 @@ export default function McpAccessPage() {
         ...(callWindow !== 'all' ? { window: callWindow } : {}),
         ...(callStatus !== 'all' ? { status: callStatus } : {}),
         ...(callMinMs > 0 ? { minMs: callMinMs } : {}),
+        ...(format === 'summary' ? { format } : {}),
       });
       if (!csv) {
         messageApi.warning('没有可导出的留档');
         return;
       }
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
-      downloadText(`mcp-calls-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+      const prefix = format === 'summary' ? 'mcp-summary' : 'mcp-calls';
+      downloadText(`${prefix}-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
       // 条数从 CSV 里数（表头之外的非空行），不猜后端夹取结果：
       // 说「已导出 N 条」就必须真的是 N 条。
       const rows = csv.split('\r\n').filter((line, index) => index > 0 && line.trim() !== '').length;
+      if (format === 'summary') {
+        messageApi.success(`已导出汇总 ${rows} 行（按 key + 按工具）`);
+        return;
+      }
       messageApi.success(
         callFilterActive
           ? `已导出当前筛选结果 ${rows} 条（与面板同口径）`
@@ -2806,14 +2813,22 @@ export default function McpAccessPage() {
           </span>
           {/* 导出走后端渲染：面板只加载窗口内留档，前端拼 CSV 只能导出「已加载的部分」，
               而导出的典型用途恰恰是「把一段时间的账交给别人」。 */}
-          <Button
-            size="small"
-            icon={<DownloadOutlined />}
-            loading={exportingCalls}
-            onClick={() => void exportCalls()}
+          {/* 两种导出：明细（一行一条调用）与汇总（按 key + 按工具）。
+              汇总绝不塞进明细文件开头——CSV 没有注释行，前言会被当成数据让列全部错位。 */}
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: [
+                { key: 'detail', label: '导出明细 CSV' },
+                { key: 'summary', label: '导出汇总 CSV（按 key + 按工具）' },
+              ],
+              onClick: ({ key }) => void exportCalls(key === 'summary' ? 'summary' : 'detail'),
+            }}
           >
-            导出 CSV
-          </Button>
+            <Button size="small" icon={<DownloadOutlined />} loading={exportingCalls}>
+              导出 CSV
+            </Button>
+          </Dropdown>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadCalls(selectedKeyId ?? undefined)}>刷新</Button>
         </div>
 
