@@ -61,6 +61,8 @@ const DEFAULT_MARKERS = [
   ['mcp-verdict', '体检结论面板'],
   ['mcp-doctor', '体检读数'],
   ['schemaVersion', '体检 JSON 契约版本'],
+  ['aria-pressed', '可点读数的按下态（「即将耗尽」下钻）'],
+  ['mcp-meter-value', '配额读数（含「剩 N 次」）'],
 ];
 
 /** 中文探针：解码方式错了这一条必红。 */
