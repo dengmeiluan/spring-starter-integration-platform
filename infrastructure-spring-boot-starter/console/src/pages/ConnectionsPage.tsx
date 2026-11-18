@@ -756,6 +756,7 @@ export default function ConnectionsPage() {
     //   → 再渲染…… 形成无限循环，抛 React #185（Maximum update depth exceeded），整页白屏。
     // 修法：依赖改为稳定的依赖项（canReveal/canCopy/remainingSeconds 本身已 memo），
     // messageApi 通过 ref 读取最新值，不参与依赖比较。
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上：messageApi 每次渲染都是新对象，进依赖会 React #185 白屏（2026-11-14 实测），故按 ref 读取
     [
       canReveal,
       canCopy,
