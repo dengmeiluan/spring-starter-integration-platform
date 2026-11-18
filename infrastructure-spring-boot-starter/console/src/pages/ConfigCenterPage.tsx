@@ -883,7 +883,7 @@ onClick={() => {
                   <span className="config-center-row-group" title={entry.group}>{entry.group}</span>
                   <Space size={6}>
                     {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
-                    <Tag>{entry.format}</Tag>
+                    <SemanticTag tone="neutral">{entry.format}</SemanticTag>
                     <Typography.Text type="secondary" className="config-center-row-size">
                       {entry.sizeBytes === null ? '—' : `${entry.sizeBytes} 字符`}
                     </Typography.Text>

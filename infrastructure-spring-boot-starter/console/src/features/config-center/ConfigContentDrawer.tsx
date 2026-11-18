@@ -185,8 +185,8 @@ export default function ConfigContentDrawer({
               不增高、不加边框，仍是同一行 chips；大小用等宽数字便于与列表里的量级对齐。
             */}
             <Space size={8} wrap>
-              <Tag>命名空间 · {content.namespaceId}</Tag>
-              <Tag title={content.group}>分组 · {content.group}</Tag>
+              <SemanticTag tone="neutral">命名空间 · {content.namespaceId}</SemanticTag>
+              <SemanticTag tone="neutral" title={content.group}>分组 · {content.group}</SemanticTag>
               <SemanticTag tone="neutral">格式 · {content.format}</SemanticTag>
               {content.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
               <Typography.Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{content.sizeBytes} 字符</Typography.Text>

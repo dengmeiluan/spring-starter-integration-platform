@@ -1,5 +1,6 @@
 import React from 'react';
 import { Alert, Drawer, Select, Skeleton, Space, Tag, Typography } from 'antd';
+import SemanticTag from '../../components/SemanticTag';
 import type { ConfigDiff } from '../../api/configCenter';
 
 /**
@@ -60,9 +61,9 @@ export default function ConfigDiffDrawer({
       title={diff ? `${diff.leftDataId} ↔ ${diff.rightDataId ?? '未配对'}` : '配置对比'}
       extra={diff && diff.paired ? (
         <Space size={8}>
-          <Tag>{diff.pairingRule === 'MANUAL' ? '手动配对'
+          <SemanticTag tone="neutral">{diff.pairingRule === 'MANUAL' ? '手动配对'
             : diff.pairingRule === 'ENVIRONMENT_NORMALIZED' ? '按环境名归一化配对'
-            : '同名配对'}</Tag>
+            : '同名配对'}</SemanticTag>
           <Typography.Text type="secondary">{summary}</Typography.Text>
         </Space>
       ) : null}
@@ -128,7 +129,7 @@ export default function ConfigDiffDrawer({
           description={(
             <Space direction="vertical" size={6} style={{ width: '100%' }}>
               <Typography.Text>
-                已在 <Tag>{diff.rightNamespaceId}</Tag> 里按「同名」与「去掉环境前缀/后缀后同名」
+                已在 <SemanticTag tone="neutral">{diff.rightNamespaceId}</SemanticTag> 里按「同名」与「去掉环境前缀/后缀后同名」
                 查找，都没有配上。<Typography.Text strong>这不代表两边没有差异——是还没比过。</Typography.Text>
               </Typography.Text>
               <Space size={8}>
