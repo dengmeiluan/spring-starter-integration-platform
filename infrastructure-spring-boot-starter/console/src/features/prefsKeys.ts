@@ -14,6 +14,7 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra-console-theme', usedBy: 'ConsoleApp', purpose: '主题（dark/light）' },
   { key: 'infra.locator.tablePrefs.v1', usedBy: 'ResourceLocatorPage', purpose: '列显隐/密度/列宽/列序/冻结' },
   { key: 'infra.locator.pageSize.v1', usedBy: 'resourceLocatorView', purpose: '资源页页长记忆' },
+  { key: 'infra.locator.overviewCollapsed.v1', usedBy: 'ResourceLocatorPage', purpose: '读数带（四格+更新时间）收起状态' },
   { key: 'infra.locator.drawerWidth.v1', usedBy: 'ResourceLocatorPage(useResizableDrawer)', purpose: '详情抽屉宽度记忆' },
   { key: 'infra.locator.defColWidths.v1', usedBy: 'ResourceLocatorPage(useColumnWidths)', purpose: '定义/索引子表列宽记忆' },
   { key: 'infra.connections.drawerWidth.v1', usedBy: 'ConnectionsPage(useResizableDrawer)', purpose: '详情抽屉宽度记忆' },

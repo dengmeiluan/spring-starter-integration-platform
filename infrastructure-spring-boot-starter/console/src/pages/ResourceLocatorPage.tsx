@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
 
 import type { TableProps } from 'antd';
+import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
@@ -148,6 +149,10 @@ export default function ResourceLocatorPage() {
     return parsed;
   });
   const [matchMode, setMatchMode] = useState<InfrastructureMatchMode>(() => query.matchMode || 'CONTAINS');
+  // 2026-11-18：读数带（四格 + 更新时间）占据约 150px 且此前**无法收起**——连接中心/配置中心
+  // 都有「收起概览」，资源中心漏了。这里补上并单独记偏好键（各页互不影响）。
+  const { collapsed: readoutCollapsed, toggle: toggleReadout } =
+    useChromeCollapse('infra.locator.overviewCollapsed.v1');
   // Task 14：搜索框组件化（共享 SearchBox）——关键词草稿/300ms 防抖/建议防抖与取消/斜杠聚焦/
   // Escape 守卫全部内建；页面只保留两个接线：onDebouncedChange=applyKeyword（关键词变化
   // 必重置页码）与 fetchSuggestions（资源侧 /suggest 端点已上线，接真建议非降级空）。
@@ -2839,7 +2844,14 @@ export default function ResourceLocatorPage() {
           左 = 四格读数（逻辑资源 / 物理成员 / 来源 / 结构漂移），右 = 目录更新时间。
           失败/未就绪时读数是「—」不是 0：0 是一个结论（这里没有资源），「—」才是实情
           （没拿到/还没扫）。假零比空白更危险——它看起来像数据。 */}
-      <section className="infra-readout-band" aria-label="目录读数">
+      <div className="infra-readout-collapse">
+        <Button type="text" size="small" onClick={toggleReadout} aria-expanded={!readoutCollapsed}
+          aria-label={readoutCollapsed ? '展开读数带' : '收起读数带'}>
+          {readoutCollapsed ? '展开读数带 ›' : '收起读数带 ‹'}
+        </Button>
+      </div>
+      {readoutCollapsed ? null : (
+        <section className="infra-readout-band" aria-label="目录读数">
         <div className="infra-readout-cell">
           <span className="infra-readout-value">{readoutValue(total)}</span>
           <span className="infra-readout-label">逻辑资源</span>
@@ -2858,6 +2870,7 @@ export default function ResourceLocatorPage() {
         </div>
         <span className="infra-readout-note">{catalogUpdatedAtShort}</span>
       </section>
+      )}
 
       <div className="toolbar infra-resource-toolbar">
         <div className="infra-toolbar-row">
