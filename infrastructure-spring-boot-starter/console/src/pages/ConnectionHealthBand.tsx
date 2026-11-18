@@ -87,15 +87,30 @@ export default function ConnectionHealthBand(props: ConnectionHealthBandProps) {
           </span>
         </Tooltip>
       ) : null}
-      <button
-        type="button"
-        className="infra-connection-health-pending"
-        aria-expanded={props.pendingExpanded}
-        disabled={!props.loaded}
-        onClick={props.onTogglePending}
+      {/*
+        2026-11-19：这个控件看起来像"筛选器"（`100 待验证 ▾`），实际是**验证面板的开关**——
+        点开后才出现「验证当前筛选 / 验证当前页」。走查时我自己先按筛选器理解了一次，
+        所以补 Tooltip + aria-label 把用途说清，别让人靠试。
+      */}
+      <Tooltip
+        title={props.loaded
+          ? `点击展开验证面板：可「验证当前筛选」或「验证当前页」（当前 ${props.pendingCount} 条待验证）`
+          : '连接列表加载中'}
+        trigger={['hover', 'focus']}
       >
-        {props.loaded ? props.pendingCount : '-'} 待验证 {props.pendingExpanded ? '▴' : '▾'}
-      </button>
+        <button
+          type="button"
+          className="infra-connection-health-pending"
+          aria-expanded={props.pendingExpanded}
+          aria-label={props.loaded
+            ? `展开验证面板，${props.pendingCount} 条待验证`
+            : '待验证数量加载中'}
+          disabled={!props.loaded}
+          onClick={props.onTogglePending}
+        >
+          {props.loaded ? props.pendingCount : '-'} 待验证 {props.pendingExpanded ? '▴' : '▾'}
+        </button>
+      </Tooltip>
       <span style={{ flex: 1 }} />
       {/* 禁用归因恰恰只在 disabled 时需要，而 disabled 按钮不派发鼠标事件、原生 title 不显示——必须 Tooltip+span 包裹才能触达（同上方验证计数位范式）。
           2.0.51：refreshHidden=无 refresh 权限（服务端仅超主授）——入口整钮隐藏，非置灰。
