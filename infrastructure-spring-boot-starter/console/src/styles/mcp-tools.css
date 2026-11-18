@@ -41,7 +41,10 @@
 /* ===== 信号链：全页唯一的「图」 =====
    五段按钮节点 + 箭头。它不是装饰：`签发的范围 = 端点实际执行的范围` 只有摆成一条链
    才有说服力，所以整页不再画第二张图（流程图/架构图会把这条链路的信号淹掉）。 */
-.mcp-signal-chain { display: flex; align-items: stretch; gap: 8px; margin: 0 0 18px; min-width: 0; flex-wrap: wrap; }
+/* `flex: 0 0 auto` 是防压缩：页面是固定高度的 flex 列，默认 flex-shrink:1 会把信号链
+   压成一条 11px 的缝（2026-11-18 在 390×844 实测到文字被裁）。凡是「内容高度固定、
+   语义不可压缩」的前置区块都应显式写 0 0 auto。 */
+.mcp-signal-chain { flex: 0 0 auto; display: flex; align-items: stretch; gap: 8px; margin: 0 0 18px; min-width: 0; flex-wrap: wrap; }
 .mcp-signal { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 0; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text); font: inherit; }
 /* 选中/悬停只走一种语言：柔底 + 品牌色（F6 通道一） */
 .mcp-signal:hover, .mcp-signal.is-active { background: var(--qh-primary-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
