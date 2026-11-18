@@ -21,8 +21,13 @@
  * </pre>
  * 退出码：0 全中；1 有缺失或请求失败。
  */
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import { readdirSync, statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+/** 仓根：git 判据要用（脚本在 console/scripts/ 下，路径是仓根相对的）。 */
+const repoRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
 
 const args = process.argv.slice(2);
 /**
@@ -157,39 +162,48 @@ if (chunkName) {
   }
 }
 /**
- * **源码不能比产物新**（2026-11-19 补）。
+ * **产物不能落后于源码**（2026-11-19 补，两版之后才写对）。
  *
- * <p>上一个检查只能发现「宿主和本地构建不是同一份」；如果**本地构建本身就落后于源码**
- * （改了 src 但没跑 build），两边会一致地旧——版本比对照样通过，而改动根本没进产物。
- * 这里比对文件时间：`console/src` 里最新的 mtime 若晚于本地 chunk 的 mtime，说明构建早于源码。
+ * <p>版本比对（上面那段）只能发现「宿主和本地构建不是同一份」；如果**本地构建本身就落后**，
+ * 两边会一致地旧、比对照样通过，而改动根本没进产物。
  *
- * <p>不用 git 状态判断，是因为它看不出发工作区/未提交的改动；时间戳直接反映「谁更新」。
+ * <p>第一版用 mtime 判断，结果出现假阳性：`connections.css` 内容没变、只是被 touch 过，
+ * 就被判成「源码比产物新」。所以改成两条**基于 git** 的判据（touch 免疫）：
+ * <ol>
+ *   <li>工作区里 `console/src` 有未提交改动 → 那些改动一定不在任何构建里，直接红；</li>
+ *   <li>`console/src` 最后一次提交的时间晚于 chunk 的 mtime → 构建早于那次提交，红。</li>
+ * </ol>
  */
 if (chunkName && localChunks.includes(chunkName)) {
-  const chunkMtime = statSync(new URL('../../src/main/resources/static/infrastructure-console/assets/' + chunkName, import.meta.url)).mtimeMs;
-  // 注意层级：本脚本在 console/scripts/ 下，console/src 是 ../src/；../../src/ 会跑到 starter 根。
-  const srcRoot = new URL('../src/', import.meta.url);
-  let newest = 0;
-  let newestFile = null;
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const child = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
-      if (entry.isDirectory()) { walk(child); continue; }
-      if (!/\.(tsx?|css)$/.test(entry.name)) continue;
-      const mtime = statSync(child).mtimeMs;
-      if (mtime > newest) { newest = mtime; newestFile = entry.name; }
-    }
+  const srcPath = 'infrastructure-spring-boot-starter/console/src';
+  const git = (args) => {
+    try { return execFileSync('git', args, { encoding: 'utf8', cwd: repoRoot }).trim(); } catch { return ''; }
   };
-  try {
-    // src/styles 与 src/pages 等都在 console/src 下；这里从 console/src 起走
-    walk(srcRoot);
-  } catch {
-    // 走不动就跳过（不判）
-  }
-  if (newest > chunkMtime + 1000) {
+  const dirty = git(['status', '--porcelain', '--', srcPath]).split('\n').filter(Boolean);
+  const chunkMtime = statSync(new URL('../../src/main/resources/static/infrastructure-console/assets/' + chunkName, import.meta.url)).mtimeMs;
+  // 「脏」本身不等于「没进构建」——改完又 build 过时它是进了的。
+  // 只有「脏 **且** 比产物新」才能断定没进构建，这样既不会漏，也不会冤枉。
+  const staleDirty = dirty
+    .map((line) => line.trim().split(/\s+/).pop())
+    .filter((file) => file && /\.(tsx?|css)$/.test(file))
+    .filter((file) => {
+      // 用 path.join 而不是 new URL(file, repoRoot)：repoRoot 是 Windows 路径，
+      // 当 URL base 会直接抛错、被 catch 成 false —— 那样这条判据永远不触发（静默假绿）。
+      // stat 失败（例如文件被删）按「比构建新」处理：它同样不在产物里。
+      try { return statSync(join(repoRoot, file)).mtimeMs > chunkMtime + 1000; } catch { return true; }
+    });
+  if (staleDirty.length > 0) {
     failures.push(
-      '源码比产物新：' + newestFile + ' 的修改时间晚于 ' + chunkName
-      + ' —— 改了源码却没重建，产物里没有这些改动（先 npm run build）',
+      '这些源码有未提交改动、且比本地构建新：' + staleDirty.slice(0, 3).join(', ')
+      + (staleDirty.length > 3 ? ' 等 ' + staleDirty.length + ' 个' : '')
+      + ' —— 产物里没有它们；先 npm run build 再验',
+    );
+  }
+  const lastCommitEpoch = Number(git(['log', '-1', '--format=%ct', '--', srcPath]) || 0) * 1000;
+  if (lastCommitEpoch > chunkMtime) {
+    failures.push(
+      'console/src 的最后一次提交（' + new Date(lastCommitEpoch).toISOString() + '）晚于本地构建（'
+      + new Date(chunkMtime).toISOString() + '）—— 构建早于源码，产物里没有那些改动（先 npm run build）',
     );
   }
 }

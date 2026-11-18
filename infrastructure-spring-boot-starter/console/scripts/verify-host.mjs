@@ -37,7 +37,9 @@ const run = (label, script, scriptArgs) => new Promise((resolve) => {
 
 const deployed = await run('产物指纹', 'scripts/verify-deployed-console.mjs', ['--port', PORT, '--context', CONTEXT]);
 if (deployed !== 0) {
-  console.error('\n[FAIL] 产物指纹不通过——宿主供出的不是这一版，后面的会话闸门没有意义');
+  // 措辞要准确：产物校验有三种失败（宿主不是这一版 / 源码比构建新 / 标记缺失），
+  // 一律说成「不是这一版」会误导排查方向。
+  console.error('\n[FAIL] 产物校验不通过（原因见上）——此时代码还没跑起来，会话闸门的结论没有意义');
   process.exit(1);
 }
 
