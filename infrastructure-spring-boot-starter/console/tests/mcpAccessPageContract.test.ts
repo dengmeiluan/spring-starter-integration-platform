@@ -746,6 +746,16 @@ test('配额读数要回答「还剩多少」与「80% 是谁的线」', () => {
   assert.match(page, /占比达到 80% 即计入上方「即将耗尽」读数；配额在 UTC 零点重置/, '没有把 80% 阈值与重置时机写出来');
 });
 
+test('「已复制」要说清复制的是哪个客户端的', () => {
+  // 只记 boolean 的话，用户切到别的客户端后「已复制」这行不再指向任何具体对象——
+  // 步骤说的是事实，但读者对不上号。
+  assert.match(page, /const \[copiedClientName, setCopiedClientName\] = useState<string \| null>\(null\)/, '没有记住复制的是哪个客户端');
+  assert.match(page, /setCopiedClientName\(client\.name\)/, '复制成功时没有记录客户端名');
+  assert.match(page, /已复制 \$\{copiedClientName \?\? '配置'\}/, '步骤提示没有带出客户端名');
+  // 01 的信号链用同一份信息，不许只在一处改
+  assert.doesNotMatch(page, /hint: copiedClientConfig \? '已复制，粘到客户端后重启它'/, '信号链仍是旧文案');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

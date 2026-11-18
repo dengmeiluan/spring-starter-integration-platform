@@ -480,6 +480,11 @@ export default function McpAccessPage() {
   const [selectedClient, setSelectedClient] = useState<string>('cursor');
   const [clientSurface, setClientSurface] = useState<'compact' | 'full'>('compact');
   const [copiedClientConfig, setCopiedClientConfig] = useState(false);
+  /**
+   * 复制过的是哪个客户端的配置。只记 boolean 的话，用户切到别的客户端后
+   * 「已复制」这行就不再指向任何具体对象——步骤说的是事实，但读者对不上号。
+   */
+  const [copiedClientName, setCopiedClientName] = useState<string | null>(null);
   const [onboardingSecret, setOnboardingSecret] = useState<string>('');
 
   // ── 密钥：筛选 + 表单 + Inspector ────────────────────────────────────────
@@ -954,7 +959,7 @@ export default function McpAccessPage() {
       no: '03',
       label: '客户端配置已复制',
       done: copiedClientConfig,
-      hint: copiedClientConfig ? '已复制，粘到客户端后重启它' : '去 03 选一个客户端复制配置',
+      hint: copiedClientConfig ? `已复制 ${copiedClientName ?? '配置'}，粘到它里面后重启` : '去 03 选一个客户端复制配置',
       action: '客户端接入',
       tab: 'clients' as WorkbenchKey,
     },
@@ -970,7 +975,7 @@ export default function McpAccessPage() {
       action: '调用审计',
       tab: 'audit' as WorkbenchKey,
     },
-  ]), [overview, keys.length, copiedClientConfig, calls.length, callsLoaded, canIssue]);
+  ]), [overview, keys.length, copiedClientConfig, copiedClientName, calls.length, callsLoaded, canIssue]);
 
   const readyCount = healthSteps.filter((step) => step.done).length;
 
@@ -1923,7 +1928,13 @@ export default function McpAccessPage() {
           // 步骤名必须兑现它声称的事：「复制并验证」的完成态只是 copiedClientConfig，
           // 那是**复制**不是验证——§11「界面不给出它无法兑现的承诺」。
           // 拆成两步：复制归复制，验证要有留档才算数。
-          { no: '3', label: '复制配置', hint: copiedClientConfig ? '已复制，粘到客户端后重启它' : '还没复制', done: copiedClientConfig },
+          {
+            no: '3',
+            label: '复制配置',
+            // 只说「已复制」的话，用户切到别的客户端后就对不上号了——把名字带出来
+            hint: copiedClientConfig ? `已复制 ${copiedClientName ?? '配置'}，粘到它里面后重启` : '还没复制',
+            done: copiedClientConfig,
+          },
           {
             no: '4',
             label: '验证一次调用',
@@ -1993,6 +2004,7 @@ export default function McpAccessPage() {
                 const ok = await copyText(clientConfig, `${client.name} 配置`);
                 if (ok) {
                   setCopiedClientConfig(true);
+                  setCopiedClientName(client.name);
                 }
               }}
             >
