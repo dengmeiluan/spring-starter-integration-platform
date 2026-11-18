@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Button, Drawer, Skeleton, Space, Tag, Typography, message } from 'antd';
+import { Alert, Button, Drawer, Input, Skeleton, Space, Tag, Typography, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { ConfigContent } from '../../api/configCenter';
 import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
@@ -44,6 +44,8 @@ export default function ConfigContentDrawer({
   onCompare?: () => void;
 }) {
   const [copying, setCopying] = useState(false);
+  // 2026-11-18：配置原文内检索（key / 值都能搜），只显示命中行并高亮。
+  const [needle, setNeedle] = useState('');
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
   // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
@@ -57,6 +59,15 @@ export default function ConfigContentDrawer({
       // 左缘拖拽手柄：与连接中心/资源中心同款（.infra-drawer-resize-handle 由 detail-drawer.css 提供）
       extra={(
         <Space size={8}>
+          <Input
+            allowClear
+            size="small"
+            style={{ width: 200 }}
+            value={needle}
+            onChange={(event) => setNeedle(event.target.value)}
+            placeholder="在配置里搜 key / 值"
+            aria-label="在配置原文里检索"
+          />
           <Button size="small" onClick={onToggleWrap}>
             {wrapLines ? '关闭软换行' : '开启软换行'}
           </Button>
@@ -159,7 +170,7 @@ export default function ConfigContentDrawer({
             512K 的配置渲染成上万个 DOM，滚动直接卡死；回退时给一行说明，不假装结构化。
           */}
           <pre className={`config-center-content${wrapLines ? ' is-wrapped' : ''}`}>
-            {structured(content.content, wrapLines)}
+            {structured(content.content, wrapLines, needle)}
           </pre>
         </>
       ) : null}
@@ -174,7 +185,7 @@ const STRUCTURED_LINE_LIMIT = 4000;
  * 把配置原文按行结构化：注释行作分组标签、`key=value` 分三段着色。
  * 文本内容一个字都不改（复制全文仍用原始字符串），只是换了呈现。
  */
-function structured(raw: string, wrapLines: boolean) {
+function structured(raw: string, wrapLines: boolean, needle: string) {
   if (!raw) {
     return raw;
   }
@@ -182,12 +193,18 @@ function structured(raw: string, wrapLines: boolean) {
   if (lines.length > STRUCTURED_LINE_LIMIT) {
     return raw;
   }
-  return lines.map((line, index) => {
+  // 2026-11-18：按 key/值检索。大配置（数千行）里找一个 key 此前只能肉眼翻，
+  // 现在只渲染命中行并把命中的词标出来。不新增任何 CSS：用原生 <mark>。
+  const lowerNeedle = needle.trim().toLowerCase();
+  const visible = lowerNeedle
+    ? lines.filter((line) => line.toLowerCase().includes(lowerNeedle))
+    : lines;
+  return visible.map((line, index) => {
     const key = `cc-${index}`;
     const trimmed = line.trimStart();
     if (trimmed.startsWith('#') || trimmed.startsWith('!')) {
       return (
-        <span key={key} className="cc-line is-comment">{line}</span>
+        <span key={key} className="cc-line is-comment">{highlightText(line, lowerNeedle, key)}</span>
       );
     }
     const eq = line.indexOf('=');
@@ -197,12 +214,42 @@ function structured(raw: string, wrapLines: boolean) {
       const value = line.slice(eq + 1);
       return (
         <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}`}>
-          <span className="cc-key">{rawKey}</span>
+          <span className="cc-key">{highlightText(rawKey, lowerNeedle, `${key}-k`)}</span>
           <span className="cc-eq">=</span>
-          <span className="cc-val">{value}</span>
+          <span className="cc-val">{highlightText(value, lowerNeedle, `${key}-v`)}</span>
         </span>
       );
     }
-    return <span key={key} className="cc-line">{line}</span>;
+    return <span key={key} className="cc-line">{highlightText(line, lowerNeedle, key)}</span>;
   });
+}
+
+/** 把命中片段包进 <mark>；needle 为空时原样返回（不产生额外节点）。 */
+function highlightText(text: string, needle: string, keyPrefix: string) {
+  if (!needle) {
+    return text;
+  }
+  const lower = text.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let from = 0;
+  let hit = lower.indexOf(needle);
+  let seq = 0;
+  while (hit >= 0) {
+    if (hit > from) {
+      parts.push(text.slice(from, hit));
+    }
+    parts.push(
+      <mark key={`${keyPrefix}-hit-${seq}`}>{text.slice(hit, hit + needle.length)}</mark>,
+    );
+    from = hit + needle.length;
+    seq += 1;
+    hit = lower.indexOf(needle, from);
+  }
+  if (!parts.length) {
+    return text;
+  }
+  if (from < text.length) {
+    parts.push(text.slice(from));
+  }
+  return parts;
 }
