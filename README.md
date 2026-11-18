@@ -99,7 +99,8 @@ infrastructure:
       environment: qa
 ```
 
-放行 `/infrastructure-console/**` 与 `/ws/infrastructure`，并把 4 个 `infra:*` 权限串纳入角色授权。
+放行 `/infrastructure-console/**` 与 `/ws/infrastructure`，并把 **11 个** `infra:*` 权限串纳入角色授权
+（只看连接中心的**最小集是 4 个**；11 个是完整集——少授不会报错，只会让对应页面变成「无权限」死页）。
 
 > 完整步骤（含三个前置条件与六个高频故障处置）见 **[docs/QUICKSTART.md](docs/QUICKSTART.md)**。
 

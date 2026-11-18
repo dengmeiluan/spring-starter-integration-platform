@@ -102,7 +102,8 @@ http.authorizeRequests()
 // 主配置类加 @EnableWebSocket
 ```
 
-权限串要落进宿主角色（**8 个，一个都不能漏**——漏授不会报错，只是对应页面变成「无权限」死页）：
+权限串要落进宿主角色（**11 个，一个都不能漏**——漏授不会报错，只是对应页面变成「无权限」死页；
+完整清单见 `infrastructure-spring-boot-starter/README.md` 的权限串表）：
 
 ```
 infra:connection:view          infra:connection:config         infra:connection:refresh

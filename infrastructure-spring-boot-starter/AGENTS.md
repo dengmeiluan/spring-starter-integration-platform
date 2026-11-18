@@ -76,7 +76,7 @@ SAFE-12 合规风险，生产宿主**应当**实现 `InfrastructureAuditLogger`�
 | # | 要查明的事实 | 怎么查 | 决定什么 |
 |---|---|---|---|
 | 1 | 宿主主 `DataSource` 是否 `@Primary`（或多数据源下哪个是主） | grep 宿主 `@Primary` / `DataSource` 配置类 | starter 的 `infrastructureSqlSessionFactory` 注入宿主主 DataSource；多数据源无主会导致注入歧义启动失败 |
-| 2 | 宿主权限串体系（角色-权限串怎么落到用户） | 读宿主 SecurityConfig / 权限服务 | README 列的 **8 个**权限串（`infra:connection:view/config/refresh`、`infra:resource-locator:view/config/refresh`、`infra:config:view`、`infra:mcp:overview`）必须全部纳入角色授权。**漏授不报错，只会让对应页面变成「无权限」死页**（实测漏 `infra:mcp:overview` 时 MCP 工具面只剩一行红字） |
+| 2 | 宿主权限串体系（角色-权限串怎么落到用户） | 读宿主 SecurityConfig / 权限服务 | README 列的 **11 个**权限串（`infra:connection:view/config/refresh`、`infra:resource-locator:view/config/refresh`、`infra:config:view`、`infra:mcp:overview`、`infra:mcp:key:issue` / `infra:mcp:key:revoke` / `infra:mcp:key:manage-all`）必须全部纳入角色授权。**漏授不报错，只会让对应页面变成「无权限」死页**（实测漏 `infra:mcp:overview` 时 MCP 工具面只剩一行红字） |
 | 3 | 宿主 token 校验设施（JWT 本地解析？会话表？黑名单？） | 读宿主登录/鉴权链路 | `authenticateToken` 的实现方式；它被**每条 WS 消息**调用，必须廉价（本地解析 + 缓存化黑名单），禁止每条消息全库往返 |
 | 4 | 宿主审计落库设施（审计表 / 审计服务） | grep 宿主审计切面 / 审计表 | `InfrastructureAuditLogger` 实现往哪写；没有审计设施则先接受 no-op + WARN，并在任务报告里声明合规缺口 |
 | 5 | 宿主部署形态：单实例还是多实例 | 问用户 / 看部署描述 | 多实例**必须**实现 `InfrastructureCache` 接共享存储（如 Redis）；默认进程内实现会让导出确认 token 跨实例不可验 |
@@ -98,7 +98,7 @@ public class HostInfrastructureSecurityContext implements InfrastructureSecurity
     @Override
     public InfraUser currentUser() {
         // HTTP 链路：从宿主安全上下文取当前用户；未登录返回 null。
-        // permissions 必须携带宿主权限串全集（starter 按 8 个 infra:* 权限串判定）。
+        // permissions 必须携带宿主权限串全集（starter 按 11 个 infra:* 权限串判定：3 连接 + 3 资源 + 1 配置 + 4 MCP）。
         HostUser u = authService.currentUserOrNull();
         return u == null ? null : new InfraUser(u.getId(), u.getDisplayName(), u.getPermissionCodes());
     }
