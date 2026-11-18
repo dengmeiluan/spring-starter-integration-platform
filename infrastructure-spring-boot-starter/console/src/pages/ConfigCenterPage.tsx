@@ -314,8 +314,6 @@ export default function ConfigCenterPage() {
     return Array.from(seen.entries()).sort((left, right) => left[0].localeCompare(right[0]));
   }, [entries]);
 
-  // 分组数超过这个量级才给筛选框：小目录多一个输入框只是噪音。
-  const GROUP_FILTER_THRESHOLD = 12;
   const visibleGroups = useMemo(() => {
     const needle = groupFilter.trim().toLowerCase();
     if (!needle) {
@@ -485,14 +483,18 @@ export default function ConfigCenterPage() {
           {groups.length ? (
             <div className="config-center-groups">
               <Typography.Text type="secondary" className="config-center-groups-title">分组</Typography.Text>
-              {groups.length > GROUP_FILTER_THRESHOLD ? (
+              {groups.length > 1 ? (
                 <Input
                   allowClear
                   size="small"
                   value={groupFilter}
                   onChange={(event) => setGroupFilter(event.target.value)}
-                  placeholder={`筛选 ${groups.length} 个分组`}
-                  aria-label="筛选分组"
+                  placeholder={`按 group 检索（${visibleGroups.length}/${groups.length}）`}
+                  aria-label="按 group 检索分组"
+                  // 2026-11-18：此前分组筛选框只在 groups.length > 12 时出现，
+                  // 12 个以内的命名空间**根本没有按 group 检索的入口**——用户只能一格格翻。
+                  // 后端 keyword 是下推给 Nacos 的数据面检索（按 dataId/content），不匹配 group，
+                  // 所以分组检索只能在前端做；而本页本来就分页全量拉取，groups 是完整的，前端过滤可靠。
                 />
               ) : null}
               <button
@@ -563,7 +565,18 @@ export default function ConfigCenterPage() {
             </div>
           ) : null}
           {entries
-            .filter((entry) => (activeGroup ? entry.group === activeGroup : true))
+            // 2026-11-18：输入 group 关键字时列表一并收窄——否则只有左侧树在动，
+            // 用户以为「检索没生效」（右侧仍是全部 Data ID）。
+            .filter((entry) => {
+              if (activeGroup) {
+                return entry.group === activeGroup;
+              }
+              const needle = groupFilter.trim().toLowerCase();
+              if (!needle) {
+                return true;
+              }
+              return entry.group.toLowerCase().includes(needle);
+            })
             .map((entry) => (
               <div key={`${entry.group}/${entry.dataId}`} className="config-center-row-wrap">
                 <button

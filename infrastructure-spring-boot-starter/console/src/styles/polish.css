@@ -1368,3 +1368,20 @@ html[data-theme='dark'] .ant-empty-image {
 .connection-list-load-error .ant-alert-description {
   max-width: 78ch;
 }
+/* 2026-11-18：筛选下拉的选项名看不全。
+   antd 下拉默认与触发框等宽（popupMatchSelectWidth 未设即「等宽」），而筛选框本身很窄
+   （环境/产品/状态这类），于是「生产-只读接入（禁止写入）」这种名字必然被 ellipsis 截掉。
+   全仓 15 处 Select 逐个加 popupMatchSelectWidth 既易漏又难维护，这里用浮层宽度兜住：
+   `min-width` 优先于 antd 写在内联 style 上的 width（同属性 min-width 胜出），
+   选项文本改为可换行——再长的名字也完整可见，不会撑破窗口（有 max-width）。 */
+.ant-select-dropdown {
+  min-width: 240px;
+  max-width: min(560px, calc(100vw - 32px));
+}
+.ant-select-dropdown .ant-select-item-option-content {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  line-height: 1.45;
+}
