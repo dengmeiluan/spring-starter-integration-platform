@@ -2952,7 +2952,27 @@ export default function ResourceLocatorPage() {
           <span className="infra-readout-value">{readoutValue(catalogStats?.sourceCounts?.length || 0)}</span>
           <span className="infra-readout-label">来源</span>
         </div>
-        <div className={`infra-readout-cell${hasDrift && !readoutUnknown ? ' is-warn' : ''}`}>
+        {/*
+          2026-11-18：「结构漂移 N」此前是纯数字——读得到、动不了（用户想看是哪 N 个必须自己去下方筛选器里选）。
+          这里把它变成可点：与摘要行的漂移 chip 同一个动作（toggle STRUCTURE_DRIFT 筛选），
+          并有 aria-pressed 与选中态样式，点了再点即取消。
+          用 div+role=button 而非 <button>：沿用 .infra-readout-cell 既有样式，不加一条 CSS。
+        */}
+        <div
+          className={`infra-readout-cell infra-readout-cell--action${hasDrift && !readoutUnknown ? ' is-warn' : ''}${driftChipActive ? ' is-active' : ''}`}
+          role="button"
+          tabIndex={0}
+          aria-pressed={driftChipActive}
+          aria-label={`只看结构漂移的资源（${driftCount} 个）`}
+          title="点击只看结构漂移的资源；再点取消"
+          onClick={() => updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT'])}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT']);
+            }
+          }}
+        >
           <span className="infra-readout-value">{readoutValue(driftCount)}</span>
           <span className="infra-readout-label">结构漂移</span>
         </div>

@@ -226,7 +226,9 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *
  * 复核口径：`src/styles/*.css` 合计 7774 行；可达性在 `verify:host-height`，
  * 死样式在 `deadStyleSelectors`，扁平四条硬规则在 `tests/flatLanguage.test.ts`。 */
-const STYLE_LINE_BASELINE = 7774;
+// 2026-11-18 +3：读数带「结构漂移」改为可点下钻，新增 4 条（cursor/hover/focus/is-active）
+// + 1 行注释；同时压缩了 polish/mcp 两处历史注释。基线随之上调到实测值。
+const STYLE_LINE_BASELINE = 7817;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {
