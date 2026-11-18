@@ -31,7 +31,8 @@
     "verify:mcp-ban": "MCP_GUARD_BITE=1 node --test tests/mcpProductionBanBites.test.ts",
     "verify:capability": "node scripts/verify-capability-visible.mjs",
     "verify:host-session-gate": "node scripts/verify-host-session-gate.mjs",
-    "verify:host": "node scripts/verify-host.mjs"
+    "verify:host": "node scripts/verify-host.mjs",
+    "verify:reachability:bite": "node scripts/verify-reachability-bite.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

@@ -187,6 +187,12 @@ const dispose = () => { if (ref.current.disposed) return; ref.current.disposed =
 > 这里刻意不写「共 N 条」：数字会漂（这个套件从 10 条长到 14 条只用了两天）。
 > 想知道现在覆盖多少，去读 `guardsBite.test.ts` 的 `CASES`——它是唯一出处。
 
+**脚本类守卫（`scripts/verify-*.mjs`）不在这个套件里**——它们不是 node 测试文件，
+`guardsBite` 的 `node --test <guard>` 跑不起来。它们各自需要一份同等性质的破坏自检：
+`scripts/verify-reachability-bite.mjs` 注入一条必然横滚的 CSS、重新构建、断言守卫变红，
+再字节级还原并断言全绿。因为成本高（两次构建 + 两次守卫 ≈ 6 分钟），它不进 `npm test`，
+也不进 CI 主流程——但**「它会不会咬」不能只靠人记得手动验**。
+
 它自己踩过的坑也值得记：
 - **`NODE_TEST_CONTEXT` 会让子进程「假绿」**：测试本身跑在 `node --test` 里，该环境变量被
   子进程继承后，子进程按测试子进程协议运行、不用退出码表达失败，于是 `execFileSync`

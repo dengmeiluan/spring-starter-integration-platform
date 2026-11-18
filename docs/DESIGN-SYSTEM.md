@@ -531,6 +531,9 @@ node console/scripts/verify-deployed-console.mjs --port 8899 --base=            
   三次都是 tsc 全绿、值静默丢失——类型说「可选」，映射忘了，只有真机能发现
 - **耦合数值**（`tests/coupledNumericContracts.test.ts`）：同一规则里 `calc(100% - N)` 必须与
   `margin-left/padding-left` 用同一个 N，或统一走 CSS 变量——第 73 轮那个 2px 溢出的机械化版本
+- **可达性守卫自己的破坏自检**（`npm run verify:reachability:bite`）：注入一条必然横滚的
+  CSS → 守卫必须红 → 字节级还原 → 必须全绿。它不进 `npm test`（两次构建 + 两次守卫 ≈ 6 分钟），
+  改判据或想确认它还活着时手动跑——**「它会不会咬」不能一直靠人手动验**
 - 死样式、样式预算
 - **守卫的元守卫**（`tests/guardMetaContracts.test.ts`）：白名单片段不许为空、匹配逻辑必须显式拒绝空片段、
   白名单条目必须还能在源码里找到对应类名——「判据恒真」这种假绿比没写断言更危险
