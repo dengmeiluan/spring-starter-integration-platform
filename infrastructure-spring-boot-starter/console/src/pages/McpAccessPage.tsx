@@ -15,6 +15,7 @@ import {
   message,
 } from 'antd';
 import { CopyOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import type { InputRef } from 'antd';
 import {
   getMcpOverview,
   issueMcpKey,
@@ -437,6 +438,9 @@ export default function McpAccessPage() {
   const [secretModal, setSecretModal] = useState<{ key: McpKeyRecord; secret: string; rotated: boolean } | null>(null);
   const [secretConfigOpen, setSecretConfigOpen] = useState(false);
   const secretRef = useRef<HTMLElement | null>(null);
+  /** 签发/编辑表单的容器与名称输入：打开时滚入视口并聚焦（606px 宿主内高下需要）。 */
+  const formRef = useRef<HTMLElement | null>(null);
+  const formNameRef = useRef<InputRef | null>(null);
 
   // ── 体检 ────────────────────────────────────────────────────────────────
   const [doctorRunning, setDoctorRunning] = useState(false);
@@ -875,6 +879,25 @@ export default function McpAccessPage() {
       role: caller?.role ?? '',
     });
     setFormOpen(true);
+    // 宿主内高 606px 下，表单打开时落在折叠线以下（实测 formTop=465、表单高 306）——
+    // 用户会以为「点了没反应」。滚到 stage 顶部，让整块（含「创建 key」）一次可见。
+    // ⚠ 不能用 scrollIntoView：stage 顶部有**粘性表头**，直接滚会把名称/角色/配额
+    // 压在表头下面（实测第一版就是这样，顶部 90px 被遮）。按表头高度手动算偏移。
+    window.requestAnimationFrame(() => {
+      const form = formRef.current;
+      const stage = form?.closest('.mcp-stage') as HTMLElement | null;
+      if (form && stage) {
+        const head = stage.querySelector('.mcp-stage-head');
+        const headHeight = head instanceof HTMLElement ? head.offsetHeight : 0;
+        const offset = form.getBoundingClientRect().top
+          - stage.getBoundingClientRect().top
+          + stage.scrollTop
+          - headHeight
+          - 8;
+        stage.scrollTop = Math.max(0, offset);
+      }
+      formNameRef.current?.focus({ preventScroll: true });
+    });
   }, [tools, caller]);
 
   const openEditForm = useCallback((key: McpKeyRecord) => {
@@ -1720,7 +1743,7 @@ export default function McpAccessPage() {
   );
 
   const keyForm = formOpen ? (
-    <section className="mcp-card mcp-form" aria-label="签发或编辑密钥">
+    <section className="mcp-card mcp-form" aria-label="签发或编辑密钥" ref={formRef}>
       <div className="mcp-card-head">
         <span className="mcp-eyebrow">{editingId ? 'EDIT KEY' : 'ISSUE KEY'}</span>
         <span className="mcp-card-title">{editingId ? `编辑「${draft.name}」` : '签发新 key'}</span>
@@ -1730,6 +1753,7 @@ export default function McpAccessPage() {
         <label className="mcp-field">
           <span className="mcp-field-label">名称（≤80）</span>
           <Input
+            ref={formNameRef}
             size="small"
             maxLength={80}
             value={draft.name}

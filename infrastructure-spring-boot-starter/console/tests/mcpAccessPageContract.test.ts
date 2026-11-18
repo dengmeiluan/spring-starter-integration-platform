@@ -172,6 +172,17 @@ test('宽审计表在表格内横滚，不推走整个 stage', () => {
   assert.match(css, /\.mcp-audit-grid \{ grid-template-columns:/, '审计表格栅格定义被删了');
 });
 
+test('打开签发/编辑表单时要滚入视口，且不被粘性表头压住', () => {
+  // 实测（2026-11-18，1440×606）：表单打开时 formTop=465、高 306 —— 落在折叠线以下，
+  // 用户会以为「点了没反应」。第一版用 scrollIntoView({block:'start'})，结果表单顶部
+  // 被 stage 的粘性表头压住（名称/角色/配额看不见），所以必须按表头高度手动算偏移。
+  assert.match(page, /const formRef = useRef<HTMLElement \| null>\(null\)/, '缺表单容器 ref');
+  assert.match(page, /stage\.scrollTop = Math\.max\(0, offset\)/, '没有按表头高度计算滚动偏移');
+  assert.match(page, /querySelector\('\.mcp-stage-head'\)/, '没有读取粘性表头高度');
+  assert.doesNotMatch(page, /scrollIntoView\(\{ block: 'start' \}\)/, '又用回了会被表头压住的 scrollIntoView');
+  assert.match(page, /formNameRef\.current\?\.focus\(\{ preventScroll: true \}\)/, '打开表单没有聚焦名称输入');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
