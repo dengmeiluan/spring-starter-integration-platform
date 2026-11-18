@@ -38,7 +38,8 @@ export interface ConnectionPageChromeProps {
   dismissedBanners: Set<string>;
   dismissBanner: (key: string) => void;
   /** 跨页跳转来源（资源页「查找连接」带来的一条来路信息）。 */
-  fromTarget: { label: string; path: string } | null;
+  // 页面取自 initialUrlQuery.from，可能是 undefined（没有来源参数时）
+  fromTarget: { label: string; path: string } | null | undefined;
   fromBannerDismissed: boolean;
   setFromBannerDismissed: (dismissed: boolean) => void;
   navigate: (path: string) => void;

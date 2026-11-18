@@ -31,9 +31,11 @@ export interface ConnectionDrawerHostProps {
   // ── 详情抽屉 ────────────────────────────────────────────────────────────
   detail: {
     refreshPermission: string;
-    accessColor: string;
+    /** 是**取色函数**而不是颜色值：页面传的是 (value) => tone。 */
+    accessColor: (value: string) => string;
     closeDetails: () => void;
-    connectivityColor: string;
+    /** 同上：连接性取色函数。 */
+    connectivityColor: (value: string) => string;
     copySafeCoordinates: (records: InfrastructureConnectionVO[]) => Promise<void>;
     copySafeDetailValue: (value: string, label: string) => Promise<void>;
     drawerDecision: unknown;

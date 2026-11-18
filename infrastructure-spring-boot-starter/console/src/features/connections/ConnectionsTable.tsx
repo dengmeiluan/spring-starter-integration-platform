@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Button, Empty, Skeleton, Space, Table, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import type { RowNavKey } from '../table-align/rowNav';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import {
   connectionConnectivityLabel,
@@ -33,7 +34,7 @@ export interface ConnectionsTableProps {
   components: TableProps<InfrastructureConnectionVO>['components'];
   density: string;
   refetching: boolean;
-  hitCurrentRow: InfrastructureConnectionVO | null;
+  hitCurrentRow: InfrastructureConnectionVO | null | undefined;
   sortLabel: string | null;
   /** 三态：首次加载中 / 加载失败 / 已加载。 */
   listLoadedOnce: boolean;
@@ -46,11 +47,11 @@ export interface ConnectionsTableProps {
   onReload: () => void;
   onResetFilters: () => void;
   onSearchInResourceLocator: (keyword: string) => void;
-  onSortChange: (columnKey: string | undefined, order: string | undefined) => void;
+  onSortChange: (columnKey: string | undefined, order: 'ascend' | 'descend' | undefined) => void;
   onOpenDetails: (record: InfrastructureConnectionVO) => void;
   onOpenDiagnostics: (record: InfrastructureConnectionVO) => void;
   onContextMenu: (event: React.MouseEvent, record: InfrastructureConnectionVO) => void;
-  onRowNavigate: (record: InfrastructureConnectionVO, key: string) => void;
+  onRowNavigate: (record: InfrastructureConnectionVO, key: RowNavKey) => void;
   onCopyRowJson: (record: InfrastructureConnectionVO) => void;
   onClearSelection: () => void;
   selectionCount: number;

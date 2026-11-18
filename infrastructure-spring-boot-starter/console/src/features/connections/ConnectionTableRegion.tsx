@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
 import { ConfigProvider, Pagination } from 'antd';
 import type { TableProps } from 'antd';
+import type { RowNavKey } from '../table-align/rowNav';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import { ConnectionsTable } from './ConnectionsTable';
 import { BackToTop } from '../../components/BackToTop';
@@ -68,7 +69,8 @@ export interface ConnectionTableRegionProps {
   components: TableProps<InfrastructureConnectionVO>['components'];
   density: string;
   refetching: boolean;
-  hitCurrentRow: InfrastructureConnectionVO | null;
+  // 页面在「未搜索/无命中」时给的是 undefined（不是 null），两种空值都要能接
+  hitCurrentRow: InfrastructureConnectionVO | null | undefined;
   sortLabel: string | null;
   emptyState: { title: string; description: string; canReset: boolean };
   keyword: string | null;
@@ -76,11 +78,13 @@ export interface ConnectionTableRegionProps {
   onReload: () => void;
   onResetFilters: () => void;
   onSearchInResourceLocator: (keyword: string) => void;
-  onSortChange: (columnKey: string | undefined, order: string | undefined) => void;
+  // order 的真实取值来自 antd sorter：只有三态，声明成 string 会让页面的窄类型回调接不上
+  onSortChange: (columnKey: string | undefined, order: 'ascend' | 'descend' | undefined) => void;
   onOpenDetails: (record: InfrastructureConnectionVO) => void;
   onOpenDiagnostics: (record: InfrastructureConnectionVO) => void;
   onContextMenu: (event: React.MouseEvent, record: InfrastructureConnectionVO) => void;
-  onRowNavigate: (record: InfrastructureConnectionVO, key: string) => void;
+  // 键名必须是 RowNavKey 的字面量联合：声明成 string 会让「只处理四个方向键」的回调接不上
+  onRowNavigate: (record: InfrastructureConnectionVO, key: RowNavKey) => void;
   onCopyRowJson: (record: InfrastructureConnectionVO) => void;
   onClearSelection: () => void;
 
