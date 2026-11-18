@@ -2949,9 +2949,11 @@ export default function ResourceLocatorPage() {
           <span className="infra-readout-label">本页物理成员</span>
         </div>
         {/*
-          2026-11-18：「来源 4」此前只是个数字，用户看不出是哪 4 个、各有多少。
-          点开列出各来源与逻辑资源数，点其中一项即按其筛选（复用既有 sourceIds 查询参数）。
-          零新增 CSS：内容用 antd 组件的既有样式。
+          2026-11-18 复核结论：后端 `catalog-stats`（InfrastructureResourceLocatorServiceImpl.catalogStats）
+          **只产出 typeCounts / structureCounts / productTypeCounts / productStructureCounts 四类**，
+          从来没有 sourceCounts —— 也就是说这一格此前**恒显示 0**，而不是"真的没有来源"。
+          按本仓原则（假零比空白更危险）：数据维度不存在时显示「—」并在 tooltip 里说明原因，
+          而不是给一个看起来像结论的 0。数据一旦补上，下面的 Popover 会自动生效。
         */}
         {(catalogStats?.sourceCounts?.length || 0) > 0 ? (
           <Popover
@@ -2988,8 +2990,11 @@ export default function ResourceLocatorPage() {
             </div>
           </Popover>
         ) : (
-          <div className="infra-readout-cell">
-            <span className="infra-readout-value">{readoutValue(catalogStats?.sourceCounts?.length || 0)}</span>
+          <div
+            className="infra-readout-cell"
+            title="目录统计未提供来源维度（后端 catalog-stats 不返回 sourceCounts）——不是 0，是没有这项统计"
+          >
+            <span className="infra-readout-value">—</span>
             <span className="infra-readout-label">来源</span>
           </div>
         )}
