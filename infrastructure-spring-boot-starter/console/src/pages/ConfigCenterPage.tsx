@@ -10,6 +10,7 @@ import { persistConfigView, readPersistedConfigView } from '../features/config-c
 // 两个页面各记各的偏好键，视觉与行为天然一致。
 import { ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
 // 2026-11-15：补上「会话失效」区分。此前服务配置页在登录过期时只说
 // 「请求失败或超时，请重试」——用户会反复重试一个永远不会成功的请求，
@@ -131,6 +132,8 @@ export default function ConfigCenterPage() {
   const [entries, setEntries] = useState<ConfigEntry[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [entriesFailed, setEntriesFailed] = useState(false);
+  // 2026-11-18：失败原因（域码/HTTP 码/网络错误），替代「请求失败或超时」这句空话
+  const [entriesErrorReason, setEntriesErrorReason] = useState<string | null>(null);
   const [entriesDenied, setEntriesDenied] = useState(false);
   const [entriesDisabled, setEntriesDisabled] = useState(false);
   const [keyword, setKeyword] = useState('');
@@ -383,6 +386,7 @@ export default function ConfigCenterPage() {
         // 失败绝不落成空列表：空列表会被读成「该命名空间没有配置」
         setEntries([]);
         setEntriesFailed(true);
+        setEntriesErrorReason(requestFailureReason(error));
         setEntriesDenied(isPermissionDenied(error));
         setEntriesDisabled(isFeatureDisabled(error));
       })
@@ -809,7 +813,7 @@ export default function ConfigCenterPage() {
             <div className="connection-empty-state">
               <Typography.Text strong>配置文件未加载</Typography.Text>
               <Typography.Text type="secondary">
-                数据面请求失败或超时——这不代表该命名空间没有配置，请重试。
+                数据面请求失败{entriesErrorReason ? `（${entriesErrorReason}）` : ''}——这不代表该命名空间没有配置，请重试。
               </Typography.Text>
               <Button
                 icon={<ReloadOutlined />}

@@ -39,6 +39,7 @@ import ConnectionHealthBand from './ConnectionHealthBand';
 import { copyWithManualFallback, copiedToastText, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
 import { formatDateTime, formatDuration } from '../utils/datetime';
 import { getUserEventConnectionState, onStatusChange, requestUserEvent, subscribeUserEvent } from '../socket/infraSocket';
+import { requestFailureReason } from '../utils/requestFailure';
 import type { RevealedSecretState } from '../features/connections/connectionSecretActions';
 import { connectionAccessLabel, connectionAllowedActionSummary, connectionAllowedActions, connectionArchitectureLabel, connectionBatchActionBlockedReason, connectionClientConfigBlockedReason, connectionConnectivityLabel, connectionEnvironmentLabel, connectionProfileLines, connectionGenericReasonText, connectionHealthReasonText, connectionProviderLabel, connectionReasonText, isProductionEnvironment, redisKeyProbePresentation, redisProbeFailureText, wsActionErrorPresentation } from '../features/connections/connectionCapabilities';
 import { connectionSelectionReducer, emptyConnectionSelection, frozenSelectionDroppedBySnapshot, selectedConnectionCount } from '../features/connections/connectionSelection';
@@ -941,7 +942,8 @@ export default function ConnectionsPage() {
       }
       if (mountedRef.current) {
         setListLoadFailed(true);
-        messageApi.error('连接列表加载失败');
+        // 2026-11-18：带上具体原因（域码/HTTP 码/网络错误），否则用户只能反复重试
+        messageApi.error(`连接列表加载失败（${requestFailureReason(error)}）`);
       }
       setLoading(false);
     }

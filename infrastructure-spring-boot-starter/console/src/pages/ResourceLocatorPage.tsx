@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
 
 import type { TableProps } from 'antd';
+import { requestFailureReason } from '../utils/requestFailure';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
@@ -97,30 +98,6 @@ type ResourceDetailTabKey = 'locations' | 'structure' | 'definition' | 'panels' 
 
 // displayValue / RESOURCE_COLUMN_SEARCH_TEXT / consolePageType / alertType 已下沉至
 // features/resource-locator/resourcePagePresentation（纯展示助手，便于单测）。
-
-/**
- * 把任意请求错误压成一句可展示的原因（域码 + HTTP 码优先，其次原始 message）。
- *
- * <p>为什么需要：这个仓里多处失败态只写「请求失败或超时」，用户与排障者都无法区分
- * 超时 / 无权限 / 功能未启用 / 数据面 5xx。域码是后端给的语义（如 DATA_PLANE_TIMEOUT），
- * HTTP 码能区分网关层与业务层，两者一起足够定位下一步。
- */
-function requestFailureReason(error: unknown): string {
-  if (error instanceof ApiError) {
-    const parts = [error.domainCode, error.httpStatus ? `HTTP ${error.httpStatus}` : undefined]
-      .filter((part): part is string => Boolean(part));
-    if (parts.length) {
-      return parts.join(' · ');
-    }
-    // 没有域码与 HTTP 码通常是**网络层**失败（断网/被拦截/CORS/DNS）——
-    // 此时原始 message 才是有用信息，别只回一句「未提供错误码」（实测被拦截时正是这种情形）。
-    return error.message ? error.message.slice(0, 80) : '网络层失败（无响应）';
-  }
-  if (error instanceof Error && error.message) {
-    return error.message.slice(0, 80);
-  }
-  return '未提供错误信息';
-}
 
 export default function ResourceLocatorPage() {
   const navigate = useNavigate();
