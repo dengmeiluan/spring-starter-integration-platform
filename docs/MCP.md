@@ -376,8 +376,11 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
     会话闸门自动跳过（预览站没有鉴权，那一道只对宿主有意义），结尾写「产物指纹 通过」而不是「均通过」。
     通过后它会打印本次验的提交号，下一次 `console:changed --since` 直接用它。
   - 省时判据：先跑 `npm run console:changed -- --since <上次复验的提交>`——它回答「这次要不要重建」：
-    退出码 0 = 产物未变，可直接用**已有 jar** 启动复验（产物带内容哈希，chunk 名应与上次一致，
-    不一致说明判断错了，停下来查）；退出码 2 = 已变，才走 build → install → package。
+    退出码 0 = 产物未变，可直接用**已有 jar** 启动复验；退出码 2 = 已变，才走 build → install → package。
+    **别拿「chunk 名和上次一样」当判据**：2026-11-19 实测，只改了一个页面（ConfigContentDrawer），
+    另一个页面（McpAccessPage）源码一字未动、字节数也相同，它的 chunk 名却从 `CyMj08IP` 变成了
+    `B0dd78aD`——Vite 的哈希会卷进模块图与其它 chunk 的 id。是不是同一版，看 `verify:deployed`
+    拿**宿主供出的 chunk** 与**本地当前构建**比对那一条。
     这条实测过：先判断「产物不会变」，启动后 chunk 仍是同一个 `McpAccessPage-*.js`——预判与运行时一致
 - **宿主会话闸门**：`npm run verify:host-session-gate`（需宿主已启动；用**无效 token** 验证
   错误路径诚实——闸门渲染、确实在打宿主接口、会话过期按钮是「重新检测」而不是「重新加载」）；

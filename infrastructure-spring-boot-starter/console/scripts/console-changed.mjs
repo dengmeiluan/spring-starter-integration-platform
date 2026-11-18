@@ -84,7 +84,11 @@ if (AS_JSON) {
   console.log('\n→ 需要 build → install → package → 启动，再做真机复验。');
 } else {
   console.log(`产物**未变**（自 ${SINCE} 起 console/src、index.html、vite.config.ts 均无改动）。`);
-  console.log('→ 可直接用已有 jar 启动复验；chunk 名应与上次一致（不一致说明判断错了，停下来查）。');
+  // 2026-11-19 实测：**源码没变，chunk 名也会变**。第 144 轮只改了 ConfigContentDrawer，
+  // McpAccessPage 的源码一字未动，它的 chunk 名却从 CyMj08IP 变成 B0dd78aD——Vite 的
+  // 哈希会卷进模块图/其它 chunk 的 id。所以「和上次同名」不能当判据，「不同名」也不等于出错。
+  // 真正该比的是：宿主供出的 chunk 名 == **本地当前构建**的 chunk 名（那条在 verify:deployed 里）。
+  console.log('→ 可直接用已有 jar 启动复验（是否同一版由 verify:deployed 拿宿主 chunk 与本地构建比对，别拿「和上次同名」当判据）。');
 }
 
 process.exit(rebuild ? 2 : 0);
