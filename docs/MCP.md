@@ -381,7 +381,9 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
     另一个页面（McpAccessPage）源码一字未动、字节数也相同，它的 chunk 名却从 `CyMj08IP` 变成了
     `B0dd78aD`——Vite 的哈希会卷进模块图与其它 chunk 的 id。是不是同一版，看 `verify:deployed`
     拿**宿主供出的 chunk** 与**本地当前构建**比对那一条。
-    这条实测过：先判断「产物不会变」，启动后 chunk 仍是同一个 `McpAccessPage-*.js`——预判与运行时一致
+    这条实测过一次（2026-11-19）：先判断「产物不会变」，启动后宿主供出的 chunk 与本地构建一致。
+    **但注意它只证明了「比对能工作」，没证明「chunk 名会保持」**——同一天晚些时候，
+    源码一字未动、字节数相同，chunk 名却变了（见上一条）。单次观察只能当「曾经成立」。
 - **宿主会话闸门**：`npm run verify:host-session-gate`（需宿主已启动；用**无效 token** 验证
   错误路径诚实——闸门渲染、确实在打宿主接口、会话过期按钮是「重新检测」而不是「重新加载」）；
 - **api 参数映射**：类型里有的可选字段必须在函数体里被读到（`byKey` / `minMs` / `limit` 都栽过）；
