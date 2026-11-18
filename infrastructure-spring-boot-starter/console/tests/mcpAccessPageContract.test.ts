@@ -374,6 +374,15 @@ test('翻页后视图要退回表格顶部（分页条在表格下方）', () =>
   assert.ok(pagerCalls >= 2, `上一页/下一页都要回顶，实际只有 ${pagerCalls} 处调用`);
 });
 
+test('分页条要粘底常驻（长表下不能靠滚到底才够得到）', () => {
+  // 实测（1440×606）：分页条原本在表格最下面，一屏只看得见 4 行左右，
+  // 要翻页得先滚 50 行。粘底后常驻 stage 底部。
+  assert.match(css, /\.mcp-pager \{[^}]*position: sticky/, '分页条没有粘底');
+  assert.match(css, /\.mcp-pager \{[^}]*bottom: 0/, '粘底没有固定到底部');
+  // 不透明底色是粘性的前提：透出来会让滚过的行与分页条叠在一起
+  assert.match(css, /\.mcp-pager \{[^}]*background: var\(--qh-panel-bg\)/, '粘底没有不透明底色');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

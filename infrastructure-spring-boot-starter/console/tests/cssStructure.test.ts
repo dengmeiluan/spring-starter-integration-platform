@@ -183,7 +183,23 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *
  * 复核口径：`src/styles/*.css` 合计 7670 行；可达性判据在 `verify:host-height`，
  * 扁平四条硬规则在 `tests/flatLanguage.test.ts` —— 这里只留总量护栏。 */
-const STYLE_LINE_BASELINE = 7670;
+/* **2026-11-18 MCP 可访问性与诚实性批次上调：7670 → 7711。**
+ *
+ * 先按仓规删死样式，再上调：本轮用「完整类名」普查（不是 includes——`mcp-key-name`
+ * 是 `mcp-key-name-button` 的前缀，用子串会漏判）在 145 个类里查出 1 条真死规则，
+ * 已删 `.mcp-key-name`（第 8 轮把名称换成按钮后遗留）。
+ *
+ * 本批净增来自这些「实测驱动」的规则：
+ *   ① 审计行首展开按钮（role=row 不该可聚焦，展开交给 aria-expanded 按钮）；
+ *   ② 密钥名称按钮（卡片不再是 role=button，名称是唯一选择控件）；
+ *   ③ 签发表单校验反馈 `.mcp-field-error`；
+ *   ④ 审计表局部横滚 `.mcp-table-audit`（1024 宽下宽 94px）；
+ *   ⑤ 分页条粘底常驻 `.mcp-pager`（606px 下一屏 4 行，翻页原本要滚 50 行）。
+ * 每条都在 CSS 里留了「实测数字 + 为什么」，注释约占增量三分之一。
+ *
+ * 复核口径：`src/styles/*.css` 合计 7711 行；可达性判据在 `verify:host-height`，
+ * 扁平四条硬规则在 `tests/flatLanguage.test.ts` —— 这里只留总量护栏。 */
+const STYLE_LINE_BASELINE = 7711;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

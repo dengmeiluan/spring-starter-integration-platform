@@ -76,6 +76,10 @@
 .mcp-stage-title.ant-typography { margin: 0; font-size: var(--infra-font-size-strong); font-weight: 600; color: var(--qh-text); }
 .mcp-stage-desc { max-width: 82ch; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); line-height: 1.7; }
 .mcp-stage-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* 审计分页条粘底常驻：606px 宿主高度下一屏只看得到 4 行左右，分页条原本躺在表格最下面，
+   要看第 2 页得先滚 50 行。粘底后它一直贴在 stage 底部——与顶部粘性表头同一个套路，
+   底色必须不透明（否则下面滚过的行会透出来）。 */
+.mcp-pager { position: sticky; bottom: 0; z-index: 1; background: var(--qh-panel-bg); padding: 8px 0; margin: 0; }
 
 /* 分段：并排选项的唯一语言（柔底 + 品牌色；不许下划线、不许实心块） */
 .mcp-segmented { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 2px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); }
@@ -227,7 +231,6 @@
 .mcp-key-card:hover { background: var(--qh-row-hover-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-key-card.is-active { background: var(--qh-primary-bg); }
 .mcp-key-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.mcp-key-name { font-family: var(--qh-mono); font-size: var(--infra-font-size-muted); color: var(--qh-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 名称是卡片里**唯一**的选择控件（卡片本身不再是按钮：内部有七个真按钮，
    嵌套交互是无效 ARIA）。视觉与原来的文本一致，只有键盘聚焦时才多一圈焦点环。 */
 .mcp-key-name-button {
