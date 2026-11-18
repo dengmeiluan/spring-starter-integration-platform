@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Skeleton, Space, Typography, Modal } from 'antd';
-import { LinkOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
@@ -14,6 +14,7 @@ import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix } from '../features/config-center/groupPrefix';
 import { readConfigCenterUrlState, writeConfigCenterUrlSearch } from '../features/config-center/configCenterUrlState';
+import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
 // 2026-11-15：补上「会话失效」区分。此前服务配置页在登录过期时只说
@@ -459,8 +460,6 @@ export default function ConfigCenterPage() {
   }, []);
 
   const [xnsMode, setXnsMode] = useState(() => readConfigCenterUrlState(window.location.search).mode === 'xns');
-  /** 复制视图链接的即时反馈（idle / copied / failed）——用按钮文案而非 toast，避免依赖 provider。 */
-  const [copyLinkState, setCopyLinkState] = useState<'idle' | 'copied' | 'failed'>('idle');
   useEffect(() => {
     const next = writeConfigCenterUrlSearch(window.location.search, {
       namespaceId: activeNamespaceId ?? undefined,
@@ -785,33 +784,8 @@ const openConfig = useCallback((entry: ConfigEntry) => {
             onChange={(event) => setKeyword(event.target.value)}
             style={{ width: 240 }}
           />
-          {/*
-            2026-11-19：URL 现在会跟着命名空间/分组/关键字变，但用户不知道，
-            也不会想到"地址栏就是分享入口"。给一个显式按钮，把"这一屏"复制走。
-          */}
-          <Button
-            icon={<LinkOutlined />}
-            onClick={() => {
-              const url = `${window.location.origin}${window.location.pathname}${window.location.search}${window.location.hash}`;
-              /*
-               * 2026-11-19：反馈用按钮自身文案，不用 antd 静态 message——
-               * 实测 antd 6 静态 message 在没有 App 上下文时**静默不显示**（点了没反应，
-               * 用户会以为按钮坏了）。按钮内 1.6s 的「已复制」既不依赖 provider，也骗不了人：
-               * 复制失败时文案是「复制失败」，不会假装成功。
-               */
-              const settle = (ok: boolean) => {
-                setCopyLinkState(ok ? 'copied' : 'failed');
-                window.setTimeout(() => setCopyLinkState('idle'), 1600);
-              };
-              if (navigator.clipboard?.writeText) {
-                navigator.clipboard.writeText(url).then(() => settle(true)).catch(() => settle(false));
-              } else {
-                settle(false);
-              }
-            }}
-          >
-            {copyLinkState === 'copied' ? '已复制' : (copyLinkState === 'failed' ? '复制失败，请从地址栏复制' : '复制视图链接')}
-          </Button>
+          {/* 2026-11-19：改用共用组件 CopyViewLinkButton——三个中心同一实现，避免各写一份。 */}
+          <CopyViewLinkButton />
           <Button icon={<ReloadOutlined />} onClick={refreshAll}>刷新</Button>
         </div>
       </div>
