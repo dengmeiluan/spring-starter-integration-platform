@@ -3031,6 +3031,26 @@ const readoutHints = {
           {readoutCollapsed ? '展开概览' : '收起概览'}
         </Button>
       </div>
+      {/*
+        2026-11-19：断网实测（刷新时请求失败）此页**没有任何提示**——顶部继续显示上一次的
+        统计与列表，用户点了「刷新」看不出发生了什么。配置中心与连接中心都有
+        「原因 + 重新加载」，这里对齐：失败必须说出来，并给出口。
+        注意：横幅在读数带**之前**、且与折叠三元同级（放在三元里会破坏单元素结构）。
+      */}
+      {listError ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 8 }}
+          title="资源列表加载失败"
+          description="请求失败或网络异常——下方统计与列表可能不是最新数据。"
+          action={(
+            <Button size="small" onClick={() => void loadResources(query)}>
+              重新加载
+            </Button>
+          )}
+        />
+      ) : null}
       {readoutCollapsed ? null : (
         <section className="infra-readout-band" aria-label="目录读数">
         <div className="infra-readout-cell" title={readoutHints.logical ?? undefined}>
