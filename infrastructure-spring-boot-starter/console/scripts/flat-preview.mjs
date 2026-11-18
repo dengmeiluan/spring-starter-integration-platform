@@ -20,6 +20,9 @@
  *   FLAT_PREVIEW_PORT（默认 8899）
  *   FLAT_PREVIEW_FAIL=1 —— 所有 /quotehub/api/** 返回 500，用来截图评审**失败态**
  *   FLAT_PREVIEW_EMPTY_MCP=1 —— MCP 台账与留档返回空，用来评审**首次使用态**
+ *   FLAT_PREVIEW_CALLS_STATUS=403|404|500 —— **只让 /keys/calls 失败**，用来评审审计面的
+ *     三种失败态（无权限 / 功能未启用 / 真失败）。全站失败（FLAT_PREVIEW_FAIL）看不出
+ *     审计面自己那一屏长什么样，而这一屏恰恰最容易被写成「永远点不通的重试按钮」。
  *   （空态必须给出下一步动作，而不是只说「什么都没有」）
  *   （四页的加载失败/权限不可用面，否则只能在生产事故里第一次看见）。
  */
@@ -308,6 +311,17 @@ http.createServer(async (req, res) => {
       res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ code: 500, message: '预览失败态：合成错误' }));
       return;
+    }
+    // 只让留档端点失败：用来评审审计面的三种失败态（403 无权限 / 404 未启用 / 500 真失败）
+    const callsStatus = Number(process.env.FLAT_PREVIEW_CALLS_STATUS || 0);
+    if (callsStatus && path.endsWith('/infrastructure/mcp/keys/calls')) {
+      res.writeHead(callsStatus, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        code: callsStatus,
+        message: callsStatus === 403 ? '预览：无 infra:mcp:overview 权限'
+          : callsStatus === 404 ? '预览：MCP 未启用' : '预览：留档读取失败',
+      }));
+      return undefined;
     }
     const search = new URL(req.url, 'http://x').searchParams;
     const body = api(path, search);

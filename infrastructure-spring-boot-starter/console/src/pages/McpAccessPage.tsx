@@ -398,6 +398,13 @@ export default function McpAccessPage() {
   const [calls, setCalls] = useState<McpCallRow[]>([]);
   const [callsLoading, setCallsLoading] = useState(false);
   const [callsFailed, setCallsFailed] = useState<string | null>(null);
+  /**
+   * 留档失败的两种**可判定**类别，必须与「真失败」分开：
+   * 403（没权限）和 404（功能没开）都不会因为「再点一次重新加载」而好起来——
+   * 给它们一个重试按钮，等于让用户在一个永远点不通的按钮上循环。
+   */
+  const [callsDenied, setCallsDenied] = useState(false);
+  const [callsDisabled, setCallsDisabled] = useState(false);
   const [callsSource, setCallsSource] = useState<string>('unlabeled');
   const [callsRetentionDays, setCallsRetentionDays] = useState(30);
   /** 后端是否因 limit 截断了留档（true = 还可能更早的记录没取回来）。 */
@@ -540,6 +547,8 @@ export default function McpAccessPage() {
   const loadCalls = useCallback(async (keyId?: string) => {
     setCallsLoading(true);
     setCallsFailed(null);
+    setCallsDenied(false);
+    setCallsDisabled(false);
     try {
       // 筛选随请求下发：一页 500 行带 UA/IP 接近 800KB，被筛掉的行不该占带宽
       const envelope = await listMcpKeyCalls({
@@ -564,6 +573,8 @@ export default function McpAccessPage() {
     } catch (error) {
       setCalls([]);
       setCallsFailed(errorText(error, '调用留档未加载'));
+      setCallsDenied(isPermissionDenied(error));
+      setCallsDisabled(isFeatureDisabled(error));
     } finally {
       setCallsLoading(false);
       setCallsLoaded(true);
@@ -2246,7 +2257,10 @@ export default function McpAccessPage() {
       </div>
       {keysLoading ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : null}
       {!keysLoading && keysDenied ? (
-        <p className="mcp-empty">无密钥台账查看权限：需要 infra:mcp:overview。</p>
+        <p className="mcp-empty">
+          无密钥台账查看权限：需要 infra:mcp:overview。
+          <span className="mcp-muted">（授权在宿主的角色模型里做；若宿主权限表里没有这一行，先建权限点再授）</span>
+        </p>
       ) : null}
       {!keysLoading && keysDisabled ? (
         <p className="mcp-empty">密钥面板未启用（接口 404）：需在宿主置 infrastructure.mcp.enabled=true。</p>
@@ -2978,20 +2992,29 @@ export default function McpAccessPage() {
         </div>
 
         {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}
-        {!callsLoading && callsFailed ? (
+        {!callsLoading && callsDenied ? (
+          <p className="mcp-empty">
+            无调用留档查看权限：需要 infra:mcp:overview。
+            <span className="mcp-muted">（授权在宿主的角色模型里做；若宿主权限表里没有这一行，先建权限点再授）</span>
+          </p>
+        ) : null}
+        {!callsLoading && callsDisabled ? (
+          <p className="mcp-empty">调用留档不可用（接口 404）：需在宿主置 infrastructure.mcp.enabled=true。</p>
+        ) : null}
+        {!callsLoading && callsFailed && !callsDenied && !callsDisabled ? (
           <p className="mcp-empty">
             调用留档未加载：{callsFailed}
             <button type="button" className="mcp-link-button" onClick={() => void loadCalls(selectedKeyId ?? undefined)}>重新加载</button>
           </p>
         ) : null}
-        {!callsLoading && !callsFailed && calls.length === 0 ? (
+        {!callsLoading && !callsFailed && !callsDenied && !callsDisabled && calls.length === 0 ? (
           <p className="mcp-empty">
             还没有调用留档：任何客户端都还没调过这个端点。留档按调用一条一条记，
             「空」不等于「端点坏了」——先去 01 跑一次体检，或按 03 配一个客户端发一次请求。
           </p>
         ) : null}
         {/* 「没有数据」与「没有命中」必须分开：筛不到时说「没有留档」会让人以为记录丢了。 */}
-        {!callsLoading && !callsFailed && callsScanned > 0 && filteredCalls.length === 0 ? (
+        {!callsLoading && !callsFailed && !callsDenied && !callsDisabled && callsScanned > 0 && filteredCalls.length === 0 ? (
           <p className="mcp-empty">
             当前筛选没有命中：扫描了 {callsScanned} 条留档，没有符合条件的一条
             {callsTruncated

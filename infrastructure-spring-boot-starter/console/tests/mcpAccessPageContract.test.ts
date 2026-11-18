@@ -611,6 +611,22 @@ test('键盘可达性：换台后焦点交给面板，筛选结果有礼貌播�
   assert.doesNotMatch(css, /\.mcp-sr-only \{[^}]*display:\s*none/, 'sr-only 不能用 display:none');
 });
 
+test('留档失败要分三态：无权限 / 未启用 / 真失败（只有最后一类给重试）', () => {
+  // 403 与 404 都不会因为「再点一次重新加载」而好起来——给它们重试按钮，
+  // 等于让用户在一个永远点不通的按钮上循环。
+  assert.match(page, /const \[callsDenied, setCallsDenied\] = useState\(false\)/, '缺无权限态');
+  assert.match(page, /const \[callsDisabled, setCallsDisabled\] = useState\(false\)/, '缺未启用态');
+  assert.match(page, /setCallsDenied\(isPermissionDenied\(error\)\)/, '没有归类 403');
+  assert.match(page, /setCallsDisabled\(isFeatureDisabled\(error\)\)/, '没有归类 404');
+  // 无权限态要说清「授权在宿主角色模型里做」，而不是只丢一个权限串
+  assert.match(page, /无调用留档查看权限[\s\S]{0,120}?授权在宿主的角色模型里做/, '无权限态没有给出可执行的下一步');
+  // 空态/命中态必须与失败态互斥，否则「无权限」下面还会写「还没有留档」
+  assert.match(page, /!callsFailed && !callsDenied && !callsDisabled && calls\.length === 0/, '空态没有与失败态互斥');
+  // 预览要能单独把 /keys/calls 打成 403/404/500，否则这一屏无法评审
+  const preview = readFileSync(new URL('../scripts/flat-preview.mjs', import.meta.url), 'utf8');
+  assert.match(preview, /FLAT_PREVIEW_CALLS_STATUS/, '预览缺「只让留档失败」的开关');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
