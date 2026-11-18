@@ -3,6 +3,7 @@ import { Alert, Button, Drawer, Skeleton, Space, Typography, message } from 'ant
 import { ReloadOutlined } from '@ant-design/icons';
 import type { ConfigContent } from '../../api/configCenter';
 import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
+import { configHitPath } from './hitPath';
 import SemanticTag from '../../components/SemanticTag';
 import { InlineSearch } from '../../components/InlineSearch';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
@@ -75,6 +76,31 @@ export default function ConfigContentDrawer({
     (marks[next] as HTMLElement).scrollIntoView({ block: 'center' });
     setHitIndex(next);
   };
+  /*
+   * 2026-11-18：搜到之后要能**带走**。此前能跳第 n/m 处，但没法把"改哪个 key"说清楚，
+   * 用户只能手抄 命名空间/分组/Data ID/键 四段。这里把四段拼成一条路径复制出去。
+   * 键名从当前命中所在的 `.cc-line` 里取 `.cc-key`；没有键上下文（如命中在注释或值里）则只给资源定位。
+   */
+  const copyHitPath = async () => {
+    if (!content) {
+      return;
+    }
+    const marks = contentRef.current ? contentRef.current.querySelectorAll('mark') : [];
+    const current = marks.length ? marks[Math.min(hitIndex, marks.length - 1)] : null;
+    const keyText = current?.closest('.cc-line')?.querySelector('.cc-key')?.textContent ?? '';
+    const path = configHitPath({
+      namespaceId: content.namespaceId,
+      group: content.group,
+      dataId: content.dataId,
+      key: keyText,
+    });
+    try {
+      const outcome = await copyWithManualFallback(path, '定位路径');
+      message.success(copiedToastText('定位路径', path, outcome));
+    } catch {
+      message.error('复制失败，请重试');
+    }
+  };
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
   // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
@@ -107,6 +133,10 @@ export default function ConfigContentDrawer({
                   </Button>
                   <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(1)} aria-label="下一个命中">
                     ›
+                  </Button>
+                  {/* 搜到之后要能带走：把 命名空间/分组/Data ID/键 拼成一条可粘的定位路径 */}
+                  <Button size="small" type="text" disabled={!hitTotal} onClick={() => void copyHitPath()} aria-label="复制当前命中的定位路径">
+                    复制路径
                   </Button>
                 </Space>
               ) : null
