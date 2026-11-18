@@ -839,3 +839,31 @@ connectionWorkbenchGuidance.ts:97 filteredVerificationTarget(...)
 
 **判断方法记录**：量"首屏有数据"要用 **in-page 改 hash** 后轮询 DOM，
 不要用 `page.goto`（整页重载）——后者会混入加载/重载竞态，把 150ms 的页面量成数秒。
+
+### 10.14 交互可达性基线：可交互 ≠ 无名称，可下钻 ≠ 和普通读数长得一样
+
+2026-11-19 走查时用两条探针查"需要停下来想"的地方，结论都是**已达标**，留作基线：
+
+**① 无名称的可交互元素 = 0**（三页）
+
+判据：`button / [role=button] / [tabindex:not(-1)]` 且可见，且 `aria-label`、`title`、
+可见文本**三者皆空**才算违规。
+
+```
+连接中心 0 · 资源中心 0 · 服务配置 0
+```
+
+**② 读数带里"可点"与"不可点"的区分是完整的**
+
+```
+逻辑资源   47,434   role=null    cursor=auto      ← 纯读数
+本页物理成员  214   role=null    cursor=auto      ← 纯读数
+来源          308   role=button  cursor=pointer   aria/title 齐 + .infra-readout-cell--action
+结构漂移     2,009  role=button  cursor=pointer   aria/title 齐 + --action 与 is-warn
+```
+
+即：**能点的既有语义（role/tabIndex）、也有可见提示（pointer + 特殊类名）、还有文字说明（aria/title）**；
+不能点的三样都没有——不会出现"看着一样、点下去只有一个有反应"。
+
+**方法沉淀**：判断"某处是否需要加提示"，先跑这两条探针，别凭观感。
+观感会漏掉"无名称的图标按钮"，也会冤枉已经做好的读数格。
