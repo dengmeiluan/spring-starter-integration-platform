@@ -585,6 +585,36 @@ export default function ResourceLocatorPage() {
     void loadDetail(record.resourceKey);
   }, [loadDetail]);
 
+  /*
+   * 2026-11-19：抽屉内上一条/下一条资源。看库表结构时经常要连着翻，
+   * 此前只能关抽屉→回列表找下一条→再打开。位置按当前列表顺序算，只在本页 records 内移动。
+   */
+  const detailAdjacentHint = useMemo(() => {
+    if (!detail) {
+      return null;
+    }
+    const index = records.findIndex((record) => record.resourceKey === detail.resource.resourceKey);
+    if (index < 0) {
+      return null;
+    }
+    return {
+      hasPrev: index > 0,
+      hasNext: index < records.length - 1,
+      position: `${index + 1}/${records.length}`,
+    };
+  }, [records, detail]);
+
+  const navigateDetailAdjacent = useCallback((step: number) => {
+    if (!detail) {
+      return;
+    }
+    const index = records.findIndex((record) => record.resourceKey === detail.resource.resourceKey);
+    const target = index >= 0 ? records[index + step] : undefined;
+    if (target) {
+      openDetail(target);
+    }
+  }, [records, detail, openDetail]);
+
   const closeDetail = useCallback(() => {
     setDrawerOpen(false);
     // 关闭抽屉时在飞请求落地必须被守卫丢弃
@@ -3764,6 +3794,34 @@ const readoutHints = {
                   {nameText}
                 </Typography.Text>
               </Tooltip>
+              {/* 2026-11-19：上一条/下一条（同当前列表顺序）；位置与列表所见一致，不跨页 */}
+              {detailAdjacentHint ? (
+                <Space size={2} className="infra-resource-drawer-nav">
+                  <Button
+                    size="small"
+                    type="text"
+                    disabled={!detailAdjacentHint.hasPrev}
+                    onClick={() => navigateDetailAdjacent(-1)}
+                    title="上一条资源（同当前列表顺序）"
+                    aria-label="上一条资源"
+                  >
+                    ‹
+                  </Button>
+                  <Typography.Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                    {detailAdjacentHint.position}
+                  </Typography.Text>
+                  <Button
+                    size="small"
+                    type="text"
+                    disabled={!detailAdjacentHint.hasNext}
+                    onClick={() => navigateDetailAdjacent(1)}
+                    title="下一条资源（同当前列表顺序）"
+                    aria-label="下一条资源"
+                  >
+                    ›
+                  </Button>
+                </Space>
+              ) : null}
               <span className="infra-resource-drawer-badges">
                 <SemanticTag tone="neutral">{resourceTypeLabel(detail.resource.resourceType)}</SemanticTag>
                 {titleEnvBadges.map((env) => (
