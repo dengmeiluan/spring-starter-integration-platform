@@ -1825,13 +1825,13 @@ export default function McpAccessPage() {
                 </div>
                 {activeTool.actionPolicy.map((policy) => (
                   <div className={`mcp-table-row mcp-table-row-3${selectedAction === policy.action ? ' is-picked' : ''}`} role="row" key={policy.action}>
-                    <span className="mcp-cell-mono" role="cell">{policy.action}</span>
-                    <span role="cell">
+                    <span className="mcp-cell-mono" role="cell" data-label="动作">{policy.action}</span>
+                    <span role="cell" data-label="类型">
                       {policy.write
                         ? <span className="mcp-flag is-write">写</span>
                         : <span className="mcp-flag">只读</span>}
                     </span>
-                    <span role="cell">
+                    <span role="cell" data-label="生产写策略">
                       {policy.write
                         ? <span className="mcp-flag is-blocked">{PRODUCTION_WRITE_LABEL}</span>
                         : <span className="mcp-muted">不适用</span>}

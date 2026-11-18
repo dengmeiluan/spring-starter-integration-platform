@@ -805,6 +805,19 @@ test('会话失效时按钮不许承诺「重载就能恢复」', () => {
   assert.doesNotMatch(page, /status="403"[\s\S]{0,200}?onClick=/, '403 分支出现了可点重试');
 });
 
+test('窄档藏了表头，列名就得跟着值走（data-label）', () => {
+  // 390 实测：≤760 时 `.mcp-table-row.is-head { display: none }`，
+  // 于是动作策略行堆成「list / 只读 / 不适用」——读者不知道哪个是类型、哪个是写策略。
+  for (const label of ['动作', '类型', '生产写策略']) {
+    assert.match(page, new RegExp(`data-label="${label}"`), `动作策略表缺 data-label="${label}"`);
+  }
+  assert.match(css, /\.mcp-table-row > \[role='cell'\]\[data-label\]::before/, '窄档没有把 data-label 渲染成列名');
+  // 列名的取值必须与表头一致，否则两套说法
+  for (const header of ['动作', '类型', '生产写策略']) {
+    assert.match(page, new RegExp(`role="columnheader">${header}<`), `表头缺「${header}」`);
+  }
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

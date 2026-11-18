@@ -379,6 +379,13 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 @media (max-width: 760px) {
   .mcp-table-row, .mcp-table-row-3, .mcp-audit-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 10px 8px; }
   .mcp-table-row.is-head { display: none; }
+  /* 表头藏了，列名就得跟着值走：否则一堆值堆在一起没人分得清。
+     （§11 第 10 条：读数与反馈必须落到具体对象/含义） */
+  .mcp-table-row > [role='cell'][data-label]::before {
+    content: attr(data-label) ' ';
+    font-size: var(--infra-font-size-tag);
+    color: var(--qh-text-tertiary);
+  }
   .mcp-table-row > [role='cell'] { min-width: 0; overflow-wrap: anywhere; }
   .mcp-command-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .mcp-doctor-readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -230,7 +230,9 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
 // + 1 行注释；同时压缩了 polish/mcp 两处历史注释。基线随之上调到实测值。
 // 2026-11-18 +4：本轮窄档可达性批次净增——权限串改可点复制（button 化 + hover/focus 三条）、
 // 窄档折行两条、平台链接页页头/页脚折行一组；已跑 deadStyleSelectors 确认 0 死样式后上调。
-const STYLE_LINE_BASELINE = 7862;
+// 2026-11-19 +5：窄档表格列名（data-label ::before 三条）+ 并行会话同期新增；
+// 已跑 deadStyleSelectors 确认 0 死样式后按实测上调。
+const STYLE_LINE_BASELINE = 7904;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {
