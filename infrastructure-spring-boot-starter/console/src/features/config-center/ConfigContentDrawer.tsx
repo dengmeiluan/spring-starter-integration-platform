@@ -273,7 +273,8 @@ export default function ConfigContentDrawer({
               showIcon
               className="config-center-drawer-truncated"
               message="已截断"
-              description="配置超过展示阈值，下面是前 512K 字符；完整内容请通过 MCP get-config 或数据面直接获取。"
+              description={`配置超过展示阈值，下面是开头的一段：原文共 ${content.sizeBytes} 字符。`
+              + '阈值由宿主配置（默认 512K），所以这里不写死具体数字；完整内容请通过 MCP get-config 或数据面直接获取。'}
             />
           ) : null}
           {/*

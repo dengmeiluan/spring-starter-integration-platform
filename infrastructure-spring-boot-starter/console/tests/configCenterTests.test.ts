@@ -161,6 +161,14 @@ test('narrow viewports collapse the two-column body', () => {
   assert.match(styles, /@media \(max-width: 720px\)[\s\S]{0,400}\.config-center-body/);
 });
 
+test('截断提示不许写死阈值（宿主可配），必须给出真实原文长度', () => {
+  // 后端 `infrastructure.config-center.max-content-chars` 可配（默认 512*1024）。
+  // 原来文案写死「前 512K 字符」——宿主一改就对不上；而响应里其实带了 sizeBytes（原文总长）。
+  assert.ok(!drawerSource.includes('前 512K 字符'), '截断提示写死了阈值');
+  assert.match(drawerSource, /原文共 \$\{content\.sizeBytes\} 字符/, '没有给出真实原文长度');
+  assert.match(drawerSource, /阈值由宿主配置（默认 512K）/, '没有说明阈值可配');
+});
+
 test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左右）', () => {
   // 2026-11-19：窄屏把两栏折成行内，「右侧 Data ID」就没有指代物了。
   // 改成按名字引用——同一抽屉里 select 的 label 就叫「目标环境」，用它。
