@@ -330,6 +330,23 @@ node scripts/verify-density.mjs           # 视觉密度 · 相邻元素间距�
 判据不靠肉眼：`npm run verify:host-height` 逐页、逐元素检查「超出视口的元素有没有可滚祖先」，
 六页 × 1440×606 全过才算通过。
 
+**「打开一个新东西」必须让它自己滚进视口，且不许被粘性表头压住**（2026-11-18 实测）：
+
+锚点事故：MCP 密钥页点「签发密钥」后，表单落在折叠线以下（`formTop=465`、表单高 306、
+视口 606）——「创建 key」根本不在屏内，用户会以为点了没反应。修法的第一版用
+`scrollIntoView({ block: 'start' })`，结果表单**顶部被粘性 `.mcp-stage-head` 压住**：
+名称/角色/配额整排输入框都藏在表头下面（截图可见）。
+
+所以规矩有三条：
+
+1. 打开面板/表单/抽屉时，主动把它滚进视口（不是等用户自己找）；
+2. 容器里有吸附表头时，**不许用 `scrollIntoView`**——要按表头实际高度算偏移：
+   `stage.scrollTop = 目标顶 − 容器顶 + 当前 scrollTop − 表头高 − 8`；
+3. 滚完把焦点放到第一个输入（`focus({ preventScroll: true })`，否则焦点会把刚算好的位置顶掉）。
+
+守卫：`console/tests/mcpAccessPageContract.test.ts` 断言「必须读 `.mcp-stage-head` 高度」
+「不许用回 `scrollIntoView({block:'start'})`」——第二条正是因为第一版踩过。
+
 **主题变量绑定**：
 
 - 只许用 `--qh-*` 变量，禁止硬编码色值；变量唯一来源 `console/src/theme.css`。
