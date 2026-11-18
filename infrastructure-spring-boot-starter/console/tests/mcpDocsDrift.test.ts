@@ -131,3 +131,19 @@ test('面板交互契约与守卫清单不得落后于实现', () => {
     assert.ok(doc.includes(guardName), `守卫清单缺「${guardName}」`);
   }
 });
+
+test('响应式一节点名的断点必须与 mcp-tools.css 里的真实断点一致', () => {
+  const doc = read('docs/MCP.md');
+  // 只取那一节，避免把文档别处的「≤760」之类误算进来
+  const section = doc.split('#### 响应式')[1]?.split('####')[0] ?? '';
+  assert.ok(section.length > 0, 'docs/MCP.md 缺少「响应式」一节');
+  const cited = new Set([...section.matchAll(/≤(\d+)/g)].map((m) => Number(m[1])));
+  const css = read('infrastructure-spring-boot-starter/console/src/styles/mcp-tools.css');
+  const real = new Set([...css.matchAll(/@media\s*\(max-width:\s*(\d+)px\)/g)].map((m) => Number(m[1])));
+  assert.ok(cited.size >= 3, `文档只点名了 ${cited.size} 个断点，解析可能失效`);
+  assert.ok(real.size >= 3, `CSS 里只解析到 ${real.size} 个断点，解析可能失效`);
+  const missingInCss = [...cited].filter((n) => !real.has(n));
+  assert.deepEqual(missingInCss, [], `文档点名了 CSS 里不存在的断点：${missingInCss.join(', ')}`);
+  const undocumented = [...real].filter((n) => !cited.has(n));
+  assert.deepEqual(undocumented, [], `mcp-tools.css 里有断点 ${undocumented.join(', ')} 没写进文档——新断点必须说明它让什么改变`);
+});
