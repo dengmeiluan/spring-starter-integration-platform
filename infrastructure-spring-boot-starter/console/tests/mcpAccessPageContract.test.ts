@@ -965,6 +965,20 @@ test('「以此为模板签发」必须真的签发新 key，不是编辑原 key
   assert.match(page, /placeholder=\{templateFrom \? `可填 \$\{templateFrom\}-copy` : '请输入名称（必填）'\}/);
 });
 
+test('体检报告的两个复制按钮：没有报告时必须禁用，跑完才可点', () => {
+  // 2026-11-19 实测：跑之前两个都 disabled；跑完变可点，产出
+  //   复制报告 → 300 字符文本（「体检结论：…」+ 每条 ✓/!/✗）
+  //   复制 JSON → 1551 字符**合法 JSON**（schemaVersion / verdict / summary / checkedAt）
+  // 禁用是诚实性：没有报告时让按钮可点，用户会拿到空内容还以为复制成功了。
+  // 两个按钮都必须以「是否存在体检报告」为禁用条件（按出现次数判，不靠字符窗口——
+  // 中间隔着整段 copyText，窗口写小了会假红）
+  const guards = (page.match(/disabled=\{!doctorReport\}/g) ?? []).length;
+  assert.ok(guards >= 2, `只有 ${guards} 个按钮按「有没有报告」禁用，应为 2（复制报告 / 复制 JSON）`);
+  for (const label of ['复制报告', '复制 JSON']) {
+    assert.ok(page.includes(label), `找不到「${label}」按钮`);
+  }
+});
+
 test('信号链五节点各自跳对工作台，箭头不许可点', () => {
   // 2026-11-19 实测（逐个点）：客户端→03、传输→01、身份→04、范围→02、留档→05，箭头是 span。
   // 这条链是「读这张图的人能直接去到负责它的那一页」的唯一入口，映射错了就是死胡同。
