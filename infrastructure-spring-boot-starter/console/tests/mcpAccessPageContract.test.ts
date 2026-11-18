@@ -948,6 +948,23 @@ test('面板的每页/上限常量必须与后端一致（跨语言两份常量�
   assert.strictEqual(uiPage, serverDefault, `面板每页 ${uiPage} 与后端默认 ${serverDefault} 不一致`);
 });
 
+test('「以此为模板签发」必须真的签发新 key，不是编辑原 key', () => {
+  // 2026-11-19 实测：这个按钮原来调 openEditForm(activeKey)，点开的表单标题是
+  // 「编辑「cursor-readonly」」——点保存会**改掉原来那把**，与按钮上的「签发」相反。
+  assert.ok(
+    !/onClick=\{\(\) => openEditForm\(activeKey\)\}>以此为模板签发/.test(page),
+    '「以此为模板签发」还在调 openEditForm，会改成原 key',
+  );
+  assert.match(page, /onClick=\{\(\) => openIssueFormFromTemplate\(activeKey\)\}>以此为模板签发/, '按钮没指向模板签发');
+  // 模板签发的第一件事必须是清掉 editingId——否则提交走的是「更新」分支
+  assert.match(page, /const openIssueFormFromTemplate[\s\S]{0,400}setEditingId\(null\)/, '模板签发没有清 editingId');
+  // 打开就是填好的，得说清按哪把填的
+  assert.match(page, /模板 · \{templateFrom\}/, '表单没说清模板来源');
+  // placeholder 不许伪装成已填好的真实 key 名
+  assert.ok(!page.includes('placeholder="cursor-readonly"'), '名称 placeholder 写死成了真实 key 名');
+  assert.match(page, /placeholder=\{templateFrom \? `可填 \$\{templateFrom\}-copy` : '请输入名称（必填）'\}/);
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

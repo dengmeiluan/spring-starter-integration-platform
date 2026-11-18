@@ -540,6 +540,8 @@ export default function McpAccessPage() {
   const [keySort, setKeySort] = useState<'created' | 'lastUsed' | 'today' | 'name'>('created');
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  /** 以哪把 key 为模板打开的签发表单（空 = 不是模板签发）。 */
+  const [templateFrom, setTemplateFrom] = useState('');
   const [draft, setDraft] = useState<KeyDraft>(EMPTY_DRAFT);
   const [submitting, setSubmitting] = useState(false);
   const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null);
@@ -1156,6 +1158,7 @@ export default function McpAccessPage() {
 
   const openIssueForm = useCallback(() => {
     setEditingId(null);
+    setTemplateFrom('');
     setDraft({
       ...EMPTY_DRAFT,
       // 默认把全部工具勾上：白名单为空在后端等于「全部工具」，但面板显式勾选更能被读懂
@@ -1184,7 +1187,50 @@ export default function McpAccessPage() {
     });
   }, [tools, caller]);
 
-  const openEditForm = useCallback((key: McpKeyRecord) => {
+  /**
+ * 以某把 key 为模板**签发新的一把**。
+ *
+ * <p>2026-11-19 实测发现：这个按钮原来直接调 `openEditForm(activeKey)`——
+ * 打开的是「编辑 [cursor-readonly]」，点保存会**改掉原来那把**，与按钮上写的「签发」相反。
+ * 名称留空（模板继承的是配置，不是身份），其余配额/白名单/权限/期限全部继承。
+ */
+const openIssueFormFromTemplate = useCallback((key: McpKeyRecord) => {
+  const remainingDays = key.expiresAt
+    ? Math.max(1, Math.ceil((key.expiresAt - Date.now()) / 86_400_000))
+    : 0;
+  setEditingId(null);
+  setTemplateFrom(key.name);
+  setDraft({
+    ...EMPTY_DRAFT,
+    name: '',
+    owner: key.owner,
+    role: key.role,
+    allowedTools: key.allowedTools ?? [],
+    permissions: key.permissions ?? [],
+    requestsPerMinute: key.requestsPerMinute,
+    dailyQuota: key.dailyQuota,
+    monthlyQuota: key.monthlyQuota,
+    expiresInDays: remainingDays || EMPTY_DRAFT.expiresInDays,
+  });
+  setFormOpen(true);
+  window.requestAnimationFrame(() => {
+    const form = formRef.current;
+    const stage = form?.closest('.mcp-stage') as HTMLElement | null;
+    if (form && stage) {
+      const head = stage.querySelector('.mcp-stage-head');
+      const headHeight = head instanceof HTMLElement ? head.offsetHeight : 0;
+      const offset = form.getBoundingClientRect().top
+        - stage.getBoundingClientRect().top
+        + stage.scrollTop
+        - headHeight
+        - 8;
+      stage.scrollTop = Math.max(0, offset);
+    }
+    formNameRef.current?.focus({ preventScroll: true });
+  });
+}, []);
+
+const openEditForm = useCallback((key: McpKeyRecord) => {
     // 台账只有绝对到期时间，没有「剩余天数」；编辑表单要的是天数，所以这里换算。
     // 不换算成 0（0 在语义上是「永不过期」）：那会让一把 30 天后到期的 key
     // 在编辑保存后变成永不过期，是一次静默的权限放大。
@@ -1192,6 +1238,7 @@ export default function McpAccessPage() {
       ? Math.max(1, Math.ceil((key.expiresAt - Date.now()) / 86_400_000))
       : 0;
     setEditingId(key.id);
+    setTemplateFrom('');
     setDraft({
       name: key.name,
       owner: key.owner,
@@ -2252,17 +2299,23 @@ export default function McpAccessPage() {
       <div className="mcp-card-head">
         <span className="mcp-eyebrow">{editingId ? 'EDIT KEY' : 'ISSUE KEY'}</span>
         <span className="mcp-card-title">{editingId ? `编辑「${draft.name}」` : '签发新 key'}</span>
+        {!editingId && templateFrom ? (
+          // 打开就是填好的，得说清「按哪把填的」——否则用户会以为面板记错了
+          <span className="mcp-card-note">模板 · {templateFrom}</span>
+        ) : null}
         <button type="button" className="mcp-link-button" onClick={() => setFormOpen(false)}>收起</button>
       </div>
       <div className="mcp-form-grid">
         <label className="mcp-field">
           <span className="mcp-field-label">名称（≤80）</span>
+          {/* placeholder 原来写死成 `cursor-readonly`——那是一个真实 key 的样子，用户会以为
+              已经填好了（紧接着「还差: 名称」又提示必填，两头打架）。改纯提示语；模板签发时给建议名。 */}
           <Input
             ref={formNameRef}
             size="small"
             maxLength={80}
             value={draft.name}
-            placeholder="cursor-readonly"
+            placeholder={templateFrom ? `可填 ${templateFrom}-copy` : '请输入名称（必填）'}
             onChange={(event) => setDraft({ ...draft, name: event.target.value })}
           />
         </label>
@@ -2679,7 +2732,7 @@ export default function McpAccessPage() {
                 <span>错误 {activeKey.errorCount}</span>
               </div>
               {canIssue ? (
-                <Button size="small" onClick={() => openEditForm(activeKey)}>以此为模板签发</Button>
+                <Button size="small" onClick={() => openIssueFormFromTemplate(activeKey)}>以此为模板签发</Button>
               ) : null}
             </div>
           ) : null}
