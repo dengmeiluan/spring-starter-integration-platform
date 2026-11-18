@@ -21,6 +21,7 @@
  * </pre>
  * 退出码：0 全中；1 有缺失或请求失败。
  */
+import { readdirSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const args = process.argv.slice(2);
@@ -129,7 +130,34 @@ async function main() {
     }
   }
 
-  if (bundle) {
+  /**
+ * **宿主供出的必须就是工作区这一版**（2026-11-19 补）。
+ *
+ * <p>Vite 产物按内容哈希命名，所以「chunk 名相同」= 同一份字节。这里拿宿主返回的 chunk 名
+ * 与**本地当前构建**比对：不一致就说明宿主跑的是旧产物——那种情况下后面所有标记检查
+ * 都在验一个过期的东西，而不是这一版。
+ *
+ * <p>为什么需要它：第 62 轮我验过一次「打包失败但以为成功」，验的就是旧 jar。
+ * 标记检查对旧产物**可能照样通过**（旧版也有那些标记），只有哈希能分辨。
+ * 本地没有产物时不判（提示一下即可）——那时无法比较，不能假装比过。
+ */
+if (chunkName) {
+  const localAssets = new URL('../../src/main/resources/static/infrastructure-console/assets/', import.meta.url);
+  let localChunks = [];
+  try {
+    localChunks = readdirSync(localAssets).filter((name) => /^McpAccessPage-.*\.js$/.test(name));
+  } catch {
+    console.log('（本地没有构建产物，跳过「是否同一版」比对——想比对请先 npm run build）');
+  }
+  if (localChunks.length > 0 && !localChunks.includes(chunkName)) {
+    failures.push(
+      '宿主供出的不是工作区这一版：本地 ' + localChunks.join(' / ') + '，宿主 ' + chunkName
+      + ' —— 先 build → install → package 再启动，否则你验的是旧产物',
+    );
+  }
+}
+
+if (bundle) {
     for (const [marker, why] of DEFAULT_MARKERS.concat(expectMarkers.map((m) => [m, '命令指定']))) {
       if (!bundle.includes(marker)) {
         failures.push('缺标记 ' + marker + '（' + why + '）');

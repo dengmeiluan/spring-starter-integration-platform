@@ -362,7 +362,9 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 - 窗口口径与截断诚实性、裸 `loadCalls()` 计数为 0、导出跟随筛选、`loadCalls` 作用域；
 - **可达性**：四档（1440×606 / 1280×720 / 768×1024 / 390×844）× 六页（含 MCP 五个工作台）× **五项**，共 200 条断言
   （`npm run verify:reachability`，自带预览与 headless Chrome，已进 CI）；
-- **产物校验**：`npm run verify:deployed`（原始字节 UTF-8 + ASCII 指纹 + 中文探针）；
+- **产物校验**：`npm run verify:deployed`（原始字节 UTF-8 + ASCII 指纹 + 中文探针
+  + **chunk 名与本地构建比对**——宿主跑的是不是工作区这一版；标记检查对旧产物可能照样通过，
+  只有内容哈希能分辨）；
 - **宿主真机复验（一条命令）**：`npm run verify:host -- --base http://127.0.0.1:7788/quotehub`
   —— 串起「产物指纹 + 会话闸门」两道（前者不过就直接停，因为供出的不是这一版时后面没有意义）
   - 省时判据：先跑 `npm run console:changed -- --since <上次复验的提交>`——它回答「这次要不要重建」：
