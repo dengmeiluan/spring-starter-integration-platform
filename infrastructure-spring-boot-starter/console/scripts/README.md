@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **34** 个脚本，其中 **0** 个缺头注释。
+共 **35** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -11,6 +11,7 @@
 | `build-design-review-sheet.mjs` | 设计评审图册（零依赖）：把 design-review 的图拼成一张联系表（contact sheet） | — |
 | `build-scripts-index.mjs` | 生成 scripts/README.md——把 scripts/ 下的每个脚本的「它回答什么问题」列成一张表。 | —（本脚本生成索引，无前置） |
 | `capture-design-review.mjs` | 设计评审取证器（零依赖，CDP 驱动）——把「设计怎么验收」变成可复现的一条命令。 | Chrome |
+| `capture-mcp-390.mjs` | MCP 面窄档（390×844）走查取证：五个工作台各一张图 + 一份文字摘要。 | Chrome / 自动起预览站 |
 | `capture-rule-editor.mjs` | 一次性取证：先注入门户会话（persist key 与 quote-hub 共享），再抓「匹配规则」编辑态。 | — |
 | `dead-modules-guard.mjs` | 「孤儿模块」守卫：找出没有任何文件 import 它的源码文件。 | — |
 | `demo-backend.mjs` | 在线演示站的合成数据层（2026-11-14） | — |
