@@ -50,7 +50,7 @@
 | 场景 | 命令 |
 |---|---|
 | 提交前 | `npm test`（契约 + 元守卫 + 破坏自检） |
-| 只改样式/布局 | `npm run verify:reachability`（四档 × 十路由 × 五项，自带预览与 Chrome） |
+| 只改样式/布局 | `npm run verify:reachability`（四档 × 十一路由 × 五项，自带预览与 Chrome） |
 | 要确认可达性守卫自己还活着 | `npm run verify:reachability:bite`（约 6 分钟） |
 | 部署到宿主后 | `npm run verify:host -- --base http://127.0.0.1:7788/quotehub` |
 | 只想确认宿主供出的是最新产物 | `npm run verify:deployed -- --port 7788 --context /quotehub` |

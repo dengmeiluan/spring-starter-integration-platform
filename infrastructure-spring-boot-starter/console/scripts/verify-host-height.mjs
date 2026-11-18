@@ -66,7 +66,11 @@ const ROUTES = [
   // MCP 页有五个工作台，**只测默认那个等于只测了五分之一**：
   // 2026-11-18 第 66 轮「审计页 KPI 时间戳被裁」就是守卫全绿、靠截图才发现的。
   // 第三位是「先点第几个 rail 再测」，其余页面不填。
+  // 第四位是「测量前先点这个按钮」——**默认态干净 ≠ 交互态干净**：
+  // 2026-11-19 跑完「协议自检」后舞台横向溢出 73px（判定行里那条长命令撑的），
+  // 而守卫只跑默认态，所以它一直是绿的，直到有人真的点了那个按钮。
   ['mcp/01-overview', '#/mcp'],
+  ['mcp/01-自检后', '#/mcp', undefined, '协议自检'],
   ['mcp/02-tools', '#/mcp', 1],
   ['mcp/03-clients', '#/mcp', 2],
   ['mcp/04-keys', '#/mcp', 3],
@@ -320,7 +324,7 @@ for (const profile of PROFILES) {
   });
   console.log(`\n--- ${profile.name} ${profile.width}×${profile.height} ---`);
 
-  for (const [name, hash, railIndex] of ROUTES) {
+  for (const [name, hash, railIndex, interaction] of ROUTES) {
     await send('Page.navigate', { url: `${APP_URL}?t=${Date.now()}${hash}` });
     await wait(1500);
     await send('Runtime.evaluate', { expression: `localStorage.setItem('quote-hub-admin-auth', ${JSON.stringify(AUTH)})` });
@@ -333,6 +337,19 @@ for (const profile of PROFILES) {
         expression: `document.querySelectorAll('.mcp-rail-item')[${railIndex}]?.click()`,
       });
       await wait(300);
+      await waitForStable(send, wait);
+    }
+
+    // 先在页面上点一下（如果这一档需要），再测量——把"点了才露出来"的面也纳入守卫
+    if (interaction) {
+      const clicked = await send('Runtime.evaluate', {
+        expression: `(() => { const b = [...document.querySelectorAll('button')].find((el) => el.textContent.includes(${JSON.stringify(interaction)})); if (!b) return false; b.click(); return true; })()`,
+        returnByValue: true,
+      });
+      if (!clicked.result?.result?.value) {
+        record(`[${profile.name}/${name}] 交互按钮存在`, false, `找不到「${interaction}」按钮`);
+      }
+      await wait(1200);
       await waitForStable(send, wait);
     }
 

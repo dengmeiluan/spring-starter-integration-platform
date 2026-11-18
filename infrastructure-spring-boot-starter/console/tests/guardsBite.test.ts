@@ -214,9 +214,11 @@ const CASES = [
   },
   {
     // 第 88 轮：文档里的断言条数不许靠人记，必须与守卫脚本自算的一致。
+    // 2026-11-19：守卫从「十路由 × 五项 = 200」扩成「加一个自检后交互态 = 220」，
+    // 破坏点跟着改——找不到破坏点时这条元守卫会**直接失败**（不许静默通过）。
     name: '文档断言条数落后于守卫会被抓到',
     file: join(REPO_ROOT, 'docs/DESIGN-SYSTEM.md'),
-    find: '共 200 条',
+    find: '共 220 条',
     replace: '共 90 条',
     guard: 'tests/docsGuardListContracts.test.ts',
   },
