@@ -925,6 +925,29 @@ test('「数据口径」不许直接印服务端 token', () => {
   assert.match(page, /翻不到更早的/, '没说清预览口径的后果');
 });
 
+test('面板的每页/上限常量必须与后端一致（跨语言两份常量）', () => {
+  // `CALLS_PAGE_SIZE = 500` 与 `EXPORT_MAX_LIMIT = 2000` 是前端写的常量，后端另有权威值：
+  // McpCallAuditRecorder 里 `Math.min(2000, limit)`，McpCallCsv 注释写「后端 limit 默认 500」。
+  // 两边各自维护，漂了以后面板会承诺服务端不接受的值（导出 2000 行却只回来 500）。
+  const recorder = readFileSync(
+    new URL('../../src/main/java/io/github/dengmeiluan/infra/mcp/audit/McpCallAuditRecorder.java', import.meta.url),
+    'utf8',
+  );
+  const serverCap = (recorder.match(/Math\.min\((\d+),\s*limit\)/) ?? [])[1];
+  assert.ok(serverCap, '没在后端找到 limit 上限（判据失效，先修判据）');
+  const uiCap = (page.match(/const EXPORT_MAX_LIMIT = (\d+);/) ?? [])[1];
+  assert.strictEqual(uiCap, serverCap, `面板导出上限 ${uiCap} 与后端 ${serverCap} 不一致`);
+
+  const csv = readFileSync(
+    new URL('../../src/main/java/io/github/dengmeiluan/infra/mcp/audit/McpCallCsv.java', import.meta.url),
+    'utf8',
+  );
+  const serverDefault = (csv.match(/limit 默认 (\d+)/) ?? [])[1];
+  assert.ok(serverDefault, '没在后端注释里找到默认 limit（判据失效，先修判据）');
+  const uiPage = (page.match(/const CALLS_PAGE_SIZE = (\d+);/) ?? [])[1];
+  assert.strictEqual(uiPage, serverDefault, `面板每页 ${uiPage} 与后端默认 ${serverDefault} 不一致`);
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
