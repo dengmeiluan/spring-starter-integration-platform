@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Alert, Button, Drawer, Input, Skeleton, Space, Tag, Typography, message } from 'antd';
+import { Alert, Button, Drawer, Skeleton, Space, Tag, Typography, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { ConfigContent } from '../../api/configCenter';
 import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
 import SemanticTag from '../../components/SemanticTag';
+import { InlineSearch } from '../../components/InlineSearch';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 
 /**
@@ -87,29 +88,30 @@ export default function ConfigContentDrawer({
       // 左缘拖拽手柄：与连接中心/资源中心同款（.infra-drawer-resize-handle 由 detail-drawer.css 提供）
       extra={(
         <Space size={8}>
-          <Input
-            allowClear
-            size="small"
-            style={{ width: 200 }}
+          <InlineSearch
             value={needle}
-            onChange={(event) => setNeedle(event.target.value)}
+            onChange={setNeedle}
+            ariaLabel="在配置原文里检索"
             placeholder="在配置里搜 key / 值"
-            aria-label="在配置原文里检索"
+            width={200}
+            marginBottom={0}
+            extra={(
+              /* 命中计数 + 上/下一个：高亮一片不如「第 n/m 处」可跳 */
+              needle.trim() ? (
+                <Space size={2}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {hitTotal ? `${hitIndex + 1}/${hitTotal}` : '无命中'}
+                  </Typography.Text>
+                  <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(-1)} aria-label="上一个命中">
+                    ‹
+                  </Button>
+                  <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(1)} aria-label="下一个命中">
+                    ›
+                  </Button>
+                </Space>
+              ) : null
+            )}
           />
-          {/* 命中计数 + 上/下一个：高亮一片不如「第 n/m 处」可跳 */}
-          {needle.trim() ? (
-            <Space size={2}>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {hitTotal ? `${hitIndex + 1}/${hitTotal}` : '无命中'}
-              </Typography.Text>
-              <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(-1)} aria-label="上一个命中">
-                ‹
-              </Button>
-              <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(1)} aria-label="下一个命中">
-                ›
-              </Button>
-            </Space>
-          ) : null}
           <Button size="small" onClick={onToggleWrap}>
             {wrapLines ? '关闭软换行' : '开启软换行'}
           </Button>

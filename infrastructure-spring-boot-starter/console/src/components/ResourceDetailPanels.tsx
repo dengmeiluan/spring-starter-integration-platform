@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Input, Spin, Table, Tooltip, Typography } from 'antd';
+import { Alert, Button, Descriptions, Spin, Table, Tooltip, Typography } from 'antd';
 import { QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ApiError } from '../api/request';
 import EmptyState from './EmptyState';
+import { InlineSearch } from './InlineSearch';
 import {
   getInfrastructureResourcePanels,
   InfrastructureResourcePanelEntryState,
@@ -497,17 +498,12 @@ function ChildTable({
   return (
     <>
       {rows.length >= 20 ? (
-        <div style={{ marginBottom: 8 }}>
-          <Input
-            allowClear
-            size="small"
-            style={{ width: 280 }}
-            value={needle}
-            onChange={(event) => setNeedle(event.target.value)}
-            placeholder={`在 ${rows.length} 行里搜字段 / 值（命中 ${visibleRows.length} 行）`}
-            aria-label="在字段表里检索"
-          />
-        </div>
+        <InlineSearch
+          value={needle}
+          onChange={setNeedle}
+          ariaLabel="在字段表里检索"
+          placeholder={`在 ${rows.length} 行里搜字段 / 值（命中 ${visibleRows.length} 行）`}
+        />
       ) : null}
       <Table
       size="small"

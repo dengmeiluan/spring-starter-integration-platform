@@ -65,6 +65,7 @@ import HealthHeatGrid from './HealthHeatGrid';
 import { CommandPalette } from '../components/CommandPalette';
 import { resourcePaletteGroups } from '../features/resource-locator/resourcePaletteView';
 import SemanticTag from '../components/SemanticTag';
+import { InlineSearch } from '../components/InlineSearch';
 
 const CONFIG_PERMISSION = 'infra:resource-locator:config';
 /**
@@ -2557,21 +2558,17 @@ export default function ResourceLocatorPage() {
             ) : null}
             {definitionText ? (
               <>
-              <div style={{ marginBottom: 8 }}>
-                <Input
-                  allowClear
-                  size="small"
-                  style={{ width: 300 }}
-                  value={definitionNeedle}
-                  onChange={(inputEvent) => setDefinitionNeedle(inputEvent.target.value)}
-                  placeholder={
-                    definitionNeedle.trim()
-                      ? `命中 ${definitionView.count} 处（共 ${definitionText.length} 字符）`
-                      : '在定义 / 映射里搜字段或值'
-                  }
-                  aria-label="在定义映射里检索"
-                />
-              </div>
+              <InlineSearch
+                value={definitionNeedle}
+                onChange={setDefinitionNeedle}
+                ariaLabel="在定义映射里检索"
+                width={300}
+                placeholder={
+                  definitionNeedle.trim()
+                    ? `命中 ${definitionView.count} 处（共 ${definitionText.length} 字符）`
+                    : '在定义 / 映射里搜字段或值'
+                }
+              />
               <pre className="infra-ddl-text">
                 {/* 2026-09-01 语法高亮补齐：Mapping/Topic 定义文本与 DDL 同享着色 */}
                 {definitionView.nodes}
@@ -2627,6 +2624,7 @@ export default function ResourceLocatorPage() {
   }, [
     actionLoading, columnKeyword, copySafeIdentifier, databaseTables, databaseTablesError, databaseTablesLoading,
     defColWidths, defResizeProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
+    definitionNeedle, definitionView,
     detail, detailTabKey, goConnections, idxScrollX, loadDatabaseTables, loadDefinition, loadTableMetadata,
     locationsExpanded, navigatePanelTarget, openConsole, openDetail,
     refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
