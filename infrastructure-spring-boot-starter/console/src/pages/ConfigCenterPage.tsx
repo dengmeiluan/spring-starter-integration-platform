@@ -502,7 +502,30 @@ export default function ConfigCenterPage() {
   }, [xnsMode, xnsIndex, groupFilter]);
 
   /** 按命名空间分组（分组数降序、桶内按配置数降序）；排序规则在纯函数里，有单测。 */
-  const xnsGroups = useMemo(() => groupRowsByNamespace(xnsMatches), [xnsMatches]);
+  const xnsBaseMatches = useMemo(() => xnsMatches, [xnsMatches]);
+  /**
+   * 命名空间快捷筛选（2026-11-18）：命中 741 个分组时，光靠折叠还是要滚很久才能到目标命名空间。
+   * 顶部给一排 chips（全部 + 每个命名空间及其分组数），点一下只看那一个——数据全部来自服务端索引，
+   * 不需要新接口（服务端索引没有 publicGroup，所以不能做"仅非 public"这类过滤，别硬凑）。
+   */
+  const [xnsNamespaceFilter, setXnsNamespaceFilter] = useState<string | null>(null);
+  const xnsNamespaceStats = useMemo(() => {
+    const counters = new Map<string, number>();
+    for (const row of xnsBaseMatches) {
+      counters.set(row.namespaceId, (counters.get(row.namespaceId) || 0) + 1);
+    }
+    return Array.from(counters.entries())
+      .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+      .map(([namespaceId, count]) => ({ namespaceId, count }));
+  }, [xnsBaseMatches]);
+  const xnsGroups = useMemo(
+    () => groupRowsByNamespace(
+      xnsNamespaceFilter
+        ? xnsBaseMatches.filter((row) => row.namespaceId === xnsNamespaceFilter)
+        : xnsBaseMatches,
+    ),
+    [xnsBaseMatches, xnsNamespaceFilter],
+  );
   /** 折叠的命名空间集合（默认全展开）。 */
   const [collapsedNamespaces, setCollapsedNamespaces] = useState<string[]>([]);
   const toggleNamespace = useCallback((namespaceId: string) => {
@@ -523,6 +546,7 @@ export default function ConfigCenterPage() {
   useEffect(() => {
     // 关键字变了就回到"每组 30 行"的初始视图，避免残留旧的展开量让人以为筛漏了
     setXnsReveal({});
+    setXnsNamespaceFilter(null);
   }, [groupFilter, xnsMode]);
 
   /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
@@ -827,6 +851,48 @@ export default function ConfigCenterPage() {
                   ? '索引读取失败：请关闭后重试（需要 infra:config:view 权限）'
                   : `命中 ${xnsMatches.length} 个分组，分布在 ${xnsGroups.length} 个命名空间（索引共 ${xnsIndex.length} 个，${Math.round(xnsStaleMs / 1000)}s 前生成；用上方 group 检索框过滤）`}
             </Typography.Text>
+            {/* 2026-11-18：命名空间快捷筛选 chips（全部 + 每个命名空间的分组数），点击即只看该命名空间 */}
+            {xnsNamespaceStats.length > 1 ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '6px 0' }}>
+                <button
+                  type="button"
+                  className="config-center-xns-filter"
+                  aria-pressed={xnsNamespaceFilter === null}
+                  onClick={() => setXnsNamespaceFilter(null)}
+                  style={{
+                    padding: '2px 10px',
+                    borderRadius: 999,
+                    border: '1px solid transparent',
+                    cursor: 'pointer',
+                    fontWeight: xnsNamespaceFilter === null ? 600 : 400,
+                    background: xnsNamespaceFilter === null ? 'rgba(11,107,95,0.12)' : 'transparent',
+                  }}
+                >
+                  全部 {xnsBaseMatches.length}
+                </button>
+                {xnsNamespaceStats.map((stat) => (
+                  <button
+                    key={stat.namespaceId}
+                    type="button"
+                    className="config-center-xns-filter"
+                    aria-pressed={xnsNamespaceFilter === stat.namespaceId}
+                    onClick={() => setXnsNamespaceFilter(
+                      xnsNamespaceFilter === stat.namespaceId ? null : stat.namespaceId,
+                    )}
+                    style={{
+                      padding: '2px 10px',
+                      borderRadius: 999,
+                      border: '1px solid transparent',
+                      cursor: 'pointer',
+                      fontWeight: xnsNamespaceFilter === stat.namespaceId ? 600 : 400,
+                      background: xnsNamespaceFilter === stat.namespaceId ? 'rgba(11,107,95,0.12)' : 'transparent',
+                    }}
+                  >
+                    {stat.namespaceId} {stat.count}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {/* 2026-11-18：按命名空间分组 + 可折叠；表头用内联样式（样式预算已贴上限），类名与行区分避免被 roving 选中 */}
             {xnsGroups.map((nsGroup) => {
               const collapsed = collapsedNamespaces.includes(nsGroup.namespaceId);
