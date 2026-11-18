@@ -7,8 +7,21 @@
    纯函数均可 node 直跑直测。 */
 
 export const WINDOW_TABLE_OVERSCAN_ROWS = 6;
-// 可见区距渲染窗口边缘 ≤3 行才滑移窗口（滚动量化：窗口滑移伴随新行挂载）
-export const WINDOW_TABLE_SLIDE_MARGIN_ROWS = 3;
+/* 可见区距渲染窗口边缘 ≤N 行才滑移窗口（滚动量化：窗口滑移伴随新行挂载）。
+ *
+ * 2026-11-18 依据（生产实测 + CDP 采样）：
+ *   · 连接中心 326 行、每帧 40px 滚动下，p50 9.7ms 但 p95 76ms、max 113ms，
+ *     119 帧里 8 帧超过 32ms——卡顿是真实现象，不是极端扫动造成的假象；
+ *   · 同一页面 486 行但**不做窗口化**的配置中心，滚动 p50/p95 均为 10ms、零长帧，
+ *     说明成本不在行数，而在「滑移触发整表重渲」这一动作本身；
+ *   · CPU 采样热点全部落在 antd/react-dom 内部（表格重渲 + 样式重算 ~37%），
+ *     业务代码无一进榜——所以能动的杠杆只有「少滑几次」。
+ *
+ * 滑移阈值 = overscan − margin。margin 由 3 降到 1 后阈值 3 行→5 行，
+ * 滑移次数约减 40%，而**挂载行数不变**（重渲单次成本不涨）；
+ * 缓冲区仍有 6 行（≈425px）吸收渲染延迟，不会露白。
+ * 注意方向：margin 越大阈值越小、滑移越频繁——上一版把这条理解反了。 */
+export const WINDOW_TABLE_SLIDE_MARGIN_ROWS = 1;
 
 export interface WindowedRenderView {
   start: number;
