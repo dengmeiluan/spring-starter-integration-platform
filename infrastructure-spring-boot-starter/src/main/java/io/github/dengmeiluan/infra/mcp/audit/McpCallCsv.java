@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.mcp.audit;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -78,6 +79,8 @@ public final class McpCallCsv {
         out.append("group,name,count,failed,avgMs,maxMs\r\n");
         appendGroup(out, "byKey", view == null ? null : view.get("byKey"), "keyName", "keyId");
         appendGroup(out, "byTool", view == null ? null : view.get("byTool"), "tool", "tool");
+        // 小时段的 name 是 epoch 毫秒，直接印出来没人能读——先转成 ISO-8601 UTC 整点
+        appendGroup(out, "byHour", hoursOf(view), "hourText", "hourText");
         return out.toString();
     }
 
@@ -86,13 +89,51 @@ public final class McpCallCsv {
         int total = 0;
         Object byKey = view == null ? null : view.get("byKey");
         Object byTool = view == null ? null : view.get("byTool");
+        Object byHour = view == null ? null : view.get("byHour");
         if (byKey instanceof List) {
             total += ((List<?>) byKey).size();
         }
         if (byTool instanceof List) {
             total += ((List<?>) byTool).size();
         }
+        if (byHour instanceof List) {
+            total += ((List<?>) byHour).size();
+        }
         return total;
+    }
+
+    /**
+     * 把 {@code byHour} 的 epoch 毫秒转成 ISO-8601 UTC 整点字符串。
+     *
+     * <p>为什么在导出层转：CSV 是给人看也给脚本读的，`1700000000000` 这种数字
+     * 在读的人眼里是噪声；而 `2023-11-14T22:00Z` 既能读也能被脚本解析。
+     * 面板里显示的是 `HH:mm`（本地化阅读），导出用完整 ISO —— 归档文件必须自解释。
+     */
+    private static List<Map<String, Object>> hoursOf(Map<String, Object> view) {
+        Object rows = view == null ? null : view.get("byHour");
+        if (!(rows instanceof List)) {
+            return null;
+        }
+        List<Map<String, Object>> out = new java.util.ArrayList<Map<String, Object>>();
+        for (Object row : (List<?>) rows) {
+            if (!(row instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> entry = (Map<?, ?>) row;
+            Object hour = entry.get("hour");
+            Map<String, Object> copy = new LinkedHashMap<String, Object>();
+            if (hour instanceof Number) {
+                copy.put("hourText", java.time.Instant.ofEpochMilli(((Number) hour).longValue()).toString());
+            } else if (hour != null) {
+                copy.put("hourText", String.valueOf(hour));
+            }
+            copy.put("count", entry.get("count"));
+            copy.put("failed", entry.get("failed"));
+            copy.put("avgMs", entry.get("avgMs"));
+            copy.put("maxMs", entry.get("maxMs"));
+            out.add(copy);
+        }
+        return out;
     }
 
     private static void appendGroup(StringBuilder out, String group, Object rows, String nameField, String fallbackField) {

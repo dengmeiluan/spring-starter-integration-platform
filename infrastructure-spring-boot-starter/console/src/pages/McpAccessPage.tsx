@@ -677,7 +677,7 @@ export default function McpAccessPage() {
       // 说「已导出 N 条」就必须真的是 N 条。
       const rows = csv.split('\r\n').filter((line, index) => index > 0 && line.trim() !== '').length;
       if (format === 'summary') {
-        messageApi.success(`已导出汇总 ${rows} 行（按 key + 按工具）`);
+        messageApi.success(`已导出汇总 ${rows} 行（按 key / 工具 / 小时）`);
         return;
       }
       messageApi.success(
@@ -2964,7 +2964,7 @@ export default function McpAccessPage() {
             menu={{
               items: [
                 { key: 'detail', label: '导出明细 CSV' },
-                { key: 'summary', label: '导出汇总 CSV（按 key + 按工具）' },
+                { key: 'summary', label: '导出汇总 CSV（按 key / 工具 / 小时）' },
               ],
               onClick: ({ key }) => void exportCalls(key === 'summary' ? 'summary' : 'detail'),
             }}

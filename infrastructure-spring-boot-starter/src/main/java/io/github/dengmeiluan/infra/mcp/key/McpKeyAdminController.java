@@ -124,15 +124,15 @@ public class McpKeyAdminController {
             @RequestParam(value = "status", required = false) final String status,
             @RequestParam(value = "minMs", required = false) final Integer minMs,
             @RequestParam(value = "format", required = false) final String format) {
-        Map<String, Object> view = service.calls(caller(), keyId, limit, Integer.valueOf(0));
-        Object rawRows = view.get("calls");
-        java.util.List<java.util.Map<String, Object>> rows = McpCallFilter.apply(
-                rawRows instanceof java.util.List ? (java.util.List<?>) rawRows : java.util.Collections.emptyList(),
-                keyword, window, status, minMs, System.currentTimeMillis());
-        int scanned = rawRows instanceof java.util.List ? ((java.util.List<?>) rawRows).size() : 0;
-        Map<String, Object> filtered = new java.util.LinkedHashMap<String, Object>(view);
-        filtered.put("calls", rows);
-        filtered.put("count", Integer.valueOf(rows.size()));
+        // **不要**在这里自己再筛一遍、再把结果覆盖进 view：那样 byKey / byTool / byHour
+        // 仍是**未筛选**那份的聚合——导出汇总会带着被筛掉的行，而明细却已经筛过。
+        // 这类不一致不会报错，只会让「导出的汇总」与「导出的明细」互相矛盾。
+        // 直接复用带筛选的 service 方法：三条汇总与 calls / count / scanned 全在同一条链上算。
+        Map<String, Object> filtered = service.calls(caller(), keyId, limit, Integer.valueOf(0),
+                keyword, window, status, minMs);
+        int scanned = filtered.get("scanned") instanceof Integer
+                ? ((Integer) filtered.get("scanned")).intValue()
+                : McpCallCsv.rowCount(filtered);
         // format=summary 导「汇总」（按 key + 按工具的聚合），默认导明细。两个都是单行表头的
         // 纯 CSV——汇总若塞进明细开头，那一行会变成数据，让解析器静默算错。
         boolean summary = "summary".equalsIgnoreCase(format);
@@ -150,7 +150,7 @@ public class McpKeyAdminController {
                         : McpCallCsv.rowCount(filtered)))
                 .header("X-MCP-Export-Scanned", String.valueOf(scanned))
                 .header("X-MCP-Export-Filtered", String.valueOf(!McpCallFilter.isNoop(keyword, window, status, minMs)))
-                .header("X-MCP-Export-Truncated", String.valueOf(Boolean.TRUE.equals(view.get("truncated"))))
+                .header("X-MCP-Export-Truncated", String.valueOf(Boolean.TRUE.equals(filtered.get("truncated"))))
                 .contentType(org.springframework.http.MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .body(body);
     }

@@ -318,7 +318,7 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
   「表格 3 条」与「汇总 47 次」会互相矛盾，而且不会报错。
 
 导出侧的两个文件刻意分开：`format=detail` 是一行一条调用；`format=summary` 是
-`group,name,count,failed,avgMs,maxMs` 单行表头 + `byKey`/`byTool` 两段。
+`group,name,count,failed,avgMs,maxMs` 单行表头 + `byKey` / `byTool` / `byHour` 三段（`byHour` 的 name 是 ISO-8601 UTC 整点，不是 epoch 数字）。
 **汇总绝不塞进明细文件开头**——CSV 没有注释行，前言会被解析器当成数据，列全部错位且不报错。
 
 #### 面板交互契约（console 的 MCP 面）

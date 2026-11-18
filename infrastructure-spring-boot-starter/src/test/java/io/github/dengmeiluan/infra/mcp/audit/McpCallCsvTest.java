@@ -102,6 +102,43 @@ class McpCallCsvTest {
     }
 
     @Test
+    void summaryCsvIncludesHourGroupWithReadableTimestamps() {
+        // 小时段的 name 是 epoch 毫秒：直接印出来在读的人眼里是噪声，
+        // 转成 ISO-8601 UTC 整点后「既能读，也能被脚本解析」——归档文件必须自解释。
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        view.put("byHour", Arrays.asList(call(
+                "hour", Long.valueOf(1_700_000_000_000L),
+                "count", Integer.valueOf(4),
+                "failed", Integer.valueOf(0),
+                "avgMs", Long.valueOf(25L),
+                "maxMs", Long.valueOf(60L))));
+
+        String csv = McpCallCsv.renderSummary(view);
+        String[] lines = csv.substring(1).split("\r\n");
+        assertEquals("group,name,count,failed,avgMs,maxMs", lines[0], "三段共用同一个单行表头");
+        assertEquals("byHour,2023-11-14T22:13:20Z,4,0,25,60", lines[1], "小时段用 ISO-8601 UTC");
+        assertEquals(1, McpCallCsv.summaryRowCount(view), "行数必须把小时段算进去");
+    }
+
+    @Test
+    void summaryCsvPutsThreeGroupsInAFixedOrder() {
+        // 顺序固定：byKey → byTool → byHour。改动等于改变对外口径，读取方的脚本会断。
+        Map<String, Object> view = new LinkedHashMap<String, Object>();
+        view.put("byKey", Arrays.asList(call("keyName", "k1", "count", Integer.valueOf(1),
+                "failed", Integer.valueOf(0), "avgMs", Long.valueOf(1L), "maxMs", Long.valueOf(1L))));
+        view.put("byTool", Arrays.asList(call("tool", "t1", "count", Integer.valueOf(1),
+                "failed", Integer.valueOf(0), "avgMs", Long.valueOf(1L), "maxMs", Long.valueOf(1L))));
+        view.put("byHour", Arrays.asList(call("hour", Long.valueOf(1_700_000_000_000L), "count", Integer.valueOf(1),
+                "failed", Integer.valueOf(0), "avgMs", Long.valueOf(1L), "maxMs", Long.valueOf(1L))));
+
+        String[] lines = McpCallCsv.renderSummary(view).substring(1).split("\r\n");
+        assertTrue(lines[1].startsWith("byKey,"));
+        assertTrue(lines[2].startsWith("byTool,"));
+        assertTrue(lines[3].startsWith("byHour,"));
+        assertEquals(3, McpCallCsv.summaryRowCount(view));
+    }
+
+    @Test
     void toleratesNonMapRowsWithoutBlowingUp() {
         // 存储实现若返回了非 Map（宿主自定义实现），导出不该 500——顶多少一行。
         Map<String, Object> view = new LinkedHashMap<String, Object>();

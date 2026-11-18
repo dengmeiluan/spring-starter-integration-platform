@@ -184,6 +184,36 @@ class McpKeyAdminControllerTest {
         assertEquals("true", failedOnly.getResponse().getHeader("X-MCP-Export-Filtered"));
     }
 
+    @Test
+    void exportSummaryAggregatesTheFilteredRowsNotTheWholeWindow() throws Exception {
+        // 实测缺陷：导出端原先自己筛一遍、再把结果覆盖进 view，而 byKey/byTool/byHour
+        // 仍是**未筛选**那份的聚合——带筛选导汇总时，汇总里会混进被筛掉的行。
+        // 这类不一致不报错，只会让「导出的汇总」与「导出的明细」互相矛盾。
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+
+        MvcResult created = mvc.perform(post("/api/infrastructure/mcp/keys")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(spec("cursor-readonly", "infra:connection:view")))
+                .andExpect(status().isCreated()).andReturn();
+        String id = body(created).path("data").path("key").path("id").asText();
+        service.recordCall(service.findById(id), "infra_resources", true, 5L);
+        service.recordCall(service.findById(id), "infra_resources", true, 7L);
+        service.recordCall(service.findById(id), "infra_connections", false, 900L);
+
+        MvcResult onlyFast = mvc.perform(get("/api/infrastructure/mcp/keys/calls/export")
+                        .param("format", "summary")
+                        .param("keyword", "infra_resources"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String csv = onlyFast.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(csv.contains("infra_resources"), "筛到的工具该在汇总里");
+        assertFalse(csv.contains("infra_connections"),
+                "被筛掉的工具不该出现在汇总里——否则汇总与明细互相矛盾");
+        // 三段各一行：byKey 1 + byTool 1 + byHour 1（筛后只剩同一 key / 同一工具 / 同一小时）
+        assertEquals("3", onlyFast.getResponse().getHeader("X-MCP-Export-Rows"), "三段各一行");
+    }
+
     // ───────────── 主链 ─────────────
 
     @Test

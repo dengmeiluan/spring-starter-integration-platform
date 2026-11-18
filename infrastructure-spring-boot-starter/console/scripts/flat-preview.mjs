@@ -133,9 +133,30 @@ function api(path, search) {
           String(b.count ? Math.round(b.totalMs / b.count) : 0), String(b.maxMs),
         ].join(','));
       };
+      // 小时段：name 用 ISO-8601 UTC 整点（与后端 hoursOf 同口径）
+      const hourAgg = () => {
+        const map = new Map();
+        for (const call of rows) {
+          const bucketStart = call.at - (call.at % 3_600_000);
+          const b = map.get(bucketStart) || { count: 0, failed: 0, totalMs: 0, maxMs: 0 };
+          b.count += 1;
+          if (!call.ok) b.failed += 1;
+          b.totalMs += Number(call.ms || 0);
+          b.maxMs = Math.max(b.maxMs, Number(call.ms || 0));
+          map.set(bucketStart, b);
+        }
+        return [...map.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([hour, b]) => [
+            new Date(hour).toISOString().replace(/\.\d{3}Z$/, 'Z'),
+            String(b.count), String(b.failed),
+            String(b.count ? Math.round(b.totalMs / b.count) : 0), String(b.maxMs),
+          ].join(','));
+      };
       const body = [
         ...agg((c) => c.keyName || c.keyId || 'unknown').map((row) => 'byKey,' + row),
         ...agg((c) => c.tool || 'unknown').map((row) => 'byTool,' + row),
+        ...hourAgg().map((row) => 'byHour,' + row),
       ];
       return {
         __csv: `${'\uFEFF'}group,name,count,failed,avgMs,maxMs\r\n${body.join('\r\n')}${body.length ? '\r\n' : ''}`,
