@@ -1295,6 +1295,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       content: '旧明文立即失效。所有已配置这个 key 的客户端都要换成新明文——这通常意味着要改一圈配置。',
       okText: '轮换',
       cancelText: '取消',
+      // 和「撤销」同一条理由：轮换会让旧明文立即失效、所有客户端都要改一圈配置，
+      // 误触成本远大于多点一次的代价。antd 默认聚焦 OK，回车就会轮换——改聚焦「取消」。
+      autoFocusButton: 'cancel',
       onOk: async () => {
         try {
           const issued = await rotateMcpKey(key.id);

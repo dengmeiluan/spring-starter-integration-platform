@@ -965,6 +965,15 @@ test('「以此为模板签发」必须真的签发新 key，不是编辑原 key
   assert.match(page, /placeholder=\{templateFrom \? `可填 \$\{templateFrom\}-copy` : '请输入名称（必填）'\}/);
 });
 
+test('所有破坏性确认框都默认聚焦「取消」（轮换和撤销一样）', () => {
+  // 2026-11-19 实测：撤销有 autoFocusButton: 'cancel'，轮换没有——而轮换的文案自己写着
+  // 「旧明文立即失效、所有客户端都要换」。antd 默认聚焦 OK，打开后顺手回车就轮换了。
+  const confirms = (page.match(/Modal\.confirm\(\{/g) ?? []).length;
+  const cancelFocus = (page.match(/autoFocusButton: 'cancel'/g) ?? []).length;
+  assert.ok(confirms > 0, '没找到 Modal.confirm，判据失效');
+  assert.strictEqual(cancelFocus, confirms, `${confirms} 个确认框里只有 ${cancelFocus} 个默认聚焦「取消」`);
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
