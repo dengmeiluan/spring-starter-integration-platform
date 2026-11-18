@@ -17,7 +17,7 @@ import {
 } from 'antd';
 import { CopyOutlined, DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import type { InputRef } from 'antd';
-import { runMcpDoctor, type DoctorInput, type DoctorReport } from './mcpDoctor';
+import { runMcpDoctor, usableKeyCount, type DoctorInput, type DoctorReport } from './mcpDoctor';
 import {
   exportMcpCallsCsv,
   getMcpOverview,
@@ -496,6 +496,8 @@ export default function McpAccessPage() {
   // ── 体检 ────────────────────────────────────────────────────────────────
   const [doctorRunning, setDoctorRunning] = useState(false);
   const [doctorReport, setDoctorReport] = useState<DoctorReport | null>(null);
+  /** 本次体检的输入：JSON 里要带上下文快照，「哪项不合格」离开「哪个端点」就读不懂。 */
+  const [doctorInput, setDoctorInput] = useState<DoctorInput | null>(null);
   /** 体检结果区块：出结果后滚到可见（606 宿主高度下它落在按钮下方，不滚就看不见）。 */
   const doctorRef = useRef<HTMLDivElement | null>(null);
 
@@ -1250,6 +1252,7 @@ export default function McpAccessPage() {
       };
       const report = runMcpDoctor(input);
       setDoctorReport(report);
+      setDoctorInput(input);
       if (report.verdict === 'fail') {
         messageApi.error(report.summary);
       } else {
@@ -1529,6 +1532,23 @@ export default function McpAccessPage() {
                     verdict: doctorReport.verdict,
                     summary: doctorReport.summary,
                     checkedAt: new Date().toISOString(),
+                    // 上下文快照：巡检脚本拿到「哪项不合格」时，还要知道这是哪个端点、
+                    // 几个工具、几把可用 key——否则结论脱离现场，半年后没法复现。
+                    snapshot: {
+                      endpoint: overview?.endpoint ?? null,
+                      transport: overview?.transport ?? null,
+                      protocolVersion: overview?.protocolVersion ?? null,
+                      serverName: overview?.serverName ?? null,
+                      serverVersion: overview?.serverVersion ?? null,
+                      toolGroups: overview?.tools.length ?? null,
+                      actions: overview?.tools.reduce((sum, tool) => sum + tool.actionPolicy.length, 0) ?? null,
+                      resources: overview?.resources?.length ?? null,
+                      prompts: overview?.prompts?.length ?? null,
+                      keys: keys.length,
+                      usableKeys: doctorInput ? usableKeyCount(doctorInput) : null,
+                      productionWrite: overview?.productionWrite ?? null,
+                      auditRetentionDays: callsRetentionDays,
+                    },
                     checks: doctorReport.checks.map((check) => ({
                       key: check.key,
                       label: check.label,

@@ -484,7 +484,8 @@ test('留档按 key 汇总：服务端算、前端只渲染、口径写明窗口
 test('「运行体检」必须做判定，不能只把两个响应打印出来就报通过', () => {
   // 实测缺陷：原来它只是 JSON.stringify(overview + keys) 然后无条件提示「体检通过」——
   // 零可用 key（所有请求 401）也照样「通过」。体检不体检，比没有体检更危险。
-  assert.match(page, /import \{ runMcpDoctor, type DoctorInput, type DoctorReport \} from '\.\/mcpDoctor'/, '页面没有接判定模块');
+  // 2026-11-18：导入行新增 usableKeyCount（JSON 快照复用同一份判定），断言放宽到「从 mcpDoctor 导入」
+  assert.match(page, /import \{[^}]*runMcpDoctor[^}]*\} from '\.\/mcpDoctor'/, '页面没有接判定模块');
   assert.match(page, /const report = runMcpDoctor\(input\)/, '体检没有调用判定函数');
   assert.match(page, /report\.verdict === 'fail'/, '体检没有按结论分流提示');
   // 结果必须显示出来（逐条「结论 + 建议」），不能只弹一条 toast
@@ -670,6 +671,19 @@ test('体检结果可复制为 JSON（机器消费者要结构化，不是 Markd
   assert.match(page, /key: check\.key,[\s\S]{0,120}?level: check\.level/, 'JSON 的 checks 缺稳定键或缺级别');
   // action 只在不合格/需注意时才有：缺省不能被写成空字符串
   assert.match(page, /\.\.\.\(check\.action \? \{ action: check\.action \} : \{\}\)/, 'action 缺省时应省略而不是空串');
+});
+
+test('体检 JSON 带上下文快照（结论脱离现场就读不懂）', () => {
+  // 「哪项不合格」离开「哪个端点、几个工具、几把可用 key」就没法复现。
+  // 巡检脚本归档时，快照比检查项更重要——它记录了结论是在什么配置下得出的。
+  assert.match(page, /snapshot: \{/, 'JSON 缺 snapshot');
+  for (const field of ['endpoint', 'transport', 'protocolVersion', 'serverName', 'serverVersion', 'toolGroups', 'actions', 'resources', 'prompts', 'keys', 'usableKeys', 'productionWrite', 'auditRetentionDays']) {
+    assert.ok(page.includes(`${field}:`), `snapshot 缺 ${field}`);
+  }
+  // usableKeys 走与体检同一份判定函数：两处各算一遍迟早不一致
+  assert.match(page, /usableKeys: doctorInput \? usableKeyCount\(doctorInput\) : null/, 'usableKeys 没有复用体检的判定');
+  // 体检输入要被记住，否则复制 JSON 时拿不到快照
+  assert.match(page, /const \[doctorInput, setDoctorInput\] = useState<DoctorInput \| null>\(null\)/, '没有记住体检输入');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
