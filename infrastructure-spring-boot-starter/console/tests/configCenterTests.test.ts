@@ -130,7 +130,7 @@ test('diff failures do not fall through to an identical verdict', () => {
 });
 
 test('diff supports repair by picking the right-hand data id manually', () => {
-  assert.match(diffDrawerSource, /手动指定右侧 Data ID/);
+  assert.match(diffDrawerSource, /手动指定目标环境的 Data ID/);
   assert.match(pageSource, /onPickRightDataId/);
 });
 
@@ -159,5 +159,13 @@ test('page is routed and reachable from the left spine', () => {
 
 test('narrow viewports collapse the two-column body', () => {
   assert.match(styles, /@media \(max-width: 720px\)[\s\S]{0,400}\.config-center-body/);
+});
+
+test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左右）', () => {
+  // 2026-11-19：窄屏把两栏折成行内，「右侧 Data ID」就没有指代物了。
+  // 改成按名字引用——同一抽屉里 select 的 label 就叫「目标环境」，用它。
+  assert.ok(!diffDrawerSource.includes('右侧 Data ID'), '「右侧」在窄屏折叠后没有指代物');
+  assert.match(diffDrawerSource, /目标环境的 Data ID 由后端按「同名 → 去环境前后缀」自动配对/);
+  assert.ok((diffDrawerSource.match(/手动指定目标环境的 Data ID/g) ?? []).length >= 2, '两处手动指定都要改成按名字引用');
 });
 }

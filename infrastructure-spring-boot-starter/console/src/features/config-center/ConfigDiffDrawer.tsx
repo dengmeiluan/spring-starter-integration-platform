@@ -106,7 +106,7 @@ export default function ConfigDiffDrawer({
             placeholder="选择要对比的命名空间"
           />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            右侧 Data ID 由后端按「同名 → 去环境前后缀」自动配对
+            目标环境的 Data ID 由后端按「同名 → 去环境前后缀」自动配对
           </Typography.Text>
         </Space>
       ) : null}
@@ -132,10 +132,10 @@ export default function ConfigDiffDrawer({
                 这里只描述**这一支真正代表的事**：请求失败。
               */}
               <Typography.Text type="secondary">
-                想确认是"配不上"还是"内容有差异"：先重试一次；仍失败时用下面的手动指定右侧 Data ID。
+                想确认是"配不上"还是"内容有差异"：先重试一次；仍失败时用下面的手动指定目标环境的 Data ID。
               </Typography.Text>
               <Space size={8} wrap>
-                <Typography.Text type="secondary">手动指定右侧 Data ID：</Typography.Text>
+                <Typography.Text type="secondary">手动指定目标环境的 Data ID：</Typography.Text>
                 <Select
                   showSearch
                   size="small"
@@ -165,7 +165,7 @@ export default function ConfigDiffDrawer({
                 查找，都没有配上。<Typography.Text strong>这不代表两边没有差异——是还没比过。</Typography.Text>
               </Typography.Text>
               <Space size={8}>
-                <Typography.Text type="secondary">手动指定右侧 Data ID：</Typography.Text>
+                <Typography.Text type="secondary">手动指定目标环境的 Data ID：</Typography.Text>
                 <Select
                   showSearch
                   placeholder="选择要对比的 Data ID"
