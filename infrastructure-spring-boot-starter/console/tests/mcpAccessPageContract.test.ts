@@ -537,7 +537,8 @@ test('按工具汇总：阈值筛出慢调用后回答「哪个工具慢」，�
   assert.match(api, /byTool: asArray<McpCallToolSummary>\(body\.byTool\)/, '映射没有透传 byTool');
   assert.match(page, /aria-label="按工具汇总"/, '没有渲染按工具汇总');
   assert.match(page, /慢的在前/, '没有说明排序口径（按最大耗时倒序）');
-  assert.match(page, /setCallKeyword\(row\.tool \?\? ''\)/, '工具名不可下钻');
+  // 2026-11-18 下钻统一走 jumpToAudit（它内部 setCallKeyword + 接管焦点）
+  assert.match(page, /onClick=\{\(\) => jumpToAudit\(row\.tool \?\? ''\)\}/, '工具名不可下钻');
 });
 
 test('导出分「明细 / 汇总」两档，汇总是独立文件而不是塞前言', () => {
@@ -561,8 +562,9 @@ test('工具目录 → 留档：查这个工具，且一并解掉 key 作用域'
   // 看完工具策略后的下一个问题就是「它最近在干什么」。若跳过去还锁在某把 key 上，
   // 用户很可能看到 0 条并以为「没调用过」——空结果被误读成事实。
   assert.match(page, /查这个工具的留档/, '工具详情没有到留档的入口');
-  assert.match(page, /setSelectedKeyId\(null\);\s*\n\s*setActiveTab\('audit'\);/, '跳转没有解掉 key 作用域');
-  assert.match(page, /setCallKeyword\(activeTool\.name\)/, '跳转没有把工具名带进关键字');
+  assert.match(page, /setSelectedKeyId\(null\);\s*\n\s*jumpToAudit\(activeTool\.name\);/, '跳转没有解掉 key 作用域');
+  // 关键字在 jumpToAudit 内部设置（统一入口）
+  assert.match(page, /jumpToAudit\(activeTool\.name\)/, '跳转没有把工具名带进关键字');
   // 工具行本身是 button：入口放在详情面板，避免嵌套 button 的无效结构
   assert.match(page, /className="mcp-link-button mcp-tool-ledger-link"/, '入口应是详情面板里的链接按钮');
 });
@@ -594,6 +596,19 @@ test('按小时分布：回答「几点开始慢」，且不补空小时', () =>
   // 空档不许补：补出来的空柱会被读成「这些小时有数据且都是 0」
   assert.match(page, /callsByHour\.length > 1/, '单桶时不该画分布图');
   assert.match(page, /只列出现过的小时/, '没有声明「不补空档」的口径');
+});
+
+test('键盘可达性：换台后焦点交给面板，筛选结果有礼貌播报', () => {
+  // 跳到别的工作台时，焦点原本停在被卸载的按钮上——键盘与读屏用户会「掉在原地」。
+  assert.match(page, /tabIndex=\{-1\}\s*\n\s*ref=\{stageRef\}/, '面板不可程序化聚焦');
+  assert.match(page, /const jumpToAudit = useCallback/, '没有统一的跳转入口');
+  assert.match(page, /pendingStageFocus\.current = true;/, '跳转没有标记要接管焦点');
+  assert.match(page, /stageRef\.current\?\.focus\(\)/, '跳转后没有把焦点交给面板');
+  // 视觉上 KPI 数字会跳，读屏听不到——用礼貌级播报补上，并带上「扫描了多少条」
+  assert.match(page, /className="mcp-sr-only" aria-live="polite" aria-atomic="true"/, '没有结果播报');
+  assert.match(page, /筛选结果 \$\{filteredCalls\.length\} 条，扫描 \$\{callsScanned\} 条/, '播报口径不完整（只说命中会被听成没有调用过）');
+  // 只给读屏的文本不能用 display:none（会一起从无障碍树里删掉）
+  assert.doesNotMatch(css, /\.mcp-sr-only \{[^}]*display:\s*none/, 'sr-only 不能用 display:none');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {

@@ -1272,6 +1272,30 @@ export default function McpAccessPage() {
 
   // ─────────────────────────── 键盘切换 ───────────────────────────────────
 
+  /**
+   * 下钻/跳转会切换工作台，但**焦点仍留在原来的按钮上**——那个按钮此刻已被卸载或移出视口，
+   * 键盘与读屏用户会「掉在原地」。用一次性标记把焦点交给新面板：
+   * 只在「因跳转而换台」时接管，用户自己点 rail 换台时不动焦点（那是他自己选的）。
+   */
+  const stageRef = useRef<HTMLElement | null>(null);
+  const pendingStageFocus = useRef(false);
+  const jumpToAudit = useCallback((keyword: string) => {
+    pendingStageFocus.current = true;
+    setActiveTab('audit');
+    setCallKeyword(keyword);
+    setCallPage(0);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingStageFocus.current) {
+      return;
+    }
+    pendingStageFocus.current = false;
+    // 等新面板提交后再聚焦：同一帧里 ref 还指向旧面板
+    const timer = window.setTimeout(() => stageRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [activeTab]);
+
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const index = WORKBENCHES.findIndex((item) => item.key === activeTab);
     if (index < 0) {
@@ -1672,9 +1696,7 @@ export default function McpAccessPage() {
                     // 一起解掉 key 作用域：从工具进来问的是「这个工具整体怎么样」，
                     // 若还锁在某把 key 上，用户很可能看到 0 条并以为「没调用过」。
                     setSelectedKeyId(null);
-                    setActiveTab('audit');
-                    setCallKeyword(activeTool.name);
-                    setCallPage(0);
+                    jumpToAudit(activeTool.name);
                   }}
                 >
                   查这个工具的留档
@@ -2740,6 +2762,13 @@ export default function McpAccessPage() {
     const last = filteredCalls.reduce((max, call) => Math.max(max, call.at ?? 0), 0);
     return (
       <div className="mcp-stage-body">
+        {/* 筛选一改，视觉上 KPI 数字会跳，但读屏用户听不到——用礼貌级播报补上。
+            播报里带上「扫描了多少条」：只说「命中 0 条」会被听成「没有调用过」。 */}
+        <span className="mcp-sr-only" aria-live="polite" aria-atomic="true">
+          {callsLoading
+            ? '正在读取调用留档'
+            : `筛选结果 ${filteredCalls.length} 条，扫描 ${callsScanned} 条`}
+        </span>
         <div className="mcp-kpi-row">
           <div className="mcp-kpi">
             <span className="mcp-kpi-value">{filteredCalls.length}</span>
@@ -2790,9 +2819,12 @@ export default function McpAccessPage() {
                     type="button"
                     className="mcp-link-button"
                     onClick={() => {
+                      // 汇总条与表格在同一个工作台（审计页）：换 scope 后把焦点交给舞台，
+                      // 否则焦点停在刚被卸载的汇总按钮上，键盘用户会「掉在原地」。
                       setSelectedKeyId(row.keyId ?? null);
                       setCallPage(0);
                       void loadCalls(row.keyId ?? undefined);
+                      window.setTimeout(() => stageRef.current?.focus(), 0);
                     }}
                   >
                     {row.keyName || row.keyId}
@@ -2815,7 +2847,7 @@ export default function McpAccessPage() {
                 <button
                   type="button"
                   className="mcp-link-button"
-                  onClick={() => { setCallKeyword(row.tool ?? ''); setCallPage(0); }}
+                  onClick={() => jumpToAudit(row.tool ?? '')}
                 >
                   {row.tool || '未知工具'}
                 </button>
@@ -3297,6 +3329,9 @@ export default function McpAccessPage() {
           role="tabpanel"
           id={`mcp-panel-${activeTab}`}
           aria-labelledby={`mcp-tab-${activeTab}`}
+          // 可程序化聚焦：下钻换台后把焦点交给面板，否则焦点停在已消失的按钮上
+          tabIndex={-1}
+          ref={stageRef}
         >
           <div className="mcp-stage-head">
             <span className="mcp-eyebrow">{current.no} / {current.eyebrow}</span>
