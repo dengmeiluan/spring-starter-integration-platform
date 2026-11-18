@@ -49,7 +49,6 @@ export function useResizableDrawer(storageKey: string) {
 
   const startDrawerResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
     event.preventDefault();
-    const startX = event.clientX;
     const baseWidth = widthRef.current ?? DRAWER_DEFAULT_WIDTH;
     const clamp = (value: number) => Math.min(
       DRAWER_WIDTH_RANGE[1],

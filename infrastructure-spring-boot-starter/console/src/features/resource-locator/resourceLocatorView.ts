@@ -1940,7 +1940,6 @@ export const resourceSourceHealthSummary = (
 
   const failed = scanStates.filter((s) => s.status === 'FAILED');
   const partial = scanStates.filter((s) => s.status === 'PARTIAL');
-  const success = scanStates.filter((s) => s.status === 'SUCCESS');
   const latestAttempt = scanStates
     .map((s) => s.lastAttemptAt)
     .filter((v): v is string => Boolean(v))
