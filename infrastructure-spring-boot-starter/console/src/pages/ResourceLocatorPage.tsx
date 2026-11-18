@@ -98,6 +98,30 @@ type ResourceDetailTabKey = 'locations' | 'structure' | 'definition' | 'panels' 
 // displayValue / RESOURCE_COLUMN_SEARCH_TEXT / consolePageType / alertType 已下沉至
 // features/resource-locator/resourcePagePresentation（纯展示助手，便于单测）。
 
+/**
+ * 把任意请求错误压成一句可展示的原因（域码 + HTTP 码优先，其次原始 message）。
+ *
+ * <p>为什么需要：这个仓里多处失败态只写「请求失败或超时」，用户与排障者都无法区分
+ * 超时 / 无权限 / 功能未启用 / 数据面 5xx。域码是后端给的语义（如 DATA_PLANE_TIMEOUT），
+ * HTTP 码能区分网关层与业务层，两者一起足够定位下一步。
+ */
+function requestFailureReason(error: unknown): string {
+  if (error instanceof ApiError) {
+    const parts = [error.domainCode, error.httpStatus ? `HTTP ${error.httpStatus}` : undefined]
+      .filter((part): part is string => Boolean(part));
+    if (parts.length) {
+      return parts.join(' · ');
+    }
+    // 没有域码与 HTTP 码通常是**网络层**失败（断网/被拦截/CORS/DNS）——
+    // 此时原始 message 才是有用信息，别只回一句「未提供错误码」（实测被拦截时正是这种情形）。
+    return error.message ? error.message.slice(0, 80) : '网络层失败（无响应）';
+  }
+  if (error instanceof Error && error.message) {
+    return error.message.slice(0, 80);
+  }
+  return '未提供错误信息';
+}
+
 export default function ResourceLocatorPage() {
   const navigate = useNavigate();
   // 220 批：跨模块跳连接中心统一出口——postMessage 请门户切 tab 并透传筛选
@@ -338,15 +362,19 @@ export default function ResourceLocatorPage() {
 
   // 第七轮：目录统计失败不再与"无统计"同叙事且不可恢复——独立失败位给重试入口
   const [catalogStatsFailed, setCatalogStatsFailed] = useState(false);
+  // 2026-11-18：失败要说清原因。此前只显示「目录统计加载失败，点击重试」——
+  // 用户无法区分超时、无权限、还是功能未启用，只能反复点。现在带上域码与 HTTP 码。
+  const [catalogStatsErrorDetail, setCatalogStatsErrorDetail] = useState<string | null>(null);
   const loadCatalogStats = useCallback(() => {
     getCatalogStats()
       .then((stats) => {
         setCatalogStats(stats);
         setCatalogStatsFailed(false);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         setCatalogStats(null);
         setCatalogStatsFailed(true);
+        setCatalogStatsErrorDetail(requestFailureReason(error));
       });
   }, []);
   useEffect(() => {
@@ -2684,7 +2712,7 @@ export default function ResourceLocatorPage() {
               icon={<ReloadOutlined />}
               onClick={loadCatalogStats}
             >
-              目录统计加载失败，点击重试
+              目录统计加载失败{catalogStatsErrorDetail ? `（${catalogStatsErrorDetail}）` : ''}，点击重试
             </Button>
           ) : null}
         </div>
