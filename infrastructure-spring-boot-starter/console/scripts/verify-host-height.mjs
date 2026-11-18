@@ -268,11 +268,6 @@ const KNOWN_SCROLLERS = new Set([
 ]);
 
 const KNOWN_OVERFLOWS = new Set([
-  // 平台链接页页头在 390 宽下 257<280（2026-11-18 新增「无内部横滚」断言后暴露）。
-  // 页头自己 sw=280 / cw=257，但**没有任何子元素的实际右边界越界**——说明是某个
-  // min-content 撑起来的，需要单独排查来源。属该页既有窄屏债，不在「加断言」这轮一并改；
-  // 修好后失效检查会要求把这条删掉（基线只减不增）。
-  'mobile/links/div.platform-links-header.page-masthead',
 ]);
 
 /** 本轮真正命中的已知条目：跑完与基线比对，能发现「修好了但没删」的失效条目。 */

@@ -200,6 +200,10 @@
   .platform-link-footer { min-width: 0; }
   .platform-link-footer { flex-wrap: wrap; row-gap: 6px; }
   .platform-link-footer .ant-space { flex-wrap: wrap; }
+  /* 页头右侧动作组是 antd Space（默认 nowrap）：它是页头的直接子项，
+     自身 257 宽却要 280 的内容 —— 这就是那条 20px 基线的来源。 */
+  .platform-links-header .ant-space { flex-wrap: wrap; gap: 6px; }
+  .platform-links-header .ant-space-item { min-width: 0; }
   .infra-card-footer { min-width: 0; flex-wrap: wrap; }
 }
 
