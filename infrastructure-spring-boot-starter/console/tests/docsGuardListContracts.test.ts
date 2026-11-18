@@ -68,3 +68,19 @@ test('四条「同类事故」守卫必须都在清单里（漏一条就等于�
     assert.ok(DOC.includes(name), `设计系统守卫清单缺 ${name}——它是真实存在的守卫，不写就等于没告知`);
   }
 });
+
+test('CONTRIBUTING 的守卫纪律必须在，且点名的是真实存在的守卫', () => {
+  const contributing = read('CONTRIBUTING.md');
+  // 这条纪律是 2026-11-19 一天内三次踩坑的沉淀：判据恒真 / 条目写错 / 清单说小。
+  // 删掉它，下一个人会重新发明同样的错。
+  assert.match(contributing, /第七条纪律：\*\*允许清单与文档里的数字/, 'CONTRIBUTING 缺第七条纪律');
+  // 三条可机械执行的做法，缺一条这条纪律就退化成口号
+  for (const practice of ['允许清单逐条删掉跑一次', '文档里的数字一律由脚本算出', '判据必须显式拒绝「空输入」']) {
+    assert.ok(contributing.includes(practice), `第七条纪律缺做法「${practice}」`);
+  }
+  // 它点名的守卫必须真实存在（点错了等于没写）
+  for (const guard of ['guardMetaContracts', 'docsGuardListContracts', 'permissionDocsDrift']) {
+    assert.ok(contributing.includes(guard), `第七条纪律没有点名 ${guard}`);
+    read(`infrastructure-spring-boot-starter/console/tests/${guard}.test.ts`);
+  }
+});
