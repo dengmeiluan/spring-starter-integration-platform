@@ -5,6 +5,7 @@ import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type
 
 import type { TableProps } from 'antd';
 import { requestFailureReason } from '../utils/requestFailure';
+import { readoutHint } from '../features/resource-locator/readoutHint';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
@@ -2662,6 +2663,42 @@ export default function ResourceLocatorPage() {
    * 0 是结论（这里没有资源），「—」是实情（没拿到/还没扫）——假零比空白更危险。
    */
   const readoutUnknown = Boolean(listError) || !optionsLoaded;
+/*
+ * 2026-11-18：四个读数在拿不到数据时就显示「—」，但「—」本身不解释原因——
+ * 实测有用户看到四格全是破折号，无法判断是没权限、接口失败还是没扫完。
+ * 这里按优先级给出每格的解释（查询失败 > 选项未就绪 > 统计范围为空 > 维度未覆盖），
+ * 判据在纯函数 readoutHint 里，有单测。
+ */
+const readoutHints = {
+  logical: readoutHint('logical', {
+    listErrorReason: listError ? (catalogStatsErrorDetail ?? '列表查询失败') : null,
+    optionsLoaded,
+    statsLogicalCount: catalogStats?.logicalCount ?? null,
+    pagePhysicalCount: overviewMetrics.physicalResources,
+    hasSourceDimension: (catalogStats?.sourceCounts?.length || 0) > 0,
+  }),
+  physical: readoutHint('physical', {
+    listErrorReason: listError ? (catalogStatsErrorDetail ?? '列表查询失败') : null,
+    optionsLoaded,
+    statsLogicalCount: catalogStats?.logicalCount ?? null,
+    pagePhysicalCount: overviewMetrics.physicalResources,
+    hasSourceDimension: (catalogStats?.sourceCounts?.length || 0) > 0,
+  }),
+  source: readoutHint('source', {
+    listErrorReason: listError ? (catalogStatsErrorDetail ?? '列表查询失败') : null,
+    optionsLoaded,
+    statsLogicalCount: catalogStats?.logicalCount ?? null,
+    pagePhysicalCount: overviewMetrics.physicalResources,
+    hasSourceDimension: (catalogStats?.sourceCounts?.length || 0) > 0,
+  }),
+  drift: readoutHint('drift', {
+    listErrorReason: listError ? (catalogStatsErrorDetail ?? '列表查询失败') : null,
+    optionsLoaded,
+    statsLogicalCount: catalogStats?.logicalCount ?? null,
+    pagePhysicalCount: overviewMetrics.physicalResources,
+    hasSourceDimension: (catalogStats?.sourceCounts?.length || 0) > 0,
+  }),
+};
   const readoutValue = (value: number) => (
     readoutUnknown ? '—' : value.toLocaleString()
   );
@@ -2940,11 +2977,11 @@ export default function ResourceLocatorPage() {
       </div>
       {readoutCollapsed ? null : (
         <section className="infra-readout-band" aria-label="目录读数">
-        <div className="infra-readout-cell">
+        <div className="infra-readout-cell" title={readoutHints.logical ?? undefined}>
           <span className="infra-readout-value">{readoutValue(total)}</span>
           <span className="infra-readout-label">逻辑资源</span>
         </div>
-        <div className="infra-readout-cell">
+        <div className="infra-readout-cell" title={readoutHints.physical ?? undefined}>
           <span className="infra-readout-value">{readoutValue(physicalTotal)}</span>
           <span className="infra-readout-label">本页物理成员</span>
         </div>
@@ -2992,7 +3029,7 @@ export default function ResourceLocatorPage() {
         ) : (
           <div
             className="infra-readout-cell"
-            title="目录统计未提供来源维度（后端 catalog-stats 不返回 sourceCounts）——不是 0，是没有这项统计"
+            title={readoutHints.source ?? '来源维度不可用'}
           >
             <span className="infra-readout-value">—</span>
             <span className="infra-readout-label">来源</span>
@@ -3010,7 +3047,7 @@ export default function ResourceLocatorPage() {
           tabIndex={0}
           aria-pressed={driftChipActive}
           aria-label={`只看结构漂移的资源（${driftCount} 个）`}
-          title="点击只看结构漂移的资源；再点取消"
+          title={readoutUnknown ? (readoutHints.drift ?? "结构漂移不可用") : "点击只看结构漂移的资源；再点取消"}
           onClick={() => updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT'])}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') {
