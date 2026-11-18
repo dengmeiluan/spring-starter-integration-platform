@@ -2566,30 +2566,54 @@ export default function McpAccessPage() {
           ) : null}
 
           {inspectorTab === 'scope' ? (
-            <div className="mcp-inspector-body">
-              <div className="mcp-scope-list">
-                {(activeKey.allowedTools.length ? activeKey.allowedTools : tools.map((tool) => tool.name)).map((name) => {
-                  const tool = tools.find((item) => item.name === name);
-                  const writeCount = tool ? tool.actionPolicy.filter((p) => p.write).length : 0;
-                  return (
-                    <span className="mcp-flag" key={name}>
-                      {name} · {tool ? tool.actionPolicy.length : '—'}
-                      {writeCount ? ` · 写${writeCount}` : ''}
-                    </span>
-                  );
-                })}
-              </div>
-              <div className="mcp-scope-list">
-                {(activeKey.permissions ?? []).map((permission) => (
-                  <span className="mcp-flag" key={permission}>{permission}</span>
-                ))}
-                {activeKey.permissions.length === 0 ? <span className="mcp-muted">无权限串（任何动作都会被拒）</span> : null}
-              </div>
-              <p className="mcp-note mcp-note-tight">
-                写动作即使全部勾上，也只在非生产生效——<b>{PRODUCTION_WRITE_LABEL}</b>。
-              </p>
-            </div>
-          ) : null}
+  <div className="mcp-inspector-body">
+    {/* 两排 chip 必须各自有标题：没有标题时读者只看到一堆名字，
+        分不清哪排是工具、哪排是权限串，也不知道「空」代表什么（§11 第 10 条）。 */}
+    <div className="mcp-scope-group">
+      <div className="mcp-scope-head">
+        <span className="mcp-scope-title">
+          工具白名单（{(activeKey.allowedTools.length ? activeKey.allowedTools : tools.map((tool) => tool.name)).length}）
+        </span>
+        <span className="mcp-scope-hint">
+          {activeKey.allowedTools.length ? '该 key 只能调用这些工具' : '未单独限制——沿用全部 action 型工具'}
+        </span>
+      </div>
+      <div className="mcp-scope-list">
+        {(activeKey.allowedTools.length ? activeKey.allowedTools : tools.map((tool) => tool.name)).map((name) => {
+          const tool = tools.find((item) => item.name === name);
+          const writeCount = tool ? tool.actionPolicy.filter((p) => p.write).length : 0;
+          return (
+            <span
+              className="mcp-flag"
+              key={name}
+              title={tool
+                ? `${name}：${tool.actionPolicy.length} 个动作${writeCount ? `，其中 ${writeCount} 个是写动作` : '，全部只读'}`
+                : `${name}：当前工具面里没有它的定义`}
+            >
+              {name} · {tool ? tool.actionPolicy.length : '—'}
+              {writeCount ? ` · 写${writeCount}` : ''}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+    <div className="mcp-scope-group">
+      <div className="mcp-scope-head">
+        <span className="mcp-scope-title">权限串（{(activeKey.permissions ?? []).length}）</span>
+        <span className="mcp-scope-hint">宿主角色里必须同时授出这些串，否则对应动作在执行期被拒</span>
+      </div>
+      <div className="mcp-scope-list">
+        {(activeKey.permissions ?? []).map((permission) => (
+          <span className="mcp-flag" key={permission}>{permission}</span>
+        ))}
+        {activeKey.permissions.length === 0 ? <span className="mcp-muted">无权限串（任何动作都会被拒）</span> : null}
+      </div>
+    </div>
+    <p className="mcp-note mcp-note-tight">
+      写动作即使全部勾上，也只在非生产生效——<b>{PRODUCTION_WRITE_LABEL}</b>。
+    </p>
+  </div>
+) : null}
 
           {inspectorTab === 'calls' ? (
             <div className="mcp-inspector-body">

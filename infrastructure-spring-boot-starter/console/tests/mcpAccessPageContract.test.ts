@@ -761,6 +761,17 @@ test('「已复制」要说清复制的是哪个客户端的', () => {
   assert.match(page, /`\$\{label\}已复制`/, 'copyText 的回执没有插值 label');
 });
 
+test('范围页签：两排 chip 必须各自带标题与口径（否则只是一堆裸名字）', () => {
+  // 原来只有两个 .mcp-scope-list，没有任何标题——读者分不清哪排是工具、哪排是权限串，
+  // 也不知道「空」代表什么（§11 第 10 条：读数必须落到具体对象/含义）。
+  assert.match(page, /工具白名单（\{/, '工具列表没有标题与计数');
+  assert.match(page, /权限串（\{\(activeKey\.permissions \?\? \[\]\)\.length\}）/, '权限串列表没有标题与计数');
+  assert.match(page, /未单独限制——沿用全部 action 型工具/, '没有解释「工具白名单为空」的含义');
+  assert.match(page, /宿主角色里必须同时授出这些串，否则对应动作在执行期被拒/, '没有解释权限串与宿主角色的关系');
+  // chip 上的「2 · 写1」必须能自解释
+  assert.match(page, /个动作\$\{writeCount \? `，其中 \$\{writeCount\} 个是写动作` : '，全部只读'\}/, 'chip 没有可读的 title 说明');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

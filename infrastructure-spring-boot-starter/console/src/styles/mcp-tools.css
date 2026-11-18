@@ -328,6 +328,11 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 .mcp-inspector-value { font-size: var(--infra-font-size-strong); font-weight: 300; font-variant-numeric: tabular-nums; color: var(--qh-text); }
 .mcp-inspector-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
 .mcp-lifecycle { display: flex; flex-direction: column; gap: 2px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); font-variant-numeric: tabular-nums; }
+.mcp-scope-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* 分组标题 + 口径：两排 chip 各自说明「这是什么」「空的含义」——没有它就是一排裸名字 */
+.mcp-scope-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+.mcp-scope-title { font-size: var(--infra-font-size-tag); font-weight: 600; color: var(--qh-text-secondary); }
+.mcp-scope-hint { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); min-width: 0; }
 .mcp-scope-list { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .mcp-call-mini-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mcp-call-mini { display: flex; align-items: center; gap: 6px; font-size: var(--infra-font-size-tag); min-width: 0; }
