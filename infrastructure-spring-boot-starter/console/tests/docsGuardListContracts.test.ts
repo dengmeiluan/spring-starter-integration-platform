@@ -163,3 +163,19 @@ test('「没验过的」清单必须存在、被索引、且写清四类', () =>
     assert.ok(gaps.includes(hint), `「${label}」这一类里没提到「${hint}」`);
   }
 });
+
+test('预览站的 mock 必须能收到 POST 请求体（否则搜索整条失效）', () => {
+  // 2026-11-19：`/connections` 与 `/resource-locator/search` 都是 **POST + body 传 keyword**，
+  // 而 mock 只读 URL 参数 —— 预览站上这两条搜索从来没生效过，空态永远看不到。
+  // 这类偏差不报错，只让"我验过了"变成假证据，所以必须钉住。
+  const preview = readFileSync(new URL('../scripts/flat-preview.mjs', import.meta.url), 'utf8');
+  assert.match(preview, /function api\(path, search, requestBody\)/, 'api() 没有接收请求体');
+  assert.match(preview, /const body = api\(path, search, requestBody\)/, '分发处没有把请求体传进去');
+  // 两个检索端点都必须用 requestBody 里的 keyword
+  for (const endpoint of ["/infrastructure/connections", "/infrastructure/resource-locator/search"]) {
+    const index = preview.indexOf(endpoint);
+    assert.ok(index > 0, `mock 里找不到 ${endpoint} 分支`);
+    const branch = preview.slice(index, index + 700);
+    assert.ok(branch.includes('requestBody'), `${endpoint} 的分支没读 requestBody —— 它会永远返回全量`);
+  }
+});
