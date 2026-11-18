@@ -425,6 +425,14 @@ export default function McpAccessPage() {
   const [toolKeyword, setToolKeyword] = useState('');
   const [toolFilter, setToolFilter] = useState<'all' | 'readonly' | 'write'>('all');
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
+  /**
+   * 细粒度视图里选中的**动作**（2026-11-18 补）。
+   *
+   * <p>此前细粒度行只记工具名，于是点「search」时该工具的**所有**动作行都变选中态
+   * （refresh-single 也亮）——选中态没有反映点击，等于骗人。现在动作单独记，
+   * 只有被点的那一行亮；右侧策略表同步高亮同一动作。
+   */
+  const [selectedAction, setSelectedAction] = useState<string | null>(null);
 
   // ── 客户端接入 ──────────────────────────────────────────────────────────
   const [clientKeyword, setClientKeyword] = useState('');
@@ -649,6 +657,20 @@ export default function McpAccessPage() {
     () => tools.find((tool) => tool.name === selectedTool) ?? filteredTools[0] ?? null,
     [tools, selectedTool, filteredTools],
   );
+
+  /** 示例调用的动作：优先当前选中动作（细粒度视图点过就是它），否则该工具第一个动作。 */
+  const sampleCall = useMemo(() => {
+    const fallback = activeTool?.actionPolicy[0]?.action ?? 'list';
+    const picked = selectedAction && activeTool?.actionPolicy.some((p) => p.action === selectedAction)
+      ? selectedAction
+      : fallback;
+    return {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: activeTool?.name ?? 'infra_connections', arguments: { action: picked } },
+    };
+  }, [activeTool, selectedAction]);
 
   const usageSeries = useMemo(() => {
     const acc: Record<string, number> = {};
@@ -1373,8 +1395,8 @@ export default function McpAccessPage() {
                 <button
                   key={tool.name}
                   type="button"
-                  className={`mcp-tool-row${activeTool?.name === tool.name ? ' is-active' : ''}`}
-                  onClick={() => setSelectedTool(tool.name)}
+                  className={`mcp-tool-row${activeTool?.name === tool.name && selectedAction === null ? ' is-active' : ''}`}
+                  onClick={() => { setSelectedTool(tool.name); setSelectedAction(null); }}
                 >
                   <span className="mcp-tool-name">{tool.name}</span>
                   <span className="mcp-tool-meta">
@@ -1392,8 +1414,8 @@ export default function McpAccessPage() {
                 <button
                   key={`${tool.name}.${policy.action}`}
                   type="button"
-                  className={`mcp-tool-row${activeTool?.name === tool.name ? ' is-active' : ''}`}
-                  onClick={() => setSelectedTool(tool.name)}
+                  className={`mcp-tool-row${activeTool?.name === tool.name && selectedAction === policy.action ? ' is-active' : ''}`}
+                  onClick={() => { setSelectedTool(tool.name); setSelectedAction(policy.action); }}
                 >
                   <span className="mcp-tool-name">{tool.name}<em className="mcp-tool-action">{policy.action}</em></span>
                   <span className="mcp-tool-meta">
@@ -1424,7 +1446,7 @@ export default function McpAccessPage() {
                   <span role="columnheader">生产写策略</span>
                 </div>
                 {activeTool.actionPolicy.map((policy) => (
-                  <div className="mcp-table-row mcp-table-row-3" role="row" key={policy.action}>
+                  <div className={`mcp-table-row mcp-table-row-3${selectedAction === policy.action ? ' is-picked' : ''}`} role="row" key={policy.action}>
                     <span className="mcp-cell-mono" role="cell">{policy.action}</span>
                     <span role="cell">
                       {policy.write
@@ -1445,28 +1467,15 @@ export default function McpAccessPage() {
                 <button
                   type="button"
                   className="mcp-link-button"
-                  onClick={() => void copyText(JSON.stringify({
-                    jsonrpc: '2.0',
-                    id: 1,
-                    method: 'tools/call',
-                    params: {
-                      name: activeTool.name,
-                      arguments: { action: activeTool.actionPolicy[0]?.action ?? 'list' },
-                    },
-                  }, null, 2), '示例 JSON')}
+                  onClick={() => void copyText(JSON.stringify(sampleCall, null, 2), '示例 JSON')}
                 >
                   复制示例 JSON
                 </button>
               </div>
-              <pre className="mcp-code-block">{JSON.stringify({
-                jsonrpc: '2.0',
-                id: 1,
-                method: 'tools/call',
-                params: {
-                  name: activeTool.name,
-                  arguments: { action: activeTool.actionPolicy[0]?.action ?? 'list' },
-                },
-              }, null, 2)}</pre>
+              {/* 示例按**当前选中的动作**生成：细粒度视图点哪个动作，这里就是哪个动作的调用形状。
+                  以前固定取 actionPolicy[0]，选中 refresh-single 时示例还写着 search——示例与选中项对不上。
+                  另：同一份 JSON 原先在按钮与 <pre> 里各拼一遍，两处漂移只是时间问题，现在共用 sampleCall。 */}
+              <pre className="mcp-code-block">{JSON.stringify(sampleCall, null, 2)}</pre>
               <p className="mcp-note">
                 试跑请用 CLI / curl：<code>node mcp/infra-mcp-cli.mjs probe --url {'<endpoint>'} --token {'<key>'} --json</code>。
                 本页<b>不做试跑表单</b>——工具面只有 5 组、参数少，表单价值低于它必须发真实请求带来的维护成本；

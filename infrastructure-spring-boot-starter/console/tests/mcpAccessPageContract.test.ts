@@ -256,6 +256,33 @@ test('客户端家数三处必须同一口径（边界说明卡不算客户端�
   assert.match(code, /`\$\{CLIENT_COUNT\} 家`/, '左轨角标没有读统一定义');
 });
 
+test('工具细粒度视图的选中态必须只亮被点的那一行', () => {
+  // 实测（2026-11-18）：点「infra_resources search」，该工具的 refresh-single 也一起变选中态
+  // ——因为细粒度行只记工具名。选中态不反映点击，等于骗人。
+  assert.match(page, /const \[selectedAction, setSelectedAction\] = useState<string \| null>\(null\)/, '没有单独记录选中动作');
+  assert.match(
+    page,
+    /activeTool\?\.name === tool\.name && selectedAction === policy\.action \? ' is-active' : ''/,
+    '细粒度行的选中判定仍只看工具名',
+  );
+  assert.match(page, /setSelectedAction\(policy\.action\)/, '点细粒度行没有记录动作');
+  // 分组视图（工具级）要先清掉动作，否则从细粒度切回分组会留下「半个选中」
+  assert.match(page, /setSelectedAction\(null\)/, '分组视图没有清空动作选中');
+  // 右侧策略表要同步高亮同一动作
+  assert.match(page, /selectedAction === policy\.action \? ' is-picked' : ''/, '右侧策略表没有同步高亮');
+});
+
+test('示例调用要跟着选中的动作走，且只有一份 JSON', () => {
+  // 实测（2026-11-18）：示例固定取 actionPolicy[0]，选中 refresh-single 时示例仍写着 search。
+  // 且同一份 JSON 在复制按钮与 <pre> 里各拼一遍——两处漂移只是时间问题。
+  assert.match(page, /const sampleCall = useMemo\(/, '没有派生示例调用');
+  assert.match(page, /selectedAction && activeTool\?\.actionPolicy\.some/, '示例没有优先采用选中动作');
+  const occurrences = (page.match(/method: 'tools\/call'/g) || []).length;
+  assert.equal(occurrences, 1, `示例 JSON 被拼了 ${occurrences} 遍——应共用 sampleCall`);
+  assert.match(page, /copyText\(JSON\.stringify\(sampleCall, null, 2\), '示例 JSON'\)/, '复制按钮没有用同一份示例');
+  assert.match(page, /<pre className="mcp-code-block">\{JSON\.stringify\(sampleCall, null, 2\)\}/, '<pre> 没有用同一份示例');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

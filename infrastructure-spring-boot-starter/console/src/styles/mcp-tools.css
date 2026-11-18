@@ -177,6 +177,8 @@
 .mcp-tool-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 0; background: transparent; border-radius: var(--infra-radius-md); text-align: left; cursor: pointer; font: inherit; color: var(--qh-text-secondary); min-width: 0; }
 .mcp-tool-row:hover { background: var(--qh-row-hover-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-tool-row.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); }
+/* 右侧策略表里与左侧被点动作对应的那一行：柔底标记，不再加边框（扁平语言 v2）。 */
+.mcp-table-row.is-picked { background: var(--qh-primary-bg); }
 .mcp-tool-name { display: flex; align-items: baseline; gap: 6px; font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text); min-width: 0; overflow-wrap: anywhere; }
 /* 动作后缀：<em> 的正体由 theme.css 的全局重置负责，这里不再逐处缝补 font-style */
 .mcp-tool-action { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
