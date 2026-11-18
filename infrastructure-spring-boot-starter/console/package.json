@@ -32,7 +32,8 @@
     "verify:capability": "node scripts/verify-capability-visible.mjs",
     "verify:host-session-gate": "node scripts/verify-host-session-gate.mjs",
     "verify:host": "node scripts/verify-host.mjs",
-    "verify:reachability:bite": "node scripts/verify-reachability-bite.mjs"
+    "verify:reachability:bite": "node scripts/verify-reachability-bite.mjs",
+    "scripts:index": "node scripts/build-scripts-index.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

@@ -1,0 +1,54 @@
+# scripts/ 索引（自动生成，勿手改）
+
+> 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
+> 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
+
+共 **34** 个脚本，其中 **0** 个缺头注释。
+
+| 脚本 | 它回答什么问题 | 前置 |
+|---|---|---|
+| `build-demo-site.mjs` | 在线演示站构建（2026-11-14） | — |
+| `build-design-review-sheet.mjs` | 设计评审图册（零依赖）：把 design-review 的图拼成一张联系表（contact sheet） | — |
+| `build-scripts-index.mjs` | 生成 scripts/README.md——把 scripts/ 下的每个脚本的「它回答什么问题」列成一张表。 | —（本脚本生成索引，无前置） |
+| `capture-design-review.mjs` | 设计评审取证器（零依赖，CDP 驱动）——把「设计怎么验收」变成可复现的一条命令。 | Chrome |
+| `capture-rule-editor.mjs` | 一次性取证：先注入门户会话（persist key 与 quote-hub 共享），再抓「匹配规则」编辑态。 | — |
+| `dead-modules-guard.mjs` | 「孤儿模块」守卫：找出没有任何文件 import 它的源码文件。 | — |
+| `demo-backend.mjs` | 在线演示站的合成数据层（2026-11-14） | — |
+| `design-mock-data.mjs` | 设计验收 mock 数据（三中心全量形状）。 | — |
+| `flat-preview.mjs` | 扁平化像素验收预览器（零依赖）。 | — |
+| `gen-dark-vars.mjs` | 68 轮主题架构：抓取亮→暗切换的全部 CSS 自定义属性 diff，生成静态暗色覆盖表 | — |
+| `lint-guard.mjs` | ESLint 增量守卫：不允许新增 lint 问题。 | — |
+| `preflight-ci.mjs` | CI 本地预演（2026-11-14） | Chrome |
+| `run-tests.mjs` | console 测试运行器：把「会改写源码」的少数测试隔离出来串行跑，其余并行跑。 | — |
+| `typecheck-guard.mjs` | 类型检查守卫（增量式）：不允许新增类型错误。 | — |
+| `verify-capability-visible.mjs` | 能力可见性验证（2026-11-15） | Chrome |
+| `verify-clean-clone.mjs` | 干净 clone 可构建性验证（2026-11-14） | — |
+| `verify-demo-host.mjs` | 示例宿主端到端验证（2026-11-14） | — |
+| `verify-demo-site.mjs` | 演示站无后端渲染守卫（2026-11-14） | Chrome |
+| `verify-density.mjs` | 视觉密度审计（2026-11-15） | Chrome |
+| `verify-deployed-console.mjs` | 校验「部署出去的 console 产物是否真的是最新」。 | 宿主在跑 |
+| `verify-error-state.mjs` | 错误态验证（2026-11-15） | Chrome |
+| `verify-fault-matrix.mjs` | 故障形态矩阵验证（2026-11-15） | Chrome |
+| `verify-guards-bite.mjs` | 关键守卫的反向验证（2026-11-15） | — |
+| `verify-host-height.mjs` | 宿主内高可达性核查（零依赖，CDP 驱动）。 | Chrome |
+| `verify-host-session-gate.mjs` | 宿主会话闸门的端到端校验：故意用无效 token，验证「错误路径是否诚实」。 | Chrome / 宿主在跑 |
+| `verify-host.mjs` | 宿主真机复验一条命令：产物指纹 + 会话闸门。 | 宿主在跑 |
+| `verify-original-goal.mjs` | 目标自检：逐条核验原始需求的证据（只读，不改任何文件）。 | — |
+| `verify-pages-render.mjs` | 页面真能渲染守卫（2026-11-14） | Chrome / 自动起预览站 |
+| `verify-reachability-bite.mjs` | 可达性守卫的破坏自检：guardsBite.test.ts 只能跑 node 测试文件， | — |
+| `verify-reachability.mjs` | 可达性检查的自包含入口：自己起预览站 + 自己起 headless Chrome，跑完再收拾干净。 | Chrome / 自动起预览站 |
+| `verify-readme-runnable.mjs` | README 可执行性验证（2026-11-14） | — |
+| `verify-readout-consistency.mjs` | 读数带一致性验证（2026-11-15） | Chrome |
+| `verify-typography.mjs` | 字体家族与数字对齐审计（2026-11-15） | Chrome |
+| `verify-visual-quality.mjs` | 视觉质量全量审计（2026-11-15） | Chrome |
+
+## 常见场景该跑哪个
+
+| 场景 | 命令 |
+|---|---|
+| 提交前 | `npm test`（契约 + 元守卫 + 破坏自检） |
+| 只改样式/布局 | `npm run verify:reachability`（四档 × 十路由 × 五项，自带预览与 Chrome） |
+| 要确认可达性守卫自己还活着 | `npm run verify:reachability:bite`（约 6 分钟） |
+| 部署到宿主后 | `npm run verify:host -- --base http://127.0.0.1:7788/quotehub` |
+| 只想确认宿主供出的是最新产物 | `npm run verify:deployed -- --port 7788 --context /quotehub` |
+| 想看真实渲染效果 | `npm run preview` 后开 `http://127.0.0.1:8899/index.html#/mcp` |
