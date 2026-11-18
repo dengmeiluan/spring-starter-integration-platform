@@ -754,6 +754,11 @@ test('「已复制」要说清复制的是哪个客户端的', () => {
   assert.match(page, /已复制 \$\{copiedClientName \?\? '配置'\}/, '步骤提示没有带出客户端名');
   // 01 的信号链用同一份信息，不许只在一处改
   assert.doesNotMatch(page, /hint: copiedClientConfig \? '已复制，粘到客户端后重启它'/, '信号链仍是旧文案');
+  // 机械化的那一半：任何「已复制」反馈都必须插值，不许出现不带对象名的字面量
+  // （§11 第 10 条：读数与反馈必须落到具体对象）
+  assert.doesNotMatch(page, /已复制，/, '出现不带对象名的「已复制，」回执');
+  assert.doesNotMatch(page, /messageApi\.success\('已复制/, '复制回执是字面量，没有说明复制了什么');
+  assert.match(page, /`\$\{label\}已复制`/, 'copyText 的回执没有插值 label');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
