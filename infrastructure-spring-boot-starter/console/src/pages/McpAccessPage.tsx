@@ -1857,7 +1857,18 @@ export default function McpAccessPage() {
         {[
           { no: '1', label: '选择客户端', hint: client.name, done: true },
           { no: '2', label: '带入密钥', hint: onboardingSecret ? '已带入完整明文' : '台账里的 key 前缀', done: Boolean(onboardingSecret) },
-          { no: '3', label: '复制并验证', hint: copiedClientConfig ? '已复制配置' : '还没复制', done: copiedClientConfig },
+          // 步骤名必须兑现它声称的事：「复制并验证」的完成态只是 copiedClientConfig，
+          // 那是**复制**不是验证——§11「界面不给出它无法兑现的承诺」。
+          // 拆成两步：复制归复制，验证要有留档才算数。
+          { no: '3', label: '复制配置', hint: copiedClientConfig ? '已复制，粘到客户端后重启它' : '还没复制', done: copiedClientConfig },
+          {
+            no: '4',
+            label: '验证一次调用',
+            hint: calls.length
+              ? `已有留档：最近 ${calls.length} 条`
+              : '复制不等于验证：发一次真实请求（probe 或让客户端调一次），留档里出现记录才算通',
+            done: calls.length > 0,
+          },
         ].map((step) => (
           <li key={step.no} className={`mcp-step${step.done ? ' is-done' : ''}`}>
             <span className="mcp-step-no">{step.no}</span>
@@ -2589,7 +2600,9 @@ export default function McpAccessPage() {
             </div>
             <div className={`mcp-kpi${kpi.nearLimit > 0 ? ' is-warn' : ''}`}>
               <span className="mcp-kpi-value">{kpi.nearLimit}</span>
-              <span className="mcp-kpi-label">即将耗尽</span>
+              {/* 「即将耗尽」是判断词，必须把判据说出来：读到「3」的人否则不知道
+                  这 3 把是按什么算出来的（§11 口径跟着数字走）。 */}
+              <span className="mcp-kpi-label" title="已用 ≥80% 日配额或月配额的 key 数量">即将耗尽</span>
             </div>
             <div className="mcp-kpi-note">
               当前身份 {caller?.username ?? '—'} · {caller?.role ?? '—'}

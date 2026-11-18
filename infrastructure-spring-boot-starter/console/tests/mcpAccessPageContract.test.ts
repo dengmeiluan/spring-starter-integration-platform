@@ -627,6 +627,17 @@ test('留档失败要分三态：无权限 / 未启用 / 真失败（只有最�
   assert.match(preview, /FLAT_PREVIEW_CALLS_STATUS/, '预览缺「只让留档失败」的开关');
 });
 
+test('用 §11 审自己：步骤名必须兑现它声称的事', () => {
+  // 实测违规：03 的第三步叫「复制并验证」，而 done 只等于 copiedClientConfig——
+  // 那是**复制**不是验证。拆成「复制配置」+「验证一次调用」（done 要有留档）。
+  assert.doesNotMatch(page, /label: '复制并验证'/, '「复制并验证」的完成态只证明复制过');
+  assert.match(page, /label: '复制配置'/, '缺「复制配置」步');
+  assert.match(page, /label: '验证一次调用'/, '缺「验证一次调用」步');
+  assert.match(page, /done: calls\.length > 0,/, '验证步骤的完成态必须来自留档，而不是点了复制');
+  // 「即将耗尽」是判断词：判据（≥80%）要能被读到，否则读到「3」不知道按什么算的
+  assert.match(page, /title="已用 ≥80% 日配额或月配额的 key 数量"/, '「即将耗尽」没有写出判据');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
