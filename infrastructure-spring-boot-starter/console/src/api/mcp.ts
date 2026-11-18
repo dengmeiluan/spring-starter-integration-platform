@@ -329,6 +329,8 @@ export async function listMcpKeyCalls(params: {
   keyword?: string;
   window?: string;
   status?: string;
+  /** 耗时下限（毫秒）：只看慢调用。 */
+  minMs?: number;
 } = {}): Promise<McpCallsEnvelope> {
   const data = await request.get<unknown, Partial<McpCallsEnvelope> | null>(`${BASE}/keys/calls`, {
     ...quiet,
@@ -341,6 +343,7 @@ export async function listMcpKeyCalls(params: {
       ...(params.keyword && params.keyword.trim() ? { keyword: params.keyword.trim() } : {}),
       ...(params.window && params.window !== 'all' ? { window: params.window } : {}),
       ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
+      ...(params.minMs && params.minMs > 0 ? { minMs: params.minMs } : {}),
     },
   });
   const body = data ?? {};

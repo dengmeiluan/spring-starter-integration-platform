@@ -423,6 +423,14 @@ export default function McpAccessPage() {
   const [callWindow, setCallWindow] = useState<'all' | '1h' | '24h' | '7d'>('all');
   const [callStatus, setCallStatus] = useState<'all' | 'ok' | 'fail'>('all');
   /**
+   * 耗时下限（毫秒，0 = 不筛）。
+   *
+   * <p>「哪条慢得离谱」是面板上的常见问句；按耗时排序只把慢的排到最前面，
+   * 阈值才能把正常的那几百条去掉。阈值随请求下发（与别的筛选项同一条链路），
+   * 客户端不再筛第二遍。
+   */
+  const [callMinMs, setCallMinMs] = useState(0);
+  /**
    * 留档是否已经读过一次。
    *
    * <p>信号链的「留档」节点在审计数据没加载时曾经显示 `0 条`——那是把「还没读」
@@ -533,6 +541,7 @@ export default function McpAccessPage() {
         ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
         ...(callWindow !== 'all' ? { window: callWindow } : {}),
         ...(callStatus !== 'all' ? { status: callStatus } : {}),
+        ...(callMinMs > 0 ? { minMs: callMinMs } : {}),
       });
       setCalls(envelope.calls);
       setCallsScanned(envelope.scanned ?? envelope.calls.length);
@@ -550,7 +559,7 @@ export default function McpAccessPage() {
       setCallsLoading(false);
       setCallsLoaded(true);
     }
-  }, [callKeyword, callWindow, callStatus]);
+  }, [callKeyword, callWindow, callStatus, callMinMs]);
 
   /**
    * 筛选变化即重拉。
@@ -568,7 +577,7 @@ export default function McpAccessPage() {
     return () => window.clearTimeout(timer);
     // selectedKeyId 由下钻/下拉各自触发加载，这里只跟筛选三件套
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [callKeyword, callWindow, callStatus]);
+  }, [callKeyword, callWindow, callStatus, callMinMs]);
 
   /**
    * 加载更早的留档（服务端 offset）。
@@ -586,6 +595,7 @@ export default function McpAccessPage() {
         ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
         ...(callWindow !== 'all' ? { window: callWindow } : {}),
         ...(callStatus !== 'all' ? { status: callStatus } : {}),
+        ...(callMinMs > 0 ? { minMs: callMinMs } : {}),
       });
       if (envelope.calls.length > 0) {
         // 按 at + requestId 去重：offset 分页在并发写入时可能返回与上一页重叠的行
@@ -631,6 +641,7 @@ export default function McpAccessPage() {
         ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
         ...(callWindow !== 'all' ? { window: callWindow } : {}),
         ...(callStatus !== 'all' ? { status: callStatus } : {}),
+        ...(callMinMs > 0 ? { minMs: callMinMs } : {}),
       });
       if (!csv) {
         messageApi.warning('没有可导出的留档');
@@ -651,7 +662,7 @@ export default function McpAccessPage() {
     } finally {
       setExportingCalls(false);
     }
-  }, [selectedKeyId, callKeyword, callWindow, callStatus, messageApi]);
+  }, [selectedKeyId, callKeyword, callWindow, callStatus, callMinMs, messageApi]);
 
   useEffect(() => {
     if (!canView) {
@@ -2539,7 +2550,7 @@ export default function McpAccessPage() {
   // 变量名保留，只为少改十处调用点。
   const filteredCalls = calls;
 
-  const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all';
+  const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all' || callMinMs > 0;
 
   /**
    * 翻页后把视图退回表格顶部。
@@ -2744,10 +2755,21 @@ export default function McpAccessPage() {
               { value: 'fail', label: '失败' },
             ]}
           />
+          <Select<number>
+            size="small"
+            value={callMinMs}
+            onChange={(value) => { setCallMinMs(value); setCallPage(0); }}
+            options={[
+              { value: 0, label: '全部耗时' },
+              { value: 200, label: '≥200ms' },
+              { value: 500, label: '≥500ms' },
+              { value: 1000, label: '≥1000ms' },
+            ]}
+          />
           {callFilterActive ? (
             <Button
               size="small"
-              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallPage(0); }}
+              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallMinMs(0); setCallPage(0); }}
             >
               清空筛选
             </Button>

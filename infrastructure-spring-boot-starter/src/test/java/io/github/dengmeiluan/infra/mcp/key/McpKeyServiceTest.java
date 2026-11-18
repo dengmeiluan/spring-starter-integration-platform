@@ -309,7 +309,7 @@ class McpKeyServiceTest {
         }
 
         Map<String, Object> failedOnly = service.calls(KeyFixtures.operator(), null,
-                Integer.valueOf(20), Integer.valueOf(0), null, null, "fail");
+                Integer.valueOf(20), Integer.valueOf(0), null, null, "fail", null);
         // 取回的是**最近** 20 条（i = 20..39），其中 i%4==0 的有 20/24/28/32/36 → 5 条失败
         assertEquals(5, failedOnly.get("count"), "最近 20 条里 i%4==0 的是 5 条，筛后只该剩这 5 条");
         assertEquals(20, failedOnly.get("scanned"), "扫描行数必须是筛前的 20");
@@ -324,7 +324,7 @@ class McpKeyServiceTest {
         service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 10L);
 
         Map<String, Object> view = service.calls(KeyFixtures.operator(), null,
-                Integer.valueOf(10), Integer.valueOf(0), null, "all", "all");
+                Integer.valueOf(10), Integer.valueOf(0), null, "all", "all", null);
         assertEquals(Boolean.FALSE, view.get("filtered"), "没给筛选时不该声称筛过");
     }
 

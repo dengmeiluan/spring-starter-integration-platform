@@ -519,6 +519,17 @@ test('审计表可按耗时/时间排序，且排序在分页之前', () => {
   assert.match(page, /delta === 0 \? \(\(right\.at \?\? 0\) - \(left\.at \?\? 0\)\) : delta \* factor/, '排序没有稳定兜底');
 });
 
+test('「只看慢调用」阈值筛选随请求下发（客户端不再筛第二遍）', () => {
+  // 「哪条慢得离谱」是面板上的常见问句；排序只把慢的排前面，阈值才能把正常的几百条去掉。
+  assert.match(page, /const \[callMinMs, setCallMinMs\] = useState\(0\)/, '没有阈值状态');
+  assert.match(page, /≥500ms/, '工具条没有慢调用阈值选项');
+  assert.match(page, /\.\.\.\(callMinMs > 0 \? \{ minMs: callMinMs \} : \{\}\)/, '阈值没有随请求下发');
+  assert.match(api, /params\.minMs && params\.minMs > 0 \? \{ minMs: params\.minMs \}/, 'api 没有透传 minMs');
+  // 导出也要跟随阈值，否则「导出的」和「看到的」不是同一批
+  assert.match(page, /\{ minMs: callMinMs \} : \{\}\)[\s\S]{0,80}?\}\);/, '导出没有带阈值');
+  assert.match(page, /setCallMinMs\(0\);/, '清空筛选没有复位阈值');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

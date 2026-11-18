@@ -91,13 +91,14 @@ public class McpKeyAdminController {
             @RequestParam(value = "offset", required = false) final Integer offset,
             @RequestParam(value = "keyword", required = false) final String keyword,
             @RequestParam(value = "window", required = false) final String window,
-            @RequestParam(value = "status", required = false) final String status) {
+            @RequestParam(value = "status", required = false) final String status,
+            @RequestParam(value = "minMs", required = false) final Integer minMs) {
         return ok(new Body() {
             @Override
             public Map<String, Object> get() {
                 // 筛选在服务端做：面板默认 500 行、每行带 UA/IP，一页接近 800KB，
                 // 而常见动作是「只看今天失败的」——不该为被筛掉的行付传输与解析成本。
-                return service.calls(caller(), keyId, limit, offset, keyword, window, status);
+                return service.calls(caller(), keyId, limit, offset, keyword, window, status, minMs);
             }
         });
     }

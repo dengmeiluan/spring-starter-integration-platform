@@ -135,12 +135,14 @@ function api(path, search) {
     const kw = (params.get("keyword") || "").trim().toLowerCase();
     const win = params.get("window") || "all";
     const st = params.get("status") || "all";
+    const minMs = Math.max(0, Number(params.get("minMs") || 0));
     const windowSpan = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000 }[win] ?? -1;
     const nowMs = Date.now();
     const scoped = keyScoped.filter((call) => {
       if (windowSpan >= 0 && nowMs - call.at > windowSpan) return false;
       if (st === "ok" && !call.ok) return false;
       if (st === "fail" && call.ok) return false;
+      if (minMs > 0 && Number(call.ms || 0) < minMs) return false;
       if (!kw) return true;
       return [call.tool, call.method, call.ip, call.remoteIp, call.requestId, call.keyName]
         .some((value) => String(value || "").toLowerCase().includes(kw));

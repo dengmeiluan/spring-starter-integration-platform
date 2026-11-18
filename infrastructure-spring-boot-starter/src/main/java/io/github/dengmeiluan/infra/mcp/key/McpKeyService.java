@@ -392,9 +392,9 @@ public class McpKeyService {
      * 筛后条数变少**不代表**账本到头了，这一点必须在响应里分开表达（{@code scanned}）。
      */
     public Map<String, Object> calls(Caller caller, String keyId, Integer limit, Integer offset,
-                                     String keyword, String window, String status) {
+                                     String keyword, String window, String status, Integer minMs) {
         Map<String, Object> view = calls(caller, keyId, limit, offset);
-        if (io.github.dengmeiluan.infra.mcp.audit.McpCallFilter.isNoop(keyword, window, status)) {
+        if (io.github.dengmeiluan.infra.mcp.audit.McpCallFilter.isNoop(keyword, window, status, minMs)) {
             view.put("filtered", Boolean.FALSE);
             return view;
         }
@@ -402,7 +402,7 @@ public class McpKeyService {
         java.util.List<?> all = rawRows instanceof java.util.List
                 ? (java.util.List<?>) rawRows : java.util.Collections.emptyList();
         java.util.List<java.util.Map<String, Object>> kept = io.github.dengmeiluan.infra.mcp.audit.McpCallFilter
-                .apply(all, keyword, window, status, clock.getAsLong());
+                .apply(all, keyword, window, status, minMs, clock.getAsLong());
         view.put("calls", kept);
         // 汇总跟着筛后的行走：否则「按 key 汇总」与表格会互相矛盾
         view.put("byKey", summarizeByKey(kept));

@@ -85,6 +85,33 @@ class McpCallFilterTest {
     }
 
     @Test
+    void minMsComposesWithOtherFilters() {
+        // 「哪条慢得离谱」是面板上的常见问句；按耗时排序只把慢的排到前面，
+        // 阈值筛选才能把正常的那 480 条去掉。慢 + 失败两个条件必须同时生效。
+        List<Object> rows = new ArrayList<Object>(Arrays.asList(
+                call(NOW, true, "infra_resources", "fast-ok", "x"),
+                call(NOW, false, "infra_resources", "slow-fail", "x"),
+                call(NOW, true, "infra_resources", "slow-ok", "x")));
+        ((Map<String, Object>) rows.get(0)).put("ms", Long.valueOf(5L));
+        ((Map<String, Object>) rows.get(1)).put("ms", Long.valueOf(1200L));
+        ((Map<String, Object>) rows.get(2)).put("ms", Long.valueOf(1500L));
+
+        List<Map<String, Object>> kept = McpCallFilter.apply(rows, null, null, "fail", Integer.valueOf(1000), NOW);
+        assertEquals(1, kept.size());
+        assertEquals("slow-fail", kept.get(0).get("requestId"));
+        assertEquals(2, McpCallFilter.apply(rows, null, null, null, Integer.valueOf(1000), NOW).size());
+        assertEquals(0, McpCallFilter.apply(rows, null, null, null, Integer.valueOf(99999), NOW).size());
+    }
+
+    @Test
+    void minMsZeroOrNullMeansNoFilter() {
+        assertTrue(McpCallFilter.isNoop(null, null, null, null));
+        assertTrue(McpCallFilter.isNoop("  ", "all", "all", Integer.valueOf(0)), "阈值 0 等于不筛");
+        assertFalse(McpCallFilter.isNoop(null, null, null, Integer.valueOf(500)));
+        assertEquals(3, McpCallFilter.apply(sample(), null, null, null, Integer.valueOf(0), NOW).size());
+    }
+
+    @Test
     void filtersCompose() {
         assertEquals(1, McpCallFilter.apply(sample(), "infra", "24h", "fail", NOW).size());
         assertEquals(0, McpCallFilter.apply(sample(), "infra_resources", null, "fail", NOW).size());
