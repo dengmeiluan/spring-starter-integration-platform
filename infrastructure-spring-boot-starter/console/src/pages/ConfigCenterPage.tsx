@@ -693,7 +693,7 @@ export default function ConfigCenterPage() {
                   setGroupFilter('');
                 }}
               >
-                <span className="config-center-tree-name">{namespace.namespaceName || namespace.namespaceId}</span>
+                <span className="config-center-tree-name" title={namespace.namespaceName || namespace.namespaceId}>{namespace.namespaceName || namespace.namespaceId}</span>
                 <span className="config-center-tree-meta">
                   {namespace.environment || '—'}
                   {' · '}
@@ -746,7 +746,7 @@ export default function ConfigCenterPage() {
                   className={`config-center-tree-item${activeGroup === group ? ' is-active' : ''}`}
                   onClick={() => setActiveGroup(group)}
                 >
-                  <span className="config-center-tree-name">{group}</span>
+                <span className="config-center-tree-name" title={group}>{group}</span>
                   <span className="config-center-tree-meta">{count} 条</span>
                 </button>
               ))}
@@ -799,8 +799,8 @@ export default function ConfigCenterPage() {
                 className="config-center-row"
                 onClick={() => openConfigIn(row.namespaceId, row.group, row.dataId)}
               >
-                <span className="config-center-row-dataid">{row.dataId}</span>
-                <span className="config-center-row-group">{row.namespaceId} · {row.group}</span>
+                <span className="config-center-row-dataid" title={row.dataId}>{row.dataId}</span>
+                <span className="config-center-row-group" title={row.namespaceId + ' · ' + row.group}>{row.namespaceId} · {row.group}</span>
               </button>
             ))}
           </section>
@@ -866,8 +866,8 @@ export default function ConfigCenterPage() {
                   className="config-center-row"
                   onClick={() => openConfig(entry)}
                 >
-                  <span className="config-center-row-dataid">{entry.dataId}</span>
-                  <span className="config-center-row-group">{entry.group}</span>
+                  <span className="config-center-row-dataid" title={entry.dataId}>{entry.dataId}</span>
+                  <span className="config-center-row-group" title={entry.group}>{entry.group}</span>
                   <Space size={6}>
                     {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
                     <Tag>{entry.format}</Tag>
