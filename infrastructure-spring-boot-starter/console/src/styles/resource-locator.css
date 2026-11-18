@@ -190,7 +190,7 @@
 .infra-source-filter-row { display: flex; flex-direction: column; }
 .infra-source-filter-item {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 5px 8px; border: 0; border-radius: var(--infra-radius-lg); background: transparent; color: inherit;
+  padding: 4px 8px; border: 0; border-radius: var(--infra-radius-lg); background: transparent; color: inherit;
   font-size: var(--infra-font-size-group); text-align: left; cursor: pointer;
   transition: background var(--infra-duration-feedback) var(--infra-ease-feedback), color var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
@@ -198,7 +198,7 @@
 .infra-source-filter-item.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); font-weight: 600; }
 .infra-source-filter-count { color: var(--qh-text-secondary); font-variant-numeric: tabular-nums; }
 /* 来源约定摘要：优先级/条目/关键字模式与规则数；契约复制常显（触屏无 hover） */
-.infra-source-filter-meta { display: flex; align-items: center; gap: 4px; padding: 0 4px 5px 8px; }
+.infra-source-filter-meta { display: flex; align-items: center; gap: 4px; padding: 0 4px 4px 8px; }
 .infra-source-filter-rule {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums;
@@ -211,7 +211,7 @@
 }
 .infra-source-filter-copy:hover { background: var(--qh-fill-secondary); color: var(--qh-text); }
 .infra-source-filter-clear {
-  padding: 5px 8px; border: 0; background: transparent; color: var(--qh-primary);
+  padding: 4px 8px; border: 0; background: transparent; color: var(--qh-primary);
   font-size: var(--infra-font-size-group); text-align: left; cursor: pointer;
 }
 .infra-source-filter-note { padding: 6px 8px 2px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
@@ -437,7 +437,7 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 14px 0 6px;
+  padding: 12px 0 6px;
   font-size: var(--infra-font-size-group);
   color: var(--qh-text-tertiary);
 }
@@ -453,7 +453,7 @@
 .infra-refresh-progress {
   display: grid;
   gap: 12px;
-  margin-top: 18px;
+  margin-top: 16px;
   padding-top: 16px;
   /* 扁平语言 v2（2026-11-17）：进度区上缘的分割线归零——与上方按钮组的分组由
      18px 外边距 + 16px 内边距承担（审计维度 4 分组 B：区块线优先归零靠间距）。 */
@@ -659,7 +659,7 @@
 /* 坐标台（2026-11-13）：资源抽屉头与连接抽屉同构——等宽 15px 名字 + 徽标行，
    关闭钮归位到行尾（见 detail-drawer.css 的 header-title 反向规则）。 */
 .infra-resource-drawer .ant-drawer-header {
-  padding: 16px 24px 14px;
+  padding: 16px 24px 12px;
   border-bottom: 1px solid var(--qh-border);
 }
 .infra-resource-drawer .ant-drawer-header-title {
@@ -706,7 +706,7 @@
 .infra-location-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -750,7 +750,7 @@
 }
 .infra-metadata-location .infrastructure-detail-list dt,
 .infra-metadata-location .infrastructure-detail-list dd {
-  padding: 3px 0;
+  padding: 2px 0;
 }
 .infra-metadata-location .infrastructure-detail-list dt {
   color: var(--qh-text-secondary);
@@ -785,7 +785,7 @@
 .infra-database-tables-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 2px 18px;
+  gap: 2px 16px;
   padding: 4px 0 2px;
 }
 
@@ -845,7 +845,7 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 48px 16px 32px;
+  padding: 40px 16px 32px;
   text-align: center;
 }
 .infra-locator-hero-title { margin: 0; color: var(--qh-text); font-size: var(--infra-font-size-display); font-weight: 600; }
