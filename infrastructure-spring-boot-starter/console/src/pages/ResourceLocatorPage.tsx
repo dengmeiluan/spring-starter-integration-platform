@@ -330,7 +330,20 @@ export default function ResourceLocatorPage() {
       setExactFallbackKeyword(undefined);
     }
     try {
-      const result = await searchInfrastructureResources(nextQuery);
+      /*
+       * 2026-11-18：生产实测这条查询**冷缓存约 9 秒（贴着 PG statement timeout）、热缓存 0.5 秒**，
+       * 于是首查时好时坏——失败时用户看到 0 行 + 红色横幅。索引并不缺（半连接用的
+       * idx_infra_resource_logical_identity 已存在），9s 是 RDS 把投影表页读进缓冲池的成本。
+       * 这里做一次性重试：第二次几乎必然命中缓存（0.5s）。把"失败"换成"慢一次但成功"。
+       * 只重试一次、且只在首载/查询失败时——不做无限重试，避免放大慢库压力。
+       */
+      let result: Awaited<ReturnType<typeof searchInfrastructureResources>>;
+      try {
+        result = await searchInfrastructureResources(nextQuery);
+      } catch {
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
+        result = await searchInfrastructureResources(nextQuery);
+      }
       if (requestId === listRequestRef.current) {
         // 2.0.21：分片表并入合并组后，单张分片表名（如 xxx_sharding_2017_06）在
         // EXACT 语义下必然落空（独立 doc 已并入组）。自动回退包含匹配——组名是
