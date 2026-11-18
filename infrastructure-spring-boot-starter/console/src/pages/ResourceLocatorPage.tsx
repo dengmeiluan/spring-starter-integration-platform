@@ -1758,13 +1758,18 @@ export default function ResourceLocatorPage() {
     }
     const locations = (
       <div className="infra-detail-stack">
-        <Descriptions size="small" column={2} colon={false} className="infra-detail-kv">
+        <Descriptions size="small" column={2} colon={false} className="infra-detail-kv" title="身份">
           {/* 资源名称长值占满一行（单列跨两列），其余短字段双列——与位置卡比例统一 */}
           <Descriptions.Item label="资源名称" span={2}>{detail.resource.resourceName}</Descriptions.Item>
           <Descriptions.Item label="资源类型">{resourceTypeLabel(detail.resource.resourceType)}</Descriptions.Item>
           <Descriptions.Item label="产品">{productTypeLabel(detail.resource.productType)}</Descriptions.Item>
+        </Descriptions>
+        {/* 2026-11-18：平铺元数据拆成语义分组——「扁平」不等于一坨没有层次的键值白板 */}
+        <Descriptions size="small" column={2} colon={false} className="infra-detail-kv" title="环境与分片">
           <Descriptions.Item label="环境">{detail.resource.environments.join(' / ')}</Descriptions.Item>
           <Descriptions.Item label="分片模式">{shardPatternSummary(detail.resource.shardPatterns)}</Descriptions.Item>
+        </Descriptions>
+        <Descriptions size="small" column={2} colon={false} className="infra-detail-kv" title="状态与定位">
           <Descriptions.Item label="目录状态">{catalogStatusLabel(detail.resource.catalogStatus)}</Descriptions.Item>
           <Descriptions.Item label="最近发现">{formatDateTime(detail.resource.lastSeenAt)}</Descriptions.Item>
           {/* 1.0.19 权威定位（用户拍板：prd 定位唯一时优先以 prd 判断库表在哪里）；
@@ -1960,7 +1965,7 @@ export default function ResourceLocatorPage() {
                 className="infra-metadata-location"
                 key={`${group.environment}-${location.instanceName || location.instanceId}-${location.parentPath || ''}-${location.physicalResourceName || ''}`.replace(/-/g, '·')}
               >
-                <Descriptions size="small" column={2} colon={false} className="infra-detail-kv">
+                <Descriptions size="small" column={2} colon={false} className="infra-detail-kv" title="身份">
                   <Descriptions.Item label="环境">
                     <Space size={4}>
                       {/* 同构族：把该结构出现的全部环境在这里一次给全——

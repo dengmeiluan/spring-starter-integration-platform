@@ -1034,7 +1034,7 @@ test('detail overview and location cards render canonical labels (1.0.8)', () =>
 
 test('location cards compact coordinates and collapse long lists (1.0.9)', () => {
   // 位置卡 Descriptions 两列化（920px 抽屉），无框软底（2026-11-12 去 bordered 网格）
-  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv">/);
+  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv"[^>]*>/);;
   assert.doesNotMatch(source, /<Descriptions bordered/);
   assert.doesNotMatch(source, /label="Nacos 坐标">\{\[location\.group/);
   // >4 处默认展示 3 处 + 展开/收起按钮；切换资源复位（1.0.19 起按归并组计数）
@@ -1099,9 +1099,11 @@ test('scan state table fills drawer width and duration reads with unit (1.0.10)'
 
 test('detail overview uses two-column descriptions with name spanning full row (1.0.13)', () => {
   // 发现位置概览与位置卡同为双列（比例统一）；资源名称长值 span=2 独占一行
+  // 2026-11-18：元数据改成语义分组（身份 / 环境与分片 / 状态与定位），每个分组仍是两列、无边框；
+  // 断言放宽为允许 title 属性，但「两列 + colon=false + 无 bordered + 名称 span=2」的原意不变。
   // 原正则末尾要求紧跟 `{/* 资源名称长值`——那是在断言注释存在。
   // 双列结构本身才是契约，注释不是。
-  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv">/);
+  assert.match(source, /<Descriptions size="small" column=\{2\} colon=\{false\} className="infra-detail-kv"[^>]*>/);;
   assert.match(source, /<Descriptions.Item label="资源名称" span=\{2\}>/);
 });
 
