@@ -6,6 +6,7 @@ import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type
 import type { TableProps } from 'antd';
 import { requestFailureReason } from '../utils/requestFailure';
 import { readoutHint } from '../features/resource-locator/readoutHint';
+import { SOURCE_REVEAL_STEP, sourcePickerView } from '../features/resource-locator/sourcePicker';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
@@ -2676,6 +2677,17 @@ export default function ResourceLocatorPage() {
    * 0 是结论（这里没有资源），「—」是实情（没拿到/还没扫）——假零比空白更危险。
    */
   const readoutUnknown = Boolean(listError) || !optionsLoaded;
+  /*
+   * 2026-11-18：来源弹层的检索 + 分批。实测 308 个来源一次性铺开会滚不到底、也没法筛，
+   * 正是"下拉信息过多、无法展开收起"那条抱怨。判据（筛 + 截断 + 剩余数）抽成纯函数 sourcePickerView，
+   * 有单测；这里只接状态。
+   */
+  const [sourceFilter, setSourceFilter] = useState('');
+  const [sourceReveal, setSourceReveal] = useState(SOURCE_REVEAL_STEP);
+  const sourceListForPopover = useMemo(
+    () => sourcePickerView(sourceDescriptors, sourceFilter, sourceReveal),
+    [sourceDescriptors, sourceFilter, sourceReveal],
+  );
 /*
  * 2026-11-18：四个读数在拿不到数据时就显示「—」，但「—」本身不解释原因——
  * 实测有用户看到四格全是破折号，无法判断是没权限、接口失败还是没扫完。
@@ -3008,23 +3020,49 @@ const readoutHints = {
           <Popover
             trigger="click"
             placement="bottomLeft"
-            title="按来源筛选"
+            title={`按来源筛选（共 ${sourceDescriptors.length} 个）`}
             content={(
-              <Space direction="vertical" size={2}>
-                {sourceDescriptors.map((source) => (
+              /*
+               * 2026-11-18：实测这里有 308 个来源，此前一次性铺进弹层——
+               * 既滚不到底也没有检索，"信息多到无法用"正是用户最初的抱怨形态。
+               * 现在：顶部可筛 + 默认只列 12 条 + 显示更多（分批 20）。
+               */
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 320 }}>
+                <Input
+                  allowClear
+                  size="small"
+                  placeholder="按来源名 / 环境 / 区域搜索"
+                  value={sourceFilter}
+                  onChange={(event) => { setSourceFilter(event.target.value); setSourceReveal(SOURCE_REVEAL_STEP); }}
+                />
+                <Space direction="vertical" size={2}>
+                  {sourceListForPopover.visible.map((source) => (
+                    <Button
+                      key={source.sourceId}
+                      type="text"
+                      size="small"
+                      block
+                      style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}
+                      onClick={() => updateFilter('sourceIds', [source.sourceId])}
+                    >
+                      <span>{source.sourceLabel}</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>{source.itemCount.toLocaleString()}</span>
+                    </Button>
+                  ))}
+                </Space>
+                {sourceListForPopover.remaining > 0 ? (
                   <Button
-                    key={source.sourceId}
-                    type="text"
+                    type="link"
                     size="small"
-                    block
-                    style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}
-                    onClick={() => updateFilter('sourceIds', [source.sourceId])}
+                    onClick={() => setSourceReveal((prev) => prev + SOURCE_REVEAL_STEP)}
                   >
-                    <span>{source.sourceLabel}</span>
-                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{source.itemCount.toLocaleString()}</span>
+                    显示更多（还有 {sourceListForPopover.remaining} 个）
                   </Button>
-                ))}
-              </Space>
+                ) : null}
+                {sourceListForPopover.total === 0 ? (
+                  <Typography.Text type="secondary">没有匹配的来源</Typography.Text>
+                ) : null}
+              </div>
             )}
           >
             <div
