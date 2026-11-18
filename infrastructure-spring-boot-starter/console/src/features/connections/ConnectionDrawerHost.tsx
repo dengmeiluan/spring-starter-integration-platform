@@ -6,6 +6,7 @@ import { ExportDrawer } from './ExportDrawer';
 import type {
   InfrastructureConnectionVO,
   InfrastructureExportPreflightVO,
+  RedisKeyProbeResult,
 } from '../../api/infrastructure';
 import type { ConnectionCopyField } from './connectionTableActions';
 import type { ConnectionTemplateFamily } from './connectionTemplateView';
@@ -39,8 +40,10 @@ export interface ConnectionDrawerHostProps {
     drawerOpen: boolean;
     drawerPrimaryAction: ReactNode;
     drawerStatusText: string;
-    drawerStatusTooltip: string;
-    drawerStatusTone: string;
+    /** 无阻塞原因时没有提示语（页面侧是三元表达式，可能为 undefined）。 */
+    drawerStatusTooltip: string | undefined;
+    /** 页面侧显式声明为 'success' | 'warning' | 'danger' | undefined——如实标注而不是硬凑默认值。 */
+    drawerStatusTone: 'success' | 'warning' | 'danger' | undefined;
     drawerTabs: unknown;
     drawerVerificationTarget: unknown;
     drawerVerifyBlockedReason: string | null;
@@ -79,17 +82,19 @@ export interface ConnectionDrawerHostProps {
     setProbeElapsedMs: (value: number | null) => void;
     setProbeError: (value: string | null) => void;
     setProbeKey: (value: string) => void;
-    setProbeResult: (value: unknown) => void;
+    setProbeResult: (value: RedisKeyProbeResult | null) => void;
   };
 
   // ── 字段复制抽屉 ────────────────────────────────────────────────────────
   fieldCopy: {
     copyFieldOptions: Array<{ value: string; label: string }>;
     copySafeFields: (targetRecords: InfrastructureConnectionVO[], fields?: ConnectionCopyField[]) => Promise<void>;
-    fieldCopyFields: string[];
+    // ConnectionCopyField 是 11 个字面量字段名的联合，不是任意字符串：
+    // 声明成 string[] 会放过拼错的字段名（运行期取到 undefined 却不报错）。
+    fieldCopyFields: ConnectionCopyField[];
     fieldCopyOpen: boolean;
     fieldCopyRecords: InfrastructureConnectionVO[];
-    setFieldCopyFields: (fields: string[]) => void;
+    setFieldCopyFields: (fields: ConnectionCopyField[]) => void;
     setFieldCopyOpen: (open: boolean) => void;
     setFieldCopyRecords: (records: InfrastructureConnectionVO[]) => void;
     copyingFields: boolean;
@@ -105,7 +110,8 @@ export interface ConnectionDrawerHostProps {
     runPreflight: () => void;
     exporting: boolean;
     includeCredentials: boolean;
-    preferredProvider: string;
+    /** 未指定时为空（页面 state 是可选值）。 */
+    preferredProvider: string | undefined;
     providerSelectionMode: string;
     snapshotExpired: boolean;
     confirmAndExport: () => void;
