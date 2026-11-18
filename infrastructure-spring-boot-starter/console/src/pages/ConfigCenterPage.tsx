@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, Skeleton, Space, Tag, Typography } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import {
@@ -205,16 +205,23 @@ export default function ConfigCenterPage() {
   }, [loadNamespaces]);
 
   // 条数补齐：只针对后端没给条数的（configCount < 0），并行发、谁先回来谁先填。
+  //
+  // 2026-11-18 修正一处**自己引入的重复请求**：初版把 `namespaceCounts` 也放进依赖，
+  // 而「缺失」只排除「已返回」的，**进行中的仍算缺失**——于是 5 个命名空间会发出
+  // 5+4+3+2+1 = 15 次请求（生产实测确实是 15 次 configs 调用）。
+  // 现在用 ref 记「已发起过」的 id：一个命名空间只发一次，依赖里也去掉 counts。
+  const requestedCountsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const missing = namespaces
       .filter((item) => item.configCount < 0)
       .map((item) => item.namespaceId)
-      .filter((id) => namespaceCounts[id] === undefined);
+      .filter((id) => !requestedCountsRef.current.has(id));
     if (!missing.length) {
       return;
     }
     let cancelled = false;
     missing.forEach((namespaceId) => {
+      requestedCountsRef.current.add(namespaceId);
       listConfigEntries({ namespaceId, pageNum: 1, pageSize: 1 })
         .then((page) => {
           if (cancelled) {
@@ -227,12 +234,13 @@ export default function ConfigCenterPage() {
         .catch(() => {
           // 读不到就保持「未知」：这里的失败不该把整页拖进错误态，
           // 也不该伪造成 0 条（0 会被读成「该空间没有配置」）。
+          // 失败也**不重试**（id 已在 ref 里）：计数是增强信息，不值得为它反复打接口。
         });
     });
     return () => {
       cancelled = true;
     };
-  }, [namespaces, namespaceCounts]);
+  }, [namespaces]);
 
   const loadEntries = useCallback((namespaceId: string, group: string | null, kw: string) => {
     setEntriesLoading(true);
