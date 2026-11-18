@@ -178,10 +178,14 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
   这两个数字必须分开表达，否则「筛完只剩 1 条」会被读成「一共就 1 条」。
   存储 SPI 坚持不带查询语法：那是宿主实现的方言风险，而筛选规则必须两边一致——
   所以它只有**一份**实现（`McpCallFilter`），面板与导出共用。
-- 日志两族（同一 `requestId` 可关联）：
+- 日志三族（`[mcp-call]` 与 `[mcp-denied]` 同一 `requestId` 可关联）：
   `[mcp-call] key=… method=… tool=… requestId=… ip=… ua=… http=… ms=…`、
   `[mcp-denied] status=… code=… keyPrefix=… requestId=… ip=… method=… path=… ua=…`
   （`status` 是 HTTP 语义：401/403/404/429/400/500；`keyPrefix` 绝不出现完整 key）。
+  `[mcp-export] user=… keyId=… format=detail|summary filters=… rows=… scanned=… truncated=… schema=…`
+  ——**把账导出去这件事本身也是审计对象**：调用留档记的是客户端调用，
+  而「谁在什么时候导走了哪一批账」是另一件事，合规视角下同样是审计对象。
+  刻意**不记导出内容本身**（日志不是数据的第二副本），只记范围与条件。
 
 `tools/call` 另经既有的 `InfrastructureAuditLogger` SPI 落一条业务审计
 （`module=infrastructure-mcp`、`action=<tool>.<action>`、`method=MCP`、`url=/mcp#<tool>.<action>`，

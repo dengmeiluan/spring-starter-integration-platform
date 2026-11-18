@@ -4,6 +4,8 @@ import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallCsv;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallFilter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -48,6 +50,8 @@ import java.util.Map;
 @RequestMapping("/api/infrastructure/mcp/keys")
 @ResponseBody
 public class McpKeyAdminController {
+
+    private static final Logger log = LoggerFactory.getLogger(McpKeyAdminController.class);
 
     private final McpKeyService service;
     /** 宿主安全上下文；未提供时为 null（MCP 可独立于核心开门，见自动配置注释）。 */
@@ -142,6 +146,24 @@ public class McpKeyAdminController {
                 .ofPattern("yyyyMMdd-HHmmss")
                 .withZone(java.time.ZoneOffset.UTC)
                 .format(java.time.Instant.now()) + ".csv";
+        // **把「把账导出去」这件事本身留痕**：调用留档记的是客户端调用，
+        // 而「谁在什么时候导走了哪一批账」是另一件事——合规视角下它同样是审计对象。
+        // 与 [mcp-call] / [mcp-denied] 同一族日志风格（docs/MCP.md §5）。
+        // 刻意**不记**导出内容本身：日志不是数据的第二副本。
+        log.info("[mcp-export] user={} keyId={} format={} filters={} rows={} scanned={} truncated={} schema={}",
+                caller().getUsername(),
+                keyId == null ? "-" : keyId,
+                summary ? "summary" : "detail",
+                McpCallFilter.isNoop(keyword, window, status, minMs) ? "none"
+                        : ("keyword=" + (keyword == null || keyword.trim().isEmpty() ? "-" : keyword.trim())
+                        + ",window=" + (window == null ? "-" : window)
+                        + ",status=" + (status == null ? "-" : status)
+                        + ",minMs=" + (minMs == null ? "-" : minMs)),
+                Integer.valueOf(McpCallCsv.rowCount(filtered)),
+                Integer.valueOf(scanned),
+                filtered.get("truncated"),
+                Integer.valueOf(1));
+
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header("Content-Disposition", "attachment; filename=\"" + fileName + "\"")

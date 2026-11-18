@@ -86,6 +86,22 @@ test('体检契约写进 docs/MCP.md，且检查项 key 一个不漏', () => {
   assert.match(doc, /恒为 warn/, '没有写清 liveCall 为什么恒为 warn');
 });
 
+test('[mcp-export] 留痕存在且写进文档', () => {
+  // 「把账导出去」本身也是审计对象。这条守卫盯两件事：
+  // ① 控制器真的发这条日志；② 文档写了它的字段——否则运维不知道要 grep 什么。
+  const controller = read('infrastructure-spring-boot-starter/src/main/java/io/github/dengmeiluan/infra/mcp/key/McpKeyAdminController.java');
+  assert.match(controller, /\[mcp-export\]/, '导出没有留痕');
+  for (const field of ['user=', 'keyId=', 'format=', 'filters=', 'rows=', 'scanned=', 'truncated=', 'schema=']) {
+    assert.ok(controller.includes(field), `[mcp-export] 缺字段 ${field}`);
+  }
+  // 日志不是数据的第二副本：不许把导出内容写进日志
+  assert.doesNotMatch(controller, /\[mcp-export\][\s\S]{0,400}?rows\.toString\(\)/, '[mcp-export] 疑似记录了内容本身');
+
+  const doc = read('docs/MCP.md');
+  assert.match(doc, /\[mcp-export\]/, '文档没有写 [mcp-export] 这一族');
+  assert.match(doc, /不记导出内容本身/, '文档没有说清「日志不是数据的第二副本」');
+});
+
 test('docs/MCP.md 写到筛选参数与三条汇总的口径', () => {
   const doc = read('docs/MCP.md');
   // 参数名与字段名都是对外契约：漏写会让接入方以为「没有这个能力」

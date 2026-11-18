@@ -215,6 +215,51 @@ class McpKeyAdminControllerTest {
         assertEquals("3", onlyFast.getResponse().getHeader("X-MCP-Export-Rows"), "三段各一行");
     }
 
+    @Test
+    void exportLeavesATraceOfWhoExportedWhat() throws Exception {
+        // 「把账导出去」本身也是审计对象：谁在什么时候导走了哪一批。
+        // 这里用 logback 的 ListAppender 抓真实日志行——不是断言源码里有那么一句。
+        ch.qos.logback.classic.Logger controllerLogger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(McpKeyAdminController.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        controllerLogger.addAppender(appender);
+        // 必须**同时管级别**：只挂 appender 不改级别时，root 一旦被抬到 WARN，
+        // 这条 INFO 就捕获不到——测试会假绿（守卫 ciContractTests 钉住了这条）。
+        ch.qos.logback.classic.Level previousLevel = controllerLogger.getLevel();
+        controllerLogger.setLevel(ch.qos.logback.classic.Level.INFO);
+        try {
+            McpKeyService service = service(new InMemoryMcpKeyStore());
+            MockMvc mvc = adminMvc(service);
+            MvcResult created = mvc.perform(post("/api/infrastructure/mcp/keys")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(spec("cursor-readonly", "infra:connection:view")))
+                    .andExpect(status().isCreated()).andReturn();
+            String id = body(created).path("data").path("key").path("id").asText();
+            service.recordCall(service.findById(id), "infra_resources", false, 900L);
+
+            mvc.perform(get("/api/infrastructure/mcp/keys/calls/export")
+                            .param("status", "fail")
+                            .param("format", "summary"))
+                    .andExpect(status().isOk());
+
+            String line = appender.list.stream()
+                    .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                    .filter(message -> message.startsWith("[mcp-export]"))
+                    .findFirst()
+                    .orElse("");
+            assertTrue(line.contains("user=" + KeyFixtures.OP_USER), "必须记下是谁导的：" + line);
+            assertTrue(line.contains("format=summary"), "必须记下导的是哪一种：" + line);
+            assertTrue(line.contains("status=fail"), "必须记下筛选条件：" + line);
+            assertTrue(line.contains("scanned="), "必须记下扫描了多少条：" + line);
+            assertTrue(line.contains("schema=1"), "必须记下契约版本：" + line);
+        } finally {
+            controllerLogger.detachAppender(appender);
+            controllerLogger.setLevel(previousLevel);
+        }
+    }
+
     // ───────────── 主链 ─────────────
 
     @Test
