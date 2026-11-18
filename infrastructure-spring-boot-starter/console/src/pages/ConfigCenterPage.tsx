@@ -10,6 +10,7 @@ import { persistConfigView, readPersistedConfigView } from '../features/config-c
 // 两个页面各记各的偏好键，视觉与行为天然一致。
 import { ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
 // 2026-11-15：补上「会话失效」区分。此前服务配置页在登录过期时只说
@@ -410,6 +411,30 @@ export default function ConfigCenterPage() {
    * <p>成本控制：只有用户**显式开启**该模式才拉全部命名空间（qa/uat/prd 等合计约 7 次分页请求），
    * 拉完缓存；关掉或切换命名空间不会重复拉。
    */
+  /*
+   * 树的键盘导航（2026-11-18）：资源中心的表格行早有 ↑↓/Home/End，配置中心的两棵树却只能用
+   * Tab 一个个过——在几百个分组的目录里等于不可用。这里按 ARIA 惯例补齐：↑↓ 逐项、Home/End 直达，
+   * 越界不环绕（环绕会让人"按错一下飞到另一端"）。
+   *
+   * <p>挂在**容器**上而不是每个按钮上：两棵树共用一个处理器，新增树项不必记得接线；
+   * 索引计算在纯函数 `nextTreeIndex` 里，边界（单项/空表/无关按键/越界）都有单测。
+   */
+  const handleTreeKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+    const buttons = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('button.config-center-tree-item'),
+    );
+    const currentIndex = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (currentIndex < 0) {
+      return;
+    }
+    const target = nextTreeIndex(currentIndex, buttons.length, event.key);
+    if (target === null) {
+      return;
+    }
+    event.preventDefault();
+    buttons[target]?.focus();
+  }, []);
+
   const [xnsMode, setXnsMode] = useState(false);
   const [xnsLoading, setXnsLoading] = useState(false);
   const [xnsFailed, setXnsFailed] = useState(false);
@@ -608,7 +633,7 @@ export default function ConfigCenterPage() {
         style={{ gridTemplateColumns: railCollapsed ? 'minmax(0, 1fr)' : `${railWidth}px 6px minmax(0, 1fr)` }}
       >
         {railCollapsed ? null : (
-        <aside className="config-center-tree">
+        <aside className="config-center-tree" onKeyDown={handleTreeKeyDown}>
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Button type="text" size="small" onClick={() => setRailCollapsed(true)} aria-label="收起分组栏">
               收起 ‹

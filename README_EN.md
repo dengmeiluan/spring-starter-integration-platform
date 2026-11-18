@@ -30,7 +30,7 @@ the same build output plus an in-browser synthetic data layer; **no backend**, a
 | **Custom sources** | One declarative match rule per source (fields / keyword mode / conditions), **convention over configuration** | A new source needs one Provider and one Scanner; a bad rule **fails fast at startup** and lists the valid values instead of silently doing nothing |
 | **MCP surface** | `POST /mcp` (streamable-HTTP JSON-RPC) + `GET /mcp` discovery; Bearer API-key (fail-closed) + per-tool/action permissions + audit | **The production-write ban is a hard invariant**: environment classification uses a fail-closed allow-list (unknown counts as production), with real-HTTP end-to-end evidence |
 | **Host-first** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` SPIs with `@ConditionalOnMissingBean`; missing SPI without explicit opt-out fails fast | Not a logo swap: the console shares the host's login, routing, and permissions |
-| **Verifiable delivery** | 3600+ backend tests / 1200+ console contract tests (**floor notation**: the doc cannot go stale as tests are added, and over-claiming is still rejected — a floor above the real number is a false claim); **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
+| **Verifiable delivery** | 3600+ backend tests / 1300+ console contract tests (**floor notation**: the doc cannot go stale as tests are added, and over-claiming is still rejected — a floor above the real number is a false claim); **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
 
 ## 🧭 Console design: Coordinate Desk
 
