@@ -35,7 +35,8 @@
     "verify:reachability:bite": "node scripts/verify-reachability-bite.mjs",
     "scripts:index": "node scripts/build-scripts-index.mjs",
     "console:changed": "node scripts/console-changed.mjs",
-    "capture:mcp-viewport": "node scripts/capture-mcp-viewport.mjs"
+    "capture:mcp-viewport": "node scripts/capture-mcp-viewport.mjs",
+    "verify:host:full": "node scripts/verify-host-full.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

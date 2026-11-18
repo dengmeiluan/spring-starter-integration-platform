@@ -365,7 +365,12 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 - **产物校验**：`npm run verify:deployed`（原始字节 UTF-8 + ASCII 指纹 + 中文探针
   + **chunk 名与本地构建比对**——宿主跑的是不是工作区这一版；标记检查对旧产物可能照样通过，
   只有内容哈希能分辨）；
-- **宿主真机复验（一条命令）**：`npm run verify:host -- --base http://127.0.0.1:7788/quotehub`
+- **一条命令跑完整条链**：`npm run verify:host:full -- --since <上次复验的提交>`
+  —— 判断要不要重建 → 重建（vite build → starter install → 宿主 package）→ 起宿主 →
+  轮询等就绪 → 五道校验 → **停宿主**。实测 1.2 分钟（手工约 4 分钟，且两次因漏步重来）。
+  可选：`--skip-rebuild`（明知变了仍用旧 jar，结论只对旧产物成立）、`--keep-host`、
+  `--host-dir`、`--port`、`--context`。
+- **分步命令（要单独跑某一道时用）**：`npm run verify:host -- --base http://127.0.0.1:7788/quotehub`
   —— 串起「产物指纹 + 会话闸门」两道（前者不过就直接停，因为供出的不是这一版时后面没有意义）
   - 也能验**预览站**：`--base http://127.0.0.1:8899`——产物在根目录（不拼 `/infrastructure-console`），
     会话闸门自动跳过（预览站没有鉴权，那一道只对宿主有意义），结尾写「产物指纹 通过」而不是「均通过」。
