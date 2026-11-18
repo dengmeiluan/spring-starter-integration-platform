@@ -19,6 +19,7 @@ import type { InfrastructureConnectionQuery, InfrastructureSuggestVO } from '../
 import { chipsOfQuery, chipsOfSearch, chipsOfTokens, hasActiveChips, queryOfChips, searchOfChips, tokensOfChips, withToggledChipValue, withoutChipValue } from '../src/search/filterState.ts';
 import { readFileSync } from 'node:fs';
 import { normalizeStructureView, structurePreviewItems } from '../src/pages/resourceStructurePreview.ts';
+import { stripComments } from './helpers/sourceText.ts';
 
 // ── 原 resourceLocatorUrlState.test.ts ────────────────────────────
 {
@@ -1024,10 +1025,10 @@ test('chips 侧脏输入（重复/未 trim）也被规范——往返以规范�
 
 // ── 原 resourceLocatorDrawer.test.ts ────────────────────────────
 {
-const resourceLocatorPage = readFileSync(
+const resourceLocatorPage = stripComments(readFileSync(
   new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
   'utf8',
-);
+));
 
 test('renders the table comment above the field structure tabs', () => {
   assert.match(

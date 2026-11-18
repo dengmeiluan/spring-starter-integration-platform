@@ -6,6 +6,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { stripComments } from './helpers/sourceText.ts';
 
 // ── 原 miscContract1Tests.test.ts ────────────────────────────
 {
@@ -63,7 +64,7 @@ const JAVA_ROOT = join(
 const RES_ROOT = join(REPO, 'infrastructure-spring-boot-starter', 'src', 'main', 'resources');
 const DOC = join(REPO, 'docs', 'ARCHITECTURE.md');
 
-const source = readFileSync(DOC, 'utf8').replace(/\r\n/g, '\n');
+const source = stripComments(readFileSync(DOC, 'utf8')).replace(/\r\n/g, '\n');
 
 test('架构文档目录树里的每个 Java 包都真实存在', () => {
   // 目录树里形如 `│   ├── core/` 或 `│   ├── entity/  mapper/` 的行
@@ -148,10 +149,10 @@ test('架构文档必须有分层图、请求链路与设计取舍三部分', ()
  * 3. **不可用要说明原因**：客户端配置复制不可用时，Tooltip 必须挂在 guard `<span>` 上
  *    （disabled 按钮不派发鼠标事件），且 hint 必须可聚焦——键盘用户也要能看到原因。
  */
-const raw = readFileSync(
+const raw = stripComments(readFileSync(
   new URL('../src/features/connections/connectionColumnRenderers.tsx', import.meta.url),
   'utf8',
-);
+));
 const source = raw.replace(/\r\n/g, '\n');
 
 test('健康即沉默：silent 行直接返回 null，不渲染任何状态元素', () => {
@@ -214,8 +215,8 @@ test('模块不持有状态：不得出现 useState / useEffect（它只负责�
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = join(HERE, '..', 'scripts');
-const demoBackend = readFileSync(join(SCRIPTS, 'demo-backend.mjs'), 'utf8');
-const pkg = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'));
+const demoBackend = stripComments(readFileSync(join(SCRIPTS, 'demo-backend.mjs'), 'utf8'));
+const pkg = JSON.parse(stripComments(readFileSync(join(HERE, '..', 'package.json'), 'utf8')));
 
 test('同时拦截 fetch 与 XMLHttpRequest（axios 走 XHR）', () => {
   assert.match(demoBackend, /window\.fetch\s*=/, '缺少 fetch 拦截');
@@ -246,10 +247,10 @@ test('API 响应必须包 { code, data } 信封（控制台按统一信封解包
 test('演示站必须有「无后端渲染」守卫，且接入 npm 与 Pages 工作流', () => {
   assert.ok(pkg.scripts['build:demo'], '缺少 npm run build:demo');
   assert.ok(pkg.scripts['verify:demo'], '缺少 npm run verify:demo');
-  const workflow = readFileSync(
+  const workflow = stripComments(readFileSync(
     join(HERE, '..', '..', '..', '.github', 'workflows', 'pages.yml'),
     'utf8',
-  );
+  ));
   assert.match(workflow, /verify-demo-site\.mjs/, 'pages.yml 必须跑无后端渲染守卫——否则可能发布白屏');
   assert.match(workflow, /workflow_dispatch/, 'Pages 应手动触发，不随每次 push 产生 deployment 记录');
   assert.match(workflow, /upload-pages-artifact/, '缺少 Pages 产物上传步骤');
@@ -289,14 +290,14 @@ test('故障矩阵脚本存在', () => {
 });
 
 test('必须覆盖四种故障形态', () => {
-  const src = readFileSync(SCRIPT, 'utf8');
+  const src = stripComments(readFileSync(SCRIPT, 'utf8'));
   for (const mode of ['all-500', 'all-504', 'all-timeout', 'partial']) {
     assert.ok(src.includes(`'${mode}'`), `故障矩阵没有覆盖 ${mode} 形态`);
   }
 });
 
 test('「部分失败」必须是「首个成功、后续失败」，不能是交替返回空', () => {
-  const src = readFileSync(SCRIPT, 'utf8');
+  const src = stripComments(readFileSync(SCRIPT, 'utf8'));
   // 必须体现「第一个请求通过、之后才失败」的逻辑
   assert.match(
     src,
@@ -313,7 +314,7 @@ test('「部分失败」必须是「首个成功、后续失败」，不能是�
 });
 
 test('判定必须包含「不能把失败伪装成空」', () => {
-  const src = readFileSync(SCRIPT, 'utf8');
+  const src = stripComments(readFileSync(SCRIPT, 'utf8'));
   assert.match(src, /looksEmpty/, '缺少「把失败伪装成空」的判定');
   assert.match(
     src,
@@ -324,7 +325,7 @@ test('判定必须包含「不能把失败伪装成空」', () => {
 });
 
 test('必须有页面数量自证（防脚本静默失败）', () => {
-  const src = readFileSync(SCRIPT, 'utf8');
+  const src = stripComments(readFileSync(SCRIPT, 'utf8'));
   // 六页必须都被遍历
   for (const route of ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp']) {
     assert.ok(src.includes(`'${route}'`), `故障矩阵没有覆盖页面 ${route}`);
@@ -339,18 +340,18 @@ test('必须有页面数量自证（防脚本静默失败）', () => {
 // 第四十九轮（2026-09-07 可视化轴收官）：产品结构健康热力格——空态 Hero 里
 // 行=产品（总量降序）、列=结构状态固定序、格=计数+语义色；点击格=联动筛选
 // 该产品+该状态（setQuery 原子双 key，KeepAlive 纪律）；0 格显「·」不可点。
-const gridSource = readFileSync(
+const gridSource = stripComments(readFileSync(
   new URL('../src/pages/HealthHeatGrid.tsx', import.meta.url),
   'utf8',
-);
-const pageSource = readFileSync(
+));
+const pageSource = stripComments(readFileSync(
   new URL('../src/pages/ResourceLocatorPage.tsx', import.meta.url),
   'utf8',
-);
-const cssSource = readFileSync(
+));
+const cssSource = stripComments(readFileSync(
   new URL('../src/styles/resource-locator.css', import.meta.url),
   'utf8',
-);
+));
 const normalized = (source: string) => source.replace(/\s+/g, ' ');
 
 test('hero aggregates cross counts per product, total desc', () => {
@@ -398,10 +399,10 @@ test('health grid css: four semantic tones and reduced-motion guard', () => {
 
 // ── 原 infrastructureApiContract.test.ts ─────────────────
 {
-const source = readFileSync(
+const source = stripComments(readFileSync(
   new URL('../src/api/infrastructure.ts', import.meta.url),
   'utf8',
-);
+));
 
 test('preflight and export use backend templateKeys instead of the removed formats field', () => {
   assert.match(source, /interface InfrastructureExportPreflightRequest[\s\S]*templateKeys:/);
@@ -572,7 +573,7 @@ function findRepoRoot(start) {
 
 const REPO_ROOT = findRepoRoot(HERE);
 const TEMPLATE_DIR = join(REPO_ROOT, '.github', 'ISSUE_TEMPLATE');
-const read = (name) => readFileSync(join(TEMPLATE_DIR, name), 'utf8').replace(/\r\n/g, '\n');
+const read = (name) => stripComments(readFileSync(join(TEMPLATE_DIR, name), 'utf8')).replace(/\r\n/g, '\n');
 
 const FORMS = ['bug_report.yml', 'feature_request.yml'];
 
@@ -691,8 +692,8 @@ function findRepoRoot(start) {
 }
 
 const REPO_ROOT = findRepoRoot(HERE);
-const zh = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
-const en = readFileSync(join(REPO_ROOT, 'README_EN.md'), 'utf8').replace(/\r\n/g, '\n');
+const zh = stripComments(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8')).replace(/\r\n/g, '\n');
+const en = stripComments(readFileSync(join(REPO_ROOT, 'README_EN.md'), 'utf8')).replace(/\r\n/g, '\n');
 
 /** 抽出文中所有「N 个测试 / N tests」形态的数字。 */
 function testCounts(text) {
@@ -727,10 +728,10 @@ test('中英 README 的可核验数字必须一致（后端 / console / 设计�
 });
 
 test('两份 README 引用的 starter 版本一致且与 pom 相同', () => {
-  const pom = readFileSync(
+  const pom = stripComments(readFileSync(
     join(REPO_ROOT, 'infrastructure-spring-boot-starter', 'pom.xml'),
     'utf8',
-  );
+  ));
   const pomVersion = /<artifactId>infrastructure-spring-boot-starter<\/artifactId>\s*<version>([^<]+)<\/version>/.exec(pom)[1];
   for (const [name, text] of [['README.md', zh], ['README_EN.md', en]]) {
     assert.ok(text.includes(pomVersion), `${name} 没有引用当前版本 ${pomVersion}`);
@@ -771,10 +772,10 @@ test('许可协议声明一致', () => {
 
 test('两边的设计实拍张数与真实路线数一致（6 面 × 3 视口 × 亮暗 = 36）', () => {
   // 抓取路由清单的长度作为「面数」的唯一事实来源
-  const script = readFileSync(
+  const script = stripComments(readFileSync(
     join(REPO_ROOT, 'infrastructure-spring-boot-starter', 'console', 'scripts', 'capture-design-review.mjs'),
     'utf8',
-  );
+  ));
   const routesBlock = /ALL_ROUTES\s*=\s*\[([\s\S]*?)\]/.exec(script);
   assert.ok(routesBlock, 'capture-design-review.mjs 里找不到 ALL_ROUTES');
   const routeCount = (routesBlock[1].match(/route:|'/g) || []).length;
@@ -817,11 +818,11 @@ test('两边的设计实拍张数与真实路线数一致（6 面 × 3 视口 ×
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONSOLE = join(HERE, '..');
-const dbSrc = readFileSync(
+const dbSrc = stripComments(readFileSync(
   join(CONSOLE, 'src', 'features', 'table-align', 'searchDebounce.ts'),
   'utf8',
-);
-const pageSrc = readFileSync(join(CONSOLE, 'src', 'pages', 'ConnectionsPage.tsx'), 'utf8');
+));
+const pageSrc = stripComments(readFileSync(join(CONSOLE, 'src', 'pages', 'ConnectionsPage.tsx'), 'utf8'));
 
 test('搜索防抖时长必须 > 0（改成 0 会让逐键重扫回来）', () => {
   const m = /SEARCH_DEBOUNCE_MS\s*=\s*(\d+)/.exec(dbSrc);
@@ -909,10 +910,10 @@ test('卸载必须清计时器（防组件卸载后 setState 警告）', () => {
  * 数据只来自公开端点、写操作不存在、单源部署要降级而不是报错。
  */
 
-const page = readFileSync(new URL('../src/pages/SourcesPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const app = readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const css = readFileSync(new URL('../src/styles/sources.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const api = readFileSync(new URL('../src/api/infrastructure.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const page = stripComments(readFileSync(new URL('../src/pages/SourcesPage.tsx', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+const app = stripComments(readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+const css = stripComments(readFileSync(new URL('../src/styles/sources.css', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+const api = stripComments(readFileSync(new URL('../src/api/infrastructure.ts', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
 test('数据只来自公开的来源声明端点，页面不写任何来源配置', () => {
   assert.match(page, /getLocatorSources\(\)/);
@@ -1159,7 +1160,7 @@ const REPO = join(HERE, '..', '..', '..');
 const JAVA_ROOT = join(REPO, 'infrastructure-spring-boot-starter', 'src', 'main', 'java');
 const DOC = join(REPO, 'docs', 'SPI-CONTRACT.md');
 
-const source = readFileSync(DOC, 'utf8').replace(/\r\n/g, '\n');
+const source = stripComments(readFileSync(DOC, 'utf8')).replace(/\r\n/g, '\n');
 
 test('文档里每个全限定类名都必须有对应的 .java 文件', () => {
   const fqns = [...new Set([...source.matchAll(/io\.github\.dengmeiluan\.[\w.]+/g)].map((m) => m[0]))];
@@ -1192,7 +1193,7 @@ test('文档提到的接口方法名必须在真实接口里存在', () => {
   for (const [rel, methods] of INTERFACES) {
     const file = join(JAVA_ROOT, 'io', 'github', 'dengmeiluan', 'infra', rel);
     assert.ok(existsSync(file), `接口文件不存在：${rel}`);
-    const real = readFileSync(file, 'utf8');
+    const real = stripComments(readFileSync(file, 'utf8'));
     for (const method of methods) {
       assert.ok(
         real.includes(`${method}(`),
@@ -1249,7 +1250,7 @@ test('示例代码里的类名不得出现在错误的包路径下', () => {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONSOLE = join(HERE, '..');
 const SRC = join(CONSOLE, 'src');
-const MOCK = readFileSync(join(CONSOLE, 'scripts', 'design-mock-data.mjs'), 'utf8');
+const MOCK = stripComments(readFileSync(join(CONSOLE, 'scripts', 'design-mock-data.mjs'), 'utf8'));
 
 /** 递归收集所有 .tsx 源文件。 */
 function walk(dir) {
@@ -1266,7 +1267,7 @@ function walk(dir) {
 function requiredPermissions() {
   const perms = new Map();
   for (const file of walk(SRC)) {
-    const text = readFileSync(file, 'utf8');
+    const text = stripComments(readFileSync(file, 'utf8'));
     for (const m of text.matchAll(/permission="([^"]+)"/g)) {
       const key = m[1];
       if (!perms.has(key)) perms.set(key, []);
@@ -1480,7 +1481,7 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
   /** 主代码里出现过的权限串（只认字面量，注释里的示例不算）。 */
   const permissionsInCode = new Set();
   for (const file of walk(mainJava)) {
-    const text = readFileSync(file, 'utf8');
+    const text = stripComments(readFileSync(file, 'utf8'));
     for (const line of text.split(String.fromCharCode(10))) {
       if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
       for (const m of line.matchAll(/"(infra:[a-z-]+:[a-z-]+)"/g)) permissionsInCode.add(m[1]);
@@ -1495,7 +1496,7 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
   });
 
   test('README 权限表覆盖主代码里的每一个 infra:* 权限串', () => {
-    const readme = readFileSync(join(repo, 'infrastructure-spring-boot-starter', 'README.md'), 'utf8');
+    const readme = stripComments(readFileSync(join(repo, 'infrastructure-spring-boot-starter', 'README.md'), 'utf8'));
     const missing = [...permissionsInCode].filter((p) => !readme.includes(p)).sort();
     assert.deepEqual(
       missing,
@@ -1506,10 +1507,10 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
   });
 
   test('ConsoleSecurityContext 的「全部权限」必须真的是全部', () => {
-    const ctx = readFileSync(
+    const ctx = stripComments(readFileSync(
       join(mainJava, 'io', 'github', 'dengmeiluan', 'infra', 'spi', 'ConsoleSecurityContext.java'),
       'utf8',
-    );
+    ));
     const granted = new Set([...ctx.matchAll(/"(infra:[a-z-]+:[a-z-]+)"/g)].map((m) => m[1]));
     const missing = [...permissionsInCode].filter((p) => !granted.has(p)).sort();
     assert.deepEqual(
@@ -1541,9 +1542,9 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
 {
   const here = dirname(fileURLToPath(import.meta.url));
   const src = join(here, '..', 'src');
-  const chrome = readFileSync(join(src, 'features', 'connections', 'ConnectionPageChrome.tsx'), 'utf8');
-  const page = readFileSync(join(src, 'pages', 'ConnectionsPage.tsx'), 'utf8');
-  const hook = readFileSync(join(src, 'hooks', 'useChromeCollapse.ts'), 'utf8');
+  const chrome = stripComments(readFileSync(join(src, 'features', 'connections', 'ConnectionPageChrome.tsx'), 'utf8'));
+  const page = stripComments(readFileSync(join(src, 'pages', 'ConnectionsPage.tsx'), 'utf8'));
+  const hook = stripComments(readFileSync(join(src, 'hooks', 'useChromeCollapse.ts'), 'utf8'));
 
   test('页头有「收起概览」按钮且带 aria-expanded', () => {
     assert.match(chrome, /data-infra-chrome-toggle/, '缺少 data-infra-chrome-toggle 钩子');
@@ -1586,7 +1587,7 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
  */
 {
   const here = dirname(fileURLToPath(import.meta.url));
-  const page = readFileSync(join(here, '..', 'src', 'pages', 'ConfigCenterPage.tsx'), 'utf8');
+  const page = stripComments(readFileSync(join(here, '..', 'src', 'pages', 'ConfigCenterPage.tsx'), 'utf8'));
 
   test('服务配置页有 403 → 权限态判定，且两个加载器都用它', () => {
     assert.match(page, /const isPermissionDenied = \(error: unknown\): boolean =>/, '缺少 403 判定函数');
@@ -1621,7 +1622,7 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
  */
 {
   const here = dirname(fileURLToPath(import.meta.url));
-  const page = readFileSync(join(here, '..', 'src', 'pages', 'ConfigCenterPage.tsx'), 'utf8');
+  const page = stripComments(readFileSync(join(here, '..', 'src', 'pages', 'ConfigCenterPage.tsx'), 'utf8'));
 
   test('服务配置页把 404 识别为「宿主未启用」并给出开关名', () => {
     assert.match(page, /const isFeatureDisabled = \(error: unknown\): boolean =>/, '缺少 404 判定');
