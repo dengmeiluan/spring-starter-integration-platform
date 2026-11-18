@@ -1413,7 +1413,21 @@ export default function McpAccessPage() {
             subTitle={sessionExpired
               ? '门户会话已失效，请回到门户重新进入本控制台'
               : '权限集未成功加载（网络或服务异常）。这不代表缺少授权——刷新重试即可。'}
-            extra={<Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>重新加载</Button>}
+                        extra={sessionExpired ? (
+              // 会话过期时重载没用：按钮只承诺「再检测一次」，并说明怎么真正恢复
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={() => window.location.reload()}
+                title="重新检测不会恢复过期会话；若仍不可用，请回门户重新登录后再进入本控制台"
+              >
+                重新检测
+              </Button>
+            ) : (
+              // 网络/服务异常时重载是真办法
+              <Button icon={<ReloadOutlined />} onClick={() => window.location.reload()}>
+                重新加载
+              </Button>
+            )}
           />
         ) : (
           <Result

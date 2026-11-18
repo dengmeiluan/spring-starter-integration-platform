@@ -791,6 +791,20 @@ test('分页大小与导出上限必须是常量，不许各写一遍字面量',
   assert.doesNotMatch(page, /加载更早的 500 条/, '按钮文案写死了条数');
 });
 
+test('会话失效时按钮不许承诺「重载就能恢复」', () => {
+  // 宿主端到端实测（2026-11-19，故意无效 token）：页面说「门户会话已失效，请回到门户重新进入」，
+  // 唯一按钮却叫「重新加载」——重载不会把过期会话变回来。网络失败那一支重载确实有用，
+  // 所以两分支必须分开（§11「不给出无法兑现的承诺」）。
+  for (const file of ['McpAccessPage.tsx', 'PlatformLinksPage.tsx', 'SourcesPage.tsx']) {
+    const source = readFileSync(new URL(`../src/pages/${file}`, import.meta.url), 'utf8');
+    assert.match(source, /extra=\{sessionExpired \? \(/, `${file}：会话过期分支没有单独处理`);
+    assert.match(source, /重新检测不会恢复过期会话；若仍不可用，请回门户重新登录后再进入本控制台/, `${file}：没有说明「重新检测」不会恢复会话`);
+    assert.match(source, /重新检测/, `${file}：会话过期分支没有独立按钮文案`);
+  }
+  // 403 那一支仍然不给重试（§11 第 2 条），别顺手也加个按钮
+  assert.doesNotMatch(page, /status="403"[\s\S]{0,200}?onClick=/, '403 分支出现了可点重试');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
