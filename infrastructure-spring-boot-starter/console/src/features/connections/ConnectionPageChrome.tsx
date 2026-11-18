@@ -44,6 +44,8 @@ export interface ConnectionPageChromeProps {
 
   loading: boolean;
   listLoadFailed: boolean;
+  /** 2026-11-18：失败原因（域码 / HTTP 码 / 网络错误）。横幅里显式说出，替代只给一句泛化提示。 */
+  listLoadErrorReason?: string | null;
   listLoadedOnce: boolean;
   socketConnected: boolean;
   longJobActive: boolean;
@@ -104,6 +106,7 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
     navigate,
     loading,
     listLoadFailed,
+    listLoadErrorReason,
     listLoadedOnce,
     socketConnected,
     longJobActive,
@@ -177,7 +180,11 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
             onClose={() => dismissBanner('list-error')}
             title={(
               <Tooltip title="最新连接数据加载失败，当前统计不能代表实际资源数量。请先重新加载；若来源本身不可达，可直接刷新来源重新生成快照。">
-                <span>连接数据未加载——统计不代表实际资源数量（悬停看处置建议）</span>
+                <span>
+                  连接数据未加载
+                  {listLoadErrorReason ? `（${listLoadErrorReason}）` : ''}
+                  ——统计不代表实际资源数量（悬停看处置建议）
+                </span>
               </Tooltip>
             )}
             action={(

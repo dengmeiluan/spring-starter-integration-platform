@@ -289,6 +289,9 @@ export default function ConnectionsPage() {
   /** 2.0.32 筛选范围 KPI 聚合（分页前口径）；旧后端/超阈值降级为 undefined → 本页口径 */
   const [scopeSummary, setScopeSummary] = useState<InfrastructureConnectionListVO['scopeSummary']>(undefined);
   const [listLoadFailed, setListLoadFailed] = useState(false);
+  // 2026-11-18：失败原因（域码 / HTTP 码 / 网络错误）。此前只有一句「连接列表加载失败」，
+  // 而承载它的还是 3 秒就消失的 toast——用户来不及看，也无法回看。原因进常驻横幅。
+  const [listLoadErrorReason, setListLoadErrorReason] = useState<string | null>(null);
   // F1: 健康带加载门槛——首次列表响应到达前不渲染 0/0 成功色。
   const [listLoadedOnce, setListLoadedOnce] = useState(false);
   const [options, setOptions] = useState<InfrastructureConnectionOptionsVO>(EMPTY_OPTIONS);
@@ -826,6 +829,7 @@ export default function ConnectionsPage() {
     setLastSuccessfulRefreshAt(result.lastSuccessfulRefreshAt || '');
     setSourceStatuses(result.sourceStatuses || []);
     setListLoadFailed(false);
+    setListLoadErrorReason(null);
     dispatchSelection({ type: 'SNAPSHOT_CHANGED', snapshotVersion: nextSnapshotVersion });
     // The reason text already existed for this case; it had simply never been shown.
     if (frozenSelectionDroppedBySnapshot(previousSelection, nextSnapshotVersion)) {
@@ -943,6 +947,7 @@ export default function ConnectionsPage() {
       if (mountedRef.current) {
         setListLoadFailed(true);
         // 2026-11-18：带上具体原因（域码/HTTP 码/网络错误），否则用户只能反复重试
+        setListLoadErrorReason(requestFailureReason(error));
         messageApi.error(`连接列表加载失败（${requestFailureReason(error)}）`);
       }
       setLoading(false);
@@ -2973,6 +2978,7 @@ export default function ConnectionsPage() {
         navigate={navigate}
         loading={loading}
         listLoadFailed={listLoadFailed}
+        listLoadErrorReason={listLoadErrorReason}
         listLoadedOnce={listLoadedOnce}
         socketConnected={socketConnected}
         longJobActive={longJobActive}
