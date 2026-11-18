@@ -193,18 +193,27 @@ const CLIENTS: ClientProfile[] = [
 ];
 
 /** 排障三段：这三条占了「客户端连不上」的绝大多数，且都有确定的判据。 */
-const TROUBLESHOOTING: Array<{ title: string; body: string }> = [
+const TROUBLESHOOTING: Array<{ title: string; body: (endpoint: string) => string }> = [
   {
-    title: '① context-path 漏了',
-    body: '端点不是 /mcp，而是 {context-path}/mcp。宿主 context-path 为 /quotehub 时完整地址是 /quotehub/mcp；粘错会得到 404，而 404 在客户端里常被显示成「连不上」。',
+    title: '① 地址少了一段',
+    // 端点是「宿主 context-path」+「infrastructure.mcp.path」拼出来的，两个都可能被改：
+    // 曾经这里写死「/quotehub 时完整地址是 /quotehub/mcp」，而 quotehub 同时接入另一个
+    // MCP starter 时本服务实际是 /quotehub/infra-mcp —— 排障段写错地址是代价最大的错，
+    // 所以这里直接用本页算出来的真实端点，不再举例。
+    // 文案一律字符串拼接而不是多行模板：模板里的换行与缩进会原样进 DOM，排障段读起来会散。
+    body: (endpoint) => `本服务的完整地址是 ${endpoint}。它由「宿主 context-path」+「infrastructure.mcp.path」两段拼成：`
+      + '后者默认 /mcp，宿主同时接入多个 MCP starter 时会被改成独立路径（例如 /infra-mcp）。'
+      + '粘错一段就是 404，而 404 在客户端里常被显示成「连不上」。',
   },
   {
     title: "② 拿到 HTML 而不是 JSON（Unexpected token '<'）",
-    body: '典型是打到了 console 静态目录或登录页：响应体以 <!doctype 开头。核对地址是否少了 /mcp，或是否被网关重写到了前端路由。',
+    body: (endpoint) => '典型是打到了 console 静态目录或登录页：响应体以 <!doctype 开头。'
+      + `核对地址是否是 ${endpoint}，以及是否被网关重写到了前端路由。`,
   },
   {
     title: '③ MCP_KEY_REVOKED / 401',
-    body: 'key 被撤销、过期，或粘贴时漏了前缀。认证只认完整明文（SHA-256 命中），前缀只能用于日志检索——不能当凭据用。',
+    body: () => 'key 被撤销、过期，或粘贴时漏了前缀。认证只认完整明文（SHA-256 命中），'
+      + '前缀只能用于日志检索——不能当凭据用。',
   },
 ];
 
@@ -1638,7 +1647,7 @@ export default function McpAccessPage() {
             {TROUBLESHOOTING.map((item) => (
               <div className="mcp-trouble" key={item.title}>
                 <span className="mcp-trouble-title">{item.title}</span>
-                <span className="mcp-trouble-body">{item.body}</span>
+                <span className="mcp-trouble-body">{item.body(endpointUrl)}</span>
               </div>
             ))}
           </div>

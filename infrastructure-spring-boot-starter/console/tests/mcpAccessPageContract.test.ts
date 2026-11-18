@@ -63,6 +63,18 @@ test('留档读数在加载前不冒充「0 条」', () => {
   assert.match(page, /void loadCalls\(\);/, '页面挂载时没有预取留档（信号链会长期停在读取中）');
 });
 
+test('排障段用真实端点，不许举例写死别的宿主路径', () => {
+  // 实测缺陷：排障①原写「宿主 context-path 为 /quotehub 时完整地址是 /quotehub/mcp」，
+  // 而 quotehub 实际是 /quotehub/infra-mcp —— 排障段写错地址是代价最大的错。
+  // 判据要剥掉注释：解释「曾经写错什么」的注释不该被当成违规（守卫咬错人是另一种 bug）。
+  const code = page.split('\n')
+    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
+    .join('\n');
+  assert.doesNotMatch(code, /完整地址是\s*\/quotehub\/mcp/, '排障段仍在举例写死 /quotehub/mcp');
+  assert.match(page, /body: \(endpoint\) =>/, '排障段没有接收真实端点参数');
+  assert.match(page, /\{item\.body\(endpointUrl\)\}/, '排障段渲染时没有传入当前端点');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
