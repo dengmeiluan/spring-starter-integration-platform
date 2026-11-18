@@ -1645,3 +1645,13 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
       '配置文件网络异常分支必须排除 denied/disabled');
   });
 }
+
+// ── 权限加载失败横幅（2026-11-19）────────────────────────
+test('权限加载失败的横幅不许承诺「不影响浏览」', () => {
+  // 用 FLAT_PREVIEW_FAIL=1 实测：权限集与数据接口一起失败时，页面正中就是
+  // 「会话或权限状态不可用」的闸门，根本没法浏览——而这正是用户最常看到这条横幅的场景。
+  const shell = stripComments(readFileSync(new URL('../src/ConsoleApp.tsx', import.meta.url), 'utf8'));
+  assert.ok(!shell.includes('不影响浏览'), '「不影响浏览」在数据也失败时是假的，横幅不该承诺');
+  assert.match(shell, /title="操作权限加载失败，操作按钮已隐藏"/, '横幅应只陈述它确实做到的事（隐藏操作按钮）');
+  assert.match(shell, /重试/, '横幅必须带重试出口');
+});

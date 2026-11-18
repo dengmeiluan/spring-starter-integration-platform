@@ -278,11 +278,14 @@ export default function ConsoleApp() {
         <div className="infra-console-main">
           {permissionLoadFailed ? (
             <div className="infra-console-body" style={{ paddingBottom: 0 }}>
+              {/* 原来写「…（不影响浏览）」——用 FLAT_PREVIEW_FAIL=1 实测：权限集与数据接口
+                  一起失败时，页面正中就是「会话或权限状态不可用」的闸门，**根本没法浏览**。
+                  这句话在「用户最可能看到它」的场景里是假的，所以去掉；能不能浏览由页面自己说。 */}
               <Alert
                 className="infra-slim-alert"
                 type="warning"
                 showIcon
-                title="操作权限加载失败，操作按钮已隐藏（不影响浏览）"
+                title="操作权限加载失败，操作按钮已隐藏"
                 action={(
                   <Button size="small" onClick={() => setPermissionReload((n) => n + 1)}>
                     重试
