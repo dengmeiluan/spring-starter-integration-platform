@@ -522,6 +522,9 @@ node console/scripts/verify-deployed-console.mjs --port 8899 --base=            
   交互契约与守卫清单也不许落后于实现）
 - 可达性（三档 × **六页 × 五个 MCP 工作台** × 五项，共 150 条）——`npm run verify:reachability`
   自带起预览与 headless Chrome，**已进 CI**（`reachability` 作业）与 `preflight:ci`；
+- **宿主会话闸门**：`npm run verify:host-session-gate`（需宿主已启动）——用**无效 token** 验
+  「错误路径是否诚实」：闸门渲染、确实在打宿主接口、会话过期按钮是「重新检测」不是「重新加载」。
+  这类缺陷只有真实宿主能暴露（预览站的失败模式只触发「网络异常」那一支）；
   早前它只能本地手动跑，于是第 66 轮「审计页 KPI 被裁」全靠截图才发现
 - **api 参数映射**（`tests/apiParamMappingContracts.test.ts`）：`params: { a?: T }` 里每个可选字段
   都必须在函数体里被读到 `params.<字段>`。同一 bug 出现过三次（`byKey` / `minMs` / `limit`），
