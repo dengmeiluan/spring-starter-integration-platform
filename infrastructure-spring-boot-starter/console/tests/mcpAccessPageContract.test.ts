@@ -974,6 +974,11 @@ test('审计表的两个可排序列：按钮能点、aria-sort 跟着走', () =
     assert.match(page, new RegExp(`onClick=\\{\\(\\) => toggleCallSort\\('${key}'\\)\\}`), `${label} 列没有排序开关`);
   }
   assert.match(page, /className="mcp-sort-button"/, '排序按钮类名丢了——样式与可点击性都挂在它上面');
+  // 按钮里只有「时间 ↓」，箭头是装饰字符：读屏会念「向下箭头」，方向也只能靠字形看。
+  // 给它一句完整的话，顺带让自动化探针有个稳定选择器（这张表上的探针我点错过两次）。
+  assert.match(page, /aria-label=\{sortLabel\('at', '时间'\)\}/, '时间列的排序按钮没有可读名称');
+  assert.match(page, /aria-label=\{sortLabel\('ms', '耗时'\)\}/, '耗时列的排序按钮没有可读名称');
+  assert.match(page, /按\$\{name\}排序（当前\$\{callSort\.dir === 'asc' \? '升序' : '降序'\}）/, '可读名称没说清当前方向');
 });
 
 test('一次性明文弹层：关闭即从页面消失，全选与复制都给到那一串', () => {

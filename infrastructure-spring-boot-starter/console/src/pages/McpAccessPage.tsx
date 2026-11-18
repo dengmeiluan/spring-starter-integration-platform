@@ -3085,6 +3085,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     ? (callSort.dir === 'asc' ? 'ascending' as const : 'descending' as const)
     : 'none' as const);
   const sortMark = (by: 'at' | 'ms') => (callSort.by === by ? (callSort.dir === 'asc' ? ' ↑' : ' ↓') : '');
+  /**
+   * 排序按钮的可读名称。
+   *
+   * <p>按钮里只有「时间 ↓」——箭头是装饰字符，读屏会念成「向下箭头」，而且**当前排序方向**
+   * 只能从字形看出来。给它一句完整的话：既让读屏能听懂，也让自动化探针有个稳定的选择器
+   * （我 2026-11-19 在这张表上点错容器两次，都是因为只能靠 class+文字去猜）。
+   */
+  const sortLabel = (by: 'at' | 'ms', name: string) => {
+    if (callSort.by !== by) {
+      return `按${name}排序（当前未按此列）`;
+    }
+    return `按${name}排序（当前${callSort.dir === 'asc' ? '升序' : '降序'}）`;
+  };
 
   /**
    * 把当前筛选的读数与汇总压成一段 Markdown，直接贴进 IM/工单。
@@ -3476,7 +3489,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           <div className="mcp-table mcp-table-audit" role="table" aria-label="调用审计">
             <div className="mcp-table-row is-head mcp-audit-grid" role="row">
               <span role="columnheader" aria-sort={sortAria('at')}>
-                <button type="button" className="mcp-sort-button" onClick={() => toggleCallSort('at')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('at', '时间')} onClick={() => toggleCallSort('at')}>
                   时间{sortMark('at')}
                 </button>
               </span>
@@ -3489,7 +3502,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               <span role="columnheader">IP·主机</span>
               <span role="columnheader" title="UA 原样记录；HTTP 是请求方法 + 路径，未记录时显示 —">UA·HTTP</span>
               <span role="columnheader" aria-sort={sortAria('ms')}>
-                <button type="button" className="mcp-sort-button" onClick={() => toggleCallSort('ms')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('ms', '耗时')} onClick={() => toggleCallSort('ms')}>
                   耗时{sortMark('ms')}
                 </button>
               </span>
