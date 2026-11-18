@@ -16,7 +16,6 @@ import { useNavigate } from 'react-router';
 import { RefreshSourceDrawer } from '../features/resource-locator/RefreshSourceDrawer';
 import { SettingOutlined } from '@ant-design/icons';
 import { DrawerFooter } from '../components/DrawerFooter';
-import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { normalizeStructureView, structurePreviewItems, type StructureViewMode } from './resourceStructurePreview.ts';
 import { ApiError } from '../api/request';
 import type { InfrastructureConnectionJobVO } from '../api/infrastructure';
@@ -1864,7 +1863,6 @@ export default function ResourceLocatorPage() {
           >
             {INFRA_TERMS.verifyReadonly}
           </Button>
-          <CopyViewLinkButton />
           {(detail.locations?.length || 0) > 1 ? (
             <Button
               size="small"
