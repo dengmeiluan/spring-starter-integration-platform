@@ -3312,7 +3312,7 @@ export default function McpAccessPage() {
                     // 整行点击保留为鼠标便利，键盘/读屏路径是那个 aria-expanded 按钮。
                     onClick={() => setExpandedCall(expanded ? null : rowKey)}
                   >
-                    <span className="mcp-cell-mono" role="cell">
+                    <span className="mcp-cell-mono" role="cell" data-label="时间">
                       <button
                         type="button"
                         className={`mcp-audit-expander${expanded ? ' is-open' : ''}`}
@@ -3325,21 +3325,22 @@ export default function McpAccessPage() {
                         {formatEpoch(call.at)}
                       </button>
                     </span>
-                    <span role="cell">
+                    <span role="cell" data-label="KEY">
                       {call.keyName || '—'}
                       {/* 不再截成 8 位：id 本身只有 16 字符左右，截断反而让「轮换前后是两把 key」
                           这件事看不出来；溢出交给 ellipsis，完整值放 title。 */}
                       <em className="mcp-muted" title={call.keyId || undefined}>{call.keyId || ''}</em>
                     </span>
-                    <span role="cell">
+                    <span role="cell" data-label="方法">
                       {call.method || '—'}
                       {call.tool && call.tool !== call.method ? <em className="mcp-muted">{call.tool}</em> : null}
                     </span>
-                    <span role="cell">
+                    <span role="cell" data-label="状态">
                       <SemanticTag tone={call.ok ? 'success' : 'warning'}>{call.ok ? '成功' : '失败'}</SemanticTag>
                     </span>
-                    <span role="cell">{callSource(call)}</span>
-                    <span role="cell">
+                    {/* 窄档收起：值已进排障包（data-narrow="hide" 只在 ≤760 生效） */}
+                    <span role="cell" data-narrow="hide">{callSource(call)}</span>
+                    <span role="cell" data-narrow="hide">
                       {call.ip || call.remoteIp || '—'}
                       {/* 只有两个地址**不同**时才画第二行：实测多数请求 ip === remoteIp，
                           同一地址画两遍只会让人以为「有两条来源」。不同的时候补上标签，
@@ -3348,9 +3349,9 @@ export default function McpAccessPage() {
                         ? <em className="mcp-muted">remoteIp {call.remoteIp}</em>
                         : null}
                     </span>
-                    <span role="cell">{call.ua || '—'}{call.http ? <em className="mcp-muted">{call.http}</em> : null}</span>
-                    <span className="mcp-cell-mono" role="cell">{formatDuration(call.ms)}</span>
-                    <span className="mcp-cell-mono" role="cell">
+                    <span role="cell" data-narrow="hide">{call.ua || '—'}{call.http ? <em className="mcp-muted">{call.http}</em> : null}</span>
+                    <span className="mcp-cell-mono" role="cell" data-label="耗时">{formatDuration(call.ms)}</span>
+                    <span className="mcp-cell-mono" role="cell" data-narrow="hide">
                       {/* 没有 requestId 就不给复制按钮：点下去复制空串是死控件。 */}
                       {call.requestId ? (
                         <button
@@ -3368,6 +3369,7 @@ export default function McpAccessPage() {
                     <div className="mcp-audit-detail" id={`mcp-call-detail-${index}`}>
                       <div className="mcp-audit-detail-grid">
                         <span>requestId</span><code>{call.requestId || '—'}</code>
+                  <span>来源</span><span>{callSource(call)}</span>
                         <span>transport</span><span>{call.transport || '—'}</span>
                         <span>origin</span><span>{call.origin || '—'}</span>
                         <span>HTTP</span><span>{call.http || '—'}</span>

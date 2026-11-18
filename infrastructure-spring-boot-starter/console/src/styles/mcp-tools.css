@@ -379,6 +379,10 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 @media (max-width: 760px) {
   .mcp-table-row, .mcp-table-row-3, .mcp-audit-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 10px 8px; }
   .mcp-table-row.is-head { display: none; }
+  /* 审计行 9 列在 390 上堆成 9 行值 + 9 行标签＝纯噪声。
+     窄档只留「时间 / KEY / 方法 / 状态 / 耗时」，其余四列
+     （来源 / IP / UA / requestId）在排障包里都有——收起不等于丢失。 */
+  .mcp-table-row > [role='cell'][data-narrow='hide'] { display: none; }
   /* 表头藏了，列名就得跟着值走：否则一堆值堆在一起没人分得清。
      （§11 第 10 条：读数与反馈必须落到具体对象/含义） */
   .mcp-table-row > [role='cell'][data-label]::before {

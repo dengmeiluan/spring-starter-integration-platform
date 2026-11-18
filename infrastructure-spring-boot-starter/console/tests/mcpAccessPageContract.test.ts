@@ -818,6 +818,21 @@ test('窄档藏了表头，列名就得跟着值走（data-label）', () => {
   }
 });
 
+test('审计行窄档：只留五列并带列名，其余进排障包（不丢信息）', () => {
+  // 9 列在 390 上堆成 9 行值 = 纯噪声；但收起的前提是「收起来的那些值在排障包里找得到」。
+  for (const label of ['时间', 'KEY', '方法', '状态', '耗时']) {
+    assert.match(page, new RegExp(`data-label="${label}"`), `审计行缺 data-label="${label}"`);
+  }
+  // 四列在窄档收起
+  const hidden = [...page.matchAll(/data-narrow="hide"/g)].length;
+  assert.ok(hidden >= 4, `只有 ${hidden} 列在窄档收起，应为 4（来源/IP/UA/requestId）`);
+  // **收起不等于丢失**：这四项必须都能在排障包里看到
+  for (const label of ['来源', 'requestId', 'UA', '主机']) {
+    assert.match(page, new RegExp(`<span>${label}</span>`), `排障包缺「${label}」，窄档收起它就等于信息丢失`);
+  }
+  assert.match(css, /\[role='cell'\]\[data-narrow='hide'\] \{ display: none; \}/, '没有窄档收起规则');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
