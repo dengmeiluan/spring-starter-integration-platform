@@ -833,6 +833,14 @@ test('审计行窄档：只留五列并带列名，其余进排障包（不丢�
   assert.match(css, /\[role='cell'\]\[data-narrow='hide'\] \{ display: none; \}/, '没有窄档收起规则');
 });
 
+test('rail 徽标是「状态」不是「传输方式」——否则入口项被挤到截断', () => {
+  // 四档 × 五工作台走查发现：rail 第一项的徽标写过 `Streamable HTTP`，
+  // 在 1440/1280 下把标签挤成 41px（文字需 52px）——**唯一被截断的导航项恰好是入口项**。
+  // 传输方式在信号带的「传输」节点里有专门一格，rail 徽标该报状态。
+  assert.match(page, /item\.key === 'overview' \? \(overview\?\.enabled \? '在线' : '未启用'\)/, 'rail 徽标应报状态（在线/未启用）');
+  assert.doesNotMatch(page, /item\.key === 'overview' \? \(overview\?\.enabled \? 'Streamable HTTP'/, 'rail 徽标又变回传输方式了');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

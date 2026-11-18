@@ -3589,7 +3589,10 @@ export default function McpAccessPage() {
               <span className="mcp-rail-label">{item.label}</span>
               <span className="mcp-rail-label-short">{item.railLabel}</span>
               <span className="mcp-rail-badge">
-                {item.key === 'overview' ? (overview?.enabled ? 'Streamable HTTP' : '未启用')
+                {/* rail 的徽标是「这一项现在什么状态」，不是传输方式——传输方式在信号带的
+                  「传输」节点里有专门一格。写 Streamable HTTP 会把它挤成 41px，
+                  于是唯一被截断的导航项恰好是入口项（1440/1280 实测 41/52）。 */}
+              {item.key === 'overview' ? (overview?.enabled ? '在线' : '未启用')
                   : item.key === 'tools' ? `${tools.length} 组`
                     : item.key === 'clients' ? `${CLIENT_COUNT} 家`
                       : item.key === 'keys' ? `${keys.length} 把`
