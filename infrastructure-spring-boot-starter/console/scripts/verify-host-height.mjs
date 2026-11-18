@@ -189,7 +189,6 @@ const PROBE = `(() => {
  * 冻结在这里，新溢出照样红——后续每次修掉一个就从这里删一条。
  */
 const KNOWN_OVERFLOWS = new Set([
-  'tablet/connections/div.infra-filter-chip-row',
   'tablet/sources/div.sources-body',
 ]);
 

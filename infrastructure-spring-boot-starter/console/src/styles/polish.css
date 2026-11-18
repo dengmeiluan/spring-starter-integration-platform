@@ -1343,7 +1343,10 @@ html[data-theme='dark'] .ant-empty-image {
     flex-wrap: wrap;
     row-gap: 6px;
     min-width: 0;
-    max-width: 100%;
+    /* 2026-11-18：这里原先写 max-width: 100%，但这条带子自己带 margin-left: 22px
+       （左侧那道发丝分隔）——100% 加上 22px 外边距，正好把右边界顶出行 22px
+       （实测 768 宽：client 650 / right 672）。把左边距算进上限即可。 */
+    max-width: calc(100% - 22px);
   }
   .infra-connection-health-band > * {
     min-width: 0;

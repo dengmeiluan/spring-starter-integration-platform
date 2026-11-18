@@ -274,6 +274,11 @@
   border-left: 1px solid var(--qh-border);
   border-radius: 0;
   font-size: var(--infra-font-size-muted);
+  /* 2026-11-18 实测（768 宽）：margin-left 22px 把这条 100% 宽的带子顶出所在行右边界
+     22px（client 650 / right 672），整行随之溢出。把左边距算进上限即可——
+     左侧那道发丝分隔照旧保留，只是不再撑破容器。 */
+  max-width: calc(100% - 22px);
+  min-width: 0;
 }
 
 /* 跨页跳转来源条：标识「来自哪个资源」，提供返回来源页入口。 */
