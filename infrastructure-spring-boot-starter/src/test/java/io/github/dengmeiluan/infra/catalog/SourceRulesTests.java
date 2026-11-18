@@ -457,6 +457,37 @@ public final class SourceRulesTests {
                     InfrastructureCatalogOrigin.REAL, Collections.singletonList(KEY_A)));
         }
 
+        /**
+         * <b>批次之间互不牵连：前一批成功落库后，后一批失败不得把它一起回滚。</b>
+         *
+         * <p>2026-11-18 线上回归锁。此前所有批次共用一个事务，任一批撞 statement timeout
+         * 会让已成功的批次一起回滚，于是生产里这条 upsert 每天 133 次超时、每次整轮白算。
+         * 现在改为每批独立事务：第一批必须真的写出去了，第二批失败只影响它自己。</p>
+         */
+        @Test
+        void earlierBatchSurvivesWhenLaterBatchFails() {
+            int batchSize = InfraConnectionResourceCountMaintainer.RECOMPUTE_BATCH;
+            List<String> keys = new ArrayList<>();
+            for (int i = 0; i < batchSize + 1; i++) {
+                keys.add("source-" + i);
+            }
+            // 第一次（批 1）正常，第二次（批 2）抛异常
+            org.mockito.Mockito.doReturn(0)
+                    .doThrow(new IllegalStateException("statement timeout"))
+                    .when(mapper).recomputeBySourceKeys(anyString(), anyList());
+
+            assertFalse(maintainer.refreshQuietly(InfrastructureCatalogOrigin.REAL, keys),
+                    "有批次失败时应返回 false（降级而非上抛）");
+
+            // 关键断言：批 1 的那次调用已经发生且未被回滚影响——总计调用了 2 次
+            ArgumentCaptor<List<String>> batches = ArgumentCaptor.forClass(List.class);
+            verify(mapper, times(2)).recomputeBySourceKeys(eq("REAL"), batches.capture());
+            assertEquals(batchSize, batches.getAllValues().get(0).size(),
+                    "第一批应为整批 " + batchSize + " 个源，且已独立提交");
+            assertEquals(1, batches.getAllValues().get(1).size(),
+                    "第二批为剩余的 1 个源，它的失败只影响自己");
+        }
+
         // ===================== 入参清洗 =====================
 
         /**
@@ -516,9 +547,19 @@ public final class SourceRulesTests {
             verify(mapper, times(2)).zeroOutSourceKeysWithoutActiveResources(anyString(), anyList());
         }
 
-        /** 一批失败后不再继续下一批——事务已 aborted，后续语句只会连锁失败。 */
+        /**
+         * <b>2026-11-18 语义变更：一批失败后会继续尝试下一批。</b>
+         *
+         * <p>旧契约是「一批失败即停」，理由是「事务已 aborted，后续语句只会连锁失败」。
+         * 那个理由的前提是**所有批次共用一个事务**。现在改为每批独立事务：
+         * 失败批的事务已回滚干净，下一批拿到的是新事务，不存在 aborted 连锁；
+         * 因此继续尝试才有意义（能救回多少算多少），且已成功的批次不会被回滚。</p>
+         *
+         * <p>若将来改回「单事务」或引入其它共享状态，这条断言与 {@code earlierBatchSurvivesWhenLaterBatchFails}
+         * 会一起变红——这正是它该起的作用。</p>
+         */
         @Test
-        void aFailedBatchStopsTheRestBecauseThePgTransactionIsAlreadyAborted() {
+        void aFailedBatchDoesNotStopTheRestBecauseEachBatchHasItsOwnTransaction() {
             doThrow(new IllegalStateException("boom"))
                     .when(mapper).recomputeBySourceKeys(anyString(), anyList());
             List<String> keys = new ArrayList<String>();
@@ -528,7 +569,9 @@ public final class SourceRulesTests {
 
             assertFalse(maintainer.refreshQuietly(InfrastructureCatalogOrigin.REAL, keys));
 
-            verify(mapper, times(1)).recomputeBySourceKeys(anyString(), anyList());
+            // 两批各自独立事务：都会尝试（不是第一批失败就放弃）
+            verify(mapper, times(2)).recomputeBySourceKeys(anyString(), anyList());
+            // 每批的 recompute 都抛了 → 归零语句一次都没执行
             verify(mapper, never()).zeroOutSourceKeysWithoutActiveResources(anyString(), anyList());
         }
 
