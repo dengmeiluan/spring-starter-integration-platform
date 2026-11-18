@@ -340,6 +340,99 @@ export default function ConfigCenterPage() {
     loadEntries(activeNamespaceId, activeGroup, keyword);
   }, [activeNamespaceId, activeGroup, keyword, loadEntries]);
 
+  /*
+   * 跨命名空间按 group 检索（2026-11-18）。
+   *
+   * <p>为什么在前端聚合：后端 `group` 参数是**精确匹配**（实测 `group=redis` → 0 条），
+   * 模糊通配 `group=*redis*` 在 MSE 上直接 **504 网关超时**。而本页对单个命名空间已经是
+   * 「分页全量拉取」，把同样的取法套到全部命名空间后，客户端做子串匹配既可靠又即时。
+   *
+   * <p>成本控制：只有用户**显式开启**该模式才拉全部命名空间（qa/uat/prd 等合计约 7 次分页请求），
+   * 拉完缓存；关掉或切换命名空间不会重复拉。
+   */
+  const [xnsMode, setXnsMode] = useState(false);
+  const [xnsLoading, setXnsLoading] = useState(false);
+  const [xnsFailed, setXnsFailed] = useState(false);
+  const [xnsRows, setXnsRows] = useState<Array<{
+    namespaceId: string; group: string; dataId: string;
+  }>>([]);
+
+  useEffect(() => {
+    if (!xnsMode || xnsRows.length > 0 || namespaces.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    setXnsLoading(true);
+    setXnsFailed(false);
+    const fetchNamespace = (namespaceId: string) => {
+      const page = (pageNum: number) => listConfigEntries({
+        namespaceId, pageNum, pageSize: 200,
+      });
+      return page(1).then((first) => {
+        const pageCount = Math.min(30, Math.max(1, Math.ceil(first.total / 200)));
+        if (pageCount <= 1 || first.records.length < 200) {
+          return first.records;
+        }
+        return Promise.all(
+          Array.from({ length: pageCount - 1 }, (_, i) => page(i + 2)),
+        ).then((rest) => first.records.concat(...rest.map((p) => p.records)));
+      }).then((records) => records.map((entry) => ({
+        namespaceId, group: entry.group, dataId: entry.dataId,
+      })));
+    };
+    Promise.all(namespaces.map((ns) => fetchNamespace(ns.namespaceId)))
+      .then((chunk) => {
+        if (cancelled) {
+          return;
+        }
+        setXnsRows(chunk.flat());
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setXnsFailed(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setXnsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [xnsMode, namespaces, xnsRows.length]);
+
+  /** 跨命名空间命中的行（group 与 dataId 都参与匹配；最多渲染 300 行防卡顿）。 */
+  const xnsMatches = useMemo(() => {
+    if (!xnsMode) {
+      return [];
+    }
+    const needle = groupFilter.trim().toLowerCase();
+    const rows = needle
+      ? xnsRows.filter((row) => row.group.toLowerCase().includes(needle)
+        || row.dataId.toLowerCase().includes(needle))
+      : xnsRows;
+    return rows.slice(0, 300);
+  }, [xnsMode, xnsRows, groupFilter]);
+
+  /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
+  const openConfigIn = useCallback((namespaceId: string, group: string, dataId: string) => {
+    setActiveNamespaceId(namespaceId);
+    setActiveGroup(group);
+    setPendingEntry({ group, dataId } as ConfigEntry);
+    setDrawerOpen(true);
+    setContentLoading(true);
+    setContentFailed(false);
+    setContent(null);
+    getConfigContent({ namespaceId, group, dataId })
+      .then((result) => setContent(result))
+      .catch(() => {
+        setContent(null);
+        setContentFailed(true);
+      })
+      .finally(() => setContentLoading(false));
+  }, []);
+
   // 范围必须独立于「列表是否为空」：用 any() 判断时，发现失败/无命名空间的情况下
   // 一条条目都没有，横幅就消失了——读者分不清「ALL 但控制面没返回」与「REGISTERED 没登记」。
   // 后端在每条上都带 scope；空列表时回落到「上次成功拿到的 scope」。
@@ -537,6 +630,19 @@ export default function ConfigCenterPage() {
           {groups.length ? (
             <div className="config-center-groups">
               <Typography.Text type="secondary" className="config-center-groups-title">分组</Typography.Text>
+              {/*
+                2026-11-18：跨命名空间检索开关。后端 group 是精确匹配、模糊通配会 504，
+                所以只能在客户端聚合；首次开启时才汇总各命名空间（有缓存）。
+              */}
+              <Button
+                type={xnsMode ? 'primary' : 'default'}
+                size="small"
+                aria-pressed={xnsMode}
+                onClick={() => setXnsMode((on) => !on)}
+                title="跨全部命名空间按 group / dataId 检索（首次开启会汇总各命名空间配置）"
+              >
+                全命名空间
+              </Button>
               {groups.length > 1 ? (
                 <Input
                   allowClear
@@ -598,8 +704,34 @@ export default function ConfigCenterPage() {
             展开分组栏 ›
           </Button>
         ) : null}
+        {/*
+          跨命名空间结果面板：开启时替代原列表（否则两个列表并排会让人分不清在看哪一份）。
+          行内展示「命名空间 · 分组」+ dataId，点击直接打开该配置（命名空间由行决定）。
+        */}
+        {xnsMode ? (
+          <section className="config-center-list" aria-label="跨命名空间检索结果">
+            <Typography.Text type="secondary">
+              {xnsLoading
+                ? '正在汇总全部命名空间的配置…'
+                : xnsFailed
+                  ? '汇总失败：请关闭后重试（各命名空间仍需 infra:config:view 权限）'
+                  : `跨命名空间命中 ${xnsMatches.length} 条（已汇总 ${xnsRows.length} 条配置；用上方 group 检索框过滤）`}
+            </Typography.Text>
+            {xnsMatches.map((row) => (
+              <button
+                key={`${row.namespaceId}/${row.group}/${row.dataId}`}
+                type="button"
+                className="config-center-row"
+                onClick={() => openConfigIn(row.namespaceId, row.group, row.dataId)}
+              >
+                <span className="config-center-row-dataid">{row.dataId}</span>
+                <span className="config-center-row-group">{row.namespaceId} · {row.group}</span>
+              </button>
+            ))}
+          </section>
+        ) : null}
 
-        <section className="config-center-list">
+        <section className="config-center-list" hidden={xnsMode}>
           {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
           {!entriesLoading && entriesDenied ? (
             <div className="connection-empty-state">
