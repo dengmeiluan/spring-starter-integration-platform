@@ -1,4 +1,4 @@
-﻿// **panelTests 合集**（2026-11-16 合并）
+// **panelTests 合集**（2026-11-16 合并）
 //
 // 由 6 个「无文档/脚本引用」的独立测试文件合并：
 //   - panelBarContract.test.ts
@@ -58,7 +58,10 @@ test('bar render composes with copy affordance (not replacing it)', () => {
   assert.ok(src.includes('className="infra-panel-bar"'));
   assert.ok(src.includes('className="infra-panel-bar-value"'));
   // 展开分支后 onCell 仍在同一列对象上（顺序锚定）
-  const branch = src.slice(src.indexOf('...(barMax ? {'), src.indexOf('...(barMax ? {') + 700);
+  // 2026-11-18：窗口 700 → 2000。加「单元格语义色调」后，条形分支之后多了一个 else 渲染分支，
+  // 700 字符窗口够不到 onCell 了。判据本身不变（条形分支之后、同一列对象上仍有 onCell 复制），
+  // 只是把"固定字符数"这种脆弱位置换成足够覆盖一个列定义的窗口。
+  const branch = src.slice(src.indexOf('...(barMax ? {'), src.indexOf('...(barMax ? {') + 2000);
   assert.ok(branch.includes('onCell: (record: Record<string, unknown>) => copyableSpanProps'));
 });
 

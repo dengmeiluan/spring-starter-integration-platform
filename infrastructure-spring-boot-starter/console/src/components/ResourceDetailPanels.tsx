@@ -4,6 +4,7 @@ import { QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ApiError } from '../api/request';
 import EmptyState from './EmptyState';
 import { InlineSearch } from './InlineSearch';
+import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 import {
   getInfrastructureResourcePanels,
   InfrastructureResourcePanelEntryState,
@@ -595,7 +596,26 @@ function ChildTable({
                 </span>
               );
             },
-          } : {}),
+          } : {
+            /*
+             * 2026-11-18：单元格语义色调。结构表里「主键 / 数字量值 / 占位符」此前全部同权，
+             * 而这是信息最密集的位置——层次靠字重、次级色与等宽数字拉开，不加边框不加底色块。
+             * 判据在纯函数 `panelCellTone` 里（值形态优先、列名只用于主键补充），有单测覆盖。
+             */
+            render: (value: string) => {
+              const tone = panelCellTone(title, value);
+              const toneStyle = panelCellStyle(tone);
+              return (
+                <Typography.Text
+                  strong={toneStyle.strong}
+                  type={toneStyle.secondary ? 'secondary' : undefined}
+                  style={toneStyle.fontVariantNumeric ? { fontVariantNumeric: 'tabular-nums' } : undefined}
+                >
+                  {value}
+                </Typography.Text>
+              );
+            },
+          }),
           onCell: (record: Record<string, unknown>) => copyableSpanProps(
             record[`c${columnIndex}`] as string | undefined, `${title}`, onCopy),
         };
