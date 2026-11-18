@@ -26,6 +26,7 @@ import {
   revokeMcpKey,
   rotateMcpKey,
   updateMcpKey,
+  type McpCallKeySummary,
   type McpCallRow,
   type McpCaller,
   type McpKeyLimits,
@@ -397,6 +398,8 @@ export default function McpAccessPage() {
   const [callsRetentionDays, setCallsRetentionDays] = useState(30);
   /** 后端是否因 limit 截断了留档（true = 还可能更早的记录没取回来）。 */
   const [callsTruncated, setCallsTruncated] = useState(false);
+  /** 按 key 汇总（服务端算，窗口内口径）；空表示还没加载或只有一个 key。 */
+  const [callsByKey, setCallsByKey] = useState<McpCallKeySummary[]>([]);
   /** 后端本次生效的取回上限（默认 500、上限 2000）——提示里要报真实数字。 */
   const [callsLimit, setCallsLimit] = useState<number | null>(null);
   /** 「加载更早」进行中：避免连点造成重复追加。 */
@@ -526,6 +529,7 @@ export default function McpAccessPage() {
       // 过去面板拿 count 直接渲染成「共 N 条」——5000 条的账本会被说成「共 500 条」。
       setCallsTruncated(Boolean(envelope.truncated));
       setCallsLimit(envelope.limit ?? null);
+      setCallsByKey(envelope.byKey ?? []);
     } catch (error) {
       setCalls([]);
       setCallsFailed(errorText(error, '调用留档未加载'));
@@ -566,6 +570,7 @@ export default function McpAccessPage() {
       }
       setCallsTruncated(Boolean(envelope.truncated));
       setCallsLimit(envelope.limit ?? null);
+      setCallsByKey(envelope.byKey ?? []);
     } catch (error) {
       messageApi.error(errorText(error, '更早的留档未加载'));
     } finally {
@@ -2549,6 +2554,21 @@ export default function McpAccessPage() {
         {/* 这里曾经写过「当前身份没有 infra:mcp:key:audit」——那个权限串后端从来没定义过，
             等于永远告诉管理员「你缺一个无法被授予的权限」。真实门禁是 infra:mcp:overview
             （/keys/calls 的 @PreAuthorize），所以这里只如实说明数据口径，不再编造权限。 */}
+        {/* 按 key 汇总：服务端算（与 calls 同源），面板只渲染。
+            口径写死在标题里——它统计的是**本次取回的行**，不是全量账本。 */}
+        {callsByKey.length > 1 ? (
+          <div className="mcp-bysum">
+            <span className="mcp-bysum-title">按 key 汇总（窗口内）</span>
+            {callsByKey.map((row) => (
+              <span className="mcp-bysum-item" key={row.keyId ?? row.keyName ?? 'unknown'}>
+                <b>{row.keyName || row.keyId || '未知 key'}</b>
+                <span className="mcp-muted">
+                  {row.count} 次 · 失败 {row.failed} · 均 {row.avgMs}ms · 峰 {row.maxMs}ms
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : null}
         <p className="mcp-note">
           数据口径：{callsSource}——展示的是 key 记录上的最近调用预览，不是独立审计导出。
         </p>

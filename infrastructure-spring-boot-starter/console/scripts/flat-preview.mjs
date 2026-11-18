@@ -129,12 +129,28 @@ function api(path, search) {
     const offset = Math.max(0, Number(params.get('offset') || 0));
     const limit = Math.max(1, Number(params.get('limit') || 500));
     const page = base.calls.slice(offset, offset + limit);
+    // 与后端同口径的「按 key 汇总」：只统计本次返回的这些行（窗口内）
+    const buckets = new Map();
+    for (const call of page) {
+      const id = call.keyId || "unknown";
+      const bucket = buckets.get(id) || { keyId: call.keyId, keyName: call.keyName, count: 0, failed: 0, totalMs: 0, maxMs: 0 };
+      bucket.count += 1;
+      if (!call.ok) bucket.failed += 1;
+      bucket.totalMs += Number(call.ms || 0);
+      bucket.maxMs = Math.max(bucket.maxMs, Number(call.ms || 0));
+      buckets.set(id, bucket);
+    }
+    const byKey = [...buckets.values()]
+      .map((b) => ({ keyId: b.keyId, keyName: b.keyName, count: b.count, failed: b.failed, avgMs: b.count ? Math.round(b.totalMs / b.count) : 0, maxMs: b.maxMs }))
+      .sort((a, b) => b.count - a.count);
     return {
       ...base,
       calls: page,
       count: page.length,
       limit,
       offset,
+      byKey,
+      byKeyScope: "window",
       truncated: offset + page.length < base.calls.length,
     };
   }

@@ -296,6 +296,30 @@ class McpKeyServiceTest {
     }
 
     @Test
+    void callsPreviewSummarisesByKeyWithinTheWindow() {
+        // 面板把「哪把 key 打得最多、失败几次、最慢多少」当第一眼判断依据。
+        // 这份聚合必须在服务端算：放前端就是第二套统计口径，一旦与截断/窗口不一致，
+        // 两个数字会互相矛盾。
+        McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
+        service.reserveQuota(service.findById(issued.getRecord().getId()));
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", true, 10L);
+        service.recordCall(service.findById(issued.getRecord().getId()), "infra_resources", false, 30L);
+
+        Map<String, Object> view = service.calls(KeyFixtures.operator(), null, Integer.valueOf(50));
+        assertEquals("window", view.get("byKeyScope"), "口径必须写明：统计的是本次取回的行，不是全量账本");
+
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> byKey = (java.util.List<Map<String, Object>>) view.get("byKey");
+        assertNotNull(byKey);
+        assertEquals(1, byKey.size());
+        Map<String, Object> bucket = byKey.get(0);
+        assertEquals(2, bucket.get("count"));
+        assertEquals(1, bucket.get("failed"));
+        assertEquals(20L, bucket.get("avgMs"));
+        assertEquals(30L, bucket.get("maxMs"));
+    }
+
+    @Test
     void callsPreviewHonoursOffsetSoOlderPagesAreReachable() {
         // 只有 limit 时，更早的留档翻不到——提示条只能建议「收窄筛选」。
         // offset 让「加载更早」成为可能，且第二页必须真的更旧。

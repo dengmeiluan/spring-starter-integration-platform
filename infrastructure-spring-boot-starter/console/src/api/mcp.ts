@@ -212,6 +212,16 @@ export interface McpPermissionRow {
   granted: boolean;
 }
 
+/** 按 key 汇总（窗口内口径：只统计本次取回的行）。 */
+export interface McpCallKeySummary {
+  keyId?: string;
+  keyName?: string;
+  count: number;
+  failed: number;
+  avgMs: number;
+  maxMs: number;
+}
+
 export interface McpCallsEnvelope {
   calls: McpCallRow[];
   count: number;
@@ -226,6 +236,9 @@ export interface McpCallsEnvelope {
    * <p>只有 `count` 时，「最近 500 条」会被渲染成「共 500 条」——截断被说成全部。
    */
   truncated?: boolean;
+  /** 按 key 聚合（服务端算，与 calls 同源；byKeyScope 说明口径）。 */
+  byKey?: McpCallKeySummary[];
+  byKeyScope?: string;
 }
 
 /** 签发/编辑请求体（字段名与后端 McpKeySpec 逐字一致）。 */
@@ -322,6 +335,10 @@ export async function listMcpKeyCalls(params: { keyId?: string; limit?: number; 
     // 后端没给 truncated 时按「可能被截断」处理：老版本后端只有 count，
     // 把「只有 count」当成「这就是全部」正是这次要修的那个谎。
     truncated: body.truncated == null ? true : Boolean(body.truncated),
+    // 逐字段重建时**必须显式透传**：漏一个字段，页面就永远拿不到它，
+    // 而类型检查不会报错（可选字段）。本轮 byKey 就是这么被吞掉的。
+    byKey: asArray<McpCallKeySummary>(body.byKey),
+    byKeyScope: typeof body.byKeyScope === "string" ? body.byKeyScope : undefined,
   };
 }
 

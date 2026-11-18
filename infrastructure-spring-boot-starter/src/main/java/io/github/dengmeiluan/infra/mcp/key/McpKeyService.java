@@ -438,12 +438,71 @@ public class McpKeyService {
         }
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
+        view.put("byKey", summarizeByKey(rows));
+        view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
         view.put("source", auditRecorder.source());
         view.put("durable", Boolean.valueOf(auditRecorder.isDurable()));
         view.put("store", auditRecorder.storeKind());
         return view;
+    }
+
+    /**
+     * 按 key 汇总当前这一页留档（窗口内口径）。
+     *
+     * <p>为什么在服务端算：面板把「哪把 key 最慢、失败最多」当作第一眼要看到的判断依据，
+     * 而这份聚合如果放前端，就成了「第二套统计口径」——一旦与后端的截断/窗口不一致，
+     * 两个数字会互相矛盾。放在这里，天然与 calls 同源。
+     *
+     * <p>口径说明写进返回值（{@code scope=window}）：它统计的是**本次取回的这些行**，
+     * 不是全量账本——面板上必须照此标明，否则又是一个「截断说成全部」。
+     */
+    private static List<Map<String, Object>> summarizeByKey(List<Map<String, Object>> rows) {
+        Map<String, Map<String, Object>> acc = new LinkedHashMap<String, Map<String, Object>>();
+        for (Map<String, Object> row : rows) {
+            String keyId = String.valueOf(row.get("keyId"));
+            Map<String, Object> bucket = acc.get(keyId);
+            if (bucket == null) {
+                bucket = new LinkedHashMap<String, Object>();
+                bucket.put("keyId", row.get("keyId"));
+                bucket.put("keyName", row.get("keyName"));
+                bucket.put("count", Integer.valueOf(0));
+                bucket.put("failed", Integer.valueOf(0));
+                bucket.put("totalMs", Long.valueOf(0L));
+                bucket.put("maxMs", Long.valueOf(0L));
+                acc.put(keyId, bucket);
+            }
+            bucket.put("count", Integer.valueOf(((Integer) bucket.get("count")).intValue() + 1));
+            if (!Boolean.TRUE.equals(row.get("ok"))) {
+                bucket.put("failed", Integer.valueOf(((Integer) bucket.get("failed")).intValue() + 1));
+            }
+            long ms = numberOf(row.get("ms"));
+            bucket.put("totalMs", Long.valueOf(((Long) bucket.get("totalMs")).longValue() + ms));
+            bucket.put("maxMs", Long.valueOf(Math.max(((Long) bucket.get("maxMs")).longValue(), ms)));
+        }
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> bucket : acc.values()) {
+            int count = ((Integer) bucket.get("count")).intValue();
+            long total = ((Long) bucket.get("totalMs")).longValue();
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            row.put("keyId", bucket.get("keyId"));
+            row.put("keyName", bucket.get("keyName"));
+            row.put("count", Integer.valueOf(count));
+            row.put("failed", bucket.get("failed"));
+            row.put("avgMs", Long.valueOf(count == 0 ? 0L : total / count));
+            row.put("maxMs", bucket.get("maxMs"));
+            out.add(row);
+        }
+        // 按调用量倒序：第一眼要看的是「谁在打最多」
+        Collections.sort(out, new Comparator<Map<String, Object>>() {
+            @Override
+            public int compare(Map<String, Object> left, Map<String, Object> right) {
+                return Integer.compare(((Integer) right.get("count")).intValue(),
+                        ((Integer) left.get("count")).intValue());
+            }
+        });
+        return out;
     }
 
     /** 非 ADMIN + 未指定 keyId：逐把本人 key 取，再按时间倒序合并。 */
@@ -473,6 +532,8 @@ public class McpKeyService {
         }
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
+        view.put("byKey", summarizeByKey(rows));
+        view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Integer.valueOf(auditRecorder.retentionDays()));
         view.put("source", auditRecorder.source());
@@ -527,6 +588,8 @@ public class McpKeyService {
 
         Map<String, Object> view = new LinkedHashMap<String, Object>();
         view.put("calls", rows);
+        view.put("byKey", summarizeByKey(rows));
+        view.put("byKeyScope", "window");
         putPaging(view, rows.size(), limit, offset);
         view.put("retentionDays", Math.max(7, properties.getAuditRetentionDays()));
         view.put("source", "key-recent-calls");

@@ -462,6 +462,17 @@ test('导出要把当前筛选一并传过去，并报真实条数', () => {
   assert.match(page, /已导出当前筛选结果 \$\{rows\} 条/, '筛选导出后的提示没有说明是筛选结果');
 });
 
+test('留档按 key 汇总：服务端算、前端只渲染、口径写明窗口', () => {
+  // 为什么必须在服务端算：放前端就是第二套统计口径，一旦与截断/窗口不一致，
+  // 「面板 3 条」和「汇总说 47 次」会互相矛盾，而不会报错。
+  assert.match(page, /按 key 汇总（窗口内）/, '汇总标题没有写明口径');
+  assert.match(page, /callsByKey\.length > 1/, '汇总没有按「多 key 才显示」渲染');
+  assert.match(page, /row\.avgMs/, '汇总没有渲染平均耗时');
+  // 逐字段重建返回体时**必须显式透传**：漏一个可选字段，tsc 不会报，页面永远拿不到
+  assert.match(api, /byKey: asArray<McpCallKeySummary>\(body\.byKey\)/, 'api 映射没有透传 byKey');
+  assert.match(api, /byKeyScope: typeof body\.byKeyScope === "string"/, 'api 映射没有透传 byKeyScope');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
