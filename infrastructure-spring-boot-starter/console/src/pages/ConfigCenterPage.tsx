@@ -12,6 +12,7 @@ import { ConnectionPageMasthead } from '../features/connections/ConnectionPageCh
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
+import { clusterByPrefix, groupPrefix } from '../features/config-center/groupPrefix';
 import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
 // 2026-11-15：补上「会话失效」区分。此前服务配置页在登录过期时只说
@@ -509,6 +510,8 @@ export default function ConfigCenterPage() {
    * 不需要新接口（服务端索引没有 publicGroup，所以不能做"仅非 public"这类过滤，别硬凑）。
    */
   const [xnsNamespaceFilter, setXnsNamespaceFilter] = useState<string[]>([]);
+  /** 每个命名空间内选中的 group 前缀族（按 namespaceId 分别记，互不干扰）。 */
+  const [xnsPrefixFilter, setXnsPrefixFilter] = useState<Record<string, string>>({});
   const xnsNamespaceStats = useMemo(() => {
     const counters = new Map<string, number>();
     for (const row of xnsBaseMatches) {
@@ -547,6 +550,7 @@ export default function ConfigCenterPage() {
     // 关键字变了就回到"每组 30 行"的初始视图，避免残留旧的展开量让人以为筛漏了
     setXnsReveal({});
     setXnsNamespaceFilter([]);
+    setXnsPrefixFilter({});
   }, [groupFilter, xnsMode]);
 
   /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
@@ -899,6 +903,16 @@ export default function ConfigCenterPage() {
             {/* 2026-11-18：按命名空间分组 + 可折叠；表头用内联样式（样式预算已贴上限），类名与行区分避免被 roving 选中 */}
             {xnsGroups.map((nsGroup) => {
               const collapsed = collapsedNamespaces.includes(nsGroup.namespaceId);
+              /*
+               * 2026-11-18：命名空间内再按 group 前缀聚族（onshore-* / kafka_* / dws-* …）。
+               * 268 个分组按配置数排开仍是一堵墙：同族名字散在各处，人眼无法按业务族扫读。
+               * 前缀规则在纯函数 groupPrefix 里（有单测），这里只负责把簇渲染成 chips。
+               */
+              const prefixClusters = clusterByPrefix(nsGroup.rows);
+              const activePrefix = xnsPrefixFilter[nsGroup.namespaceId] ?? null;
+              const rowsOfNamespace = activePrefix
+                ? nsGroup.rows.filter((row) => groupPrefix(row.group) === activePrefix)
+                : nsGroup.rows;
               return (
                 <div key={nsGroup.namespaceId}>
                   <button
@@ -915,7 +929,50 @@ export default function ConfigCenterPage() {
                       {nsGroup.rows.length} 个分组 / {nsGroup.totalConfigs} 条
                     </span>
                   </button>
-                  {collapsed ? null : nsGroup.rows.slice(0, xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP).map((row) => (
+                  {collapsed || prefixClusters.length < 2 ? null : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '2px 0 6px' }}>
+                      <button
+                        type="button"
+                        className="config-center-xns-prefix"
+                        aria-pressed={activePrefix === null}
+                        onClick={() => setXnsPrefixFilter((prev) => {
+                          const next = { ...prev };
+                          delete next[nsGroup.namespaceId];
+                          return next;
+                        })}
+                        style={{ padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontSize: 12, fontWeight: activePrefix === null ? 600 : 400, background: activePrefix === null ? 'rgba(11,107,95,0.12)' : 'transparent' }}
+                      >
+                        全部 {nsGroup.rows.length}
+                      </button>
+                      {prefixClusters.slice(0, 8).map((cluster) => (
+                        <button
+                          key={cluster.prefix}
+                          type="button"
+                          className="config-center-xns-prefix"
+                          aria-pressed={activePrefix === cluster.prefix}
+                          onClick={() => setXnsPrefixFilter((prev) => {
+                            const next = { ...prev };
+                            if (prev[nsGroup.namespaceId] === cluster.prefix) {
+                              delete next[nsGroup.namespaceId];
+                            } else {
+                              next[nsGroup.namespaceId] = cluster.prefix;
+                            }
+                            return next;
+                          })}
+                          title={`${cluster.prefix}：${cluster.rows.length} 个分组 / ${cluster.totalConfigs} 条配置`}
+                          style={{ padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontSize: 12, fontWeight: activePrefix === cluster.prefix ? 600 : 400, background: activePrefix === cluster.prefix ? 'rgba(11,107,95,0.12)' : 'transparent' }}
+                        >
+                          {cluster.prefix} {cluster.rows.length}
+                        </button>
+                      ))}
+                      {prefixClusters.length > 8 ? (
+                        <span style={{ fontSize: 12, opacity: 0.6, alignSelf: 'center' }}>
+                          …另有 {prefixClusters.length - 8} 族（用上方检索框缩小范围）
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+                  {collapsed ? null : rowsOfNamespace.slice(0, xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP).map((row) => (
                     <button
                       key={`${row.namespaceId}/${row.group}`}
                       type="button"
