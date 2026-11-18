@@ -1177,11 +1177,13 @@ export default function ResourceLocatorPage() {
   // 第六十三轮：索引表横向滚动宽随列宽记忆联动（拖宽后滚动范围同步）
   const idxScrollX = (defColWidths['idx|name'] ?? 200)
     + (defColWidths['idx|type'] ?? 80);
-  const defResizeProps = (widthKey: string) => ({
+  // 2026-11-18：包成 useCallback——它是 tabs memo 的依赖之一，每次渲染新函数会让
+  // 该 memo 永不命中；hook 返回的 start/reset 本身已是 useCallback，故此处稳定。
+  const defResizeProps = useCallback((widthKey: string) => ({
     'data-panel-resizable': widthKey,
     onMouseDown: (event: React.MouseEvent<HTMLTableCellElement>) => startDefColResize(event, widthKey),
     onDoubleClick: () => resetDefColWidth(widthKey),
-  });
+  }), [resetDefColWidth, startDefColResize]);
   const [tablePrefs, setTablePrefs] = useState<TablePrefs>(() => {
     try {
       return mergeResourceTablePrefs(
@@ -2539,7 +2541,16 @@ export default function ResourceLocatorPage() {
     }
     tabs.push({ key: 'sources', label: '扫描状态', children: scanStates });
     return tabs;
-  }, [actionLoading, columnKeyword, copySafeIdentifier, databaseTables, databaseTablesError, databaseTablesLoading, definitionErrorCode, definitionLoading, definitionText, detail, detailTabKey, loadDatabaseTables, loadDefinition, locationsExpanded, openConsole, openParentDatabase, runRefresh, runVerify, selectVariant, selectedVariantId, sessionExpired, showAllTablesOfDatabase, structureView, tableMetadata, tableMetadataErrorCode, tableMetadataLoading]);
+  }, [
+    actionLoading, columnKeyword, copySafeIdentifier, databaseTables, databaseTablesError, databaseTablesLoading,
+    defColWidths, defResizeProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
+    detail, detailTabKey, goConnections, idxScrollX, loadDatabaseTables, loadDefinition, loadTableMetadata,
+    locationsExpanded, navigatePanelTarget, openConsole, openDetail,
+    refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
+    runRefresh, runRefreshSingle, runVerify, selectVariant, selectedResourceKey, selectedVariantId,
+    sessionExpired, showAllTablesOfDatabase, structureView, tableMetadata, tableMetadataErrorCode,
+    tableMetadataLoading,
+  ]);
 
   // 元信息 tab 落点守卫：记忆停留位是 panels 但新资源不支持面板（能力位随 detail
   // 到达）时回「发现位置」，避免停在渲染不出内容的 tab 上。

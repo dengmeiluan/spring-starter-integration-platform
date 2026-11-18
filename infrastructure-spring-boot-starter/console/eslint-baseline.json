@@ -1,5 +1,5 @@
 {
-  "total": 25,
+  "total": 24,
   "capturedAt": "2026-11-18",
   "note": "ESLint 问题基线（仅允许下降）。规则集见 eslint.config.js，只开错误即 bug 的几条。清理时按规则逐类修，每修一批把 total 下调。"
 }

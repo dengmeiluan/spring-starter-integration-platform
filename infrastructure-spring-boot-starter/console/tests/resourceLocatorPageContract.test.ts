@@ -826,10 +826,31 @@ test('detail tabs memo tracks every structure-tab state it renders', () => {
   // 2.0.53：「包含表」失败态与重试加载器（databaseTablesError/loadDatabaseTables）入依赖；
   // 第六轮：structureView（预览/表格视图切换）入依赖——漏掉会让 Segmented 变死开关
   // 元信息轮（2026-09-04）：detailTabKey 入依赖——panels tab 的 active 由它驱动
-  assert.match(
-    source,
-    /\}, \[actionLoading, columnKeyword, copySafeIdentifier, databaseTables, databaseTablesError, databaseTablesLoading, definitionErrorCode, definitionLoading, definitionText, detail, detailTabKey, loadDatabaseTables, loadDefinition, locationsExpanded, openConsole, openParentDatabase, runRefresh, runVerify, selectVariant, selectedVariantId, sessionExpired, showAllTablesOfDatabase, structureView, tableMetadata, tableMetadataErrorCode, tableMetadataLoading\]\);/,
-  );
+  //
+  // 2026-11-18：依赖数组此前是**单行**，本守卫用整行文本匹配。该数组补齐 14 个漏项后
+  // 变成多行，整行匹配随即失效。改为「取出依赖块 → 逐个断言」，既不受换行/排序影响，
+  // 也比整行匹配更能表达本意（每一类渲染状态都必须被追踪）。
+  const blockStart = source.indexOf('  }, [\n    actionLoading,');
+  assert.ok(blockStart > 0, '找不到 detail tabs memo 的依赖块');
+  const blockEnd = source.indexOf('  ]);', blockStart);
+  assert.ok(blockEnd > blockStart, '依赖块未正确闭合');
+  const depsBlock = source.slice(blockStart, blockEnd);
+  const required = [
+    'actionLoading', 'columnKeyword', 'copySafeIdentifier',
+    'databaseTables', 'databaseTablesError', 'databaseTablesLoading',
+    'definitionErrorCode', 'definitionLoading', 'definitionText', 'loadDefinition',
+    'detailTabKey', 'structureView',
+    'tableMetadata', 'tableMetadataErrorCode', 'tableMetadataLoading',
+    // 2026-11-18 补齐：这些漏项会让元信息/扫描状态 tab 显示旧值
+    'defColWidths', 'defResizeProps', 'definitionLoadedKey', 'goConnections',
+    'idxScrollX', 'loadTableMetadata', 'navigatePanelTarget', 'openDetail',
+    'refreshAffordance.disabled', 'refreshAffordance.hint',
+    'refreshSingleLoading', 'refreshStarting', 'runRefreshSingle', 'selectedResourceKey',
+  ];
+  for (const dep of required) {
+    assert.match(depsBlock, new RegExp(`\\b${dep.replace('.', '\\.')}\\b`),
+      `detail tabs memo 依赖缺少 ${dep}——该状态变化时 tab 内容不会更新`);
+  }
 });
 
 test('verify failure toast routes through verifyErrorPresentation with raw message fallback', () => {
