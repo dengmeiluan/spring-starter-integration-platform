@@ -418,3 +418,21 @@ node scripts/verify-density.mjs           # 视觉密度 · 相邻元素间距�
 
 **口诀**：测这三件事，先确认「量的是哪个元素、滚的是哪个容器、antd 是哪个大版本」，
 三者任一错，结论就与事实相反。
+
+### 10.1 验证这类界面时的两个陷阱（2026-11-18 各踩过一次以上）
+
+| 陷阱 | 现象 | 正解 |
+|---|---|---|
+| **资源详情打不开** | CDP 用坐标点 `tr.ant-table-row` 的左侧 `td`，面板始终不出现（探针报 `searchInputs: 0`），看起来像「功能没生效」 | 行 `onClick` 有 **target 守卫**：点在 `button / a / input / .ant-checkbox / [role=button]` 上直接 return，而名字格左侧就是「复制资源名」按钮。改用 **`row.focus()` + Enter**（`onKeyDown` 显式支持，且要求 `target === currentTarget`），实测稳定打开 |
+| **检索/高亮"没生效"** | 按建议改了 CSS 或组件却量不到效果 | 先确认**渲染路径**：ES 的 `Mapping & Settings` 走 `jsonHighlightTokens` 拼的 `<pre>`，与 MySQL 表结构的 `SectionTable` 是两条路；改一条不会影响另一条 |
+
+另一条同源教训：`min-width` 类样式验证时，不要给探针自己的模拟元素写内联 `white-space`/`overflow`，
+否则会把要验证的规则压掉，得出"规则无效"的假结论。
+
+### 10.2 局部检索框只有一个实现
+
+`src/components/InlineSearch.tsx` 是 console 里所有「在局部区域搜文本」的唯一实现
+（配置原文抽屉 / 资源字段表 / 定义映射三处都用它）。新增检索入口请复用它，
+不要各自写 `Input` —— 宽度、边距、清除行为各写一份必然漂移（此前 200/280/300 三套就是这么来的）。
+
+它刻意不内置防抖与高亮：检索范围（几行 vs 几千行）与高亮方式（`<mark>` / token 分色）差别很大。
