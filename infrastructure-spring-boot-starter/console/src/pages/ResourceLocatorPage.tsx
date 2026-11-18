@@ -2925,10 +2925,17 @@ export default function ResourceLocatorPage() {
           左 = 四格读数（逻辑资源 / 物理成员 / 来源 / 结构漂移），右 = 目录更新时间。
           失败/未就绪时读数是「—」不是 0：0 是一个结论（这里没有资源），「—」才是实情
           （没拿到/还没扫）。假零比空白更危险——它看起来像数据。 */}
+      {/*
+        2026-11-18 统一口径：连接中心与配置中心都用共享组件 `ConnectionPageMasthead` 的
+        「收起概览 / 展开概览」，本页却写成了「收起读数带 ‹」并自带箭头——同一个动作三种叫法。
+        这里统一为同一文案与同一形态（纯文字 + title 提示），箭头去掉：三页里只有这里带箭头，
+        视觉上会让人以为是"翻页"而不是"收起"。
+      */}
       <div className="infra-readout-collapse">
         <Button type="text" size="small" onClick={toggleReadout} aria-expanded={!readoutCollapsed}
-          aria-label={readoutCollapsed ? '展开读数带' : '收起读数带'}>
-          {readoutCollapsed ? '展开读数带 ›' : '收起读数带 ‹'}
+          title={readoutCollapsed ? '展开概览（目录读数带）' : '收起概览，给表格让出高度'}
+          aria-label={readoutCollapsed ? '展开概览' : '收起概览'}>
+          {readoutCollapsed ? '展开概览' : '收起概览'}
         </Button>
       </div>
       {readoutCollapsed ? null : (
