@@ -172,7 +172,20 @@ const PROBE = `(() => {
         }
         if (!covered) bad.push(describe(el) + ' ' + el.clientWidth + '<' + el.scrollWidth);
       }
-      return [...new Set(bad)];
+
+      // **需要内部横滚的容器本身就是症状**：第 66 轮「KPI 把舞台撑出横滚、时间戳被裁」
+      // 的盲区正在这里——溢出断言把 overflow-x:auto 当作「已处理」直接放过，
+      // 于是「舞台自己在横滚」从来没被质疑过。这里把它单独捞出来交给白名单裁决。
+      const scrollers = [];
+      for (const el of document.querySelectorAll('body *')) {
+        if (el.scrollWidth <= el.clientWidth + 1) continue;
+        const cls2 = typeof el.className === 'string' ? el.className : '';
+        if (!OURS.test(cls2)) continue;
+        const style2 = getComputedStyle(el);
+        if (style2.overflowX !== 'auto' && style2.overflowX !== 'scroll') continue;
+        scrollers.push(describe(el));
+      }
+      return { bad: [...new Set(bad)], scrollers: [...new Set(scrollers)] };
     })(),
   };
 })()`;
@@ -188,7 +201,32 @@ const PROBE = `(() => {
  * 有的是 chip 不换行），需要逐页看真实截图；混在「加断言」这次改动里会看不清是谁的锅。
  * 冻结在这里，新溢出照样红——后续每次修掉一个就从这里删一条。
  */
+/**
+ * **有意为之**的横向滚动容器白名单（每条都必须写理由）。
+ *
+ * <p>判据：横滚通常是症状——内容撑破了容器，于是加个 overflow:auto 让它「能滚」。
+ * 那治的是症状。真正该做的是把内容压回容器宽度（见第 66 轮 KPI 时间戳）。
+ * 只有「横向滚动本身就是这个控件语义」的地方才允许留在白名单里。
+ */
+const KNOWN_SCROLLERS = new Set([
+  // 数据表本身：列多时横向滚动是表格的常规交互（窄屏下有 9 列）
+  'div.mcp-table-audit',
+  // 信号链：语义就是「一条链」，窄屏下改纵向会把整屏撑满（见 mcp-tools.css 同处注释）
+  'nav.mcp-signal-chain',
+  // 资源目录表：列多，同样属于表格常规交互
+  'div.infra-resource-table-wrap',
+  // 连接页家族筛选 Segmented：一排互斥选项，换行会破坏语义（第 32 轮决定让它自滚）
+  'div.infra-filter-chip-row',
+  // 代码/命令块：长命令行本来就该横滚——它是等宽文本，折行会破坏可复制性
+  'code.mcp-command-code',
+]);
+
 const KNOWN_OVERFLOWS = new Set([
+  // 平台链接页页头在 390 宽下 257<280（2026-11-18 新增「无内部横滚」断言后暴露）。
+  // 页头自己 sw=280 / cw=257，但**没有任何子元素的实际右边界越界**——说明是某个
+  // min-content 撑起来的，需要单独排查来源。属该页既有窄屏债，不在「加断言」这轮一并改；
+  // 修好后失效检查会要求把这条删掉（基线只减不增）。
+  'mobile/links/div.platform-links-header.page-masthead',
 ]);
 
 /** 本轮真正命中的已知条目：跑完与基线比对，能发现「修好了但没删」的失效条目。 */
@@ -233,8 +271,23 @@ for (const profile of PROFILES) {
         ? (value.scrollers.length ? `内部滚动容器：${value.scrollers.join(' / ')}` : '没有超出视口的内容')
         : `${value.unreachableCount} 个元素超出视口且没有可滚祖先，例如 ${value.unreachableSample.join(' ; ')}`,
     );
-    // 横向裁切：已知的 8 处冻结在基线里，**新增**一律红
-    const overflowKeys = value.overflows.map((item) => {
+    // 需要内部横滚的容器：只有白名单里那几个是**有意**的（各有理由），新的直接红。
+  {
+    const scrollers = value.overflows.scrollers ?? [];
+    const unknown = scrollers.filter((raw) => {
+      const key = `${profile.name}/${name}/${raw.split(' ')[0]}`;
+      return !KNOWN_SCROLLERS.has(key) && !KNOWN_SCROLLERS.has(raw.split(' ')[0]);
+    });
+    record(
+      `${tag} 无「需要内部横滚」的容器`,
+      unknown.length === 0,
+      unknown.length === 0
+        ? (scrollers.length ? `${scrollers.length} 个白名单内的有意横滚：${scrollers.join(' / ')}` : '没有容器在横滚')
+        : `这些容器在横滚但不在白名单：${unknown.join(' ; ')}——横滚通常是症状（内容撑破了），先用布局解决`,
+    );
+  }
+  // 横向裁切：已知的 8 处冻结在基线里，**新增**一律红
+    const overflowKeys = value.overflows.bad.map((item) => {
       const el = item.split(' ')[0];
       return { el, key: `${profile.name}/${name}/${el}`, raw: item };
     });

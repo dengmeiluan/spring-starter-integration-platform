@@ -184,6 +184,25 @@
   .platform-link-footer { flex: 1 1 100%; flex-direction: row; justify-content: space-between; align-items: center; }
 }
 
+/* 2026-11-18 实测（390×844）：页脚整行 291px 而组宽 257 —— .platform-link-footer 在 ≤900
+   被固定成 row 且不换行，里面的 antd Space + 两个按钮把整组撑宽，结果整页出现横向滚动
+   （page-panel overflow:auto，右侧按钮要横拉才看得全）。
+   「一行放得下」是宽屏假设：窄档必须允许折行，否则宁可换行也不要横滚。 */
+@media (max-width: 640px) {
+  /* 页头在窄档改成纵向堆叠：标题 + 右侧动作一行放不下（实测 280 > 257），
+     flex-wrap 已经开着但子项自己有 min-content，折不开 —— 直接换轴最省事。 */
+  .platform-links-header { min-width: 0; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .platform-links-header > * { min-width: 0; max-width: 100%; }
+  .platform-link-group { min-width: 0; }
+  .platform-link-card,
+  .platform-link-card .ant-card-body,
+  .platform-link-main,
+  .platform-link-footer { min-width: 0; }
+  .platform-link-footer { flex-wrap: wrap; row-gap: 6px; }
+  .platform-link-footer .ant-space { flex-wrap: wrap; }
+  .infra-card-footer { min-width: 0; flex-wrap: wrap; }
+}
+
 /* 1.0.5 DDL 卡片：等宽高亮块（Navicat 风格软换行，无横向滚动） */
 .infra-ddl-card {
   display: grid;
