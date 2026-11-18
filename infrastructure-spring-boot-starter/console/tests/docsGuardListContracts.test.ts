@@ -40,7 +40,7 @@ const ASSERTIONS_PER_ROUTE = 5;
 test('设计系统里写的断言条数与守卫脚本一致', () => {
   const { routes, profiles } = counts();
   assert.ok(routes >= 6, `只数出 ${routes} 条路由，解析可能失效`);
-  assert.ok(profiles === 3, `只数出 ${profiles} 个视口档，解析可能失效`);
+  assert.ok(profiles === 4, `只数出 ${profiles} 个视口档（应为 4），解析可能失效或档位被删`);
   const expected = routes * profiles * ASSERTIONS_PER_ROUTE;
   assert.ok(
     DOC.includes(`共 ${expected} 条`),

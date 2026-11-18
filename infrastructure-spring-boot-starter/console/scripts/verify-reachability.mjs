@@ -3,7 +3,7 @@
  * 可达性检查的**自包含入口**：自己起预览站 + 自己起 headless Chrome，跑完再收拾干净。
  *
  * <p>为什么需要这个包装：`verify-host-height.mjs` 假设「预览站与带 CDP 的 Chrome 都已就绪」——
- * 那在本地靠手工起，在 CI 里没人给你起。于是那 150 条断言长期只能手动跑，
+ * 那在本地靠手工起，在 CI 里没人给你起。于是那一整组断言长期只能手动跑，
  * 也就等于「没有把关」：第 66 轮审计页 KPI 被裁，正是断言没跑的结果。
  *
  * <p>这里把三件事串起来：spawn preview → spawn chrome --headless --remote-debugging-port →

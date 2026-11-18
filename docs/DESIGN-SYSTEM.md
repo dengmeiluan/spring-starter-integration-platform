@@ -520,7 +520,7 @@ node console/scripts/verify-deployed-console.mjs --port 8899 --base=            
 - 三态互斥（无权限下面不许再跟「还没有留档」）
 - 文档漂移（`tests/mcpDocsDrift.test.ts`：控制器里的端点必须写进 `docs/MCP.md`，
   交互契约与守卫清单也不许落后于实现）
-- 可达性（三档 × **六页 × 五个 MCP 工作台** × 五项，共 150 条）——`npm run verify:reachability`
+- 可达性（四档 × **六页 × 五个 MCP 工作台** × 五项，共 200 条）——`npm run verify:reachability`
   自带起预览与 headless Chrome，**已进 CI**（`reachability` 作业）与 `preflight:ci`；
 - **宿主会话闸门**：`npm run verify:host-session-gate`（需宿主已启动）——用**无效 token** 验
   「错误路径是否诚实」：闸门渲染、确实在打宿主接口、会话过期按钮是「重新检测」不是「重新加载」。

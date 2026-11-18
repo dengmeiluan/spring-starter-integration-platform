@@ -349,7 +349,7 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 与之配套的机械守卫（都在 `console/tests/` 与 `console/scripts/`）：
 
 - 窗口口径与截断诚实性、裸 `loadCalls()` 计数为 0、导出跟随筛选、`loadCalls` 作用域；
-- **可达性**：三档 × 六页（含 MCP 五个工作台）× **五项**，共 150 条断言
+- **可达性**：四档（1440×606 / 1280×720 / 768×1024 / 390×844）× 六页（含 MCP 五个工作台）× **五项**，共 200 条断言
   （`npm run verify:reachability`，自带预览与 headless Chrome，已进 CI）；
 - **产物校验**：`npm run verify:deployed`（原始字节 UTF-8 + ASCII 指纹 + 中文探针）；
 - **宿主会话闸门**：`npm run verify:host-session-gate`（需宿主已启动；用**无效 token** 验证

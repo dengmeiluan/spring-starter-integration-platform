@@ -65,7 +65,7 @@ console.log('\n=== mcp-parity ===');
 run('mcp-parity', 'node --test tests/toolContract.test.mjs', process.execPath,
   ['--test', 'tests/toolContract.test.mjs'], join(STARTER, 'mcp'));
 
-// ── reachability：三档 × 六页（含 MCP 五个工作台）× 五项 ────────────────────
+// ── reachability：四档 × 六页（含 MCP 五个工作台）× 五项 ────────────────────
 // 与 ci.yml 的 reachability 作业同一条命令。它**自带**起预览与 headless Chrome
 // （verify-reachability.mjs），所以不依赖外部已开的 CDP 端口。
 // Chrome 找不到时脚本会明确报错并列出候选路径——不静默跳过：静默跳过＝没有把关。
