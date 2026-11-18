@@ -92,27 +92,39 @@ public class InfraConnectionResourceCountMaintainer {
             return true;
         }
         final String originName = origin.name();
-        try {
-            transactionTemplate.execute(status -> {
-                for (int from = 0; from < keys.size(); from += RECOMPUTE_BATCH) {
-                    List<String> batch = new ArrayList<String>(keys.subList(
-                            from, Math.min(from + RECOMPUTE_BATCH, keys.size())));
+        /*
+         * 2026-11-18：此前所有批次共用一个事务——任一批撞 statement timeout 会让**已成功的批次一起回滚**，
+         * 生产日志里这条 upsert 每天 133 次超时，每次都是整轮白算。各批次作用的 key 集互不相交，
+         * 跨批原子性本来就不需要，故改为**每批独立事务**：一批失败只丢这一批，其余照常落库。
+         * 仍然降级不上抛（本表只是抽屉里一个数字，不该让它的故障回滚整次资源对账）。
+         */
+        final int batchSize = RECOMPUTE_BATCH;
+        int succeeded = 0;
+        int failed = 0;
+        for (int from = 0; from < keys.size(); from += batchSize) {
+            final List<String> batch = new ArrayList<String>(keys.subList(
+                    from, Math.min(from + batchSize, keys.size())));
+            try {
+                transactionTemplate.execute(status -> {
                     // 顺序无所谓（两条语句作用于不相交的行集），但必须都执行：
                     // 只 upsert 不归零 = 资源全部下线后计数永久停在下线前的数字。
                     mapper.recomputeBySourceKeys(originName, batch);
                     mapper.zeroOutSourceKeysWithoutActiveResources(originName, batch);
-                }
-                return null;
-            });
-            return true;
-        } catch (RuntimeException failure) {
-            // 刻意降级而非上抛：本表是抽屉里的一个数字，没有任何主干读路径依赖它。
-            // 让它的故障回滚整次资源对账，是把「抽屉少一个数字」放大成
-            // 「这次扫描白扫」——失效放大方向反了（Task 6 / Task 8b 同款判断）。
-            log.warn("连接资源计数重算失败，已降级跳过；抽屉的「归属资源 N 项」暂看旧值 origin={} keys={}",
-                    originName, keys.size(), failure);
-            return false;
+                    return null;
+                });
+                succeeded += 1;
+            } catch (RuntimeException failure) {
+                failed += 1;
+                log.warn("连接资源计数重算单批失败，已跳过该批（其余批不受影响）origin={} 本批 {} 个源",
+                        originName, batch.size(), failure);
+            }
         }
+        if (failed > 0) {
+            log.warn("连接资源计数重算部分降级：成功 {} 批 / 失败 {} 批 origin={}"
+                            + "（抽屉的「归属资源 N 项」可能暂看旧值）",
+                    succeeded, failed, originName);
+        }
+        return failed == 0;
     }
 
     /** 剔除 null / 空白并保序去重——同一批 key 重算两次纯属浪费。 */
