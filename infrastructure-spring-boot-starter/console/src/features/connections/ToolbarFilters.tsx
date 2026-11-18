@@ -1,6 +1,9 @@
 import { AutoComplete, Button, Dropdown, Input, Modal, Popover, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
 import { SearchBox } from '../../components/SearchBox';
 import { CopyViewLinkButton } from '../../components/CopyViewLinkButton';
+// 2026-11-19：连通状态筛选改用**枚举全量**值域——后端返回的只有"出现过的值"，
+// 生产实测只有 `尚未验证` 一个桶，导致下拉只有一项、筛不到其它状态。
+import { CONNECTIVITY_FILTER_OPTIONS } from './connectionCapabilities';
 import type { SuggestMenuItem } from './filterChipsView';
 import { useEffect, useRef, useState } from 'react';
 
@@ -299,7 +302,7 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                 placeholder="连通状态"
                 title="按只读验证的连通结果筛选；若只有「尚未验证」一个取值，说明这批连接还没执行过验证"
                 value={query.connectivityStatuses || []}
-                options={selectOptions(options.connectivityStatuses, connectionConnectivityLabel)}
+                options={CONNECTIVITY_FILTER_OPTIONS}
                 onChange={(values: any) => updateArrayFilter('connectivityStatuses', values)}
               />
               <Popover

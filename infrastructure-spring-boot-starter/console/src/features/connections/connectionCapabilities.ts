@@ -132,6 +132,25 @@ export const connectionAccessLabel = (
   value: InfrastructureConnectionAccessMode | null | undefined,
 ) => (value ? ACCESS_LABELS[value] : '待判定');
 
+/**
+ * 连通状态的**全量**筛选项（2026-11-19）。
+ *
+ * 为什么不用后端返回的 `options.connectivityStatuses`：那是"当前数据里出现过的值"，
+ * 生产实测这一维只有 `NOT_VERIFIED` 一个桶，于是下拉只有一项——用户想筛「可达」或
+ * 「认证失败」根本没有选项，看起来像筛选器坏了。值域应由**枚举**决定，计数按实际数据补。
+ */
+export const CONNECTIVITY_FILTER_OPTIONS: Array<{ label: string; value: string }> = (
+  Object.keys(CONNECTIVITY_LABELS) as InfrastructureConnectionConnectivityStatus[]
+).map((value) => ({ label: CONNECTIVITY_LABELS[value], value }));
+
+/** 枚举全量 + 实际计数（没有数据的状态也列出，只是不带数字）。 */
+export const connectivityFacetOptions = (counts?: Record<string, number> | null) => (
+  CONNECTIVITY_FILTER_OPTIONS.map(({ label, value }) => {
+    const count = counts ? counts[value] : undefined;
+    return { value, label: typeof count === 'number' ? `${label} (${count})` : label };
+  })
+);
+
 export const connectionConnectivityLabel = (
   // 参数放宽到 string：工具栏契约把标签函数当作 ConnectionLabelOf（string | null | undefined）使用
   value: string | null | undefined,
