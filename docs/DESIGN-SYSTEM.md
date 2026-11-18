@@ -687,3 +687,29 @@ focus(行0) → TR idx 0 → (End) → TR idx 14（末行，正确）→ 下一�
 而页面上另有「凭据状态」维度，用户（以及我）都会分不清它指哪个——应改为
 「验证状态」，并在只有 1 个桶时补一句说明（如"全部连接尚未验证"），
 而不是让它看起来像一个坏掉的筛选器。
+
+### 10.10 发布判据必须放在「真正执行发布的那一层」
+
+三次事故总结出来的同一条原则：**判据写在哪里，决定它会不会被人绕过。**
+
+| 事故 | 表面症状 | 判据现在的位置 |
+|---|---|---|
+| 包里没有前端产物 | 线上 `index.html` 404（Whitelabel 页），脚本只看 `/version` 就报成功 | `deploy2.py` 第 0 道：解析宿主 jar 的嵌套 starter jar，无 `static/infrastructure-console/index.html` 即 `[ABORT]` |
+| 判据加在 `release.py`，但为绕开被占用的 target jar 直接调 `deploy2.py` | 事故原样复发 | 判据下沉到 `deploy2.py`（任何入口都绕不过） |
+| **构建用工作区，把同事未提交的 WIP 一起打进包发了** | 发布"成功"、版本号全新，但线上的东西不是已提交的代码 | `deploy2.py` 第 1 道：两个仓库 `git status --porcelain` 非空即 `[ABORT]`，附 `QUOTEHUB_ALLOW_DIRTY=1` 显式覆盖 |
+
+第 1 道判据的两次验证（2026-11-19）：
+
+```
+脏工作区（造一个 .dirty_probe）→ [ABORT] 并列出：
+  spring-starter-integration-platform  M .../xlsxMini.ts
+  quotehub                             ?? .dirty_probe
+  exit=1，未连服务器
+干净（临时空仓 + 已清空的 quotehub）→ 判为干净，不误报
+```
+
+**代价也要说清**：只要有人在工作区留了未提交的 console/backend 改动，发布就会被挡住。
+这是有意的——挡住比"发出去之后没人知道线上跑的是什么"便宜得多。
+
+**顺手清理**：`quotehub/tmp-prod/`（早前探针留下的 4 张截图）已移出到
+`quotehub-ops/screenshots-probe/`，它此前会让第 1 道判据永久报脏。
