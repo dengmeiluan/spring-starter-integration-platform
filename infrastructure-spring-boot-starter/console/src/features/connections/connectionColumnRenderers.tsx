@@ -108,10 +108,6 @@ export function buildConnectionColumnRenderers(
     },
     name: {
       title: '连接名',
-      // 2026-11-18：连接表此前**没有任何固定列**——窄视口（实测 1280）下表内横向溢出 51px，
-      // 右滑时「连接名」这条身份列会滑出可视区，用户找不到自己在看哪一行。表内已有 scroll.x，
-      // 内部横向滚动成立，故补 fixed:'left'（资源表首列早有同样处理）。
-      fixed: 'left',
       dataIndex: 'displayName',
       sorter: true,
       sortDirections: ['descend', 'ascend'],
