@@ -924,3 +924,36 @@ value rgb(11,107,95) ← --qh-primary，青绿
 **方法沉淀**：只有主动制造坏条件（断网、慢网、空结果）才查得出这类问题；
 正常路径下它们全都不显形。本项目的断网/慢网探针见 `quotehub-ops` 下的临时脚本
 （用 `Network.emulateNetworkConditions` 实现）。
+
+### 10.17 检索相关性现状与「前缀分层」的评估结论（2026-11-19）
+
+**已确认的实现（代码级）**：资源检索不是朴素 LIKE，而是 BM25：
+
+```
+InfrastructureResourceSearchDocMapper.xml:196 suggest
+  where search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}…])
+  order by pdb.score(id) desc limit #{limit}
+```
+
+也就是说"打字建议"走的是 pg_search 的 phrase_prefix + BM25 打分，语义上已经是
+**按相关度排序**，而不是按名字字母序。
+
+**我原本想做的改动**：在 `order by` 前加一层
+`case when lower(display_name)=lower(关键字) then 0 when 前缀 then 1 else 2 end`，
+让"完全匹配/前缀匹配"排在任何 BM25 命中之前。
+
+**结论：本轮没做，因为测不出必要性。** 尝试过两条验证路径：
+
+1. UI 探针（在资源中心搜索框输入关键词，读建议下拉）——**两次都没抓到下拉容器**，
+   `kafka / onshore / hub` 三个关键词全部返回 null，属于探针问题，不是页面问题；
+2. 直接打 `/resource-locator/suggest`：`?q=` 返回 400、`?keyword=` 返回 1 条但字段名与预期不符
+   （说明请求参数/响应结构还没摸对）。
+
+**下一轮怎么继续**：先把 suggest 的**参数名与响应结构**用后端代码确证
+（`InfrastructureResourceSuggestVO` 的字段 + controller 的 `@RequestParam`），
+再用 5–8 个关键词取真实返回，**看前缀命中是否已天然靠前**。已靠前就不改；
+确实被"词内命中"压住才动 `order by`。
+
+**为什么不到此为止就直接改**：加排序表达式会影响所有搜索路径的排序语义，
+在没有"当前的排序确实不理想"的证据前改它，风险大于收益——这正是我最近几轮
+反复纠正的毛病（凭观感改已经正确的东西）。
