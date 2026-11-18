@@ -617,18 +617,40 @@ public class InfrastructureResourceLocatorServiceImpl
             // 解析空集 = 无授权源（fail-closed）：空 facets，不触投影查询
             computed = EMPTY_FACETS;
         } else {
+            /* 2026-11-18：一个维度的 facet 失败不该让**整条筛选下拉全废**。
+               线上实测：环境维度那条 `unnest(environments)` 聚合在 9 万行投影表上撞到 PG
+               statement timeout，整条 /options 以 code=500 返回 —— 前端 optionsLoaded 永远 false，
+               读数带四格全「—」、所有筛选下拉为空。改为按维度降级：失败维度退化为空列表并记 WARN。 */
             computed = new OptionFacets(System.currentTimeMillis(),
-                    facetEnvironments(safeFacets(
-                            docMapper.selectEnvironmentFacet(origin, authzSourceKeys))),
-                    facetEnums(safeFacets(
-                            docMapper.selectProductFacet(origin, authzSourceKeys)),
+                    facetEnvironments(safeFacets(facetOrDegrade("environments",
+                            () -> docMapper.selectEnvironmentFacet(origin, authzSourceKeys)))),
+                    facetEnums(safeFacets(facetOrDegrade("products",
+                            () -> docMapper.selectProductFacet(origin, authzSourceKeys))),
                             InfrastructureProductType.class),
-                    facetEnums(safeFacets(
-                            docMapper.selectResourceTypeFacet(origin, authzSourceKeys)),
+                    facetEnums(safeFacets(facetOrDegrade("resourceTypes",
+                            () -> docMapper.selectResourceTypeFacet(origin, authzSourceKeys))),
                             InfrastructureResourceType.class));
         }
         optionFacetsCache.put(cacheKey, computed);
         return computed;
+    }
+
+    /**
+     * 单个 facet 维度的降级包装：查询失败只影响这一维。
+     *
+     * <p>为什么不做成"整体重试"：环境维度的聚合是全表 unnest，重试只会再超时一次；
+     * 而产品/资源类型两维往往几百毫秒就返回。把它们的可用性绑在一起是最坏的取舍。
+     */
+    private List<InfrastructureFacetCountVO> facetOrDegrade(
+            String dimension,
+            java.util.function.Supplier<List<InfrastructureFacetCountVO>> query) {
+        try {
+            return query.get();
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] {} facet 查询失败，本次该维度降级为空（其余维度不受影响）：{}",
+                    dimension, ex.toString());
+            return Collections.emptyList();
+        }
     }
 
     private static List<InfrastructureFacetCountVO> safeFacets(
