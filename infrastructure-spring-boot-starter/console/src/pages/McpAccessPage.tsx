@@ -169,6 +169,9 @@ interface ClientProfile {
 const CLIENTS: ClientProfile[] = [
   { id: 'generic-http', name: '通用 HTTP', kind: '通用远程 MCP', configPath: '（任意支持 streamable HTTP 的客户端）', snippet: 'json', note: '只有 mcpServers + Authorization: Bearer 两个约定，别的都靠客户端自己' },
   { id: 'claude-code', name: 'Claude Code', kind: 'CLI 可写入', configPath: '项目 .mcp.json 或 ~/.claude.json', snippet: 'command', note: 'claude mcp add --transport http 一条命令写进项目配置' },
+  // 与 claude-code 是两个产品：桌面版只认 mcpServers，且改完必须**完全退出**再启动。
+  // 这张表与 mcp/infra-mcp-cli.mjs 的 --client 清单必须逐字一致（守卫：mcpAccessPageContract）。
+  { id: 'claude-desktop', name: 'Claude Desktop', kind: '桌面 GUI', configPath: '%APPDATA%\\Claude\\claude_desktop_config.json（macOS: ~/Library/Application Support/Claude/）', snippet: 'json', note: '只认 mcpServers；改完要完全退出再启动（关窗口不算）' },
   { id: 'cursor', name: 'Cursor', kind: 'IDE / 配置文件', configPath: '~/.cursor/mcp.json', snippet: 'json', note: '全局配置，改完需重启窗口才会重新握手' },
   { id: 'vscode', name: 'VS Code', kind: 'IDE / 配置文件', configPath: '.vscode/mcp.json', snippet: 'json', note: '用 servers 而不是 mcpServers，且 type 可写 http/sse' },
   { id: 'windsurf', name: 'Windsurf', kind: 'IDE / 配置文件', configPath: '~/.codeium/windsurf/mcp_config.json', snippet: 'json', note: '配置文件叫 mcp_config.json，不是 mcp.json' },
@@ -798,15 +801,20 @@ export default function McpAccessPage() {
       ].join('\n');
     }
     if (client.snippet === 'command') {
-      return client.id === 'stdio-bridge'
-        ? [
+      if (client.id === 'stdio-bridge') {
+        return [
           'node mcp/infra-mcp-stdio.mjs',
           `# 环境变量：INFRA_MCP_URL=${url}  INFRA_MCP_TOKEN=${secret}`,
-        ].join('\n')
-        : [
-          `node mcp/infra-mcp-cli.mjs probe --url ${url} --token ${secret}`,
-          `node mcp/infra-mcp-cli.mjs install --client ${client.id} --print`,
         ].join('\n');
+      }
+      // Claude Code 有自己的 mcp add 子命令；给它 probe 命令是「能跑但不是接入」的误导。
+      if (client.id === 'claude-code') {
+        return `claude mcp add --transport http infrastructure ${url} --header "Authorization: Bearer ${secret}"`;
+      }
+      return [
+        `node mcp/infra-mcp-cli.mjs probe --url ${url} --token ${secret}`,
+        `node mcp/infra-mcp-cli.mjs install --client ${client.id} --print`,
+      ].join('\n');
     }
     if (client.snippet === 'none') {
       return '（这一项不产出接入片段——它是边界说明块，不是客户端）';

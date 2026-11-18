@@ -321,6 +321,11 @@ node mcp/infra-mcp-cli.mjs config --client codex --url http://127.0.0.1:7788/quo
 - `probe` 输出 `protocolVersion`、`serverInfo`、`toolCount`、脱敏 `keyPrefix` 与 `surface`；完整 token 永不进入默认输出。
 - `detect` 不猜配置内容：配置存在但无法可靠判断是否已安装时，`installed` 保持 `null`，而不是伪造 `true/false`。
 - `install` 与 `config` 都支持 `--client`、`--url`、`--token`、`--surface compact|full`；`config` 是脚本语义更明确的别名。
+- **客户端清单只有一份事实**：`mcp/infra-mcp-cli.mjs` 的 `--client` 与页面客户端矩阵必须逐字一致
+  （守卫：`console/tests/mcpAccessPageContract.test.ts`）。实测曾漂移——页面有 `claude-code`、CLI 只有
+  `claude-desktop`，用户照页面复制会直接拿到「未知客户端」。
+- `claude-code` 与 `claude-desktop` 是**两个产品**：前者给 `claude mcp add --transport http …` 接入命令，
+  后者写 `claude_desktop_config.json` 的 `mcpServers`。把 probe 诊断命令当接入片段给出去是误导。
 
 ### 8.5 P1 落地说明（2026-11-17）
 

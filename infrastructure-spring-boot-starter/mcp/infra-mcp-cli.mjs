@@ -24,6 +24,7 @@ const DEFAULT_TOKEN = process.env.INFRA_MCP_TOKEN || '';
 const CLIENTS = [
   { id: 'generic-http', name: '通用 HTTP', kind: 'remote', configPath: '任意支持 Streamable HTTP 的客户端', snippet: 'json' },
   { id: 'cursor', name: 'Cursor', kind: 'ide', configPath: join(homedir(), '.cursor', 'mcp.json'), snippet: 'json' },
+  { id: 'claude-code', name: 'Claude Code', kind: 'cli', configPath: join(process.cwd(), '.mcp.json'), snippet: 'command' },
   { id: 'claude-desktop', name: 'Claude Desktop', kind: 'desktop', configPath: process.platform === 'win32'
     ? join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
     : join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'), snippet: 'json' },
@@ -111,6 +112,10 @@ function configFor(client, url, token, surface) {
   if (client.snippet === 'command') {
     if (client.id === 'stdio-bridge') {
       return `node "${BRIDGE_PATH}"\n# INFRA_MCP_URL=${target}\n# INFRA_MCP_TOKEN=${value}`;
+    }
+    if (client.id === 'claude-code') {
+      // Claude Code 有自己的 mcp add 子命令：给 probe 命令是「能跑但不是接入」的误导。
+      return `claude mcp add --transport http infrastructure ${target} --header "Authorization: Bearer ${value}"`;
     }
     return `node "${fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url))}" probe --url "${target}" --token "${value}" --json`;
   }

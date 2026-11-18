@@ -87,6 +87,40 @@ test('宿主内高下内容可达：页面不滚、stage 内部滚', () => {
   assert.match(css, /\.mcp-stage \{[^}]*overflow-y: auto/, 'stage 不是滚动容器');
 });
 
+test('页面客户端矩阵与 CLI 的 --client 清单必须一致', () => {
+  // 实测漂移（2026-11-18）：页面列了 claude-code，CLI 只有 claude-desktop。
+  // 用户照页面复制 `install --client claude-code` 会直接拿到「未知客户端」——
+  // 两份硬编码清单就是两份事实，必须机械对账。
+  const cli = readFileSync(new URL('../../mcp/infra-mcp-cli.mjs', import.meta.url), 'utf8');
+  // 只取对象字面量开头的 `{ id: '...'`：页面里那条「MCP Server 不是客户端」是
+  // 多行写法，天然不进集合（它是边界说明块，不是客户端）。
+  const idsOf = (text) => [...text.matchAll(/\{ id: '([a-z0-9-]+)'/g)].map((m) => m[1]);
+  const pageIds = [...new Set(idsOf(page))].sort();
+  const cliIds = [...new Set(idsOf(cli))].sort();
+  assert.ok(pageIds.length >= 12, `页面客户端矩阵只有 ${pageIds.length} 家——判据空转`);
+  assert.deepEqual(
+    cliIds,
+    pageIds,
+    '页面与 CLI 的客户端清单不一致：'
+      + `仅页面 ${JSON.stringify(pageIds.filter((id) => !cliIds.includes(id)))}，`
+      + `仅 CLI ${JSON.stringify(cliIds.filter((id) => !pageIds.includes(id)))}`,
+  );
+});
+
+test('claude-code 给的是 mcp add 接入命令，不是 probe 诊断命令', () => {
+  // 两个产品两种命令：Claude Code 用 `claude mcp add` 写配置；probe 只是自检。
+  // 把 probe 当「客户端配置」给出去，用户会以为已经接入完成。
+  const cli = readFileSync(new URL('../../mcp/infra-mcp-cli.mjs', import.meta.url), 'utf8');
+  for (const [name, text] of [['页面', page], ['CLI', cli]]) {
+    assert.match(text, /claude mcp add --transport http/, `${name} 没有生成 claude mcp add 命令`);
+    assert.match(
+      text,
+      /client\.id === 'claude-code'[\s\S]{0,200}?claude mcp add/,
+      `${name} 的 claude-code 分支没有优先于通用 probe 分支`,
+    );
+  }
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
