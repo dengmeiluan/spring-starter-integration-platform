@@ -700,10 +700,13 @@ function testCounts(text) {
   // 守卫第一版用 `/后端[^\n]{0,20}?(\d{3,5})/` 抓第一个数字，但非贪婪仍然先撞上
   // 「console 1040」里的 1040（因为 3456 与 1040 都在 20 字符窗口内，而它先匹配到后者）。
   // 现在改为各自锚定自己的关键字，不跨关键字取数。
-  const backend = /后端\s*(\d{3,5})/.exec(text)?.[1]
-    ?? /(\d{3,5})\s*backend tests/i.exec(text)?.[1];
-  const consoleCount = /console\s*(\d{3,5})/.exec(text)?.[1]
-    ?? /(\d{3,5})\s*console contract tests/i.exec(text)?.[1];
+  // 2026-11-18：两份 README 改用**下限写法**（`后端 3600+` / `1200+ console contract tests`），
+  // 目的是「加测试不必改文档」。这里比较的仍是数字基数（3600 / 1200），
+  // 所以 `\+?` 只是允许后缀，不放宽「中英必须一致」这条要求。
+  const backend = /后端\s*(\d{3,5})\+?/.exec(text)?.[1]
+    ?? /(\d{3,5})\+?\s*backend tests/i.exec(text)?.[1];
+  const consoleCount = /console\s*(\d{3,5})\+?/.exec(text)?.[1]
+    ?? /(\d{3,5})\+?\s*console contract tests/i.exec(text)?.[1];
   const shots = /(\d{1,2})\s*张实拍/.exec(text)?.[1]
     ?? /(\d{1,2})\s*shots/i.exec(text)?.[1];
   return { backend, console: consoleCount, shots };

@@ -59,14 +59,30 @@ function countStaticTests() {
   return total;
 }
 
-/** 从 README 里取「console N 个测试」的 N。 */
+/**
+ * 从 README 里取「console N 个测试」的 N，并区分**精确值**与**下限值**。
+ *
+ * <p>为什么允许下限（2026-11-18）：精确数字每加一个测试就得改两处 README，
+ * 而漏改就是「虚报」——于是文档在两种失败之间来回：要么过期，要么频繁改动。
+ * 下限写法（`console 1200+ 个测试` / `1200+ console contract tests`）把承诺变成
+ * 「至少这么多」，加测试不会让它变质，同时**仍禁止虚报**（下限高于实际即为虚报）。
+ * 下限也不许低到失去意义（见 LOWER_BOUND_SLACK）。
+ */
 function declaredCount(text) {
-  const zh = /console\s*(\d{3,5})\s*个测试/.exec(text);
-  if (zh) return Number(zh[1]);
-  const en = /(\d{3,5})\s*console contract tests/i.exec(text);
-  if (en) return Number(en[1]);
+  const zh = /console\s*(\d{3,5})(\+?)\s*个测试/.exec(text);
+  if (zh) return { value: Number(zh[1]), lowerBound: zh[2] === '+' };
+  const en = /(\d{3,5})(\+?)\s*console contract tests/i.exec(text);
+  if (en) return { value: Number(en[1]), lowerBound: en[2] === '+' };
   return null;
 }
+
+/**
+ * 下限值与实际值之间允许的最大差距。
+ *
+ * <p>下限写得比实际低太多，和虚报是同一个问题的另一面：读者会据此低估覆盖面。
+ * 100 是「隔一两轮不用动」的余量，超过就说明该更新了。
+ */
+const LOWER_BOUND_SLACK = 100;
 
 const staticCount = countStaticTests();
 const estimated = staticCount + KNOWN_EXPANSION;
@@ -78,24 +94,62 @@ test('静态统计逻辑有效（数量级合理）', () => {
   );
 });
 
-test('中文 README 的 console 测试数必须准确（容差 ±3）', () => {
-  const declared = declaredCount(readFileSync(join(REPO, 'README.md'), 'utf8'));
-  assert.ok(declared !== null, '中文 README 里找不到「console N 个测试」');
+/** 精确值容差 ±3；下限值必须 ≤ 实际且不低于实际 - SLACK。 */
+function assertDeclared(declared, label) {
+  assert.ok(declared !== null, `${label} 里找不到 console 测试数`);
+  if (declared.lowerBound) {
+    assert.ok(
+      declared.value <= estimated,
+      `${label} 写「${declared.value}+」，但实测只有 ${estimated}——下限高于实际就是虚报。`,
+    );
+    assert.ok(
+      estimated - declared.value <= LOWER_BOUND_SLACK,
+      `${label} 的下限 ${declared.value}+ 比实测 ${estimated} 低了 ${estimated - declared.value}`
+        + `（上限 ${LOWER_BOUND_SLACK}）——下限过低会让读者低估覆盖面，请上调。`,
+    );
+    return;
+  }
   assert.ok(
-    Math.abs(declared - estimated) <= 3,
-    `中文 README 写 console ${declared} 个测试，估算值 ${estimated}`
+    Math.abs(declared.value - estimated) <= 3,
+    `${label} 写 console ${declared.value} 个测试，估算值 ${estimated}`
       + `（静态 ${staticCount} + 已知展开 ${KNOWN_EXPANSION}）。`
-      + 'README 上的测试数是最显眼的「可验证交付」承诺，写错就是虚报。',
+      + 'README 上的测试数是最显眼的「可验证交付」承诺，写错就是虚报；'
+      + '或改用下限写法（如 1200+）以免每加一个测试就要改文档。',
   );
+}
+
+test('中文 README 的 console 测试数必须准确（精确值 ±3，或合理下限）', () => {
+  assertDeclared(declaredCount(readFileSync(join(REPO, 'README.md'), 'utf8')), '中文 README');
 });
 
-test('英文 README 的 console 测试数必须准确（容差 ±3）', () => {
-  const declared = declaredCount(readFileSync(join(REPO, 'README_EN.md'), 'utf8'));
-  assert.ok(declared !== null, '英文 README 里找不到 console 测试数');
-  assert.ok(
-    Math.abs(declared - estimated) <= 3,
-    `英文 README 写 ${declared}，估算值 ${estimated}`,
+test('英文 README 的 console 测试数必须准确（精确值 ±3，或合理下限）', () => {
+  assertDeclared(declaredCount(readFileSync(join(REPO, 'README_EN.md'), 'utf8')), '英文 README');
+});
+
+/**
+ * 守卫自证：放宽成「允许下限」之后，必须证明**虚报**与**过低下限**仍然被抓。
+ * 否则这次放宽就只是把一条守卫退化成永远绿。
+ */
+test('守卫自证：虚报与过低的下限都必须变红', () => {
+  assert.throws(
+    () => assertDeclared({ value: estimated + 5, lowerBound: false }, '假 README'),
+    /虚报/,
+    '精确值高于实测没有变红——虚报被放过了',
   );
+  assert.throws(
+    () => assertDeclared({ value: estimated + 5, lowerBound: true }, '假 README'),
+    /虚报/,
+    '下限高于实测没有变红——它就不是下限了',
+  );
+  assert.throws(
+    () => assertDeclared({ value: estimated - LOWER_BOUND_SLACK - 10, lowerBound: true }, '假 README'),
+    /下限/,
+    '下限低到失去意义却没有变红',
+  );
+  assert.throws(() => assertDeclared(null, '假 README'), /找不到/, '完全找不到数字也没有变红');
+  // 合法形态必须通过：实测值本身，以及合理范围内的下限
+  assert.doesNotThrow(() => assertDeclared({ value: estimated, lowerBound: false }, '假 README'));
+  assert.doesNotThrow(() => assertDeclared({ value: estimated - 20, lowerBound: true }, '假 README'));
 });
 
 test('两份 README 都必须有 FAQ（用户最常撞的坑要先讲）', () => {
