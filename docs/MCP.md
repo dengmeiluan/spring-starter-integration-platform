@@ -160,6 +160,15 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
   **刻意不起后台线程**：starter 里的 `@Scheduled` 会跟宿主调度器抢配置（宿主关掉
   `@EnableScheduling` 就静默不跑），多实例时又变成 N 个实例定时同时 DELETE。
 - 写失败**绝不影响工具执行**（`record` 内部 catch + WARN），读失败按空列表降级。
+- **分页（2026-11-18）**：`GET /keys/calls` 支持 `limit`（默认 500、上限 2000）与
+  `offset`（跳过最近多少条），响应带 `count` / `limit` / `offset` / `truncated`。
+  `truncated` 的语义是「**可能还有更多**」（取满 limit 即为 true）——
+  只给 `count` 时面板会把它渲染成「一共 N 条」，那是把「最近 N 条」说成「全部」。
+  SPI 侧的 `list(keyId, limit, offset)` 是 **default 方法**（默认「多读再跳过」），
+  故意不加抽象方法：`McpCallAuditStore` 是宿主可实现的 SPI，加抽象方法会让已有实现编译不过；
+  `JdbcMcpCallAuditStore` 覆盖成真正的 `LIMIT ? OFFSET ?`。
+  筛选（时间窗/状态/来源）**仍然只在展示层做**，不下推 SPI——分页是「取多少」，
+  筛选是「取哪些」，前者是存储天然该会的事。
 - 日志两族（同一 `requestId` 可关联）：
   `[mcp-call] key=… method=… tool=… requestId=… ip=… ua=… http=… ms=…`、
   `[mcp-denied] status=… code=… keyPrefix=… requestId=… ip=… method=… path=… ua=…`
