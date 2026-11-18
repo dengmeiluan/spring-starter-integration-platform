@@ -2948,10 +2948,51 @@ export default function ResourceLocatorPage() {
           <span className="infra-readout-value">{readoutValue(physicalTotal)}</span>
           <span className="infra-readout-label">本页物理成员</span>
         </div>
-        <div className="infra-readout-cell">
-          <span className="infra-readout-value">{readoutValue(catalogStats?.sourceCounts?.length || 0)}</span>
-          <span className="infra-readout-label">来源</span>
-        </div>
+        {/*
+          2026-11-18：「来源 4」此前只是个数字，用户看不出是哪 4 个、各有多少。
+          点开列出各来源与逻辑资源数，点其中一项即按其筛选（复用既有 sourceIds 查询参数）。
+          零新增 CSS：内容用 antd 组件的既有样式。
+        */}
+        {(catalogStats?.sourceCounts?.length || 0) > 0 ? (
+          <Popover
+            trigger="click"
+            placement="bottomLeft"
+            title="按来源筛选"
+            content={(
+              <Space direction="vertical" size={2}>
+                {(catalogStats?.sourceCounts || []).map((source) => (
+                  <Button
+                    key={source.sourceId}
+                    type="text"
+                    size="small"
+                    block
+                    style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}
+                    onClick={() => updateFilter('sourceIds', [source.sourceId])}
+                  >
+                    <span>{source.sourceLabel}</span>
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }}>{source.logicalCount.toLocaleString()}</span>
+                  </Button>
+                ))}
+              </Space>
+            )}
+          >
+            <div
+              className="infra-readout-cell infra-readout-cell--action"
+              role="button"
+              tabIndex={0}
+              aria-label={`查看各来源及其资源数（共 ${catalogStats?.sourceCounts?.length || 0} 个来源）`}
+              title="点击查看各来源的资源数，并可一键按来源筛选"
+            >
+              <span className="infra-readout-value">{readoutValue(catalogStats?.sourceCounts?.length || 0)}</span>
+              <span className="infra-readout-label">来源</span>
+            </div>
+          </Popover>
+        ) : (
+          <div className="infra-readout-cell">
+            <span className="infra-readout-value">{readoutValue(catalogStats?.sourceCounts?.length || 0)}</span>
+            <span className="infra-readout-label">来源</span>
+          </div>
+        )}
         {/*
           2026-11-18：「结构漂移 N」此前是纯数字——读得到、动不了（用户想看是哪 N 个必须自己去下方筛选器里选）。
           这里把它变成可点：与摘要行的漂移 chip 同一个动作（toggle STRUCTURE_DRIFT 筛选），
