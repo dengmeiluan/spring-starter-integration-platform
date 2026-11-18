@@ -965,6 +965,16 @@ test('「以此为模板签发」必须真的签发新 key，不是编辑原 key
   assert.match(page, /placeholder=\{templateFrom \? `可填 \$\{templateFrom\}-copy` : '请输入名称（必填）'\}/);
 });
 
+test('一次性明文弹层：关闭即从页面消失，全选与复制都给到那一串', () => {
+  // 2026-11-19 实测（轮换后弹出）：①「全选 key」→ selection 恰好是那 34 字符明文；
+  // ②「复制 key」→ 剪贴板内容与明文逐字相同，toast 说「完整 key 已复制——它只在这个窗口里出现」；
+  // ③「我已保存，关闭」后 `document.body.innerText` 里**再也找不到这串明文**。
+  // 第③条是安全属性，必须有守卫：明文只允许在弹层打开期间存在于 DOM 里。
+  assert.match(page, /setSecretModal\(null\)/, '关闭弹层时没有清掉 secretModal（明文会留在状态里）');
+  assert.match(page, /onClick=\{selectSecretText\}>全选 key/, '「全选 key」没有指向选中文案的实现');
+  assert.match(page, /完整 key 已复制——它只在这个窗口里出现/, '复制反馈没说清「只在这个窗口里出现」');
+});
+
 test('所有破坏性确认框都默认聚焦「取消」（轮换和撤销一样）', () => {
   // 2026-11-19 实测：撤销有 autoFocusButton: 'cancel'，轮换没有——而轮换的文案自己写着
   // 「旧明文立即失效、所有客户端都要换」。antd 默认聚焦 OK，打开后顺手回车就轮换了。
