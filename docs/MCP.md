@@ -167,8 +167,17 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
   SPI 侧的 `list(keyId, limit, offset)` 是 **default 方法**（默认「多读再跳过」），
   故意不加抽象方法：`McpCallAuditStore` 是宿主可实现的 SPI，加抽象方法会让已有实现编译不过；
   `JdbcMcpCallAuditStore` 覆盖成真正的 `LIMIT ? OFFSET ?`。
-  筛选（时间窗/状态/来源）**仍然只在展示层做**，不下推 SPI——分页是「取多少」，
-  筛选是「取哪些」，前者是存储天然该会的事。
+  筛选是「取哪些」，分页是「取多少」：**筛选不下推 SPI，但下推到 HTTP 层**（2026-11-18）——
+  `GET /keys/calls` 接 `keyword` / `window`（`all|1h|24h|7d`）/ `status`（`all|ok|fail`）/
+  `minMs`（耗时下限），由服务端在**已取回的这一页**上应用（与导出同一套规则，
+  `McpCallFilter`）。响应因此多两个字段：
+  - `scanned`：筛前扫描行数——它是「筛选没命中」与「本来就没有留档」的**唯一**区分依据；
+  - `filtered`：本次是否真的筛过。
+
+  `truncated` 仍按**取回窗口**判定（取满 limit 即 true）：筛后条数变少不代表账本到头，
+  这两个数字必须分开表达，否则「筛完只剩 1 条」会被读成「一共就 1 条」。
+  存储 SPI 坚持不带查询语法：那是宿主实现的方言风险，而筛选规则必须两边一致——
+  所以它只有**一份**实现（`McpCallFilter`），面板与导出共用。
 - 日志两族（同一 `requestId` 可关联）：
   `[mcp-call] key=… method=… tool=… requestId=… ip=… ua=… http=… ms=…`、
   `[mcp-denied] status=… code=… keyPrefix=… requestId=… ip=… method=… path=… ua=…`
@@ -275,7 +284,9 @@ INFRA_MCP_URL=http://127.0.0.1:5602/mcp INFRA_MCP_TOKEN=<token> node mcp/infra-m
 | `PUT /api/infrastructure/mcp/keys/{id}` | 原地改权限/配额 | 保留 id、哈希与用量；已撤销/已过期一律 409 |
 | `POST /api/infrastructure/mcp/keys/{id}/rotate` | 轮换 | 旧明文立即失效；保留权限与用量 |
 | `POST /api/infrastructure/mcp/keys/{id}/revoke` | 撤销 | `enabled=false`；记录 `revokedAt` 与管理审计 |
-| `GET /api/infrastructure/mcp/keys/calls` | 调用审计（**读独立审计存储**） | 默认保留 30 天（最低 7 天），`limit` 夹 1..2000；非 ADMIN 指定他人 key → 403 |
+| `GET /api/infrastructure/mcp/keys/{id}/secret` | 取回明文（owner 或 ADMIN） | 明文只在签发/轮换响应里出现、丢了就得轮换的话，用户要改所有客户端；认证只认哈希，回显是另一条链，随时取回不削弱认证面 |
+| `GET /api/infrastructure/mcp/keys/calls` | 调用审计（**读独立审计存储**） | 默认保留 30 天（最低 7 天），`limit` 夹 1..2000；非 ADMIN 指定他人 key → 403；筛选参数见 §5 分页/筛选一段 |
+| `GET /api/infrastructure/mcp/keys/calls/export` | 导出 CSV（**服务端渲染**） | 复用 `infra:mcp:overview`（不另造「导出权限」）；`format=detail`（默认）或 `format=summary`；跟随全部筛选参数；响应头 `X-MCP-Export-Rows` / `-Scanned` / `-Filtered` |
 
 key 记录字段：`id / prefix / name / owner / role / keyHash / secretEncrypted /
 allowedTools / permissions / requestsPerMinute / dailyQuota / monthlyQuota /
@@ -287,6 +298,28 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 - 限流：固定 60 秒窗口 → UTC 日配额 → UTC 月配额，超限 429（带 `Retry-After`）。
 - 计量口径：`tools/call` + `resources/read` 计费；资源/提示词**列表**不计。
 - 多实例每实例独立计数——这是**显式部署边界**，不伪装成分布式配额。
+
+#### 调用审计的三条汇总（服务端算，窗口内口径）
+
+`GET /keys/calls` 与导出回包里带三条聚合，**全部由服务端计算**：
+
+| 字段 | 回答的问题 | 排序 |
+|---|---|---|
+| `byKey` | 谁在打最多 | 调用量倒序 |
+| `byTool` | **哪个工具慢** | 最大耗时倒序 |
+| `byHour` | **几点开始慢** | UTC 整点升序 |
+
+每项带 `count / failed / avgMs / maxMs`。三条共同的口径约束：
+
+- `byKeyScope="window"`：统计的是**本次取回的行**，不是全量账本——面板必须照此标注；
+- `byHour` **只输出出现过的小时，不补空档**：补出来的空桶会被读成「这些小时有数据且都是 0」，
+  与「空 ≠ 没有」是同一类谎；
+- 放服务端而不是前端：前端再算一遍就是第二套口径，一旦与截断不一致，
+  「表格 3 条」与「汇总 47 次」会互相矛盾，而且不会报错。
+
+导出侧的两个文件刻意分开：`format=detail` 是一行一条调用；`format=summary` 是
+`group,name,count,failed,avgMs,maxMs` 单行表头 + `byKey`/`byTool` 两段。
+**汇总绝不塞进明细文件开头**——CSV 没有注释行，前言会被解析器当成数据，列全部错位且不报错。
 
 ### 8.3 与参考实现的差异（本仓必须保留的）
 
