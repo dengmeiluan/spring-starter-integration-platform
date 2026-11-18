@@ -585,20 +585,34 @@ export default function McpAccessPage() {
   const exportCalls = useCallback(async () => {
     setExportingCalls(true);
     try {
-      const csv = await exportMcpCallsCsv(selectedKeyId ? { keyId: selectedKeyId } : {});
+      // 把面板当前筛选一并传过去：导出的就是「你眼前这一屏」的规则，
+      // 而不是「整段账自己回 Excel 再筛一遍」。
+      const csv = await exportMcpCallsCsv({
+        ...(selectedKeyId ? { keyId: selectedKeyId } : {}),
+        ...(callKeyword.trim() ? { keyword: callKeyword } : {}),
+        ...(callWindow !== 'all' ? { window: callWindow } : {}),
+        ...(callStatus !== 'all' ? { status: callStatus } : {}),
+      });
       if (!csv) {
         messageApi.warning('没有可导出的留档');
         return;
       }
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
       downloadText(`mcp-calls-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
-      messageApi.success('已导出（范围与面板同口径：最近一次夹取的结果）');
+      // 条数从 CSV 里数（表头之外的非空行），不猜后端夹取结果：
+      // 说「已导出 N 条」就必须真的是 N 条。
+      const rows = csv.split('\r\n').filter((line, index) => index > 0 && line.trim() !== '').length;
+      messageApi.success(
+        callFilterActive
+          ? `已导出当前筛选结果 ${rows} 条（与面板同口径）`
+          : `已导出最近 ${rows} 条（与面板同口径）`,
+      );
     } catch (error) {
       messageApi.error(errorText(error, '导出失败'));
     } finally {
       setExportingCalls(false);
     }
-  }, [selectedKeyId, messageApi]);
+  }, [selectedKeyId, callKeyword, callWindow, callStatus, messageApi]);
 
   useEffect(() => {
     if (!canView) {

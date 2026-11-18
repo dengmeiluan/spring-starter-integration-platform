@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.mcp.key;
 import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallCsv;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallFilter;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -111,9 +112,20 @@ public class McpKeyAdminController {
     @PreAuthorize("hasAuthority('" + McpKeyPermissions.OVERVIEW + "')")
     public ResponseEntity<byte[]> exportCalls(
             @RequestParam(value = "keyId", required = false) final String keyId,
-            @RequestParam(value = "limit", required = false) final Integer limit) {
+            @RequestParam(value = "limit", required = false) final Integer limit,
+            @RequestParam(value = "keyword", required = false) final String keyword,
+            @RequestParam(value = "window", required = false) final String window,
+            @RequestParam(value = "status", required = false) final String status) {
         Map<String, Object> view = service.calls(caller(), keyId, limit, Integer.valueOf(0));
-        byte[] body = McpCallCsv.render(view).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Object rawRows = view.get("calls");
+        java.util.List<java.util.Map<String, Object>> rows = McpCallFilter.apply(
+                rawRows instanceof java.util.List ? (java.util.List<?>) rawRows : java.util.Collections.emptyList(),
+                keyword, window, status, System.currentTimeMillis());
+        int scanned = rawRows instanceof java.util.List ? ((java.util.List<?>) rawRows).size() : 0;
+        Map<String, Object> filtered = new java.util.LinkedHashMap<String, Object>(view);
+        filtered.put("calls", rows);
+        filtered.put("count", Integer.valueOf(rows.size()));
+        byte[] body = McpCallCsv.render(filtered).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         String fileName = "mcp-calls-" + java.time.format.DateTimeFormatter
                 .ofPattern("yyyyMMdd-HHmmss")
                 .withZone(java.time.ZoneOffset.UTC)
@@ -121,7 +133,9 @@ public class McpKeyAdminController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header("Content-Disposition", "attachment; filename=\"" + fileName + "\"")
-                .header("X-MCP-Export-Rows", String.valueOf(McpCallCsv.rowCount(view)))
+                .header("X-MCP-Export-Rows", String.valueOf(McpCallCsv.rowCount(filtered)))
+                .header("X-MCP-Export-Scanned", String.valueOf(scanned))
+                .header("X-MCP-Export-Filtered", String.valueOf(!McpCallFilter.isNoop(keyword, window, status)))
                 .header("X-MCP-Export-Truncated", String.valueOf(Boolean.TRUE.equals(view.get("truncated"))))
                 .contentType(org.springframework.http.MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .body(body);

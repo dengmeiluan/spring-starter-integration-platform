@@ -437,7 +437,7 @@ test('留档导出走后端渲染（前端只能拼「已加载的那部分」�
   assert.match(page, /const exportCalls = useCallback/, '页面缺导出实现');
   assert.match(page, /导出 CSV/, '审计工具条没有导出入口');
   // 导出范围要如实说明（与面板同口径），不能说成「全量导出」
-  assert.match(page, /范围与面板同口径/, '导出后的提示没有交代范围口径');
+  assert.match(page, /（与面板同口径）/, '导出后的提示没有交代范围口径');
 });
 
 test('请求拦截器只对 JSON 信封负责——否则 CSV/附件会被判成失败', () => {
@@ -448,6 +448,18 @@ test('请求拦截器只对 JSON 信封负责——否则 CSV/附件会被判成
   assert.match(requestLayer, /const isJsonEnvelope = contentType\.includes\('application\/json'\) \|\| contentType\.includes\('\+json'\)/,
     '拦截器没有区分 JSON 信封与非 JSON 响应');
   assert.match(requestLayer, /if \(!isJsonEnvelope\) \{\s*\n\s*return response\.data;/, '非 JSON 响应没有被原样返回');
+});
+
+test('导出要把当前筛选一并传过去，并报真实条数', () => {
+  // 不给筛选，「导出」就等于「整段账自己回 Excel 再筛一遍」。而两套实现（TS/Java）
+  // 一旦不一致，会出现「面板显示 3 条、导出 47 条」——不报错，只让人开始不信数字。
+  assert.match(page, /\.\.\.\(callKeyword\.trim\(\) \? \{ keyword: callKeyword \} : \{\}\)/, '页面导出没带关键字');
+  assert.match(page, /\.\.\.\(callWindow !== 'all' \? \{ window: callWindow \} : \{\}\)/, '页面导出没带时间窗');
+  assert.match(page, /\.\.\.\(callStatus !== 'all' \? \{ status: callStatus \} : \{\}\)/, '页面导出没带状态');
+  assert.match(api, /params\.status && params\.status !== 'all'/, 'api 没有把状态透传到后端');
+  // 条数从 CSV 里数，不许凭猜：说「已导出 N 条」就必须真的是 N 条
+  assert.match(page, /const rows = csv\.split\('\\r\\n'\)\.filter/, '导出提示没有从 CSV 数真实条数');
+  assert.match(page, /已导出当前筛选结果 \$\{rows\} 条/, '筛选导出后的提示没有说明是筛选结果');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {

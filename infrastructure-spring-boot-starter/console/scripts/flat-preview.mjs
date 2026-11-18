@@ -80,9 +80,23 @@ function api(path, search) {
     }
   }
   if (path.endsWith('/infrastructure/mcp/keys/calls/export')) {
-    // 导出 CSV：与后端同口径（BOM + 表头 + 逐行），让「导出」按钮在演示站里真的能点出文件。
+    // 与后端同口径地应用筛选：否则演示站导出会「无视你眼前的筛选」，教出错误的预期。
+    const params = new URLSearchParams(search || '');
+    const keyword = (params.get('keyword') || '').trim().toLowerCase();
+    const window = params.get('window') || 'all';
+    const status = params.get('status') || 'all';
+    const span = { '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000 }[window] ?? -1;
+    const now = Date.now();
+    const rows = (MCP_CALLS_MOCK.calls || []).filter((call) => {
+      if (span >= 0 && now - call.at > span) return false;
+      if (status === 'ok' && !call.ok) return false;
+      if (status === 'fail' && call.ok) return false;
+      if (!keyword) return true;
+      return [call.tool, call.method, call.ip, call.remoteIp, call.requestId, call.keyName]
+        .some((value) => String(value || '').toLowerCase().includes(keyword));
+    });
     const header = 'at,requestId,keyName,keyId,method,tool,ok,ms,transport,ip,remoteIp,ua,http,origin';
-    const lines = (MCP_CALLS_MOCK.calls || []).map((call) => [
+    const lines = rows.map((call) => [
       new Date(call.at).toISOString(),
       call.requestId || '',
       call.keyName || '',
@@ -98,7 +112,11 @@ function api(path, search) {
       call.http || '',
       call.origin || '',
     ].map((cell) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell)).join(','));
-    return { __csv: `${'\uFEFF'}${header}\r\n${lines.join('\r\n')}\r\n` };
+    return {
+      __csv: `${'\uFEFF'}${header}\r\n${lines.join('\r\n')}${lines.length ? '\r\n' : ''}`,
+      __rows: rows.length,
+      __scanned: (MCP_CALLS_MOCK.calls || []).length,
+    };
   }
   if (path.endsWith('/infrastructure/mcp/keys/calls')) {
     // FLAT_PREVIEW_CALLS=2000：按真实上限扩量，用来量渲染耗时与筛选正确性
@@ -179,7 +197,8 @@ http.createServer(async (req, res) => {
       res.writeHead(200, {
         'content-type': 'text/csv; charset=utf-8',
         'content-disposition': 'attachment; filename="mcp-calls-preview.csv"',
-        'x-mcp-export-rows': String((MCP_CALLS_MOCK.calls || []).length),
+        'x-mcp-export-rows': String(body.__rows ?? (MCP_CALLS_MOCK.calls || []).length),
+        'x-mcp-export-scanned': String(body.__scanned ?? (MCP_CALLS_MOCK.calls || []).length),
         'cache-control': 'no-store',
       });
       res.end(body.__csv);

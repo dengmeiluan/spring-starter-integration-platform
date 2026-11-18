@@ -129,7 +129,7 @@ class McpKeyAdminControllerTest {
     @Test
     void exportEndpointIsGuardedByOverviewAndCarriesItsOwnPermission() throws Exception {
         java.lang.reflect.Method export = McpKeyAdminController.class
-                .getMethod("exportCalls", String.class, Integer.class);
+                .getMethod("exportCalls", String.class, Integer.class, String.class, String.class, String.class);
         assertTrue(export.getAnnotation(PreAuthorize.class).value().contains(McpKeyPermissions.OVERVIEW),
                 "导出复用 overview 权限，不另发明一个可能没人能授予的导出权限");
     }
@@ -158,6 +158,30 @@ class McpKeyAdminControllerTest {
         assertTrue(csv.contains("requestId,keyName,keyId"), "表头列顺序是对外口径");
         assertEquals("1", export.getResponse().getHeader("X-MCP-Export-Rows"),
                 "响应头必须如实报条数，别让人以为导全了");
+    }
+
+    @Test
+    void exportAppliesTheSameFiltersAsThePanel() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+
+        MvcResult created = mvc.perform(post("/api/infrastructure/mcp/keys")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(spec("cursor-readonly", "infra:connection:view")))
+                .andExpect(status().isCreated()).andReturn();
+        String id = body(created).path("data").path("key").path("id").asText();
+        service.recordCall(service.findById(id), "infra_connections", true, 5L);
+        service.recordCall(service.findById(id), "infra_resources", false, 7L);
+
+        MvcResult failedOnly = mvc.perform(get("/api/infrastructure/mcp/keys/calls/export")
+                        .param("status", "fail"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertEquals("1", failedOnly.getResponse().getHeader("X-MCP-Export-Rows"),
+                "status=fail 只该导出失败的那一条");
+        assertEquals("2", failedOnly.getResponse().getHeader("X-MCP-Export-Scanned"),
+                "同时要报出扫描了多少条，否则「1 条」看不出是被筛过还是本来就只有一条");
+        assertEquals("true", failedOnly.getResponse().getHeader("X-MCP-Export-Filtered"));
     }
 
     // ───────────── 主链 ─────────────

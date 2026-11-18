@@ -281,10 +281,19 @@ export async function listMcpKeys(): Promise<McpKeysEnvelope> {
  * 导出的典型用途恰恰是「把一段时间的账交给别人」。后端复用同一套权限与夹取，
  * 并在响应头标注实际条数（本函数不需要读那个头，条数已在文本行数里）。
  */
-export async function exportMcpCallsCsv(params: { keyId?: string } = {}): Promise<string> {
+export async function exportMcpCallsCsv(
+  params: { keyId?: string; keyword?: string; window?: string; status?: string } = {},
+): Promise<string> {
   const data = await request.get<unknown, string>(`${BASE}/keys/calls/export`, {
     ...quiet,
-    params: { ...(params.keyId ? { keyId: params.keyId } : {}) },
+    // 把面板当前筛选原样传过去：两边必须用同一套规则，否则会出现
+    // 「面板显示 3 条、导出 47 条」——不会报错，只会让人开始不信任这两个数字。
+    params: {
+      ...(params.keyId ? { keyId: params.keyId } : {}),
+      ...(params.keyword && params.keyword.trim() ? { keyword: params.keyword.trim() } : {}),
+      ...(params.window && params.window !== 'all' ? { window: params.window } : {}),
+      ...(params.status && params.status !== 'all' ? { status: params.status } : {}),
+    },
     responseType: 'text',
     // 不做 JSON 解析：CSV 原文直接交给下载端，避免多一次「解析再序列化」
     transformResponse: [(raw: string) => raw],
