@@ -196,6 +196,16 @@ const CLIENTS: ClientProfile[] = [
   },
 ];
 
+/**
+ * 客户端家数的**唯一口径**。
+ *
+ * <p>`CLIENTS` 里混着最后那张「MCP Server 不是客户端」的边界说明卡（`snippet: 'none'`），
+ * 它不是客户端。此前三处各自算：信号链用过滤后的 16，左轨角标与矩阵表头用
+ * `CLIENTS.length` 得 17 —— 同一屏出现两个家数，读者只能猜哪个对。
+ * 现在统一读这里。
+ */
+const CLIENT_COUNT = CLIENTS.filter((client) => client.snippet !== 'none').length;
+
 /** 排障三段：这三条占了「客户端连不上」的绝大多数，且都有确定的判据。 */
 const TROUBLESHOOTING: Array<{ title: string; body: (endpoint: string) => string }> = [
   {
@@ -746,7 +756,7 @@ export default function McpAccessPage() {
     {
       key: 'client',
       label: '客户端',
-      main: `${CLIENTS.filter((c) => c.snippet !== 'none').length} 家可选`,
+      main: `${CLIENT_COUNT} 家可选`,
       sub: CLIENTS.find((c) => c.id === selectedClient)?.name ?? '未选择',
       tab: 'clients',
     },
@@ -1581,7 +1591,7 @@ export default function McpAccessPage() {
           <div className="mcp-card-head">
             <span className="mcp-eyebrow">CLIENTS</span>
             <span className="mcp-card-title">客户端矩阵</span>
-            <span className="mcp-card-note">{filteredClients.length}/{CLIENTS.length}</span>
+            <span className="mcp-card-note">{filteredClients.filter((c) => c.snippet !== 'none').length}/{CLIENT_COUNT}</span>
           </div>
           <Input
             allowClear
@@ -2690,7 +2700,7 @@ export default function McpAccessPage() {
               <span className="mcp-rail-badge">
                 {item.key === 'overview' ? (overview?.enabled ? 'Streamable HTTP' : '未启用')
                   : item.key === 'tools' ? `${tools.length} 组`
-                    : item.key === 'clients' ? `${CLIENTS.length} 家`
+                    : item.key === 'clients' ? `${CLIENT_COUNT} 家`
                       : item.key === 'keys' ? `${keys.length} 把`
                         : callsLoaded ? `${calls.length} 条` : '读取中'}
               </span>

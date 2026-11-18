@@ -244,6 +244,18 @@ test('签发表单要说清「还差哪一条」，而不是只把按钮置灰',
   assert.match(page, /aria-describedby="mcp-key-form-hint"/, '提交按钮没有把提示关联到自身');
 });
 
+test('客户端家数三处必须同一口径（边界说明卡不算客户端）', () => {
+  // 实测（2026-11-18）：信号链写 16 家，左轨角标与矩阵表头写 17 ——
+  // 因为 CLIENTS 里混着「MCP Server 不是客户端」那张卡。同一屏两个家数，读者只能猜。
+  assert.match(page, /const CLIENT_COUNT = CLIENTS\.filter\(\(client\) => client\.snippet !== 'none'\)\.length/, '没有统一口径常量');
+  const code = page.split('\n')
+    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
+    .join('\n');
+  assert.doesNotMatch(code, /CLIENTS\.length/, '仍有地方直接读 CLIENTS.length（会把边界卡算进家数）');
+  assert.match(code, /`\$\{CLIENT_COUNT\} 家可选`/, '信号链没有读统一定义');
+  assert.match(code, /`\$\{CLIENT_COUNT\} 家`/, '左轨角标没有读统一定义');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
