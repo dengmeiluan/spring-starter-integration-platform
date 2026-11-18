@@ -1,5 +1,6 @@
 import { AutoComplete, Button, Dropdown, Input, Modal, Popover, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
 import { SearchBox } from '../../components/SearchBox';
+import { CopyViewLinkButton } from '../../components/CopyViewLinkButton';
 import type { SuggestMenuItem } from './filterChipsView';
 import { useEffect, useRef, useState } from 'react';
 
@@ -148,6 +149,12 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
               onChange={(value: any) => updateArrayFilter('architectureTypes', value === 'ALL' ? [] : [value as string])}
               options={familySegmentOptions}
             />
+            {/*
+              2026-11-19：把"这一屏"复制走。位置选在架构族分段器之后——
+              这一行是**稳定渲染**的工具栏；上一轮我把同样的按钮插进了条件分支，
+              tsc 通过但生产里根本不出现（`share=false`）。
+            */}
+            <CopyViewLinkButton />
             <Button
               size="small"
               className="infra-palette-trigger"
