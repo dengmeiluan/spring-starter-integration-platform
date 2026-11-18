@@ -19,14 +19,14 @@
  * <p>用法：
  * <pre>
  *   node scripts/verify-host-full.mjs --since 753795b7
- *   node scripts/verify-host-full.mjs --since HEAD~2 --host-dir D:/idea_project/quotehub
+ *   node scripts/verify-host-full.mjs --since HEAD~2 --host-dir D:/idea_project/quotehub`r`n *   node scripts/verify-host-full.mjs            # 省略 --since：读上次 PASS 记录
  *   node scripts/verify-host-full.mjs --since 753795b7 --skip-rebuild   # 强制用现有 jar
  * </pre>
  *
  * <p>前置：本机有 mvn、quotehub 的 boot_local.mjs；不在 Windows 也能跑（停止进程那段按端口）。
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const args = process.argv.slice(2);
@@ -37,7 +37,8 @@ const argOf = (name, fallback) => {
   return next === undefined || next.startsWith('--') ? '' : next;
 };
 
-const SINCE = argOf('since', '');
+const repoRootForRecord = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+let SINCE = argOf('since', '');
 const HOST_DIR = argOf('host-dir', 'D:/idea_project/quotehub');
 const HOST_PORT = Number(argOf('port', '7788'));
 const CONTEXT = argOf('context', '/quotehub');
@@ -45,8 +46,22 @@ const FORCE_SKIP_REBUILD = args.includes('--skip-rebuild');
 const KEEP_HOST = args.includes('--keep-host');
 
 if (!SINCE) {
-  console.error('用法：node scripts/verify-host-full.mjs --since <上次复验的提交> [--host-dir …] [--port 7788] [--context /quotehub] [--skip-rebuild] [--keep-host]');
-  process.exit(1);
+  // 没有 --since 时**不猜**：读上一次 PASS 留下的记录；连记录都没有就直接拒绝。
+  //
+  // 为什么不退回 HEAD：`console:changed --since HEAD` 永远输出「未变」（它比的是
+  // SINCE..HEAD 之间的提交差异，HEAD..HEAD 当然是空），于是每次都会跳过重建——
+  // 这正是本脚本要防的「以为没变其实变了」。宁可报错让人补一个参数，也不给静默降级。
+  const recordPath = repoRootForRecord + '/.design-review/last-host-verify.json';
+  if (existsSync(recordPath)) {
+    const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+    SINCE = record.commit || '';
+    console.log(`（未指定 --since，用上次 PASS 记录：${SINCE}，验于 ${record.at}）`);
+  }
+  if (!SINCE) {
+    console.error('用法：node scripts/verify-host-full.mjs --since <上次复验的提交> [--host-dir …] [--port 7788] [--context /quotehub] [--skip-rebuild] [--keep-host]');
+    console.error('（也可以先成功跑一次：之后它会自己记住那个提交，无参数即可复用）');
+    process.exit(1);
+  }
 }
 
 const repoRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
@@ -174,6 +189,20 @@ try {
   } else {
     console.log('\n（--keep-host：宿主保留运行）');
   }
+}
+
+// 成功后把「这次验的是哪个提交」记下来：下次不带 --since 就直接用它。
+// 只在**通过**时写——失败的那次不能成为「上次验过」的依据。
+if (passed) {
+  const recordDir = repoRootForRecord + '/.design-review';
+  mkdirSync(recordDir, { recursive: true });
+  const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+  writeFileSync(
+    recordDir + '/last-host-verify.json',
+    JSON.stringify({ commit, port: HOST_PORT, context: CONTEXT, at: new Date().toISOString() }, null, 2) + '\n',
+    'utf8',
+  );
+  console.log(`已记录：.design-review/last-host-verify.json（${commit}）——下次可省略 --since`);
 }
 
 process.exit(passed ? 0 : 1);
