@@ -801,9 +801,19 @@ connectionWorkbenchGuidance.ts:97 filteredVerificationTarget(...)
 也就是说：**后端 `FILTER_ALL`、前端 target 构建、门禁解释（`filterVerifyBlockedReason`）三者都在**。
 这条不需要新做。
 
-**仍然没确认的**：这两个动作在界面上的**可达性**。生产探针在页面上只看到
-`「100 待验证 ▾」` 与行内「立即验证」，而点击该控件没有展开（疑似 hover 触发或另有承载面）。
-下一轮用 hover/长按或直接查 `ConnectionListControls` 的形态确认，并把结论写回本节。
+**界面可达性：已确认可达（2026-11-19 生产实测）**。入口是 KPI 行里的「100 待验证 ▾」，
+点开后出现 `.infra-connection-verify-panel`：
+
+```
+0%
+可达 0 · 失败 0 · 待验证 100
+验证当前筛选      ← FILTER_ALL（服务端按冻结条件重解析）
+验证当前页        ← EXPLICIT_IDS（当前页）
+```
+
+我连续两轮判断"不可达"都是**探针选择器写窄了**：第一次只扫
+`.ant-popover / .ant-dropdown / .ant-drawer / .ant-modal`，而这个面板是普通 `div`，
+不在 antd 的浮层类名里。**"我扫不到"不等于"它不存在"**——这是本轮第三次同类教训。
 
 **教训**：判定"某能力缺失"之前，先按**能力名**（验证/筛选验证）而不是按**枚举/函数名**搜一遍代码，
 否则很容易得出"后端支持、前端没接"这种半对半错的结论。
