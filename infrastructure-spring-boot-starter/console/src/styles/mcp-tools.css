@@ -47,7 +47,7 @@
 /* `flex: 0 0 auto` 是防压缩：页面是固定高度的 flex 列，默认 flex-shrink:1 会把信号链
    压成一条 11px 的缝（2026-11-18 在 390×844 实测到文字被裁）。凡是「内容高度固定、
    语义不可压缩」的前置区块都应显式写 0 0 auto。 */
-.mcp-signal-chain { flex: 0 0 auto; display: flex; align-items: stretch; gap: 8px; margin: 0 0 18px; min-width: 0; flex-wrap: wrap; }
+.mcp-signal-chain { flex: 0 0 auto; display: flex; align-items: stretch; gap: 8px; margin: 0 0 16px; min-width: 0; flex-wrap: wrap; }
 .mcp-signal { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 0; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text); font: inherit; }
 /* 选中/悬停只走一种语言：柔底 + 品牌色（F6 通道一） */
 .mcp-signal:hover, .mcp-signal.is-active { background: var(--qh-primary-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
@@ -139,12 +139,12 @@
 
 /* 分段：并排选项的唯一语言（柔底 + 品牌色；不许下划线、不许实心块） */
 .mcp-segmented { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 2px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); }
-.mcp-segment { border: 0; background: transparent; padding: 5px 10px; border-radius: var(--infra-radius-md); font: inherit; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); cursor: pointer; white-space: nowrap; }
+.mcp-segment { border: 0; background: transparent; padding: 4px 10px; border-radius: var(--infra-radius-md); font: inherit; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); cursor: pointer; white-space: nowrap; }
 .mcp-segment:hover { color: var(--qh-text); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-segment.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); font-weight: 600; }
 
 /* ===== 卡片与小签原语 ===== */
-.mcp-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: var(--qh-card-bg); border-radius: var(--infra-radius-lg); min-width: 0; }
+.mcp-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; background: var(--qh-card-bg); border-radius: var(--infra-radius-lg); min-width: 0; }
 .mcp-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .mcp-card-head-sub { margin-top: 6px; }
 .mcp-eyebrow { font-size: var(--infra-font-size-tag); letter-spacing: 0.06em; text-transform: uppercase; color: var(--qh-text-secondary); }
@@ -152,7 +152,7 @@
 .mcp-card-note { margin-left: auto; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums; }
 /* 小签族：柔底 + md 圆角，零描边零环（F5）。上一版是「透明底 + 1px 描边、只换
    border-color」，一面空心小签墙，行里读不出来；状态语义必须由 --qh-*-bg 承载。 */
-.mcp-flag { display: inline-block; padding: 3px 6px; font-size: var(--infra-font-size-tag); line-height: 1.4; border: 0; border-radius: var(--infra-radius-md); background: var(--qh-muted-bg); color: var(--qh-text-secondary); white-space: nowrap; }
+.mcp-flag { display: inline-block; padding: 2px 6px; font-size: var(--infra-font-size-tag); line-height: 1.4; border: 0; border-radius: var(--infra-radius-md); background: var(--qh-muted-bg); color: var(--qh-text-secondary); white-space: nowrap; }
 .mcp-flag.is-ok { color: var(--qh-primary); background: var(--qh-primary-bg); }
 .mcp-flag.is-warn, .mcp-flag.is-write { color: var(--qh-warning); background: var(--qh-warning-bg); }
 /* 「生产写禁止」不靠颜色喊：它是一条硬事实。用比同行更重一档的墨色 + 600，但不染琥珀/红
@@ -268,6 +268,12 @@
 .mcp-kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .mcp-kpi-value { font-size: var(--infra-font-size-hero); font-weight: 300; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--qh-text); white-space: nowrap; }
 .mcp-kpi.is-warn .mcp-kpi-value { color: var(--qh-warning); }
+/* 「即将耗尽」有数时是可点的读数：抹掉按钮外观，保留可聚焦/hover；
+   按下态用下划线标记「当前列表正被它收窄」——否则用户只看到列表变短，不知道为什么。 */
+button.mcp-kpi { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; transition: color 120ms var(--infra-ease-feedback); }
+button.mcp-kpi:hover .mcp-kpi-value, button.mcp-kpi:focus-visible .mcp-kpi-value { color: var(--qh-primary); }
+button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; border-radius: var(--infra-radius-sm); }
+.mcp-kpi.is-pressed .mcp-kpi-label { color: var(--qh-primary); text-decoration: underline; }
 .mcp-kpi-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); }
 .mcp-kpi-note { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); padding-bottom: 4px; }
 .mcp-usage { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

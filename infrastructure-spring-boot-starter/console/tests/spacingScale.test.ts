@@ -24,8 +24,12 @@ import test from 'node:test';
 const STYLES_DIR = new URL('../src/styles/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const ALLOWED_PX = new Set([0, 1, 2, 4, 6, 8, 10, 12, 16, 24, 32, 40]);
 
-/** 基线（2026-11-18/19：74 → connections 62 → detail-drawer 57 → resource-locator 44 → polish 28）。**只允许下调**。 */
-const OFF_SCALE_BASELINE = 28;
+/**
+ * 基线（2026-11-18/19 全程）：74 → connections 62 → detail-drawer 57 → resource-locator 44
+ * → polish 28 → 其余四文件 2。剩下的 2 处是 `detail-drawer.css` 里 1440px 密度断点的
+ * `padding: 5px 10px` / `gap: 5px`，被高度契约锁定，属**刻意保留**。**只允许下调**。
+ */
+const OFF_SCALE_BASELINE = 2;
 /** 已存在的离标尺取值集合：新增取值即失败（即使总数没涨，也说明引入了新"半格"）。 */
 const KNOWN_OFF_SCALE_VALUES = new Set([3, 5, 14, 18, 20, 22, 26, 28, 30, 48]);
 

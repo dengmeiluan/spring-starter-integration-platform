@@ -4,11 +4,11 @@
   box-sizing: border-box;
   height: 100%;
   overflow-y: auto;
-  padding: 26px 30px 12px;
+  padding: 24px 32px 12px;
 }
 
 .sources-skeleton {
-  padding: 8px 0 20px;
+  padding: 8px 0 16px;
 }
 
 /* 单源降级态：不是错误，是约定的另一条路径——所以用说明面而不是 Alert。
@@ -18,7 +18,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 18px 0 20px;
+  padding: 16px 0 16px;
 }
 
 .sources-empty .ant-typography {
@@ -38,7 +38,7 @@
 .sources-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 380px;
-  gap: 12px 28px;
+  gap: 12px 24px;
   align-items: start;
 }
 
@@ -226,7 +226,7 @@
 .sources-contract {
   position: sticky;
   top: 0;
-  padding-left: 20px;
+  padding-left: 16px;
   border-left: 1px solid var(--qh-border);
   min-width: 0;
 }
@@ -250,7 +250,7 @@
 
 .sources-contract-code {
   margin: 0;
-  padding: 12px 14px;
+  padding: 12px 12px;
   max-height: 300px;
   overflow: auto;
   /* 代码块是**唯一**允许自带横滚的地方（长 yml 折行会读不懂层级）；其余版式一律不许横滚 */
@@ -331,7 +331,7 @@
 .sources-rule-origin {
   font-size: var(--infra-font-size-tag);
   line-height: 1;
-  padding: 3px 6px;
+  padding: 2px 6px;
   color: var(--qh-text-tertiary);
   background: var(--qh-muted-bg);
   border-radius: var(--infra-radius-md);
@@ -423,7 +423,7 @@
   font: inherit;
   font-size: var(--infra-font-size-tag);
   line-height: 1;
-  padding: 5px 8px;
+  padding: 4px 8px;
   color: var(--qh-text-secondary);
   background: var(--qh-muted-bg);
   border: 0;
@@ -538,12 +538,12 @@
 }
 
 .sources-guide-steps {
-  margin: 0 0 20px;
+  margin: 0 0 16px;
   padding: 0;
   list-style: none;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 22px;
+  gap: 16px 24px;
   counter-reset: source-step;
 }
 
@@ -552,7 +552,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 22px;
+  padding-top: 24px;
   font-size: var(--infra-font-size-group);
   line-height: 1.6;
   color: var(--qh-text-secondary);
@@ -676,7 +676,7 @@
 /* 窄视口：表头退出，行改两行制（身份 + 出处）——横滚的目录不叫目录 */
 @media (max-width: 760px) {
   .sources-page {
-    padding: 22px 16px 10px;
+    padding: 24px 16px 10px;
   }
   .sources-directory-head {
     display: none;
