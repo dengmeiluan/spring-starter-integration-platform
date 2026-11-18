@@ -212,6 +212,25 @@ test('密钥卡片不许把卡片本身做成 button 再嵌套 7 个按钮', () 
   assert.match(page, /className="mcp-key-name-button"[\s\S]{0,160}?aria-pressed=/, '名称不是带 aria-pressed 的选择按钮');
 });
 
+test('审计行不许做成可聚焦行（table 模式下展开要有显式按钮）', () => {
+  // 实测（2026-11-18）：行是 role="row" + tabIndex=0 + Enter/Space 展开，行内还有
+  // requestId 复制按钮。role="table" 的 row 不该可聚焦（那是 grid 模式），
+  // 且「可聚焦行 + 行内按钮」与密钥卡片同一个坑。
+  const code = page.split('\n')
+    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
+    .join('\n');
+  const rowStart = code.indexOf('mcp-audit-grid mcp-audit-row');
+  assert.ok(rowStart > 0, '找不到审计行');
+  const rowSlice = code.slice(rowStart, rowStart + 500);
+  assert.doesNotMatch(rowSlice, /tabIndex=\{0\}/, '审计行仍可 Tab 聚焦（与行内按钮抢焦点）');
+  assert.doesNotMatch(rowSlice, /onKeyDown=/, '审计行仍自己处理 Enter/Space（应交给展开按钮）');
+  // 展开必须由显式按钮承担，并被读屏识别
+  assert.match(code, /className=\{`mcp-audit-expander/, '缺行首展开按钮');
+  assert.match(code, /aria-expanded=\{expanded\}/, '展开按钮没有 aria-expanded');
+  assert.match(code, /aria-controls=\{`mcp-call-detail-\$\{index\}`\}/, '展开按钮没有指向详情区的 aria-controls');
+  assert.match(code, /id=\{`mcp-call-detail-\$\{index\}`\}/, '详情区没有对应 id');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {

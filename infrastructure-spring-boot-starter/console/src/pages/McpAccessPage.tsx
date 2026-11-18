@@ -2432,16 +2432,22 @@ export default function McpAccessPage() {
                   <div
                     className={`mcp-table-row mcp-audit-grid mcp-audit-row${expanded ? ' is-expanded' : ''}`}
                     role="row"
-                    tabIndex={0}
+                    // role="table" 的行不该可聚焦（那是 grid 模式）；展开交给行首按钮。
+                    // 整行点击保留为鼠标便利，键盘/读屏路径是那个 aria-expanded 按钮。
                     onClick={() => setExpandedCall(expanded ? null : rowKey)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        setExpandedCall(expanded ? null : rowKey);
-                      }
-                    }}
                   >
-                    <span className="mcp-cell-mono" role="cell">{formatEpoch(call.at)}</span>
+                    <span className="mcp-cell-mono" role="cell">
+                      <button
+                        type="button"
+                        className={`mcp-audit-expander${expanded ? ' is-open' : ''}`}
+                        aria-expanded={expanded}
+                        aria-controls={`mcp-call-detail-${index}`}
+                        title={expanded ? '收起排障包' : '展开排障包'}
+                        onClick={(event) => { event.stopPropagation(); setExpandedCall(expanded ? null : rowKey); }}
+                      >
+                        {formatEpoch(call.at)}
+                      </button>
+                    </span>
                     <span role="cell">
                       {call.keyName || '—'}
                       {/* 不再截成 8 位：id 本身只有 16 字符左右，截断反而让「轮换前后是两把 key」
@@ -2482,7 +2488,7 @@ export default function McpAccessPage() {
                     </span>
                   </div>
                   {expanded ? (
-                    <div className="mcp-audit-detail">
+                    <div className="mcp-audit-detail" id={`mcp-call-detail-${index}`}>
                       <div className="mcp-audit-detail-grid">
                         <span>requestId</span><code>{call.requestId || '—'}</code>
                         <span>transport</span><span>{call.transport || '—'}</span>

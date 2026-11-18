@@ -268,6 +268,12 @@
    stage 里还有吸附的表头（stage-head），stage 横向滚动会把标题一起推走。
    与 antd 的 scroll.x 同一思路：宽表在局部滚动，容器其余部分保持不动。 */
 .mcp-table-audit { overflow-x: auto; }
+/* 行首展开按钮：承载「这一行还能展开」的唯一键盘入口（行本身不可聚焦）。 */
+.mcp-audit-expander { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--qh-text); font: inherit; font-family: var(--qh-mono); cursor: pointer; border-radius: var(--infra-radius-sm); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-audit-expander::before { content: ''; width: 0; height: 0; border-left: 4px solid var(--qh-text-tertiary); border-top: 3px solid transparent; border-bottom: 3px solid transparent; transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.mcp-audit-expander.is-open::before { transform: rotate(90deg); }
+.mcp-audit-expander:hover { color: var(--qh-primary); }
+.mcp-audit-expander:hover::before { border-left-color: var(--qh-primary); }
 .mcp-audit-row-wrap { display: flex; flex-direction: column; min-width: 0; }
 .mcp-table-audit > .mcp-audit-row-wrap:nth-child(even) { background: var(--qh-row-stripe-bg); }
 .mcp-audit-row { cursor: pointer; }
