@@ -102,6 +102,12 @@
 .mcp-verdict-item.is-warn .mcp-verdict-label { color: var(--qh-warning, var(--qh-text-secondary)); }
 .mcp-verdict-detail { flex: 1 1 auto; min-width: 0; color: var(--qh-text-secondary); }
 .mcp-verdict-action { flex: 0 0 auto; color: var(--qh-text-tertiary); }
+/* 可排序列头：看起来仍是表头（字重/字号/颜色继承），只在 hover/focus 时显出可点——
+   列头是信息，不是按钮；但「哪列能排」又必须能被摸到，所以用 hover 与 aria-sort 双通道。 */
+/* transition 是硬要求（hover 改色无过渡会被守卫拦）：鼠标移上去不该「啪」地跳色。 */
+.mcp-sort-button { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; transition: color 120ms var(--infra-ease-feedback); }
+.mcp-sort-button:hover { color: var(--qh-primary); }
+.mcp-sort-button:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; border-radius: var(--infra-radius-sm); }
 /* 按 key 汇总：一行安静的事实带（不是卡片）——它是读数，不是可操作区块。 */
 .mcp-bysum { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 10px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-md); min-width: 0; }
 .mcp-bysum-title { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }

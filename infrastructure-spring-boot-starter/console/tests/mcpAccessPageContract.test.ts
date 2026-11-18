@@ -325,7 +325,8 @@ test('审计表必须分页——2000 条一次铺开会到 3.4 万 DOM 节点',
   // 用户要滚 8 万像素才能看到旧记录，滚动本身也掉帧。
   // 判据：渲染按页切片（筛选仍全量），且筛选变化回到第一页。
   assert.match(page, /const CALL_PAGE_SIZE = 50;/, '没有分页常量');
-  assert.match(page, /const pageCalls = filteredCalls\.slice\(/, '表格没有按页切片');
+  // 2026-11-18 排序引入后切片集合是 sortedCalls（排序必须先于分页）；本意是「渲染按页切片」
+  assert.match(page, /const pageCalls = sortedCalls\.slice\(/, '表格没有按页切片');
   assert.match(page, /\{pageCalls\.map\(/, '表格仍在渲染未切片的集合');
   assert.match(page, /共 \{filteredCalls\.length\} 条 · 第 \{safeCallPage \+ 1\}\/\{callPageCount\} 页/, '分页条没有说清共多少条、第几页');
   assert.match(page, /setCallPage\(0\)/, '筛选变化没有回到第一页（会停在越界页，看到空表）');
@@ -505,6 +506,17 @@ test('留档筛选下推到服务端，前端不再筛第二遍', () => {
   // scanned 是「筛选没命中」与「本来没有留档」的唯一区分依据
   assert.match(page, /setCallsScanned\(envelope\.scanned \?\? envelope\.calls\.length\)/, '页面没有记录筛前扫描行数');
   assert.match(page, /callsScanned > 0 && filteredCalls\.length === 0/, '空态没有用 scanned 区分两种「空」');
+});
+
+test('审计表可按耗时/时间排序，且排序在分页之前', () => {
+  // 运维问得最多的是「哪条最慢」。排序若发生在分页之后，得到的只是「这一页里最慢的」——
+  // 与「整个窗口里最慢的」差很远，而且不会报错。
+  assert.match(page, /const sortedCalls = useMemo/, '没有派生排好序的集合');
+  assert.match(page, /const pageCalls = sortedCalls\.slice\(/, '分页仍在用未排序的集合');
+  assert.match(page, /aria-sort=\{sortAria\('ms'\)\}/, '耗时列头没有 aria-sort');
+  assert.match(page, /setCallPage\(0\);\s*\n\s*\};/, '切换排序后没有回到第 1 页');
+  // 同值兜底：耗时相同的行不该每次重排都跳位置
+  assert.match(page, /delta === 0 \? \(\(right\.at \?\? 0\) - \(left\.at \?\? 0\)\) : delta \* factor/, '排序没有稳定兜底');
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {

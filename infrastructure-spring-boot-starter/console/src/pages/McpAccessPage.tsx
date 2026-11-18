@@ -2578,12 +2578,43 @@ export default function McpAccessPage() {
    */
   const CALL_PAGE_SIZE = 50;
   const [callPage, setCallPage] = useState(0);
-  const callPageCount = Math.max(1, Math.ceil(filteredCalls.length / CALL_PAGE_SIZE));
+  /**
+   * 排序：默认按时间倒序（存储顺序）。
+   *
+   * <p>排序必须在**分页之前**：只在当前这 50 条里排，得到的是「这一页里最慢的那条」，
+   * 而用户问的是「整个窗口里哪条最慢」——两者差得很远，而且不会报错。
+   *
+   * <p>客户端排序（不是服务端）：数据已经在手里，瞬时切换；口径也如实写在表头提示里
+   * ——排的是已加载的窗口，不是全量账本。
+   */
+  const [callSort, setCallSort] = useState<{ by: 'at' | 'ms'; dir: 'asc' | 'desc' }>({ by: 'at', dir: 'desc' });
+  const sortedCalls = useMemo(() => {
+    const factor = callSort.dir === 'asc' ? 1 : -1;
+    return [...filteredCalls].sort((left, right) => {
+      const pick = (call: McpCallRow) => (callSort.by === 'ms' ? (call.ms ?? 0) : (call.at ?? 0));
+      const delta = pick(left) - pick(right);
+      // 同值时按时间倒序兜底：耗时相同的行不该在每次重排时跳来跳去
+      return delta === 0 ? ((right.at ?? 0) - (left.at ?? 0)) : delta * factor;
+    });
+  }, [filteredCalls, callSort]);
+  const callPageCount = Math.max(1, Math.ceil(sortedCalls.length / CALL_PAGE_SIZE));
   const safeCallPage = Math.min(callPage, callPageCount - 1);
-  const pageCalls = filteredCalls.slice(
+  const pageCalls = sortedCalls.slice(
     safeCallPage * CALL_PAGE_SIZE,
     safeCallPage * CALL_PAGE_SIZE + CALL_PAGE_SIZE,
   );
+
+  /** 点击列头：同列翻转方向，换列则从「大到小」开始（先看最慢的）。 */
+  const toggleCallSort = (by: 'at' | 'ms') => {
+    setCallSort((current) => (current.by === by
+      ? { by, dir: current.dir === 'asc' ? 'desc' : 'asc' }
+      : { by, dir: 'desc' }));
+    setCallPage(0);
+  };
+  const sortAria = (by: 'at' | 'ms') => (callSort.by === by
+    ? (callSort.dir === 'asc' ? 'ascending' as const : 'descending' as const)
+    : 'none' as const);
+  const sortMark = (by: 'at' | 'ms') => (callSort.by === by ? (callSort.dir === 'asc' ? ' ↑' : ' ↓') : '');
 
   const renderAudit = () => {
     const failed = filteredCalls.filter((call) => !call.ok).length;
@@ -2772,14 +2803,22 @@ export default function McpAccessPage() {
         {filteredCalls.length > 0 ? (
           <div className="mcp-table mcp-table-audit" role="table" aria-label="调用审计">
             <div className="mcp-table-row is-head mcp-audit-grid" role="row">
-              <span role="columnheader">时间</span>
+              <span role="columnheader" aria-sort={sortAria('at')}>
+                <button type="button" className="mcp-sort-button" onClick={() => toggleCallSort('at')}>
+                  时间{sortMark('at')}
+                </button>
+              </span>
               <span role="columnheader">KEY</span>
               <span role="columnheader">方法·工具</span>
               <span role="columnheader">状态</span>
               <span role="columnheader">来源</span>
               <span role="columnheader">IP·主机</span>
               <span role="columnheader">UA·HTTP</span>
-              <span role="columnheader">耗时</span>
+              <span role="columnheader" aria-sort={sortAria('ms')}>
+                <button type="button" className="mcp-sort-button" onClick={() => toggleCallSort('ms')}>
+                  耗时{sortMark('ms')}
+                </button>
+              </span>
               <span role="columnheader">requestId</span>
             </div>
             {pageCalls.map((call, index) => {
