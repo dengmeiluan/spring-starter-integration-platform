@@ -3131,11 +3131,13 @@ export default function McpAccessPage() {
               {callFilterActive
                 // 筛选只在**已加载窗口**内做（后端有 limit，见下方截断提示）。
                 // 窗口被截断时写「共 N 条」会被读成全量命中数——与「最近 N 条」同类的谎。
-                ? callsTruncated
+                // 但**0 行时截断语义不成立**：一条都没取回来，「可能还有更多」只会让人以为
+                // 数据被藏起来了（首次使用态实测就是这样）。0 行交给空态说。
+                ? callsTruncated && calls.length > 0
                   ? `命中 · 已加载 ${calls.length} 条内`
                   : `命中 · 共 ${calls.length} 条`
                 // 被截断时不许写「保留 30 天」这种全局口径：那是「全部」的语气。
-                : callsTruncated
+                : callsTruncated && calls.length > 0
                   ? `最近 ${calls.length} 条 · 可能还有更多`
                   : `调用 · 保留 ${callsRetentionDays} 天`}
             </span>
@@ -3243,7 +3245,9 @@ export default function McpAccessPage() {
         </p>
         {/* 截断必须说出来：后端有 limit（默认 500、上限 2000），拿 count 当「一共这么多」
             就是把「最近 N 条」说成「全部」——与「空 ≠ 没有」是同一类谎。 */}
-        {!callsLoading && !callsFailed && callsTruncated ? (
+        {/* 0 行时不要说截断：一条都没取回来，「更早的留档可能没取回来」会让首次使用者
+            以为数据被藏起来了（首次使用态实测如此，正确说法在下面的空态里）。 */}
+        {!callsLoading && !callsFailed && callsTruncated && calls.length > 0 ? (
           <p className="mcp-note">
             仅显示最近 {calls.length} 条（本次取回上限 {callsLimit ?? CALLS_PAGE_SIZE}）：更早的留档可能没取回来。
             <Button

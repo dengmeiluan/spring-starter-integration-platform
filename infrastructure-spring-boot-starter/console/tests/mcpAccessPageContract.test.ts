@@ -365,7 +365,7 @@ test('筛选态读数也要按「已加载窗口」说，不许当成全量命�
   // 上一轮只修了「未筛选 + 截断」的口径；筛选态仍写「命中 · 共 N 条」，
   // 而 N 是**已加载窗口**里的命中数（后端有 limit）——同一个谎换了条路径。
   assert.match(page, /命中 · 已加载 \$\{calls\.length\} 条内/, '筛选态没有按已加载窗口说');
-  assert.match(page, /\? callsTruncated\s*\n\s*\? `命中 · 已加载/, '筛选态的两种口径没有按 truncated 分流');
+  assert.match(page, /\? callsTruncated && calls\.length > 0\s*\n\s*\? `命中 · 已加载/, '筛选态的两种口径没有按 truncated 分流');
   // 「没有命中」同样要说清只搜了窗口：否则用户以为「整个账本里没有这条」
   // 下推后「已加载多少条」由服务端 scanned 给出（筛前扫描行数），措辞随之调整
   assert.match(page, /扫描了 \{callsScanned\} 条留档/, '无命中提示没有说明扫了多少条');
@@ -904,6 +904,14 @@ test('客户端矩阵搜索到 0 条时必须有空态与出口', () => {
   assert.match(page, /没有匹配「\$\{clientKeyword\.trim\(\)\}」的客户端。/, '缺「没命中」空态（带关键字）');
   assert.match(page, /还没有可选的客户端——客户端清单来自管理端配置。/, '缺「列表本身为空」的另一半');
   assert.match(page, /清除搜索/, '空态没有出口（清不掉搜索就只能手动删字符）');
+});
+
+test('首次使用态：0 条留档时不许说「可能还有更多」', () => {
+  // FLAT_PREVIEW_EMPTY_MCP=1 实测：0 条调用时页面还挂着
+  // 「仅显示最近 0 条…更早的留档可能没取回来」+「加载更早的 500 条」，KPI 写「0 条 · 可能还有更多」。
+  // 这会让第一次进来的人以为数据被藏起来了。截断语义只在**确实取回了数据**时才成立。
+  const gates = (page.match(/callsTruncated && calls\.length > 0/g) ?? []).length;
+  assert.ok(gates >= 3, `截断相关判断都应加「有数据」前置，现在只有 ${gates} 处`);
 });
 
 test('五工作台齐全且顺序固定（01–05）', () => {
