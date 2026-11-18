@@ -439,7 +439,10 @@ export default function SourcesPage() {
                       />
                       {item.sourceLabel}
                     </b>
-                    <em>{item.sourceId}</em>
+                    {/* 2026-11-18：sourceId 是 24 位 hex，行内被 ellipsis 截掉约 155px，
+                        用户无法看到/核对完整 ID（相邻的 keywordFields 早有 title，这里漏了）。
+                        悬停即得全文，与同页其余截断字段一致。 */}
+                    <em title={item.sourceId}>{item.sourceId}</em>
                   </span>
                   <span className="sources-row-fields" title={item.keywordFields.join(' · ')}>
                     {item.keywordFields.length
