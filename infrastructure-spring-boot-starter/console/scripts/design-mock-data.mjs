@@ -958,7 +958,9 @@ const MCP_KEY_MOCK = [
     allowedTools: ['infra_connections', 'infra_resources', 'infra_platform_links'],
     permissions: ['infra:connection:view', 'infra:connection:refresh', 'infra:resource-locator:config'],
     requestsPerMinute: 120,
-    dailyQuota: 20000,
+    // 刻意让它接近日配额（402/450 ≈ 89%）：否则演示站上「即将耗尽」永远是 0，
+    // 那个可点读数与它的下钻在截图里根本看不见。
+    dailyQuota: 450,
     monthlyQuota: 500000,
     enabled: true,
     createdAt: minutesAgo(5 * DAY),

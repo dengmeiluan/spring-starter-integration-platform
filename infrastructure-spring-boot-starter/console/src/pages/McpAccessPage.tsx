@@ -485,6 +485,14 @@ export default function McpAccessPage() {
   // ── 密钥：筛选 + 表单 + Inspector ────────────────────────────────────────
   const [keyKeyword, setKeyKeyword] = useState('');
   const [keyStatusFilter, setKeyStatusFilter] = useState<'all' | 'active' | 'revoked'>('all');
+  /**
+   * 只看「即将耗尽」的 key（已用 ≥80% 日/月配额）。
+   *
+   * <p>为什么做成可点：KPI 上那个数字是**判断词**（「3 把即将耗尽」），
+   * 读到它的人下一个动作必然是「哪 3 把」——让它可以点，就不必自己在下拉里拼条件。
+   * 与汇总带的下钻是同一套语言（点读数 → 收窄列表）。
+   */
+  const [nearLimitOnly, setNearLimitOnly] = useState(false);
   const [keySort, setKeySort] = useState<'created' | 'lastUsed' | 'today' | 'name'>('created');
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -883,7 +891,10 @@ export default function McpAccessPage() {
         return key.revoked || !key.enabled;
       }
       return true;
-    }).filter((key) => !kw
+    }).filter((key) => !nearLimitOnly
+      || asPercent(key.todayCount ?? 0, key.dailyQuota) >= 80
+      || asPercent(key.monthCount ?? 0, key.monthlyQuota) >= 80)
+      .filter((key) => !kw
       || key.name.toLowerCase().includes(kw)
       || key.prefix.toLowerCase().includes(kw)
       || key.owner.toLowerCase().includes(kw));
@@ -901,7 +912,7 @@ export default function McpAccessPage() {
       return (right.createdAt ?? 0) - (left.createdAt ?? 0);
     });
     return sorted;
-  }, [keys, keyKeyword, keyStatusFilter, keySort]);
+  }, [keys, keyKeyword, keyStatusFilter, keySort, nearLimitOnly]);
 
   const activeKey = useMemo(
     () => keys.find((key) => key.id === selectedKeyId) ?? null,
@@ -2288,6 +2299,14 @@ export default function McpAccessPage() {
         <span className="mcp-card-title">密钥台账</span>
         <span className="mcp-card-note">{filteredKeys.length}/{keys.length}</span>
       </div>
+      {nearLimitOnly ? (
+        <p className="mcp-note mcp-note-tight">
+          正在只看「即将耗尽」的 {kpi.nearLimit} 把。
+          <button type="button" className="mcp-link-button" onClick={() => setNearLimitOnly(false)}>
+            取消这个筛选
+          </button>
+        </p>
+      ) : null}
       <div className="mcp-filter-row">
         <Input
           allowClear
@@ -2659,12 +2678,25 @@ export default function McpAccessPage() {
               <span className="mcp-kpi-value">{kpi.month}</span>
               <span className="mcp-kpi-label">本月请求</span>
             </div>
-            <div className={`mcp-kpi${kpi.nearLimit > 0 ? ' is-warn' : ''}`}>
-              <span className="mcp-kpi-value">{kpi.nearLimit}</span>
-              {/* 「即将耗尽」是判断词，必须把判据说出来：读到「3」的人否则不知道
-                  这 3 把是按什么算出来的（§11 口径跟着数字走）。 */}
-              <span className="mcp-kpi-label" title="已用 ≥80% 日配额或月配额的 key 数量">即将耗尽</span>
-            </div>
+            {/* 有数时可点：点它就把台账收窄到这几把——「哪几把」是读到这个数字后的下一个问题。
+                0 把时不可点（点了没有任何事情会发生，那就是死控件）。 */}
+            {kpi.nearLimit > 0 ? (
+              <button
+                type="button"
+                className={`mcp-kpi is-warn${nearLimitOnly ? ' is-pressed' : ''}`}
+                aria-pressed={nearLimitOnly}
+                title={`已用 ≥80% 日配额或月配额的 key 数量——点击${nearLimitOnly ? '取消' : ''}只看这几把`}
+                onClick={() => setNearLimitOnly((current) => !current)}
+              >
+                <span className="mcp-kpi-value">{kpi.nearLimit}</span>
+                <span className="mcp-kpi-label">即将耗尽</span>
+              </button>
+            ) : (
+              <div className="mcp-kpi" title="已用 ≥80% 日配额或月配额的 key 数量">
+                <span className="mcp-kpi-value">0</span>
+                <span className="mcp-kpi-label">即将耗尽</span>
+              </div>
+            )}
             <div className="mcp-kpi-note">
               当前身份 {caller?.username ?? '—'} · {caller?.role ?? '—'}
               {caller?.canManageAll ? '（可见全部）' : '（仅本人）'}

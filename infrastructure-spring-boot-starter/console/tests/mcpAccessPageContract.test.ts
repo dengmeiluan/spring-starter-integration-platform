@@ -726,6 +726,18 @@ test('rail 窄档用正式短名，不靠省略号（「01 接…」不是信息
   assert.match(css, /@media \(max-width: 900px\) \{\s*\n\s*\.mcp-rail-label \{ display: none; \}/, '没有按宽度切换全名/短名');
 });
 
+test('「即将耗尽」是可点读数：读到数字后的下一个问题就是「哪几把」', () => {
+  // KPI 上那个数字是**判断词**。让它可点，用户就不必自己去下拉里拼「active + 用量≥80%」。
+  assert.match(page, /const \[nearLimitOnly, setNearLimitOnly\] = useState\(false\)/, '没有「只看即将耗尽」的状态');
+  assert.match(page, /\.filter\(\(key\) => !nearLimitOnly[\s\S]{0,160}?>= 80\)/, '过滤条件里没有叠加用量阈值');
+  assert.match(page, /aria-pressed=\{nearLimitOnly\}/, '可点读数没有按下态');
+  // 0 把时不渲染成按钮：点了没有任何事情会发生，那就是死控件
+  assert.match(page, /kpi\.nearLimit > 0 \? \(/, '没有按「有数才可点」分流');
+  // 生效时必须给出可见的取消出口，否则用户只看到列表变短、不知道为什么
+  assert.match(page, /正在只看「即将耗尽」的 \{kpi\.nearLimit\} 把/, '没有说明「列表为什么变短」');
+  assert.match(page, /取消这个筛选/, '没有取消出口');
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
