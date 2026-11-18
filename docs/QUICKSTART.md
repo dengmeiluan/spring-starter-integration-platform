@@ -176,7 +176,7 @@ infrastructure:
 | 方式 | 适用 | 说明 |
 |---|---|---|
 | 面板签发（推荐） | 生产 | 「MCP 接入 → 04 密钥」签发：明文**只在签发/轮换时出现一次**，库里只存 SHA-256 哈希；可撤销、带日/月配额、每次调用留档 |
-| yml 静态 key | 本地 / 联调 | `infrastructure.mcp.keys[]` 写 `name` / `token` / `permissions`，明文在配置文件里，不进库、也不能在面板撤销 |
+| yml 静态 key | 本地 / 联调 | `infrastructure.mcp.keys[]` 写 `name` / `token` / `permissions`：明文在配置文件里、不进 key 表，**不能在面板上撤销或改配额**；面板的密钥清单里会以只读身份出现（只有名字/权限串/能否写，**不回显 token**） |
 ```yaml
 infrastructure:
   mcp:

@@ -177,3 +177,24 @@ test('QUICKSTART 的 MCP 配置示例必须与 McpProperties 的真实字段一�
     assert.ok(section.includes(permission), `没有说清签发/撤销需要 ${permission}（漏授只会让按钮不渲染）`);
   }
 });
+
+test('文档里引用的 MCP 错误码必须在 Java 里真实存在（别让运维去搜一个不存在的码）', () => {
+  const exceptions = read('infrastructure-spring-boot-starter/src/main/java/io/github/dengmeiluan/infra/mcp/key/McpKeyException.java');
+  const real = new Set([...exceptions.matchAll(/"(MCP_[A-Z_]+)"/g)].map((m) => m[1]));
+  assert.ok(real.size >= 2, `只解析到 ${real.size} 个错误码，解析可能失效`);
+
+  const docs = {
+    'infrastructure-spring-boot-starter/README.md': read('infrastructure-spring-boot-starter/README.md'),
+    'docs/QUICKSTART.md': read('docs/QUICKSTART.md'),
+    'docs/MCP.md': read('docs/MCP.md'),
+  };
+  const offenders = [];
+  for (const [name, content] of Object.entries(docs)) {
+    // 先剔除 `${MCP_TOKEN}` 这类环境变量占位符——它们是变量名，不是错误码
+    const cleaned = content.replace(/\$\{[A-Z0-9_]+\}/g, '');
+    for (const match of cleaned.matchAll(/\b(MCP_[A-Z_]{3,})\b/g)) {
+      if (!real.has(match[1])) offenders.push(`${name}: ${match[1]}`);
+    }
+  }
+  assert.deepEqual([...new Set(offenders)], [], '这些文档引用了 Java 里不存在的错误码：\n  ' + [...new Set(offenders)].join('\n  '));
+});
