@@ -2392,6 +2392,31 @@ export default function McpAccessPage() {
   const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all';
 
   /**
+   * 翻页后把视图退回表格顶部。
+   *
+   * <p>分页条在表格**下方**：点「下一页」时视图停在页底，而新一页的内容在屏幕外——
+   * 用户看到的是第 2 页的尾部，或者以为「点了没反应」（实测：不改的话 scrollTop 不动）。
+   * 滚到表格首行，并按粘性表头高度让开（粘性表头下不能用 scrollIntoView）。
+   */
+  const scrollAuditTableToTop = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const stage = document.querySelector('.mcp-stage');
+      const table = stage?.querySelector('.mcp-table-audit');
+      if (!(stage instanceof HTMLElement) || !(table instanceof HTMLElement)) {
+        return;
+      }
+      const head = stage.querySelector('.mcp-stage-head');
+      const headHeight = head instanceof HTMLElement ? head.offsetHeight : 0;
+      const offset = table.getBoundingClientRect().top
+        - stage.getBoundingClientRect().top
+        + stage.scrollTop
+        - headHeight
+        - 8;
+      stage.scrollTop = Math.max(0, offset);
+    });
+  }, []);
+
+  /**
    * 客户端分页（2026-11-18 实测驱动）。
    *
    * <p>后端一次最多返回 2000 条留档。实测把 2000 条一次性铺进表格：
@@ -2702,7 +2727,7 @@ export default function McpAccessPage() {
             <Button
               size="small"
               disabled={safeCallPage === 0}
-              onClick={() => setCallPage(Math.max(0, safeCallPage - 1))}
+              onClick={() => { setCallPage(Math.max(0, safeCallPage - 1)); scrollAuditTableToTop(); }}
             >
               上一页
             </Button>
@@ -2712,7 +2737,7 @@ export default function McpAccessPage() {
             <Button
               size="small"
               disabled={safeCallPage >= callPageCount - 1}
-              onClick={() => setCallPage(Math.min(callPageCount - 1, safeCallPage + 1))}
+              onClick={() => { setCallPage(Math.min(callPageCount - 1, safeCallPage + 1)); scrollAuditTableToTop(); }}
             >
               下一页
             </Button>

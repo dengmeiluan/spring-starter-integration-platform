@@ -364,6 +364,16 @@ test('筛选态读数也要按「已加载窗口」说，不许当成全量命�
   assert.match(page, /只搜到已加载的 \$\{calls\.length\} 条/, '无命中提示没有说明只搜了已加载窗口');
 });
 
+test('翻页后视图要退回表格顶部（分页条在表格下方）', () => {
+  // 实测：分页条在表格下方，点「下一页」时视图停在页底，新一页内容在屏幕外——
+  // 用户看到第 2 页的尾部，或以为「点了没反应」。且粘性表头下不能用 scrollIntoView。
+  assert.match(page, /const scrollAuditTableToTop = useCallback/, '缺翻页回顶实现');
+  assert.match(page, /querySelector\('\.mcp-table-audit'\)/, '回顶没有以表格为锚点');
+  assert.match(page, /querySelector\('\.mcp-stage-head'\)/, '回顶没有避开粘性表头');
+  const pagerCalls = (page.match(/scrollAuditTableToTop\(\);/g) || []).length;
+  assert.ok(pagerCalls >= 2, `上一页/下一页都要回顶，实际只有 ${pagerCalls} 处调用`);
+});
+
 test('五工作台齐全且顺序固定（01–05）', () => {
   const workbenches = arrayLiteral('WORKBENCHES');
   for (const label of ['接入总览', '工具目录', '客户端接入', '密钥', '调用审计']) {
