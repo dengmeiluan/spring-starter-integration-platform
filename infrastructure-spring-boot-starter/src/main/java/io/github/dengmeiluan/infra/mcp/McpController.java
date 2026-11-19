@@ -64,27 +64,37 @@ public class McpController {
         this.auditRecorder = auditRecorder;
     }
 
+    /**
+     * POST 承载 JSON-RPC。2025-03-26 起体可为**批量数组**：单条 → 响应对象，
+     * 批量 → 响应数组（{@code ResponseEntity<Object>} 按 Jackson 运行期类型序列化），
+     * 单条/纯通知批量的 null → 202（无响应体）。
+     *
+     * <p>批量响应恒 200：批内某项配额超限时，错误落在该项的 JSON-RPC error
+     * （含 retryAfter 数据）里——一个批里可能有多项各自不同的超限，HTTP 层只能给
+     * 一个状态码与一个 Retry-After，用它覆盖整批反而误导客户端把**其它成功项**也重试。
+     * HTTP 429 升格仍保留给单条请求（那里一对一，语义精确）。
+     */
     @PostMapping(value = "${infrastructure.mcp.path:/mcp}", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<Map<String, Object>> handle(
+    public ResponseEntity<Object> handle(
             @RequestBody(required = false) String body,
             @RequestHeader(value = "Authorization", required = false) String authorization,
             HttpServletRequest request) {
         // 传输事实在这里抽取一次：requestId 由 ensureRequestId 定案，后续审计/日志/响应头同源
         McpCallContext context = McpCallContext.of(request);
         String requestId = context.ensureRequestId();
-        Map<String, Object> response = handler.handle(body, authorization, context);
+        Object response = handler.handle(body, authorization, context);
         if (response == null) {
             return ResponseEntity.status(HttpStatus.ACCEPTED)
                     .header(McpCallContext.REQUEST_ID_HEADER, requestId)
                     .build();
         }
-        if (isRateLimited(response)) {
+        if (response instanceof Map && isRateLimited((Map<String, Object>) response)) {
             // 配额超限必须落成 HTTP 429 + Retry-After（docs/MCP.md §8.2）：MCP 客户端的
             // 重试策略读的是 HTTP 状态与 Retry-After，只给 JSON-RPC error 会被当成逻辑错误
             // 而不重试；反过来，把其它业务错误也变成非 200，则会破坏既有客户端对
             // 「HTTP 200 + error 体」的解析假设。
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .header("Retry-After", String.valueOf(retryAfterSeconds(response)))
+                    .header("Retry-After", String.valueOf(retryAfterSeconds((Map<String, Object>) response)))
                     .header("MCP-Protocol-Version", McpProtocol.BASELINE)
                     .header(McpCallContext.REQUEST_ID_HEADER, requestId)
                     .body(response);

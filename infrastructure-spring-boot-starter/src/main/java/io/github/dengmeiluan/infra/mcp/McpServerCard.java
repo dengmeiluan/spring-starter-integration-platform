@@ -113,19 +113,16 @@ public final class McpServerCard {
      *
      * <p>白名单为空的 key（yml bootstrap key 与「签发时未收窄」的 store key）看到全部工具，
      * 与 {@code tools/list} 同一口径；有白名单时在这里就收窄，客户端不会看到一个调不动的工具。
+     * 2026-11-19 刀3起与 tools/list 共用 {@link McpToolRegistry#descriptorsVisibleTo}：
+     * adminOnly 工具（infra_mcp_admin）对匿名发现与非 ADMIN 角色 key 同样不可见——
+     * GET 卡与 POST tools/list 若收窄口径不一致，就会出现「两种客户端看到两种工具面」
+     * 的鬼故事（本类注释开头的那条纪律）。
      */
     public static List<Map<String, Object>> tools(McpToolRegistry registry, McpPrincipal principal) {
-        List<Map<String, Object>> tools = new ArrayList<Map<String, Object>>();
         if (registry == null) {
-            return tools;
+            return new ArrayList<Map<String, Object>>();
         }
-        for (Map<String, Object> tool : registry.list()) {
-            Object name = tool.get("name");
-            if (principal == null || principal.allowsTool(String.valueOf(name))) {
-                tools.add(tool);
-            }
-        }
-        return tools;
+        return registry.descriptorsVisibleTo(principal);
     }
 
     /**

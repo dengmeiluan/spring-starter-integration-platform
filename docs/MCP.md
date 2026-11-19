@@ -70,7 +70,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/mcp` | JSON-RPC 2.0：`initialize` / `ping` / `server/discover` / `tools/list` / `tools/call` / `resources/list` / `resources/templates/list` / `resources/read` / `prompts/list` / `prompts/get` / `completion/complete` / `notifications/*` |
+| POST | `/mcp` | JSON-RPC 2.0：`initialize` / `ping` / `server/discover` / `tools/list` / `tools/call` / `resources/list` / `resources/templates/list` / `resources/read` / `prompts/list` / `prompts/get` / `completion/complete` / `notifications/*`；2025-03-26 起支持**批量**（请求体为数组） |
 | GET | `/mcp` | **服务卡**（发现信息）：`protocolVersion` / `supportedVersions` / `serverInfo` / `capabilities` / `instructions` / `tools` / `resources` / `resourceTemplates` / `prompts` / `recommendedTools` / `ttlMs` / `cacheScope` |
 
 - 认证：请求头 `Authorization: Bearer <token>`；`tools/list`、`tools/call`、`resources/*`、
@@ -82,6 +82,14 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
   `resourceTemplates` / `prompts` 列表置空（GUI 客户端侧栏不被铺满）。
   **只影响 discovery，不改变已签发 key 的权限**。
 - 通知（`notifications/*`，无 `id`）返回 **202 空体**。
+- **批量（2025-03-26 特性）**：POST 体为 JSON 数组时逐条走单条链路、按序返回**响应数组**；
+  批内 notification（无 `id` 的合法请求项）不产生响应项（但**照常审计**——一条调用一条
+  审计的立法在批量下逐条成立，配额也逐条预占，批量不是配额漏洞）；非法项（非对象 /
+  `method` 缺失 / 嵌套数组）各自独立出错（`id=null` 的错误对象占位），不连坐其它项；
+  空数组 → 单条 `-32600` 错误对象（回 `[]` 会被当成「批量成功零响应」）；纯通知批次
+  返回 202 空体（JSON-RPC 规范禁止回空数组）。批量响应整体 **HTTP 200**——某项配额
+  超限时错误落该项的 `error`（含 `retryAfter` 数据），HTTP 429 升格只保留给单条
+  （一个批里可能多项各自不同的超限，一个 `Retry-After` 表达不了）。
 - 错误走 JSON-RPC `error`（HTTP 仍 200）：`-32001` 未授权、`-32002` 资源不存在、
   `-32003` 无权限、`-32601` 方法/工具不存在、`-32602` 动作不支持/参数非法、`-32700` 解析错误。
 - 唯一例外是配额超限：`-32029`（`MCP_RATE_LIMITED` / `MCP_DAILY_QUOTA_EXCEEDED` /
@@ -117,6 +125,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
 | `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `diff`（全部只读） | `infra:config:view`（五个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
 | `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:resource-locator:view`（任一即可进门，结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]；2026-11-19 起支持 `offset` 翻页（`offset+limit ≤ 200`，见下方条目）。依赖 PG 投影表，未装配时明确报错 |
+| `infra_mcp_admin` | `calls`（只读） | **仅 ADMIN 角色 key**（权限串含 `infra:mcp:key:manage-all`，`McpKeyRole.of` 是唯一角色来源；列表层 tools/list / 服务卡对该工具按角色收窄，执行层 invoker 再判一次——双保险） | 调用留档分页查询（2026-11-19 刀3）：`records`（method/tool/IP/UA/HTTP/requestId/`at`/`ms`/`ok`/keyId/keyName/billable）+ `total`（本页条数口径）+ `truncated`/`limit`/`offset`/`source`/`durable`。与 REST `GET /keys/calls` **同源同语义**（同一 `McpKeyService#calls` 链、同一 `McpCallFilter`，不复制判定）；参数 `keyId`/`window`(`all\|1h\|24h\|7d`)/`status`(`ok\|fail\|all`)/`minMs`/`keyword`/`limit`（默认 20、上限 200，超限 `-32602` 而非静默收敛——审计导出是典型滥用面）/`offset`（≥0） |
 > 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`
 > 均需 API-key `allow-write: true` + 对应权限 + 参数 `confirm: true` 显式确认 + 审计。
 > **生产写被硬禁（见 §4.1）**，读不受影响。
@@ -249,6 +258,8 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
   这两个数字必须分开表达，否则「筛完只剩 1 条」会被读成「一共就 1 条」。
   存储 SPI 坚持不带查询语法：那是宿主实现的方言风险，而筛选规则必须两边一致——
   所以它只有**一份**实现（`McpCallFilter`），面板与导出共用。
+  2026-11-19 刀3 起，同一份筛选/越权/分页链也经 MCP 工具暴露（`infra_mcp_admin.calls`，
+  仅 ADMIN 角色 key，见 §4 工具面）——仍是同一条链，不是第二套口径。
 - 日志三族（`[mcp-call]` 与 `[mcp-denied]` 同一 `requestId` 可关联）：
   `[mcp-call] key=… method=… tool=… requestId=… ip=… ua=… http=… ms=…`、
   `[mcp-denied] status=… code=… keyPrefix=… requestId=… ip=… method=… path=… ua=…`
@@ -269,7 +280,7 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 
 ## 5.1 资源面与提示词面（P3）
 
-**资源面只读、只覆盖三中心**，URI 前缀 `infra://`：
+**资源面只读、只覆盖三中心 + 配置原文模板**，URI 前缀 `infra://`：
 
 | URI / 模板 | 内容 | 所需权限 |
 |---|---|---|
@@ -278,6 +289,22 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 | `infra://resources` | 资源目录分页（BM25） | `infra:resource-locator:view` |
 | `infra://resources/{resourceKey}` | 单资源详情（含位置与安全属性） | `infra:resource-locator:view` |
 | `infra://platform-links` | 平台链接全量列表 | `infra:resource-locator:view` |
+| `infra://configs/{namespaceId}/{dataId}{?group}` | **单份配置原文**（2026-11-19 刀2：模板形态，不进 `resources/list` 的具体资源列表） | `infra:config:view` |
+
+`infra://configs/*` 与 MCP 工具 `infra_config_center.get-config` **同读语义**（同一个
+`InfrastructureConfigCenterService#getConfig`，可见命名空间、group 白名单、原文脱敏
+「三守卫」全部在服务内部发生，资源面零旁路）；`{?group}` 是 RFC 6570 可选查询参数
+（实例化形如 `infra://configs/ns-qa/app.yaml?group=QA_GROUP`，缺省 `DEFAULT_GROUP`）。
+`contents[0].text` 是**配置原文本身**（不是 JSON 包装），`mimeType` 按 `format`
+（json → `application/json`、yaml → `application/yaml`、其余 `text/plain`）；
+`truncated` / `masked` 原样带出（丢了它们读者会把截断当全文、打码当原文）。
+服务侧守卫拒绝（不可见命名空间 / 白名单外分组 / 读不到）一律翻译成 `-32002 资源不存在`
+——服务侧刻意用「不存在」口径不泄露「存在但无权」，资源面保留这条纪律。
+**默认自动装配尚未传入该服务**（`InfrastructureMcpAutoConfiguration` 的
+`infrastructureMcpResourceReader` Bean 仍用 4 参构造，配置中心服务软注入位待补一行）：
+在此之前需经 `infra://configs/*` 读配置的宿主，请自定义 `McpResourceReader` Bean
+（`@ConditionalOnMissingBean` 会让位）并用 5 参构造传入 `InfrastructureConfigCenterService`；
+默认装配下读该模板会得到 `-32003 未装配`（明确报错而非空内容）。
 
 - **生产写禁令不适用于读**（§4.1：读全部放行），但**权限串照旧校验**——
   「读放行」说的是生产写禁令不拦读，不是「MCP key 免权限」。
@@ -565,7 +592,7 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 |---|---|
 | **生产写禁令不变**（§4.1） | 参考实现用「连接级 read/write + 角色门」表达边界；本仓多一条**代码里的硬不变量**：生产写永不出 MCP。签发面板要如实展示这条，不能因为「可写」就暗示生产可写 |
 | key 存宿主数据库（JDBC），不存 ES 索引 | 本仓是连接/资源目录控制台，ES 不是它的控制点 |
-| 工具面 5 个工具 / 15 个动作，不是 130 个 | 能力面跟着本 starter 的三个中心走，不继承 ES 的工具宇宙 |
+| 工具面 8 个工具 / 16 个动作，不是 130 个 | 能力面跟着本 starter 的三个中心走（+ 会话/统一搜索/ADMIN 审计查询），不继承 ES 的工具宇宙 |
 | 无「浏览器直连 ES」演示分支 | 本仓 console 的写能力一律经服务端，页面内不存在裸凭据 |
 
 ### 8.4 分期（每一期都要能独立验收）

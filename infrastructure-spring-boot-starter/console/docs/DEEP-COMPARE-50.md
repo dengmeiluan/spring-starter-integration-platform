@@ -413,3 +413,71 @@ memo 复活。
   (docsContracts 红)Lead 机械同步三 README+QUICKSTART。
 - W4 遗留 lint 一条(exhaustive-deps)Lead 修:审计列常量块提升模块层
   (组件内数组字面量每渲染重建是病根)。
+
+### R76 [REG] 36 图视觉回归 — ✅ PASS(2026-11-19,Lead)
+- build+preview+design-review 全链:6 页×2 主题×3 视口零横向溢出;
+  AI 审图 MCP 01 面无重叠无截断;「台账/条/刷新」三处疑似错字回源核实
+  全为小字号误读,零真缺陷。
+
+### R77 [REG] 操作回归 12/12 — ✅ PASS(2026-11-19,Lead)
+- 首跑 10/12 两红(rail 键盘调宽 176→176/契约栏 Home now=undefined)——
+  归因:Lead 起 CDP Chrome 忘带 --window-size,默认视口 764px ≤1024,
+  两手柄按设计被媒体查询 display:none,focus() 落空 CDP 键事件到 body。
+  带窗宽 1600 重开全过。**教训入档:探针前先核视口,「手柄不动」先查它在不在。**
+
+### R78 [REG] MCP 一致性/a11y/perf 三探针 — ✅ PASS(2026-11-19,Lead)
+- consistency 6/6(rail/信号带/KPI 三处同口径)/a11y 8/8(五工作台全过)/
+  perf 首屏 478ms·切台 26-63ms·过滤 322ms。
+
+### R79 [CMP] 抽屉折叠区计数徽标 tabular — ✅ 已落(2026-11-19,W10)
+- .connection-drawer-fold-hint 补 font-variant-numeric:tabular-nums,
+  四折叠区共用一类钉一处即齐;对标 ES CollapsePanel 计数徽标。
+
+### R80 [CMP] 未设置/脱敏值弱化档 — ✅ 已落(2026-11-19,W10)
+- 连接抽屉:CSS :has 反选(无复制钮=非真实值)opacity .55 零侵入;
+  配置抽屉:逐行值 /^\*+$/ 判脱敏挂 is-masked 弱化——无新徽标无底色,
+  克制档(对标 ES .sg-def;反向断言钉死「不许加徽标」)。
+
+### R81 [CMP] 长标识软断行 — ✅ 已落(2026-11-19,W10)
+- softBreak.ts 后瞻切段([._-] 处断,分隔符留前段尾)+dataId 列 <wbr>
+  接线;config-center-row-dataid 撤 anywhere(禁词中撕裂 onsho/re);
+  CSS 兜底 break-word。纯函数可单测,后续批可复用。
+
+### R82 [CMP] 03 客户端矩阵渐进展开 — ✅ 已落(2026-11-19,W11)
+- 默认 8 家+「显示全部 N 家/收起」;搜索变化重置回收起(残留展开量会
+  让「搜出 2 家」看不出命中);选中项被渐进藏住时自动展开(选中变化触发
+  而非渲染强制派生——避免「点收起又弹回」死结)。
+
+### R83 [CMP] 05 筛选行两簇分组 — ✅ 已落(2026-11-19,W11)
+- 簇A筛选(草稿徽标/关键字/key/时间窗/状态/耗时/清空)+簇B操作(实时/
+  导出/复制摘要/刷新),role=group+aria-label 两簇;簇间语义边界竖线
+  (--qh-border 实线档,区别于拖拽刻度 secondary);≤760 撤线防行首毛刺。
+
+### R84 [CMP] 工具名软断行 — ✅ 已落(2026-11-19,W11)
+- .mcp-tool-name anywhere→break-word:snake 名连字符是天然断点,
+  break-word 优先断在既有断点,anywhere 连 config-cen/ter 式撕裂也放行。
+
+### R85 [MCP] JSON-RPC 批量请求 — ✅ 已落(2026-11-19,W7)
+- 2025-03-26 特性:数组体逐条递归复用单条链路(认证/配额/审计/resultType
+  零改动——「一条调用一条审计」逐条成立,批量 2 项=2 条审计钉死);
+  空数组→单条 -32600(回 [] 会被当批量成功);纯通知批→202;非法项
+  独立报错不连坐;批量响应恒 200,配额超限落各项 error.data。
+
+### R86 [MCP] 配置中心入资源面 — ✅ 已落(2026-11-19,W7+Lead 装配补线)
+- 模板 infra://configs/{namespaceId}/{dataId}{?group}(真 RFC6570 可选参);
+  read 走 getConfig 同一条守卫链(可见命名空间/group 白名单/脱敏零旁路),
+  服务拒绝译 -32002;mime 按 format 映射。W7 交班缺口=自动装配仍 4 参,
+  Lead 补 configCenterProvider 软注入 5 参(宿主未开配置中心时 read 诚实
+  报未装配,与三中心软注入判例同款)。
+
+### R87 [MCP] 审计查询工具 infra_mcp_admin.calls — ✅ 已落(2026-11-19,W7)
+- 面向 ADMIN key(新 adminOnly 位,列表/执行双层读同一位,OPERATOR 执行层
+  也拒);参数与 REST McpCallFilter 同源(keyId/window/status/minMs/keyword/
+  limit≤200/offset≥0);复用 McpKeyService#calls 不复制判定;total=本页
+  条数口径(存储 SPI 不支持全量计数,不编账本总数,truncated 表可能还有)。
+
+### 批二收口 — ✅(2026-11-19,Lead)
+- 前端(dfac1e91):tsc 0/lint 0/**1688 测全绿**(+9)/12 探针复跑全过/
+  样式预算 8132≤8142;后端:全量 mvn 终验(装配补线后)。
+- W7 三刀 21 例;descriptorsVisibleTo 顺带消除 visibleTools/ServerCard
+  两处重复过滤;docs/MCP.md 同步(工具表/模板数 2→3/批量语义段)。

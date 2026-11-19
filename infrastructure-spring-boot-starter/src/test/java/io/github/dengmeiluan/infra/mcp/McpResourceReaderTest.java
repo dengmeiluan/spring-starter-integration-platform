@@ -5,10 +5,13 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus;
 import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
@@ -252,6 +255,148 @@ class McpResourceReaderTest {
     void structureStatusIsSerializedAsString() {
         // 顺带钉住枚举序列化：VO 里是枚举对象，资源面必须是字符串（模型读不懂 Java 枚举）
         assertEquals("CONSISTENT", InfrastructureStructureStatus.CONSISTENT.name());
+    }
+
+    // ───────── 2026-11-19 刀2：配置原文入资源面（模板 infra://configs/*） ─────────
+
+    private static final String CONFIG_URI = McpResourceRegistry.CONFIGS_PREFIX + "ns-qa/app.yaml";
+
+    /** 模板列出：uriTemplate 带 {?group}，三个参数、group 可选，权限串与工具面同源。 */
+    @Test
+    void configTemplateIsListedWithOptionalGroupArgument() {
+        boolean found = false;
+        for (Map<String, Object> row : McpResourceRegistry.templates()) {
+            if (String.valueOf(row.get("uriTemplate")).equals(McpResourceRegistry.CONFIG_TEMPLATE)) {
+                found = true;
+                List<?> arguments = (List<?>) row.get("arguments");
+                assertEquals(3, arguments.size(), "namespaceId/dataId 必填 + group 可选");
+                Map<?, ?> group = (Map<?, ?>) arguments.get(2);
+                assertEquals("group", group.get("name"));
+                assertEquals(Boolean.FALSE, group.get("required"), "{?group} 是可选查询参数");
+                assertTrue(String.valueOf(row.get("description")).contains("get-config"),
+                        "描述必须写明与工具面同读语义——这是「不旁路」的契约声明");
+            }
+        }
+        assertTrue(found, "模板面必须列出 infra://configs 模板");
+        assertEquals("infra:config:view",
+                McpResourceRegistry.requiredPermission(CONFIG_URI),
+                "权限串与工具面 infra_config_center.get-config 同一来源");
+    }
+
+    /** read 命中：text 是原文本身（非 JSON 包装）、mimeType 按 format、group 从查询串透传。 */
+    @Test
+    void configReadReturnsRawTextWithFormatMimeTypeAndPassesGroupThrough() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        final String[] received = new String[3];
+        when(service.getConfig(any(), any(), any())).thenAnswer(invocation -> {
+            received[0] = invocation.getArgument(0);
+            received[1] = invocation.getArgument(1);
+            received[2] = invocation.getArgument(2);
+            return InfrastructureConfigContentVO.builder()
+                    .namespaceId("ns-qa").group("QA_GROUP").dataId("app.yaml")
+                    .format("YAML").content("server:\n  port: 8080")
+                    .sizeBytes(22L).truncated(false).publicGroup(false).masked(false)
+                    .build();
+        });
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), service, JSON);
+
+        Map<String, Object> result = reader.read(
+                principal("infra:config:view"), CONFIG_URI + "?group=QA_GROUP");
+        Map<?, ?> content = (Map<?, ?>) ((List<?>) result.get("contents")).get(0);
+        assertEquals("application/yaml", content.get("mimeType"), "format=YAML → application/yaml");
+        assertEquals("server:\n  port: 8080", content.get("text"), "text 是配置原文，不是 JSON 包装");
+        assertEquals(Boolean.FALSE, content.get("masked"));
+        assertEquals("ns-qa", received[0]);
+        assertEquals("app.yaml", received[2]);
+        assertEquals("QA_GROUP", received[1], "{?group} 实例化为查询串后必须透传给服务");
+    }
+
+    /** 不可见命名空间：服务侧守卫拒绝 → 资源面 -32002（不泄露「存在但无权」）。 */
+    @Test
+    void invisibleNamespaceIsRejectedAsResourceNotFound() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig(any(), any(), any())).thenThrow(new InfrastructureConfigCenterException(
+                io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode.NAMESPACE_NOT_VISIBLE));
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), service, JSON);
+        try {
+            reader.read(principal("infra:config:view"), CONFIG_URI);
+            throw new AssertionError("不可见命名空间必须拒绝");
+        } catch (McpException ex) {
+            assertEquals(-32002, ex.getCode(),
+                    "翻译成资源不存在——服务侧用 NOT_VISIBLE 收口就是为了不泄露存在性");
+            assertTrue(ex.getMessage().contains("NAMESPACE_NOT_VISIBLE"));
+        }
+    }
+
+    /** 脱敏与截断位必须原样带到 contents：丢了它们读者会把打码当原文、截断当全文。 */
+    @Test
+    void maskedAndTruncatedFlagsAreCarriedIntoContents() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig(any(), any(), any())).thenReturn(InfrastructureConfigContentVO.builder()
+                .namespaceId("ns-prd").group("DEFAULT_GROUP").dataId("db.properties")
+                .format("PROPERTIES").content("password=******").sizeBytes(16L)
+                .truncated(true).publicGroup(true).masked(true)
+                .build());
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), service, JSON);
+
+        Map<String, Object> result = reader.read(principal("infra:config:view"),
+                McpResourceRegistry.CONFIGS_PREFIX + "ns-prd/db.properties");
+        Map<?, ?> content = (Map<?, ?>) ((List<?>) result.get("contents")).get(0);
+        assertEquals(Boolean.TRUE, content.get("masked"), "脱敏位掩埋等于让读者把打码值当真实配置比对");
+        assertEquals(Boolean.TRUE, content.get("truncated"), "截断位掩埋等于让读者把半文当全文");
+        assertEquals("text/plain", content.get("mimeType"), "PROPERTIES → text/plain（无广为实现的专有 MIME）");
+    }
+
+    /** 权限门：没有 infra:config:view 的 key 读配置原文 → -32003（与工具面同门，不放宽）。 */
+    @Test
+    void configReadWithoutPermissionIsForbidden() {
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class),
+                mock(InfrastructureConfigCenterService.class), JSON);
+        try {
+            reader.read(fullAccess(), CONFIG_URI);
+            throw new AssertionError("fullAccess 没有 infra:config:view，必须拒绝");
+        } catch (McpException ex) {
+            assertEquals(-32003, ex.getCode());
+        }
+    }
+
+    /** 未装配配置中心：明确报「未装配」而不是空内容/不存在（空内容会被当成配置真不存在）。 */
+    @Test
+    void configCenterNotWiredRefusesGracefully() {
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), JSON);
+        try {
+            reader.read(principal("infra:config:view"), CONFIG_URI);
+            throw new AssertionError("未装配必须明确报出来");
+        } catch (McpException ex) {
+            assertEquals(-32003, ex.getCode());
+            assertTrue(ex.getMessage().contains("未装配"));
+        }
+    }
+
+    /** 模板未实例化完整（缺 dataId）与格式映射的边角。 */
+    @Test
+    void malformedConfigUriAndMimeTypeMapping() {
+        assertNull(McpResourceRegistry.configRef(McpResourceRegistry.CONFIGS_PREFIX + "only-ns"));
+        assertNull(McpResourceRegistry.configRef(McpResourceRegistry.CONFIGS_PREFIX + "/app.yaml"),
+                "空 namespaceId 不是合法实例化");
+        assertEquals("application/json", McpResourceReader.configMimeType("JSON"));
+        assertEquals("text/plain", McpResourceReader.configMimeType("UNKNOWN"),
+                "无扩展名的配置按纯文本——不猜一个客户端不会按它解析的类型");
     }
 
     @SuppressWarnings("unchecked")

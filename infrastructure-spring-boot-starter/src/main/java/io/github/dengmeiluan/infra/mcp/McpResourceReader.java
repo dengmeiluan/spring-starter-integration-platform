@@ -2,12 +2,15 @@ package io.github.dengmeiluan.infra.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
@@ -26,7 +29,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * {@code resources/read} 的实现：把 {@code infra://…} 映射到三中心的**只读**查询。
+ * {@code resources/read} 的实现：把 {@code infra://…} 映射到三中心的**只读**查询；
+ * 2026-11-19 刀2 起 {@code infra://configs/<namespaceId>/<dataId>} 模板另走配置中心
+ * 原文读取（见 {@link #configContent}——守卫全部复用工具面 get-config 的链，零旁路）。
  *
  * <h3>为什么读全放行、却仍要权限串</h3>
  * §4.1 的一句话是「读全部放行（含生产只读观测），写永不出生产」——它说的是
@@ -66,15 +71,30 @@ public class McpResourceReader {
     private final InfrastructureConnectionService connectionService;
     private final InfrastructureResourceLocatorService resourceLocatorService;
     private final InfrastructurePlatformLinkService platformLinkService;
+    /**
+     * 服务配置中心（2026-11-19 刀2：{@code infra://configs/*} 模板读取）。
+     * 可为 null（未装配/沿用旧构造器）——此时该模板读分支明确报「未装配」
+     * 而不是空内容：空内容会被模型当成「配置真的不存在」。
+     */
+    private final InfrastructureConfigCenterService configCenterService;
     private final ObjectMapper objectMapper;
 
     public McpResourceReader(InfrastructureConnectionService connectionService,
                              InfrastructureResourceLocatorService resourceLocatorService,
                              InfrastructurePlatformLinkService platformLinkService,
                              ObjectMapper objectMapper) {
+        this(connectionService, resourceLocatorService, platformLinkService, null, objectMapper);
+    }
+
+    public McpResourceReader(InfrastructureConnectionService connectionService,
+                             InfrastructureResourceLocatorService resourceLocatorService,
+                             InfrastructurePlatformLinkService platformLinkService,
+                             InfrastructureConfigCenterService configCenterService,
+                             ObjectMapper objectMapper) {
         this.connectionService = connectionService;
         this.resourceLocatorService = resourceLocatorService;
         this.platformLinkService = platformLinkService;
+        this.configCenterService = configCenterService;
         this.objectMapper = objectMapper == null ? new ObjectMapper() : objectMapper;
     }
 
@@ -108,6 +128,10 @@ public class McpResourceReader {
             payload = connection(principal, McpResourceRegistry.connectionId(path));
         } else if (McpResourceRegistry.resourceKey(path) != null) {
             payload = resourceDetail(principal, McpResourceRegistry.resourceKey(path));
+        } else if (McpResourceRegistry.configRef(path) != null) {
+            // 配置原文的 contents 形态与其它资源不同（text=原文本身、mimeType 按 format），
+            // 不能套进下面的 JSON 包装——直接构好 result 返回
+            return configContent(uri, path);
         } else {
             throw McpException.resourceNotFound(uri);
         }
@@ -249,6 +273,70 @@ public class McpResourceReader {
         payload.put("returned", Integer.valueOf(rows.size()));
         payload.put("items", rows);
         return payload;
+    }
+
+    // ───────────────────────── 配置原文（刀2：模板面） ─────────────────────────
+
+    /**
+     * {@code infra://configs/<namespaceId>/<dataId>?group=…}：取单份配置原文。
+     *
+     * <p><b>守卫零旁路</b>：可见命名空间、group 白名单、原文脱敏（生产命名空间默认打码）、
+     * 超长截断全部发生在 {@link InfrastructureConfigCenterService#getConfig} 内部——
+     * 这里只做模板变量解析与形态转换，绝不自己绕到数据面。权限门（infra:config:view）
+     * 已由 {@link #read} 的通用 {@code requiredPermission} 分支把住，与工具面
+     * {@code infra_config_center.get-config} 同一权限串、同一条链。
+     *
+     * <p>服务侧守卫拒绝（不可见命名空间 / 白名单外分组 / 读不到）一律翻译成
+     * {@code -32002 资源不存在}：服务侧刻意用「不存在」口径不泄露「存在但无权」，
+     * 资源面翻译时保留这个纪律（多透露一个字就是旁路）。
+     */
+    private Map<String, Object> configContent(String uri, String path) {
+        if (configCenterService == null) {
+            throw McpException.forbidden("服务配置中心未装配（infrastructure.config-center.enabled=false"
+                    + " 时不装配，或宿主未在 McpResourceReader 构造时传入该服务）：资源 "
+                    + McpResourceRegistry.CONFIG_TEMPLATE + " 不可用");
+        }
+        String[] ref = McpResourceRegistry.configRef(path);
+        String namespaceId = ref[0];
+        String dataId = ref[1];
+        // {?group} 是 RFC 6570 查询参数形态：实例化后挂在 URI 查询串上（?group=xxx）
+        String group = query(uri).get("group");
+        InfrastructureConfigContentVO vo;
+        try {
+            vo = configCenterService.getConfig(namespaceId, group, dataId);
+        } catch (InfrastructureConfigCenterException ex) {
+            throw McpException.resourceNotFound(uri + "（" + ex.getCode() + "）");
+        }
+        Map<String, Object> content = new LinkedHashMap<String, Object>();
+        content.put("uri", uri);
+        content.put("mimeType", configMimeType(vo.getFormat()));
+        // text 是配置原文本身（不是 JSON 包装）：资源面的语义就是「读文件原文」，
+        // 客户端拿到的是可以直接 diff/落盘的文本
+        content.put("text", vo.getContent());
+        // truncated/masked 是 VO 契约里的两个「必须显式说明」位（见 VO 类注释），
+        // 丢了它们读者会把截断当全文、把打码当原文——比缺字段严重得多的误导
+        content.put("truncated", Boolean.valueOf(vo.isTruncated()));
+        content.put("masked", Boolean.valueOf(vo.isMasked()));
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("contents", Collections.singletonList(content));
+        return result;
+    }
+
+    /**
+     * format（dataId 扩展名大写：YAML/PROPERTIES/JSON/UNKNOWN）→ MIME 类型。
+     *
+     * <p>properties 没有广为实现的专有 MIME（text/x-java-properties 只是惯例），
+     * 用 text/plain 如实表达「文本」；UNKNOWN（无扩展名）同理。宁可粗一档，
+     * 也不报一个客户端不会按它解析的类型。
+     */
+    static String configMimeType(String format) {
+        if ("JSON".equals(format)) {
+            return "application/json";
+        }
+        if ("YAML".equals(format)) {
+            return "application/yaml";
+        }
+        return "text/plain";
     }
 
     // ───────────────────────── 白名单组装 ─────────────────────────
@@ -404,7 +492,10 @@ public class McpResourceReader {
             }
             String key = pair.substring(0, equals);
             String value = decode(pair.substring(equals + 1));
-            if ("keyword".equals(key) || "pageNum".equals(key) || "pageSize".equals(key)) {
+            // group 是 infra://configs/* 模板的 {?group} 可选参数（刀2）；列表类资源
+            // 不读它，出现在那里会被各自分支忽略——白名单收的是「资源面认识的键」
+            if ("keyword".equals(key) || "pageNum".equals(key) || "pageSize".equals(key)
+                    || "group".equals(key)) {
                 query.put(key, value);
             }
         }

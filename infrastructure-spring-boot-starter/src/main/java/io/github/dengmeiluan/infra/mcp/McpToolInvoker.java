@@ -15,7 +15,10 @@ import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc;
 import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyException;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyRole;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
@@ -348,7 +351,126 @@ public class McpToolInvoker implements McpToolDispatcher {
             }
             throw McpException.actionUnsupported(tool, action);
         }
+        if ("infra_mcp_admin".equals(tool)) {
+            // 2026-11-19 刀3：ADMIN 审计查询（只读）。与 REST /keys/calls 同源同语义——
+            // 筛选/越权/分页判定全部复用 McpKeyService#calls（其内部就是 McpCallFilter），
+            // 本分支只做角色门 + 参数严格化 + 形状裁剪，绝不复制第二套筛选口径。
+            if ("calls".equals(action)) {
+                requireAdminRole(principal);
+                if (keyService == null) {
+                    // 与 infra_config_center 的 null 检查同判例：不能把「宿主未装配密钥面」
+                    // 报成「工具没实现」——排查方向会跑偏
+                    throw McpException.forbidden(
+                            "MCP 密钥面未装配（infrastructure.mcp.enabled=true 时自动装配；"
+                                    + "自定义 McpToolDispatcher 接入方需传入 McpKeyService）："
+                                    + "infra_mcp_admin.calls 不可用");
+                }
+                String keyId = str(args, "keyId");
+                String window = requireChoiceOrNull(args, "window", ADMIN_WINDOW_VALUES);
+                String status = requireChoiceOrNull(args, "status", ADMIN_STATUS_VALUES);
+                String keyword = str(args, "keyword");
+                Integer minMs = optionalInteger(args, "minMs");
+                if (minMs != null && minMs.intValue() < 0) {
+                    throw McpException.invalidParams(
+                            "参数 \"minMs\" 必须 ≥ 0，实际收到:" + minMs);
+                }
+                int limit = integer(args, "limit", ADMIN_DEFAULT_LIMIT);
+                if (limit < 1 || limit > ADMIN_MAX_LIMIT) {
+                    throw McpException.invalidParams("参数 \"limit\" 必须在 [1," + ADMIN_MAX_LIMIT
+                            + "]（默认 " + ADMIN_DEFAULT_LIMIT + "，比 REST 面板的 2000 收紧："
+                            + "超限直接报错而不是静默收敛，审计导出是典型滥用面）");
+                }
+                int offset = integer(args, "offset", 0);
+                if (offset < 0) {
+                    throw McpException.invalidParams("参数 \"offset\" 必须 ≥ 0，实际收到:" + offset);
+                }
+                Map<String, Object> view;
+                try {
+                    // Caller 由 key 的权限串推导角色（McpKeyRole.of 是唯一角色来源）：
+                    // ADMIN（含 infra:mcp:key:manage-all）走全量账本分支。非 ADMIN 在
+                    // requireAdminRole 已被拦，ownCalls（按 owner 收窄）分支到不了——
+                    // MCP key 的 name 是 key 名不是 owner 用户名，靠 owner 过滤本来就是
+                    // 错语义（那是「登录的人」的概念，不是「持有 key」的概念）。
+                    view = keyService.calls(new McpKeyService.Caller(
+                            principal.getName(), principal.getPermissions()),
+                            keyId, Integer.valueOf(limit), Integer.valueOf(offset),
+                            keyword, window, status, minMs);
+                } catch (McpKeyException ex) {
+                    // 密钥面异常（keyId 不存在/越权）是调用方的参数或权限问题，
+                    // 翻译成 MCP 错误而不是让它以 -32603 内部错误出账
+                    throw ex.getStatus().value() == 404
+                            ? McpException.invalidParams(ex.getMessage())
+                            : McpException.forbidden(ex.getMessage());
+                }
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("records", view.get("calls"));
+                // total 用「本页条数」（REST 的 count 同款口径）：存储 SPI 不支持全量计数，
+                // 编一个「账本总数」就是说谎；「还有没有更多」由 truncated 表达
+                result.put("total", view.get("count"));
+                result.put("truncated", view.get("truncated"));
+                result.put("limit", Integer.valueOf(limit));
+                result.put("offset", Integer.valueOf(offset));
+                result.put("source", view.get("source"));
+                result.put("durable", view.get("durable"));
+                return result;
+            }
+            throw McpException.actionUnsupported(tool, action);
+        }
         throw McpException.toolNotFound(tool);
+    }
+
+    // ═══ 2026-11-19 刀3：infra_mcp_admin 的角色门与参数白名单 ═══
+
+    /** 时间窗合法值：与 REST 面板下拉框逐字一致（McpCallFilter 的取值域）。 */
+    private static final Set<String> ADMIN_WINDOW_VALUES =
+            new LinkedHashSet<String>(Arrays.asList("all", "1h", "24h", "7d"));
+    /** 状态合法值：与 McpCallFilter 同源（all 是缺省「不过滤」）。 */
+    private static final Set<String> ADMIN_STATUS_VALUES =
+            new LinkedHashSet<String>(Arrays.asList("ok", "fail", "all"));
+    /** 本页条数默认/上限：比 REST 的 2000 收紧（模型一页消费不了更多）。 */
+    private static final int ADMIN_DEFAULT_LIMIT = 20;
+    private static final int ADMIN_MAX_LIMIT = 200;
+
+    /**
+     * 执行层角色门（列表层收窄之外的**第二道**保险）：非 ADMIN 角色 key 调
+     * infra_mcp_admin → -32003。
+     *
+     * <p>为什么列表层已收窄还要再判：白名单可以显式把工具名加进某把 key
+     * （normalizeAllowedTools 只校验工具存在，不懂角色）；列表层判定若被宿主自定义
+     * 装配绕过（如自定义 visibleTools），这里仍是硬门。「签发的范围 = 执行的边界」
+     * 的另一半就是：执行层的判定独立存在，不信任列表层。
+     */
+    private static void requireAdminRole(McpPrincipal principal) {
+        if (McpKeyRole.of(principal == null ? null : principal.getPermissions()) != McpKeyRole.ADMIN) {
+            throw McpException.forbidden("infra_mcp_admin 仅对 ADMIN 角色 key 开放"
+                    + "（判定口径：权限串含 " + McpKeyPermissions.KEY_MANAGE_ALL
+                    + "，McpKeyRole.of 是本仓唯一角色来源）；当前 key 不满足。"
+                    + "审计请走 REST 面板 /api/infrastructure/mcp/keys/calls（宿主会话权限门）");
+        }
+    }
+
+    /** 可空枚举参数：缺省/null 放行（= 不过滤），给了就必须命中白名单（报错带合法值全集）。 */
+    private static String requireChoiceOrNull(Map<String, Object> args, String key, Set<String> allowed) {
+        String value = str(args, key);
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        requireChoice(key, value, allowed);
+        return value;
+    }
+
+    /** 可空整数：缺省返回 null；给了但不是整数由 integer 同款判例报 -32602。 */
+    private static Integer optionalInteger(Map<String, Object> args, String key) {
+        Object value = args.get(key);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(Integer.parseInt(String.valueOf(value)));
+        } catch (NumberFormatException ex) {
+            throw McpException.invalidParams(
+                    "参数 \"" + key + "\" 必须是整数，实际收到:\"" + value + "\"");
+        }
     }
 
     private InfrastructureConnectionQuery connectionQuery(Map<String, Object> args) {
@@ -845,6 +967,9 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",
                 "q", "limit", "offset");
+        // 2026-11-19 刀3：审计查询（与 REST /keys/calls 的查询参数同名同义，四同步之一）。
+        registerKnownArguments(known, "infra_mcp_admin.calls",
+                "keyId", "window", "status", "minMs", "keyword", "limit", "offset");
         KNOWN_ARGUMENTS = Collections.unmodifiableMap(known);
     }
 

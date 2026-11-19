@@ -39,6 +39,7 @@ import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -293,7 +294,8 @@ class McpProtocolSurfaceTest {
 
         assertTrue(((List<?>) card.get("tools")).size() >= 5, "工具面必须如实列出当前工具");
         assertEquals(3, ((List<?>) card.get("resources")).size());
-        assertEquals(2, ((List<?>) card.get("resourceTemplates")).size());
+        // 刀2（2026-11-19）：配置原文模板入模板面后 2 → 3
+        assertEquals(3, ((List<?>) card.get("resourceTemplates")).size());
         // 2026-11-19 P1：提示词 3 → 5（补连接排障/资源定位两条）
         assertEquals(5, ((List<?>) card.get("prompts")).size());
         assertFalse(((List<?>) card.get("recommendedTools")).isEmpty());
@@ -343,7 +345,7 @@ class McpProtocolSurfaceTest {
                 reader(properties), okDispatcher());
         McpCallContext context = new McpCallContext();
         context.setCompact(true);
-        Map<String, Object> response = handler.handle(callBody("infra_connections", "list"),
+        Map<String, Object> response = (Map<String, Object>) handler.handle(callBody("infra_connections", "list"),
                 "Bearer " + TOKEN, context);
         assertNull(response.get("error"), "compact 不得让工具调用变失败");
     }
@@ -355,7 +357,7 @@ class McpProtocolSurfaceTest {
         McpProperties properties = properties();
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
-        Map<String, Object> response = handler.handle(
+        Map<String, Object> response = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\"}", null);
         @SuppressWarnings("unchecked")
         Map<String, Object> result = (Map<String, Object>) response.get("result");
@@ -377,17 +379,19 @@ class McpProtocolSurfaceTest {
 
         for (String supported : McpProtocol.SUPPORTED_VERSIONS) {
             @SuppressWarnings("unchecked")
-            Map<String, Object> result = (Map<String, Object>) handler.handle(
+            Map<String, Object> single = (Map<String, Object>) handler.handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
-                            + "{\"protocolVersion\":\"" + supported + "\"}}", null).get("result");
+                            + "{\"protocolVersion\":\"" + supported + "\"}}", null);
+            Map<String, Object> result = (Map<String, Object>) single.get("result");
             assertEquals(supported, result.get("protocolVersion"), "受支持版本必须原样回显");
             assertNull(result.get("fallbackReason"));
         }
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> fallback = (Map<String, Object>) handler.handle(
+        Map<String, Object> rawFallback = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":"
-                        + "{\"protocolVersion\":\"2019-01-01\"}}", null).get("result");
+                        + "{\"protocolVersion\":\"2019-01-01\"}}", null);
+        Map<String, Object> fallback = (Map<String, Object>) rawFallback.get("result");
         assertEquals(McpProtocol.FALLBACK_VERSION, fallback.get("protocolVersion"),
                 "未知版本回落到实现基线");
         assertEquals("2019-01-01", fallback.get("requestedProtocolVersion"));
@@ -404,7 +408,7 @@ class McpProtocolSurfaceTest {
 
         for (String level : java.util.Arrays.asList("debug", "info", "warning", "error")) {
             @SuppressWarnings("unchecked")
-            Map<String, Object> response = handler.handle(
+            Map<String, Object> response = (Map<String, Object>) handler.handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":"
                             + "{\"level\":\"" + level + "\"}}", "Bearer " + TOKEN);
             assertNull(response.get("error"), "合法级别 " + level + " 不得报错");
@@ -427,14 +431,14 @@ class McpProtocolSurfaceTest {
         // critical/alert/emergency 是 MCP 规范级别但本服务未实现差异化语义，按非法值拒绝
         for (String bad : java.util.Arrays.asList("critical", "verbose", "")) {
             @SuppressWarnings("unchecked")
-            Map<String, Object> response = handler.handle(
+            Map<String, Object> response = (Map<String, Object>) handler.handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":"
                             + "{\"level\":\"" + bad + "\"}}", "Bearer " + TOKEN);
             assertInvalidParams(response, "非法级别必须报 -32602:\"" + bad + "\"");
         }
         // level 整个缺失同理（不是静默回落默认级别——对模型是陷阱）
         @SuppressWarnings("unchecked")
-        Map<String, Object> missing = handler.handle(
+        Map<String, Object> missing = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"logging/setLevel\",\"params\":{}}",
                 "Bearer " + TOKEN);
         assertInvalidParams(missing, "level 缺失必须报 -32602");
@@ -514,7 +518,7 @@ class McpProtocolSurfaceTest {
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
         @SuppressWarnings("unchecked")
-        Map<String, Object> response = handler.handle(
+        Map<String, Object> response = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":"
                         + "{\"level\":\"debug\"}}", null);
         @SuppressWarnings("unchecked")
@@ -529,9 +533,10 @@ class McpProtocolSurfaceTest {
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
         @SuppressWarnings("unchecked")
-        Map<String, Object> result = (Map<String, Object>) handler.handle(
+        Map<String, Object> rawInit = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
-                        + "{\"protocolVersion\":\"2024-11-05\"}}", null).get("result");
+                        + "{\"protocolVersion\":\"2024-11-05\"}}", null);
+        Map<String, Object> result = (Map<String, Object>) rawInit.get("result");
         @SuppressWarnings("unchecked")
         Map<String, Object> capabilities = (Map<String, Object>) result.get("capabilities");
         assertNotNull(capabilities.get("logging"),
@@ -555,9 +560,10 @@ class McpProtocolSurfaceTest {
                 reader(properties), okDispatcher());
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> list = (Map<String, Object>) handler.handle(
+        Map<String, Object> rawList = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/list\"}",
-                "Bearer " + TOKEN).get("result");
+                "Bearer " + TOKEN);
+        Map<String, Object> list = (Map<String, Object>) rawList.get("result");
         List<?> resources = (List<?>) list.get("resources");
         assertEquals(3, resources.size());
         for (Object item : resources) {
@@ -565,10 +571,12 @@ class McpProtocolSurfaceTest {
         }
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> templates = (Map<String, Object>) handler.handle(
+        Map<String, Object> rawTemplates = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"resources/templates/list\"}",
-                "Bearer " + TOKEN).get("result");
-        assertEquals(2, ((List<?>) templates.get("resourceTemplates")).size());
+                "Bearer " + TOKEN);
+        Map<String, Object> templates = (Map<String, Object>) rawTemplates.get("result");
+        // 刀2（2026-11-19）：配置原文模板入模板面后 2 → 3
+        assertEquals(3, ((List<?>) templates.get("resourceTemplates")).size());
     }
 
     @Test
@@ -584,7 +592,7 @@ class McpProtocolSurfaceTest {
                 mock(InfrastructureResourceLocatorService.class), links, JSON);
 
         McpJsonRpcHandler handler = handler(properties, store, reader, okDispatcher());
-        Map<String, Object> response = handler.handle(
+        Map<String, Object> response = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":"
                         + "{\"uri\":\"infra://platform-links\"}}", "Bearer " + TOKEN);
 
@@ -605,7 +613,7 @@ class McpProtocolSurfaceTest {
         McpProperties properties = properties();
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
-        Map<String, Object> response = handler.handle(
+        Map<String, Object> response = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":"
                         + "{\"uri\":\"infra://nope\"}}", "Bearer " + TOKEN);
         @SuppressWarnings("unchecked")
@@ -627,7 +635,7 @@ class McpProtocolSurfaceTest {
 
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
-        Map<String, Object> response = handler.handle(
+        Map<String, Object> response = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":"
                         + "{\"uri\":\"infra://resources\"}}", "Bearer narrow-token");
         @SuppressWarnings("unchecked")
@@ -642,9 +650,10 @@ class McpProtocolSurfaceTest {
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
         @SuppressWarnings("unchecked")
-        Map<String, Object> result = (Map<String, Object>) handler.handle(
+        Map<String, Object> rawPrompts = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/list\"}",
-                "Bearer " + TOKEN).get("result");
+                "Bearer " + TOKEN);
+        Map<String, Object> result = (Map<String, Object>) rawPrompts.get("result");
         List<?> prompts = (List<?>) result.get("prompts");
         // 2026-11-19 P1：3 → 5（新增 infra_troubleshoot_connection / infra_locate_resource）
         assertEquals(5, prompts.size());
@@ -661,25 +670,27 @@ class McpProtocolSurfaceTest {
                 reader(properties), okDispatcher());
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> filled = (Map<String, Object>) handler.handle(
+        Map<String, Object> rawFilled = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/get\",\"params\":{\"name\":\""
                         + McpPromptRegistry.COMPARE_ENVIRONMENTS + "\",\"arguments\":{\"dataId\":\"app.yaml\","
                         + "\"leftNamespaceId\":\"qa\",\"rightNamespaceId\":\"prd\"}}}",
-                "Bearer " + TOKEN).get("result");
+                "Bearer " + TOKEN);
+        Map<String, Object> filled = (Map<String, Object>) rawFilled.get("result");
         String text = String.valueOf(filled.get("messages"));
         assertTrue(text.contains("app.yaml"));
         assertTrue(text.contains("paired"), "必须提醒 paired=false 不等于「两边一样」");
 
         // 缺参数不报错：留占位符让模型自己追问（提示词与工具调用的根本差别）
         @SuppressWarnings("unchecked")
-        Map<String, Object> partial = (Map<String, Object>) handler.handle(
+        Map<String, Object> rawPartial = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"prompts/get\",\"params\":{\"name\":\""
                         + McpPromptRegistry.COMPARE_ENVIRONMENTS + "\"}}",
-                "Bearer " + TOKEN).get("result");
+                "Bearer " + TOKEN);
+        Map<String, Object> partial = (Map<String, Object>) rawPartial.get("result");
         assertTrue(String.valueOf(partial.get("messages")).contains("{{dataId}}"));
 
         // 未知提示词名：明确 -32602 并给出可用清单
-        Map<String, Object> unknown = handler.handle(
+        Map<String, Object> unknown = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"prompts/get\",\"params\":"
                         + "{\"name\":\"nope\"}}", "Bearer " + TOKEN);
         @SuppressWarnings("unchecked")
@@ -694,12 +705,122 @@ class McpProtocolSurfaceTest {
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
         @SuppressWarnings("unchecked")
-        Map<String, Object> result = (Map<String, Object>) handler.handle(
+        Map<String, Object> rawCompletion = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"completion/complete\",\"params\":"
-                        + "{\"ref\":{\"type\":\"ref/resource\"}}}", "Bearer " + TOKEN).get("result");
+                        + "{\"ref\":{\"type\":\"ref/resource\"}}}", "Bearer " + TOKEN);
+        Map<String, Object> result = (Map<String, Object>) rawCompletion.get("result");
         @SuppressWarnings("unchecked")
         Map<String, Object> completion = (Map<String, Object>) result.get("completion");
         assertEquals(3, ((List<?>) completion.get("values")).size());
+    }
+
+    // ───────────────── 2025-03-26：JSON-RPC 批量（协议 2025-03-26 特性） ─────────────────
+
+    /** 批两条（tools/list + ping）：HTTP 层是数组、按序对应、每项都是完整响应对象。 */
+    @Test
+    void batchReturnsOrderedResponseArrayForEachItem() throws Exception {
+        McpProperties properties = properties();
+        mvc(properties, new RecordingStore(), reader(properties), okDispatcher())
+                .perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .content("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"},"
+                                + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}]"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1))
+                .andExpect(jsonPath("$[0].result.tools[0].name").exists())
+                .andExpect(jsonPath("$[1].id").value(2))
+                // 批量项与单条同权：resultType 补齐逻辑一条不能少
+                .andExpect(jsonPath("$[1].result.resultType").value("complete"));
+    }
+
+    /** 批内 notification（无 id 的合法请求项）不产生响应项，其余项序号前移补位。 */
+    @Test
+    void batchSkipsNotificationItemsWithoutResponseEntries() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        Object response = handler.handle("["
+                + "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},"
+                + "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"},"
+                + "{\"jsonrpc\":\"2.0\",\"method\":\"ping\"},"
+                + "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}]",
+                "Bearer " + TOKEN);
+        assertTrue(response instanceof List, "含请求项的批次必须回响应数组：" + response);
+        List<?> items = (List<?>) response;
+        assertEquals(2, items.size(), "两个通知项（notifications/* 与无 id 的 ping）都不占响应位");
+        assertEquals(1, ((Map<?, ?>) items.get(0)).get("id"));
+        assertEquals(3, ((Map<?, ?>) items.get(1)).get("id"));
+    }
+
+    /** 空数组是 INVALID_REQUEST：错误是**单条**对象（回 [] 会被当成「批量成功零响应」）。 */
+    @Test
+    void emptyBatchIsRejectedWithSingleInvalidRequestObject() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        Object response = handler.handle("[]", "Bearer " + TOKEN);
+        assertTrue(response instanceof Map, "空批量的错误必须落在单条对象上，不是数组");
+        Map<?, ?> error = (Map<?, ?>) ((Map<?, ?>) response).get("error");
+        assertEquals(-32600, ((Number) error.get("code")).intValue());
+        assertNull(((Map<?, ?>) response).get("id"));
+    }
+
+    /** 批内一条错一条对（外加一个非对象项）：各自独立出错，不连坐其它项。 */
+    @Test
+    void batchItemFailuresAreIndependentAndDoNotPoisonSiblings() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        Object response = handler.handle("["
+                + "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"no/such/method\"},"
+                + "\"not-even-an-object\","
+                + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}]",
+                "Bearer " + TOKEN);
+        List<?> items = (List<?>) response;
+        assertEquals(3, items.size(), "非法项以 id=null 的错误对象占位，不吞也不连坐");
+        assertEquals(-32601, ((Number) ((Map<?, ?>) ((Map<?, ?>) items.get(0)).get("error")).get("code")).intValue());
+        assertEquals(1, ((Map<?, ?>) items.get(0)).get("id"), "未知方法项带原 id 回错");
+        assertEquals(-32600, ((Number) ((Map<?, ?>) ((Map<?, ?>) items.get(1)).get("error")).get("code")).intValue(),
+                "非对象项报 -32600");
+        assertNull(((Map<?, ?>) items.get(1)).get("id"), "非对象项没有 id 可回显");
+        assertNotNull(((Map<?, ?>) items.get(2)).get("result"), "隔壁项照常成功——批量存在的意义就是不被连坐");
+        assertEquals(2, ((Map<?, ?>) items.get(2)).get("id"));
+    }
+
+    /** 纯通知批次在 HTTP 层没有响应体（202），JSON-RPC 规范禁止返回空数组。 */
+    @Test
+    void notificationOnlyBatchHasNoResponseBodyAtHttpLayer() throws Exception {
+        McpProperties properties = properties();
+        mvc(properties, new RecordingStore(), reader(properties), okDispatcher())
+                .perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .content("[{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"},"
+                                + "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancel\"}]"))
+                .andExpect(status().isAccepted());
+    }
+
+    /**
+     * 批量的审计立法：一条调用一条审计（§C.5 在批量下逐条成立，不聚合）。
+     * tools/call 计费、ping 不计费——与单条请求的口径完全一致。
+     */
+    @Test
+    void batchAuditsEachItemIndependently() throws Exception {
+        McpProperties properties = properties();
+        RecordingStore store = new RecordingStore();
+        mvc(properties, store, reader(properties), okDispatcher())
+                .perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + TOKEN)
+                        .content("[" + callBody("infra_connections", "list")
+                                + ",{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}]"))
+                .andExpect(status().isOk());
+        assertEquals(2, store.rows.size(), "批量不是「一次调用」：N 项就是 N 条审计");
+        assertEquals("tools/call", store.rows.get(0).getMethod());
+        assertTrue(store.rows.get(0).isBillable(), "批内 tools/call 照常计费——批量不是配额漏洞");
+        assertEquals("ping", store.rows.get(1).getMethod());
+        assertFalse(store.rows.get(1).isBillable());
     }
 
     // ───────────────────────── 拒绝链日志字段 ─────────────────────────
@@ -709,7 +830,7 @@ class McpProtocolSurfaceTest {
         McpProperties properties = properties();
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
-        Map<String, Object> response = handler.handle(
+        Map<String, Object> response = (Map<String, Object>) handler.handle(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", null);
         @SuppressWarnings("unchecked")
         Map<String, Object> error = (Map<String, Object>) response.get("error");

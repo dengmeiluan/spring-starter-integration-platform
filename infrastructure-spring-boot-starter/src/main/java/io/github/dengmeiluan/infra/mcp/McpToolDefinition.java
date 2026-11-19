@@ -20,16 +20,32 @@ public final class McpToolDefinition {
      * data 本身（调用方拿到信封后真正要解析的那层）。
      */
     private final Map<String, Object> outputSchema;
+    /**
+     * 2026-11-19 刀3：是否仅 ADMIN 角色 key 可见（当前只有 infra_mcp_admin）。
+     *
+     * <p>为什么是一个定义位而不是散在 handler/serverCard 里的名字清单：可见性是
+     * 工具自身的属性（谁签发它就决定了它的敏感级别），列表层（tools/list、服务卡）
+     * 与执行层（invoker）都读这一个位——两处各写一份名字清单必然漂移，漂移的方向
+     * 就是「列表看不到但调得动」或反过来。
+     */
+    private final boolean adminOnly;
 
     public McpToolDefinition(String name, String description, Set<String> actions,
                              boolean readOnly, Map<String, Object> inputSchema,
                              Map<String, Object> outputSchema) {
+        this(name, description, actions, readOnly, inputSchema, outputSchema, false);
+    }
+
+    public McpToolDefinition(String name, String description, Set<String> actions,
+                             boolean readOnly, Map<String, Object> inputSchema,
+                             Map<String, Object> outputSchema, boolean adminOnly) {
         this.name = name;
         this.description = description;
         this.actions = actions;
         this.readOnly = readOnly;
         this.inputSchema = inputSchema;
         this.outputSchema = outputSchema;
+        this.adminOnly = adminOnly;
     }
 
     public String getName() {
@@ -46,6 +62,11 @@ public final class McpToolDefinition {
 
     public boolean isReadOnly() {
         return readOnly;
+    }
+
+    /** 仅 ADMIN 角色 key 可见/可调（见字段注释：列表层与执行层读同一个位）。 */
+    public boolean isAdminOnly() {
+        return adminOnly;
     }
 
     public Map<String, Object> getInputSchema() {

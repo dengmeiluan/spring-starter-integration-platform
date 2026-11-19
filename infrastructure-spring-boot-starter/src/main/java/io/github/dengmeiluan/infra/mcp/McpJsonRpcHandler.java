@@ -30,6 +30,9 @@ import org.slf4j.LoggerFactory;
  * {@code tools/call} / {@code resources/list} / {@code resources/templates/list} /
  * {@code resources/read} / {@code prompts/list} / {@code prompts/get} /
  * {@code completion/complete} / {@code notifications/*}。
+ * 2025-03-26 起支持 JSON-RPC <b>批量</b>：POST 体为数组时逐条走单条链路、按序返回
+ * 响应数组（批内 notification 无响应项、非法项独立出错不连坐、空数组报 -32600，
+ * 见 {@link #handleBatch}——一条调用一条审计的立法在批量下逐条成立，不聚合）。
  * 2026-11-19 R20 增补 {@code logging/setLevel}（会话日志级别，四级枚举）；
  * R26 起过滤点接线（tools/call 派发与 completion 记 debug、拒绝记 warning，
  * 输出前按 setLevel 的动态级别做方法级守卫 {@link #levelEnabled}）；
@@ -110,8 +113,14 @@ public class McpJsonRpcHandler {
         this.endpointPath = endpointPath == null ? "/mcp" : endpointPath;
     }
 
-    /** 无传输上下文的入口（单测/嵌入调用）：requestId 内部生成，审计照写。 */
-    public Map<String, Object> handle(String body, String authorizationHeader) {
+    /**
+     * 无传输上下文的入口（单测/嵌入调用）：requestId 内部生成，审计照写。
+     *
+     * <p>2025-03-26 起返回值有三种形态：单条请求 → 响应 {@code Map}（或通知返回 null）；
+     * 批量（数组体）→ 响应 {@code List<Map>}（纯通知批次返回 null，HTTP 落 202）。
+     * 嵌入方按 {@code instanceof} 分流——批量响应绝不能当 {@code Map} 解析。
+     */
+    public Object handle(String body, String authorizationHeader) {
         return handle(body, authorizationHeader, null);
     }
 
@@ -138,8 +147,13 @@ public class McpJsonRpcHandler {
      * 都会落一条审计 + 一条 {@code [mcp-call]} 或 {@code [mcp-denied]} 日志。
      * 这样做的代价是多一次 try/finally，收益是**不可能漏记**——
      * 而「漏记」在审计系统里是最难被发现的一类缺陷（它表现为「看起来一切正常」）。
+     *
+     * <p>2025-03-26 批量：体为数组时转 {@link #handleBatch}（逐条递归回本方法，
+     * 每条独立记账/独立出错）；返回类型因此放宽为 {@code Object}——
+     * 单条是 {@code Map}、批量是 {@code List}、纯通知是 null，这是三种真实形态，
+     * 压成一种返回值只能靠伪造（比如把数组包进 Map），那对客户端是协议违约。
      */
-    public Map<String, Object> handle(String body, String authorizationHeader, McpCallContext transport) {
+    public Object handle(String body, String authorizationHeader, McpCallContext transport) {
         McpCallContext context = transport == null ? new McpCallContext() : transport;
         String requestId = context.ensureRequestId();
         long startedAt = System.currentTimeMillis();
@@ -150,6 +164,12 @@ public class McpJsonRpcHandler {
         Map<String, Object> response;
         try {
             JsonNode root = objectMapper.readTree(body == null ? "" : body);
+            if (root != null && root.isArray()) {
+                // 2025-03-26 批量：整个数组的响应不是本方法能表达的形状（List），交专门路径。
+                // 批内各项的审计/配额在递归调用本方法时逐条发生——批量不是「一次调用」，
+                // 把 N 条压成一条审计等于给配额与账本各开一个 N 倍漏洞。
+                return handleBatch(root, authorizationHeader, context);
+            }
             if (root == null || !root.isObject()) {
                 throw new McpException(-32600, "INVALID_REQUEST: 请求体不是 JSON 对象");
             }
@@ -245,27 +265,95 @@ public class McpJsonRpcHandler {
         return withProtocolFields(response, context);
     }
 
+    // ───────────────────────── 2025-03-26：JSON-RPC 批量 ─────────────────────────
+
+    /**
+     * 批量请求（JSON-RPC 2.0 / MCP 2025-03-26）：数组体逐条走**既有单条链路**
+     * （{@link #handle} 递归），按入参顺序收集响应数组。
+     *
+     * <p>实现取舍——为什么逐条递归而不是把单条逻辑抽出来共享：
+     * 单条链路上的认证、配额预占、审计包裹、{@code resultType} 补齐是一个整体
+     * （见 {@link #handle} 的调用记录注释），抽一半出来共享就要在两处维护
+     * 「哪些事每条都做」的清单——漏一项就是批量下的旁路。递归复用让批量项与
+     * 单条请求**字节级同权**：一条调用一条审计、一次 tools/call 一次配额预占，
+     * 立法零改动。代价是每项多一次序列化/解析往返，对批量这种客户端主动节流
+     * 的形态（一往返换 N 次握手）可忽略。
+     *
+     * <p>协议细节（JSON-RPC 2.0 批量章节）：
+     * <ul>
+     *   <li>批内 notification（无 id 的合法请求项）不产生响应项——但**照常审计**
+     *       （通知也是一次调用，只是没有响应可回）；</li>
+     *   <li>非法项（非对象 / method 缺失 / 嵌套数组）各自独立出错（id 为 null），
+     *       不连坐其它项——批量存在的意义就是省往返，一项错废全批等于没省；</li>
+     *   <li>空数组 → **单条** -32600 错误对象（不是错误数组）：JSON-RPC 规范如此，
+     *       返回 {@code []} 会被客户端当成「批处理成功且零响应」；</li>
+     *   <li>纯通知批次 → 返回 null（HTTP 202，与单条通知同款）——规范禁止回空数组。</li>
+     * </ul>
+     */
+    @SuppressWarnings("unchecked")
+    private Object handleBatch(JsonNode batch, String authorizationHeader, McpCallContext context) {
+        if (batch.size() == 0) {
+            return withProtocolFields(failure(null, -32600, "INVALID_REQUEST: 批量请求数组为空"), context);
+        }
+        List<Map<String, Object>> responses = new ArrayList<Map<String, Object>>();
+        for (JsonNode item : batch) {
+            if (item != null && item.isArray()) {
+                // 嵌套批量是 JSON-RPC 明确的非法项（批内只能是单个 Request/Notification）
+                responses.add(failure(null, -32600, "INVALID_REQUEST: 批内项不能是嵌套的批量数组"));
+                continue;
+            }
+            Object outcome;
+            try {
+                outcome = handle(objectMapper.writeValueAsString(item), authorizationHeader, context);
+            } catch (JsonProcessingException ex) {
+                // 已解析的 JsonNode 再序列化理论上不会失败，这里兜的是未来实现变化
+                outcome = failure(null, -32600, "INVALID_REQUEST: 批内项无法处理: " + ex.getOriginalMessage());
+            }
+            if (isNotificationItem(item)) {
+                // 通知项：单条链路已留档（不计费），但规范要求它不占响应位
+                continue;
+            }
+            if (outcome instanceof Map) {
+                responses.add((Map<String, Object>) outcome);
+            }
+        }
+        // 全是通知的批次没有响应可回：null → 控制器落 202（规范禁止返回空数组）
+        return responses.isEmpty() ? null : responses;
+    }
+
+    /**
+     * 批内项是否是 notification：**合法请求形状**且无 id（id 为 null 同缺失）。
+     *
+     * <p>「合法形状」是关键限定：method 缺失/非文本的项（如 {@code {"foo":"boo"}}，
+     * JSON-RPC 批量章节的原例）**不是**通知而是非法项——没有 method 就无从判断
+     * 它想干什么，静默吞掉等于让客户端以为它成功了。这类项走单条链路的
+     * {@code -32600 method 缺失}，以 id=null 的错误对象占一个响应位。
+     */
+    private static boolean isNotificationItem(JsonNode item) {
+        if (item == null || !item.isObject()) {
+            return false;
+        }
+        JsonNode method = item.get("method");
+        if (method == null || !method.isTextual()) {
+            return false;
+        }
+        JsonNode id = item.get("id");
+        return id == null || id.isNull();
+    }
+
     // ───────────────────────── tools ─────────────────────────
 
     /**
-     * 工具面按 key 白名单收窄。
+     * 工具面按 key 白名单 + 角色收窄（2026-11-19 刀3 起含 ADMIN 位）。
      *
      * <p>「签发的范围 = 执行的边界」（docs/MCP.md §8.1 的信号链）：白名单若只在执行时校验，
      * 客户端 {@code tools/list} 仍会看到自己调不动的工具，于是每次都撞一次 403——
      * 那不是安全，是噪声。列表层直接不展示，执行层再校验一次（fail-closed 双保险）。
+     * 判定收敛在 {@link McpToolRegistry#descriptorsVisibleTo}（与服务卡同一处），
+     * adminOnly 工具（infra_mcp_admin）对非 ADMIN 角色的 key 在这里就不可见。
      */
     private List<Map<String, Object>> visibleTools(McpPrincipal principal) {
-        List<Map<String, Object>> tools = registry.list();
-        if (principal == null || principal.getAllowedTools().isEmpty()) {
-            return tools;
-        }
-        List<Map<String, Object>> filtered = new ArrayList<Map<String, Object>>();
-        for (Map<String, Object> tool : tools) {
-            if (principal.allowsTool(String.valueOf(tool.get("name")))) {
-                filtered.add(tool);
-            }
-        }
-        return filtered;
+        return registry.descriptorsVisibleTo(principal);
     }
 
     private Map<String, Object> toolCall(Object id, JsonNode params, String authorizationHeader,

@@ -252,9 +252,15 @@ public class InfrastructureMcpAutoConfiguration {
             ObjectProvider<InfrastructureConnectionService> connectionProvider,
             ObjectProvider<InfrastructureResourceLocatorService> resourceProvider,
             ObjectProvider<InfrastructurePlatformLinkService> platformLinkProvider,
+            ObjectProvider<InfrastructureConfigCenterService> configCenterProvider,
             ObjectMapper objectMapper) {
+        // 配置中心同样软注入：宿主未开 infrastructure.config-center.enabled 时
+        // infra://configs/* 模板仍在目录里（能力声明），read 诚实报「模块未装配」。
+        // 传 null 与 4 参兼容构造等价，但这里显式走 5 参——装配点只有一个形态，
+        // 不会出现「4 参兼容构造将来被删、这里悄悄退化」的漂移。
         return new McpResourceReader(connectionProvider.getIfAvailable(),
-                resourceProvider.getIfAvailable(), platformLinkProvider.getIfAvailable(), objectMapper);
+                resourceProvider.getIfAvailable(), platformLinkProvider.getIfAvailable(),
+                configCenterProvider.getIfAvailable(), objectMapper);
     }
 
     @Bean("infrastructureMcpController")

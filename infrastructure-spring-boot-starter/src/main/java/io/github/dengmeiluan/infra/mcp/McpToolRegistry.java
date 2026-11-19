@@ -8,6 +8,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
+import io.github.dengmeiluan.infra.mcp.key.McpKeyRole;
+
 /**
  * MCP 工具面（action 型分组）。只登记**已实现**的 action——声明了却没实现的工具会让
  * 工具契约 parity 失真，是外部接入方踩坑的源头。
@@ -71,6 +73,74 @@ public class McpToolRegistry {
                         + "infra_resources.search。q 空白/超长返回空分组而非报错（与命令面板一致）；"
                         + "limit 收敛到 [1,20]；offset 翻页（默认 0，offset+limit≤200）。",
                 Arrays.asList("search"), true, unifiedSearchProperties(), unifiedSearchOutputSchema());
+        /*
+         * 2026-11-19 刀3：面向 ADMIN key 的审计查询工具（与 REST /keys/calls 同源语义）。
+         * 为什么值得 MCP 化：外部 agent 排障「某把 key 最近都在调什么/为什么 429」时，
+         * 只有 ADMIN 持有者能自查——REST 面板要登录态，MCP key 天然就是这条链的身份。
+         * 权限门是双保险：tools/list 列表层按 ADMIN 角色收窄（非 ADMIN 看不到这个工具，
+         * 不会「看到一个调不动的工具然后每次撞 403」——与白名单收窄同一条判例）；
+         * 执行层 invoker 再判一次（防白名单显式加了工具名、或列表层被绕过的路径）。
+         */
+        register("infra_mcp_admin",
+                "MCP 运营审计（仅 ADMIN 角色 key 可见可调）：calls 查询调用留档"
+                        + "（method/tool/IP/UA/HTTP/requestId/时刻/耗时/ok），与 REST 面板"
+                        + " /api/infrastructure/mcp/keys/calls 同源同语义（同一份 McpCallFilter 筛选、"
+                        + "同一份越权判定，不复制第二套口径）。纯只读。window/status 取值与面板下拉框"
+                        + "逐字一致；limit 默认 20、上限 200（比面板的 2000 收紧：模型一页消费不了更多，"
+                        + "超限直接报错而不是静默收敛——审计导出是典型滥用面）；offset 翻页（跳过最近 N 条）。",
+                Arrays.asList("calls"), true, mcpAdminProperties(), mcpAdminOutputSchema(), true);
+    }
+
+    /** 审计查询工具的参数集（与 REST /keys/calls 的查询参数同名同义）。 */
+    private static Map<String, Object> mcpAdminProperties() {
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("keyId", property("string", "按 key 记录 id 过滤（可空 = 全部 key）"));
+        properties.put("window", property("string",
+                "时间窗：all|1h|24h|7d（与面板下拉框逐字一致，默认 all）"));
+        properties.put("status", property("string", "状态过滤：ok|fail|all（默认 all）"));
+        properties.put("minMs", property("integer", "耗时下限毫秒（只看慢调用；≤0 或缺省 = 不过滤）"));
+        properties.put("keyword", property("string",
+                "关键字子串匹配：tool/method/ip/remoteIp/requestId/keyName 六路（与面板一致）"));
+        properties.put("limit", property("integer", "本页条数，默认 20，上限 200"));
+        properties.put("offset", property("integer", "跳过最近 N 条（翻页），默认 0，≥0"));
+        return properties;
+    }
+
+    /**
+     * 审计查询的返回形状（records + total + 翻页/来源诚实位）。
+     *
+     * <p>records 行字段与 REST 的 calls 行同源（McpCallAudit#toMap）——方法/工具/IP/UA/
+     * HTTP/requestId/时刻(at)/耗时(ms)/ok，外加 keyId/keyName/billable。不复制面板的
+     * byKey/byTool/byHour 聚合：模型要聚合可以自己对 records 算，工具面复制三份聚合
+     * 就要在 outputSchema 里再声明三份、漂移成本翻倍（REST 面板才是聚合的消费方）。
+     */
+    private static Map<String, Object> mcpAdminOutputSchema() {
+        Map<String, Object> rowProperties = new LinkedHashMap<String, Object>();
+        rowProperties.put("method", property("string", "JSON-RPC 方法名（tools/call / initialize …）"));
+        rowProperties.put("tool", property("string", "工具名（非工具调用回填 method）"));
+        rowProperties.put("at", integerProperty("发生时刻 epoch 毫秒（UTC）"));
+        rowProperties.put("ok", booleanProperty("调用是否成功"));
+        rowProperties.put("ms", integerProperty("耗时毫秒"));
+        rowProperties.put("billable", booleanProperty("是否计入配额（tools/call 与 resources/read）"));
+        rowProperties.put("requestId", property("string", "请求 id（与响应头 X-Request-Id 同源）"));
+        rowProperties.put("ip", property("string", "客户端 IP（X-Forwarded-For 首跳）"));
+        rowProperties.put("remoteIp", property("string", "直连对端地址"));
+        rowProperties.put("ua", property("string", "User-Agent"));
+        rowProperties.put("http", property("string", "HTTP 方法与路径（如 POST /mcp）"));
+        rowProperties.put("origin", property("string", "Origin 头（可空）"));
+        rowProperties.put("transport", property("string", "传输形态（streamable-http）"));
+        rowProperties.put("keyId", property("string", "store key 主键（无 key 归属的调用为 null）"));
+        rowProperties.put("keyName", property("string", "key 名称（可空）"));
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("records", arrayOfObjects(rowProperties, "一条调用留档",
+                "action=calls：当前页留档行（按时间倒序）"));
+        properties.put("total", integerProperty("本页条数（窗口口径；筛选后条数变少不代表账本到头，看 truncated）"));
+        properties.put("truncated", booleanProperty("取满 limit 即 true——「可能还有更多」"));
+        properties.put("limit", integerProperty("生效的本页条数"));
+        properties.put("offset", integerProperty("生效的跳过条数"));
+        properties.put("source", property("string", "审计存储来源（persistent / memory）"));
+        properties.put("durable", booleanProperty("审计是否跨重启（memory 档为 false）"));
+        return objectSchema(properties, "action=calls：调用留档分页查询结果");
     }
 
     /** 统一搜索的参数集（与 REST 端点 q/limit 同名同义；offset 是 MCP 侧翻页扩展）。 */
@@ -128,9 +198,49 @@ public class McpToolRegistry {
     private void register(String name, String description, List<String> actions,
                           boolean readOnly, Map<String, Object> extraProperties,
                           Map<String, Object> outputSchema) {
+        register(name, description, actions, readOnly, extraProperties, outputSchema, false);
+    }
+
+    private void register(String name, String description, List<String> actions,
+                          boolean readOnly, Map<String, Object> extraProperties,
+                          Map<String, Object> outputSchema, boolean adminOnly) {
         tools.put(name, new McpToolDefinition(name, description,
                 new LinkedHashSet<String>(actions), readOnly, schema(actions, extraProperties),
-                outputSchema));
+                outputSchema, adminOnly));
+    }
+
+    /**
+     * 按调用主体收窄后的工具描述符：**工具白名单 + ADMIN 角色**两个维度在同一处判定，
+     * {@code tools/list}（{@code McpJsonRpcHandler#visibleTools}）与服务卡
+     * （{@code McpServerCard#tools}）共用本方法——两处各写一份过滤清单必然漂移。
+     *
+     * <p>ADMIN 角色推导用 {@link McpKeyRole#of}（权限串 → 角色，本仓唯一角色来源），
+     * store key 与 yml bootstrap key 同一判定：签发时给了 {@code infra:mcp:key:manage-all}
+     * 的 key 才看得到/调得动 infra_mcp_admin。principal 为 null（匿名发现）时
+     * adminOnly 工具一律不可见。
+     */
+    public List<Map<String, Object>> descriptorsVisibleTo(McpPrincipal principal) {
+        List<Map<String, Object>> visible = new ArrayList<Map<String, Object>>();
+        for (McpToolDefinition definition : tools.values()) {
+            if (!visibleTo(definition, principal)) {
+                continue;
+            }
+            if (principal != null && !principal.getAllowedTools().isEmpty()
+                    && !principal.allowsTool(definition.getName())) {
+                continue;
+            }
+            visible.add(definition.toDescriptor());
+        }
+        return visible;
+    }
+
+    /** adminOnly 工具只对 ADMIN 角色 key 可见（判定依据见 {@link #descriptorsVisibleTo}）。 */
+    static boolean visibleTo(McpToolDefinition definition, McpPrincipal principal) {
+        if (!definition.isAdminOnly()) {
+            return true;
+        }
+        return principal != null
+                && McpKeyRole.of(principal.getPermissions()) == McpKeyRole.ADMIN;
     }
 
     static Map<String, Object> schema(List<String> actions, Map<String, Object> extraProperties) {

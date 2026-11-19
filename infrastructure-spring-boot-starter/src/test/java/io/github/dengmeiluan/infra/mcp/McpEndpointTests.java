@@ -92,7 +92,7 @@ public final class McpEndpointTests {
 
         @Test
         void initializeNegotiatesProtocolAndAdvertisesToolsCapability() {
-            Map<String, Object> response = handler(null).handle(
+            Map<String, Object> response = (Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}",
                     null);
             assertEquals("2.0", response.get("jsonrpc"));
@@ -104,7 +104,7 @@ public final class McpEndpointTests {
 
         @Test
         void toolsListRequiresBearerKey() {
-            Map<String, Object> response = handler(null).handle(
+            Map<String, Object> response = (Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", null);
             assertNull(response.get("result"));
             assertEquals(-32001, ((Map<?, ?>) response.get("error")).get("code"));
@@ -112,7 +112,7 @@ public final class McpEndpointTests {
 
         @Test
         void toolsListReturnsRegisteredGroupsWhenAuthorized() {
-            Map<String, Object> response = handler(null).handle(
+            Map<String, Object> response = (Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}", AUTH);
             List<?> tools = (List<?>) ((Map<?, ?>) response.get("result")).get("tools");
             assertTrue(tools.size() >= 2);
@@ -125,7 +125,7 @@ public final class McpEndpointTests {
         void toolsCallDispatchesAndWrapsContentText() {
             List<Map<String, Object>> canned =
                     Collections.singletonList(Collections.<String, Object>singletonMap("linkName", "hermes"));
-            Map<String, Object> response = handler(canned).handle(
+            Map<String, Object> response = (Map<String, Object>) handler(canned).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":"
                             + "{\"name\":\"infra_platform_links\",\"arguments\":{\"action\":\"list\"}}}",
                     AUTH);
@@ -138,7 +138,7 @@ public final class McpEndpointTests {
 
         @Test
         void toolsCallRejectsUnsupportedAction() {
-            Map<String, Object> response = handler(null).handle(
+            Map<String, Object> response = (Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":"
                             + "{\"name\":\"infra_platform_links\",\"arguments\":{\"action\":\"frobnicate\"}}}",
                     AUTH);
@@ -147,7 +147,7 @@ public final class McpEndpointTests {
 
         @Test
         void toolsCallRejectsUnknownTool() {
-            Map<String, Object> response = handler(null).handle(
+            Map<String, Object> response = (Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":"
                             + "{\"name\":\"infra_nope\",\"arguments\":{\"action\":\"x\"}}}",
                     AUTH);
@@ -156,7 +156,7 @@ public final class McpEndpointTests {
 
         @Test
         void invalidJsonYieldsParseError() {
-            Map<String, Object> response = handler(null).handle("{not json", AUTH);
+            Map<String, Object> response = (Map<String, Object>) handler(null).handle("{not json", AUTH);
             assertEquals(-32700, ((Map<?, ?>) response.get("error")).get("code"));
         }
 
@@ -202,7 +202,7 @@ public final class McpEndpointTests {
         void completionOffersToolArgumentNamesAlignedWithInvokerWhitelist() {
             // 参数名候选必须与 invoker 校验白名单同源：建议一个会被 -32602 拒掉的参数
             // 比不补全更糟——模型照建议填参，下一轮就撞报错
-            List<String> values = completionValues(handler(null).handle(
+            List<String> values = completionValues((Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"type\":\"ref/prompt\",\"name\":\"tool/infra_connections.list\"}}}",
                     AUTH));
@@ -218,7 +218,7 @@ public final class McpEndpointTests {
 
         @Test
         void completionOffersEnumValuesForEnumeratedArguments() {
-            List<String> sortBy = completionValues(handler(null).handle(
+            List<String> sortBy = completionValues((Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"name\":\"tool/infra_connections.list\"},"
                             + "\"argument\":{\"name\":\"sortBy\",\"value\":\"\"}}}",
@@ -227,7 +227,7 @@ public final class McpEndpointTests {
                     "sortBy 候选 = 校验白名单同集，且按声明序（LinkedHashSet 迭代序）");
 
             // 不带 tool/ 前缀的具名工具形态也要认；枚举候选来自 invoker 校验用的同一个 enum 类
-            List<String> resourceTypes = completionValues(handler(null).handle(
+            List<String> resourceTypes = completionValues((Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"name\":\"infra_resources.search\"},"
                             + "\"argument\":{\"name\":\"resourceTypes\",\"value\":\"\"}}}",
@@ -243,15 +243,15 @@ public final class McpEndpointTests {
         @Test
         void completionForEmptyOrUnknownRefReturnsEmptyCandidatesNotError() {
             // 空 ref / 未知工具 / 未知动作：空候选数组而非报错（尽力而为语义）
-            List<String> noRef = completionValues(handler(null).handle(
+            List<String> noRef = completionValues((Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"completion/complete\","
                             + "\"params\":{\"argument\":{\"name\":\"sortBy\"}}}", AUTH));
             assertTrue(noRef.isEmpty());
-            List<String> unknownTool = completionValues(handler(null).handle(
+            List<String> unknownTool = completionValues((Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"name\":\"tool/infra_nope.list\"}}}", AUTH));
             assertTrue(unknownTool.isEmpty());
-            List<String> unknownAction = completionValues(handler(null).handle(
+            List<String> unknownAction = completionValues((Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"name\":\"tool/infra_connections.frobnicate\"}}}", AUTH));
             assertTrue(unknownAction.isEmpty());
@@ -270,7 +270,7 @@ public final class McpEndpointTests {
             }
             org.mockito.Mockito.when(configCenter.listNamespaces()).thenReturn(namespaces);
 
-            Map<String, Object> response = handlerWithInvoker("infra:config:view", configCenter).handle(
+            Map<String, Object> response = (Map<String, Object>) handlerWithInvoker("infra:config:view", configCenter).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"name\":\"tool/infra_config_center.list-configs\"},"
                             + "\"argument\":{\"name\":\"namespaceId\",\"value\":\"\"}}}",
@@ -288,13 +288,13 @@ public final class McpEndpointTests {
         @Test
         void completionNamespaceIdIsEmptyWhenUnavailableOrUnpermitted() {
             // ① 派发器不是 McpToolInvoker（测试替身/宿主自定义派发）：如实为空
-            assertTrue(completionValues(handler(null).handle(
+            assertTrue(completionValues((Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"name\":\"tool/infra_config_center.list-configs\"},"
                             + "\"argument\":{\"name\":\"namespaceId\",\"value\":\"\"}}}", AUTH))
                     .isEmpty());
             // ② invoker 未装配 configCenterService：如实为空（不能假装列出命名空间）
-            assertTrue(completionValues(handlerWithInvoker("infra:config:view", null).handle(
+            assertTrue(completionValues((Map<String, Object>) handlerWithInvoker("infra:config:view", null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"name\":\"tool/infra_config_center.diff\"},"
                             + "\"argument\":{\"name\":\"leftNamespaceId\",\"value\":\"\"}}}", AUTH))
@@ -306,7 +306,7 @@ public final class McpEndpointTests {
                     io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO.builder()
                             .namespaceId("qa-ns").namespaceName("qa").environment("qa")
                             .configCount(1).scope("ALL").build()));
-            assertTrue(completionValues(handlerWithInvoker("infra:connection:view", configCenter).handle(
+            assertTrue(completionValues((Map<String, Object>) handlerWithInvoker("infra:connection:view", configCenter).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"completion/complete\",\"params\":"
                             + "{\"ref\":{\"name\":\"tool/infra_config_center.get-config\"},"
                             + "\"argument\":{\"name\":\"namespaceId\",\"value\":\"\"}}}", AUTH))
@@ -318,8 +318,9 @@ public final class McpEndpointTests {
         @Test
         void promptsListCarriesTheTwoTroubleshootingPrompts() {
             @SuppressWarnings("unchecked")
-            Map<String, Object> result = (Map<String, Object>) handler(null).handle(
-                    "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"prompts/list\"}", AUTH).get("result");
+            Map<String, Object> response = (Map<String, Object>) handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"prompts/list\"}", AUTH);
+            Map<String, Object> result = (Map<String, Object>) response.get("result");
             List<?> prompts = (List<?>) result.get("prompts");
             assertEquals(5, prompts.size(), "P1 后提示词共 5 条");
             List<String> names = new ArrayList<String>();
@@ -331,10 +332,11 @@ public final class McpEndpointTests {
 
             // get 渲染：参数填入 + 保留「生产写硬禁」措辞（措辞丢失是风格回归）
             @SuppressWarnings("unchecked")
-            Map<String, Object> rendered = (Map<String, Object>) handler(null).handle(
+            Map<String, Object> raw = (Map<String, Object>) handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"prompts/get\",\"params\":{\"name\":\""
                             + McpPromptRegistry.TROUBLESHOOT_CONNECTION + "\",\"arguments\":"
-                            + "{\"connection\":\"行情主库\"}}}", AUTH).get("result");
+                            + "{\"connection\":\"行情主库\"}}}", AUTH);
+            Map<String, Object> rendered = (Map<String, Object>) raw.get("result");
             String text = String.valueOf(rendered.get("messages"));
             assertTrue(text.contains("行情主库"));
             assertTrue(text.contains("硬禁"), "排障提示词必须保留生产写硬禁措辞：" + text);
