@@ -59,7 +59,7 @@
 |---|---|---|
 | 13 项核心动作可用 | 每项"结果非空"，连续两次失败才判 FAIL | `/opt/app/quotehub/tools/health_probe.py` |
 | 失败留痕 | `logs/health_probe.log` 写完整输出 | 同上（包装器 `run_health_probe.sh`） |
-| 交互回归（10 项） | 前缀 chips / Ctrl+K / 右键菜单 / 空状态出口 / 三页复制链接 / 抽屉可拉伸 / 两页键盘 | `quotehub-ops/regression_probe.mjs` |
+| 交互回归（12 项） | 前缀 chips / Ctrl+K / 右键菜单 / 空状态出口 / 三页复制链接 / YAML 高亮 / 超长值折叠 / 抽屉可拉伸 / 两页键盘 | `quotehub-ops/regression_probe.mjs` |
 
 ## 使用建议
 
