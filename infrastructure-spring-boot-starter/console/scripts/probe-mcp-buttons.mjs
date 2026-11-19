@@ -6,8 +6,17 @@
  * 能点、不报错，唯一错的是「点了之后发生的事」不是按钮上写的那件。
  * 2026-11-19 就是靠手工点才发现「密钥卡片的『审计』其实留在 04、打开的是检查器的调用页签」。
  *
- * <p>用法：`node scripts/probe-mcp-buttons.mjs [工作台序号 0-4] [只测某个按钮文案]`
+ * <p>用法：
+ * <pre>
+ *   node scripts/probe-mcp-buttons.mjs              # MCP 01 接入总览
+ *   node scripts/probe-mcp-buttons.mjs 4            # MCP 第 5 个工作台
+ *   node scripts/probe-mcp-buttons.mjs --route '#/connections'      # 别的页面也扫
+ *   node scripts/probe-mcp-buttons.mjs --route '#/sources'
+ * </pre>
  * 前置：预览站已起（`npm run preview`）。
+ *
+ * <p>注：文件名带 mcp，但 `--route` 让它能扫任何页面——最早只为 MCP 写，后来发现
+ * 另外三页的按钮同样没人点过。
  *
  * <p>**它只负责「有没有反应」，不负责「内容对不对」**：判据是
  * ①是否切了工作台 ②是否开弹层/抽屉 ③是否有 toast ④正文长度是否明显变化。
@@ -22,8 +31,25 @@ import { existsSync } from 'node:fs';
 
 const CDP_PORT = Number(process.env.CDP_PORT || 9535);
 const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
-const TAB_INDEX = Number(process.argv[2] ?? 0);
-const ONLY = process.argv[3] ?? '';
+const argOf = (name, fallback) => {
+  const index = process.argv.indexOf('--' + name);
+  if (index < 0) return fallback;
+  const next = process.argv[index + 1];
+  return next === undefined || next.startsWith('--') ? fallback : next;
+};
+const ROUTE = argOf('route', '#/mcp');
+const IS_MCP = ROUTE.startsWith('#/mcp');
+// 位置参数只认「不以 -- 开头、且不是某个 --flag 的值」的那两个。
+// 2026-11-19 踩过：写成 `--route '#/x'` 时 process.argv[3] 是 '#/x'，
+// 被当成 ONLY → 每个按钮都 `continue`，输出只有表头、看起来像"探针不工作"。
+const positionals = [];
+for (let i = 2; i < process.argv.length; i += 1) {
+  const current = process.argv[i];
+  if (current.startsWith('--')) { i += 1; continue; }
+  positionals.push(current);
+}
+const TAB_INDEX = Number(positionals[0] ?? 0);
+const ONLY = positionals[1] ?? '';
 
 const chromePath = [
   process.env.CHROME_PATH,
@@ -83,10 +109,12 @@ try {
 
   /** 每次都从干净状态开始：整页导航 → 点 rail → 等渲染。 */
   const reset = async () => {
-    await send('Page.navigate', { url: `http://127.0.0.1:${PREVIEW_PORT}/index.html?t=${Date.now()}#/mcp` });
-    await sleep(3200);
-    await evaluate(`document.querySelectorAll('.mcp-rail-item')[${TAB_INDEX}]?.click()`);
-    await sleep(1500);
+    await send('Page.navigate', { url: `http://127.0.0.1:${PREVIEW_PORT}/index.html?t=${Date.now()}${ROUTE}` });
+    await sleep(3400);
+    if (IS_MCP) {
+      await evaluate(`document.querySelectorAll('.mcp-rail-item')[${TAB_INDEX}]?.click()`);
+      await sleep(1500);
+    }
   };
   const snapshot = () => evaluate(`(() => {
     const active = (document.querySelector('.mcp-rail-item.is-active')?.innerText || '').replace(/\\s+/g, ' ').split(' ')[0];
@@ -96,9 +124,10 @@ try {
     return { active, modal, toast, stageLen };
   })()`);
 
+  const CONTAINER = IS_MCP ? '.mcp-stage' : '.infra-console-body';
   await reset();
   const labels = JSON.parse(await evaluate(`(() => {
-    const stage = document.querySelector('.mcp-stage');
+    const stage = document.querySelector('${CONTAINER}');
     if (!stage) return '[]';
     const names = [...stage.querySelectorAll('button')]
       .filter((b) => b.offsetParent !== null)
@@ -106,7 +135,7 @@ try {
       .filter((t) => t && t.length <= 14);
     return JSON.stringify([...new Set(names)]);
   })()`));
-  console.log(`工作台 ${TAB_INDEX} 的按钮（${labels.length}）：`, labels.join(' | '));
+  console.log(`${ROUTE} 的按钮（${labels.length}）：`, labels.join(' | '));
 
   for (const label of labels) {
     if (ONLY && label !== ONLY) continue;
@@ -115,23 +144,29 @@ try {
       console.log(`  跳过破坏性：${label}`);
       continue;
     }
-    await reset();
-    const before = await snapshot();
-    const clicked = await evaluate(`(() => {
-      const stage = document.querySelector('.mcp-stage');
-      const b = [...stage.querySelectorAll('button')].find((el) => (el.textContent || '').trim().replace(/\\s+/g, ' ') === ${JSON.stringify(label)});
-      if (!b || b.offsetParent === null) return false;
-      b.click();
-      return true;
-    })()`);
-    await sleep(1500);
-    const after = await snapshot();
-    const delta = [];
-    if (after.active !== before.active) delta.push(`跳到 ${after.active}`);
-    if (after.modal !== '-') delta.push(after.modal);
-    if (after.toast) delta.push(`toast「${after.toast}」`);
-    if (Math.abs(after.stageLen - before.stageLen) > 40) delta.push(`内容 ${before.stageLen}→${after.stageLen}`);
-    console.log(`  「${label}」${clicked ? '' : '（点不到/已禁用）'} → ${delta.length ? delta.join(' / ') : '没有任何可见变化'}`);
+    try {
+      await reset();
+      const before = await snapshot();
+      const clicked = await evaluate(`(() => {
+        const stage = document.querySelector('${CONTAINER}');
+        if (!stage) return false;
+        const b = [...stage.querySelectorAll('button')].find((el) => (el.textContent || '').trim().replace(/\\s+/g, ' ') === ${JSON.stringify(label)});
+        if (!b || b.offsetParent === null) return false;
+        b.click();
+        return true;
+      })()`);
+      await sleep(1500);
+      const after = await snapshot();
+      const delta = [];
+      if (after.active !== before.active) delta.push(`跳到 ${after.active}`);
+      if (after.modal !== '-') delta.push(after.modal);
+      if (after.toast) delta.push(`toast「${after.toast}」`);
+      if (Math.abs(after.stageLen - before.stageLen) > 40) delta.push(`内容 ${before.stageLen}→${after.stageLen}`);
+      console.log(`  「${label}」${clicked ? '' : '（点不到/已禁用）'} → ${delta.length ? delta.join(' / ') : '没有任何可见变化'}`);
+    } catch (error) {
+      // 单个按钮出错不该让整趟静默中断：把错误印在这一行上，继续下一个
+      console.log(`  「${label}」→ 探针出错：${error.message.slice(0, 80)}`);
+    }
   }
 } catch (error) {
   console.error('[FAIL] ' + error.message);
