@@ -7,9 +7,11 @@ import {
   Form,
   Input,
   InputNumber,
-  message,
 } from 'antd';
 import DrawerFooter from '../components/DrawerFooter';
+// 2026-11-19 R23b：反馈迁 notify 单源（useMessage→notify，文案不变）；R24（R11 复活）：
+// 保存成功的 toast 附「打开」动作——保存→直接 window.open 新窗口验证，闭环不摆设。
+import { notify } from '../components/NoticeHost';
 import { useModalEnter } from '../hooks/useModalEnter';
 import { createPlatformLink, updatePlatformLink } from '../api/infrastructure';
 import type { InfrastructurePlatformLinkVO } from '../api/infrastructure';
@@ -42,7 +44,6 @@ export default function PlatformLinkEditModal({
   onSaved,
 }: PlatformLinkEditModalProps) {
   const [form] = Form.useForm<PlatformLinkFormValues>();
-  const [messageApi, contextHolder] = message.useMessage();
   const [submitting, setSubmitting] = useState(false);
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   // 勾选「清除已登记密码」时禁用并清空密码框——两者同填时 buildPlatformLinkSavePayload
@@ -87,7 +88,7 @@ export default function PlatformLinkEditModal({
 
   const handleOk = () => {
     if (sessionExpired) {
-      messageApi.warning('门户会话已失效，请回到门户重新进入本控制台');
+      notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
     }
     form
@@ -98,16 +99,31 @@ export default function PlatformLinkEditModal({
         try {
           if (editing) {
             await updatePlatformLink(editing.id, payload);
-            messageApi.success(`已保存「${payload.linkName}」`);
           } else {
             await createPlatformLink(payload);
-            messageApi.success(`已新增「${payload.linkName}」`);
           }
+          // 2026-11-19 R24（R11 复活）：首个附动作 toast——保存成功直接给「打开」
+          // 出口（window.open 新窗口验证刚存的地址），保存→验证真闭环，不是摆设。
+          // url 已过必填+http/https 校验；仍按 VO 字段判空防御（空则按钮无害 no-op）。
+          // noopener,noreferrer 与 PlatformLinkCard 的外链纪律同款。
+          const savedUrl = (values.url || '').trim();
+          notify('链接已保存', {
+            tone: 'success',
+            action: {
+              label: '打开',
+              onAction: () => {
+                if (savedUrl) {
+                  window.open(savedUrl, '_blank', 'noopener,noreferrer');
+                }
+              },
+            },
+          });
           onSaved();
         } catch (error) {
           const apiError = error instanceof ApiError ? error : null;
-          messageApi.error(
+          notify(
             platformLinkErrorText(apiError?.domainCode ?? '', apiError?.message),
+            { tone: 'warning' },
           );
         } finally {
           setSubmitting(false);
@@ -149,7 +165,6 @@ export default function PlatformLinkEditModal({
         </DrawerFooter>
       )}
     >
-      {contextHolder}
       <Form
         form={form}
         layout="vertical"

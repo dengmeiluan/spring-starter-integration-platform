@@ -17,6 +17,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * JSON-RPC 2.0 / MCP streamable-HTTP 处理器（不依赖 Spring，便于单测）。
@@ -26,8 +30,10 @@ import java.util.Set;
  * {@code tools/call} / {@code resources/list} / {@code resources/templates/list} /
  * {@code resources/read} / {@code prompts/list} / {@code prompts/get} /
  * {@code completion/complete} / {@code notifications/*}。
- * 2026-11-19 R20 增补 {@code logging/setLevel}（会话日志级别，四级枚举，
- * 级别存储就绪、过滤输出点后续接——见 {@link #logLevel} 的诚实边界注释）。
+ * 2026-11-19 R20 增补 {@code logging/setLevel}（会话日志级别，四级枚举）；
+ * R26 起过滤点接线（tools/call 派发与 completion 记 debug、拒绝记 warning，
+ * 输出前按 setLevel 的动态级别做方法级守卫 {@link #levelEnabled}）；
+ * R27 起级别按 keyId 隔离存储（见 {@link #perKeyLevels}）。
  * 认证 fail-closed：除 {@code initialize} / {@code ping} / {@code server/discover} 外，
  * 一律要求有效 Bearer key。
  *
@@ -49,6 +55,15 @@ public class McpJsonRpcHandler {
     /** 实现基线（协议身份仍以 {@link McpProtocol#BASELINE} 为唯一真相）。 */
     public static final String PROTOCOL_VERSION = McpProtocol.BASELINE;
 
+    /**
+     * 2026-11-19 R26：本类的排障日志（三条，不灌水）——tools/call 派发 debug
+     * （工具/动作/耗时）、拒绝 warning（原因/主体）、completion debug（候选数）。
+     * 输出前一律过 {@link #levelEnabled} 方法级守卫，为什么：slf4j 自身的级配是
+     * 静态的（改 logback 配置文件），而 MCP setLevel 是**客户端可在运行期动的**，
+     * 两者不是同一维度；守卫点必须看得到「这个客户端设到了哪级」。
+     */
+    private static final Logger LOG = LoggerFactory.getLogger(McpJsonRpcHandler.class);
+
     private final McpToolRegistry registry;
     private final McpAccessService accessService;
     private final McpToolDispatcher dispatcher;
@@ -61,16 +76,19 @@ public class McpJsonRpcHandler {
     /** 端点路径（服务卡如实回报，不写死 /mcp）。 */
     private final String endpointPath;
     /**
-     * 2026-11-19 R20：{@code logging/setLevel} 设置的会话日志级别（null = 客户端未设置）。
+     * 2026-11-19 R27：{@code logging/setLevel} 的级别存储，按 keyId 隔离（桶 → 级别）。
      *
-     * <p>为什么 volatile + 随 handler 实例而不是按连接/会话存：本服务是 streamable-HTTP
-     * 单端点、handler 是单例，没有「一条连接一个 handler」的会话载体；MCP 也没有
-     * logging/getLevel 反查方法，跨请求可观测性靠 {@link #getLogLevel()} 给测试与运维。
+     * <p>为什么不再是 R20 的单个 volatile 字段：传输是无状态 HTTP + 每请求认证
+     * （keyId 在 principal 里），多个客户端共享同一个 handler 单例——单字段意味着
+     * A 客户端 setLevel 会静默覆盖 B 客户端的设置，谁都不知道是谁改的。按 keyId 分桶后
+     * 各客户端互不干扰；桶键见 {@link #levelBucket}（store key 用 keyId，yml bootstrap
+     * key 无 keyId，共用固定桶 {@link #BOOTSTRAP_LEVEL_BUCKET}）。
      *
-     * <p><b>诚实边界</b>：本类没有日志输出点（不依赖 Spring、无 logger），所以这里
-     * 只落「级别存储」——过滤输出的接线点后续批接，绝不在没有过滤行为时假装有。
+     * <p>跨请求可观测性（MCP 没有 logging/getLevel 反查方法）靠
+     * {@link #getLogLevel(String)} 给测试与运维。
      */
-    private volatile String logLevel;
+    private final ConcurrentHashMap<String, String> perKeyLevels =
+            new ConcurrentHashMap<String, String>();
 
     /** 兼容旧签名（既有测试与宿主自定义装配）：无审计、无资源面。 */
     public McpJsonRpcHandler(McpToolRegistry registry, McpAccessService accessService,
@@ -190,9 +208,10 @@ public class McpJsonRpcHandler {
                 principal = accessService.authenticate(authorizationHeader);
                 response = success(id, complete(params, principal));
             } else if ("logging/setLevel".equals(method)) {
-                // 2026-11-19 R20：会话日志级别（认证后可设；级别校验在 loggingSetLevel 内）
+                // 2026-11-19 R20：会话日志级别（认证后可设；级别校验在 loggingSetLevel 内）；
+                // R27：按当前 principal 的 keyId 分桶存储（bootstrap key 落 __bootstrap 桶）
                 principal = accessService.authenticate(authorizationHeader);
-                response = success(id, loggingSetLevel(params));
+                response = success(id, loggingSetLevel(params, principal));
             } else {
                 throw new McpException(-32601, "METHOD_NOT_FOUND: " + method);
             }
@@ -288,10 +307,8 @@ public class McpJsonRpcHandler {
             accessService.audit(principal, tool, action, false, ex.getMessage());
             accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
             audit("tools/call", tool, false, true, startedAt, context, principal);
-            if (auditRecorder != null) {
-                auditRecorder.logDenied(httpStatusFor(ex.getCode()), ex.getCode(),
-                        keyPrefix(principal), view(context), "tools/call", context.getHttp());
-            }
+            // R26：拒绝 warning 收敛在 logDenied（warning 起步——拒绝必须可见）
+            logDenied(ex, principal, "tools/call", context);
             return withProtocolFields(failure(id, ex), context);
         } catch (RuntimeException ex) {
             // 非领域异常也要落账：错误计数是「这把 key 不好用」的唯一证据
@@ -309,6 +326,12 @@ public class McpJsonRpcHandler {
         if (auditRecorder != null) {
             auditRecorder.logCall(principal.getName(), "tools/call", tool, view(context),
                     System.currentTimeMillis() - startedAt);
+        }
+        if (levelEnabled(sessionLevel(principal), "debug")) {
+            // 2026-11-19 R26：排障主线索——哪个 key、调了什么工具/动作、耗时多少
+            LOG.debug("[mcp-call] tools/call key={} tool={} action={} ms={}",
+                    keyPrefix(principal), tool, action,
+                    Long.valueOf(System.currentTimeMillis() - invokeStartedAt));
         }
         return withProtocolFields(success(id, contentResult(data)), context);
     }
@@ -345,10 +368,8 @@ public class McpJsonRpcHandler {
             accessService.recordCall(principal, "resources/read", false,
                     System.currentTimeMillis() - readStartedAt);
             audit("resources/read", uri, false, true, startedAt, context, principal);
-            if (auditRecorder != null) {
-                auditRecorder.logDenied(httpStatusFor(ex.getCode()), ex.getCode(),
-                        keyPrefix(principal), view(context), "resources/read", context.getHttp());
-            }
+            // R26：拒绝 warning 收敛在 logDenied（与 tools/call 同一出口，不漏不重）
+            logDenied(ex, principal, "resources/read", context);
             return withProtocolFields(failure(id, ex), context);
         }
         accessService.recordCall(principal, "resources/read", true,
@@ -419,6 +440,12 @@ public class McpJsonRpcHandler {
                 ? new ArrayList<String>(candidates.subList(0, COMPLETION_LIMIT)) : candidates);
         completion.put("total", Integer.valueOf(candidates.size()));
         completion.put("hasMore", Boolean.valueOf(hasMore));
+        if (levelEnabled(sessionLevel(principal), "debug")) {
+            // 2026-11-19 R26：补全是「尽力而为」语义（认不出就静默回空），
+            // debug 里留一条候选数线索，否则「为什么补全是空的」无从查起
+            LOG.debug("[mcp] completion/complete key={} candidates={}",
+                    keyPrefix(principal), Integer.valueOf(candidates.size()));
+        }
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("completion", completion);
         return result;
@@ -515,26 +542,105 @@ public class McpJsonRpcHandler {
             new LinkedHashSet<String>(Arrays.asList("debug", "info", "warning", "error"));
 
     /**
-     * {@code logging/setLevel}：校验并存储级别，返回空 result（MCP 规范的成功形状是
-     * 空 {@code {}}，外层 {@link #withProtocolFields} 会统一补 {@code resultType}）。
+     * 2026-11-19 R27：yml bootstrap key（无 keyId）共用的级别桶。多个 yml key 共享
+     * 一个桶是有意取舍：yml key 本来就是运维级兜底通道，不存在「两个运维各要各的
+     * 日志级别」的场景；为它们各开桶需要拿 name 当键，反而引入「改 yml name = 丢级别」
+     * 的隐性行为。
+     */
+    static final String BOOTSTRAP_LEVEL_BUCKET = "__bootstrap";
+
+    /**
+     * 2026-11-19 R26：未设置级别时的回落值。为什么是 info 而不是 debug：
+     * debug 全开在生产是把每一次 tools/call 都打进日志（刷屏 + 日志体积）；
+     * 是 error 则会吞掉拒绝 warning 这类排障主线索。info 是两者间的诚实默认。
+     */
+    static final String DEFAULT_LOG_LEVEL = "info";
+
+    /**
+     * 级别序（debug &lt; info &lt; warning &lt; error）。Java 8 没有 Map.of 也没有
+     * switch 表达式，手写 rank：四处 if 的成本低于一个可变共享 Map 结构。
+     * 返回 -1 = 未识别（null / 未知值），调用方自行决定回落。
+     */
+    static int levelRank(String level) {
+        if ("debug".equals(level)) {
+            return 0;
+        }
+        if ("info".equals(level)) {
+            return 1;
+        }
+        if ("warning".equals(level)) {
+            return 2;
+        }
+        if ("error".equals(level)) {
+            return 3;
+        }
+        return -1;
+    }
+
+    /**
+     * 2026-11-19 R26 过滤判定（纯函数，测试直测它而不是真日志框架）：
+     * {@code configured} 是 logging/setLevel 设的级别，{@code loggerLevel} 是这条日志
+     * 想用的级别；日志级别**不低于**设定值才放行——设 error 时 debug/warning 被拦，
+     * 设 debug 时全放行。configured 为 null/未知（未设置的 key）按
+     * {@link #DEFAULT_LOG_LEVEL} 回落，所以「未设 key」的 debug 日志默认不输出。
+     */
+    static boolean levelEnabled(String configured, String loggerLevel) {
+        int configuredRank = levelRank(configured);
+        if (configuredRank < 0) {
+            configuredRank = levelRank(DEFAULT_LOG_LEVEL);
+        }
+        return levelRank(loggerLevel) >= configuredRank;
+    }
+
+    /**
+     * principal → 级别桶（R27）：store key 用 keyId（面板签发的每把 key 各自独立）；
+     * yml bootstrap key 无 keyId，连同匿名请求（拒绝发生在认证前，拿不到主体）一起
+     * 落 {@link #BOOTSTRAP_LEVEL_BUCKET}。
+     */
+    static String levelBucket(McpPrincipal principal) {
+        return principal == null || principal.getKeyId() == null
+                ? BOOTSTRAP_LEVEL_BUCKET : principal.getKeyId();
+    }
+
+    /** 当前主体已设置的级别（null = 未设置，过滤时由 levelEnabled 回落 info）。 */
+    private String sessionLevel(McpPrincipal principal) {
+        return perKeyLevels.get(levelBucket(principal));
+    }
+
+    /**
+     * {@code logging/setLevel}：校验并存储级别（R27：按当前 principal 的桶），
+     * 返回空 result（MCP 规范的成功形状是空 {@code {}}，外层 {@link #withProtocolFields}
+     * 会统一补 {@code resultType}）。
      *
      * <p>非法/缺失 level 报 {@code -32602}（INVALID_PARAMS）并在消息里给出合法值全集
      * ——与 P0 参数严格化同一条判例：静默回落默认值对模型是陷阱。
      */
-    private Map<String, Object> loggingSetLevel(JsonNode params) {
+    private Map<String, Object> loggingSetLevel(JsonNode params, McpPrincipal principal) {
         String level = params != null && params.hasNonNull("level")
                 ? params.get("level").asText() : null;
         if (level == null || !LOG_LEVELS.contains(level)) {
             throw McpException.invalidParams("level 缺失或非法：合法值是 "
                     + new ArrayList<String>(LOG_LEVELS) + "，实际收到:\"" + level + "\"");
         }
-        this.logLevel = level;
+        perKeyLevels.put(levelBucket(principal), level);
         return new LinkedHashMap<String, Object>();
     }
 
-    /** 当前会话日志级别（null = 客户端未设置）。给测试与运维观测用——MCP 没有反查方法。 */
+    /**
+     * 观测口径（R27，测试/运维用）：按桶查询已设置的级别，未设置为 null——
+     * 与「显式设了 info」可区分；过滤行为上的回落（info）在 {@link #levelEnabled}。
+     * MCP 没有反查方法，这个 getter 是唯一的观测面。
+     */
+    public String getLogLevel(String keyId) {
+        return perKeyLevels.get(keyId);
+    }
+
+    /**
+     * R20 无参版（兼容既有测试与宿主观测）：bootstrap 桶的级别。
+     * yml key 是它最自然的服务对象——「没设」返回 null 的语义与 R20 完全一致。
+     */
     public String getLogLevel() {
-        return logLevel;
+        return getLogLevel(BOOTSTRAP_LEVEL_BUCKET);
     }
 
     // ───────────────────────── initialize ─────────────────────────
@@ -611,6 +717,13 @@ public class McpJsonRpcHandler {
     }
 
     private void logDenied(McpException ex, McpPrincipal principal, String method, McpCallContext context) {
+        // 2026-11-19 R26：拒绝 warning 放在 auditRecorder 判空之前——老构造器路径
+        // （未装配审计）也要看得到拒绝；401/403/429 的排障入口就是这条。
+        // warning 起步：拒绝不是 debug 级噪声，但也不到 error（服务本身没坏）。
+        if (levelEnabled(sessionLevel(principal), "warning")) {
+            LOG.warn("[mcp-denied] method={} key={} code={} reason={}", method,
+                    keyPrefix(principal), Integer.valueOf(ex.getCode()), ex.getMessage());
+        }
         if (auditRecorder == null) {
             return;
         }

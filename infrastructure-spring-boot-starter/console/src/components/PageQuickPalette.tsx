@@ -22,14 +22,20 @@ export type QuickAction = {
   run: () => void;
 };
 
-/** 六页导航动作（hash 路由直跳；各页附赠，不重复造）。 */
+/**
+ * 六页导航动作（hash 路由直跳；各页附赠，不重复造）。
+ * R28（2026-11-19，对标 ES 法则 3 的可键入别名）：label 是中文，键盘用户敲不出——
+ * 每条附拼音首字母 hint（词内各字首字母、词间空格：连接中心→lj zx、资源中心→zy、
+ * 平台链接→pt、接入与规则→jr、服务配置→fw）。paletteScore 已吃 hint 语料，
+ * 敲 'lj' 即命中「打开 连接中心」，无需改打分算法。
+ */
 const NAV_ACTIONS: QuickAction[] = [
-  { id: 'nav/connections', label: '打开 连接中心', run: () => { window.location.hash = '#/connections'; } },
-  { id: 'nav/resource-locator', label: '打开 资源中心', run: () => { window.location.hash = '#/resource-locator'; } },
-  { id: 'nav/platform-links', label: '打开 平台链接', run: () => { window.location.hash = '#/platform-links'; } },
-  { id: 'nav/sources', label: '打开 接入与规则', run: () => { window.location.hash = '#/sources'; } },
-  { id: 'nav/config-center', label: '打开 服务配置', run: () => { window.location.hash = '#/config-center'; } },
-  { id: 'nav/mcp', label: '打开 MCP 接入', run: () => { window.location.hash = '#/mcp'; } },
+  { id: 'nav/connections', label: '打开 连接中心', hint: 'lj zx', run: () => { window.location.hash = '#/connections'; } },
+  { id: 'nav/resource-locator', label: '打开 资源中心', hint: 'zy', run: () => { window.location.hash = '#/resource-locator'; } },
+  { id: 'nav/platform-links', label: '打开 平台链接', hint: 'pt', run: () => { window.location.hash = '#/platform-links'; } },
+  { id: 'nav/sources', label: '打开 接入与规则', hint: 'jr', run: () => { window.location.hash = '#/sources'; } },
+  { id: 'nav/config-center', label: '打开 服务配置', hint: 'fw', run: () => { window.location.hash = '#/config-center'; } },
+  { id: 'nav/mcp', label: '打开 MCP 接入', hint: 'mcp', run: () => { window.location.hash = '#/mcp'; } },
 ];
 
 export default function PageQuickPalette({ actions }: { actions: QuickAction[] }) {

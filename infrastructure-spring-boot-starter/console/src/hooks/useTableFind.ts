@@ -51,6 +51,21 @@ export interface UseTableFindOptions<T> {
   containerRef: RefObject<HTMLElement | null>;
   /** 表格可见且页面非弹层态才接管 Ctrl+F。 */
   enabled: boolean;
+  /**
+   * R29（2026-11-19）：命中行不在 DOM（窗口化表渲染窗外）时回调——hook 只报
+   * 「游标出窗」，怎么按行高滑窗是页面的事（行高/窗口机制 hook 不知情）。
+   * 不传则保持旧行为（scrollIntoView 落空即静默，非窗口化表无感）。
+   */
+  onCursorOutOfView?: (rowIndex: number) => void;
+}
+
+/**
+ * R29（2026-11-19）窗口化协议行属性：页面在行元素上挂 data-find-row=rows 序
+ * （antd Table 经 onRow 顺手带上），hook 侧据此判定「页面接入了本协议」——
+ * 命中行查不到且协议在场才是「窗外」，否则可能是行定位机制缺失，不上报。
+ */
+export function hitRowDataAttr(rowIndex: number): { 'data-find-row': string } {
+  return { 'data-find-row': String(rowIndex) };
 }
 
 /** 按键目标是否处于输入态（输入框/文本域/下拉/可编辑区）——输入态让出 Ctrl+F。 */
@@ -107,15 +122,28 @@ export function useTableFind<T>(opts: UseTableFindOptions<T>) {
     setHitIndex((current) => clampCursor(current, hitCount));
   }, [hitCount]);
 
-  // 当前命中行滚到视口中央（antd 行有 data-row-key，按 rowKey 定位）
+  // 当前命中行滚到视口中央（antd 行有 data-row-key，按 rowKey 定位）；
+  // R29（2026-11-19）：行不在 DOM（窗口化表渲染窗外）→ 交 onCursorOutOfView 由
+  // 页面按行高滑窗。双路定位：antd data-row-key 优先，窗口化协议 data-find-row 次之。
   useEffect(() => {
     if (!hitCount || hitIndex < 1) return;
-    const row = rows[hits[hitIndex - 1]];
+    const hitRowIdx = hits[hitIndex - 1];
+    const row = rows[hitRowIdx];
     if (!row) return;
-    const key = optsRef.current.rowKey(row);
+    const { rowKey, onCursorOutOfView } = optsRef.current;
     const container = optsRef.current.containerRef.current;
-    const rowEl = container?.querySelector<HTMLElement>(`tr[data-row-key="${cssEscape(key)}"]`);
-    rowEl?.scrollIntoView({ block: 'center' });
+    const key = rowKey(row);
+    const rowEl = container?.querySelector<HTMLElement>(`tr[data-row-key="${cssEscape(key)}"]`)
+      ?? container?.querySelector<HTMLElement>(`tr[data-find-row="${hitRowIdx}"]`);
+    if (rowEl) {
+      rowEl.scrollIntoView({ block: 'center' });
+      return;
+    }
+    // 回调门槛：页面挂过 data-find-row（hitRowDataAttr 协议在场）才说明行不在 DOM
+    // 是「窗外」而非「行定位机制缺失」；不传回调时保持旧有静默落空（向后兼容）
+    if (onCursorOutOfView && document.querySelector('[data-find-row]')) {
+      onCursorOutOfView(hitRowIdx);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hitIndex, hitCount]);
 

@@ -142,3 +142,48 @@ test('ConsoleApp 挂载在场：单源载体必须真实挂一次', () => {
   assert.match(app, /<NoticeHost \/>/, '根布局末尾必须挂载 <NoticeHost />——不挂则所有 notify 全部静默');
   assert.equal((app.match(/<NoticeHost \/>/g) || []).length, 1, '全站只允许挂载一个实例');
 });
+
+// ── R23a（2026-11-19）：api/connections 层 antd message 收编 notify 单源 ──────────
+// request.ts 是非 React 模块，正是 notify 模块级函数的设计场景；其余三文件本就
+// 无 antd 依赖（同名 message 是局部变量），钉死不许回流。
+const request = read('src', 'api', 'request.ts');
+const apiError = read('src', 'api', 'apiError.ts');
+const secretActions = read('src', 'features', 'connections', 'connectionSecretActions.ts');
+const capabilities = read('src', 'features', 'connections', 'connectionCapabilities.ts');
+const R23A_FILES: Array<[string, string]> = [
+  ['request.ts', request],
+  ['apiError.ts', apiError],
+  ['connectionSecretActions.ts', secretActions],
+  ['connectionCapabilities.ts', capabilities],
+];
+
+test('R23a: 四文件不再 import antd message（回流即无 App 上下文静默坑）', () => {
+  for (const [name, source] of R23A_FILES) {
+    assert.doesNotMatch(
+      source,
+      /from 'antd\/\S*message'|import \{[^}]*\bmessage\b[^}]*\} from 'antd'/,
+      `${name} 不得引入 antd 静态 message——无 App 上下文时静默不显示（既知坑）`,
+    );
+    assert.doesNotMatch(
+      source,
+      /message\.(success|error|warning|info|loading|open)\(/,
+      `${name} 不得调用 antd 静态 message API——反馈一律走 notify 单源`,
+    );
+  }
+});
+
+test('R23a: request.ts 全局兜底错误 notify 接线在场（两处，tone=warning，门控不动）', () => {
+  // 文案保持原样透传 apiError.message；message.error 无 error 档，落最近警示档 warning
+  assert.match(request, /import \{ notify \} from '\.\.\/components\/NoticeHost';/, '缺少 notify 单源导入');
+  assert.equal(
+    (request.match(/notify\(apiError\.message, \{ tone: 'warning' \}\)/g) || []).length,
+    2,
+    '信封失败与 HTTP 失败两条全局兜底都必须走 notify——少一处该路径错误即失声',
+  );
+  // shouldPresentRequestError 门控（optionalAuthProbe/suppressGlobalError 静默是设计）必须保留
+  assert.equal(
+    (request.match(/shouldPresentRequestError\(/g) || []).length,
+    2,
+    '静默门控不得被迁移顺手删掉——预取探测静默失败是设计',
+  );
+});

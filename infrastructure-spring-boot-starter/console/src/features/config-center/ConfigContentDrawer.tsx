@@ -1,8 +1,11 @@
 import { classifyConfigLine, configValueKind, jsonLineTokens } from './configLineTokenize';
 import React, { useState } from 'react';
-import { Alert, Button, Drawer, Skeleton, Space, Typography, message } from 'antd';
+import { Alert, Button, Drawer, Skeleton, Space, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import type { ConfigContent } from '../../api/configCenter';
+// 2026-11-19 R23b：复制反馈迁 notify 单源——antd message 在无 App 上下文时静默不显示（既知坑）；
+// 抽屉内的 failed/masked/truncated Alert 是常驻失败/告知态，由 Alert 承载、不走 toast，保持不动。
+import { notify } from '../../components/NoticeHost';
 import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
 import { configHitPath } from './hitPath';
 import SemanticTag from '../../components/SemanticTag';
@@ -134,9 +137,9 @@ export default function ConfigContentDrawer({
     });
     try {
       const outcome = await copyWithManualFallback(path, '定位路径');
-      message.success(copiedToastText('定位路径', path, outcome));
+      notify(copiedToastText('定位路径', path, outcome), { tone: 'success' });
     } catch {
-      message.error('复制失败，请重试');
+      notify('复制失败，请重试', { tone: 'warning' });
     }
   };
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
@@ -232,9 +235,9 @@ export default function ConfigContentDrawer({
               setCopying(true);
               try {
                 const outcome = await copyWithManualFallback(content.content, content.dataId);
-                message.success(copiedToastText(content.dataId, content.content, outcome));
+                notify(copiedToastText(content.dataId, content.content, outcome), { tone: 'success' });
               } catch {
-                message.error('复制失败，请重试');
+                notify('复制失败，请重试', { tone: 'warning' });
               } finally {
                 setCopying(false);
               }

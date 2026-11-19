@@ -7,6 +7,11 @@ import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditStore;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.mcp.key.InMemoryMcpKeyStore;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
+import io.github.dengmeiluan.infra.mcp.key.McpKeySpec;
+import io.github.dengmeiluan.infra.mcp.key.McpSecretCipher;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
 import org.junit.jupiter.api.Test;
@@ -16,10 +21,14 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.LongSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -430,6 +439,73 @@ class McpProtocolSurfaceTest {
                 "Bearer " + TOKEN);
         assertInvalidParams(missing, "level 缺失必须报 -32602");
         assertNull(handler.getLogLevel(), "被拒的请求不得污染已存储的级别");
+    }
+
+    // ───── 2026-11-19 R26：setLevel 的动态级别做方法级守卫（levelEnabled 纯函数） ─────
+
+    @Test
+    void r26LevelEnabledGuardsLoggerOutputByConfiguredMcpLevel() {
+        // 语义：configured=当前 MCP 会话要求的最低输出级别；loggerLevel=某条日志的级别。
+        // 级别序数 debug(0) < info(1) < warning(2) < error(3)，达标才放行。
+        assertTrue(McpJsonRpcHandler.levelEnabled("debug", "debug"), "configured=debug 全放行");
+        assertTrue(McpJsonRpcHandler.levelEnabled("debug", "error"), "debug 配置下 error 更要出");
+        assertTrue(McpJsonRpcHandler.levelEnabled("warning", "warning"), "恰好达标放行");
+        assertFalse(McpJsonRpcHandler.levelEnabled("error", "debug"), "error 配置拦 debug");
+        assertFalse(McpJsonRpcHandler.levelEnabled("error", "warning"), "error 配置拦 warning");
+        assertFalse(McpJsonRpcHandler.levelEnabled("info", "debug"), "info 配置拦 debug");
+        // null=该会话从未 setLevel：回落 info（与 R20 默认口径一致）——info 及以上放行
+        assertTrue(McpJsonRpcHandler.levelEnabled(null, "info"), "未设置回落 info：info 放行");
+        assertTrue(McpJsonRpcHandler.levelEnabled(null, "error"), "未设置回落 info：error 放行");
+        assertFalse(McpJsonRpcHandler.levelEnabled(null, "debug"), "未设置回落 info：debug 拦");
+    }
+
+    // ───── 2026-11-19 R27：级别按 keyId 会话隔离（perKeyLevels 分桶） ─────
+
+    @Test
+    void r27LogLevelIsolatedPerKeyIdNotGlobal() {
+        McpProperties properties = properties();
+        properties.setKeyEncryptionKey("r27-isolation-key");
+        McpKeyService keyService = new McpKeyService(properties, new InMemoryMcpKeyStore(),
+                new McpSecretCipher(properties.getKeyEncryptionKey()), new McpToolRegistry(),
+                new NoOpInfrastructureAuditLogger(),
+                new java.util.function.LongSupplier() {
+                    @Override public long getAsLong() { return 0L; }
+                },
+                new McpCallAuditRecorder(new InMemoryMcpCallAuditStore(), properties));
+        // 两把 key（issue 需 ADMIN 权限主体——照 McpKeyCallsAuditTest 先例）；
+        // 签发一次性拿全：明文 token（认证用）+ record.getId()（分桶键）
+        McpKeyService.Caller admin = new McpKeyService.Caller("r27-admin",
+                new java.util.HashSet<String>(java.util.Arrays.asList(
+                        McpKeyPermissions.OVERVIEW, McpKeyPermissions.KEY_ISSUE,
+                        McpKeyPermissions.KEY_REVOKE, McpKeyPermissions.KEY_MANAGE_ALL)));
+        McpKeySpec specA = new McpKeySpec();
+        specA.setName("r27-a"); specA.setOwner("r27"); specA.setPermissions(java.util.Arrays.asList("infra:connection:view"));
+        McpKeySpec specB = new McpKeySpec();
+        specB.setName("r27-b"); specB.setOwner("r27"); specB.setPermissions(java.util.Arrays.asList("infra:connection:view"));
+        McpKeyService.Issued issuedA = keyService.issue(admin, specA);
+        McpKeyService.Issued issuedB = keyService.issue(admin, specB);
+        String tokenA = issuedA.getSecret();
+        String tokenB = issuedB.getSecret();
+        String keyIdA = issuedA.getRecord().getId();
+        String keyIdB = issuedB.getRecord().getId();
+
+        McpJsonRpcHandler handler = new McpJsonRpcHandler(new McpToolRegistry(),
+                new McpAccessService(properties, new NoOpInfrastructureAuditLogger(), keyService),
+                okDispatcher(), JSON,
+                new McpCallAuditRecorder(new InMemoryMcpCallAuditStore(), properties),
+                reader(properties), properties, "/mcp");
+
+        // A 设 debug；B 未设——B 不得被 A 污染（旧实现 volatile 全局单值会互相覆盖）
+        handler.handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":{\"level\":\"debug\"}}",
+                "Bearer " + tokenA);
+        assertEquals("debug", handler.getLogLevel(keyIdA), "A 的级别存进 A 的桶");
+        assertNull(handler.getLogLevel(keyIdB), "B 未设置必须为 null,不被 A 污染");
+
+        // B 再设 error——两桶互不覆盖
+        handler.handle("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"logging/setLevel\",\"params\":{\"level\":\"error\"}}",
+                "Bearer " + tokenB);
+        assertEquals("error", handler.getLogLevel(keyIdB), "B 的级别存进 B 的桶");
+        assertEquals("debug", handler.getLogLevel(keyIdA), "B 设置后 A 不被覆盖");
     }
 
     @Test

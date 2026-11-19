@@ -122,6 +122,48 @@
   Enter/Space 开详情(行内可聚焦子元素让位)+Ctrl/Cmd+C 复制行,全齐。
 - 裁决:ES 的 E=展开/Ctrl+S=提交属其写工作流语义,infra 只读控制台无对应动作,不移植。
 
+### R23 [CMP] notify 单源收编(R23a K1/R23b K2+Lead) — ✅ 已落(2026-11-19)
+- R23a:api/request.ts 两处 message.error→notify(warning 档);apiError/
+  connectionCapabilities/connectionSecretActions 核实为零迁移点(局部变量名/
+  依赖注入设计,注入方呈现载体权保留)。
+- R23b:ConfigContentDrawer/PlatformLinksPage/PlatformLinkEditModal/
+  ResourceLocatorPage 四文件迁移;孤儿 contextHolder 由 Lead 清除。
+- ⚠账户 5h 限额阵亡接力:K2 死于任务 4 前,R25 由 Lead 补齐。
+
+### R24 [CMP] R11 复活:首个附动作 toast — ✅ 已落(2026-11-19,K2)
+- 平台链接保存成功→notify('链接已保存',{action:{label:'打开'}})真闭环。
+
+### R25 [CMP] 资源中心筛选回声(ES 法则 24) — ✅ Lead 补齐(2026-11-19)
+- 既有「当前筛选」chips 条带补计数回声:N 项条件·shown/total 行。
+
+### R26 [MCP] logging/setLevel 过滤点接线 — ✅ 已落(2026-11-19,L+Lead 补测)
+- levelEnabled 静态纯函数(级别序数守卫,未设置回落 info)+派发/拒绝点
+  debug 守卫;L 阵亡于写测试,Lead 补 9 断言直测。
+
+### R27 [MCP] 级别存储会话隔离 — ✅ 已落(2026-11-19,L+Lead 补测)
+- perKeyLevels ConcurrentHashMap 按 keyId 分桶(bootstrap 落 __bootstrap 桶);
+- Lead 补双 key 隔离测试(一次性拿全 Issued.getSecret+getRecord().getId,
+  弃 token 反查法)。
+
+### R28 [CMP] ⌘K 拼音首字母别名(ES 法则 3) — ✅ 已落(2026-11-19,K3)
+- NAV 六条+Sources 两动作配拼音 hint(lj/zy/cd…);paletteScore 已吃 hint 字段。
+
+### R29 [CMP] useTableFind 窗口化兜底下沉 — ✅ 已落(2026-11-19,K3+Lead 合并)
+- hook 增 onCursorOutOfView 回调+hitRowDataAttr 协议(data-find-row 属性);
+- 资源中心删私有补偿 effect 改接回调;⚠K3 阵亡留双 onRow,Lead 合并为
+  spread 形态(数据属性并入事件版开头)。
+
+### R30 [CMP] Sources 规则草稿接 useScopedDraft — ⏸ 未启动(排 R33)
+
+### R31 [CMP] 偏好一键重置救急出口(ES 细节) — ✅ 核实已有(2026-11-19)
+- 连接表工具栏已有 resetTablePrefs 入口(列布局一键回注册表默认);preset 目录另有
+  逐条删除。ES 的「只清显示类键不动草稿」语义已天然满足(infra 键空间本就分离)。
+
+### R32 [CMP] 连接表查找语料补人话标签 — ✅ 已落(2026-11-19,Lead)
+- cellText 从整行 JSON 扩为 JSON+健康判定人话(connectionHealthRowPresentation
+  .text)+产品标签(connectionProductLabel)+healthReasonText——此前搜「降级」
+  命中不了 DEGRADED 行(枚举码漏检)。与资源中心页面列文本器同思路。
+
 ### R5+ 续排 backlog
 - R10 [CMP] Enter 分层:表单弹窗 vs 确认层(法则 20)
 - R12 [CMP] 筛选回声:连接中心已有(布局战役 265/272 弹层摘要条+一键清空);

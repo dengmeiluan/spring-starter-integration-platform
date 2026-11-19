@@ -1223,6 +1223,12 @@ test('位置卡同构折叠：结构相同的多环境位置只渲染一次，�
 // ═══ R5/R7/R9 三件上量资源中心主表（2026-11-19，CMP es 法则 15/16/8/19；
 // 连接中心 A1 同款交互，契约与 tableFindContract.test.ts 的连接侧对读）═══
 
+test('R25 筛选回声：条件数 + shown/total 行数（ES 法则 24）', () => {
+  // 筛掉九成数据时必须一眼看出"看到的是子集"——chips 条带上补计数回声
+  assert.match(source, /当前筛选 · \{activeChips\.length\} 项 · \{visibleSource\.length\}\/\{total\} 行/, '缺条件数+shown/total 回声');
+  assert.match(source, /aria-label="当前筛选条件"/, '回声区语义标签丢失');
+});
+
 test('R5 表内查找：useTableFind 接线吃 rowState，rows=所见集、cellText=页面列文本器（2026-11-19）', () => {
   // rows 吃筛选/分页后的 visibleSource（所见即所搜），不是整页 records 也不是窗口切片
   assert.match(source, /useTableFind<InfrastructureResourceGroupVO>\(\{[\s\S]*?rows: visibleSource,/);
@@ -1239,8 +1245,9 @@ test('R5 表内查找：useTableFind 接线吃 rowState，rows=所见集、cellT
   assert.match(source, /findState === 'hit-current' \? 'find-hit-current' : 'find-hit'/);
   assert.match(styles, /tr\.ant-table-row\.find-hit \{/);
   assert.match(styles, /tr\.ant-table-row\.find-hit-current \{/);
-  // 窗口化补偿：窗外命中行按行高直推 scrollTop 滑窗（hook 的 scrollIntoView 在窗外落空的兜底）
-  assert.match(source, /rowH \* hitRow - scroller\.clientHeight \/ 2/);
+  // 窗口化补偿（R29 已改接 hook 的 onCursorOutOfView 回调，旧私有 effect 特征
+  // rowH*hitRow 不再在场——形态由 tableFindContract R29 ④ 锁定，此处只锁接线存在）
+  assert.match(source, /onCursorOutOfView: \(rowIndex\) =>/);
 });
 
 test('R5 表内查找：查找条四件套在场并挂表头行右端，Ctrl+F 捕获接管由 hook 承担（2026-11-19）', () => {
@@ -1256,7 +1263,7 @@ test('R5 表内查找：查找条四件套在场并挂表头行右端，Ctrl+F �
   assert.match(source, /marginLeft: 'auto'/);
   // Ctrl+F 捕获级接管在 useTableFind（hook 侧由 tableFindContract 锁 capture:true +
   // stopPropagation）；页面侧接线 = hook 挂载 + 滚动容器 + 空数据让出
-  assert.match(source, /import \{ useTableFind \} from '\.\.\/hooks\/useTableFind';/);
+  assert.match(source, /import \{ hitRowDataAttr, useTableFind \} from '\.\.\/hooks\/useTableFind';/);
   assert.match(source, /containerRef: findContainerRef/);
   assert.match(source, /findContainerRef\.current = pageRef\.current\s*\n?\s*\?\.querySelector<HTMLElement>\('\.infra-resource-table \.ant-table-body'\)/);
   assert.match(source, /enabled: visibleSource\.length > 0/);

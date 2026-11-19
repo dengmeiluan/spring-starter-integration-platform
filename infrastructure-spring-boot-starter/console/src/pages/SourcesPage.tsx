@@ -445,10 +445,13 @@ export default function SourcesPage() {
   /*
    * CMP R15（2026-11-19，对标 ES 法则 1）：本页动作 + 六页导航进 ⌘K。
    * 动作直接引用既有处理器（折行开关/重新读取），不造第二套状态。
+   * R28（2026-11-19，对标 ES 法则 3）：中文 label 补拼音首字母别名——按核心词
+   * 各字首字母取（折行 zhé háng→zh、重读 chóng dú→cd），与既有英文 hint 同串
+   * 并存；paletteScore 已吃 hint 语料，敲 'zh' 即命中折行动作。
    */
   const quickActions: QuickAction[] = useMemo(() => [
-    { id: 'src/toggle-wrap', label: '切换契约代码折行', hint: 'wrap', run: toggleContractWrap },
-    { id: 'src/reload', label: '重新读取来源目录', hint: 'reload', run: () => { void load(); } },
+    { id: 'src/toggle-wrap', label: '切换契约代码折行', hint: 'wrap zh', run: toggleContractWrap },
+    { id: 'src/reload', label: '重新读取来源目录', hint: 'reload cd', run: () => { void load(); } },
   ], [toggleContractWrap, load]);
   return (
     <div className="sources-page page-panel">

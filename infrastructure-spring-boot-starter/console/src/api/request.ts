@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { message } from 'antd';
+import { notify } from '../components/NoticeHost';
 import { useAuthStore } from '../store/auth';
 import type { ApiResult } from '../types';
 import { ApiError, shouldPresentRequestError, toApiError } from './apiError';
@@ -64,7 +64,9 @@ request.interceptors.response.use(
     if (result.code !== 200) {
       const apiError = toApiError(result, response.status);
       if (shouldPresentRequestError(response.config)) {
-        message.error(apiError.message);
+        // 2026-11-19 R23a：全局兜底错误迁 notify 单源（antd 静态 message 无 App
+        // 上下文时静默不显示，是既知坑）；tone 无 error 档，落最近警示档 warning。
+        notify(apiError.message, { tone: 'warning' });
       }
       return Promise.reject(apiError);
     }
@@ -82,7 +84,8 @@ request.interceptors.response.use(
       // 错误由各页面自行呈现，不做 quotehub 的 /login 跳转。
       useAuthStore.getState().markSessionExpired();
     } else if (shouldPresentRequestError(error.config)) {
-      message.error(apiError.message);
+      // 2026-11-19 R23a：同上，网络层/HTTP 错误的全局兜底也迁 notify 单源。
+      notify(apiError.message, { tone: 'warning' });
     }
     return Promise.reject(apiError);
   },

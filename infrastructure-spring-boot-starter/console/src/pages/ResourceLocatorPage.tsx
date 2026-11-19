@@ -41,7 +41,7 @@ import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { computeMatchedRows, capMatched, isSearching } from '../features/table-align/searchCore';
 import { useSearchDebounce } from '../features/table-align/searchDebounce';
 import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
-import { useTableFind } from '../hooks/useTableFind';
+import { hitRowDataAttr, useTableFind } from '../hooks/useTableFind';
 import { nextCursor, prevCursor } from '../utils/table-core/hitCursor';
 import { aggCellText, rowCountText } from '../features/table-align/aggSummary';
 import { targetRowIndex, findRowElement, type RowNavKey } from '../features/table-align/rowNav';
@@ -1643,25 +1643,18 @@ export default function ResourceLocatorPage() {
     cellText: findCellText,
     containerRef: findContainerRef,
     enabled: visibleSource.length > 0,
+    // R29（2026-11-19）：窗口化兜底下沉——命中行在渲染窗外（DOM 无该行）时 hook 回调，
+    // 按行高直推 scrollTop，滚动监听滑窗把该行渲染出来（navRowFocus 同款机制）；
+    // 落点按 clientHeight/2 预居中，滑窗渲染完成后行已在视口中央附近。
+    // 替代此前页面侧的私有补偿 effect（重复的 rowState 扫描 + renderWindow 判断——
+    // hook 只在行不在 DOM 时回调，判断已内化，第三张窗口化表复用时不必再抄一份）。
+    onCursorOutOfView: (rowIndex) => {
+      const scroller = document.querySelector<HTMLElement>('.infra-resource-table .ant-table-body');
+      if (!scroller) return;
+      const rowH = measuredRowHeight || 65;
+      scroller.scrollTop = Math.max(0, rowH * rowIndex - scroller.clientHeight / 2);
+    },
   });
-  // 窗口化补偿（2026-11-19）：命中行在渲染窗外时 hook 的 scrollIntoView 落空（行不在
-  // DOM）——按行高直推 scrollTop，滚动监听滑窗把该行渲染出来（navRowFocus 同款机制）；
-  // 落点按 clientHeight/2 预居中，滑窗渲染完成后行已在视口中央附近。
-  useEffect(() => {
-    if (!tableFind.findOpen || tableFind.hitCount === 0 || tableFind.hitIndex < 1) return;
-    let hitRow = -1;
-    for (let i = 0; i < visibleSource.length; i += 1) {
-      if (tableFind.rowState(i) === 'hit-current') { hitRow = i; break; }
-    }
-    if (hitRow < 0
-      || (hitRow >= renderWindow.start && hitRow < renderWindow.start + Math.max(renderWindow.count, 1))) {
-      return;
-    }
-    const scroller = document.querySelector<HTMLElement>('.infra-resource-table .ant-table-body');
-    if (!scroller) return;
-    const rowH = measuredRowHeight || 65;
-    scroller.scrollTop = Math.max(0, rowH * hitRow - scroller.clientHeight / 2);
-  }, [tableFind.findOpen, tableFind.hitIndex, tableFind.hitCount, tableFind.rowState, visibleSource, renderWindow, measuredRowHeight]);
   // 查找条（连接中心同款四件套，全内联样式零 CSS 预算）：input + N/M 计数 + ↑↓ + ✕，
   // Enter/Shift+Enter 游标、Esc 关条；经 title 槽挂表头行右端（marginLeft:auto 右靠）
   const findBar = tableFind.findOpen ? (
@@ -3637,7 +3630,11 @@ const readoutHints = {
 
       {activeChips.length ? (
         <div className="infra-resource-active-filters" aria-label="当前筛选条件">
-          <Typography.Text type="secondary">当前筛选</Typography.Text>
+          {/* R25（2026-11-19，ES 法则 24 筛选回声）：条件数 + shown/total 计数——
+              筛掉九成数据时读者必须一眼知道"看到的是子集还是全部" */}
+          <Typography.Text type="secondary">
+            当前筛选 · {activeChips.length} 项 · {visibleSource.length}/{total} 行
+          </Typography.Text>
           <Space size={[4, 4]} wrap>
             {activeChips.map((chip) => (
               <Tag key={`${chip.group}:${chip.value}`}>{chip.group}：{chip.value}</Tag>
@@ -3929,6 +3926,10 @@ const readoutHints = {
           }
           return classes.join(' ');
         }}
+        /* R29（2026-11-19）：行挂 data-find-row=visibleSource 序（hitRowDataAttr 协议）——
+           useTableFind 由此判定页面接入窗口化兜底（行不在 DOM 时才敢上报游标出窗）。
+           ⚠工蚁中途阵亡留下双 onRow（此处 data 属性版 + 下方事件版），antd Table
+           不允许同名双属性——Lead 合并为一：data 属性并入事件版开头，事件原样保留。 */
                 locale={{
                   // 空态叙事唯一位：引导文案+行动按钮直接渲染在表格空态（原表外引导条与
                   // antd 默认「暂无数据」双重并存的视觉重复消除）；错误态独占文案位
@@ -3990,7 +3991,10 @@ const readoutHints = {
           // ?? undefined：antd SorterResult.order 类型含 null（三态清序），收窄回单口签名
           applyResourceSort(String(info?.field ?? ''), info?.order ?? undefined);
         }}
-        onRow={(record) => ({
+        onRow={(record, index) => ({
+          /* R29：data-find-row=visibleSource 序（窗口切片内序，+start 还原）——
+             useTableFind 由此判定行是否在 DOM（窗口化兜底上报的前提） */
+          ...hitRowDataAttr(renderWindow.start + (index ?? 0)),
           tabIndex: 0,
           onContextMenu: (event: React.MouseEvent) => {
             // 二百三十八批 I4：行右键菜单（复制资源名/resourceKey/行 JSON/打开详情）

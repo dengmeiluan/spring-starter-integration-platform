@@ -7,10 +7,13 @@ import {
   Skeleton,
   Space,
   Typography,
-  message,
 } from 'antd';
 import EmptyState from '../components/EmptyState';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
+// 2026-11-19 R23b：本页 message.useMessage() 迁 notify 单源（ConsoleApp 全局挂载的
+// NoticeHost 承载）——useMessage 虽有 contextHolder 不踩静默坑，但两条反馈链路并存
+// 本身就是漂移源；文案逐字不变，error 档 notify 无对应落最近警示档 warning（R23a 同口径）。
+import { notify } from '../components/NoticeHost';
 import { SearchBox } from '../components/SearchBox';
 import { DownOutlined, PlusOutlined, ReloadOutlined, UpOutlined } from '@ant-design/icons';
 import {
@@ -50,7 +53,6 @@ export default function PlatformLinksPage() {
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
   // 没有 token = 根本没建立会话（直接开页面/门户未注入）：不能转骨架，也不能说无权限
   const token = useAuthStore((state) => state.token);
-  const [messageApi, contextHolder] = message.useMessage();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [links, setLinks] = useState<InfrastructurePlatformLinkVO[]>([]);
@@ -142,7 +144,7 @@ export default function PlatformLinksPage() {
 
   const handleReveal = async (link: InfrastructurePlatformLinkVO) => {
     if (sessionExpired) {
-      messageApi.warning('门户会话已失效，请回到门户重新进入本控制台');
+      notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
     }
     if (revealingIds.has(link.id)) {
@@ -156,7 +158,7 @@ export default function PlatformLinksPage() {
         [link.id]: { value: secret.value, expiresAt: secret.expiresAt },
       }));
     } catch (error) {
-      messageApi.error(errorTextOf(error));
+      notify(errorTextOf(error), { tone: 'warning' });
     } finally {
       setRevealingIds((prev) => {
         const next = new Set(prev);
@@ -176,7 +178,7 @@ export default function PlatformLinksPage() {
 
   const handleCopySecret = async (link: InfrastructurePlatformLinkVO) => {
     if (sessionExpired) {
-      messageApi.warning('门户会话已失效，请回到门户重新进入本控制台');
+      notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
     }
     if (copyingIds.has(link.id)) {
@@ -190,10 +192,10 @@ export default function PlatformLinksPage() {
       // 216 批：copied-unverified 同样算成功（乐观路径，假成功靠 toast 摘要核对）
       const outcome = await copyWithManualFallback(secret.value, '密码');
       if (outcome !== 'manual') {
-        messageApi.success('密码已复制到剪贴板');
+        notify('密码已复制到剪贴板', { tone: 'success' });
       }
     } catch (error) {
-      messageApi.error(errorTextOf(error));
+      notify(errorTextOf(error), { tone: 'warning' });
     } finally {
       setCopyingIds((prev) => {
         const next = new Set(prev);
@@ -206,13 +208,13 @@ export default function PlatformLinksPage() {
   const copyText = async (value: string, label: string) => {
     const outcome = await copyWithManualFallback(value, label);
     if (outcome !== 'manual') {
-      messageApi.success(`${label}已复制`);
+      notify(`${label}已复制`, { tone: 'success' });
     }
   };
 
   const handleDelete = async (link: InfrastructurePlatformLinkVO) => {
     if (sessionExpired) {
-      messageApi.warning('门户会话已失效，请回到门户重新进入本控制台');
+      notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
     }
     if (deletingIds.has(link.id)) {
@@ -221,11 +223,11 @@ export default function PlatformLinksPage() {
     setDeletingIds((prev) => new Set(prev).add(link.id));
     try {
       await deletePlatformLink(link.id);
-      messageApi.success(`已删除「${link.linkName}」`);
+      notify(`已删除「${link.linkName}」`, { tone: 'success' });
       hideSecret(link.id);
       await load();
     } catch (error) {
-      messageApi.error(errorTextOf(error));
+      notify(errorTextOf(error), { tone: 'warning' });
     } finally {
       setDeletingIds((prev) => {
         const next = new Set(prev);
@@ -249,7 +251,6 @@ export default function PlatformLinksPage() {
   if (!token) {
     return (
       <div className="platform-links-page page-panel">
-        {contextHolder}
         <Result
           status="warning"
           title="未建立控制台会话"
@@ -263,7 +264,6 @@ export default function PlatformLinksPage() {
   if (!permissionsLoaded && !sessionExpired) {
     return (
       <div className="platform-links-page page-panel">
-        {contextHolder}
         <div className="infra-state-loading" aria-busy="true">
           <Skeleton active title={false} paragraph={{ rows: 6 }} />
         </div>
@@ -274,7 +274,6 @@ export default function PlatformLinksPage() {
   if (!canView) {
     return (
       <div className="platform-links-page page-panel">
-        {contextHolder}
         {permissionsFailed || sessionExpired ? (
           <Result
             status="warning"
@@ -317,7 +316,6 @@ export default function PlatformLinksPage() {
   return (
 
     <div className="platform-links-page page-panel">
-      {contextHolder}
       <div className="platform-links-header page-masthead">
         <div className="page-masthead-main">
           <div className="page-masthead-title-row">
