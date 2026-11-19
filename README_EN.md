@@ -213,7 +213,7 @@ Before you start, read [CONTRIBUTING.md](CONTRIBUTING.md) — it is not a style 
 Three things worth reading first:
 1. **No Maven pom at the root is intentional** — `cd <starter>` to build; do not add an aggregating pom.
 2. **The library jar must skip repackage** — otherwise hosts resolve zero classes.
-3. **[CONTRIBUTING §8 "front-end structural debt: three problem classes, eight disciplines"](CONTRIBUTING.md#8-前端结构债三类问题八条纪律)** —
+3. **[CONTRIBUTING §8 "front-end structural debt: three problem classes, nine disciplines"](CONTRIBUTING.md#8-前端结构债三类问题九条纪律)** —
    how this repository's most expensive bugs were produced, and why *a green guard is not evidence*.
 
 ## 📄 License
