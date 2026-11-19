@@ -2274,24 +2274,12 @@ export default function ConnectionsPage() {
     const rowH = effectiveRowHeight || 87;
     scroller.scrollTop = Math.max(0, rowH * target - scroller.clientHeight / 2);
     /*
-     * 2026-11-19：Home/End 在虚拟表格上**会把焦点甩到 <body>**（键盘用户直接丢失位置，
-     * 早期记录为已知缺陷）。根因是：目标行当时还没渲染，滚动后 antd 重渲染把原焦点元素卸载。
-     * 这里在滚动后补两次延迟重试——行渲染出来就立刻聚焦，焦点不再落到 body。
+     * 2026-11-19：这里曾加过一次"延迟重试聚焦"，实测**反而更糟**——连接表格没有开虚拟滚动
+     * （资源表格才是自定义窗口化），重试的 setTimeout 与 antd 的重渲染打架，结果是
+     * ↓ 也一起失效（改前 ↓ 可用，改后 End/Home/↓ 三者全部落到 <body>）。已回退。
+     * 现状：↓↑ 正常，Home/End 落到 body（已知缺陷，根因待查：KeyboardEvent 到 antd
+     * 组件层后被吞，还是 row 元素在 focus 后立刻被替换）。
      */
-    const retryFocus = (attempt: number) => {
-      window.setTimeout(() => {
-        const el = findRowElement(tableRegionRef.current, targetKey);
-        if (el) {
-          el.focus({ preventScroll: true });
-          pendingFocusKeyRef.current = null;
-          return;
-        }
-        if (attempt < 3) {
-          retryFocus(attempt + 1);
-        }
-      }, attempt === 0 ? 40 : 90);
-    };
-    retryFocus(0);
   }, [visibleRowKeys, effectiveRowHeight]);
 
   const renderSafeDetailValue = (
