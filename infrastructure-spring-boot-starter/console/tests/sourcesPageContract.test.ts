@@ -125,3 +125,15 @@ test('优先级徽标四档色阶：P10 主色最显 → P40 中性灰最弱（�
   assert.match(css, /\.sources-row-priority\.is-p20 \{ color: color-mix\(/, 'P20 档缺主色渐退');
   assert.match(css, /\.sources-row-priority\.is-p30 \{ color: color-mix\(/, 'P30 档缺主色渐退');
 });
+
+test('R30: 规则草稿接 useScopedDraft——刷新续编辑、切源清稿、陈旧草稿静默丢弃', () => {
+  // draft+sourceId 成对入 store（sessionStorage infra.draft.v1:sources.ruleDraft）
+  assert.match(page, /useScopedDraft<\{ draft: RuleDraft \| null; sourceId: string \| null \}>\(\s*'sources\.ruleDraft'/, '草稿未走 store');
+  // 徽标：恢复且草稿在场才渲染，清稿走 store
+  assert.match(page, /ruleDraftStore\.restored && draft !== null \? \(\s*<DraftBadge/, '恢复徽标缺场或条件错误');
+  assert.match(page, /restored=\{ruleDraftStore\.restored\}/, 'DraftBadge 缺 restored prop');
+  // 切换来源=显式弃稿（连 sourceId 一起清）
+  assert.match(page, /ruleDraftStore\.setValue\(\{ draft: null, sourceId: null \}\);/, '切源/重置未连 sourceId 一起清');
+  // 陈旧草稿守卫：恢复出的 sourceId 不在来源列表 → 视为无草稿
+  assert.match(page, /!sources\.some\(\(item\) => item\.sourceId === ruleDraftStore\.value\.sourceId\)/, '缺陈旧草稿守卫');
+});

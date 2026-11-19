@@ -12,6 +12,8 @@ import type { KeywordMode, ResourceSourceDescriptor } from '../api/infrastructur
 import { ApiError } from '../api/request';
 import { useAuthStore } from '../store/auth';
 import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
+import { useScopedDraft } from '../hooks/useScopedDraft';
+import DraftBadge from '../components/DraftBadge';
 import { copyWithManualFallback } from '../utils/manualCopy';
 
 const VIEW_PERMISSION = 'infra:resource-locator:view';
@@ -195,9 +197,26 @@ export default function SourcesPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [sources, setSources] = useState<ResourceSourceDescriptor[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // 规则草稿：null = 未编辑（展示后端生效值）。一旦编辑就以草稿为准，直到「重置」或切换来源。
-  const [draft, setDraft] = useState<RuleDraft | null>(null);
-  const [draftSourceId, setDraftSourceId] = useState<string | null>(null);
+  /*
+   * 规则草稿：null = 未编辑（展示后端生效值）。一旦编辑就以草稿为准，直到「重置」或切换来源。
+   * R30（2026-11-19，ES 法则 12 对位）：draft+sourceId 成对进 useScopedDraft
+   * （sessionStorage infra.draft.v1:sources.ruleDraft）——门户续期/误触 F5 后
+   * 编辑到一半的规则不再丢；显式切换来源仍清草稿（草稿是「这个来源」的规则，
+   * 带过去会互相污染——原语义保留）。恢复出的 sourceId 已不在来源列表时视为
+   * 陈旧草稿静默丢弃（来源被下线后不该出现幽灵编辑态）。
+   */
+  const ruleDraftStore = useScopedDraft<{ draft: RuleDraft | null; sourceId: string | null }>(
+    'sources.ruleDraft',
+    { draft: null, sourceId: null },
+  );
+  const draft = sources.length && ruleDraftStore.value.sourceId
+    && !sources.some((item) => item.sourceId === ruleDraftStore.value.sourceId)
+    ? null /* 陈旧草稿：来源已不在目录 */
+    : ruleDraftStore.value.draft;
+  const draftSourceId = draft === null ? null : ruleDraftStore.value.sourceId;
+  const setDraft = useCallback((next: RuleDraft | null) => {
+    ruleDraftStore.setValue({ draft: next, sourceId: next === null ? null : ruleDraftStore.value.sourceId });
+  }, [ruleDraftStore]);
 
   // ── 2026-11-19：契约侧栏三件套——拖宽 / 折行开关 / 目录分批 ──────────────────
   // 契约栏此前死宽 380px，但「正确宽度」因接入方而异：等宽 yml 想少横滚就拖宽、
@@ -340,17 +359,19 @@ export default function SourcesPage() {
   // 切换来源时丢掉上一份草稿：草稿是**这个来源**的规则，带过去会让两边的值互相污染。
   const selectSource = (sourceId: string) => {
     setSelectedId(sourceId);
-    setDraft(null);
-    setDraftSourceId(null);
+    // 切换来源=显式丢弃上一份草稿（store 连 sourceId 一起清，防跨源污染）
+    ruleDraftStore.setValue({ draft: null, sourceId: null });
   };
 
   const beginEdit = (item: ResourceSourceDescriptor) => {
-    setDraft({
-      fields: [...item.keywordFields],
-      mode: (item.keywordMode ?? 'contains') as KeywordMode,
-      enabled: item.matchEnabled !== false,
+    ruleDraftStore.setValue({
+      draft: {
+        fields: [...item.keywordFields],
+        mode: (item.keywordMode ?? 'contains') as KeywordMode,
+        enabled: item.matchEnabled !== false,
+      },
+      sourceId: item.sourceId,
     });
-    setDraftSourceId(item.sourceId);
   };
 
   const draftError = draft ? validateDraft(draft) : null;
@@ -698,6 +719,10 @@ export default function SourcesPage() {
                 <section className="sources-rule-editor" aria-label="匹配规则">
                   <div className="sources-rule-editor-head">
                     <span className="sources-rule-editor-title">匹配规则</span>
+                    {/* R30：草稿恢复徽标——刷新/续期后接续编辑的入口提示，✕ 即弃稿回生效值 */}
+                    {ruleDraftStore.restored && draft !== null ? (
+                      <DraftBadge restored={ruleDraftStore.restored} onClear={() => ruleDraftStore.setValue({ draft: null, sourceId: null })} />
+                    ) : null}
                     <span
                       className={`sources-rule-origin${selected.ruleDeclared ? ' is-declared' : ''}`}
                       title={selected.ruleDeclared
@@ -715,7 +740,7 @@ export default function SourcesPage() {
                         <Button
                           size="small"
                           type="text"
-                          onClick={() => { setDraft(null); setDraftSourceId(null); }}
+                          onClick={() => { ruleDraftStore.setValue({ draft: null, sourceId: null }); }}
                         >
                           重置
                         </Button>
