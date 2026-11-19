@@ -3738,7 +3738,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       <header className="page-masthead">
         <div className="page-masthead-main">
           <div className="page-masthead-title-row">
-            <Typography.Title level={4} className="page-masthead-title">MCP 接入</Typography.Title>
+            <Typography.Title level={1} className="page-masthead-title">MCP 接入</Typography.Title>
             <span className="infra-heading-info" tabIndex={0} role="note">
               {overview?.enabled ? '端点在线' : '端点未启用'}
             </span>
@@ -3837,7 +3837,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         >
           <div className="mcp-stage-head">
             <span className="mcp-eyebrow">{current.no} / {current.eyebrow}</span>
-            <Typography.Title level={5} className="mcp-stage-title">{current.title}</Typography.Title>
+            <Typography.Title level={2} className="mcp-stage-title">{current.title}</Typography.Title>
             <span className="mcp-stage-desc">{current.desc}</span>
           </div>
           {stage}

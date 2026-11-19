@@ -9,11 +9,11 @@ export interface LocatorHeroProps {
 
 const LocatorHero: React.FC<LocatorHeroProps> = ({ stats, typeCounts, onTypeBrowse }) => (
   <div className="infra-locator-hero">
-    <h5 className="infra-locator-hero-title">
+    <h2 className="infra-locator-hero-title">
       {stats
         ? `搜索 ${stats.logicalCount.toLocaleString()} 个逻辑资源 · ${stats.physicalCount.toLocaleString()} 个物理成员`
         : '搜索全部逻辑资源与物理成员'}
-    </h5>
+    </h2>
     <p className="infra-locator-hero-subtitle">
       表 / Topic / 消费组 / 索引 / 集合 — 支持包含、精确、前缀三种匹配，输入即搜
     </p>

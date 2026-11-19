@@ -1692,6 +1692,26 @@ export default function ResourceLocatorPage() {
     if (!scroller) return;
     const rowH = measuredRowHeight || 65;
     scroller.scrollTop = Math.max(0, rowH * target - scroller.clientHeight / 2);
+    /*
+     * 2026-11-19：与连接表格同一个缺陷——Home/End 目标行当时未渲染，滚动后重渲染
+     * 把原焦点元素卸载，`activeElement` 退化成 <body>（键盘用户直接丢失位置）。
+     * 实测：资源中心 ↓ 正常，End/Home 之后 activeElement=BODY。
+     * 修法同连接页：滚动后补两次延迟重试，行一渲染出来就聚焦。
+     */
+    const retryFocus = (attempt: number) => {
+      window.setTimeout(() => {
+        const el = findRowElement(document.querySelector('.infra-resource-table'), targetKey);
+        if (el) {
+          el.focus({ preventScroll: true });
+          pendingFocusKeyRef.current = null;
+          return;
+        }
+        if (attempt < 3) {
+          retryFocus(attempt + 1);
+        }
+      }, attempt === 0 ? 40 : 90);
+    };
+    retryFocus(0);
   }, [visibleRowKeys, measuredRowHeight]);
   /* 二百四十四批（E 批）：列头菜单项（列管理组）——置首/移位消费 reorderArr（prefs.order），
      冻结消费 freezeN（名称列恒冻结），隐藏复用列设置的单列负向 */
@@ -2828,7 +2848,7 @@ const readoutHints = {
       <header className="infra-page-heading page-masthead">
         <div className="page-masthead-main">
           <div className="page-masthead-title-row">
-            <Typography.Title level={4} className="page-masthead-title">资源中心</Typography.Title>
+            <Typography.Title level={1} className="page-masthead-title">资源中心</Typography.Title>
             <Tooltip
               trigger={['hover', 'focus']}
               title={(

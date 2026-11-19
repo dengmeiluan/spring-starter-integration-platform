@@ -421,7 +421,10 @@ export function ConnectionPageMasthead({
     <header className="page-masthead">
       <div className="page-masthead-main">
         <div className="page-masthead-title-row">
-          <Typography.Title level={4} className="page-masthead-title">{title}</Typography.Title>
+          {/* 2026-11-19：原来 level={4} → 渲染成 h4，于是整站**没有 h1**，
+              读屏按标题导航时第一级就是「四级标题」。字号由 CSS 显式声明
+              （`.page-masthead-title` 带 !important），改级别不动视觉。 */}
+          <Typography.Title level={1} className="page-masthead-title">{title}</Typography.Title>
           <Tooltip trigger={['hover', 'focus']} title={policyTooltip}>
             <span className="infra-heading-info" tabIndex={0} role="note" aria-label={policyAriaLabel}>
               <InfoCircleOutlined /> {policyLabel}

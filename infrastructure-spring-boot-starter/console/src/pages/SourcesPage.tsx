@@ -343,7 +343,7 @@ export default function SourcesPage() {
       <header className="page-masthead">
         <div className="page-masthead-main">
           <div className="page-masthead-title-row">
-            <Typography.Title level={4} className="page-masthead-title">接入与规则</Typography.Title>
+            <Typography.Title level={1} className="page-masthead-title">接入与规则</Typography.Title>
             <Tooltip
               trigger={['hover', 'focus']}
               title={(

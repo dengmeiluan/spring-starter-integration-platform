@@ -284,7 +284,7 @@ export default function PlatformLinksPage() {
       {contextHolder}
       <div className="platform-links-header page-masthead">
         <div className="page-masthead-main">
-          <Typography.Title level={4} className="page-masthead-title">平台链接</Typography.Title>
+          <Typography.Title level={1} className="page-masthead-title">平台链接</Typography.Title>
           <Typography.Paragraph type="secondary" className="platform-links-subtitle page-masthead-subtitle">
             集中维护公司内部平台（hermes / loki / 代码扫描等）的跳转地址与凭据；凭据加密存储，显示与复制均留审计
           </Typography.Paragraph>
@@ -383,7 +383,9 @@ export default function PlatformLinksPage() {
 
       {!loadError && groups.map((group) => (
         <section key={group.group} className="platform-link-group">
-          <Typography.Title level={5}>
+          {/* 2026-11-19：原 level={5}，而页标题已是 h1 → 读屏按标题导航会从 h1 直接跳到 h5。
+              分组是 h1 之下的一级区块，用 h2；字号由 CSS 显式声明，视觉不变。 */}
+          <Typography.Title level={2}>
             {group.group || '未分组'} <Typography.Text type="secondary">×{group.items.length}</Typography.Text>
           </Typography.Title>
           <div className="platform-links-grid">
