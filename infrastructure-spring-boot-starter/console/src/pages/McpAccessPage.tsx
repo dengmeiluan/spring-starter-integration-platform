@@ -904,6 +904,13 @@ export default function McpAccessPage() {
       });
   }, [tools, toolKeyword, toolFilter]);
 
+  /** 标题里的数字要跟着筛选走：否则「5 组 · 13 动作」下面只列 1 行，读者不知道谁对。 */
+  const toolFilterActive = toolKeyword.trim().length > 0 || toolFilter !== 'all';
+  const filteredActionCount = useMemo(
+    () => filteredTools.reduce((sum, tool) => sum + tool.actionPolicy.length, 0),
+    [filteredTools],
+  );
+
   const activeTool = useMemo(
     () => tools.find((tool) => tool.name === selectedTool) ?? filteredTools[0] ?? null,
     [tools, selectedTool, filteredTools],
@@ -1797,7 +1804,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           <div className="mcp-card-head">
             <span className="mcp-eyebrow">LIST</span>
             <span className="mcp-card-title">
-              工具清单（{tools.length} 组 · {actionCount} 动作）
+              {/* 2026-11-19 实测：筛「conn」后列表只剩 1 组，标题仍写「5 组 · 13 动作」——
+                  数字没说自己算的是哪一段。现在有筛选时明写「筛选后 N 组 · M 动作，共 X 组」。 */}
+              {toolFilterActive
+                ? `工具清单（筛选后 ${filteredTools.length} 组 · ${filteredActionCount} 动作，共 ${tools.length} 组）`
+                : `工具清单（${tools.length} 组 · ${actionCount} 动作）`}
             </span>
           </div>
           <div className="mcp-segmented" role="group" aria-label="工具视图">
@@ -2998,6 +3009,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         </>
       )}
       {keyForm}
+
+      {/* 筛选播报放在卡片**外面**：`.mcp-card` 是 `flex + gap:10px` 的列容器，
+          把 .mcp-sr-only 当子元素塞进去实测会多吃一个 gap（1440×606 下正好多 10px，
+          页面级滚动守卫直接红）。和 05 一样挂在 stage body 更稳。 */}
+      <span className="mcp-sr-only" aria-live="polite" aria-atomic="true">
+        {`密钥台账：筛选后 ${filteredKeys.length} 把，共 ${keys.length} 把`}
+      </span>
 
       <div className="mcp-split mcp-split-ledger">
         {ledger}

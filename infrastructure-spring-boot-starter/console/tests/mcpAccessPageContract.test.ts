@@ -983,6 +983,18 @@ test('MCP 页面不许出现「能点但 Tab 摸不到」的元素', () => {
   );
 });
 
+test('工具清单标题必须跟着筛选走，不能一直报总数', () => {
+  // 2026-11-19 实测：筛「conn」后列表只剩 1 组，标题仍写「5 组 · 13 动作」——
+  // 数字没说自己算的是哪一段，读者不知道谁对。
+  assert.match(page, /toolFilterActive/, '缺少「是否有筛选」的判断');
+  assert.match(
+    page,
+    /筛选后 \$\{filteredTools\.length\} 组 · \$\{filteredActionCount\} 动作，共 \$\{tools\.length\} 组/,
+    '筛选态的标题没有同时给出「筛选后」与「共」两个口径',
+  );
+  assert.match(page, /filteredActionCount/, '没有按筛选后重算动作数');
+});
+
 test('体检报告的两个复制按钮：没有报告时必须禁用，跑完才可点', () => {
   // 2026-11-19 实测：跑之前两个都 disabled；跑完变可点，产出
   //   复制报告 → 300 字符文本（「体检结论：…」+ 每条 ✓/!/✗）
