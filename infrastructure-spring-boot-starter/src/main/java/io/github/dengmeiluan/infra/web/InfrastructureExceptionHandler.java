@@ -8,8 +8,11 @@ import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureErrorVO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -17,6 +20,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import javax.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -41,6 +45,8 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(basePackages = "io.github.dengmeiluan.infra.web")
 public class InfrastructureExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(InfrastructureExceptionHandler.class);
 
     private final InfrastructureAuditEnrichment auditEnrichment;
 
@@ -99,6 +105,37 @@ public class InfrastructureExceptionHandler {
         // BizException 无独立错误码字段，message 即其错误码形态（如 PERMISSION_DENIED）
         auditEnrichment.setErrorCode(ex.getMessage());
         return Result.fail(400, ex.getMessage());
+    }
+
+    /*
+     * 2026-11-19：数据层异常的**唯一**留痕点。
+     * 背景：资源检索的 BM25 索引损坏时，接口 500 但日志里一条都没有，只能靠用户反馈才发现。
+     * 这里记 ERROR（含请求路径、异常类、**摘要后**的消息），并返回结构化错误码，
+     * 不再把 `### Error querying database ...` 原文回给前端——那既泄露内部结构，也误导调用方。
+     * 只记摘要不记全栈：绑定参数可能含凭据；需要堆栈时看 debug 级。
+     */
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<Result<InfrastructureErrorVO>> handleDataAccess(
+            DataAccessException ex, javax.servlet.http.HttpServletRequest request) {
+        log.error("[Infrastructure] 数据访问失败 path={} type={} msg={}",
+                request == null ? "-" : request.getRequestURI(),
+                ex.getClass().getSimpleName(),
+                summarizeForLog(ex));
+        if (log.isDebugEnabled()) {
+            log.debug("[Infrastructure] 数据访问异常堆栈", ex);
+        }
+        auditEnrichment.setErrorCode(InfrastructureCatalogErrorCode.DATA_STORE_UNAVAILABLE.name());
+        return infrastructureFailure(InfrastructureCatalogErrorCode.DATA_STORE_UNAVAILABLE);
+    }
+
+    /** 只取第一行、截断到 200 字符：日志要能定位，但不该被整段 SQL 报文淹没。 */
+    private static String summarizeForLog(Throwable ex) {
+        String msg = ex.getMessage();
+        if (msg == null) {
+            return "-";
+        }
+        String firstLine = msg.trim().split("\\R", 2)[0];
+        return firstLine.length() > 200 ? firstLine.substring(0, 200) + "…" : firstLine;
     }
 
     @ExceptionHandler(AccessDeniedException.class)
