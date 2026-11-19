@@ -253,6 +253,11 @@
   white-space: nowrap;
 }
 
+/* 视觉审计（2026-11-19 实拍）：契约代码块是全页唯一横滚区，但默认滚动条把手粗大、
+   与细线风格冲突（1440 实拍裸滚动条突兀）。细化到 8px 圆角通条。 */
+.sources-contract-code::-webkit-scrollbar { height: 8px; width: 8px; }
+.sources-contract-code::-webkit-scrollbar-thumb { background: var(--qh-border); border-radius: var(--infra-radius-circle); }
+.sources-contract-code::-webkit-scrollbar-track { background: transparent; }
 .sources-contract-code {
   margin: 0;
   padding: 12px 12px;

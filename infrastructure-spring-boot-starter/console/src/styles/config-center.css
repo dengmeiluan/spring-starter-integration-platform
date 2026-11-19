@@ -177,8 +177,7 @@
   cursor: pointer;
   color: var(--qh-text);
 }
-.config-center-row .ant-space { overflow: hidden; }
-
+.config-center-row .ant-space { overflow: hidden; white-space: nowrap; }
 /* ── 右侧主区包裹层/列头/分组命中 chips（2026-11-19 实拍修复，紧凑写法守样式预算） ── */
 /* 包裹层：列头与 chips 在滚动容器外（滚列表时表头钉住）；min-height:0 供列表收缩滚动 */
 .config-center-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -196,6 +195,9 @@
   grid-template-columns: minmax(0, 1fr) 160px 176px 84px;
   gap: 12px;
   padding: 2px 10px 6px;
+  /* 视觉审计（2026-11-19 实拍）：无下缘时列头与首行之间只有空白，"列头感"弱。
+     沿用 .config-center-diff-head 同款判例——扁平语言里行线归零，但表头保留下缘线。 */
+  border-bottom: 1px solid var(--qh-border-secondary);
   color: var(--qh-text-tertiary);
   font-size: var(--infra-font-size-tag);
   letter-spacing: 0.04em;
@@ -243,6 +245,8 @@
 .config-center-row-size {
   font-variant-numeric: tabular-nums;
   font-size: var(--infra-font-size-group);
+  /* 2026-11-19 视觉审计：「420 字符」在 176px 轨里折成两行，读起来断 */
+  white-space: nowrap;
 }
 
 /* 抽屉原文：等宽 + 保留缩进，不做语法高亮（排障看的是字符级内容）。
@@ -455,7 +459,7 @@
 .cc-rail-handle{height:100%;cursor:ew-resize;z-index:5;transition:background .15s ease}
 /* 2026-11-19：键盘调宽可达（tabIndex 后必须有可见焦点，照仓内 focus-visible 先例） */
 .cc-rail-handle:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
-.cc-rail-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.cc-rail-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border-secondary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
 .cc-rail-handle:hover{background:var(--qh-border);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
 .cc-rail-handle:hover::before{background:var(--qh-primary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
 
