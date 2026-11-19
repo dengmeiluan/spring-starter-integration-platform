@@ -817,6 +817,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           <Input
             allowClear
             prefix={<SearchOutlined />}
+            aria-label="按 Data ID 过滤"
             placeholder="按 Data ID 过滤"
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}

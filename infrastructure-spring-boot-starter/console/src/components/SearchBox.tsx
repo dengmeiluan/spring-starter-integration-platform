@@ -15,6 +15,12 @@ export interface SearchBoxProps {
   /** 已生效关键词（受控回显；输入中的草稿由组件本地持有，防抖后经 onDebouncedChange 提交）。 */
   value: string;
   placeholder?: string;
+  /**
+   * 读屏用的名字。**不传时退回 placeholder**——占位符会在输入后消失，严格说它不能当标签，
+   * 但「完全没名字」更糟（2026-11-19 实测：连接中心/资源中心/平台链接三处的搜索框在无障碍树
+   * 里都没有名字，读屏只念「编辑框，空白」）。有更准确的说法时请显式传。
+   */
+  ariaLabel?: string;
   /** 禁用整个输入（含建议下拉）：目录不可用等「不能产生结果」的场景（Task 14）。 */
   disabled?: boolean;
   /** 输入停止 300ms 后回调（触发检索）。 */
@@ -37,6 +43,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 export function SearchBox({
   value,
   placeholder,
+  ariaLabel,
   disabled,
   onDebouncedChange,
   fetchSuggestions,
@@ -251,6 +258,7 @@ export function SearchBox({
           ref={inputRef}
           allowClear
           disabled={disabled}
+          aria-label={ariaLabel ?? placeholder ?? '搜索'}
           placeholder={placeholder}
           value={keywordInput}
           suffix={pending && !disabled ? <LoadingOutlined style={{ color: 'var(--qh-text-tertiary)' }} /> : undefined}
