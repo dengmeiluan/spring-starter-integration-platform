@@ -2273,6 +2273,25 @@ export default function ConnectionsPage() {
     if (!scroller) return;
     const rowH = effectiveRowHeight || 87;
     scroller.scrollTop = Math.max(0, rowH * target - scroller.clientHeight / 2);
+    /*
+     * 2026-11-19：Home/End 在虚拟表格上**会把焦点甩到 <body>**（键盘用户直接丢失位置，
+     * 早期记录为已知缺陷）。根因是：目标行当时还没渲染，滚动后 antd 重渲染把原焦点元素卸载。
+     * 这里在滚动后补两次延迟重试——行渲染出来就立刻聚焦，焦点不再落到 body。
+     */
+    const retryFocus = (attempt: number) => {
+      window.setTimeout(() => {
+        const el = findRowElement(tableRegionRef.current, targetKey);
+        if (el) {
+          el.focus({ preventScroll: true });
+          pendingFocusKeyRef.current = null;
+          return;
+        }
+        if (attempt < 3) {
+          retryFocus(attempt + 1);
+        }
+      }, attempt === 0 ? 40 : 90);
+    };
+    retryFocus(0);
   }, [visibleRowKeys, effectiveRowHeight]);
 
   const renderSafeDetailValue = (

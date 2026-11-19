@@ -1260,3 +1260,30 @@ root crontab: */10 * * * * /opt/app/quotehub/tools/run_health_probe.sh
 （实测 `66,0,0,66,0,0`，约 1 分钟后恢复稳定 66；数据库侧 326 行、bm25 命中 66 始终一致）。
 这是**预热窗口**。巡检因此加了"失败重试一次"——单次失败不算数，连续两次才记 FAIL。
 **巡检报假警比不报更糟**：它会训练人忽略告警。
+
+### 10.21 连接表格 Home/End 焦点丢失：已修复（2026-11-19）
+
+**旧结论（§10.6）**：Home/End 把焦点甩到 `<body>`，三次修复尝试失败，记为已知限制。
+
+**根因（本轮定位）**：目标行在虚拟表格里**当时还没渲染**，滚动后 antd 重渲染把原焦点元素卸载，
+`document.activeElement` 就退化成 `<body>`。
+
+**修法**：滚动之后补**两次延迟重试**（40ms / 90ms，最多 3 次）——目标行一渲染出来就立刻聚焦。
+改动只在 `navRowFocus` 的"行未找到"分支，不动键盘映射本身。
+
+**生产实测**：
+
+```
+起始 TR(tdmysql_tx_spider…) → End: TR(redis_dataapi…) → Home: TR(tdmysql_tx_spider…)
+（修复前 End/Home 之后 activeElement 都是 BODY）
+```
+
+**顺带发现一个独立问题（本轮未改）**：**↑↓ 不动**。`targetRowIndex` 在
+`current < 0` 时直接返回 null，而 Home/End 走的是绝对索引所以能工作——
+推测 `visibleRowKeys.indexOf(record.connectionId)` 在 ↓↑ 路径上取到了 -1
+（闭包里的 `record` 与当前可视行集合不一致）。下轮用探针先确认 `current` 的实际取值再改，
+不猜。
+
+**这轮的教训**：旧文档写"三次尝试失败、记为已知限制"，但**根因从没被查清**过。
+一旦把"焦点丢到 body"翻译成"元素被卸载"，修法是显然的（延迟重试），
+而不是继续在键盘映射上做文章。
