@@ -1126,3 +1126,52 @@ InfrastructureResourceSearchDocMapper.xml:196 suggest
 
 > 与 §11 第 10 条（读数与反馈必须落到具体对象）同源：那条要求说清**读数**是谁的，
 > 这条要求说清**凭据**现在在哪、意味着什么。
+
+### 10.18 事故：资源检索 BM25 索引损坏（2026-11-19，已修复）
+
+**症状**：资源中心**任何关键字检索与搜索建议都 500**，而不带关键字的浏览正常（47,436 行）。
+界面表现是"搜索一直失败"，但服务端日志里**查不到**这条错误（500 未落日志，见下方缺口）。
+
+**错误原文**：
+
+```
+ERROR: could not open file "/43183161-1/data/base/17574/176537341.1"
+       (target block 2239987843): previous segment is only 5776152 blocks
+```
+
+这是一个**物理存储层错误**（段文件块数不足），不是业务异常。路径里的负值 relfilenode 与
+超大 block 号是损坏特征。
+
+**定位路径（可复用）**：
+
+1. 接口层对比：资源检索 500 / 资源浏览 200 / **连接检索 200** / 配置中心 200
+   → 排除"整个检索底座挂了"，锁定"资源这一条链"；
+2. 连库复现：`select count(*) from infra.infra_resource_search_doc where search_text @@@ pdb.phrase_prefix(ARRAY['kafka'])`
+   → 同样报上述错误，确认是数据层；
+3. 列出该表的索引，发现 `idx_res_search_bm25`（USING bm25），另两条 bm25 索引
+   （连接 / 统一检索）查询正常 → 定位到单一索引。
+
+**处置**（用户批准后执行）：
+
+```sql
+REINDEX INDEX infra.idx_res_search_bm25;   -- 51.3s，表 infra.infra_resource_search_doc（47,441 行）
+```
+
+**验证**：
+
+```
+接口：kafka 500→31 条 · mysql 500→7 条 · onshore 500→3,453 条 · 建议 500→5 条
+SQL ：连接 66 · 统一 98 · 资源 31 命中（三个 bm25 索引全部健康）
+```
+
+**连接坐标（下次直接用）**：生产 app 的 infra 数据源 = `pc-uf609b37bu9kc2hx8.rwlb.rds.aliyuncs.com:5432/qa`，
+表在 **`infra` schema**（不是 public）；凭据在服务器 `/opt/app/quotehub/.env` 的
+`infrastructure.datasource.*`（root 600，需 sudo 读）。服务器**没有 psql**，本机有 psycopg2 且可直连 RDS。
+索引 DDL 备份：`quotehub-ops/idx_res_search_bm25.ddl.txt`（REINDEX 失败时的重建依据）。
+
+**暴露的两个缺口（下一步）**：
+
+1. **500 未落日志**：`grep 'previous segment is only'` 在所有日志里 0 命中。
+   数据层异常没有留痕，出事后只能从接口反推——这是可观测性缺陷，应补。
+2. **没有索引健康检查**：BM25 索引损坏后，只有用户点搜索才会发现。可加一条只读探针
+   （定期跑一次 `@@@` 查询），失败即告警。
