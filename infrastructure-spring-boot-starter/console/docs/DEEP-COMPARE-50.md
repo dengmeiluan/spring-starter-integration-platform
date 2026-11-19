@@ -285,4 +285,9 @@ memo 复活。
   补齐从未补)——换页长后刷新/分享回落默认页长。对齐页面版语义补齐+契约锁定。
 
 **终态:lint 0 条/基线 0(守卫从记录仪表变真护栏);前端 1649/1650+后端 3681。**
-类型层残留债 7 项(锁外调用方传参形态,运行时无影响)记档待后续域清理。
+### R55 类型层残留债四组三清 — ✅(a6e0ea87,Lead)
+- DetailDrawer 取色函数双链/ExportDrawer 扁平 props 与 preflight 重复/
+  ConnectionListControls columns 三组死链(类型+传参+构建+导入)五层齐清;
+  runPreflight 依赖数组重建(删 BatchBar 假依赖+按请求体补六项)。
+- ToolbarFilters×3 裁决:toolbarPropsContract 钉死的契约面=有意保留,非债。
+- 已知债清单清零。
