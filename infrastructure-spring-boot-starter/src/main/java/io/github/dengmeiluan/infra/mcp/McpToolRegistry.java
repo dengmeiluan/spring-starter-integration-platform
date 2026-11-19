@@ -26,20 +26,21 @@ public class McpToolRegistry {
                         + "infra:connection:refresh + confirm=true 显式确认）。"
                         + "refresh 必须显式给出 environments 且不得含生产——留空等于全环境（含生产），一律拒绝。"
                         + "生产只读观测不受影响：list 可筛 prod。",
-                Arrays.asList("list", "refresh"), false, connectionProperties());
+                Arrays.asList("list", "refresh"), false, connectionProperties(), connectionOutputSchema());
         register("infra_resources",
                 "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 刷新单个资源"
                         + "（refresh-single，写：需 allow-write + infra:resource-locator:config + confirm=true + resourceKey）。"
                         + "refresh-single 按资源**实际所在位置**判定：任一位置在生产即拒绝，查不到位置也拒绝。",
-                Arrays.asList("search", "refresh-single"), false, resourceProperties());
+                Arrays.asList("search", "refresh-single"), false, resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",
                 "平台链接：公司内部平台的跳转地址与凭据目录。list 只读；create/update/delete 为写操作"
                         + "（需 allow-write + infra:resource-locator:config + confirm=true）。秘钥明文不返回。"
                         + "写操作在生产上被硬禁：目标环境或既有行落在生产即拒绝（把生产行改到 qa 也算写生产）。",
-                Arrays.asList("list", "create", "update", "delete"), false, Collections.<String, Object>emptyMap());
+                Arrays.asList("list", "create", "update", "delete"), false,
+                Collections.<String, Object>emptyMap(), platformLinkOutputSchema());
         register("infra_session",
                 "当前 MCP 调用主体的身份与权限回显（只读），用于外部接入自检。",
-                Arrays.asList("session"), true, Collections.<String, Object>emptyMap());
+                Arrays.asList("session"), true, Collections.<String, Object>emptyMap(), sessionOutputSchema());
         register("infra_config_center",
                 "服务配置中心：按命名空间/分组浏览 Nacos 配置文件并读取原文。"
                         + "list-namespaces 返回可见命名空间（带 scope=REGISTERED|ALL，"
@@ -48,7 +49,7 @@ public class McpToolRegistry {
                         + "diff 跨环境对比两份配置（rightDataId 可空＝按同名/去环境前后缀自动配对；"
                         + "返回 paired=false 表示没配上对——绝不可当成「两边一样」）。全部只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config", "diff"), true,
-                configCenterProperties());
+                configCenterProperties(), configCenterOutputSchema());
         /*
          * 2026-11-19 P0：REST /api/infrastructure/search（命令面板）的 MCP 暴露。
          * 为什么值得单独一个工具：跨中心定位对象时，外部 agent 只能
@@ -67,7 +68,7 @@ public class McpToolRegistry {
                         + "检索范围刻意不含资源（RESOURCE 分区有行级授权缺口）：找库/表/Topic 请用 "
                         + "infra_resources.search。q 空白/超长返回空分组而非报错（与命令面板一致）；"
                         + "limit 收敛到 [1,20]。",
-                Arrays.asList("search"), true, unifiedSearchProperties());
+                Arrays.asList("search"), true, unifiedSearchProperties(), unifiedSearchOutputSchema());
     }
 
     /** 统一搜索的参数集（与 REST 端点 q/limit 同名同义）。 */
@@ -97,9 +98,11 @@ public class McpToolRegistry {
     }
 
     private void register(String name, String description, List<String> actions,
-                          boolean readOnly, Map<String, Object> extraProperties) {
+                          boolean readOnly, Map<String, Object> extraProperties,
+                          Map<String, Object> outputSchema) {
         tools.put(name, new McpToolDefinition(name, description,
-                new LinkedHashSet<String>(actions), readOnly, schema(actions, extraProperties)));
+                new LinkedHashSet<String>(actions), readOnly, schema(actions, extraProperties),
+                outputSchema));
     }
 
     static Map<String, Object> schema(List<String> actions, Map<String, Object> extraProperties) {
@@ -157,6 +160,252 @@ public class McpToolRegistry {
         items.put("type", "string");
         property.put("items", items);
         return property;
+    }
+
+    // ═══ 2026-11-19 R21：outputSchema（返回结构声明，MCP 规范的 tools/list 字段） ═══
+    //
+    // 原则「宁粗勿假」：字段名/类型按 McpToolInvoker 各分支的**真实返回**写实声明
+    // （连接/资源/平台链接/配置中心/统一搜索/会话的 VO 字段），深层结构只到
+    // 「调用方能据此解析返回」的粒度——records 里连接行有几十个字段，逐字段铺开
+    // 只会让 schema 比 description 还长，且每次 VO 加字段都要同步（漂移成本高）；
+    // 顶层形状（分页/分组/回执）才是调用方解析时真正需要的契约。
+    // 多 action 工具返回不同形状时用 oneOf 逐动作列，不用一个含糊的 object 吞掉。
+    // 契约测试（McpToolingTests.McpOutputSchemaTest）用「序列化真实返回对象 →
+    // 字段名对账」钉住 schema 与实现的漂移。
+
+    private static Map<String, Object> objectSchema(Map<String, Object> properties, String description) {
+        Map<String, Object> schema = new LinkedHashMap<String, Object>();
+        schema.put("type", "object");
+        schema.put("properties", properties);
+        schema.put("description", description);
+        return schema;
+    }
+
+    /** oneOf 变体：每个变体自带 description 指明是哪个动作的形状。 */
+    private static Map<String, Object> oneOfSchema(List<Map<String, Object>> variants, String description) {
+        Map<String, Object> schema = new LinkedHashMap<String, Object>();
+        schema.put("oneOf", variants);
+        schema.put("description", description);
+        return schema;
+    }
+
+    private static Map<String, Object> integerProperty(String description) {
+        return property("integer", description);
+    }
+
+    private static Map<String, Object> booleanProperty(String description) {
+        return property("boolean", description);
+    }
+
+    /** items 为结构化对象的数组（list 类动作的返回形状）。 */
+    private static Map<String, Object> arrayOfObjects(Map<String, Object> itemProperties,
+                                                      String itemDescription, String description) {
+        Map<String, Object> property = property("array", description);
+        property.put("items", objectSchema(itemProperties, itemDescription));
+        return property;
+    }
+
+    /** items 粗粒度（type:object，不逐字段）的数组——行内字段多且演进快，只承诺「对象数组」。 */
+    private static Map<String, Object> arrayOfOpaqueObjects(String itemDescription, String description) {
+        Map<String, Object> property = property("array", description);
+        Map<String, Object> items = new LinkedHashMap<String, Object>();
+        items.put("type", "object");
+        items.put("description", itemDescription);
+        property.put("items", items);
+        return property;
+    }
+
+    /** 连接目录（list/refresh 同型：InfrastructureConnectionListVO 的顶层字段）。 */
+    private static Map<String, Object> connectionOutputSchema() {
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("records", arrayOfOpaqueObjects("连接行（字段见连接目录 VO：name/productType/"
+                + "environment/坐标/健康与校验状态等）", "当前页连接列表"));
+        properties.put("total", integerProperty("筛选命中总数（服务端 count，分页前口径）"));
+        properties.put("fromCache", booleanProperty("本次结果是否来自缓存快照"));
+        properties.put("warnings", arrayOfStrings("装配警告（无则空数组）"));
+        properties.put("options", property("object", "筛选项/枚举提示（可空）"));
+        properties.put("facets", property("object", "投影五维 facets：environments/products/parseStatuses/"
+                + "credentialStatuses/architectures 各为 值→计数 的对象"));
+        properties.put("scopeSummary", property("object", "筛选范围 KPI 聚合（超阈值或异常路径为 null）"));
+        properties.put("sourceStatuses", arrayOfOpaqueObjects("数据源状态行", "各数据源最近采集状态（可空数组）"));
+        properties.put("cacheExpiresAt", property("string", "缓存过期时刻 ISO-8601（可空）"));
+        properties.put("snapshotVersion", property("string", "快照版本（可空）"));
+        properties.put("lastAttemptAt", property("string", "最近一次刷新尝试 ISO-8601（可空）"));
+        properties.put("lastSuccessfulRefreshAt", property("string", "最近一次成功刷新 ISO-8601（可空）"));
+        return objectSchema(properties, "action=list / refresh：连接目录分页结果（refresh 后为刷新到的"
+                + "新目录，同一形状）");
+    }
+
+    /** 资源目录（search 为 PageResult 分组分页；refresh-single 为受理回执字符串）。 */
+    private static Map<String, Object> resourceOutputSchema() {
+        Map<String, Object> pageProperties = new LinkedHashMap<String, Object>();
+        pageProperties.put("total", integerProperty("筛选命中资源分组总数"));
+        pageProperties.put("totalReliable", booleanProperty("total 是否精确计数"));
+        pageProperties.put("records", arrayOfOpaqueObjects("资源分组行（resourceKey/resourceName/"
+                + "logicalResourceName/productType/resourceType/environments/instanceCount/"
+                + "structureStatus 等）", "当前页资源分组"));
+        Map<String, Object> page = objectSchema(pageProperties, "action=search：BM25 检索分页结果");
+        Map<String, Object> receipt = property("string", "action=refresh-single：刷新受理回执"
+                + "（如 QUEUED，实际结果异步落资源目录）");
+        List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
+        variants.add(page);
+        variants.add(receipt);
+        return oneOfSchema(variants, "按 action 二选一");
+    }
+
+    /** 平台链接行（InfrastructurePlatformLinkVO；secret 结构性不存在，只有 hasSecret 位）。 */
+    private static Map<String, Object> platformLinkRowProperties() {
+        Map<String, Object> row = new LinkedHashMap<String, Object>();
+        row.put("id", integerProperty("记录 id"));
+        row.put("platformGroup", property("string", "平台分组"));
+        row.put("linkName", property("string", "链接名"));
+        row.put("environment", property("string", "环境"));
+        row.put("url", property("string", "跳转地址"));
+        row.put("account", property("string", "账号（可空）"));
+        row.put("hasSecret", booleanProperty("是否已配置凭据（凭据本身结构性不返回）"));
+        row.put("remark", property("string", "备注（可空）"));
+        row.put("sortNo", integerProperty("排序号（可空）"));
+        row.put("updatedBy", property("string", "最近更新人（可空）"));
+        row.put("updatedAt", property("string", "最近更新时刻 ISO-8601（可空）"));
+        return row;
+    }
+
+    private static Map<String, Object> platformLinkOutputSchema() {
+        Map<String, Object> row = platformLinkRowProperties();
+        Map<String, Object> list = arrayOfObjects(row, "平台链接行", "action=list：平台链接全量列表");
+        Map<String, Object> written = objectSchema(row, "action=create / update：写后的记录回显");
+        Map<String, Object> deletedProperties = new LinkedHashMap<String, Object>();
+        deletedProperties.put("deleted", integerProperty("被删除的记录 id"));
+        Map<String, Object> deleted = objectSchema(deletedProperties, "action=delete：删除回执");
+        List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
+        variants.add(list);
+        variants.add(written);
+        variants.add(deleted);
+        return oneOfSchema(variants, "按 action 三选一");
+    }
+
+    /** 会话自检（infra_session.session 的 Map，含三档配额块）。 */
+    private static Map<String, Object> sessionOutputSchema() {
+        Map<String, Object> usageProperties = new LinkedHashMap<String, Object>();
+        usageProperties.put("limit", integerProperty("限额"));
+        usageProperties.put("used", integerProperty("已用"));
+        usageProperties.put("remaining", integerProperty("剩余（不足 0 按 0 计）"));
+        Map<String, Object> usage = objectSchema(usageProperties, "一档配额的用量");
+        Map<String, Object> quotaProperties = new LinkedHashMap<String, Object>();
+        quotaProperties.put("enforced", booleanProperty("该 key 是否受配额约束"));
+        quotaProperties.put("note", property("string", "不受约束的原因（enforced=true 时无此字段）"));
+        quotaProperties.put("minute", usage);
+        quotaProperties.put("day", usage);
+        quotaProperties.put("month", usage);
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("name", property("string", "key 名称"));
+        properties.put("permissions", arrayOfStrings("key 权限串"));
+        properties.put("allowWrite", booleanProperty("是否允许写动作"));
+        properties.put("source", property("string", "key 来源：store（面板签发）/ config（宿主 yml）"));
+        properties.put("allowedTools", arrayOfStrings("工具白名单（空数组=不限）"));
+        properties.put("keyId", property("string", "store key 的记录 id（config key 为 null）"));
+        properties.put("quota", objectSchema(quotaProperties,
+                "三档配额余量（minute/day/month 仅 enforced=true 时出现）"));
+        return objectSchema(properties, "action=session：当前 key 的身份/权限/配额回显");
+    }
+
+    /** 服务配置中心（五个只读 action 各一支）。 */
+    private static Map<String, Object> configCenterOutputSchema() {
+        // list-namespaces
+        Map<String, Object> namespaceRow = new LinkedHashMap<String, Object>();
+        namespaceRow.put("namespaceId", property("string", "命名空间 ID"));
+        namespaceRow.put("namespaceName", property("string", "命名空间名"));
+        namespaceRow.put("environment", property("string", "所属环境"));
+        namespaceRow.put("configCount", integerProperty("可见配置条数（不可得为 -1，不是 0）"));
+        namespaceRow.put("scope", property("string", "REGISTERED=登记子集 / ALL=自动发现全集"));
+        Map<String, Object> namespaces = arrayOfObjects(namespaceRow, "命名空间行",
+                "action=list-namespaces：可见命名空间列表");
+        // list-groups
+        Map<String, Object> groupRow = new LinkedHashMap<String, Object>();
+        groupRow.put("namespaceId", property("string", "所属命名空间 ID"));
+        groupRow.put("group", property("string", "分组名"));
+        groupRow.put("configCount", integerProperty("该分组配置条数"));
+        groupRow.put("staleAfterMillis", integerProperty("距索引过期毫秒数（60s TTL 缓存）"));
+        Map<String, Object> groups = arrayOfObjects(groupRow, "分组行",
+                "action=list-groups：跨命名空间分组索引（按 keyword 过滤）");
+        // list-configs（PageResult）
+        Map<String, Object> entryRow = new LinkedHashMap<String, Object>();
+        entryRow.put("dataId", property("string", "Data ID"));
+        entryRow.put("group", property("string", "分组"));
+        entryRow.put("format", property("string", "格式（如 yaml/properties）"));
+        entryRow.put("publicGroup", booleanProperty("是否公共分组"));
+        entryRow.put("sizeBytes", integerProperty("配置字节数（可空）"));
+        Map<String, Object> configPageProperties = new LinkedHashMap<String, Object>();
+        configPageProperties.put("total", integerProperty("命中 Data ID 总数"));
+        configPageProperties.put("totalReliable", booleanProperty("total 是否精确计数"));
+        configPageProperties.put("records", arrayOfObjects(entryRow, "配置条目行",
+                "当前页 Data ID 列表"));
+        Map<String, Object> configs = objectSchema(configPageProperties,
+                "action=list-configs：某命名空间下的 Data ID 分页");
+        // get-config
+        Map<String, Object> contentProperties = new LinkedHashMap<String, Object>();
+        contentProperties.put("namespaceId", property("string", "命名空间 ID"));
+        contentProperties.put("group", property("string", "分组"));
+        contentProperties.put("dataId", property("string", "Data ID"));
+        contentProperties.put("format", property("string", "格式"));
+        contentProperties.put("content", property("string", "配置原文（超阈值截断）"));
+        contentProperties.put("sizeBytes", integerProperty("原文字节数"));
+        contentProperties.put("truncated", booleanProperty("原文是否被截断"));
+        contentProperties.put("publicGroup", booleanProperty("是否公共分组"));
+        contentProperties.put("masked", booleanProperty("是否被脱敏"));
+        Map<String, Object> content = objectSchema(contentProperties,
+                "action=get-config：单份配置原文");
+        // diff
+        Map<String, Object> diffLine = new LinkedHashMap<String, Object>();
+        diffLine.put("kind", property("string", "行类型：ADDED/REMOVED/CHANGED"));
+        diffLine.put("leftNumber", integerProperty("左侧行号"));
+        diffLine.put("rightNumber", integerProperty("右侧行号"));
+        diffLine.put("left", property("string", "左侧行内容（可空）"));
+        diffLine.put("right", property("string", "右侧行内容（可空）"));
+        Map<String, Object> diffProperties = new LinkedHashMap<String, Object>();
+        diffProperties.put("paired", booleanProperty("两侧是否配对成功——false 绝不可当成「两边一样」"));
+        diffProperties.put("pairingRule", property("string", "配对规则说明（可空）"));
+        diffProperties.put("leftNamespaceId", property("string", "左侧命名空间 ID"));
+        diffProperties.put("leftEnvironment", property("string", "左侧环境"));
+        diffProperties.put("leftGroup", property("string", "左侧分组"));
+        diffProperties.put("leftDataId", property("string", "左侧 Data ID"));
+        diffProperties.put("rightNamespaceId", property("string", "右侧命名空间 ID"));
+        diffProperties.put("rightEnvironment", property("string", "右侧环境"));
+        diffProperties.put("rightGroup", property("string", "右侧分组"));
+        diffProperties.put("rightDataId", property("string", "右侧 Data ID"));
+        diffProperties.put("addedLines", integerProperty("新增行数"));
+        diffProperties.put("removedLines", integerProperty("删除行数"));
+        diffProperties.put("changedLines", integerProperty("变更行数"));
+        diffProperties.put("identical", booleanProperty("两侧是否完全一致"));
+        diffProperties.put("truncated", booleanProperty("行数超阈值是否截断"));
+        diffProperties.put("lines", arrayOfObjects(diffLine, "差异行", "差异明细行列表"));
+        Map<String, Object> diff = objectSchema(diffProperties,
+                "action=diff：跨环境配置对比");
+        List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
+        variants.add(namespaces);
+        variants.add(groups);
+        variants.add(configs);
+        variants.add(content);
+        variants.add(diff);
+        return oneOfSchema(variants, "按 action 五选一（全部只读）");
+    }
+
+    /** 统一搜索（分组数组；空关键词/无权限域时为空数组而非报错）。 */
+    private static Map<String, Object> unifiedSearchOutputSchema() {
+        Map<String, Object> itemProperties = new LinkedHashMap<String, Object>();
+        itemProperties.put("objectType", property("string", "对象类型（如 CONNECTION / PLATFORM_LINK）"));
+        itemProperties.put("objectKey", property("string", "对象键"));
+        itemProperties.put("title", property("string", "标题"));
+        itemProperties.put("subtitle", property("string", "副标题"));
+        itemProperties.put("environment", property("string", "环境"));
+        itemProperties.put("productType", property("string", "产品类型"));
+        itemProperties.put("healthState", property("string", "健康状态"));
+        Map<String, Object> groupProperties = new LinkedHashMap<String, Object>();
+        groupProperties.put("objectType", property("string", "分组类型"));
+        groupProperties.put("label", property("string", "分组展示名"));
+        groupProperties.put("items", arrayOfObjects(itemProperties, "命中条目", "该分组的命中条目"));
+        return arrayOfObjects(groupProperties, "objectType 分组",
+                "action=search：按 objectType 分组的命中结果（无关键词或无可检索域时为空数组）");
     }
 
     public List<Map<String, Object>> list() {

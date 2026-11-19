@@ -8,14 +8,16 @@
  *   probe   GET 服务卡 + initialize + tools/list，失败返回非零退出码
  *   install 生成指定客户端配置片段
  *   config  install 的别名，便于脚本语义更清楚
+ *   call    试跑单个工具：拼 JSON-RPC tools/call 发请求并 pretty-print 响应（2026-11-19 R22）
  *
- * URL/token：--url/--token 优先，其次 INFRA_MCP_URL/INFRA_MCP_TOKEN。
+ * URL/token：--url/--token 优先，其次 INFRA_MCP_URL/INFRA_MCP_TOKEN（call 的 url 是位置参数）。
  */
 import process from 'node:process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCallRequest, parseCallArgv } from './callArgs.mjs';
 
 const BRIDGE_PATH = fileURLToPath(new URL('./infra-mcp-stdio.mjs', import.meta.url));
 const DEFAULT_URL = process.env.INFRA_MCP_URL || 'http://127.0.0.1:5602/mcp';
@@ -160,8 +162,34 @@ async function probe(args) {
   };
 }
 
+/**
+ * call 子命令（2026-11-19 R22）：试跑单个工具。
+ * 错误如实透传：JSON-RPC error（code/message/data 原样 pretty-print）且退出码非零；
+ * HTTP 非 200 / 响应不是 JSON 也如实报告，不把失败伪装成空结果。
+ */
+async function callTool(argv) {
+  const parsed = parseCallArgv(argv);
+  const payload = buildCallRequest(parsed.tool, parsed.arguments);
+  const { response, text, data } = await request(parsed.url, parsed.token, 'POST', payload);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} ${text.slice(0, 200)}`);
+  }
+  if (!data) {
+    throw new Error(`响应不是 JSON（SSE 流外无 data 行）：${text.slice(0, 200)}`);
+  }
+  if (data.error) {
+    // JSON-RPC 错误原样输出：调用方需要 code（如 -32602 参数错 / -32003 权限错）自己纠正；
+    // 错误输出固定 pretty JSON（不走 --json 文本开关）——错误路径优先保证机器可解析
+    print({ ok: false, error: data.error, id: data.id ?? null }, true);
+    process.exitCode = 1;
+    return;
+  }
+  print(data, parsed.json);
+}
+
 function usage() {
-  return '用法：infra-mcp <list|detect|probe|install|config> [--client ID] [--url URL] [--token TOKEN] [--surface compact|full] [--json]';
+  return '用法：infra-mcp <list|detect|probe|install|config|call> [--client ID] [--url URL] [--token TOKEN] [--surface compact|full] [--json]\n'
+    + '      infra-mcp call <url> <tool> <action> [--arg k=v ...] [--token TOKEN] [--json]';
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -176,6 +204,9 @@ try {
   } else if (args.command === 'probe') {
     const result = await probe(args);
     print(result, args.json);
+  } else if (args.command === 'call') {
+    // call 的参数形态（位置参数 + 重复 --arg）与通用 parseArgs 不兼容，独立解析
+    await callTool(process.argv.slice(2));
   } else {
     console.log(usage());
     process.exitCode = args.command === 'help' ? 0 : 2;

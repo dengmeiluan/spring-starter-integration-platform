@@ -91,6 +91,10 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 - 所有成功 `result` 统一带 **`resultType: "complete"`**（明确承诺「已完整，不必等更多块」）；
   响应对对象另带顶层 `requestId`。
 - 响应头另带 `MCP-Protocol-Version: 2024-11-05`（实现基线，见 §3.1）。
+- **`logging/setLevel`**（2026-11-19 R20）：`{level}` 只认 `debug` / `info` / `warning` / `error`
+  四级（缺失/非法报 `-32602`，消息里带合法值全集），需认证；成功返回空 `{}`。
+  `capabilities` 已声明 `logging`。级别随 handler 实例存储（`getLogLevel()` 可观测）；
+  **日志过滤输出点尚未接线**——本批只落「级别存储 + 声明」，不假装有过滤行为。
 
 ### 3.1 版本矩阵（`initialize` / 服务卡）
 
@@ -118,6 +122,13 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 > **生产写被硬禁（见 §4.1）**，读不受影响。
 > 资源写动作在后续切片接入，并同步扩展工具枚举与 parity 测试。
 > **声明了却没实现的动作不允许存在**。
+
+2026-11-19 R21 起，`tools/list` 的每个工具描述符带 **`outputSchema`**（JSON Schema，MCP 规范
+字段）：描述的是 `tools/call` 结果里 `content[0].text` 反序列化后的 **data 形状**（本服务把工具
+返回统一包在 MCP content 信封里，schema 针对 data 本身）。按 `McpToolInvoker` 各分支的**真实
+返回**写实声明，多 action 工具用 `oneOf` 逐动作列顶层形状（宁粗勿假：records 行内字段多且
+演进快，只承诺到「调用方能解析」的粒度）。契约测试 `McpToolingTests$McpOutputSchemaTest`
+用「序列化真实返回对象 → 字段名对账」钉住 schema 与实现的漂移。
 
 ## 4.1 生产写禁令（硬不变量，不是配置）
 
@@ -257,6 +268,10 @@ node mcp/infra-mcp-cli.mjs install
 
 # 2) 验证连通性（initialize + tools/list）
 INFRA_MCP_URL=http://127.0.0.1:5602/mcp INFRA_MCP_TOKEN=<token> node mcp/infra-mcp-cli.mjs probe
+
+# 3) 试跑单个工具（2026-11-19 R22）：拼 JSON-RPC tools/call 并 pretty-print 响应
+node mcp/infra-mcp-cli.mjs call http://127.0.0.1:5602/mcp infra_connections list \
+  --arg keyword=order --arg pageSize=5 --token <token>
 ```
 
 配置片段示例（Claude Desktop / Cursor 的 `mcpServers`）：
@@ -272,6 +287,12 @@ INFRA_MCP_URL=http://127.0.0.1:5602/mcp INFRA_MCP_TOKEN=<token> node mcp/infra-m
   }
 }
 ```
+
+`call` 子命令说明（2026-11-19 R22）：`--arg k=v` 可重复给出，`true` / `false` 转真布尔
+（写动作的 `confirm=true` 依赖它——服务端检查 `instanceof Boolean`）、纯整数转数值、
+前导零串（如 `007`）保持字符串。JSON-RPC 错误（code/message）**如实透传**且退出码非零，
+参数形态错误（缺位置参数、`--arg` 缺 `=`、重复键、未知选项）报用法而非静默忽略；
+参数拼装逻辑在独立纯函数模块 `mcp/callArgs.mjs`（可被 `node --test` 直接单测）。
 
 ## 7. 安全姿态（默认 fail-closed）
 

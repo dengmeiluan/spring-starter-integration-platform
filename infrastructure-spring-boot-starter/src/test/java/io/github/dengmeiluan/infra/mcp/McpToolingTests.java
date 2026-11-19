@@ -47,10 +47,12 @@ import java.util.LinkedHashSet;
  * @see McpAdminOverviewTest
  * @see McpConfigCenterToolTest
  * @see McpP0HardeningTest
+ * @see McpOutputSchemaTest
  */
 @Suite
 @SelectClasses({McpToolingTests.McpToolInvokerTest.class, McpToolingTests.McpAdminOverviewTest.class,
-        McpToolingTests.McpConfigCenterToolTest.class, McpToolingTests.McpP0HardeningTest.class})
+        McpToolingTests.McpConfigCenterToolTest.class, McpToolingTests.McpP0HardeningTest.class,
+        McpToolingTests.McpOutputSchemaTest.class})
 public final class McpToolingTests {
     private McpToolingTests() {
     }
@@ -950,6 +952,158 @@ public final class McpToolingTests {
                     "空白 q 必须返回空分组（与命令面板一致），实际=" + result);
             verify(unifiedSearch, never()).search(any(), any(), any(),
                     org.mockito.ArgumentMatchers.anyInt());
+        }
+    }
+
+    // ──── McpOutputSchemaTest（2026-11-19 R21）────
+
+    /**
+     * outputSchema 契约：schema 声明的返回形状必须与 invoker 真实返回一致。
+     *
+     * <p>对账方向：把真实返回对象用 Jackson 序列化（客户端拿到的 content[0].text
+     * 反序列化后就是这层 JSON），字段名与 schema properties 逐字段比对。schema 允许
+     * 多声明可空/条件字段（如 quota 的 minute/day/month），但 invoker 返回的每个字段
+     * 都必须被 schema 声明——没声明的字段客户端按 schema 解析时会静默丢弃。
+     */
+    static class McpOutputSchemaTest {
+
+        private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
+                new com.fasterxml.jackson.databind.ObjectMapper();
+        private final McpToolRegistry registry = new McpToolRegistry();
+
+        @Test
+        void everyRegisteredToolDeclaresNonEmptyOutputSchema() {
+            List<McpToolDefinition> definitions = registry.listDefinitions();
+            assertTrue(definitions.size() >= 5, "判据空转：注册工具数异常少（" + definitions.size() + "）");
+            for (McpToolDefinition definition : definitions) {
+                Map<String, Object> schema = definition.getOutputSchema();
+                assertNotNull(schema, definition.getName() + " 缺 outputSchema（R21：工具面全员声明）");
+                assertTrue(schema.containsKey("type") || schema.containsKey("oneOf"),
+                        definition.getName() + " 的 outputSchema 必须是 type 或 oneOf 形状");
+                assertNotNull(definition.toDescriptor().get("outputSchema"),
+                        definition.getName() + " 的 tools/list 描述符必须带 outputSchema（MCP 规范字段）");
+                assertFalse(schema.isEmpty());
+            }
+        }
+
+        @Test
+        void sessionOutputSchemaMatchesInvokerReturnFieldByField() throws Exception {
+            // keyService=null → quota 走 enforced=false 分支：返回 7 个顶层字段
+            McpToolInvoker invoker = new McpToolInvoker(null, null, null);
+            Object data = invoker.invoke(
+                    new McpPrincipal("schema-key",
+                            new HashSet<String>(Arrays.asList("infra:connection:view")), false),
+                    "infra_session", "session", new LinkedHashMap<String, Object>());
+
+            Set<String> returned = serializedFieldNames(data);
+            Map<String, Object> properties = schemaProperties(registry.find("infra_session"));
+            assertEquals(properties.keySet(), returned,
+                    "infra_session：schema 声明与 invoker 返回必须逐字段一致（返回=" + returned + "）");
+
+            // quota 子对象：方向是「返回 ⊆ 声明」——minute/day/month 是 enforced=true 才有的条件字段
+            @SuppressWarnings("unchecked")
+            Map<String, Object> quota = (Map<String, Object>) MAPPER.convertValue(data, Map.class).get("quota");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> quotaSchema = (Map<String, Object>) properties.get("quota");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> quotaProperties = (Map<String, Object>) quotaSchema.get("properties");
+            for (String field : quota.keySet()) {
+                assertTrue(quotaProperties.containsKey(field),
+                        "infra_session.quota 返回了未声明的字段 " + field);
+            }
+        }
+
+        @Test
+        void configCenterNamespaceSchemaMatchesVoFieldByField() throws Exception {
+            // 真实 VO（@Builder）→ invoker 返回 → Jackson 序列化后就是客户端看到的 JSON
+            InfrastructureConfigCenterService configCenter = mock(InfrastructureConfigCenterService.class);
+            when(configCenter.listNamespaces()).thenReturn(Collections.singletonList(
+                    InfrastructureConfigNamespaceVO.builder()
+                            .namespaceId("ns-1").namespaceName("订单域").environment("qa")
+                            .configCount(3).scope("ALL").build()));
+            McpToolInvoker invoker = new McpToolInvoker(null, null, null, configCenter);
+            Object data = invoker.invoke(
+                    new McpPrincipal("schema-key",
+                            new HashSet<String>(Arrays.asList("infra:config:view")), false),
+                    "infra_config_center", "list-namespaces", new LinkedHashMap<String, Object>());
+
+            com.fasterxml.jackson.databind.JsonNode first =
+                    MAPPER.readTree(MAPPER.writeValueAsString(data)).get(0);
+            Set<String> returned = new LinkedHashSet<String>();
+            java.util.Iterator<String> fields = first.fieldNames();
+            while (fields.hasNext()) {
+                returned.add(fields.next());
+            }
+            // list-namespaces 是 config_center oneOf 的第一支：array → items → properties
+            Map<String, Object> listBranch = oneOfVariant(registry.find("infra_config_center"), 0);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> items = (Map<String, Object>) listBranch.get("items");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> itemProperties = (Map<String, Object>) items.get("properties");
+            assertEquals(itemProperties.keySet(), returned,
+                    "infra_config_center.list-namespaces：schema 行字段与真实 VO 序列化字段必须一致");
+            // 类型抽查：宁可少断言，不可断言错——configCount 是 int、其余是 String
+            assertEquals("integer", typeOf(itemProperties, "configCount"));
+            assertEquals("string", typeOf(itemProperties, "scope"));
+            assertEquals("string", typeOf(itemProperties, "namespaceId"));
+        }
+
+        @Test
+        void unifiedSearchSchemaMatchesVoFieldsByReflection() throws Exception {
+            // 静态对账第三工具：分组条目 VO 的字段全集（反射）必须与 schema items.properties 同集
+            // ——invoker 的 unifiedSearchGroups 只搬 VO 声明的 7 个字段（注释里写明两处同步义务）
+            @SuppressWarnings("unchecked")
+            Map<String, Object> schema = (Map<String, Object>) registry
+                    .find("infra_unified_search").getOutputSchema().get("items");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> groupProperties = (Map<String, Object>) schema.get("properties");
+            // 分组的 items 是 arrayOfObjects 形状（type:array + items:objectSchema），再下钻一层
+            @SuppressWarnings("unchecked")
+            Map<String, Object> groupItems = (Map<String, Object>) groupProperties.get("items");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> entrySchema = (Map<String, Object>) groupItems.get("items");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> itemProperties = (Map<String, Object>) entrySchema.get("properties");
+
+            Set<String> voFields = new LinkedHashSet<String>();
+            for (java.lang.reflect.Field field : io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO.class
+                    .getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    voFields.add(field.getName());
+                }
+            }
+            assertEquals(voFields, itemProperties.keySet(),
+                    "infra_unified_search：schema 条目字段必须与 VO 字段同集（VO 加字段两处同步）");
+        }
+
+        // ── R21 小工具 ──
+
+        private Set<String> serializedFieldNames(Object data) throws Exception {
+            Set<String> names = new LinkedHashSet<String>();
+            java.util.Iterator<String> fields = MAPPER.readTree(
+                    MAPPER.writeValueAsString(data)).fieldNames();
+            while (fields.hasNext()) {
+                names.add(fields.next());
+            }
+            return names;
+        }
+
+        @SuppressWarnings("unchecked")
+        private Map<String, Object> schemaProperties(McpToolDefinition definition) {
+            return (Map<String, Object>) definition.getOutputSchema().get("properties");
+        }
+
+        @SuppressWarnings("unchecked")
+        private Map<String, Object> oneOfVariant(McpToolDefinition definition, int index) {
+            List<Map<String, Object>> variants = (List<Map<String, Object>>)
+                    definition.getOutputSchema().get("oneOf");
+            return variants.get(index);
+        }
+
+        private static String typeOf(Map<String, Object> properties, String field) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> property = (Map<String, Object>) properties.get(field);
+            return String.valueOf(property.get("type"));
         }
     }
 

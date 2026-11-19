@@ -92,6 +92,9 @@ public final class McpServerCard {
         prompts.put("listChanged", Boolean.FALSE);
         capabilities.put("prompts", prompts);
         capabilities.put("completion", new LinkedHashMap<String, Object>());
+        // 2026-11-19 R20：logging/setLevel 已实现（级别存储 + 四级枚举校验），如实声明。
+        // 形状是空对象：与 completion 同款——没有可开关的子能力就不编字段。
+        capabilities.put("logging", new LinkedHashMap<String, Object>());
         return capabilities;
     }
 

@@ -279,6 +279,8 @@ class McpProtocolSurfaceTest {
         assertEquals(Boolean.FALSE, ((Map<?, ?>) capabilities.get("tools")).get("listChanged"));
         assertNotNull(capabilities.get("prompts"));
         assertNotNull(capabilities.get("completion"));
+        // 2026-11-19 R20：logging/setLevel 已实现，capabilities 必须如实声明（只列真实现了的能力）
+        assertNotNull(capabilities.get("logging"));
 
         assertTrue(((List<?>) card.get("tools")).size() >= 5, "工具面必须如实列出当前工具");
         assertEquals(3, ((List<?>) card.get("resources")).size());
@@ -381,6 +383,91 @@ class McpProtocolSurfaceTest {
                 "未知版本回落到实现基线");
         assertEquals("2019-01-01", fallback.get("requestedProtocolVersion"));
         assertNotNull(fallback.get("fallbackReason"), "回落必须如实告知，不能静默");
+    }
+
+    // ───────────────── 2026-11-19 R20：logging/setLevel（会话日志级别） ─────────────────
+
+    @Test
+    void loggingSetLevelStoresLevelAndReturnsEmptyResult() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+
+        for (String level : java.util.Arrays.asList("debug", "info", "warning", "error")) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = handler.handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":"
+                            + "{\"level\":\"" + level + "\"}}", "Bearer " + TOKEN);
+            assertNull(response.get("error"), "合法级别 " + level + " 不得报错");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> result = (Map<String, Object>) response.get("result");
+            // setLevel 的 result 本体必须是空 {}：resultType 是外层 withProtocolFields 统一补的
+            assertEquals(Collections.singleton("resultType"), result.keySet(),
+                    "MCP 规范的成功形状是空 {}（resultType 由外层统一补）");
+            assertEquals("complete", result.get("resultType"));
+            assertEquals(level, handler.getLogLevel(), "级别必须随 handler 实例存储（可观测）");
+        }
+    }
+
+    @Test
+    void loggingSetLevelRejectsUnknownLevelWithInvalidParams() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+
+        // critical/alert/emergency 是 MCP 规范级别但本服务未实现差异化语义，按非法值拒绝
+        for (String bad : java.util.Arrays.asList("critical", "verbose", "")) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = handler.handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":"
+                            + "{\"level\":\"" + bad + "\"}}", "Bearer " + TOKEN);
+            assertInvalidParams(response, "非法级别必须报 -32602:\"" + bad + "\"");
+        }
+        // level 整个缺失同理（不是静默回落默认级别——对模型是陷阱）
+        @SuppressWarnings("unchecked")
+        Map<String, Object> missing = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"logging/setLevel\",\"params\":{}}",
+                "Bearer " + TOKEN);
+        assertInvalidParams(missing, "level 缺失必须报 -32602");
+        assertNull(handler.getLogLevel(), "被拒的请求不得污染已存储的级别");
+    }
+
+    @Test
+    void loggingSetLevelRequiresAuthentication() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> response = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":"
+                        + "{\"level\":\"debug\"}}", null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) response.get("error");
+        assertEquals(Integer.valueOf(-32001), ((Number) error.get("code")).intValue(),
+                "logging/setLevel 与 tools/list 同级：必须认证后才能设置");
+    }
+
+    @Test
+    void initializeCapabilitiesDeclareLogging() {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":"
+                        + "{\"protocolVersion\":\"2024-11-05\"}}", null).get("result");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> capabilities = (Map<String, Object>) result.get("capabilities");
+        assertNotNull(capabilities.get("logging"),
+                "initialize 与服务卡的 capabilities 同源（McpServerCard.capabilities）：logging 必须两处一致");
+    }
+
+    /** R20 小工具：断言 JSON-RPC 响应是 -32602 INVALID_PARAMS。 */
+    private static void assertInvalidParams(Map<String, Object> response, String message) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) response.get("error");
+        assertNotNull(error, message + "（拿到的是成功响应）");
+        assertEquals(Integer.valueOf(-32602), ((Number) error.get("code")).intValue(), message);
     }
 
     // ───────────────────────── P3：resources / prompts ─────────────────────────

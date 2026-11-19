@@ -13,8 +13,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * JSON-RPC 2.0 / MCP streamable-HTTP 处理器（不依赖 Spring，便于单测）。
@@ -24,6 +26,8 @@ import java.util.Map;
  * {@code tools/call} / {@code resources/list} / {@code resources/templates/list} /
  * {@code resources/read} / {@code prompts/list} / {@code prompts/get} /
  * {@code completion/complete} / {@code notifications/*}。
+ * 2026-11-19 R20 增补 {@code logging/setLevel}（会话日志级别，四级枚举，
+ * 级别存储就绪、过滤输出点后续接——见 {@link #logLevel} 的诚实边界注释）。
  * 认证 fail-closed：除 {@code initialize} / {@code ping} / {@code server/discover} 外，
  * 一律要求有效 Bearer key。
  *
@@ -56,6 +60,17 @@ public class McpJsonRpcHandler {
     private final McpProperties properties;
     /** 端点路径（服务卡如实回报，不写死 /mcp）。 */
     private final String endpointPath;
+    /**
+     * 2026-11-19 R20：{@code logging/setLevel} 设置的会话日志级别（null = 客户端未设置）。
+     *
+     * <p>为什么 volatile + 随 handler 实例而不是按连接/会话存：本服务是 streamable-HTTP
+     * 单端点、handler 是单例，没有「一条连接一个 handler」的会话载体；MCP 也没有
+     * logging/getLevel 反查方法，跨请求可观测性靠 {@link #getLogLevel()} 给测试与运维。
+     *
+     * <p><b>诚实边界</b>：本类没有日志输出点（不依赖 Spring、无 logger），所以这里
+     * 只落「级别存储」——过滤输出的接线点后续批接，绝不在没有过滤行为时假装有。
+     */
+    private volatile String logLevel;
 
     /** 兼容旧签名（既有测试与宿主自定义装配）：无审计、无资源面。 */
     public McpJsonRpcHandler(McpToolRegistry registry, McpAccessService accessService,
@@ -174,6 +189,10 @@ public class McpJsonRpcHandler {
             } else if ("completion/complete".equals(method)) {
                 principal = accessService.authenticate(authorizationHeader);
                 response = success(id, complete(params, principal));
+            } else if ("logging/setLevel".equals(method)) {
+                // 2026-11-19 R20：会话日志级别（认证后可设；级别校验在 loggingSetLevel 内）
+                principal = accessService.authenticate(authorizationHeader);
+                response = success(id, loggingSetLevel(params));
             } else {
                 throw new McpException(-32601, "METHOD_NOT_FOUND: " + method);
             }
@@ -480,6 +499,42 @@ public class McpJsonRpcHandler {
                     : new ArrayList<String>();
         }
         return new ArrayList<String>();
+    }
+
+    // ───────────────────────── logging ─────────────────────────
+
+    /**
+     * {@code logging/setLevel} 的合法级别（2026-11-19 R20）。
+     *
+     * <p>为什么收窄到四级而不是 MCP 规范的七级（debug/info/warning/error/critical/
+     * alert/emergency）：后三级本服务没有任何会区分对待的输出点，声明了就等于承诺
+     * 「设成 critical 有不同行为」——那是假承诺。客户端设了后三级时按非法值报
+     * {@code -32602}（消息里列出合法值），比静默接受一个没有语义的值诚实。
+     */
+    private static final Set<String> LOG_LEVELS =
+            new LinkedHashSet<String>(Arrays.asList("debug", "info", "warning", "error"));
+
+    /**
+     * {@code logging/setLevel}：校验并存储级别，返回空 result（MCP 规范的成功形状是
+     * 空 {@code {}}，外层 {@link #withProtocolFields} 会统一补 {@code resultType}）。
+     *
+     * <p>非法/缺失 level 报 {@code -32602}（INVALID_PARAMS）并在消息里给出合法值全集
+     * ——与 P0 参数严格化同一条判例：静默回落默认值对模型是陷阱。
+     */
+    private Map<String, Object> loggingSetLevel(JsonNode params) {
+        String level = params != null && params.hasNonNull("level")
+                ? params.get("level").asText() : null;
+        if (level == null || !LOG_LEVELS.contains(level)) {
+            throw McpException.invalidParams("level 缺失或非法：合法值是 "
+                    + new ArrayList<String>(LOG_LEVELS) + "，实际收到:\"" + level + "\"");
+        }
+        this.logLevel = level;
+        return new LinkedHashMap<String, Object>();
+    }
+
+    /** 当前会话日志级别（null = 客户端未设置）。给测试与运维观测用——MCP 没有反查方法。 */
+    public String getLogLevel() {
+        return logLevel;
     }
 
     // ───────────────────────── initialize ─────────────────────────

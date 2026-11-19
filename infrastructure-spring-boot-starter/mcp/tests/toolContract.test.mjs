@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+// 2026-11-19 R22：call 参数拼装纯函数（CLI 顶层 import 即执行，故抽独立模块供测试）
+import { buildCallRequest, coerceArgValue, parseCallArgv } from '../callArgs.mjs';
 
 /**
  * MCP 工具契约 parity（零依赖，纯源码对账）——照搬 ES 工作台 CI 的 tool-contract parity。
@@ -72,4 +74,56 @@ test('P5 install/config 支持指定客户端、URL、token 与 compact surface'
   assert.match(cli, /--url/, 'install 缺 --url');
   assert.match(cli, /--token/, 'install 缺 --token');
   assert.match(cli, /surface=compact|surface/, 'config 缺 compact surface');
+});
+
+// ═══ 2026-11-19 R22：call 子命令（tools/call 试跑） ═══
+// 参数拼装逻辑在独立纯函数模块 callArgs.mjs（CLI 顶层 import 即执行，无法直接 import 测），
+// 这里既对账 CLI 源码（命令存在/接线），也真正执行纯函数（拼装形状/类型推断/报错语义）。
+
+test('R22 CLI 暴露 call 子命令并接线 tools/call', () => {
+  assert.match(cli, /command === 'call'/, 'CLI 缺少 call 子命令分发');
+  assert.match(cli, /tools\/call/, 'call 必须发 JSON-RPC tools/call');
+  assert.match(cli, /buildCallRequest|parseCallArgv/, 'call 必须复用 callArgs.mjs 的纯函数（单一事实来源）');
+  assert.match(cli, /call <url> <tool> <action>/, 'usage 必须展示 call 形态');
+  assert.match(cli, /process\.exitCode\s*=\s*1/, 'call 失败要能带非零退出码');
+});
+
+test('R22 parseCallArgv 拼装位置参数与 --arg 键值', () => {
+  const parsed = parseCallArgv([
+    'call', 'http://127.0.0.1:5602/mcp', 'infra_connections', 'list',
+    '--arg', 'keyword=order', '--arg', 'pageSize=5', '--token', 't0',
+  ]);
+  assert.equal(parsed.url, 'http://127.0.0.1:5602/mcp');
+  assert.equal(parsed.tool, 'infra_connections');
+  assert.equal(parsed.action, 'list');
+  assert.equal(parsed.token, 't0');
+  // arguments 必须含路由参数 action——invoker 按 arguments.action 校验动作白名单
+  assert.deepEqual(parsed.arguments, { action: 'list', keyword: 'order', pageSize: 5 });
+});
+
+test('R22 coerceArgValue：布尔必须真布尔（confirm 语义）、前导零字符串不数字化', () => {
+  assert.equal(coerceArgValue('true'), true, "confirm='true' 字符串会被 requireConfirm 的 instanceof Boolean 拒掉");
+  assert.equal(coerceArgValue('false'), false);
+  assert.equal(coerceArgValue('20'), 20);
+  assert.equal(coerceArgValue('007'), '007', '前导零业务值数字化会丢前导零');
+  assert.equal(coerceArgValue('order-prd'), 'order-prd');
+  const parsed = parseCallArgv([
+    'call', 'http://h/mcp', 'infra_platform_links', 'delete',
+    '--arg', 'confirm=true', '--arg', 'id=42',
+  ]);
+  assert.deepEqual(parsed.arguments, { action: 'delete', confirm: true, id: 42 });
+});
+
+test('R22 buildCallRequest 报文形状符合 JSON-RPC tools/call', () => {
+  const request = buildCallRequest('infra_session', { action: 'session' });
+  assert.equal(request.jsonrpc, '2.0');
+  assert.equal(request.method, 'tools/call');
+  assert.deepEqual(request.params, { name: 'infra_session', arguments: { action: 'session' } });
+});
+
+test('R22 参数形态错误报用法而非静默忽略', () => {
+  assert.throws(() => parseCallArgv(['call', 'http://h/mcp']), /<url> <tool> <action>/, '缺位置参数必须报用法');
+  assert.throws(() => parseCallArgv(['call', 'u', 't', 'a', '--arg', 'novalue']), /k=v/, '--arg 缺 = 必须报错');
+  assert.throws(() => parseCallArgv(['call', 'u', 't', 'a', '--arg', 'k=1', '--arg', 'k=2']), /重复/, '重复键必须报错（静默覆盖是陷阱）');
+  assert.throws(() => parseCallArgv(['call', 'u', 't', 'a', '--surface']), /未知选项/, 'call 不认的选项必须报错');
 });
