@@ -363,6 +363,11 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 - **可达性**：四档（1440×606 / 1280×720 / 768×1024 / 390×844）× 六页（含 MCP 五个工作台
   + 一个「跑完协议自检」的交互态）× **五项**，共 220 条断言
   （`npm run verify:reachability`，自带预览与 headless Chrome，已进 CI）；
+- **跨处一致性**（`npm run probe:mcp-consistency -- --start-preview --fail-on-mismatch`，已进 CI）：
+  同一个数在 rail 徽标、信号带、各工作台 KPI 与清单标题里必须说同一个值。
+  这些数分别从 envelope / overview / 客户端清单 / 工具清单算出来——**同一份事实走了四条计算
+  路径**，任何一条改口径都会露出来。它和另外两个探针（`probe:mcp-buttons` 管「按钮有没有反应」、
+  `probe:mcp-perf` 管「快不快」）一样，属于**探针**而不是守卫：只答特定问题，不替代人看；
 - **产物校验**：`npm run verify:deployed`（原始字节 UTF-8 + ASCII 指纹 + 中文探针
   + **chunk 名与本地构建比对**——宿主跑的是不是工作区这一版；标记检查对旧产物可能照样通过，
   只有内容哈希能分辨）；

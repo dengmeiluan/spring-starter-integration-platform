@@ -8,8 +8,9 @@
  *
  * <p>已被守住的只有「客户端家数三处同口径」这一条（契约里）。这个探针补的是其余几组。
  *
- * <p>用法：`node scripts/probe-mcp-consistency.mjs [--fail-on-mismatch]`
- * 前置：预览站已起（`npm run preview`）。
+ * <p>用法：`node scripts/probe-mcp-consistency.mjs [--fail-on-mismatch] [--start-preview]`
+ * 默认要求预览站已起（`npm run preview`）；`--start-preview` 让它自己起一个再收拾干净，
+ * CI 里就只需要一条命令。
  */
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,17 +21,24 @@ import { existsSync } from 'node:fs';
 const CDP_PORT = Number(process.env.CDP_PORT || 9541);
 const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8899);
 const FAIL_ON_MISMATCH = process.argv.includes('--fail-on-mismatch');
+const START_PREVIEW = process.argv.includes('--start-preview');
 
 const chromePath = [
   process.env.CHROME_PATH,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
 ].filter(Boolean).find((path) => existsSync(path));
 if (!chromePath) {
   console.error('[FAIL] 找不到 Chrome（设置 CHROME_PATH）');
   process.exit(1);
 }
+
+const preview = START_PREVIEW
+  ? spawn(process.execPath, ['scripts/flat-preview.mjs', String(PREVIEW_PORT)], { stdio: 'ignore' })
+  : null;
 
 const chrome = spawn(chromePath, [
   '--headless=new', `--remote-debugging-port=${CDP_PORT}`, '--no-first-run', '--no-sandbox',
@@ -70,6 +78,19 @@ try {
   const evaluate = async (expression) => (await send('Runtime.evaluate', {
     expression, returnByValue: true, awaitPromise: true,
   })).result?.result?.value;
+
+  if (START_PREVIEW) {
+    // 轮询等预览站就绪：固定 sleep 在慢机器上会误判失败
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${PREVIEW_PORT}/index.html`);
+        if (response.ok) { up = true; break; }
+      } catch { /* 还没起来 */ }
+      await sleep(500);
+    }
+    if (!up) throw new Error(`预览站 ${PREVIEW_PORT} 没有就绪（--start-preview 起失败？）`);
+  }
 
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', {
@@ -154,4 +175,5 @@ try {
 } finally {
   try { ws?.close(); } catch { /* 已关 */ }
   chrome.kill('SIGKILL');
+  preview?.kill('SIGKILL');
 }

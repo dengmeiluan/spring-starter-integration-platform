@@ -135,6 +135,10 @@ jobs:
         run: npm ci
       - name: Reachability guard
         run: npm run verify:reachability
+      # 同一个数在 rail / 信号带 / 各工作台 KPI 里是否说同一个值。
+      # 它自己起预览站（--start-preview），跑完自己收拾，所以这里只要一条命令。
+      - name: MCP cross-surface consistency
+        run: npm run probe:mcp-consistency -- --start-preview --fail-on-mismatch
 
   jar-contract:
     name: Jar contract (no fat jar, classes present)
