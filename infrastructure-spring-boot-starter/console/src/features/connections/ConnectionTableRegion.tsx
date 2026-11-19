@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { ConfigProvider, Pagination } from 'antd';
 import type { TableProps } from 'antd';
 import type { RowNavKey } from '../table-align/rowNav';
@@ -9,6 +10,7 @@ import LoadingTopline from '../../components/LoadingTopline';
 import { TableContextMenu } from '../../components/TableContextMenu';
 import { TableSearchBar } from '../../components/TableSearchBar';
 import { pageToParams } from '../../hooks/useServerPagination';
+import { useTableFind } from '../../hooks/useTableFind';
 
 /**
  * 连接表的**区域壳**（2026-11-13 自 4k 行页面下沉）。
@@ -128,6 +130,78 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
     ...table
   } = props;
 
+  /* R5 表内查找（游标模式，es 法则 15/16 对位）：区域壳自持状态，与页面旧
+     「结果内查找」（过滤模式，searchOpen 体系）互不干扰。cellText 取整行
+     JSON——列文本器是页面私有闭包，区域壳拿不到；JSON 覆盖全部原始字段
+     （名称/端点/命名空间/枚举码），数值/日期归一由 normalizeTableMatch 兜。 */
+  const findContainerRef = useRef<HTMLElement | null>(null);
+  // 滚动容器是 Table 内部的 .ant-table-content（region 自己不滚动），渲染后同步
+  useEffect(() => {
+    findContainerRef.current = regionRef.current?.querySelector<HTMLElement>('.ant-table-content') ?? null;
+  });
+  const findCellText = useCallback(
+    (row: InfrastructureConnectionVO) => JSON.stringify(row),
+    [],
+  );
+  const tableFind = useTableFind<InfrastructureConnectionVO>({
+    rows: table.dataSource,
+    rowKey: (row) => row.connectionId,
+    cellText: findCellText,
+    containerRef: findContainerRef,
+    enabled: table.dataSource.length > 0,
+  });
+  // 查找条（全内联样式，样式预算零开销）：input + N/M 计数 + ↑↓ + ✕，Enter/Shift+Enter 游标
+  const findBar = tableFind.findOpen ? (
+    <div
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <input
+        ref={tableFind.findInputRef}
+        value={tableFind.findQuery}
+        placeholder="表内查找…"
+        aria-label="表内查找"
+        onChange={(event) => tableFind.setFindQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            if (event.shiftKey) tableFind.prev();
+            else tableFind.next();
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            tableFind.close();
+          }
+        }}
+        style={{
+          width: 140, fontSize: 12, padding: '1px 6px', borderRadius: 4,
+          border: '1px solid var(--infra-border-color, #d9d9d9)', outline: 'none',
+        }}
+      />
+      <span style={{ fontSize: 11, whiteSpace: 'nowrap', minWidth: 44, textAlign: 'center' }}>
+        {tableFind.hitIndex}/{tableFind.hitCount}
+      </span>
+      {([
+        ['上一个命中', '↑', tableFind.prev],
+        ['下一个命中', '↓', tableFind.next],
+        ['关闭查找', '✕', tableFind.close],
+      ] as const).map(([label, glyph, onClick]) => (
+        <button
+          key={label}
+          type="button"
+          aria-label={label}
+          onClick={onClick}
+          style={{
+            border: 'none', background: 'transparent', cursor: 'pointer',
+            fontSize: 12, lineHeight: '20px', padding: '0 4px', borderRadius: 4,
+          }}
+        >
+          {glyph}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
 
   return (
     <div
@@ -206,6 +280,8 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
           refetching={table.refetching}
           hitCurrentRow={table.hitCurrentRow}
           sortLabel={table.sortLabel}
+          headerExtra={findBar}
+          findRowState={tableFind.rowState}
           listLoadedOnce={listLoadedOnce}
           listLoadFailed={listLoadFailed}
           loading={loading}

@@ -9,7 +9,8 @@
   align-items: stretch;
   padding: 16px 0 12px;
   background: var(--qh-sidebar-bg);
-  border-right: 1px solid var(--qh-border);
+  /* R17(DEEP-COMPARE-50):暗色实拍该线形同虚设,border→border-secondary 提一档 */
+  border-right: 1px solid var(--qh-border-secondary);
   color: var(--qh-nav-text);
 }
 .infra-spine-brand {

@@ -41,6 +41,7 @@ import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { computeMatchedRows, capMatched, isSearching } from '../features/table-align/searchCore';
 import { useSearchDebounce } from '../features/table-align/searchDebounce';
 import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
+import { useTableFind } from '../hooks/useTableFind';
 import { nextCursor, prevCursor } from '../utils/table-core/hitCursor';
 import { aggCellText, rowCountText } from '../features/table-align/aggSummary';
 import { targetRowIndex, findRowElement, type RowNavKey } from '../features/table-align/rowNav';
@@ -1333,6 +1334,25 @@ export default function ResourceLocatorPage() {
     });
   }, [applyTablePrefs, tablePrefs]);
 
+  /* R9 排序下推单口（2026-11-19，CMP es 法则 8/19；连接中心 applyTableSort 对位）：
+     资源表排序是服务端语义（sortBy/sortOrder 写回 query，跨页排序），此前只活在
+     Table onChange 的内联体里——列头键盘（Enter/Space）与点击必须走同一条路径，
+     抽成单口后键盘接线不再复制排序规则（两处口径必漂移）。 */
+  const applyResourceSort = useCallback((field: string, order: 'ascend' | 'descend' | undefined) => {
+    // 服务端白名单第二道防线：只认 instanceCount / lastSeenAt 两列
+    const key = field === 'instanceCount' || field === 'lastSeenAt' ? field : null;
+    if (!order || !key) {
+      setQuery((current) => ({ ...current, sortBy: undefined, sortOrder: undefined, pageNum: 1 }));
+      return;
+    }
+    setQuery((current) => ({
+      ...current,
+      sortBy: key,
+      sortOrder: order === 'descend' ? 'desc' : 'asc',
+      pageNum: 1,
+    }));
+  }, []);
+
   const startColumnResize = useCallback((
     event: React.MouseEvent<HTMLTableCellElement>,
     key: string,
@@ -1553,6 +1573,161 @@ export default function ResourceLocatorPage() {
   const onHitNext = useCallback(
     () => goToHit(nextCursor(hitIdx, hitCount)),
     [goToHit, hitIdx, hitCount],
+  );
+
+  /* ═══ R5 表内查找（2026-11-19，游标模式；CMP es 法则 15/16，连接中心 A1 同款接线）═══
+     与上面 238 批「结果内查找」（过滤模式，searchOpen 体系）互补：本条不过滤数据源，
+     命中行原地高亮；Ctrl+F 由 hook 在 document 捕获级接管（stopPropagation 阻断
+     上面 window 级旧 Ctrl+F 监听，防双条同开——连接中心同款接管语义）。
+     cellText 用页面自己的列文本器（searchCols × searchGetText，走
+     RESOURCE_COLUMN_SEARCH_TEXT 的中文类型标签）拼列文本而非整行 JSON——
+     消除连接区域壳「拿不到列文本器只能 JSON 兜底」的枚举码/翻译文案漏检风险。 */
+  const findContainerRef = useRef<HTMLElement | null>(null);
+  // 滚动容器是 scroll.y 内滚的 .ant-table-body（渲染后同步；hook 用它做可见性判定与行定位）
+  useEffect(() => {
+    findContainerRef.current = pageRef.current
+      ?.querySelector<HTMLElement>('.infra-resource-table .ant-table-body') ?? null;
+  });
+  const findCellText = useCallback(
+    (row: InfrastructureResourceGroupVO) => searchCols
+      .map((col) => String(searchGetText(row, col) ?? ''))
+      .join(' '),
+    [searchCols, searchGetText],
+  );
+  const tableFind = useTableFind<InfrastructureResourceGroupVO>({
+    // 所见即所搜：筛选/分页后的 visibleSource（非窗口切片——命中计数覆盖整页所见集）
+    rows: visibleSource,
+    rowKey: (row) => row.resourceKey,
+    cellText: findCellText,
+    containerRef: findContainerRef,
+    enabled: visibleSource.length > 0,
+  });
+  // 窗口化补偿（2026-11-19）：命中行在渲染窗外时 hook 的 scrollIntoView 落空（行不在
+  // DOM）——按行高直推 scrollTop，滚动监听滑窗把该行渲染出来（navRowFocus 同款机制）；
+  // 落点按 clientHeight/2 预居中，滑窗渲染完成后行已在视口中央附近。
+  useEffect(() => {
+    if (!tableFind.findOpen || tableFind.hitCount === 0 || tableFind.hitIndex < 1) return;
+    let hitRow = -1;
+    for (let i = 0; i < visibleSource.length; i += 1) {
+      if (tableFind.rowState(i) === 'hit-current') { hitRow = i; break; }
+    }
+    if (hitRow < 0
+      || (hitRow >= renderWindow.start && hitRow < renderWindow.start + Math.max(renderWindow.count, 1))) {
+      return;
+    }
+    const scroller = document.querySelector<HTMLElement>('.infra-resource-table .ant-table-body');
+    if (!scroller) return;
+    const rowH = measuredRowHeight || 65;
+    scroller.scrollTop = Math.max(0, rowH * hitRow - scroller.clientHeight / 2);
+  }, [tableFind.findOpen, tableFind.hitIndex, tableFind.hitCount, tableFind.rowState, visibleSource, renderWindow, measuredRowHeight]);
+  // 查找条（连接中心同款四件套，全内联样式零 CSS 预算）：input + N/M 计数 + ↑↓ + ✕，
+  // Enter/Shift+Enter 游标、Esc 关条；经 title 槽挂表头行右端（marginLeft:auto 右靠）
+  const findBar = tableFind.findOpen ? (
+    <div
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <input
+        ref={tableFind.findInputRef}
+        value={tableFind.findQuery}
+        placeholder="表内查找…"
+        aria-label="表内查找"
+        onChange={(event) => tableFind.setFindQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            if (event.shiftKey) tableFind.prev();
+            else tableFind.next();
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            tableFind.close();
+          }
+        }}
+        style={{
+          width: 140, fontSize: 12, padding: '1px 6px', borderRadius: 4,
+          border: '1px solid var(--infra-border-color, #d9d9d9)', outline: 'none',
+        }}
+      />
+      <span style={{ fontSize: 11, whiteSpace: 'nowrap', minWidth: 44, textAlign: 'center' }}>
+        {tableFind.hitIndex}/{tableFind.hitCount}
+      </span>
+      {([
+        ['上一个命中', '↑', tableFind.prev],
+        ['下一个命中', '↓', tableFind.next],
+        ['关闭查找', '✕', tableFind.close],
+      ] as const).map(([label, glyph, onClick]) => (
+        <button
+          key={label}
+          type="button"
+          aria-label={label}
+          onClick={onClick}
+          style={{
+            border: 'none', background: 'transparent', cursor: 'pointer',
+            fontSize: 12, lineHeight: '20px', padding: '0 4px', borderRadius: 4,
+          }}
+        >
+          {glyph}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  /* ═══ R7+R9 列头键盘（2026-11-19，CMP es 法则 8/19；连接中心 columnsKeyboard 同款，
+     在 visibleColumns 的 onHeaderCell 之上再包一层，不 hack DOM）═══
+     ① R9 排序列 th 默认不可 Tab——tabIndex/role:'button' 让键盘可达，Enter/Space 走
+        applyResourceSort 单口；排序周期对齐本表 sortDirections:['descend','ascend']
+        的点击循环：无序→descend→ascend→无序（连接表 ascend 起步，各随其既有路径）。
+     ② R7 列宽柄键盘：聚焦后 ←/→ ±32px（Shift ±96，基于 column.width 所见宽起调）、
+        非排序列 Enter=fit（按当前数据列文本最大宽估算：非 ASCII 12px/ASCII 7px + 32px
+        padding，钳 40..1200——文本走 searchGetText，与查找/导出同口径含中文标签）。 */
+  const columnsKeyboard = useMemo<TableProps<InfrastructureResourceGroupVO>['columns']>(
+    () => (visibleColumns ?? []).map((column) => {
+      if (!column) return column;
+      // 装配层 onHeaderCell 形参按 ColumnType 语义收窄调用（资源表无分组列）
+      const baseOnHeaderCell = column.onHeaderCell as
+        ((record: InfrastructureResourceGroupVO, rowIndex?: number) => Record<string, unknown>) | undefined;
+      // 列键：dataIndex 优先（widths 注册表以 dataIndex 为键），操作列只有 key
+      const key = String((column as { key?: string }).key
+        ?? (column as { dataIndex?: string | string[] }).dataIndex ?? '');
+      const sortable = Boolean(column.sorter);
+      const curOrder = query.sortBy === key
+        ? (query.sortOrder === 'desc' ? 'descend' : 'ascend')
+        : undefined;
+      return {
+        ...column,
+        onHeaderCell: ((record: InfrastructureResourceGroupVO, rowIndex?: number) => ({
+          ...(baseOnHeaderCell?.(record, rowIndex) ?? {}),
+          tabIndex: 0,
+          ...(sortable ? { role: 'button' as const } : {}),
+          onKeyDown: (event: React.KeyboardEvent<HTMLTableCellElement>) => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              const delta = (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 96 : 32);
+              applyColumnWidth(key, (Number(column.width) || 120) + delta);
+              return;
+            }
+            if (sortable && (event.key === 'Enter' || event.key === ' ')) {
+              event.preventDefault();
+              applyResourceSort(key, curOrder === 'descend' ? 'ascend' : curOrder === 'ascend' ? undefined : 'descend');
+              return;
+            }
+            if (!sortable && event.key === 'Enter') {
+              event.preventDefault();
+              let max = 0;
+              for (const row of visibleSource) {
+                const text = String(searchGetText(row, key) ?? '');
+                let width = 0;
+                for (const ch of text) width += ch.charCodeAt(0) > 255 ? 12 : 7;
+                if (width > max) max = width;
+              }
+              applyColumnWidth(key, Math.min(1200, Math.max(40, max + 32)));
+            }
+          },
+        })) as NonNullable<NonNullable<TableProps<InfrastructureResourceGroupVO>['columns']>[number]['onHeaderCell']>,
+      };
+    }),
+    [visibleColumns, query.sortBy, query.sortOrder, applyColumnWidth, applyResourceSort, visibleSource, searchGetText],
   );
   /* 二百四十四批（I3 尾巴）：表底聚合条——聚合基座=visibleSource（所析=所见）：
      只看命中行时 Σ 实例数即命中资源的成员总量，与搜索/过滤联动；
@@ -3630,7 +3805,7 @@ const readoutHints = {
         <Table<InfrastructureResourceGroupVO>
           className={`infrastructure-table infra-resource-table connection-density-${tablePrefs.density}${records.length ? '' : ' infra-resource-table-empty'}${loading && records.length ? ' is-refetching' : ''}`}
           rowKey="resourceKey"
-          columns={visibleColumns}
+          columns={columnsKeyboard}
           loading={loading && !listLoadedOnce}
           // 2.0.53 第六轮：行密度对齐连接中心 small 基线——同构主列表切页行高突变
           size="small"
@@ -3652,7 +3827,14 @@ const readoutHints = {
             x: (columns ?? []).reduce((sum, column) => sum + (Number(column.width) || 0), 0),
             y: locatorTableScrollHeight,
           }}
-        rowClassName={(record) => {
+        /* R5 表内查找条（2026-11-19）：title 槽右端（连接中心 headerExtra 同款落位）；
+           条不开时 title 不渲染，表体高度测量 effect 随 ResizeObserver 自动收敛 */
+        title={findBar ? () => (
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            <div style={{ marginLeft: 'auto' }}>{findBar}</div>
+          </div>
+        ) : undefined}
+        rowClassName={(record, index) => {
           const classes = ['infrastructure-table-row'];
           if (record.resourceKey === selectedResourceKey) {
             classes.push('infra-resource-row-selected');
@@ -3663,6 +3845,12 @@ const readoutHints = {
           // 二百四十四批：命中游标当前行（es .hit-cur 对位，行级描边）
           if (hitCurrentRow && record === hitCurrentRow) {
             classes.push('infra-hit-cur');
+          }
+          // R5 表内查找（2026-11-19）：命中行原地高亮。index 是窗口切片内序，
+          // +renderWindow.start 还原成 visibleSource 序——与 useTableFind 的 rows 同源
+          const findState = tableFind.rowState(renderWindow.start + index);
+          if (findState) {
+            classes.push(findState === 'hit-current' ? 'find-hit-current' : 'find-hit');
           }
           return classes.join(' ');
         }}
@@ -3721,20 +3909,11 @@ const readoutHints = {
         pagination={false}
         onChange={(_, _filters, sorter) => {
           // 二百四十四批 F：排序下推——列头排序写回 query（服务端白名单第二道防线），
-          // 翻回第 1 页（跨页排序语义）
+          // 翻回第 1 页（跨页排序语义）。2026-11-19 R9：规则收进 applyResourceSort
+          // 单口，列头键盘（columnsKeyboard 的 Enter/Space）与点击走同一条路径
           const info = Array.isArray(sorter) ? sorter[0] : sorter;
-          const field = String(info?.field ?? '');
-          const key = field === 'instanceCount' || field === 'lastSeenAt' ? field : null;
-          if (!info?.order || !key) {
-            setQuery((current) => ({ ...current, sortBy: undefined, sortOrder: undefined, pageNum: 1 }));
-            return;
-          }
-          setQuery((current) => ({
-            ...current,
-            sortBy: key,
-            sortOrder: info.order === 'descend' ? 'desc' : 'asc',
-            pageNum: 1,
-          }));
+          // ?? undefined：antd SorterResult.order 类型含 null（三态清序），收窄回单口签名
+          applyResourceSort(String(info?.field ?? ''), info?.order ?? undefined);
         }}
         onRow={(record) => ({
           tabIndex: 0,

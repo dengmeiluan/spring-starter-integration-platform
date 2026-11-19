@@ -37,4 +37,7 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.platform-links.overviewCollapsed.v1', usedBy: 'PlatformLinksPage(useChromeCollapse)', purpose: '读数带收起状态' },
   // 2026-11-19 CMP R4（对标 ES 法则 4）：⌘K 面板最近使用置顶（8 条）
   { key: 'infra.config.paletteRecent.v1', usedBy: 'ConfigCenterPage', purpose: '跳转面板最近使用的分组（≤8 条）' },
+  // 2026-11-19 CMP R6（对标 ES 法则 7）：列布局命名 preset 名册（固定键；条目键为
+  // infra.conn.tablePreset.v1:<name> 前缀+动态段，与 infra.draft.v1:{scope} 同款豁免形态）
+  { key: 'infra.conn.tablePresetIndex.v1', usedBy: 'connectionTablePrefs', purpose: '列布局 preset 名册（顺序）' },
 ];

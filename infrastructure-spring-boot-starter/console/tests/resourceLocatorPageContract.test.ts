@@ -1205,7 +1205,7 @@ test('多源弹层展示 SPI 来源约定并可复制契约骨架', () => {
 });
 
 test('位置卡同构折叠：结构相同的多环境位置只渲染一次，并在环境行给全（2026-11-13）', () => {
-  // 跨环境部署时同一个表每个环境一张卡、只有环境/Region/实例不同——十几张卡读十几遍。
+  // 跨环境部署时同一个表每个环境一张卡、只有环境/Region不同——十几张读十几遍。
   assert.match(source, /const locationShape = \(group: typeof allLocationGroups\[number\]\)/);
   assert.match(source, /provider: group\.representative\.providerType/);
   assert.match(source, /product: group\.representative\.productType/);
@@ -1218,4 +1218,64 @@ test('位置卡同构折叠：结构相同的多环境位置只渲染一次，�
   // 同构族里随环境变化的坐标值标记为「代表」
   assert.match(source, /label=\{collapsed \? '代表 Region' : 'Region'\}/);
   assert.match(source, /label=\{collapsed \? '代表实例' : '实例'\}/);
+});
+
+// ═══ R5/R7/R9 三件上量资源中心主表（2026-11-19，CMP es 法则 15/16/8/19；
+// 连接中心 A1 同款交互，契约与 tableFindContract.test.ts 的连接侧对读）═══
+
+test('R5 表内查找：useTableFind 接线吃 rowState，rows=所见集、cellText=页面列文本器（2026-11-19）', () => {
+  // rows 吃筛选/分页后的 visibleSource（所见即所搜），不是整页 records 也不是窗口切片
+  assert.match(source, /useTableFind<InfrastructureResourceGroupVO>\(\{[\s\S]*?rows: visibleSource,/);
+  assert.match(source, /rowKey: \(row\) => row\.resourceKey/);
+  // cellText 拼列文本（searchCols × searchGetText → RESOURCE_COLUMN_SEARCH_TEXT
+  // 中文类型标签），非整行 JSON——连接区域壳拿不到列文本器只能 JSON 兜底，本页不许回退
+  const findCellTextBlock = source.match(/const findCellText = useCallback\([\s\S]*?\n  \}, \[/);
+  assert.ok(findCellTextBlock, 'findCellText 回调缺失');
+  assert.match(findCellTextBlock[0], /searchCols\s*\.map\(\(col\) => String\(searchGetText\(row, col\) \?\? ''\)\)/);
+  assert.doesNotMatch(findCellTextBlock[0], /JSON\.stringify/);
+  // rowClassName 吃 rowState 染 find-hit/find-hit-current；index 是窗口切片内序，
+  // +renderWindow.start 还原成 visibleSource 序（与 hook 的 rows 同源）
+  assert.match(source, /tableFind\.rowState\(renderWindow\.start \+ index\)/);
+  assert.match(source, /findState === 'hit-current' \? 'find-hit-current' : 'find-hit'/);
+  assert.match(styles, /tr\.ant-table-row\.find-hit \{/);
+  assert.match(styles, /tr\.ant-table-row\.find-hit-current \{/);
+  // 窗口化补偿：窗外命中行按行高直推 scrollTop 滑窗（hook 的 scrollIntoView 在窗外落空的兜底）
+  assert.match(source, /rowH \* hitRow - scroller\.clientHeight \/ 2/);
+});
+
+test('R5 表内查找：查找条四件套在场并挂表头行右端，Ctrl+F 捕获接管由 hook 承担（2026-11-19）', () => {
+  // 四件套（input + N/M 计数 + ↑↓ + ✕）与连接中心逐字同款，保持两表交互一致
+  assert.match(source, /ref=\{tableFind\.findInputRef\}/);
+  assert.match(source, /aria-label="表内查找"/);
+  assert.match(source, /\{tableFind\.hitIndex\}\/\{tableFind\.hitCount\}/);
+  assert.match(source, /\['上一个命中', '↑', tableFind\.prev\]/);
+  assert.match(source, /\['下一个命中', '↓', tableFind\.next\]/);
+  assert.match(source, /\['关闭查找', '✕', tableFind\.close\]/);
+  // 挂 Table title 槽右端（连接中心 headerExtra 同款落位，marginLeft:auto 右靠）
+  assert.match(source, /title=\{findBar \? \(\) => \(/);
+  assert.match(source, /marginLeft: 'auto'/);
+  // Ctrl+F 捕获级接管在 useTableFind（hook 侧由 tableFindContract 锁 capture:true +
+  // stopPropagation）；页面侧接线 = hook 挂载 + 滚动容器 + 空数据让出
+  assert.match(source, /import \{ useTableFind \} from '\.\.\/hooks\/useTableFind';/);
+  assert.match(source, /containerRef: findContainerRef/);
+  assert.match(source, /findContainerRef\.current = pageRef\.current\s*\n?\s*\?\.querySelector<HTMLElement>\('\.infra-resource-table \.ant-table-body'\)/);
+  assert.match(source, /enabled: visibleSource\.length > 0/);
+});
+
+test('R7+R9：列头键盘——列宽柄 ←/→(Shift ±96) 与排序列 Enter/Space 走排序下推单口（2026-11-19）', () => {
+  assert.match(source, /const columnsKeyboard = useMemo/);
+  assert.match(source, /columns=\{columnsKeyboard\}/);
+  // th 键盘可达（tabIndex + 排序列 role=button）
+  assert.match(source, /tabIndex: 0/);
+  assert.match(source, /role: 'button' as const/);
+  // R7：←/→ ±32（Shift ±96，基于 column.width 所见宽起调）；非排序列 Enter=fit 钳 40..1200
+  assert.match(source, /event\.shiftKey \? 96 : 32/);
+  assert.match(source, /applyColumnWidth\(key, \(Number\(column\.width\) \|\| 120\) \+ delta\)/);
+  assert.match(source, /Math\.min\(1200, Math\.max\(40, max \+ 32\)\)/);
+  // R9：Enter/Space 走 applyResourceSort 单口（服务端排序周期 descend 起步，随本表
+  // sortDirections:['descend','ascend'] 的点击循环）；Table onChange 同口复用
+  assert.match(source, /const applyResourceSort = useCallback/);
+  assert.match(source, /applyResourceSort\(key, curOrder === 'descend' \? 'ascend' : curOrder === 'ascend' \? undefined : 'descend'\)/);
+  assert.match(source, /applyResourceSort\(String\(info\?\.field \?\? ''\), info\?\.order \?\? undefined\)/);
+  assert.match(source, /sortBy: key,\s*\n\s*sortOrder: order === 'descend' \? 'desc' : 'asc',\s*\n\s*pageNum: 1,/);
 });

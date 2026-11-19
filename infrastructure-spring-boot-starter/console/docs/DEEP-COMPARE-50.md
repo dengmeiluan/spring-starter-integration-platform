@@ -39,19 +39,53 @@
   prefsKeys),与主列表去重;空态补「换个更短的关键词试试」hint。契约 1 条锁定。
 - 裁决:ES 拼音别名表(法则 3)**不移植**——本面板词条全是英文分组名,拼音别名无作用对象。
 
-### R5+ 待办(CMP backlog,按 移植成本/收益 排序,斥候 24 条法则已核 infra 现状)
-- R5 [CMP] Ctrl+F 表内查找+命中游标(法则 15/16):连接中心/资源中心两主表——大件,单独一轮
-- R6 [CMP] 表格偏好 preset 命名快照(法则 7):infra 已有 tablePrefs v2(列显隐/密度/列宽/
-  列序/冻结,六件套已齐),差「命名快照/应用/删除」
-- R7 [CMP] 列宽柄键盘微调 ±32 + Enter=fitCol(法则 8):分栏键盘调宽已齐,列宽柄未接
-- R8 [CMP] 行导航 Enter/E/Ctrl+C 语义表(法则 18):infra 行已有 roving,差单键操作语义
-- R9 [CMP] th.sortable 全局键盘可达(法则 19)
+### R5 [CMP] Ctrl+F 表内查找+命中游标(ES 法则 15/16) — ✅ 已落(2026-11-19,A1+A2)
+- src/hooks/useTableFind.ts:document 捕获级接管(enabled+非输入态+!defaultPrevented,
+  preventDefault+stopPropagation)/三遍归一匹配(原样→千分位→日期分隔符,大小写不敏感
+  底座)/1-based 回绕游标+收缩钳位+scrollIntoView center/150ms 防抖。
+- 两主表接线:连接中心(ConnectionTableRegion 表头行右端查找条,cellText=整行 JSON)
+  +资源中心(同款查找条;cellText=页面列文本器含中文类型标签;窗口化表补滑窗
+  scrollTop 补偿——hook 的 scrollIntoView 对窗外行落空的缝隙在页面侧兜底)。
+- 语义裁决:旧 window 级 Ctrl+F(过滤式查找条)入口让位新游标查找,两表同款;
+  旧过滤模式仍可从命令面板等路径进入。
+- 测试:tableFindContract 14 条 + 两页接线契约,全绿。
+
+### R6 [CMP] 表格偏好 preset 命名快照(ES 法则 7) — ✅ 内核已落(2026-11-19,B)
+- connectionTablePrefs.ts:TablePrefsSnapshot 八字段/savePreset(同名覆盖保位——与
+  ES 参照的移尾不同,有意裁决并测试钉住)/loadPresets 名册序/applyPreset 失效列
+  过滤+宽度钳制+freezeN 归一+全隐守卫(救急出口不出空表)/deletePreset 两同步。
+- 键:infra.conn.tablePreset.v1:<name>(动态前缀)+名册 infra.conn.tablePresetIndex.v1
+  (已登记 prefsKeys)。React 菜单接线留后续轮(applyPreset 有意不落盘)。
+
+### R7 [CMP] 列宽柄键盘微调(ES 法则 8) — ✅ 两表已落(2026-11-19,A1+A2)
+- th 聚焦 ←/→ ±32px(Shift ±96),非排序列 Enter=fit(按当前页列文本最大宽估算,
+  ASCII 7px/非 ASCII 12px+32 padding,钳 40..1200 持久化)。
+
+### R9 [CMP] 排序表头键盘可达(ES 法则 19) — ✅ 两表已落(2026-11-19,A1+A2)
+- onHeaderCell tabIndex+role=button,Enter/Space→排序受控单口(连接 ascend 起步/
+  资源 descend 起步=各表既有 sortDirections 的刻意差异)。
+
+### R11 [CMP] toast 附动作按钮 — ⏸ 改判后置(2026-11-19)
+- 勘察:infra 无统一 notify 载体(antd message 散用+页头状态文字两套并存),
+  先建共享通知基建才谈得上"附动作"——记档,待基建轮。
+
+### R16 [DET] DOCTOR 标签提亮 — ✅ 已落(2026-11-19)
+- .mcp-doctor-label tertiary→secondary:对齐读数带标签既有约定(config-center-readout-label
+  同为 secondary,doctor 是离群值),R1 暗色审计的对比度临界项。
+
+### R17 [DET] 外壳导航分隔线提档 — ✅ 已落(2026-11-19)
+- shell.css 导航右缘 border→border-secondary(R1 暗色实拍形同虚设)。
+
+### R8 [CMP] 行导航单键语义(ES 法则 18) — ✅ 核实已有(2026-11-19)
+- ConnectionsTable 存量核实:行 tabIndex+↑↓/Home/End(钳位不回绕,es 同口径)+
+  Enter/Space 开详情(行内可聚焦子元素让位)+Ctrl/Cmd+C 复制行,全齐。
+- 裁决:ES 的 E=展开/Ctrl+S=提交属其写工作流语义,infra 只读控制台无对应动作,不移植。
+
+### R5+ 续排 backlog
 - R10 [CMP] Enter 分层:表单弹窗 vs 确认层(法则 20)
-- R11 [CMP] toast 附动作按钮(「已切换→打开工作区」闭环)
-- R12 [CMP] 筛选回声「已筛选 N 列·shown/total」+一键清除(法则 24)
+- R12 [CMP] 筛选回声:连接中心已有(布局战役 265/272 弹层摘要条+一键清空);
+  核查资源中心侧后定
 - R13 [CMP] 结果过期 stale 提示(法则 24)
-- R14 [CMP] ⌘K fuzzy 子序列打分(法则 2,19 行纯函数)
-- R15 [CMP] ⌘K 覆盖 MCP/Sources/Links 页(法则 1,现仅三中心有)
-- R16 [DET] DOCTOR 区小灰字提亮(R1 留档)
-- R17 [DET] 外壳导航分隔线提档(R1 留档)
+- R15 [CMP] ⌘K 覆盖 MCP/Sources/Links 页(法则 1)
+- R18 [CMP] toast 基建(notify 单源)后 R11 复活
 - …(其余按实报续排)

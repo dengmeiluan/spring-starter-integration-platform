@@ -2413,6 +2413,60 @@ export default function ConnectionsPage() {
     [columnRenderers, tablePrefs, tableSort, startColumnResize, tableContentWidth, setColMenu, compactLayout],
   );
 
+  /* R7+R9 列头键盘（在装配层 onHeaderCell 之上再包一层，不 hack DOM）：
+     ① 排序列 th 默认不可 Tab——tabIndex/role:'button' 让键盘可达，Enter/Space 走
+        applyTableSort 受控单口（无序→ascend→descend 循环，sortOrder 由列配置点亮）；
+     ② 列宽柄键盘：聚焦后 ←/→ ±32px（Shift ±96，基于 column.width 所见宽起调）、
+        非排列表头 Enter=fit（无现成 fit 函数，按当前数据列文本最大宽估算：
+        非 ASCII 12px/ASCII 7px + 32px padding，钳 40..1200）。
+     裁决：排序列 Enter 被「触发排序」占用（R9 优先），fit 落在非排序列上。 */
+  const columnsKeyboard = useMemo<TableProps<InfrastructureConnectionVO>['columns']>(
+    () => (columns ?? []).map((column) => {
+      if (!column) return column;
+      // 连接表无分组列，装配层 onHeaderCell 形参恒为行记录——按 ColumnType 语义收窄调用
+      const baseOnHeaderCell = column.onHeaderCell as
+        ((record: InfrastructureConnectionVO, rowIndex?: number) => Record<string, unknown>) | undefined;
+      const key = String(column.key ?? '');
+      const sortable = Boolean(column.sorter);
+      const curOrder = tableSort?.field === key ? tableSort.order : undefined;
+      return {
+        ...column,
+        // as：ColumnGroupType 分支的 onHeaderCell 形参是列类型联合（antd6 类型），
+        // 连接表无分组列，按 ColumnType 形参实现后收窄断言
+        onHeaderCell: ((record: InfrastructureConnectionVO, rowIndex?: number) => ({
+          ...(baseOnHeaderCell?.(record, rowIndex) ?? {}),
+          tabIndex: 0,
+          ...(sortable ? { role: 'button' as const } : {}),
+          onKeyDown: (event: React.KeyboardEvent<HTMLTableCellElement>) => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              const delta = (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 96 : 32);
+              applyColumnWidth(key, (Number(column.width) || 120) + delta);
+              return;
+            }
+            if (sortable && (event.key === 'Enter' || event.key === ' ')) {
+              event.preventDefault();
+              applyTableSort(key, curOrder === 'ascend' ? 'descend' : curOrder === 'descend' ? undefined : 'ascend');
+              return;
+            }
+            if (!sortable && event.key === 'Enter') {
+              event.preventDefault();
+              let max = 0;
+              for (const row of visibleSource) {
+                const text = String(searchGetText(row, key) ?? '');
+                let width = 0;
+                for (const ch of text) width += ch.charCodeAt(0) > 255 ? 12 : 7;
+                if (width > max) max = width;
+              }
+              applyColumnWidth(key, Math.min(1200, Math.max(40, max + 32)));
+            }
+          },
+        })) as NonNullable<NonNullable<TableProps<InfrastructureConnectionVO>['columns']>[number]['onHeaderCell']>,
+      };
+    }),
+    [columns, tableSort, applyColumnWidth, applyTableSort, visibleSource, searchGetText],
+  );
+
 
 
 
@@ -3255,7 +3309,7 @@ export default function ConnectionsPage() {
         resolveRowIdentity={resolveRowIdentity}
         copySafeDetailValue={copySafeDetailValue}
         onOpenFromMenu={(record) => setSelected(record)}
-        columns={columns}
+        columns={columnsKeyboard}
         dataSource={windowedRecords}
         rowSelection={rowSelection}
         components={windowTbodyComponents}

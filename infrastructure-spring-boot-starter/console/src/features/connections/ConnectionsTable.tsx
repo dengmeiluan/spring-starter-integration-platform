@@ -36,6 +36,10 @@ export interface ConnectionsTableProps {
   refetching: boolean;
   hitCurrentRow: InfrastructureConnectionVO | null | undefined;
   sortLabel: string | null;
+  /** R5 表内查找：表头行右端挂载点（查找条由区域壳注入，全内联样式）。 */
+  headerExtra?: ReactNode;
+  /** R5 表内查找：行高亮判定（'hit-current'=当前命中，'hit'=命中）——类名映射成 find-hit*。 */
+  findRowState?: (index: number) => 'hit-current' | 'hit' | null;
   /** 三态：首次加载中 / 加载失败 / 已加载。 */
   listLoadedOnce: boolean;
   listLoadFailed: boolean;
@@ -60,7 +64,7 @@ export interface ConnectionsTableProps {
 export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
   const {
     columns, dataSource, rowSelection, components, density, refetching,
-    hitCurrentRow, sortLabel, listLoadedOnce, listLoadFailed, loading,
+    hitCurrentRow, sortLabel, headerExtra, findRowState, listLoadedOnce, listLoadFailed, loading,
     emptyState, keyword, total, selectionCount,
   } = props;
   const isEmpty = dataSource.length === 0;
@@ -143,7 +147,7 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
       className={`infrastructure-table connection-density-${density}${refetching ? ' is-refetching' : ''}`}
       size="small"
       rowKey="connectionId"
-      rowClassName={(record) => {
+      rowClassName={(record, index) => {
         const presentation = connectionHealthRowPresentation(record);
         const classes: string[] = [];
         // quiet（UNKNOWN 未验证/不适用，主导状态）不参与染色——色带只属于真异常
@@ -152,6 +156,11 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
         }
         if (hitCurrentRow && record === hitCurrentRow) {
           classes.push('infra-hit-cur');
+        }
+        // R5 表内查找：游标命中行原地高亮（index 即 dataSource 行序，与 rows 同源）
+        const findState = findRowState?.(index);
+        if (findState) {
+          classes.push(findState === 'hit-current' ? 'find-hit-current' : 'find-hit');
         }
         return classes.join(' ');
       }}
@@ -191,10 +200,16 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
       }}
       loading={false}
       scroll={{ x: (columns ?? []).reduce((sum, column) => sum + (Number(column.width) || 0), 0) }}
-      title={sortLabel ? () => (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {sortLabel}
-        </Typography.Text>
+      title={sortLabel || headerExtra ? () => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {sortLabel ? (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {sortLabel}
+            </Typography.Text>
+          ) : null}
+          {/* R5 表内查找条：表头行右端（flex 尾部自然靠右） */}
+          <div style={{ marginLeft: 'auto' }}>{headerExtra}</div>
+        </div>
       ) : undefined}
       pagination={false}
       onChange={(_pagination, _filters, sorter) => {

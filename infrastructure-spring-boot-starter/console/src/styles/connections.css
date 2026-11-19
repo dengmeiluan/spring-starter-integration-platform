@@ -954,6 +954,9 @@
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy { --row-bg: rgba(207, 143, 3, 0.07); }
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy:hover { --row-bg: rgba(207, 143, 3, 0.12); }
 .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected.connection-row-unhealthy { --row-bg: color-mix(in srgb, var(--qh-primary) 10%, transparent); }
+/* R5 表内查找（游标模式）：命中行原地染色，仍走 --row-bg 单一来源（当前命中优先于悬停/勾选） */
+.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit { --row-bg: color-mix(in srgb, var(--qh-primary) 8%, transparent); }
+.infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.find-hit-current { --row-bg: color-mix(in srgb, var(--qh-primary) 18%, transparent); }
 [data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected { --row-bg: color-mix(in srgb, var(--qh-primary) 10%, transparent); }
 [data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.ant-table-row-selected:hover { --row-bg: var(--qh-primary-bg); }
 [data-theme='dark'] .infrastructure-connections-page .infrastructure-table.ant-table-wrapper .ant-table .ant-table-tbody > tr.ant-table-row.connection-row-unhealthy { --row-bg: rgba(207, 143, 3, 0.16); }

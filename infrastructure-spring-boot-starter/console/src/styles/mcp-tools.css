@@ -234,7 +234,7 @@
 .mcp-doctor-readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .mcp-doctor-readout { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .mcp-doctor-value { font-size: var(--infra-font-size-strong); font-weight: 300; font-variant-numeric: tabular-nums; color: var(--qh-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcp-doctor-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.mcp-doctor-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); }
 .mcp-steps { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .mcp-steps-horizontal { flex-direction: row; flex-wrap: wrap; gap: 8px; }
 .mcp-steps-horizontal > .mcp-step { flex: 1 1 180px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); padding: 8px 10px; }
