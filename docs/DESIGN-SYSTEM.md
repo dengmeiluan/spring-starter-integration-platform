@@ -1553,3 +1553,26 @@ run2: 90 个采样点，非 TR 0 个 ✓   （修复前：168–346ms 起就落�
 **方法教训**：想给 mapper 加参数时，先看**已有参数能不能表达**同一语义
 （`prefixTokens[0]` 就是用户输入首段）。能表达就别改签名——改签名要连带改所有 mock，
 收益是零，风险是把编译弄坏。
+
+### 10.27 YAML 配置原来没有键值高亮（2026-11-19，已修）
+
+抽屉的行渲染只识别 `key=value`（properties 形态）；**YAML 的 `key: value` 直接落进"普通行"分支**，
+于是 yaml 配置在原文抽屉里通篇一个颜色。而目录里确实有 yaml（`dws-csi-market-time-rule.yaml` 等）。
+这正是用户说的「键值配置没有高亮区分」——在 properties 上已有，在 yaml 上没有。
+
+**修法**：分类下沉到纯函数 `classifyConfigLine`（`features/config-center/configLineTokenize.ts`），
+8 条单测。判据比"行里有冒号"严格得多：
+
+- 键里不能有空白（否则是句子、或 yaml 列表项 `- name: x`）；
+- 冒号后必须是行尾或空白 —— `jdbc:mysql://host`、`registry:5000/app:latest` 这类**不算键值**；
+- `#` / `!` 开头的行优先判注释。
+
+**生产实测**（`qa / dws-csi-market / dws-csi-market-time-rule.yaml`，2083 字符）：
+
+```
+修复前：yaml 行 0 组 .cc-key/.cc-val
+修复后：77 行里 54 组 .cc-key + .cc-val，样例 key=csi-index-asset-time-adjust sep=":" val=""
+```
+
+**这条同时补上了 §10.16 里那句"键/值区分已有"的适用范围**：那是 properties 的结论，
+yaml 从未有过。

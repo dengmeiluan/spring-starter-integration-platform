@@ -1,3 +1,4 @@
+import { classifyConfigLine } from './configLineTokenize';
 import React, { useState } from 'react';
 import { Alert, Button, Drawer, Skeleton, Space, Typography, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -318,22 +319,24 @@ function structured(raw: string, wrapLines: boolean, needle: string) {
     : lines;
   return visible.map((line, index) => {
     const key = `cc-${index}`;
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith('#') || trimmed.startsWith('!')) {
+    /*
+     * 2026-11-19：分类下沉到纯函数 `classifyConfigLine`（有 8 条单测）。
+     * 原来的内联判断只认 `key=value`，**YAML 的 `key: value` 直接落进"普通行"**，
+     * 于是 yaml 配置（如 dws-csi-market-time-rule.yaml）在抽屉里没有键/值区分——
+     * 正是"键值配置没有高亮区分"这处抱怨。
+     */
+    const token = classifyConfigLine(line);
+    if (token.kind === 'comment') {
       return (
         <span key={key} className="cc-line is-comment">{highlightText(line, lowerNeedle, key)}</span>
       );
     }
-    const eq = line.indexOf('=');
-    // 只认「键=值」形态：等号不能是第一个字符，键里不能有空白（否则是句子/JSON 片段）
-    if (eq > 0 && !/\s/.test(line.slice(0, eq).trim())) {
-      const rawKey = line.slice(0, eq);
-      const value = line.slice(eq + 1);
+    if (token.kind === 'kv') {
       return (
         <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}`}>
-          <span className="cc-key">{highlightText(rawKey, lowerNeedle, `${key}-k`)}</span>
-          <span className="cc-eq">=</span>
-          <span className="cc-val">{highlightText(value, lowerNeedle, `${key}-v`)}</span>
+          <span className="cc-key">{highlightText(token.key ?? '', lowerNeedle, `${key}-k`)}</span>
+          <span className="cc-eq">{token.separator}</span>
+          <span className="cc-val">{highlightText(token.value ?? '', lowerNeedle, `${key}-v`)}</span>
         </span>
       );
     }
