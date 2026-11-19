@@ -1630,6 +1630,16 @@ export default function ResourceLocatorPage() {
     () => (columns ?? []).map((column) => `${(column as { key?: string }).key ?? ''}:${column.width}`).join('|'),
     [columns],
   );
+  /*
+   * 2026-11-19：spacers 与列宽签名改走 ref 镜像，wrapper 的 useMemo 依赖清空。
+   * 与连接页同一根因：依赖含 `windowSpacers` → 每次窗口滑移产生新的 wrapper 函数身份 →
+   * antd 判定组件被替换 → 整表 tbody 重挂载 → 聚焦行被卸载、焦点落到 <body>。
+   * （连接页已实测修复：135 个采样点全部保持 TR。）
+   */
+  const windowSpacersRef = useRef(windowSpacers);
+  windowSpacersRef.current = windowSpacers;
+
+
   const windowTbodyComponents = useMemo<TableProps<InfrastructureResourceGroupVO>['components']>(() => ({
     body: {
       wrapper: function ResourceWindowTbody({ children, className, style }: {
@@ -1637,22 +1647,29 @@ export default function ResourceLocatorPage() {
       }) {
         return (
           <tbody className={className} style={style}>
-            {windowSpacers.top > 0 ? (
+            {windowSpacersRef.current.top > 0 ? (
               <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacers.top, padding: 0, border: 'none' }} />
+                <td colSpan={999} style={{ height: windowSpacersRef.current.top, padding: 0, border: 'none' }} />
               </tr>
             ) : null}
             {mapMeasureRowKey(children, declaredWidthSignature)}
-            {windowSpacers.bottom > 0 ? (
+            {windowSpacersRef.current.bottom > 0 ? (
               <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacers.bottom, padding: 0, border: 'none' }} />
+                <td colSpan={999} style={{ height: windowSpacersRef.current.bottom, padding: 0, border: 'none' }} />
               </tr>
             ) : null}
           </tbody>
         );
       },
     },
-  }), [windowSpacers, declaredWidthSignature]);
+  }),
+  /*
+   * 依赖只留 `declaredWidthSignature`（列宽变更时才变，罕见且由用户主动触发）。
+   * `windowSpacers` 已走 ref —— 它是**滚动驱动**的高频值，留在依赖里会让每次窗口滑移
+   * 都重建 wrapper 身份 → antd 判定组件被替换 → tbody 重挂载 → 键盘焦点丢失
+   * （连接页同款缺陷已实测修复：135 个采样点全部保持 TR）。
+   */
+  [declaredWidthSignature]);
   /* 二百四十四批（I3 键盘语义对位，es useRowNav/RT onGridKeydown）：↑↓/Home/End
      行焦点移动+Ctrl+C 复制焦点行（可见列裁剪，与导出同口径）。窗口化滚动跟随：
      目标行在渲染窗外时先滑窗，pendingFocus effect 在重渲后落焦。 */
@@ -1692,26 +1709,7 @@ export default function ResourceLocatorPage() {
     if (!scroller) return;
     const rowH = measuredRowHeight || 65;
     scroller.scrollTop = Math.max(0, rowH * target - scroller.clientHeight / 2);
-    /*
-     * 2026-11-19：与连接表格同一个缺陷——Home/End 目标行当时未渲染，滚动后重渲染
-     * 把原焦点元素卸载，`activeElement` 退化成 <body>（键盘用户直接丢失位置）。
-     * 实测：资源中心 ↓ 正常，End/Home 之后 activeElement=BODY。
-     * 修法同连接页：滚动后补两次延迟重试，行一渲染出来就聚焦。
-     */
-    const retryFocus = (attempt: number) => {
-      window.setTimeout(() => {
-        const el = findRowElement(document.querySelector('.infra-resource-table'), targetKey);
-        if (el) {
-          el.focus({ preventScroll: true });
-          pendingFocusKeyRef.current = null;
-          return;
-        }
-        if (attempt < 3) {
-          retryFocus(attempt + 1);
-        }
-      }, attempt === 0 ? 40 : 90);
-    };
-    retryFocus(0);
+
   }, [visibleRowKeys, measuredRowHeight]);
   /* 二百四十四批（E 批）：列头菜单项（列管理组）——置首/移位消费 reorderArr（prefs.order），
      冻结消费 freezeN（名称列恒冻结），隐藏复用列设置的单列负向 */
