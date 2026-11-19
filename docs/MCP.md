@@ -231,10 +231,23 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 `infra_where_service_available`（跨环境定位服务）、
 `infra_compare_config_environments`（按 Data ID 对比两套环境，**提醒 `paired=false` ≠ 两边一样**）、
 `infra_production_change_risk`（生产要不要动：先查实际环境，再给不可写的固定结论）。
+2026-11-19 P1 增补两条排障向（共五条，同样参数化、同样带生产写硬禁措辞）：
+`infra_troubleshoot_connection`（连接排障：目录检索定位 → 读 `healthState` 四态与 `verifiedAt`
+→ 区分「没纳管 / 配置坏了 / 连通性问题」）、
+`infra_locate_resource`（跨环境定位资源：BM25 检索 → 按环境汇总 `locations` → 与连接目录交叉确认纳管状态）。
 缺参数不报错，留 `{{arg}}` 占位符让模型自己追问——提示词与工具调用的根本差别：
 工具缺参数必须失败（错调用有副作用），提示词缺参数只是不具体。
 
 `completion/complete` 只补「提示词名 / 资源 URI」这两类可枚举值，不猜运行时 id。
+2026-11-19 P1 起也补**工具参数**：ref 名以 `tool/` 或具名工具开头
+（形如 `tool/infra_connections.list`，分隔符 `.` / `/` 均可，`ref.name` / `ref.uri` 都认）时——
+只给到工具名 → 补该工具 action 清单；给了 `tool.action` 没给参数名 → 补该动作的参数名
+（与 invoker 校验白名单**同一份常量**，绝不建议一个会被 `-32602` 拒掉的参数）；
+给了参数名 → 枚举参数（`sortBy` / `sortOrder` / `matchMode` / `productTypes` / `resourceTypes` /
+`structureStatuses`）补合法值，`infra_config_center` 的 `namespaceId` 类参数在配置中心可用
+（且 key 有 `infra:config:view`）时回真实命名空间，未装配/无权限如实为空。
+候选上限 20 条（截断时 `total` 报全量数、`hasMore` 如实置位）；空 ref / 未知 ref
+返回空候选数组而非报错——补全是尽力而为语义。
 
 ## 6. 客户端接入（复制即用）
 

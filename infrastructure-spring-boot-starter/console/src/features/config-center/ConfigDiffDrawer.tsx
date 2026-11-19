@@ -4,7 +4,7 @@ import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd
 import SemanticTag from '../../components/SemanticTag';
 import type { ConfigDiff } from '../../api/configCenter';
 import { diffLinesForView } from './diffView';
-import { classifyConfigLine } from './configLineTokenize';
+import { classifyConfigLine, configValueKind } from './configLineTokenize';
 
 /**
  * 跨环境配置对比抽屉。
@@ -262,11 +262,21 @@ function renderDiffCell(text: string | undefined | null): React.ReactNode {
   }
   const token = classifyConfigLine(line);
   if (token.kind === 'kv') {
+    /*
+     * 2026-11-19 口径变更（用户明示「全部做完，全部升级」，推翻「不做值内部语法高亮」）：
+     * 值按类型三态分色，与原文抽屉同款——布尔 var(--infra-code-type) /
+     * 数字 var(--infra-code-string) / 字符串 var(--qh-primary)。仍只做类型级三态，
+     * 不做引号内转义等深层语法。此处三态全部内联 var()（与键/等号同方案）。
+     */
+    const valueKind = configValueKind(token.value ?? '');
+    const valueColor = valueKind === 'boolean'
+      ? 'var(--infra-code-type)'
+      : valueKind === 'number' ? 'var(--infra-code-string)' : 'var(--qh-primary)';
     return (
       <>
         <span className="cc-key" style={{ color: 'var(--qh-text)' }}>{token.key}</span>
         <span className="cc-eq" style={{ color: 'var(--qh-text-tertiary)' }}>{token.separator}</span>
-        <span className="cc-val" style={{ color: 'var(--qh-primary)' }}>{token.value}</span>
+        <span className="cc-val" style={{ color: valueColor }}>{token.value}</span>
       </>
     );
   }

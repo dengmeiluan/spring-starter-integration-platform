@@ -283,7 +283,8 @@ class McpProtocolSurfaceTest {
         assertTrue(((List<?>) card.get("tools")).size() >= 5, "工具面必须如实列出当前工具");
         assertEquals(3, ((List<?>) card.get("resources")).size());
         assertEquals(2, ((List<?>) card.get("resourceTemplates")).size());
-        assertEquals(3, ((List<?>) card.get("prompts")).size());
+        // 2026-11-19 P1：提示词 3 → 5（补连接排障/资源定位两条）
+        assertEquals(5, ((List<?>) card.get("prompts")).size());
         assertFalse(((List<?>) card.get("recommendedTools")).isEmpty());
     }
 
@@ -473,7 +474,7 @@ class McpProtocolSurfaceTest {
     }
 
     @Test
-    void promptsListHasThreeUsablePrompts() {
+    void promptsListHasFiveUsablePrompts() {
         McpProperties properties = properties();
         McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
                 reader(properties), okDispatcher());
@@ -482,7 +483,8 @@ class McpProtocolSurfaceTest {
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/list\"}",
                 "Bearer " + TOKEN).get("result");
         List<?> prompts = (List<?>) result.get("prompts");
-        assertEquals(3, prompts.size());
+        // 2026-11-19 P1：3 → 5（新增 infra_troubleshoot_connection / infra_locate_resource）
+        assertEquals(5, prompts.size());
         for (Object prompt : prompts) {
             assertFalse(((List<?>) ((Map<?, ?>) prompt).get("arguments")).isEmpty(),
                     "提示词必须参数化，否则它只是一个固定文案");

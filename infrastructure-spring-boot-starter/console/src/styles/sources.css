@@ -231,6 +231,11 @@
   min-width: 0;
 }
 
+/* 2026-11-19：拖宽手柄视觉（原 state+内联 hover 高亮入 CSS；键盘调宽需可见焦点） */
+.sources-rail-handle{align-self:stretch;cursor:ew-resize;background:transparent;transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.sources-rail-handle:hover,.sources-rail-handle:focus-visible{background:var(--qh-border)}
+.sources-rail-handle:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
+
 .sources-contract-head {
   display: flex;
   align-items: center;

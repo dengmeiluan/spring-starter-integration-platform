@@ -214,9 +214,6 @@ export default function SourcesPage() {
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
   }, [contractWidth]);
-  // 悬停高亮走 state 而不是 CSS :hover——本轮样式行数配额为 0（预算红色警报），
-  // 换来的是拖拽热区仍有「悬停变色」的可供性反馈。
-  const [handleHovered, setHandleHovered] = useState(false);
   // ≤1180 时两列收成单列（sources.css @media），手柄没有可调的第二列——不渲染，
   // 也免去它在 flex 列里留出一截幽灵间隔。
   const [wideLayout, setWideLayout] = useState(
@@ -575,24 +572,35 @@ export default function SourcesPage() {
           {/*
             2026-11-19：拖宽手柄做成 grid 独立一列（6px），不用 absolute——页面根是
             滚动容器，贴边绝对定位会被裁掉（ConfigCenter 同款教训，见其 L1049 注释）。
-            高亮/光标走内联 style + state：本轮样式行数配额为 0。
+            视觉（光标 / hover 高亮 / 焦点环）在 sources.css；键盘调宽与鼠标同界钳制，
+            方向语义也与拖拽一致：手柄在契约栏左缘，← = 更宽、→ = 更窄。
           */}
           {wideLayout ? (
             <div
               className="sources-rail-handle"
               role="separator"
               aria-orientation="vertical"
-              aria-label="拖拽调整契约栏宽度，双击恢复默认"
-              title="拖拽调整宽度；双击恢复 380px"
+              aria-label="拖拽或用左右方向键调整契约栏宽度，双击恢复默认"
+              title="拖拽或 ←/→ 调整宽度（Shift 加速）；双击恢复 380px"
+              tabIndex={0}
+              aria-valuemin={CONTRACT_RAIL_MIN_WIDTH}
+              aria-valuemax={CONTRACT_RAIL_MAX_WIDTH}
+              aria-valuenow={contractWidth}
               onMouseDown={startContractResize}
               onDoubleClick={() => setContractWidth(CONTRACT_RAIL_DEFAULT_WIDTH)}
-              onMouseEnter={() => setHandleHovered(true)}
-              onMouseLeave={() => setHandleHovered(false)}
-              style={{
-                cursor: 'ew-resize',
-                alignSelf: 'stretch',
-                background: handleHovered ? 'var(--qh-border)' : 'transparent',
-                transition: 'background var(--infra-duration-feedback) var(--infra-ease-feedback)',
+              onKeyDown={(event) => {
+                const step = event.shiftKey ? 24 : 8;
+                if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                  event.preventDefault();
+                  const delta = event.key === 'ArrowLeft' ? step : -step;
+                  setContractWidth(Math.min(
+                    CONTRACT_RAIL_MAX_WIDTH,
+                    Math.max(CONTRACT_RAIL_MIN_WIDTH, contractWidth + delta),
+                  ));
+                } else if (event.key === 'Home') {
+                  event.preventDefault();
+                  setContractWidth(CONTRACT_RAIL_DEFAULT_WIDTH);
+                }
               }}
             />
           ) : null}

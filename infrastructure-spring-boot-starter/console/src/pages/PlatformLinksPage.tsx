@@ -464,21 +464,14 @@ export default function PlatformLinksPage() {
                 {group.group || '未分组'} <Typography.Text type="secondary">×{group.items.length}</Typography.Text>
               </Typography.Title>
               {foldable ? (
+                /* 2026-11-19：折叠头按钮视觉在 platform-links.css（.platform-link-group-head
+                   下，字号 group 档 = 12px、圆角 md 档 = 4px，与原内联同值）。 */
                 <button
                   type="button"
                   className="infra-chrome-toggle"
                   aria-expanded={!folded}
                   title={folded ? '展开该分组' : '收起该分组（条目不渲染，标题与计数保留）'}
                   onClick={() => toggleGroupFold(group.group)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--qh-text-tertiary)',
-                    cursor: 'pointer',
-                    fontSize: 12,
-                    padding: '2px 6px',
-                    borderRadius: 4,
-                  }}
                 >
                   {folded ? '展开' : '收起'}
                 </button>

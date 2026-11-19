@@ -1,4 +1,4 @@
-import { classifyConfigLine, jsonLineTokens } from './configLineTokenize';
+import { classifyConfigLine, configValueKind, jsonLineTokens } from './configLineTokenize';
 import React, { useState } from 'react';
 import { Alert, Button, Drawer, Skeleton, Space, Typography, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -21,8 +21,12 @@ import { useResizableDrawer } from '../../hooks/useResizableDrawer';
  *    （缩进/空白/转义）一个未改，只是把「这是键、这是值」在视觉上分开。
  *    **2026-11-19 补边界**：format=json 的内容按 JSON 语法做键名/字符串/数字/keyword
  *    四态分色（复用 .infra-ddl-token-*）。这是**格式级**着色——整个文件声明为 JSON，
- *    按 JSON 自己的语法给 token 上色；不是「值内部语法级」（那条口径仍然成立：
- *    properties/yaml 的值内部依旧不分色，布尔/数字值内部是否分色留用户裁决）。
+ *    按 JSON 自己的语法给 token 上色。
+ *    **2026-11-19 口径变更**：用户明示「全部做完，全部升级」，上一条「properties/yaml
+ *    的值内部不分色」被推翻——值按**类型**分三态色：布尔 → var(--infra-code-type)、
+ *    数字 → var(--infra-code-string)、字符串 → 维持 .cc-val 现状色。仍只做类型级三态，
+ *    不做引号内转义、字符串内部再拆词等深层语法。布尔/数字色经内联 var() 上色：
+ *    cc-* 类的作用域锁在 .config-center-content 且 CSS 里没有值类型类可挂（W3 交接）。
  * 2. **截断必须明示**：`truncated` 为真时顶部红字说明，否则读者会以为看到的是全文。
  * 3. **public 徽标常驻**：让人一眼看清自己在看什么范围的内容。
  * 4. **脱敏必须明示**：生产命名空间下账号/密钥类键的值由服务端打码（`masked`）。
@@ -393,11 +397,22 @@ function structured(
       const collapsedStyle = isLongValue && !isExpanded
         ? { display: 'inline-block', maxHeight: '4.6em', overflow: 'hidden', verticalAlign: 'top' }
         : undefined;
+      /*
+       * 2026-11-19 口径变更（用户明示「全部做完，全部升级」，推翻「不做值内部语法高亮」）：
+       * 值按类型三态分色——布尔 var(--infra-code-type) / 数字 var(--infra-code-string) /
+       * 字符串维持 .cc-val 现状色（undefined 即不加内联）。仍只做类型级，不做深层语法。
+       * 颜色与折叠样式合并在同一 style 上：超长值折叠/展开行为（阈值 200）原样不动。
+       */
+      const valueKind = configValueKind(valueText);
+      const valueColor = valueKind === 'boolean'
+        ? 'var(--infra-code-type)'
+        : valueKind === 'number' ? 'var(--infra-code-string)' : undefined;
+      const valueStyle = valueColor ? { ...collapsedStyle, color: valueColor } : collapsedStyle;
       return (
         <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}`}>
           <span className="cc-key">{highlightText(token.key ?? '', lowerNeedle, `${key}-k`)}</span>
           <span className="cc-eq">{token.separator}</span>
-          <span className="cc-val" style={collapsedStyle}>
+          <span className="cc-val" style={valueStyle}>
             {highlightText(valueText, lowerNeedle, `${key}-v`)}
           </span>
           {isLongValue ? (

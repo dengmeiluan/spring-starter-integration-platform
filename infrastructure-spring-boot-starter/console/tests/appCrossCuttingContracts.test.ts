@@ -1658,3 +1658,44 @@ test('权限加载失败的横幅不许承诺「不影响浏览」', () => {
   assert.match(shell, /title="操作权限加载失败，操作按钮已隐藏"/, '横幅应只陈述它确实做到的事（隐藏操作按钮）');
   assert.match(shell, /重试/, '横幅必须带重试出口');
 });
+
+// ── 追加：来源健康弹层截断必须有出口（2026-11-19，兵蚁 P2#3 契约锁补）──────────
+/**
+ * **ConnectionPageChrome 的来源清单截断不许回到「只截断、无出口」**。
+ *
+ * <h3>为什么</h3>
+ * 「需关注的来源」弹层只渲染前 8 条——截断本身是设计（弹层不是报表），但
+ * 截断**没有出口**时用户会把 8 条当全部：第 9 个不可用来源被静默吞掉，
+ * 而被吞掉的恰好是最需要人管的那批。上一批补了「…还有 N 个来源未展示」出口，
+ * 这里把它钉住（ConnectionPageChrome.tsx 归属其它工蚁，锁补在测试文件层）：
+ * <ol>
+ *   <li>出口存在，计数来自同一来源数组（length - 8），不是另抄一份数字；</li>
+ *   <li>出口只报数、不展开渲染隐藏项——展开属页面属主的域，slice 不进出口行；</li>
+ *   <li>截断 slice 与出口必须同处一个清单块：只截断不出口的写法直接红。</li>
+ * </ol>
+ */
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const chrome = stripComments(readFileSync(
+    join(here, '..', 'src', 'features', 'connections', 'ConnectionPageChrome.tsx'),
+    'utf8',
+  ));
+
+  test('来源清单截断有「还有 N 个来源未展示」出口，出口只报数不展开', () => {
+    assert.match(chrome, /unavailableConfiguredSources\.length > 8/, '缺截断判定（length > 8）');
+    assert.match(
+      chrome,
+      /还有 \{\(unavailableConfiguredSources\.length - 8\)\.toLocaleString\(\)\} 个来源未展示/,
+      '缺「还有 N 个来源未展示」出口，或计数不是从同一数组推导（length - 8）',
+    );
+    // 截断 slice 与出口必须同在 source-health-list 清单块内——分离即「截断无出口」
+    const listBlock = /<ul className="connection-source-health-list">([\s\S]*?)<\/ul>/.exec(chrome);
+    assert.ok(listBlock, '找不到来源健康清单块');
+    assert.match(listBlock[1], /slice\(0, 8\)/, '清单块里没有截断——契约对象变了请同步本守卫');
+    assert.match(listBlock[1], /个来源未展示/, '出口不在截断所在的清单块内（截断又变回静默）');
+    // 出口行只报数：不得用 slice 渲染被截断的来源
+    const exitLine = /还有[\s\S]{0,120}?个来源未展示/.exec(listBlock[1]);
+    assert.ok(exitLine, '找不到出口行');
+    assert.doesNotMatch(exitLine[0], /slice\(/, '出口不得展开渲染被截断的来源——只报还有几个');
+  });
+}

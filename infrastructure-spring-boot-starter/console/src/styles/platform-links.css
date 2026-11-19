@@ -55,6 +55,8 @@
   letter-spacing: 0.02em;
   color: var(--qh-text-tertiary);
 }
+/* 2026-11-19：分组折叠头按钮视觉（原内联入 CSS；字号 group 档、圆角 md 档令牌同值） */
+.platform-link-group-head .infra-chrome-toggle{border:0;background:transparent;color:var(--qh-text-tertiary);cursor:pointer;font-size:var(--infra-font-size-group);padding:2px 6px;border-radius:var(--infra-radius-md)}
 /* 扁平语言 v2（2026-11-17）：网格上缘发丝线删除——分组由组名（左列标签）与留白
    承担，一条横贯整组的上缘线只会让每组看起来像一张「表格框」。 */
 .platform-links-grid {

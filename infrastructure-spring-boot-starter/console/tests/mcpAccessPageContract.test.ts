@@ -1478,6 +1478,23 @@ test('左轨可拖宽可收起：宽度/收起记忆、手柄是 grid 独立列�
     /@media \(max-width: 1024px\) \{[\s\S]{0,600}?\.mcp-rail-handle \{ display: none; \}/,
     '窄档没有藏手柄（会顶出隐式第三行）',
   );
+  // 2026-11-19 兵蚁审查遗留补齐：手柄键盘调宽（纯拖拽把纯键盘用户锁死）。
+  // ARIA window-splitter：separator 可调值时须可聚焦 + 播报值域（aria-valuenow），
+  // ←/→ ±8px、Shift ±24px、Home 复位（与双击同语义 176）。
+  // tabIndex={0} 绑定 aria-valuemin 语境：页面上另有两处裸 tabIndex={0}，
+  // 单独断言会被它们误满足，守卫必须钉到手柄 JSX 上。
+  assert.match(page, /tabIndex=\{0\}\s*aria-valuemin=\{RAIL_MIN_WIDTH\}/, '手柄不可聚焦（键盘用户到不了它）');
+  assert.match(page, /aria-valuenow=\{railWidth\}/, '手柄缺 aria-valuenow（读屏播不出当前宽度）');
+  assert.match(page, /aria-valuemin=\{RAIL_MIN_WIDTH\}/, '手柄缺 aria-valuemin');
+  assert.match(page, /aria-valuemax=\{RAIL_MAX_WIDTH\}/, '手柄缺 aria-valuemax');
+  assert.match(page, /onKeyDown=\{onRailHandleKeyDown\}/, '手柄没有键盘处理函数');
+  // 断言钉在实现本体（← 负向 / → 正向的 delta 行）而不是 guard 组织形态——
+  // 重组 if/return 不该打破守卫，守卫守的是「←/→ 真的在调宽」。
+  assert.match(page, /const delta = event\.key === 'ArrowLeft' \? -step : step;/, '缺 ←/→ 调宽（键盘用户调不了宽度）');
+  assert.match(page, /event\.shiftKey \? 24 : 8/, '缺 Shift 加速步长（±24/±8）');
+  assert.match(page, /event\.key === 'Home'/, '缺 Home 复位（与双击同语义）');
+  // 可聚焦就必有可见焦点环：没有焦点环的可聚焦元素是「能到却看不见」。
+  assert.match(css, /\.mcp-rail-handle:focus-visible/, '手柄缺 :focus-visible 可见焦点环');
 });
 
 test('04 读数带可收起：只藏数字格与用量图，操作按钮保留（偏好独立记忆）', () => {
@@ -1487,7 +1504,9 @@ test('04 读数带可收起：只藏数字格与用量图，操作按钮保留�
   assert.match(page, /useChromeCollapse\('infra\.mcp\.overviewCollapsed\.v1'\)/, '没有接入收起 hook 或偏好键不是本页自己的');
   assert.match(page, /overviewCollapsed \? null : \(\s*\n\s*<>/, '收起时没有藏数字格');
   assert.match(page, /overviewCollapsed \? null : usageBars/, '收起时没有藏用量图（读数带的一半）');
-  assert.match(page, /aria-pressed=\{overviewCollapsed\}/, '收起开关没有按下态');
+  // 2026-11-19：aria-pressed 改 aria-expanded——它是展开/收起语义不是按压选中，且取值
+  // 须取反（collapsed=true 时 expanded=false），与 ConfigCenter/ResourceLocator 同类开关对齐。
+  assert.match(page, /aria-expanded=\{!overviewCollapsed\}/, '收起开关没有展开态语义');
   assert.match(page, /收起读数 ‹/, '缺「收起读数」入口');
   assert.match(page, /展开读数 ›/, '收起后缺「展开读数」入口');
 });

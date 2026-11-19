@@ -165,6 +165,180 @@ public final class McpEndpointTests {
             assertNull(handler(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", AUTH));
         }
+
+        // ──── 2026-11-19 P1：completion/complete 工具参数补全 ────
+
+        /**
+         * 夹具：真实 McpToolInvoker 作派发器（namespaceId 动态候选只有它能供），
+         * key 权限可指定——补全候选的权限门必须与真实调用同门（fail-closed）。
+         */
+        private McpJsonRpcHandler handlerWithInvoker(String permission,
+                io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService configCenter) {
+            McpProperties properties = new McpProperties();
+            McpProperties.Key key = new McpProperties.Key();
+            key.setName("tester");
+            key.setToken("s3cret");
+            key.setPermissions(Collections.singletonList(permission));
+            properties.setKeys(Collections.singletonList(key));
+            McpAccessService access = new McpAccessService(properties, new NoOpInfrastructureAuditLogger());
+            McpToolInvoker invoker = new McpToolInvoker(
+                    mock(InfrastructurePlatformLinkService.class),
+                    mock(InfrastructureConnectionService.class),
+                    mock(InfrastructureResourceLocatorService.class),
+                    configCenter);
+            return new McpJsonRpcHandler(new McpToolRegistry(), access, invoker, mapper);
+        }
+
+        @SuppressWarnings("unchecked")
+        private List<String> completionValues(Map<String, Object> response) {
+            Map<String, Object> result = (Map<String, Object>) response.get("result");
+            assertNotNull(result, "补全是尽力而为语义，任何输入都不该报错：" + response);
+            assertNull(response.get("error"));
+            Map<String, Object> completion = (Map<String, Object>) result.get("completion");
+            return (List<String>) completion.get("values");
+        }
+
+        @Test
+        void completionOffersToolArgumentNamesAlignedWithInvokerWhitelist() {
+            // 参数名候选必须与 invoker 校验白名单同源：建议一个会被 -32602 拒掉的参数
+            // 比不补全更糟——模型照建议填参，下一轮就撞报错
+            List<String> values = completionValues(handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"type\":\"ref/prompt\",\"name\":\"tool/infra_connections.list\"}}}",
+                    AUTH));
+            for (String expected : java.util.Arrays.asList(
+                    "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
+                    "environments", "productTypes")) {
+                assertTrue(values.contains(expected), "缺参数名候选 " + expected + "，实际=" + values);
+            }
+            assertFalse(values.contains("action"), "action 是路由参数（ref 里已含），不该进参数名候选");
+            assertFalse(values.contains("confirm"),
+                    "list 是只读动作、白名单不收 confirm——候选同源的证据");
+        }
+
+        @Test
+        void completionOffersEnumValuesForEnumeratedArguments() {
+            List<String> sortBy = completionValues(handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"name\":\"tool/infra_connections.list\"},"
+                            + "\"argument\":{\"name\":\"sortBy\",\"value\":\"\"}}}",
+                    AUTH));
+            assertEquals(java.util.Arrays.asList("name", "verifiedAt", "latency"), sortBy,
+                    "sortBy 候选 = 校验白名单同集，且按声明序（LinkedHashSet 迭代序）");
+
+            // 不带 tool/ 前缀的具名工具形态也要认；枚举候选来自 invoker 校验用的同一个 enum 类
+            List<String> resourceTypes = completionValues(handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"name\":\"infra_resources.search\"},"
+                            + "\"argument\":{\"name\":\"resourceTypes\",\"value\":\"\"}}}",
+                    AUTH));
+            List<String> expected = new ArrayList<String>();
+            for (io.github.dengmeiluan.infra.catalog.InfrastructureResourceType type
+                    : io.github.dengmeiluan.infra.catalog.InfrastructureResourceType.values()) {
+                expected.add(type.name());
+            }
+            assertEquals(expected, resourceTypes);
+        }
+
+        @Test
+        void completionForEmptyOrUnknownRefReturnsEmptyCandidatesNotError() {
+            // 空 ref / 未知工具 / 未知动作：空候选数组而非报错（尽力而为语义）
+            List<String> noRef = completionValues(handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"completion/complete\","
+                            + "\"params\":{\"argument\":{\"name\":\"sortBy\"}}}", AUTH));
+            assertTrue(noRef.isEmpty());
+            List<String> unknownTool = completionValues(handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"name\":\"tool/infra_nope.list\"}}}", AUTH));
+            assertTrue(unknownTool.isEmpty());
+            List<String> unknownAction = completionValues(handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"name\":\"tool/infra_connections.frobnicate\"}}}", AUTH));
+            assertTrue(unknownAction.isEmpty());
+        }
+
+        @Test
+        void completionNamespaceIdEchoesConfigCenterNamespacesAndCapsAtTwenty() {
+            io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService configCenter =
+                    mock(io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService.class);
+            List<io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO> namespaces =
+                    new ArrayList<io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO>();
+            for (int i = 0; i < 25; i++) {
+                namespaces.add(io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO
+                        .builder().namespaceId("ns-" + i).namespaceName("n" + i)
+                        .environment("qa").configCount(0).scope("ALL").build());
+            }
+            org.mockito.Mockito.when(configCenter.listNamespaces()).thenReturn(namespaces);
+
+            Map<String, Object> response = handlerWithInvoker("infra:config:view", configCenter).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"name\":\"tool/infra_config_center.list-configs\"},"
+                            + "\"argument\":{\"name\":\"namespaceId\",\"value\":\"\"}}}",
+                    AUTH);
+            List<String> values = completionValues(response);
+            assertEquals(20, values.size(), "候选上限 20 条");
+            assertTrue(values.contains("ns-0"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> completion = (Map<String, Object>)
+                    ((Map<String, Object>) response.get("result")).get("completion");
+            assertEquals(Integer.valueOf(25), completion.get("total"), "total 报全量数而不是截断后条数");
+            assertEquals(Boolean.TRUE, completion.get("hasMore"), "被截断必须如实置 hasMore");
+        }
+
+        @Test
+        void completionNamespaceIdIsEmptyWhenUnavailableOrUnpermitted() {
+            // ① 派发器不是 McpToolInvoker（测试替身/宿主自定义派发）：如实为空
+            assertTrue(completionValues(handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"name\":\"tool/infra_config_center.list-configs\"},"
+                            + "\"argument\":{\"name\":\"namespaceId\",\"value\":\"\"}}}", AUTH))
+                    .isEmpty());
+            // ② invoker 未装配 configCenterService：如实为空（不能假装列出命名空间）
+            assertTrue(completionValues(handlerWithInvoker("infra:config:view", null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"name\":\"tool/infra_config_center.diff\"},"
+                            + "\"argument\":{\"name\":\"leftNamespaceId\",\"value\":\"\"}}}", AUTH))
+                    .isEmpty());
+            // ③ key 没有 infra:config:view：fail-closed 为空（与 list-namespaces 同门）
+            io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService configCenter =
+                    mock(io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService.class);
+            org.mockito.Mockito.when(configCenter.listNamespaces()).thenReturn(java.util.Collections.singletonList(
+                    io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO.builder()
+                            .namespaceId("qa-ns").namespaceName("qa").environment("qa")
+                            .configCount(1).scope("ALL").build()));
+            assertTrue(completionValues(handlerWithInvoker("infra:connection:view", configCenter).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"completion/complete\",\"params\":"
+                            + "{\"ref\":{\"name\":\"tool/infra_config_center.get-config\"},"
+                            + "\"argument\":{\"name\":\"namespaceId\",\"value\":\"\"}}}", AUTH))
+                    .isEmpty());
+        }
+
+        // ──── 2026-11-19 P1：提示词面 +2（排障向） ────
+
+        @Test
+        void promptsListCarriesTheTwoTroubleshootingPrompts() {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> result = (Map<String, Object>) handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"prompts/list\"}", AUTH).get("result");
+            List<?> prompts = (List<?>) result.get("prompts");
+            assertEquals(5, prompts.size(), "P1 后提示词共 5 条");
+            List<String> names = new ArrayList<String>();
+            for (Object prompt : prompts) {
+                names.add(String.valueOf(((Map<?, ?>) prompt).get("name")));
+            }
+            assertTrue(names.contains(McpPromptRegistry.TROUBLESHOOT_CONNECTION));
+            assertTrue(names.contains(McpPromptRegistry.LOCATE_RESOURCE));
+
+            // get 渲染：参数填入 + 保留「生产写硬禁」措辞（措辞丢失是风格回归）
+            @SuppressWarnings("unchecked")
+            Map<String, Object> rendered = (Map<String, Object>) handler(null).handle(
+                    "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"prompts/get\",\"params\":{\"name\":\""
+                            + McpPromptRegistry.TROUBLESHOOT_CONNECTION + "\",\"arguments\":"
+                            + "{\"connection\":\"行情主库\"}}}", AUTH).get("result");
+            String text = String.valueOf(rendered.get("messages"));
+            assertTrue(text.contains("行情主库"));
+            assertTrue(text.contains("硬禁"), "排障提示词必须保留生产写硬禁措辞：" + text);
+        }
     }
 
 

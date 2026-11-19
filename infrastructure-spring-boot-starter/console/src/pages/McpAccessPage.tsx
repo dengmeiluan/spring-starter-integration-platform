@@ -452,6 +452,23 @@ export default function McpAccessPage() {
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
   }, [railWidth]);
+  const onRailHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+    // 2026-11-19：键盘调宽——纯拖拽把手柄锁死在鼠标用户身上（兵蚁审查遗留）。
+    // ←/→ ±8px、Shift 加速 ±24px；Home 复位（与双击同一语义 176）。钳制必须复用
+    // RAIL_MIN/MAX 常量，不许键盘路径另写一套边界——两套边界迟早漂移。
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setRailWidth(RAIL_DEFAULT_WIDTH);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+    event.preventDefault();
+    const step = event.shiftKey ? 24 : 8;
+    const delta = event.key === 'ArrowLeft' ? -step : step;
+    setRailWidth(Math.min(RAIL_MAX_WIDTH, Math.max(RAIL_MIN_WIDTH, railWidth + delta)));
+  }, [railWidth]);
   // 04 密钥工作台的读数带收起：与连接页/服务配置页同一实现，本页记自己的偏好键。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
     useChromeCollapse('infra.mcp.overviewCollapsed.v1');
@@ -3231,7 +3248,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               {caller?.canManageAll ? '（可见全部）' : '（仅本人）'}
             </div>
             <div className="mcp-actions-row mcp-actions-end">
-              <Button size="small" onClick={toggleOverview} aria-pressed={overviewCollapsed}>
+              {/* 2026-11-19：aria-pressed 改 aria-expanded——这是展开/收起开关不是按压选中，
+                  与 ConfigCenter/ResourceLocator 同类读数带开关对齐；取值须取反
+                  （collapsed=true 时面板是收起的，expanded 应为 false）。 */}
+              <Button size="small" onClick={toggleOverview} aria-expanded={!overviewCollapsed}>
                 {overviewCollapsed ? '展开读数 ›' : '收起读数 ‹'}
               </Button>
               <Button size="small" icon={<ReloadOutlined />} onClick={() => { void loadKeys(); void loadCalls(selectedKeyId ?? undefined); }}>刷新</Button>
@@ -4145,8 +4165,15 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             aria-orientation="vertical"
             aria-label="拖拽调整工作台导航宽度，双击恢复默认"
             title="拖拽调整宽度；双击恢复 176px"
+            // 2026-11-19：ARIA window-splitter 规范——separator 可调值时必须可聚焦
+            // 且播报值域，否则读屏用户不知道这根条能调宽。键盘路径见 onRailHandleKeyDown。
+            tabIndex={0}
+            aria-valuemin={RAIL_MIN_WIDTH}
+            aria-valuemax={RAIL_MAX_WIDTH}
+            aria-valuenow={railWidth}
             onMouseDown={startRailResize}
             onDoubleClick={() => setRailWidth(RAIL_DEFAULT_WIDTH)}
+            onKeyDown={onRailHandleKeyDown}
           />
         )}
 

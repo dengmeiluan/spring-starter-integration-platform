@@ -453,9 +453,11 @@
    2026-11-19：手柄常态给一根 2px 中线——实拍反馈"左右两栏缺乏分隔、边界模糊"，
    6px 空白手柄不悬停时不可见，分栏关系全靠猜；中线即分隔线也是拖拽暗示。 */
 .cc-rail-handle{height:100%;cursor:ew-resize;z-index:5;transition:background .15s ease}
-.cc-rail-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border)}
-.cc-rail-handle:hover{background:var(--qh-border)}
-.cc-rail-handle:hover::before{background:var(--qh-primary)}
+/* 2026-11-19：键盘调宽可达（tabIndex 后必须有可见焦点，照仓内 focus-visible 先例） */
+.cc-rail-handle:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
+.cc-rail-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.cc-rail-handle:hover{background:var(--qh-border);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.cc-rail-handle:hover::before{background:var(--qh-primary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
 
 /* 2026-11-19：超长值的展开/收起按钮（阈值 200 字符，见 ConfigContentDrawer）。
    裸色值 #0b6b5f → var(--qh-primary)（令牌纪律 §10.28，值同源）。 */

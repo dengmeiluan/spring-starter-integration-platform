@@ -66,6 +66,7 @@
 .mcp-workbench { --mcp-rail-cols: 176px 6px minmax(0, 1fr); flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--mcp-rail-cols); grid-template-rows: minmax(0, 1fr); gap: 16px; align-items: stretch; min-width: 0; }
 .mcp-rail { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 /* 2026-11-19 rail 右缘拖宽手柄（6px 独立列）：grid 列而不是 rail 内 absolute——滚动容器会裁掉越界子元素（ConfigCenter 实测教训）；双击复位 176px 在 JSX。 */ .mcp-rail-handle { height: 100%; cursor: col-resize; } .mcp-rail-handle:hover { background: var(--qh-border); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+/* 手柄可聚焦后必须有可见焦点环（键盘调宽路径），写法照抄本文件 .mcp-perm-code:focus-visible 先例。 */ .mcp-rail-handle:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; }
 /* 导航项：透明底 + 2×16px 品牌短竖条（F6 通道二）。用 border-left 上色会随 lg 圆角
    弯成一段弧、并随内容高度拉成通栏色带；短竖条是独立几何件，高度不随条目内容变化。 */
 .mcp-rail-item { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 8px 10px; border: 0; background: transparent; border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text-secondary); font: inherit; }

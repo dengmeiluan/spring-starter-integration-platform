@@ -938,6 +938,19 @@ public final class McpToolingTests {
                             "infra_unified_search", "search", args("q", "行情")));
             assertTrue(String.valueOf(ex.getMessage()).contains("未装配"), "实际=" + ex.getMessage());
         }
+
+        @Test
+        void unifiedSearchBlankKeywordShortCircuitsBeforeTouchingSql() {
+            // 2026-11-19 P1（上批遗留补齐）：空白关键词按命令面板语义降级为空结果而非报错，
+            // 且绝不触 SQL——空白 q 若走到 mapper，既白费一次查询，分词路径也可能在
+            // 空串上产生无法归因的报错；「降级为空」与「报错」对外是两种完全不同的语义
+            Object result = invoker.invoke(principal("infra:connection:view"),
+                    "infra_unified_search", "search", args("q", "   "));
+            assertTrue(result instanceof List && ((List<?>) result).isEmpty(),
+                    "空白 q 必须返回空分组（与命令面板一致），实际=" + result);
+            verify(unifiedSearch, never()).search(any(), any(), any(),
+                    org.mockito.ArgumentMatchers.anyInt());
+        }
     }
 
 }

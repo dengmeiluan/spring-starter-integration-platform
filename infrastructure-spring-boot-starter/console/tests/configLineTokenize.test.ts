@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyConfigLine, jsonLineTokens } from '../src/features/config-center/configLineTokenize.ts';
+import { classifyConfigLine, configValueKind, jsonLineTokens } from '../src/features/config-center/configLineTokenize.ts';
 
 /** 配置行分类（2026-11-19）：properties 与 yaml 都要识别出键值，且不能把 URL 里的冒号当分隔符。 */
 
@@ -62,6 +62,72 @@ test('JSON 压缩写法：冒号后紧跟 { 或 [ 也算键值', () => {
 test('放行括号不放行字母/数字：URL 与端口仍不算键值', () => {
   assert.equal(classifyConfigLine('jdbc:mysql://h').kind, 'plain');
   assert.equal(classifyConfigLine('registry:5000/x').kind, 'plain');
+});
+
+/*
+ * configValueKind（2026-11-19，口径变更：「全部做完，全部升级」推翻「不做值内部
+ * 语法高亮」）：值类型三态——布尔（大小写不敏感）/数字（整数+小数+负号）/字符串。
+ * 只锁类型级判据；空值归字符串（无字符可着色）。
+ */
+
+test('值类型：布尔 true/false 小写', () => {
+  assert.equal(configValueKind('true'), 'boolean');
+  assert.equal(configValueKind('false'), 'boolean');
+});
+
+test('值类型：布尔大小写不敏感（TRUE/False/TrUe）', () => {
+  assert.equal(configValueKind('TRUE'), 'boolean');
+  assert.equal(configValueKind('False'), 'boolean');
+  assert.equal(configValueKind('TrUe'), 'boolean');
+});
+
+test('值类型：yaml 值带前导空格仍判得出（判定前 trim）', () => {
+  assert.equal(configValueKind(' true'), 'boolean');
+  assert.equal(configValueKind('  8080'), 'number');
+});
+
+test('值类型：整数', () => {
+  assert.equal(configValueKind('8080'), 'number');
+  assert.equal(configValueKind('0'), 'number');
+});
+
+test('值类型：负数（可选负号，正号不认）', () => {
+  assert.equal(configValueKind('-30'), 'number');
+  assert.equal(configValueKind('-0.5'), 'number');
+  // 正号不认：properties 里 +5 多半是拼出来的串，宁可少标不可错标
+  assert.equal(configValueKind('+5'), 'string');
+});
+
+test('值类型：小数（前导点不算——JSON 同款口径）', () => {
+  assert.equal(configValueKind('3.14'), 'number');
+  assert.equal(configValueKind('.5'), 'string');
+});
+
+test('值类型：混合串（字母+数字/双点版本号）不是数字', () => {
+  assert.equal(configValueKind('abc123'), 'string');
+  assert.equal(configValueKind('v2.0.1'), 'string');
+  assert.equal(configValueKind('3.14.15'), 'string');
+});
+
+test('值类型：带=的值整体是字符串（首个=才是分隔符）', () => {
+  const token = classifyConfigLine('pass=a=b');
+  assert.equal(token.value, 'a=b');
+  assert.equal(configValueKind(token.value), 'string');
+});
+
+test('值类型：纯字符串与 URL/镜像地址', () => {
+  assert.equal(configValueKind('hello world'), 'string');
+  assert.equal(configValueKind('jdbc:mysql://host:3306/db'), 'string');
+});
+
+test('值类型：空值归字符串（裸键/行尾冒号，无字符可着色）', () => {
+  assert.equal(configValueKind(''), 'string');
+  assert.equal(configValueKind('   '), 'string');
+  assert.equal(configValueKind(classifyConfigLine('spring.datasource:').value ?? ''), 'string');
+});
+
+test('值类型：科学计数不认（1e3 多半是版本号片段，宁可少标不可错标）', () => {
+  assert.equal(configValueKind('1e3'), 'string');
 });
 
 /*

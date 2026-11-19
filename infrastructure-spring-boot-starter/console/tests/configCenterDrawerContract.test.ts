@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { stripComments } from './helpers/sourceText.ts';
+
+/*
+ * 配置中心两个抽屉的接线层契约锁（2026-11-19，兵蚁 P2#3）。
+ *
+ * 为什么读源码文本而不是渲染 DOM：两个抽屉都是 antd Drawer + React 组件树，
+ * node:test 无浏览器环境，为「接线在不在」拉起整套 JSX 得不偿失。这里锁的是
+ * 四处关键接线——分词器复用、摘要语义色、JSON 分流、值类型分色——任何一处
+ * 被顺手改掉（换成内联判断/裸色值/删掉传参），下一个人就要重新排障。
+ * 一律先 stripComments：本仓注释文化会把同样的字面量写进解释文字，不去注释就是假绿。
+ */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const read = (rel: string) => stripComments(
+  fs.readFileSync(path.resolve(here, rel), 'utf8'),
+);
+const contentDrawer = read('../src/features/config-center/ConfigContentDrawer.tsx');
+const diffDrawer = read('../src/features/config-center/ConfigDiffDrawer.tsx');
+const tokenizer = read('../src/features/config-center/configLineTokenize.ts');
+
+test('契约①：diff 单元格走 classifyConfigLine，并保留 cc-key/cc-val 语义类名', () => {
+  assert.match(diffDrawer, /classifyConfigLine\(/, 'diff 抽屉必须复用同一分词器，不得另写行判断');
+  assert.match(diffDrawer, /cc-key/, '键段类名是探针/测试的 querySelector 锚点，不能丢');
+  assert.match(diffDrawer, /cc-val/, '值段类名同上，不能丢');
+});
+
+test('契约②：差异摘要语义色三令牌齐备（+success/−error/~warning）', () => {
+  for (const token of ['--qh-success', '--qh-error', '--qh-warning']) {
+    assert.ok(diffDrawer.includes(token), `摘要缺少语义令牌 ${token}——增/删/改又回到共用一个灰字`);
+  }
+});
+
+test('契约③：JSON 分流接线——原文抽屉调 jsonLineTokens 且 format 真正传参', () => {
+  assert.match(contentDrawer, /jsonLineTokens\(/, 'JSON 四态分词没接线');
+  assert.match(contentDrawer, /content\.format/, 'format 没有参与分流——json 会被当普通行渲染');
+});
+
+test('契约④：值类型分色三态——布尔/数字走代码令牌，两抽屉同款', () => {
+  for (const [name, source] of [['原文抽屉', contentDrawer], ['diff 抽屉', diffDrawer]] as const) {
+    assert.ok(source.includes('var(--infra-code-type)'), `${name}布尔值缺 var(--infra-code-type)`);
+    assert.ok(source.includes('var(--infra-code-string)'), `${name}数字值缺 var(--infra-code-string)`);
+    assert.match(source, /configValueKind\(/, `${name}必须走类型判定纯函数，不得内联正则`);
+  }
+  assert.match(tokenizer, /export function configValueKind/, '类型判定纯函数 configValueKind 必须存在于分词器');
+});
+
+test('契约⑤（防回归）：超长值折叠阈值仍是 200 字符且被真实引用', () => {
+  assert.match(
+    contentDrawer,
+    /VALUE_COLLAPSE_CHARS = 200/,
+    '折叠阈值被改动——实测单行 1861 字符的配置会重新撑爆抽屉',
+  );
+  const uses = (contentDrawer.match(/VALUE_COLLAPSE_CHARS/g) ?? []).length;
+  assert.ok(uses >= 2, '阈值常量没有被真正引用（折叠逻辑可能被删）');
+});

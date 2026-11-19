@@ -17,6 +17,7 @@ import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO;
 
@@ -25,6 +26,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,6 +45,10 @@ import java.util.Set;
  * 上浪费整轮上下文。inputSchema 是 additionalProperties:true 的扁平表（全动作共用），
  * schema 层拦不住拼错，只能在 invoker 层按动作白名单拦。
  * ② infra_session 回显三档配额余量（60s/日/月），让模型撞 429 之前能预判、能节流。
+ *
+ * <p>2026-11-19 P1：{@code completion/complete} 的工具参数候选也从本类出
+ * （completionArgumentNames / completionEnumValues / completionNamespaceIds）——候选与
+ * 校验白名单是**同一份**常量，补全永远不会建议一个 invoker 会拒绝的参数。
  */
 public class McpToolInvoker implements McpToolDispatcher {
 
@@ -480,12 +486,17 @@ public class McpToolInvoker implements McpToolDispatcher {
 
     // ══════════ 2026-11-19 P0：参数严格化与配额回显的支撑件 ══════════
 
-    /** 连接排序键合法值：与 InfrastructureConnectionQueryNormalizer#sortBy 同集。 */
+    /**
+     * 连接排序键合法值：与 InfrastructureConnectionQueryNormalizer#sortBy 同集。
+     * 2026-11-19 P1 改 LinkedHashSet：校验语义（contains）不变，但补全候选
+     * {@link #completionEnumValues} 直接迭代同一份集合——迭代顺序即声明顺序，
+     * 不再需要为补全另造一份有序清单（两份清单必然漂移）。
+     */
     private static final Set<String> SORT_BY_VALUES =
-            new HashSet<String>(Arrays.asList("name", "verifiedAt", "latency"));
+            new LinkedHashSet<String>(Arrays.asList("name", "verifiedAt", "latency"));
     /** 排序方向合法值：与 normalizer 收敛后的两态一致（不再容忍大小写变体——让模型写对）。 */
     private static final Set<String> SORT_ORDER_VALUES =
-            new HashSet<String>(Arrays.asList("asc", "desc"));
+            new LinkedHashSet<String>(Arrays.asList("asc", "desc"));
 
     /**
      * 各 tool.action 的已知参数白名单。key = "工具名.动作名"。
@@ -580,6 +591,102 @@ public class McpToolInvoker implements McpToolDispatcher {
         if (!allowed.contains(value)) {
             throw McpException.invalidParams("参数 \"" + key + "\" 的值 \"" + value
                     + "\" 不在合法枚举内：合法值是 " + sortedJoin(allowed));
+        }
+    }
+
+    // ══════════ 2026-11-19 P1：completion 候选（与校验白名单同源） ══════════
+
+    /**
+     * {@code completion/complete} 的工具参数名候选：直接读 {@link #KNOWN_ARGUMENTS}。
+     *
+     * <p>2026-11-19 P1：补全建议了一个 invoker 会拒绝的参数，比不补全更糟——
+     * 模型照建议填参，下一轮就撞 INVALID_PARAMS。所以候选必须与校验白名单**同一份**
+     * 常量（抽出来共享，绝不复制第二份清单）。「action」是路由参数（ref 里已含
+     * tool.action），不出现在参数名候选里。
+     */
+    static List<String> completionArgumentNames(String tool, String action) {
+        Set<String> known = KNOWN_ARGUMENTS.get(tool + "." + action);
+        if (known == null) {
+            return Collections.emptyList();
+        }
+        List<String> names = new ArrayList<String>();
+        for (String name : known) {
+            if (!"action".equals(name)) {
+                names.add(name);
+            }
+        }
+        Collections.sort(names);
+        return names;
+    }
+
+    /**
+     * {@code completion/complete} 的枚举值候选：只对**该校验白名单里真实存在**的参数给值，
+     * 值来自 invoker 校验时用的同一份来源（sortBy/sortOrder 是常量集，枚举参数是同一个
+     * enum 类）——白名单外的参数返回空，运行时数据（keyword/namespaceId 等）不猜。
+     */
+    static List<String> completionEnumValues(String tool, String action, String argument) {
+        Set<String> known = KNOWN_ARGUMENTS.get(tool + "." + action);
+        if (known == null || !known.contains(argument)) {
+            return Collections.emptyList();
+        }
+        if ("sortBy".equals(argument)) {
+            return new ArrayList<String>(SORT_BY_VALUES);
+        }
+        if ("sortOrder".equals(argument)) {
+            return new ArrayList<String>(SORT_ORDER_VALUES);
+        }
+        if ("matchMode".equals(argument)) {
+            return enumNames(InfrastructureMatchMode.values());
+        }
+        if ("productTypes".equals(argument)) {
+            return enumNames(InfrastructureProductType.values());
+        }
+        if ("resourceTypes".equals(argument)) {
+            return enumNames(InfrastructureResourceType.values());
+        }
+        if ("structureStatuses".equals(argument)) {
+            return enumNames(InfrastructureStructureStatus.values());
+        }
+        return Collections.emptyList();
+    }
+
+    private static List<String> enumNames(Enum<?>[] values) {
+        List<String> names = new ArrayList<String>(values.length);
+        for (Enum<?> value : values) {
+            names.add(value.name());
+        }
+        return names;
+    }
+
+    /**
+     * {@code completion/complete} 的 namespaceId 动态候选（仅 {@code infra_config_center.*}）。
+     *
+     * <p>为什么是实例方法且落在本类：只有 invoker 持有 {@code configCenterService}；
+     * handler 通过它已持有的 dispatcher 字段 {@code instanceof} 回到这里——刻意**不**给
+     * {@code McpToolDispatcher} 加补全方法：那是宿主可实现的 SPI，为一个尽力而为的
+     * 补全面扩大 SPI 不值。未装配 configCenterService / dispatcher 不是本类（测试替身、
+     * 宿主自定义派发）/ 缺 {@code infra:config:view} 权限，一律返回空——补全是尽力而为
+     * 语义，如实为空好过报错（权限边界与 list-namespaces 同门：签发的范围=执行的边界）。
+     * 数据面异常也吞成空：补全失败绝不能让 JSON-RPC 层报错。
+     */
+    List<String> completionNamespaceIds(McpPrincipal principal) {
+        if (configCenterService == null || principal == null
+                || !principal.hasPermission(CONFIG_CENTER_VIEW)) {
+            return Collections.emptyList();
+        }
+        try {
+            List<InfrastructureConfigNamespaceVO> namespaces = configCenterService.listNamespaces();
+            List<String> ids = new ArrayList<String>();
+            if (namespaces != null) {
+                for (InfrastructureConfigNamespaceVO namespace : namespaces) {
+                    if (namespace != null && namespace.getNamespaceId() != null) {
+                        ids.add(namespace.getNamespaceId());
+                    }
+                }
+            }
+            return ids;
+        } catch (RuntimeException ex) {
+            return Collections.emptyList();
         }
     }
 

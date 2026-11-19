@@ -262,4 +262,15 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
       '过滤/模式切换时没有复位前缀族展开态',
     );
   });
+
+  test('分组栏手柄键盘可调宽（ARIA window-splitter 规范）', () => {
+    // 兵蚁审查遗留：role=separator 无 tabIndex/键盘操作=键盘用户无法调宽。
+    // ←/→ ±8、Shift ±24、Home 复位，钳制与鼠标拖拽同界（160~520）。
+    assert.match(page, /tabIndex=\{0\}[\s\S]{0,120}aria-valuemin=\{160\}/, '手柄缺键盘可达性（tabIndex/valuemin）');
+    assert.match(page, /aria-valuenow=\{railWidth\}/, '手柄缺 aria-valuenow');
+    assert.match(page, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/, '缺方向键调宽');
+    assert.match(page, /event\.shiftKey \? 24 : 8/, '缺 Shift 加速档');
+    assert.match(page, /event\.key === 'Home'[\s\S]{0,80}setRailWidth\(RAIL_DEFAULT_WIDTH\)/, 'Home 缺复位默认');
+    assert.match(css, /\.cc-rail-handle:focus-visible/, '键盘焦点不可见');
+  });
 }

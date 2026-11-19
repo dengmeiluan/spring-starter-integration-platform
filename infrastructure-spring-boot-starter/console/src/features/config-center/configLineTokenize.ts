@@ -57,6 +57,31 @@ export function classifyConfigLine(line: string): ConfigLineToken {
 }
 
 /*
+ * 值类型三态（2026-11-19，口径变更）。
+ * ConfigContentDrawer 头注释原口径是「不做值内部语法高亮」；2026-11-19 用户明示
+ * 「全部做完，全部升级」，该口径被推翻——properties/yaml 的值按**类型**分色。
+ * 但仍只做**类型级**三态（布尔/数字/字符串，值整体一种颜色），不做引号内转义、
+ * 字符串内部再拆词等深层语法（那是编辑器的事，排障抽屉要克制）。
+ * 判据：
+ * - 布尔：整个值（trim 后）是 true/false，大小写不敏感——生产里 TRUE/True 都见过；
+ * - 数字：可选负号 + 整数/小数（-30、3.14）。科学计数（1e3）、前导点（.5）、
+ *   正号（+5）不认：properties 里这些写法多半是版本号/标签片段，宁可少标不可错标；
+ * - 其余（含空值、带=的值、混合串）：字符串，沿用原色。
+ */
+export type ConfigValueKind = 'boolean' | 'number' | 'string';
+
+export function configValueKind(value: string): ConfigValueKind {
+  const v = (value ?? '').trim();
+  if (/^(true|false)$/i.test(v)) {
+    return 'boolean';
+  }
+  if (/^-?\d+(\.\d+)?$/.test(v)) {
+    return 'number';
+  }
+  return 'string';
+}
+
+/*
  * JSON 行分词（2026-11-19）。
  *
  * 来源：复制自 resource-locator/resourceLocatorView.ts 的 `jsonHighlightTokens`（L2112 附近，

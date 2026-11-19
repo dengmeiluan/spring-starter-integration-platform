@@ -1109,6 +1109,8 @@ const openConfig = useCallback((entry: ConfigEntry) => {
         {/*
           2026-11-18：拖宽手柄做成 grid 独立一列（6px），而不是 aside 内的 absolute——
           aside 是滚动容器，`right:-3px` 的绝对定位子元素会被裁掉，实测根本点不到（Δ=0px）。
+          2026-11-19：补键盘调宽（兵蚁审查遗留）——ARIA window-splitter 规范：
+          ←/→ ±8、Shift+←/→ ±24、Home 复位默认（与双击同语义），钳制与鼠标拖拽同界。
         */}
         {railCollapsed ? null : (
           <div
@@ -1117,8 +1119,23 @@ const openConfig = useCallback((entry: ConfigEntry) => {
             aria-orientation="vertical"
             aria-label="拖拽调整分组栏宽度，双击恢复默认"
             title="拖拽调整宽度；双击恢复 240px"
+            tabIndex={0}
+            aria-valuemin={160}
+            aria-valuemax={520}
+            aria-valuenow={railWidth}
             onMouseDown={startRailResize}
             onDoubleClick={() => setRailWidth(RAIL_DEFAULT_WIDTH)}
+            onKeyDown={(event) => {
+              const step = event.shiftKey ? 24 : 8;
+              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                event.preventDefault();
+                const delta = event.key === 'ArrowLeft' ? -step : step;
+                setRailWidth(Math.min(520, Math.max(160, railWidth + delta)));
+              } else if (event.key === 'Home') {
+                event.preventDefault();
+                setRailWidth(RAIL_DEFAULT_WIDTH);
+              }
+            }}
           />
         )}
         {railCollapsed ? (

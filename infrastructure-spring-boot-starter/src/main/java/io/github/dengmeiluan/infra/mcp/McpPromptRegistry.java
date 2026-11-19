@@ -10,17 +10,20 @@ import java.util.Map;
 /**
  * MCP 提示词面（P3）：{@code prompts/list} + {@code prompts/get}。
  *
- * <h3>为什么是「三条真实有用的引导」而不是一堆模板</h3>
- * 提示词在这里的职责不是替模型写答案，而是把**本服务擅长的三类问题**变成
+ * <h3>为什么是「真实有用的引导」而不是一堆模板</h3>
+ * 提示词在这里的职责不是替模型写答案，而是把**本服务擅长的问题**变成
  * 一句可以直接执行的话——模型的工具编排能力很强，弱的是「不知道这里有什么」。
- * 三条分别覆盖：服务可用性（跨环境定位）、配置差异（按 Data ID 对比）、
- * 变更风险（生产要不要动）。它们共同的前提是：答案必须来自工具调用，不能凭空回答。
+ * 前三条（P3）覆盖：服务可用性（跨环境定位）、配置差异（按 Data ID 对比）、
+ * 变更风险（生产要不要动）；2026-11-19 P1 再补两条排障向：连接排障
+ * （{@link #TROUBLESHOOT_CONNECTION}）、资源定位（{@link #LOCATE_RESOURCE}）——
+ * 外部接入方最高频的两类「东西连不上/找不到」问题。它们共同的前提是：
+ * 答案必须来自工具调用，不能凭空回答。
  *
  * <p>参数一律「可缺省即缺省」：{@code get} 时缺参数不报错，而是把可选参数留成
  * 占位符（{@code {{service}}}），让模型自己追问或从上下文补——这是提示词与
  * 工具调用的根本差别：工具缺参数必须失败（错调用有副作用），提示词缺参数只是不具体。
  *
- * <p>三条都**显式包含「生产写被硬禁」**的措辞：模型看到提示词就会去尝试，
+ * <p>每条都**显式包含「生产写被硬禁」**的措辞：模型看到提示词就会去尝试，
  * 而它撞一次 403 再解释的成本远高于一开始就知道边界。
  */
 public final class McpPromptRegistry {
@@ -31,6 +34,10 @@ public final class McpPromptRegistry {
     public static final String COMPARE_ENVIRONMENTS = "infra_compare_config_environments";
     /** 「生产要不要动」。 */
     public static final String PRODUCTION_RISK = "infra_production_change_risk";
+    /** 「一条连接连不上，怎么用 MCP 工具定位」（2026-11-19 P1）。 */
+    public static final String TROUBLESHOOT_CONNECTION = "infra_troubleshoot_connection";
+    /** 「跨环境找一个资源」（2026-11-19 P1）。 */
+    public static final String LOCATE_RESOURCE = "infra_locate_resource";
 
     private McpPromptRegistry() {
     }
@@ -57,6 +64,20 @@ public final class McpPromptRegistry {
                 argument("tool", "拟调用的工具名（如 infra_platform_links）", true),
                 argument("action", "拟调用的动作（如 update / refresh）", true),
                 argument("target", "目标对象描述（连接名 / 资源键 / 链接 id 或环境）", true)));
+        // 2026-11-19 P1：排障向两条。风格与前三条一致：答案必须来自工具调用、
+        // 只读为主、显式带生产写硬禁措辞。
+        rows.add(prompt(TROUBLESHOOT_CONNECTION,
+                "排查一条连不通/状态异常的连接：用连接目录检索定位，读健康结论四态"
+                        + "与最近验证时间，区分「没纳管」「配置坏了」「连通性问题」。"
+                        + "只读排查；refresh 是写动作，生产刷新被代码硬禁。",
+                argument("connection", "连接名 / 实例坐标 / 关键词", true),
+                argument("environment", "限定环境，可缺省表示全环境", false)));
+        rows.add(prompt(LOCATE_RESOURCE,
+                "跨环境定位一个资源（库/表/Topic/索引）：用资源目录 BM25 检索并按环境汇总"
+                        + "位置，再与连接目录交叉确认各环境是否已纳管连接。只读，不含生产写。",
+                argument("resource", "资源名 / 表名 / Topic 名 / 关键词", true),
+                argument("productType", "产品类型枚举名（如 MYSQL / KAFKA），可缺省", false),
+                argument("environment", "只看某个环境，可缺省表示全环境", false)));
         return rows;
     }
 
@@ -106,6 +127,40 @@ public final class McpPromptRegistry {
                     + "直接给结论「不可以」并说明是本服务代码层的硬禁，不存在配置开关；"
                     + "③如果都在非生产，再说明需要哪些条件（allow-write、对应权限串、confirm=true）；"
                     + "④不要尝试直接发起写调用去「试试看」——试错本身会被审计记录。";
+        } else if (TROUBLESHOOT_CONNECTION.equals(name)) {
+            String connection = value(args, "connection", "{{connection}}");
+            String environment = value(args, "environment", null);
+            description = "排查一条连不通的连接";
+            text = "要排查的连接：「" + connection + "」"
+                    + (environment == null ? "（不限环境）" : "（environment=" + environment + "）")
+                    + "。请按顺序做：①用 infra_connections（action=list，keyword 填「"
+                    + connection + "」" + (environment == null ? "" : "，environments=[\"" + environment + "\"]")
+                    + "）检索连接目录，先确认这条连接**是否已纳管**——目录里没有就是没纳管，"
+                    + "不是「连不上」；②找到后读该行的 healthState（HEALTHY=可直接取用 / "
+                    + "DEGRADED=连通或权限受损 / BLOCKED=当前拿不到可用配置 / UNKNOWN=未验证）"
+                    + "与 verifiedAt（最近验证时间），判断是配置缺失还是连通性问题；"
+                    + "③需要更多细节时读资源 infra://connections/{id}（id 从目录行拿）；"
+                    + "④给出结论与下一步（补纳管 / 修配置 / 换凭据 / 找平台方），"
+                    + "并注明每条结论来自哪次工具调用。只做只读排查：refresh 是写动作"
+                    + "（需 allow-write + infra:connection:refresh + confirm=true），"
+                    + "且生产环境的刷新被本服务代码硬禁——排障阶段不要尝试任何写调用。";
+        } else if (LOCATE_RESOURCE.equals(name)) {
+            String resource = value(args, "resource", "{{resource}}");
+            String productType = value(args, "productType", null);
+            String environment = value(args, "environment", null);
+            description = "跨环境定位一个资源";
+            text = "要定位的资源：「" + resource + "」" + productTypeHint(productType)
+                    + (environment == null ? "（不限环境）" : "（只看 environment=" + environment + "）")
+                    + "。请按顺序做：①用 infra_resources（action=search，keyword 填「"
+                    + resource + "」" + productTypeHint(productType) + "）检索资源目录（BM25，"
+                    + "支持库名/表名/Topic 名/索引名）；②对命中项读 detail 的 locations，"
+                    + "按环境汇总「这个资源出现在哪些环境、各自坐标是什么」"
+                    + (environment == null ? "" : "（重点看 " + environment + "）") + "；"
+                    + "③与连接目录交叉：用 infra_connections（action=list，keyword 填「"
+                    + resource + "」）确认相关环境是否已有可用连接——「资源在、连接不在」"
+                    + "说明该环境尚未纳管连接，不是资源不存在；④输出「环境 → 资源坐标 → "
+                    + "是否已纳管连接」的汇总，并注明每条结论来自哪次工具调用。"
+                    + "只做只读检索：不要调用任何写动作（生产写被本服务代码硬禁）。";
         } else {
             return null;
         }
@@ -126,7 +181,8 @@ public final class McpPromptRegistry {
     /** 未知提示词名的可用清单（错误报文里给，便于直接改）。 */
     public static List<String> names() {
         return Collections.unmodifiableList(Arrays.asList(
-                WHERE_AVAILABLE, COMPARE_ENVIRONMENTS, PRODUCTION_RISK));
+                WHERE_AVAILABLE, COMPARE_ENVIRONMENTS, PRODUCTION_RISK,
+                TROUBLESHOOT_CONNECTION, LOCATE_RESOURCE));
     }
 
     private static String productTypeHint(String productType) {

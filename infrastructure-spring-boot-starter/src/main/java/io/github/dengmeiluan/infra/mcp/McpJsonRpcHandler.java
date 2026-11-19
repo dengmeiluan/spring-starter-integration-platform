@@ -10,6 +10,7 @@ import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder.McpCallContextView;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -172,7 +173,7 @@ public class McpJsonRpcHandler {
                 response = success(id, promptGet(params));
             } else if ("completion/complete".equals(method)) {
                 principal = accessService.authenticate(authorizationHeader);
-                response = success(id, complete(params));
+                response = success(id, complete(params, principal));
             } else {
                 throw new McpException(-32601, "METHOD_NOT_FOUND: " + method);
             }
@@ -358,30 +359,127 @@ public class McpJsonRpcHandler {
     }
 
     /**
-     * {@code completion/complete}：提示词参数补全。
+     * {@code completion/complete}：提示词/资源/工具参数补全（补全是**尽力而为**语义，
+     * 任何认不出的形状都返回空候选数组，绝不报错——客户端把补全失败当错误处理
+     * 比没有补全更糟）。
      *
-     * <p>只做一件事——把提示词的**参数名**与**已注册资源 URI** 补出来。
-     * 不做模糊值补全：连接 id 与 resourceKey 都是运行时数据，替客户端猜会把它引到错误的对象上，
-     * 而它本来就能用 {@code resources/list} 自己取。
+     * <p>2026-11-19 P1 新增第三类：工具参数补全。ref 名以 {@code tool/} 或具名工具开头
+     * （形如 {@code tool/infra_connections.list}，分隔符 {@code .} 或 {@code /} 均可）时：
+     * <ul>
+     * <li>只给到工具名 → 该工具的 action 清单；</li>
+     * <li>给了 tool.action 但没给参数名 → 该动作的**参数名**候选（与 invoker 校验白名单
+     *     同一份常量，见 {@link McpToolInvoker#completionArgumentNames}——补全绝不建议
+     *     一个会被 -32602 拒掉的参数）；</li>
+     * <li>给了参数名 → 枚举参数（sortBy/sortOrder/matchMode/productTypes/resourceTypes/
+     *     structureStatuses）给合法值；{@code infra_config_center.*} 的 namespaceId 类参数
+     *     在配置中心可用时回真实命名空间（不可用如实为空）；运行时数据（keyword、连接 id）
+     *     依旧不猜——客户端能用 tools/call 自己取。</li>
+     * </ul>
+     * 候选统一截断到 {@link #COMPLETION_LIMIT} 条（{@code total} 报全量数、
+     * {@code hasMore} 如实置位），防止一次补全把整张枚举/命名空间清单倒给客户端。
      */
-    private Map<String, Object> complete(JsonNode params) {
-        String type = params != null && params.hasNonNull("ref")
-                && params.get("ref").hasNonNull("type") ? params.get("ref").get("type").asText() : null;
+    private Map<String, Object> complete(JsonNode params, McpPrincipal principal) {
+        JsonNode ref = params == null ? null : params.get("ref");
+        String type = ref != null && ref.hasNonNull("type") ? ref.get("type").asText() : null;
         List<String> candidates = new ArrayList<String>();
-        if ("ref/prompt".equals(type)) {
+        List<String> toolCandidates = toolCompletionCandidates(ref,
+                params == null ? null : params.get("argument"), principal);
+        if (toolCandidates != null) {
+            // 工具参数补全（P1）：优先于提示词/资源两支——ref 名命中工具约定就按工具解释
+            candidates.addAll(toolCandidates);
+        } else if ("ref/prompt".equals(type)) {
             candidates.addAll(McpPromptRegistry.names());
         } else if ("ref/resource".equals(type)) {
             candidates.add(McpResourceRegistry.CONNECTIONS);
             candidates.add(McpResourceRegistry.RESOURCES);
             candidates.add(McpResourceRegistry.PLATFORM_LINKS);
         }
+        boolean hasMore = candidates.size() > COMPLETION_LIMIT;
         Map<String, Object> completion = new LinkedHashMap<String, Object>();
-        completion.put("values", candidates);
+        completion.put("values", hasMore
+                ? new ArrayList<String>(candidates.subList(0, COMPLETION_LIMIT)) : candidates);
         completion.put("total", Integer.valueOf(candidates.size()));
-        completion.put("hasMore", Boolean.FALSE);
+        completion.put("hasMore", Boolean.valueOf(hasMore));
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("completion", completion);
         return result;
+    }
+
+    /** 补全候选上限：与统一搜索 limit 同量级；枚举/命名空间清单再大也不铺满客户端。 */
+    private static final int COMPLETION_LIMIT = 20;
+
+    /**
+     * 工具参数补全的候选（P1）。返回 null 表示 ref 不是工具约定（走原有提示词/资源两支）；
+     * 返回空列表表示「是工具约定但认不出/无候选」——尽力而为语义，空而非报错。
+     *
+     * <p>ref 名同时看 {@code name} 与 {@code uri} 字段：工具约定是我们自己的扩展
+     * （MCP 标准只有 ref/prompt 与 ref/resource），客户端放在哪个字段不该影响行为。
+     */
+    private List<String> toolCompletionCandidates(JsonNode ref, JsonNode argument,
+                                                  McpPrincipal principal) {
+        if (ref == null) {
+            return null;
+        }
+        String rawName = ref.hasNonNull("name") ? ref.get("name").asText()
+                : (ref.hasNonNull("uri") ? ref.get("uri").asText() : null);
+        if (rawName == null || rawName.isEmpty()) {
+            return null;
+        }
+        // 剥掉可选的 "tool/" 前缀；剩下「工具名[.动作名]」按具名工具匹配
+        String name = rawName.startsWith("tool/") ? rawName.substring("tool/".length()) : rawName;
+        String tool = null;
+        String rest = null;
+        for (McpToolDefinition definition : registry.listDefinitions()) {
+            String candidate = definition.getName();
+            if (name.equals(candidate)) {
+                tool = candidate;
+                rest = "";
+                break;
+            }
+            for (String separator : new String[] {".", "/"}) {
+                if (name.startsWith(candidate + separator)) {
+                    tool = candidate;
+                    rest = name.substring(candidate.length() + separator.length());
+                    break;
+                }
+            }
+            if (tool != null) {
+                break;
+            }
+        }
+        if (tool == null) {
+            // 既不是 tool/ 前缀、也不是具名工具开头：不是工具约定，交回原两支判断
+            return rawName.startsWith("tool/") ? new ArrayList<String>() : null;
+        }
+        McpToolDefinition definition = registry.find(tool);
+        String action = rest == null || rest.isEmpty() ? null : rest;
+        if (action == null) {
+            // 只给到工具名：补该工具的 action 清单（注册表是唯一事实来源）
+            return new ArrayList<String>(definition.getActions());
+        }
+        if (!definition.getActions().contains(action)) {
+            // 未知动作：空候选而非报错（补全是尽力而为；真调用时 actionUnsupported 会拦）
+            return new ArrayList<String>();
+        }
+        String argumentName = argument != null && argument.hasNonNull("name")
+                ? argument.get("name").asText() : null;
+        if (argumentName == null || argumentName.isEmpty()) {
+            return McpToolInvoker.completionArgumentNames(tool, action);
+        }
+        List<String> enumValues = McpToolInvoker.completionEnumValues(tool, action, argumentName);
+        if (!enumValues.isEmpty()) {
+            return enumValues;
+        }
+        // infra_config_center 的 namespaceId 类参数：配置中心可用时回真实命名空间；
+        // dispatcher 不是 McpToolInvoker（测试替身/宿主自定义派发）时如实为空
+        if ("infra_config_center".equals(tool)
+                && Arrays.asList("namespaceId", "leftNamespaceId", "rightNamespaceId")
+                        .contains(argumentName)) {
+            return dispatcher instanceof McpToolInvoker
+                    ? ((McpToolInvoker) dispatcher).completionNamespaceIds(principal)
+                    : new ArrayList<String>();
+        }
+        return new ArrayList<String>();
     }
 
     // ───────────────────────── initialize ─────────────────────────
