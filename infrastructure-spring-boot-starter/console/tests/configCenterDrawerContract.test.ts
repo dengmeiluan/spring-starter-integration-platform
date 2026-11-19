@@ -22,6 +22,7 @@ const read = (rel: string) => stripComments(
 const contentDrawer = read('../src/features/config-center/ConfigContentDrawer.tsx');
 const diffDrawer = read('../src/features/config-center/ConfigDiffDrawer.tsx');
 const tokenizer = read('../src/features/config-center/configLineTokenize.ts');
+const contentCss = read('../src/styles/config-center.css');
 
 test('契约①：diff 单元格走 classifyConfigLine，并保留 cc-key/cc-val 语义类名', () => {
   assert.match(diffDrawer, /classifyConfigLine\(/, 'diff 抽屉必须复用同一分词器，不得另写行判断');
@@ -57,4 +58,15 @@ test('契约⑤（防回归）：超长值折叠阈值仍是 200 字符且被真
   );
   const uses = (contentDrawer.match(/VALUE_COLLAPSE_CHARS/g) ?? []).length;
   assert.ok(uses >= 2, '阈值常量没有被真正引用（折叠逻辑可能被删）');
+});
+
+test('契约⑥（2026-11-19 弱化档，对标 ES .sg-def #7）：脱敏全星值只降透明度，不加新徽标', () => {
+  // 判定必须按值的形态（全星串），不得只看整份 content.masked——那是「本份有脱敏」，
+  // 逐行谁是占位仍要看值本身
+  assert.match(contentDrawer, /isMaskedValue = \/\^\\\*\+\$\/\.test\(valueText\)/, '缺全星形态判定 isMaskedValue');
+  assert.match(contentDrawer, /cc-val\$\{isMaskedValue \? ' is-masked' : ''\}/, 'is-masked 类没挂到值段上');
+  // 克制口径：只降透明度（不加徽标/不改色——顶部已有「生产凭据已脱敏」Alert 常驻）
+  const rule = /\.cc-val\.is-masked\s*\{[^}]*\}/.exec(contentCss)?.[0] ?? '';
+  assert.match(rule, /opacity:\s*\.55/, 'is-masked 弱化规则缺 opacity:.55');
+  assert.doesNotMatch(rule, /background|border/, '弱化档越界加了底色/边框——那是徽标语言，超出「只降权」口径');
 });

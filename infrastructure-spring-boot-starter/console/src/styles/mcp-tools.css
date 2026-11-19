@@ -260,7 +260,14 @@
 
 /* ===== 工具目录 ===== */
 .mcp-filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.mcp-filter-row-wide { gap: 6px; }
+/* 刀2（2026-11-19「布局调整」）：宽行 gap 从 6px 提到 12px——原先 10+ 控件平铺一个 gap，
+   窄档折三四行后筛选项与操作项交错；现在 gap 承担「簇间距离」的语义（簇内 6px 在 cluster 上）。 */
+.mcp-filter-row-wide { gap: 12px; }
+/* 簇容器：筛选/操作各自 wrap 内聚，窄档整簇换行不再与另一簇交错。
+   簇间竖分隔线对齐 rail/检查器手柄的 1px 分隔语言；用 --qh-border（实线档）
+   而非 secondary——分组是语义边界，不是拖拽刻度。 */
+.mcp-filter-cluster { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.mcp-filter-cluster + .mcp-filter-cluster { border-left: 1px solid var(--qh-border); padding-left: 12px; }
 .mcp-live-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); }
 /* 列表高度视口自适应（2026-11-19 用户实报「大屏浪费」）：clamp(基础值=旧固定值, 视口比例, 上限)。
    宿主 606px 内高下 52vh < 420px，clamp 取基础值——小屏不比原来差；高视口多给，
@@ -271,7 +278,10 @@
 .mcp-tool-row.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); }
 /* 右侧策略表里与左侧被点动作对应的那一行：柔底标记，不再加边框（扁平语言 v2）。 */
 .mcp-table-row.is-picked { background: var(--qh-primary-bg); }
-.mcp-tool-name { display: flex; align-items: baseline; gap: 6px; font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text); min-width: 0; overflow-wrap: anywhere; }
+/* 工具名断行用 break-word 而不是 anywhere（2026-11-19）：名字都是 snake/snake 形态，
+   连字符已是天然断点；anywhere 连「config-cen/ter」这类词中撕裂也放行，break-word
+   只在溢出且无自然断点可用的最后一刻才词中断。 */
+.mcp-tool-name { display: flex; align-items: baseline; gap: 6px; font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text); min-width: 0; overflow-wrap: break-word; }
 /* 动作后缀：<em> 的正体由 theme.css 的全局重置负责，这里不再逐处缝补 font-style */
 .mcp-tool-action { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
 .mcp-tool-meta { display: inline-flex; align-items: center; gap: 6px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); white-space: nowrap; }
@@ -457,6 +467,9 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 @media (max-width: 760px) {
   .mcp-table-row, .mcp-table-row-3, .mcp-audit-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 10px 8px; }
   .mcp-table-row.is-head { display: none; }
+  /* 刀2：窄档两簇各占整行折行，竖分隔线会落在折行后的行首（一行开头竖线不像边界
+     像毛刺），退回纯 gap 分组——分组语义由 aria-label 与换行关系继续承担。 */
+  .mcp-filter-cluster + .mcp-filter-cluster { border-left: 0; padding-left: 0; }
   /* 审计行 9 列在 390 上堆成 9 行值 + 9 行标签＝纯噪声。
      窄档只留「时间 / KEY / 方法 / 状态 / 耗时」，其余四列
      （来源 / IP / UA / requestId）在排障包里都有——收起不等于丢失。 */

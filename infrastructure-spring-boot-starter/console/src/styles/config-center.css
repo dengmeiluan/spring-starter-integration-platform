@@ -234,9 +234,10 @@
 .config-center-row-dataid {
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* 软断行（对标 ES DotKey #12）：断点只来自渲染侧按 [._-] 插的 <wbr>；
+     break-word 仅在整段独占一行仍放不下时兜底——不用 anywhere，它会把
+     onshore-user-service 词中撕裂成 onsho/re-user（用户实报）。 */
+  overflow-wrap: break-word;
 }
 
 .config-center-row-group {
@@ -453,6 +454,8 @@
 .config-center-content .cc-key{color:var(--qh-text)}
 .config-center-content .cc-eq{color:var(--infra-text-tertiary)}
 .config-center-content .cc-val{color:var(--qh-primary)}
+/* 脱敏值弱化（对标 ES .sg-def #7）：全星占位不是真实值，只降透明度、不加新徽标 */
+.config-center-content .cc-val.is-masked{opacity:.55}
 .config-center-content.is-wrapped .cc-line{white-space:pre-wrap;word-break:break-word}
 
 /* 2026-11-18 分组栏右缘拖宽手柄（6px，双击由 JSX 复位 240px）。

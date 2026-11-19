@@ -30,6 +30,9 @@ import SemanticTag from '../components/SemanticTag';
 // 因为真正的问题是会话失效、需要回门户重新登录。其余四页早已区分，这里补上。
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { paletteScore } from '../utils/paletteScore';
+// 长标识软断行（2026-11-19 对标 ES DotKey #12）：dataId 按 [._-] 分段插 <wbr>，
+// 断点落在自然分隔符后——不再 anywhere 词中撕裂（onsho/re-user，用户实报）。
+import { softBreakPoints } from '../features/config-center/softBreak';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。
@@ -1690,7 +1693,11 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                   className="config-center-row"
                   onClick={() => openConfig(entry)}
                 >
-                  <span className="config-center-row-dataid" title={entry.dataId}>{entry.dataId}</span>
+                  <span className="config-center-row-dataid" title={entry.dataId}>
+                    {softBreakPoints(entry.dataId).map((part, partIndex) => (
+                      <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
+                    ))}
+                  </span>
                   <span className="config-center-row-group" title={entry.group}>{entry.group}</span>
                   <Space size={6}>
                     {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}

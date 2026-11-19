@@ -606,10 +606,20 @@
   color: var(--qh-text-tertiary);
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-tag);
+  /* 计数徽标等宽数字（对标 ES CollapsePanel #11）：「关联资源 1,234 项」/「最近验证
+     2026-11-19 10:00:00」四区一致，逐位对齐才能横向扫描比大小（比例字体 1 比 4 窄） */
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 2026-11-19 弱化档（对标 ES SettingsGrid .sg-def #7）：值为空/未设置时渲染分支
+   落到兜底「-」且不挂复制钮（copyable=false）——以「无复制钮」为判据降权，
+   纯 CSS 不动渲染分支（ConnectionsPage 非本批所有权）；脱敏圆点同样无钮、同档弱化。 */
+.infrastructure-drawer-content .connection-detail-copy:not(:has(.ant-btn)) {
+  opacity: .55;
 }
 
 /* 2.0.53：抽屉 footer 共享规格（flex 右对齐 + 8 间距）——五抽屉一个动作区语言，

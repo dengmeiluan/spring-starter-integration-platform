@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stripComments } from './helpers/sourceText.ts';
+import { softBreakPoints } from '../src/features/config-center/softBreak.ts';
 
 // ── 原 configCenterApi.test.ts ───────────────────────────
 {
@@ -337,4 +338,45 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     assert.match(page, /\{sortedEntries\s*[\r\n]/, '行渲染没有吃排序视图');
     assert.match(page, /sort: listSort \?\? undefined/, '排序态没有写 URL 深链（cc-sort）');
   });
+}
+
+// ── Data ID 软断行（2026-11-19 三刀刀3，对标 ES DotKey #12） ──
+{
+const pageSoftBreak = stripComments(readFileSync(
+  new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+  'utf8',
+));
+const cssSoftBreak = stripComments(readFileSync(
+  new URL('../src/styles/config-center.css', import.meta.url),
+  'utf8',
+));
+
+test('softBreakPoints 分段判据：只在 . _ - 分隔符后切段，分隔符留前段尾', () => {
+  // 「-」和「.」都在分隔符**之后**断（断行时符号停在行尾）；词内不产生任何断点
+  assert.deepEqual(softBreakPoints('onshore-user-service'), ['onshore-', 'user-', 'service']);
+  assert.deepEqual(softBreakPoints('a.b'), ['a.', 'b']);
+  assert.deepEqual(softBreakPoints('app_env.prod'), ['app_', 'env.', 'prod']);
+});
+
+test('softBreakPoints 边界：空串与无分隔符原样，join 恒等于原串（wbr 不吞字符）', () => {
+  assert.deepEqual(softBreakPoints(''), [''], '空串给单空段即可——渲染出一个无害 <wbr>，不必特判');
+  assert.deepEqual(softBreakPoints('datasync'), ['datasync'], '无分隔符原样单元素——绝不词中造断点');
+  for (const text of ['onshore-bond-quote-parse-service-refresh.properties', 'x.y-z_w', 'plain', '']) {
+    assert.equal(softBreakPoints(text).join(''), text, `「${text}」join 后必须还原——复制/检索仍走原始串`);
+  }
+});
+
+test('dataId 列接线：渲染走 softBreakPoints 插 <wbr>，CSS 不再用 anywhere/nowrap 撕词', () => {
+  // 页面：dataId 单元格必须分段渲染并插 <wbr>（<wbr> 是 ES 验证过的路——
+  // CSS line-break 各浏览器差异大，靠它兜不住）
+  assert.match(pageSoftBreak, /config-center-row-dataid" title=\{entry\.dataId\}/);
+  assert.match(pageSoftBreak, /softBreakPoints\(entry\.dataId\)/, 'dataId 渲染没走 softBreakPoints');
+  assert.match(pageSoftBreak, /<wbr \/>/, '分段后没插 <wbr>——断点没落地');
+  // CSS：该列规则不许再出现 anywhere（词中撕裂来源）与 nowrap（软断行的前提是允许折行）
+  const rule = /\.config-center-row-dataid\s*\{[^}]*\}/.exec(cssSoftBreak)?.[0] ?? '';
+  assert.ok(rule, '找不到 .config-center-row-dataid 规则');
+  assert.doesNotMatch(rule, /anywhere/, 'dataId 列还在用 anywhere——会把 onshore-user 撕成 onsho/re');
+  assert.doesNotMatch(rule, /white-space:\s*nowrap/, 'dataId 列还锁着 nowrap——<wbr> 断点全部失效');
+  assert.match(rule, /overflow-wrap:\s*break-word/, '缺 break-word 兜底——无分隔符超长段会横向溢出');
+});
 }

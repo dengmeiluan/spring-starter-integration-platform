@@ -169,3 +169,35 @@ test('balance tolerates non-finite inputs without throwing', () => {
   assert.equal(balanceWidthToViewport(100, 0), 100);
 });
 }
+
+// ── 折叠头摘要可读性（2026-11-19 三刀，对标 ES #11/#7） ──────
+{
+const here2 = path.dirname(fileURLToPath(import.meta.url));
+const detailDrawerCss = stripComments(readFileSync(
+  path.resolve(here2, '../src/styles/detail-drawer.css'),
+  'utf8',
+));
+
+test('折叠头摘要数字等宽（tabular-nums）——计数/时间四区一致可扫描', () => {
+  // 对标 ES CollapsePanel #11：「关联资源 1,234 项」「最近验证 2026-11-19 10:00:00」
+  // 里的数字逐位对齐才能横向扫描比大小；比例字体的 1 比 4 窄，扫一眼会误读位数。
+  // 四个折叠区共用 .connection-drawer-fold-hint 一个类，钉这一个规则即钉全四区。
+  const rule = /\.connection-drawer-fold-hint\s*\{[^}]*\}/.exec(detailDrawerCss)?.[0] ?? '';
+  assert.match(
+    rule,
+    /font-variant-numeric:\s*tabular-nums/,
+    '折叠头摘要缺 tabular-nums——计数/时间数字会比例字宽、无法对齐扫描',
+  );
+});
+
+test('抽屉未设置值弱化档——无复制钮的 detail-copy 降权（对标 ES .sg-def #7）', () => {
+  // 渲染分支在 ConnectionsPage（renderSafeDetailValue：空值落兜底「-」且 copyable=false
+  // 不挂复制钮）——弱化判据因此选「结构信号」而非文本内容：CSS 无法按文本选择，
+  // :not(:has(.ant-btn)) 恰好圈中「空/未设置/脱敏」三种非真实值（均有值才可复制）。
+  assert.match(
+    detailDrawerCss,
+    /\.connection-detail-copy:not\(:has\(\.ant-btn\)\)\s*\{\s*opacity/,
+    '缺「无复制钮即弱化」规则——空值「-」与真实值同权重，扫读时无法跳过未设置项',
+  );
+});
+}

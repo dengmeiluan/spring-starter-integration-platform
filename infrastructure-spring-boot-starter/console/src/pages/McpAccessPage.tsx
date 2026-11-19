@@ -775,6 +775,19 @@ export default function McpAccessPage() {
   // ── 客户端接入 ──────────────────────────────────────────────────────────
   const [clientKeyword, setClientKeyword] = useState('');
   const [selectedClient, setSelectedClient] = useState<string>('cursor');
+  /**
+   * 客户端矩阵渐进展开（2026-11-19 用户实报「很多下拉和列表信息，无法展开收起」）。
+   *
+   * <p>chip 是次级导航不是数据面：十几家在 380px 上限的格子里一次铺满，滚着找反而难。
+   * 对齐同页 LIST_REVEAL_STEP 渐进范式，但家数有限、单 chip 自带名字+类型，不做
+   * 「再加 N 家」步进，直接「显示全部 / 收起」一键切换（同 callsMiniExpanded 先例）。
+   * 搜索变化时重置回收起：残留展开量会把「搜出 2 家」也铺满全屏，看不出命中了什么。
+   */
+  const CLIENT_REVEAL_STEP = 8;
+  const [clientExpanded, setClientExpanded] = useState(false);
+  useEffect(() => {
+    setClientExpanded(false);
+  }, [clientKeyword]);
   const [clientSurface, setClientSurface] = useState<'compact' | 'full'>('compact');
   const [copiedClientConfig, setCopiedClientConfig] = useState(false);
   /**
@@ -1414,6 +1427,15 @@ export default function McpAccessPage() {
       || client.name.toLowerCase().includes(kw)
       || client.kind.toLowerCase().includes(kw));
   }, [clientKeyword]);
+
+  useEffect(() => {
+    /* 选中动作落在渐进截断之外时自动展开：右侧详情写着某家被选中，左边矩阵却
+       看不到它亮，等于把「当前选中谁」藏起来。依赖只有 selectedClient 与
+       filteredClients——用户此后手动收起是显式选择，这里不会抢着再展开。 */
+    if (filteredClients.findIndex((item) => item.id === selectedClient) >= CLIENT_REVEAL_STEP) {
+      setClientExpanded(true);
+    }
+  }, [selectedClient, filteredClients]);
 
   const client = CLIENTS.find((item) => item.id === selectedClient) ?? CLIENTS[0];
 
@@ -2835,7 +2857,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             onChange={(event) => setClientKeyword(event.target.value)}
           />
           <div className="mcp-client-grid">
-            {filteredClients.map((item) => (
+            {filteredClients.slice(0, clientExpanded ? filteredClients.length : CLIENT_REVEAL_STEP).map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -2852,6 +2874,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </button>
             ))}
           </div>
+          {/* 渐进出口放网格**外**、380px 内滚区之下：放进 grid 会变成一枚 128px 的窄 chip，
+              放进滚动区内又得先滚到底才看得见——出口必须常驻视野。
+              max-height 380px 不动：默认 8 家通常不触顶，展开后内滚条自然变短。 */}
+          {filteredClients.length > CLIENT_REVEAL_STEP ? (
+            <button
+              type="button"
+              className="mcp-link-button"
+              aria-expanded={clientExpanded}
+              onClick={() => setClientExpanded((current) => !current)}
+            >
+              {clientExpanded ? '收起（只列前 8 家）' : `显示全部 ${filteredClients.length} 家`}
+            </button>
+          ) : null}
           {/* 搜索没命中时网格会**整片空白**，什么也不说——读者不知道是自己搜错了、
               还是客户端真的没了。这与 05 审计的空态处理不一致（那边会说「筛选没命中」）。
               这里补两种：搜到 0 个（带关键字 + 清除出口）与根本没有客户端列表。 */}
@@ -4151,126 +4186,134 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             {' '}也可用「全部 key / 时间窗 / 关键字」收窄，或按 key 逐把查。
           </p>
         ) : null}
+        {/* 刀2（2026-11-19 用户实报「布局调整」）：这一行 10+ 控件平铺 flex-wrap，
+            窄档折三四行时筛选项与操作项交错（「时间窗 | 刷新」混在一行），语义分组被打散。
+            分两簇各自内聚换行：簇A「筛选」（收窄看什么）与簇B「操作」（对这一屏做什么），
+            簇间竖分隔线 + 加大 gap（见 mcp-filter-cluster）；role="group" 让读屏按组感知。 */}
         <div className="mcp-filter-row mcp-filter-row-wide">
-          {/* 草稿徽标（2026-11-19）：确实恢复了非默认草稿才出现；✕ 丢弃恢复的现场、
-              回到默认（清稿动作归页面——徽标纯展示，不持有状态）。keyId 变了要重拉，
-              与 key 下拉 onChange 同一条链路。 */}
-          <DraftBadge
-            restored={callFiltersDraft.restored}
-            onClear={() => {
-              callFiltersDraft.clearRestored();
-              setCallKeyword('');
-              setCallWindow('all');
-              setCallStatus('all');
-              setCallMinMs(0);
-              setCallPage(0);
-              if (selectedKeyId) {
-                setSelectedKeyId(null);
-                void loadCalls(undefined);
-              }
-            }}
-          />
-          <Input
-            allowClear
-            size="small"
-            aria-label="按工具、方法、IP 或 requestId 过滤调用留档"
-          placeholder="按工具 / 方法 / IP / requestId 过滤"
-            value={callKeyword}
-            onChange={(event) => { setCallKeyword(event.target.value); setCallPage(0); }}
-          />
-          {/* R55（2026-11-19 用户实报）：key 多时这个下拉翻页找 key 很费——加 showSearch
-              可检索；optionFilterProp="label" 让检索同时命中 name 与 prefix（label 本就
-              是两者拼接，antd 默认过滤忽略大小写）。选中态在收窄宽度里被截断，外层
-              Tooltip 给完整名；未选中时 title 为空串不弹（见 renderAudit 顶部的派生）。 */}
-          <Tooltip title={selectedKeyFullLabel}>
-            <Select
+          <div className="mcp-filter-cluster" role="group" aria-label="筛选">
+            {/* 草稿徽标（2026-11-19）：确实恢复了非默认草稿才出现；✕ 丢弃恢复的现场、
+                回到默认（清稿动作归页面——徽标纯展示，不持有状态）。keyId 变了要重拉，
+                与 key 下拉 onChange 同一条链路。 */}
+            <DraftBadge
+              restored={callFiltersDraft.restored}
+              onClear={() => {
+                callFiltersDraft.clearRestored();
+                setCallKeyword('');
+                setCallWindow('all');
+                setCallStatus('all');
+                setCallMinMs(0);
+                setCallPage(0);
+                if (selectedKeyId) {
+                  setSelectedKeyId(null);
+                  void loadCalls(undefined);
+                }
+              }}
+            />
+            <Input
+              allowClear
               size="small"
-              aria-label="按密钥筛选调用留档"
-              showSearch
-              optionFilterProp="label"
-              value={selectedKeyId ?? ''}
-              onChange={(value) => { setSelectedKeyId(value || null); void loadCalls(value || undefined); }}
+              aria-label="按工具、方法、IP 或 requestId 过滤调用留档"
+            placeholder="按工具 / 方法 / IP / requestId 过滤"
+              value={callKeyword}
+              onChange={(event) => { setCallKeyword(event.target.value); setCallPage(0); }}
+            />
+            {/* R55（2026-11-19 用户实报）：key 多时这个下拉翻页找 key 很费——加 showSearch
+                可检索；optionFilterProp="label" 让检索同时命中 name 与 prefix（label 本就
+                是两者拼接，antd 默认过滤忽略大小写）。选中态在收窄宽度里被截断，外层
+                Tooltip 给完整名；未选中时 title 为空串不弹（见 renderAudit 顶部的派生）。 */}
+            <Tooltip title={selectedKeyFullLabel}>
+              <Select
+                size="small"
+                aria-label="按密钥筛选调用留档"
+                showSearch
+                optionFilterProp="label"
+                value={selectedKeyId ?? ''}
+                onChange={(value) => { setSelectedKeyId(value || null); void loadCalls(value || undefined); }}
+                options={[
+                  { value: '', label: '全部 key' },
+                  ...keys.map((key) => ({ value: key.id, label: `${key.name}（${key.prefix}）` })),
+                ]}
+              />
+            </Tooltip>
+            <Select<'all' | '1h' | '24h' | '7d'>
+              size="small"
+              aria-label="按时间窗筛选调用留档"
+              value={callWindow}
+              onChange={(value) => { setCallWindow(value); setCallPage(0); }}
               options={[
-                { value: '', label: '全部 key' },
-                ...keys.map((key) => ({ value: key.id, label: `${key.name}（${key.prefix}）` })),
+                { value: 'all', label: '全部时间' },
+                { value: '1h', label: '近 1 小时' },
+                { value: '24h', label: '近 24 小时' },
+                { value: '7d', label: '近 7 天' },
               ]}
             />
-          </Tooltip>
-          <Select<'all' | '1h' | '24h' | '7d'>
-            size="small"
-            aria-label="按时间窗筛选调用留档"
-            value={callWindow}
-            onChange={(value) => { setCallWindow(value); setCallPage(0); }}
-            options={[
-              { value: 'all', label: '全部时间' },
-              { value: '1h', label: '近 1 小时' },
-              { value: '24h', label: '近 24 小时' },
-              { value: '7d', label: '近 7 天' },
-            ]}
-          />
-          <Select<'all' | 'ok' | 'fail'>
-            size="small"
-            aria-label="按结果状态筛选调用留档"
-            value={callStatus}
-            onChange={(value) => { setCallStatus(value); setCallPage(0); }}
-            options={[
-              { value: 'all', label: '全部状态' },
-              { value: 'ok', label: '成功' },
-              { value: 'fail', label: '失败' },
-            ]}
-          />
-          <Select<number>
-            size="small"
-            aria-label="按耗时筛选调用留档"
-            value={callMinMs}
-            onChange={(value) => { setCallMinMs(value); setCallPage(0); }}
-            options={[
-              { value: 0, label: '全部耗时' },
-              { value: 200, label: '≥200ms' },
-              { value: 500, label: '≥500ms' },
-              { value: 1000, label: '≥1000ms' },
-            ]}
-          />
-          {callFilterActive ? (
-            <Button
+            <Select<'all' | 'ok' | 'fail'>
               size="small"
-              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallMinMs(0); setCallPage(0); }}
-            >
-              清空筛选
-            </Button>
-          ) : null}
-          <span className="mcp-live-toggle">
-            实时
-            {/* 「实时」是旁边的文字，不是这个开关的名字——实测无障碍树里它是「开关，空白」。
-                关掉的作用与打开不一样（停止自动刷新），名字里要说清频率。 */}
-            <Switch
-              size="small"
-              aria-label="每 10 秒自动刷新调用留档"
-              checked={liveEnabled}
-              onChange={setLiveEnabled}
+              aria-label="按结果状态筛选调用留档"
+              value={callStatus}
+              onChange={(value) => { setCallStatus(value); setCallPage(0); }}
+              options={[
+                { value: 'all', label: '全部状态' },
+                { value: 'ok', label: '成功' },
+                { value: 'fail', label: '失败' },
+              ]}
             />
-            <span className="mcp-muted">10s</span>
-          </span>
-          {/* 导出走后端渲染：面板只加载窗口内留档，前端拼 CSV 只能导出「已加载的部分」，
-              而导出的典型用途恰恰是「把一段时间的账交给别人」。 */}
-          {/* 两种导出：明细（一行一条调用）与汇总（按 key + 按工具）。
-              汇总绝不塞进明细文件开头——CSV 没有注释行，前言会被当成数据让列全部错位。 */}
-          <Dropdown
-            trigger={['click']}
-            menu={{
-              items: [
-                { key: 'detail', label: '导出明细 CSV' },
-                { key: 'summary', label: '导出汇总 CSV（按 key / 工具 / 小时）' },
-              ],
-              onClick: ({ key }) => void exportCalls(key === 'summary' ? 'summary' : 'detail'),
-            }}
-          >
-            <Button size="small" icon={<DownloadOutlined />} loading={exportingCalls}>
-              导出 CSV
-            </Button>
-          </Dropdown>
-          <Button size="small" onClick={() => void copyAuditDigest()}>复制摘要</Button>
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadCalls(selectedKeyId ?? undefined)}>刷新</Button>
+            <Select<number>
+              size="small"
+              aria-label="按耗时筛选调用留档"
+              value={callMinMs}
+              onChange={(value) => { setCallMinMs(value); setCallPage(0); }}
+              options={[
+                { value: 0, label: '全部耗时' },
+                { value: 200, label: '≥200ms' },
+                { value: 500, label: '≥500ms' },
+                { value: 1000, label: '≥1000ms' },
+              ]}
+            />
+            {callFilterActive ? (
+              <Button
+                size="small"
+                onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallMinMs(0); setCallPage(0); }}
+              >
+                清空筛选
+              </Button>
+            ) : null}
+          </div>
+          <div className="mcp-filter-cluster" role="group" aria-label="操作">
+            <span className="mcp-live-toggle">
+              实时
+              {/* 「实时」是旁边的文字，不是这个开关的名字——实测无障碍树里它是「开关，空白」。
+                  关掉的作用与打开不一样（停止自动刷新），名字里要说清频率。 */}
+              <Switch
+                size="small"
+                aria-label="每 10 秒自动刷新调用留档"
+                checked={liveEnabled}
+                onChange={setLiveEnabled}
+              />
+              <span className="mcp-muted">10s</span>
+            </span>
+            {/* 导出走后端渲染：面板只加载窗口内留档，前端拼 CSV 只能导出「已加载的部分」，
+                而导出的典型用途恰恰是「把一段时间的账交给别人」。 */}
+            {/* 两种导出：明细（一行一条调用）与汇总（按 key + 按工具）。
+                汇总绝不塞进明细文件开头——CSV 没有注释行，前言会被当成数据让列全部错位。 */}
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  { key: 'detail', label: '导出明细 CSV' },
+                  { key: 'summary', label: '导出汇总 CSV（按 key / 工具 / 小时）' },
+                ],
+                onClick: ({ key }) => void exportCalls(key === 'summary' ? 'summary' : 'detail'),
+              }}
+            >
+              <Button size="small" icon={<DownloadOutlined />} loading={exportingCalls}>
+                导出 CSV
+              </Button>
+            </Dropdown>
+            <Button size="small" onClick={() => void copyAuditDigest()}>复制摘要</Button>
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadCalls(selectedKeyId ?? undefined)}>刷新</Button>
+          </div>
         </div>
 
         {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}

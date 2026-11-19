@@ -2013,3 +2013,69 @@ test('打通刀2：签发预填走受控 draft 链路——清 editingId + EMPTY
   assert.match(body, /setActiveTab\('keys'\);/, '没有切到 04 密钥台');
   assert.match(body, /revealIssueForm\(\)/, '切台后没有滚入表单并聚焦（焦点掉在已卸载的 02 按钮上）');
 });
+
+/*
+ * ═══════════════ 2026-11-19 布局调整三刀：矩阵渐进 + 筛选分簇 + 工具名软断行 ═══════════════
+ *
+ * <p>用户实报「很多下拉和列表信息，而且无法展开收起」+「布局调整」。刀1 给 03 客户端
+ * 矩阵补渐进展开（对齐 toolReveal / callsMiniExpanded 既有范式）；刀2 把 05 筛选行
+ * 10+ 控件按语义分「筛选 / 操作」两簇（窄档折行不再交错）；刀3 收口工具名词中撕裂。
+ */
+
+test('布局刀1：客户端矩阵默认 8 家渐进，显示全部/收起切换，选中项被藏时自动展开（2026-11-19）', () => {
+  assert.match(page, /const CLIENT_REVEAL_STEP = 8;/, '缺客户端矩阵渐进步长常量');
+  // 渲染按展开态切片（同 toolReveal 的 slice 先例；默认 8 家，展开取全量）
+  assert.match(
+    page,
+    /filteredClients\.slice\(0, clientExpanded \? filteredClients\.length : CLIENT_REVEAL_STEP\)\.map/,
+    '客户端矩阵没有按展开态切片',
+  );
+  // 出口按钮「显示全部 N 家 / 收起」对齐 callsMiniExpanded 先例，且带 aria-expanded 展开语义
+  assert.match(
+    page,
+    /clientExpanded \? '收起（只列前 8 家）' : `显示全部 \$\{filteredClients\.length\} 家`/,
+    '缺「显示全部 N 家 / 收起」切换出口',
+  );
+  assert.match(page, /aria-expanded=\{clientExpanded\}/, '展开出口没有展开态语义（aria-expanded）');
+  // 搜索变化重置回收起：残留展开量会把「搜出 2 家」也铺满全屏，看不出命中了什么
+  assert.match(page, /setClientExpanded\(false\);/, '搜索变化没有重置矩阵展开态');
+  // 选中项落在渐进截断之外时自动展开：右侧详情写着某家被选中，左边矩阵却看不到它亮
+  assert.match(
+    page,
+    /if \(filteredClients\.findIndex\(\(item\) => item\.id === selectedClient\) >= CLIENT_REVEAL_STEP\) \{\s*\n\s*setClientExpanded\(true\);/,
+    '选中项被渐进藏住时没有自动展开',
+  );
+});
+
+test('布局刀2：审计筛选行分「筛选/操作」两簇，各带 group aria，簇间竖分隔线（2026-11-19）', () => {
+  // 两簇容器各带 role="group" + aria-label（读屏按组感知，对齐「工具视图」group 先例）
+  assert.match(page, /<div className="mcp-filter-cluster" role="group" aria-label="筛选">/, '缺「筛选」簇容器（或没挂 group aria）');
+  assert.match(page, /<div className="mcp-filter-cluster" role="group" aria-label="操作">/, '缺「操作」簇容器（或没挂 group aria）');
+  // 归属钉死：控件放错簇 = 分组失效还白加一层 DOM。窗口化取两簇各自的内容段。
+  const filterAt = page.indexOf('aria-label="筛选"');
+  const opsAt = page.indexOf('aria-label="操作"');
+  assert.ok(filterAt > 0 && opsAt > filterAt, '「操作」簇不在「筛选」簇之后（或其一缺失）');
+  const clusterA = page.slice(filterAt, opsAt);
+  const clusterB = page.slice(opsAt, opsAt + 3000);
+  assert.match(clusterA, /<DraftBadge/, '草稿徽标没有跟「筛选」簇');
+  assert.match(clusterA, /清空筛选/, '清空筛选没有跟「筛选」簇');
+  assert.match(clusterA, /按耗时筛选调用留档/, '耗时下拉没有跟「筛选」簇');
+  assert.match(clusterB, /mcp-live-toggle/, '实时开关没有跟「操作」簇');
+  assert.match(clusterB, /导出 CSV/, '导出下拉没有跟「操作」簇');
+  assert.match(clusterB, /刷新<\/Button>/, '刷新按钮没有跟「操作」簇');
+  // CSS：簇容器自带 wrap（窄档整簇换行、不与另一簇交错就靠它）
+  assert.match(css, /\.mcp-filter-cluster \{[^}]*flex-wrap: wrap;/, '簇容器没有自带 wrap');
+  // 簇间 1px 语义分隔线（--qh-border 实线档：分组是语义边界不是拖拽刻度）
+  assert.match(css, /\.mcp-filter-cluster \+ \.mcp-filter-cluster \{[^}]*border-left: 1px solid var\(--qh-border\);/, '簇间缺竖分隔线');
+  // 窄档撤掉行首竖线：折行后竖线落在行首不像边界像毛刺
+  assert.match(css, /\.mcp-filter-cluster \+ \.mcp-filter-cluster \{[^}]*border-left: 0;/, '窄档没有撤掉行首竖线');
+});
+
+test('布局刀3：工具名软断行 break-word——只在连字符等自然断点后断，不再词中撕裂（2026-11-19）', () => {
+  // 工具名都是 snake/snake 形态，连字符已是天然断点；anywhere 连「config-cen/ter」
+  // 这类词中撕裂也放行。钉住规则本体，防止改回 anywhere 或被删。
+  const rule = /\.mcp-tool-name \{[^}]*\}/.exec(css);
+  assert.ok(rule, '找不到 .mcp-tool-name 规则');
+  assert.match(rule[0], /overflow-wrap: break-word;/, '工具名断行没有收到 break-word');
+  assert.doesNotMatch(rule[0], /anywhere/, 'anywhere（词中可断）不许回潮——名字里的连字符已是天然断点');
+});

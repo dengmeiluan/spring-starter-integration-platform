@@ -411,11 +411,19 @@ function structured(
         ? 'var(--infra-code-type)'
         : valueKind === 'number' ? 'var(--infra-code-string)' : undefined;
       const valueStyle = valueColor ? { ...collapsedStyle, color: valueColor } : collapsedStyle;
+      /*
+       * 2026-11-19 弱化档（对标 ES SettingsGrid .sg-def #7）：脱敏值（服务端打码的
+       * 全星串）不是真实值——键是真的、值是占位，视觉降权让人扫读时跳过它们。
+       * 克制：不加新徽标（顶部已有「生产凭据已脱敏」Alert 常驻），只降透明度。
+       * 按形态（/^\*+$/）而非 content.masked 判：masked 只说明「本份有脱敏」，
+       * 逐行谁是占位仍要看值本身；合法配置值恰为全星的情况不存在。
+       */
+      const isMaskedValue = /^\*+$/.test(valueText);
       return (
         <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}`}>
           <span className="cc-key">{highlightText(token.key ?? '', lowerNeedle, `${key}-k`)}</span>
           <span className="cc-eq">{token.separator}</span>
-          <span className="cc-val" style={valueStyle}>
+          <span className={`cc-val${isMaskedValue ? ' is-masked' : ''}`} style={valueStyle}>
             {highlightText(valueText, lowerNeedle, `${key}-v`)}
           </span>
           {isLongValue ? (
