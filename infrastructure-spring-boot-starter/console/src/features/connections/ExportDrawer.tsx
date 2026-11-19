@@ -35,8 +35,6 @@ export interface ExportDrawerProps {
   /** 2026-09-02：预览用所选模板键（首键；空=不提供预览入口） */
   selectedTemplateKey?: InfrastructureTemplateKey | null;
   includeCredentials: boolean;
-  preferredProvider?: string | null;
-  providerSelectionMode?: string;
   snapshotExpired: boolean;
   confirmAndExport: () => void;
   preflightSummary?: any;

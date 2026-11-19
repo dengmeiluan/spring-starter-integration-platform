@@ -73,7 +73,7 @@ import { drawerStateOf } from '../features/connections/connectionDrawerView';
 import { type PaletteCommand, type PaletteResultItem } from './commandPaletteView';
 import { chipsOfQuery, searchOfChips } from '../search/filterState.ts';
 import { MASKED_SECRET, isSecretExpired, remainingSeconds } from './secretVisibility';
-import { MASK_PATTERN, PREFLIGHT_CATEGORIES, PREFLIGHT_CATEGORY_LABELS, PROGRESS_STAGE_LABELS, SECRET_FIELD_PATTERN, VERIFICATION_FAILED_CONNECTIVITY_STATUSES, accessColor, connectivityColor, connectivityTone, copyLabel, createExportRequestId, displayValue, distributionSegments, facetSelectOptions, queryFingerprint, revealLabel, selectOptions, statusAlertType } from '../features/connections/connectionPagePresentation';
+import { MASK_PATTERN, PREFLIGHT_CATEGORIES, PREFLIGHT_CATEGORY_LABELS, PROGRESS_STAGE_LABELS, SECRET_FIELD_PATTERN, VERIFICATION_FAILED_CONNECTIVITY_STATUSES, connectivityTone, copyLabel, createExportRequestId, displayValue, distributionSegments, facetSelectOptions, queryFingerprint, revealLabel, selectOptions, statusAlertType } from '../features/connections/connectionPagePresentation';
 import { SecretTtlText } from '../features/connections/SecretTtlText';
 import SemanticTag from '../components/SemanticTag';
 
@@ -1959,8 +1959,6 @@ export default function ConnectionsPage() {
           templateKeys: selectedTemplateKeys,
           includeCredentials,
           deduplicationMode,
-          preferredProvider,
-          providerSelectionMode,
         },
         20000,
       );
@@ -1994,8 +1992,6 @@ export default function ConnectionsPage() {
             templateKeys: selectedTemplateKeys,
             includeCredentials,
             deduplicationMode,
-            preferredProvider,
-            providerSelectionMode,
           },
           20000,
         );
@@ -2011,14 +2007,16 @@ export default function ConnectionsPage() {
       setPreflightLoading(false);
     }
   }, [
-    includeCredentials,
+    /* R55（2026-11-19）：依赖重建——preferredProvider/providerSelectionMode
+       是 BatchBar 受控环的状态、预检请求体并不消费（此前是假依赖已删）；
+       其余按回调体真实引用补齐（请求体吃 selection/templateKeys/credentials/
+       dedup + 门槛态与 loadConnections）。 */
     deduplicationMode,
+    includeCredentials,
     loadConnections,
+    selectedTemplateKeys,
     selectionCount,
     selectionRequest,
-    selectedTemplateKeys,
-    preferredProvider,
-    providerSelectionMode,
     sessionExpired,
     snapshotExpired,
     socketConnected,
@@ -3216,7 +3214,6 @@ export default function ConnectionsPage() {
           <ConnectionListControls
             applyColumnPreset={applyColumnPreset}
             applyTableDensity={applyTableDensity}
-            columns={columns}
             dispatchSelection={dispatchSelection}
             exportTable={exportTable}
             autoRefreshSec={autoRefreshSec}
@@ -3369,9 +3366,7 @@ export default function ConnectionsPage() {
       <ConnectionDrawerHost
         detail={{
           refreshPermission: REFRESH_PERMISSION,
-          accessColor,
           closeDetails,
-          connectivityColor,
           copySafeCoordinates,
           copySafeDetailValue,
           drawerDecision,
@@ -3437,8 +3432,6 @@ export default function ConnectionsPage() {
           runPreflight,
           exporting,
           includeCredentials,
-          preferredProvider,
-          providerSelectionMode,
           snapshotExpired,
           confirmAndExport,
           preflightSummary,

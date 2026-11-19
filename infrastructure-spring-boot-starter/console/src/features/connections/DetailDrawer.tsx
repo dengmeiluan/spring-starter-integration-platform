@@ -16,9 +16,7 @@ import SemanticTag from '../../components/SemanticTag'; import { accessTone, con
  */
 export interface DetailDrawerProps {
   REFRESH_PERMISSION: any;
-  accessColor: any;
   closeDetails: any;
-  connectivityColor: any;
   copySafeCoordinates: any;
   copySafeDetailValue: any;
   drawerDecision: any;

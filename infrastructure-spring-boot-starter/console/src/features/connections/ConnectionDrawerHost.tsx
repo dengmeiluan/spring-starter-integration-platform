@@ -31,11 +31,7 @@ export interface ConnectionDrawerHostProps {
   // ── 详情抽屉 ────────────────────────────────────────────────────────────
   detail: {
     refreshPermission: string;
-    /** 是**取色函数**而不是颜色值：页面传的是 (value) => tone。 */
-    accessColor: (value: string) => string;
     closeDetails: () => void;
-    /** 同上：连接性取色函数。 */
-    connectivityColor: (value: string) => string;
     copySafeCoordinates: (records: InfrastructureConnectionVO[]) => Promise<void>;
     copySafeDetailValue: (value: string, label: string) => Promise<void>;
     drawerDecision: unknown;
@@ -113,8 +109,6 @@ export interface ConnectionDrawerHostProps {
     exporting: boolean;
     includeCredentials: boolean;
     /** 未指定时为空（页面 state 是可选值）。 */
-    preferredProvider: string | undefined;
-    providerSelectionMode: string;
     snapshotExpired: boolean;
     confirmAndExport: () => void;
     preflightSummary: unknown;
@@ -134,9 +128,7 @@ export function ConnectionDrawerHost(props: ConnectionDrawerHostProps): ReactNod
     <>
       <DetailDrawer
         REFRESH_PERMISSION={detail.refreshPermission}
-        accessColor={detail.accessColor}
         closeDetails={detail.closeDetails}
-        connectivityColor={detail.connectivityColor}
         copySafeCoordinates={detail.copySafeCoordinates}
         copySafeDetailValue={detail.copySafeDetailValue}
         drawerDecision={detail.drawerDecision}
@@ -203,8 +195,6 @@ export function ConnectionDrawerHost(props: ConnectionDrawerHostProps): ReactNod
         runPreflight={exportPanel.runPreflight}
         exporting={exportPanel.exporting}
         includeCredentials={exportPanel.includeCredentials}
-        preferredProvider={exportPanel.preferredProvider}
-        providerSelectionMode={exportPanel.providerSelectionMode}
         snapshotExpired={exportPanel.snapshotExpired}
         confirmAndExport={exportPanel.confirmAndExport}
         preflightSummary={exportPanel.preflightSummary}

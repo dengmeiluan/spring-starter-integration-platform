@@ -22,7 +22,7 @@ export interface ConnectionListControlsProps {
      （readPreset→applyPreset→tablePrefs.v2 落盘）由页面注入——本组件不碰列注册表。 */
   applyColumnPreset: (name: string) => void;
   applyTableDensity: (density: any) => void;
-  columns: any;
+
   dispatchSelection: (a: any) => void;
   frozenFilterChanged: boolean;
   hasActiveFilters: boolean;
