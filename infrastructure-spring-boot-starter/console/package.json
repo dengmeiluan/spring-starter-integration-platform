@@ -39,7 +39,8 @@
     "verify:host:full": "node scripts/verify-host-full.mjs",
     "probe:mcp-buttons": "node scripts/probe-mcp-buttons.mjs",
     "probe:mcp-perf": "node scripts/probe-mcp-perf.mjs",
-    "probe:mcp-consistency": "node scripts/probe-mcp-consistency.mjs"
+    "probe:mcp-consistency": "node scripts/probe-mcp-consistency.mjs",
+    "probe:a11y": "node scripts/probe-a11y.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

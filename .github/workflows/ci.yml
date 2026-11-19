@@ -139,6 +139,10 @@ jobs:
       # 它自己起预览站（--start-preview），跑完自己收拾，所以这里只要一条命令。
       - name: MCP cross-surface consistency
         run: npm run probe:mcp-consistency -- --start-preview --fail-on-mismatch
+      # 无障碍普查：每页一个 h1、标题不跳级、控件都有名字、表格有列头。
+      # 这类缺陷截图完全看不出来（字号被 CSS 锁死），只有读无障碍树才看得见。
+      - name: Accessibility sweep
+        run: npm run probe:a11y -- --start-preview --fail-on-issues
 
   jar-contract:
     name: Jar contract (no fat jar, classes present)

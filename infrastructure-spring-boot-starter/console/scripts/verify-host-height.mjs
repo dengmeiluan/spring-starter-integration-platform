@@ -321,6 +321,23 @@ const { ws, send } = await connect();
 await send('Page.enable');
 await send('Runtime.enable');
 
+// 2026-11-19：预览站没起时，这条守卫会一路报「找不到按钮 / 页面级不滚」——
+// 看起来像布局坏了，实际是**根本没有页面**。先在门口验一次，把失败原因说对。
+{
+  let reachable = false;
+  try {
+    const response = await fetch(APP_URL, { signal: AbortSignal.timeout(4000) });
+    reachable = response.ok;
+  } catch {
+    reachable = false;
+  }
+  if (!reachable) {
+    console.error(`[FAIL] ${APP_URL} 打不开——先 \`npm run preview\`（或 npm run build 后起预览站）。`);
+    console.error('       预览站没起时，下面所有断言都会报成「布局问题」，那是假原因。');
+    process.exit(1);
+  }
+}
+
 for (const profile of PROFILES) {
   await send('Emulation.setDeviceMetricsOverride', {
     width: profile.width, height: profile.height, deviceScaleFactor: 1, mobile: false,

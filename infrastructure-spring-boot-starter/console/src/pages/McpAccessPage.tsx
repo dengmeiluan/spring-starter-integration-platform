@@ -3470,7 +3470,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ) : null}
           <span className="mcp-live-toggle">
             实时
-            <Switch size="small" checked={liveEnabled} onChange={setLiveEnabled} />
+            {/* 「实时」是旁边的文字，不是这个开关的名字——实测无障碍树里它是「开关，空白」。
+                关掉的作用与打开不一样（停止自动刷新），名字里要说清频率。 */}
+            <Switch
+              size="small"
+              aria-label="每 10 秒自动刷新调用留档"
+              checked={liveEnabled}
+              onChange={setLiveEnabled}
+            />
             <span className="mcp-muted">10s</span>
           </span>
           {/* 导出走后端渲染：面板只加载窗口内留档，前端拼 CSV 只能导出「已加载的部分」，
