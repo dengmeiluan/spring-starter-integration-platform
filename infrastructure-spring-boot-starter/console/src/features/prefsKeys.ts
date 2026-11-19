@@ -35,4 +35,6 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.mcp.railCollapsed.v1', usedBy: 'McpAccessPage', purpose: '工作台栏收起状态' },
   { key: 'infra.mcp.overviewCollapsed.v1', usedBy: 'McpAccessPage(useChromeCollapse)', purpose: '密钥 KPI 读数区收起状态' },
   { key: 'infra.platform-links.overviewCollapsed.v1', usedBy: 'PlatformLinksPage(useChromeCollapse)', purpose: '读数带收起状态' },
+  // 2026-11-19 CMP R4（对标 ES 法则 4）：⌘K 面板最近使用置顶（8 条）
+  { key: 'infra.config.paletteRecent.v1', usedBy: 'ConfigCenterPage', purpose: '跳转面板最近使用的分组（≤8 条）' },
 ];

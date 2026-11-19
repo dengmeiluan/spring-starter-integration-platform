@@ -536,7 +536,9 @@ test('审计表可按耗时/时间排序，且排序在分页之前', () => {
 
 test('「只看慢调用」阈值筛选随请求下发（客户端不再筛第二遍）', () => {
   // 「哪条慢得离谱」是面板上的常见问句；排序只把慢的排前面，阈值才能把正常的几百条去掉。
-  assert.match(page, /const \[callMinMs, setCallMinMs\] = useState\(0\)/, '没有阈值状态');
+  // 2026-11-19 草稿化后初值从草稿播种（useState(0) → useState(callFiltersDraft.value.minMs)），
+  // 阈值是五项草稿之一——刷新后「只看慢调用」的现场要回来。
+  assert.match(page, /const \[callMinMs, setCallMinMs\] = useState\(callFiltersDraft\.value\.minMs\)/, '没有阈值状态（或初值没接草稿）');
   assert.match(page, /≥500ms/, '工具条没有慢调用阈值选项');
   assert.match(page, /\.\.\.\(callMinMs > 0 \? \{ minMs: callMinMs \} : \{\}\)/, '阈值没有随请求下发');
   assert.match(api, /params\.minMs && params\.minMs > 0 \? \{ minMs: params\.minMs \}/, 'api 没有透传 minMs');
@@ -1563,4 +1565,33 @@ test('页头动作组是「1 主 + 次」：客户端接入/协议自检必须�
     /<Button type="text" size="small" loading=\{doctorRunning\} onClick=\{\(\) => void runDoctor\(\)\}>协议自检<\/Button>/,
     '协议自检不是 text 档（次级动作与主操作平权，主操作被淹没）',
   );
+});
+
+test('五项筛选走同一 scope 的对象草稿：刷新现场回来 + 徽标可一键丢弃（2026-11-19）', () => {
+  // 对标 ES 控制台法则 12/13：排障时反复重摆同一组筛选（窗口/状态/耗时/关键字/keyId）
+  // 是每次刷新都付一遍的实损。五项打包进同一个 scope（infra.draft.v1:mcp.calls.filters，
+  // sessionStorage、与偏好键空间分离）——恢复/清除要么五项一起、要么都不，不会出现
+  // 「窗口回来了但关键字丢了」的半场。掩埋/深比较清除/restored 语义的纯逻辑由
+  // useScopedDraftContract.test.ts 直接测，这里只钉页面接线。
+  assert.match(
+    page,
+    /useScopedDraft<CallFiltersDraft>\('mcp\.calls\.filters', CALL_FILTERS_DRAFT_DEFAULT\)/,
+    '五项筛选没有接入 useScopedDraft（或 scope/默认值不是同一个常量）',
+  );
+  // 五项初值全部从草稿播种——漏播任何一项，那一项刷新即丢，草稿就成了半场
+  assert.match(page, /const \[callKeyword, setCallKeyword\] = useState\(callFiltersDraft\.value\.keyword\)/, '关键字初值没吃草稿');
+  assert.match(page, /const \[callWindow, setCallWindow\] = useState<'all' \| '1h' \| '24h' \| '7d'>\(callFiltersDraft\.value\.window\)/, '时间窗初值没吃草稿');
+  assert.match(page, /const \[callStatus, setCallStatus\] = useState<'all' \| 'ok' \| 'fail'>\(callFiltersDraft\.value\.status\)/, '状态筛选初值没吃草稿');
+  assert.match(page, /const \[callMinMs, setCallMinMs\] = useState\(callFiltersDraft\.value\.minMs\)/, '耗时阈值初值没吃草稿');
+  assert.match(page, /const \[selectedKeyId, setSelectedKeyId\] = useState<string \| null>\(callFiltersDraft\.value\.keyId \|\| null\)/, 'keyId 作用域初值没吃草稿');
+  // 变更回写：五项打包写回同一个 scope（依赖数组五项 + 稳定的 setValue）
+  assert.match(
+    page,
+    /callFiltersDraft\.setValue\(\{\s*\n\s*keyword: callKeyword,\s*\n\s*window: callWindow,\s*\n\s*status: callStatus,\s*\n\s*minMs: callMinMs,\s*\n\s*keyId: selectedKeyId \?\? '',\s*\n\s*\}\);/,
+    '五项没有打包写回同一个草稿 scope',
+  );
+  // 工作台顶部（审计工具条内）挂 DraftBadge；✕ = 回默认现场，keyId 变了要重拉
+  assert.match(page, /<DraftBadge\s*\n?\s*restored=\{callFiltersDraft\.restored\}/, '审计工具条没有挂草稿徽标');
+  assert.match(page, /callFiltersDraft\.clearRestored\(\);/, '徽标 ✕ 没有接清稿动作');
+  assert.match(page, /if \(selectedKeyId\) \{\s*\n\s*setSelectedKeyId\(null\);\s*\n\s*void loadCalls\(undefined\);/, '清草稿时 keyId 作用域没有解除并重拉');
 });

@@ -55,6 +55,47 @@ const isPermissionDenied = (error: unknown): boolean => {
 const isFeatureDisabled = (error: unknown): boolean =>
   (error as { httpStatus?: number } | null)?.httpStatus === 404;
 
+/*
+ * 2026-11-19(CMP R14,对标 ES 法则 2):fuzzy 子序列打分——纯函数,零依赖。
+ * 直接子串按位置计分(越靠前越优);子序列按间隔数罚(gap 越大越差)。
+ * 741 个分组里打 "ktm" 能命中 kafka_topic_map,plain includes 做不到。
+ * 打分只做排序,不做过滤(子序列不命中就落选),宁缺勿滥。
+ */
+const paletteScore = (haystacks: Array<string | undefined>, needle: string): number => {
+  let best = -1;
+  for (const raw of haystacks) {
+    const text = (raw ?? '').toLowerCase();
+    const direct = text.indexOf(needle);
+    if (direct >= 0) {
+      const score = 10000 - direct * 10;
+      if (score > best) {
+        best = score;
+      }
+      continue;
+    }
+    // 子序列:逐字符找位置,累计间隔
+    let cursor = -1;
+    let gap = 0;
+    let ok = true;
+    for (const ch of needle) {
+      const at = text.indexOf(ch, cursor + 1);
+      if (at < 0) {
+        ok = false;
+        break;
+      }
+      gap += at - cursor - 1;
+      cursor = at;
+    }
+    if (ok) {
+      const score = 5000 - gap * 25;
+      if (score > best) {
+        best = score;
+      }
+    }
+  }
+  return best;
+};
+
 export default function ConfigCenterPage() {
   // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
@@ -629,19 +670,52 @@ export default function ConfigCenterPage() {
   }, [paletteOpen, paletteRows.length]);
   const paletteMatches = useMemo(() => {
     const needle = paletteQuery.trim().toLowerCase();
-    const rows = needle
-      ? paletteRows.filter((row) => (
-        row.group.toLowerCase().includes(needle) || row.namespaceId.toLowerCase().includes(needle)
-      ))
-      : paletteRows;
-    return rows.slice(0, 20);
+    if (!needle) {
+      return paletteRows.slice(0, 20);
+    }
+    return paletteRows
+      .map((row) => ({
+        row,
+        score: paletteScore([row.group, row.namespaceId], needle),
+      }))
+      .filter((item) => item.score >= 0)
+      .sort((left, right) => right.score - left.score
+        || left.row.group.localeCompare(right.row.group))
+      .map((item) => item.row)
+      .slice(0, 20);
   }, [paletteRows, paletteQuery]);
+  /*
+   * 2026-11-19(CMP R4,对标 ES 控制台法则 4):最近使用置顶。741 个分组里,
+   * 用户反复跳的往往是同一小撮——空查询时"最近使用"成组置顶(8 条),
+   * 执行即记账(键 infra.config.paletteRecent.v1,已入 prefsKeys 注册表)。
+   * 注:ES 侧的拼音别名表在这里刻意不搬——本面板词条全是英文分组名,
+   * 拼音别名没有作用对象(台账 DEEP-COMPARE-50 R4 记档)。
+   */
+  const [paletteRecent, setPaletteRecent] = useState<Array<{ namespaceId: string; group: string }>>(() => {
+    try {
+      const raw = window.localStorage.getItem('infra.config.paletteRecent.v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  });
   const jumpToGroup = useCallback((row: ConfigGroupRef) => {
     setActiveNamespaceId(row.namespaceId);
     setActiveGroup(row.group);
     setKeyword('');
     setPaletteOpen(false);
     setPaletteQuery('');
+    setPaletteRecent((prev) => {
+      const next = [
+        { namespaceId: row.namespaceId, group: row.group },
+        ...prev.filter((item) => !(item.namespaceId === row.namespaceId && item.group === row.group)),
+      ].slice(0, 8);
+      try {
+        window.localStorage.setItem('infra.config.paletteRecent.v1', JSON.stringify(next));
+      } catch { /* 隐私模式:记忆是增强,不因它报错 */ }
+      return next;
+    });
   }, []);  const toggleNamespace = useCallback((namespaceId: string) => {
     setCollapsedNamespaces((prev) => (
       prev.includes(namespaceId) ? prev.filter((id) => id !== namespaceId) : prev.concat(namespaceId)
@@ -1348,10 +1422,32 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           />
           <div style={{ marginTop: 8, maxHeight: 320, overflowY: 'auto' }}>
             {paletteLoading ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : null}
-            {!paletteLoading && paletteMatches.length === 0 ? (
-              <Typography.Text type="secondary">没有匹配的分组</Typography.Text>
+            {!paletteLoading && paletteMatches.length === 0 && paletteRecent.length === 0 ? (
+              /* CMP R4:空态必带下一步 hint(ES 法则 23),不是一句干巴巴的"没有" */
+              <Typography.Text type="secondary">没有匹配的分组——换个更短的关键词试试</Typography.Text>
             ) : null}
-            {!paletteLoading && paletteMatches.map((row) => (
+            {!paletteLoading && !paletteQuery.trim() && paletteRecent.length ? (
+              <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', padding: '2px 0' }}>
+                最近使用
+              </Typography.Text>
+            ) : null}
+            {!paletteLoading && !paletteQuery.trim() && paletteRecent.map((item) => (
+              <button
+                key={`recent/${item.namespaceId}/${item.group}`}
+                type="button"
+                className="config-center-row"
+                onClick={() => jumpToGroup({ namespaceId: item.namespaceId, group: item.group } as ConfigGroupRef)}
+              >
+                <span className="config-center-row-dataid" title={item.group}>{item.group}</span>
+                <span className="config-center-row-group" title={item.namespaceId}>{item.namespaceId}</span>
+              </button>
+            ))}
+            {!paletteLoading && paletteMatches
+              /* 空查询且最近使用在场时,主列表让出重复项(最近已置顶,不重出现) */
+              .filter((row) => paletteQuery.trim() || !paletteRecent.some(
+                (item) => item.namespaceId === row.namespaceId && item.group === row.group,
+              ))
+              .map((row) => (
               <button
                 key={`${row.namespaceId}/${row.group}`}
                 type="button"

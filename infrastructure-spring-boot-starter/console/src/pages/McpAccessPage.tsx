@@ -41,11 +41,14 @@ import {
   type McpToolRow,
 } from '../api/mcp';
 import { ApiError } from '../api/request';
+import DraftBadge from '../components/DraftBadge';
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { useAuthStore } from '../store/auth';
 // 04 读数区收起：与服务配置页同一个 hook、各自偏好键（606px 宿主内高下读数带占半屏）。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+// 2026-11-19 草稿三件套：审计五项筛选刷新不丢（对标 ES 控制台法则 12/13）。
+import { useScopedDraft } from '../hooks/useScopedDraft';
 import { writeClipboardText } from '../utils/clipboard';
 import { copyWithManualFallback } from '../utils/manualCopy';
 import { formatDuration } from '../utils/datetime';
@@ -310,6 +313,32 @@ const EMPTY_DRAFT: KeyDraft = {
   expiresInDays: 0,
 };
 
+/**
+ * 审计工作台五项筛选的草稿形状（2026-11-19 草稿化）。
+ *
+ * <p>此前五项（时间窗/状态/耗时下限/关键字/keyId）全是裸 useState，刷新或宿主
+ * iframe 重载即全灭——排障时「反复重摆同一组筛选」是每次刷新都付一遍的实损
+ * （对标 ES 控制台法则 12 的同款结论）。五项打包进**同一个 scope** 的对象草稿，
+ * 恢复/清除要么五项一起、要么都不，不会出现「窗口回来了但关键字丢了」的半场。
+ */
+interface CallFiltersDraft {
+  keyword: string;
+  window: 'all' | '1h' | '24h' | '7d';
+  status: 'all' | 'ok' | 'fail';
+  minMs: number;
+  /** 作用域 key；空串 = 全部 key（与 selectedKeyId 的 null 语义对齐）。 */
+  keyId: string;
+}
+
+/** 草稿默认值 = 「清空筛选」后的现场；回写到与它深比较相等时 hook 等价清除，不留陈稿。 */
+const CALL_FILTERS_DRAFT_DEFAULT: CallFiltersDraft = {
+  keyword: '',
+  window: 'all',
+  status: 'all',
+  minMs: 0,
+  keyId: '',
+};
+
 const asPercent = (used: number, quota: number): number => {
   if (!quota || quota <= 0) {
     return 0;
@@ -553,9 +582,12 @@ export default function McpAccessPage() {
    * <p>三个都在前端对已拉取的留档做过滤（一次最多 2000 条，够用且不额外打接口）；
    * KPI 也跟着筛——否则「筛了 24 小时」但读数还是全量，两个数字会对不上。
    */
-  const [callKeyword, setCallKeyword] = useState('');
-  const [callWindow, setCallWindow] = useState<'all' | '1h' | '24h' | '7d'>('all');
-  const [callStatus, setCallStatus] = useState<'all' | 'ok' | 'fail'>('all');
+  /* 2026-11-19 草稿化接线：五项初值从同一份对象草稿播种（含下方 callMinMs 与
+     selectedKeyId），刷新后现场回来；变更回写见同步 effect，徽标挂审计工具条头部。 */
+  const callFiltersDraft = useScopedDraft<CallFiltersDraft>('mcp.calls.filters', CALL_FILTERS_DRAFT_DEFAULT);
+  const [callKeyword, setCallKeyword] = useState(callFiltersDraft.value.keyword);
+  const [callWindow, setCallWindow] = useState<'all' | '1h' | '24h' | '7d'>(callFiltersDraft.value.window);
+  const [callStatus, setCallStatus] = useState<'all' | 'ok' | 'fail'>(callFiltersDraft.value.status);
   /**
    * 耗时下限（毫秒，0 = 不筛）。
    *
@@ -563,7 +595,7 @@ export default function McpAccessPage() {
    * 阈值才能把正常的那几百条去掉。阈值随请求下发（与别的筛选项同一条链路），
    * 客户端不再筛第二遍。
    */
-  const [callMinMs, setCallMinMs] = useState(0);
+  const [callMinMs, setCallMinMs] = useState(callFiltersDraft.value.minMs);
   /**
    * 留档是否已经读过一次。
    *
@@ -634,13 +666,26 @@ export default function McpAccessPage() {
   const [templateFrom, setTemplateFrom] = useState('');
   const [draft, setDraft] = useState<KeyDraft>(EMPTY_DRAFT);
   const [submitting, setSubmitting] = useState(false);
-  const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null);
+  // keyId 是五项草稿之一：初值从草稿播种（空串 = 全部 key），刷新后 key 作用域也回来
+  const [selectedKeyId, setSelectedKeyId] = useState<string | null>(callFiltersDraft.value.keyId || null);
   const [inspectorTab, setInspectorTab] = useState<'summary' | 'scope' | 'calls' | 'log'>('summary');
   /** 检查器「最近调用」默认只列 10 条；这里记是否已点「显示全部」（切换 key 后重置）。 */
   const [callsMiniExpanded, setCallsMiniExpanded] = useState(false);
   useEffect(() => {
     setCallsMiniExpanded(false);
   }, [selectedKeyId]);
+  /* 草稿回写（2026-11-19）：五项任何一变就打包写回同一个 scope。挂载首帧的回声
+     （播种值原样写回）由 hook 的回声守卫吸收——否则 StrictMode 双跑 effect 会把
+     「已恢复」徽标当场抹掉。五项复位成默认时深比较相等 → hook 等价清除，不留陈稿。 */
+  useEffect(() => {
+    callFiltersDraft.setValue({
+      keyword: callKeyword,
+      window: callWindow,
+      status: callStatus,
+      minMs: callMinMs,
+      keyId: selectedKeyId ?? '',
+    });
+  }, [callKeyword, callWindow, callStatus, callMinMs, selectedKeyId, callFiltersDraft.setValue]);
 
   // ── 一次性明文弹窗（三铁律见 JSX） ────────────────────────────────────────
   const [secretModal, setSecretModal] = useState<{ key: McpKeyRecord; secret: string; rotated: boolean } | null>(null);
@@ -3657,6 +3702,24 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           </p>
         ) : null}
         <div className="mcp-filter-row mcp-filter-row-wide">
+          {/* 草稿徽标（2026-11-19）：确实恢复了非默认草稿才出现；✕ 丢弃恢复的现场、
+              回到默认（清稿动作归页面——徽标纯展示，不持有状态）。keyId 变了要重拉，
+              与 key 下拉 onChange 同一条链路。 */}
+          <DraftBadge
+            restored={callFiltersDraft.restored}
+            onClear={() => {
+              callFiltersDraft.clearRestored();
+              setCallKeyword('');
+              setCallWindow('all');
+              setCallStatus('all');
+              setCallMinMs(0);
+              setCallPage(0);
+              if (selectedKeyId) {
+                setSelectedKeyId(null);
+                void loadCalls(undefined);
+              }
+            }}
+          />
           <Input
             allowClear
             size="small"

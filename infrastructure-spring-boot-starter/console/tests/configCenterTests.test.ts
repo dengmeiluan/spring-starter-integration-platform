@@ -265,12 +265,20 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
 
   test('分组栏手柄键盘可调宽（ARIA window-splitter 规范）', () => {
     // 兵蚁审查遗留：role=separator 无 tabIndex/键盘操作=键盘用户无法调宽。
-    // ←/→ ±8、Shift ±24、Home 复位，钳制与鼠标拖拽同界（160~520）。
+    // ←/→ ±8、Shift ±24、Home 复位默认，钳制与鼠标拖拽同界（160~520）。
     assert.match(page, /tabIndex=\{0\}[\s\S]{0,120}aria-valuemin=\{160\}/, '手柄缺键盘可达性（tabIndex/valuemin）');
     assert.match(page, /aria-valuenow=\{railWidth\}/, '手柄缺 aria-valuenow');
     assert.match(page, /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/, '缺方向键调宽');
     assert.match(page, /event\.shiftKey \? 24 : 8/, '缺 Shift 加速档');
     assert.match(page, /event\.key === 'Home'[\s\S]{0,80}setRailWidth\(RAIL_DEFAULT_WIDTH\)/, 'Home 缺复位默认');
     assert.match(css, /\.cc-rail-handle:focus-visible/, '键盘焦点不可见');
+  });
+
+  test('⌘K 面板最近使用置顶 + 空态带下一步 hint（CMP R4，对标 ES 法则 4/23）', () => {
+    assert.match(page, /infra\.config\.paletteRecent\.v1/, '没有最近使用持久化键');
+    assert.match(page, /最近使用/, '空查询没有"最近使用"分组');
+    assert.match(page, /没有匹配的分组——换个更短的关键词试试/, '空态缺下一步 hint');
+    // 去重：置顶的最近项不许在主列表重复出现
+    assert.match(page, /paletteRecent\.some\(\s*\(item\) => item\.namespaceId === row\.namespaceId/, '最近项与主列表未去重');
   });
 }
