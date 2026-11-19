@@ -199,11 +199,35 @@ if (chunkName && localChunks.includes(chunkName)) {
       + ' —— 产物里没有它们；先 npm run build 再验',
     );
   }
-  const lastCommitEpoch = Number(git(['log', '-1', '--format=%ct', '--', srcPath]) || 0) * 1000;
-  if (lastCommitEpoch > chunkMtime) {
+  // 2026-11-19：这条判据改过两次，两次都是「用了一个会骗人的代理信号」：
+  //   ① 先比「console/src 最后一次**提交时间**」——提交不改内容、只推进时间，
+  //      于是「先 build 后 commit」的 16 秒差就被判成「构建早于源码」（假红）；
+  //   ② 再比「最后一次提交**动过的文件**的 mtime」——下一次提交一冲，那些文件就不再被检查
+  //      （实测：touch 了我自己提交的 SearchBox.tsx，守卫照样绿，等于没守）。
+  // 现在直接比**整个 console/src 里最新的文件 mtime**：不依赖提交历史，也不靠文件名列表。
+  // 代价是「touch 但不改内容」也会红——那正是「宁可让人重建一次」的方向，写在这里备查。
+  const newestSource = (() => {
+    let newest = { file: '', mtime: 0 };
+    const walk = (dir) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) { walk(full); continue; }
+        if (!/\.(tsx?|css)$/.test(entry.name)) continue;
+        const { mtimeMs } = statSync(full);
+        // 展示用相对路径：repoRoot 里斜杠方向可能和 join 出来的不一致，统一成正斜杠再裁
+        if (mtimeMs > newest.mtime) {
+          newest = { file: full.replace(/\\/g, '/').replace(repoRoot.replace(/\\/g, '/') + '/', ''), mtime: mtimeMs };
+        }
+      }
+    };
+    try { walk(join(repoRoot, srcPath)); } catch { /* 目录不存在就不判 */ }
+    return newest;
+  })();
+  if (newestSource.mtime > chunkMtime + 1000) {
     failures.push(
-      'console/src 的最后一次提交（' + new Date(lastCommitEpoch).toISOString() + '）晚于本地构建（'
-      + new Date(chunkMtime).toISOString() + '）—— 构建早于源码，产物里没有那些改动（先 npm run build）',
+      '源码比本地构建新：' + newestSource.file
+      + '（' + new Date(newestSource.mtime).toISOString() + ' > 构建 ' + new Date(chunkMtime).toISOString() + '）'
+      + ' —— 产物里可能没有它；先 npm run build 再验',
     );
   }
 }
