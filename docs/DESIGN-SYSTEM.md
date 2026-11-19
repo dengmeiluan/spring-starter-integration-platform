@@ -1587,3 +1587,27 @@ yaml 从未有过。
 `redis`/`hub` 前缀为 0 是同一类：**先看数据，再看实现**。
 
 **回归**（同一次运行）：YAML 77 行 / 54 组、properties 28 行 / 23 组，均未退化。
+
+### 10.28 配置原文的超长值折叠（2026-11-19）
+
+生产实测：配置里存在**单行 553 / 1861 字符**的值（`onshore-bond-quote-parse-service-refresh.properties`
+等）。软换行打开后，一个键就要占 20+ 行，把整个抽屉撑满，其余键全被挤出视野。
+
+**改动**：值超过 `VALUE_COLLAPSE_CHARS = 200` 时按行钳制（`maxHeight: 4.6em` + `overflow: hidden`）
+并给一个「展开 N 字符 / 收起」按钮。**不截断字符串**——复制全文仍是原始内容，
+可访问性上用 `aria-expanded` 标注状态。
+
+**生产实测**（`qa/onshore-bond-quote-parse-service/…-refresh.properties`）：
+
+```
+折叠态：按钮「展开 553 字符」 · 值高 55px（内容实际 158px，被钳制）
+点开后：按钮「收起」      · 值高 153px（完整展开）
+```
+
+**两个契约拦路的教训**：
+
+1. 新样式直接用 `font-size: 11px` / `border-radius: 4px` → 字号与圆角两个守卫同时红；
+2. 改用令牌后又踩第二个坑：我**编了三个不存在的令牌**
+   （`--infra-font-size-xs` / `--infra-radius-sm` 之外还有个不存在的 `--infra-color-border-strong`），
+   "var() 必须解析到已声明属性"这条守卫立刻抓出。
+   **正确顺序是先去 `src/design/tokens.css` 查已声明的名字，再写规则**，不是写完再试。

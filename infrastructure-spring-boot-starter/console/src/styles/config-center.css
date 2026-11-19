@@ -410,3 +410,6 @@
 /* 2026-11-18 分组栏右缘拖宽手柄（6px，双击由 JSX 复位 240px） */
 .cc-rail-handle{height:100%;cursor:ew-resize;z-index:5;transition:background .15s ease}
 .cc-rail-handle:hover{background:var(--qh-border)}
+
+/* 2026-11-19：超长值的展开/收起按钮（阈值 200 字符，见 ConfigContentDrawer） */
+.cc-val-toggle { margin-left: 6px; padding: 0 4px; font-size: var(--infra-font-size-tag); cursor: pointer; background: transparent; border: 1px solid currentColor; border-radius: var(--infra-radius-sm); color: #0b6b5f; }

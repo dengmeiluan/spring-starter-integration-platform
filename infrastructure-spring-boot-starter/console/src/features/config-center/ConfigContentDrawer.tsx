@@ -66,6 +66,25 @@ export default function ConfigContentDrawer({
   const contentRef = React.useRef<HTMLPreElement | null>(null);
   const [hitTotal, setHitTotal] = useState(0);
   const [hitIndex, setHitIndex] = useState(0);
+  /*
+   * 2026-11-19：超长值的展开/收起。
+   * 实测生产里有单行 1861 字符的配置（onshore-bond-quote-parse-service-refresh.properties）：
+   * 软换行后**一个键**就要占 20+ 行，一条配置把整个抽屉撑满，其它键全被挤到看不见。
+   * 折叠阈值 200 字符（覆盖实测 1069/1861 这类长值，又不打扰普通键）。
+   * 用行数钳制（maxHeight + overflow hidden）而非字符串截断——复制全文仍是原串，内容一个字不改。
+   */
+  const [expandedValues, setExpandedValues] = useState<Set<string>>(new Set());
+  const toggleValue = React.useCallback((lineKey: string) => {
+    setExpandedValues((current) => {
+      const next = new Set(current);
+      if (next.has(lineKey)) {
+        next.delete(lineKey);
+      } else {
+        next.add(lineKey);
+      }
+      return next;
+    });
+  }, []);
   React.useEffect(() => {
     const marks = contentRef.current ? contentRef.current.querySelectorAll('mark') : [];
     setHitTotal(marks.length);
@@ -288,7 +307,7 @@ export default function ConfigContentDrawer({
             512K 的配置渲染成上万个 DOM，滚动直接卡死；回退时给一行说明，不假装结构化。
           */}
           <pre className={`config-center-content${wrapLines ? ' is-wrapped' : ''}`} ref={contentRef}>
-            {structured(content.content, wrapLines, needle)}
+            {structured(content.content, wrapLines, needle, expandedValues, toggleValue)}
           </pre>
         </>
       ) : null}
@@ -298,12 +317,20 @@ export default function ConfigContentDrawer({
 
 /** 结构化渲染的行数上限：超过则回退纯文本（避免超大配置产生上万个 DOM 节点）。 */
 const STRUCTURED_LINE_LIMIT = 4000;
+/** 超长值的折叠阈值（字符）。实测生产有单行 1861 字符的值，软换行下占 20+ 行。 */
+const VALUE_COLLAPSE_CHARS = 200;
 
 /**
  * 把配置原文按行结构化：注释行作分组标签、`key=value` 分三段着色。
  * 文本内容一个字都不改（复制全文仍用原始字符串），只是换了呈现。
  */
-function structured(raw: string, wrapLines: boolean, needle: string) {
+function structured(
+  raw: string,
+  wrapLines: boolean,
+  needle: string,
+  expandedValues: ReadonlySet<string>,
+  onToggleValue: (lineKey: string) => void,
+) {
   if (!raw) {
     return raw;
   }
@@ -332,11 +359,30 @@ function structured(raw: string, wrapLines: boolean, needle: string) {
       );
     }
     if (token.kind === 'kv') {
+      const valueText = token.value ?? '';
+      const isLongValue = valueText.length > VALUE_COLLAPSE_CHARS;
+      const isExpanded = expandedValues.has(key);
+      const collapsedStyle = isLongValue && !isExpanded
+        ? { display: 'inline-block', maxHeight: '4.6em', overflow: 'hidden', verticalAlign: 'top' }
+        : undefined;
       return (
         <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}`}>
           <span className="cc-key">{highlightText(token.key ?? '', lowerNeedle, `${key}-k`)}</span>
           <span className="cc-eq">{token.separator}</span>
-          <span className="cc-val">{highlightText(token.value ?? '', lowerNeedle, `${key}-v`)}</span>
+          <span className="cc-val" style={collapsedStyle}>
+            {highlightText(valueText, lowerNeedle, `${key}-v`)}
+          </span>
+          {isLongValue ? (
+            <button
+              type="button"
+              className="cc-val-toggle"
+              aria-expanded={isExpanded}
+              title={`该值 ${valueText.length} 字符，${isExpanded ? '收起' : '展开'}全文`}
+              onClick={() => onToggleValue(key)}
+            >
+              {isExpanded ? '收起' : `展开 ${valueText.length} 字符`}
+            </button>
+          ) : null}
         </span>
       );
     }
