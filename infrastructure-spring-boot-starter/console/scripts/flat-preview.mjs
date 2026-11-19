@@ -38,8 +38,9 @@
  */
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
-import { fileURLToPath as toPath } from 'node:url';
+import { fileURLToPath, fileURLToPath as toPath } from 'node:url';
 import {
   CONNECTION_MOCK,
   CONNECTION_SUGGEST_FACETS,
@@ -64,8 +65,7 @@ import {
   scaleCalls,
 } from './design-mock-data.mjs';
 
-const ROOT = toPath(new URL('../../src/main/resources/static/infrastructure-console/', import.meta.url));
-const PORT = Number(process.env.FLAT_PREVIEW_PORT || process.argv[2] || 8899);
+const ROOT = toPath(new URL('../../src/main/resources/static/infrastructure-console/', import.meta.url));const PORT = Number(process.env.FLAT_PREVIEW_PORT || process.argv[2] || 8899);
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
@@ -582,4 +582,30 @@ http.createServer(async (req, res) => {
   }
 }).listen(PORT, '127.0.0.1', () => {
   process.stdout.write(`flat-preview: http://127.0.0.1:${PORT}/index.html#/connections\n`);
+  process.stdout.write(`mock 数据：scripts/design-mock-data.mjs + 本文件（**改完要重启预览站**）\n`);
+  // 2026-11-19 踩到：改完 mock 忘了重启，验的其实是**旧替身**——「芯片点了表格不动」
+  // 又出现一次，白查了半小时。启动后每隔几秒比一次 mtime，变了就在 stderr 喊一声。
+  const watched = [
+    new URL('./flat-preview.mjs', import.meta.url),
+    new URL('./design-mock-data.mjs', import.meta.url),
+  ];
+  const stampAt = (url) => {
+    try {
+      return statSync(fileURLToPath(url)).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  const baseline = watched.map(stampAt);
+  let warned = false;
+  setInterval(() => {
+    if (warned) return;
+    const changed = watched.filter((url, index) => stampAt(url) !== baseline[index]);
+    if (!changed.length) return;
+    warned = true;
+    process.stderr.write(
+      `[flat-preview] **替身已被修改**（${changed.map((url) => fileURLToPath(url).split(/[\\/]/).pop()).join(', ')}）`
+      + '——当前进程仍在用启动时加载的旧数据，请重启预览站，否则你验的不是这一版\n',
+    );
+  }, 3000).unref();
 });

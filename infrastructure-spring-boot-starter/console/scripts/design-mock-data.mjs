@@ -162,7 +162,10 @@ const countBy = (rows, key) => rows.reduce((acc, row) => {
 const ALL_CONNECTIONS = CONNECTION_SEEDS.map(connectionRow);
 
 export const CONNECTION_MOCK = {
-  records: ALL_CONNECTIONS.slice(0, 12),
+  // 2026-11-19：原来 `slice(0, 12)`，而 facets 是按 22 条算的——于是页面上同时出现
+  // 「全部 (22)」和「共 12 条」，两个数互相矛盾（§10.20 那条「同一个数在几处要一致」）。
+  // 示例数据就该整体自洽：要短就一起短，不能只短一半。
+  records: ALL_CONNECTIONS,
   options: {
     regions: ['cn-hangzhou'],
     instances: ['qa-nacos-1', 'prd-nacos-1'],
