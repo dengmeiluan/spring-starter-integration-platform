@@ -2841,6 +2841,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <span className="mcp-scope-hint">
           {activeKey.allowedTools.length ? '该 key 只能调用这些工具' : '未单独限制——沿用全部 action 型工具'}
         </span>
+        {/* 与权限串同理：这些名字要粘进 yml 的 allowed-tools，整组复制一次比手抄稳。
+            只复制「真正生效的」那一份（受限时是白名单，未受限时是全部工具名）。 */}
+        <button
+          type="button"
+          className="mcp-link-button"
+          aria-label="复制全部工具白名单"
+          onClick={() => void copyText(
+            (activeKey.allowedTools.length ? activeKey.allowedTools : tools.map((tool) => tool.name)).join('\n'),
+            '工具白名单',
+          )}
+        >
+          复制白名单
+        </button>
       </div>
       <div className="mcp-scope-list">
         {(activeKey.allowedTools.length ? activeKey.allowedTools : tools.map((tool) => tool.name)).map((name) => {
@@ -2864,6 +2877,18 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     <div className="mcp-scope-group">
       <div className="mcp-scope-head">
         <span className="mcp-scope-title">权限串（{(activeKey.permissions ?? []).length}）</span>
+        {/* 2026-11-19：这些串要粘进宿主角色配置才能生效，原来只能一个个手抄。
+            整组复制一次（按行分隔），比逐个 chip 加按钮干净。 */}
+        {activeKey.permissions.length ? (
+          <button
+            type="button"
+            className="mcp-link-button"
+            aria-label="复制全部权限串"
+            onClick={() => void copyText(activeKey.permissions.join('\n'), '权限串')}
+          >
+            复制权限串
+          </button>
+        ) : null}
         <span className="mcp-scope-hint">宿主角色里必须同时授出这些串，否则对应动作在执行期被拒</span>
       </div>
       <div className="mcp-scope-list">

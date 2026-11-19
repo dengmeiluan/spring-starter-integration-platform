@@ -1020,6 +1020,20 @@ test('每个筛选输入框与下拉都必须有可访问名', () => {
   assert.deepEqual(offenders, [], `这些控件读屏没有名字：\n${offenders.join('\n')}`);
 });
 
+test('范围页签的权限串与工具白名单可整组复制', () => {
+  // 2026-11-19：这些串要粘进宿主角色 / yml 才生效，原来只能一个个手抄。
+  // 整组复制一次（按行分隔）比给每个 chip 加按钮干净。
+  assert.match(page, /aria-label="复制全部权限串"/, '权限串没有整组复制入口');
+  assert.match(page, /copyText\(activeKey\.permissions\.join\('\\n'\), '权限串'\)/, '权限串复制没有按行分隔地复制');
+  assert.match(page, /aria-label="复制全部工具白名单"/, '工具白名单没有整组复制入口');
+  // 未受限时要复制「真正生效的」那一份（全部工具名），否则复制出来是空的
+  assert.match(
+    page,
+    /activeKey\.allowedTools\.length \? activeKey\.allowedTools : tools\.map\(\(tool\) => tool\.name\)\)\.join\('\\n'\)/,
+    '白名单复制没有处理「未单独限制」的情况',
+  );
+});
+
 test('客户端配置路径可复制，没有路径时不显示按钮', () => {
   // 2026-11-19：按 §11.2 新那条问句（「读者拿到之后能立刻用它做点什么吗」）扫出来的——
   // 配置路径是「粘进编辑器/终端就能用」的机器串，原来只是一段等宽文本。
