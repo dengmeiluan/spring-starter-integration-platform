@@ -262,3 +262,23 @@
 - R15 [CMP] ⌘K 覆盖 MCP/Sources/Links 页(法则 1)
 - R18 [CMP] toast 基建(notify 单源)后 R11 复活
 - …(其余按实报续排)
+
+## 附章:债清战役(R51-R53,2026-11-19,用户令「如果有值得优化的,必须优化」)
+
+50 轮收官后真债仍在,三章清完,提交 d7eda05b:
+
+### R51 lint unused-vars 21 条三分法清剿 — ✅(X1+X2)
+真死删 9/解构未用移除 10/有意保留 _ 前缀 1(归类表在提交与工蚁报告);
+useResizableDrawer.baseWidth+widthRef 连带误锁断言随迁。
+
+### R52 exhaustive-deps 7 条真修 — ✅(X2+Lead 尾款)
+顺带修真 bug:loadMoreCalls 旧闭包按过期筛选拉取/exportCalls 按旧条数截断/
+signalNodes 读取中态永不刷新;openCreate/copy 包 useCallback 使 quickActions
+memo 复活。
+
+### R53 死代码全家删除 — ✅(Lead)
+指定刷新 scopedRefresh 状态+回调(WS 取代后零调用)+孤儿 import×2;
+测试升级更强不变量:同步刷新通道绝迹(WS 单通道)。
+
+**终态:lint 0 条/基线 0(守卫从记录仪表变真护栏);前端 1648/1649+后端 3681。**
+类型层残留债 7 项(锁外调用方传参形态,运行时无影响)记档待后续域清理。
