@@ -177,3 +177,28 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
   assert.ok((diffDrawerSource.match(/手动指定目标环境的 Data ID/g) ?? []).length >= 2, '两处手动指定都要改成按名字引用');
 });
 }
+
+// ── 关键字防抖（2026-11-19） ──────────────────────────────
+{
+  const page = stripComments(readFileSync(
+    new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+    'utf8',
+  ));
+
+  test('Data ID 过滤走 300ms 防抖，不许每击键拉一次', () => {
+    // 实测：每 60ms 一击连敲 6 次 → 6 个 `GET /config-center/configs?keyword=…`，
+    // 而这个页面一次还要并行翻多页，逐字打代价更大。修后同样操作只剩 1 个请求。
+    assert.match(page, /const \[debouncedKeyword, setDebouncedKeyword\] = useState\(keyword\)/,
+      '没有防抖状态');
+    assert.match(page, /window\.setTimeout\(\(\) => setDebouncedKeyword\(keyword\), 300\)/,
+      '防抖没有 300ms 定时');
+    assert.match(page, /loadEntries\(activeNamespaceId, activeGroup, debouncedKeyword\)/,
+      '请求仍然吃未防抖的 keyword');
+    // 唯一允许「用未防抖 keyword 发请求」的地方是手动刷新（refreshAll）——
+    // 点刷新就该用你现在框里的词，等 300ms 反而不对。所以这里只查 effect 那一处。
+    assert.ok(
+      !/useEffect\(\(\) => \{[\s\S]{0,200}?loadEntries\(activeNamespaceId, activeGroup, keyword\)/.test(page),
+      'effect 里还有用未防抖 keyword 发请求的分支',
+    );
+  });
+}

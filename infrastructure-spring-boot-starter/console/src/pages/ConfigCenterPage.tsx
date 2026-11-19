@@ -410,12 +410,24 @@ export default function ConfigCenterPage() {
       .finally(() => setEntriesLoading(false));
   }, []);
 
+  /**
+   * 2026-11-19 实测：下面那个 effect 直接吃 `keyword`，于是**每敲一个字符就发一个请求**
+   * （每 60ms 一击连敲 6 次 → 6 个 `GET /config-center/configs?keyword=…`）。
+   * 配置中心一次还要翻多页（见上面 fetchPage 的并行取法），逐字打代价更大。
+   * 这里加 300ms 防抖：停手才拉一次。与 MCP 05 那条同类（那边是依赖数组把防抖架空）。
+   */
+  const [debouncedKeyword, setDebouncedKeyword] = useState(keyword);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedKeyword(keyword), 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+
   useEffect(() => {
     if (!activeNamespaceId) {
       return;
     }
-    loadEntries(activeNamespaceId, activeGroup, keyword);
-  }, [activeNamespaceId, activeGroup, keyword, loadEntries]);
+    loadEntries(activeNamespaceId, activeGroup, debouncedKeyword);
+  }, [activeNamespaceId, activeGroup, debouncedKeyword, loadEntries]);
 
   /*
    * 跨命名空间按 group 检索（2026-11-18）。
