@@ -204,7 +204,21 @@
         <include refid="TrustedLocationExists">
             <property name="doc" value="infra_resource_search_doc"/>
         </include>
-        order by pdb.score(id) desc limit #{limit}
+        <!-- 2026-11-19：前缀分层。实测输入 "kafka" 时前三位**没有一个前缀命中**
+             （datasync_plus-ta-kafka-offset-… 之类词内命中排在前），打字建议明显不合直觉。
+             分层只影响同级内先后，不改变候选集：取首个 token 作前缀判据（单关键词输入时
+             即整串；token 为空时退回纯 BM25）。用 #{prefixTokens[0]} 而非新增参数，
+             是为了不动 mapper 签名——上一轮为此改 7 处 mock 反而把后端弄成编译不过。 -->
+        order by
+        <if test="prefixTokens != null and prefixTokens.size() > 0">
+            case
+                when lower(name_exact) = lower(#{prefixTokens[0]}) then 0
+                when lower(name_exact) like lower(#{prefixTokens[0]}) || '%' then 1
+                else 2
+            end,
+        </if>
+            pdb.score(id) desc
+        limit #{limit}
     </select>
 
     <!-- ============ Task 7：stats / options facets（投影唯一路径） ============
