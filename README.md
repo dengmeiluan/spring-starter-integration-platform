@@ -17,7 +17,7 @@
 **[🎪 在线演示（合成数据，点开即玩）](https://dengmeiluan.github.io/spring-starter-integration-platform/)** ——
 同一份构建产物 + 浏览器内合成数据层，**不连接任何后端**，六个页面都可以直接点。
 
-**直达**：[5 分钟接入](#-5-分钟接入) · [接入指南](docs/QUICKSTART.md) · [自定义接入与匹配规则](docs/SPI-CONTRACT.md) · [MCP 接入](docs/MCP.md) · [English](README_EN.md)
+**直达**：[5 分钟接入](#-5-分钟接入) · [接入指南](docs/QUICKSTART.md) · [自定义接入与匹配规则](docs/SPI-CONTRACT.md) · [MCP 接入](docs/MCP.md) · **[质量清单（改代码前先看）](docs/QUALITY-CHECKLIST.md)** · [English](README_EN.md)
 
 ---
 

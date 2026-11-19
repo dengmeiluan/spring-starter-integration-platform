@@ -53,3 +53,17 @@ test('清单条目数不得缩水（低于下限说明有人删了整段）', ()
   const rows = doc.split(/\r?\n/).filter((line) => line.startsWith('| ') && line.includes('|'));
   assert.ok(rows.length >= 20, `清单表格行只有 ${rows.length} 行（下限 20）——是否误删了内容？`);
 });
+
+test('入口文档必须指向质量清单（否则新人不会发现它）', () => {
+  // 2026-11-19：清单做得再全，没人知道也等于零。README 与 AGENTS 是唯二会被人/被 AI
+  // 第一眼看的地方，两处都必须有指针——少了任何一处，这条就红。
+  for (const entry of ['README.md', 'AGENTS.md']) {
+    const path = join(REPO_ROOT, entry);
+    assert.ok(existsSync(path), `${entry} 不见了`);
+    const text = readFileSync(path, 'utf8');
+    assert.ok(
+      text.includes('QUALITY-CHECKLIST.md'),
+      `${entry} 里没有指向 docs/QUALITY-CHECKLIST.md 的入口——标准做出来没人发现等于没做`,
+    );
+  }
+});
