@@ -1,4 +1,5 @@
 import { ApiError } from '../api/apiError';
+import { describeFailure } from './failureHints';
 
 /**
  * 把任意请求错误压成一句可展示的原因（域码 + HTTP 码优先，其次原始 message）。
@@ -17,12 +18,13 @@ import { ApiError } from '../api/apiError';
  */
 export function requestFailureReason(error: unknown): string {
   if (error instanceof ApiError) {
-    const parts = [error.domainCode, error.httpStatus ? `HTTP ${error.httpStatus}` : undefined]
-      .filter((part): part is string => Boolean(part));
-    if (parts.length) {
-      return parts.join(' · ');
-    }
-    return error.message ? error.message.slice(0, 80) : '网络层失败（无响应）';
+    // 2026-11-19：组合逻辑下沉到 failureHints.describeFailure（纯函数、可单测）：
+    // 提示在前、技术细节在括号里——用户先看到能行动的话，工程师仍能看到码。
+    return describeFailure({
+      domainCode: error.domainCode,
+      httpStatus: error.httpStatus,
+      fallback: error.message ? error.message.slice(0, 80) : undefined,
+    });
   }
   if (error instanceof Error && error.message) {
     return error.message.slice(0, 80);
