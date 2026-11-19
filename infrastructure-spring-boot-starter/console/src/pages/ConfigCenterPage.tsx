@@ -817,8 +817,15 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           <Input
             allowClear
             prefix={<SearchOutlined />}
-            aria-label="按 Data ID 过滤"
-            placeholder="按 Data ID 过滤"
+            aria-label="搜索 Data ID（跨页检索，不含配置内容）"
+            /*
+             * 2026-11-19：文案改准。实测这个框是**服务端跨页检索**（不是"过滤已加载的"），
+             * 且只匹配 dataId、**不匹配配置内容**：
+             *   「csi-market-time」→ 命中 3 条（dataId 片段）
+             *   「businessTimeRules」/「KLINE_TIME」（只存在于内容里）→ 命中 0 条
+             * 原文案"按 Data ID 过滤"会让用户以为能在内容里搜，找不到时就以为功能坏了。
+             */
+            placeholder="搜索 Data ID（跨页检索，不含内容）"
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
             style={{ width: 240 }}

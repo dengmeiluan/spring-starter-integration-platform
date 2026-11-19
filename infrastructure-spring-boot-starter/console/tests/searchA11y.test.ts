@@ -27,11 +27,16 @@ test('SearchBox 的 Input 一定带 aria-label（不传时退回 placeholder）'
   assert.match(source, /ariaLabel\?: string;/, 'SearchBox 没有暴露 ariaLabel 参数供调用点精确命名');
 });
 
-test('服务配置的 Data ID 过滤框有 aria-label', () => {
+test('服务配置的 Data ID 搜索框有 aria-label', () => {
   const source = readFileSync(CONFIG_PAGE, 'utf8');
   const lines = source.split(/\r?\n/);
-  const index = lines.findIndex((line) => line.includes('placeholder="按 Data ID 过滤"'));
+  // 2026-11-19：按**语义**定位，不锁死旧文案——文案会随能力描述调整
+  //（本轮由「按 Data ID 过滤」改为「搜索 Data ID（跨页检索，不含内容）」：
+  // 实测该框是服务端跨页检索、且不匹配配置内容，旧文案会让用户以为能搜内容）。
+  const index = lines.findIndex((line) => /placeholder="(搜索|按) Data ID/.test(line));
   assert.ok(index > 0, '找不到 Data ID 过滤框');
-  const block = lines.slice(Math.max(0, index - 6), index + 6).join('\n');
+  // 2026-11-19：窗口放宽到 14 行——同一 Input 里加了说明注释后，aria-label 会被推远，
+  // 原来 ±6 行会漏判成"没有可访问名"（守卫本身误报过一次）。
+  const block = lines.slice(Math.max(0, index - 14), index + 4).join('\n');
   assert.ok(block.includes('aria-label='), 'Data ID 过滤框只有占位符，没有可访问名');
 });
