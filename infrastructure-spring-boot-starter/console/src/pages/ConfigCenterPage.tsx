@@ -692,6 +692,21 @@ export default function ConfigCenterPage() {
     return groups.filter(([group]) => group.toLowerCase().includes(needle));
   }, [groups, groupFilter]);
 
+  /*
+   * 2026-11-19：左栏此前是 274 个分组的**平铺列表**，只能靠输入框盲搜；而跨命名空间面板
+   * 早就有「前缀族」chips（clusterByPrefix，带单测）。这里把同一能力补到左栏——
+   * 扫读"onshore 那一族有哪些"不再需要一边打字一边猜。
+   */
+  const [railPrefix, setRailPrefix] = useState<string | null>(null);
+  const railPrefixClusters = useMemo(
+    () => clusterByPrefix(visibleGroups.map(([group, count]) => ({ group, configCount: count }))),
+    [visibleGroups],
+  );
+  const railGroups = useMemo(
+    () => (railPrefix ? visibleGroups.filter(([group]) => groupPrefix(group) === railPrefix) : visibleGroups),
+    [visibleGroups, railPrefix],
+  );
+
     /*
    * 2026-11-19：抽屉内上一条/下一条。位置按「当前列表顺序」计算，
    * 只在本页 entries 内移动（不跨页、不跨命名空间），与列表所见一致。
@@ -931,6 +946,32 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                   // 所以分组检索只能在前端做；而本页本来就分页全量拉取，groups 是完整的，前端过滤可靠。
                 />
               ) : null}
+              {railPrefixClusters.length > 1 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '2px 0 4px' }}>
+                  <button
+                    type="button"
+                    className="config-center-rail-prefix"
+                    aria-pressed={railPrefix === null}
+                    onClick={() => setRailPrefix(null)}
+                    style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === null ? 600 : 400, background: railPrefix === null ? 'rgba(11,107,95,0.12)' : 'transparent' }}
+                  >
+                    全部 {visibleGroups.length}
+                  </button>
+                  {railPrefixClusters.slice(0, 6).map((cluster) => (
+                    <button
+                      key={cluster.prefix}
+                      type="button"
+                      className="config-center-rail-prefix"
+                      aria-pressed={railPrefix === cluster.prefix}
+                      title={`${cluster.prefix}：${cluster.rows.length} 个分组 / ${cluster.totalConfigs} 条配置`}
+                      onClick={() => setRailPrefix(railPrefix === cluster.prefix ? null : cluster.prefix)}
+                      style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === cluster.prefix ? 600 : 400, background: railPrefix === cluster.prefix ? 'rgba(11,107,95,0.12)' : 'transparent' }}
+                    >
+                      {cluster.prefix} {cluster.rows.length}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <button
                 type="button"
                 className={`config-center-tree-item${activeGroup === null ? ' is-active' : ''}`}
@@ -938,7 +979,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               >
                 <span className="config-center-tree-name">全部分组</span>
               </button>
-              {visibleGroups.map(([group, count]) => (
+              {railGroups.map(([group, count]) => (
                 /*
                  * 2026-11-19：分组项加右键菜单。此前只能"点一下选中"，想复制组名得手动选中文字，
                  * 想把"这个分组的链接"发给同事更是没法做。
@@ -976,7 +1017,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                   </button>
                 </Dropdown>
               ))}
-              {groups.length > 0 && visibleGroups.length === 0 ? (
+              {groups.length > 0 && railGroups.length === 0 ? (
                 <Typography.Text type="secondary" className="config-center-tree-meta">
                   没有匹配的分组
                 </Typography.Text>
