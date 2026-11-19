@@ -1042,6 +1042,28 @@ test('客户端配置路径可复制，没有路径时不显示按钮', () => {
   assert.match(page, /\{client\.configPath \? \(/, '没有「无路径就不显示按钮」的判断');
 });
 
+test('耗时的单位写法必须统一（走 formatDuration，不直拼 `ms`）', () => {
+  // 2026-11-19 实测：同一个页面里两种写法并存——表格是「38 ms」，而「哪个工具慢」那一行与
+  // 摘要里是「38ms」。同一个单位两种写法，读者会怀疑是两个不同的量。
+  // 全站唯一的耗时格式化入口是 `formatDuration`（<1000 给「38 ms」，否则「1.50 s」）——
+  // 直拼 ms 还会漏掉秒级换算。
+  //
+  // 例外：**查询参数**允许无空格（`ge${callMinMs}ms` 是拼给后端/URL 的机器格式，不是文案）。
+  const offenders = page.split(/\r?\n/)
+    .map((line, index) => ({ line: line.trim(), number: index + 1 }))
+    .filter((row) => /\}\s?ms\b/.test(row.line))
+    // `} ms`（带空格）本来就对；只有 `}ms` 无空格才算直拼
+    .filter((row) => /\}ms\b/.test(row.line))
+    .filter((row) => !/minMs|ge\$/i.test(row.line));
+  assert.deepEqual(
+    offenders.map((row) => `L${row.number}: ${row.line.slice(0, 50)}`),
+    [],
+    '这些地方把 ms 直接拼在插值后面（应与 formatDuration 一致，用「N ms」）',
+  );
+  assert.match(page, /formatDuration\(row\.avgMs\)/, '「均」没有走 formatDuration');
+  assert.match(page, /formatDuration\(row\.maxMs\)/, '「峰」没有走 formatDuration');
+});
+
 test('界面文案里不许留模板占位符（`共 N 把` 这种）', () => {
   // 2026-11-19 实测：04 的 KPI 首格标签写着「共 N 把」——`N` 是个没被替换的占位符，
   // 与左边的数字并排读成「3 · 共 N 把」。同一行其它格都是裸名词（启用 / 今日请求 / …）。

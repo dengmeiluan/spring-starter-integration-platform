@@ -3237,7 +3237,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       selectedKeyId ? `key=${keys.find((key) => key.id === selectedKeyId)?.name ?? selectedKeyId}` : '全部 key',
       callWindow === 'all' ? '全部时间' : `近 ${callWindow}`,
       callStatus === 'all' ? '全部状态' : (callStatus === 'ok' ? '成功' : '失败'),
-      callMinMs > 0 ? `≥${callMinMs}ms` : '全部耗时',
+      callMinMs > 0 ? `≥${callMinMs} ms` : '全部耗时',
       callKeyword.trim() ? `关键字「${callKeyword.trim()}」` : '',
     ].filter(Boolean).join(' · ');
 
@@ -3252,7 +3252,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       '### MCP 调用留档摘要',
       '',
       `- 筛选：${conditions}`,
-      `- 读数：命中 ${filteredCalls.length} 条 · 失败 ${failedCount} 条 · 成功率 ${rate === null ? '—' : `${rate}%`} · 均 ${avg}ms · 峰 ${slowest}ms`,
+      `- 读数：命中 ${filteredCalls.length} 条 · 失败 ${failedCount} 条 · 成功率 ${rate === null ? '—' : `${rate}%`} · 均 ${formatDuration(avg)} · 峰 ${formatDuration(slowest)}`,
       `- 口径：扫描 ${callsScanned} 条（${callsSource}）${callsTruncated ? '，窗口已截断——更早的留档未取回' : ''}`,
     ];
     if (callsByKey.length) {
@@ -3414,7 +3414,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   </button>
                 ) : <b>{row.keyName || '未知 key'}</b>}
                 <span className="mcp-muted">
-                  {row.count} 次 · 失败 {row.failed} · 均 {row.avgMs}ms · 峰 {row.maxMs}ms
+                  {row.count} 次 · 失败 {row.failed} · 均 {formatDuration(row.avgMs)} · 峰 {formatDuration(row.maxMs)}
                 </span>
               </span>
             ))}
@@ -3435,7 +3435,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   {row.tool || '未知工具'}
                 </button>
                 <span className="mcp-muted">
-                  {row.count} 次 · 失败 {row.failed} · 均 {row.avgMs}ms · 峰 {row.maxMs}ms
+                  {row.count} 次 · 失败 {row.failed} · 均 {formatDuration(row.avgMs)} · 峰 {formatDuration(row.maxMs)}
                 </span>
               </span>
             ))}
@@ -3451,7 +3451,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               <span className="mcp-bysum-item" key={row.hour}>
                 <b>{new Date(row.hour).toISOString().slice(11, 16)}</b>
                 <span className="mcp-muted">
-                  {row.count} 次{row.failed > 0 ? ` · 失败 ${row.failed}` : ''} · 峰 {row.maxMs}ms
+                  {row.count} 次{row.failed > 0 ? ` · 失败 ${row.failed}` : ''} · 峰 {formatDuration(row.maxMs)}
                 </span>
               </span>
             ))}
