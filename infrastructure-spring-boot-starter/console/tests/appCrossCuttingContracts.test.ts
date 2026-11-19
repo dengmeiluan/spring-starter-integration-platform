@@ -979,10 +979,11 @@ test('来源行带扫描状态点：颜色只表达「要不要人管」，状�
   assert.match(page, /status === 'SUCCESS'\) return 'ok'/);
   assert.match(page, /status === 'PARTIAL'\) return 'warn'/);
   assert.match(page, /status === 'FAILED'\) return 'error'/);
-  assert.match(page, /sources-row-dot is-\$\{scanTone\(item\.scanStatus\)\}/);
-  assert.match(css, /\.sources-row-dot\.is-ok \{/);
-  assert.match(css, /\.sources-row-dot\.is-warn \{/);
-  assert.match(css, /\.sources-row-dot\.is-error \{/);
+  // 2026-11-19 R65 批接：行内点并入通用件 .infra-dot（polish.css），类名拼法从页内私有
+  // .sources-row-dot 族换成 scanDotClass——同源守护不变（scanDotClass 内部复用 scanTone，
+  // error→err / unknown→基础灰 的字面差异在映射函数里吸收）。
+  assert.match(page, /scanDotClass\(item\.scanStatus\)/);
+  assert.match(page, /tone === 'error' \? 'err' : tone === 'unknown' \? '' : tone/);
 });
 
 test('权限四态各有落点：未登录 / 加载中 / 加载失败 / 明确无权限', () => {

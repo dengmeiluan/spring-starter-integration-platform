@@ -117,6 +117,19 @@ function scanLabel(status?: string | null) {
 }
 
 /**
+ * 2026-11-19 R65 批接：扫描状态点从页内私有 .sources-row-dot（6px）并入通用件
+ * .infra-dot（polish.css，7px，ok/warn/err/灰四色）——跨页状态点同径同色，红绿色盲
+ * 的冗余色标（色块 + 文字双通道）不再逐页自造。scanTone 返回字面量被契约钉死
+ * （'ok'/'warn'/'error'/'unknown'），与通用件修饰类（err、灰=基础类无修饰）的差异
+ * 在这里吸收：unknown（尚未扫描）走基础类灰档，与语义判定同源。
+ */
+function scanDotClass(status?: string | null) {
+  const tone = scanTone(status);
+  const modifier = tone === 'error' ? 'err' : tone === 'unknown' ? '' : tone;
+  return `infra-dot${modifier ? ` infra-dot-${modifier}` : ''}`;
+}
+
+/**
  * 2026-11-19 视觉审计（1440 实拍）P2a：状态点只配色不配义（语义藏在行内 title 里），
  * 首见者只能靠猜。图例必须与行内点**同一组语义函数**渲染（scanTone/scanLabel），
  * 另写一份文案迟早漂成「图例说在线、行内点说扫描成功」的双真相——
@@ -608,7 +621,7 @@ export default function SourcesPage() {
               <span>扫描状态:</span>
               {SCAN_LEGEND.map(([status, key]) => (
                 <span key={key}>
-                  <i className={`sources-row-dot is-${scanTone(status)}`} aria-hidden="true" />
+                  <i className={scanDotClass(status)} aria-hidden="true" />
                   {scanLabel(status)}
                 </span>
               ))}
@@ -634,10 +647,7 @@ export default function SourcesPage() {
                   <span className={`sources-row-priority is-${priorityTone(item.priority)}`}>P{item.priority}</span>
                   <span className="sources-row-ident">
                     <b title={`${scanLabel(item.scanStatus)}${item.lastSuccessAt ? ` · 最近成功 ${item.lastSuccessAt}` : ''}`}>
-                      <i
-                        className={`sources-row-dot is-${scanTone(item.scanStatus)}`}
-                        aria-hidden="true"
-                      />
+                      <i className={scanDotClass(item.scanStatus)} aria-hidden="true" />
                       {item.sourceLabel}
                     </b>
                     {/* 2026-11-18：sourceId 是 24 位 hex，行内被 ellipsis 截掉约 155px，

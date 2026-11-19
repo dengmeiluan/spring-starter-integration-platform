@@ -1898,3 +1898,34 @@ test('连接抽屉机器值等宽：坐标/实例名/端点/账号包 <code> 走
     'kv 内 code 必须走 --qh-mono 等宽——机器值要能逐字符核对',
   );
 });
+
+test('验证历史连通性标签带 .infra-dot 冗余色标（R65 批接）：色块与文字同走 connectivityTone', () => {
+  // 2026-11-19 R65：验证历史列表的连通性标签（畅通/认证失败/策略阻断…）此前只靠
+  // SemanticTag 文字色承载，红绿色盲两态不可辨——值前补 7px 通用状态圆点
+  // （.infra-dot，polish.css，零新页面样式）做冗余色标：色块 +「有无圆点」双通道。
+  // 色映射必须与文字同一个判定函数（connectivityTone）——两套映射迟早漂成
+  // 「点说畅通、字说失败」的双真相。info（VERIFYING）/neutral（未验证）非告警色，
+  // 走基础类灰档。
+  assert.match(source, /function connectivityDotClass\(status: string\)/, '缺连通性圆点映射函数');
+  assert.match(
+    source,
+    /tone === 'success' \? 'ok' : tone === 'warning' \? 'warn' : tone === 'error' \? 'err' : ''/,
+    '四态映射不完整——success/warning/error 必须落 ok/warn/err，其余走基础类灰档',
+  );
+  assert.match(
+    source,
+    /`infra-dot\$\{dot \? ` infra-dot-\$\{dot\}` : ''\}`/,
+    '类名拼装不是通用件 infra-dot 族',
+  );
+  // 消费点：验证历史 SemanticTag 内、标签文字之前；圆点纯装饰（aria-hidden），读屏走文字
+  assert.match(
+    source,
+    /<i className=\{connectivityDotClass\(record\.connectivityStatus\)\} aria-hidden="true" \/>/,
+    '验证历史连通性标签缺圆点消费点，或圆点不是 aria-hidden 装饰',
+  );
+  assert.match(
+    source,
+    /<SemanticTag tone=\{connectivityTone\(record\.connectivityStatus\)\}>[\s\S]{0,120}?connectivityDotClass/,
+    '圆点与文字不在同一标签内——两通道可能漂成两种判定',
+  );
+});

@@ -104,7 +104,9 @@ test('状态点图例：四态齐全，且与行内点同源渲染（scanTone/sc
     assert.ok(packed.includes(pair), `图例四态缺 ${pair}——少一态就回到「只能猜」`);
   }
   // 渲染路径必须复用语义函数：色点走 scanTone（与行内点同色同径），词面走 scanLabel
-  assert.match(packed, /sources-row-dotis-\$\{scanTone\(status\)\}/, '图例色点没有复用 scanTone——与行内点会漂成两种语义');
+  // 2026-11-19 R65 批接：色点并入通用件 .infra-dot，同源守护改为钉 scanDotClass
+  // （其内部复用 scanTone，另见「扫描状态点并入 .infra-dot 通用件」test）
+  assert.match(packed, /scanDotClass\(status\)/, '图例色点没有复用 scanTone——与行内点会漂成两种语义');
   assert.match(packed, /\{scanLabel\(status\)\}/, '图例词面没有复用 scanLabel');
   assert.match(packed, /className="sources-legend"/, '缺图例容器');
   assert.match(css, /\.sources-legend \{/, '样式侧缺图例容器规则');
@@ -165,4 +167,27 @@ test('R39: 规则 yml 复制体带来源标注头（sourceId + ISO 时间；草�
     /stampRuleYaml\(selected\.sourceId, draftToYaml\(selected\.sourceId, draft as RuleDraft\), true\)/,
     '「复制改后的 yml」没走标注头拼装，或没标草稿态',
   );
+});
+
+test('扫描状态点并入 .infra-dot 通用件（R65 批接）：四态映射 ok/warn/err/基础灰，页内私有族退役', () => {
+  // 2026-11-19 R65：polish.css 建了跨页通用状态圆点（ok/warn/err/灰四色，色值走
+  // --qh-* token）。本页扫描状态点原是页内私有 .sources-row-dot（6px）——跨页状态点
+  // 逐页自造会漂成两种径两种色，并入通用件后红绿色盲的冗余色标（色块+文字双通道）
+  // 与资源面板/连接页同径同色。色仍由 scanTone 判定（同源），字面差异在这里吸收：
+  // 'error'→'err'、'unknown'→基础类（灰档）。
+  assert.match(packed, /functionscanDotClass\(status\?:string\|null\)\{/, '缺 scanDotClass 映射函数');
+  assert.match(
+    packed,
+    /constmodifier=tone==='error'\?'err':tone==='unknown'\?'':tone;/,
+    '四态映射不完整——error 必须落 err 修饰类、unknown 必须走基础类灰档',
+  );
+  assert.match(packed, /`infra-dot\$\{modifier\?`infra-dot-\$\{modifier\}`:''\}`/, '类名拼装不是通用件 infra-dot 族');
+  // 图例与行内两个消费点都必须走同一映射函数（谁绕开它谁就可能与另一处漂成两种语义）
+  assert.match(packed, /className=\{scanDotClass\(status\)\}/, '图例点没有走 scanDotClass');
+  assert.match(packed, /className=\{scanDotClass\(item\.scanStatus\)\}/, '行内点没有走 scanDotClass');
+  // 私有族退役必须干净：源码零残留（否则 deadStyleSelectors 会抓死样式，这里前置钉死）。
+  // css 侧按「规则声明」形态断言（.sources-row-dot 后跟空白/花括号）——css 变量
+  // 未去注释，退役说明注释里的类名字面量不算残留。
+  assert.ok(!packed.includes('sources-row-dot'), '页内仍残留 sources-row-dot 私有类消费');
+  assert.doesNotMatch(css, /\.sources-row-dot[\s.{]/, 'sources.css 仍残留 sources-row-dot 规则定义（迁移后即死样式）');
 });

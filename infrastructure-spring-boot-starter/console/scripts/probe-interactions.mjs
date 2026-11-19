@@ -144,11 +144,14 @@ const kpi = await evalJs(`(() => ({
 }))()`);
 record('mcp', 'KPI 收起开关存在且动作执行', true, JSON.stringify(kpi));
 
-// 6. rail 手柄键盘
+// 6. rail 手柄键盘(2026-11-19 补 Home 先复位 176:宽度持久化 localStorage,旧写法每轮净 -8
+//    且不复位,残留累计到钳制下限 140 后 ArrowLeft 不再变化、断言永久假红——增补探针时
+//    连跑三轮实测踩到;config-center 探针 4 靠末尾 Home 自复位,故只有这条漏)
+await pressKey('.mcp-rail-handle', 'Home');
 const mcpBefore = await evalJs(`Number(document.querySelector('.mcp-rail-handle')?.getAttribute('aria-valuenow'))`);
 await pressKey('.mcp-rail-handle', 'ArrowLeft');
 const mcpAfter = await evalJs(`Number(document.querySelector('.mcp-rail-handle')?.getAttribute('aria-valuenow'))`);
-record('mcp', 'rail 手柄键盘调宽', mcpAfter === mcpBefore - 8, `${mcpBefore}→${mcpAfter}`);
+record('mcp', 'rail 手柄键盘调宽(Home 176 → ← -8)', mcpBefore === 176 && mcpAfter === 168, `${mcpBefore}→${mcpAfter}`);
 
 // 7. rail 收起/展开
 await click('button[aria-label="收起工作台导航"]');
@@ -192,6 +195,97 @@ record('platform-links', '读数带开关有效且操作保留', plToggled
   && plBefore.cells !== plAfter.cells
   && plBefore.actions > 0 && plAfter.actions > 0,
   `${plBefore.cells}→${plAfter.cells} cells, actions ${plBefore.actions}→${plAfter.actions}`);
+
+// ══════════ 增补(2026-11-19):新交互面探针(R59/R66/R67/R82) ══════════
+// 前置:本组假定 ≥1024 宽视口(本轮 CDP Chrome 1600 窗宽,innerWidth≈1584)——
+// 检查器柄/审计列柄在 ≤1024 单列降级时被 mcp-tools.css display:none,窄档手柄
+// 根本不在场,探针红是预期而非缺陷。
+// 切台走 UI 路径:点 rail 的 tab 按钮(#mcp-tab-<key>,见 McpAccessPage rail 渲染),
+// 不 evalJs 直调内部 setter——操作审计要复现的就是「人怎么点到」。
+
+// 11. R82 客户端矩阵渐进(03 台):默认只列 8 家,「显示全部 N 家」aria-expanded 翻转
+await goto('#/mcp');
+await click('#mcp-tab-clients');
+await sleep(600);
+const cliCollapsed = await evalJs(`(() => {
+  const b = [...document.querySelectorAll('button')].find(x => /显示全部 \\d+ 家/.test(x.textContent));
+  return b ? JSON.stringify({ exp: b.getAttribute('aria-expanded'), text: b.textContent.trim(), chips: document.querySelectorAll('.mcp-client-chip').length }) : null;
+})()`);
+if (cliCollapsed) {
+  const before = JSON.parse(cliCollapsed);
+  const total = Number(before.text.match(/显示全部 (\d+) 家/)[1]);
+  await evalJs(`(() => { const b = [...document.querySelectorAll('button')].find(x => /显示全部 \\d+ 家/.test(x.textContent)); if (b) b.click(); })()`);
+  await sleep(400);
+  const expanded = await evalJs(`(() => {
+    const b = [...document.querySelectorAll('button')].find(x => /收起（只列前/.test(x.textContent));
+    return b ? JSON.stringify({ exp: b.getAttribute('aria-expanded'), chips: document.querySelectorAll('.mcp-client-chip').length }) : null;
+  })()`);
+  const okExpand = !!expanded && JSON.parse(expanded).exp === 'true' && JSON.parse(expanded).chips === total;
+  record('mcp', '客户端矩阵渐进:显示全部 aria-expanded 翻转', okExpand,
+    `${before.text} exp=${before.exp} chips=${before.chips} → exp=${JSON.parse(expanded ?? '{}').exp ?? 'NO'} chips=${JSON.parse(expanded ?? '{}').chips ?? 'NO'}`);
+
+  // 12. 再收起:aria-expanded 翻回 false、矩阵回到步进 8 家
+  await evalJs(`(() => { const b = [...document.querySelectorAll('button')].find(x => /收起（只列前/.test(x.textContent)); if (b) b.click(); })()`);
+  await sleep(400);
+  const collapsedBack = await evalJs(`(() => {
+    const b = [...document.querySelectorAll('button')].find(x => /显示全部 \\d+ 家/.test(x.textContent));
+    return b ? JSON.stringify({ exp: b.getAttribute('aria-expanded'), chips: document.querySelectorAll('.mcp-client-chip').length }) : null;
+  })()`);
+  record('mcp', '客户端矩阵渐进:收起回到步进 8 家', !!collapsedBack && JSON.parse(collapsedBack).exp === 'false' && JSON.parse(collapsedBack).chips === 8,
+    collapsedBack ?? 'NO_BTN');
+} else {
+  record('mcp', '客户端矩阵渐进:显示全部按钮在场', false, '未找到「显示全部 N 家」按钮(客户端 ≤ 8 家或 03 台未渲染)');
+}
+
+// 13. R66 检查器拖宽柄(04 密钥台):键盘路径。方向以源码为准——检查器在右栏,
+//     ← = 手柄左移 = 加宽(+8,Shift ±24),→ 是减;Home 复位 320(先复位压过 localStorage 残留)。
+await click('#mcp-tab-keys');
+await sleep(800);
+await pressKey('.mcp-inspector-handle', 'Home');
+const insHomed = await evalJs(`Number(document.querySelector('.mcp-inspector-handle')?.getAttribute('aria-valuenow'))`);
+await pressKey('.mcp-inspector-handle', 'ArrowLeft');
+const insWidened = await evalJs(`Number(document.querySelector('.mcp-inspector-handle')?.getAttribute('aria-valuenow'))`);
+record('mcp', '检查器柄键盘调宽(Home 320 → ← +8)', insHomed === 320 && insWidened === insHomed + 8, `${insHomed}→${insWidened}`);
+
+// 14. R67 审计表列宽柄(05 调用审计台):首列(时间)柄 → 加宽 +16;列真宽不只在 aria 值,
+//     表容器的 CSS 变量 --mcp-audit-col-1 必须同步变(变量没跟上 = 看着动了松手弹回)。
+await click('#mcp-tab-audit');
+await sleep(1500); // 调用留档拉取,表头渲染后才有力
+const auditRead = () => evalJs(`(() => {
+  const h = document.querySelector('.mcp-audit-col-handle');
+  const t = document.querySelector('.mcp-table-audit');
+  return h && t ? JSON.stringify({ now: Number(h.getAttribute('aria-valuenow')), css: getComputedStyle(t).getPropertyValue('--mcp-audit-col-1').trim() }) : null;
+})()`);
+await pressKey('.mcp-audit-col-handle', 'Home');
+const auditHomed = await auditRead();
+await pressKey('.mcp-audit-col-handle', 'ArrowRight');
+const auditWidened = await auditRead();
+record('mcp', '审计列柄键盘调宽(Home 120 → → +16,CSS 变量同步)',
+  !!auditHomed && !!auditWidened
+    && JSON.parse(auditHomed).now === 120 && JSON.parse(auditHomed).css === '120px'
+    && JSON.parse(auditWidened).now === 136 && JSON.parse(auditWidened).css === '136px',
+  `${auditHomed ?? 'NO_HANDLE'} → ${auditWidened ?? 'NO_HANDLE'}`);
+
+// 15. R59 分组下拉(服务配置):aria-label 命中的 Select 在场且真点可展开。
+//     antd Select 的 aria-label 落在内嵌 input[role=combobox] 上;展开后
+//     portal 到 body 的 .ant-select-dropdown 去掉 hidden 类,选项数 > 0。
+await goto('#/config-center');
+const groupSel = await evalJs(`(() => { const el = document.querySelector('[aria-label="按分组筛选配置"]'); return el ? JSON.stringify({ tag: el.tagName, role: el.getAttribute('role'), exp: el.getAttribute('aria-expanded') }) : null; })()`);
+const groupOpened = await click('[aria-label="按分组筛选配置"]');
+const groupDd = await evalJs(`(() => {
+  const d = [...document.querySelectorAll('.ant-select-dropdown')].find(x => !x.classList.contains('ant-select-dropdown-hidden'));
+  return d ? JSON.stringify({ options: d.querySelectorAll('.ant-select-item-option').length, first: d.querySelector('.ant-select-item-option')?.textContent ?? '' }) : null;
+})()`);
+record('config-center', '分组下拉在场且可展开',
+  !!groupSel && groupOpened && !!groupDd && JSON.parse(groupDd).options > 0,
+  `sel=${groupSel ?? 'NO'} → dropdown=${groupDd ?? 'NOT_OPEN'}`);
+
+// 16. R59 排序表头:数据文件/分组/格式三列可点排序,aria-sort 报三态
+//     (ascending/descending/none,默认序=none),对齐连接表 R9 模式。
+const sortHeads = await evalJs(`[...document.querySelectorAll('.config-center-list-head button[aria-sort]')].map(b => b.getAttribute('aria-sort'))`);
+record('config-center', '排序表头 aria-sort 三态在场',
+  Array.isArray(sortHeads) && sortHeads.length >= 3 && sortHeads.every(v => ['ascending', 'descending', 'none'].includes(v)),
+  JSON.stringify(sortHeads));
 
 // 汇总
 const failed = results.filter((r) => !r.ok);

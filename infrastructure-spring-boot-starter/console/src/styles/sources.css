@@ -173,22 +173,10 @@
   white-space: nowrap;
 }
 
-/* 扫描状态点：状态是「要不要人管」的二值判断，一个 6px 点足够；文案在 title 里。
-   扁平语言 v2（2026-11-17）：未知态原用 `inset 0 0 0 1px` 环冒充描边——改为
-   `--qh-fill-secondary` 实底。边界依然可见（点比纸面深一档），但不再用阴影画边界。 */
-.sources-row-dot {
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  margin-right: 8px;
-  border-radius: var(--infra-radius-circle);
-  background: var(--qh-fill-secondary);
-}
-.sources-row-dot.is-ok { background: var(--qh-success); }
-.sources-row-dot.is-warn { background: var(--qh-warning); }
-.sources-row-dot.is-error { background: var(--qh-error); }
-
-/* 2026-11-19 视觉审计 P2a：状态点只配色不配义，含义只能猜——图例复用 .sources-row-dot 同族类（子项 inline-flex 让 6px 点在 flex 外也成立），与行内点同径同色同源。 */
+/* 2026-11-19 视觉审计 P2a：状态点只配色不配义，含义只能猜——图例必须给出对照表。
+   同日 R65 批接：扫描状态点（行内 + 图例）并入通用件 infra-dot（polish.css，
+   ok/warn/err/灰四色），页内私有 sources-row-dot 族随之退役——跨页状态点同径同色，
+   子项 inline-flex 保持点与文字基线对齐。 */
 .sources-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; padding-left: 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
 .sources-legend span { display: inline-flex; align-items: center; }
 

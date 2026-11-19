@@ -152,6 +152,11 @@ public class McpJsonRpcHandler {
      * 每条独立记账/独立出错）；返回类型因此放宽为 {@code Object}——
      * 单条是 {@code Map}、批量是 {@code List}、纯通知是 null，这是三种真实形态，
      * 压成一种返回值只能靠伪造（比如把数组包进 Map），那对客户端是协议违约。
+     *
+     * <p>批内 N 条共享同一个 {@link McpCallContext}（含 requestId）——这是有意
+     * 取舍：requestId 的语义是「一次 HTTP 请求」，按它定位到的是「这一批」；
+     * 批内单条靠 method/tool/atMs 组合区分。若未来运维需要批内逐条唯一标识，
+     * 加批内序号后缀比拆 requestId 更不破坏「一次请求一个 id」的既有语义。
      */
     public Object handle(String body, String authorizationHeader, McpCallContext transport) {
         McpCallContext context = transport == null ? new McpCallContext() : transport;

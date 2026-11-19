@@ -106,6 +106,17 @@ const CONFIG_PERMISSION = 'infra:connection:config';
 const REFRESH_PERMISSION = 'infra:connection:refresh';
 const CONNECTION_COPY_FIELD_OPTIONS = connectionCopyFieldOptions();
 
+/**
+ * 2026-11-19 R65 通用状态圆点批接：验证历史连通性标签只靠 SemanticTag 文字色承载，
+ * 红绿色盲两态不可辨——值前补 .infra-dot 圆点做冗余色标（色与文字同走 connectivityTone；
+ * info/neutral 非告警色走基础类灰档）。
+ */
+function connectivityDotClass(status: string) {
+  const tone = connectivityTone(status);
+  const dot = tone === 'success' ? 'ok' : tone === 'warning' ? 'warn' : tone === 'error' ? 'err' : '';
+  return `infra-dot${dot ? ` infra-dot-${dot}` : ''}`;
+}
+
 function safeEndpointSummary(value: string | null) {
   if (!value) {
     return '-';
@@ -2998,6 +3009,8 @@ export default function ConnectionsPage() {
                   >
                     <div className="connection-verification-history-item-heading">
                       <SemanticTag tone={connectivityTone(record.connectivityStatus)}>
+                        {/* 色盲冗余色标（见 connectivityDotClass 注释）；aria-hidden：读屏走标签文字 */}
+                        <i className={connectivityDotClass(record.connectivityStatus)} aria-hidden="true" />
                         {connectionConnectivityLabel(record.connectivityStatus)}
                       </SemanticTag>
                       <Typography.Text type="secondary">

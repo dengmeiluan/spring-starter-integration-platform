@@ -268,26 +268,23 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * 背景：用户实报「无法展开收起、拉伸等布局调整」——rail 已可拖，本轮把同一语言
  * （CSS 变量列模板 + role=separator 手柄 + 键盘路径）扩到其余写死处。
  *
- * 净增构成（并行会话合计在同一工作区，总量只能一起算）：
- *   ① mcp-tools.css +36：检查器拖宽手柄（.mcp-inspector-handle 五规则，与审计柄
- *      共用三态群组）、审计表九列列宽变量块（--mcp-audit-col-1..9 + 表头调宽柄
+ * 净增构成（并行会话合计在同一工作区，总量只能一起算；数字为 git numstat
+ * 毛/净对，R97 终审勘误——初记「+36/+19/+12」与 numstat 不拢）：
+ *   ① mcp-tools.css +49/−9（净 40）：检查器拖宽手柄（.mcp-inspector-handle 五规则，
+ *      与审计柄共用三态群组）、审计表九列列宽变量块（--mcp-audit-col-1..9 + 表头调宽柄
  *      .mcp-audit-col-handle）、三列表 max-height 改 clamp() 视口自适应；
  *      规则本体约 17 行，余为「为什么」注释；
- *   ② 并行会话 detail-drawer.css +19 / polish.css +12（非本批归属，实测计入）。
+ *   ② 并行会话 detail-drawer.css +23/−4（净 19）/ polish.css +12/−0（净 12）
+ *      （非本批归属，实测计入）。
+ * numstat 净合计 71，守卫口径上调 +74——差 3 为守卫 trimEnd/split 计数与
+ * numstat 的空白行归属差，以守卫读数为准（下同）。
  * 新类名均有 mcpAccessPageContract 契约锁定（刀1/刀2/刀3 三节）；
  * 上调前已确认 deadStyleSelectors 0 死样式。复核口径：src/styles/*.css 合计 8102 行。 */
-/* **2026-11-19 +67：四刀批次（斥候C #8/#9 + AI 视觉审记档）上调：8102 → 8169（实测值）。**
- *
- * 净增构成（同一工作区并行会话合计计入，总量只能一起算）：
- *   ① config-center.css +23：刀1/刀2 抽屉检索命中语言（mark 重置规则 + .cc-line.is-hit
- *      整行柔底 + 刀3 CDP 实测几何锚定注释 + 刀4 public 徽标核实注明——注释约占 2/3）；
- *   ② resource-locator.css +12：刀1 mark 统一改写（品牌色透明底 → mark token 对；
- *      规则本体仅 3 行，余为注释）；
- *   ③ polish.css +9（并行会话批次，非本刀归属，实测计入）；
- *   ④ 其余 +23 为并行会话先前提交已存在、基线未随拍的存量（本次实测补齐）。
- * 新增规则均有 configCenterTests 四刀契约块 / wcagContrast mark 令牌对 /
- * resourceLocatorPageContract mark 消费断言锁定。
- * 上调前已确认 deadStyleSelectors 0 死样式。复核口径：src/styles/*.css 合计 8169 行。 */
+/* **2026-11-19 +67：四刀批次（斥候C #8/#9 + AI 视觉审记档）上调：8102 → 8169。**
+ * 构成为 git numstat 毛/净对（R97 勘误：初记毛增当净增）：config-center +23/−1
+ * （mark+is-hit 柔底+几何锚定注释）/resource-locator +12/−7（mark token 改写）/
+ * polish +9（并行空态批）；批二 dfac1e91 净 26 为并行存量补记。numstat 净 62
+ * vs 守卫 +67 差=trimEnd 口径差，以守卫为准。deadStyleSelectors 0；契约齐锁。 */
 const STYLE_LINE_BASELINE = 8169;
 const STYLE_LINE_HEADROOM = 40;
 
