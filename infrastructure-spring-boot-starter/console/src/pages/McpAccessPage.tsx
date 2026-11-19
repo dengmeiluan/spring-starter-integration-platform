@@ -2074,9 +2074,20 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               {prompts.map((prompt) => (
                 <div className="mcp-prompt-row" key={prompt.name}>
                   <span className="mcp-tool-name">{prompt.name}</span>
+                  <span className="mcp-tool-meta">只读</span>
                   <span className="mcp-note mcp-note-tight">{prompt.description ?? '—'}</span>
-                  <span className="mcp-tool-meta">
-                    {(prompt.arguments ?? []).length} 参数 · 只读
+                  {/* 2026-11-19：原来只写「3 参数 · 只读」——**说有几个、不说是哪几个**，
+                      想看参数名只能自己去敲 prompts/list。参数名本来就是管理端已经拿到的数据，
+                      没有理由不摆出来。必填的要标出来，因为缺它只是「不具体」，不会报错。
+                      参数串可能很长（`infra_compare_config_environments` 有四个），所以它
+                      **独占一行**并允许断词——放在右侧 auto 列会把整块顶出横向滚动
+                      （实测 1280 与 390 两档都因此红）。 */}
+                  <span className="mcp-prompt-args">
+                    {(prompt.arguments ?? []).length
+                      ? '参数：' + (prompt.arguments ?? [])
+                        .map((arg) => (arg.required ? `${arg.name}（必填）` : arg.name))
+                        .join(' · ')
+                      : '无参数'}
                   </span>
                 </div>
               ))}
