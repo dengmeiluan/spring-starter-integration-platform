@@ -26,7 +26,8 @@
  * <p>前置：本机有 mvn、quotehub 的 boot_local.mjs；不在 Windows 也能跑（停止进程那段按端口）。
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const args = process.argv.slice(2);
@@ -100,8 +101,38 @@ if (changedCode === 1) {
   console.error('\n[FAIL] console:changed 报错（ref 写错了？）');
   process.exit(1);
 }
-const needRebuild = !FORCE_SKIP_REBUILD && changedCode === 2;
-if (FORCE_SKIP_REBUILD && changedCode === 2) {
+const gitSaysChanged = changedCode === 2;
+
+// 2026-11-19：`console:changed` 看的是 **git**（源码有没有提交级改动），而
+// `verify:deployed` 看的是**产物与源码的时间关系**。两者会打架：源码被 touch 过
+// （内容没变、git 干净）时，前者说「不用重建」，后者却红「源码比产物新」——
+// **链条自己拒绝重建，却让人去重建**，不自洽。
+// 所以这里用同一个信号做「要不要重建」的判断，而不是等它变成红灯：
+// 源码里最新的文件比现有产物新 → 就重建。重建后产物比源码新，判据自然绿。
+const newestSourceMtime = (() => {
+  let newest = 0;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) { walk(full); continue; }
+      if (!/\.(tsx?|css)$/.test(entry.name)) continue;
+      newest = Math.max(newest, statSync(full).mtimeMs);
+    }
+  };
+  try { walk(join(consoleDir, 'src')); } catch { /* 没有 src 就不判 */ }
+  return newest;
+})();
+const distIndex = join(consoleDir, '..', 'src', 'main', 'resources', 'static', 'infrastructure-console', 'index.html');
+const distMtime = (() => {
+  try { return statSync(distIndex).mtimeMs; } catch { return 0; }
+})();
+const timeSaysChanged = newestSourceMtime > distMtime + 1000;
+if (timeSaysChanged && !gitSaysChanged) {
+  console.log('（git 说没变，但有源码比现有产物新——按「该重建」处理）');
+}
+
+const needRebuild = !FORCE_SKIP_REBUILD && (gitSaysChanged || timeSaysChanged);
+if (FORCE_SKIP_REBUILD && (gitSaysChanged || timeSaysChanged)) {
   console.log('（--skip-rebuild：明知产物已变，仍用现有 jar 复验——结论只对旧产物成立）');
 }
 
