@@ -69,7 +69,10 @@ test('资源面与提示词面在面板上可见（P3 已交付，不许再写�
 test('留档读数在加载前不冒充「0 条」', () => {
   // 把「还没读」画成 `0 条` 会让运维以为客户端一次都没连上过；callsLoaded 就是这个区分位。
   assert.match(page, /const \[callsLoaded, setCallsLoaded\] = useState\(false\)/, '缺少 callsLoaded 显式位');
-  assert.match(page, /callsLoaded \? `\$\{calls\.length\} 条` : '读取中…'/, '信号链留档节点没有区分「未加载」与「0 条」');
+  // 2026-11-19：这里升级为**三态**——读取中 / 读不到 / 有数。原来只有前两态，
+  // 「读不到」会被说成「读取中…」一直挂着（与 KPI 那个 500 故障同源）。
+  assert.match(page, /callsLoaded \? `\$\{calls\.length\} 条` : \(callsLoading \? '读取中…' : '读不到'\)/,
+    '信号链留档节点没有区分「读取中」「读不到」与「0 条」');
   // 2026-11-18：预取现在带作用域（裸调用会拉全部 key，与下拉显示不一致）
   assert.match(page, /void loadCalls\(selectedKeyId \?\? undefined\);/, '页面挂载时没有预取留档（信号链会长期停在读取中）');
 });
@@ -331,8 +334,14 @@ test('审计表必须分页——2000 条一次铺开会到 3.4 万 DOM 节点',
   assert.match(page, /\{pageCalls\.map\(/, '表格仍在渲染未切片的集合');
   assert.match(page, /共 \{filteredCalls\.length\} 条 · 第 \{safeCallPage \+ 1\}\/\{callPageCount\} 页/, '分页条没有说清共多少条、第几页');
   assert.match(page, /setCallPage\(0\)/, '筛选变化没有回到第一页（会停在越界页，看到空表）');
-  // KPI 读的仍是全量命中数：分页不该改变「命中多少”这个读数
-  assert.match(page, /\{filteredCalls\.length\}\s*<\/span>\s*<span className="mcp-kpi-label">/, 'KPI 没有读全量命中数');
+  // KPI 读的仍是全量命中数：分页不该改变「命中多少」这个读数。
+  // 2026-11-19：表达式外面包了「没读到就给 —」的三元（失败态不许冒充 0），
+  // 所以这里匹配的是「以 filteredCalls.length 作为真值分支」，而不是裸插值。
+  assert.match(
+    page,
+    /\{callsLoaded \? filteredCalls\.length : '—'\}\s*<\/span>\s*<span className="mcp-kpi-label">/,
+    'KPI 没有读全量命中数（或没区分失败态）',
+  );
 });
 
 test('留档被 limit 截断时必须说出来，不许把「最近 N 条」写成「一共 N 条」', () => {
@@ -1040,6 +1049,27 @@ test('客户端配置路径可复制，没有路径时不显示按钮', () => {
   assert.match(page, /复制配置路径 \$\{client\.configPath\}/, '配置路径没有带具体路径的复制按钮');
   assert.match(page, /copyText\(client\.configPath as string, '配置路径'\)/, '复制按钮没有真的复制路径');
   assert.match(page, /\{client\.configPath \? \(/, '没有「无路径就不显示按钮」的判断');
+});
+
+test('留档读取失败时 KPI 不许把「没读到」画成 0', () => {
+  // 2026-11-19 用 FLAT_PREVIEW_CALLS_STATUS=500 注入故障实测：KPI 显示
+  // 「0 调用 · 0 失败 · 0 来源 IP」，而同一屏下方写着「调用留档未加载」——
+  // 读者先看到 0 就下结论「从没调用过」。
+  //
+  // 根因不在渲染，在状态：`setCallsLoaded(true)` 写在 finally 里，**失败也算「加载过」**。
+  // 「已加载」只能表示真的取到了；失败由 callsFailed / callsLoading 表达。
+  assert.ok(
+    !/finally \{\s*setCallsLoading\(false\);\s*setCallsLoaded\(true\);/.test(page),
+    'callsLoaded 又在 finally 里置真了（失败会被当成已加载）',
+  );
+  // 三个会误导的 KPI 必须以「已加载」为条件
+  for (const field of ['filteredCalls.length', 'failed', 'ips']) {
+    assert.match(
+      page,
+      new RegExp(`mcp-kpi-value">\\{callsLoaded \\? ${field.replace('.', '\\.')} : '—'\\}`),
+      `KPI「${field}」没有区分「没读到」`,
+    );
+  }
 });
 
 test('耗时的单位写法必须统一（走 formatDuration，不直拼 `ms`）', () => {

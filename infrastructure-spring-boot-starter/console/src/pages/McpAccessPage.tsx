@@ -634,6 +634,10 @@ export default function McpAccessPage() {
       setCallsByKey(envelope.byKey ?? []);
       setCallsByTool(envelope.byTool ?? []);
       setCallsByHour(envelope.byHour ?? []);
+      // 2026-11-19：setCallsLoaded(true) 原来写在 finally 里——**失败也算「加载过」**，
+      // 于是页面上同时出现「0 调用」和「调用留档未加载」，读的人先看到 0 就下结论了。
+      // 「已加载」只表示**真的取到了**；失败由 callsFailed / callsLoading 表达。
+      setCallsLoaded(true);
     } catch (error) {
       setCalls([]);
       setCallsFailed(errorText(error, '调用留档未加载'));
@@ -641,7 +645,6 @@ export default function McpAccessPage() {
       setCallsDisabled(isFeatureDisabled(error));
     } finally {
       setCallsLoading(false);
-      setCallsLoaded(true);
     }
   }, [callKeyword, callWindow, callStatus, callMinMs]);
 
@@ -1068,7 +1071,8 @@ export default function McpAccessPage() {
       key: 'audit',
       label: '留档',
       // 没读过之前显示「读取中…」：把「还没读」画成 `0 条` 会让运维以为客户端从没连上过
-      main: callsLoaded ? `${calls.length} 条` : '读取中…',
+      // 三态：读取中 / 读不到 / 有数。原来只有前两态，「读不到」会被说成「读取中…」一直挂着。
+    main: callsLoaded ? `${calls.length} 条` : (callsLoading ? '读取中…' : '读不到'),
       sub: `保留 ${callsRetentionDays} 天 · ${describeCallsSource(callsSource).label}`,
       tab: 'audit',
     },
@@ -3340,11 +3344,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <span className="mcp-sr-only" aria-live="polite" aria-atomic="true">
           {callsLoading
             ? '正在读取调用留档'
-            : `筛选结果 ${filteredCalls.length} 条，扫描 ${callsScanned} 条`}
+            // 2026-11-19：失败态原来掉进「筛选结果 0 条」——那是把「没读到」画成「没有」。
+            : !callsLoaded
+              ? '调用留档未加载，读不到条数'
+              : `筛选结果 ${filteredCalls.length} 条，扫描 ${callsScanned} 条`}
         </span>
         <div className="mcp-kpi-row">
           <div className="mcp-kpi">
-            <span className="mcp-kpi-value">{filteredCalls.length}</span>
+            {/* 2026-11-19 实测（用 FLAT_PREVIEW_CALLS_STATUS=500 注入故障）：
+                留档读取失败时这里渲染成 0，而下方同时写着「调用留档未加载」——读者会
+                先看到「0 调用」就下结论「从没调用过」。没读到就是没读到，给「—」。 */}
+            <span className="mcp-kpi-value">{callsLoaded ? filteredCalls.length : '—'}</span>
             <span className="mcp-kpi-label">
               {callFilterActive
                 // 筛选只在**已加载窗口**内做（后端有 limit，见下方截断提示）。
@@ -3361,7 +3371,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </span>
           </div>
           <div className={`mcp-kpi${failed > 0 ? ' is-warn' : ''}`}>
-            <span className="mcp-kpi-value">{failed}</span>
+            <span className="mcp-kpi-value">{callsLoaded ? failed : '—'}</span>
             <span className="mcp-kpi-label">失败</span>
           </div>
           <div className="mcp-kpi">
@@ -3369,7 +3379,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <span className="mcp-kpi-label">成功率</span>
           </div>
           <div className="mcp-kpi">
-            <span className="mcp-kpi-value">{ips}</span>
+            <span className="mcp-kpi-value">{callsLoaded ? ips : '—'}</span>
             <span className="mcp-kpi-label">来源 IP</span>
           </div>
           <div className="mcp-kpi">
