@@ -87,17 +87,29 @@
   翻页/排序不进指纹);快照唯一写点在检索成功分支(失败保留旧值正好判出
   「改词→失败→旧结果冒充答案」态);提示条+一键「用当前条件检索」。
 
-### R15 [CMP] ⌘K 覆盖 MCP/Sources/Links(ES 法则 1) — 🔄 主体已落(2026-11-19,Lead)
+### R15 [CMP] ⌘K 覆盖 MCP/Sources/Links(ES 法则 1) — ✅ 三页全落(2026-11-19,Lead+M)
 - 新组件 PageQuickPalette(纯动作面板:fuzzy+回车执行+六页导航附赠);
   打分函数下沉 src/utils/paletteScore.ts(配置中心 ⌘K 同源,消除 R14 副本)。
-- Sources(折行/重读)与 Links(新增/收起读数)已接线;MCP 页接线工蚁 M 在途。
+- Sources(折行/重读)/Links(新增/收起读数)/MCP(五台切换+签发+刷新留档)三页全接线。
 
 ### R18 [CMP] notify 单源基建 — ✅ 已落(2026-11-19,G)
 - NoticeHost(notify 模块函数+左下角堆叠 toast,reducer 纯函数可测,带 action 5200ms/
   普通 2600ms,aria-live polite);ConsoleApp 挂载;CopyViewLinkButton 首迁
   (旧 1.6s 文案切换链路清净)。R11(toast 附动作)自此可用,迁移点清单在档。
 
-### R19 [CROSS] MCP 五工作台信息打通(用户新令 2026-11-19) — 🔄 工蚁 M 在途
+### R19 [CROSS] MCP 五工作台信息打通(用户新令 2026-11-19) — ✅ 已落(2026-11-19,M)
+- 05 留档行 keyId/tool 可点直达 04/02(带上下文+焦点交接);04「审计」→05 灌 keyId
+  筛选闭环;04 按工具累计 chip→05 下钻(复用 jumpToAudit,尊重服务端筛选下推架构
+  ——未加客户端二次筛选,守卫 L513 在案)。
+
+### R20 [MCP] logging/setLevel 协议方法 — ✅ 已落(2026-11-19,J)
+- 四级枚举校验+级别存储+capabilities 声明;诚实边界:过滤点未接线(注释声明)。
+
+### R21 [MCP] 六工具 outputSchema — ✅ 已落(2026-11-19,J)
+- 六工具写实声明(宁粗勿假);逐字段对账契约(Jackson 序列化真实返回/反射 VO)。
+
+### R22 [MCP] CLI call 试跑命令 — ✅ 已落(2026-11-19,J)
+- callArgs.mjs 纯函数可测(--arg 真布尔化);真实 HTTP 冒烟三路径过。
 - 动线:05 留档行 keyId/tool 可点直达 04/02(带上下文);04 密钥调用量→05 按该 key
   筛选;02 工具累计 chip→05 按工具过滤。
 
