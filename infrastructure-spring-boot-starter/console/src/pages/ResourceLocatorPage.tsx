@@ -16,6 +16,7 @@ import { useNavigate } from 'react-router';
 import { RefreshSourceDrawer } from '../features/resource-locator/RefreshSourceDrawer';
 import { SettingOutlined } from '@ant-design/icons';
 import { DrawerFooter } from '../components/DrawerFooter';
+import { EmptyState } from '../components/EmptyState';
 import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { normalizeStructureView, structurePreviewItems, type StructureViewMode } from './resourceStructurePreview.ts';
 import { ApiError } from '../api/request';
@@ -2827,27 +2828,16 @@ export default function ResourceLocatorPage() {
               </>
             ) : null}
             {!definitionLoading && !definitionError && !definitionText ? (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={null}
-              >
-                <div className="infra-resource-empty-state">
-                  {definitionLoadedKey === detail.resource.resourceKey ? (
-                    <Typography.Text type="secondary">
-                      来源已返回空定义：该资源在来源端没有可展示的 DDL/配置内容
-                    </Typography.Text>
-                  ) : (
-                    <>
-                      <Typography.Text type="secondary">
-                        DDL 尚未加载：定义随 Tab 切换自动拉取，当前还没有可展示内容
-                      </Typography.Text>
-                      <Typography.Text type="secondary">
-                        下一步：无需操作，再次切回本 Tab 即会自动加载
-                      </Typography.Text>
-                    </>
-                  )}
-                </div>
-              </Empty>
+              /* 斥候C #14：定义空态收编进 EmptyState 三件套（主文案 + hint 参数化），
+                 原手写 Empty 副本（description=null + 两段 Typography）删除 */
+              <EmptyState
+                description={definitionLoadedKey === detail.resource.resourceKey
+                  ? '来源已返回空定义：该资源在来源端没有可展示的 DDL/配置内容'
+                  : 'DDL 尚未加载：定义随 Tab 切换自动拉取，当前还没有可展示内容'}
+                hint={definitionLoadedKey === detail.resource.resourceKey
+                  ? undefined
+                  : '下一步：无需操作，再次切回本 Tab 即会自动加载'}
+              />
             ) : null}
           </div>
         ),

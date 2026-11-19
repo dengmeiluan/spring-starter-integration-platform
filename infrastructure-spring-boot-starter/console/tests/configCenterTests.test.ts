@@ -335,7 +335,10 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     }
     // 排序必须真的作用于行渲染（不是只亮表头），且与抽屉上/下一条同源
     assert.match(page, /const sortedEntries = useMemo\(\(\) => applyListSort\(entries, listSort\), \[entries, listSort\]\)/, '没有排序视图 memo');
-    assert.match(page, /\{sortedEntries\s*[\r\n]/, '行渲染没有吃排序视图');
+    // 2026-11-19：行渲染改吃 visibleEntries（排序视图再过分组筛选；导出 CSV 与它同一份行集）。
+    // 钉住派生关系：visibleEntries 必须从 sortedEntries 派生，排序才仍然作用于行渲染与导出
+    assert.match(page, /const visibleEntries = useMemo\(\(\) => sortedEntries\.filter/, '所见行集没有从排序视图派生');
+    assert.match(page, /\{visibleEntries\s*[\r\n]/, '行渲染没有吃「排序+筛选」视图');
     assert.match(page, /sort: listSort \?\? undefined/, '排序态没有写 URL 深链（cc-sort）');
   });
 }
@@ -379,4 +382,63 @@ test('dataId 列接线：渲染走 softBreakPoints 插 <wbr>，CSS 不再用 any
   assert.doesNotMatch(rule, /white-space:\s*nowrap/, 'dataId 列还锁着 nowrap——<wbr> 断点全部失效');
   assert.match(rule, /overflow-wrap:\s*break-word/, '缺 break-word 兜底——无分隔符超长段会横向溢出');
 });
+}
+// ── 四刀批次（2026-11-19 斥候C #8/#9 + AI 视觉审记档） ─────────────────
+{
+  const page4 = stripComments(readFileSync(
+    new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+    'utf8',
+  ));
+  const drawer4 = stripComments(readFileSync(
+    new URL('../src/features/config-center/ConfigContentDrawer.tsx', import.meta.url),
+    'utf8',
+  ));
+  const css4 = stripComments(readFileSync(
+    new URL('../src/styles/config-center.css', import.meta.url),
+    'utf8',
+  ));
+
+  test('刀2：抽屉检索命中行整行柔底——is-hit 由 visible 过滤后的同一布尔驱动，不重算', () => {
+    // 关键字打在键上时值处无 mark 可看（对标 ES mft-hit），整行 warning-bg 柔底
+    // 保证「这一行命中了」可扫读。命中判定必须复用 filter 后的 lowerNeedle，
+    // 不许在渲染层再做一遍 includes。
+    assert.match(drawer4, /const hitClass = lowerNeedle \? ' is-hit' : '';/,
+      '命中行类不是由 lowerNeedle 派生——可能重算了命中');
+    assert.ok((drawer4.match(/\$\{hitClass\}/g) ?? []).length >= 4,
+      '四个行分支（json/comment/kv/普通）没有全部挂 is-hit');
+    const rule = /\.config-center-content \.cc-line\.is-hit\s*\{[^}]*\}/.exec(css4)?.[0] ?? '';
+    assert.ok(rule, 'config-center.css 缺 .cc-line.is-hit 规则');
+    assert.match(rule, /background:\s*var\(--qh-warning-bg\)/, '命中行柔底必须走 warning-bg 令牌');
+  });
+
+  test('刀1：抽屉 mark 与资源中心 mark 同语言——token 对 --qh-mark-bg/--qh-mark-text', () => {
+    // 此前抽屉 mark 吃 UA 默认黄底（本页 CSS 从未重置过 mark），资源中心 mark 是
+    // 品牌色+透明底——两处各说各话。统一后两处必须同吃 mark 专用 token 对。
+    const rule = /\.config-center-content mark\s*\{[^}]*\}/.exec(css4)?.[0] ?? '';
+    assert.ok(rule, '缺 .config-center-content mark 重置规则——mark 会落回浏览器默认黄底');
+    assert.match(rule, /background:\s*var\(--qh-mark-bg\)/, 'mark 底没走 --qh-mark-bg');
+    assert.match(rule, /color:\s*var\(--qh-mark-text\)/, 'mark 字没走 --qh-mark-text');
+    assert.doesNotMatch(rule, /background:\s*transparent/, '不许退回透明底——它会随行底/斑马漂移');
+  });
+
+  test('刀3：行轨道三显式轨不许退回 auto / space-between（列头定轨对齐判例）', () => {
+    // CDP 实测（flat-preview mock）1440/1024/rail收起三态行容器右缘与列表右缘间距
+    // 全为 0、对比钮贴右缘——「右侧 ~400px 空白」是短 dataId 在 1fr 轨道内的自然
+    // 留白（目录语言），不是容器未撑满。把轨道改 auto/space-between 会让列头四轨
+    // 与行错位（2026-11-19 定轨判例），此测试就是那条判例的机械化。
+    const rule = /\.config-center-row\s*\{[^}]*\}/.exec(css4)?.[0] ?? '';
+    assert.ok(rule, '找不到 .config-center-row 主规则');
+    assert.match(rule, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*160px\s*176px/,
+      '行三轨被改动——列头与行将不再逐列对齐');
+    assert.doesNotMatch(rule, /space-between/, 'space-between 会让分组/格式列随内容漂移');
+  });
+
+  test('刀4：public 徽标两分支=publicGroup 布尔两态，列表与抽屉渲染必须逐字同款', () => {
+    // AI 视觉审记把「非 public」的墨绿徽标与「public」的灰徽标记成两形态并存。
+    // 核实结论：同一 publicGroup 布尔的正反两态（语义不同不许硬合并），且列表行与
+    // 原文抽屉两处渲染完全一致——本测试钉住「两处同款」，谁单独改一处就红。
+    const SAME = /publicGroup \? <SemanticTag tone="neutral">public<\/SemanticTag> : <SemanticTag tone="info">非 public<\/SemanticTag>/;
+    assert.match(page4, SAME, '列表行的 public 徽标渲染被单独改动（与抽屉不再同语言）');
+    assert.match(drawer4, SAME, '原文抽屉的 public 徽标渲染被单独改动（与列表不再同语言）');
+  });
 }

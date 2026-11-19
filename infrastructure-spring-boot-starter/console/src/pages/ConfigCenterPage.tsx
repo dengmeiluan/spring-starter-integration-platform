@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Typography, Modal } from 'antd';
-import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
@@ -33,6 +33,11 @@ import { paletteScore } from '../utils/paletteScore';
 // 长标识软断行（2026-11-19 对标 ES DotKey #12）：dataId 按 [._-] 分段插 <wbr>，
 // 断点落在自然分隔符后——不再 anywhere 词中撕裂（onsho/re-user，用户实报）。
 import { softBreakPoints } from '../features/config-center/softBreak';
+// 列表导出 CSV（2026-11-19，斥候B缺口「导出缺位」第一刀）：CSV 文本组装在纯函数里（有单测），
+// 下载与 BOM 复用 tableExport.downloadText，通知走 NoticeHost 的 notify（单源 toast）。
+import { entriesToCsv, xnsGroupsToCsv } from '../features/config-center/listExport';
+import { downloadText } from '../features/table-align/tableExport';
+import { notify } from '../components/NoticeHost';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。
@@ -662,6 +667,17 @@ export default function ConfigCenterPage() {
     ),
     [xnsBaseMatches, xnsNamespaceFilter],
   );
+  /*
+   * 2026-11-19：xns 导出行集——命名空间 chips 与前缀族过滤之后的索引行（与屏幕所见同源），
+   * 但**不含**「每组分批显示 30 行」的截断与折叠态：那两样是屏幕分页不是数据筛选，
+   * 导出若跟着截断，文件里只有 30 条会让人以为该命名空间就 30 个分组（诚实导出）。
+   */
+  const xnsExportRows = useMemo(() => xnsGroups.flatMap((nsGroup) => {
+    const activePrefix = xnsPrefixFilter[nsGroup.namespaceId] ?? null;
+    return activePrefix
+      ? nsGroup.rows.filter((row) => groupPrefix(row.group) === activePrefix)
+      : nsGroup.rows;
+  }), [xnsGroups, xnsPrefixFilter]);
   /** 折叠的命名空间集合（默认全展开）。 */
   const [collapsedNamespaces, setCollapsedNamespaces] = useState<string[]>([]);
   /*
@@ -849,6 +865,47 @@ export default function ConfigCenterPage() {
 
   /** 主列表按排序态排序后的视图（null = 默认序原样返回，不重建引用）。 */
   const sortedEntries = useMemo(() => applyListSort(entries, listSort), [entries, listSort]);
+  /*
+   * 2026-11-19：主列表「所见行集」= 排序视图再过分组筛选（选中分组精确匹配 / 左栏分组
+   * 检索子串）。提取成独立 memo 是因为现在有两个消费方：行渲染与导出 CSV——
+   * 导出必须与屏幕所见同一份行集（所见即所导），两处各写一份 filter 迟早漂移
+   * （改一处忘另一处，导出文件与列表对不上）。
+   */
+  const visibleEntries = useMemo(() => sortedEntries.filter((entry) => {
+    if (activeGroup) {
+      return entry.group === activeGroup;
+    }
+    const needle = groupFilter.trim().toLowerCase();
+    if (!needle) {
+      return true;
+    }
+    return entry.group.toLowerCase().includes(needle);
+  }), [sortedEntries, activeGroup, groupFilter]);
+  /*
+   * 2026-11-19：列表导出 CSV。口径=**当下所见**：普通模式导 visibleEntries
+   * （当前排序 + 分组筛选后的行集），xns 模式导 xnsExportRows（分组索引形态）。
+   * 空列表不禁用按钮：导出只有表头行并 toast「已导出 0 条」——筛没命中这件事
+   * 让文件与 toast 自己说，比灰按钮让人猜更诚实。
+   * 下载复用 tableExport.downloadText（bom: true——Excel 靠 BOM 认 UTF-8，
+   * 没有它中文表头全乱码）；文件名带命名空间与日期，对齐资源中心
+   * resource-locator-<date>.csv 先例。权限：本页只有查看态（infra:config:view），
+   * 列表能看就能导，无单独门。
+   */
+  const exportListCsv = useCallback(() => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (xnsMode) {
+      downloadText(`config-center-xns-${stamp}.csv`, xnsGroupsToCsv(xnsExportRows), 'text/csv', { bom: true });
+      notify(`已导出 ${xnsExportRows.length} 条`);
+      return;
+    }
+    downloadText(
+      `config-center-${activeNamespaceId ?? 'list'}-${stamp}.csv`,
+      entriesToCsv(visibleEntries),
+      'text/csv',
+      { bom: true },
+    );
+    notify(`已导出 ${visibleEntries.length} 条`);
+  }, [xnsMode, xnsExportRows, activeNamespaceId, visibleEntries]);
   /** 列头点击：无序→升→降→回默认序（循环逻辑在纯函数 nextListSort，有单测）。 */
   const toggleListSort = useCallback((field: ConfigCenterSortField) => {
     setListSort((current) => nextListSort(current, field));
@@ -1025,6 +1082,9 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           />
           {/* 2026-11-19：改用共用组件 CopyViewLinkButton——三个中心同一实现，避免各写一份。 */}
           <CopyViewLinkButton />
+          {/* 2026-11-19：导出当前列表视图为 CSV（所见即所导，xns 模式导 xns 索引形态）；
+              图标 + 文案对齐资源中心导出按钮（DownloadOutlined + 导出 CSV）。 */}
+          <Button icon={<DownloadOutlined />} onClick={exportListCsv}>导出 CSV</Button>
           <Button icon={<ReloadOutlined />} onClick={refreshAll}>刷新</Button>
         </div>
       </div>
@@ -1672,20 +1732,11 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               </Space>
             </div>
           ) : null}
-          {sortedEntries
-            // 2026-11-19：吃排序后的视图（排序是"所见序"，与抽屉上/下一条同源）。
+          {visibleEntries
+            // 2026-11-19：吃「排序 + 分组筛选」后的视图（visibleEntries，与导出 CSV 同一份
+            // 行集；排序是"所见序"，与抽屉上/下一条同源）。
             // 2026-11-18：输入 group 关键字时列表一并收窄——否则只有左侧树在动，
             // 用户以为「检索没生效」（右侧仍是全部 Data ID）。
-            .filter((entry) => {
-              if (activeGroup) {
-                return entry.group === activeGroup;
-              }
-              const needle = groupFilter.trim().toLowerCase();
-              if (!needle) {
-                return true;
-              }
-              return entry.group.toLowerCase().includes(needle);
-            })
             .map((entry) => (
               <div key={`${entry.group}/${entry.dataId}`} className="config-center-row-wrap">
                 <button

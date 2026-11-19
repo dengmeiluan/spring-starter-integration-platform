@@ -79,6 +79,14 @@ const LIGHT_COLORS = {
   'code-string': '#8a5a00',
   'success': '#177a4b',
   'error': '#a92c22',
+  /* 检索命中 <mark> 专用一对（2026-11-19 刀1，对标 ES MarkText「琥珀饱和底+深字」）。
+     为什么不用现成的 warning-bg：#fdf4e3 是「警示淡底」语义（banner/告警条大面积铺），
+     命中块需要比它更饱和一档才能在整行 warning-bg 柔底（命中行）上仍然跳出来；
+     且此前配置抽屉的 mark 吃浏览器 UA 默认黄底黑字、资源中心 mark 是「品牌色+透明底」，
+     两处各说各话——本对 token 是两处统一后的唯一取值来源。
+     对比度实测：mark-text #0d1517 on mark-bg #f6dfa5 = 14.1:1（wcagContrast 钉住）。 */
+  'mark-bg': '#f6dfa5',
+  'mark-text': '#0d1517',
 } as const;
 
 export type ColorTokenName = keyof typeof LIGHT_COLORS;
@@ -129,6 +137,12 @@ const DARK_COLORS: ColorPalette = {
   'code-string': '#d9a949',
   'success': '#4fc07b',
   'error': '#ef6b6e',
+  /* 暗色命中块：mark 底直接取暗色 warning 主色 #d9a949（亮琥珀实底，与色板同源、
+     不引入新色相），上配与浅色同值的深墨字 #0d1517。小面积命中块刻意**不**用
+     「低透明叠加」策略（语义淡底那套）——透明底会随下方内容底色漂移，
+     mark 是必须可算对比度的实底。实测：#0d1517 on #d9a949 = 9.0:1。 */
+  'mark-bg': '#d9a949',
+  'mark-text': '#0d1517',
 };
 
 /**

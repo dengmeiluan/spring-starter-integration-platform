@@ -481,3 +481,39 @@ memo 复活。
   样式预算 8132≤8142;后端:全量 mvn 终验(装配补线后)。
 - W7 三刀 21 例;descriptorsVisibleTo 顺带消除 visibleTools/ServerCard
   两处重复过滤;docs/MCP.md 同步(工具表/模板数 2→3/批量语义段)。
+
+### R88 [CMP] 配置中心列表导出 CSV — ✅ 已落(2026-11-19,W12)
+- visibleEntries memo 收口(渲染与导出同一份行集,排序+分组筛选所见即所导);
+  RFC4180 最小转义(listExport.ts 纯函数 8 测);sizeBytes null 导空串不编 0;
+  xns 模式导分组索引形态(不凑主列表列集);空列表导表头+toast 计数;
+  复用 tableExport downloadText(BOM 已处理)。
+
+### R89 [CMP] mark 命中高亮统一 — ✅ 已落(2026-11-19,W13)
+- 实况:配置抽屉 mark 一直吃 UA 默认黄底零 CSS 规则,资源中心另语言——
+  两处各说各话。tokens.ts 新增 mark-bg/mark-text 对(琥珀饱和底+深墨字,
+  亮 14.1:1/暗 9.0:1 CDP 实拍),npm run tokens 只增 6 行;两处 mark 同语言。
+
+### R90 [CMP] 检索命中行柔底 — ✅ 已落(2026-11-19,W13)
+- 配置抽屉命中行 is-hit(复用 filter 同一布尔不重算)warning-bg 柔底——
+  与 mark 成「行柔底划范围+饱和块标词位」双层体系(对标 ES mft-hit)。
+
+### R91 [DET] 配置列表空白记档钉住 — ✅ 核实非缺陷(2026-11-19,W13)
+- CDP 几何实测三态(1440/1024/rail 收起):行容器右缘间距 0,「~400px 空白」
+  =短 dataId 在 1fr 轨道内的自然留白(目录列表语言)。契约钉住三显式轨
+  minmax(0,1fr) 160px 176px 不许退 auto/space-between——防后人被「看着空」
+  带偏去改坏「列头定轨对齐」判例。
+
+### R92 [DET] public 徽标两形态核实 — ✅ 核实非缺陷(2026-11-19,W13)
+- 源码核实:列表行与抽屉渲染逐字同款;「绿 vs 灰」是 publicGroup 布尔
+  正反两态,非同语义两渲染——不硬合并;契约钉住两处逐字同款。
+
+### R93 [CMP] 空态三件套升级 — ✅ 已落(2026-11-19,W14)
+- EmptyState 自绘:52px 柔光圆底(radial-gradient 全 token 派生零 hex)+
+  主文案+hint 下一步+行动钮位;compact 档;暗色档光晕配比调整(同 token);
+  资源定义空态手写副本收编进组件(反断言禁回潮)。
+
+### 批三收口 — ✅(2026-11-19,Lead)
+- tsc 0/lint 0/**1705 测全绿**(+17)/样式预算 8102→8169 上调(构成注释在案:
+  config-center +23/resource-locator +12/polish +9/存量 +23)。
+- AI 视觉审两条误报被 CDP 几何实测推翻(R91/R92)——「先实测再动手」判例:
+  AI 审图结论只能当线索,不能当实据。

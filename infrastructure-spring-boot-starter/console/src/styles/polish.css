@@ -1414,3 +1414,12 @@ html[data-theme='light'] .ant-select-placeholder,
 html[data-theme='light'] .ant-input::placeholder {
   color: var(--qh-text-tertiary);
 }
+/* ===== 空态三件套（斥候C #14，对标 ES EmptyState.vue）：柔光圆底接替扁平 v2 藏的 SIMPLE 图；
+   -footer 钮位不写规则（间距归容器 gap）；暗档只调配比：暗 --qh-primary-bg 仅 13% α→光晕收满+描边加浓 */
+.infra-empty-state { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 16px; text-align: center; }
+.infra-empty-state-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 4px; border-radius: var(--infra-radius-pill); background: radial-gradient(circle at 50% 38%, var(--qh-primary-bg), transparent 72%); border: 1px solid color-mix(in srgb, var(--qh-primary) 20%, transparent); color: var(--qh-primary); font-size: var(--infra-font-size-display); }
+.infra-empty-state-description { color: var(--qh-text-secondary); font-size: var(--infra-font-size-body); }
+.infra-empty-state-hint { max-width: 56ch; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-group); }
+.infra-empty-state.infra-empty-state-compact { gap: 2px; padding: 12px 8px; }
+.infra-empty-state-compact .infra-empty-state-icon { width: 36px; height: 36px; font-size: var(--infra-font-size-body); }
+html[data-theme='dark'] .infra-empty-state-icon { background: radial-gradient(circle at 50% 38%, var(--qh-primary-bg), transparent 100%); border-color: color-mix(in srgb, var(--qh-primary) 30%, transparent); }

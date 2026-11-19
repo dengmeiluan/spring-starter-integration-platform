@@ -39,6 +39,8 @@
   --infra-code-string: #8a5a00;
   --infra-success: #177a4b;
   --infra-error: #a92c22;
+  --infra-mark-bg: #f6dfa5;
+  --infra-mark-text: #0d1517;
 
   /* 字阶 4 级（设计文档 §5） */
   --infra-font-size-hero: 40px;
@@ -136,6 +138,8 @@
   --infra-code-string: #d9a949;
   --infra-success: #4fc07b;
   --infra-error: #ef6b6e;
+  --infra-mark-bg: #d9a949;
+  --infra-mark-text: #0d1517;
   /* 原生滚动条/原生控件随主题：antd darkAlgorithm 管不到浏览器原生层 */
   color-scheme: dark;
 }
@@ -179,5 +183,7 @@
   --qh-code-string: var(--infra-code-string);
   --qh-success: var(--infra-success);
   --qh-error: var(--infra-error);
+  --qh-mark-bg: var(--infra-mark-bg);
+  --qh-mark-text: var(--infra-mark-text);
   --qh-mono: var(--infra-font-mono);
 }

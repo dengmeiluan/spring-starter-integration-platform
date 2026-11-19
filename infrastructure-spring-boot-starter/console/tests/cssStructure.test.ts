@@ -276,7 +276,19 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *   ② 并行会话 detail-drawer.css +19 / polish.css +12（非本批归属，实测计入）。
  * 新类名均有 mcpAccessPageContract 契约锁定（刀1/刀2/刀3 三节）；
  * 上调前已确认 deadStyleSelectors 0 死样式。复核口径：src/styles/*.css 合计 8102 行。 */
-const STYLE_LINE_BASELINE = 8102;
+/* **2026-11-19 +67：四刀批次（斥候C #8/#9 + AI 视觉审记档）上调：8102 → 8169（实测值）。**
+ *
+ * 净增构成（同一工作区并行会话合计计入，总量只能一起算）：
+ *   ① config-center.css +23：刀1/刀2 抽屉检索命中语言（mark 重置规则 + .cc-line.is-hit
+ *      整行柔底 + 刀3 CDP 实测几何锚定注释 + 刀4 public 徽标核实注明——注释约占 2/3）；
+ *   ② resource-locator.css +12：刀1 mark 统一改写（品牌色透明底 → mark token 对；
+ *      规则本体仅 3 行，余为注释）；
+ *   ③ polish.css +9（并行会话批次，非本刀归属，实测计入）；
+ *   ④ 其余 +23 为并行会话先前提交已存在、基线未随拍的存量（本次实测补齐）。
+ * 新增规则均有 configCenterTests 四刀契约块 / wcagContrast mark 令牌对 /
+ * resourceLocatorPageContract mark 消费断言锁定。
+ * 上调前已确认 deadStyleSelectors 0 死样式。复核口径：src/styles/*.css 合计 8169 行。 */
+const STYLE_LINE_BASELINE = 8169;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

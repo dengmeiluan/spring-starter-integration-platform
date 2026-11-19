@@ -372,15 +372,20 @@
   }
 }
 
-/* Task 14：关键词命中高亮——HighlightText 的 <mark> 承接原 matched 段视觉
-   （主题色 + 粗体），重置浏览器默认黄底，不破坏表格行高节奏。
+/* Task 14：关键词命中高亮——HighlightText 的 <mark> 承接原 matched 段视觉，重置浏览器
+   默认黄底，不破坏表格行高节奏。
    Task 15：选择器挂两页共享的 .infrastructure-table 容器（连接中心与
-   资源中心两处 Table 均带该类，同一条规则，真同款视觉） */
+   资源中心两处 Table 均带该类，同一条规则，真同款视觉）。
+   2026-11-19 刀1（对标 ES MarkText）：视觉从「品牌色 + 粗体 + 透明底」统一收敛为
+   「琥珀饱和底 + 深字」——此前资源中心 mark（品牌色透明底）与配置抽屉 mark（UA 默认
+   黄底黑字）两处各说各话，且透明底在斑马/悬停行上会随行底漂移。取值走 mark 专用
+   token 对（--qh-mark-bg / --qh-mark-text，tokens.ts 单源），与配置抽屉 mark 同语言；
+   字重 700 → 600：饱和底已经承担了「跳出来」，粗体只会让等宽小字发糊。 */
 .infrastructure-table mark {
-  padding: 0;
-  color: var(--qh-primary);
-  background: transparent;
-  font-weight: 700;
+  padding: 0 1px;
+  color: var(--qh-mark-text);
+  background: var(--qh-mark-bg);
+  font-weight: 600;
 }
 
 /* 二百四十四批：结果内查找的命中游标当前行（es .hit-cur 对位）。

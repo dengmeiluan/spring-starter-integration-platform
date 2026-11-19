@@ -374,9 +374,16 @@ function structured(
   // yaml/properties 走 classifyConfigLine 行级三段（§10.27 已立法）；
   // text 无结构，不硬凑，维持纯行渲染。
   const isJson = (format ?? '').trim().toLowerCase() === 'json';
+  /*
+   * 2026-11-19 刀2（对标 ES mft-hit）：命中行整行柔底。检索态下 visible 已经只含
+   * 命中行（上面的 filter），所以这里**不重算命中**——直接由 lowerNeedle 是否非空
+   * 决定本批可见行全部挂 is-hit；关键字打在键上时值处没有 mark 可看，整行柔底
+   * 保证「这一行命中了」仍可扫读（样式在 config-center.css 的 .cc-line.is-hit）。
+   */
+  const hitClass = lowerNeedle ? ' is-hit' : '';
   if (isJson) {
     return visible.map((line, index) => (
-      <span key={`cc-${index}`} className="cc-line">{renderJsonLine(line, lowerNeedle, `cc-${index}`)}</span>
+      <span key={`cc-${index}`} className={`cc-line${hitClass}`}>{renderJsonLine(line, lowerNeedle, `cc-${index}`)}</span>
     ));
   }
   return visible.map((line, index) => {
@@ -390,7 +397,7 @@ function structured(
     const token = classifyConfigLine(line);
     if (token.kind === 'comment') {
       return (
-        <span key={key} className="cc-line is-comment">{highlightText(line, lowerNeedle, key)}</span>
+        <span key={key} className={`cc-line is-comment${hitClass}`}>{highlightText(line, lowerNeedle, key)}</span>
       );
     }
     if (token.kind === 'kv') {
@@ -420,7 +427,7 @@ function structured(
        */
       const isMaskedValue = /^\*+$/.test(valueText);
       return (
-        <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}`}>
+        <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}${hitClass}`}>
           <span className="cc-key">{highlightText(token.key ?? '', lowerNeedle, `${key}-k`)}</span>
           <span className="cc-eq">{token.separator}</span>
           <span className={`cc-val${isMaskedValue ? ' is-masked' : ''}`} style={valueStyle}>
@@ -440,7 +447,7 @@ function structured(
         </span>
       );
     }
-    return <span key={key} className="cc-line">{highlightText(line, lowerNeedle, key)}</span>;
+    return <span key={key} className={`cc-line${hitClass}`}>{highlightText(line, lowerNeedle, key)}</span>;
   });
 }
 

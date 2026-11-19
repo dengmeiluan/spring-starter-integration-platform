@@ -542,6 +542,13 @@ test('resource name column keeps keyword-aware truncation and shard badge, highl
   assert.match(cols, /<HighlightText text=\{truncatedName\} keyword=\{query\.keyword\} \/>/);
   assert.doesNotMatch(cols, /infra-resource-name-segment--matched/);
   assert.match(styles, /\.infrastructure-table mark\s*\{/);
+  // 2026-11-19 刀1（对标 ES MarkText）：mark 从「品牌色+粗体+透明底」统一收敛为
+  // 「琥珀饱和底+深字」，取值走 mark 专用 token 对——与配置抽屉 mark 同一来源、
+  // 同语言。此处钉住 token 消费，防止某一处又单独改回品牌色/透明底。
+  const markRule = /\.infrastructure-table mark\s*\{[^}]*\}/.exec(styles)?.[0] ?? '';
+  assert.match(markRule, /background:\s*var\(--qh-mark-bg\)/, 'mark 底必须走 --qh-mark-bg（与配置抽屉同语言）');
+  assert.match(markRule, /color:\s*var\(--qh-mark-text\)/, 'mark 字必须走 --qh-mark-text');
+  assert.doesNotMatch(markRule, /background:\s*transparent/, '透明底已废弃——它会随斑马/悬停行底漂移');
 });
 
 test('database column distinguishes same-named tables across databases (1.0.17)', () => {

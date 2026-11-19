@@ -165,7 +165,12 @@
    改由斑马底承担分隔后，长表可读性反而更好。行线归零，隔行底色由 --qh-row-stripe-bg
    承担，行距仍由 padding 保证。
    2026-11-19：第三轨从 auto 改定 176px——列头要与行逐列对齐，auto 轨随内容漂移；
-   tags 实测 ~150px，176 留余量（.ant-space 兜底裁切，全文在 title）。 */
+   tags 实测 ~150px，176 留余量（.ant-space 兜底裁切，全文在 title）。
+   同日刀3 实测锚定（CDP 几何，flat-preview mock）：1440 展开 / 1024 / rail 收起三态下
+   行容器右缘与列表右缘的间距全部为 0（对比钮 84px 贴右缘），「右列表右侧 ~400px 空白」
+   的视觉审记实为**短 dataId 在 1fr 轨道内的自然留白**（文件名 ~180px vs 轨道 522px）——
+   这是目录列表语言（名字左对齐、元数据列右锚），不是容器未撑满。**不要**为此把轨道改
+   auto / space-between：那会让列头四轨与行错位，推翻上面的定轨判例。 */
 .config-center-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 160px 176px;
@@ -180,6 +185,14 @@
   color: var(--qh-text);
 }
 .config-center-row .ant-space { overflow: hidden; white-space: nowrap; }
+/* 2026-11-19 刀4 核实注明（AI 视觉审记「public 徽标两形态并存」的结论）：同屏的
+   「绿徽标」与「灰徽标」不是同一语义的两种渲染，而是 publicGroup 布尔**正反两态**——
+   true → SemanticTag neutral「public」（灰）、false → SemanticTag info「非 public」
+   （墨绿），列表行（ConfigCenterPage）与原文抽屉（ConfigContentDrawer）两处渲染逐字
+   同款。**不要**为「统一形态」把灰分支收编成绿徽标：那会抹掉布尔信息；也不要在
+   CSS 层提亮/降亮某一态——neutral 类同时被 format 徽标复用，动它必误伤。
+   若后续要调整两态权重（public 是特殊态却比非 public 更安静），那是 JSX 层换 tone
+   的一行改动，留给后批（本刀不动 ConfigCenterPage.tsx）。 */
 /* ── 右侧主区包裹层/列头/分组命中 chips（2026-11-19 实拍修复，紧凑写法守样式预算） ── */
 /* 包裹层：列头与 chips 在滚动容器外（滚列表时表头钉住）；min-height:0 供列表收缩滚动 */
 .config-center-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -451,6 +464,15 @@
 /* 2026-11-18 键值区分：注释行当分组标签、键/等号/值分色——靠颜色与留白分层，不加边框底色块 */
 .config-center-content .cc-line{display:block}
 .config-center-content .cc-line.is-comment{margin-top:10px;color:var(--infra-text-tertiary);font-weight:500}
+/* 2026-11-19 刀1/刀2（对标 ES MarkText 与 mft-hit）：抽屉内检索命中此前吃浏览器 UA
+   默认黄底黑字（本文件从未重置过 mark），与资源中心 mark（品牌色透明底）各说各话。
+   统一为「命中行整行 warning-bg 柔底 + 命中词 mark 饱和琥珀底深字」两件套：
+   关键字打在键上时值处没有 mark 可看，整行柔底保证「这一行是命中行」仍可扫读
+   （is-hit 由 ConfigContentDrawer 挂——检索态下可见行全部是命中行，不存在漏挂）；
+   mark 取值走 token 对 --qh-mark-bg/--qh-mark-text（与 .infrastructure-table mark
+   同一来源，两处同语言），饱和实底在整行柔底上仍跳得出来，不随行底漂移。 */
+.config-center-content .cc-line.is-hit{background:var(--qh-warning-bg)}
+.config-center-content mark{padding:0 1px;color:var(--qh-mark-text);background:var(--qh-mark-bg);font-weight:600}
 .config-center-content .cc-key{color:var(--qh-text)}
 .config-center-content .cc-eq{color:var(--infra-text-tertiary)}
 .config-center-content .cc-val{color:var(--qh-primary)}

@@ -115,3 +115,30 @@ test('text-tertiary 不得退回 #78868a（那是 3.77:1）', () => {
     'text-tertiary 退回了 #78868a（对白底仅 3.77:1，低于 WCAG AA）',
   );
 });
+
+test('mark 命中令牌对（mark-text on mark-bg）在亮暗两套色板都必须 ≥ 4.5:1', () => {
+  // 2026-11-19 刀1（对标 ES MarkText「琥珀饱和底+深字」）：mark 是命中词的
+  // 唯一视觉信号，且叠在整行 warning-bg 柔底上。饱和底 + 深字必须可静态算出
+  // 对比度——这是 token 对存在的理由（透明底会随下方行底漂移，算不了）。
+  // lightColor 取第一次出现（浅色板在前）；暗色板取第二次出现。
+  const darkColor = (key) => {
+    const matches = [...tokens.matchAll(new RegExp(`'${key}':\\s*'(#[0-9a-fA-F]{6})'`, 'g'))];
+    assert.ok(matches.length >= 2, `令牌 ${key} 应在亮暗两套色板各出现一次（实际 ${matches.length} 次）`);
+    return matches[1][1];
+  };
+  const pairs = [
+    ['亮色', lightColor('mark-text'), lightColor('mark-bg')],
+    ['暗色', darkColor('mark-text'), darkColor('mark-bg')],
+  ];
+  const failures = [];
+  for (const [label, fg, bg] of pairs) {
+    const ratio = contrast(fg, bg);
+    if (ratio < 4.5) failures.push(`${label}：mark-text ${fg} on mark-bg ${bg} = ${ratio.toFixed(2)}:1`);
+  }
+  assert.deepEqual(
+    failures,
+    [],
+    '命中 mark 的深字在其饱和底上对比度不足——命中词是检索场景的核心判断依据：\n'
+      + failures.join('\n'),
+  );
+});
