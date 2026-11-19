@@ -385,43 +385,105 @@ function api(path, search, requestBody) {
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (path.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
   if (path.endsWith('/infrastructure/connections')) {
-    // 连接检索走 **POST，参数在 body 里**——只在 URL 上找 keyword 会永远返回全量，
-    // 于是「搜不到时页面上写什么」这条判据在预览站根本验不了（2026-11-19 实测）。
+    // 连接检索走 **POST + body**（只在 URL 上找 keyword 会永远返回全量，2026-11-19 踩过）。
+    // 这里的筛选字段与 `InfrastructureConnectionQuery` 一一对应；记录上没有该字段时**跳过**
+    // （硬筛会得到 0 行，看起来像"没数据"，比不筛更糟）。
     const payload = requestBody && typeof requestBody === 'object' ? requestBody : {};
-    const kw = String(payload.keyword ?? search.get('keyword') ?? '').trim().toLowerCase();
-    const rows = CONNECTION_MOCK.records || [];
-    const hit = kw
-      ? rows.filter((row) => Object.values(row)
-        .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)))
-      : rows;
-    // total 与 records 必须自冾：mock 原来写死 total=22 而 records 只有 12 条，
+    let hit = CONNECTION_MOCK.records || [];
+
+    const asArray = (value) => (Array.isArray(value) ? value : []);
+    const hasField = (field) => hit.some((row) => row[field] !== undefined && row[field] !== null);
+    // 入参名 → 记录字段名
+    const FIELD_OF = {
+      regions: 'regionId',
+      instances: 'instanceId',
+      namespaces: 'namespace',
+      groups: 'group',
+      categories: 'category',
+      productTypes: 'productType',
+      environments: 'environment',
+      providerTypes: 'providerType',
+      architectureTypes: 'architectureType',
+      accessModes: 'accessMode',
+      parseStatuses: 'parseStatus',
+      connectivityStatuses: 'connectivityStatus',
+      credentialStatuses: 'credentialStatus',
+      healthStates: 'healthState',
+    };
+    for (const [param, field] of Object.entries(FIELD_OF)) {
+      const wanted = asArray(payload[param]).length ? asArray(payload[param]) : asArray(search.get(param)?.split(','));
+      if (!wanted.length) continue;
+      if (!hasField(field)) continue; // 记录没有这个维度：跳过（见上方注释）
+      hit = hit.filter((row) => wanted.includes(row[field]));
+    }
+    const keyword = String(payload.keyword ?? search.get('keyword') ?? '').trim().toLowerCase();
+    if (keyword) {
+      hit = hit.filter((row) => Object.values(row)
+        .some((value) => String(value == null ? '' : value).toLowerCase().includes(keyword)));
+    }
+    // total 与 records 必须自洽：mock 原来写死 total=22 而 records 只有 12 条，
     // 页面据此显示「共 22 条」，看的人没法判断是分页还是数据对不上。
     return { ...CONNECTION_MOCK, records: hit, total: hit.length };
   }
   if (path.endsWith('/infrastructure/resource-locator/options')) return RESOURCE_OPTIONS_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/search')) {
-    // 与连接检索同一类问题：检索走 **POST + body**（`{pageNum,pageSize,keyword,...}`），
-    // 只认 URL 参数的话「搜不到时页面写什么」在预览站永远看不到（2026-11-19 实测）。
+    // 检索走 **POST + body**。这个分支要**逐字段**跟上 `InfrastructureResourceQuery`——
+    // 2026-11-19 一天里栽了三次：先是只读 URL 参数、再是忽略 body 里的 keyword、
+    // 再是忽略数组型筛选（芯片点了表格不动）。每次都是「替身不忠实，看着像产品坏了」。
+    // 支持面写在下方注释表里；守卫（tests/mockQueryCoverage.test.ts）拿它跟 TS 接口对账。
+    //
+    //   已支持：keyword / productTypes / resourceTypes / environments / structureStatuses
+    //          / parentPath / sourceIds / sortBy / sortOrder / pageNum / pageSize
+    //   有意忽略：matchMode（示例数据不需要模糊/前缀区分；面板默认 contains）
     const payload = requestBody && typeof requestBody === 'object' ? requestBody : {};
-    const kw = String(payload.keyword ?? '').trim().toLowerCase();
-    const rows = RESOURCE_SEARCH_MOCK.records || [];
-    // 数组型筛选（芯片/下拉）：页面点了芯片会带 productTypes 重查，mock 不跟着筛的话
-    // 表格一动不动——看起来像「芯片没生效」，实际是替身没跟上（2026-11-19 踩到）。
-    const ARRAY_FILTERS = [
+    const asArray = (value) => (Array.isArray(value) ? value : []);
+    let hit = RESOURCE_SEARCH_MOCK.records || [];
+
+    // 精确匹配型（数组）
+    for (const [param, field] of [
       ['productTypes', 'productType'],
       ['resourceTypes', 'resourceType'],
-      ['environments', 'environment'],
-    ];
-    let hit = rows;
-    for (const [param, field] of ARRAY_FILTERS) {
-      const wanted = Array.isArray(payload[param]) ? payload[param] : [];
+      ['structureStatuses', 'structureStatus'],
+      ['sourceIds', 'sourceId'],
+    ]) {
+      const wanted = asArray(payload[param]);
       if (wanted.length) hit = hit.filter((row) => wanted.includes(row[field]));
     }
+    // environments 是记录上的数组字段：任一命中即算命中
+    const envs = asArray(payload.environments);
+    if (envs.length) {
+      hit = hit.filter((row) => asArray(row.environments).some((env) => envs.includes(env)));
+    }
+    // parentPath：库包含表——前缀匹配
+    const parentPath = typeof payload.parentPath === 'string' ? payload.parentPath.trim() : '';
+    if (parentPath) {
+      hit = hit.filter((row) => asArray(row.parentPaths).some((path) => String(path).startsWith(parentPath)));
+    }
+    // keyword：任一行任一字段包含即命中
+    const kw = String(payload.keyword ?? '').trim().toLowerCase();
     if (kw) {
       hit = hit.filter((row) => Object.values(row)
         .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)));
     }
-    return { ...RESOURCE_SEARCH_MOCK, records: hit, total: hit.length };
+    // 排序：与服务端白名单对齐，未知键忽略
+    const SORTABLE = new Set(['instanceCount', 'lastSeenAt', 'resourceName']);
+    const sortBy = SORTABLE.has(payload.sortBy) ? payload.sortBy : null;
+    if (sortBy) {
+      const dir = payload.sortOrder === 'asc' ? 1 : -1;
+      hit = hit.slice().sort((a, b) => {
+        if (a[sortBy] === b[sortBy]) return 0;
+        return (a[sortBy] > b[sortBy] ? 1 : -1) * dir;
+      });
+    }
+    // 分页：total = 命中总数，records 只给这一页（与后端 2.0.0 契约一致）
+    const total = hit.length;
+    const pageSize = Number(payload.pageSize ?? 100) || 100;
+    const pageNum = Math.max(1, Number(payload.pageNum ?? 1) || 1);
+    return {
+      ...RESOURCE_SEARCH_MOCK,
+      records: hit.slice((pageNum - 1) * pageSize, pageNum * pageSize),
+      total,
+    };
   }
   if (path.endsWith('/infrastructure/resource-locator/catalog-stats')) return RESOURCE_CATALOG_STATS_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/sources')) return RESOURCE_SOURCES_MOCK;
