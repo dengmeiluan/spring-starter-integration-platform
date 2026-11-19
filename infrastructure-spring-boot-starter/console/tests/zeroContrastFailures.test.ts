@@ -66,14 +66,20 @@ test('不得再用 `<Tag color={...}>`（会走 antd 调色板，对比度必然
 
 test('SemanticTag 的色调必须来自受控枚举（不接受任意字符串）', () => {
   const src = readFileSync(join(SRC, 'components', 'SemanticTag.tsx'), 'utf8');
+  // 2026-11-19 刀1：枚举扩到八档——语义五档 + 分类色三档（cyan/violet/purple，
+  // 承载产品族/资源类型「身份」，与状态语义正交）。仍是受控枚举，不接受任意字符串。
+  const tones = ['success', 'warning', 'error', 'info', 'neutral', 'cyan', 'violet', 'purple'];
+  const pattern = new RegExp(
+    `type SemanticTagTone\\s*=?[\\s\\S]{0,120}?${tones.map((t) => `'${t}'`).join('\\s*\\|\\s*')}`,
+  );
   assert.match(
     src,
-    /type SemanticTagTone\s*=\s*'success'\s*\|\s*'warning'\s*\|\s*'error'\s*\|\s*'info'\s*\|\s*'neutral'/,
-    'SemanticTag 的 tone 必须是受控枚举——任意字符串会让色值失控',
+    pattern,
+    'SemanticTag 的 tone 必须是受控枚举（语义五档 + 分类色三档）——任意字符串会让色值失控',
   );
   // 每个色调都要有对应 CSS 类
   const css = readFileSync(join(SRC, 'styles', 'polish.css'), 'utf8');
-  for (const tone of ['success', 'warning', 'error', 'info', 'neutral']) {
+  for (const tone of tones) {
     assert.ok(
       css.includes(`.infra-semantic-tag--${tone}`),
       `polish.css 缺少 .infra-semantic-tag--${tone} —— 类名悬空会让该色调变成无样式`,

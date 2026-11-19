@@ -201,3 +201,58 @@ test('抽屉未设置值弱化档——无复制钮的 detail-copy 降权（对�
   );
 });
 }
+
+// ── 原产品身份色同源契约（2026-11-19 刀1 接线）──────────────────
+{
+// 合并域成员块裸作用域隔离：顶部块的 drawerSource 此处不可见，本块自读三源。
+const here3 = path.dirname(fileURLToPath(import.meta.url));
+const drawerSource3 = stripComments(readFileSync(
+  path.resolve(here3, '../src/features/connections/DetailDrawer.tsx'),
+  'utf8',
+));
+const tableSource = stripComments(readFileSync(
+  path.resolve(here3, '../src/features/connections/ConnectionsTable.tsx'),
+  'utf8',
+));
+const columnsSource = stripComments(readFileSync(
+  path.resolve(here3, '../src/features/connections/connectionColumnRenderers.tsx'),
+  'utf8',
+));
+
+test('产品身份色三视图同源：抽屉标题、产品列、诊断展开区都走 productFamilyTone', () => {
+  // 「同产品跨视图恒同色」的口径不在 CSS，而在三处渲染点共用同一个纯函数。
+  // 抽屉标题曾用固定 neutral——同产品在表格是 cyan、到抽屉变灰，身份色立法
+  // （分类档=身份，2026-11-19 刀1）后三处必须同源：任何一处换成字面量 tone
+  // 或另写一份映射，这条就红。
+  assert.match(
+    drawerSource3,
+    /<SemanticTag tone=\{productFamilyTone\(selected\.productType\)\}>{connectionProductLabel\(selected\.productType\)}<\/SemanticTag>/,
+    '抽屉标题产品标签必须走 productFamilyTone(selected.productType)（不再是固定 neutral）',
+  );
+  assert.match(
+    columnsSource,
+    /<SemanticTag tone=\{productFamilyTone\(value\)\} title=\{connectionProductLabel\(value\)\}>/,
+    '产品列 tone 锚点失效——与抽屉不再是同一函数',
+  );
+  // 诊断展开区（验证失败行的行内诊断）同款口径：排查「哪个产品连不上」时，
+  // 产品身份色正是要一眼认出的线索。
+  assert.match(
+    tableSource,
+    /<SemanticTag tone=\{productFamilyTone\(record\.productType\)\}>{connectionProductLabel\(record\.productType\)}<\/SemanticTag>/,
+    '诊断展开区产品文本未接同款 tone——第三处视图漂移',
+  );
+  // 三处的 tone 都必须从 connectionPagePresentation 单一实现导入（防复制映射函数）
+  const sources: Array<[string, string]> = [
+    ['DetailDrawer', drawerSource3],
+    ['connectionColumnRenderers', columnsSource],
+    ['ConnectionsTable', tableSource],
+  ];
+  for (const [name, src] of sources) {
+    assert.match(
+      src,
+      /import \{[^}]*productFamilyTone[^}]*\} from '\.\/connectionPagePresentation';/,
+      `${name} 的 productFamilyTone 必须从 connectionPagePresentation 导入（单源）`,
+    );
+  }
+});
+}

@@ -9,7 +9,7 @@ import HitSegments from '../../components/HitSegments';
 import { MASKED_SECRET } from '../../pages/secretVisibility';
 import { connectionArchitectureLabel, connectionClientConfigBlockedReason, connectionCopyActionHint, connectionProviderLabel } from './connectionCapabilities';
 import { connectionCredentialPresentation, connectionHealthRowPresentation, connectionNamespaceIdentity, connectionProductLabel, connectionProductionBadge, preferredConnectionCopyFormat } from './connectionsView';
-import { copyLabel, credentialStatusTone, displayValue } from './connectionPagePresentation';
+import { copyLabel, credentialStatusTone, displayValue, productFamilyTone } from './connectionPagePresentation';
 import SemanticTag from '../../components/SemanticTag';
 
 /**
@@ -100,10 +100,13 @@ export function buildConnectionColumnRenderers(
       title: '产品',
       dataIndex: 'productType',
       // title 兜底：列宽收紧后长品名（Elasticsearch）Tag 截断时仍有原生提示
+      // 2026-11-19 刀1：产品是「身份」不是「状态」——从 antd 默认底 Tag 换分类档
+      // SemanticTag（productFamilyTone 纯函数同值恒同色，与详情抽屉/资源中心产品列
+      // 同一 hash 口径：同产品跨页同色）。HitSegments 命中高亮链保持不动。
       render: (value: string) => (
-        <Tag title={connectionProductLabel(value)}>
+        <SemanticTag tone={productFamilyTone(value)} title={connectionProductLabel(value)}>
           <HitSegments text={connectionProductLabel(value)} kw={searchAppliedKw} active={searchActive} />
-        </Tag>
+        </SemanticTag>
       ),
     },
     name: {

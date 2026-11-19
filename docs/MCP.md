@@ -119,11 +119,11 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
-| `infra_connections` | `list`（只读）/ `refresh`（写） | list：`infra:connection:view`；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
-| `infra_resources` | `search`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序，白名单见下方条目）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
+| `infra_connections` | `list`（只读）/ `refresh`（写） | list：`infra:connection:view`；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果（2026-11-19 起 list 响应带 `nextCursor` 游标，见下方条目）；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
+| `infra_resources` | `search`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
 | `infra_platform_links` | `list`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
-| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `diff`（全部只读） | `infra:config:view`（五个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
+| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff`（全部只读） | `infra:config:view`（六个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
 | `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:resource-locator:view`（任一即可进门，结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]；2026-11-19 起支持 `offset` 翻页（`offset+limit ≤ 200`，见下方条目）。依赖 PG 投影表，未装配时明确报错 |
 | `infra_mcp_admin` | `calls`（只读） | **仅 ADMIN 角色 key**（权限串含 `infra:mcp:key:manage-all`，`McpKeyRole.of` 是唯一角色来源；列表层 tools/list / 服务卡对该工具按角色收窄，执行层 invoker 再判一次——双保险） | 调用留档分页查询（2026-11-19 刀3）：`records`（method/tool/IP/UA/HTTP/requestId/`at`/`ms`/`ok`/keyId/keyName/billable）+ `total`（本页条数口径）+ `truncated`/`limit`/`offset`/`source`/`durable`。与 REST `GET /keys/calls` **同源同语义**（同一 `McpKeyService#calls` 链、同一 `McpCallFilter`，不复制判定）；参数 `keyId`/`window`(`all\|1h\|24h\|7d`)/`status`(`ok\|fail\|all`)/`minMs`/`keyword`/`limit`（默认 20、上限 200，超限 `-32602` 而非静默收敛——审计导出是典型滥用面）/`offset`（≥0） |
 > 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`
@@ -151,6 +151,37 @@ null/空白项跳过、trim+大写归一（四态是封闭枚举，归一后取�
   链接两工具同口径）。未传时走既有 BM25 打分序，默认序完全不变；显式排序覆盖打分序
   （用户点列头的意图优先，服务端既定取舍）。`completion/complete` 的 `sortBy` 候选按
   工具三分家，与各自校验白名单同源。
+
+2026-11-19 起，`infra_connections.list` 与 `infra_resources.search` 支持**游标续页**
+（此前只有 `pageNum` 偏移翻页——数据在两次调用之间漂移时会漏行/重行）：
+
+- **用法**：响应新增 `nextCursor` 字段（string|null，**null=没有更多**）；把原值回传到
+  `cursor` 参数取下一页。`cursor` 与 `pageNum` **互斥**（同传 `-32602`）；续页不必重抄
+  `sortBy`/`sortOrder`（缺省继承游标上下文），但给了且与首页不同、或改了 `pageSize`，
+  一律 `-32602`（翻页途中换序/换窗口必然漏/重）。游标是不透明 Base64 串，跨工具混用
+  （连接的游标拿到资源工具）会被 `-32602` 拒下。
+- **两种模式（按是否显式带 `sortBy`）**：带 `sortBy` 时游标编码末行的排序键值+稳定键，
+  续页按「(排序键, 稳定键) 复合大于游标值」切片——**真键分页（keyset），抗数据漂移**
+  （推荐用法）；未带 `sortBy`（默认序）时游标只编码「下一页页码+末行稳定键」做**尽力
+  防重**（续页掐掉与上页末行同稳定键的头部行），首版诚实：默认序下整页级漂移窗口仍在
+  （资源侧带关键词时是 BM25 打分序，行上取不出可比较的键），**推荐客户端带 `sortBy`
+  用游标**。键分页从游标所在页向后扫描（服务接口只有 pageNum 形态，键过滤无法下推
+  SQL），扫描页数有硬上限 50，到上限如实返回已收集行+继续游标、不谎称翻完。
+- **REST 侧不动**：这是 MCP 面的翻页增强，REST 端点保持 `pageNum`/`pageSize` 契约。
+
+2026-11-19 起，`infra_config_center` 新增 `get-configs`（复数，**批量取原文**）——排障
+对比 5-10 份配置时逐份 `get-config` 要打满整轮工具调用：
+
+- **入参**：`namespaceId`（必填）+ `dataIds`（必填，字符串数组 **1~10 条**，超 10 条
+  `-32602` 带上限值；空数组/非数组/含空项同样 `-32602`）+ `group`（可选，与
+  `get-config` 同语义）。
+- **出参**：`records[]` 每项 `{dataId, content?, format?, sizeBytes?, truncated?, masked?,
+  error?}`——**逐项隔离失败**：某条 404 / 分组白名单拒 / 数据面超时，只落该项的
+  `error` 短码（`NAMESPACE_NOT_VISIBLE` / `DATA_PLANE_TIMEOUT` / `CONFIG_NOT_FOUND`，
+  与 REST 错误码同名），其余照常返回，**绝不整批连坐**；顶层 `errors` 字段计失败条数。
+- **守卫与配额**：每项都走 `getConfig` 同一条链（可见命名空间 / group 白名单 / 生产
+  脱敏 / 截断），零旁路；配额按「一次 tools/call 一条」计（批量不放大计费，反向由
+  上限 10 收敛——本工具面向排障对比，不是配置导出）。
 
 2026-11-19 起，`infra_unified_search.search` 支持 `offset` 翻页（此前只有 `limit≤20`，
 命中多于第一页时模型拿不到后续）：语义为**先按既有全序（title 精确置顶 → 相关度 →

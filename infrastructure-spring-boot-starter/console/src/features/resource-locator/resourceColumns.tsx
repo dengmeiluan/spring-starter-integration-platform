@@ -28,8 +28,13 @@ import {
   resourceDisplayName,
   resourceIdentitySubtitle,
   resourceTypeLabel,
+  resourceTypeTone,
   structureStatusPresentation,
 } from './resourceLocatorView.ts';
+// 2026-11-19 刀1：产品列色与连接中心同 hash 口径——productFamilyTone 是连接侧
+// connectionPagePresentation 的导出纯函数（无 React/运行时依赖，仅类型 import），
+// 资源侧直接消费它，保证「同产品跨页同色」不需要两处各写一份映射。
+import { productFamilyTone } from '../connections/connectionPagePresentation';
 import { shardBadge, truncateAroundKeyword } from './resourceNameView';
 import { widthOf } from './resourceTablePrefs';
 
@@ -142,10 +147,15 @@ export function buildResourceColumns(
         );
       },
     },
+    // 2026-11-19 刀1：资源类型/产品是「身份」字段，从纯文本（2026-11-13 坐标台的
+    // 「文字不用胶囊」决策）升为分类档 SemanticTag——身份色让同类资源一眼成组。
+    // 外层 span.infra-resource-kind 保留：一是不透明 tag 底之外的字号/nowrap/ellipsis
+    // 兜底仍由它承担，二是该 CSS 类不在本次可改清单内、失去消费者会被死样式守卫
+    // 抓红；tag 自身字色/底色由 .infra-semantic-tag--* 规则（更高特异性）接管。
     { title: '资源类型', dataIndex: 'resourceType', width: widthOf({ key: 'resourceType', width: 110 }, tablePrefs.widths),
-      onHeaderCell: () => resourceColumnResize('resourceType', widthOf({ key: 'resourceType', width: 110 }, tablePrefs.widths)), render: (_, record) => <span className="infra-resource-kind"><HitSegments text={resourceTypeLabel(record.resourceType)} kw={searchAppliedKw} active={searchActive} /></span> },
+      onHeaderCell: () => resourceColumnResize('resourceType', widthOf({ key: 'resourceType', width: 110 }, tablePrefs.widths)), render: (_, record) => <span className="infra-resource-kind"><SemanticTag tone={resourceTypeTone(record.resourceType)}><HitSegments text={resourceTypeLabel(record.resourceType)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
     { title: '产品', dataIndex: 'productType', width: widthOf({ key: 'productType', width: 120 }, tablePrefs.widths),
-      onHeaderCell: () => resourceColumnResize('productType', widthOf({ key: 'productType', width: 120 }, tablePrefs.widths)), render: (value) => <span className="infra-resource-kind"><HitSegments text={productTypeLabel(value)} kw={searchAppliedKw} active={searchActive} /></span> },
+      onHeaderCell: () => resourceColumnResize('productType', widthOf({ key: 'productType', width: 120 }, tablePrefs.widths)), render: (value) => <span className="infra-resource-kind"><SemanticTag tone={productFamilyTone(value)}><HitSegments text={productTypeLabel(value)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
     {
       title: '环境', dataIndex: 'environments', width: widthOf({ key: 'environments', width: 150 }, tablePrefs.widths),
       onHeaderCell: () => resourceColumnResize('environments', widthOf({ key: 'environments', width: 150 }, tablePrefs.widths)),

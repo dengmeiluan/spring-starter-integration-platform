@@ -343,6 +343,13 @@ interface CallFiltersDraft {
   minMs: number;
   /** 作用域 key；空串 = 全部 key（与 selectedKeyId 的 null 语义对齐）。 */
   keyId: string;
+  /**
+   * 列头排序（三态循环）。null = 默认序（数据面返回序）。
+   *
+   * <p>排序并入筛选同一 scope 而不是另开草稿键：「五项筛选 + 排序」合起来才是
+   * 「我在怎么读这张表」的完整现场，刷新后要回就一起回（半场恢复比不恢复更迷惑）。
+   */
+  sort: { by: AuditSortBy; dir: 'asc' | 'desc' } | null;
 }
 
 /** 草稿默认值 = 「清空筛选」后的现场；回写到与它深比较相等时 hook 等价清除，不留陈稿。 */
@@ -352,6 +359,7 @@ const CALL_FILTERS_DRAFT_DEFAULT: CallFiltersDraft = {
   status: 'all',
   minMs: 0,
   keyId: '',
+  sort: null,
 };
 
 const asPercent = (used: number, quota: number): number => {
@@ -411,6 +419,29 @@ const callSource = (call: McpCallRow): string => {
     return 'browser';
   }
   return 'http';
+};
+
+/*
+ * 2026-11-19 列头排序刀：05 审计表可排序列（此前只有 时间/耗时 两列，状态/工具/key
+ * 只能看不能排——「最近发生了什么」「哪个工具的调用聚在一起」要靠肉眼扫）。
+ * 九列里挑渲染形态可比较的五列：时间(at)/KEY(keyName)/方法·工具(tool)/状态(ok)/耗时(ms)；
+ * 来源/IP/UA/requestId 四列是自由文本长串，排了序也没人读得出次序含义，不设排序。
+ */
+type AuditSortBy = 'at' | 'key' | 'tool' | 'ok' | 'ms';
+const AUDIT_SORT_KEYS: readonly AuditSortBy[] = ['at', 'key', 'tool', 'ok', 'ms'];
+
+/**
+ * 草稿恢复的排序态消毒：sessionStorage 里的旧载荷（本刀之前存的五项草稿没有 sort 字段）
+ * 或手改过的脏值（by 不在五列内、dir 不是升/降）都回落 null（默认序），不让坏值进排序比较器。
+ */
+const normalizeAuditSort = (value: unknown): { by: AuditSortBy; dir: 'asc' | 'desc' } | null => {
+  const sort = value as { by?: unknown; dir?: unknown } | null;
+  if (!sort || typeof sort !== 'object'
+    || !AUDIT_SORT_KEYS.includes(sort.by as AuditSortBy)
+    || (sort.dir !== 'asc' && sort.dir !== 'desc')) {
+    return null;
+  }
+  return { by: sort.by as AuditSortBy, dir: sort.dir };
 };
 
 const keyStatus = (key: McpKeyRecord): { label: string; tone: 'success' | 'warning' | 'neutral' } => {
@@ -809,6 +840,26 @@ export default function McpAccessPage() {
    */
   const [nearLimitOnly, setNearLimitOnly] = useState(false);
   const [keySort, setKeySort] = useState<'created' | 'lastUsed' | 'today' | 'name'>('created');
+  /*
+   * 2026-11-19 密度刀：04 台账双视图。卡片流（默认，现状不动）信息全但一把 key 七行
+   * 元素，长台账纵向扫十几把要滚几屏；表格视图一屏扫完（名称+前缀/状态/角色/可写/
+   * 工具数/最近使用/行尾操作）。偏好持久化对齐 railCollapsed 键模式。
+   * 键已登记（prefsKeys.ts，Lead 补记）；prefsAllowlist 双向对账以键名字面量在场为准。
+   */
+  const keyViewPrefKey = 'infra.mcp.keyView.v1';
+  const [keyView, setKeyView] = useState<'card' | 'table'>(() => {
+    try {
+      // 只认 'table' 一个显式值：脏值/旧载荷一律回默认卡片流（新键，无历史形态要兼容）
+      return window.localStorage.getItem(keyViewPrefKey) === 'table' ? 'table' : 'card';
+    } catch {
+      return 'card';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(keyViewPrefKey, keyView);
+    } catch { /* 隐私模式：忽略 */ }
+  }, [keyView]);
   /** 台账分批（同 toolReveal 范式）：key 多的宿主一次铺开整列，默认 30 把 + 按需展开。 */
   const [keyReveal, setKeyReveal] = useState(LIST_REVEAL_STEP);
   useEffect(() => {
@@ -828,6 +879,19 @@ export default function McpAccessPage() {
   useEffect(() => {
     setCallsMiniExpanded(false);
   }, [selectedKeyId]);
+  /**
+   * 05 审计表排序态：三态循环 升 → 降 → 默认序（数据面返回序，即时间倒序的存储顺序）。
+   *
+   * <p>「再点回默认」而不是停在降序——默认序是数据面返回序，「找回去」不能靠再点两下
+   * （对齐 R60 配置中心 nextListSort 的既有循环语言）。
+   *
+   * <p>初值从 mcp.calls.filters 草稿播种并经 normalizeAuditSort 消毒——旧载荷没有
+   * sort 字段，直接当 null 默认序。声明放在这里（而不是 05 渲染段）是因为草稿回写
+   * effect 要读它：块级作用域下「先用后声明」是 TS 错误。
+   */
+  const [callSort, setCallSort] = useState<{ by: AuditSortBy; dir: 'asc' | 'desc' } | null>(
+    () => normalizeAuditSort(callFiltersDraft.value.sort),
+  );
   /* 草稿回写（2026-11-19）：五项任何一变就打包写回同一个 scope。挂载首帧的回声
      （播种值原样写回）由 hook 的回声守卫吸收——否则 StrictMode 双跑 effect 会把
      「已恢复」徽标当场抹掉。五项复位成默认时深比较相等 → hook 等价清除，不留陈稿。 */
@@ -842,8 +906,10 @@ export default function McpAccessPage() {
       status: callStatus,
       minMs: callMinMs,
       keyId: selectedKeyId ?? '',
+      // 排序是同一份现场的一部分（2026-11-19 列头排序刀并入本 scope，不新开草稿键）
+      sort: callSort,
     });
-  }, [callKeyword, callWindow, callStatus, callMinMs, selectedKeyId, saveCallFiltersDraft]);
+  }, [callKeyword, callWindow, callStatus, callMinMs, selectedKeyId, callSort, saveCallFiltersDraft]);
 
   // ── 一次性明文弹窗（三铁律见 JSX） ────────────────────────────────────────
   const [secretModal, setSecretModal] = useState<{ key: McpKeyRecord; secret: string; rotated: boolean } | null>(null);
@@ -1995,7 +2061,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   const CALL_PAGE_SIZE = 50;
   const [callPage, setCallPage] = useState(0);
   /**
-   * 排序：默认按时间倒序（存储顺序）。
+   * 排序的应用面（状态声明与三态语义见上方 selectedKeyId 段的 callSort）。
    *
    * <p>排序必须在**分页之前**：只在当前这 50 条里排，得到的是「这一页里最慢的那条」，
    * 而用户问的是「整个窗口里哪条最慢」——两者差得很远，而且不会报错。
@@ -2003,12 +2069,26 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
    * <p>客户端排序（不是服务端）：数据已经在手里，瞬时切换；口径也如实写在表头提示里
    * ——排的是已加载的窗口，不是全量账本。
    */
-  const [callSort, setCallSort] = useState<{ by: 'at' | 'ms'; dir: 'asc' | 'desc' }>({ by: 'at', dir: 'desc' });
   const sortedCalls = useMemo(() => {
+    if (!callSort) {
+      // 默认序 = 数据面返回序：不复制不排序，「没开排序」不该重建数组引用
+      return filteredCalls;
+    }
+    const by = callSort.by;
     const factor = callSort.dir === 'asc' ? 1 : -1;
     return [...filteredCalls].sort((left, right) => {
-      const pick = (call: McpCallRow) => (callSort.by === 'ms' ? (call.ms ?? 0) : (call.at ?? 0));
-      const delta = pick(left) - pick(right);
+      const delta = by === 'key' || by === 'tool'
+        ? (by === 'key'
+          // KEY 列按 key 名排：名字是人的叫法，keyId 只是机器标识（名同名不同 key 极少，兜住即可）
+          ? (left.keyName ?? '').localeCompare(right.keyName ?? '')
+          // 方法·工具列按工具排（排障问的是「这工具的调用都聚在一起」）；缺 tool 的行
+          // （REST 直连等）回落 method——它们本来也只有方法可排。
+          : (left.tool ?? left.method ?? '').localeCompare(right.tool ?? right.method ?? ''))
+        : (() => {
+          // 数字列：耗时(ms) / 状态(ok，失败=0 成功=1——升序时失败在前，正是排障想先看的)
+          const pick = (call: McpCallRow) => (by === 'ms' ? (call.ms ?? 0) : by === 'ok' ? (call.ok ? 1 : 0) : (call.at ?? 0));
+          return pick(left) - pick(right);
+        })();
       // 同值时按时间倒序兜底：耗时相同的行不该在每次重排时跳来跳去
       return delta === 0 ? ((right.at ?? 0) - (left.at ?? 0)) : delta * factor;
     });
@@ -3260,6 +3340,27 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <span className="mcp-card-title">密钥台账</span>
         <span className="mcp-card-note">{filteredKeys.length}/{keys.length}</span>
       </div>
+      {/* 双视图切换（2026-11-19 密度刀）：对齐 02 工具目录「分组/细粒度」segmented 先例
+          （card-head 之下、filter-row 之上的同一位置）。卡片是默认——信息全；表格给长台账
+          纵向扫描。偏好记忆在 infra.mcp.keyView.v1（见 state 声明处的「键待注册」注释）。 */}
+      <div className="mcp-segmented" role="group" aria-label="台账视图">
+        <button
+          type="button"
+          className={`mcp-segment${keyView === 'card' ? ' is-active' : ''}`}
+          aria-pressed={keyView === 'card'}
+          onClick={() => setKeyView('card')}
+        >
+          卡片视图
+        </button>
+        <button
+          type="button"
+          className={`mcp-segment${keyView === 'table' ? ' is-active' : ''}`}
+          aria-pressed={keyView === 'table'}
+          onClick={() => setKeyView('table')}
+        >
+          表格视图
+        </button>
+      </div>
       {nearLimitOnly ? (
         <p className="mcp-note mcp-note-tight">
           正在只看「即将耗尽」的 {kpi.nearLimit} 把。
@@ -3343,7 +3444,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         </div>
       ) : null}
       <div className="mcp-key-list">
-        {filteredKeys.slice(0, keyReveal).map((key) => {
+        {keyView === 'card' ? (filteredKeys.slice(0, keyReveal).map((key) => {
           const status = keyStatus(key);
           const todayPercent = asPercent(key.todayCount ?? 0, key.dailyQuota);
           const monthPercent = asPercent(key.monthCount ?? 0, key.monthlyQuota);
@@ -3459,7 +3560,79 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </div>
             </div>
           );
-        })}
+        })) : (
+          /* 表格视图（2026-11-19 密度刀）：自绘 grid 对齐 05 审计表模式——本页零 antd Table
+             是既有纪律。紧凑行一列一事实：名称·前缀 / 状态 / 角色 / 可写 / 工具数 / 最近使用 /
+             行尾操作。配额条、权限串 chips、白名单明细留在卡片视图与右侧检查器（行点击即选中
+             进检查器，与卡片点名称同一链路）——表格视图的职责是「扫」，不是「全」。 */
+          <div className="mcp-table mcp-key-table" role="table" aria-label="密钥台账表格">
+            <div className="mcp-table-row is-head mcp-key-grid" role="row">
+              <span role="columnheader">名称 · 前缀</span>
+              <span role="columnheader">状态</span>
+              <span role="columnheader">角色</span>
+              <span role="columnheader">可写</span>
+              <span role="columnheader" title="白名单为空 = 全部工具">工具</span>
+              <span role="columnheader">最近使用</span>
+              <span role="columnheader">操作</span>
+            </div>
+            {filteredKeys.slice(0, keyReveal).map((key) => {
+              const status = keyStatus(key);
+              return (
+                <div
+                  key={key.id}
+                  className={`mcp-table-row mcp-key-grid mcp-key-row${selectedKeyId === key.id ? ' is-picked' : ''}`}
+                  role="row"
+                  // 行点击=选中进检查器（与卡片整卡点击同链路）；键盘/读屏路径是行内
+                  // 「名称」按钮（同卡片的既定裁决：行不可聚焦，避免与行内按钮抢 Tab）。
+                  onClick={() => setSelectedKeyId(key.id)}
+                >
+                  <span role="cell" data-label="名称" className="mcp-key-cell-name">
+                    <button
+                      type="button"
+                      className="mcp-key-name-button"
+                      aria-pressed={selectedKeyId === key.id}
+                      title={key.name || '（未命名）'}
+                      onClick={(event) => { event.stopPropagation(); setSelectedKeyId(key.id); }}
+                    >
+                      {key.name || '（未命名）'}
+                    </button>
+                    <span className="mcp-muted">{key.prefix || '—'}</span>
+                  </span>
+                  <span role="cell" data-label="状态"><SemanticTag tone={status.tone}>{status.label}</SemanticTag></span>
+                  <span role="cell" data-label="角色"><span className="mcp-flag">{key.role}</span></span>
+                  <span role="cell" data-label="可写">
+                    {key.allowWrite ? <span className="mcp-flag is-write">可写</span> : <span className="mcp-muted">—</span>}
+                  </span>
+                  <span role="cell" data-label="工具">{key.allowedTools.length || tools.length}</span>
+                  <span role="cell" data-label="最近使用" className="mcp-cell-mono">{formatEpoch(key.lastUsedAt)}</span>
+                  {/* 行尾操作：明文路径（复制 key）/编辑/轮换保主要按钮，撤销（不可逆）
+                      收在行尾最末并保留 is-danger；前缀复制/接入配置/审计跳转仍在卡片视图
+                      与检查器里——表格行放不下七个按钮，取舍依据是「扫台账时最常用的动作」。 */}
+                  <span role="cell" data-label="操作" className="mcp-key-row-actions">
+                    <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); void copyKeySecret(key); }}>
+                      复制 key
+                    </button>
+                    {canIssue ? (
+                      <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); openEditForm(key); }}>
+                        编辑
+                      </button>
+                    ) : null}
+                    {canIssue ? (
+                      <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); runRotate(key); }}>
+                        轮换
+                      </button>
+                    ) : null}
+                    {canRevoke ? (
+                      <button type="button" className="mcp-link-button is-danger" onClick={(event) => { event.stopPropagation(); runRevoke(key); }}>
+                        撤销
+                      </button>
+                    ) : null}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {filteredKeys.length > keyReveal ? (
           /* 台账分批尾部（同工具清单范式）：默认 30 把，长台账按需展开 */
           <button
@@ -3921,17 +4094,21 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     safeCallPage * CALL_PAGE_SIZE + CALL_PAGE_SIZE,
   );
 
-  /** 点击列头：同列翻转方向，换列则从「大到小」开始（先看最慢的）。 */
-  const toggleCallSort = (by: 'at' | 'ms') => {
-    setCallSort((current) => (current.by === by
-      ? { by, dir: current.dir === 'asc' ? 'desc' : 'asc' }
-      : { by, dir: 'desc' }));
+  /** 点击列头：同列 升→降→默认序 三态循环，换列从升序开始（对齐 R60 配置中心 nextListSort 语言）。 */
+  const toggleCallSort = (by: AuditSortBy) => {
+    setCallSort((current) => {
+      if (current?.by !== by) {
+        return { by, dir: 'asc' };
+      }
+      return current.dir === 'asc' ? { by, dir: 'desc' } : null;
+    });
     setCallPage(0);
   };
-  const sortAria = (by: 'at' | 'ms') => (callSort.by === by
+  const sortAria = (by: AuditSortBy) => (callSort?.by === by
     ? (callSort.dir === 'asc' ? 'ascending' as const : 'descending' as const)
     : 'none' as const);
-  const sortMark = (by: 'at' | 'ms') => (callSort.by === by ? (callSort.dir === 'asc' ? ' ↑' : ' ↓') : '');
+  /* 列头符号对齐 R60 配置中心：当前列 ↑/↓，其余可排序列 ↕（「这列能点」的常显暗示）。 */
+  const sortMark = (by: AuditSortBy) => (callSort?.by === by ? (callSort.dir === 'asc' ? ' ↑' : ' ↓') : ' ↕');
   /**
    * 排序按钮的可读名称。
    *
@@ -3939,8 +4116,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
    * 只能从字形看出来。给它一句完整的话：既让读屏能听懂，也让自动化探针有个稳定的选择器
    * （我 2026-11-19 在这张表上点错容器两次，都是因为只能靠 class+文字去猜）。
    */
-  const sortLabel = (by: 'at' | 'ms', name: string) => {
-    if (callSort.by !== by) {
+  const sortLabel = (by: AuditSortBy, name: string) => {
+    if (!callSort || callSort.by !== by) {
       return `按${name}排序（当前未按此列）`;
     }
     return `按${name}排序（当前${callSort.dir === 'asc' ? '升序' : '降序'}）`;
@@ -4203,6 +4380,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 setCallWindow('all');
                 setCallStatus('all');
                 setCallMinMs(0);
+                // 排序并入草稿后，「丢弃恢复的现场」也包含回到默认序（数据面返回序）
+                setCallSort(null);
                 setCallPage(0);
                 if (selectedKeyId) {
                   setSelectedKeyId(null);
@@ -4368,16 +4547,22 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 </button>
                 {auditColHandle(0, '时间')}
               </span>
-              <span role="columnheader">
-                KEY
+              <span role="columnheader" aria-sort={sortAria('key')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('key', 'KEY')} onClick={() => toggleCallSort('key')}>
+                  KEY{sortMark('key')}
+                </button>
                 {auditColHandle(1, 'KEY')}
               </span>
-              <span role="columnheader">
-                方法·工具
+              <span role="columnheader" aria-sort={sortAria('tool')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('tool', '方法·工具')} onClick={() => toggleCallSort('tool')}>
+                  方法·工具{sortMark('tool')}
+                </button>
                 {auditColHandle(2, '方法·工具')}
               </span>
-              <span role="columnheader">
-                状态
+              <span role="columnheader" aria-sort={sortAria('ok')}>
+                <button type="button" className="mcp-sort-button" aria-label={sortLabel('ok', '状态')} onClick={() => toggleCallSort('ok')}>
+                  状态{sortMark('ok')}
+                </button>
                 {auditColHandle(3, '状态')}
               </span>
               {/* 表头把口径带到读者所在位置：页脚那句「来源按 transport 判断、缺失时按 origin 推断」

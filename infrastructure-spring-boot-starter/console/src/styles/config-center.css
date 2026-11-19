@@ -256,6 +256,10 @@
 .config-center-row-group {
   font-size: var(--infra-font-size-group);
   color: var(--qh-text-secondary);
+  /* 2026-11-19 用户热修（截图红框「连对齐都没做到」）：长组名此前裸奔——无断行/溢出处理，
+     160px 轨内被任意字符点撕裂。断点由 JSX 侧 SoftBreakText 插 <wbr>（自然分隔符后），
+     break-word 只兜底无分隔符超长段；禁 anywhere（词中撕裂，dataId 列同判例）。 */
+  overflow-wrap: break-word;
 }
 
 .config-center-row-size {
@@ -493,3 +497,16 @@
 /* 2026-11-19：超长值的展开/收起按钮（阈值 200 字符，见 ConfigContentDrawer）。
    裸色值 #0b6b5f → var(--qh-primary)（令牌纪律 §10.28，值同源）。 */
 .cc-val-toggle { margin-left: 6px; padding: 0 4px; font-size: var(--infra-font-size-tag); cursor: pointer; background: transparent; border: 1px solid currentColor; border-radius: var(--infra-radius-sm); color: var(--qh-primary); }
+
+/* ── 整组对比汇总表（2026-11-19，斥候B「无批量/整组对比」；紧凑写法守样式预算） ──
+   四轨：Data ID(弹性)/配对方式/结论/详情；表头在滚动容器外（滚动只滚行区，表头天然钉住）；
+   行间弱分隔 --qh-fill、表头下缘 --qh-border-secondary——对齐 .config-center-diff-head
+   「行线归零、表头保留下缘」的判例。 */
+.cc-groupdiff{display:flex;flex-direction:column;min-width:0}
+.cc-groupdiff-head,.cc-groupdiff-row{display:grid;grid-template-columns:minmax(0,1fr) 130px 250px 56px;gap:8px;align-items:center;padding:4px 8px}
+.cc-groupdiff-head{color:var(--qh-text-tertiary);font-size:var(--infra-font-size-tag);letter-spacing:.04em;text-transform:uppercase;border-bottom:1px solid var(--qh-border-secondary);background:var(--qh-panel-bg);white-space:nowrap}
+.cc-groupdiff-body{max-height:calc(100vh - 420px);overflow:auto;border:1px solid var(--qh-fill);border-radius:var(--infra-radius-lg)}
+.cc-groupdiff-row+.cc-groupdiff-row{border-top:1px solid var(--qh-fill)}
+.cc-groupdiff-dataid{font-family:var(--qh-mono);font-size:var(--infra-font-size-group);overflow-wrap:break-word}
+.cc-groupdiff-pairing{font-size:var(--infra-font-size-group);color:var(--qh-text-secondary);white-space:nowrap}
+.cc-groupdiff-verdict{display:inline-flex;align-items:center;gap:6px;font-size:var(--infra-font-size-group)}

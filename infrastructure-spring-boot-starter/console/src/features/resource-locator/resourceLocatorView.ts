@@ -296,6 +296,41 @@ export const resourceTypeLabel = (value: string | null | undefined) => (
   value ? RESOURCE_TYPE_LABELS[value] || value : '-'
 );
 
+/* 资源类型 → 分类色档（2026-11-19 刀1「克制的多彩」）：与连接中心 productFamilyTone
+   同一分工——分类色回答「这是哪类东西」，不回答「状态好不好」（状态走语义五档）。
+   映射 = 显式三族分组（同值恒同色）：库表族=cyan、消息族=violet、检索族=purple，
+   枚举外类型回 neutral（未知值不占分类色，避免随手给新类型塞颜色）。
+   ⚠「生产」相关标签不经过本函数（生产红线由 warning 琥珀独占）。
+   取值注意：不写 Record<string,'cyan'> 形态（antd 预设色名守卫会判死），一律下标取。 */
+const RESOURCE_TYPE_TONES = ['cyan', 'violet', 'purple'] as const;
+
+/** 资源类型分类色档（cyan / violet / purple / neutral）。 */
+export type ResourceTypeTone = (typeof RESOURCE_TYPE_TONES)[number] | 'neutral';
+
+const RESOURCE_TYPE_TONE_INDEX: Record<string, number> = {
+  // 库表族（关系型数据的层级对象）
+  INSTANCE: 0,
+  DATABASE: 0,
+  SCHEMA: 0,
+  TABLE: 0,
+  COLLECTION: 0,
+  // 消息族（流与队列的投递对象）
+  TOPIC: 1,
+  CONSUMER_GROUP: 1,
+  QUEUE: 1,
+  EXCHANGE: 1,
+  DATA_STREAM: 1,
+  // 检索族（搜索侧的索引对象）
+  INDEX: 2,
+  ALIAS: 2,
+};
+
+/** 资源类型 → 分类色档：已知类型按三族分组恒定映射，未知/空值回 neutral。 */
+export const resourceTypeTone = (value: string | null | undefined): ResourceTypeTone => {
+  const index = RESOURCE_TYPE_TONE_INDEX[(value ?? '').trim().toUpperCase()];
+  return index === undefined ? 'neutral' : RESOURCE_TYPE_TONES[index];
+};
+
 const RESOURCE_TYPE_ORDER = Object.keys(RESOURCE_TYPE_LABELS);
 
 const resourceTypeRank = (value: string) => {

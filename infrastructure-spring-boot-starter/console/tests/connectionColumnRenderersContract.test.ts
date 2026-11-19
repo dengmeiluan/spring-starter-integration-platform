@@ -56,3 +56,33 @@ test('双锁：silent 分支不得渲染 JSX（null 是契约本体）', () => {
     'silent 早退必须只有一处',
   );
 });
+
+test('产品列走 productFamilyTone 分类档（2026-11-19 刀1），HitSegments 命中链保留', () => {
+  // 产品是「身份」字段：色相由 productFamilyTone 纯函数决定（同值恒同色、与详情
+  // 抽屉/资源中心产品列同一 hash 口径），不允许再退回 antd 默认底 Tag——那会让
+  // 同一产品在三个视图里三副面孔。
+  assert.match(
+    renderers,
+    /<SemanticTag tone=\{productFamilyTone\(value\)\} title=\{connectionProductLabel\(value\)\}>/,
+    '产品列必须以 productFamilyTone(value) 为 tone、label 为 title——字面量锚点',
+  );
+  assert.doesNotMatch(
+    renderers,
+    /<Tag title=\{connectionProductLabel/,
+    '产品列回退到 antd 默认底 Tag——分类色口径被破坏',
+  );
+  // tone 必须来自 connectionPagePresentation 的单一实现（防有人复制一份映射进来）
+  assert.match(
+    renderers,
+    /import \{ copyLabel, credentialStatusTone, displayValue, productFamilyTone \} from '\.\/connectionPagePresentation';/,
+    'productFamilyTone 必须自 connectionPagePresentation 导入（单源）',
+  );
+  // 命中高亮链是结果内查找的反馈闭环，接线换壳不得丢
+  const productRender = /product: \{[\s\S]*?\n    \},\n    name: \{/.exec(renderers);
+  assert.ok(productRender, '产品列 render 锚点失效（列定义结构变了），需同步本守卫');
+  assert.match(
+    productRender[0],
+    /<HitSegments text=\{connectionProductLabel\(value\)\} kw=\{searchAppliedKw\} active=\{searchActive\} \/>/,
+    '产品列 HitSegments 命中高亮丢失——查找态反馈闭环断裂',
+  );
+});

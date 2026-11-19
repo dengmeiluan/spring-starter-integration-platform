@@ -1,0 +1,405 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Drawer, Progress, Select, Space, Typography } from 'antd';
+import { diffConfig, listConfigEntries } from '../../api/configCenter';
+import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
+import { softBreakPoints } from './softBreak';
+import {
+  buildGroupDiffPlan,
+  classifyGroupDiff,
+  resolveRightOnlyRows,
+  suggestRightNamespace,
+  summarizeGroupDiff,
+  GROUP_DIFF_MAX_FILES,
+  type GroupDiffOutcome,
+  type GroupDiffRowState,
+} from './groupDiff';
+
+/**
+ * 整组对比抽屉（2026-11-19）：选左右命名空间 → 逐文件调既有 diff API → 汇总表。
+ *
+ * <h3>为什么做成独立抽屉而不是页面态</h3>
+ * 一次整组对比要持有 30 行 × 各自过程态，塞进 ConfigCenterPage（已 1800+ 行）会把
+ * 页面状态区再撑大一截；抽屉自带生命周期（关闭即弃），状态天然归零。
+ * 尺寸语言对齐 ConfigDiffDrawer：同一 useResizableDrawer 拖宽手柄 + 默认 1080
+ * （对比类内容都吃宽度），偏好键独立（两个抽屉各记各的宽度）。
+ *
+ * <h3>请求量取舍</h3>
+ * 开始时先各发 **1 次** configs 列表（左右 ns × group，pageSize 200 = 服务端单页上限；
+ * 一个分组的文件数远够）拿到两侧文件清单，再对**左侧存在的文件**逐个调 diff API
+ * （右侧 dataId 留空 = 后端自动配对，与单文件对比同一语义）；右侧独有文件**不调
+ * diff**（diff 是左侧锚定的，右侧独有调了也只会回「未配对」白打一次数据面），
+ * 由清单差集归并出来。总量 = 2 + 左侧文件数（≤30 截断）。
+ *
+ * <h3>失败隔离</h3>
+ * 逐文件 catch：某一行数据面超时只落该行 error 态（带行内重试），不连坐——
+ * 一个文件拉挂把整组结论废掉，等于一次网络抖动毁掉 30 次已成功的请求。
+ *
+ * <h3>权限与深链（首版取舍）</h3>
+ * 权限对齐页面查看口径：本抽屉只复用 configs/diff 两个既有接口，权限就是
+ * infra:config:view，无单独门（列表能看就能比）。对比态**不进 URL**：弹层动作是
+ * 会话性的（选完即走），且一次对比 = 最多 32 个请求，做成深链会让分享链接一打开
+ * 就触发请求风暴；URL 深链（cc-ns/cc-group/cc-sort）继续只承载「浏览位置」。
+ */
+interface GroupRow {
+  dataId: string;
+  origin: 'left' | 'right-candidate';
+  state: GroupDiffRowState;
+  outcome?: GroupDiffOutcome;
+}
+
+/** 配对方式列的展示文案（与 ConfigDiffDrawer extra 的口径一致）。 */
+const PAIRING_LABEL: Record<string, string> = {
+  EXACT: '同名配对',
+  ENVIRONMENT_NORMALIZED: '环境归一化配对',
+  MANUAL: '手动配对',
+};
+
+export default function GroupDiffDrawer({
+  open,
+  onClose,
+  group,
+  leftNamespaceId,
+  namespaces,
+  onOpenDetail,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** 要整组对比的分组名（两侧同名——这正是整组对比的前提）。 */
+  group: string | null;
+  leftNamespaceId: string | null;
+  namespaces: Array<{ namespaceId: string; namespaceName?: string | null }>;
+  /** 点行内「详情」：复用页面既有单文件 ConfigDiffDrawer 看并排明细。 */
+  onOpenDetail: (dataId: string, rightNamespaceId: string) => void;
+}) {
+  const [rightNamespaceId, setRightNamespaceId] = useState<string | null>(null);
+  /** 列表清单加载失败态（与运行态分开：清单都没有就没法开始，必须能重试）。 */
+  const [listFailed, setListFailed] = useState(false);
+  const [rows, setRows] = useState<GroupRow[]>([]);
+  const [running, setRunning] = useState(false);
+  /** 截断事实：{ totalFiles } = 两侧并集总数（黄条里「该组 N 文件」用真数，不用 30）。 */
+  const [truncation, setTruncation] = useState<{ truncated: boolean; totalFiles: number } | null>(null);
+  /**
+   * 取消与防串台：epoch 计数器。每次开始/取消 +1，运行中的协程发现自己拿的
+   * epoch 过期就停手且回调不再落地——比单一 boolean 强在「取消后立刻重新开始」
+   * 也不会被上一轮慢回包把新结果覆盖掉。
+   */
+  const epochRef = useRef(0);
+
+  /** 右侧默认值：相邻环境推断（规则见 groupDiff.suggestRightNamespace 注释）。 */
+  const suggestedRight = useMemo(
+    () => suggestRightNamespace(namespaces.map((item) => item.namespaceId), leftNamespaceId),
+    [namespaces, leftNamespaceId],
+  );
+
+  // 打开时重置会话态（上一组的结果不该带进这一组），右侧回落到推断默认。
+  useEffect(() => {
+    if (open) {
+      epochRef.current += 1;
+      setRightNamespaceId(null);
+      setRows([]);
+      setTruncation(null);
+      setListFailed(false);
+      setRunning(false);
+    }
+  }, [open, group, leftNamespaceId]);
+
+  const patchRow = useCallback((epoch: number, dataId: string, patch: Partial<GroupRow>) => {
+    if (epochRef.current !== epoch) {
+      return;
+    }
+    setRows((prev) => prev.map((row) => (row.dataId === dataId ? { ...row, ...patch } : row)));
+  }, []);
+
+  const runOne = useCallback(async (epoch: number, leftNs: string, rightNs: string, groupName: string, dataId: string) => {
+    patchRow(epoch, dataId, { state: 'running' });
+    try {
+      const diff = await diffConfig({
+        leftNamespaceId: leftNs,
+        leftGroup: groupName,
+        leftDataId: dataId,
+        rightNamespaceId: rightNs,
+      });
+      const outcome = classifyGroupDiff(diff);
+      patchRow(epoch, dataId, { state: outcome.conclusion, outcome });
+    } catch {
+      // 失败只落本行 error 态：数据面超时 ≠ 两边相同，也 ≠ 仅左（不连坐）
+      patchRow(epoch, dataId, { state: 'error', outcome: undefined });
+    }
+  }, [patchRow]);
+
+  /** 实际生效的右侧：用户没动过下拉时就用推断默认（下拉的显示值同源）。 */
+  const effectiveRight = rightNamespaceId ?? suggestedRight;
+
+  /** 单行重试（失败隔离的另一半：能重试的就不用整组重来）。 */
+  const retryRow = useCallback((dataId: string) => {
+    if (!leftNamespaceId || !effectiveRight || !group) {
+      return;
+    }
+    void runOne(epochRef.current, leftNamespaceId, effectiveRight, group, dataId);
+  }, [leftNamespaceId, effectiveRight, group, runOne]);
+
+  const start = useCallback(async () => {
+    if (!leftNamespaceId || !effectiveRight || !group) {
+      return;
+    }
+    const epoch = epochRef.current + 1;
+    epochRef.current = epoch;
+    setRunning(true);
+    setListFailed(false);
+    setRows([]);
+    setTruncation(null);
+    try {
+      // 两侧清单并行各一页（pageSize 200 = 服务端单页上限；分组文件数远低于它）。
+      const [leftPage, rightPage] = await Promise.all([
+        listConfigEntries({ namespaceId: leftNamespaceId, group, pageNum: 1, pageSize: 200 }),
+        listConfigEntries({ namespaceId: effectiveRight, group, pageNum: 1, pageSize: 200 }),
+      ]);
+      if (epochRef.current !== epoch) {
+        return;
+      }
+      const plan = buildGroupDiffPlan(
+        leftPage.records.map((entry) => entry.dataId),
+        rightPage.records.map((entry) => entry.dataId),
+      );
+      setTruncation({ truncated: plan.truncated, totalFiles: plan.totalFiles });
+      setRows(plan.items.map((item) => ({ ...item, state: 'pending' })));
+      // 并发 ≤3 的小池子：串行 30 个 ≈ 30 次往返太慢，全并发又会对数据面瞬时限流
+      //（仓库里已有模糊通配 504 的前科，数据面对突发是敏感的）；3 路并发 ≈ 10 轮往返，
+      // 速度与礼貌的折中。游标取号，完成即补位。
+      const leftIds = plan.items.filter((item) => item.origin === 'left').map((item) => item.dataId);
+      let cursor = 0;
+      const worker = async () => {
+        while (epochRef.current === epoch) {
+          const index = cursor;
+          cursor += 1;
+          const dataId = leftIds[index];
+          if (dataId === undefined) {
+            return;
+          }
+          await runOne(epoch, leftNamespaceId, effectiveRight, group, dataId);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, leftIds.length) }, worker));
+      if (epochRef.current !== epoch) {
+        return; // 被取消：右侧候选保持 pending，不基于半截 matched 集合下「仅右」结论
+      }
+      // 左侧全部回来后归并右侧候选：被配上对的（回传 rightDataId）不是仅右，
+      // 没配上对的才落 right-only（归并规则在纯函数里，有单测）。
+      setRows((prev) => {
+        const matched = new Set(
+          prev.filter((row) => row.outcome?.rightDataId).map((row) => row.outcome?.rightDataId as string),
+        );
+        const candidates = prev.filter((row) => row.origin === 'right-candidate').map((row) => row.dataId);
+        const rightOnly = new Set(resolveRightOnlyRows(candidates, matched));
+        // 被左侧配上对的右侧候选不单独立行——它的结论已经在那行左侧结果里
+        return prev
+          .filter((row) => !(row.origin === 'right-candidate' && matched.has(row.dataId)))
+          .map((row) => (rightOnly.has(row.dataId) ? { ...row, state: 'right-only' as const } : row));
+      });
+    } catch {
+      // 清单都没拿到：没有可对比的对象，与运行中单行失败分开呈现
+      if (epochRef.current === epoch) {
+        setListFailed(true);
+      }
+    } finally {
+      if (epochRef.current === epoch) {
+        setRunning(false);
+      }
+    }
+  }, [leftNamespaceId, effectiveRight, group, runOne]);
+
+  const cancel = useCallback(() => {
+    epochRef.current += 1;
+    setRunning(false);
+  }, []);
+
+  const summary = useMemo(() => summarizeGroupDiff(rows), [rows]);
+  /** 进度按左侧项计（右侧候选不调 API，不该占进度分母）。 */
+  const leftRows = useMemo(() => rows.filter((row) => row.origin === 'left'), [rows]);
+  const settled = leftRows.filter((row) => row.state !== 'pending' && row.state !== 'running').length;
+  const percent = leftRows.length ? Math.round((settled / leftRows.length) * 100) : 0;
+
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } =
+    // 宽度记忆**复用单文件对比抽屉的既有键**（infra.config.diffDrawer.width.v1）：
+    // 两个抽屉都是「对比」视图、默认宽同为 1080，共享一份宽度记忆反而保证两边手感一致；
+    // 另立新键需要登记进 prefsKeys 注册表，而该文件不在本次改动所有权内。
+    useResizableDrawer('infra.config.diffDrawer.width.v1');
+
+  const namespaceOptions = namespaces
+    .filter((item) => item.namespaceId !== leftNamespaceId)
+    .map((item) => ({ label: item.namespaceId, value: item.namespaceId }));
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      width={drawerWidth ?? 1080}
+      destroyOnHidden
+      title={group ? `整组对比 · ${group}` : '整组对比'}
+      extra={rows.length ? (
+        <Typography.Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+          相同 {summary.same} · 差异 {summary.different} · 仅左 {summary.leftOnly} · 仅右 {summary.rightOnly}
+          {summary.error ? ` · 失败 ${summary.error}` : ''}
+        </Typography.Text>
+      ) : null}
+    >
+      <div
+        className="infra-drawer-resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整抽屉宽度，双击恢复默认"
+        title="拖拽调整宽度；双击恢复默认宽度"
+        onMouseDown={startDrawerResize}
+        onDoubleClick={resetDrawerWidth}
+      />
+      <Space size={8} style={{ marginBottom: 12 }} wrap data-testid="cc-groupdiff-config">
+        <Typography.Text type="secondary">左侧（当前）</Typography.Text>
+        <SemanticTag tone="neutral">{leftNamespaceId ?? '—'}</SemanticTag>
+        <Typography.Text type="secondary">对比到</Typography.Text>
+        <Select
+          size="small"
+          style={{ minWidth: 200 }}
+          aria-label="整组对比的目标命名空间"
+          placeholder="选择要对比的命名空间"
+          value={rightNamespaceId ?? suggestedRight ?? undefined}
+          onChange={(value) => setRightNamespaceId(value)}
+          options={namespaceOptions}
+          disabled={running}
+        />
+        {running ? (
+          <>
+            {/* 清单阶段分母还是 0，只给「取消」不显示 0/0 的空进度 */}
+            <Button size="small" danger onClick={cancel}>
+              取消{leftRows.length ? `（${settled}/${leftRows.length}）` : ''}
+            </Button>
+            {leftRows.length ? (
+              <Progress
+                percent={percent}
+                size="small"
+                style={{ width: 160, margin: 0 }}
+                aria-label={`整组对比进度 ${percent}%`}
+              />
+            ) : null}
+          </>
+        ) : (
+          <Button
+            size="small"
+            type="primary"
+            disabled={!rightNamespaceId && !suggestedRight}
+            onClick={() => void start()}
+          >
+            {rows.length || listFailed ? '重新对比' : '开始对比'}
+          </Button>
+        )}
+      </Space>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+        逐文件调用对比接口（3 路并发，可取消）；目标侧 Data ID 由后端按「同名 → 去环境前后缀」自动配对。
+        单个文件失败只影响该行，可行内重试。
+      </Typography.Paragraph>
+
+      {listFailed ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 8 }}
+          message="分组文件清单读取失败"
+          description="两侧清单没拿到就没法开始对比（这不代表该分组没有文件）。可重试。"
+          action={<Typography.Link onClick={() => void start()}>重试</Typography.Link>}
+        />
+      ) : null}
+
+      {truncation?.truncated ? (
+        /* 截断诚实：黄条给真总数（两侧并集去重），不默默砍 30 */
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 8 }}
+          message={`该组共 ${truncation.totalFiles} 个文件（两侧去重），超出 ${GROUP_DIFF_MAX_FILES} 截断——仅对比按 Data ID 序的前 ${GROUP_DIFF_MAX_FILES} 个`}
+        />
+      ) : null}
+
+      {rows.length ? (
+        <div className="cc-groupdiff">
+          <div className="cc-groupdiff-head">
+            <span>Data ID</span>
+            <span>配对方式</span>
+            <span>结论</span>
+            <span>详情</span>
+          </div>
+          <div className="cc-groupdiff-body">
+            {rows.map((row) => (
+              <div key={row.dataId} className="cc-groupdiff-row" data-state={row.state}>
+                <span className="cc-groupdiff-dataid" title={row.dataId}>
+                  {softBreakPoints(row.dataId).map((part, partIndex) => (
+                    <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
+                  ))}
+                </span>
+                <span className="cc-groupdiff-pairing">
+                  {row.outcome ? (PAIRING_LABEL[row.outcome.pairingRule] ?? row.outcome.pairingRule) : '—'}
+                </span>
+                <VerdictCell row={row} onRetry={retryRow} />
+                <span>
+                  {/* 详情跳转复用既有单文件对比抽屉（复用不重写）。
+                      仅右/失败/未决行没有可并排的左侧文件或结果，禁用而不是点了报错。 */}
+                  {row.state === 'same' || row.state === 'different' || row.state === 'left-only' ? (
+                    <Typography.Link onClick={() => onOpenDetail(row.dataId, effectiveRight ?? '')}>
+                      查看
+                    </Typography.Link>
+                  ) : (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {row.state === 'right-only' ? '无左侧文件' : '—'}
+                    </Typography.Text>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : truncation && !listFailed ? (
+        /* 清单拿到了但两侧都空：这是真空不是失败，如实说（三态不冒充） */
+        <Typography.Text type="secondary">该分组在两侧都没有配置文件，无内容可对比。</Typography.Text>
+      ) : running ? (
+        <Typography.Text type="secondary">正在读取两侧分组文件清单…</Typography.Text>
+      ) : !listFailed && open ? (
+        <Typography.Text type="secondary">
+          选择目标命名空间后开始：将逐文件比对「{group ?? ''}」在两侧的配置差异。
+        </Typography.Text>
+      ) : null}
+    </Drawer>
+  );
+}
+
+/** 结论单元格：终态四分类 + 过程态 + 失败行内重试（语义色与单文件对比摘要同源）。 */
+function VerdictCell({ row, onRetry }: { row: GroupRow; onRetry: (dataId: string) => void }) {
+  const [label, tone]: [string, SemanticTagTone | null] = row.state === 'same'
+    ? ['相同', 'success']
+    : row.state === 'left-only'
+      ? ['仅左侧有', 'warning']
+      : row.state === 'right-only'
+        ? ['仅右侧有', 'info']
+        : row.state === 'error'
+          ? ['对比失败', 'error']
+          : [row.state === 'running' ? '对比中…' : '待对比', null];
+  return (
+    <span className="cc-groupdiff-verdict">
+      {label && tone ? <SemanticTag tone={tone}>{label}</SemanticTag> : (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>{label}</Typography.Text>
+      )}
+      {row.state === 'different' && row.outcome ? (
+        <Typography.Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums', marginLeft: 6 }}>
+          <span style={{ color: 'var(--qh-success)' }}>+{row.outcome.added}</span>
+          {' '}
+          <span style={{ color: 'var(--qh-error)' }}>−{row.outcome.removed}</span>
+          {' '}
+          <span style={{ color: 'var(--qh-warning)' }}>~{row.outcome.changed}</span>
+        </Typography.Text>
+      ) : null}
+      {row.state === 'error' ? (
+        <Typography.Link style={{ fontSize: 12, marginLeft: 6 }} onClick={() => onRetry(row.dataId)}>
+          重试
+        </Typography.Link>
+      ) : null}
+    </span>
+  );
+}

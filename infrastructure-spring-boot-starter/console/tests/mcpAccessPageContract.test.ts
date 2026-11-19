@@ -1592,10 +1592,11 @@ test('五项筛选走同一 scope 的对象草稿：刷新现场回来 + 徽标�
   assert.match(page, /const \[callMinMs, setCallMinMs\] = useState\(callFiltersDraft\.value\.minMs\)/, '耗时阈值初值没吃草稿');
   assert.match(page, /const \[selectedKeyId, setSelectedKeyId\] = useState<string \| null>\(callFiltersDraft\.value\.keyId \|\| null\)/, 'keyId 作用域初值没吃草稿');
   // 变更回写：五项打包写回同一个 scope（依赖数组五项 + 稳定的 setValue；
-  // 2026-11-19 R52 起 setValue 提为稳定 const saveCallFiltersDraft 再调用）
+  // 2026-11-19 R52 起 setValue 提为稳定 const saveCallFiltersDraft 再调用。
+  // 列头排序刀起载荷是六字段——排序态并入同一 scope，不新开草稿键）
   assert.match(
     page,
-    /saveCallFiltersDraft\(\{\s*\n\s*keyword: callKeyword,\s*\n\s*window: callWindow,\s*\n\s*status: callStatus,\s*\n\s*minMs: callMinMs,\s*\n\s*keyId: selectedKeyId \?\? '',\s*\n\s*\}\);/,
+    /saveCallFiltersDraft\(\{\s*\n\s*keyword: callKeyword,\s*\n\s*window: callWindow,\s*\n\s*status: callStatus,\s*\n\s*minMs: callMinMs,\s*\n\s*keyId: selectedKeyId \?\? '',\s*\n\s*sort: callSort,\s*\n\s*\}\);/,
     '五项没有打包写回同一个草稿 scope',
   );
   // 工作台顶部（审计工具条内）挂 DraftBadge；✕ = 回默认现场，keyId 变了要重拉
@@ -2078,4 +2079,110 @@ test('布局刀3：工具名软断行 break-word——只在连字符等自然�
   assert.ok(rule, '找不到 .mcp-tool-name 规则');
   assert.match(rule[0], /overflow-wrap: break-word;/, '工具名断行没有收到 break-word');
   assert.doesNotMatch(rule[0], /anywhere/, 'anywhere（词中可断）不许回潮——名字里的连字符已是天然断点');
+});
+
+/* ══ 2026-11-19 列头排序刀 + 密度刀（对标 ES 控制台表格内核：列头排序 + 视图密度）══ */
+
+test('审计表列头排序：五列可排、三态循环、aria-sort 与按钮同列共存（2026-11-19 列头排序刀）', () => {
+  // 背景：R67 只做了九列调宽，排序此前仅有 时间/耗时 两列（并行会话先落了半刀）——
+  // 「最近发生了什么（时间）」「最慢的几条（耗时）」之外，「失败都发生在哪把 key /
+  // 哪个工具」只能肉眼扫。本刀补齐到五列（时间/KEY/方法·工具/状态/耗时），并把
+  // 循环从两态翻转改成 R60 配置中心的 升→降→默认序 三态。
+  for (const [key, label] of [['at', '时间'], ['key', 'KEY'], ['tool', '方法·工具'], ['ok', '状态'], ['ms', '耗时']]) {
+    assert.match(page, new RegExp(`aria-sort=\\{sortAria\\('${key}'\\)\\}`), `${label} 列没绑 aria-sort`);
+    assert.match(page, new RegExp(`onClick=\\{\\(\\) => toggleCallSort\\('${key}'\\)\\}`), `${label} 列没有排序开关`);
+    assert.match(page, new RegExp(`aria-label=\\{sortLabel\\('${key}', '${label}'\\)\\}`), `${label} 列排序按钮没有可读名称`);
+  }
+  // 三态循环：换列 asc 起步，同列 asc→desc→null（null = 默认序，数据面返回序）。
+  // 停在降序会让「找回去」变成再点两下——R60 的判词，同一个循环语言只写一遍。
+  assert.match(
+    page,
+    /current\?\.by !== by[\s\S]{0,80}?return \{ by, dir: 'asc' \};[\s\S]{0,140}?current\.dir === 'asc' \? \{ by, dir: 'desc' \} : null;/,
+    '三态循环不是 升→降→默认序（对齐 R60 nextListSort 语言）',
+  );
+  // 默认序必须原样返回：没开排序时表格就是数据面顺序，不该有隐藏重排
+  assert.match(page, /if \(!callSort\) \{[\s\S]{0,220}?return filteredCalls;/, '默认序没有原样返回（数据面返回序被静默重排）');
+  // 稳定次序回落：同键行按时间倒序兜底，不该每次重排跳来跳去
+  assert.match(page, /delta === 0 \? \(\(right\.at \?\? 0\) - \(left\.at \?\? 0\)\) : delta \* factor/, '同值行没有时间倒序兜底（稳定次序回落丢了）');
+  // 列头符号对齐 R60：当前列 ↑/↓，其余可排序列常显 ↕（「这列能点」的常显暗示）
+  assert.match(
+    page,
+    /const sortMark = \(by: AuditSortBy\) => \(callSort\?\.by === by \? \(callSort\.dir === 'asc' \? ' ↑' : ' ↓'\) : ' ↕'\)/,
+    '列头符号没对齐 R60 的 ↕↑↓ 语言',
+  );
+  // 排序按钮与调宽柄并存、键盘两路不串：按钮先（列头先读、独立 focusable），柄后
+  // （role=separator，值域播报在柄上）——顺序翻过来读屏就会先念「拖拽调整」再念列名。
+  assert.match(page, /时间\{sortMark\('at'\)\}[\s\S]{0,60}?auditColHandle\(0, '时间'\)/, '排序按钮与调宽柄没有同列头共存（或顺序反了）');
+});
+
+test('审计排序态并入 mcp.calls.filters 草稿（不新开键），坏值回落默认序', () => {
+  // 排序是「我在怎么读这张表」现场的一部分：刷新后与五项筛选一起回来、一起丢弃——
+  // 并入同一 scope 而不是另开草稿键，防止出现「筛选回来了、排序丢了」的半场恢复。
+  assert.match(page, /sort: \{ by: AuditSortBy; dir: 'asc' \| 'desc' \} \| null;/, '草稿形状缺 sort 字段');
+  assert.match(page, /sort: callSort,[\s\S]{0,200}?callSort, saveCallFiltersDraft\]/, '回写 effect 没把排序态写进草稿');
+  assert.match(page, /normalizeAuditSort\(callFiltersDraft\.value\.sort\)/, '排序态初值没从草稿播种（或没消毒）');
+  assert.match(page, /setCallSort\(null\);[\s\S]{0,300}?setSelectedKeyId\(null\)/, '丢弃恢复草稿时排序没跟着复位');
+  // 消毒：旧载荷（本刀之前存的五项草稿没有 sort 字段）与手改脏值都不许进排序比较器
+  assert.match(page, /const normalizeAuditSort = \(value: unknown\)/, '缺排序态消毒函数');
+  assert.match(page, /AUDIT_SORT_KEYS\.includes\(sort\.by as AuditSortBy\)/, '消毒没有校验列名白名单（脏 by 会进比较器）');
+});
+
+test('04 台账双视图：segmented 切换对齐 02 先例，偏好记 infra.mcp.keyView.v1（已登记）', () => {
+  // 卡片流一把 key 七行元素，长台账纵向扫十几把要滚几屏（密度缺口）；表格视图一屏扫完。
+  // 切换语言对齐 02 工具目录「分组/细粒度」：mcp-segmented + aria-pressed，同一位置
+  // （card-head 之下、filter-row 之上）。
+  assert.match(page, /<div className="mcp-segmented" role="group" aria-label="台账视图">/, '缺台账视图切换组');
+  assert.match(page, /aria-pressed=\{keyView === 'card'\}/, '「卡片视图」分段没有 aria-pressed');
+  assert.match(page, /aria-pressed=\{keyView === 'table'\}/, '「表格视图」分段没有 aria-pressed');
+  // 默认卡片（现状不动）：盘上没有/脏值一律回 'card'
+  assert.match(
+    page,
+    /const \[keyView, setKeyView\] = useState<'card' \| 'table'>\(\(\) => \{[\s\S]{0,220}\? 'table' : 'card';/,
+    '视图偏好没有回落默认卡片流',
+  );
+  assert.match(page, /localStorage\.setItem\(keyViewPrefKey, keyView\)/, '视图偏好没有写回 localStorage');
+  // 键名 + 登记：Lead 已补进 prefsKeys.ts（2026-11-19），双向钉住——页面常量与
+  // 注册表键名字面量必须同在，谁单方面改名/删除都会红。
+  const pageRaw = readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(pageRaw, /const keyViewPrefKey = 'infra\.mcp\.keyView\.v1';/, '视图偏好键名不是 infra.mcp.keyView.v1');
+  const prefsRaw = readFileSync(new URL('../src/features/prefsKeys.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(prefsRaw, /'infra\.mcp\.keyView\.v1'/, 'prefsKeys.ts 缺 infra.mcp.keyView.v1 注册（Lead 已登记，不许删）');
+});
+
+test('04 表格视图：自绘 grid、行点击选中进检查器、键盘走名称按钮、撤销收行尾', () => {
+  // 与卡片同一链路：行 onClick → setSelectedKeyId（检查器换 key）；键盘/读屏路径是
+  // 行内「名称」按钮——行不可聚焦（role=table 的行不是 Tab 停靠点，与审计行同裁决）。
+  const tableStart = page.indexOf('mcp-key-table');
+  assert.ok(tableStart > 0, '找不到台账表格视图');
+  const tableSlice = page.slice(tableStart, tableStart + 4200);
+  // 自绘 grid（本页零 antd Table 是既有纪律）：role=table + columnheader
+  assert.match(tableSlice, /role="table" aria-label="密钥台账表格"/, '表格视图不是自绘 role=table');
+  assert.match(tableSlice, /role="columnheader">名称 · 前缀/, '表格缺列头');
+  // 行链路：点击选中 + is-picked 选中态；行本身不可聚焦（与行内按钮抢焦点是无效 ARIA）
+  assert.match(tableSlice, /className=\{`mcp-table-row mcp-key-grid mcp-key-row\$\{selectedKeyId === key\.id \? ' is-picked' : ''\}`\}/, '表格行没有选中态（is-picked）');
+  assert.match(tableSlice, /onClick=\{\(\) => setSelectedKeyId\(key\.id\)\}/, '行点击没有选中进检查器');
+  const rowStart = tableSlice.indexOf('mcp-key-row${selectedKeyId');
+  assert.ok(rowStart > 0, '找不到表格数据行');
+  const rowSlice = tableSlice.slice(rowStart, rowStart + 700);
+  assert.doesNotMatch(rowSlice, /tabIndex=\{0\}/, '表格行可 Tab 聚焦（与行内按钮抢焦点）');
+  assert.match(rowSlice, /className="mcp-key-name-button"[\s\S]{0,160}?aria-pressed=\{selectedKeyId === key\.id\}/, '名称按钮不是带 aria-pressed 的键盘入口');
+  // 行尾操作：明文路径（复制 key）/编辑/轮换保主要按钮，撤销（不可逆）收在行尾最末
+  // 且保留 is-danger；权限门禁与卡片同源（canIssue/canRevoke 分别裁决）。
+  const actionsStart = tableSlice.indexOf('mcp-key-row-actions');
+  const actionsSlice = tableSlice.slice(actionsStart, actionsStart + 1600);
+  assert.match(actionsSlice, /copyKeySecret\(key\)/, '行尾缺「复制 key」（明文路径主要按钮）');
+  assert.match(actionsSlice, /canIssue \? \([\s\S]{0,200}?openEditForm\(key\)/, '编辑按钮没有走 canIssue 门禁');
+  assert.match(actionsSlice, /canIssue \? \([\s\S]{0,400}?runRotate\(key\)/, '轮换按钮没有走 canIssue 门禁');
+  assert.match(actionsSlice, /canRevoke \? \([\s\S]{0,300}?is-danger[\s\S]{0,200}?runRevoke\(key\)/, '撤销没收进行尾（或丢了 is-danger）');
+  // 表格视图同样吃分批（keyReveal）：不切片会一次铺开整列，长台账又回到扫不动
+  assert.match(tableSlice, /filteredKeys\.slice\(0, keyReveal\)\.map/, '表格视图没有按 keyReveal 分批切片');
+});
+
+test('04 双视图不改变默认：卡片流仍是默认渲染路径，分批与空态两种视图共用', () => {
+  // 视图切换是「加选项」不是「改默认」：卡片渲染钉在 keyView === 'card' 分支里
+  // （互斥分支，不是双渲染），「显示更多」与空态留在分支外（两视图共用的台账骨架）。
+  assert.match(page, /keyView === 'card' \? \(filteredKeys\.slice\(0, keyReveal\)\.map/, '卡片流没有钉在 card 分支（默认路径被动了）');
+  const cardAt = page.indexOf("keyView === 'card' ?");
+  const moreAt = page.indexOf('filteredKeys.length > keyReveal ?');
+  assert.ok(cardAt > 0 && moreAt > cardAt, '「显示更多」不在卡片分支之外（两视图应共用分批骨架）');
 });

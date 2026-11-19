@@ -1317,6 +1317,14 @@ html[data-theme='dark'] .ant-empty-image {
   color: var(--qh-text-secondary);
   background: var(--qh-muted-bg);
 }
+/* 刀1 分类色三档（2026-11-19）：与语义五档同形态（柔底 + 字色，字重/圆角继承基类），
+   承载「身份」（产品族/资源类型）而非「状态」——只配 productFamilyTone / resourceTypeTone
+   稳定映射的输出，不得拿去做状态色（「生产」红线仍由 warning 琥珀独占，分类色不参与）。
+   色值走亮暗成对的 --infra-* 新 token（暗色由 data-theme 翻转变量，规则无需重写）；
+   AA 实测：亮 6.16/6.64/6.61，暗（叠纸面后）6.63/5.72/5.53（wcagContrast 钉住）。 */
+.infra-semantic-tag--cyan.ant-tag { color: var(--infra-cyan); background: var(--infra-cyan-bg); }
+.infra-semantic-tag--violet.ant-tag { color: var(--infra-violet); background: var(--infra-violet-bg); }
+.infra-semantic-tag--purple.ant-tag { color: var(--infra-purple); background: var(--infra-purple-bg); }
 /* 暗色：淡底改用低透明叠加（深色下不透明浅底会刺眼），文字提亮保证对比度 */
 [data-theme='dark'] .infra-semantic-tag--success.ant-tag {
   color: var(--qh-success);
@@ -1338,6 +1346,19 @@ html[data-theme='dark'] .ant-empty-image {
 .infra-dot-ok { background: var(--qh-success); }
 .infra-dot-warn { background: var(--qh-warning); }
 .infra-dot-err { background: var(--qh-error); }
+
+/* 抽屉 kv 行 dashed 分隔（2026-11-19 刀2，扁平 v2「行线归零」立法的**定向豁免**）：
+   .infrastructure-detail-list 是抽屉里的单列长 kv 链（Nacos 坐标/安全解析结果，动辄十几行），
+   无行线时整片灰成一坨、逐行扫读会串行——dashed 比实线轻、比无线有节奏（ES SettingsGrid 同款）。
+   豁免只此一处：窗口化表格行线仍归零（斑马/留白承担分隔），紧凑元数据变体
+   （.infra-metadata-location 内 2px 行距）排除在外。行距 8px→10px 让虚线呼吸感成立。 */
+.infrastructure-detail-list:not(.infra-metadata-location *) > div + div {
+  border-top: 1px dashed var(--qh-border-secondary);
+}
+.infrastructure-detail-list:not(.infra-metadata-location *) dt,
+.infrastructure-detail-list:not(.infra-metadata-location *) dd {
+  padding-block: 10px;
+}
 
 /* ══ 窄视口（≤900px）换行兜底（2026-11-15）════════════════════════════════
    768px 实测发现两处溢出：

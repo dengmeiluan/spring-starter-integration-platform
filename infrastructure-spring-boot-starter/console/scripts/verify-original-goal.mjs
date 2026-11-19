@@ -94,7 +94,10 @@ const registry = readFileSync(
 // 那个 `||` 兜底让判据退化成「文件里出现过 config_center 这个词」——**删掉登记行也可能照样 PASS**。
 // 现在钉三样具体的东西：工具名、它声明的动作、以及守护它的测试文件。
 const hasToolRegistration = /register\("infra_config_center",/.test(registry);
-const declaresActions = /"infra_config_center"[\s\S]{0,600}?Arrays\.asList\([^)]*"get-config"/.test(registry);
+// 2026-11-19 窗口 600→1000：get-configs 批量动作的描述段落（逐项隔离/配额口径）
+// 把 Arrays.asList 推出了 600 窗口——判据钉的仍是「动作列表里有 get-config」，
+// 窗口只是定位手段，放宽容的是定位不是断言。
+const declaresActions = /"infra_config_center"[\s\S]{0,1000}?Arrays\.asList\([^)]*"get-config"/.test(registry);
 // 2026-11-16 批2 测试套件化：测试类 McpConfigCenterToolTest 移入 McpToolingTests 域套件
 // （静态嵌套类），判据从「原文件存在」改为「套件文件存在且确实收录该测试类」。
 const mcpToolingSuite = join(

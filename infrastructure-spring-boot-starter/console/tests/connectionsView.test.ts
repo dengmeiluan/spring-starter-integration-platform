@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { InfrastructureConnectionVO } from '../src/api/infrastructure.ts';
 import { isCurrentSecretRequest } from '../src/features/connections/connectionSecretActions.ts';
+import { productFamilyTone } from '../src/features/connections/connectionPagePresentation.ts';
 import {
   buildSafeNacosCoordinates,
   kpiSharePct,
@@ -1395,5 +1396,48 @@ test('kpi share pct encodes each card against the same total (overlap-safe)', ()
   // 门槛/无数据：不编码
   assert.equal(kpiSharePct(10, 0), null);
   assert.equal(kpiSharePct(-1, 100), null);
+});
+
+// ── 刀1 分类色（2026-11-19）：产品族 → 分类色档的稳定映射 ─────────────────
+// 契约：① 同值恒同色（纯 hash、无随机、跨会话稳定）；② 已知产品铺满三族（否则
+// 「三族克制的多彩」立法形同虚设）；③ 大小写/空白规整后同族；④ 未识别/空值不占
+// 分类色；⑤ 分类档与语义状态档不相交——「生产」红线（生产琥珀由 warning 独占、
+// 分类色不参与状态语义）靠「档位正交」这条不变量钉住。
+test('productFamilyTone 同值恒同色，已知产品铺满三族且只落在分类档', () => {
+  const products = [
+    'MYSQL', 'POLARDB_MYSQL', 'POSTGRESQL', 'POLARDB_POSTGRESQL', 'REDIS', 'ELASTICSEARCH',
+    'KAFKA', 'ROCKETMQ', 'RABBITMQ', 'ORACLE', 'SQLSERVER', 'MILVUS', 'OSS', 'CANAL',
+    'KETTLEPACK', 'DINGTALK',
+  ];
+  const tones = products.map(productFamilyTone);
+  // ① 稳定 + ③ 规整：重复调用/大小写/空白不改变族色
+  for (const product of products) {
+    assert.equal(productFamilyTone(product), productFamilyTone(product));
+    assert.equal(productFamilyTone(product), productFamilyTone(product.toLowerCase()));
+    assert.equal(productFamilyTone(product), productFamilyTone(`  ${product} `));
+  }
+  // ② 铺满三族（2026-11-19 实测分布 cyan 7 / violet 3 / purple 6）
+  for (const tone of ['cyan', 'violet', 'purple']) {
+    assert.ok(
+      tones.includes(tone),
+      `已知产品没有落进 ${tone} 档——hash 分布退化，三族立法形同虚设`,
+    );
+  }
+  // ④ 未识别/空值 → neutral（未识别不占分类色，与文案兜底「-」同口径）
+  assert.equal(productFamilyTone('UNKNOWN'), 'neutral');
+  assert.equal(productFamilyTone(''), 'neutral');
+  assert.equal(productFamilyTone(null), 'neutral');
+  assert.equal(productFamilyTone(undefined), 'neutral');
+  // ⑤ 分类档与语义状态档正交：分类色是「身份」通道，不得侵占状态语义
+  const semanticTones = new Set(['success', 'warning', 'error', 'info']);
+  for (const tone of new Set(tones)) {
+    assert.ok(
+      !semanticTones.has(tone),
+      `产品族分类色落进了语义状态档 ${tone}——分类/状态两条通道必须正交`,
+    );
+  }
+  // 枚举外的新产品不登记也有恒定落点（同值恒同色对未知值同样成立）
+  assert.equal(productFamilyTone('SOME_FUTURE_DB'), productFamilyTone('SOME_FUTURE_DB'));
+  assert.notEqual(productFamilyTone('SOME_FUTURE_DB'), 'neutral');
 });
 

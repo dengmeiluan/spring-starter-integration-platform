@@ -87,6 +87,17 @@ const LIGHT_COLORS = {
      对比度实测：mark-text #0d1517 on mark-bg #f6dfa5 = 14.1:1（wcagContrast 钉住）。 */
   'mark-bg': '#f6dfa5',
   'mark-text': '#0d1517',
+  /* 分类色三族（2026-11-19 刀1「克制的多彩」，对标 ES pill 分类五色档裁到三族）。
+     分类色承载的是「身份」不是「状态」：产品族/资源类型用它扫一眼分清（同值恒同色），
+     与 success/warning/error（状态语义）正交——立法：不超过三族（cyan/violet/purple），
+     扁平 v2 克制档；「生产」相关标签不参与分类色（生产红线仍由 warning 琥珀独占）。
+     亮色策略与语义淡底一致：不透明淡底 + 深字，实测 cyan 6.16 / violet 6.64 / purple 6.61。 */
+  'cyan': '#0f6177',
+  'cyan-bg': '#e8f2f6',
+  'violet': '#5c3da6',
+  'violet-bg': '#eeeaf8',
+  'purple': '#8f2d72',
+  'purple-bg': '#f8edf4',
 } as const;
 
 export type ColorTokenName = keyof typeof LIGHT_COLORS;
@@ -144,6 +155,15 @@ const DARK_COLORS: ColorPalette = {
      （终审 R97 勘误：初记 9.0:1 为工具读数误差，远超 4.5:1 下限结论不变）。 */
   'mark-bg': '#d9a949',
   'mark-text': '#0d1517',
+  /* 分类色三族暗色：字色提亮、淡底改低透明叠加（与暗色语义淡底同一策略）。
+     叠底按 0.14 alpha 合成到纸面 #121a1c 后实测：cyan 6.63 / violet 5.72 / purple 5.53，
+     叠到更亮的斑马底 #161f21 仍 ≥5.23——均过 WCAG AA（wcagContrast 钉住）。 */
+  'cyan': '#62c3dd',
+  'cyan-bg': 'rgba(98, 195, 221, 0.14)',
+  'violet': '#a99bef',
+  'violet-bg': 'rgba(169, 155, 239, 0.14)',
+  'purple': '#dd85c0',
+  'purple-bg': 'rgba(221, 133, 192, 0.14)',
 };
 
 /**

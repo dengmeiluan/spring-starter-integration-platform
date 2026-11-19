@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.mcp;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureMatchMode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
@@ -21,11 +22,16 @@ import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRole;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -168,7 +174,10 @@ public class McpToolInvoker implements McpToolDispatcher {
         if ("infra_connections".equals(tool)) {
             if ("list".equals(action)) {
                 requirePermission(principal, CONNECTION_VIEW);
-                return connectionService.list(connectionQuery(args));
+                // 2026-11-19 刀1：响应从裸 VO 升级为 VO + nextCursor 的信封 Map
+                //（漂移抗性见 McpListCursor 类注释；refresh 刻意不包——它是重写动作，
+                // 刷完的数据从头翻才有意义，游标续页反而误导）。
+                return connectionsListResult(args);
             }
             if ("refresh".equals(action)) {
                 requireWrite(principal);
@@ -185,7 +194,8 @@ public class McpToolInvoker implements McpToolDispatcher {
         if ("infra_resources".equals(tool)) {
             if ("search".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
-                return resourceLocatorService.search(resourceQuery(args), resourceScope(principal));
+                // 2026-11-19 刀1：同 connections.list，PageResult + nextCursor 信封。
+                return resourcesSearchResult(principal, args);
             }
             if ("refresh-single".equals(action)) {
                 requireWrite(principal);
@@ -245,6 +255,10 @@ public class McpToolInvoker implements McpToolDispatcher {
                     throw McpException.invalidParams("dataId 必填");
                 }
                 return configCenterService.getConfig(namespaceId, str(args, "group"), dataId);
+            }
+            if ("get-configs".equals(action)) {
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                return configCenterBatchGet(args);
             }
             if ("diff".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
@@ -561,6 +575,466 @@ public class McpToolInvoker implements McpToolDispatcher {
 
     private InfrastructureAccessScope resourceScope(McpPrincipal principal) {
         return new InfrastructureAccessScope(true, principal.hasPermission(RESOURCE_CONFIG));
+    }
+
+    // ═══ 2026-11-19 刀1：connections.list / resources.search 的游标续页 ═══
+
+    /**
+     * 连接目录的取数 + nextCursor 装配。为什么在 invoker 层做信封而不是下沉 VO：
+     * VO 是三中心共用契约（REST 同一形状），为 MCP 单独加字段会让 REST 面跟着变；
+     * MCP 面的翻页语义（游标）本来就是 MCP 调用方的诉求，收在 MCP 层。
+     *
+     * <p>模式判定按「调用方是否显式带 sortBy」：带了=服务端有确定排序（SQL 带
+     * 决胜列），走 key 模式真键分页；没带=默认序对 MCP 是未承诺的服务端实现细节
+     * （资源侧带关键词时是 BM25 打分序，VO 里取不出可比较的键），只能 page 模式
+     * 尽力防重——取舍与已知边界见 {@link McpListCursor} 类注释。</p>
+     */
+    private Object connectionsListResult(Map<String, Object> args) {
+        McpListCursor.Decoded cursor = McpListCursor.take(args, "infra_connections");
+        String argSortBy = str(args, "sortBy");
+        if (argSortBy != null) {
+            requireChoice("sortBy", argSortBy, SORT_BY_VALUES);
+        }
+        String argSortOrder = str(args, "sortOrder");
+        if (argSortOrder != null) {
+            requireChoice("sortOrder", argSortOrder, SORT_ORDER_VALUES);
+        }
+        int pageSize = integer(args, "pageSize", 20);
+        int pageNum = integer(args, "pageNum", 1);
+        String[] sort = alignSortContext(cursor, argSortBy, argSortOrder);
+        String sortBy = sort[0];
+        String sortOrder = sort[1];
+        if (cursor != null && cursor.pageSize != pageSize) {
+            throw McpException.invalidParams("续页 pageSize 必须与首页一致（游标内=" + cursor.pageSize
+                    + "，本次=" + pageSize + "）：改窗口会让页码算术失去意义，请翻完本轮或从头翻");
+        }
+        InfrastructureConnectionQuery query = connectionQuery(args);
+        query.setSortBy(sortBy);
+        // page 模式首页保持旧口径：sortOrder 只透传调用方原值（缺省 null=服务端默认序），
+        // 「生效 asc」只是游标编码的占位语义，不得下推成查询参数——默认序不变有测试钉住
+        // （resourcesSearchDefaultOrderUntouchedWhenSortAbsent）。key 模式与续页才推生效值。
+        query.setSortOrder(sortBy == null && cursor == null ? argSortOrder : sortOrder);
+        final InfrastructureConnectionListVO[] lastVo = new InfrastructureConnectionListVO[1];
+        final String effectiveSortBy = sortBy;
+        McpListCursor.PageSource<InfrastructureConnectionVO> source =
+                new McpListCursor.PageSource<InfrastructureConnectionVO>() {
+                    @Override
+                    public List<InfrastructureConnectionVO> fetch(int page) {
+                        query.setPageNum(page);
+                        lastVo[0] = connectionService.list(query);
+                        return lastVo[0] == null ? null : lastVo[0].getRecords();
+                    }
+                };
+        McpListCursor.ValueOf<InfrastructureConnectionVO> valueOf =
+                new McpListCursor.ValueOf<InfrastructureConnectionVO>() {
+                    @Override
+                    public String value(InfrastructureConnectionVO row) {
+                        return connectionSortValue(row, effectiveSortBy);
+                    }
+                };
+        McpListCursor.KeyOf<InfrastructureConnectionVO> keyOf =
+                new McpListCursor.KeyOf<InfrastructureConnectionVO>() {
+                    @Override
+                    public String key(InfrastructureConnectionVO row) {
+                        // connectionId 而非 displayName：displayName 不唯一（qa/uat/prod
+                        // 同名连接存在，见 orderByOf 的 2.0.50 注释），稳定键必须唯一
+                        return row.getConnectionId();
+                    }
+                };
+        if (sortBy == null) {
+            return pageModeResult("infra_connections", cursor, source, keyOf, sortOrder, pageNum, pageSize,
+                    new TotalSupplier() {
+                        @Override
+                        public long total() {
+                            return lastVo[0] == null ? 0L : lastVo[0].getTotal();
+                        }
+                    },
+                    new EnvelopeSupplier<InfrastructureConnectionVO>() {
+                        @Override
+                        public Object envelope(List<InfrastructureConnectionVO> records, String nextCursor) {
+                            return connectionEnvelope(lastVo[0], records, nextCursor);
+                        }
+                    });
+        }
+        return keyModeResult("infra_connections", cursor, source, valueOf, keyOf, sortBy, sortOrder,
+                pageNum, pageSize, connectionSortNumeric(sortBy),
+                new EnvelopeSupplier<InfrastructureConnectionVO>() {
+                    @Override
+                    public Object envelope(List<InfrastructureConnectionVO> records, String nextCursor) {
+                        return connectionEnvelope(lastVo[0], records, nextCursor);
+                    }
+                });
+    }
+
+    /** 资源检索的同款装配（与 connectionsListResult 对称，差异只在取数面与信封形状）。 */
+    private Object resourcesSearchResult(McpPrincipal principal, Map<String, Object> args) {
+        McpListCursor.Decoded cursor = McpListCursor.take(args, "infra_resources");
+        String argSortBy = str(args, "sortBy");
+        if (argSortBy != null) {
+            requireChoice("sortBy", argSortBy, RESOURCE_SORT_BY_VALUES);
+        }
+        String argSortOrder = str(args, "sortOrder");
+        if (argSortOrder != null) {
+            requireChoice("sortOrder", argSortOrder, SORT_ORDER_VALUES);
+        }
+        int pageSize = integer(args, "pageSize", 20);
+        int pageNum = integer(args, "pageNum", 1);
+        String[] sort = alignSortContext(cursor, argSortBy, argSortOrder);
+        String sortBy = sort[0];
+        String sortOrder = sort[1];
+        if (cursor != null && cursor.pageSize != pageSize) {
+            throw McpException.invalidParams("续页 pageSize 必须与首页一致（游标内=" + cursor.pageSize
+                    + "，本次=" + pageSize + "）：改窗口会让页码算术失去意义，请翻完本轮或从头翻");
+        }
+        final InfrastructureAccessScope scope = resourceScope(principal);
+        InfrastructureResourceQuery query = resourceQuery(args);
+        query.setSortBy(sortBy);
+        // 同 connectionsListResult：page 模式首页不替调用方选默认序（测试钉住 sortBy/
+        // sortOrder 双 null），续页沿用游标记录的生效方向保证两页同序。
+        query.setSortOrder(sortBy == null && cursor == null ? argSortOrder : sortOrder);
+        @SuppressWarnings("unchecked")
+        final PageResult<InfrastructureResourceGroupVO>[] lastPage =
+                (PageResult<InfrastructureResourceGroupVO>[]) new PageResult<?>[1];
+        final String effectiveSortBy = sortBy;
+        McpListCursor.PageSource<InfrastructureResourceGroupVO> source =
+                new McpListCursor.PageSource<InfrastructureResourceGroupVO>() {
+                    @Override
+                    public List<InfrastructureResourceGroupVO> fetch(int page) {
+                        query.setPageNum(page);
+                        lastPage[0] = resourceLocatorService.search(query, scope);
+                        return lastPage[0] == null ? null : lastPage[0].getRecords();
+                    }
+                };
+        McpListCursor.ValueOf<InfrastructureResourceGroupVO> valueOf =
+                new McpListCursor.ValueOf<InfrastructureResourceGroupVO>() {
+                    @Override
+                    public String value(InfrastructureResourceGroupVO row) {
+                        return resourceSortValue(row, effectiveSortBy);
+                    }
+                };
+        McpListCursor.KeyOf<InfrastructureResourceGroupVO> keyOf =
+                new McpListCursor.KeyOf<InfrastructureResourceGroupVO>() {
+                    @Override
+                    public String key(InfrastructureResourceGroupVO row) {
+                        return row.getResourceKey();
+                    }
+                };
+        if (sortBy == null) {
+            return pageModeResult("infra_resources", cursor, source, keyOf, sortOrder, pageNum, pageSize,
+                    new TotalSupplier() {
+                        @Override
+                        public long total() {
+                            return lastPage[0] == null ? 0L : lastPage[0].getTotal();
+                        }
+                    },
+                    new EnvelopeSupplier<InfrastructureResourceGroupVO>() {
+                        @Override
+                        public Object envelope(List<InfrastructureResourceGroupVO> records, String nextCursor) {
+                            return resourceEnvelope(lastPage[0], records, nextCursor);
+                        }
+                    },
+                    new TotalReliableSupplier() {
+                        @Override
+                        public boolean reliable() {
+                            return lastPage[0] != null && lastPage[0].isTotalReliable();
+                        }
+                    });
+        }
+        return keyModeResult("infra_resources", cursor, source, valueOf, keyOf, sortBy, sortOrder,
+                pageNum, pageSize, resourceSortNumeric(sortBy),
+                new EnvelopeSupplier<InfrastructureResourceGroupVO>() {
+                    @Override
+                    public Object envelope(List<InfrastructureResourceGroupVO> records, String nextCursor) {
+                        return resourceEnvelope(lastPage[0], records, nextCursor);
+                    }
+                });
+    }
+
+    /** page 模式统一收口（默认序）：首页单取 + 续页掐头防重 + total 口径的翻完判定。 */
+    private interface TotalSupplier {
+        long total();
+    }
+
+    /** 资源侧 total 可能不可靠（totalReliable=false），翻完判定要按标记收口。 */
+    private interface TotalReliableSupplier {
+        boolean reliable();
+    }
+
+    private interface EnvelopeSupplier<T> {
+        Object envelope(List<T> records, String nextCursor);
+    }
+
+    private <T> Object pageModeResult(String tool, McpListCursor.Decoded cursor,
+                                      McpListCursor.PageSource<T> source, McpListCursor.KeyOf<T> keyOf,
+                                      String sortOrder, int pageNum, int pageSize, TotalSupplier total,
+                                      EnvelopeSupplier<T> envelope) {
+        return pageModeResult(tool, cursor, source, keyOf, sortOrder, pageNum, pageSize, total, envelope,
+                new TotalReliableSupplier() {
+                    @Override
+                    public boolean reliable() {
+                        return true;
+                    }
+                });
+    }
+
+    private <T> Object pageModeResult(String tool, McpListCursor.Decoded cursor,
+                                      McpListCursor.PageSource<T> source, McpListCursor.KeyOf<T> keyOf,
+                                      String sortOrder, int pageNum, int pageSize, TotalSupplier total,
+                                      EnvelopeSupplier<T> envelope, TotalReliableSupplier totalReliable) {
+        if (cursor == null) {
+            List<T> rows = source.fetch(pageNum);
+            if (rows == null) {
+                // 数据面缺席（服务未装配/测试替身）：保留旧「原样返回 null」的行为
+                return null;
+            }
+            List<T> records = new ArrayList<T>(rows);
+            return envelope.envelope(records,
+                    nextPageCursor(tool, records, sortOrder, pageNum + 1, pageSize, keyOf,
+                            total.total(), totalReliable.reliable()));
+        }
+        McpListCursor.Served<T> served = McpListCursor.servePage(tool, cursor, source, keyOf);
+        if (served.absent) {
+            return null;
+        }
+        String next = served.nextCursor;
+        if (next != null && totalReliable.reliable()
+                && (long) cursor.pageNum * pageSize >= total.total()) {
+            // total 可靠时提前判翻完，省掉一轮「拿到空页才知道结束」的空调用
+            next = null;
+        }
+        return envelope.envelope(served.records, next);
+    }
+
+    /** page 模式的 nextCursor：空页/可靠 total 判定翻完 → null；否则编码下一页页码 + 末行稳定键。 */
+    private static <T> String nextPageCursor(String tool, List<T> records, String sortOrder,
+                                             int nextPageNum, int pageSize, McpListCursor.KeyOf<T> keyOf,
+                                             long total, boolean totalReliable) {
+        if (records.isEmpty()) {
+            return null;
+        }
+        if (totalReliable && (long) (nextPageNum - 1) * pageSize >= total) {
+            return null;
+        }
+        T last = records.get(records.size() - 1);
+        if (last == null || keyOf.key(last) == null) {
+            return null;
+        }
+        return McpListCursor.encode(tool, "page", null, sortOrder, nextPageNum, pageSize,
+                null, keyOf.key(last));
+    }
+
+    /** key 模式统一收口（显式排序）：首页单取编游标 + 续页键分页扫描。 */
+    private <T> Object keyModeResult(String tool, McpListCursor.Decoded cursor,
+                                     McpListCursor.PageSource<T> source, McpListCursor.ValueOf<T> valueOf,
+                                     McpListCursor.KeyOf<T> keyOf, String sortBy, String sortOrder,
+                                     int pageNum, int pageSize, boolean numeric,
+                                     EnvelopeSupplier<T> envelope) {
+        if (cursor == null) {
+            List<T> rows = source.fetch(pageNum);
+            if (rows == null) {
+                return null;
+            }
+            List<T> records = new ArrayList<T>(rows);
+            String next = null;
+            if (records.size() >= pageSize) {
+                // 满页才可能还有下一页；不满页=最后一页（不预取下一页探测，边界处
+                // 客户端可能多打一轮空续页——换来首页零额外查询，取舍见 McpListCursor 注记）
+                T last = records.get(records.size() - 1);
+                if (last != null && keyOf.key(last) != null) {
+                    next = McpListCursor.encode(tool, "key", sortBy, sortOrder, pageNum, pageSize,
+                            valueOf.value(last), keyOf.key(last));
+                }
+            }
+            return envelope.envelope(records, next);
+        }
+        McpListCursor.Served<T> served = McpListCursor.serveKeyset(tool, cursor, numeric, source, valueOf, keyOf);
+        if (served.absent) {
+            return null;
+        }
+        return envelope.envelope(served.records, served.nextCursor);
+    }
+
+    /**
+     * 参数与游标的排序上下文对齐：续页缺省继承游标值（不必重抄 sortBy/sortOrder）；
+     * 给了但与游标不同→-32602（翻页途中换序，前后的页不在一个序列里，续下去必然漏/重）。
+     * 返回 [生效 sortBy（null=默认序）, 生效 sortOrder]。
+     */
+    private static String[] alignSortContext(McpListCursor.Decoded cursor, String argSortBy, String argSortOrder) {
+        String sortBy = argSortBy;
+        String sortOrder = argSortOrder == null ? "asc" : argSortOrder;
+        if (cursor != null) {
+            if (sortBy == null) {
+                sortBy = cursor.sortBy;
+            } else if (!sortBy.equals(cursor.sortBy)) {
+                throw McpException.invalidParams("续页的 sortBy 不得与首页不同（游标内=" + cursor.sortBy
+                        + "，本次=" + sortBy + "）：翻页途中换序会漏行/重行，请从头翻新序列");
+            }
+            if (argSortOrder == null) {
+                sortOrder = cursor.sortOrder;
+            } else if (!argSortOrder.equals(cursor.sortOrder)) {
+                throw McpException.invalidParams("续页的 sortOrder 不得与首页不同（游标内=" + cursor.sortOrder
+                        + "，本次=" + argSortOrder + "）：翻页途中换序会漏行/重行，请从头翻新序列");
+            }
+        }
+        return new String[]{sortBy, sortOrder};
+    }
+
+    /** 连接信封：逐字段搬 VO（与 @Value 序列化字段同集）+ nextCursor。两处加字段必须同步（契约测试钉住）。 */
+    private static Map<String, Object> connectionEnvelope(InfrastructureConnectionListVO vo,
+                                                          List<InfrastructureConnectionVO> records,
+                                                          String nextCursor) {
+        Map<String, Object> envelope = new LinkedHashMap<String, Object>();
+        envelope.put("records", records);
+        envelope.put("options", vo.getOptions());
+        envelope.put("warnings", vo.getWarnings());
+        envelope.put("cacheExpiresAt", vo.getCacheExpiresAt());
+        envelope.put("fromCache", Boolean.valueOf(vo.isFromCache()));
+        envelope.put("snapshotVersion", vo.getSnapshotVersion());
+        envelope.put("lastAttemptAt", vo.getLastAttemptAt());
+        envelope.put("lastSuccessfulRefreshAt", vo.getLastSuccessfulRefreshAt());
+        envelope.put("sourceStatuses", vo.getSourceStatuses());
+        envelope.put("total", Long.valueOf(vo.getTotal()));
+        envelope.put("facets", vo.getFacets());
+        envelope.put("scopeSummary", vo.getScopeSummary());
+        envelope.put("nextCursor", nextCursor);
+        return envelope;
+    }
+
+    /** 资源信封：PageResult 三字段 + nextCursor（字段名与 PageResult 序列化同集）。 */
+    private static Map<String, Object> resourceEnvelope(PageResult<InfrastructureResourceGroupVO> page,
+                                                        List<InfrastructureResourceGroupVO> records,
+                                                        String nextCursor) {
+        Map<String, Object> envelope = new LinkedHashMap<String, Object>();
+        envelope.put("total", Long.valueOf(page.getTotal()));
+        envelope.put("records", records);
+        envelope.put("totalReliable", Boolean.valueOf(page.isTotalReliable()));
+        envelope.put("nextCursor", nextCursor);
+        return envelope;
+    }
+
+    /**
+     * 连接排序键 → 行取值（规范形）。name 走 displayName（与 SQL
+     * detail_json->>'displayName' 同源，orderByOf 2.0.50 口径）；verifiedAt/latency
+     * 转 long 十进制（时间截到毫秒，与 SQL 全精度 timestamptz 的差异只在同毫秒并列，
+     * 由稳定键决胜兜底）。
+     */
+    private static String connectionSortValue(InfrastructureConnectionVO row, String sortBy) {
+        if ("verifiedAt".equals(sortBy)) {
+            Instant at = row.getLastVerifiedAt();
+            return at == null ? null : String.valueOf(at.toEpochMilli());
+        }
+        if ("latency".equals(sortBy)) {
+            Long latency = row.getLatencyMs();
+            return latency == null ? null : String.valueOf(latency.longValue());
+        }
+        return row.getDisplayName();
+    }
+
+    /**
+     * 资源排序键 → 行取值（规范形）。displayName 走 logicalResourceName——投影列
+     * display_name = logicalResourceName ?: resourceName（InfraSearchDocMaintainer#
+     * displayOf），VO 的 logicalResourceName 已做同一合并。lastSeenAt 同连接侧截毫秒。
+     */
+    private static String resourceSortValue(InfrastructureResourceGroupVO row, String sortBy) {
+        if ("instanceCount".equals(sortBy)) {
+            return String.valueOf(row.getInstanceCount());
+        }
+        if ("lastSeenAt".equals(sortBy)) {
+            Instant at = row.getLastSeenAt();
+            return at == null ? null : String.valueOf(at.toEpochMilli());
+        }
+        return row.getLogicalResourceName();
+    }
+
+    /** 连接排序键的值类型：verifiedAt/latency 数值比，name 文本比。 */
+    private static boolean connectionSortNumeric(String sortBy) {
+        return "verifiedAt".equals(sortBy) || "latency".equals(sortBy);
+    }
+
+    /** 资源排序键的值类型：instanceCount/lastSeenAt 数值比，displayName 文本比。 */
+    private static boolean resourceSortNumeric(String sortBy) {
+        return "instanceCount".equals(sortBy) || "lastSeenAt".equals(sortBy);
+    }
+
+    // ═══ 2026-11-19 刀2：infra_config_center.get-configs 批量取原文 ═══
+
+    /** 批量上限：排障对比的合理量级（工具描述同口径）；超出说明调用方在当导出接口用。 */
+    private static final int CONFIG_BATCH_MAX = 10;
+
+    /**
+     * 批量取配置原文（get-configs，复数）：一次对比 5-10 份配置的排障场景——逐份单调
+     * get-config 要 5-10 次往返，模型一页上下文里排一次对比要打满整轮工具调用。
+     *
+     * <p><b>逐项隔离失败</b>：某条 404 / 分组白名单拒 / 数据面超时，只落该项的 error
+     * 短码（与 {@link InfrastructureConfigCenterErrorCode} 同名），其余照常返回——绝不
+     * 整批连坐。守卫零旁路：每项都走 {@code getConfig} 同一条链（可见命名空间 / group
+     * 白名单 / 生产脱敏 / 截断），本方法不做任何前置豁免。</p>
+     *
+     * <p><b>配额取舍</b>：记账在 handler 层按「一次 tools/call 一条」（McpJsonRpcHandler#
+     * toolCall），批量不放大计费——10 条仍算一次调用。反向风险（批量变相绕过限额）由
+     * 上限 10 收敛，取舍写在这里：本工具面向「排障对比」而不是「配置导出」。</p>
+     */
+    private Object configCenterBatchGet(Map<String, Object> args) {
+        String namespaceId = str(args, "namespaceId");
+        if (namespaceId == null || namespaceId.isEmpty()) {
+            throw McpException.invalidParams("namespaceId 必填");
+        }
+        List<String> dataIds = requireDataIds(args);
+        String group = str(args, "group");
+        List<Map<String, Object>> records = new ArrayList<Map<String, Object>>(dataIds.size());
+        int errors = 0;
+        for (String dataId : dataIds) {
+            Map<String, Object> record = new LinkedHashMap<String, Object>();
+            record.put("dataId", dataId);
+            try {
+                InfrastructureConfigContentVO vo = configCenterService.getConfig(namespaceId, group, dataId);
+                record.put("content", vo.getContent());
+                record.put("format", vo.getFormat());
+                record.put("sizeBytes", Long.valueOf(vo.getSizeBytes()));
+                record.put("truncated", Boolean.valueOf(vo.isTruncated()));
+                record.put("masked", Boolean.valueOf(vo.isMasked()));
+            } catch (InfrastructureConfigCenterException ex) {
+                // 领域失败（命名空间不可见/数据面超时/不存在——分组白名单拒也按不存在
+                // 报，与服务侧「列表与原文同口径」的刻意混淆一致）：落短码继续下一条
+                record.put("error", ex.getCode());
+                errors++;
+            } catch (RuntimeException ex) {
+                // 兜底：意外的运行时异常也不能让整批连坐（隔离是本动作的承诺），
+                // 但短码如实标 INTERNAL 提示这是服务端问题而非配置不存在
+                record.put("error", "INTERNAL");
+                errors++;
+            }
+            records.add(record);
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("records", records);
+        result.put("errors", Integer.valueOf(errors));
+        return result;
+    }
+
+    /** dataIds 参数形态校验：必须是字符串数组、1~CONFIG_BATCH_MAX 条、不含空项（空项是序列化边角不是数据失败）。 */
+    private static List<String> requireDataIds(Map<String, Object> args) {
+        Object raw = args.get("dataIds");
+        if (!(raw instanceof List)) {
+            throw McpException.invalidParams("dataIds 必填且必须是字符串数组（1~" + CONFIG_BATCH_MAX
+                    + " 条），实际收到: " + (raw == null ? "null" : raw.getClass().getSimpleName()));
+        }
+        List<?> list = (List<?>) raw;
+        if (list.isEmpty()) {
+            throw McpException.invalidParams("dataIds 至少 1 条（空数组没有语义，批量取空集=白打一次调用）");
+        }
+        if (list.size() > CONFIG_BATCH_MAX) {
+            throw McpException.invalidParams("dataIds 一次最多 " + CONFIG_BATCH_MAX
+                    + " 条（本工具面向排障对比，不是配置导出），实际收到 " + list.size() + " 条");
+        }
+        List<String> dataIds = new ArrayList<String>(list.size());
+        for (Object item : list) {
+            if (item == null || String.valueOf(item).trim().isEmpty()) {
+                throw McpException.invalidParams("dataIds 含空项（null/空白）：逐项检查后再提交");
+            }
+            dataIds.add(String.valueOf(item));
+        }
+        return dataIds;
     }
 
     /**
@@ -938,9 +1412,10 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "confirm", "id");
         // 2026-11-19 R34：list 补 healthState（AI 排障「只看降级连接」）。refresh 刻意
         // 不加——它是重写动作，排障过滤没有意义，传了会被本表拦下（fail-closed）。
+        // 2026-11-19 刀1：list/search 补 cursor（游标续页，与 pageNum 互斥）。
         registerKnownArguments(known, "infra_connections.list",
                 "keyword", "pageNum", "pageSize", "sortBy", "sortOrder", "healthState",
-                "environments", "productTypes");
+                "environments", "productTypes", "cursor");
         registerKnownArguments(known, "infra_connections.refresh",
                 "confirm", "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
                 "environments", "productTypes");
@@ -950,7 +1425,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         registerKnownArguments(known, "infra_resources.search",
                 "keyword", "matchMode", "parentPath", "environments", "productTypes",
                 "resourceTypes", "structureStatuses", "pageNum", "pageSize",
-                "sortBy", "sortOrder");
+                "sortBy", "sortOrder", "cursor");
         registerKnownArguments(known, "infra_resources.refresh-single",
                 "confirm", "resourceKey");
         registerKnownArguments(known, "infra_config_center.list-namespaces");
@@ -960,6 +1435,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "namespaceId", "group", "keyword", "pageNum", "pageSize");
         registerKnownArguments(known, "infra_config_center.get-config",
                 "namespaceId", "dataId", "group");
+        // 2026-11-19 刀2：批量取原文（排障对比 5-10 份配置；dataIds 1~10，逐项隔离失败）。
+        registerKnownArguments(known, "infra_config_center.get-configs",
+                "namespaceId", "dataIds", "group");
         registerKnownArguments(known, "infra_config_center.diff",
                 "leftNamespaceId", "leftGroup", "leftDataId",
                 "rightNamespaceId", "rightGroup", "rightDataId");

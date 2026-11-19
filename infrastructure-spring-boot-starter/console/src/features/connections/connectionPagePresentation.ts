@@ -182,6 +182,35 @@ export const statusTone = (value: string): 'success' | 'warning' | 'error' | 'in
   return 'neutral';
 };
 
+// ── 分类色（2026-11-19 刀1「克制的多彩」）────────────────────────────────
+//
+// 与上面语义色调的分工：语义五档回答「状态好不好」，分类色三档回答「这是哪家产品」
+// ——产品族标签用它扫一眼分清（对标 ES pill 分类色档，裁到本仓克制三族）。
+// 映射规则 = **族名 hash 到三族之一**（同值恒同色，纯函数无随机、跨会话稳定）；
+// 枚举外的新产品值不需要登记就自动落进某一族。⚠ 分类色不参与状态语义：
+// 「生产」相关标签（EnvTag/生产徽标）不经过本函数——生产红线仍由 warning 琥珀独占。
+// 取值注意：这里不能写 `Record<string, 'cyan'>` 形态的字面量映射（antd 预设色名
+// 守卫会判死），一律经 PRODUCT_FAMILY_TONES 数组下标取值。
+const PRODUCT_FAMILY_TONES = ['cyan', 'violet', 'purple'] as const;
+
+/** 产品族分类色档（cyan / violet / purple / neutral）。 */
+export type ProductFamilyTone = (typeof PRODUCT_FAMILY_TONES)[number] | 'neutral';
+
+const stableHash = (value: string): number => {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
+  }
+  return hash;
+};
+
+/** 产品类型 → 分类色档：同值恒同色；空值/UNKNOWN 回 neutral（未识别不占分类色）。 */
+export const productFamilyTone = (productType: string | null | undefined): ProductFamilyTone => {
+  const key = (productType ?? '').trim().toUpperCase();
+  if (!key || key === 'UNKNOWN') return 'neutral';
+  return PRODUCT_FAMILY_TONES[stableHash(key) % PRODUCT_FAMILY_TONES.length];
+};
+
 // 只读验证的失败终态（行内诊断展开、「查看失败」筛选与失败计数共用同一口径）。
 export const VERIFICATION_FAILED_CONNECTIVITY_STATUSES = ['AUTH_FAILED', 'UNREACHABLE'];
 

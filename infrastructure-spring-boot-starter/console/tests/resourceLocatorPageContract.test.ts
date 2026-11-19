@@ -1027,8 +1027,10 @@ test('detail overview and location cards render canonical labels (1.0.8)', () =>
   // 深拆：列表列在 resourceColumns.tsx，列断言读该模块源。
   assert.match(cols, /title: '产品', dataIndex: 'productType', width: widthOf\(\{ key: 'productType', width: 120 \}, tablePrefs\.widths\)/);
   // 二百四十四批：产品列接 HitSegments（结果内查找逐格 <mark>），标签仍走 label 函数。
-  // 坐标台（2026-11-13）：分类字段改文字（.infra-resource-kind），徽标只留给有状态的字段。
-  assert.match(cols, /<span className="infra-resource-kind"><HitSegments text=\{productTypeLabel\(value\)\}/);
+  // 坐标台（2026-11-13）曾改纯文字（.infra-resource-kind）；2026-11-19 刀1立法
+  // 「分类档=身份可上色」后产品升为 SemanticTag（productFamilyTone，与连接中心
+  // 同 hash 口径）。span 外壳保留（字号/截断兜底 + 死样式守卫），HitSegments 链不动。
+  assert.match(cols, /<span className="infra-resource-kind"><SemanticTag tone=\{productFamilyTone\(value\)\}><HitSegments text=\{productTypeLabel\(value\)\}/);
   // 动作禁用提示同因合并（同 blockReason 只念一遍）
   assert.match(source, /disabledActionSummary\(actionAffordances\)/);
   // 1.0.19：位置按真实物理位置归并（同位置多配置重复声明的聚合错误修复），prod 组排最前+生产徽标；
@@ -1334,4 +1336,28 @@ test('R13 页面接线：stale 提示条在表格上方，黄色警示令牌 + �
   // 黄色系警示令牌（边/底/字）全内联，不新增 css——预算余量紧张。
   assert.match(source, /border: '1px solid var\(--qh-warning\)'/);
   assert.match(source, /background: 'var\(--qh-warning-bg\)'/);
+});
+
+test('资源类型/产品列走分类档 tone（2026-11-19 刀1）：resourceTypeTone 本域、productFamilyTone 跨页同源', () => {
+  // 身份字段（资源类型/产品）从纯文字升为 SemanticTag：资源类型色相由本域
+  // resourceTypeTone 决定；产品色相必须消费连接侧的 productFamilyTone——同一
+  // hash 口径保证「同产品在连接中心与资源中心恒同色」，两处各写一份映射就会漂移。
+  assert.match(
+    cols,
+    /<SemanticTag tone=\{resourceTypeTone\(record\.resourceType\)\}><HitSegments text=\{resourceTypeLabel\(record\.resourceType\)\}/,
+    '资源类型列必须以 resourceTypeTone(record.resourceType) 为 tone——字面量锚点',
+  );
+  assert.match(
+    cols,
+    /import \{ productFamilyTone \} from '\.\.\/connections\/connectionPagePresentation';/,
+    '产品列色必须从连接侧单源导入 productFamilyTone（跨页同色的口径保证）',
+  );
+  // 旧形态（裸 span 直包 HitSegments 的纯文字身份字段）不得回潮
+  assert.doesNotMatch(
+    cols,
+    /<span className="infra-resource-kind"><HitSegments/,
+    '资源类型/产品列退回纯文字——分类色接线被拆除',
+  );
+  // 环境列是语义档（生产红线琥珀），与分类档正交：EnvTag 口径零触碰
+  assert.match(cols, /<EnvTag key=\{value\} environment=\{value\} \/>/);
 });

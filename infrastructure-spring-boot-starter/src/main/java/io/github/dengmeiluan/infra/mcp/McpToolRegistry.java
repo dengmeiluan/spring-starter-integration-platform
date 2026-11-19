@@ -27,12 +27,18 @@ public class McpToolRegistry {
                 "连接中心：连接目录分页检索/筛选（list，只读）+ 触发全量刷新（refresh，写：需 allow-write + "
                         + "infra:connection:refresh + confirm=true 显式确认）。"
                         + "refresh 必须显式给出 environments 且不得含生产——留空等于全环境（含生产），一律拒绝。"
-                        + "生产只读观测不受影响：list 可筛 prod。",
+                        + "生产只读观测不受影响：list 可筛 prod。"
+                        + "2026-11-19 起 list 支持游标续页：响应带 nextCursor（null=翻完），"
+                        + "原值回传 cursor 参数取下一页（与 pageNum 互斥）——带 sortBy 时是真键分页"
+                        + "（抗数据漂移，推荐），默认序下只是尽力防重。",
                 Arrays.asList("list", "refresh"), false, connectionProperties(), connectionOutputSchema());
         register("infra_resources",
                 "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 刷新单个资源"
                         + "（refresh-single，写：需 allow-write + infra:resource-locator:config + confirm=true + resourceKey）。"
-                        + "refresh-single 按资源**实际所在位置**判定：任一位置在生产即拒绝，查不到位置也拒绝。",
+                        + "refresh-single 按资源**实际所在位置**判定：任一位置在生产即拒绝，查不到位置也拒绝。"
+                        + "2026-11-19 起 search 支持游标续页：响应带 nextCursor（null=翻完），"
+                        + "原值回传 cursor 参数取下一页（与 pageNum 互斥）——带 sortBy 时是真键分页"
+                        + "（抗数据漂移，推荐），默认序（BM25 打分序）下只是尽力防重。",
                 Arrays.asList("search", "refresh-single"), false, resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",
                 "平台链接：公司内部平台的跳转地址与凭据目录。list 只读（支持 keyword/environment/platformGroup"
@@ -50,9 +56,13 @@ public class McpToolRegistry {
                         + "list-namespaces 返回可见命名空间（带 scope=REGISTERED|ALL，"
                         + "让调用方知道看到的是全集还是子集）；list-configs 列出某命名空间下的 Data ID；"
                         + "get-config 读取单份原文（超长会截断并标记 truncated）；"
+                        + "get-configs 批量取原文（排障对比 5-10 份配置：dataIds 1~10 条，"
+                        + "逐项隔离失败——某条 404/分组白名单拒只落该项 error 短码、绝不整批连坐，"
+                        + "errors 字段计失败数；守卫逐项走 get-config 同链路，配额按一次调用计）；"
                         + "diff 跨环境对比两份配置（rightDataId 可空＝按同名/去环境前后缀自动配对；"
                         + "返回 paired=false 表示没配上对——绝不可当成「两边一样」）。全部只读。",
-                Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config", "diff"), true,
+                Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config",
+                        "get-configs", "diff"), true,
                 configCenterProperties(), configCenterOutputSchema());
         /*
          * 2026-11-19 P0：REST /api/infrastructure/search（命令面板）的 MCP 暴露。
@@ -183,6 +193,8 @@ public class McpToolRegistry {
         properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config 必填）"));
         properties.put("group", property("string", "分组名，可空表示不限"));
         properties.put("dataId", property("string", "Data ID（get-config 必填）"));
+        // 2026-11-19 刀2：批量取原文（get-configs 必填，1~10 条，逐项隔离失败）。
+        properties.put("dataIds", arrayOfStrings("Data ID 数组（get-configs 必填，1~10 条；逐项隔离失败，某条读不到只落该项 error）"));
         properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名"));
         properties.put("pageNum", property("integer", "页码，默认 1"));
         properties.put("pageSize", property("integer", "每页条数，默认 50，上限 200"));
@@ -270,6 +282,9 @@ public class McpToolRegistry {
         properties.put("healthState", property("string", "健康状态过滤（HEALTHY/DEGRADED/BLOCKED/UNKNOWN，仅 list）"));
         properties.put("environments", arrayOfStrings("环境过滤"));
         properties.put("productTypes", arrayOfStrings("产品类型过滤"));
+        // 2026-11-19 刀1：游标续页（仅 list，与 pageNum 互斥）。
+        properties.put("cursor", property("string",
+                "续页游标＝上一响应 nextCursor 的原值（与 pageNum 互斥；带 sortBy 用游标是真键分页，默认序只是尽力防重）"));
         return properties;
     }
 
@@ -290,6 +305,9 @@ public class McpToolRegistry {
                 "排序字段：instanceCount/lastSeenAt/displayName（仅 search；显式排序覆盖 BM25 打分序；"
                         + "非法值报错带合法值全集）"));
         properties.put("sortOrder", property("string", "排序方向：asc|desc（仅 search；缺省 asc）"));
+        // 2026-11-19 刀1：游标续页（仅 search，与 pageNum 互斥）。
+        properties.put("cursor", property("string",
+                "续页游标＝上一响应 nextCursor 的原值（与 pageNum 互斥；带 sortBy 用游标是真键分页，默认序只是尽力防重）"));
         return properties;
     }
 
@@ -378,8 +396,11 @@ public class McpToolRegistry {
         properties.put("snapshotVersion", property("string", "快照版本（可空）"));
         properties.put("lastAttemptAt", property("string", "最近一次刷新尝试 ISO-8601（可空）"));
         properties.put("lastSuccessfulRefreshAt", property("string", "最近一次成功刷新 ISO-8601（可空）"));
+        // 2026-11-19 刀1：游标续页（仅 list；refresh 是重写动作，刷完从头翻才有意义，不带此字段）。
+        properties.put("nextCursor", property("string",
+                "下一页游标（仅 list）：原值回传 cursor 参数续页；null=没有更多；不翻页可忽略"));
         return objectSchema(properties, "action=list / refresh：连接目录分页结果（refresh 后为刷新到的"
-                + "新目录，同一形状）");
+                + "新目录，同一形状；nextCursor 仅 list 出现）");
     }
 
     /** 资源目录（search 为 PageResult 分组分页；refresh-single 为受理回执字符串）。 */
@@ -390,6 +411,9 @@ public class McpToolRegistry {
         pageProperties.put("records", arrayOfOpaqueObjects("资源分组行（resourceKey/resourceName/"
                 + "logicalResourceName/productType/resourceType/environments/instanceCount/"
                 + "structureStatus 等）", "当前页资源分组"));
+        // 2026-11-19 刀1：游标续页（与连接侧同语义）。
+        pageProperties.put("nextCursor", property("string",
+                "下一页游标：原值回传 cursor 参数续页；null=没有更多；不翻页可忽略"));
         Map<String, Object> page = objectSchema(pageProperties, "action=search：BM25 检索分页结果");
         Map<String, Object> receipt = property("string", "action=refresh-single：刷新受理回执"
                 + "（如 QUEUED，实际结果异步落资源目录）");
@@ -511,6 +535,22 @@ public class McpToolRegistry {
         contentProperties.put("masked", booleanProperty("是否被脱敏"));
         Map<String, Object> content = objectSchema(contentProperties,
                 "action=get-config：单份配置原文");
+        // get-configs（2026-11-19 刀2：批量取原文，逐项隔离失败）
+        Map<String, Object> batchRow = new LinkedHashMap<String, Object>();
+        batchRow.put("dataId", property("string", "Data ID（与请求 dataIds 顺序对齐）"));
+        batchRow.put("content", property("string", "配置原文（该项失败时无此字段）"));
+        batchRow.put("format", property("string", "格式（该项失败时无此字段）"));
+        batchRow.put("sizeBytes", integerProperty("原文字节数（该项失败时无此字段）"));
+        batchRow.put("truncated", booleanProperty("原文是否被截断（该项失败时无此字段）"));
+        batchRow.put("masked", booleanProperty("是否被脱敏（该项失败时无此字段）"));
+        batchRow.put("error", property("string", "失败短码：NAMESPACE_NOT_VISIBLE / DATA_PLANE_TIMEOUT / "
+                + "CONFIG_NOT_FOUND（含分组白名单拒）/ INTERNAL（成功时无此字段）"));
+        Map<String, Object> batchProperties = new LinkedHashMap<String, Object>();
+        batchProperties.put("records", arrayOfObjects(batchRow, "批量取回行",
+                "action=get-configs：逐项结果（成功行与失败行混排，绝不整批连坐）"));
+        batchProperties.put("errors", integerProperty("失败条数（records 里带 error 的行数）"));
+        Map<String, Object> batch = objectSchema(batchProperties,
+                "action=get-configs：批量配置原文（排障对比 5-10 份；逐项隔离失败）");
         // diff
         Map<String, Object> diffLine = new LinkedHashMap<String, Object>();
         diffLine.put("kind", property("string", "行类型：ADDED/REMOVED/CHANGED"));
@@ -542,8 +582,9 @@ public class McpToolRegistry {
         variants.add(groups);
         variants.add(configs);
         variants.add(content);
+        variants.add(batch);
         variants.add(diff);
-        return oneOfSchema(variants, "按 action 五选一（全部只读）");
+        return oneOfSchema(variants, "按 action 六选一（全部只读）");
     }
 
     /** 统一搜索（分组数组；空关键词/无权限域时为空数组而非报错）。 */

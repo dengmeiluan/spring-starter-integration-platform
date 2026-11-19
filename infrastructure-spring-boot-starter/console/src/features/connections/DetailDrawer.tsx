@@ -8,7 +8,7 @@ import { INFRA_TERMS } from '../../pages/infraTerms';
 import { connectionAccessLabel, connectionConnectivityLabel, isProductionEnvironment, isRedisFamily, permissionProofBadge } from './connectionCapabilities';
 import { connectionPrimaryName, connectionProductLabel, connectionResourceCountLabel } from './connectionsView';
 import { exportStepsProgress, nowPossibleActions } from './connectionDrawerView';
-import SemanticTag from '../../components/SemanticTag'; import { accessTone, connectivityTone } from './connectionPagePresentation';
+import SemanticTag from '../../components/SemanticTag'; import { accessTone, connectivityTone, productFamilyTone } from './connectionPagePresentation';
 
 /**
  * Plan2-E1 壳瘦身：连接详情抽屉（两态呈现 + 四折叠区），自 ConnectionsPage 拆出。
@@ -109,7 +109,9 @@ export function DetailDrawer(props: DetailDrawerProps) {
                 {connectionPrimaryName(selected)}
               </Typography.Text>
               <Space size={4} wrap>
-                <SemanticTag tone="neutral">{connectionProductLabel(selected.productType)}</SemanticTag>
+                {/* 2026-11-19 刀1：产品标签从固定 neutral 改分类档——与表格产品列同一
+                    productFamilyTone 口径，同产品在表格与抽屉恒同色（跨视图身份一致） */}
+                <SemanticTag tone={productFamilyTone(selected.productType)}>{connectionProductLabel(selected.productType)}</SemanticTag>
                 <SemanticTag tone={accessTone(selected.accessMode)}>
                   {connectionAccessLabel(selected.accessMode)}
                 </SemanticTag>

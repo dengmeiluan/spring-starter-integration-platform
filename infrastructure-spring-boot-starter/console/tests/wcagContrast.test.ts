@@ -142,3 +142,43 @@ test('mark 命中令牌对（mark-text on mark-bg）在亮暗两套色板都必�
       + failures.join('\n'),
   );
 });
+
+test('分类色三族（cyan/violet/purple）亮暗成对，且字色在其柔底上两套色板都 ≥ 4.5:1', () => {
+  // 2026-11-19 刀1「克制的多彩」：分类色承载「身份」（产品族/资源类型），
+  // 消费形态与语义徽标一致（字色 + 同族柔底），因此必须与语义档同一条 AA 红线。
+  // 亮色是不透明淡底，可直接算；暗色柔底是低透明叠加（与暗色语义淡底同策略），
+  // 必须先合成到纸面 #121a1c 再算——这才是浏览器里真实的渲染结果。
+  // 同时钉「亮暗成对」：每个键必须在两套色板各出现一次（少一侧 = 暗色下悬空回退）。
+  const rgbaColor = (key, occurrence) => {
+    const matches = [...tokens.matchAll(new RegExp(`'${key}':\\s*'(#[0-9a-fA-F]{6}|rgba\\([^']+\\))'`, 'g'))];
+    assert.ok(matches.length >= 2, `令牌 ${key} 应在亮暗两套色板各出现一次（实际 ${matches.length} 次）`);
+    return matches[occurrence][1];
+  };
+  /** rgba 按给定 alpha 合成到暗色纸面上，返回等效 hex。 */
+  const composite = (value, base) => {
+    const m = /rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/.exec(value);
+    assert.ok(m, `暗色柔底应为 rgba 叠加（实际 ${value}）`);
+    const alpha = Number(m[4]);
+    const [br, bgc, bb] = hexToRgb(base);
+    const mixed = [1, 2, 3].map((i) => Math.round(Number(m[i]) * alpha + [br, bgc, bb][i - 1] * (1 - alpha)));
+    return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  };
+  const darkPanel = '#121a1c';
+  const failures = [];
+  for (const family of ['cyan', 'violet', 'purple']) {
+    // 亮色：不透明柔底直接算
+    const lightRatio = contrast(lightColor(family), lightColor(`${family}-bg`));
+    if (lightRatio < 4.5) failures.push(`亮色 ${family}：${lightColor(family)} on ${lightColor(`${family}-bg`)} = ${lightRatio.toFixed(2)}:1`);
+    // 暗色：低透明柔底先合成到纸面
+    const darkFg = rgbaColor(family, 1);
+    const darkBg = composite(rgbaColor(`${family}-bg`, 1), darkPanel);
+    const darkRatio = contrast(darkFg, darkBg);
+    if (darkRatio < 4.5) failures.push(`暗色 ${family}：${darkFg} on ${darkBg}(合成) = ${darkRatio.toFixed(2)}:1`);
+  }
+  assert.deepEqual(
+    failures,
+    [],
+    '分类色三族对比度不足——「克制的多彩」不豁免 AA，低视力用户同样要读清产品族标签：\n'
+    + failures.join('\n'),
+  );
+});

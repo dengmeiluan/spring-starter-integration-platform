@@ -1,8 +1,23 @@
 import React from 'react';
 import { Tag } from 'antd';
 
-/** 语义色调：与自研色板一一对应，不接受任意字符串。 */
-export type SemanticTagTone = 'success' | 'warning' | 'error' | 'info' | 'neutral';
+/**
+ * 语义色调：与自研色板一一对应，不接受任意字符串。
+ *
+ * 2026-11-19 刀1 追加**分类色三档**（cyan / violet / purple）：承载「身份」而非「状态」
+ * ——产品族/资源类型标签扫一眼分清哪家产品（同值恒同色，映射见 productFamilyTone /
+ * resourceTypeTone 纯函数）。与语义五档正交：分类档不得用于 success/warning/error
+ * 表达的状态（含「生产」红线——生产语义仍由 warning 琥珀独占，分类色不参与）。
+ */
+export type SemanticTagTone =
+  | 'success'
+  | 'warning'
+  | 'error'
+  | 'info'
+  | 'neutral'
+  | 'cyan'
+  | 'violet'
+  | 'purple';
 
 /**
  * **语义徽标（2026-11-14 v3）** —— 替代 `<Tag color="warning|success|error|processing">`。

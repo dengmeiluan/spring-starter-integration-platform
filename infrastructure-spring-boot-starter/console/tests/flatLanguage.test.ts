@@ -164,6 +164,40 @@ test('F3 表格单元格不画线，偶行由斑马底承担分隔', () => {
   );
 });
 
+// ── F3-豁免 抽屉 kv 长列表的 dashed 行分隔（2026-11-19 刀2）────────────
+/**
+ * 「行线归零」立法的**唯一一处 kv 豁免**，必须钉住三件事：
+ * 1. 只落在 `.infrastructure-detail-list`（抽屉单列长 kv 链）——缺行线时十几行
+ *    键值灰成一坨、逐行扫读会串行；dashed 比实线轻、比无线有节奏（ES SettingsGrid 同款）；
+ * 2. 排除紧凑元数据变体（.infra-metadata-location 内 2px 行距，虚线会糊死）；
+ * 3. 豁免必须留注释引用立法——没有「为什么豁免」的豁免会被下一个人当成回潮删掉（或抄走）。
+ */
+test('F3-豁免 抽屉 kv 行 dashed 分隔：只此一处、排除紧凑变体、注释引用立法', () => {
+  const polish = style('polish.css');
+  // 规则本体：dashed + 次级结构线令牌（不许实线、不许裸色值）
+  assert.match(
+    polish,
+    /\.infrastructure-detail-list:not\(\.infra-metadata-location \*\) > div \+ div \{\s*border-top: 1px dashed var\(--qh-border-secondary\);/,
+    '抽屉 kv 行的 dashed 豁免规则缺失或被改形态（应为 border-top dashed + 次级结构线令牌）',
+  );
+  // 豁免注释必须点名立法出处——否则它读起来像「有人偷偷画了条线」
+  const ruleAt = polish.indexOf('.infrastructure-detail-list:not(.infra-metadata-location *)');
+  const commentBefore = polish.slice(Math.max(0, ruleAt - 600), ruleAt);
+  assert.match(
+    commentBefore,
+    /行线归零/,
+    'dashed 豁免上方缺少引用「行线归零」立法的注释——豁免必须写清为什么',
+  );
+  // 豁免不许扩散：polish.css 里 dashed 边框只允许这一条 kv 规则
+  // （ant-btn 的 .ant-btn-dashed 排除选择器不是边框声明，不计入）
+  const dashedBorders = [...stripComments(polish).matchAll(/border-(top|bottom|left|right):\s*[^;]*dashed/g)];
+  assert.equal(
+    dashedBorders.length,
+    1,
+    `polish.css 出现了 ${dashedBorders.length} 条 dashed 边框（应只有 kv 豁免这一条）——豁免在扩散`,
+  );
+});
+
 // ── F4 圆角族内同档，禁裸字面量与死 fallback ──────────────────────────
 export const literalRadii = (css: string): string[] => {
   const out: string[] = [];

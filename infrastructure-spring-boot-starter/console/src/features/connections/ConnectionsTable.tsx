@@ -10,7 +10,8 @@ import {
 } from './connectionCapabilities';
 import { connectionProductLabel } from './connectionsView';
 import { connectionHealthRowPresentation } from './connectionsView';
-import { VERIFICATION_FAILED_CONNECTIVITY_STATUSES } from './connectionPagePresentation';
+import SemanticTag from '../../components/SemanticTag';
+import { VERIFICATION_FAILED_CONNECTIVITY_STATUSES, productFamilyTone } from './connectionPagePresentation';
 import { formatDateTime } from '../../utils/datetime';
 
 /**
@@ -176,7 +177,14 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
         expandedRowRender: (record) => (
           <div className="infra-connection-row-diagnosis">
             <Space size={6} wrap>
-              <Typography.Text type="secondary">{connectionProductLabel(record.productType)}</Typography.Text>
+              {/* 2026-11-19 刀1取舍：诊断展开区把产品从 secondary 纯文本升为分类档
+                  SemanticTag（与产品列/抽屉同一 productFamilyTone 口径）。两个候选里
+                  选了胶囊而非「文本+inline color 走 token」：tone 三族动态，inline 方案
+                  得在这里重造一遍 tone→token 映射，绕开 SemanticTag 这个受控枚举出口
+                  （designTokenContracts 守的就是它）；且验证失败诊断场景里「哪个产品
+                  连不上」正是要一眼认出的身份，上色利大于弊——展开区占整行宽度，
+                  胶囊不破形。旁边的连接态仍是状态语义，保持文本（分类档与语义档正交）。 */}
+              <SemanticTag tone={productFamilyTone(record.productType)}>{connectionProductLabel(record.productType)}</SemanticTag>
               <Typography.Text type="secondary">
                 {connectionConnectivityLabel(record.connectivityStatus)}
               </Typography.Text>

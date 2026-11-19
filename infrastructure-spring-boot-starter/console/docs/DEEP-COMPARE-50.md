@@ -571,3 +571,75 @@ memo 复活。
   (R63-65/69-71/79-81/89-90/93-94)/group 检索(R59-60)/板块打通
   (R72+既有 R19)/全栈能力(R62/73-75/85-87)。
 - 发版(2.0.102 起)留用户确认。
+
+## 附章三:续战二批(R104-R112,2026-11-19 深夜,用户实报热修+继续令)
+
+### R104 [用户实报] 配置列表分组列对齐根治 — ✅ 已落(2026-11-19,W19+用户截图)
+- 用户红框实报「连对齐都没做到」:uat 406 文件/227 组下,分组列
+  `.config-center-row-group` **零断行处理**(dataId 有软断行/size 有 nowrap,
+  唯独分组列裸奔),160px 轨内 30 字符长组名被浏览器任意点撕裂,行高参差。
+- 修:SoftBreakText 组件复用 softBreakPoints,六处接线(主列表分组/xns 行组名/
+  ⌘K 组名×2+命名空间×2)+CSS break-word(禁 anywhere,dataId 同判例)。
+- CDP 注入长组名实证:断点落连字符后(ta-hermes-data-coordinator-/svc)、
+  行高齐、左缘齐三过。轨宽 160→188 裁决不做(188 仍必折,加宽连动两处定轨
+  与 R91 契约,收益边际)。两条 AI 读出的工具栏/读数带基线疑似核实为幻觉
+  (皆已 align-items:center)未追。
+- ⚠教训:mock 只有 3 组,长组名病**真实数据量才暴露**——mock 补齐记档待后续。
+
+### R105 [CMP] 04 密钥台账卡片/表格双视图 — ✅ 已落(2026-11-19,W17+Lead 登记)
+- 长台账纵向扫描成本(一把 key 七行元素)→表格视图一屏扫完(七列紧凑行:
+  名称·前缀/状态/角色/可写/工具数/最近使用/行尾操作);自绘 grid 零 antd
+  Table 纪律;行点击=选中进检查器同链路;撤销收行尾末位保 is-danger;
+  segmented 切换对齐 02 先例;键 infra.mcp.keyView.v1(Lead 补登记,契约
+  双向钉住页面常量与注册表)。
+
+### R106 [CMP] 05 审计表五列排序 — ✅ 已落(2026-11-19,W17)
+- 时间/耗时/KEY/方法·工具/状态五列三态循环(升→降→默认序),对齐 R60
+  nextListSort 语言;排序态并入 mcp.calls.filters 草稿 scope(消毒:旧载荷
+  与脏值回落 null);同值时间倒序兜底;排序按钮与调宽柄(role=separator)
+  键盘两路不串;↕↑↓ 符号对齐。
+
+### R107 [CMP] 分类色三族 token+映射 — ✅ 已落(2026-11-19,W20)
+- 对标 ES pill 五色档裁到三族(cyan/violet/purple,克制造型):亮色不透明
+  淡底 AA 6.16/6.64/6.61,暗色提亮+低透明叠加 AA 5.53-6.63;SemanticTag
+  扩八档;productFamilyTone(族名 31 进位 hash 稳定映射,16 产品三族铺满)/
+  resourceTypeTone(12 类型显式三族分组)纯函数;分类色=身份与状态语义正交,
+  生产红线不参与立法在注释。
+
+### R108 [CMP] 分类色渲染接线五处 — ✅ 已落(2026-11-19,W21)
+- 连接产品列 Tag→SemanticTag(HitSegments 命中链逐字保留)/抽屉标题同源
+  tone/诊断展开区胶囊/资源类型列/资源产品列(跨页同 hash=同产品同色);
+  infra-resource-kind 外壳保留(deadStyleSelectors 零容忍+字号 nowrap 兜底);
+  三视图同源契约钉死单一 productFamilyTone。
+
+### R109 [CMP] 抽屉 kv 行 dashed 质感 — ✅ 已落(2026-11-19,W20)
+- .infrastructure-detail-list 行间 1px dashed(「行线归零」立法豁免注释:
+  抽屉 kv 长列表缺节奏,ES SettingsGrid 同款;资源页 2px 紧凑变体 :not 排除)
+  +dt/dd padding 呼吸感。
+
+### R110 [CMP] 配置中心整组 diff 汇总 — ✅ 已落(2026-11-19,W19)
+- 分组右键「整组对比…」:左右 ns(相邻环境推断纯函数)+进度可取消(epoch
+  防慢回包覆盖)+KPI(相同/差异/仅左/仅右/失败)+逐文件结论±行数+行内查看
+  复用既有 ConfigDiffDrawer 同链;请求量=2 清单+左存在文件数(3 路并发小池,
+  模糊通配 504 前科);并集>30 截断黄条给真总数;逐文件失败隔离不连坐;
+  groupDiff.ts 纯函数族 8 测。
+
+### R111 [MCP] 游标分页 nextCursor — ✅ 已落(2026-11-19,W18)
+- connections.list/resources.search 补 cursor(与 pageNum 互斥 -32602);
+  URL-safe Base64 JSON,绑定 tool 防跨工具混用;sortBy 显式=键分页(复合
+  (排序值,稳定键)大于过滤+pageSize+1 探测+50 页扫描上限如实返回);
+  默认序=页码+末行稳定键掐头防重(漂移窗口如实注明,推荐带 sortBy);
+  稳定键用 connectionId 非 displayName(qa/uat/prod 同名连接存在)。
+
+### R112 [MCP] infra_config_center.get-configs 批量取原文 — ✅ 已落(2026-11-19,W18)
+- dataIds 1~10(超限 -32602 带上限),逐项隔离失败(404/白名单拒落该项
+  error 短码绝不连坐)+errors 计数;守卫逐项 getConfig 同链零旁路;
+  配额=一次调用一条(上限 10 收敛变相绕限额风险,取舍在注释)。
+
+### 续战二批收口 — ✅(2026-11-19,Lead)
+- 门禁:前端 **1728/1727+1跳**(净+21)/lint 0/tsc 0/样式预算 8205≤8209;
+  后端 **3745/0**(净+15)。
+- 回归:36 图视觉零溢出/18 探针操作/一致性 6/6/a11y 全过/热修 CDP 注入实证。
+- 连带修两件:①keyView 键 Lead 登记+契约双向钉住(「待注册」交接锚随迁);
+  ②verify-original-goal 窗口 600→1000(get-configs 描述段把动作列表推出
+  窗口——放宽容的是定位不是断言,判例入档)。

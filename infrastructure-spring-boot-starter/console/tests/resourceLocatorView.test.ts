@@ -63,6 +63,7 @@ import {
   capTableHeightToRows,
   sqlHighlightTokens,
   detectSearchIntent,
+  resourceTypeTone,
 } from '../src/features/resource-locator/resourceLocatorView.ts';
 import * as resourceLocatorView from '../src/features/resource-locator/resourceLocatorView.ts';
 import { stripComments } from './helpers/sourceText.ts';
@@ -1567,4 +1568,37 @@ test('resourceDisplayName returns the name unchanged when both agree', () => {
     resourceName: 'orders',
     logicalResourceName: 'orders',
   }), 'orders');
+});
+
+// ── 刀1 分类色（2026-11-19）：资源类型 → 分类色档的稳定映射 ─────────────────
+// 契约：已知类型按三族分组**恒定**映射（库表=cyan / 消息=violet / 检索=purple，
+// 同值恒同色）；未知/空值回 neutral（不随手给新类型塞颜色）；输出只落分类档，
+// 不侵占语义状态档（「生产」红线：状态语义不经过本函数）。
+test('resourceTypeTone 已知类型按三族恒定映射，未知回 neutral 且不落语义档', () => {
+  const expected: Record<string, string> = {
+    // 库表族（关系型数据层级对象）
+    INSTANCE: 'cyan', DATABASE: 'cyan', SCHEMA: 'cyan', TABLE: 'cyan', COLLECTION: 'cyan',
+    // 消息族（流与队列投递对象）
+    TOPIC: 'violet', CONSUMER_GROUP: 'violet', QUEUE: 'violet', EXCHANGE: 'violet', DATA_STREAM: 'violet',
+    // 检索族（搜索侧索引对象）
+    INDEX: 'purple', ALIAS: 'purple',
+  };
+  for (const [type, tone] of Object.entries(expected)) {
+    assert.equal(resourceTypeTone(type), tone, `${type} 应落 ${tone} 档`);
+    assert.equal(resourceTypeTone(type.toLowerCase()), tone, `${type} 应大小写规整后同档`);
+    assert.equal(resourceTypeTone(`  ${type} `), tone, `${type} 应容忍空白`);
+  }
+  // 三族都被真实类型用到（分组立法不是摆设）
+  for (const tone of ['cyan', 'violet', 'purple']) {
+    assert.ok(Object.values(expected).includes(tone), `三族分组缺 ${tone} 档`);
+  }
+  // 未知/空值 → neutral；且分类档与语义状态档正交
+  assert.equal(resourceTypeTone('SOME_FUTURE_TYPE'), 'neutral');
+  assert.equal(resourceTypeTone(''), 'neutral');
+  assert.equal(resourceTypeTone(null), 'neutral');
+  assert.equal(resourceTypeTone(undefined), 'neutral');
+  const semanticTones = new Set(['success', 'warning', 'error', 'info']);
+  for (const tone of new Set(Object.values(expected))) {
+    assert.ok(!semanticTones.has(tone), `资源类型分类色落进了语义状态档 ${tone}——两条通道必须正交`);
+  }
 });

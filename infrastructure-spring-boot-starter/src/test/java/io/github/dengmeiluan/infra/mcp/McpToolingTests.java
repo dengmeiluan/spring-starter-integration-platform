@@ -4,14 +4,23 @@ import org.junit.platform.suite.api.SelectClasses;
 import org.junit.platform.suite.api.Suite;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -26,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import java.util.ArrayList;
@@ -49,11 +59,14 @@ import java.util.LinkedHashSet;
  * @see McpConfigCenterToolTest
  * @see McpP0HardeningTest
  * @see McpOutputSchemaTest
+ * @see McpCursorPaginationTest
+ * @see McpConfigBatchGetTest
  */
 @Suite
 @SelectClasses({McpToolingTests.McpToolInvokerTest.class, McpToolingTests.McpAdminOverviewTest.class,
         McpToolingTests.McpConfigCenterToolTest.class, McpToolingTests.McpP0HardeningTest.class,
-        McpToolingTests.McpOutputSchemaTest.class})
+        McpToolingTests.McpOutputSchemaTest.class, McpToolingTests.McpCursorPaginationTest.class,
+        McpToolingTests.McpConfigBatchGetTest.class})
 public final class McpToolingTests {
     private McpToolingTests() {
     }
@@ -639,8 +652,10 @@ public final class McpToolingTests {
             assertTrue(definition.isReadOnly(), "配置中心不得有写动作");
         // 2026-11-19：新增 list-groups（跨命名空间分组索引，只读）——外部调用方最常问
         // 「有哪些分组 / 某关键字下有哪些分组」，list-configs 需要先知道 namespaceId 且只回 Data ID，不能替代。
+        // 2026-11-19 刀2：新增 get-configs（批量取原文，只读，逐项隔离失败）。
             assertEquals(new LinkedHashSet<String>(
-                            java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config", "diff")),
+                            java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs",
+                                    "get-config", "get-configs", "diff")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 
@@ -1608,6 +1623,478 @@ public final class McpToolingTests {
             @SuppressWarnings("unchecked")
             Map<String, Object> property = (Map<String, Object>) properties.get(field);
             return String.valueOf(property.get("type"));
+        }
+    }
+
+    // ──── McpCursorPaginationTest（2026-11-19 刀1：游标续页） ────
+
+    /**
+     * nextCursor 游标分页的行为锁：翻页连续无重无漏、排序键切片、漂移抗性、
+     * 互斥/坏游标/跨工具/改窗口的 -32602 拒绝。取舍与已知边界见 McpListCursor 类注释。
+     */
+    static class McpCursorPaginationTest {
+
+        private final InfrastructurePlatformLinkService platform = mock(InfrastructurePlatformLinkService.class);
+        private final InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+        private final InfrastructureResourceLocatorService resources = mock(InfrastructureResourceLocatorService.class);
+        private final McpToolInvoker invoker = new McpToolInvoker(platform, connections, resources);
+
+        private static McpPrincipal viewer() {
+            return new McpPrincipal("cursor-key", new HashSet<String>(Arrays.asList(
+                    "infra:connection:view", "infra:resource-locator:view")), false);
+        }
+
+        private static Map<String, Object> args(Object... keyValues) {
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            for (int i = 0; i + 1 < keyValues.length; i += 2) {
+                map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+            }
+            return map;
+        }
+
+        private static InfrastructureConnectionVO connection(String id, String displayName) {
+            return InfrastructureConnectionVO.builder()
+                    .connectionId(id).displayName(displayName).build();
+        }
+
+        private static InfrastructureResourceGroupVO group(String key, int instanceCount) {
+            return new InfrastructureResourceGroupVO(key, key,
+                    InfrastructureProductType.MYSQL, InfrastructureResourceType.DATABASE,
+                    Collections.singletonList("qa"), instanceCount, "ACTIVE", null);
+        }
+
+        /** 按页码/页大小切片的目录桩：total 用全量计数（服务端 count 是分页前口径）。 */
+        private void mockConnectionPages(final List<InfrastructureConnectionVO> data) {
+            when(connections.list(any())).thenAnswer(invocation -> {
+                InfrastructureConnectionQuery query =
+                        (InfrastructureConnectionQuery) invocation.getArgument(0);
+                int from = Math.min((query.getPageNum() - 1) * query.getPageSize(), data.size());
+                int to = Math.min(from + query.getPageSize(), data.size());
+                return new InfrastructureConnectionListVO(
+                        new ArrayList<InfrastructureConnectionVO>(data.subList(from, to)),
+                        null, Collections.<String>emptyList(), null, false,
+                        null, null, null, Collections.emptyList(),
+                        data.size(), InfrastructureConnectionListVO.ConnectionFacets.empty());
+            });
+        }
+
+        @SuppressWarnings("unchecked")
+        private static List<InfrastructureConnectionVO> connectionRecords(Object result) {
+            return (List<InfrastructureConnectionVO>) ((Map<String, Object>) result).get("records");
+        }
+
+        @SuppressWarnings("unchecked")
+        private static String nextCursor(Object result) {
+            return (String) ((Map<String, Object>) result).get("nextCursor");
+        }
+
+        @Test
+        void connectionsCursorWalkIsContinuousWithoutDuplicatesOrMisses() {
+            List<InfrastructureConnectionVO> data = new ArrayList<InfrastructureConnectionVO>();
+            for (int i = 0; i < 5; i++) {
+                data.add(connection("c" + i, "app-" + i));
+            }
+            mockConnectionPages(data);
+
+            Object first = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("sortBy", "name", "pageSize", 2));
+            List<String> seen = new ArrayList<String>();
+            for (InfrastructureConnectionVO row : connectionRecords(first)) {
+                seen.add(row.getConnectionId());
+            }
+            String cursor = nextCursor(first);
+            assertNotNull(cursor, "满页必须发游标");
+            // 续页只传 cursor+pageSize（sortBy 由游标继承——续页不必重抄排序上下文）
+            int guard = 0;
+            while (cursor != null && guard++ < 10) {
+                Object page = invoker.invoke(viewer(), "infra_connections", "list",
+                        args("cursor", cursor, "pageSize", 2));
+                for (InfrastructureConnectionVO row : connectionRecords(page)) {
+                    seen.add(row.getConnectionId());
+                }
+                cursor = nextCursor(page);
+            }
+            assertEquals(Arrays.asList("c0", "c1", "c2", "c3", "c4"), seen,
+                    "五行目录按页走完：无重、无漏、顺序不乱");
+            assertNull(cursor, "最后一页后 nextCursor 必须为 null");
+        }
+
+        @Test
+        void connectionsKeysetCursorSurvivesDriftInsertedBeforeCursor() {
+            List<InfrastructureConnectionVO> data = new ArrayList<InfrastructureConnectionVO>();
+            for (int i = 0; i < 5; i++) {
+                data.add(connection("c" + i, "app-" + i));
+            }
+            mockConnectionPages(data);
+            Object first = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("sortBy", "name", "pageSize", 2));
+            // 漂移：游标生成后、续页前，头部插入一行（偏移窗口整体后移一格）
+            data.add(0, connection("c-new", "app--new"));
+
+            Object second = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("cursor", nextCursor(first), "pageSize", 2));
+            List<String> names = new ArrayList<String>();
+            for (InfrastructureConnectionVO row : connectionRecords(second)) {
+                names.add(row.getDisplayName());
+            }
+            // 偏移翻页在这里会重发 app-1（原首页末行被挤进第二页）；键分页按
+            // (displayName, connectionId) > 游标切片，已服务行一律滤掉
+            assertEquals(Arrays.asList("app-2", "app-3"), names,
+                    "键分页抗漂移：既不重发上页末行，也不跳过新页行");
+        }
+
+        @Test
+        void resourcesKeysetCursorSlicesOnNumericSortKey() {
+            final List<InfrastructureResourceGroupVO> data = new ArrayList<InfrastructureResourceGroupVO>();
+            int[] counts = {10, 20, 30, 40};
+            for (int i = 0; i < counts.length; i++) {
+                data.add(group("r" + i, counts[i]));
+            }
+            when(resources.search(any(), any())).thenAnswer(invocation -> {
+                InfrastructureResourceQuery query =
+                        (InfrastructureResourceQuery) invocation.getArgument(0);
+                int from = Math.min((query.getPageNum() - 1) * query.getPageSize(), data.size());
+                int to = Math.min(from + query.getPageSize(), data.size());
+                return new PageResult<InfrastructureResourceGroupVO>(
+                        data.size(), new ArrayList<InfrastructureResourceGroupVO>(data.subList(from, to)));
+            });
+
+            Object first = invoker.invoke(viewer(), "infra_resources", "search",
+                    args("sortBy", "instanceCount", "pageSize", 2));
+            assertEquals(Arrays.asList(Integer.valueOf(10), Integer.valueOf(20)), instanceCounts(first));
+            assertNotNull(nextCursor(first));
+            Object second = invoker.invoke(viewer(), "infra_resources", "search",
+                    args("cursor", nextCursor(first), "pageSize", 2));
+            assertEquals(Arrays.asList(Integer.valueOf(30), Integer.valueOf(40)), instanceCounts(second),
+                    "数值排序键游标按值切片：20 之后的 30/40 精确落位");
+            assertNull(nextCursor(second), "翻完即 null 终止");
+        }
+
+        @SuppressWarnings("unchecked")
+        private static List<Integer> instanceCounts(Object result) {
+            List<Integer> counts = new ArrayList<Integer>();
+            for (InfrastructureResourceGroupVO row
+                    : (List<InfrastructureResourceGroupVO>) ((Map<String, Object>) result).get("records")) {
+                counts.add(Integer.valueOf(row.getInstanceCount()));
+            }
+            return counts;
+        }
+
+        @Test
+        void defaultOrderCursorDropsBoundaryDuplicateOnly() {
+            List<InfrastructureConnectionVO> data = new ArrayList<InfrastructureConnectionVO>();
+            for (int i = 0; i < 4; i++) {
+                data.add(connection("c" + i, "app-" + i));
+            }
+            mockConnectionPages(data);
+            Object first = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("pageSize", 2));
+            assertNotNull(nextCursor(first), "默认序（page 模式）也发游标");
+            // 漂移一行：偏移窗口后移，上页末行 c1 会出现在第二页头部
+            data.add(0, connection("c-new", "app--new"));
+
+            Object second = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("cursor", nextCursor(first), "pageSize", 2));
+            List<String> ids = new ArrayList<String>();
+            for (InfrastructureConnectionVO row : connectionRecords(second)) {
+                ids.add(row.getConnectionId());
+            }
+            // 尽力防重：与上页末行同稳定键的头部行被掐掉（c1 不重发）；这是首版的
+            // 诚实边界——多行漂移的漏/重窗口仍在，推荐带 sortBy 用游标
+            assertEquals(Collections.singletonList("c2"), ids, "默认序游标掐头防重：边界行不重发");
+        }
+
+        @Test
+        void cursorTogetherWithPageNumIsRejected() {
+            List<InfrastructureConnectionVO> data = new ArrayList<InfrastructureConnectionVO>();
+            data.add(connection("c0", "app-0"));
+            data.add(connection("c1", "app-1"));
+            mockConnectionPages(data);
+            Object first = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("sortBy", "name", "pageSize", 2));
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_connections", "list",
+                            args("cursor", nextCursor(first), "pageNum", 2, "pageSize", 2)));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("互斥"),
+                    "报错要指明互斥语义，实际=" + ex.getMessage());
+        }
+
+        @Test
+        void malformedCursorIsRejectedAsInvalidParams() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_connections", "list",
+                            args("cursor", "!!not-base64!!", "pageSize", 2)));
+            assertEquals(-32602, ex.getCode());
+        }
+
+        @Test
+        void cursorFromAnotherToolIsRejected() {
+            List<InfrastructureConnectionVO> data = new ArrayList<InfrastructureConnectionVO>();
+            data.add(connection("c0", "app-0"));
+            data.add(connection("c1", "app-1"));
+            mockConnectionPages(data);
+            Object first = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("sortBy", "name", "pageSize", 2));
+            // 连接的游标拿到资源工具上：键/排序语义完全对不上，必须拒而不是碰运气
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_resources", "search",
+                            args("cursor", nextCursor(first), "pageSize", 2)));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("不匹配"),
+                    "报错要指明游标与工具不匹配，实际=" + ex.getMessage());
+        }
+
+        @Test
+        void continuationWithDifferentPageSizeOrSortIsRejected() {
+            List<InfrastructureConnectionVO> data = new ArrayList<InfrastructureConnectionVO>();
+            for (int i = 0; i < 4; i++) {
+                data.add(connection("c" + i, "app-" + i));
+            }
+            mockConnectionPages(data);
+            Object first = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("sortBy", "name", "pageSize", 2));
+            String cursor = nextCursor(first);
+
+            McpException sizeChange = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_connections", "list",
+                            args("cursor", cursor, "pageSize", 3)));
+            assertEquals(-32602, sizeChange.getCode());
+            assertTrue(String.valueOf(sizeChange.getMessage()).contains("pageSize"));
+
+            McpException sortChange = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_connections", "list",
+                            args("cursor", cursor, "sortBy", "latency", "pageSize", 2)));
+            assertEquals(-32602, sortChange.getCode());
+            assertTrue(String.valueOf(sortChange.getMessage()).contains("sortBy"));
+        }
+
+        @Test
+        void connectionsListEnvelopeKeepsAllVoFieldsPlusNextCursor() {
+            List<InfrastructureConnectionVO> data = new ArrayList<InfrastructureConnectionVO>();
+            data.add(connection("c0", "app-0"));
+            mockConnectionPages(data);
+            Object result = invoker.invoke(viewer(), "infra_connections", "list",
+                    args("pageSize", 20));
+            // 信封是手搬字段（见 connectionEnvelope），漂移防线：VO 声明字段 + nextCursor
+            // 必须与返回信封字段同集——少搬=丢数据，多搬=越契约
+            Set<String> voFields = new LinkedHashSet<String>();
+            for (java.lang.reflect.Field field : InfrastructureConnectionListVO.class.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    voFields.add(field.getName());
+                }
+            }
+            Set<String> returned = ((Map<String, Object>) result).keySet();
+            Set<String> expected = new LinkedHashSet<String>(voFields);
+            expected.add("nextCursor");
+            assertEquals(expected, returned, "信封字段=VO 全字段+nextCursor");
+        }
+    }
+
+    // ──── McpConfigBatchGetTest（2026-11-19 刀2：get-configs 批量取原文） ────
+
+    /**
+     * get-configs 的行为锁：全命中形状、逐项失败隔离（绝不整批连坐）、上限/空数组/
+     * 形态拒绝、守卫逐项走 getConfig 同链路、outputSchema 对账。
+     */
+    static class McpConfigBatchGetTest {
+
+        private final InfrastructureConfigCenterService service =
+                mock(InfrastructureConfigCenterService.class);
+        private final McpToolInvoker invoker = new McpToolInvoker(
+                mock(InfrastructurePlatformLinkService.class),
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                service);
+
+        private static McpPrincipal viewer() {
+            return new McpPrincipal("batch-key",
+                    new HashSet<String>(Arrays.asList("infra:config:view")), false);
+        }
+
+        private static InfrastructureConfigContentVO content(String dataId) {
+            return InfrastructureConfigContentVO.builder()
+                    .namespaceId("ns-1").group("DEFAULT_GROUP").dataId(dataId)
+                    .format("yaml").content("k: " + dataId).sizeBytes(32L)
+                    .truncated(false).publicGroup(true).masked(false).build();
+        }
+
+        private static Map<String, Object> args(Object... keyValues) {
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            for (int i = 0; i + 1 < keyValues.length; i += 2) {
+                map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+            }
+            return map;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Object> resultMap(Object result) {
+            return (Map<String, Object>) result;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static List<Map<String, Object>> records(Object result) {
+            return (List<Map<String, Object>>) resultMap(result).get("records");
+        }
+
+        @Test
+        void allHitsReturnFullRecordsWithZeroErrors() {
+            when(service.getConfig(any(), any(), any())).thenAnswer(invocation ->
+                    content((String) invocation.getArgument(2)));
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "get-configs",
+                    args("namespaceId", "ns-1", "group", "DEFAULT_GROUP",
+                            "dataIds", Arrays.asList("a.yaml", "b.yaml", "c.yaml")));
+
+            List<Map<String, Object>> rows = records(result);
+            assertEquals(3, rows.size());
+            assertEquals(Integer.valueOf(0), resultMap(result).get("errors"));
+            List<String> expectedIds = Arrays.asList("a.yaml", "b.yaml", "c.yaml");
+            for (int i = 0; i < rows.size(); i++) {
+                Map<String, Object> row = rows.get(i);
+                assertEquals(expectedIds.get(i), row.get("dataId"),
+                        "记录顺序与 dataIds 对齐（调用方按序对账）");
+                assertEquals("k: " + expectedIds.get(i), row.get("content"));
+                assertEquals("yaml", row.get("format"));
+                assertEquals(Long.valueOf(32L), row.get("sizeBytes"));
+                assertEquals(Boolean.FALSE, row.get("truncated"));
+                assertEquals(Boolean.FALSE, row.get("masked"));
+                assertFalse(row.containsKey("error"), "成功行不带 error 字段");
+            }
+            // 守卫零旁路：每项都走 getConfig 同链路（可见命名空间/group 白名单/脱敏在链内）
+            verify(service, times(3)).getConfig(
+                    org.mockito.ArgumentMatchers.eq("ns-1"),
+                    org.mockito.ArgumentMatchers.eq("DEFAULT_GROUP"),
+                    any());
+            verify(service).getConfig(org.mockito.ArgumentMatchers.eq("ns-1"),
+                    org.mockito.ArgumentMatchers.eq("DEFAULT_GROUP"),
+                    org.mockito.ArgumentMatchers.eq("a.yaml"));
+        }
+
+        @Test
+        void perItemFailureIsolatedAndNeverFailsTheBatch() {
+            when(service.getConfig(any(), any(), any())).thenAnswer(invocation -> {
+                String dataId = (String) invocation.getArgument(2);
+                if ("missing.yaml".equals(dataId)) {
+                    throw new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+                }
+                return content(dataId);
+            });
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "get-configs",
+                    args("namespaceId", "ns-1",
+                            "dataIds", Arrays.asList("a.yaml", "missing.yaml", "c.yaml")));
+
+            List<Map<String, Object>> rows = records(result);
+            assertEquals(3, rows.size(), "失败项也占位（按 dataId 对账），不整批连坐");
+            assertEquals(Integer.valueOf(1), resultMap(result).get("errors"));
+            assertEquals("CONFIG_NOT_FOUND", rows.get(1).get("error"));
+            assertFalse(rows.get(1).containsKey("content"), "失败行不带原文");
+            assertEquals("k: a.yaml", rows.get(0).get("content"), "其余项照常返回");
+            assertEquals("k: c.yaml", rows.get(2).get("content"));
+            // 隔离=不短路：三条都真正走到数据面
+            verify(service, times(3)).getConfig(any(), any(), any());
+        }
+
+        @Test
+        void groupWhitelistRejectionLandsPerItemNotOnTheCall() {
+            // 分组白名单拒在服务侧刻意与 CONFIG_NOT_FOUND 同码（列表与原文同口径），
+            // 批量面逐项落 error——调用本身成功返回，调用方按 records 对账
+            when(service.getConfig(any(), any(), any())).thenThrow(
+                    new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND));
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "get-configs",
+                    args("namespaceId", "ns-1", "group", "secret-group",
+                            "dataIds", Arrays.asList("a.yaml", "b.yaml")));
+
+            List<Map<String, Object>> rows = records(result);
+            assertEquals(2, rows.size());
+            assertEquals(Integer.valueOf(2), resultMap(result).get("errors"));
+            assertEquals("CONFIG_NOT_FOUND", rows.get(0).get("error"));
+            assertEquals("CONFIG_NOT_FOUND", rows.get(1).get("error"));
+        }
+
+        @Test
+        void moreThanTenDataIdsIsRejectedWithTheLimit() {
+            List<String> dataIds = new ArrayList<String>();
+            for (int i = 0; i < 11; i++) {
+                dataIds.add("f" + i + ".yaml");
+            }
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "get-configs",
+                            args("namespaceId", "ns-1", "dataIds", dataIds)));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("10"),
+                    "报错要带上限值（调用方一轮自我纠正），实际=" + ex.getMessage());
+            verify(service, never()).getConfig(any(), any(), any());
+        }
+
+        @Test
+        void emptyOrWrongShapeOrMissingNamespaceIsRejected() {
+            McpException empty = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "get-configs",
+                            args("namespaceId", "ns-1", "dataIds", Collections.emptyList())));
+            assertEquals(-32602, empty.getCode());
+            assertTrue(String.valueOf(empty.getMessage()).contains("至少 1 条"));
+
+            McpException notArray = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "get-configs",
+                            args("namespaceId", "ns-1", "dataIds", "a.yaml")));
+            assertEquals(-32602, notArray.getCode());
+
+            McpException noNamespace = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "get-configs",
+                            args("dataIds", Collections.singletonList("a.yaml"))));
+            assertEquals(-32602, noNamespace.getCode());
+            verify(service, never()).getConfig(any(), any(), any());
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void outputSchemaMatchesBatchReturnShape() throws Exception {
+            when(service.getConfig(any(), any(), any())).thenAnswer(invocation ->
+                    content((String) invocation.getArgument(2)));
+            Object result = invoker.invoke(viewer(), "infra_config_center", "get-configs",
+                    args("namespaceId", "ns-1", "dataIds", Collections.singletonList("a.yaml")));
+
+            // oneOf 里找 get-configs 那支（按 description 定位，不按下标——下标随动作增删漂移）
+            List<Map<String, Object>> variants = (List<Map<String, Object>>)
+                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
+            Map<String, Object> batch = null;
+            for (Map<String, Object> variant : variants) {
+                if (String.valueOf(variant.get("description")).contains("get-configs")) {
+                    batch = variant;
+                }
+            }
+            assertNotNull(batch, "outputSchema 必须声明 get-configs 分支");
+            Map<String, Object> batchProperties = (Map<String, Object>) batch.get("properties");
+            com.fasterxml.jackson.databind.ObjectMapper mapper =
+                    new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.JsonNode json = mapper.readTree(mapper.writeValueAsString(result));
+            Set<String> topFields = new LinkedHashSet<String>();
+            java.util.Iterator<String> top = json.fieldNames();
+            while (top.hasNext()) {
+                topFields.add(top.next());
+            }
+            assertEquals(batchProperties.keySet(), topFields, "顶层字段与 schema 声明同集");
+            Set<String> rowFields = new LinkedHashSet<String>();
+            java.util.Iterator<String> row = json.get("records").get(0).fieldNames();
+            while (row.hasNext()) {
+                rowFields.add(row.next());
+            }
+            Map<String, Object> rowSchema = (Map<String, Object>) ((Map<String, Object>)
+                    batchProperties.get("records")).get("items");
+            rowSchema = (Map<String, Object>) rowSchema.get("properties");
+            Set<String> declaredRowFields = new LinkedHashSet<String>(rowSchema.keySet());
+            assertTrue(declaredRowFields.containsAll(rowFields),
+                    "成功行字段 ⊆ 声明（error 是失败行才有的条件字段），实际=" + rowFields
+                            + " 声明=" + declaredRowFields);
+            Set<String> withError = new LinkedHashSet<String>(rowFields);
+            withError.add("error");
+            assertEquals(declaredRowFields, withError,
+                    "声明 = 成功行字段 + 条件字段 error（宁粗勿假：多一个少一个都是漂移）");
         }
     }
 

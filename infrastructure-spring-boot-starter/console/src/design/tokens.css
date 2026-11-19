@@ -41,6 +41,12 @@
   --infra-error: #a92c22;
   --infra-mark-bg: #f6dfa5;
   --infra-mark-text: #0d1517;
+  --infra-cyan: #0f6177;
+  --infra-cyan-bg: #e8f2f6;
+  --infra-violet: #5c3da6;
+  --infra-violet-bg: #eeeaf8;
+  --infra-purple: #8f2d72;
+  --infra-purple-bg: #f8edf4;
 
   /* 字阶 4 级（设计文档 §5） */
   --infra-font-size-hero: 40px;
@@ -140,6 +146,12 @@
   --infra-error: #ef6b6e;
   --infra-mark-bg: #d9a949;
   --infra-mark-text: #0d1517;
+  --infra-cyan: #62c3dd;
+  --infra-cyan-bg: rgba(98, 195, 221, 0.14);
+  --infra-violet: #a99bef;
+  --infra-violet-bg: rgba(169, 155, 239, 0.14);
+  --infra-purple: #dd85c0;
+  --infra-purple-bg: rgba(221, 133, 192, 0.14);
   /* 原生滚动条/原生控件随主题：antd darkAlgorithm 管不到浏览器原生层 */
   color-scheme: dark;
 }
@@ -185,5 +197,11 @@
   --qh-error: var(--infra-error);
   --qh-mark-bg: var(--infra-mark-bg);
   --qh-mark-text: var(--infra-mark-text);
+  --qh-cyan: var(--infra-cyan);
+  --qh-cyan-bg: var(--infra-cyan-bg);
+  --qh-violet: var(--infra-violet);
+  --qh-violet-bg: var(--infra-violet-bg);
+  --qh-purple: var(--infra-purple);
+  --qh-purple-bg: var(--infra-purple-bg);
   --qh-mono: var(--infra-font-mono);
 }

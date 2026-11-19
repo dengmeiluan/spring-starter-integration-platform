@@ -4,6 +4,9 @@ import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from 
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
+// 整组对比抽屉（2026-11-19，斥候B缺口「无批量/整组对比」）：发版前后比对某分组在
+// qa/prd 的整组差异——逐文件调既有 diff API 汇总成表，行内「查看」跳回单文件对比抽屉。
+import GroupDiffDrawer from '../features/config-center/GroupDiffDrawer';
 // 浏览位置记忆（命名空间 + 分组）：刷新后不再被拉回列表首项。
 import { persistConfigView, readPersistedConfigView } from '../features/config-center/configCenterView';
 // 页头复用连接页组件：收起开关只有一处实现（含 aria/tooltip/持久化），
@@ -97,6 +100,23 @@ const SORT_HEAD_BUTTON_STYLE: React.CSSProperties = {
   whiteSpace: 'nowrap',
   cursor: 'pointer',
 };
+
+/**
+ * 软断行文本（2026-11-19 用户热修）：分组名/命名空间值与 dataId **同一断行语言**——
+ * softBreakPoints 按 [._-] 分段插 <wbr>，断点只落在自然分隔符后。
+ *
+ * 为什么现在补：真实环境 uat 406 文件/227 组，长组名（ta-hermes-data-coordinator-svc
+ * 这类 20-30 字符）在 160px 分组轨内被浏览器按任意字符点撕裂折行，行高参差不齐
+ * （用户截图红框「连对齐都没做到」）。mock 只有 3 组从未暴露。
+ * 主列表 dataId 那处保持既有内联写法不动（契约测试钉住 softBreakPoints(entry.dataId) 字样）。
+ */
+const SoftBreakText = ({ text }: { text: string }) => (
+  <>
+    {softBreakPoints(text).map((part, partIndex) => (
+      <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
+    ))}
+  </>
+);
 
 export default function ConfigCenterPage() {
   // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。
@@ -239,12 +259,15 @@ export default function ConfigCenterPage() {
   const [diffLeft, setDiffLeft] = useState<{ group: string; dataId: string } | null>(null);
   const [diffRightNamespaceId, setDiffRightNamespaceId] = useState<string | null>(null);
 
-  /** 打开对比：默认拿「另一个命名空间」作为右侧，右侧 Data ID 交给后端自动配对。 */
-  const openDiff = useCallback((entry: ConfigEntry) => {
+  /** 打开对比：默认拿「另一个命名空间」作为右侧，右侧 Data ID 交给后端自动配对。
+   * 2026-11-19：加可选 rightNamespaceId——整组对比的行内「查看」跳过来时
+   * 沿用该次对比选定的目标环境，而不是又随机拿「第一个其它命名空间」。 */
+  const openDiff = useCallback((entry: ConfigEntry, rightNamespaceId?: string) => {
     if (!activeNamespaceId) {
       return;
     }
-    const other = namespaces.find((item) => item.namespaceId !== activeNamespaceId);
+    const other = namespaces.find((item) => item.namespaceId === rightNamespaceId)
+      ?? namespaces.find((item) => item.namespaceId !== activeNamespaceId);
     if (!other) {
       return;
     }
@@ -345,6 +368,22 @@ export default function ConfigCenterPage() {
       cancelled = true;
     };
   }, [diffOpen, diffRightNamespaceId]);
+
+  // ── 整组对比（2026-11-19，斥候B缺口「无批量/整组对比」） ─────────────────
+  // 弹层态属会话性（选完即走），不进 URL 深链——取舍见 GroupDiffDrawer 头注释。
+  const [groupDiffOpen, setGroupDiffOpen] = useState(false);
+  const [groupDiffGroup, setGroupDiffGroup] = useState<string | null>(null);
+  /**
+   * 整组对比行内「查看」：合成最小 ConfigEntry 走**同一条 openDiff 链**——
+   * 单文件明细复用既有 ConfigDiffDrawer（复用不重写），右侧命名空间沿用
+   * 该次整组对比选定的目标环境（openDiff 的可选参），不另起一套对比状态。
+   */
+  const openGroupDiffDetail = useCallback((dataId: string, rightNamespaceId: string) => {
+    openDiff(
+      { dataId, group: groupDiffGroup ?? '', format: '', publicGroup: false, sizeBytes: null },
+      rightNamespaceId,
+    );
+  }, [openDiff, groupDiffGroup]);
 
   const loadNamespaces = useCallback(() => {
     setNamespacesLoading(true);
@@ -1276,6 +1315,14 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                       { key: 'copy-name', label: '复制分组名' },
                       { key: 'copy-link', label: '复制该分组链接' },
                       { key: 'only', label: '只看该分组' },
+                      /*
+                       * 2026-11-19：整组对比入口。选右键菜单而不是工具栏按钮：
+                       * ① 动作的宾语是「这个分组」，入口贴在分组项上才不需要先选中再找按钮
+                       *   （工具栏方案在未选中分组时是灰钮，等于多一步）；
+                       * ② 读数带 actions 已有 5 个控件，再放第 6 个会挤压 300px 主搜框
+                       *   （窄 iframe 里已实测过一次）。命名空间不足 2 个时禁用（没有可对比的对端）。
+                       */
+                      { key: 'group-diff', label: '整组对比…', disabled: namespaces.length < 2 },
                     ],
                     onClick: ({ key, domEvent }) => {
                       domEvent.stopPropagation();
@@ -1285,6 +1332,9 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                         copyToClipboard(groupShareLink(group), '已复制该分组的链接');
                       } else if (key === 'only') {
                         setActiveGroup(group);
+                      } else if (key === 'group-diff') {
+                        setGroupDiffGroup(group);
+                        setGroupDiffOpen(true);
                       }
                     },
                   }}
@@ -1502,7 +1552,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                         setKeyword('');
                       }}
                     >
-                      <span className="config-center-row-dataid" title={`${row.namespaceId} / ${row.group}`}>{row.group}</span>
+                      <span className="config-center-row-dataid" title={`${row.namespaceId} / ${row.group}`}><SoftBreakText text={row.group} /></span>
                       {/* 命名空间已在组表头显示，行内不再重复——把宽度留给 group 名（"名字看不全"的直接来源） */}
                       <span className="config-center-row-group" title={`${row.configCount} 条配置`}>
                         {row.configCount} 条
@@ -1567,8 +1617,8 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                 className="config-center-row"
                 onClick={() => jumpToGroup({ namespaceId: item.namespaceId, group: item.group } as ConfigGroupRef)}
               >
-                <span className="config-center-row-dataid" title={item.group}>{item.group}</span>
-                <span className="config-center-row-group" title={item.namespaceId}>{item.namespaceId}</span>
+                <span className="config-center-row-dataid" title={item.group}><SoftBreakText text={item.group} /></span>
+                <span className="config-center-row-group" title={item.namespaceId}><SoftBreakText text={item.namespaceId} /></span>
               </button>
             ))}
             {!paletteLoading && paletteMatches
@@ -1583,9 +1633,9 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                 className="config-center-row"
                 onClick={() => jumpToGroup(row)}
               >
-                <span className="config-center-row-dataid" title={row.group}>{row.group}</span>
+                <span className="config-center-row-dataid" title={row.group}><SoftBreakText text={row.group} /></span>
                 <span className="config-center-row-group" title={row.namespaceId}>
-                  {row.namespaceId} · {row.configCount} 条
+                  <SoftBreakText text={row.namespaceId} /> · {row.configCount} 条
                 </span>
               </button>
             ))}
@@ -1749,7 +1799,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                       <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
                     ))}
                   </span>
-                  <span className="config-center-row-group" title={entry.group}>{entry.group}</span>
+                  <span className="config-center-row-group" title={entry.group}><SoftBreakText text={entry.group} /></span>
                   <Space size={6}>
                     {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
                     <SemanticTag tone="neutral">{entry.format}</SemanticTag>
@@ -1797,6 +1847,17 @@ const openConfig = useCallback((entry: ConfigEntry) => {
             openConfig(pendingEntry);
           }
         }}
+      />
+
+      {/* 整组对比抽屉挂在单文件对比抽屉**之前**：行内「查看」打开的 ConfigDiffDrawer
+          要叠在整组汇总之上（antd 弹层按挂载序递增 z-index），反之会被汇总表盖住。 */}
+      <GroupDiffDrawer
+        open={groupDiffOpen}
+        onClose={() => setGroupDiffOpen(false)}
+        group={groupDiffGroup}
+        leftNamespaceId={activeNamespaceId}
+        namespaces={namespaces}
+        onOpenDetail={openGroupDiffDetail}
       />
 
       <ConfigDiffDrawer

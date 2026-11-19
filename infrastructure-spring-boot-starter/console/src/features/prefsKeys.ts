@@ -43,4 +43,6 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   // 2026-11-19：布局调整三刀——rail 之后把同一语言扩到检查器与审计表列宽
   { key: 'infra.mcp.inspectorWidth.v1', usedBy: 'McpAccessPage', purpose: '密钥检查器宽度记忆（260–560，双击复位 320）' },
   { key: 'infra.mcp.auditColWidths.v1', usedBy: 'McpAccessPage', purpose: '审计表九列列宽记忆（数组，逐列 60–420）' },
+  // 2026-11-19 R105：密钥台账卡片/表格双视图偏好（W17 落地，Lead 补登记）
+  { key: 'infra.mcp.keyView.v1', usedBy: 'McpAccessPage', purpose: '密钥台账视图偏好（card/table，默认 card）' },
 ];

@@ -433,12 +433,39 @@ test('dataId 列接线：渲染走 softBreakPoints 插 <wbr>，CSS 不再用 any
     assert.doesNotMatch(rule, /space-between/, 'space-between 会让分组/格式列随内容漂移');
   });
 
-  test('刀4：public 徽标两分支=publicGroup 布尔两态，列表与抽屉渲染必须逐字同款', () => {
-    // AI 视觉审记把「非 public」的墨绿徽标与「public」的灰徽标记成两形态并存。
-    // 核实结论：同一 publicGroup 布尔的正反两态（语义不同不许硬合并），且列表行与
-    // 原文抽屉两处渲染完全一致——本测试钉住「两处同款」，谁单独改一处就红。
-    const SAME = /publicGroup \? <SemanticTag tone="neutral">public<\/SemanticTag> : <SemanticTag tone="info">非 public<\/SemanticTag>/;
-    assert.match(page4, SAME, '列表行的 public 徽标渲染被单独改动（与抽屉不再同语言）');
-    assert.match(drawer4, SAME, '原文抽屉的 public 徽标渲染被单独改动（与列表不再同语言）');
-  });
+test('刀4：public 徽标两分支=publicGroup 布尔两态，列表与抽屉渲染必须逐字同款', () => {
+  // AI 视觉审记把「非 public」的墨绿徽标与「public」的灰徽标记成两形态并存。
+  // 核实结论：同一 publicGroup 布尔的正反两态（语义不同不许硬合并），且列表行与
+  // 原文抽屉两处渲染完全一致——本测试钉住「两处同款」，谁单独改一处就红。
+  const SAME = /publicGroup \? <SemanticTag tone="neutral">public<\/SemanticTag> : <SemanticTag tone="info">非 public<\/SemanticTag>/;
+  assert.match(page4, SAME, '列表行的 public 徽标渲染被单独改动（与抽屉不再同语言）');
+  assert.match(drawer4, SAME, '原文抽屉的 public 徽标渲染被单独改动（与抽屉不再同语言）');
+});
+}
+
+// ── 分组列软断行（2026-11-19 用户热修，截图红框「连对齐都没做到」） ──
+{
+const pageGroupBreak = stripComments(readFileSync(
+  new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+  'utf8',
+));
+const cssGroupBreak = stripComments(readFileSync(
+  new URL('../src/styles/config-center.css', import.meta.url),
+  'utf8',
+));
+
+test('分组名/命名空间与 dataId 同一软断行语言——主列表/xns/⌘K 全接线，CSS 禁 anywhere', () => {
+  // 用户实报：uat 406 文件/227 组，长组名（ta-hermes-data-coordinator-svc 等 20-30
+  // 字符）在 160px 分组轨内被任意字符点撕裂折行、行高参差。dataId 列早有软断行
+  // （softBreak <wbr> + break-word），唯独分组列裸奔——本条把同一语言钉到全部渲染点。
+  assert.match(pageGroupBreak, /<SoftBreakText text=\{entry\.group\} \/>/, '主列表分组列没走软断行');
+  assert.match(pageGroupBreak, /<SoftBreakText text=\{row\.group\} \/>/, 'xns/⌘K 的分组名没走软断行');
+  assert.match(pageGroupBreak, /<SoftBreakText text=\{item\.namespaceId\} \/>/, '⌘K 最近使用的命名空间没走软断行');
+  // helper 必须复用同一分词器（softBreakPoints），不得另写断点规则
+  assert.match(pageGroupBreak, /softBreakPoints\(text\)/, 'SoftBreakText 没有复用 softBreakPoints 分词器');
+  const rule = /\.config-center-row-group\s*\{[^}]*\}/.exec(cssGroupBreak)?.[0] ?? '';
+  assert.ok(rule, '找不到 .config-center-row-group 规则');
+  assert.match(rule, /overflow-wrap:\s*break-word/, '分组列缺 break-word 兜底——无分隔符超长组名会横向溢出');
+  assert.doesNotMatch(rule, /anywhere/, '分组列禁 anywhere——词中撕裂来源（与 dataId 列同判例）');
+});
 }

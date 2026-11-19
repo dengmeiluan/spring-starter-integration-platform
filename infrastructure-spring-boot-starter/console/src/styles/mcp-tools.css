@@ -366,6 +366,16 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 .mcp-meter-fill.is-warn { background: var(--qh-warning); }
 .mcp-meter-value { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mcp-key-foot { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums; }
+/* 2026-11-19 密度刀：04 台账表格视图——卡片一把七行元素，长台账扫不动。自绘 grid 对齐
+   05 审计表模式（本页零 antd Table 是纪律）；行高原语走 .mcp-table-row（8px 内距紧凑档），
+   选中态复用 is-picked 柔底、斑马由 .mcp-table 原语承担，这里只补七列模板与行内布局。 */
+.mcp-key-grid { grid-template-columns: minmax(0, 1.5fr) 72px 88px 44px 52px minmax(0, 1fr) auto; align-items: center; }
+.mcp-key-row { cursor: pointer; }
+.mcp-key-cell-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.mcp-key-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+/* 时间戳列不折行（折成两行的 2026/11/19↵21:39 比省 30px 更难读）；窄档 ≤760 自动退
+   单列堆叠 + data-label 列名（.mcp-table-row 通用规则），此 nowrap 在堆叠态无害。 */
+.mcp-key-grid > .mcp-cell-mono { white-space: nowrap; }
 /* 2026-11-19 刀1：检查器拖宽手柄，全套照抄 .mcp-rail-handle（独立 grid 列、2px 常显中线、
    hover 显意图、焦点环）。一处不同：.mcp-split 是 align-items:start，height:100% 拿不到
    行高——补 align-self:stretch。不与 rail-handle 合并成群组选择器（契约测试钉着各自完整

@@ -1,0 +1,161 @@
+// 整组对比（2026-11-19，斥候B缺口「无批量/整组对比」）的规则锁。
+//
+// 为什么大部分用例直接 import 纯函数跑行为：归并/截断/分类这些规则一旦写错，
+// 表现是「整组看起来都相同」——比没有这个功能更危险，必须用行为断言钉死。
+// 少量用例读源码文本锁接线（入口存在/失败隔离），一律先 stripComments，
+// 否则本仓的中文注释文化会让断言匹配到注释（假绿）。
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { stripComments } from './helpers/sourceText.ts';
+import {
+  buildGroupDiffPlan,
+  classifyGroupDiff,
+  resolveRightOnlyRows,
+  suggestRightNamespace,
+  summarizeGroupDiff,
+  GROUP_DIFF_MAX_FILES,
+  type GroupDiffInputLike,
+} from '../src/features/config-center/groupDiff.ts';
+
+const diffLike = (patch: Partial<GroupDiffInputLike>): GroupDiffInputLike => ({
+  paired: true,
+  identical: false,
+  pairingRule: 'EXACT',
+  addedLines: 0,
+  removedLines: 0,
+  changedLines: 0,
+  rightDataId: 'app.properties',
+  ...patch,
+});
+
+test('归并纯函数：两侧清单 → 并集去重按 dataId 序，origin 只看名字清单', () => {
+  const plan = buildGroupDiffPlan(
+    ['b.properties', 'qa-app.properties'],
+    ['a.properties', 'b.properties', 'app.properties'],
+  );
+  // 并集 a/b/qa-app/app 按字典序，无重复（b 两侧都有只出一行）
+  assert.deepEqual(
+    plan.items.map((item) => [item.dataId, item.origin]),
+    [
+      ['a.properties', 'right-candidate'],
+      ['app.properties', 'right-candidate'],
+      ['b.properties', 'left'],
+      ['qa-app.properties', 'left'],
+    ],
+  );
+  assert.equal(plan.truncated, false);
+  assert.equal(plan.totalFiles, 4);
+});
+
+test('截断诚实：超过 30 只对比前 30（按 dataId 序），truncated 开黄条且 totalFiles 给真总数', () => {
+  const left = Array.from({ length: 40 }, (_, i) => `f${String(i).padStart(2, '0')}.properties`);
+  const right = [...left.slice(0, 35), 'zz-right-only.properties']; // 并集 41 个
+  const plan = buildGroupDiffPlan(left, right);
+  assert.equal(plan.items.length, GROUP_DIFF_MAX_FILES, '行数必须钉在 30');
+  assert.equal(plan.truncated, true, '黄条开关没开');
+  assert.equal(plan.totalFiles, 41, '总数必须按并集真数（41），不能拿 30 冒充');
+  // 截断必须可复现：截掉的是字典序尾巴
+  assert.equal(plan.items[0].dataId, 'f00.properties');
+  assert.equal(plan.items[29].dataId, 'f29.properties');
+  // 小于一侧的组不许被误截断
+  const small = buildGroupDiffPlan(['a'], ['a']);
+  assert.equal(small.truncated, false);
+});
+
+test('结论分类三态不互相冒充：相同/有差异/仅左，KPI 计数各归各桶', () => {
+  // paired && identical → 相同（这时候「相同」才是真话）
+  const same = classifyGroupDiff(diffLike({ identical: true }));
+  assert.equal(same.conclusion, 'same');
+  // paired && !identical → 有差异，±行数原样带出
+  const diff = classifyGroupDiff(diffLike({ addedLines: 3, removedLines: 1, changedLines: 2, pairingRule: 'ENVIRONMENT_NORMALIZED' }));
+  assert.deepEqual(
+    { c: diff.conclusion, a: diff.added, r: diff.removed, ch: diff.changed, rule: diff.pairingRule },
+    { c: 'different', a: 3, r: 1, ch: 2, rule: 'ENVIRONMENT_NORMALIZED' },
+  );
+  // !paired → 仅左：后端同名/去环境前后缀都没配上，是「右侧没有对端」不是「两边一样」
+  const unpaired = classifyGroupDiff(diffLike({ paired: false, pairingRule: 'NONE', rightDataId: null }));
+  assert.equal(unpaired.conclusion, 'left-only');
+  // KPI：五桶分开数，过程态（pending/running）不计入任何桶
+  const summary = summarizeGroupDiff([
+    { state: 'same' }, { state: 'same' },
+    { state: 'different' },
+    { state: 'left-only' }, { state: 'left-only' },
+    { state: 'right-only' },
+    { state: 'error' },
+    { state: 'pending' }, { state: 'running' },
+  ]);
+  assert.deepEqual(summary, { same: 2, different: 1, leftOnly: 2, rightOnly: 1, error: 1 });
+});
+
+test('右侧候选归并：被左侧配上对的（环境归一化）不算仅右', () => {
+  // 左 qa-app.properties 配上右 app.properties → app.properties 不能再落一行「仅右」
+  const matched = new Set(['app.properties']);
+  assert.deepEqual(
+    resolveRightOnlyRows(['app.properties', 'only-right.properties'], matched),
+    ['only-right.properties'],
+  );
+  assert.deepEqual(resolveRightOnlyRows(['x'], new Set()), ['x']);
+});
+
+test('相邻环境推断：列表顺序取下一个，末位回退上一个，不可推断时给 null 不瞎猜', () => {
+  // 后端登记顺序 qa→uat→prd：qa 默认对 uat（发版向上走是高频方向）
+  assert.equal(suggestRightNamespace(['qa', 'uat', 'prd'], 'qa'), 'uat');
+  assert.equal(suggestRightNamespace(['qa', 'uat', 'prd'], 'uat'), 'prd');
+  // prd 已是末位：回退上一个（uat↔prd 互查也是常用对），而不是硬给 null
+  assert.equal(suggestRightNamespace(['qa', 'uat', 'prd'], 'prd'), 'uat');
+  // 不可推断：当前不在列表 / 只有一个命名空间 / 无当前——都返回 null 让用户手选
+  assert.equal(suggestRightNamespace(['qa', 'prd'], 'dev'), null);
+  assert.equal(suggestRightNamespace(['qa'], 'qa'), null);
+  assert.equal(suggestRightNamespace(['qa', 'prd'], null), null);
+});
+
+// ── 接线契约（读源码文本，先剥注释防「断言注释」） ─────────────────────────
+{
+  const page = stripComments(readFileSync(
+    new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+    'utf8',
+  ));
+  const drawer = stripComments(readFileSync(
+    new URL('../src/features/config-center/GroupDiffDrawer.tsx', import.meta.url),
+    'utf8',
+  ));
+
+  test('入口存在：分组右键菜单有「整组对比…」，命名空间不足两个时禁用', () => {
+    // 入口贴在动作的宾语（分组项）上，对齐 R59 已有右键菜单语言
+    assert.match(page, /\{ key: 'group-diff', label: '整组对比…', disabled: namespaces\.length < 2 \}/,
+      '右键菜单缺整组对比入口（或禁用判据不对）');
+    assert.match(page, /setGroupDiffGroup\(group\);\s*setGroupDiffOpen\(true\);/, '菜单项没有接线打开弹层');
+    assert.match(page, /<GroupDiffDrawer/, '页面没有挂整组对比抽屉');
+    // 行内「查看」必须走同一条 openDiff 链并带上该次选定的右侧命名空间（复用不重写）
+    assert.match(page, /const openGroupDiffDetail = useCallback\(\(dataId: string, rightNamespaceId: string\) => \{/,
+      '缺行内详情跳转回调');
+    assert.match(page, /const openDiff = useCallback\(\(entry: ConfigEntry, rightNamespaceId\?: string\) => \{/,
+      'openDiff 没有接受指定右侧命名空间的可选参');
+  });
+
+  test('失败隔离：逐文件 catch 只落本行 error 态并可行内重试，不许连坐成失败/清空', () => {
+    // 单行失败必须是行级 catch（不是整组一个 catch 包住），否则一次超时毁掉整组结论
+    assert.match(drawer, /patchRow\(epoch, dataId, \{ state: 'error', outcome: undefined \}\);/,
+      '单行失败没有落行级 error 态');
+    assert.match(drawer, /const retryRow = useCallback/, '失败行没有行内重试');
+    // 失败与「相同」严格分开：分类函数里没有把 catch 结果归类成 same/left-only 的通道
+    const pure = stripComments(readFileSync(
+      new URL('../src/features/config-center/groupDiff.ts', import.meta.url),
+      'utf8',
+    ));
+    assert.doesNotMatch(pure, /catch/, '纯函数层不允许吞异常——失败必须由调用方落 error 行');
+    // KPI 行失败单列（有失败才显示），不混进四个结论桶
+    assert.match(drawer, /summary\.error \? ` · 失败 \$\{summary\.error\}` : ''/, 'KPI 行失败数没有单列');
+  });
+
+  test('请求与截断纪律：并发 ≤3、逐文件右侧留空走自动配对、清单单页 200 不越服务端上限', () => {
+    // 并发池必须钳在 3
+    assert.match(drawer, /Math\.min\(3, leftIds\.length\)/, '并发池没有钳在 3');
+    // 逐文件 diff 右侧 dataId 留空 = 后端「同名 → 去环境前后缀」自动配对（与单文件对比同语义）
+    assert.match(drawer, /leftDataId: dataId,\s*rightNamespaceId: (?:rightNs|effectiveRight),\s*\}\);/,
+      '逐文件 diff 没有走右侧留空自动配对');
+    // 清单每侧一页 200（服务端 MAX_PAGE_SIZE），不许写更大的 pageSize
+    assert.doesNotMatch(drawer, /pageSize:\s*(?:2\d\d\d|[3-9]\d\d|\d{4,})/, 'pageSize 超过服务端单页上限 200');
+  });
+}
