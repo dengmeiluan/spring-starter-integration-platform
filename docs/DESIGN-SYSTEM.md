@@ -719,6 +719,12 @@ focus(行0) → TR idx 0 → (End) → TR idx 14（末行，正确）→ 下一�
 | 包里没有前端产物 | 线上 `index.html` 404（Whitelabel 页），脚本只看 `/version` 就报成功 | `deploy2.py` 第 0 道：解析宿主 jar 的嵌套 starter jar，无 `static/infrastructure-console/index.html` 即 `[ABORT]` |
 | 判据加在 `release.py`，但为绕开被占用的 target jar 直接调 `deploy2.py` | 事故原样复发 | 判据下沉到 `deploy2.py`（任何入口都绕不过） |
 | **构建用工作区，把同事未提交的 WIP 一起打进包发了** | 发布"成功"、版本号全新，但线上的东西不是已提交的代码 | `deploy2.py` 第 1 道：两个仓库 `git status --porcelain` 非空即 `[ABORT]`，附 `QUOTEHUB_ALLOW_DIRTY=1` 显式覆盖 |
+| **console 契约有红仍发布（累计 4 次，其中 1 次红是我自己引入的）** | 每次都靠"记得看测试输出"，而我确实会忘 | `deploy2.py` 第 2 道：直接跑 `node scripts/run-tests.mjs`，**退出码非 0 即 `[ABORT]`**，附 `QUOTEHUB_SKIP_CONSOLE_TESTS=1` 显式跳过 |
+
+第 2 道判据的咬合验证（2026-11-19）：临时放一条必失败的测试 → 输出
+`[ABORT] console 契约未全绿，拒绝发布`、`exit=1`、**未连服务器**（无 upload 行）；
+去掉该测试后同一命令正常走到上传与 md5 核对。
+判据必须"能拦"，否则只是安慰——这条和 `guardsBite` 是同一个道理。
 
 第 1 道判据的两次验证（2026-11-19）：
 
