@@ -1833,12 +1833,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <Input
               allowClear
               size="small"
-              placeholder="按工具名 / 动作过滤"
+              aria-label="按工具名或动作名过滤工具"
+          placeholder="按工具名 / 动作过滤"
               value={toolKeyword}
               onChange={(event) => setToolKeyword(event.target.value)}
             />
             <Select
               size="small"
+              aria-label="按读写性质筛选工具"
               value={toolFilter}
               onChange={(value) => setToolFilter(value)}
               options={[
@@ -2113,7 +2115,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           <Input
             allowClear
             size="small"
-            placeholder="搜索客户端"
+            aria-label="搜索客户端"
+          placeholder="搜索客户端"
             value={clientKeyword}
             onChange={(event) => setClientKeyword(event.target.value)}
           />
@@ -2361,8 +2364,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         ) : null}
         <label className="mcp-field">
           <span className="mcp-field-label">角色</span>
+          {/* 包在 <label> 里也不够：antd Select 的内层 input 是 `role=combobox`，
+              读屏从包裹 label 拿不到名字（实测无障碍树里它是「组合框，空白」）。显式给 aria-label。 */}
           <Select
             size="small"
+            aria-label="新密钥的角色"
             value={draft.role}
             disabled={Boolean(editingId)}
             onChange={(value) => setDraft({ ...draft, role: value })}
@@ -2445,9 +2451,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <span className="mcp-field-label">
           权限串（{draft.permissions.length}）—— 与工具白名单是两级授权，缺一个都会被 403
         </span>
+        {/* 它的 label 是旁边的 span（不是包裹它的 <label>），所以读屏拿不到名字——
+            实测无障碍树里这个 `mode=tags` 的下拉是「组合框，空白」。显式给 aria-label。 */}
         <Select
           mode="tags"
           size="small"
+          aria-label="新密钥的权限串"
           value={draft.permissions}
           onChange={(value) => setDraft({ ...draft, permissions: value })}
           options={(overview?.summary.permissions ?? []).map((permission) => ({ value: permission, label: permission }))}
@@ -2503,15 +2512,20 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         </p>
       ) : null}
       <div className="mcp-filter-row">
+        {/* 2026-11-19 实测无障碍树：这一行的 1 个搜索框 + 2 个下拉**都没有可访问名**
+            （下拉是 antd 的 `role=combobox` 内层 input，读屏只念「组合框，空白」）。
+            这里补 aria-label——它们三个都没有可见 label，只有占位或当前值。 */}
         <Input
           allowClear
           size="small"
+          aria-label="按名称、前缀或归属搜索密钥"
           placeholder="搜索名称 / 前缀 / 归属"
           value={keyKeyword}
           onChange={(event) => setKeyKeyword(event.target.value)}
         />
         <Select
           size="small"
+          aria-label="按状态筛选密钥"
           value={keyStatusFilter}
           onChange={(value) => setKeyStatusFilter(value)}
           options={[
@@ -2522,7 +2536,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         />
         <Select
           size="small"
-          value={keySort}
+          aria-label="密钥排序方式"
           onChange={(value) => setKeySort(value)}
           options={[
             { value: 'created', label: '按创建时间' },
@@ -3396,12 +3410,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           <Input
             allowClear
             size="small"
-            placeholder="按工具 / 方法 / IP / requestId 过滤"
+            aria-label="按工具、方法、IP 或 requestId 过滤调用留档"
+          placeholder="按工具 / 方法 / IP / requestId 过滤"
             value={callKeyword}
             onChange={(event) => { setCallKeyword(event.target.value); setCallPage(0); }}
           />
           <Select
             size="small"
+            aria-label="按密钥筛选调用留档"
             value={selectedKeyId ?? ''}
             onChange={(value) => { setSelectedKeyId(value || null); void loadCalls(value || undefined); }}
             options={[
@@ -3411,6 +3427,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           />
           <Select<'all' | '1h' | '24h' | '7d'>
             size="small"
+            aria-label="按时间窗筛选调用留档"
             value={callWindow}
             onChange={(value) => { setCallWindow(value); setCallPage(0); }}
             options={[
@@ -3422,6 +3439,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           />
           <Select<'all' | 'ok' | 'fail'>
             size="small"
+            aria-label="按结果状态筛选调用留档"
             value={callStatus}
             onChange={(value) => { setCallStatus(value); setCallPage(0); }}
             options={[
@@ -3432,6 +3450,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           />
           <Select<number>
             size="small"
+            aria-label="按耗时筛选调用留档"
             value={callMinMs}
             onChange={(value) => { setCallMinMs(value); setCallPage(0); }}
             options={[

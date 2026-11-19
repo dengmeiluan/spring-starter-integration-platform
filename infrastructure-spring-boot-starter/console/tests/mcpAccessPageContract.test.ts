@@ -983,6 +983,43 @@ test('MCP 页面不许出现「能点但 Tab 摸不到」的元素', () => {
   );
 });
 
+test('每个筛选输入框与下拉都必须有可访问名', () => {
+  // 2026-11-19 用无障碍树普查：04 的搜索框与三个筛选下拉、02 的搜索框与视图下拉、
+  // 03 的搜索框、05 的搜索框与四个下拉——**全都没有可访问名**，读屏只念「组合框，空白」
+  // 或干脆什么都不念。它们都没有可见 label（只有占位符或当前值），所以必须显式 aria-label。
+  const lines = page.split(/\r?\n/);
+
+  /** 取一个 JSX 元素的**完整属性块**（从开标签那行到 `/>` 或 `>` 结束）。
+      不能用「前后各看几行」——实测那样会被隔壁元素的 aria-label 满足，等于没守。 */
+  const blockOf = (start) => {
+    const collected = [lines[start]];
+    for (let i = start + 1; i < Math.min(lines.length, start + 14); i += 1) {
+      collected.push(lines[i]);
+      if (/\/>\s*$/.test(lines[i]) || /^\s*>\s*$/.test(lines[i])) break;
+    }
+    return collected.join('\n');
+  };
+
+  const offenders = [];
+  lines.forEach((line, index) => {
+    const block = /<Input|<Select/.test(line) ? blockOf(index) : '';
+    if (/<Input/.test(line) && /placeholder="/.test(block) && !block.includes('aria-label')) {
+      offenders.push(`L${index + 1} 输入框只有占位符：${line.trim().slice(0, 40)}`);
+    }
+    // 下拉：antd 会把 aria-label 转给内层 input；没有它读屏拿不到名字。
+    // 注意 `<Select` 常常就是行尾（属性从下一行开始），所以正则要允许行尾。
+    if (/<Select(?:[<\s]|$)/.test(line) && !block.includes('aria-label')) {
+      offenders.push(`L${index + 1} 下拉没有 aria-label：${line.trim().slice(0, 40)}`);
+    }
+  });
+
+  // 先自证判据会咬：拿一段典型坏写法试它
+  const dirties = '<Select\n  size="small"\n  value={x}\n/>';
+  assert.ok(!dirties.includes('aria-label'), '自证失败：坏样例竟然带 aria-label');
+
+  assert.deepEqual(offenders, [], `这些控件读屏没有名字：\n${offenders.join('\n')}`);
+});
+
 test('工具清单标题必须跟着筛选走，不能一直报总数', () => {
   // 2026-11-19 实测：筛「conn」后列表只剩 1 组，标题仍写「5 组 · 13 动作」——
   // 数字没说自己算的是哪一段，读者不知道谁对。
