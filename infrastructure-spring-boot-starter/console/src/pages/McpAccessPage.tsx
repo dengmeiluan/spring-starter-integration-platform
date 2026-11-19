@@ -2007,6 +2007,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               {resources.map((resource) => (
                 <div className="mcp-resource-row" key={resource.uri}>
                   <code className="mcp-cell-mono">{resource.uri}</code>
+                  {/* 2026-11-19：URI 是可寻址的机器串，agent/人拿到就能读——但原来只是一段
+                      等宽文本，得手动选中。页里其它机器串（端点、命令、key）都有复制按钮，
+                      这里补上，保持一致。 */}
+                  <button
+                    type="button"
+                    className="mcp-link-button"
+                    aria-label={`复制资源地址 ${resource.uri}`}
+                    onClick={() => void copyText(resource.uri, '资源地址')}
+                  >
+                    复制
+                  </button>
                   {resource.requiredPermission
                     ? <span className="mcp-flag mcp-resource-perm">{resource.requiredPermission}</span>
                     : <span className="mcp-muted">—</span>}
@@ -2019,6 +2030,18 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <p className="mcp-note">
               模板：{resourceTemplates.map((template) => template.uriTemplate).join(' · ')}
               {' '}——带变量的地址只能走 <code>resources/templates/list</code>，不能当具体资源读。
+              {' '}
+              <button
+                type="button"
+                className="mcp-link-button"
+                aria-label="复制全部资源模板地址"
+                onClick={() => void copyText(
+                  resourceTemplates.map((template) => template.uriTemplate).join('\n'),
+                  '资源模板地址',
+                )}
+              >
+                复制模板
+              </button>
             </p>
           ) : null}
         </section>
