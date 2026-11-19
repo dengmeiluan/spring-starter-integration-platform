@@ -112,22 +112,64 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
 | `infra_connections` | `list`（只读）/ `refresh`（写） | list：`infra:connection:view`；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
-| `infra_resources` | `search`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
-| `infra_platform_links` | `list`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接列表；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
+| `infra_resources` | `search`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序，白名单见下方条目）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
+| `infra_platform_links` | `list`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
 | `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `diff`（全部只读） | `infra:config:view`（五个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
-| `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:resource-locator:view`（任一即可进门，结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]。依赖 PG 投影表，未装配时明确报错 |
+| `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:resource-locator:view`（任一即可进门，结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]；2026-11-19 起支持 `offset` 翻页（`offset+limit ≤ 200`，见下方条目）。依赖 PG 投影表，未装配时明确报错 |
 > 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`
 > 均需 API-key `allow-write: true` + 对应权限 + 参数 `confirm: true` 显式确认 + 审计。
 > **生产写被硬禁（见 §4.1）**，读不受影响。
 > 资源写动作在后续切片接入，并同步扩展工具枚举与 parity 测试。
 > **声明了却没实现的动作不允许存在**。
 
-2026-11-19 R34 起，`infra_connections.list` 支持 `healthState` 过滤（合法值 `HEALTHY` /
-`DEGRADED` / `BLOCKED` / `UNKNOWN`，大写枚举；非法值报 `-32602` 且消息带合法值全集，
-`completion/complete` 对该参数的枚举候选与校验白名单同源）——AI 排障「只看降级连接」
-不必再拉全量自行过滤。取值域与 REST 连接查询的 `healthStates` 筛选同一份
+2026-11-19 R34 起，`infra_connections.list` 支持 `healthState` 过滤——AI 排障「只看降级
+连接」不必再拉全量自行过滤。取值域与 REST 连接查询的 `healthStates` 筛选同一份
 （`InfrastructureConnectionQueryNormalizer` 白名单）；`refresh` 是重写动作，不收此参数。
+同日多值化：参数收 **string（老客户端单值）或 array 双形态**（「只看异常」=
+`["DEGRADED","BLOCKED"]`），归一口径与 REST `normalizeHealthStates` 逐条同款——
+null/空白项跳过、trim+大写归一（四态是封闭枚举，归一后取值域仍封闭，与 `sortBy`
+开放字段名域刻意不同）、去重保序、未知值报 `-32602` 且消息带合法值全集与**原值**。
+`completion/complete` 对该参数的枚举候选与校验白名单同源。
+
+2026-11-19 起，`infra_resources.search` 支持排序（此前工具面完全没有排序参数，REST 侧
+早有——服务端 `resourceOrderByOf` 白名单下推 SQL）：
+
+- **排序**：`sortBy` 白名单 `instanceCount` / `lastSeenAt` / `displayName`（与 REST 服务端
+  `resourceOrderByOf` 的 switch 分支同集；**与 `infra_connections`（name/verifiedAt/latency）、
+  `infra_platform_links`（linkName/platformGroup/environment/sortNo）是三份不同集合**，
+  跨工具带值会被 `-32602` 拒下并附合法值全集）；`sortOrder` 取 `asc` / `desc`（与连接/
+  链接两工具同口径）。未传时走既有 BM25 打分序，默认序完全不变；显式排序覆盖打分序
+  （用户点列头的意图优先，服务端既定取舍）。`completion/complete` 的 `sortBy` 候选按
+  工具三分家，与各自校验白名单同源。
+
+2026-11-19 起，`infra_unified_search.search` 支持 `offset` 翻页（此前只有 `limit≤20`，
+命中多于第一页时模型拿不到后续）：语义为**先按既有全序（title 精确置顶 → 相关度 →
+title asc）取满 `offset+limit` 取数窗口，再窗口内切片**——排序/置顶逻辑零改动。
+`offset` 默认 0、`≥0`（负数/非整数 `-32602`）；越过命中数返回空分组而非报错
+（「翻完了」不是「出错了」）；`offset+limit` 有硬上限 **200**（命令面板语义的单次
+翻页深度，越界 `-32602` 而非静默收敛——收敛 offset 等于把模型翻到的页换成另一页）。
+判断「翻完」用「本页条目数 < `limit`」（窗口语义下该推断精确成立）；刻意不加
+`nextOffset` 提示字段：「还有更多」只能按窗口满载推断（边界处会误导），且会把返回
+形状从分组数组包一层对象、对既有调用方是破坏性变更。
+
+2026-11-19 P1 起，`infra_platform_links.list` 从零参数全量倾倒升级为过滤/分页/排序
+（此前是工具矩阵里唯一没有查询能力的只读动作）：
+
+- **过滤**：`keyword` 对 `linkName` / `platformGroup` / `url` 三路子串匹配（大小写不敏感，
+  与连接 `keyword` 同款）；`environment` / `platformGroup` 精确相等且**大小写敏感**
+  （`qa` ≠ `QA` ≠ `qa2`——环境名是开放字符串域、没有可归一的封闭枚举，`healthState`
+  能归一是因为四态白名单封闭，此处不具该性质）；空/空白参数＝不过滤。
+- **分页**：`pageNum` 从 1 起，`pageSize` 默认 20、收敛上限 200（越界收敛而非报错——
+  非整数才 `-32602` fail-fast）；返回 `records` / `total`（过滤后、分页前口径）/
+  `totalReliable`（恒 `true`：invoker 层内存全量过滤，计数是真值——REST 侧 list 同样
+  全量、小表前端本地过滤，过滤分页落在 MCP invoker 层做，若未来表涨到千行以上应下沉
+  SQL）。
+- **排序**：`sortBy` 白名单 `linkName` / `platformGroup` / `environment` / `sortNo`
+  （**与 `infra_connections` 的 `sortBy` 是两份不同集合**，把连接的 `name` 带过来会被
+  `-32602` 拒下并附合法值全集）；`sortOrder` 取 `asc` / `desc`；未传时保持服务端顺序
+  （`platform_group asc, sort_no asc, id asc` 稳定全序）。`completion/complete` 对
+  `sortBy` 的枚举候选按工具分家，与各自校验白名单同源。
 
 2026-11-19 R21 起，`tools/list` 的每个工具描述符带 **`outputSchema`**（JSON Schema，MCP 规范
 字段）：描述的是 `tools/call` 结果里 `content[0].text` 反序列化后的 **data 形状**（本服务把工具

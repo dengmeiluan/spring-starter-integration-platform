@@ -1327,6 +1327,18 @@ html[data-theme='dark'] .ant-empty-image {
   background: var(--qh-error-bg);
 }
 
+/* 通用状态圆点（2026-11-19，对标 ES 控制台状态点）：WARN/ERROR 这类状态语义
+   此前只靠文字色承载，红绿色盲用户两态不可辨——7px 圆点做冗余色标（色块 +
+   「有无圆点」双通道），色值与文字同走 --qh-* token，亮暗主题自动适配。
+   基础类=灰（tertiary，无修饰即 grey 档），修饰类覆盖三态色；类名动态拼接
+   `infra-dot-${tone}` 消费（与 infra-semantic-tag--${tone} 同范式）。跨页通用
+   件住共享切片（266 架构裁决），首个消费点=资源面板 WARN/ERROR 值，其余页
+   后续批接。 */
+.infra-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--infra-radius-circle); margin-right: 4px; vertical-align: middle; background: var(--qh-text-tertiary); }
+.infra-dot-ok { background: var(--qh-success); }
+.infra-dot-warn { background: var(--qh-warning); }
+.infra-dot-err { background: var(--qh-error); }
+
 /* ══ 窄视口（≤900px）换行兜底（2026-11-15）════════════════════════════════
    768px 实测发现两处溢出：
      连接页 .infra-connection-health-band 超出 113px（来源/快照/刷新 一行放不下）

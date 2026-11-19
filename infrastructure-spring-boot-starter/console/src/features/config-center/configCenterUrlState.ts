@@ -10,12 +10,16 @@
  * 读写 URL 最容易出的错不是功能，而是**污染**：覆盖掉别的页面的参数、把默认值也写进去
  * （于是所有链接都变得很长）、或空值写成字符串 `"null"`。这些用单测钉住最划算。
  */
+import { isConfigCenterSortField, type ConfigCenterListSort } from './listSort.ts';
+
 export interface ConfigCenterUrlState {
   namespaceId?: string;
   group?: string;
   keyword?: string;
   /** `xns` = 跨命名空间检索模式。 */
   mode?: 'xns';
+  /** 主列表排序（2026-11-19）：`cc-sort` + `cc-order` 两键，非法组合不认。 */
+  sort?: ConfigCenterListSort;
 }
 
 /** 参数前缀：与连接中心的 `c-*` 一样，避免和宿主其他参数撞名。 */
@@ -29,6 +33,8 @@ export function readConfigCenterUrlState(search: string): ConfigCenterUrlState {
   const group = (params.get(`${PREFIX}group`) ?? '').trim();
   const keyword = (params.get(`${PREFIX}kw`) ?? '').trim();
   const mode = (params.get(`${PREFIX}mode`) ?? '').trim();
+  const sortField = (params.get(`${PREFIX}sort`) ?? '').trim();
+  const sortOrder = (params.get(`${PREFIX}order`) ?? '').trim();
   if (namespaceId) {
     state.namespaceId = namespaceId;
   }
@@ -40,6 +46,11 @@ export function readConfigCenterUrlState(search: string): ConfigCenterUrlState {
   }
   if (mode === 'xns') {
     state.mode = 'xns';
+  }
+  // 排序只认「合法字段 + asc/desc」的完整组合——手改 URL 出现半截/非法值时
+  // 宁可整个丢掉（回落默认序），也不要带出一个读不出方向的假排序态。
+  if (isConfigCenterSortField(sortField) && (sortOrder === 'asc' || sortOrder === 'desc')) {
+    state.sort = { field: sortField, order: sortOrder };
   }
   return state;
 }
@@ -62,6 +73,9 @@ export function writeConfigCenterUrlSearch(search: string, state: ConfigCenterUr
   set(`${PREFIX}group`, state.group);
   set(`${PREFIX}kw`, state.keyword);
   set(`${PREFIX}mode`, state.mode === 'xns' ? 'xns' : undefined);
+  // 排序回默认时两键一起删（set 对 undefined 即删除），不留下半截 cc-order
+  set(`${PREFIX}sort`, state.sort?.field);
+  set(`${PREFIX}order`, state.sort?.order);
   const query = params.toString();
   return query ? `?${query}` : '';
 }
@@ -71,5 +85,7 @@ export function sameConfigCenterUrlState(a: ConfigCenterUrlState, b: ConfigCente
   return (a.namespaceId ?? '') === (b.namespaceId ?? '')
     && (a.group ?? '') === (b.group ?? '')
     && (a.keyword ?? '') === (b.keyword ?? '')
-    && (a.mode ?? '') === (b.mode ?? '');
+    && (a.mode ?? '') === (b.mode ?? '')
+    && (a.sort?.field ?? '') === (b.sort?.field ?? '')
+    && (a.sort?.order ?? '') === (b.sort?.order ?? '');
 }

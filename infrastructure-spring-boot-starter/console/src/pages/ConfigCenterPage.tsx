@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Input, Skeleton, Space, Typography, Modal } from 'antd';
+import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Typography, Modal } from 'antd';
 import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
@@ -14,6 +14,14 @@ import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
 import { readConfigCenterUrlState, writeConfigCenterUrlSearch } from '../features/config-center/configCenterUrlState';
+// 主列表排序（2026-11-19）：循环/比较/aria-sort 都在纯函数里（有单测），页面只接线。
+import {
+  applyListSort,
+  ariaSortOf,
+  nextListSort,
+  type ConfigCenterListSort,
+  type ConfigCenterSortField,
+} from '../features/config-center/listSort';
 import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
@@ -55,6 +63,32 @@ const isPermissionDenied = (error: unknown): boolean => {
 
 const isFeatureDisabled = (error: unknown): boolean =>
   (error as { httpStatus?: number } | null)?.httpStatus === 404;
+
+/**
+ * 分组下拉的「全部分组」哨兵值：真实 Nacos group 名不含空格与括号，
+ * 用带空格的中文串做值天然不撞名（选它 = setActiveGroup(null)，清空分组过滤）。
+ */
+const GROUP_ALL_VALUE = '全部分组';
+
+/**
+ * 排序列头按钮的基样式：列头的排版写在 .config-center-list-head 容器上（span 直接继承），
+ * button 自带 UA 底色/边框/字体，必须归零才能融进列头（样式文件不在本次改动范围，
+ * 对齐本页 chips 用内联样式的既有先例）。
+ */
+const SORT_HEAD_BUTTON_STYLE: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'baseline',
+  gap: 4,
+  background: 'transparent',
+  border: 0,
+  padding: 0,
+  color: 'inherit',
+  font: 'inherit',
+  letterSpacing: 'inherit',
+  textTransform: 'inherit',
+  whiteSpace: 'nowrap',
+  cursor: 'pointer',
+};
 
 export default function ConfigCenterPage() {
   // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。
@@ -163,6 +197,23 @@ export default function ConfigCenterPage() {
    * 不再打接口：分组列表本来就是当前命名空间的全量）。
    */
   const [groupFilter, setGroupFilter] = useState('');
+  /**
+   * 主列表排序（2026-11-19）：null = 默认序（服务端返回序，分组聚集态）。
+   * 深链对齐本页 cc-* 风格（cc-sort/cc-order），刷新/分享不丢。
+   */
+  const [listSort, setListSort] = useState<ConfigCenterListSort | null>(
+    () => readConfigCenterUrlState(window.location.search).sort ?? null,
+  );
+  /*
+   * 每个命名空间的**全量**分组清单（2026-11-19，分组下拉的数据源）。
+   *
+   * 为什么不直接用 `groups`（entries 聚合）：entries 是**已下推过滤**的结果——
+   * 选中分组后请求带 group 精确匹配，聚合塌缩成一项；有关键字时聚合只剩命中行。
+   * 下拉若吃这个聚合，"选中一个组后就没法换组"是必然结局。
+   * 所以在**无分组、无关键字**的加载（即全量视图）时按命名空间快照一份，
+   * 过滤视图沿用该命名空间上一次的全量快照。
+   */
+  const [namespaceGroups, setNamespaceGroups] = useState<Record<string, Array<[string, number]>>>({});
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [content, setContent] = useState<ConfigContent | null>(null);
@@ -399,7 +450,19 @@ export default function ConfigCenterPage() {
           first.records.concat(...pages.map((page) => page.records))
         ));
       })
-      .then((all) => setEntries(all))
+      .then((all) => {
+        setEntries(all);
+        // 全量视图（无分组、无关键字）时快照本命名空间的分组清单：分组下拉的数据源。
+        // 带过滤的加载不清不覆盖——快照必须始终是"该命名空间一共有哪些组"。
+        if (!group && !kw) {
+          const seen = new Map<string, number>();
+          all.forEach((entry) => seen.set(entry.group, (seen.get(entry.group) ?? 0) + 1));
+          setNamespaceGroups((prev) => ({
+            ...prev,
+            [namespaceId]: Array.from(seen.entries()).sort((left, right) => left[0].localeCompare(right[0])),
+          }));
+        }
+      })
       .catch((error: unknown) => {
         // 失败绝不落成空列表：空列表会被读成「该命名空间没有配置」
         setEntries([]);
@@ -502,11 +565,12 @@ export default function ConfigCenterPage() {
       group: activeGroup ?? undefined,
       keyword,
       mode: xnsMode ? 'xns' : undefined,
+      sort: listSort ?? undefined,
     });
     if (next !== window.location.search) {
       window.history.replaceState(null, '', `${window.location.pathname}${next}${window.location.hash}`);
     }
-  }, [activeNamespaceId, activeGroup, keyword, xnsMode]);
+  }, [activeNamespaceId, activeGroup, keyword, xnsMode, listSort]);
   const [xnsLoading, setXnsLoading] = useState(false);
   const [xnsFailed, setXnsFailed] = useState(false);
   /**
@@ -730,6 +794,9 @@ export default function ConfigCenterPage() {
     return Array.from(seen.entries()).sort((left, right) => left[0].localeCompare(right[0]));
   }, [entries]);
 
+  /** 分组下拉的选项源：本命名空间的全量快照优先，没有快照（首次加载前）回落 entries 聚合。 */
+  const groupSelectSource = (activeNamespaceId && namespaceGroups[activeNamespaceId]) || groups;
+
   const visibleGroups = useMemo(() => {
     const needle = groupFilter.trim().toLowerCase();
     if (!needle) {
@@ -777,6 +844,19 @@ export default function ConfigCenterPage() {
     [visibleGroups, railPrefix],
   );
 
+  /** 主列表按排序态排序后的视图（null = 默认序原样返回，不重建引用）。 */
+  const sortedEntries = useMemo(() => applyListSort(entries, listSort), [entries, listSort]);
+  /** 列头点击：无序→升→降→回默认序（循环逻辑在纯函数 nextListSort，有单测）。 */
+  const toggleListSort = useCallback((field: ConfigCenterSortField) => {
+    setListSort((current) => nextListSort(current, field));
+  }, []);
+  /** 方向箭头：当前排序列实心方向，其余列淡显 ⇅（无 CSS 预算时的可点性暗示）。 */
+  const sortArrow = (field: ConfigCenterSortField) => (
+    <span aria-hidden="true" style={{ opacity: listSort?.field === field ? 1 : 0.45 }}>
+      {listSort?.field === field ? (listSort.order === 'asc' ? '↑' : '↓') : '↕'}
+    </span>
+  );
+
     /*
    * 2026-11-19：抽屉内上一条/下一条。位置按「当前列表顺序」计算，
    * 只在本页 entries 内移动（不跨页、不跨命名空间），与列表所见一致。
@@ -785,7 +865,9 @@ export default function ConfigCenterPage() {
     if (!pendingEntry) {
       return null;
     }
-    const index = entries.findIndex((entry) => (
+    // 按「当前列表顺序」计算：排序打开后 entries 的原始序与所见序不同，
+    // 上一条/下一条必须跟着所见序走，否则会跳行。
+    const index = sortedEntries.findIndex((entry) => (
       entry.dataId === pendingEntry.dataId && entry.group === pendingEntry.group
     ));
     if (index < 0) {
@@ -793,10 +875,10 @@ export default function ConfigCenterPage() {
     }
     return {
       hasPrev: index > 0,
-      hasNext: index < entries.length - 1,
-      position: `${index + 1}/${entries.length}`,
+      hasNext: index < sortedEntries.length - 1,
+      position: `${index + 1}/${sortedEntries.length}`,
     };
-  }, [entries, pendingEntry]);
+  }, [sortedEntries, pendingEntry]);
 
 const openConfig = useCallback((entry: ConfigEntry) => {
     if (!activeNamespaceId) {
@@ -818,19 +900,19 @@ const openConfig = useCallback((entry: ConfigEntry) => {
       .finally(() => setContentLoading(false));
   }, [activeNamespaceId]);
 
-  /* 2026-11-19：抽屉内上一条/下一条——按当前列表顺序移动，不跨页、不跨命名空间。 */
+  /* 2026-11-19：抽屉内上一条/下一条——按当前列表顺序（含排序）移动，不跨页、不跨命名空间。 */
   const navigateAdjacent = useCallback((step: number) => {
     if (!pendingEntry) {
       return;
     }
-    const index = entries.findIndex((entry) => (
+    const index = sortedEntries.findIndex((entry) => (
       entry.dataId === pendingEntry.dataId && entry.group === pendingEntry.group
     ));
-    const target = index >= 0 ? entries[index + step] : undefined;
+    const target = index >= 0 ? sortedEntries[index + step] : undefined;
     if (target) {
       openConfig(target);
     }
-  }, [entries, pendingEntry, openConfig]);
+  }, [sortedEntries, pendingEntry, openConfig]);
 
   const refreshAll = () => {
     loadNamespaces();
@@ -884,6 +966,39 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           </>
         )}
         <div className="config-center-readout-actions">
+          {/*
+            2026-11-19：显眼的「分组」下拉（用户实报"配置中心都没有按照 group 检索的"）。
+            此前 group 检索已有四层（左栏子串过滤 / xns 跨 ns 索引 / ⌘K / 主搜分组命中 chips），
+            但全是"要先知道在哪"的入口——形态上没有一个显眼的下拉选择。
+            · 选项来自 namespaceGroups（全量加载时的分组聚合快照，含条数后缀），
+              而不是 groups（entries 聚合）——后者在选中分组后被下推过滤塌缩成一项。
+            · 选中态**从 activeGroup 派生**（不是新状态源），与左栏点分组、⌘K 跳转
+              完全同一条 setActiveGroup 链路——URL 深链 cc-group、持久化记忆白拿。
+            · 左栏收起后这里成为唯一的分组直达入口，两者不会打架（单一事实源）。
+          */}
+          <Select
+            showSearch
+            aria-label="按分组筛选配置"
+            value={activeGroup ?? GROUP_ALL_VALUE}
+            onChange={(value) => setActiveGroup(value === GROUP_ALL_VALUE ? null : value)}
+            // 大小写不敏感子串匹配（对齐左栏 groupFilter 语义）；「全部分组」恒可见——
+            // 过滤中也要留清空出口，否则"选了组想换"又得先清搜索词。
+            filterOption={(input, option) =>
+              option?.value === GROUP_ALL_VALUE
+              || String(option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())}
+            // 长分组名（onshore-user-service 这类）在下拉里要能看全，弹层不吃选择框宽度；
+            // 宽度 min()：读数带 actions 无换行预算（样式文件不在本次范围），窄 iframe 里
+            // 与 300px 主搜框并排时收缩避让，桌面仍是稳定 200px
+            popupMatchSelectWidth={false}
+            style={{ width: 'min(200px, 34vw)' }}
+            options={[
+              { value: GROUP_ALL_VALUE, label: `全部分组（${groupSelectSource.length}）` },
+              ...groupSelectSource.map(([group, count]) => ({
+                value: group,
+                label: `${group} (${count})`,
+              })),
+            ]}
+          />
           <Input
             allowClear
             prefix={<SearchOutlined />}
@@ -1453,11 +1568,45 @@ const openConfig = useCallback((entry: ConfigEntry) => {
             sticky + 不透明底让表头钉顶且天然同宽同偏移（mcp-stage-head 同款判例）。
           */}
           {!entriesLoading && !entriesFailed && entries.length ? (
-            <div className="config-center-list-head" aria-hidden="true">
-              <span>数据文件</span>
-              <span>分组</span>
-              <span>格式</span>
-              <span>对比</span>
+            /*
+              2026-11-19：dataId/group/format 三列可点排序——页面本就分页全量拉取，
+              客户端排序即时；点击循环 升→降→默认序（默认序=服务端返回序，分组聚集态），
+              排序态写 cc-sort/cc-order 深链（刷新/分享不丢）。
+              列头容器不再 aria-hidden：排序列是 button（键盘可达、aria-sort 报方向），
+              对齐连接表 R9 模式；「对比」列非数据列，保持纯标签。
+            */
+            <div className="config-center-list-head">
+              <button
+                type="button"
+                style={SORT_HEAD_BUTTON_STYLE}
+                aria-sort={ariaSortOf(listSort, 'dataId')}
+                title="按数据文件排序（升序 → 降序 → 默认序）"
+                onClick={() => toggleListSort('dataId')}
+              >
+                <span>数据文件</span>
+                {sortArrow('dataId')}
+              </button>
+              <button
+                type="button"
+                style={SORT_HEAD_BUTTON_STYLE}
+                aria-sort={ariaSortOf(listSort, 'group')}
+                title="按分组排序（升序 → 降序 → 默认序）"
+                onClick={() => toggleListSort('group')}
+              >
+                <span>分组</span>
+                {sortArrow('group')}
+              </button>
+              <button
+                type="button"
+                style={SORT_HEAD_BUTTON_STYLE}
+                aria-sort={ariaSortOf(listSort, 'format')}
+                title="按格式排序（升序 → 降序 → 默认序）"
+                onClick={() => toggleListSort('format')}
+              >
+                <span>格式</span>
+                {sortArrow('format')}
+              </button>
+              <span aria-hidden="true">对比</span>
             </div>
           ) : null}
           {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
@@ -1520,7 +1669,8 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               </Space>
             </div>
           ) : null}
-          {entries
+          {sortedEntries
+            // 2026-11-19：吃排序后的视图（排序是"所见序"，与抽屉上/下一条同源）。
             // 2026-11-18：输入 group 关键字时列表一并收窄——否则只有左侧树在动，
             // 用户以为「检索没生效」（右侧仍是全部 Data ID）。
             .filter((entry) => {

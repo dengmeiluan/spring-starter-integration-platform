@@ -6,6 +6,7 @@ import org.junit.platform.suite.api.Suite;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
@@ -829,9 +830,10 @@ public final class McpToolingTests {
         void unknownHealthStateIsRejectedAsInvalidParamsWithTheLegalValueSet() {
             McpException ex = assertThrows(McpException.class, () ->
                     invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
-                            args("healthState", "degraded")));
-            // 与 sortBy 同款：非法值（含小写变体——刻意不归一，让模型写对）报
-            // -32602 且消息带合法值全集，一轮自我纠正
+                            args("healthState", "BROKEN")));
+            // 与 sortBy 同款：非法值报 -32602 且消息带合法值全集，一轮自我纠正。
+            // （大小写变体已按 REST 同源口径归一：healthy 合法、BROKEN 才是非法值——
+            // 见下方多值化测试组，四态是封闭枚举，归一后取值域仍封闭。）
             assertEquals(-32602, ex.getCode());
             for (String legal : Arrays.asList("HEALTHY", "DEGRADED", "BLOCKED", "UNKNOWN")) {
                 assertTrue(ex.getMessage().contains(legal), "报错要列出合法值 " + legal
@@ -847,6 +849,77 @@ public final class McpToolingTests {
                     McpToolInvoker.completionEnumValues("infra_connections", "list", "healthState"));
             assertTrue(McpToolInvoker.completionArgumentNames("infra_connections", "list")
                     .contains("healthState"), "参数名候选应含 healthState（同源 KNOWN_ARGUMENTS）");
+        }
+
+        // ── 2026-11-19（三刀之一）：healthState 多值化（string|array 双形态）──
+        // REST 侧 healthStates 本就是多选（「只看异常」= [DEGRADED, BLOCKED]），MCP
+        // 此前只包单值。归一口径与 REST QueryNormalizer#normalizeHealthStates 同款：
+        // 大写归一（四态封闭枚举，归一后仍封闭——与 sortBy 开放字段名域刻意不同）、
+        // 空白项跳过、去重保序、非法值 -32602 带全集与**原值**。老客户端单值照用。
+
+        @Test
+        void legacySingleValueHealthStateIsNormalizedToUppercase() {
+            // 单值形态兼容（老客户端不改代码）+ 大写归一（与 REST 同源口径）
+            when(connections.list(any())).thenReturn(null);
+            invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                    args("healthState", "healthy"));
+            ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                    ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+            verify(connections).list(captor.capture());
+            assertEquals(Collections.singletonList("HEALTHY"), captor.getValue().getHealthStates());
+        }
+
+        @Test
+        void arrayHealthStateNormalizesSkipsBlanksAndDedupes() {
+            // 「只看异常」双值 + 大小写混写 + 重复 + 空串/null 项：归一、跳空、去重保序后
+            // 下推 service 的是干净的 [DEGRADED, BLOCKED]——不给 SQL 添无意义的多余 IN 项
+            when(connections.list(any())).thenReturn(null);
+            invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                    args("healthState", Arrays.asList("degraded", "BLOCKED", "", null, "Degraded")));
+            ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                    ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+            verify(connections).list(captor.capture());
+            assertEquals(Arrays.asList("DEGRADED", "BLOCKED"), captor.getValue().getHealthStates());
+        }
+
+        @Test
+        void arrayOfBlankHealthStatesMeansNoFilter() {
+            // 全空数组＝不过滤（与 REST 宽松语义同款）：空项是序列化边角不是攻击面
+            when(connections.list(any())).thenReturn(null);
+            invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                    args("healthState", Arrays.asList("  ", "")));
+            ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                    ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+            verify(connections).list(captor.capture());
+            assertTrue(captor.getValue().getHealthStates().isEmpty(),
+                    "全空白项应等于没传（空列表不过滤），实际=" + captor.getValue().getHealthStates());
+        }
+
+        @Test
+        void unknownHealthStateInsideArrayIsRejectedWithOriginalValue() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                            args("healthState", Arrays.asList("DEGRADED", "BROKEN"))));
+            // 报错必须带原值 BROKEN（模型对得上是哪一项坏了）+ 合法值全集（怎么改）
+            assertEquals(-32602, ex.getCode());
+            assertTrue(ex.getMessage().contains("BROKEN"), "实际=" + ex.getMessage());
+            for (String legal : Arrays.asList("HEALTHY", "DEGRADED", "BLOCKED", "UNKNOWN")) {
+                assertTrue(ex.getMessage().contains(legal), "报错要列出合法值 " + legal
+                        + "，实际=" + ex.getMessage());
+            }
+            verify(connections, never()).list(any());
+        }
+
+        @Test
+        void nonStringNonArrayHealthStateIsRejectedAsFormatError() {
+            // 数字/对象既不是 string 也不是 array：按格式错误拒下，静默忽略会让模型
+            // 以为过滤生效了
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                            args("healthState", Integer.valueOf(42))));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("healthState"), "实际=" + ex.getMessage());
+            verify(connections, never()).list(any());
         }
 
         @Test
@@ -878,6 +951,256 @@ public final class McpToolingTests {
             assertThrows(McpException.class, () ->
                     invoker.invoke(principal("infra:resource-locator:view"), "infra_resources", "search",
                             args("productTypes", Arrays.asList("__NOT_A_PRODUCT__"))));
+        }
+
+        // ── 2026-11-19（三刀之二）：infra_resources.search 补 sortBy/sortOrder ──
+        // REST 侧早有排序（服务端 resourceOrderByOf 白名单下推 SQL），服务端对未知键
+        // 静默回退 BM25 序——对模型是陷阱（以为排了），MCP 层 -32602 拦下带全集。
+        // sortBy 白名单三份分家：连接 / 平台链接 / 资源不是同一份集合。
+
+        @Test
+        void resourcesSearchSortParamsPassThroughToQuery() {
+            when(resources.search(any(), any())).thenReturn(null);
+            invoker.invoke(principal("infra:resource-locator:view"), "infra_resources", "search",
+                    args("keyword", "orders", "sortBy", "lastSeenAt", "sortOrder", "desc"));
+            ArgumentCaptor<io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery> captor =
+                    ArgumentCaptor.forClass(io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery.class);
+            verify(resources).search(captor.capture(), any());
+            assertEquals("lastSeenAt", captor.getValue().getSortBy());
+            assertEquals("desc", captor.getValue().getSortOrder());
+        }
+
+        @Test
+        void resourcesSearchUnknownSortByIsRejectedWithTheLegalValueSet() {
+            // "name" 是连接工具的合法排序键、不是资源的——跨工具带过来的习惯必须拦下
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_resources",
+                            "search", args("sortBy", "name")));
+            assertEquals(-32602, ex.getCode());
+            for (String legal : Arrays.asList("instanceCount", "lastSeenAt", "displayName")) {
+                assertTrue(ex.getMessage().contains(legal),
+                        "报错要列出合法值 " + legal + "，实际=" + ex.getMessage());
+            }
+            verify(resources, never()).search(any(), any());
+        }
+
+        @Test
+        void resourcesSearchUnknownSortOrderIsRejected() {
+            // 服务端 sortOrder 大小写不敏感收敛——MCP 层沿用连接/链接的严格 asc/desc
+            // 白名单（跨工具同参数同口径），"descending" 拒下
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_resources",
+                            "search", args("sortOrder", "descending")));
+            verify(resources, never()).search(any(), any());
+        }
+
+        @Test
+        void resourcesSearchDefaultOrderUntouchedWhenSortAbsent() {
+            // 不传排序 → query.sortBy 保持 null → 服务端走既有 BM25 打分序，默认序不变
+            when(resources.search(any(), any())).thenReturn(null);
+            invoker.invoke(principal("infra:resource-locator:view"), "infra_resources", "search",
+                    args("keyword", "orders"));
+            ArgumentCaptor<io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery> captor =
+                    ArgumentCaptor.forClass(io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery.class);
+            verify(resources).search(captor.capture(), any());
+            assertNull(captor.getValue().getSortBy(), "未传 sortBy 时不得替调用方选排序键");
+            assertNull(captor.getValue().getSortOrder());
+        }
+
+        @Test
+        void completionOffersResourceSortCandidatesFromItsOwnWhitelist() {
+            // sortBy 候选三分家：把连接的 name/latency 建议给资源，模型照填下一轮必撞
+            // -32602——候选必须与该工具的校验白名单同源
+            assertEquals(Arrays.asList("instanceCount", "lastSeenAt", "displayName"),
+                    McpToolInvoker.completionEnumValues("infra_resources", "search", "sortBy"));
+            assertFalse(McpToolInvoker.completionEnumValues("infra_resources", "search", "sortBy")
+                    .contains("name"), "连接的排序键不得串入资源的候选");
+            assertTrue(McpToolInvoker.completionArgumentNames("infra_resources", "search")
+                    .containsAll(Arrays.asList("sortBy", "sortOrder")),
+                    "参数名候选与 KNOWN_ARGUMENTS 同源：新参数都要可补全");
+        }
+
+        // ── 2026-11-19 P1：infra_platform_links.list 过滤/分页/排序 ──────────
+        // 此前该动作零参数全量倾倒，是工具矩阵里唯一没有过滤/分页/排序的只读动作。
+        // REST 侧 list 同样全量（小表、前端本地过滤），故过滤分页落在 invoker 层内存做，
+        // total 是全量计数真值（totalReliable 恒 true）——取舍见
+        // McpToolInvoker#platformLinkPage 的注释。
+
+        /** 三条样本：故意让 linkName/platformGroup/url/environment 各有可区分的命中面。 */
+        private static List<InfrastructurePlatformLinkVO> sampleLinks() {
+            return Arrays.asList(
+                    link(1L, "数据平台", "Hermes 控制台", "qa", "https://hermes.qa.example.com", 2),
+                    link(2L, "DataGroup", "Grafana", "prod", "https://grafana.example.com", 1),
+                    link(3L, "数据平台", "任务中心", "qa2", "https://task.qa2.example.com", 3));
+        }
+
+        private static InfrastructurePlatformLinkVO link(long id, String platformGroup, String linkName,
+                                                         String environment, String url, int sortNo) {
+            return new InfrastructurePlatformLinkVO(id, platformGroup, linkName, environment, url,
+                    "acc", false, "", sortNo, "tester", java.time.Instant.EPOCH);
+        }
+
+        @SuppressWarnings("unchecked")
+        private PageResult<InfrastructurePlatformLinkVO> listLinks(Object... keyValues) {
+            when(platform.list()).thenReturn(sampleLinks());
+            return (PageResult<InfrastructurePlatformLinkVO>) invoker.invoke(
+                    principal("infra:resource-locator:view"), "infra_platform_links", "list",
+                    args(keyValues));
+        }
+
+        @Test
+        void platformLinkListReturnsPageShapeWithTotalAndReliableTotal() {
+            PageResult<InfrastructurePlatformLinkVO> page = listLinks();
+            assertEquals(3, page.getTotal(), "total 应为过滤命中总数（分页前口径）");
+            assertEquals(3, page.getRecords().size());
+            assertTrue(page.isTotalReliable(), "内存全量过滤的 total 是真值，不是估算");
+        }
+
+        @Test
+        void keywordMatchesNameGroupAndUrlCaseInsensitively() {
+            // 三路各自命中：linkName（大写关键词命中小写内容）、platformGroup、url
+            assertEquals(Long.valueOf(1L), listLinks("keyword", "HERMES").getRecords().get(0).getId());
+            assertEquals(Long.valueOf(2L), listLinks("keyword", "datagroup").getRecords().get(0).getId());
+            assertEquals(Long.valueOf(3L), listLinks("keyword", "QA2.EXAMPLE").getRecords().get(0).getId());
+        }
+
+        @Test
+        void emptyFilterResultKeepsPageShapeWithZeroTotal() {
+            // 空集不是 null 也不是报错：模型要能拿到 total=0 的完整分页形状
+            PageResult<InfrastructurePlatformLinkVO> page = listLinks("keyword", "不存在的关键词");
+            assertEquals(0, page.getTotal());
+            assertTrue(page.getRecords().isEmpty());
+        }
+
+        @Test
+        void environmentAndPlatformGroupFilterExactlyCaseSensitive() {
+            // environment=qa 精确命中 1 条：qa2 是不同的值，不得被子串/前缀误吞
+            assertEquals(1, listLinks("environment", "qa").getTotal());
+            assertEquals(2, listLinks("platformGroup", "数据平台").getTotal());
+            // 精确匹配大小写敏感：QA 不命中 qa（环境名是开放字符串域、无可归一的封闭枚举——
+            // 与 healthState 四态白名单归一不同，那边归一后取值域仍封闭）
+            assertEquals(0, listLinks("environment", "QA").getTotal());
+        }
+
+        @Test
+        void pagingSlicesAfterFilteringAndReportsFilteredTotal() {
+            // 5 条 qa 链接 + pageSize=2 翻第 2 页：total 是**过滤后**的 5，不是全量行数
+            List<InfrastructurePlatformLinkVO> rows = new ArrayList<InfrastructurePlatformLinkVO>();
+            for (long id = 1; id <= 5; id++) {
+                rows.add(link(id, "g", "n" + id, "qa", "https://x" + id, (int) id));
+            }
+            rows.add(link(6L, "g", "prod-row", "prod", "https://x6", 6));
+            when(platform.list()).thenReturn(rows);
+            @SuppressWarnings("unchecked")
+            PageResult<InfrastructurePlatformLinkVO> page = (PageResult<InfrastructurePlatformLinkVO>)
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_platform_links",
+                            "list", args("environment", "qa", "pageNum", "2", "pageSize", "2"));
+            assertEquals(5, page.getTotal());
+            assertEquals(2, page.getRecords().size());
+            assertEquals(Long.valueOf(3L), page.getRecords().get(0).getId());
+            assertEquals(Long.valueOf(4L), page.getRecords().get(1).getId());
+        }
+
+        @Test
+        void defaultsApplyFirstPageOfTwenty() {
+            // 不带任何参数：默认第 1 页、每页 20——不再是全量倾倒
+            List<InfrastructurePlatformLinkVO> rows = new ArrayList<InfrastructurePlatformLinkVO>();
+            for (long id = 1; id <= 25; id++) {
+                rows.add(link(id, "g", "n" + id, "qa", "https://x" + id, (int) id));
+            }
+            when(platform.list()).thenReturn(rows);
+            @SuppressWarnings("unchecked")
+            PageResult<InfrastructurePlatformLinkVO> page = (PageResult<InfrastructurePlatformLinkVO>)
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_platform_links",
+                            "list", args());
+            assertEquals(25, page.getTotal());
+            assertEquals(20, page.getRecords().size());
+        }
+
+        @Test
+        void pageSizeClampsToUpperBoundAndPageNumClampsToOne() {
+            // 范围收敛而非报错：pageSize=1000 收敛 200（上限），pageNum=0 收敛 1——
+            // 格式错误（非整数）才 fail-fast，调优值越界给宽容边界
+            List<InfrastructurePlatformLinkVO> rows = new ArrayList<InfrastructurePlatformLinkVO>();
+            for (long id = 1; id <= 250; id++) {
+                rows.add(link(id, "g", "n" + id, "qa", "https://x" + id, (int) id));
+            }
+            when(platform.list()).thenReturn(rows);
+            @SuppressWarnings("unchecked")
+            PageResult<InfrastructurePlatformLinkVO> oversized = (PageResult<InfrastructurePlatformLinkVO>)
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_platform_links",
+                            "list", args("pageSize", "1000"));
+            assertEquals(200, oversized.getRecords().size(), "pageSize 必须收敛到上限 200");
+            assertEquals(250, oversized.getTotal());
+            @SuppressWarnings("unchecked")
+            PageResult<InfrastructurePlatformLinkVO> zeroPage = (PageResult<InfrastructurePlatformLinkVO>)
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_platform_links",
+                            "list", args("pageNum", "0", "pageSize", "10"));
+            assertEquals(10, zeroPage.getRecords().size(), "pageNum=0 必须按第 1 页处理");
+            assertEquals(Long.valueOf(1L), zeroPage.getRecords().get(0).getId());
+        }
+
+        @Test
+        void pageNumBeyondRangeReturnsEmptyPageNotError() {
+            // 越界页返回空 records + 不变的 total：模型据此知道「翻完了」而不是「出错了」
+            PageResult<InfrastructurePlatformLinkVO> page = listLinks("pageNum", "99");
+            assertEquals(3, page.getTotal());
+            assertTrue(page.getRecords().isEmpty());
+        }
+
+        @Test
+        void unknownSortByIsRejectedWithTheLegalValueSet() {
+            // "name" 是连接工具的合法排序键、不是平台链接的——跨工具带过来的习惯必须拦下
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_platform_links",
+                            "list", args("sortBy", "name")));
+            assertEquals(-32602, ex.getCode());
+            for (String legal : Arrays.asList("linkName", "platformGroup", "environment", "sortNo")) {
+                assertTrue(ex.getMessage().contains(legal),
+                        "报错要列出合法值 " + legal + "，实际=" + ex.getMessage());
+            }
+            verify(platform, never()).list();
+        }
+
+        @Test
+        void sortOrderWorksInBothDirections() {
+            // 样本 sortNo 依次是 2,1,3：asc 应得 2→1→3（id 序），desc 应得 3→1→2
+            List<Long> ascIds = new ArrayList<Long>();
+            for (InfrastructurePlatformLinkVO row : listLinks("sortBy", "sortNo").getRecords()) {
+                ascIds.add(row.getId());
+            }
+            assertEquals(Arrays.asList(2L, 1L, 3L), ascIds);
+            List<Long> descIds = new ArrayList<Long>();
+            for (InfrastructurePlatformLinkVO row : listLinks("sortBy", "sortNo", "sortOrder", "desc")
+                    .getRecords()) {
+                descIds.add(row.getId());
+            }
+            assertEquals(Arrays.asList(3L, 1L, 2L), descIds);
+        }
+
+        @Test
+        void mistypedPlatformLinkFilterArgumentIsRejected() {
+            // fail-fast 纪律随新参数扩展：keywords（拼错）不得被静默忽略
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_platform_links",
+                            "list", args("keywords", "x")));
+            assertTrue(ex.getMessage().contains("keywords"), "实际=" + ex.getMessage());
+            assertTrue(ex.getMessage().contains("keyword"), "报错要列出合法参数名，实际=" + ex.getMessage());
+            verify(platform, never()).list();
+        }
+
+        @Test
+        void completionOffersPlatformLinkCandidatesFromItsOwnWhitelist() {
+            // sortBy 候选按工具分家：把连接的 name/verifiedAt/latency 建议给平台链接，
+            // 模型照填下一轮必撞 -32602——候选必须与该工具的校验白名单同源
+            assertEquals(Arrays.asList("linkName", "platformGroup", "environment", "sortNo"),
+                    McpToolInvoker.completionEnumValues("infra_platform_links", "list", "sortBy"));
+            assertFalse(McpToolInvoker.completionEnumValues("infra_connections", "list", "sortBy")
+                    .contains("linkName"), "连接的 sortBy 候选不得串入链接的排序键");
+            // 参数名候选与 KNOWN_ARGUMENTS 同源：新参数全部可补全
+            assertTrue(McpToolInvoker.completionArgumentNames("infra_platform_links", "list")
+                    .containsAll(Arrays.asList("keyword", "environment", "platformGroup",
+                            "pageNum", "pageSize", "sortBy", "sortOrder")));
         }
 
         // ── ② session 配额回显 ────────────────────────────────────────
@@ -993,6 +1316,109 @@ public final class McpToolingTests {
             verify(unifiedSearch, never()).search(any(), any(), any(),
                     org.mockito.ArgumentMatchers.anyInt());
         }
+
+        // ── 2026-11-19（三刀之三）：infra_unified_search.search 补 offset ──
+        // 此前只有 limit≤20 翻不了页。语义=先按既有全序（title 精确置顶 → score →
+        // title asc）取满 offset+limit 取数窗口，再窗口内切片——mapper 的 LIMIT 收
+        // 窗口值（SQL 无 OFFSET，切片在 Java 侧）。窗口上限 200，越界 -32602 而非
+        // 静默收敛（收敛 offset 等于把模型翻到的页换成另一页，比报错更误导）。
+
+        /** 可识别的样本 doc：objectKey=k1..kN，title 精确置顶等排序语义由 SQL 保证，mock 只还序。 */
+        private static io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc doc(String key) {
+            io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc doc =
+                    new io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc();
+            doc.setObjectType("CONNECTION");
+            doc.setObjectKey(key);
+            doc.setTitle("行情-" + key);
+            doc.setSubtitle("MySQL");
+            return doc;
+        }
+
+        @Test
+        void unifiedSearchOffsetSlicesInsideTheFetchedWindow() {
+            // 5 条命中、limit=2、offset=2：应取回第 3、4 条；mapper 的 LIMIT 收
+            // 窗口 4（=offset+limit），不是裸 limit——窗口取不满时切片起点就错了
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3"), doc("k4"), doc("k5")));
+            @SuppressWarnings("unchecked")
+            List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> groups =
+                    (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>)
+                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
+                            "search", args("q", "行情", "limit", "2", "offset", "2"));
+            assertEquals(1, groups.size());
+            List<String> keys = new ArrayList<String>();
+            for (io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO item
+                    : groups.get(0).getItems()) {
+                keys.add(item.getObjectKey());
+            }
+            assertEquals(Arrays.asList("k3", "k4"), keys);
+            verify(unifiedSearch).search(any(), any(), any(),
+                    org.mockito.ArgumentMatchers.eq(4));
+        }
+
+        @Test
+        void unifiedSearchOffsetBeyondHitsReturnsEmptyGroupsNotError() {
+            // 3 条命中、offset=10：翻过了头是「翻完了」（空分组数组），不是「出错了」
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3")));
+            Object result = invoker.invoke(principal("infra:connection:view"),
+                    "infra_unified_search", "search", args("q", "行情", "offset", "10"));
+            assertTrue(result instanceof List && ((List<?>) result).isEmpty(),
+                    "越界 offset 应返回空分组而非报错，实际=" + result);
+        }
+
+        @Test
+        void unifiedSearchLimitAndOffsetComposeAcrossPages() {
+            // 翻页连续性：limit=3 的第 0 页 [k1..k3] 与第 1 页(offset=3) [k4..k5]
+            // 拼起来正好是全序命中——切片错了必然拼不齐
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3"), doc("k4"), doc("k5")));
+            @SuppressWarnings("unchecked")
+            List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> firstPage =
+                    (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>)
+                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
+                            "search", args("q", "行情", "limit", "3"));
+            @SuppressWarnings("unchecked")
+            List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> secondPage =
+                    (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>)
+                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
+                            "search", args("q", "行情", "limit", "3", "offset", "3"));
+            assertEquals(3, firstPage.get(0).getItems().size());
+            // 第二页只回 2 条且 < limit：模型据此知道翻完了（这正是不加 nextOffset 字段
+            // 的判据——窗口语义下「本页条数 < limit」是精确的翻完信号）
+            assertEquals(2, secondPage.get(0).getItems().size());
+            assertEquals("k4", secondPage.get(0).getItems().get(0).getObjectKey());
+            assertEquals("k5", secondPage.get(0).getItems().get(1).getObjectKey());
+        }
+
+        @Test
+        void unifiedSearchNegativeOrNonIntegerOffsetIsRejected() {
+            // 格式错误 fail-fast：负 offset / 非整数 offset 都 -32602，绝不触 SQL
+            McpException negative = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
+                            "search", args("q", "行情", "offset", "-1")));
+            assertEquals(-32602, negative.getCode());
+            McpException nonInteger = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
+                            "search", args("q", "行情", "offset", "abc")));
+            assertEquals(-32602, nonInteger.getCode());
+            verify(unifiedSearch, never()).search(any(), any(), any(),
+                    org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        void unifiedSearchWindowCapRejectsDeepPaging() {
+            // offset=195 + limit=20 → 窗口 215 超上限 200：拒绝并报出上限（对齐连接侧
+            // 「超界页码拒绝」判例——收敛 offset 会静默把模型翻到的页换成另一页）
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
+                            "search", args("q", "行情", "limit", "20", "offset", "195")));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("200"),
+                    "报错要带窗口上限，实际=" + ex.getMessage());
+            verify(unifiedSearch, never()).search(any(), any(), any(),
+                    org.mockito.ArgumentMatchers.anyInt());
+        }
     }
 
     // ──── McpOutputSchemaTest（2026-11-19 R21）────
@@ -1089,6 +1515,29 @@ public final class McpToolingTests {
         }
 
         @Test
+        void platformLinkListSchemaMatchesPageResultFieldByField() throws Exception {
+            // 2026-11-19 P1：list 返回从全量数组改为 PageResult——oneOf 的 list 支
+            // 必须与 PageResult 序列化后的字段逐一对上，否则客户端按 schema 解析会丢字段
+            InfrastructurePlatformLinkService platform = mock(InfrastructurePlatformLinkService.class);
+            when(platform.list()).thenReturn(Collections.singletonList(
+                    new InfrastructurePlatformLinkVO(1L, "数据平台", "Hermes", "qa",
+                            "https://x", "acc", false, "", 0, "tester", java.time.Instant.EPOCH)));
+            McpToolInvoker invoker = new McpToolInvoker(platform, null, null);
+            Object data = invoker.invoke(
+                    new McpPrincipal("schema-key",
+                            new HashSet<String>(Arrays.asList("infra:resource-locator:view")), false),
+                    "infra_platform_links", "list", new LinkedHashMap<String, Object>());
+
+            Set<String> returned = serializedFieldNames(mapperWithJavaTime(), data);
+            Map<String, Object> listBranch = oneOfVariant(registry.find("infra_platform_links"), 0);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> properties = (Map<String, Object>) listBranch.get("properties");
+            assertEquals(properties.keySet(), returned,
+                    "infra_platform_links.list：schema 分页形状与 PageResult 序列化字段必须一致（返回="
+                            + returned + "）");
+        }
+
+        @Test
         void unifiedSearchSchemaMatchesVoFieldsByReflection() throws Exception {
             // 静态对账第三工具：分组条目 VO 的字段全集（反射）必须与 schema items.properties 同集
             // ——invoker 的 unifiedSearchGroups 只搬 VO 声明的 7 个字段（注释里写明两处同步义务）
@@ -1118,10 +1567,25 @@ public final class McpToolingTests {
 
         // ── R21 小工具 ──
 
+        /**
+         * 平台链接 VO 带 {@code Instant} 字段：宿主 Boot 的 ObjectMapper 自动注册
+         * JavaTimeModule，而本类的裸 MAPPER 序列化 Instant 直接抛异常——对账要的
+         * 序列化形态与宿主一致，故 copy 一份并注册模块（jsr310 经 starter-web 传递在
+         * classpath 上，findAndRegisterModules 按 ServiceLoader 可发现）。
+         */
+        private static com.fasterxml.jackson.databind.ObjectMapper mapperWithJavaTime() {
+            return MAPPER.copy().findAndRegisterModules();
+        }
+
         private Set<String> serializedFieldNames(Object data) throws Exception {
+            return serializedFieldNames(MAPPER, data);
+        }
+
+        private Set<String> serializedFieldNames(com.fasterxml.jackson.databind.ObjectMapper mapper,
+                                                 Object data) throws Exception {
             Set<String> names = new LinkedHashSet<String>();
-            java.util.Iterator<String> fields = MAPPER.readTree(
-                    MAPPER.writeValueAsString(data)).fieldNames();
+            java.util.Iterator<String> fields = mapper.readTree(
+                    mapper.writeValueAsString(data)).fieldNames();
             while (fields.hasNext()) {
                 names.add(fields.next());
             }

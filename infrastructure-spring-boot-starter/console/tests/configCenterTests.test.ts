@@ -282,3 +282,59 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     assert.match(page, /paletteRecent\.some\(\s*\(item\) => item\.namespaceId === row\.namespaceId/, '最近项与主列表未去重');
   });
 }
+
+// ── 分组下拉 + 主列表排序（2026-11-19） ─────────────────────────────
+// 用户实报「配置中心都没有按照 group 检索的」：四层 group 检索都有，但形态上
+// 没有显眼的下拉选择。这里钉住：工具栏显式下拉（直达选中，与左栏同一条
+// setActiveGroup 链路）与主列表三列排序（button+aria-sort，深链 cc-sort）。
+{
+  const page = stripComments(readFileSync(
+    new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+    'utf8',
+  ));
+
+  test('工具栏有显眼的分组下拉，选项来自分组聚合并带条数后缀', () => {
+    // aria-label 必须有（读屏从 placeholder 拿不到可靠名字，McpAccess 同款判例）
+    assert.match(page, /aria-label="按分组筛选配置"/, '缺 aria-label');
+    assert.match(page, /showSearch/, '下拉不可输入检索');
+    // 选项源必须是全量快照（namespaceGroups），不能直接吃 groups——
+    // 选中分组后请求带 group 精确下推，entries 聚合会塌缩成一项，下拉就没法换组了
+    assert.match(page, /groupSelectSource = \(activeNamespaceId && namespaceGroups\[activeNamespaceId\]\) \|\| groups/, '选项源没有优先吃全量快照');
+    assert.match(page, /if \(!group && !kw\) \{/, '快照没有限定「全量加载才更新」');
+    // 条数后缀「onshore-user-service (12)」与大小写不敏感子串检索
+    assert.match(page, /label: `\$\{group\} \(\$\{count\}\)`/, '选项没有条数后缀');
+    assert.match(page, /toLowerCase\(\)\.includes\(input\.trim\(\)\.toLowerCase\(\)\)/, '检索不是大小写不敏感子串匹配');
+  });
+
+  test('分组下拉选中走 setActiveGroup 同链路，选中态从 activeGroup 派生', () => {
+    // 不得另立状态源：两套 selectedGroup 打架是这类「加速入口」最常见的事故
+    assert.match(page, /value=\{activeGroup \?\? GROUP_ALL_VALUE\}/, '选中态不是从 activeGroup 派生');
+    assert.match(
+      page,
+      /onChange=\{\(value\) => setActiveGroup\(value === GROUP_ALL_VALUE \? null : value\)\}/,
+      '选中没有走 setActiveGroup（左栏/⌘K/URL 深链同一条链路）',
+    );
+    // cc-group 深链由既有 URL 写回 effect 负责——这里钉住链路仍在
+    assert.match(page, /group: activeGroup \?\? undefined/, 'URL 写回不再携带分组（cc-group 深链断了）');
+  });
+
+  test('「全部分组」清空：哨兵选项映射回 setActiveGroup(null)', () => {
+    assert.match(page, /const GROUP_ALL_VALUE = '全部分组';/, '没有「全部分组」哨兵');
+    assert.match(page, /value: GROUP_ALL_VALUE/, '选项里没有「全部分组」');
+    // 上一条已断言 onChange 的三元——这里明确 null 分支语义：清空=回全部
+    assert.match(page, /setActiveGroup\(value === GROUP_ALL_VALUE \? null : value\)/, '哨兵没有映射回 null');
+  });
+
+  test('主列表三列可排序：button + aria-sort + 点击循环，行渲染吃排序视图', () => {
+    // 排序列头必须是可聚焦的 button（连接表 R9 模式），列头容器不得 aria-hidden
+    assert.doesNotMatch(page, /config-center-list-head" aria-hidden/, '列头容器还盖着 aria-hidden，排序列头键盘不可达');
+    for (const field of ['dataId', 'group', 'format'] as const) {
+      assert.match(page, new RegExp(`aria-sort=\\{ariaSortOf\\(listSort, '${field}'\\)\\}`), `${field} 列缺 aria-sort`);
+      assert.match(page, new RegExp(`onClick=\\{\\(\\) => toggleListSort\\('${field}'\\)\\}`), `${field} 列不可点排序`);
+    }
+    // 排序必须真的作用于行渲染（不是只亮表头），且与抽屉上/下一条同源
+    assert.match(page, /const sortedEntries = useMemo\(\(\) => applyListSort\(entries, listSort\), \[entries, listSort\]\)/, '没有排序视图 memo');
+    assert.match(page, /\{sortedEntries\s*[\r\n]/, '行渲染没有吃排序视图');
+    assert.match(page, /sort: listSort \?\? undefined/, '排序态没有写 URL 深链（cc-sort）');
+  });
+}

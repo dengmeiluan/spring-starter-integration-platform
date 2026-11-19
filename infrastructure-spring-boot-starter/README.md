@@ -27,7 +27,7 @@
 基础设施**连接中心 + 资源目录**一体化 starter：多 provider 连接探活 / 连接诊断 / 任务进度推送，
 以及基础设施资源的登记 / 扫描 / 目录定位。内嵌独立构建的 React console，构建产物随 jar 分发。
 
-- 坐标：`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.100.RELEASE`
+- 坐标：`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.101.RELEASE`
 - 编译基线：Java 8，parent `org.springframework.boot:spring-boot-starter-parent:2.7.18`（Maven Central，公共可构建）
 - AI 接入指南：[AGENTS.md](AGENTS.md)
 
@@ -91,7 +91,7 @@
 <dependency>
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.100.RELEASE</version>
+    <version>2.0.101.RELEASE</version>
 </dependency>
 ```
 
@@ -306,7 +306,7 @@ HTTP 请求拦截器（`console/src/api/request.ts`，加 `Authorization: Bearer
 | 键 | 默认值 | 含义 |
 |---|---|---|
 | `infrastructure.config-center.enabled` | `false` | 总开关；关闭时无端点、无 MCP 动作 |
-| `infrastructure.config-center.scope` | `REGISTERED` | 命名空间可见范围：`REGISTERED` 只暴露登记项；`ALL` 自动发现全部（响应带 `scope=ALL`） |
+| `infrastructure.config-center.scope` | `ALL` | 命名空间可见范围：`REGISTERED` 只暴露登记项；`ALL` 自动发现全部（响应带 `scope=ALL`）。默认 `ALL`（2026-11-13 用户确认，与 `InfrastructureConfigCenterProperties#scope` 代码实况一致） |
 | `infrastructure.config-center.namespaces` | `[]` | `scope=REGISTERED` 时的登记表（`namespace-id` / `namespace-name` / `environment`）；启用了却没登记会**启动失败** |
 | `infrastructure.config-center.groups` | `[]` | 可选：限制可见分组；空=该命名空间全部分组 |
 | `infrastructure.config-center.max-content-chars` | `524288` | 单份原文截断阈值（字符），超过则 `truncated=true` |

@@ -33,11 +33,13 @@ public class McpToolRegistry {
                         + "refresh-single 按资源**实际所在位置**判定：任一位置在生产即拒绝，查不到位置也拒绝。",
                 Arrays.asList("search", "refresh-single"), false, resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",
-                "平台链接：公司内部平台的跳转地址与凭据目录。list 只读；create/update/delete 为写操作"
-                        + "（需 allow-write + infra:resource-locator:config + confirm=true）。秘钥明文不返回。"
-                        + "写操作在生产上被硬禁：目标环境或既有行落在生产即拒绝（把生产行改到 qa 也算写生产）。",
+                "平台链接：公司内部平台的跳转地址与凭据目录。list 只读（支持 keyword/environment/platformGroup"
+                        + " 过滤 + 分页 + 排序，返回 records/total/totalReliable 分页形态）；"
+                        + "create/update/delete 为写操作（需 allow-write + infra:resource-locator:config + confirm=true）。"
+                        + "秘钥明文不返回。写操作在生产上被硬禁：目标环境或既有行落在生产即拒绝"
+                        + "（把生产行改到 qa 也算写生产）。",
                 Arrays.asList("list", "create", "update", "delete"), false,
-                Collections.<String, Object>emptyMap(), platformLinkOutputSchema());
+                platformLinkProperties(), platformLinkOutputSchema());
         register("infra_session",
                 "当前 MCP 调用主体的身份与权限回显（只读），用于外部接入自检。",
                 Arrays.asList("session"), true, Collections.<String, Object>emptyMap(), sessionOutputSchema());
@@ -67,15 +69,41 @@ public class McpToolRegistry {
                         + "——空结果可能是「无命中」也可能是「无对应域查看权」，先 infra_session 自检。"
                         + "检索范围刻意不含资源（RESOURCE 分区有行级授权缺口）：找库/表/Topic 请用 "
                         + "infra_resources.search。q 空白/超长返回空分组而非报错（与命令面板一致）；"
-                        + "limit 收敛到 [1,20]。",
+                        + "limit 收敛到 [1,20]；offset 翻页（默认 0，offset+limit≤200）。",
                 Arrays.asList("search"), true, unifiedSearchProperties(), unifiedSearchOutputSchema());
     }
 
-    /** 统一搜索的参数集（与 REST 端点 q/limit 同名同义）。 */
+    /** 统一搜索的参数集（与 REST 端点 q/limit 同名同义；offset 是 MCP 侧翻页扩展）。 */
     private static Map<String, Object> unifiedSearchProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
         properties.put("q", property("string", "检索关键词（必填；空白/超长返回空分组而非报错）"));
         properties.put("limit", property("integer", "条目总数上限，默认 8，上限 20"));
+        // 2026-11-19：offset 翻页——语义为先按既有全序取满 offset+limit 窗口再切片；
+        // 窗口上限 200，本页条目数 < limit 即翻完。
+        properties.put("offset", property("integer",
+                "跳过前 N 条（翻页），默认 0，≥0；offset+limit ≤ 200；越过命中数返回空分组"));
+        return properties;
+    }
+
+    /**
+     * 平台链接 list 的参数集（2026-11-19 P1）。schema 是全动作并集的扁平表
+     * （additionalProperties:true），create/update 的同名字段（environment/platformGroup
+     * 是赋值语义）不再重复登记——这里的描述按 list 的过滤语义写，KNOWN_ARGUMENTS
+     * 按动作收窄才是真正的校验面。
+     */
+    private static Map<String, Object> platformLinkProperties() {
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("keyword", property("string",
+                "关键词子串过滤：linkName/platformGroup/url 三路、大小写不敏感（仅 list；空=不过滤）"));
+        properties.put("environment", property("string",
+                "环境精确过滤，大小写敏感（仅 list；空=不过滤）"));
+        properties.put("platformGroup", property("string",
+                "平台分组精确过滤，大小写敏感（仅 list；空=不过滤）"));
+        properties.put("pageNum", property("integer", "页码，从 1 开始（仅 list）"));
+        properties.put("pageSize", property("integer", "每页条数，默认 20，上限 200（仅 list）"));
+        properties.put("sortBy", property("string",
+                "排序字段：linkName/platformGroup/environment/sortNo（仅 list；非法值报错带合法值全集）"));
+        properties.put("sortOrder", property("string", "排序方向：asc|desc（仅 list）"));
         return properties;
     }
 
@@ -146,6 +174,12 @@ public class McpToolRegistry {
         properties.put("structureStatuses", arrayOfStrings("结构状态枚举名数组"));
         properties.put("pageNum", property("integer", "页码，从 1 开始"));
         properties.put("pageSize", property("integer", "每页条数（默认 20）"));
+        // 2026-11-19：与 REST 侧排序能力同源（服务端 resourceOrderByOf 白名单）。
+        // 与连接/平台链接的 sortBy 是不同集合，跨工具带值会被 -32602 拒下。
+        properties.put("sortBy", property("string",
+                "排序字段：instanceCount/lastSeenAt/displayName（仅 search；显式排序覆盖 BM25 打分序；"
+                        + "非法值报错带合法值全集）"));
+        properties.put("sortOrder", property("string", "排序方向：asc|desc（仅 search；缺省 asc）"));
         return properties;
     }
 
@@ -274,7 +308,17 @@ public class McpToolRegistry {
 
     private static Map<String, Object> platformLinkOutputSchema() {
         Map<String, Object> row = platformLinkRowProperties();
-        Map<String, Object> list = arrayOfObjects(row, "平台链接行", "action=list：平台链接全量列表");
+        // 2026-11-19 P1：list 从全量数组改为分页对象（与 infra_connections.list 的
+        // records/total、infra_resources.search 的分页形态同构）——total 让模型知道
+        // 有没有下一页，不必靠「本页不满」猜。totalReliable 恒 true：invoker 层
+        // 内存全量过滤，计数是真值（见 McpToolInvoker#platformLinkPage 的取舍注释）。
+        Map<String, Object> pageProperties = new LinkedHashMap<String, Object>();
+        pageProperties.put("total", integerProperty("过滤命中总数（分页前口径）"));
+        pageProperties.put("totalReliable", booleanProperty("total 是否精确计数（本工具恒 true）"));
+        pageProperties.put("records", arrayOfObjects(row, "平台链接行",
+                "action=list：当前页平台链接（过滤/排序/分页后）"));
+        Map<String, Object> list = objectSchema(pageProperties,
+                "action=list：平台链接过滤分页结果（keyword/environment/platformGroup 过滤 + sortBy/sortOrder 排序）");
         Map<String, Object> written = objectSchema(row, "action=create / update：写后的记录回显");
         Map<String, Object> deletedProperties = new LinkedHashMap<String, Object>();
         deletedProperties.put("deleted", integerProperty("被删除的记录 id"));

@@ -40,4 +40,7 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   // 2026-11-19 CMP R6（对标 ES 法则 7）：列布局命名 preset 名册（固定键；条目键为
   // infra.conn.tablePreset.v1:<name> 前缀+动态段，与 infra.draft.v1:{scope} 同款豁免形态）
   { key: 'infra.conn.tablePresetIndex.v1', usedBy: 'connectionTablePrefs', purpose: '列布局 preset 名册（顺序）' },
+  // 2026-11-19：布局调整三刀——rail 之后把同一语言扩到检查器与审计表列宽
+  { key: 'infra.mcp.inspectorWidth.v1', usedBy: 'McpAccessPage', purpose: '密钥检查器宽度记忆（260–560，双击复位 320）' },
+  { key: 'infra.mcp.auditColWidths.v1', usedBy: 'McpAccessPage', purpose: '审计表九列列宽记忆（数组，逐列 60–420）' },
 ];

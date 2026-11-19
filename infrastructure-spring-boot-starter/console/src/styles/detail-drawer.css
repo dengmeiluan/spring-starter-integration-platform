@@ -208,15 +208,29 @@
   overflow-wrap: anywhere;
 }
 
+/* 键灰值亮（2026-11-19，对标 ES 控制台 SettingsGrid 键/值两档范式）：此前 dt 与 dd
+   同为 --qh-text 主色，键只靠 muted-bg 底槽区分，一屏 kv「一片灰」（用户实报：扁平化
+   不代表没有高亮区分）。键降为次色（与 infra-panel-kv 标签、资源定位页元信息 kv 同源），
+   值维持主色并加 500 轻强调——扫读时值先跳出来、键只作定位。扁平 v2 纪律：不做
+   ES 的右对齐大改，只在灰阶与字重里做区分。 */
 .infrastructure-detail-grid dt,
 .infrastructure-detail-list dt {
-  color: var(--qh-text);
+  color: var(--qh-text-secondary);
   background: var(--qh-muted-bg);
 }
 
 .infrastructure-detail-grid dd,
 .infrastructure-detail-list dd {
   color: var(--qh-text);
+  font-weight: 500;
+}
+
+/* kv 值里的机器值（Nacos 坐标/实例名/host:port/账号）走等宽——它们是可复制、可逐字符
+   核对的标识而非散文（与 infra-detail-kv code 同源；<code> 由 renderSafeDetailValue
+   的 mono 参数按行注入，人读标签如「配置格式」不包）。 */
+.infrastructure-detail-grid code,
+.infrastructure-detail-list code {
+  font-family: var(--qh-mono);
 }
 
 .infrastructure-drawer-content > .ant-tabs {
@@ -669,10 +683,15 @@
 /* 第二十七轮：面板子表资源名点击跳转（联动性——面板内一键查该资源） */
 .infra-panel-navigable { cursor: pointer; color: var(--qh-primary); }
 .infra-panel-navigable:hover { text-decoration: underline; }
+/* 元信息指标三档层次（2026-11-19，对标 ES 控制台 MetaStrip 范式）：值=15px/600
+   （JSX strong）+正文色+等宽数字（数字要竖读对比，一屏指标先扫值）；单位=三级灰
+   小字（是值的一部分但不抢值）；标签=三级灰（最暗，只作定位）。此前值/单位/标签
+   全按默认灰平铺，用户实报「扁平化不代表没有区分」——三档都在字号/字重/灰阶里
+   做，不加边框不加底色块（扁平 v2 纪律）。 */
 .infra-panel-metrics { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 4px 0; }
-.infra-panel-metric-value { font-size: var(--infra-font-size-strong); line-height: 22px; }
-.infra-panel-metric-unit { margin-left: 2px; font-size: var(--infra-font-size-group); color: var(--qh-text-secondary); }
-.infra-panel-metric-label { font-size: var(--infra-font-size-group); color: var(--qh-text-secondary); }
+.infra-panel-metric-value { font-size: var(--infra-font-size-strong); line-height: 22px; font-variant-numeric: tabular-nums; }
+.infra-panel-metric-unit { margin-left: 2px; font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
+.infra-panel-metric-label { font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
 
 /* 第三十六轮（2026-09-06）：抽屉宽度拖拽手柄（记忆性 #12）——左缘全高 6px 热区，
    拖拽实时跟随意 setState（useResizableDrawer），松手写 localStorage；两页抽屉同款 */

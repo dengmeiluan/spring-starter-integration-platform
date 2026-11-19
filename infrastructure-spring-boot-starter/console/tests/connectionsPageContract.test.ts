@@ -1841,3 +1841,60 @@ test('页面行数预算：连接页不得静默膨胀（当前 3606，上限 36
       + '确需新增请随任务评审上调这个数（与 CSS 预算同一纪律）',
   );
 });
+
+// ══ 键灰值亮 + 机器值等宽（2026-11-19，对标 ES 控制台 SettingsGrid 键/值两档范式）══
+// 用户实报「扁平化不代表所有信息都没有高亮区分」——抽屉 kv 是「一片灰」最重灾区：
+// dt 与 dd 同为主色、值无强调、机器值无等宽。两条契约守住两刀不回潮：
+// 刀1 键降次色/值维持主色+500 轻强调（CSS 灰阶与字重，不做 ES 的右对齐大改）；
+// 刀2 坐标类机器值包 <code> 走 --qh-mono（JSX 按行注入 mono，CSS 提供等宽）。
+test('连接抽屉 kv 键灰值亮：dt 次色、dd 主色+500 轻强调（对标 ES 两档范式）', () => {
+  const drawerCss = stripComments(readFileSync(
+    new URL('../src/styles/detail-drawer.css', import.meta.url),
+    'utf8',
+  ));
+  assert.match(
+    drawerCss,
+    /\.infrastructure-detail-grid dt,\s*\.infrastructure-detail-list dt\s*\{[^}]*color:\s*var\(--qh-text-secondary\)[^}]*--qh-muted-bg/s,
+    'dt（键）必须是 --qh-text-secondary 次色——与 infra-panel-kv 标签、资源定位页元信息 kv 同源；'
+      + '退回主色就是回到「一片灰」',
+  );
+  assert.match(
+    drawerCss,
+    /\.infrastructure-detail-grid dd,\s*\.infrastructure-detail-list dd\s*\{[^}]*color:\s*var\(--qh-text\)\s*;[^}]*font-weight:\s*500/s,
+    'dd（值）维持主色并加 500 轻强调——扫读时值先跳出来、键只作定位',
+  );
+});
+
+test('连接抽屉机器值等宽：坐标/实例名/端点/账号包 <code> 走 --qh-mono', () => {
+  const drawerCss = stripComments(readFileSync(
+    new URL('../src/styles/detail-drawer.css', import.meta.url),
+    'utf8',
+  ));
+  // 页面侧：坐标类机器值以 mono=true 注入（renderSafeDetailValue 第 4 参）
+  assert.match(
+    source,
+    /renderSafeDetailValue\(safeEndpointSummary\(selected\.nacosServerAddress\), 'Nacos 地址', '-', true\)/,
+    'Nacos 坐标串应传 mono=true',
+  );
+  assert.match(
+    source,
+    /renderSafeDetailValue\(selected\.instanceName \|\| selected\.instanceId, '实例', '-', true\)/,
+    '实例名应传 mono=true',
+  );
+  assert.match(
+    source,
+    /renderSafeDetailValue\(safeEndpointSummary\(selected\.endpointSummary\), '安全端点', '-', true\)/,
+    'host:port 端点应传 mono=true',
+  );
+  // mono 分支渲染原生 <code>（等宽交给 CSS token，不引 antd code 变体的自带底色）
+  assert.match(source, /mono \? <code>\{rendered\}<\/code> : rendered/);
+  // 人读文本不得裹进等宽（负向契约）：Namespace 名称是人起名、配置格式是枚举标签
+  assert.doesNotMatch(source, /'Namespace 名称', '-', true\)/);
+  assert.doesNotMatch(source, /'配置格式', '-', true\)/);
+  // 样式侧：detail-list/grid 内 code 走 --qh-mono
+  assert.match(
+    drawerCss,
+    /\.infrastructure-detail-grid code,\s*\.infrastructure-detail-list code\s*\{[^}]*var\(--qh-mono\)/s,
+    'kv 内 code 必须走 --qh-mono 等宽——机器值要能逐字符核对',
+  );
+});

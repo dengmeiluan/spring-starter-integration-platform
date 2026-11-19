@@ -2331,13 +2331,16 @@ export default function ConnectionsPage() {
     value: string | null | undefined,
     label: string,
     fallback = '-',
+    // 机器值（坐标/实例名/host:port/账号）传 true 包 <code> 走等宽：它们是可复制、可
+    // 逐字符核对的标识而非散文（对标 ES 控制台）；人读标签（配置格式/产品/架构）不传。
+    mono = false,
   ) => {
     const normalized = value?.trim();
     const rendered = normalized || fallback;
     const copyable = Boolean(normalized) && normalized !== MASKED_SECRET;
     return (
       <div className="connection-detail-copy">
-        <Typography.Text>{rendered}</Typography.Text>
+        <Typography.Text>{mono ? <code>{rendered}</code> : rendered}</Typography.Text>
         {copyable ? (
           <Tooltip title={`复制${label}`}>
             <Button
@@ -2652,12 +2655,15 @@ export default function ConnectionsPage() {
       children: (
         <div className="infrastructure-tab-content">
           <dl className="infrastructure-detail-list">
-            <div><dt>Nacos 地址</dt><dd>{renderSafeDetailValue(safeEndpointSummary(selected.nacosServerAddress), 'Nacos 地址')}</dd></div>
-            <div><dt>实例</dt><dd>{renderSafeDetailValue(selected.instanceName || selected.instanceId, '实例')}</dd></div>
-            <div><dt>Namespace ID</dt><dd>{renderSafeDetailValue(selected.namespaceId, 'Namespace ID')}</dd></div>
+            {/* 坐标类机器值传 mono=true 包 <code> 等宽（对标 ES）：地址/实例/Namespace ID/
+                Group/Data ID 是要逐字符核对的标识；Namespace 名称（人起名）与配置格式
+                （枚举标签）是人读文本，保持正文字体。 */}
+            <div><dt>Nacos 地址</dt><dd>{renderSafeDetailValue(safeEndpointSummary(selected.nacosServerAddress), 'Nacos 地址', '-', true)}</dd></div>
+            <div><dt>实例</dt><dd>{renderSafeDetailValue(selected.instanceName || selected.instanceId, '实例', '-', true)}</dd></div>
+            <div><dt>Namespace ID</dt><dd>{renderSafeDetailValue(selected.namespaceId, 'Namespace ID', '-', true)}</dd></div>
             <div><dt>Namespace 名称</dt><dd>{renderSafeDetailValue(selected.namespaceName || selected.namespace, 'Namespace 名称')}</dd></div>
-            <div><dt>Group</dt><dd>{renderSafeDetailValue(selected.group, 'Group')}</dd></div>
-            <div><dt>Data ID</dt><dd>{renderSafeDetailValue(selected.dataId, 'Data ID')}</dd></div>
+            <div><dt>Group</dt><dd>{renderSafeDetailValue(selected.group, 'Group', '-', true)}</dd></div>
+            <div><dt>Data ID</dt><dd>{renderSafeDetailValue(selected.dataId, 'Data ID', '-', true)}</dd></div>
             <div><dt>配置格式</dt><dd>{renderSafeDetailValue(selected.configFormat, '配置格式')}</dd></div>
           </dl>
           {selected.allowedActions.includes('COPY_NACOS_COORDINATES') ? (
@@ -2681,11 +2687,12 @@ export default function ConnectionsPage() {
           <dl className="infrastructure-detail-grid">
             <div><dt>产品</dt><dd>{connectionProductLabel(selected.productType)}</dd></div>
             <div><dt>架构</dt><dd>{connectionArchitectureLabel(selected.architectureType)}</dd></div>
-            <div><dt>安全端点</dt><dd>{renderSafeDetailValue(safeEndpointSummary(selected.endpointSummary), '安全端点')}</dd></div>
+            <div><dt>安全端点</dt><dd>{renderSafeDetailValue(safeEndpointSummary(selected.endpointSummary), '安全端点', '-', true)}</dd></div>
             <div><dt>账号摘要</dt><dd>{renderSafeDetailValue(
               selected.principalSummary,
               '账号摘要',
               connectionPrincipalSummary(selected),
+              true,
             )}</dd></div>
             <div><dt>访问模式</dt><dd>{connectionAccessLabel(selected.accessMode)}</dd></div>
             <div><dt>凭据状态</dt><dd>{selectedCredentialPresentation?.label || '-'}</dd></div>

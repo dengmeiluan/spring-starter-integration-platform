@@ -36,19 +36,30 @@ export function panelCellTone(columnTitle: string, rawValue: string | null | und
   return 'plain';
 }
 
-/** 语义色调 → 需要的呈现属性（零新增 CSS：走内联样式与字号/字重）。 */
+/**
+ * 语义色调 → 需要的呈现属性（字重/次级色/等宽数字走 antd prop，色彩档走内联 token）。
+ *
+ * <h3>2026-11-19 补色彩档</h3>
+ * 首版刻意只有字重（扁平 v2「行线归零」时期的最小实现），用户实报
+ * 「扁平化不代表所有信息都没有高亮区分」，斥候对标 ES 控制台后定位结构表
+ * 「一片灰」——数字是面板里最该扫读的信息，光靠等宽不够，补色彩档：
+ * numeric/strong 给主色（值从文本行里跳出来），muted 弱到三级灰（比正文更退后）。
+ * 色值只允许 --qh-* token（禁 antd 调色板），亮暗主题随 token 自动适配；
+ * muted 保留 secondary prop 作 antd 层兜底（内联色被剥离时仍弱化）。
+ */
 export function panelCellStyle(tone: PanelCellTone): {
   strong?: boolean;
   secondary?: boolean;
   fontVariantNumeric?: 'tabular-nums';
+  color?: 'var(--qh-primary)' | 'var(--qh-text-tertiary)';
 } {
   switch (tone) {
     case 'strong':
-      return { strong: true };
+      return { strong: true, color: 'var(--qh-primary)' };
     case 'muted':
-      return { secondary: true };
+      return { secondary: true, color: 'var(--qh-text-tertiary)' };
     case 'numeric':
-      return { fontVariantNumeric: 'tabular-nums' };
+      return { fontVariantNumeric: 'tabular-nums', color: 'var(--qh-primary)' };
     default:
       return {};
   }

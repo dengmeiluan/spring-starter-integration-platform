@@ -263,7 +263,20 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *      6 条（P10→P40 单调渐退，token+color-mix，零裸色值）；
  *   ⑤ 读数带垂直重心统一（flex-end 三基线 → center）。
  * 上调前 deadStyleSelectors 0 死样式；图例/色阶/列头均有契约测试锁定。 */
-const STYLE_LINE_BASELINE = 8028;
+/* **2026-11-19 布局调整三刀批次上调：8028 → 8102（实测值）。**
+ *
+ * 背景：用户实报「无法展开收起、拉伸等布局调整」——rail 已可拖，本轮把同一语言
+ * （CSS 变量列模板 + role=separator 手柄 + 键盘路径）扩到其余写死处。
+ *
+ * 净增构成（并行会话合计在同一工作区，总量只能一起算）：
+ *   ① mcp-tools.css +36：检查器拖宽手柄（.mcp-inspector-handle 五规则，与审计柄
+ *      共用三态群组）、审计表九列列宽变量块（--mcp-audit-col-1..9 + 表头调宽柄
+ *      .mcp-audit-col-handle）、三列表 max-height 改 clamp() 视口自适应；
+ *      规则本体约 17 行，余为「为什么」注释；
+ *   ② 并行会话 detail-drawer.css +19 / polish.css +12（非本批归属，实测计入）。
+ * 新类名均有 mcpAccessPageContract 契约锁定（刀1/刀2/刀3 三节）；
+ * 上调前已确认 deadStyleSelectors 0 死样式。复核口径：src/styles/*.css 合计 8102 行。 */
+const STYLE_LINE_BASELINE = 8102;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

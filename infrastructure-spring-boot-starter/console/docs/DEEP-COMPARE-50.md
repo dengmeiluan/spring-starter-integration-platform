@@ -291,3 +291,125 @@ memo 复活。
   runPreflight 依赖数组重建(删 BatchBar 假依赖+按请求体补六项)。
 - ToolbarFilters×3 裁决:toolbarPropsContract 钉死的契约面=有意保留,非债。
 - 已知债清单清零。
+
+## 附章二:三板块五十轮续战(R56-R105,2026-11-19,用户令「MCP 全栈能力做强/体验拉满/50 轮」)
+
+> 用户实报焦点:①下拉与列表无法展开收起/拉伸、名字看不全 ②扁平化不等于无高亮区分
+> (属性定义/元数据/键值配置)③能力弱化(配置中心 group 检索)④MCP 板块信息要打通
+> ⑤前后端全栈对标 ES 控制台。范式:斥候四路(A 布局/B 配置中心/C 高亮对标 ES 15 条
+> /D 后端 8 缺口)→工蚁文件独占并行→Lead 收口门禁。
+
+### R56 [CMP] MCP 页下拉可检索+全名可见 — ✅ 已落(2026-11-19,W1)
+- 05 按 key 筛选 Select(多 key 翻页找不动)+04 签发表单角色 Select 各加
+  showSearch+optionFilterProp;key Select 外包 Tooltip=title 完整
+  `name（prefix）`(未选中不弹)。反向守卫:全页 showSearch 恰 2 处
+  (短枚举不加=克制决策被测试钉死)。
+
+### R57 [CMP] 截断无 title 三处补齐 — ✅ 已落(2026-11-19,W1)
+- 信号链 main/sub、01 体检读数 4 格 value、04 检查器 mini 调用列表工具名——
+  三处 ellipsis 原来悬停看不全;title 与显示同源表达式(mini 列表先拼
+  toolLabel 再同用于两处,不会两套口径)。
+
+### R58 [CMP] 密钥白名单单长 chip 拆分 — ✅ 已落(2026-11-19,W1)
+- `allowedTools.join(' · ')` 一个 nowrap chip 挤窄看不全→逐工具 chip
+  (flex-wrap 换行+每 chip title);反向守卫:全页禁 `allowedTools.join` 回潮。
+
+### R59 [CMP] 配置中心分组检索下拉形态 — ✅ 已落(2026-11-19,W3)
+- 用户点名「没有按 group 检索」:四层既有(左栏过滤/xns 索引/⌘K/命中 chips)
+  之外补**显眼下拉**——工具区 Select showSearch(`按分组筛选配置`),选项=命名空间
+  全分组+条数后缀,选中走 setActiveGroup 同链路(cc-group 深链/持久化全继承),
+  选中态从 activeGroup 派生无第二状态源。关键取舍:选项不吃 entries 聚合
+  (选中后聚合塌缩没法换组),改为全量加载时快照 namespaceGroups。
+
+### R60 [CMP] 配置中心主列表三列排序 — ✅ 已落(2026-11-19,W3)
+- dataId/group/format 列头 button+aria-sort 循环 升→降→默认序;
+  纯函数 listSort.ts(字段白名单+nextListSort 循环);排序态进 URL
+  cc-sort/cc-order(非法组合整个不认);行渲染与抽屉上/下一条同步吃排序视图。
+
+### R61 [DET] README scope 默认值勘误 — ✅ 已落(2026-11-19,W3)
+- 代码实况 `InfrastructureConfigCenterProperties#scope` 默认 ALL(2026-11-13
+  用户确认),README 写 REGISTERED——改齐。同批顺带:三 README+QUICKSTART
+  版本引用同步 2.0.101(对方 lane bump 后未同步的 2 红由 Lead 收口)。
+
+### R62 [MCP] infra_platform_links.list 七参数强化 — ✅ 已落(2026-11-19,W2)
+- 工具矩阵最弱一环(全量倾倒)补 keyword(三路子串)/environment/platformGroup
+  精确过滤+pageNum/pageSize(默认20≤200)+sortBy 白名单四键+sortOrder;
+  返回 records/total/totalReliable 分页形;REST 同为全量故 invoker 层内存
+  过滤(几十行量级,注释写明千行下沉 SQL);completion 分家防跨工具串台;
+  KNOWN_ARGUMENTS/inputSchema/docs/MCP.md 三同步;+13 Java 测。
+
+### R63 [CMP] panelCellTone 色彩档 — ✅ 已落(2026-11-19,W5)
+- 对标 ES typeTiers:判据已立色彩未立——numeric→--qh-primary+tabular、
+  strong→主色+600、muted→tertiary、plain 零样式;守卫:只许仓内 token
+  (禁 antd 调色板回潮)。
+
+### R64 [CMP] 面板元信息三档层次 — ✅ 已落(2026-11-19,W5)
+- 对标 ES MetaStrip:值 600+tabular-nums/单位与标签 tertiary 弱化——
+  三档全在字号字重灰阶里做,不加底色块(扁平 v2 立法内)。
+
+### R65 [CMP] .infra-dot 状态圆点 — ✅ 已落(2026-11-19,W5)
+- 7px 四色 token 圆点(ok/warn/err/grey),WARN/ERROR 面板值前冗余色标
+  (色盲不只靠文本色);OK 不画(色只留给需要提醒的态,与 stateType 同口径)。
+
+### R66 [CMP] 04 密钥检查器拖宽 — ✅ 已落(2026-11-19,W4)
+- minmax(280,360) 写死→CSS 变量 --mcp-inspector-w(默认320 钳260~560)+
+  separator 手柄全套(role/tabIndex/aria 值域/键盘±8·Shift±24/Home 复位/
+  双击复位/localStorage infra.mcp.inspectorWidth.v1 注册 prefsKeys);
+  ≤1024 折叠档手柄藏;「列模板经变量下发不压媒体查询」纪律照抄 rail。
+
+### R67 [CMP] 05 审计表九列列宽拖拽 — ✅ 已落(2026-11-19,W4)
+- 九列逐列 --mcp-audit-col-1..9 变量(minmax(var,原上限) 保弹性),表头
+  每格右缘调宽柄(真 span 进无障碍树,非伪元素):指针钳60~420/键盘±16·
+  Shift±48/双击按列复位;整组 JSON 存 infra.mcp.auditColWidths.v1;
+  ≤900 紧凑形态柄藏。尺度三柄(rail/检查器/审计列)同一键盘语言。
+
+### R68 [CMP] 三列表 max-height 视口自适应 — ✅ 已落(2026-11-19,W4)
+- 工具 420/客户端 380/密钥 620 三处死高→clamp(基础值,52vh~66vh,上限
+  720~860):小屏零回退(宿主 606px 内高恰取基础值),大屏多给。
+
+### R69 [CMP] 连接抽屉键灰值亮 — ✅ 已落(2026-11-19,W9)
+- 对标 ES SettingsGrid:「一片灰」最重灾区——dt(键)secondary 灰、dd(值)
+  主色+500 轻强调;扁平 v2 不做右对齐大改,只调色与字重(对标注释在案)。
+
+### R70 [CMP] 连接抽屉机器值等宽 — ✅ 已落(2026-11-19,W9)
+- Nacos 坐标/实例/Namespace ID/Group/Data ID/安全端点/账号摘要 7 处机器值
+  包原生 code(--qh-mono);人读文本(Namespace 名称/格式/产品等)不裹;
+  复制不加(两处已有完整 copy 链路,叠床架屋禁)。
+
+### R71 [CMP] MCP 提示词参数徽标化 — ✅ 已落(2026-11-19,W8)
+- 「参数:a(必填) · b」裸文本串→逐参数 SemanticTag:参数名 mono 等宽+
+  必填 warning 档/可选 neutral 档(弃 error——缺参不报错只留占位符,档位
+  重了读成错误)+title 说明缺参后果;反向守卫禁 join 形态回潮。
+
+### R72 [CROSS] 02→04 签发预填打通 — ✅ 已落(2026-11-19,W8)
+- 用户定位动线「看到工具→给它开 key」:02 工具详情卡「为此工具签发密钥」
+  按钮(canIssue 门降隐对齐 03 先例)→切 04+openIssueFormForTool 预填
+  allowedTools 收窄到该工具(最小权限起步)+编辑中先退编辑+焦点交接复用
+  pendingStageFocus 模式;revealIssueForm 抽共用(原两份 rAF 段防第三份)。
+
+### R73 [MCP] infra_connections.list healthState 多值化 — ✅ 已落(2026-11-19,W6)
+- 单值→string|array 双形态,归一口径与 REST QueryNormalizer 逐条同款
+  (trim→大写→四态白名单→去重保序);非法值 -32602 带原值+全集;
+  R34「不做小写归一」旧判例按本轮指令反转(封闭枚举归一仍封闭),全仓
+  4 处引用同步改写。
+
+### R74 [MCP] infra_resources.search 补排序 — ✅ 已落(2026-11-19,W6)
+- REST 侧实有 resourceOrderByOf 白名单(instanceCount/lastSeenAt/
+  displayName)——MCP 侧补 sortBy+sortOrder 同集同款(-32602 带全集);
+  不传默认 BM25 序不变;completion 三分家。
+
+### R75 [MCP] infra_unified_search.search 补 offset — ✅ 已落(2026-11-19,W6)
+- limit≤20 翻不了页→offset(默认0,窗口 offset+limit≤200 硬上限越界
+  -32602 对齐连接侧超界拒绝判例——收敛等于把模型翻到的页换成另一页);
+  越命中数=空分组(翻完≠出错);nextOffset 刻意不加(边界误导+破坏性
+  变更,取舍写实进注释);mapper LIMIT 窗口化 SQL 零改动。
+
+### 批一收口 — ✅(2026-11-19,Lead)
+- 门禁:前端 **1679/1678+1跳**(基线1650,+29)、lint 0、tsc 0、样式预算
+  8028→8102 上调(mcp-tools +36/detail-drawer +19/polish +12 构成注释在案);
+  后端 **3709/0**(基线3681,+28)。mvn 一次过。
+- 混线事故两起均被守卫咬住:①外进程抹掉 mcp.ts limit 映射行(apiParamMapping
+  Contracts 红)Lead 复原;②对方 lane release bump 2.0.101 未同步 README
+  (docsContracts 红)Lead 机械同步三 README+QUICKSTART。
+- W4 遗留 lint 一条(exhaustive-deps)Lead 修:审计列常量块提升模块层
+  (组件内数组字面量每渲染重建是病根)。

@@ -41,10 +41,34 @@ test('数字判据不吞掉形似数字的标识（pt-0 / v1.0 之类应保持 p
 });
 
 test('色调映射到呈现属性：strong 加粗 / muted 次级 / numeric 等宽数字', () => {
-  assert.deepEqual(panelCellStyle('strong'), { strong: true });
-  assert.deepEqual(panelCellStyle('muted'), { secondary: true });
-  assert.deepEqual(panelCellStyle('numeric'), { fontVariantNumeric: 'tabular-nums' });
+  assert.deepEqual(panelCellStyle('strong'), { strong: true, color: 'var(--qh-primary)' });
+  assert.deepEqual(panelCellStyle('muted'), { secondary: true, color: 'var(--qh-text-tertiary)' });
+  assert.deepEqual(panelCellStyle('numeric'), { fontVariantNumeric: 'tabular-nums', color: 'var(--qh-primary)' });
   assert.deepEqual(panelCellStyle('plain'), {});
+});
+
+test('色彩档（2026-11-19）：numeric/strong 主色、muted 三级灰、plain 零样式', () => {
+  // 数字是面板里最该扫读的——主色+等宽双通道让它从文本行里跳出来（对标 ES 控制台）
+  const numeric = panelCellStyle('numeric');
+  assert.equal(numeric.color, 'var(--qh-primary)');
+  assert.equal(numeric.fontVariantNumeric, 'tabular-nums');
+  // strong=身份信息（主键类）：600 字重之上再叠主色
+  const strong = panelCellStyle('strong');
+  assert.ok(strong.strong, 'strong 档必须保留 600 字重（色彩是增量，不是替代）');
+  assert.equal(strong.color, 'var(--qh-primary)');
+  // muted=占位符（「没有」不是数据）：弱到三级灰，比正文 secondary 更退后
+  assert.equal(panelCellStyle('muted').color, 'var(--qh-text-tertiary)');
+  // plain 零样式——普通文本不制造无意义的强调
+  assert.deepEqual(panelCellStyle('plain'), {});
+});
+
+test('色彩档只允许仓内 --qh-* token（禁 antd 调色板回潮）', () => {
+  for (const tone of ['strong', 'muted', 'numeric', 'plain'] as const) {
+    const { color } = panelCellStyle(tone);
+    if (color !== undefined) {
+      assert.match(color, /^var\(--qh-[a-z-]+\)$/, `${tone} 档色值必须走 --qh-* token`);
+    }
+  }
 });
 
 test('空列名不抛错（provider 没给列名时按值判据走）', () => {

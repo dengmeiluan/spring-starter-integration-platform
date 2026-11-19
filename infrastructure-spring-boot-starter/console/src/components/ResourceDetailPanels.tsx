@@ -322,6 +322,25 @@ function stateType(state: InfrastructureResourcePanelEntryState | undefined) {
   }
 }
 
+/**
+ * 2026-11-19 状态圆点（色盲冗余）：WARN/ERROR 此前只靠文字色（橙/红）承载，
+ * 红绿色盲用户两态不可辨。值前补同色 7px 圆点（.infra-dot，polish.css）——
+ * 色块 +「有无圆点」双通道，与 ES 控制台的状态点同范式。OK/NEUTRAL 不画
+ * （与 stateType 同口径：一屏全绿反而没有层级，色只留给需要提醒的态）。
+ */
+const STATE_DOT_TONE: Partial<Record<InfrastructureResourcePanelEntryState, 'warn' | 'err'>> = {
+  WARN: 'warn',
+  ERROR: 'err',
+};
+
+function StateDot({ state }: { state: InfrastructureResourcePanelEntryState | undefined }) {
+  const tone = state ? STATE_DOT_TONE[state] : undefined;
+  if (!tone) {
+    return null;
+  }
+  return <i className={`infra-dot infra-dot-${tone}`} aria-hidden="true" />;
+}
+
 function KvTable({
   section,
   onCopy,
@@ -358,6 +377,7 @@ function KvTable({
           >
             <span className="infra-panel-kv-value-row">
               <Typography.Text type={stateType(entry.state)} className="infra-panel-value">
+                <StateDot state={entry.state} />
                 <span {...copyableSpanProps(entry.value, entry.label, onCopy)}>{entry.value}</span>
               </Typography.Text>
               {series.length >= 2 ? <TrendSparkline values={series} label={entry.label} /> : null}
@@ -601,6 +621,8 @@ function ChildTable({
              * 2026-11-18：单元格语义色调。结构表里「主键 / 数字量值 / 占位符」此前全部同权，
              * 而这是信息最密集的位置——层次靠字重、次级色与等宽数字拉开，不加边框不加底色块。
              * 判据在纯函数 `panelCellTone` 里（值形态优先、列名只用于主键补充），有单测覆盖。
+             * 2026-11-19：补色彩档（numeric/strong 主色、muted 三级灰，token 走 --qh-*）——
+             * 用户实报「扁平化不代表没有区分」，光靠字重数字量值仍淹没在文本行里。
              */
             render: (value: string) => {
               const tone = panelCellTone(title, value);
@@ -609,7 +631,10 @@ function ChildTable({
                 <Typography.Text
                   strong={toneStyle.strong}
                   type={toneStyle.secondary ? 'secondary' : undefined}
-                  style={toneStyle.fontVariantNumeric ? { fontVariantNumeric: 'tabular-nums' } : undefined}
+                  style={{
+                    ...(toneStyle.fontVariantNumeric ? { fontVariantNumeric: 'tabular-nums' as const } : null),
+                    ...(toneStyle.color ? { color: toneStyle.color } : null),
+                  }}
                 >
                   {value}
                 </Typography.Text>
@@ -638,6 +663,7 @@ function Metrics({ section }: { section: InfrastructureResourcePanelSectionVO })
         <div key={metric.label} className="infra-panel-metric">
           <div className="infra-panel-metric-value">
             <Typography.Text type={stateType(metric.state)} strong>
+              <StateDot state={metric.state} />
               {metric.value}
             </Typography.Text>
             {metric.unit ? (

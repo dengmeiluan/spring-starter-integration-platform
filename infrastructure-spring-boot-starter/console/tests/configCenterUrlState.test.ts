@@ -50,3 +50,41 @@ test('等价判断忽略 undefined 与空串的差别（避免无意义 replaceS
   assert.ok(sameConfigCenterUrlState({ namespaceId: 'qa' }, { namespaceId: 'qa', group: '' }));
   assert.ok(!sameConfigCenterUrlState({ namespaceId: 'qa' }, { namespaceId: 'uat' }));
 });
+
+// ── 主列表排序深链（2026-11-19）：cc-sort + cc-order ──────────────────
+// 与连接中心 c-sort/c-order 同构；重点钉「非法组合整个丢掉」与「回默认删键」。
+
+test('排序深链：读写 round-trip', () => {
+  const search = writeConfigCenterUrlSearch('', { sort: { field: 'dataId', order: 'desc' } });
+  assert.equal(search, '?cc-sort=dataId&cc-order=desc');
+  assert.deepEqual(readConfigCenterUrlState(search), { sort: { field: 'dataId', order: 'desc' } });
+});
+
+test('排序深链：非法字段/非法方向/半截组合一概不认（回落默认序）', () => {
+  // 手改 URL 造出的假排序态宁可丢掉，也不要带出一个读不出方向的排序
+  assert.deepEqual(readConfigCenterUrlState('?cc-sort=sizeBytes&cc-order=asc'), {}, '非法字段');
+  assert.deepEqual(readConfigCenterUrlState('?cc-sort=dataId&cc-order=up'), {}, '非法方向');
+  assert.deepEqual(readConfigCenterUrlState('?cc-sort=dataId'), {}, '只有字段没有方向');
+});
+
+test('排序深链：回默认序时两键一起删（不留半截 cc-order）', () => {
+  const search = writeConfigCenterUrlSearch('?cc-ns=qa&cc-sort=group&cc-order=asc', {
+    namespaceId: 'qa',
+    sort: undefined,
+  });
+  const params = new URLSearchParams(search);
+  assert.equal(params.get('cc-ns'), 'qa');
+  assert.equal(params.has('cc-sort'), false);
+  assert.equal(params.has('cc-order'), false, '排序清了但方向键残留');
+});
+
+test('排序深链：等价判断覆盖 sort 两项', () => {
+  assert.ok(sameConfigCenterUrlState(
+    { sort: { field: 'dataId', order: 'asc' } },
+    { sort: { field: 'dataId', order: 'asc' } },
+  ));
+  assert.ok(!sameConfigCenterUrlState(
+    { sort: { field: 'dataId', order: 'asc' } },
+    { sort: { field: 'dataId', order: 'desc' } },
+  ));
+});

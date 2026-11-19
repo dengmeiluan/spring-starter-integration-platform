@@ -553,4 +553,37 @@ test('round 46: byte-text columns sort numerically and bars move smoothly', () =
   assert.ok(cssSource.includes('@keyframes infra-fade-in'));
   assert.ok(cssSource.includes('@media (prefers-reduced-motion: reduce)'));
 });
+
+test('2026-11-19 metrics 三档层次（对标 ES MetaStrip）：值等宽可竖读、单位/标签退到三级灰', () => {
+  // 值档：15px/600（JSX strong）+ tabular-nums——数字是面板里最该扫读的，
+  // 此前值/单位/标签全按默认灰平铺（用户实报「扁平化不代表没有区分」）
+  assert.ok(cssSource.includes(
+    '.infra-panel-metric-value { font-size: var(--infra-font-size-strong); line-height: 22px; font-variant-numeric: tabular-nums; }'));
+  // 单位档与标签档：三级灰（值的一部分不抢值 / 只作定位的最暗层）
+  assert.ok(cssSource.includes(
+    '.infra-panel-metric-unit { margin-left: 2px; font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }'));
+  assert.ok(cssSource.includes(
+    '.infra-panel-metric-label { font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }'));
+});
+
+test('2026-11-19 WARN/ERROR 状态圆点（色盲冗余）：两消费点值前挂同色圆点，不只靠文字色', () => {
+  const src = normalized(rendererSource);
+  // 源码：KV 值与 metric 值两处 stateType 消费点都插 StateDot
+  assert.ok(src.includes('function StateDot('));
+  assert.equal(src.split('<StateDot state={entry.state} />').length - 1, 1, 'KV 值缺状态圆点');
+  assert.equal(src.split('<StateDot state={metric.state} />').length - 1, 1, 'metric 值缺状态圆点');
+  // 类名动态拼接（四色族：基础=灰，ok/warn/err 修饰类——后续批其他页消费同族）
+  assert.ok(src.includes('`infra-dot infra-dot-${tone}`'));
+  // OK/NEUTRAL 不画（与 stateType 同口径：全绿一屏反而没有层级）
+  assert.ok(src.includes("const tone = state ? STATE_DOT_TONE[state] : undefined;"));
+  assert.ok(src.includes('if (!tone) {'));
+  // CSS：通用状态圆点住共享切片 polish.css（266 架构裁决：跨页件不住单页切片），
+  // 四色映射 ok=success / warn=warning / err=error / 基础=grey(tertiary)
+  const polish = readFileSync(new URL('../src/styles/polish.css', import.meta.url), 'utf8');
+  assert.ok(polish.includes(
+    '.infra-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--infra-radius-circle); margin-right: 4px; vertical-align: middle; background: var(--qh-text-tertiary); }'));
+  assert.ok(polish.includes('.infra-dot-ok { background: var(--qh-success); }'));
+  assert.ok(polish.includes('.infra-dot-warn { background: var(--qh-warning); }'));
+  assert.ok(polish.includes('.infra-dot-err { background: var(--qh-error); }'));
+});
 }

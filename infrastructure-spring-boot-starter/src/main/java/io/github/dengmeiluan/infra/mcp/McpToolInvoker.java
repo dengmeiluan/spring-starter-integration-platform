@@ -5,6 +5,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureMatchMode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus;
+import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
@@ -18,16 +19,19 @@ import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -121,7 +125,7 @@ public class McpToolInvoker implements McpToolDispatcher {
             }
             if ("list".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
-                return platformLinkService.list();
+                return platformLinkPage(args);
             }
             if ("create".equals(action)) {
                 requireWrite(principal);
@@ -281,6 +285,27 @@ public class McpToolInvoker implements McpToolDispatcher {
                 requireAnyViewPermission(principal);
                 String keyword = str(args, "q");
                 int limit = integer(args, "limit", 8);
+                /*
+                 * 2026-11-19：补 offset 翻页（此前只有 limit≤20，命中多于 20 条时模型
+                 * 拿到第一页就停，「翻不了页」是审计缺口）。语义=先按既有全序（title
+                 * 精确置顶 → pdb.score → title asc，见 mapper XML）取满 offset+limit 的
+                 * 取数窗口，再在窗口内切片——排序/置顶逻辑零改动，offset 只是后移起点。
+                 * offset<0 是格式错误 -32602（integer() 已对非整数 fail-fast）；offset
+                 * 超过实际命中数返回空分组而非报错（「翻完了」不是「出错了」）。
+                 * 取数窗口 offset+limit 有硬上限 UNIFIED_SEARCH_MAX_WINDOW=200：统一搜索
+                 * 是命令面板语义（单页 ≤20），窗口越界报 -32602 而非静默收敛——对齐
+                 * 连接侧「超界 pageNum 拒绝」判例：收敛 offset 等于静默把模型翻到的页
+                 * 换成另一页，比报错更误导。mapper 不改（LIMIT 参数本就是自由整数，
+                 * 收敛责任在调用侧；SQL 无 OFFSET 子句，切片在 Java 侧做）。
+                 * 不加 nextOffset 提示字段：①「还有更多」只能按取数窗口满载**推断**
+                 * （窗口满≠一定还有，边界处会误导模型多打一轮空调用）；② 返回形状要从
+                 * 分组数组包一层对象，对既有调用方是破坏性变更。判断「翻完」用
+                 * 「本页条目数 < limit」即可（窗口语义下该推断精确成立）。
+                 */
+                int offset = integer(args, "offset", 0);
+                if (offset < 0) {
+                    throw McpException.invalidParams("参数 \"offset\" 必须 ≥ 0，实际收到:" + offset);
+                }
                 String normalized = InfrastructureUnifiedSearchService.normalizeKeyword(keyword);
                 List<String> objectTypes = InfrastructureUnifiedSearchService.searchableObjectTypes(
                         principal.getPermissions());
@@ -290,12 +315,17 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (normalized.isEmpty() || objectTypes.isEmpty()) {
                     return Collections.emptyList();
                 }
+                int window = offset + InfrastructureUnifiedSearchService.clampLimit(limit);
+                if (window > UNIFIED_SEARCH_MAX_WINDOW) {
+                    throw McpException.invalidParams("offset+limit 超出单次可翻页窗口上限 "
+                            + UNIFIED_SEARCH_MAX_WINDOW + "（limit 已收敛到 [1,20]）：请缩小 offset 或收窄检索词");
+                }
                 List<InfrastructureUnifiedSearchDoc> docs = unifiedSearchMapper.search(
                         normalized,
                         InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
                         objectTypes,
-                        InfrastructureUnifiedSearchService.clampLimit(limit));
-                return unifiedSearchGroups(docs);
+                        window);
+                return unifiedSearchGroups(slice(docs, offset, window));
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -345,18 +375,17 @@ public class McpToolInvoker implements McpToolDispatcher {
             query.setSortOrder(sortOrder);
         }
         /*
-         * 2026-11-19 R34：healthState 过滤透传。AI 排障「只看 DEGRADED 的连接」是
-         * 真诉求——REST 侧早有（QueryNormalizer#normalizeHealthStates），MCP 工具面
-         * 此前没暴露。单值严格匹配大写四态（与 sortBy 同款 fail-fast：非法值报
-         * INVALID_PARAMS 带合法值全集；不做小写归一——sortOrder 同判例，让模型写对，
-         * 分不清「大小写随便」和「枚举名要对」比一次报错更费上下文）。透传时包成
-         * 单元素列表交给 service——DTO 字段是复数 healthStates（REST 是多选），
-         * MCP 暴露单值足够覆盖「只看降级」的排障形态，语义与 REST 同源。
+         * 2026-11-19 R34 首开 healthState 过滤（单值），同日多值化：参数收 string 或
+         * array 双形态（老客户端单值照用），归一后按大写四态白名单校验。为什么归一
+         * 大写而 sortBy/sortOrder 不归一：四态是**封闭枚举**且落库列存大写（V8 CHECK
+         * 约束），trim+toUpperCase 后取值域仍封闭，归一无歧义；sortBy 是开放字段名域，
+         * 无「归一后仍封闭」的性质。归一口径与 REST QueryNormalizer#normalizeHealthStates
+         * 逐条同款：空白项跳过、大写归一、未知值报错、LinkedHashSet 去重保序——
+         * 非法值报 INVALID_PARAMS（-32602）带合法值全集（R34 判例），一轮自我纠正。
          */
-        String healthState = str(args, "healthState");
-        if (healthState != null) {
-            requireChoice("healthState", healthState, HEALTH_STATE_VALUES);
-            query.setHealthStates(Collections.singletonList(healthState));
+        List<String> healthStates = healthStates(args.get("healthState"));
+        if (!healthStates.isEmpty()) {
+            query.setHealthStates(healthStates);
         }
         query.setEnvironments(strings(args, "environments"));
         query.setProductTypes(strings(args, "productTypes"));
@@ -383,11 +412,165 @@ public class McpToolInvoker implements McpToolDispatcher {
         query.setStructureStatuses(enums(InfrastructureStructureStatus.class, args, "structureStatuses"));
         query.setPageNum(integer(args, "pageNum", 1));
         query.setPageSize(integer(args, "pageSize", 20));
+        /*
+         * 2026-11-19：资源搜索补排序（此前工具面完全没有排序参数，REST 侧早有——
+         * InfrastructureResourceQuery.sortBy + 服务端 resourceOrderByOf 白名单）。
+         * 白名单与 resourceOrderByOf 的 switch 分支**同集**（instanceCount/lastSeenAt/
+         * displayName），不引入服务端不认识的值。服务端对未知键是「静默回退既有排序」
+         * ——对人是宽容，对模型是陷阱（它以为排了，实际还是 BM25 序），MCP 层照
+         * sortBy 判例 -32602 带合法值全集。sortOrder 服务端大小写不敏感收敛，MCP 层
+         * 沿用既有 SORT_ORDER_VALUES 严格 asc/desc（与连接/平台链接两个工具同款，
+         * 跨工具同参数同口径）。不传时 sortBy=null → 服务端回退既有 BM25 序，默认序
+         * 完全不变。显式排序会覆盖 BM25 打分序——用户点列头的意图优先，这是服务端
+         * resourceOrderByOf 注释里的既定取舍，MCP 只是暴露同一能力。
+         */
+        String sortBy = str(args, "sortBy");
+        if (sortBy != null) {
+            requireChoice("sortBy", sortBy, RESOURCE_SORT_BY_VALUES);
+            query.setSortBy(sortBy);
+        }
+        String sortOrder = str(args, "sortOrder");
+        if (sortOrder != null) {
+            requireChoice("sortOrder", sortOrder, SORT_ORDER_VALUES);
+            query.setSortOrder(sortOrder);
+        }
         return query;
     }
 
     private InfrastructureAccessScope resourceScope(McpPrincipal principal) {
         return new InfrastructureAccessScope(true, principal.hasPermission(RESOURCE_CONFIG));
+    }
+
+    /**
+     * 统一搜索取数窗口内的 offset 切片（2026-11-19）：docs 是 mapper 按 LIMIT window
+     * 取回的头部（≤window 条），返回其中 [offset, window) 段。offset 超过实际命中数
+     * （翻完了）返回空列表而非报错——「没有更多」是正常结果不是错误。subList 视图
+     * 即可：调用方 {@link #unifiedSearchGroups} 只读遍历，不保留引用。
+     */
+    private static List<InfrastructureUnifiedSearchDoc> slice(
+            List<InfrastructureUnifiedSearchDoc> docs, int offset, int window) {
+        if (docs == null || offset >= docs.size()) {
+            return Collections.emptyList();
+        }
+        return docs.subList(offset, Math.min(window, docs.size()));
+    }
+
+    /**
+     * infra_platform_links.list 的过滤/排序/分页（2026-11-19 P1：此前该动作全量倾倒，
+     * 是工具矩阵里唯一没有过滤/分页/排序的只读动作——几十行 JSON 让模型自行翻找，
+     * 白白烧上下文）。
+     *
+     * <p>为什么在 invoker 层内存过滤而不是下沉 service：REST 侧 list 同样是全量
+     * （表格量级小、前端本地过滤），service 没有查询参数形态；为 MCP 单独扩接口会让
+     * REST 与 MCP 两条读路径分叉。平台链接是小表（mapper 全量 selectAllActive，
+     * 统一搜索维护方也按「几十行量级」整段重算），内存过滤分页成本可忽略，total 是
+     * 全量计数的真值（totalReliable 恒 true）——量级前提下诚实可用。若未来链接表
+     * 涨到千行以上，应下沉 SQL（WHERE/LIMIT + COUNT），此处的取舍注释同步迁移。</p>
+     *
+     * <p>语义：keyword 对 linkName/platformGroup/url 子串匹配（大小写不敏感，与
+     * 连接 keyword 的服务端语义同款）；environment/platformGroup 精确相等且**大小写
+     * 敏感**（环境名 qa≠QA——环境是开放字符串域，没有可归一的封闭枚举；healthState
+     * 能归一是四态白名单封闭，此处不具该性质，让模型写对，分不清
+     * 「大小写随便」和「值要写对」比一次报错更费上下文）；空/空白参数＝不过滤。
+     * sortBy 白名单校验（非法值 -32602 带合法值全集），未传时保持 service 顺序
+     * （mapper 的 platform_group asc, sort_no asc, id asc 稳定全序）。分页范围收敛
+     * 而非报错：integer() 已对非整数 fail-fast，剩下的只是调优——pageSize=500 收敛
+     * 成 200、pageNum=0 收敛成 1，比拒掉整次调用更符合「格式严格、边界宽容」的分工
+     * （与 config_center list-configs 的 pageSize 上限同款）。</p>
+     */
+    private PageResult<InfrastructurePlatformLinkVO> platformLinkPage(Map<String, Object> args) {
+        final String sortBy = str(args, "sortBy");
+        if (sortBy != null) {
+            requireChoice("sortBy", sortBy, PLATFORM_LINK_SORT_BY_VALUES);
+        }
+        final String sortOrder = str(args, "sortOrder");
+        if (sortOrder != null) {
+            requireChoice("sortOrder", sortOrder, SORT_ORDER_VALUES);
+        }
+        String keyword = str(args, "keyword");
+        String environment = str(args, "environment");
+        String platformGroup = str(args, "platformGroup");
+        int pageNum = Math.max(1, integer(args, "pageNum", 1));
+        int pageSize = Math.min(PLATFORM_LINK_MAX_PAGE_SIZE,
+                Math.max(1, integer(args, "pageSize", PLATFORM_LINK_DEFAULT_PAGE_SIZE)));
+
+        List<InfrastructurePlatformLinkVO> matched = new ArrayList<InfrastructurePlatformLinkVO>();
+        List<InfrastructurePlatformLinkVO> all = platformLinkService.list();
+        if (all != null) {
+            for (InfrastructurePlatformLinkVO row : all) {
+                if (row != null && keywordMatches(keyword, row)
+                        && exactMatches(environment, row.getEnvironment())
+                        && exactMatches(platformGroup, row.getPlatformGroup())) {
+                    matched.add(row);
+                }
+            }
+        }
+        if (sortBy != null) {
+            // Collections.sort 保证稳定：排序键同值的行保持 service 顺序，分页翻页不跳变。
+            Collections.sort(matched, new Comparator<InfrastructurePlatformLinkVO>() {
+                @Override
+                public int compare(InfrastructurePlatformLinkVO left, InfrastructurePlatformLinkVO right) {
+                    int cmp = "sortNo".equals(sortBy)
+                            ? Integer.compare(sortNoOf(left), sortNoOf(right))
+                            : String.CASE_INSENSITIVE_ORDER.compare(
+                                    textOf(left, sortBy), textOf(right, sortBy));
+                    return "desc".equals(sortOrder) ? -cmp : cmp;
+                }
+            });
+        }
+        // from 用 long：pageNum 极大时 (pageNum-1)*pageSize 会 int 溢出成负数，
+        // subList 会抛 IndexOutOfBoundsException——越界页应返回空页而非报错。
+        long from = (long) (pageNum - 1) * pageSize;
+        List<InfrastructurePlatformLinkVO> records;
+        if (from >= matched.size()) {
+            records = Collections.emptyList();
+        } else {
+            records = new ArrayList<InfrastructurePlatformLinkVO>(matched.subList((int) from,
+                    (int) Math.min(from + pageSize, matched.size())));
+        }
+        // totalReliable 恒 true（PageResult 默认）：内存里拿到的是全量行，计数不是估算。
+        return new PageResult<InfrastructurePlatformLinkVO>(matched.size(), records);
+    }
+
+    /** keyword 命中：linkName/platformGroup/url 三路子串、大小写不敏感；空/空白＝不过滤。 */
+    private static boolean keywordMatches(String keyword, InfrastructurePlatformLinkVO row) {
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return true;
+        }
+        String needle = keyword.trim().toLowerCase(Locale.ROOT);
+        return containsIgnoreCase(row.getLinkName(), needle)
+                || containsIgnoreCase(row.getPlatformGroup(), needle)
+                || containsIgnoreCase(row.getUrl(), needle);
+    }
+
+    private static boolean containsIgnoreCase(String value, String loweredNeedle) {
+        // Locale.ROOT 而非无参 toLowerCase()：土耳其语 locale 下 "I" 会变成点下 i，
+        // 检索行为不应取决于部署环境的 JVM locale（与统一搜索 normalizeKeyword 同判例）。
+        return value != null && value.toLowerCase(Locale.ROOT).contains(loweredNeedle);
+    }
+
+    /** environment/platformGroup 精确过滤：null/空串＝不过滤（传入空等于没传）。 */
+    private static boolean exactMatches(String expected, String actual) {
+        return expected == null || expected.isEmpty() || expected.equals(actual);
+    }
+
+    /** 排序取值：sortNo 的 null 视同 0——与服务端保存时「未填默认 0」同一兜底口径。 */
+    private static int sortNoOf(InfrastructurePlatformLinkVO row) {
+        Integer sortNo = row.getSortNo();
+        return sortNo == null ? 0 : sortNo.intValue();
+    }
+
+    /** 排序取值：字符串字段（linkName/platformGroup/environment）的 null 视同空串。 */
+    private static String textOf(InfrastructurePlatformLinkVO row, String sortBy) {
+        String value;
+        if ("linkName".equals(sortBy)) {
+            value = row.getLinkName();
+        } else if ("platformGroup".equals(sortBy)) {
+            value = row.getPlatformGroup();
+        } else {
+            value = row.getEnvironment();
+        }
+        return value == null ? "" : value;
     }
 
     private InfrastructurePlatformLinkSaveRequest platformLinkRequest(Map<String, Object> args) {
@@ -482,6 +665,49 @@ public class McpToolInvoker implements McpToolDispatcher {
         return result;
     }
 
+    /**
+     * healthState 双形态解析（2026-11-19 R34 多值化）：string（老客户端单值，照收）
+     * 或 array（「只看异常」= [DEGRADED, BLOCKED]）。归一口径与 REST
+     * QueryNormalizer#normalizeHealthStates 同款——null/空白项跳过（宽松语义：
+     * 空项是调用方序列化的边角，不是攻击面）、trim+大写归一（四态封闭枚举，
+     * 归一后仍封闭）、未知值 -32602 带合法值全集、LinkedHashSet 去重保序
+     * （重复项不给 service 层添无意义的多余 SQL IN 项）。全空数组＝不过滤，
+     * 与「不传该参数」等价（REST 侧同款语义）。既不是 string 也不是 array 的
+     * 形态（如 number/object）按格式错误 -32602——静默忽略会让模型以为过滤生效。
+     */
+    @SuppressWarnings("unchecked")
+    private static List<String> healthStates(Object raw) {
+        if (raw == null) {
+            return Collections.emptyList();
+        }
+        List<String> values;
+        if (raw instanceof String) {
+            values = Collections.singletonList((String) raw);
+        } else if (raw instanceof List) {
+            values = new ArrayList<String>();
+            for (Object item : (List<Object>) raw) {
+                values.add(item == null ? null : String.valueOf(item));
+            }
+        } else {
+            throw McpException.invalidParams("参数 \"healthState\" 必须是字符串或字符串数组，实际收到: "
+                    + raw.getClass().getSimpleName());
+        }
+        Set<String> normalized = new LinkedHashSet<String>();
+        for (String value : values) {
+            if (value == null || value.trim().isEmpty()) {
+                continue;
+            }
+            String upper = value.trim().toUpperCase(Locale.ROOT);
+            // 报错带**原值**而非归一值：模型要能对上是自己写的哪一项坏了
+            if (!HEALTH_STATE_VALUES.contains(upper)) {
+                throw McpException.invalidParams("参数 \"healthState\" 的值 \"" + value
+                        + "\" 不在合法枚举内：合法值是 " + sortedJoin(HEALTH_STATE_VALUES));
+            }
+            normalized.add(upper);
+        }
+        return new ArrayList<String>(normalized);
+    }
+
     private static <E extends Enum<E>> List<E> enums(Class<E> type, Map<String, Object> args, String key) {
         List<E> result = new ArrayList<E>();
         for (String raw : strings(args, key)) {
@@ -524,6 +750,42 @@ public class McpToolInvoker implements McpToolDispatcher {
             new LinkedHashSet<String>(Arrays.asList("HEALTHY", "DEGRADED", "BLOCKED", "UNKNOWN"));
 
     /**
+     * 平台链接排序键白名单（2026-11-19 P1，infra_platform_links.list 强化）：VO 里
+     * 语义稳定且可比较的字段。不收 url/account/remark——它们是自由文本，按它排序
+     * 没有目录语义；与连接的 {@link #SORT_BY_VALUES} 是**两份不同集合**（同名参数
+     * sortBy 在两个工具下合法值不同），completion 候选按工具分家，见
+     * {@link #completionEnumValues}。LinkedHashSet 理由同 SORT_BY_VALUES：
+     * 声明序即补全候选序。
+     */
+    private static final Set<String> PLATFORM_LINK_SORT_BY_VALUES =
+            new LinkedHashSet<String>(Arrays.asList("linkName", "platformGroup", "environment", "sortNo"));
+
+    /**
+     * 资源搜索排序键白名单（2026-11-19，infra_resources.search 补排序）：与服务端
+     * InfrastructureResourceLocatorServiceImpl#resourceOrderByOf 的 switch 分支同集
+     * （投影表物理列 instance_count/last_seen_at/display_name 的别名），不引入服务端
+     * 不认识的值。与连接的 {@link #SORT_BY_VALUES}、平台链接的
+     * {@link #PLATFORM_LINK_SORT_BY_VALUES} 是**三份不同集合**——同名参数 sortBy 在
+     * 三个工具下合法值不同，completion 候选按工具分家，见 {@link #completionEnumValues}。
+     * LinkedHashSet 理由同 SORT_BY_VALUES：声明序即补全候选序。
+     */
+    private static final Set<String> RESOURCE_SORT_BY_VALUES =
+            new LinkedHashSet<String>(Arrays.asList("instanceCount", "lastSeenAt", "displayName"));
+    /** 平台链接分页默认每页条数：与连接/资源目录的默认 20 对齐。 */
+    private static final int PLATFORM_LINK_DEFAULT_PAGE_SIZE = 20;
+    /** 平台链接分页每页上限：与 config_center list-configs 的 200 上限同款。 */
+    private static final int PLATFORM_LINK_MAX_PAGE_SIZE = 200;
+
+    /**
+     * 统一搜索取数窗口上限（2026-11-19 offset 翻页）：offset+limit（limit 已收敛
+     * [1,20]）之和的硬上限。统一搜索是命令面板语义，200 = 单页 20 × 10 页深度，
+     * 再深就该换更精确的检索词或走带分页的专属工具（infra_connections.list /
+     * infra_resources.search），而不是继续翻命令面板。防的不只是滥用：投影分区是
+     * 整表投影（数千行量级），无界 offset 会把它整表拉回 JVM。
+     */
+    private static final int UNIFIED_SEARCH_MAX_WINDOW = 200;
+
+    /**
      * 各 tool.action 的已知参数白名单。key = "工具名.动作名"。
      *
      * <p>为什么在 invoker 而不是 registry：schema 的 properties 是**全动作并集**的扁平表
@@ -538,7 +800,12 @@ public class McpToolInvoker implements McpToolDispatcher {
         Map<String, Set<String>> known = new LinkedHashMap<String, Set<String>>();
         // 只读动作一概不收 confirm：confirm 是写动作的语义，出现在只读调用里
         // 说明调用端模板拼错了动作——报错比静默忽略更能暴露它。
-        registerKnownArguments(known, "infra_platform_links.list");
+        // 2026-11-19 P1：list 从零参数（全量倾倒）升级为过滤/分页/排序。注意
+        // environment/platformGroup 在这里是**过滤参数**，与 create/update 里的同名
+        // **赋值参数**语义不同——参数名同、语义随动作，白名单按动作各自登记。
+        registerKnownArguments(known, "infra_platform_links.list",
+                "keyword", "environment", "platformGroup", "pageNum", "pageSize",
+                "sortBy", "sortOrder");
         registerKnownArguments(known, "infra_platform_links.create",
                 "confirm", "platformGroup", "linkName", "environment", "url",
                 "account", "password", "remark", "sortNo");
@@ -555,9 +822,13 @@ public class McpToolInvoker implements McpToolDispatcher {
         registerKnownArguments(known, "infra_connections.refresh",
                 "confirm", "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
                 "environments", "productTypes");
+        // 2026-11-19：search 补 sortBy/sortOrder（REST 侧 resourceOrderByOf 早有同款排序，
+        // 白名单三份分家见 RESOURCE_SORT_BY_VALUES）。refresh-single 刻意不加——它是
+        // 单资源重写动作，排序无意义，传了会被本表拦下（fail-closed）。
         registerKnownArguments(known, "infra_resources.search",
                 "keyword", "matchMode", "parentPath", "environments", "productTypes",
-                "resourceTypes", "structureStatuses", "pageNum", "pageSize");
+                "resourceTypes", "structureStatuses", "pageNum", "pageSize",
+                "sortBy", "sortOrder");
         registerKnownArguments(known, "infra_resources.refresh-single",
                 "confirm", "resourceKey");
         registerKnownArguments(known, "infra_config_center.list-namespaces");
@@ -571,8 +842,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "leftNamespaceId", "leftGroup", "leftDataId",
                 "rightNamespaceId", "rightGroup", "rightDataId");
         registerKnownArguments(known, "infra_session.session");
+        // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",
-                "q", "limit");
+                "q", "limit", "offset");
         KNOWN_ARGUMENTS = Collections.unmodifiableMap(known);
     }
 
@@ -658,6 +930,17 @@ public class McpToolInvoker implements McpToolDispatcher {
             return Collections.emptyList();
         }
         if ("sortBy".equals(argument)) {
+            // 2026-11-19 P1：sortBy 白名单按工具分家——连接（name/verifiedAt/latency）、
+            // 平台链接（linkName/platformGroup/environment/sortNo）、资源（instanceCount/
+            // lastSeenAt/displayName）不是同一份。若此处不分家，任一工具的补全会建议
+            // 别的工具的排序键，模型照候选填参下一轮必撞 -32602——违反
+            // 「补全永不建议一个 invoker 会拒绝的值」。
+            if ("infra_platform_links".equals(tool)) {
+                return new ArrayList<String>(PLATFORM_LINK_SORT_BY_VALUES);
+            }
+            if ("infra_resources".equals(tool)) {
+                return new ArrayList<String>(RESOURCE_SORT_BY_VALUES);
+            }
             return new ArrayList<String>(SORT_BY_VALUES);
         }
         if ("sortOrder".equals(argument)) {
