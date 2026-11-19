@@ -1491,3 +1491,38 @@ run2: 90 个采样点，非 TR 0 个 ✓   （修复前：168–346ms 起就落�
 **共同点**：两次都是"我只看到了一个切面，就以为看到了全部"。
 这与之前"比对截断文本得出 ↓ 没动"、"单次采样得出已修好"是同一类错误的第三次、第四次。
 **核对方式应是：结构 + 多视图 + 多次采样，三者缺一不可。**
+
+### 10.26 打字建议的排序缺陷：已实测确认，改法已定（本轮未落地）
+
+§10.17 悬着的问题本轮测清了：**BM25 把词内命中排在前面，前缀命中反而靠后**。
+用 7 个关键词打真实接口，统计"前三位里有几个是前缀命中"：
+
+| 关键词 | 前三前缀命中 | 前排实际内容 |
+|---|---|---|
+| kafka | **0** | `datasync_plus-ta-kafka-offset-skip-example_test` |
+| onshore | **0** | `qa_onshore-quickfixj-broker-processing-…` |
+| hub | **0** | `datasync_plus-uat_spider_region_hubei_small_loans`（"hub"命中的是 hubei） |
+| public | **0** | `tb_bond_international_public_dict` |
+| mysql | 1 | `datasync_plus_client_binlog_position-mysql-soft-delete` |
+| dws | 2 | — |
+
+输入 `kafka` 却看不到任何 `kafka_*` 资源，这在打字建议里是明显不合直觉的。
+
+**改法（已写好并本地编译通过，但本轮回退）**：
+
+1. `InfrastructureResourceSearchDocMapper.suggest(...)` 增 `@Param("keyword") String keyword`；
+2. XML 的 `order by` 前加分层：
+   `case when lower(name_exact)=lower(#{keyword}) then 0 when lower(name_exact) like lower(#{keyword})||'%' then 1 else 2 end, pdb.score(id) desc`
+   （`keyword` 为空时全落 else，退回纯 BM25，向后兼容）；
+3. `InfrastructureResourceLocatorServiceImpl.suggest` 把 `normalized` 传下去。
+
+**为什么回退**：`SearchFacetTests` 里有 **7 处** `docMapper.suggest(...)` mock 需要补第 5 个参数
+（含 3 处多行 `when/verify`）。我用一条正则批量补，结果把参数插进了 `any()` 内部
+（`any(, kwOrNull())`），先修一轮又发现还有 4 处没覆盖 —— 时间用尽时后端处于**编译不过**的
+半改状态。**半改状态比不改更糟**（会挡住所有人），所以整体回退。
+
+**下轮落地时的清单**（照着做，一次成型）：
+- 主代码 3 处（mapper 接口 / XML / service）；
+- 测试 7 处 mock：`1384 / 1409 / 1414 / 1424 / 1431 / 1438 / 1445 / 1464 / 1480 / 1492` 附近的
+  `docMapper.suggest(...)` 全部补 `any()`（或 `eq(关键字)`）；**手工逐处改，不要用正则**。
+- 验收：同一批 7 个关键词，前三前缀命中应≥2；`mvn -o test` 全绿后发版。
