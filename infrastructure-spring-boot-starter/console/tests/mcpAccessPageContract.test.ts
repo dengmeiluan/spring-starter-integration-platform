@@ -965,6 +965,24 @@ test('「以此为模板签发」必须真的签发新 key，不是编辑原 key
   assert.match(page, /placeholder=\{templateFrom \? `可填 \$\{templateFrom\}-copy` : '请输入名称（必填）'\}/);
 });
 
+test('MCP 页面不许出现「能点但 Tab 摸不到」的元素', () => {
+  // 2026-11-19 用真键盘走了一遍：14 次 Tab 零丢失、每个焦点都有可见焦点框、
+  // rail 六个链接与信号带五个节点都在序列里。**能 Tab 到**是那条结论的前提——
+  // 只要有人把 onClick 挂在 div/span 上，鼠标还能点、键盘就断了，而截图看不出来。
+  const BAD = /<(div|span|li|td|tr|section|article|p)\b[^>]*\sonClick=/;
+  // 先自证这条正则会咬：拿一段典型的坏写法试它
+  assert.ok(BAD.test('<div className="x" onClick={() => go()}>'), '守卫的正则连坏写法都认不出，等于没守');
+  assert.ok(!BAD.test('<button type="button" onClick={() => go()}>'), '正则把 button 也判成坏了');
+  const offenders = page.split(/\r?\n/)
+    .map((line, index) => ({ line: line.trim(), number: index + 1 }))
+    .filter((row) => BAD.test(row.line));
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些行把 onClick 挂在非交互元素上（键盘用户点不到）：${offenders.map((row) => `L${row.number}`).join(', ')}`,
+  );
+});
+
 test('体检报告的两个复制按钮：没有报告时必须禁用，跑完才可点', () => {
   // 2026-11-19 实测：跑之前两个都 disabled；跑完变可点，产出
   //   复制报告 → 300 字符文本（「体检结论：…」+ 每条 ✓/!/✗）
