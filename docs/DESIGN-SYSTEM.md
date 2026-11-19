@@ -1215,3 +1215,35 @@ API 实际返回 66——**是探针那次调用的偶发结果，不是产品�
 
 **教训**：巡检脚本本身也要被验证——一条 FAIL 出现时，先确认"是产品坏了"还是"探针写错了"。
 否则会制造假告警，比没有巡检更糟。
+
+### 10.20 巡检落成定时任务（每 10 分钟），失败才写详细日志
+
+§10.19 的 13 项巡检已装到生产服务器，**不再依赖任何人记得去跑**：
+
+```
+/opt/app/quotehub/tools/health_probe.py        巡检本体（纯标准库，兼容服务器 python3.6）
+/opt/app/quotehub/tools/run_health_probe.sh    包装器：走 127.0.0.1:7788 回环 + UTF-8 环境
+root crontab: */10 * * * * /opt/app/quotehub/tools/run_health_probe.sh
+日志: /opt/app/quotehub/logs/health_probe.log（成功只留一行摘要，失败写完整输出）
+```
+
+**实测（2026-11-19）**：
+
+```
+正常：exit=0，日志记 "=== 2026-11-19 08:33:08 exit=0 ===" + "合计 13 项，失败 0 项"
+故障：指向错误端口 → exit=1，日志记录 URLError: Connection refused
+```
+
+**装它的时候踩的四个坑（都值得记）**：
+
+1. **服务器 `python3` 是 3.6**（不是 `python3 -V` 在交互 shell 里看到的 3.10——sudo/env 下 PATH 不同）。
+   `from __future__ import annotations` 与 `X | None` 直接语法错误，必须降到 3.6 兼容写法。
+2. **locale 是 ASCII**：打印中文直接 `UnicodeEncodeError`。包装器里加
+   `PYTHONIOENCODING=utf-8` + `LANG=en_US.UTF-8` 解决。
+3. **嵌套 heredoc 里写 `$(date)`** 被外层 shell 提前求值，脚本被写坏——改成"本地写文件再 sftp 上传"。
+4. **`echo exit=$?` 会被管道最后的 `tail` 吃掉**：第一次以为退出码是 0，其实巡检已经失败。
+
+**顺带发现的一个现象（非缺陷）**：发布后约 1 分钟内，连接检索会短暂返回 0 条
+（实测 `66,0,0,66,0,0`，约 1 分钟后恢复稳定 66；数据库侧 326 行、bm25 命中 66 始终一致）。
+这是**预热窗口**。巡检因此加了"失败重试一次"——单次失败不算数，连续两次才记 FAIL。
+**巡检报假警比不报更糟**：它会训练人忽略告警。
