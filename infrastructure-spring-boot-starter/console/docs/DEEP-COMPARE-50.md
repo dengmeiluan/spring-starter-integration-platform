@@ -153,7 +153,22 @@
 - 资源中心删私有补偿 effect 改接回调;⚠K3 阵亡留双 onRow,Lead 合并为
   spread 形态(数据属性并入事件版开头)。
 
-### R30 [CMP] Sources 规则草稿接 useScopedDraft — ⏸ 未启动(排 R33)
+### R30 [CMP] Sources 规则草稿接 useScopedDraft — ✅ 已落(2026-11-19,Lead)
+- draft+sourceId 成对入 store(infra.draft.v1:sources.ruleDraft):刷新/门户续期
+  续编辑不丢稿;切源/重置连 sourceId 清(原语义保留);已下线来源的陈旧草稿
+  静默丢弃;DraftBadge 挂匹配规则区头。提交 f375d9f3+b1b17bd7(锁随迁)。
+
+### R33 [CMP] MCP 页 notify 收编(最后一批) — ✅ 已落(2026-11-19,N1)
+- 18 处 messageApi→notify(文案逐字不变;error 落 warning 档=R23a 口径);
+  附动作闭环:复制 key 失败 toast 附「轮换」按钮(文案本就以"请轮换一次"收尾,
+  按钮把话变成出口);轮换/签发成功不加 toast(明文弹窗已承载,双守卫禁叠床架屋)。
+### R34 [MCP] infra_connections.list 增 healthState 过滤 — ✅ 已落(2026-11-19,N2)
+- 取值域与 REST QueryNormalizer 同源(HEALTHY/DEGRADED/BLOCKED/UNKNOWN 大写四态);
+  白名单仅 list 加(refresh 刻意不加);非法值 -32602 带全集;completion 候选同源。
+  AI 排障「只看降级连接」自此可直达。
+### R35 [REG] 战役中途操作回归 — ✅ 12/12 全过(2026-11-19,Lead)
+- 全新 chrome profile+最新 build 复跑 npm run audit:interactions:分组命中链/
+  三柄键盘/收起展开四页/折行开关全过——R1-R34 全部改动零交互回归。
 
 ### R31 [CMP] 偏好一键重置救急出口(ES 细节) — ✅ 核实已有(2026-11-19)
 - 连接表工具栏已有 resetTablePrefs 入口(列布局一键回注册表默认);preset 目录另有

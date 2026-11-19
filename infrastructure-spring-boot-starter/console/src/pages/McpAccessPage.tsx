@@ -13,7 +13,6 @@ import {
   Switch,
   Tooltip,
   Typography,
-  message,
 } from 'antd';
 import { CopyOutlined, DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import type { InputRef } from 'antd';
@@ -42,6 +41,11 @@ import {
 } from '../api/mcp';
 import { ApiError } from '../api/request';
 import DraftBadge from '../components/DraftBadge';
+// 2026-11-19 R33：本页 toast 反馈迁 notify 单源（ConsoleApp 全局挂载的 <NoticeHost />）。
+// 为什么迁：message.useMessage() 的 holder 渲染在页面里，与 NoticeHost 并存就是两条
+// 反馈链路；且 notify 才有「附动作按钮」能力（R11/R24 的载体）。文案逐字不变；
+// messageApi.error 无 error 语气档，统一落最近警示档 warning（R23a 同口径）。
+import { notify } from '../components/NoticeHost';
 import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
@@ -429,7 +433,8 @@ export default function McpAccessPage() {
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
   const token = useAuthStore((state) => state.token);
 
-  const [messageApi, messageHolder] = message.useMessage();
+  // 2026-11-19 R33：message.useMessage() 已拆——反馈走模块级 notify（见文件头 import 注释），
+  // 页面不再渲染 messageHolder，toast 通道只剩 NoticeHost 一条。
 
   const [activeTab, setActiveTab] = useState<WorkbenchKey>('overview');
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -849,11 +854,12 @@ export default function McpAccessPage() {
       setCallsLimit(envelope.limit ?? null);
       setCallsByKey(envelope.byKey ?? []);
     } catch (error) {
-      messageApi.error(errorText(error, '更早的留档未加载'));
+      // 2026-11-19 R33：迁 notify；error 档落 warning（单源无 error 语气档，R23a 同口径）
+      notify(errorText(error, '更早的留档未加载'), { tone: 'warning' });
     } finally {
       setCallsLoadingMore(false);
     }
-  }, [calls.length, selectedKeyId, messageApi]);
+  }, [calls.length, selectedKeyId]);
 
   /** 导出进行中（防连点：导出的响应体是全量留档，重复点会白拉几次）。 */
   const [exportingCalls, setExportingCalls] = useState(false);
@@ -882,7 +888,8 @@ export default function McpAccessPage() {
         ...(format === 'summary' ? { format } : {}),
       });
       if (!csv) {
-        messageApi.warning('没有可导出的留档');
+        // 2026-11-19 R33：迁 notify（文案不变）——此处无行内承载，toast 是唯一反馈
+        notify('没有可导出的留档', { tone: 'warning' });
         return;
       }
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
@@ -902,24 +909,25 @@ export default function McpAccessPage() {
       // 说「已导出 N 条」就必须真的是 N 条。
       const rows = csv.split('\r\n').filter((line, index) => index > 0 && line.trim() !== '').length;
       if (format === 'summary') {
-        messageApi.success(`已导出汇总 ${rows} 行（按 key / 工具 / 小时）`);
+        notify(`已导出汇总 ${rows} 行（按 key / 工具 / 小时）`, { tone: 'success' });
         return;
       }
       // 导出上限与面板加载上限同为 2000：顶到上限时必须说明「还有更多」，
       // 否则这句话会被读成「全部就这些」（§11 第 3 条：截断要说可能还有更多）。
       const capped = calls.length >= EXPORT_MAX_LIMIT;
       const capNote = capped ? `；已达 ${EXPORT_MAX_LIMIT} 条上限，更早的留档未包含` : '';
-      messageApi.success(
+      notify(
         callFilterActive
           ? `已导出当前筛选结果 ${rows} 条（与面板同口径）${capNote}`
           : `已导出最近 ${rows} 条（与面板同口径）${capNote}`,
+        { tone: 'success' },
       );
     } catch (error) {
-      messageApi.error(errorText(error, '导出失败'));
+      notify(errorText(error, '导出失败'), { tone: 'warning' });
     } finally {
       setExportingCalls(false);
     }
-  }, [selectedKeyId, callKeyword, callWindow, callStatus, callMinMs, messageApi]);
+  }, [selectedKeyId, callKeyword, callWindow, callStatus, callMinMs]);
 
   useEffect(() => {
     if (!canView) {
@@ -964,16 +972,16 @@ export default function McpAccessPage() {
   const copyText = useCallback(async (value: string, label: string): Promise<boolean> => {
     try {
       const confidence = await writeClipboardText(value);
-      messageApi.success(confidence === 'verified'
+      notify(confidence === 'verified'
         ? `${label}已复制`
-        : `${label}已复制（若非安全上下文，粘贴为空时请再点一次）`);
+        : `${label}已复制（若非安全上下文，粘贴为空时请再点一次）`, { tone: 'success' });
       return true;
     } catch {
       // 自动复制被拒：落全站手动复制抽屉（已全选 + Ctrl+C 指引），不再弹一条转瞬即逝的失败
       await copyWithManualFallback(value, label);
       return false;
     }
-  }, [messageApi]);
+  }, []);
 
   /** 明文全选：复制失败时的确定性逃生——用户直接 Ctrl+C。 */
   const selectSecretText = useCallback(() => {
@@ -994,13 +1002,15 @@ export default function McpAccessPage() {
   const copySecret = useCallback(async (secret: string) => {
     try {
       await writeClipboardText(secret);
-      messageApi.success('完整 key 已复制——它只在这个窗口里出现，请存进密码管理器');
+      notify('完整 key 已复制——它只在这个窗口里出现，请存进密码管理器', { tone: 'success' });
     } catch {
       // 铁律二：复制失败必须全选并明确提示 Ctrl+C，而不是只说一句「复制失败」
+      // 2026-11-19 R33：迁 notify。行内「全选」动作已有（selectSecretText），但
+      // 「按 Ctrl+C」这段指令只在 toast 里——行内没有承载它，所以这条 warning 仍迁而不是删。
       selectSecretText();
-      messageApi.warning('复制被浏览器拒绝：已为你全选完整 key，请按 Ctrl+C（Mac 为 ⌘C）');
+      notify('复制被浏览器拒绝：已为你全选完整 key，请按 Ctrl+C（Mac 为 ⌘C）', { tone: 'warning' });
     }
-  }, [messageApi, selectSecretText]);
+  }, [selectSecretText]);
 
   const downloadEnv = useCallback((key: McpKeyRecord, secret: string) => {
     const env = [
@@ -1437,7 +1447,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     try {
       if (editingId) {
         await updateMcpKey(editingId, spec);
-        messageApi.success('已保存修改（id、哈希与用量都保留）');
+        notify('已保存修改（id、哈希与用量都保留）', { tone: 'success' });
         setFormOpen(false);
         await loadKeys();
       } else {
@@ -1448,11 +1458,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         await loadKeys();
       }
     } catch (error) {
-      messageApi.error(errorText(error, '签发/保存失败'));
+      notify(errorText(error, '签发/保存失败'), { tone: 'warning' });
     } finally {
       setSubmitting(false);
     }
-  }, [draft, caller, editingId, messageApi, loadKeys]);
+  }, [draft, caller, editingId, loadKeys]);
 
   const runRotate = useCallback((key: McpKeyRecord) => {
     Modal.confirm({
@@ -1466,17 +1476,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       onOk: async () => {
         try {
           const issued = await rotateMcpKey(key.id);
+          // 2026-11-19 R33：成功路径**不**加 notify——新明文已由一次性弹窗（secretModal）
+          // 承载，再叠一条 toast 是叠床架屋；toast 只在失败（无载体）时出现。
           setSecretModal({ key: issued.key, secret: issued.secret, rotated: true });
           await loadKeys();
         } catch (error) {
-          messageApi.error(errorText(error, '轮换失败'));
+          notify(errorText(error, '轮换失败'), { tone: 'warning' });
           // 失败后重新同步：最常见的失败是「这把 key 已被别人改过/撤销」（按 409 返回），
           // 此时页面上的还是旧数据——不刷新的话用户会以为是偶发错误，反复点。
           await loadKeys();
         }
       },
     });
-  }, [messageApi, loadKeys]);
+  }, [loadKeys]);
 
   const runRevoke = useCallback((key: McpKeyRecord) => {
     Modal.confirm({
@@ -1491,17 +1503,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       onOk: async () => {
         try {
           await revokeMcpKey(key.id);
-          messageApi.success('已撤销');
+          notify('已撤销', { tone: 'success' });
           await loadKeys();
         } catch (error) {
-          messageApi.error(errorText(error, '撤销失败'));
+          notify(errorText(error, '撤销失败'), { tone: 'warning' });
           // 同「轮换」：失败往往是「已经被别处撤销了」（409 MCP_KEY_REVOKED），
           // 页面必须重新同步，否则看到的还是「启用」，用户会一直点。
           await loadKeys();
         }
       },
     });
-  }, [messageApi, loadKeys]);
+  }, [loadKeys]);
 
   /**
    * 复制 key：先走 `GET /{id}/secret`（密文回显，owner/ADMIN 才有），失败时给可照做的原因。
@@ -1515,9 +1527,16 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       setOnboardingSecret(secret);
       await copyText(secret, `「${key.name}」的完整 key`);
     } catch (error) {
-      messageApi.error(errorText(error, '无法取回明文：该 key 没有可回显的密文，请轮换一次'));
+      // 2026-11-19 R33：迁 notify 并升级为附动作闭环（对齐 R24「提示即出口」先例）——
+      // 错误文案本来就以「请轮换一次」收尾，但用户得自己回密钥卡找轮换按钮；把「轮换」
+      // 做成 toast 上的动作按钮，点它直接进 runRotate 的确认框（autoFocus 仍在「取消」，
+      // 误触不会轮换）。这是本页真有动作价值的一处：提示说的下一步，按钮直接兑现。
+      notify(errorText(error, '无法取回明文：该 key 没有可回显的密文，请轮换一次'), {
+        tone: 'warning',
+        action: { label: '轮换', onAction: () => runRotate(key) },
+      });
     }
-  }, [copyText, messageApi]);
+  }, [copyText, runRotate]);
 
   const runDoctor = useCallback(async () => {
     setDoctorRunning(true);
@@ -1545,10 +1564,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       const report = runMcpDoctor(input);
       setDoctorReport(report);
       setDoctorInput(input);
+      // 2026-11-19 R33：迁 notify（文案不变）。逐条明细仍由行内 verdict 块承载并滚入视口；
+      // toast 只承担「结论分流提示」一击（fail 落 warning / 过落 success），二者信息不重复。
       if (report.verdict === 'fail') {
-        messageApi.error(report.summary);
+        notify(report.summary, { tone: 'warning' });
       } else {
-        messageApi.success(report.summary);
+        notify(report.summary, { tone: 'success' });
       }
     } catch (error) {
       // 接口本身失败也是一种体检结论：环境连不上，谈不上「通过」
@@ -1558,11 +1579,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         summary: message,
         checks: [{ key: 'request', label: '体检请求', level: 'fail', detail: message }],
       });
-      messageApi.error(message);
+      notify(message, { tone: 'warning' });
     } finally {
       setDoctorRunning(false);
     }
-  }, [messageApi]);
+  }, []);
 
   /**
    * 体检结果滚到可见。
@@ -1612,15 +1633,18 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     // 只在台账里**真有**这把 key 时才跳转：否则用户会落到密钥页却什么都没选中，
     // 只能猜「是我点错了，还是这把 key 没了」。撤销后分页出界就是这么丢的。
     if (!keys.some((key) => key.id === keyId)) {
-      messageApi.warning(
+      // 2026-11-19 R33：迁 notify（文案不变）。审过上下文：这条 warning **没有**行内承载
+      // ——早退 return 后页面停在 05，唯一反馈就是这条 toast，所以必须迁而不是删。
+      notify(
         `这把 key 不在当前台账（${keyName || keyId}）：可能已撤销，或不在你的可见范围`,
+        { tone: 'warning' },
       );
       return;
     }
     pendingStageFocus.current = true;
     setSelectedKeyId(keyId);
     setActiveTab('keys');
-  }, [keys, messageApi]);
+  }, [keys]);
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const index = WORKBENCHES.findIndex((item) => item.key === activeTab);
@@ -4182,7 +4206,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
   return (
     <div className="mcp-tools-page page-panel">
-      {messageHolder}
       <header className="page-masthead">
         <div className="page-masthead-main">
           <div className="page-masthead-title-row">

@@ -123,6 +123,12 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 > 资源写动作在后续切片接入，并同步扩展工具枚举与 parity 测试。
 > **声明了却没实现的动作不允许存在**。
 
+2026-11-19 R34 起，`infra_connections.list` 支持 `healthState` 过滤（合法值 `HEALTHY` /
+`DEGRADED` / `BLOCKED` / `UNKNOWN`，大写枚举；非法值报 `-32602` 且消息带合法值全集，
+`completion/complete` 对该参数的枚举候选与校验白名单同源）——AI 排障「只看降级连接」
+不必再拉全量自行过滤。取值域与 REST 连接查询的 `healthStates` 筛选同一份
+（`InfrastructureConnectionQueryNormalizer` 白名单）；`refresh` 是重写动作，不收此参数。
+
 2026-11-19 R21 起，`tools/list` 的每个工具描述符带 **`outputSchema`**（JSON Schema，MCP 规范
 字段）：描述的是 `tools/call` 结果里 `content[0].text` 反序列化后的 **data 形状**（本服务把工具
 返回统一包在 MCP content 信封里，schema 针对 data 本身）。按 `McpToolInvoker` 各分支的**真实

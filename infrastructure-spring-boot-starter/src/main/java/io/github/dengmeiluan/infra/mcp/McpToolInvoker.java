@@ -344,6 +344,20 @@ public class McpToolInvoker implements McpToolDispatcher {
             requireChoice("sortOrder", sortOrder, SORT_ORDER_VALUES);
             query.setSortOrder(sortOrder);
         }
+        /*
+         * 2026-11-19 R34：healthState 过滤透传。AI 排障「只看 DEGRADED 的连接」是
+         * 真诉求——REST 侧早有（QueryNormalizer#normalizeHealthStates），MCP 工具面
+         * 此前没暴露。单值严格匹配大写四态（与 sortBy 同款 fail-fast：非法值报
+         * INVALID_PARAMS 带合法值全集；不做小写归一——sortOrder 同判例，让模型写对，
+         * 分不清「大小写随便」和「枚举名要对」比一次报错更费上下文）。透传时包成
+         * 单元素列表交给 service——DTO 字段是复数 healthStates（REST 是多选），
+         * MCP 暴露单值足够覆盖「只看降级」的排障形态，语义与 REST 同源。
+         */
+        String healthState = str(args, "healthState");
+        if (healthState != null) {
+            requireChoice("healthState", healthState, HEALTH_STATE_VALUES);
+            query.setHealthStates(Collections.singletonList(healthState));
+        }
         query.setEnvironments(strings(args, "environments"));
         query.setProductTypes(strings(args, "productTypes"));
         return query;
@@ -499,6 +513,17 @@ public class McpToolInvoker implements McpToolDispatcher {
             new LinkedHashSet<String>(Arrays.asList("asc", "desc"));
 
     /**
+     * 连接健康状态过滤合法值（2026-11-19 R34）：与
+     * InfrastructureConnectionQueryNormalizer#HEALTH_STATES 同集——大写四态
+     * （落库列 health_state 存大写，见 V8 迁移 CHECK 约束），不引入服务端不认识的值。
+     * LinkedHashSet 理由同 {@link #SORT_BY_VALUES}：completion 候选迭代同一份集合，
+     * 声明序即候选序。为什么加：AI 排障「只看 DEGRADED 的连接」是真诉求，
+     * REST 侧早有该过滤，MCP 工具面此前一直没暴露。
+     */
+    private static final Set<String> HEALTH_STATE_VALUES =
+            new LinkedHashSet<String>(Arrays.asList("HEALTHY", "DEGRADED", "BLOCKED", "UNKNOWN"));
+
+    /**
      * 各 tool.action 的已知参数白名单。key = "工具名.动作名"。
      *
      * <p>为什么在 invoker 而不是 registry：schema 的 properties 是**全动作并集**的扁平表
@@ -522,8 +547,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "account", "password", "remark", "sortNo");
         registerKnownArguments(known, "infra_platform_links.delete",
                 "confirm", "id");
+        // 2026-11-19 R34：list 补 healthState（AI 排障「只看降级连接」）。refresh 刻意
+        // 不加——它是重写动作，排障过滤没有意义，传了会被本表拦下（fail-closed）。
         registerKnownArguments(known, "infra_connections.list",
-                "keyword", "pageNum", "pageSize", "sortBy", "sortOrder", "environments", "productTypes");
+                "keyword", "pageNum", "pageSize", "sortBy", "sortOrder", "healthState",
+                "environments", "productTypes");
         registerKnownArguments(known, "infra_connections.refresh",
                 "confirm", "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
                 "environments", "productTypes");
@@ -634,6 +662,9 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
         if ("sortOrder".equals(argument)) {
             return new ArrayList<String>(SORT_ORDER_VALUES);
+        }
+        if ("healthState".equals(argument)) {
+            return new ArrayList<String>(HEALTH_STATE_VALUES);
         }
         if ("matchMode".equals(argument)) {
             return enumNames(InfrastructureMatchMode.values());

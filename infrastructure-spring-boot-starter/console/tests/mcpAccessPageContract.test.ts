@@ -300,7 +300,9 @@ test('「定位密钥」不许在台帐里找不到 key 时静默跳转', () => 
   assert.match(page, /disabled=\{!call\.keyId\}/, '没有 keyId 时按钮仍可点');
   assert.match(page, /keys\.some\(\(key\) => key\.id === keyId\)/, '没有先确认台账里真有这把 key');
   assert.match(page, /这把 key 不在当前台账/, '找不到时没有说明原因');
-  assert.match(page, /messageApi\.warning\(/, '找不到时没有提示（静默跳转）');
+  // 2026-11-19 R33：反馈已迁 notify 单源——断言从 messageApi.warning 改为 notify 在场
+  //（这条 warning 没有行内承载，早退后 toast 是唯一反馈，必须钉住它仍然发得出声）。
+  assert.match(page, /notify\(\s*`这把 key 不在当前台账/, '找不到时没有提示（静默跳转）');
 });
 
 test('客户端接入：片段必须排在元数据之前，且完整面不再写「P3 补齐后可见」', () => {
@@ -1687,4 +1689,50 @@ test('R19: 「按工具累计」chip 可点——带着 key 作用域跳 05 按�
     /toolCounts[\s\S]{0,600}?setSelectedKeyId\(null\)/,
     '检查器 chip 下钻时解掉了 key 作用域——这里语境就是当前这把 key，解掉会答非所问',
   );
+});
+
+/*
+ * ═══════════════ 2026-11-19 R33：MCP 页通知收编（最后一批）═══════════════
+ *
+ * <p>本页是全站 toast 反馈迁 notify 单源（ConsoleApp 挂载的 <NoticeHost />）的收尾页。
+ * 为什么必须收编：message.useMessage() 与 NoticeHost 并存就是两条反馈链路——
+ * 位置、时长、语气档各自演化，同一个「已复制」在两页长得不一样只是时间问题；
+ * 且附动作 toast（R11/R24 的能力）只有 notify 有载体。文案逐字不变；error 档
+ * notify 无对应语气，统一落最近警示档 warning（R23a 同口径）。
+ */
+
+test('R33: 反馈单源——页面不再 useApp/messageApi，antd 也不引入 message（2026-11-19）', () => {
+  // import 清净 = 行为层再无第二条 toast 通道可走；holder 渲染（messageHolder）
+  // 一并拆除，否则留下的是「挂了却不响」的死渲染。
+  assert.doesNotMatch(page, /message\.useMessage/, '仍保留 message.useMessage——通知必须单源走 notify');
+  assert.doesNotMatch(page, /\bmessageApi\b/, '仍残留 messageApi 调用——旧通道没有拆干净');
+  assert.doesNotMatch(page, /\bmessageHolder\b/, '仍渲染 messageHolder——死渲染会随迁移腐烂');
+  assert.doesNotMatch(page, /import \{[^}]*\bmessage\b[^}]*\} from 'antd'/, 'antd 导入里还留着 message（回流即静默坑）');
+  assert.match(page, /import \{ notify \} from '\.\.\/components\/NoticeHost';/, '没有接入 notify 单源入口');
+});
+
+test('R33: notify 接线在场——文案不变，tone 按语义分流（error 档落 warning）', () => {
+  // success 档代表：撤销是用户主动动作的完成回执
+  assert.match(page, /notify\('已撤销', \{ tone: 'success' \}\)/, '撤销回执没有走 notify（或丢了 success 语气）');
+  // 体检结论按 verdict 分流（fail=warning / 过=success）——分流被抹平就成了「全绿」
+  assert.match(page, /notify\(report\.summary, \{ tone: 'warning' \}\)/, '体检 fail 结论没有落 warning 档');
+  assert.match(page, /notify\(report\.summary, \{ tone: 'success' \}\)/, '体检通过结论没有落 success 档');
+  // 错误文案全部落最近警示档 warning（notify 无 error 档，R23a 口径）：
+  // 五条单行 errorText 路由（更早留档/导出/签发保存/轮换/撤销）一条都不许丢
+  const routed = [...page.matchAll(/notify\(errorText\([^)]*\), \{ tone: 'warning' \}\)/g)].length;
+  assert.ok(routed >= 5, `errorText 错误只有 ${routed} 条按 warning 档走 notify——应有 5 条（含附动作那条为多行形态）`);
+});
+
+test('R33: 「复制 key 失败」toast 附「轮换」动作——提示即出口，轮换成功不叠 toast（2026-11-19）', () => {
+  // 对齐 R24 先例（保存成功附「打开」）：错误文案本来就以「请轮换一次」收尾，
+  // 动作按钮把这句话变成可点的出口，直接进 runRotate 的确认框（默认焦点仍在「取消」）。
+  assert.match(
+    page,
+    /action: \{ label: '轮换', onAction: \(\) => runRotate\(key\) \}/,
+    '复制 key 失败的 toast 没有附「轮换」动作——用户得自己回密钥卡找按钮',
+  );
+  assert.match(page, /无法取回明文：该 key 没有可回显的密文，请轮换一次/, '错误文案被改动了（R33 要求逐字不变）');
+  // 反向守卫：轮换成功**不**加 toast——新明文已由一次性弹窗（secretModal，标题「密钥已轮换」）
+  // 承载，再弹一条「已轮换…」是叠床架屋。只禁 toast 形态：弹窗标题是设计内承载，不算违规。
+  assert.doesNotMatch(page, /notify\('已轮换/, '轮换成功多出了一条 toast——明文弹窗已是承载，不叠床架屋');
 });

@@ -809,6 +809,46 @@ public final class McpToolingTests {
             verify(connections, never()).list(any());
         }
 
+        // ── 2026-11-19 R34：infra_connections.list 的 healthState 过滤 ──
+        // 为什么值得单独一组：AI 排障「只看 DEGRADED 的连接」此前在 MCP 面做不到
+        // （REST 侧早有 healthStates 过滤，白名单/映射/schema 均未暴露）。
+
+        @Test
+        void legalHealthStateIsPassedThroughAsSingletonHealthStates() {
+            when(connections.list(any())).thenReturn(null);
+            invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                    args("healthState", "DEGRADED"));
+            ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                    ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+            verify(connections).list(captor.capture());
+            // MCP 暴露单值，DTO 字段是复数 healthStates：透传为单元素列表，语义与 REST 同源
+            assertEquals(Collections.singletonList("DEGRADED"), captor.getValue().getHealthStates());
+        }
+
+        @Test
+        void unknownHealthStateIsRejectedAsInvalidParamsWithTheLegalValueSet() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                            args("healthState", "degraded")));
+            // 与 sortBy 同款：非法值（含小写变体——刻意不归一，让模型写对）报
+            // -32602 且消息带合法值全集，一轮自我纠正
+            assertEquals(-32602, ex.getCode());
+            for (String legal : Arrays.asList("HEALTHY", "DEGRADED", "BLOCKED", "UNKNOWN")) {
+                assertTrue(ex.getMessage().contains(legal), "报错要列出合法值 " + legal
+                        + "，实际=" + ex.getMessage());
+            }
+            verify(connections, never()).list(any());
+        }
+
+        @Test
+        void completionOffersHealthStateEnumCandidatesFromTheSameWhitelist() {
+            // 候选与校验白名单同源：模型照候选填参，下一轮不会被 -32602 拒掉
+            assertEquals(Arrays.asList("HEALTHY", "DEGRADED", "BLOCKED", "UNKNOWN"),
+                    McpToolInvoker.completionEnumValues("infra_connections", "list", "healthState"));
+            assertTrue(McpToolInvoker.completionArgumentNames("infra_connections", "list")
+                    .contains("healthState"), "参数名候选应含 healthState（同源 KNOWN_ARGUMENTS）");
+        }
+
         @Test
         void mistypedArgumentNameIsRejectedWithTheLegalParameterList() {
             McpException ex = assertThrows(McpException.class, () ->

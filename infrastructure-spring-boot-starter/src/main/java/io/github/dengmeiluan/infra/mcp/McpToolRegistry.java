@@ -128,6 +128,8 @@ public class McpToolRegistry {
         properties.put("pageSize", property("integer", "每页条数（默认 20）"));
         properties.put("sortBy", property("string", "排序字段（name/verifiedAt/latency）"));
         properties.put("sortOrder", property("string", "asc|desc"));
+        // 2026-11-19 R34：AI 排障「只看 DEGRADED 的连接」需要按健康结论过滤（仅 list）。
+        properties.put("healthState", property("string", "健康状态过滤（HEALTHY/DEGRADED/BLOCKED/UNKNOWN，仅 list）"));
         properties.put("environments", arrayOfStrings("环境过滤"));
         properties.put("productTypes", arrayOfStrings("产品类型过滤"));
         return properties;
