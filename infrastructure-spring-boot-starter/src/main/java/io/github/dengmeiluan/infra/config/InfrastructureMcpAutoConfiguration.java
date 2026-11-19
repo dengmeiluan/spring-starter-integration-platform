@@ -22,6 +22,7 @@ import io.github.dengmeiluan.infra.mcp.key.McpSecretCipher;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
@@ -206,15 +207,22 @@ public class InfrastructureMcpAutoConfiguration {
     public McpToolDispatcher mcpToolDispatcher(ObjectProvider<InfrastructurePlatformLinkService> platformLinkProvider,
                                                InfrastructureConnectionService connectionService,
                                                InfrastructureResourceLocatorService resourceLocatorService,
-                                               ObjectProvider<InfrastructureConfigCenterService> configCenterProvider) {
+                                               ObjectProvider<InfrastructureConfigCenterService> configCenterProvider,
+                                               ObjectProvider<InfrastructureUnifiedSearchDocMapper> unifiedSearchMapperProvider,
+                                               ObjectProvider<McpKeyService> keyServiceProvider) {
         // 配置中心默认关闭：用 ObjectProvider 取值，未装配时传 null——
         // infra_config_center 的每个 action 都会 fail-closed，不会误放行
         // 平台链接同理软注入（2026-11-16 真实宿主 boot 实证）：MCP 允许独立于核心开门
         // （infrastructure.enabled=false + mcp.enabled=true 是合法形态，见
         // McpProductionWriteE2ETest），核心未装配时平台链接工具优雅拒绝而非炸启动。
+        // 2026-11-19 P0 两件同判例软注入：unified_search 的 mapper（检索面未装配时
+        // 该工具明确报「未装配」）与 session 配额回显的 keyService（密钥面未开时
+        // enforced=false，不影响身份/权限回显）——都不许把「模块没开」变成宿主启动失败。
         return new McpToolInvoker(platformLinkProvider == null ? null : platformLinkProvider.getIfAvailable(),
                 connectionService, resourceLocatorService,
-                configCenterProvider == null ? null : configCenterProvider.getIfAvailable());
+                configCenterProvider == null ? null : configCenterProvider.getIfAvailable(),
+                unifiedSearchMapperProvider == null ? null : unifiedSearchMapperProvider.getIfAvailable(),
+                keyServiceProvider == null ? null : keyServiceProvider.getIfAvailable());
     }
 
     @Bean("infrastructureMcpJsonRpcHandler")

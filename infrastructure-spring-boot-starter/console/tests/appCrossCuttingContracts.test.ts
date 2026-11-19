@@ -948,7 +948,10 @@ test('契约骨架可复制，规则以 KV 展开（约定是可读原文，不�
   // 复制一律走 copyWithManualFallback（剪贴板被拒时落手动复制抽屉），与另三页同一条纪律
   assert.match(page, /copyWithManualFallback\(value, label\)/);
   assert.match(page, /void copy\(selected\.contract/);
-  assert.match(page, /<pre className="sources-contract-code">\{selected\.contract\}<\/pre>/);
+  // 2026-11-19：pre 上加了折行开关的内联 style（默认不折，走 infra.sources.wrapLines.v1 记忆），
+  // 断言从「整标签字面」放宽为「类名 + 内容仍成对出现」。
+  assert.match(page, /className="sources-contract-code"[\s\S]{0,220}?\{selected\.contract\}[\s\S]{0,40}?<\/pre>/);
+  assert.match(page, /whiteSpace: contractWrapped \? 'pre-wrap' : 'pre'/, '折行开关的切换语义丢了');
   assert.match(page, /sources-rule-field/);
   assert.match(page, /sources-rule-op/);
   assert.match(page, /sources-rule-value/);

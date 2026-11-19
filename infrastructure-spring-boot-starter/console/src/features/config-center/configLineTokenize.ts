@@ -55,3 +55,91 @@ export function classifyConfigLine(line: string): ConfigLineToken {
 
   return { kind: 'plain' };
 }
+
+/*
+ * JSON 行分词（2026-11-19）。
+ *
+ * 来源：复制自 resource-locator/resourceLocatorView.ts 的 `jsonHighlightTokens`（L2112 附近，
+ * 2026-09-02 落地），逻辑一字未改，只改名 `jsonLineTokens` 并收窄了 kind 类型。
+ *
+ * 为什么复制而不 import：resourceLocatorView.ts 是资源定位特性的**视图模型**，携带
+ * 页面级运行时依赖（INFRA_TERMS、useServerPagination 等）。config-center 若从它 import，
+ * 两个特性从此在模块图上焊死——为一个 60 行纯函数引入跨 feature 耦合不值。
+ * 待 Lead 将来若把该函数下沉到共享层，这里应改为引用并删除副本。
+ *
+ * 语义（与 §10.16 一致的"格式级"四态，配 .infra-ddl-token-* 既有类）：
+ * - 键名（字符串后跳空白遇 `:`）→ identifier
+ * - 字符串值 → string
+ * - 数字（含负号/小数/科学计数）→ number
+ * - true/false/null → keyword
+ * - 结构符与其余 → plain（非 JSON 文本无害降级）
+ */
+export type JsonTokenKind = 'identifier' | 'string' | 'number' | 'keyword' | 'plain';
+
+export interface JsonLineToken {
+  text: string;
+  kind: JsonTokenKind;
+}
+
+export function jsonLineTokens(json: string): JsonLineToken[] {
+  const tokens: JsonLineToken[] = [];
+  let buffer = '';
+  const flush = () => {
+    if (buffer) {
+      tokens.push({ text: buffer, kind: 'plain' });
+      buffer = '';
+    }
+  };
+  let i = 0;
+  while (i < json.length) {
+    const ch = json[i];
+    if (ch === '"') {
+      flush();
+      let j = i + 1;
+      while (j < json.length) {
+        if (json[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (json[j] === '"') {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      const raw = json.slice(i, j);
+      let k = j;
+      while (k < json.length && (json[k] === ' ' || json[k] === '\n' || json[k] === '\r' || json[k] === '\t')) {
+        k += 1;
+      }
+      tokens.push({ text: raw, kind: json[k] === ':' ? 'identifier' : 'string' });
+      i = j;
+      continue;
+    }
+    if (/[0-9-]/.test(ch) && /[0-9]/.test(json[i + 1] ?? '')) {
+      flush();
+      let j = i + 1;
+      while (j < json.length && /[0-9.eE+-]/.test(json[j])) {
+        j += 1;
+      }
+      tokens.push({ text: json.slice(i, j), kind: 'number' });
+      i = j;
+      continue;
+    }
+    if (/[a-z]/.test(ch)) {
+      flush();
+      let j = i;
+      while (j < json.length && /[a-z_]/.test(json[j])) {
+        j += 1;
+      }
+      const word = json.slice(i, j);
+      tokens.push({ text: word, kind: word === 'true' || word === 'false' || word === 'null' ? 'keyword' : 'plain' });
+      i = j;
+      continue;
+    }
+    buffer += ch;
+    i += 1;
+  }
+  flush();
+  return tokens;
+}

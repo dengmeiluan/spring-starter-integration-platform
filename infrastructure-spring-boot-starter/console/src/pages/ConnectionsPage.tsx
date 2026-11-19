@@ -1492,9 +1492,11 @@ export default function ConnectionsPage() {
   const configuredSourceCount = configuredSources.length || options.instances.length || summary.sources;
   const unavailableSourceCount = Math.max(0, configuredSourceCount - availableSourceCount);
   // 运维需要知道 DEGRADED 状态下「具体是哪几个来源挂了」，而不只是一个汇总数字（finding #9）。
+  // 2026-11-19：不再在此截断 8 条——截断下沉到 ConnectionPageChrome 的清单渲染层，
+  // 那里同时补「…还有 N 个来源未展示」，页头标题计数保持全量口径（此前只报 8 无出口）。
   const unavailableConfiguredSources = configuredSources.filter((source) => (
     !source.available
-  )).slice(0, 8);
+  ));
   const longJobActive = Boolean(
     jobStarting
     || (progress.jobId && ['QUEUED', 'RUNNING'].includes(progress.status)),

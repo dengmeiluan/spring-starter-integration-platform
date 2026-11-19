@@ -1442,3 +1442,83 @@ test('壳层登记了 MCP 路由、新页面名与左轨标签', () => {
   const polishAt = imports.findIndex((line) => line.includes('polish.css'));
   assert.ok(mcpAt >= 0 && polishAt >= 0 && mcpAt < polishAt, 'mcp-tools.css 未接进固定级联序');
 });
+
+test('左轨可拖宽可收起：宽度/收起记忆、手柄是 grid 独立列、窄档藏手柄', () => {
+  // 2026-11-19 用户实拍吐槽「全页无法收起、rail 死宽、名字看不全」。本轮补三件事，
+  // 与 ConfigCenterPage 同范式——判据逐条对应：宽度钳制、双击复位、localStorage 记忆、
+  // 手柄 role=separator（不是 rail 内 absolute——滚动容器会裁掉它）、收起留展开入口。
+  assert.match(page, /const RAIL_DEFAULT_WIDTH = 176;/, '缺默认宽度常量');
+  assert.match(page, /RAIL_MIN_WIDTH = 140/, '缺最小宽度钳制（140）');
+  assert.match(page, /RAIL_MAX_WIDTH = 320/, '缺最大宽度钳制（320）');
+  assert.match(
+    page,
+    /Math\.min\(RAIL_MAX_WIDTH, Math\.max\(RAIL_MIN_WIDTH,/,
+    '拖拽没有钳制在 140~320——过窄会把短名挤没、过宽吃掉台账',
+  );
+  assert.match(page, /infra\.mcp\.railWidth\.v1/, '宽度没有写 localStorage（刷新即丢）');
+  assert.match(page, /infra\.mcp\.railCollapsed\.v1/, '收起状态没有写 localStorage');
+  assert.match(page, /onDoubleClick=\{\(\) => setRailWidth\(RAIL_DEFAULT_WIDTH\)\}/, '手柄没有双击复位 176');
+  assert.match(page, /role="separator"/, '拖拽手柄缺 role=separator（读屏不知道它是调宽控件）');
+  assert.match(page, /aria-label="拖拽调整工作台导航宽度，双击恢复默认"/, '手柄缺可访问名');
+  assert.match(page, /aria-label="展开工作台导航"/, '收起后没有「展开」入口');
+  assert.match(page, /aria-label="收起工作台导航"/, '缺「收起」入口');
+  // 列模板必须走 CSS 变量而不是内联 gridTemplateColumns：
+  // 内联声明会压过 ≤1024 媒体查询的单列降级，窄档被拖出的宽度顶爆。
+  // 2026-11-19 改「声明默认值 + 裸 var()」形态：var() 引用守卫要求所有引用可解析，
+  // 带字面量 fallback 的写法会被 cssStructure 判红；默认值声明在 .mcp-workbench 上，
+  // 不拖不收时就是默认三列，声明即文档。
+  assert.match(css, /--mcp-rail-cols: 176px 6px minmax\(0, 1fr\);/, '列模板默认值没有声明在组件层');
+  assert.match(css, /grid-template-columns: var\(--mcp-rail-cols\);/, '列模板没有变量化');
+  assert.match(page, /'--mcp-rail-cols': railCollapsed \? 'auto minmax\(0, 1fr\)' : `\$\{railWidth\}px 6px minmax\(0, 1fr\)`/, 'JSX 没有按收起态切换列模板');
+  // 手柄是 grid 独立一列（6px），且窄档藏掉：窄档 rail 是横排，没有右缘可拖，
+  // 不藏会挤成第三行隐式行、把 stage 顶出滚动约束。
+  assert.match(css, /\.mcp-rail-handle \{ height: 100%; cursor: col-resize; \}/, '缺手柄样式（没有 col-resize 用户不知道能拖）');
+  assert.match(
+    css,
+    /@media \(max-width: 1024px\) \{[\s\S]{0,600}?\.mcp-rail-handle \{ display: none; \}/,
+    '窄档没有藏手柄（会顶出隐式第三行）',
+  );
+});
+
+test('04 读数带可收起：只藏数字格与用量图，操作按钮保留（偏好独立记忆）', () => {
+  // 与连接页/服务配置页同一个 useChromeCollapse、本页自己的偏好键——
+  // 在别的页收起不该把这页也收起。收起时保留身份行与刷新/签发：
+  // 把操作一起藏掉等于让人没法干活（ConfigCenter 2026-11-19 同判据）。
+  assert.match(page, /useChromeCollapse\('infra\.mcp\.overviewCollapsed\.v1'\)/, '没有接入收起 hook 或偏好键不是本页自己的');
+  assert.match(page, /overviewCollapsed \? null : \(\s*\n\s*<>/, '收起时没有藏数字格');
+  assert.match(page, /overviewCollapsed \? null : usageBars/, '收起时没有藏用量图（读数带的一半）');
+  assert.match(page, /aria-pressed=\{overviewCollapsed\}/, '收起开关没有按下态');
+  assert.match(page, /收起读数 ‹/, '缺「收起读数」入口');
+  assert.match(page, /展开读数 ›/, '收起后缺「展开读数」入口');
+});
+
+test('长列表分批：默认 30 条 + 显示更多，过滤/视图变化重置', () => {
+  // 工具清单（细粒度一动作一行）与密钥台账在长数据宿主里一次铺开整列——
+  // 与 ConfigCenter 的 XNS_REVEAL_STEP 同范式：默认 30，按需展开，过滤变化回 30
+  // （残留旧的展开量会让人以为筛漏了）。
+  assert.match(page, /const LIST_REVEAL_STEP = 30;/, '缺分批步长常量');
+  assert.match(page, /filteredTools\.slice\(0, toolReveal\)\.map/, '分组视图没有按批切片');
+  assert.match(page, /toolActionRows\.slice\(0, toolReveal\)\.map/, '细粒度视图没有按批切片');
+  assert.match(page, /filteredKeys\.slice\(0, keyReveal\)\.map/, '密钥台账没有按批切片');
+  assert.match(page, /显示更多（还有 \{filteredTools\.length - toolReveal\} 组）/, '工具清单缺「显示更多（还有 N 个）」');
+  assert.match(page, /显示更多（还有 \{filteredKeys\.length - keyReveal\} 把）/, '台账缺「显示更多（还有 N 个）」');
+  assert.match(page, /setToolReveal\(LIST_REVEAL_STEP\);/, '工具过滤/视图变化没有重置展开量');
+  assert.match(page, /setKeyReveal\(LIST_REVEAL_STEP\);/, '密钥筛选变化没有重置展开量');
+});
+
+test('截断处补 title：悬停能看到全文（chip 名/密钥名/副行/按工具累计）', () => {
+  // 2026-11-19 用户实拍「名字看不全」：这些位置 CSS 已 ellipsis，但悬停看不到全文
+  // 等于「知道被截断了、却不给看」。title 是最低成本的补全（数据都已在手）。
+  assert.match(page, /title=\{`\$\{item\.name\}（\$\{item\.kind\}）`\}/, '客户端 chip 没有悬停全文');
+  assert.match(page, /title=\{key\.name \|\| '（未命名）'\}/, '密钥名按钮没有悬停全文');
+  assert.match(page, /title=\{`\$\{key\.owner\} · \$\{key\.prefix \|\| '—'\}`\}/, '密钥副行（owner·prefix）没有悬停全文');
+  assert.match(page, /title=\{`\$\{toolName\}：累计 \$\{count\} 次`\}/, '按工具累计 chip 没有悬停全文');
+});
+
+test('检查器「最近调用」默认 10 条，可一键显示全部（数据已在手，纯前端展开）', () => {
+  // 只列 10 条是排版决定——数据全量在 calls 里。没有「显示全部」出口时，
+  // 读者会以为「只有这 10 条」（与「截断被说成全部」同一类谎，方向相反）。
+  assert.match(page, /\(callsMiniExpanded \? calls : calls\.slice\(0, 10\)\)\.map/, '渲染没有按展开态切换切片');
+  assert.match(page, /显示全部 \$\{calls\.length\} 条/, '缺「显示全部 N 条」按钮');
+  assert.match(page, /setCallsMiniExpanded\(false\);/, '切换 key 后没有收起展开态（会残留上一把的展开视图）');
+});

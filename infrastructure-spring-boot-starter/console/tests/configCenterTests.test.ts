@@ -202,3 +202,64 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     );
   });
 }
+
+// ── 主搜框分组命中 / 列头 / 死列（2026-11-19 实拍修复） ────────────────
+{
+  const page = stripComments(readFileSync(
+    new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+    'utf8',
+  ));
+  const css = readFileSync(
+    new URL('../src/styles/config-center.css', import.meta.url),
+    'utf8',
+  );
+
+  test('主搜框同时给分组命中 chips——不许只查 Data ID', () => {
+    // 用户实报"配置中心没有按照 group 检索"：主框关键字是下推 dataId 检索，
+    // 打分组名 0 命中又无出口。chips 点击必须选中该分组并清关键字
+    // （不清则 dataId 检索与分组过滤求交几乎必然空集）。
+    assert.match(page, /keywordGroupHits/, '没有分组命中计算');
+    assert.match(page, /分组命中 /, '界面没有分组命中区块');
+    assert.match(
+      page,
+      /onClick=\{\(\) => \{\s*setActiveGroup\(group\);\s*setKeyword\(''\);/,
+      '命中 chip 的点击没有同时选中分组并清关键字',
+    );
+  });
+
+  test('列表必须有列头（数据文件/分组/格式/对比）', () => {
+    // 实拍：五行信息裸排无表头，读者只能猜每列是什么
+    assert.match(page, /config-center-list-head/, '没有列头');
+    for (const label of ['数据文件', '格式']) {
+      assert.ok(page.includes(`>${label}<`), `列头缺少「${label}」`);
+    }
+    assert.match(css, /\.config-center-list-head/, '列头没有样式');
+  });
+
+  test('环境对比钮常显——不许 opacity 悬停显形', () => {
+    // 实拍半透明钮悬浮在行内容上像浮层遮挡；且 opacity:0 不脱流，
+    // 未悬停时每行右侧永远有一段看不见的空。
+    const rule = /config-center-row-diff[^{]*\{[^}]*\}/.exec(css)?.[0] ?? '';
+    assert.ok(rule, '找不到 .config-center-row-diff 规则');
+    assert.ok(!/opacity\s*:\s*0/.test(rule), '对比钮还在用 opacity:0 隐身');
+  });
+
+  test('size 列不许渲染死列「—」', () => {
+    // 列表端点恒返 sizeBytes=null（只有读原文才有长度），
+    // 实拍整列「—」白占宽度。真有值才渲染。
+    assert.doesNotMatch(page, /sizeBytes === null \? '—'/, '死列占位又回来了');
+    assert.match(page, /entry\.sizeBytes != null \?/, 'size 值渲染没有判空保护');
+  });
+
+  test('前缀族 chips 展开后必须有收起出口，且过滤切换时复位', () => {
+    // 兵蚁审查：展开后按钮消失=只有去路没有回程；展开态跨场景残留
+    // 会让"换过滤条件"看起来像没生效。
+    assert.match(page, /收起前缀族，回到前 6 族/, '左栏前缀族缺收起出口');
+    assert.match(page, /收起前缀族，回到前 8 族/, 'xns 前缀族缺收起出口');
+    assert.match(
+      page,
+      /setXnsPrefixExpanded\(false\);\s*setRailPrefixExpanded\(false\);/,
+      '过滤/模式切换时没有复位前缀族展开态',
+    );
+  });
+}

@@ -161,10 +161,12 @@
    目录而不是表格」。**这条判断本轮被推翻**：4.5% 墨的逐行线在长列表里会让眼睛跟着
    线走而不是跟着 Data ID 走，密度上等于「每行都框起来了」；引用项目实测把行线归零、
    改由斑马底承担分隔后，长表可读性反而更好。行线归零，隔行底色由 --qh-row-stripe-bg
-   承担，行距仍由 padding 保证。 */
+   承担，行距仍由 padding 保证。
+   2026-11-19：第三轨从 auto 改定 176px——列头要与行逐列对齐，auto 轨随内容漂移；
+   tags 实测 ~150px，176 留余量（.ant-space 兜底裁切，全文在 title）。 */
 .config-center-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 160px auto;
+  grid-template-columns: minmax(0, 1fr) 160px 176px;
   align-items: center;
   gap: 12px;
   padding: 8px 10px;
@@ -175,11 +177,45 @@
   cursor: pointer;
   color: var(--qh-text);
 }
+.config-center-row .ant-space { overflow: hidden; }
+
+/* ── 右侧主区包裹层/列头/分组命中 chips（2026-11-19 实拍修复，紧凑写法守样式预算） ── */
+/* 包裹层：列头与 chips 在滚动容器外（滚列表时表头钉住）；min-height:0 供列表收缩滚动 */
+.config-center-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.config-center-main .config-center-list { flex: 1 1 auto; min-height: 0; }
+/* 列头轨道与行同参（1fr/160px/176px + 尾列 84px 对齐常显对比钮），右缘 padding 与行容器一致。
+   sticky + 不透明底（兵蚁审查修正）：在滚动容器内钉顶，且与行同宽同偏移——
+   放容器外会被经典滚动条（~15px）顶出轨道错位；透明底会让滚过的行透出来
+   （connections 表头同判例）。背景用 --qh-panel-bg（mcp-stage-head 同款）。 */
+.config-center-list-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--qh-panel-bg);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px 176px 84px;
+  gap: 12px;
+  padding: 2px 10px 6px;
+  color: var(--qh-text-tertiary);
+  font-size: var(--infra-font-size-tag);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.config-center-list-head span:last-child { text-align: center; }
+/* 主搜框的分组命中 chips：柔底小签（扁平语言 v2 通道一），点选即改分组过滤并清关键字 */
+.config-center-kw-group-hits { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0 8px; }
+.config-center-kw-group-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+/* 圆角 999 走 JSX 内联（本页 chips 统一先例），CSS 层不写裸字面量（F4 令牌纪律） */
+.config-center-kw-group-chip { padding: 1px 8px; border: 0; background: var(--qh-primary-bg); color: var(--qh-text); font-size: var(--infra-font-size-group); cursor: pointer; transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.config-center-kw-group-chip:hover { color: var(--qh-primary); }
 
 /* 斑马底挂在行容器（.config-center-row-wrap）上而不是行按钮上：行按钮只占
    容器的一部分，剩下那段属于「与环境对比」入口——挂在按钮上会让色带右端被截断。
-   `:not(:hover)` 让悬停色不被同族规则压掉：斑马是分组信号，悬停是交互信号。 */
-.config-center-list > .config-center-row-wrap:nth-child(even):not(:hover) {
+   `:not(:hover)` 让悬停色不被同族规则压掉：斑马是分组信号，悬停是交互信号。
+   2026-11-19 列头移入滚动容器后行容器从第 2 个子元素起（第 1 个是 sticky 列头），
+   奇偶翻转：odd 是含列头偏移后的第 2/4/… 行容器（原 even 语义不变）。 */
+.config-center-list > .config-center-row-wrap:nth-child(odd):not(:hover):not(:first-child) {
   background: var(--qh-row-stripe-bg);
 }
 
@@ -187,9 +223,9 @@
   background: var(--qh-row-hover-bg);
 }
 
-.config-center-row:hover {
-  background: var(--qh-row-hover-bg);
-}
+/* 2026-11-19 删 .config-center-row:hover：行按钮是 wrap 的子元素，hover 行必然
+   hover wrap，上面那条已把同一底色刷到同一区域——这条是重复规则（样式预算守卫
+   逼出来的真删，不是顺手清理）。 */
 
 .config-center-row-dataid {
   font-family: var(--qh-mono);
@@ -253,6 +289,11 @@
   .config-center-row-group {
     display: none;
   }
+
+  /* 窄视口行结构降轨（分组列隐藏），四轨列头不再对应行结构，整行隐藏 */
+  .config-center-list-head {
+    display: none;
+  }
 }
 
 @media (max-width: 720px) {
@@ -281,40 +322,41 @@
 
 /* ── 与环境对比 ────────────────────────────────────────────────── */
 
-/* 行内对比入口：默认隐形，悬停/聚焦时显形，不抢主阅读流 */
+/* 行内对比入口（2026-11-19 重做）：旧版是 opacity:0 悬停显形——实拍半透明钮
+   悬浮在行内容上像浮层遮挡；且未悬停时它仍占着布局位（opacity 不脱流），
+   每行右侧永远有一段"看不见的空"。改成**常显静默钮**：无框、次级色、定宽 84px
+   与列头第四列对齐；悬停只变色不加框，扁平语言 v2 通道内表达。 */
 .config-center-row-wrap {
   position: relative;
   display: flex;
   align-items: stretch;
+  gap: 12px;
+  padding-right: 10px;
 }
 
 .config-center-row-wrap .config-center-row {
   flex: 1 1 auto;
+  /* 右内边距必须为 0（2026-11-19 列头对齐推演）：行右侧隔着 12px gap 就是常显的
+     84px 对比钮 + wrap 的 10px 右内边距；行自身再留 10px 右内边距会让前三列内容
+     比列头轨道整体左漂 10px。左 10 与列头左 10 对齐起点。xns 面板/⌘K 弹窗等无
+     对比钮的行不在此作用域，保持对称内边距。 */
+  padding-right: 0;
 }
 
 .config-center-row-diff {
-  flex: 0 0 auto;
+  flex: 0 0 84px;
   align-self: center;
-  margin-right: 8px;
-  padding: 2px 8px;
-  border: 1px solid var(--qh-fill);
-  /* 扁平语言 v2（2026-11-17）：行内动作钮与左树条目/按钮同族，圆角归控件档 lg */
-  border-radius: var(--infra-radius-lg);
+  padding: 2px 0;
+  border: 0;
   background: transparent;
   color: var(--qh-text-secondary);
   font-size: var(--infra-font-size-group);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease-in-out;
+  text-align: center;
 }
 
-.config-center-row-wrap:hover .config-center-row-diff,
+.config-center-row-diff:hover,
 .config-center-row-diff:focus-visible {
-  opacity: 1;
-}
-
-.config-center-row-diff:hover {
-  border-color: var(--qh-primary);
   color: var(--qh-primary);
 }
 
@@ -407,9 +449,14 @@
 .config-center-content .cc-val{color:var(--qh-primary)}
 .config-center-content.is-wrapped .cc-line{white-space:pre-wrap;word-break:break-word}
 
-/* 2026-11-18 分组栏右缘拖宽手柄（6px，双击由 JSX 复位 240px） */
+/* 2026-11-18 分组栏右缘拖宽手柄（6px，双击由 JSX 复位 240px）。
+   2026-11-19：手柄常态给一根 2px 中线——实拍反馈"左右两栏缺乏分隔、边界模糊"，
+   6px 空白手柄不悬停时不可见，分栏关系全靠猜；中线即分隔线也是拖拽暗示。 */
 .cc-rail-handle{height:100%;cursor:ew-resize;z-index:5;transition:background .15s ease}
+.cc-rail-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border)}
 .cc-rail-handle:hover{background:var(--qh-border)}
+.cc-rail-handle:hover::before{background:var(--qh-primary)}
 
-/* 2026-11-19：超长值的展开/收起按钮（阈值 200 字符，见 ConfigContentDrawer） */
-.cc-val-toggle { margin-left: 6px; padding: 0 4px; font-size: var(--infra-font-size-tag); cursor: pointer; background: transparent; border: 1px solid currentColor; border-radius: var(--infra-radius-sm); color: #0b6b5f; }
+/* 2026-11-19：超长值的展开/收起按钮（阈值 200 字符，见 ConfigContentDrawer）。
+   裸色值 #0b6b5f → var(--qh-primary)（令牌纪律 §10.28，值同源）。 */
+.cc-val-toggle { margin-left: 6px; padding: 0 4px; font-size: var(--infra-font-size-tag); cursor: pointer; background: transparent; border: 1px solid currentColor; border-radius: var(--infra-radius-sm); color: var(--qh-primary); }

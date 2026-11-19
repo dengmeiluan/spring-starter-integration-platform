@@ -1,4 +1,4 @@
-import { classifyConfigLine } from './configLineTokenize';
+import { classifyConfigLine, jsonLineTokens } from './configLineTokenize';
 import React, { useState } from 'react';
 import { Alert, Button, Drawer, Skeleton, Space, Typography, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -19,6 +19,10 @@ import { useResizableDrawer } from '../../hooks/useResizableDrawer';
  *    注释与 key=value 完全分不开，满屏等宽文字没有任何层次。现在只做**键/等号/值三段
  *    分色 + 注释行当分组标签**，仍然不做「值内部」的语法高亮：排障要看的字符本身
  *    （缩进/空白/转义）一个未改，只是把「这是键、这是值」在视觉上分开。
+ *    **2026-11-19 补边界**：format=json 的内容按 JSON 语法做键名/字符串/数字/keyword
+ *    四态分色（复用 .infra-ddl-token-*）。这是**格式级**着色——整个文件声明为 JSON，
+ *    按 JSON 自己的语法给 token 上色；不是「值内部语法级」（那条口径仍然成立：
+ *    properties/yaml 的值内部依旧不分色，布尔/数字值内部是否分色留用户裁决）。
  * 2. **截断必须明示**：`truncated` 为真时顶部红字说明，否则读者会以为看到的是全文。
  * 3. **public 徽标常驻**：让人一眼看清自己在看什么范围的内容。
  * 4. **脱敏必须明示**：生产命名空间下账号/密钥类键的值由服务端打码（`masked`）。
@@ -100,7 +104,8 @@ export default function ConfigContentDrawer({
     }
     const next = ((hitIndex + step) % marks.length + marks.length) % marks.length;
     marks.forEach((mark, index) => {
-      (mark as HTMLElement).style.outline = index === next ? '2px solid #f59e0b' : '';
+      // 2026-11-19：裸色值 #f59e0b 违反 §10.28 令牌纪律，改用语义令牌 --qh-warning（同为警示琥珀系）
+      (mark as HTMLElement).style.outline = index === next ? '2px solid var(--qh-warning)' : '';
     });
     (marks[next] as HTMLElement).scrollIntoView({ block: 'center' });
     setHitIndex(next);
@@ -307,7 +312,7 @@ export default function ConfigContentDrawer({
             512K 的配置渲染成上万个 DOM，滚动直接卡死；回退时给一行说明，不假装结构化。
           */}
           <pre className={`config-center-content${wrapLines ? ' is-wrapped' : ''}`} ref={contentRef}>
-            {structured(content.content, wrapLines, needle, expandedValues, toggleValue)}
+            {structured(content.content, content.format, wrapLines, needle, expandedValues, toggleValue)}
           </pre>
         </>
       ) : null}
@@ -321,11 +326,13 @@ const STRUCTURED_LINE_LIMIT = 4000;
 const VALUE_COLLAPSE_CHARS = 200;
 
 /**
- * 把配置原文按行结构化：注释行作分组标签、`key=value` 分三段着色。
+ * 把配置原文按行结构化：注释行作分组标签、`key=value` 分三段着色；
+ * format=json 时整行改走 JSON 四态（键名/字符串/数字/keyword），见 renderJsonLine。
  * 文本内容一个字都不改（复制全文仍用原始字符串），只是换了呈现。
  */
 function structured(
   raw: string,
+  format: string,
   wrapLines: boolean,
   needle: string,
   expandedValues: ReadonlySet<string>,
@@ -336,7 +343,19 @@ function structured(
   }
   const lines = raw.split('\n');
   if (lines.length > STRUCTURED_LINE_LIMIT) {
-    return raw;
+    /*
+     * 2026-11-19：此前注释自称"回退时给一行说明"，实际 return raw 什么都没有——
+     * 读者看到满屏同色大配置，既不知道键值分色为何消失，也不知道行内检索为何失灵。
+     * 现在真的给一行说明（复用注释行的既有样式，零新 CSS）。
+     */
+    return (
+      <>
+        <span className="cc-line is-comment">
+          {`配置超过 ${STRUCTURED_LINE_LIMIT} 行，已切换为纯文本渲染（键/值分色与行内检索不再生效）`}
+        </span>
+        {raw}
+      </>
+    );
   }
   // 2026-11-18：按 key/值检索。大配置（数千行）里找一个 key 此前只能肉眼翻，
   // 现在只渲染命中行并把命中的词标出来。不新增任何 CSS：用原生 <mark>。
@@ -344,6 +363,15 @@ function structured(
   const visible = lowerNeedle
     ? lines.filter((line) => line.toLowerCase().includes(lowerNeedle))
     : lines;
+  // 2026-11-19：按 format 分流。json 是"格式级"声明，整文件按 JSON 语法分色；
+  // yaml/properties 走 classifyConfigLine 行级三段（§10.27 已立法）；
+  // text 无结构，不硬凑，维持纯行渲染。
+  const isJson = (format ?? '').trim().toLowerCase() === 'json';
+  if (isJson) {
+    return visible.map((line, index) => (
+      <span key={`cc-${index}`} className="cc-line">{renderJsonLine(line, lowerNeedle, `cc-${index}`)}</span>
+    ));
+  }
   return visible.map((line, index) => {
     const key = `cc-${index}`;
     /*
@@ -387,6 +415,31 @@ function structured(
       );
     }
     return <span key={key} className="cc-line">{highlightText(line, lowerNeedle, key)}</span>;
+  });
+}
+
+/*
+ * 2026-11-19：JSON 行渲染（format=json 分流的落点）。
+ * 分词用 `jsonLineTokens`（configLineTokenize.ts，复制自资源中心的
+ * jsonHighlightTokens——复制原因见该文件头注释）。着色复用资源中心 DDL 卡片的
+ * `.infra-ddl-token-*` 四个既有类（platform-links.css，无作用域限制），零新样式；
+ * 非 JSON 文本无害降级为 plain 不上色。检索 <mark> 照常包在 token 文本上，
+ * 「在配置里搜 key / 值」对 json 同样可用。
+ * 逐行调用是安全的：合法 JSON 的字符串里换行必须转义为 \n，不会跨行断串。
+ */
+function renderJsonLine(line: string, needle: string, keyPrefix: string): React.ReactNode {
+  if (!line) {
+    return line;
+  }
+  const tokens = jsonLineTokens(line);
+  if (tokens.length === 1 && tokens[0].kind === 'plain') {
+    return highlightText(line, needle, keyPrefix);
+  }
+  return tokens.map((token, index) => {
+    const content = highlightText(token.text, needle, `${keyPrefix}-t${index}`);
+    return token.kind === 'plain'
+      ? <React.Fragment key={`${keyPrefix}-t${index}`}>{content}</React.Fragment>
+      : <span key={`${keyPrefix}-t${index}`} className={`infra-ddl-token-${token.kind}`}>{content}</span>;
   });
 }
 

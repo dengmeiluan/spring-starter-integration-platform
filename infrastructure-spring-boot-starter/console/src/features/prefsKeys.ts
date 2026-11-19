@@ -27,4 +27,12 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.config.diffDrawer.width.v1', usedBy: 'ConfigDiffDrawer(useResizableDrawer)', purpose: '跨环境对比抽屉宽度记忆（两栏并排最需要宽度）' },
   { key: 'infra.config.railWidth.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏宽度记忆（160–520）' },
   { key: 'infra.config.railCollapsed.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏收起状态' },
+  // 2026-11-19：接入与规则页契约侧栏三件套（拖宽/折行开关）
+  { key: 'infra.sources.contractWidth.v1', usedBy: 'SourcesPage', purpose: '契约侧栏宽度记忆（260–560，双击复位 380）' },
+  { key: 'infra.sources.wrapLines.v1', usedBy: 'SourcesPage', purpose: '契约代码块折行开关（默认不折）' },
+  // 2026-11-19：三板块布局标杆化批次——MCP 接入页 rail 三件套 + 平台链接读数带收起
+  { key: 'infra.mcp.railWidth.v1', usedBy: 'McpAccessPage', purpose: '工作台栏宽度记忆（140–320，双击复位 176）' },
+  { key: 'infra.mcp.railCollapsed.v1', usedBy: 'McpAccessPage', purpose: '工作台栏收起状态' },
+  { key: 'infra.mcp.overviewCollapsed.v1', usedBy: 'McpAccessPage(useChromeCollapse)', purpose: '密钥 KPI 读数区收起状态' },
+  { key: 'infra.platform-links.overviewCollapsed.v1', usedBy: 'PlatformLinksPage(useChromeCollapse)', purpose: '读数带收起状态' },
 ];

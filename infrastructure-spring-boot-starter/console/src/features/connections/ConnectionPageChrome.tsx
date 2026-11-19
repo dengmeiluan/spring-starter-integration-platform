@@ -252,7 +252,7 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
                 title="需关注的来源"
                 content={(
                   <ul className="connection-source-health-list">
-                    {unavailableConfiguredSources.map((source) => (
+                    {unavailableConfiguredSources.slice(0, 8).map((source) => (
                       <li key={source.sourceKey}>
                         <Typography.Text strong>{source.sourceDisplayName || source.sourceKey}</Typography.Text>
                         <Typography.Text type="secondary">
@@ -263,6 +263,10 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
                         </Typography.Text>
                       </li>
                     ))}
+                    {/* 2026-11-19：清单截断的出口——只报还有几个，不做展开（页面属主的域） */}
+                    {unavailableConfiguredSources.length > 8 ? (
+                      <li><Typography.Text type="secondary">…还有 {(unavailableConfiguredSources.length - 8).toLocaleString()} 个来源未展示</Typography.Text></li>
+                    ) : null}
                   </ul>
                 )}
               >

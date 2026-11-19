@@ -44,6 +44,8 @@ import { ApiError } from '../api/request';
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { useAuthStore } from '../store/auth';
+// 04 读数区收起：与服务配置页同一个 hook、各自偏好键（606px 宿主内高下读数带占半屏）。
+import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { writeClipboardText } from '../utils/clipboard';
 import { copyWithManualFallback } from '../utils/manualCopy';
 import { formatDuration } from '../utils/datetime';
@@ -399,6 +401,60 @@ export default function McpAccessPage() {
 
   const [activeTab, setActiveTab] = useState<WorkbenchKey>('overview');
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  /*
+   * 2026-11-19：左轨 rail 可拖宽 + 可收起。用户实拍吐槽「rail 死宽、名字看不全」——
+   * 固定 176px 时「02 工具目录」的徽标与长名互相挤。三件事（与 ConfigCenterPage 同一范式）：
+   *   · 拖右缘手柄调宽（140~320，双击恢复 176），宽度记忆 localStorage；
+   *   · 一键收起，收起后 stage 顶部留「展开」按钮（状态同样记忆）；
+   *   · 手柄是 grid 独立一列，不是 aside 内 absolute——mcp-rail 是滚动语境，
+   *     absolute 的 right:-3px 会被裁掉点不到（ConfigCenter 2026-11-18 实测教训）。
+   */
+  const RAIL_DEFAULT_WIDTH = 176;
+  const RAIL_MIN_WIDTH = 140;
+  const RAIL_MAX_WIDTH = 320;
+  const [railWidth, setRailWidth] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem('infra.mcp.railWidth.v1'));
+      return Number.isFinite(raw) && raw >= RAIL_MIN_WIDTH && raw <= RAIL_MAX_WIDTH ? Math.round(raw) : RAIL_DEFAULT_WIDTH;
+    } catch {
+      return RAIL_DEFAULT_WIDTH;
+    }
+  });
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('infra.mcp.railCollapsed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.mcp.railWidth.v1', String(railWidth));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [railWidth]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.mcp.railCollapsed.v1', railCollapsed ? '1' : '0');
+    } catch { /* 隐私模式：忽略 */ }
+  }, [railCollapsed]);
+  const startRailResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = railWidth;
+    const onMove = (move: MouseEvent) => {
+      const next = Math.min(RAIL_MAX_WIDTH, Math.max(RAIL_MIN_WIDTH, Math.round(startWidth + (move.clientX - startX))));
+      setRailWidth(next);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [railWidth]);
+  // 04 密钥工作台的读数带收起：与连接页/服务配置页同一实现，本页记自己的偏好键。
+  const { collapsed: overviewCollapsed, toggle: toggleOverview } =
+    useChromeCollapse('infra.mcp.overviewCollapsed.v1');
 
   /**
    * 部署上下文路径：console 静态资源挂在 `<contextPath>/infrastructure-console/` 下。
@@ -513,6 +569,18 @@ export default function McpAccessPage() {
    * 只有被点的那一行亮；右侧策略表同步高亮同一动作。
    */
   const [selectedAction, setSelectedAction] = useState<string | null>(null);
+  /**
+   * 工具清单分批显示（2026-11-19，与 ConfigCenter 的 XNS_REVEAL_STEP 同范式）。
+   *
+   * <p>细粒度视图一行一个动作，工具面扩到几十行时整列一次铺开，找东西反而难。
+   * 默认 30 行 + 「显示更多（还有 N 个）」；过滤/视图切换时重置回 30——
+   * 残留旧的展开量会让人以为筛漏了。
+   */
+  const LIST_REVEAL_STEP = 30;
+  const [toolReveal, setToolReveal] = useState(LIST_REVEAL_STEP);
+  useEffect(() => {
+    setToolReveal(LIST_REVEAL_STEP);
+  }, [toolKeyword, toolFilter, toolView]);
 
   // ── 客户端接入 ──────────────────────────────────────────────────────────
   const [clientKeyword, setClientKeyword] = useState('');
@@ -538,6 +606,11 @@ export default function McpAccessPage() {
    */
   const [nearLimitOnly, setNearLimitOnly] = useState(false);
   const [keySort, setKeySort] = useState<'created' | 'lastUsed' | 'today' | 'name'>('created');
+  /** 台账分批（同 toolReveal 范式）：key 多的宿主一次铺开整列，默认 30 把 + 按需展开。 */
+  const [keyReveal, setKeyReveal] = useState(LIST_REVEAL_STEP);
+  useEffect(() => {
+    setKeyReveal(LIST_REVEAL_STEP);
+  }, [keyKeyword, keyStatusFilter, keySort, nearLimitOnly]);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   /** 以哪把 key 为模板打开的签发表单（空 = 不是模板签发）。 */
@@ -546,6 +619,11 @@ export default function McpAccessPage() {
   const [submitting, setSubmitting] = useState(false);
   const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'summary' | 'scope' | 'calls' | 'log'>('summary');
+  /** 检查器「最近调用」默认只列 10 条；这里记是否已点「显示全部」（切换 key 后重置）。 */
+  const [callsMiniExpanded, setCallsMiniExpanded] = useState(false);
+  useEffect(() => {
+    setCallsMiniExpanded(false);
+  }, [selectedKeyId]);
 
   // ── 一次性明文弹窗（三铁律见 JSX） ────────────────────────────────────────
   const [secretModal, setSecretModal] = useState<{ key: McpKeyRecord; secret: string; rotated: boolean } | null>(null);
@@ -915,6 +993,11 @@ export default function McpAccessPage() {
 
   /** 标题里的数字要跟着筛选走：否则「5 组 · 13 动作」下面只列 1 行，读者不知道谁对。 */
   const toolFilterActive = toolKeyword.trim().length > 0 || toolFilter !== 'all';
+  /** 细粒度视图的行集（一动作一行）：分批切的是它，revealed 数才有正确的「还有 N 个」。 */
+  const toolActionRows = useMemo(
+    () => filteredTools.flatMap((tool) => tool.actionPolicy.map((policy) => ({ tool, policy }))),
+    [filteredTools],
+  );
   const filteredActionCount = useMemo(
     () => filteredTools.reduce((sum, tool) => sum + tool.actionPolicy.length, 0),
     [filteredTools],
@@ -1865,7 +1948,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ) : null}
           {toolView === 'group' ? (
             <div className="mcp-tool-list">
-              {filteredTools.map((tool) => (
+              {filteredTools.slice(0, toolReveal).map((tool) => (
                 <button
                   key={tool.name}
                   type="button"
@@ -1881,10 +1964,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   </span>
                 </button>
               ))}
+              {filteredTools.length > toolReveal ? (
+                <button
+                  type="button"
+                  className="mcp-link-button"
+                  onClick={() => setToolReveal((current) => current + LIST_REVEAL_STEP)}
+                >
+                  显示更多（还有 {filteredTools.length - toolReveal} 组）
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="mcp-tool-list">
-              {filteredTools.flatMap((tool) => tool.actionPolicy.map((policy) => (
+              {toolActionRows.slice(0, toolReveal).map(({ tool, policy }) => (
                 <button
                   key={`${tool.name}.${policy.action}`}
                   type="button"
@@ -1898,7 +1990,16 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       : <span className="mcp-flag">只读</span>}
                   </span>
                 </button>
-              )))}
+              ))}
+              {toolActionRows.length > toolReveal ? (
+                <button
+                  type="button"
+                  className="mcp-link-button"
+                  onClick={() => setToolReveal((current) => current + LIST_REVEAL_STEP)}
+                >
+                  显示更多（还有 {toolActionRows.length - toolReveal} 个动作）
+                </button>
+              ) : null}
             </div>
           )}
         </section>
@@ -2171,6 +2272,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 type="button"
                 className={`mcp-client-chip${item.id === selectedClient ? ' is-active' : ''}`}
                 aria-pressed={item.id === selectedClient}
+                /* 2026-11-19：chip 的名字/类型都是 ellipsis（mcp-client-grid 128px 最小列），
+                   被截断时悬停看不到全文——title 挂在按钮上，名字与类型一起给全。 */
+                title={`${item.name}（${item.kind}）`}
                 onClick={() => setSelectedClient(item.id)}
               >
                 <span className="mcp-client-initial">{item.name.slice(0, 1)}</span>
@@ -2642,7 +2746,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         </div>
       ) : null}
       <div className="mcp-key-list">
-        {filteredKeys.map((key) => {
+        {filteredKeys.slice(0, keyReveal).map((key) => {
           const status = keyStatus(key);
           const todayPercent = asPercent(key.todayCount ?? 0, key.dailyQuota);
           const monthPercent = asPercent(key.monthCount ?? 0, key.monthlyQuota);
@@ -2661,6 +2765,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   type="button"
                   className="mcp-key-name-button"
                   aria-pressed={selectedKeyId === key.id}
+                  /* 名称按钮自带 ellipsis（长 key 名 + 状态签同行）：截断时悬停要能看到全文 */
+                  title={key.name || '（未命名）'}
                   onClick={(event) => { event.stopPropagation(); setSelectedKeyId(key.id); }}
                 >
                   {key.name || '（未命名）'}
@@ -2669,7 +2775,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 <span className="mcp-flag">{key.role}</span>
                 {key.allowWrite ? <span className="mcp-flag is-write">可写</span> : null}
               </div>
-              <div className="mcp-key-sub">
+              <div className="mcp-key-sub" title={`${key.owner} · ${key.prefix || '—'}`}>
                 {key.owner} · {key.prefix || '—'} · {key.allowedTools.length || tools.length} 工具
               </div>
               <div className="mcp-key-actions">
@@ -2751,6 +2857,16 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </div>
           );
         })}
+        {filteredKeys.length > keyReveal ? (
+          /* 台账分批尾部（同工具清单范式）：默认 30 把，长台账按需展开 */
+          <button
+            type="button"
+            className="mcp-link-button"
+            onClick={() => setKeyReveal((current) => current + LIST_REVEAL_STEP)}
+          >
+            显示更多（还有 {filteredKeys.length - keyReveal} 把）
+          </button>
+        ) : null}
         {/* 过滤到 0 条时台账只剩空白：标题处的「0/3」是唯一线索，列表区什么也不说。
             补两种空：没命中（带关键字 + 出口）与真的一把都没有。 */}
         {filteredKeys.length === 0 ? (
@@ -2930,7 +3046,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 </div>
                 <div className="mcp-scope-list">
                   {Object.entries(activeKey.toolCounts ?? {}).map(([toolName, count]) => (
-                    <span className="mcp-flag" key={toolName}>{toolName} · <b>{count}</b> 次</span>
+                    /* chip 是 nowrap（mcp-flag），工具名长时被 ellipsis 前先挤窄——
+                       title 给全「哪个工具累计多少次」，悬停可读全。 */
+                    <span className="mcp-flag" key={toolName} title={`${toolName}：累计 ${count} 次`}>{toolName} · <b>{count}</b> 次</span>
                   ))}
                   {Object.keys(activeKey.toolCounts ?? {}).length === 0
                     ? <span className="mcp-muted">还没有按工具的累计记录</span>
@@ -2943,12 +3061,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   <span className="mcp-scope-hint">
                     {callsLoading
                       ? '读取中…'
-                      : `本次已加载 ${calls.length} 条，这里只列前 ${Math.min(10, calls.length)} 条`}
+                      : (callsMiniExpanded
+                        ? `本次已加载 ${calls.length} 条，已全部列出`
+                        : `本次已加载 ${calls.length} 条，这里只列前 ${Math.min(10, calls.length)} 条`)}
                   </span>
                 </div>
                 {callsLoading ? <Skeleton active title={false} paragraph={{ rows: 2 }} /> : null}
                 <div className="mcp-call-mini-list">
-                  {calls.slice(0, 10).map((call, index) => (
+                  {(callsMiniExpanded ? calls : calls.slice(0, 10)).map((call, index) => (
                     <div className="mcp-call-mini" key={`${call.at}-${index}`}>
                       <span className={`mcp-dot${call.ok ? ' is-ok' : ' is-warn'}`} />
                       {/* 工具与方法原来混在同一列（一条写工具名、一条写方法名），
@@ -2962,6 +3082,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     </div>
                   ))}
                   {!callsLoading && calls.length === 0 ? <span className="mcp-muted">暂无调用留档</span> : null}
+                  {/* 2026-11-19：数据已在手（calls 全量加载），只列 10 条是排版决定——
+                      那就必须给「显示全部」的出口，否则读者会以为只有这 10 条。 */}
+                  {!callsLoading && calls.length > 10 ? (
+                    <button
+                      type="button"
+                      className="mcp-link-button"
+                      onClick={() => setCallsMiniExpanded((current) => !current)}
+                    >
+                      {callsMiniExpanded ? '收起（只列前 10 条）' : `显示全部 ${calls.length} 条`}
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -3051,6 +3182,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       {firstRun ? null : (
         <>
           <div className="mcp-kpi-row">
+            {/* 2026-11-19 读数带收起（与 ConfigCenter 同做法）：收起只藏五个数字格
+                与用量图——身份行、刷新/签发按钮保留，把读数一起藏掉等于让人没法操作。 */}
+            {overviewCollapsed ? null : (
+              <>
             <div className="mcp-kpi">
               <span className="mcp-kpi-value">{kpi.total}</span>
               {/* 2026-11-19：这里原来写着**模板残留**「共 N 把」——与左边的数字并排读成
@@ -3089,11 +3224,16 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 <span className="mcp-kpi-label">即将耗尽</span>
               </div>
             )}
+              </>
+            )}
             <div className="mcp-kpi-note">
               当前身份 {caller?.username ?? '—'} · {caller?.role ?? '—'}
               {caller?.canManageAll ? '（可见全部）' : '（仅本人）'}
             </div>
             <div className="mcp-actions-row mcp-actions-end">
+              <Button size="small" onClick={toggleOverview} aria-pressed={overviewCollapsed}>
+                {overviewCollapsed ? '展开读数 ›' : '收起读数 ‹'}
+              </Button>
               <Button size="small" icon={<ReloadOutlined />} onClick={() => { void loadKeys(); void loadCalls(selectedKeyId ?? undefined); }}>刷新</Button>
               {canIssue ? (
                 formOpen
@@ -3103,7 +3243,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </div>
           </div>
 
-          {usageBars}
+          {overviewCollapsed ? null : usageBars}
         </>
       )}
       {keyForm}
@@ -3921,7 +4061,29 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         ))}
       </nav>
 
-      <div className="mcp-workbench">
+      {/*
+        2026-11-19：列模板经 CSS 变量下发（--mcp-rail-cols）。不能直接内联
+        gridTemplateColumns——内联声明会压过 ≤1024 媒体查询的单列降级，
+        窄档会被拖出的宽度顶爆。变量只提供取值，媒体查询照常覆盖声明本身。
+        收起时第一列给 auto：让「展开」按钮只占自身宽度，stage 拿走剩余（rows 仍是
+        minmax(0,1fr) 单行，两子元素同行不产生隐式行）。
+      */}
+      <div
+        className="mcp-workbench"
+        style={{ '--mcp-rail-cols': railCollapsed ? 'auto minmax(0, 1fr)' : `${railWidth}px 6px minmax(0, 1fr)` } as React.CSSProperties}
+      >
+        {railCollapsed ? (
+          /* 收起后的唯一入口：占第一列 auto 宽。stretch 会把按钮拉成整行高，手动居中。 */
+          <Button
+            type="text"
+            size="small"
+            style={{ alignSelf: 'center', justifySelf: 'start' }}
+            onClick={() => setRailCollapsed(false)}
+            aria-label="展开工作台导航"
+          >
+            展开工作台 ›
+          </Button>
+        ) : (
         <div className="mcp-rail" role="tablist" aria-label="MCP 工作台" onKeyDown={onTabKeyDown}>
           {WORKBENCHES.map((item, index) => (
             <button
@@ -3954,11 +4116,39 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </span>
             </button>
           ))}
+          {/* 收起入口放 meta 之外的独立一行：≤1024 时 .mcp-rail-meta 被 display:none
+              （窄档横排没有统计的意义），按钮跟着它消失就没法收起了。 */}
+          <Button
+            type="text"
+            size="small"
+            style={{ alignSelf: 'flex-start' }}
+            onClick={() => setRailCollapsed(true)}
+            aria-label="收起工作台导航"
+          >
+            收起 ‹
+          </Button>
           <div className="mcp-rail-meta">
             <span>{tools.length} 组 · {actionCount} 动作</span>
             <span>{writeActionCount} 个写动作恒 {PRODUCTION_WRITE_LABEL}</span>
           </div>
         </div>
+        )}
+        {/*
+          拖宽手柄：grid 独立一列（6px，见 --mcp-rail-cols 的中间一列），不是 rail 内
+          absolute——rail 处于滚动语境，绝对定位子元素会被裁掉点不到。
+          role=separator + 双击复位 176px，aria-label 说清它是什么。
+        */}
+        {railCollapsed ? null : (
+          <div
+            className="mcp-rail-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整工作台导航宽度，双击恢复默认"
+            title="拖拽调整宽度；双击恢复 176px"
+            onMouseDown={startRailResize}
+            onDoubleClick={() => setRailWidth(RAIL_DEFAULT_WIDTH)}
+          />
+        )}
 
         <section
           className="mcp-stage"

@@ -12,7 +12,7 @@ import {
 import EmptyState from '../components/EmptyState';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { SearchBox } from '../components/SearchBox';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DownOutlined, PlusOutlined, ReloadOutlined, UpOutlined } from '@ant-design/icons';
 import {
   copyPlatformLinkSecret,
   deletePlatformLink,
@@ -24,6 +24,8 @@ import { ApiError } from '../api/request';
 import PermissionButton from '../components/PermissionButton';
 import { useAuthStore } from '../store/auth';
 import { copyWithManualFallback } from '../utils/manualCopy';
+// 2026-11-19：读数带可收起——与连接页/服务配置页同一个 hook、各记各的偏好键。
+import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import PlatformLinkEditModal from './PlatformLinkEditModal';
 import { filterPlatformLinks, groupPlatformLinks, platformLinkErrorText } from './platformLinksView';
 import { PlatformLinkCard } from '../features/platform-links/PlatformLinkCard';
@@ -63,6 +65,33 @@ export default function PlatformLinksPage() {
   const [deletingIds, setDeletingIds] = useState<Set<number>>(new Set());
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<InfrastructurePlatformLinkVO | null>(null);
+
+  // ── 2026-11-19：读数带收起 + 分组分批/折叠（质量对齐三件套）──────────────────
+  // 宿主实况同款问题：矮 iframe 里「页头 + 读数带」吃掉小半屏，分组列表被挤到两三行。
+  // 与另两页同一个开关语义（收起的是概览、不是内容），偏好键各记各的。
+  const { collapsed: overviewCollapsed, toggle: toggleOverview } =
+    useChromeCollapse('infra.platform-links.overviewCollapsed.v1');
+  // 分组条目分批：列表此前全量渲染，分组多、条目多时一屏滚不到底。每组默认 12 条
+  // （与接入与规则页目录同一批次口径）；分组超过 4 个时再给每组折叠头（默认展开）。
+  const GROUP_BATCH_SIZE = 12;
+  const GROUP_FOLD_THRESHOLD = 4;
+  const [groupLimits, setGroupLimits] = useState<Record<string, number>>({});
+  const [foldedGroups, setFoldedGroups] = useState<Set<string>>(new Set());
+  const limitOfGroup = (name: string) => groupLimits[name] ?? GROUP_BATCH_SIZE;
+  const showMoreInGroup = (name: string) => {
+    setGroupLimits((prev) => ({ ...prev, [name]: (prev[name] ?? GROUP_BATCH_SIZE) + GROUP_BATCH_SIZE }));
+  };
+  const toggleGroupFold = (name: string) => {
+    setFoldedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) {
+        next.delete(name);
+      } else {
+        next.add(name);
+      }
+      return next;
+    });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -284,7 +313,37 @@ export default function PlatformLinksPage() {
       {contextHolder}
       <div className="platform-links-header page-masthead">
         <div className="page-masthead-main">
-          <Typography.Title level={1} className="page-masthead-title">平台链接</Typography.Title>
+          <div className="page-masthead-title-row">
+            <Typography.Title level={1} className="page-masthead-title">平台链接</Typography.Title>
+            {/* 2026-11-19：读数带收起开关——与连接页/服务配置页同一个 infra-chrome-toggle
+                形态（含 aria-expanded 与 localStorage 记忆，偏好键各自独立）。
+                视觉走内联 style（与 ConnectionPageMasthead 同款值），样式行数配额为 0。 */}
+            <button
+              type="button"
+              className="infra-chrome-toggle"
+              data-infra-chrome-toggle
+              aria-expanded={overviewCollapsed ? 'false' : 'true'}
+              title={overviewCollapsed ? '展开读数带' : '收起读数带，给分组列表让出高度'}
+              onClick={toggleOverview}
+              style={{
+                marginLeft: 'auto',
+                border: 'none',
+                background: 'transparent',
+                color: 'inherit',
+                cursor: 'pointer',
+                fontSize: 12,
+                padding: '2px 6px',
+                borderRadius: 4,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                opacity: 0.72,
+              }}
+            >
+              {overviewCollapsed ? '展开读数' : '收起读数'}
+              {overviewCollapsed ? <DownOutlined /> : <UpOutlined />}
+            </button>
+          </div>
           <Typography.Paragraph type="secondary" className="platform-links-subtitle page-masthead-subtitle">
             集中维护公司内部平台（hermes / loki / 代码扫描等）的跳转地址与凭据；凭据加密存储，显示与复制均留审计
           </Typography.Paragraph>
@@ -307,22 +366,28 @@ export default function PlatformLinksPage() {
       </div>
 
       {/* 坐标台（2026-11-13）：读数带与另两页同一条横向带、同一套量级——
-          链接总数 / 分组 / 含密码凭据，右端是范围说明。 */}
+          链接总数 / 分组 / 含密码凭据，右端是范围说明。
+          2026-11-19：可收起（infra.platform-links.overviewCollapsed.v1）——收起时数字格
+          不渲染、右端说明保留；搜索/新增在页头 aside，本来就不受影响（参照服务配置页）。 */}
       <section className="infra-readout-band" aria-label="平台链接读数">
-        <div className="infra-readout-cell">
-          <span className="infra-readout-value">{links.length.toLocaleString()}</span>
-          <span className="infra-readout-label">平台链接</span>
-        </div>
-        <div className="infra-readout-cell">
-          <span className="infra-readout-value">{existingGroups.length.toLocaleString()}</span>
-          <span className="infra-readout-label">分组</span>
-        </div>
-        <div className="infra-readout-cell">
-          <span className="infra-readout-value">
-            {links.filter((link) => link.hasSecret).length.toLocaleString()}
-          </span>
-          <span className="infra-readout-label">含密码凭据</span>
-        </div>
+        {overviewCollapsed ? null : (
+          <>
+            <div className="infra-readout-cell">
+              <span className="infra-readout-value">{links.length.toLocaleString()}</span>
+              <span className="infra-readout-label">平台链接</span>
+            </div>
+            <div className="infra-readout-cell">
+              <span className="infra-readout-value">{existingGroups.length.toLocaleString()}</span>
+              <span className="infra-readout-label">分组</span>
+            </div>
+            <div className="infra-readout-cell">
+              <span className="infra-readout-value">
+                {links.filter((link) => link.hasSecret).length.toLocaleString()}
+              </span>
+              <span className="infra-readout-label">含密码凭据</span>
+            </div>
+          </>
+        )}
         <span className="infra-readout-note">
           {keyword.trim()
             ? `匹配 ${groups.reduce((sum, group) => sum + group.items.length, 0).toLocaleString()} 条`
@@ -381,34 +446,78 @@ export default function PlatformLinksPage() {
         </Typography.Text>
       ) : null}
 
-      {!loadError && groups.map((group) => (
-        <section key={group.group} className="platform-link-group">
-          {/* 2026-11-19：原 level={5}，而页标题已是 h1 → 读屏按标题导航会从 h1 直接跳到 h5。
-              分组是 h1 之下的一级区块，用 h2；字号由 CSS 显式声明，视觉不变。 */}
-          <Typography.Title level={2}>
-            {group.group || '未分组'} <Typography.Text type="secondary">×{group.items.length}</Typography.Text>
-          </Typography.Title>
-          <div className="platform-links-grid">
-            {group.items.map((link) => (
-              <PlatformLinkCard
-                key={link.id}
-                link={link}
-                secret={revealed[link.id]}
-                revealing={revealingIds.has(link.id)}
-                copying={copyingIds.has(link.id)}
-                deleting={deletingIds.has(link.id)}
-                configPermission={CONFIG_PERMISSION}
-                onReveal={() => handleReveal(link)}
-                onHide={() => hideSecret(link.id)}
-                onCopySecret={() => handleCopySecret(link)}
-                onCopyText={copyText}
-                onEdit={() => openEdit(link)}
-                onDelete={() => handleDelete(link)}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
+      {!loadError && groups.map((group) => {
+        // 2026-11-19：分组三件套——批次（每组默认 12 条）、折叠头（分组 >4 个时）、
+        // 「显示更多」出口。折叠默认展开；收起时条目整块不渲染（不是视觉隐藏）。
+        const foldable = groups.length > GROUP_FOLD_THRESHOLD;
+        const folded = foldable && foldedGroups.has(group.group);
+        const visibleItems = group.items.slice(0, limitOfGroup(group.group));
+        const hiddenCount = group.items.length - visibleItems.length;
+        return (
+          <section key={group.group} className="platform-link-group">
+            {/* 2026-11-19：原 level={5}，而页标题已是 h1 → 读屏按标题导航会从 h1 直接跳到 h5。
+                分组是 h1 之下的一级区块，用 h2；字号由 CSS 显式声明，视觉不变。
+                包一层 group-head 是为了给折叠头按钮一个不占条目列的落点（标题仍在
+                148px 标签列，样式选择器已同步改到 .platform-link-group-head 下）。 */}
+            <div className="platform-link-group-head">
+              <Typography.Title level={2}>
+                {group.group || '未分组'} <Typography.Text type="secondary">×{group.items.length}</Typography.Text>
+              </Typography.Title>
+              {foldable ? (
+                <button
+                  type="button"
+                  className="infra-chrome-toggle"
+                  aria-expanded={!folded}
+                  title={folded ? '展开该分组' : '收起该分组（条目不渲染，标题与计数保留）'}
+                  onClick={() => toggleGroupFold(group.group)}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--qh-text-tertiary)',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                    padding: '2px 6px',
+                    borderRadius: 4,
+                  }}
+                >
+                  {folded ? '展开' : '收起'}
+                </button>
+              ) : null}
+            </div>
+            {!folded ? (
+              <div className="platform-links-grid">
+                {visibleItems.map((link) => (
+                  <PlatformLinkCard
+                    key={link.id}
+                    link={link}
+                    secret={revealed[link.id]}
+                    revealing={revealingIds.has(link.id)}
+                    copying={copyingIds.has(link.id)}
+                    deleting={deletingIds.has(link.id)}
+                    configPermission={CONFIG_PERMISSION}
+                    onReveal={() => handleReveal(link)}
+                    onHide={() => hideSecret(link.id)}
+                    onCopySecret={() => handleCopySecret(link)}
+                    onCopyText={copyText}
+                    onEdit={() => openEdit(link)}
+                    onDelete={() => handleDelete(link)}
+                  />
+                ))}
+                {hiddenCount > 0 ? (
+                  <Button
+                    size="small"
+                    type="text"
+                    style={{ alignSelf: 'flex-start', margin: '4px 0 0' }}
+                    onClick={() => showMoreInGroup(group.group)}
+                  >
+                    显示更多（还有 {hiddenCount.toLocaleString()} 条）
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        );
+      })}
 
       <PlatformLinkEditModal
         open={modalOpen}

@@ -46,9 +46,11 @@ import java.util.LinkedHashSet;
  * @see McpToolInvokerTest
  * @see McpAdminOverviewTest
  * @see McpConfigCenterToolTest
+ * @see McpP0HardeningTest
  */
 @Suite
-@SelectClasses({McpToolingTests.McpToolInvokerTest.class, McpToolingTests.McpAdminOverviewTest.class, McpToolingTests.McpConfigCenterToolTest.class})
+@SelectClasses({McpToolingTests.McpToolInvokerTest.class, McpToolingTests.McpAdminOverviewTest.class,
+        McpToolingTests.McpConfigCenterToolTest.class, McpToolingTests.McpP0HardeningTest.class})
 public final class McpToolingTests {
     private McpToolingTests() {
     }
@@ -716,6 +718,225 @@ public final class McpToolingTests {
             Set<String> set = new LinkedHashSet<String>();
             Collections.addAll(set, permissions);
             return new McpPrincipal("tester", set, false);
+        }
+    }
+
+
+    // ──── McpP0HardeningTest ────
+
+    /**
+     * 2026-11-19 P0 强化的行为锁：① 参数严格化（整数/枚举/参数名拼错必须报错，
+     * 而不是静默回落默认值——静默对模型是陷阱，它会把 200 当成「参数生效了」）；
+     * ② infra_session 回显三档配额余量（让模型撞 429 前能预判）；
+     * ③ infra_unified_search：门禁两权之一 + object_type 按 key 权限裁剪。
+     */
+    static class McpP0HardeningTest {
+
+        private final InfrastructurePlatformLinkService platform = mock(InfrastructurePlatformLinkService.class);
+        private final InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+        private final InfrastructureResourceLocatorService resources = mock(InfrastructureResourceLocatorService.class);
+        private final InfrastructureConfigCenterService configCenter = mock(InfrastructureConfigCenterService.class);
+        private final io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper unifiedSearch =
+                mock(io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper.class);
+        private final io.github.dengmeiluan.infra.mcp.key.McpKeyService keyService =
+                mock(io.github.dengmeiluan.infra.mcp.key.McpKeyService.class);
+        private final McpToolInvoker invoker = new McpToolInvoker(
+                platform, connections, resources, configCenter, unifiedSearch, keyService);
+
+        private static Map<String, Object> args(Object... keyValues) {
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            for (int i = 0; i + 1 < keyValues.length; i += 2) {
+                map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+            }
+            return map;
+        }
+
+        private static McpPrincipal principal(String... permissions) {
+            return new McpPrincipal("key", new HashSet<String>(Arrays.asList(permissions)), false);
+        }
+
+        /** store key 形态的 principal（配额回显只对它生效）。 */
+        private static McpPrincipal storePrincipal(String keyId, String... permissions) {
+            return new McpPrincipal("key", new HashSet<String>(Arrays.asList(permissions)), false,
+                    McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(), keyId);
+        }
+
+        // ── ① 参数严格化 ──────────────────────────────────────────────
+
+        @Test
+        void nonIntegerPageSizeIsRejectedWithParamNameAndRawValue() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                            args("pageSize", "abc")));
+            // 报错必须同时带参数名与原值：模型据此一轮自我纠正，不用猜是哪个参数坏了
+            assertTrue(ex.getMessage().contains("pageSize"), "实际=" + ex.getMessage());
+            assertTrue(ex.getMessage().contains("abc"), "实际=" + ex.getMessage());
+            verify(connections, never()).list(any());
+        }
+
+        @Test
+        void wellFormedPagingAndSortStillPassStrictValidation() {
+            when(connections.list(any())).thenReturn(null);
+            invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                    args("keyword", "order", "pageNum", "2", "pageSize", "5",
+                            "sortBy", "latency", "sortOrder", "desc"));
+            ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                    ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+            verify(connections).list(captor.capture());
+            assertEquals(5, captor.getValue().getPageSize());
+            assertEquals("latency", captor.getValue().getSortBy());
+            assertEquals("desc", captor.getValue().getSortOrder());
+        }
+
+        @Test
+        void unknownSortByIsRejectedInsteadOfSilentlyFallingBackToName() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                            args("sortBy", "latencyMs")));
+            // 服务端 normalizer 会把非法键静默回退 name——MCP 层必须拦下并给出合法值清单
+            assertTrue(ex.getMessage().contains("latencyMs"), "实际=" + ex.getMessage());
+            assertTrue(ex.getMessage().contains("name"), "报错要列出合法值，实际=" + ex.getMessage());
+            verify(connections, never()).list(any());
+        }
+
+        @Test
+        void unknownSortOrderIsRejected() {
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                            args("sortOrder", "descending")));
+            verify(connections, never()).list(any());
+        }
+
+        @Test
+        void mistypedArgumentNameIsRejectedWithTheLegalParameterList() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_connections", "list",
+                            args("keyword", "order", "page_Size", "5")));
+            // 拼错的参数名被静默忽略时，模型以为分页生效了、实际拿到默认第一页
+            assertTrue(ex.getMessage().contains("page_Size"), "实际=" + ex.getMessage());
+            assertTrue(ex.getMessage().contains("pageSize"), "报错要列出合法参数名，实际=" + ex.getMessage());
+            verify(connections, never()).list(any());
+        }
+
+        @Test
+        void readOnlyListActionRejectsConfirmAsUnknownArgument() {
+            // confirm 是写动作的语义：出现在只读 list 里说明调用端拼错了动作，报错比忽略更能暴露
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_platform_links",
+                            "list", args("confirm", Boolean.TRUE)));
+            verify(platform, never()).list();
+        }
+
+        @Test
+        void resourceEnumValidationBehaviorIsUnchanged() {
+            // 2026-11-19 严格化不得回归：matchMode/productTypes 的既有枚举校验仍在
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_resources", "search",
+                            args("matchMode", "__NOT_A_MODE__")));
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_resources", "search",
+                            args("productTypes", Arrays.asList("__NOT_A_PRODUCT__"))));
+        }
+
+        // ── ② session 配额回显 ────────────────────────────────────────
+
+        @Test
+        void sessionEchoesThreeTierQuotaUsageAndRemaining() {
+            long now = System.currentTimeMillis();
+            io.github.dengmeiluan.infra.mcp.key.McpKeyRecord record =
+                    new io.github.dengmeiluan.infra.mcp.key.McpKeyRecord();
+            record.setRequestsPerMinute(60);
+            record.setWindowStart(now);
+            record.setWindowCount(10L);
+            record.setDailyQuota(5000L);
+            record.setDayKey(io.github.dengmeiluan.infra.mcp.key.McpKeyRecord.utcDayKey(now));
+            record.setDayCount(100L);
+            record.setMonthlyQuota(100000L);
+            record.setMonthKey(io.github.dengmeiluan.infra.mcp.key.McpKeyRecord.utcMonthKey(now));
+            record.setMonthCount(2000L);
+            when(keyService.findById("k1")).thenReturn(record);
+
+            Object result = invoker.invoke(storePrincipal("k1", "infra:connection:view"),
+                    "infra_session", "session", args());
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> quota = (Map<String, Object>) ((Map<String, Object>) result).get("quota");
+            assertEquals(Boolean.TRUE, quota.get("enforced"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> minute = (Map<String, Object>) quota.get("minute");
+            assertEquals(10L, minute.get("used"));
+            assertEquals(50L, minute.get("remaining"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> day = (Map<String, Object>) quota.get("day");
+            assertEquals(100L, day.get("used"));
+            assertEquals(4900L, day.get("remaining"));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> month = (Map<String, Object>) quota.get("month");
+            assertEquals(2000L, month.get("used"));
+            assertEquals(98000L, month.get("remaining"));
+        }
+
+        @Test
+        void sessionMarksConfigKeyQuotaAsNotEnforced() {
+            // yml bootstrap key 不受配额：如实标注而不是编一个 0——「不用省着用」本身是决策输入
+            Object result = invoker.invoke(principal("infra:connection:view"),
+                    "infra_session", "session", args());
+            @SuppressWarnings("unchecked")
+            Map<String, Object> quota = (Map<String, Object>) ((Map<String, Object>) result).get("quota");
+            assertEquals(Boolean.FALSE, quota.get("enforced"));
+            assertNull(quota.get("day"), "不受配额的 key 不该带用量数字，否则像是在计数");
+        }
+
+        // ── ③ infra_unified_search ────────────────────────────────────
+
+        @Test
+        void unifiedSearchReturnsGroupedResultsTrimmedToKeyPermissions() {
+            io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc doc =
+                    new io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc();
+            doc.setObjectType("CONNECTION");
+            doc.setObjectKey("c1");
+            doc.setTitle("行情主库");
+            doc.setSubtitle("MySQL 8.0");
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Arrays.asList(doc));
+
+            Object result = invoker.invoke(principal("infra:connection:view"),
+                    "infra_unified_search", "search", args("q", "行情", "limit", "5"));
+
+            assertTrue(result instanceof List, "返回形状应与 REST 一致（分组数组）");
+            @SuppressWarnings("unchecked")
+            List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> groups =
+                    (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>) result;
+            assertEquals(1, groups.size());
+            assertEquals("CONNECTION", groups.get(0).getObjectType());
+            assertEquals("连接", groups.get(0).getLabel());
+            assertEquals("c1", groups.get(0).getItems().get(0).getObjectKey());
+            // object_type 白名单按 key 权限下推：只有 connection:view 时不得出现 PLATFORM_LINK
+            @SuppressWarnings("rawtypes")
+            ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
+            verify(unifiedSearch).search(any(), any(), types.capture(),
+                    org.mockito.ArgumentMatchers.anyInt());
+            assertEquals(Collections.singletonList("CONNECTION"), types.getValue());
+        }
+
+        @Test
+        void unifiedSearchRejectsCallerWithoutEitherViewPermission() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:config:view"),
+                            "infra_unified_search", "search", args("q", "行情")));
+            assertNotNull(ex);
+            verify(unifiedSearch, never()).search(any(), any(), any(),
+                    org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        void unifiedSearchWithoutMapperSaysNotAssembledInsteadOfReturningEmpty() {
+            // 不能把「投影面未装配」伪装成「没有命中」——空结果会被模型当成事实
+            McpToolInvoker bare = new McpToolInvoker(platform, connections, resources);
+            McpException ex = assertThrows(McpException.class, () ->
+                    bare.invoke(principal("infra:connection:view"),
+                            "infra_unified_search", "search", args("q", "行情")));
+            assertTrue(String.valueOf(ex.getMessage()).contains("未装配"), "实际=" + ex.getMessage());
         }
     }
 

@@ -49,6 +49,33 @@ public class McpToolRegistry {
                         + "返回 paired=false 表示没配上对——绝不可当成「两边一样」）。全部只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config", "diff"), true,
                 configCenterProperties());
+        /*
+         * 2026-11-19 P0：REST /api/infrastructure/search（命令面板）的 MCP 暴露。
+         * 为什么值得单独一个工具：跨中心定位对象时，外部 agent 只能
+         * infra_connections + infra_platform_links 各查一次再自己对齐关键词口径；
+         * 统一搜索一张投影表一次出全（title 精确档 + search_text 分词档双路召回）。
+         * 检索范围如实声明：RESOURCE 分区暂不在此工具返回（行级授权缺口，
+         * 见 InfrastructureUnifiedSearchService#searchableObjectTypes 的说明），
+         * 需要检索资源目录请用 infra_resources.search。
+         */
+        register("infra_unified_search",
+                "统一搜索：一次输入同时检索连接目录与平台链接并按 objectType 分组返回"
+                        + "（search，只读；title 精确匹配置顶，search_text 分词模糊召回）。"
+                        + "门禁是 infra:connection:view 或 infra:resource-locator:view 任一，"
+                        + "结果再按本 key 的权限裁剪分组：只有连接权看不到 PLATFORM_LINK 分组，反之亦然"
+                        + "——空结果可能是「无命中」也可能是「无对应域查看权」，先 infra_session 自检。"
+                        + "检索范围刻意不含资源（RESOURCE 分区有行级授权缺口）：找库/表/Topic 请用 "
+                        + "infra_resources.search。q 空白/超长返回空分组而非报错（与命令面板一致）；"
+                        + "limit 收敛到 [1,20]。",
+                Arrays.asList("search"), true, unifiedSearchProperties());
+    }
+
+    /** 统一搜索的参数集（与 REST 端点 q/limit 同名同义）。 */
+    private static Map<String, Object> unifiedSearchProperties() {
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("q", property("string", "检索关键词（必填；空白/超长返回空分组而非报错）"));
+        properties.put("limit", property("integer", "条目总数上限，默认 8，上限 20"));
+        return properties;
     }
 
     /** 服务配置中心各 action 的参数集。 */

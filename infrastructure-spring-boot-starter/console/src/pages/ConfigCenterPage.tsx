@@ -572,6 +572,11 @@ export default function ConfigCenterPage() {
   const [xnsNamespaceFilter, setXnsNamespaceFilter] = useState<string[]>([]);
   /** 每个命名空间内选中的 group 前缀族（按 namespaceId 分别记，互不干扰）。 */
   const [xnsPrefixFilter, setXnsPrefixFilter] = useState<Record<string, string>>({});
+  /*
+   * 2026-11-19：xns 前缀族 chips 的展开出口——此前「…另有 N 族」是死文案，
+   * 第 9 族之后只能靠检索框绕，点不到就是没有。
+   */
+  const [xnsPrefixExpanded, setXnsPrefixExpanded] = useState(false);
   const xnsNamespaceStats = useMemo(() => {
     const counters = new Map<string, number>();
     for (const row of xnsBaseMatches) {
@@ -653,10 +658,14 @@ export default function ConfigCenterPage() {
     setXnsReveal((prev) => ({ ...prev, [namespaceId]: current + XNS_REVEAL_STEP }));
   }, []);
   useEffect(() => {
-    // 关键字变了就回到"每组 30 行"的初始视图，避免残留旧的展开量让人以为筛漏了
+    // 关键字变了就回到"每组 30 行"的初始视图，避免残留旧的展开量让人以为筛漏了。
+    // 2026-11-19：前缀族 chips 的展开态一并复位（兵蚁审查：展开态跨场景残留，
+    // 换过滤条件后仍全量铺开，看起来像"筛了没反应"）。
     setXnsReveal({});
     setXnsNamespaceFilter([]);
     setXnsPrefixFilter({});
+    setXnsPrefixExpanded(false);
+    setRailPrefixExpanded(false);
   }, [groupFilter, xnsMode]);
 
   /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
@@ -705,11 +714,35 @@ export default function ConfigCenterPage() {
   }, [groups, groupFilter]);
 
   /*
+   * 2026-11-19：主搜框的「分组命中」（用户实报：配置中心"没有按照 group 检索"）。
+   *
+   * 顶部关键字是**下推给 Nacos 的 dataId 检索**，不匹配 group；而分组检索框藏在左栏目录里，
+   * 用户自然会在主框里打分组名（如 "redis"），得到 0 条就以为检索坏了。
+   * 这里把主框关键字同时拿去子串匹配分组目录，命中就在列表顶上给一排 chips——
+   * 点 chip = "我其实想找这个分组"：选中该组并清掉关键字（不清的话 dataId 检索
+   * 与分组过滤求交，几乎必然空集，等于让用户再撞一次墙）。
+   */
+  const keywordGroupHits = useMemo(() => {
+    const needle = debouncedKeyword.trim().toLowerCase();
+    if (!needle || xnsMode) {
+      return [] as Array<[string, number]>;
+    }
+    return groups
+      .filter(([group]) => group.toLowerCase().includes(needle))
+      .slice(0, 12);
+  }, [groups, debouncedKeyword, xnsMode]);
+
+  /*
    * 2026-11-19：左栏此前是 274 个分组的**平铺列表**，只能靠输入框盲搜；而跨命名空间面板
    * 早就有「前缀族」chips（clusterByPrefix，带单测）。这里把同一能力补到左栏——
    * 扫读"onshore 那一族有哪些"不再需要一边打字一边猜。
    */
   const [railPrefix, setRailPrefix] = useState<string | null>(null);
+  /*
+   * 2026-11-19：前缀族 chips 的展开出口。此前只显前 6 族、多出来的无声消失——
+   * 生产 prd 有十几族，第 7 族开始的分组等于"点不到"。「另有 N 族」做成按钮而不是死文案。
+   */
+  const [railPrefixExpanded, setRailPrefixExpanded] = useState(false);
   const railPrefixClusters = useMemo(
     () => clusterByPrefix(visibleGroups.map(([group, count]) => ({ group, configCount: count }))),
     [visibleGroups],
@@ -840,7 +873,12 @@ const openConfig = useCallback((entry: ConfigEntry) => {
             placeholder="搜索 Data ID（跨页检索，不含内容）"
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
-            style={{ width: 240 }}
+            /*
+             * 2026-11-19 实拍：240px 放不下整句 placeholder，「搜索 Data ID（跨页检索，…」
+             * 被截成省略号——提示语本身就是这页最容易用错的能力（不含内容检索），截断等于没说。
+             * 300px 实测量身放整句；不用 flex 弹性，读数带右侧还有复制/刷新两钮要保底。
+             */
+            style={{ width: 300 }}
           />
           {/* 2026-11-19：改用共用组件 CopyViewLinkButton——三个中心同一实现，避免各写一份。 */}
           <CopyViewLinkButton />
@@ -977,7 +1015,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                   >
                     全部 {visibleGroups.length}
                   </button>
-                  {railPrefixClusters.slice(0, 6).map((cluster) => (
+                  {railPrefixClusters.slice(0, railPrefixExpanded ? railPrefixClusters.length : 6).map((cluster) => (
                     <button
                       key={cluster.prefix}
                       type="button"
@@ -990,6 +1028,28 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                       {cluster.prefix} {cluster.rows.length}
                     </button>
                   ))}
+                  {!railPrefixExpanded && railPrefixClusters.length > 6 ? (
+                    <button
+                      type="button"
+                      className="config-center-rail-prefix"
+                      onClick={() => setRailPrefixExpanded(true)}
+                      title={`展开其余 ${railPrefixClusters.length - 6} 个前缀族`}
+                      style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', color: 'var(--qh-text-secondary)' }}
+                    >
+                      …另有 {railPrefixClusters.length - 6} 族
+                    </button>
+                  ) : null}
+                  {railPrefixExpanded && railPrefixClusters.length > 6 ? (
+                    <button
+                      type="button"
+                      className="config-center-rail-prefix"
+                      onClick={() => setRailPrefixExpanded(false)}
+                      title="收起前缀族，回到前 6 族"
+                      style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', color: 'var(--qh-text-secondary)' }}
+                    >
+                      收起 ‹
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
               <button
@@ -1168,7 +1228,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                       >
                         全部 {nsGroup.rows.length}
                       </button>
-                      {prefixClusters.slice(0, 8).map((cluster) => (
+                      {prefixClusters.slice(0, xnsPrefixExpanded ? prefixClusters.length : 8).map((cluster) => (
                         <button
                           key={cluster.prefix}
                           type="button"
@@ -1189,10 +1249,25 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                           {cluster.prefix} {cluster.rows.length}
                         </button>
                       ))}
-                      {prefixClusters.length > 8 ? (
-                        <span style={{ fontSize: 12, opacity: 0.6, alignSelf: 'center' }}>
-                          …另有 {prefixClusters.length - 8} 族（用上方检索框缩小范围）
-                        </span>
+                      {!xnsPrefixExpanded && prefixClusters.length > 8 ? (
+                        <button
+                          type="button"
+                          onClick={() => setXnsPrefixExpanded(true)}
+                          title={`展开其余 ${prefixClusters.length - 8} 个前缀族`}
+                          style={{ padding: '1px 8px', borderRadius: 999, border: 0, cursor: 'pointer', fontSize: 12, background: 'transparent', color: 'var(--qh-text-secondary)' }}
+                        >
+                          …另有 {prefixClusters.length - 8} 族
+                        </button>
+                      ) : null}
+                      {xnsPrefixExpanded && prefixClusters.length > 8 ? (
+                        <button
+                          type="button"
+                          onClick={() => setXnsPrefixExpanded(false)}
+                          title="收起前缀族，回到前 8 族"
+                          style={{ padding: '1px 8px', borderRadius: 999, border: 0, cursor: 'pointer', fontSize: 12, background: 'transparent', color: 'var(--qh-text-secondary)' }}
+                        >
+                          收起 ‹
+                        </button>
                       ) : null}
                     </div>
                   )}
@@ -1275,7 +1350,52 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           </div>
         </Modal>
 
-        <section className="config-center-list" hidden={xnsMode} data-roving-selector="button.config-center-row" onKeyDown={handleRovingKeyDown}>
+        {/*
+          2026-11-19：右侧主区包一层 config-center-main——「分组命中 chips」与列头必须放在
+          滚动容器**外面**（列表一滚表头就消失），也不能直接塞进 body grid（会多出一列）。
+          包裹层只在非 xns 模式显示，与原来 section 上的 hidden={xnsMode} 语义一致。
+        */}
+        <div className="config-center-main" hidden={xnsMode}>
+        {/* 主搜框的分组命中（2026-11-19）：用户在顶部搜分组名是本能动作，
+            0 条命中 + 无出口 = "检索坏了"。chips 点击=选中该分组并清关键字（见 keywordGroupHits 注释）。 */}
+        {!entriesLoading && keywordGroupHits.length ? (
+          <div className="config-center-kw-group-hits">
+            <span className="config-center-kw-group-label">分组命中 {keywordGroupHits.length}</span>
+            {keywordGroupHits.map(([group, count]) => (
+              <button
+                key={group}
+                type="button"
+                className="config-center-kw-group-chip"
+                title={`选中分组 ${group}（${count} 条配置），并清除 Data ID 关键字`}
+                /* 圆角内联同本页既有 chips 先例（CSS 层不写 999px 裸字面量，F4 纪律） */
+                style={{ borderRadius: 999 }}
+                onClick={() => {
+                  setActiveGroup(group);
+                  setKeyword('');
+                }}
+              >
+                {group} · {count}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <section className="config-center-list" data-roving-selector="button.config-center-row" onKeyDown={handleRovingKeyDown}>
+          {/*
+            列头（2026-11-19 实拍修复）：此前右侧五行信息（文件名/分组/public/格式/—）全裸排、
+            无表头，读者只能靠猜「—那一列是什么」。列宽与行网格共用同一套轨道（见 CSS），
+            「对比」列对齐行尾常显的环境对比钮。
+            兵蚁审查修正：列头必须在滚动容器**内**且 sticky——放外面时 Windows 经典滚动条
+            （约 15px）只占行区不占列头，四轨整体比行右偏一个滚动条宽，对齐落空；
+            sticky + 不透明底让表头钉顶且天然同宽同偏移（mcp-stage-head 同款判例）。
+          */}
+          {!entriesLoading && !entriesFailed && entries.length ? (
+            <div className="config-center-list-head" aria-hidden="true">
+              <span>数据文件</span>
+              <span>分组</span>
+              <span>格式</span>
+              <span>对比</span>
+            </div>
+          ) : null}
           {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
           {!entriesLoading && entriesDenied ? (
             <div className="connection-empty-state">
@@ -1361,9 +1481,15 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                   <Space size={6}>
                     {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
                     <SemanticTag tone="neutral">{entry.format}</SemanticTag>
-                    <Typography.Text type="secondary" className="config-center-row-size">
-                      {entry.sizeBytes === null ? '—' : `${entry.sizeBytes} 字符`}
-                    </Typography.Text>
+                    {/* 2026-11-19：size 列只在真有值时渲染。列表端点恒返 null
+                        （DefaultInfrastructureConfigCenterService 组装列表时就不填 sizeBytes，
+                        只有读单份原文才有长度），实拍整列「—」是死列白占宽度；
+                        原文长度在内容抽屉里已有展示，这里不伪造数据。 */}
+                    {entry.sizeBytes != null ? (
+                      <Typography.Text type="secondary" className="config-center-row-size">
+                        {entry.sizeBytes} 字符
+                      </Typography.Text>
+                    ) : null}
                   </Space>
                 </button>
                 {namespaces.length > 1 ? (
@@ -1378,6 +1504,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               </div>
             ))}
         </section>
+        </div>
       </div>
 
       <ConfigContentDrawer

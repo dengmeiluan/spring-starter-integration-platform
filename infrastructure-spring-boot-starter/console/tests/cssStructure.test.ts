@@ -232,7 +232,25 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
 // 窄档折行两条、平台链接页页头/页脚折行一组；已跑 deadStyleSelectors 确认 0 死样式后上调。
 // 2026-11-19 +5：窄档表格列名（data-label ::before 三条）+ 并行会话同期新增；
 // 已跑 deadStyleSelectors 确认 0 死样式后按实测上调。
-const STYLE_LINE_BASELINE = 7904;
+/* **2026-11-19 +32：三板块布局标杆化批次上调：7904 → 7976（实测值）。**
+ *
+ * 背景：用户实拍吐槽三板块（MCP 接入/服务配置/接入与规则）"无法展开收起、
+ * 名字看不全、扁平化不等于无区分、不如 ES 控制台质感"。本批把三页拉到
+ * ConfigCenter/ResourceLocator 的标杆水位（折叠/拖拽/分批三件套）。
+ *
+ * 净增来源全部在 config-center.css（Lead 域）：
+ *   ① 配置列表列头四轨（与行同参对齐，修复"五行信息裸排无表头靠猜"实拍）；
+ *   ② 主搜框分组命中 chips 三条（修复"没有按照 group 检索"实报）；
+ *   ③ 右侧主区包裹层两条（表头钉在滚动容器外，滚列表不丢表头）；
+ *   ④ 对比钮常显化重写（删 opacity 悬停显形，净 -2）；
+ *   ⑤ 拖拽手柄中线两条（左右栏分隔可见化，实拍"边界模糊"）；
+ *   ⑥ 同步删除冗余 .config-center-row:hover（-4，预算守卫逼出的真删）。
+ * 并行工蚁 W1/W4 的 CSS 净增被预算红色警报压到 +2/0（样式走内联/复用，
+ * 日后统一入 CSS 时需同步删内联值——见其交接风险）。
+ *
+ * 上调前已跑 deadStyleSelectors 确认 0 死样式；列头/chips 类名均有
+ * configCenterTests 契约锁定。复核口径：src/styles/*.css 合计 7976 行。 */
+const STYLE_LINE_BASELINE = 7976;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Result, Skeleton, Tooltip, Typography, message } from 'antd';
+import { Button, Result, Skeleton, Space, Tooltip, Typography, message } from 'antd';
 import { CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   KEYWORD_MODES,
@@ -171,6 +171,87 @@ export default function SourcesPage() {
   // 规则草稿：null = 未编辑（展示后端生效值）。一旦编辑就以草稿为准，直到「重置」或切换来源。
   const [draft, setDraft] = useState<RuleDraft | null>(null);
   const [draftSourceId, setDraftSourceId] = useState<string | null>(null);
+
+  // ── 2026-11-19：契约侧栏三件套——拖宽 / 折行开关 / 目录分批 ──────────────────
+  // 契约栏此前死宽 380px，但「正确宽度」因接入方而异：等宽 yml 想少横滚就拖宽、
+  // 想给来源目录让路就拖窄。参照 ConfigCenterPage 的 startRailResize 范式把决定权
+  // 交还拖拽：钳制 260~560、双击复位 380、宽度记忆 localStorage（布局样式走内联
+  // style——本轮样式行数配额为 0，见预算红色警报）。
+  const CONTRACT_RAIL_DEFAULT_WIDTH = 380;
+  const CONTRACT_RAIL_MIN_WIDTH = 260;
+  const CONTRACT_RAIL_MAX_WIDTH = 560;
+  const [contractWidth, setContractWidth] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem('infra.sources.contractWidth.v1'));
+      return Number.isFinite(raw) && raw >= CONTRACT_RAIL_MIN_WIDTH && raw <= CONTRACT_RAIL_MAX_WIDTH
+        ? Math.round(raw)
+        : CONTRACT_RAIL_DEFAULT_WIDTH;
+    } catch {
+      return CONTRACT_RAIL_DEFAULT_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.sources.contractWidth.v1', String(contractWidth));
+    } catch { /* 隐私模式：只失去记忆，不影响本次会话 */ }
+  }, [contractWidth]);
+  // 手柄在契约栏**左缘**：鼠标向左拖 = 变宽（与 ConfigCenter 左栏的向右拖变宽方向相反）。
+  const startContractResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = contractWidth;
+    const onMove = (move: MouseEvent) => {
+      const next = Math.min(
+        CONTRACT_RAIL_MAX_WIDTH,
+        Math.max(CONTRACT_RAIL_MIN_WIDTH, Math.round(startWidth + (startX - move.clientX))),
+      );
+      setContractWidth(next);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [contractWidth]);
+  // 悬停高亮走 state 而不是 CSS :hover——本轮样式行数配额为 0（预算红色警报），
+  // 换来的是拖拽热区仍有「悬停变色」的可供性反馈。
+  const [handleHovered, setHandleHovered] = useState(false);
+  // ≤1180 时两列收成单列（sources.css @media），手柄没有可调的第二列——不渲染，
+  // 也免去它在 flex 列里留出一截幽灵间隔。
+  const [wideLayout, setWideLayout] = useState(
+    () => window.matchMedia('(min-width: 1181px)').matches,
+  );
+  useEffect(() => {
+    const mql = window.matchMedia('(min-width: 1181px)');
+    const onChange = (event: MediaQueryListEvent) => setWideLayout(event.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  // 折行开关：默认**不折**——yml 的层级靠缩进表达，折行会把层级读散（sources.css 里
+  // 同一条结论的注释早于本开关存在）；需要逐字读长行时再打开，状态记忆。
+  const [contractWrapped, setContractWrapped] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('infra.sources.wrapLines.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleContractWrap = useCallback(() => {
+    setContractWrapped((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem('infra.sources.wrapLines.v1', next ? '1' : '0');
+      } catch { /* 隐私模式：只失去记忆 */ }
+      return next;
+    });
+  }, []);
+
+  // 来源目录分批：来源通常不多，但目录此前是全量平铺——真有 30+ 来源时一次渲染、
+  // 一次滚到底。默认 12 条，「显示更多」按批展开（与平台链接页同一批次口径）。
+  const DIRECTORY_BATCH_SIZE = 12;
+  const [directoryLimit, setDirectoryLimit] = useState(DIRECTORY_BATCH_SIZE);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -423,7 +504,10 @@ export default function SourcesPage() {
       ) : null}
 
       {ordered.length ? (
-        <div className="sources-body">
+        <div
+          className="sources-body"
+          style={{ gridTemplateColumns: `minmax(0, 1fr) 6px ${contractWidth}px`, columnGap: 12 }}
+        >
           <div className="sources-main">
           <section className="sources-directory" aria-label="来源目录">
             <div className="sources-directory-head" aria-hidden="true">
@@ -434,7 +518,7 @@ export default function SourcesPage() {
               <span className="is-num">命中项</span>
               <span className="is-num">规则</span>
             </div>
-            {ordered.map((item) => {
+            {ordered.slice(0, directoryLimit).map((item) => {
               const active = selected?.sourceId === item.sourceId;
               return (
                 <button
@@ -469,6 +553,18 @@ export default function SourcesPage() {
                 </button>
               );
             })}
+            {/* 2026-11-19：目录分批出口——只报「还有几个」，不做跳转；
+                间距走内联（样式配额 0），与行内边距同基线。 */}
+            {ordered.length > directoryLimit ? (
+              <Button
+                size="small"
+                type="text"
+                style={{ margin: '6px 0 0 10px' }}
+                onClick={() => setDirectoryLimit((limit) => limit + DIRECTORY_BATCH_SIZE)}
+              >
+                显示更多（还有 {(ordered.length - directoryLimit).toLocaleString()} 个）
+              </Button>
+            ) : null}
             <p className="sources-directory-note">
               跨源按优先级合并：数字小的先命中，重复资源只保留高优先级来源。
             </p>
@@ -476,22 +572,67 @@ export default function SourcesPage() {
           {guide}
           </div>
 
+          {/*
+            2026-11-19：拖宽手柄做成 grid 独立一列（6px），不用 absolute——页面根是
+            滚动容器，贴边绝对定位会被裁掉（ConfigCenter 同款教训，见其 L1049 注释）。
+            高亮/光标走内联 style + state：本轮样式行数配额为 0。
+          */}
+          {wideLayout ? (
+            <div
+              className="sources-rail-handle"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="拖拽调整契约栏宽度，双击恢复默认"
+              title="拖拽调整宽度；双击恢复 380px"
+              onMouseDown={startContractResize}
+              onDoubleClick={() => setContractWidth(CONTRACT_RAIL_DEFAULT_WIDTH)}
+              onMouseEnter={() => setHandleHovered(true)}
+              onMouseLeave={() => setHandleHovered(false)}
+              style={{
+                cursor: 'ew-resize',
+                alignSelf: 'stretch',
+                background: handleHovered ? 'var(--qh-border)' : 'transparent',
+                transition: 'background var(--infra-duration-feedback) var(--infra-ease-feedback)',
+              }}
+            />
+          ) : null}
+
           <aside className="sources-contract" aria-label="来源契约">
             {selected ? (
               <>
                 <div className="sources-contract-head">
                   <span className="sources-contract-title">{selected.sourceLabel}</span>
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<CopyOutlined />}
-                    aria-label="复制契约骨架"
-                    onClick={() => void copy(selected.contract, `${selected.sourceLabel}契约`)}
-                  >
-                    复制契约
-                  </Button>
+                  <Space size={2}>
+                    {/* 2026-11-19：折行开关（默认不折，状态记忆）。折行表现走内联 style
+                        切换 pre / pre-wrap（CSS 基线已改为 pre）——样式配额 0。 */}
+                    <Button
+                      size="small"
+                      type="text"
+                      aria-pressed={contractWrapped}
+                      title={contractWrapped
+                        ? '长行正在折行显示；点击改回横向滚动（yml 层级靠缩进表达，不折更可读）'
+                        : '长行横向滚动；点击改为折行显示（逐字读长行时用）'}
+                      onClick={toggleContractWrap}
+                    >
+                      {contractWrapped ? '关闭折行' : '开启折行'}
+                    </Button>
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<CopyOutlined />}
+                      aria-label="复制契约骨架"
+                      onClick={() => void copy(selected.contract, `${selected.sourceLabel}契约`)}
+                    >
+                      复制契约
+                    </Button>
+                  </Space>
                 </div>
-                <pre className="sources-contract-code">{selected.contract}</pre>
+                <pre
+                  className="sources-contract-code"
+                  style={{ whiteSpace: contractWrapped ? 'pre-wrap' : 'pre', wordBreak: contractWrapped ? 'break-word' : 'normal' }}
+                >
+                  {selected.contract}
+                </pre>
 
                 {/* 匹配规则：生效值 + 可编辑草稿 + 可复制的 yml。
                     这里不是「展示一张表」——规则是这份配置里唯一需要人反复调的东西，
@@ -647,7 +788,10 @@ export default function SourcesPage() {
                         ；控制台不写入配置——复制下面的片段到宿主
                         <code>application.yml</code>，重启后生效。
                       </p>
-                      <pre className="sources-contract-code">
+                      <pre
+                        className="sources-contract-code"
+                        style={{ whiteSpace: contractWrapped ? 'pre-wrap' : 'pre', wordBreak: contractWrapped ? 'break-word' : 'normal' }}
+                      >
                         {draftError ? '（先修正上面的问题，再复制）' : draftToYaml(selected.sourceId, draft as RuleDraft)}
                       </pre>
                     </div>

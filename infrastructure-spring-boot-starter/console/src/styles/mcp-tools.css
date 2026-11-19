@@ -59,9 +59,13 @@
 /* ===== 工作台骨架：左编号竖排 tab + 右 stage =====
    行用 `minmax(0, 1fr)` 且 align-items: stretch：stage 必须被**约束**在剩余高度里，
    才能成为滚动容器。只写 overflow-y:auto 不够——grid 隐式行是 auto，会跟着内容长高，
-   于是 stage 永远"不需要"滚动（2026-11-18 实测 stageScrollH === stageClientH）。 */
-.mcp-workbench { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 176px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 16px; align-items: stretch; min-width: 0; }
+   于是 stage 永远"不需要"滚动（2026-11-18 实测 stageScrollH === stageClientH）。
+   列模板走 --mcp-rail-cols 变量（2026-11-19 拖宽/收起）：JSX 只下发变量值，≤1024 的单列降级照常覆盖本声明——直接内联 gridTemplateColumns 会压过媒体查询。
+   默认值在此声明（组件运行时布局变量，不是设计令牌，故不进 tokens.css）——
+   var() 引用守卫要求所有引用可解析，且声明即文档：不拖不收时就是默认三列。 */
+.mcp-workbench { --mcp-rail-cols: 176px 6px minmax(0, 1fr); flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: var(--mcp-rail-cols); grid-template-rows: minmax(0, 1fr); gap: 16px; align-items: stretch; min-width: 0; }
 .mcp-rail { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* 2026-11-19 rail 右缘拖宽手柄（6px 独立列）：grid 列而不是 rail 内 absolute——滚动容器会裁掉越界子元素（ConfigCenter 实测教训）；双击复位 176px 在 JSX。 */ .mcp-rail-handle { height: 100%; cursor: col-resize; } .mcp-rail-handle:hover { background: var(--qh-border); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 /* 导航项：透明底 + 2×16px 品牌短竖条（F6 通道二）。用 border-left 上色会随 lg 圆角
    弯成一段弧、并随内容高度拉成通栏色带；短竖条是独立几何件，高度不随条目内容变化。 */
 .mcp-rail-item { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 8px 10px; border: 0; background: transparent; border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text-secondary); font: inherit; }
@@ -381,7 +385,7 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 
 /* ===== 窄视口：1024 以下 Inspector 折进台账（不做抽屉），760 以下全单列 ===== */
 @media (max-width: 1024px) {
-  .mcp-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .mcp-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } /* 窄档 rail 横排没有右缘可拖：手柄藏掉，否则挤成第三行隐式行、stage 顶出滚动约束 */ .mcp-rail-handle { display: none; }
   .mcp-rail { flex-direction: row; flex-wrap: wrap; gap: 4px; }
   .mcp-rail-item { flex: 1 1 132px; }
   .mcp-rail-meta { display: none; }

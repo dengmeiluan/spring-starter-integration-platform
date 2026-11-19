@@ -48,7 +48,7 @@
      --infra-space-3（12px）替代原来那条 border-top（见 .platform-links-grid）。 */
   margin-top: var(--infra-space-3);
 }
-.platform-link-group > .ant-typography {
+/* 2026-11-19：标题外面多包一层 group-head（折叠头按钮落点），选择器跟一步 */ .platform-link-group-head > .ant-typography {
   margin: 12px 0 0;
   font-size: var(--infra-font-size-group);
   font-weight: 600;
@@ -177,7 +177,7 @@
 /* 窄档：组名回到上方（目录轴竖直），条目行三段纵向堆叠，动作列靠右第二行 */
 @media (max-width: 900px) {
   .platform-link-group { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
-  .platform-link-group > .ant-typography { margin: 8px 0 0; }
+  .platform-link-group-head > .ant-typography { margin: 8px 0 0; }
   .platform-link-card .ant-card-body { flex-wrap: wrap; gap: 8px 12px; }
   .platform-link-card .infra-card-head { flex: 1 1 100%; }
   .platform-link-main { flex: 1 1 100%; }

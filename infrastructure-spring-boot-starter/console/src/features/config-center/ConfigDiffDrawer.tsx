@@ -4,6 +4,7 @@ import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd
 import SemanticTag from '../../components/SemanticTag';
 import type { ConfigDiff } from '../../api/configCenter';
 import { diffLinesForView } from './diffView';
+import { classifyConfigLine } from './configLineTokenize';
 
 /**
  * 跨环境配置对比抽屉。
@@ -50,9 +51,20 @@ export default function ConfigDiffDrawer({
   onPickRightNamespace?: (namespaceId: string) => void;
   candidatesLoading?: boolean;
 }) {
-  const summary = diff
-    ? `+${diff.addedLines} −${diff.removedLines} ~${diff.changedLines}`
-    : '';
+  /*
+   * 2026-11-19：差异摘要（+N −N ~N）此前是一段裸 secondary 文本——三种变化
+   * 共用一个灰字，扫一眼分不清"净新增还是净删除"。改为语义色（增 success/删 error/
+   * 改 warning），保持扁平小字不加徽章：这里要的是"一眼定向"，不是"大字报"。
+   */
+  const summaryNode = diff ? (
+    <Typography.Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+      <span style={{ color: 'var(--qh-success)' }}>+{diff.addedLines}</span>
+      {' '}
+      <span style={{ color: 'var(--qh-error)' }}>−{diff.removedLines}</span>
+      {' '}
+      <span style={{ color: 'var(--qh-warning)' }}>~{diff.changedLines}</span>
+    </Typography.Text>
+  ) : null;
   /*
    * 2026-11-18：长配置对比里真正变化的可能只有几行，其余全是 EQUAL 上下文。
    * 「只看差异」开关 + 差异计数由纯函数 diffView 计算（有单测）。
@@ -77,7 +89,7 @@ export default function ConfigDiffDrawer({
           <SemanticTag tone="neutral">{diff.pairingRule === 'MANUAL' ? '手动配对'
             : diff.pairingRule === 'ENVIRONMENT_NORMALIZED' ? '按环境名归一化配对'
             : '同名配对'}</SemanticTag>
-          <Typography.Text type="secondary">{summary}</Typography.Text>
+          {summaryNode}
         </Space>
       ) : null}
     >
@@ -219,9 +231,9 @@ export default function ConfigDiffDrawer({
                 className={`config-center-diff-row is-${line.kind.toLowerCase()}`}
               >
                 <span className="config-center-diff-num">{line.leftNumber || ''}</span>
-                <span className="config-center-diff-cell">{line.left ?? ''}</span>
+                <span className="config-center-diff-cell">{renderDiffCell(line.left)}</span>
                 <span className="config-center-diff-num">{line.rightNumber || ''}</span>
-                <span className="config-center-diff-cell">{line.right ?? ''}</span>
+                <span className="config-center-diff-cell">{renderDiffCell(line.right)}</span>
               </div>
             ))}
           </div>
@@ -229,4 +241,38 @@ export default function ConfigDiffDrawer({
       ) : null}
     </Drawer>
   );
+}
+
+/*
+ * 2026-11-19：diff 单元格此前是整行纯文本——而对比场景恰恰最需要看清
+ * 「哪个 key、值从什么变到什么」，键名淹没在一整行里等于没标。
+ * 这里复用配置原文抽屉同一分词器 `classifyConfigLine` 给单元格内的行加
+ * 键/等号/值 三段前景分色；行级 added/removed/changed 底色原样保留，只叠前景。
+ *
+ * 为什么类名照挂还要内联 style：`.cc-key/.cc-eq/.cc-val` 的 CSS 选择器作用域
+ * 限定在 `.config-center-content`（原文抽屉的 pre，config-center.css），diff 单元格
+ * 在 `.config-center-diff-body` 里，只挂类不上色。类名保留作语义标记（探针/测试可
+ * querySelector），分色用同值内联 var(--qh-*) 兜底；将来 Lead 放宽那三个类的
+ * 作用域后，两边取值一致，不会打架。
+ */
+function renderDiffCell(text: string | undefined | null): React.ReactNode {
+  const line = text ?? '';
+  if (!line) {
+    return line;
+  }
+  const token = classifyConfigLine(line);
+  if (token.kind === 'kv') {
+    return (
+      <>
+        <span className="cc-key" style={{ color: 'var(--qh-text)' }}>{token.key}</span>
+        <span className="cc-eq" style={{ color: 'var(--qh-text-tertiary)' }}>{token.separator}</span>
+        <span className="cc-val" style={{ color: 'var(--qh-primary)' }}>{token.value}</span>
+      </>
+    );
+  }
+  // 注释行同样复用原文抽屉口径：次级色弱化（类在 diff 作用域不生效，内联兜底）
+  if (token.kind === 'comment') {
+    return <span className="cc-line is-comment" style={{ color: 'var(--qh-text-tertiary)' }}>{line}</span>;
+  }
+  return line;
 }

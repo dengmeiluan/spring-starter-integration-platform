@@ -238,6 +238,20 @@ test('page root manages its own scroll inside the fixed-height shell body', () =
   assert.match(block, /overflow-y:\s*auto/);
 });
 
+test('readout band collapses and groups render in batches (2026-11-19 质量对齐三件套)', () => {
+  // 读数带收起：与连接页/服务配置页同一个 hook、自己的偏好键（各页独立记忆）。
+  // 收起时数字格必须不渲染（不是视觉隐藏）——「收起」要真的让出高度。
+  assert.match(page, /useChromeCollapse\('infra\.platform-links\.overviewCollapsed\.v1'\)/);
+  assert.match(page, /aria-expanded=\{overviewCollapsed \? 'false' : 'true'\}/);
+  assert.match(page, /overviewCollapsed \? null : \(/);
+  // 分组分批：每组默认 12 条，「显示更多」按批补齐；分组超过 4 个时每组给折叠头（默认展开）。
+  assert.match(page, /const GROUP_BATCH_SIZE = 12;/);
+  assert.match(page, /const GROUP_FOLD_THRESHOLD = 4;/);
+  assert.match(page, /group\.items\.slice\(0, limitOfGroup\(group\.group\)\)/);
+  assert.match(page, /显示更多（还有 /);
+  assert.match(page, /aria-expanded=\{!folded\}/);
+});
+
 test('session expiry follows the D1 invariant: guards plus guidance instead of doomed retry', () => {
   assert.match(page, /sessionExpired/);
   // 会话失效时「重试」必败（token 已清），加载失败态换门户引导文案，动作入口前置拦截

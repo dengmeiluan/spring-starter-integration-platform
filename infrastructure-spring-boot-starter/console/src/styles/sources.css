@@ -262,8 +262,8 @@
   font-size: var(--infra-font-size-group);
   line-height: 1.65;
   color: var(--qh-text);
-  white-space: pre-wrap;
-  word-break: break-word;
+  /* 2026-11-19：默认不折（开关走页内联 style + infra.sources.wrapLines.v1 记忆）——yml 层级靠缩进表达，折行会读散层级 */
+  white-space: pre;
 }
 
 .sources-rule-list {
