@@ -22,7 +22,7 @@
 | `lint-guard.mjs` | ESLint 增量守卫：不允许新增 lint 问题。 | — |
 | `preflight-ci.mjs` | CI 本地预演（2026-11-14） | Chrome |
 | `probe-mcp-buttons.mjs` | MCP 页面「按钮逐个点」探针：列出每个工作台里的按钮，点一下，报告发生了什么。 | Chrome |
-| `probe-mcp-consistency.mjs` | 「同一个数在几处出现时是否一致」探针。 | Chrome |
+| `probe-mcp-consistency.mjs` | 「同一个数在几处出现时是否一致」探针。 | Chrome / 自动起预览站 |
 | `probe-mcp-perf.mjs` | MCP 面感知速度探针：首屏、切工作台、排序、过滤各要多久。 | Chrome |
 | `run-tests.mjs` | console 测试运行器：把「会改写源码」的少数测试隔离出来串行跑，其余并行跑。 | — |
 | `typecheck-guard.mjs` | 类型检查守卫（增量式）：不允许新增类型错误。 | — |
@@ -53,7 +53,7 @@
 | 场景 | 命令 |
 |---|---|
 | 提交前 | `npm test`（契约 + 元守卫 + 破坏自检） |
-| 只改样式/布局 | `npm run verify:reachability`（四档 × 十一路由 × 五项，自带预览与 Chrome） |
+| 只改样式/布局 | `npm run verify:reachability`（四档 × 十二路由 × 五项，自带预览与 Chrome） |
 | 要确认可达性守卫自己还活着 | `npm run verify:reachability:bite`（约 6 分钟） |
 | 部署到宿主后 | `npm run verify:host -- --base http://127.0.0.1:7788/quotehub` |
 | 只想确认宿主供出的是最新产物 | `npm run verify:deployed -- --port 7788 --context /quotehub` |

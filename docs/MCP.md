@@ -361,7 +361,7 @@ errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
 
 - 窗口口径与截断诚实性、裸 `loadCalls()` 计数为 0、导出跟随筛选、`loadCalls` 作用域；
 - **可达性**：四档（1440×606 / 1280×720 / 768×1024 / 390×844）× 六页（含 MCP 五个工作台
-  + 一个「跑完协议自检」的交互态）× **五项**，共 220 条断言
+  + 两个交互态：跑完协议自检 / 签发表单打开）× **五项**，共 240 条断言
   （`npm run verify:reachability`，自带预览与 headless Chrome，已进 CI）；
 - **跨处一致性**（`npm run probe:mcp-consistency -- --start-preview --fail-on-mismatch`，已进 CI）：
   同一个数在 rail 徽标、信号带、各工作台 KPI 与清单标题里必须说同一个值。
