@@ -1736,3 +1736,38 @@ test('R33: 「复制 key 失败」toast 附「轮换」动作——提示即出�
   // 承载，再弹一条「已轮换…」是叠床架屋。只禁 toast 形态：弹窗标题是设计内承载，不算违规。
   assert.doesNotMatch(page, /notify\('已轮换/, '轮换成功多出了一条 toast——明文弹窗已是承载，不叠床架屋');
 });
+
+/*
+ * ═══════════════ 2026-11-19 R40：liveCall 粘贴回填（面板体检最后一环闭环） ═══════════════
+ *
+ * <p>斥候档案 P1 项：liveCall 检查恒 warn——面板不持明文密钥无法真实 probe，只能提示
+ * 用 CLI；而 CLI probe 的输出结果没法回到面板，这项永远停在「待人工验证」。
+ * R40 给 liveCall 行一条粘贴通道（文本框 + 确认）。安全红线：**只吃结果不吃密钥**——
+ * 粘贴框只收 probe 输出，页面不得出现任何密钥输入，面板永持明文的既定设计不破。
+ */
+
+test('R40: liveCall 行有「粘贴 probe 结果」入口——只吃结果，不吃密钥（2026-11-19）', () => {
+  assert.match(page, /import \{[^}]*parseProbeOutput[^}]*\} from '\.\/mcpDoctor'/, '页面没有接 probe 输出解析器（回填通道断在解析层）');
+  // 入口必须在 liveCall 行上：贴到别处等于让读者自己找哪项能回填
+  assert.match(page, /check\.key === 'liveCall' \? \([\s\S]{0,900}?粘贴 probe 结果/, '粘贴入口不在 liveCall 行上');
+  // 粘贴框要有可访问名（读屏念得出它收的是什么），placeholder 只描述输出形态
+  assert.match(page, /aria-label="粘贴 probe --json 的输出"/, '粘贴框没有可访问名');
+  assert.match(page, /placeholder="粘贴 probe --json 打出的完整 JSON 输出"/, '粘贴框的占位符没有说清收什么');
+  // 认不出时的行内错误必须存在且留在原地（不动体检结论，见下一条的解析器接线）
+  assert.match(page, /setProbePasteError\('这不是 probe 输出/, '认不出时没有行内错误提示');
+  // 安全红线：全页不得出现密码型输入；粘贴通道的边界 = 只收 probe 输出，不收密钥
+  assert.doesNotMatch(page, /type="password"/, '出现了密码型输入——R40 的边界是只吃结果不吃密钥');
+});
+
+test('R40: 证据注入路径——确认后 liveCall 项就地重算，重跑体检不丢证据（2026-11-19）', () => {
+  // 确认动作必须走解析器，且认不出时不碰体检结论（只报行内错误）
+  assert.match(page, /const evidence = parseProbeOutput\(probeDraft\)/, '确认动作没有走 probe 输出解析器');
+  assert.match(page, /if \(!evidence\) \{/, '认不出时没有早退——硬解会污染 7 项判定');
+  // 证据状态 + 注入路径：确认后用当前体检输入就地重算（不必重发 overview/keys 两个请求）
+  assert.match(page, /const \[probeEvidence, setProbeEvidence\] = useState<ProbeEvidence \| null>\(null\)/, '没有已确认证据的状态');
+  assert.match(page, /const nextInput: DoctorInput = \{ \.\.\.doctorInput, liveCallEvidence: evidence \};/, '确认后没有把证据注进体检输入');
+  assert.match(page, /setDoctorReport\(runMcpDoctor\(nextInput\)\)/, '确认后没有经判定函数重算体检');
+  // 重跑体检也要带上已确认的证据：否则「粘贴完再点运行体检」会把 liveCall 打回 warn，
+  // 用户会以为粘贴丢了（两个接口数据重拉，但证据只来自粘贴，别处无从恢复）
+  assert.match(page, /\.\.\.\(probeEvidence \? \{ liveCallEvidence: probeEvidence \} : \{\}\),/, '重跑体检没有带上已确认的证据');
+});

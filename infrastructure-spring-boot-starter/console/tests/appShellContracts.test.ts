@@ -16,6 +16,7 @@ import { bindSlashFocus, isEditableTarget, shouldAutoSelectKeyword } from '../sr
 import { parseSearchSyntax, SYNTAX_LABELS } from '../src/pages/searchSyntax.ts';
 import { mergeSuggestions, shouldSubmitKeywordOnEnter } from '../src/pages/searchBoxLogic.ts';
 import { stripComments } from './helpers/sourceText.ts';
+import { useAuthStore } from '../src/store/auth.ts';
 
 // ── 原 commandPaletteView.test.ts ────────────────────────────
 {
@@ -77,8 +78,18 @@ test('最近使用映射：未登记类型与重复 key 丢弃', () => {
 });
 
 test('二级动作清单与常用命令', () => {
-  assert.deepEqual(secondaryActionsFor(item('CONNECTION', 'c1')).map((a) => a.key), ['open-connections', 'open-resources']);
-  assert.deepEqual(secondaryActionsFor(item('PLATFORM_LINK', 'p1')).map((a) => a.key), ['open-platform-links']);
+  // 2026-11-19 R41：二级动作挂 infra:resource-locator:view 门——全量断言先授权，
+  // 并补无权裁剪对照（同源过滤的行为面）；finally 恢复空权限集，不泄漏给同文件其他测试
+  try {
+    useAuthStore.setState({ permissions: ['infra:resource-locator:view'] });
+    assert.deepEqual(secondaryActionsFor(item('CONNECTION', 'c1')).map((a) => a.key), ['open-connections', 'open-resources']);
+    assert.deepEqual(secondaryActionsFor(item('PLATFORM_LINK', 'p1')).map((a) => a.key), ['open-platform-links']);
+    useAuthStore.setState({ permissions: [] });
+    assert.deepEqual(secondaryActionsFor(item('CONNECTION', 'c1')).map((a) => a.key), ['open-connections']);
+    assert.deepEqual(secondaryActionsFor(item('PLATFORM_LINK', 'p1')).map((a) => a.key), []);
+  } finally {
+    useAuthStore.setState({ permissions: [] });
+  }
   assert.deepEqual(secondaryActionsFor(item('unknown', 'x')), []);
   assert.ok(EMPTY_STATE_COMMANDS.some((command) => command.label === '只看异常'));
   assert.ok(PALETTE_SYNTAX_HINTS.join(' ').includes('~ 容错'));
@@ -88,14 +99,20 @@ test('二级动作清单与常用命令', () => {
 // Task 4：RESOURCE 若返回空数组，二级面板只剩标题、无处可去——「搜到→点开」主流程
 // 就断在二级态，onOpenItem 仅剩空态最近使用一条路。此断言钉住该分支不许退回空。
 test('RESOURCE 二级动作有唯一出口：打开资源定位抽屉', () => {
-  assert.deepEqual(
-    secondaryActionsFor(item('RESOURCE', 'MYSQL|qa|bond_info')).map((a) => a.key),
-    ['open-resource-detail'],
-  );
-  assert.equal(
-    secondaryActionsFor(item('RESOURCE', 'MYSQL|qa|bond_info'))[0].label,
-    '打开资源定位抽屉',
-  );
+  // 2026-11-19 R41：动作挂 view 门（fail-closed 兜底），授权后才可见；finally 恢复空权限集
+  try {
+    useAuthStore.setState({ permissions: ['infra:resource-locator:view'] });
+    assert.deepEqual(
+      secondaryActionsFor(item('RESOURCE', 'MYSQL|qa|bond_info')).map((a) => a.key),
+      ['open-resource-detail'],
+    );
+    assert.equal(
+      secondaryActionsFor(item('RESOURCE', 'MYSQL|qa|bond_info'))[0].label,
+      '打开资源定位抽屉',
+    );
+  } finally {
+    useAuthStore.setState({ permissions: [] });
+  }
 });
 
 test('keeps RESOURCE groups so the resource palette can render results', () => {

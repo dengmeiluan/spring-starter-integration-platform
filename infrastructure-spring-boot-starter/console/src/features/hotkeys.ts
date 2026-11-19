@@ -20,6 +20,16 @@ export const HOTKEYS: readonly HotkeyEntry[] = [
   { id: 'row-copy', keys: 'Ctrl C', label: '复制焦点行（可见列 JSON，与导出同口径）', domain: '表格' },
   { id: 'row-menu', keys: '右键', label: '行菜单：复制 / 打开详情；列头菜单：隐藏 / 置首 / 冻结', domain: '表格' },
   { id: 'esc', keys: 'Esc', label: '关闭查找条 / 菜单；连接中心清空勾选', domain: '表格' },
+  /*
+   * R43（2026-11-19，DEEP-COMPARE-50）：本战役新增的四类键盘能力补登记——
+   * 「登记了才存在」是本表的立法，新键不登记=功能存在但无人知道（238 批判例）。
+   * 逐条锚点：拖拽柄（ConfigCenter/McpAccess/Sources 三处手柄键盘）、列宽柄+
+   * 排序表头（两主表 columnsKeyboard）、表单 Enter（useModalEnter 两表单）。
+   */
+  { id: 'rail-resize', keys: '← → / Shift+← → / Home', label: '拖拽柄调宽（分组栏/工作台栏/契约栏，±8 / ±24 / 复位）', domain: '表格' },
+  { id: 'col-resize', keys: '← → / Shift+← →', label: '列宽柄微调（±32 / ±96），非排序列 Enter=自适应列宽', domain: '表格' },
+  { id: 'sort-header', keys: 'Enter / Space', label: '聚焦排序列头触发排序（与点击同路径）', domain: '表格' },
+  { id: 'form-enter', keys: 'Enter', label: '表单弹窗内提交（IME 选词让路，确认层在场让路）', domain: '全局' },
 ];
 
 /** 面板分组序：全局在前，表格在后（登记序即展示序） */

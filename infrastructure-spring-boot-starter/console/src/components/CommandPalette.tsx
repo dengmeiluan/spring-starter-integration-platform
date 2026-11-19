@@ -436,6 +436,13 @@ export function CommandPalette(props: CommandPaletteProps) {
               {action.label}
             </button>
           ))}
+          {/* 2026-11-19 R41：动作被权限同源过滤裁空时如实说「没有可用动作」——
+              裸空列表看起来像面板坏了；说出口用户才知道是账号权限问题、该找谁 */}
+          {!secondaryActionsFor(selected).length ? (
+            <Typography.Text type="secondary" className="command-palette-hint">
+              当前账号没有可用动作
+            </Typography.Text>
+          ) : null}
         </div>
       ) : null}
 

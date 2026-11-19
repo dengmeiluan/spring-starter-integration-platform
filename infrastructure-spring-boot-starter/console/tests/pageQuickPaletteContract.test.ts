@@ -49,3 +49,28 @@ test('R15: 平台链接页接线（新增/收起读数走既有处理器）', ()
   assert.match(links, /run: openCreate/, '新增动作没走既有处理器');
   assert.match(links, /run: toggleOverview/, '收起读数动作没走既有处理器');
 });
+
+// ── R38（2026-11-19）：两页动作扩充。锚定到 quickActions 切片再断言，防止
+// 匹配到页面里同名按钮的 onClick——「动作走既有处理器」必须在动作数组里成立。 ──
+
+test('R38: 接入与规则页补「复制契约」动作（既有 copy 处理器，selected 门内注册）', () => {
+  // 「收起/展开接入指引」核实为原生 <details>（无受控处理器）——不造开关是硬约定；
+  // 「复制契约」复用契约栏按钮同一 copy 与同款参数。单源降级态 selected 为 null，
+  // 动作不注册——注册了也是点了没反馈的死动作。
+  const actions = sources.slice(sources.indexOf('const quickActions'), sources.indexOf('<PageQuickPalette'));
+  assert.match(actions, /id: 'src\/copy-contract'/, '缺「复制契约」动作');
+  assert.match(actions, /\.\.\.\(selected \? \[\{/, '复制契约不在 selected 门内——降级态不该注册');
+  assert.match(actions, /run: \(\) => \{ void copy\(selected\.contract/, '复制契约没复用既有 copy 处理器');
+  // hint 必须带拼音首字母（R28 口径）：复制 fù zhì → fz，敲 'fz' 要能命中
+  assert.match(actions, /hint: 'copy fz'/, '复制契约缺拼音首字母 hint（R28 口径）');
+});
+
+test('R38: 平台链接页补「重新读取」动作（既有 load 处理器）', () => {
+  // 两个核实后不造的候选：分组折叠无总开关（toggleGroupFold 是单分组切换，palette
+  // 无具体分组上下文）；「打开管理后台」无页面级动作（window.open 只在卡片内）。
+  const actions = links.slice(links.indexOf('const quickActions'), links.indexOf('<PageQuickPalette'));
+  assert.match(actions, /id: 'links\/reload'/, '缺「重新读取」动作');
+  assert.match(actions, /run: load \},/, '重读动作没走既有 load 处理器');
+  // 每页 2~4 条为宜：动作数锁上限，防止后续往里堆成杂货铺
+  assert.equal((actions.match(/id: 'links\//g) || []).length <= 4, true, '动作超过 4 条——palette 该保持短清单');
+});

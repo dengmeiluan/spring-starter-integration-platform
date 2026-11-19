@@ -10,7 +10,7 @@ import { InfoCard } from '../../components/InfoCard';
 import PermissionButton from '../../components/PermissionButton';
 import type { InfrastructurePlatformLinkVO } from '../../api/infrastructure';
 import { connectionEnvironmentLabel } from '../connections/connectionCapabilities';
-import { formatPlatformLinkUpdatedAt, platformLinkEnvironmentTone } from '../../pages/platformLinksView';
+import { formatPlatformLinkUpdatedAt, platformLinkEnvironmentTone, relativePlatformLinkUpdatedAt } from '../../pages/platformLinksView';
 import type { PlatformLinkEnvironmentTone } from '../../pages/platformLinksView';
 import { MASKED_SECRET, isSecretExpired, remainingSeconds } from '../../pages/secretVisibility';
 
@@ -90,7 +90,12 @@ export interface PlatformLinkCardProps {
  */
 export function PlatformLinkCard(props: PlatformLinkCardProps) {
   const { link } = props;
-  const updatedAtText = formatPlatformLinkUpdatedAt(link.updatedAt);
+  /*
+   * R44：主显相对时间（「3 小时前」，新鲜度扫读），悬停 title 给绝对全值
+   * （对账/复制时间戳场景仍可达）。绝对格式化器保留供跨年/超 30 天回退。
+   */
+  const updatedAtText = relativePlatformLinkUpdatedAt(link.updatedAt);
+  const updatedAtTitle = formatPlatformLinkUpdatedAt(link.updatedAt);
 
   const credentialNode = (() => {
     if (!link.account && !link.hasSecret) {
@@ -145,7 +150,7 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
 
   const footerNode = (
     <div className="platform-link-footer">
-      <Typography.Text type="secondary">
+      <Typography.Text type="secondary" title={link.updatedBy ? `绝对时间：${updatedAtTitle || '—'}` : undefined}>
         {link.updatedBy
           ? `最近由 ${link.updatedBy} 更新${updatedAtText ? ` · ${updatedAtText}` : ''}`
           : '尚未记录更新人'}

@@ -10,7 +10,7 @@ import { stripComments } from './helpers/sourceText.ts';
  * `setPreflightOpen(false)` 在页面上出现 5 次，其中 **2 次在 `runPreflight` 内部**：
  *
  * ```
- * if (快照同步失败)        { setPreflightOpen(false); messageApi.warning('…请刷新来源后重新预检'); return; }
+ * if (快照同步失败)        { setPreflightOpen(false); notify('…请刷新来源后重新预检', { tone: 'warning' }); return; }
  * if (冻结选择已失效/为空) { setPreflightOpen(false); return; }              ← 静默关闭
  * ```
  *
@@ -21,7 +21,8 @@ import { stripComments } from './helpers/sourceText.ts';
  * <h3>契约是什么</h3>
  * 预检弹层一旦关闭，**要么是用户主动关的，要么必须给一句为什么**。
  * 本守卫把 `runPreflight` 里所有关闭点逐条检查：每一处 `setPreflightOpen(false)`
- * 之后都必须有说明（`messageApi.` 或注释标注「用户主动」）。
+ * 之后都必须有说明（notify 反馈或注释标注「用户主动」）。
+ * 2026-11-19 R36：页面反馈从 messageApi 收口 notify，判据同步为 notify 调用形态。
  */
 const page = stripComments(readFileSync(
   new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
@@ -36,9 +37,9 @@ test('runPreflight 内每一处关闭预检都必须有解释', () => {
   const offenses = [];
   lines.forEach((line, index) => {
     if (!/setPreflightOpen\(false\)/.test(line)) return;
-    // 往后看 4 行找解释
+    // 往后看 4 行找解释（2026-11-19 R36：判据从 messageApi.xxx 换成 notify——tone 形态）
     const window = lines.slice(index, index + 5).join('\n');
-    if (/messageApi\.(warning|error|info)\(/.test(window)) return;
+    if (/notify\('/.test(window)) return;
     offenses.push(`${index + 1}: ${line.trim()}`);
   });
 

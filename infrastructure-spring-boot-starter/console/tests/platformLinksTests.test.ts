@@ -545,3 +545,21 @@ test('groupPlatformLinks returns an empty array for empty input', () => {
   assert.deepEqual(groupPlatformLinks([]), []);
 });
 }
+
+// ── R44：相对时间主显 + title 绝对全值（2026-11-19） ──────────────
+{
+  const view = readFileSync(new URL('../src/pages/platformLinksView.ts', import.meta.url), 'utf8');
+  test('R44 relativePlatformLinkUpdatedAt 三档相对 + 跨界回退绝对', () => {
+    // 相对档位与回退守卫锁源码契约(node 测 ts 视图模型,与既有 platformLinksTests 同风格)
+    assert.match(view, /if \(minutes < 1\) return '刚刚'/, '缺「刚刚」档');
+    assert.match(view, /`\$\{minutes\} 分钟前`/, '缺分钟档');
+    assert.match(view, /`\$\{hours\} 小时前`/, '缺小时档');
+    assert.match(view, /`\$\{Math\.floor\(hours \/ 24\)\} 天前`/, '缺天档');
+    assert.match(view, /diffMs < 0 \|\| diffMs > 30 \* 24 \* 3600 \* 1000/, '缺未来时间/超30天回退守卫');
+  });
+  test('R44 卡片主显相对、title 悬停绝对', () => {
+    const card = readFileSync(new URL('../src/features/platform-links/PlatformLinkCard.tsx', import.meta.url), 'utf8');
+    assert.match(card, /const updatedAtText = relativePlatformLinkUpdatedAt\(link\.updatedAt\)/, '主显未走相对时间');
+    assert.match(card, /绝对时间：\$\{updatedAtTitle/, 'title 未挂绝对全值');
+  });
+}

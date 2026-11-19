@@ -50,3 +50,24 @@ test('删除走 deletePreset：名册同步刷新，且不冒泡成所在项的�
   assert.match(controlsSource, /event\.stopPropagation\(\);/, '删除点击冒泡截断——点删除不该顺手应用该布局');
   assert.match(controlsSource, /if \(open\) setPresetCatalog\(loadPresets\(\)\);/, '菜单打开时重读名册（不渲染陈旧列表）');
 });
+
+// R37（2026-11-19）：应用/删除布局的反馈闭环。为什么：应用成功后菜单不关、
+// 表格列突变，用户无从确认「点的那版真的上去了」；删除成功后菜单还开着，
+// 不响一声会像没点上。保存不需要——取名弹窗关闭本身就是反馈。
+test('R37: 应用/删除布局都有 notify 反馈（保存不需要——弹窗关闭即反馈）', () => {
+  assert.match(
+    pageSource,
+    /notify\(`已应用布局 \$\{name\}`, \{ tone: 'success' \}\)/,
+    '应用成功：notify success 带布局名——在页面注入的 applyColumnPreset 回调里发（哑组件不接 notify 语义）',
+  );
+  assert.match(
+    controlsSource,
+    /notify\(`已删除布局 \$\{entry\.name\}`\)/,
+    '删除成功：notify（缺省 info 档）带布局名——与应用同款结构',
+  );
+  assert.doesNotMatch(
+    controlsSource,
+    /已保存布局/,
+    '保存成功不得加 notify：取名弹窗关闭即反馈（多一声是噪音）',
+  );
+});

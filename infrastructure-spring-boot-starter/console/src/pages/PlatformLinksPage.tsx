@@ -308,11 +308,19 @@ export default function PlatformLinksPage() {
     );
   }
 
-  /* CMP R15（2026-11-19）：本页动作 + 六页导航进 ⌘K（新增/收起读数走既有处理器）。 */
+  /*
+   * CMP R15（2026-11-19）：本页动作 + 六页导航进 ⌘K（新增/收起读数走既有处理器）。
+   * R38（2026-11-19）：补「重新读取平台链接」——复用既有 load（加载失败时的重试
+   * 按钮同一处理器）。两个核实后**不造**的候选：分组折叠没有总开关（toggleGroupFold
+   * 是单分组切换，palette 无具体分组上下文）；「打开管理后台」类页面级链接动作不存在
+   *（window.open 只在 PlatformLinkCard 卡片内，属于某条链接而非本页动作）。
+   * hint 沿 R28 拼音口径（重读 chóng dú→cd，与接入与规则页同词同码）。
+   */
   const quickActions: QuickAction[] = useMemo(() => [
     { id: 'links/create', label: '新增链接', hint: 'create', run: openCreate },
     { id: 'links/toggle-readout', label: '收起/展开读数带', hint: 'collapse', run: toggleOverview },
-  ], [openCreate, toggleOverview]);
+    { id: 'links/reload', label: '重新读取平台链接', hint: 'reload cd', run: load },
+  ], [openCreate, toggleOverview, load]);
   return (
 
     <div className="platform-links-page page-panel">

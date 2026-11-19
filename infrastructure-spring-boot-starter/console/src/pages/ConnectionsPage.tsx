@@ -1,5 +1,5 @@
 import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Modal, Popconfirm, Segmented, Space, Spin, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, Button, Modal, Popconfirm, Segmented, Space, Spin, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
@@ -10,6 +10,10 @@ import { useNavigate } from 'react-router';
 import { copyInfrastructureSecret, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
 import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
 import PermissionButton from '../components/PermissionButton';
+// 2026-11-19 R36：连接页反馈收口 notify 单源（NoticeHost）。为什么：antd useMessage
+// 的 messageApi 每次渲染都是新对象（见下方白屏事故链），而 notify 是模块级函数、
+// 引用恒定——依赖数组从此不再需要为它写 ref 镜像或防抖注释。
+import { notify } from '../components/NoticeHost';
 /* 二百三十八批 I3/I4：表格底座对齐——结果内查找（Ctrl+F）、行右键菜单、表数据导出族 */
 import { computeMatchedRows, capMatched, isSearching } from '../features/table-align/searchCore';
 import { useSearchDebounce } from '../features/table-align/searchDebounce';
@@ -244,12 +248,20 @@ const withPageSizeParam = (search: string, size: number): string => {
 // connectionPagePresentation（纯函数，便于单测）。
 
 export default function ConnectionsPage() {
-  const [messageApi, contextHolder] = message.useMessage();
-  // messageApi 每次渲染都是新对象（antd useMessage 的实现细节）。任何 useCallback /
-  // useMemo 的依赖数组都**不能**放它——那会让整条列渲染链每帧重建，最终把 antd Table
-  // 推入无限 setState（React #185，整页白屏）。需要它的地方一律经此 ref 读最新值。
-  const messageApiRef = useRef(messageApi);
-  messageApiRef.current = messageApi;
+  /* 2026-11-19 R36：本页反馈已全部收口 notify 单源（NoticeHost 承载），antd
+     useMessage 退役。历史包袱注记：messageApi 每次渲染都是新对象，曾三度把
+     依赖它的 useCallback/useMemo 推进 React #185 无限 setState（整页白屏），
+     为此养过 messageApiRef 镜像与成段「不许进依赖」注释——notify 是模块级
+     函数、引用恒定，这一整类防御从此不需要。
+     DetailDrawer（锁外）仍以 messageApi.info(...) 形态消费注入对象，这里给
+     它一个按 notify 实现的适配对象：tone 映射对齐全页口径（error 落 warning，
+     NoticeTone 无 error 档，R23a 先例）。 */
+  const drawerNotifyApi = useMemo(() => ({
+    info: (text: string) => notify(text),
+    success: (text: string) => notify(text, { tone: 'success' }),
+    warning: (text: string) => notify(text, { tone: 'warning' }),
+    error: (text: string) => notify(text, { tone: 'warning' }),
+  }), []);
   const navigate = useNavigate();
   // ⚠ navigate 来自 react-router 的 useNavigate()，**每次渲染都是新函数引用**（其内部
   // 依赖 location，路由状态一变就换）。任何 useCallback 的依赖里放它 → 该回调每帧重建
@@ -755,8 +767,11 @@ export default function ConnectionsPage() {
           return outcome !== 'manual';
         },
         updateRevealed: setRevealed,
+        // 2026-11-19 R36：呈现载体从页面注入的 messageApi 换成 notify 单源
+        // （secretActions 模块保留依赖注入设计——K1 裁定，只动注入方）。文案不变，
+        // 语义 tone；error 无对应档，落最近警示档 warning（R23a 先例）。
         showError: (value, context) => {
-          messageApi.error(value);
+          notify(value, { tone: 'warning' });
           // 记忆性：失败原因原位持久显示（toast 转瞬即逝用户无从归因）——
           // context.field 命中「临时显示」槽位；换连接/成功揭示时清除
           if (context?.field) {
@@ -764,10 +779,10 @@ export default function ConnectionsPage() {
           }
         },
         showSuccess: (value) => {
-          messageApi.success(value);
+          notify(value, { tone: 'success' });
         },
         showWarning: (value) => {
-          messageApi.warning(value);
+          notify(value, { tone: 'warning' });
         },
         now: Date.now,
         scheduleTimer: (callback, delay) => window.setTimeout(callback, delay),
@@ -781,14 +796,9 @@ export default function ConnectionsPage() {
         remainingSeconds,
       }
     ),
-    // ⚠ 依赖必须是**稳定引用**（2026-11-14 修白屏）：`messageApi` 来自 antd
-    // `message.useMessage()`，**每次渲染都是新对象**。它一旦进依赖：
-    //   secretActionsDependencies 变 → secretActions 变 → openDetails/verifyOne/
-    //   copySecret 变 → columnRenderers 变 → columns 变 → antd Table 内部 setState
-    //   → 再渲染…… 形成无限循环，抛 React #185（Maximum update depth exceeded），整页白屏。
-    // 修法：依赖改为稳定的依赖项（canReveal/canCopy/remainingSeconds 本身已 memo），
-    // messageApi 通过 ref 读取最新值，不参与依赖比较。
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上：messageApi 每次渲染都是新对象，进依赖会 React #185 白屏（2026-11-14 实测），故按 ref 读取
+    // 依赖均为稳定引用（2026-11-19 R36 后不再有 messageApi——notify 是模块级
+    // 函数，天然稳定；canReveal/canCopy/remainingSeconds 是模块导入，setState
+    // 引用恒定），此 useMemo 因此只在挂载时求值一次，白屏事故链不复存在。
     [
       canReveal,
       canCopy,
@@ -861,8 +871,9 @@ export default function ConnectionsPage() {
     dispatchSelection({ type: 'SNAPSHOT_CHANGED', snapshotVersion: nextSnapshotVersion });
     // The reason text already existed for this case; it had simply never been shown.
     if (frozenSelectionDroppedBySnapshot(previousSelection, nextSnapshotVersion)) {
-      messageApi.warning(
+      notify(
         `${connectionReasonText('SNAPSHOT_CHANGED')}（已冻结的 ${selectedConnectionCount(previousSelection)} 条已清空）`,
+        { tone: 'warning' },
       );
     }
     // 只读验证完成后的这一次刷新顺带统计失败行数，供面板「查看失败」使用。
@@ -872,7 +883,7 @@ export default function ConnectionsPage() {
         VERIFICATION_FAILED_CONNECTIVITY_STATUSES.includes(record.connectivityStatus)
       )).length);
     }
-  }, [messageApi]);
+  }, []);
 
   useEffect(() => {
     preflightOpenRef.current = preflightOpen;
@@ -883,21 +894,19 @@ export default function ConnectionsPage() {
     // and the finished preflight, template picks and provider strategy were gone. Only say
     // it when the user actually had it open, so arriving on an expired snapshot stays quiet.
     if (preflightOpenRef.current) {
-      messageApi.warning('连接快照已过期，导出预检已关闭；请刷新来源后重新预检');
+      notify('连接快照已过期，导出预检已关闭；请刷新来源后重新预检', { tone: 'warning' });
     }
     setPreflightOpen(false);
     setPreflight(null);
-  }, [messageApi]);
+  }, []);
 
   // 行内秘密动作的闸门（快照新鲜度 / 全局互斥 / 只清自己的键）下沉到 useConnectionSecretGate。
   //
-  // ⚠ 这两个入参**必须是稳定引用**（2026-11-14 修白屏）：
-  //   - `notify` 若写成内联箭头 `(text) => messageApi.warning(text)`，每次 render 都是新函数；
-  //   - hook 内部的 useCallback 依赖它 → revealSecret / copySecret 每次重建 →
-  //     下游用它们的 useMemo 跟着重算 → 受控组件 props 变化 → setState → 再 render。
-  //   实测后果是 **React #185（Maximum update depth exceeded），整页白屏**。
-  //   用 useCallback / 直接传稳定引用把这个环断开。
-  const notifySecretGate = useCallback((text: string) => messageApiRef.current.warning(text), []);
+  // ⚠ 入参必须是稳定引用（2026-11-14 白屏教训仍有效）：hook 内部的 useCallback 依赖
+  // 这里的 notify → 不稳定引用会让 revealSecret / copySecret 每帧重建 → antd Table
+  // 无限 setState（React #185 白屏）。2026-11-19 R36：实现改走 notify 单源（模块级
+  // 函数），useCallback([]) 从此是真的空依赖——不再需要 messageApiRef 镜像兜着。
+  const notifySecretGate = useCallback((text: string) => notify(text, { tone: 'warning' }), []);
   const secretGate = useConnectionSecretGate({
     snapshotExpired,
     notify: notifySecretGate,
@@ -976,11 +985,11 @@ export default function ConnectionsPage() {
         setListLoadFailed(true);
         // 2026-11-18：带上具体原因（域码/HTTP 码/网络错误），否则用户只能反复重试
         setListLoadErrorReason(requestFailureReason(error));
-        messageApi.error(`连接列表加载失败（${requestFailureReason(error)}）`);
+        notify(`连接列表加载失败（${requestFailureReason(error)}）`, { tone: 'warning' });
       }
       setLoading(false);
     }
-  }, [applyList, clearSecretActionKey, goPage, load, messageApi, secretActions]);
+  }, [applyList, clearSecretActionKey, goPage, load, secretActions]);
 
   useEffect(() => {
     if (
@@ -993,7 +1002,7 @@ export default function ConnectionsPage() {
     handledTerminalJobRef.current = progress.jobId;
     secretActions.invalidateForReload();
     if (progress.status === 'COMPLETED') {
-      messageApi.success(progress.action === 'VERIFY' ? '只读验证完成' : '来源刷新完成');
+      notify(progress.action === 'VERIFY' ? '只读验证完成' : '来源刷新完成', { tone: 'success' });
       if (progress.action === 'VERIFY') {
         // 列表刷新完成后由 applyList 统计当前筛选内的失败行数。
         verifyFailureScanPendingRef.current = true;
@@ -1005,7 +1014,7 @@ export default function ConnectionsPage() {
             snapshotVersionRef.current,
           );
           if (notice) {
-            messageApi.info(notice);
+            notify(notice);
           }
           verifyStartSnapshotRef.current = '';
         });
@@ -1015,20 +1024,21 @@ export default function ConnectionsPage() {
       return;
     }
     if (progress.status === 'CANCELLED') {
-      messageApi.warning('任务已取消，正在刷新为最新快照');
+      notify('任务已取消，正在刷新为最新快照', { tone: 'warning' });
       void loadConnections();
       return;
     }
     if (progress.status === 'PARTIAL') {
-      messageApi.warning(
+      notify(
         connectionReasonText(progress.reasonCode) || '任务部分完成，失败明细见来源健康',
+        { tone: 'warning' },
       );
       void loadConnections();
       return;
     }
-    messageApi.error(connectionReasonText(progress.reasonCode) || '任务执行失败');
+    notify(connectionReasonText(progress.reasonCode) || '任务执行失败', { tone: 'warning' });
     void loadConnections();
-  }, [loadConnections, messageApi, progress, secretActions]);
+  }, [loadConnections, progress, secretActions]);
 
   useEffect(() => {
     // 2.0.39 的 300ms 防抖税已由 SearchBox 内建防抖接管（组件合并连续击键后才回调
@@ -1206,10 +1216,12 @@ export default function ConnectionsPage() {
   // Plan2-C4：常用视图——加载/应用/保存/删除四段编排搬进 useConnectionSavedViews。
   // 它只从本页拿两样东西：当前 query 与 replaceQuery（筛选单一入口），其余自管；
   // 「原始 urlFragment 缓存」「失败必须回响」「空名不可存」三条语义随之搬走。
+  // 2026-11-19 R36：反馈实现收口 notify——模块级常量（notify 引用恒定），hook 的
+  // useCallback 依赖它也不会每帧重建；error 落 warning 档（tone 无 error，R23a 先例）。
   const savedViewFeedback = useMemo<SavedViewsFeedback>(() => ({
-    success: (text) => messageApi.success(text),
-    error: (text) => messageApi.error(text),
-  }), [messageApi]);
+    success: (text) => notify(text, { tone: 'success' }),
+    error: (text) => notify(text, { tone: 'warning' }),
+  }), []);
   const {
     savedViews,
     savedViewName,
@@ -1277,6 +1289,10 @@ export default function ConnectionsPage() {
       return; // 名册里有名但条目已损坏/被清：静默不动（loadPresets 本就不该再渲染它）
     }
     applyTablePrefs(applyPreset(snapshot, DEFAULT_COLUMNS));
+    // 2026-11-19 R37：应用布局此前零反馈——菜单不关、表格列突变，用户无从确认
+    // 「点的那版真的上去了」。成功后 notify 一声（带名字，可对上点的哪条）；
+    // 反馈放在页面注入的回调里（ConnectionListControls 是哑组件，不接 notify 语义）。
+    notify(`已应用布局 ${name}`, { tone: 'success' });
   }, [applyTablePrefs]);
 
   const applyTableDensity = useCallback((density: Density) => {
@@ -1436,14 +1452,14 @@ export default function ConnectionsPage() {
         if (error instanceof Error && error.message === 'JOB_NOT_FOUND') {
           resetProgress();
           void loadConnections();
-          messageApi.info('任务状态已不可考，列表已按最新数据刷新');
+          notify('任务状态已不可考，列表已按最新数据刷新');
         } else {
           // 瞬时失败（超时/断连）：放弃本次对齐，但不锁死后续重连沿的重试。
           jobStatusSyncRef.current = '';
         }
       });
   // eslint-disable-next-line react-hooks/exhaustive-deps -- resetProgress 声明在本 effect 之后，入依赖会 TDZ（见上方说明）
-  }, [socketConnected, progress.jobId, progress.requestId, progress.status, loadConnections, messageApi]);
+  }, [socketConnected, progress.jobId, progress.requestId, progress.status, loadConnections]);
 
   // 第七轮性能：VERIFY/REFRESH 期间每条 WS 进度消息都会 setState——全页（含千行
   // 非虚拟表）随之 reconcile。合帧 300ms：中间进度取最新一条，终态/对齐事件直发不走节流。
@@ -1740,8 +1756,9 @@ export default function ConnectionsPage() {
   const refreshSecretListForJob = useCallback(() => secretActions.invalidateForReload(), [secretActions]);
   const setPreflightOpenForJob = useCallback((open: boolean) => setPreflightOpen(open), []);
   const longJobSink = useMemo<LongJobSink>(() => ({
-    warn: (text) => messageApi.warning(text),
-    error: (text) => messageApi.error(text),
+    // 2026-11-19 R36：长任务反馈走 notify 单源；error 落 warning 档（tone 无 error）。
+    warn: (text) => notify(text, { tone: 'warning' }),
+    error: (text) => notify(text, { tone: 'warning' }),
     startProgress: (event) => dispatchProgress(event),
     setJobStarting,
     setLastVerificationTarget,
@@ -1757,7 +1774,6 @@ export default function ConnectionsPage() {
     clearSecretActionKeyForJob,
     closeDrawerForJob,
     freezeSnapshotVersion,
-    messageApi,
     refreshSecretListForJob,
     resetFailureScan,
     resetLastRunFailedCount,
@@ -1784,33 +1800,31 @@ export default function ConnectionsPage() {
   const verifyOne = useCallback((record: InfrastructureConnectionVO) => {
     const target = currentPageVerificationTarget([record], snapshotVersion);
     if (!target) {
-      messageApiRef.current.warning('该连接当前不支持只读验证');
+      notify('该连接当前不支持只读验证', { tone: 'warning' });
       return;
     }
     void startLongJob('VERIFY', target, { keepDrawer: true });
-    // ⚠ 依赖里**不能有 messageApi**（2026-11-14 修白屏）：它来自 antd
-    // `message.useMessage()`，每次渲染都是新对象。一旦进依赖 → verifyOne 每帧重建 →
-    // columnRenderers/columns 重建 → antd Table setState → 无限循环（React #185，整页白屏）。
-    // 通过 ref 读最新值即可，语义等价。
-  }, [snapshotVersion, startLongJob, messageApiRef]);
+    // 2026-11-19 R36：warning 走 notify（模块级稳定），messageApiRef 镜像随之退役——
+    // 依赖里不再有每帧换引用的呈现对象，白屏事故链（React #185）从根上消除。
+  }, [snapshotVersion, startLongJob]);
 
   // W2 验证面板动作：scope target 由 connectionWorkbenchGuidance helper 冻结，通道/并发/快照
   // 守卫在 startLongJob 内，此处只兜底「无可验证目标」。
   const verifyCurrentFilter = useCallback(() => {
     if (!filterVerificationTarget) {
-      messageApi.warning('当前筛选范围内没有可验证的连接');
+      notify('当前筛选范围内没有可验证的连接', { tone: 'warning' });
       return;
     }
     void startLongJob('VERIFY', filterVerificationTarget);
-  }, [filterVerificationTarget, messageApi, startLongJob]);
+  }, [filterVerificationTarget, startLongJob]);
 
   const verifyCurrentPage = useCallback(() => {
     if (!pageVerificationTarget) {
-      messageApi.warning('当前页没有可验证的连接');
+      notify('当前页没有可验证的连接', { tone: 'warning' });
       return;
     }
     void startLongJob('VERIFY', pageVerificationTarget);
-  }, [messageApi, pageVerificationTarget, startLongJob]);
+  }, [pageVerificationTarget, startLongJob]);
 
   // 「查看失败」：把状态筛选收敛到验证失败终态（AUTH_FAILED/UNREACHABLE），只读计数不改变它。
   const showVerificationFailures = useCallback(() => {
@@ -1827,9 +1841,9 @@ export default function ConnectionsPage() {
     setDrawerOpen(false);
     // 2.0.53：按钮动词兑现——设完单条范围直接打开导出预检（pendingPreflight
     // 经 effect 等 selection/templateKeys 按新选择重建后再触发，规避闭包陈旧）
-    messageApi.success('已将当前连接设为单条导出范围，正在打开导出预检');
+    notify('已将当前连接设为单条导出范围，正在打开导出预检', { tone: 'success' });
     setPendingPreflight(true);
-  }, [messageApi]);
+  }, []);
 
   const openConnectionInResourceLocator = useCallback((record: InfrastructureConnectionVO) => {
     // 跳转语义修正（2.0.53 第八轮）：connectionId 不出现在资源命名里，keyword 检索
@@ -1894,13 +1908,13 @@ export default function ConnectionsPage() {
       setProbeResult(null);
       setProbeElapsedMs(null);
       setProbeError(text);
-      messageApi.error(text);
+      notify(text, { tone: 'warning' });
     } finally {
       if (requestId === probeRequestRef.current) {
         setProbeLoading(false);
       }
     }
-  }, [messageApi, probeKey, probeTarget]);
+  }, [probeKey, probeTarget]);
 
   const probePresentation = probeResult ? redisKeyProbePresentation(probeResult) : null;
 
@@ -1914,31 +1928,31 @@ export default function ConnectionsPage() {
         'CANCEL_JOB',
         { jobId: progress.jobId },
       );
-      messageApi.info('取消请求已提交，将在安全边界停止');
+      notify('取消请求已提交，将在安全边界停止');
     } catch (error) {
-      messageApi.error(wsActionErrorPresentation(error instanceof Error ? error.message : ''));
+      notify(wsActionErrorPresentation(error instanceof Error ? error.message : ''), { tone: 'warning' });
     }
-  }, [longJobActive, messageApi, progress.jobId, secretActions]);
+  }, [longJobActive, progress.jobId, secretActions]);
 
   const runPreflight = useCallback(async () => {
     if (snapshotExpired) {
-      messageApi.warning('连接快照已过期，请刷新来源后再执行导出预检');
+      notify('连接快照已过期，请刷新来源后再执行导出预检', { tone: 'warning' });
       return;
     }
     if (!selectionCount) {
-      messageApi.warning('请先选择需要导出的连接');
+      notify('请先选择需要导出的连接', { tone: 'warning' });
       return;
     }
     if (!selectedTemplateKeys.length) {
-      messageApi.warning('请至少选择一个目标工具或开发框架');
+      notify('请至少选择一个目标工具或开发框架', { tone: 'warning' });
       return;
     }
     if (sessionExpired) {
-      messageApi.warning('门户会话已失效，请回到门户重新进入本控制台');
+      notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
     }
     if (!socketConnected) {
-      messageApi.warning('实时通道正在连接，连接恢复后再执行导出预检');
+      notify('实时通道正在连接，连接恢复后再执行导出预检', { tone: 'warning' });
       return;
     }
     setPreflightLoading(true);
@@ -1969,7 +1983,7 @@ export default function ConnectionsPage() {
           // 采纳失败（列表请求失败或被顶替）——不进入重跑，避免
           // 「预检 READY → 导出 SNAPSHOT_CHANGED」死循环换皮。
           setPreflightOpen(false);
-          messageApi.warning('连接快照同步失败，请刷新来源后重新预检');
+          notify('连接快照同步失败，请刷新来源后重新预检', { tone: 'warning' });
           return;
         }
         // await 之后按实时选择判定与重建——飞行窗口内的勾选变更不再被忽略。
@@ -1980,7 +1994,7 @@ export default function ConnectionsPage() {
           // 但**必须自己说一句**：否则用户看到抽屉开了又自己关，得不到任何解释。
           // （与「快照同步失败」那句同款——历史 TTL 静默关闭就是漏了这一句。）
           setPreflightOpen(false);
-          messageApi.warning('快照已轮换，原先冻结的连接已被清空；请重新选择后再预检');
+          notify('快照已轮换，原先冻结的连接已被清空；请重新选择后再预检', { tone: 'warning' });
           return;
         }
         result = await requestUserEvent<InfrastructureExportPreflightVO>(
@@ -1995,14 +2009,14 @@ export default function ConnectionsPage() {
           },
           20000,
         );
-        messageApi.info('连接快照已更新，已按最新快照重新预检');
+        notify('连接快照已更新，已按最新快照重新预检');
       }
       setPreflight(result);
       setPreflightOpen(true);
     } catch (error) {
       // 抽屉已开：失败就地呈现（Alert+重试），不再依赖转瞬即逝的 toast
       setPreflightError(true);
-      messageApi.error(wsActionErrorPresentation(error instanceof Error ? error.message : ''));
+      notify(wsActionErrorPresentation(error instanceof Error ? error.message : ''), { tone: 'warning' });
     } finally {
       setPreflightLoading(false);
     }
@@ -2010,7 +2024,6 @@ export default function ConnectionsPage() {
     includeCredentials,
     deduplicationMode,
     loadConnections,
-    messageApi,
     selectionCount,
     selectionRequest,
     selectedTemplateKeys,
@@ -2053,14 +2066,14 @@ export default function ConnectionsPage() {
     if (snapshotExpired) {
       setPreflightOpen(false);
       setPreflight(null);
-      messageApi.error('连接快照已过期，请刷新来源并重新预检');
+      notify('连接快照已过期，请刷新来源并重新预检', { tone: 'warning' });
       return;
     }
     if (!preflight || preflight.status !== 'READY') {
       return;
     }
     if (preflight.productionConfirmationRequired && !preflight.confirmationToken) {
-      messageApi.error('生产只读确认已失效，请重新执行导出预检');
+      notify('生产只读确认已失效，请重新执行导出预检', { tone: 'warning' });
       return;
     }
     const request: InfrastructureExportRequest = {
@@ -2093,15 +2106,15 @@ export default function ConnectionsPage() {
       setPreflightOpen(false);
       setPreflight(null);
       const exportSummary = infrastructurePreflightSummary(preflight.counts);
-      messageApi.success(infrastructureExportSuccessText({
+      notify(infrastructureExportSuccessText({
         auditReceiptId: result.auditReceiptId,
         skippedByPolicy: exportSummary.skippedByPolicy,
         downloadable: exportSummary.downloadable,
-      }));
+      }), { tone: 'success' });
     } catch (error) {
-      messageApi.error(infrastructureExportFailureText(
+      notify(infrastructureExportFailureText(
         error instanceof InfrastructureExportError ? error.reason : '',
-      ));
+      ), { tone: 'warning' });
     } finally {
       // 兜底：成功路径上 clearSecrets 已清过（幂等直接返回），失败路径上由这里清
       disposeExportSecrets();
@@ -2113,7 +2126,6 @@ export default function ConnectionsPage() {
     disposeExportSecrets,
     includeCredentials,
     deduplicationMode,
-    messageApi,
     preflight,
     selectionRequest,
     selectedTemplateKeys,
@@ -2175,29 +2187,30 @@ export default function ConnectionsPage() {
   const copySafeCoordinates = useCallback(async (targetRecords: InfrastructureConnectionVO[]) => {
     const result = buildSafeNacosCoordinates(targetRecords);
     if (!result.copiedCount) {
-      messageApi.warning('所选连接没有可复制的 Nacos 安全坐标');
+      notify('所选连接没有可复制的 Nacos 安全坐标', { tone: 'warning' });
       return;
     }
     const outcome = await copyWithManualFallback(result.text, 'Nacos 安全坐标');
     if (outcome !== 'manual') {
       const suffix = outcome === 'copied-unverified' ? `——${UNVERIFIED_COPY_HINT}` : '';
-      messageApi.success(
+      notify(
         (result.excludedCount
           ? `已复制 ${result.copiedCount} 条安全坐标，排除 ${result.excludedCount} 条无权限或字段不完整的连接`
           : `已复制 ${result.copiedCount} 条 Nacos 安全坐标`) + suffix,
+        { tone: 'success' },
       );
     }
-  }, [messageApi]);
+  }, []);
 
   const openFieldCopyDialog = useCallback((targetRecords: InfrastructureConnectionVO[]) => {
     if (!targetRecords.length) {
-      messageApi.warning('请先选择至少一条连接');
+      notify('请先选择至少一条连接', { tone: 'warning' });
       return;
     }
     setFieldCopyRecords(targetRecords);
     setFieldCopyFields(DEFAULT_CONNECTION_COPY_FIELDS);
     setFieldCopyOpen(true);
-  }, [messageApi]);
+  }, []);
 
   // 复制在途：抽屉主钮 loading + 关闭守卫（大批量写剪贴板可感知，双击会双复制）
   const [copyingFields, setCopyingFields] = useState(false);
@@ -2207,7 +2220,7 @@ export default function ConnectionsPage() {
   ) => {
     const result = buildSafeConnectionFieldCopy(targetRecords, fields);
     if (!result.copiedCount) {
-      messageApi.warning('所选连接没有可复制的安全字段');
+      notify('所选连接没有可复制的安全字段', { tone: 'warning' });
       return;
     }
     setCopyingFields(true);
@@ -2215,14 +2228,15 @@ export default function ConnectionsPage() {
     setCopyingFields(false);
     if (outcome !== 'manual') {
       const suffix = outcome === 'copied-unverified' ? `——${UNVERIFIED_COPY_HINT}` : '';
-      messageApi.success(
+      notify(
         (result.excludedCount
           ? `已复制 ${result.copiedCount} 条安全字段，排除 ${result.excludedCount} 条空记录`
           : `已复制 ${result.copiedCount} 条安全字段`) + suffix,
+        { tone: 'success' },
       );
       setFieldCopyOpen(false);
     }
-  }, [messageApi]);
+  }, []);
 
   const copySafeDetailValue = useCallback(async (
     value: string | null | undefined,
@@ -2230,16 +2244,16 @@ export default function ConnectionsPage() {
   ) => {
     const normalized = value?.trim();
     if (!normalized || normalized === '-' || normalized === MASKED_SECRET) {
-      messageApi.warning(`${label} 暂无可复制的安全值`);
+      notify(`${label} 暂无可复制的安全值`, { tone: 'warning' });
       return;
     }
     const outcome = await copyWithManualFallback(normalized, label);
     if (outcome !== 'manual') {
       // 213 批审计#12：与资源中心同款——toast 带内容摘要，execCommand 假成功当场可核对；
       // 216 批 copiedToastText 统一出口：unverified 追加「再次点击开手动复制窗」自救指引
-      messageApi.success(copiedToastText(label, normalized, outcome));
+      notify(copiedToastText(label, normalized, outcome), { tone: 'success' });
     }
-  }, [messageApi]);
+  }, []);
 
   /* 二百四十四批（E 批）：列头菜单项（列管理组）——置首/移位消费 reorderArr（prefs.order），
      冻结消费 freezeN（连接名列恒冻结），隐藏复用列设置的单列负向 */
@@ -3071,7 +3085,9 @@ export default function ConnectionsPage() {
   return (
     <div className="page-panel infrastructure-connections-page">
       <ConnectionPageChrome
-        contextHolder={contextHolder}
+        // 2026-11-19 R36：页面反馈已走 NoticeHost，antd message 容器退役——
+        // Chrome 的插槽（ReactNode）传 null 保持其 props 契约不变（锁外组件）。
+        contextHolder={null}
         sessionExpired={sessionExpired}
         socketOffline={socketOffline}
         dismissedBanners={dismissedBanners}
@@ -3381,7 +3397,9 @@ export default function ConnectionsPage() {
           exportOne,
           jobStarting,
           longJobActive,
-          messageApi,
+          // 2026-11-19 R36：DetailDrawer（锁外）仍按 messageApi.info 形态消费，
+          // 这里换成按 notify 实现的适配对象（见组件顶部 drawerNotifyApi）。
+          messageApi: drawerNotifyApi,
           openConnectionInResourceLocator,
           openRedisKeyProbe,
           preflight,

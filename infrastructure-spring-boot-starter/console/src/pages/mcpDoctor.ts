@@ -30,6 +30,20 @@ export interface DoctorCheck {
   action?: string;
 }
 
+/**
+ * liveCall 检查项的外部证据（2026-11-19 R40）。
+ *
+ * <p>为什么需要它：面板 7 项体检里 liveCall 是唯一恒 warn 的一项——面板刻意不持有
+ * 明文 key，发不出真实请求；而 CLI probe 的输出原来也回不到面板，「端点真能应答」
+ * 永远停在「待人工验证」。R40 打通这条回填通道，让 5/7 项就绪的最后一环闭环。
+ * 安全边界：**只吃结果，不吃密钥**——证据来自粘贴的 probe 输出解析，面板永不
+ * 持明文的既定设计不破。
+ */
+export interface ProbeEvidence {
+  ok: boolean;
+  detail: string;
+}
+
 export interface DoctorInput {
   enabled: boolean;
   endpoint: string;
@@ -44,6 +58,11 @@ export interface DoctorInput {
   auditRetentionDays: number;
   /** 审计是否落库（durable）；undefined = 未知。 */
   auditDurable?: boolean;
+  /**
+   * liveCall 的外部证据（2026-11-19 R40）：CLI probe 输出经 parseProbeOutput 解析而来。
+   * null / 缺省 = 没有证据，liveCall 维持 warn——不能凭空声称「已验证」。
+   */
+  liveCallEvidence?: ProbeEvidence | null;
 }
 
 export interface DoctorReport {
@@ -58,6 +77,63 @@ const PASS_STANCE = 'BLOCKED_BY_POLICY';
 /** 可用的 key：启用、未撤销、未过期。三者缺一，请求都拿不到 200。 */
 export function usableKeyCount(input: DoctorInput): number {
   return input.keys.filter((key) => key.enabled && !key.revoked && !key.expired).length;
+}
+
+/**
+ * 解析 CLI probe 的输出（2026-11-19 R40）：把「终端里跑成功的 probe」变成 liveCall
+ * 检查项可用的证据。纯函数——同样的文本永远得到同样的判定，逐字可断言。
+ *
+ * <p>认三种形态（对应本仓 CLI 的真实输出）：
+ * <ol>
+ *   <li>JSON-RPC 成功形态：含 <code>result</code> → ok=true（initialize / tools/list
+ *       的应答、`call` 子命令的成功输出都是它）；</li>
+ *   <li>失败形态：含 <code>error</code> → ok=false，detail 带出 code 与 message
+ *       （JSON-RPC error 对象）或 CLI 报错字符串（probe 失败信封的 error 是 message 字符串）；</li>
+ *   <li>CLI probe 成功信封：`probe --json` 打的 `{ ok: true, toolCount, ... }`。</li>
+ * </ol>
+ *
+ * <p>认不出（空串 / 坏 JSON / 别的 JSON）一律返回 null——**绝不猜**：把一段无关文本
+ * 硬解成 pass/fail 会污染 7 项判定；把 key 明文粘进来也同样认不出（密钥不是 probe 输出），
+ * 这是「只吃结果不吃密钥」边界在解析层的落点。
+ */
+export function parseProbeOutput(text: string): ProbeEvidence | null {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    // 坏 JSON：shell 混进来的日志行、只复制了半截的输出——都算认不出
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const obj = parsed as Record<string, unknown>;
+  if ('result' in obj) {
+    return { ok: true, detail: 'JSON-RPC 应答含 result（成功形态），端点真实应答过' };
+  }
+  if ('error' in obj && obj.error != null) {
+    const error = obj.error;
+    const reason = typeof error === 'string'
+      ? error
+      : `code ${String((error as { code?: unknown }).code ?? '—')}：${
+        typeof (error as { message?: unknown }).message === 'string' ? (error as { message: string }).message : '（无 message）'}`;
+    return { ok: false, detail: reason };
+  }
+  if (obj.ok === true) {
+    const toolCount = typeof obj.toolCount === 'number' ? `，工具面 ${obj.toolCount} 个` : '';
+    const version = typeof obj.protocolVersion === 'string' && obj.protocolVersion !== 'unknown'
+      ? `（协议 ${obj.protocolVersion}）`
+      : '';
+    return { ok: true, detail: `probe ok=true${toolCount}${version}` };
+  }
+  if (obj.ok === false) {
+    return { ok: false, detail: 'probe ok=false（未带 error 字段）' };
+  }
+  return null;
 }
 
 /**
@@ -133,15 +209,29 @@ export function runMcpDoctor(input: DoctorInput): DoctorReport {
     action: input.auditRetentionDays >= 7 ? undefined : '保留期低于 7 天：事故复盘窗口不够',
   });
 
-  // 这条**必须**是 warn 而不是 ok：面板无法用真实 key 发一次请求（它刻意不持有明文），
-  // 所以「端点真能应答」只能由 CLI probe 证明。写成就绪会让人误以为已验证过。
-  checks.push({
-    key: 'liveCall',
-    label: '真实调用验证',
-    level: 'warn',
-    detail: '面板不持有明文 key，无法代替客户端发一次真实请求',
-    action: '用 mcp/infra-mcp-cli.mjs probe --url <endpoint> --token <key> --json 验证握手与工具面',
-  });
+  // 2026-11-19 R40：liveCall 支持外部证据。为什么原来恒 warn：面板无法用真实 key 发一次
+  // 请求（它刻意不持有明文），「端点真能应答」只能由 CLI probe 证明——没有回填通道时
+  // 写成 ok 就是给了「已验证」的错觉。现在证据（粘贴的 probe 输出经 parseProbeOutput
+  // 解析）在场时按证据判 pass/fail，detail 引用证据原文；无证据维持 warn 不变。
+  // 这是面板 7 项体检最后一环的闭环，安全边界 = 只吃结果不吃密钥。
+  const liveCallEvidence = input.liveCallEvidence ?? null;
+  checks.push(liveCallEvidence
+    ? {
+      key: 'liveCall',
+      label: '真实调用验证',
+      level: liveCallEvidence.ok ? 'ok' : 'fail',
+      detail: `按粘贴的 probe 结果判定：${liveCallEvidence.detail}`,
+      action: liveCallEvidence.ok
+        ? undefined
+        : '按报错修正后重跑 probe，把新输出再粘贴回来更新这项判定',
+    }
+    : {
+      key: 'liveCall',
+      label: '真实调用验证',
+      level: 'warn',
+      detail: '面板不持有明文 key，无法代替客户端发一次真实请求',
+      action: '用 mcp/infra-mcp-cli.mjs probe --url <endpoint> --token <key> --json 验证握手与工具面',
+    });
 
   const verdict: DoctorLevel = checks.some((check) => check.level === 'fail')
     ? 'fail'

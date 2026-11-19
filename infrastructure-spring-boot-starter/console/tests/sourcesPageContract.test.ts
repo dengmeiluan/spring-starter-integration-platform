@@ -137,3 +137,32 @@ test('R30: 规则草稿接 useScopedDraft——刷新续编辑、切源清稿、
   // 陈旧草稿守卫：恢复出的 sourceId 不在来源列表 → 视为无草稿
   assert.match(page, /!sources\.some\(\(item\) => item\.sourceId === ruleDraftStore\.value\.sourceId\)/, '缺陈旧草稿守卫');
 });
+
+test('R39: 规则 yml 复制体带来源标注头（sourceId + ISO 时间；草稿态注明未保存）', () => {
+  // 裸 yml 贴到群聊/文档后没人知道属于哪个来源、何时复制、是否草稿——排查错配
+  // 最贵的三个问题。标头只在前端复制处拼：后端 matchRuleYaml 是接口契约
+  //（渲染实现被接口与测试共用），动它会波及消费者。
+  assert.match(
+    page,
+    /function stampRuleYaml\(sourceId: string, body: string, isDraft: boolean\): string/,
+    '缺标注头拼装函数——标注必须集中一处，两个复制出口共用',
+  );
+  assert.match(
+    page,
+    /# source: \$\{sourceId\} · 复制于 \$\{new Date\(\)\.toISOString\(\)\}/,
+    '标注头缺 sourceId 或 ISO 时间',
+  );
+  // 草稿标注是条件拼装：生效值复制体不得带「未保存草稿」字样（带了反而误导）
+  assert.match(page, /if \(isDraft\) \{\s*header\.push\('# 含未保存草稿'\);/, '草稿标注不是 isDraft 条件拼装');
+  // 两个既有复制出口都必须走标注头：生效值 isDraft=false / 草稿 isDraft=true
+  assert.match(
+    page,
+    /stampRuleYaml\(selected\.sourceId, selected\.matchRuleYaml \?\? '', false\)/,
+    '「复制生效的 yml」没走标注头拼装',
+  );
+  assert.match(
+    page,
+    /stampRuleYaml\(selected\.sourceId, draftToYaml\(selected\.sourceId, draft as RuleDraft\), true\)/,
+    '「复制改后的 yml」没走标注头拼装，或没标草稿态',
+  );
+});

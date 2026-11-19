@@ -1348,14 +1348,15 @@ test('L4: 首屏加载完成前不播报快照/空态结论（listLoadedOnce 门
 test('D3: WS 动作失败统一走 wsActionErrorPresentation，不直出原始 error.message', () => {
   // 2026-11-13：startLongJob 的失败分支随编排搬进 hooks/useConnectionLongJob。
   // 页面剩下的两处是取消任务与探活；hook 里一处。总数仍是 3——少一处就说明有人漏包了。
+  // 2026-11-19 R36：页面侧 messageApi 收口 notify，断言形态随之同步（语义不动）。
   const longJobSource = stripComments(readFileSync(
     new URL('../src/hooks/useConnectionLongJob.ts', import.meta.url), 'utf8',
   )).replace(/\r\n/g, '\n');
-  assert.doesNotMatch(combinedSource, /messageApi\.error\(error instanceof Error/);
+  assert.doesNotMatch(combinedSource, /notify\(String\(error\)|notify\(error instanceof Error/);
   assert.doesNotMatch(longJobSource, /\.error\(error instanceof Error/);
   assert.match(longJobSource, /sink\.error\(wsActionErrorPresentation\(error instanceof Error \? error\.message : ''\)\)/);
   assert.equal(
-    (combinedSource.match(/messageApi\.error\(wsActionErrorPresentation\(error instanceof Error \? error\.message : ''\)\)/g) || []).length,
+    (combinedSource.match(/notify\(wsActionErrorPresentation\(error instanceof Error \? error\.message : ''\), \{ tone: 'warning' \}\)/g) || []).length,
     2,
     '页面侧应剩 2 处（取消任务 / 探活）；第 3 处在 useConnectionLongJob',
   );
@@ -1363,12 +1364,13 @@ test('D3: WS 动作失败统一走 wsActionErrorPresentation，不直出原始 e
 
 test('D4/G2: COMPLETED/PARTIAL/FAILED/CANCELLED 四个终态全部重拉快照', () => {
   assert.match(combinedSource, /\['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED'\]\.includes\(progress\.status\)/);
+  // 2026-11-19 R36：终态提示走 notify（tone 形态），断言正则同步、语义不动。
   // CANCELLED 分支：warning(...「任务已取消，正在刷新为最新快照」) 后随 reload
-  assert.match(combinedSource, /任务已取消，正在刷新为最新快照'\);\s*\n\s*void loadConnections\(\)/);
+  assert.match(combinedSource, /任务已取消，正在刷新为最新快照', \{ tone: 'warning' \}\);\s*\n\s*void loadConnections\(\)/);
   // PARTIAL 分支：warning(...「任务部分完成，失败明细见来源健康」) 后随 reload
   assert.match(combinedSource, /任务部分完成，失败明细见来源健康'[^)]*\);\s*\n\s*void loadConnections\(\)/);
-  // FAILED 分支：error(...) 后随 reload
-  assert.match(combinedSource, /任务执行失败'\);\s*\n\s*void loadConnections\(\)/);
+  // FAILED 分支：warning(...) 后随 reload
+  assert.match(combinedSource, /任务执行失败', \{ tone: 'warning' \}\);\s*\n\s*void loadConnections\(\)/);
 });
 
 test('G2: 终态 Tag 如实呈现 PARTIAL（部分完成），不再落入「失败」', () => {

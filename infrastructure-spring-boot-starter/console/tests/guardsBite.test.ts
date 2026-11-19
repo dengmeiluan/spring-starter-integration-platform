@@ -141,7 +141,8 @@ const CASES = [
   {
     name: '预检关闭必有解释',
     file: 'src/pages/ConnectionsPage.tsx',
-    find: "          messageApi.warning('快照已轮换，原先冻结的连接已被清空；请重新选择后再预检');\n",
+    // 2026-11-19 R36：该行已迁 notify（tone 形态），破坏点同步——找不到时本自检直接红。
+    find: "          notify('快照已轮换，原先冻结的连接已被清空；请重新选择后再预检', { tone: 'warning' });\n",
     replace: '',
     guard: 'tests/connectionPreflightCloseContract.test.ts',
   },

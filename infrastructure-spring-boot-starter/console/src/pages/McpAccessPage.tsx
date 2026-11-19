@@ -16,7 +16,15 @@ import {
 } from 'antd';
 import { CopyOutlined, DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import type { InputRef } from 'antd';
-import { DOCTOR_SCHEMA_VERSION, runMcpDoctor, usableKeyCount, type DoctorInput, type DoctorReport } from './mcpDoctor';
+import {
+  DOCTOR_SCHEMA_VERSION,
+  parseProbeOutput,
+  runMcpDoctor,
+  usableKeyCount,
+  type DoctorInput,
+  type DoctorReport,
+  type ProbeEvidence,
+} from './mcpDoctor';
 import {
   exportMcpCallsCsv,
   getMcpOverview,
@@ -710,6 +718,18 @@ export default function McpAccessPage() {
   const [doctorInput, setDoctorInput] = useState<DoctorInput | null>(null);
   /** 体检结果区块：出结果后滚到可见（606 宿主高度下它落在按钮下方，不滚就看不见）。 */
   const doctorRef = useRef<HTMLDivElement | null>(null);
+  /*
+   * 2026-11-19 R40：liveCall 粘贴回填。为什么需要：面板 7 项体检里 liveCall 是唯一
+   * 恒 warn 的一项——面板不持明文 key 发不出真实请求，而 CLI probe 的输出原来也
+   * 回不到面板，这项永远停在「待人工验证」，5/7 项就绪的最后一环闭不上。
+   * 安全红线：这里只有**输出**粘贴框，没有任何密钥输入——面板永不持明文的既定设计不破，
+   * 边界 = 只吃结果不吃密钥（解析认不出的文本一律拒绝，见 confirmProbePaste）。
+   */
+  const [probePasteOpen, setProbePasteOpen] = useState(false);
+  const [probeDraft, setProbeDraft] = useState('');
+  const [probePasteError, setProbePasteError] = useState<string | null>(null);
+  /** 已确认的 probe 证据：注进 DoctorInput.liveCallEvidence；重跑体检也会带上，直到粘贴新结果。 */
+  const [probeEvidence, setProbeEvidence] = useState<ProbeEvidence | null>(null);
 
   // ─────────────────────────── 数据加载 ───────────────────────────────────
 
@@ -1560,6 +1580,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         canIssue: issueRow ? issueRow.granted : undefined,
         productionWrite: nextOverview.productionWrite,
         auditRetentionDays: envelope.auditRetentionDays,
+        // 2026-11-19 R40：重跑体检带上已确认的 probe 证据——否则「粘贴完再点运行体检」
+        // 会把 liveCall 又打回 warn，用户以为粘贴丢了。证据只被新一次粘贴覆盖。
+        ...(probeEvidence ? { liveCallEvidence: probeEvidence } : {}),
       };
       const report = runMcpDoctor(input);
       setDoctorReport(report);
@@ -1583,7 +1606,31 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     } finally {
       setDoctorRunning(false);
     }
-  }, []);
+  }, [probeEvidence]);
+
+  /**
+   * 确认粘贴的 probe 输出（2026-11-19 R40）。
+   *
+   * <p>认不出时**不动体检结论**、只给行内错误——把一段无关文本（或误粘的 key 明文）
+   * 硬解成 pass/fail 会污染 7 项判定。认得出时用当前体检输入**就地重算**（两个接口
+   * 的数据已在手，不必重发请求），liveCall 项从「待人工验证」变成引用证据的 ok/fail。
+   */
+  const confirmProbePaste = useCallback(() => {
+    const evidence = parseProbeOutput(probeDraft);
+    if (!evidence) {
+      setProbePasteError('这不是 probe 输出：要 probe --json 打出的完整 JSON（密钥也不是 probe 输出，别粘在这里）');
+      return;
+    }
+    setProbePasteError(null);
+    setProbeEvidence(evidence);
+    setProbeDraft('');
+    setProbePasteOpen(false);
+    if (doctorInput) {
+      const nextInput: DoctorInput = { ...doctorInput, liveCallEvidence: evidence };
+      setDoctorInput(nextInput);
+      setDoctorReport(runMcpDoctor(nextInput));
+    }
+  }, [probeDraft, doctorInput]);
 
   /**
    * 体检结果滚到可见。
@@ -1934,16 +1981,59 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       {/* 「真实调用验证」这一条光说「去跑 probe」不够：把带真实端点的命令
                           直接给出来，用户复制即可执行。面板不持有明文，所以 token 留占位符。 */}
                       {check.key === 'liveCall' ? (
-                        <button
-                          type="button"
-                          className="mcp-link-button"
-                          onClick={() => void copyText(
-                            `node mcp/infra-mcp-cli.mjs probe --url ${endpointUrl} --token <key> --json`,
-                            'probe 命令',
-                          )}
-                        >
-                          复制 probe 命令
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="mcp-link-button"
+                            onClick={() => void copyText(
+                              `node mcp/infra-mcp-cli.mjs probe --url ${endpointUrl} --token <key> --json`,
+                              'probe 命令',
+                            )}
+                          >
+                            复制 probe 命令
+                          </button>
+                          {/* 2026-11-19 R40：probe 输出粘回面板的入口。为什么在 liveCall 行：
+                              这是 7 项体检里唯一面板自己无法验证的一项，输出粘回来这项才能
+                              闭环。安全边界：入口只吃 probe 的结果，不收密钥。 */}
+                          <button
+                            type="button"
+                            className="mcp-link-button"
+                            onClick={() => {
+                              setProbePasteOpen((open) => !open);
+                              setProbePasteError(null);
+                            }}
+                          >
+                            粘贴 probe 结果
+                          </button>
+                        </>
+                      ) : null}
+                      {check.key === 'liveCall' && probePasteOpen ? (
+                        <div className="mcp-probe-paste" style={{ flexBasis: '100%' }}>
+                          <Input.TextArea
+                            rows={3}
+                            value={probeDraft}
+                            onChange={(event) => setProbeDraft(event.target.value)}
+                            aria-label="粘贴 probe --json 的输出"
+                            placeholder="粘贴 probe --json 打出的完整 JSON 输出"
+                          />
+                          <div className="mcp-actions-row">
+                            <Button size="small" disabled={!probeDraft.trim()} onClick={confirmProbePaste}>
+                              确认
+                            </Button>
+                            <Button
+                              size="small"
+                              onClick={() => {
+                                setProbePasteOpen(false);
+                                setProbePasteError(null);
+                              }}
+                            >
+                              收起
+                            </Button>
+                          </div>
+                          {probePasteError ? (
+                            <Alert type="error" showIcon title={probePasteError} className="mcp-inline-alert" />
+                          ) : null}
+                        </div>
                       ) : null}
                     </li>
                   ))}

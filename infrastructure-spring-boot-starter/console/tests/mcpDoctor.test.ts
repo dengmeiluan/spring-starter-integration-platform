@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runMcpDoctor, usableKeyCount, type DoctorInput } from '../src/pages/mcpDoctor.ts';
+import { parseProbeOutput, runMcpDoctor, usableKeyCount, type DoctorInput } from '../src/pages/mcpDoctor.ts';
 
 /**
  * 体检判定：每一条都必须能改变结论。
@@ -79,7 +79,9 @@ test('权限未知时不冤枉任何人：只记 warn 并说明无法判定', ()
   assert.equal(check?.action, undefined, '未知时不该给出「去授权」这种武断建议');
 });
 
-test('真实调用验证恒为 warn——面板不持有明文，不能声称已验证', () => {
+test('真实调用验证在无证据时恒为 warn——面板不持有明文，不能声称已验证', () => {
+  // 2026-11-19 R40 起该项可接受粘贴的 probe 证据；这条守卫钉住**无证据**的默认态：
+  // 没有证据就把 liveCall 写成 ok，等于回到「无条件体检通过」的老错。
   const report = runMcpDoctor(healthy());
   const check = report.checks.find((item) => item.key === 'liveCall');
   assert.equal(check?.level, 'warn', '写成就绪会让人误以为已经发过真实请求');
@@ -92,4 +94,79 @@ test('审计保留期过短与仅内存档只在文案里体现', () => {
   const check = report.checks.find((item) => item.key === 'audit');
   assert.equal(check?.level, 'warn');
   assert.match(check?.detail ?? '', /仅内存档/);
+});
+
+/*
+ * ═════════ 2026-11-19 R40：liveCall 粘贴回填（parseProbeOutput + 证据注入） ═════════
+ *
+ * <p>为什么这组断言值得写：liveCall 是 7 项体检里唯一面板无法自证的一项（不持明文），
+ * CLI probe 的输出原来也回不到面板——「端点真能应答」永远停在待人工验证。
+ * parseProbeOutput 是回填通道的解析层，**认不出必须返回 null 而不是猜**；
+ * 证据注入后 liveCall 才真正参与 pass/fail 判定。安全边界 = 只吃结果不吃密钥。
+ */
+
+test('R40 parseProbeOutput：JSON-RPC result 形态判成功', () => {
+  const evidence = parseProbeOutput('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05"}}');
+  assert.equal(evidence?.ok, true);
+  assert.match(evidence?.detail ?? '', /result/);
+});
+
+test('R40 parseProbeOutput：JSON-RPC error 形态判失败，detail 带出 code 与 message', () => {
+  const evidence = parseProbeOutput('{"jsonrpc":"2.0","id":1,"error":{"code":-32003,"message":"写动作被策略拒绝"}}');
+  assert.equal(evidence?.ok, false);
+  assert.match(evidence?.detail ?? '', /-32003/);
+  assert.match(evidence?.detail ?? '', /写动作被策略拒绝/);
+});
+
+test('R40 parseProbeOutput：CLI probe 成功信封（ok:true + toolCount）也认得', () => {
+  // probe --json 实际打的就是这封信封（见 mcp/infra-mcp-cli.mjs 的 print(result)），
+  // 只认裸 JSON-RPC 会把最常用的成功输出拒之门外——通道等于没打通。
+  const evidence = parseProbeOutput('{"ok":true,"url":"https://h/mcp","protocolVersion":"2024-11-05","toolCount":5,"surface":"full"}');
+  assert.equal(evidence?.ok, true);
+  assert.match(evidence?.detail ?? '', /工具面 5 个/);
+});
+
+test('R40 parseProbeOutput：CLI 失败信封的 error 是字符串（不是 JSON-RPC 对象）也要带出原文', () => {
+  const evidence = parseProbeOutput('{"ok":false,"error":"initialize 失败：HTTP 401"}');
+  assert.equal(evidence?.ok, false);
+  assert.match(evidence?.detail ?? '', /initialize 失败：HTTP 401/);
+});
+
+test('R40 parseProbeOutput：坏 JSON 认不出（返回 null，不猜）', () => {
+  assert.equal(parseProbeOutput('{"result":'), null, '截断的 JSON 不是可判定的证据');
+  assert.equal(parseProbeOutput('probe: 连接被拒绝'), null, '纯文本报错行不是 JSON');
+});
+
+test('R40 parseProbeOutput：空输入认不出', () => {
+  assert.equal(parseProbeOutput(''), null);
+  assert.equal(parseProbeOutput('   \n\t '), null, '全空白与空串同罪——没有证据就是不判');
+});
+
+test('R40 parseProbeOutput：合法 JSON 但既无 result 也无 error（也无 ok 信封）认不出', () => {
+  assert.equal(parseProbeOutput('{"hello":"world"}'), null);
+  assert.equal(parseProbeOutput('[1,2,3]'), null, '数组不是 probe 输出');
+});
+
+test('R40 parseProbeOutput：把 key 明文粘进来同样认不出（密钥不是 probe 输出）', () => {
+  // 安全边界的解析层落点：误把明文 key 粘进粘贴框，不能被硬解成 pass/fail——
+  // 那既污染判定，也会让「粘贴框收密钥」显得合法。必须原样拒绝。
+  assert.equal(parseProbeOutput('infra_mcp_rw02abcdefghij0123456789'), null);
+});
+
+test('R40 证据注入：证据为真时 liveCall 过，全绿体检可以到 ok（7 项闭环）', () => {
+  const report = runMcpDoctor(healthy({ liveCallEvidence: { ok: true, detail: 'probe ok=true，工具面 5 个（协议 2024-11-05）' } }));
+  const check = report.checks.find((item) => item.key === 'liveCall');
+  assert.equal(check?.level, 'ok');
+  assert.match(check?.detail ?? '', /probe ok=true/, 'detail 必须引用证据——读者要能核对判定来源');
+  assert.equal(check?.action, undefined, '过了就不该再催人去跑 probe');
+  assert.equal(report.verdict, 'ok', '最后一环闭环后，健康配置的结论不再是永远的 warn');
+});
+
+test('R40 证据注入：证据为假时 liveCall 判 fail，verdict 跟着变 fail', () => {
+  const report = runMcpDoctor(healthy({ liveCallEvidence: { ok: false, detail: 'code -32003：写动作被策略拒绝' } }));
+  const check = report.checks.find((item) => item.key === 'liveCall');
+  assert.equal(check?.level, 'fail');
+  assert.match(check?.detail ?? '', /-32003/);
+  assert.ok(check?.action, '证据判假必须给出下一步（重跑并回填新结果）');
+  assert.equal(report.verdict, 'fail');
 });

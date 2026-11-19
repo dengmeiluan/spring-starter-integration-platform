@@ -4,6 +4,11 @@ import { ClearOutlined, ClockCircleOutlined, DeleteOutlined, DownloadOutlined, L
 import { useState } from 'react';
 import { DENSITIES, deletePreset, loadPresets, savePreset, type PresetCatalog } from './connectionTablePrefs.ts';
 import type { Density } from './connectionTablePrefs';
+// 2026-11-19 R37：删除布局的反馈走 notify 单源。为什么直接 import 而不经页面注入：
+// notify 是模块级函数（window 事件派发），不依赖 React 上下文——哑组件可用且这是
+// 最小接线（CopyViewLinkButton 先例）；「应用」的反馈因走页面 applyColumnPreset
+// 回调，留在页面侧发（两处反馈同一载体，不会劈成两条链路）。
+import { notify } from '../../components/NoticeHost';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 /**
@@ -86,6 +91,9 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
             onClick={(event) => {
               event.stopPropagation(); // 删除点击不冒泡成所在项的「应用」
               setPresetCatalog(deletePreset(entry.name));
+              // 2026-11-19 R37：删除成功要一声确认（菜单还开着，不像保存那样
+              // 弹窗关闭即反馈），info 档带名字——与应用成功的 success 同款结构。
+              notify(`已删除布局 ${entry.name}`);
             }}
           />
         </Space>

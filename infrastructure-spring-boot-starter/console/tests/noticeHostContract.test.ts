@@ -187,3 +187,56 @@ test('R23a: request.ts 全局兜底错误 notify 接线在场（两处，tone=wa
     '静默门控不得被迁移顺手删掉——预取探测静默失败是设计',
   );
 });
+
+// ── R36（2026-11-19）：连接页 antd message 收编 notify 单源 ──────────
+// 连接页是 message.useMessage 的最后一个大本营：messageApi 每次渲染都是新对象，
+// 曾三度把依赖它的回调推进 React #185 无限 setState（整页白屏，2026-11-14 实测）。
+// 收口到 notify（模块级、引用恒定）后这一整类防御性 ref 镜像不再需要——
+// 钉死不许回流。
+const connectionsPage = read('src', 'pages', 'ConnectionsPage.tsx');
+
+test('R36: 连接页零 antd message（import/useMessage/调用三维全禁），notify 单源在场', () => {
+  assert.doesNotMatch(
+    connectionsPage,
+    /from 'antd\/\S*message'|import \{[^}]*\bmessage\b[^}]*\} from 'antd'/,
+    '连接页不得引入 antd message——回流即重新引入每帧换引用的 messageApi（白屏事故链起点）',
+  );
+  assert.doesNotMatch(connectionsPage, /useMessage\(/, 'message.useMessage 已随 R36 退役');
+  assert.doesNotMatch(
+    connectionsPage,
+    /messageApi\.(success|error|warning|info|open)\(/,
+    '反馈一律走 notify 单源（DetailDrawer 的注入对象按 notify 实现，见下条）',
+  );
+  assert.match(
+    connectionsPage,
+    /import \{ notify \} from '\.\.\/components\/NoticeHost';/,
+    '缺少 notify 单源导入',
+  );
+});
+
+test('R36: secretActions 注入方（页面）的三个呈现回调走 notify——文案不变，语义 tone', () => {
+  // K1 裁定：connectionSecretActions 模块本身保留依赖注入设计（正确）；
+  // 收口发生在注入方——本断言守的就是「注入方不再偷接第二载体」。
+  assert.match(
+    connectionsPage,
+    /showError: \(value, context\) => \{\s*\n\s*notify\(value, \{ tone: 'warning' \}\)/,
+    'showError 的呈现载体必须是 notify（error 落 warning 档——NoticeTone 无 error，R23a 先例）',
+  );
+  assert.match(
+    connectionsPage,
+    /showSuccess: \(value\) => \{\s*\n\s*notify\(value, \{ tone: 'success' \}\)/,
+    'showSuccess 的呈现载体必须是 notify',
+  );
+  assert.match(
+    connectionsPage,
+    /showWarning: \(value\) => \{\s*\n\s*notify\(value, \{ tone: 'warning' \}\)/,
+    'showWarning 的呈现载体必须是 notify',
+  );
+  // DetailDrawer（按 messageApi.info 形态消费的锁外组件）拿到的注入对象也必须按
+  // notify 实现——否则它那条路径仍是第二载体。
+  assert.match(
+    connectionsPage,
+    /messageApi: drawerNotifyApi/,
+    '抽屉注入的 messageApi 必须是按 notify 实现的适配对象（drawerNotifyApi）',
+  );
+});

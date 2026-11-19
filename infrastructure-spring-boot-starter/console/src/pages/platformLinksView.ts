@@ -117,6 +117,34 @@ export function formatPlatformLinkUpdatedAt(
     : `${time.getFullYear()}-${mdHm}`;
 }
 
+/**
+ * R44（2026-11-19，DEEP-COMPARE-50 视觉审计留档项）：相对时间——「3 小时前」
+ * 比「11-18 16:58」更适合扫读「这条还新鲜吗」；绝对时间完整值保留在
+ * 悬停 title（调用方拼）。跨年/超 30 天回退绝对格式（相对语失去锚点）。
+ */
+export function relativePlatformLinkUpdatedAt(
+  updatedAt: string | null,
+  now: Date = new Date(),
+): string {
+  if (!updatedAt) {
+    return '';
+  }
+  const time = new Date(updatedAt);
+  if (Number.isNaN(time.getTime())) {
+    return '';
+  }
+  const diffMs = now.getTime() - time.getTime();
+  if (diffMs < 0 || diffMs > 30 * 24 * 3600 * 1000) {
+    return formatPlatformLinkUpdatedAt(updatedAt, now);
+  }
+  const minutes = Math.floor(diffMs / 60000);
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  return `${Math.floor(hours / 24)} 天前`;
+}
+
 export interface PlatformLinkFormValues {
   platformGroup: string;
   linkName: string;

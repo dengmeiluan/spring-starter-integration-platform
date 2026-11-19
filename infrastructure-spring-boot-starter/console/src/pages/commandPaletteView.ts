@@ -1,4 +1,5 @@
 
+import { useAuthStore } from '../store/auth.ts';
 
 /**
  * Plan2-C3：命令面板四态的纯视图模型。
@@ -133,26 +134,61 @@ export function paletteStateOf(input: {
   return 'input';
 }
 
-/** 二级态的动作清单：每类对象都要有真实可执行的下一步（objectType=后端 V11 snake 契约）。
-    返回空数组会让二级面板只剩标题、无处可去——主流程「搜到→点开」就断在这里。 */
-export function secondaryActionsFor(item: PaletteResultItem): Array<{ key: string; label: string }> {
+/**
+ * 资源目录域的查看权限串（2026-11-19 R41）。与 PlatformLinksPage / SourcesPage 的
+ * 模块私有 VIEW_PERMISSION、ResourceLocatorPage 的整页门是**同一个判据**——页面侧
+ * 常量未导出，无法 import，这里导出作为命令面板域的唯一来源；
+ * tests/connectionCommandPaletteContract.test.ts 钉住两处字面量同源，改一处不改
+ * 另一处会被测试拦下。
+ */
+export const RESOURCE_LOCATOR_VIEW_PERMISSION = 'infra:resource-locator:view';
+
+/** 二级态动作：permission 缺省=本地动作（同页筛选/页内抽屉），与页面同款按钮
+ *  一样无门；带串动作经 useAuthStore.hasPermission 同源裁决。 */
+export interface SecondaryPaletteAction {
+  key: string;
+  label: string;
+  /** 所需 infra: 权限串；无=本地动作无门（与页面同款按钮判据一致）。 */
+  permission?: string;
+}
+
+/**
+ * 二级态的动作清单：每类对象都要有真实可执行的下一步（objectType=后端 V11 snake 契约）。
+ * 返回空数组会让二级面板只剩标题、无处可去——主流程「搜到→点开」就断在这里。
+ *
+ * 2026-11-19 R41：跨模块跳转动作（去资源中心查找/打开平台链接页/打开资源定位抽屉）
+ * 挂 infra:resource-locator:view 门并与页面**权限同源过滤**——无权用户在页面上看不到
+ * 这些入口的可用形态（目标页整页是无权限 Result），面板却给出一条点了必落 403 页的
+ * 命令，就是「面板比页面多说话」。判据走 useAuthStore.getState()（与 PermissionButton
+ * 同一款真值）：本文件是视图模型、不在 React 渲染树里，用 hook 订阅没有落点；权限
+ * 引导在 ConsoleApp 进页时已完成，面板每次选中对象重新调用本函数即取到当前权限集，
+ * 权限未拉取时 hasPermission 恒 false（fail-closed，宁可不显示不可误放）。
+ */
+export function secondaryActionsFor(item: PaletteResultItem): SecondaryPaletteAction[] {
+  const permitted = useAuthStore.getState().hasPermission;
+  const actions: SecondaryPaletteAction[] = [];
   if (item.objectType === 'CONNECTION') {
-    return [
+    actions.push(
+      // 打开连接=同页 keyword 筛选（openPaletteItem 本地动作），页面同款（表格行/检索框）无门
       { key: 'open-connections', label: '打开连接（按名称检索）' },
-      { key: 'open-resources', label: '去资源中心查找' },
-    ];
+      // 去资源中心=跨模块跳转，目标页整页门即本常量——无权跳过去只见「缺少权限」页
+      { key: 'open-resources', label: '去资源中心查找', permission: RESOURCE_LOCATOR_VIEW_PERMISSION },
+    );
   }
   if (item.objectType === 'PLATFORM_LINK') {
-    return [
-      { key: 'open-platform-links', label: '打开平台链接页' },
-    ];
+    actions.push(
+      // 平台链接页 VIEW_PERMISSION（PlatformLinksPage）与资源中心同串：平台链接属于资源目录域
+      { key: 'open-platform-links', label: '打开平台链接页', permission: RESOURCE_LOCATOR_VIEW_PERMISSION },
+    );
   }
   if (item.objectType === 'RESOURCE') {
-    return [
-      { key: 'open-resource-detail', label: '打开资源定位抽屉' },
-    ];
+    actions.push(
+      // 资源抽屉取数走 resource-locator 端点（须带 view 权限）；资源页宿主本身已过页级门，
+      // 此处挂门是对「未来出现无页级门的宿主」的 fail-closed 兜底
+      { key: 'open-resource-detail', label: '打开资源定位抽屉', permission: RESOURCE_LOCATOR_VIEW_PERMISSION },
+    );
   }
-  return [];
+  return actions.filter((action) => !action.permission || permitted(action.permission));
 }
 
 const PALETTE_OBJECT_TYPE_LABELS: Record<string, string> = {

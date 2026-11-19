@@ -81,6 +81,22 @@ function draftToYaml(sourceId: string, draft: RuleDraft): string {
   ].join('\n');
 }
 
+/**
+ * R39（2026-11-19）：规则 yml 复制体的来源标注头。
+ * 裸 yml 贴到群聊/文档后没人知道它属于哪个来源、什么时候复制的、是不是草稿——
+ * 排查错配时最贵的恰恰是这三个问题。标头只在**前端复制处**拼装：后端
+ * matchRuleYaml 是公开接口契约（测试与接口共用同一渲染实现），动它会波及
+ * 消费者。草稿复制体再补一行「含未保存草稿」——生效值与草稿只差几个字段，
+ * 不标就分不清贴出去的是哪版。注释行以 # 开头，粘进 application.yml 仍可直接运行。
+ */
+function stampRuleYaml(sourceId: string, body: string, isDraft: boolean): string {
+  const header = [`# source: ${sourceId} · 复制于 ${new Date().toISOString()}`];
+  if (isDraft) {
+    header.push('# 含未保存草稿');
+  }
+  return `${header.join('\n')}\n${body}`;
+}
+
 /** 扫描状态 → 点的语气（颜色只表达「要不要人管」，状态词在 title 里）。 */
 function scanTone(status?: string | null) {
   if (status === 'SUCCESS') return 'ok';
@@ -469,11 +485,22 @@ export default function SourcesPage() {
    * R28（2026-11-19，对标 ES 法则 3）：中文 label 补拼音首字母别名——按核心词
    * 各字首字母取（折行 zhé háng→zh、重读 chóng dú→cd），与既有英文 hint 同串
    * 并存；paletteScore 已吃 hint 语料，敲 'zh' 即命中折行动作。
+   * R38（2026-11-19）：补「复制选中来源的契约」——复用契约栏「复制契约」按钮的
+   * 同一 copy 处理器与同款参数；「收起/展开接入指引」核实为原生 <details> 折叠
+   * （无受控处理器），按「只复用既有处理器」约定不造开关。复制动作挂在
+   * selected 门内：单源降级态没有选中来源，注册了也是一条点了没反馈的死动作。
+   * hint 沿 R28 口径：复制 fù zhì → fz。
    */
   const quickActions: QuickAction[] = useMemo(() => [
     { id: 'src/toggle-wrap', label: '切换契约代码折行', hint: 'wrap zh', run: toggleContractWrap },
     { id: 'src/reload', label: '重新读取来源目录', hint: 'reload cd', run: () => { void load(); } },
-  ], [toggleContractWrap, load]);
+    ...(selected ? [{
+      id: 'src/copy-contract',
+      label: '复制选中来源的契约',
+      hint: 'copy fz',
+      run: () => { void copy(selected.contract, `${selected.sourceLabel}契约`); },
+    }] : []),
+  ], [toggleContractWrap, load, selected, copy]);
   return (
     <div className="sources-page page-panel">
       {contextHolder}
@@ -750,7 +777,8 @@ export default function SourcesPage() {
                           icon={<CopyOutlined />}
                           disabled={!!draftError}
                           onClick={() => void copy(
-                            draftToYaml(selected.sourceId, draft as RuleDraft),
+                            // R39：草稿复制体必须带「含未保存草稿」标注——与生效值只差几个字段，不标分不清哪版
+                            stampRuleYaml(selected.sourceId, draftToYaml(selected.sourceId, draft as RuleDraft), true),
                             '规则 yml',
                           )}
                         >
@@ -786,7 +814,10 @@ export default function SourcesPage() {
                         type="text"
                         icon={<CopyOutlined />}
                         disabled={!selected.matchRuleYaml}
-                        onClick={() => void copy(selected.matchRuleYaml ?? '', '规则 yml')}
+                        onClick={() => void copy(
+                          stampRuleYaml(selected.sourceId, selected.matchRuleYaml ?? '', false),
+                          '规则 yml',
+                        )}
                       >
                         复制生效的 yml
                       </Button>
