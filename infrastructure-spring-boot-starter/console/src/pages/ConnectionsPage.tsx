@@ -621,6 +621,19 @@ export default function ConnectionsPage() {
   // 二百四十六批：测量行重挂 key 走 ref 镜像（tableSortRef 先例）——wrapper 在
   // columns 声明之前定义，deps 不能直读后者；ref.current 在表体渲染时必为新值。
   const declaredWidthSignatureRef = useRef('');
+  /*
+   * 2026-11-19：spacers 改走 ref 镜像（同 declaredWidthSignatureRef 先例）。
+   *
+   * 原因（实测证据链）：wrapper 的 useMemo 依赖含 `windowSpacers`，于是**每次窗口滑移都会
+   * 产生新的 wrapper 函数身份**→ antd 视作换了组件 → 整表 tbody 重挂载 → 正在聚焦的 tr 被卸载，
+   * `document.activeElement` 退化为 `<body>`。键盘 Home/End 触发大跨度滑移，必现。
+   * 事件证据：`focusout(relatedTarget=null)` → `focusin` → `focusout` 反复，且
+   * MutationObserver **没有** rows-removed 事件（说明是挂载替换而非行删除）。
+   *
+   * 修法：wrapper 身份恒定（deps 全空），spacers 数值仍随重渲染经 ref 读到最新值。
+   */
+  const windowSpacersRef = useRef(windowSpacers);
+  windowSpacersRef.current = windowSpacers;
   const windowTbodyComponents = useMemo<TableProps<InfrastructureConnectionVO>['components']>(() => ({
     body: {
       wrapper: function ConnectionWindowTbody({ children, className, style }: {
@@ -628,22 +641,22 @@ export default function ConnectionsPage() {
       }) {
         return (
           <tbody className={className} style={style}>
-            {windowSpacers.top > 0 ? (
+            {windowSpacersRef.current.top > 0 ? (
               <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacers.top, padding: 0, border: 'none' }} />
+                <td colSpan={999} style={{ height: windowSpacersRef.current.top, padding: 0, border: 'none' }} />
               </tr>
             ) : null}
             {mapMeasureRowKey(children, declaredWidthSignatureRef.current)}
-            {windowSpacers.bottom > 0 ? (
+            {windowSpacersRef.current.bottom > 0 ? (
               <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacers.bottom, padding: 0, border: 'none' }} />
+                <td colSpan={999} style={{ height: windowSpacersRef.current.bottom, padding: 0, border: 'none' }} />
               </tr>
             ) : null}
           </tbody>
         );
       },
     },
-  }), [windowSpacers]);
+  }), []);
   useEffect(() => {
     // 213 批审计#7：填充基准取**外层稳定容器**（antd 内部滚动节点会被 rc-table 重建，
     // 致 RO 失联、基准停在陈旧值——实测溢出 92px 操作列出视口）。

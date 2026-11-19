@@ -1384,3 +1384,41 @@ run2: 60 个采样点，非 TR 54 点，首个 BODY @168ms
 **结论：连接表格 Home/End 仍是已知缺陷。** 四轮尝试（延迟重试 / 回退 / 锚定窗口）都未解决，
 且我确认了每次"看起来修好"都是单次采样。在拿到 focusout/MutationObserver 数据前，
 不再改动这块代码。
+
+**已解决（2026-11-19，第 5 轮）：根因是 `components` wrapper 身份不稳定**
+
+真因不是窗口驱逐函数，而是**组件身份**：`windowTbodyComponents` 的 `useMemo` 依赖里放了
+`windowSpacers`，所以每次窗口滑移都产生**新的 `wrapper` 函数**。antd 把"换了组件"理解为
+卸载 + 挂载，整个 tbody 重建 → 正在聚焦的 `tr` 被卸载 → `activeElement` 落到 `<body>`。
+
+**决定性证据（focusout/MutationObserver 探针）**：
+
+```
+ 15ms focusin TR  → 219ms focusout(from=infra-, to=null) → 270ms focusin TR → 372ms focusout
+ 期间无任何 rows-removed 事件
+```
+
+`relatedTarget=null` 说明不是"移到别的元素"，而是**原节点被替换**；没有行删除事件，
+说明不是行被移除——只有"tbody 重挂载"同时满足这两点。
+
+**修法**：`windowSpacers` 改走 ref 镜像（同文件 `declaredWidthSignatureRef` 先例），
+wrapper 的 `useMemo` 依赖置空 → 身份恒定，数值仍随重渲染更新。
+
+**验证（同一条轨迹探针）**：
+
+```
+run1: 45 个采样点，非 TR 0 个 ✓
+run2: 90 个采样点，非 TR 0 个 ✓   （修复前：168–346ms 起就落到 BODY）
+```
+
+**四轮失败的原因（值得记）**：
+
+| 轮次 | 做法 | 为什么错 |
+|---|---|---|
+| 1 | 延迟重试聚焦 | 治标；与重挂载打架 |
+| 2 | 回退 | 只是止损 |
+| 3 | 窗口锚定 | **猜错了层**：以为是窗口算法驱逐行 |
+| 4 | 采 focusout/MutationObserver | 这一轮才拿到"节点被替换"的证据，**当轮就修好了** |
+
+教训：**先拿到"谁把焦点弄丢"的证据，再改代码**。前四轮我都在没有这条证据的情况下动手。
+`focusout.relatedTarget` + `MutationObserver` 是键盘焦点的标准取证组合。
