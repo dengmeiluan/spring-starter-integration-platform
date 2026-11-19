@@ -2269,7 +2269,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           </p>
           <div className="mcp-detail-line">
             <span className="mcp-detail-label">配置路径</span>
-            <code className="mcp-cell-mono">{client.configPath}</code>
+            <code className="mcp-cell-mono">{client.configPath || '—'}</code>
+            {/* 2026-11-19：路径是「拿到就能用」的机器串（粘进编辑器/终端），
+                原来只是一段等宽文本。没有路径的客户端（`stdio 桥` 那种）不显示按钮。 */}
+            {client.configPath ? (
+              <button
+                type="button"
+                className="mcp-link-button"
+                aria-label={`复制配置路径 ${client.configPath}`}
+                onClick={() => void copyText(client.configPath as string, '配置路径')}
+              >
+                复制
+              </button>
+            ) : null}
           </div>
           <div className="mcp-detail-line">
             <span className="mcp-detail-label">片段类型</span>
