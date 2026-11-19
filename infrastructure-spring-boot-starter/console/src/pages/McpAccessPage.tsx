@@ -787,7 +787,11 @@ export default function McpAccessPage() {
     // 留档预取一次：信号链的「留档」节点是页面抬头的事实之一，等用户点开 05
     // 才去读会让它长期停在「读取中」，也让「首次调用有留档」这一步永远算不出来。
     void loadCalls(selectedKeyId ?? undefined);
-  }, [canView, loadOverview, loadKeys, loadCalls, selectedKeyId]);
+    // 2026-11-19：**这里原来依赖 loadCalls**——它是 useCallback，identity 随 callKeyword 变，
+    // 于是每敲一个字符就重拉一次 overview + keys + calls（实测 6 次击键 = 25 个请求），
+    // 下面那条 300ms 防抖被彻底架空。预取只应在「进页面」和「换 key」时发生。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView, selectedKeyId]);
 
   // 审计面按需拉：进入 05 或 Inspector 的「调用」时才发一次请求。
   useEffect(() => {
@@ -799,7 +803,9 @@ export default function McpAccessPage() {
       // 「下拉 cursor-readonly、表格却是全部 key」两者都看起来正常，不会报错。
       void loadCalls(selectedKeyId ?? undefined);
     }
-  }, [canView, activeTab, inspectorTab, loadCalls, selectedKeyId]);
+    // 同上：进入 05 / 切到「调用」页签才该拉一次；筛选变化由上面那条 300ms 防抖负责。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canView, activeTab, inspectorTab, selectedKeyId]);
 
   // 实时开关：10s 轮询。放在 effect 里而不是组件体，避免每次渲染重建定时器。
   useEffect(() => {

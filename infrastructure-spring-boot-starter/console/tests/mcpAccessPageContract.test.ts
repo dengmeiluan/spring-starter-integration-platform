@@ -1051,6 +1051,24 @@ test('客户端配置路径可复制，没有路径时不显示按钮', () => {
   assert.match(page, /\{client\.configPath \? \(/, '没有「无路径就不显示按钮」的判断');
 });
 
+test('预览取数不许依赖 loadCalls（否则每敲一个字符都重拉一次）', () => {
+  // 2026-11-19 实测：快速敲 6 个字符（每 60ms）产生 **25 个请求**——overview + keys + calls
+  // 每击键各来一遍，calls 还会发两次；而代码里明明有 300ms 防抖。根因是几处 effect 把
+  // `loadCalls` 放进了依赖数组：它是 useCallback，identity 随 callKeyword 变，
+  // 于是防抖被**架空**。修后同样操作只剩 **1 个请求**（keyword=opsbot）。
+  assert.ok(
+    !/\}, \[canView, loadOverview, loadKeys, loadCalls, selectedKeyId\]\);/ .test(page),
+    '挂载预取又依赖了 loadCalls（每击键都会重拉 overview + keys + calls）',
+  );
+  assert.ok(
+    !/\}, \[canView, activeTab, inspectorTab, loadCalls, selectedKeyId\]\);/ .test(page),
+    '「进入审计面才拉」那条 effect 又依赖了 loadCalls',
+  );
+  // 防抖那条必须还在（它才是筛选变化的唯一触发点）
+  assert.match(page, /window\.setTimeout\(\(\) => \{\s*void loadCalls\(selectedKeyId \?\? undefined\);\s*\}, 300\)/,
+    '300ms 防抖那条 effect 不见了');
+});
+
 test('留档读取失败时 KPI 不许把「没读到」画成 0', () => {
   // 2026-11-19 用 FLAT_PREVIEW_CALLS_STATUS=500 注入故障实测：KPI 显示
   // 「0 调用 · 0 失败 · 0 来源 IP」，而同一屏下方写着「调用留档未加载」——
