@@ -11,6 +11,7 @@
  *   node scripts/probe-mcp-perf.mjs                    # 默认数据集
  *   FLAT_PREVIEW_CALLS=2000 node scripts/probe-mcp-perf.mjs   # 先用大数据集起预览站
  *   node scripts/probe-mcp-perf.mjs --fail-over 1000    # 超过阈值即非零退出（给 CI 用）
+ *   node scripts/probe-mcp-perf.mjs --start-preview      # 自己起预览站再收拾（CI 用）
  * </pre>
  *
  * <p>判据（2026-11-19 一次实测后的判断，不是普适标准）：首屏 &lt; 1s、切页 &lt; 300ms、
@@ -32,6 +33,7 @@ const argOf = (name, fallback) => {
   return next === undefined || next.startsWith('--') ? fallback : Number(next);
 };
 const FAIL_OVER = argOf('fail-over', 0);
+const START_PREVIEW = process.argv.includes('--start-preview');
 
 const chromePath = [
   process.env.CHROME_PATH,
@@ -43,6 +45,10 @@ if (!chromePath) {
   console.error('[FAIL] 找不到 Chrome（设置 CHROME_PATH）');
   process.exit(1);
 }
+
+const preview = START_PREVIEW
+  ? spawn(process.execPath, ['scripts/flat-preview.mjs', String(PREVIEW_PORT)], { stdio: 'ignore' })
+  : null;
 
 const chrome = spawn(chromePath, [
   '--headless=new', `--remote-debugging-port=${CDP_PORT}`, '--no-first-run', '--no-sandbox',
@@ -82,6 +88,31 @@ try {
   const evaluate = async (expression) => (await send('Runtime.evaluate', {
     expression, returnByValue: true, awaitPromise: true,
   })).result?.result?.value;
+
+  // 2026-11-19：**没有这道门会产出假数据**——预览站没起时，导航到空白页也能「成功」，
+  // 于是首屏被测成 15 秒、切页 6 秒、审计 0 行，看着像「性能崩了」。
+  // 事实是根本没有页面。先等就绪，再量。
+  if (START_PREVIEW) {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${PREVIEW_PORT}/index.html`);
+        if (response.ok) { up = true; break; }
+      } catch { /* 还没起来 */ }
+      await sleep(500);
+    }
+    if (!up) throw new Error(`预览站 ${PREVIEW_PORT} 没有就绪（--start-preview 起失败？）`);
+  } else {
+    let reachable = false;
+    try {
+      const response = await fetch(`http://127.0.0.1:${PREVIEW_PORT}/index.html`, { signal: AbortSignal.timeout(4000) });
+      reachable = response.ok;
+    } catch { reachable = false; }
+    if (!reachable) {
+      throw new Error(`${PREVIEW_PORT} 上打不开预览站——先 npm run preview，或加 --start-preview。`
+        + '（没有页面时量出来的「慢」全是假的）');
+    }
+  }
 
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', {
@@ -168,4 +199,5 @@ try {
 } finally {
   try { ws?.close(); } catch { /* 已关 */ }
   chrome.kill('SIGKILL');
+  preview?.kill('SIGKILL');
 }
