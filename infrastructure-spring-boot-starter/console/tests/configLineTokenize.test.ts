@@ -47,3 +47,19 @@ test('空行与纯空白', () => {
   assert.equal(classifyConfigLine('').kind, 'plain');
   assert.equal(classifyConfigLine('   ').kind, 'plain');
 });
+
+test('JSON 压缩写法：冒号后紧跟 { 或 [ 也算键值', () => {
+  const obj = classifyConfigLine('"flowRules":{"a":1}');
+  assert.equal(obj.kind, 'kv');
+  assert.equal(obj.key, '"flowRules"');
+  assert.equal(obj.value, '{"a":1}');
+
+  const arr = classifyConfigLine('"list":[1,2]');
+  assert.equal(arr.kind, 'kv');
+  assert.equal(arr.value, '[1,2]');
+});
+
+test('放行括号不放行字母/数字：URL 与端口仍不算键值', () => {
+  assert.equal(classifyConfigLine('jdbc:mysql://h').kind, 'plain');
+  assert.equal(classifyConfigLine('registry:5000/x').kind, 'plain');
+});

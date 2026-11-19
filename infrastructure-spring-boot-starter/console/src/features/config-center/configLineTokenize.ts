@@ -43,7 +43,11 @@ export function classifyConfigLine(line: string): ConfigLineToken {
   if (colon > 0) {
     const key = line.slice(0, colon);
     const after = line[colon + 1];
-    const colonIsSeparator = after === undefined || after === ' ' || after === '\t';
+    // 2026-11-19：JSON 压缩写法 `"key":{...}` / `"key":[...]` 冒号后紧跟括号、无空格，
+    // 只认空格会漏判。这里放行 `[` `{` `"`，但仍不放行字母/数字——
+    // 那样才不会把 `jdbc:mysql://…`、`registry:5000/app` 当成键值。
+    const colonIsSeparator = after === undefined || after === ' ' || after === '\t'
+      || after === '[' || after === '{' || after === '"';
     if (colonIsSeparator && key.trim() !== '' && !/\s/.test(key.trim())) {
       return { kind: 'kv', key, value: line.slice(colon + 1), separator: ':' };
     }
