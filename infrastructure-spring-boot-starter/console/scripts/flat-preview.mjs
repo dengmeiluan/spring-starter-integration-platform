@@ -405,9 +405,22 @@ function api(path, search, requestBody) {
     const payload = requestBody && typeof requestBody === 'object' ? requestBody : {};
     const kw = String(payload.keyword ?? '').trim().toLowerCase();
     const rows = RESOURCE_SEARCH_MOCK.records || [];
-    if (!kw) return RESOURCE_SEARCH_MOCK;
-    const hit = rows.filter((row) => Object.values(row)
-      .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)));
+    // 数组型筛选（芯片/下拉）：页面点了芯片会带 productTypes 重查，mock 不跟着筛的话
+    // 表格一动不动——看起来像「芯片没生效」，实际是替身没跟上（2026-11-19 踩到）。
+    const ARRAY_FILTERS = [
+      ['productTypes', 'productType'],
+      ['resourceTypes', 'resourceType'],
+      ['environments', 'environment'],
+    ];
+    let hit = rows;
+    for (const [param, field] of ARRAY_FILTERS) {
+      const wanted = Array.isArray(payload[param]) ? payload[param] : [];
+      if (wanted.length) hit = hit.filter((row) => wanted.includes(row[field]));
+    }
+    if (kw) {
+      hit = hit.filter((row) => Object.values(row)
+        .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)));
+    }
     return { ...RESOURCE_SEARCH_MOCK, records: hit, total: hit.length };
   }
   if (path.endsWith('/infrastructure/resource-locator/catalog-stats')) return RESOURCE_CATALOG_STATS_MOCK;

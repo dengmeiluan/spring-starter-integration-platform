@@ -149,11 +149,15 @@ try {
       const before = await snapshot();
       const clicked = await evaluate(`(() => {
         const stage = document.querySelector('${CONTAINER}');
-        if (!stage) return false;
+        if (!stage) return 'missing';
         const b = [...stage.querySelectorAll('button')].find((el) => (el.textContent || '').trim().replace(/\\s+/g, ' ') === ${JSON.stringify(label)});
-        if (!b || b.offsetParent === null) return false;
+        if (!b || b.offsetParent === null) return 'missing';
+        // **禁用也是答案**：点了没反应时，先分清「禁用」还是「真没反应」。
+        // 2026-11-19 在服务配置页误判过一次：'复制生效的 yml' 是
+        // disabled={!selected.matchRuleYaml}，探针只说"没有可见变化"，看着像缺陷。
+        if (b.disabled) return 'disabled';
         b.click();
-        return true;
+        return 'clicked';
       })()`);
       await sleep(1500);
       const after = await snapshot();
@@ -162,7 +166,7 @@ try {
       if (after.modal !== '-') delta.push(after.modal);
       if (after.toast) delta.push(`toast「${after.toast}」`);
       if (Math.abs(after.stageLen - before.stageLen) > 40) delta.push(`内容 ${before.stageLen}→${after.stageLen}`);
-      console.log(`  「${label}」${clicked ? '' : '（点不到/已禁用）'} → ${delta.length ? delta.join(' / ') : '没有任何可见变化'}`);
+      console.log(`  「${label}」${clicked === 'clicked' ? '' : `（${clicked === 'disabled' ? '已禁用' : '点不到'}）`} → ${delta.length ? delta.join(' / ') : '没有任何可见变化'}`);
     } catch (error) {
       // 单个按钮出错不该让整趟静默中断：把错误印在这一行上，继续下一个
       console.log(`  「${label}」→ 探针出错：${error.message.slice(0, 80)}`);
