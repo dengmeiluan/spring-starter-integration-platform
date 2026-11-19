@@ -614,6 +614,12 @@ const CONFIG_ENTRIES = {
     { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 4530 },
     { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 980 },
     { dataId: 'logback-spring.xml', group: 'DEFAULT_GROUP', format: 'XML', publicGroup: true, sizeBytes: 1650 },
+    // 这两条的长组名（R104 用户实报的病类）：真实环境 227 组里 20-30 字符组名
+    // 常态存在，mock 只有短组名时分组列的断行/对齐病**永远不会在预览里暴露**
+    // （2026-11-19 用户截图热修的教训）。从此每轮 design-review/probe/audit
+    // 都带着长组名跑。
+    { dataId: 'hermes-data-coordinator.properties', group: 'ta-hermes-data-coordinator-svc', format: 'PROPERTIES', publicGroup: false, sizeBytes: 3340 },
+    { dataId: 'onshore-commodity-futures-gateway.yml', group: 'onshore-commodity-futures', format: 'YML', publicGroup: false, sizeBytes: 2870 },
     // 这一条在 uat 里没有对应文件——用来给「未配对」状态取证
     { dataId: 'unpaired-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 420 },
   ],
