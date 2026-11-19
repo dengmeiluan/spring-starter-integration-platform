@@ -12,7 +12,7 @@ import { ConnectionPageMasthead } from '../features/connections/ConnectionPageCh
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
-import { clusterByPrefix, groupPrefix } from '../features/config-center/groupPrefix';
+import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
 import { readConfigCenterUrlState, writeConfigCenterUrlSearch } from '../features/config-center/configCenterUrlState';
 import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { requestFailureReason } from '../utils/requestFailure';
@@ -703,7 +703,7 @@ export default function ConfigCenterPage() {
     [visibleGroups],
   );
   const railGroups = useMemo(
-    () => (railPrefix ? visibleGroups.filter(([group]) => groupPrefix(group) === railPrefix) : visibleGroups),
+    () => railGroupsFor(visibleGroups, railPrefix),
     [visibleGroups, railPrefix],
   );
 

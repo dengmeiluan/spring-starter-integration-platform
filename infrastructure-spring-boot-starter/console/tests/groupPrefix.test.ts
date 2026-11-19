@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clusterByPrefix, groupPrefix } from '../src/features/config-center/groupPrefix.ts';
+import { clusterByPrefix, groupPrefix, railGroupsFor } from '../src/features/config-center/groupPrefix.ts';
 
 /** 前缀族切分的边界（2026-11-18）。 */
 
@@ -47,4 +47,24 @@ test('簇内保持传入顺序（调用方已按配置数排好）', () => {
 
 test('空输入返回空数组（不抛）', () => {
   assert.deepEqual(clusterByPrefix([]), []);
+});
+
+/** 左栏按前缀族过滤（2026-11-19）：这层原先只在页面里，靠 DOM 观测验证，现在有单测。 */
+test('railGroupsFor：null 表示不过滤，原样返回', () => {
+  const groups = [['onshore-a', 5], ['kafka-x', 3]] as const;
+  assert.equal(railGroupsFor(groups, null), groups);
+});
+
+test('railGroupsFor：按前缀族过滤，保持原顺序', () => {
+  const groups = [['onshore-b', 5], ['kafka-x', 3], ['onshore-a', 1]] as const;
+  assert.deepEqual(railGroupsFor(groups, 'onshore'), [['onshore-b', 5], ['onshore-a', 1]]);
+});
+
+test('railGroupsFor：没有该族时返回空数组（页面据此显示"没有匹配的分组"）', () => {
+  const groups = [['kafka-x', 3]] as const;
+  assert.deepEqual(railGroupsFor(groups, 'onshore'), []);
+});
+
+test('railGroupsFor：空输入不抛', () => {
+  assert.deepEqual(railGroupsFor([], 'onshore'), []);
 });

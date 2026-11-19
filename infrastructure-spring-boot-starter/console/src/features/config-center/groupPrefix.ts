@@ -60,3 +60,24 @@ export function clusterByPrefix<T extends { group: string; configCount: number }
   clusters.sort((a, b) => (b.rows.length - a.rows.length) || a.prefix.localeCompare(b.prefix));
   return clusters;
 }
+
+/**
+ * 左栏「按前缀族过滤分组」的纯函数（2026-11-19）。
+ *
+ * <h3>为什么单独抽出来</h3>
+ * 这层原来是页面里的一行 `visibleGroups.filter(...)`，只能靠生产 DOM 观测验证
+ * （274 → 117 那种）。抽成纯函数后它能像 `clusterByPrefix` 一样被单测钉住——
+ * 改坏了会红，而不是等某天有人发现"点了 chip 没反应"。
+ *
+ * @param groups 形如 `[分组名, 配置条数]` 的列表（页面里是 Map 的 entries）
+ * @param prefix 选中的前缀族；`null` 表示不过滤
+ */
+export function railGroupsFor(
+  groups: ReadonlyArray<readonly [string, number]>,
+  prefix: string | null,
+): ReadonlyArray<readonly [string, number]> {
+  if (!prefix) {
+    return groups;
+  }
+  return groups.filter(([group]) => groupPrefix(group) === prefix);
+}
