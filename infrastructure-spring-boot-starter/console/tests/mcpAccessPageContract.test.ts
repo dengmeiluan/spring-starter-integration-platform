@@ -1541,3 +1541,26 @@ test('检查器「最近调用」默认 10 条，可一键显示全部（数据�
   assert.match(page, /显示全部 \$\{calls\.length\} 条/, '缺「显示全部 N 条」按钮');
   assert.match(page, /setCallsMiniExpanded\(false\);/, '切换 key 后没有收起展开态（会残留上一把的展开视图）');
 });
+
+test('页头动作组是「1 主 + 次」：客户端接入/协议自检必须为 text 档', () => {
+  // 2026-11-19 视觉审计（1440 实拍）：页头右上四件（签发密钥/客户端接入/HTTP 端点框/
+  // 协议自检）视觉权重几乎相同，权重不分 → 主操作被平权淹没。收敛层次：
+  // 签发密钥独占 primary，两个次级动作降 type="text"（零 CSS 新增，用 antd 既有档位）。
+  // 反向守卫：把次级按钮改回 default 档，主操作又会被淹没——这条钉住层次。
+  // 端点复制框不在守卫范围：它是信息件不是动作。
+  assert.match(
+    page,
+    /<Button type="primary" size="small" icon=\{<SafetyCertificateOutlined \/\>} onClick=\{\(\) => \{ setActiveTab\('keys'\); openIssueForm\(\); \}\}>/,
+    '签发密钥丢了 primary 档——页头唯一主操作必须保持最高视觉权重',
+  );
+  assert.match(
+    page,
+    /<Button type="text" size="small" onClick=\{\(\) => setActiveTab\('clients'\)\}>客户端接入<\/Button>/,
+    '客户端接入不是 text 档（次级动作与主操作平权，主操作被淹没）',
+  );
+  assert.match(
+    page,
+    /<Button type="text" size="small" loading=\{doctorRunning\} onClick=\{\(\) => void runDoctor\(\)\}>协议自检<\/Button>/,
+    '协议自检不是 text 档（次级动作与主操作平权，主操作被淹没）',
+  );
+});

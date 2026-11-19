@@ -4047,7 +4047,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               签发密钥
             </Button>
           ) : null}
-          <Button size="small" onClick={() => setActiveTab('clients')}>客户端接入</Button>
+          {/*
+            2026-11-19 视觉审计（1440 实拍）：右上四件（签发密钥 / 客户端接入 / HTTP 端点框 /
+            协议自检）视觉权重几乎相同，权重不分 → 第一眼分不出主操作，主操作被平权淹没。
+            收敛为「1 主 + 次」：签发密钥独占 primary；下面两个次级动作降 type="text"
+            （轻量化，悬停仍有反馈）；端点复制框不动——它是信息件不是动作。
+            降档不影响可达性：客户端接入只是切到本页 03 工作台，协议自检在本页跑体检。
+          */}
+          <Button type="text" size="small" onClick={() => setActiveTab('clients')}>客户端接入</Button>
           <Tooltip title={`点击复制完整端点：${endpointUrl}`}>
             <button type="button" className="mcp-endpoint-chip" onClick={() => void copyText(endpointUrl, '端点')}>
               <span className="mcp-endpoint-method">HTTP</span>
@@ -4055,7 +4062,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               <CopyOutlined className="mcp-endpoint-copy" />
             </button>
           </Tooltip>
-          <Button size="small" loading={doctorRunning} onClick={() => void runDoctor()}>协议自检</Button>
+          <Button type="text" size="small" loading={doctorRunning} onClick={() => void runDoctor()}>协议自检</Button>
         </div>
       </header>
 

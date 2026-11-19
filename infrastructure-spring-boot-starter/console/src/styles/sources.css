@@ -150,6 +150,12 @@
   color: var(--qh-text-secondary);
 }
 
+/* 2026-11-19 视觉审计（1440 实拍）P2b：P10~P40 同色错失「数字小的先命中」的约定表达——只动文字色：P10 主色最显（与 info 同源）、P20/P30 走 color-mix 主色渐退、P40 退中性灰；不用 SemanticTag 的 warning/error，会把「低优先」误读成告警，且与本行扫描点（橙=部分成功/红=失败）撞语义。 */
+.sources-row-priority.is-p10 { color: var(--qh-primary); }
+.sources-row-priority.is-p20 { color: color-mix(in srgb, var(--qh-primary) 60%, var(--qh-text-secondary)); }
+.sources-row-priority.is-p30 { color: color-mix(in srgb, var(--qh-primary) 25%, var(--qh-text-secondary)); }
+.sources-row-priority.is-p40 { color: var(--qh-text-tertiary); }
+
 .sources-row-ident {
   display: flex;
   flex-direction: column;
@@ -181,6 +187,10 @@
 .sources-row-dot.is-ok { background: var(--qh-success); }
 .sources-row-dot.is-warn { background: var(--qh-warning); }
 .sources-row-dot.is-error { background: var(--qh-error); }
+
+/* 2026-11-19 视觉审计 P2a：状态点只配色不配义，含义只能猜——图例复用 .sources-row-dot 同族类（子项 inline-flex 让 6px 点在 flex 外也成立），与行内点同径同色同源。 */
+.sources-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; padding-left: 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
+.sources-legend span { display: inline-flex; align-items: center; }
 
 .sources-row-ident em {
   font-family: var(--qh-mono);

@@ -14,7 +14,9 @@
    上下留白承担，一条横线只会在「读数 → 目录」之间造出一层假边框。 */
 .config-center-readout {
   display: flex;
-  align-items: flex-end;
+  /* 视觉审计（2026-11-19 实拍）：flex-end 底对齐时 40px 大数基线、scope 小格、
+     右侧 32px 输入框各落各的层，一行里三套基线。改 center 统一垂直重心。 */
+  align-items: center;
   gap: 32px;
   padding: 12px 0 var(--infra-space-3);
 }

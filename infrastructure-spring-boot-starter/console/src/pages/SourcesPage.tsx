@@ -94,6 +94,32 @@ function scanLabel(status?: string | null) {
 }
 
 /**
+ * 2026-11-19 视觉审计（1440 实拍）P2a：状态点只配色不配义（语义藏在行内 title 里），
+ * 首见者只能靠猜。图例必须与行内点**同一组语义函数**渲染（scanTone/scanLabel），
+ * 另写一份文案迟早漂成「图例说在线、行内点说扫描成功」的双真相——
+ * 点的真实语义是**扫描状态**，不是「在线/不可用」。
+ */
+const SCAN_LEGEND: Array<[string | null, string]> = [
+  ['SUCCESS', 'ok'],
+  ['PARTIAL', 'warn'],
+  ['FAILED', 'error'],
+  [null, 'unknown'],
+];
+
+/**
+ * 2026-11-19 视觉审计 P2b：P10~P40 徽标此前同色，错失「数字小的先命中」的约定色阶。
+ * 阶梯只动文字色（不加底/不加粗，不与行内扫描点抢注意力），方向与合并语义同向：
+ * 越高优先越显——P10 主色（info 同源）→ P40 退中性灰；反过来画会读成「数字大更紧急」。
+ * 分档按数值区间而非字面前缀，非整十的 priority 也有档可落。
+ */
+function priorityTone(priority: number) {
+  if (priority <= 10) return 'p10';
+  if (priority <= 20) return 'p20';
+  if (priority <= 30) return 'p30';
+  return 'p40';
+}
+
+/**
  * 接入与规则（Sources & Rules）。
  *
  * 存在的理由：多源接入是本产品的核心卖点，但它在界面上此前只活在一个弹层的一行小字里
@@ -507,6 +533,18 @@ export default function SourcesPage() {
         >
           <div className="sources-main">
           <section className="sources-directory" aria-label="来源目录">
+            {/* 2026-11-19 视觉审计 P2a：图例放在目录标题行上方——读者看到第一颗
+                状态点之前先拿到对照表；「部分成功/尚未扫描」单看词面不知是哪回事，
+                前缀「扫描」把语义钉回真实来源（scanStatus，见 SCAN_LEGEND 注释）。 */}
+            <p className="sources-legend">
+              <span>扫描状态:</span>
+              {SCAN_LEGEND.map(([status, key]) => (
+                <span key={key}>
+                  <i className={`sources-row-dot is-${scanTone(status)}`} aria-hidden="true" />
+                  {scanLabel(status)}
+                </span>
+              ))}
+            </p>
             <div className="sources-directory-head" aria-hidden="true">
               <span>优先级</span>
               <span>来源</span>
@@ -525,7 +563,7 @@ export default function SourcesPage() {
                   aria-pressed={active}
                   onClick={() => selectSource(item.sourceId)}
                 >
-                  <span className="sources-row-priority">P{item.priority}</span>
+                  <span className={`sources-row-priority is-${priorityTone(item.priority)}`}>P{item.priority}</span>
                   <span className="sources-row-ident">
                     <b title={`${scanLabel(item.scanStatus)}${item.lastSuccessAt ? ` · 最近成功 ${item.lastSuccessAt}` : ''}`}>
                       <i

@@ -14,6 +14,11 @@ const page = stripComments(readFileSync(
 )).replace(/\r\n/g, '\n');
 /** 压平全部空白：断言不随换行/缩进格式漂（heroHealthGrid 同款手法，更彻底一档）。 */
 const packed = page.replace(/\s+/g, '');
+/** 本批（2026-11-19 视觉审计 P2）还锁 CSS：色阶两端与图例容器在样式侧也存在。 */
+const css = readFileSync(
+  new URL('../src/styles/sources.css', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n');
 
 test('契约栏拖宽三要素：钳制 260~560 / 双击复位 380 / 记忆键 infra.sources.contractWidth.v1', () => {
   for (const anchor of [
@@ -86,4 +91,37 @@ test('折行开关默认不折（yml 层级靠缩进表达），状态记忆', (
   );
   assert.match(packed, /whiteSpace:contractWrapped\?'pre-wrap':'pre'/, '折行切换语义丢了');
   assert.match(packed, /aria-pressed=\{contractWrapped\}/, '折行开关缺 aria-pressed（读屏不知道它是开关）');
+});
+
+// ── 2026-11-19 视觉审计（1440 实拍）P2 两项 ────────────────────────────────
+
+test('状态点图例：四态齐全，且与行内点同源渲染（scanTone/scanLabel 同一组函数）', () => {
+  // 审计 P2a：点只配色不配义，读者只能猜。图例必须从行内点同一组语义函数渲染，
+  // 另写一份文案迟早漂成「图例说在线、行内点说扫描成功」的双真相。
+  // 四态 = scanStatus 的真实全集（SUCCESS/PARTIAL/FAILED/未扫描），不是「在线/不可用」。
+  assert.match(packed, /constSCAN_LEGEND/, '缺 SCAN_LEGEND 图例清单');
+  for (const pair of ["['SUCCESS','ok']", "['PARTIAL','warn']", "['FAILED','error']", "[null,'unknown']"]) {
+    assert.ok(packed.includes(pair), `图例四态缺 ${pair}——少一态就回到「只能猜」`);
+  }
+  // 渲染路径必须复用语义函数：色点走 scanTone（与行内点同色同径），词面走 scanLabel
+  assert.match(packed, /sources-row-dotis-\$\{scanTone\(status\)\}/, '图例色点没有复用 scanTone——与行内点会漂成两种语义');
+  assert.match(packed, /\{scanLabel\(status\)\}/, '图例词面没有复用 scanLabel');
+  assert.match(packed, /className="sources-legend"/, '缺图例容器');
+  assert.match(css, /\.sources-legend \{/, '样式侧缺图例容器规则');
+});
+
+test('优先级徽标四档色阶：P10 主色最显 → P40 中性灰最弱（与「数字小的先命中」同向）', () => {
+  // 审计 P2b：四档同色错失约定优先的阶梯表达。方向必须与合并语义同向——
+  // 反过来画（P40 最显）会读成「数字大更紧急」。分档按数值区间，非整十 priority 也有档可落。
+  assert.match(
+    packed,
+    /functionpriorityTone\(priority:number\)\{if\(priority<=10\)return'p10';if\(priority<=20\)return'p20';if\(priority<=30\)return'p30';return'p40';\}/,
+    'priorityTone 分档函数缺失，或不是按 ≤10/≤20/≤30/其余 的数值区间分四档',
+  );
+  assert.match(packed, /sources-row-priorityis-\$\{priorityTone\(item\.priority\)\}/, '行内徽标没挂色阶修饰类');
+  // 两端锚定阶梯方向：P10 必须主色（info 同源）、P40 必须中性灰；中间两档 color-mix 渐退
+  assert.match(css, /\.sources-row-priority\.is-p10 \{ color: var\(--qh-primary\); \}/, 'P10 档不是主色——最高优先必须最显');
+  assert.match(css, /\.sources-row-priority\.is-p40 \{ color: var\(--qh-text-tertiary\); \}/, 'P40 档不是中性灰——最低优先必须最弱');
+  assert.match(css, /\.sources-row-priority\.is-p20 \{ color: color-mix\(/, 'P20 档缺主色渐退');
+  assert.match(css, /\.sources-row-priority\.is-p30 \{ color: color-mix\(/, 'P30 档缺主色渐退');
 });

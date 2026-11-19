@@ -250,7 +250,20 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *
  * 上调前已跑 deadStyleSelectors 确认 0 死样式；列头/chips 类名均有
  * configCenterTests 契约锁定。复核口径：src/styles/*.css 合计 7976 行。 */
-const STYLE_LINE_BASELINE = 7976;
+/* **2026-11-19 +52：视觉操作审计批次上调：7976 → 8028（实测值）。**
+ *
+ * 用户令「视觉操作审视审计」——静态截图 36 图 AI 审查 + 真交互探针 11 项
+ * （键盘调宽/收起展开/折行/分组命中 chips，已沉淀 scripts/probe-interactions.mjs）。
+ * 本批净增全部有审计实拍背书：
+ *   ① 配置中心/MCP/Sources 三处手柄常显 2px 中线（实拍：hover 前不可见、
+ *      分栏边界只能靠空白猜）；
+ *   ② 配置中心列头下缘分隔线（diff-head 同款判例，实拍"列头感"弱）；
+ *   ③ Sources 契约代码块滚动条细化（裸滚动条与细线风格冲突）；
+ *   ④ Sources 扫描状态图例 2 条（实拍：色点含义只能猜）+ 优先级四档色阶
+ *      6 条（P10→P40 单调渐退，token+color-mix，零裸色值）；
+ *   ⑤ 读数带垂直重心统一（flex-end 三基线 → center）。
+ * 上调前 deadStyleSelectors 0 死样式；图例/色阶/列头均有契约测试锁定。 */
+const STYLE_LINE_BASELINE = 8028;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {
