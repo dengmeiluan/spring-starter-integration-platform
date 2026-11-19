@@ -117,3 +117,27 @@ export const computeLastColumnFill = (
   const fill = Math.floor(containerWidth) - others - lastSpecified;
   return Math.max(fill, 0);
 };
+
+/**
+ * 让渲染窗口**一定包含**某一行（2026-11-19）。
+ *
+ * <h3>为什么需要</h3>
+ * 连接表格的窗口是**滚动驱动**的：键盘导航聚焦目标行后，滚动会让窗口重算并把该行移出范围，
+ * 行节点随即被卸载，`document.activeElement` 退化成 `<body>`——键盘用户直接丢失位置。
+ * 实测时间线：焦点在行上稳定到 207ms，264ms 时行数 16→14、焦点变 BODY。
+ *
+ * 修法：键盘导航时把目标行当作"锚点"，窗口计算后强制把它包含进来。
+ * 抽成纯函数是为了能被单测钉住（窗口算法错误只会表现为"偶尔丢焦点"，很难人眼复现）。
+ */
+export function ensureWindowIncludes(
+  view: WindowedRenderView,
+  index: number,
+  total: number,
+): WindowedRenderView {
+  if (total <= 0 || index < 0 || index >= total) {
+    return view;
+  }
+  const start = Math.min(view.start, index);
+  const end = Math.max(view.start + view.count, index + 1);
+  return end - start <= view.count ? { start, count: view.count } : { start, count: end - start };
+}

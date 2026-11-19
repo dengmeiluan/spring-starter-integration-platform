@@ -443,6 +443,20 @@ export default function ConnectionsPage() {
   const effectiveRowHeight = measuredRowHeight || nominalRowHeight;
   // 滚动→窗口同步下沉到 hooks/useTableWindowSync（页面有 3620 行硬预算；那里同时承载
   // 「覆盖得住就整帧零工作」的快路径——理由与实测见该 hook 的文件注释）。
+  /*
+   * 2026-11-19：键盘导航的锚点行下标。窗口是滚动驱动的，重算会把正在聚焦的行移出渲染范围，
+   * 行节点被卸载后 activeElement 退化成 <body>（实测 264ms 时发生）。窗口计算时强制包含锚点，
+   * 聚焦即可稳定；600ms 后清空，不影响后续正常滚动。
+   */
+  const [navAnchorIndex, setNavAnchorIndex] = useState<number | null>(null);
+  const navAnchorTimerRef = useRef<number | null>(null);
+  const markNavAnchor = useCallback((index: number | null) => {
+    setNavAnchorIndex(index);
+    if (navAnchorTimerRef.current !== null) {
+      window.clearTimeout(navAnchorTimerRef.current);
+    }
+    navAnchorTimerRef.current = window.setTimeout(() => setNavAnchorIndex(null), 600);
+  }, []);
   useTableWindowSync({
     regionRef: tableRegionRef,
     scrollerSelector: '.connection-table-region .ant-table-content',
@@ -450,7 +464,8 @@ export default function ConnectionsPage() {
     rowHeight: effectiveRowHeight,
     renderWindow,
     setRenderWindow,
-  });
+    anchorIndex: navAnchorIndex,
+});
   // 行高校准：读渲染后的首行实高（一次性读，不在滚动路径上）。
   useLayoutEffect(() => {
     if (records.length === 0) {
@@ -2262,6 +2277,7 @@ export default function ConnectionsPage() {
     const target = targetRowIndex(current, visibleRowKeys.length, navKey);
     if (target === null) return;
     const targetKey = visibleRowKeys[target];
+    markNavAnchor(target);
     const rowEl = findRowElement(tableRegionRef.current, targetKey);
     if (rowEl) {
       rowEl.focus({ preventScroll: true });
@@ -2280,7 +2296,7 @@ export default function ConnectionsPage() {
      * 现状：↓↑ 正常，Home/End 落到 body（已知缺陷，根因待查：KeyboardEvent 到 antd
      * 组件层后被吞，还是 row 元素在 focus 后立刻被替换）。
      */
-  }, [visibleRowKeys, effectiveRowHeight]);
+  }, [visibleRowKeys, effectiveRowHeight, markNavAnchor]);
 
   const renderSafeDetailValue = (
     value: string | null | undefined,

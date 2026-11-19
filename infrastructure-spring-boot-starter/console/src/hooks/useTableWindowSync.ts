@@ -2,6 +2,7 @@ import { startTransition, useEffect, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import {
   calculateRenderWindow,
+  ensureWindowIncludes,
   renderWindowCovers,
   type WindowedRenderView,
 } from '../features/windowedTable';
@@ -30,6 +31,7 @@ export function useTableWindowSync({
   rowHeight,
   renderWindow,
   setRenderWindow,
+  anchorIndex = null,
 }: {
   /** 页面用 useRef<HTMLDivElement>(null) 建 ref，React 19 下其类型是
    *  RefObject<HTMLDivElement | null>——这里必须接受可空，否则调用处报不可赋值。 */
@@ -42,6 +44,8 @@ export function useTableWindowSync({
   rowHeight: number;
   renderWindow: WindowedRenderView;
   setRenderWindow: Dispatch<SetStateAction<WindowedRenderView>>;
+  /** 键盘导航的锚点行：窗口重算时必须包含它，否则焦点行会被卸载。 */
+  anchorIndex?: number | null;
 }): void {
   // 最近一次已提交的窗口：快路径必须在 React 之外读到它。
   const windowRef = useRef<WindowedRenderView>(renderWindow);
@@ -59,8 +63,11 @@ export function useTableWindowSync({
     const sync = () => {
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
-        if (renderWindowCovers(
-          windowRef.current,
+        const view = windowRef.current;
+        const anchorOutside = anchorIndex !== null
+          && (anchorIndex < view.start || anchorIndex >= view.start + view.count);
+        if (!anchorOutside && renderWindowCovers(
+          view,
           scroller.scrollTop,
           scroller.clientHeight,
           rowHeight,
@@ -68,8 +75,13 @@ export function useTableWindowSync({
         )) {
           return;
         }
-        const next = calculateRenderWindow(
+        const base = calculateRenderWindow(
           scroller.scrollTop, scroller.clientHeight, rowHeight, total);
+        // 键盘导航有锚点时强制包含锚点行：否则滚动后的窗口重算会把正在聚焦的行移出
+        // 渲染范围，行节点被卸载 → activeElement 退化成 <body>（实测 264ms 时发生）。
+        const next = anchorIndex === null
+          ? base
+          : ensureWindowIncludes(base, anchorIndex, total);
         // 滑移渲染降为中优先级可中断：滚动手感不被新行挂载阻塞，过扫缓冲吸收延迟。
         startTransition(() => {
           setRenderWindow(() => next);
@@ -82,5 +94,5 @@ export function useTableWindowSync({
       window.cancelAnimationFrame(frame);
       scroller.removeEventListener('scroll', sync);
     };
-  }, [regionRef, scrollerSelector, total, rowHeight, setRenderWindow]);
+  }, [regionRef, scrollerSelector, total, rowHeight, setRenderWindow, anchorIndex]);
 }

@@ -1358,3 +1358,29 @@ root crontab: */10 * * * * /opt/app/quotehub/tools/run_health_probe.sh
 （给 `useTableWindowSync` 增加 `anchorKey` 入参，或按 anchor 直接推导 window）。
 这样窗口不再"跟着滚动跑掉目标行"，聚焦即可稳定。资源中心那边是自己实现的窗口切片，
 同理可复用同一锚定思路（它目前靠延迟重试已稳定，可后续统一）。
+
+**锚定窗口的尝试结果：没有解决（2026-11-19，第 4 轮）**
+
+按上一轮的方案实现了 `ensureWindowIncludes`（纯函数 + 5 条单测）+ `useTableWindowSync`
+的 `anchorIndex` 入参 + 页面 `navAnchorIndex` 状态（600ms 后清空）。窗口不变式本身是对的
+（该行必须被包含），但**症状没有消失**：
+
+```
+run1: 30 个采样点，非 TR 24 点，首个 BODY @346ms
+run2: 60 个采样点，非 TR 54 点，首个 BODY @168ms
+```
+
+即：焦点丢得比锚定之前**更早**（此前是 264ms）。说明**窗口不是唯一成因，甚至可能不是主因**。
+
+**目前排除过的假设**：虚拟滚动（表格没传 `virtual`）、事件未到达（`defaultPrevented=true` 证明
+处理函数跑过）、处理函数未跑、窗口重算驱逐焦点行（本轮已锚定，仍丢）。
+
+**下一步唯一该做的事：先找出"谁把焦点弄丢的"**，而不是继续加补丁。具体做法：
+在页面挂 `focusout` / `focusin` 监听，记录事件序列与 `relatedTarget`；同时用
+`MutationObserver` 观察焦点行是否被**移除**还是仅被 `blur`。两者的修法完全不同：
+- 被移除 → 窗口/重渲染问题；
+- 仅被 blur → 某个组件在抢焦点（antd Table 的 `components` 包装、或 `pendingFocus` effect 冲突）。
+
+**结论：连接表格 Home/End 仍是已知缺陷。** 四轮尝试（延迟重试 / 回退 / 锚定窗口）都未解决，
+且我确认了每次"看起来修好"都是单次采样。在拿到 focusout/MutationObserver 数据前，
+不再改动这块代码。
