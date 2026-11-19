@@ -104,6 +104,39 @@ type ResourceDetailTabKey = 'locations' | 'structure' | 'definition' | 'panels' 
 // displayValue / RESOURCE_COLUMN_SEARCH_TEXT / consolePageType / alertType 已下沉至
 // features/resource-locator/resourcePagePresentation（纯展示助手，便于单测）。
 
+/*
+ * 2026-11-19 CMP R13（对标 ES 控制台法则 24 useResultStale）：stale 判定纯函数——
+ * stale = 有结果 + 记过上次成功检索的输入 + 当前输入（关键词+关键筛选）≠那次。
+ * 为什么要它：改关键词/筛选后检索失败不清场（保旧数据是既有纪律），屏上结果
+ * 看着像当前条件的答案、其实是旧条件的——旧结果冒充新答案是排障误导源，
+ * 必须显式标旧。比较口径只含「问的是什么」：关键词/匹配模式/父路径/五类筛选；
+ * 翻页、页长、排序是同一问题的分页取数，不构成不同问题，不进指纹
+ * （否则翻一页也误报 stale）。数组筛选排序后比较——[a,b] 与 [b,a] 是同一道筛选。
+ */
+const STALE_QUERY_KEYS = [
+  'keyword', 'matchMode', 'parentPath', 'environments', 'productTypes',
+  'resourceTypes', 'structureStatuses', 'sourceIds',
+] as const;
+
+function staleQueryFingerprint(query: Pick<InfrastructureResourceQuery, typeof STALE_QUERY_KEYS[number]>): string {
+  return STALE_QUERY_KEYS.map((key) => {
+    const value = query[key];
+    return Array.isArray(value) ? [...value].sort().join(',') : (value ?? '');
+  }).join('|');
+}
+
+/** 三态：无结果不算（没东西可冒充新答案）；没记过成功快照不算（无从对比）；输入变了才算。 */
+export function isResultStale(
+  lastQuery: InfrastructureResourceQuery | null,
+  currentQuery: InfrastructureResourceQuery,
+  hasResults: boolean,
+): boolean {
+  if (!hasResults || !lastQuery) {
+    return false;
+  }
+  return staleQueryFingerprint(lastQuery) !== staleQueryFingerprint(currentQuery);
+}
+
 export default function ResourceLocatorPage() {
   const navigate = useNavigate();
   // 220 批：跨模块跳连接中心统一出口——postMessage 请门户切 tab 并透传筛选
@@ -181,6 +214,9 @@ export default function ResourceLocatorPage() {
   const [listLoadedOnce, setListLoadedOnce] = useState(false);
   // 2.0.21：EXACT 无命中自动回退 CONTAINS 时记录原关键词，用于提示条（分片表并入合并组场景）
   const [exactFallbackKeyword, setExactFallbackKeyword] = useState<string>();
+  // 2026-11-19 CMP R13（ES 法则 24）：上次**成功**检索时用的查询快照——成功回调记录、
+  // 失败不记（失败不清场时旧结果仍在屏上，保留旧快照才能判出「屏上结果 ≠ 当前输入」）。
+  const [lastExecutedQuery, setLastExecutedQuery] = useState<InfrastructureResourceQuery | null>(null);
   // 审计（2026-09-04 用户硬约束「不允许弹横幅无法关闭」）：页面级横幅统一可关闭，
   // 关闭=本会话接受现状（与连接页 dismissedBanners 同款）；空态引导随数据消失不在此列
   // 记忆性 #10（2026-09-05）：关闭记忆 sessionStorage 化——F5 后不重弹已
@@ -308,6 +344,9 @@ export default function ResourceLocatorPage() {
   // 刷新弹窗终态（COMPLETED/PARTIAL/FAILED/CANCELLED）的诚实结果视图；
   // 进行态返回 null，由进行中/排队分支承载
   const refreshOutcome = connectionJobOutcome(progress);
+  // 2026-11-19 CMP R13（ES 法则 24）：屏上结果是否已落后于当前输入。在途检索（loading）
+  // 不提示——结果马上要被替换，闪现一瞬只是噪音；失败落定后提示条才真正有话要说。
+  const resultStale = !loading && isResultStale(lastExecutedQuery, query, records.length > 0);
 
   const loadOptions = useCallback(async () => {
     try {
@@ -371,6 +410,9 @@ export default function ResourceLocatorPage() {
         }
         setRecords(result.records || []);
         setTotal(result.total || 0);
+        // 2026-11-19 CMP R13：成功才记查询快照（失败不记）——isResultStale 靠它
+        // 判「屏上结果对应哪一次输入」，用户改输入后检索失败时旧结果不再冒充新答案。
+        setLastExecutedQuery(nextQuery);
       }
     } catch (error) {
       if (requestId === listRequestRef.current) {
@@ -3801,6 +3843,39 @@ const readoutHints = {
             onClose={() => setColMenu(null)}
             items={columnMenuItems(colMenu.colKey)}
           />
+        ) : null}
+        {/* 2026-11-19 CMP R13（ES 法则 24）：改了关键词/筛选但检索失败不清场——
+            旧结果冒充当前条件的答案是排障误导源，显式标旧 + 一键按当前输入重查。
+            样式全内联（黄色系 --qh-warning 令牌），不新增 css（预算余量紧张）。 */}
+        {resultStale ? (
+          <div
+            role="status"
+            aria-label="检索结果已过期提示"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+              padding: '4px 12px',
+              marginBottom: 8,
+              borderRadius: 'var(--infra-radius-md)',
+              border: '1px solid var(--qh-warning)',
+              background: 'var(--qh-warning-bg)',
+              color: 'var(--qh-warning)',
+              fontSize: 'var(--infra-font-size-group)',
+            }}
+          >
+            <WarningOutlined />
+            <span>结果对应上一次检索条件，不是当前输入——重新检索</span>
+            <Button
+              size="small"
+              type="link"
+              style={{ color: 'var(--qh-warning)', padding: 0, height: 'auto' }}
+              onClick={() => void loadResources(query)}
+            >
+              用当前条件检索
+            </Button>
+          </div>
         ) : null}
         <Table<InfrastructureResourceGroupVO>
           className={`infrastructure-table infra-resource-table connection-density-${tablePrefs.density}${records.length ? '' : ' infra-resource-table-empty'}${loading && records.length ? ' is-refetching' : ''}`}

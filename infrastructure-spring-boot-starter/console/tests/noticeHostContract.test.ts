@@ -1,0 +1,144 @@
+/**
+ * **NoticeHost 单源通知契约守卫**（2026-11-19，CMP R18）。
+ *
+ * <h3>为什么需要</h3>
+ * 控制台此前没有统一的 toast 载体：antd 静态 message 无 App 上下文时**静默不显示**
+ * （既知坑），各页只好自造反馈（页头状态文字、按钮文案切换）。R11（toast 附动作）
+ * 因无载体后置——NoticeHost 就是那个载体。它一旦坏了，所有迁入的消费方一起失声，
+ * 所以四类队列行为 + 迁移接线全部钉死。
+ *
+ * <h3>行为测试怎么跑</h3>
+ * node --test 无法 import .tsx（JSX 无转换），但 noticeReducer 是纯函数——
+ * 从去注释源码里抽出函数体，用 new Function 直接执行。抽取失败即红：
+ * 契约对象搬家必须同步本守卫（与仓内「解析逻辑可能失效」自证断言同一纪律）。
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { stripComments } from './helpers/sourceText.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const read = (...segments: string[]) =>
+  stripComments(readFileSync(join(HERE, '..', ...segments), 'utf8')).replace(/\r\n/g, '\n');
+const host = read('src', 'components', 'NoticeHost.tsx');
+const app = read('src', 'ConsoleApp.tsx');
+const copyBtn = read('src', 'components', 'CopyViewLinkButton.tsx');
+
+type NoticeState = Array<{ id: number; text: string; tone: string }>;
+type NoticeEventLike = { type: string; item?: NoticeState[number]; id?: number };
+
+/** 从源码抽出 noticeReducer 函数体并求值为可执行函数（纯函数，无模块依赖）。 */
+function loadReducer(): (state: NoticeState, event: NoticeEventLike) => NoticeState {
+  const cap = /const NOTICE_CAP = (\d+);/.exec(host);
+  assert.ok(cap, 'NoticeHost.tsx 里找不到 NOTICE_CAP 常量——队列上限契约变了？');
+  assert.equal(cap[1], '3', 'NOTICE_CAP 不是 3——任务约定最多 3 条，改动需回看 R18 契约');
+  const fn = /export function noticeReducer\([^)]*\)[^{]*\{([\s\S]*?)\n\}/.exec(host);
+  assert.ok(fn, '抽不出 noticeReducer 函数体——函数搬家或改形，请同步本守卫的提取口径');
+  return new Function('state', 'event', `const NOTICE_CAP = ${cap[1]};${fn[1]}`) as (
+    state: NoticeState,
+    event: NoticeEventLike,
+  ) => NoticeState;
+}
+
+const item = (id: number, tone = 'info') => ({ id, text: `t${id}`, tone });
+
+test('入队上限 3：连续 push 只留最新 3 条，最旧被挤掉', () => {
+  const reduce = loadReducer();
+  let state: NoticeState = [];
+  for (let id = 1; id <= 4; id += 1) {
+    state = reduce(state, { type: 'push', item: item(id) });
+  }
+  assert.deepEqual(
+    state.map((n) => n.id),
+    [2, 3, 4],
+    '第 4 条入队后应挤掉最旧的第 1 条，保留 2/3/4',
+  );
+  assert.equal(state.length, 3, '队列长度必须封顶在 3');
+});
+
+test('动作点击移除：dismiss 按 id 移除指定条，其余不动', () => {
+  const reduce = loadReducer();
+  let state: NoticeState = [];
+  for (let id = 1; id <= 3; id += 1) {
+    state = reduce(state, { type: 'push', item: item(id) });
+  }
+  state = reduce(state, { type: 'dismiss', id: 2 });
+  assert.deepEqual(
+    state.map((n) => n.id),
+    [1, 3],
+    '点动作按钮应只关掉那一条',
+  );
+  // 点击后重复 dismiss（或超时回扫已消失的条目）：no-op，不得误删
+  state = reduce(state, { type: 'dismiss', id: 2 });
+  assert.deepEqual(state.map((n) => n.id), [1, 3], '对已消失 id 的 dismiss 必须 no-op');
+});
+
+test('超时移除：到期按同一 id 派发 dismiss；默认 2600，带 action 5200', () => {
+  // 超时移除与动作点击共用 dismiss 事件（行为已在上条覆盖），这里钉定时接线：
+  // 必须对「入队时分配的同一个 id」设时，duration 计算 durationMs ?? (action ? 5200 : 2600)。
+  assert.match(
+    host,
+    /window\.setTimeout\(\(\) => dispatch\(\{ type: 'dismiss', id \}\), duration\)/,
+    '超时必须 dismiss 同一个 id——踢错 id 会出现「点掉的还挂着 / 该走的赖着不走」',
+  );
+  assert.match(host, /const DEFAULT_DURATION_MS = 2600;/, '默认停留时长应为 2600ms');
+  assert.match(host, /const ACTION_DURATION_MS = 5200;/, '带动作的停留时长应为 5200ms（给人点到按钮的时间）');
+  assert.match(
+    host,
+    /detail\.durationMs \?\? \(detail\.action \? ACTION_DURATION_MS : DEFAULT_DURATION_MS\)/,
+    '时长选择逻辑变了——durationMs 显式传入应优先',
+  );
+});
+
+test('tone 透传：push 的 tone 原样入队，缺省由监听器补 info', () => {
+  const reduce = loadReducer();
+  const state = reduce([], { type: 'push', item: item(1, 'warning') });
+  assert.equal(state[0].tone, 'warning', 'tone 必须原样透传到队列条目（渲染按它选语气色）');
+  // 三档语气色都走语义令牌，不得出现硬编码色
+  for (const tone of ['info', 'success', 'warning']) {
+    assert.match(host, new RegExp(`${tone}: 'var\\(--qh-(primary|success|warning)\\)'`), `${tone} 缺少令牌化语气色`);
+  }
+  // 监听器兜底：调用方不传 tone 时按 info 渲染，不得是 undefined
+  assert.match(host, /tone: detail\.tone \?\? 'info'/, '缺省 tone 必须兜底为 info');
+});
+
+test('notify 单源入口：走 window 自定义事件 infra-notify（不依赖 antd App 上下文）', () => {
+  assert.match(host, /export function notify\(text: string, opts\?: NotifyOptions\): void/, 'notify 模块级函数签名变了');
+  assert.match(host, /window\.dispatchEvent\(new CustomEvent</, 'notify 必须经 window 派发（非 React 模块也要能发）');
+  assert.match(host, /'infra-notify'/, '事件名 infra-notify 是公开契约，不得改动');
+  assert.doesNotMatch(host, /from 'antd'/, 'NoticeHost 不应依赖 antd——单源载体保持零 provider 依赖');
+});
+
+test('无障碍与 Esc 不抢：aria-live=polite / role=status，且无键盘拦截', () => {
+  assert.match(host, /aria-live="polite"/, '通知区必须 aria-live=polite（读屏温和播报）');
+  assert.match(host, /role="status"/, '通知区必须 role=status');
+  assert.match(host, /type="button"/, '动作按钮必须是 type=button（不得触发表单提交）');
+  // Esc 不抢：不监听 keydown、不 preventDefault——全局 Esc 属于抽屉/弹窗关闭链路
+  assert.doesNotMatch(host, /keydown/, 'NoticeHost 不得监听键盘事件（Esc 不抢是 R18 契约）');
+  assert.doesNotMatch(host, /preventDefault/, 'NoticeHost 不得 preventDefault');
+});
+
+test('CopyViewLinkButton 已迁 notify：成功走 success，失败如实 warning，旧状态链路清干净', () => {
+  assert.match(
+    copyBtn,
+    /notify\('视图链接已复制', \{ tone: 'success' \}\)/,
+    '复制成功反馈必须走 notify（R18 首迁消费方）',
+  );
+  assert.match(
+    copyBtn,
+    /notify\('复制失败，请从地址栏复制', \{ tone: 'warning' \}\)/,
+    '复制失败必须如实提示（不假装成功），且同样走 notify',
+  );
+  // 旧链路清除：按钮文案 1.6s 切换的 useState/setTimeout 不得残留
+  assert.doesNotMatch(copyBtn, /useState/, '旧的文案切换状态链路应已清除');
+  assert.doesNotMatch(copyBtn, /window\.setTimeout/, '旧的 1.6s 复位定时器应已清除');
+  assert.doesNotMatch(copyBtn, /from 'antd\/\S*message'|message\.(success|error|warning)/, '不得回落到 antd 静态 message（无 App 上下文静默是既知坑）');
+});
+
+test('ConsoleApp 挂载在场：单源载体必须真实挂一次', () => {
+  assert.match(app, /import NoticeHost from '\.\/components\/NoticeHost';/, '缺少 NoticeHost 导入');
+  assert.match(app, /<NoticeHost \/>/, '根布局末尾必须挂载 <NoticeHost />——不挂则所有 notify 全部静默');
+  assert.equal((app.match(/<NoticeHost \/>/g) || []).length, 1, '全站只允许挂载一个实例');
+});

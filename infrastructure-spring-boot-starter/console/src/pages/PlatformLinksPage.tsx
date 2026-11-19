@@ -26,6 +26,7 @@ import { useAuthStore } from '../store/auth';
 import { copyWithManualFallback } from '../utils/manualCopy';
 // 2026-11-19：读数带可收起——与连接页/服务配置页同一个 hook、各记各的偏好键。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
 import PlatformLinkEditModal from './PlatformLinkEditModal';
 import { filterPlatformLinks, groupPlatformLinks, platformLinkErrorText } from './platformLinksView';
 import { PlatformLinkCard } from '../features/platform-links/PlatformLinkCard';
@@ -308,7 +309,13 @@ export default function PlatformLinksPage() {
     );
   }
 
+  /* CMP R15（2026-11-19）：本页动作 + 六页导航进 ⌘K（新增/收起读数走既有处理器）。 */
+  const quickActions: QuickAction[] = useMemo(() => [
+    { id: 'links/create', label: '新增链接', hint: 'create', run: openCreate },
+    { id: 'links/toggle-readout', label: '收起/展开读数带', hint: 'collapse', run: toggleOverview },
+  ], [openCreate, toggleOverview]);
   return (
+
     <div className="platform-links-page page-panel">
       {contextHolder}
       <div className="platform-links-header page-masthead">
@@ -522,6 +529,7 @@ export default function PlatformLinksPage() {
           load();
         }}
       />
+    <PageQuickPalette actions={quickActions} />
     </div>
   );
 }

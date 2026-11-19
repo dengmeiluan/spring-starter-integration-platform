@@ -10,6 +10,7 @@ import {
   message,
 } from 'antd';
 import DrawerFooter from '../components/DrawerFooter';
+import { useModalEnter } from '../hooks/useModalEnter';
 import { createPlatformLink, updatePlatformLink } from '../api/infrastructure';
 import type { InfrastructurePlatformLinkVO } from '../api/infrastructure';
 import { ApiError } from '../api/request';
@@ -117,6 +118,15 @@ export default function PlatformLinkEditModal({
       });
   };
 
+  // 2026-11-19：表单弹窗 Enter=提交（CMP R10，对标 ES 控制台法则 20）。
+  // 字段校验闸沿用 handleOk 内的 validateFields——校验不过时 Enter 只触发红字、不发请求；
+  // can 在这里只拦「提交在途」与「会话失效」两个同步态，不另造一套校验。
+  const onFormKeyDown = useModalEnter({
+    active: open,
+    can: () => !submitting && !sessionExpired,
+    onSubmit: handleOk,
+  });
+
   return (
     // 2.0.53 全站 Modal=0 纪律的补漏（IAB 走查抓到）：平台链接新增/编辑此前仍是
     // 居中 Modal——8 字段纵向平铺在 720p 下 footer（保存主操作）完全出视口（实测
@@ -144,6 +154,7 @@ export default function PlatformLinkEditModal({
         form={form}
         layout="vertical"
         initialValues={{ sortNo: 0, clearSecret: false }}
+        onKeyDown={onFormKeyDown}
       >
         <Form.Item
           name="platformGroup"

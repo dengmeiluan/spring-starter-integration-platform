@@ -21,6 +21,7 @@ import SemanticTag from '../components/SemanticTag';
 // 「请求失败或超时，请重试」——用户会反复重试一个永远不会成功的请求，
 // 因为真正的问题是会话失效、需要回门户重新登录。其余四页早已区分，这里补上。
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
+import { paletteScore } from '../utils/paletteScore';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。
@@ -54,47 +55,6 @@ const isPermissionDenied = (error: unknown): boolean => {
 
 const isFeatureDisabled = (error: unknown): boolean =>
   (error as { httpStatus?: number } | null)?.httpStatus === 404;
-
-/*
- * 2026-11-19(CMP R14,对标 ES 法则 2):fuzzy 子序列打分——纯函数,零依赖。
- * 直接子串按位置计分(越靠前越优);子序列按间隔数罚(gap 越大越差)。
- * 741 个分组里打 "ktm" 能命中 kafka_topic_map,plain includes 做不到。
- * 打分只做排序,不做过滤(子序列不命中就落选),宁缺勿滥。
- */
-const paletteScore = (haystacks: Array<string | undefined>, needle: string): number => {
-  let best = -1;
-  for (const raw of haystacks) {
-    const text = (raw ?? '').toLowerCase();
-    const direct = text.indexOf(needle);
-    if (direct >= 0) {
-      const score = 10000 - direct * 10;
-      if (score > best) {
-        best = score;
-      }
-      continue;
-    }
-    // 子序列:逐字符找位置,累计间隔
-    let cursor = -1;
-    let gap = 0;
-    let ok = true;
-    for (const ch of needle) {
-      const at = text.indexOf(ch, cursor + 1);
-      if (at < 0) {
-        ok = false;
-        break;
-      }
-      gap += at - cursor - 1;
-      cursor = at;
-    }
-    if (ok) {
-      const score = 5000 - gap * 25;
-      if (score > best) {
-        best = score;
-      }
-    }
-  }
-  return best;
-};
 
 export default function ConfigCenterPage() {
   // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。

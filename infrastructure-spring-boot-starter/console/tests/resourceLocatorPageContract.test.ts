@@ -1279,3 +1279,42 @@ test('R7+R9：列头键盘——列宽柄 ←/→(Shift ±96) 与排序列 Enter
   assert.match(source, /applyResourceSort\(String\(info\?\.field \?\? ''\), info\?\.order \?\? undefined\)/);
   assert.match(source, /sortBy: key,\s*\n\s*sortOrder: order === 'descend' \? 'desc' : 'asc',\s*\n\s*pageNum: 1,/);
 });
+
+test('R13 stale 判定三态：无结果 / 无成功快照 / 输入未变都不算，变了才算（2026-11-19）', () => {
+  // CMP R13（对标 ES 控制台法则 24 useResultStale）：旧结果冒充新答案是排障误导源。
+  // 三态守卫先于一切比较——无结果（屏上没东西可冒充新答案）与没记过成功快照
+  // （首载失败/从未成功，无从对比）都直接判 false。
+  assert.match(source, /export function isResultStale\(/);
+  assert.match(source, /if \(!hasResults \|\| !lastQuery\) \{\s*return false;\s*\}/);
+  // 输入未变不算：指纹相等时 !== 为 false；变了才算：同一表达式为 true——
+  // 比较方向锁死「不等才 stale」。
+  assert.match(source, /return staleQueryFingerprint\(lastQuery\) !== staleQueryFingerprint\(currentQuery\);/);
+});
+
+test('R13 stale 指纹口径：关键词+关键筛选，数组排序无关，翻页/排序不算新问题（2026-11-19）', () => {
+  // 数组筛选排序后比较——[a,b] 与 [b,a] 是同一道筛选，不该报 stale。
+  assert.match(source, /Array\.isArray\(value\) \? \[\.\.\.value\]\.sort\(\)\.join\(','\) : \(value \?\? ''\)/);
+  // 指纹键 = 关键词/匹配模式/父路径/五类筛选；翻页、页长、排序是同一问题的分页取数，
+  // 进了指纹会让翻页误报 stale。
+  assert.match(source, /'keyword', 'matchMode', 'parentPath', 'environments', 'productTypes',\s*'resourceTypes', 'structureStatuses', 'sourceIds',/);
+  assert.doesNotMatch(source, /STALE_QUERY_KEYS[^;]*pageNum/);
+});
+
+test('R13 快照语义：成功回调记录查询快照，失败不记（2026-11-19）', () => {
+  // 快照唯一写点在成功分支（setRecords/setTotal 旁）——失败不清场时旧快照保留，
+  // 才能判出「屏上结果 ≠ 当前输入」；EXACT 回退/页码越界两个提前 return 同样不记。
+  assert.match(source, /setRecords\(result\.records \|\| \[\]\);\s*setTotal\(result\.total \|\| 0\);\s*setLastExecutedQuery\(nextQuery\);/);
+  assert.equal((source.match(/setLastExecutedQuery\(nextQuery\)/g) ?? []).length, 1);
+});
+
+test('R13 页面接线：stale 提示条在表格上方，黄色警示令牌 + 一键「用当前条件检索」（2026-11-19）', () => {
+  // 判定接线：当前 query 对照成功快照；在途（loading）不提示——结果马上要换，闪现是噪音。
+  assert.match(source, /!loading && isResultStale\(lastExecutedQuery, query, records\.length > 0\)/);
+  // 提示条文本在场：明说「结果对应上一次检索条件」，不给旧数据冒充当前答案的机会。
+  assert.match(source, /结果对应上一次检索条件，不是当前输入——重新检索/);
+  // 一键按钮走既有检索路径（loadResources(query)，与失败横幅「重试」同款），不是新通道。
+  assert.match(source, /<Button[^>]*onClick=\{\(\) => void loadResources\(query\)\}[^>]*>\s*用当前条件检索\s*<\/Button>/);
+  // 黄色系警示令牌（边/底/字）全内联，不新增 css——预算余量紧张。
+  assert.match(source, /border: '1px solid var\(--qh-warning\)'/);
+  assert.match(source, /background: 'var\(--qh-warning-bg\)'/);
+});

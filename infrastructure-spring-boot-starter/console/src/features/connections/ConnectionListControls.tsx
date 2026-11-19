@@ -1,6 +1,8 @@
-import { Button, Checkbox, Dropdown, Popover, Segmented, Space, Typography } from 'antd';
-import { ClearOutlined, ClockCircleOutlined, DownloadOutlined, SettingOutlined } from '@ant-design/icons';
-import { DENSITIES } from './connectionTablePrefs.ts';
+import { Button, Checkbox, Dropdown, Input, Modal, Popover, Segmented, Space, Typography } from 'antd';
+import type { MenuProps } from 'antd';
+import { ClearOutlined, ClockCircleOutlined, DeleteOutlined, DownloadOutlined, LayoutOutlined, SettingOutlined } from '@ant-design/icons';
+import { useState } from 'react';
+import { DENSITIES, deletePreset, loadPresets, savePreset, type PresetCatalog } from './connectionTablePrefs.ts';
 import type { Density } from './connectionTablePrefs';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -11,6 +13,9 @@ import type { Density } from './connectionTablePrefs';
  * 此前两个 Dropdown 挂在表格区 flex 纵向容器里被拉伸成两行整宽按钮（用户截图痛斥）。
  */
 export interface ConnectionListControlsProps {
+  /* 2026-11-19 CMP R6-UI（ES 法则 7 的救急出口）：列布局 preset 的应用通道
+     （readPreset→applyPreset→tablePrefs.v2 落盘）由页面注入——本组件不碰列注册表。 */
+  applyColumnPreset: (name: string) => void;
   applyTableDensity: (density: any) => void;
   columns: any;
   dispatchSelection: (a: any) => void;
@@ -32,6 +37,7 @@ export interface ConnectionListControlsProps {
 
 export function ConnectionListControls(props: ConnectionListControlsProps) {
   const {
+    applyColumnPreset,
     applyTableDensity,
     columns,
     dispatchSelection,
@@ -49,6 +55,43 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
     toggleColumnVisibility,
     visibleColumnKeys,
   } = props;
+  /* 2026-11-19 CMP R6-UI（ES 法则 7 的救急出口）：「视图」聚合菜单——列布局命名
+     preset 的三组入口（存当前/应用已存/尾随删除）。为什么：tablePrefs.v2 只有
+     「当前一份」，列被调乱后没有「一键回到我调好的那版」的出口。内核（snapshotOf/
+     savePreset/loadPresets/deletePreset，localStorage 键空间）在 connectionTablePrefs，
+     这里只做菜单编排与取名弹窗；应用动作经页面注入的 applyColumnPreset 走既有
+     tablePrefs.v2 落盘通道，preset 不另设状态。样式全由 antd 组件自带——css 净增 0。 */
+  const [presetCatalog, setPresetCatalog] = useState<PresetCatalog>([]);
+  const [presetSaveOpen, setPresetSaveOpen] = useState(false);
+  const [presetName, setPresetName] = useState('');
+  const saveCurrentPreset = () => {
+    // 重名=覆盖保位是内核语义（savePreset 内裁定，名册顺序=首次登记顺序），不另弹确认。
+    // 八字段快照（snapshotOf）由内核在 savePreset 内部摄取——UI 只交当前 prefs 状态。
+    setPresetCatalog(savePreset(presetName, tablePrefs));
+    setPresetSaveOpen(false);
+  };
+  const presetMenuItems: MenuProps['items'] = [
+    { key: 'preset-save', label: '保存当前布局…' },
+    ...(presetCatalog.length ? presetCatalog.map((entry) => ({
+      key: `preset-apply:${entry.name}`,
+      label: (
+        <Space size={4}>
+          <span>{entry.name}</span>
+          <Button
+            type="text"
+            size="small"
+            icon={<DeleteOutlined />}
+            aria-label={`删除布局 ${entry.name}`}
+            title="删除该布局"
+            onClick={(event) => {
+              event.stopPropagation(); // 删除点击不冒泡成所在项的「应用」
+              setPresetCatalog(deletePreset(entry.name));
+            }}
+          />
+        </Space>
+      ),
+    })) : [{ key: 'preset-empty', disabled: true, label: '还没有保存的布局' }]),
+  ];
   return (
         <div className="connection-list-controls">
           <Space size={8} wrap>
@@ -112,6 +155,29 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
             >
               <Button icon={<SettingOutlined />}>列设置</Button>
             </Popover>
+            {/* 2026-11-19 CMP R6-UI：「视图」聚合菜单（列布局 preset，救急出口）。
+                打开时重读名册——另一个页签/手改 storage 后不渲染陈旧列表；
+                应用动作经页面注入的 applyColumnPreset（readPreset→applyPreset→
+                既有 tablePrefs.v2 落盘通道），本组件不碰列注册表。 */}
+            <Dropdown
+              trigger={['click']}
+              onOpenChange={(open) => { if (open) setPresetCatalog(loadPresets()); }}
+              menu={{
+                items: presetMenuItems,
+                onClick: (info) => {
+                  if (info.key === 'preset-save') {
+                    setPresetName('');
+                    setPresetSaveOpen(true);
+                    return;
+                  }
+                  if (info.key.startsWith('preset-apply:')) {
+                    applyColumnPreset(info.key.slice('preset-apply:'.length));
+                  }
+                },
+              }}
+            >
+              <Button icon={<LayoutOutlined />}>视图</Button>
+            </Dropdown>
             {/* 二百四十四批：表格域动作入列（与资源中心工具行同构）——导出族下拉
                 （所见即所导：可见列 × 当前过滤集）+ 自动刷新档位（0=关不默认开）。 */}
             <Dropdown
@@ -147,6 +213,25 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
               </Typography.Text>
             ) : null}
           </Space>
+            {/* 2026-11-19 CMP R6-UI：保存布局的取名弹窗（antd 受控 Modal，css 净增 0）。
+                空白名前置拦截（钮置灰），内核 savePreset 对空白名还会再拒收一次——双保险。 */}
+            <Modal
+              title="保存当前布局"
+              open={presetSaveOpen}
+              okText="保存"
+              cancelText="取消"
+              okButtonProps={{ disabled: !presetName.trim() }}
+              onOk={saveCurrentPreset}
+              onCancel={() => setPresetSaveOpen(false)}
+            >
+              <Input
+                aria-label="布局名称"
+                placeholder="布局名称（同名将覆盖）"
+                value={presetName}
+                onChange={(event) => setPresetName(event.target.value)}
+                onPressEnter={() => { if (presetName.trim()) saveCurrentPreset(); }}
+              />
+            </Modal>
         </div>
   );
 }

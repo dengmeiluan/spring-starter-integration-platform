@@ -11,6 +11,7 @@ import {
 import type { KeywordMode, ResourceSourceDescriptor } from '../api/infrastructure';
 import { ApiError } from '../api/request';
 import { useAuthStore } from '../store/auth';
+import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
 import { copyWithManualFallback } from '../utils/manualCopy';
 
 const VIEW_PERMISSION = 'infra:resource-locator:view';
@@ -441,6 +442,14 @@ export default function SourcesPage() {
     );
   }
 
+  /*
+   * CMP R15（2026-11-19，对标 ES 法则 1）：本页动作 + 六页导航进 ⌘K。
+   * 动作直接引用既有处理器（折行开关/重新读取），不造第二套状态。
+   */
+  const quickActions: QuickAction[] = useMemo(() => [
+    { id: 'src/toggle-wrap', label: '切换契约代码折行', hint: 'wrap', run: toggleContractWrap },
+    { id: 'src/reload', label: '重新读取来源目录', hint: 'reload', run: () => { void load(); } },
+  ], [toggleContractWrap, load]);
   return (
     <div className="sources-page page-panel">
       {contextHolder}
@@ -898,6 +907,7 @@ export default function SourcesPage() {
           </aside>
         </div>
       ) : guide}
+    <PageQuickPalette actions={quickActions} />
     </div>
   );
 }

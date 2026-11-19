@@ -6,6 +6,7 @@ import zhCN from 'antd/locale/zh_CN';
 import ConnectionsPage from './pages/ConnectionsPage';
 import ManualCopyDrawer from './components/ManualCopyDrawer';
 import HotkeyPanel from './components/HotkeyPanel';
+import NoticeHost from './components/NoticeHost';
 import { ApiOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, QuestionOutlined } from '@ant-design/icons';
 const ResourceLocatorPage = React.lazy(() => import('./pages/ResourceLocatorPage'));
 const PlatformLinksPage = React.lazy(() => import('./pages/PlatformLinksPage'));
@@ -314,6 +315,9 @@ export default function ConsoleApp() {
         <ManualCopyDrawer />
         {/* 键盘速查（全站唯一实例，? 键/头部 ? 钮唤起） */}
         <HotkeyPanel open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
+        {/* 单源通知（2026-11-19，R18）：左下角 toast，任意模块 notify() 在此渲染——
+            antd 静态 message 无 App 上下文会静默，反馈不再各页自造 */}
+        <NoticeHost />
       </div>
     </ConfigProvider>
   );

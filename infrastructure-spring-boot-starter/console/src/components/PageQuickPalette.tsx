@@ -1,0 +1,105 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Input, Modal, Typography } from 'antd';
+import { paletteScore } from '../utils/paletteScore';
+
+/**
+ * PageQuickPalette：MCP 接入 / 接入与规则 / 平台链接三页的 ⌘K 快速动作面板（2026-11-19）。
+ *
+ * CMP R15（对标 ES 控制台法则 1：面板动作全量覆盖）：连接中心与资源中心早有各自的
+ * 命令面板，服务配置有轻量分组跳转——唯独这三个板块没有任何 ⌘K 入口，键盘用户的
+ * 页面级动作（切工作台/开关折行/新增链接…）只能逐个找按钮。
+ *
+ * 设计取舍：不复用连接中心那套四态对象流（它深度绑定统一搜索与对象动作语义），
+ * 这里是**纯动作面板**——页面给一组动作（导航由本组件附赠六页跳转），fuzzy 匹配
+ * +回车执行。打分函数与配置中心 ⌘K 同源（paletteScore，R14），三处面板一套手感。
+ */
+export type QuickAction = {
+  id: string;
+  /** 主标签（匹配主语料） */
+  label: string;
+  /** 次要语料（如英文关键词），可选 */
+  hint?: string;
+  run: () => void;
+};
+
+/** 六页导航动作（hash 路由直跳；各页附赠，不重复造）。 */
+const NAV_ACTIONS: QuickAction[] = [
+  { id: 'nav/connections', label: '打开 连接中心', run: () => { window.location.hash = '#/connections'; } },
+  { id: 'nav/resource-locator', label: '打开 资源中心', run: () => { window.location.hash = '#/resource-locator'; } },
+  { id: 'nav/platform-links', label: '打开 平台链接', run: () => { window.location.hash = '#/platform-links'; } },
+  { id: 'nav/sources', label: '打开 接入与规则', run: () => { window.location.hash = '#/sources'; } },
+  { id: 'nav/config-center', label: '打开 服务配置', run: () => { window.location.hash = '#/config-center'; } },
+  { id: 'nav/mcp', label: '打开 MCP 接入', run: () => { window.location.hash = '#/mcp'; } },
+];
+
+export default function PageQuickPalette({ actions }: { actions: QuickAction[] }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {
+        event.preventDefault();
+        setOpen((prev) => !prev);
+        setQuery('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const all = useMemo(() => [...actions, ...NAV_ACTIONS], [actions]);
+  const matches = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      return all.slice(0, 14);
+    }
+    return all
+      .map((action) => ({ action, score: paletteScore([action.label, action.hint], needle) }))
+      .filter((item) => item.score >= 0)
+      .sort((left, right) => right.score - left.score || left.action.label.localeCompare(right.action.label))
+      .map((item) => item.action)
+      .slice(0, 14);
+  }, [all, query]);
+
+  const runAction = useCallback((action: QuickAction) => {
+    setOpen(false);
+    setQuery('');
+    action.run();
+  }, []);
+
+  return (
+    <Modal
+      open={open}
+      onCancel={() => setOpen(false)}
+      footer={null}
+      title="快速动作（Ctrl/⌘+K）"
+      width={520}
+      destroyOnHidden
+    >
+      <Input
+        autoFocus
+        allowClear
+        placeholder="输入动作名，回车执行第一个结果"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onPressEnter={() => { if (matches[0]) { runAction(matches[0]); } }}
+      />
+      <div style={{ marginTop: 8, maxHeight: 320, overflowY: 'auto' }}>
+        {matches.length === 0 ? (
+          <Typography.Text type="secondary">没有匹配的动作——换个更短的关键词试试</Typography.Text>
+        ) : matches.map((action) => (
+          <button
+            key={action.id}
+            type="button"
+            className="config-center-row"
+            onClick={() => runAction(action)}
+          >
+            <span className="config-center-row-dataid" title={action.label}>{action.label}</span>
+            {action.hint ? <span className="config-center-row-group" title={action.hint}>{action.hint}</span> : null}
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}

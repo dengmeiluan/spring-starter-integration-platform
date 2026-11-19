@@ -1533,7 +1533,9 @@ test('截断处补 title：悬停能看到全文（chip 名/密钥名/副行/按
   assert.match(page, /title=\{`\$\{item\.name\}（\$\{item\.kind\}）`\}/, '客户端 chip 没有悬停全文');
   assert.match(page, /title=\{key\.name \|\| '（未命名）'\}/, '密钥名按钮没有悬停全文');
   assert.match(page, /title=\{`\$\{key\.owner\} · \$\{key\.prefix \|\| '—'\}`\}/, '密钥副行（owner·prefix）没有悬停全文');
-  assert.match(page, /title=\{`\$\{toolName\}：累计 \$\{count\} 次`\}/, '按工具累计 chip 没有悬停全文');
+  // 2026-11-19 R19：该 chip 变可点链接后 title 追加了「点击去 05」动线提示，
+  // 结尾不再钉死 `` `} ``——前缀「哪个工具累计多少次」的口径仍是这条守卫的本体。
+  assert.match(page, /title=\{`\$\{toolName\}：累计 \$\{count\} 次/, '按工具累计 chip 没有悬停全文');
 });
 
 test('检查器「最近调用」默认 10 条，可一键显示全部（数据已在手，纯前端展开）', () => {
@@ -1594,4 +1596,95 @@ test('五项筛选走同一 scope 的对象草稿：刷新现场回来 + 徽标�
   assert.match(page, /<DraftBadge\s*\n?\s*restored=\{callFiltersDraft\.restored\}/, '审计工具条没有挂草稿徽标');
   assert.match(page, /callFiltersDraft\.clearRestored\(\);/, '徽标 ✕ 没有接清稿动作');
   assert.match(page, /if \(selectedKeyId\) \{\s*\n\s*setSelectedKeyId\(null\);\s*\n\s*void loadCalls\(undefined\);/, '清草稿时 keyId 作用域没有解除并重拉');
+});
+
+/*
+ * ═══════════════ 2026-11-19 两轮新令：R15（⌘K 收尾）+ R19（五台打通） ═══════════════
+ *
+ * <p>R19 用户原话：「MCP 本身几大板块之间的信息要打通，从用户使用定位角度做大做强做全」。
+ * 五个工作台曾是五个孤岛：排障动线是「05 看到可疑调用→想知道是哪把 key（04）/哪个工具
+ * （02）→手动切台自己拼筛选」。下面五条守卫钉住三条打通动线 + ⌘K 接线，全部复用既有
+ * 状态与处理器——新造平行状态会让「筛选」与「选中」各说各话，那是比孤岛更糟的假打通。
+ */
+
+test('R15: ⌘K 面板接线——五台切换/签发/刷新全走既有处理器（2026-11-19）', () => {
+  // 接入与规则/平台链接两页已接（pageQuickPaletteContract 守卫），MCP 页是第三块，
+  // 漏了它 R15 就没收口。
+  assert.match(page, /<PageQuickPalette actions=\{quickActions\} \/>/, 'MCP 页没有挂 ⌘K 面板');
+  // 五条切台动作：与 rail/信号链共用同一个 setActiveTab（不是第二套导航状态）
+  for (const [key, no] of [['overview', '01'], ['tools', '02'], ['clients', '03'], ['keys', '04'], ['audit', '05']]) {
+    assert.match(
+      page,
+      new RegExp(`id: 'mcp/tab/${key}', label: '切到 ${no}[^']+', run: \\(\\) => setActiveTab\\('${key}'\\)`),
+      `缺「切到 ${no}」动作或没走 setActiveTab`,
+    );
+  }
+  // 签发：先切 04 再开表单（表单挂在 04 的渲染里，不切台就是「开了个看不见的表单」），
+  // 且与页头签发按钮同一条链、按 canIssue 门禁
+  assert.match(page, /canIssue \? \[\{/, '签发动作没有按权限串门禁（无 issue 权限不该给动作）');
+  assert.match(page, /run: \(\) => \{ setActiveTab\('keys'\); openIssueForm\(\); \}/, '签发动作没有走「切 04 + openIssueForm」既有链');
+  // 刷新留档：复用 05 刷新按钮的处理器（带当前 key 作用域，不是裸 loadCalls()）
+  assert.match(
+    page,
+    /id: 'mcp\/audit\/refresh'[^}]{0,160}?void loadCalls\(selectedKeyId \?\? undefined\)/,
+    '刷新留档动作没有复用 05 的既有处理器（或丢了 key 作用域）',
+  );
+});
+
+test('R19: 留档行 keyId 可点——与「定位密钥」共用同一道台账守卫后跳 04（2026-11-19）', () => {
+  // 动线：05 一条可疑调用 → 点行内 keyId → 04 选中这把 key（配额/白名单/轮换都在那）。
+  // 守卫必须两处共用：行内点了静默白跳、排障包点了有警告，就是两套行为。
+  assert.match(page, /const locateKeyFromLedger = useCallback/, '台账守卫没有抽成公共跳转器（两处入口会漂移）');
+  assert.match(page, /locateKeyFromLedger[\s\S]{0,400}?keys\.some\(\(key\) => key\.id === keyId\)/, '公共跳转器丢了「台账里真有才跳」守卫');
+  assert.match(page, /onClick=\{\(\) => locateKeyFromLedger\(call\.keyId \|\| '', call\.keyName\)\}/, '排障包「定位密钥」没改用公共跳转器');
+  assert.match(
+    page,
+    /data-label="KEY"[\s\S]{0,700}?event\.stopPropagation\(\); locateKeyFromLedger\(call\.keyId \|\| '', call\.keyName\)/,
+    '留档行 keyId 没接公共跳转器（或没截断整行展开）',
+  );
+});
+
+test('R19: 留档行 tool 可点——跳 02 选中该工具，动作选中位清空（2026-11-19）', () => {
+  // 动线：05 一条调用 → 点行内工具名 → 02 选中该工具（动作策略/生产写禁令）。
+  // 动作位必须清空：点的是工具整体，残留上一动作的选中态就是骗人（2026-11-18 已修过同款）。
+  assert.match(
+    page,
+    /data-label="方法"[\s\S]{0,700}?setSelectedTool\(call\.tool \|\| ''\);\s*\n\s*setSelectedAction\(null\);\s*\n\s*setActiveTab\('tools'\);/,
+    '留档行 tool 没有跳 02 选中该工具（或动作选中位没清空）',
+  );
+  // 换台必须接管焦点：否则键盘用户掉在已卸载的行内按钮上
+  assert.match(page, /pendingStageFocus\.current = true;\s*\n\s*setSelectedTool\(call\.tool/, 'tool 跳台没有标记焦点交接');
+});
+
+test('R19: 密钥卡「审计」跳 05 并把 keyId 灌进留档筛选——05 的 key 下拉读的就是这把（2026-11-19）', () => {
+  // 动线闭环：04 卡上「今日 402/450」这类读数引出「这 402 次都是什么」→ 点「审计」。
+  // setSelectedKeyId 同时是 04 选中态与 05 的 keyId 筛选态（同一个状态，不是平行筛选），
+  // 跳过去后 05 的 key 下拉必须显示这把 key——这是「灌进筛选」的可验证落点。
+  assert.match(
+    page,
+    /setSelectedKeyId\(key\.id\); setActiveTab\('audit'\)/,
+    '「审计」没有把 keyId 灌进留档筛选并跳 05',
+  );
+  assert.match(page, /value=\{selectedKeyId \?\? ''\}/, '05 的 key 筛选下拉没有读 selectedKeyId（筛选与选中必须同状态）');
+});
+
+test('R19: 「按工具累计」chip 可点——带着 key 作用域跳 05 按该工具下钻（2026-11-19）', () => {
+  // 动线：04 检查器「按工具（累计）」chip（原纯展示）→ 点它去 05 看这把 key 上该工具的调用。
+  // 下钻必须复用 jumpToAudit（与 02「查这个工具的留档」、05 按工具汇总同一套交互），
+  // 且这里**保留** key 作用域——语境是「当前这把 key 名下」，与 02 入口解 key 的差别是有意的。
+  assert.match(
+    page,
+    /title=\{`\$\{toolName\}：累计 \$\{count\} 次（点击去 05 看这把 key 上该工具的调用）`\}/,
+    '按工具累计 chip 没变成可点链接（或悬停提示丢了累计口径）',
+  );
+  assert.match(
+    page,
+    /className="mcp-link-button"\s*\n\s*key=\{toolName\}\s*\n\s*title=\{`\$\{toolName\}：累计[^\n]*\n\s*onClick=\{\(\) => jumpToAudit\(toolName\)\}/,
+    'chip 点击没有走 jumpToAudit（三处工具下钻必须同一套）',
+  );
+  assert.doesNotMatch(
+    page,
+    /toolCounts[\s\S]{0,600}?setSelectedKeyId\(null\)/,
+    '检查器 chip 下钻时解掉了 key 作用域——这里语境就是当前这把 key，解掉会答非所问',
+  );
 });

@@ -76,6 +76,35 @@
 ### R17 [DET] 外壳导航分隔线提档 — ✅ 已落(2026-11-19)
 - shell.css 导航右缘 border→border-secondary(R1 暗色实拍形同虚设)。
 
+### R10 [CMP] Enter 分层(ES 法则 20) — ✅ 已落(2026-11-19,D)
+- useModalEnter hook:闸门次序 active→IME(isComposing/keyCode 229 两形态)→can→
+  blocked(确认层探测 .ant-modal-confirm/.ant-popover-confirm)+defaultPrevented 让路
+  (rc-select 组合框选词不误提交)。接线:平台链接编辑表单+MCP 密钥签发/编辑表单。
+- 测试:shouldModalEnter 纯函数 6 条+接线 3 条。
+
+### R13 [CMP] 结果过期 stale 提示(ES 法则 24) — ✅ 已落(2026-11-19,E)
+- 资源中心:isResultStale 三态+staleQueryFingerprint(只含「问的是什么」,
+  翻页/排序不进指纹);快照唯一写点在检索成功分支(失败保留旧值正好判出
+  「改词→失败→旧结果冒充答案」态);提示条+一键「用当前条件检索」。
+
+### R15 [CMP] ⌘K 覆盖 MCP/Sources/Links(ES 法则 1) — 🔄 主体已落(2026-11-19,Lead)
+- 新组件 PageQuickPalette(纯动作面板:fuzzy+回车执行+六页导航附赠);
+  打分函数下沉 src/utils/paletteScore.ts(配置中心 ⌘K 同源,消除 R14 副本)。
+- Sources(折行/重读)与 Links(新增/收起读数)已接线;MCP 页接线工蚁 M 在途。
+
+### R18 [CMP] notify 单源基建 — ✅ 已落(2026-11-19,G)
+- NoticeHost(notify 模块函数+左下角堆叠 toast,reducer 纯函数可测,带 action 5200ms/
+  普通 2600ms,aria-live polite);ConsoleApp 挂载;CopyViewLinkButton 首迁
+  (旧 1.6s 文案切换链路清净)。R11(toast 附动作)自此可用,迁移点清单在档。
+
+### R19 [CROSS] MCP 五工作台信息打通(用户新令 2026-11-19) — 🔄 工蚁 M 在途
+- 动线:05 留档行 keyId/tool 可点直达 04/02(带上下文);04 密钥调用量→05 按该 key
+  筛选;02 工具累计 chip→05 按工具过滤。
+
+### R6-UI preset 菜单接线 — ✅ 已落(2026-11-19,H)
+- ConnectionListControls「视图」聚合菜单:保存(取名 Modal)/应用(readPreset→
+  applyPreset(失效列过滤)→既有 applyTablePrefs 落盘单口)/删除(冒泡截断+菜单刷新)。
+
 ### R8 [CMP] 行导航单键语义(ES 法则 18) — ✅ 核实已有(2026-11-19)
 - ConnectionsTable 存量核实:行 tabIndex+↑↓/Home/End(钳位不回绕,es 同口径)+
   Enter/Space 开详情(行内可聚焦子元素让位)+Ctrl/Cmd+C 复制行,全齐。

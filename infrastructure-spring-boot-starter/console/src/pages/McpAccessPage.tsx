@@ -42,6 +42,7 @@ import {
 } from '../api/mcp';
 import { ApiError } from '../api/request';
 import DraftBadge from '../components/DraftBadge';
+import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
 import SemanticTag from '../components/SemanticTag';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 import { useAuthStore } from '../store/auth';
@@ -49,6 +50,8 @@ import { useAuthStore } from '../store/auth';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 // 2026-11-19 草稿三件套：审计五项筛选刷新不丢（对标 ES 控制台法则 12/13）。
 import { useScopedDraft } from '../hooks/useScopedDraft';
+// 2026-11-19 表单弹窗 Enter=提交：IME 组合/校验闸/确认层让路由 hook 把守（CMP R10，ES 法则 20）。
+import { useModalEnter } from '../hooks/useModalEnter';
 import { writeClipboardText } from '../utils/clipboard';
 import { copyWithManualFallback } from '../utils/manualCopy';
 import { formatDuration } from '../utils/datetime';
@@ -1599,6 +1602,26 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     return () => window.clearTimeout(timer);
   }, [activeTab]);
 
+  /*
+   * 2026-11-19 R19 五台打通·05 → 04 的公共跳转器（留档行 keyId 与排障包「定位密钥」共用）。
+   * 动线：从 05 调用审计来（一条可疑调用），到 04 密钥去（这把 key 的配额/白名单/轮换），
+   * 带走的上下文只有 keyId。台账守卫与警告从排障包按钮原样抽出——列表行 keyId 变可点后，
+   * 两条入口必须走同一道守卫，否则「行内点了静默白跳、展开包点了有警告」两套行为。
+   */
+  const locateKeyFromLedger = useCallback((keyId: string, keyName?: string) => {
+    // 只在台账里**真有**这把 key 时才跳转：否则用户会落到密钥页却什么都没选中，
+    // 只能猜「是我点错了，还是这把 key 没了」。撤销后分页出界就是这么丢的。
+    if (!keys.some((key) => key.id === keyId)) {
+      messageApi.warning(
+        `这把 key 不在当前台账（${keyName || keyId}）：可能已撤销，或不在你的可见范围`,
+      );
+      return;
+    }
+    pendingStageFocus.current = true;
+    setSelectedKeyId(keyId);
+    setActiveTab('keys');
+  }, [keys, messageApi]);
+
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const index = WORKBENCHES.findIndex((item) => item.key === activeTab);
     if (index < 0) {
@@ -2548,8 +2571,22 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     draftMissing.push('至少 1 个权限串');
   }
 
+  // 2026-11-19：签发/编辑表单 Enter=提交（CMP R10，对标 ES 控制台法则 20）。中文输入法
+  // 组合期回车是选词不是提交——误提交会把缺一截名字的 key 签出去。can 复用提交按钮同一道
+  // 闸（draftMissing + 在途锁）；确认层（轮换/撤销 Modal.confirm）在场时 Enter 让路，不越权。
+  const keyFormKeyDown = useModalEnter({
+    active: formOpen,
+    can: () => draftMissing.length === 0 && !submitting,
+    onSubmit: () => void submitDraft(),
+  });
+
   const keyForm = formOpen ? (
-    <section className="mcp-card mcp-form" aria-label="签发或编辑密钥" ref={formRef}>
+    <section
+      className="mcp-card mcp-form"
+      aria-label="签发或编辑密钥"
+      ref={formRef}
+      onKeyDown={keyFormKeyDown}
+    >
       <div className="mcp-card-head">
         <span className="mcp-eyebrow">{editingId ? 'EDIT KEY' : 'ISSUE KEY'}</span>
         <span className="mcp-card-title">{editingId ? `编辑「${draft.name}」` : '签发新 key'}</span>
@@ -3109,8 +3146,21 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 <div className="mcp-scope-list">
                   {Object.entries(activeKey.toolCounts ?? {}).map(([toolName, count]) => (
                     /* chip 是 nowrap（mcp-flag），工具名长时被 ellipsis 前先挤窄——
-                       title 给全「哪个工具累计多少次」，悬停可读全。 */
-                    <span className="mcp-flag" key={toolName} title={`${toolName}：累计 ${count} 次`}>{toolName} · <b>{count}</b> 次</span>
+                       title 给全「哪个工具累计多少次」，悬停可读全。
+                       2026-11-19 R19 五台打通：chip 从纯展示变链接——「这把 key 上某工具累计
+                       N 次」的下一步就是「那 N 次都是什么」。点它跳 05（关键字=工具名，与 02 的
+                       「查这个工具的留档」、05 按工具汇总共用同一套 jumpToAudit 下钻）。
+                       **不解 key 作用域**：这里语境就是「当前这把 key 名下」，跳过去 05 显示
+                       key + 工具双筛选，正好回答这个问题（02 的入口解 key，因为问的是工具整体）。 */
+                    <button
+                      type="button"
+                      className="mcp-link-button"
+                      key={toolName}
+                      title={`${toolName}：累计 ${count} 次（点击去 05 看这把 key 上该工具的调用）`}
+                      onClick={() => jumpToAudit(toolName)}
+                    >
+                      {toolName} · <b>{count}</b> 次
+                    </button>
                   ))}
                   {Object.keys(activeKey.toolCounts ?? {}).length === 0
                     ? <span className="mcp-muted">还没有按工具的累计记录</span>
@@ -3906,11 +3956,43 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       {call.keyName || '—'}
                       {/* 不再截成 8 位：id 本身只有 16 字符左右，截断反而让「轮换前后是两把 key」
                           这件事看不出来；溢出交给 ellipsis，完整值放 title。 */}
-                      <em className="mcp-muted" title={call.keyId || undefined}>{call.keyId || ''}</em>
+                      {/* 2026-11-19 R19 五台打通：keyId 从纯文本变可点——从 05 一条可疑调用出发，
+                          点 id 直达 04 选中这把 key（配额/白名单/轮换都在那）。守卫在
+                          locateKeyFromLedger：key 已撤销/不可见时警告并留下，不静默白跳。
+                          stopPropagation：整行点击是展开排障包，内层点击不该触发行展开。 */}
+                      {call.keyId ? (
+                        <button
+                          type="button"
+                          className="mcp-link-button"
+                          title={`${call.keyId}（点击去 04 密钥选中这把 key）`}
+                          onClick={(event) => { event.stopPropagation(); locateKeyFromLedger(call.keyId || '', call.keyName); }}
+                        >
+                          {call.keyId}
+                        </button>
+                      ) : null}
                     </span>
                     <span role="cell" data-label="方法">
                       {call.method || '—'}
-                      {call.tool && call.tool !== call.method ? <em className="mcp-muted">{call.tool}</em> : null}
+                      {/* 2026-11-19 R19 五台打通：工具名从纯文本变可点——「这条调用是谁家工具」
+                          的下一个问题是「它的动作策略/生产写禁令」，点 tool 直达 02 选中该工具。
+                          动作选中位清空（setSelectedAction(null)）：点的是工具整体，不是某个动作。
+                          焦点交给 02 面板（pendingStageFocus），否则键盘用户掉在已卸载的行内。 */}
+                      {call.tool && call.tool !== call.method ? (
+                        <button
+                          type="button"
+                          className="mcp-link-button"
+                          title={`${call.tool}（点击去 02 工具目录看这个工具）`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            pendingStageFocus.current = true;
+                            setSelectedTool(call.tool || '');
+                            setSelectedAction(null);
+                            setActiveTab('tools');
+                          }}
+                        >
+                          {call.tool}
+                        </button>
+                      ) : null}
                     </span>
                     <span role="cell" data-label="状态">
                       <SemanticTag tone={call.ok ? 'success' : 'warning'}>{call.ok ? '成功' : '失败'}</SemanticTag>
@@ -3979,22 +4061,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                           size="small"
                           disabled={!call.keyId}
                           title={call.keyId ? undefined : '这条留档没有 keyId（早期记录或未认证调用），无法定位'}
-                          onClick={() => {
-                            const keyId = call.keyId;
-                            if (!keyId) {
-                              return;
-                            }
-                            // 只在台账里**真有**这把 key 时才跳转：否则用户会落到密钥页却什么都没选中，
-                            // 只能猜「是我点错了，还是这把 key 没了」。撤销后分页出界就是这么丢的。
-                            if (!keys.some((key) => key.id === keyId)) {
-                              messageApi.warning(
-                                `这把 key 不在当前台账（${call.keyName || keyId}）：可能已撤销，或不在你的可见范围`,
-                              );
-                              return;
-                            }
-                            setSelectedKeyId(keyId);
-                            setActiveTab('keys');
-                          }}
+                          /* 守卫与跳转抽到 locateKeyFromLedger（2026-11-19 R19 五台打通）：
+                             留档行 keyId 也变可点了，两条入口必须共用同一道守卫；
+                             行为只增不改——顺带补上换台后的焦点交接。 */
+                          onClick={() => locateKeyFromLedger(call.keyId || '', call.keyName)}
                         >
                           定位密钥
                         </Button>
@@ -4088,6 +4158,27 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   })();
 
   const current = WORKBENCHES.find((item) => item.key === activeTab) ?? WORKBENCHES[0];
+
+  /*
+   * CMP R15（2026-11-19）：本页动作 + 六页导航进 ⌘K（与接入与规则/平台链接同款面板）。
+   * 五条切台复用 setActiveTab（rail 与信号链同一个 setter）；签发/刷新引用既有处理器，
+   * 不造第二套状态。签发要先切 04——表单挂在 04 的渲染里，人在 02/05 按 ⌘K 签发时
+   * 不切台等于「开了个看不见的表单」（与页头签发按钮同一条链）。
+   */
+  const quickActions: QuickAction[] = useMemo(() => [
+    { id: 'mcp/tab/overview', label: '切到 01 接入总览', run: () => setActiveTab('overview') },
+    { id: 'mcp/tab/tools', label: '切到 02 工具目录', run: () => setActiveTab('tools') },
+    { id: 'mcp/tab/clients', label: '切到 03 客户端接入', run: () => setActiveTab('clients') },
+    { id: 'mcp/tab/keys', label: '切到 04 密钥', run: () => setActiveTab('keys') },
+    { id: 'mcp/tab/audit', label: '切到 05 调用审计', run: () => setActiveTab('audit') },
+    ...(canIssue ? [{
+      id: 'mcp/key/issue',
+      label: '签发密钥',
+      hint: 'issue key',
+      run: () => { setActiveTab('keys'); openIssueForm(); },
+    }] : []),
+    { id: 'mcp/audit/refresh', label: '刷新调用留档', hint: 'reload', run: () => { void loadCalls(selectedKeyId ?? undefined); } },
+  ], [canIssue, openIssueForm, loadCalls, selectedKeyId]);
 
   return (
     <div className="mcp-tools-page page-panel">
@@ -4360,6 +4451,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           </div>
         ) : null}
       </Modal>
+
+      {/* CMP R15（2026-11-19）：⌘K 快速动作面板（五台切换/签发/刷新留档 + 附赠六页导航）。 */}
+      <PageQuickPalette actions={quickActions} />
     </div>
   );
 }

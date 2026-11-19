@@ -55,7 +55,7 @@ import type { ConnectionCopyField } from '../features/connections/connectionTabl
 import { activeConnectionFilterLabels, buildSafeNacosCoordinates, canCopy, canReveal, connectionCredentialPresentation, connectionDetailLabel, connectionEmptyState, connectionNamespaceIdentity, connectionOverviewConclusion, connectionOverviewScope, connectionProductLabel, connectionPrincipalSummary, connectionRefreshHint, connectionHealthRowPresentation, connectionRecordStatusLabel, connectionResolutionGuidance, connectionRowIdentityResolver, connectionSnapshotFreshnessText, connectionStatusLabel, connectionVerificationPresentation, connectionVerificationSummary, connectionVerificationTally, preferredConnectionCopyFormat, snapshotRotationNotice, summarizeConnections, summarizeConnectionWorkbench, verificationHistoryPresentation } from '../features/connections/connectionsView';
 import { calculateWindowSpacers, type WindowedRenderView } from '../features/windowedTable';
 import { buildConnectionFamilySegmentOptions } from './familySegmentOptions';
-import { DEFAULT_COLUMNS, mergeColumnPrefs, visibleColumns } from '../features/connections/connectionTablePrefs';
+import { DEFAULT_COLUMNS, applyPreset, mergeColumnPrefs, readPreset, visibleColumns } from '../features/connections/connectionTablePrefs';
 import type { Density, TablePrefs } from '../features/connections/connectionTablePrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
 import { reorderArr } from '../utils/table-core/reorderArr';
@@ -1266,6 +1266,18 @@ export default function ConnectionsPage() {
       freezeN: next.freezeN,
     }));
   }, []);
+
+  // 2026-11-19 CMP R6-UI（ES 法则 7 的救急出口）：应用列布局 preset——readPreset 读
+  // 快照 → applyPreset 对列注册表 DEFAULT_COLUMNS 做失效列过滤/宽序冻归一（防陈旧
+  // 快照把死列写回偏好）→ 结果灌进既有 applyTablePrefs 单口（state + tablePrefs.v2
+  // 落盘）。preset 自身不设第二条落盘通道——救急出口出来的东西走同一条正门。
+  const applyColumnPreset = useCallback((name: string) => {
+    const snapshot = readPreset(name);
+    if (!snapshot) {
+      return; // 名册里有名但条目已损坏/被清：静默不动（loadPresets 本就不该再渲染它）
+    }
+    applyTablePrefs(applyPreset(snapshot, DEFAULT_COLUMNS));
+  }, [applyTablePrefs]);
 
   const applyTableDensity = useCallback((density: Density) => {
     applyTablePrefs({ ...tablePrefs, density });
@@ -3196,6 +3208,7 @@ export default function ConnectionsPage() {
         )}
         listControlsSlot={(
           <ConnectionListControls
+            applyColumnPreset={applyColumnPreset}
             applyTableDensity={applyTableDensity}
             columns={columns}
             dispatchSelection={dispatchSelection}
