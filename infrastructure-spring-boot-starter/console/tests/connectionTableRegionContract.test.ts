@@ -62,3 +62,11 @@ test('换页长与换页是两个分支，不互相吞并', () => {
   assert.match(handler[1], /if \(nextPageSize !== table\.pageSize\)/);
   assert.match(handler[1], /table\.onPageChange\(page\)/);
 });
+
+test('R32 表内查找语料含人话标签（健康判定+产品标签），中文排障词可搜', () => {
+  // 整行 JSON 只有枚举码（DEGRADED/MYSQL），搜「降级」命中不了——
+  // cellText 必须追加 connectionHealthRowPresentation().text 与产品标签。
+  assert.match(source, /connectionHealthRowPresentation\(row\)\.text/, '缺健康人话语料');
+  assert.match(source, /connectionProductLabel\(row\.productType\)/, '缺产品标签语料');
+  assert.match(source, /healthReasonText/, '缺健康原因原文语料');
+});

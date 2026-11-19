@@ -11,6 +11,7 @@ import { TableContextMenu } from '../../components/TableContextMenu';
 import { TableSearchBar } from '../../components/TableSearchBar';
 import { pageToParams } from '../../hooks/useServerPagination';
 import { useTableFind } from '../../hooks/useTableFind';
+import { connectionHealthRowPresentation, connectionProductLabel } from './connectionsView';
 
 /**
  * 连接表的**区域壳**（2026-11-13 自 4k 行页面下沉）。
@@ -140,7 +141,17 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
     findContainerRef.current = regionRef.current?.querySelector<HTMLElement>('.ant-table-content') ?? null;
   });
   const findCellText = useCallback(
-    (row: InfrastructureConnectionVO) => JSON.stringify(row),
+    /*
+     * R32（2026-11-19）：整行 JSON 之上追加「人话标签」语料——健康判定的人话
+     * （connectionHealthRowPresentation().text，如"已降级"）与产品标签
+     * （connectionProductLabel，如 MYSQL→MySQL 集群）。此前搜「降级」命中不了
+     * DEGRADED 行（JSON 里只有枚举码），中文排障词整列漏检。
+     * 与资源中心的页面列文本器同思路，落点在区域壳（同 feature 可 import）。
+     */
+    (row: InfrastructureConnectionVO) => `${JSON.stringify(row)} `
+      + `${connectionHealthRowPresentation(row).text ?? ''} `
+      + `${connectionProductLabel(row.productType) ?? ''} `
+      + `${row.healthReasonText ?? ''}`,
     [],
   );
   const tableFind = useTableFind<InfrastructureConnectionVO>({
