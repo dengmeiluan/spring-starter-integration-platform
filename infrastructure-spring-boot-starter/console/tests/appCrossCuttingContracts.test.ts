@@ -1090,7 +1090,7 @@ test('规则来源标注：未声明必须说「内置默认」，不得冒充�
   assert.match(page, /selected\.ruleDeclared \? '已声明' : '内置默认'/);
   assert.match(page, /selected\.matchEnabled === false/);
   // 切来源要丢草稿，否则两个来源的规则互相污染
-  assert.match(page, /const selectSource = \(sourceId: string\) => \{[\s\S]{0,160}?setDraft\(null\)/);
+  assert.match(page, /const selectSource = \(sourceId: string\) => \{[\s\S]{0,200}?ruleDraftStore\.setValue\(\{ draft: null, sourceId: null \}\)/);
 });
 
 test('≤1180 读序修正：目录与侧栏相邻，四步指引排在最后', () => {
