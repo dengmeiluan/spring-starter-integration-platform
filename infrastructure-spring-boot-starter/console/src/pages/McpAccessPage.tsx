@@ -3043,7 +3043,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           <div className="mcp-kpi-row">
             <div className="mcp-kpi">
               <span className="mcp-kpi-value">{kpi.total}</span>
-              <span className="mcp-kpi-label">共 N 把</span>
+              {/* 2026-11-19：这里原来写着**模板残留**「共 N 把」——与左边的数字并排读成
+                  「3 · 共 N 把」，N 是个没被替换的占位符。同一行其它格都是裸名词
+                  （启用 / 今日请求 / 本月请求 / 即将耗尽），这一格也应当是名词。 */}
+              <span className="mcp-kpi-label">密钥总数</span>
             </div>
             <div className="mcp-kpi">
               <span className="mcp-kpi-value">{kpi.active}</span>

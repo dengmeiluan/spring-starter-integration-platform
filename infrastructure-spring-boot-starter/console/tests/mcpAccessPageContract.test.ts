@@ -1042,6 +1042,18 @@ test('客户端配置路径可复制，没有路径时不显示按钮', () => {
   assert.match(page, /\{client\.configPath \? \(/, '没有「无路径就不显示按钮」的判断');
 });
 
+test('界面文案里不许留模板占位符（`共 N 把` 这种）', () => {
+  // 2026-11-19 实测：04 的 KPI 首格标签写着「共 N 把」——`N` 是个没被替换的占位符，
+  // 与左边的数字并排读成「3 · 共 N 把」。同一行其它格都是裸名词（启用 / 今日请求 / …）。
+  // 这类残留只有肉眼看得见：类型系统不管字符串内容，截图也只是"一行字"。
+  const strayPlaceholders = [...page.matchAll(/>[^<>{}\n]*\b[NM]\b[^<>{}\n]*</g)]
+    .map((match) => match[0].trim())
+    // 允许的：真正的变量插值（含 `{`）已被上面的排除；剩下的裸 N/M 都是残留
+    .filter((text) => !/^>[^<]*[（(]/.test(text));
+  assert.deepEqual(strayPlaceholders, [], `这些文案里还留着没替换的占位符：${strayPlaceholders.join(' / ')}`);
+  assert.match(page, /<span className="mcp-kpi-label">密钥总数<\/span>/, 'KPI 首格应当写名词「密钥总数」');
+});
+
 test('提示词要写出参数名，不能只说「N 参数」', () => {
   // 2026-11-19 实测：提示词行只写「3 参数 · 只读」——说有几个、不说是哪几个，
   // 想看参数名只能自己去敲 prompts/list。参数名是管理端**已经拿到**的数据。
