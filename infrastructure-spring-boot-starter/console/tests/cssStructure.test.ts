@@ -285,7 +285,12 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * （mark+is-hit 柔底+几何锚定注释）/resource-locator +12/−7（mark token 改写）/
  * polish +9（并行空态批）；批二 dfac1e91 净 26 为并行存量补记。numstat 净 62
  * vs 守卫 +67 差=trimEnd 口径差，以守卫为准。deadStyleSelectors 0；契约齐锁。 */
-const STYLE_LINE_BASELINE = 8169;
+/* **2026-11-20 +42：续战二批后随拍上调：8169 → 8211（audit:alignment 实测超线）。**
+ * 构成：polish.css 分类色三族档+kv dashed（R107-109，+32 上批未随拍）/
+ * config-center.css 分组列断行+整组 diff 抽屉+读数带对位行高（R104/R110/R113）/
+ * mcp-tools.css 双视图+排序符号（R105-106）。均为契约锁定的新规则，无死样式；
+ * deadStyleSelectors 0。 */
+const STYLE_LINE_BASELINE = 8211;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

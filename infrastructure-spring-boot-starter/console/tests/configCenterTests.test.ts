@@ -468,4 +468,14 @@ test('分组名/命名空间与 dataId 同一软断行语言——主列表/xns/
   assert.match(rule, /overflow-wrap:\s*break-word/, '分组列缺 break-word 兜底——无分隔符超长组名会横向溢出');
   assert.doesNotMatch(rule, /anywhere/, '分组列禁 anywhere——词中撕裂来源（与 dataId 列同判例）');
 });
+
+test('R113 读数带第四格与数字带对位（用户令「全链路对齐」,几何审计实证）', () => {
+  // 「全部/登记」是词语不是数字，字号刻意小一档；但不给行高时它悬在数字带顶部，
+  // 值基线比三个 40px 数字高 25px、标签跟着漂（audit:alignment 实测超差即此）。
+  // 行高借用 hero 档（line-height:1 的 40px）后：四格值底/中心/标签底三点全等。
+  const css = readFileSync(new URL('../src/styles/config-center.css', import.meta.url), 'utf8');
+  const rule = css.match(/\.config-center-readout-scope \.config-center-readout-value \{[^}]*\}/)?.[0];
+  assert.ok(rule, '找不到 .config-center-readout-scope 值规则');
+  assert.match(rule, /line-height:\s*var\(--infra-font-size-hero\)/, '第四格值缺 hero 行高——词会悬在数字带顶部,值基线差 25px');
+});
 }

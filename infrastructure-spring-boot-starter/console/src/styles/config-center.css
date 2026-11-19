@@ -50,6 +50,12 @@
 .config-center-readout-scope .config-center-readout-value {
   font-size: var(--infra-font-size-strong);
   color: var(--qh-primary);
+  /* 2026-11-20 R113（用户令「全链路对齐」+几何审计实证）：「全部/登记」是词语不是
+     数字，刻意小一档；但不给行高时它悬在数字带顶部，值基线比三个 40px 数字高
+     25px、标签也跟着漂——对齐审计器 .config-center-readout-value 基线差 25px
+     超差即此。借数字行的行高（hero 档 line-height:1 即 40px）把词立在数字带
+     中线，下方标签随之与其它格标签同底。 */
+  line-height: var(--infra-font-size-hero);
 }
 
 .config-center-readout-actions {

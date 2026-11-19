@@ -3,10 +3,11 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **42** 个脚本，其中 **0** 个缺头注释。
+共 **43** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
+| `audit-alignment.mjs` | 全链路对齐审计器（2026-11-20,用户令「保证全链路对齐布局以及操作体验肉眼视觉感」）。 | Chrome |
 | `build-demo-site.mjs` | 在线演示站构建（2026-11-14） | — |
 | `build-design-review-sheet.mjs` | 设计评审图册（零依赖）：把 design-review 的图拼成一张联系表（contact sheet） | — |
 | `build-scripts-index.mjs` | 生成 scripts/README.md——把 scripts/ 下的每个脚本的「它回答什么问题」列成一张表。 | —（本脚本生成索引，无前置） |
