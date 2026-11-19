@@ -44,7 +44,6 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
   const {
     applyColumnPreset,
     applyTableDensity,
-    columns,
     dispatchSelection,
     exportTable,
     autoRefreshSec,

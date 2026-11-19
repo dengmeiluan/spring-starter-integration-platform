@@ -47,7 +47,6 @@ export interface ConnectionsTableProps {
   /** 空态引导（仅已加载且无失败时使用）。 */
   emptyState: { title: string; description: string; canReset: boolean };
   keyword: string | null;
-  total: number;
   onReload: () => void;
   onResetFilters: () => void;
   onSearchInResourceLocator: (keyword: string) => void;
@@ -65,7 +64,7 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
   const {
     columns, dataSource, rowSelection, components, density, refetching,
     hitCurrentRow, sortLabel, headerExtra, findRowState, listLoadedOnce, listLoadFailed, loading,
-    emptyState, keyword, total, selectionCount,
+    emptyState, keyword, selectionCount,
   } = props;
   const isEmpty = dataSource.length === 0;
 

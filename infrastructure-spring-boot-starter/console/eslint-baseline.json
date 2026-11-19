@@ -1,5 +1,5 @@
 {
-  "total": 31,
+  "total": 0,
   "capturedAt": "2026-11-18",
   "note": "ESLint 问题基线（只降不升）。规则集见 eslint.config.js，只开「错了就是 bug」的几条。",
   "debt": [

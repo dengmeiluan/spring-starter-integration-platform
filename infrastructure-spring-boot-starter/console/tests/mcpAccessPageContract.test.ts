@@ -1588,10 +1588,11 @@ test('五项筛选走同一 scope 的对象草稿：刷新现场回来 + 徽标�
   assert.match(page, /const \[callStatus, setCallStatus\] = useState<'all' \| 'ok' \| 'fail'>\(callFiltersDraft\.value\.status\)/, '状态筛选初值没吃草稿');
   assert.match(page, /const \[callMinMs, setCallMinMs\] = useState\(callFiltersDraft\.value\.minMs\)/, '耗时阈值初值没吃草稿');
   assert.match(page, /const \[selectedKeyId, setSelectedKeyId\] = useState<string \| null>\(callFiltersDraft\.value\.keyId \|\| null\)/, 'keyId 作用域初值没吃草稿');
-  // 变更回写：五项打包写回同一个 scope（依赖数组五项 + 稳定的 setValue）
+  // 变更回写：五项打包写回同一个 scope（依赖数组五项 + 稳定的 setValue；
+  // 2026-11-19 R52 起 setValue 提为稳定 const saveCallFiltersDraft 再调用）
   assert.match(
     page,
-    /callFiltersDraft\.setValue\(\{\s*\n\s*keyword: callKeyword,\s*\n\s*window: callWindow,\s*\n\s*status: callStatus,\s*\n\s*minMs: callMinMs,\s*\n\s*keyId: selectedKeyId \?\? '',\s*\n\s*\}\);/,
+    /saveCallFiltersDraft\(\{\s*\n\s*keyword: callKeyword,\s*\n\s*window: callWindow,\s*\n\s*status: callStatus,\s*\n\s*minMs: callMinMs,\s*\n\s*keyId: selectedKeyId \?\? '',\s*\n\s*\}\);/,
     '五项没有打包写回同一个草稿 scope',
   );
   // 工作台顶部（审计工具条内）挂 DraftBadge；✕ = 回默认现场，keyId 变了要重拉

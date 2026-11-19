@@ -237,10 +237,12 @@ export default function PlatformLinksPage() {
     }
   };
 
-  const openCreate = () => {
+  // 2026-11-19 R52：包 useCallback——普通函数每 render 新引用，quickActions 的
+  // useMemo 依赖随之每 render 漂移（memo 形同虚设）；setState 引用恒定，依赖为空。
+  const openCreate = useCallback(() => {
     setEditing(null);
     setModalOpen(true);
-  };
+  }, []);
   const openEdit = (link: InfrastructurePlatformLinkVO) => {
     setEditing(link);
     setModalOpen(true);

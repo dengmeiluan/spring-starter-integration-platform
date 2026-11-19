@@ -68,9 +68,7 @@ function drawerFoldTime(value: string) {
 export function DetailDrawer(props: DetailDrawerProps) {
   const {
     REFRESH_PERMISSION,
-    accessColor,
     closeDetails,
-    connectivityColor,
     copySafeCoordinates,
     copySafeDetailValue,
     drawerDecision,

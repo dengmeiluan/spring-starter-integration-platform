@@ -711,24 +711,6 @@ export default function ConfigCenterPage() {
     setRailPrefixExpanded(false);
   }, [groupFilter, xnsMode]);
 
-  /** 从跨命名空间结果打开某条配置：命名空间由行决定，不依赖当前选中项。 */
-  const openConfigIn = useCallback((namespaceId: string, group: string, dataId: string) => {
-    setActiveNamespaceId(namespaceId);
-    setActiveGroup(group);
-    setPendingEntry({ group, dataId } as ConfigEntry);
-    setDrawerOpen(true);
-    setContentLoading(true);
-    setContentFailed(false);
-    setContent(null);
-    getConfigContent({ namespaceId, group, dataId })
-      .then((result) => setContent(result))
-      .catch(() => {
-        setContent(null);
-        setContentFailed(true);
-      })
-      .finally(() => setContentLoading(false));
-  }, []);
-
   // 范围必须独立于「列表是否为空」：用 any() 判断时，发现失败/无命名空间的情况下
   // 一条条目都没有，横幅就消失了——读者分不清「ALL 但控制面没返回」与「REGISTERED 没登记」。
   // 后端在每条上都带 scope；空列表时回落到「上次成功拿到的 scope」。

@@ -24,8 +24,8 @@ import { subscribeUserEvent, subscribeUserEventConnectionState, requestUserEvent
 import { wsActionErrorPresentation } from '../features/connections/connectionCapabilities';
 import { connectionJobOutcome, connectionProgressReducer, emptyConnectionProgress, parseConnectionProgressEvent } from '../features/connections/connectionProgress';
 import { INFRA_TERMS } from './infraTerms';
-import { fetchResourceSuggestions, getCatalogStats, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource, refreshInfrastructureResources } from '../api/infrastructure';
-import type { CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureProviderType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, ResourceSourceDescriptor } from '../api/infrastructure';
+import { fetchResourceSuggestions, getCatalogStats, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
+import type { CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, ResourceSourceDescriptor } from '../api/infrastructure';
 import { BackToTop } from '../components/BackToTop';
 import PermissionButton from '../components/PermissionButton';
 import { SearchBox } from '../components/SearchBox';
@@ -58,7 +58,6 @@ import { formatDateTime, formatDuration } from '../utils/datetime';
 import { RelativeTime } from '../utils/RelativeTime';
 import EnvTag from '../components/EnvTag';
 import { refreshInfrastructureResourceSingle } from '../api/infrastructure';
-import { refreshSourceTargets } from '../features/resource-locator/resourceLocatorView';
 import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue } from '../features/resource-locator/resourcePagePresentation';
 import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
@@ -339,10 +338,9 @@ export default function ResourceLocatorPage() {
   const [refreshModalOpen, setRefreshModalOpen] = useState(false);
   const [refreshStarting, setRefreshStarting] = useState<string>();
   const [cancellingRefresh, setCancellingRefresh] = useState(false);
-  // 指定刷新（2026-09-01）：按当前筛选逐源同步刷新的进度反馈
-  const [scopedRefresh, setScopedRefresh] = useState<{ running: boolean; done: number; total: number }>({
-    running: false, done: 0, total: 0,
-  });
+  /* R53（2026-11-19，债清战役）：「指定刷新」scopedRefresh 状态与 _startScopedRefresh
+     回调全家删除——2026-09-01 起 WS 版逐源刷新取代后零调用方（Q 工蚁 R49 已核），
+     留档仅增阅读面。 */
   const handledRefreshJobRef = useRef<string | null>(null);
   const longJobActive = progress.status === 'RUNNING' || progress.status === 'STARTING';
   // 刷新弹窗终态（COMPLETED/PARTIAL/FAILED/CANCELLED）的诚实结果视图；
@@ -1101,39 +1099,6 @@ export default function ResourceLocatorPage() {
         : `正在加载目录来源清单，稍后可${INFRA_TERMS.refreshSources}`,
     };
 
-  const _startScopedRefresh = useCallback(async () => {
-    if (sessionExpired) {
-      notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
-      return;
-    }
-    const targets = refreshSourceTargets(options.refreshSources, selectedEnvironments, selectedProducts);
-    if (!targets.length) {
-      notify('当前筛选没有匹配到已登记的可扫描来源', { tone: 'warning' });
-      return;
-    }
-    setScopedRefresh({ running: true, done: 0, total: targets.length });
-    let ok = 0;
-    let failed = 0;
-    for (const target of targets) {
-      try {
-        const refreshOutcome = await refreshInfrastructureResources({
-          environment: target.environment,
-          providerType: target.providerType as InfrastructureProviderType,
-          productType: target.productType as InfrastructureProductType,
-          registrationAlias: target.registrationAlias,
-          requestedResourceTypes: target.allowedResourceTypes as InfrastructureResourceType[],
-        });
-        ok += 1;
-      } catch {
-        failed += 1;
-      }
-      setScopedRefresh((current) => ({ ...current, done: current.done + 1 }));
-    }
-    setScopedRefresh({ running: false, done: 0, total: 0 });
-    // 指定刷新完成后按当前筛选重拉（与手动「重新查询」一致）
-    await loadResources({ ...query, pageNum: 1 });
-    notify(`指定刷新完成：成功 ${ok} 个来源${failed ? `，失败 ${failed}` : ''}`, { tone: 'info' });
-  }, [loadResources, options.refreshSources, query, selectedEnvironments, selectedProducts, sessionExpired]);
 
 
   const effectiveBreakdown = useMemo(() => resourceTypeBreakdown(records), [records]);

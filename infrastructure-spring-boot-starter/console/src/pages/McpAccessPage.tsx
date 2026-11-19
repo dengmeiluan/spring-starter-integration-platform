@@ -552,7 +552,9 @@ export default function McpAccessPage() {
   const [keys, setKeys] = useState<McpKeyRecord[]>([]);
   const [caller, setCaller] = useState<McpCaller | null>(null);
   const [limits, setLimits] = useState<McpKeyLimits>({});
-  const [availableTools, setAvailableTools] = useState<Array<{ name: string; readOnly: boolean; actions: string[] }>>([]);
+  // 2026-11-19 R51b：availableTools 值从未被读（展示侧用的是 overview.tools），
+  // 仅 setAvailableTools 两处仍写回保持触发时机不变——hole 跳过首个元素，行为等价。
+  const [, setAvailableTools] = useState<Array<{ name: string; readOnly: boolean; actions: string[] }>>([]);
   const [auditRetentionDays, setAuditRetentionDays] = useState(30);
   const [keysLoading, setKeysLoading] = useState(true);
   const [keysFailed, setKeysFailed] = useState<string | null>(null);
@@ -693,15 +695,19 @@ export default function McpAccessPage() {
   /* 草稿回写（2026-11-19）：五项任何一变就打包写回同一个 scope。挂载首帧的回声
      （播种值原样写回）由 hook 的回声守卫吸收——否则 StrictMode 双跑 effect 会把
      「已恢复」徽标当场抹掉。五项复位成默认时深比较相等 → hook 等价清除，不留陈稿。 */
+  // 2026-11-19 R52：setValue 在 useScopedDraft 内是 useCallback（依赖恒定）的稳定
+  // 引用，而 callFiltersDraft 对象每渲染新建——提为局部 const 后 exhaustive-deps
+  // 只要求该 const，不再要求整个对象，effect 触发条件不变。
+  const saveCallFiltersDraft = callFiltersDraft.setValue;
   useEffect(() => {
-    callFiltersDraft.setValue({
+    saveCallFiltersDraft({
       keyword: callKeyword,
       window: callWindow,
       status: callStatus,
       minMs: callMinMs,
       keyId: selectedKeyId ?? '',
     });
-  }, [callKeyword, callWindow, callStatus, callMinMs, selectedKeyId, callFiltersDraft.setValue]);
+  }, [callKeyword, callWindow, callStatus, callMinMs, selectedKeyId, saveCallFiltersDraft]);
 
   // ── 一次性明文弹窗（三铁律见 JSX） ────────────────────────────────────────
   const [secretModal, setSecretModal] = useState<{ key: McpKeyRecord; secret: string; rotated: boolean } | null>(null);
@@ -776,6 +782,10 @@ export default function McpAccessPage() {
     }
   }, []);
 
+  // 2026-11-19 R52：自「渲染：05 调用审计」段上移——exportCalls 的依赖数组同步
+  // 读它，定义在后段会 TDZ（tsc TS2448 拦截）；纯派生表达式，上移无副作用。
+  const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all' || callMinMs > 0;
+
   const loadCalls = useCallback(async (keyId?: string) => {
     setCallsLoading(true);
     setCallsFailed(null);
@@ -822,8 +832,14 @@ export default function McpAccessPage() {
    * <p>筛选下推到服务端之后，「改了下拉框却不重新请求」会留下上一份筛选的数据——
    * 界面与筛选条件不一致，比慢一点糟得多。关键字按 300ms 防抖：逐字敲不该逐字打请求。
    */
+  // 2026-11-19 R52：callsLoaded 是「预取完成」门槛而非重拉触发源——若列入依赖，
+  // 预取成功（false→true）的那一拍会立刻多拉一次（刚拉完就重拉）。改经 ref 读取，
+  // 门槛语义不变也不触发本 effect；loadCalls 引用恰由四项筛选取代（其 identity
+  // 只随 callKeyword/callWindow/callStatus/callMinMs 变化），行为与原四项等价。
+  const callsLoadedRef = useRef(callsLoaded);
+  callsLoadedRef.current = callsLoaded;
   useEffect(() => {
-    if (!callsLoaded) {
+    if (!callsLoadedRef.current) {
       return undefined;
     }
     const timer = window.setTimeout(() => {
@@ -835,7 +851,7 @@ export default function McpAccessPage() {
     // 覆盖了随后按选中 key 取回的数据——下拉显示 cursor-readonly、表格却是全部 key 的行，
     // 而两者都「看起来正常」。是「复制摘要」把筛选写成 key=cursor-readonly、
     // 表格却列出两个 key 才暴露出来。
-  }, [callKeyword, callWindow, callStatus, callMinMs, selectedKeyId]);
+  }, [loadCalls, selectedKeyId]);
 
   /**
    * 加载更早的留档（服务端 offset）。
@@ -879,7 +895,9 @@ export default function McpAccessPage() {
     } finally {
       setCallsLoadingMore(false);
     }
-  }, [calls.length, selectedKeyId]);
+    // 2026-11-19 R52：补全四项筛选依赖——offset 追加请求与 loadCalls 同口径下发
+    // 筛选，此前闭包捕获旧值会按过期条件拉取；该回调只进 onClick，无下游 hook 连带。
+  }, [calls.length, selectedKeyId, callKeyword, callWindow, callStatus, callMinMs]);
 
   /** 导出进行中（防连点：导出的响应体是全量留档，重复点会白拉几次）。 */
   const [exportingCalls, setExportingCalls] = useState(false);
@@ -947,7 +965,10 @@ export default function McpAccessPage() {
     } finally {
       setExportingCalls(false);
     }
-  }, [selectedKeyId, callKeyword, callWindow, callStatus, callMinMs]);
+    // 2026-11-19 R52：补全 calls.length（导出 limit 按已加载条数封顶）与
+    // callFilterActive（成功文案分「当前筛选/最近」口径）——此前闭包捕获旧值，
+    // 加载更多后导出会按旧条数截断；该回调只进菜单 action，无下游 hook 连带。
+  }, [selectedKeyId, callKeyword, callWindow, callStatus, callMinMs, callFilterActive, calls.length]);
 
   useEffect(() => {
     if (!canView) {
@@ -1260,7 +1281,9 @@ export default function McpAccessPage() {
       sub: `保留 ${callsRetentionDays} 天 · ${describeCallsSource(callsSource).label}`,
       tab: 'audit',
     },
-  ]), [selectedClient, clientSurface, keys, caller, activeKey, tools.length, actionCount, calls.length, callsLoaded, callsRetentionDays, callsSource]);
+  // 2026-11-19 R52：补 callsLoading——「留档」节点三态（读取中/读不到/有数）里的
+  // 读取中态由它驱动，漏列时该态永不刷新（信号链一直显示旧口径）。
+  ]), [selectedClient, clientSurface, keys, caller, activeKey, tools.length, actionCount, calls.length, callsLoaded, callsLoading, callsRetentionDays, callsSource]);
 
   const filteredClients = useMemo(() => {
     const kw = clientKeyword.trim().toLowerCase();
@@ -1560,7 +1583,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
   const runDoctor = useCallback(async () => {
     setDoctorRunning(true);
-    const startedAt = Date.now();
     try {
       const [nextOverview, envelope] = await Promise.all([getMcpOverview(), listMcpKeys()]);
       setOverview(nextOverview);
@@ -3646,15 +3668,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   );
 
   // ─────────────────────────── 渲染：05 调用审计 ────────────────────────────
-
-  const CALL_WINDOW_MS: Record<'all' | '1h' | '24h' | '7d', number> = {
-    all: Number.POSITIVE_INFINITY,
-    '1h': 3_600_000,
-    '24h': 86_400_000,
-    '7d': 604_800_000,
-  };
-
-  const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all' || callMinMs > 0;
 
   const callPageCount = Math.max(1, Math.ceil(sortedCalls.length / CALL_PAGE_SIZE));
   const safeCallPage = Math.min(callPage, callPageCount - 1);

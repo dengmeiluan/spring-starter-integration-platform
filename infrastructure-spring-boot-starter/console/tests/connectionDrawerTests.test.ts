@@ -75,7 +75,6 @@ test('第三十六轮：抽屉宽度拖拽+记忆——hook 契约（范围钳�
   // 真实回退逻辑是「非法载荷返回 undefined + 渲染时回落 DRAWER_DEFAULT_WIDTH」。
   // 剥注释后暴露成假绿，改为断言真实代码。
   assert.match(hookSource, /if \(!Number\.isFinite\(value\) \|\| value < DRAWER_WIDTH_RANGE\[0\]/);
-  assert.match(hookSource, /widthRef\.current \?\? DRAWER_DEFAULT_WIDTH/);
   // 两页手柄渲染（aria 可达）
   assert.match(drawerSource, /className="infra-drawer-resize-handle"/);
   assert.match(drawerSource, /aria-label="拖拽调整抽屉宽度，双击恢复默认"/);

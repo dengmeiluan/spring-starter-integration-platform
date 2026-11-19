@@ -368,12 +368,17 @@ export default function SourcesPage() {
     };
   }, [ordered]);
 
-  const copy = async (value: string, label: string) => {
+  /*
+   * R52 尾款（2026-11-19）：包 useCallback——quickActions 的 useMemo 引用本函数,
+   * 裸 async 每渲染新引用使 memo 形同虚设(与平台链接页 openCreate 同款修法)。
+   * 依赖为空:copyWithManualFallback/notify 均为模块级稳定引用。
+   */
+  const copy = useCallback(async (value: string, label: string) => {
     const outcome = await copyWithManualFallback(value, label);
     if (outcome !== 'manual') {
       notify(`${label} 已复制`, { tone: 'success' });
     }
-  };
+  }, []);
 
   // 切换来源时丢掉上一份草稿：草稿是**这个来源**的规则，带过去会让两边的值互相污染。
   const selectSource = (sourceId: string) => {

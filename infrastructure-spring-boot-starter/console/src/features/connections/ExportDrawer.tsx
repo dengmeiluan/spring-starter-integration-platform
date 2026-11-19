@@ -51,7 +51,7 @@ export interface ExportDrawerProps {
 export function ExportDrawer(props: ExportDrawerProps) {
   const {
     preflightOpen, setPreflightOpen, preflight, setPreflight, preflightError, runPreflight, exporting,
-    includeCredentials, preferredProvider, providerSelectionMode, snapshotExpired,
+    includeCredentials, snapshotExpired,
     confirmAndExport, preflightSummary, preflightReasons, preflightProviderBreakdown,
     preflightProviderExclusionGuidance, selectedTemplateTargets,
     PREFLIGHT_CATEGORIES, PREFLIGHT_CATEGORY_LABELS,

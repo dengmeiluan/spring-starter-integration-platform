@@ -48,9 +48,9 @@ test('resource refresh uses the shared websocket task instead of synchronous HTT
   assert.doesNotMatch(source, /userEventRequestProtocol/);
   assert.match(source, /INFRA_CONNECTION_PROGRESS/);
   assert.match(source, /'CANCEL_JOB'/);
-  // 2026-09-01 指定刷新收口：HTTP 死端点 refreshInfrastructureResources 复活为
-  // 「按筛选范围指定刷新」（同步逐源），全局重动作仍走 WS 异步——两通道并存
-  assert.match(source, /refreshInfrastructureResources\(\{/);
+  // R53（2026-11-19 债清）：「指定刷新」同步通道随死代码全家删除——刷新只走
+  // WS 异步单通道,同步助手连 import 都不许回来(防再开第二条刷新语义)
+  assert.doesNotMatch(source, /refreshInfrastructureResources/);
 });
 
 test('resource refresh drawer renders progress and source outcome counts', () => {

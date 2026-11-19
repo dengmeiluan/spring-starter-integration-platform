@@ -37,7 +37,6 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
     reloadSavedViews,
     removeChip,
     removeSavedView,
-    replaceQuery,
     savedViewName,
     savedViews,
     savedViewsLoading,
@@ -56,10 +55,8 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
     optionsLoading,
     connectionEnvironmentLabel,
     connectionProductLabel,
-    connectionConnectivityLabel,
     connectionProviderLabel,
     connectionStatusLabel,
-    filterAllMode,
   } = props;
   // 2.0.53：chips 受控摘除的离场动画登记表
   const [leavingKeys, setLeavingKeys] = useState<Set<string>>(new Set());

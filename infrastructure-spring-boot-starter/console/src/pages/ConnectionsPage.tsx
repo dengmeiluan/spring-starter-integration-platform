@@ -51,7 +51,7 @@ import { buildInfrastructureSelectionRequest, infrastructureExportFailureText, i
 import { connectionJobOutcome, connectionProgressReducer, connectionSnapshotBanner, emptyConnectionProgress, jobStatusSyncEvent, parseConnectionProgressEvent, type InfrastructureConnectionProgressEvent } from '../features/connections/connectionProgress';
 import { currentPageVerificationTarget, filteredVerificationTarget, rebaseVerificationTarget } from '../features/connections/connectionWorkbenchGuidance';
 import type { ConnectionVerificationTarget } from '../features/connections/connectionWorkbenchGuidance';
-import { CONNECTION_TEMPLATE_FAMILY_LABELS, CONNECTION_TEMPLATE_TARGETS, ConnectionTemplateFamily, templateFamilyOf, connectionTemplateSelectOptions, connectionTemplateTargetById } from '../features/connections/connectionTemplateView';
+import { CONNECTION_TEMPLATE_FAMILY_LABELS, CONNECTION_TEMPLATE_TARGETS, ConnectionTemplateFamily, templateFamilyOf, connectionTemplateTargetById } from '../features/connections/connectionTemplateView';
 import type { ConnectionTemplateTarget } from '../features/connections/connectionTemplateView';
 import { localDebugProviderBreakdown, localDebugProviderExclusionGuidance, localDebugProviderStrategyDescription } from '../features/connections/connectionLocalDebugPlan';
 import { DEFAULT_CONNECTION_COPY_FIELDS, buildSafeConnectionFieldCopy, connectionCopyFieldOptions } from '../features/connections/connectionTableActions';
@@ -104,7 +104,6 @@ const CONFIG_PERMISSION = 'infra:connection:config';
  * （宿主仅授超级管理员）；前端同权限门控可见性——无权者不渲染刷新入口。
  */
 const REFRESH_PERMISSION = 'infra:connection:refresh';
-const CONNECTION_TEMPLATE_SELECT_OPTIONS = connectionTemplateSelectOptions();
 const CONNECTION_COPY_FIELD_OPTIONS = connectionCopyFieldOptions();
 
 function safeEndpointSummary(value: string | null) {
@@ -200,11 +199,6 @@ class CancelledListLoad extends Error {
 // 2.0.53 bump v2：architecture 转默认隐藏（与架构分段器信息重复），旧 v1 存量 hidden
 // 数组不含该默认会被 merge 还原成可见——键版本切割，列偏好重新沉淀。
 const TABLE_PREFS_STORAGE_KEY = 'infra.conn.tablePrefs.v2';
-
-// scroll.x 除 prefs 列宽外还要覆盖三个不在 prefs 口径里的列：勾选列 44 + 展开图标列
-// 48 + 表格边框余量 8（DOM 实测 colgroup 1184/scrollWidth 1192 vs 纯 prefs 1092）——
-// 声明宽短了，rc-table 就按内容宽出一条恒驻横向滚动条。
-const CONNECTION_TABLE_X_EXTRA = 100;
 
 // 2.0.18 产品化分页：默认 100 条/页，档位 100/200/500/1000；选择持久化到
 // localStorage（与表格密度/列偏好同策略），非法存量值回默认。
@@ -310,7 +304,9 @@ export default function ConnectionsPage() {
   const [cacheExpiresAt, setCacheExpiresAt] = useState('');
   const [snapshotExpired, setSnapshotExpired] = useState(true);
   const [fromCache, setFromCache] = useState(false);
-  const [warnings, setWarnings] = useState<string[]>([]);
+  // 2026-11-19 R51b：warnings 值从未被读（消费方拿的是 result.warnings 的原始来源），
+  // 仅 864 行仍写回保持触发时机不变——用 hole 跳过首个元素，行为等价。
+  const [, setWarnings] = useState<string[]>([]);
   const [snapshotVersion, setSnapshotVersion] = useState('');
   const [lastSuccessfulRefreshAt, setLastSuccessfulRefreshAt] = useState('');
   const [sourceStatuses, setSourceStatuses] = useState<InfrastructureConnectionSourceStatusVO[]>([]);
@@ -743,7 +739,7 @@ export default function ConnectionsPage() {
   }, []);
 
   const {
-    pageNum, pageSize, total, pageCount, load, goPage, changePageSize,
+    pageNum, pageSize, total, load, goPage, changePageSize,
   } = useServerPagination<InfrastructureConnectionQuery>(readInitialPageSize(), connectionPageFetcher);
 
   // 即时重载路径（翻页/换页长/排序）需要读「排队中的最新值」——setState 排队后 ref 未同步，
@@ -799,11 +795,10 @@ export default function ConnectionsPage() {
     // 依赖均为稳定引用（2026-11-19 R36 后不再有 messageApi——notify 是模块级
     // 函数，天然稳定；canReveal/canCopy/remainingSeconds 是模块导入，setState
     // 引用恒定），此 useMemo 因此只在挂载时求值一次，白屏事故链不复存在。
+    // 2026-11-19 R52：canReveal/canCopy/isSecretExpired/remainingSeconds 是模块级
+    // 导入（组件外值，引用恒不变、变了也不触发渲染），exhaustive-deps 判定其
+    // 为无效依赖——从数组移除；剩余两项 setState 引用恒定，memo 仍只在挂载求值一次。
     [
-      canReveal,
-      canCopy,
-      isSecretExpired,
-      remainingSeconds,
       setRevealed,
       setSecretFailureByField,
     ],
@@ -1584,11 +1579,6 @@ export default function ConnectionsPage() {
     activeFilterLabels,
     listLoadFailed,
   }), [activeFilterCount, activeFilterLabels, query.keyword, listLoadFailed, snapshotVersion]);
-  // 2026-09-02 空表格「先看后拿」：无筛选 0 行时给「重新发现连接」CTA（原空态只有说明没有下一步）
-  const rediscoveringConnections = useState(false)[0];
-  const rediscoverConnections = () => {
-    void startLongJob('REFRESH');
-  };
   const selectionCount = selectedConnectionCount(selection);
   const selectedConnectionIds = useMemo(() => {
     if (selection.mode === 'EXPLICIT_IDS') return selection.connectionIds;

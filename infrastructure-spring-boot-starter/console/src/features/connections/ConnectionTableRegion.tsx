@@ -282,7 +282,6 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
           注意边界：勿把域扩到 region 容器（会联动筛选行 Select/Input）。 */}
       <ConfigProvider componentSize="small">
         <ConnectionsTable
-          total={props.total}
           columns={table.columns}
           dataSource={table.dataSource}
           rowSelection={table.rowSelection}
@@ -358,7 +357,9 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
 }
 
 /** 与页面同名实现保持一致：size 等于默认值时不写进 URL。 */
-function withPageSizeParam(search: string, size: number): string {
+// R51a：_size 本版未消费（此简化实现暂不把页长写回 URL），保留是为与页面同名
+// 实现（ConnectionsPage 的 withPageSizeParam）签名对齐，补齐写回逻辑时直接可用。
+function withPageSizeParam(search: string, _size: number): string {
   const params = new URLSearchParams(search);
   return params.toString();
 }

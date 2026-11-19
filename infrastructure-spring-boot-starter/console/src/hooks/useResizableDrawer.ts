@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { balanceWidthToViewport } from './drawerWidthBalance.ts';
 
 /**
@@ -43,13 +43,9 @@ const readStoredWidth = (storageKey: string): number | undefined => {
 
 export function useResizableDrawer(storageKey: string) {
   const [width, setWidth] = useState<number | undefined>(() => readStoredWidth(storageKey));
-  // 拖拽中的实时值走 ref+state 双写：state 驱动重渲，ref 供 mouseup 读最新值
-  const widthRef = useRef<number | undefined>(width);
-  widthRef.current = width;
 
   const startDrawerResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
     event.preventDefault();
-    const baseWidth = widthRef.current ?? DRAWER_DEFAULT_WIDTH;
     const clamp = (value: number) => Math.min(
       DRAWER_WIDTH_RANGE[1],
       Math.max(DRAWER_WIDTH_RANGE[0], Math.round(value)),
