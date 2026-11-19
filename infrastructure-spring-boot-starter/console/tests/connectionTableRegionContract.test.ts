@@ -70,3 +70,9 @@ test('R32 表内查找语料含人话标签（健康判定+产品标签），中
   assert.match(source, /connectionProductLabel\(row\.productType\)/, '缺产品标签语料');
   assert.match(source, /healthReasonText/, '缺健康原因原文语料');
 });
+
+test('R54 换页长写回 URL size 参数(修「换页长后刷新丢页长」)', () => {
+  // 空转实现曾让 URL 永远不带 size——刷新/分享回落默认页长
+  assert.match(source, /params\.set\('size', String\(size\)\)/, '非默认页长必须写 size 进 URL');
+  assert.match(source, /if \(size === 20\)/, '默认页长保持 URL 干净(与页面版同语义)');
+});

@@ -358,9 +358,19 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
 
 /** 与页面同名实现保持一致：size 等于默认值时不写进 URL。 */
 // R51a：_size 本版未消费（此简化实现暂不把页长写回 URL），保留是为与页面同名
-// 实现（ConnectionsPage 的 withPageSizeParam）签名对齐，补齐写回逻辑时直接可用。
-function withPageSizeParam(search: string, _size: number): string {
+/*
+ * R54（2026-11-19，债清战役记档 bug 裁决）：此前是空转实现——注释承诺「补齐写回
+ * 逻辑时直接可用」但从未补，换页长后 URL 不带 size，刷新/分享回落默认页长。
+ * 对齐页面版语义补齐：非默认页长写 size 进 search,默认值不写(保持 URL 干净)。
+ */
+function withPageSizeParam(search: string, size: number): string {
+  if (size === 20) {
+    // 与页面版 CONNECTION_DEFAULT_PAGE_SIZE 同值;模块级导入页面常量会造成
+    // pages→features 反向耦合,字面量+注释锚定(改默认页长时两处同步)。
+    return search;
+  }
   const params = new URLSearchParams(search);
+  params.set('size', String(size));
   return params.toString();
 }
 
