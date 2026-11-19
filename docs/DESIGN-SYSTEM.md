@@ -1326,3 +1326,35 @@ root crontab: */10 * * * * /opt/app/quotehub/tools/run_health_probe.sh
 `keydown`，记录 End/Home/ArrowDown 是否**到达** `tr`（`event.target`）、`onRow.onKeyDown`
 是否被调用、调用后 `document.activeElement` 在 0/16/50/120ms 各是什么。
 只有拿到这三段数据，才能判断是"事件没到"、"代码没跑"还是"焦点被抢"。
+### 10.23 连接表格 End/Home 丢焦点：根因已定位（含事件时间线）
+
+按上一轮承诺，先采三段数据再改。**结论：不是事件没到，也不是处理函数没跑，是行被窗口移除了。**
+
+**探针方法**：页面内挂 capture 阶段 `keydown` 监听，记录
+`event.target` / `defaultPrevented` / 以及 0–900ms 每 50ms 的 `document.activeElement` 与行数。
+
+**时间线（按一次 End，3 次一致）**：
+
+```
+ 16ms  TR  行仍在   rows=16
+ 87ms  TR          rows=16
+141ms  TR          rows=15    ← 行开始减少
+207ms  TR          rows=15
+264ms  BODY        rows=14    ← 焦点行被移除，焦点随 DOM 节点消失而落到 body
+ …     BODY        rows=14
+```
+
+同时 `defaultPrevented=true`——**我们的 `onRow.onKeyDown` 确实跑了**，`preventDefault` 也生效了。
+
+**根因**：连接表格不是 antd `virtual`，而是 `useTableWindowSync` 的**滚动驱动行窗口**
+（`src/hooks/useTableWindowSync.ts`）。它按滚动位置重算 `renderWindow`；
+键盘导航把某行聚焦后，窗口重算把该行移出范围 → 行节点被卸载 → 焦点落到 `<body>`。
+
+这解释了此前所有矛盾观察：↓ 有时有效（目标仍在窗口内）、有时无效（目标被移出窗口）；
+我加的"延迟重试"之所以在连接页更糟，是因为它在窗口反复重算时反复抢焦点。
+
+**修法方向（下轮做，不再盲试）**：键盘导航时**锚定目标行**——
+在页面持一个 `navAnchorKey` state，并在窗口计算时强制把该行纳入
+（给 `useTableWindowSync` 增加 `anchorKey` 入参，或按 anchor 直接推导 window）。
+这样窗口不再"跟着滚动跑掉目标行"，聚焦即可稳定。资源中心那边是自己实现的窗口切片，
+同理可复用同一锚定思路（它目前靠延迟重试已稳定，可后续统一）。
