@@ -51,7 +51,7 @@
 ## 贡献者与维护者
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — 不是格式要求，是**这个仓踩过的坑与对应约定**。
-  尤其 §8「前端结构债：三类问题、五条纪律」，包括为什么「绿的守卫不算证据」。
+  尤其 §8「前端结构债：三类问题、九条纪律」，包括为什么「绿的守卫不算证据」。
 - [AGENTS.md](../AGENTS.md) — 给 AI 助手的接入指南（新增 starter / 接入宿主两条路径）
 - [GOVERNANCE.md](../GOVERNANCE.md) — 决策方式与角色
 - [CHANGELOG.md](../CHANGELOG.md) — 每一轮改了什么、为什么

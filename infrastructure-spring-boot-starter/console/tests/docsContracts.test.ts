@@ -207,6 +207,10 @@ const DOCS = [
   'CONTRIBUTING.md',
   'CONTRIBUTORS.md',
   'docs/QUICKSTART.md',
+  // 2026-11-19：索引页漏在名单外，于是它写着「§8 三类问题、五条纪律」（当时已是九条）
+  // 而下面那条一致性测试一直绿。**抓 stale 表述的守卫，必须扫到所有会提到它的文件**——
+  // 索引页最该在内，因为它是别人第一眼看到的地方。
+  'docs/README.md',
   'infrastructure-spring-boot-starter/README.md',
 ];
 
