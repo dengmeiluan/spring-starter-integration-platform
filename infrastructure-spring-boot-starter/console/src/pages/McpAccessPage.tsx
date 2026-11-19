@@ -1715,6 +1715,186 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     tabRefs.current[next]?.focus();
   };
 
+  /**
+   * 提交前置条件（前端先拦，后端复核）。
+   *
+   * <p>三条都满足按钮才可用——但「为什么是灰的」必须说出来：一个灰按钮配一句
+   * 静态说明，用户得自己逐条比对。这里把**差哪一条**列出来，动态跟着草稿变。
+   */
+  const draftMissing: string[] = [];
+  if (!draft.name.trim()) {
+    draftMissing.push('名称');
+  }
+  if (draft.allowedTools.length === 0) {
+    draftMissing.push('至少 1 个工具');
+  }
+  if (draft.permissions.length === 0) {
+    draftMissing.push('至少 1 个权限串');
+  }
+
+  // 2026-11-19：签发/编辑表单 Enter=提交（CMP R10，对标 ES 控制台法则 20）。中文输入法
+  // 组合期回车是选词不是提交——误提交会把缺一截名字的 key 签出去。can 复用提交按钮同一道
+  // 闸（draftMissing + 在途锁）；确认层（轮换/撤销 Modal.confirm）在场时 Enter 让路，不越权。
+  const keyFormKeyDown = useModalEnter({
+    active: formOpen,
+    can: () => draftMissing.length === 0 && !submitting,
+    onSubmit: () => void submitDraft(),
+  });
+
+  /*
+   * CMP R15（2026-11-19）：本页动作 + 六页导航进 ⌘K（与接入与规则/平台链接同款面板）。
+   * 五条切台复用 setActiveTab（rail 与信号链同一个 setter）；签发/刷新引用既有处理器，
+   * 不造第二套状态。签发要先切 04——表单挂在 04 的渲染里，人在 02/05 按 ⌘K 签发时
+   * 不切台等于「开了个看不见的表单」（与页头签发按钮同一条链）。
+   */
+  const quickActions: QuickAction[] = useMemo(() => [
+    { id: 'mcp/tab/overview', label: '切到 01 接入总览', run: () => setActiveTab('overview') },
+    { id: 'mcp/tab/tools', label: '切到 02 工具目录', run: () => setActiveTab('tools') },
+    { id: 'mcp/tab/clients', label: '切到 03 客户端接入', run: () => setActiveTab('clients') },
+    { id: 'mcp/tab/keys', label: '切到 04 密钥', run: () => setActiveTab('keys') },
+    { id: 'mcp/tab/audit', label: '切到 05 调用审计', run: () => setActiveTab('audit') },
+    ...(canIssue ? [{
+      id: 'mcp/key/issue',
+      label: '签发密钥',
+      hint: 'issue key',
+      run: () => { setActiveTab('keys'); openIssueForm(); },
+    }] : []),
+    { id: 'mcp/audit/refresh', label: '刷新调用留档', hint: 'reload', run: () => { void loadCalls(selectedKeyId ?? undefined); } },
+  ], [canIssue, openIssueForm, loadCalls, selectedKeyId]);
+
+  /** 被筛过的留档集合：表格与 KPI 共用，避免「筛了表、读数没变」。 */
+  // 服务端已按同一套规则筛过（keyword/window/status 随请求下发），这里**不再筛第二遍**：
+  // 两套实现一旦漂移，就会出现「表格 3 条、提示说命中 47」这种互相矛盾又不会报错的数字。
+  // 变量名保留，只为少改十处调用点。
+  const filteredCalls = calls;
+
+  /**
+   * 翻页后把视图退回表格顶部。
+   *
+   * <p>分页条在表格**下方**：点「下一页」时视图停在页底，而新一页的内容在屏幕外——
+   * 用户看到的是第 2 页的尾部，或者以为「点了没反应」（实测：不改的话 scrollTop 不动）。
+   * 滚到表格首行，并按粘性表头高度让开（粘性表头下不能用 scrollIntoView）。
+   */
+  const scrollAuditTableToTop = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const stage = document.querySelector('.mcp-stage');
+      const table = stage?.querySelector('.mcp-table-audit');
+      if (!(stage instanceof HTMLElement) || !(table instanceof HTMLElement)) {
+        return;
+      }
+      const head = stage.querySelector('.mcp-stage-head');
+      const headHeight = head instanceof HTMLElement ? head.offsetHeight : 0;
+      const offset = table.getBoundingClientRect().top
+        - stage.getBoundingClientRect().top
+        + stage.scrollTop
+        - headHeight
+        - 8;
+      stage.scrollTop = Math.max(0, offset);
+    });
+  }, []);
+
+  /**
+   * 客户端分页（2026-11-18 实测驱动）。
+   *
+   * <p>后端一次最多返回 2000 条留档。实测把 2000 条一次性铺进表格：
+   * **34,277 个 DOM 节点、stage 滚动高度 82,891px**、点击「调用审计」后首屏 812ms——
+   * 用户要滚 8 万像素才能看到旧记录，滚动本身也会掉帧。
+   *
+   * <p>所以：**筛选仍在前端全量做**（KPI 读的是命中数，语义不变），
+   * 只有渲染分页。50 条/页在 606px 宿主高度下正好约 4 屏，翻页成本可接受。
+   */
+  const CALL_PAGE_SIZE = 50;
+  const [callPage, setCallPage] = useState(0);
+  /**
+   * 排序：默认按时间倒序（存储顺序）。
+   *
+   * <p>排序必须在**分页之前**：只在当前这 50 条里排，得到的是「这一页里最慢的那条」，
+   * 而用户问的是「整个窗口里哪条最慢」——两者差得很远，而且不会报错。
+   *
+   * <p>客户端排序（不是服务端）：数据已经在手里，瞬时切换；口径也如实写在表头提示里
+   * ——排的是已加载的窗口，不是全量账本。
+   */
+  const [callSort, setCallSort] = useState<{ by: 'at' | 'ms'; dir: 'asc' | 'desc' }>({ by: 'at', dir: 'desc' });
+  const sortedCalls = useMemo(() => {
+    const factor = callSort.dir === 'asc' ? 1 : -1;
+    return [...filteredCalls].sort((left, right) => {
+      const pick = (call: McpCallRow) => (callSort.by === 'ms' ? (call.ms ?? 0) : (call.at ?? 0));
+      const delta = pick(left) - pick(right);
+      // 同值时按时间倒序兜底：耗时相同的行不该在每次重排时跳来跳去
+      return delta === 0 ? ((right.at ?? 0) - (left.at ?? 0)) : delta * factor;
+    });
+  }, [filteredCalls, callSort]);
+
+  /**
+   * 把当前筛选的读数与汇总压成一段 Markdown，直接贴进 IM/工单。
+   *
+   * <p>为什么值得做：运维排查完要把结论发给别人，「截图 + 口述」是最常见的做法，
+   * 而截图里的数字脱离了筛选条件就没法复核。摘要把**筛选条件与口径**一起带走——
+   * 别人看到「命中 3 条」时也知道这是哪个范围下的 3 条。
+   */
+  const copyAuditDigest = useCallback(async () => {
+    const failedCount = filteredCalls.filter((call) => !call.ok).length;
+    const rate = filteredCalls.length
+      ? Math.round(((filteredCalls.length - failedCount) / filteredCalls.length) * 100)
+      : null;
+    const slowest = filteredCalls.reduce((max, call) => Math.max(max, call.ms ?? 0), 0);
+    const avg = filteredCalls.length
+      ? Math.round(filteredCalls.reduce((sum, call) => sum + (call.ms ?? 0), 0) / filteredCalls.length)
+      : 0;
+    const conditions = [
+      selectedKeyId ? `key=${keys.find((key) => key.id === selectedKeyId)?.name ?? selectedKeyId}` : '全部 key',
+      callWindow === 'all' ? '全部时间' : `近 ${callWindow}`,
+      callStatus === 'all' ? '全部状态' : (callStatus === 'ok' ? '成功' : '失败'),
+      callMinMs > 0 ? `≥${callMinMs} ms` : '全部耗时',
+      callKeyword.trim() ? `关键字「${callKeyword.trim()}」` : '',
+    ].filter(Boolean).join(' · ');
+
+    const table = (title: string, rows: Array<{ name: string; count: number; failed: number; avgMs: number; maxMs: number }>) => [
+      `**${title}**`,
+      '| 名称 | 次数 | 失败 | 均 (ms) | 峰 (ms) |',
+      '| --- | --- | --- | --- | --- |',
+      ...rows.map((row) => `| ${row.name} | ${row.count} | ${row.failed} | ${row.avgMs} | ${row.maxMs} |`),
+    ].join('\n');
+
+    const parts = [
+      '### MCP 调用留档摘要',
+      '',
+      `- 筛选：${conditions}`,
+      `- 读数：命中 ${filteredCalls.length} 条 · 失败 ${failedCount} 条 · 成功率 ${rate === null ? '—' : `${rate}%`} · 均 ${formatDuration(avg)} · 峰 ${formatDuration(slowest)}`,
+      `- 口径：扫描 ${callsScanned} 条（${callsSource}）${callsTruncated ? '，窗口已截断——更早的留档未取回' : ''}`,
+    ];
+    if (callsByKey.length) {
+      parts.push('', table('按 key', callsByKey.map((row) => ({
+        name: row.keyName || row.keyId || '未知',
+        count: row.count,
+        failed: row.failed,
+        avgMs: row.avgMs,
+        maxMs: row.maxMs,
+      }))));
+    }
+    if (callsByTool.length) {
+      parts.push('', table('按工具（慢的在前）', callsByTool.slice(0, 5).map((row) => ({
+        name: row.tool || '未知工具',
+        count: row.count,
+        failed: row.failed,
+        avgMs: row.avgMs,
+        maxMs: row.maxMs,
+      }))));
+    }
+    if (callsByHour.length) {
+      // 小时段：名字用 HH:00 UTC（与面板一致），不发 epoch 数字——摘要要能直接贴进工单。
+      parts.push('', table('按小时（UTC）', callsByHour.slice(0, 8).map((row) => ({
+        name: `${new Date(row.hour).toISOString().slice(11, 16)} UTC`,
+        count: row.count,
+        failed: row.failed,
+        avgMs: row.avgMs,
+        maxMs: row.maxMs,
+      }))));
+    }
+    parts.push('', `> 生成时间 ${new Date().toISOString()}（UTC）；数字为本次取回的窗口内统计，非全量账本。`);
+    await copyText(parts.join('\n'), '调用摘要');
+  }, [filteredCalls, selectedKeyId, keys, callWindow, callStatus, callMinMs, callKeyword, callsScanned, callsSource, callsTruncated, callsByKey, callsByTool, callsByHour, copyText]);
+
   // ─────────────────────────── 四态早退 ───────────────────────────────────
 
   if (!token) {
@@ -2668,32 +2848,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     </div>
   );
 
-  /**
-   * 提交前置条件（前端先拦，后端复核）。
-   *
-   * <p>三条都满足按钮才可用——但「为什么是灰的」必须说出来：一个灰按钮配一句
-   * 静态说明，用户得自己逐条比对。这里把**差哪一条**列出来，动态跟着草稿变。
-   */
-  const draftMissing: string[] = [];
-  if (!draft.name.trim()) {
-    draftMissing.push('名称');
-  }
-  if (draft.allowedTools.length === 0) {
-    draftMissing.push('至少 1 个工具');
-  }
-  if (draft.permissions.length === 0) {
-    draftMissing.push('至少 1 个权限串');
-  }
-
-  // 2026-11-19：签发/编辑表单 Enter=提交（CMP R10，对标 ES 控制台法则 20）。中文输入法
-  // 组合期回车是选词不是提交——误提交会把缺一截名字的 key 签出去。can 复用提交按钮同一道
-  // 闸（draftMissing + 在途锁）；确认层（轮换/撤销 Modal.confirm）在场时 Enter 让路，不越权。
-  const keyFormKeyDown = useModalEnter({
-    active: formOpen,
-    can: () => draftMissing.length === 0 && !submitting,
-    onSubmit: () => void submitDraft(),
-  });
-
   const keyForm = formOpen ? (
     <section
       className="mcp-card mcp-form"
@@ -3500,70 +3654,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     '7d': 604_800_000,
   };
 
-  /** 被筛过的留档集合：表格与 KPI 共用，避免「筛了表、读数没变」。 */
-  // 服务端已按同一套规则筛过（keyword/window/status 随请求下发），这里**不再筛第二遍**：
-  // 两套实现一旦漂移，就会出现「表格 3 条、提示说命中 47」这种互相矛盾又不会报错的数字。
-  // 变量名保留，只为少改十处调用点。
-  const filteredCalls = calls;
-
   const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all' || callMinMs > 0;
 
-  /**
-   * 翻页后把视图退回表格顶部。
-   *
-   * <p>分页条在表格**下方**：点「下一页」时视图停在页底，而新一页的内容在屏幕外——
-   * 用户看到的是第 2 页的尾部，或者以为「点了没反应」（实测：不改的话 scrollTop 不动）。
-   * 滚到表格首行，并按粘性表头高度让开（粘性表头下不能用 scrollIntoView）。
-   */
-  const scrollAuditTableToTop = useCallback(() => {
-    window.requestAnimationFrame(() => {
-      const stage = document.querySelector('.mcp-stage');
-      const table = stage?.querySelector('.mcp-table-audit');
-      if (!(stage instanceof HTMLElement) || !(table instanceof HTMLElement)) {
-        return;
-      }
-      const head = stage.querySelector('.mcp-stage-head');
-      const headHeight = head instanceof HTMLElement ? head.offsetHeight : 0;
-      const offset = table.getBoundingClientRect().top
-        - stage.getBoundingClientRect().top
-        + stage.scrollTop
-        - headHeight
-        - 8;
-      stage.scrollTop = Math.max(0, offset);
-    });
-  }, []);
-
-  /**
-   * 客户端分页（2026-11-18 实测驱动）。
-   *
-   * <p>后端一次最多返回 2000 条留档。实测把 2000 条一次性铺进表格：
-   * **34,277 个 DOM 节点、stage 滚动高度 82,891px**、点击「调用审计」后首屏 812ms——
-   * 用户要滚 8 万像素才能看到旧记录，滚动本身也会掉帧。
-   *
-   * <p>所以：**筛选仍在前端全量做**（KPI 读的是命中数，语义不变），
-   * 只有渲染分页。50 条/页在 606px 宿主高度下正好约 4 屏，翻页成本可接受。
-   */
-  const CALL_PAGE_SIZE = 50;
-  const [callPage, setCallPage] = useState(0);
-  /**
-   * 排序：默认按时间倒序（存储顺序）。
-   *
-   * <p>排序必须在**分页之前**：只在当前这 50 条里排，得到的是「这一页里最慢的那条」，
-   * 而用户问的是「整个窗口里哪条最慢」——两者差得很远，而且不会报错。
-   *
-   * <p>客户端排序（不是服务端）：数据已经在手里，瞬时切换；口径也如实写在表头提示里
-   * ——排的是已加载的窗口，不是全量账本。
-   */
-  const [callSort, setCallSort] = useState<{ by: 'at' | 'ms'; dir: 'asc' | 'desc' }>({ by: 'at', dir: 'desc' });
-  const sortedCalls = useMemo(() => {
-    const factor = callSort.dir === 'asc' ? 1 : -1;
-    return [...filteredCalls].sort((left, right) => {
-      const pick = (call: McpCallRow) => (callSort.by === 'ms' ? (call.ms ?? 0) : (call.at ?? 0));
-      const delta = pick(left) - pick(right);
-      // 同值时按时间倒序兜底：耗时相同的行不该在每次重排时跳来跳去
-      return delta === 0 ? ((right.at ?? 0) - (left.at ?? 0)) : delta * factor;
-    });
-  }, [filteredCalls, callSort]);
   const callPageCount = Math.max(1, Math.ceil(sortedCalls.length / CALL_PAGE_SIZE));
   const safeCallPage = Math.min(callPage, callPageCount - 1);
   const pageCalls = sortedCalls.slice(
@@ -3595,76 +3687,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     }
     return `按${name}排序（当前${callSort.dir === 'asc' ? '升序' : '降序'}）`;
   };
-
-  /**
-   * 把当前筛选的读数与汇总压成一段 Markdown，直接贴进 IM/工单。
-   *
-   * <p>为什么值得做：运维排查完要把结论发给别人，「截图 + 口述」是最常见的做法，
-   * 而截图里的数字脱离了筛选条件就没法复核。摘要把**筛选条件与口径**一起带走——
-   * 别人看到「命中 3 条」时也知道这是哪个范围下的 3 条。
-   */
-  const copyAuditDigest = useCallback(async () => {
-    const failedCount = filteredCalls.filter((call) => !call.ok).length;
-    const rate = filteredCalls.length
-      ? Math.round(((filteredCalls.length - failedCount) / filteredCalls.length) * 100)
-      : null;
-    const slowest = filteredCalls.reduce((max, call) => Math.max(max, call.ms ?? 0), 0);
-    const avg = filteredCalls.length
-      ? Math.round(filteredCalls.reduce((sum, call) => sum + (call.ms ?? 0), 0) / filteredCalls.length)
-      : 0;
-    const conditions = [
-      selectedKeyId ? `key=${keys.find((key) => key.id === selectedKeyId)?.name ?? selectedKeyId}` : '全部 key',
-      callWindow === 'all' ? '全部时间' : `近 ${callWindow}`,
-      callStatus === 'all' ? '全部状态' : (callStatus === 'ok' ? '成功' : '失败'),
-      callMinMs > 0 ? `≥${callMinMs} ms` : '全部耗时',
-      callKeyword.trim() ? `关键字「${callKeyword.trim()}」` : '',
-    ].filter(Boolean).join(' · ');
-
-    const table = (title: string, rows: Array<{ name: string; count: number; failed: number; avgMs: number; maxMs: number }>) => [
-      `**${title}**`,
-      '| 名称 | 次数 | 失败 | 均 (ms) | 峰 (ms) |',
-      '| --- | --- | --- | --- | --- |',
-      ...rows.map((row) => `| ${row.name} | ${row.count} | ${row.failed} | ${row.avgMs} | ${row.maxMs} |`),
-    ].join('\n');
-
-    const parts = [
-      '### MCP 调用留档摘要',
-      '',
-      `- 筛选：${conditions}`,
-      `- 读数：命中 ${filteredCalls.length} 条 · 失败 ${failedCount} 条 · 成功率 ${rate === null ? '—' : `${rate}%`} · 均 ${formatDuration(avg)} · 峰 ${formatDuration(slowest)}`,
-      `- 口径：扫描 ${callsScanned} 条（${callsSource}）${callsTruncated ? '，窗口已截断——更早的留档未取回' : ''}`,
-    ];
-    if (callsByKey.length) {
-      parts.push('', table('按 key', callsByKey.map((row) => ({
-        name: row.keyName || row.keyId || '未知',
-        count: row.count,
-        failed: row.failed,
-        avgMs: row.avgMs,
-        maxMs: row.maxMs,
-      }))));
-    }
-    if (callsByTool.length) {
-      parts.push('', table('按工具（慢的在前）', callsByTool.slice(0, 5).map((row) => ({
-        name: row.tool || '未知工具',
-        count: row.count,
-        failed: row.failed,
-        avgMs: row.avgMs,
-        maxMs: row.maxMs,
-      }))));
-    }
-    if (callsByHour.length) {
-      // 小时段：名字用 HH:00 UTC（与面板一致），不发 epoch 数字——摘要要能直接贴进工单。
-      parts.push('', table('按小时（UTC）', callsByHour.slice(0, 8).map((row) => ({
-        name: `${new Date(row.hour).toISOString().slice(11, 16)} UTC`,
-        count: row.count,
-        failed: row.failed,
-        avgMs: row.avgMs,
-        maxMs: row.maxMs,
-      }))));
-    }
-    parts.push('', `> 生成时间 ${new Date().toISOString()}（UTC）；数字为本次取回的窗口内统计，非全量账本。`);
-    await copyText(parts.join('\n'), '调用摘要');
-  }, [filteredCalls, selectedKeyId, keys, callWindow, callStatus, callMinMs, callKeyword, callsScanned, callsSource, callsTruncated, callsByKey, callsByTool, callsByHour, copyText]);
 
   /**
    * 在展开按钮之间用 ↑/↓ 跳行。
@@ -4272,27 +4294,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   })();
 
   const current = WORKBENCHES.find((item) => item.key === activeTab) ?? WORKBENCHES[0];
-
-  /*
-   * CMP R15（2026-11-19）：本页动作 + 六页导航进 ⌘K（与接入与规则/平台链接同款面板）。
-   * 五条切台复用 setActiveTab（rail 与信号链同一个 setter）；签发/刷新引用既有处理器，
-   * 不造第二套状态。签发要先切 04——表单挂在 04 的渲染里，人在 02/05 按 ⌘K 签发时
-   * 不切台等于「开了个看不见的表单」（与页头签发按钮同一条链）。
-   */
-  const quickActions: QuickAction[] = useMemo(() => [
-    { id: 'mcp/tab/overview', label: '切到 01 接入总览', run: () => setActiveTab('overview') },
-    { id: 'mcp/tab/tools', label: '切到 02 工具目录', run: () => setActiveTab('tools') },
-    { id: 'mcp/tab/clients', label: '切到 03 客户端接入', run: () => setActiveTab('clients') },
-    { id: 'mcp/tab/keys', label: '切到 04 密钥', run: () => setActiveTab('keys') },
-    { id: 'mcp/tab/audit', label: '切到 05 调用审计', run: () => setActiveTab('audit') },
-    ...(canIssue ? [{
-      id: 'mcp/key/issue',
-      label: '签发密钥',
-      hint: 'issue key',
-      run: () => { setActiveTab('keys'); openIssueForm(); },
-    }] : []),
-    { id: 'mcp/audit/refresh', label: '刷新调用留档', hint: 'reload', run: () => { void loadCalls(selectedKeyId ?? undefined); } },
-  ], [canIssue, openIssueForm, loadCalls, selectedKeyId]);
 
   return (
     <div className="mcp-tools-page page-panel">

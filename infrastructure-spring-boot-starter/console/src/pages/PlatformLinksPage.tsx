@@ -248,6 +248,14 @@ export default function PlatformLinksPage() {
 
   // 会话失效时 permissionsLoaded 被置回 false——那种情况要立刻说「会话已失效」，
   // 而不是继续转骨架（骨架无限循环是比报错更糟的一种沉默）。
+  const quickActions: QuickAction[] = useMemo(() => [
+    { id: 'links/create', label: '新增链接', hint: 'create', run: openCreate },
+    { id: 'links/toggle-readout', label: '收起/展开读数带', hint: 'collapse', run: toggleOverview },
+    { id: 'links/reload', label: '重新读取平台链接', hint: 'reload cd', run: load },
+  ], [openCreate, toggleOverview, load]);
+
+  /* R49 终审 P1-1:useMemo 原在四态早退之后=条件调用,前移(纯数据数组,语义不变) */
+
   if (!token) {
     return (
       <div className="platform-links-page page-panel">
@@ -316,11 +324,7 @@ export default function PlatformLinksPage() {
    *（window.open 只在 PlatformLinkCard 卡片内，属于某条链接而非本页动作）。
    * hint 沿 R28 拼音口径（重读 chóng dú→cd，与接入与规则页同词同码）。
    */
-  const quickActions: QuickAction[] = useMemo(() => [
-    { id: 'links/create', label: '新增链接', hint: 'create', run: openCreate },
-    { id: 'links/toggle-readout', label: '收起/展开读数带', hint: 'collapse', run: toggleOverview },
-    { id: 'links/reload', label: '重新读取平台链接', hint: 'reload cd', run: load },
-  ], [openCreate, toggleOverview, load]);
+
   return (
 
     <div className="platform-links-page page-panel">

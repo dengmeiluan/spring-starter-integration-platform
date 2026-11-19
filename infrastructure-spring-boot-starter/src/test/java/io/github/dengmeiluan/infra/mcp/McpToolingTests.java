@@ -1147,4 +1147,26 @@ public final class McpToolingTests {
         }
     }
 
+
+    /**
+     * R49 终审 P2-3（2026-11-19）：healthState 取值域同源对账——MCP 侧
+     * HEALTH_STATE_VALUES 与 REST 侧 QueryNormalizer.HEALTH_STATES 两处 private
+     * 字面量,此前仅注释声明同集,任何一侧单改都静默漂移。两侧类均不为此公开化
+     * (API 面最小),测试用反射读两个 private 常量断言集合相等,钉死同源。
+     */
+    @org.junit.jupiter.api.Test
+    void healthStateValuesStayInSyncWithQueryNormalizer() throws Exception {
+        java.lang.reflect.Field mcpSide = McpToolInvoker.class
+                .getDeclaredField("HEALTH_STATE_VALUES");
+        mcpSide.setAccessible(true);
+        java.lang.reflect.Field restSide = Class
+                .forName("io.github.dengmeiluan.infra.core.InfrastructureConnectionQueryNormalizer")
+                .getDeclaredField("HEALTH_STATES");
+        restSide.setAccessible(true);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                new java.util.TreeSet<>((java.util.Set<String>) restSide.get(null)),
+                new java.util.TreeSet<>((java.util.Set<String>) mcpSide.get(null)),
+                "MCP healthState 白名单与 REST QueryNormalizer 必须同集——单侧改动请两侧同步");
+    }
+
 }

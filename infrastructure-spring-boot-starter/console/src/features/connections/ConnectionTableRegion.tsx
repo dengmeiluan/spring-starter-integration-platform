@@ -186,7 +186,7 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
         }}
         style={{
           width: 140, fontSize: 12, padding: '1px 6px', borderRadius: 4,
-          border: '1px solid var(--infra-border-color, #d9d9d9)', outline: 'none',
+          border: '1px solid var(--qh-border)', outline: 'none',
         }}
       />
       <span style={{ fontSize: 11, whiteSpace: 'nowrap', minWidth: 44, textAlign: 'center' }}>

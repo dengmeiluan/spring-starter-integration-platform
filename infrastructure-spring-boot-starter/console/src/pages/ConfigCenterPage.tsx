@@ -609,6 +609,14 @@ export default function ConfigCenterPage() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {
+        /*
+         * R49 终审 P1-2:KeepAlive 双开守卫(连接/资源页四态判例同款)——
+         * 本页隐藏时 ⌘K 让给当前可见页(它可能挂着 PageQuickPalette)。
+         */
+        const root = document.querySelector('.infrastructure-config-center-page');
+        if (root?.closest('.infra-keepalive-page')?.hasAttribute('hidden')) {
+          return;
+        }
         event.preventDefault();
         setPaletteOpen((prev) => !prev);
       }
@@ -676,7 +684,8 @@ export default function ConfigCenterPage() {
       } catch { /* 隐私模式:记忆是增强,不因它报错 */ }
       return next;
     });
-  }, []);  const toggleNamespace = useCallback((namespaceId: string) => {
+  }, []);
+  const toggleNamespace = useCallback((namespaceId: string) => {
     setCollapsedNamespaces((prev) => (
       prev.includes(namespaceId) ? prev.filter((id) => id !== namespaceId) : prev.concat(namespaceId)
     ));

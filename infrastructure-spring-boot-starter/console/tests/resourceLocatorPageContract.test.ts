@@ -878,9 +878,12 @@ test('table metadata error slot is attributable and retries with the effective v
 });
 
 test('D3 fast-follow: 资源页 WS 动作失败同样不直出原始 error.message', () => {
+  // 2026-11-19 R49 终审 P2-1 补迁：呈现载体 messageApi.error 已换 notify
+  // （error 落 warning 档，R23a 口径），分档函数与「两处接线」字面锁随迁。
+  assert.doesNotMatch(source, /notify\(error instanceof Error/);
   assert.doesNotMatch(source, /messageApi\.error\(error instanceof Error/);
   assert.equal(
-    (source.match(/messageApi\.error\(wsActionErrorPresentation\(error instanceof Error \? error\.message : ''\)\)/g) || []).length,
+    (source.match(/notify\(wsActionErrorPresentation\(error instanceof Error \? error\.message : ''\), \{ tone: 'warning' \}\)/g) || []).length,
     2,
   );
 });

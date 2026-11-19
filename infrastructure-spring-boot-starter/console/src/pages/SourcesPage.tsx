@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Result, Skeleton, Space, Tooltip, Typography, message } from 'antd';
+import { Button, Result, Skeleton, Space, Tooltip, Typography } from 'antd';
 import { CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   KEYWORD_MODES,
@@ -15,6 +15,10 @@ import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalet
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import DraftBadge from '../components/DraftBadge';
 import { copyWithManualFallback } from '../utils/manualCopy';
+// 2026-11-19 R49 终审 P2-1 补迁：本页 message.useMessage() 迁 notify 单源（ConsoleApp
+// 全局挂载的 NoticeHost 承载）——顶部 message 与左下角 notice 两条反馈链路并存就是
+// 漂移源；文案逐字不变，tone 按语义（R23a 同口径）。
+import { notify } from '../components/NoticeHost';
 
 const VIEW_PERMISSION = 'infra:resource-locator:view';
 
@@ -208,7 +212,6 @@ export default function SourcesPage() {
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
   // 没有 token = 根本没建立会话（直接开页面/门户未注入）：不能转骨架，也不能说无权限
   const token = useAuthStore((state) => state.token);
-  const [messageApi, contextHolder] = message.useMessage();
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [sources, setSources] = useState<ResourceSourceDescriptor[]>([]);
@@ -368,7 +371,7 @@ export default function SourcesPage() {
   const copy = async (value: string, label: string) => {
     const outcome = await copyWithManualFallback(value, label);
     if (outcome !== 'manual') {
-      messageApi.success(`${label} 已复制`);
+      notify(`${label} 已复制`, { tone: 'success' });
     }
   };
 
@@ -416,10 +419,22 @@ export default function SourcesPage() {
 
   // 会话失效时 permissionsLoaded 被置回 false——那种情况要立刻说「会话已失效」，
   // 而不是继续转骨架（骨架无限循环是比报错更糟的一种沉默）。
+  const quickActions: QuickAction[] = useMemo(() => [
+    { id: 'src/toggle-wrap', label: '切换契约代码折行', hint: 'wrap zh', run: toggleContractWrap },
+    { id: 'src/reload', label: '重新读取来源目录', hint: 'reload cd', run: () => { void load(); } },
+    ...(selected ? [{
+      id: 'src/copy-contract',
+      label: '复制选中来源的契约',
+      hint: 'copy fz',
+      run: () => { void copy(selected.contract, `${selected.sourceLabel}契约`); },
+    }] : []),
+  ], [toggleContractWrap, load, selected, copy]);
+
+  /* R49 终审 P1-1:useMemo 原在四态早退之后=条件调用,前移(纯数据数组,语义不变) */
+
   if (!token) {
     return (
       <div className="sources-page page-panel">
-        {contextHolder}
         <Result
           status="warning"
           title="未建立控制台会话"
@@ -433,7 +448,6 @@ export default function SourcesPage() {
   if (!permissionsLoaded && !sessionExpired) {
     return (
       <div className="sources-page page-panel">
-        {contextHolder}
         <div className="infra-state-loading" aria-busy="true">
           <Skeleton active title={false} paragraph={{ rows: 6 }} />
         </div>
@@ -444,7 +458,6 @@ export default function SourcesPage() {
   if (!canView) {
     return (
       <div className="sources-page page-panel">
-        {contextHolder}
         {permissionsFailed || sessionExpired ? (
           <Result
             status="warning"
@@ -491,19 +504,9 @@ export default function SourcesPage() {
    * selected 门内：单源降级态没有选中来源，注册了也是一条点了没反馈的死动作。
    * hint 沿 R28 口径：复制 fù zhì → fz。
    */
-  const quickActions: QuickAction[] = useMemo(() => [
-    { id: 'src/toggle-wrap', label: '切换契约代码折行', hint: 'wrap zh', run: toggleContractWrap },
-    { id: 'src/reload', label: '重新读取来源目录', hint: 'reload cd', run: () => { void load(); } },
-    ...(selected ? [{
-      id: 'src/copy-contract',
-      label: '复制选中来源的契约',
-      hint: 'copy fz',
-      run: () => { void copy(selected.contract, `${selected.sourceLabel}契约`); },
-    }] : []),
-  ], [toggleContractWrap, load, selected, copy]);
+
   return (
     <div className="sources-page page-panel">
-      {contextHolder}
       <header className="page-masthead">
         <div className="page-masthead-main">
           <div className="page-masthead-title-row">

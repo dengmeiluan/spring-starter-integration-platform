@@ -220,7 +220,7 @@ test('R36: secretActions 注入方（页面）的三个呈现回调走 notify—
   assert.match(
     connectionsPage,
     /showError: \(value, context\) => \{\s*\n\s*notify\(value, \{ tone: 'warning' \}\)/,
-    'showError 的呈现载体必须是 notify（error 落 warning 档——NoticeTone 无 error，R23a 先例）',
+    'showError 的呈现载体必须是 notify（error 落 warning 档——NoticeTone 无 error 档，R23a 先例）',
   );
   assert.match(
     connectionsPage,
@@ -238,5 +238,67 @@ test('R36: secretActions 注入方（页面）的三个呈现回调走 notify—
     connectionsPage,
     /messageApi: drawerNotifyApi/,
     '抽屉注入的 messageApi 必须是按 notify 实现的适配对象（drawerNotifyApi）',
+  );
+});
+
+// ── R49 终审 P2-1 补迁（2026-11-19）：资源定位页/接入与规则页 antd message 收编 notify 单源 ──────────
+// 台账 R23b 曾宣称四文件迁移完成，实际这两页的 messageApi 调用未迁——顶部 message
+// 与 NoticeHost 左下角双链路并存。补迁收官：与 R36 同口径三维全禁（import /
+// useMessage / 调用），外加 contextHolder 渲染残留也一并钉死（useMessage 退役后
+// 它只会留下一个空节点占位）。文案逐字不变，error 档落最近警示档 warning（R23a 口径）。
+const resourceLocatorPage = read('src', 'pages', 'ResourceLocatorPage.tsx');
+const sourcesPage = read('src', 'pages', 'SourcesPage.tsx');
+
+test('R49: 资源定位页零 antd message（import/useMessage/调用/contextHolder 四禁），notify 单源在场', () => {
+  assert.doesNotMatch(
+    resourceLocatorPage,
+    /from 'antd\/\S*message'|import \{[^}]*\bmessage\b[^}]*\} from 'antd'/,
+    '资源定位页不得引入 antd message——回流即顶部 message 与左下角 notice 双链路并存',
+  );
+  assert.doesNotMatch(resourceLocatorPage, /useMessage\(/, 'message.useMessage 已随 R49 补迁退役');
+  assert.doesNotMatch(
+    resourceLocatorPage,
+    /messageApi\.|\bmessageApiRef\b/,
+    'messageApi 调用与 messageApiRef 镜像防御一律退役——反馈走 notify 单源（模块级引用恒定）',
+  );
+  assert.doesNotMatch(resourceLocatorPage, /contextHolder/, 'useMessage 退役后 contextHolder 不得残留');
+  assert.match(
+    resourceLocatorPage,
+    /import \{ notify \} from '\.\.\/components\/NoticeHost';/,
+    '缺少 notify 单源导入',
+  );
+  assert.match(
+    resourceLocatorPage,
+    /notify\(outcome\.text, \{ tone: outcome\.tone === 'error' \? 'warning' : outcome\.tone \}\)/,
+    '验证结论 tone 四档映射：error 落 warning，其余按语义透传（R23a 口径）',
+  );
+});
+
+test('R49: 接入与规则页零 antd message（import/useMessage/调用/contextHolder 四禁），notify 单源在场', () => {
+  assert.doesNotMatch(
+    sourcesPage,
+    /from 'antd\/\S*message'|import \{[^}]*\bmessage\b[^}]*\} from 'antd'/,
+    '接入与规则页不得引入 antd message——回流即双链路并存',
+  );
+  assert.doesNotMatch(sourcesPage, /useMessage\(/, 'message.useMessage 已随 R49 补迁退役');
+  assert.doesNotMatch(
+    sourcesPage,
+    /messageApi\./,
+    'messageApi 调用一律退役——反馈走 notify 单源',
+  );
+  assert.doesNotMatch(
+    sourcesPage,
+    /contextHolder/,
+    'useMessage 退役后 contextHolder 不得残留（含四个提前 return 分支的渲染位）',
+  );
+  assert.match(
+    sourcesPage,
+    /import \{ notify \} from '\.\.\/components\/NoticeHost';/,
+    '缺少 notify 单源导入',
+  );
+  assert.match(
+    sourcesPage,
+    /notify\(`\$\{label\} 已复制`, \{ tone: 'success' \}\)/,
+    '复制成功反馈必须走 notify 且文案逐字不变',
   );
 });

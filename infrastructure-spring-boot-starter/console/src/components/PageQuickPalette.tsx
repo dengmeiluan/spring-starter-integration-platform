@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Input, Modal, Typography } from 'antd';
 import { paletteScore } from '../utils/paletteScore';
 
@@ -39,12 +39,23 @@ const NAV_ACTIONS: QuickAction[] = [
 ];
 
 export default function PageQuickPalette({ actions }: { actions: QuickAction[] }) {
+  /* 宿主锚点:零占位 span,专供 KeepAlive 可见性反查(P1-2 守卫) */
+  const hostRef = useRef<HTMLSpanElement | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && (event.key === 'k' || event.key === 'K')) {
+        /*
+         * R49 终审 P1-2:KeepAlive 双开守卫。ConsoleApp 已访问页常驻(hidden 藏),
+         * 本组件挂三页,Modal 又挂 body 不受 hidden 影响——不守卫的话,切到连接/
+         * 资源页再按 ⌘K 会同时弹出当前页面板和隐藏页面板,autoFocus 互抢。
+         * 连接/资源页 ⌘K 同款守卫(四态判例)。
+         */
+        if (hostRef.current?.closest('.infra-keepalive-page')?.hasAttribute('hidden')) {
+          return;
+        }
         event.preventDefault();
         setOpen((prev) => !prev);
         setQuery('');
@@ -75,6 +86,8 @@ export default function PageQuickPalette({ actions }: { actions: QuickAction[] }
   }, []);
 
   return (
+    <>
+    <span ref={hostRef} aria-hidden="true" style={{ display: 'none' }} />
     <Modal
       open={open}
       onCancel={() => setOpen(false)}
@@ -107,5 +120,6 @@ export default function PageQuickPalette({ actions }: { actions: QuickAction[] }
         ))}
       </div>
     </Modal>
+    </>
   );
 }

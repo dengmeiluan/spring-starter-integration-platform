@@ -1,5 +1,5 @@
 import { DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, message, Segmented } from 'antd';
+import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
 
@@ -70,6 +70,11 @@ import { CommandPalette } from '../components/CommandPalette';
 import { resourcePaletteGroups } from '../features/resource-locator/resourcePaletteView';
 import SemanticTag from '../components/SemanticTag';
 import { InlineSearch } from '../components/InlineSearch';
+// 2026-11-19 R49 终审 P2-1 补迁：本页 message.useMessage() 整体迁 notify 单源
+// （ConsoleApp 全局挂载的 NoticeHost 承载）——顶部 message 与 NoticeHost 左下角
+// 两条反馈链路并存本身就是漂移源；文案逐字不变，error 档 notify 无对应落最近
+// 警示档 warning（R23a 同口径）。
+import { notify } from '../components/NoticeHost';
 
 const CONFIG_PERMISSION = 'infra:resource-locator:config';
 /**
@@ -145,11 +150,10 @@ export default function ResourceLocatorPage() {
     postCrossModuleNavToHost(shimUrl);
     navigate(shimUrl);
   }, [navigate]);
-  const [messageApi, contextHolder] = message.useMessage();
-  // 2026-11-18：antd `useMessage()` 返回的 messageApi **每次渲染都是新对象**（连接中心那次白屏事故的根因）。
-  // 依赖它的 useCallback 因此不稳定；这里同样用 ref 持有最新值，让下游回调真正稳定。
-  const messageApiRef = useRef(messageApi);
-  messageApiRef.current = messageApi;
+  /* 2026-11-19 R49 终审 P2-1 补迁：本页反馈已全部收口 notify 单源（NoticeHost 承载），
+     antd useMessage 退役。历史包袱注记：messageApi 每次渲染都是新对象（连接中心
+     白屏事故的根因），为此曾养过 messageApiRef 镜像让 copySafeIdentifier 保持稳定
+     ——notify 是模块级函数、引用恒定，这一整类防御从此不需要。 */
   // 手动复制兜底（manualCopy）：'manual' 时抽屉已弹出（内容全选待 Ctrl+C），
   // 不再叠加 error toast——两条反馈只会干扰，不会补救。
   const copySafeIdentifier = useCallback(async (value: string, label: string) => {
@@ -158,7 +162,7 @@ export default function ResourceLocatorPage() {
       // 第五十三批：toast 带内容摘要——execCommand 假成功（返回 true 但剪贴板为空）
       // 当场可核对，不再「toast 成功、粘贴为空」两头骗；
       // 216 批 copiedToastText 统一出口：unverified 追加自救指引
-      messageApiRef.current.success(copiedToastText(label, value, outcome));
+      notify(copiedToastText(label, value, outcome), { tone: 'success' });
     }
   }, []);
 
@@ -888,7 +892,7 @@ export default function ResourceLocatorPage() {
   const closeRefreshModal = useCallback(() => {
     if (progress.status === 'RUNNING' || progress.status === 'STARTING') {
       // 「点了没反应」不可接受：明示为什么不许关（进度窗口关了任务跟踪就断了）
-      messageApi.warning('扫描进行中，暂不能关闭进度窗口；如需放弃请先取消任务');
+      notify('扫描进行中，暂不能关闭进度窗口；如需放弃请先取消任务', { tone: 'warning' });
       return;
     }
     if (progress.status === 'QUEUED') {
@@ -908,7 +912,7 @@ export default function ResourceLocatorPage() {
     }
     setRefreshModalOpen(false);
     dispatchProgress({ type: 'RESET' });
-  }, [progress.status, messageApi]);
+  }, [progress.status]);
 
   // A2: 扫描完成即刷新目录与筛选选项——用户关弹窗看到的就是新数据，不必再手动「重新查询」。
   // handledRefreshJobRef 与 startResourceRefresh 里的重置配套，保证每个 job 只触发一次。
@@ -933,15 +937,15 @@ export default function ResourceLocatorPage() {
   // 完成后重拉目录列表；逐源失败不中断（最终统一反馈成功/失败计数）。
   const startResourceRefresh = useCallback(async () => {
     if (sessionExpired) {
-      messageApi.warning('门户会话已失效，请回到门户重新进入本控制台');
+      notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
     }
     if (!socketConnected) {
-      messageApi.warning('实时通道正在连接，连接恢复后再启动刷新');
+      notify('实时通道正在连接，连接恢复后再启动刷新', { tone: 'warning' });
       return;
     }
     if (longJobActive) {
-      messageApi.warning('已有基础设施任务正在执行');
+      notify('已有基础设施任务正在执行', { tone: 'warning' });
       return;
     }
     setRefreshStarting('refresh');
@@ -961,11 +965,12 @@ export default function ResourceLocatorPage() {
       });
       setRefreshModalOpen(true);
     } catch (error) {
-      messageApi.error(wsActionErrorPresentation(error instanceof Error ? error.message : ''));
+      // error 档落最近警示档 warning（notify 无 error 语气档，R23a 同口径）
+      notify(wsActionErrorPresentation(error instanceof Error ? error.message : ''), { tone: 'warning' });
     } finally {
       setRefreshStarting(undefined);
     }
-  }, [longJobActive, messageApi, sessionExpired, socketConnected]);
+  }, [longJobActive, sessionExpired, socketConnected]);
 
   const cancelResourceRefresh = useCallback(async () => {
     // QUEUED 也放行：footer 对排队任务展示「取消任务」，后端 cancel 对非终态 job 置
@@ -982,13 +987,14 @@ export default function ResourceLocatorPage() {
         'CANCEL_JOB',
         { jobId: progress.jobId },
       );
-      messageApi.info('取消请求已提交，将在安全边界停止');
+      notify('取消请求已提交，将在安全边界停止', { tone: 'info' });
     } catch (error) {
-      messageApi.error(wsActionErrorPresentation(error instanceof Error ? error.message : ''));
+      // error 档落最近警示档 warning（notify 无 error 语气档，R23a 同口径）
+      notify(wsActionErrorPresentation(error instanceof Error ? error.message : ''), { tone: 'warning' });
     } finally {
       setCancellingRefresh(false);
     }
-  }, [cancellingRefresh, longJobActive, messageApi, progress.jobId, progress.status]);
+  }, [cancellingRefresh, longJobActive, progress.jobId, progress.status]);
 
   // scope 入参化（D3 缺口收口）：默认只验资源本身；ALL_LOCATIONS 验该资源在
   // 全部授权位置的只读探针（多位置资源才有意义，按钮按 locations.length 门控）。
@@ -1003,17 +1009,18 @@ export default function ResourceLocatorPage() {
         scope,
       });
       const outcome = resourceVerifyOutcome(vo);
-      messageApi[outcome.tone](outcome.text);
+      // 验证结论的 tone 有四档，notify 无 error 档——落最近警示档 warning（R23a 同口径）
+      notify(outcome.text, { tone: outcome.tone === 'error' ? 'warning' : outcome.tone });
       await loadDetail(selectedResourceKey);
     } catch (error) {
-      messageApi.error(verifyErrorPresentation(
+      notify(verifyErrorPresentation(
         error instanceof ApiError ? error.domainCode : undefined,
         error instanceof Error ? error.message : '',
-      ).message);
+      ).message, { tone: 'warning' });
     } finally {
       setActionLoading(undefined);
     }
-  }, [loadDetail, messageApi, selectedResourceKey]);
+  }, [loadDetail, selectedResourceKey]);
 
   const runRefresh = useCallback(() => {
     void startResourceRefresh();
@@ -1028,19 +1035,19 @@ export default function ResourceLocatorPage() {
     setRefreshSingleLoading(true);
     try {
       const status = await refreshInfrastructureResourceSingle(selectedResourceKey);
-      messageApi.info(status === 'SUCCESS'
+      notify(status === 'SUCCESS'
         ? '该资源已重扫并更新目录'
-        : `扫描完成（${status}），部分位置可能未更新`);
+        : `扫描完成（${status}），部分位置可能未更新`, { tone: 'info' });
       await loadDetail(selectedResourceKey);
     } catch (error) {
-      messageApi.error(verifyErrorPresentation(
+      notify(verifyErrorPresentation(
         error instanceof ApiError ? error.domainCode : undefined,
         error instanceof Error ? error.message : '',
-      ).message);
+      ).message, { tone: 'warning' });
     } finally {
       setRefreshSingleLoading(false);
     }
-  }, [loadDetail, messageApi, selectedResourceKey]);
+  }, [loadDetail, selectedResourceKey]);
 
   const openConsole = useCallback(async () => {
     if (!detail) {
@@ -1056,19 +1063,19 @@ export default function ResourceLocatorPage() {
         () => window.open('about:blank', '_blank'),
       );
       if (result === 'blocked') {
-        messageApi.warning('浏览器拦截了控制台窗口，请允许弹窗后重试');
+        notify('浏览器拦截了控制台窗口，请允许弹窗后重试', { tone: 'warning' });
       } else if (result === 'unsafe') {
-        messageApi.error('控制台链接未通过安全校验');
+        notify('控制台链接未通过安全校验', { tone: 'warning' });
       }
     } catch (error) {
-      messageApi.error(consoleLinkErrorPresentation(
+      notify(consoleLinkErrorPresentation(
         error instanceof ApiError ? error.domainCode : undefined,
         error instanceof Error ? error.message : '',
-      ).message);
+      ).message, { tone: 'warning' });
     } finally {
       setActionLoading(undefined);
     }
-  }, [detail, messageApi]);
+  }, [detail]);
 
   // 2026-11-18：`query.x || []` 每次渲染都新建空数组——进 useCallback 依赖后每次都被判定为
   // 「变了」，下游回调与 effect 连锁重建。改为 useMemo 按字段稳定引用。
@@ -1094,14 +1101,14 @@ export default function ResourceLocatorPage() {
         : `正在加载目录来源清单，稍后可${INFRA_TERMS.refreshSources}`,
     };
 
-  const startScopedRefresh = useCallback(async () => {
+  const _startScopedRefresh = useCallback(async () => {
     if (sessionExpired) {
-      messageApi.warning('门户会话已失效，请回到门户重新进入本控制台');
+      notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
     }
     const targets = refreshSourceTargets(options.refreshSources, selectedEnvironments, selectedProducts);
     if (!targets.length) {
-      messageApi.warning('当前筛选没有匹配到已登记的可扫描来源');
+      notify('当前筛选没有匹配到已登记的可扫描来源', { tone: 'warning' });
       return;
     }
     setScopedRefresh({ running: true, done: 0, total: targets.length });
@@ -1125,8 +1132,8 @@ export default function ResourceLocatorPage() {
     setScopedRefresh({ running: false, done: 0, total: 0 });
     // 指定刷新完成后按当前筛选重拉（与手动「重新查询」一致）
     await loadResources({ ...query, pageNum: 1 });
-    messageApi.info(`指定刷新完成：成功 ${ok} 个来源${failed ? `，失败 ${failed}` : ''}`);
-  }, [loadResources, messageApi, options.refreshSources, query, selectedEnvironments, selectedProducts, sessionExpired]);
+    notify(`指定刷新完成：成功 ${ok} 个来源${failed ? `，失败 ${failed}` : ''}`, { tone: 'info' });
+  }, [loadResources, options.refreshSources, query, selectedEnvironments, selectedProducts, sessionExpired]);
 
 
   const effectiveBreakdown = useMemo(() => resourceTypeBreakdown(records), [records]);
@@ -1492,8 +1499,8 @@ export default function ResourceLocatorPage() {
   // 列装配下沉到 features/resource-locator/resourceColumns（纯工厂，便于单测/复用）；
   // 依赖数组与原内联 memo 等价：records 必须入依赖——「库/Schema」按当前结果集条件
   // 出列；startColumnResize 变化即 resourceColumnResize 变化（后者 deps 仅前者）；
-  // copySafeIdentifier 2026-11-18 起**真正**稳定：内部改用 messageApiRef（antd 的 messageApi
-  // 每次渲染都是新对象，原先「依赖 [messageApi] 即稳定」的说法是错的），故它现在可以安全入依赖。
+  // copySafeIdentifier 稳定（依赖 []）：2026-11-19 R49 终审 P2-1 补迁后内部改用模块级
+  // notify（引用恒定），此前的 messageApiRef 镜像防御随 useMessage 一起退役，故可安全入依赖。
   const columns = useMemo<TableProps<InfrastructureResourceGroupVO>['columns']>(
     () => buildResourceColumns({
       tablePrefs,
@@ -1681,7 +1688,7 @@ export default function ResourceLocatorPage() {
         }}
         style={{
           width: 140, fontSize: 12, padding: '1px 6px', borderRadius: 4,
-          border: '1px solid var(--infra-border-color, #d9d9d9)', outline: 'none',
+          border: '1px solid var(--qh-border)', outline: 'none',
         }}
       />
       <span style={{ fontSize: 11, whiteSpace: 'nowrap', minWidth: 44, textAlign: 'center' }}>
@@ -3049,7 +3056,6 @@ const readoutHints = {
 
   return (
     <div ref={pageRef} className="page-panel infrastructure-resource-locator">
-      {contextHolder}
       {/* 2.0.28：标题行只留标题+一个信息图标——三个长期静态政策 tag（目录来源/测试环境
           口径/生产只读）与目录更新时间全部收进 Tooltip；数据出处（更新时间）同时并入
           摘要行前缀，数据与出处同行呈现。 */}
