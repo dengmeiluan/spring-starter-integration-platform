@@ -1244,7 +1244,12 @@ export default function ResourceLocatorPage() {
           bodyTop,
           64 + (aggFooter ? aggFooter.offsetHeight : 0),
         );
-        setLocatorTableScrollHeight((current) => (current === nextHeight ? current : nextHeight));
+        // 2.0.106 抖动断环（用户实报「特定窗口大小疯狂抖动」终审根因）：本 effect
+        // 观察的 page/tableEl 尺寸受 setLocatorTableScrollHeight 驱动（scroll.y→表体
+        // 高→tableEl 高），「量高→setState→被量对象变→RO 再触发」在窗口高度临界带
+        // 无限互驱。4px 滞回吸收亚像素/滚动条槽摆动（真实布局变化远超 4px 不受影响）。
+        setLocatorTableScrollHeight((current) =>
+          current === nextHeight || Math.abs(current - nextHeight) < 4 ? current : nextHeight);
       });
     };
     updateHeight();
@@ -1279,7 +1284,10 @@ export default function ResourceLocatorPage() {
     const update = () => {
       const container = page.querySelector<HTMLElement>('.infra-resource-table');
       const w = container ? container.clientWidth : 0;
-      setTableContentWidth((current) => (current === w ? current : w));
+      // 2.0.106 抖动断环：与 ConnectionsPage 的 measure 同款「量宽→fill 列宽变→滚动
+      // 条进出→RO 再触发」反馈环，16px 滞回断环（判例详见彼处注释）。
+      setTableContentWidth((current) =>
+        current === w || Math.abs(current - w) < 16 ? current : w);
     };
     update();
     const observer = new ResizeObserver(update);

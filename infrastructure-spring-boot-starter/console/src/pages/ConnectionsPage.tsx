@@ -612,7 +612,14 @@ export default function ConnectionsPage() {
     const measure = () => {
       const scroller = container.querySelector<HTMLElement>('.ant-table-content');
       const w = scroller ? scroller.clientWidth : container.clientWidth;
-      setTableContentWidth((current) => (current === w ? current : w));
+      // 2.0.106 抖动断环（用户实报「特定窗口大小疯狂抖动」终审根因）：本 effect 与
+      // 被量对象构成「量宽→setState→fill 列宽变→横向滚动条进出（±15px 槽）→RO 再
+      // 触发→再量」的结构性反馈环——窗口宽度落在临界带时无限互驱。断环=16px 滞回
+      // （一个滚动条槽以内视为噪声不更新）：滚动条进出引起的宽度摆动被滞回吸收，
+      // 真实容器变化（面板收起/窗口拖拽）远超 16px 不受影响。scrollbar-gutter 只稳
+      // 视觉槽位，RO 对 1px 也派发——滞回才是环的断点。
+      setTableContentWidth((current) =>
+        current === w || Math.abs(current - w) < 16 ? current : w);
     };
     measure();
     const observer = new ResizeObserver(measure);
