@@ -71,13 +71,14 @@ import java.util.LinkedHashSet;
  * @see McpConfigBatchGetTest
  * @see McpConfigDiffGroupTest
  * @see McpConfigSearchContentTest
+ * @see McpConfigListenersTest
  */
 @Suite
 @SelectClasses({McpToolingTests.McpToolInvokerTest.class, McpToolingTests.McpAdminOverviewTest.class,
         McpToolingTests.McpConfigCenterToolTest.class, McpToolingTests.McpP0HardeningTest.class,
         McpToolingTests.McpOutputSchemaTest.class, McpToolingTests.McpCursorPaginationTest.class,
         McpToolingTests.McpConfigBatchGetTest.class, McpToolingTests.McpConfigDiffGroupTest.class,
-        McpToolingTests.McpConfigSearchContentTest.class})
+        McpToolingTests.McpConfigSearchContentTest.class, McpToolingTests.McpConfigListenersTest.class})
 public final class McpToolingTests {
     private McpToolingTests() {
     }
@@ -247,23 +248,69 @@ public final class McpToolingTests {
         void sourcesInvokesServiceAndFiltersBySourceId() {
             when(resources.sources(any())).thenReturn(Arrays.asList(
                     source("s-1", "主数据源"), source("s-2", "备份源")));
-            // 无过滤：全量透传；scope 派生与 search 同款（viewAllowed 恒真、config 随 key 权限）
-            List<?> all = (List<?>) invoker.invoke(principal("infra:resource-locator:view"),
-                    "infra_resources", "sources", args());
+            // 无过滤：全量透传；scope 派生与 search 同款（viewAllowed 恒真、config 随 key 权限）。
+            // 2026-11-21 判例随迁：返回是 {items,count} 信封（结构化返回一律对象）
+            List<?> all = (List<?>) ((Map<?, ?>) invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "sources", args())).get("items");
             assertEquals(2, all.size());
             ArgumentCaptor<InfrastructureAccessScope> scope =
                     ArgumentCaptor.forClass(InfrastructureAccessScope.class);
             verify(resources).sources(scope.capture());
             assertTrue(scope.getValue().isViewAllowed(), "viewAllowed 已前置校验，恒真");
 
-            // sourceId 精确过滤（MCP 侧内存过滤）；无命中返回空数组而非报错
-            List<?> filtered = (List<?>) invoker.invoke(principal("infra:resource-locator:view"),
-                    "infra_resources", "sources", args("sourceId", "s-2"));
+            // sourceId 精确过滤（MCP 侧内存过滤）；无命中 items 为空而非报错
+            List<?> filtered = (List<?>) ((Map<?, ?>) invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "sources", args("sourceId", "s-2"))).get("items");
             assertEquals(1, filtered.size());
             assertEquals("s-2", ((InfrastructureSourceDescriptorVO) filtered.get(0)).getSourceId());
-            List<?> none = (List<?>) invoker.invoke(principal("infra:resource-locator:view"),
-                    "infra_resources", "sources", args("sourceId", "no-such-source"));
+            List<?> none = (List<?>) ((Map<?, ?>) invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "sources", args("sourceId", "no-such-source"))).get("items");
             assertTrue(none.isEmpty(), "「没有这个来源」是正常结果不是错误");
+        }
+
+        // ── 2026-11-21 判例：结构化返回一律对象（tools/call 必须能带 structuredContent） ──
+        // zcode 官方 SDK 严格校验「Tool 声明了 outputSchema 则响应必须带 structuredContent」，
+        // 裸 String/裸 List 分支挂不出对象本体——回执类包 {message}，清单类包 {items,count}。
+
+        @Test
+        void resourceRefreshSingleReturnsMessageEnvelopeNotBareString() {
+            when(resources.detail(any(), any())).thenReturn(detail("qa"));
+            when(resources.refreshSingleResource(any(), any())).thenReturn("QUEUED");
+            Object result = invoker.invoke(writer("infra:resource-locator:config"),
+                    "infra_resources", "refresh-single",
+                    args("confirm", Boolean.TRUE, "resourceKey", "k1"));
+            assertTrue(result instanceof Map, "回执必须是 {message} 信封，实际=" + result);
+            assertEquals(Collections.singleton("message"), ((Map<?, ?>) result).keySet());
+            assertEquals("QUEUED", ((Map<?, ?>) result).get("message"));
+            // schema 对账：oneOf 第二支（refresh-single）必须与返回字段精确一致
+            assertEquals(Collections.singleton("message"),
+                    oneOfVariantProperties("infra_resources", 1).keySet(),
+                    "infra_resources.refresh-single：schema 分支必须声明且只声明 message");
+        }
+
+        @Test
+        void sourcesReturnsItemsCountEnvelope() {
+            when(resources.sources(any())).thenReturn(Arrays.asList(
+                    source("s-1", "主数据源"), source("s-2", "备份源")));
+            Object result = invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "sources", args());
+            assertTrue(result instanceof Map, "来源清单必须是 {items,count} 信封，实际=" + result);
+            assertEquals(2, ((List<?>) ((Map<?, ?>) result).get("items")).size());
+            assertEquals(2, ((Number) ((Map<?, ?>) result).get("count")).intValue(),
+                    "count=items 内条目数");
+            assertEquals("s-1", ((InfrastructureSourceDescriptorVO)
+                    ((List<?>) ((Map<?, ?>) result).get("items")).get(0)).getSourceId());
+            assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
+                    oneOfVariantProperties("infra_resources", 2).keySet(),
+                    "infra_resources.sources：schema 分支必须声明 items+count 信封");
+        }
+
+        /** 便捷下钻：某工具 outputSchema 的 oneOf 第 index 支的 properties。 */
+        @SuppressWarnings("unchecked")
+        private static Map<String, Object> oneOfVariantProperties(String tool, int index) {
+            List<Map<String, Object>> variants = (List<Map<String, Object>>)
+                    new McpToolRegistry().find(tool).getOutputSchema().get("oneOf");
+            return (Map<String, Object>) variants.get(index).get("properties");
         }
 
         @Test
@@ -1007,10 +1054,12 @@ public final class McpToolingTests {
         // 2026-11-20：新增 diff-group（组级配对三态清单）/ search-content（内容搜索，只读）。
         // 2026-11-20：新增 list-history / get-history（Nacos v1 history，只读，不可用时
         // 结构化返回 available:false 而非报错）。
+        // 2026-11-20：新增 list-listeners（监听者查询，只读——「改了配置哪些实例还没收到」；
+        // 不可用时间样结构化 available:false 而非报错）。
             assertEquals(new LinkedHashSet<String>(
                             java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs",
                                     "get-config", "get-configs", "diff", "diff-group", "search-content",
-                                    "list-history", "get-history")),
+                                    "list-history", "get-history", "list-listeners")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 
@@ -1042,6 +1091,42 @@ public final class McpToolingTests {
                     "infra_config_center", "list-namespaces", new LinkedHashMap<String, Object>());
 
             assertTrue(String.valueOf(result).contains("ALL"));
+        }
+
+        // ── 2026-11-21 判例：List 返回包 {items,count} 信封（结构化返回一律对象） ──
+
+        @Test
+        void listNamespacesReturnsItemsCountEnvelope() {
+            when(service.listNamespaces()).thenReturn(Arrays.asList(
+                    InfrastructureConfigNamespaceVO.builder().namespaceId("n1").namespaceName("qa")
+                            .environment("qa").configCount(3).scope("ALL").build(),
+                    InfrastructureConfigNamespaceVO.builder().namespaceId("n2").namespaceName("uat")
+                            .environment("uat").configCount(1).scope("REGISTERED").build()));
+            Object result = invoker().invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "list-namespaces", new LinkedHashMap<String, Object>());
+            assertTrue(result instanceof Map, "命名空间清单必须是 {items,count} 信封，实际=" + result);
+            assertEquals(2, ((List<?>) ((Map<?, ?>) result).get("items")).size());
+            assertEquals(2, ((Number) ((Map<?, ?>) result).get("count")).intValue());
+            assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
+                    McpToolInvokerTest.oneOfVariantProperties("infra_config_center", 0).keySet(),
+                    "infra_config_center.list-namespaces：schema 分支必须声明 items+count 信封");
+        }
+
+        @Test
+        void listGroupsReturnsItemsCountEnvelope() {
+            when(service.listGroups("ord")).thenReturn(Collections.singletonList(
+                    io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO.builder()
+                            .namespaceId("n1").group("ord").configCount(7).staleAfterMillis(0L)
+                            .build()));
+            Object result = invoker().invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "list-groups",
+                    new LinkedHashMap<String, Object>(Collections.singletonMap("keyword", "ord")));
+            assertTrue(result instanceof Map, "分组索引必须是 {items,count} 信封，实际=" + result);
+            assertEquals(1, ((List<?>) ((Map<?, ?>) result).get("items")).size());
+            assertEquals(1, ((Number) ((Map<?, ?>) result).get("count")).intValue());
+            assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
+                    McpToolInvokerTest.oneOfVariantProperties("infra_config_center", 1).keySet(),
+                    "infra_config_center.list-groups：schema 分支必须声明 items+count 信封");
         }
 
         @Test
@@ -1109,6 +1194,34 @@ public final class McpToolingTests {
             assertTrue(String.valueOf(result).contains("available=true"));
             assertTrue(String.valueOf(result).contains("4021"));
             assertTrue(String.valueOf(result).contains("totalPages=2"));
+        }
+
+        // 2026-11-20：操作人三件（srcUser/srcIp/opType）经 MCP 面透传——审计定位
+        // 「这次改动谁做的、从哪台机器」不必再翻 Nacos 控制台；null 诚实保留。
+        @Test
+        void listHistoryCarriesOperatorFieldsThrough() {
+            when(service.listHistory("n1", "DEFAULT_GROUP", "a.properties", 1, 10))
+                    .thenReturn(InfrastructureConfigHistoryVO.builder()
+                            .namespaceId("n1").group("DEFAULT_GROUP").dataId("a.properties")
+                            .available(true).pageNum(1).pageSize(10)
+                            .totalCount(1L).totalPages(1)
+                            .records(Arrays.asList(
+                                    new InfrastructureConfigHistoryVO.HistoryItemVO(
+                                            4021L, "2026-11-19 10:15:30", "a1b2c3",
+                                            "deploy-bot", "10.0.0.9", "U"),
+                                    new InfrastructureConfigHistoryVO.HistoryItemVO(
+                                            4018L, "2026-11-18 09:00:00", "d4e5f6")))
+                            .build());
+            McpToolInvoker invoker = invoker();
+
+            Object result = invoker.invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "list-history", historyArgs(null));
+
+            String rendered = String.valueOf(result);
+            assertTrue(rendered.contains("deploy-bot"), "操作人要能进出参");
+            assertTrue(rendered.contains("10.0.0.9"), "操作来源 IP 要能进出参");
+            assertTrue(rendered.contains("opType=U"), "操作类型短码原样透传");
+            assertTrue(rendered.contains("srcUser=null"), "数据面没回填就是 null——不是匿名");
         }
 
         @Test
@@ -1761,10 +1874,12 @@ public final class McpToolingTests {
             Object result = invoker.invoke(principal("infra:connection:view"),
                     "infra_unified_search", "search", args("q", "行情", "limit", "5"));
 
-            assertTrue(result instanceof List, "返回形状应与 REST 一致（分组数组）");
+            // 2026-11-20 判例随迁：MCP 面返回是 {groups,count} 对象信封（REST 面仍是分组数组）
+            assertTrue(result instanceof Map, "返回必须是 {groups,count} 对象信封（2026-11-20 协议合规）");
             @SuppressWarnings("unchecked")
             List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> groups =
-                    (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>) result;
+                    (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>)
+                    ((Map<String, Object>) result).get("groups");
             assertEquals(1, groups.size());
             assertEquals("CONNECTION", groups.get(0).getObjectType());
             assertEquals("连接", groups.get(0).getLabel());
@@ -1804,8 +1919,9 @@ public final class McpToolingTests {
             // 空串上产生无法归因的报错；「降级为空」与「报错」对外是两种完全不同的语义
             Object result = invoker.invoke(principal("infra:connection:view"),
                     "infra_unified_search", "search", args("q", "   "));
-            assertTrue(result instanceof List && ((List<?>) result).isEmpty(),
-                    "空白 q 必须返回空分组（与命令面板一致），实际=" + result);
+            assertTrue(result instanceof Map && ((List<?>) ((Map<?, ?>) result).get("groups")).isEmpty()
+                    && ((Number) ((Map<?, ?>) result).get("count")).intValue() == 0,
+                    "空白 q 必须返回 {groups:[],count:0}（与命令面板一致），实际=" + result);
             verify(unifiedSearch, never()).search(any(), any(), any(),
                     org.mockito.ArgumentMatchers.anyInt());
         }
@@ -1836,8 +1952,9 @@ public final class McpToolingTests {
             @SuppressWarnings("unchecked")
             List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> groups =
                     (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>)
-                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
-                            "search", args("q", "行情", "limit", "2", "offset", "2"));
+                    ((Map<String, Object>) invoker.invoke(principal("infra:connection:view"),
+                            "infra_unified_search",
+                            "search", args("q", "行情", "limit", "2", "offset", "2"))).get("groups");
             assertEquals(1, groups.size());
             List<String> keys = new ArrayList<String>();
             for (io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO item
@@ -1856,8 +1973,8 @@ public final class McpToolingTests {
                     .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3")));
             Object result = invoker.invoke(principal("infra:connection:view"),
                     "infra_unified_search", "search", args("q", "行情", "offset", "10"));
-            assertTrue(result instanceof List && ((List<?>) result).isEmpty(),
-                    "越界 offset 应返回空分组而非报错，实际=" + result);
+            assertTrue(result instanceof Map && ((List<?>) ((Map<?, ?>) result).get("groups")).isEmpty(),
+                    "越界 offset 应返回 {groups:[],count:0} 而非报错，实际=" + result);
         }
 
         @Test
@@ -1869,13 +1986,15 @@ public final class McpToolingTests {
             @SuppressWarnings("unchecked")
             List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> firstPage =
                     (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>)
-                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
-                            "search", args("q", "行情", "limit", "3"));
+                    ((Map<String, Object>) invoker.invoke(principal("infra:connection:view"),
+                            "infra_unified_search",
+                            "search", args("q", "行情", "limit", "3"))).get("groups");
             @SuppressWarnings("unchecked")
             List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> secondPage =
                     (List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO>)
-                    invoker.invoke(principal("infra:connection:view"), "infra_unified_search",
-                            "search", args("q", "行情", "limit", "3", "offset", "3"));
+                    ((Map<String, Object>) invoker.invoke(principal("infra:connection:view"),
+                            "infra_unified_search",
+                            "search", args("q", "行情", "limit", "3", "offset", "3"))).get("groups");
             assertEquals(3, firstPage.get(0).getItems().size());
             // 第二页只回 2 条且 < limit：模型据此知道翻完了（这正是不加 nextOffset 字段
             // 的判据——窗口语义下「本页条数 < limit」是精确的翻完信号）
@@ -1912,6 +2031,48 @@ public final class McpToolingTests {
             verify(unifiedSearch, never()).search(any(), any(), any(),
                     org.mockito.ArgumentMatchers.anyInt());
         }
+
+        // ── 2026-11-20 协议合规：infra_unified_search 返回体包 {groups,count} 信封 ──
+        // zcode 官方 SDK 严格校验（2026-11-20 真机 E2E 断连判例，同 outputSchema 判例）：
+        // 工具返回必须能落在 type:"object" 的 outputSchema 下，裸 List 声明不了、也过不了
+        // 校验。该工具 2026-11-19 才面世、消费方可控，直接改返回体（REST 命令面板
+        // /api/infrastructure/search 不走这条链，不受影响）。
+
+        @Test
+        void unifiedSearchReturnsObjectEnvelopeWithGroupsAndCount() {
+            // 两类命中 → 两个分组；count 是「条目总数」不是「分组数」——单分组多条时最易错
+            io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc link =
+                    new io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc();
+            link.setObjectType("PLATFORM_LINK");
+            link.setObjectKey("p1");
+            link.setTitle("行情面板");
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Arrays.asList(doc("c1"), link, doc("c2")));
+            Object result = invoker.invoke(
+                    principal("infra:connection:view", "infra:resource-locator:view"),
+                    "infra_unified_search", "search", args("q", "行情"));
+            assertTrue(result instanceof Map,
+                    "返回必须是对象信封（2026-11-20 判例：裸数组落不进 type:object 的 outputSchema）");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> envelope = (Map<String, Object>) result;
+            assertEquals(new LinkedHashSet<String>(Arrays.asList("groups", "count")),
+                    envelope.keySet(), "信封顶层字段必须恰为 groups+count");
+            assertEquals(2, ((List<?>) envelope.get("groups")).size(), "两类命中 → 两个分组");
+            assertEquals(3, ((Number) envelope.get("count")).intValue(),
+                    "count=groups 内条目总数（c1+p1+c2=3），不是分组数 2");
+        }
+
+        @Test
+        void unifiedSearchEmptyStateIsGroupsEmptyAndCountZero() {
+            // 空态（空白 q 短路）与越界 offset 同形：{groups:[],count:0}——不是裸空数组
+            Object blank = invoker.invoke(principal("infra:connection:view"),
+                    "infra_unified_search", "search", args("q", "   "));
+            assertTrue(blank instanceof Map, "空态也必须是对象信封，实际=" + blank);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> envelope = (Map<String, Object>) blank;
+            assertTrue(((List<?>) envelope.get("groups")).isEmpty(), "空白 q 空分组");
+            assertEquals(0, ((Number) envelope.get("count")).intValue(), "空态 count=0");
+        }
     }
 
     // ──── McpOutputSchemaTest（2026-11-19 R21）────
@@ -1942,6 +2103,45 @@ public final class McpToolingTests {
                 assertNotNull(definition.toDescriptor().get("outputSchema"),
                         definition.getName() + " 的 tools/list 描述符必须带 outputSchema（MCP 规范字段）");
                 assertFalse(schema.isEmpty());
+            }
+        }
+
+        /**
+         * 2026-11-20 判例（zcode 真机 E2E 断连）：官方 MCP SDK 的 zod 严格校验
+         * tools/list 响应里每个工具的 outputSchema，顶层必须是 {@code type:"object"}
+         * （MCP 规范 2025-03-26+ 的硬约束）——顶层只有 oneOf+description（四个多 action
+         * 工具曾如此）或 {@code type:"array"}（infra_unified_search 曾如此）都会被按
+         * {@code expected "object"} 拒收，客户端直接断连。oneOf 各分支与顶层 type 合法共存。
+         */
+        @Test
+        void everyOutputSchemaTopLevelTypeIsObject() {
+            for (McpToolDefinition definition : registry.listDefinitions()) {
+                assertEquals("object", String.valueOf(definition.getOutputSchema().get("type")),
+                        definition.getName() + " 的 outputSchema 顶层 type 必须是 \"object\""
+                                + "（2026-11-20 zcode 实测：非 object 被 zod 判非法断连）");
+            }
+        }
+
+        /**
+         * 2026-11-21 判例（zcode 断连，structuredContent 判例的 schema 侧不变式）：
+         * oneOf 的每个变体也必须是 object 形——变体是 string/array 意味着该 action 的
+         * 返回根不是对象，tools/call 挂 structuredContent 时无法对上 outputSchema。
+         * 此前 refresh-single（string 回执）与 sources/list-namespaces/list-groups
+         * （裸数组）四个分支违规，已信封化。
+         */
+        @Test
+        @SuppressWarnings("unchecked")
+        void everyOutputSchemaOneOfVariantIsObjectTyped() {
+            for (McpToolDefinition definition : registry.listDefinitions()) {
+                Object variants = definition.getOutputSchema().get("oneOf");
+                if (!(variants instanceof List)) {
+                    continue;
+                }
+                for (Object variant : (List<Object>) variants) {
+                    assertEquals("object", String.valueOf(((Map<String, Object>) variant).get("type")),
+                            definition.getName() + " 的 oneOf 变体必须是 object 形"
+                                    + "（2026-11-21 判例：非对象分支挂不出 structuredContent）");
+                }
             }
         }
 
@@ -1986,17 +2186,29 @@ public final class McpToolingTests {
                             new HashSet<String>(Arrays.asList("infra:config:view")), false),
                     "infra_config_center", "list-namespaces", new LinkedHashMap<String, Object>());
 
-            com.fasterxml.jackson.databind.JsonNode first =
-                    MAPPER.readTree(MAPPER.writeValueAsString(data)).get(0);
+            com.fasterxml.jackson.databind.JsonNode root =
+                    MAPPER.readTree(MAPPER.writeValueAsString(data));
+            // 2026-11-21 判例随迁：list-namespaces 返回 {items,count} 信封——先对账信封顶层，
+            // 再下钻 items[0] 行字段（信封 properties 在 oneOf 第一支上，不在 outputSchema 顶层）
+            @SuppressWarnings("unchecked")
+            Map<String, Object> envelopeProperties =
+                    (Map<String, Object>) oneOfVariant(registry.find("infra_config_center"), 0)
+                            .get("properties");
+            assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
+                    envelopeProperties.keySet(),
+                    "infra_config_center.list-namespaces：信封字段必须与 schema 声明一致");
+            com.fasterxml.jackson.databind.JsonNode first = root.get("items").get(0);
             Set<String> returned = new LinkedHashSet<String>();
             java.util.Iterator<String> fields = first.fieldNames();
             while (fields.hasNext()) {
                 returned.add(fields.next());
             }
-            // list-namespaces 是 config_center oneOf 的第一支：array → items → properties
+            // list-namespaces 是 config_center oneOf 的第一支（信封）：properties → items → items → properties
             Map<String, Object> listBranch = oneOfVariant(registry.find("infra_config_center"), 0);
             @SuppressWarnings("unchecked")
-            Map<String, Object> items = (Map<String, Object>) listBranch.get("items");
+            Map<String, Object> items = (Map<String, Object>)
+                    ((Map<String, Object>) ((Map<String, Object>) listBranch.get("properties"))
+                            .get("items")).get("items");
             @SuppressWarnings("unchecked")
             Map<String, Object> itemProperties = (Map<String, Object>) items.get("properties");
             assertEquals(itemProperties.keySet(), returned,
@@ -2033,12 +2245,15 @@ public final class McpToolingTests {
         @Test
         void unifiedSearchSchemaMatchesVoFieldsByReflection() throws Exception {
             // 静态对账第三工具：分组条目 VO 的字段全集（反射）必须与 schema items.properties 同集
-            // ——invoker 的 unifiedSearchGroups 只搬 VO 声明的 7 个字段（注释里写明两处同步义务）
+            // ——invoker 的 unifiedSearchGroups 只搬 VO 声明的 7 个字段（注释里写明两处同步义务）。
+            // 2026-11-20 判例随迁：outputSchema 顶层改为 {groups,count} 对象信封，下钻路径加一层 properties.groups
             @SuppressWarnings("unchecked")
-            Map<String, Object> schema = (Map<String, Object>) registry
-                    .find("infra_unified_search").getOutputSchema().get("items");
+            Map<String, Object> schema = (Map<String, Object>) ((Map<String, Object>) registry
+                    .find("infra_unified_search").getOutputSchema().get("properties")).get("groups");
+            // groups 是 arrayOfObjects 形状（type:array + items:objectSchema）：items 即分组行 schema
             @SuppressWarnings("unchecked")
-            Map<String, Object> groupProperties = (Map<String, Object>) schema.get("properties");
+            Map<String, Object> groupProperties = (Map<String, Object>)
+                    ((Map<String, Object>) schema.get("items")).get("properties");
             // 分组的 items 是 arrayOfObjects 形状（type:array + items:objectSchema），再下钻一层
             @SuppressWarnings("unchecked")
             Map<String, Object> groupItems = (Map<String, Object>) groupProperties.get("items");
@@ -2056,6 +2271,34 @@ public final class McpToolingTests {
             }
             assertEquals(voFields, itemProperties.keySet(),
                     "infra_unified_search：schema 条目字段必须与 VO 字段同集（VO 加字段两处同步）");
+        }
+
+        /**
+         * 2026-11-20 协议合规（zcode 断连判例）：infra_unified_search 返回体包
+         * {groups,count} 信封后，信封顶层字段必须与 outputSchema 逐字段对账——
+         * schema 漏声明 count 或返回多出字段，客户端按 schema 解析都会静默丢信息。
+         */
+        @Test
+        void unifiedSearchEnvelopeSchemaMatchesReturnFieldByField() throws Exception {
+            io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper mapper =
+                    mock(io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper.class);
+            io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc doc =
+                    new io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc();
+            doc.setObjectType("CONNECTION");
+            doc.setObjectKey("c1");
+            doc.setTitle("orders-db");
+            when(mapper.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Collections.singletonList(doc));
+            McpToolInvoker invoker = new McpToolInvoker(null, null, null, null, mapper, null);
+
+            Object data = invoker.invoke(
+                    new McpPrincipal("schema-key",
+                            new HashSet<String>(Arrays.asList("infra:connection:view")), false),
+                    "infra_unified_search", "search", Collections.<String, Object>singletonMap("q", "orders"));
+
+            Set<String> returned = serializedFieldNames(data);
+            assertEquals(schemaProperties(registry.find("infra_unified_search")).keySet(), returned,
+                    "infra_unified_search：信封字段必须与 schema 声明逐字段一致（返回=" + returned + "）");
         }
 
         // ── 2026-11-20：verification-history / sources 的字段对账 + inputSchema 四同步 ──
@@ -2112,10 +2355,14 @@ public final class McpToolingTests {
         @Test
         void sourcesSchemaMatchesVoFieldsByReflection() {
             // 反射对账：来源声明行的 schema 字段全集必须与 InfrastructureSourceDescriptorVO
-            // 字段同集（VO 加字段两处同步）；rules 子结构对 Rule 的 field/op/value 同理
+            // 字段同集（VO 加字段两处同步）；rules 子结构对 Rule 的 field/op/value 同理。
+            // 2026-11-21 判例随迁：sources 分支是 {items,count} 信封，行 schema 下钻路径
+            // properties → items（数组属性）→ items（行 schema）→ properties
             Map<String, Object> sourcesBranch = oneOfVariant(registry.find("infra_resources"), 2);
             @SuppressWarnings("unchecked")
-            Map<String, Object> items = (Map<String, Object>) sourcesBranch.get("items");
+            Map<String, Object> items = (Map<String, Object>)
+                    ((Map<String, Object>) ((Map<String, Object>) sourcesBranch.get("properties"))
+                            .get("items")).get("items");
             @SuppressWarnings("unchecked")
             Map<String, Object> itemProperties = (Map<String, Object>) items.get("properties");
 
@@ -3333,6 +3580,121 @@ public final class McpToolingTests {
                 new java.util.TreeSet<>((java.util.Set<String>) restSide.get(null)),
                 new java.util.TreeSet<>((java.util.Set<String>) mcpSide.get(null)),
                 "MCP healthState 白名单与 REST QueryNormalizer 必须同集——单侧改动请两侧同步");
+    }
+
+    // ──── McpConfigListenersTest（2026-11-20：list-listeners 监听者查询） ────
+
+    /**
+     * list-listeners 的行为锁：不可用→结构化 available:false（照 list-history 判例，
+     * 不是报错也不是空列表——空列表会被读成「没有实例在监听」，把推送故障误判成正常）；
+     * 成功透传服务 VO；坐标三件必填；白名单拦未知参数；权限 fail-closed；outputSchema 对账。
+     */
+    static class McpConfigListenersTest {
+
+        private final InfrastructureConfigCenterService service =
+                mock(InfrastructureConfigCenterService.class);
+        private final McpToolInvoker invoker = new McpToolInvoker(
+                mock(InfrastructurePlatformLinkService.class),
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                service);
+
+        private static McpPrincipal viewer() {
+            return new McpPrincipal("listener-key",
+                    new HashSet<String>(java.util.Arrays.asList("infra:config:view")), false);
+        }
+
+        private static Map<String, Object> args(Object... keyValues) {
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            for (int i = 0; i + 1 < keyValues.length; i += 2) {
+                map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+            }
+            return map;
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void unavailableDegradesStructurallyInsteadOfErroring() {
+            when(service.listConfigListeners("n1", "DEFAULT_GROUP", "a.properties"))
+                    .thenThrow(new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.LISTENER_NOT_AVAILABLE));
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "list-listeners",
+                    args("namespaceId", "n1", "group", "DEFAULT_GROUP", "dataId", "a.properties"));
+
+            // agent 可读性：拿到的是一个可转述的事实（该数据面不支持监听者查询），
+            // 不是一次 JSON-RPC 失败——空列表/报错都会被误读成「没有实例在监听」
+            Map<String, Object> map = (Map<String, Object>) result;
+            assertEquals(Boolean.FALSE, map.get("available"));
+            assertEquals("LISTENER_NOT_AVAILABLE", map.get("code"));
+            assertEquals(2, map.size(), "不可用形态只有 available+code 两个字段");
+        }
+
+        @Test
+        void happyPathPassesServiceVoThrough() {
+            io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO vo =
+                    new io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO(
+                            "n1", "DEFAULT_GROUP", "a.properties", true,
+                            java.util.Collections.singletonList(
+                                    new io.github.dengmeiluan.infra.model.NacosConfigListenerItem(
+                                            "10.0.0.1", "orders", "Nacos-Java-Client:v2.1.0",
+                                            "a1b2c3", "RUNNING")));
+            when(service.listConfigListeners("n1", "DEFAULT_GROUP", "a.properties"))
+                    .thenReturn(vo);
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "list-listeners",
+                    args("namespaceId", "n1", "group", "DEFAULT_GROUP", "dataId", "a.properties"));
+
+            assertTrue(String.valueOf(result).contains("available=true"));
+            assertTrue(String.valueOf(result).contains("10.0.0.1"));
+            assertTrue(String.valueOf(result).contains("RUNNING"));
+        }
+
+        @Test
+        void coordinatesAreRequired() {
+            McpException missing = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "list-listeners",
+                            args("namespaceId", "n1", "group", "DEFAULT_GROUP")));
+            assertEquals(-32602, missing.getCode());
+        }
+
+        @Test
+        void unknownArgumentsAreRejectedByWhitelist() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "list-listeners",
+                            args("namespaceId", "n1", "group", "DEFAULT_GROUP",
+                                    "dataId", "a.properties", "ip", "10.0.0.1")));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("list-listeners"),
+                    "报错要指明是哪个动作不认识该参数");
+        }
+
+        @Test
+        void withoutConfigViewPermissionIsDenied() {
+            McpPrincipal stranger = new McpPrincipal("stranger-key",
+                    new HashSet<String>(), false);
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(stranger, "infra_config_center", "list-listeners",
+                            args("namespaceId", "n1", "group", "DEFAULT_GROUP",
+                                    "dataId", "a.properties")));
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void outputSchemaDeclaresListenersBranch() {
+            List<Map<String, Object>> variants = (List<Map<String, Object>>)
+                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
+            Map<String, Object> branch = null;
+            for (Map<String, Object> variant : variants) {
+                if (String.valueOf(variant.get("description")).contains("list-listeners")) {
+                    branch = variant;
+                }
+            }
+            assertNotNull(branch, "outputSchema 必须声明 list-listeners 分支");
+            Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
+            assertTrue(properties.containsKey("available"), "不可用形态字段必须声明");
+            assertTrue(properties.containsKey("listeners"), "监听者行必须声明");
+        }
     }
 
 }

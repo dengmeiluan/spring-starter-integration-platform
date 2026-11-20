@@ -5,7 +5,7 @@ import {
   listConfigHistory,
   type ConfigHistoryEntry,
 } from '../../api/configCenter';
-import { formatHistoryTimestamp, shortMd5 } from './history';
+import { formatHistoryTimestamp, historyActorText, shortMd5 } from './history';
 
 /*
  * 抽屉内嵌的配置历史面板（2026-11-20 W19）。
@@ -133,6 +133,12 @@ export default function ConfigHistoryPanel({
     <div aria-label="配置历史版本列表">
       {entries.map((entry) => {
         const isActive = entry.nid === activeNid;
+        /*
+         * 操作人段（2026-11-20 C3，契约可选下发）：「谁在什么时候改的」是历史面板
+         * 最被问的问题。拼装走纯函数 historyActorText（有单测），三字段全空给空串
+         * ——展示层据此不渲染该段（诚实降级：数据面给不了就不显示，不编造占位）。
+         */
+        const actor = historyActorText(entry);
         return (
           <button
             key={entry.nid}
@@ -158,6 +164,15 @@ export default function ConfigHistoryPanel({
             <Typography.Text style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
               {isActive ? '◆ ' : ''}{formatHistoryTimestamp(entry.lastModifiedAt)}
             </Typography.Text>
+            {actor ? (
+              <Typography.Text
+                type="secondary"
+                style={{ fontSize: 12, flex: '1 1 auto', textAlign: 'center', overflowWrap: 'break-word' }}
+                title={actor}
+              >
+                {actor}
+              </Typography.Text>
+            ) : null}
             <Typography.Text
               type="secondary"
               style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums' }}

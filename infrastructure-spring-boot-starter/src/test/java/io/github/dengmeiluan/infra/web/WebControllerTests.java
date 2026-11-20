@@ -29,12 +29,17 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
@@ -50,7 +55,10 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
+import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
+import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
@@ -666,6 +674,135 @@ public final class WebControllerTests {
                 assertFalse(resource.contains("historical-secret"),
                         "历史原文（含旧口令）不得进审计串");
             }
+        }
+
+        // ── 2026-11-20：search-content（REST 化，契约字段名前端已按此实现，不可变）──
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void searchContentReturnsContractFieldsExactlyAndDigestsKeyword() {
+            when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
+            // keyword 原样下服务（trim 在服务编排内做）、回显 trim 后的形态
+            when(service.searchContent(" jdbc-old-host ", "n-qa", null))
+                    .thenReturn(searchResult());
+
+            ResponseEntity<Result<Map<String, Object>>> response = controller.searchContent(
+                    " jdbc-old-host ", "n-qa", null, 20, request());
+
+            Map<String, Object> body = response.getBody().getData();
+            assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList(
+                    "keyword", "scannedConfigs", "matches", "truncated", "errors", "durationMs")),
+                    body.keySet(), "顶层字段与前端契约逐字段一致（字段名不可变），实际=" + body.keySet());
+            assertEquals("jdbc-old-host", body.get("keyword"), "回显去掉首尾空白");
+            assertEquals(Integer.valueOf(2), body.get("scannedConfigs"));
+            List<Map<String, Object>> matches = (List<Map<String, Object>>) body.get("matches");
+            assertEquals(2, matches.size());
+            assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList(
+                    "namespaceId", "group", "dataId", "lineNumber", "preview", "secretLine")),
+                    matches.get(0).keySet(), "命中行字段与契约一致");
+            assertEquals(Integer.valueOf(2), matches.get(0).get("lineNumber"));
+            assertEquals(Boolean.FALSE, matches.get(0).get("secretLine"));
+            assertTrue(String.valueOf(matches.get(0).get("preview")).contains("old-host"));
+            // 密钥行：字段仍在、preview 为 null（坐标-only，字段缺席会让前端判空逻辑分叉）
+            assertEquals(Boolean.TRUE, matches.get(1).get("secretLine"));
+            assertNull(matches.get(1).get("preview"));
+            assertEquals(Boolean.FALSE, body.get("truncated"));
+            List<Map<String, Object>> errors = (List<Map<String, Object>>) body.get("errors");
+            assertEquals(1, errors.size());
+            assertEquals("broken.yaml", errors.get(0).get("dataId"));
+            assertEquals("CONFIG_NOT_FOUND", errors.get(0).get("error"));
+            assertEquals(Long.valueOf(5L), body.get("durationMs"));
+
+            // 审计纪律：keyword 很可能就是被搜的那个密码——只进摘要，绝不原文入审计串
+            verify(digestService).digestKeyword(" jdbc-old-host ");
+            ArgumentCaptor<String> auditCaptor = ArgumentCaptor.forClass(String.class);
+            verify(enrichment, org.mockito.Mockito.atLeastOnce()).setResource(auditCaptor.capture());
+            for (String resource : auditCaptor.getAllValues()) {
+                assertTrue(resource.contains("CONFIG_SEARCH_CONTENT"), "审计串应标记动作类型");
+                assertFalse(resource.contains("jdbc-old-host"),
+                        "关键词原文（可能就是口令本身）不得进审计串");
+            }
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void searchContentTruncatesMatchesToPageSizeAndFlagsIt() {
+            when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
+            when(service.searchContent("kw", "n-qa", null)).thenReturn(searchResult());
+
+            ResponseEntity<Result<Map<String, Object>>> response = controller.searchContent(
+                    "kw", "n-qa", null, 1, request());
+
+            Map<String, Object> body = response.getBody().getData();
+            List<Map<String, Object>> matches = (List<Map<String, Object>>) body.get("matches");
+            assertEquals(1, matches.size(), "命中超 pageSize 只保留前 pageSize 条");
+            assertEquals(Boolean.TRUE, body.get("truncated"), "截断必须如实标注");
+        }
+
+        @Test
+        void searchContentRejectsBlankKeywordAsBadRequest() {
+            assertThrows(BizException.class,
+                    () -> controller.searchContent("   ", "n-qa", null, 20, request()));
+        }
+
+        // ── 2026-11-20：listeners（不可用 → 409，判例同 history）──
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void listenersMapsNotAvailableTo409WithSameShapeAsAdvice() {
+            when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
+            when(service.listConfigListeners("n-qa", "DEFAULT_GROUP", "app.properties"))
+                    .thenThrow(new io.github.dengmeiluan.infra.catalog
+                            .InfrastructureConfigCenterException(
+                            io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode
+                                    .LISTENER_NOT_AVAILABLE));
+
+            ResponseEntity<?> response = controller.listeners(
+                    "n-qa", "DEFAULT_GROUP", "app.properties", request());
+
+            assertEquals(HttpStatus.CONFLICT, response.getStatusCode(),
+                    "409：请求没错、资源也在——是当前数据面不具备该能力（history 判例）");
+            Result<InfrastructureErrorVO> body = (Result<InfrastructureErrorVO>) response.getBody();
+            assertEquals("LISTENER_NOT_AVAILABLE", body.getData().getErrorCode());
+            assertNotNull(body.getMessage());
+            verify(enrichment).setErrorCode("LISTENER_NOT_AVAILABLE");
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void listenersHappyPathReturnsVoAndAuditsCoordinatesOnly() {
+            when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
+            InfrastructureConfigListenersVO vo = new InfrastructureConfigListenersVO(
+                    "n-qa", "DEFAULT_GROUP", "app.properties", true,
+                    Collections.singletonList(new NacosConfigListenerItem(
+                            "10.0.0.1", "orders", "Nacos-Java-Client:v2.1.0", "a1b2c3", null)));
+            when(service.listConfigListeners("n-qa", null, "app.properties")).thenReturn(vo);
+
+            ResponseEntity<?> response =
+                    controller.listeners("n-qa", null, "app.properties", request());
+
+            Result<InfrastructureConfigListenersVO> body =
+                    (Result<InfrastructureConfigListenersVO>) response.getBody();
+            assertSame(vo, body.getData());
+            ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+            verify(enrichment, org.mockito.Mockito.atLeastOnce()).setResource(captor.capture());
+            for (String resource : captor.getAllValues()) {
+                assertTrue(resource.contains("CONFIG_LISTENERS"), "审计串应标记动作类型");
+                assertFalse(resource.contains("app.properties"),
+                        "Data ID 走摘要，不进审计串原文");
+            }
+        }
+
+        private static ConfigContentSearchResult searchResult() {
+            return new ConfigContentSearchResult(2, Arrays.asList(
+                    new ConfigContentSearchResult.Match("n-qa", "DEFAULT_GROUP", "app.yaml", 2,
+                            "url=jdbc:mysql://old-host:3306/db", false, false),
+                    new ConfigContentSearchResult.Match("n-qa", "DEFAULT_GROUP", "secret.yaml", 1,
+                            null, true, false)),
+                    false,
+                    Collections.singletonList(new ConfigContentSearchResult.SearchError(
+                            "broken.yaml", "CONFIG_NOT_FOUND")),
+                    5L);
         }
 
         private static HttpServletRequest request() {

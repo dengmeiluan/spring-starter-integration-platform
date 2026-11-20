@@ -265,13 +265,25 @@ export function CommandPalette(props: CommandPaletteProps) {
   return (
     <Drawer
       placement="top"
-      height={380}
+      /* 2026-11-20 W-P2#2：height 数值实际被 connections.css 的浮卡化规则
+         （.ant-drawer-content-wrapper:has(> .command-palette-drawer) 的
+         height:auto!important + max-height:min(480px,…)）压制成死值——面板高度
+         由内容自适应、封顶在 max-height。结果多只能小窗滚的真实约束在那行
+         max-height（480 上限），而 CSS 文件不在本组件所有权内；这里经 styles.wrapper
+         的**内联** max-height 覆盖它（内联样式胜过类选择器的非 important 属性），
+         放宽到 min(70vh, 560px, 100vh-128px)：结果多时面板可撑更高，小视口仍收口、
+         不吞全屏（top 偏移 64px + 底缘余量由 100vh-128px 兜住）。height 字符串仅作
+         :has() 兜底场景（老浏览器浮卡 CSS 失效）时的一致回退，与钳制上限同构。 */
+      height="min(70vh, 560px)"
       open={props.open}
       onClose={close}
       afterOpenChange={(open) => { if (open) focusInput(); }}
       className="command-palette-drawer"
       title={null}
-      styles={{ body: { padding: '12px 16px' } }}
+      styles={{
+        body: { padding: '12px 16px' },
+        wrapper: { maxHeight: 'min(70vh, 560px, calc(100vh - 128px))' },
+      }}
     >
       {/* 2026-09-03 键盘处理上提到容器：Tab 走进条目后 ↑↓/Esc 同样生效；
           `> 只搜命令` 提示摘除——前缀分流未实现，提示不撒谎 */}

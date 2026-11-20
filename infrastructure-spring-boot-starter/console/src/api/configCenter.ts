@@ -208,6 +208,13 @@ export interface ConfigHistoryEntry {
   lastModifiedAt: number | string;
   /** 该版本内容的 md5（服务端口径，用于人眼比对「这两个版本改没改」）。 */
   md5: string;
+  /**
+   * 操作来源三件（2026-11-20 C3，后端契约可选下发）：数据面给不了时缺省/null——
+   * 展示层**全空不显示该段**，绝不编造「系统/未知」充当操作人。
+   */
+  srcUser?: string | null;
+  srcIp?: string | null;
+  opType?: string | null;
 }
 
 /** 历史分页结果。available=false 只在服务端 200 但声明不支持时出现（防御位，正常路径走 409）。 */
@@ -261,6 +268,78 @@ export async function getConfigHistoryContent(params: {
   }) as ConfigContent;
 }
 
+/*
+ * ── 配置监听者（2026-11-20 C2，后端契约已钉）──────────────────────────
+ *
+ * <p>REST 契约（W-CFG-BE 已落地，mvn 3916 绿）：
+ * <ul>
+ *   <li>GET /api/infrastructure/config-center/listeners?namespaceId&group&dataId
+ *       → 成功 200 体 {available:true, namespaceId, group, dataId,
+ *       listeners:[{ip, appName, agent, md5, status}]}；</li>
+ *   <li>五字段是**数据面命名漂移归一后的结果**，全可空——null 是「没回填」，
+ *       展示层按 — / 不渲染降级，不得伪造成空串或编造值；</li>
+ *   <li>数据面不支持 → HTTP 409 错误码 LISTENER_NOT_AVAILABLE（照 history 的
+ *       能力探测降级判例：抽屉内嵌文案呈现，不藏钮、不弹全局 toast）。</li>
+ * </ul>
+ */
+
+/** 一位监听者（订阅该配置的客户端实例；字段 null=数据面没回填，不是空串）。 */
+export interface ConfigListener {
+  ip?: string | null;
+  appName?: string | null;
+  agent?: string | null;
+  /** 该实例本地内容的 md5——与服务端不一致 = 该实例还没收到最新配置。 */
+  md5?: string | null;
+  status?: string | null;
+}
+
+/** 监听者查询结果；available=false 只在服务端 200 但声明不支持时出现（防御位，正常路径走 409）。 */
+export interface ConfigListenersResult {
+  available: boolean;
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  listeners: ConfigListener[];
+}
+
+export async function fetchConfigListeners(params: {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+}): Promise<ConfigListenersResult> {
+  // suppressGlobalError：409 是能力探测不是故障，与历史端点同一裁决——
+  // 由抽屉内嵌面板降级呈现，不与全局 toast 双报。
+  const data = await request.get(`${BASE}/listeners`, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+    params: {
+      namespaceId: params.namespaceId,
+      group: params.group,
+      dataId: params.dataId,
+    },
+  }) as Partial<ConfigListenersResult> | null;
+  // 逐字段归一（null 容忍、数组判 Array.isArray）：坐标缺省回落请求参数（响应没回显
+  // 也不至于拿到 undefined 坐标），listeners 塌成 null 时按空列表渲染由空态如实说明。
+  return {
+    available: data?.available !== false,
+    namespaceId: data?.namespaceId ?? params.namespaceId,
+    group: data?.group ?? params.group,
+    dataId: data?.dataId ?? params.dataId,
+    listeners: Array.isArray(data?.listeners) ? data.listeners : [],
+  };
+}
+
+/**
+ * 409（或信封 errorCode）= 数据面不支持监听者查询（isHistoryNotAvailable 同款双通道）。
+ *
+ * <p>HTTP status 是主判（该端点只在监听者不可用时回 409）；domainCode 是兜底——
+ * 后端若把它包进信封，axios 错误路径经 toApiError 只保留 errorCode，httpStatus 可能缺失。
+ */
+export function isListenerNotAvailable(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.httpStatus === 409 || error.domainCode === 'LISTENER_NOT_AVAILABLE');
+}
+
 /**
  * 409（或信封 errorCode）= 数据面不支持历史查询。
  *
@@ -271,4 +350,70 @@ export async function getConfigHistoryContent(params: {
 export function isHistoryNotAvailable(error: unknown): boolean {
   return error instanceof ApiError
     && (error.httpStatus === 409 || error.domainCode === 'HISTORY_NOT_AVAILABLE');
+}
+
+/*
+ * ── 配置内容检索（2026-11-20 C1，后端契约已钉）────────────────────────
+ *
+ * <p>主列表关键字只匹配 dataId（Nacos 数据面检索不下推内容），「哪个配置里有这个
+ * 连接串/键名」此前无入口。后端补 `/search-content`：服务端逐份拉原文做子串扫描，
+ * 前端只消费结果。
+ *
+ * <p>REST 契约：GET /api/infrastructure/config-center/search-content?keyword&namespaceId
+ * → {keyword, scannedConfigs, matches[], truncated, errors[], durationMs}。
+ * <ul>
+ *   <li>matches 每条 = 坐标三元组 + lineNumber + preview；</li>
+ *   <li>密钥行 secretLine=true 且 preview 为空——**只回坐标不回内容**（凭据纪律：
+ *      检索入口不能成为「顺手把密钥抄走」的旁路），展示层必须照办不显内容；</li>
+ *   <li>truncated=true 表示命中数超服务端上限被截——头部必须如实标注；</li>
+ *   <li>errors 是单份失败不连坐（某份超时/无权限只记 dataId+error，整体仍 200）。</li>
+ * </ul>
+ */
+
+/** 内容检索的一条命中：坐标 + 行号 + 预览。 */
+export interface ConfigContentMatch {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  lineNumber: number;
+  /** 密钥行恒为空串（服务端只回坐标）——前端不得另行请求/拼凑内容。 */
+  preview: string;
+  secretLine: boolean;
+}
+
+/** 内容检索结果（契约字段全量；归一防御见 searchContent 实现）。 */
+export interface ConfigContentSearchResult {
+  keyword: string;
+  scannedConfigs: number;
+  matches: ConfigContentMatch[];
+  truncated: boolean;
+  errors: Array<{ dataId: string; error: string }>;
+  durationMs: number;
+}
+
+export async function searchContent(params: {
+  keyword: string;
+  namespaceId?: string;
+}): Promise<ConfigContentSearchResult> {
+  // 逐份扫描比列表慢：放宽超时（与 getConfigContent 同档）。
+  // suppressGlobalError：失败由结果面板内嵌呈现（failed 态 + 重试），
+  // 不与全局 toast 双报——与历史端点同一裁决。
+  const data = await request.get(`${BASE}/search-content`, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+    params: {
+      keyword: params.keyword,
+      ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),
+    },
+  }) as Partial<ConfigContentSearchResult> | null;
+  // 逐字段归一（null/缺字段/类型漂移不炸不伪造）：数组的 Array.isArray 检查防
+  // 旧网关把 matches 塌成 null 时页面渲染崩；计数兜底 0（0 的语义由 scannedConfigs 表达）。
+  return {
+    keyword: data?.keyword ?? params.keyword,
+    scannedConfigs: Number(data?.scannedConfigs ?? 0),
+    matches: Array.isArray(data?.matches) ? data.matches : [],
+    truncated: data?.truncated === true,
+    errors: Array.isArray(data?.errors) ? data.errors : [],
+    durationMs: Number(data?.durationMs ?? 0),
+  };
 }

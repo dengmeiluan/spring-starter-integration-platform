@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions;
 
 /**
@@ -86,6 +87,11 @@ public final class McpAdminOverview {
         overview.put("protocolVersion", McpJsonRpcHandler.PROTOCOL_VERSION);
         overview.put("serverName", properties == null ? null : properties.getServerName());
         overview.put("serverVersion", properties == null ? null : properties.getServerVersion());
+        // 2026-11-20 G5：透出**解析后的生效**默认口径（wire 名，恒非 null）——签发面板
+        // 要能展示「新 key 的缺省档」，回答的是「实际会签出什么」而不是「yml 写了什么」，
+        // 所以未配置/配错都解析为 full（与签发链 McpKeyService#defaultCredentialScope 同判）。
+        overview.put("defaultCredentialScope", McpCredentialScope.ofStored(
+                properties == null ? null : properties.getDefaultCredentialScope()).wireName());
         overview.put("productionWrite", PRODUCTION_WRITE_STANCE);
         overview.put("keys", keys(properties));
         overview.put("tools", tools(registry, properties));

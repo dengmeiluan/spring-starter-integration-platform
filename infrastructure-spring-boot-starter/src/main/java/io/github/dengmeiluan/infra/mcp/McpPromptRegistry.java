@@ -174,7 +174,8 @@ public final class McpPromptRegistry {
         content.put("text", text);
         message.put("content", content);
         result.put("messages", Collections.singletonList(message));
-        result.put("resultType", "complete");
+        // resultType 已删（2026-11-21 协议净化）：非 MCP 规范键，zcode 等严格客户端按
+        // unrecognized key 拒收；handler 的 withProtocolFields 现在是「剥除」而非「注入」。
         return result;
     }
 

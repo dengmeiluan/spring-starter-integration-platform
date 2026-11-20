@@ -102,7 +102,7 @@ public class McpResourceReader {
     /**
      * 读一个资源 URI。
      *
-     * @return MCP 形状的 {@code contents} 包装（{@code resultType} 由 handler 统一补）
+     * @return MCP 形状的 {@code contents} 包装（{@code resultType} 已随 2026-11-21 协议净化移除）
      * @throws McpException 未知 URI（-32002）、缺权限（-32003）、模块未装配（-32003）
      */
     public Map<String, Object> read(McpPrincipal principal, String uri) {
@@ -132,7 +132,7 @@ public class McpResourceReader {
         } else if (McpResourceRegistry.configRef(path) != null) {
             // 配置原文的 contents 形态与其它资源不同（text=原文本身、mimeType 按 format），
             // 不能套进下面的 JSON 包装——直接构好 result 返回
-            return configContent(uri, path);
+            return configContent(principal, uri, path);
         } else {
             throw McpException.resourceNotFound(uri);
         }
@@ -169,6 +169,9 @@ public class McpResourceReader {
         payload.put("total", Long.valueOf(list == null ? rows.size() : list.getTotal()));
         payload.put("returned", Integer.valueOf(rows.size()));
         payload.put("items", rows);
+        // 2026-11-20 G6：回显凭据口径——受限档行内 endpointSummary/principalSummary 为 null，
+        // agent 不回显口径就无法区分「无权看」与「没有」（工具面信封 2026-11-20 起已带，此处补齐）。
+        payload.put("credentialScope", credentialScope(principal).wireName());
         return payload;
     }
 
@@ -197,6 +200,8 @@ public class McpResourceReader {
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("center", "connections");
         payload.put("item", connectionRow(matched, credentialScope(principal)));
+        // 2026-11-20 G6：单连接资源同款口径回显（理由同 connections 列表资源）。
+        payload.put("credentialScope", credentialScope(principal).wireName());
         return payload;
     }
 
@@ -287,11 +292,15 @@ public class McpResourceReader {
      * 已由 {@link #read} 的通用 {@code requiredPermission} 分支把住，与工具面
      * {@code infra_config_center.get-config} 同一权限串、同一条链。
      *
+     * <p><b>2026-11-20 G1</b>：服务层只对生产命名空间脱敏，非生产原文的 {@code passwd=}
+     * 明文会原样出参——受限凭据档（非 full）在本层再叠一道口径脱敏（复用
+     * {@link McpToolInvoker#maskedConfigContent}，工具面与资源面同一实现，防止两处口径漂移）。
+     *
      * <p>服务侧守卫拒绝（不可见命名空间 / 白名单外分组 / 读不到）一律翻译成
      * {@code -32002 资源不存在}：服务侧刻意用「不存在」口径不泄露「存在但无权」，
      * 资源面翻译时保留这个纪律（多透露一个字就是旁路）。
      */
-    private Map<String, Object> configContent(String uri, String path) {
+    private Map<String, Object> configContent(McpPrincipal principal, String uri, String path) {
         if (configCenterService == null) {
             throw McpException.forbidden("服务配置中心未装配（infrastructure.config-center.enabled=false"
                     + " 时不装配，或宿主未在 McpResourceReader 构造时传入该服务）：资源 "
@@ -304,7 +313,8 @@ public class McpResourceReader {
         String group = query(uri).get("group");
         InfrastructureConfigContentVO vo;
         try {
-            vo = configCenterService.getConfig(namespaceId, group, dataId);
+            vo = McpToolInvoker.maskedConfigContent(principal,
+                    configCenterService.getConfig(namespaceId, group, dataId));
         } catch (InfrastructureConfigCenterException ex) {
             throw McpException.resourceNotFound(uri + "（" + ex.getCode() + "）");
         }

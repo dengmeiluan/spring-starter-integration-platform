@@ -399,6 +399,9 @@ export default function ConnectionsPage() {
     useState<InfrastructureVerificationHistoryResultVO | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
+  // 验证记录默认只列前 10 条（长历史不再撑开数屏抽屉）；「显示全部」展开态，
+  // 换连接重新加载时复位（同 MCP 检查器 callsMiniExpanded 判例）。
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [fieldCopyOpen, setFieldCopyOpen] = useState(false);
   const [fieldCopyRecords, setFieldCopyRecords] = useState<InfrastructureConnectionVO[]>([]);
   const [fieldCopyFields, setFieldCopyFields] = useState<ConnectionCopyField[]>(
@@ -769,6 +772,7 @@ export default function ConnectionsPage() {
   const loadVerificationHistory = useCallback(async (connectionId: string) => {
     const requestId = ++historyRequestRef.current;
     setVerificationHistory(null);
+    setHistoryExpanded(false);
     setHistoryLoadFailed(false);
     setHistoryLoading(true);
     try {
@@ -2831,7 +2835,10 @@ export default function ConnectionsPage() {
                 {detailEntries.map(([field, value]) => (
                   <div key={field}>
                     <dt>{connectionDetailLabel(field)}</dt>
-                    <dd>{maskedDetailValue(selected, field, value)}</dd>
+                    {/* 解析字段值是机器值（端点/账号/参数串），套 renderSafeDetailValue
+                        三件套（mono code+复制钮；空值/脱敏无钮走 opacity .55 弱化档，
+                        detail-drawer.css :not(:has(.ant-btn))）——同款此前仅 nacos tab 有。 */}
+                    <dd>{renderSafeDetailValue(maskedDetailValue(selected, field, value), connectionDetailLabel(field), '-', true)}</dd>
                   </div>
                 ))}
               </dl>
@@ -2902,7 +2909,7 @@ export default function ConnectionsPage() {
             ) : null}
             {!historyLoading && verificationHistory?.records.length ? (
               <div className="connection-verification-history-list">
-                {verificationHistory.records.map((record, index) => (
+                {(historyExpanded ? verificationHistory.records : verificationHistory.records.slice(0, 10)).map((record, index) => (
                   <article
                     className="connection-verification-history-item"
                     key={`${record.verifiedAt}-${index}`}
@@ -2933,6 +2940,18 @@ export default function ConnectionsPage() {
                     </dl>
                   </article>
                 ))}
+                {/* 数据已在手（records 全量加载），只列 10 条是排版决定——必须给
+                    「显示全部」的出口，否则读者会以为只有这 10 条（同 MCP callsMini
+                    判例；mcp-link-button 为全局切片类，样式零新增）。 */}
+                {verificationHistory.records.length > 10 ? (
+                  <button
+                    type="button"
+                    className="mcp-link-button"
+                    onClick={() => setHistoryExpanded((current) => !current)}
+                  >
+                    {historyExpanded ? '收起（只列前 10 条）' : `显示全部 ${verificationHistory.records.length} 条`}
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </section>

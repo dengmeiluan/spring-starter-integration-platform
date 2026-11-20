@@ -14,6 +14,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
+import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 import io.github.dengmeiluan.infra.security.InfrastructureAliyunCredentialProvider;
@@ -48,6 +49,14 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
     private static final String CONFIG_PATH = "/nacos/v1/cs/configs";
     /** Nacos v1 配置历史端点（列表 search=accurate 与单条 nid 共用）。 */
     private static final String HISTORY_PATH = "/nacos/v1/cs/history";
+    /**
+     * Nacos v1 监听者查询端点（2026-11-20）。不同版本形态不一：控制台「按配置查监听」
+     * 走 GET；部分部署只收 POST。实现先 GET、405 再 POST——其余非 200 / 形态不对
+     * 一律 LISTENER_NOT_AVAILABLE（诚实降级，判例同 history）。
+     */
+    private static final String LISTENER_PATH = "/nacos/v1/cs/listener";
+    /** 监听者条数护栏：正常实例量级远低于此，超过按畸形响应处理（防 total 异常时失控）。 */
+    private static final int LISTENER_MAX_ITEMS = 1000;
     private static final String MSE_HOST_SUFFIX = "-nacos-ans.mse.aliyuncs.com:8848";
     private static final String SEARCH_TERM = "*_conn.*";
     private static final String WILDCARD_GROUP = "*";
@@ -496,8 +505,243 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
     /** 与列表失败同款的安全留痕：只记状态类别与结局，不记坐标、不记状态码数值。 */
     private static void logHistoryNotAvailable(int statusCode) {
         log.warn("Nacos data plane history not available "
-                + "reasonCode=HISTORY_NOT_AVAILABLE statusClass={} outcome={}",
+                        + "reasonCode=HISTORY_NOT_AVAILABLE statusClass={} outcome={}",
                 statusClass(statusCode), statusOutcome(statusCode));
+    }
+
+    // ── 监听者查询语义（Nacos v1 listener 端点，2026-11-20）──────────────────
+    // 能力不确定 → 诚实降级（判例同 history）：先 GET、405 再 POST；一切非 200 /
+    // 形态不对一律 LISTENER_NOT_AVAILABLE，绝不伪造「没有实例在监听」的空列表。
+
+    @Override
+    public List<NacosConfigListenerItem> listConfigListeners(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId) {
+        validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
+        String[] query = {
+                "dataId", dataId,
+                "group", group,
+                "tenant", namespaceId};
+        // 先按控制台「按配置查监听」的 GET 形态打；405（Method Not Allowed）说明该部署
+        // 只收 POST——同参数转表单体重试一次。其余非 200 不重试（404/403 重试也是徒劳）。
+        List<NacosConfigListenerItem> listeners =
+                requestListeners(domain, serverAddress, namespaceId, group, dataId, query, false);
+        if (listeners == null) {
+            listeners = requestListeners(domain, serverAddress, namespaceId, group, dataId,
+                    query, true);
+        }
+        return listeners;
+    }
+
+    /**
+     * 单次监听者请求；返回 null 表示「该形态不被接受（GET 405）」，调用方换 POST 重试。
+     * 其余一切失败（非 200 / 响应畸形）抛 LISTENER_NOT_AVAILABLE——与空列表严格区分。
+     */
+    private List<NacosConfigListenerItem> requestListeners(
+            AliyunCredentialDomain domain, String serverAddress,
+            String namespaceId, String group, String dataId,
+            String[] query, boolean post) {
+        HttpURLConnection connection = null;
+        int statusCode = -1;
+        try {
+            if (post) {
+                connection = openSignedPost(domain,
+                        requestUrl(LISTENER_PATH, serverAddress),
+                        namespaceId, group, dataId, queryString(query));
+            } else {
+                connection = openSigned(domain,
+                        requestUrl(LISTENER_PATH, serverAddress, query),
+                        namespaceId, group, dataId);
+            }
+            statusCode = connection.getResponseCode();
+            if (statusCode == HttpURLConnection.HTTP_BAD_METHOD && !post) {
+                // 唯一允许换形态重试的码：GET 405 = 该部署只收 POST（不是能力缺失）
+                return null;
+            }
+            if (statusCode != HttpURLConnection.HTTP_OK) {
+                logListenerNotAvailable(statusCode);
+                throw listenerNotAvailable();
+            }
+            requireContentLength(connection, MAX_LIST_RESPONSE_BYTES);
+            try (InputStream input = new BoundedInputStream(
+                    connection.getInputStream(), MAX_LIST_RESPONSE_BYTES)) {
+                List<NacosConfigListenerItem> listeners = parseListeners(input);
+                log.info("Nacos data plane listeners completed statusClass={} listenerCount={}",
+                        statusClass(statusCode), listeners.size());
+                return listeners;
+            }
+        } catch (InfrastructureConfigCenterException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            if (statusCode == HttpURLConnection.HTTP_OK) {
+                log.warn("Nacos data plane listeners failed "
+                        + "reasonCode=LISTENER_NOT_AVAILABLE "
+                        + "statusClass=HTTP_2XX outcome=INVALID_RESPONSE");
+            } else {
+                logListenerNotAvailable(statusCode);
+            }
+            throw listenerNotAvailable();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /** 与 history 同款的安全留痕：只记状态类别与结局，不记坐标与状态码数值。 */
+    private static void logListenerNotAvailable(int statusCode) {
+        log.warn("Nacos data plane listeners not available "
+                        + "reasonCode=LISTENER_NOT_AVAILABLE statusClass={} outcome={}",
+                statusClass(statusCode), statusOutcome(statusCode));
+    }
+
+    /**
+     * POST 形态的签名请求：参数走表单体（Content-Type x-www-form-urlencoded），
+     * 签名链与 GET 完全同一套（Spas 头 + RAM 插件）。
+     */
+    private HttpURLConnection openSignedPost(
+            AliyunCredentialDomain domain,
+            URL url, String namespaceId, String group, String dataId, String formBody)
+            throws Exception {
+        HttpURLConnection connection = connectionFactory.open(url, Proxy.NO_PROXY);
+        int timeoutMillis = timeoutMillis();
+        connection.setConnectTimeout(timeoutMillis);
+        connection.setReadTimeout(timeoutMillis);
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setDoOutput(true);
+        connection.setRequestMethod("POST");
+        connection.setRequestProperty("Accept", "application/json, text/plain");
+        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        applyAuthHeaders(domain, connection, namespaceId, group, dataId);
+        try (java.io.OutputStream output = connection.getOutputStream()) {
+            output.write(formBody.getBytes(StandardCharsets.UTF_8));
+            output.flush();
+        }
+        return connection;
+    }
+
+    /** 与 {@link #requestUrl} 同款编码，但产出表单体串（POST 重试用）而非完整 URL。 */
+    private String queryString(String... query) {
+        try {
+            StringBuilder builder = new StringBuilder();
+            for (int index = 0; index < query.length; index += 2) {
+                if (index > 0) {
+                    builder.append('&');
+                }
+                builder.append(encode(query[index]))
+                        .append('=')
+                        .append(encode(query[index + 1]));
+            }
+            return builder.toString();
+        } catch (Exception exception) {
+            throw registrationInvalid();
+        }
+    }
+
+    /**
+     * 防御性解析监听者响应：顶层对象里找 {@code listeners} 数组，逐条按已知命名漂移
+     * （ip/clientIp/appIP、appName/app、agent/userAgent）取值，缺失保留 null。
+     * 没有 {@code listeners} 字段、或顶层不是对象（如网关落到登录页 HTML）＝形态不符
+     * → 不可用（LISTENER_NOT_AVAILABLE）——200 但不是监听者形态不是「没有监听者」。
+     */
+    private List<NacosConfigListenerItem> parseListeners(InputStream input) throws IOException {
+        try (JsonParser parser = jsonFactory.createParser(input)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                throw listenerNotAvailable();
+            }
+            List<NacosConfigListenerItem> items = null;
+            boolean listenersSeen = false;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.FIELD_NAME) {
+                    throw listenerNotAvailable();
+                }
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if ("listeners".equals(field)) {
+                    if (listenersSeen || value != JsonToken.START_ARRAY) {
+                        throw listenerNotAvailable();
+                    }
+                    listenersSeen = true;
+                    items = parseListenerItems(parser);
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (!listenersSeen || parser.nextToken() != null) {
+                throw listenerNotAvailable();
+            }
+            return items;
+        }
+    }
+
+    /** 逐条解析监听者：非对象条目＝形态不符；字段可用什么取什么，缺失保留 null。 */
+    private List<NacosConfigListenerItem> parseListenerItems(JsonParser parser) throws IOException {
+        List<NacosConfigListenerItem> result = new ArrayList<>();
+        int itemCount = 0;
+        while (parser.nextToken() != JsonToken.END_ARRAY) {
+            if (parser.currentToken() != JsonToken.START_OBJECT
+                    || ++itemCount > LISTENER_MAX_ITEMS) {
+                throw listenerNotAvailable();
+            }
+            String ip = null;
+            String appName = null;
+            String agent = null;
+            String md5 = null;
+            String status = null;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.FIELD_NAME) {
+                    throw listenerNotAvailable();
+                }
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                // 命名漂移归一：不同 Nacos 版本对同一语义的字段名不一致，
+                // 先到先得（首个非空命中生效），都缺失则保留 null（诚实）。
+                if (isListenerField(field, "ip", "clientIp", "appIP")) {
+                    ip = firstText(parser, value, ip);
+                } else if (isListenerField(field, "appName", "app")) {
+                    appName = firstText(parser, value, appName);
+                } else if (isListenerField(field, "agent", "userAgent")) {
+                    agent = firstText(parser, value, agent);
+                } else if ("md5".equals(field)) {
+                    md5 = firstText(parser, value, md5);
+                } else if ("status".equals(field)) {
+                    status = firstText(parser, value, status);
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            result.add(new NacosConfigListenerItem(ip, appName, agent, md5, status));
+        }
+        return result;
+    }
+
+    private static boolean isListenerField(String field, String... aliases) {
+        for (String alias : aliases) {
+            if (alias.equals(field)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 字符串值且当前尚无值才收（首见优先，null 容忍）；其余形态跳过不猜。 */
+    private static String firstText(JsonParser parser, JsonToken token, String current)
+            throws IOException {
+        if (current != null || token != JsonToken.VALUE_STRING) {
+            parser.skipChildren();
+            return current;
+        }
+        return parser.getText();
+    }
+
+    private static InfrastructureConfigCenterException listenerNotAvailable() {
+        return new InfrastructureConfigCenterException(
+                InfrastructureConfigCenterErrorCode.LISTENER_NOT_AVAILABLE);
     }
 
     /**
@@ -599,6 +843,11 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
             long nid = 0L;
             String lastModifiedAt = null;
             String md5 = null;
+            // 操作人三件（2026-11-20）：审计要回答「谁改的」，此前解析器把它们静默丢弃，
+            // 服务层自然透传不出。缺失置 null（诚实保留），非字符串形态（畸形响应）跳过不猜。
+            String srcUser = null;
+            String srcIp = null;
+            String opType = null;
             while (parser.nextToken() != JsonToken.END_OBJECT) {
                 if (parser.currentToken() != JsonToken.FIELD_NAME) {
                     throw historyNotAvailable();
@@ -628,12 +877,35 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
                     } else {
                         parser.skipChildren();
                     }
+                } else if ("srcUser".equals(field)) {
+                    if (value == JsonToken.VALUE_STRING) {
+                        srcUser = parser.getText();
+                    } else {
+                        parser.skipChildren();
+                    }
+                } else if ("srcIp".equals(field)) {
+                    if (value == JsonToken.VALUE_STRING) {
+                        srcIp = parser.getText();
+                    } else {
+                        parser.skipChildren();
+                    }
+                } else if ("opType".equals(field)) {
+                    // Nacos 的 opType 是短码（I/U/D 等）：字符串原样收；数值形态（个别
+                    // 序列化配置）转文本收——语义不因形态而丢，翻译留给呈现层。
+                    if (value == JsonToken.VALUE_STRING) {
+                        opType = parser.getText();
+                    } else if (value == JsonToken.VALUE_NUMBER_INT) {
+                        opType = String.valueOf(parser.getIntValue());
+                    } else {
+                        parser.skipChildren();
+                    }
                 } else {
                     parser.skipChildren();
                 }
             }
             if (nid > 0) {
-                result.add(new NacosConfigHistoryItem(nid, lastModifiedAt, md5));
+                result.add(new NacosConfigHistoryItem(
+                        nid, lastModifiedAt, md5, srcUser, srcIp, opType));
             }
         }
     }

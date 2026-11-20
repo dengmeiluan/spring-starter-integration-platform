@@ -123,7 +123,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 | `infra_resources` | `search`（只读）/ `get`（只读）/ `sources`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `resourceKey`（必填）；sources：`infra:resource-locator:view`（可选 `sourceId` 精确过滤）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；get（2026-11-20 起接入）按 `resourceKey` 单查详情——`resource` 分组行 + `locations` 所在位置 + `structureVariants`/`scanStates`/`capabilities`/`locationHealth`，与资源面 `infra://resources/{resourceKey}` 同一条 `detail` 链，查不到 → `-32602`；sources 返回接入源描述符数组（rules/keywordFields/scanStatus 等 14 字段，解释「资源为何命中/来自哪个源」，2026-11-20 起接入）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
 | `infra_platform_links` | `list`（只读）/ `get`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `id`（必填）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；get（2026-11-20 起接入）按 `id` 单查，返回行字段同 list——**秘钥面纪律不变**：凭据只有 `hasSecret` 位，明文任何路径取不到，不存在 → `-32602`；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
-| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff` / `diff-group` / `search-content` / `list-history` / `get-history`（全部只读） | `infra:config:view`（十个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）；`diff-group` **组级跨环境对比**（两侧目录按严格同名 dataId 配对 → `both`/`leftOnly`/`rightOnly` 三组清单+真值计数，各组前 30 条字典序、超出 `truncated=true`；双侧都在的**不自动逐份 diff**——用 `get-configs`+`diff` 逐份，见下方条目）；`search-content` **按内容找配置**（改了密码/域名想知道哪些文件里有：keyword 子串匹配原文、大小写不敏感；命中只回坐标+行号+前后 40 字符片段，**密钥行只回坐标不回片段**；单次扫描上限 500 份、`pageSize` 默认 20 上限 50 超限 `-32602`，见下方条目）；`list-history`/`get-history`（2026-11-20 起接入）**配置变更历史**（Nacos v1 history 端点：`list-history` 回 `nid`/`lastModifiedAt`/`md5` 版本记录分页（`pageSize` 默认 10 上限 100），`get-history` 按 `nid` 取该版本原文——生产环境与 `get-config` 同链脱敏；该端点在数据面上是否开放不确定，**不可用时结构化返回 `{available:false, code:"HISTORY_NOT_AVAILABLE"}`**，须如实转述「该数据面不支持历史查询」，不可当成「没有历史」，与 REST `GET /config-center/history(-content)` 的 409 同源）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
+| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff` / `diff-group` / `search-content` / `list-history` / `get-history` / `list-listeners`（全部只读） | `infra:config:view`（十一个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）；`diff-group` **组级跨环境对比**（两侧目录按严格同名 dataId 配对 → `both`/`leftOnly`/`rightOnly` 三组清单+真值计数，各组前 30 条字典序、超出 `truncated=true`；双侧都在的**不自动逐份 diff**——用 `get-configs`+`diff` 逐份，见下方条目）；`search-content` **按内容找配置**（改了密码/域名想知道哪些文件里有：keyword 子串匹配原文、大小写不敏感；命中只回坐标+行号+前后 40 字符片段，**密钥行只回坐标不回片段**；单次扫描上限 500 份、`pageSize` 默认 20 上限 50 超限 `-32602`，见下方条目）；`list-history`/`get-history`（2026-11-20 起接入）**配置变更历史**（Nacos v1 history 端点：`list-history` 回 `nid`/`lastModifiedAt`/`md5` 版本记录分页（`pageSize` 默认 10 上限 100），`get-history` 按 `nid` 取该版本原文——生产环境与 `get-config` 同链脱敏；该端点在数据面上是否开放不确定，**不可用时结构化返回 `{available:false, code:"HISTORY_NOT_AVAILABLE"}`**，须如实转述「该数据面不支持历史查询」，不可当成「没有历史」，与 REST `GET /config-center/history(-content)` 的 409 同源）。；`list-listeners`（2026-11-21 起接入）**监听者查询**——「改了配置哪些实例还没收到」：返回正在订阅该配置的客户端列表（`ip`/`appName`/`agent`/`md5`/`status` 五字段全可空，数据面命名漂移防御性归一），**客户端 md5 与服务端不一致 = 该实例还没收到最新配置**；该端点在数据面上是否开放不确定（v1 listener 形态漂移，GET 405 自动改 POST 表单重试一次），不可用时结构化返回 `{available:false, code:"LISTENER_NOT_AVAILABLE"}`，须如实转述「该数据面不支持监听者查询」，与 REST `GET /config-center/listeners` 的 409 同源。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
 | `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:resource-locator:view`（任一即可进门，结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]；2026-11-19 起支持 `offset` 翻页（`offset+limit ≤ 200`，见下方条目）。依赖 PG 投影表，未装配时明确报错 |
 | `infra_mcp_admin` | `calls`（只读）/ `call-stats`（只读）/ `keys-list` `keys-get`（只读）/ `keys-rotate` `keys-revoke`（写） | **仅 ADMIN 角色 key**（权限串含 `infra:mcp:key:manage-all`，`McpKeyRole.of` 是唯一角色来源；列表层 tools/list / 服务卡对该工具按角色收窄，执行层 invoker 再判一次——双保险） | 调用留档分页查询（2026-11-19 刀3）：`records`（method/tool/IP/UA/HTTP/requestId/`at`/`ms`/`ok`/keyId/keyName/billable + 2026-11-20 起每行另带 `argsDigest`＝本次 `tools/call` 的参数留档 JSON，敏感键值打码 `***`、超长截断 512 字符带尾标，存量留档与非 tools/call 调用为 `null`）+ `total`（本页条数口径）+ `truncated`/`limit`/`offset`/`source`/`durable`。与 REST `GET /keys/calls` **同源同语义**（同一 `McpKeyService#calls` 链、同一 `McpCallFilter`，不复制判定）；参数 `keyId`/`window`(`all\|1h\|24h\|7d`)/`status`(`ok\|fail\|all`)/`minMs`/`keyword`/`limit`（默认 20、上限 200，超限 `-32602` 而非静默收敛——审计导出是典型滥用面）/`offset`（≥0）。`call-stats`（2026-11-20 起接入）＝同参聚合视图：`byKey`/`byTool`/`byHour` 三份汇总直取（窗口 ≤2000 条口径，`rows`/`truncated` 如实标注；`limit`/`offset` 刻意不收——导出明细用 `calls`），自答「哪把 key 在失败、哪个工具最慢」。`keys-list`/`keys-get`/`keys-rotate`/`keys-revoke`（2026-11-20 起接入）＝密钥台账四动作，与 REST `/api/infrastructure/mcp/keys` 同一条 `McpKeyService` 链：`keys-list` 分页 redacted 台账（参数 `keyword`（匹配 name/owner/prefix 三路子串）+ `pageNum`/`pageSize`（默认 20、上限 200，超限 `-32602`），返回 `records`（**永不含明文/哈希**，每行含 `credentialScope` 口径位）+ `total`（过滤后真值）+ `pageNum`/`pageSize`）；`keys-get` 按 `keyId` 单查（返回 `key` 对象，不存在 → `-32602`）；`keys-rotate` 轮换（写：`confirm: true`；新明文 `secret` **只随本次响应出现一次**，旧明文立即失效；口径/权限/用量全保留）；`keys-revoke` 撤销（写：`confirm: true`，不可逆：`enabled=false` + `revokedAt`） |
 > 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`
@@ -449,6 +449,11 @@ node mcp/infra-mcp-cli.mjs call http://127.0.0.1:5602/mcp infra_connections list
   --arg keyword=order --arg pageSize=5 --token <token>
 ```
 
+> **端口口径（2026-11-20 纠偏）**：本节所有 `5602` 是 **stdio 桥 / CLI 的默认值**
+> （两者的 `INFRA_MCP_URL` 默认 `http://127.0.0.1:5602/mcp`）。**demo-host 默认是 8080**
+> （`application.yml` 未设 `server.port`）——要么 demo-host 启动时加 `--server.port=5602`，
+> 要么给桥/CLI 设 `INFRA_MCP_URL=http://127.0.0.1:8080/mcp`，两边对上才有连接。
+
 配置片段示例（Claude Desktop / Cursor 的 `mcpServers`）：
 
 ```json
@@ -462,6 +467,36 @@ node mcp/infra-mcp-cli.mjs call http://127.0.0.1:5602/mcp infra_connections list
   }
 }
 ```
+
+### 6.1 zcode（ZCode CLI）——必须走 stdio 桥
+
+> **判例（2026-11-20）**：ZCode 对 http transport 的响应做**严格校验**，本仓 JSON-RPC 响应
+> 顶层带非标 `requestId` 键会被直接拒绝——http 直连表现为 Connection closed，排障困难。
+> 服务端修复该键之前（修复后以实测为准），**zcode 的接入正路是 stdio 桥**，不要配 http 直连。
+
+- 配置文件：`~/.zcode/cli/config.json`（Windows：`%USERPROFILE%\.zcode\cli\config.json`）。
+- 服务器清单嵌在 **`mcp.servers`**，**不是顶层 `mcpServers`**——粘错层级不报错、只是不加载：
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "infrastructure": {
+        "command": "C:\\Program Files\\nodejs\\node.exe",
+        "args": ["<绝对路径>/mcp/infra-mcp-stdio.mjs"],
+        "env": { "INFRA_MCP_URL": "http://127.0.0.1:5602/mcp", "INFRA_MCP_TOKEN": "<token>" }
+      }
+    }
+  }
+}
+```
+
+- **Windows 注意**：`command` 用 `node.exe` **绝对路径**（`where node` 可查，或直接抄
+  CLI 生成片段）——ZCode 配置**不展开模板变量**、不解析 PATH 简名，写 `"command": "node"`
+  可能静默起不来。
+- 改完配置须**重开会话**才生效。
+- 片段可由 `node mcp/infra-mcp-cli.mjs install --client zcode` 生成（`command` 自动取本机
+  `process.execPath`，桥路径取脚本同目录的真实绝对路径）。
 
 `call` 子命令说明（2026-11-19 R22）：`--arg k=v` 可重复给出，`true` / `false` 转真布尔
 （写动作的 `confirm=true` 依赖它——服务端检查 `instanceof Boolean`）、纯整数转数值、
@@ -491,7 +526,7 @@ node mcp/infra-mcp-cli.mjs call http://127.0.0.1:5602/mcp infra_connections list
 |---|---|---|---|
 | 01 | 接入总览 | 「外部客户端能不能连上、连的是哪条路」 | 三接入面矩阵（**服务端 HTTP / stdio 桥 / 本地 Node CLI**）+ 连接体检四步 + 协议基线 + 30 秒验证命令 |
 | 02 | 工具目录 | 「它们能调用什么」 | 工具清单（分组视图 / 细粒度视图，可展开到动作）+ 选中工具的动作策略与示例 JSON + **资源与提示词**（URI/所需权限、提示词名/参数数） |
-| 03 | 客户端接入 | 「我该把什么粘到哪里」 | 三步指示 + 客户端矩阵（**15 家真实客户端 + 1 个「MCP Server 不是客户端」边界块**：配置路径 / 片段类型）+ 排障三段 |
+| 03 | 客户端接入 | 「我该把什么粘到哪里」 | 三步指示 + 客户端矩阵（**全部真实客户端 + 1 个「MCP Server 不是客户端」边界块**：配置路径 / 片段类型；家数不写死，以 `infra-mcp list` 输出为准）+ 排障三段 |
 | 04 | 密钥 | 「谁、能做什么、用到多少」 | KPI 行 + 近 7 天用量账本 + 签发/编辑表单（工具白名单 + 配额）+ 台账 + Inspector |
 | 05 | 调用审计 | 「谁在什么时候调了什么、成没成」 | KPI 五格 + 工具条（搜索/key/状态/实时）+ 九列表格 + 行内展开排障包 |
 
@@ -499,7 +534,8 @@ node mcp/infra-mcp-cli.mjs call http://127.0.0.1:5602/mcp infra_connections list
 > ① 没有「页面内桥」这一面——console 不消费自己的工具面，写能力一律经服务端；
 > ② 02 **没有试跑表单**：工具面只有 5 组、参数少，表单必须发真实请求才诚实，维护成本高于收益，
 >    页面明确写「试跑请用 CLI / curl」；
-> ③ 03 列 15 家真实客户端，第 16 条是边界说明块，不是客户端。
+> ③ 03 只列真实客户端，最后一条是边界说明块，不是客户端；家数不写死（以 `infra-mcp list`
+>   为准，2026-11-20 纠偏：写死数字会随矩阵增长漂移成假信息）。
 
 
 页头常驻一条**信号链**：`CLIENT → TRANSPORT → AUTH → SCOPE → AUDIT`，每段可点跳转到对应标签。

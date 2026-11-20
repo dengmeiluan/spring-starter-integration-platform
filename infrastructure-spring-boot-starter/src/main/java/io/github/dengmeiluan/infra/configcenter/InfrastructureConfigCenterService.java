@@ -87,4 +87,38 @@ public interface InfrastructureConfigCenterService {
      */
     InfrastructureConfigHistoryContentVO getHistoryContent(
             String namespaceId, String group, String dataId, long nid);
+
+    /**
+     * 配置内容全文搜索（2026-11-20 REST 化下沉；语义自 MCP 实现逐字保留）：
+     * 「按内容找配置」——候选集 = 可选 namespaceId（缺省=当前可见全部命名空间）×
+     * 可选 group，逐份 {@link #getConfig} 做大小写不敏感子串匹配。
+     *
+     * <p>命中只回坐标 + 行号 + 前后 40 字符片段（密钥行只回坐标）；单次扫描上限
+     * 500 份（{@code scanLimited} 如实标注）；单份失败计 errors 不连坐。
+     * 完整语义与安全口径见 {@link ConfigContentSearcher}。
+     *
+     * <p><b>为什么是 default 方法</b>：搜索的取数原语就是本接口自身的
+     * {@code listNamespaces / listConfigs / getConfig}（可见性、白名单、脱敏守卫同链
+     * 复用、零旁路），编排没有第二个实现点——default 直接落在接口上，Default 实现
+     * 与测试替身自动获得同一份行为。
+     */
+    default ConfigContentSearchResult searchContent(
+            String keyword, String namespaceId, String group) {
+        return ConfigContentSearcher.search(this, keyword, namespaceId, group);
+    }
+
+    /**
+     * 某份配置当前的监听者列表（2026-11-20）：「改了配置，哪些实例还没收到」——
+     * 排障配置推送延迟/漏更的第一手事实。
+     *
+     * <p><b>数据面能力探测 + 诚实降级</b>（判例同 {@link #listHistory}）：Nacos v1
+     * 监听端点在 MSE 数据面上是否开放不确定。不可达（404 / 405 / 无权限 / 非 200 /
+     * 响应形态不对）一律抛 {@code InfrastructureConfigCenterException(
+     * LISTENER_NOT_AVAILABLE)}——调用方必须如实呈现「该数据面不支持监听者查询」，
+     * <b>绝不</b>catch 成空列表伪造「没有实例在监听」（那会把推送故障误判成正常）。
+     *
+     * <p>字段防御性解析：地址/应用/agent 等数据面给什么取什么，缺失保留 null。
+     */
+    InfrastructureConfigListenersVO listConfigListeners(
+            String namespaceId, String group, String dataId);
 }

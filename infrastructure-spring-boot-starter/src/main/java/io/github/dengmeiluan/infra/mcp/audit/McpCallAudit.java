@@ -52,6 +52,13 @@ public class McpCallAudit {
     private String keyId;
     private String keyName;
     /**
+     * 调用时刻该 key 的凭据口径快照（2026-11-20，wire 名如 {@code endpoint}）。
+     * 口径可原地改（PUT /keys/{id}），复盘「这批调用当时看得到多深」只能信快照——
+     * key 当前档会随时间漂移。yml key 记其装配口径；存量留档（升级前）为 null——
+     * null 是「当时没记」，不是「full」。
+     */
+    private String credentialScope;
+    /**
      * 本次 {@code tools/call} 的参数 JSON 串（脱敏 + 截断后的形态，见
      * {@link McpCallAuditRecorder#argsDigest}）。非 tools/call 调用与升级前的存量
      * 留档为 null——null 是「这次没有（或当时没记）」，不是「空参数」。
@@ -84,6 +91,7 @@ public class McpCallAudit {
         row.put("transport", transport);
         row.put("keyId", keyId);
         row.put("keyName", keyName);
+        row.put("credentialScope", credentialScope);
         row.put("argsDigest", argsDigest);
         return row;
     }
@@ -206,6 +214,14 @@ public class McpCallAudit {
 
     public void setKeyName(String keyName) {
         this.keyName = keyName;
+    }
+
+    public String getCredentialScope() {
+        return credentialScope;
+    }
+
+    public void setCredentialScope(String credentialScope) {
+        this.credentialScope = credentialScope;
     }
 
     public String getArgsDigest() {

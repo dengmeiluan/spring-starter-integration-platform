@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { stripComments } from './helpers/sourceText.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const source = stripComments(fs.readFileSync(
+  path.resolve(here, '../src/pages/ResourceLocatorPage.tsx'),
+  'utf8',
+));
+
+// 2026-11-20 用户令「扁平化不代表没有高亮区分：属性定义/元数据/键值配置要分层」——
+// 本文件钉资源域四刀的新契约（既有 page contract 未覆盖，防后续回退）。
+
+// 刀1：位置卡元数据分层——命名空间/Nacos 坐标是机器值（<code> 等宽 + 一键复制），
+// 安全属性等人类可读值保持裸文本
+test('位置卡元数据：命名空间/Nacos 坐标机器值等宽呈现并复制原始坐标（不带合并行全角括号注释）', () => {
+  // 按 label 匹配且跟随 view 层 metadataLabel 文案（不硬编码中文，文案改版不静默失效）
+  assert.match(source, /machineCopy = row\.label === metadataLabel\('namespace'\)/);
+  assert.match(source, /: row\.label === metadataLabel\('nacosCoordinate'\)/);
+  // Nacos 坐标复制原始两段拼接（与 detailMetadataRows 的显示值同一构造）
+  assert.match(source, /\[location\.group, location\.dataId\]\.filter\(Boolean\)\.join\(','\)/);
+  assert.match(source, /<code>\{row\.value\}<\/code>/);
+  // 复制钮沿用同抽屉实例名/父级路径先例形态（CopyOutlined + copySafeIdentifier）
+  assert.match(source, /aria-label=\{`复制\$\{row\.label\}`\}/);
+  assert.match(source, /copySafeIdentifier\(machineCopy, row\.label\)/);
+  // 非机器值（安全属性）保持裸 dd 文本——分支兜底存在
+  assert.match(source, /: row\.value}/);
+});
+
+// 刀2：资源抽屉「身份」kv 的资源名称与抽屉头部 .infra-resource-drawer-name 同一 mono 口径
+test('资源抽屉身份 kv：资源名称值包 <code> 归一等宽口径', () => {
+  assert.match(
+    source,
+    /<Descriptions\.Item label="资源名称" span=\{2\}><code>\{detail\.resource\.resourceName\}<\/code>/,
+  );
+});
+
+// 刀3：页头「多源 N」弹层与读数带「来源」弹层是同一来源维度的两个入口——
+// 检索+分批复用 sourcePickerView 且共用同一对 state，不再全量铺开
+test('页头多源弹层：sourcePickerView 检索+分批对齐读数带入口（共用 sourceFilter/sourceReveal）', () => {
+  assert.match(source, /sourceCountsForPicker = useMemo\(/);
+  // sourceCounts 的量纲 logicalCount 适配成 sourcePickerView 的 itemCount 口径
+  assert.match(source, /itemCount: source\.logicalCount/);
+  // 弹层列表走筛后可见集，不再全量 map
+  assert.match(source, /sourceCountsForPicker\.visible\.map\(\(source\) =>/);
+  // 检索框绑定共用 state；输入即重置分批
+  assert.match(source, /value=\{sourceFilter\}/);
+  assert.match(source, /setSourceReveal\(SOURCE_REVEAL_STEP\)/);
+  assert.match(source, /显示更多（还有 \{sourceCountsForPicker\.remaining\} 个）/);
+});
+
+// 刀4：资源→配置打通——位置行三坐标齐全时「查看配置」走 cc-* 深链，
+// 复用连接中心 W3 connectionConfigProfileUrl（cc-ns/cc-group/cc-kw 同一 URL 契约）
+test('位置行声明配置：三坐标齐全才渲染「查看配置」，cc-* 深链复用 connectionConfigProfileUrl', () => {
+  assert.match(
+    source,
+    /import \{ connectionConfigProfileUrl \} from '\.\.\/features\/connections\/connectionColumnRenderers'/,
+  );
+  assert.match(source, /const locationConfigProfileUrl = \(location: \{/);
+  // 缺任一坐标返回 null，调用方不渲染入口（W3「缺字段不降级成灰项」同一判例）
+  assert.match(source, /if \(!namespaceId \|\| !group \|\| !dataId\) \{/);
+  assert.match(source, /return connectionConfigProfileUrl\(\{ namespaceId, group, dataId \}\)/);
+  assert.match(source, /\{locationConfigProfileUrl\(source\) \? \(/);
+  assert.match(source, /navigate\(target\)/);
+});

@@ -1,0 +1,452 @@
+package io.github.dengmeiluan.infra.mcp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
+import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
+import io.github.dengmeiluan.infra.mcp.audit.InMemoryMcpCallAuditStore;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
+import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
+import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 2026-11-20 G1/G6/协议净化/审计 SCOPE 的红绿测试（工蚁 W-FACE）。
+ *
+ * <p>四组断言分别钉住：
+ * <ol>
+ *   <li><b>G1 密码旁路封堵</b>：服务层只对**生产命名空间**脱敏（2026-11-17 起的口径），
+ *       非生产 {@code *_conn.properties} 的 {@code passwd=} 明文会原样出参——受限凭据档
+ *       （{@link McpCredentialScope} 非 full）的 key 只要带 {@code infra:config:view} 就能
+ *       读到。铁令「密码永不透出 MCP 面」落成纪律：**受限口径视一切命名空间按生产纪律**，
+ *       工具面与资源面的配置内容出参一律过 {@code ConfigSecretMasker}（幂等：已打码的
+ *       生产内容重复施加零变化）；full 档行为零变化（联调看真值是既定取舍）。</li>
+ *   <li><b>G6 口径回显补齐</b>：资源面 connections payload / 单连接资源与工具面
+ *       infra_session 都要回显 credentialScope——agent 看到 endpointSummary=null 无法
+ *       区分「无权看」与「没有」，回显口径是消歧的唯一手段。</li>
+ *   <li><b>requestId 顶层去污染</b>：JSON-RPC 2.0 响应顶层只认 jsonrpc/id/result|error，
+ *       非标键 requestId 让严格客户端（zcode 等 http transport）按 unrecognized key 拒收
+ *       （实测 86 次连接失败全灭）。id 追踪走 X-Request-Id 响应头与审计。</li>
+ *   <li><b>审计 SCOPE 快照</b>：McpCallAudit 的 credentialScope 列接通实时快照——
+ *       受限档事故排查时「这把 key 当时是什么口径」不依赖再去密钥台账对时间线。</li>
+ * </ol>
+ */
+class McpFaceHardeningTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** 受限档（meta：目录元信息之外一律不可见）+ 配置查看权的 key。 */
+    private static McpPrincipal restrictedPrincipal(String... permissions) {
+        return scopedPrincipal(McpCredentialScope.META, permissions);
+    }
+
+    private static McpPrincipal scopedPrincipal(McpCredentialScope scope, String... permissions) {
+        return new McpPrincipal("face-key", new HashSet<String>(Arrays.asList(permissions)),
+                false, McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(),
+                "kid-face", scope);
+    }
+
+    private static Map<String, Object> args(Object... keyValues) {
+        Map<String, Object> map = new HashMap<String, Object>();
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+        }
+        return map;
+    }
+
+    // ───────────────────────── G1：配置内容按口径脱敏（工具面） ─────────────────────────
+
+    /** 非生产命名空间的连接配置原文：正是 G1 要堵的明文密码面。 */
+    private static final String QA_BODY =
+            "host=mysql.qa.internal\npasswd=plain-secret\nport=3306\n";
+
+    private static InfrastructureConfigContentVO contentVo(String body, boolean masked) {
+        return InfrastructureConfigContentVO.builder()
+                .namespaceId("qa").group("DEFAULT_GROUP").dataId("app_conn.properties")
+                .format("PROPERTIES").content(body).sizeBytes(body.length())
+                .truncated(false).publicGroup(true).masked(masked).build();
+    }
+
+    private static McpToolInvoker configInvoker(InfrastructureConfigCenterService service) {
+        return new McpToolInvoker(mock(InfrastructurePlatformLinkService.class),
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class), service);
+    }
+
+    @Test
+    void restrictedScopeMasksNonProductionConfigContent() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig("qa", null, "app_conn.properties")).thenReturn(contentVo(QA_BODY, false));
+
+        InfrastructureConfigContentVO vo = (InfrastructureConfigContentVO) configInvoker(service).invoke(
+                restrictedPrincipal("infra:config:view"),
+                "infra_config_center", "get-config",
+                args("namespaceId", "qa", "dataId", "app_conn.properties"));
+
+        assertTrue(vo.getContent().contains("passwd=******"), "受限档的凭据值必须打码，实际=" + vo.getContent());
+        assertFalse(vo.getContent().contains("plain-secret"), "明文密码永不透出 MCP 面");
+        assertTrue(vo.isMasked(), "invoker 侧打码后 masked 位必须如实置真，否则读者把打码值当原文");
+        assertTrue(vo.getContent().contains("host=mysql.qa.internal"), "非凭据行原样保留（读者仍能看结构）");
+    }
+
+    @Test
+    void fullScopeKeepsNonProductionConfigVerbatim() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        InfrastructureConfigContentVO raw = contentVo(QA_BODY, false);
+        when(service.getConfig("qa", null, "app_conn.properties")).thenReturn(raw);
+
+        InfrastructureConfigContentVO vo = (InfrastructureConfigContentVO) configInvoker(service).invoke(
+                scopedPrincipal(McpCredentialScope.FULL, "infra:config:view"),
+                "infra_config_center", "get-config",
+                args("namespaceId", "qa", "dataId", "app_conn.properties"));
+
+        assertEquals(QA_BODY, vo.getContent(), "full 档零变化：非生产看真值是既定取舍");
+        assertFalse(vo.isMasked());
+        assertEquals(raw, vo, "无打码必要时应原样返回同一契约（不重建）");
+    }
+
+    @Test
+    void restrictedScopeMaskingIsIdempotentOnProductionContent() {
+        // 生产命名空间：服务层已打码（既有行为），受限档再施加必须幂等零变化
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig("prod", null, "app_conn.properties"))
+                .thenReturn(contentVo("passwd=******\n", true));
+
+        InfrastructureConfigContentVO vo = (InfrastructureConfigContentVO) configInvoker(service).invoke(
+                restrictedPrincipal("infra:config:view"),
+                "infra_config_center", "get-config",
+                args("namespaceId", "prod", "dataId", "app_conn.properties"));
+
+        assertEquals("passwd=******\n", vo.getContent());
+        assertTrue(vo.isMasked());
+    }
+
+    @Test
+    void restrictedScopeMasksBatchConfigRecords() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig("qa", null, "a.properties")).thenReturn(contentVo(QA_BODY, false));
+        when(service.getConfig("qa", null, "b.properties"))
+                .thenReturn(contentVo("token=plain-token\n", false));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) configInvoker(service).invoke(
+                restrictedPrincipal("infra:config:view"),
+                "infra_config_center", "get-configs",
+                args("namespaceId", "qa", "dataIds", Arrays.asList("a.properties", "b.properties")));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
+        assertEquals(2, records.size());
+        for (Map<String, Object> record : records) {
+            String content = String.valueOf(record.get("content"));
+            assertFalse(content.contains("plain-"), "批量逐项同样封堵，实际=" + content);
+            assertEquals(Boolean.TRUE, record.get("masked"), "每条 record 的 masked 位随打码如实置真");
+        }
+    }
+
+    @Test
+    void restrictedScopeMasksDiffLineTexts() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        InfrastructureConfigDiffVO diff = InfrastructureConfigDiffVO.builder()
+                .paired(true).pairingRule("EXACT")
+                .leftNamespaceId("qa").leftGroup("DEFAULT_GROUP").leftDataId("a.properties")
+                .rightNamespaceId("qa2").rightGroup("DEFAULT_GROUP").rightDataId("a.properties")
+                .addedLines(1).removedLines(0).changedLines(0).identical(false).truncated(false)
+                .lines(Collections.singletonList(InfrastructureConfigDiffVO.DiffLineVO.builder()
+                        .kind("ADDED").leftNumber(0).rightNumber(3)
+                        .left(null).right("password=plain-secret").build()))
+                .build();
+        when(service.diffConfig("qa", null, "a.properties", "qa2", null, null)).thenReturn(diff);
+
+        InfrastructureConfigDiffVO vo = (InfrastructureConfigDiffVO) configInvoker(service).invoke(
+                restrictedPrincipal("infra:config:view"),
+                "infra_config_center", "diff",
+                args("leftNamespaceId", "qa", "leftDataId", "a.properties", "rightNamespaceId", "qa2"));
+
+        assertEquals("password=******", vo.getLines().get(0).getRight(),
+                "diff 的行文本是内容出参，与 get-config 同一条封堵线");
+    }
+
+    @Test
+    void restrictedScopeMasksHistoryContent() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getHistoryContent("qa", "DEFAULT_GROUP", "a.properties", 7))
+                .thenReturn(InfrastructureConfigHistoryContentVO.builder()
+                        .namespaceId("qa").group("DEFAULT_GROUP").dataId("a.properties").nid(7)
+                        .content("passwd=old-but-live-secret\n").masked(false).truncated(false).build());
+
+        InfrastructureConfigHistoryContentVO vo = (InfrastructureConfigHistoryContentVO)
+                configInvoker(service).invoke(
+                        restrictedPrincipal("infra:config:view"),
+                        "infra_config_center", "get-history",
+                        args("namespaceId", "qa", "group", "DEFAULT_GROUP",
+                                "dataId", "a.properties", "nid", 7));
+
+        assertTrue(vo.getContent().contains("******"), "历史版本里躺着旧口令（往往仍有效），同样封堵");
+        assertFalse(vo.getContent().contains("old-but-live-secret"));
+        assertTrue(vo.isMasked());
+    }
+
+    @Test
+    void searchContentRedactsLinesWithInlinePassword() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.listNamespaces()).thenReturn(Collections.singletonList(
+                InfrastructureConfigNamespaceVO.builder().namespaceId("qa").namespaceName("qa")
+                        .environment("qa").configCount(1).scope("ALL").build()));
+        when(service.listConfigs(any(), any(), any(), org.mockito.ArgumentMatchers.eq(1),
+                org.mockito.ArgumentMatchers.eq(200)))
+                .thenReturn(new PageResult<InfrastructureConfigEntryVO>(1,
+                        Collections.singletonList(InfrastructureConfigEntryVO.builder()
+                                .dataId("a.properties").group("DEFAULT_GROUP")
+                                .format("PROPERTIES").publicGroup(true).sizeBytes(64L).build())));
+        // key 名（url）不含密钥标记，但行内嵌 password=——40 字符片段窗口会把凭据带进模型上下文
+        when(service.getConfig("qa", "DEFAULT_GROUP", "a.properties")).thenReturn(contentVo(
+                "url=mysql://h?user=u&password=inline-secret&db=app\n", false));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) configInvoker(service).invoke(
+                restrictedPrincipal("infra:config:view"),
+                "infra_config_center", "search-content", args("keyword", "mysql"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
+        assertEquals(1, records.size());
+        assertEquals(Boolean.TRUE, records.get(0).get("redacted"),
+                "行内嵌凭据的命中行必须只回坐标，实际=" + records.get(0));
+        assertFalse(records.get(0).containsKey("snippet"), "redacted 行不得携带片段");
+    }
+
+    @Test
+    void searchContentMarkerSetAlignsWithSecretMaskerVocabulary() {
+        // 2026-11-21 兵蚁审查补洞：passwd/pwd/access_key 这类行原先「marker 不认、masker 认」，
+        // 是受限口径在片段出口的漏网——marker 集与 ConfigSecretMasker 词汇面并轨后必须全连坐。
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.listNamespaces()).thenReturn(Collections.singletonList(
+                InfrastructureConfigNamespaceVO.builder().namespaceId("qa").namespaceName("qa")
+                        .environment("qa").configCount(1).scope("ALL").build()));
+        when(service.listConfigs(any(), any(), any(), org.mockito.ArgumentMatchers.eq(1),
+                org.mockito.ArgumentMatchers.eq(200)))
+                .thenReturn(new PageResult<InfrastructureConfigEntryVO>(1, Arrays.asList(
+                        InfrastructureConfigEntryVO.builder()
+                                .dataId("a.properties").group("DEFAULT_GROUP")
+                                .format("PROPERTIES").publicGroup(true).sizeBytes(64L).build(),
+                        InfrastructureConfigEntryVO.builder()
+                                .dataId("b.properties").group("DEFAULT_GROUP")
+                                .format("PROPERTIES").publicGroup(true).sizeBytes(64L).build(),
+                        InfrastructureConfigEntryVO.builder()
+                                .dataId("c.properties").group("DEFAULT_GROUP")
+                                .format("PROPERTIES").publicGroup(true).sizeBytes(64L).build())));
+        when(service.getConfig("qa", "DEFAULT_GROUP", "a.properties"))
+                .thenReturn(contentVo("db.passwd=plain-a\n", false));
+        when(service.getConfig("qa", "DEFAULT_GROUP", "b.properties"))
+                .thenReturn(contentVo("redis.pwd=plain-b\n", false));
+        when(service.getConfig("qa", "DEFAULT_GROUP", "c.properties"))
+                .thenReturn(contentVo("cloud.access_key=plain-c\n", false));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) configInvoker(service).invoke(
+                restrictedPrincipal("infra:config:view"),
+                "infra_config_center", "search-content", args("keyword", "plain"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
+        assertEquals(3, records.size(), "每份配置回首命中行，三份各验一个 marker，实际=" + records);
+        for (Map<String, Object> record : records) {
+            assertEquals(Boolean.TRUE, record.get("redacted"),
+                    "passwd/pwd/access_key 行必须只回坐标（marker 已与脱敏器并轨），实际=" + record);
+            assertFalse(record.containsKey("snippet"), "redacted 行不得携带片段");
+        }
+    }
+
+    // ───────────────────────── G1：配置内容按口径脱敏（资源面） ─────────────────────────
+
+    private static McpResourceReader configReader(InfrastructureConfigCenterService service) {
+        return new McpResourceReader(mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), service, JSON);
+    }
+
+    @Test
+    void restrictedScopeMasksConfigResourceText() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig("qa", null, "app_conn.properties")).thenReturn(contentVo(QA_BODY, false));
+
+        Map<String, Object> result = configReader(service).read(
+                restrictedPrincipal("infra:config:view"),
+                "infra://configs/qa/app_conn.properties");
+
+        String text = firstContentText(result);
+        assertTrue(text.contains("passwd=******"), "资源面 infra://configs/* 与工具面同一条封堵线，实际=" + text);
+        assertFalse(text.contains("plain-secret"));
+        assertEquals(Boolean.TRUE, firstContentField(result, "masked"));
+    }
+
+    @Test
+    void fullScopeKeepsConfigResourceTextVerbatim() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig("qa", null, "app_conn.properties")).thenReturn(contentVo(QA_BODY, false));
+
+        Map<String, Object> result = configReader(service).read(
+                scopedPrincipal(McpCredentialScope.FULL, "infra:config:view"),
+                "infra://configs/qa/app_conn.properties");
+
+        assertTrue(firstContentText(result).contains("passwd=plain-secret"),
+                "full 档资源面零变化");
+        assertEquals(Boolean.FALSE, firstContentField(result, "masked"));
+    }
+
+    // ───────────────────────── G6：口径回显补齐 ─────────────────────────
+
+    @Test
+    void resourceConnectionsPayloadCarriesCredentialScope() {
+        InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+        when(connections.list(any())).thenReturn(null);
+        McpResourceReader reader = new McpResourceReader(connections,
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), null, JSON);
+
+        Map<String, Object> result = reader.read(
+                restrictedPrincipal("infra:connection:view"), "infra://connections");
+
+        assertTrue(firstContentText(result).contains("\"credentialScope\":\"meta\""),
+                "connections 资源 payload 必须回显口径，否则 null 无法区分「无权看」vs「没有」");
+    }
+
+    @Test
+    void resourceConnectionItemCarriesCredentialScope() {
+        InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+        when(connections.list(any())).thenReturn(singleConnectionPage());
+
+        McpResourceReader reader = new McpResourceReader(connections,
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), null, JSON);
+
+        Map<String, Object> result = reader.read(
+                restrictedPrincipal("infra:connection:view"), "infra://connections/c-1");
+
+        assertTrue(firstContentText(result).contains("\"credentialScope\":\"meta\""),
+                "单连接资源同样要回显口径");
+    }
+
+    @Test
+    void sessionEchoesCredentialScope() {
+        Map<String, Object> session = (Map<String, Object>) configInvoker(
+                mock(InfrastructureConfigCenterService.class)).invoke(
+                restrictedPrincipal("infra:config:view"), "infra_session", "session", args());
+
+        assertEquals("meta", session.get("credentialScope"),
+                "infra_session 是外部接入自检面，口径回显是消歧「无权看 vs 没有」的入口");
+    }
+
+    // ───────────────────────── requestId 协议净化 + 审计 SCOPE ─────────────────────────
+
+    private static McpProperties properties() {
+        McpProperties properties = new McpProperties();
+        properties.setEnabled(true);
+        McpProperties.Key key = new McpProperties.Key();
+        key.setName("face-tester");
+        key.setToken("face-token");
+        key.setPermissions(new java.util.ArrayList<String>(Arrays.asList("infra:connection:view")));
+        properties.setKeys(new java.util.ArrayList<McpProperties.Key>(
+                Collections.singletonList(key)));
+        return properties;
+    }
+
+    private static McpJsonRpcHandler handler(McpProperties properties,
+                                             InMemoryMcpCallAuditStore store) {
+        McpAccessService access = new McpAccessService(properties, new NoOpInfrastructureAuditLogger());
+        return new McpJsonRpcHandler(new McpToolRegistry(), access,
+                new McpToolDispatcher() {
+                    @Override
+                    public Object invoke(McpPrincipal principal, String tool, String action,
+                                         Map<String, Object> arguments) {
+                        return new HashMap<String, Object>();
+                    }
+                }, JSON, new McpCallAuditRecorder(store, properties),
+                new McpResourceReader(mock(InfrastructureConnectionService.class),
+                        mock(InfrastructureResourceLocatorService.class),
+                        mock(InfrastructurePlatformLinkService.class), JSON),
+                properties, "/mcp");
+    }
+
+    @Test
+    void responseBodyTopLevelMustNotCarryRequestId() {
+        InMemoryMcpCallAuditStore store = new InMemoryMcpCallAuditStore();
+
+        Object response = handler(properties(), store).handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", null);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = (Map<String, Object>) response;
+        assertNotNull(body.get("result"));
+        assertFalse(body.containsKey("requestId"),
+                "JSON-RPC 2.0 顶层只认 jsonrpc/id/result|error——非标 requestId 会被严格客户端"
+                        + "按 unrecognized key 拒收（zcode http transport 实测 86 次连接失败），"
+                        + "id 追踪走 X-Request-Id 响应头与审计");
+    }
+
+    @Test
+    void auditCarriesCredentialScopeSnapshot() {
+        InMemoryMcpCallAuditStore store = new InMemoryMcpCallAuditStore();
+        McpProperties properties = properties();
+
+        handler(properties, store).handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":"
+                        + "\"infra_connections\",\"arguments\":{\"action\":\"list\"}}}",
+                "Bearer face-token");
+
+        List<McpCallAudit> rows = store.list(null, 10);
+        assertEquals(1, rows.size(), "一次 tools/call 一条审计");
+        assertEquals("full", rows.get(0).getCredentialScope(),
+                "审计必须落实时口径快照（yml bootstrap key 默认 full 档）");
+        assertNotNull(rows.get(0).getRequestId(), "id 追踪移到头/审计后，审计列仍在");
+    }
+
+    // ───────────────────────── 小工具 ─────────────────────────
+
+    private static InfrastructureConnectionListVO singleConnectionPage() {
+        InfrastructureConnectionVO row = InfrastructureConnectionVO.builder()
+                .connectionId("c-1").displayName("orders-db").environment("qa")
+                .productType("MYSQL").endpointSummary("mysql-qa.internal:3306")
+                .principalSummary("app_rw").healthState("HEALTHY").build();
+        return new InfrastructureConnectionListVO(Collections.singletonList(row), null, null,
+                null, false, null, null, null, null, 1L, null, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String firstContentText(Map<String, Object> result) {
+        return String.valueOf(((List<Map<String, Object>>) result.get("contents")).get(0).get("text"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object firstContentField(Map<String, Object> result, String field) {
+        return ((List<Map<String, Object>>) result.get("contents")).get(0).get(field);
+    }
+}

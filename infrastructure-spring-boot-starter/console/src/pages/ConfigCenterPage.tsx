@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Typography, Modal, type MenuProps } from 'antd';
+import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
 import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
+import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
+// 内容检索结果面板（2026-11-20 C1）：「按内容」模式开启时替代主列表（与 xns 面板
+// 同一裁决——两个结果列表并排会让人分不清在看哪一份）。
+import ContentSearchPanel from '../features/config-center/ContentSearchPanel';
 // 整组对比抽屉（2026-11-19，斥候B缺口「无批量/整组对比」）：发版前后比对某分组在
 // qa/prd 的整组差异——逐文件调既有 diff API 汇总成表，行内「查看」跳回单文件对比抽屉。
 import GroupDiffDrawer from '../features/config-center/GroupDiffDrawer';
@@ -405,10 +408,36 @@ export default function ConfigCenterPage() {
     }
     let cancelled = false;
     setDiffCandidatesLoading(true);
-    listConfigEntries({ namespaceId: diffRightNamespaceId, pageNum: 1, pageSize: 200 })
-      .then((page) => {
+    /*
+     * 2026-11-20 C8：手动配对下拉的候选此前只取首页 200 条——目标命名空间超 200 时
+     * 下半段 Data ID 直接缺位（用户「想选的那份不在列表里」又是一个无解释的谜）。
+     * 改成与 loadEntries 同款取法：首页拿 total、余页并行；上限 30 页同款防 total 异常。
+     * pageSize 保持字面量 200（styleBudgetAndGuardrailContracts 守卫正则抓首个数字）。
+     */
+    const MAX_DIFF_CANDIDATE_PAGES = 30;
+    const fetchCandidatePage = (pageNum: number) => listConfigEntries({
+      namespaceId: diffRightNamespaceId,
+      pageNum,
+      pageSize: 200,
+    }).then((page) => ({
+      records: page.records ?? [],
+      total: typeof page.total === 'number' ? page.total : (page.records ?? []).length,
+    }));
+    fetchCandidatePage(1)
+      .then((first) => {
+        const pageCount = Math.min(
+          MAX_DIFF_CANDIDATE_PAGES,
+          Math.max(1, Math.ceil(first.total / 200)),
+        );
+        if (pageCount <= 1 || first.records.length < 200) {
+          return first.records;
+        }
+        const rest = Array.from({ length: pageCount - 1 }, (_, index) => fetchCandidatePage(index + 2));
+        return Promise.all(rest).then((pages) => first.records.concat(...pages.map((page) => page.records)));
+      })
+      .then((all) => {
         if (!cancelled) {
-          setDiffCandidates(page.records.map((entry) => entry.dataId));
+          setDiffCandidates(all.map((entry) => entry.dataId));
         }
       })
       .catch(() => {
@@ -589,6 +618,61 @@ export default function ConfigCenterPage() {
     const timer = window.setTimeout(() => setDebouncedKeyword(keyword), 300);
     return () => window.clearTimeout(timer);
   }, [keyword]);
+
+  /*
+   * ── 内容检索（2026-11-20 C1，用户实报「想按配置内容找」无入口）────────────
+   *
+   * 主搜框关键字只匹配 dataId（Nacos 检索不下推内容），这里给工具栏加「按坐标 /
+   * 按内容」模式切换：坐标模式 = 既有行为一字不动（keyword/深链/防抖全链不变）；
+   * 内容模式 = 独立 contentKeyword（不写 cc-kw——那是坐标检索的深链语义，
+   * 内容检索是会话性动作）+ 防抖后走 searchContent（服务端逐份扫描，60s 档超时）。
+   * 空关键词不发起；失败由面板内嵌重试，不弹全局 toast（suppressGlobalError）。
+   */
+  const [searchMode, setSearchMode] = useState<'coord' | 'content'>('coord');
+  const [contentKeyword, setContentKeyword] = useState('');
+  const [debouncedContentKeyword, setDebouncedContentKeyword] = useState('');
+  const [contentResult, setContentResult] = useState<ConfigContentSearchResult | null>(null);
+  const [contentSearching, setContentSearching] = useState(false);
+  const [contentSearchFailed, setContentSearchFailed] = useState(false);
+  /** 重试信号（自增触发检索 effect 重跑——debounced 词没变时也要能重发）。 */
+  const [contentSearchSeq, setContentSearchSeq] = useState(0);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedContentKeyword(contentKeyword), 300);
+    return () => window.clearTimeout(timer);
+  }, [contentKeyword]);
+  useEffect(() => {
+    const kw = debouncedContentKeyword.trim();
+    // 空关键词不发起（全量扫描是重请求，不该被空词误触发）；退出内容模式即清面板。
+    if (searchMode !== 'content' || !kw) {
+      setContentResult(null);
+      setContentSearchFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setContentSearching(true);
+    setContentSearchFailed(false);
+    searchContent({ keyword: kw, namespaceId: activeNamespaceId ?? undefined })
+      .then((result) => {
+        if (!cancelled) {
+          setContentResult(result);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          // 失败绝不落成「0 命中」——那是把「没搜成」画成「没有」
+          setContentResult(null);
+          setContentSearchFailed(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setContentSearching(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchMode, debouncedContentKeyword, activeNamespaceId, contentSearchSeq]);
 
   useEffect(() => {
     if (!activeNamespaceId) {
@@ -957,6 +1041,15 @@ export default function ConfigCenterPage() {
   const revealMore = useCallback((namespaceId: string, current: number) => {
     setXnsReveal((prev) => ({ ...prev, [namespaceId]: current + XNS_REVEAL_STEP }));
   }, []);
+  /*
+   * 2026-11-20 A2：左栏分组目录分批渲染（复用 xns 面板 XNS_REVEAL_STEP=30 范式）。
+   * 生产单命名空间 239 组此前全量平铺——首屏 DOM 与滚动都是浪费，「找一组先翻过
+   * 200 个」比滚动条本身更碍事。reveal 是屏幕分页不是数据筛选：「没有匹配的分组」
+   * 判定、右键菜单、activeGroup 高亮都仍吃全量 railGroups。视图定义参数
+   * （命名空间 / 分组筛选 / 前缀族）任一变化即回初始 30（对齐 xns「换关键字重置」
+   * 防残留语义——换了一屏数据还停在旧展开量，看起来像「筛了没反应」）。
+   */
+  const [railReveal, setRailReveal] = useState(XNS_REVEAL_STEP);
   useEffect(() => {
     // 关键字变了就回到"每组 30 行"的初始视图，避免残留旧的展开量让人以为筛漏了。
     // 2026-11-19：前缀族 chips 的展开态一并复位（兵蚁审查：展开态跨场景残留，
@@ -989,6 +1082,19 @@ export default function ConfigCenterPage() {
 
   /** 分组下拉的选项源：本命名空间的全量快照优先，没有快照（首次加载前）回落 entries 聚合。 */
   const groupSelectSource = (activeNamespaceId && namespaceGroups[activeNamespaceId]) || groups;
+  /*
+   * A1（2026-11-20 用户实报「筛选名字看不全」）：分组下拉选中值在 min(200px,34vw)
+   * 的框内被截断且无 title——长组名（ta-hermes-data-coordinator-svc）选中后只剩
+   * 「ta-hermes-…」，没法核对选没选对。外层 Tooltip 给完整「组名 (条数)」（MCP key
+   * Select R55 范式同款）；未选中（全部分组）给空串——antd 对空 title 不弹，
+   * 不给空串会把「全部分组」也裹出个无意义悬浮框。
+   */
+  const selectedGroupCount = activeGroup
+    ? groupSelectSource.find(([group]) => group === activeGroup)?.[1]
+    : undefined;
+  const selectedGroupFullLabel = activeGroup
+    ? `${activeGroup}${selectedGroupCount !== undefined ? ` (${selectedGroupCount})` : ''}`
+    : '';
 
   const visibleGroups = useMemo(() => {
     const needle = groupFilter.trim().toLowerCase();
@@ -1036,6 +1142,11 @@ export default function ConfigCenterPage() {
     () => railGroupsFor(visibleGroups, railPrefix),
     [visibleGroups, railPrefix],
   );
+  // railReveal 重置 effect：声明在 railPrefix 之后（依赖数组渲染期立即求值，
+  // 先用后声明会触发 TDZ——refreshConsumed 同款裁决）。
+  useEffect(() => {
+    setRailReveal(XNS_REVEAL_STEP);
+  }, [activeNamespaceId, groupFilter, railPrefix]);
 
   /** 主列表按排序态排序后的视图（null = 默认序原样返回，不重建引用）。 */
   const sortedEntries = useMemo(() => applyListSort(entries, listSort), [entries, listSort]);
@@ -1195,8 +1306,16 @@ export default function ConfigCenterPage() {
     };
   }, [sortedEntries, pendingEntry]);
 
-const openConfig = useCallback((entry: ConfigEntry) => {
-    if (!activeNamespaceId) {
+const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
+    /*
+     * 2026-11-20 C1：可选 namespaceId——内容检索命中可能落在非当前命名空间，
+     * 打开坐标以命中行为准（不切浏览位置：抽屉是弹层动作，activeNamespaceId 不动）。
+     * 缺省回落 activeNamespaceId（列表行点击、上/下一条等既有调用零变化）。
+     * 跨 ns 命中不在当前列表里 → adjacentHint findIndex 落空 → 抽屉不渲染上/下一条导航
+     * （诚实降级：位置提示只在「真的在列表里」时才有意义）。
+     */
+    const targetNamespaceId = namespaceId ?? activeNamespaceId;
+    if (!targetNamespaceId) {
       return;
     }
     // 记住「当前正在看哪一条」：失败后重试必须能重发同一个请求，
@@ -1206,7 +1325,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
     setContentLoading(true);
     setContentFailed(false);
     setContent(null);
-    getConfigContent({ namespaceId: activeNamespaceId, group: entry.group, dataId: entry.dataId })
+    getConfigContent({ namespaceId: targetNamespaceId, group: entry.group, dataId: entry.dataId })
       .then((result) => setContent(result))
       .catch(() => {
         setContent(null);
@@ -1214,6 +1333,18 @@ const openConfig = useCallback((entry: ConfigEntry) => {
       })
       .finally(() => setContentLoading(false));
   }, [activeNamespaceId]);
+
+  /*
+   * 点击内容命中（2026-11-20 C1）：合成最小 ConfigEntry 走**同一条 openConfig 链**
+   * （openGroupDiffDetail 同款合成范式），坐标 ns 以命中行为准（openConfig 可选参）。
+   * 声明在 openConfig 之后——useCallback 依赖数组渲染期立即求值，先用后声明触发 TDZ。
+   */
+  const openContentMatch = useCallback((match: ConfigContentMatch) => {
+    openConfig(
+      { dataId: match.dataId, group: match.group, format: '', publicGroup: false, sizeBytes: null },
+      match.namespaceId,
+    );
+  }, [openConfig]);
 
   /* 2026-11-19：抽屉内上一条/下一条——按当前列表顺序（含排序）移动，不跨页、不跨命名空间。 */
   const navigateAdjacent = useCallback((step: number) => {
@@ -1291,29 +1422,65 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               完全同一条 setActiveGroup 链路——URL 深链 cc-group、持久化记忆白拿。
             · 左栏收起后这里成为唯一的分组直达入口，两者不会打架（单一事实源）。
           */}
-          <Select
-            showSearch
-            aria-label="按分组筛选配置"
-            value={activeGroup ?? GROUP_ALL_VALUE}
-            onChange={(value) => setActiveGroup(value === GROUP_ALL_VALUE ? null : value)}
-            // 大小写不敏感子串匹配（对齐左栏 groupFilter 语义）；「全部分组」恒可见——
-            // 过滤中也要留清空出口，否则"选了组想换"又得先清搜索词。
-            filterOption={(input, option) =>
-              option?.value === GROUP_ALL_VALUE
-              || String(option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())}
-            // 长分组名（onshore-user-service 这类）在下拉里要能看全，弹层不吃选择框宽度；
-            // 宽度 min()：读数带 actions 无换行预算（样式文件不在本次范围），窄 iframe 里
-            // 与 300px 主搜框并排时收缩避让，桌面仍是稳定 200px
-            popupMatchSelectWidth={false}
-            style={{ width: 'min(200px, 34vw)' }}
+          {/* A1：外层 Tooltip 给被截断的选中值完整名（R55 范式；空 title 不弹） */}
+          <Tooltip title={selectedGroupFullLabel}>
+            <Select
+              showSearch
+              aria-label="按分组筛选配置"
+              value={activeGroup ?? GROUP_ALL_VALUE}
+              onChange={(value) => setActiveGroup(value === GROUP_ALL_VALUE ? null : value)}
+              // 大小写不敏感子串匹配（对齐左栏 groupFilter 语义）；「全部分组」恒可见——
+              // 过滤中也要留清空出口，否则"选了组想换"又得先清搜索词。
+              filterOption={(input, option) =>
+                option?.value === GROUP_ALL_VALUE
+                || String(option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())}
+              // 长分组名（onshore-user-service 这类）在下拉里要能看全，弹层不吃选择框宽度；
+              // 宽度 min()：读数带 actions 无换行预算（样式文件不在本次范围），窄 iframe 里
+              // 与 300px 主搜框并排时收缩避让，桌面仍是稳定 200px
+              popupMatchSelectWidth={false}
+              style={{ width: 'min(200px, 34vw)' }}
+              options={[
+                { value: GROUP_ALL_VALUE, label: `全部分组（${groupSelectSource.length}）` },
+                ...groupSelectSource.map(([group, count]) => ({
+                  value: group,
+                  label: `${group} (${count})`,
+                })),
+              ]}
+            />
+          </Tooltip>
+          {/*
+            2026-11-20 C1：主检索模式切换「按坐标 / 按内容」。坐标模式 = 既有 dataId
+            检索（下方 Input 原样）；内容模式 = 换接 contentKeyword → searchContent。
+            与 xns 互斥（两者都「替代主列表」，同屏只许一个结果视图）。
+            宽度 min()：与分组下拉同款窄屏收缩避让。
+          */}
+          <Select<'coord' | 'content'>
+            aria-label="主检索模式（按坐标或按内容）"
+            value={searchMode}
+            onChange={(value) => {
+              setSearchMode(value);
+              if (value === 'content') {
+                setXnsMode(false);
+              }
+            }}
+            style={{ width: 'min(104px, 22vw)' }}
             options={[
-              { value: GROUP_ALL_VALUE, label: `全部分组（${groupSelectSource.length}）` },
-              ...groupSelectSource.map(([group, count]) => ({
-                value: group,
-                label: `${group} (${count})`,
-              })),
+              { value: 'coord', label: '按坐标' },
+              { value: 'content', label: '按内容' },
             ]}
           />
+          {searchMode === 'content' ? (
+            <Input
+              allowClear
+              prefix={<SearchOutlined />}
+              aria-label="按内容检索配置（当前命名空间，逐份扫描）"
+              placeholder="输入关键词，检索配置内容原文"
+              value={contentKeyword}
+              onChange={(event) => setContentKeyword(event.target.value)}
+              /* 防抖 300ms（与坐标模式同节奏）——逐份扫描是重请求，不许逐键发起 */
+              style={{ width: 300 }}
+            />
+          ) : (
           <Input
             allowClear
             prefix={<SearchOutlined />}
@@ -1335,6 +1502,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
              */
             style={{ width: 300 }}
           />
+          )}
           {/* 2026-11-19：改用共用组件 CopyViewLinkButton——三个中心同一实现，避免各写一份。 */}
           <CopyViewLinkButton />
           {/* 2026-11-19：导出当前列表视图为 CSV（所见即所导，xns 模式导 xns 索引形态）；
@@ -1443,7 +1611,15 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                 type={xnsMode ? 'primary' : 'default'}
                 size="small"
                 aria-pressed={xnsMode}
-                onClick={() => setXnsMode((on) => !on)}
+                onClick={() => {
+                  /* 2026-11-20 C1：与内容检索互斥——两个面板都「替代主列表」，同屏只许一个。 */
+                  if (!xnsMode) {
+                    setXnsMode(true);
+                    setSearchMode('coord');
+                  } else {
+                    setXnsMode(false);
+                  }
+                }}
                 title="跨全部命名空间按 group / dataId 检索（首次开启会汇总各命名空间配置）"
               >
                 全命名空间
@@ -1517,7 +1693,13 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               >
                 <span className="config-center-tree-name">全部分组</span>
               </button>
-              {railGroups.map(([group, count]) => (
+              {/*
+                A2（2026-11-20）：渲染集 = railGroups 经 railReveal 截断（首批 30，同
+                XNS_REVEAL_STEP）——数据判定（右键菜单/选中态/「没有匹配的分组」）仍吃
+                全量 railGroups，reveal 只是屏幕分页。手柄 roving 键盘导航随之只见已渲染
+                项，与视觉一致。
+              */}
+              {railGroups.slice(0, railReveal).map(([group, count]) => (
                 /*
                  * 2026-11-19：分组项加右键菜单（此前只能"点一下选中"，想复制组名得手动选中
                  * 文字，想把"这个分组的链接"发给同事更是没法做）。反馈用页头一行状态文字，
@@ -1540,6 +1722,17 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                   </button>
                 </Dropdown>
               ))}
+              {railGroups.length > railReveal ? (
+                /* 样式沿用 xns 面板「显示更多」同款按钮（config-center-xns-more，内联成形） */
+                <button
+                  type="button"
+                  className="config-center-xns-more"
+                  onClick={() => setRailReveal((current) => current + XNS_REVEAL_STEP)}
+                  style={{ display: 'block', width: '100%', padding: '6px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
+                >
+                  显示更多分组（还有 {railGroups.length - railReveal} 个）
+                </button>
+              ) : null}
               {groups.length > 0 && railGroups.length === 0 ? (
                 <Typography.Text type="secondary" className="config-center-tree-meta">
                   没有匹配的分组
@@ -1805,13 +1998,30 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           </section>
         ) : null}
 
+        {/*
+          2026-11-20 C1：内容检索结果面板——「按内容」模式开启时替代主列表（与 xns
+          面板同一裁决）。数据链在页面层（防抖/空词守卫/失败态），呈现三态在组件内。
+          与 xns 互斥（模式切换/全命名空间开关两处已接线）。
+        */}
+        {searchMode === 'content' ? (
+          <ContentSearchPanel
+            keyword={debouncedContentKeyword.trim()}
+            loading={contentSearching}
+            failed={contentSearchFailed}
+            result={contentResult}
+            onOpenMatch={openContentMatch}
+            onRetry={() => setContentSearchSeq((seq) => seq + 1)}
+          />
+        ) : null}
+
         {/* 2026-11-19：Ctrl/⌘+K 快速跳转（轻量版命令面板）——741 个分组里靠滚动找太慢 */}
         <Modal
           open={paletteOpen}
           onCancel={() => setPaletteOpen(false)}
           footer={null}
           title="跳转到分组（Ctrl/⌘+K）"
-          width={520}
+          /* A3（2026-11-20）：固定 520px 在 <520px 视口横向溢出被裁——min() 随视口收缩 */
+          width="min(520px, 100vw)"
           destroyOnHidden
         >
           <Input
@@ -1869,8 +2079,9 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           2026-11-19：右侧主区包一层 config-center-main——「分组命中 chips」与列头必须放在
           滚动容器**外面**（列表一滚表头就消失），也不能直接塞进 body grid（会多出一列）。
           包裹层只在非 xns 模式显示，与原来 section 上的 hidden={xnsMode} 语义一致。
+          2026-11-20 C1：内容检索模式同判（结果面板替代主列表）。
         */}
-        <div className="config-center-main" hidden={xnsMode}>
+        <div className="config-center-main" hidden={xnsMode || searchMode === 'content'}>
         {/* 主搜框的分组命中（2026-11-19）：用户在顶部搜分组名是本能动作，
             0 条命中 + 无出口 = "检索坏了"。chips 点击=选中该分组并清关键字（见 keywordGroupHits 注释）。 */}
         {!entriesLoading && keywordGroupHits.length ? (

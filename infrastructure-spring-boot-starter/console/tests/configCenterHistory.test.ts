@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
-import { formatHistoryTimestamp, shortMd5 } from '../src/features/config-center/history.ts';
+import { formatHistoryTimestamp, historyActorText, shortMd5 } from '../src/features/config-center/history.ts';
 
 /*
  * 配置历史消费的契约锁（2026-11-20 W19）。
@@ -81,6 +81,41 @@ test('契约⑥（防串台）：换配置/关抽屉必须重置历史态', () =
     /\[open, content\?\.namespaceId, content\?\.group, content\?\.dataId\]/,
     '重置 effect 必须同时依赖 open 与配置三段坐标',
   );
+});
+
+/*
+ * ── 契约⑦：历史操作人（2026-11-20 W-CFG-FE 批次 C3，后端契约可选下发）──
+ * 「谁在什么时候改的」是历史面板最被问的问题。契约：HistoryEntry 可选带
+ * srcUser/srcIp/opType；数据面给不了时缺省/null——展示层全空不显示该段，
+ * 绝不编造「系统/未知」充当操作人（诚实降级）。
+ */
+
+test('契约⑦：ConfigHistoryEntry 可选操作人三字段（null 容忍写进类型）', () => {
+  for (const field of ['srcUser', 'srcIp', 'opType']) {
+    assert.match(api, new RegExp(`${field}\\?: string \\| null;`), `ConfigHistoryEntry 缺可选字段 ${field}（或不容忍 null——旧数据面不给时 tsc 逼人写 ! 断言）`);
+  }
+});
+
+test('契约⑦：条目渲染走 historyActorText 纯函数，全空不渲染该段', () => {
+  assert.match(panel, /const actor = historyActorText\(entry\);/, '操作人段拼装必须走纯函数（有单测，不得内联三元拼串）');
+  assert.match(panel, /\{actor \? \(/, '全空必须不渲染该段（空段占位=伪造「没人」的观感）');
+  assert.match(panel, /\{actor\}/, '渲染的必须是拼装结果本身（title 与正文同源）');
+});
+
+test('historyActorText：全形「操作人 user（ip） · opType」与三种单边降级', () => {
+  assert.equal(
+    historyActorText({ srcUser: 'zhang.san', srcIp: '10.0.0.9', opType: 'PUBLISH' }),
+    '操作人 zhang.san（10.0.0.9） · PUBLISH',
+  );
+  // 全空 → 空串（展示层据此不渲染）
+  assert.equal(historyActorText({}), '');
+  assert.equal(historyActorText({ srcUser: null, srcIp: null, opType: null }), '');
+  // 缺 ip：去括号不硬凑
+  assert.equal(historyActorText({ srcUser: 'ops', opType: 'IMPORT' }), '操作人 ops · IMPORT');
+  // 缺 user：占 — 但 ip 仍在（来源可信）
+  assert.equal(historyActorText({ srcIp: '10.0.0.9' }), '操作人 —（10.0.0.9）');
+  // 仅 opType：不硬凑「操作人」前缀
+  assert.equal(historyActorText({ opType: 'PUBLISH' }), 'PUBLISH');
 });
 
 /*

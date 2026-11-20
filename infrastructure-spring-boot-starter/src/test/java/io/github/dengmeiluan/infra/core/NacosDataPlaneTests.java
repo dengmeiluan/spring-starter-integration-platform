@@ -1209,7 +1209,10 @@ public final class NacosDataPlaneTests {
                     SERVER_ADDRESS, INSTANCE_ID, "qa", "public", "app.properties", 1, 10);
 
             assertEquals(Arrays.asList(
-                    new NacosConfigHistoryItem(4021L, "2026-11-19 10:15:30", "a1b2c3"),
+                    // 2026-11-20：操作人三件不再被解析器丢弃（srcUser/srcIp 有值即透传；
+                    // opType 本条缺失为 null——「没记录」不是「匿名」）
+                    new NacosConfigHistoryItem(4021L, "2026-11-19 10:15:30", "a1b2c3",
+                            "nacos", "10.0.0.1", null),
                     // lastModifiedTime 为数值（epoch 毫秒）时原样转文本，不猜格式不换算
                     new NacosConfigHistoryItem(4018L, "1765500000000", "d4e5f6")),
                     page.getItems());

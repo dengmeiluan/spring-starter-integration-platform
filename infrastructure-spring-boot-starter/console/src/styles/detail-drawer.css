@@ -223,6 +223,8 @@
 .infrastructure-detail-list dd {
   color: var(--qh-text);
   font-weight: 500;
+  /* 数字值（计数/耗时/TTL）等宽对齐（2026-11-20，对齐 .infra-panel-cell 判例）：比例数字 1 比 4 窄，轮询刷新会横向跳字 */
+  font-variant-numeric: tabular-nums;
 }
 
 /* kv 值里的机器值（Nacos 坐标/实例名/host:port/账号）走等宽——它们是可复制、可逐字符
@@ -320,15 +322,18 @@
   min-width: 0;
 }
 
+/* 键灰值亮（2026-11-20，对齐同文件 detail-list 2026-11-19 判例）：dt 降次色只作定位，dd 主色+500 让值先跳出来。 */
 .connection-verification-history-item dt {
   margin-bottom: 2px;
-  color: var(--qh-text);
+  color: var(--qh-text-secondary);
   font-size: var(--infra-font-size-group);
 }
 
 .connection-verification-history-item dd {
   min-width: 0;
   margin: 0;
+  color: var(--qh-text);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 

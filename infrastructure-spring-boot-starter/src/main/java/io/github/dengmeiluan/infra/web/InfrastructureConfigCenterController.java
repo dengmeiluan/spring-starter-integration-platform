@@ -1,9 +1,14 @@
 package io.github.dengmeiluan.infra.web;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
+import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.common.Result;
+import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
@@ -12,8 +17,10 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureErrorVO;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,7 +29,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 服务配置中心只读端点。
@@ -220,5 +230,135 @@ public class InfrastructureConfigCenterController {
                 + ";masked=" + (result != null && result.isMasked())
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));
+    }
+
+    /**
+     * 配置内容全文搜索（2026-11-20 REST 化；编排下沉在服务层，与 MCP search-content
+     * 同一份实现）：「按内容找配置」——改了密码/域名，想知道哪些文件里有。
+     *
+     * <p><b>响应契约（前端已按此实现，字段名不可变）</b>：
+     * {@code { keyword, scannedConfigs, matches:[{ namespaceId, group, dataId,
+     * lineNumber, preview, secretLine }], truncated, errors:[{ dataId, error }], durationMs }}。
+     * 密钥行只回坐标（secretLine=true、preview=null）；命中超 pageSize 或候选超扫描上限
+     * 500 份时 truncated=true。
+     *
+     * <p><b>审计纪律</b>：keyword 很可能**就是被搜的那个密码/口令本身**——只进摘要
+     * （digestKeyword），绝不原文入审计串；matches 片段同理不进审计。
+     */
+    @GetMapping("/search-content")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<Map<String, Object>>> searchContent(
+            @RequestParam String keyword,
+            @RequestParam(required = false) String namespaceId,
+            @RequestParam(required = false) String group,
+            @RequestParam(defaultValue = "20") int pageSize,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "keyword", "namespaceId", "group", "pageSize");
+        if (keyword.trim().isEmpty()) {
+            // 与 @RequestParam 缺参同级的 400：空白关键词没有搜索语义
+            throw new BizException("keyword 必填（配置原文的子串匹配关键词）");
+        }
+        // REST 侧页护栏：默认 20、上限 50（与 MCP search-content 同一副常量语义；
+        // MCP 超限直接 -32602，REST 收敛到上限——两面的既有约定不同，各自保留）
+        int size = pageSize <= 0 ? SEARCH_DEFAULT_PAGE_SIZE
+                : Math.min(pageSize, SEARCH_MAX_PAGE_SIZE);
+        String scope = ";namespace=" + safe(namespaceId)
+                + ";group=" + safe(group)
+                + ";" + auditDigestService.digestKeyword(keyword);
+        auditEnrichment.setResource("action=CONFIG_SEARCH_CONTENT" + scope + ";status=STARTED");
+        ConfigContentSearchResult result =
+                service.searchContent(keyword, namespaceId, group);
+
+        List<Map<String, Object>> matches = new ArrayList<>();
+        List<ConfigContentSearchResult.Match> all = result.getMatches();
+        for (ConfigContentSearchResult.Match match
+                : all.subList(0, Math.min(size, all.size()))) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("namespaceId", match.getNamespaceId());
+            row.put("group", match.getGroup());
+            row.put("dataId", match.getDataId());
+            row.put("lineNumber", match.getLineNumber());
+            // 密钥行 preview=null（坐标-only）：契约要求字段恒在、值可空
+            row.put("preview", match.getPreview());
+            row.put("secretLine", match.isSecretLine());
+            matches.add(row);
+        }
+        List<Map<String, Object>> errors = new ArrayList<>();
+        for (ConfigContentSearchResult.SearchError error : result.getErrors()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("dataId", error.getDataId());
+            row.put("error", error.getError());
+            errors.add(row);
+        }
+        boolean truncated = all.size() > size || result.isScanLimited();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("keyword", keyword.trim());
+        body.put("scannedConfigs", result.getScannedConfigs());
+        body.put("matches", matches);
+        body.put("truncated", truncated);
+        body.put("errors", errors);
+        body.put("durationMs", result.getDurationMs());
+
+        int matchCount = matches.size();
+        auditEnrichment.setOutcomeCounts(matchCount, matchCount, 0, 0);
+        auditEnrichment.setResource("action=CONFIG_SEARCH_CONTENT" + scope
+                + ";scanned=" + result.getScannedConfigs()
+                + ";matchCount=" + all.size()
+                + ";truncated=" + truncated
+                + ";status=SUCCESS");
+        return noStore(Result.ok(body));
+    }
+
+    /** search-content 默认页大小（与 MCP 面同一副护栏）。 */
+    private static final int SEARCH_DEFAULT_PAGE_SIZE = 20;
+    private static final int SEARCH_MAX_PAGE_SIZE = 50;
+
+    /**
+     * 某份配置的当前监听者列表（2026-11-20）：「改了配置，哪些实例还没收到」。
+     *
+     * <p><b>能力探测 + 诚实降级</b>（判例同 /history）：数据面不支持监听者查询时抛
+     * {@code LISTENER_NOT_AVAILABLE}——这里映射 409（请求没错、资源也在，是**当前数据面
+     * 不具备**该能力），与「没有实例在监听」（200 空列表）严格区分，前端不得把前者
+     * 渲染成空列表。映射落在本方法而非共享 Advice：Advice 归全体 infra controller 所有，
+     * 本次的改动面约定不外扩；响应体形状（Result + InfrastructureErrorVO）与 Advice
+     * 逐字段一致，调用方无感。返回类型因此放宽为 {@code ResponseEntity<?>}
+     * （成功体 Result&lt;ListenersVO&gt;、409 体 Result&lt;ErrorVO&gt;，两形并存）。
+     */
+    @GetMapping("/listeners")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<?> listeners(
+            @RequestParam String namespaceId,
+            @RequestParam(required = false) String group,
+            @RequestParam String dataId,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "namespaceId", "group", "dataId");
+        String scope = ";namespace=" + namespaceId
+                + ";group=" + safe(group)
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(dataId);
+        auditEnrichment.setResource("action=CONFIG_LISTENERS" + scope + ";status=STARTED");
+        try {
+            InfrastructureConfigListenersVO result =
+                    service.listConfigListeners(namespaceId, group, dataId);
+            int count = result == null || result.getListeners() == null
+                    ? 0 : result.getListeners().size();
+            auditEnrichment.setOutcomeCounts(count, count, 0, 0);
+            auditEnrichment.setResource("action=CONFIG_LISTENERS" + scope
+                    + ";listenerCount=" + count + ";status=SUCCESS");
+            return noStore(Result.ok(result));
+        } catch (InfrastructureConfigCenterException ex) {
+            if (ex.getErrorCode() != InfrastructureConfigCenterErrorCode.LISTENER_NOT_AVAILABLE) {
+                // 其余错误码（命名空间不可见/超时/不存在）语义与既有端点一致，走 Advice
+                throw ex;
+            }
+            // 409 判例：与「没有监听者」（200 空列表）和「数据面超时」（504）都必须可区分
+            auditEnrichment.setErrorCode(ex.getCode());
+            InfrastructureErrorVO data = new InfrastructureErrorVO(
+                    ex.getCode(), "Config listeners are not available on this data plane");
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .cacheControl(CacheControl.noStore())
+                    .body(new Result<>(HttpStatus.CONFLICT.value(), data.getMessage(), data));
+        }
     }
 }

@@ -3,6 +3,8 @@ import { Alert, Button, Drawer, Progress, Select, Space, Typography } from 'antd
 import { diffConfig, listConfigEntries } from '../../api/configCenter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import SemanticTag, { type SemanticTagTone } from '../../components/SemanticTag';
+import { notify } from '../../components/NoticeHost';
+import { downloadText } from '../table-align/tableExport';
 import { softBreakPoints } from './softBreak';
 import {
   buildGroupDiffPlan,
@@ -55,6 +57,62 @@ const PAIRING_LABEL: Record<string, string> = {
   ENVIRONMENT_NORMALIZED: '环境归一化配对',
   MANUAL: '手动配对',
 };
+
+/**
+ * 导出清单 CSV（2026-11-20 W-P2#6）：把整组对比结果落成可圈选/转发的文件——
+ * 30 行差异在聊天工具里逐条念不如甩一个 CSV。所见即所导（含「只看差异」过滤后的
+ * 视图）；截断事实（黄条）也导出，以 `#` 注释行附在数据末尾，不冒充数据行。
+ * 列口径：组=结论分组（与 KPI 桶同词）；方向=坐标归属侧（仅右的坐标在右侧命名
+ * 空间，其余行——含两侧都有/失败/过程态——坐标锚定左侧文件）；坐标三列即 Nacos
+ * 定位三元组 namespace/group/dataId。
+ */
+const GROUP_DIFF_EXPORT_HEAD = ['组', '方向', 'namespace', 'group', 'dataId'] as const;
+
+/** 结论态 → 「组」列文案（与 KPI 行/结论格同词，Excel 里可按中文直接筛）。 */
+const EXPORT_STATE_LABEL: Record<GroupDiffRowState, string> = {
+  same: '相同',
+  different: '差异',
+  'left-only': '仅左侧有',
+  'right-only': '仅右侧有',
+  error: '对比失败',
+  pending: '待对比',
+  running: '对比中',
+};
+
+/** RFC 4180 最小转义：与 listExport.escapeCell 同口径（该函数模块私有不导出，无法
+    复用；不用 tableExport.csvCell 是因为它全字段包引号——与本域「裸字段省列宽」
+    口径相悖，理由见 listExport 头注释）。 */
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return '"' + value.replace(/"/g, '""') + '"';
+  }
+  return value;
+}
+
+/** 行集 → CSV 文本（纯函数）。行集由调用方决定（当前视图），本函数不过滤不排序。 */
+function groupDiffRowsToCsv(
+  rows: readonly GroupRow[],
+  opts: { group: string; leftNamespaceId: string; rightNamespaceId: string; truncated: boolean; totalFiles: number },
+): string {
+  const lines = [
+    GROUP_DIFF_EXPORT_HEAD.map(escapeCsvCell).join(','),
+    ...rows.map((row) => {
+      const rightOnly = row.state === 'right-only';
+      return [
+        escapeCsvCell(EXPORT_STATE_LABEL[row.state]),
+        rightOnly ? '右' : row.state === 'left-only' ? '左' : '两侧',
+        escapeCsvCell(rightOnly ? opts.rightNamespaceId : opts.leftNamespaceId),
+        escapeCsvCell(opts.group),
+        escapeCsvCell(row.dataId),
+      ].join(',');
+    }),
+  ];
+  if (opts.truncated) {
+    // 截断诚实（与黄条同词）：导出件单独流转时没有黄条陪伴，这行就是截断的自白
+    lines.push(`# 注：该组共 ${opts.totalFiles} 个文件（两侧去重），超出 ${GROUP_DIFF_MAX_FILES} 截断——本清单仅含按 Data ID 序的前 ${GROUP_DIFF_MAX_FILES} 个`);
+  }
+  return lines.join('\n');
+}
 
 export default function GroupDiffDrawer({
   open,
@@ -232,6 +290,29 @@ export default function GroupDiffDrawer({
   const settled = leftRows.filter((row) => row.state !== 'pending' && row.state !== 'running').length;
   const percent = leftRows.length ? Math.round((settled / leftRows.length) * 100) : 0;
 
+  /** 导出清单 CSV（W-P2#6）：所见即所导——「只看差异」开着就导差异视图（toast 说清）；
+      running 中导出也如实（组列写「对比中」），与列表页「空集不禁用、文件自己说话」
+      同口径。下载与 BOM 复用 tableExport.downloadText，对齐列表导出先例。 */
+  const exportGroupDiffCsv = useCallback(() => {
+    if (!group || !leftNamespaceId || !effectiveRight) {
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadText(
+      `config-groupdiff-${group}-${stamp}.csv`,
+      groupDiffRowsToCsv(visibleRows, {
+        group,
+        leftNamespaceId,
+        rightNamespaceId: effectiveRight,
+        truncated: truncation?.truncated ?? false,
+        totalFiles: truncation?.totalFiles ?? visibleRows.length,
+      }),
+      'text/csv',
+      { bom: true },
+    );
+    notify(`已导出 ${visibleRows.length} 条${onlyDiff ? '（只看差异视图）' : ''}`);
+  }, [group, leftNamespaceId, effectiveRight, visibleRows, truncation, onlyDiff]);
+
   const { drawerWidth, startDrawerResize, resetDrawerWidth } =
     // 宽度记忆**复用单文件对比抽屉的既有键**（infra.config.diffDrawer.width.v1）：
     // 两个抽屉都是「对比」视图、默认宽同为 1080，共享一份宽度记忆反而保证两边手感一致；
@@ -264,6 +345,14 @@ export default function GroupDiffDrawer({
             title="隐藏「相同」行，只看 差异 / 仅一侧 / 失败 的行（过程态保留）"
           >
             只看差异（{diffRowCount}）
+          </Button>
+          {/* 导出清单（W-P2#6）：圈选/转发放文件本身，toast 说清导的是当前视图 */}
+          <Button
+            size="small"
+            onClick={exportGroupDiffCsv}
+            title="把当前视图的对比清单导出为 CSV（组/方向 + namespace,group,dataId 坐标，可直接筛）"
+          >
+            导出清单 CSV
           </Button>
         </Space>
       ) : null}

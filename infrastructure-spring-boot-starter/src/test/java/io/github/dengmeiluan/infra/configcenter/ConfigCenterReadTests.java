@@ -598,6 +598,28 @@ public final class ConfigCenterReadTests {
         }
 
         @Test
+        void listHistoryPassesOperatorFieldsThroughWithNullsHonest() {
+            // 2026-11-20 操作人三件：审计定位「这次改动谁做的、从哪台机器」；
+            // 有值透传、缺失保留 null（没记录≠匿名），不伪造占位值
+            when(client.listConfigHistoryPage(any(), anyString(), anyString(), eq("n-qa"),
+                    eq("DEFAULT_GROUP"), eq("app.properties"), eq(1), eq(10)))
+                    .thenReturn(historyPage(Arrays.asList(
+                            new NacosConfigHistoryItem(4021L, "2026-11-19 10:15:30", "a1b2c3",
+                                    "deploy-bot", "10.0.0.9", "U"),
+                            new NacosConfigHistoryItem(4018L, "2026-11-18 09:00:00", "d4e5f6")),
+                            2L, 1));
+
+            InfrastructureConfigHistoryVO vo =
+                    service.listHistory("n-qa", null, "app.properties", 1, 10);
+
+            assertEquals("deploy-bot", vo.getRecords().get(0).getSrcUser());
+            assertEquals("10.0.0.9", vo.getRecords().get(0).getSrcIp());
+            assertEquals("U", vo.getRecords().get(0).getOpType(), "操作类型短码原样透传不翻译");
+            assertNull(vo.getRecords().get(1).getSrcUser(),
+                    "数据面没回填就是 null——不是「匿名」也不是空串");
+        }
+
+        @Test
         void listHistoryPropagatesHistoryNotAvailableInsteadOfEmptyList() {
             when(client.listConfigHistoryPage(any(), anyString(), anyString(), eq("n-qa"),
                     anyString(), anyString(), anyInt(), anyInt()))

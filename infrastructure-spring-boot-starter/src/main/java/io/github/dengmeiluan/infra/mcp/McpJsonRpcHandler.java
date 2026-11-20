@@ -49,9 +49,12 @@ import org.slf4j.LoggerFactory;
  *
  * <p>审计写失败绝不影响工具执行：异常在 {@link McpCallAuditRecorder#record} 内被吞掉。
  *
- * <h3>P3：所有成功 result 统一带 {@code resultType:"complete"}</h3>
- * 2025-06-18 起 MCP 允许「分块/渐进」结果。加这个字段是明确承诺
- * 「这条 result 已经完整，不需要再等更多块」；缺省字段会让严格的客户端挂着等。
+ * <h3>P3 遗产的撤销：{@code resultType} 不再上 wire（2026-11-20）</h3>
+ * 2025-06-18 起 MCP 允许「分块/渐进」结果，本服务曾在所有成功 result 统一补
+ * {@code resultType:"complete"} 承诺「已完整」。但该字段不在任何 MCP 规范版本的
+ * 允许键集里——2026-11-20 zcode（官方 MCP SDK）真机 E2E 实测断连判例：严格模式按
+ * unrecognized key 拒收。已在 {@link #withProtocolFields} 收口点统一清除（含
+ * McpPromptRegistry 自注的遗留），规范本身没有「缺 resultType=还要等」的语义。
  */
 public class McpJsonRpcHandler {
 
@@ -277,7 +280,8 @@ public class McpJsonRpcHandler {
      * （{@link #handle} 递归），按入参顺序收集响应数组。
      *
      * <p>实现取舍——为什么逐条递归而不是把单条逻辑抽出来共享：
-     * 单条链路上的认证、配额预占、审计包裹、{@code resultType} 补齐是一个整体
+     * 单条链路上的认证、配额预占、审计包裹、协议净化（{@code resultType} 清除，
+     * 2026-11-20 起替代原「补齐」）是一个整体
      * （见 {@link #handle} 的调用记录注释），抽一半出来共享就要在两处维护
      * 「哪些事每条都做」的清单——漏一项就是批量下的旁路。递归复用让批量项与
      * 单条请求**字节级同权**：一条调用一条审计、一次 tools/call 一次配额预占，
@@ -386,9 +390,10 @@ public class McpJsonRpcHandler {
         // 留档（billable=true）与「预占了却记不计费」的自相矛盾一并对齐。
         String argsDigest = McpCallAuditRecorder.argsDigest(arguments, objectMapper);
         long invokeStartedAt = System.currentTimeMillis();
+        McpToolDefinition definition;
         Object data;
         try {
-            McpToolDefinition definition = registry.find(tool);
+            definition = registry.find(tool);
             if (definition == null) {
                 throw McpException.toolNotFound(tool);
             }
@@ -432,16 +437,36 @@ public class McpJsonRpcHandler {
                     keyPrefix(principal), tool, action,
                     Long.valueOf(System.currentTimeMillis() - invokeStartedAt));
         }
-        return withProtocolFields(success(id, contentResult(data)), context);
+        return withProtocolFields(success(id, contentResult(data, definition)), context);
     }
 
-    private Map<String, Object> contentResult(Object data) throws JsonProcessingException {
+    /**
+     * tools/call 成功结果的组装：content（text=序列化 JSON 串）+ structuredContent
+     * （同一 JSON 的结构化本体，2026-11-21 判例）。
+     *
+     * <p>2026-11-21 判例（zcode 真机 E2E 最后一关断连）：官方 SDK 严格校验
+     * 「Tool 声明了 outputSchema，则 tools/call 响应必须带 structuredContent」——
+     * 只回 text content 会被拒（实测报文 "Tool infra_session has an output schema
+     * but did not return structured content"）。本服务 R21 起全员声明 outputSchema，
+     * 因此成功路径一律双发。挂载条件：返回根序列化为 JSON 对象（text 以 {@code "{"}
+     * 开头——零额外序列化的根形态判定；null/字符串/数组根防御性跳过，invoker 侧
+     * 不变式「全分支对象返回」保证正常路径不会走到跳过分支）。isError 路径走
+     * {@link #failure}，天然不带 structuredContent（错误没有 schema 可对）。批量
+     * 路径逐条递归本方法所在的单条链路（handleBatch 判例），同款成立。</p>
+     */
+    private Map<String, Object> contentResult(Object data, McpToolDefinition definition)
+            throws JsonProcessingException {
         Map<String, Object> content = new LinkedHashMap<String, Object>();
         content.put("type", "text");
-        content.put("text", objectMapper.writeValueAsString(data));
+        String text = objectMapper.writeValueAsString(data);
+        content.put("text", text);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("content", Collections.singletonList(content));
         result.put("isError", false);
+        if (definition != null && definition.getOutputSchema() != null
+                && text != null && text.startsWith("{")) {
+            result.put("structuredContent", data);
+        }
         return result;
     }
 
@@ -708,8 +733,8 @@ public class McpJsonRpcHandler {
 
     /**
      * {@code logging/setLevel}：校验并存储级别（R27：按当前 principal 的桶），
-     * 返回空 result（MCP 规范的成功形状是空 {@code {}}，外层 {@link #withProtocolFields}
-     * 会统一补 {@code resultType}）。
+     * 返回空 result（MCP 规范的成功形状就是空 {@code {}}；2026-11-20 起
+     * {@link #withProtocolFields} 只清非标键、不再补 {@code resultType}，空即空）。
      *
      * <p>非法/缺失 level 报 {@code -32602}（INVALID_PARAMS）并在消息里给出合法值全集
      * ——与 P0 参数严格化同一条判例：静默回落默认值对模型是陷阱。
@@ -808,6 +833,10 @@ public class McpJsonRpcHandler {
         record.setTransport(context.getTransport());
         record.setKeyId(principal == null ? null : principal.getKeyId());
         record.setKeyName(principal == null ? null : principal.getName());
+        // 2026-11-20 SCOPE 交接：落实时口径快照（McpCallAudit 的字段/DDL/查询链已就绪，
+        // 这里接通）——受限档事故排查时「这把 key 当时是什么口径」不依赖再去密钥台账对时间线
+        // （key 事后被改口径/轮换，账本里的快照仍是调用当时的真值）。
+        record.setCredentialScope(principal == null ? null : principal.getCredentialScope().wireName());
         record.setArgsDigest(argsDigest);
         auditRecorder.record(record);
     }
@@ -890,11 +919,22 @@ public class McpJsonRpcHandler {
     // ───────────────────────── 响应封装 ─────────────────────────
 
     /**
-     * 所有成功 result 统一补 {@code resultType:"complete"}（P3 硬要求）。
+     * 响应收口点（协议净化）：把 result 里的非规范键清出 wire 响应。
      *
-     * <p>为什么放在最外层的响应封装而不是每个 result 各自加：
-     * 加漏一处就会让那个方法的客户端挂在「等更多块」上——而这种缺陷只在
-     * 严格实现的新客户端上复现。集中加，就不可能漏。
+     * <p>2026-11-20 协议净化（第二轮）：{@code resultType:"complete"} 不再上 wire。
+     * 它是 2025-06-18「渐进结果」时代的自设承诺（P3），但不是任何 MCP 规范版本的
+     * 规范字段——zcode（官方 MCP SDK）真机 E2E 实测断连判例：严格模式按
+     * unrecognized key 拒收 result 里的非标键（同日 requestId 判例的 result 内版本）。
+     * 规范没有「缺省 resultType=还要等更多块」的语义，删除零信息损失；「这次调用
+     * 完成」的事实由 JSON-RPC 请求-响应模型本身表达（有 result 就是完了）。
+     * McpPromptRegistry#get 仍自注 resultType（P3 遗留），在这里统一剥掉——
+     * 收口点比对方法逐个删净更稳（批量项也逐条过这里）。</p>
+     *
+     * <p>同日第一轮（保留）：requestId 不进 JSON-RPC 响应体。JSON-RPC 2.0 顶层只认
+     * jsonrpc/id/result|error，非标键会被严格客户端（http transport）按 unrecognized key
+     * 拒收——zcode 实测 86 次连接失败全灭（每次 initialize 响应都被判非法）。id 追踪
+     * 走 X-Request-Id 响应头（McpController 每条路径都回写）与审计 requestId 列，三者同源。
+     * context 参数保留以维持调用形状稳定。</p>
      */
     @SuppressWarnings("unchecked")
     private Map<String, Object> withProtocolFields(Map<String, Object> response, McpCallContext context) {
@@ -902,11 +942,9 @@ public class McpJsonRpcHandler {
             return null;
         }
         Object result = response.get("result");
-        if (result instanceof Map && !((Map<String, Object>) result).containsKey("resultType")) {
-            ((Map<String, Object>) result).put("resultType", "complete");
+        if (result instanceof Map) {
+            ((Map<String, Object>) result).remove("resultType");
         }
-        // requestId 回写到响应体：与响应头同源，客户端把 body 存下来也能关联
-        response.put("requestId", context.getRequestId());
         return response;
     }
 

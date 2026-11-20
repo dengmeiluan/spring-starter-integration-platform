@@ -61,10 +61,13 @@ import { RelativeTime } from '../utils/RelativeTime';
 import EnvTag from '../components/EnvTag';
 import { refreshInfrastructureResourceSingle } from '../api/infrastructure';
 import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue } from '../features/resource-locator/resourcePagePresentation';
-import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent } from '../features/resource-locator/resourceLocatorView';
+import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataLabel, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
 import { credentialFailureRows, scanCoverageBadge } from '../features/resource-locator/scanCoverageView';
 import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH } from './crossModuleNav';
+// 刀4（2026-11-20 资源→配置打通）：复用连接中心 W3 的 cc-* 深链构造——同一 URL 契约
+// 两端共用，不在资源页重拼一份（cc-ns/cc-group/cc-kw 的参数名漂移靠 import 收口）
+import { connectionConfigProfileUrl } from '../features/connections/connectionColumnRenderers';
 import LocatorHero from './LocatorHero';
 import HealthHeatGrid from './HealthHeatGrid';
 import { CommandPalette } from '../components/CommandPalette';
@@ -132,6 +135,25 @@ const SOURCE_KEYWORD_MODE_LABEL: Record<ResourceSourceDescriptor['keywordMode'],
 };
 
 type ResourceDetailTabKey = 'locations' | 'structure' | 'definition' | 'panels' | 'sources';
+
+/* 2026-11-20 资源→配置打通（刀4）：位置行三坐标齐全时构造配置中心深链——复用连接中心
+   W3「查看配置文件」的 connectionConfigProfileUrl（cc-ns/cc-group/cc-kw，接收端
+   configCenterUrlState.readConfigCenterUrlState）。位置 VO 的 group/dataId 是
+   string | null，先窄化再喂（它要求非空 string）；缺任一坐标返回 null，调用方
+   不渲染入口（W3「缺字段不降级成灰项」同一判例）。导航走本页 navigate
+   （reactRouterShim，与 W3 的 navigateInConsole 同实现）；/config-center 不在
+   postCrossModuleNavToHost 的 path 白名单，对齐 W3 判例纯 shim 导航，不扩列。 */
+const locationConfigProfileUrl = (location: {
+  namespaceId?: string | null;
+  group?: string | null;
+  dataId?: string | null;
+}): string | null => {
+  const { namespaceId, group, dataId } = location;
+  if (!namespaceId || !group || !dataId) {
+    return null;
+  }
+  return connectionConfigProfileUrl({ namespaceId, group, dataId });
+};
 
 // displayValue / RESOURCE_COLUMN_SEARCH_TEXT / consolePageType / alertType 已下沉至
 // features/resource-locator/resourcePagePresentation（纯展示助手，便于单测）。
@@ -2071,8 +2093,10 @@ export default function ResourceLocatorPage() {
     const locations = (
       <div className="infra-detail-stack">
         <Descriptions size="small" column={2} colon={false} className="infra-detail-kv" title="身份">
-          {/* 资源名称长值占满一行（单列跨两列），其余短字段双列——与位置卡比例统一 */}
-          <Descriptions.Item label="资源名称" span={2}>{detail.resource.resourceName}</Descriptions.Item>
+          {/* 资源名称长值占满一行（单列跨两列），其余短字段双列——与位置卡比例统一。
+              值包 <code>：与抽屉头部 .infra-resource-drawer-name 同一 mono/600 口径，
+              同一标识不再两套字体（.infra-detail-kv code 已有） */}
+          <Descriptions.Item label="资源名称" span={2}><code>{detail.resource.resourceName}</code></Descriptions.Item>
           <Descriptions.Item label="资源类型">{resourceTypeLabel(detail.resource.resourceType)}</Descriptions.Item>
           <Descriptions.Item label="产品">{productTypeLabel(detail.resource.productType)}</Descriptions.Item>
         </Descriptions>
@@ -2340,7 +2364,34 @@ export default function ResourceLocatorPage() {
                 </Descriptions>
                 {metadataRows.length ? (
                   <dl className="infrastructure-detail-list">
-                    {metadataRows.map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
+                    {metadataRows.map((row) => {
+                      // 元数据分层：命名空间/Nacos 坐标是可逐字符核对的机器值——<code> 等宽
+                      // （.infrastructure-detail-list code 已有）+ 一键复制（对齐上方实例名/父级
+                      // 路径先例）；复制原始坐标值，不带合并行的全角括号注释；
+                      // 安全属性等人类可读值保持裸文本
+                      const machineCopy = row.label === metadataLabel('namespace')
+                        ? location.namespace || location.namespaceId || ''
+                        : row.label === metadataLabel('nacosCoordinate')
+                          ? [location.group, location.dataId].filter(Boolean).join(',')
+                          : null;
+                      return (
+                        <div key={row.label}>
+                          <dt>{row.label}</dt>
+                          <dd>
+                            {machineCopy !== null ? (
+                              <Space size={4}>
+                                <code>{row.value}</code>
+                                <Button
+                                  size="small" type="text" icon={<CopyOutlined />}
+                                  aria-label={`复制${row.label}`}
+                                  onClick={() => void copySafeIdentifier(machineCopy, row.label)}
+                                />
+                              </Space>
+                            ) : row.value}
+                          </dd>
+                        </div>
+                      );
+                    })}
                   </dl>
                 ) : null}
                 {/* 1.0.19 来源配置穷举：同一物理位置被 N 个连接配置声明时全量列出（不再合并猜一个），
@@ -2362,6 +2413,22 @@ export default function ResourceLocatorPage() {
                             aria-label={`复制 dataId ${source.dataId}`}
                             onClick={() => void copySafeIdentifier(source.dataId || '', 'dataId')}
                           />
+                        ) : null}
+                        {/* 刀4（2026-11-20）：坐标齐全才渲染入口（W3 判例：缺字段不降级成灰项）；
+                            onClick 内重算一次与 W3 行菜单同形态 */}
+                        {locationConfigProfileUrl(source) ? (
+                          <Button
+                            type="link"
+                            size="small"
+                            onClick={() => {
+                              const target = locationConfigProfileUrl(source);
+                              if (target) {
+                                navigate(target);
+                              }
+                            }}
+                          >
+                            查看配置
+                          </Button>
                         ) : null}
                         <Button
                           type="link"
@@ -2932,7 +2999,7 @@ export default function ResourceLocatorPage() {
     defColWidths, defResizeProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
     definitionNeedle, definitionView,
     detail, detailTabKey, goConnections, idxScrollX, loadDatabaseTables, loadDefinition, loadTableMetadata,
-    locationsExpanded, navigatePanelTarget, openConsole, openDetail,
+    locationsExpanded, navigate, navigatePanelTarget, openConsole, openDetail,
     refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
     runRefresh, runRefreshSingle, runVerify, selectVariant, selectedResourceKey, selectedVariantId,
     sessionExpired, showAllTablesOfDatabase, structureView, tableMetadata, tableMetadataErrorCode,
@@ -2973,6 +3040,19 @@ export default function ResourceLocatorPage() {
   const sourceListForPopover = useMemo(
     () => sourcePickerView(sourceDescriptors, sourceFilter, sourceReveal),
     [sourceDescriptors, sourceFilter, sourceReveal],
+  );
+  /*
+   * 2026-11-20：页头「多源 N」弹层与读数带「来源」弹层是同一来源维度的两个入口——
+   * 检索/分批复用 sourcePickerView 且共用同一对 state（这里筛过、那边同步聚焦，一致的取景）。
+   * sourceCounts 的量纲是 logicalCount，适配成 sourcePickerView 的 itemCount 口径。
+   */
+  const sourceCountsForPicker = useMemo(
+    () => sourcePickerView(
+      (catalogStats?.sourceCounts || []).map((source) => ({ ...source, itemCount: source.logicalCount })),
+      sourceFilter,
+      sourceReveal,
+    ),
+    [catalogStats, sourceFilter, sourceReveal],
   );
 /*
  * 2026-11-18：四个读数在拿不到数据时就显示「—」，但「—」本身不解释原因——
@@ -3155,7 +3235,17 @@ const readoutHints = {
                 placement="bottomLeft"
                 content={(
                   <div className="infra-source-filter-list">
-                    {catalogStats!.sourceCounts!.map((source) => {
+                    {/* 2026-11-20：与读数带「来源」弹层对齐——同一维度两个入口共用检索+分批，
+                        此前全量铺开，来源多时弹层数屏长（读数带弹层 2026-11-18 已修，这里补齐） */}
+                    <Input
+                      allowClear
+                      size="small"
+                      style={{ marginBottom: 4 }}
+                      placeholder="按来源名搜索"
+                      value={sourceFilter}
+                      onChange={(event) => { setSourceFilter(event.target.value); setSourceReveal(SOURCE_REVEAL_STEP); }}
+                    />
+                    {sourceCountsForPicker.visible.map((source) => {
                       const active = (query.sourceIds || []).includes(source.sourceId);
                       const descriptor = sourceDescriptorById.get(source.sourceId);
                       // 来源约定摘要单行省略（CSS ellipsis）时悬停给全串——口径与显示同串，不另编说明
@@ -3191,6 +3281,18 @@ const readoutHints = {
                         </div>
                       );
                     })}
+                    {sourceCountsForPicker.remaining > 0 ? (
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => setSourceReveal((prev) => prev + SOURCE_REVEAL_STEP)}
+                      >
+                        显示更多（还有 {sourceCountsForPicker.remaining} 个）
+                      </Button>
+                    ) : null}
+                    {sourceCountsForPicker.total === 0 ? (
+                      <Typography.Text type="secondary">没有匹配的来源</Typography.Text>
+                    ) : null}
                     {query.sourceIds?.length ? (
                       <button
                         type="button"

@@ -235,8 +235,12 @@ class McpProtocolSurfaceTest {
                 .andExpect(header().string(McpCallContext.REQUEST_ID_HEADER, "client-trace-42"))
                 .andReturn();
         assertEquals("client-trace-42", store.rows.get(0).getRequestId());
-        assertTrue(result.getResponse().getContentAsString().contains("client-trace-42"),
-                "响应体也带同一个 id（客户端存下 body 也能关联）");
+        // 2026-11-20 协议净化随迁：requestId 曾回写响应体顶层（与响应头同源），但 JSON-RPC 2.0
+        // 顶层只认 jsonrpc/id/result|error，非标键被严格客户端（zcode 等 http transport）按
+        // unrecognized key 拒收（实测 86 次连接失败）——id 关联只走 X-Request-Id 响应头（上面
+        // 已断言）与审计 requestId（上一句已断言），协议体保持纯净。
+        assertFalse(result.getResponse().getContentAsString().contains("client-trace-42"),
+                "requestId 只走响应头/审计，不得进 JSON-RPC 响应体");
     }
 
     @Test
@@ -366,8 +370,9 @@ class McpProtocolSurfaceTest {
         assertNotNull(result.get("capabilities"));
         assertNotNull(result.get("instructions"));
         assertNotNull(result.get("recommendedTools"));
-        assertEquals("complete", result.get("resultType"),
-                "成功 result 一律带 resultType=complete");
+        // 2026-11-20 判例随迁：resultType 非 MCP 规范字段（server/discover 是自有扩展方法，
+        // 这里同样不上 wire）——zcode 严格模式按 unrecognized key 拒收（同 requestId 判例）。
+        assertNull(result.get("resultType"), "resultType 是非规范键，不得上 wire");
         assertEquals("private", result.get("cacheScope"));
     }
 
@@ -398,6 +403,103 @@ class McpProtocolSurfaceTest {
         assertNotNull(fallback.get("fallbackReason"), "回落必须如实告知，不能静默");
     }
 
+    /**
+     * 2026-11-20 判例（zcode 真机 E2E 断连，同 requestId 判例）：官方 MCP SDK 的 zod
+     * 严格校验每个响应的 result——非规范键（如曾经的 {@code resultType:"complete"}）
+     * 按 unrecognized key 拒收，客户端直接断连。本测试逐方法对照 MCP 规范允许键集：
+     * result 里出现的每个键都必须在白名单内（规范键缺席是合法的——它们是可选字段）。
+     *
+     * <p>initialize 与 server/discover 不在本表：initialize 已按同判例单独净化过
+     * （supportedVersions 是有意保留的声明式扩展，由测试与 stdio 桥消费）；
+     * server/discover 是本服务的自有扩展方法，严格客户端不会调它。</p>
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void wireResultsCarryOnlyMcpSpecKeys() throws Exception {
+        McpProperties properties = properties();
+        // resources/read 走平台链接空列表桩（只验形状不验数据面）
+        InfrastructurePlatformLinkService links = mock(InfrastructurePlatformLinkService.class);
+        org.mockito.Mockito.when(links.list())
+                .thenReturn(java.util.Collections.<io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO>emptyList());
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                new McpResourceReader(mock(InfrastructureConnectionService.class),
+                        mock(InfrastructureResourceLocatorService.class), links, JSON),
+                okDispatcher());
+
+        Map<String, Set<String>> allowedByMethod = new LinkedHashMap<String, Set<String>>();
+        allowedByMethod.put("ping", new HashSet<String>());
+        allowedByMethod.put("tools/list", new HashSet<String>(Collections.singletonList("tools")));
+        allowedByMethod.put("resources/list", new HashSet<String>(Collections.singletonList("resources")));
+        allowedByMethod.put("resources/templates/list",
+                new HashSet<String>(Collections.singletonList("resourceTemplates")));
+        allowedByMethod.put("resources/read", new HashSet<String>(Collections.singletonList("contents")));
+        allowedByMethod.put("prompts/list", new HashSet<String>(Collections.singletonList("prompts")));
+        allowedByMethod.put("prompts/get", new HashSet<String>(Arrays.asList("description", "messages")));
+        allowedByMethod.put("tools/call", new HashSet<String>(Arrays.asList("content", "isError", "structuredContent")));
+        allowedByMethod.put("completion/complete", new HashSet<String>(Collections.singletonList("completion")));
+        allowedByMethod.put("logging/setLevel", new HashSet<String>());
+
+        Map<String, String> bodies = new LinkedHashMap<String, String>();
+        bodies.put("ping", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}");
+        bodies.put("tools/list", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
+        bodies.put("resources/list", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/list\"}");
+        bodies.put("resources/templates/list",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/templates/list\"}");
+        bodies.put("resources/read",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"infra://platform-links\"}}");
+        bodies.put("prompts/list", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/list\"}");
+        bodies.put("prompts/get", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/get\",\"params\":{\"name\":\""
+                + McpPromptRegistry.WHERE_AVAILABLE + "\"}}");
+        bodies.put("tools/call", callBody("infra_connections", "list"));
+        bodies.put("completion/complete",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"completion/complete\",\"params\":"
+                        + "{\"ref\":{\"type\":\"ref/prompt\"}}}");
+        bodies.put("logging/setLevel",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"logging/setLevel\",\"params\":{\"level\":\"info\"}}");
+
+        for (Map.Entry<String, String> entry : bodies.entrySet()) {
+            Map<String, Object> response = (Map<String, Object>) handler.handle(entry.getValue(),
+                    "Bearer " + TOKEN);
+            assertNull(response.get("error"), entry.getKey() + " 应成功：" + response);
+            Map<String, Object> result = (Map<String, Object>) response.get("result");
+            Set<String> unexpected = new java.util.LinkedHashSet<String>(result.keySet());
+            unexpected.removeAll(allowedByMethod.get(entry.getKey()));
+            assertTrue(unexpected.isEmpty(), entry.getKey() + " 的 result 带非规范键 "
+                    + unexpected + "（2026-11-20 zcode 判例：unrecognized key 直接断连），"
+                    + "完整 result=" + result.keySet());
+        }
+    }
+
+    /**
+     * 2026-11-21 判例（zcode 真机 E2E 最后一关断连）：官方 SDK 严格校验
+     * 「Tool 声明了 outputSchema，则 tools/call 响应必须带 structuredContent」——
+     * 只回 text content 会被拒收断连（实测报文 "Tool infra_session has an output
+     * schema but did not return structured content"）。本服务 R21 起全员声明
+     * outputSchema，因此所有成功 tools/call 必须同发 content + structuredContent，
+     * 且两者是同一 JSON（text=序列化串，structuredContent=结构化本体，客户端两条
+     * 解析路径读到同一事实）。isError 路径不带 structuredContent（错误没有 schema 可对）。
+     * 批量路径逐条递归单条链路（handleBatch 判例），同款成立，不另测。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void toolsCallWithOutputSchemaCarriesStructuredContentIdenticalToText() throws Exception {
+        McpProperties properties = properties();
+        McpJsonRpcHandler handler = handler(properties, new InMemoryMcpCallAuditStore(),
+                reader(properties), okDispatcher());
+        Map<String, Object> response = (Map<String, Object>) handler.handle(
+                callBody("infra_connections", "list"), "Bearer " + TOKEN);
+        assertNull(response.get("error"), "应成功：" + response);
+        Map<String, Object> result = (Map<String, Object>) response.get("result");
+        assertNotNull(result.get("structuredContent"),
+                "2026-11-21 zcode 判例：声明 outputSchema 的工具必须带 structuredContent，否则断连");
+        List<?> content = (List<?>) result.get("content");
+        assertEquals(1, content.size());
+        String text = String.valueOf(((Map<?, ?>) content.get(0)).get("text"));
+        assertEquals(JSON.readTree(text),
+                JSON.readTree(JSON.writeValueAsString(result.get("structuredContent"))),
+                "text content 与 structuredContent 必须是同一 JSON（两条解析路径同一事实）");
+    }
+
     // ───────────────── 2026-11-19 R20：logging/setLevel（会话日志级别） ─────────────────
 
     @Test
@@ -414,10 +516,11 @@ class McpProtocolSurfaceTest {
             assertNull(response.get("error"), "合法级别 " + level + " 不得报错");
             @SuppressWarnings("unchecked")
             Map<String, Object> result = (Map<String, Object>) response.get("result");
-            // setLevel 的 result 本体必须是空 {}：resultType 是外层 withProtocolFields 统一补的
-            assertEquals(Collections.singleton("resultType"), result.keySet(),
-                    "MCP 规范的成功形状是空 {}（resultType 由外层统一补）");
-            assertEquals("complete", result.get("resultType"));
+            // setLevel 的 result 本体必须是空 {}（MCP 规范的成功形状）。2026-11-20 判例随迁：
+            // resultType 非 MCP 规范字段（zcode 严格模式按 unrecognized key 断连），
+            // withProtocolFields 收口点已从「补 resultType」改为「清除非标键」。
+            assertTrue(result.isEmpty(),
+                    "MCP 规范的成功形状是空 {}，resultType 已按 2026-11-20 判例下线，实际=" + result.keySet());
             assertEquals(level, handler.getLogLevel(), "级别必须随 handler 实例存储（可观测）");
         }
     }
@@ -599,7 +702,9 @@ class McpProtocolSurfaceTest {
         assertNull(response.get("error"), "应读通：" + response);
         @SuppressWarnings("unchecked")
         Map<String, Object> result = (Map<String, Object>) response.get("result");
-        assertEquals("complete", result.get("resultType"));
+        // 2026-11-20 判例随迁：resources/read 的规范键集是 contents（+可选 structuredContent/_meta），
+        // resultType 已从 wire 下线（zcode 严格模式按 unrecognized key 断连）。
+        assertFalse(result.containsKey("resultType"), "resultType 是非规范键，不得上 wire");
         assertEquals(1, ((List<?>) result.get("contents")).size());
 
         McpCallAudit row = store.rows.get(store.rows.size() - 1);
@@ -730,8 +835,9 @@ class McpProtocolSurfaceTest {
                 .andExpect(jsonPath("$[0].id").value(1))
                 .andExpect(jsonPath("$[0].result.tools[0].name").exists())
                 .andExpect(jsonPath("$[1].id").value(2))
-                // 批量项与单条同权：resultType 补齐逻辑一条不能少
-                .andExpect(jsonPath("$[1].result.resultType").value("complete"));
+                // 批量项与单条同权：2026-11-20 判例随迁——resultType 已从 wire 下线
+                //（zcode 严格模式按 unrecognized key 断连），批量项与单条一样保持协议体纯净。
+                .andExpect(jsonPath("$[1].result.resultType").doesNotExist());
     }
 
     /** 批内 notification（无 id 的合法请求项）不产生响应项，其余项序号前移补位。 */

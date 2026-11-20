@@ -252,7 +252,8 @@ public class McpKeyService {
         record.setExpiresAt(expiresAt);
 
         // 先记账再落库：签发本身也要在 auditLog 里留下「谁发的」，一次写入写完
-        appendAudit(record, "create", caller, now);
+        // 2026-11-20 G4：create 条目带签出档——「什么时候发了一把什么口径的 key」是追问的起点
+        appendAudit(record, "create", caller, now, credentialScope.wireName());
         store.create(record);
         audit(caller, "key.create", true, "id=" + record.getId() + " owner=" + owner);
         return new Issued(record, secret);
@@ -267,6 +268,9 @@ public class McpKeyService {
         long now = clock.getAsLong();
         assertUsable(record, now);
         McpKeySpec request = spec == null ? new McpKeySpec() : spec;
+        // 2026-11-20 G4：改前口径必须在任何改动之前取走——update 条目要记「改前→改后」，
+        // 只记改后无法回答「口径是什么时候从哪档变过来的」
+        String scopeBefore = McpCredentialScope.ofStored(record.getCredentialScope()).wireName();
 
         McpKeyRole role = McpKeyRole.parse(record.getRole());
         if (role == null) {
@@ -302,7 +306,8 @@ public class McpKeyService {
             record.setExpiresAt(resolveExpiresAt(request.getExpiresInDays(), role, now));
         }
 
-        appendAudit(record, "update", caller, now);
+        appendAudit(record, "update", caller, now,
+                scopeBefore + "->" + McpCredentialScope.ofStored(record.getCredentialScope()).wireName());
         store.update(record);
         audit(caller, "key.update", true, "id=" + record.getId());
         return record;
@@ -324,7 +329,9 @@ public class McpKeyService {
         record.setKeyHash(sha256Hex(secret));
         record.setSecretEncrypted(cipher.encrypt(secret));
 
-        appendAudit(record, "rotate", caller, now);
+        // 2026-11-20 G4：rotate 明记「口径保留」——轮换换凭据不换边界，留档要说得出来
+        appendAudit(record, "rotate", caller, now,
+                McpCredentialScope.ofStored(record.getCredentialScope()).wireName() + "(轮换保留)");
         store.update(record);
         audit(caller, "key.rotate", true, "id=" + record.getId());
         return new Issued(record, secret);
@@ -341,7 +348,7 @@ public class McpKeyService {
         if (revoked == null) {
             throw McpKeyException.notFound(id);
         }
-        appendAudit(revoked, "revoke", caller, now);
+        appendAudit(revoked, "revoke", caller, now, null);
         store.update(revoked);
         audit(caller, "key.revoke", true, "id=" + revoked.getId());
         return revoked;
@@ -768,6 +775,10 @@ public class McpKeyService {
                 // 2026-11-20：回落路径的行也带 argsDigest 键（null）——REST 面的行形状
                 // 按同一份 toMap 契约稳定，前端不必按 source 分支取字段。
                 row.put("argsDigest", null);
+                // 2026-11-20 G4：回落行补口径（归一化 wire 名，存量 null 按 full 解释）。
+                // recentCalls 预览没有快照可谈，key 记录就是它唯一的事实源；且该路径
+                // 只有 store key 会进来（yml key 不计量），不存在 yml 口径缺失问题。
+                row.put("credentialScope", McpCredentialScope.ofStored(record.getCredentialScope()).wireName());
                 rows.add(row);
             }
         }
@@ -1012,18 +1023,43 @@ public class McpKeyService {
     }
 
     /**
-     * 口径严格校验（签发/改口径链）：空 = full 默认档；给了就必须命中四档
-     * （报错风格与 {@link #invalidRole} 同款——报文带合法值全集）。
+     * 口径严格校验（签发/改口径链）：空 = 跟走全局默认档（未配置时 full，2026-11-20 G3）；
+     * 给了就必须命中四档（报错风格与 {@link #invalidRole} 同款——报文带合法值全集）。
      */
-    private static McpCredentialScope requireCredentialScope(String raw) {
+    private McpCredentialScope requireCredentialScope(String raw) {
         if (!StringUtils.hasText(raw)) {
-            return McpCredentialScope.FULL;
+            return defaultCredentialScope();
         }
         McpCredentialScope parsed = McpCredentialScope.parseStrict(raw);
         if (parsed == null) {
             throw McpKeyException.invalidRequest("credentialScope=\"" + raw + "\" 无法识别：合法值是 "
                     + McpCredentialScope.wireNames()
-                    + "（留空 = full 默认档，即现状口径）");
+                    + "（留空 = 跟走全局默认档 infrastructure.mcp.default-credential-scope，"
+                    + "未配置时为 full）");
+        }
+        return parsed;
+    }
+
+    /**
+     * 全局默认口径解析（2026-11-20 G3）：未配置 = full（存量宿主零变化）；
+     * 非空但未知 → WARN 后回落 full。
+     *
+     * <p>为什么 WARN 而不是拒绝签发：默认档是**缺省**不是**入参**，签发人并不知道
+     * 宿主配过它——把配置错误报成签发人的 400 会让人摸不着头脑。但静默回落等于
+     * 「以为全仓 endpoint、实际签了把 full」，所以日志必须喊出来（判例与 G2 yml key
+     * 的 {@code McpAccessService#configKeyScope} 同款：行为回落、日志喊话）。
+     */
+    private McpCredentialScope defaultCredentialScope() {
+        String raw = properties.getDefaultCredentialScope();
+        if (!StringUtils.hasText(raw)) {
+            return McpCredentialScope.FULL;
+        }
+        McpCredentialScope parsed = McpCredentialScope.parseStrict(raw);
+        if (parsed == null) {
+            log.warn("[Infrastructure] infrastructure.mcp.default-credential-scope=\"{}\" 无法识别"
+                    + "（合法值：{}），签发缺省回落 full——请改正配置",
+                    raw, McpCredentialScope.wireNames());
+            return McpCredentialScope.FULL;
         }
         return parsed;
     }
@@ -1134,12 +1170,23 @@ public class McpKeyService {
         }
     }
 
-    private void appendAudit(McpKeyRecord record, String action, Caller caller, long now) {
+    /**
+     * 管理动作进记录内 auditLog（30 条尾巴给面板看）。
+     *
+     * <p>2026-11-20 G4 起 {@code credentialScope} 携带口径事实，仍是一个扁平字符串键
+     * （不新造容器）：create 记签出档、update 记「改前-&gt;改后」、rotate 记
+     * 「档(轮换保留)」；revoke 不动口径，传 null 即维持既有条目形状。
+     */
+    private void appendAudit(McpKeyRecord record, String action, Caller caller, long now,
+                             String credentialScope) {
         Map<String, Object> entry = new LinkedHashMap<String, Object>();
         entry.put("action", action);
         entry.put("actor", caller.getUsername());
         entry.put("role", caller.getRole().name());
         entry.put("at", Long.valueOf(now));
+        if (credentialScope != null) {
+            entry.put("credentialScope", credentialScope);
+        }
         record.getAuditLog().add(entry);
         trimTail(record.getAuditLog(), AUDIT_LOG_LIMIT);
     }

@@ -517,3 +517,56 @@ test('W8：xns 面板组行「对比」直达——预填左 ns + 走整组对�
   assert.doesNotMatch(diffSlice, /setActiveGroup\(/, '对比直达不该改 activeGroup（浏览位置被弹层动作改写）');
   assert.doesNotMatch(diffSlice, /setXnsMode\(/, '对比直达不该退出 xns 模式');
 });
+
+// ── W-CFG-FE 批次（2026-11-20：A1 筛选名看不全 / A2 左栏平铺 / A3 ⌘K 固定宽 /
+//    C8 diff 候选单页缺位）——斥候 A 审计四处锚点的接线锁 ──────────────────
+{
+const pageCfgFe = stripComments(readFileSync(
+  new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n'));
+
+test('A1：分组下拉选中值被截断——外层 Tooltip 给完整名（R55 范式，未选中空串不弹）', () => {
+  // 锚在分组 Select 段（aria-label 定位），别处 Tooltip 不算数
+  const at = pageCfgFe.indexOf('aria-label="按分组筛选配置"');
+  assert.ok(at > 0, '找不到分组筛选 Select');
+  const slice = pageCfgFe.slice(at - 200, at + 1400);
+  assert.match(slice, /<Tooltip title=\{selectedGroupFullLabel\}>/, '分组 Select 没有外层 Tooltip 包裹');
+  // 完整名含条数后缀（与选中值同形：`group (count)`），未选中（全部分组）给空串
+  assert.match(
+    pageCfgFe,
+    /const selectedGroupFullLabel = activeGroup\s*\?\s*`\$\{activeGroup\}\$\{selectedGroupCount !== undefined \? ` \(\$\{selectedGroupCount\}\)` : ''\}`\s*: '';/,
+    'Tooltip 完整名没有从 activeGroup + 条数派生（或未选中没有空串分支——空 title 才不弹）',
+  );
+});
+
+test('A2：左栏分组分批渲染——首批 30（复用 XNS_REVEAL_STEP）+ 显示更多 + 视图变化重置', () => {
+  // 渲染集必须经 railReveal 截断（数据判定仍吃全量 railGroups）
+  assert.match(pageCfgFe, /railGroups\.slice\(0, railReveal\)\.map/, '左栏分组仍在全量平铺（生产 239 组铺满左栏）');
+  // 步长复用 XNS_REVEAL_STEP（同值同语义，两处各写 30 会漂移）
+  assert.match(pageCfgFe, /setRailReveal\(\(current\) => current \+ XNS_REVEAL_STEP\)/, '「显示更多」没有复用 XNS_REVEAL_STEP 步长');
+  assert.match(pageCfgFe, /显示更多分组（还有 \{railGroups\.length - railReveal\} 个）/, '缺「显示更多分组」出口（余量必须如实计数）');
+  // 视图定义参数任一变化回初始量（换一屏数据还停在旧展开量=「筛了没反应」观感）
+  assert.match(
+    pageCfgFe,
+    /setRailReveal\(XNS_REVEAL_STEP\);\s*\}, \[activeNamespaceId, groupFilter, railPrefix\]\);/,
+    'railReveal 重置 effect 缺失（或依赖没覆盖 ns/筛选词/前缀族）',
+  );
+});
+
+test('A3：⌘K Modal 宽度随视口收缩——不许固定 520px 溢出窄 iframe', () => {
+  assert.match(pageCfgFe, /width="min\(520px, 100vw\)"/, '⌘K Modal 仍是固定宽度——<520px 视口横向被裁');
+});
+
+test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200 条不再缺下半段）', () => {
+  // 锚在 diff 候选 effect 段（fetchCandidatePage 是本段专属名）
+  const at = pageCfgFe.indexOf('const fetchCandidatePage = (pageNum: number)');
+  assert.ok(at > 0, '找不到 diff 候选取数段');
+  const slice = pageCfgFe.slice(at - 300, at + 1500);
+  assert.match(slice, /Math\.ceil\(first\.total \/ 200\)/, '没有按首页 total 算余页数（单页取数的病根）');
+  assert.match(slice, /Promise\.all\(rest\)/, '余页没有并行发（串行递归全压在用户等待上——loadEntries 已裁决过）');
+  assert.match(slice, /setDiffCandidates\(all\.map\(\(entry\) => entry\.dataId\)\)/, '候选装配被改动');
+  // 防御：页数上限仍在（防后端 total 异常时失控）
+  assert.match(slice, /MAX_DIFF_CANDIDATE_PAGES/, '页数上限守卫被删');
+});
+}

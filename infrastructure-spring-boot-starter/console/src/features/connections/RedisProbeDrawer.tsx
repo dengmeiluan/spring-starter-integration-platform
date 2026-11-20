@@ -105,7 +105,10 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
                 <dl className="infrastructure-detail-grid">
                   <div><dt>连通性</dt><dd>{probePresentation.reachableText}</dd></div>
                   <div><dt>命中 Key 数</dt><dd>{probePresentation.matchedKeys}</dd></div>
-                  {probeResult?.type ? <div><dt>Key 类型</dt><dd className="infra-mono">{probeResult.type}</dd></div> : null}
+                  {/* Key 类型（string/hash/zset…）是机器枚举值，包 <code> 走等宽——原
+                      className="infra-mono" 全仓 CSS 无定义（死类），实际渲染正文字体；
+                      detail-grid 内 code 已有 --qh-mono 规则（detail-drawer.css）。 */}
+                  {probeResult?.type ? <div><dt>Key 类型</dt><dd><code>{probeResult.type}</code></dd></div> : null}
                   {probeResult?.ttlSeconds != null ? (
                     <div><dt>TTL</dt><dd>{Number(probeResult.ttlSeconds) < 0 ? '永久' : `剩余 ${Number(probeResult.ttlSeconds).toLocaleString()} 秒`}</dd></div>
                   ) : null}

@@ -175,4 +175,19 @@ test('只看差异过滤（2026-11-20 W16）：只藏 same，过程态与四类�
     // 清单每侧一页 200（服务端 MAX_PAGE_SIZE），不许写更大的 pageSize
     assert.doesNotMatch(drawer, /pageSize:\s*(?:2\d\d\d|[3-9]\d\d|\d{4,})/, 'pageSize 超过服务端单页上限 200');
   });
+
+  test('导出清单 CSV（2026-11-20 W-P2#6）：所见即所导、截断标注随文件、复用 downloadText + BOM', () => {
+    // 按钮挂在汇总区（extra，与「只看差异」同区）
+    assert.match(drawer, /导出清单 CSV/, '汇总区缺「导出清单 CSV」钮');
+    // 列口径：组（结论分组）/方向（坐标归属侧）+ Nacos 定位三元组
+    assert.match(drawer, /GROUP_DIFF_EXPORT_HEAD = \['组', '方向', 'namespace', 'group', 'dataId'\]/,
+      '导出表头不是「组/方向/namespace/group/dataId」列集');
+    // 所见即所导：行集取当前视图（visibleRows——「只看差异」开着就导差异视图），不是全量 rows
+    assert.match(drawer, /groupDiffRowsToCsv\(visibleRows,/, '导出行集必须取当前视图 visibleRows');
+    // 截断诚实：截断事实以 `#` 注释行随文件导出（导出件单独流转没有黄条陪伴）
+    assert.match(drawer, /lines\.push\(`# 注：该组共 \$\{opts\.totalFiles\} 个文件/, '截断标注没有随导出');
+    // 下载复用 tableExport.downloadText 且带 BOM（Excel 靠 BOM 认 UTF-8，对齐列表导出先例）
+    assert.match(drawer, /import \{ downloadText \} from '\.\.\/table-align\/tableExport';/, '没有复用 tableExport.downloadText');
+    assert.match(drawer, /'text\/csv',\s*\{ bom: true \}/, 'CSV 下载必须带 bom: true');
+  });
 }

@@ -61,6 +61,18 @@ public class McpProperties {
     /** 持 {@code infra:mcp:key:manage-all} 的身份（宿主 ADMIN 的投影）的活跃 key 上限。 */
     private int adminMaxKeysPerOwner = 100;
 
+    /**
+     * 全局默认凭据口径（2026-11-20 G3，四档 wire 名之一：full / endpoint-account /
+     * endpoint / meta；默认 null = full）。
+     *
+     * <p>为什么要有全局默认：口径逐把显式给的话，宿主「所有新 key 一律 endpoint」的
+     * 诉求要靠签发人每次记得传——漏传一次就是一把 full key。配了它，签发**缺省**跟走；
+     * spec 显式给值（含显式 full）仍逐把生效，已签 key 不追溯。留空 = full，
+     * 存量宿主升级零变化；配了未知值由签发链 WARN 后回落 full（判例见
+     * {@code McpKeyService#defaultCredentialScope}），不阻断签发。
+     */
+    private String defaultCredentialScope;
+
     public String getPath() {
         return path;
     }
@@ -146,6 +158,14 @@ public class McpProperties {
         this.adminMaxKeysPerOwner = adminMaxKeysPerOwner;
     }
 
+    public String getDefaultCredentialScope() {
+        return defaultCredentialScope;
+    }
+
+    public void setDefaultCredentialScope(String defaultCredentialScope) {
+        this.defaultCredentialScope = defaultCredentialScope;
+    }
+
     /** 单个 MCP API-key。permissions 为 infra:* 权限串（如 infra:resource-locator:view）。 */
     public static class Key {
 
@@ -153,6 +173,15 @@ public class McpProperties {
         private String token;
         private List<String> permissions = new ArrayList<>();
         private boolean allowWrite = false;
+        /**
+         * 凭据口径（2026-11-20，四档 wire 名：full / endpoint-account / endpoint / meta）。
+         *
+         * <p>为什么 yml key 也要有：四档口径此前只随面板签发的 store key 走，yml bootstrap key
+         * 一律 full——宿主用 bootstrap key 接外包/排障工单时没有第二层可收。
+         * 留空 = full（存量 key 行为零变化）；非空但未知由装配侧 WARN 后回落 full
+         * （判例见 {@code McpAccessService#principalFromConfig}），不阻断启动。
+         */
+        private String credentialScope;
 
         public String getName() {
             return name;
@@ -184,6 +213,14 @@ public class McpProperties {
 
         public void setAllowWrite(boolean allowWrite) {
             this.allowWrite = allowWrite;
+        }
+
+        public String getCredentialScope() {
+            return credentialScope;
+        }
+
+        public void setCredentialScope(String credentialScope) {
+            this.credentialScope = credentialScope;
         }
     }
 }

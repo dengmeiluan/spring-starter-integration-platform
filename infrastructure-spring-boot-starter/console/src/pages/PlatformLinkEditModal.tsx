@@ -202,6 +202,9 @@ export default function PlatformLinkEditModal({
             placeholder="如 hermes / loki / sonar；可输入新分组"
             filterOption={(input, option) =>
               (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
+            /* 弹层随内容放宽（W-P2#3）：分组名可达 64 字符，等宽弹层（默认=触发框宽）会把
+               长建议项截断且无 title——false=按内容自适应，与仓内 Select 同款范式 */
+            popupMatchSelectWidth={false}
           />
         </Form.Item>
         <Form.Item

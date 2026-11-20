@@ -49,14 +49,16 @@ public class McpToolRegistry {
                         + "（get，只读：resourceKey 必填，返回 resource 分组行 + locations 所在位置"
                         + "+ 结构变体/扫描态，与资源面 infra://resources/{resourceKey} 同一条 detail 链）"
                         + "+ 刷新单个资源"
-                        + "（refresh-single，写：需 allow-write + infra:resource-locator:config + confirm=true + resourceKey）。"
+                        + "（refresh-single，写：需 allow-write + infra:resource-locator:config + confirm=true + resourceKey，"
+                        + "受理回执包 {message}——2026-11-21 起结构化返回一律对象）。"
                         + "refresh-single 按资源**实际所在位置**判定：任一位置在生产即拒绝，查不到位置也拒绝。"
                         + "2026-11-19 起 search 支持游标续页：响应带 nextCursor（null=翻完），"
                         + "原值回传 cursor 参数取下一页（与 pageNum 互斥）——带 sortBy 时是真键分页"
                         + "（抗数据漂移，推荐），默认序（BM25 打分序）下只是尽力防重。"
                         + "sources（只读）列出授权来源的注册事实与匹配规则"
                         + "（sourceId/keywordFields/rules/scanStatus 等，与 REST /resource-locator/sources 同源），"
-                        + "可选 sourceId 精确过滤（MCP 侧内存过滤：来源表是小表，无命中返回空数组）。",
+                        + "可选 sourceId 精确过滤（MCP 侧内存过滤：来源表是小表，无命中 items 为空；"
+                        + "返回 {items,count} 信封）。",
                 Arrays.asList("search", "get", "refresh-single", "sources"), false,
                 resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",
@@ -69,7 +71,11 @@ public class McpToolRegistry {
                 Arrays.asList("list", "get", "create", "update", "delete"), false,
                 platformLinkProperties(), platformLinkOutputSchema());
         register("infra_session",
-                "当前 MCP 调用主体的身份与权限回显（只读），用于外部接入自检。",
+                "当前 MCP 调用主体的身份与权限回显（只读），用于外部接入自检。"
+                        + "2026-11-20 起回显 credentialScope（本 key 的凭据口径，四档 full/"
+                        + "endpoint-account/endpoint/meta）：受限档下各工具返回里的凭据坐标字段为 null"
+                        + " 是「本 key 无权看」不是「没有」；配置内容（原文/diff/历史）在受限档"
+                        + " 无论命名空间一律按生产纪律脱敏（masked=true 如实标注）。",
                 Arrays.asList("session"), true, Collections.<String, Object>emptyMap(), sessionOutputSchema());
         register("infra_config_center",
                 "服务配置中心：按命名空间/分组浏览 Nacos 配置文件并读取原文。"
@@ -89,18 +95,30 @@ public class McpToolRegistry {
                         + "search-content 按内容找配置（改了密码/域名，想知道哪些文件里有）："
                         + "候选集=可选 namespaceId（缺省=全部可见命名空间）×可选 group，"
                         + "逐份读原文做大小写不敏感子串匹配，命中只回坐标+行号+前后 40 字符片段"
-                        + "（不整份返回原文）；疑似密钥行（key 名含 password/secret/token/tokenKey/"
-                        + "apiKey，不区分大小写）只回坐标不回片段；单次扫描上限 500 份，"
+                        + "（不整份返回原文）；疑似密钥行（key 名或行内含 password/secret/token/"
+                        + "tokenKey/apiKey，不区分大小写——jdbc url 内嵌 password= 的行也算）"
+                        + "只回坐标不回片段；单次扫描上限 500 份，"
                         + "候选超限如实 truncated 并提示收窄。"
+                        + "2026-11-20 起凭据口径纪律：credentialScope 非 full 的 key，"
+                        + "get-config/get-configs/diff/get-history 与配置资源的原文出参"
+                        + "无论命名空间一律按生产纪律脱敏（masked=true 如实标注）；"
+                        + "受限档的凭据坐标字段为 null 是「无权看」不是「没有」（口径见 infra_session）。"
                         + "list-history 列某份配置的变更历史（Nacos v1 history，回 nid/"
-                        + "lastModifiedAt/md5 版本记录，不含原文）；get-history 按 nid 取"
+                        + "lastModifiedAt/md5/srcUser/srcIp/opType 版本记录，不含原文——"
+                        + "操作人三件可空，null=数据面没记录，不伪造占位）；get-history 按 nid 取"
                         + "该版本原文（生产环境同链脱敏）——历史端点在数据面上是否开放"
                         + "不确定：不可用时这两个 action **结构化返回 available:false + "
                         + "code=HISTORY_NOT_AVAILABLE**（不是报错也不是空列表），"
-                        + "调用方须如实转述「该数据面不支持历史查询」。全部只读。",
+                        + "调用方须如实转述「该数据面不支持历史查询」；"
+                        + "list-listeners 查某份配置当前的监听实例（「改了配置哪些实例"
+                        + "还没收到」——排障配置推送延迟/漏更：行含 ip/appName/agent/md5/"
+                        + "status，客户端 md5 与服务端不一致=该实例还没收到最新配置），"
+                        + "监听端点同样不确定：不可用时**结构化返回 available:false + "
+                        + "code=LISTENER_NOT_AVAILABLE**（不是报错也不是空列表——空列表会"
+                        + "被读成「没有实例在监听」，把推送故障误判成正常）。全部只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config",
                         "get-configs", "diff", "diff-group", "search-content",
-                        "list-history", "get-history"), true,
+                        "list-history", "get-history", "list-listeners"), true,
                 configCenterProperties(), configCenterOutputSchema());
         /*
          * 2026-11-19 P0：REST /api/infrastructure/search（命令面板）的 MCP 暴露。
@@ -112,13 +130,16 @@ public class McpToolRegistry {
          * 需要检索资源目录请用 infra_resources.search。
          */
         register("infra_unified_search",
-                "统一搜索：一次输入同时检索连接目录与平台链接并按 objectType 分组返回"
-                        + "（search，只读；title 精确匹配置顶，search_text 分词模糊召回）。"
+                "统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组、"
+                        + "以 {groups:[...],count:N} 对象信封返回（2026-11-20 起信封化，"
+                        + "count=groups 内条目总数；search，只读；title 精确匹配置顶，"
+                        + "search_text 分词模糊召回）。"
                         + "门禁是 infra:connection:view 或 infra:resource-locator:view 任一，"
                         + "结果再按本 key 的权限裁剪分组：只有连接权看不到 PLATFORM_LINK 分组，反之亦然"
                         + "——空结果可能是「无命中」也可能是「无对应域查看权」，先 infra_session 自检。"
                         + "检索范围刻意不含资源（RESOURCE 分区有行级授权缺口）：找库/表/Topic 请用 "
-                        + "infra_resources.search。q 空白/超长返回空分组而非报错（与命令面板一致）；"
+                        + "infra_resources.search。q 空白/超长返回 {groups:[],count:0} 而非报错"
+                        + "（与命令面板一致）；"
                         + "limit 收敛到 [1,20]；offset 翻页（默认 0，offset+limit≤200）。",
                 Arrays.asList("search"), true, unifiedSearchProperties(), unifiedSearchOutputSchema());
         /*
@@ -520,9 +541,23 @@ public class McpToolRegistry {
         return schema;
     }
 
-    /** oneOf 变体：每个变体自带 description 指明是哪个动作的形状。 */
+    /**
+     * oneOf 变体：每个变体自带 description 指明是哪个动作的形状。
+     *
+     * <p>2026-11-20 协议合规：顶层必须带 {@code type:"object"}——MCP 规范 2025-03-26+
+     * 规定 outputSchema 顶层只能是 object，官方 SDK 的 zod 严格校验（zcode 真机 E2E
+     * 实测断连判例：顶层只有 oneOf+description 被 {@code expected "object"} 拒收）。
+     * type 与 oneOf 合法共存：type 约束整体形态，oneOf 逐动作细分。</p>
+     *
+     * <p>2026-11-21 判例补严：每个变体也必须是 object 形——「Tool 声明了 outputSchema
+     * 则 tools/call 必须带 structuredContent」（zcode 实测断连），string/array 形状的
+     * 变体意味着该 action 的返回根不是对象，structuredContent 对不上 schema。此前的
+     * refresh-single（string 回执）与 sources/list-namespaces/list-groups（裸数组）
+     * 四个分支已全部信封化。</p>
+     */
     private static Map<String, Object> oneOfSchema(List<Map<String, Object>> variants, String description) {
         Map<String, Object> schema = new LinkedHashMap<String, Object>();
+        schema.put("type", "object");
         schema.put("oneOf", variants);
         schema.put("description", description);
         return schema;
@@ -619,8 +654,9 @@ public class McpToolRegistry {
     }
 
     /**
-     * 资源工具的返回形状（search 为 PageResult 分组分页；refresh-single 为受理回执字符串；
-     * sources 为来源声明数组——InfrastructureSourceDescriptorVO 全字段；get 为 detail VO
+     * 资源工具的返回形状（search 为 PageResult 分组分页；refresh-single 为 {message}
+     * 受理回执信封（2026-11-21 判例：结构化返回一律对象）；sources 为 {items,count}
+     * 来源声明信封——行字段是 InfrastructureSourceDescriptorVO 全字段；get 为 detail VO
      * ——按 action 四选一）。
      */
     private static Map<String, Object> resourceOutputSchema() {
@@ -634,8 +670,12 @@ public class McpToolRegistry {
         pageProperties.put("nextCursor", property("string",
                 "下一页游标：原值回传 cursor 参数续页；null=没有更多；不翻页可忽略"));
         Map<String, Object> page = objectSchema(pageProperties, "action=search：BM25 检索分页结果");
-        Map<String, Object> receipt = property("string", "action=refresh-single：刷新受理回执"
-                + "（如 QUEUED，实际结果异步落资源目录）");
+        // 2026-11-21 判例：回执字符串包 {message}（裸字符串挂不出 structuredContent）。
+        Map<String, Object> receiptProperties = new LinkedHashMap<String, Object>();
+        receiptProperties.put("message", property("string",
+                "受理回执（如 QUEUED，实际结果异步落资源目录）"));
+        Map<String, Object> receipt = objectSchema(receiptProperties,
+                "action=refresh-single：刷新受理回执（{message} 信封）");
         // 2026-11-20：sources（来源声明行，字段与 InfrastructureSourceDescriptorVO 同集——
         // VO 加字段两处同步，契约测试按反射钉住）。rules 的 value 是任意 JSON 形态，
         // 刻意不声明 type（宁粗勿假：声明成 string/object 都会在数组/数字值上说谎）。
@@ -660,8 +700,13 @@ public class McpToolRegistry {
         sourceRow.put("matchEnabled", booleanProperty("该来源是否参与检索（false=规则声明了但不生效）"));
         sourceRow.put("matchRuleKey", property("string", "自定义规则对应的 yml 键（可空）"));
         sourceRow.put("matchRuleYaml", property("string", "自定义规则的 yml 片段（可空，非生效规则的转录）"));
-        Map<String, Object> sources = arrayOfObjects(sourceRow, "来源声明行",
-                "action=sources：授权来源注册事实（可选 sourceId 精确过滤，无命中返回空数组）");
+        // 2026-11-21 判例：来源清单包 {items,count} 信封（裸数组挂不出 structuredContent）。
+        Map<String, Object> sourcesProperties = new LinkedHashMap<String, Object>();
+        sourcesProperties.put("items", arrayOfObjects(sourceRow, "来源声明行",
+                "授权来源注册事实（可选 sourceId 精确过滤，无命中为空数组）"));
+        sourcesProperties.put("count", integerProperty("items 内条目数（无命中为 0）"));
+        Map<String, Object> sources = objectSchema(sourcesProperties,
+                "action=sources：来源声明清单（{items,count} 信封）");
         // 2026-11-20：get（detail VO 本体六键；resource 行字段与 search 的 records 行同集，
         // locations/structureVariants/scanStates 是详情独有的下钻面——「宁粗勿假」用 opaque object）。
         Map<String, Object> getProperties = new LinkedHashMap<String, Object>();
@@ -754,6 +799,13 @@ public class McpToolRegistry {
         properties.put("keyId", property("string", "store key 的记录 id（config key 为 null）"));
         properties.put("quota", objectSchema(quotaProperties,
                 "三档配额余量（minute/day/month 仅 enforced=true 时出现）"));
+        // 2026-11-20 G6：凭据口径回显——受限档各工具返回里的凭据坐标字段为 null 是
+        // 「无权看」不是「没有」，session 是外部接入自检口径的入口（与 invoker 返回逐字段
+        // 同步，契约测试钉住）。
+        properties.put("credentialScope", property("string",
+                "本 key 的凭据口径（full/endpoint-account/endpoint/meta）：受限档下连接面的"
+                        + "endpointSummary/principalSummary 等为 null 是「无权看」不是「没有」，"
+                        + "配置内容无论命名空间一律按生产纪律脱敏"));
         return objectSchema(properties, "action=session：当前 key 的身份/权限/配额回显");
     }
 
@@ -766,16 +818,25 @@ public class McpToolRegistry {
         namespaceRow.put("environment", property("string", "所属环境"));
         namespaceRow.put("configCount", integerProperty("可见配置条数（不可得为 -1，不是 0）"));
         namespaceRow.put("scope", property("string", "REGISTERED=登记子集 / ALL=自动发现全集"));
-        Map<String, Object> namespaces = arrayOfObjects(namespaceRow, "命名空间行",
-                "action=list-namespaces：可见命名空间列表");
+        // 2026-11-21 判例：清单类返回包 {items,count} 信封（裸数组挂不出 structuredContent）。
+        Map<String, Object> namespacesProperties = new LinkedHashMap<String, Object>();
+        namespacesProperties.put("items", arrayOfObjects(namespaceRow, "命名空间行",
+                "可见命名空间列表"));
+        namespacesProperties.put("count", integerProperty("items 内条目数"));
+        Map<String, Object> namespaces = objectSchema(namespacesProperties,
+                "action=list-namespaces：可见命名空间清单（{items,count} 信封）");
         // list-groups
         Map<String, Object> groupRow = new LinkedHashMap<String, Object>();
         groupRow.put("namespaceId", property("string", "所属命名空间 ID"));
         groupRow.put("group", property("string", "分组名"));
         groupRow.put("configCount", integerProperty("该分组配置条数"));
         groupRow.put("staleAfterMillis", integerProperty("距索引过期毫秒数（60s TTL 缓存）"));
-        Map<String, Object> groups = arrayOfObjects(groupRow, "分组行",
-                "action=list-groups：跨命名空间分组索引（按 keyword 过滤）");
+        Map<String, Object> groupsProperties = new LinkedHashMap<String, Object>();
+        groupsProperties.put("items", arrayOfObjects(groupRow, "分组行",
+                "跨命名空间分组索引（按 keyword 过滤）"));
+        groupsProperties.put("count", integerProperty("items 内条目数"));
+        Map<String, Object> groups = objectSchema(groupsProperties,
+                "action=list-groups：跨命名空间分组索引（{items,count} 信封）");
         // list-configs（PageResult）
         Map<String, Object> entryRow = new LinkedHashMap<String, Object>();
         entryRow.put("dataId", property("string", "Data ID"));
@@ -891,6 +952,11 @@ public class McpToolRegistry {
         historyRow.put("nid", integerProperty("历史版本记录 id（下钻原文用它调 get-history）"));
         historyRow.put("lastModifiedAt", property("string", "该版本最后修改时间（数据面原样文本：ISO 字符串或 epoch 毫秒）"));
         historyRow.put("md5", property("string", "该版本内容 md5（相邻版本 md5 相同＝内容没变，可空）"));
+        // 2026-11-20 操作人三件：审计定位「这次改动谁做的、从哪台机器」不再需要翻 Nacos 控制台。
+        // null=数据面没回填（没记录），不是「匿名」；原样透传不翻译不占位。
+        historyRow.put("srcUser", property("string", "操作人（可空——null=数据面没记录，不是匿名）"));
+        historyRow.put("srcIp", property("string", "操作来源 IP（可空——null=数据面没记录）"));
+        historyRow.put("opType", property("string", "操作类型短码（可空，如 I/U/D——数据面原样，不翻译）"));
         Map<String, Object> historyProperties = new LinkedHashMap<String, Object>();
         historyProperties.put("available", booleanProperty("该数据面是否支持历史查询——false 时只有 code 字段，须如实转述不可用，不得当成「没有历史」"));
         historyProperties.put("code", property("string", "仅 available=false 时出现：HISTORY_NOT_AVAILABLE"));
@@ -917,6 +983,24 @@ public class McpToolRegistry {
         historyContentProperties.put("truncated", booleanProperty("原文是否被截断"));
         Map<String, Object> historyContent = objectSchema(historyContentProperties,
                 "action=get-history：历史版本原文（数据面不支持时为 {available:false, code:HISTORY_NOT_AVAILABLE}）");
+        // list-listeners（2026-11-20：监听者查询——「改了配置哪些实例还没收到」；数据面能力
+        // 不确定 → 诚实降级，不可用时结构化返回 available:false + code=LISTENER_NOT_AVAILABLE）
+        Map<String, Object> listenerRow = new LinkedHashMap<String, Object>();
+        listenerRow.put("ip", property("string", "监听客户端地址（可空——数据面没回填，不是「没有地址」）"));
+        listenerRow.put("appName", property("string", "监听客户端应用名（可空）"));
+        listenerRow.put("agent", property("string", "客户端 agent（如 Nacos-Java-Client:vX，可空）"));
+        listenerRow.put("md5", property("string", "客户端持有版本的 md5（与服务端不一致=该实例还没收到最新配置，可空）"));
+        listenerRow.put("status", property("string", "监听状态（如 RUNNING，可空）"));
+        Map<String, Object> listenersProperties = new LinkedHashMap<String, Object>();
+        listenersProperties.put("available", booleanProperty("该数据面是否支持监听者查询——false 时只有 code 字段，须如实转述不可用，不得当成「没有实例在监听」"));
+        listenersProperties.put("code", property("string", "仅 available=false 时出现：LISTENER_NOT_AVAILABLE"));
+        listenersProperties.put("namespaceId", property("string", "命名空间 ID"));
+        listenersProperties.put("group", property("string", "分组"));
+        listenersProperties.put("dataId", property("string", "Data ID"));
+        listenersProperties.put("listeners", arrayOfObjects(listenerRow, "监听者行",
+                "action=list-listeners：当前监听该配置的客户端（只有连接元数据，不含配置内容）"));
+        Map<String, Object> listeners = objectSchema(listenersProperties,
+                "action=list-listeners：配置监听者列表（数据面不支持时为 {available:false, code:LISTENER_NOT_AVAILABLE}）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(namespaces);
         variants.add(groups);
@@ -928,10 +1012,18 @@ public class McpToolRegistry {
         variants.add(search);
         variants.add(history);
         variants.add(historyContent);
-        return oneOfSchema(variants, "按 action 十选一（全部只读）");
+        variants.add(listeners);
+        return oneOfSchema(variants, "按 action 十一选一（全部只读）");
     }
 
-    /** 统一搜索（分组数组；空关键词/无权限域时为空数组而非报错）。 */
+    /**
+     * 统一搜索（2026-11-20 协议合规：返回体从裸分组数组改为 {groups,count} 对象信封）。
+     * 为什么：MCP 规范 2025-03-26+ 要求工具结构化返回落进 type:"object" 的 outputSchema，
+     * 官方 SDK 的 zod 严格校验（zcode 真机 E2E 实测断连判例）——裸数组顶层声明不了合法
+     * outputSchema。该工具 2026-11-19 才面世、MCP 面消费方可控，直接改形；REST 命令面板
+     * /api/infrastructure/search 不走这条链，不受影响。空关键词/无权限域时
+     * {groups:[],count:0} 而非报错（与命令面板一致）。
+     */
     private static Map<String, Object> unifiedSearchOutputSchema() {
         Map<String, Object> itemProperties = new LinkedHashMap<String, Object>();
         itemProperties.put("objectType", property("string", "对象类型（如 CONNECTION / PLATFORM_LINK）"));
@@ -945,8 +1037,11 @@ public class McpToolRegistry {
         groupProperties.put("objectType", property("string", "分组类型"));
         groupProperties.put("label", property("string", "分组展示名"));
         groupProperties.put("items", arrayOfObjects(itemProperties, "命中条目", "该分组的命中条目"));
-        return arrayOfObjects(groupProperties, "objectType 分组",
-                "action=search：按 objectType 分组的命中结果（无关键词或无可检索域时为空数组）");
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("groups", arrayOfObjects(groupProperties, "objectType 分组",
+                "按 objectType 分组的命中结果（无关键词或无可检索域时为空数组）"));
+        properties.put("count", integerProperty("groups 内条目总数（各分组 items 数之和；空态为 0——不是分组数）"));
+        return objectSchema(properties, "action=search：分组命中信封");
     }
 
     public List<Map<String, Object>> list() {

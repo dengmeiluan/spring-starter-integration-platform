@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.core;
 
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
+import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 
 import java.util.List;
@@ -138,6 +139,26 @@ public interface NacosDataPlaneClient {
             String dataId,
             long nid);
 
+    /**
+     * 监听者语义：查某份配置当前的监听客户端列表（2026-11-20）——「改了配置，
+     * 哪些实例还没收到」的第一手事实。
+     *
+     * <p><b>数据面能力探测</b>（判例同 {@link #listConfigHistory}）：Nacos v1 监听端点
+     * （/nacos/v1/cs/listener）在 MSE 上是否开放、认 GET 还是 POST 都不确定。
+     * 实现约定：先 GET、405 再 POST；一切非 200 / 响应形态不对一律抛
+     * {@code InfrastructureConfigCenterException(LISTENER_NOT_AVAILABLE)}——调用方必须
+     * 把它如实呈现为「该数据面不支持监听者查询」，<b>绝不</b>catch 成空列表伪造
+     * 「没有实例在监听」（那会把推送故障误判成正常）。字段按实际响应防御性解析，
+     * 缺失保留 null。
+     */
+    List<NacosConfigListenerItem> listConfigListeners(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId);
+
     /** 一页历史记录 + 数据面声明的总数/页数（-1 表示未提供，不可当成 0）。 */
     interface ConfigHistoryPage {
         List<NacosConfigHistoryItem> getItems();
@@ -191,5 +212,15 @@ public interface NacosDataPlaneClient {
             long nid) {
         return getConfigHistoryContent(AliyunCredentialDomain.TEST, serverAddress, instanceId,
                 namespaceId, group, dataId, nid);
+    }
+
+    default List<NacosConfigListenerItem> listConfigListeners(
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId) {
+        return listConfigListeners(AliyunCredentialDomain.TEST, serverAddress, instanceId,
+                namespaceId, group, dataId);
     }
 }

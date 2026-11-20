@@ -860,8 +860,12 @@ test('2026-11-20 审计 args（前端半）：argsDigest 可选字段 + 排障�
   assert.match(api, /argsDigest\?: string/, 'McpCallRow 缺 argsDigest 可选字段');
   // 排障包「调用参数」节只在 argsDigest 存在时渲染；着色复用页内既有
   // renderJsonTokens（jsonLineTokens 分词），复制钮复制原文。
+  // 2026-11-20 打通（05→连接中心）随迁：渲染调用从 renderJsonTokens(prettyArgsDigest(...))
+  // 换成 renderArgsDigest(...)——着色分词原样移入该函数内部（jsonLineTokens(prettyArgsDigest(raw))，
+  // 不做第二套分词器），锁从「调用处形态」改为钉「函数内部仍走同一着色器 + 调用点」两半。
   assert.match(page, /call\.argsDigest \? \(/, '调用参数节不是以 argsDigest 存在为前提的条件渲染');
-  assert.match(page, /renderJsonTokens\(prettyArgsDigest\(call\.argsDigest\)\)/, '调用参数节没有接既有 JSON 着色器');
+  assert.match(page, /renderArgsDigest\(call\.argsDigest, connectionArgLinks\(call\.tool, call\.argsDigest\)/, '调用参数节没有走带链接渲染');
+  assert.match(page, /jsonLineTokens\(prettyArgsDigest\(raw\)\)/, 'renderArgsDigest 内部没有沿用既有 JSON 着色器');
   assert.match(page, /copyText\(call\.argsDigest \|\| '', '调用参数'\)/, '调用参数节缺复制钮');
   // 美化降级：parse 失败（截断/异形串）原样返回——着色器对非 JSON 无害降级为 plain，
   // 不做第二套分词器（与 03 客户端配置同一口径）。
@@ -1427,8 +1431,10 @@ test('客户端矩阵 ≥15 家且含配置路径与片段类型（2026-11-20 �
   // 2026-11-20 用户实报「罗列的客户端不够全」：下限 12→15。上限 16→23 同批随迁——
   // 「矩阵退化成清单」的原担忧由既有渐进披露兜底（CLIENT_REVEAL_STEP=8 默认只列 8 家 +
   // 搜索框），上限守的是「每家都必须是核实过 configPath 的真客户端，不是凑数清单」。
+  // 同日晚些时候 zcode 接入战役（与 mcp/infra-mcp-cli.mjs 同批，见下方「清单一致」用例）
+  // 再 +1：23→24。上限随迁理由不变——zcode 是 CLI 侧已核实落地的真客户端，不是凑数。
   assert.ok(count >= 15, `客户端矩阵只有 ${count} 家——名册扩充后要求 ≥15 家`);
-  assert.ok(count <= 23, `客户端矩阵有 ${count} 家——超过 23 家说明在往清单里凑数`);
+  assert.ok(count <= 24, `客户端矩阵有 ${count} 家——超过 24 家说明在往清单里凑数`);
   for (const field of ['kind:', 'configPath:', 'snippet:', 'note:']) {
     assert.ok(clients.includes(field), `客户端项缺字段 ${field}`);
   }
@@ -2362,4 +2368,49 @@ test('W20 总览 tab 读数带：复用 mcp-kpi-row 形态（工具组/动作/�
     /tools\.length > 0 \? \(\s*<div className="mcp-kpi-row"/,
     '读数带必须以工具组非 0 为前置——总览台不铺零',
   );
+});
+
+test('zcode 只给 stdio 桥形态，桥环境变量名统一 INFRA_*（2026-11-20 zcode 接入战役）', () => {
+  // 与 CLI（mcp/infra-mcp-cli.mjs）同批：ZCode 的服务器清单嵌在 mcp.servers 且 http 直连
+  // 会被其严格校验拒绝——页面片段若给 http 形态是「看着能配、实则连不上」的误导。
+  assert.match(page, /id: 'zcode', name: 'ZCode'[^}]*configPath: '~\/\.zcode\/cli\/config\.json'/, '缺 zcode 条目（configPath 未指向 ~/.zcode/cli/config.json）');
+  assert.match(
+    page,
+    /client\.id === 'zcode'[\s\S]{0,500}?mcp: \{ servers: \{ infrastructure:/,
+    'zcode 片段不在 mcp.servers 层（粘错层级不报错、只是不加载）',
+  );
+  assert.match(
+    page,
+    /client\.id === 'zcode'[\s\S]{0,700}?infra-mcp-stdio\.mjs/,
+    'zcode 片段没有走 stdio 桥',
+  );
+  // es-rebuild 拷贝残留的变量名一度混进本页三处（note/接入面 identity/明文弹窗提示）：
+  // 桥实际读 INFRA_MCP_*——名字写错客户端照抄就连不上，全页不许再出现 ESQ_MCP。
+  assert.doesNotMatch(page, /ESQ_MCP/, 'es-rebuild 的 ESQ_MCP_* 变量名残留又回来了');
+});
+
+test('签发默认档读后端 defaultCredentialScope，三道回落 full（2026-11-20）', () => {
+  // 宿主 infrastructure.mcp.default-credential-scope 可把默认档收紧（overview 端点随总览
+  // 回 defaultCredentialScope，wire 名）。三道回落（字段缺失/请求失败/值不在四档）必须
+  // 一律 full——坏值拦住签发表单比默认档多露一次更糟。
+  assert.match(page, /const defaultCredentialScope = useMemo/, '缺 defaultCredentialScope 派生');
+  assert.match(page, /CREDENTIAL_SCOPES\.find\(\(scope\) => scope\.value === raw\)/, '默认档没有按四档白名单校验');
+  assert.match(page, /return matched \? matched\.value : 'full';/, '默认档没有回落 full');
+  // 两个签发入口（空白签发/为工具签发）都要接默认档；模板签发继承模板 key 现值不受此约束
+  const occurrences = [...page.matchAll(/credentialScope: defaultCredentialScope,/g)].length;
+  assert.ok(occurrences >= 2, `签发入口接默认档的落点只有 ${occurrences} 处——空白签发与为工具签发都要接`);
+  // 非 full 时口径说明要写明「默认档由谁定」，否则「完整（默认）」会被读成本页硬编码
+  assert.match(page, /default-credential-scope 决定/, '口径说明缺「默认档由宿主决定」标注');
+});
+
+test('审计 argsDigest 的连接参数链接只对 infra_connections 生效，且走 CONNECTIONS 白名单通道（2026-11-20 打通）', () => {
+  // 动线：留档详情里「这次调用碰了哪条连接」的线索是 connectionId/keyword 参数值。
+  // 只对 infra_connections 做——其它工具的参数值点了没有落点，全变链接是噪声。
+  assert.match(page, /tool !== 'infra_connections'/, '连接参数链接没有按工具名收口');
+  assert.match(page, /const CONNECTION_ARG_LINK_KEYS = \['connectionId', 'keyword'\]/, '待链接参数集缺失或被扩大');
+  assert.match(page, /renderArgsDigest\(call\.argsDigest, connectionArgLinks\(call\.tool, call\.argsDigest\)/, '留档详情没有走带链接渲染');
+  // 出口必须与 Sources/平台链接同一条双轨（postMessage 请门户切 tab + shim navigate 兜底），
+  // 检索词作 c-q 子串由 buildConnectionUrlQuery 统一序列化，不许手拼 query
+  assert.match(page, /buildConnectionUrlQuery\(\{ keyword, from: \{ path: '\/mcp', label: 'MCP 接入' \} \}\)/, '跳转 query 没有走 buildConnectionUrlQuery（from 缺 /mcp 来源条就断了）');
+  assert.match(page, /postCrossModuleNavToHost\(url\);\s*\n\s*navigate\(url\);/, '缺 postMessage+navigate 双轨出口');
 });

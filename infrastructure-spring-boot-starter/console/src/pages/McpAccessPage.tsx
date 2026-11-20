@@ -16,6 +16,14 @@ import {
 } from 'antd';
 import { CopyOutlined, DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import type { InputRef } from 'antd';
+// 2026-11-20 板块打通（05 审计→连接中心）：跳转出口走 react-router shim 的
+// useNavigate + crossModuleNav 的 CONNECTIONS 白名单通道（Sources/平台链接同款双轨）。
+import { useNavigate } from 'react-router';
+import {
+  buildConnectionUrlQuery,
+  CONNECTIONS_PATH,
+  postCrossModuleNavToHost,
+} from './crossModuleNav';
 import {
   DOCTOR_SCHEMA_VERSION,
   parseProbeOutput,
@@ -259,7 +267,13 @@ const CLIENTS: ClientProfile[] = [
   { id: 'goose', name: 'Goose', kind: 'CLI 可写入', configPath: '~/.config/goose/config.yaml', snippet: 'yaml', note: 'MCP server 在它那里叫 extension，配在顶级 extensions 键下' },
   { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: '仓库托管', configPath: '.github/mcp.json（仓库根）', snippet: 'json', note: '随仓库走：PR / issue 里的 agent 读它，本地 IDE 不读这份' },
   { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'IDE / 设置界面', configPath: 'Settings | AI | MCP（2025.1+）', snippet: 'ui', uiSteps: ['打开 Settings | AI | MCP（2025.1 起内置，无需插件）', 'Add Server 选 Streamable HTTP，填端点 URL 与 Authorization 头', '也可用 Import 从 Claude Desktop 的配置一键带入'], note: '没有独立配置文件，GUI 里加，还能一键导入 Claude Desktop 配置' },
-  { id: 'stdio-bridge', name: 'stdio 桥', kind: 'stdio 桥', configPath: '指向本仓 mcp/infra-mcp-stdio.mjs', snippet: 'command', note: '给只支持 stdio 的客户端用：command: node + ESQ_MCP_URL/ESQ_MCP_TOKEN' },
+  // 2026-11-20 zcode 接入战役（与 mcp/infra-mcp-cli.mjs 的 --client 清单同批；CLI 侧条目
+  // 先落地，页面这边补齐对账）：服务器清单嵌在 mcp.servers 层（不是顶层 mcpServers）；
+  // http 直连会被其严格校验拒绝，须走 stdio 桥；Windows 下 command 须写 node 绝对路径。
+  { id: 'zcode', name: 'ZCode', kind: 'CLI 可写入', configPath: '~/.zcode/cli/config.json', snippet: 'command', note: '清单在 mcp.servers 层（非顶层 mcpServers）；http 直连被其严格校验拒绝，须走 stdio 桥；Windows 的 command 须 node 绝对路径' },
+  // note 环境变量名 2026-11-20 纠错：这里原来写 ESQ_MCP_URL/ESQ_MCP_TOKEN（es-rebuild 拷贝残留），
+  // 桥实际读的是 INFRA_MCP_URL/INFRA_MCP_TOKEN（mcp/infra-mcp-stdio.mjs 与下载 .env 同名）。
+  { id: 'stdio-bridge', name: 'stdio 桥', kind: 'stdio 桥', configPath: '指向本仓 mcp/infra-mcp-stdio.mjs', snippet: 'command', note: '给只支持 stdio 的客户端用：command: node + INFRA_MCP_URL/INFRA_MCP_TOKEN' },
   { id: 'local-node', name: '本地 Node CLI', kind: '本机直连', configPath: 'mcp/infra-mcp-cli.mjs', snippet: 'command', note: 'probe/install 两条命令，零依赖、可直接排障' },
   {
     id: 'not-a-client',
@@ -358,7 +372,7 @@ interface KeyDraft {
   dailyQuota: number;
   monthlyQuota: number;
   expiresInDays: number;
-  /** 凭据口径（四档见 CREDENTIAL_SCOPES）；签发默认 full，编辑预填 key 现值。 */
+  /** 凭据口径（四档见 CREDENTIAL_SCOPES）；签发预填后端默认档（defaultCredentialScope，回落 full），编辑/模板预填 key 现值。 */
   credentialScope: string;
 }
 
@@ -478,6 +492,67 @@ const prettyArgsDigest = (raw: string): string => {
     return raw;
   }
 };
+
+/*
+ * 2026-11-20 板块打通·05 → 连接中心：infra_connections 调用参数里的 connectionId（单查）
+ * 与 keyword（连接名/Data ID 检索词）值，在留档详情里从纯文本变成可点链接。只对这一个
+ * 工具做——其它工具的参数值点了没有落点，全变链接是噪声（任务口径：别把所有参数变链接）。
+ * 取值三道防御：工具不对 / parse 失败 / 字段非字符串——一律返回空集，渲染原样整块。
+ */
+const CONNECTION_ARG_LINK_KEYS = ['connectionId', 'keyword'] as const;
+
+const connectionArgLinks = (tool: string | undefined, raw: string): string[] => {
+  if (tool !== 'infra_connections') {
+    return [];
+  }
+  try {
+    const args = JSON.parse(raw) as Record<string, unknown>;
+    return CONNECTION_ARG_LINK_KEYS
+      .map((key) => (typeof args[key] === 'string' ? args[key] as string : ''))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+};
+
+/*
+ * 带链接的 argsDigest 渲染：沿用 renderJsonTokens 的着色分词（不做第二套分词器），
+ * 只把「string token 且值命中待链接集合」的那一枚换成 mcp-link-button——该类自带
+ * font:inherit，等宽块里不破相（零新 CSS）。token.text 是 JSON 原文字面量（含引号），
+ * 用 JSON.parse 反解比 slice(1,-1) 稳（含转义字符时两者不同）。
+ */
+const renderArgsDigest = (
+  raw: string,
+  links: string[],
+  onOpen: (keyword: string) => void,
+): React.ReactNode =>
+  jsonLineTokens(prettyArgsDigest(raw)).map((token, index) => {
+    if (token.kind !== 'string') {
+      return token.kind === 'plain'
+        ? <React.Fragment key={index}>{token.text}</React.Fragment>
+        : <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>;
+    }
+    let value: string | null = null;
+    try {
+      value = JSON.parse(token.text) as string;
+    } catch {
+      value = null;
+    }
+    if (value === null || !links.includes(value)) {
+      return <span key={index} className="infra-ddl-token-string">{token.text}</span>;
+    }
+    return (
+      <button
+        key={index}
+        type="button"
+        className="mcp-link-button"
+        title={`在连接中心检索 ${value}`}
+        onClick={() => onOpen(value)}
+      >
+        {token.text}
+      </button>
+    );
+  });
 
 /** 403 识别：宿主可能把 AccessDenied 包成 200 + code 500 的报文（服务配置中心实测过）。 */
 const isPermissionDenied = (error: unknown): boolean => {
@@ -1475,6 +1550,21 @@ export default function McpAccessPage() {
 
   const tools: McpToolRow[] = useMemo(() => overview?.tools ?? [], [overview]);
 
+  /*
+   * 2026-11-20 签发默认档读后端：宿主 infrastructure.mcp.default-credential-scope 可把
+   * 签发表单的默认档从 full 收紧（overview 端点随总览回 defaultCredentialScope，wire 名
+   * 如 'endpoint-account'）。三道回落：字段缺失（旧后端不回）/ 请求失败（overview=null）/
+   * 值不在四档——一律 'full'，与后端对缺省 key 的解释同口径，坏值绝不拦签发表单。
+   * 字段是新加的可选项（类型在 McpOverview 之外），这里窄化读取，不改 api/mcp.ts。
+   */
+  const defaultCredentialScope = useMemo(() => {
+    const raw = (overview as { defaultCredentialScope?: unknown } | null)?.defaultCredentialScope;
+    const matched = typeof raw === 'string'
+      ? CREDENTIAL_SCOPES.find((scope) => scope.value === raw)
+      : undefined;
+    return matched ? matched.value : 'full';
+  }, [overview]);
+
   /**
    * 资源面 / 模板面 / 提示词面（P3）。
    *
@@ -1784,6 +1874,19 @@ export default function McpAccessPage() {
           `# 环境变量：INFRA_MCP_URL=${url}  INFRA_MCP_TOKEN=${secret}`,
         ].join('\n');
       }
+      // 2026-11-20 zcode（与 CLI 侧同批）：清单嵌在 mcp.servers 层且只认 stdio 桥——
+      // http 直连会被其严格校验拒绝。command 用占位符：页面拿不到本机 node 路径
+      // （CLI install 会用 process.execPath 落真值），Windows 下必须写绝对路径、
+      // 配置不展开模板变量也不查 PATH 简名——占位文案把这条坑写明。
+      if (client.id === 'zcode') {
+        return JSON.stringify({
+          mcp: { servers: { infrastructure: {
+            command: '<NODE 绝对路径，Windows 必须绝对路径>',
+            args: ['mcp/infra-mcp-stdio.mjs'],
+            env: { INFRA_MCP_URL: url, INFRA_MCP_TOKEN: secret },
+          } } },
+        }, null, 2);
+      }
       // Claude Code 有自己的 mcp add 子命令；给它 probe 命令是「能跑但不是接入」的误导。
       if (client.id === 'claude-code') {
         return `claude mcp add --transport http infrastructure ${url} --header "Authorization: Bearer ${secret}"`;
@@ -1890,10 +1993,12 @@ export default function McpAccessPage() {
       // 默认把全部工具勾上：白名单为空在后端等于「全部工具」，但面板显式勾选更能被读懂
       allowedTools: tools.map((tool) => tool.name),
       role: caller?.role ?? '',
+      // 默认档读后端（宿主 default-credential-scope；缺失/失败回落 full——见派生注释）
+      credentialScope: defaultCredentialScope,
     });
     setFormOpen(true);
     revealIssueForm();
-  }, [tools, caller, revealIssueForm]);
+  }, [tools, caller, defaultCredentialScope, revealIssueForm]);
 
   /**
  * 以某把 key 为模板**签发新的一把**。
@@ -2199,6 +2304,23 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   }, [keys]);
 
   /*
+   * 2026-11-20 板块打通·05 → 连接中心（与 locateKeyFromLedger 同族的跨台跳转器）。
+   * 动线：留档详情里 infra_connections 的 connectionId/keyword 参数值是「这次调用碰了
+   * 哪条连接」的唯一线索，原来只能手抄去连接中心重搜。出口与 Sources/平台链接同一条
+   * 双轨：先 postMessage 请门户切 tab 并透传 query（IAB 内「跳过去但没过滤」的教训），
+   * 再 shim navigate 兜底；检索词作 c-q 子串原样透传（连接中心按名称/Data ID 包含检索）。
+   * from 带 /mcp，连接中心来源条可一键回本页。
+   */
+  const navigate = useNavigate();
+  const openConnectionsFromAudit = useCallback((keyword: string) => {
+    const search = buildConnectionUrlQuery({ keyword, from: { path: '/mcp', label: 'MCP 接入' } });
+    const url = `${CONNECTIONS_PATH}?${search}`;
+    // CONNECTIONS_PATH 在 postCrossModuleNavToHost 的 path 白名单内，放行由它统一裁决
+    postCrossModuleNavToHost(url);
+    navigate(url);
+  }, [navigate]);
+
+  /*
    * 2026-11-20 板块打通的 URL 深链**接收端**：外部（文档 / 工单 / 其它控制台页）用
    * `navigate('/mcp?mcp-tab=tools&mcp-tool=infra_resources')` 直达某台 / 某工具 / 某密钥。
    *
@@ -2298,15 +2420,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       ...EMPTY_DRAFT,
       allowedTools: [toolName],
       role: caller?.role ?? '',
+      // 与空白签发同口径：默认档读后端（定向签发不改变凭据口径的默认值语义）
+      credentialScope: defaultCredentialScope,
     });
     setFormOpen(true);
     // 焦点交接对齐 jumpToAudit / locateKeyFromLedger：切台后焦点若留在 02 已卸载的
-    // 按钮上，键盘与读屏用户会「掉在原地」。stage 容器先接管，revealIssueForm 晚一拍
+    // 按钮上，键盘/读屏用户会「掉在原地」。stage 容器先接管，revealIssueForm 晚一拍
     // 再把焦点落进表单名称框——最终焦点即表单锚点。
     pendingStageFocus.current = true;
     setActiveTab('keys');
     revealIssueForm();
-  }, [caller, revealIssueForm]);
+  }, [caller, defaultCredentialScope, revealIssueForm]);
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const index = WORKBENCHES.findIndex((item) => item.key === activeTab);
@@ -2600,7 +2724,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       {
         name: 'stdio 桥',
         entry: 'node mcp/infra-mcp-stdio.mjs',
-        identity: 'ESQ_MCP_URL + ESQ_MCP_TOKEN（stdio→HTTP 桥）',
+        // ESQ_* 是 es-rebuild 拷贝残留：本仓桥读 INFRA_MCP_*（与 L262 note 同批纠错）
+        identity: 'INFRA_MCP_URL + INFRA_MCP_TOKEN（stdio→HTTP 桥）',
         ledger: '桥自身不落账，服务端按 HTTP 调用记',
         fit: '只支持 stdio 的客户端（桌面版多数）',
       },
@@ -2965,7 +3090,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               allowClear
               size="small"
               aria-label="按工具名或动作名过滤工具"
-          placeholder="按工具名 / 动作过滤"
+          placeholder="按工具/动作过滤"
               value={toolKeyword}
               onChange={(event) => setToolKeyword(event.target.value)}
             />
@@ -3685,8 +3810,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             onChange={(value) => setDraft({ ...draft, role: value })}
             options={[
               { value: '', label: '跟随签发人档位' },
-              ...Object.keys(limits.roleCaps ?? {}).map((role) => ({ value: role, label: role })),
+              // 2026-11-20 用户实报「下拉看不全」收尾（R55 同族）：下拉默认与触发器同宽，
+              // 角色名长于控件时 option 被 textEllipsis 截断且悬停无全文——弹层宽度放开
+              // （popupMatchSelectWidth=false）+ option 挂 title 兜底（弹层更宽仍可能不够）。
+              ...Object.keys(limits.roleCaps ?? {}).map((role) => ({ value: role, label: role, title: role })),
             ]}
+            popupMatchSelectWidth={false}
           />
         </label>
         <label className="mcp-field">
@@ -3747,6 +3876,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       <p className="mcp-note mcp-note-tight">
         凭据口径 · {CREDENTIAL_SCOPES.find((scope) => scope.value === draft.credentialScope)?.label}：
         {CREDENTIAL_SCOPES.find((scope) => scope.value === draft.credentialScope)?.note}
+        {/* 默认档非 full 时说清「默认是谁定的」：否则「完整（默认）」这类字样会被读成
+            本页硬编码，而它实际由宿主 infrastructure.mcp.default-credential-scope 决定。 */}
+        {defaultCredentialScope !== 'full'
+          ? '（本表单的默认档由宿主 infrastructure.mcp.default-credential-scope 决定）'
+          : ''}
       </p>
       {activeCap ? (
         <p className="mcp-note mcp-note-tight">
@@ -3770,7 +3904,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   : draft.allowedTools.filter((name) => name !== tool.name),
               })}
             >
-              {tool.name}
+              {/* 2026-11-20 用户实报「看不全」：网格列 180px 起，长工具名换行前先被挤窄——
+                  label 内容包一层 span 挂 title（与 R62 工具 chip 同款悬停全文），零新 CSS。 */}
+              <span title={tool.name}>{tool.name}</span>
             </Checkbox>
           ))}
         </div>
@@ -3788,8 +3924,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           aria-label="新密钥的权限串"
           value={draft.permissions}
           onChange={(value) => setDraft({ ...draft, permissions: value })}
-          options={(overview?.summary.permissions ?? []).map((permission) => ({ value: permission, label: permission }))}
+          // 2026-11-20 用户实报「下拉看不全」收尾：权限串长（infra:connection:view 这类），
+          // 下拉默认与触发器同宽必截断——option 挂 title 给全文，弹层宽度放开。
+          options={(overview?.summary.permissions ?? []).map((permission) => ({ value: permission, label: permission, title: permission }))}
           placeholder="infra:connection:view"
+          popupMatchSelectWidth={false}
         />
       </div>
 
@@ -3994,7 +4133,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   {key.name || '（未命名）'}
                 </button>
                 <SemanticTag tone={status.tone}>{status.label}</SemanticTag>
-                <span className="mcp-flag">{key.role}</span>
+                {/* 2026-11-20：对齐表格视图角色列（那边 2026-11-20 已挂 title）——卡片头
+                    角色裸 token 同样会被挤窄，悬停要说清「执行期权限裁决按谁走」。 */}
+                <span className="mcp-flag" title={`签发时指定的宿主角色 ${key.role}：工具执行期的权限裁决按这个角色走`}>{key.role}</span>
                 {key.allowWrite ? <span className="mcp-flag is-write">可写</span> : null}
                 {/* 凭据口径徽标：只标非 full 档（full 是存量默认，逐卡挂牌会把真受限的几把淹没） */}
                 {credentialScopeFlag(key.credentialScope)}
@@ -4036,7 +4177,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </div>
               <div className="mcp-key-scope">
                 {(key.permissions ?? []).map((permission) => (
-                  <span className="mcp-flag" key={permission}>{permission}</span>
+                  // 2026-11-20 用户实报「看不全」：权限串 chip 是 nowrap（mcp-flag），长串被
+                  // ellipsis 前先挤窄——补 title 悬停全文（与下一行 R62 工具 chip 同款）。
+                  <span className="mcp-flag" key={permission} title={permission}>{permission}</span>
                 ))}
                 {key.allowedTools.length ? (
                   /* R62（2026-11-19 用户实报「名字看不全」）：原来 join(' · ') 把整个白名单
@@ -4344,7 +4487,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       </div>
       <div className="mcp-scope-list">
         {(activeKey.permissions ?? []).map((permission) => (
-          <span className="mcp-flag" key={permission}>{permission}</span>
+          // 2026-11-20 同款补齐：检查器的权限串 chip 与密钥卡同为 nowrap，截断时悬停要能看到全文
+          <span className="mcp-flag" key={permission} title={permission}>{permission}</span>
         ))}
         {activeKey.permissions.length === 0 ? <span className="mcp-muted">无权限串（任何动作都会被拒）</span> : null}
       </div>
@@ -4942,7 +5086,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               allowClear
               size="small"
               aria-label="按工具、方法、IP 或 requestId 过滤调用留档"
-            placeholder="按工具 / 方法 / IP / requestId 过滤"
+            placeholder="工具/方法/IP/请求ID"
               value={callKeyword}
               onChange={(event) => { setCallKeyword(event.target.value); setCallPage(0); }}
             />
@@ -4960,8 +5104,15 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 onChange={(value) => { setSelectedKeyId(value || null); void loadCalls(value || undefined); }}
                 options={[
                   { value: '', label: '全部 key' },
-                  ...keys.map((key) => ({ value: key.id, label: `${key.name}（${key.prefix}）` })),
+                  // 2026-11-20 用户实报「下拉信息看不全」收尾：下拉默认与触发器同宽，长 key 名
+                  // 在 option 里被 antd textEllipsis 截断且悬停无全文——option 挂 title 给全文，
+                  // 弹层宽度放开（popupMatchSelectWidth=false，选中态的全文已由外层 Tooltip 承担）。
+                  ...keys.map((key) => {
+                    const label = `${key.name}（${key.prefix}）`;
+                    return { value: key.id, label, title: label };
+                  }),
                 ]}
+                popupMatchSelectWidth={false}
               />
             </Tooltip>
             <Select<'all' | '1h' | '24h' | '7d'>
@@ -5264,7 +5415,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                               复制参数
                             </Button>
                           </div>
-                          <pre className="mcp-code-block">{renderJsonTokens(prettyArgsDigest(call.argsDigest))}</pre>
+                          {/* 2026-11-20 打通：infra_connections 的 connectionId/keyword 值渲染为
+                              可点链接（跳连接中心带 c-q 检索词）；其它工具/其它参数仍是纯着色文本。
+                              renderArgsDigest 内部沿用 prettyArgsDigest + jsonLineTokens，零双套分词。 */}
+                          <pre className="mcp-code-block">{renderArgsDigest(call.argsDigest, connectionArgLinks(call.tool, call.argsDigest), openConnectionsFromAudit)}</pre>
                         </>
                       ) : null}
                       <div className="mcp-actions-row">
@@ -5583,7 +5737,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         open={Boolean(secretModal)}
         title={null}
         footer={null}
-        width={660}
+        // 2026-11-20 窄宿主（iframe 嵌入门户）溢出：写死 660px 在窄视口里横向溢出且
+        // 弹窗不可拖宽——min(660px, 100vw) 让宽视口维持 660、窄视口收进屏内。
+        width="min(660px, 100vw)"
         maskClosable={false}
         keyboard={false}
         closable={false}
@@ -5625,7 +5781,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               <Button size="small" onClick={selectSecretText}>全选 key</Button>
             </div>
             <p className="mcp-note mcp-note-tight">
-              HTTP 形态放进 <code>Authorization: Bearer</code>；stdio 桥放进 <code>ESQ_MCP_TOKEN</code>。
+              HTTP 形态放进 <code>Authorization: Bearer</code>；stdio 桥放进 <code>INFRA_MCP_TOKEN</code>。
               前缀 <code>{secretModal.key.prefix}</code> 只用于日志检索，不能当凭据用。
             </p>
             <details className="mcp-details" onToggle={(event) => setSecretConfigOpen((event.target as HTMLDetailsElement).open)}>

@@ -102,7 +102,9 @@ export default function CopyDiagnosticsModal({ open, onClose }: { open: boolean;
           </Button>
         </>
       )}
-      width={560}
+      /* 窄视口/iframe 钳制（W-P2#4）：固定 560px 在 <560 视口溢出——min 形态与
+         ManualCopyDrawer 的 min(520px,100vw) 同款纪律 */
+      width="min(560px, 100vw)"
     >
       <Alert
         type="info"

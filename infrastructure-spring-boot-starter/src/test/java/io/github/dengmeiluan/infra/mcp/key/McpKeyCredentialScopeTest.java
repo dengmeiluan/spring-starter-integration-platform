@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.Arrays;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -23,6 +25,14 @@ class McpKeyCredentialScopeTest {
 
     private static McpKeyService service() {
         return KeyFixtures.service(new InMemoryMcpKeyStore(), new KeyFixtures.TestClock(1_700_000_000_000L));
+    }
+
+    /** G3 夹具：带全局默认口径（infrastructure.mcp.default-credential-scope）的服务。 */
+    private static McpKeyService serviceWithDefaultScope(String defaultScope) {
+        io.github.dengmeiluan.infra.mcp.McpProperties properties = KeyFixtures.properties();
+        properties.setDefaultCredentialScope(defaultScope);
+        return KeyFixtures.service(new InMemoryMcpKeyStore(), properties,
+                new KeyFixtures.TestClock(1_700_000_000_000L));
     }
 
     private static McpKeySpec spec(String name, String credentialScope) {
@@ -82,6 +92,57 @@ class McpKeyCredentialScopeTest {
         assertTrue(ex.getMessage().contains("endpoint+account"), "报错回显原值");
     }
 
+    // ───────────────────────── G3 全局默认口径 ─────────────────────────
+
+    @Test
+    void issueOmittingScopeFollowsConfiguredGlobalDefault() {
+        McpKeyService.Issued issued = serviceWithDefaultScope("endpoint").issue(
+                KeyFixtures.admin(), spec("delegated", null));
+        assertEquals("endpoint", issued.getRecord().getCredentialScope(),
+                "宿主配了默认档 → 签发缺省跟走（而不是写死 full）");
+    }
+
+    @Test
+    void explicitScopeOverridesGlobalDefault() {
+        McpKeyService.Issued issued = serviceWithDefaultScope("endpoint").issue(
+                KeyFixtures.admin(), spec("tighter", "meta"));
+        assertEquals("meta", issued.getRecord().getCredentialScope(),
+                "spec 显式给值永远压过全局默认（收紧与放宽都一样）");
+    }
+
+    @Test
+    void invalidExplicitScopeIsStillRejectedWhenDefaultIsConfigured() {
+        McpKeyService keyService = serviceWithDefaultScope("endpoint");
+        McpKeyException ex = assertThrows(McpKeyException.class, () ->
+                keyService.issue(KeyFixtures.admin(), spec("broken", "everything")));
+        assertEquals(400, ex.getStatus().value());
+        assertTrue(ex.getMessage().contains("everything"),
+                "spec 显式给值仍严格校验（全局默认只兜「没给」的缺省，不洗白非法值）");
+    }
+
+    @Test
+    void unknownGlobalDefaultWarnsAndFallsBackToFull() {
+        // WARN 走日志；行为断言只钉回落：默认档配错不能让签发链 500
+        McpKeyService.Issued issued = serviceWithDefaultScope("read-everything").issue(
+                KeyFixtures.admin(), spec("odd-default", null));
+        assertEquals("full", issued.getRecord().getCredentialScope(),
+                "默认档非空但未知 → WARN 回落 full（与 G2 yml key 同判例）");
+    }
+
+    @Test
+    void updateWithEmptyScopeKeepsExistingEvenWhenGlobalDefaultDiffers() {
+        McpKeyService keyService = serviceWithDefaultScope("endpoint");
+        McpKeyRecord record = keyService.issue(KeyFixtures.admin(), spec("pinned", "meta"))
+                .getRecord();
+
+        McpKeySpec untouched = new McpKeySpec();
+        untouched.setName("pinned-renamed");
+        assertEquals("meta", keyService.update(KeyFixtures.admin(), record.getId(), untouched)
+                        .getCredentialScope(),
+                "update 不传口径 = 不改（null=不改 语义不因全局默认而变——默认只作用于签发缺省，"
+                        + "否则改个名字就把已收紧的 key 悄悄换成默认档）");
+    }
+
     @Test
     void updateChangesScopeInPlaceAndEmptyKeepsIt() {
         McpKeyService keyService = service();
@@ -115,6 +176,62 @@ class McpKeyCredentialScopeTest {
         assertNotEquals(first.getSecret(), rotated.getSecret());
         assertNull(keyService.authenticate(first.getSecret()), "旧明文立即失效");
         assertNotNull(keyService.authenticate(rotated.getSecret()));
+    }
+
+    // ───────────────────────── G4① 管理动作留档带口径 ─────────────────────────
+
+    /** 取记录 auditLog 里最近一条指定 action 的条目（appendAudit 只保 30 条尾巴）。 */
+    private static Map<String, Object> lastAuditEntry(McpKeyRecord record, String action) {
+        java.util.List<Map<String, Object>> entries = record.getAuditLog();
+        for (int index = entries.size() - 1; index >= 0; index--) {
+            if (action.equals(entries.get(index).get("action"))) {
+                return entries.get(index);
+            }
+        }
+        throw new AssertionError("auditLog 里没有 action=" + action + " 的条目");
+    }
+
+    @Test
+    void issueAuditLogRecordsIssuedScope() {
+        McpKeyService.Issued issued = service().issue(KeyFixtures.admin(),
+                spec("audited", "endpoint-account"));
+        Map<String, Object> entry = lastAuditEntry(issued.getRecord(), "create");
+        assertEquals("endpoint-account", entry.get("credentialScope"),
+                "create 条目记签出档——「谁在什么时候发了一把什么口径的 key」是追问的起点");
+    }
+
+    @Test
+    void updateAuditLogRecordsBeforeAfterScope() {
+        McpKeyService keyService = service();
+        McpKeyRecord record = keyService.issue(KeyFixtures.admin(), spec("narrowing", null))
+                .getRecord();
+        McpKeySpec change = new McpKeySpec();
+        change.setCredentialScope("meta");
+        McpKeyRecord updated = keyService.update(KeyFixtures.admin(), record.getId(), change);
+
+        assertEquals("full->meta", lastAuditEntry(updated, "update").get("credentialScope"),
+                "update 条目记改前→改后：只记改后无法回答「口径是什么时候从哪档变过来的」");
+    }
+
+    @Test
+    void rotateAuditLogRecordsPreservedScope() {
+        McpKeyService keyService = service();
+        McpKeyRecord record = keyService.issue(KeyFixtures.admin(), spec("rotating-audit", "endpoint"))
+                .getRecord();
+        McpKeyRecord rotated = keyService.rotate(KeyFixtures.admin(), record.getId()).getRecord();
+
+        assertEquals("endpoint(轮换保留)", lastAuditEntry(rotated, "rotate").get("credentialScope"),
+                "rotate 条目明记「口径保留」——轮换换凭据不换边界，留档要说得出来");
+    }
+
+    @Test
+    void revokeAuditLogKeepsLegacyShapeWithoutScope() {
+        McpKeyService keyService = service();
+        McpKeyRecord record = keyService.issue(KeyFixtures.admin(), spec("leaving", "meta"))
+                .getRecord();
+        McpKeyRecord revoked = keyService.revoke(KeyFixtures.admin(), record.getId());
+        assertFalse(lastAuditEntry(revoked, "revoke").containsKey("credentialScope"),
+                "revoke 不改口径，条目维持既有形状（最小改动：只给 create/update/rotate 加口径）");
     }
 
     // ───────────────────────── JDBC 档往返 ─────────────────────────

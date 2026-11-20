@@ -33,3 +33,26 @@ export function formatHistoryTimestamp(value: number | string): string {
 export function shortMd5(md5: string): string {
   return md5.length > 8 ? md5.slice(0, 8) : md5;
 }
+
+/**
+ * 历史条目的操作人段（2026-11-20 C3）：`操作人 srcUser（srcIp） · opType`。
+ *
+ * 诚实降级口径：三字段**全空返回空串**（展示层据此不渲染该段，不编造
+ * 「系统/未知」充当操作人）；单边缺失只降级对应片段（srcUser 缺给 —、
+ * srcIp 缺省括号、只有 opType 时只给 opType），绝不硬凑全形。
+ */
+export function historyActorText(entry: {
+  srcUser?: string | null;
+  srcIp?: string | null;
+  opType?: string | null;
+}): string {
+  const segments: string[] = [];
+  if (entry.srcUser || entry.srcIp) {
+    const user = entry.srcUser || '—';
+    segments.push(entry.srcIp ? `操作人 ${user}（${entry.srcIp}）` : `操作人 ${user}`);
+  }
+  if (entry.opType) {
+    segments.push(entry.opType);
+  }
+  return segments.join(' · ');
+}

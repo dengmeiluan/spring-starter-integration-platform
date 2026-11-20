@@ -9,6 +9,7 @@ import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import io.github.dengmeiluan.infra.model.MseNamespace;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
+import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
@@ -732,7 +733,10 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     continue;
                 }
                 records.add(new InfrastructureConfigHistoryVO.HistoryItemVO(
-                        item.getNid(), item.getLastModifiedAt(), item.getMd5()));
+                        item.getNid(), item.getLastModifiedAt(), item.getMd5(),
+                        // 操作人三件（2026-11-20）：null 诚实保留（数据面没回填就是没记录），
+                        // 不伪造占位值——占位值会被下游审计当成事实。
+                        item.getSrcUser(), item.getSrcIp(), item.getOpType()));
             }
         }
         return InfrastructureConfigHistoryVO.builder()
@@ -799,5 +803,40 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                 .masked(masked)
                 .truncated(truncated)
                 .build();
+    }
+
+    // ── 监听者查询（Nacos v1 listener 端点，2026-11-20；判例同 history）────────
+
+    @Override
+    public InfrastructureConfigListenersVO listConfigListeners(
+            String namespaceId, String group, String dataId) {
+        NamespaceRef ref = requireVisibleNamespace(namespaceId);
+        if (isBlank(dataId)) {
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        String resolvedGroup = isBlank(group) ? PUBLIC_GROUP : group;
+        if (!groupVisible(resolvedGroup)) {
+            // 可见性开关必须同时管住「监听者」（与列表/原文/历史同判例）：白名单外的
+            // 分组连「谁在监听它」都不该被探到存在性
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        List<NacosConfigListenerItem> listeners;
+        try {
+            listeners = dataPlaneClient.listConfigListeners(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, dataId);
+        } catch (InfrastructureConfigCenterException ex) {
+            // LISTENER_NOT_AVAILABLE 原样上抛（REST→409 / MCP→available:false）
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 监听者查询数据面调用失败 instance={} namespace={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId,
+                    ex.getClass().getName(), ex.getMessage());
+            throw translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
+        }
+        return new InfrastructureConfigListenersVO(
+                ref.namespaceId, resolvedGroup, dataId, true, listeners);
     }
 }

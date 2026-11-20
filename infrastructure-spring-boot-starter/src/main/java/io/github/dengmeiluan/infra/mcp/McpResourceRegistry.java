@@ -71,11 +71,17 @@ public final class McpResourceRegistry {
      * <p>{@code requiredPermission} 不是 MCP 规范字段，而是本仓的诚实补充：
      * 资源面按权限收窄（连接要 {@code infra:connection:view}），客户端看到列表却调不动
      * 是噪声。放在描述里让模型自己避开，比让它撞一次 -32003 更好。
+     *
+     * <p>2026-11-20 G1 对齐：工具面（McpToolRegistry）已声明凭据口径纪律，资源面描述
+     * 同步补句——受限凭据口径的 key 读到的凭据字段按生产纪律脱敏/null，口径详见
+     * {@code infra_session} 的 credentialScope 回显。
      */
     public static List<Map<String, Object>> list() {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         rows.add(resource(CONNECTIONS, "infra-connections",
-                "连接目录：本 starter 发现到的全部基础设施连接（分页）。只读；秘钥永不出现在资源里。",
+                "连接目录：本 starter 发现到的全部基础设施连接（分页）。只读；秘钥永不出现在资源里。"
+                        + "受限凭据口径（credentialScope 非 full）的 key：凭据相关字段为 null"
+                        + "是「本 key 无权看」不是「没有」，可用字段按生产纪律脱敏。",
                 CONNECTION_VIEW));
         rows.add(resource(RESOURCES, "infra-resource-catalog",
                 "资源目录：库/表/Topic/索引等资源分组（BM25 检索分页）。只读。",
@@ -90,7 +96,10 @@ public final class McpResourceRegistry {
     public static List<Map<String, Object>> templates() {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         rows.add(template(CONNECTION_TEMPLATE, "infra-connection",
-                "单条连接详情（按 connectionId 精确取）。",
+                "单条连接详情（按 connectionId 精确取）。"
+                        + "受限凭据口径（credentialScope 非 full）的 key：endpoint/principal 等"
+                        + "凭据坐标字段为 null 是「本 key 无权看」不是「没有」，"
+                        + "内容字段按生产纪律脱敏。",
                 CONNECTION_VIEW, "connectionId",
                 "连接 ID，形如 infra-<digest>；可从 infra://connections 的条目里取"));
         rows.add(template(RESOURCE_TEMPLATE, "infra-resource",
@@ -112,6 +121,8 @@ public final class McpResourceRegistry {
                 "单份配置原文（按命名空间 + Data ID 精确取，可带 {?group} 可选参数）。"
                         + "与 MCP 工具 infra_config_center.get-config 同读语义、同 group 白名单"
                         + "与原文脱敏纪律（生产命名空间默认打码，contents 里 masked=true 如实标注）；"
+                        + "受限凭据口径（credentialScope 非 full）的 key：内容无论命名空间"
+                        + "一律按生产纪律脱敏（masked 如实标注）。"
                         + "不可见的命名空间一律按「资源不存在」拒绝，不泄露存在性。",
                 CONFIG_VIEW, "text/plain", configArguments));
         return rows;

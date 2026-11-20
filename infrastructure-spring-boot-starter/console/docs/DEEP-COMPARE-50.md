@@ -917,3 +917,119 @@ memo 复活。
 - 门禁终态:前端 **1857/1856+1跳**/tsc 0/lint 0;后端 **3847/0**(较波3 +21);
   18 探针/对齐 0 超差/36 图重拍/暗图零白块/CDP(code-chip 浅底 mono/links 行卡
   统一 6px/mcp 总览读数带/历史链 aria→面板→请求 200 全通)。
+
+## 附章八:波5·口径做全/密码旁路封堵/协议严格合规/zcode 真机接入/交互尾巴(R135-R146,2026-11-20~21)
+
+> 用户点名五件事:①下拉/列表展开收起+名字看不全 ②扁平化高亮区分 ③配置中心能力做强
+> ④MCP 板块打通 ⑤凭据细粒度口径(连接串/账号可查、密码不透)+zcode 客户端接入。
+> 五路斥候(19 条交互缺口/能力矩阵/G1-G8 口径缺口/zcode 实锤)→十一工蚁三波→
+> Lead 真机 E2E 攻关。开工基线:前端 1873/1872+1跳·tsc 0·lint 0,后端 3847/0。
+
+### R135 [侦察] 五路斥候+四道基线 — ✅(Lead)
+- 斥候A 交互 19 条(P0×1/P1×6/P2×12):MCP 页漏网 chip/下拉(选项级截断无 title)、
+  配置左栏 239 组全量平铺、资源页头多源弹层无检索无分批;正面清单确认 R55/R62/W3
+  已覆盖多数面。斥候B 扁平高亮 9 处(RedisProbeDrawer 死类 .infra-mono P0/安全解析
+  结果裸 dd/位置卡坐标无 mono 无复制/验证记录键值倒挂)。斥候C 配置中心能力矩阵
+  (browse/diff 超开源控制台,弱在内容搜索只有 AI 渠道/历史无操作人/listeners 缺位)。
+  斥候D 口径链 G1-G8(**G1 密码旁路实锤**:get-config 只对生产 ns 脱敏,受限档带
+  infra:config:view 可读非生产 *_conn.properties 明文密码)。斥候E zcode 接入
+  (**requestId 顶层污染实锤**:86 次 http 连接全灭;zcode 配置机制/桥/文档缺口)。
+
+### R136 [口径] G2+G3+G4+G5 后端 — ✅(W-SCOPE,mvn 3871/0 +24)
+- yml key 支持 credential-scope(McpProperties.Key+principalFromConfig,未知值 WARN
+  回落 full);全局默认档 infrastructure.mcp.default-credential-scope(签发缺省跟走,
+  PUT null=不改不被洗白);管理留档带口径(issue 记档/update 记改前→改后/rotate 记
+  保留)+调用留档 credential_scope 快照列(建表+存量 ALTER 判例);overview 回
+  defaultCredentialScope。mvn 3871/0。
+
+### R137 [安全] G1 封堵+G6 回显+requestId 净化 — ✅(W-FACE,mvn 3885/0 +14)
+- **G1:非 full 档一切命名空间配置内容过 ConfigSecretMasker**(get-config/get-configs/
+  diff/get-history+资源面 configs 同一实现 maskedConfigContent);search-content 收紧为
+  「key 名或整行含标记即 redacted」。G6:资源面 connections/session 补 credentialScope
+  回显+工具描述「null 是无权看不是没有」。requestId 顶层剥除(zcode http 全灭根因,
+  X-Request-Id 头保留)。SCOPE 交接行:audit() 补口径快照。
+
+### R138 [配置中心-BE] search-content REST+listeners+历史操作人 — ✅(W-CFG-BE,mvn 3916/0 +31)
+- search-content 下沉 ConfigContentSearcher(单一实现,MCP/REST 两面共享);REST
+  GET /search-content(契约与前端逐字段对账);历史条目补 srcUser/srcIp/opType(解析
+  层不再丢弃);listeners 全链(v1 /cs/listener GET 405→POST 重试/畸形→LISTENER_
+  NOT_AVAILABLE 409 结构化降级/五字段命名漂移防御归一/条数护栏 1000)+MCP
+  list-listeners;资源模板三句描述补口径语义。
+
+### R139 [视觉] 连接/资源两域七刀 — ✅(W-CONN/W-RES,187/304 绿)
+- 连接:RedisProbeDrawer 死类→code(P0);安全解析结果 renderSafeDetailValue 三件套
+  (mono+复制+脱敏弱化);detail-grid tabular-nums+验证记录键灰值亮;验证记录>10 折叠
+  (callsMini 范式)。资源:位置卡命名空间/Nacos 坐标 mono+复制钮(复制原始坐标值);
+  资源名称 code 归一;页头多源弹层复用 sourcePickerView(检索+分批+与读数带同 state);
+  位置行「查看配置」cc-* 深链(shim navigate 判例,零白名单扩列)。
+
+### R140 [MCP页] 八项可读性+打通 — ✅(W-MCPPAGE,146 绿)
+- P0 key 筛选 Select 选项 title+popup false;权限 chip title×2;角色 Select/check-grid/
+  secret Modal min()/placeholder 精简;ESQ_MCP_* 残留三处清零;CLIENTS 加 zcode(契约
+  测试双面对账);签发默认档读 overview(三道回落 full);审计 argsDigest 的
+  connections connectionId/keyword 可点跳连接中心(双轨出口)。
+
+### R141 [配置中心-FE] 内容搜索/监听者/导出/左栏 — ✅(W-CFG-FE×2,199 绿)
+- 按坐标/按内容模式切换+ContentSearchPanel(命中高亮/密钥行仅坐标徽标/truncated/
+  errors 诚实标注/点击坐标开抽屉);历史操作人列(全空不渲染);原文下载(历史态=旧版
+  快照,dataId 双后缀防重复);左栏分组分批(30+显示更多);diff 候选>200 条余页并行;
+  监听者面板(四态机/409 降级/空态诚实/与历史面板互斥+防串台)。
+
+### R142 [桥+文档] 桥健壮+zcode 矩阵 — ✅(W-BRIDGE,13 绿)
+- 桥 !response.ok 合成 -32603(带 HTTP 状态+body 片段)+AbortSignal.timeout(60s)
+  (行为级实测:401→合成错误/挂起→超时);CLI CLIENTS 加 zcode(command 形态,
+  process.execPath 真值);docs/MCP.md §6.1 zcode 小节(mcp.servers 嵌套形状/http 直连
+  requestId 判例/Windows 绝对路径)+端口矛盾纠偏+「15 家」数字动态化。
+
+### R143-R144 [协议] outputSchema/structuredContent 严格合规 — ✅(W-PROTO×2,mvn 3927/0 +11)
+- **zcode 三关判例(2026-11-21 真机逐关实测)**:①tools/list 的 outputSchema 顶层必须
+  type:"object"(oneOf 补 type,五工具一处助手收口);②声明 outputSchema 的工具
+  tools/call 必须回 structuredContent(contentResult 单出口注入,与 text 同一 JSON);
+  ③不变式:invoker 全分支返回 Map——refresh-single 回执包 {message},sources/
+  list-namespaces/list-groups 包 {items,count},unified_search 包 {groups,count}
+  (oneOf 变体 object 形守卫测试防复发);resultType 全 wire 剥除(白名单测试逐方法
+  锁死,零外部消费方)。
+
+### R145 [交互尾巴] P2 六项 — ✅(W-P2,定向全绿)
+- SearchBox 弹层 maxWidth 钳制(antd6 类型不容回调,等价形态);CommandPalette 高度
+  钳制(内联 maxHeight 胜 css,useResizableDrawer 不适配 top 有实证);平台链接分组
+  AutoComplete popup false;诊断 Modal min();克隆清单 CSV 导出(RFC4180/所见即所导/
+  截断注释行);ManualCopyDrawer 判定不改(prefs 键登记是 Lead 层动作+收益边际,实证
+  理由在案)。
+
+### R146 [zcode真机] E2E 全链打通 — ✅(Lead)
+- 链路:demo-host(5602,mode=console)→CLI probe ok→裸 curl initialize 验 requestId
+  已净→签 endpoint-account key→**session 回显口径活体双证**(受限 key=endpoint-
+  account/yml demo-token=full)→桥级三连(initialize/通知静默/tools-call)→
+  zcode config.json 写 infrastructure-stdio→headless 实例→**mcp.server.connected
+  toolCount=6+直调 infra_session 报 endpoint-account**。
+- ⭐三坑判例:①**bash+node -e 双层转义吞噬反斜杠**——`\v24.6.0` 成竖制表符,命令
+  路径静默变废,zcode spawn 即死报「Connection closed」,与桥/协议/信任全无关;修法=
+  脚本文件写配置+正斜杠路径(Windows node 全兼容)。②demo-host H2 重启丢 store key
+  (UNAUTHORIZED 排障方向)。③刚重启快照未发布会炸 INTERNAL_ERROR(暖机连接 REST)。
+- 遗留:产线 quotehub 仍跑旧版(requestId 污染)——**发布后 zcode 现有 http 条目
+  `infrastructure` 将自动复活**,届时产线复验;zcode-e2e* key 均为 H2 内存态随停即失。
+
+### Lead 顺手与收口
+- McpPromptRegistry resultType 死行删+McpResourceReader 过期 javadoc 随迁(W-PROTO
+  域外残留)。verify-original-goal 窗口 2400→3200 五演(list-listeners 描述段)。
+  docs/MCP.md 工具行补 list-listeners(十一 action);双语 README console 数 1800+→
+  1900+(EN 下限过低 108>100 守卫红)。demo-host pom 2.0.107 临时对齐已回退 2.0.100。
+  stash@{0} 为 2026-11-17 历史会话遗留(config-center 6 文件,基提交是 HEAD 祖先),
+  按纪律不动仅记档。
+- 门禁终态:前端 **1914/1913+1跳**/tsc 0/lint 0;后端 **3927/0**(较波4 +80);
+  zcode 真机 E2E 全链绿。50 文件 +3198/-354+9 新文件。
+
+### R147 [兵蚁审查+三修] 波5全量变更终审 — ✅(Lead)
+- 兵蚁六项裁决:①**P1 search-content 片段出口漏网**(G1 唯一残口:marker 集与
+  ConfigSecretMasker 词汇不对齐,passwd/pwd/access_key= 行两头不认,40 字符片段带明文)
+  →修=marker 并轨(passwd/pwd/credential[s]/authorization/api[-_]key/access[-_]key/
+  private[-_]key 全列,连字符形态逐字列出)+invoker 传 principal 非 full 档 snippet 过
+  脱敏器双保险(mask 幂等);回归=McpFaceHardeningTest 三份配置各验一 marker 全坐标化。
+  ②③docs/README(先于兵蚁已修:list-listeners 文档行/双语 1800+→1900+,EN 下限低 108
+  超 100 阈)。④P3 ALTER 幂等判定 MySQL「Duplicate column」大写 D 匹配不上→audit
+  store 两处小写化再判(JdbcMcpKeyStore 同病属既有未动,记档)。⑤P3 内容检索无
+  in-flight 抑制(纯性能,正确性无恙)→后置 backlog。⑥P3 调用留档 placeholder 撤掉
+  requestId 提示但后端仍匹配→「工具/方法/IP/请求ID」恢复可见。
+- 无恙域八点核过:G1 其余出口/startsWith 边界/审计存量库兼容/默认档不被洗白/防抖
+  竞态/三工蚁接缝/resultType 残留/新 REST 权限与 409。

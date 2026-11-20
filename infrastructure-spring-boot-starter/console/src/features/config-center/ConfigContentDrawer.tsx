@@ -1,7 +1,7 @@
 import { classifyConfigLine, configValueKind, jsonLineTokens } from './configLineTokenize';
 import React, { useState } from 'react';
 import { Alert, Button, Drawer, Skeleton, Space, Typography } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import { getConfigHistoryContent, type ConfigContent, type ConfigHistoryEntry } from '../../api/configCenter';
 // 2026-11-19 R23b：复制反馈迁 notify 单源——antd message 在无 App 上下文时静默不显示（既知坑）；
 // 抽屉内的 failed/masked/truncated Alert 是常驻失败/告知态，由 Alert 承载、不走 toast，保持不动。
@@ -13,6 +13,13 @@ import { InlineSearch } from '../../components/InlineSearch';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // 2026-11-20 W19：配置历史（抽屉内嵌面板 + 原文区切换历史版）与超大配置窗口化渲染。
 import ConfigHistoryPanel from './ConfigHistoryPanel';
+// 2026-11-20 C2：配置监听者（哪些实例订阅了这份配置、md5 是否已生效）——
+// 与历史面板同一内嵌范式（常驻钮 + 409 能力探测透明 + 防串台重置）。
+import ConfigListenersPanel from './ConfigListenersPanel';
+// 2026-11-20 C4：配置原文下载——文件名/扩展名拼装在纯函数里（有单测），
+// 下载复用 tableExport.downloadText（与列表导出 CSV 同一通道，零新实现）。
+import { contentDownloadFilename } from './contentExport';
+import { downloadText } from '../table-align/tableExport';
 import VirtualizedCodeLines, { type CodeScrollRequest } from './VirtualizedCodeLines';
 import { findHitLineNumbers } from './virtualizedLines';
 import { formatHistoryTimestamp } from './history';
@@ -108,6 +115,11 @@ export default function ConfigContentDrawer({
    * （displayed），历史态下复制全文即复制历史版原文——所见即所复制，不串版。
    */
   const [historyListOpen, setHistoryListOpen] = useState(false);
+  /*
+   * 2026-11-20 C2：监听者面板开关（与历史列表同占原文渲染位——两面板互斥，
+   * 开一个关另一个，切换见两个按钮的 onClick）。
+   */
+  const [listenersOpen, setListenersOpen] = useState(false);
   const [activeHistory, setActiveHistory] = useState<ConfigHistoryEntry | null>(null);
   const [historyContent, setHistoryContent] = useState<ConfigContent | null>(null);
   const [historyContentLoading, setHistoryContentLoading] = useState(false);
@@ -255,6 +267,7 @@ export default function ConfigContentDrawer({
    */
   React.useEffect(() => {
     setHistoryListOpen(false);
+    setListenersOpen(false);
     setActiveHistory(null);
     setHistoryContent(null);
     setHistoryContentFailed(false);
@@ -331,14 +344,34 @@ export default function ConfigContentDrawer({
             2026-11-20 W19：配置历史入口。按钮**常驻**（能力探测透明）：数据面支不支持
             历史，点开才知道——409 时面板内嵌「该数据面不支持历史查询」诚实降级，
             不藏按钮（藏了会被误读成「功能丢了/权限没了」，两种误读都比看到降级文案贵）。
+            2026-11-20 C2：开历史关监听者（两个内嵌面板同占原文渲染位，互斥）。
           */}
           <Button
             size="small"
-            onClick={() => setHistoryListOpen((current) => !current)}
+            onClick={() => {
+              setHistoryListOpen((current) => !current);
+              setListenersOpen(false);
+            }}
             disabled={!content}
             aria-expanded={historyListOpen}
           >
             {historyListOpen ? '收起历史' : '历史'}
+          </Button>
+          {/*
+            2026-11-20 C2：配置监听者入口（与「历史」并列，同一能力透明口径）：
+            409 时面板内嵌「该数据面不支持监听者查询」降级，不藏钮；
+            开监听者关历史（互斥）。disabled 判据同历史钮——没内容就没坐标可查。
+          */}
+          <Button
+            size="small"
+            onClick={() => {
+              setListenersOpen((current) => !current);
+              setHistoryListOpen(false);
+            }}
+            disabled={!content}
+            aria-expanded={listenersOpen}
+          >
+            {listenersOpen ? '收起监听者' : '监听者'}
           </Button>
           {onNavigateAdjacent && adjacentHint ? (
             <Space size={2}>
@@ -367,6 +400,32 @@ export default function ConfigContentDrawer({
               </Button>
             </Space>
           ) : null}
+          {/*
+            2026-11-20 C4：原文下载（「复制全文」的带走兄弟——复制走剪贴板，几个 KB 的
+            properties 还行，几十 K 的 yaml 粘到聊天工具就废了）。所见即所导：导的是
+            displayed（历史态=当前查看的历史版原文），文件名带 nid 区分（连续下几个
+            历史版不会互相覆盖）；扩展名按 format 定（contentDownloadFilename 纯函数）。
+            不加 bom：CSV 的 BOM 是给 Excel 认 UTF-8 的，配置文件原文前置 BOM 会破坏
+            properties/yaml 解析。
+          */}
+          <Button
+            size="small"
+            icon={<DownloadOutlined />}
+            disabled={!displayed}
+            title={activeHistory ? '下载当前查看的历史版原文（文件名带 nid 区分）' : '下载配置原文'}
+            onClick={() => {
+              if (!displayed) {
+                return;
+              }
+              downloadText(
+                contentDownloadFilename(displayed.dataId, displayed.format, activeHistory?.nid ?? null),
+                displayed.content,
+                (displayed.format ?? '').trim().toLowerCase() === 'json' ? 'application/json' : 'text/plain',
+              );
+            }}
+          >
+            下载
+          </Button>
           <Button
             size="small"
             loading={copying}
@@ -492,6 +551,9 @@ export default function ConfigContentDrawer({
           {/*
             2026-11-20 W19：历史列表态与原文态在同一渲染位切换（内嵌，不叠抽屉）——
             点选条目后回到原文态且 displayed 换成历史版。
+            2026-11-20 C2：监听者面板接进同一渲染位（与历史互斥，坐标取 displayed——
+            监听者问的是「这个 ns/group/dataId 有谁订阅」，与历史版 nid 无关，
+            displayed 三段坐标与当前配置一致）。
           */}
           {historyListOpen ? (
             <ConfigHistoryPanel
@@ -503,6 +565,12 @@ export default function ConfigContentDrawer({
                 setActiveHistory(entry);
                 setHistoryListOpen(false);
               }}
+            />
+          ) : listenersOpen ? (
+            <ConfigListenersPanel
+              namespaceId={displayed.namespaceId}
+              group={displayed.group}
+              dataId={displayed.dataId}
             />
           ) : (
             <pre

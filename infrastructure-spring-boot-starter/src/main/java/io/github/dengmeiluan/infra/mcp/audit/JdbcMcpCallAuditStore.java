@@ -56,16 +56,19 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
             + "transport VARCHAR(32),"
             + "key_id VARCHAR(64),"
             + "key_name VARCHAR(128),"
+            // 2026-11-20 G4：口径快照列，列宽与 JdbcMcpKeyStore.credential_scope 同款 VARCHAR(32)
+            + "credential_scope VARCHAR(32),"
             + "args_digest VARCHAR(512)"
             + ")";
 
     private static final String INSERT_SQL = "INSERT INTO " + TABLE
             + " (id, method, tool, at_ms, ok, ms, billable, request_id, ip, remote_ip, ua, http,"
-            + " origin, transport, key_id, key_name, args_digest)"
-            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+            + " origin, transport, key_id, key_name, credential_scope, args_digest)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
     private static final String SELECT_COLUMNS = "SELECT method, tool, at_ms, ok, ms, billable,"
-            + " request_id, ip, remote_ip, ua, http, origin, transport, key_id, key_name, args_digest"
+            + " request_id, ip, remote_ip, ua, http, origin, transport, key_id, key_name,"
+            + " credential_scope, args_digest"
             + " FROM " + TABLE;
 
     private final JdbcTemplate jdbc;
@@ -96,13 +99,34 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
             jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN args_digest VARCHAR(512)");
         } catch (RuntimeException ex) {
             String message = ex.getMessage() == null ? "" : ex.getMessage();
-            boolean alreadyExists = message.contains("already exists")
-                    || message.contains("已存在") || message.contains("duplicate column");
+            // 2026-11-21 兵蚁审查：MySQL 报「Duplicate column name」首字母大写，
+            // 小写 contains 匹配不上会每次启动打 WARN 噪声——统一小写化再判。
+            boolean alreadyExists = message.toLowerCase(java.util.Locale.ROOT).contains("already exists")
+                    || message.contains("已存在")
+                    || message.toLowerCase(java.util.Locale.ROOT).contains("duplicate column");
             if (alreadyExists) {
                 log.debug("[Infrastructure] infra_mcp_call 补列 args_digest 跳过（列已存在）：{}", message);
             } else {
                 log.warn("[Infrastructure] infra_mcp_call 补列 args_digest 失败（参数留档字段可能"
                         + "不可用，写入该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", message);
+            }
+        }
+        try {
+            // 2026-11-20 G4 补列（credential_scope 口径快照）：判例与上面 args_digest 完全
+            // 相同——CREATE TABLE IF NOT EXISTS 不给已存在的旧表补列，没这列 INSERT 整体
+            // 失败且被 Recorder 吞掉只 WARN，等于升级后审计静默全丢。
+            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN credential_scope VARCHAR(32)");
+        } catch (RuntimeException ex) {
+            String message = ex.getMessage() == null ? "" : ex.getMessage();
+            // 2026-11-21 兵蚁审查：MySQL「Duplicate column name」大写 D，小写化再判（同上）。
+            boolean alreadyExists = message.toLowerCase(java.util.Locale.ROOT).contains("already exists")
+                    || message.contains("已存在")
+                    || message.toLowerCase(java.util.Locale.ROOT).contains("duplicate column");
+            if (alreadyExists) {
+                log.debug("[Infrastructure] infra_mcp_call 补列 credential_scope 跳过（列已存在）：{}", message);
+            } else {
+                log.warn("[Infrastructure] infra_mcp_call 补列 credential_scope 失败（口径快照字段"
+                        + "可能不可用，写入该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", message);
             }
         }
     }
@@ -132,6 +156,7 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
                 record.getTransport(),
                 record.getKeyId(),
                 record.getKeyName(),
+                record.getCredentialScope(),
                 record.getArgsDigest()
         });
     }
@@ -192,6 +217,7 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
         record.setTransport(rs.getString("transport"));
         record.setKeyId(rs.getString("key_id"));
         record.setKeyName(rs.getString("key_name"));
+        record.setCredentialScope(rs.getString("credential_scope"));
         record.setArgsDigest(rs.getString("args_digest"));
         return record;
     }

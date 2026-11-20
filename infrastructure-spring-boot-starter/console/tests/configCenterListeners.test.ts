@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { stripComments } from './helpers/sourceText.ts';
+
+/*
+ * 配置监听者消费的契约锁（2026-11-20 W-CFG-FE 批次 C2，后端 W-CFG-BE 已落地）。
+ *
+ * <h3>为什么读源码而不是渲染 DOM</h3>
+ * 与 configCenterHistory.test.ts 同一判据：antd Alert + React 组件树在 node:test
+ * 无浏览器环境，为「降级文案在不在、行字段显没显」拉起整套 JSX 得不偿失。这里锁
+ * 四层接线——API 契约（URL/参数映射/409 判定/全局错误抑制/响应归一）、面板 409
+ * 降级与正常渲染、抽屉常驻钮 + 互斥 + 防串台重置。一律先 stripComments（注释文化
+ * 会把同样的字面量写进解释文字，不去注释就是假绿）。
+ *
+ * <h3>mock api 契约（200 体）</h3>
+ * {available:true, namespaceId, group, dataId, listeners:[{ip, appName, agent,
+ * md5, status}]}——五字段全可空（null=没回填），UI 按字段级降级渲染不炸不伪造。
+ */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const read = (rel: string) => stripComments(
+  fs.readFileSync(path.resolve(here, rel), 'utf8'),
+).replace(/\r\n/g, '\n');
+const api = read('../src/api/configCenter.ts');
+const panel = read('../src/features/config-center/ConfigListenersPanel.tsx');
+const drawer = read('../src/features/config-center/ConfigContentDrawer.tsx');
+
+/* ── ① API 契约 ─────────────────────────────────────────────────────── */
+
+test('契约①：fetchConfigListeners 落在钉死的 URL 上，坐标三段逐字段映射', () => {
+  assert.match(api, /`\$\{BASE\}\/listeners`/, '端点必须复用 BASE 拼 /listeners（独立前缀会脱离权限点）');
+  assert.match(api, /export async function fetchConfigListeners\(/, 'fetchConfigListeners 未导出（契约钉的函数名）');
+  // 锚在 listeners 函数体内逐字段断言（api 里 history/search-content 也有 params.*，裸查会误满足）
+  const at = api.indexOf('export async function fetchConfigListeners(');
+  assert.ok(at > 0, '找不到 fetchConfigListeners 函数体');
+  const body = api.slice(at, at + 900);
+  for (const param of ['namespaceId', 'group', 'dataId']) {
+    assert.ok(body.includes(`params.${param}`), `坐标 ${param} 没有逐字段映射——漏映射时 tsc 不报（apiParamMappingContracts 同款事故）`);
+  }
+  // 409 是能力探测不是故障：全局 toast 一弹，内嵌降级就成了二次噪音
+  assert.ok(body.includes('suppressGlobalError: true'), 'listeners 端点必须 suppressGlobalError（内嵌降级不与全局 toast 双报）');
+});
+
+test('契约①：响应逐字段归一——坐标缺省回落请求参数、listeners 判 Array.isArray、available 防御位', () => {
+  const at = api.indexOf('export async function fetchConfigListeners(');
+  const body = api.slice(at, at + 1600);
+  assert.match(body, /namespaceId: data\?\.namespaceId \?\? params\.namespaceId/, '响应没回显坐标时必须回落请求参数（不拿到 undefined 坐标）');
+  assert.match(body, /Array\.isArray\(data\?\.listeners\) \? data\.listeners : \[\]/, 'listeners 必须判 Array.isArray——旧网关塌成 null 时渲染崩');
+  assert.match(body, /available: data\?\.available !== false/, 'available 防御位必须接线（200 体声明不支持时走降级，不落空列表）');
+});
+
+test('契约②：409 判定双通道（httpStatus 主判、domainCode 兜底）', () => {
+  assert.match(api, /export function isListenerNotAvailable\(/, 'isListenerNotAvailable 判定函数缺失');
+  const at = api.indexOf('export function isListenerNotAvailable(');
+  const body = api.slice(at, at + 400);
+  assert.match(body, /httpStatus === 409/, '主判据必须是 HTTP 409');
+  assert.match(body, /domainCode === 'LISTENER_NOT_AVAILABLE'/, '兜底判据必须是 LISTENER_NOT_AVAILABLE 信封码');
+});
+
+/* ── ② 面板降级与渲染 ──────────────────────────────────────────────── */
+
+test('契约③：面板 409 降级文案存在且分流走 isListenerNotAvailable（不伪造空列表）', () => {
+  assert.ok(panel.includes('该数据面不支持监听者查询'), '409 降级必须给出这条诚实文案（任务钉的口径：版本/端点形态受限）');
+  assert.match(panel, /isListenerNotAvailable\(error\)/, '面板 catch 必须走 isListenerNotAvailable 分流——裸 409 字符串匹配会把网络故障也当降级');
+  assert.match(panel, /!result\.available/, '200 体的 available=false 防御位必须接线');
+  // 失败 ≠ 空列表：非 409 失败必须有独立失败态 + 重试，绝不渲染成「暂无监听者」
+  assert.match(panel, /message="监听者列表未加载"/, '非 409 失败缺独立失败态文案');
+  assert.match(panel, /message="暂无监听者"/, '空态文案缺失');
+});
+
+test('契约④：头部排障语义 + 行五字段渲染（ip/appName mono、agent title 全文、status 徽标、md5 截断）', () => {
+  // 头部一句排障语义（任务钉的口径）：md5 不一致 = 未生效
+  assert.match(panel, /md5 与服务端不一致 = 该实例还没收到最新配置（未生效）/, '头部缺排障口径（这面板回答的是「哪些实例没收到」，不是「谁订阅了」）');
+  // 五字段全渲染（null 容忍在 ⑤ 钉）
+  assert.match(panel, /listener\.ip \?\? '—'/, 'ip 缺失没有 — 占位（行坐标丢失可扫读性）');
+  assert.match(panel, /listener\.appName \?\? '—'/, 'appName 缺失没有 — 占位');
+  assert.match(panel, /title=\{listener\.agent\}/, 'agent 必须 title 给全文（行内截断显示）');
+  assert.match(panel, /listener\.status \? \(/, 'status 必须条件渲染（null 不编造）');
+  assert.match(panel, /<SemanticTag tone="neutral"/, 'status 没走 SemanticTag（本页徽标语言）');
+  assert.match(panel, /shortMd5\(listener\.md5\)/, 'md5 必须截短显示（shortMd5 与历史面板同源）');
+  assert.match(panel, /title=\{listener\.md5\}/, 'md5 截短后 title 必须给全串（比对用）');
+});
+
+test('契约④：空态诚实——「没有客户端订阅」不与失败/降级混流', () => {
+  assert.match(panel, /该配置当前没有客户端订阅（数据面返回空列表）/, '空态必须说明这是数据面返回的空列表——不是没加载/不支持');
+  // 渲染顺序钉死：空态在 failed/unavailable 之后（前面的态优先，空列表才是真空）
+  const order = [
+    panel.indexOf('该数据面不支持监听者查询'),
+    panel.indexOf('message="监听者列表未加载"'),
+    panel.indexOf('message="暂无监听者"'),
+  ];
+  assert.ok(order[0] > 0 && order[1] > 0 && order[2] > 0, '三态文案必须齐备');
+  assert.ok(order[0] < order[1] && order[1] < order[2], '降级/失败/空态的判定顺序被改——空列表会被 409 或失败短路冒充');
+});
+
+/* ── ③ 抽屉接线 ───────────────────────────────────────────────────── */
+
+test('契约⑤：抽屉「监听者」钮常驻（能力透明）+ 与「历史」互斥', () => {
+  // 常驻 toggle（开=收起监听者），不在可选 prop 条件块里——与历史钮同一口径
+  assert.match(drawer, /'收起监听者' : '监听者'/, '监听者按钮必须是常驻 toggle（开=收起监听者）');
+  assert.match(drawer, /aria-expanded=\{listenersOpen\}/, 'toggle 按钮必须暴露 aria-expanded');
+  // disabled 判据同历史钮（没内容=没坐标可查）
+  const at = drawer.indexOf(`{listenersOpen ? '收起监听者' : '监听者'}`);
+  assert.ok(at > 0, '找不到监听者按钮');
+  const btnSlice = drawer.slice(at - 700, at);
+  assert.match(btnSlice, /disabled=\{!content\}/, 'disabled 判据必须是 !content（与历史钮同款）');
+  // 两钮互斥：两个内嵌面板同占原文渲染位，开一个关另一个
+  assert.match(btnSlice, /setListenersOpen\(\(current\) => !current\);\s*setHistoryListOpen\(false\);/, '开监听者没有关历史（互斥缺失）');
+  const historyAt = drawer.indexOf(`{historyListOpen ? '收起历史' : '历史'}`);
+  const historySlice = drawer.slice(historyAt - 700, historyAt);
+  assert.match(historySlice, /setHistoryListOpen\(\(current\) => !current\);\s*setListenersOpen\(false\);/, '开历史没有关监听者（互斥缺失）');
+  // 渲染位接线：listeners 面板挂在 history ? : 之后、<pre> 之前（同一渲染位三态切换）
+  assert.match(drawer, /listenersOpen \? \(\s*<ConfigListenersPanel/, '监听者面板没有接进原文渲染位');
+});
+
+test('契约⑥（防串台）：换配置/关抽屉必须重置监听者面板态', () => {
+  // Drawer destroyOnHidden 只销毁 children DOM，组件 state 残留会让上一条配置的
+  // 监听者面板「串台」到下一条——重置 effect 必须同时收 listeners 态
+  const at = drawer.indexOf('setHistoryListOpen(false);');
+  assert.ok(at > 0, '找不到重置 effect');
+  const slice = drawer.slice(at, at + 400);
+  assert.match(slice, /setListenersOpen\(false\);/, '重置 effect 没有收监听者面板开关');
+  assert.match(
+    slice,
+    /\}, \[open, content\?\.namespaceId, content\?\.group, content\?\.dataId\]\);/,
+    '重置 effect 必须同时依赖 open 与配置三段坐标（历史面板同款判据）',
+  );
+});

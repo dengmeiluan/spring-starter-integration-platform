@@ -186,10 +186,33 @@ public class McpAccessService {
                     && constantTimeEquals(token, key.getToken())) {
                 return new McpPrincipal(key.getName(), new HashSet<String>(key.getPermissions()),
                         key.isAllowWrite(), McpPrincipal.SOURCE_CONFIG,
-                        new ArrayList<String>(), null);
+                        new ArrayList<String>(), null, configKeyScope(key));
             }
         }
         throw McpException.unauthorized();
+    }
+
+    /**
+     * yml key 的口径装配（2026-11-20 G2）：留空 = full（存量零变化）；
+     * 非空但未知 → WARN（带 key 名与原值）后回落 full。
+     *
+     * <p>为什么 WARN 而不是拒绝进门：bootstrap key 的职责是「总有一把能进门的钥匙」
+     * （见 {@link McpProperties} keys 注释），配错口径把它变成 401 等于「换锁的时候把
+     * 自己锁在门外」。但静默回落也不行——以为配了 meta 的运维实际握着一把 full key，
+     * 那是口径错觉。所以：行为回落、日志喊话。
+     */
+    private static McpCredentialScope configKeyScope(McpProperties.Key key) {
+        String raw = key.getCredentialScope();
+        McpCredentialScope parsed = McpCredentialScope.parseStrict(raw);
+        if (parsed != null) {
+            return parsed;
+        }
+        if (raw != null && !raw.trim().isEmpty()) {
+            log.warn("[Infrastructure] yml key \"{}\" 的 credentialScope=\"{}\" 无法识别"
+                            + "（合法值：{}），回落 full——请改正配置；本次按最宽档放行",
+                    key.getName(), raw, McpCredentialScope.wireNames());
+        }
+        return McpCredentialScope.FULL;
     }
 
     static boolean constantTimeEquals(String left, String right) {

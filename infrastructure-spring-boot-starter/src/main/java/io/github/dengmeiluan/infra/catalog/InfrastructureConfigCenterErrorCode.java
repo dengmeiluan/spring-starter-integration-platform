@@ -13,13 +13,17 @@ package io.github.dengmeiluan.infra.catalog;
  *   <li>{@link #HISTORY_NOT_AVAILABLE}：该数据面不支持配置历史查询（Nacos v1 history
  *       端点在 MSE 上是否开放不确定——可达即用，不可达如实报「不可用」，绝不伪造
  *       「没有历史」的空列表）。</li>
+ *   <li>{@link #LISTENER_NOT_AVAILABLE}：该数据面不支持监听者查询（Nacos v1 listener
+ *       端点同上不确定——不可达/形态不对如实报「不可用」，绝不伪造「没有实例在监听」
+ *       的空列表，那会把推送故障误判成正常）。</li>
  * </ul>
  */
 public enum InfrastructureConfigCenterErrorCode {
     NAMESPACE_NOT_VISIBLE("NAMESPACE_NOT_VISIBLE"),
     DATA_PLANE_TIMEOUT("DATA_PLANE_TIMEOUT"),
     CONFIG_NOT_FOUND("CONFIG_NOT_FOUND"),
-    HISTORY_NOT_AVAILABLE("HISTORY_NOT_AVAILABLE");
+    HISTORY_NOT_AVAILABLE("HISTORY_NOT_AVAILABLE"),
+    LISTENER_NOT_AVAILABLE("LISTENER_NOT_AVAILABLE");
 
     private final String code;
 

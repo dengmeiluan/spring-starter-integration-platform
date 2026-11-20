@@ -259,8 +259,13 @@ export function SearchBox({
         /* 2.0.104 防御修：弹层高度封顶——建议项随输入异步到达会让弹层高度在
            antd 自动翻转（bottom↔top）临界值附近反复横跳（真机「点击搜索框疯狂
            抖动」实报的最自洽机制；headless 三环境不可复现属真机态布局病）。
-           maxHeight 封顶后高度恒定，翻转判定不再震荡；内部滚动看全量建议。 */
-        dropdownStyle={{ maxHeight: 340, overflowY: 'auto' }}
+           maxHeight 封顶后高度恒定，翻转判定不再震荡；内部滚动看全量建议。
+           2026-11-20 W-P2#1：加 maxWidth 钳制——固定 480 在窄视口 iframe（<512px）
+           会溢出屏幕右侧。antd 6 的 popupMatchSelectWidth 类型只收 boolean|number
+           （回调形态需类型断言绕过 typecheck 守卫，不取），改在弹层同元素内联的
+           max-width 上钳：同元素 max-width 恒约束 width（布局规则，与层叠无关），
+           等价于「不超过视口-16px」。 */
+        dropdownStyle={{ maxHeight: 340, maxWidth: 'calc(100vw - 16px)', overflowY: 'auto' }}
       >
         <Input
           ref={inputRef}

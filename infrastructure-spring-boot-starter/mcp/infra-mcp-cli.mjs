@@ -49,6 +49,9 @@ const CLIENTS = [
   { id: 'goose', name: 'Goose', kind: 'cli', configPath: join(homedir(), '.config', 'goose', 'config.yaml'), snippet: 'yaml' },
   { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: 'remote', configPath: join(process.cwd(), '.github', 'mcp.json'), snippet: 'json' },
   { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'ide', configPath: 'Settings | AI | MCP（无独立配置文件）', snippet: 'json' },
+  // 2026-11-20 zcode 接入战役：ZCode 对 http transport 响应做严格校验（本仓响应顶层非标 requestId 键被拒），
+  // 接入正路是 stdio 桥；snippet 标 'command' 指「以 command（stdio）形态接入」，实际片段是 config.json 里的 JSON。
+  { id: 'zcode', name: 'ZCode', kind: 'cli', configPath: join(homedir(), '.zcode', 'cli', 'config.json'), snippet: 'command' },
   { id: 'stdio-bridge', name: 'stdio 桥', kind: 'bridge', configPath: BRIDGE_PATH, snippet: 'command' },
   { id: 'local-node', name: '本地 Node CLI', kind: 'cli', configPath: fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url)), snippet: 'command' },
 ];
@@ -130,6 +133,18 @@ function configFor(client, url, token, surface) {
     return `plugins:\n  - id: infrastructure-mcp\n    name: "@deepseek-ai/dsh-mcp-client"\n    config:\n      transport: streamable-http\n      url: "${target}"\n      headers:\n        Authorization: "Bearer ${value}"`;
   }
   if (client.snippet === 'command') {
+    if (client.id === 'zcode') {
+      // ZCode 的服务器清单嵌在 mcp.servers（不是顶层 mcpServers），粘错层级不报错、只是不加载；
+      // 且 http 直连会被其严格校验拒绝（判例见 docs/MCP.md §6 zcode 小节）——只给 stdio 桥形态。
+      // command 用 process.execPath 给出本机 node 绝对路径：ZCode 配置不展开模板变量、不查 PATH 简名。
+      return JSON.stringify({
+        mcp: { servers: { infrastructure: {
+          command: process.execPath,
+          args: [BRIDGE_PATH],
+          env: { INFRA_MCP_URL: target, INFRA_MCP_TOKEN: value },
+        } } },
+      }, null, 2);
+    }
     if (client.id === 'stdio-bridge') {
       return `node "${BRIDGE_PATH}"\n# INFRA_MCP_URL=${target}\n# INFRA_MCP_TOKEN=${value}`;
     }
