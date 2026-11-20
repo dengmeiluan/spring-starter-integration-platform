@@ -1050,3 +1050,23 @@ memo 复活。
 - 顺手:W1 新 spec 按 sourceTextConvention 补 stripComments(读 src+中文断言必须剥注释)。
 - 门禁终态:前端 **1921/1920+1跳**/tsc 0/lint 0;后端 **3938/0**(+10)。
 - 剩余用户门控:quotehub 发版后产线 zcode http 条目复活复验;发版 2.0.108 留用户令。
+
+### 发版执行手册(2.0.108 候令态,2026-11-21)
+
+> 用户令「发布」即按序执行;令「跳过」则本手册作废、战役终态=本地全链路打通。
+
+1. `cd infrastructure-spring-boot-starter && mvn clean deploy`(全量测试自带;thirdparty,
+   deploy.repository.* 可 -D 覆盖)——发前自检四步已过(构建/BOOT-INF=0/类在 jar/readmeNumbers)。
+2. nexus 核验:坐标 io/github/dengmeiluan/infrastructure/infrastructure-spring-boot-starter/
+   2.0.108.RELEASE,字节 md5 与本地 target jar 比对;thirdparty 拒 redeploy(400=已发过)。
+3. quotehub 仓:starter 依赖 2.0.107→2.0.108 → 按其发版流程(release.py/发版单)上产线。
+4. 产线核验:两层解包嵌套 starter jar md5 ≡ nexus 字节链;入口 JS 版本串;
+   `curl https://quotehub.innodealing.com/quotehub/infra-mcp`(GET 服务卡 200)。
+5. **zcode 产线 http 条目复活复验**:重启 zcode 会话后看
+   ~/.zcode/cli/log/zcode-*.jsonl 的 mcp.server.connected(条目 infrastructure,
+   url=quotehub/infra-mcp?surface=compact,token=既有产线 key)——requestId 修复后
+   应从「unrecognized key requestId」转 connected;失败则查 tools/list 的 outputSchema
+   与 tools/call structuredContent 三关是否全过(本地已全绿,理论无余雷)。
+6. 产线端到端:headless `node "C:\Program Files\ZCode\resources\glm\zcode.cjs" -p "调
+   infrastructure 的 infra_session 报 name/credentialScope"`;有受限档产线 key 则加验
+   密码不透(endpoint-account 档 detailFields 空/配置内容打码)。
