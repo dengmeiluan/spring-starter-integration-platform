@@ -87,6 +87,10 @@ public class McpToolRegistry {
                         + "errors 字段计失败数；守卫逐项走 get-config 同链路，配额按一次调用计）；"
                         + "diff 跨环境对比两份配置（rightDataId 可空＝按同名/去环境前后缀自动配对；"
                         + "返回 paired=false 表示没配上对——绝不可当成「两边一样」）；"
+                        + "diff 可选 ignoreWhitespace/ignoreComments（缺省 false）："
+                        + "分别让行首尾空白差异（含 \\t）/行首 # 或 // 注释行（允许前置空白）"
+                        + "不算作差异——被消解的行按 unchanged 计数、行文本仍回原文，"
+                        + "排障时用于过滤注释漂移只看真实键值差异；"
                         + "diff-group 组级跨环境对比：两侧目录按严格同名 dataId 配对，"
                         + "返回 both/leftOnly/rightOnly 三组清单与计数（各组前 30 条字典序，"
                         + "超出 truncated=true）——双侧都在的**不自动逐份 diff**（N 份原文拉取量"
@@ -389,6 +393,11 @@ public class McpToolRegistry {
         properties.put("rightNamespaceId", property("string", "对比右侧命名空间 ID（diff / diff-group 必填）"));
         properties.put("rightGroup", property("string", "对比右侧分组：diff 可空；diff-group 必填"));
         properties.put("rightDataId", property("string", "对比右侧 Data ID；为空则自动配对"));
+        // 2026-11-21 R149：diff 的「不算差异」开关（与 REST /diff 同名同义，缺省 false）。
+        properties.put("ignoreWhitespace", booleanProperty(
+                "diff 可选，默认 false：行首尾空白（含 \\t）差异不算差异——被消解的行按 unchanged 计数，行文本仍回原文"));
+        properties.put("ignoreComments", booleanProperty(
+                "diff 可选，默认 false：行首 # 或 // 起头（允许前置空白）的注释行不算差异——两侧注释文案漂移不进 +/- 列表"));
         return properties;
     }
 

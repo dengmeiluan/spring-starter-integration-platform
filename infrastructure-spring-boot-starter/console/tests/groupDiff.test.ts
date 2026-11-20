@@ -127,6 +127,39 @@ test('只看差异过滤（2026-11-20 W16）：只藏 same，过程态与四类�
   assert.deepEqual(filterGroupDiffRows([{ state: 'same' }], true), []);
 });
 
+// ── offset 续页窗口（2026-11-21 R150：30 截断不再是大组终点） ─────────────
+test('offset 窗口（R150）：同一字典序上滑窗，续窗不重叠、可取到尾巴、取完翻 truncated=false', () => {
+  const left = Array.from({ length: 41 }, (_, i) => `f${String(i).padStart(2, '0')}.properties`);
+  const first = buildGroupDiffPlan(left, [], GROUP_DIFF_MAX_FILES, 0);
+  const second = buildGroupDiffPlan(left, [], GROUP_DIFF_MAX_FILES, 30);
+  assert.equal(first.items.length, 30);
+  assert.equal(first.truncated, true, '首窗后仍有剩余必须如实说截断');
+  assert.equal(second.items.length, 11, '41 个文件的续窗只剩 11 个');
+  assert.deepEqual(
+    second.items.map((item) => item.dataId),
+    left.slice(30),
+    '续窗必须从字典序第 31 个（f30）起——窗口在稳定序上滑动，错位就是漏比/重比',
+  );
+  assert.equal(second.truncated, false, '全部取完 truncated 必须翻 false（「继续对比」按钮与黄条随之消失）');
+  // 追加不重复的根基：两窗 dataId 零交集
+  const firstIds = new Set(first.items.map((item) => item.dataId));
+  assert.deepEqual(second.items.filter((item) => firstIds.has(item.dataId)), [], '续窗与首窗有交集');
+  // offset 越过尾巴：空窗且不许再声称截断
+  const beyond = buildGroupDiffPlan(left, [], GROUP_DIFF_MAX_FILES, 60);
+  assert.deepEqual(beyond.items, []);
+  assert.equal(beyond.truncated, false);
+  // totalFiles 恒为并集真数，不随窗口移动
+  assert.equal(second.totalFiles, 41);
+  // 续窗里的 origin 判据与首窗同源：只看名字清单，左侧在 → left
+  assert.equal(second.items[0].origin, 'left');
+  assert.equal(buildGroupDiffPlan(['a'], ['b'], 30, 0).items[1].origin, 'right-candidate');
+});
+
+test('offset 默认 0（R150 向后兼容）：不传 offset 的既有调用与显式 offset=0 完全一致', () => {
+  const left = Array.from({ length: 35 }, (_, i) => `f${i}.properties`);
+  assert.deepEqual(buildGroupDiffPlan(left, []), buildGroupDiffPlan(left, [], GROUP_DIFF_MAX_FILES, 0));
+});
+
 // ── 接线契约（读源码文本，先剥注释防「断言注释」） ─────────────────────────
 {
   const page = stripComments(readFileSync(
@@ -189,5 +222,29 @@ test('只看差异过滤（2026-11-20 W16）：只藏 same，过程态与四类�
     // 下载复用 tableExport.downloadText 且带 BOM（Excel 靠 BOM 认 UTF-8，对齐列表导出先例）
     assert.match(drawer, /import \{ downloadText \} from '\.\.\/table-align\/tableExport';/, '没有复用 tableExport.downloadText');
     assert.match(drawer, /'text\/csv',\s*\{ bom: true \}/, 'CSV 下载必须带 bom: true');
+  });
+
+  test('续页接线（2026-11-21 R150）：「继续对比剩余 N 份」按钮、offset 窗口、epoch 取消、追加去重全在', () => {
+    // 按钮在汇总区（extra，与「只看差异」/「导出」同区）：文案带剩余份数（真总数 − 已对比数）
+    assert.match(drawer, /继续对比剩余 \{remainingFiles\} 份/, '汇总区缺「继续对比剩余 N 份」按钮');
+    assert.match(drawer, /const remainingFiles = truncation \? Math\.max\(0, truncation\.totalFiles - comparedCount\) : 0;/,
+      '剩余数不是「总数 − 已对比数」口径');
+    // 在途态防重复点击：running 中按钮 loading（antd loading 期间不可点）
+    assert.match(drawer, /loading=\{running\}/, '续页按钮没有在途态防重复点击');
+    // 窗口必须走同一 buildGroupDiffPlan 且带 offset；续窗从已对比数（窗口右缘）滑起
+    assert.match(drawer, /buildGroupDiffPlan\(left, right, GROUP_DIFF_MAX_FILES, offset\)/,
+      '窗口没有把 offset 传进计划函数');
+    assert.match(drawer, /runWindow\(epoch, lists\.left, lists\.right, comparedCount,/,
+      '继续对比没有从已对比数续窗（lists 复用同一份清单，不重拉）');
+    // epoch 取消随迁：首窗与续窗共用同一 runWindow（同并发池/同逐行失败隔离/同右候选归并），
+    // worker 池逐 epoch 检查——点继续后上一轮慢回包不许落地（防串台）
+    assert.match(drawer, /const runWindow = useCallback/, '缺首窗/续窗共用的窗口函数');
+    assert.match(drawer, /while \(epochRef\.current === epoch\)/, 'worker 池没有按 epoch 取消');
+    // 追加不重复：窗口语义之外，入表前按 dataId 防御性去重
+    assert.match(drawer, /filter\(\(item\) => !seen\.has\(item\.dataId\)\)/, '追加没有按 dataId 防御性去重');
+    // 诚实标注：黄条从「仅对比前 30」演进为「已对比 X/Y + 剩余 N」
+    assert.match(drawer, /已对比 \$\{comparedCount\}\/\$\{truncation\.totalFiles\}/, '黄条缺「已对比 X/Y」进度');
+    // 全部比完后按钮消失：渲染条件钉住 truncated 且 remaining > 0
+    assert.match(drawer, /truncation\?\.truncated && remainingFiles > 0/, '按钮渲染条件不是「仍截断且有剩余」');
   });
 }

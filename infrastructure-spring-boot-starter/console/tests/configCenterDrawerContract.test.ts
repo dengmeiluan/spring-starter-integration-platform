@@ -72,3 +72,29 @@ test('契约⑥（2026-11-19 弱化档，对标 ES .sg-def #7）：脱敏全星�
   assert.match(rule, /opacity:\s*\.55/, 'is-masked 弱化规则缺 opacity:.55');
   assert.doesNotMatch(rule, /background|border/, '弱化档越界加了底色/边框——那是徽标语言，超出「只降权」口径');
 });
+
+/*
+ * 契约⑦（2026-11-21 R149-FE）：忽略空白/注释开关。排障时注释漂移会淹没真实键值差异，
+ * 两个口径开关把对应差异从结果里剔除。锁三件事：开关存在（常驻工具行——「忽略注释」
+ * 可把「有差异」翻成「一致」，开关若只住在 diff-head 里会随一致视图一起消失，关不掉）、
+ * 查询参数名逐字（ignoreWhitespace/ignoreComments，与后端同契约）、会话态默认关。
+ */
+test('契约⑦（R149-FE）：忽略空白/注释开关存在、参数名逐字接线、会话态默认关', () => {
+  assert.match(diffDrawer, /忽略空白/, '缺「忽略空白」开关');
+  assert.match(diffDrawer, /忽略注释/, '缺「忽略注释」开关');
+  // 语义 tooltip 逐字：什么被忽略必须说清，不是悬而未决的「智能忽略」
+  assert.match(diffDrawer, /忽略行首行尾空白差异/, '「忽略空白」缺语义 tooltip');
+  assert.match(diffDrawer, /# 或 \/\/ 起头的注释行变更不计入差异/, '「忽略注释」缺语义 tooltip');
+  // 参数接线逐字：REST GET /api/infrastructure/config-center/diff + ignoreWhitespace/ignoreComments=true
+  assert.match(diffDrawer, /'\/infrastructure\/config-center\/diff'/, '忽略口径请求没有打 config-center/diff 端点');
+  assert.match(diffDrawer, /ignoreWhitespace: true/, '查询参数名必须逐字 ignoreWhitespace=true');
+  assert.match(diffDrawer, /ignoreComments: true/, '查询参数名必须逐字 ignoreComments=true');
+  // 会话态默认关（useState(false)，不持久化）；开时摘要/+N−N 基于重发结果重算
+  assert.match(diffDrawer, /const \[ignoreWhitespace, setIgnoreWhitespace\] = useState\(false\)/, '「忽略空白」必须会话态默认关');
+  assert.match(diffDrawer, /const \[ignoreComments, setIgnoreComments\] = useState\(false\)/, '「忽略注释」必须会话态默认关');
+  assert.match(diffDrawer, /const effectiveDiff = ignoreActive \? \(overrideDiff \?\? diff\) : diff;/,
+    '摘要/+N−N 没有基于生效口径（重发结果）重算');
+  // 重发必须随开关自动触发（useEffect 依赖两个开关），失败回落原口径并明示（不许冒充一致）
+  assert.match(diffDrawer, /\}, \[ignoreActive, ignoreWhitespace, ignoreComments, diff\]\);/, '重发没有挂在开关变化上');
+  assert.match(diffDrawer, /按忽略口径重新对比失败/, '忽略口径请求失败没有显式提示');
+});

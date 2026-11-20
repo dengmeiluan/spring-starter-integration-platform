@@ -35,35 +35,42 @@ export interface GroupDiffPlanItem {
 }
 
 export interface GroupDiffPlan {
-  /** 前 limit 个（按 dataId 字典序），左侧项与右侧候选项混排。 */
+  /** 窗口内 [offset, offset+limit) 的项（按 dataId 字典序），左侧项与右侧候选项混排。 */
   items: GroupDiffPlanItem[];
-  /** 并集是否超出了 limit（截断黄条的开关）。 */
+  /** 并集是否超出了窗口右缘 offset+limit（截断黄条/「继续对比」按钮的开关）。 */
   truncated: boolean;
   /** 两侧并集去重后的总数——截断黄条里「该组 N 文件」的 N 用它，不用 items.length。 */
   totalFiles: number;
 }
 
 /**
- * 两侧文件清单 → 对比计划：并集去重、按 dataId 字典序、截前 limit 个。
+ * 两侧文件清单 → 对比计划：并集去重、按 dataId 字典序、取 [offset, offset+limit) 窗口。
  *
  * 为什么按 dataId 序而不是按条数/按来源排：截断必须**可复现**（同一组每次打开
  * 截掉的是同一批尾巴），字典序是唯一不依赖服务端返回顺序的稳定序；服务端分页
  * 顺序在 Nacos 侧不保证跨命名空间一致，拿它截断会让两次对比截掉不同的文件。
+ *
+ * offset（2026-11-21 R150，默认 0 向后兼容）：整组对比首窗只取前 30，剩余文件
+ * 由「继续对比剩余 N 份」以 offset=已对比数 取下一窗。同一字典序上滑动窗口，
+ * 两窗必然不重叠——「追加不重复」由序+窗口语义保证，不靠调用方去重。MCP 侧
+ * diff-group 仍固定首窗（offset=0），不受本参数影响。
  */
 export function buildGroupDiffPlan(
   leftDataIds: readonly string[],
   rightDataIds: readonly string[],
   limit: number = GROUP_DIFF_MAX_FILES,
+  offset: number = 0,
 ): GroupDiffPlan {
   const leftSet = new Set(leftDataIds);
   const union = Array.from(new Set([...leftDataIds, ...rightDataIds]))
     .sort((left, right) => left.localeCompare(right));
+  const safeOffset = Math.max(0, Math.floor(offset));
   return {
-    items: union.slice(0, limit).map((dataId) => ({
+    items: union.slice(safeOffset, safeOffset + limit).map((dataId) => ({
       dataId,
       origin: leftSet.has(dataId) ? 'left' : 'right-candidate',
     })),
-    truncated: union.length > limit,
+    truncated: union.length > safeOffset + limit,
     totalFiles: union.length,
   };
 }

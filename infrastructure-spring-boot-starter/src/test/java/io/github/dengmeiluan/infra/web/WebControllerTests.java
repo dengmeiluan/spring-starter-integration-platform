@@ -575,7 +575,7 @@ public final class WebControllerTests {
         void diffEndpointRequiresConfigViewAndNeverLeaksContentIntoAudit() {
             when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
             when(service.diffConfig("qa", "DEFAULT_GROUP", "a.properties",
-                    "uat", "DEFAULT_GROUP", null))
+                    "uat", "DEFAULT_GROUP", null, false, false))
                     .thenReturn(InfrastructureConfigDiffVO.builder()
                             .paired(true).pairingRule("EXACT")
                             .leftNamespaceId("qa").leftGroup("DEFAULT_GROUP").leftDataId("a.properties")
@@ -584,7 +584,11 @@ public final class WebControllerTests {
                             .build());
 
             controller.diff("qa", "DEFAULT_GROUP", "a.properties",
-                    "uat", "DEFAULT_GROUP", null, request());
+                    "uat", "DEFAULT_GROUP", null, false, false, request());
+
+            // 2026-11-21 R149：两开关缺省 false——不传参数的既有调用方默认行为零变化
+            verify(service).diffConfig("qa", "DEFAULT_GROUP", "a.properties",
+                    "uat", "DEFAULT_GROUP", null, false, false);
 
             ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
             verify(enrichment, org.mockito.Mockito.atLeastOnce()).setResource(captor.capture());
@@ -596,6 +600,42 @@ public final class WebControllerTests {
                 }
             }
             assertTrue(anyPairsFlag, "至少一条审计串要记录是否配上对（STARTED 那条不含）");
+        }
+
+        /**
+         * 2026-11-21 R149：/diff 的 ignoreWhitespace / ignoreComments 两个可选查询参数
+         * 必须同时满足三件事才算接通：①参数名逐字（前端按此契约接线）；②进
+         * requireOnly 白名单（漏登记会 400 INVALID_REQUEST，功能直接不可用）；
+         * ③原样透传到服务层。本仓库无 MockMvc 设施（全模块零引用），沿用本类惯例：
+         * mock 带 parameterMap 的 request 直接调方法。
+         */
+        @Test
+        void diffPassesIgnoreSwitchesToService() {
+            when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
+            when(service.diffConfig("qa", "DEFAULT_GROUP", "a.properties",
+                    "uat", "DEFAULT_GROUP", null, true, true))
+                    .thenReturn(InfrastructureConfigDiffVO.builder()
+                            .paired(true).pairingRule("EXACT")
+                            .leftNamespaceId("qa").leftGroup("DEFAULT_GROUP").leftDataId("a.properties")
+                            .rightNamespaceId("uat").rightGroup("DEFAULT_GROUP").rightDataId("a.properties")
+                            .identical(true).lines(Collections.emptyList())
+                            .build());
+            Map<String, String[]> params = new LinkedHashMap<String, String[]>();
+            params.put("leftNamespaceId", new String[] {"qa"});
+            params.put("leftGroup", new String[] {"DEFAULT_GROUP"});
+            params.put("leftDataId", new String[] {"a.properties"});
+            params.put("rightNamespaceId", new String[] {"uat"});
+            params.put("rightGroup", new String[] {"DEFAULT_GROUP"});
+            params.put("ignoreWhitespace", new String[] {"true"});
+            params.put("ignoreComments", new String[] {"true"});
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getParameterMap()).thenReturn(params);
+
+            controller.diff("qa", "DEFAULT_GROUP", "a.properties",
+                    "uat", "DEFAULT_GROUP", null, true, true, request);
+
+            verify(service).diffConfig("qa", "DEFAULT_GROUP", "a.properties",
+                    "uat", "DEFAULT_GROUP", null, true, true);
         }
 
         @Test

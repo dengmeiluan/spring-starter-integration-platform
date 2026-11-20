@@ -52,6 +52,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import java.util.LinkedHashMap;
@@ -1305,9 +1306,62 @@ public final class McpToolingTests {
             return args;
         }
 
+        // ── 2026-11-21 R149：diff 的 ignoreWhitespace / ignoreComments args 透传 ──
+        // 参数名逐字（REST 同名同义）；str("true") 与 bool 两种形态都收，缺省 false；
+        // 非布尔字符串按 integer() 判例报 -32602——静默回落会让模型以为开关生效了。
+
         @Test
-        void getConfigRequiresDataId() {
-            McpToolInvoker invoker = invoker();
+        void diffPassesIgnoreSwitchesThroughWithStrAndBoolTolerance() {
+            when(service.diffConfig("qa", null, "a.properties", "uat", null, null, true, true))
+                    .thenReturn(InfrastructureConfigDiffVO.builder()
+                            .paired(true).pairingRule("EXACT")
+                            .leftNamespaceId("qa").leftDataId("a.properties")
+                            .rightNamespaceId("uat").rightDataId("a.properties")
+                            .identical(true).lines(Collections.emptyList())
+                            .build());
+            Map<String, Object> args = new LinkedHashMap<String, Object>();
+            args.put("leftNamespaceId", "qa");
+            args.put("leftDataId", "a.properties");
+            args.put("rightNamespaceId", "uat");
+            args.put("ignoreWhitespace", "true");
+            args.put("ignoreComments", Boolean.TRUE);
+
+            invoker().invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "diff", args);
+
+            verify(service).diffConfig("qa", null, "a.properties", "uat", null, null, true, true);
+        }
+
+        @Test
+        void diffDefaultsIgnoreSwitchesToFalseAndRejectsNonBooleanValues() {
+            when(service.diffConfig("qa", null, "a.properties", "uat", null, null, false, false))
+                    .thenReturn(InfrastructureConfigDiffVO.builder()
+                            .paired(true).pairingRule("EXACT")
+                            .leftNamespaceId("qa").leftDataId("a.properties")
+                            .rightNamespaceId("uat").rightDataId("a.properties")
+                            .lines(Collections.emptyList())
+                            .build());
+            Map<String, Object> noSwitchArgs = new LinkedHashMap<String, Object>();
+            noSwitchArgs.put("leftNamespaceId", "qa");
+            noSwitchArgs.put("leftDataId", "a.properties");
+            noSwitchArgs.put("rightNamespaceId", "uat");
+
+            invoker().invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "diff", noSwitchArgs);
+
+            verify(service).diffConfig("qa", null, "a.properties", "uat", null, null, false, false);
+
+            Map<String, Object> badArgs = new LinkedHashMap<String, Object>(noSwitchArgs);
+            badArgs.put("ignoreWhitespace", "yes");
+            McpException ex = assertThrows(McpException.class,
+                    () -> invoker().invoke(principalWith("infra:config:view"),
+                            "infra_config_center", "diff", badArgs));
+            assertTrue(String.valueOf(ex.getMessage()).contains("ignoreWhitespace"),
+                    "报错要带参数名，实际=" + ex.getMessage());
+        }
+
+        @Test
+        void getConfigRequiresDataId() {            McpToolInvoker invoker = invoker();
             Map<String, Object> args = new LinkedHashMap<String, Object>();
             args.put("namespaceId", "n1");
             assertThrows(McpException.class,

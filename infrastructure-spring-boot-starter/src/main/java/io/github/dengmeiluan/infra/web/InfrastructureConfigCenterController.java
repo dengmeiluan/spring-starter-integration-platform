@@ -129,10 +129,15 @@ public class InfrastructureConfigCenterController {
             @RequestParam String rightNamespaceId,
             @RequestParam(required = false) String rightGroup,
             @RequestParam(required = false) String rightDataId,
+            // 2026-11-21 R149：两开关缺省 false——不传参数的既有调用方默认行为零变化。
+            // 参数名逐字 ignoreWhitespace/ignoreComments，前端按此契约接线。
+            @RequestParam(defaultValue = "false") boolean ignoreWhitespace,
+            @RequestParam(defaultValue = "false") boolean ignoreComments,
             HttpServletRequest request) {
         InfrastructureRequestFieldGuard.requireOnly(request,
                 "leftNamespaceId", "leftGroup", "leftDataId",
-                "rightNamespaceId", "rightGroup", "rightDataId");
+                "rightNamespaceId", "rightGroup", "rightDataId",
+                "ignoreWhitespace", "ignoreComments");
         String scope = ";left=" + leftNamespaceId + "/" + safe(leftGroup)
                 + "/" + auditDigestService.digestKeyword(leftDataId)
                 + ";right=" + rightNamespaceId + "/" + safe(rightGroup)
@@ -140,7 +145,8 @@ public class InfrastructureConfigCenterController {
         auditEnrichment.setResource("action=CONFIG_DIFF" + scope + ";status=STARTED");
         InfrastructureConfigDiffVO result = service.diffConfig(
                 leftNamespaceId, leftGroup, leftDataId,
-                rightNamespaceId, rightGroup, rightDataId);
+                rightNamespaceId, rightGroup, rightDataId,
+                ignoreWhitespace, ignoreComments);
         auditEnrichment.setResource("action=CONFIG_DIFF" + scope
                 + ";paired=" + (result != null && result.isPaired())
                 + ";identical=" + (result != null && result.isIdentical())

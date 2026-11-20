@@ -63,6 +63,8 @@ export interface ConnectionTableRegionProps {
   resolveRowIdentity: (record: InfrastructureConnectionVO) => { primary: string; secondary: string };
   copySafeDetailValue: (value: string, label: string) => Promise<void>;
   onOpenFromMenu: (record: InfrastructureConnectionVO) => void;
+  /** R148 连接→MCP 对称入口：跳 MCP 接入页并预选 infra_connections 工具（页面侧持 navigate）。 */
+  onOpenMcpQuery: () => void;
 
   // ── 表格本体 ────────────────────────────────────────────────────────────
   columns: TableProps<InfrastructureConnectionVO>['columns'];
@@ -125,6 +127,7 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
     resolveRowIdentity,
     copySafeDetailValue,
     onOpenFromMenu,
+    onOpenMcpQuery,
     ...table
   } = props;
 
@@ -269,6 +272,14 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
               onClick: () => void copySafeDetailValue(JSON.stringify(rowMenu.record, null, 2), '行 JSON'),
             },
             { key: 'open-detail', label: '打开详情', onClick: () => onOpenFromMenu(rowMenu.record) },
+            // R148 连接→MCP 对称入口：与资源页 footer「用 MCP 查询」同款跳转形态
+            // （navigate('/mcp?mcp-tool=…')，接收端 McpAccessPage 解析 mcp-tool 预选工具）。
+            // title 挂在 label 的 span 上——TableCellMenuItem 无 title 位，label 本就是 ReactNode。
+            {
+              key: 'open-mcp',
+              label: <span title="在 MCP 接入页打开 infra_connections 工具">用 MCP 查询</span>,
+              onClick: onOpenMcpQuery,
+            },
           ]}
         />
       ) : null}

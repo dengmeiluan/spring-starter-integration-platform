@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { stripComments } from './helpers/sourceText.ts';
 import test from 'node:test';
 
 /**
@@ -14,10 +15,10 @@ import test from 'node:test';
  * 4. **换页长必须显式重载**：`changePageSize` 已回第 1 页，`setState` 排队后 ref 尚未同步，
  *    不显式传参就会用旧页长再查一次。
  */
-const source = readFileSync(
+const source = stripComments(readFileSync(
   new URL('../src/features/connections/ConnectionTableRegion.tsx', import.meta.url),
   'utf8',
-).replace(/\r\n/g, '\n');
+).replace(/\r\n/g, '\n'));
 
 test('不写 scroll.y：表高交给 CSS flex 链（否则分页器会被挤出/遮挡）', () => {
   assert.doesNotMatch(source, /scroll=\{\{[\s\S]{0,80}?y:/, '表格出现 scroll.y —— iframe 下会遮挡分页器');
@@ -41,10 +42,10 @@ test('分页器是 Table 的兄弟节点，且在区域 flex 末尾', () => {
 
 test('右键菜单由调用方 preventDefault 后传入坐标', () => {
   // 区域壳只负责渲染菜单；preventDefault 在页面侧 onContextMenu 里
-  const page = readFileSync(
+  const page = stripComments(readFileSync(
     new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
     'utf8',
-  ).replace(/\r\n/g, '\n');
+  ).replace(/\r\n/g, '\n'));
   assert.match(page, /event\.preventDefault\(\);\s*\n\s*setCtxMenu\(\{ x: event\.clientX, y: event\.clientY, record \}\)/);
   assert.match(source, /<TableContextMenu/);
 });
@@ -75,4 +76,21 @@ test('R54 换页长写回 URL size 参数(修「换页长后刷新丢页长」)'
   // 空转实现曾让 URL 永远不带 size——刷新/分享回落默认页长
   assert.match(source, /params\.set\('size', String\(size\)\)/, '非默认页长必须写 size 进 URL');
   assert.match(source, /if \(size === 20\)/, '默认页长保持 URL 干净(与页面版同语义)');
+});
+
+test('R148 行右键菜单含「用 MCP 查询」对称入口：跳 /mcp?mcp-tool=infra_connections', () => {
+  // 跳转形态与资源页 footer 次级钮钉死同款契约（filterTrioAndCrossNav 第 6 组）：
+  // 接收端 McpAccessPage 解析 mcp-tool 预选工具，发射端 query 形态漂移=深链失效
+  const page = stripComments(readFileSync(
+    new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
+    'utf8',
+  ).replace(/\r\n/g, '\n'));
+  assert.match(
+    page,
+    /onOpenMcpQuery=\{\(\) => navigate\('\/mcp\?mcp-tool=infra_connections'\)\}/,
+    '缺 onOpenMcpQuery 接线（或跳转形态漂移）——MCP 深链契约钉死 mcp-tool=infra_connections',
+  );
+  // 菜单项本体：label 带 title 说明（挂 span 上，TableCellMenuItem 无 title 位）+ 回调接线
+  assert.match(source, /label: <span title="在 MCP 接入页打开 infra_connections 工具">用 MCP 查询<\/span>/, '菜单项缺「用 MCP 查询」或 title 说明文案');
+  assert.match(source, /key: 'open-mcp',[\s\S]{0,200}?onClick: onOpenMcpQuery,/, '菜单项没有接 onOpenMcpQuery（死接线）');
 });

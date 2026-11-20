@@ -1033,3 +1033,20 @@ memo 复活。
   requestId 提示但后端仍匹配→「工具/方法/IP/请求ID」恢复可见。
 - 无恙域八点核过:G1 其余出口/startsWith 边界/审计存量库兼容/默认档不被洗白/防抖
   竞态/三工蚁接缝/resultType 残留/新 REST 权限与 409。
+
+### R148-R151 [补缺四刀] 连接→MCP对称入口/diff开关/整组续页/in-flight抑制 — ✅(W1/W2/W3)
+- R148 打通补全:连接行右键菜单「用 MCP 查询」(ConnectionTableRegion 行菜单+页面
+  navigate('/mcp?mcp-tool=infra_connections'),资源页同款形态;Scout D 三链路 3/3 齐)。
+- R149 diff 忽略空白/注释开关(全栈):引擎比较键归一(trim/#与//注释行 NUL 哨兵)消解
+  在 mergeAdjacentReplacements 之前(防注释行与真实变更错配成 CHANGED),输出恒原文;
+  REST /diff + MCP diff args 同名 ignoreWhitespace/ignoreComments(白名单+knownArguments
+  登记,非法值 -32602);前端 ConfigDiffDrawer 双 toggle 独立常驻工具行(住 diff-head 会随
+  「一致」视图消失的死锁判例)+effectiveDiff 重算+失败诚实回落。
+- R150 整组对比 30 截断续页:buildGroupDiffPlan 加 offset 滑窗(向后兼容),GroupDiffDrawer
+  「继续对比剩余 N 份」(comparedCount 为 offset 开新 epoch/在途防重/dataId 去重双保险/
+  取消残留 pending 并入下轮兼恢复);KPI 恒全量真值,MCP diff-group 未动记档。
+- R151 内容检索 in-flight 抑制:searchContent 加 signal 透传(axios 原生,与 60s timeout
+  共存),effect cleanup abort——服务端压力层与渲染层 cancelled 双保险。
+- 顺手:W1 新 spec 按 sourceTextConvention 补 stripComments(读 src+中文断言必须剥注释)。
+- 门禁终态:前端 **1921/1920+1跳**/tsc 0/lint 0;后端 **3938/0**(+10)。
+- 剩余用户门控:quotehub 发版后产线 zcode http 条目复活复验;发版 2.0.108 留用户令。

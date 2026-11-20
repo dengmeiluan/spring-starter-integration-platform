@@ -394,6 +394,12 @@ export interface ConfigContentSearchResult {
 export async function searchContent(params: {
   keyword: string;
   namespaceId?: string;
+  /**
+   * R151 in-flight 抑制：调用方（内容检索 effect）在词变/切命名空间时 abort 上一次
+   * 未完成的扫描——cancelled 只丢响应，服务端 500 份重扫照跑；signal 传到 axios 层
+   * 才能真正断开连接。与 60s timeout 共存（axios 原生两者互不吞，先到者先断）。
+   */
+  signal?: AbortSignal;
 }): Promise<ConfigContentSearchResult> {
   // 逐份扫描比列表慢：放宽超时（与 getConfigContent 同档）。
   // suppressGlobalError：失败由结果面板内嵌呈现（failed 态 + 重试），
@@ -401,6 +407,7 @@ export async function searchContent(params: {
   const data = await request.get(`${BASE}/search-content`, {
     timeout: 60_000,
     suppressGlobalError: true,
+    signal: params.signal,
     params: {
       keyword: params.keyword,
       ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),

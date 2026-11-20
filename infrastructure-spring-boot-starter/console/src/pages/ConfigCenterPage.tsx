@@ -649,9 +649,13 @@ export default function ConfigCenterPage() {
       return;
     }
     let cancelled = false;
+    // R151 in-flight 抑制：300ms 防抖只管「停手才发」，继续输入/切命名空间仍会叠加
+    // 多次 60s 档全量重扫。cancelled 只丢响应（渲染层），服务端扫描照跑；abort 传到
+    // axios 层断开连接（服务端压力层）——双保险，两层各自保留。
+    const controller = new AbortController();
     setContentSearching(true);
     setContentSearchFailed(false);
-    searchContent({ keyword: kw, namespaceId: activeNamespaceId ?? undefined })
+    searchContent({ keyword: kw, namespaceId: activeNamespaceId ?? undefined, signal: controller.signal })
       .then((result) => {
         if (!cancelled) {
           setContentResult(result);
@@ -671,6 +675,7 @@ export default function ConfigCenterPage() {
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [searchMode, debouncedContentKeyword, activeNamespaceId, contentSearchSeq]);
 

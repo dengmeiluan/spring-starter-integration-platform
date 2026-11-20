@@ -183,7 +183,10 @@ class McpFaceHardeningTest {
                         .kind("ADDED").leftNumber(0).rightNumber(3)
                         .left(null).right("password=plain-secret").build()))
                 .build();
-        when(service.diffConfig("qa", null, "a.properties", "qa2", null, null)).thenReturn(diff);
+        // 2026-11-21 R149：diff 分支改走带开关的九参重载（缺省 false, false），
+        // stub 随之移到同一签名——脱敏语义零变化
+        when(service.diffConfig("qa", null, "a.properties", "qa2", null, null, false, false))
+                .thenReturn(diff);
 
         InfrastructureConfigDiffVO vo = (InfrastructureConfigDiffVO) configInvoker(service).invoke(
                 restrictedPrincipal("infra:config:view"),

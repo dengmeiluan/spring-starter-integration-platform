@@ -54,6 +54,25 @@ public interface InfrastructureConfigCenterService {
             String rightNamespaceId, String rightGroup, String rightDataId);
 
     /**
+     * 跨环境对比两份配置，带「不算差异」开关（2026-11-21 R149）：
+     * {@code ignoreWhitespace} 归一行首尾空白（含 \t）、{@code ignoreComments} 豁免
+     * 行首 # 或 // 注释行——排障时过滤注释/缩进漂移，只看真实键值差异。两开关缺省
+     * false，语义边界（开关只影响判定、输出仍带原文、被消解行按 unchanged 处理）见
+     * {@link ConfigDiffEngine#diff(String, String, boolean, boolean)}。
+     *
+     * <p><b>为什么是 default 委托</b>：开关是新增口径，测试替身与既有实现不覆写时
+     * 自动保持旧语义（开关被忽略），Default 实现覆写本方法提供真行为——既有调用点
+     * 与 mock stub 零被迫改动。</p>
+     */
+    default InfrastructureConfigDiffVO diffConfig(
+            String leftNamespaceId, String leftGroup, String leftDataId,
+            String rightNamespaceId, String rightGroup, String rightDataId,
+            boolean ignoreWhitespace, boolean ignoreComments) {
+        return diffConfig(leftNamespaceId, leftGroup, leftDataId,
+                rightNamespaceId, rightGroup, rightDataId);
+    }
+
+    /**
      * 跨命名空间的「分组索引」检索（服务端缓存，默认 60s 刷新）。
      *
      * <p>为什么要这个端点：前端做跨命名空间按 group 检索时只能全量拉配置再过滤

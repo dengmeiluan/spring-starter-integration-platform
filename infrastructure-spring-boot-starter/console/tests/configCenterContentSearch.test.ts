@@ -55,6 +55,17 @@ test('C1-①：契约类型字段齐备（secretLine 密钥行语义写进类型
   assert.match(api, /preview: string;/, 'ConfigContentMatch 必须有 preview');
 });
 
+test('R151：searchContent 收可选 signal 且透传 axios 层，与 60s timeout 共存', () => {
+  // in-flight 抑制的服务端半：cancelled 只丢响应，500 份重扫照跑；
+  // signal 传进 request.get 的 config 才能真正断开连接（axios 原生 timeout/signal 互不吞）。
+  assert.match(api, /signal\?: AbortSignal;/, 'searchContent 缺可选 signal 参数（调用方无从 abort）');
+  assert.match(
+    api,
+    /timeout: 60_000,\s*\n\s*suppressGlobalError: true,\s*\n\s*signal: params\.signal,/,
+    'signal 没有透传进 axios config（或透传时挤掉了 timeout/suppressGlobalError 既有配置）',
+  );
+});
+
 /* ── C1·② 模式切换与空词守卫（页面层） ─────────────────────────────── */
 
 test('C1-②：工具栏模式切换「按坐标 / 按内容」，坐标模式既有 Input 原样保留', () => {
@@ -92,6 +103,22 @@ test('C1-②：空关键词不发起检索；防抖 300ms 与坐标模式同节�
 test('C1-②：失败绝不落成「0 命中」——独立 failed 态 + 重试信号', () => {
   assert.match(page, /setContentResult\(null\);\s*setContentSearchFailed\(true\);/, '检索失败必须置 failed 态（落 0 命中=把「没搜成」画成「没有」）');
   assert.match(page, /onRetry=\{\(\) => setContentSearchSeq\(\(seq\) => seq \+ 1\)\}/, '失败态必须带重试入口（seq 自增触发重跑——词没变也要能重发）');
+});
+
+test('R151：检索 effect 持 AbortController，cleanup abort 且 cancelled 双保险保留', () => {
+  // 页面半：防抖只管「停手才发」，继续输入/切命名空间仍叠加 60s 档重扫——
+  // effect cleanup 必须 abort 上一次在途请求（断连接），cancelled 继续守渲染层。
+  assert.match(page, /const controller = new AbortController\(\);/, 'effect 缺 AbortController');
+  assert.match(
+    page,
+    /searchContent\(\{ keyword: kw, namespaceId: activeNamespaceId \?\? undefined, signal: controller\.signal \}\)/,
+    'searchContent 调用没传 controller.signal（abort 无从抵达 axios 层）',
+  );
+  assert.match(
+    page,
+    /return \(\) => \{\s*cancelled = true;\s*controller\.abort\(\);\s*\};/,
+    'cleanup 必须 cancelled 与 abort 双置（渲染层/服务端压力层各自保留）',
+  );
 });
 
 test('C1-②：点击命中走 openConfig 同链，坐标 ns 以命中行为准（跨命名空间）', () => {

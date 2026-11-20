@@ -206,6 +206,16 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
     public InfrastructureConfigDiffVO diffConfig(
             String leftNamespaceId, String leftGroup, String leftDataId,
             String rightNamespaceId, String rightGroup, String rightDataId) {
+        // 六参 = 既有口径（两开关全关），委托到九参真实现——默认行为零变化
+        return diffConfig(leftNamespaceId, leftGroup, leftDataId,
+                rightNamespaceId, rightGroup, rightDataId, false, false);
+    }
+
+    @Override
+    public InfrastructureConfigDiffVO diffConfig(
+            String leftNamespaceId, String leftGroup, String leftDataId,
+            String rightNamespaceId, String rightGroup, String rightDataId,
+            boolean ignoreWhitespace, boolean ignoreComments) {
         NamespaceRef leftRef = requireVisibleNamespace(leftNamespaceId);
         NamespaceRef rightRef = requireVisibleNamespace(rightNamespaceId);
         if (isBlank(leftDataId)) {
@@ -251,7 +261,9 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             rightContent = ConfigSecretMasker.mask(rightContent);
         }
 
-        List<ConfigDiffEngine.DiffLine> raw = ConfigDiffEngine.diff(leftContent, rightContent);
+        // 2026-11-21 R149：开关只影响「算不算差异」；行文本出参仍是两侧原文（引擎语义）
+        List<ConfigDiffEngine.DiffLine> raw = ConfigDiffEngine.diff(
+                leftContent, rightContent, ignoreWhitespace, ignoreComments);
         ConfigDiffEngine.Summary summary = ConfigDiffEngine.summarize(raw);
         List<InfrastructureConfigDiffVO.DiffLineVO> lines =
                 new ArrayList<InfrastructureConfigDiffVO.DiffLineVO>();

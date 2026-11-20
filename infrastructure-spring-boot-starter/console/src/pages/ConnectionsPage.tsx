@@ -3264,6 +3264,7 @@ export default function ConnectionsPage() {
         resolveRowIdentity={resolveRowIdentity}
         copySafeDetailValue={copySafeDetailValue}
         onOpenFromMenu={(record) => setSelected(record)}
+        onOpenMcpQuery={() => navigate('/mcp?mcp-tool=infra_connections')}
         columns={columnsKeyboard}
         dataSource={visibleSource}
         rowSelection={rowSelection}

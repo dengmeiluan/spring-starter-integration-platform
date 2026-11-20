@@ -118,10 +118,12 @@ test('diff view keeps "unpaired" strictly apart from "no differences"', () => {
   // 这是整个对比功能最容易出的错：配不上对却被渲染成「两边一样」。
   assert.match(diffDrawerSource, /未配对/);
   assert.match(diffDrawerSource, /这不代表两边没有差异/);
-  // 三条状态各自独立分支，不能互相冒充
-  assert.match(diffDrawerSource, /!diff\.paired \? \(/);
-  assert.match(diffDrawerSource, /diff\.paired && diff\.identical \? \(/);
-  assert.match(diffDrawerSource, /diff\.paired && !diff\.identical \? \(/);
+  // 三条状态各自独立分支，不能互相冒充。
+  // 2026-11-21 R149 随迁：分支判据从 diff 改为 effectiveDiff（忽略空白/注释开关
+  // 的生效口径）——三态互斥的语义不变，只是「拿哪份结果来判」多了一层口径选择。
+  assert.match(diffDrawerSource, /!effectiveDiff\.paired \? \(/);
+  assert.match(diffDrawerSource, /effectiveDiff\.paired && effectiveDiff\.identical \? \(/);
+  assert.match(diffDrawerSource, /effectiveDiff\.paired && !effectiveDiff\.identical \? \(/);
 });
 
 test('diff failures do not fall through to an identical verdict', () => {

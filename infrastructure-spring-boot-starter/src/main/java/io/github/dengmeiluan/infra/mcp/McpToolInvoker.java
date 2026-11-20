@@ -395,9 +395,13 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // rightDataId 可空＝自动配对；配不上时返回 paired=false，调用方必须读这个字段，
                 // 不能把空 diff 当成「两边一样」。
                 // 2026-11-20 G1：diff 的行文本（left/right）是内容出参，与 get-config 同一条封堵线。
+                // 2026-11-21 R149：ignoreWhitespace/ignoreComments 可选 boolean（缺省 false）——
+                // 排障时过滤注释/缩进漂移；语义边界见 ConfigDiffEngine#diff 的 javadoc。
                 return maskedDiff(principal, configCenterService.diffConfig(leftNamespaceId,
                         str(args, "leftGroup"), leftDataId, rightNamespaceId,
-                        str(args, "rightGroup"), str(args, "rightDataId")));
+                        str(args, "rightGroup"), str(args, "rightDataId"),
+                        bool(args, "ignoreWhitespace", false),
+                        bool(args, "ignoreComments", false)));
             }
             if ("diff-group".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
@@ -2104,11 +2108,37 @@ public class McpToolInvoker implements McpToolDispatcher {
         } catch (NumberFormatException ex) {
             // 2026-11-19 P0：解析失败不再静默回落默认值。pageSize:"abc" 悄悄变 20 时，
             // 模型拿到 200 会以为参数生效，后续按「每页 20」翻页数总数——整条推理链
-            // 建在一个没发生过的前提上。报错带上原值与参数名，让它一轮自我纠正。
+            // 建立在一个没发生过的前提上。报错带上原值与参数名，让它一轮自我纠正。
             throw McpException.invalidParams(
                     "参数 \"" + key + "\" 必须是整数，实际收到:\"" + raw + "\"");
         }
     }
+
+    /**
+     * 可选 boolean 参数解析：bool 形态照收，字符串形态（"true"/"false"，忽略大小写与
+     * 首尾空白）容错——MCP 客户端把布尔序列化成字符串并不罕见。无法识别的值按
+     * {@link #integer} 同款判例报 -32602 而不是静默回落：模型传 "yes" 被悄悄当 false
+     * 时，它以为开关生效了，拿「没过滤注释的 diff」继续推理——比报错危害大。
+     */
+    private static boolean bool(Map<String, Object> args, String key, boolean fallback) {
+        Object value = args.get(key);
+        if (value == null) {
+            return fallback;
+        }
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        String raw = String.valueOf(value).trim();
+        if ("true".equalsIgnoreCase(raw)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(raw)) {
+            return false;
+        }
+        throw McpException.invalidParams(
+                "参数 \"" + key + "\" 必须是布尔值（true/false），实际收到:\"" + raw + "\"");
+    }
+
 
     @SuppressWarnings("unchecked")
     private static List<String> strings(Map<String, Object> args, String key) {
@@ -2318,9 +2348,11 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-19 刀2：批量取原文（排障对比 5-10 份配置；dataIds 1~10，逐项隔离失败）。
         registerKnownArguments(known, "infra_config_center.get-configs",
                 "namespaceId", "dataIds", "group");
+        // 2026-11-21 R149：diff 补两个可选 boolean 开关（与 REST /diff 同名同义，缺省 false）。
         registerKnownArguments(known, "infra_config_center.diff",
                 "leftNamespaceId", "leftGroup", "leftDataId",
-                "rightNamespaceId", "rightGroup", "rightDataId");
+                "rightNamespaceId", "rightGroup", "rightDataId",
+                "ignoreWhitespace", "ignoreComments");
         // 2026-11-20：组级对比（四个坐标参数全必填——组级对比的前提是两侧分组都确定）。
         registerKnownArguments(known, "infra_config_center.diff-group",
                 "leftNamespaceId", "leftGroup", "rightNamespaceId", "rightGroup");

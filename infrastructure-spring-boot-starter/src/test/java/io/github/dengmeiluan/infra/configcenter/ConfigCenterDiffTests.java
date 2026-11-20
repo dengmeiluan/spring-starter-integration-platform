@@ -195,6 +195,46 @@ public final class ConfigCenterDiffTests {
             assertTrue(result.isTruncated(), "任一侧被截断，对比只覆盖已取到的部分，必须声明");
         }
 
+        // ── 2026-11-21 R149：ignoreWhitespace / ignoreComments 服务层透传 ──────────
+
+        @Test
+        void diffConfigPassesIgnoreWhitespaceThroughToEngine() {
+            // 2026-11-21 判例：两份配置仅一行缩进不同。六参（默认口径）报差异，
+            // 九参开 ignoreWhitespace 后 identical——透传断在「结果语义」上而非实现细节。
+            when(client.readConfig(any(), anyString(), anyString(), eq("qa"),
+                    eq("DEFAULT_GROUP"), eq("ws.properties"))).thenReturn("a=1\n\tb=2");
+            when(client.readConfig(any(), anyString(), anyString(), eq("uat"),
+                    eq("DEFAULT_GROUP"), eq("ws.properties"))).thenReturn("a=1\nb=2");
+
+            InfrastructureConfigDiffVO byDefault = service.diffConfig(
+                    "qa", "DEFAULT_GROUP", "ws.properties",
+                    "uat", "DEFAULT_GROUP", "ws.properties");
+            assertEquals(1, byDefault.getChangedLines(), "默认口径：仅缩进不同算差异");
+
+            InfrastructureConfigDiffVO ignored = service.diffConfig(
+                    "qa", "DEFAULT_GROUP", "ws.properties",
+                    "uat", "DEFAULT_GROUP", "ws.properties", true, false);
+            assertTrue(ignored.isIdentical(), "ignoreWhitespace=true 透传到引擎：缩进差异消解");
+        }
+
+        @Test
+        void diffConfigPassesIgnoreCommentsThroughToEngine() {
+            when(client.readConfig(any(), anyString(), anyString(), eq("qa"),
+                    eq("DEFAULT_GROUP"), eq("cm.properties"))).thenReturn("a=1\n# 漂移注释");
+            when(client.readConfig(any(), anyString(), anyString(), eq("uat"),
+                    eq("DEFAULT_GROUP"), eq("cm.properties"))).thenReturn("a=1");
+
+            InfrastructureConfigDiffVO byDefault = service.diffConfig(
+                    "qa", "DEFAULT_GROUP", "cm.properties",
+                    "uat", "DEFAULT_GROUP", "cm.properties");
+            assertEquals(1, byDefault.getRemovedLines(), "默认口径：单侧注释行算差异");
+
+            InfrastructureConfigDiffVO ignored = service.diffConfig(
+                    "qa", "DEFAULT_GROUP", "cm.properties",
+                    "uat", "DEFAULT_GROUP", "cm.properties", false, true);
+            assertTrue(ignored.isIdentical(), "ignoreComments=true 透传到引擎：注释差异消解");
+        }
+
         private static InfrastructureConfigCenterProperties.Namespace ns(String id, String env) {
             InfrastructureConfigCenterProperties.Namespace namespace =
                     new InfrastructureConfigCenterProperties.Namespace();
@@ -302,6 +342,75 @@ public final class ConfigCenterDiffTests {
         void emptyVersusContentIsNotSilentlyIdentical() {
             assertNotEquals(0, ConfigDiffEngine.summarize(ConfigDiffEngine.diff("", "a=1")).added);
             assertNotEquals(0, ConfigDiffEngine.summarize(ConfigDiffEngine.diff("a=1", "")).removed);
+        }
+
+        // ── 2026-11-21 R149：diff 忽略空白/注释开关（默认行为零变化） ────────────
+
+        @Test
+        void whitespaceOnlyDifferenceCountsByDefaultAndDissolvesWithSwitch() {
+            // 2026-11-21 判例：两行仅缩进不同（\t vs 无缩进）。默认口径它是差异——
+            // 静默吞掉会把「看起来无差异」掩盖真实改动；开 ignoreWhitespace 后才消解。
+            String left = "a=1\n\tb=2";
+            String right = "a=1\nb=2";
+
+            Summary byDefault = ConfigDiffEngine.summarize(ConfigDiffEngine.diff(left, right));
+            assertEquals(1, byDefault.changed, "默认口径：仅缩进不同 = 一行 CHANGED");
+
+            List<DiffLine> ignored = ConfigDiffEngine.diff(left, right, true, false);
+            assertTrue(ConfigDiffEngine.summarize(ignored).identical(),
+                    "开 ignoreWhitespace 后仅缩进差异应消解");
+            DiffLine line = ignored.get(1);
+            assertEquals(LineKind.SAME, line.kind);
+            assertEquals("\tb=2", line.left, "开关只影响「算不算差异」，展示文本必须仍是原文");
+            assertEquals("b=2", line.right);
+        }
+
+        @Test
+        void commentOnlyDifferenceCountsByDefaultAndDissolvesWithSwitch() {
+            // 2026-11-21 判例：一侧多一行 # 注释。默认算 REMOVED；开 ignoreComments 后不算
+            String left = "a=1\n# 注释";
+            String right = "a=1";
+
+            Summary byDefault = ConfigDiffEngine.summarize(ConfigDiffEngine.diff(left, right));
+            assertEquals(1, byDefault.removed, "默认口径：单侧注释行 = 一行 REMOVED");
+
+            List<DiffLine> ignored = ConfigDiffEngine.diff(left, right, false, true);
+            assertTrue(ConfigDiffEngine.summarize(ignored).identical(),
+                    "开 ignoreComments 后注释行差异应消解");
+            DiffLine dissolved = ignored.get(1);
+            assertEquals(LineKind.SAME, dissolved.kind,
+                    "被开关消解的差异行按 unchanged 处理（不进 +/- 列表）");
+            assertEquals("# 注释", dissolved.left, "消解行仍携带原文");
+        }
+
+        @Test
+        void indentedHashAndSlashSlashCommentsAreBothRecognized() {
+            // 「# 前置空白也识别」：注释判定在 trim 后做，允许行首缩进
+            assertTrue(ConfigDiffEngine.summarize(ConfigDiffEngine.diff(
+                    "a=1\n   # 前置空白注释\nb=2", "a=1\nb=2", false, true)).identical(),
+                    "# 前置空白也算注释行");
+            assertTrue(ConfigDiffEngine.summarize(ConfigDiffEngine.diff(
+                    "a=1\n// slash 注释\nb=2", "a=1\nb=2", false, true)).identical(),
+                    "// 起头也算注释行");
+        }
+
+        @Test
+        void twoSidedCommentLinesPairAsEqualUnderSwitch() {
+            // 两侧同为注释行：按归一后相等处理——注释文案漂移不算差异，但两侧原文都展示
+            List<DiffLine> lines = ConfigDiffEngine.diff("# 旧注释\nc=1", "// 新注释\nc=1",
+                    false, true);
+            assertTrue(ConfigDiffEngine.summarize(lines).identical(),
+                    "注释文案漂移在 ignoreComments 下不算差异");
+            assertEquals("# 旧注释", lines.get(0).left, "展示文本仍是各自原文");
+            assertEquals("// 新注释", lines.get(0).right);
+        }
+
+        @Test
+        void commentSwitchAloneDoesNotSwallowRealValueDifferences() {
+            // 开关不能过宽：ignoreComments 只豁免注释行，真实键值差异必须仍然报出
+            Summary summary = ConfigDiffEngine.summarize(
+                    ConfigDiffEngine.diff("a=1", "a=2", false, true));
+            assertEquals(1, summary.changed, "真实键值差异不受 ignoreComments 影响");
         }
 
         // ── 跨环境 Data ID 归一化 ────────────────────────────────────────────────

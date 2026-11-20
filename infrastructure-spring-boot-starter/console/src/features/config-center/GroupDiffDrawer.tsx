@@ -92,7 +92,15 @@ function escapeCsvCell(value: string): string {
 /** 行集 → CSV 文本（纯函数）。行集由调用方决定（当前视图），本函数不过滤不排序。 */
 function groupDiffRowsToCsv(
   rows: readonly GroupRow[],
-  opts: { group: string; leftNamespaceId: string; rightNamespaceId: string; truncated: boolean; totalFiles: number },
+  opts: {
+    group: string;
+    leftNamespaceId: string;
+    rightNamespaceId: string;
+    truncated: boolean;
+    totalFiles: number;
+    /** 已入表对比的文件数（R150）：截断标注从「前 30」演进为「已对比 X/N」。 */
+    comparedCount: number;
+  },
 ): string {
   const lines = [
     GROUP_DIFF_EXPORT_HEAD.map(escapeCsvCell).join(','),
@@ -109,7 +117,7 @@ function groupDiffRowsToCsv(
   ];
   if (opts.truncated) {
     // 截断诚实（与黄条同词）：导出件单独流转时没有黄条陪伴，这行就是截断的自白
-    lines.push(`# 注：该组共 ${opts.totalFiles} 个文件（两侧去重），超出 ${GROUP_DIFF_MAX_FILES} 截断——本清单仅含按 Data ID 序的前 ${GROUP_DIFF_MAX_FILES} 个`);
+    lines.push(`# 注：该组共 ${opts.totalFiles} 个文件（两侧去重），超出 ${GROUP_DIFF_MAX_FILES} 截断——已对比 ${opts.comparedCount} 个（按 Data ID 序），其余可在界面「继续对比」`);
   }
   return lines.join('\n');
 }
@@ -139,6 +147,14 @@ export default function GroupDiffDrawer({
   /** 截断事实：{ totalFiles } = 两侧并集总数（黄条里「该组 N 文件」用真数，不用 30）。 */
   const [truncation, setTruncation] = useState<{ truncated: boolean; totalFiles: number } | null>(null);
   /**
+   * 两侧文件清单（R150 续页用）：首窗拉一次，之后「继续对比剩余 N 份」在**同一份
+   * 清单**上滑动 offset 窗口——不重拉清单，保证窗口序与首窗同一字典序（序变了
+   * 窗口就会错位/重叠）。取消/换组随 open 重置置空。
+   */
+  const [lists, setLists] = useState<{ left: string[]; right: string[] } | null>(null);
+  /** 已入表对比的窗口右缘（= rows.length，追加不重复保证两者同步）。续页 offset 用它。 */
+  const [comparedCount, setComparedCount] = useState(0);
+  /**
    * 取消与防串台：epoch 计数器。每次开始/取消 +1，运行中的协程发现自己拿的
    * epoch 过期就停手且回调不再落地——比单一 boolean 强在「取消后立刻重新开始」
    * 也不会被上一轮慢回包把新结果覆盖掉。
@@ -158,6 +174,8 @@ export default function GroupDiffDrawer({
       setRightNamespaceId(null);
       setRows([]);
       setTruncation(null);
+      setLists(null);
+      setComparedCount(0);
       setListFailed(false);
       setRunning(false);
     }
@@ -198,6 +216,74 @@ export default function GroupDiffDrawer({
     void runOne(epochRef.current, leftNamespaceId, effectiveRight, group, dataId);
   }, [leftNamespaceId, effectiveRight, group, runOne]);
 
+  /**
+   * 跑一个 offset 窗口（R150 续页的核心）：在既有清单上取 [offset, offset+30) 追加
+   * 入表并对比。首窗（start）与续窗（continueRun）共用——并发池、逐行失败隔离、
+   * 右候选归并的纪律在两个入口下完全一致。
+   */
+  const runWindow = useCallback(async (
+    epoch: number,
+    left: readonly string[],
+    right: readonly string[],
+    offset: number,
+    leftNs: string,
+    rightNs: string,
+    groupName: string,
+  ) => {
+    const plan = buildGroupDiffPlan(left, right, GROUP_DIFF_MAX_FILES, offset);
+    setTruncation({ truncated: plan.truncated, totalFiles: plan.totalFiles });
+    setComparedCount(offset + plan.items.length);
+    // 追加不重复：窗口在同一字典序上滑动天然不重叠，这里再按 dataId 防御性滤一次
+    // 已入表行（清单若在两次请求间变了内容，也不许同一文件两行结论）。
+    setRows((prev) => {
+      const seen = new Set(prev.map((row) => row.dataId));
+      return prev.concat(
+        plan.items
+          .filter((item) => !seen.has(item.dataId))
+          .map((item) => ({ ...item, state: 'pending' as const })),
+      );
+    });
+    // 并发 ≤3 的小池子：串行 30 个 ≈ 30 次往返太慢，全并发又会对数据面瞬时限流
+    //（仓库里已有模糊通配 504 的前科，数据面对突发是敏感的）；3 路并发 ≈ 10 轮往返，
+    // 速度与礼貌的折中。游标取号，完成即补位。取消后残留的 pending/running 左侧行
+    // 也并入本轮重跑——「继续对比」承担恢复语义，不留永远待对比的僵尸行。
+    const windowLeftIds = plan.items.filter((item) => item.origin === 'left').map((item) => item.dataId);
+    const leftoverIds = rows
+      .filter((row) => row.origin === 'left' && (row.state === 'pending' || row.state === 'running'))
+      .map((row) => row.dataId);
+    const leftIds = Array.from(new Set([...leftoverIds, ...windowLeftIds]));
+    let cursor = 0;
+    const worker = async () => {
+      while (epochRef.current === epoch) {
+        const index = cursor;
+        cursor += 1;
+        const dataId = leftIds[index];
+        if (dataId === undefined) {
+          return;
+        }
+        await runOne(epoch, leftNs, rightNs, groupName, dataId);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, leftIds.length) }, worker));
+    if (epochRef.current !== epoch) {
+      return; // 被取消：右侧候选保持 pending，不基于半截 matched 集合下「仅右」结论
+    }
+    // 左侧全部回来后归并右侧候选：被配上对的（回传 rightDataId）不是仅右，
+    // 没配上对的才落 right-only（归并规则在纯函数里，有单测）。对**全量 rows**跑——
+    // matched 集合跨窗口累计（每窗左侧行都在表里，outcome 不会被续窗清掉）。
+    setRows((prev) => {
+      const matched = new Set(
+        prev.filter((row) => row.outcome?.rightDataId).map((row) => row.outcome?.rightDataId as string),
+      );
+      const candidates = prev.filter((row) => row.origin === 'right-candidate').map((row) => row.dataId);
+      const rightOnly = new Set(resolveRightOnlyRows(candidates, matched));
+      // 被左侧配上对的右侧候选不单独立行——它的结论已经在那行左侧结果里
+      return prev
+        .filter((row) => !(row.origin === 'right-candidate' && matched.has(row.dataId)))
+        .map((row) => (rightOnly.has(row.dataId) ? { ...row, state: 'right-only' as const } : row));
+    });
+  }, [rows, runOne]);
+
   const start = useCallback(async () => {
     if (!leftNamespaceId || !effectiveRight || !group) {
       return;
@@ -208,6 +294,8 @@ export default function GroupDiffDrawer({
     setListFailed(false);
     setRows([]);
     setTruncation(null);
+    setLists(null);
+    setComparedCount(0);
     try {
       // 两侧清单并行各一页（pageSize 200 = 服务端单页上限；分组文件数远低于它）。
       const [leftPage, rightPage] = await Promise.all([
@@ -217,45 +305,11 @@ export default function GroupDiffDrawer({
       if (epochRef.current !== epoch) {
         return;
       }
-      const plan = buildGroupDiffPlan(
-        leftPage.records.map((entry) => entry.dataId),
-        rightPage.records.map((entry) => entry.dataId),
-      );
-      setTruncation({ truncated: plan.truncated, totalFiles: plan.totalFiles });
-      setRows(plan.items.map((item) => ({ ...item, state: 'pending' })));
-      // 并发 ≤3 的小池子：串行 30 个 ≈ 30 次往返太慢，全并发又会对数据面瞬时限流
-      //（仓库里已有模糊通配 504 的前科，数据面对突发是敏感的）；3 路并发 ≈ 10 轮往返，
-      // 速度与礼貌的折中。游标取号，完成即补位。
-      const leftIds = plan.items.filter((item) => item.origin === 'left').map((item) => item.dataId);
-      let cursor = 0;
-      const worker = async () => {
-        while (epochRef.current === epoch) {
-          const index = cursor;
-          cursor += 1;
-          const dataId = leftIds[index];
-          if (dataId === undefined) {
-            return;
-          }
-          await runOne(epoch, leftNamespaceId, effectiveRight, group, dataId);
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(3, leftIds.length) }, worker));
-      if (epochRef.current !== epoch) {
-        return; // 被取消：右侧候选保持 pending，不基于半截 matched 集合下「仅右」结论
-      }
-      // 左侧全部回来后归并右侧候选：被配上对的（回传 rightDataId）不是仅右，
-      // 没配上对的才落 right-only（归并规则在纯函数里，有单测）。
-      setRows((prev) => {
-        const matched = new Set(
-          prev.filter((row) => row.outcome?.rightDataId).map((row) => row.outcome?.rightDataId as string),
-        );
-        const candidates = prev.filter((row) => row.origin === 'right-candidate').map((row) => row.dataId);
-        const rightOnly = new Set(resolveRightOnlyRows(candidates, matched));
-        // 被左侧配上对的右侧候选不单独立行——它的结论已经在那行左侧结果里
-        return prev
-          .filter((row) => !(row.origin === 'right-candidate' && matched.has(row.dataId)))
-          .map((row) => (rightOnly.has(row.dataId) ? { ...row, state: 'right-only' as const } : row));
-      });
+      const left = leftPage.records.map((entry) => entry.dataId);
+      const right = rightPage.records.map((entry) => entry.dataId);
+      // 清单存进会话态：续窗在这同一份清单上滑 offset，不重拉（序才不会错位）
+      setLists({ left, right });
+      await runWindow(epoch, left, right, 0, leftNamespaceId, effectiveRight, group);
     } catch {
       // 清单都没拿到：没有可对比的对象，与运行中单行失败分开呈现
       if (epochRef.current === epoch) {
@@ -266,7 +320,27 @@ export default function GroupDiffDrawer({
         setRunning(false);
       }
     }
-  }, [leftNamespaceId, effectiveRight, group, runOne]);
+  }, [leftNamespaceId, effectiveRight, group, runWindow]);
+
+  /**
+   * 继续对比剩余文件（R150）：对未对比的尾部再开一个窗口追加结果。取消纪律与
+   * 首窗一致（新 epoch 作废在途协程，防「点继续后旧窗口慢回包串台」）。
+   */
+  const continueRun = useCallback(async () => {
+    if (!lists || !leftNamespaceId || !effectiveRight || !group || !comparedCount) {
+      return;
+    }
+    const epoch = epochRef.current + 1;
+    epochRef.current = epoch;
+    setRunning(true);
+    try {
+      await runWindow(epoch, lists.left, lists.right, comparedCount, leftNamespaceId, effectiveRight, group);
+    } finally {
+      if (epochRef.current === epoch) {
+        setRunning(false);
+      }
+    }
+  }, [lists, comparedCount, leftNamespaceId, effectiveRight, group, runWindow]);
 
   const cancel = useCallback(() => {
     epochRef.current += 1;
@@ -274,6 +348,8 @@ export default function GroupDiffDrawer({
   }, []);
 
   const summary = useMemo(() => summarizeGroupDiff(rows), [rows]);
+  /** 剩余未对比文件数（R150）：总数 − 已入表对比数。为 0 时按钮消失、计数为真值。 */
+  const remainingFiles = truncation ? Math.max(0, truncation.totalFiles - comparedCount) : 0;
   /*
    * 只看差异（2026-11-20 W16，对齐单文件 ConfigDiffDrawer 的 onlyDiff 开关范式）：
    * 整组对比常见「30 行里 25 行相同」，发版核对只关心 差异/仅一侧/失败——开关隐藏
@@ -306,12 +382,13 @@ export default function GroupDiffDrawer({
         rightNamespaceId: effectiveRight,
         truncated: truncation?.truncated ?? false,
         totalFiles: truncation?.totalFiles ?? visibleRows.length,
+        comparedCount,
       }),
       'text/csv',
       { bom: true },
     );
     notify(`已导出 ${visibleRows.length} 条${onlyDiff ? '（只看差异视图）' : ''}`);
-  }, [group, leftNamespaceId, effectiveRight, visibleRows, truncation, onlyDiff]);
+  }, [group, leftNamespaceId, effectiveRight, visibleRows, truncation, onlyDiff, comparedCount]);
 
   const { drawerWidth, startDrawerResize, resetDrawerWidth } =
     // 宽度记忆**复用单文件对比抽屉的既有键**（infra.config.diffDrawer.width.v1）：
@@ -346,6 +423,20 @@ export default function GroupDiffDrawer({
           >
             只看差异（{diffRowCount}）
           </Button>
+          {/* 继续对比剩余（R150）：截断不再是终点——30 之后还有文件时给续页入口；
+              loading 态防重复点击（antd loading 期间不可点）。全部比完 remaining=0，
+              按钮消失，KPI 计数即全量真值。 */}
+          {truncation?.truncated && remainingFiles > 0 ? (
+            <Button
+              size="small"
+              type="primary"
+              loading={running}
+              onClick={() => void continueRun()}
+              title={`对剩余 ${remainingFiles} 个文件继续逐个对比并追加到下表（同一清单按 Data ID 序续窗）`}
+            >
+              继续对比剩余 {remainingFiles} 份
+            </Button>
+          ) : null}
           {/* 导出清单（W-P2#6）：圈选/转发放文件本身，toast 说清导的是当前视图 */}
           <Button
             size="small"
@@ -427,12 +518,13 @@ export default function GroupDiffDrawer({
       ) : null}
 
       {truncation?.truncated ? (
-        /* 截断诚实：黄条给真总数（两侧并集去重），不默默砍 30 */
+        /* 截断诚实（R150 随续页演进）：黄条给真总数 + 已对比进度，不默默砍 30；
+           全部续完后 truncated 翻 false，黄条随之消失（此时 KPI 已是全量真值）。 */
         <Alert
           type="warning"
           showIcon
           style={{ marginBottom: 8 }}
-          message={`该组共 ${truncation.totalFiles} 个文件（两侧去重），超出 ${GROUP_DIFF_MAX_FILES} 截断——仅对比按 Data ID 序的前 ${GROUP_DIFF_MAX_FILES} 个`}
+          message={`该组共 ${truncation.totalFiles} 个文件（两侧去重），单轮上限 ${GROUP_DIFF_MAX_FILES}——已对比 ${comparedCount}/${truncation.totalFiles}，剩余 ${remainingFiles} 份可点「继续对比」`}
         />
       ) : null}
 
