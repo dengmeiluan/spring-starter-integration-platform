@@ -84,11 +84,13 @@ test('W16-3：组头行右键接左栏同一份分组菜单（groupContextMenu �
 });
 
 // ── ④ 坐标复制常驻 ─────────────────────────────────────────────────────────
-test('W16-4：内容抽屉「复制路径」常驻——禁用判据是 !content 不是命中数，无检索也能复制', () => {
-  // 常驻按钮：disabled 只看内容是否加载（没内容没法拼坐标）；无命中时 key 段留空
+test('W16-4：内容抽屉「复制路径」常驻——禁用判据是内容未加载（!displayed）不是命中数，无检索也能复制', () => {
+  // 常驻按钮：disabled 只看内容是否加载（没内容没法拼坐标）；无命中时 key 段留空。
+  // 2026-11-20 W19：判据从 !content 迁到 !displayed——历史版优先展示后「所见内容」
+  // 是 displayed（非历史态与 content 同引用），历史版加载中禁用同样成立。
   assert.match(
     contentDrawer,
-    /disabled=\{!content\}\s*onClick=\{\(\) => void copyHitPath\(\)\}/,
+    /disabled=\{!displayed\}\s*onClick=\{\(\) => void copyHitPath\(\)\}/,
     '复制路径仍被禁用在「无命中」上（或判据不对）——没检索恰恰是最常要复制坐标的时候',
   );
   // key 段空值兜底：marks 为空 → keyText='' → configHitPath 降级为三段坐标

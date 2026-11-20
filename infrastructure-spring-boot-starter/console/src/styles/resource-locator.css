@@ -252,9 +252,10 @@
   background: var(--qh-primary);
   opacity: 0.75;
 }
-.infra-heading-coverage.is-warn .infra-heading-coverage-fill {
-  background: var(--qh-warning);
-}
+/* W20 第二强调色清理（斥候G 双证审计 TOP5-6）：覆盖度微条原有一档 is-warn 琥珀
+   填充——实测「已扫 9/9」在有失败来源时读成金棕下划线，与它说的话（扫完了）矛盾，
+   且本页警示色应只剩「结构漂移」一个户主（.infra-resource-summary-chip--warn
+   保持 warning 不动）。微条恒走品牌色；失败明细仍在 Tooltip 五档里说清。 */
 .infra-heading-coverage-label {
   font-size: var(--infra-font-size-group);
   color: var(--qh-text-secondary);

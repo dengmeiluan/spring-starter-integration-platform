@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.mcp;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureMatchMode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
@@ -376,6 +377,14 @@ public class McpToolInvoker implements McpToolDispatcher {
             if ("search-content".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 return configCenterSearchContent(args);
+            }
+            if ("list-history".equals(action)) {
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                return configCenterHistory(args, false);
+            }
+            if ("get-history".equals(action)) {
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                return configCenterHistory(args, true);
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -1694,6 +1703,43 @@ public class McpToolInvoker implements McpToolDispatcher {
     }
 
     /**
+     * 配置历史两动作（2026-11-20）：list-history（版本记录分页）与 get-history（按 nid
+     * 取原文）。Nacos v1 history 端点在数据面上是否开放不确定——**诚实降级**：
+     * 服务层抛 {@code HISTORY_NOT_AVAILABLE} 时**结构化返回**
+     * {@code {available:false, code:"HISTORY_NOT_AVAILABLE"}} 而不是 JSON-RPC 报错
+     * （对 agent 可读：它拿到的是一个可转述的事实，不是一次失败）；
+     * 其余错误码（NAMESPACE_NOT_VISIBLE / CONFIG_NOT_FOUND / DATA_PLANE_TIMEOUT）
+     * 不是能力问题，照常抛。get-history 的原文脱敏在服务层完成（与 get-config 同链）。
+     */
+    private Object configCenterHistory(Map<String, Object> args, boolean byNid) {
+        String namespaceId = requireText(args, "namespaceId");
+        String group = requireText(args, "group");
+        String dataId = requireText(args, "dataId");
+        try {
+            if (byNid) {
+                int nid = integer(args, "nid", -1);
+                if (nid < 1) {
+                    throw McpException.invalidParams("nid 必填（来自 list-history 返回的 records[].nid）");
+                }
+                return configCenterService.getHistoryContent(
+                        namespaceId, group, dataId, nid);
+            }
+            return configCenterService.listHistory(
+                    namespaceId, group, dataId,
+                    integer(args, "pageNum", 1), integer(args, "pageSize", 10));
+        } catch (InfrastructureConfigCenterException ex) {
+            if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE) {
+                Map<String, Object> unavailable = new LinkedHashMap<String, Object>();
+                unavailable.put("available", Boolean.FALSE);
+                unavailable.put("code",
+                        InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE.getCode());
+                return unavailable;
+            }
+            throw ex;
+        }
+    }
+
+    /**
      * 在（可能已被服务端截断的）返回原文里找 keyword 的第一个命中行，构造命中记录；
      * 未命中返回 null。密钥行只报坐标（redacted=true、无 snippet）。
      */
@@ -2199,6 +2245,12 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-20：内容搜索（keyword 必填；namespaceId/group 可选收窄；pageSize 默认 20 上限 50）。
         registerKnownArguments(known, "infra_config_center.search-content",
                 "keyword", "namespaceId", "group", "pageSize");
+        // 2026-11-20：配置历史（坐标三件全必填——历史端点按 dataId 精确检索；
+        // get-history 的 nid 来自 list-history 的 records；pageNum/pageSize 只属于 list-history）。
+        registerKnownArguments(known, "infra_config_center.list-history",
+                "namespaceId", "group", "dataId", "pageNum", "pageSize");
+        registerKnownArguments(known, "infra_config_center.get-history",
+                "namespaceId", "group", "dataId", "nid");
         registerKnownArguments(known, "infra_session.session");
         // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",

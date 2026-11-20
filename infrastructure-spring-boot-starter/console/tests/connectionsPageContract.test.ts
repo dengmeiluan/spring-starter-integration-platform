@@ -1118,6 +1118,28 @@ test('overview gives product/business a one-line natural-language conclusion', (
   assert.match(styles, /\.connection-kpi-card\s*{/);
 });
 
+test('W20 code-chip 原语落 polish.css，两表名称列一处规则两页套用；KPI 格距对齐 32px 档', () => {
+  // 斥候G 双证审计 TOP5-1/TOP5-4：等宽坐标 chip 原语（配方照抄 mcp-tools.css 的
+  // .mcp-card code：bg-code 底 + 1px 6px 内距 + md 圆角 + mono）落在 polish.css，
+  // 连接表/资源表名称列 strong 同一规则受益（另三处套用：links 地址、sources
+  // hex/字段列——各页契约各自钉）。fit-content 防 chip 挂在 flex/grid 子项上铺满整列。
+  const chip = /\.infra-code-chip\s*\{([^}]*)\}/.exec(styles);
+  assert.ok(chip, 'polish.css 缺 .infra-code-chip 原语');
+  assert.match(chip[1], /background:\s*var\(--qh-bg-code\)/, 'chip 底必须走 bg-code');
+  assert.match(chip[1], /padding:\s*1px 6px/, 'chip 内距必须是 1px 6px（mcp 配方）');
+  assert.match(chip[1], /border-radius:\s*var\(--infra-radius-md\)/, 'chip 圆角必须走 md 档令牌');
+  assert.match(chip[1], /width:\s*fit-content/, 'chip 必须 fit-content——否则底色铺满整列，chip 变色带');
+  const nameRule = /\.connection-compact-cell strong,\s*\.infra-resource-table \.ant-table-cell strong\s*\{([^}]*)\}/.exec(styles);
+  assert.ok(nameRule, '找不到两表名称列的 strong 等宽规则');
+  assert.match(nameRule[1], /background:\s*var\(--qh-bg-code\)/, '连接表/资源表名称列未套 chip 底');
+  assert.match(nameRule[1], /border-radius:\s*var\(--infra-radius-md\)/, '名称列 chip 圆角未走 md 档');
+  // TOP5-4：读数带格距同径——connection-kpi-card 横向 32px 档对齐 .infra-readout-cell
+  const kpi = /\.connection-kpi-card\s*\{([^}]*)\}/.exec(styles);
+  assert.ok(kpi, '找不到 .connection-kpi-card 规则');
+  assert.match(kpi[1], /padding:\s*12px 32px 12px 0/, 'KPI 卡横向格距必须对齐 readout-cell 的 32px 档（16px 是旧档）');
+  assert.match(kpi[1], /margin-right:\s*32px/, 'KPI 卡右距必须对齐 readout-cell 的 32px 档');
+});
+
 test('connection table pushes sorting to the server across pages', () => {
   // W3：排序下推服务端（sortBy 白名单 name/verifiedAt/latency 由后端约束），
   // 前端只持 tableSort 状态并映射 sortBy/sortOrder；列头 sorter 布尔形式，

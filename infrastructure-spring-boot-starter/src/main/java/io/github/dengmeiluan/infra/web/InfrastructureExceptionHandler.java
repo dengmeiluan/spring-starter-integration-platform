@@ -77,6 +77,11 @@ public class InfrastructureExceptionHandler {
             case DATA_PLANE_TIMEOUT:
                 status = HttpStatus.GATEWAY_TIMEOUT;
                 break;
+            case HISTORY_NOT_AVAILABLE:
+                // 409：请求本身没错、资源也存在——是**当前数据面不具备**历史查询能力，
+                // 与「没有历史」（404）和「数据面超时」（504）都必须可区分
+                status = HttpStatus.CONFLICT;
+                break;
             default:
                 status = HttpStatus.INTERNAL_SERVER_ERROR;
                 break;
@@ -95,6 +100,8 @@ public class InfrastructureExceptionHandler {
                 return "The config data plane timed out";
             case CONFIG_NOT_FOUND:
                 return "The config was not found";
+            case HISTORY_NOT_AVAILABLE:
+                return "Config history is not available on this data plane";
             default:
                 return "The config center request failed";
         }

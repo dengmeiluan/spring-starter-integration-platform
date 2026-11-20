@@ -11,9 +11,12 @@ import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
+import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.util.Arrays;
@@ -28,10 +31,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import io.github.dengmeiluan.infra.model.MseNamespace;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
@@ -50,7 +55,7 @@ import java.lang.reflect.Method;
  * @see ConfigCenterPageSizeContractTest
  */
 @Suite
-@SelectClasses({ConfigCenterReadTests.ConfigCenterReadTest.class, ConfigCenterReadTests.ConfigCenterNamespaceResolutionTest.class, ConfigCenterReadTests.ConfigCenterPageSizeContractTest.class})
+@SelectClasses({ConfigCenterReadTests.ConfigCenterReadTest.class, ConfigCenterReadTests.ConfigCenterNamespaceResolutionTest.class, ConfigCenterReadTests.ConfigCenterPageSizeContractTest.class, ConfigCenterReadTests.ConfigCenterHistoryTest.class})
 public final class ConfigCenterReadTests {
     private ConfigCenterReadTests() {
     }
@@ -525,6 +530,202 @@ public final class ConfigCenterReadTests {
             assertTrue(java.util.Arrays.stream(
                             InfrastructureConfigCenterService.class.getDeclaredMethods())
                             .anyMatch(method -> "getConfig".equals(method.getName())));
+        }
+    }
+
+    // ──── ConfigCenterHistoryTest ────
+
+    /**
+     * 配置历史（2026-11-20，Nacos v1 history 端点）：透传、诚实降级（HISTORY_NOT_AVAILABLE
+     * 原样上抛）与生产脱敏链（与 getConfig 同一条 ConfigSecretMasker 链——历史版本里的
+     * 旧口令同样是凭据）。
+     */
+    static class ConfigCenterHistoryTest {
+
+        private MseNacosGateway gateway;
+        private NacosDataPlaneClient client;
+        private InfrastructureConfigCenterProperties props;
+        private DefaultInfrastructureConfigCenterService service;
+
+        @BeforeEach
+        void setUp() {
+            gateway = mock(MseNacosGateway.class);
+            client = mock(NacosDataPlaneClient.class);
+            props = new InfrastructureConfigCenterProperties();
+            props.setEnabled(true);
+            props.setScope(InfrastructureConfigCenterProperties.ConfigCenterScope.REGISTERED);
+            props.setNamespaces(Collections.singletonList(ns()));
+            InfrastructureModuleProperties module = new InfrastructureModuleProperties();
+            module.setNacosDataPlaneInstances(instances());
+            service = new DefaultInfrastructureConfigCenterService(props, module, gateway, client);
+        }
+
+        @Test
+        void listHistoryResolvesNamespaceAndPassesCoordinatesThrough() {
+            when(client.listConfigHistoryPage(any(), anyString(), anyString(), eq("n-qa"),
+                    eq("DEFAULT_GROUP"), eq("app.properties"), eq(1), eq(10)))
+                    .thenReturn(historyPage(Arrays.asList(
+                            new NacosConfigHistoryItem(4021L, "2026-11-19 10:15:30", "a1b2c3"),
+                            new NacosConfigHistoryItem(4018L, "2026-11-18 09:00:00", "d4e5f6")),
+                            2L, 1));
+
+            InfrastructureConfigHistoryVO vo =
+                    service.listHistory("n-qa", null, "app.properties", 1, 10);
+
+            assertTrue(vo.isAvailable());
+            assertEquals(2, vo.getRecords().size());
+            assertEquals(4021L, vo.getRecords().get(0).getNid());
+            assertEquals("a1b2c3", vo.getRecords().get(0).getMd5());
+            assertEquals(2L, vo.getTotalCount());
+            assertEquals(Integer.valueOf(1), vo.getTotalPages());
+            // 空分组归一为 DEFAULT_GROUP（与 getConfig 同口径）
+            verify(client).listConfigHistoryPage(any(), anyString(), anyString(), eq("n-qa"),
+                    eq("DEFAULT_GROUP"), eq("app.properties"), eq(1), eq(10));
+        }
+
+        @Test
+        void listHistoryKeepsUnprovidedTotalsHonest() {
+            when(client.listConfigHistoryPage(any(), anyString(), anyString(), eq("n-qa"),
+                    anyString(), anyString(), anyInt(), anyInt()))
+                    .thenReturn(historyPage(Collections.<NacosConfigHistoryItem>emptyList(), -1L, -1));
+
+            InfrastructureConfigHistoryVO vo =
+                    service.listHistory("n-qa", "DEFAULT_GROUP", "app.properties", 1, 10);
+
+            // -1 / null 是「数据面没给」，不得被读成 0 / 1
+            assertEquals(-1L, vo.getTotalCount());
+            assertNull(vo.getTotalPages());
+        }
+
+        @Test
+        void listHistoryPropagatesHistoryNotAvailableInsteadOfEmptyList() {
+            when(client.listConfigHistoryPage(any(), anyString(), anyString(), eq("n-qa"),
+                    anyString(), anyString(), anyInt(), anyInt()))
+                    .thenThrow(new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE));
+
+            InfrastructureConfigCenterException exception = assertThrows(
+                    InfrastructureConfigCenterException.class,
+                    () -> service.listHistory("n-qa", "DEFAULT_GROUP", "app.properties", 1, 10));
+
+            assertEquals(InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE,
+                    exception.getErrorCode());
+        }
+
+        @Test
+        void invisibleNamespaceIsRejectedBeforeTouchingTheDataPlane() {
+            InfrastructureConfigCenterException exception = assertThrows(
+                    InfrastructureConfigCenterException.class,
+                    () -> service.listHistory("n-unknown", "DEFAULT_GROUP", "app.properties", 1, 10));
+
+            assertEquals(InfrastructureConfigCenterErrorCode.NAMESPACE_NOT_VISIBLE,
+                    exception.getErrorCode());
+            verifyNoInteractions(client);
+        }
+
+        @Test
+        void getHistoryContentMasksProductionSecretsLikeGetConfig() {
+            setUpProductionNamespace();
+            when(client.getConfigHistoryContent(any(), anyString(), anyString(), eq("n-prd"),
+                    eq("DEFAULT_GROUP"), eq("app.properties"), eq(4021L)))
+                    .thenReturn("db.user=readonly\npassword=old-production-secret\n");
+
+            InfrastructureConfigHistoryContentVO vo =
+                    service.getHistoryContent("n-prd", null, "app.properties", 4021L);
+
+            assertTrue(vo.isMasked(), "生产命名空间的历史原文必须脱敏");
+            assertTrue(vo.getContent().contains("******"), "密钥值应被打码");
+            assertFalse(vo.getContent().contains("old-production-secret"),
+                    "历史版本里的旧口令同样是凭据，不得外泄");
+            assertTrue(vo.getContent().contains("db.user=readonly"), "非密钥行保持原样");
+        }
+
+        @Test
+        void getHistoryContentKeepsQaRawForDebugging() {
+            when(client.getConfigHistoryContent(any(), anyString(), anyString(), eq("n-qa"),
+                    eq("DEFAULT_GROUP"), eq("app.properties"), eq(4021L)))
+                    .thenReturn("password=qa-only-secret\n");
+
+            InfrastructureConfigHistoryContentVO vo =
+                    service.getHistoryContent("n-qa", null, "app.properties", 4021L);
+
+            assertFalse(vo.isMasked(), "非生产环境不脱敏（与 getConfig 同口径）");
+            assertTrue(vo.getContent().contains("qa-only-secret"));
+        }
+
+        @Test
+        void getHistoryContentPropagatesHistoryNotAvailable() {
+            when(client.getConfigHistoryContent(any(), anyString(), anyString(), eq("n-qa"),
+                    anyString(), anyString(), anyLong()))
+                    .thenThrow(new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE));
+
+            InfrastructureConfigCenterException exception = assertThrows(
+                    InfrastructureConfigCenterException.class,
+                    () -> service.getHistoryContent("n-qa", "DEFAULT_GROUP", "app.properties", 4021L));
+
+            assertEquals(InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE,
+                    exception.getErrorCode());
+        }
+
+        private void setUpProductionNamespace() {
+            props.setNamespaces(Collections.singletonList(newNs("n-prd", "prod")));
+            InfrastructureModuleProperties module = new InfrastructureModuleProperties();
+            module.setNacosDataPlaneInstances(newInstances("prod"));
+            service = new DefaultInfrastructureConfigCenterService(props, module, gateway, client);
+        }
+
+        private static InfrastructureConfigCenterProperties.Namespace ns() {
+            return newNs("n-qa", "qa");
+        }
+
+        private static InfrastructureConfigCenterProperties.Namespace newNs(
+                String namespaceId, String environment) {
+            InfrastructureConfigCenterProperties.Namespace namespace =
+                    new InfrastructureConfigCenterProperties.Namespace();
+            namespace.setNamespaceId(namespaceId);
+            namespace.setNamespaceName(environment);
+            namespace.setEnvironment(environment);
+            return namespace;
+        }
+
+        private static Map<String, InfrastructureModuleProperties.NacosDataPlaneInstance> instances() {
+            return newInstances("qa");
+        }
+
+        private static Map<String, InfrastructureModuleProperties.NacosDataPlaneInstance> newInstances(
+                String environment) {
+            InfrastructureModuleProperties.NacosDataPlaneInstance instance =
+                    new InfrastructureModuleProperties.NacosDataPlaneInstance();
+            instance.setEnabled(true);
+            instance.setEnvironment(environment);
+            instance.setInstanceId("mse-1");
+            instance.setRegionId("cn-hangzhou");
+            instance.setServerAddress("mse-" + environment + ".example.com:8848");
+            Map<String, InfrastructureModuleProperties.NacosDataPlaneInstance> map = new LinkedHashMap<>();
+            map.put(environment, instance);
+            return map;
+        }
+
+        private static NacosDataPlaneClient.ConfigHistoryPage historyPage(
+                final List<NacosConfigHistoryItem> items, final long totalCount,
+                final int pagesAvailable) {
+            return new NacosDataPlaneClient.ConfigHistoryPage() {
+                @Override
+                public List<NacosConfigHistoryItem> getItems() {
+                    return items;
+                }
+
+                @Override
+                public long getTotalCount() {
+                    return totalCount;
+                }
+
+                @Override
+                public int getPagesAvailable() {
+                    return pagesAvailable;
+                }
+            };
         }
     }
 

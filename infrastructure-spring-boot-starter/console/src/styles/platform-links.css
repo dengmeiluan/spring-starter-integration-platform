@@ -62,25 +62,29 @@
 .platform-links-grid {
   display: flex;
   flex-direction: column;
+  /* W20 行卡化：卡间 8px gap（.mcp-key-list 同款），分组内条目由留白分节 */
+  gap: 8px;
   min-width: 0;
 }
 /* 条目行：身份列（头）+ 目标列（体）+ 动作列（脚），三列一行。
-   无圆角、无投影、无卡片底。扁平语言 v2（2026-11-17）：行与行之间不再有发丝刻度，
-   分隔交给斑马底（与主表 polish.css 同一套表格语言）。 */
+   W20 行卡化（斥候G 双证审计 TOP5-5，配方照抄 mcp-tools.css 的 .mcp-key-card）：
+   偶数行斑马退役，条目行改 muted 底 + lg 圆角 + 卡间 8px gap——与 MCP 密钥台账
+   同一卡片语言；零投影纪律不变（F2），hover 走 row-hover-bg 同款底色过渡。 */
 .platform-link-card {
-  border-radius: 0;
+  border-radius: var(--infra-radius-lg);
   box-shadow: none;
-  background: transparent;
+  background: var(--qh-muted-bg);
+}
+.platform-link-card:hover {
+  background: var(--qh-row-hover-bg);
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
 }
 .platform-link-card .ant-card-body {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px 2px;
+  padding: 10px 12px;
   border-bottom: 0;
-}
-.platform-links-grid > .platform-link-card:nth-child(even) {
-  background: var(--qh-row-stripe-bg);
 }
 .platform-link-main {
   flex: 1 1 auto;
@@ -111,6 +115,11 @@
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-group);
   color: var(--qh-text);
+  /* W20 code-chip 套用（配方 = polish.css .infra-code-chip）：地址是等宽坐标，
+     列密集处的统一 chip 读法；flex 0 1 auto 已保证底色贴内容不铺满列。 */
+  background: var(--qh-bg-code);
+  padding: 1px 6px;
+  border-radius: var(--infra-radius-md);
 }
 
 /* 2.0.53：截断收缩链路——长条目名单行 ellipsis、256 字符密码软断行，都不再撑破
@@ -136,6 +145,15 @@
 .platform-link-secret-countdown {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+/* W20 密码脱敏浅底（斥候G 双证审计 TOP5-5）：antd Text code 自带的深灰底
+   （rgba(150,150,150,.1)）在行卡的 muted 底上是一块突兀深块——降为 bg-code
+   浅底 + md 圆角，与 .infra-code-chip 同语言。账号/密文/掩码三处同径（antd 的
+   code 是 .ant-typography span 内部的裸元素，此选择器与 detail-drawer 同款）。 */
+.platform-link-field .ant-typography code {
+  background: var(--qh-bg-code);
+  padding: 1px 6px;
+  border-radius: var(--infra-radius-md);
 }
 .platform-link-match-count {
   display: block;
@@ -267,19 +285,26 @@
   background: var(--qh-muted-bg);
   box-shadow: none;
 }
+/* W20 环境徽标口径统一（斥候G 双证审计 TOP5-3，裁决「以 connections 页现值为准」）：
+   此前 links 的 UAT 走品牌墨绿（primary-bg），而 connections 的 EnvTag 对 uat 按
+   测试域渲染中性灰——同一环境两页两色。统一后四档 tone 的类名保留（组件零改、
+   筛选/统计口径不变），色值全部对齐 polish.css 的 .infra-env-tag 家族：
+   production=琥珀对（同 --production），test/uat/neutral=中性对（同 --test——
+   connections 的测试白名单 dev/qa/uat 整族同色）。注意：分类色三族
+   （cyan/violet/purple，产品/资源身份）不在本次统一范围，保持原裁决不降灰。 */
 .platform-link-env--production.ant-tag {
   color: var(--qh-warning);
   background: var(--qh-warning-bg);
 }
 .platform-link-env--test.ant-tag {
-  color: var(--qh-text-tertiary);
+  color: var(--qh-text-secondary);
   background: var(--qh-muted-bg);
 }
 .platform-link-env--uat.ant-tag {
-  color: var(--qh-primary);
-  background: var(--qh-primary-bg);
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
 }
 .platform-link-env--neutral.ant-tag {
-  color: var(--qh-text-tertiary);
-  background: var(--qh-fill);
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
 }

@@ -165,8 +165,9 @@ test('narrow viewports collapse the two-column body', () => {
 test('截断提示不许写死阈值（宿主可配），必须给出真实原文长度', () => {
   // 后端 `infrastructure.config-center.max-content-chars` 可配（默认 512*1024）。
   // 原来文案写死「前 512K 字符」——宿主一改就对不上；而响应里其实带了 sizeBytes（原文总长）。
+  // 2026-11-20 W19：content → displayed（历史版优先展示，长度取自所见内容）。
   assert.ok(!drawerSource.includes('前 512K 字符'), '截断提示写死了阈值');
-  assert.match(drawerSource, /原文共 \$\{content\.sizeBytes\} 字符/, '没有给出真实原文长度');
+  assert.match(drawerSource, /原文共 \$\{displayed\.sizeBytes\} 字符/, '没有给出真实原文长度');
   assert.match(drawerSource, /阈值由宿主配置（默认 512K）/, '没有说明阈值可配');
 });
 
@@ -404,9 +405,11 @@ test('dataId 列接线：渲染走 softBreakPoints 插 <wbr>，CSS 不再用 any
     // 关键字打在键上时值处无 mark 可看（对标 ES mft-hit），整行 warning-bg 柔底
     // 保证「这一行命中了」可扫读。命中判定必须复用 filter 后的 lowerNeedle，
     // 不许在渲染层再做一遍 includes。
-    assert.match(drawer4, /const hitClass = lowerNeedle \? ' is-hit' : '';/,
+    // 2026-11-20 W19：hitClass 从局部 const 迁入渲染上下文对象（ctx.hitClass，
+    // ≤4000 全量路径与窗口化路径共用）——派生布尔仍是同一个 lowerNeedle，不重算。
+    assert.match(drawer4, /hitClass: lowerNeedle \? ' is-hit' : '',/,
       '命中行类不是由 lowerNeedle 派生——可能重算了命中');
-    assert.ok((drawer4.match(/\$\{hitClass\}/g) ?? []).length >= 4,
+    assert.ok((drawer4.match(/\$\{ctx\.hitClass\}/g) ?? []).length >= 4,
       '四个行分支（json/comment/kv/普通）没有全部挂 is-hit');
     const rule = /\.config-center-content \.cc-line\.is-hit\s*\{[^}]*\}/.exec(css4)?.[0] ?? '';
     assert.ok(rule, 'config-center.css 缺 .cc-line.is-hit 规则');

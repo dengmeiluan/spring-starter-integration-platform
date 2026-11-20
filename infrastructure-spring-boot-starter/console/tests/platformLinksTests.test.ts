@@ -277,6 +277,10 @@ test('uat entries get their own tag color instead of sharing the test color', ()
   // 2026-11-14 v3：实现从 antd 预设色名（volcano/geekblue/gold）改成自研 CSS 类
   // （实测全站扫描发现 UAT 用 antd 默认暖黄 rgb(255,251,230)，在一屏墨绿里是外来色）。
   // 所以这里改为**断言四个环境各有独立色调且互不相同**——这才是真正的不变量。
+  // W20（2026-11-20 环境徽标口径统一，裁决「以 connections 页现值为准」）：TS 侧
+  // 四档类名映射保留（筛选/统计口径不变），**色值不变量改为「同环境同色」**——
+  // CSS 色表对齐 polish.css 的 .infra-env-tag 家族（见下方断言），不再要求
+  // test/uat 互不同色；「独立色调」由类名可分辨 + 色值同径共同承担。
   const toneBlock = /const ENV_TONE_CLASS[\s\S]*?\};/.exec(card);
   assert.ok(toneBlock, 'PlatformLinkCard 里找不到 ENV_TONE_CLASS 映射');
   const tones = [...toneBlock[0].matchAll(/:\s*'([\w-]+)'/g)].map((m) => m[1]);
@@ -289,6 +293,51 @@ test('uat entries get their own tag color instead of sharing the test color', ()
       `环境色调不得使用 antd 预设色名 ${antdName}——那会引入与自研色板无关的色值`,
     );
   }
+  // W20 色表统一断言：production=琥珀对（同 .infra-env-tag--production）；
+  // test/uat/neutral=中性对（同 .infra-env-tag--test——connections 的测试白名单
+  // dev/qa/uat 整族同色），且不得再引用品牌色当环境身份色（UAT 绿 vs 灰的历史分叉）。
+  const prodRule = /\.platform-link-env--production\.ant-tag\s*\{([^}]*)\}/.exec(css);
+  assert.ok(prodRule, 'platform-links.css 里找不到 .platform-link-env--production 规则');
+  assert.match(prodRule[1], /color:\s*var\(--qh-warning\)/, 'production 档字色未对齐 connections 琥珀对');
+  assert.match(prodRule[1], /background:\s*var\(--qh-warning-bg\)/, 'production 档底色未对齐 connections 琥珀对');
+  for (const tone of ['test', 'uat', 'neutral']) {
+    const rule = new RegExp(`\\.platform-link-env--${tone}\\.ant-tag\\s*\\{([^}]*)\\}`).exec(css);
+    assert.ok(rule, `platform-links.css 里找不到 .platform-link-env--${tone} 规则`);
+    assert.match(rule[1], /color:\s*var\(--qh-text-secondary\)/, `${tone} 档字色未对齐 connections 中性对`);
+    assert.match(rule[1], /background:\s*var\(--qh-muted-bg\)/, `${tone} 档底色未对齐 connections 中性对`);
+    assert.doesNotMatch(
+      rule[1],
+      /--qh-primary/,
+      `${tone} 档不得再引用品牌色当环境身份色——同环境必须同色（W20 统一裁决）`,
+    );
+  }
+});
+
+test('W20 行卡化：斑马退役，条目行改 muted 底 + lg 圆角 + 8px 卡距', () => {
+  // 斥候G 双证审计 TOP5-5（配方照抄 mcp-tools.css 的 .mcp-key-card）：偶数行斑马
+  // 撤除，行改卡——分隔信号从「色带」换成「留白 + 卡片底」。零投影纪律不变（F2）。
+  assert.doesNotMatch(
+    css,
+    /\.platform-links-grid > \.platform-link-card:nth-child\(even\)/,
+    '斑马底已随行卡化退役——卡片语言下偶数行色带是异物，不得回潮',
+  );
+  const cardRule = /\.platform-link-card\s*\{([^}]*)\}/.exec(css);
+  assert.ok(cardRule, '找不到 .platform-link-card 规则');
+  assert.match(cardRule[1], /background:\s*var\(--qh-muted-bg\)/, '行卡底应为 muted 底（mcp-key-card 同款）');
+  assert.match(cardRule[1], /border-radius:\s*var\(--infra-radius-lg\)/, '行卡圆角应为 lg 档令牌');
+  assert.match(cardRule[1], /box-shadow:\s*none/, '零投影纪律不得破（F2）');
+  const gridRule = /\.platform-links-grid\s*\{([^}]*)\}/.exec(css);
+  assert.ok(gridRule, '找不到 .platform-links-grid 规则');
+  assert.match(gridRule[1], /gap:\s*8px/, '卡间距应为 8px（mcp-key-list 同款）');
+  const urlRule = /\.platform-link-url\s*\{([^}]*)\}/.exec(css);
+  assert.ok(urlRule, '找不到 .platform-link-url 规则');
+  // W20 code-chip 套用之一：地址是等宽坐标，列密集处统一 chip 底（原语在 polish.css）
+  assert.match(urlRule[1], /background:\s*var\(--qh-bg-code\)/, '链接地址未套 code-chip 底');
+  assert.match(urlRule[1], /border-radius:\s*var\(--infra-radius-md\)/, '链接地址 chip 圆角应为 md 档');
+  // 密码脱敏浅底：antd code 默认深灰底降为 bg-code（与 chip 同语言）
+  const secretCode = /\.platform-link-field \.ant-typography code\s*\{([^}]*)\}/.exec(css);
+  assert.ok(secretCode, '找不到 .platform-link-field .ant-typography code 规则');
+  assert.match(secretCode[1], /background:\s*var\(--qh-bg-code\)/, '密码/账号 code 块应为 bg-code 浅底');
 });
 
 test('shell registers the platform links route as the third nav tab', () => {

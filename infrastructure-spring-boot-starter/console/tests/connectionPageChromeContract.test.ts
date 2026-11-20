@@ -56,3 +56,26 @@ test('只读模块：不发请求、不持有状态', () => {
     assert.match(source, new RegExp(`\\b${callback}\\b`), `缺少注入回调 ${callback}`);
   }
 });
+
+test('W20 每页一实心钮：快照横幅「刷新来源」为 primary，错误横幅维持单实心', () => {
+  // 斥候G 双证审计 TOP5-2：对齐 links「+新增链接」/mcp「签发密钥」的每页一实心钮
+  // 纪律。斥候锚点原指错误横幅那颗「刷新来源」（201-211 一带），但那颗与已实心的
+  // 「重新加载」同住一个 Space——再实心即双实心并排，违反本纪律；落点改为快照
+  // 横幅的独立动作位（那里刷新来源是唯一动作）。错误横幅维持「重新加载」单实心。
+  const errStart = source.indexOf('connection-list-load-error');
+  const snapStart = source.indexOf('connection-snapshot-banner');
+  assert.ok(errStart >= 0 && snapStart > errStart, '找不到错误/快照横幅锚点');
+  const errorBlock = source.slice(errStart, snapStart);
+  assert.equal(
+    (errorBlock.match(/type="primary"/g) || []).length,
+    1,
+    '错误横幅只允许一颗实心（「重新加载」）——同位刷新来源再实心就是双实心并排',
+  );
+  const snapBlock = source.slice(snapStart, source.indexOf('connection-source-health-detail'));
+  assert.ok(snapBlock.length > 0, '找不到快照横幅区块');
+  assert.match(
+    snapBlock,
+    /type="primary"[\s\S]{0,200}刷新来源/,
+    '快照横幅的「刷新来源」应是实心主操作（本横幅唯一动作位）',
+  );
+});

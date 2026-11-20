@@ -524,9 +524,17 @@ test('results render a compact summary line instead of metric cards and bucket c
   assert.doesNotMatch(source, /bucketResourcesByFamily/);
   assert.doesNotMatch(styles, /\.infra-resource-summary-line\s*{/);
   assert.match(styles, /\.infra-heading-chip-row\s*{/);
-  // 215 批：微条样式落地 resource-locator.css（warn 档/焦点环/轨道三件套）
+  // 215 批：微条样式落地 resource-locator.css（焦点环/轨道两件套）。
+  // W20 第二强调色清理（斥候G 双证审计 TOP5-6）：is-warn 琥珀填充档删除——
+  // 「已扫 X/Y」微条恒走品牌色（有失败来源时读成金棕下划线，与它说的话矛盾），
+  // 本页警示色只剩「结构漂移」（--warn chip）一个户主。tone 逻辑仍在
+  // scanCoverageView 纯函数里产出 is-warn 类名（那边有单测钉住），仅无独立色档。
   assert.match(styles, /\.infra-heading-coverage\s*{/);
-  assert.match(styles, /\.infra-heading-coverage\.is-warn \.infra-heading-coverage-fill/);
+  assert.doesNotMatch(
+    styles,
+    /\.infra-heading-coverage\.is-warn \.infra-heading-coverage-fill/,
+    '覆盖度微条又出现了独立琥珀色档——W20 已统一品牌色，警示色只归结构漂移',
+  );
   assert.match(styles, /\.infra-heading-coverage:focus-visible/);
 });
 

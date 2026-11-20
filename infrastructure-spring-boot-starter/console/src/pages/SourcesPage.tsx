@@ -657,8 +657,11 @@ export default function SourcesPage() {
           </Typography.Text>
         </div>
         <div className="page-masthead-aside">
+          {/* W20 主操作 primary 补位（斥候G 双证审计 TOP5-2）：本页唯一的页级
+              动作位，对齐 links「+新增链接」/mcp「签发密钥」的每页一实心钮纪律。 */}
           <Button
             size="small"
+            type="primary"
             icon={<ReloadOutlined />}
             loading={loading}
             onClick={() => void load()}
@@ -769,7 +772,9 @@ export default function SourcesPage() {
                         （sourceLabel，人读标识；sourceId 是 hex 命不中连接名）→ 连接检索。
                         行本体是 <button>，HTML 不允许按钮嵌按钮：role=button 的 span +
                         阻断冒泡/键盘激活（Enter/Space）是行内次级动作的通行做法。 */}
-                    <em title={item.sourceId}>
+                    {/* W20 code-chip 套用：hex 标识与匹配字段列挂 .infra-code-chip
+                        （等宽坐标 chip 原语）；来源名 b 行是行卡标题，按克制原则不套。 */}
+                    <em className="infra-code-chip" title={item.sourceId}>
                       <span className="sources-row-id">{item.sourceId}</span>
                       <span
                         role="button"
@@ -792,7 +797,7 @@ export default function SourcesPage() {
                       </span>
                     </em>
                   </span>
-                  <span className="sources-row-fields" title={item.keywordFields.join(' · ')}>
+                  <span className="sources-row-fields infra-code-chip" title={item.keywordFields.join(' · ')}>
                     {item.keywordFields.length
                       ? item.keywordFields.join(' · ')
                       : '未声明'}

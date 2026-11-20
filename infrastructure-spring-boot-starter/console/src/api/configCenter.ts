@@ -1,3 +1,4 @@
+import { ApiError } from './apiError';
 import request from './request';
 
 /**
@@ -177,4 +178,97 @@ export async function diffConfig(params: {
       ...(params.rightDataId ? { rightDataId: params.rightDataId } : {}),
     },
   }) as ConfigDiff;
+}
+
+/*
+ * ── 配置历史（2026-11-20 W19，后端契约已钉）──────────────────────────
+ *
+ * <p>REST 契约：
+ * <ul>
+ *   <li>GET /api/infrastructure/config-center/history?namespaceId&group&dataId&pageNum&pageSize
+ *       → {records:[{nid,lastModifiedAt,md5}], totalPages, available:true}；</li>
+ *   <li>数据面不支持历史 → HTTP 409，体含 code:'HISTORY_NOT_AVAILABLE'；</li>
+ *   <li>GET /config-center/history-content?nid&namespaceId&group&dataId → 原文
+ *       （已脱敏，形同 getConfig 的 ConfigContent）。</li>
+ * </ul>
+ *
+ * <p>两个端点都带 `suppressGlobalError`：409 是**能力探测**（该数据面没这功能），
+ * 不是故障——抽屉里由内嵌文案降级呈现，不该再弹一条全局 warning 双报；
+ * 其它失败（超时/5xx）同样由调用方按 failed 态 + 重试按钮呈现（与 getConfigContent
+ * 的页面级 failed 范式一致）。
+ */
+
+/** 一条历史版本（数据面 nid = 一次发布）。 */
+export interface ConfigHistoryEntry {
+  nid: string;
+  /**
+   * 契约只钉了字段名、没钉序列化类型：Nacos 侧历史时间既可能给 epoch millis（number），
+   * 也可能给已格式化字符串——两种都不编造，展示层用 formatHistoryTimestamp 归一。
+   */
+  lastModifiedAt: number | string;
+  /** 该版本内容的 md5（服务端口径，用于人眼比对「这两个版本改没改」）。 */
+  md5: string;
+}
+
+/** 历史分页结果。available=false 只在服务端 200 但声明不支持时出现（防御位，正常路径走 409）。 */
+export interface ConfigHistoryPage {
+  records: ConfigHistoryEntry[];
+  totalPages: number;
+  available: boolean;
+}
+
+export async function listConfigHistory(params: {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  pageNum: number;
+  pageSize: number;
+}): Promise<ConfigHistoryPage> {
+  const data = await request.get(`${BASE}/history`, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+    params: {
+      namespaceId: params.namespaceId,
+      group: params.group,
+      dataId: params.dataId,
+      pageNum: params.pageNum,
+      pageSize: params.pageSize,
+    },
+  }) as ConfigHistoryPage | null;
+  return {
+    records: data?.records ?? [],
+    totalPages: Math.max(1, Number(data?.totalPages ?? 1)),
+    // available 缺省按 true：契约里 200 成功体就带 available:true，缺字段说明是旧网关透传
+    available: data?.available !== false,
+  };
+}
+
+export async function getConfigHistoryContent(params: {
+  nid: string;
+  namespaceId: string;
+  group: string;
+  dataId: string;
+}): Promise<ConfigContent> {
+  return await request.get(`${BASE}/history-content`, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+    params: {
+      nid: params.nid,
+      namespaceId: params.namespaceId,
+      group: params.group,
+      dataId: params.dataId,
+    },
+  }) as ConfigContent;
+}
+
+/**
+ * 409（或信封 errorCode）= 数据面不支持历史查询。
+ *
+ * <p>判据双通道：HTTP status 是主判（该端点只在历史不可用时回 409）；
+ * domainCode 是兜底——后端若把它放进 `{code:409, data:{errorCode:...}}` 信封，
+ * axios 错误路径经 toApiError 只会保留 errorCode（domainCode），httpStatus 反而可能缺失。
+ */
+export function isHistoryNotAvailable(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.httpStatus === 409 || error.domainCode === 'HISTORY_NOT_AVAILABLE');
 }

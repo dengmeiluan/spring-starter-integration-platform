@@ -304,3 +304,17 @@ test('旧裁决「不做跳转」已按 2026-11-20 用户令「板块信息打�
   assert.ok(rawPage.includes('板块信息打通'), '注释没说明新令（板块信息打通）');
   assert.ok(rawPage.includes('goConnectionsFromSources'), '注释没指向新出口 helper');
 });
+
+test('W20 每页一实心钮 + code-chip 套用：重新读取为 primary，hex/字段挂 infra-code-chip', () => {
+  // 斥候G 双证审计 TOP5-2/TOP5-1：「重新读取」是本页唯一页级动作位，补实心对齐
+  // links「+新增链接」/mcp「签发密钥」的每页一实心钮纪律；来源 hex 与匹配字段是
+  // 列密集处标识，挂跨页 chip 原语（配方在 polish.css .infra-code-chip）——
+  // 来源名 b 行是行卡标题，按克制原则不套（防满屏胶囊）。
+  assert.match(
+    page,
+    /<Button\s+size="small"\s+type="primary"\s+icon=\{<ReloadOutlined \/>\}[\s\S]{0,120}重新读取/,
+    '「重新读取」应为实心主操作（本页唯一实心钮）',
+  );
+  assert.match(page, /<em className="infra-code-chip" title=\{item\.sourceId\}>/, '来源 hex 标识未挂 infra-code-chip');
+  assert.match(page, /className="sources-row-fields infra-code-chip"/, '匹配字段列未挂 infra-code-chip');
+});

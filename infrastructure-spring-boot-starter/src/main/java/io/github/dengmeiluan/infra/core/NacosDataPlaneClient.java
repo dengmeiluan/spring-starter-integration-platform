@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.core;
 
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
+import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 
 import java.util.List;
@@ -90,6 +91,64 @@ public interface NacosDataPlaneClient {
             String group,
             String dataId);
 
+    /**
+     * 配置历史语义：列某份配置的变更版本记录（不含原文）。
+     *
+     * <p><b>数据面能力探测</b>：Nacos v1 的 history 端点在 MSE 数据面上是否开放不确定。
+     * 实现约定：端点可达即返回记录；不可达（404 / 无权限 / 非 200 / 响应形态不对）一律抛
+     * {@code InfrastructureConfigCenterException(HISTORY_NOT_AVAILABLE)}——调用方必须把
+     * 它如实呈现为「该数据面不支持历史查询」，<b>绝不</b>catch 成空列表伪造「没有历史」。
+     */
+    List<NacosConfigHistoryItem> listConfigHistory(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            int pageNum,
+            int pageSize);
+
+    /**
+     * 与 {@link #listConfigHistory} 同一条请求，但把数据面声明的总数/页数一起带出
+     * （对齐 {@link #browseConfigPage} 的判例：分页调用方需要真实总数才能判断
+     * 「还有没有下一页」）。{@code totalCount} / {@code pagesAvailable} 为 -1 表示
+     * 数据面这次没给——不得当成 0。
+     */
+    ConfigHistoryPage listConfigHistoryPage(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            int pageNum,
+            int pageSize);
+
+    /**
+     * 配置历史语义：按历史记录 id（{@code nid}，来自 {@link #listConfigHistory} 的
+     * 条目）取该版本的原文。能力探测语义同 {@link #listConfigHistory}。
+     */
+    String getConfigHistoryContent(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            long nid);
+
+    /** 一页历史记录 + 数据面声明的总数/页数（-1 表示未提供，不可当成 0）。 */
+    interface ConfigHistoryPage {
+        List<NacosConfigHistoryItem> getItems();
+
+        /** 数据面声明的总条数；-1 表示未提供。 */
+        long getTotalCount();
+
+        /** 数据面声明的总页数；-1 表示未提供。 */
+        int getPagesAvailable();
+    }
+
     default List<NacosConfigMetadata> listConfigs(
             String serverAddress,
             String instanceId,
@@ -109,5 +168,28 @@ public interface NacosDataPlaneClient {
             String dataId) {
         return getConfigContent(AliyunCredentialDomain.TEST, serverAddress, instanceId,
                 namespaceId, group, dataId);
+    }
+
+    default List<NacosConfigHistoryItem> listConfigHistory(
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            int pageNum,
+            int pageSize) {
+        return listConfigHistory(AliyunCredentialDomain.TEST, serverAddress, instanceId,
+                namespaceId, group, dataId, pageNum, pageSize);
+    }
+
+    default String getConfigHistoryContent(
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            long nid) {
+        return getConfigHistoryContent(AliyunCredentialDomain.TEST, serverAddress, instanceId,
+                namespaceId, group, dataId, nid);
     }
 }

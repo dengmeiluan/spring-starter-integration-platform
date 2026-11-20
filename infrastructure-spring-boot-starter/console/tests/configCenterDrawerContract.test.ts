@@ -38,7 +38,9 @@ test('契约②：差异摘要语义色三令牌齐备（+success/−error/~warn
 
 test('契约③：JSON 分流接线——原文抽屉调 jsonLineTokens 且 format 真正传参', () => {
   assert.match(contentDrawer, /jsonLineTokens\(/, 'JSON 四态分词没接线');
-  assert.match(contentDrawer, /content\.format/, 'format 没有参与分流——json 会被当普通行渲染');
+  // 2026-11-20 W19：content.format → displayed.format（历史版优先展示，
+  // 非历史态 displayed 与 content 同引用，format 参与分流的语义不变）
+  assert.match(contentDrawer, /displayed\.format/, 'format 没有参与分流——json 会被当普通行渲染');
 });
 
 test('契约④：值类型分色三态——布尔/数字走代码令牌，两抽屉同款', () => {

@@ -11,6 +11,9 @@ import com.fasterxml.jackson.core.JsonToken;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
+import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 import io.github.dengmeiluan.infra.security.InfrastructureAliyunCredentialProvider;
@@ -43,6 +46,8 @@ import java.util.regex.Pattern;
 public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlaneClient {
 
     private static final String CONFIG_PATH = "/nacos/v1/cs/configs";
+    /** Nacos v1 配置历史端点（列表 search=accurate 与单条 nid 共用）。 */
+    private static final String HISTORY_PATH = "/nacos/v1/cs/history";
     private static final String MSE_HOST_SUFFIX = "-nacos-ans.mse.aliyuncs.com:8848";
     private static final String SEARCH_TERM = "*_conn.*";
     private static final String WILDCARD_GROUP = "*";
@@ -53,6 +58,8 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
      * 列表永远加载不出来。两处上限现在钉在同一个数上（浏览用 500，数据面通常也支持）。
      */
     private static final int BROWSER_MAX_PAGE_SIZE = 500;
+    /** 历史查询单页上限：MSE 是否开放 history 端点尚不确定，取保守值（服务层上限须 ≤ 此值）。 */
+    private static final int HISTORY_MAX_PAGE_SIZE = 100;
     private static final int MAX_LIST_RESPONSE_BYTES = 8 * 1024 * 1024;
     private static final int MAX_CONFIG_RESPONSE_BYTES = 2 * 1024 * 1024;
     private static final Pattern INSTANCE_ID = Pattern.compile("^mse-[a-z0-9]{8,64}$");
@@ -165,7 +172,7 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
         } else if (!requestPattern.contains("*")) {
             requestPattern = "*" + requestPattern + "*";
         }
-        URL url = requestUrl(serverAddress,
+        URL url = requestUrl(CONFIG_PATH, serverAddress,
                 "search", "blur",
                 "dataId", requestPattern,
                 "group", requestGroup,
@@ -268,7 +275,7 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
             String dataId) {
         validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
         // 浏览语义不校验 isConnectionDataId：任意 Data ID 都要能读
-        URL url = requestUrl(serverAddress,
+        URL url = requestUrl(CONFIG_PATH, serverAddress,
                 "dataId", dataId,
                 "group", group,
                 "tenant", namespaceId);
@@ -338,7 +345,7 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
         if (!isConnectionDataId(dataId)) {
             throw registrationInvalid();
         }
-        URL url = requestUrl(serverAddress,
+        URL url = requestUrl(CONFIG_PATH, serverAddress,
                 "dataId", dataId,
                 "group", group,
                 "tenant", namespaceId);
@@ -360,6 +367,308 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
                 connection.disconnect();
             }
         }
+    }
+
+    // ── 配置历史语义（Nacos v1 history 端点）────────────────────────────────
+    // MSE 数据面是否开放该端点不确定——**诚实降级**：可达即用；404/无权限/非 200/
+    // 响应形态不对一律 HISTORY_NOT_AVAILABLE，绝不伪造「没有历史」的空列表。
+
+    @Override
+    public List<NacosConfigHistoryItem> listConfigHistory(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            int pageNum,
+            int pageSize) {
+        return listConfigHistoryPage(domain, serverAddress, instanceId, namespaceId,
+                group, dataId, pageNum, pageSize).getItems();
+    }
+
+    @Override
+    public ConfigHistoryPage listConfigHistoryPage(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            int pageNum,
+            int pageSize) {
+        validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
+        if (pageNum < 1 || pageSize < 1 || pageSize > HISTORY_MAX_PAGE_SIZE) {
+            throw registrationInvalid();
+        }
+        URL url = requestUrl(HISTORY_PATH, serverAddress,
+                "search", "accurate",
+                "dataId", dataId,
+                "group", group,
+                "tenant", namespaceId,
+                "pageNo", String.valueOf(pageNum),
+                "pageSize", String.valueOf(pageSize));
+        HttpURLConnection connection = null;
+        int statusCode = -1;
+        try {
+            connection = openSigned(domain, url, namespaceId, group, dataId);
+            statusCode = connection.getResponseCode();
+            if (statusCode != HttpURLConnection.HTTP_OK) {
+                logHistoryNotAvailable(statusCode);
+                throw historyNotAvailable();
+            }
+            requireContentLength(connection, MAX_LIST_RESPONSE_BYTES);
+            try (InputStream input = new BoundedInputStream(
+                    connection.getInputStream(), MAX_LIST_RESPONSE_BYTES)) {
+                ConfigHistoryPage page = parseHistoryPage(input, pageSize);
+                log.info("Nacos data plane history completed statusClass={} historyCount={}",
+                        statusClass(statusCode), page.getItems().size());
+                return page;
+            }
+        } catch (InfrastructureConfigCenterException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            if (statusCode == HttpURLConnection.HTTP_OK) {
+                log.warn("Nacos data plane history failed "
+                        + "reasonCode=HISTORY_NOT_AVAILABLE "
+                        + "statusClass=HTTP_2XX outcome=INVALID_RESPONSE");
+            } else {
+                logHistoryNotAvailable(statusCode);
+            }
+            throw historyNotAvailable();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    @Override
+    public String getConfigHistoryContent(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            long nid) {
+        validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
+        if (nid < 1) {
+            throw registrationInvalid();
+        }
+        URL url = requestUrl(HISTORY_PATH, serverAddress,
+                "nid", String.valueOf(nid));
+        HttpURLConnection connection = null;
+        int statusCode = -1;
+        try {
+            connection = openSigned(domain, url, namespaceId, group, dataId);
+            statusCode = connection.getResponseCode();
+            if (statusCode != HttpURLConnection.HTTP_OK) {
+                logHistoryNotAvailable(statusCode);
+                throw historyNotAvailable();
+            }
+            requireContentLength(connection, MAX_CONFIG_RESPONSE_BYTES);
+            try (InputStream input = new BoundedInputStream(
+                    connection.getInputStream(), MAX_CONFIG_RESPONSE_BYTES)) {
+                String content = parseHistoryContent(input);
+                log.info("Nacos data plane history content completed statusClass={}",
+                        statusClass(statusCode));
+                return content;
+            }
+        } catch (InfrastructureConfigCenterException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            if (statusCode == HttpURLConnection.HTTP_OK) {
+                log.warn("Nacos data plane history content failed "
+                        + "reasonCode=HISTORY_NOT_AVAILABLE "
+                        + "statusClass=HTTP_2XX outcome=INVALID_RESPONSE");
+            } else {
+                logHistoryNotAvailable(statusCode);
+            }
+            throw historyNotAvailable();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /** 与列表失败同款的安全留痕：只记状态类别与结局，不记坐标、不记状态码数值。 */
+    private static void logHistoryNotAvailable(int statusCode) {
+        log.warn("Nacos data plane history not available "
+                + "reasonCode=HISTORY_NOT_AVAILABLE statusClass={} outcome={}",
+                statusClass(statusCode), statusOutcome(statusCode));
+    }
+
+    /**
+     * 解析 history 列表响应。任何形态不符（非对象、无 pageItems、条目超 pageSize、
+     * 条目不是对象）都按「数据面不支持历史查询」处理——200 但给的不是 history 形态
+     * （如网关把未认证请求落到登录页 HTML）就是不可用，不是「没有历史」。
+     */
+    private ConfigHistoryPage parseHistoryPage(InputStream input, int pageSize)
+            throws IOException {
+        try (JsonParser parser = jsonFactory.createParser(input)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                throw historyNotAvailable();
+            }
+            List<NacosConfigHistoryItem> items = new ArrayList<>();
+            boolean pageItemsSeen = false;
+            long totalCount = -1L;
+            int pagesAvailable = -1;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.FIELD_NAME) {
+                    throw historyNotAvailable();
+                }
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if ("pageItems".equals(field)) {
+                    if (pageItemsSeen || value != JsonToken.START_ARRAY) {
+                        throw historyNotAvailable();
+                    }
+                    pageItemsSeen = true;
+                    parseHistoryItems(parser, pageSize, items);
+                } else if ("totalCount".equals(field)) {
+                    if (value == JsonToken.VALUE_NUMBER_INT) {
+                        totalCount = parser.getLongValue();
+                    } else {
+                        parser.skipChildren();
+                    }
+                } else if ("pagesAvailable".equals(field)) {
+                    if (value == JsonToken.VALUE_NUMBER_INT) {
+                        pagesAvailable = parser.getIntValue();
+                    } else {
+                        parser.skipChildren();
+                    }
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (!pageItemsSeen || parser.nextToken() != null) {
+                throw historyNotAvailable();
+            }
+            return new HistoryPageMetadata(
+                    Collections.unmodifiableList(items), totalCount, pagesAvailable);
+        }
+    }
+
+    /**
+     * 解析单条 history 记录（nid 查询）：返回 {@code content} 字段原文。
+     * 字段缺失或非字符串＝形态不符 → 不可用（拿不到原文就没有可返回的东西，
+     * 绝不回空串冒充「该版本内容为空」）。
+     */
+    private String parseHistoryContent(InputStream input) throws IOException {
+        try (JsonParser parser = jsonFactory.createParser(input)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                throw historyNotAvailable();
+            }
+            String content = null;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.FIELD_NAME) {
+                    throw historyNotAvailable();
+                }
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if ("content".equals(field)) {
+                    if (value != JsonToken.VALUE_STRING) {
+                        throw historyNotAvailable();
+                    }
+                    content = parser.getText();
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (content == null || parser.nextToken() != null) {
+                throw historyNotAvailable();
+            }
+            return content;
+        }
+    }
+
+    /**
+     * 逐条解析历史记录。容错口径：{@code id}（nid）缺失的条目跳过（拿不到 nid
+     * 就无法下钻原文，但单条残缺不该废掉整页）；其余字段缺失置 null。
+     */
+    private void parseHistoryItems(
+            JsonParser parser, int pageSize, List<NacosConfigHistoryItem> result)
+            throws IOException {
+        int itemCount = 0;
+        while (parser.nextToken() != JsonToken.END_ARRAY) {
+            if (parser.currentToken() != JsonToken.START_OBJECT || ++itemCount > pageSize) {
+                throw historyNotAvailable();
+            }
+            long nid = 0L;
+            String lastModifiedAt = null;
+            String md5 = null;
+            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                if (parser.currentToken() != JsonToken.FIELD_NAME) {
+                    throw historyNotAvailable();
+                }
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if ("id".equals(field) || "nid".equals(field)) {
+                    if (value == JsonToken.VALUE_NUMBER_INT) {
+                        nid = parser.getLongValue();
+                    } else {
+                        parser.skipChildren();
+                    }
+                } else if ("lastModifiedTime".equals(field)
+                        || "lastModifiedAt".equals(field)) {
+                    // 数值（epoch 毫秒）与字符串（ISO/自定义格式）都原样透传：格式
+                    // 取决于数据面的序列化配置，这里不猜、不换算时区。
+                    if (value == JsonToken.VALUE_STRING) {
+                        lastModifiedAt = parser.getText();
+                    } else if (value == JsonToken.VALUE_NUMBER_INT) {
+                        lastModifiedAt = String.valueOf(parser.getLongValue());
+                    } else {
+                        parser.skipChildren();
+                    }
+                } else if ("md5".equals(field)) {
+                    if (value == JsonToken.VALUE_STRING) {
+                        md5 = parser.getText();
+                    } else {
+                        parser.skipChildren();
+                    }
+                } else {
+                    parser.skipChildren();
+                }
+            }
+            if (nid > 0) {
+                result.add(new NacosConfigHistoryItem(nid, lastModifiedAt, md5));
+            }
+        }
+    }
+
+    /** 一页历史解析结果（对齐 {@link PageMetadata} 的形态，total 类字段 -1=未提供）。 */
+    static final class HistoryPageMetadata implements ConfigHistoryPage {
+        private final List<NacosConfigHistoryItem> items;
+        private final long totalCount;
+        private final int pagesAvailable;
+
+        HistoryPageMetadata(List<NacosConfigHistoryItem> items, long totalCount, int pagesAvailable) {
+            this.items = items;
+            this.totalCount = totalCount;
+            this.pagesAvailable = pagesAvailable;
+        }
+
+        @Override
+        public List<NacosConfigHistoryItem> getItems() {
+            return items;
+        }
+
+        @Override
+        public long getTotalCount() {
+            return totalCount;
+        }
+
+        @Override
+        public int getPagesAvailable() {
+            return pagesAvailable;
+        }
+    }
+
+    private static InfrastructureConfigCenterException historyNotAvailable() {
+        return new InfrastructureConfigCenterException(
+                InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE);
     }
 
     private HttpURLConnection openSigned(
@@ -634,10 +943,10 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
                 .toLowerCase(Locale.ROOT);
     }
 
-    private URL requestUrl(String serverAddress, String... query) {
+    private URL requestUrl(String path, String serverAddress, String... query) {
         try {
             StringBuilder builder = new StringBuilder(
-                    "http://").append(serverAddress).append(CONFIG_PATH).append('?');
+                    "http://").append(serverAddress).append(path).append('?');
             for (int index = 0; index < query.length; index += 2) {
                 if (index > 0) {
                     builder.append('&');

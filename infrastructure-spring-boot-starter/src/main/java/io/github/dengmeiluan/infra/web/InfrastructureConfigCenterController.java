@@ -9,6 +9,8 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.CacheControl;
@@ -159,5 +161,64 @@ public class InfrastructureConfigCenterController {
             HttpServletRequest request) {
         InfrastructureRequestFieldGuard.requireOnly(request, "keyword");
         return noStore(Result.ok(service.listGroups(keyword)));
+    }
+
+    /**
+     * 某份配置的变更历史（版本记录列表）。
+     *
+     * <p>数据面不支持历史查询时抛 {@code HISTORY_NOT_AVAILABLE}，Advice 映射 409——
+     * 「该数据面不支持历史查询」与「没有历史」必须可区分，前端不得把前者渲染成空列表。
+     */
+    @GetMapping("/history")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<InfrastructureConfigHistoryVO>> history(
+            @RequestParam String namespaceId,
+            @RequestParam(required = false) String group,
+            @RequestParam String dataId,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "namespaceId", "group", "dataId", "pageNum", "pageSize");
+        String scope = ";namespace=" + namespaceId
+                + ";group=" + safe(group)
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(dataId);
+        auditEnrichment.setResource("action=CONFIG_HISTORY" + scope + ";status=STARTED");
+        InfrastructureConfigHistoryVO result = service.listHistory(
+                namespaceId, group, dataId, pageNum, pageSize);
+        int count = result == null || result.getRecords() == null ? 0 : result.getRecords().size();
+        auditEnrichment.setOutcomeCounts(count, count, 0, 0);
+        auditEnrichment.setResource("action=CONFIG_HISTORY" + scope
+                + ";historyCount=" + count + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 某个历史版本的配置原文（{@code nid} 来自 /history 的记录）。
+     *
+     * <p>审计纪律与 /config 相同：坐标走摘要、**原文绝不进审计串**——历史原文里
+     * 躺着旧口令，同样不能复制进日志表。
+     */
+    @GetMapping("/history-content")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<InfrastructureConfigHistoryContentVO>> historyContent(
+            @RequestParam String namespaceId,
+            @RequestParam(required = false) String group,
+            @RequestParam String dataId,
+            @RequestParam long nid,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "namespaceId", "group", "dataId", "nid");
+        String scope = ";namespace=" + namespaceId
+                + ";group=" + safe(group)
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(dataId)
+                + ";nid=" + nid;
+        auditEnrichment.setResource("action=CONFIG_HISTORY_CONTENT" + scope + ";status=STARTED");
+        InfrastructureConfigHistoryContentVO result =
+                service.getHistoryContent(namespaceId, group, dataId, nid);
+        auditEnrichment.setResource("action=CONFIG_HISTORY_CONTENT" + scope
+                + ";masked=" + (result != null && result.isMasked())
+                + ";status=SUCCESS");
+        return noStore(Result.ok(result));
     }
 }

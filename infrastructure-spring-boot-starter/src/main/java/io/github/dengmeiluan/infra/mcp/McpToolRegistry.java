@@ -91,9 +91,16 @@ public class McpToolRegistry {
                         + "逐份读原文做大小写不敏感子串匹配，命中只回坐标+行号+前后 40 字符片段"
                         + "（不整份返回原文）；疑似密钥行（key 名含 password/secret/token/tokenKey/"
                         + "apiKey，不区分大小写）只回坐标不回片段；单次扫描上限 500 份，"
-                        + "候选超限如实 truncated 并提示收窄。全部只读。",
+                        + "候选超限如实 truncated 并提示收窄。"
+                        + "list-history 列某份配置的变更历史（Nacos v1 history，回 nid/"
+                        + "lastModifiedAt/md5 版本记录，不含原文）；get-history 按 nid 取"
+                        + "该版本原文（生产环境同链脱敏）——历史端点在数据面上是否开放"
+                        + "不确定：不可用时这两个 action **结构化返回 available:false + "
+                        + "code=HISTORY_NOT_AVAILABLE**（不是报错也不是空列表），"
+                        + "调用方须如实转述「该数据面不支持历史查询」。全部只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config",
-                        "get-configs", "diff", "diff-group", "search-content"), true,
+                        "get-configs", "diff", "diff-group", "search-content",
+                        "list-history", "get-history"), true,
                 configCenterProperties(), configCenterOutputSchema());
         /*
          * 2026-11-19 P0：REST /api/infrastructure/search（命令面板）的 MCP 暴露。
@@ -345,14 +352,16 @@ public class McpToolRegistry {
     /** 服务配置中心各 action 的参数集。 */
     private static Map<String, Object> configCenterProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
-        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config 必填；search-content 可选=缺省搜全部可见命名空间）"));
-        properties.put("group", property("string", "分组名，可空表示不限（search-content 里是收窄扫描范围的过滤）"));
-        properties.put("dataId", property("string", "Data ID（get-config 必填）"));
+        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config / list-history / get-history 必填；search-content 可选=缺省搜全部可见命名空间）"));
+        properties.put("group", property("string", "分组名，可空表示不限（search-content 里是收窄扫描范围的过滤；list-history / get-history 里是定位配置的坐标之一）"));
+        properties.put("dataId", property("string", "Data ID（get-config / list-history / get-history 必填）"));
         // 2026-11-19 刀2：批量取原文（get-configs 必填，1~10 条，逐项隔离失败）。
         properties.put("dataIds", arrayOfStrings("Data ID 数组（get-configs 必填，1~10 条；逐项隔离失败，某条读不到只落该项 error）"));
         properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名；search-content 里匹配配置原文（大小写不敏感）"));
-        properties.put("pageNum", property("integer", "页码，默认 1"));
-        properties.put("pageSize", property("integer", "每页条数：list-configs 默认 50、上限 200；search-content 默认 20、上限 50（超限 -32602）"));
+        properties.put("pageNum", property("integer", "页码，默认 1（list-configs / list-history）"));
+        properties.put("pageSize", property("integer", "每页条数：list-configs 默认 50、上限 200；list-history 默认 10、上限 100；search-content 默认 20、上限 50（超限 -32602）"));
+        // 2026-11-20：配置历史——nid 是历史版本记录的主键（list-history 的 records 里带回）。
+        properties.put("nid", integerProperty("历史版本记录 id（get-history 必填；来自 list-history 返回的 records[].nid）"));
         properties.put("leftNamespaceId", property("string", "对比左侧命名空间 ID（diff / diff-group 必填）"));
         properties.put("leftGroup", property("string", "对比左侧分组：diff 可空；diff-group 必填"));
         properties.put("leftDataId", property("string", "对比左侧 Data ID（diff 必填）"));
@@ -748,7 +757,7 @@ public class McpToolRegistry {
         return objectSchema(properties, "action=session：当前 key 的身份/权限/配额回显");
     }
 
-    /** 服务配置中心（八个只读 action 各一支）。 */
+    /** 服务配置中心（十个只读 action 各一支）。 */
     private static Map<String, Object> configCenterOutputSchema() {
         // list-namespaces
         Map<String, Object> namespaceRow = new LinkedHashMap<String, Object>();
@@ -876,6 +885,38 @@ public class McpToolRegistry {
         searchProperties.put("hint", property("string", "截断与收窄提示（无截断时无此字段）"));
         Map<String, Object> search = objectSchema(searchProperties,
                 "action=search-content：配置内容全文搜索结果（只回坐标+片段，密钥行脱敏）");
+        // list-history / get-history（2026-11-20：Nacos v1 history；数据面能力不确定 → 诚实降级，
+        // 不可用时结构化返回 available:false + code=HISTORY_NOT_AVAILABLE，而非报错或空列表）
+        Map<String, Object> historyRow = new LinkedHashMap<String, Object>();
+        historyRow.put("nid", integerProperty("历史版本记录 id（下钻原文用它调 get-history）"));
+        historyRow.put("lastModifiedAt", property("string", "该版本最后修改时间（数据面原样文本：ISO 字符串或 epoch 毫秒）"));
+        historyRow.put("md5", property("string", "该版本内容 md5（相邻版本 md5 相同＝内容没变，可空）"));
+        Map<String, Object> historyProperties = new LinkedHashMap<String, Object>();
+        historyProperties.put("available", booleanProperty("该数据面是否支持历史查询——false 时只有 code 字段，须如实转述不可用，不得当成「没有历史」"));
+        historyProperties.put("code", property("string", "仅 available=false 时出现：HISTORY_NOT_AVAILABLE"));
+        historyProperties.put("namespaceId", property("string", "命名空间 ID"));
+        historyProperties.put("group", property("string", "分组"));
+        historyProperties.put("dataId", property("string", "Data ID"));
+        historyProperties.put("pageNum", integerProperty("当前页码"));
+        historyProperties.put("pageSize", integerProperty("当前页大小（默认 10、上限 100）"));
+        historyProperties.put("totalCount", integerProperty("数据面声明的版本总数；-1=未提供（不可当成 0）"));
+        historyProperties.put("totalPages", integerProperty("数据面声明的总页数；null=未提供（不可当成 0 或 1）"));
+        historyProperties.put("records", arrayOfObjects(historyRow, "版本记录行",
+                "action=list-history：该配置的变更版本记录（不含原文）"));
+        Map<String, Object> history = objectSchema(historyProperties,
+                "action=list-history：配置变更历史分页（数据面不支持时为 {available:false, code:HISTORY_NOT_AVAILABLE}）");
+        Map<String, Object> historyContentProperties = new LinkedHashMap<String, Object>();
+        historyContentProperties.put("available", booleanProperty("该数据面是否支持历史查询——false 时只有 code 字段"));
+        historyContentProperties.put("code", property("string", "仅 available=false 时出现：HISTORY_NOT_AVAILABLE"));
+        historyContentProperties.put("namespaceId", property("string", "命名空间 ID"));
+        historyContentProperties.put("group", property("string", "分组"));
+        historyContentProperties.put("dataId", property("string", "Data ID"));
+        historyContentProperties.put("nid", integerProperty("历史版本记录 id"));
+        historyContentProperties.put("content", property("string", "该版本配置原文（生产环境已脱敏、超长已截断）"));
+        historyContentProperties.put("masked", booleanProperty("是否被脱敏——true 时打码值不是真实历史内容"));
+        historyContentProperties.put("truncated", booleanProperty("原文是否被截断"));
+        Map<String, Object> historyContent = objectSchema(historyContentProperties,
+                "action=get-history：历史版本原文（数据面不支持时为 {available:false, code:HISTORY_NOT_AVAILABLE}）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(namespaces);
         variants.add(groups);
@@ -885,7 +926,9 @@ public class McpToolRegistry {
         variants.add(diff);
         variants.add(diffGroup);
         variants.add(search);
-        return oneOfSchema(variants, "按 action 八选一（全部只读）");
+        variants.add(history);
+        variants.add(historyContent);
+        return oneOfSchema(variants, "按 action 十选一（全部只读）");
     }
 
     /** 统一搜索（分组数组；空关键词/无权限域时为空数组而非报错）。 */

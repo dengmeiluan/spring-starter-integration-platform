@@ -100,7 +100,9 @@ const hasToolRegistration = /register\("infra_config_center",/.test(registry);
 // 2026-11-20 窗口 1000→1600：diff-group/search-content 两动作的描述段落（配对
 // 三态/扫描护栏/脱敏口径）再次把 Arrays.asList 推出 1000 窗口——同判例三演，
 // 断言不变。
-const declaresActions = /"infra_config_center"[\s\S]{0,1600}?Arrays\.asList\([^)]*"get-config"/.test(registry);
+// 2026-11-20 窗口 1600→2400：list-history/get-history 两动作描述（诚实降级/脱敏
+// 链口径）四演同型。判据仍是「动作列表里有 get-config」，窗口只是定位手段。
+const declaresActions = /"infra_config_center"[\s\S]{0,2400}?Arrays\.asList\([^)]*"get-config"/.test(registry);
 // 2026-11-16 批2 测试套件化：测试类 McpConfigCenterToolTest 移入 McpToolingTests 域套件
 // （静态嵌套类），判据从「原文件存在」改为「套件文件存在且确实收录该测试类」。
 const mcpToolingSuite = join(

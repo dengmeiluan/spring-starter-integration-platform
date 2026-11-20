@@ -8,12 +8,15 @@ import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import io.github.dengmeiluan.infra.model.MseNamespace;
+import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import lombok.extern.slf4j.Slf4j;
 
@@ -59,6 +62,9 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
 
     private static final int MAX_PAGE_SIZE = 200;
     private static final int DEFAULT_PAGE_SIZE = 50;
+    /** 历史查询分页：默认 10（一次看十个版本已够排障），上限对齐数据面客户端的硬上限。 */
+    private static final int HISTORY_DEFAULT_PAGE_SIZE = 10;
+    private static final int HISTORY_MAX_PAGE_SIZE = 100;
 
     private final InfrastructureConfigCenterProperties properties;
     private final InfrastructureModuleProperties moduleProperties;
@@ -673,15 +679,125 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     break;
                 }
             }
-            for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
-                all.add(InfrastructureConfigGroupVO.builder()
-                        .namespaceId(ref.namespaceId)
-                        .group(entry.getKey())
-                        .configCount(entry.getValue())
-                        .staleAfterMillis(System.currentTimeMillis() - builtAt)
-                        .build());
+        for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
+            all.add(InfrastructureConfigGroupVO.builder()
+                    .namespaceId(ref.namespaceId)
+                    .group(entry.getKey())
+                    .configCount(entry.getValue())
+                    .staleAfterMillis(System.currentTimeMillis() - builtAt)
+                    .build());
             }
         }
         return all;
+    }
+
+    // ── 配置历史（Nacos v1 history 端点，数据面能力不确定 → 诚实降级）─────────
+
+    @Override
+    public InfrastructureConfigHistoryVO listHistory(
+            String namespaceId, String group, String dataId, int pageNum, int pageSize) {
+        NamespaceRef ref = requireVisibleNamespace(namespaceId);
+        if (isBlank(dataId)) {
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        String resolvedGroup = isBlank(group) ? PUBLIC_GROUP : group;
+        if (!groupVisible(resolvedGroup)) {
+            // 可见性开关必须同时管住「历史列表」与「历史原文」（与 getConfig 同判例）
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        int page = pageNum <= 0 ? 1 : pageNum;
+        int size = pageSize <= 0 ? HISTORY_DEFAULT_PAGE_SIZE
+                : Math.min(pageSize, HISTORY_MAX_PAGE_SIZE);
+        NacosDataPlaneClient.ConfigHistoryPage fetched;
+        try {
+            fetched = dataPlaneClient.listConfigHistoryPage(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, dataId, page, size);
+        } catch (InfrastructureConfigCenterException ex) {
+            // HISTORY_NOT_AVAILABLE 原样上抛（REST→409 / MCP→available:false）
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 历史列表数据面调用失败 instance={} namespace={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId,
+                    ex.getClass().getName(), ex.getMessage());
+            throw translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
+        }
+        List<InfrastructureConfigHistoryVO.HistoryItemVO> records =
+                new ArrayList<InfrastructureConfigHistoryVO.HistoryItemVO>();
+        if (fetched != null && fetched.getItems() != null) {
+            for (NacosConfigHistoryItem item : fetched.getItems()) {
+                if (item == null || item.getNid() <= 0) {
+                    continue;
+                }
+                records.add(new InfrastructureConfigHistoryVO.HistoryItemVO(
+                        item.getNid(), item.getLastModifiedAt(), item.getMd5()));
+            }
+        }
+        return InfrastructureConfigHistoryVO.builder()
+                .namespaceId(ref.namespaceId)
+                .group(resolvedGroup)
+                .dataId(dataId)
+                .available(true)
+                .pageNum(page)
+                .pageSize(size)
+                .totalCount(fetched == null ? -1L : fetched.getTotalCount())
+                // 数据面没给页数（-1）时置 null：null 是「未提供」，不得当成 0 或 1
+                .totalPages(fetched == null || fetched.getPagesAvailable() < 0
+                        ? null : fetched.getPagesAvailable())
+                .records(records)
+                .build();
+    }
+
+    @Override
+    public InfrastructureConfigHistoryContentVO getHistoryContent(
+            String namespaceId, String group, String dataId, long nid) {
+        NamespaceRef ref = requireVisibleNamespace(namespaceId);
+        if (isBlank(dataId) || nid <= 0) {
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        String resolvedGroup = isBlank(group) ? PUBLIC_GROUP : group;
+        if (!groupVisible(resolvedGroup)) {
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        String content;
+        try {
+            content = dataPlaneClient.getConfigHistoryContent(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, dataId, nid);
+        } catch (InfrastructureConfigCenterException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 历史原文数据面调用失败 instance={} namespace={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId,
+                    ex.getClass().getName(), ex.getMessage());
+            throw translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
+        }
+        if (content == null) {
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        // 截断 + 脱敏：与 getConfig 完全同一条链（生产命名空间的旧口令同样是凭据）
+        int maxChars = properties.getMaxContentChars() <= 0 ? 512 * 1024 : properties.getMaxContentChars();
+        boolean truncated = content.length() > maxChars;
+        String body = truncated ? content.substring(0, maxChars) : content;
+        boolean masked = false;
+        if (properties.isMaskProductionSecrets() && isProductionEnvironment(ref.environment)) {
+            String maskedBody = ConfigSecretMasker.mask(body);
+            masked = !maskedBody.equals(body);
+            body = maskedBody;
+        }
+        return InfrastructureConfigHistoryContentVO.builder()
+                .namespaceId(ref.namespaceId)
+                .group(resolvedGroup)
+                .dataId(dataId)
+                .nid(nid)
+                .content(body)
+                .masked(masked)
+                .truncated(truncated)
+                .build();
     }
 }

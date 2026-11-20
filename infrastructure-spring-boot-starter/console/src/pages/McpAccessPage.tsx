@@ -2614,6 +2614,28 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     ];
     return (
       <div className="mcp-stage-body">
+        {/* W20 总览 tab 读数带（斥候G 双证审计 TOP5-7）：复用 .mcp-kpi-row 形态，
+            把「N 组 · M 动作 · N 家」从 rail 角落提为台面读数（rail 计数属已达标面，
+            不动）。工具组为 0（未启用/未加载）时不铺零——与密钥台 firstRun 不铺零同纪律。 */}
+        {tools.length > 0 ? (
+          <div className="mcp-kpi-row" aria-label="接入面读数">
+            <div className="mcp-kpi">
+              <span className="mcp-kpi-value">{tools.length}</span>
+              <span className="mcp-kpi-label">工具组</span>
+            </div>
+            <div className="mcp-kpi">
+              <span className="mcp-kpi-value">{actionCount}</span>
+              <span className="mcp-kpi-label">动作</span>
+            </div>
+            <div className="mcp-kpi">
+              <span className="mcp-kpi-value">{CLIENT_COUNT}</span>
+              <span className="mcp-kpi-label">客户端</span>
+            </div>
+            {writeActionCount > 0 ? (
+              <span className="mcp-kpi-note">{writeActionCount} 个写动作恒 {PRODUCTION_WRITE_LABEL}</span>
+            ) : null}
+          </div>
+        ) : null}
         <div className="mcp-split">
           <section className="mcp-card" aria-label="三接入面矩阵">
             <div className="mcp-card-head">

@@ -5,6 +5,8 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 
 import java.util.List;
@@ -64,4 +66,25 @@ public interface InfrastructureConfigCenterService {
      * @param keyword 可空；为空返回全部分组
      */
     List<InfrastructureConfigGroupVO> listGroups(String keyword);
+
+    /**
+     * 某份配置的变更历史（版本记录列表，不含原文）。
+     *
+     * <p><b>数据面能力探测</b>：数据面不支持历史查询时抛
+     * {@code InfrastructureConfigCenterException(HISTORY_NOT_AVAILABLE)}——调用方必须
+     * 如实呈现「该数据面不支持历史查询」，不得 catch 成空列表伪造「没有历史」。
+     *
+     * @param group 可空；为空按 public 分组（与 {@link #getConfig} 同口径）
+     */
+    InfrastructureConfigHistoryVO listHistory(
+            String namespaceId, String group, String dataId, int pageNum, int pageSize);
+
+    /**
+     * 某个历史版本的配置原文（{@code nid} 来自 {@link #listHistory} 的记录）。
+     *
+     * <p>脱敏纪律与 {@link #getConfig} 同一条链：生产命名空间默认打码
+     * （{@code masked=true} 如实标记）。不可用语义同 {@link #listHistory}。
+     */
+    InfrastructureConfigHistoryContentVO getHistoryContent(
+            String namespaceId, String group, String dataId, long nid);
 }

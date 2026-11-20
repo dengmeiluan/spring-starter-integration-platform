@@ -874,3 +874,46 @@ memo 复活。
   (W14 新动作描述再次推出窗口;断言不变,放宽容的是定位)。
 - 门禁终态:前端 **1827/1826+1跳**/tsc 0/lint 0;后端 **3826/0**(较波2 +45);
   18 探针/对齐 0 超差/36 图重拍/暗图零白块/CDP 抽验(右键四项真右键/xns 退出)。
+
+## 附章七:波4·配置历史/窗口化/跨页视觉原语(R131-R134,2026-11-20)
+
+> 斥候G 双证审计(36图 vs es mcp 标杆四图,图片+代码锚点双证)→W18/W19/斥候G
+> 三路并行→W20 视觉收尾→Lead 顺手补 flat-preview 历史端点。
+
+### R131 [全栈] 配置变更历史(诚实降级设计) — ✅(W18/W19)
+- 数据面:NacosDataPlaneClient.listConfigHistory/getConfigHistoryContent(v1
+  /cs/history 端点+MSE 签名链复用);**一切非 200/畸形响应→HISTORY_NOT_AVAILABLE
+  统一降级,绝不伪造空列表**;服务层脱敏与 getConfig 完全同链(生产密钥行打码)。
+- REST /history+/history-content(409+errorCode 映射);MCP list-history/get-history
+  (不可用→结构化 available:false 而非报错——agent 可读);10 action 全只读。
+- 前端:抽屉常驻「历史」钮(能力探测透明——藏钮会被误读「功能丢了」);内嵌面板
+  (前 10+显示更多);历史版原文查看(头部 warning tag+返回当前版);409→诚实降级
+  文案;防串台(换配置/关抽屉重置)。mvn 3847/0(+21)。
+- Lead 补 flat-preview 两端点(合成三条历史,预览站可完整演示)。
+
+### R132 [布局] 超大配置窗口化 — ✅(W19)
+- >4000 行从「回退纯文本(检索/分色全灭)」改窗口化渲染:视口±200 行+spacer 撑高
+  +passive scroll+rAF 合帧;逐行结构化照常(分色/JSON 四态);检索命中行号索引+
+  ‹›跳转滚动到目标行;软换行超限停用(行高不均会让跳转失真,说明行交代);
+  ≤4000 路径零改动(签名级断言钉死)。virtualizedLines 纯函数窗口计算可单测
+  (复制非 import——run-tests 无扩展名补全,configLineTokenize 同判例)。
+
+### R133 [视觉] 跨页原语收口(斥候G TOP5) — ✅(W20)
+- .infra-code-chip 跨页原语(配方=mcp-card code)+五处套用(连接/资源名称列 strong
+  一处两页/links URL/sources 标识与字段);主操作 primary 补位(Sources 重新读取;
+  connections 刷新来源落快照横幅独立位——错误横幅避免双实心并排,裁决在案);
+  环境徽标色表统一(links 四档对齐 connections 现值,**分类色三族保留**——用户令);
+  connections 读数带格距 16→32 对齐;links 行卡化(muted 底+圆角+斑马撤除+密码
+  深底降浅);资源页「已扫」金棕清理恒品牌色(警示色只剩结构漂移一个户主);
+  mcp 总览台读数带(kpi-row 复用,5 工具组/13 动作)。
+- 顺手修并行损伤:connectionsPageContract.test.ts 多余}(132 条测试全灭)复原。
+
+### R134 [判例] 窗口四演+探针双坑 — ✅(Lead)
+- verify-original-goal 窗口 1600→2400 四演(list-history/get-history 描述再推
+  挤出;判据不变)。
+- ⭐探针双坑:①antd Button 双字钮插入的是**零宽/特殊空格,\s 正则匹配不上**,
+  锚选择器用 aria-expanded 特征比文本匹配稳;②heredoc 单引号里正则反斜杠
+  **不需要双写**(双写变字面反斜杠匹配=静默失败)。
+- 门禁终态:前端 **1857/1856+1跳**/tsc 0/lint 0;后端 **3847/0**(较波3 +21);
+  18 探针/对齐 0 超差/36 图重拍/暗图零白块/CDP(code-chip 浅底 mono/links 行卡
+  统一 6px/mcp 总览读数带/历史链 aria→面板→请求 200 全通)。

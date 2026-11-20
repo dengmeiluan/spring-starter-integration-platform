@@ -23,9 +23,12 @@ import com.aliyun.mse20190531.models.ListNacosConfigsResponseBody.ListNacosConfi
 import com.aliyun.tea.TeaException;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.model.MseCluster;
 import io.github.dengmeiluan.infra.model.MseNamespace;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
+import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -1185,6 +1188,114 @@ public final class NacosDataPlaneTests {
                     SpasAdapter.signWithHmacSha1Encrypt(
                             "prd+public+" + timestamp, PROD_SECRET_KEY),
                     prodConnection.getRequestProperty("Spas-Signature"));
+        }
+
+        // ── 配置历史（Nacos v1 history 端点；MSE 是否开放不确定 → 诚实降级）──
+
+        @Test
+        void historyListUsesSignedGetAndParsesVersionRecords() {
+            RecordingConnectionFactory connections = new RecordingConnectionFactory(200,
+                    "{\"totalCount\":2,\"pageNumber\":1,\"pagesAvailable\":1,\"pageItems\":["
+                            + "{\"id\":4021,\"dataId\":\"app.properties\",\"group\":\"public\","
+                            + "\"md5\":\"a1b2c3\",\"lastModifiedTime\":\"2026-11-19 10:15:30\","
+                            + "\"srcUser\":\"nacos\",\"srcIp\":\"10.0.0.1\"},"
+                            + "{\"id\":4018,\"dataId\":\"app.properties\",\"group\":\"public\","
+                            + "\"md5\":\"d4e5f6\",\"lastModifiedTime\":1765500000000}]}");
+            DefaultInfrastructureNacosDataPlaneClient client = client(
+                    new RecordingCredentialProvider(), connections);
+
+            NacosDataPlaneClient.ConfigHistoryPage page = client.listConfigHistoryPage(
+                    AliyunCredentialDomain.TEST,
+                    SERVER_ADDRESS, INSTANCE_ID, "qa", "public", "app.properties", 1, 10);
+
+            assertEquals(Arrays.asList(
+                    new NacosConfigHistoryItem(4021L, "2026-11-19 10:15:30", "a1b2c3"),
+                    // lastModifiedTime 为数值（epoch 毫秒）时原样转文本，不猜格式不换算
+                    new NacosConfigHistoryItem(4018L, "1765500000000", "d4e5f6")),
+                    page.getItems());
+            assertEquals(2L, page.getTotalCount());
+            assertEquals(1, page.getPagesAvailable());
+            assertEquals("GET", connections.connection.getRequestMethod());
+            assertEquals("/nacos/v1/cs/history", connections.url.getPath());
+            assertEquals("accurate", query(connections.url).get("search"));
+            assertEquals("app.properties", query(connections.url).get("dataId"));
+            assertEquals("public", query(connections.url).get("group"));
+            assertEquals("qa", query(connections.url).get("tenant"));
+            assertEquals("1", query(connections.url).get("pageNo"));
+            assertEquals("10", query(connections.url).get("pageSize"));
+            assertNotNull(connections.connection.getRequestProperty("Spas-Signature"));
+            assertTrue(connections.connection.getRequestProperty("Timestamp").matches("\\d+"));
+        }
+
+        @Test
+        void historyListNonOkResponseMeansHistoryNotAvailable() {
+            // MSE 是否开放 history 端点不确定：404/无权限/非 200 一律 HISTORY_NOT_AVAILABLE，
+            // 绝不把「端点不存在」伪装成「没有历史」的空列表
+            RecordingConnectionFactory connections = new RecordingConnectionFactory(404, "");
+            DefaultInfrastructureNacosDataPlaneClient client = client(
+                    new RecordingCredentialProvider(), connections);
+
+            InfrastructureConfigCenterException exception = assertThrows(
+                    InfrastructureConfigCenterException.class,
+                    () -> client.listConfigHistory(
+                            SERVER_ADDRESS, INSTANCE_ID, "qa", "public", "app.properties", 1, 10));
+
+            assertEquals(InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE,
+                    exception.getErrorCode());
+            assertFalse(exception.toString().contains(SERVER_ADDRESS));
+            assertFalse(exception.toString().contains(ACCESS_KEY));
+        }
+
+        @Test
+        void historyListMalformedResponseMeansHistoryNotAvailable() {
+            // 200 但给的不是 history 形态（如网关把未认证请求落到登录页 HTML）＝不可用
+            RecordingConnectionFactory connections = new RecordingConnectionFactory(
+                    200, "<html>login</html>");
+            DefaultInfrastructureNacosDataPlaneClient client = client(
+                    new RecordingCredentialProvider(), connections);
+
+            InfrastructureConfigCenterException exception = assertThrows(
+                    InfrastructureConfigCenterException.class,
+                    () -> client.listConfigHistoryPage(
+                            AliyunCredentialDomain.TEST,
+                            SERVER_ADDRESS, INSTANCE_ID, "qa", "public", "app.properties", 1, 10));
+
+            assertEquals(InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE,
+                    exception.getErrorCode());
+        }
+
+        @Test
+        void historyContentUsesSignedGetAndReturnsRawText() {
+            String content = "url=jdbc:mysql://db.internal/demo\npassword=old-secret\n";
+            RecordingConnectionFactory connections = new RecordingConnectionFactory(200,
+                    "{\"id\":4021,\"dataId\":\"app.properties\",\"group\":\"public\","
+                            + "\"content\":\"" + content.replace("\n", "\\n")
+                            + "\",\"md5\":\"a1b2c3\"}");
+            DefaultInfrastructureNacosDataPlaneClient client = client(
+                    new RecordingCredentialProvider(), connections);
+
+            String result = client.getConfigHistoryContent(
+                    SERVER_ADDRESS, INSTANCE_ID, "qa", "public", "app.properties", 4021L);
+
+            assertEquals(content, result);
+            assertEquals("/nacos/v1/cs/history", connections.url.getPath());
+            assertEquals("4021", query(connections.url).get("nid"));
+            assertNotNull(connections.connection.getRequestProperty("Spas-Signature"));
+        }
+
+        @Test
+        void historyContentNonOkResponseMeansHistoryNotAvailable() {
+            RecordingConnectionFactory connections = new RecordingConnectionFactory(403, "");
+            DefaultInfrastructureNacosDataPlaneClient client = client(
+                    new RecordingCredentialProvider(), connections);
+
+            InfrastructureConfigCenterException exception = assertThrows(
+                    InfrastructureConfigCenterException.class,
+                    () -> client.getConfigHistoryContent(
+                            SERVER_ADDRESS, INSTANCE_ID, "qa", "public", "app.properties", 4021L));
+
+            assertEquals(InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE,
+                    exception.getErrorCode());
         }
 
         private DefaultInfrastructureNacosDataPlaneClient client(

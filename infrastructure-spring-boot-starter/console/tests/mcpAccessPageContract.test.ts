@@ -2348,3 +2348,18 @@ test('凭据口径四档：控件/文案/徽标/透传/预填五处齐备（2026
   // 检查器概览的「事实清单」要有一行口径（full 也如实写全——徽标的克制不等于藏事实）
   assert.match(page, /凭据口径 \{CREDENTIAL_SCOPES\.find/, '检查器概览缺「凭据口径」行');
 });
+
+test('W20 总览 tab 读数带：复用 mcp-kpi-row 形态（工具组/动作/客户端）', () => {
+  // 斥候G 双证审计 TOP5-7：「N 组 · M 动作 · N 家」从 rail 角落提为台面读数带
+  // （rail 计数属已达标面不动）。工具组为 0（未启用/未加载）时不铺零——与
+  // 密钥台 firstRun 不铺零同纪律；写动作恒禁令只在确有写动作时随带出现。
+  assert.match(page, /<div className="mcp-kpi-row" aria-label="接入面读数">/, '总览台缺读数带');
+  assert.match(page, /<span className="mcp-kpi-label">工具组<\/span>/, '读数带缺「工具组」格');
+  assert.match(page, /<span className="mcp-kpi-label">动作<\/span>/, '读数带缺「动作」格');
+  assert.match(page, /<span className="mcp-kpi-label">客户端<\/span>/, '读数带缺「客户端」格');
+  assert.match(
+    page,
+    /tools\.length > 0 \? \(\s*<div className="mcp-kpi-row"/,
+    '读数带必须以工具组非 0 为前置——总览台不铺零',
+  );
+});

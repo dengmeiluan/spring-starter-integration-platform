@@ -223,9 +223,15 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
             onClose={() => dismissBanner('snapshot')}
             title={snapshotBanner.text}
             action={snapshotBanner.showRefreshEntry ? (
+              /* W20 主操作 primary 补位（斥候G 双证审计 TOP5-2）：对齐 links
+                 「+新增链接」/mcp「签发密钥」的每页一实心钮纪律。斥候锚点给的
+                 201-211 那颗「刷新来源」与已实心的「重新加载」同住一个 Space，
+                 再加实心会双钮并排——本横幅的刷新来源是独立动作位，落这里；
+                 错误横幅维持「重新加载」单实心不变。 */
               <PermissionButton
                 permission={refreshPermission}
                 size="small"
+                type="primary"
                 className="infra-refresh-btn"
                 onClick={onRefreshSources}
               >

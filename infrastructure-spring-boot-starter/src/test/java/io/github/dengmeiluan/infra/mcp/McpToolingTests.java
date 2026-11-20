@@ -17,6 +17,8 @@ import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
@@ -1003,9 +1005,12 @@ public final class McpToolingTests {
         // 「有哪些分组 / 某关键字下有哪些分组」，list-configs 需要先知道 namespaceId 且只回 Data ID，不能替代。
         // 2026-11-19 刀2：新增 get-configs（批量取原文，只读，逐项隔离失败）。
         // 2026-11-20：新增 diff-group（组级配对三态清单）/ search-content（内容搜索，只读）。
+        // 2026-11-20：新增 list-history / get-history（Nacos v1 history，只读，不可用时
+        // 结构化返回 available:false 而非报错）。
             assertEquals(new LinkedHashSet<String>(
                             java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs",
-                                    "get-config", "get-configs", "diff", "diff-group", "search-content")),
+                                    "get-config", "get-configs", "diff", "diff-group", "search-content",
+                                    "list-history", "get-history")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 
@@ -1062,6 +1067,129 @@ public final class McpToolingTests {
             assertThrows(McpException.class,
                     () -> invoker.invoke(principalWith("infra:config:view"),
                             "infra_config_center", "get-config", new LinkedHashMap<String, Object>()));
+        }
+
+        // ── 2026-11-20：配置历史两动作（不可用→结构化 available:false，而非报错）──
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void listHistoryReturnsStructuredUnavailableInsteadOfErroring() {
+            when(service.listHistory("n1", "DEFAULT_GROUP", "a.properties", 1, 10))
+                    .thenThrow(new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE));
+            McpToolInvoker invoker = invoker();
+
+            Object result = invoker.invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "list-history", historyArgs(null));
+
+            // agent 可读性：拿到的是一个可转述的事实（该数据面不支持历史查询），
+            // 不是一次 JSON-RPC 失败——空列表/报错都会被误读成「没有历史」
+            Map<String, Object> map = (Map<String, Object>) result;
+            assertEquals(Boolean.FALSE, map.get("available"));
+            assertEquals("HISTORY_NOT_AVAILABLE", map.get("code"));
+            assertEquals(2, map.size(), "不可用形态只有 available+code 两个字段");
+        }
+
+        @Test
+        void listHistoryHappyPathCarriesRecordsAndTotals() {
+            when(service.listHistory("n1", "DEFAULT_GROUP", "a.properties", 2, 10))
+                    .thenReturn(InfrastructureConfigHistoryVO.builder()
+                            .namespaceId("n1").group("DEFAULT_GROUP").dataId("a.properties")
+                            .available(true).pageNum(2).pageSize(10)
+                            .totalCount(12L).totalPages(2)
+                            .records(Collections.singletonList(
+                                    new InfrastructureConfigHistoryVO.HistoryItemVO(
+                                            4021L, "2026-11-19 10:15:30", "a1b2c3")))
+                            .build());
+            McpToolInvoker invoker = invoker();
+
+            Object result = invoker.invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "list-history", historyArgs(2));
+
+            assertTrue(String.valueOf(result).contains("available=true"));
+            assertTrue(String.valueOf(result).contains("4021"));
+            assertTrue(String.valueOf(result).contains("totalPages=2"));
+        }
+
+        @Test
+        void getHistoryContentUnavailableAlsoDegradesStructurally() {
+            when(service.getHistoryContent("n1", "DEFAULT_GROUP", "a.properties", 4021L))
+                    .thenThrow(new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE));
+            McpToolInvoker invoker = invoker();
+
+            Object result = invoker.invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "get-history",
+                    historyArgs(null, "nid", Integer.valueOf(4021)));
+
+            assertTrue(String.valueOf(result).contains("available=false"));
+            assertTrue(String.valueOf(result).contains("HISTORY_NOT_AVAILABLE"));
+        }
+
+        @Test
+        void getHistoryContentHappyPathCarriesMaskedContent() {
+            when(service.getHistoryContent("n1", "DEFAULT_GROUP", "a.properties", 4021L))
+                    .thenReturn(InfrastructureConfigHistoryContentVO.builder()
+                            .namespaceId("n1").group("DEFAULT_GROUP").dataId("a.properties")
+                            .nid(4021L).content("password=******").masked(true).build());
+            McpToolInvoker invoker = invoker();
+
+            Object result = invoker.invoke(principalWith("infra:config:view"),
+                    "infra_config_center", "get-history",
+                    historyArgs(null, "nid", Integer.valueOf(4021)));
+
+            assertTrue(String.valueOf(result).contains("masked=true"));
+        }
+
+        @Test
+        void historyOtherErrorCodesStillSurfaceAsErrors() {
+            // 只有「能力不可用」降级成结构化返回；命名空间不可见等照常抛——
+            // 否则调用方把 404 语义也当成「不支持历史查询」，排查方向跑偏
+            when(service.listHistory("n1", "DEFAULT_GROUP", "a.properties", 1, 10))
+                    .thenThrow(new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.NAMESPACE_NOT_VISIBLE));
+            McpToolInvoker invoker = invoker();
+
+            InfrastructureConfigCenterException ex = assertThrows(
+                    InfrastructureConfigCenterException.class,
+                    () -> invoker.invoke(principalWith("infra:config:view"),
+                            "infra_config_center", "list-history", historyArgs(null)));
+            assertEquals(InfrastructureConfigCenterErrorCode.NAMESPACE_NOT_VISIBLE,
+                    ex.getErrorCode());
+        }
+
+        @Test
+        void historyGetRequiresNidFromListHistory() {
+            McpToolInvoker invoker = invoker();
+            McpException ex = assertThrows(McpException.class,
+                    () -> invoker.invoke(principalWith("infra:config:view"),
+                            "infra_config_center", "get-history", historyArgs(null)));
+            assertTrue(String.valueOf(ex.getMessage()).contains("nid"), "实际=" + ex.getMessage());
+        }
+
+        @Test
+        void historyRejectsUnknownArgumentsFailClosed() {
+            McpToolInvoker invoker = invoker();
+            Map<String, Object> args = historyArgs(null);
+            args.put("confirm", Boolean.TRUE);
+            assertThrows(McpException.class,
+                    () -> invoker.invoke(principalWith("infra:config:view"),
+                            "infra_config_center", "list-history", args));
+        }
+
+        private static Map<String, Object> historyArgs(Integer pageNum, Object... extras) {
+            Map<String, Object> args = new LinkedHashMap<String, Object>();
+            args.put("namespaceId", "n1");
+            args.put("group", "DEFAULT_GROUP");
+            args.put("dataId", "a.properties");
+            if (pageNum != null) {
+                args.put("pageNum", pageNum);
+                args.put("pageSize", Integer.valueOf(10));
+            }
+            for (int i = 0; i + 1 < extras.length; i += 2) {
+                args.put(String.valueOf(extras[i]), extras[i + 1]);
+            }
+            return args;
         }
 
         @Test

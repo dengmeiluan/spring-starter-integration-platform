@@ -2,7 +2,7 @@ import { classifyConfigLine, configValueKind, jsonLineTokens } from './configLin
 import React, { useState } from 'react';
 import { Alert, Button, Drawer, Skeleton, Space, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
-import type { ConfigContent } from '../../api/configCenter';
+import { getConfigHistoryContent, type ConfigContent, type ConfigHistoryEntry } from '../../api/configCenter';
 // 2026-11-19 R23b：复制反馈迁 notify 单源——antd message 在无 App 上下文时静默不显示（既知坑）；
 // 抽屉内的 failed/masked/truncated Alert 是常驻失败/告知态，由 Alert 承载、不走 toast，保持不动。
 import { notify } from '../../components/NoticeHost';
@@ -11,6 +11,11 @@ import { configHitPath } from './hitPath';
 import SemanticTag from '../../components/SemanticTag';
 import { InlineSearch } from '../../components/InlineSearch';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+// 2026-11-20 W19：配置历史（抽屉内嵌面板 + 原文区切换历史版）与超大配置窗口化渲染。
+import ConfigHistoryPanel from './ConfigHistoryPanel';
+import VirtualizedCodeLines, { type CodeScrollRequest } from './VirtualizedCodeLines';
+import { findHitLineNumbers } from './virtualizedLines';
+import { formatHistoryTimestamp } from './history';
 
 /**
  * 配置原文抽屉。
@@ -96,15 +101,83 @@ export default function ConfigContentDrawer({
       return next;
     });
   }, []);
+  /*
+   * 2026-11-20 W19：配置历史。历史列表与历史版原文都在抽屉内自洽（不重开抽屉）：
+   * historyListOpen 切列表态；activeHistory 非 null 时原文区渲染的是**历史版**，
+   * 头部标注 nid/时间并提供「返回当前版」。检索/复制/字数全部作用于「所见内容」
+   * （displayed），历史态下复制全文即复制历史版原文——所见即所复制，不串版。
+   */
+  const [historyListOpen, setHistoryListOpen] = useState(false);
+  const [activeHistory, setActiveHistory] = useState<ConfigHistoryEntry | null>(null);
+  const [historyContent, setHistoryContent] = useState<ConfigContent | null>(null);
+  const [historyContentLoading, setHistoryContentLoading] = useState(false);
+  const [historyContentFailed, setHistoryContentFailed] = useState(false);
+  // 窗口化模式的检索跳转请求（seq 自增：同一行连按两次也要触发滚动）
+  const [scrollRequest, setScrollRequest] = useState<CodeScrollRequest | null>(null);
+  /** 历史版优先展示；非历史态与原 content 完全同引用，既有行为零变化。 */
+  const displayed: ConfigContent | null = activeHistory ? historyContent : content;
+  const displayedLoading = activeHistory ? historyContentLoading : loading;
+  const displayedFailed = activeHistory ? historyContentFailed : failed;
+  /*
+   * 2026-11-20 W19：超大配置窗口化的分流依据。contentLines 只为算行数与命中行号，
+   * structured() 内部仍自行 split（≤4000 行路径零改动）；512K 文本 split 两次是毫秒级，
+   * 为此改 structured 签名去动 ≤4000 路径不值。
+   */
+  const contentLines = React.useMemo(
+    () => (displayed?.content ? displayed.content.split('\n') : []),
+    [displayed?.content],
+  );
+  const overLimit = contentLines.length > STRUCTURED_LINE_LIMIT;
+  const hitLineNumbers = React.useMemo(
+    () => (overLimit ? findHitLineNumbers(contentLines, needle) : []),
+    [overLimit, contentLines, needle],
+  );
+  /** 窗口化路径的单行渲染上下文（与 structured() 内部同参，两路径共用 renderConfigLine）。 */
+  const lineCtx = React.useMemo(() => {
+    const lowerNeedle = needle.trim().toLowerCase();
+    return {
+      isJson: (displayed?.format ?? '').trim().toLowerCase() === 'json',
+      lowerNeedle,
+      // 窗口化路径不做行过滤（滚动定位需要保留原始行号），命中行的柔底与 ≤4000 路径同款
+      hitClass: lowerNeedle ? ' is-hit' : '',
+      wrapLines,
+      expandedValues,
+      onToggleValue: toggleValue,
+    };
+  }, [displayed?.format, needle, wrapLines, expandedValues, toggleValue]);
   React.useEffect(() => {
+    /*
+     * 2026-11-20 W19：窗口化模式下 <mark> 只存在于已渲染窗口内，DOM 计数会漏掉
+     * 窗口外命中——改用行号索引（findHitLineNumbers，全量行扫描的纯函数）。
+     * ≤4000 行路径维持 DOM 计数不动（mark 还承担 outline 高亮职责）。
+     */
+    if (overLimit) {
+      setHitTotal(hitLineNumbers.length);
+      setHitIndex(0);
+      return;
+    }
     const marks = contentRef.current ? contentRef.current.querySelectorAll('mark') : [];
     setHitTotal(marks.length);
     setHitIndex(0);
     marks.forEach((mark) => {
       (mark as HTMLElement).style.outline = '';
     });
-  }, [needle, content]);
+  }, [needle, displayed, overLimit, hitLineNumbers]);
   const goHit = (step: number) => {
+    /*
+     * 2026-11-20 W19：窗口化模式的目标行可能尚未渲染（在窗口外），scrollIntoView
+     * 够不着——改为发跳转请求：VirtualizedCodeLines 把目标行滚到视口中部，滚动事件
+     * 随即驱动渲染窗口滑移覆盖目标行（mark 在该行进入窗口后自然出现）。
+     */
+    if (overLimit) {
+      if (!hitLineNumbers.length) {
+        return;
+      }
+      const next = ((hitIndex + step) % hitLineNumbers.length + hitLineNumbers.length) % hitLineNumbers.length;
+      setHitIndex(next);
+      setScrollRequest({ line: hitLineNumbers[next], seq: (scrollRequest?.seq ?? 0) + 1 });
+      return;
+    }
     const marks = contentRef.current ? contentRef.current.querySelectorAll('mark') : [];
     if (!marks.length) {
       return;
@@ -123,16 +196,16 @@ export default function ConfigContentDrawer({
    * 键名从当前命中所在的 `.cc-line` 里取 `.cc-key`；没有键上下文（如命中在注释或值里）则只给资源定位。
    */
   const copyHitPath = async () => {
-    if (!content) {
+    if (!displayed) {
       return;
     }
     const marks = contentRef.current ? contentRef.current.querySelectorAll('mark') : [];
     const current = marks.length ? marks[Math.min(hitIndex, marks.length - 1)] : null;
     const keyText = current?.closest('.cc-line')?.querySelector('.cc-key')?.textContent ?? '';
     const path = configHitPath({
-      namespaceId: content.namespaceId,
-      group: content.group,
-      dataId: content.dataId,
+      namespaceId: displayed.namespaceId,
+      group: displayed.group,
+      dataId: displayed.dataId,
       key: keyText,
     });
     try {
@@ -142,6 +215,51 @@ export default function ConfigContentDrawer({
       notify('复制失败，请重试', { tone: 'warning' });
     }
   };
+  /*
+   * 2026-11-20 W19：历史版原文按需加载（点选历史条目才拉，打开抽屉不预取）。
+   * 409 理论上不会出现在 history-content（列表能列出说明数据面支持历史），
+   * 真失败按 failed 态呈现 + 重新加载，与当前版失败态同范式。
+   */
+  const loadHistoryContent = React.useCallback(async (entry: ConfigHistoryEntry | null) => {
+    if (!entry || !content) {
+      return;
+    }
+    setHistoryContentLoading(true);
+    setHistoryContentFailed(false);
+    try {
+      const result = await getConfigHistoryContent({
+        nid: entry.nid,
+        namespaceId: content.namespaceId,
+        group: content.group,
+        dataId: content.dataId,
+      });
+      setHistoryContent(result);
+    } catch {
+      setHistoryContentFailed(true);
+    } finally {
+      setHistoryContentLoading(false);
+    }
+  }, [content]);
+  React.useEffect(() => {
+    if (!activeHistory) {
+      setHistoryContent(null);
+      setHistoryContentFailed(false);
+      return;
+    }
+    void loadHistoryContent(activeHistory);
+  }, [activeHistory, loadHistoryContent]);
+  /*
+   * 历史态重置（关抽屉重开 / 相邻导航换配置）：Drawer 的 destroyOnHidden 只销毁
+   * children DOM，组件 state 会残留——不重置的话，上一条配置的历史版会「串台」
+   * 到下一条配置的抽屉里。依赖含 open：open=true 且配置未变时依赖不变，不会误重置。
+   */
+  React.useEffect(() => {
+    setHistoryListOpen(false);
+    setActiveHistory(null);
+    setHistoryContent(null);
+    setHistoryContentFailed(false);
+    setScrollRequest(null);
+  }, [open, content?.namespaceId, content?.group, content?.dataId]);
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
   // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
@@ -150,7 +268,7 @@ export default function ConfigContentDrawer({
       open={open}
       onClose={onClose}
       width={drawerWidth ?? 860}
-      title={content ? content.dataId : '配置原文'}
+      title={displayed ? displayed.dataId : '配置原文'}
       destroyOnHidden
       // 左缘拖拽手柄：与连接中心/资源中心同款（.infra-drawer-resize-handle 由 detail-drawer.css 提供）
       extra={(
@@ -187,7 +305,7 @@ export default function ConfigContentDrawer({
                 <Button
                   size="small"
                   type="text"
-                  disabled={!content}
+                  disabled={!displayed}
                   onClick={() => void copyHitPath()}
                   aria-label={needle.trim() ? '复制当前命中的定位路径' : '复制该配置的定位路径'}
                 >
@@ -209,6 +327,19 @@ export default function ConfigContentDrawer({
               跨环境对比
             </Button>
           ) : null}
+          {/*
+            2026-11-20 W19：配置历史入口。按钮**常驻**（能力探测透明）：数据面支不支持
+            历史，点开才知道——409 时面板内嵌「该数据面不支持历史查询」诚实降级，
+            不藏按钮（藏了会被误读成「功能丢了/权限没了」，两种误读都比看到降级文案贵）。
+          */}
+          <Button
+            size="small"
+            onClick={() => setHistoryListOpen((current) => !current)}
+            disabled={!content}
+            aria-expanded={historyListOpen}
+          >
+            {historyListOpen ? '收起历史' : '历史'}
+          </Button>
           {onNavigateAdjacent && adjacentHint ? (
             <Space size={2}>
               <Button
@@ -240,22 +371,22 @@ export default function ConfigContentDrawer({
             size="small"
             loading={copying}
             onClick={async () => {
-              if (!content) {
+              if (!displayed) {
                 return;
               }
               // 产线是 HTTP 嵌 iframe，navigator.clipboard 可能不存在——走仓内既有兜底通道，
               // 而不是裸 `?.`（那样是静默无操作，用户以为复制成功了）
               setCopying(true);
               try {
-                const outcome = await copyWithManualFallback(content.content, content.dataId);
-                notify(copiedToastText(content.dataId, content.content, outcome), { tone: 'success' });
+                const outcome = await copyWithManualFallback(displayed.content, displayed.dataId);
+                notify(copiedToastText(displayed.dataId, displayed.content, outcome), { tone: 'success' });
               } catch {
                 notify('复制失败，请重试', { tone: 'warning' });
               } finally {
                 setCopying(false);
               }
             }}
-            disabled={!content}
+            disabled={!displayed}
           >
             复制全文
           </Button>
@@ -276,18 +407,45 @@ export default function ConfigContentDrawer({
         onMouseDown={startDrawerResize}
         onDoubleClick={resetDrawerWidth}
       />
-      {loading ? <Skeleton active title={false} paragraph={{ rows: 12 }} /> : null}
-      {!loading && failed ? (
-        <Alert
-          type="error"
-          showIcon
-          message="配置原文未加载"
-          description="请求失败或数据面超时——这不代表该配置不存在，请重试。"
-          action={<Button size="small" icon={<ReloadOutlined />} onClick={onRetry}>重试</Button>}
-        />
+      {displayedLoading ? <Skeleton active title={false} paragraph={{ rows: 12 }} /> : null}
+      {!displayedLoading && displayedFailed ? (
+        activeHistory ? (
+          <Alert
+            type="error"
+            showIcon
+            message="历史版原文未加载"
+            description="请求失败或数据面超时——这不代表该历史版本不存在，请重试。"
+            action={<Button size="small" icon={<ReloadOutlined />} onClick={() => void loadHistoryContent(activeHistory)}>重试</Button>}
+          />
+        ) : (
+          <Alert
+            type="error"
+            showIcon
+            message="配置原文未加载"
+            description="请求失败或数据面超时——这不代表该配置不存在，请重试。"
+            action={<Button size="small" icon={<ReloadOutlined />} onClick={onRetry}>重试</Button>}
+          />
+        )
       ) : null}
-      {!loading && !failed && content ? (
+      {!displayedLoading && !displayedFailed && displayed ? (
         <>
+          {/*
+            2026-11-20 W19：历史版头部标注（任务口径「历史版 · nid/时间」+ 返回当前版）。
+            用警示琥珀 tone 与「旧快照」语义对齐（SemanticTag 判例）；返回动作是文字钮，
+            与检索导航 ‹ › 同一视觉档。
+          */}
+          {activeHistory ? (
+            <div className="config-center-drawer-meta">
+              <Space size={8} wrap>
+                <SemanticTag tone="warning" title={`nid ${activeHistory.nid} · md5 ${activeHistory.md5}`}>
+                  历史版 · {formatHistoryTimestamp(activeHistory.lastModifiedAt)}
+                </SemanticTag>
+                <Button size="small" type="text" onClick={() => setActiveHistory(null)} aria-label="返回当前版原文">
+                  ← 返回当前版
+                </Button>
+              </Space>
+            </div>
+          ) : null}
           <div className="config-center-drawer-meta">
             {/*
               2026-11-18 可阅读性：此前是五个裸值并列（`qa` / `分组名` / `PROPERTIES` /
@@ -296,14 +454,14 @@ export default function ConfigContentDrawer({
               不增高、不加边框，仍是同一行 chips；大小用等宽数字便于与列表里的量级对齐。
             */}
             <Space size={8} wrap>
-              <SemanticTag tone="neutral">命名空间 · {content.namespaceId}</SemanticTag>
-              <SemanticTag tone="neutral" title={content.group}>分组 · {content.group}</SemanticTag>
-              <SemanticTag tone="neutral">格式 · {content.format}</SemanticTag>
-              {content.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
-              <Typography.Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{content.sizeBytes} 字符</Typography.Text>
+              <SemanticTag tone="neutral">命名空间 · {displayed.namespaceId}</SemanticTag>
+              <SemanticTag tone="neutral" title={displayed.group}>分组 · {displayed.group}</SemanticTag>
+              <SemanticTag tone="neutral">格式 · {displayed.format}</SemanticTag>
+              {displayed.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
+              <Typography.Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{displayed.sizeBytes} 字符</Typography.Text>
             </Space>
           </div>
-          {content.masked ? (
+          {displayed.masked ? (
             <Alert
               type="info"
               showIcon
@@ -312,14 +470,14 @@ export default function ConfigContentDrawer({
               description="该命名空间属生产环境：账号/密钥类配置项的值已打码为 ******，键名与结构保持原样。这是与连接中心一致的凭据纪律，不是配置缺失或读取失败。"
             />
           ) : null}
-          {content.truncated ? (
+          {displayed.truncated ? (
             <Alert
               type="warning"
               showIcon
               className="config-center-drawer-truncated"
               message="已截断"
-              description={`配置超过展示阈值，下面是开头的一段：原文共 ${content.sizeBytes} 字符。`
-              + '阈值由宿主配置（默认 512K），所以这里不写死具体数字；完整内容请通过 MCP get-config 或数据面直接获取。'}
+              description={`配置超过展示阈值，下面是开头的一段：原文共 ${displayed.sizeBytes} 字符。`
+                + '阈值由宿主配置（默认 512K），所以这里不写死具体数字；完整内容请通过 MCP get-config 或数据面直接获取。'}
             />
           ) : null}
           {/*
@@ -331,16 +489,57 @@ export default function ConfigContentDrawer({
             超过 STRUCTURED_LINE_LIMIT 行的超大配置回退纯文本：逐行建节点会把
             512K 的配置渲染成上万个 DOM，滚动直接卡死；回退时给一行说明，不假装结构化。
           */}
-          <pre className={`config-center-content${wrapLines ? ' is-wrapped' : ''}`} ref={contentRef}>
-            {structured(content.content, content.format, wrapLines, needle, expandedValues, toggleValue)}
-          </pre>
+          {/*
+            2026-11-20 W19：历史列表态与原文态在同一渲染位切换（内嵌，不叠抽屉）——
+            点选条目后回到原文态且 displayed 换成历史版。
+          */}
+          {historyListOpen ? (
+            <ConfigHistoryPanel
+              namespaceId={displayed.namespaceId}
+              group={displayed.group}
+              dataId={displayed.dataId}
+              activeNid={activeHistory?.nid ?? null}
+              onPick={(entry) => {
+                setActiveHistory(entry);
+                setHistoryListOpen(false);
+              }}
+            />
+          ) : (
+            <pre
+              className={`config-center-content${wrapLines && !overLimit ? ' is-wrapped' : ''}`}
+              ref={contentRef}
+            >
+              {/*
+                2026-11-20 W19：>STRUCTURED_LINE_LIMIT 行的超大配置从「回退纯文本」升级为
+                窗口化渲染（视口 ±200 行，VirtualizedCodeLines）——键/值分色与检索高亮
+                照常，窗口外命中靠 ‹ › 跳转按行号定位。软换行在超大配置下停用：
+                行高不均会让占位高度与跳转定位失真（≤4000 行路径零改动，见 structured）。
+              */}
+              {overLimit ? (
+                <>
+                  <span className="cc-line is-comment">
+                    {`配置超过 ${STRUCTURED_LINE_LIMIT} 行，已启用窗口化渲染：仅渲染可视区附近 ±200 行，键/值分色与行内检索照常（检索命中用 ‹ › 逐处跳转定位）；为保持滚动定位精确，超大配置暂不启用软换行`}
+                  </span>
+                  <VirtualizedCodeLines
+                    lines={contentLines}
+                    scrollRef={contentRef}
+                    renderLine={(line, lineNumber) => renderConfigLine(line, `cc-${lineNumber}`, lineCtx)}
+                    scrollRequest={scrollRequest}
+                  />
+                </>
+              ) : structured(displayed.content, displayed.format, wrapLines, needle, expandedValues, toggleValue)}
+            </pre>
+          )}
         </>
       ) : null}
     </Drawer>
   );
 }
 
-/** 结构化渲染的行数上限：超过则回退纯文本（避免超大配置产生上万个 DOM 节点）。 */
+/**
+ * 全量结构化渲染的行数上限：超过则改走窗口化渲染（视口 ±200 行，分色/检索照常，
+ * 见 VirtualizedCodeLines）——上限本身仍是防「上万个 DOM 节点卡死滚动」的闸。
+ */
 const STRUCTURED_LINE_LIMIT = 4000;
 /** 超长值的折叠阈值（字符）。实测生产有单行 1861 字符的值，软换行下占 20+ 行。 */
 const VALUE_COLLAPSE_CHARS = 200;
@@ -349,6 +548,11 @@ const VALUE_COLLAPSE_CHARS = 200;
  * 把配置原文按行结构化：注释行作分组标签、`key=value` 分三段着色；
  * format=json 时整行改走 JSON 四态（键名/字符串/数字/keyword），见 renderJsonLine。
  * 文本内容一个字都不改（复制全文仍用原始字符串），只是换了呈现。
+ *
+ * 2026-11-20 W19：超限（>STRUCTURED_LINE_LIMIT 行）分支上移到组件层做**窗口化渲染**
+ * （VirtualizedCodeLines：视口 ±200 行，分色/检索照常）——窗口化要拿滚动容器 ref
+ * 与跳转请求，组件外纯函数给不了。本函数只负责 ≤4000 行的全量路径（含检索过滤），
+ * 行为零改动；单行渲染抽到 renderConfigLine 供两条路径共用。
  */
 function structured(
   raw: string,
@@ -362,21 +566,6 @@ function structured(
     return raw;
   }
   const lines = raw.split('\n');
-  if (lines.length > STRUCTURED_LINE_LIMIT) {
-    /*
-     * 2026-11-19：此前注释自称"回退时给一行说明"，实际 return raw 什么都没有——
-     * 读者看到满屏同色大配置，既不知道键值分色为何消失，也不知道行内检索为何失灵。
-     * 现在真的给一行说明（复用注释行的既有样式，零新 CSS）。
-     */
-    return (
-      <>
-        <span className="cc-line is-comment">
-          {`配置超过 ${STRUCTURED_LINE_LIMIT} 行，已切换为纯文本渲染（键/值分色与行内检索不再生效）`}
-        </span>
-        {raw}
-      </>
-    );
-  }
   // 2026-11-18：按 key/值检索。大配置（数千行）里找一个 key 此前只能肉眼翻，
   // 现在只渲染命中行并把命中的词标出来。不新增任何 CSS：用原生 <mark>。
   const lowerNeedle = needle.trim().toLowerCase();
@@ -393,75 +582,97 @@ function structured(
    * 决定本批可见行全部挂 is-hit；关键字打在键上时值处没有 mark 可看，整行柔底
    * 保证「这一行命中了」仍可扫读（样式在 config-center.css 的 .cc-line.is-hit）。
    */
-  const hitClass = lowerNeedle ? ' is-hit' : '';
-  if (isJson) {
-    return visible.map((line, index) => (
-      <span key={`cc-${index}`} className={`cc-line${hitClass}`}>{renderJsonLine(line, lowerNeedle, `cc-${index}`)}</span>
-    ));
+  const ctx: LineRenderContext = {
+    isJson,
+    lowerNeedle,
+    hitClass: lowerNeedle ? ' is-hit' : '',
+    wrapLines,
+    expandedValues,
+    onToggleValue,
+  };
+  return visible.map((line, index) => renderConfigLine(line, `cc-${index}`, ctx));
+}
+
+/** 单行结构化渲染的上下文（≤4000 全量路径与窗口化路径共用同一实现）。 */
+interface LineRenderContext {
+  isJson: boolean;
+  lowerNeedle: string;
+  hitClass: string;
+  wrapLines: boolean;
+  expandedValues: ReadonlySet<string>;
+  onToggleValue: (lineKey: string) => void;
+}
+
+/**
+ * 渲染**一行**配置（≤4000 全量路径与窗口化路径共用）：
+ * key 为该行的 React key（全量路径=可见序号，窗口化路径=原始行号——窗口滑移时保持稳定）。
+ */
+function renderConfigLine(line: string, key: string, ctx: LineRenderContext): React.ReactNode {
+  if (ctx.isJson) {
+    return (
+      <span key={key} className={`cc-line${ctx.hitClass}`}>{renderJsonLine(line, ctx.lowerNeedle, key)}</span>
+    );
   }
-  return visible.map((line, index) => {
-    const key = `cc-${index}`;
+  /*
+   * 2026-11-19：分类下沉到纯函数 `classifyConfigLine`（有 8 条单测）。
+   * 原来的内联判断只认 `key=value`，**YAML 的 `key: value` 直接落进"普通行"**，
+   * 于是 yaml 配置（如 dws-csi-market-time-rule.yaml）在抽屉里没有键/值区分——
+   * 正是"键值配置没有高亮区分"这处抱怨。
+   */
+  const token = classifyConfigLine(line);
+  if (token.kind === 'comment') {
+    return (
+      <span key={key} className={`cc-line is-comment${ctx.hitClass}`}>{highlightText(line, ctx.lowerNeedle, key)}</span>
+    );
+  }
+  if (token.kind === 'kv') {
+    const valueText = token.value ?? '';
+    const isLongValue = valueText.length > VALUE_COLLAPSE_CHARS;
+    const isExpanded = ctx.expandedValues.has(key);
+    const collapsedStyle = isLongValue && !isExpanded
+      ? { display: 'inline-block', maxHeight: '4.6em', overflow: 'hidden', verticalAlign: 'top' }
+      : undefined;
     /*
-     * 2026-11-19：分类下沉到纯函数 `classifyConfigLine`（有 8 条单测）。
-     * 原来的内联判断只认 `key=value`，**YAML 的 `key: value` 直接落进"普通行"**，
-     * 于是 yaml 配置（如 dws-csi-market-time-rule.yaml）在抽屉里没有键/值区分——
-     * 正是"键值配置没有高亮区分"这处抱怨。
+     * 2026-11-19 口径变更（用户明示「全部做完，全部升级」，推翻「不做值内部语法高亮」）：
+     * 值按类型三态分色——布尔 var(--infra-code-type) / 数字 var(--infra-code-string) /
+     * 字符串维持 .cc-val 现状色（undefined 即不加内联）。仍只做类型级，不做深层语法。
+     * 颜色与折叠样式合并在同一 style 上：超长值折叠/展开行为（阈值 200）原样不动。
      */
-    const token = classifyConfigLine(line);
-    if (token.kind === 'comment') {
-      return (
-        <span key={key} className={`cc-line is-comment${hitClass}`}>{highlightText(line, lowerNeedle, key)}</span>
-      );
-    }
-    if (token.kind === 'kv') {
-      const valueText = token.value ?? '';
-      const isLongValue = valueText.length > VALUE_COLLAPSE_CHARS;
-      const isExpanded = expandedValues.has(key);
-      const collapsedStyle = isLongValue && !isExpanded
-        ? { display: 'inline-block', maxHeight: '4.6em', overflow: 'hidden', verticalAlign: 'top' }
-        : undefined;
-      /*
-       * 2026-11-19 口径变更（用户明示「全部做完，全部升级」，推翻「不做值内部语法高亮」）：
-       * 值按类型三态分色——布尔 var(--infra-code-type) / 数字 var(--infra-code-string) /
-       * 字符串维持 .cc-val 现状色（undefined 即不加内联）。仍只做类型级，不做深层语法。
-       * 颜色与折叠样式合并在同一 style 上：超长值折叠/展开行为（阈值 200）原样不动。
-       */
-      const valueKind = configValueKind(valueText);
-      const valueColor = valueKind === 'boolean'
-        ? 'var(--infra-code-type)'
-        : valueKind === 'number' ? 'var(--infra-code-string)' : undefined;
-      const valueStyle = valueColor ? { ...collapsedStyle, color: valueColor } : collapsedStyle;
-      /*
-       * 2026-11-19 弱化档（对标 ES SettingsGrid .sg-def #7）：脱敏值（服务端打码的
-       * 全星串）不是真实值——键是真的、值是占位，视觉降权让人扫读时跳过它们。
-       * 克制：不加新徽标（顶部已有「生产凭据已脱敏」Alert 常驻），只降透明度。
-       * 按形态（/^\*+$/）而非 content.masked 判：masked 只说明「本份有脱敏」，
-       * 逐行谁是占位仍要看值本身；合法配置值恰为全星的情况不存在。
-       */
-      const isMaskedValue = /^\*+$/.test(valueText);
-      return (
-        <span key={key} className={`cc-line${wrapLines ? ' is-wrapped' : ''}${hitClass}`}>
-          <span className="cc-key">{highlightText(token.key ?? '', lowerNeedle, `${key}-k`)}</span>
-          <span className="cc-eq">{token.separator}</span>
-          <span className={`cc-val${isMaskedValue ? ' is-masked' : ''}`} style={valueStyle}>
-            {highlightText(valueText, lowerNeedle, `${key}-v`)}
-          </span>
-          {isLongValue ? (
-            <button
-              type="button"
-              className="cc-val-toggle"
-              aria-expanded={isExpanded}
-              title={`该值 ${valueText.length} 字符，${isExpanded ? '收起' : '展开'}全文`}
-              onClick={() => onToggleValue(key)}
-            >
-              {isExpanded ? '收起' : `展开 ${valueText.length} 字符`}
-            </button>
-          ) : null}
+    const valueKind = configValueKind(valueText);
+    const valueColor = valueKind === 'boolean'
+      ? 'var(--infra-code-type)'
+      : valueKind === 'number' ? 'var(--infra-code-string)' : undefined;
+    const valueStyle = valueColor ? { ...collapsedStyle, color: valueColor } : collapsedStyle;
+    /*
+     * 2026-11-19 弱化档（对标 ES SettingsGrid .sg-def #7）：脱敏值（服务端打码的
+     * 全星串）不是真实值——键是真的、值是占位，视觉降权让人扫读时跳过它们。
+     * 克制：不加新徽标（顶部已有「生产凭据已脱敏」Alert 常驻），只降透明度。
+     * 按形态（/^\*+$/）而非 content.masked 判：masked 只说明「本份有脱敏」，
+     * 逐行谁是占位仍要看值本身；合法配置值恰为全星的情况不存在。
+     */
+    const isMaskedValue = /^\*+$/.test(valueText);
+    return (
+      <span key={key} className={`cc-line${ctx.wrapLines ? ' is-wrapped' : ''}${ctx.hitClass}`}>
+        <span className="cc-key">{highlightText(token.key ?? '', ctx.lowerNeedle, `${key}-k`)}</span>
+        <span className="cc-eq">{token.separator}</span>
+        <span className={`cc-val${isMaskedValue ? ' is-masked' : ''}`} style={valueStyle}>
+          {highlightText(valueText, ctx.lowerNeedle, `${key}-v`)}
         </span>
-      );
-    }
-    return <span key={key} className={`cc-line${hitClass}`}>{highlightText(line, lowerNeedle, key)}</span>;
-  });
+        {isLongValue ? (
+          <button
+            type="button"
+            className="cc-val-toggle"
+            aria-expanded={isExpanded}
+            title={`该值 ${valueText.length} 字符，${isExpanded ? '收起' : '展开'}全文`}
+            onClick={() => ctx.onToggleValue(key)}
+          >
+            {isExpanded ? '收起' : `展开 ${valueText.length} 字符`}
+          </button>
+        ) : null}
+      </span>
+    );
+  }
+  return <span key={key} className={`cc-line${ctx.hitClass}`}>{highlightText(line, ctx.lowerNeedle, key)}</span>;
 }
 
 /*

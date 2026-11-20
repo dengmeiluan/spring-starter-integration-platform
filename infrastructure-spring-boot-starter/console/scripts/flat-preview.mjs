@@ -385,6 +385,28 @@ function api(path, search, requestBody) {
       search.get('dataId') || 'quote-trade-service.properties',
     );
   }
+  // 2026-11-20 配置历史（W18/W19 链路的预览面）：合成三条历史（递进时间戳+短 md5），
+  // history-content 回当前 mock 原文（预览不等价真实历史，注释写明）。
+  if (path.endsWith('/infrastructure/config-center/history')) {
+    const base = Date.UTC(2026, 10, 20, 8, 0, 0);
+    return {
+      available: true,
+      records: [0, 1, 2].map((i) => ({
+        nid: 1024 + i,
+        lastModifiedAt: String(base - i * 86400000 * 3),
+        md5: `d41d8cd98f00b20${i}e9800998ecf8427e`,
+      })),
+      totalCount: 3,
+      totalPages: 1,
+    };
+  }
+  if (path.endsWith('/infrastructure/config-center/history-content')) {
+    return configContentMock(
+      search.get('namespaceId') || 'ns-qa-0001',
+      search.get('group') || 'DEFAULT_GROUP',
+      search.get('dataId') || 'quote-trade-service.properties',
+    );
+  }
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (path.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
   if (path.endsWith('/infrastructure/connections')) {

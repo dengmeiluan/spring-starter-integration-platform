@@ -53,6 +53,8 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import org.mockito.ArgumentCaptor;
 import javax.servlet.http.HttpServletRequest;
 import static org.mockito.ArgumentMatchers.any;
@@ -528,6 +530,23 @@ public final class WebControllerTests {
             assertTrue(order.value() < org.springframework.core.Ordered.LOWEST_PRECEDENCE,
                     "advice order must precede host default");
         }
+
+        @Test
+        void historyNotAvailableMapsTo409WithStableCode() {
+            // 2026-11-20：HISTORY_NOT_AVAILABLE 是「当前数据面不具备历史查询能力」——
+            // 与 404（没有历史）/ 504（数据面超时）都必须可区分，409 语义最贴切
+            // （请求与资源都在，冲突在能力面）。
+            ResponseEntity<Result<InfrastructureErrorVO>> response =
+                    handler.handleConfigCenterException(new io.github.dengmeiluan.infra.catalog
+                            .InfrastructureConfigCenterException(
+                            io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode
+                                    .HISTORY_NOT_AVAILABLE));
+
+            verify(enrichment).setErrorCode("HISTORY_NOT_AVAILABLE");
+            assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+            assertEquals("HISTORY_NOT_AVAILABLE",
+                    response.getBody().getData().getErrorCode());
+        }
     }
 
 
@@ -618,6 +637,35 @@ public final class WebControllerTests {
             when(service.listNamespaces()).thenReturn(Collections.emptyList());
             controller.namespaces(request());
             verify(enrichment).setOutcomeCounts(0, 0, 0, 0);
+        }
+
+        @Test
+        void historyEndpointsNeverLeakContentIntoAudit() {
+            when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
+            when(service.listHistory("n-qa", "DEFAULT_GROUP", "a.properties", 1, 10))
+                    .thenReturn(InfrastructureConfigHistoryVO.builder()
+                            .namespaceId("n-qa").group("DEFAULT_GROUP").dataId("a.properties")
+                            .available(true).pageNum(1).pageSize(10).totalCount(1L)
+                            .totalPages(1).records(Collections.singletonList(
+                                    new InfrastructureConfigHistoryVO.HistoryItemVO(
+                                            4021L, "2026-11-19 10:15:30", "a1b2c3")))
+                            .build());
+            when(service.getHistoryContent("n-qa", "DEFAULT_GROUP", "a.properties", 4021L))
+                    .thenReturn(InfrastructureConfigHistoryContentVO.builder()
+                            .namespaceId("n-qa").group("DEFAULT_GROUP").dataId("a.properties")
+                            .nid(4021L).content("password=historical-secret")
+                            .masked(true).truncated(false).build());
+
+            controller.history("n-qa", "DEFAULT_GROUP", "a.properties", 1, 10, request());
+            controller.historyContent("n-qa", "DEFAULT_GROUP", "a.properties", 4021L, request());
+
+            ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+            verify(enrichment, org.mockito.Mockito.atLeastOnce()).setResource(captor.capture());
+            for (String resource : captor.getAllValues()) {
+                assertTrue(resource.contains("CONFIG_HISTORY"), "审计串应标记动作类型");
+                assertFalse(resource.contains("historical-secret"),
+                        "历史原文（含旧口令）不得进审计串");
+            }
         }
 
         private static HttpServletRequest request() {
