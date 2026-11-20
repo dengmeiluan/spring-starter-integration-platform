@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Spin, Table, Tooltip, Typography } from 'antd';
-import { QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DownOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ApiError } from '../api/request';
 import EmptyState from './EmptyState';
 import { InlineSearch } from './InlineSearch';
@@ -51,6 +51,32 @@ interface ResourceDetailPanelsProps {
 
 const TICK_MS = 1_000;
 
+/*
+ * 2026-11-20 W3：分节折叠记忆（infra.locator.sectionsCollapsed.v1，Lead 预登记键）。
+ * 键值=「资源类型(panelKind) : 节名(section.key)」，Set 序列化为 JSON 数组。
+ * section.key 是 provider 契约里的稳定机器名（PANEL_NAV_TARGETS 同口径）——比展示
+ * 用 title 稳（改文案不会把用户折叠态弄丢）。默认展开（未收录 = 展开）。
+ */
+const PANEL_SECTIONS_COLLAPSED_KEY = 'infra.locator.sectionsCollapsed.v1';
+
+const panelSectionStorageKey = (panelKind: string, sectionKey: string) => `${panelKind}:${sectionKey}`;
+
+function readCollapsedPanelSections(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(PANEL_SECTIONS_COLLAPSED_KEY);
+    if (!raw) {
+      return new Set();
+    }
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((item): item is string => typeof item === 'string'))
+      : new Set();
+  } catch {
+    /* 非浏览器环境/隐私模式/坏存量：按「全部展开」继续，不因此白屏 */
+    return new Set();
+  }
+}
+
 /**
  * 2026-09-05 第二十七轮：面板→资源的跳转联动映射（panelKind+sectionKey+列序→
  * 目标资源类型）。仅登记子表中「该列的值是目录内另一资源名」的语义位——
@@ -93,6 +119,24 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
   const historyRef = useRef<SparklineHistory>(new Map());
   // 第四十七轮：子表列宽记忆（同类型面板共享，资源无关）
   const { colWidths, startColumnResize: startPanelColumnResize, resetColumnWidth: resetPanelColumnWidth } = useColumnWidths(PANEL_COL_WIDTHS_STORAGE_KEY);
+  // W3：分节收起记忆（默认全展开；坏存量/无 localStorage 静默回展开）
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(readCollapsedPanelSections);
+  const togglePanelSection = useCallback((storageKey: string) => {
+    setCollapsedSections((current) => {
+      const next = new Set(current);
+      if (next.has(storageKey)) {
+        next.delete(storageKey);
+      } else {
+        next.add(storageKey);
+      }
+      try {
+        window.localStorage.setItem(PANEL_SECTIONS_COLLAPSED_KEY, JSON.stringify([...next]));
+      } catch {
+        /* 写不进只影响「记忆」，本次切换不受影响 */
+      }
+      return next;
+    });
+  }, []);
 
   const load = useCallback((key: string, mode: 'initial' | 'refresh') => {
     const requestId = ++requestRef.current;
@@ -236,6 +280,8 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
           key={section.key}
           section={section}
           panelKind={panels.panelKind}
+          collapsed={collapsedSections.has(panelSectionStorageKey(panels.panelKind, section.key))}
+          onToggleCollapsed={() => togglePanelSection(panelSectionStorageKey(panels.panelKind, section.key))}
           onCopy={onCopy}
           onNavigate={onNavigate}
           sparklineOf={sparklineOf}
@@ -251,6 +297,8 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
 function PanelSection({
   section,
   panelKind,
+  collapsed,
+  onToggleCollapsed,
   onCopy,
   onNavigate,
   sparklineOf,
@@ -260,6 +308,9 @@ function PanelSection({
 }: {
   section: InfrastructureResourcePanelSectionVO;
   panelKind: string;
+  /** W3：本节是否收起（记忆态由宿主渲染器持有，见 PANEL_SECTIONS_COLLAPSED_KEY）。 */
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onCopy?: (value: string, label: string) => void;
   onNavigate?: (resourceName: string, resourceType: string) => void;
   sparklineOf?: (label: string) => number[];
@@ -269,29 +320,45 @@ function PanelSection({
 }) {
   return (
     <section className="infra-panel-section">
-      <div className="infra-panel-section-head">
-        <Typography.Text strong>{section.title}</Typography.Text>
-        {section.note ? (
-          <Typography.Text type="secondary" className="infra-panel-note">
-            {section.note}
-          </Typography.Text>
+      {/* W3：分节折叠（details/summary，SourcesPage 接入指引同款范式）——原生
+          summary 自带键盘可达性；preventDefault 后 open 完全由受控 state 驱动。
+          子表检索词等局部态收起不丢（display 隐藏而非卸载）。 */}
+      <details className="infra-panel-section-fold" open={!collapsed}>
+        <summary
+          className="infra-panel-section-head"
+          title={collapsed ? `展开「${section.title}」` : `收起「${section.title}」`}
+          aria-expanded={!collapsed}
+          onClick={(event) => {
+            event.preventDefault();
+            onToggleCollapsed();
+          }}
+        >
+          <span className="infra-panel-fold-title">
+            <DownOutlined className="infra-panel-fold-caret" aria-hidden="true" />
+            <Typography.Text strong>{section.title}</Typography.Text>
+          </span>
+          {section.note ? (
+            <Typography.Text type="secondary" className="infra-panel-note">
+              {section.note}
+            </Typography.Text>
+          ) : null}
+        </summary>
+        {section.type === 'KV_TABLE' ? (
+          <KvTable section={section} onCopy={onCopy} sparklineOf={sparklineOf} />
         ) : null}
-      </div>
-      {section.type === 'KV_TABLE' ? (
-        <KvTable section={section} onCopy={onCopy} sparklineOf={sparklineOf} />
-      ) : null}
-      {section.type === 'CHILD_TABLE' ? (
-        <ChildTable
-          section={section}
-          panelKind={panelKind}
-          onCopy={onCopy}
-          onNavigate={onNavigate}
-          colWidths={colWidths}
-          startPanelColumnResize={startPanelColumnResize}
-          resetPanelColumnWidth={resetPanelColumnWidth}
-        />
-      ) : null}
-      {section.type === 'METRICS' ? <Metrics section={section} /> : null}
+        {section.type === 'CHILD_TABLE' ? (
+          <ChildTable
+            section={section}
+            panelKind={panelKind}
+            onCopy={onCopy}
+            onNavigate={onNavigate}
+            colWidths={colWidths}
+            startPanelColumnResize={startPanelColumnResize}
+            resetPanelColumnWidth={resetPanelColumnWidth}
+          />
+        ) : null}
+        {section.type === 'METRICS' ? <Metrics section={section} /> : null}
+      </details>
     </section>
   );
 }

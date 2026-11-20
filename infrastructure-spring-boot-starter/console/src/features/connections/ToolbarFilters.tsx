@@ -19,6 +19,21 @@ import type { ToolbarFiltersProps } from './toolbarFiltersProps';
  */
 export type { ToolbarFiltersProps };
 
+/* 2026-11-20 W3 筛选下拉三件套：多选 Select 统一补 showSearch + optionFilterProp="label"
+   （按中文标签检索，而非裸枚举值）+ popupMatchSelectWidth={false}（长标签弹层不截断，
+   ConfigCenterPage 分组下拉同款）+ maxTagPlaceholder（responsive 折叠出的 +N 悬停
+   列**全**已选值——不只被折叠的那几个，可见+折叠一并给全量口径）。 */
+function collapsedTagSummary<T>(
+  values: readonly T[],
+  labelOf: (value: T) => string,
+) {
+  return (omitted: { label?: unknown }[]) => (
+    <Tooltip title={values.length ? values.map((value) => labelOf(value)).join('、') : undefined}>
+      <span>+{omitted.length}</span>
+    </Tooltip>
+  );
+}
+
 export function ToolbarFilters(props: ToolbarFiltersProps) {
   const {
     CREDENTIAL_STATUS_FILTER_OPTIONS,
@@ -66,6 +81,12 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
   useEffect(() => () => {
     leavingTimersRef.current.forEach((id) => window.clearTimeout(id));
   }, []);
+  // 三件套 +N 悬停摘要的标签口径：与各下拉 options 的 label 同源（枚举全量查表），
+  // 不再复用后端 options——那会退化成「只认出现过的值」。
+  const connectivityLabel = (value: unknown) => (
+    CONNECTIVITY_FILTER_OPTIONS.find((option) => option.value === value)?.label ?? String(value)
+  );
+  const credentialLabel = (value: unknown) => CREDENTIAL_STATUS_LABELS[String(value)] ?? String(value);
   return (
     <>
       {props.filterAllMode ? (
@@ -268,6 +289,10 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                 mode="multiple"
                 allowClear
                 maxTagCount="responsive"
+                showSearch
+                optionFilterProp="label"
+                popupMatchSelectWidth={false}
+                maxTagPlaceholder={collapsedTagSummary(query.environments || [], connectionEnvironmentLabel)}
                 loading={optionsLoading}
                 placeholder="环境"
                 value={query.environments || []}
@@ -279,6 +304,10 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                 mode="multiple"
                 allowClear
                 maxTagCount="responsive"
+                showSearch
+                optionFilterProp="label"
+                popupMatchSelectWidth={false}
+                maxTagPlaceholder={collapsedTagSummary(query.productTypes || [], connectionProductLabel)}
                 loading={optionsLoading}
                 placeholder="产品"
                 value={query.productTypes || []}
@@ -290,6 +319,10 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                 mode="multiple"
                 allowClear
                 maxTagCount="responsive"
+                showSearch
+                optionFilterProp="label"
+                popupMatchSelectWidth={false}
+                maxTagPlaceholder={collapsedTagSummary(query.connectivityStatuses || [], connectivityLabel)}
                 loading={optionsLoading}
                 /*
                  * 2026-11-18：占位符此前只写「状态」，而同一维度在筛选 chips 里叫「连通状态」，
@@ -316,6 +349,10 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                       aria-label="Provider"
                       mode="multiple"
                       allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      popupMatchSelectWidth={false}
+                      maxTagPlaceholder={collapsedTagSummary(query.providerTypes || [], connectionProviderLabel)}
                       loading={optionsLoading}
                       placeholder="Provider"
                       value={query.providerTypes || []}
@@ -326,6 +363,10 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                       aria-label="解析状态"
                       mode="multiple"
                       allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      popupMatchSelectWidth={false}
+                      maxTagPlaceholder={collapsedTagSummary(query.parseStatuses || [], connectionStatusLabel)}
                       loading={optionsLoading}
                       placeholder="解析状态"
                       value={query.parseStatuses || []}
@@ -336,6 +377,10 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                       aria-label="凭据"
                       mode="multiple"
                       allowClear
+                      showSearch
+                      optionFilterProp="label"
+                      popupMatchSelectWidth={false}
+                      maxTagPlaceholder={collapsedTagSummary(query.credentialStatuses || [], credentialLabel)}
                       loading={optionsLoading}
                       placeholder="凭据"
                       value={query.credentialStatuses || []}

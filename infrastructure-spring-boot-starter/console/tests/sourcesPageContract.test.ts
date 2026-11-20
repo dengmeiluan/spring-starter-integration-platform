@@ -191,3 +191,116 @@ test('扫描状态点并入 .infra-dot 通用件（R65 批接）：四态映射 
   assert.ok(!packed.includes('sources-row-dot'), '页内仍残留 sources-row-dot 私有类消费');
   assert.doesNotMatch(css, /\.sources-row-dot[\s.{]/, 'sources.css 仍残留 sources-row-dot 规则定义（迁移后即死样式）');
 });
+
+// ── 2026-11-20 板块打通批次（工蚁 W4）：截断 title / yml 着色 / 规则折叠 / 查连接 ──
+
+/** 注释裁决的改写要在**原文**里核——page 已 stripComments，注释全被抹掉。 */
+const rawPage = readFileSync(
+  new URL('../src/pages/SourcesPage.tsx', import.meta.url),
+  'utf8',
+).replace(/\r\n/g, '\n');
+
+test('截断 title 三处补全：来源名（内容错位修复）/ 契约栏头 / 规则值与命中字段全值', () => {
+  // ① 来源名：b 行内是 ellipsis 的 sourceLabel，title 此前只写扫描状态（悬停看到的是
+  //    另一个字段的内容）。title 必须先给全名，再拼扫描状态与最近成功时间。
+  assert.match(
+    page,
+    /title=\{`\$\{item\.sourceLabel\} · \$\{scanLabel\(item\.scanStatus\)\}/,
+    '来源名 title 没先给全名——还是只报扫描状态（字段错位）',
+  );
+  // ② 契约栏头：sources-contract-title 有 ellipsis（侧栏可拖窄到 260），title 补全名
+  assert.match(
+    page,
+    /className="sources-contract-title" title=\{selected\.sourceLabel\}/,
+    '契约栏头缺 title 全名',
+  );
+  // ③ 规则值：title 与行内渲染同一份 valueText（单一真相，不各拼一遍）
+  assert.match(
+    page,
+    /className="sources-rule-value" title=\{valueText\}>\{valueText\}/,
+    '规则值 title 没与行内同源',
+  );
+  // ④ 命中字段 dd：title 给 join 全串（dd 有 ellipsis，目录行同款口径）
+  assert.match(
+    page,
+    /className="is-mono"\s*title=\{selected\.keywordFields\.length \? selected\.keywordFields\.join\(', '\) : undefined\}/,
+    '命中字段 dd 缺 title 全值',
+  );
+});
+
+test('契约/草稿 yml 着色：逐行 classifyConfigLine，token 三段 + 注释弱化，不破坏折行', () => {
+  // 分词器必须复用 config-center 的纯函数（跨 feature import 是刻意决策：勿下沉勿复制——
+  // 复制一份分词器就是第二真相源）
+  assert.match(
+    page,
+    /import \{ classifyConfigLine \} from '\.\.\/features\/config-center\/configLineTokenize'/,
+    '没复用 classifyConfigLine',
+  );
+  assert.match(page, /const token = classifyConfigLine\(line\);/, '行渲染没走纯函数分类');
+  for (const anchor of ['sources-code-line', 'sources-code-key', 'sources-code-eq', 'sources-code-val']) {
+    assert.ok(page.includes(anchor), `着色渲染缺 token 类 ${anchor}`);
+  }
+  // 两个 pre（契约 + 草稿）都走同一渲染组件；错误态仍给纯文案（提示语不是配置）
+  assert.match(page, /<ContractCodeLines code=\{selected\.contract\} \/>/, '契约 pre 没走着色渲染');
+  assert.match(
+    page,
+    /draftError \? '（先修正上面的问题，再复制）' : <ContractCodeLines code=\{draftToYaml\(/,
+    '草稿 pre 没走着色渲染',
+  );
+  // 折行不被着色破坏：white-space 仍只由 pre 的内联 style 决定（行 span 不自带折行语义）
+  assert.match(page, /whiteSpace: contractWrapped \? 'pre-wrap' : 'pre'/);
+  // 样式侧：值主色/注释与分隔符最弱——token 与 config-center 的 cc-val/cc-eq 同族
+  assert.match(css, /\.sources-code-val\{color:var\(--qh-primary\)\}/, '值不是主色');
+  assert.match(css, /\.sources-code-key\{color:var\(--qh-text-secondary\)\}/, '键不是中性灰');
+  assert.match(css, /\.sources-code-eq\{color:var\(--infra-text-tertiary\)\}/, '分隔符不是最弱档');
+  assert.match(css, /\.sources-code-line\.is-comment\{color:var\(--infra-text-tertiary\)\}/, '注释没有弱化');
+  assert.match(css, /\.sources-code-line\{display:block\}/, '行 span 不承担换行职责会丢行结构');
+});
+
+test('规则列表折叠：≥5 条默认收起为「N 条规则」摘要行（details/summary，无 JS 状态）', () => {
+  assert.ok(packed.includes('constRULE_COLLAPSE_THRESHOLD=5;'), '缺折叠阈值常量（判定与文档共用，不许裸 5');
+  assert.match(packed, /selected\.rules\.length>=RULE_COLLAPSE_THRESHOLD\?\(/, '缺阈值判定——长列表不折叠会占满首屏');
+  assert.match(packed, /<detailsclassName="sources-rule-fold">/, '收起态不是 details/summary 范式');
+  assert.match(packed, /\{selected\.rules\.length\}条规则/, '摘要行没报条数');
+  // 阈值以下直接平铺（不给短列表加无谓的折叠头）
+  assert.match(
+    packed,
+    /RULE_COLLAPSE_THRESHOLD\?\(<details[\s\S]{0,300}?\):\(<SourcesRuleList/,
+    '阈值以下分支没走平铺列表',
+  );
+  // 展开态不持久化：折叠实现里不出现 localStorage（浏览便利不是用户偏好）
+  const foldSlice = page.slice(page.indexOf('RULE_COLLAPSE_THRESHOLD'), page.indexOf('契约是去掉数据的声明原文'));
+  assert.ok(foldSlice.length > 0, '折叠切片定位失败（页面结构变了，请随迁本断言）');
+  assert.doesNotMatch(foldSlice, /localStorage/, '展开态被持久化了——克制');
+  // CSS：折叠头与 guide 折叠同语言（焦点环 + 展开三角）
+  assert.match(css, /\.sources-rule-fold>summary\.sources-rule-fold-summary:focus-visible\{[^}]*box-shadow/, '折叠头缺键盘焦点环');
+  assert.match(css, /\.sources-rule-fold\[open\]>summary\.sources-rule-fold-summary::before\{transform:rotate\(90deg\)\}/, '展开指示三角缺失');
+});
+
+test('规则字段名补等宽：sources-rule-field 显式 mono（机器字段名，目录行同款）', () => {
+  const block = /\.sources-rule-field \{([^}]*)\}/.exec(css);
+  assert.ok(block, '缺 .sources-rule-field 规则块');
+  assert.match(block[1], /font-family: var\(--qh-mono\)/, '机器字段名没有等宽字体');
+});
+
+test('Sources→连接中心两个入口都走 goConnectionsFromSources（统一出口，勿私拼 URL）', () => {
+  assert.match(page, /import \{ goConnectionsFromSources \} from '\.\/crossModuleNav';/, '缺统一跳转出口');
+  assert.match(page, /goConnectionsFromSources\(keyword, navigate\);/, '出口没接 postMessage+navigate 双轨 helper');
+  // 规则项入口：折叠态/平铺态两个消费点都接 lookupConnections
+  assert.equal((page.match(/onLookup=\{lookupConnections\}/g) || []).length, 2, '规则列表两个分支都要接 onLookup');
+  // 规则值 → 检索词的取值策略集中在纯函数（数组取首项/无值不给入口）
+  assert.match(page, /function ruleLookupKeyword\(/, '缺规则值→检索词的取值函数');
+  // 来源行入口：行本体是 button，嵌套动作用 role=button 的 span + 阻断冒泡（否则先触发行选中）
+  assert.match(page, /role="button"[\s\S]{0,400}?lookupConnections\(item\.sourceLabel\)/, '来源行缺次级入口或没走统一出口');
+  assert.match(
+    page,
+    /event\.stopPropagation\(\);\s*lookupConnections\(item\.sourceLabel\);/,
+    '行内入口点击必须阻断冒泡',
+  );
+});
+
+test('旧裁决「不做跳转」已按 2026-11-20 用户令「板块信息打通」改写注释', () => {
+  assert.ok(!rawPage.includes('不做跳转'), '「不做跳转」旧注释残留——裁决已被覆盖，留着会误导下一个人');
+  assert.ok(rawPage.includes('板块信息打通'), '注释没说明新令（板块信息打通）');
+  assert.ok(rawPage.includes('goConnectionsFromSources'), '注释没指向新出口 helper');
+});

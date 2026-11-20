@@ -2,6 +2,7 @@ import { Alert, Button, Drawer, Progress, Spin, Tag, Tooltip, Typography } from 
 import SemanticTag from '../../components/SemanticTag';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import { INFRA_TERMS } from '../../pages/infraTerms.ts';
 import { RESOURCE_SCAN_STAGES, resourceScanStageLabel, scanFailurePresentation, sourceOutcomeStatusText } from './resourceLocatorView.ts';
 
@@ -29,11 +30,14 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
     socketConnected, startResourceRefresh, cancelResourceRefresh, refreshStarting,
     cancellingRefresh,
   } = props;
+  // 2026-11-20 W3：抽屉宽度拖拽+记忆（连接/资源详情抽屉同款接线；键为 Lead 预登记）
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.refreshDrawer.width.v1');
   return (
     <>
-        {/* 2.0.36 交互产品化：从弹窗改右侧抽屉——点遮罩/ESC 即关，不再遮挡全表。 */}
+        {/* 2.0.36 交互产品化：从弹窗改右侧抽屉——点遮罩/ESC 即关，不再遮挡全表。
+            2026-11-20 W3：宽度可拖（左缘手柄，双击复位）。 */}
         <Drawer
-          width="min(720px, 100vw)"
+          width={drawerWidth ?? 'min(720px, 100vw)'}
           title={INFRA_TERMS.refreshSources}
           open={refreshModalOpen}
           onClose={closeRefreshModal}
@@ -81,6 +85,15 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
           )}
           destroyOnHidden
         >
+          <div
+            className="infra-drawer-resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整抽屉宽度，双击恢复默认"
+            title="拖拽调整抽屉宽度；双击恢复默认宽度"
+            onMouseDown={startDrawerResize}
+            onDoubleClick={resetDrawerWidth}
+          />
           {!socketConnected && ['RUNNING', 'STARTING', 'QUEUED'].includes(progress.status) ? (
             <Alert
               type="warning"

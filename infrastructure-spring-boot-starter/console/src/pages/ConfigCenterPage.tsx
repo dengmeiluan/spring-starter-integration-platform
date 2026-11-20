@@ -13,6 +13,7 @@ import { persistConfigView, readPersistedConfigView } from '../features/config-c
 // 两个页面各记各的偏好键，视觉与行为天然一致。
 import { ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
@@ -25,6 +26,10 @@ import {
   type ConfigCenterListSort,
   type ConfigCenterSortField,
 } from '../features/config-center/listSort';
+// 主列表组聚簇（2026-11-20）：默认序（=服务端返回序=分组聚集态）时按 group 聚簇
+// 渲染组头行——检索六入口都在，但纯平铺让「检索得到、读不按组」。聚簇边界在
+// 纯函数里（有单测），页面只接线（聚簇仅在默认序生效，裁决理由见 groupClusters memo）。
+import { clusterEntriesByGroup, isGroupCollapsed } from '../features/config-center/groupCluster';
 import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
@@ -81,6 +86,10 @@ const isFeatureDisabled = (error: unknown): boolean =>
  */
 const GROUP_ALL_VALUE = '全部分组';
 
+/* KeepAlive 二次进入 URL 重读（usePageUrlParamSync）：本页认领键集 = readConfigCenterUrlState
+   认的 cc-* 六键（ns/group/kw/mode/sort/order），键集漂移由 usePageUrlParamSync.test.ts 契约钉住。 */
+const CONFIG_CENTER_URL_KEYS = ['cc-ns', 'cc-group', 'cc-kw', 'cc-mode', 'cc-sort', 'cc-order'];
+
 /**
  * 排序列头按钮的基样式：列头的排版写在 .config-center-list-head 容器上（span 直接继承），
  * button 自带 UA 底色/边框/字体，必须归零才能融进列头（样式文件不在本次改动范围，
@@ -98,6 +107,44 @@ const SORT_HEAD_BUTTON_STYLE: React.CSSProperties = {
   letterSpacing: 'inherit',
   textTransform: 'inherit',
   whiteSpace: 'nowrap',
+  cursor: 'pointer',
+};
+
+/**
+ * 主列表组头行容器（2026-11-20 组聚拢）：与 .config-center-row-wrap 同构
+ * （flex + 12px gap + 右 10px 内边距），让组头右缘的「整组对比」钮与行内
+ * 「与环境对比」钮、列头第四列（84px 尾轨）三线对齐。组头是列表的直接子元素
+ * （不把组包成容器）：包容器会让 `.config-center-list > .config-center-row-wrap`
+ * 的斑马纹直接子选择器全部失配——平铺插入时同组相邻行之间无其它元素，奇偶
+ * 天然交替，跨组首尾即使同纹也被组头隔开，斑马语言不破。
+ */
+const GROUP_HEAD_ROW_STYLE: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'stretch',
+  gap: 12,
+  marginTop: 8,
+  paddingRight: 10,
+};
+
+/**
+ * 组头折叠钮：内联样式对齐 xns 面板组头范式（config-center-xns-head，同文件
+ * xnsGroups.map 内）——▸/▾ 箭头 + 组名（SoftBreakText 软断行）+ 次级条数，
+ * button 归零融入行流（SORT_HEAD_BUTTON_STYLE 同理：UA 底色/边框/字体必须归零）。
+ * 样式文件不在本次范围（样式预算），内联是 xns 组头既有先例。
+ */
+const GROUP_HEAD_TOGGLE_STYLE: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  flex: '1 1 auto',
+  minWidth: 0,
+  padding: '4px 6px',
+  background: 'transparent',
+  border: 0,
+  color: 'inherit',
+  font: 'inherit',
+  fontWeight: 600,
+  textAlign: 'left',
   cursor: 'pointer',
 };
 
@@ -606,6 +653,35 @@ export default function ConfigCenterPage() {
     });
     return `${window.location.origin}${window.location.pathname}${search}#/config-center`;
   }, [activeNamespaceId]);
+  /* KeepAlive 二次进入 URL 重读（2026-11-20）：上方挂载懒初始化（initialView/keyword/
+     listSort/xnsMode 四处 useState 初值里的 readConfigCenterUrlState）只消费首挂载那一次，
+     切 tab 后页面常驻不重挂——连接中心行内「查看配置」跳 cc-* 三键进来时定位全丢。这里
+     监听 hashchange 重读：ns/group/sort 仅在 URL 提供时覆盖（浏览位置语义，缺省保持现状），
+     keyword/mode 一律以 URL 为准（换位置清旧检索 + 深链必退 xns，否则 ns 设置不生效——
+     jumpToGroup「设 ns+设 group+清 keyword」同款范式）。各 setter 即挂载链路同款，
+     条目加载/URL 回写两个 effect 自动跟进。防自覆盖依赖「本页回写走 replaceState 不派发
+     事件」（reactRouterShim 包装同样不派发），机制注记见 usePageUrlParamSync.ts。
+     声明在下方回写 effect 之前：该 effect 的依赖数组要引用 refreshConsumed（渲染期
+     立即求值，先声明才不触发 TDZ）。 */
+  const refreshConsumed = usePageUrlParamSync({
+    keys: CONFIG_CENTER_URL_KEYS,
+    routeHash: '#/config-center',
+    apply: (params) => {
+      const state = readConfigCenterUrlState(params.toString());
+      if (state.namespaceId) {
+        setActiveNamespaceId(state.namespaceId);
+      }
+      if (state.group) {
+        setActiveGroup(state.group);
+      }
+      setKeyword(state.keyword ?? '');
+      setXnsMode(state.mode === 'xns');
+      if (state.sort) {
+        setListSort(state.sort);
+      }
+    },
+  });
+
   useEffect(() => {
     const next = writeConfigCenterUrlSearch(window.location.search, {
       namespaceId: activeNamespaceId ?? undefined,
@@ -617,7 +693,11 @@ export default function ConfigCenterPage() {
     if (next !== window.location.search) {
       window.history.replaceState(null, '', `${window.location.pathname}${next}${window.location.hash}`);
     }
-  }, [activeNamespaceId, activeGroup, keyword, xnsMode, listSort]);
+    // consumed 对齐（P1）：本回写走 replaceState 不派发事件，usePageUrlParamSync 感知
+    // 不到页面状态已变——末尾显式对齐，否则用户页内切命名空间后，他页跳回携带与挂载时
+    // 相同的参数会被同值守卫静默吞掉。幂等：URL 未变时快照相同无副作用。
+    refreshConsumed();
+  }, [activeNamespaceId, activeGroup, keyword, xnsMode, listSort, refreshConsumed]);
   const [xnsLoading, setXnsLoading] = useState(false);
   const [xnsFailed, setXnsFailed] = useState(false);
   /**
@@ -920,6 +1000,43 @@ export default function ConfigCenterPage() {
     }
     return entry.group.toLowerCase().includes(needle);
   }), [sortedEntries, activeGroup, groupFilter]);
+  /*
+   * 2026-11-20：主列表组聚拢（用户实报「配置中心都没按 group 检索」的最后一公里）。
+   *
+   * 默认序（listSort=null，即服务端返回序——分组聚集态）且未选组时，把可见行
+   * 按 group 聚簇渲染**组头行**（组名 + 条数 + 整组对比钮 + 折叠开关）；此前主列表
+   * 纯平铺、每行重复组名，读不按组。两条**自动退化为平铺**的裁决：
+   *   · 用户按 dataId/group/format 排序时（listSort 非空）——**排序语义优先**：
+   *     用户已显式选择按字段排序，聚簇会把排序结果重新按组打散，等于无声撤销排序；
+   *   · 选中分组时（activeGroup 非空）——聚拢自然单组，组头是重复信息（双重标注）。
+   * 聚簇在纯函数 clusterEntriesByGroup 里（有单测），这里只接线。
+   */
+  const groupClusters = useMemo(() => (
+    !listSort && !activeGroup ? clusterEntriesByGroup(visibleEntries) : null
+  ), [visibleEntries, listSort, activeGroup]);
+  /** 每组**首行** → 组头信息（组名/条数）：行渲染时据此在该行前插组头，行集本身不动。 */
+  const groupHeadOfRow = useMemo(() => {
+    if (!groupClusters) {
+      return null;
+    }
+    const map = new Map<ConfigEntry, { group: string; count: number }>();
+    for (const cluster of groupClusters) {
+      map.set(cluster.rows[0], { group: cluster.group, count: cluster.rows.length });
+    }
+    return map;
+  }, [groupClusters]);
+  /** 组折叠态（默认全展开；对齐 xns 面板 collapsedNamespaces：会话性状态，不进 URL/持久化）。 */
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const toggleGroupCollapse = useCallback((group: string) => {
+    setCollapsedGroups((prev) => (
+      prev.includes(group) ? prev.filter((item) => item !== group) : prev.concat(group)
+    ));
+  }, []);
+  // 组折叠是「当前命名空间里这组太长」的操作记忆——切命名空间后同名组（DEFAULT_GROUP
+  // 各环境都有）沿用上一 ns 的折叠态是残留（终审 P2-2）：换 ns 一律回全展开。
+  useEffect(() => {
+    setCollapsedGroups([]);
+  }, [activeNamespaceId]);
   /*
    * 2026-11-19：列表导出 CSV。口径=**当下所见**：普通模式导 visibleEntries
    * （当前排序 + 分组筛选后的行集），xns 模式导 xnsExportRows（分组索引形态）。
@@ -1542,22 +1659,49 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                     </div>
                   )}
                   {collapsed ? null : rowsOfNamespace.slice(0, xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP).map((row) => (
-                    <button
-                      key={`${row.namespaceId}/${row.group}`}
-                      type="button"
-                      className="config-center-row"
-                      onClick={() => {
-                        setActiveNamespaceId(row.namespaceId);
-                        setActiveGroup(row.group);
-                        setKeyword('');
-                      }}
-                    >
-                      <span className="config-center-row-dataid" title={`${row.namespaceId} / ${row.group}`}><SoftBreakText text={row.group} /></span>
-                      {/* 命名空间已在组表头显示，行内不再重复——把宽度留给 group 名（"名字看不全"的直接来源） */}
-                      <span className="config-center-row-group" title={`${row.configCount} 条配置`}>
-                        {row.configCount} 条
-                      </span>
-                    </button>
+                    /*
+                     * 2026-11-20 W8：组行对比直达。xns 面板本来就是「同一 group 撒在几个
+                     * 命名空间」的视图，看到一行想「这组在隔壁环境长什么样」却要先退出
+                     * xns、切 ns、再找右键菜单。行尾补「对比」小钮：把该行 ns 预填为左栏
+                     * （setActiveNamespaceId——GroupDiffDrawer 的 leftNamespaceId 吃的就是
+                     * 它，右侧相邻环境由 drawer 内 suggestRightNamespace 推断，不在此重复
+                     * 推断逻辑），走既有 setGroupDiffGroup/setGroupDiffOpen 链。结构照主列
+                     * 表 config-center-row-wrap + row-diff 先例（行按钮嵌套按钮是无效 ARIA，
+                     * 必须平铺）。namespaces<2 不渲染（没有可对比的对端，渲染即死钮）。
+                     */
+                    <div className="config-center-row-wrap" key={`${row.namespaceId}/${row.group}`}>
+                      <button
+                        type="button"
+                        className="config-center-row"
+                        onClick={() => {
+                          setActiveNamespaceId(row.namespaceId);
+                          setActiveGroup(row.group);
+                          setKeyword('');
+                        }}
+                      >
+                        <span className="config-center-row-dataid" title={`${row.namespaceId} / ${row.group}`}><SoftBreakText text={row.group} /></span>
+                        {/* 命名空间已在组表头显示，行内不再重复——把宽度留给 group 名（"名字看不全"的直接来源） */}
+                        <span className="config-center-row-group" title={`${row.configCount} 条配置`}>
+                          {row.configCount} 条
+                        </span>
+                      </button>
+                      {namespaces.length > 1 ? (
+                        <button
+                          type="button"
+                          className="config-center-row-diff"
+                          title={`整组对比 ${row.group}：${row.namespaceId} 为左栏，右侧按相邻环境预填`}
+                          onClick={() => {
+                            // 左栏预填 = 该行所在 ns（drawer 的 leftNamespaceId 接 activeNamespaceId）；
+                            // 不动 activeGroup/xnsMode——对比是弹层动作，浏览位置不该被它改写。
+                            setActiveNamespaceId(row.namespaceId);
+                            setGroupDiffGroup(row.group);
+                            setGroupDiffOpen(true);
+                          }}
+                        >
+                          对比
+                        </button>
+                      ) : null}
+                    </div>
                   ))}
                   {(() => {
                     const revealed = xnsReveal[nsGroup.namespaceId] ?? XNS_REVEAL_STEP;
@@ -1784,47 +1928,109 @@ const openConfig = useCallback((entry: ConfigEntry) => {
           ) : null}
           {visibleEntries
             // 2026-11-19：吃「排序 + 分组筛选」后的视图（visibleEntries，与导出 CSV 同一份
-            // 行集；排序是"所见序"，与抽屉上/下一条同源）。
+            // 行集；排序是"所见序"，与抽屉上/下一条同源）。组聚拢（2026-11-20）不另立行集：
+            // 组头行插在**组首行前**（groupHeadOfRow 索引），折叠组只渲染组头——
+            // 可见行集与导出 CSV 行集保持同一份（组头行不进导出）。
             // 2026-11-18：输入 group 关键字时列表一并收窄——否则只有左侧树在动，
             // 用户以为「检索没生效」（右侧仍是全部 Data ID）。
-            .map((entry) => (
-              <div key={`${entry.group}/${entry.dataId}`} className="config-center-row-wrap">
-                <button
-                  type="button"
-                  className="config-center-row"
-                  onClick={() => openConfig(entry)}
-                >
-                  <span className="config-center-row-dataid" title={entry.dataId}>
-                    {softBreakPoints(entry.dataId).map((part, partIndex) => (
-                      <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
-                    ))}
-                  </span>
-                  <span className="config-center-row-group" title={entry.group}><SoftBreakText text={entry.group} /></span>
-                  <Space size={6}>
-                    {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
-                    <SemanticTag tone="neutral">{entry.format}</SemanticTag>
-                    {/* 2026-11-19：size 列只在真有值时渲染。列表端点恒返 null
-                        （DefaultInfrastructureConfigCenterService 组装列表时就不填 sizeBytes，
-                        只有读单份原文才有长度），实拍整列「—」是死列白占宽度；
-                        原文长度在内容抽屉里已有展示，这里不伪造数据。 */}
-                    {entry.sizeBytes != null ? (
-                      <Typography.Text type="secondary" className="config-center-row-size">
-                        {entry.sizeBytes} 字符
-                      </Typography.Text>
-                    ) : null}
-                  </Space>
-                </button>
-                {namespaces.length > 1 ? (
+            .map((entry) => {
+              /*
+               * 组头行（2026-11-20 组聚拢）：只在默认序且未选组时出现（groupClusters 为 null
+               * 即平铺，见其 memo 注释的裁决）。样式对齐 xns 面板组头范式（▸/▾ + 组名 +
+               * 次级条数）；右缘「整组对比」钮复用 .config-center-row-diff（84px 尾列对齐），
+               * 入口逻辑与左栏分组右键菜单（group-diff 项）同一条 setGroupDiffGroup 链。
+               */
+              const head = groupHeadOfRow?.get(entry) ?? null;
+              /*
+               * 折叠=**整组行不渲染，组头仍在**。判定必须按**行自己的 group**查
+               * （isGroupCollapsed(entry.group, …)）——首版挂在组首行才有的 head 上
+               * （head ? includes(head.group) : false），非首行 collapsed 恒 false，
+               * 折叠 5 条的组只藏了组首行、其余 4 条照常渲染（2026-11-20 Lead CDP 实测）。
+               * 判定在纯函数里，行为级单测钉死：折叠组每一条都藏，与是否首行无关。
+               */
+              const collapsed = isGroupCollapsed(entry.group, collapsedGroups);
+              const groupHead = head ? (
+                <div key={`group-head/${head.group}`} className="config-center-group-head" style={GROUP_HEAD_ROW_STYLE}>
+                  <button
+                    type="button"
+                    className="config-center-group-head-toggle"
+                    aria-expanded={!collapsed}
+                    onClick={() => toggleGroupCollapse(head.group)}
+                    title={`${head.group}：${head.count} 条配置，点击${collapsed ? '展开' : '收起'}该组`}
+                    style={GROUP_HEAD_TOGGLE_STYLE}
+                  >
+                    <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+                    {/* 长组名与行内分组列同一断行语言（SoftBreakText 软断行，wbr 契约） */}
+                    <span title={head.group}><SoftBreakText text={head.group} /></span>
+                    <span style={{ fontWeight: 400, opacity: 0.7 }}>{head.count} 条</span>
+                  </button>
                   <button
                     type="button"
                     className="config-center-row-diff"
-                    onClick={() => openDiff(entry)}
+                    disabled={namespaces.length < 2}
+                    onClick={() => {
+                      setGroupDiffGroup(head.group);
+                      setGroupDiffOpen(true);
+                    }}
+                    title={namespaces.length < 2
+                      ? '命名空间不足 2 个，没有可对比的对端'
+                      : `整组对比 ${head.group} 与另一命名空间`}
                   >
-                    与环境对比
+                    整组对比…
                   </button>
-                ) : null}
-              </div>
-            ))}
+                </div>
+              ) : null;
+              // 折叠组的组首行：只渲染组头（条数仍在组头上可读）
+              if (head && collapsed) {
+                return groupHead;
+              }
+              // 折叠组的**非首行**：同样不渲染——折叠语义是整组行消失，
+              // 组头由该组首行携带（上一分支），这里只剩把行本身藏掉
+              if (collapsed) {
+                return null;
+              }
+              return (
+                <React.Fragment key={`${entry.group}/${entry.dataId}`}>
+                  {groupHead}
+                  <div className="config-center-row-wrap">
+                    <button
+                      type="button"
+                      className="config-center-row"
+                      onClick={() => openConfig(entry)}
+                    >
+                      <span className="config-center-row-dataid" title={entry.dataId}>
+                        {softBreakPoints(entry.dataId).map((part, partIndex) => (
+                          <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
+                        ))}
+                      </span>
+                      <span className="config-center-row-group" title={entry.group}><SoftBreakText text={entry.group} /></span>
+                      <Space size={6}>
+                        {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
+                        <SemanticTag tone="neutral">{entry.format}</SemanticTag>
+                        {/* 2026-11-19：size 列只在真有值时渲染。列表端点恒返 null
+                            （DefaultInfrastructureConfigCenterService 组装列表时就不填 sizeBytes，
+                            只有读单份原文才有长度），实拍整列「—」是死列白占宽度；
+                            原文长度在内容抽屉里已有展示，这里不伪造数据。 */}
+                        {entry.sizeBytes != null ? (
+                          <Typography.Text type="secondary" className="config-center-row-size">
+                            {entry.sizeBytes} 字符
+                          </Typography.Text>
+                        ) : null}
+                      </Space>
+                    </button>
+                    {namespaces.length > 1 ? (
+                      <button
+                        type="button"
+                        className="config-center-row-diff"
+                        onClick={() => openDiff(entry)}
+                      >
+                        与环境对比
+                      </button>
+                    ) : null}
+                  </div>
+                </React.Fragment>
+              );
+            })}
         </section>
         </div>
       </div>

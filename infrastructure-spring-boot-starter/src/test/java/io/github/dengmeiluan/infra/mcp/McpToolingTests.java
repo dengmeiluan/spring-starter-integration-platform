@@ -22,6 +22,9 @@ import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureVerificationHistoryResultVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVerificationHistoryVO;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import java.util.Arrays;
@@ -30,6 +33,7 @@ import java.util.HashSet;
 import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -153,6 +157,106 @@ public final class McpToolingTests {
             invoker.invoke(writer("infra:resource-locator:config"), "infra_resources", "refresh-single",
                     args("confirm", Boolean.TRUE, "resourceKey", "k1"));
             verify(resources).refreshSingleResource(org.mockito.ArgumentMatchers.eq("k1"), any());
+        }
+
+        // ── 2026-11-20：infra_connections.verification-history（只读校验留档） ──
+        // 与 REST GET /{connectionId}/verification-history 同源：权限同 list 的 CONNECTION_VIEW、
+        // service 直通不翻译；「留档面不可用」（status≠AVAILABLE）与「没校验过」是两个事实。
+
+        @Test
+        void verificationHistoryRejectsWithoutConnectionView() {
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_connections", "verification-history", args("connectionId", "c-1")));
+            verify(connections, never()).verificationHistory(any());
+        }
+
+        @Test
+        void verificationHistoryRequiresConnectionId() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"),
+                            "infra_connections", "verification-history", args()));
+            assertEquals(-32602, ex.getCode(), "connectionId 必填（REST 路径参数的同名参数化）");
+            verify(connections, never()).verificationHistory(any());
+        }
+
+        @Test
+        void verificationHistoryRejectsUnknownArgument() {
+            // 白名单只收 connectionId：keyword/分页是 list 的参数，混进来说明调用端拼错了动作
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"),
+                            "infra_connections", "verification-history",
+                            args("connectionId", "c-1", "keyword", "order")));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(ex.getMessage().contains("keyword"), "实际=" + ex.getMessage());
+            verify(connections, never()).verificationHistory(any());
+        }
+
+        @Test
+        void verificationHistoryInvokesServiceAndReturnsResult() {
+            InfrastructureConnectionVerificationHistoryVO row =
+                    InfrastructureConnectionVerificationHistoryVO.builder()
+                            .connectivityStatus("OK")
+                            .verifiedAt(java.time.Instant.parse("2026-11-20T08:00:00Z"))
+                            .latencyMs(42L).sourceLabel("scheduler").build();
+            InfrastructureVerificationHistoryResultVO vo =
+                    InfrastructureVerificationHistoryResultVO.available(Collections.singletonList(row));
+            when(connections.verificationHistory("c-1")).thenReturn(vo);
+            Object result = invoker.invoke(principal("infra:connection:view"),
+                    "infra_connections", "verification-history", args("connectionId", "c-1"));
+            assertEquals(vo, result, "service 直通（零形状翻译）");
+            verify(connections).verificationHistory("c-1");
+        }
+
+        // ── 2026-11-20：infra_resources.sources（只读来源声明） ──
+
+        private static InfrastructureSourceDescriptorVO source(String sourceId, String label) {
+            return new InfrastructureSourceDescriptorVO(sourceId, label, 10, 5L,
+                    Collections.singletonList("resourceName"), "PREFIX",
+                    Collections.singletonList(new InfrastructureSourceDescriptorVO.Rule(
+                            "environment", "eq", "qa")),
+                    "sources: []", "SUCCESS", "2026-11-20T00:00:00Z");
+        }
+
+        @Test
+        void sourcesRejectsWithoutResourceView() {
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"), "infra_resources", "sources",
+                            args()));
+            verify(resources, never()).sources(any());
+        }
+
+        @Test
+        void sourcesRejectsUnknownArgument() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_resources",
+                            "sources", args("sourceId", "s-1", "keyword", "order")));
+            assertEquals(-32602, ex.getCode(), "白名单只收 sourceId");
+            assertTrue(ex.getMessage().contains("keyword"), "实际=" + ex.getMessage());
+            verify(resources, never()).sources(any());
+        }
+
+        @Test
+        void sourcesInvokesServiceAndFiltersBySourceId() {
+            when(resources.sources(any())).thenReturn(Arrays.asList(
+                    source("s-1", "主数据源"), source("s-2", "备份源")));
+            // 无过滤：全量透传；scope 派生与 search 同款（viewAllowed 恒真、config 随 key 权限）
+            List<?> all = (List<?>) invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "sources", args());
+            assertEquals(2, all.size());
+            ArgumentCaptor<InfrastructureAccessScope> scope =
+                    ArgumentCaptor.forClass(InfrastructureAccessScope.class);
+            verify(resources).sources(scope.capture());
+            assertTrue(scope.getValue().isViewAllowed(), "viewAllowed 已前置校验，恒真");
+
+            // sourceId 精确过滤（MCP 侧内存过滤）；无命中返回空数组而非报错
+            List<?> filtered = (List<?>) invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "sources", args("sourceId", "s-2"));
+            assertEquals(1, filtered.size());
+            assertEquals("s-2", ((InfrastructureSourceDescriptorVO) filtered.get(0)).getSourceId());
+            List<?> none = (List<?>) invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "sources", args("sourceId", "no-such-source"));
+            assertTrue(none.isEmpty(), "「没有这个来源」是正常结果不是错误");
         }
 
         @Test
@@ -439,11 +543,15 @@ public final class McpToolingTests {
         @Test
         void writeActionsAreWhitelistedNotInferred() {
             // 只读动作不能被当成写：误标会让面板显示一个根本不存在的写入口
+            //（2026-11-20 起新增的三个只读 action 一并钉住；同日 keys-list/keys-get
+            // 随密钥台账接入一并钉在只读侧）
             for (String read : Arrays.asList("list", "search", "session", "list-namespaces",
-                    "list-groups", "list-configs", "get-config", "diff")) {
+                    "list-groups", "list-configs", "get-config", "get-configs", "diff",
+                    "verification-history", "sources", "call-stats", "keys-list", "keys-get")) {
                 assertFalse(McpAdminOverview.isWriteAction(read), read + " 是只读动作，不得标成写");
             }
-            for (String write : Arrays.asList("refresh", "refresh-single", "create", "update", "delete")) {
+            for (String write : Arrays.asList("refresh", "refresh-single", "create", "update",
+                    "delete", "keys-rotate", "keys-revoke")) {
                 assertTrue(McpAdminOverview.isWriteAction(write), write + " 必须标成写");
             }
         }
@@ -586,10 +694,40 @@ public final class McpToolingTests {
         @Test
         void resourcesAndPromptsDoNotLeakSecrets() {
             Map<String, Object> overview = McpAdminOverview.of(properties(true), new McpToolRegistry());
-            String rendered = String.valueOf(overview).toLowerCase();
+            // 2026-11-20 起判定范围收窄到资源/提示词面本身：tools[].inputSchema 透传后，
+            // platform_links 的 schema 会合法地出现「password 参数名」（只是入参声明，
+            // 不是凭据值）；敏感**值**的泄漏由 tokenNeverAppearsAnywhereInTheOverview 钉住。
+            String rendered = (String.valueOf(overview.get("resources"))
+                    + String.valueOf(overview.get("resourceTemplates"))
+                    + String.valueOf(overview.get("prompts"))).toLowerCase();
             for (String forbidden : Arrays.asList("password", "secret", "token=", "keyhash")) {
                 assertFalse(rendered.contains(forbidden),
                         "overview 的资源/提示词面泄漏了敏感字段：" + forbidden);
+            }
+        }
+
+        /**
+         * 2026-11-20：tools[].inputSchema 透传（面板工具册消费，前端另批交付）。
+         * schema 必须与 tools/list 协议描述符同一份定义（registry 的 definition 对象），
+         * 不是复制出来的第二套——两套必然漂移。
+         */
+        @Test
+        void overviewToolsCarryInputSchemaIdenticalToTheRegistryDefinition() {
+            McpToolRegistry registry = new McpToolRegistry();
+            Map<String, Object> overview = McpAdminOverview.of(properties(true), registry);
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> tools = (List<Map<String, Object>>) overview.get("tools");
+            assertFalse(tools.isEmpty());
+            for (Map<String, Object> tool : tools) {
+                Map<?, ?> inputSchema = (Map<?, ?>) tool.get("inputSchema");
+                assertNotNull(inputSchema, tool.get("name") + " 的面板行缺 inputSchema");
+                Map<?, ?> properties = (Map<?, ?>) inputSchema.get("properties");
+                assertNotNull(properties, tool.get("name") + " 的 inputSchema 缺 properties");
+                assertTrue(properties.containsKey("action"),
+                        tool.get("name") + " 的 inputSchema 缺 action 路由参数");
+                // 同一份定义对象（不是第二套副本）：与同一 registry 实例的定义逐引用相等
+                assertSame(registry.find(String.valueOf(tool.get("name"))).getInputSchema(),
+                        inputSchema, tool.get("name") + " 的 inputSchema 必须来自 registry 同一份定义");
             }
         }
 
@@ -1580,6 +1718,132 @@ public final class McpToolingTests {
                     "infra_unified_search：schema 条目字段必须与 VO 字段同集（VO 加字段两处同步）");
         }
 
+        // ── 2026-11-20：verification-history / sources 的字段对账 + inputSchema 四同步 ──
+
+        @Test
+        void verificationHistorySchemaMatchesVoFieldByField() throws Exception {
+            // 真实 VO → invoker 返回 → Jackson 序列化（JavaTimeModule：verifiedAt 是 Instant）
+            // ——客户端拿到的 JSON 字段必须被 oneOf 第二支逐字段声明
+            InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+            when(connections.verificationHistory("c-1")).thenReturn(
+                    InfrastructureVerificationHistoryResultVO.available(Collections.singletonList(
+                            InfrastructureConnectionVerificationHistoryVO.builder()
+                                    .connectivityStatus("OK").reasonCode(null)
+                                    .verifiedAt(java.time.Instant.parse("2026-11-20T08:00:00Z"))
+                                    .latencyMs(42L).sourceLabel("scheduler").build())));
+            McpToolInvoker invoker = new McpToolInvoker(null, connections, null);
+            Object data = invoker.invoke(
+                    new McpPrincipal("schema-key",
+                            new HashSet<String>(Arrays.asList("infra:connection:view")), false),
+                    "infra_connections", "verification-history",
+                    Collections.<String, Object>singletonMap("connectionId", "c-1"));
+
+            com.fasterxml.jackson.databind.JsonNode root =
+                    MAPPER.readTree(mapperWithJavaTime().writeValueAsString(data));
+            Set<String> returned = new LinkedHashSet<String>();
+            java.util.Iterator<String> fields = root.fieldNames();
+            while (fields.hasNext()) {
+                returned.add(fields.next());
+            }
+            Map<String, Object> historyBranch = oneOfVariant(registry.find("infra_connections"), 1);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> properties = (Map<String, Object>) historyBranch.get("properties");
+            assertEquals(properties.keySet(), returned,
+                    "infra_connections.verification-history：schema 与 VO 序列化字段必须一致（返回="
+                            + returned + "）");
+
+            com.fasterxml.jackson.databind.JsonNode firstRow = root.get("records").get(0);
+            Set<String> rowFields = new LinkedHashSet<String>();
+            java.util.Iterator<String> rowNames = firstRow.fieldNames();
+            while (rowNames.hasNext()) {
+                rowFields.add(rowNames.next());
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> items = (Map<String, Object>) properties.get("records");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> itemsProperties = (Map<String, Object>) ((Map<String, Object>)
+                    items.get("items")).get("properties");
+            assertEquals(itemsProperties.keySet(), rowFields,
+                    "verification-history 行字段与 VO 序列化字段必须一致（返回=" + rowFields + "）");
+            assertEquals("integer", typeOf(itemsProperties, "latencyMs"));
+            assertEquals("string", typeOf(itemsProperties, "verifiedAt"));
+        }
+
+        @Test
+        void sourcesSchemaMatchesVoFieldsByReflection() {
+            // 反射对账：来源声明行的 schema 字段全集必须与 InfrastructureSourceDescriptorVO
+            // 字段同集（VO 加字段两处同步）；rules 子结构对 Rule 的 field/op/value 同理
+            Map<String, Object> sourcesBranch = oneOfVariant(registry.find("infra_resources"), 2);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> items = (Map<String, Object>) sourcesBranch.get("items");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> itemProperties = (Map<String, Object>) items.get("properties");
+
+            Set<String> voFields = new LinkedHashSet<String>();
+            for (java.lang.reflect.Field field : InfrastructureSourceDescriptorVO.class
+                    .getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    voFields.add(field.getName());
+                }
+            }
+            assertEquals(voFields, itemProperties.keySet(),
+                    "infra_resources.sources：schema 行字段必须与 VO 字段同集（VO 加字段两处同步）");
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> rulesSchema = (Map<String, Object>) itemProperties.get("rules");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> ruleItems = (Map<String, Object>) rulesSchema.get("items");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> ruleProperties = (Map<String, Object>) ruleItems.get("properties");
+            Set<String> ruleFields = new LinkedHashSet<String>();
+            for (java.lang.reflect.Field field : InfrastructureSourceDescriptorVO.Rule.class
+                    .getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    ruleFields.add(field.getName());
+                }
+            }
+            assertEquals(ruleFields, ruleProperties.keySet(), "rules 行字段与 Rule VO 字段同集");
+        }
+
+        /**
+         * inputSchema 四同步的全量回归（2026-11-20 契约补齐的行为锁）：每个 tool.action 的
+         * KNOWN_ARGUMENTS 白名单参数必须都在该工具 inputSchema 的 properties 里声明过。
+         * 补齐前 platform_links 的 id/password/confirm、connections 的 confirm 等只在白名单
+         * 里、schema 未声明——调用方按 schema 填参根本看不到这些字段。
+         */
+        @Test
+        void inputSchemaDeclaresEveryParameterTheInvokerAccepts() {
+            for (McpToolDefinition definition : registry.listDefinitions()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> inputSchema = definition.getInputSchema();
+                @SuppressWarnings("unchecked")
+                Map<String, Object> properties = (Map<String, Object>) inputSchema.get("properties");
+                for (String action : definition.getActions()) {
+                    List<String> known = McpToolInvoker.completionArgumentNames(
+                            definition.getName(), action);
+                    for (String parameter : known) {
+                        assertTrue(properties.containsKey(parameter),
+                                definition.getName() + "." + action + " 的白名单参数 "
+                                        + parameter + " 未在 inputSchema 声明（四同步）");
+                    }
+                }
+            }
+        }
+
+        /**
+         * 新 action 必须同时落在注册表的 action 集（tools/call 的派发门
+         * McpJsonRpcHandler 读 definition.getActions()，缺登记＝运行时 actionUnsupported）。
+         */
+        @Test
+        void newReadOnlyActionsAreRegisteredOnTheirTools() {
+            assertEquals(new LinkedHashSet<String>(Arrays.asList(
+                            "list", "refresh", "verification-history")),
+                    registry.find("infra_connections").getActions());
+            assertEquals(new LinkedHashSet<String>(Arrays.asList(
+                            "search", "refresh-single", "sources")),
+                    registry.find("infra_resources").getActions());
+        }
+
         // ── R21 小工具 ──
 
         /**
@@ -1877,7 +2141,8 @@ public final class McpToolingTests {
             Object result = invoker.invoke(viewer(), "infra_connections", "list",
                     args("pageSize", 20));
             // 信封是手搬字段（见 connectionEnvelope），漂移防线：VO 声明字段 + nextCursor
-            // 必须与返回信封字段同集——少搬=丢数据，多搬=越契约
+            // + credentialScope（2026-11-20 口径回显）必须与返回信封字段同集——
+            // 少搬=丢数据，多搬=越契约
             Set<String> voFields = new LinkedHashSet<String>();
             for (java.lang.reflect.Field field : InfrastructureConnectionListVO.class.getDeclaredFields()) {
                 if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
@@ -1887,7 +2152,8 @@ public final class McpToolingTests {
             Set<String> returned = ((Map<String, Object>) result).keySet();
             Set<String> expected = new LinkedHashSet<String>(voFields);
             expected.add("nextCursor");
-            assertEquals(expected, returned, "信封字段=VO 全字段+nextCursor");
+            expected.add("credentialScope");
+            assertEquals(expected, returned, "信封字段=VO 全字段+nextCursor+credentialScope");
         }
     }
 

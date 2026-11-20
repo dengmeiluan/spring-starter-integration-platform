@@ -212,6 +212,9 @@ public class McpKeyService {
 
         List<String> permissions = normalizePermissions(caller, request.getPermissions());
         List<String> allowedTools = normalizeAllowedTools(request.getAllowedTools());
+        // 2026-11-20：凭据口径（四档）。校验在配额/落库之前——口径是凭据边界，
+        // 拼错值静默落成默认 full 等于把「最宽档」发给以为自己在收紧的签发人。
+        McpCredentialScope credentialScope = requireCredentialScope(request.getCredentialScope());
 
         int rpm = request.getRequestsPerMinute() == null
                 ? Math.min(60, targetRole.getRequestsPerMinute())
@@ -240,6 +243,7 @@ public class McpKeyService {
         record.setSecretEncrypted(cipher.encrypt(secret));
         record.setAllowedTools(allowedTools);
         record.setPermissions(permissions);
+        record.setCredentialScope(credentialScope.wireName());
         record.setRequestsPerMinute(rpm);
         record.setDailyQuota(daily);
         record.setMonthlyQuota(monthly);
@@ -276,6 +280,11 @@ public class McpKeyService {
         }
         if (request.getPermissions() != null) {
             record.setPermissions(normalizePermissions(caller, request.getPermissions()));
+        }
+        // 2026-11-20：口径可原地改（与配额同款「null = 不改」语义）；轮换刻意不碰它
+        //（rotate 保留边界，只换凭据本身）
+        if (StringUtils.hasText(request.getCredentialScope())) {
+            record.setCredentialScope(requireCredentialScope(request.getCredentialScope()).wireName());
         }
         if (request.getRequestsPerMinute() != null) {
             record.setRequestsPerMinute((int) clampQuota("requestsPerMinute",
@@ -997,6 +1006,23 @@ public class McpKeyService {
         }
         return McpKeyException.invalidRequest("role=\"" + role + "\" 无法识别：合法值是 " + valid
                 + "（留空 = 沿用签发人自己的档位）");
+    }
+
+    /**
+     * 口径严格校验（签发/改口径链）：空 = full 默认档；给了就必须命中四档
+     * （报错风格与 {@link #invalidRole} 同款——报文带合法值全集）。
+     */
+    private static McpCredentialScope requireCredentialScope(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return McpCredentialScope.FULL;
+        }
+        McpCredentialScope parsed = McpCredentialScope.parseStrict(raw);
+        if (parsed == null) {
+            throw McpKeyException.invalidRequest("credentialScope=\"" + raw + "\" 无法识别：合法值是 "
+                    + McpCredentialScope.wireNames()
+                    + "（留空 = full 默认档，即现状口径）");
+        }
+        return parsed;
     }
 
     /** 权限串：只收 infra:*，且（非 manage-all 时）不得超出签发人自己拥有的集合。 */

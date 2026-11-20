@@ -697,6 +697,25 @@
   backdrop-filter: blur(8px);
 }
 
+/* 2026-11-20 W3：批量栏收起态——常驻 132px 最小高在收起时归零，只剩一行摘要；
+   收起只藏控件不动勾选（selection 在宿主页）。 */
+.connection-batch-bar.is-collapsed {
+  min-height: 0;
+  padding: 4px 8px;
+}
+
+.connection-batch-collapsed {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connection-batch-collapsed .ant-btn {
+  margin-left: auto;
+}
+
 .connection-batch-summary {
   display: grid;
   flex: 1 1 auto;

@@ -151,11 +151,12 @@ test('field rules mirror the backend @Size limits', () => {
 test('edit surface is a Drawer with DrawerFooter——全站 Modal=0 的补漏（2026-08-31 IAB 走查抓到）', () => {
   // 平台链接新增/编辑此前仍是居中 Modal，与 2.0.36「不要弹窗」用户指令和
   // 2.0.47 全站 Modal=0 收官宣告矛盾。转右侧抽屉：主操作常驻 footer、
-  // 8 字段全高可滚，窄视口 width 钳制生效。
+  // 8 字段全高可滚；2026-11-20 起宽度可拖拽记忆（useResizableDrawer），
+  // 无记忆时回默认 min(640px,100vw)——窄视口钳制由回退串与 hook 的视口平衡钳制承担。
   assert.match(modal, /<Drawer/);
   assert.doesNotMatch(modal, /<Modal[\s>]/);
   assert.match(modal, /DrawerFooter/);
-  assert.match(modal, /width="min\(640px, 100vw\)"/);
+  assert.match(modal, /width=\{drawerWidth \?\? 'min\(640px, 100vw\)'\}/);
   // 提交在途锁：footer 主钮 loading + 取消禁用 + 遮罩/ESC 不可关
   assert.match(modal, /loading=\{submitting\}/);
   assert.match(modal, /disabled=\{submitting\}/);

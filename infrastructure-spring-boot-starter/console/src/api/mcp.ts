@@ -41,6 +41,12 @@ export interface McpToolRow {
   readOnly: boolean;
   actions: string[];
   actionPolicy: McpActionPolicy[];
+  /**
+   * 工具入参定义（tools/list 的 inputSchema 视图，2026-11-20 前端半）。
+   * 类型宽松 Record：页面只读 properties/required 两个约定键，其余原样保留。
+   * 后端透传未上线时缺省——缺省不是错误，页面据「字段在不在」决定整块不渲染。
+   */
+  inputSchema?: Record<string, unknown>;
 }
 
 /**
@@ -141,6 +147,11 @@ export interface McpKeyRecord {
   expired: boolean;
   revoked: boolean;
   allowWrite: boolean;
+  /**
+   * 凭据口径（2026-11-20，后端 McpCredentialScope 的 wireName 同名回显）：
+   * full / endpoint-account / endpoint / meta。缺省按 full 解释（存量 key 零变化）。
+   */
+  credentialScope?: string;
 }
 
 export interface McpCaller {
@@ -279,6 +290,11 @@ export interface McpKeySpecInput {
   dailyQuota: number;
   monthlyQuota: number;
   expiresInDays: number;
+  /**
+   * 凭据口径（2026-11-20）：full（默认）/ endpoint-account / endpoint / meta。
+   * 非法值后端 400 并回四档全集；更新时缺省 = 不改（null 语义），签发缺省 = full。
+   */
+  credentialScope?: string;
 }
 
 /** 签发/轮换响应：`secret` 是**唯一一次**的完整明文。 */

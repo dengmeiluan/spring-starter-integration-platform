@@ -9,6 +9,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
@@ -119,7 +120,7 @@ public class McpResourceReader {
 
         Object payload;
         if (McpResourceRegistry.CONNECTIONS.equals(path)) {
-            payload = connections(query(uri));
+            payload = connections(principal, query(uri));
         } else if (McpResourceRegistry.PLATFORM_LINKS.equals(path)) {
             payload = platformLinks();
         } else if (McpResourceRegistry.RESOURCES.equals(path)) {
@@ -147,7 +148,7 @@ public class McpResourceReader {
 
     // ───────────────────────── 三中心 ─────────────────────────
 
-    private Map<String, Object> connections(Map<String, String> query) {
+    private Map<String, Object> connections(McpPrincipal principal, Map<String, String> query) {
         if (connectionService == null) {
             throw McpException.forbidden("连接中心模块未装配（infrastructure.enabled=false 时不装配）："
                     + "资源 infra://connections 不可用");
@@ -160,7 +161,7 @@ public class McpResourceReader {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         if (list != null && list.getRecords() != null) {
             for (InfrastructureConnectionVO record : list.getRecords()) {
-                rows.add(connectionRow(record));
+                rows.add(connectionRow(record, credentialScope(principal)));
             }
         }
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
@@ -195,7 +196,7 @@ public class McpResourceReader {
         }
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("center", "connections");
-        payload.put("item", connectionRow(matched));
+        payload.put("item", connectionRow(matched, credentialScope(principal)));
         return payload;
     }
 
@@ -341,7 +342,14 @@ public class McpResourceReader {
 
     // ───────────────────────── 白名单组装 ─────────────────────────
 
-    private Map<String, Object> connectionRow(InfrastructureConnectionVO record) {
+    /**
+     * 连接行（白名单组装）。2026-11-20 起凭据坐标两键按调用方 key 的
+     * {@link McpCredentialScope} 裁剪——resources/read（infra://connections[/{id}]）
+     * 与工具面 infra_connections.list 是同一份连接数据，只裁工具面会让资源面变成
+     * 绕过口径的后门。detailFields 本就不在该白名单里，无需处理。
+     */
+    private Map<String, Object> connectionRow(InfrastructureConnectionVO record,
+                                              McpCredentialScope scope) {
         Map<String, Object> row = new LinkedHashMap<String, Object>();
         row.put("connectionId", record.getConnectionId());
         row.put("displayName", record.getDisplayName());
@@ -352,8 +360,8 @@ public class McpResourceReader {
         row.put("namespace", record.getNamespace());
         row.put("group", record.getGroup());
         row.put("dataId", record.getDataId());
-        row.put("endpointSummary", record.getEndpointSummary());
-        row.put("principalSummary", record.getPrincipalSummary());
+        row.put("endpointSummary", scope.revealsEndpoint() ? record.getEndpointSummary() : null);
+        row.put("principalSummary", scope.revealsPrincipal() ? record.getPrincipalSummary() : null);
         row.put("secretState", record.getSecretState() == null ? null : record.getSecretState().name());
         row.put("parseStatus", record.getParseStatus());
         row.put("connectivityStatus", record.getConnectivityStatus());
@@ -455,6 +463,11 @@ public class McpResourceReader {
     }
 
     // ───────────────────────── 小工具 ─────────────────────────
+
+    /** 调用方凭据口径（principal 为 null 的防御路径按 full——与 McpPrincipal 默认档一致）。 */
+    private static McpCredentialScope credentialScope(McpPrincipal principal) {
+        return principal == null ? McpCredentialScope.FULL : principal.getCredentialScope();
+    }
 
     private InfrastructureAccessScope scope(McpPrincipal principal) {
         boolean viewAllowed = principal == null || principal.hasPermission(McpResourceRegistry.RESOURCE_VIEW)

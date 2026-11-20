@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
+import { useState } from 'react';
 import { Button, Checkbox, Dropdown, Radio, Segmented, Select, Space, Tooltip, Typography } from 'antd';
-import { ClearOutlined, CopyOutlined, DownloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { ClearOutlined, CopyOutlined, DownOutlined, DownloadOutlined, SafetyCertificateOutlined, UpOutlined } from '@ant-design/icons';
 import PermissionButton from '../../components/PermissionButton';
 import type { InfrastructureConnectionVO, InfrastructureExportDeduplicationMode, InfrastructureProviderSelectionMode } from '../../api/infrastructure';
 import type { ConnectionSelection } from './connectionSelection';
@@ -83,6 +84,37 @@ export function ConnectionBatchBar(props: ConnectionBatchBarProps): ReactNode {
     props.onInvalidate();
   };
 
+  /* 2026-11-20 W3：批量栏可收起——勾选后这条带 min-height:132px 常驻不可收，
+   * 短视口里挤掉表格行。对齐五页读数带收起范式（头部收起钮 + 一行摘要 + 展开钮；
+   * aria-expanded + 方向图标）。**刻意不用 useChromeCollapse**：该 hook 必写
+   * localStorage 偏好键，而批量栏收起没有预登记键、prefsKeys.ts 本批禁改——
+   * 收起只入会话态即可（刷新回到展开）。收起只藏控件，**不动 selection**
+   * （勾选状态在宿主页，收起/展开零丢失）。 */
+  const [collapsed, setCollapsed] = useState(false);
+
+  if (collapsed) {
+    return (
+      <div className="connection-batch-bar is-collapsed">
+        <div className="connection-batch-collapsed">
+          <SemanticTag tone="info">已选 {selectionCount.toLocaleString()} 项</SemanticTag>
+          <Typography.Text type="secondary" ellipsis>
+            勾选保持不变；批量操作栏已收起
+          </Typography.Text>
+          <Button
+            size="small"
+            type="text"
+            aria-expanded="false"
+            title="展开批量操作栏"
+            icon={<DownOutlined />}
+            onClick={() => setCollapsed(false)}
+          >
+            展开
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="connection-batch-bar">
       {/* 2.0.35：范围选择内聚到导出面板（此前散在列表控制行的 toggle 别扭且抢占视觉） */}
@@ -119,6 +151,15 @@ export function ConnectionBatchBar(props: ConnectionBatchBarProps): ReactNode {
             {selection.mode === 'FILTER_ALL' && selection.excludedIds.length ? (
               <SemanticTag tone="warning">手工排除 {selection.excludedIds.length}</SemanticTag>
             ) : null}
+            {/* W3：收起钮（五页读数带同范式）——收起后只剩一行「已选 N 项」摘要 */}
+            <Button
+              size="small"
+              type="text"
+              aria-expanded="true"
+              title="收起批量操作栏，给表格让出高度（勾选保持不变）"
+              icon={<UpOutlined />}
+              onClick={() => setCollapsed(true)}
+            />
           </Space>
         </div>
         <div className="connection-local-debug-grid">
@@ -146,6 +187,8 @@ export function ConnectionBatchBar(props: ConnectionBatchBarProps): ReactNode {
               <Select
                 aria-label="主 Provider"
                 allowClear
+                showSearch
+                optionFilterProp="label"
                 value={preferredProvider}
                 options={props.providerOptions}
                 placeholder="主 Provider（可选）"

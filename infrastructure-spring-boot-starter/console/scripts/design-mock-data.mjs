@@ -598,45 +598,95 @@ export function tableMetadataMock(resourceKey) {
 }
 
 // ── 服务配置中心（多命名空间 Nacos 配置文件浏览）────────────────────────────
-// 三个命名空间覆盖三种情形：登记过的 qa/prd（配置齐全）、uat（只有 public 分组）、
-// 以及一个「数据面超时」的命名空间——用来把「失败 ≠ 空」这条纪律拍进截图。
+// 三个命名空间覆盖三种情形：登记过的 qa/prd（配置齐全）、uat（只有 public 分组）。
+// 2026-11-20 组聚拢批：qa 从 9 条 5 组扩到 23 条 12 组（单条组/多条组/长名组/
+// DEFAULT_GROUP 大组 5+ 条全覆盖），且**按组聚集排列**——mock 数组序就是预览里
+// 主列表的「服务端返回序（默认序）」，散排会让组聚拢的组头在预览里退化成
+// 一组一头之外的交错态，聚拢/下拉滚动/组头折叠类病就没法在预览复现。
 export const CONFIG_NAMESPACES_MOCK = [
-  { namespaceId: 'ns-qa-0001', namespaceName: 'qa', environment: 'qa', configCount: 6, scope: 'REGISTERED' },
-  { namespaceId: 'ns-prd-0002', namespaceName: 'prd', environment: 'prd', configCount: 4, scope: 'REGISTERED' },
-  { namespaceId: 'ns-uat-0003', namespaceName: 'uat', environment: 'uat', configCount: 2, scope: 'REGISTERED' },
+  { namespaceId: 'ns-qa-0001', namespaceName: 'qa', environment: 'qa', configCount: 23, scope: 'REGISTERED' },
+  { namespaceId: 'ns-prd-0002', namespaceName: 'prd', environment: 'prd', configCount: 7, scope: 'REGISTERED' },
+  { namespaceId: 'ns-uat-0003', namespaceName: 'uat', environment: 'uat', configCount: 3, scope: 'REGISTERED' },
 ];
 
 const CONFIG_ENTRIES = {
   'ns-qa-0001': [
+    // DEFAULT_GROUP 大组（5 条）：组头折叠最需要在预览里能试——大组收起一行、
+    // 展开五行，行为差异一眼可辨。
     { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2480 },
     { dataId: 'quote-trade-service.yml', group: 'DEFAULT_GROUP', format: 'YML', publicGroup: true, sizeBytes: 3120 },
-    { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1890 },
-    { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 4530 },
-    { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 980 },
     { dataId: 'logback-spring.xml', group: 'DEFAULT_GROUP', format: 'XML', publicGroup: true, sizeBytes: 1650 },
-    // 这两条的长组名（R104 用户实报的病类）：真实环境 227 组里 20-30 字符组名
-    // 常态存在，mock 只有短组名时分组列的断行/对齐病**永远不会在预览里暴露**
-    // （2026-11-19 用户截图热修的教训）。从此每轮 design-review/probe/audit
-    // 都带着长组名跑。
-    { dataId: 'hermes-data-coordinator.properties', group: 'ta-hermes-data-coordinator-svc', format: 'PROPERTIES', publicGroup: false, sizeBytes: 3340 },
-    { dataId: 'onshore-commodity-futures-gateway.yml', group: 'onshore-commodity-futures', format: 'YML', publicGroup: false, sizeBytes: 2870 },
     // 这一条在 uat 里没有对应文件——用来给「未配对」状态取证
     { dataId: 'unpaired-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 420 },
+    { dataId: 'quote-market-data.json', group: 'DEFAULT_GROUP', format: 'JSON', publicGroup: true, sizeBytes: 730 },
+    { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1890 },
+    { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 4530 },
+    { dataId: 'clearing-settlement.properties', group: 'CLEARING_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 2210 },
+    { dataId: 'clearing-margin-rules.yml', group: 'CLEARING_GROUP', format: 'YML', publicGroup: false, sizeBytes: 1580 },
+    // 单条组（DB/MONITOR/SMS）：组头「N 条」徽标与折叠钮在 1 条组上的形态
+    { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 980 },
+    { dataId: 'prometheus-metrics.properties', group: 'MONITOR_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 640 },
+    { dataId: 'sms-notify-template.properties', group: 'SMS_CHANNEL_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 510 },
+    { dataId: 'kafka-consumer-quote.properties', group: 'KAFKA_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1240 },
+    { dataId: 'kafka-producer-alert.properties', group: 'KAFKA_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 880 },
+    { dataId: 'redis-quote-cache.properties', group: 'REDIS_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 760 },
+    { dataId: 'redis-session-store.yml', group: 'REDIS_GROUP', format: 'YML', publicGroup: false, sizeBytes: 940 },
+    { dataId: 'dws-market-indicator-daily.yaml', group: 'dws-market-indicator', format: 'YAML', publicGroup: false, sizeBytes: 3100 },
+    { dataId: 'dws-market-indicator-minute.yaml', group: 'dws-market-indicator', format: 'YAML', publicGroup: false, sizeBytes: 2680 },
+    { dataId: 'dws-market-indicator-meta.properties', group: 'dws-market-indicator', format: 'PROPERTIES', publicGroup: false, sizeBytes: 460 },
+    // 长组名（R104 用户实报的病类）：真实环境 227 组里 20-30 字符组名常态存在，
+    // mock 只有短组名时分组列的断行/对齐病**永远不会在预览里暴露**
+    // （2026-11-19 用户截图热修的教训）。从此每轮 design-review/probe/audit
+    // 都带着长组名跑——2026-11-20 起长名组有两族（各 1-2 条），组头上的
+    // 软断行（SoftBreakText）也有了取证对象。
+    { dataId: 'hermes-data-coordinator.properties', group: 'ta-hermes-data-coordinator-svc', format: 'PROPERTIES', publicGroup: false, sizeBytes: 3340 },
+    { dataId: 'risk-control-rules.properties', group: 'ta-quote-risk-control-service', format: 'PROPERTIES', publicGroup: false, sizeBytes: 2410 },
+    { dataId: 'risk-control-thresholds.yml', group: 'ta-quote-risk-control-service', format: 'YML', publicGroup: false, sizeBytes: 1120 },
+    { dataId: 'onshore-commodity-futures-gateway.yml', group: 'onshore-commodity-futures', format: 'YML', publicGroup: false, sizeBytes: 2870 },
   ],
   'ns-prd-0002': [
     { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2510 },
+    { dataId: 'logback-spring.xml', group: 'DEFAULT_GROUP', format: 'XML', publicGroup: true, sizeBytes: 1680 },
     { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1920 },
     { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 4600 },
     { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1010 },
+    { dataId: 'redis-quote-cache.properties', group: 'REDIS_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 790 },
+    { dataId: 'hermes-data-coordinator.properties', group: 'ta-hermes-data-coordinator-svc', format: 'PROPERTIES', publicGroup: false, sizeBytes: 3390 },
   ],
   'ns-uat-0003': [
+    // uat 保持「只有 public 分组」（DEFAULT_GROUP）：这是它作为命名空间形态样本的设定
     { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2100 },
     { dataId: 'feature-flags.json', group: 'DEFAULT_GROUP', format: 'JSON', publicGroup: true, sizeBytes: 620 },
+    { dataId: 'monitoring-agent.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 380 },
   ],
 };
 
 export function configEntriesMock(namespaceId) {
   return CONFIG_ENTRIES[namespaceId] || [];
+}
+
+/**
+ * 分组索引 mock（`GET /config-center/groups`）：从三个命名空间的 entries 聚合出
+ * GroupIndex VO 形态（对齐 src/api/configCenter.ts 的 ConfigGroupRef：
+ * namespaceId / group / configCount / staleAfterMillis）。
+ *
+ * 存在的理由（2026-11-20）：demo 路由表此前没有 /groups——在线演示站上
+ * xns 跨命名空间面板与 ⌘K 跳转面板必落「索引读取失败」，两个检索入口
+ * 在演示里等于不存在。聚合放这里（而不是 demo-backend 内联），测试可以
+ * 直接 import 断言「索引计数 = entries 聚合」不漂移。
+ */
+export function configGroupsMock() {
+  const rows = [];
+  for (const ns of CONFIG_NAMESPACES_MOCK) {
+    const counts = new Map();
+    for (const entry of configEntriesMock(ns.namespaceId)) {
+      counts.set(entry.group, (counts.get(entry.group) || 0) + 1);
+    }
+    for (const [group, configCount] of counts) {
+      rows.push({ namespaceId: ns.namespaceId, group, configCount, staleAfterMillis: 60_000 });
+    }
+  }
+  return rows;
 }
 
 export function configContentMock(namespaceId, group, dataId) {
@@ -957,6 +1007,9 @@ const MCP_KEY_MOCK = [
     expired: false,
     revoked: false,
     allowWrite: false,
+    // 凭据口径（2026-11-20）：外部只读客户端只给连接串——ops-bot 不带该字段（= full，
+    // 验证「full 不渲染徽标」），legacy-dashboard 给 meta（验证最紧档），三态在演示站同屏可见。
+    credentialScope: 'endpoint',
   },
   {
     id: 'kb-opswrite1',
@@ -1040,6 +1093,7 @@ const MCP_KEY_MOCK = [
     expired: true,
     revoked: true,
     allowWrite: false,
+    credentialScope: 'meta',
   },
 ];
 

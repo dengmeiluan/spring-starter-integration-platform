@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Result, Skeleton, Space, Tooltip, Typography } from 'antd';
 import { CopyOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router';
 import {
   KEYWORD_MODES,
   KEYWORD_MODE_HINT,
@@ -15,6 +16,12 @@ import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalet
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import DraftBadge from '../components/DraftBadge';
 import { copyWithManualFallback } from '../utils/manualCopy';
+// 2026-11-20 契约/草稿 yml 着色：复用 config-center 的行分类纯函数 classifyConfigLine
+// （其模块头注释已预留共享；跨 feature import 是刻意决策——为一个纯函数下沉共享层
+// 是过度抽象，两页共用同一分词器即无第二真相源，由 sourcesPageContract 守卫钉住）。
+import { classifyConfigLine } from '../features/config-center/configLineTokenize';
+// 2026-11-20 Sources→连接中心打通（用户令「板块信息打通」）：出口统一在 crossModuleNav。
+import { goConnectionsFromSources } from './crossModuleNav';
 // 2026-11-19 R49 终审 P2-1 补迁：本页 message.useMessage() 迁 notify 单源（ConsoleApp
 // 全局挂载的 NoticeHost 承载）——顶部 message 与左下角 notice 两条反馈链路并存就是
 // 漂移源；文案逐字不变，tone 按语义（R23a 同口径）。
@@ -217,7 +224,94 @@ function GuideBody() {
   );
 }
 
+/**
+ * 契约/草稿 yml 的逐行 token 化渲染（2026-11-20）：此前整块单色（--qh-text），
+ * 键值无区分——契约栏是全页唯一的「约定原文」，键值不分色时读者要自己数冒号。
+ * 行分类复用 config-center 的 classifyConfigLine（纯函数、8 条单测）：注释弱化、
+ * 键中性、分隔符最弱、值主色——色值与 config-center.css 的 cc-key/cc-eq/cc-val
+ * 同族 token（跨页同语言），类名是本页私有的 sources-code-*（见 sources.css）。
+ * 行 span 是 display:block（换行职责），折行开关（infra.sources.wrapLines.v1）
+ * 作用在 pre 的 white-space 上逐行继承——着色不改变折行/横滚行为。
+ */
+function ContractCodeLines({ code }: { code: string }) {
+  return (
+    <>
+      {code.split('\n').map((line, index) => {
+        const token = classifyConfigLine(line);
+        if (token.kind === 'comment') {
+          return <span key={index} className="sources-code-line is-comment">{line}</span>;
+        }
+        if (token.kind === 'kv') {
+          return (
+            <span key={index} className="sources-code-line">
+              <span className="sources-code-key">{token.key}</span>
+              <span className="sources-code-eq">{token.separator}</span>
+              <span className="sources-code-val">{token.value}</span>
+            </span>
+          );
+        }
+        return <span key={index} className="sources-code-line">{line}</span>;
+      })}
+    </>
+  );
+}
+
+/** 规则值 → 单行展示文本。title 与行内渲染共用同一份文本（截断时悬停得全文）。 */
+function ruleValueText(rule: ResourceSourceDescriptor['rules'][number]): string {
+  return Array.isArray(rule.value) ? `[${rule.value.join(', ')}]` : String(rule.value ?? '—');
+}
+
+/**
+ * 规则值 → 连接检索词（作 c-q 子串，取值规则详见 crossModuleNav.goConnectionsFromSources）。
+ * 数组取首个非空项；无值（undefined/null/空串/全空数组）返回 null——没有可检索的
+ * 词就不渲染「查连接」入口，比跳过去一片空结果诚实。
+ */
+function ruleLookupKeyword(rule: ResourceSourceDescriptor['rules'][number]): string | null {
+  if (Array.isArray(rule.value)) {
+    const first = rule.value.find((entry) => String(entry ?? '').trim() !== '');
+    return first === undefined ? null : String(first);
+  }
+  const text = rule.value === undefined || rule.value === null ? '' : String(rule.value).trim();
+  return text || null;
+}
+
+/**
+ * 规则三元组列表（field · op · value）。value 行内 ellipsis、title 给全文；
+ * 每项带「查连接」次级入口（规则值/来源标识 → 连接检索，2026-11-20 板块打通）。
+ */
+function SourcesRuleList({ rules, onLookup }: {
+  rules: ResourceSourceDescriptor['rules'];
+  onLookup: (keyword: string) => void;
+}) {
+  return (
+    <ul className="sources-rule-list">
+      {rules.map((rule) => {
+        const valueText = ruleValueText(rule);
+        const lookupKeyword = ruleLookupKeyword(rule);
+        return (
+          <li key={`${rule.field}-${rule.op}`} className="sources-rule">
+            <span className="sources-rule-field">{rule.field}</span>
+            <span className="sources-rule-op">{rule.op}</span>
+            <span className="sources-rule-value" title={valueText}>{valueText}</span>
+            {lookupKeyword !== null ? (
+              <button
+                type="button"
+                className="sources-lookup"
+                title={`在连接中心检索「${lookupKeyword}」`}
+                onClick={() => onLookup(lookupKeyword)}
+              >
+                查连接
+              </button>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export default function SourcesPage() {
+  const navigate = useNavigate();
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   // 权限三态（同平台链接页）：未加载不报「无权限」，加载失败报「状态不可用」
@@ -328,6 +422,11 @@ export default function SourcesPage() {
   const DIRECTORY_BATCH_SIZE = 12;
   const [directoryLimit, setDirectoryLimit] = useState(DIRECTORY_BATCH_SIZE);
 
+  // 规则折叠阈值（2026-11-20）：每条规则是一行三元组，≥5 条会把契约栏首屏占满——
+  // 默认收起为「N 条规则」摘要行，可展开（details/summary，与接入指引折叠同范式）。
+  // 展开态刻意不持久化：这是浏览便利，不是用户偏好（克制）。
+  const RULE_COLLAPSE_THRESHOLD = 5;
+
   const load = useCallback(async () => {
     setLoading(true);
     setLoadFailed(false);
@@ -392,6 +491,16 @@ export default function SourcesPage() {
       notify(`${label} 已复制`, { tone: 'success' });
     }
   }, []);
+
+  /*
+   * 2026-11-20 板块打通：Sources 的「查连接」两个入口（规则项/来源行次级入口）
+   * 统一走 crossModuleNav.goConnectionsFromSources——内部 postMessage（门户切 tab
+   * 并透传 c-q）+ shim navigate 双轨。keyword 由调用点给出：规则值（glob/组名）
+   * 或 sourceLabel，取值规则见该函数头注释。
+   */
+  const lookupConnections = useCallback((keyword: string) => {
+    goConnectionsFromSources(keyword, navigate);
+  }, [navigate]);
 
   // 切换来源时丢掉上一份草稿：草稿是**这个来源**的规则，带过去会让两边的值互相污染。
   const selectSource = (sourceId: string) => {
@@ -646,14 +755,42 @@ export default function SourcesPage() {
                 >
                   <span className={`sources-row-priority is-${priorityTone(item.priority)}`}>P{item.priority}</span>
                   <span className="sources-row-ident">
-                    <b title={`${scanLabel(item.scanStatus)}${item.lastSuccessAt ? ` · 最近成功 ${item.lastSuccessAt}` : ''}`}>
+                    {/* 2026-11-20 截断修复：b 行内被 ellipsis 的是**来源名**，title
+                        此前却只写扫描状态——悬停看到的是另一字段的内容（错位）。
+                        title 先给全名，再拼扫描状态与最近成功时间。 */}
+                    <b title={`${item.sourceLabel} · ${scanLabel(item.scanStatus)}${item.lastSuccessAt ? ` · 最近成功 ${item.lastSuccessAt}` : ''}`}>
                       <i className={scanDotClass(item.scanStatus)} aria-hidden="true" />
                       {item.sourceLabel}
                     </b>
                     {/* 2026-11-18：sourceId 是 24 位 hex，行内被 ellipsis 截掉约 155px，
                         用户无法看到/核对完整 ID（相邻的 keywordFields 早有 title，这里漏了）。
-                        悬停即得全文，与同页其余截断字段一致。 */}
-                    <em title={item.sourceId}>{item.sourceId}</em>
+                        悬停即得全文，与同页其余截断字段一致。
+                        2026-11-20 板块打通：同一行补「查连接」次级入口——来源标识
+                        （sourceLabel，人读标识；sourceId 是 hex 命不中连接名）→ 连接检索。
+                        行本体是 <button>，HTML 不允许按钮嵌按钮：role=button 的 span +
+                        阻断冒泡/键盘激活（Enter/Space）是行内次级动作的通行做法。 */}
+                    <em title={item.sourceId}>
+                      <span className="sources-row-id">{item.sourceId}</span>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        className="sources-lookup"
+                        title={`在连接中心检索「${item.sourceLabel}」`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          lookupConnections(item.sourceLabel);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            lookupConnections(item.sourceLabel);
+                          }
+                        }}
+                      >
+                        查连接
+                      </span>
+                    </em>
                   </span>
                   <span className="sources-row-fields" title={item.keywordFields.join(' · ')}>
                     {item.keywordFields.length
@@ -666,8 +803,12 @@ export default function SourcesPage() {
                 </button>
               );
             })}
-            {/* 2026-11-19：目录分批出口——只报「还有几个」，不做跳转；
-                间距走内联（样式配额 0），与行内边距同基线。 */}
+            {/* 2026-11-19：目录分批出口——只报「还有几个」；间距走内联（样式配额 0），
+                与行内边距同基线。
+                2026-11-20 注记：本页旧裁决「不做（跨模块）跳转」已被用户新令
+                「板块信息打通」推翻——跳转能力统一落在 crossModuleNav.
+                goConnectionsFromSources（规则项与来源行两个次级入口）；
+                「显示更多」本身仍只展开批次，不承担导航。 */}
             {ordered.length > directoryLimit ? (
               <Button
                 size="small"
@@ -725,7 +866,9 @@ export default function SourcesPage() {
             {selected ? (
               <>
                 <div className="sources-contract-head">
-                  <span className="sources-contract-title">{selected.sourceLabel}</span>
+                  {/* 2026-11-20 截断修复：栏头 ellipsis（侧栏可拖窄到 260，长名必截），
+                      补 title 全名——悬停即得完整来源名。 */}
+                  <span className="sources-contract-title" title={selected.sourceLabel}>{selected.sourceLabel}</span>
                   <Space size={2}>
                     {/* 2026-11-19：折行开关（默认不折，状态记忆）。折行表现走内联 style
                         切换 pre / pre-wrap（CSS 基线已改为 pre）——样式配额 0。 */}
@@ -755,7 +898,7 @@ export default function SourcesPage() {
                   className="sources-contract-code"
                   style={{ whiteSpace: contractWrapped ? 'pre-wrap' : 'pre', wordBreak: contractWrapped ? 'break-word' : 'normal' }}
                 >
-                  {selected.contract}
+                  <ContractCodeLines code={selected.contract} />
                 </pre>
 
                 {/* 匹配规则：生效值 + 可编辑草稿 + 可复制的 yml。
@@ -814,7 +957,12 @@ export default function SourcesPage() {
                     <>
                       <dl className="sources-rule-kv">
                         <dt>命中字段</dt>
-                        <dd className="is-mono">
+                        {/* 2026-11-20 截断修复：dd 有 ellipsis，字段串长时被截——
+                            title 给 join 全值，悬停即得全文（与目录行同款口径）。 */}
+                        <dd
+                          className="is-mono"
+                          title={selected.keywordFields.length ? selected.keywordFields.join(', ') : undefined}
+                        >
                           {selected.keywordFields.length
                             ? selected.keywordFields.join(', ')
                             : '未声明'}
@@ -924,25 +1072,27 @@ export default function SourcesPage() {
                         className="sources-contract-code"
                         style={{ whiteSpace: contractWrapped ? 'pre-wrap' : 'pre', wordBreak: contractWrapped ? 'break-word' : 'normal' }}
                       >
-                        {draftError ? '（先修正上面的问题，再复制）' : draftToYaml(selected.sourceId, draft as RuleDraft)}
+                        {/* 2026-11-20：草稿 yml 与上方契约同一套 token 化着色（错误态
+                            仍给纯文案——那是提示语不是配置）。 */}
+                        {draftError ? '（先修正上面的问题，再复制）' : <ContractCodeLines code={draftToYaml(selected.sourceId, draft as RuleDraft)} />}
                       </pre>
                     </div>
                   )}
                 </section>
                 {selected.rules.length ? (
-                  <ul className="sources-rule-list">
-                    {selected.rules.map((rule) => (
-                      <li key={`${rule.field}-${rule.op}`} className="sources-rule">
-                        <span className="sources-rule-field">{rule.field}</span>
-                        <span className="sources-rule-op">{rule.op}</span>
-                        <span className="sources-rule-value">
-                          {Array.isArray(rule.value)
-                            ? `[${rule.value.join(', ')}]`
-                            : String(rule.value ?? '—')}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                  selected.rules.length >= RULE_COLLAPSE_THRESHOLD ? (
+                    /* 2026-11-20：规则 ≥5 条默认收起为「N 条规则」摘要行（details/summary，
+                       与接入指引折叠同范式，无 JS 状态）；展开态不持久化——刷新回到收起默认。 */
+                    <details className="sources-rule-fold">
+                      <summary className="sources-rule-fold-summary">
+                        {selected.rules.length} 条规则
+                        <em>（默认收起，展开查看全部）</em>
+                      </summary>
+                      <SourcesRuleList rules={selected.rules} onLookup={lookupConnections} />
+                    </details>
+                  ) : (
+                    <SourcesRuleList rules={selected.rules} onLookup={lookupConnections} />
+                  )
                 ) : (
                   <p className="sources-contract-note">该来源未声明额外命中条件：按匹配字段直接命中。</p>
                 )}

@@ -45,4 +45,12 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.mcp.auditColWidths.v1', usedBy: 'McpAccessPage', purpose: '审计表九列列宽记忆（数组，逐列 60–420）' },
   // 2026-11-19 R105：密钥台账卡片/表格双视图偏好（W17 落地，Lead 补登记）
   { key: 'infra.mcp.keyView.v1', usedBy: 'McpAccessPage', purpose: '密钥台账视图偏好（card/table，默认 card）' },
+  // 2026-11-20 续战三批（R116+）：拉伸/收起能力补齐到剩余抽屉与资源面板分节
+  { key: 'infra.connections.exportDrawer.width.v1', usedBy: 'ExportDrawer(useResizableDrawer)', purpose: '导出预检抽屉宽度记忆' },
+  { key: 'infra.locator.refreshDrawer.width.v1', usedBy: 'RefreshSourceDrawer(useResizableDrawer)', purpose: '来源刷新抽屉宽度记忆' },
+  { key: 'infra.locator.sectionsCollapsed.v1', usedBy: 'ResourceDetailPanels', purpose: '详情面板分节收起状态（key=资源类型+节名）' },
+  { key: 'infra.platform-links.editDrawer.width.v1', usedBy: 'PlatformLinkEditModal(useResizableDrawer)', purpose: '链接编辑抽屉宽度记忆' },
+  // 2026-11-20 续战三批波2（W8）：MCP 同页双标补齐——密钥表列宽 + 02 台分栏
+  { key: 'infra.mcp.keyColWidths.v1', usedBy: 'McpAccessPage', purpose: '密钥表格视图两可压轨列宽记忆（数组，逐列 60–420）' },
+  { key: 'infra.mcp.toolsSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '02 工具目录列表↔详情分栏宽度记忆（320–860，双击复位 560）' },
 ];

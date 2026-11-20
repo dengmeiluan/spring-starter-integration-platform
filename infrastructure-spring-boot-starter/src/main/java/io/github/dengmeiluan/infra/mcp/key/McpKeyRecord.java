@@ -46,6 +46,12 @@ public class McpKeyRecord {
 
     private List<String> allowedTools = new ArrayList<String>();
     private List<String> permissions = new ArrayList<String>();
+    /**
+     * 凭据口径（2026-11-20，四档见 {@link McpCredentialScope}）：MCP 连接面按它裁剪
+     * endpointSummary/principalSummary/detailFields 与 reveal/copy 能力位。
+     * null = 存量 key，按 full 解释（默认档，零行为变化）。
+     */
+    private String credentialScope;
 
     private int requestsPerMinute = 60;
     private long dailyQuota = 5000L;
@@ -155,6 +161,8 @@ public class McpKeyRecord {
         view.put("role", role);
         view.put("allowedTools", new ArrayList<String>(allowedTools));
         view.put("permissions", new ArrayList<String>(permissions));
+        // 口径永远回显归一后的 wire 名（null/未知 → full）：面板不必自己解释落库空值
+        view.put("credentialScope", McpCredentialScope.ofStored(credentialScope).wireName());
         view.put("requestsPerMinute", requestsPerMinute);
         view.put("dailyQuota", dailyQuota);
         view.put("monthlyQuota", monthlyQuota);
@@ -207,6 +215,7 @@ public class McpKeyRecord {
         copy.secretEncrypted = secretEncrypted;
         copy.allowedTools = new ArrayList<String>(allowedTools);
         copy.permissions = new ArrayList<String>(permissions);
+        copy.credentialScope = credentialScope;
         copy.requestsPerMinute = requestsPerMinute;
         copy.dailyQuota = dailyQuota;
         copy.monthlyQuota = monthlyQuota;
@@ -303,6 +312,14 @@ public class McpKeyRecord {
 
     public void setPermissions(List<String> permissions) {
         this.permissions = permissions == null ? new ArrayList<String>() : permissions;
+    }
+
+    public String getCredentialScope() {
+        return credentialScope;
+    }
+
+    public void setCredentialScope(String credentialScope) {
+        this.credentialScope = credentialScope;
     }
 
     public int getRequestsPerMinute() {

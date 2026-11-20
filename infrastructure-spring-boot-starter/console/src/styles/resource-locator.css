@@ -465,6 +465,30 @@
   border-top: 0;
 }
 
+/* 2026-11-20 W3：来源结果清单内滚——几十个来源逐行渲染时不再把抽屉撑成长页 */
+.infra-refresh-outcomes {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* 2026-11-20 W3：资源面板分节折叠头（details/summary）——默认展开，收起记忆到
+   infra.locator.sectionsCollapsed.v1；原生 summary 键盘可达，箭头随开合转向。 */
+.infra-panel-section-fold > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.infra-panel-section-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.infra-panel-fold-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.infra-panel-section-fold:not([open]) .infra-panel-fold-caret {
+  transform: rotate(-90deg);
+}
+
 @media (max-width: 640px) {
   /* 搜索组定宽 380px 不收缩（polish.css 后导入同特异性），390 实测整框溢出面板
      ——窄档以页域前缀压过，改满行弹性 */

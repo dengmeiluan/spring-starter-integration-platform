@@ -1714,8 +1714,9 @@ test('2.0.53 第五轮：失败不伪装、加载不撒谎、在途可锚定（�
   assert.match(fieldCopyDrawerSource, /loading=\{copyingFields\}/);
   assert.match(fieldCopyDrawerSource, /if \(copyingFields\) \{/);
   assert.match(fieldCopyDrawerSource, /width="min\(520px, 100vw\)"/);
-  // ⑧ 导出预检抽屉宽度钳制
-  assert.match(exportDrawerSource, /width="min\(1040px, 100vw\)"/);
+  // ⑧ 导出预检抽屉宽度钳制（2026-11-20 W3 随迁：接 useResizableDrawer 后默认宽
+  //    回退仍是同一 min() 钳制；记忆值在 hook 内另有视口平衡钳制）
+  assert.match(exportDrawerSource, /width=\{drawerWidth \?\? 'min\(1040px, 100vw\)'\}/);
 });
 
 test('2.0.53 第三十轮：可疑点 7 透明化——策略阻断徽标自解释+双通道 Tooltip', () => {

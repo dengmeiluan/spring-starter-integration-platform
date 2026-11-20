@@ -180,16 +180,32 @@
 .sources-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 6px; padding-left: 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
 .sources-legend span { display: inline-flex; align-items: center; }
 
+/* 2026-11-20 板块打通：em 改 flex 以在行内承载「查连接」次级入口（hex id + 入口
+   同一行）；省略号职责移交内部文本 span——flex 容器上的 text-overflow 对匿名
+   flex item 不生效，直接留在 em 上会失效。 */
 .sources-row-ident em {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-tag);
   /* 2026-11-15：此处底色是 primary-bg 淡绿（不是白纸面），text-tertiary 对它只有 4.36:1。
      文字在**淡底**上时要再深一档——用 text-secondary（对淡底 6.4:1）。 */
   color: var(--qh-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.sources-row-ident em .sources-row-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 「查连接」次级入口（来源行 role=button 的 span 与规则项的真按钮共用同一套静链样式）：
+   常态三级色不与行内容抢注意力，悬停主色、焦点环可见。 */
+.sources-lookup{font:inherit;font-size:var(--infra-font-size-tag);line-height:1;padding:0;color:var(--qh-text-tertiary);background:transparent;border:0;cursor:pointer;white-space:nowrap;transition:color var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.sources-lookup:hover{color:var(--qh-primary)}
+.sources-lookup:focus-visible{outline:2px solid var(--qh-primary);outline-offset:1px}
 
 .sources-row-fields {
   font-family: var(--qh-mono);
@@ -274,6 +290,17 @@
   white-space: pre;
 }
 
+/* 2026-11-20 契约/草稿 yml 着色：行分类复用 config-center 的 classifyConfigLine
+   （跨 feature import，两页共用同一分词器）。键中性灰/分隔符与注释最弱/值主色——
+   色值与 config-center.css 的 cc-key/cc-eq/cc-val 同族 token（跨页同语言），
+   类名是本页私有 sources-code-*，不跨文件借用。行 span display:block 承担换行，
+   折行/横滚仍由 pre 的 white-space 决定，着色不改变折行行为。 */
+.sources-code-line{display:block}
+.sources-code-line.is-comment{color:var(--infra-text-tertiary)}
+.sources-code-key{color:var(--qh-text-secondary)}
+.sources-code-eq{color:var(--infra-text-tertiary)}
+.sources-code-val{color:var(--qh-primary)}
+
 .sources-rule-list {
   list-style: none;
   margin: 12px 0 0;
@@ -285,7 +312,8 @@
 
 .sources-rule {
   display: grid;
-  grid-template-columns: 96px 48px minmax(0, 1fr);
+  /* 2026-11-20：第 4 列「查连接」次级动作（auto——按内容宽，不挤值列） */
+  grid-template-columns: 96px 48px minmax(0, 1fr) auto;
   gap: 8px;
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-tag);
@@ -293,6 +321,9 @@
 }
 
 .sources-rule-field {
+  /* 2026-11-20：机器字段名显式等宽（目录行 sources-row-fields 同款）——li 上虽有
+     继承来源，显式声明防止未来父级改动悄悄丢掉等宽。 */
+  font-family: var(--qh-mono);
   color: var(--qh-text);
 }
 
@@ -305,6 +336,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 2026-11-20 规则折叠：≥5 条默认收起为「N 条规则」摘要行（details/summary 与接入
+   指引折叠同范式：键盘可达、无 JS 状态）。指示三角/焦点环沿用 guide 折叠的语言。 */
+.sources-rule-fold>summary.sources-rule-fold-summary{display:flex;align-items:baseline;gap:8px;margin:12px 0 0;font-size:var(--infra-font-size-tag);color:var(--qh-text-secondary);cursor:pointer;list-style:none}
+.sources-rule-fold>summary.sources-rule-fold-summary::-webkit-details-marker{display:none}
+.sources-rule-fold>summary.sources-rule-fold-summary::before{content:'›';display:inline-block;width:10px;color:var(--qh-text-tertiary)}
+.sources-rule-fold[open]>summary.sources-rule-fold-summary::before{transform:rotate(90deg)}
+.sources-rule-fold>summary.sources-rule-fold-summary:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--qh-primary);border-radius:var(--infra-radius-sm)}
+.sources-rule-fold>summary em{font-style:normal;font-weight:400;color:var(--qh-text-tertiary)}
+.sources-rule-fold>.sources-rule-list{margin-top:8px}
 
 /* ── 匹配规则：本页唯一可编辑的区块 ────────────────────────────────────────
    规则是这份配置里唯一需要人反复调的东西，所以给它可编辑性；其余（优先级、条件、

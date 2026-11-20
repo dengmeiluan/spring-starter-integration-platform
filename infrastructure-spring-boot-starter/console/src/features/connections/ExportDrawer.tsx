@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Drawer, Space, Table, Tag, Typography, Skeleton } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
+import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import {
   connectionEnvironmentLabel,
   connectionProviderLabel,
@@ -62,6 +63,8 @@ export function ExportDrawer(props: ExportDrawerProps) {
   }>({ open: false, loading: false, result: null });
   // 2026-09-03 行级 loading：点中的「预览」钮转圈，其余行不受影响
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  // 2026-11-20 W3：抽屉宽度拖拽+记忆（连接详情抽屉同款三行接线；键为 Lead 预登记）
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.exportDrawer.width.v1');
   const previewTemplateKey = selectedTemplateTargets?.[0]?.key ?? null;
   const runItemPreview = async (connectionId: string) => {
     if (!previewTemplateKey || !preflight) {
@@ -85,9 +88,10 @@ export function ExportDrawer(props: ExportDrawerProps) {
     <>
   {/* 2.0.36 交互产品化：预检从 1040px 巨弹窗改为右侧抽屉——点遮罩/ESC 即关，
       弹窗遮挡全表且关闭路径单一的"关闭很麻烦"根治（用户指令：不要弹窗）。
-      2.0.53：宽度钳制 100vw——窄视口/iframe 下固定 1040px 溢出出横向滚动。 */}
+      2.0.53：宽度钳制 100vw——窄视口/iframe 下固定 1040px 溢出出横向滚动。
+      2026-11-20 W3：宽度可拖（左缘手柄，双击复位），记忆 infra.connections.exportDrawer.width.v1。 */}
   <Drawer
-    width="min(1040px, 100vw)"
+    width={drawerWidth ?? 'min(1040px, 100vw)'}
     title="本地调试方案 · 导出预检"
     open={preflightOpen}
     footer={(
@@ -117,6 +121,15 @@ export function ExportDrawer(props: ExportDrawerProps) {
       }
     }}
   >
+    <div
+      className="infra-drawer-resize-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="拖拽调整抽屉宽度，双击恢复默认"
+      title="拖拽调整抽屉宽度；双击恢复默认宽度"
+      onMouseDown={startDrawerResize}
+      onDoubleClick={resetDrawerWidth}
+    />
     {preflight ? (
       <div className="connection-preflight">
         <Alert

@@ -373,3 +373,58 @@ test('220：白名单外路径不发消息（防任意路由跳转）', async ()
   assert.equal(postCrossModuleNavToHost('https://evil.example/?x=1'), false);
   assert.equal(posted.length, 0);
 });
+
+/* ===== 2026-11-20 Sources→连接中心打通（用户令「板块信息打通」，推翻 Sources
+   旧裁决「不做跨模块跳转」）。出口 helper 必须同时满足：URL 走接收端已认的 c-q
+   子串约定、postMessage 轨过 CONNECTIONS 白名单、navigate 兜底轨拿到同一 URL。 ===== */
+
+test('sources：goConnectionsFromSources 产出 c-q 子串 URL + from 返回条，双轨都走', async () => {
+  const { goConnectionsFromSources } = await import('../src/pages/crossModuleNav.ts');
+  const posted: Array<[unknown, unknown]> = [];
+  Object.defineProperty(globalThis, 'window', {
+    value: {
+      parent: { postMessage: (payload: unknown, origin: unknown) => posted.push([payload, origin]) },
+      self: {},
+      location: { origin: 'http://quotehub.innodealing.com' },
+    },
+    configurable: true,
+  });
+  const navigated: string[] = [];
+  goConnectionsFromSources('trade_*', (path) => navigated.push(path));
+  // 兜底轨：navigate 拿到的是白名单内路径 + c-q 子串（keyword 原样，不做 glob 展开）
+  assert.equal(navigated.length, 1);
+  assert.ok(navigated[0].startsWith('/infrastructure/connections?'), '目标不是连接中心路径');
+  const search = navigated[0].split('?')[1] || '';
+  assert.equal(new URLSearchParams(search).get('c-q'), 'trade_*');
+  // postMessage 轨：path 过 CONNECTIONS 白名单（白名单外 posted 为空），query 原样透传
+  assert.deepEqual(posted, [[
+    { type: 'infra-console-nav', path: '/infrastructure/connections', query: search },
+    'http://quotehub.innodealing.com',
+  ]]);
+  // 闭环：产出的 query 能被接收端 parseConnectionUrlQuery 完整读回（c-q 与 from 都不丢）
+  const parsed = parseConnectionUrlQuery(search);
+  assert.equal(parsed.keyword, 'trade_*');
+  assert.equal(parsed.from?.path, '/sources');
+  assert.equal(parsed.from?.label, '接入与规则');
+});
+
+test('sources：keyword 剪两侧空白；空 keyword 不产 c-q、仍带 from（出口不因空词崩坏）', async () => {
+  const { goConnectionsFromSources } = await import('../src/pages/crossModuleNav.ts');
+  const posted: Array<[unknown, unknown]> = [];
+  Object.defineProperty(globalThis, 'window', {
+    value: {
+      parent: { postMessage: (payload: unknown, origin: unknown) => posted.push([payload, origin]) },
+      self: {},
+      location: { origin: 'http://x' },
+    },
+    configurable: true,
+  });
+  const navigated: string[] = [];
+  goConnectionsFromSources('  polar_conn  ', (path) => navigated.push(path));
+  assert.equal(new URLSearchParams(navigated[0].split('?')[1] || '').get('c-q'), 'polar_conn', 'keyword 两侧空白要剪掉');
+
+  goConnectionsFromSources('   ', (path) => navigated.push(path));
+  const params = new URLSearchParams(navigated[1].split('?')[1] || '');
+  assert.equal(params.get('c-q'), null, '空 keyword 不该产 c-q');
+  assert.notEqual(params.get('from'), null, 'from 返回条仍在（落点有来路可回）');
+});

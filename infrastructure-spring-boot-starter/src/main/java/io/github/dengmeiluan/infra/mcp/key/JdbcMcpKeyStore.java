@@ -47,6 +47,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + "name VARCHAR(128),"
             + "owner_name VARCHAR(128),"
             + "role_name VARCHAR(32),"
+            + "credential_scope VARCHAR(32),"
             + "key_hash VARCHAR(128),"
             + "secret_encrypted TEXT,"
             + "allowed_tools TEXT,"
@@ -75,26 +76,28 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + ")";
 
     private static final String INSERT_SQL = "INSERT INTO " + TABLE
-            + " (id, prefix, name, owner_name, role_name, key_hash, secret_encrypted, allowed_tools,"
-            + " permissions, requests_per_minute, daily_quota, monthly_quota, enabled, created_at,"
-            + " expires_at, last_used_at, revoked_at, request_count, error_count, tool_counts,"
+            + " (id, prefix, name, owner_name, role_name, credential_scope, key_hash, secret_encrypted,"
+            + " allowed_tools, permissions, requests_per_minute, daily_quota, monthly_quota, enabled,"
+            + " created_at, expires_at, last_used_at, revoked_at, request_count, error_count, tool_counts,"
             + " daily_counts, audit_log, recent_calls, last_tool, window_start, window_count,"
             + " day_key, day_count, month_key, month_count)"
-            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
     private static final String UPDATE_SQL = "UPDATE " + TABLE
-            + " SET prefix=?, name=?, owner_name=?, role_name=?, key_hash=?, secret_encrypted=?,"
-            + " allowed_tools=?, permissions=?, requests_per_minute=?, daily_quota=?, monthly_quota=?,"
-            + " enabled=?, created_at=?, expires_at=?, last_used_at=?, revoked_at=?, request_count=?,"
-            + " error_count=?, tool_counts=?, daily_counts=?, audit_log=?, recent_calls=?, last_tool=?,"
-            + " window_start=?, window_count=?, day_key=?, day_count=?, month_key=?, month_count=?"
+            + " SET prefix=?, name=?, owner_name=?, role_name=?, credential_scope=?, key_hash=?,"
+            + " secret_encrypted=?, allowed_tools=?, permissions=?, requests_per_minute=?,"
+            + " daily_quota=?, monthly_quota=?, enabled=?, created_at=?, expires_at=?, last_used_at=?,"
+            + " revoked_at=?, request_count=?, error_count=?, tool_counts=?, daily_counts=?,"
+            + " audit_log=?, recent_calls=?, last_tool=?, window_start=?, window_count=?,"
+            + " day_key=?, day_count=?, month_key=?, month_count=?"
             + " WHERE id=?";
 
     private static final String SELECT_COLUMNS = "SELECT id, prefix, name, owner_name, role_name,"
-            + " key_hash, secret_encrypted, allowed_tools, permissions, requests_per_minute,"
-            + " daily_quota, monthly_quota, enabled, created_at, expires_at, last_used_at, revoked_at,"
-            + " request_count, error_count, tool_counts, daily_counts, audit_log, recent_calls,"
-            + " last_tool, window_start, window_count, day_key, day_count, month_key, month_count"
+            + " credential_scope, key_hash, secret_encrypted, allowed_tools, permissions,"
+            + " requests_per_minute, daily_quota, monthly_quota, enabled, created_at, expires_at,"
+            + " last_used_at, revoked_at, request_count, error_count, tool_counts, daily_counts,"
+            + " audit_log, recent_calls, last_tool, window_start, window_count, day_key, day_count,"
+            + " month_key, month_count"
             + " FROM " + TABLE;
 
     private final JdbcTemplate jdbc;
@@ -115,6 +118,24 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             // MySQL 8 无 IF NOT EXISTS 语法：索引缺失只影响认证时的全表扫描，不影响正确性
             log.debug("[Infrastructure] infra_mcp_key 索引创建跳过（方言不支持 IF NOT EXISTS）：{}",
                     ex.getMessage());
+        }
+        try {
+            // 2026-11-20 加列：CREATE TABLE IF NOT EXISTS 不会给**已存在**的旧表补列，
+            // 没这列的旧表在读写该列时会整体失败。新表（DDL 已含该列）这里报「列已存在」。
+            // 终审 P2-1：索引缺失只损性能可全吞，但补列失败=该表读写整体失败——
+            // 「列已存在」属预期幂等走 debug，其余（账号无 ALTER 权限/方言拒绝）升 warn
+            // 留线索，别让口径字段静默丢失后才在运行期响亮炸。
+            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN credential_scope VARCHAR(32)");
+        } catch (RuntimeException ex) {
+            String message = ex.getMessage() == null ? "" : ex.getMessage();
+            boolean alreadyExists = message.contains("already exists")
+                    || message.contains("已存在") || message.contains("duplicate column");
+            if (alreadyExists) {
+                log.debug("[Infrastructure] infra_mcp_key 补列 credential_scope 跳过（列已存在）：{}", message);
+            } else {
+                log.warn("[Infrastructure] infra_mcp_key 补列 credential_scope 失败（credential_scope 口径字段"
+                        + "可能不可用，读写该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", message);
+            }
         }
     }
 
@@ -179,6 +200,8 @@ public class JdbcMcpKeyStore implements McpKeyStore {
         record.setName(rs.getString("name"));
         record.setOwner(rs.getString("owner_name"));
         record.setRole(rs.getString("role_name"));
+        // null = 存量 key：保持字段为 null，读取侧按 full 解释（零行为变化）
+        record.setCredentialScope(rs.getString("credential_scope"));
         record.setKeyHash(rs.getString("key_hash"));
         record.setSecretEncrypted(rs.getString("secret_encrypted"));
         record.setAllowedTools(readList(rs.getString("allowed_tools")));
@@ -227,6 +250,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
                 record.getName(),
                 record.getOwner(),
                 record.getRole(),
+                record.getCredentialScope(),
                 record.getKeyHash(),
                 record.getSecretEncrypted(),
                 writeJson(record.getAllowedTools()),

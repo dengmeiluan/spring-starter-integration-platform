@@ -676,3 +676,154 @@ memo 复活。
 - 全过:1729/1728+1跳/lint 0/36 图/18 探针/对齐 0 超差。
 - ⚠坑:页面恢复持久化分组筛选会让「新数据没生效」假象——验 mock 先清
   localStorage 视图态。
+
+## 附章五:续战三批·布局/高亮/group聚拢/打通/全栈(R116-R125,2026-11-20)
+
+> 用户令同前(下拉列表无法展开收起拉伸/名字看不全/扁平化要高亮区分/group 检索/板块打通/全栈做强)。
+> 战法:四斥候(布局/高亮/group+打通/后端)→七工蚁(W1-W7 文件独占)→Lead 收口三跨蚁遗留→兵蚁终审。
+
+### R116 [布局] 下拉三件套+title 补齐 — ✅(W3/W4/W5)
+- 连接中心六个筛选多选+资源中心四个+批量栏主 Provider:showSearch+optionFilterProp+
+  popupMatchSelectWidth=false+maxTagPlaceholder(折叠 +N 悬浮列全已选值);短枚举刻意不动。
+- SearchBox 建议项(三中心主搜共用):option 外层 title+弹宽 360→480——「名字看不全」
+  最直接命中点。Sources 三处 title(来源名 title 内容错位修正:原先悬停显示扫描状态
+  而非名字)+规则值/命中字段全值 title+契约栏头 title。
+- diff 双抽屉 ns 下拉补 showSearch(同抽屉 Data ID 已有=双标修正)。
+
+### R117 [布局] 收起/拉伸能力补齐 — ✅(W3)
+- 连接批量栏(132px 常驻)收起钮:收起态 34px 一行摘要「已选 N 项」,勾选保持
+  (会话级,刻意不落库);CDP 实测 226→34px。
+- 资源详情面板 section 折叠(details/summary 键盘可达,记忆 infra.locator.sectionsCollapsed.v1);
+  ExportDrawer/RefreshSourceDrawer/PlatformLinkEditModal 三抽屉接 useResizableDrawer
+  (prefs 键 Lead 预登记防并行写冲突);RefreshSourceDrawer 来源结果 max-height 内滚。
+
+### R118 [高亮] MCP/Sources 视觉区分接线 — ✅(W1/W4/W5)
+- MCP 四处 JSON 块(示例调用/客户端配置/明文弹窗两段)接 jsonLineTokens 着色
+  (复用 config-center 纯函数+infra-ddl-token-*,零新样式);审计排障包标签/值分色
+  (标签 tertiary);密钥元数据告警档(到期≤7天/失败非零 is-warn);权限串/白名单 chip
+  mono 锚点;scope 页签名/计数/写计数拆节点;check-grid 补 clamp 钳制滚动。
+- Sources 契约/草稿 yml 接 classifyConfigLine 逐行着色(注释最弱/键 secondary/值
+  primary,跨 feature import 该纯函数,其头注释预留的「待下沉」暂不动——surgical);
+  规则字段 mono;规则 ≥5 条折叠为「N 条规则」摘要行。
+- ⌘K 面板对象类型三族色(cyan/violet/purple)分组头+最近使用条目;资源详情抽屉
+  resourceType 徽标接 resourceTypeTone(修同页双色);掩码占位 Text code。
+
+### R119 [group] 主列表组聚拢呈现 — ✅(W2)
+- 「按 group 检索」的最后一公里:检索六入口都在但主表纯平铺——默认序(=服务端
+  分组聚集态)时按组渲染组头行(▾组名软断行+N 条+aria-expanded 折叠开关+「整组
+  对比…」钮复用 GroupDiffDrawer 链);排序时自动退化平铺(排序语义优先,裁决在案);
+  选组时不渲染组头(单组双标)。聚簇纯函数 clusterEntriesByGroup(保插入序/交错归并)。
+- ⭐回炉判例:首版折叠只短路组首行(head 三元式)——折叠 DEFAULT_GROUP(5条)行数
+  23→22 而非 18,**CDP 实测抓到、spec 源码存在性断言没抓住**;修=isGroupCollapsed
+  按行自己的 group 查+非首行 `return null` 短路;spec 升级行为级归约(fake 12 组
+  23 条,折叠断言 23-5=18)+防回潮 doesNotMatch。教训:**行为级断言>源码存在性断言**。
+- mock 扩组:qa 9条5组→23条12组(大组/单条组/长名组),按组聚集重排;demo-backend
+  补 /groups 路由(xns/⌘K 面板预览复活);flat-preview 同款路由 Lead 补。
+- 探针实证:默认序 12 组头全渲染+「全部分组(12)」下拉+折叠链全过。
+
+### R120 [打通] 四条跨板块动线+KeepAlive URL 重读架构修复 — ✅(W3/W4/W7/W1)
+- 连接→配置文件:行右键菜单+详情抽屉 footer「查看配置文件」,VO 坐标(namespaceId/
+  group/dataId)→ cc-ns/cc-group/cc-kw 深链,坐标缺不渲染(诚实降级)。
+- Sources→连接:规则项「查连接」+来源行入口,goConnectionsFromSources 双轨
+  (postMessage 白名单 CONNECTIONS+navigate 兜底)——旧「不做跳转」裁决被用户新令
+  覆盖,注释改写+spec 钉住旧词零残留。
+- 资源→MCP 工具:详情抽屉 footer「用 MCP 查询」→ /mcp?mcp-tool=infra_resources。
+- ⭐架构级修复 KeepAlive URL 重读(W7):壳 KeepAlive(已访问页 display:none 常驻)
+  下跨页跳转参数**二次进入全丢**(挂载懒初始化只读一次——连接↔资源存量链同病)。
+  修=usePageUrlParamSync hook:hashchange 时若本页认领键集快照≠上次消费值且
+  location.hash===本页路由键则重放(routeHash 守卫防隐藏页抢跑——连接/资源共享
+  env/product 键名)。三页接入(连接 c-*/资源 12 键/配置 cc-*),键集-白名单契约
+  双向钉死防漂移。
+- ⭐W1 回炉判例:深链解析首版读 hash 内 query——与本仓 shim 铁律(query 落真实
+  search,reactRouterShim.ts:75)错位:合法跳转(W3 shim navigate)读不到、hash 带
+  query 壳路由失配回退连接页。修=解析源改 location.search+消费后清 search。
+  教训:**新链路的 URL 契约必须先对齐 shim 路由形态再写解析**。
+- MCP 页深链接收(mcp-tab/mcp-tool/mcp-key)补齐:五台此前零 URL 参数。
+
+### R121 [全栈] MCP 工具面三新 action+schema 契约补齐 — ✅(W6)
+- infra_mcp_admin.call-stats(聚合透传:byKey/byTool/byHour 服务端现成只差暴露,
+  limit/offset 刻意不收指路 calls);infra_connections.verification-history(校验
+  轨迹);infra_resources.sources(接入源描述符——「资源为何命中」的第一问)。
+- inputSchema 写参数补齐(confirm/resourceKey/id/linkName/url/account/password/
+  remark/sortNo 首次进 schema——模型此前看不到写动作必需参数必撞 -32602);
+  overview 透传 tools[].inputSchema(前端 02 台参数定义表消费,字段未到不渲染)。
+- mvn 3760/0(基线 3745+15);docs/MCP.md 三行同步(Lead)。
+
+### 续战三批收口 — ✅(2026-11-20,Lead)
+- 门禁:前端 **1800/1799+1跳**/tsc 0/lint 0;后端 **3760/0**;样式预算 8311 随拍
+  (构成注释写明三页并行增量归属)。
+- 回归:18 探针/对齐 0 超差/36 图/暗色 18 图白块率全过;CDP 新面五连验(组聚拢 12
+  组头/折叠 23→18/KeepAlive 重放/批量栏 226→34/MCP 着色)。
+- 兵蚁终审:见下。
+
+## 附章五续:波2·凭据口径/名册/视觉对标/终审(R122-R126,2026-11-20)
+
+> 用户追加三令:①「获取连接时更细维度的权限口径(最多查到连接串/账号,不提供密码)」
+> ②「微信扁平化级别的质感,很多布局和按钮视觉不够」③「罗列的客户端不够全」+
+> 四张 es mcp 实拍标杆图。战法:四图 AI 解析提炼设计语言→W8/W9 并行→W12/W11 串行
+> (McpAccessPage 域排队)→兵蚁终审→W13 回炉。
+
+### R122 [布局] MCP 同页双标补齐 — ✅(W8)
+- 密钥表格视图两可压轨列拖宽(复用审计列柄几何+AUDIT_COL 边界常量,零第二套);
+  02 台列表↔详情分栏拖拽(mcp-split-tools 照 ledger 范式 1fr 6px var(--w),
+  320-860 双击复位 560,窄档手柄隐藏);xns 面板组行「对比」直达(复用相邻环境
+  推断+setGroupDiff 链,ns<2 不渲染)。prefs 两键 Lead 登记(教训:任务书说
+  「已登记」但 Lead 实际没写入=prefsAllowlist 红,登记必须落 Edit 才算数)。
+
+### R123 [全栈] credentialScope 四档凭据口径 — ✅(W9,用户点名最高优先)
+- McpCredentialScope 枚举:full(默认,存量零变化)/endpoint-account(连接串+账号,
+  detailFields 置空+reveal/copy 清空)/endpoint(仅连接串)/meta(纯元数据零凭据)。
+- 流转链:KeyRecord→McpAccessService.storePrincipal→Principal→Invoker 裁剪
+  (list/refresh 两点+信封 credentialScope 回显)+**McpResourceReader 同裁**
+  (W9 主动堵 resources/read 绕过口径的后门)+统一搜索结构性无凭据(测试钉住
+  「往投影加凭据字段必须同步补裁」)。REST 签发/更新收参(非法 400 带四档全集)
+  +key VO 回显;JDBC credential_scope 列+幂等 ALTER。
+- keys 四工具:keys-list/get/rotate/revoke(adminOnly;rotate 明文只随本次响应
+  一次,旧明文立即失效口径保留);26→31 列 JDBC 对账;schema 白名单并集⊇+
+  六 action 精确全等双断言(放松方向没放走真缺口——终审核实)。
+- ⭐判例:裁剪面盘点必须含 resources/read——只裁工具面,资源面就是后门。
+
+### R124 [全栈] 客户端名册 8→23 家+口径消费 — ✅(W12)
+- 新七家全 WebSearch 核实(Gemini CLI/Cline/Roo Code/Zed/Goose/Copilot Agent/
+  JetBrains),宁可少而准(Continue/通义灵码未收);'ui' 新 snippet 形态
+  (Cherry Studio/JetBrains=设置面板步骤卡而非代码块);zed/goose/copilot 三家
+  片段特判;页面+CLI 双侧 id 集 deepEqual 守卫;渐进 8 家+显示全部不动。
+- 前端口径消费五处:签发表单四档单选+动态说明/密钥卡徽标(非 full 才显示)
+  /表格状态列/inspector 概览行(=full 也如实写)/编辑预填+模板签发继承。
+
+### R125 [视觉] MCP 对标 es mcp 四图重塑 — ✅(W11)
+- 标杆语言(四图 AI 解析):单强调色纪律/白底浅灰分层/编号-名称-计数导航/
+  小节眉/pill 三级按钮/code 胶囊/选中竖线/统计大数字/复合行卡。
+- 落地:rail 计数 tabular-nums+在线语义绿;01 台 pipeline 判定**已存在不复制**
+  (mcp-signal-chain 页面注释明令唯一图形化表达,只强化字重);按钮三级 pill
+  全站统一(polish.css 次档白底描边/危险红描边,圆角唯一令牌);权限码/调用
+  工具串浅底胶囊(4px);密钥卡+工具行选中 2px 品牌竖条(**跟 F6 守卫 2px 不跟
+  标杆 3px**——全仓单一语言优先);顺手修 vscode clientConfig servers 键。
+- 探针实证:rail「02工具目录5 组/03客户端23 家/04密钥3 把」/竖线 rgb(11,107,95)
+  /胶囊浅底 4px/次级按钮白底描边/显示全部后新七家在场。
+
+### R126 [终审] 兵蚁终审+回炉 — ✅(兵蚁+W13+Lead)
+- **P0 无**(凭据口径安全面五点逐核全过:rotate 明文仅一次/redacted 无哈希明文/
+  reveal-copy 无旁路);P1×2+P2×2 全修:
+  - P1-1 CSS 预算余量被吃光(W11 把 headroom 当缓冲,8359=8319+40 余量 0
+    守卫退化)→Lead 基线一次到位 8359+约定「不得再动 headroom 吸收增量」;
+  - P1-2 KeepAlive consumed 不随页面回写更新(特定序列跳转参数被静默吞)
+    →W13 refreshConsumed 机制+三页回写点接入+对照双测,顺手修三处 TDZ;
+  - P2-1 JDBC 补列静默吞→「列已存在」debug 其余 warn(读写整表失败的线索);
+  - P2-2 组折叠跨 ns 残留→切 ns 清折叠态。
+- ⭐终审判例:①「测试通过≠守卫活着」——预算守卫绿着但余量 0 已是记录器;
+  ②hook 类修复的 spec 要钉「现状语义不破」对照用例(新旧双态都有测试)。
+
+### 续战三批终态(波1+波2,R116-R126)
+- 门禁:前端 **1809/1808+1跳**(净+80)/tsc 0/lint 0;后端 **3781/0**(净+36);
+  样式预算 8359+40 余量;README 测试数下限 1700+→1800+ 随拍。
+- 回归:18 探针/对齐 0 超差/36 图重拍/暗图 18 张零白块/CDP 十面实测
+  (组聚拢 12 组头/折叠 23→18/批量栏 226→34/KeepAlive 重放/深链 search 形态/
+  JSON·yml 着色/rail 计数/胶囊/竖线/口径表单)。
+- 覆盖用户六令:布局(下拉三件套/收起/拉伸双标清零)/高亮(JSON·yml 着色+胶囊
+  +告警档)/group 检索(组聚拢最后一公里)/打通(四动线+KeepAlive 架构修复)/
+  全栈(credentialScope 四档+keys 四工具+三新 action+schema 契约)/质感
+  (对标四图:pill 三级/编号计数导航/胶囊/竖线/单色纪律)。
+- 未做留档(下批候选):客户端 Continue/通义灵码(形态不稳);流程条复刻
+  (signal-chain 已承载);平台链接密度切换(低价值);资源页筛选 label 裸枚举
+  (运维行话,刻意)。

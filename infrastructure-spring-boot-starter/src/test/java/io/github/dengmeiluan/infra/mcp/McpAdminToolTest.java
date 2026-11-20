@@ -6,6 +6,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyException;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
@@ -35,17 +36,21 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 2026-11-19 刀3：infra_mcp_admin.calls（面向 ADMIN key 的审计查询工具）的契约锁。
+ * 2026-11-19 刀3：infra_mcp_admin（面向 ADMIN key 的审计查询工具）的契约锁。
+ * 2026-11-20 起两个 action：calls（留档分页）+ call-stats（三份聚合）。
  *
  * <p>四条必须钉住的事：
  * <ol>
  *   <li><b>双保险权限门</b>：列表层（tools/list / 服务卡）非 ADMIN 不可见；
  *       执行层（invoker）非 ADMIN 调用被拒——两层独立存在，互不信任；</li>
  *   <li><b>同源语义</b>：筛选/分页/越权判定复用 {@link McpKeyService#calls}
- *       （REST /keys/calls 的同一条链），本测试只验透传，不复制判定；</li>
+ *       （REST /keys/calls 的同一条链），本测试只验透传，不复制判定；
+ *       call-stats 的三份聚合就是该 view 的三个键（summarizeBy* 输出），零第二套口径；</li>
  *   <li><b>参数严格化</b>：window/status 越出 McpCallFilter 取值域、limit 超上限、
- *       offset 为负一律 -32602（静默回落对模型是陷阱——P0 判例）；</li>
- *   <li><b>返回形状</b>：records + total + 翻页/来源诚实位，与 outputSchema 声明一致。</li>
+ *       offset 为负一律 -32602（静默回落对模型是陷阱——P0 判例）；
+ *       call-stats 白名单只收五个筛选位（limit/offset 属于 calls）；</li>
+ *   <li><b>返回形状</b>：records + total + 翻页/来源诚实位（calls）/
+ *       byKey/byTool/byHour + 窗口诚实位（call-stats），与 outputSchema 声明一致。</li>
  * </ol>
  */
 class McpAdminToolTest {
@@ -121,6 +126,36 @@ class McpAdminToolTest {
         view.put("truncated", Boolean.FALSE);
         view.put("source", "persistent");
         view.put("durable", Boolean.TRUE);
+        return view;
+    }
+
+    /** call-stats 视角的 view 形状：calls 的 view + 三份聚合（summarizeBy* 的输出键）。 */
+    private static Map<String, Object> statsView() {
+        Map<String, Object> view = callsView();
+        Map<String, Object> byKey = new LinkedHashMap<String, Object>();
+        byKey.put("keyId", "k-1");
+        byKey.put("keyName", "ops");
+        byKey.put("count", Integer.valueOf(1));
+        byKey.put("failed", Integer.valueOf(0));
+        byKey.put("avgMs", Long.valueOf(42L));
+        byKey.put("maxMs", Long.valueOf(42L));
+        Map<String, Object> byTool = new LinkedHashMap<String, Object>();
+        byTool.put("tool", "infra_connections");
+        byTool.put("method", "tools/call");
+        byTool.put("count", Integer.valueOf(1));
+        byTool.put("failed", Integer.valueOf(0));
+        byTool.put("avgMs", Long.valueOf(42L));
+        byTool.put("maxMs", Long.valueOf(42L));
+        Map<String, Object> byHour = new LinkedHashMap<String, Object>();
+        byHour.put("hour", Long.valueOf(1759999200000L));
+        byHour.put("count", Integer.valueOf(1));
+        byHour.put("failed", Integer.valueOf(0));
+        byHour.put("avgMs", Long.valueOf(42L));
+        byHour.put("maxMs", Long.valueOf(42L));
+        view.put("byKey", Collections.singletonList(byKey));
+        view.put("byTool", Collections.singletonList(byTool));
+        view.put("byHour", Collections.singletonList(byHour));
+        view.put("byKeyScope", "window");
         return view;
     }
 
@@ -329,37 +364,347 @@ class McpAdminToolTest {
         assertEquals(-32602, ex.getCode(), "404 类（keyId 不存在）翻成 INVALID_PARAMS");
     }
 
-    // ───────────────────────── ④ 注册契约（四同步的 schema 半边） ─────────────────────────
+    // ───────────────────────── ④ call-stats（2026-11-20：三份聚合 action） ─────────────────────────
 
-    /** 注册表：只读、唯一 action=calls、inputSchema 七参、outputSchema 声明 records/total。 */
+    /** 执行层：非 ADMIN 调 call-stats 同样 -32003 且不触 keyService（与 calls 同一道硬门）。 */
+    @Test
+    void callStatsNonAdminIsRejectedAtExecutionLayer() {
+        McpKeyService keyService = mock(McpKeyService.class);
+        McpToolInvoker invoker = invoker(keyService);
+        McpException ex = assertThrows(McpException.class, () -> invoker.invoke(
+                principal("infra:connection:view"), "infra_mcp_admin", "call-stats", args()));
+        assertEquals(-32003, ex.getCode(), "call-stats 与 calls 共用 ADMIN 角色门（adminOnly 位是工具级）");
+        verify(keyService, org.mockito.Mockito.never()).calls(any(), any(), any(), any(),
+                any(), any(), any(), any());
+    }
+
+    /**
+     * 正常路径：五个筛选参数原样透传 McpKeyService#calls（同一条链），
+     * 取数窗口取最宽 2000（聚合按窗口行计算，窄窗口的统计是说谎），
+     * 返回三份聚合 + 诚实位（scope/rows/truncated/source/durable）。
+     */
+    @Test
+    void callStatsReturnsThreeAggregatesFromTheSameServiceCall() {
+        McpKeyService keyService = mock(McpKeyService.class);
+        ArgumentCaptor<Integer> limitCaptor = ArgumentCaptor.forClass(Integer.class);
+        ArgumentCaptor<Integer> offsetCaptor = ArgumentCaptor.forClass(Integer.class);
+        when(keyService.calls(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(statsView());
+
+        Map<String, Object> result = (Map<String, Object>) invoker(keyService).invoke(
+                principal(McpKeyPermissions.KEY_MANAGE_ALL), "infra_mcp_admin", "call-stats",
+                args("keyId", "k-1", "window", "24h", "status", "fail", "minMs", 500,
+                        "keyword", "infra_"));
+
+        verify(keyService).calls(any(), org.mockito.ArgumentMatchers.eq("k-1"),
+                limitCaptor.capture(), offsetCaptor.capture(),
+                org.mockito.ArgumentMatchers.eq("infra_"),
+                org.mockito.ArgumentMatchers.eq("24h"),
+                org.mockito.ArgumentMatchers.eq("fail"),
+                org.mockito.ArgumentMatchers.eq(Integer.valueOf(500)));
+        assertEquals(2000, limitCaptor.getValue().intValue(),
+                "聚合窗口取服务端最宽（与 REST 面板同一上限），不随 calls 的 20 默认走");
+        assertEquals(0, offsetCaptor.getValue().intValue(), "聚合不做 offset 翻页");
+
+        // 三份聚合原样透传 view 的三个键（零新口径：summarizeBy* 的输出）
+        assertEquals(1, ((List<?>) result.get("byKey")).size());
+        assertEquals("k-1", ((Map<?, ?>) ((List<?>) result.get("byKey")).get(0)).get("keyId"));
+        assertEquals(1, ((List<?>) result.get("byTool")).size());
+        assertEquals("infra_connections",
+                ((Map<?, ?>) ((List<?>) result.get("byTool")).get(0)).get("tool"));
+        assertEquals(1, ((List<?>) result.get("byHour")).size());
+        assertEquals(Long.valueOf(1759999200000L),
+                ((Map<?, ?>) ((List<?>) result.get("byHour")).get(0)).get("hour"));
+        // 诚实位：窗口内口径必须随聚合一起给出
+        assertEquals("window", result.get("scope"));
+        assertEquals(1, ((Number) result.get("rows")).intValue());
+        assertEquals(Boolean.FALSE, result.get("truncated"));
+        assertEquals("persistent", result.get("source"));
+        assertEquals(Boolean.TRUE, result.get("durable"));
+        assertFalse(result.containsKey("records"), "call-stats 不返回留档行——逐条翻用 calls");
+    }
+
+    /**
+     * 白名单只收五个筛选位：limit/offset 是 calls 的翻页参数（call-stats 聚合窗口
+     * 服务端定死），拼错参数名一律 -32602 带合法参数全集。
+     */
+    @Test
+    void callStatsWhitelistIsTheFiveFilterParamsOnly() {
+        McpKeyService keyService = mock(McpKeyService.class);
+        McpToolInvoker invoker = invoker(keyService);
+        McpPrincipal admin = principal(McpKeyPermissions.KEY_MANAGE_ALL);
+
+        McpException limit = assertThrows(McpException.class, () -> invoker.invoke(admin,
+                "infra_mcp_admin", "call-stats", args("limit", 50)));
+        assertEquals(-32602, limit.getCode(), "limit 不属于 call-stats（聚合不翻页），报错指路 calls");
+        assertTrue(limit.getMessage().contains("limit"));
+
+        McpException typo = assertThrows(McpException.class, () -> invoker.invoke(admin,
+                "infra_mcp_admin", "call-stats", args("keyid", "k-1")));
+        assertEquals(-32602, typo.getCode());
+        assertTrue(typo.getMessage().contains("keyid"));
+
+        // window/status/minMs 的枚举/格式校验与 calls 同一道（共用 helper）
+        McpException badWindow = assertThrows(McpException.class, () -> invoker.invoke(admin,
+                "infra_mcp_admin", "call-stats", args("window", "1d")));
+        assertEquals(-32602, badWindow.getCode());
+
+        verify(keyService, org.mockito.Mockito.never()).calls(any(), any(), any(), any(),
+                any(), any(), any(), any());
+    }
+
+    // ───────────────────────── ④ keys-*：密钥台账四动作（2026-11-20） ─────────────────
+
+    /** 真实密钥面（内存档）：keys-* 与 REST /keys 同一条 McpKeyService 链，这里验链不验桩。 */
+    private static McpKeyService realKeyService() {
+        McpProperties properties = new McpProperties();
+        properties.setEnabled(true);
+        properties.setKeyEncryptionKey("admin-keys-test");
+        return new McpKeyService(properties,
+                new io.github.dengmeiluan.infra.mcp.key.InMemoryMcpKeyStore(),
+                new io.github.dengmeiluan.infra.mcp.key.McpSecretCipher("admin-keys-test"),
+                new McpToolRegistry(), new NoOpInfrastructureAuditLogger());
+    }
+
+    private static McpPrincipal adminKeyPrincipal() {
+        return new McpPrincipal("ops-admin", new HashSet<String>(Arrays.asList(
+                McpKeyPermissions.KEY_MANAGE_ALL, McpKeyPermissions.KEY_ISSUE,
+                McpKeyPermissions.KEY_REVOKE, "infra:connection:view")), false,
+                McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(), "admin-key-record");
+    }
+
+    private static McpKeyService.Issued issueKey(McpKeyService service, String name, String scope) {
+        io.github.dengmeiluan.infra.mcp.key.McpKeySpec spec =
+                new io.github.dengmeiluan.infra.mcp.key.McpKeySpec();
+        spec.setName(name);
+        spec.setPermissions(Arrays.asList("infra:connection:view"));
+        if (scope != null) {
+            spec.setCredentialScope(scope);
+        }
+        return service.issue(new McpKeyService.Caller("ops-admin", new HashSet<String>(Arrays.asList(
+                McpKeyPermissions.KEY_MANAGE_ALL, McpKeyPermissions.KEY_ISSUE,
+                McpKeyPermissions.KEY_REVOKE, "infra:connection:view"))), spec);
+    }
+
+    /** 执行层：四个 keys-* 动作非 ADMIN 一律 -32003，且不触密钥面（与 calls 同一道硬门）。 */
+    @Test
+    void keysActionsRejectNonAdminPrincipalsBeforeTouchingTheStore() {
+        McpKeyService keyService = mock(McpKeyService.class);
+        McpToolInvoker invoker = invoker(keyService);
+        McpPrincipal viewer = principal("infra:connection:view");
+        // 参数按各动作白名单给（未知参数的 -32602 在角色门之前，别让它抢戏）：
+        // keys-list 零参、keys-get 只 keyId、两个写动作 keyId+confirm
+        McpException list = assertThrows(McpException.class, () -> invoker.invoke(viewer,
+                "infra_mcp_admin", "keys-list", args()));
+        assertEquals(-32003, list.getCode(), "keys-list 非 ADMIN 必须 -32003");
+        McpException get = assertThrows(McpException.class, () -> invoker.invoke(viewer,
+                "infra_mcp_admin", "keys-get", args("keyId", "k-1")));
+        assertEquals(-32003, get.getCode(), "keys-get 非 ADMIN 必须 -32003");
+        for (String action : Arrays.asList("keys-rotate", "keys-revoke")) {
+            McpException ex = assertThrows(McpException.class, () -> invoker.invoke(viewer,
+                    "infra_mcp_admin", action, args("keyId", "k-1", "confirm", Boolean.TRUE)));
+            assertEquals(-32003, ex.getCode(), action + " 非 ADMIN 必须 -32003");
+        }
+        verify(keyService, org.mockito.Mockito.never()).list(any());
+        verify(keyService, org.mockito.Mockito.never()).findById(any());
+        verify(keyService, org.mockito.Mockito.never()).rotate(any(), any());
+        verify(keyService, org.mockito.Mockito.never()).revoke(any(), any());
+    }
+
+    @Test
+    void keysListReturnsPagedRedactedLedgerEchoingCredentialScope() {
+        McpKeyService keyService = realKeyService();
+        issueKey(keyService, "cursor-full", null);
+        issueKey(keyService, "cursor-limited", "endpoint-account");
+        issueKey(keyService, "cursor-meta", "meta");
+
+        Map<String, Object> result = (Map<String, Object>) invoker(keyService).invoke(
+                adminKeyPrincipal(), "infra_mcp_admin", "keys-list", args());
+        assertEquals(Integer.valueOf(3), result.get("total"), "全量台账三条");
+        assertEquals(Integer.valueOf(1), result.get("pageNum"));
+        assertEquals(Integer.valueOf(20), result.get("pageSize"), "默认页大小与 calls 同一副（20）");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("records");
+        assertEquals(3, rows.size());
+        Set<String> scopes = new java.util.LinkedHashSet<String>();
+        for (Map<String, Object> row : rows) {
+            assertFalse(row.containsKey("keyHash"), "台账永不回显哈希");
+            assertFalse(row.containsKey("secretEncrypted"), "台账永不回显密文");
+            assertFalse(row.containsKey("secret"), "台账永不回显明文（明文只在 keys-rotate 响应出现一次）");
+            scopes.add(String.valueOf(row.get("credentialScope")));
+        }
+        assertEquals(new HashSet<String>(Arrays.asList("full", "endpoint-account", "meta")),
+                scopes, "keys list 回显 credentialScope（归一后 wire 名）");
+
+        // keyword 过滤（name/owner/prefix 三路）+ 分页
+        Map<String, Object> filtered = (Map<String, Object>) invoker(keyService).invoke(
+                adminKeyPrincipal(), "infra_mcp_admin", "keys-list",
+                args("keyword", "limited"));
+        assertEquals(Integer.valueOf(1), filtered.get("total"), "keyword 命中一条");
+        Map<String, Object> paged = (Map<String, Object>) invoker(keyService).invoke(
+                adminKeyPrincipal(), "infra_mcp_admin", "keys-list",
+                args("pageSize", 2));
+        assertEquals(Integer.valueOf(3), paged.get("total"), "total 是过滤后真值（分页前口径）");
+        assertEquals(2, ((List<?>) paged.get("records")).size(), "pageSize 切片生效");
+    }
+
+    @Test
+    void keysListValidatesPagingBoundsAndRejectsUnknownArguments() {
+        McpToolInvoker invoker = invoker(realKeyService());
+        McpPrincipal admin = adminKeyPrincipal();
+        McpException badSize = assertThrows(McpException.class, () -> invoker.invoke(admin,
+                "infra_mcp_admin", "keys-list", args("pageSize", 201)));
+        assertEquals(-32602, badSize.getCode(), "pageSize 上限 200 超限报错而非静默收敛");
+        McpException badPage = assertThrows(McpException.class, () -> invoker.invoke(admin,
+                "infra_mcp_admin", "keys-list", args("pageNum", 0)));
+        assertEquals(-32602, badPage.getCode(), "pageNum ≥ 1");
+        McpException typo = assertThrows(McpException.class, () -> invoker.invoke(admin,
+                "infra_mcp_admin", "keys-list", args("pagenum", 1)));
+        assertEquals(-32602, typo.getCode(), "未知参数名被 KNOWN_ARGUMENTS 白名单拦下（四同步之一）");
+        assertTrue(typo.getMessage().contains("pagenum"));
+    }
+
+    @Test
+    void keysGetReturnsSingleRedactedRecordAndUnknownKeyIsInvalidParams() {
+        McpKeyService keyService = realKeyService();
+        McpKeyService.Issued issued = issueKey(keyService, "single", "endpoint");
+
+        Map<String, Object> result = (Map<String, Object>) invoker(keyService).invoke(
+                adminKeyPrincipal(), "infra_mcp_admin", "keys-get",
+                args("keyId", issued.getRecord().getId()));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) result.get("key");
+        assertEquals(issued.getRecord().getId(), row.get("id"));
+        assertEquals("endpoint", row.get("credentialScope"), "keys-get 回显 credentialScope");
+        assertFalse(row.containsKey("keyHash"));
+
+        McpException missing = assertThrows(McpException.class, () ->
+                invoker(keyService).invoke(adminKeyPrincipal(), "infra_mcp_admin", "keys-get",
+                        args("keyId", "no-such-key")));
+        assertEquals(-32602, missing.getCode(), "404 翻译成 -32602（与 calls 的 keyId 判例同款）");
+        assertTrue(missing.getMessage().contains("no-such-key"));
+
+        McpException noId = assertThrows(McpException.class, () ->
+                invoker(keyService).invoke(adminKeyPrincipal(), "infra_mcp_admin", "keys-get", args()));
+        assertEquals(-32602, noId.getCode(), "keyId 必填");
+    }
+
+    @Test
+    void keysRotateRequiresConfirmAndReturnsSecretExactlyOnce() {
+        McpKeyService keyService = realKeyService();
+        McpKeyService.Issued issued = issueKey(keyService, "rotating", "endpoint-account");
+        String keyId = issued.getRecord().getId();
+
+        McpException noConfirm = assertThrows(McpException.class, () ->
+                invoker(keyService).invoke(adminKeyPrincipal(), "infra_mcp_admin", "keys-rotate",
+                        args("keyId", keyId)));
+        assertEquals(-32602, noConfirm.getCode(), "rotate 是写动作：confirm=true 显式确认");
+
+        Map<String, Object> rotated = (Map<String, Object>) invoker(keyService).invoke(
+                adminKeyPrincipal(), "infra_mcp_admin", "keys-rotate",
+                args("keyId", keyId, "confirm", Boolean.TRUE));
+        String secret = String.valueOf(rotated.get("secret"));
+        assertTrue(secret.startsWith(McpKeyRecord.PLAINTEXT_PREFIX),
+                "新明文只随本次响应出现一次（对齐 REST no-store 纪律）");
+        assertNull(keyService.authenticate(issued.getSecret()), "旧明文立即失效（哈希已被替换）");
+        assertNotNull(keyService.authenticate(secret), "新明文可认证");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) rotated.get("key");
+        assertEquals("endpoint-account", row.get("credentialScope"), "轮换保留口径边界");
+        assertFalse(row.containsKey("keyHash"));
+    }
+
+    @Test
+    void keysRevokeRequiresConfirmAndDisablesTheKey() {
+        McpKeyService keyService = realKeyService();
+        McpKeyService.Issued issued = issueKey(keyService, "revoking", null);
+
+        McpException noConfirm = assertThrows(McpException.class, () ->
+                invoker(keyService).invoke(adminKeyPrincipal(), "infra_mcp_admin", "keys-revoke",
+                        args("keyId", issued.getRecord().getId())));
+        assertEquals(-32602, noConfirm.getCode(), "revoke 是写动作：confirm=true 显式确认");
+
+        Map<String, Object> result = (Map<String, Object>) invoker(keyService).invoke(
+                adminKeyPrincipal(), "infra_mcp_admin", "keys-revoke",
+                args("keyId", issued.getRecord().getId(), "confirm", Boolean.TRUE));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) result.get("key");
+        assertEquals(Boolean.FALSE, row.get("enabled"), "撤销后 enabled=false");
+        assertNotNull(row.get("revokedAt"), "撤销记录 revokedAt（审计事实）");
+        assertNull(keyService.authenticate(issued.getSecret()), "撤销后明文不再可认证");
+    }
+
+    // ───────────────────────── ⑤ 注册契约（四同步的 schema 半边） ─────────────────────────
+
+    /**
+     * 注册表：adminOnly、action={calls, call-stats, keys-list, keys-get, keys-rotate,
+     * keys-revoke}、readOnly=false（2026-11-20 起 keys-rotate/revoke 是写动作）、
+     * inputSchema 覆盖六动作参数并集、outputSchema 按 action 分 six-variant oneOf。
+     */
     @Test
     void registryDeclaresReadOnlyCallsActionAndAlignedSchemas() {
         McpToolRegistry registry = new McpToolRegistry();
         McpToolDefinition definition = registry.find("infra_mcp_admin");
         assertNotNull(definition, "infra_mcp_admin 必须已注册");
-        assertTrue(definition.isReadOnly(), "纯只读——审计查询没有写动作，写确认纪律不适用");
+        assertFalse(definition.isReadOnly(),
+                "keys-rotate/keys-revoke 是写动作——readOnly 位如实标 false（协议 annotations 同源）");
         assertTrue(definition.isAdminOnly(), "定义位必须标记 adminOnly（列表/执行层读同一个位）");
-        assertEquals(Collections.singleton("calls"), definition.getActions());
+        assertEquals(new HashSet<String>(Arrays.asList(
+                        "calls", "call-stats", "keys-list", "keys-get", "keys-rotate", "keys-revoke")),
+                definition.getActions());
 
         Map<String, Object> inputSchema = definition.getInputSchema();
         @SuppressWarnings("unchecked")
         Map<String, Object> properties = (Map<String, Object>) inputSchema.get("properties");
         for (String parameter : Arrays.asList(
-                "keyId", "window", "status", "minMs", "keyword", "limit", "offset")) {
+                "keyId", "window", "status", "minMs", "keyword", "limit", "offset",
+                "pageNum", "pageSize", "confirm")) {
             assertTrue(properties.containsKey(parameter),
                     "inputSchema 缺参数 " + parameter + "（与 KNOWN_ARGUMENTS 四同步）");
         }
-        // KNOWN_ARGUMENTS 与 inputSchema 同集：completion 候选读的就是 KNOWN_ARGUMENTS，
-        // 两处集合不相等说明四同步漏了一边
-        Set<String> declared = new HashSet<String>(properties.keySet());
-        declared.remove("action");
-        assertEquals(declared, new HashSet<String>(
-                        McpToolInvoker.completionArgumentNames("infra_mcp_admin", "calls")),
-                "completion 候选（读 KNOWN_ARGUMENTS）与 inputSchema 声明必须同集");
+        // 2026-11-20 起 schema 是六动作参数**并集**（calls/call-stats/keys-*），
+        // 「schema 声明 ⊇ 每个动作的白名单」才是可持续的对账方向——要求全等会让
+        // keys-list 的 pageNum 挤进 calls 的白名单（那是越权放宽）。
+        for (String action : Arrays.asList("calls", "call-stats",
+                "keys-list", "keys-get", "keys-rotate", "keys-revoke")) {
+            for (String parameter : McpToolInvoker.completionArgumentNames("infra_mcp_admin", action)) {
+                assertTrue(properties.containsKey(parameter),
+                        "infra_mcp_admin." + action + " 白名单参数 " + parameter + " 未在 inputSchema 声明");
+            }
+        }
+        // calls 侧白名单仍然只收审计查询七个参数（keys 的分页/确认位不得混入）
+        assertEquals(new HashSet<String>(Arrays.asList(
+                        "keyId", "window", "status", "minMs", "keyword", "limit", "offset")),
+                new HashSet<String>(McpToolInvoker.completionArgumentNames("infra_mcp_admin", "calls")),
+                "calls 白名单只收审计查询参数");
+        // call-stats 侧：白名单是 calls 的五个筛选位子集，inputSchema 已全部声明
+        assertEquals(new HashSet<String>(Arrays.asList(
+                "keyId", "window", "status", "minMs", "keyword")),
+                new HashSet<String>(McpToolInvoker.completionArgumentNames(
+                        "infra_mcp_admin", "call-stats")),
+                "call-stats 白名单只收五个筛选位（limit/offset 属于 calls）");
+        // keys-* 侧白名单（2026-11-20）：台账分页 / 单查 / 写确认
+        assertEquals(new HashSet<String>(Arrays.asList("keyword", "pageNum", "pageSize")),
+                new HashSet<String>(McpToolInvoker.completionArgumentNames(
+                        "infra_mcp_admin", "keys-list")),
+                "keys-list 白名单只收 keyword/pageNum/pageSize");
+        assertEquals(new HashSet<String>(Arrays.asList("keyId")),
+                new HashSet<String>(McpToolInvoker.completionArgumentNames(
+                        "infra_mcp_admin", "keys-get")),
+                "keys-get 白名单只收 keyId");
+        assertEquals(new HashSet<String>(Arrays.asList("keyId", "confirm")),
+                new HashSet<String>(McpToolInvoker.completionArgumentNames(
+                        "infra_mcp_admin", "keys-rotate")),
+                "keys-rotate 白名单只收 keyId/confirm");
+        assertEquals(new HashSet<String>(Arrays.asList("keyId", "confirm")),
+                new HashSet<String>(McpToolInvoker.completionArgumentNames(
+                        "infra_mcp_admin", "keys-revoke")),
+                "keys-revoke 白名单只收 keyId/confirm");
 
-        Map<String, Object> outputSchema = definition.getOutputSchema();
+        // outputSchema：oneOf 第一支 = calls（records/total + 翻页/来源诚实位）
+        Map<String, Object> callsBranch = outputVariant(definition, 0);
         @SuppressWarnings("unchecked")
-        Map<String, Object> outProperties = (Map<String, Object>) outputSchema.get("properties");
+        Map<String, Object> outProperties = (Map<String, Object>) callsBranch.get("properties");
         assertTrue(outProperties.containsKey("records"));
         assertTrue(outProperties.containsKey("total"));
         @SuppressWarnings("unchecked")
@@ -371,5 +716,53 @@ class McpAdminToolTest {
                 "method", "tool", "at", "ok", "ms", "requestId", "ip", "ua", "http")) {
             assertTrue(rowFields.containsKey(field), "records 行声明缺字段 " + field);
         }
+        // 第二支 = call-stats：三份聚合 + 诚实位，聚合行字段与 summarizeBy* 输出键同集
+        Map<String, Object> statsBranch = outputVariant(definition, 1);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> statsProperties = (Map<String, Object>) statsBranch.get("properties");
+        for (String aggregate : Arrays.asList("byKey", "byTool", "byHour",
+                "scope", "rows", "truncated", "source", "durable")) {
+            assertTrue(statsProperties.containsKey(aggregate),
+                    "call-stats 分支缺字段 " + aggregate);
+        }
+        for (String aggregate : Arrays.asList("byKey", "byTool", "byHour")) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> items = (Map<String, Object>)
+                    ((Map<String, Object>) statsProperties.get(aggregate)).get("items");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> itemFields = (Map<String, Object>) items.get("properties");
+            assertTrue(containsAll(itemFields, "count", "failed", "avgMs", "maxMs"),
+                    aggregate + " 行声明缺 count/failed/avgMs/maxMs");
+        }
+        // 2026-11-20 第三~六支 = keys-*：台账分页 / 单查 / 轮换（secret 一次性）/ 撤销
+        Map<String, Object> keysListBranch = outputVariant(definition, 2);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> keysListProperties =
+                (Map<String, Object>) keysListBranch.get("properties");
+        assertTrue(containsAll(keysListProperties, "records", "total", "pageNum", "pageSize"),
+                "keys-list 分支缺分页字段");
+        Map<String, Object> rotateBranch = outputVariant(definition, 4);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> rotateProperties =
+                (Map<String, Object>) rotateBranch.get("properties");
+        assertTrue(rotateProperties.containsKey("secret"),
+                "keys-rotate 分支必须声明 secret（明文一次性回显位）");
+    }
+
+    private static boolean containsAll(Map<String, Object> fields, String... names) {
+        for (String name : names) {
+            if (!fields.containsKey(name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> outputVariant(McpToolDefinition definition, int index) {
+        List<Map<String, Object>> variants =
+                (List<Map<String, Object>>) definition.getOutputSchema().get("oneOf");
+        assertNotNull(variants, "outputSchema 必须是按 action 分支的 oneOf");
+        return variants.get(index);
     }
 }

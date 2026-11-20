@@ -8,6 +8,12 @@ import type {
 
 export const CONNECTIONS_PATH = '/infrastructure/connections';
 export const RESOURCE_LOCATOR_PATH = '/infrastructure/resource-locator';
+/**
+ * 接入与规则页（Sources）的站内 shim 路径。壳路由键是 `#/sources`（ConsoleApp），
+ * 不在 HASH_BY_PATH 显式映射表里——shim navigate 的 `#${path}` 兜底恰好落到它，
+ * 故这里只留常量供 from 返回条引用，不必改 shim。
+ */
+export const SOURCES_PATH = '/sources';
 
 /**
  * 「新开页签」的跨模块入口共用：把 shim 路径（/infrastructure/xxx?query）落成部署
@@ -287,6 +293,35 @@ export function buildResourceToConnectionUrl(
   // 来源元信息随 URL 透传，让连接中心渲染来源条并提供返回入口。
   const search = buildConnectionUrlQuery({ ...query, from: source.from });
   return search ? `${CONNECTIONS_PATH}?${search}` : CONNECTIONS_PATH;
+}
+
+/**
+ * 2026-11-20 Sources→连接中心打通：用户新令「板块信息打通」，推翻 Sources 页
+ * 「不做跨模块跳转」的旧裁决。Sources 的两个入口（规则项「查连接」/ 来源行次级
+ * 入口）共用本出口——与资源中心的 goConnections 同一条双轨：先 postMessage 请
+ * 门户切 tab 并透传 query（IAB 内「跳过去但没过滤」的教训），再 shim navigate
+ * 兜底（独立打开 console、门户未监听时行为与站内跳转一致）。navigate 由调用方
+ * 注入（它是 useNavigate 的 hook 产物），本函数保持纯模块、可单测。
+ *
+ * keyword 取值规则（调用方 SourcesPage 遵守，两端约定：**原样**作 `c-q` 子串——
+ * 连接中心按名称/Data ID 包含检索，不做 glob 展开也不加引号）：
+ * - 规则项：rule.value 是 glob/组名，字面前缀往往就是连接配置命名的锚点，原样透传；
+ *   数组值取首个非空项——c-q 是单值参数带不全多值，逗号拼接必然空结果，不如带一个
+ *   真锚点（落点还能改词）；
+ * - 来源行：取 sourceLabel（人读标识）；sourceId 是 24 位 hex，命不中任何连接名。
+ *
+ * from 固定带 SOURCES_PATH + 「接入与规则」：连接中心渲染来源条并可一键返回。
+ */
+export function goConnectionsFromSources(keyword: string, navigate: (path: string) => void): void {
+  const trimmed = (keyword ?? '').trim();
+  const search = buildConnectionUrlQuery({
+    ...(trimmed ? { keyword: trimmed } : {}),
+    from: { path: SOURCES_PATH, label: '接入与规则' },
+  });
+  const url = search ? `${CONNECTIONS_PATH}?${search}` : CONNECTIONS_PATH;
+  // CONNECTIONS_PATH 在 postCrossModuleNavToHost 的 path 白名单内，放行由它统一裁决
+  postCrossModuleNavToHost(url);
+  navigate(url);
 }
 
 /** 从连接记录推导「到资源中心找同资源」的筛选条件。 */

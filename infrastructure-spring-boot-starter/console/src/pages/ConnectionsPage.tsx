@@ -38,6 +38,7 @@ import { buildConnectionColumnRenderers, type ConnectionColumnRenderers } from '
 import { ConnectionPageChrome, ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
 import { pageFromParams } from '../hooks/useServerPagination';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { useTableWindowSync } from '../hooks/useTableWindowSync';
 import ConnectionHealthBand from './ConnectionHealthBand';
 import { copyWithManualFallback, copiedToastText, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
@@ -63,7 +64,7 @@ import { DEFAULT_COLUMNS, applyPreset, mergeColumnPrefs, readPreset, visibleColu
 import type { Density, TablePrefs } from '../features/connections/connectionTablePrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
 import { reorderArr } from '../utils/table-core/reorderArr';
-import { buildConnectionToResourceUrl, parseConnectionUrlQuery } from './crossModuleNav';
+import { buildConnectionToResourceUrl, parseConnectionUrlQuery, CONNECTION_URL_FIELDS } from './crossModuleNav';
 import { filterChipItemsOf, removeFilterChip, suggestMenuItems, toggleFilterChip, type FilterChipItem, type SuggestMenuItem, type FilterField } from '../features/connections/filterChipsView';
 import { ConnectionKpiRow } from '../features/connections/ConnectionKpiRow';
 import { ToolbarFilters } from '../features/connections/ToolbarFilters';
@@ -218,6 +219,12 @@ const TABLE_PREFS_STORAGE_KEY = 'infra.conn.tablePrefs.v2';
 const CONNECTION_PAGE_SIZE_STORAGE_KEY = 'infra.conn.pageSize.v1';
 const CONNECTION_PAGE_SIZE_OPTIONS = [100, 200, 500, 1000] as const;
 const CONNECTION_DEFAULT_PAGE_SIZE = 100;
+
+/* KeepAlive 二次进入 URL 重读（usePageUrlParamSync）：本页认领键集 = parseConnectionUrlQuery
+   认的键——筛选白名单 CONNECTION_URL_FIELDS 的参数名 + 关键词 c-q。from 是首跳来源条
+   元信息、page/size 由挂载路径各自消费，均不进键集（键集漂移由 usePageUrlParamSync.test.ts
+   契约钉住）。 */
+const CONNECTION_URL_KEYS = [...CONNECTION_URL_FIELDS.map(({ param }) => param), 'c-q'];
 
 const isValidPageSize = (value: number): boolean =>
   (CONNECTION_PAGE_SIZE_OPTIONS as readonly number[]).includes(value);
@@ -1062,6 +1069,24 @@ export default function ConnectionsPage() {
     }
   }, [initialPageFromUrl, goPage, loadConnections]);
 
+  /* KeepAlive 二次进入 URL 重读（2026-11-20）：上方挂载懒初始化（initialUrlQuery 的
+     parseConnectionUrlQuery）只消费首挂载那一次，切 tab 后页面常驻不重挂——资源中心
+     「在此处找连接」/「查找连接」再跳进来时筛选全丢。这里监听 hashchange 重读，应用链
+     复用 replaceQuery（与 chips 行/「+ 加条件」同一台状态机）：清抽屉/清选中/重置页码/
+     回写 URL 全部白拿，from 剥离口径与挂载路径一致。防自覆盖依赖「replaceQuery 回写走
+     replaceState 不派发事件」（reactRouterShim 包装同样不派发），机制注记见
+     usePageUrlParamSync.ts。声明在下方 replaceQuery 之前：其依赖数组要引用
+     refreshConsumed（渲染期立即求值，先声明才不触发 TDZ）；apply 体内引用
+     replaceQuery 是回调惰性求值，不受声明顺序影响。 */
+  const refreshConsumed = usePageUrlParamSync({
+    keys: CONNECTION_URL_KEYS,
+    routeHash: '#/connections',
+    apply: (params) => {
+      const { from: _from, ...filters } = parseConnectionUrlQuery(params.toString());
+      replaceQuery(filters);
+    },
+  });
+
   const replaceQuery = useCallback((nextQuery: InfrastructureConnectionQuery) => {
     secretActions.invalidateForFilterChange();
     clearVerificationHistory();
@@ -1093,7 +1118,11 @@ export default function ConnectionsPage() {
     }
     const nextUrl = `${merged.toString() ? `${window.location.pathname}?${merged.toString()}` : window.location.pathname}`;
     window.history.replaceState(null, '', nextUrl);
-  }, [clearVerificationHistory, goPage, secretActions]);
+    // consumed 对齐（P1）：本回写走 replaceState 不派发事件，usePageUrlParamSync 感知
+    // 不到筛选已变——回写单口末尾显式对齐，否则用户页内改筛选后，他页跳回携带与挂载时
+    // 相同的参数会被同值守卫静默吞掉。幂等：快照相同无副作用。
+    refreshConsumed();
+  }, [clearVerificationHistory, goPage, secretActions, refreshConsumed]);
 
   const updateArrayFilter = useCallback((
     field: ConnectionArrayFilterField,

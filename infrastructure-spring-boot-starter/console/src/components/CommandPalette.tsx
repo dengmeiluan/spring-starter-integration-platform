@@ -10,6 +10,7 @@ import {
   EMPTY_STATE_COMMANDS,
   PALETTE_SYNTAX_HINTS,
   paletteObjectTypeLabel,
+  paletteObjectTypeTone,
   paletteStateOf,
   recentPaletteItems,
   secondaryActionsFor,
@@ -19,6 +20,7 @@ import {
   type PaletteResultItem,
   type PaletteState,
 } from '../pages/commandPaletteView';
+import SemanticTag from './SemanticTag';
 import type { SuggestMenuItem } from '../features/connections/filterChipsView';
 import { suggestMenuItems } from '../features/connections/filterChipsView';
 import type { FilterField } from '../search/filterState.ts';
@@ -335,7 +337,14 @@ export function CommandPalette(props: CommandPaletteProps) {
                   close();
                 }}
               >
-                  <span>{paletteObjectTypeLabel(item.objectType)} · {item.title}</span>
+                  {/* 类型段渲染为分类色小徽标（刀1 三族，映射见 paletteObjectTypeTone）——
+                      条目主文本仍是标题，徽标只做身份扫读，不抢主信息 */}
+                  <span>
+                    <SemanticTag tone={paletteObjectTypeTone(item.objectType)}>
+                      {paletteObjectTypeLabel(item.objectType)}
+                    </SemanticTag>
+                    {item.title}
+                  </span>
                 {item.subtitle ? (
                   <Typography.Text type="secondary" className="command-palette-hint">
                     {item.subtitle}
@@ -355,7 +364,9 @@ export function CommandPalette(props: CommandPaletteProps) {
         <div className="command-palette-section">
           {visibleGroups.map((group) => (
             <div key={group.objectType}>
-              <Typography.Text type="secondary">{group.label}</Typography.Text>
+              {/* 分组头从纯 secondary 文本改分类色徽标（paletteObjectTypeTone 恒定映射）——
+                  结果分组是「身份归类」，与最近使用条目的类型徽标同一视觉语言 */}
+              <SemanticTag tone={paletteObjectTypeTone(group.objectType)}>{group.label}</SemanticTag>
               {group.items.map((item) => (
                 <button
                   {...itemProps(`${group.objectType}:${item.objectKey}`)}

@@ -40,6 +40,15 @@ const CLIENTS = [
   { id: 'qoder', name: 'Qoder', kind: 'cli', configPath: join(homedir(), '.qoder', 'settings.json'), snippet: 'json' },
   { id: 'cherry-studio', name: 'Cherry Studio', kind: 'desktop', configPath: '面板内粘贴', snippet: 'json' },
   { id: 'antigravity', name: 'Antigravity', kind: 'ide', configPath: join(homedir(), '.gemini', 'config', 'mcp_config.json'), snippet: 'json' },
+  // 2026-11-20 与页面 CLIENTS 同批补的 7 家（守卫 mcpAccessPageContract 对账两边 id 集合）：
+  // 每家 configPath 按官方文档核实，没有官方出处的国产客户端不进清单。
+  { id: 'gemini-cli', name: 'Gemini CLI', kind: 'cli', configPath: join(homedir(), '.gemini', 'settings.json'), snippet: 'json' },
+  { id: 'cline', name: 'Cline', kind: 'ide', configPath: join(homedir(), '.cline', 'data', 'settings', 'cline_mcp_settings.json'), snippet: 'json' },
+  { id: 'roo-code', name: 'Roo Code', kind: 'ide', configPath: join(process.cwd(), '.roo', 'mcp.json'), snippet: 'json' },
+  { id: 'zed', name: 'Zed', kind: 'ide', configPath: join(homedir(), '.config', 'zed', 'settings.json'), snippet: 'json' },
+  { id: 'goose', name: 'Goose', kind: 'cli', configPath: join(homedir(), '.config', 'goose', 'config.yaml'), snippet: 'yaml' },
+  { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: 'remote', configPath: join(process.cwd(), '.github', 'mcp.json'), snippet: 'json' },
+  { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'ide', configPath: 'Settings | AI | MCP（无独立配置文件）', snippet: 'json' },
   { id: 'stdio-bridge', name: 'stdio 桥', kind: 'bridge', configPath: BRIDGE_PATH, snippet: 'command' },
   { id: 'local-node', name: '本地 Node CLI', kind: 'cli', configPath: fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url)), snippet: 'command' },
 ];
@@ -96,8 +105,12 @@ function endpoint(url, surface) {
 function jsonConfig(client, url, token, surface) {
   const value = token || '<YOUR_MCP_TOKEN>';
   const target = endpoint(url, surface);
-  if (client.id === 'vscode') {
+  if (client.id === 'vscode' || client.id === 'copilot-agent') {
     return { servers: { infrastructure: { type: 'http', url: target, headers: { Authorization: `Bearer ${value}` } } } };
+  }
+  // Zed 不原生讲 HTTP MCP：按官方文档经 mcp-remote 桥包成本地 context_server。
+  if (client.id === 'zed') {
+    return { context_servers: { infrastructure: { command: { path: 'npx', args: ['mcp-remote', target, '--header', `Authorization: Bearer ${value}`] } } } };
   }
   return { mcpServers: { infrastructure: { type: 'http', url: target, headers: { Authorization: `Bearer ${value}` } } } };
 }
@@ -109,6 +122,11 @@ function configFor(client, url, token, surface) {
     return `[mcp_servers.infrastructure]\ncommand = "node"\nargs = ["${BRIDGE_PATH.replaceAll('\\', '\\\\')}"]\n\n[mcp_servers.infrastructure.env]\nINFRA_MCP_URL = "${target}"\nINFRA_MCP_TOKEN = "${value}"`;
   }
   if (client.snippet === 'yaml') {
+    // Goose 的 MCP server 叫 extension（顶级 extensions 键）；远程 HTTP 没有稳定 yaml 形状，
+    // 给本仓 stdio 桥是确定可用的接入路径（与 codex 的 toml 桥同一思路）。
+    if (client.id === 'goose') {
+      return `extensions:\n  infrastructure:\n    cmd: node\n    args: ["${BRIDGE_PATH.replaceAll('\\', '\\\\')}"]\n    env:\n      INFRA_MCP_URL: "${target}"\n      INFRA_MCP_TOKEN: "${value}"`;
+    }
     return `plugins:\n  - id: infrastructure-mcp\n    name: "@deepseek-ai/dsh-mcp-client"\n    config:\n      transport: streamable-http\n      url: "${target}"\n      headers:\n        Authorization: "Bearer ${value}"`;
   }
   if (client.snippet === 'command') {

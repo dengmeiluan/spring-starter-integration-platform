@@ -1,4 +1,4 @@
-import { DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons';
+import { ApiOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
@@ -8,6 +8,7 @@ import { requestFailureReason } from '../utils/requestFailure';
 import { readoutHint } from '../features/resource-locator/readoutHint';
 import { SOURCE_REVEAL_STEP, sourcePickerView } from '../features/resource-locator/sourcePicker';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
@@ -60,7 +61,7 @@ import { RelativeTime } from '../utils/RelativeTime';
 import EnvTag from '../components/EnvTag';
 import { refreshInfrastructureResourceSingle } from '../api/infrastructure';
 import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue } from '../features/resource-locator/resourcePagePresentation';
-import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent } from '../features/resource-locator/resourceLocatorView';
+import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
 import { credentialFailureRows, scanCoverageBadge } from '../features/resource-locator/scanCoverageView';
 import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH } from './crossModuleNav';
@@ -83,6 +84,13 @@ const CONFIG_PERMISSION = 'infra:resource-locator:config';
  */
 const REFRESH_PERMISSION = 'infra:resource-locator:refresh';
 const CONNECTION_CENTER_PATH = '/infrastructure/connections';
+/* KeepAlive 二次进入 URL 重读（usePageUrlParamSync）：本页认领键集 = parseLocatorQuery
+   认的键（q/mode/env/product/type/structure/source/sort/dir/parent/page/size），
+   键集漂移由 usePageUrlParamSync.test.ts 契约钉住。 */
+const LOCATOR_URL_KEYS = [
+  'q', 'mode', 'env', 'product', 'type', 'structure', 'source',
+  'sort', 'dir', 'parent', 'page', 'size',
+];
 const EMPTY_OPTIONS: InfrastructureResourceOptionsVO = {
   environments: [],
   productTypes: [],
@@ -97,6 +105,25 @@ const valueOptions = <T extends string>(values: T[]) => values.map((value) => ({
   label: value,
   value,
 }));
+
+/* 2026-11-20 W3 筛选下拉三件套（与连接中心 ToolbarFilters 同款）：更多筛选弹层四个
+   多选 Select 统一 showSearch + optionFilterProp="label"（按标签检索而非裸枚举）+
+   popupMatchSelectWidth={false}（长标签弹层不截断）+ maxTagPlaceholder（responsive
+   折叠出的 +N 悬停列**全**已选值——不只被折叠的那几个）。 */
+function collapsedTagSummary<T>(
+  values: readonly T[],
+  labelOf: (value: T) => string,
+) {
+  return (omitted: { label?: unknown }[]) => (
+    <Tooltip title={values.length ? values.map((value) => labelOf(value)).join('、') : undefined}>
+      <span>+{omitted.length}</span>
+    </Tooltip>
+  );
+}
+
+const structureStatusLabel = (value: unknown) => (
+  STRUCTURE_FILTER_OPTIONS.find((option) => option.value === value)?.label ?? String(value)
+);
 
 const SOURCE_KEYWORD_MODE_LABEL: Record<ResourceSourceDescriptor['keywordMode'], string> = {
   contains: '包含',
@@ -510,10 +537,40 @@ export default function ResourceLocatorPage() {
   // 此前只同步页码、筛选变化不重写——刷新/切浏览器/跨页返回时筛选直接跳回 URL 里的
   // 旧状态（用户实测"状态跳转丢失"的资源页根因）。replaceState 不产生历史条目，
   // 返回键回到的是上一页面而非上一筛选（与连接中心同款纪律）。
+  /* KeepAlive 二次进入 URL 重读（2026-11-20）：上方挂载懒初始化（useState 初值里的
+     parseLocatorQuery）只消费首挂载那一次，切 tab 后页面常驻不重挂——连接中心
+     「去资源定位搜索」/「返回资源」再跳进来时参数全丢（navigatePanelTarget 注释
+     同款实证）。这里监听 hashchange 重读：应用链与挂载路径完全同款（parseLocatorQuery
+     + 无显式 size 时的页长记忆兜底 + matchMode 派生），setQuery 后列表请求与 URL
+     回写两个 effect 自动跟进。防自覆盖依赖「本页回写走 replaceState 不派发事件」
+     （reactRouterShim 包装同样不派发），机制注记见 usePageUrlParamSync.ts。
+     声明在下方回写 effect 之前：该 effect 的依赖数组要引用 refreshConsumed（渲染期
+     立即求值，先声明才不触发 TDZ）。 */
+  const refreshConsumed = usePageUrlParamSync({
+    keys: LOCATOR_URL_KEYS,
+    routeHash: '#/resource-locator',
+    apply: (params) => {
+      const parsed = parseLocatorQuery(params);
+      if (!hasExplicitPageSize(params)) {
+        try {
+          parsed.pageSize = readPersistedLocatorPageSize();
+        } catch {
+          /* 非浏览器环境/隐私模式：保持默认（与挂载路径同款兜底） */
+        }
+      }
+      setMatchMode(parsed.matchMode || 'CONTAINS');
+      setQuery(parsed);
+    },
+  });
+
   useEffect(() => {
     const qs = serializeLocatorQuery(query).toString();
     window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
-  }, [query]);
+    // consumed 对齐（P1）：本回写走 replaceState 不派发事件，usePageUrlParamSync 感知
+    // 不到筛选已变——末尾显式对齐，否则用户页内改筛选后，他页跳回携带与挂载时相同的
+    // 参数会被同值守卫静默吞掉。幂等：快照相同无副作用。
+    refreshConsumed();
+  }, [query, refreshConsumed]);
 
   const updateFilter = useCallback(<K extends keyof InfrastructureResourceQuery>(
     key: K,
@@ -3387,7 +3444,7 @@ const readoutHints = {
                 type="link"
                 size="small"
                 icon={<LinkOutlined />}
-                onClick={() => navigate(
+                onClick={() => goConnections(
                   `${CONNECTIONS_PATH}?${buildConnectionUrlQuery({ keyword: (query.keyword || '').trim() })}`,
                 )}
               >
@@ -3422,6 +3479,10 @@ const readoutHints = {
                   allowClear
                   disabled={catalogQueryBlocked}
                   maxTagCount="responsive"
+                  showSearch
+                  optionFilterProp="label"
+                  popupMatchSelectWidth={false}
+                  maxTagPlaceholder={collapsedTagSummary(selectedEnvironments, (value) => String(value))}
                   placeholder="环境"
                   value={selectedEnvironments}
                   options={valueOptions(options.environments)}
@@ -3433,6 +3494,10 @@ const readoutHints = {
                   allowClear
                   disabled={catalogQueryBlocked}
                   maxTagCount="responsive"
+                  showSearch
+                  optionFilterProp="label"
+                  popupMatchSelectWidth={false}
+                  maxTagPlaceholder={collapsedTagSummary(selectedProducts, (value) => String(value))}
                   placeholder="产品"
                   value={selectedProducts}
                   options={valueOptions(options.productTypes)}
@@ -3444,6 +3509,10 @@ const readoutHints = {
                   allowClear
                   disabled={catalogQueryBlocked}
                   maxTagCount="responsive"
+                  showSearch
+                  optionFilterProp="label"
+                  popupMatchSelectWidth={false}
+                  maxTagPlaceholder={collapsedTagSummary(selectedTypes, resourceTypeLabel)}
                   placeholder="资源类型"
                   value={selectedTypes}
                   options={resourceTypeOptions(options.resourceTypes)}
@@ -3455,6 +3524,10 @@ const readoutHints = {
                   allowClear
                   disabled={catalogQueryBlocked}
                   maxTagCount="responsive"
+                  showSearch
+                  optionFilterProp="label"
+                  popupMatchSelectWidth={false}
+                  maxTagPlaceholder={collapsedTagSummary(query.structureStatuses || [], structureStatusLabel)}
                   placeholder="结构状态"
                   value={query.structureStatuses}
                   options={STRUCTURE_FILTER_OPTIONS}
@@ -4083,7 +4156,9 @@ const readoutHints = {
                 </Space>
               ) : null}
               <span className="infra-resource-drawer-badges">
-                <SemanticTag tone="neutral">{resourceTypeLabel(detail.resource.resourceType)}</SemanticTag>
+                {/* 2026-11-20 刀7：抽屉类型徽标从固定 neutral 改分类档——与主表资源类型列
+                    同一 resourceTypeTone 口径（resourceColumns 同款），同类资源跨视图恒同色 */}
+                <SemanticTag tone={resourceTypeTone(detail.resource.resourceType)}>{resourceTypeLabel(detail.resource.resourceType)}</SemanticTag>
                 {titleEnvBadges.map((env) => (
                   <Tag key={env} className="infra-resource-env-tag">{env}</Tag>
                 ))}
@@ -4164,6 +4239,15 @@ const readoutHints = {
                             }))}
             >
               查找连接
+            </Button>
+            {/* W3 资源→MCP 打通入口：次级钮跳 MCP 接入页并预选 infra_resources 工具
+                （接收端解析 mcp-tool 参数由并行工蚁实现，本页只负责跳转形态） */}
+            <Button
+              icon={<ApiOutlined />}
+              title="在 MCP 接入页用 infra_resources 工具查询该类资源"
+              onClick={() => navigate('/mcp?mcp-tool=infra_resources')}
+            >
+              用 MCP 查询
             </Button>
           </DrawerFooter>
         ) : undefined}

@@ -129,7 +129,7 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
               </Space>
             ) : (
               <Space size={8}>
-                <span>{MASKED_SECRET}</span>
+                <Typography.Text code>{MASKED_SECRET}</Typography.Text>
                 <Button
                   size="small" icon={<EyeOutlined />}
                   loading={props.revealing}

@@ -290,7 +290,33 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * config-center.css 分组列断行+整组 diff 抽屉+读数带对位行高（R104/R110/R113）/
  * mcp-tools.css 双视图+排序符号（R105-106）。均为契约锁定的新规则，无死样式；
  * deadStyleSelectors 0。 */
-const STYLE_LINE_BASELINE = 8211;
+/* **2026-11-20 +100：MCP 可读性批次上调：8211 → 8311（实测超线 60，并行口径一起算）。**
+ * 本工蚁（W1，mcp-tools.css +17/−1 净 16）四条新规则，全部零新类名、零裸色值：
+ *   ① 排障包标签/值分色（audit-detail-grid 奇数子项降 tertiary，对齐 sources dt/dd）；
+ *   ② 元数据告警档 is-warn（key-foot/lifecycle 上 warning+600，对齐 mcp-kpi.is-warn）；
+ *   ③ 机器串 mono 锚点（key-scope/scope-list 的 mcp-flag 走 --qh-mono）；
+ *   ④ 签发表单白名单高度钳制（check-grid 补 clamp(420px,52vh,720px)+内滚）。
+ * 其余 +84 为并行会话同期新增（connections +19 / resource-locator +24 / sources +43−2，
+ * git numstat 实测），非本工蚁域、无法代删——总量口径只能一起算（三刀批次同先例）。
+ * mcp 侧新规则均有 mcpVisualPolishContract 契约锁定；deadStyleSelectors 0。 */
+/* **2026-11-20 +8：视觉重塑大批（W11 标杆对齐）上调：8311 → 8319（实测超线 8）。**
+ * 本工蚁净 +24（守卫口径），全部带 ≥40 字块注释、零新裸色值、零新断点：
+ *   ① mcp-tools.css +14 六处——信号链 main 提 600（01 台五卡 pipeline 粗体值）、
+ *      rail-badge 计数 tabular-nums + is-on 在线语义绿（编号-名称-计数三位一体）、
+ *      mcp-perm-code / mcp-call-mini-tool 机器串浅底胶囊化（fill-secondary + md）、
+ *      mcp-key-card / mcp-tool-row 选中态补 2×16px 品牌短竖条（F6 同语言）；
+ *   ② polish.css +10 一处——antd 按钮段三级 pill 化：次档白底 1px 结构线描边、
+ *      危险档白底红描边红字（主实心原样），F5 只禁小签描边、控件边界不在此列。
+ * 其余 +24 为并行会话同期新增（工作区共享、numstat 无法代拆），总量口径一起算
+ * （三刀批次同先例）。新类名 is-on 已被 McpAccessPage JSX 引用，deadStyleSelectors 0；
+ * flatLanguage F1–F8 复验全绿（无新阴影/裸圆角/空心小签）。 */
+/* **2026-11-20 终审 P1-1 裁决：8319 → 8359（实测值一次到位，headroom 恢复完整 40）。**
+ * 兵蚁终审抓到 W11 的调法把 headroom 当增量缓冲吃光（8359=8319+40 余量 0，
+ * 下一个人加 1 行必红）——这正是 2026-11-15 机制修正注释明令禁止的「预算=实际值」
+ * 退化形态。终审裁决：本批增量（W8 拖宽 +14 / W11 视觉 +24 / W12 胶囊与 UI 卡
+ * +8 等，均已带构成注释）随基线落定；此后每批只许「实测超线 → 删死样式或随
+ * 评审上调 baseline」，不得再动 headroom 吸收增量。 */
+const STYLE_LINE_BASELINE = 8359;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

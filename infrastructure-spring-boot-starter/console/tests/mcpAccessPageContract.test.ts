@@ -42,7 +42,9 @@ const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url)
 function arrayLiteral(name) {
   const start = page.indexOf(`const ${name}`);
   assert.ok(start > 0, `找不到 ${name} 的定义——IA 定义被改名或删除了`);
-  return page.slice(start, start + 4000);
+  // 窗口 2026-11-20 从 4000 放到 8000：客户端名册扩到 20+ 家后数组本体已超 4000 字符，
+  // 窗口太小会把尾部条目切掉（计数与字段检查都会咬错人）。
+  return page.slice(start, start + 8000);
 }
 
 test('客户端配置使用 overview 的真实 endpoint，而不是写死 /mcp', () => {
@@ -290,7 +292,9 @@ test('示例调用要跟着选中的动作走，且只有一份 JSON', () => {
   const occurrences = (page.match(/method: 'tools\/call'/g) || []).length;
   assert.equal(occurrences, 1, `示例 JSON 被拼了 ${occurrences} 遍——应共用 sampleCall`);
   assert.match(page, /copyText\(JSON\.stringify\(sampleCall, null, 2\), '示例 JSON'\)/, '复制按钮没有用同一份示例');
-  assert.match(page, /<pre className="mcp-code-block">\{JSON\.stringify\(sampleCall, null, 2\)\}/, '<pre> 没有用同一份示例');
+  // 2026-11-20：<pre> 升级为 JSON 着色渲染（renderJsonTokens 分词 + infra-ddl-token-*），
+  // 意图不变——仍然只 stringify 这**同一份** sampleCall，不允许第二份手拼 JSON。
+  assert.match(page, /<pre className="mcp-code-block">\{renderJsonTokens\(JSON\.stringify\(sampleCall, null, 2\)\)\}/, '<pre> 没有用同一份示例');
 });
 
 test('「定位密钥」不许在台帐里找不到 key 时静默跳转', () => {
@@ -312,7 +316,9 @@ test('客户端接入：片段必须排在元数据之前，且完整面不再�
   // 注释里就写着「配置路径」，不剥会把解释本身当成违规（第二次踩这个坑了）。
   const sectionStart = page.indexOf('aria-label="客户端详情"');
   assert.ok(sectionStart > 0, '找不到客户端详情区块');
-  const section = page.slice(sectionStart, sectionStart + 3000);
+  // 窗口 3000→5000（2026-11-20）：片段区新增 snippet==='ui' 的步骤小卡分支后，
+  // mcp-code-block（pre）与「配置路径」之间多了整段三元，3000 已罩不住配置路径行。
+  const section = page.slice(sectionStart, sectionStart + 5000);
   const preIdx = section.indexOf('mcp-code-block');
   const pathIdx = section.indexOf('mcp-detail-label">配置路径');
   const toggleIdx = section.indexOf('aria-label="工具面"');
@@ -1396,11 +1402,14 @@ test('四态分离：会话 / 加载 / 403 / 功能未开 / 失败各有落点',
   assert.match(page, /还没有调用留档/);
 });
 
-test('客户端矩阵 ≥12 家且含配置路径与片段类型', () => {
+test('客户端矩阵 ≥15 家且含配置路径与片段类型（2026-11-20 名册扩充随迁）', () => {
   const clients = arrayLiteral('CLIENTS');
   const count = [...clients.matchAll(/\{ id: '/g)].length;
-  assert.ok(count >= 12, `客户端矩阵只有 ${count} 家——§D 要求 12–16 家`);
-  assert.ok(count <= 16, `客户端矩阵有 ${count} 家——超过 16 家会让矩阵退化成一张清单`);
+  // 2026-11-20 用户实报「罗列的客户端不够全」：下限 12→15。上限 16→23 同批随迁——
+  // 「矩阵退化成清单」的原担忧由既有渐进披露兜底（CLIENT_REVEAL_STEP=8 默认只列 8 家 +
+  // 搜索框），上限守的是「每家都必须是核实过 configPath 的真客户端，不是凑数清单」。
+  assert.ok(count >= 15, `客户端矩阵只有 ${count} 家——名册扩充后要求 ≥15 家`);
+  assert.ok(count <= 23, `客户端矩阵有 ${count} 家——超过 23 家说明在往清单里凑数`);
   for (const field of ['kind:', 'configPath:', 'snippet:', 'note:']) {
     assert.ok(clients.includes(field), `客户端项缺字段 ${field}`);
   }
@@ -1410,6 +1419,23 @@ test('客户端矩阵 ≥12 家且含配置路径与片段类型', () => {
   for (const hint of ['context-path', 'Unexpected token', 'MCP_KEY_REVOKED']) {
     assert.ok(page.includes(hint), `排障段缺「${hint}」`);
   }
+});
+
+test('UI 添加型客户端渲染步骤小卡，不渲染代码块（2026-11-20）', () => {
+  // Cherry Studio / JetBrains 这类「设置面板里点出来」的客户端没有配置文件：
+  // 给它们 mcpServers JSON 代码块，用户会去找不存在的文件。snippet: 'ui' 是第四种
+  // 片段形态（json/toml/command/yaml 之外），渲染物是「界面路径 + 操作步骤」。
+  const clients = arrayLiteral('CLIENTS');
+  assert.ok(clients.includes("snippet: 'ui'"), '没有 snippet: \'ui\' 形态的客户端');
+  assert.ok(clients.includes('uiSteps:'), 'UI 型客户端缺操作步骤字段 uiSteps');
+  // 渲染分支：'ui' 走 mcp-ui-steps 小卡，其余仍走 mcp-code-block 代码块
+  assert.match(page, /client\.snippet === 'ui' \?/, '渲染层没有为 ui 形态分支');
+  assert.match(page, /mcp-ui-steps-list/, '缺步骤列表容器');
+  assert.match(css, /\.mcp-ui-steps \{/, 'mcp-tools.css 缺 .mcp-ui-steps 样式');
+  // 下载配置只对「有配置文件」的形态有意义：UI 型必须藏掉下载出口
+  assert.match(page, /client\.snippet !== 'ui' \? \(\s*<Button[\s\S]{0,220}?下载配置/, 'UI 型客户端仍显示「下载配置」');
+  // 片段类型行不许把 'ui' 印成生硬的 "UI"：要说清「没有配置文件」这件事
+  assert.match(page, /设置面板（无配置文件）/, '片段类型行没有把 ui 形态说成人话');
 });
 
 test('样式：扁平语言 v2 合规（零硬编码色、零裸圆角、斑马承担分隔）', () => {
@@ -2185,4 +2211,121 @@ test('04 双视图不改变默认：卡片流仍是默认渲染路径，分批�
   const cardAt = page.indexOf("keyView === 'card' ?");
   const moreAt = page.indexOf('filteredKeys.length > keyReveal ?');
   assert.ok(cardAt > 0 && moreAt > cardAt, '「显示更多」不在卡片分支之外（两视图应共用分批骨架）');
+});
+
+/*
+ * ═══════════════ 2026-11-20 W8 同页双标收口：密钥表列拖宽 + 02 分栏拖拽 ═══════════════
+ *
+ * <p>审计列（刀2）与台账/检查器分栏（刀1）落地后，同页还有两处没吃这套语言：
+ * 04 表格视图七轨固定、02 工具目录 1fr/1.5fr 锁死。本批把「CSS 变量下发 +
+ * role=separator 手柄 + localStorage 记忆 + 键盘路径 + 窄档藏柄」扩到这两处，
+ * 判据逐条对齐刀1/刀2 的既有守卫。两把新键（infra.mcp.keyColWidths.v1 /
+ * infra.mcp.toolsSplitWidth.v1）由 Lead 登记 prefsKeys，本文件只钉页面侧用法。
+ */
+
+test('W8：密钥表格视图两条 fr 轨可拖——变量下发 + 表头柄 + 整组持久化（2026-11-20）', () => {
+  // 七轨只有两条可压（名称·前缀=轨1、最近使用=轨6，其余是定宽/auto 操作轨），
+  // 柄也只挂这两列——多挂是死柄，少挂是缺口。
+  const handleUses = (page.match(/keyColHandle\(\d, '/g) ?? []).length;
+  assert.strictEqual(handleUses, 2, `两条可拖轨应有两处列宽柄调用，实际 ${handleUses}`);
+  assert.match(page, /keyColHandle\(0, '名称 · 前缀'\)/, '轨1（名称·前缀）没有挂柄');
+  assert.match(page, /keyColHandle\(1, '最近使用'\)/, '轨6（最近使用）没有挂柄');
+  assert.match(page, /const KEY_COL_DEFAULT_WIDTHS = \[160, 120\];/, '默认列宽数组缺失（或与内容常见宽漂移）');
+  // 列模板吃变量且保住 1.5fr/1fr 弹性上限（对齐审计刀2 的 minmax(var, fr) 形态：
+  // 纯 px 会把表钉死七段固定宽，宽屏右侧留白）
+  assert.match(css, /minmax\(var\(--mcp-key-col-1\), 1\.5fr\)/, '轨1 没有吃变量（或丢了弹性上限）');
+  assert.match(css, /minmax\(var\(--mcp-key-col-6\), 1fr\)/, '轨6 没有吃变量');
+  // 默认值必须声明在表容器 .mcp-key-table：写在行类 .mcp-key-grid 上会被自身声明
+  // 压过 JSX 下发的继承值（同审计刀2 的位置裁决，写错位置拖拽不生效）。
+  assert.match(css, /\.mcp-key-table \{[^}]*--mcp-key-col-1: 160px;/, '默认值没有声明在表容器上');
+  assert.match(page, /'--mcp-key-col-1': `\$\{keyColWidths\[0\]\}px`/, 'JSX 没有下发轨1 宽度变量');
+  assert.match(page, /'--mcp-key-col-6': `\$\{keyColWidths\[1\]\}px`/, 'JSX 没有下发轨6 宽度变量');
+  assert.match(page, /className="mcp-table mcp-key-table" role="table" aria-label="密钥台账表格" style=\{keyColStyle\}/, '变量没有挂在表容器上');
+  // 柄全套 ARIA + 双击复位：切片钉在 keyColHandle 定义上（裸查会被审计柄误满足）
+  const handleDefAt = page.indexOf('const keyColHandle');
+  assert.ok(handleDefAt > 0, '找不到 keyColHandle 定义');
+  const handleSlice = page.slice(handleDefAt, handleDefAt + 900);
+  assert.match(handleSlice, /className="mcp-audit-col-handle"/, '柄没有复用审计列柄几何（同一列宽柄语言）');
+  assert.match(handleSlice, /role="separator"/, '列宽柄缺 role=separator');
+  assert.match(handleSlice, /tabIndex=\{0\}/, '列宽柄不可聚焦（键盘用户到不了它）');
+  assert.match(handleSlice, /aria-valuemin=\{AUDIT_COL_MIN_WIDTH\}/, '柄没有复用审计列钳制下界（两套边界迟早漂移）');
+  assert.match(handleSlice, /aria-valuemax=\{AUDIT_COL_MAX_WIDTH\}/, '柄没有复用审计列钳制上界');
+  assert.match(handleSlice, /aria-valuenow=\{keyColWidths\[index\]\}/, '柄缺 aria-valuenow（读屏播不出当前列宽）');
+  assert.match(handleSlice, /onDoubleClick=\{\(\) => setKeyColWidth\(index, KEY_COL_DEFAULT_WIDTHS\[index\]\)\}/, '柄没有双击复位该列默认');
+  // 整组 JSON 数组读写（读回逐项过钳制），键名与 Lead 登记的 infra.mcp.keyColWidths.v1 一致
+  assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\('infra\.mcp\.keyColWidths\.v1'\)/, '列宽数组没有按 JSON 读回');
+  assert.match(page, /JSON\.stringify\(keyColWidths\)/, '列宽没有整组写 localStorage');
+  // 表头格必须有 relative 锚：柄绝对定位在列边界（right:-7px），没有锚就锚到最近的定位祖先
+  assert.match(css, /\.mcp-key-grid\.mcp-table-row\.is-head > \[role='columnheader'\] \{ position: relative; \}/, '表头格缺 relative 定位锚');
+});
+
+test('W8：02 工具目录分栏可拖——手柄 separator 全套 + 变量下发 + 窄档藏柄（2026-11-20）', () => {
+  assert.match(page, /const TOOLS_DEFAULT_WIDTH = 560;/, '缺详情栏默认宽度常量');
+  assert.match(page, /TOOLS_MIN_WIDTH = 320/, '缺最小宽度钳制（320）');
+  assert.match(page, /TOOLS_MAX_WIDTH = 860/, '缺最大宽度钳制（860）');
+  assert.match(page, /infra\.mcp\.toolsSplitWidth\.v1/, '宽度没有写 localStorage（刷新即丢）');
+  // 手柄复用 .mcp-inspector-handle 几何（02/04 两处分栏同一手柄语言）：切片钉在
+  // 工具手柄的 aria-label 上（裸查 className/role 会被台账检查器手柄误满足）。
+  const toolsHandleAt = page.indexOf('aria-label="拖拽调整工具详情宽度');
+  assert.ok(toolsHandleAt > 0, '找不到工具分栏手柄');
+  const handleSlice = page.slice(Math.max(0, toolsHandleAt - 400), toolsHandleAt + 500);
+  assert.match(handleSlice, /className="mcp-inspector-handle"/, '手柄没有复用检查器手柄几何类');
+  assert.match(handleSlice, /role="separator"/, '手柄缺 role=separator');
+  assert.match(handleSlice, /tabIndex=\{0\}/, '手柄不可聚焦（键盘用户到不了它）');
+  assert.match(handleSlice, /aria-valuemin=\{TOOLS_MIN_WIDTH\}/, '手柄缺 aria-valuemin');
+  assert.match(handleSlice, /aria-valuemax=\{TOOLS_MAX_WIDTH\}/, '手柄缺 aria-valuemax');
+  assert.match(handleSlice, /aria-valuenow=\{toolsWidth\}/, '手柄缺 aria-valuenow');
+  assert.match(handleSlice, /onDoubleClick=\{\(\) => setToolsWidth\(TOOLS_DEFAULT_WIDTH\)\}/, '手柄没有双击复位 560');
+  // 详情在右栏：← 是加宽（与检查器同向、与 rail 相反）——钉住方向防被「统一成 ←收窄」改反。
+  const keyDefAt = page.indexOf('const onToolsHandleKeyDown');
+  assert.ok(keyDefAt > 0, '找不到 onToolsHandleKeyDown 定义');
+  const keySlice = page.slice(keyDefAt, keyDefAt + 900);
+  assert.match(keySlice, /const delta = event\.key === 'ArrowLeft' \? step : -step;/, '键盘方向被改反（← 应加宽右栏详情）');
+  assert.match(keySlice, /const step = event\.shiftKey \? 48 : 16;/, '缺键盘步长（±16 / Shift ±48）');
+  assert.match(keySlice, /event\.key === 'Home'[\s\S]{0,80}setToolsWidth\(TOOLS_DEFAULT_WIDTH\)/, 'Home 缺复位默认');
+  // 变量下发纪律：默认值声明在 CSS 组件层（内联 gridTemplateColumns 会压过 ≤1024 单列降级）
+  assert.match(css, /--mcp-tools-w: 560px;/, '详情栏宽默认值没有声明在组件层');
+  assert.match(css, /\.mcp-split-tools \{[^}]*grid-template-columns: minmax\(0, 1fr\) 6px var\(--mcp-tools-w\);/, '分栏模板没有变量化（或缺 6px 手柄列）');
+  assert.match(page, /'--mcp-tools-w': `\$\{toolsWidth\}px`/, 'JSX 没有下发详情栏宽度变量');
+  // 窄档（≤1024 单列）手柄必须藏：02 复用 .mcp-inspector-handle 的既有藏柄规则
+  assert.match(css, /\.mcp-inspector-handle \{ display: none; \}/, '窄档没有藏分栏手柄（02/04 共用此规则）');
+  // 03 客户端分栏不吃这把变量（那是另一处面板，锁死比例是既有裁决）
+  assert.match(css, /\.mcp-split-clients \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.5fr\); \}/, '03 客户端分栏模板被误改');
+});
+
+test('凭据口径四档：控件/文案/徽标/透传/预填五处齐备（2026-11-20 credentialScope）', () => {
+  // 后端 McpCredentialScope 已全链落地（签发 POST /keys 与更新 PUT /keys/{id} 收
+  // credentialScope，非法值 400 回四档全集；key VO 同名回显）。前端消费五处契约：
+  // ① 类型面 ② 表单控件与四档文案 ③ 徽标条件渲染 ④ 请求透传 ⑤ 编辑预填。
+  // ① 类型面：请求体与 key VO 都得有这个字段——漏了 VO 徽标永远不亮，漏了请求体
+  //    表单就是「看着能改、实际没改」的死控件。
+  assert.match(api, /credentialScope\?: string/, 'api 的请求体或 key VO 缺 credentialScope 字段');
+  const scopeTypeCount = [...api.matchAll(/credentialScope\?: string/g)].length;
+  assert.ok(scopeTypeCount >= 2, `credentialScope 类型只出现 ${scopeTypeCount} 处——请求体与 key VO 各要一处`);
+  // ② 表单：四档单选在场，每档一句中文说明（wireName 与后端逐字一致，错一个字就是 400）
+  for (const wire of ["value: 'full'", "value: 'endpoint-account'", "value: 'endpoint'", "value: 'meta'"]) {
+    assert.ok(page.includes(wire), `四档常量缺 ${wire}——wireName 与后端不一致会直接 400`);
+  }
+  assert.match(page, /aria-label="新密钥的凭据口径"/, '签发表单缺凭据口径控件（含可访问名）');
+  for (const phrase of ['连接串与账号可见，配置细节与揭示能力不透', '仅元数据']) {
+    assert.ok(page.includes(phrase), `四档说明缺文案「${phrase}」`);
+  }
+  // ③ 徽标条件渲染：full 不渲染（默认档挂牌会把真受限的几把淹没），文案用中文口径
+  assert.match(page, /const credentialScopeFlag = \(scope\?: string\) =>/, '缺口径徽标渲染函数');
+  assert.match(page, /scope && scope !== 'full' && CREDENTIAL_SCOPE_BADGES\[scope\]/, '徽标没有按「非 full 才渲染」收口');
+  assert.match(page, /CREDENTIAL_SCOPE_BADGES: Record<string, string>/, '缺徽标文案表');
+  assert.match(css, /\.mcp-flag\.is-scope \{/, 'css 缺口径徽标样式');
+  // 卡片与表格两视图都要挂徽标（切片防把 inspector 的口径行误当徽标）
+  const cardHeadAt = page.indexOf('mcp-key-head');
+  assert.ok(cardHeadAt > 0, '找不到密钥卡头部');
+  assert.match(page.slice(cardHeadAt, cardHeadAt + 900), /credentialScopeFlag\(key\.credentialScope\)/, '密钥卡缺口径徽标');
+  const tableCellAt = page.indexOf('data-label="状态"');
+  assert.ok(tableCellAt > 0, '找不到表格视图状态列');
+  assert.match(page.slice(tableCellAt, tableCellAt + 400), /credentialScopeFlag\(key\.credentialScope\)/, '表格视图缺口径徽标');
+  // ④ 请求透传：spec 里带 credentialScope——漏了它，表单选择静默失效（后端缺省=不改）
+  assert.match(page, /credentialScope: draft\.credentialScope,/, '提交的 spec 没有透传凭据口径');
+  // ⑤ 编辑预填：打开编辑表单回填现口径，缺省按 full（与后端解析口径一致）
+  assert.match(page, /credentialScope: key\.credentialScope \?\? 'full',/, '编辑表单没有预填现口径');
+  // 检查器概览的「事实清单」要有一行口径（full 也如实写全——徽标的克制不等于藏事实）
+  assert.match(page, /凭据口径 \{CREDENTIAL_SCOPES\.find/, '检查器概览缺「凭据口径」行');
 });

@@ -52,7 +52,10 @@
 /* 选中/悬停只走一种语言：柔底 + 品牌色（F6 通道一） */
 .mcp-signal:hover, .mcp-signal.is-active { background: var(--qh-primary-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-signal.is-active .mcp-signal-main { color: var(--qh-primary); }
-.mcp-signal-main { font-size: var(--infra-font-size-body); font-weight: 500; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 2026-11-20 W11 信号链=01 台顶部的五卡 pipeline（标杆语言）：卡=灰色小字眉(label)+粗体值
+   (main)+灰色小注(sub)，卡间箭头、浅灰底、lg 圆角。main 从 500 提到 600——标杆的「粗体值」；
+   卡的浅底与圆角原样（muted-bg + lg，token 纪律不造 8px 裸值）。 */
+.mcp-signal-main { font-size: var(--infra-font-size-body); font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-signal-sub { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-signal-arrow { align-self: center; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); }
 
@@ -79,7 +82,11 @@
 .mcp-rail-item.is-active::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 16px; border-radius: var(--infra-radius-sm); background: var(--qh-primary); }
 .mcp-rail-no { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); }
 .mcp-rail-label { font-size: var(--infra-font-size-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcp-rail-badge { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); white-space: nowrap; }
+/* 2026-11-20 W11 编号-名称-计数三位一体：badge=右对齐灰色小字计数（grid 第三列 auto），
+   tabular-nums 让数字刷新时不跳宽；01 的「在线」是状态不是计数，JSX 挂 is-on 走
+   语义绿（标杆纪律：语义色只出现在状态处）。 */
+.mcp-rail-badge { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mcp-rail-badge.is-on { color: var(--qh-success); }
 .mcp-rail-meta { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; padding: 0 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); line-height: 1.6; }
 /* stage 同时是滚动容器（宿主 606px 内高下内容 643–1005px，见文件头注释），
    所以它必须是 flex 列 + min-height:0；表头吸附用不透明纸面底，否则内容会从标题下透出来。 */
@@ -99,9 +106,12 @@
 .mcp-perm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 6px; }
 .mcp-perm { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-md); min-width: 0; }
 .mcp-perm-label { font-size: var(--infra-font-size-tag); color: var(--qh-text); white-space: nowrap; }
-.mcp-perm-code { flex: 1 1 auto; min-width: 0; font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* 2026-11-20 W11 机器串胶囊化（标杆 code 徽标语言）：权限串是要粘进宿主角色的值，
+   与 .mcp-flag 同款浅底胶囊（fill-secondary 底 + md 圆角），mono 锚点不变。
+   flex 1→0 1：胶囊收缩为内容宽，底色不再拉满整行（拉满会把「卡中卡」读成分层错误）。 */
+.mcp-perm-code { flex: 0 1 auto; min-width: 0; font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   /* 它是按钮而不是纯文本（点击复制权限串）：抹掉原生按钮外观，保留可聚焦与悬停提示 */
-  padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+  padding: 2px 6px; border: 0; background: var(--qh-fill-secondary); border-radius: var(--infra-radius-md); text-align: left; cursor: pointer;
   transition: color 120ms var(--infra-ease-feedback); }
 .mcp-perm-code:hover { color: var(--qh-primary); }
 .mcp-perm-code:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; border-radius: var(--infra-radius-sm); }
@@ -171,6 +181,9 @@
 /* 「生产写禁止」不靠颜色喊：它是一条硬事实。用比同行更重一档的墨色 + 600，但不染琥珀/红
    ——染了会被读成「建议」，而它没有商量的余地。 */
 .mcp-flag.is-blocked { color: var(--qh-text); background: var(--qh-fill-secondary); font-weight: 600; }
+/* 凭据口径徽标（2026-11-20）：信息档而非告警档——受限口径是「收紧」，用主色轻底与
+   is-ok 同族；不另造第二套颜色（扁平语言 F5）。只在非 full 档渲染（克制）。 */
+.mcp-flag.is-scope { color: var(--qh-primary); background: var(--qh-primary-bg); }
 .mcp-dot { width: 7px; height: 7px; border-radius: var(--infra-radius-circle); background: var(--qh-text-tertiary); flex: 0 0 auto; }
 .mcp-dot.is-ok { background: var(--qh-success); }
 .mcp-dot.is-warn { background: var(--qh-warning); }
@@ -202,10 +215,20 @@
 .mcp-cell-strong { color: var(--qh-text); font-weight: 500; overflow-wrap: anywhere; }
 .mcp-cell-mono { font-family: var(--qh-mono); color: var(--qh-text); overflow-wrap: anywhere; }
 .mcp-code-block { margin: 0; padding: 10px 12px; background: var(--qh-bg-code); border-radius: var(--infra-radius-lg); font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); line-height: 1.6; color: var(--qh-text-secondary); overflow-x: auto; max-width: 100%; }
+/* UI 添加型客户端（snippet: 'ui'）的「设置路径 + 操作步骤」小卡：与 mcp-code-block 同
+   容器几何（同底、同圆角、同内距），但正文走正文字体——它是要被读懂的操作说明，
+   不是要被逐字复制的机器串；步骤内嵌的 URL/Authorization 仍用 mcp-cell-mono 等宽体。 */
+.mcp-ui-steps { margin: 0; padding: 10px 12px; background: var(--qh-bg-code); border-radius: var(--infra-radius-lg); font-size: var(--infra-font-size-tag); line-height: 1.6; color: var(--qh-text-secondary); max-width: 100%; overflow-wrap: anywhere; }
+.mcp-ui-steps-path { margin: 0 0 6px; color: var(--qh-text); }
+.mcp-ui-steps-list { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
 
 /* ===== 双栏：1024 以下降成单列（Inspector 折进台账下方，不做抽屉） ===== */
 .mcp-split { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr); gap: 16px; align-items: start; min-width: 0; }
-.mcp-split-tools, .mcp-split-clients { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+/* 2026-11-20 W8：02 工具目录分栏同刀——右栏（详情）宽经变量下发（默认 560px ≈ 原
+   1.5fr 档，JSX 拖拽钳 320~860），两栏间插 6px 手柄列（复用 .mcp-inspector-handle
+   几何）。变量纪律同 --mcp-inspector-w：只提供取值，≤1024 单列降级照常覆盖本声明。 */
+.mcp-split-tools { --mcp-tools-w: 560px; grid-template-columns: minmax(0, 1fr) 6px var(--mcp-tools-w); }
+.mcp-split-clients { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 /* 2026-11-19 刀1：检查器列宽经 CSS 变量下发（默认 320px，JSX 拖拽钳 260~560），两列间插
    6px 手柄列。变量纪律同 --mcp-rail-cols：只提供取值，≤1024 单列降级照常覆盖本声明。 */
 .mcp-split-ledger { --mcp-inspector-w: 320px; grid-template-columns: minmax(0, 1fr) 6px var(--mcp-inspector-w); }
@@ -273,9 +296,10 @@
    宿主 606px 内高下 52vh < 420px，clamp 取基础值——小屏不比原来差；高视口多给，
    720 封顶：右侧还有同屏的动作策略表，工具清单不能独吞 stage。 */
 .mcp-tool-list { display: flex; flex-direction: column; gap: 1px; max-height: clamp(420px, 52vh, 720px); overflow-y: auto; min-width: 0; }
-.mcp-tool-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 0; background: transparent; border-radius: var(--infra-radius-md); text-align: left; cursor: pointer; font: inherit; color: var(--qh-text-secondary); min-width: 0; }
+.mcp-tool-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 0; background: transparent; border-radius: var(--infra-radius-md); text-align: left; cursor: pointer; font: inherit; color: var(--qh-text-secondary); min-width: 0; }
 .mcp-tool-row:hover { background: var(--qh-row-hover-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-tool-row.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); }
+.mcp-tool-row.is-active::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 16px; border-radius: var(--infra-radius-sm); background: var(--qh-primary); }
 /* 右侧策略表里与左侧被点动作对应的那一行：柔底标记，不再加边框（扁平语言 v2）。 */
 .mcp-table-row.is-picked { background: var(--qh-primary-bg); }
 /* 工具名断行用 break-word 而不是 anywhere（2026-11-19）：名字都是 snake/snake 形态，
@@ -330,13 +354,20 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 .mcp-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mcp-field-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mcp-field-label { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
-.mcp-check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 12px; min-width: 0; }
+/* 2026-11-20：签发表单的工具白名单没有高度钳制，签发面板被几十个勾选项撑到数屏高，
+   名称/角色/配额全被推出视口。对齐同文件 .mcp-tool-list 的钳制（基础 420 / 52vh / 上限 720）——
+   白名单是「选了什么」的清单，不该独吞表单。 */
+.mcp-check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 12px; min-width: 0; max-height: clamp(420px, 52vh, 720px); overflow-y: auto; }
 /* 密钥台账是 04 的主体（检查器是侧栏）：行高（配额条+chip）远大于工具行，
    同 vh 下行数差三倍——比例给最高 66vh、上限 860px 补偿。 */
 .mcp-key-list { display: flex; flex-direction: column; gap: 8px; max-height: clamp(620px, 66vh, 860px); overflow-y: auto; min-width: 0; }
-.mcp-key-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); cursor: pointer; min-width: 0; }
+/* 2026-11-20 W11 选中态竖线（标杆语言）：密钥卡/工具行选中已有柔底，补左缘 2×16px 品牌
+   短竖条——与 .mcp-rail-item.is-active、config-center 树、命令面板同一语言（flatLanguage
+   F6 钉的就是这支 2×16px，不跟标杆 3px 走裸值）。卡片需 relative 做竖条定位锚。 */
+.mcp-key-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); cursor: pointer; min-width: 0; }
 .mcp-key-card:hover { background: var(--qh-row-hover-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-key-card.is-active { background: var(--qh-primary-bg); }
+.mcp-key-card.is-active::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 16px; border-radius: var(--infra-radius-sm); background: var(--qh-primary); }
 .mcp-key-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 /* 名称是卡片里**唯一**的选择控件（卡片本身不再是按钮：内部有七个真按钮，
    嵌套交互是无效 ARIA）。视觉与原来的文本一致，只有键盘聚焦时才多一圈焦点环。 */
@@ -366,10 +397,24 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 .mcp-meter-fill.is-warn { background: var(--qh-warning); }
 .mcp-meter-value { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mcp-key-foot { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); font-variant-numeric: tabular-nums; }
+/* 2026-11-20 元数据告警档（卡片 mcp-key-foot 与检查器 mcp-lifecycle 同条件同款）：
+   到期 ≤7 天 / 失败计数非零时 JSX 挂 is-warn，这里只上色——范式对齐 .mcp-kpi.is-warn
+   （warning 色 + 600 字重），元数据行平时保持安静，真警报才有分量。 */
+.mcp-key-foot > .is-warn, .mcp-lifecycle > .is-warn { color: var(--qh-warning); font-weight: 600; }
 /* 2026-11-19 密度刀：04 台账表格视图——卡片一把七行元素，长台账扫不动。自绘 grid 对齐
    05 审计表模式（本页零 antd Table 是纪律）；行高原语走 .mcp-table-row（8px 内距紧凑档），
    选中态复用 is-picked 柔底、斑马由 .mcp-table 原语承担，这里只补七列模板与行内布局。 */
-.mcp-key-grid { grid-template-columns: minmax(0, 1.5fr) 72px 88px 44px 52px minmax(0, 1fr) auto; align-items: center; }
+/* 2026-11-20 W8：表格视图两条 fr 轨可拖（轨1 名称·前缀 / 轨6 最近使用）——列宽经
+   CSS 变量下发，形态对齐审计表刀2：minmax(var(--col), 原fr) 保留弹性上限（纯 px 会把
+   表钉死七段固定宽，宽屏右侧留白）；默认值声明在表容器 .mcp-key-table（行类上的自身
+   声明会压过 JSX 下发的继承值，拖拽「看着动了、松手弹回去」）。窄档 ≤760 表头整体
+   隐藏（.mcp-table-row.is-head 通用规则），列宽柄随表头一起消失，无需另写藏柄规则。 */
+.mcp-key-table { --mcp-key-col-1: 160px; --mcp-key-col-6: 120px; overflow-x: auto; }
+.mcp-key-grid { grid-template-columns: minmax(var(--mcp-key-col-1), 1.5fr) 72px 88px 44px 52px minmax(var(--mcp-key-col-6), 1fr) auto; align-items: center; }
+/* 列宽柄几何复用 .mcp-audit-col-handle（绝对定位不占列宽），表头格补 relative 锚——
+   审计表的同款锚规则钉在 .mcp-audit-grid 上，此处作用域不同必须另写（不并组：
+   契约测试钉着审计侧完整规则文本）。 */
+.mcp-key-grid.mcp-table-row.is-head > [role='columnheader'] { position: relative; }
 .mcp-key-row { cursor: pointer; }
 .mcp-key-cell-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .mcp-key-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap; }
@@ -398,9 +443,16 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 .mcp-scope-title { font-size: var(--infra-font-size-tag); font-weight: 600; color: var(--qh-text-secondary); }
 .mcp-scope-hint { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); min-width: 0; }
 .mcp-scope-list { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+/* 2026-11-20 机器串 mono 锚点：白名单 chip（mcp-key-scope）与检查器 scope 页签里的
+   白名单/权限串 chip 是**要粘进宿主 yml 的值**（allowed-tools / 角色权限串），原先与
+   中文标签同一比例字体，复制场景没有阅读锚点。对齐 .mcp-perm-code / .mcp-resource-perm
+   的 mono 判例（同页权限串早已 mono，这里补齐同一语言）。 */
+.mcp-key-scope .mcp-flag, .mcp-scope-list .mcp-flag { font-family: var(--qh-mono); }
 .mcp-call-mini-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mcp-call-mini { display: flex; align-items: center; gap: 6px; font-size: var(--infra-font-size-tag); min-width: 0; }
-.mcp-call-mini-tool { font-family: var(--qh-mono); color: var(--qh-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 2026-11-20 W11 机器串胶囊化：检查器「最近调用」的工具名是可复制的标识，
+   与 .mcp-perm-code 同款浅底胶囊（mono 锚点 + fill-secondary 底 + md 圆角）。 */
+.mcp-call-mini-tool { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text); background: var(--qh-fill-secondary); border-radius: var(--infra-radius-md); padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-log-row { display: flex; align-items: center; gap: 8px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); min-width: 0; }
 
 /* ===== 调用审计：九列 + 行展开排障包 ===== */
@@ -437,6 +489,10 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
 .mcp-audit-row em { display: block; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-audit-detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 12px; min-width: 0; }
 .mcp-audit-detail-grid { display: grid; grid-template-columns: minmax(80px, auto) minmax(0, 1fr); gap: 2px 10px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); min-width: 0; }
+/* 2026-11-20 排障包标签/值分色（对齐 sources.css 的 dt/dd 先例）：七组「标签+值」原先
+   同色，扫读没有锚点。grid 的 DOM 序恒为 标签,值,标签,值…，奇数子项即标签，降 tertiary；
+   值保持父级 secondary，code 值另有 mono。 */
+.mcp-audit-detail-grid > span:nth-child(odd) { color: var(--qh-text-tertiary); }
 .mcp-audit-detail-grid code { font-family: var(--qh-mono); overflow-wrap: anywhere; }
 
 /* ===== 一次性明文弹窗 ===== */

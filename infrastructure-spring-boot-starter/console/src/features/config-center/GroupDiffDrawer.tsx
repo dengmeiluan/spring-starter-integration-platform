@@ -266,6 +266,10 @@ export default function GroupDiffDrawer({
           onChange={(value) => setRightNamespaceId(value)}
           options={namespaceOptions}
           disabled={running}
+          // 2026-11-20：目标命名空间下拉补 showSearch——与 ConfigDiffDrawer 的目标环境
+          // 下拉同款（真实环境命名空间不止两三个，输入比滚动找快）。
+          showSearch
+          optionFilterProp="label"
         />
         {running ? (
           <>

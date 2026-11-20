@@ -30,16 +30,29 @@ public class McpToolRegistry {
                         + "生产只读观测不受影响：list 可筛 prod。"
                         + "2026-11-19 起 list 支持游标续页：响应带 nextCursor（null=翻完），"
                         + "原值回传 cursor 参数取下一页（与 pageNum 互斥）——带 sortBy 时是真键分页"
-                        + "（抗数据漂移，推荐），默认序下只是尽力防重。",
-                Arrays.asList("list", "refresh"), false, connectionProperties(), connectionOutputSchema());
+                        + "（抗数据漂移，推荐），默认序下只是尽力防重。"
+                        + "2026-11-20 起响应带 credentialScope（本 key 的凭据口径，四档 full/"
+                        + "endpoint-account/endpoint/meta）：受限档下行内 endpointSummary/"
+                        + "principalSummary 可能被置 null、detailFields 置空、reveal/copy 能力位清空"
+                        + "——null 是「本 key 无权看」，不是「该连接没有」。"
+                        + "verification-history（只读）查单连接的历次校验留档"
+                        + "（connectivityStatus/耗时/失败原因码，与 REST "
+                        + "/{connectionId}/verification-history 同源）；"
+                        + "status 非 AVAILABLE 时 records 为空是「留档面不可用」，不是「没校验过」。",
+                Arrays.asList("list", "refresh", "verification-history"), false,
+                connectionProperties(), connectionOutputSchema());
         register("infra_resources",
                 "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 刷新单个资源"
                         + "（refresh-single，写：需 allow-write + infra:resource-locator:config + confirm=true + resourceKey）。"
                         + "refresh-single 按资源**实际所在位置**判定：任一位置在生产即拒绝，查不到位置也拒绝。"
                         + "2026-11-19 起 search 支持游标续页：响应带 nextCursor（null=翻完），"
                         + "原值回传 cursor 参数取下一页（与 pageNum 互斥）——带 sortBy 时是真键分页"
-                        + "（抗数据漂移，推荐），默认序（BM25 打分序）下只是尽力防重。",
-                Arrays.asList("search", "refresh-single"), false, resourceProperties(), resourceOutputSchema());
+                        + "（抗数据漂移，推荐），默认序（BM25 打分序）下只是尽力防重。"
+                        + "sources（只读）列出授权来源的注册事实与匹配规则"
+                        + "（sourceId/keywordFields/rules/scanStatus 等，与 REST /resource-locator/sources 同源），"
+                        + "可选 sourceId 精确过滤（MCP 侧内存过滤：来源表是小表，无命中返回空数组）。",
+                Arrays.asList("search", "refresh-single", "sources"), false,
+                resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",
                 "平台链接：公司内部平台的跳转地址与凭据目录。list 只读（支持 keyword/environment/platformGroup"
                         + " 过滤 + 分页 + 排序，返回 records/total/totalReliable 分页形态）；"
@@ -90,39 +103,67 @@ public class McpToolRegistry {
          * 权限门是双保险：tools/list 列表层按 ADMIN 角色收窄（非 ADMIN 看不到这个工具，
          * 不会「看到一个调不动的工具然后每次撞 403」——与白名单收窄同一条判例）；
          * 执行层 invoker 再判一次（防白名单显式加了工具名、或列表层被绕过的路径）。
+         * 2026-11-20 起不再纯只读：keys-rotate / keys-revoke 是写动作（confirm 显式确认），
+         * 工具整体 readOnly=false（协议 annotations 如实报 destructiveHint）。
          */
         register("infra_mcp_admin",
-                "MCP 运营审计（仅 ADMIN 角色 key 可见可调）：calls 查询调用留档"
+                "MCP 运营审计与密钥台账（仅 ADMIN 角色 key 可见可调）：calls 查询调用留档"
                         + "（method/tool/IP/UA/HTTP/requestId/时刻/耗时/ok），与 REST 面板"
                         + " /api/infrastructure/mcp/keys/calls 同源同语义（同一份 McpCallFilter 筛选、"
-                        + "同一份越权判定，不复制第二套口径）。纯只读。window/status 取值与面板下拉框"
+                        + "同一份越权判定，不复制第二套口径）。window/status 取值与面板下拉框"
                         + "逐字一致；limit 默认 20、上限 200（比面板的 2000 收紧：模型一页消费不了更多，"
-                        + "超限直接报错而不是静默收敛——审计导出是典型滥用面）；offset 翻页（跳过最近 N 条）。",
-                Arrays.asList("calls"), true, mcpAdminProperties(), mcpAdminOutputSchema(), true);
+                        + "超限直接报错而不是静默收敛——审计导出是典型滥用面）；offset 翻页（跳过最近 N 条）。"
+                        + "call-stats 返回同一筛选口径下的三份聚合（byKey 调用量倒序 / byTool 最大耗时倒序 / "
+                        + "byHour UTC 小时升序——与 REST 面板同一份 summarizeBy* 计算），参数只收五个筛选位"
+                        + "（keyId/window/status/minMs/keyword）；聚合按窗口内口径（覆盖最近最多 2000 条留档，"
+                        + "rows/truncated 如实标明覆盖范围），要逐条翻留档用 calls。"
+                        + "keys-list 分页查看密钥台账（redacted：永不含明文/哈希；keyword 匹配"
+                        + " name/owner/prefix；每行含 credentialScope 口径与 allowedTools/permissions 边界）；"
+                        + "keys-get 按 keyId 单查；keys-rotate 轮换（写：confirm=true；新明文 secret "
+                        + "只随本次响应出现一次，旧明文立即失效）；keys-revoke 撤销（写：confirm=true，"
+                        + "不可逆）。三个按 keyId 的动作与 REST /keys 同一条 McpKeyService 链。",
+                Arrays.asList("calls", "call-stats", "keys-list", "keys-get", "keys-rotate", "keys-revoke"),
+                false, mcpAdminProperties(), mcpAdminOutputSchema(), true);
     }
 
-    /** 审计查询工具的参数集（与 REST /keys/calls 的查询参数同名同义）。 */
+    /**
+     * 审计查询与密钥台账的参数集（与 REST /keys 的查询参数同名同义）。
+     * 前五个筛选位 calls / call-stats 共用；limit/offset 只属于 calls
+     * （call-stats 不翻页——聚合窗口由服务端取最宽，见 invoker 的 ADMIN_STATS_WINDOW）；
+     * pageNum/pageSize 属于 keys-list；confirm 属于 keys-rotate / keys-revoke。
+     */
     private static Map<String, Object> mcpAdminProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
-        properties.put("keyId", property("string", "按 key 记录 id 过滤（可空 = 全部 key）"));
+        properties.put("keyId", property("string",
+                "按 key 记录 id 过滤（calls/call-stats 可空=全部；keys-get/keys-rotate/keys-revoke 必填）"));
         properties.put("window", property("string",
                 "时间窗：all|1h|24h|7d（与面板下拉框逐字一致，默认 all）"));
         properties.put("status", property("string", "状态过滤：ok|fail|all（默认 all）"));
         properties.put("minMs", property("integer", "耗时下限毫秒（只看慢调用；≤0 或缺省 = 不过滤）"));
         properties.put("keyword", property("string",
-                "关键字子串匹配：tool/method/ip/remoteIp/requestId/keyName 六路（与面板一致）"));
-        properties.put("limit", property("integer", "本页条数，默认 20，上限 200"));
-        properties.put("offset", property("integer", "跳过最近 N 条（翻页），默认 0，≥0"));
+                "关键字子串匹配：tool/method/ip/remoteIp/requestId/keyName 六路（与面板一致）；keys-list 里匹配 name/owner/prefix"));
+        properties.put("limit", property("integer", "本页条数（仅 calls），默认 20，上限 200"));
+        properties.put("offset", property("integer", "跳过最近 N 条（仅 calls，翻页），默认 0，≥0"));
+        // 2026-11-20：keys-list 的分页（与 calls 的 limit/offset 不同名——它是 key 台账的
+        // 过滤分页，与 REST /keys 的 list 形态对齐，不与审计留档混用一套参数名）。
+        properties.put("pageNum", property("integer",
+                "页码，从 1 开始（仅 keys-list）"));
+        properties.put("pageSize", property("integer",
+                "每页条数（仅 keys-list），默认 20，上限 200"));
+        properties.put("confirm", booleanProperty(
+                "写动作显式确认（仅 keys-rotate / keys-revoke：必须 true）"));
         return properties;
     }
 
     /**
-     * 审计查询的返回形状（records + total + 翻页/来源诚实位）。
+     * 审计查询与密钥台账的返回形状（calls=records + total + 翻页/来源诚实位；
+     * call-stats=三份聚合；keys-*=台账分页/单查/轮换/撤销回执，按 action 六选一）。
      *
-     * <p>records 行字段与 REST 的 calls 行同源（McpCallAudit#toMap）——方法/工具/IP/UA/
-     * HTTP/requestId/时刻(at)/耗时(ms)/ok，外加 keyId/keyName/billable。不复制面板的
-     * byKey/byTool/byHour 聚合：模型要聚合可以自己对 records 算，工具面复制三份聚合
-     * 就要在 outputSchema 里再声明三份、漂移成本翻倍（REST 面板才是聚合的消费方）。
+     * <p>calls 行字段与 REST 的 calls 行同源（McpCallAudit#toMap）——方法/工具/IP/UA/
+     * HTTP/requestId/时刻(at)/耗时(ms)/ok，外加 keyId/keyName/billable。calls 刻意不带
+     * byKey/byTool/byHour 聚合：让模型对分页 records 自算聚合会与窗口口径漂移，
+     * 聚合单独收在 call-stats action（同一份 McpKeyService#calls 服务端计算，零第二套口径），
+     * 各自的 outputSchema 也按 action 分开声明，互不翻倍。
      */
     private static Map<String, Object> mcpAdminOutputSchema() {
         Map<String, Object> rowProperties = new LinkedHashMap<String, Object>();
@@ -141,16 +182,92 @@ public class McpToolRegistry {
         rowProperties.put("transport", property("string", "传输形态（streamable-http）"));
         rowProperties.put("keyId", property("string", "store key 主键（无 key 归属的调用为 null）"));
         rowProperties.put("keyName", property("string", "key 名称（可空）"));
-        Map<String, Object> properties = new LinkedHashMap<String, Object>();
-        properties.put("records", arrayOfObjects(rowProperties, "一条调用留档",
+        Map<String, Object> callsProperties = new LinkedHashMap<String, Object>();
+        callsProperties.put("records", arrayOfObjects(rowProperties, "一条调用留档",
                 "action=calls：当前页留档行（按时间倒序）"));
-        properties.put("total", integerProperty("本页条数（窗口口径；筛选后条数变少不代表账本到头，看 truncated）"));
-        properties.put("truncated", booleanProperty("取满 limit 即 true——「可能还有更多」"));
-        properties.put("limit", integerProperty("生效的本页条数"));
-        properties.put("offset", integerProperty("生效的跳过条数"));
-        properties.put("source", property("string", "审计存储来源（persistent / memory）"));
-        properties.put("durable", booleanProperty("审计是否跨重启（memory 档为 false）"));
-        return objectSchema(properties, "action=calls：调用留档分页查询结果");
+        callsProperties.put("total", integerProperty("本页条数（窗口口径；筛选后条数变少不代表账本到头，看 truncated）"));
+        callsProperties.put("truncated", booleanProperty("取满 limit 即 true——「可能还有更多」"));
+        callsProperties.put("limit", integerProperty("生效的本页条数"));
+        callsProperties.put("offset", integerProperty("生效的跳过条数"));
+        callsProperties.put("source", property("string", "审计存储来源（persistent / memory）"));
+        callsProperties.put("durable", booleanProperty("审计是否跨重启（memory 档为 false）"));
+        Map<String, Object> calls = objectSchema(callsProperties, "action=calls：调用留档分页查询结果");
+        // call-stats：三份聚合行与 McpKeyService#summarizeBy* 的输出键逐字同源
+        //（keyId/keyName/count/failed/avgMs/maxMs 等六键，排序口径见各 description）。
+        Map<String, Object> byKeyRow = new LinkedHashMap<String, Object>();
+        byKeyRow.put("keyId", property("string", "store key 主键（无 key 归属的调用为 null）"));
+        byKeyRow.put("keyName", property("string", "key 名称（可空）"));
+        byKeyRow.put("count", integerProperty("调用次数"));
+        byKeyRow.put("failed", integerProperty("失败次数"));
+        byKeyRow.put("avgMs", integerProperty("平均耗时毫秒"));
+        byKeyRow.put("maxMs", integerProperty("最大耗时毫秒"));
+        Map<String, Object> byToolRow = new LinkedHashMap<String, Object>();
+        byToolRow.put("tool", property("string", "工具名（unknown=无工具归属的调用）"));
+        byToolRow.put("method", property("string", "JSON-RPC 方法名"));
+        byToolRow.put("count", integerProperty("调用次数"));
+        byToolRow.put("failed", integerProperty("失败次数"));
+        byToolRow.put("avgMs", integerProperty("平均耗时毫秒"));
+        byToolRow.put("maxMs", integerProperty("最大耗时毫秒"));
+        Map<String, Object> byHourRow = new LinkedHashMap<String, Object>();
+        byHourRow.put("hour", integerProperty("UTC 整点桶起点 epoch 毫秒（只列出现过的小时，不补空柱）"));
+        byHourRow.put("count", integerProperty("调用次数"));
+        byHourRow.put("failed", integerProperty("失败次数"));
+        byHourRow.put("avgMs", integerProperty("平均耗时毫秒"));
+        byHourRow.put("maxMs", integerProperty("最大耗时毫秒"));
+        Map<String, Object> statsProperties = new LinkedHashMap<String, Object>();
+        statsProperties.put("byKey", arrayOfObjects(byKeyRow, "按 key 聚合行",
+                "按 key 的调用量/失败/耗时聚合（调用量倒序——先看谁在打最多）"));
+        statsProperties.put("byTool", arrayOfObjects(byToolRow, "按工具聚合行",
+                "按工具的调用量/失败/耗时聚合（最大耗时倒序——先看哪个最慢）"));
+        statsProperties.put("byHour", arrayOfObjects(byHourRow, "按小时聚合行",
+                "按 UTC 小时的调用量/失败/耗时聚合（小时升序——读时间走向）"));
+        statsProperties.put("scope", property("string",
+                "聚合口径：window=只统计窗口内留档行（不是全量账本）"));
+        statsProperties.put("rows", integerProperty("聚合覆盖的留档行数（窗口内）"));
+        statsProperties.put("truncated", booleanProperty("窗口取满即 true——更早的历史不在本次聚合里"));
+        statsProperties.put("source", property("string", "审计存储来源（persistent / memory）"));
+        statsProperties.put("durable", booleanProperty("审计是否跨重启（memory 档为 false）"));
+        Map<String, Object> stats = objectSchema(statsProperties,
+                "action=call-stats：byKey/byTool/byHour 三份聚合（与 REST 面板同一份服务端计算）");
+        // 2026-11-20：keys-* 四支。台账行是 McpKeyRecord#redacted 的白名单视图（几十键、
+        // 演进快），按「宁粗勿假」用 opaque object，只把 credentialScope 单列点出——
+        // 它是本批新增的口径位，调用方要能在行里直接找到。
+        Map<String, Object> keyRow = new LinkedHashMap<String, Object>();
+        keyRow.put("id", property("string", "key 记录 id（keys-get/keys-rotate/keys-revoke 的 keyId）"));
+        keyRow.put("credentialScope", property("string",
+                "凭据口径：full / endpoint-account / endpoint / meta（控制该 key 在 MCP 连接面"
+                        + "能看到的凭据坐标，null/存量一律 full）"));
+        Map<String, Object> keysListProperties = new LinkedHashMap<String, Object>();
+        keysListProperties.put("records", arrayOfObjects(keyRow, "密钥台账行（redacted 白名单视图）",
+                "action=keys-list：当前页台账（keyword 过滤 name/owner/prefix 后分页）"));
+        keysListProperties.put("total", integerProperty("过滤命中总数（分页前口径）"));
+        keysListProperties.put("pageNum", integerProperty("生效页码"));
+        keysListProperties.put("pageSize", integerProperty("生效页大小"));
+        Map<String, Object> keysList = objectSchema(keysListProperties,
+                "action=keys-list：密钥台账分页（与 REST GET /keys 同一条链，永不回显明文/哈希）");
+        Map<String, Object> keyDetailProperties = new LinkedHashMap<String, Object>();
+        keyDetailProperties.put("key", objectSchema(keyRow,
+                "action=keys-get：按 keyId 单查的 redacted 视图（行字段同 keys-list）"));
+        Map<String, Object> keyDetail = objectSchema(keyDetailProperties, "action=keys-get：单条密钥台账");
+        Map<String, Object> rotateProperties = new LinkedHashMap<String, Object>();
+        rotateProperties.put("secret", property("string",
+                "轮换后的完整明文——只随本次响应出现一次，调用方必须当场交付给使用者，不落日志"));
+        rotateProperties.put("key", objectSchema(keyRow,
+                "action=keys-rotate：轮换后的台账行（redacted；旧明文已立即失效——认证只认哈希）"));
+        Map<String, Object> rotate = objectSchema(rotateProperties,
+                "action=keys-rotate：轮换结果（明文一次性回显；需 confirm=true）");
+        Map<String, Object> revokeProperties = new LinkedHashMap<String, Object>();
+        revokeProperties.put("key", objectSchema(keyRow,
+                "action=keys-revoke：撤销后的台账行（enabled=false、含 revokedAt；不可逆）"));
+        Map<String, Object> revoke = objectSchema(revokeProperties, "action=keys-revoke：撤销回执");
+        List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
+        variants.add(calls);
+        variants.add(stats);
+        variants.add(keysList);
+        variants.add(keyDetail);
+        variants.add(rotate);
+        variants.add(revoke);
+        return oneOfSchema(variants, "按 action 六选一（calls/call-stats/keys-list/keys-get 只读；keys-rotate/keys-revoke 写、需 confirm）");
     }
 
     /** 统一搜索的参数集（与 REST 端点 q/limit 同名同义；offset 是 MCP 侧翻页扩展）。 */
@@ -166,24 +283,37 @@ public class McpToolRegistry {
     }
 
     /**
-     * 平台链接 list 的参数集（2026-11-19 P1）。schema 是全动作并集的扁平表
-     * （additionalProperties:true），create/update 的同名字段（environment/platformGroup
-     * 是赋值语义）不再重复登记——这里的描述按 list 的过滤语义写，KNOWN_ARGUMENTS
-     * 按动作收窄才是真正的校验面。
+     * 平台链接各 action 的参数并集（2026-11-19 P1；2026-11-20 补齐写动作字段）。
+     * schema 是全动作并集的扁平表（additionalProperties:true），create/update 与 list
+     * 的同名字段（environment/platformGroup）只登记一次——描述按 list 的过滤语义写，
+     * 其余写动作专属字段（id/url/confirm 等）按赋值/确认语义登记；
+     * KNOWN_ARGUMENTS 按动作收窄才是真正的校验面。
      */
     private static Map<String, Object> platformLinkProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
         properties.put("keyword", property("string",
                 "关键词子串过滤：linkName/platformGroup/url 三路、大小写不敏感（仅 list；空=不过滤）"));
         properties.put("environment", property("string",
-                "环境精确过滤，大小写敏感（仅 list；空=不过滤）"));
+                "环境精确过滤，大小写敏感（仅 list；空=不过滤；create/update 为赋值语义）"));
         properties.put("platformGroup", property("string",
-                "平台分组精确过滤，大小写敏感（仅 list；空=不过滤）"));
+                "平台分组精确过滤，大小写敏感（仅 list；空=不过滤；create/update 为赋值语义）"));
         properties.put("pageNum", property("integer", "页码，从 1 开始（仅 list）"));
         properties.put("pageSize", property("integer", "每页条数，默认 20，上限 200（仅 list）"));
         properties.put("sortBy", property("string",
                 "排序字段：linkName/platformGroup/environment/sortNo（仅 list；非法值报错带合法值全集）"));
         properties.put("sortOrder", property("string", "排序方向：asc|desc（仅 list）"));
+        // 2026-11-20 契约补齐：create/update/delete 的专属参数此前只在 KNOWN_ARGUMENTS
+        // 白名单里、inputSchema 未声明——调用方按 schema 填参时根本看不到这些字段。
+        // password 只作入参声明，返回面结构性不含凭据（platformLinkRowProperties 只有 hasSecret 位）。
+        properties.put("id", integerProperty("记录 id（update/delete 必填）"));
+        properties.put("linkName", property("string", "链接名（create/update 赋值）"));
+        properties.put("url", property("string", "跳转地址（create/update 赋值）"));
+        properties.put("account", property("string", "账号（create/update 赋值，可空）"));
+        properties.put("password", property("string",
+                "凭据（create/update 赋值，可空；只写不读——返回面只有 hasSecret 位）"));
+        properties.put("remark", property("string", "备注（create/update 赋值，可空）"));
+        properties.put("sortNo", integerProperty("排序号（create/update 赋值，可空，缺省 0）"));
+        properties.put("confirm", booleanProperty("写动作显式确认（create/update/delete 必须 true）"));
         return properties;
     }
 
@@ -285,6 +415,12 @@ public class McpToolRegistry {
         // 2026-11-19 刀1：游标续页（仅 list，与 pageNum 互斥）。
         properties.put("cursor", property("string",
                 "续页游标＝上一响应 nextCursor 的原值（与 pageNum 互斥；带 sortBy 用游标是真键分页，默认序只是尽力防重）"));
+        // 2026-11-20 契约补齐：confirm（refresh 的写确认）与 connectionId
+        //（verification-history 的必填参数）此前只在 KNOWN_ARGUMENTS 白名单里，
+        // inputSchema 没有声明——schema 是调用方填参的第一现场，缺声明的参数
+        // 只能靠猜（四同步的 schema 半边）。
+        properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh：必须 true）"));
+        properties.put("connectionId", property("string", "连接 id（仅 verification-history，必填）"));
         return properties;
     }
 
@@ -308,6 +444,11 @@ public class McpToolRegistry {
         // 2026-11-19 刀1：游标续页（仅 search，与 pageNum 互斥）。
         properties.put("cursor", property("string",
                 "续页游标＝上一响应 nextCursor 的原值（与 pageNum 互斥；带 sortBy 用游标是真键分页，默认序只是尽力防重）"));
+        // 2026-11-20 契约补齐：confirm/resourceKey（refresh-single）与 sourceId（sources）
+        // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
+        properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh-single：必须 true）"));
+        properties.put("resourceKey", property("string", "资源键（仅 refresh-single，必填）"));
+        properties.put("sourceId", property("string", "来源键精确过滤（仅 sources；空=全部来源）"));
         return properties;
     }
 
@@ -379,7 +520,10 @@ public class McpToolRegistry {
         return property;
     }
 
-    /** 连接目录（list/refresh 同型：InfrastructureConnectionListVO 的顶层字段）。 */
+    /**
+     * 连接工具的返回形状（list/refresh 同型分页目录 + verification-history 校验留档，按 action 二选一）。
+     * list/refresh 是 InfrastructureConnectionListVO 的顶层字段。
+     */
     private static Map<String, Object> connectionOutputSchema() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
         properties.put("records", arrayOfOpaqueObjects("连接行（字段见连接目录 VO：name/productType/"
@@ -399,11 +543,40 @@ public class McpToolRegistry {
         // 2026-11-19 刀1：游标续页（仅 list；refresh 是重写动作，刷完从头翻才有意义，不带此字段）。
         properties.put("nextCursor", property("string",
                 "下一页游标（仅 list）：原值回传 cursor 参数续页；null=没有更多；不翻页可忽略"));
-        return objectSchema(properties, "action=list / refresh：连接目录分页结果（refresh 后为刷新到的"
+        // 2026-11-20：凭据口径回显——受限档的行内 null 是「本 key 无权看」，不是「没有」。
+        properties.put("credentialScope", property("string",
+                "本 key 的凭据口径：full/endpoint-account/endpoint/meta（list 与 refresh 都带）；"
+                        + "受限档行内 endpointSummary/principalSummary 可能 null、detailFields 空、"
+                        + "allowedRevealFields/allowedCopyFormats 清空"));
+        Map<String, Object> page = objectSchema(properties, "action=list / refresh：连接目录分页结果（refresh 后为刷新到的"
                 + "新目录，同一形状；nextCursor 仅 list 出现）");
+        // 2026-11-20：verification-history（InfrastructureVerificationHistoryResultVO 的三个字段，
+        // 行字段与 InfrastructureConnectionVerificationHistoryVO 同集）。
+        Map<String, Object> historyRow = new LinkedHashMap<String, Object>();
+        historyRow.put("connectivityStatus", property("string", "该次校验的连通结论"));
+        historyRow.put("reasonCode", property("string", "失败原因码（成功时为 null）"));
+        historyRow.put("verifiedAt", property("string", "校验时刻 ISO-8601"));
+        historyRow.put("latencyMs", integerProperty("耗时毫秒（可空）"));
+        historyRow.put("sourceLabel", property("string", "校验来源标记（可空）"));
+        Map<String, Object> historyProperties = new LinkedHashMap<String, Object>();
+        historyProperties.put("records", arrayOfObjects(historyRow, "一次校验留档",
+                "action=verification-history：该连接的历次校验结果"));
+        historyProperties.put("status", property("string", "留档面可用性：AVAILABLE / NOT_CONFIGURED / "
+                + "STORAGE_UNAVAILABLE / DISABLED——非 AVAILABLE 时 records 为空，是「留档不可读」"
+                + "不是「没校验过」"));
+        historyProperties.put("reasonCode", property("string", "留档面不可用原因码（status=AVAILABLE 时为 null）"));
+        Map<String, Object> history = objectSchema(historyProperties,
+                "action=verification-history：单连接校验历史（与 REST /{connectionId}/verification-history 同源）");
+        List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
+        variants.add(page);
+        variants.add(history);
+        return oneOfSchema(variants, "按 action 二选一");
     }
 
-    /** 资源目录（search 为 PageResult 分组分页；refresh-single 为受理回执字符串）。 */
+    /**
+     * 资源工具的返回形状（search 为 PageResult 分组分页；refresh-single 为受理回执字符串；
+     * sources 为来源声明数组——InfrastructureSourceDescriptorVO 全字段，按 action 三选一）。
+     */
     private static Map<String, Object> resourceOutputSchema() {
         Map<String, Object> pageProperties = new LinkedHashMap<String, Object>();
         pageProperties.put("total", integerProperty("筛选命中资源分组总数"));
@@ -417,10 +590,37 @@ public class McpToolRegistry {
         Map<String, Object> page = objectSchema(pageProperties, "action=search：BM25 检索分页结果");
         Map<String, Object> receipt = property("string", "action=refresh-single：刷新受理回执"
                 + "（如 QUEUED，实际结果异步落资源目录）");
+        // 2026-11-20：sources（来源声明行，字段与 InfrastructureSourceDescriptorVO 同集——
+        // VO 加字段两处同步，契约测试按反射钉住）。rules 的 value 是任意 JSON 形态，
+        // 刻意不声明 type（宁粗勿假：声明成 string/object 都会在数组/数字值上说谎）。
+        Map<String, Object> ruleRow = new LinkedHashMap<String, Object>();
+        ruleRow.put("field", property("string", "命中字段"));
+        ruleRow.put("op", property("string", "操作符"));
+        Map<String, Object> ruleValue = new LinkedHashMap<String, Object>();
+        ruleValue.put("description", "比较值（任意形态：字符串/数字/数组都合法）");
+        ruleRow.put("value", ruleValue);
+        Map<String, Object> sourceRow = new LinkedHashMap<String, Object>();
+        sourceRow.put("sourceId", property("string", "来源键（opaque，扫描状态/审计/契约共用同一个值）"));
+        sourceRow.put("sourceLabel", property("string", "来源展示名"));
+        sourceRow.put("priority", integerProperty("合并顺序，数字小的先命中"));
+        sourceRow.put("itemCount", integerProperty("该来源登记的资源条数"));
+        sourceRow.put("keywordFields", arrayOfStrings("关键词命中的字段列表"));
+        sourceRow.put("keywordMode", property("string", "关键词匹配方式"));
+        sourceRow.put("rules", arrayOfObjects(ruleRow, "命中条件", "可读的匹配规则列表（field/op/value）"));
+        sourceRow.put("contract", property("string", "去掉数据的 YAML 契约骨架（接入方复制成自己适配器的起点）"));
+        sourceRow.put("scanStatus", property("string", "扫描状态：SUCCESS/PARTIAL/FAILED（未扫描为 null）"));
+        sourceRow.put("lastSuccessAt", property("string", "最近一次成功扫描 ISO-8601（可空）"));
+        sourceRow.put("ruleDeclared", booleanProperty("匹配规则是否来自宿主自定义（false=展示的是内置默认值）"));
+        sourceRow.put("matchEnabled", booleanProperty("该来源是否参与检索（false=规则声明了但不生效）"));
+        sourceRow.put("matchRuleKey", property("string", "自定义规则对应的 yml 键（可空）"));
+        sourceRow.put("matchRuleYaml", property("string", "自定义规则的 yml 片段（可空，非生效规则的转录）"));
+        Map<String, Object> sources = arrayOfObjects(sourceRow, "来源声明行",
+                "action=sources：授权来源注册事实（可选 sourceId 精确过滤，无命中返回空数组）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(page);
         variants.add(receipt);
-        return oneOfSchema(variants, "按 action 二选一");
+        variants.add(sources);
+        return oneOfSchema(variants, "按 action 三选一");
     }
 
     /** 平台链接行（InfrastructurePlatformLinkVO；secret 结构性不存在，只有 hasSecret 位）。 */
@@ -615,7 +815,7 @@ public class McpToolRegistry {
 
     /**
      * 工具定义本身（不是协议描述符）。给运营面板用：面板要的是「有哪些动作、哪些是写」，
-     * 而协议描述符是给外部 MCP 客户端看的（含 inputSchema，面板不需要）。
+     * 以及 2026-11-20 起透传的 inputSchema（面板工具册展示参数面，与协议描述符同一份定义）。
      * 返回不可变列表，防止调用方顺手改工具面。
      */
     public List<McpToolDefinition> listDefinitions() {

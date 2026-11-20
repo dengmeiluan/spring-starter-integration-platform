@@ -2,12 +2,18 @@ import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Space, Ste
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import React, { useState } from 'react';
 import { DrawerFooter } from '../../components/DrawerFooter';
-import { DownloadOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownloadOutlined, FileTextOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
 import PermissionButton from '../../components/PermissionButton'; /* eslint-disable @typescript-eslint/no-explicit-any */
 import { INFRA_TERMS } from '../../pages/infraTerms';
 import { connectionAccessLabel, connectionConnectivityLabel, isProductionEnvironment, isRedisFamily, permissionProofBadge } from './connectionCapabilities';
 import { connectionPrimaryName, connectionProductLabel, connectionResourceCountLabel } from './connectionsView';
+import { connectionConfigProfileUrl } from './connectionColumnRenderers';
+// useNavigate 非 React hook（shell/reactRouterShim 的纯工厂，0 参调用返回导航闭包）；
+// 别名去 use* 前缀避开 hooks lint。
+import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim';
 import { exportStepsProgress, nowPossibleActions } from './connectionDrawerView';
+
+const navigateInConsole = navigateConsoleRoute();
 import SemanticTag from '../../components/SemanticTag'; import { accessTone, connectivityTone, productFamilyTone } from './connectionPagePresentation';
 
 /**
@@ -171,6 +177,22 @@ export function DetailDrawer(props: DetailDrawerProps) {
               >
                 {connectionResourceCountLabel(selected.resourceCount) ?? '查看资源'}
               </Button>
+              {/* W3 连接→配置文件：坐标齐全才渲染（缺 namespaceId/group/dataId 不给假出口），
+                  与行菜单「查看配置文件」同一助手/同一 URL 形态 */}
+              {connectionConfigProfileUrl(selected) ? (
+                <Button
+                  icon={<FileTextOutlined />}
+                  title="在服务配置中打开该连接的配置原文"
+                  onClick={() => {
+                    const target = connectionConfigProfileUrl(selected);
+                    if (target) {
+                      navigateInConsole(target);
+                    }
+                  }}
+                >
+                  查看配置文件
+                </Button>
+              ) : null}
               {selectionCount > 0 ? (
                 <Popconfirm
                   title="替换导出范围"

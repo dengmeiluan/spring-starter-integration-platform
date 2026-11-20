@@ -479,3 +479,36 @@ test('R113 读数带第四格与数字带对位（用户令「全链路对齐」
   assert.match(rule, /line-height:\s*var\(--infra-font-size-hero\)/, '第四格值缺 hero 行高——词会悬在数字带顶部,值基线差 25px');
 });
 }
+
+test('W8：xns 面板组行「对比」直达——预填左 ns + 走整组对比既有链（2026-11-20）', () => {
+  // xns 面板本来就是「同一 group 撒在几个命名空间」的视图，行尾补对比钮把
+  // 「这组在隔壁环境长什么样」从「退出 xns → 切 ns → 右键」缩成一步。读源码
+  // 剥注释（本仓守卫纪律：防「注释满足断言」的假绿）。
+  const pageW8 = stripComments(readFileSync(
+    new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+    'utf8',
+  ).replace(/\r\n/g, '\n'));
+  // 入口钉在 xns 行渲染段（主列表/组头也有 setGroupDiffGroup，裸查会误满足）
+  const xnsAt = pageW8.indexOf('rowsOfNamespace.slice');
+  assert.ok(xnsAt > 0, '找不到 xns 面板组行渲染段');
+  const xnsSlice = pageW8.slice(xnsAt - 200, xnsAt + 2600);
+  assert.match(xnsSlice, /className="config-center-row-diff"/, 'xns 组行缺「对比」小钮');
+  // namespaces<2 不渲染（没有可对比的对端，渲染即死钮——对齐左栏右键菜单/组头裁决）
+  assert.match(xnsSlice, /\{namespaces\.length > 1 \? \(/, '对比钮没有按 namespaces.length 门禁渲染');
+  // 左栏预填 = 该行所在 ns（GroupDiffDrawer 的 leftNamespaceId 接 activeNamespaceId，
+  // 右侧相邻环境由 drawer 内 suggestRightNamespace 推断——不在此重复推断逻辑）
+  assert.match(
+    xnsSlice,
+    /setActiveNamespaceId\(row\.namespaceId\);\s*setGroupDiffGroup\(row\.group\);\s*setGroupDiffOpen\(true\);/,
+    '对比钮没有预填左 ns + 走 setGroupDiffGroup/setGroupDiffOpen 既有链',
+  );
+  // 结构照主列表先例：行按钮与对比钮平铺在 row-wrap 里（button 嵌 button 是无效 ARIA）
+  assert.match(xnsSlice, /<div className="config-center-row-wrap" key=\{`\$\{row\.namespaceId\}\/\$\{row\.group\}`\}>/, '组行没有收进 row-wrap（或丢了 key）');
+  assert.match(xnsSlice, /<SoftBreakText text=\{row\.group\} \/>/, '组行分组名的软断行被对比钮改动波及');
+  // 反向：对比是弹层动作，不许顺手改浏览位置（activeGroup/xnsMode 不动）
+  const diffBtnAt = xnsSlice.indexOf('整组对比 ${row.group}');
+  assert.ok(diffBtnAt > 0, '找不到对比钮 onClick 段');
+  const diffSlice = xnsSlice.slice(diffBtnAt, diffBtnAt + 420);
+  assert.doesNotMatch(diffSlice, /setActiveGroup\(/, '对比直达不该改 activeGroup（浏览位置被弹层动作改写）');
+  assert.doesNotMatch(diffSlice, /setXnsMode\(/, '对比直达不该退出 xns 模式');
+});

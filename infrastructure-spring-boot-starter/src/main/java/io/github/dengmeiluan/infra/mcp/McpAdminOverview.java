@@ -152,7 +152,11 @@ public final class McpAdminOverview {
         return rows;
     }
 
-    /** 工具面：每个工具的动作 + 每个写动作的生效策略。 */
+    /**
+     * 工具面：每个工具的动作 + 每个写动作的生效策略。
+     * 2026-11-20 起透传 inputSchema（与 tools/list 协议描述符同一份定义对象，不复制第二套）
+     * ——面板工具册直接展示参数面，前端消费另批交付，这里只保证 JSON 里有 tools[].inputSchema。
+     */
     private static List<Map<String, Object>> tools(McpToolRegistry registry, McpProperties properties) {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         if (registry == null) {
@@ -162,6 +166,7 @@ public final class McpAdminOverview {
             Map<String, Object> row = new LinkedHashMap<String, Object>();
             row.put("name", definition.getName());
             row.put("readOnly", definition.isReadOnly());
+            row.put("inputSchema", definition.getInputSchema());
             row.put("actions", new ArrayList<String>(definition.getActions()));
             List<Map<String, Object>> actions = new ArrayList<Map<String, Object>>();
             for (String action : definition.getActions()) {
@@ -213,12 +218,16 @@ public final class McpAdminOverview {
      *
      * <p>白名单而不是「非 list 即写」：把 `session` / `diff` 这类只读动作误判成写，
      * 面板就会对运维说谎（显示一个根本不存在的写入口）。
+     * 2026-11-20 加 keys-rotate / keys-revoke（infra_mcp_admin 的密钥写动作，
+     * 需 confirm=true）：漏标会让面板把「能撤销凭据的入口」显示成只读。
      */
     static boolean isWriteAction(String action) {
         return "refresh".equals(action)
                 || "refresh-single".equals(action)
                 || "create".equals(action)
                 || "update".equals(action)
-                || "delete".equals(action);
+                || "delete".equals(action)
+                || "keys-rotate".equals(action)
+                || "keys-revoke".equals(action);
     }
 }

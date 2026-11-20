@@ -57,6 +57,7 @@ import {
   SAVED_VIEWS_MOCK,
   CONFIG_NAMESPACES_MOCK,
   configEntriesMock,
+  configGroupsMock,
   configContentMock,
   configDiffMock,
   MCP_OVERVIEW_MOCK,
@@ -363,6 +364,8 @@ function api(path, search, requestBody) {
   if (path.endsWith('/infrastructure/mcp/keys')) return { ...MCP_KEYS_MOCK, keys: keysState().map(normalizeKey) };
   // 服务配置中心：命名空间 / 列表 / 原文（与连接中心是两个入口，前缀不同）
   if (path.endsWith('/infrastructure/config-center/namespaces')) return CONFIG_NAMESPACES_MOCK;
+  // 跨命名空间分组索引（xns 面板与 ⌘K 跳转面板消费；与 demo-backend 同款路由，2026-11-20 补齐）
+  if (path.endsWith('/infrastructure/config-center/groups')) return configGroupsMock();
   if (path.endsWith('/infrastructure/config-center/configs')) {
     const records = configEntriesMock(search.get('namespaceId') || 'ns-qa-0001');
     return { records, total: records.length };

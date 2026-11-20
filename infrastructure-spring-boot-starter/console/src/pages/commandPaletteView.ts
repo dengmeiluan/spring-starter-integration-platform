@@ -200,3 +200,24 @@ const PALETTE_OBJECT_TYPE_LABELS: Record<string, string> = {
 /** 对象类型标签（枚举过 label 函数——不得直接渲染裸枚举值）。
  * 未登记类型原文直出，不冒充某个已知标签（与 resourceLocatorView.metadataLabel 回退惯例一致）。 */
 export const paletteObjectTypeLabel = (objectType: string) => PALETTE_OBJECT_TYPE_LABELS[objectType] || objectType;
+
+/** 对象类型 → 分类色档（2026-11-19 刀1 三族）：身份恒定映射，
+ * 与 resourceTypeTone / productFamilyTone 同口径——分类色承载「是哪类对象」而非状态。
+ * 未登记类型回 neutral（灰），不冒领分类色。渲染端由 SemanticTag 消费
+ * （polish.css 的 .infra-semantic-tag--* token）。
+ * 写法与 resourceTypeTone 同构（索引 Record + 色名数组），色名不落在
+ * 「key: '色名'」形态里——designTokenContracts 的 antd 预设色名守卫按该形态扫描。 */
+const PALETTE_OBJECT_TYPE_TONE_INDEX: Record<string, number> = {
+  CONNECTION: 0,
+  PLATFORM_LINK: 1,
+  RESOURCE: 2,
+};
+
+const PALETTE_OBJECT_TYPE_TONES = ['cyan', 'violet', 'purple'] as const;
+
+export const paletteObjectTypeTone = (
+  objectType: string,
+): (typeof PALETTE_OBJECT_TYPE_TONES)[number] | 'neutral' => {
+  const index = PALETTE_OBJECT_TYPE_TONE_INDEX[objectType];
+  return index === undefined ? 'neutral' : PALETTE_OBJECT_TYPE_TONES[index];
+};

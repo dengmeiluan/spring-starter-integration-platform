@@ -16,6 +16,7 @@ import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc;
 import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyException;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
@@ -28,6 +29,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO;
 
@@ -177,7 +179,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // 2026-11-19 刀1：响应从裸 VO 升级为 VO + nextCursor 的信封 Map
                 //（漂移抗性见 McpListCursor 类注释；refresh 刻意不包——它是重写动作，
                 // 刷完的数据从头翻才有意义，游标续页反而误导）。
-                return connectionsListResult(args);
+                // 2026-11-20：信封内逐行按调用方 key 的 credentialScope 裁剪凭据坐标
+                //（四档见 McpCredentialScope）——裁的是「凭据坐标」，目录可见性不动。
+                return connectionsListResult(principal, args);
             }
             if ("refresh".equals(action)) {
                 requireWrite(principal);
@@ -187,7 +191,23 @@ public class McpToolInvoker implements McpToolDispatcher {
                 InfrastructureConnectionQuery query = connectionQuery(args);
                 // 生产写禁令（硬不变量）：environments 为空=全环境含生产，一律拒绝。
                 McpProductionGuard.requireNonProductionConnectionRefresh(query);
-                return connectionService.refresh(query);
+                // refresh 返回的目录行与 list 同源：受限 key 刷完看到的行必须同款裁剪，
+                // 否则「刷新」就是绕过 list 口径的后门
+                return trimmedRefreshResult(principal, connectionService.refresh(query));
+            }
+            /*
+             * 2026-11-20：单连接校验历史（只读）。与 REST GET /{connectionId}/verification-history
+             * 同一条链（service 直通），权限同 list 分支的 CONNECTION_VIEW。VO 的 status
+             * 语义（AVAILABLE/NOT_CONFIGURED/…）由服务层如实给出，MCP 层不翻译——
+             * 「留档面不可用」与「没校验过」是两个事实，翻译就丢信息。
+             */
+            if ("verification-history".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                String connectionId = str(args, "connectionId");
+                if (connectionId == null || connectionId.isEmpty()) {
+                    throw McpException.invalidParams("connectionId 必填");
+                }
+                return connectionService.verificationHistory(connectionId);
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -209,6 +229,17 @@ public class McpToolInvoker implements McpToolDispatcher {
                 McpProductionGuard.requireNonProductionResourceRefresh(
                         resourceLocatorService, resourceKey, resourceScope(principal));
                 return resourceLocatorService.refreshSingleResource(resourceKey, resourceScope(principal));
+            }
+            /*
+             * 2026-11-20：来源声明（只读）。与 REST GET /resource-locator/sources 同一条链
+             * （service 直通 + 同款 accessScope 派生）；sourceId 是 MCP 侧补的精确过滤
+             * （REST 面无此参数）——来源表是小表，内存过滤即可，与 platform_links.list
+             * 的 keyword 内存过滤同判例。无命中返回空数组而非报错（「没有这个来源」
+             * 是正常结果不是错误）。
+             */
+            if ("sources".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                return resourceSources(args, resourceScope(principal));
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -342,6 +373,10 @@ public class McpToolInvoker implements McpToolDispatcher {
                         InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
                         objectTypes,
                         window);
+                // 2026-11-20 口径审计结论：CONNECTION 分区投影（InfraUnifiedSearchDocMaintainer#
+                // toConnectionDoc）只落 title/subtitle/environment/productType/healthState 等
+                // 目录元信息，结构性不含 endpointSummary/principalSummary/detailFields——
+                // credentialScope 在此无需逐行裁剪；往投影加凭据字段的人必须同步在本分支裁。
                 return unifiedSearchGroups(slice(docs, offset, window));
             }
             throw McpException.actionUnsupported(tool, action);
@@ -428,6 +463,112 @@ public class McpToolInvoker implements McpToolDispatcher {
                 result.put("durable", view.get("durable"));
                 return result;
             }
+            if ("call-stats".equals(action)) {
+                /*
+                 * 2026-11-20：三份聚合（byKey/byTool/byHour）。零新口径——聚合行就是
+                 * McpKeyService#calls 返回 view 里已有的三个键（summarizeBy* 的输出），
+                 * 筛选/越权/角色门全部复用 calls 同一条链，本分支只做形状裁剪。
+                 *
+                 * 取数窗口刻意取最宽（ADMIN_STATS_WINDOW，与 REST 面板同一个上限）：
+                 * 聚合在服务端按「取回的窗口行」计算，窗口窄（如 calls 默认 20）时
+                 * 聚合只是最近 20 条的统计——对「统计」语义是静默说谎。call-stats
+                 * 不返回留档行，宽窗口没有 records 的输出量代价。
+                 */
+                requireAdminRole(principal);
+                if (keyService == null) {
+                    throw McpException.forbidden(
+                            "MCP 密钥面未装配（infrastructure.mcp.enabled=true 时自动装配；"
+                                    + "自定义 McpToolDispatcher 接入方需传入 McpKeyService）："
+                                    + "infra_mcp_admin.call-stats 不可用");
+                }
+                String keyId = str(args, "keyId");
+                String window = requireChoiceOrNull(args, "window", ADMIN_WINDOW_VALUES);
+                String status = requireChoiceOrNull(args, "status", ADMIN_STATUS_VALUES);
+                String keyword = str(args, "keyword");
+                Integer minMs = optionalInteger(args, "minMs");
+                if (minMs != null && minMs.intValue() < 0) {
+                    throw McpException.invalidParams(
+                            "参数 \"minMs\" 必须 ≥ 0，实际收到:" + minMs);
+                }
+                Map<String, Object> view;
+                try {
+                    view = keyService.calls(new McpKeyService.Caller(
+                            principal.getName(), principal.getPermissions()),
+                            keyId, Integer.valueOf(ADMIN_STATS_WINDOW), Integer.valueOf(0),
+                            keyword, window, status, minMs);
+                } catch (McpKeyException ex) {
+                    throw ex.getStatus().value() == 404
+                            ? McpException.invalidParams(ex.getMessage())
+                            : McpException.forbidden(ex.getMessage());
+                }
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("byKey", view.get("byKey"));
+                result.put("byTool", view.get("byTool"));
+                result.put("byHour", view.get("byHour"));
+                // 诚实位：聚合是窗口内口径（byKeyScope=window），覆盖行数与是否截断
+                // 必须随聚合一起给出，否则模型会把窗口统计当全量账本。
+                result.put("scope", view.get("byKeyScope"));
+                result.put("rows", view.get("count"));
+                result.put("truncated", view.get("truncated"));
+                result.put("source", view.get("source"));
+                result.put("durable", view.get("durable"));
+                return result;
+            }
+            /*
+             * 2026-11-20：密钥台账的四动作（keys-list / keys-get / keys-rotate / keys-revoke）。
+             * 与 REST /api/infrastructure/mcp/keys 同一条 McpKeyService 链（redacted 视图、
+             * 越权判定、轮换语义零复制）；门禁与 calls 同一道双保险：ADMIN 角色
+             * （requireAdminRole）+ 工具注册 adminOnly 位。rotate/revoke 是**写动作**：
+             * 加 requireConfirm，且 rotate 的新明文只随本次响应出现一次（REST 侧
+             * no-store 纪律在 MCP 面的对应物是「不落任何中间层」——JSON-RPC 无缓存语义，
+             * 这里靠响应形状结构性只出现一次）。
+             */
+            if ("keys-list".equals(action)) {
+                requireAdminRole(principal);
+                requireKeyServiceFor(tool, action);
+                return adminKeysList(principal, args);
+            }
+            if ("keys-get".equals(action)) {
+                requireAdminRole(principal);
+                requireKeyServiceFor(tool, action);
+                String keyId = requireKeyId(args);
+                McpKeyRecord record = keyService.findById(keyId);
+                if (record == null) {
+                    throw McpException.invalidParams("key id=\"" + keyId + "\" 不存在（已删除或从未签发）");
+                }
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("key", record.redacted());
+                return result;
+            }
+            if ("keys-rotate".equals(action)) {
+                requireAdminRole(principal);
+                requireKeyServiceFor(tool, action);
+                requireConfirm(args);
+                McpKeyService.Issued issued;
+                try {
+                    issued = keyService.rotate(adminCaller(principal), requireKeyId(args));
+                } catch (McpKeyException ex) {
+                    throw translateKeyException(ex);
+                }
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("secret", issued.getSecret());
+                result.put("key", issued.getRecord().redacted());
+                return result;
+            }
+            if ("keys-revoke".equals(action)) {
+                requireAdminRole(principal);
+                requireKeyServiceFor(tool, action);
+                requireConfirm(args);
+                McpKeyRecord revoked;
+                try {
+                    revoked = keyService.revoke(adminCaller(principal), requireKeyId(args));
+                } catch (McpKeyException ex) {
+                    throw translateKeyException(ex);
+                }
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("key", revoked.redacted());
+                return result;
+            }
             throw McpException.actionUnsupported(tool, action);
         }
         throw McpException.toolNotFound(tool);
@@ -444,6 +585,12 @@ public class McpToolInvoker implements McpToolDispatcher {
     /** 本页条数默认/上限：比 REST 的 2000 收紧（模型一页消费不了更多）。 */
     private static final int ADMIN_DEFAULT_LIMIT = 20;
     private static final int ADMIN_MAX_LIMIT = 200;
+    /**
+     * call-stats 的取数窗口：与 REST 面板同一个服务端上限（McpKeyService#calls 内部
+     * Math.min(2000, limit) 收敛）。聚合按窗口行计算，窄窗口的「统计」是误导——
+     * 这里取最宽，覆盖范围如实用 rows/truncated 标出。
+     */
+    private static final int ADMIN_STATS_WINDOW = 2000;
 
     /**
      * 执行层角色门（列表层收窄之外的**第二道**保险）：非 ADMIN 角色 key 调
@@ -461,6 +608,85 @@ public class McpToolInvoker implements McpToolDispatcher {
                     + "，McpKeyRole.of 是本仓唯一角色来源）；当前 key 不满足。"
                     + "审计请走 REST 面板 /api/infrastructure/mcp/keys/calls（宿主会话权限门）");
         }
+    }
+
+    /** 密钥面未装配时如实报「未装配」而不是「工具没实现」（与 calls/call-stats 同判例）。 */
+    private void requireKeyServiceFor(String tool, String action) {
+        if (keyService == null) {
+            throw McpException.forbidden(
+                    "MCP 密钥面未装配（infrastructure.mcp.enabled=true 时自动装配；"
+                            + "自定义 McpToolDispatcher 接入方需传入 McpKeyService）："
+                            + tool + "." + action + " 不可用");
+        }
+    }
+
+    /** 密钥面 Caller：角色由 key 权限串推导（与 calls 分支同一口径，McpKeyRole.of 唯一来源）。 */
+    private static McpKeyService.Caller adminCaller(McpPrincipal principal) {
+        return new McpKeyService.Caller(principal.getName(), principal.getPermissions());
+    }
+
+    /** 密钥面异常 → MCP 错误：404 参数问题（-32602），其余按权限问题（-32003）。 */
+    private static McpException translateKeyException(McpKeyException ex) {
+        return ex.getStatus().value() == 404
+                ? McpException.invalidParams(ex.getMessage())
+                : McpException.forbidden(ex.getMessage());
+    }
+
+    /** keys-get / keys-rotate / keys-revoke 的 keyId 必填校验。 */
+    private static String requireKeyId(Map<String, Object> args) {
+        String keyId = str(args, "keyId");
+        if (keyId == null || keyId.isEmpty()) {
+            throw McpException.invalidParams("keyId 必填（keys-get / keys-rotate / keys-revoke 都按记录 id 定位）");
+        }
+        return keyId;
+    }
+
+    /**
+     * keys-list：分页 redacted 台账 + keyword（name/owner/prefix 三路子串、大小写不敏感）。
+     * 台账是内存全量（store SPI 无下推查询），total 是过滤后真值；分页越界返回空页而非报错
+     * （与平台链接 list 同判例：翻过头是正常结果）。页大小沿用 calls 的默认 20 / 上限 200。
+     */
+    private Object adminKeysList(McpPrincipal principal, Map<String, Object> args) {
+        String keyword = str(args, "keyword");
+        int pageNum = integer(args, "pageNum", 1);
+        if (pageNum < 1) {
+            throw McpException.invalidParams("参数 \"pageNum\" 必须 ≥ 1，实际收到:" + pageNum);
+        }
+        int pageSize = integer(args, "pageSize", ADMIN_DEFAULT_LIMIT);
+        if (pageSize < 1 || pageSize > ADMIN_MAX_LIMIT) {
+            throw McpException.invalidParams("参数 \"pageSize\" 必须在 [1," + ADMIN_MAX_LIMIT
+                    + "]（默认 " + ADMIN_DEFAULT_LIMIT + "，与 calls 同一副默认/上限）");
+        }
+        List<McpKeyRecord> visible;
+        try {
+            visible = keyService.list(adminCaller(principal));
+        } catch (McpKeyException ex) {
+            throw translateKeyException(ex);
+        }
+        List<McpKeyRecord> matched = new ArrayList<McpKeyRecord>();
+        String needle = keyword == null || keyword.trim().isEmpty()
+                ? null : keyword.trim().toLowerCase(Locale.ROOT);
+        for (McpKeyRecord record : visible) {
+            if (needle == null || containsIgnoreCase(record.getName(), needle)
+                    || containsIgnoreCase(record.getOwner(), needle)
+                    || containsIgnoreCase(record.getPrefix(), needle)) {
+                matched.add(record);
+            }
+        }
+        long from = (long) (pageNum - 1) * pageSize;
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        if (from < matched.size()) {
+            int end = (int) Math.min(from + pageSize, matched.size());
+            for (int index = (int) from; index < end; index++) {
+                rows.add(matched.get(index).redacted());
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("records", rows);
+        result.put("total", Integer.valueOf(matched.size()));
+        result.put("pageNum", Integer.valueOf(pageNum));
+        result.put("pageSize", Integer.valueOf(pageSize));
+        return result;
     }
 
     /** 可空枚举参数：缺省/null 放行（= 不过滤），给了就必须命中白名单（报错带合法值全集）。 */
@@ -577,6 +803,32 @@ public class McpToolInvoker implements McpToolDispatcher {
         return new InfrastructureAccessScope(true, principal.hasPermission(RESOURCE_CONFIG));
     }
 
+    /**
+     * 来源声明取数 + 可选 sourceId 精确过滤（2026-11-20，仅 infra_resources.sources）。
+     *
+     * <p>为什么在 invoker 层内存过滤而不是下沉 service：REST 侧 /sources 没有查询参数形态
+     * （控制台整页消费全量），来源表是小表（与 platform_links.list 的 keyword 过滤同判例），
+     * 为 MCP 单独扩接口会让两条读路径分叉。无命中返回空数组（「没有这个来源」是正常结果）；
+     * 未过滤时原样透传 service 返回（含 null——数据面缺席保留旧「原样返回 null」行为）。
+     */
+    private List<InfrastructureSourceDescriptorVO> resourceSources(
+            Map<String, Object> args, InfrastructureAccessScope scope) {
+        List<InfrastructureSourceDescriptorVO> sources = resourceLocatorService.sources(scope);
+        String sourceId = str(args, "sourceId");
+        if (sourceId == null || sourceId.isEmpty()) {
+            return sources;
+        }
+        List<InfrastructureSourceDescriptorVO> matched = new ArrayList<InfrastructureSourceDescriptorVO>();
+        if (sources != null) {
+            for (InfrastructureSourceDescriptorVO row : sources) {
+                if (row != null && sourceId.equals(row.getSourceId())) {
+                    matched.add(row);
+                }
+            }
+        }
+        return matched;
+    }
+
     // ═══ 2026-11-19 刀1：connections.list / resources.search 的游标续页 ═══
 
     /**
@@ -589,8 +841,9 @@ public class McpToolInvoker implements McpToolDispatcher {
      * （资源侧带关键词时是 BM25 打分序，VO 里取不出可比较的键），只能 page 模式
      * 尽力防重——取舍与已知边界见 {@link McpListCursor} 类注释。</p>
      */
-    private Object connectionsListResult(Map<String, Object> args) {
+    private Object connectionsListResult(McpPrincipal principal, Map<String, Object> args) {
         McpListCursor.Decoded cursor = McpListCursor.take(args, "infra_connections");
+        final McpCredentialScope credentialScope = principal.getCredentialScope();
         String argSortBy = str(args, "sortBy");
         if (argSortBy != null) {
             requireChoice("sortBy", argSortBy, SORT_BY_VALUES);
@@ -652,7 +905,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                     new EnvelopeSupplier<InfrastructureConnectionVO>() {
                         @Override
                         public Object envelope(List<InfrastructureConnectionVO> records, String nextCursor) {
-                            return connectionEnvelope(lastVo[0], records, nextCursor);
+                            return connectionEnvelope(lastVo[0], records, nextCursor, credentialScope);
                         }
                     });
         }
@@ -661,9 +914,30 @@ public class McpToolInvoker implements McpToolDispatcher {
                 new EnvelopeSupplier<InfrastructureConnectionVO>() {
                     @Override
                     public Object envelope(List<InfrastructureConnectionVO> records, String nextCursor) {
-                        return connectionEnvelope(lastVo[0], records, nextCursor);
+                        return connectionEnvelope(lastVo[0], records, nextCursor, credentialScope);
                     }
                 });
+    }
+
+    /**
+     * refresh 结果按调用方口径裁剪（2026-11-20）：list/refresh 同源同裁——VO 是 @Value
+     * 不可变，这里用同构构造重建（records 换裁剪副本，其余字段原样搬运）。
+     * 结果为 null（未装配/替身）时原样返回 null，保持旧「数据面缺席」语义。
+     */
+    private static InfrastructureConnectionListVO trimmedRefreshResult(
+            McpPrincipal principal, InfrastructureConnectionListVO refreshed) {
+        if (refreshed == null || principal.getCredentialScope() == McpCredentialScope.FULL) {
+            return refreshed;
+        }
+        List<InfrastructureConnectionVO> trimmed = new ArrayList<InfrastructureConnectionVO>();
+        for (InfrastructureConnectionVO row : refreshed.getRecords()) {
+            trimmed.add(principal.getCredentialScope().applyTo(row));
+        }
+        return new InfrastructureConnectionListVO(trimmed, refreshed.getOptions(),
+                refreshed.getWarnings(), refreshed.getCacheExpiresAt(), refreshed.isFromCache(),
+                refreshed.getSnapshotVersion(), refreshed.getLastAttemptAt(),
+                refreshed.getLastSuccessfulRefreshAt(), refreshed.getSourceStatuses(),
+                refreshed.getTotal(), refreshed.getFacets(), refreshed.getScopeSummary());
     }
 
     /** 资源检索的同款装配（与 connectionsListResult 对称，差异只在取数面与信封形状）。 */
@@ -879,12 +1153,25 @@ public class McpToolInvoker implements McpToolDispatcher {
         return new String[]{sortBy, sortOrder};
     }
 
-    /** 连接信封：逐字段搬 VO（与 @Value 序列化字段同集）+ nextCursor。两处加字段必须同步（契约测试钉住）。 */
+    /**
+     * 连接信封：逐字段搬 VO（与 @Value 序列化字段同集）+ nextCursor + credentialScope。
+     * 两处加字段必须同步（契约测试钉住：VO 字段 + nextCursor + credentialScope = 信封键集）。
+     *
+     * <p>2026-11-20：records 逐行按调用方 key 的口径裁剪（{@link McpCredentialScope#applyTo}
+     * 构造副本，目录元信息不动），信封回显 credentialScope 让调用方知道本轮行经过哪档——
+     * 不回显的话，endpointSummary=null 会被读成「这条连接没有连接串」，而事实是
+     * 「本 key 无权看」，两个事实对下一步动作的指引完全不同。
+     */
     private static Map<String, Object> connectionEnvelope(InfrastructureConnectionListVO vo,
                                                           List<InfrastructureConnectionVO> records,
-                                                          String nextCursor) {
+                                                          String nextCursor,
+                                                          McpCredentialScope credentialScope) {
+        List<InfrastructureConnectionVO> trimmed = new ArrayList<InfrastructureConnectionVO>();
+        for (InfrastructureConnectionVO row : records) {
+            trimmed.add(credentialScope.applyTo(row));
+        }
         Map<String, Object> envelope = new LinkedHashMap<String, Object>();
-        envelope.put("records", records);
+        envelope.put("records", trimmed);
         envelope.put("options", vo.getOptions());
         envelope.put("warnings", vo.getWarnings());
         envelope.put("cacheExpiresAt", vo.getCacheExpiresAt());
@@ -896,6 +1183,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         envelope.put("total", Long.valueOf(vo.getTotal()));
         envelope.put("facets", vo.getFacets());
         envelope.put("scopeSummary", vo.getScopeSummary());
+        envelope.put("credentialScope", credentialScope.wireName());
         envelope.put("nextCursor", nextCursor);
         return envelope;
     }
@@ -1419,6 +1707,9 @@ public class McpToolInvoker implements McpToolDispatcher {
         registerKnownArguments(known, "infra_connections.refresh",
                 "confirm", "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
                 "environments", "productTypes");
+        // 2026-11-20：单连接校验历史（只读；与 REST /{connectionId}/verification-history 同源）。
+        registerKnownArguments(known, "infra_connections.verification-history",
+                "connectionId");
         // 2026-11-19：search 补 sortBy/sortOrder（REST 侧 resourceOrderByOf 早有同款排序，
         // 白名单三份分家见 RESOURCE_SORT_BY_VALUES）。refresh-single 刻意不加——它是
         // 单资源重写动作，排序无意义，传了会被本表拦下（fail-closed）。
@@ -1428,6 +1719,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "sortBy", "sortOrder", "cursor");
         registerKnownArguments(known, "infra_resources.refresh-single",
                 "confirm", "resourceKey");
+        // 2026-11-20：来源声明（只读；sourceId 是 MCP 侧补的精确过滤）。
+        registerKnownArguments(known, "infra_resources.sources",
+                "sourceId");
         registerKnownArguments(known, "infra_config_center.list-namespaces");
         registerKnownArguments(known, "infra_config_center.list-groups",
                 "keyword");
@@ -1448,6 +1742,22 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-19 刀3：审计查询（与 REST /keys/calls 的查询参数同名同义，四同步之一）。
         registerKnownArguments(known, "infra_mcp_admin.calls",
                 "keyId", "window", "status", "minMs", "keyword", "limit", "offset");
+        // 2026-11-20：三份聚合。白名单只收五个筛选位（与 calls 同名同义），刻意不收
+        // limit/offset——call-stats 不翻页（聚合窗口由服务端取最宽 ADMIN_STATS_WINDOW），
+        // 传了会被本表拦下，报错消息引导去用 calls（fail-closed）。
+        registerKnownArguments(known, "infra_mcp_admin.call-stats",
+                "keyId", "window", "status", "minMs", "keyword");
+        // 2026-11-20：密钥台账四动作。keys-list 是分页台账（keyword 三路子串 + pageNum/pageSize，
+        // 默认/上限与 calls 同一副）；get/rotate/revoke 只收 keyId（写动作加 confirm）。
+        // 与 REST /keys 同一条 McpKeyService 链，参数语义同名同义（四同步）。
+        registerKnownArguments(known, "infra_mcp_admin.keys-list",
+                "keyword", "pageNum", "pageSize");
+        registerKnownArguments(known, "infra_mcp_admin.keys-get",
+                "keyId");
+        registerKnownArguments(known, "infra_mcp_admin.keys-rotate",
+                "keyId", "confirm");
+        registerKnownArguments(known, "infra_mcp_admin.keys-revoke",
+                "keyId", "confirm");
         KNOWN_ARGUMENTS = Collections.unmodifiableMap(known);
     }
 

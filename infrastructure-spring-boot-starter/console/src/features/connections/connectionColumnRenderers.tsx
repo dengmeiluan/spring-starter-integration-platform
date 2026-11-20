@@ -1,16 +1,48 @@
 import type { TableProps } from 'antd';
 import { Button, Dropdown, Tag, Tooltip, Typography } from 'antd';
-import { CopyOutlined, InfoCircleOutlined, MoreOutlined, SearchOutlined } from '@ant-design/icons';
+import { CopyOutlined, FileTextOutlined, InfoCircleOutlined, MoreOutlined, SearchOutlined } from '@ant-design/icons';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import { HighlightText } from '../../components/HighlightText';
 import PermissionButton from '../../components/PermissionButton';
 import EnvTag from '../../components/EnvTag';
 import HitSegments from '../../components/HitSegments';
 import { MASKED_SECRET } from '../../pages/secretVisibility';
+// 经 vite alias，'react-router' 即 shell/reactRouterShim——这里直取 shim 实现
+//（useNavigate 非 React hook、无内部状态），别名去 use* 前缀避开 hooks lint；
+// 0 参调用工厂取导航闭包（闭包在调用时才触碰 window/history，模块加载无副作用）。
+import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim';
 import { connectionArchitectureLabel, connectionClientConfigBlockedReason, connectionCopyActionHint, connectionProviderLabel } from './connectionCapabilities';
 import { connectionCredentialPresentation, connectionHealthRowPresentation, connectionNamespaceIdentity, connectionProductLabel, connectionProductionBadge, preferredConnectionCopyFormat } from './connectionsView';
 import { copyLabel, credentialStatusTone, displayValue, productFamilyTone } from './connectionPagePresentation';
 import SemanticTag from '../../components/SemanticTag';
+
+const navigateInConsole = navigateConsoleRoute();
+
+/**
+ * 2026-11-20 W3 连接→配置文件打通（零成本高频动线）：连接 VO 已带 namespaceId /
+ * group / dataId（api/infrastructure.ts），一键带坐标跳服务配置页原文。
+ *
+ * URL 契约走接收端现成的 `cc-ns` / `cc-group` / `cc-kw`
+ * （configCenterUrlState.readConfigCenterUrlState）；导航经 reactRouterShim 落成
+ * 壳 hash（#/config-center）+ 真实 search——与页面 useNavigate 同一实现。
+ *
+ * VO 缺任一坐标字段时返回 null，调用方**不渲染入口**（诚实降级：坐标不全时给一个
+ * 跳过去搜不出东西的按钮，不如不给）。行菜单与详情抽屉 footer 两入口共用。
+ */
+export function connectionConfigProfileUrl(
+  record: Pick<InfrastructureConnectionVO, 'namespaceId' | 'group' | 'dataId'>,
+): string | null {
+  const { namespaceId, group, dataId } = record;
+  if (!namespaceId || !group || !dataId) {
+    return null;
+  }
+  const params = new URLSearchParams({
+    'cc-ns': namespaceId,
+    'cc-group': group,
+    'cc-kw': dataId,
+  });
+  return `/config-center?${params.toString()}`;
+}
 
 /**
  * 连接表「每一格怎么画」——列渲染器集合（2026-11-13 自 4k 行页面下沉）。
@@ -465,6 +497,18 @@ export function buildConnectionColumnRenderers(
                     label: '在资源中心查找',
                     onClick: () => openConnectionInResourceLocator(record),
                   },
+                  // W3 连接→配置文件：坐标齐全才渲染菜单项（缺字段不降级成灰项）
+                  ...(connectionConfigProfileUrl(record) ? [{
+                    key: 'view-config-profile',
+                    icon: <FileTextOutlined />,
+                    label: '查看配置文件',
+                    onClick: () => {
+                      const target = connectionConfigProfileUrl(record);
+                      if (target) {
+                        navigateInConsole(target);
+                      }
+                    },
+                  }] : []),
                 ],
               }}
             >

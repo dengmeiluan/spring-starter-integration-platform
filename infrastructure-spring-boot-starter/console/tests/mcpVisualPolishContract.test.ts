@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+import { stripComments } from './helpers/sourceText.ts';
+
+/**
+ * MCP 接入页「机器串与读数可读性」批次的机器守卫（2026-11-20）。
+ *
+ * <h3>守什么</h3>
+ * <ol>
+ *   <li>四处 mcp-code-block 的 JSON 着色：分词走 config-center 的 jsonLineTokens
+ *       （纯函数、独立单测），着色复用 .infra-ddl-token-* 既有类，零新样式；</li>
+ *   <li>审计排障包七组「标签+值」分色（奇数子项 = 标签，对齐 sources.css 的 dt/dd）；</li>
+ *   <li>密钥元数据告警档：到期 ≤7 天 / 失败计数非零才挂 is-warn（范式对齐 mcp-kpi.is-warn）；</li>
+ *   <li>机器串 mono 锚点：白名单/权限串 chip 是要粘进宿主 yml 的值，必须有 mono；</li>
+ *   <li>签发表单工具白名单的高度钳制（对齐 .mcp-tool-list 的 clamp）；</li>
+ *   <li>inputSchema 前端半：类型可选、字段未到整块不渲染；</li>
+ *   <li>密钥表格视图角色列的 title（裸 token 黑话要有解释）。</li>
+ * </ol>
+ *
+ * <p>断言口径沿用 mcpAccessPageContract：读源码文本，入口统一 stripComments。
+ */
+
+const page = stripComments(
+  readFileSync(new URL('../src/pages/McpAccessPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
+);
+const api = readFileSync(new URL('../src/api/mcp.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const css = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+test('JSON 着色：分词用 config-center 的 jsonLineTokens，着色复用 infra-ddl-token-* 既有类', () => {
+  assert.match(page, /import \{ jsonLineTokens \} from '\.\.\/features\/config-center\/configLineTokenize';/, '没有引入 jsonLineTokens 纯函数');
+  assert.match(page, /className=\{`infra-ddl-token-\$\{token\.kind\}`\}/, 'token 没有映射到 infra-ddl-token-* 既有类');
+  // plain 态不上类（infra-ddl-token-plain 不存在，配了就是死样式）
+  assert.match(page, /token\.kind === 'plain'[\s\S]{0,80}?<React\.Fragment/, 'plain token 应走无类 Fragment');
+});
+
+test('JSON 着色：四个 mcp-code-block 全部走分词渲染，不允许再出现裸文本 JSON 块', () => {
+  const wrapped = page.match(/<pre className="mcp-code-block">\{renderJsonTokens\(/g) ?? [];
+  assert.ok(wrapped.length >= 4, `走分词渲染的代码块只有 ${wrapped.length} 处，应为 4（02 示例 / 03 配置 / 明文弹窗两段）`);
+  assert.doesNotMatch(page, /mcp-code-block">\{JSON\.stringify/, '仍有 mcp-code-block 直接渲染 JSON.stringify 单色文本');
+  assert.doesNotMatch(page, /mcp-code-block">\{clientConfig\}/, '03 客户端配置块仍是单色整块文本');
+});
+
+test('审计排障包标签/值分色：奇数子项（标签）降 tertiary，对齐 sources.css 的 dt/dd 范式', () => {
+  assert.match(
+    css,
+    /\.mcp-audit-detail-grid > span:nth-child\(odd\) \{ color: var\(--qh-text-tertiary\); \}/,
+    '排障包 grid 没有按奇偶分色标签与值',
+  );
+});
+
+test('元数据告警档：阈值 7 天钉死为常量，到期与失败两条件各自挂 is-warn', () => {
+  assert.match(page, /const KEY_EXPIRY_WARN_MS = 7 \* 24 \* 60 \* 60 \* 1000;/, '缺 7 天阈值常量（魔法数字会漂移）');
+  // 卡片视图与检查器 lifecycle 两处同条件（含已过期的负差值）
+  const expiryWarns = page.match(/expiresAt !== null && \w+\.expiresAt - Date\.now\(\) <= KEY_EXPIRY_WARN_MS/g) ?? [];
+  assert.ok(expiryWarns.length >= 2, `到期告警条件只有 ${expiryWarns.length} 处，卡片 mcp-key-foot 与检查器 mcp-lifecycle 应各一处`);
+  assert.match(page, /key\.errorCount > 0 \? 'is-warn'/, '卡片失败计数没有挂告警档');
+  assert.match(page, /activeKey\.errorCount > 0 \? 'is-warn'/, '检查器错误计数没有挂告警档');
+  assert.match(
+    css,
+    /\.mcp-key-foot > \.is-warn, \.mcp-lifecycle > \.is-warn \{ color: var\(--qh-warning\); font-weight: 600; \}/,
+    '告警档没有对齐 mcp-kpi.is-warn 的 warning 色 + 600 字重范式',
+  );
+});
+
+test('机器串 mono 锚点：白名单/权限串 chip 必须有 mono（要粘进宿主 yml 的值）', () => {
+  assert.match(
+    css,
+    /\.mcp-key-scope \.mcp-flag, \.mcp-scope-list \.mcp-flag \{ font-family: var\(--qh-mono\); \}/,
+    '白名单 chip（mcp-key-scope）与 scope 页签 chip（mcp-scope-list）缺 mono 阅读锚点',
+  );
+});
+
+test('scope 页签的「名 · 计数 · 写计数」拆成独立 span 节点（视觉分离）', () => {
+  const scopeChip = page.indexOf('activeKey.allowedTools.length ? activeKey.allowedTools : tools.map');
+  assert.ok(scopeChip > 0, '找不到 scope 页签的白名单 chip 渲染');
+  const chipSlice = page.slice(scopeChip, scopeChip + 1800);
+  assert.match(chipSlice, /<span className="mcp-muted">\{` · \$\{tool \? tool\.actionPolicy\.length : '—'\}`\}<\/span>/, '动作计数没有独立节点降 tertiary');
+  assert.match(chipSlice, /writeCount \? <span className="mcp-muted">\{` · 写\$\{writeCount\}`\}<\/span> : null/, '写计数没有独立节点（风险信号不与只读计数混排）');
+});
+
+test('签发表单工具白名单高度钳制：对齐 .mcp-tool-list 的 clamp（不能撑到数屏高）', () => {
+  assert.match(
+    css,
+    /\.mcp-check-grid \{[^}]*max-height: clamp\(420px, 52vh, 720px\);[^}]*overflow-y: auto/,
+    'mcp-check-grid 没有视口自适应的高度上限 + 内滚',
+  );
+});
+
+test('inputSchema 前端半：类型字段可选，字段未到时参数定义整块不渲染', () => {
+  assert.match(api, /inputSchema\?: Record<string, unknown>;/, 'McpToolRow 缺可选 inputSchema 字段');
+  assert.match(page, /const schema = activeTool\?\.inputSchema;/, '页面没有读 activeTool.inputSchema');
+  assert.match(page, /if \(!schema \|\| typeof schema !== 'object'\) \{[\s\S]{0,40}?return \[\];/, '字段未到没有降级成空数组（整块不渲染的依据）');
+  assert.match(page, /inputSchemaProps\.length > 0 \? \(/, '参数定义表没有按「有属性才渲染」门控');
+  // 必填/可选语义档复用提示词参数 chip 的 warning/neutral，不自造第二套颜色
+  assert.match(page, /tone=\{prop\.required \? 'warning' : 'neutral'\}/, 'required 徽标没有复用 SemanticTag warning/neutral 档');
+  assert.match(page, /className="mcp-cell-mono"[\s\S]{0,120}?\{prop\.name\}/, '参数名没有走 mono 阅读锚点');
+});
+
+test('密钥表格视图角色列有 title（裸角色 token 是黑话，悬停要能解释）', () => {
+  const roleCell = page.indexOf(`data-label="角色"`);
+  assert.ok(roleCell > 0, '找不到表格视图角色列');
+  const roleSlice = page.slice(roleCell, roleCell + 400);
+  assert.match(roleSlice, /<span className="mcp-flag" title=\{/, '角色 chip 没有挂 title');
+});

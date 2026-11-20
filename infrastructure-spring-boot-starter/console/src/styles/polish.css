@@ -893,30 +893,38 @@ html[data-theme='dark'] .ant-popover-inner {
   box-shadow: var(--infra-shadow-overlay), inset 0 0 0 1px var(--qh-border-secondary);
 }
 
-/* ===== 微信扁平质感：antd 按钮去边框去阴影，统一 8px 圆角 ===== */
+/* ===== 微信扁平质感：antd 按钮去阴影统一圆角，三级 pill（2026-11-20 W11 对齐标杆）=====
+   圆角档与全站一致走 --infra-radius-lg(6px)（tokens 唯一圆角令牌族，不造第二套）。
+   三级语言：主=品牌实心白字 / 次=纸面底 1px 结构线描边 / 危险=纸面底红描边红字。
+   此前 default 是 muted 柔底无边——「按钮」与「小签」用了同一种皮肤，扫读分不清
+   哪些可点；控件边界交还 1px 结构线（F5 只禁**小签**描边，控件不在此列）。 */
 .ant-btn {
   box-shadow: none;
   border-radius: var(--infra-radius-lg);
   text-decoration: none;
 }
-.ant-btn:not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-dashed) {
+.ant-btn:not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-dashed):not(.ant-btn-default) {
   border-color: transparent;
 }
 .ant-btn-default:not(:disabled) {
-  background: var(--qh-muted-bg);
+  background: var(--qh-panel-bg);
   color: var(--qh-text);
+  border-color: var(--qh-border);
 }
 .ant-btn-default:not(:disabled):hover {
-  background: var(--qh-fill-secondary);
-  color: var(--qh-text);
+  background: var(--qh-primary-bg);
+  color: var(--qh-primary);
+  border-color: var(--qh-primary);
 }
 .ant-btn-default.ant-btn-dangerous:not(:disabled) {
-  background: transparent;
+  background: var(--qh-panel-bg);
   color: var(--qh-error);
+  border-color: var(--qh-error);
 }
 .ant-btn-default.ant-btn-dangerous:not(:disabled):hover {
   background: color-mix(in srgb, var(--qh-error) 12%, transparent);
   color: var(--qh-error);
+  border-color: var(--qh-error);
 }
 .ant-btn-primary:not(:disabled) {
   background: var(--qh-primary);

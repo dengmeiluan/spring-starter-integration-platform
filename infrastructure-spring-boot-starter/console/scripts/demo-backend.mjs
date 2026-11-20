@@ -32,6 +32,7 @@ import {
   configEntriesMock,
   configContentMock,
   configDiffMock,
+  configGroupsMock,
   MCP_OVERVIEW_MOCK,
   MCP_KEYS_MOCK,
   MCP_CALLS_MOCK,
@@ -59,6 +60,12 @@ function resolveApi(pathname, search) {
     const records = configEntriesMock(search.get('namespaceId') || 'ns-qa-0001');
     return { records, total: records.length };
   }
+  // 2026-11-20：分组索引（GroupIndex VO 形状，见 api/configCenter.ts 的 ConfigGroupRef）。
+  // 此前这条路由**不存在**——演示站上配置中心的 xns 跨命名空间面板与 ⌘K 跳转面板
+  // 必落「索引读取失败」，两个 group 检索入口在演示里等于不存在（页面按可选降级
+  // 处理，不会红，只会让人以为「跨命名空间检索是坏的」）。聚合逻辑在
+  // design-mock-data.mjs 的 configGroupsMock（与设计预览同源，测试可 import 对账）。
+  if (pathname.endsWith('/infrastructure/config-center/groups')) return configGroupsMock();
   if (pathname.endsWith('/infrastructure/config-center/diff')) {
     return configDiffMock(
       search.get('leftNamespaceId') || 'ns-qa-0001',

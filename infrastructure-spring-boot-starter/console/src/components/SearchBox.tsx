@@ -229,10 +229,13 @@ export function SearchBox({
   }, [value, clearSuggestions]);
 
   const syntax = useMemo(() => parseSearchSyntax(keywordInput), [keywordInput]);
+  // title 挂外层（JSX 层，不动 connections.css）：选项名在 connections.css 里是
+  // ellipsis+nowrap，超长名被裁断后没有原生 tooltip 就无处看全——三个中心的主搜索
+  // 共用本组件，悬停给全名是「看不全」的最低成本兜底
   const options = useMemo(() => suggestions.map((item) => ({
     value: item.label,
     label: (
-      <span className="infra-search-suggest-option">
+      <span className="infra-search-suggest-option" title={item.label}>
         <span className="infra-search-suggest-option-name">
           <HighlightText text={item.label} keyword={keywordInput} />
         </span>
@@ -252,7 +255,7 @@ export function SearchBox({
         notFoundContent={null}
         options={options}
         onSelect={handleSelect}
-        popupMatchSelectWidth={360}
+        popupMatchSelectWidth={480}
       >
         <Input
           ref={inputRef}

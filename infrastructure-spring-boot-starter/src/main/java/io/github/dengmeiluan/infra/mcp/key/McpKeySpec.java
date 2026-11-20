@@ -27,6 +27,11 @@ public class McpKeySpec {
     private List<String> allowedTools;
     /** infra:* 权限串。 */
     private List<String> permissions;
+    /**
+     * 凭据口径（可空）：full / endpoint-account / endpoint / meta，空 = full。
+     * 控制 MCP 连接面能看到多少凭据坐标，见 {@link McpCredentialScope}。
+     */
+    private String credentialScope;
     private Integer requestsPerMinute;
     private Long dailyQuota;
     private Long monthlyQuota;
@@ -71,6 +76,14 @@ public class McpKeySpec {
 
     public void setPermissions(List<String> permissions) {
         this.permissions = permissions;
+    }
+
+    public String getCredentialScope() {
+        return credentialScope;
+    }
+
+    public void setCredentialScope(String credentialScope) {
+        this.credentialScope = credentialScope;
     }
 
     public Integer getRequestsPerMinute() {

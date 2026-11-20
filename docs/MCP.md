@@ -119,13 +119,13 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
-| `infra_connections` | `list`（只读）/ `refresh`（写） | list：`infra:connection:view`；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果（2026-11-19 起 list 响应带 `nextCursor` 游标，见下方条目）；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
-| `infra_resources` | `search`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
+| `infra_connections` | `list`（只读）/ `verification-history`（只读）/ `refresh`（写） | list：`infra:connection:view`；verification-history：`infra:connection:view` + `connectionId`（必填）；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果（2026-11-19 起 list 响应带 `nextCursor` 游标，见下方条目；2026-11-20 起 list/refresh 响应带 `credentialScope` 回显本 key 的凭据口径、行内凭据坐标按口径裁剪，见下方「凭据口径」条目）；verification-history 返回该连接的校验轨迹（records[connectivityStatus/reasonCode/verifiedAt/latencyMs/sourceLabel]，2026-11-20 起接入，与 REST 同源）；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
+| `infra_resources` | `search`（只读）/ `sources`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；sources：`infra:resource-locator:view`（可选 `sourceId` 精确过滤）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；sources 返回接入源描述符数组（rules/keywordFields/scanStatus 等 14 字段，解释「资源为何命中/来自哪个源」，2026-11-20 起接入）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
 | `infra_platform_links` | `list`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
 | `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff`（全部只读） | `infra:config:view`（六个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
 | `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:resource-locator:view`（任一即可进门，结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]；2026-11-19 起支持 `offset` 翻页（`offset+limit ≤ 200`，见下方条目）。依赖 PG 投影表，未装配时明确报错 |
-| `infra_mcp_admin` | `calls`（只读） | **仅 ADMIN 角色 key**（权限串含 `infra:mcp:key:manage-all`，`McpKeyRole.of` 是唯一角色来源；列表层 tools/list / 服务卡对该工具按角色收窄，执行层 invoker 再判一次——双保险） | 调用留档分页查询（2026-11-19 刀3）：`records`（method/tool/IP/UA/HTTP/requestId/`at`/`ms`/`ok`/keyId/keyName/billable）+ `total`（本页条数口径）+ `truncated`/`limit`/`offset`/`source`/`durable`。与 REST `GET /keys/calls` **同源同语义**（同一 `McpKeyService#calls` 链、同一 `McpCallFilter`，不复制判定）；参数 `keyId`/`window`(`all\|1h\|24h\|7d`)/`status`(`ok\|fail\|all`)/`minMs`/`keyword`/`limit`（默认 20、上限 200，超限 `-32602` 而非静默收敛——审计导出是典型滥用面）/`offset`（≥0） |
+| `infra_mcp_admin` | `calls`（只读）/ `call-stats`（只读）/ `keys-list` `keys-get`（只读）/ `keys-rotate` `keys-revoke`（写） | **仅 ADMIN 角色 key**（权限串含 `infra:mcp:key:manage-all`，`McpKeyRole.of` 是唯一角色来源；列表层 tools/list / 服务卡对该工具按角色收窄，执行层 invoker 再判一次——双保险） | 调用留档分页查询（2026-11-19 刀3）：`records`（method/tool/IP/UA/HTTP/requestId/`at`/`ms`/`ok`/keyId/keyName/billable）+ `total`（本页条数口径）+ `truncated`/`limit`/`offset`/`source`/`durable`。与 REST `GET /keys/calls` **同源同语义**（同一 `McpKeyService#calls` 链、同一 `McpCallFilter`，不复制判定）；参数 `keyId`/`window`(`all\|1h\|24h\|7d`)/`status`(`ok\|fail\|all`)/`minMs`/`keyword`/`limit`（默认 20、上限 200，超限 `-32602` 而非静默收敛——审计导出是典型滥用面）/`offset`（≥0）。`call-stats`（2026-11-20 起接入）＝同参聚合视图：`byKey`/`byTool`/`byHour` 三份汇总直取（窗口 ≤2000 条口径，`rows`/`truncated` 如实标注；`limit`/`offset` 刻意不收——导出明细用 `calls`），自答「哪把 key 在失败、哪个工具最慢」。`keys-list`/`keys-get`/`keys-rotate`/`keys-revoke`（2026-11-20 起接入）＝密钥台账四动作，与 REST `/api/infrastructure/mcp/keys` 同一条 `McpKeyService` 链：`keys-list` 分页 redacted 台账（参数 `keyword`（匹配 name/owner/prefix 三路子串）+ `pageNum`/`pageSize`（默认 20、上限 200，超限 `-32602`），返回 `records`（**永不含明文/哈希**，每行含 `credentialScope` 口径位）+ `total`（过滤后真值）+ `pageNum`/`pageSize`）；`keys-get` 按 `keyId` 单查（返回 `key` 对象，不存在 → `-32602`）；`keys-rotate` 轮换（写：`confirm: true`；新明文 `secret` **只随本次响应出现一次**，旧明文立即失效；口径/权限/用量全保留）；`keys-revoke` 撤销（写：`confirm: true`，不可逆：`enabled=false` + `revokedAt`） |
 > 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`
 > 均需 API-key `allow-write: true` + 对应权限 + 参数 `confirm: true` 显式确认 + 审计。
 > **生产写被硬禁（见 §4.1）**，读不受影响。
@@ -140,6 +140,27 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 null/空白项跳过、trim+大写归一（四态是封闭枚举，归一后取值域仍封闭，与 `sortBy`
 开放字段名域刻意不同）、去重保序、未知值报 `-32602` 且消息带合法值全集与**原值**。
 `completion/complete` 对该参数的枚举候选与校验白名单同源。
+
+2026-11-20 起，MCP 连接面按**调用方 key 的凭据口径**（`credentialScope`，四档）裁剪行内
+凭据坐标——「签发的范围 = 执行的边界」在凭据维度的落地：
+
+| 档位 | endpointSummary（连接串摘要） | principalSummary（账号摘要） | detailFields | allowedRevealFields / allowedCopyFormats |
+|---|---|---|---|---|
+| `full`（默认，存量 key 零变化） | 保留 | 保留 | 保留 | 保留 |
+| `endpoint-account`（用户点名档：最多查到连接串/账号） | 保留 | 保留 | 置空 Map | 清空（受限 key 不得揭示） |
+| `endpoint` | 保留 | null | 置空 Map | 清空 |
+| `meta` | null | null | 置空 Map | 清空 |
+
+- 口径跟 key 走：签发/改口径见 §8.2（`credentialScope` 字段，非法值 400 拒）；
+  存量 key（无该字段）一律按 `full` 解释，行为零变化。
+- `infra_connections.list` / `refresh` 响应信封带 `credentialScope` 回显本 key 口径；
+  行内 null 是「本 key 无权看」，不是「该连接没有」——两个事实对下一步动作的指引不同。
+- 旁路同裁：`resources/read` 的 `infra://connections[/{id}]` 连接行同款裁剪（只裁工具面
+  的话资源读就是后门）；密码明文任何档都不出（reveal/copy 本就只在 REST 面且受控）。
+- `infra_unified_search` 的 CONNECTION 分区结构性不含凭据坐标（投影只有 title/subtitle/
+  environment/productType/healthState 目录元信息），任何档都不需要逐行裁剪——往投影加
+  凭据字段时必须同步补裁剪（测试钉住）。
+- REST 连接面不裁：口径是 MCP 接入方的边界，宿主控制台有自己的会话授权体系。
 
 2026-11-19 起，`infra_resources.search` 支持排序（此前工具面完全没有排序参数，REST 侧
 早有——服务端 `resourceOrderByOf` 白名单下推 SQL）：
@@ -441,18 +462,21 @@ node mcp/infra-mcp-cli.mjs call http://127.0.0.1:5602/mcp infra_connections list
 | Method + Path | 语义 | 关键约束 |
 |---|---|---|
 | `GET /api/infrastructure/mcp/keys` | 当前身份可见的 key（redacted） | ADMIN 见全部，其余仅本人；**永不回显明文与哈希** |
-| `POST /api/infrastructure/mcp/keys` | 签发 | 明文**只在响应里出现一次**；角色/配额不得超过签发人上限；活跃 key 有数量上限 |
-| `PUT /api/infrastructure/mcp/keys/{id}` | 原地改权限/配额 | 保留 id、哈希与用量；已撤销/已过期一律 409 |
-| `POST /api/infrastructure/mcp/keys/{id}/rotate` | 轮换 | 旧明文立即失效；保留权限与用量 |
+| `POST /api/infrastructure/mcp/keys` | 签发 | 明文**只在响应里出现一次**；角色/配额不得超过签发人上限；活跃 key 有数量上限；`credentialScope`（可空 = full）控制该 key 在 MCP 连接面看到的凭据坐标，非法值 400 拒（合法值 full / endpoint-account / endpoint / meta，语义见 §4「凭据口径」条目） |
+| `PUT /api/infrastructure/mcp/keys/{id}` | 原地改权限/配额/口径 | 保留 id、哈希与用量；已撤销/已过期一律 409；`credentialScope` 同款「null = 不改」 |
+| `POST /api/infrastructure/mcp/keys/{id}/rotate` | 轮换 | 旧明文立即失效；保留权限、**口径**与用量 |
 | `POST /api/infrastructure/mcp/keys/{id}/revoke` | 撤销 | `enabled=false`；记录 `revokedAt` 与管理审计 |
 | `GET /api/infrastructure/mcp/keys/{id}/secret` | 取回明文（owner 或 ADMIN） | 明文只在签发/轮换响应里出现、丢了就得轮换的话，用户要改所有客户端；认证只认哈希，回显是另一条链，随时取回不削弱认证面 |
 | `GET /api/infrastructure/mcp/keys/calls` | 调用审计（**读独立审计存储**） | 默认保留 30 天（最低 7 天），`limit` 夹 1..2000；非 ADMIN 指定他人 key → 403；筛选参数见 §5 分页/筛选一段 |
 | `GET /api/infrastructure/mcp/keys/calls/export` | 导出 CSV（**服务端渲染**） | 复用 `infra:mcp:overview`（不另造「导出权限」）；`format=detail`（默认）或 `format=summary`；跟随全部筛选参数；响应头 `X-MCP-Export-Schema`（契约版本）/ `-Rows` / `-Scanned` / `-Filtered` / `-Truncated` |
 
 key 记录字段：`id / prefix / name / owner / role / keyHash / secretEncrypted /
-allowedTools / permissions / requestsPerMinute / dailyQuota / monthlyQuota /
+allowedTools / permissions / credentialScope / requestsPerMinute / dailyQuota / monthlyQuota /
 enabled / createdAt / expiresAt / lastUsedAt / revokedAt / requestCount /
 errorCount / toolCounts / dailyCounts / auditLog / recentCalls / lastTool`。
+`credentialScope`（2026-11-20）：凭据口径四档（full / endpoint-account / endpoint / meta，
+null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credential_scope` 列，启动期
+幂等补列）；redacted 视图永远回显归一后的 wire 名。
 
 - 认证只认 `SHA-256(明文)`；落盘另存 `AES-256-GCM` 密文（`v1:` + base64(iv‖ct)），
   供 owner/ADMIN 随时取回——**认证与回显是两条独立的链**。

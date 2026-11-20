@@ -116,6 +116,10 @@ export default function ConfigDiffDrawer({
             options={namespaceOptions}
             onChange={onPickRightNamespace}
             placeholder="选择要对比的命名空间"
+            // 2026-11-20：目标环境下拉补 showSearch——与同抽屉「手动指定 Data ID」下拉
+            // 同款：真实环境命名空间一多（qa/uat/prd/灰度…），只能滚动找没有输入快。
+            showSearch
+            optionFilterProp="label"
           />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             目标环境的 Data ID 由后端按「同名 → 去环境前后缀」自动配对
