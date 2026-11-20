@@ -30,13 +30,17 @@
 /* W20 跨页原语 .infra-code-chip：等宽坐标 chip，配方照抄 mcp-tools.css 的
    .mcp-card code（bg-code 底 + 1px 6px 内距 + md 圆角 + mono）。只用于列密集处的
    标识读法（来源 hex/匹配字段/链接地址），行卡标题不套——防满屏胶囊。
-   fit-content 让底色紧贴内容：挂在 flex/grid 子项上时默认拉伸占满列，chip 会变整行色带。 */
+   收缩包裹用 inline-block 而非 width:fit-content——2.0.103 产线实报「点击搜索框
+   疯狂抖动」防御修（2.0.104）：fit-content 在 Windows DPI 缩放（125%/150%）下
+   内容测量↔像素取整可能循环震荡（实测三环境 headless 均不可复现，属真机缩放态
+   布局病）；inline-block 同样收缩贴内容且无测量循环。挂点在 flex/grid 子项时由
+   挂点自理（align-self: start 等），chip 不再承诺抗拉伸。 */
 .infra-code-chip {
+  display: inline-block;
   font-family: var(--qh-mono);
   background: var(--qh-bg-code);
   padding: 1px 6px;
   border-radius: var(--infra-radius-md);
-  width: fit-content;
   max-width: 100%;
 }
 

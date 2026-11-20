@@ -256,6 +256,11 @@ export function SearchBox({
         options={options}
         onSelect={handleSelect}
         popupMatchSelectWidth={480}
+        /* 2.0.104 防御修：弹层高度封顶——建议项随输入异步到达会让弹层高度在
+           antd 自动翻转（bottom↔top）临界值附近反复横跳（真机「点击搜索框疯狂
+           抖动」实报的最自洽机制；headless 三环境不可复现属真机态布局病）。
+           maxHeight 封顶后高度恒定，翻转判定不再震荡；内部滚动看全量建议。 */
+        dropdownStyle={{ maxHeight: 340, overflowY: 'auto' }}
       >
         <Input
           ref={inputRef}

@@ -1128,7 +1128,11 @@ test('W20 code-chip 原语落 polish.css，两表名称列一处规则两页套�
   assert.match(chip[1], /background:\s*var\(--qh-bg-code\)/, 'chip 底必须走 bg-code');
   assert.match(chip[1], /padding:\s*1px 6px/, 'chip 内距必须是 1px 6px（mcp 配方）');
   assert.match(chip[1], /border-radius:\s*var\(--infra-radius-md\)/, 'chip 圆角必须走 md 档令牌');
-  assert.match(chip[1], /width:\s*fit-content/, 'chip 必须 fit-content——否则底色铺满整列，chip 变色带');
+  // 2.0.104 防御修随迁：fit-content→display:inline-block（真机 DPI 缩放态测量循环
+  // 震荡=产线「点击搜索框疯狂抖动」实报的最自洽根因候选；inline-block 同样收缩
+  // 包裹且无测量循环），断言随之改锁新形态并禁回 fit-content 旧形态。
+  assert.match(chip[1], /display:\s*inline-block/, 'chip 必须 inline-block 收缩包裹');
+  assert.doesNotMatch(chip[1], /width:\s*fit-content/, 'fit-content 已因缩放态抖动退役');
   const nameRule = /\.connection-compact-cell strong,\s*\.infra-resource-table \.ant-table-cell strong\s*\{([^}]*)\}/.exec(styles);
   assert.ok(nameRule, '找不到两表名称列的 strong 等宽规则');
   assert.match(nameRule[1], /background:\s*var\(--qh-bg-code\)/, '连接表/资源表名称列未套 chip 底');
