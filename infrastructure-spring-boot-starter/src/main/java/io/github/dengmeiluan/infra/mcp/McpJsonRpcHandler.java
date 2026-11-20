@@ -378,35 +378,41 @@ public class McpJsonRpcHandler {
         Object actionValue = arguments.get("action");
         String action = actionValue == null ? null : String.valueOf(actionValue);
 
-        McpToolDefinition definition = registry.find(tool);
-        if (definition == null) {
-            throw McpException.toolNotFound(tool);
-        }
-        if (!principal.allowsTool(tool)) {
-            throw McpException.forbidden("该 key 的工具白名单不包含 " + tool
-                    + "（allowedTools=" + principal.getAllowedTools()
-                    + "）：请让签发人 PUT /api/infrastructure/mcp/keys/" + principal.getKeyId()
-                    + " 把 " + tool + " 加进 allowedTools，或换一把具备该工具的 key");
-        }
-        if (action == null || !definition.getActions().contains(action)) {
-            throw McpException.actionUnsupported(tool, action);
-        }
-
+        // 2026-11-20：tools/call 的参数留档（argsDigest）。在参数解析后立即生成、
+        // 三条 audit 出口共用同一份——同一调用的事实账本不能因成败不同而不同。
+        // confirm 这类确认位也记：审计要完整，「没确认就尝试写」恰是排障要找的现场。
+        // 参数层校验（工具/白名单/动作）与派发一并罩进 try：拼错 action 的 -32602
+        // 同样要带参数现场（那是排障最常翻的一页），且此时配额已预占、按计费口径
+        // 留档（billable=true）与「预占了却记不计费」的自相矛盾一并对齐。
+        String argsDigest = McpCallAuditRecorder.argsDigest(arguments, objectMapper);
         long invokeStartedAt = System.currentTimeMillis();
         Object data;
         try {
+            McpToolDefinition definition = registry.find(tool);
+            if (definition == null) {
+                throw McpException.toolNotFound(tool);
+            }
+            if (!principal.allowsTool(tool)) {
+                throw McpException.forbidden("该 key 的工具白名单不包含 " + tool
+                        + "（allowedTools=" + principal.getAllowedTools()
+                        + "）：请让签发人 PUT /api/infrastructure/mcp/keys/" + principal.getKeyId()
+                        + " 把 " + tool + " 加进 allowedTools，或换一把具备该工具的 key");
+            }
+            if (action == null || !definition.getActions().contains(action)) {
+                throw McpException.actionUnsupported(tool, action);
+            }
             data = dispatcher.invoke(principal, tool, action, arguments);
         } catch (McpException ex) {
             accessService.audit(principal, tool, action, false, ex.getMessage());
             accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
-            audit("tools/call", tool, false, true, startedAt, context, principal);
+            audit("tools/call", tool, false, true, startedAt, context, principal, argsDigest);
             // R26：拒绝 warning 收敛在 logDenied（warning 起步——拒绝必须可见）
             logDenied(ex, principal, "tools/call", context);
             return withProtocolFields(failure(id, ex), context);
         } catch (RuntimeException ex) {
             // 非领域异常也要落账：错误计数是「这把 key 不好用」的唯一证据
             accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
-            audit("tools/call", tool, false, true, startedAt, context, principal);
+            audit("tools/call", tool, false, true, startedAt, context, principal, argsDigest);
             if (auditRecorder != null) {
                 auditRecorder.logDenied(500, -32603, keyPrefix(principal), view(context),
                         "tools/call", context.getHttp());
@@ -415,7 +421,7 @@ public class McpJsonRpcHandler {
         }
         accessService.audit(principal, tool, action, true, "ok");
         accessService.recordCall(principal, tool, true, System.currentTimeMillis() - invokeStartedAt);
-        audit("tools/call", tool, true, true, startedAt, context, principal);
+        audit("tools/call", tool, true, true, startedAt, context, principal, argsDigest);
         if (auditRecorder != null) {
             auditRecorder.logCall(principal.getName(), "tools/call", tool, view(context),
                     System.currentTimeMillis() - startedAt);
@@ -773,9 +779,16 @@ public class McpJsonRpcHandler {
      *
      * <p>{@code tool} 为空时回填 {@code method}——见 {@code McpCallAudit} 类注释。
      * {@code billable} 由 {@link #isBillable} 判定，不在这里按 method 猜。
+     * 本重载不带参数留档（非 tools/call 调用本来就没有工具参数）。
      */
     private void audit(String method, String tool, boolean ok, boolean billable, long startedAt,
                        McpCallContext context, McpPrincipal principal) {
+        audit(method, tool, ok, billable, startedAt, context, principal, null);
+    }
+
+    /** 全参版：{@code tools/call} 走这里，带上已脱敏截断的参数留档（来源 {@code #toolCall}）。 */
+    private void audit(String method, String tool, boolean ok, boolean billable, long startedAt,
+                       McpCallContext context, McpPrincipal principal, String argsDigest) {
         if (auditRecorder == null || method == null) {
             return;
         }
@@ -795,6 +808,7 @@ public class McpJsonRpcHandler {
         record.setTransport(context.getTransport());
         record.setKeyId(principal == null ? null : principal.getKeyId());
         record.setKeyName(principal == null ? null : principal.getName());
+        record.setArgsDigest(argsDigest);
         auditRecorder.record(record);
     }
 

@@ -428,3 +428,52 @@ test('sources：keyword 剪两侧空白；空 keyword 不产 c-q、仍带 from�
   assert.equal(params.get('c-q'), null, '空 keyword 不该产 c-q');
   assert.notEqual(params.get('from'), null, 'from 返回条仍在（落点有来路可回）');
 });
+
+/* ===== 2026-11-20 平台链接→连接中心（卡片次级动作「看该环境的连接」的出口
+   helper）。与 Sources 出口同一套验收：env 走接收端已认的裸参、postMessage 轨过
+   CONNECTIONS 白名单、navigate 兜底轨拿到同一 URL、from 带返回条。 ===== */
+
+test('platform-links：goConnectionsFromPlatformLinks 产出 env 裸参 URL + from 返回条，双轨都走', async () => {
+  const { goConnectionsFromPlatformLinks } = await import('../src/pages/crossModuleNav.ts');
+  const posted: Array<[unknown, unknown]> = [];
+  Object.defineProperty(globalThis, 'window', {
+    value: {
+      parent: { postMessage: (payload: unknown, origin: unknown) => posted.push([payload, origin]) },
+      self: {},
+      location: { origin: 'http://quotehub.innodealing.com' },
+    },
+    configurable: true,
+  });
+  const navigated: string[] = [];
+  goConnectionsFromPlatformLinks('uat', (path) => navigated.push(path));
+  // 兜底轨：navigate 拿到白名单内路径 + env 裸参（接收端 CONNECTION_URL_FIELDS 认 environments→env）
+  assert.equal(navigated.length, 1);
+  assert.ok(navigated[0].startsWith('/infrastructure/connections?'), '目标不是连接中心路径');
+  const search = navigated[0].split('?')[1] || '';
+  assert.equal(new URLSearchParams(search).get('env'), 'uat', 'env 必须走裸参');
+  // postMessage 轨：path 过 CONNECTIONS 白名单，query 原样透传
+  assert.deepEqual(posted, [[
+    { type: 'infra-console-nav', path: '/infrastructure/connections', query: search },
+    'http://quotehub.innodealing.com',
+  ]]);
+  // 闭环：产出的 query 能被接收端 parseConnectionUrlQuery 完整读回（env 与 from 都不丢）
+  const parsed = parseConnectionUrlQuery(search);
+  assert.deepEqual(parsed.environments, ['uat']);
+  assert.equal(parsed.from?.path, '/platform-links');
+  assert.equal(parsed.from?.label, '平台链接');
+});
+
+test('platform-links：空环境降级为全量跳转（不带 env 而非空筛），from 仍在', async () => {
+  const { goConnectionsFromPlatformLinks } = await import('../src/pages/crossModuleNav.ts');
+  // 无父窗（独立打开）：postMessage 轨自己短路，navigate 兜底轨行为与站内跳转一致
+  Object.defineProperty(globalThis, 'window', {
+    value: { parent: null, self: null, location: { origin: 'http://x' } },
+    configurable: true,
+  });
+  globalThis.window.parent = globalThis.window.self = {};
+  const navigated: string[] = [];
+  goConnectionsFromPlatformLinks('   ', (path) => navigated.push(path));
+  const params = new URLSearchParams(navigated[0].split('?')[1] || '');
+  assert.equal(params.get('env'), null, '空环境不该带 env（跳全量而不是空筛）');
+  assert.notEqual(params.get('from'), null, 'from 返回条仍在');
+});

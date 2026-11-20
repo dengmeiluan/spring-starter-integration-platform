@@ -208,6 +208,12 @@ export interface McpCallRow {
   keyName?: string;
   owner?: string;
   billable?: boolean;
+  /**
+   * 调用参数摘要（2026-11-20 审计 args 前端半，后端并行在加）：JSON 串，
+   * ≤512 字符，敏感值服务端已打码 ***。存量留档为 null——可选字段，后端上线前
+   * 缺省不是错误，页面按「字段在不在」决定整节不渲染（与 inputSchema 同一降级口径）。
+   */
+  argsDigest?: string;
 }
 
 /**

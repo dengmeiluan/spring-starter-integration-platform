@@ -163,24 +163,37 @@ export default function ConfigContentDrawer({
             width={200}
             marginBottom={0}
             extra={(
-              /* 命中计数 + 上/下一个：高亮一片不如「第 n/m 处」可跳 */
-              needle.trim() ? (
-                <Space size={2}>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {hitTotal ? `${hitIndex + 1}/${hitTotal}` : '无命中'}
-                  </Typography.Text>
-                  <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(-1)} aria-label="上一个命中">
-                    ‹
-                  </Button>
-                  <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(1)} aria-label="下一个命中">
-                    ›
-                  </Button>
-                  {/* 搜到之后要能带走：把 命名空间/分组/Data ID/键 拼成一条可粘的定位路径 */}
-                  <Button size="small" type="text" disabled={!hitTotal} onClick={() => void copyHitPath()} aria-label="复制当前命中的定位路径">
-                    复制路径
-                  </Button>
-                </Space>
-              ) : null
+              <Space size={2}>
+                {/* 命中计数 + 上/下一个：高亮一片不如「第 n/m 处」可跳（仅检索态） */}
+                {needle.trim() ? (
+                  <>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {hitTotal ? `${hitIndex + 1}/${hitTotal}` : '无命中'}
+                    </Typography.Text>
+                    <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(-1)} aria-label="上一个命中">
+                      ‹
+                    </Button>
+                    <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(1)} aria-label="下一个命中">
+                      ›
+                    </Button>
+                  </>
+                ) : null}
+                {/*
+                  2026-11-20 W16：复制路径**常驻**（此前包在 needle.trim() 条件里——没检索
+                  就复制不了坐标，而「把这条配置的坐标发给同事」恰恰多数发生在没检索时）。
+                  无命中/没检索时 key 段留空：copyHitPath 里 marks 为空 → keyText='' →
+                  configHitPath 对空 key 自然降级为三段坐标（ns/group/dataId），不报错不编造。
+                */}
+                <Button
+                  size="small"
+                  type="text"
+                  disabled={!content}
+                  onClick={() => void copyHitPath()}
+                  aria-label={needle.trim() ? '复制当前命中的定位路径' : '复制该配置的定位路径'}
+                >
+                  复制路径
+                </Button>
+              </Space>
             )}
           />
           <Button size="small" onClick={onToggleWrap}>

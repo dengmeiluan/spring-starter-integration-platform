@@ -1,0 +1,114 @@
+// W16（2026-11-20）五件接线锁：xns 行点击退出 / 配置行右键菜单 / 组头行右键复用 /
+// 坐标复制常驻 / 整组对比「只看差异」。与 configCenterGroupCluster.test.ts（主列表
+// reveal 那件）互补，共同覆盖斥候锚定的六个缺口。
+//
+// 为什么读源码文本而不是渲染 DOM：同 configCenterDrawerContract.test.ts 的裁决——
+// antd Dropdown/Drawer + React 组件树，node:test 无浏览器环境；这里锁「接线在不在、
+// 接的是不是同一条链」。一律先 stripComments（本仓注释文化会把同样的字面量写进解释
+// 文字，不去注释就是假绿），并统一 CRLF→LF（Windows 检出）。
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { stripComments } from './helpers/sourceText.ts';
+
+const read = (rel: string) => stripComments(
+  readFileSync(new URL(rel, import.meta.url), 'utf8'),
+).replace(/\r\n/g, '\n');
+const page = read('../src/pages/ConfigCenterPage.tsx');
+const contentDrawer = read('../src/features/config-center/ConfigContentDrawer.tsx');
+const groupDiffDrawer = read('../src/features/config-center/GroupDiffDrawer.tsx');
+
+// ── ① xns 行点击退出模式 ───────────────────────────────────────────────────
+test('W16-1：xns 行点击链补 setXnsMode(false)——病根是主列表 hidden={xnsMode}', () => {
+  // 锚在 xns 行渲染段（rowsOfNamespace.slice）：别处（开关钮/深链/URL 重读）的
+  // setXnsMode 不算数，必须是「行点击」这一条链。
+  const at = page.indexOf('rowsOfNamespace.slice');
+  assert.ok(at > 0, '找不到 xns 面板组行渲染段');
+  const slice = page.slice(at, at + 2400);
+  assert.match(
+    slice,
+    /setActiveNamespaceId\(row\.namespaceId\);\s*setActiveGroup\(row\.group\);\s*setKeyword\(''\);\s*setXnsMode\(false\);/,
+    'xns 行点击没有退出模式——ns/group/keyword 都设了，主列表却仍被 hidden={xnsMode} 藏着，「点了像没反应」',
+  );
+});
+
+// ── ② 配置行右键菜单 ───────────────────────────────────────────────────────
+test('W16-2：配置行右键菜单四项（复制 dataId / 三段坐标 / 深链 / 连接中心追查）', () => {
+  // 四项 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足）
+  for (const label of ['复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID']) {
+    assert.equal(
+      (page.match(new RegExp(`label: '${label}'`, 'g')) ?? []).length,
+      1,
+      `行菜单缺「${label}」或出现多次`,
+    );
+  }
+  // 菜单锚：主列表行（copy-dataid 项），触发方式与处理链必须在同一菜单块里
+  const at = page.indexOf(`{ key: 'copy-dataid', label: '复制 Data ID' },`);
+  assert.ok(at > 0, '找不到配置行右键菜单块');
+  const slice = page.slice(at - 500, at + 1600);
+  assert.match(slice, /trigger=\{\['contextMenu'\]\}/, '行右键没有用 contextMenu 触发（左栏范式）');
+  // 三段坐标走 configHitPath（与内容抽屉「复制路径」同一语言，空 ns 兜底空串）
+  assert.match(slice, /configHitPath\(\{\s*namespaceId: activeNamespaceId \?\? '',/, '坐标拼装没有走 configHitPath（同一语言）');
+  // 深链 cc-kw=dataId（与连接中心「查看配置」跳入本页同一契约）
+  assert.match(page, /const entryShareLink = useCallback\(\(entry: Pick<ConfigEntry, 'group' \| 'dataId'>\) => \{/, '缺 entryShareLink 深链工厂');
+  assert.match(page, /keyword: entry\.dataId,/, '配置深链没有把 dataId 写进 cc-kw');
+  // 跳连接中心：c-q 参数 + encodeURIComponent（dataId 里的 &/# 会撕碎查询串）
+  assert.match(
+    slice,
+    /`\/connections\?c-q=\$\{encodeURIComponent\(entry\.dataId\)\}`/,
+    '「在连接中心查此 Data ID」没有走 /connections?c-q= 深链或没做 encodeURIComponent',
+  );
+});
+
+// ── ③ 组头行右键复用左栏菜单 ────────────────────────────────────────────────
+test('W16-3：组头行右键接左栏同一份分组菜单（groupContextMenu 共享工厂，零复制）', () => {
+  assert.match(page, /const groupContextMenu = useCallback\(\(group: string\): MenuProps => \(\{/, '分组菜单没有抽成共享工厂');
+  // 恰有两处消费：左栏分组项 + 主列表组头行——多一处是复制，少一处是缺口
+  const uses = [...page.matchAll(/menu=\{groupContextMenu\(/g)];
+  assert.equal(uses.length, 2, `groupContextMenu 应恰有两处消费（左栏+组头），实际 ${uses.length}`);
+  assert.match(page, /menu=\{groupContextMenu\(head\.group\)\}/, '组头右键没有接 groupContextMenu(head.group)');
+  // 分组菜单的四个完整项只在工厂出现一次（复制第二份会翻倍——「共享」裁决的反向钉）。
+  // 用 key+label 全形而不是裸 key：行菜单也有 copy-link 项（复制配置链接），裸 key 会误伤。
+  for (const item of [
+    `{ key: 'copy-name', label: '复制分组名' }`,
+    `{ key: 'copy-link', label: '复制该分组链接' }`,
+    `{ key: 'only', label: '只看该分组' }`,
+    `{ key: 'group-diff', label: '整组对比…', disabled: namespaces.length < 2 }`,
+  ]) {
+    assert.equal(
+      (page.match(new RegExp(item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) ?? []).length,
+      1,
+      `分组菜单项「${item}」没有收敛在共享工厂里（出现次数≠1）`,
+    );
+  }
+});
+
+// ── ④ 坐标复制常驻 ─────────────────────────────────────────────────────────
+test('W16-4：内容抽屉「复制路径」常驻——禁用判据是 !content 不是命中数，无检索也能复制', () => {
+  // 常驻按钮：disabled 只看内容是否加载（没内容没法拼坐标）；无命中时 key 段留空
+  assert.match(
+    contentDrawer,
+    /disabled=\{!content\}\s*onClick=\{\(\) => void copyHitPath\(\)\}/,
+    '复制路径仍被禁用在「无命中」上（或判据不对）——没检索恰恰是最常要复制坐标的时候',
+  );
+  // key 段空值兜底：marks 为空 → keyText='' → configHitPath 降级为三段坐标
+  assert.match(contentDrawer, /querySelector\('\.cc-key'\)\?\.textContent \?\? ''/, 'key 段取值没有空值兜底');
+  // 命中计数 / ‹ › 跳转仍是检索态专属（不该跟着常驻）
+  assert.match(contentDrawer, /\{needle\.trim\(\) \? \(\s*<>/, '命中计数/跳转按钮丢了检索态门控');
+});
+
+// ── ⑤ 整组对比「只看差异」 ──────────────────────────────────────────────────
+test('W16-5：整组对比只看差异开关——过滤走纯函数、默认全量、会话级记忆、空态如实', () => {
+  assert.match(groupDiffDrawer, /const \[onlyDiff, setOnlyDiff\] = useState\(false\);/, '缺只看差异开关（或默认不是全量）');
+  assert.match(groupDiffDrawer, /filterGroupDiffRows\(rows, onlyDiff\)/, '过滤没有走纯函数 filterGroupDiffRows');
+  assert.match(groupDiffDrawer, /aria-pressed=\{onlyDiff\}/, '开关缺 aria-pressed（对齐单文件 onlyDiff 范式）');
+  assert.match(groupDiffDrawer, /只看差异（\{diffRowCount\}）/, '缺「只看差异（N）」角标');
+  assert.match(groupDiffDrawer, /visibleRows\.map\(\(row\) =>/, '汇总表渲染没有吃过滤后行集');
+  assert.match(groupDiffDrawer, /已比出的行全部相同/, '过滤后全空时缺「全部相同」如实提示（空表格让人猜）');
+  // 会话级裁决：不落库、不进 open 重置 effect（同一会话连续对比几组时偏好保留）
+  assert.doesNotMatch(groupDiffDrawer, /localStorage/, '只看差异开关不得落库（会话级裁决）');
+  const resetAt = groupDiffDrawer.indexOf('if (open) {');
+  assert.ok(resetAt > 0, '找不到打开重置 effect');
+  const resetSlice = groupDiffDrawer.slice(resetAt, resetAt + 420);
+  assert.doesNotMatch(resetSlice, /setOnlyDiff/, '开关偏好被 open 重置——那是一次性而非会话级记忆');
+});

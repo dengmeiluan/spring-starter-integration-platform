@@ -56,3 +56,87 @@ export function clusterEntriesByGroup<T extends { group: string }>(
 export function isGroupCollapsed(group: string, collapsedGroups: readonly string[]): boolean {
   return collapsedGroups.includes(group);
 }
+
+/**
+ * 主列表 reveal 渲染行集（2026-11-20 W16，对齐 xns 面板 XNS_REVEAL_STEP 分批范式）。
+ *
+ * <h3>为什么需要</h3>
+ * 生产实测 uat 406 条 / prd 443 条配置一次全量渲染——xns 面板早有「每组先 30 行 +
+ * 显示更多」，主列表一直全量铺开。reveal 截断与组聚拢/组折叠三者**交互**的边界
+ * （折叠组占不占额度、被截断的组出不出现孤头）是行为问题，收进纯函数钉进单测，
+ * 比在 2000 行页面的 JSX 里调试便宜得多。
+ *
+ * <h3>语义裁决（与页面 LIST_REVEAL_STEP=50 配套）</h3>
+ * <ul>
+ *   <li>额度只数**数据行**：组头随组首行渲染、不占额度——组头是分节符不是数据，
+ *       若占额度，「显示更多」的步长会被组数吃掉，按钮数字与屏幕行数对不上；</li>
+ *   <li>折叠组**零额度**：它的数据行一行不渲染（组头本身就是折叠态的展示形式），
+ *       也不计入 hiddenCount——「被折叠」与「被截断」是两种藏，出口不同（组头展开
+ *       vs 显示更多），计数混了按钮数字就会骗人；</li>
+ *   <li>额度耗尽后的组**整组不出（含组头）**——组内一行都没显示时再渲染组头就是
+ *       孤头：一个组名+条数悬在那里、下面什么都没有，读者会以为该组是空的；</li>
+ *   <li>reveal 是**屏幕分页不是数据筛选**：导出 CSV 继续吃未截断的全量行集
+ *       （xnsExportRows 诚实导出先例），本函数的 hiddenCount 只服务「显示更多」按钮。</li>
+ * </ul>
+ */
+export interface RevealListPlan<T> {
+  /**
+   * 要渲染的数据行。组聚拢态下含「折叠组首行」作为组头携带者——渲染层遇
+   * head+collapsed 只画组头（页面渲染循环既有三分支），不把它当数据行画。
+   */
+  rows: T[];
+  /** 行 → 该行前应插的组头信息（组名 + 组内全量条数）；平铺态恒为空 Map。 */
+  headOfRow: Map<T, { group: string; count: number }>;
+  /** 被 reveal 截断的数据行数（不含折叠组的行）——「显示更多（还有 N 条）」的 N。 */
+  hiddenCount: number;
+}
+
+/**
+ * 全量可见行 → reveal 后的渲染行集。
+ *
+ * @param rows 全量可见数据行（页面 visibleEntries：排序+筛选后，与导出 CSV 同源）
+ * @param clusters 组聚簇（null = 平铺态：无组头；折叠组的行照旧被过滤藏掉）
+ * @param limit reveal 额度（数据行数；≤0 视为全部截断）
+ * @param collapsedGroups 折叠组名集
+ */
+export function revealListRows<T extends { group: string }>(
+  rows: readonly T[],
+  clusters: ReadonlyArray<GroupCluster<T>> | null,
+  limit: number,
+  collapsedGroups: readonly string[],
+): RevealListPlan<T> {
+  const headOfRow = new Map<T, { group: string; count: number }>();
+  if (!clusters) {
+    const renderable = rows.filter((row) => !isGroupCollapsed(row.group, collapsedGroups));
+    const shown = limit > 0 ? renderable.slice(0, limit) : [];
+    return { rows: shown, headOfRow, hiddenCount: renderable.length - shown.length };
+  }
+  const out: T[] = [];
+  let budget = Math.max(0, limit);
+  let renderableTotal = 0;
+  let renderedDataRows = 0;
+  for (const cluster of clusters) {
+    if (isGroupCollapsed(cluster.group, collapsedGroups)) {
+      // 折叠组：零额度，只出组头携带行；额度已耗尽时同随后续组整组不出（防孤头）
+      if (budget > 0) {
+        out.push(cluster.rows[0]);
+        headOfRow.set(cluster.rows[0], { group: cluster.group, count: cluster.rows.length });
+      }
+      continue;
+    }
+    renderableTotal += cluster.rows.length;
+    if (budget <= 0) {
+      continue;
+    }
+    const take = cluster.rows.slice(0, budget);
+    for (let index = 0; index < take.length; index += 1) {
+      out.push(take[index]);
+      if (index === 0) {
+        headOfRow.set(take[index], { group: cluster.group, count: cluster.rows.length });
+      }
+    }
+    budget -= take.length;
+    renderedDataRows += take.length;
+  }
+  return { rows: out, headOfRow, hiddenCount: renderableTotal - renderedDataRows };
+}

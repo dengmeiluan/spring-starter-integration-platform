@@ -14,6 +14,7 @@ import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
@@ -49,6 +50,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -65,12 +67,15 @@ import java.util.LinkedHashSet;
  * @see McpOutputSchemaTest
  * @see McpCursorPaginationTest
  * @see McpConfigBatchGetTest
+ * @see McpConfigDiffGroupTest
+ * @see McpConfigSearchContentTest
  */
 @Suite
 @SelectClasses({McpToolingTests.McpToolInvokerTest.class, McpToolingTests.McpAdminOverviewTest.class,
         McpToolingTests.McpConfigCenterToolTest.class, McpToolingTests.McpP0HardeningTest.class,
         McpToolingTests.McpOutputSchemaTest.class, McpToolingTests.McpCursorPaginationTest.class,
-        McpToolingTests.McpConfigBatchGetTest.class})
+        McpToolingTests.McpConfigBatchGetTest.class, McpToolingTests.McpConfigDiffGroupTest.class,
+        McpToolingTests.McpConfigSearchContentTest.class})
 public final class McpToolingTests {
     private McpToolingTests() {
     }
@@ -455,6 +460,212 @@ public final class McpToolingTests {
             verify(platform).list();
         }
 
+        // ── 2026-11-20：三中心单查（get，只读）──
+        // 必填缺失 / 权限不足 → fail-closed；参数指向的对象不存在 → -32602
+        //（与 infra_mcp_admin.keys-get 的「id 不存在是参数问题」同一判例，不是 -32002：
+        // 单查的 id 来自调用方，拼错它就是 INVALID_PARAMS）；
+        // connections.get 的行必须过 McpCredentialScope.applyTo 同款裁剪——
+        // 单查若绕过口径，它就是 list 之外的后门（本批最重要断言）。
+
+        @Test
+        void connectionsGetRequiresConnectionId() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"),
+                            "infra_connections", "get", args()));
+            assertEquals(-32602, ex.getCode(), "connectionId 必填");
+            verify(connections, never()).list(any());
+        }
+
+        @Test
+        void connectionsGetRejectsWithoutConnectionView() {
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_connections", "get", args("connectionId", "c-1")));
+            verify(connections, never()).list(any());
+        }
+
+        @Test
+        void connectionsGetRejectsUnknownArgument() {
+            // 白名单只收 connectionId：list 的过滤/分页参数混进来说明调用端拼错了动作
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"),
+                            "infra_connections", "get",
+                            args("connectionId", "c-1", "keyword", "order")));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(ex.getMessage().contains("keyword"), "实际=" + ex.getMessage());
+            verify(connections, never()).list(any());
+        }
+
+        /** 带全套凭据坐标的连接行（裁剪断言的输入）。 */
+        private static InfrastructureConnectionVO credentialConnection() {
+            Map<String, String> detail = new HashMap<String, String>();
+            detail.put("endpoint", "mysql-qa.internal:3306");
+            detail.put("username", "app_rw");
+            return InfrastructureConnectionVO.builder()
+                    .connectionId("c-1")
+                    .displayName("orders-db")
+                    .environment("qa")
+                    .productType("MYSQL")
+                    .endpointSummary("mysql-qa.internal:3306")
+                    .principalSummary("app_rw")
+                    .detailFields(detail)
+                    .allowedRevealFields(Arrays.asList("password"))
+                    .allowedCopyFormats(Arrays.asList("jdbc-url"))
+                    .healthState("HEALTHY")
+                    .build();
+        }
+
+        private void mockConnectionLookup(InfrastructureConnectionVO row) {
+            InfrastructureConnectionListVO page = new InfrastructureConnectionListVO(
+                    row == null ? Collections.<InfrastructureConnectionVO>emptyList()
+                            : Collections.singletonList(row),
+                    null, Collections.<String>emptyList(), null, false,
+                    null, null, null, Collections.emptyList(),
+                    row == null ? 0L : 1L, InfrastructureConnectionListVO.ConnectionFacets.empty());
+            when(connections.list(any())).thenReturn(page);
+        }
+
+        @Test
+        void connectionsGetTrimsCredentialFieldsUnderEndpointAccountScope() {
+            mockConnectionLookup(credentialConnection());
+            McpPrincipal scoped = new McpPrincipal("scoped-key",
+                    new HashSet<String>(Arrays.asList("infra:connection:view")), false,
+                    McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(), "key-1",
+                    McpCredentialScope.ENDPOINT_ACCOUNT);
+            Object result = invoker.invoke(scoped, "infra_connections", "get",
+                    args("connectionId", "c-1"));
+            Map<?, ?> envelope = (Map<?, ?>) result;
+            assertEquals("endpoint-account", envelope.get("credentialScope"),
+                    "单查同样回显口径（null 的含义靠它解释）");
+            InfrastructureConnectionVO row = (InfrastructureConnectionVO) envelope.get("connection");
+            assertEquals("mysql-qa.internal:3306", row.getEndpointSummary(),
+                    "endpoint-account 档保留连接串摘要");
+            assertEquals("app_rw", row.getPrincipalSummary(), "endpoint-account 档保留账号摘要");
+            assertTrue(row.getDetailFields().isEmpty(),
+                    "endpoint-account 档 detailFields 必须置空——单查不得绕过 credentialScope（本批最重要断言）");
+            assertTrue(row.getAllowedRevealFields().isEmpty(), "揭示位清空（受限 key 不得揭示）");
+            assertTrue(row.getAllowedCopyFormats().isEmpty(), "复制位清空");
+            assertEquals("orders-db", row.getDisplayName(), "目录元信息任何档都不动");
+            assertEquals("c-1", row.getConnectionId());
+        }
+
+        @Test
+        void connectionsGetReturnsFullRowUnderFullScope() {
+            mockConnectionLookup(credentialConnection());
+            Object result = invoker.invoke(principal("infra:connection:view"),
+                    "infra_connections", "get", args("connectionId", "c-1"));
+            Map<?, ?> envelope = (Map<?, ?>) result;
+            assertEquals("full", envelope.get("credentialScope"));
+            InfrastructureConnectionVO row = (InfrastructureConnectionVO) envelope.get("connection");
+            assertEquals(2, row.getDetailFields().size(), "full 档细节 Map 原样");
+            assertEquals(1, row.getAllowedRevealFields().size());
+        }
+
+        @Test
+        void connectionsGetUnknownIdIsInvalidParams() {
+            mockConnectionLookup(null);
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"),
+                            "infra_connections", "get", args("connectionId", "nope")));
+            assertEquals(-32602, ex.getCode(), "查无此连接按参数问题报（与 keys-get 同判例）");
+            assertTrue(ex.getMessage().contains("nope"), "报文带回原 id（实际=" + ex.getMessage() + "）");
+        }
+
+        @Test
+        void resourcesGetRequiresResourceKey() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_resources", "get", args()));
+            assertEquals(-32602, ex.getCode(), "resourceKey 必填");
+            verify(resources, never()).detail(any(), any());
+        }
+
+        @Test
+        void resourcesGetRejectsWithoutResourceView() {
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"),
+                            "infra_resources", "get", args("resourceKey", "k1")));
+            verify(resources, never()).detail(any(), any());
+        }
+
+        /** 带分组行的详情（get 的正向返回形态）。 */
+        private static InfrastructureResourceDetailVO detailWithGroup() {
+            return new InfrastructureResourceDetailVO(
+                    new InfrastructureResourceGroupVO("k1", "orders-db",
+                            InfrastructureProductType.MYSQL, InfrastructureResourceType.DATABASE,
+                            Collections.singletonList("qa"), 2, "ACTIVE", null),
+                    Collections.<InfrastructureResourceLocationVO>emptyList(),
+                    Collections.<io.github.dengmeiluan.infra.vo.InfrastructureResourceScanStateVO>emptyList());
+        }
+
+        @Test
+        void resourcesGetReturnsDetailFromService() {
+            when(resources.detail(org.mockito.ArgumentMatchers.eq("k1"), any()))
+                    .thenReturn(detailWithGroup());
+            Object result = invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "get", args("resourceKey", "k1"));
+            InfrastructureResourceDetailVO vo = (InfrastructureResourceDetailVO) result;
+            assertEquals("k1", vo.getResource().getResourceKey());
+            assertEquals("orders-db", vo.getResource().getResourceName());
+        }
+
+        @Test
+        void resourcesGetUnknownKeyIsInvalidParams() {
+            when(resources.detail(any(), any())).thenReturn(null);
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_resources", "get", args("resourceKey", "nope")));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(ex.getMessage().contains("nope"));
+        }
+
+        @Test
+        void resourcesGetDetailWithoutResourceIsInvalidParams() {
+            // detail 回来了但 resource 为 null（资源面同款判定）：与查不到同报，不猜
+            when(resources.detail(any(), any())).thenReturn(detail("qa"));
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_resources", "get", args("resourceKey", "k1")));
+            assertEquals(-32602, ex.getCode());
+        }
+
+        @Test
+        void platformLinkGetRequiresId() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_platform_links", "get", args()));
+            assertEquals(-32602, ex.getCode(), "id 必填");
+            verify(platform, never()).list();
+        }
+
+        @Test
+        void platformLinkGetRejectsWithoutResourceView() {
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"),
+                            "infra_platform_links", "get", args("id", "17")));
+            verify(platform, never()).list();
+        }
+
+        @Test
+        void platformLinkGetReturnsRowWithHasSecretOnly() {
+            when(platform.list()).thenReturn(Arrays.asList(link(17L, "prod"), link(18L, "qa")));
+            Object result = invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_platform_links", "get", args("id", "18"));
+            InfrastructurePlatformLinkVO row = (InfrastructurePlatformLinkVO) result;
+            assertEquals(Long.valueOf(18L), row.getId(), "按 id 精确取到目标行");
+            assertFalse(row.isHasSecret(), "凭据只有 hasSecret 位（明文结构性不存在）");
+        }
+
+        @Test
+        void platformLinkGetUnknownIdIsInvalidParams() {
+            when(platform.list()).thenReturn(Arrays.asList(link(17L, "prod")));
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_platform_links", "get", args("id", "99")));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(ex.getMessage().contains("99"), "报文带回原 id（实际=" + ex.getMessage() + "）");
+        }
+
         private static InfrastructurePlatformLinkVO link(Long id, String environment) {
             return new InfrastructurePlatformLinkVO(id, "g", "n", environment, "https://x",
                     "acc", false, "", 0, "tester", java.time.Instant.EPOCH);
@@ -791,9 +1002,10 @@ public final class McpToolingTests {
         // 2026-11-19：新增 list-groups（跨命名空间分组索引，只读）——外部调用方最常问
         // 「有哪些分组 / 某关键字下有哪些分组」，list-configs 需要先知道 namespaceId 且只回 Data ID，不能替代。
         // 2026-11-19 刀2：新增 get-configs（批量取原文，只读，逐项隔离失败）。
+        // 2026-11-20：新增 diff-group（组级配对三态清单）/ search-content（内容搜索，只读）。
             assertEquals(new LinkedHashSet<String>(
                             java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs",
-                                    "get-config", "get-configs", "diff")),
+                                    "get-config", "get-configs", "diff", "diff-group", "search-content")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 
@@ -1833,15 +2045,89 @@ public final class McpToolingTests {
         /**
          * 新 action 必须同时落在注册表的 action 集（tools/call 的派发门
          * McpJsonRpcHandler 读 definition.getActions()，缺登记＝运行时 actionUnsupported）。
+         * 2026-11-20 起 three-get（infra_connections/infra_resources/infra_platform_links
+         * 的单查）随迁入列。
          */
         @Test
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "list", "refresh", "verification-history")),
+                            "list", "get", "refresh", "verification-history")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "search", "refresh-single", "sources")),
+                            "search", "get", "refresh-single", "sources")),
                     registry.find("infra_resources").getActions());
+            assertEquals(new LinkedHashSet<String>(Arrays.asList(
+                            "list", "get", "create", "update", "delete")),
+                    registry.find("infra_platform_links").getActions());
+        }
+
+        // ── 2026-11-20：three-get 的 outputSchema 对账 ──
+
+        @Test
+        void connectionsGetSchemaMatchesReturnFieldByField() throws Exception {
+            // get 返回 {connection: 裁剪行, credentialScope: 口径回显}——oneOf 第三支必须
+            // 与序列化后的顶层字段一致（行内字段与 list 的 records 行同集，不再逐字段铺开）
+            InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+            InfrastructureConnectionListVO page = new InfrastructureConnectionListVO(
+                    Collections.singletonList(InfrastructureConnectionVO.builder()
+                            .connectionId("c-1").displayName("orders-db")
+                            .endpointSummary("mysql-qa.internal:3306")
+                            .principalSummary("app_rw").healthState("HEALTHY").build()),
+                    null, Collections.<String>emptyList(), null, false,
+                    null, null, null, Collections.emptyList(),
+                    1L, InfrastructureConnectionListVO.ConnectionFacets.empty());
+            when(connections.list(any())).thenReturn(page);
+            McpToolInvoker invoker = new McpToolInvoker(null, connections, null);
+
+            Object data = invoker.invoke(
+                    new McpPrincipal("schema-key",
+                            new HashSet<String>(Arrays.asList("infra:connection:view")), false),
+                    "infra_connections", "get", Collections.<String, Object>singletonMap("connectionId", "c-1"));
+
+            Set<String> returned = serializedFieldNames(mapperWithJavaTime(), data);
+            Map<String, Object> getBranch = oneOfVariant(registry.find("infra_connections"), 2);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> properties = (Map<String, Object>) getBranch.get("properties");
+            assertEquals(new LinkedHashSet<String>(Arrays.asList("connection", "credentialScope")),
+                    returned, "get 顶层字段必须恰为 connection + credentialScope（返回=" + returned + "）");
+            assertEquals(properties.keySet(), returned,
+                    "infra_connections.get：schema 与返回字段必须一致（四同步）");
+        }
+
+        @Test
+        void resourcesGetSchemaMatchesVoFieldsByReflection() {
+            // 反射对账：detail VO 六字段与 oneOf 第四支 properties 同集
+            //（VO 加字段两处同步——detail 下钻面只承诺顶层形状，行内宁粗勿假）
+            Map<String, Object> getBranch = oneOfVariant(registry.find("infra_resources"), 3);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> properties = (Map<String, Object>) getBranch.get("properties");
+
+            Set<String> voFields = new LinkedHashSet<String>();
+            for (java.lang.reflect.Field field : InfrastructureResourceDetailVO.class
+                    .getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    voFields.add(field.getName());
+                }
+            }
+            assertEquals(voFields, properties.keySet(),
+                    "infra_resources.get：schema 顶层字段必须与 detail VO 字段同集（VO 加字段两处同步）");
+        }
+
+        @Test
+        void platformLinkGetSchemaMatchesRowFields() throws Exception {
+            // get 返回 VO 本体（行字段同 list 的 records 行）：oneOf 第四支的 properties
+            // 必须与 platformLinkRowProperties 的 11 键同集——直接序列化真实 VO 对账
+            InfrastructurePlatformLinkVO row = new InfrastructurePlatformLinkVO(18L, "数据平台",
+                    "Hermes", "qa", "https://x", "acc", true, "", 1, "tester",
+                    java.time.Instant.EPOCH);
+            Set<String> returned = serializedFieldNames(mapperWithJavaTime(), row);
+            Map<String, Object> getBranch = oneOfVariant(registry.find("infra_platform_links"), 3);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> properties = (Map<String, Object>) getBranch.get("properties");
+            assertEquals(properties.keySet(), returned,
+                    "infra_platform_links.get：schema 行字段与 VO 序列化字段必须一致（返回=" + returned + "）");
+            assertTrue(properties.containsKey("hasSecret"),
+                    "get 分支必须声明 hasSecret（凭据面唯一可见位）");
         }
 
         // ── R21 小工具 ──
@@ -2361,6 +2647,541 @@ public final class McpToolingTests {
             withError.add("error");
             assertEquals(declaredRowFields, withError,
                     "声明 = 成功行字段 + 条件字段 error（宁粗勿假：多一个少一个都是漂移）");
+        }
+    }
+
+    // ──── McpConfigDiffGroupTest（2026-11-20：diff-group 组级跨环境对比） ────
+
+    /**
+     * diff-group 的行为锁：严格同名配对三态、各组前 30 截断+真值计数、目录分页×200
+     * 全量拉、四参数必填 -32602、权限 fail-closed、outputSchema 对账。
+     * 语义对齐前端 GroupDiffDrawer（两侧清单 → dataId 配对 → both/leftOnly/rightOnly），
+     * 差异只有一处且已写进工具描述：组级只认严格同名，去环境前后缀的自动配对
+     * 留给逐份 diff（不重造服务层的配对规则）。
+     */
+    static class McpConfigDiffGroupTest {
+
+        private final InfrastructureConfigCenterService service =
+                mock(InfrastructureConfigCenterService.class);
+        private final McpToolInvoker invoker = new McpToolInvoker(
+                mock(InfrastructurePlatformLinkService.class),
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                service);
+
+        private static McpPrincipal viewer() {
+            return new McpPrincipal("diff-group-key",
+                    new HashSet<String>(Arrays.asList("infra:config:view")), false);
+        }
+
+        private static Map<String, Object> args(Object... keyValues) {
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            for (int i = 0; i + 1 < keyValues.length; i += 2) {
+                map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+            }
+            return map;
+        }
+
+        /** 目录 mock：返回单页（条数 < 200 即翻页循环自然停止）。 */
+        private void givenCatalog(String namespaceId, String group, String... dataIds) {
+            List<InfrastructureConfigEntryVO> records = new ArrayList<InfrastructureConfigEntryVO>();
+            for (String dataId : dataIds) {
+                records.add(InfrastructureConfigEntryVO.builder()
+                        .dataId(dataId).group(group).format("properties").build());
+            }
+            when(service.listConfigs(org.mockito.ArgumentMatchers.eq(namespaceId),
+                    org.mockito.ArgumentMatchers.eq(group), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(new PageResult<InfrastructureConfigEntryVO>(records.size(), records));
+        }
+
+        /** 目录 mock（多页形态）：按 pageNum 切片，模拟 201/35 条这类需要翻页的目录。 */
+        private void givenPagedCatalog(String namespaceId, String group, List<String> dataIds) {
+            when(service.listConfigs(org.mockito.ArgumentMatchers.eq(namespaceId),
+                    org.mockito.ArgumentMatchers.eq(group), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenAnswer(invocation -> {
+                        int pageNum = invocation.getArgument(3);
+                        int from = (pageNum - 1) * 200;
+                        if (from >= dataIds.size()) {
+                            return new PageResult<InfrastructureConfigEntryVO>(dataIds.size(),
+                                    Collections.<InfrastructureConfigEntryVO>emptyList());
+                        }
+                        int to = Math.min(from + 200, dataIds.size());
+                        List<InfrastructureConfigEntryVO> records = new ArrayList<InfrastructureConfigEntryVO>();
+                        for (String dataId : dataIds.subList(from, to)) {
+                            records.add(InfrastructureConfigEntryVO.builder()
+                                    .dataId(dataId).group(group).format("properties").build());
+                        }
+                        return new PageResult<InfrastructureConfigEntryVO>(dataIds.size(), records);
+                    });
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Object> resultMap(Object result) {
+            return (Map<String, Object>) result;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static List<Map<String, Object>> bucket(Object result, String name) {
+            return (List<Map<String, Object>>) resultMap(result).get(name);
+        }
+
+        private static List<String> ids(List<Map<String, Object>> rows) {
+            List<String> ids = new ArrayList<String>();
+            for (Map<String, Object> row : rows) {
+                ids.add(String.valueOf(row.get("dataId")));
+            }
+            return ids;
+        }
+
+        @Test
+        void pairsBothSidesByExactDataIdIntoThreeBuckets() {
+            givenCatalog("ns-l", "g", "a.yaml", "b.yaml", "c.yaml", "d.yaml");
+            givenCatalog("ns-r", "g", "b.yaml", "c.yaml", "x.yaml");
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "diff-group",
+                    args("leftNamespaceId", "ns-l", "leftGroup", "g",
+                            "rightNamespaceId", "ns-r", "rightGroup", "g"));
+
+            assertEquals(Arrays.asList("b.yaml", "c.yaml"), ids(bucket(result, "both")));
+            assertEquals(Arrays.asList("a.yaml", "d.yaml"), ids(bucket(result, "leftOnly")));
+            assertEquals(Collections.singletonList("x.yaml"), ids(bucket(result, "rightOnly")));
+            assertEquals(Integer.valueOf(2), resultMap(result).get("bothCount"));
+            assertEquals(Integer.valueOf(2), resultMap(result).get("leftOnlyCount"));
+            assertEquals(Integer.valueOf(1), resultMap(result).get("rightOnlyCount"));
+            assertEquals(Boolean.FALSE, resultMap(result).get("truncated"),
+                    "未超限不截断，也不该有 hint");
+            assertFalse(resultMap(result).containsKey("hint"));
+        }
+
+        @Test
+        void capsEachBucketAtThirtyAndKeepsTrueCounts() {
+            List<String> dataIds = new ArrayList<String>();
+            for (int i = 0; i < 35; i++) {
+                dataIds.add(String.format("f%02d.yaml", i));
+            }
+            givenPagedCatalog("ns-l", "g", dataIds);
+            givenPagedCatalog("ns-r", "g", dataIds);
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "diff-group",
+                    args("leftNamespaceId", "ns-l", "leftGroup", "g",
+                            "rightNamespaceId", "ns-r", "rightGroup", "g"));
+
+            assertEquals(Integer.valueOf(35), resultMap(result).get("bothCount"),
+                    "计数是真值，不随清单 30 条截断变小");
+            assertEquals(30, bucket(result, "both").size());
+            assertEquals("f00.yaml", ids(bucket(result, "both")).get(0), "字典序截断可复现");
+            assertEquals("f29.yaml", ids(bucket(result, "both")).get(29));
+            assertEquals(0, bucket(result, "leftOnly").size());
+            assertEquals(0, bucket(result, "rightOnly").size());
+            assertEquals(Boolean.TRUE, resultMap(result).get("truncated"));
+            assertTrue(String.valueOf(resultMap(result).get("hint")).contains("get-configs"),
+                    "截断 hint 要指路逐份对比，实际=" + resultMap(result).get("hint"));
+        }
+
+        @Test
+        void pullsCatalogAcrossPagesInsteadOfStoppingAtFirstPage() {
+            // 201 条 = 第 1 页 200 满页 + 第 2 页 1 条：只取第一页会把第 201 条静默吞掉
+            List<String> dataIds = new ArrayList<String>();
+            for (int i = 0; i < 201; i++) {
+                dataIds.add(String.format("f%03d.yaml", i));
+            }
+            givenPagedCatalog("ns-l", "g", dataIds);
+            givenCatalog("ns-r", "g", "f000.yaml");
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "diff-group",
+                    args("leftNamespaceId", "ns-l", "leftGroup", "g",
+                            "rightNamespaceId", "ns-r", "rightGroup", "g"));
+
+            verify(service).listConfigs(org.mockito.ArgumentMatchers.eq("ns-l"),
+                    org.mockito.ArgumentMatchers.eq("g"), any(),
+                    org.mockito.ArgumentMatchers.eq(1), org.mockito.ArgumentMatchers.eq(200));
+            verify(service).listConfigs(org.mockito.ArgumentMatchers.eq("ns-l"),
+                    org.mockito.ArgumentMatchers.eq("g"), any(),
+                    org.mockito.ArgumentMatchers.eq(2), org.mockito.ArgumentMatchers.eq(200));
+            assertEquals(Integer.valueOf(1), resultMap(result).get("bothCount"));
+            assertEquals(Integer.valueOf(200), resultMap(result).get("leftOnlyCount"),
+                    "leftOnly 计数必须建立在翻页拉全的目录上");
+        }
+
+        @Test
+        void allFourCoordinateParamsAreRequired() {
+            McpException noGroup = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "diff-group",
+                            args("leftNamespaceId", "ns-l",
+                                    "rightNamespaceId", "ns-r", "rightGroup", "g")));
+            assertEquals(-32602, noGroup.getCode());
+            assertTrue(String.valueOf(noGroup.getMessage()).contains("leftGroup"));
+
+            McpException noRightNs = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "diff-group",
+                            args("leftNamespaceId", "ns-l", "leftGroup", "g", "rightGroup", "g")));
+            assertEquals(-32602, noRightNs.getCode());
+            verify(service, never()).listConfigs(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        void requiresConfigViewPermission() {
+            McpPrincipal noPermission = new McpPrincipal("no-view-key",
+                    new HashSet<String>(Arrays.asList("infra:connection:view")), false);
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(noPermission, "infra_config_center", "diff-group",
+                            args("leftNamespaceId", "ns-l", "leftGroup", "g",
+                                    "rightNamespaceId", "ns-r", "rightGroup", "g")));
+            verify(service, never()).listConfigs(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void outputSchemaMatchesDiffGroupReturnShape() throws Exception {
+            givenCatalog("ns-l", "g", "a.yaml", "b.yaml");
+            givenCatalog("ns-r", "g", "b.yaml", "x.yaml");
+            Object result = invoker.invoke(viewer(), "infra_config_center", "diff-group",
+                    args("leftNamespaceId", "ns-l", "leftGroup", "g",
+                            "rightNamespaceId", "ns-r", "rightGroup", "g"));
+
+            // 按 description 定位 oneOf 支（不按下标——下标随动作增删漂移）
+            List<Map<String, Object>> variants = (List<Map<String, Object>>)
+                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
+            Map<String, Object> branch = null;
+            for (Map<String, Object> variant : variants) {
+                if (String.valueOf(variant.get("description")).contains("diff-group")) {
+                    branch = variant;
+                }
+            }
+            assertNotNull(branch, "outputSchema 必须声明 diff-group 分支");
+            Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
+            com.fasterxml.jackson.databind.ObjectMapper mapper =
+                    new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.JsonNode json =
+                    mapper.readTree(mapper.writeValueAsString(result));
+            Set<String> topFields = new LinkedHashSet<String>();
+            java.util.Iterator<String> top = json.fieldNames();
+            while (top.hasNext()) {
+                topFields.add(top.next());
+            }
+            // hint 是截断时才有的条件字段（本次未截断）：顶层字段 = 声明 - hint
+            Set<String> declaredWithoutHint = new LinkedHashSet<String>(properties.keySet());
+            declaredWithoutHint.remove("hint");
+            assertEquals(declaredWithoutHint, topFields,
+                    "顶层字段与 schema 声明一致（hint 为条件字段），返回=" + topFields);
+            Set<String> rowFields = new LinkedHashSet<String>();
+            java.util.Iterator<String> row = json.get("both").get(0).fieldNames();
+            while (row.hasNext()) {
+                rowFields.add(row.next());
+            }
+            Map<String, Object> rowSchema = (Map<String, Object>) ((Map<String, Object>)
+                    ((Map<String, Object>) properties.get("both")).get("items")).get("properties");
+            assertEquals(rowSchema.keySet(), rowFields, "both 行字段与声明一致");
+        }
+    }
+
+    // ──── McpConfigSearchContentTest（2026-11-20：search-content 内容搜索） ────
+
+    /**
+     * search-content 的行为锁：命中只回坐标+片段（行号/前后 40 字符）、密钥行只回坐标
+     * 不透片段（不区分大小写）、扫描上限 500 份如实截断、pageSize 上限 50 超限 -32602、
+     * 单份失败不连坐、白名单拦未知参数、outputSchema 对账。
+     */
+    static class McpConfigSearchContentTest {
+
+        private final InfrastructureConfigCenterService service =
+                mock(InfrastructureConfigCenterService.class);
+        private final McpToolInvoker invoker = new McpToolInvoker(
+                mock(InfrastructurePlatformLinkService.class),
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                service);
+
+        private static McpPrincipal viewer() {
+            return new McpPrincipal("search-key",
+                    new HashSet<String>(Arrays.asList("infra:config:view")), false);
+        }
+
+        private static Map<String, Object> args(Object... keyValues) {
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            for (int i = 0; i + 1 < keyValues.length; i += 2) {
+                map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+            }
+            return map;
+        }
+
+        private void givenSingleConfig(String namespaceId, String dataId, String group,
+                                       String content, boolean masked) {
+            List<InfrastructureConfigEntryVO> records = Collections.singletonList(
+                    InfrastructureConfigEntryVO.builder()
+                            .dataId(dataId).group(group).format("properties").build());
+            when(service.listConfigs(org.mockito.ArgumentMatchers.eq(namespaceId),
+                    org.mockito.ArgumentMatchers.eq(group), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(new PageResult<InfrastructureConfigEntryVO>(1, records));
+            when(service.getConfig(namespaceId, group, dataId)).thenReturn(
+                    InfrastructureConfigContentVO.builder()
+                            .namespaceId(namespaceId).group(group).dataId(dataId)
+                            .format("properties").content(content).sizeBytes(64L)
+                            .truncated(false).publicGroup(true).masked(masked).build());
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Object> resultMap(Object result) {
+            return (Map<String, Object>) result;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static List<Map<String, Object>> records(Object result) {
+            return (List<Map<String, Object>>) resultMap(result).get("records");
+        }
+
+        @Test
+        void hitReturnsCoordinatesLineNumberAndBoundedSnippet() {
+            givenSingleConfig("ns-1", "app.yaml", "g1",
+                    "server.port=8080\n"
+                            + "spring.datasource.url=jdbc:mysql://old-host:3306/orders\n"
+                            + "app.name=orders-service", false);
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "old-host", "namespaceId", "ns-1", "group", "g1"));
+
+            Map<String, Object> hit = records(result).get(0);
+            assertEquals("ns-1", hit.get("namespaceId"));
+            assertEquals("g1", hit.get("group"));
+            assertEquals("app.yaml", hit.get("dataId"));
+            assertEquals(Integer.valueOf(2), hit.get("line"), "命中行号从 1 起");
+            assertEquals(Boolean.FALSE, hit.get("redacted"));
+            assertEquals(Boolean.FALSE, hit.get("masked"));
+            String snippet = String.valueOf(hit.get("snippet"));
+            assertTrue(snippet.contains("old-host"), "片段必须含命中点");
+            assertTrue(snippet.length() <= "old-host".length() + 80,
+                    "片段=命中点前后各 40 字符，实际=" + snippet);
+            assertFalse(snippet.contains("\n"), "片段是行内的，不带跨行内容");
+            assertEquals(Integer.valueOf(1), resultMap(result).get("total"));
+            assertEquals(Boolean.FALSE, resultMap(result).get("truncated"));
+            assertEquals(Integer.valueOf(0), resultMap(result).get("errors"));
+            assertFalse(resultMap(result).containsKey("hint"));
+        }
+
+        @Test
+        void matchingIsCaseInsensitiveSoRenamedValuesAreNotMissed() {
+            givenSingleConfig("ns-1", "app.yaml", "g1", "endpoint=http://OLD-Host:8080/api", false);
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "old-host", "namespaceId", "ns-1", "group", "g1"));
+
+            assertEquals(1, records(result).size(), "大小写不敏感：漏报比误报危险（改域名场景漏一份=事故）");
+        }
+
+        @Test
+        void secretLinesReportCoordinatesOnlyWithoutSnippet() {
+            givenSingleConfig("ns-1", "secret.yaml", "g1",
+                    "db.password=S3cret-Value-99\napp.name=orders", false);
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "S3cret-Value-99", "namespaceId", "ns-1", "group", "g1"));
+
+            Map<String, Object> hit = records(result).get(0);
+            assertEquals(Boolean.TRUE, hit.get("redacted"), "password 行命中只报坐标");
+            assertFalse(hit.containsKey("snippet"), "密钥行绝不回片段（会流进模型上下文/审计）");
+            assertEquals(Integer.valueOf(1), hit.get("line"), "行号仍要给——定位靠它");
+
+            // 大小写变体同样脱敏；冒号分隔（yaml）也按 key 判定
+            givenSingleConfig("ns-1", "secret2.yaml", "g1",
+                    "auth:\n  apiToken: abc-findme-here\n", false);
+            Object second = invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "findme", "namespaceId", "ns-1", "group", "g1"));
+            Map<String, Object> tokenHit = records(second).get(0);
+            assertEquals(Boolean.TRUE, tokenHit.get("redacted"), "token 命中行同样脱敏（不区分大小写）");
+            assertFalse(tokenHit.containsKey("snippet"));
+        }
+
+        @Test
+        void noHitReturnsEmptyRecordsWithoutError() {
+            givenSingleConfig("ns-1", "app.yaml", "g1", "app.name=orders", false);
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "kafka-brokers", "namespaceId", "ns-1", "group", "g1"));
+
+            assertTrue(records(result).isEmpty());
+            assertEquals(Integer.valueOf(0), resultMap(result).get("total"));
+            assertEquals(Boolean.FALSE, resultMap(result).get("truncated"));
+        }
+
+        @Test
+        void capsScanAtFiveHundredAndSaysSoInHint() {
+            // 501 条候选（200+200+101 三页）：只扫前 500 份，如实 truncated+收窄提示。
+            // group 缺省走 isNull() 形态——分组不收窄时目录行的 group 就是各自带的 null。
+            when(service.listConfigs(org.mockito.ArgumentMatchers.eq("ns-1"),
+                    org.mockito.ArgumentMatchers.isNull(), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenAnswer(invocation -> {
+                        int pageNum = invocation.getArgument(3);
+                        int from = (pageNum - 1) * 200;
+                        int total = 501;
+                        if (from >= total) {
+                            return new PageResult<InfrastructureConfigEntryVO>(total,
+                                    Collections.<InfrastructureConfigEntryVO>emptyList());
+                        }
+                        int to = Math.min(from + 200, total);
+                        List<InfrastructureConfigEntryVO> page = new ArrayList<InfrastructureConfigEntryVO>();
+                        for (int i = from; i < to; i++) {
+                            page.add(InfrastructureConfigEntryVO.builder()
+                                    .dataId("f" + i + ".yaml").group(null).format("properties").build());
+                        }
+                        return new PageResult<InfrastructureConfigEntryVO>(total, page);
+                    });
+            when(service.getConfig(any(), any(), any())).thenAnswer(invocation -> (
+                    InfrastructureConfigContentVO.builder()
+                            .content("app.name=nothing-to-see").build()));
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "old-host", "namespaceId", "ns-1"));
+
+            verify(service, times(500)).getConfig(any(), any(), any());
+            assertEquals(Boolean.TRUE, resultMap(result).get("truncated"));
+            assertTrue(String.valueOf(resultMap(result).get("hint")).contains("收窄"),
+                    "扫描达上限要引导收窄范围，实际=" + resultMap(result).get("hint"));
+            assertTrue(String.valueOf(resultMap(result).get("hint")).contains("500"));
+        }
+
+        @Test
+        void pageSizeOutsideOneToFiftyIsRejectedNotSilentlyClamped() {
+            McpException tooBig = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "search-content",
+                            args("keyword", "x", "namespaceId", "ns-1", "pageSize", 51)));
+            assertEquals(-32602, tooBig.getCode());
+            assertTrue(String.valueOf(tooBig.getMessage()).contains("50"));
+
+            McpException zero = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "search-content",
+                            args("keyword", "x", "namespaceId", "ns-1", "pageSize", 0)));
+            assertEquals(-32602, zero.getCode());
+
+            McpException noKeyword = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "search-content",
+                            args("namespaceId", "ns-1")));
+            assertEquals(-32602, noKeyword.getCode());
+            verify(service, never()).getConfig(any(), any(), any());
+        }
+
+        @Test
+        void unknownArgumentsAreRejectedByWhitelist() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer(), "infra_config_center", "search-content",
+                            args("keyword", "x", "dataId", "app.yaml")));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("search-content"),
+                    "报错要指明是哪个动作不认识该参数");
+        }
+
+        @Test
+        void singleConfigReadFailureIsCountedNotFatal() {
+            List<InfrastructureConfigEntryVO> entries = new ArrayList<InfrastructureConfigEntryVO>();
+            for (String dataId : Arrays.asList("a.yaml", "broken.yaml", "c.yaml")) {
+                entries.add(InfrastructureConfigEntryVO.builder()
+                        .dataId(dataId).group("g1").format("properties").build());
+            }
+            when(service.listConfigs(org.mockito.ArgumentMatchers.eq("ns-1"),
+                    org.mockito.ArgumentMatchers.eq("g1"), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(new PageResult<InfrastructureConfigEntryVO>(3, entries));
+            when(service.getConfig(any(), any(), any())).thenAnswer(invocation -> {
+                String dataId = (String) invocation.getArgument(2);
+                if ("broken.yaml".equals(dataId)) {
+                    throw new InfrastructureConfigCenterException(
+                            InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+                }
+                return InfrastructureConfigContentVO.builder()
+                        .content("app.name=orders url=old-host").masked(false).build();
+            });
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "old-host", "namespaceId", "ns-1", "group", "g1"));
+
+            assertEquals(Integer.valueOf(1), resultMap(result).get("errors"));
+            assertEquals(Integer.valueOf(2), resultMap(result).get("total"), "失败份不连坐其余命中");
+            assertEquals(Boolean.FALSE, resultMap(result).get("truncated"));
+        }
+
+        @Test
+        void scansAllVisibleNamespacesWhenNamespaceIdOmitted() {
+            when(service.listNamespaces()).thenReturn(Arrays.asList(
+                    InfrastructureConfigNamespaceVO.builder().namespaceId("ns-a").build(),
+                    InfrastructureConfigNamespaceVO.builder().namespaceId("ns-b").build()));
+            when(service.listConfigs(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(new PageResult<InfrastructureConfigEntryVO>(0,
+                            Collections.<InfrastructureConfigEntryVO>emptyList()));
+
+            invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "old-host", "group", "g1"));
+
+            verify(service).listConfigs(org.mockito.ArgumentMatchers.eq("ns-a"),
+                    org.mockito.ArgumentMatchers.eq("g1"), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+            verify(service).listConfigs(org.mockito.ArgumentMatchers.eq("ns-b"),
+                    org.mockito.ArgumentMatchers.eq("g1"), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void outputSchemaMatchesSearchReturnShape() throws Exception {
+            List<InfrastructureConfigEntryVO> entries = new ArrayList<InfrastructureConfigEntryVO>();
+            entries.add(InfrastructureConfigEntryVO.builder()
+                    .dataId("plain.yaml").group("g1").format("properties").build());
+            entries.add(InfrastructureConfigEntryVO.builder()
+                    .dataId("secret.yaml").group("g1").format("properties").build());
+            when(service.listConfigs(org.mockito.ArgumentMatchers.eq("ns-1"),
+                    org.mockito.ArgumentMatchers.eq("g1"), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(new PageResult<InfrastructureConfigEntryVO>(2, entries));
+            when(service.getConfig(any(), any(), any())).thenAnswer(invocation -> {
+                String dataId = (String) invocation.getArgument(2);
+                if ("secret.yaml".equals(dataId)) {
+                    return InfrastructureConfigContentVO.builder()
+                            .content("db.password=findme-value").masked(true).build();
+                }
+                return InfrastructureConfigContentVO.builder()
+                        .content("app.name=findme-plain").masked(false).build();
+            });
+
+            Object result = invoker.invoke(viewer(), "infra_config_center", "search-content",
+                    args("keyword", "findme", "namespaceId", "ns-1", "group", "g1"));
+
+            List<Map<String, Object>> variants = (List<Map<String, Object>>)
+                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
+            Map<String, Object> branch = null;
+            for (Map<String, Object> variant : variants) {
+                if (String.valueOf(variant.get("description")).contains("search-content")) {
+                    branch = variant;
+                }
+            }
+            assertNotNull(branch, "outputSchema 必须声明 search-content 分支");
+            Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
+
+            com.fasterxml.jackson.databind.ObjectMapper mapper =
+                    new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.JsonNode json =
+                    mapper.readTree(mapper.writeValueAsString(result));
+            Set<String> topFields = new LinkedHashSet<String>();
+            java.util.Iterator<String> top = json.fieldNames();
+            while (top.hasNext()) {
+                topFields.add(top.next());
+            }
+            Set<String> declaredWithoutHint = new LinkedHashSet<String>(properties.keySet());
+            declaredWithoutHint.remove("hint");
+            assertEquals(declaredWithoutHint, topFields,
+                    "顶层字段 = 声明 - hint（hint 是截断时的条件字段），返回=" + topFields);
+
+            // 普通命中行：字段与声明逐一对上
+            Set<String> plainRowFields = new LinkedHashSet<String>();
+            java.util.Iterator<String> plain = json.get("records").get(0).fieldNames();
+            while (plain.hasNext()) {
+                plainRowFields.add(plain.next());
+            }
+            Map<String, Object> rowSchema = (Map<String, Object>) ((Map<String, Object>)
+                    ((Map<String, Object>) properties.get("records")).get("items")).get("properties");
+            assertEquals(rowSchema.keySet(), plainRowFields, "普通命中行字段与声明一致");
+
+            // 脱敏命中行：少一个 snippet（条件字段缺席，其余必须在声明里）
+            Map<String, Object> secretHit = records(result).get(1);
+            assertEquals(Boolean.TRUE, secretHit.get("redacted"));
+            assertFalse(secretHit.containsKey("snippet"));
+            Set<String> secretRowFields = new LinkedHashSet<String>(plainRowFields);
+            secretRowFields.remove("snippet");
+            assertTrue(rowSchema.keySet().containsAll(secretRowFields),
+                    "脱敏行字段 ⊆ 声明（snippet 是 redacted=false 才有的条件字段）");
         }
     }
 

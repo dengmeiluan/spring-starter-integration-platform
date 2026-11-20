@@ -24,7 +24,10 @@ public class McpToolRegistry {
 
     public McpToolRegistry() {
         register("infra_connections",
-                "连接中心：连接目录分页检索/筛选（list，只读）+ 触发全量刷新（refresh，写：需 allow-write + "
+                "连接中心：连接目录分页检索/筛选（list，只读）+ 按连接 id 单查（get，只读：connectionId "
+                        + "必填，返回 connection 行 + credentialScope 回显，行内凭据坐标与 list 同款"
+                        + "口径裁剪——受限档的 null 是「本 key 无权看」，不是「该连接没有」）"
+                        + "+ 触发全量刷新（refresh，写：需 allow-write + "
                         + "infra:connection:refresh + confirm=true 显式确认）。"
                         + "refresh 必须显式给出 environments 且不得含生产——留空等于全环境（含生产），一律拒绝。"
                         + "生产只读观测不受影响：list 可筛 prod。"
@@ -39,10 +42,13 @@ public class McpToolRegistry {
                         + "（connectivityStatus/耗时/失败原因码，与 REST "
                         + "/{connectionId}/verification-history 同源）；"
                         + "status 非 AVAILABLE 时 records 为空是「留档面不可用」，不是「没校验过」。",
-                Arrays.asList("list", "refresh", "verification-history"), false,
+                Arrays.asList("list", "get", "refresh", "verification-history"), false,
                 connectionProperties(), connectionOutputSchema());
         register("infra_resources",
-                "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 刷新单个资源"
+                "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 按资源键单查详情"
+                        + "（get，只读：resourceKey 必填，返回 resource 分组行 + locations 所在位置"
+                        + "+ 结构变体/扫描态，与资源面 infra://resources/{resourceKey} 同一条 detail 链）"
+                        + "+ 刷新单个资源"
                         + "（refresh-single，写：需 allow-write + infra:resource-locator:config + confirm=true + resourceKey）。"
                         + "refresh-single 按资源**实际所在位置**判定：任一位置在生产即拒绝，查不到位置也拒绝。"
                         + "2026-11-19 起 search 支持游标续页：响应带 nextCursor（null=翻完），"
@@ -51,15 +57,16 @@ public class McpToolRegistry {
                         + "sources（只读）列出授权来源的注册事实与匹配规则"
                         + "（sourceId/keywordFields/rules/scanStatus 等，与 REST /resource-locator/sources 同源），"
                         + "可选 sourceId 精确过滤（MCP 侧内存过滤：来源表是小表，无命中返回空数组）。",
-                Arrays.asList("search", "refresh-single", "sources"), false,
+                Arrays.asList("search", "get", "refresh-single", "sources"), false,
                 resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",
                 "平台链接：公司内部平台的跳转地址与凭据目录。list 只读（支持 keyword/environment/platformGroup"
                         + " 过滤 + 分页 + 排序，返回 records/total/totalReliable 分页形态）；"
+                        + "get 只读按 id 单查（返回行字段同 list，秘钥面纪律不变：凭据只有 hasSecret 位）；"
                         + "create/update/delete 为写操作（需 allow-write + infra:resource-locator:config + confirm=true）。"
                         + "秘钥明文不返回。写操作在生产上被硬禁：目标环境或既有行落在生产即拒绝"
                         + "（把生产行改到 qa 也算写生产）。",
-                Arrays.asList("list", "create", "update", "delete"), false,
+                Arrays.asList("list", "get", "create", "update", "delete"), false,
                 platformLinkProperties(), platformLinkOutputSchema());
         register("infra_session",
                 "当前 MCP 调用主体的身份与权限回显（只读），用于外部接入自检。",
@@ -73,9 +80,20 @@ public class McpToolRegistry {
                         + "逐项隔离失败——某条 404/分组白名单拒只落该项 error 短码、绝不整批连坐，"
                         + "errors 字段计失败数；守卫逐项走 get-config 同链路，配额按一次调用计）；"
                         + "diff 跨环境对比两份配置（rightDataId 可空＝按同名/去环境前后缀自动配对；"
-                        + "返回 paired=false 表示没配上对——绝不可当成「两边一样」）。全部只读。",
+                        + "返回 paired=false 表示没配上对——绝不可当成「两边一样」）；"
+                        + "diff-group 组级跨环境对比：两侧目录按严格同名 dataId 配对，"
+                        + "返回 both/leftOnly/rightOnly 三组清单与计数（各组前 30 条字典序，"
+                        + "超出 truncated=true）——双侧都在的**不自动逐份 diff**（N 份原文拉取量"
+                        + "不可控），拿到配对清单后用 get-configs + diff 逐份对比；注意 leftOnly/"
+                        + "rightOnly 里可能存在单文件 diff 能按「去环境前后缀」自动配上对的文件；"
+                        + "search-content 按内容找配置（改了密码/域名，想知道哪些文件里有）："
+                        + "候选集=可选 namespaceId（缺省=全部可见命名空间）×可选 group，"
+                        + "逐份读原文做大小写不敏感子串匹配，命中只回坐标+行号+前后 40 字符片段"
+                        + "（不整份返回原文）；疑似密钥行（key 名含 password/secret/token/tokenKey/"
+                        + "apiKey，不区分大小写）只回坐标不回片段；单次扫描上限 500 份，"
+                        + "候选超限如实 truncated 并提示收窄。全部只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config",
-                        "get-configs", "diff"), true,
+                        "get-configs", "diff", "diff-group", "search-content"), true,
                 configCenterProperties(), configCenterOutputSchema());
         /*
          * 2026-11-19 P0：REST /api/infrastructure/search（命令面板）的 MCP 暴露。
@@ -108,7 +126,11 @@ public class McpToolRegistry {
          */
         register("infra_mcp_admin",
                 "MCP 运营审计与密钥台账（仅 ADMIN 角色 key 可见可调）：calls 查询调用留档"
-                        + "（method/tool/IP/UA/HTTP/requestId/时刻/耗时/ok），与 REST 面板"
+                        + "（method/tool/IP/UA/HTTP/requestId/时刻/耗时/ok，2026-11-20 起每行"
+                        + "另带 argsDigest=本次 tools/call 的参数留档 JSON——敏感键（password/"
+                        + "secret/token/apikey/authorization，不区分大小写与分隔符）已整值打码为 ***、"
+                        + "超长截断到 512 字符带 …(truncated) 尾标；升级前的存量留档与非 tools/call "
+                        + "调用该列为 null——null 是「没记」，不是「空参数」），与 REST 面板"
                         + " /api/infrastructure/mcp/keys/calls 同源同语义（同一份 McpCallFilter 筛选、"
                         + "同一份越权判定，不复制第二套口径）。window/status 取值与面板下拉框"
                         + "逐字一致；limit 默认 20、上限 200（比面板的 2000 收紧：模型一页消费不了更多，"
@@ -182,6 +204,9 @@ public class McpToolRegistry {
         rowProperties.put("transport", property("string", "传输形态（streamable-http）"));
         rowProperties.put("keyId", property("string", "store key 主键（无 key 归属的调用为 null）"));
         rowProperties.put("keyName", property("string", "key 名称（可空）"));
+        rowProperties.put("argsDigest", property("string",
+                "本次 tools/call 的参数留档 JSON（敏感键值已打码 ***、超长截断到 512 字符带尾标）；"
+                        + "存量留档与非 tools/call 调用为 null——null 是「没记」，不是「空参数」"));
         Map<String, Object> callsProperties = new LinkedHashMap<String, Object>();
         callsProperties.put("records", arrayOfObjects(rowProperties, "一条调用留档",
                 "action=calls：当前页留档行（按时间倒序）"));
@@ -305,7 +330,7 @@ public class McpToolRegistry {
         // 2026-11-20 契约补齐：create/update/delete 的专属参数此前只在 KNOWN_ARGUMENTS
         // 白名单里、inputSchema 未声明——调用方按 schema 填参时根本看不到这些字段。
         // password 只作入参声明，返回面结构性不含凭据（platformLinkRowProperties 只有 hasSecret 位）。
-        properties.put("id", integerProperty("记录 id（update/delete 必填）"));
+        properties.put("id", integerProperty("记录 id（get / update / delete 必填）"));
         properties.put("linkName", property("string", "链接名（create/update 赋值）"));
         properties.put("url", property("string", "跳转地址（create/update 赋值）"));
         properties.put("account", property("string", "账号（create/update 赋值，可空）"));
@@ -320,19 +345,19 @@ public class McpToolRegistry {
     /** 服务配置中心各 action 的参数集。 */
     private static Map<String, Object> configCenterProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
-        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config 必填）"));
-        properties.put("group", property("string", "分组名，可空表示不限"));
+        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config 必填；search-content 可选=缺省搜全部可见命名空间）"));
+        properties.put("group", property("string", "分组名，可空表示不限（search-content 里是收窄扫描范围的过滤）"));
         properties.put("dataId", property("string", "Data ID（get-config 必填）"));
         // 2026-11-19 刀2：批量取原文（get-configs 必填，1~10 条，逐项隔离失败）。
         properties.put("dataIds", arrayOfStrings("Data ID 数组（get-configs 必填，1~10 条；逐项隔离失败，某条读不到只落该项 error）"));
-        properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名"));
+        properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名；search-content 里匹配配置原文（大小写不敏感）"));
         properties.put("pageNum", property("integer", "页码，默认 1"));
-        properties.put("pageSize", property("integer", "每页条数，默认 50，上限 200"));
-        properties.put("leftNamespaceId", property("string", "对比左侧命名空间 ID（diff 必填）"));
-        properties.put("leftGroup", property("string", "对比左侧分组，可空"));
+        properties.put("pageSize", property("integer", "每页条数：list-configs 默认 50、上限 200；search-content 默认 20、上限 50（超限 -32602）"));
+        properties.put("leftNamespaceId", property("string", "对比左侧命名空间 ID（diff / diff-group 必填）"));
+        properties.put("leftGroup", property("string", "对比左侧分组：diff 可空；diff-group 必填"));
         properties.put("leftDataId", property("string", "对比左侧 Data ID（diff 必填）"));
-        properties.put("rightNamespaceId", property("string", "对比右侧命名空间 ID（diff 必填）"));
-        properties.put("rightGroup", property("string", "对比右侧分组，可空"));
+        properties.put("rightNamespaceId", property("string", "对比右侧命名空间 ID（diff / diff-group 必填）"));
+        properties.put("rightGroup", property("string", "对比右侧分组：diff 可空；diff-group 必填"));
         properties.put("rightDataId", property("string", "对比右侧 Data ID；为空则自动配对"));
         return properties;
     }
@@ -420,7 +445,7 @@ public class McpToolRegistry {
         // inputSchema 没有声明——schema 是调用方填参的第一现场，缺声明的参数
         // 只能靠猜（四同步的 schema 半边）。
         properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh：必须 true）"));
-        properties.put("connectionId", property("string", "连接 id（仅 verification-history，必填）"));
+        properties.put("connectionId", property("string", "连接 id（get / verification-history 必填）"));
         return properties;
     }
 
@@ -447,7 +472,7 @@ public class McpToolRegistry {
         // 2026-11-20 契约补齐：confirm/resourceKey（refresh-single）与 sourceId（sources）
         // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
         properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh-single：必须 true）"));
-        properties.put("resourceKey", property("string", "资源键（仅 refresh-single，必填）"));
+        properties.put("resourceKey", property("string", "资源键（get / refresh-single 必填）"));
         properties.put("sourceId", property("string", "来源键精确过滤（仅 sources；空=全部来源）"));
         return properties;
     }
@@ -521,7 +546,8 @@ public class McpToolRegistry {
     }
 
     /**
-     * 连接工具的返回形状（list/refresh 同型分页目录 + verification-history 校验留档，按 action 二选一）。
+     * 连接工具的返回形状（list/refresh 同型分页目录 + verification-history 校验留档 +
+     * get 单连接行，按 action 三选一）。
      * list/refresh 是 InfrastructureConnectionListVO 的顶层字段。
      */
     private static Map<String, Object> connectionOutputSchema() {
@@ -567,15 +593,26 @@ public class McpToolRegistry {
         historyProperties.put("reasonCode", property("string", "留档面不可用原因码（status=AVAILABLE 时为 null）"));
         Map<String, Object> history = objectSchema(historyProperties,
                 "action=verification-history：单连接校验历史（与 REST /{connectionId}/verification-history 同源）");
+        // 2026-11-20：get（单连接行 + 口径回显；行字段同 list 的 records 行）。
+        Map<String, Object> getProperties = new LinkedHashMap<String, Object>();
+        getProperties.put("connection", property("object",
+                "单条连接行（字段同 list 的 records 行：名称/产品类型/环境/坐标/健康与校验状态等；"
+                        + "凭据坐标按本 key 的 credentialScope 裁剪——受限档的 null 是「无权看」不是「没有」）"));
+        getProperties.put("credentialScope", property("string",
+                "本 key 的凭据口径（与 list 信封同源）：full/endpoint-account/endpoint/meta"));
+        Map<String, Object> get = objectSchema(getProperties,
+                "action=get：按 connectionId 单查的单条连接（行内凭据坐标与 list 同款口径裁剪）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(page);
         variants.add(history);
-        return oneOfSchema(variants, "按 action 二选一");
+        variants.add(get);
+        return oneOfSchema(variants, "按 action 三选一");
     }
 
     /**
      * 资源工具的返回形状（search 为 PageResult 分组分页；refresh-single 为受理回执字符串；
-     * sources 为来源声明数组——InfrastructureSourceDescriptorVO 全字段，按 action 三选一）。
+     * sources 为来源声明数组——InfrastructureSourceDescriptorVO 全字段；get 为 detail VO
+     * ——按 action 四选一）。
      */
     private static Map<String, Object> resourceOutputSchema() {
         Map<String, Object> pageProperties = new LinkedHashMap<String, Object>();
@@ -616,11 +653,30 @@ public class McpToolRegistry {
         sourceRow.put("matchRuleYaml", property("string", "自定义规则的 yml 片段（可空，非生效规则的转录）"));
         Map<String, Object> sources = arrayOfObjects(sourceRow, "来源声明行",
                 "action=sources：授权来源注册事实（可选 sourceId 精确过滤，无命中返回空数组）");
+        // 2026-11-20：get（detail VO 本体六键；resource 行字段与 search 的 records 行同集，
+        // locations/structureVariants/scanStates 是详情独有的下钻面——「宁粗勿假」用 opaque object）。
+        Map<String, Object> getProperties = new LinkedHashMap<String, Object>();
+        getProperties.put("resource", property("object",
+                "资源分组行（字段同 search 的 records 行：resourceKey/resourceName/logicalResourceName/"
+                        + "productType/resourceType/environments/instanceCount/structureStatus 等）"));
+        getProperties.put("structureVariants", arrayOfOpaqueObjects("结构变体行",
+                "同名逻辑资源在不同实例上的结构差异（建表语句漂移的定位面）"));
+        getProperties.put("locations", arrayOfOpaqueObjects("所在位置行",
+                "该资源落在哪些环境/实例（environment/instanceName/parentPath/safeAttributes 等）"));
+        getProperties.put("scanStates", arrayOfOpaqueObjects("扫描状态行",
+                "各来源对该资源的最近扫描事实（来源键/时刻/状态）"));
+        getProperties.put("capabilities", property("object",
+                "该资源可执行的动作能力位（可空——数据面未提供时为 null）"));
+        getProperties.put("locationHealth", arrayOfOpaqueObjects("位置健康行",
+                "各位置的健康/连通状态（可空数组）"));
+        Map<String, Object> get = objectSchema(getProperties,
+                "action=get：按 resourceKey 单查的资源详情（与资源面 infra://resources/{resourceKey} 同一条 detail 链）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(page);
         variants.add(receipt);
         variants.add(sources);
-        return oneOfSchema(variants, "按 action 三选一");
+        variants.add(get);
+        return oneOfSchema(variants, "按 action 四选一");
     }
 
     /** 平台链接行（InfrastructurePlatformLinkVO；secret 结构性不存在，只有 hasSecret 位）。 */
@@ -654,6 +710,8 @@ public class McpToolRegistry {
         Map<String, Object> list = objectSchema(pageProperties,
                 "action=list：平台链接过滤分页结果（keyword/environment/platformGroup 过滤 + sortBy/sortOrder 排序）");
         Map<String, Object> written = objectSchema(row, "action=create / update：写后的记录回显");
+        Map<String, Object> get = objectSchema(row,
+                "action=get：按 id 单查的单条平台链接（行字段同 list；凭据仍只有 hasSecret 位，明文结构性不存在）");
         Map<String, Object> deletedProperties = new LinkedHashMap<String, Object>();
         deletedProperties.put("deleted", integerProperty("被删除的记录 id"));
         Map<String, Object> deleted = objectSchema(deletedProperties, "action=delete：删除回执");
@@ -661,7 +719,8 @@ public class McpToolRegistry {
         variants.add(list);
         variants.add(written);
         variants.add(deleted);
-        return oneOfSchema(variants, "按 action 三选一");
+        variants.add(get);
+        return oneOfSchema(variants, "按 action 四选一");
     }
 
     /** 会话自检（infra_session.session 的 Map，含三档配额块）。 */
@@ -689,7 +748,7 @@ public class McpToolRegistry {
         return objectSchema(properties, "action=session：当前 key 的身份/权限/配额回显");
     }
 
-    /** 服务配置中心（五个只读 action 各一支）。 */
+    /** 服务配置中心（八个只读 action 各一支）。 */
     private static Map<String, Object> configCenterOutputSchema() {
         // list-namespaces
         Map<String, Object> namespaceRow = new LinkedHashMap<String, Object>();
@@ -777,6 +836,46 @@ public class McpToolRegistry {
         diffProperties.put("lines", arrayOfObjects(diffLine, "差异行", "差异明细行列表"));
         Map<String, Object> diff = objectSchema(diffProperties,
                 "action=diff：跨环境配置对比");
+        // diff-group（2026-11-20：组级对比的配对三态清单，对齐前端 GroupDiffDrawer 语义；
+        // 刻意不自动逐份 diff——N 份原文拉取量不可控，逐份下钻交给 get-configs + diff）
+        Map<String, Object> pairRow = new LinkedHashMap<String, Object>();
+        pairRow.put("dataId", property("string", "Data ID（严格同名配对）"));
+        Map<String, Object> diffGroupProperties = new LinkedHashMap<String, Object>();
+        diffGroupProperties.put("leftNamespaceId", property("string", "左侧命名空间 ID"));
+        diffGroupProperties.put("leftGroup", property("string", "左侧分组"));
+        diffGroupProperties.put("rightNamespaceId", property("string", "右侧命名空间 ID"));
+        diffGroupProperties.put("rightGroup", property("string", "右侧分组"));
+        diffGroupProperties.put("bothCount", integerProperty("双侧同名总数（真值，不受清单 30 条截断影响）"));
+        diffGroupProperties.put("leftOnlyCount", integerProperty("仅左侧有的总数（真值）"));
+        diffGroupProperties.put("rightOnlyCount", integerProperty("仅右侧有的总数（真值）"));
+        diffGroupProperties.put("both", arrayOfObjects(pairRow, "双侧同名行",
+                "双侧都有的 Data ID（各组前 30 条，字典序）——本动作不自动拉原文，逐份对比用 get-configs + diff"));
+        diffGroupProperties.put("leftOnly", arrayOfObjects(pairRow, "仅左行",
+                "仅左侧有的 Data ID（前 30 条，字典序；可能存在单文件 diff 能按去环境前后缀自动配上对的）"));
+        diffGroupProperties.put("rightOnly", arrayOfObjects(pairRow, "仅右行",
+                "仅右侧有的 Data ID（前 30 条，字典序；同上，严格同名口径下的「独有」）"));
+        diffGroupProperties.put("truncated", booleanProperty("任一组超 30 截断、或任一侧目录超出分页护栏时 true（计数口径说明见 hint）"));
+        diffGroupProperties.put("hint", property("string", "截断说明（未截断时无此字段）"));
+        Map<String, Object> diffGroup = objectSchema(diffGroupProperties,
+                "action=diff-group：组级跨环境对比的配对清单（both/leftOnly/rightOnly 三态，按严格同名 dataId 配对）");
+        // search-content（2026-11-20：按内容找配置——只回坐标与脱敏片段，不整份返回原文）
+        Map<String, Object> hitRow = new LinkedHashMap<String, Object>();
+        hitRow.put("namespaceId", property("string", "命中的命名空间 ID"));
+        hitRow.put("group", property("string", "命中的分组"));
+        hitRow.put("dataId", property("string", "命中的 Data ID"));
+        hitRow.put("line", integerProperty("第一个命中行号（从 1 起；基于返回原文——超长截断的配置尾部搜不到）"));
+        hitRow.put("snippet", property("string", "命中点前后 40 字符的行内片段（redacted=true 时无此字段）"));
+        hitRow.put("redacted", booleanProperty("命中行是否疑似密钥行（key 名含 password/secret/token/tokenKey/apiKey，不区分大小写）：true=只报坐标不回片段"));
+        hitRow.put("masked", booleanProperty("该份原文是否已被服务端脱敏（生产命名空间）——密钥值已打码，按明文密钥搜索会漏"));
+        Map<String, Object> searchProperties = new LinkedHashMap<String, Object>();
+        searchProperties.put("records", arrayOfObjects(hitRow, "命中行",
+                "action=search-content：命中清单（前 pageSize 条，扫描序）"));
+        searchProperties.put("total", integerProperty("本次扫描范围内的命中总数（扫描达上限时不是全集口径，看 hint）"));
+        searchProperties.put("truncated", booleanProperty("命中超出 pageSize、或候选集超出扫描上限 500 份时 true"));
+        searchProperties.put("errors", integerProperty("读取失败被跳过的份数（单份失败不连坐）"));
+        searchProperties.put("hint", property("string", "截断与收窄提示（无截断时无此字段）"));
+        Map<String, Object> search = objectSchema(searchProperties,
+                "action=search-content：配置内容全文搜索结果（只回坐标+片段，密钥行脱敏）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(namespaces);
         variants.add(groups);
@@ -784,7 +883,9 @@ public class McpToolRegistry {
         variants.add(content);
         variants.add(batch);
         variants.add(diff);
-        return oneOfSchema(variants, "按 action 六选一（全部只读）");
+        variants.add(diffGroup);
+        variants.add(search);
+        return oneOfSchema(variants, "按 action 八选一（全部只读）");
     }
 
     /** 统一搜索（分组数组；空关键词/无权限域时为空数组而非报错）。 */

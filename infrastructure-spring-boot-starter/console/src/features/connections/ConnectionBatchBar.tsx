@@ -97,7 +97,7 @@ export function ConnectionBatchBar(props: ConnectionBatchBarProps): ReactNode {
       <div className="connection-batch-bar is-collapsed">
         <div className="connection-batch-collapsed">
           <SemanticTag tone="info">已选 {selectionCount.toLocaleString()} 项</SemanticTag>
-          <Typography.Text type="secondary" ellipsis>
+          <Typography.Text type="secondary" ellipsis={{ tooltip: true }}>
             勾选保持不变；批量操作栏已收起
           </Typography.Text>
           <Button

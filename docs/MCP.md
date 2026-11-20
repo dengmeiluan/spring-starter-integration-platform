@@ -119,13 +119,13 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
-| `infra_connections` | `list`（只读）/ `verification-history`（只读）/ `refresh`（写） | list：`infra:connection:view`；verification-history：`infra:connection:view` + `connectionId`（必填）；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果（2026-11-19 起 list 响应带 `nextCursor` 游标，见下方条目；2026-11-20 起 list/refresh 响应带 `credentialScope` 回显本 key 的凭据口径、行内凭据坐标按口径裁剪，见下方「凭据口径」条目）；verification-history 返回该连接的校验轨迹（records[connectivityStatus/reasonCode/verifiedAt/latencyMs/sourceLabel]，2026-11-20 起接入，与 REST 同源）；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
-| `infra_resources` | `search`（只读）/ `sources`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；sources：`infra:resource-locator:view`（可选 `sourceId` 精确过滤）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；sources 返回接入源描述符数组（rules/keywordFields/scanStatus 等 14 字段，解释「资源为何命中/来自哪个源」，2026-11-20 起接入）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
-| `infra_platform_links` | `list`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
+| `infra_connections` | `list`（只读）/ `get`（只读）/ `verification-history`（只读）/ `refresh`（写） | list：`infra:connection:view`；get：`infra:connection:view` + `connectionId`（必填）；verification-history：`infra:connection:view` + `connectionId`（必填）；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果（2026-11-19 起 list 响应带 `nextCursor` 游标，见下方条目；2026-11-20 起 list/refresh 响应带 `credentialScope` 回显本 key 的凭据口径、行内凭据坐标按口径裁剪，见下方「凭据口径」条目）；get（2026-11-20 起接入）按 `connectionId` 单查，返回 `connection` 行 + `credentialScope` 回显——行内凭据坐标与 list **同款口径裁剪**（单查绕过口径即后门），不存在 → `-32602`；verification-history 返回该连接的校验轨迹（records[connectivityStatus/reasonCode/verifiedAt/latencyMs/sourceLabel]，2026-11-20 起接入，与 REST 同源）；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
+| `infra_resources` | `search`（只读）/ `get`（只读）/ `sources`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `resourceKey`（必填）；sources：`infra:resource-locator:view`（可选 `sourceId` 精确过滤）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；get（2026-11-20 起接入）按 `resourceKey` 单查详情——`resource` 分组行 + `locations` 所在位置 + `structureVariants`/`scanStates`/`capabilities`/`locationHealth`，与资源面 `infra://resources/{resourceKey}` 同一条 `detail` 链，查不到 → `-32602`；sources 返回接入源描述符数组（rules/keywordFields/scanStatus 等 14 字段，解释「资源为何命中/来自哪个源」，2026-11-20 起接入）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
+| `infra_platform_links` | `list`（只读）/ `get`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `id`（必填）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；get（2026-11-20 起接入）按 `id` 单查，返回行字段同 list——**秘钥面纪律不变**：凭据只有 `hasSecret` 位，明文任何路径取不到，不存在 → `-32602`；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
-| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff`（全部只读） | `infra:config:view`（六个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
+| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff` / `diff-group` / `search-content`（全部只读） | `infra:config:view`（八个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）；`diff-group` **组级跨环境对比**（两侧目录按严格同名 dataId 配对 → `both`/`leftOnly`/`rightOnly` 三组清单+真值计数，各组前 30 条字典序、超出 `truncated=true`；双侧都在的**不自动逐份 diff**——用 `get-configs`+`diff` 逐份，见下方条目）；`search-content` **按内容找配置**（改了密码/域名想知道哪些文件里有：keyword 子串匹配原文、大小写不敏感；命中只回坐标+行号+前后 40 字符片段，**密钥行只回坐标不回片段**；单次扫描上限 500 份、`pageSize` 默认 20 上限 50 超限 `-32602`，见下方条目）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
 | `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:resource-locator:view`（任一即可进门，结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]；2026-11-19 起支持 `offset` 翻页（`offset+limit ≤ 200`，见下方条目）。依赖 PG 投影表，未装配时明确报错 |
-| `infra_mcp_admin` | `calls`（只读）/ `call-stats`（只读）/ `keys-list` `keys-get`（只读）/ `keys-rotate` `keys-revoke`（写） | **仅 ADMIN 角色 key**（权限串含 `infra:mcp:key:manage-all`，`McpKeyRole.of` 是唯一角色来源；列表层 tools/list / 服务卡对该工具按角色收窄，执行层 invoker 再判一次——双保险） | 调用留档分页查询（2026-11-19 刀3）：`records`（method/tool/IP/UA/HTTP/requestId/`at`/`ms`/`ok`/keyId/keyName/billable）+ `total`（本页条数口径）+ `truncated`/`limit`/`offset`/`source`/`durable`。与 REST `GET /keys/calls` **同源同语义**（同一 `McpKeyService#calls` 链、同一 `McpCallFilter`，不复制判定）；参数 `keyId`/`window`(`all\|1h\|24h\|7d`)/`status`(`ok\|fail\|all`)/`minMs`/`keyword`/`limit`（默认 20、上限 200，超限 `-32602` 而非静默收敛——审计导出是典型滥用面）/`offset`（≥0）。`call-stats`（2026-11-20 起接入）＝同参聚合视图：`byKey`/`byTool`/`byHour` 三份汇总直取（窗口 ≤2000 条口径，`rows`/`truncated` 如实标注；`limit`/`offset` 刻意不收——导出明细用 `calls`），自答「哪把 key 在失败、哪个工具最慢」。`keys-list`/`keys-get`/`keys-rotate`/`keys-revoke`（2026-11-20 起接入）＝密钥台账四动作，与 REST `/api/infrastructure/mcp/keys` 同一条 `McpKeyService` 链：`keys-list` 分页 redacted 台账（参数 `keyword`（匹配 name/owner/prefix 三路子串）+ `pageNum`/`pageSize`（默认 20、上限 200，超限 `-32602`），返回 `records`（**永不含明文/哈希**，每行含 `credentialScope` 口径位）+ `total`（过滤后真值）+ `pageNum`/`pageSize`）；`keys-get` 按 `keyId` 单查（返回 `key` 对象，不存在 → `-32602`）；`keys-rotate` 轮换（写：`confirm: true`；新明文 `secret` **只随本次响应出现一次**，旧明文立即失效；口径/权限/用量全保留）；`keys-revoke` 撤销（写：`confirm: true`，不可逆：`enabled=false` + `revokedAt`） |
+| `infra_mcp_admin` | `calls`（只读）/ `call-stats`（只读）/ `keys-list` `keys-get`（只读）/ `keys-rotate` `keys-revoke`（写） | **仅 ADMIN 角色 key**（权限串含 `infra:mcp:key:manage-all`，`McpKeyRole.of` 是唯一角色来源；列表层 tools/list / 服务卡对该工具按角色收窄，执行层 invoker 再判一次——双保险） | 调用留档分页查询（2026-11-19 刀3）：`records`（method/tool/IP/UA/HTTP/requestId/`at`/`ms`/`ok`/keyId/keyName/billable + 2026-11-20 起每行另带 `argsDigest`＝本次 `tools/call` 的参数留档 JSON，敏感键值打码 `***`、超长截断 512 字符带尾标，存量留档与非 tools/call 调用为 `null`）+ `total`（本页条数口径）+ `truncated`/`limit`/`offset`/`source`/`durable`。与 REST `GET /keys/calls` **同源同语义**（同一 `McpKeyService#calls` 链、同一 `McpCallFilter`，不复制判定）；参数 `keyId`/`window`(`all\|1h\|24h\|7d`)/`status`(`ok\|fail\|all`)/`minMs`/`keyword`/`limit`（默认 20、上限 200，超限 `-32602` 而非静默收敛——审计导出是典型滥用面）/`offset`（≥0）。`call-stats`（2026-11-20 起接入）＝同参聚合视图：`byKey`/`byTool`/`byHour` 三份汇总直取（窗口 ≤2000 条口径，`rows`/`truncated` 如实标注；`limit`/`offset` 刻意不收——导出明细用 `calls`），自答「哪把 key 在失败、哪个工具最慢」。`keys-list`/`keys-get`/`keys-rotate`/`keys-revoke`（2026-11-20 起接入）＝密钥台账四动作，与 REST `/api/infrastructure/mcp/keys` 同一条 `McpKeyService` 链：`keys-list` 分页 redacted 台账（参数 `keyword`（匹配 name/owner/prefix 三路子串）+ `pageNum`/`pageSize`（默认 20、上限 200，超限 `-32602`），返回 `records`（**永不含明文/哈希**，每行含 `credentialScope` 口径位）+ `total`（过滤后真值）+ `pageNum`/`pageSize`）；`keys-get` 按 `keyId` 单查（返回 `key` 对象，不存在 → `-32602`）；`keys-rotate` 轮换（写：`confirm: true`；新明文 `secret` **只随本次响应出现一次**，旧明文立即失效；口径/权限/用量全保留）；`keys-revoke` 撤销（写：`confirm: true`，不可逆：`enabled=false` + `revokedAt`） |
 > 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`
 > 均需 API-key `allow-write: true` + 对应权限 + 参数 `confirm: true` 显式确认 + 审计。
 > **生产写被硬禁（见 §4.1）**，读不受影响。
@@ -203,6 +203,36 @@ null/空白项跳过、trim+大写归一（四态是封闭枚举，归一后取�
 - **守卫与配额**：每项都走 `getConfig` 同一条链（可见命名空间 / group 白名单 / 生产
   脱敏 / 截断），零旁路；配额按「一次 tools/call 一条」计（批量不放大计费，反向由
   上限 10 收敛——本工具面向排障对比，不是配置导出）。
+
+2026-11-20 起，`infra_config_center` 新增 `diff-group`（**组级跨环境对比**，把前端
+GroupDiffDrawer 的组级对比语义下沉到工具面）与 `search-content`（**按内容找配置**——
+改了个密码/域名，想知道哪些配置文件里有）：
+
+- **diff-group 入参**：`leftNamespaceId` / `leftGroup` / `rightNamespaceId` /
+  `rightGroup` **全必填**（组级对比的前提是两侧分组都确定）；实现＝两侧 `list-configs`
+  分页 ×200 全量拉目录 → 按**严格同名 dataId** 配对 → `both` / `leftOnly` / `rightOnly`
+  三组清单+计数（计数恒为真值，不随清单截断变小）。
+- **diff-group 不自动逐份 diff**：双侧都在的只回配对清单——N 份原文拉取量不可控，
+  调用方拿到清单后按需用 `get-configs`（一次 ≤10 份）+ `diff` 逐份对比，拉取量始终
+  在调用方手里。注意 `leftOnly`/`rightOnly` 是**严格同名口径**：可能存在单文件 `diff`
+  按「去环境前后缀」能自动配上对的文件（左 `qa-app.properties` ↔ 右 `app.properties`
+  在组级清单上是两个「独有」，逐份 diff 却 `paired=true`）——拿不准就对「独有」逐份验证。
+- **diff-group 截断**：各组清单保留字典序前 **30** 条（对齐前端 30 截断先例；字典序
+  保证截断可复现——服务端分页顺序不保证跨命名空间一致），超出 `truncated=true` +
+  `hint` 说明；任一侧目录打满分页护栏（10×200）同样如实标注清单不完整。
+- **search-content 入参**：`keyword`（必填，原文子串匹配、大小写不敏感——改密码/域名
+  场景漏报比误报危险）+ `namespaceId`（可选，缺省＝当前可见全部命名空间）+ `group`
+  （可选收窄）+ `pageSize`（默认 20、上限 **50**，超限 `-32602` 而非静默收敛）。
+- **search-content 出参**：命中只回坐标（`namespaceId`/`group`/`dataId`）+ 首个命中
+  行号 + 命中点前后 40 字符的行内片段——**内容不整份返回**（要全文用 `get-config`）。
+  疑似密钥行（key 名含 `password`/`secret`/`token`/`tokenKey`/`apiKey`，不区分大小写，
+  刻意从简——误脱敏的代价是调用方多点一次 `get-config`，漏脱敏的代价是明文密码流进
+  模型上下文与审计日志，不可逆）只回坐标 + `redacted=true`，**不回片段**；`masked`
+  位提示该份原文已被服务端脱敏（生产命名空间），按明文密钥搜索会漏。
+- **search-content 护栏**：单次扫描上限 **500 份**（逐份原文拉取是一次重扫），候选
+  超限只扫前 500 份并 `truncated=true` + `hint` 提示加 `namespaceId`/`group` 收窄
+  （此时 `total` 不是全集口径）；命中超出 `pageSize` 同样截断+提示；单份读取失败计入
+  `errors` 跳过（与 `get-configs` 逐项隔离同判例，不连坐）。
 
 2026-11-19 起，`infra_unified_search.search` 支持 `offset` 翻页（此前只有 `limit≤20`，
 命中多于第一页时模型拿不到后续）：语义为**先按既有全序（title 精确置顶 → 相关度 →
@@ -312,6 +342,24 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
   所以它只有**一份**实现（`McpCallFilter`），面板与导出共用。
   2026-11-19 刀3 起，同一份筛选/越权/分页链也经 MCP 工具暴露（`infra_mcp_admin.calls`，
   仅 ADMIN 角色 key，见 §4 工具面）——仍是同一条链，不是第二套口径。
+- **`argsDigest`（2026-11-20）：`tools/call` 的参数留档**。此前留档只有 method/tool，
+  排障答不了「这次到底传了什么参」（keyword 拼错 / confirm 漏传 / id 写错都是参数现场）。
+  落档口径：
+  - **来源**：invoker 收到的参数 Map **全量**（含 `action` 与 `confirm`——审计要完整，
+    「没确认就尝试写」恰是排障要找的现场）；失败调用同样记（同一调用的事实账本
+    不因成败不同而不同）。
+  - **脱敏**：键名命中 `password` / `secret` / `token` / `apikey` / `authorization`
+    （小写包含、`- _ . 空格` 分隔符归一——`api_key` 与 `Api-Key` 是同一个键）的值
+    **整值打码 `***`**；Map/List 递归下钻，嵌套层级再深不豁免。脱敏在截断之前：
+    后续截断无论断在哪里，都不可能劈出半截敏感明文。
+  - **截断**：序列化后总长（含尾标）≤ 512 字符，超长以 `…(truncated)` 结尾——
+    JDBC 列宽 `VARCHAR(512)` 与之对齐。留档表 `infra_mcp_call` 对已存在的旧表
+    启动期 `ALTER TABLE ADD COLUMN args_digest` 幂等补列（判例同 `infra_mcp_key`
+    补 `credential_scope`）。
+  - **透出**：REST `GET /keys/calls` 与 `infra_mcp_admin.calls` 的行字段同名 `argsDigest`；
+    **存量留档为 `null`**（诚实，不伪造）——null 是「当时没记」，不是「空参数」。
+    非 `tools/call` 调用（initialize / tools/list / resources/read）同样为 null：
+    它们的「参数」（uri 等）已由 tool 字段承载。
 - 日志三族（`[mcp-call]` 与 `[mcp-denied]` 同一 `requestId` 可关联）：
   `[mcp-call] key=… method=… tool=… requestId=… ip=… ua=… http=… ms=…`、
   `[mcp-denied] status=… code=… keyPrefix=… requestId=… ip=… method=… path=… ua=…`

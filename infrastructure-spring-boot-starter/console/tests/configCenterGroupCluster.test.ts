@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stripComments } from './helpers/sourceText.ts';
-import { clusterEntriesByGroup, isGroupCollapsed } from '../src/features/config-center/groupCluster.ts';
+import { clusterEntriesByGroup, isGroupCollapsed, revealListRows, type RevealListPlan } from '../src/features/config-center/groupCluster.ts';
 
 // ── ① 聚簇纯函数 ───────────────────────────────────────────────────────────
 const rows = [
@@ -125,19 +125,114 @@ test('折叠行为归约：折叠 5 条组后渲染行数 = 总数−5，组头�
   assert.equal(two.heads, 12);
 });
 
+// ── ①c 主列表 reveal（2026-11-20 W16）：revealListRows 纯函数 ───────────────
+// 形状对齐生产实测痛点（uat 406 条 / 227 组）：造 3 组共 120 条跨过 50 额度线，
+// 钉死四条裁决——数据行计额（组头不占额）、折叠组零额度、额度耗尽防孤头、
+// hiddenCount 只数被截断的行（折叠行不算，两种藏的出口不同）。
+const revealRows: Array<{ dataId: string; group: string }> = [];
+{
+  const shape: Array<[string, number]> = [
+    ['DEFAULT_GROUP', 30],        // 组 A：30 条全显后还剩 20 额度给下一组
+    ['dws-market-indicator', 60], // 组 B：60 条，前 20 条吃掉剩余额度，后 40 条被截断
+    ['onshore-user', 30],         // 组 C：整组在截断线之后——不许出现孤头
+  ];
+  for (const [group, count] of shape) {
+    for (let i = 0; i < count; i += 1) {
+      revealRows.push({ dataId: `${group}#${i}`, group });
+    }
+  }
+}
+const revealClusters = clusterEntriesByGroup(revealRows);
+/** 计划里出现的组头组名序列（保序）。 */
+const headGroups = (plan: RevealListPlan<{ dataId: string; group: string }>) =>
+  [...plan.headOfRow.values()].map((head) => head.group);
+
+test('reveal 初始 50（聚簇态）：额度只数数据行，被截断的组不出孤头', () => {
+  const plan = revealListRows(revealRows, revealClusters, 50, []);
+  assert.equal(plan.rows.length, 50, '初始额度 50 条数据行');
+  assert.deepEqual(headGroups(plan), ['DEFAULT_GROUP', 'dws-market-indicator'], '组 C 整组在截断线后，组头不得出现（孤头）');
+  // 组头不占额：A 30 条 + B 前 20 条 = 50（组头白送）
+  assert.ok(plan.rows.slice(0, 30).every((row) => row.group === 'DEFAULT_GROUP'));
+  assert.equal(plan.rows.filter((row) => row.group === 'dws-market-indicator').length, 20);
+  assert.equal(plan.hiddenCount, 70, '被截断数据行 = 120 − 50');
+  // 组头 count 报全量组大小（截断不缩水——读者要的是「这组一共多少条」）
+  assert.equal(plan.headOfRow.get(revealRows[30])?.count, 60);
+});
+
+test('reveal 渐进 +50：部分截断的组补齐后，后续组随组首行进入（含组头）', () => {
+  // 额度 80：A 30 全显 + B 前 50（B 还剩 10 条被截断），C 整组在外
+  const mid = revealListRows(revealRows, revealClusters, 80, []);
+  assert.equal(mid.rows.length, 80);
+  assert.deepEqual(headGroups(mid), ['DEFAULT_GROUP', 'dws-market-indicator'], 'B 部分显示、C 整组在截断线后不得出孤头');
+  assert.equal(mid.hiddenCount, 40, '被截断 = B 剩 10 + C 30');
+  // 额度 100：B 补齐，C 的组首行随额度进入（组头随之出现，仍带全量 count）
+  const plan = revealListRows(revealRows, revealClusters, 100, []);
+  assert.equal(plan.rows.length, 100);
+  assert.deepEqual(headGroups(plan), ['DEFAULT_GROUP', 'dws-market-indicator', 'onshore-user'], 'C 前 10 条进入后组头必须跟着组首行出现');
+  assert.equal(plan.headOfRow.get(revealRows[90])?.count, 30, '组头 count 报全量组大小（不随截断缩水）');
+  assert.equal(plan.hiddenCount, 20);
+  const full = revealListRows(revealRows, revealClusters, 150, []);
+  assert.equal(full.rows.length, 120);
+  assert.deepEqual(headGroups(full), ['DEFAULT_GROUP', 'dws-market-indicator', 'onshore-user'], '额度盖过全集后三组头齐');
+  assert.equal(full.hiddenCount, 0, '全显后按钮必须消失（hiddenCount=0）');
+});
+
+test('组合态：折叠组零额度——折叠大组后额度让给后续组，折叠行不计入 hiddenCount', () => {
+  // 折叠 A（30 条）：屏幕应出现 B 的 50 条而不是空转（折叠≠截断）
+  const plan = revealListRows(revealRows, revealClusters, 50, ['DEFAULT_GROUP']);
+  assert.deepEqual(headGroups(plan), ['DEFAULT_GROUP', 'dws-market-indicator'], '折叠组仍出组头（携带行），额度全给 B');
+  assert.equal(plan.rows.filter((row) => row.group === 'dws-market-indicator').length, 50, 'B 吃满 50 额度');
+  assert.equal(plan.rows.filter((row) => row.group === 'DEFAULT_GROUP').length, 1, '折叠组只出组头携带行（渲染层只画组头）');
+  assert.equal(plan.hiddenCount, 40, '被截断 = B 剩 10 + C 30；A 折叠的 30 条不是截断（出口是组头展开，不是显示更多）');
+  // 额度盖过全集时，折叠行也不能冒充「还有 N 条」
+  const relaxed = revealListRows(revealRows, revealClusters, 200, ['DEFAULT_GROUP']);
+  assert.equal(relaxed.hiddenCount, 0, '折叠行的藏不进 hiddenCount——按钮数字必须只说截断');
+});
+
+test('组合态：额度耗尽后折叠组同样整组不出（截断层一致性，防「折叠组头漂在截断线后」）', () => {
+  // 额度 30 恰好被 A 用完：B 即使折叠（组头本可零额度）也不得越过截断线冒头
+  const plan = revealListRows(revealRows, revealClusters, 30, ['dws-market-indicator']);
+  assert.deepEqual(headGroups(plan), ['DEFAULT_GROUP'], '截断线后的组头一律不出——折叠态不是豁免理由');
+  assert.equal(plan.rows.length, 30);
+  // B 折叠（30 条不算被截断），被截断的只有 C 的 30 条
+  assert.equal(plan.hiddenCount, 30, 'hiddenCount 只数被截断行（折叠组的行不算）');
+});
+
+test('平铺态（clusters=null）：前缀截断 + 折叠组行照旧过滤，无组头', () => {
+  const plan = revealListRows(revealRows, null, 50, []);
+  assert.equal(plan.rows.length, 50);
+  assert.equal(plan.headOfRow.size, 0, '平铺态无组头');
+  assert.equal(plan.hiddenCount, 70);
+  // 平铺 + 折叠 B：renderable = A 30 + C 30 = 60，前 50 = A 30 + C 前 20
+  const folded = revealListRows(revealRows, null, 50, ['dws-market-indicator']);
+  assert.equal(folded.rows.filter((row) => row.group === 'onshore-user').length, 20);
+  assert.equal(folded.hiddenCount, 10);
+  // 防御：limit≤0 视为全截断（页面不会传，纯函数不许因 0 变全显）
+  const none = revealListRows(revealRows, revealClusters, 0, []);
+  assert.equal(none.rows.length, 0);
+  assert.equal(none.hiddenCount, 120);
+});
+
 // ── ② 页面接线（聚拢渲染） ─────────────────────────────────────────────────
 const page = stripComments(readFileSync(
   new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
   'utf8',
 ));
 
-test('接线：聚簇吃 visibleEntries，行渲染仍以 {visibleEntries 为入口（与导出同一行集）', () => {
+test('接线：聚簇吃 visibleEntries，行渲染走 revealListRows(visibleEntries) 派生（reveal 是屏幕分页）', () => {
   assert.match(
     page,
     /clusterEntriesByGroup\(visibleEntries\)/,
     '聚簇没有吃「排序+筛选」后的可见行集',
   );
-  assert.match(page, /\{visibleEntries\s*[\r\n]/, '行渲染入口不再是 visibleEntries（行集与导出脱钩）');
+  // 2026-11-20 W16：渲染入口从 visibleEntries 直接 map 改为 revealListRows 派生行集——
+  // reveal 截断/组折叠是屏幕分页不是数据筛选，派生链必须是
+  // sortedEntries → visibleEntries → revealPlan（导出继续吃未截断的 visibleEntries）。
+  assert.match(
+    page,
+    /revealListRows\(visibleEntries, groupClusters, listReveal, collapsedGroups\)/,
+    '行渲染入口没有从 visibleEntries 派生 reveal 行集（reveal 与数据筛选脱钩/混同）',
+  );
 });
 
 test('裁决：聚拢仅在默认序且未选组时生效（!listSort && !activeGroup）', () => {
@@ -201,12 +296,48 @@ test('组头整组对比：走左栏右键菜单同一条 setGroupDiffGroup 链�
   assert.match(page, /整组对比…/, '组头缺「整组对比…」钮（文案对齐右键菜单 label）');
 });
 
-test('导出行集不变：组头行不进 CSV（entriesToCsv 仍吃 visibleEntries）', () => {
+test('导出行集不变：组头行不进 CSV，reveal 截断也不进（entriesToCsv 仍吃未截断 visibleEntries）', () => {
   assert.match(
     page,
     /entriesToCsv\(visibleEntries\)/,
-    '导出 CSV 行集不再是 visibleEntries——组聚拢不得改变导出集',
+    '导出 CSV 行集不再是 visibleEntries——组聚拢/reveal 都不得改变导出集',
   );
+  // 2026-11-20 W16 诚实导出：reveal 是屏幕分页（对齐 xnsExportRows 先例），导出吃
+  // 截断行集会让人以为该命名空间只有 50 条——exportListCsv 回调内不得引用 revealPlan。
+  const exportAt = page.indexOf('const exportListCsv = useCallback');
+  assert.ok(exportAt > 0, '找不到 exportListCsv 回调');
+  const exportSlice = page.slice(exportAt, exportAt + 900);
+  assert.doesNotMatch(exportSlice, /revealPlan/, '导出链路混进了 reveal 截断行集（诚实导出被破坏）');
+});
+
+// ── ②b 主列表 reveal 接线（2026-11-20 W16，对齐 xns XNS_REVEAL_STEP 范式） ──
+test('reveal 接线：步长 50 + 显示更多按钮（剩余计数=hiddenCount）+ 视图定义参数变化重置', () => {
+  assert.match(page, /LIST_REVEAL_STEP = 50;/, '主列表 reveal 步长不是 50（对齐任务裁决）');
+  assert.match(
+    page,
+    /显示更多（还有 \{revealPlan\.hiddenCount\} 条）/,
+    '缺「显示更多」按钮，或剩余计数不是 hiddenCount（折叠行混入会骗人）',
+  );
+  assert.match(
+    page,
+    /setListReveal\(\(current\) => current \+ LIST_REVEAL_STEP\)/,
+    '「显示更多」没有按步长递增',
+  );
+  // 视图定义参数（ns/分组/关键字防抖/左栏分组筛选/排序）任一变化回初始额度——
+  // 对齐 xns「换关键字重置」防残留语义；折叠不重置（渲染态不是数据态）。
+  const resetAt = page.indexOf('setListReveal(LIST_REVEAL_STEP);');
+  assert.ok(resetAt > 0, '缺 reveal 重置 effect');
+  const resetSlice = page.slice(resetAt, resetAt + 260);
+  const depMatch = /\}, \[([^\]]+)\]\);/.exec(resetSlice);
+  assert.ok(depMatch, 'reveal 重置 effect 缺依赖数组');
+  assert.equal(
+    depMatch[1],
+    'activeNamespaceId, activeGroup, debouncedKeyword, groupFilter, listSort',
+    'reveal 重置依赖不是五个视图定义参数（折叠 collapsedGroups 不得混入）',
+  );
+  // 渲染循环吃 reveal 行集：入口 revealPlan.rows + 组头索引 headOfRow
+  assert.match(page, /revealPlan\.headOfRow\.get\(entry\) \?\? null/, '组头索引没有取自 revealPlan（折叠组携带行断了）');
+  assert.doesNotMatch(page, /groupHeadOfRow/, '旧 groupHeadOfRow memo 已被 revealPlan.headOfRow 取代，不得残留');
 });
 
 // ── ③ diff 抽屉目标命名空间下拉检索 ────────────────────────────────────────

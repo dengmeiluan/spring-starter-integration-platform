@@ -51,6 +51,12 @@ public class McpCallAudit {
     /** store key 主键；yml bootstrap key 为 null。 */
     private String keyId;
     private String keyName;
+    /**
+     * 本次 {@code tools/call} 的参数 JSON 串（脱敏 + 截断后的形态，见
+     * {@link McpCallAuditRecorder#argsDigest}）。非 tools/call 调用与升级前的存量
+     * 留档为 null——null 是「这次没有（或当时没记）」，不是「空参数」。
+     */
+    private String argsDigest;
 
     public McpCallAudit() {
     }
@@ -78,6 +84,7 @@ public class McpCallAudit {
         row.put("transport", transport);
         row.put("keyId", keyId);
         row.put("keyName", keyName);
+        row.put("argsDigest", argsDigest);
         return row;
     }
 
@@ -199,5 +206,13 @@ public class McpCallAudit {
 
     public void setKeyName(String keyName) {
         this.keyName = keyName;
+    }
+
+    public String getArgsDigest() {
+        return argsDigest;
+    }
+
+    public void setArgsDigest(String argsDigest) {
+        this.argsDigest = argsDigest;
     }
 }

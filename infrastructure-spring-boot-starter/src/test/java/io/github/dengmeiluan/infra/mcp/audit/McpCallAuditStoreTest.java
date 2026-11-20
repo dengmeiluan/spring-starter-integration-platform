@@ -203,6 +203,53 @@ class McpCallAuditStoreTest {
         assertEquals(Integer.valueOf(1), rows, "表名固定为 infra_mcp_call（宿主可据此自行加迁移）");
     }
 
+    /**
+     * 2026-11-20：args_digest 补列（存量表升级路径）。CREATE TABLE IF NOT EXISTS 不会给
+     * 已存在的旧表补列，没这列时 INSERT 整体失败且被 Recorder 吞掉——等于升级后审计
+     * 静默全丢。这里先按**旧 schema**（无 args_digest）建表，再构造 store 触发补列，
+     * 证明带 argsDigest 的写入/读回在新旧两代表上都通。
+     */
+    @Test
+    void legacyTableWithoutArgsDigestIsAlteredAndRoundTrips() {
+        DataSource dataSource = dataSource();
+        // 旧 schema：升级前建出的表没有 args_digest 列
+        new JdbcTemplate(dataSource).execute("CREATE TABLE IF NOT EXISTS infra_mcp_call ("
+                + "id VARCHAR(64) NOT NULL PRIMARY KEY,"
+                + "method VARCHAR(96),"
+                + "tool VARCHAR(96),"
+                + "at_ms BIGINT NOT NULL,"
+                + "ok BOOLEAN,"
+                + "ms BIGINT NOT NULL,"
+                + "billable BOOLEAN,"
+                + "request_id VARCHAR(128),"
+                + "ip VARCHAR(64),"
+                + "remote_ip VARCHAR(64),"
+                + "ua VARCHAR(255),"
+                + "http VARCHAR(160),"
+                + "origin VARCHAR(160),"
+                + "transport VARCHAR(32),"
+                + "key_id VARCHAR(64),"
+                + "key_name VARCHAR(128))");
+        new JdbcTemplate(dataSource).update(
+                "INSERT INTO infra_mcp_call (id, method, tool, at_ms, ok, ms, billable,"
+                        + " request_id, key_id, key_name) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "legacy-1", "tools/call", "infra_connections", 1L, true, 3L, true,
+                "req-legacy", "k1", "old-key");
+
+        // 构造即触发 ensureSchema → ALTER TABLE ADD COLUMN args_digest（幂等）
+        JdbcMcpCallAuditStore store = new JdbcMcpCallAuditStore(dataSource);
+        McpCallAudit fresh = audit("tools/call", "infra_connections", "k1", 2_000L, true);
+        fresh.setArgsDigest("{\"action\":\"list\"}");
+        store.append(fresh);
+
+        List<McpCallAudit> rows = store.list(null, 10);
+        assertEquals(2, rows.size());
+        assertEquals("{\"action\":\"list\"}", rows.get(0).getArgsDigest(),
+                "新记录的 argsDigest 必须能写读往返（列已补）");
+        assertNull(rows.get(1).getArgsDigest(),
+                "存量行 argsDigest 读回 null（诚实，不伪造）——列补上后旧值就是 NULL");
+    }
+
     // ───────────────────────── 记录形状 ─────────────────────────
 
     @Test
@@ -211,7 +258,7 @@ class McpCallAuditStoreTest {
         Map<String, Object> row = record.toMap();
         for (String field : new String[] {"method", "tool", "at", "ok", "ms", "billable",
                 "requestId", "ip", "remoteIp", "ua", "http", "origin", "transport",
-                "keyId", "keyName"}) {
+                "keyId", "keyName", "argsDigest"}) {
             assertTrue(row.containsKey(field), "审计字段缺失：" + field + "（§C.5 字段表）");
         }
         assertEquals("infra_connections", row.get("tool"));

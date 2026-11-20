@@ -853,6 +853,25 @@ test('审计行窄档：只留五列并带列名，其余进排障包（不丢�
   assert.match(css, /\[role='cell'\]\[data-narrow='hide'\] \{ display: none; \}/, '没有窄档收起规则');
 });
 
+test('2026-11-20 审计 args（前端半）：argsDigest 可选字段 + 排障包条件渲染接既有着色器', () => {
+  // 契约：REST /keys/calls 与审计留档行 VO 新增 argsDigest（JSON 串、≤512 字符、
+  // 敏感值服务端已打码 ***、存量 null）。后端字段上线前前端先落：可选字段渲染，
+  // 不到不炸；存量 null 整节不渲染——「没留」不是「空参数」，诚实缺席。
+  assert.match(api, /argsDigest\?: string/, 'McpCallRow 缺 argsDigest 可选字段');
+  // 排障包「调用参数」节只在 argsDigest 存在时渲染；着色复用页内既有
+  // renderJsonTokens（jsonLineTokens 分词），复制钮复制原文。
+  assert.match(page, /call\.argsDigest \? \(/, '调用参数节不是以 argsDigest 存在为前提的条件渲染');
+  assert.match(page, /renderJsonTokens\(prettyArgsDigest\(call\.argsDigest\)\)/, '调用参数节没有接既有 JSON 着色器');
+  assert.match(page, /copyText\(call\.argsDigest \|\| '', '调用参数'\)/, '调用参数节缺复制钮');
+  // 美化降级：parse 失败（截断/异形串）原样返回——着色器对非 JSON 无害降级为 plain，
+  // 不做第二套分词器（与 03 客户端配置同一口径）。
+  assert.match(page, /const prettyArgsDigest = \(raw: string\): string =>/, '缺 prettyArgsDigest 纯函数');
+  assert.match(page, /JSON\.stringify\(JSON\.parse\(raw\), null, 2\)/, 'prettyArgsDigest 不是 parse 后 2 空格展开');
+  // 密度考虑：参数只进排障包，不进九列审计表（不新增列头）
+  const headerRow = page.slice(page.indexOf('role="columnheader"'), page.indexOf('role="columnheader"') + 1200);
+  assert.doesNotMatch(headerRow, /调用参数/, '审计表格不得新增「调用参数」列——参数只进排障包');
+});
+
 test('rail 徽标是「状态」不是「传输方式」——否则入口项被挤到截断', () => {
   // 四档 × 五工作台走查发现：rail 第一项的徽标写过 `Streamable HTTP`，
   // 在 1440/1280 下把标签挤成 41px（文字需 52px）——**唯一被截断的导航项恰好是入口项**。

@@ -2211,9 +2211,9 @@ export default function ResourceLocatorPage() {
                 {dedupeDatabaseTables(databaseTables.records).map((link) => (
                   <Tooltip
                     key={link.primary.resourceKey}
-                    title={link.siblingProducts.length
-                      ? `${[link.primary.productType, ...link.siblingProducts].map(productTypeLabel).join(' / ')} 各有一个同名组，点击打开 ${productTypeLabel(link.primary.productType)} 组`
-                      : undefined}
+                    title={`${link.name}${link.siblingProducts.length
+                      ? `：${[link.primary.productType, ...link.siblingProducts].map(productTypeLabel).join(' / ')} 各有一个同名组，点击打开 ${productTypeLabel(link.primary.productType)} 组`
+                      : ''}`}
                   >
                     <Button
                       type="link"
@@ -3150,6 +3150,8 @@ const readoutHints = {
                     {catalogStats!.sourceCounts!.map((source) => {
                       const active = (query.sourceIds || []).includes(source.sourceId);
                       const descriptor = sourceDescriptorById.get(source.sourceId);
+                      // 来源约定摘要单行省略（CSS ellipsis）时悬停给全串——口径与显示同串，不另编说明
+                      const ruleSummary = descriptor ? `P${descriptor.priority} · ${descriptor.itemCount} 项 · ${descriptor.rules.length ? `${descriptor.rules.length} 条规则 · ` : ''}${SOURCE_KEYWORD_MODE_LABEL[descriptor.keywordMode]} ${descriptor.keywordFields.join('/')}` : '';
                       return (
                         <div key={source.sourceId} className="infra-source-filter-row">
                           <button
@@ -3163,8 +3165,8 @@ const readoutHints = {
                           </button>
                           {descriptor ? (
                             <div className="infra-source-filter-meta">
-                              <span className="infra-source-filter-rule">
-                                {`P${descriptor.priority} · ${descriptor.itemCount} 项 · ${descriptor.rules.length ? `${descriptor.rules.length} 条规则 · ` : ''}${SOURCE_KEYWORD_MODE_LABEL[descriptor.keywordMode]} ${descriptor.keywordFields.join('/')}`}
+                              <span className="infra-source-filter-rule" title={ruleSummary}>
+                                {ruleSummary}
                               </span>
                               <Tooltip title="复制来源约定（不含数据）">
                                 <button

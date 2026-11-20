@@ -13,6 +13,13 @@ import { connectionEnvironmentLabel } from '../connections/connectionCapabilitie
 import { formatPlatformLinkUpdatedAt, platformLinkEnvironmentTone, relativePlatformLinkUpdatedAt } from '../../pages/platformLinksView';
 import type { PlatformLinkEnvironmentTone } from '../../pages/platformLinksView';
 import { MASKED_SECRET, isSecretExpired, remainingSeconds } from '../../pages/secretVisibility';
+import { goConnectionsFromPlatformLinks } from '../../pages/crossModuleNav';
+// 经 vite alias，'react-router' 即 shell/reactRouterShim——这里直取 shim 实现
+//（useNavigate 非 React hook、无内部状态），别名去 use* 前缀避开 hooks lint；
+// 0 参调用工厂取导航闭包（闭包在调用时才触碰 window/history，模块加载无副作用）。
+import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim';
+
+const navigateInConsole = navigateConsoleRoute();
 
 /**
  * 环境徽标的色调（**2026-11-14 v3 收口**）。
@@ -209,6 +216,20 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
           >
             打开
           </Button>
+          {/* 2026-11-20 平台链接→连接中心：此前卡片唯一跳转是 window.open 外链，
+              「这个环境还有哪些连接」要自己去连接中心重筛。次级动作用卡片自带的
+              environment 上下文（env 档类同款取值）带 env 裸参跳连接中心，双轨
+              （postMessage + shim navigate）出口在 crossModuleNav.goConnectionsFromPlatformLinks。
+              无环境的链接不渲染入口——「看该环境的连接」没有环境就没有谓词。 */}
+          {link.environment ? (
+            <Button
+              size="small" type="link"
+              title={`在连接中心筛选 ${connectionEnvironmentLabel(link.environment)} 环境的连接`}
+              onClick={() => goConnectionsFromPlatformLinks(link.environment, navigateInConsole)}
+            >
+              看该环境的连接
+            </Button>
+          ) : null}
           <Button
             size="small" type="text" icon={<CopyOutlined />}
             aria-label="复制链接"

@@ -465,6 +465,20 @@ const renderJsonTokens = (json: string): React.ReactNode =>
     : <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
   ));
 
+/*
+ * 2026-11-20 审计 args（前端半）：argsDigest 是后端打码后的调用参数 JSON 串
+ * （≤512 字符，压缩单行）。排障场景要逐行读，先 parse 再 2 空格展开；parse 不动
+ * （截断/异形串）时原样返回——着色器对非 JSON 文本无害降级为 plain（与 03 客户端
+ * 配置的 toml/yaml 同一降级口径），不做第二套分词器。
+ */
+const prettyArgsDigest = (raw: string): string => {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+};
+
 /** 403 识别：宿主可能把 AccessDenied 包成 200 + code 500 的报文（服务配置中心实测过）。 */
 const isPermissionDenied = (error: unknown): boolean => {
   const e = error as { httpStatus?: number; message?: string } | null;
@@ -5211,6 +5225,26 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                         <span>UA</span><span>{call.ua || '—'}</span>
                         <span>主机</span><span>{call.remoteIp || call.ip || '—'}</span>
                       </div>
+                      {/* 2026-11-20 审计 args（前端半，后端并行在加）：调用参数节只在
+                          argsDigest 存在时渲染——存量留档 null 时整节缺席是诚实（「没留」
+                          不是「空参数」）；不是新表格列，密度留给九列审计表。打码口径由
+                          后端负责（敏感值 ***），前端只展示与复制。mcp-audit-detail 已是
+                          flex column gap:8px，节头（mcp-actions-row + mcp-field-label）与
+                          mcp-code-block 直接作子块排布，零新样式。 */}
+                      {call.argsDigest ? (
+                        <>
+                          <div className="mcp-actions-row">
+                            <span className="mcp-field-label">调用参数（服务端已打码，敏感值为 ***）</span>
+                            <Button
+                              size="small"
+                              onClick={() => void copyText(call.argsDigest || '', '调用参数')}
+                            >
+                              复制参数
+                            </Button>
+                          </div>
+                          <pre className="mcp-code-block">{renderJsonTokens(prettyArgsDigest(call.argsDigest))}</pre>
+                        </>
+                      ) : null}
                       <div className="mcp-actions-row">
                         <Button
                           size="small"

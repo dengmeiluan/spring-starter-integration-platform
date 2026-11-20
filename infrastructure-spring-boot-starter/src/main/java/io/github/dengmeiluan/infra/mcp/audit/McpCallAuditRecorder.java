@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
@@ -76,6 +77,113 @@ public class McpCallAuditRecorder {
                     Integer.valueOf(this.properties.rawAuditRetentionDays()),
                     Integer.valueOf(MIN_RETENTION_DAYS), Integer.valueOf(MIN_RETENTION_DAYS));
         }
+    }
+
+    // ───────────────────────── argsDigest（调用参数留档） ─────────────────────────
+
+    /**
+     * 2026-11-20：留档上限。审计行要进面板与 CSV 导出，512 是「排障够用、导出不臃肿」
+     * 的折中——JDBC 列宽 {@code VARCHAR(512)} 与它对齐，超长截断而不是拒收
+     * （拒收等于「参数最复杂的调用反而没有留档」，恰是排障最需要的那类）。
+     */
+    public static final int ARGS_DIGEST_MAX_LENGTH = 512;
+
+    /** 截断尾标：读者必须能分辨「JSON 到这就完了」与「被截断了」。 */
+    static final String ARGS_TRUNCATED_TAIL = "…(truncated)";
+
+    /** 脱敏掩码：三个星号，与 ConfigSecretMasker 等既有打码形态同观感。 */
+    static final String ARGS_MASK = "***";
+
+    /**
+     * 敏感键名片段（小写包含即命中）：password/secret/token/apikey/authorization。
+     * 判定前去掉 {@code - _ . 空格} 分隔符——{@code api_key} / {@code Api-Key} /
+     * {@code API KEY} 是同一个键的四种写法，只认一种等于漏掉其余三种。
+     */
+    private static final String[] SENSITIVE_KEY_PARTS =
+            {"password", "secret", "token", "apikey", "authorization"};
+
+    /**
+     * 把一次 {@code tools/call} 的参数 Map 变成可留档的 JSON 串（脱敏 + 截断）。
+     *
+     * <p>排障答不了「这次到底传了什么参」是 §C.5 留档口径的实缺口：method/tool 只回答
+     * 「调了哪个动作」，动作内部的参数（keyword 拼错、confirm 漏传、id 写错）才是
+     * 失败原因的常驻现场。但参数也是凭据泄漏的经典载体（平台链接 create 的 password、
+     * 未来的直连类工具），所以留档前过两道：
+     * <ol>
+     *   <li><b>递归脱敏</b>（{@link #mask}）：键名命中敏感片段的值整体打码为
+     *       {@value #ARGS_MASK}，Map/List 逐层下钻——嵌套层级再深也不豁免。敏感值
+     *       <b>整值打码</b>而不是按字符截断，因此后续的长度截断无论断在哪里，
+     *       都不可能劈出半截敏感明文（截断只可能切到 {@code "***"} 或非敏感内容）。</li>
+     *   <li><b>长度截断</b>：序列化后总长（含尾标）≤ {@value #ARGS_DIGEST_MAX_LENGTH}，
+     *       超长以 {@value #ARGS_TRUNCATED_TAIL} 结尾，读者不会把截断当完整 JSON。</li>
+     * </ol>
+     *
+     * <p>序列化失败（理论上不可达——参数来自 JSON 反序列化，值域封闭在
+     * Map/List/String/Number/Boolean/null；防御未来实现变化）降级 {@code String.valueOf}
+     * 再走同一道截断：留一份粗档案好过静默留 null。
+     *
+     * @param args   invoker 收到的参数 Map（含 action/confirm 在内的全量——审计要完整，
+     *               confirm 漏传这类「没确认就写」的排障线索就在这里）；null 按 "{}" 记
+     * @param mapper handler 已持有的 ObjectMapper（复用同一实例，不为每条审计新建）
+     */
+    public static String argsDigest(Map<String, Object> args,
+                                    com.fasterxml.jackson.databind.ObjectMapper mapper) {
+        Object masked = mask(args == null ? java.util.Collections.emptyMap() : args);
+        String json;
+        try {
+            json = mapper == null
+                    ? String.valueOf(masked)
+                    : mapper.writeValueAsString(masked);
+        } catch (Exception ex) {
+            json = String.valueOf(masked);
+        }
+        if (json.length() <= ARGS_DIGEST_MAX_LENGTH) {
+            return json;
+        }
+        // 截到「上限 - 尾标长度」再拼尾标：总长恰好 ≤ 上限（JDBC 列宽对齐，塞不进就丢数据）
+        return json.substring(0, ARGS_DIGEST_MAX_LENGTH - ARGS_TRUNCATED_TAIL.length())
+                + ARGS_TRUNCATED_TAIL;
+    }
+
+    /**
+     * 递归脱敏：Map 按键名判定（命中 → 整值 {@value #ARGS_MASK}，未命中 → 递归下钻），
+     * List 逐项递归，其余（String/Number/Boolean/null）原样。返回副本，不改调用方入参
+     * ——参数 Map 是 invoker 的执行输入，脱敏绝不能污染它。
+     */
+    private static Object mask(Object value) {
+        if (value instanceof Map) {
+            Map<?, ?> source = (Map<?, ?>) value;
+            java.util.LinkedHashMap<String, Object> copy = new java.util.LinkedHashMap<String, Object>();
+            for (Map.Entry<?, ?> entry : source.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                copy.put(key, isSensitiveArgKey(key) ? ARGS_MASK : mask(entry.getValue()));
+            }
+            return copy;
+        }
+        if (value instanceof List) {
+            List<?> source = (List<?>) value;
+            List<Object> copy = new java.util.ArrayList<Object>(source.size());
+            for (Object item : source) {
+                copy.add(mask(item));
+            }
+            return copy;
+        }
+        return value;
+    }
+
+    /** 敏感键判定：小写 + 去分隔符后包含任一片段（口径见 {@link #SENSITIVE_KEY_PARTS}）。 */
+    static boolean isSensitiveArgKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        String normalized = key.toLowerCase(java.util.Locale.ROOT)
+                .replace("-", "").replace("_", "").replace(".", "").replace(" ", "");
+        for (String part : SENSITIVE_KEY_PARTS) {
+            if (normalized.contains(part)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ───────────────────────── 写 ─────────────────────────

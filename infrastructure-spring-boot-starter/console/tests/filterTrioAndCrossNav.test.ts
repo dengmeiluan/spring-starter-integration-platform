@@ -112,6 +112,9 @@ test('批量栏可收起：一行摘要 + 展开钮；收起分支不触碰勾�
   assert.match(collapsedBranch, /已选 \{selectionCount\.toLocaleString\(\)\} 项/);
   assert.match(collapsedBranch, /onClick=\{\(\) => setCollapsed\(false\)\}/);
   assert.match(collapsedBranch, /aria-expanded="false"/);
+  // 2026-11-20 title 小修：收起态摘要 ellipsis 带 tooltip（对齐同文件展开态摘要
+  // ellipsis={{ tooltip: true }} 范式）——窄屏截断的文案悬停仍可读全文
+  assert.match(collapsedBranch, /ellipsis=\{\{ tooltip: true \}\}/, '收起态摘要被截断却无处看全文');
   assert.doesNotMatch(
     collapsedBranch, /onClear|CLEAR/,
     '收起只是视觉让位——分支里出现清空/派发 CLEAR 就是丢勾选事故',

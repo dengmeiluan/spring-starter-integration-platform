@@ -564,3 +564,21 @@ test('groupPlatformLinks returns an empty array for empty input', () => {
     assert.match(card, /绝对时间：\$\{updatedAtTitle/, 'title 未挂绝对全值');
   });
 }
+
+// ── 2026-11-20 平台链接→连接中心（卡片次级动作「看该环境的连接」） ──
+{
+  const card = stripComments(readFileSync(
+    new URL('../src/features/platform-links/PlatformLinkCard.tsx', import.meta.url),
+    'utf8',
+  ));
+  test('卡片次级动作「看该环境的连接」：有环境才渲染，出口走 crossModuleNav 双轨 helper', () => {
+    // 卡片此前唯一跳转是 window.open 外链；「这个环境还有哪些连接」的动线出口在
+    // crossModuleNav.goConnectionsFromPlatformLinks（URL/双轨契约由 crossModuleNav.test.ts 钉）。
+    // 这里只锁卡片侧接线：入口以 link.environment 存在为前提（无环境没有谓词），
+    // navigate 用 shim 的导航闭包（与 connectionColumnRenderers 同款模块级工厂）。
+    assert.match(card, /goConnectionsFromPlatformLinks\(link\.environment, navigateInConsole\)/, '次级动作没有接 goConnectionsFromPlatformLinks');
+    assert.match(card, /link\.environment \? \(/, '入口不以 link.environment 存在为前提');
+    assert.match(card, /const navigateInConsole = navigateConsoleRoute\(\);/, '缺 shim 导航闭包');
+    assert.match(card, /看该环境的连接/);
+  });
+}

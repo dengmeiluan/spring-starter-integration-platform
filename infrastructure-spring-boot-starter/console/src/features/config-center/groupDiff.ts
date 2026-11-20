@@ -151,6 +151,24 @@ export function summarizeGroupDiff(rows: readonly { state: GroupDiffRowState }[]
 }
 
 /**
+ * 「只看差异」行过滤（2026-11-20 W16，对齐单文件 ConfigDiffDrawer 的 onlyDiff 开关范式）。
+ *
+ * 整组对比的常见问题是「30 行里 25 行相同」——发版核对只关心 差异/仅一侧/失败 的行，
+ * 「相同」行就是单文件视图里的 EQUAL 上下文。开关只藏 same；**过程态
+ * （pending/running）必须保留**——还在跑的行凭空消失会被读成「被筛掉了」。
+ * 返回未过滤时保持原引用（渲染层 memo 稳定性）。
+ */
+export function filterGroupDiffRows<T extends { state: GroupDiffRowState }>(
+  rows: readonly T[],
+  onlyDiff: boolean,
+): readonly T[] {
+  if (!onlyDiff) {
+    return rows;
+  }
+  return rows.filter((row) => row.state !== 'same');
+}
+
+/**
  * 右侧命名空间默认值：按 namespaces 列表顺序推断「相邻环境」。
  *
  * 推断规则：后端 `/namespaces` 按宿主登记顺序返回（qa→uat→prd 自上而下登记是

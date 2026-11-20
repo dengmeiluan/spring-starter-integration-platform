@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Typography, Modal } from 'antd';
+import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Typography, Modal, type MenuProps } from 'antd';
 import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, type ConfigContent, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
@@ -18,6 +18,13 @@ import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
 import { readConfigCenterUrlState, writeConfigCenterUrlSearch } from '../features/config-center/configCenterUrlState';
+// 行右键「复制坐标」的三段拼装（ns/group/dataId）：与内容抽屉「复制路径」同一语言
+//（configHitPath 已处理空值边界，有单测）——两处各写一份迟早漂移。
+import { configHitPath } from '../features/config-center/hitPath';
+// 2026-11-20 W16：行右键「在连接中心查此 Data ID」的跨页跳转。走 shim（壳 hash 路由
+// 包装）——与连接/资源页 useNavigate 同一实现；crossModuleNav.goConnections* 是为
+// 多复用点设计的注入式纯函数，本页只有这一处跳转，直接调 shim 更省（该文件禁改）。
+import { useNavigate } from '../shell/reactRouterShim';
 // 主列表排序（2026-11-19）：循环/比较/aria-sort 都在纯函数里（有单测），页面只接线。
 import {
   applyListSort,
@@ -29,7 +36,7 @@ import {
 // 主列表组聚簇（2026-11-20）：默认序（=服务端返回序=分组聚集态）时按 group 聚簇
 // 渲染组头行——检索六入口都在，但纯平铺让「检索得到、读不按组」。聚簇边界在
 // 纯函数里（有单测），页面只接线（聚簇仅在默认序生效，裁决理由见 groupClusters memo）。
-import { clusterEntriesByGroup, isGroupCollapsed } from '../features/config-center/groupCluster';
+import { clusterEntriesByGroup, isGroupCollapsed, revealListRows } from '../features/config-center/groupCluster';
 import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { requestFailureReason } from '../utils/requestFailure';
 import SemanticTag from '../components/SemanticTag';
@@ -169,6 +176,9 @@ export default function ConfigCenterPage() {
   // 读数带收起状态：与连接页同一个 hook、不同偏好键（各页独立记忆）。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
     useChromeCollapse('infra.config.overviewCollapsed.v1');
+  // 跨页跳转闭包（shim 工厂，0 参调用；闭包调用时才触碰 window/history）：
+  // 行右键「在连接中心查此 Data ID」用（2026-11-20 W16）。
+  const navigateConsoleRoute = useNavigate();
   // 2026-11-18：分组栏（命名空间 + 分组树）此前固定 240px（≤1024 时 180px）、且不可收起——
   // 左侧占了近半屏高度，右侧列表反而看不了几行。这里补两件事：
   //   · 拖右缘调宽（双击恢复 240），宽度记忆进 localStorage
@@ -653,6 +663,51 @@ export default function ConfigCenterPage() {
     });
     return `${window.location.origin}${window.location.pathname}${search}#/config-center`;
   }, [activeNamespaceId]);
+  /**
+   * 某条配置的可分享链接（2026-11-20 W16）：cc-ns/cc-group + cc-kw=dataId 深链——
+   * 与连接中心「查看配置」跳入本页同一契约（connectionConfigProfileUrl），
+   * 打开即定位到该 ns/分组、主搜框预填该 dataId。
+   */
+  const entryShareLink = useCallback((entry: Pick<ConfigEntry, 'group' | 'dataId'>) => {
+    const search = writeConfigCenterUrlSearch(window.location.search, {
+      namespaceId: activeNamespaceId ?? undefined,
+      group: entry.group,
+      keyword: entry.dataId,
+    });
+    return `${window.location.origin}${window.location.pathname}${search}#/config-center`;
+  }, [activeNamespaceId]);
+  /**
+   * 分组右键菜单（2026-11-20 W16 抽成共享工厂）：左栏分组项与主列表组头行接**同一份**
+   * 菜单——复制组名/复制组链接/只看该组/整组对比。首版（2026-11-19）只挂左栏；组聚拢
+   * （2026-11-20）后组头就在主列表行集里，组头无右键＝在主列表看到组名想复制/想整组
+   * 对比，还得回左栏找同一个项。两处接同一处理函数（零新逻辑），改菜单只改这一处。
+   */
+  const groupContextMenu = useCallback((group: string): MenuProps => ({
+    items: [
+      { key: 'copy-name', label: '复制分组名' },
+      { key: 'copy-link', label: '复制该分组链接' },
+      { key: 'only', label: '只看该分组' },
+      /*
+       * 整组对比入口（2026-11-19）：动作的宾语是「这个分组」，入口贴在分组项上才不需要
+       * 先选中再找按钮；读数带 actions 已有 5 个控件，再放第 6 个会挤压 300px 主搜框
+       * （窄 iframe 里已实测过一次）。命名空间不足 2 个时禁用（没有可对比的对端）。
+       */
+      { key: 'group-diff', label: '整组对比…', disabled: namespaces.length < 2 },
+    ],
+    onClick: ({ key, domEvent }) => {
+      domEvent.stopPropagation();
+      if (key === 'copy-name') {
+        copyToClipboard(group, `已复制分组名：${group}`);
+      } else if (key === 'copy-link') {
+        copyToClipboard(groupShareLink(group), '已复制该分组的链接');
+      } else if (key === 'only') {
+        setActiveGroup(group);
+      } else if (key === 'group-diff') {
+        setGroupDiffGroup(group);
+        setGroupDiffOpen(true);
+      }
+    },
+  }), [copyToClipboard, groupShareLink, namespaces.length]);
   /* KeepAlive 二次进入 URL 重读（2026-11-20）：上方挂载懒初始化（initialView/keyword/
      listSort/xnsMode 四处 useState 初值里的 readConfigCenterUrlState）只消费首挂载那一次，
      切 tab 后页面常驻不重挂——连接中心行内「查看配置」跳 cc-* 三键进来时定位全丢。这里
@@ -1014,17 +1069,6 @@ export default function ConfigCenterPage() {
   const groupClusters = useMemo(() => (
     !listSort && !activeGroup ? clusterEntriesByGroup(visibleEntries) : null
   ), [visibleEntries, listSort, activeGroup]);
-  /** 每组**首行** → 组头信息（组名/条数）：行渲染时据此在该行前插组头，行集本身不动。 */
-  const groupHeadOfRow = useMemo(() => {
-    if (!groupClusters) {
-      return null;
-    }
-    const map = new Map<ConfigEntry, { group: string; count: number }>();
-    for (const cluster of groupClusters) {
-      map.set(cluster.rows[0], { group: cluster.group, count: cluster.rows.length });
-    }
-    return map;
-  }, [groupClusters]);
   /** 组折叠态（默认全展开；对齐 xns 面板 collapsedNamespaces：会话性状态，不进 URL/持久化）。 */
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const toggleGroupCollapse = useCallback((group: string) => {
@@ -1038,8 +1082,34 @@ export default function ConfigCenterPage() {
     setCollapsedGroups([]);
   }, [activeNamespaceId]);
   /*
+   * 主列表 reveal 分批（2026-11-20 W16，对齐 xns 面板 XNS_REVEAL_STEP=30 范式）：
+   * 生产 uat 406 条 / prd 443 条全量铺开，首屏 DOM 与滚动都是浪费——初始 50 行 +
+   * 「显示更多」按钮（每批 +50）。reveal 是**屏幕分页不是数据筛选**：导出 CSV 与
+   * 抽屉上/下一条继续吃未截断的 visibleEntries（xnsExportRows 诚实导出先例）。
+   * 视图定义参数（命名空间/分组/关键字/左栏分组筛选/排序）任一变化 = 换了一屏数据，
+   * reveal 回初始值（对齐 xns「换关键字重置」防残留语义）；折叠/展开不重置——
+   * 那是渲染态不是数据态，展开后不足额度的行自然回来。
+   */
+  const LIST_REVEAL_STEP = 50;
+  const [listReveal, setListReveal] = useState(LIST_REVEAL_STEP);
+  useEffect(() => {
+    setListReveal(LIST_REVEAL_STEP);
+  }, [activeNamespaceId, activeGroup, debouncedKeyword, groupFilter, listSort]);
+  /*
+   * 渲染行集 = visibleEntries 经 reveal 截断 + 组折叠过滤（纯函数，有单测）：
+   * 额度只数数据行（组头不占额）、折叠组零额度、额度耗尽后整组不出（防孤头）。
+   * headOfRow 取代此前从 groupClusters 直接派生的组首行索引——折叠组首行作为
+   * 组头携带者也在 rows 里，渲染循环既有三分支原样复用。
+   */
+  const revealPlan = useMemo(
+    () => revealListRows(visibleEntries, groupClusters, listReveal, collapsedGroups),
+    [visibleEntries, groupClusters, listReveal, collapsedGroups],
+  );
+  /*
    * 2026-11-19：列表导出 CSV。口径=**当下所见**：普通模式导 visibleEntries
    * （当前排序 + 分组筛选后的行集），xns 模式导 xnsExportRows（分组索引形态）。
+   * 2026-11-20 W16：reveal 截断与组折叠**不进导出**（xnsExportRows 诚实导出先例）——
+   * 那两样是屏幕分页/屏幕折叠，导出跟着截断会让人以为该命名空间就 50 条。
    * 空列表不禁用按钮：导出只有表头行并 toast「已导出 0 条」——筛没命中这件事
    * 让文件与 toast 自己说，比灰按钮让人猜更诚实。
    * 下载复用 tableExport.downloadText（bom: true——Excel 靠 BOM 认 UTF-8，
@@ -1420,41 +1490,15 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               </button>
               {railGroups.map(([group, count]) => (
                 /*
-                 * 2026-11-19：分组项加右键菜单。此前只能"点一下选中"，想复制组名得手动选中文字，
-                 * 想把"这个分组的链接"发给同事更是没法做。
-                 * 反馈用页头一行状态文字，不用 antd 静态 message（无 App 上下文时静默不显示）。
+                 * 2026-11-19：分组项加右键菜单（此前只能"点一下选中"，想复制组名得手动选中
+                 * 文字，想把"这个分组的链接"发给同事更是没法做）。反馈用页头一行状态文字，
+                 * 不用 antd 静态 message（无 App 上下文时静默不显示）。
+                 * 2026-11-20 W16：菜单抽成共享工厂 groupContextMenu——主列表组头行接同一份。
                  */
                 <Dropdown
                   key={group}
                   trigger={['contextMenu']}
-                  menu={{
-                    items: [
-                      { key: 'copy-name', label: '复制分组名' },
-                      { key: 'copy-link', label: '复制该分组链接' },
-                      { key: 'only', label: '只看该分组' },
-                      /*
-                       * 2026-11-19：整组对比入口。选右键菜单而不是工具栏按钮：
-                       * ① 动作的宾语是「这个分组」，入口贴在分组项上才不需要先选中再找按钮
-                       *   （工具栏方案在未选中分组时是灰钮，等于多一步）；
-                       * ② 读数带 actions 已有 5 个控件，再放第 6 个会挤压 300px 主搜框
-                       *   （窄 iframe 里已实测过一次）。命名空间不足 2 个时禁用（没有可对比的对端）。
-                       */
-                      { key: 'group-diff', label: '整组对比…', disabled: namespaces.length < 2 },
-                    ],
-                    onClick: ({ key, domEvent }) => {
-                      domEvent.stopPropagation();
-                      if (key === 'copy-name') {
-                        copyToClipboard(group, `已复制分组名：${group}`);
-                      } else if (key === 'copy-link') {
-                        copyToClipboard(groupShareLink(group), '已复制该分组的链接');
-                      } else if (key === 'only') {
-                        setActiveGroup(group);
-                      } else if (key === 'group-diff') {
-                        setGroupDiffGroup(group);
-                        setGroupDiffOpen(true);
-                      }
-                    },
-                  }}
+                  menu={groupContextMenu(group)}
                 >
                   <button
                     type="button"
@@ -1677,6 +1721,12 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                           setActiveNamespaceId(row.namespaceId);
                           setActiveGroup(row.group);
                           setKeyword('');
+                          // 2026-11-20 W16：必须退出 xns 模式。病根：行点击只改了 ns/group/keyword，
+                          // 而主列表 hidden={xnsMode}——三个状态都设了，屏幕却纹丝不动，
+                          // 「点了像没反应」。setXnsMode 此前只有 632/678/1347 三处（开关钮/
+                          // 深链/URL 重读），行点击链漏了。「对比」钮不动 xns 态（弹层动作
+                          // 不改浏览位置，W8 已定语义）——只有「跳去看列表」才退出。
+                          setXnsMode(false);
                         }}
                       >
                         <span className="config-center-row-dataid" title={`${row.namespaceId} / ${row.group}`}><SoftBreakText text={row.group} /></span>
@@ -1926,11 +1976,13 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               </Space>
             </div>
           ) : null}
-          {visibleEntries
+          {revealPlan.rows
             // 2026-11-19：吃「排序 + 分组筛选」后的视图（visibleEntries，与导出 CSV 同一份
-            // 行集；排序是"所见序"，与抽屉上/下一条同源）。组聚拢（2026-11-20）不另立行集：
-            // 组头行插在**组首行前**（groupHeadOfRow 索引），折叠组只渲染组头——
-            // 可见行集与导出 CSV 行集保持同一份（组头行不进导出）。
+            // 行集；排序是"所见序"，与抽屉上/下一条同源）。
+            // 2026-11-20 W16：渲染再叠 reveal 截断 + 组折叠过滤（revealPlan，纯函数有单测）——
+            // 屏幕分页不改变数据集：导出 CSV 仍吃未截断的 visibleEntries（诚实导出）。
+            // 组聚拢（2026-11-20）不另立行集：组头行插在**组首行前**（headOfRow 索引），
+            // 折叠组只渲染组头携带行（组头行不进导出）。
             // 2026-11-18：输入 group 关键字时列表一并收窄——否则只有左侧树在动，
             // 用户以为「检索没生效」（右侧仍是全部 Data ID）。
             .map((entry) => {
@@ -1940,7 +1992,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                * 次级条数）；右缘「整组对比」钮复用 .config-center-row-diff（84px 尾列对齐），
                * 入口逻辑与左栏分组右键菜单（group-diff 项）同一条 setGroupDiffGroup 链。
                */
-              const head = groupHeadOfRow?.get(entry) ?? null;
+              const head = revealPlan.headOfRow.get(entry) ?? null;
               /*
                * 折叠=**整组行不渲染，组头仍在**。判定必须按**行自己的 group**查
                * （isGroupCollapsed(entry.group, …)）——首版挂在组首行才有的 head 上
@@ -1950,7 +2002,13 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                */
               const collapsed = isGroupCollapsed(entry.group, collapsedGroups);
               const groupHead = head ? (
-                <div key={`group-head/${head.group}`} className="config-center-group-head" style={GROUP_HEAD_ROW_STYLE}>
+                /*
+                 * 2026-11-20 W16：组头右键接左栏**同一份**分组菜单（groupContextMenu 共享工厂）——
+                 * 复制组名/复制组链接/只看该组/整组对比零新逻辑；组聚拢后组头就在主列表里，
+                 * 在这边看到组名不必再回左栏找右键。
+                 */
+                <Dropdown key={`group-head/${head.group}`} trigger={['contextMenu']} menu={groupContextMenu(head.group)}>
+                <div className="config-center-group-head" style={GROUP_HEAD_ROW_STYLE}>
                   <button
                     type="button"
                     className="config-center-group-head-toggle"
@@ -1979,6 +2037,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                     整组对比…
                   </button>
                 </div>
+                </Dropdown>
               ) : null;
               // 折叠组的组首行：只渲染组头（条数仍在组头上可读）
               if (head && collapsed) {
@@ -1993,6 +2052,44 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                 <React.Fragment key={`${entry.group}/${entry.dataId}`}>
                   {groupHead}
                   <div className="config-center-row-wrap">
+                    {/*
+                      2026-11-20 W16：配置行右键菜单（复用左栏分组右键的 Dropdown contextMenu 范式）。
+                      行内按钮只有「打开」——想在群里报一条配置（dataId / 三段坐标 / 深链）或
+                      顺藤去连接中心查谁在用它，此前只能手抄。四项都是「带走/追查」类动作，
+                      不占行内空间（84px 尾轨已有「与环境对比」）；坐标拼装走 configHitPath
+                      （与内容抽屉「复制路径」同一语言），跳连接中心走 c-q 深链（该页 keyword
+                      参数名，crossModuleNav 既有约定——encodeURIComponent 防 &/# 撕碎查询串）。
+                    */}
+                    <Dropdown
+                      trigger={['contextMenu']}
+                      menu={{
+                        items: [
+                          { key: 'copy-dataid', label: '复制 Data ID' },
+                          { key: 'copy-coord', label: '复制坐标（命名空间/分组/Data ID）' },
+                          { key: 'copy-link', label: '复制该配置链接' },
+                          { key: 'find-connections', label: '在连接中心查此 Data ID' },
+                        ],
+                        onClick: ({ key, domEvent }) => {
+                          domEvent.stopPropagation();
+                          if (key === 'copy-dataid') {
+                            copyToClipboard(entry.dataId, `已复制 Data ID：${entry.dataId}`);
+                          } else if (key === 'copy-coord') {
+                            copyToClipboard(
+                              configHitPath({
+                                namespaceId: activeNamespaceId ?? '',
+                                group: entry.group,
+                                dataId: entry.dataId,
+                              }),
+                              '已复制三段坐标（命名空间/分组/Data ID）',
+                            );
+                          } else if (key === 'copy-link') {
+                            copyToClipboard(entryShareLink(entry), '已复制该配置的链接');
+                          } else if (key === 'find-connections') {
+                            navigateConsoleRoute(`/connections?c-q=${encodeURIComponent(entry.dataId)}`);
+                          }
+                        },
+                      }}
+                    >
                     <button
                       type="button"
                       className="config-center-row"
@@ -2018,6 +2115,7 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                         ) : null}
                       </Space>
                     </button>
+                    </Dropdown>
                     {namespaces.length > 1 ? (
                       <button
                         type="button"
@@ -2031,6 +2129,21 @@ const openConfig = useCallback((entry: ConfigEntry) => {
                 </React.Fragment>
               );
             })}
+          {/*
+            显示更多（2026-11-20 W16，对齐 xns 面板「显示更多」按钮范式）：剩余计数只数
+            被 reveal 截断的数据行（不含折叠组的行——那些的出口是组头展开，不是这里，
+            混了数字会骗人）。样式沿用 xns 同款按钮（config-center-xns-more，内联成形）。
+          */}
+          {revealPlan.hiddenCount > 0 ? (
+            <button
+              type="button"
+              className="config-center-xns-more"
+              onClick={() => setListReveal((current) => current + LIST_REVEAL_STEP)}
+              style={{ display: 'block', width: '100%', padding: '6px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
+            >
+              显示更多（还有 {revealPlan.hiddenCount} 条）
+            </button>
+          ) : null}
         </section>
         </div>
       </div>

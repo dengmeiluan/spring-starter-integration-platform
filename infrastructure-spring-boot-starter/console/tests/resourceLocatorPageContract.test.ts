@@ -1070,6 +1070,13 @@ test('database detail exposes contained tables and parent-database chip navigate
   assert.match(source, /查看全部 \{databaseTables\.total\.toLocaleString\(\)\} 张表/);
   // 同名表跨产品去重（双源注册不重复念名，重名以 ×N 徽标 + tooltip 标注）
   assert.match(source, /dedupeDatabaseTables\(databaseTables\.records\)/);
+  // 2026-11-20 title 小修：Tooltip 恒给表名——单产品也悬停可见全名（此前 title=undefined，
+  // 表名截断时无处看全）；兄弟组说明以「表名：」前缀附后，不再独占或缺失
+  assert.match(
+    source,
+    /title=\{`\$\{link\.name\}\$\{link\.siblingProducts\.length/,
+    '库表链接 Tooltip 未恒给表名（兄弟说明应附后，单产品也要有 title）',
+  );
   // 1.0.15：SCHEMA 详情同享「包含表」（PG 表的父级路径是 schema，库/schema 是 PG 筛选单位）
   assert.match(source, /\['DATABASE', 'SCHEMA'\]\.includes\(detail\.resource\.resourceType\)/);
   // 「所在库」chip 可点：唯一命中直开库详情，多命中退化为列表筛选；
@@ -1210,6 +1217,10 @@ test('多源弹层展示 SPI 来源约定并可复制契约骨架', () => {
   // 摘要行：优先级/条目数/关键字模式与规则数；契约复制不带数据
   assert.match(source, /infra-source-filter-meta/);
   assert.match(source, /infra-source-filter-rule/);
+  // 2026-11-20 title 小修：摘要行 CSS 单行省略，悬停 title 给全串（与显示同串，
+  // 提取 ruleSummary 变量两侧共用，不另编说明）
+  assert.match(source, /const ruleSummary = descriptor \? `P\$\{descriptor\.priority\}/, '摘要串未提取成 ruleSummary 变量');
+  assert.match(source, /infra-source-filter-rule" title=\{ruleSummary\}/, '来源约定摘要缺 title 同串');
   assert.match(source, /descriptor\.contract/);
   assert.match(source, /复制来源约定（不含数据）/);
   assert.match(source, /SOURCE_KEYWORD_MODE_LABEL/);

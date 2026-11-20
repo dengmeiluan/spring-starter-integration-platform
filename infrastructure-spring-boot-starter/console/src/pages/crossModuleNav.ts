@@ -14,6 +14,12 @@ export const RESOURCE_LOCATOR_PATH = '/infrastructure/resource-locator';
  * 故这里只留常量供 from 返回条引用，不必改 shim。
  */
 export const SOURCES_PATH = '/sources';
+/**
+ * 平台链接页（Platform Links）的站内 shim 路径，与 SOURCES_PATH 同形态：壳路由键是
+ * `#/platform-links`（ConsoleApp），不在 HASH_BY_PATH 显式映射表里——shim navigate 的
+ * `#${path}` 兜底恰好落到它。只作 from 返回条引用，不改 shim。
+ */
+export const PLATFORM_LINKS_PATH = '/platform-links';
 
 /**
  * 「新开页签」的跨模块入口共用：把 shim 路径（/infrastructure/xxx?query）落成部署
@@ -320,6 +326,30 @@ export function goConnectionsFromSources(keyword: string, navigate: (path: strin
   });
   const url = search ? `${CONNECTIONS_PATH}?${search}` : CONNECTIONS_PATH;
   // CONNECTIONS_PATH 在 postCrossModuleNavToHost 的 path 白名单内，放行由它统一裁决
+  postCrossModuleNavToHost(url);
+  navigate(url);
+}
+
+/**
+ * 2026-11-20 平台链接→连接中心：卡片此前唯一跳转是 window.open 外链，「这个环境
+ * 还有哪些连接」得自己去连接中心重筛。次级动作出口与 Sources 的 goConnectionsFromSources
+ * 同一条双轨（postMessage 请门户切 tab 透传 query + shim navigate 兜底）。query=env
+ * 裸参（接收端 CONNECTION_URL_FIELDS 认 environments→env）；环境缺省时只带 from 不带
+ * env——跳全量列表而不是空筛。from 固定平台链接页，连接中心来源条可一键返回。
+ * 调用方（PlatformLinkCard）只在卡片自带 environment 时渲染入口，这里的空值降级是
+ * 第二道防线。
+ */
+export function goConnectionsFromPlatformLinks(
+  environment: string | null | undefined,
+  navigate: (path: string) => void,
+): void {
+  const trimmed = (environment ?? '').trim();
+  const search = buildConnectionUrlQuery({
+    ...(trimmed ? { environments: [trimmed] } : {}),
+    from: { path: PLATFORM_LINKS_PATH, label: '平台链接' },
+  });
+  const url = search ? `${CONNECTIONS_PATH}?${search}` : CONNECTIONS_PATH;
+  // 同 goConnectionsFromSources：白名单裁决集中在 postCrossModuleNavToHost
   postCrossModuleNavToHost(url);
   navigate(url);
 }

@@ -11,6 +11,7 @@ import { stripComments } from './helpers/sourceText.ts';
 import {
   buildGroupDiffPlan,
   classifyGroupDiff,
+  filterGroupDiffRows,
   resolveRightOnlyRows,
   suggestRightNamespace,
   summarizeGroupDiff,
@@ -108,6 +109,22 @@ test('相邻环境推断：列表顺序取下一个，末位回退上一个，�
   assert.equal(suggestRightNamespace(['qa', 'prd'], 'dev'), null);
   assert.equal(suggestRightNamespace(['qa'], 'qa'), null);
   assert.equal(suggestRightNamespace(['qa', 'prd'], null), null);
+});
+
+test('只看差异过滤（2026-11-20 W16）：只藏 same，过程态与四类非同终态全保留；关开关原引用返回', () => {
+  // 30 行里 25 行相同是整组对比的常态——「只看差异」藏掉 same（单文件视图的 EQUAL 上下文）
+  const states = ['same', 'same', 'different', 'left-only', 'right-only', 'error', 'pending', 'running'] as const;
+  const rows = states.map((state) => ({ state, dataId: `${state}-x` }));
+  const filtered = filterGroupDiffRows(rows, true);
+  assert.deepEqual(
+    filtered.map((row) => row.state),
+    ['different', 'left-only', 'right-only', 'error', 'pending', 'running'],
+    '只许藏 same——过程态（pending/running）藏了会被读成「被筛掉了」',
+  );
+  // 关开关：返回原引用（渲染层 memo 稳定，不为全量视图复制一份）
+  assert.equal(filterGroupDiffRows(rows, false), rows);
+  // 全 same 的组开开关后为空：由渲染层给「全部相同」提示，不许这里编造行
+  assert.deepEqual(filterGroupDiffRows([{ state: 'same' }], true), []);
 });
 
 // ── 接线契约（读源码文本，先剥注释防「断言注释」） ─────────────────────────

@@ -713,7 +713,8 @@ class McpAdminToolTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> rowFields = (Map<String, Object>) rowSchema.get("properties");
         for (String field : Arrays.asList(
-                "method", "tool", "at", "ok", "ms", "requestId", "ip", "ua", "http")) {
+                "method", "tool", "at", "ok", "ms", "requestId", "ip", "ua", "http",
+                "argsDigest")) {
             assertTrue(rowFields.containsKey(field), "records 行声明缺字段 " + field);
         }
         // 第二支 = call-stats：三份聚合 + 诚实位，聚合行字段与 summarizeBy* 输出键同集

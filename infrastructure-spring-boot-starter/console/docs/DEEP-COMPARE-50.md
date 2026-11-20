@@ -827,3 +827,50 @@ memo 复活。
 - 未做留档(下批候选):客户端 Continue/通义灵码(形态不稳);流程条复刻
   (signal-chain 已承载);平台链接密度切换(低价值);资源页筛选 label 裸枚举
   (运维行话,刻意)。
+
+## 附章六:波3·审计args/配置中心体验/单查/打通补全(R127-R130,2026-11-20)
+
+> 斥候F 五节缺口盘点(全部带锚点)→三工蚁并行(W15 Java/W16 配置中心/W17 MCP+杂项)
+> →Lead 收口(版本漂移+窗口判例三演)。
+
+### R127 [全栈] 审计 argsDigest 全链+三 get 单查 — ✅(W15/W17)
+- McpCallAudit 加 argsDigest:调用参数 JSON ≤512 字符(恰对齐 JDBC VARCHAR(512)),
+  **脱敏先于截断**(敏感键 password/secret/token/apikey/authorization 分隔符归一
+  匹配,值整值打码***/递归 Map+List——截断无论断哪都劈不出半截明文,结构性保证);
+  成功/派发失败/参数层拒绝(-32602)三出口同档落档;存量恒 null 不伪造;JDBC 幂等
+  ALTER(同 credential_scope 判例)。透出 REST /keys/calls+infra_mcp_admin.calls;
+  前端排障包「调用参数」节(着色渲染+复制,JSON parse 失败原样降级,null 不渲染)。
+- infra_connections.get/infra_resources.get/infra_platform_links.get 三单查
+  (定位参数白名单,404→-32602 带原值回显;**connections.get 过 credentialScope
+  裁剪=本批最重要断言**:endpoint-account 档 detailFields 空/揭示位清空)。
+- mvn 3826/0(+29)。
+
+### R128 [布局] 配置中心主列表 reveal+右键双菜单+xns 退出 — ✅(W16)
+- reveal 每批 50(纯函数 revealListRows 三裁决:额度只数数据行/折叠组零额度/
+  额度耗尽整组不出防孤头——组合态单测钉死);导出 CSV 仍吃未截断集(诚实导出)。
+- 配置行右键四项(复制 Data ID/坐标/链接/在连接中心查此——useNavigate 直跳,
+  CDP 真右键实测四项全在);组头行右键复用左栏同一条 Dropdown(工厂函数零新逻辑);
+  坐标复制常驻(去 needle 条件);xns 行点击退出(修「点了没反应」假死);
+  GroupDiffDrawer 只看差异开关(对齐单文件 onlyDiff 范式)。
+
+### R129 [打通] 平台链接→连接+三 title — ✅(W17)
+- goConnectionsFromPlatformLinks(env)(双轨 postMessage 白名单 CONNECTIONS);
+  卡片「看该环境的连接」次级动作(无环境不渲染)。
+- 资源页来源规则摘要 title/库表链接 Tooltip 恒表名/批量栏收起态 tooltip。
+
+### R130 [Java] 配置中心 diff-group+search-content — ✅(W14)
+- diff-group:严格同名配对三组清单(both/leftOnly/rightOnly)+真值计数+字典序前
+  30 截断;不自动逐份 diff(指路 get-configs+diff)。
+- search-content:按内容找配置(改密码/域名场景);keyword 子串大小写不敏感;
+  命中只回坐标+行号+前后 40 字符(中文不劈裂);**密钥行只回坐标不回片段**
+  (误脱敏代价=多点一次 get-config,漏脱敏代价=明文进模型上下文不可逆——方向
+  性裁决);扫描上限 500 份+页护栏 10 页+命中超 pageSize 截断,单份失败计 errors
+  不连坐。mvn 3797/0(+16)。
+
+### 波3收口 — ✅(Lead)
+- 版本漂移修复:发版 bump 漏改 QUICKSTART/README_EN(三文档 2.0.101 残留)——
+  readmeNumbers 守卫连环红,grep -rln 全量清。
+- 窗口判例三演:verify-original-goal 的 Arrays.asList 定位窗口 1000→1600
+  (W14 新动作描述再次推出窗口;断言不变,放宽容的是定位)。
+- 门禁终态:前端 **1827/1826+1跳**/tsc 0/lint 0;后端 **3826/0**(较波2 +45);
+  18 探针/对齐 0 超差/36 图重拍/暗图零白块/CDP 抽验(右键四项真右键/xns 退出)。

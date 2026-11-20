@@ -338,7 +338,9 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     // 2026-11-19：行渲染改吃 visibleEntries（排序视图再过分组筛选；导出 CSV 与它同一份行集）。
     // 钉住派生关系：visibleEntries 必须从 sortedEntries 派生，排序才仍然作用于行渲染与导出
     assert.match(page, /const visibleEntries = useMemo\(\(\) => sortedEntries\.filter/, '所见行集没有从排序视图派生');
-    assert.match(page, /\{visibleEntries\s*[\r\n]/, '行渲染没有吃「排序+筛选」视图');
+    // 2026-11-20 W16：渲染入口再叠 reveal 截断（revealPlan，屏幕分页）——派生链
+    // sortedEntries → visibleEntries → revealPlan，排序语义经由 visibleEntries 仍作用于渲染。
+    assert.match(page, /revealListRows\(visibleEntries, groupClusters, listReveal, collapsedGroups\)/, '行渲染没有从「排序+筛选」视图派生 reveal 行集');
     assert.match(page, /sort: listSort \?\? undefined/, '排序态没有写 URL 深链（cc-sort）');
   });
 }

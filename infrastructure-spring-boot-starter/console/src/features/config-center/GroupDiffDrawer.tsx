@@ -7,6 +7,7 @@ import { softBreakPoints } from './softBreak';
 import {
   buildGroupDiffPlan,
   classifyGroupDiff,
+  filterGroupDiffRows,
   resolveRightOnlyRows,
   suggestRightNamespace,
   summarizeGroupDiff,
@@ -215,6 +216,17 @@ export default function GroupDiffDrawer({
   }, []);
 
   const summary = useMemo(() => summarizeGroupDiff(rows), [rows]);
+  /*
+   * 只看差异（2026-11-20 W16，对齐单文件 ConfigDiffDrawer 的 onlyDiff 开关范式）：
+   * 整组对比常见「30 行里 25 行相同」，发版核对只关心 差异/仅一侧/失败——开关隐藏
+   * 「相同」行（过滤规则在纯函数 filterGroupDiffRows，有单测；过程态保留）。
+   * 记忆**会话级**：useState 不落库、也不进 open 重置 effect——同一会话连续对比几组
+   * 时偏好保留，关页即弃（对齐单文件抽屉 onlyDiff 的取舍）。
+   */
+  const [onlyDiff, setOnlyDiff] = useState(false);
+  const visibleRows = useMemo(() => filterGroupDiffRows(rows, onlyDiff), [rows, onlyDiff]);
+  /** 差异行数（按钮角标）：四类非 same 终态之和，与顶部 KPI 同源。 */
+  const diffRowCount = summary.different + summary.leftOnly + summary.rightOnly + summary.error;
   /** 进度按左侧项计（右侧候选不调 API，不该占进度分母）。 */
   const leftRows = useMemo(() => rows.filter((row) => row.origin === 'left'), [rows]);
   const settled = leftRows.filter((row) => row.state !== 'pending' && row.state !== 'running').length;
@@ -238,10 +250,22 @@ export default function GroupDiffDrawer({
       destroyOnHidden
       title={group ? `整组对比 · ${group}` : '整组对比'}
       extra={rows.length ? (
-        <Typography.Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-          相同 {summary.same} · 差异 {summary.different} · 仅左 {summary.leftOnly} · 仅右 {summary.rightOnly}
-          {summary.error ? ` · 失败 ${summary.error}` : ''}
-        </Typography.Text>
+        <Space size={8}>
+          <Typography.Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+            相同 {summary.same} · 差异 {summary.different} · 仅左 {summary.leftOnly} · 仅右 {summary.rightOnly}
+            {summary.error ? ` · 失败 ${summary.error}` : ''}
+          </Typography.Text>
+          {/* 只看差异（W16）：对齐单文件对比的 onlyDiff 开关形态（type/aria-pressed 同款） */}
+          <Button
+            size="small"
+            type={onlyDiff ? 'primary' : 'default'}
+            onClick={() => setOnlyDiff((prev) => !prev)}
+            aria-pressed={onlyDiff}
+            title="隐藏「相同」行，只看 差异 / 仅一侧 / 失败 的行（过程态保留）"
+          >
+            只看差异（{diffRowCount}）
+          </Button>
+        </Space>
       ) : null}
     >
       <div
@@ -332,7 +356,7 @@ export default function GroupDiffDrawer({
             <span>详情</span>
           </div>
           <div className="cc-groupdiff-body">
-            {rows.map((row) => (
+            {visibleRows.map((row) => (
               <div key={row.dataId} className="cc-groupdiff-row" data-state={row.state}>
                 <span className="cc-groupdiff-dataid" title={row.dataId}>
                   {softBreakPoints(row.dataId).map((part, partIndex) => (
@@ -358,6 +382,12 @@ export default function GroupDiffDrawer({
                 </span>
               </div>
             ))}
+            {/* 只看差异过滤后全空：已比出的行全部相同——如实说，不渲染成空表格让人猜 */}
+            {onlyDiff && visibleRows.length === 0 ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '6px 0' }}>
+                已比出的行全部相同，没有差异行——关闭「只看差异」查看全表。
+              </Typography.Text>
+            ) : null}
           </div>
         </div>
       ) : truncation && !listFailed ? (

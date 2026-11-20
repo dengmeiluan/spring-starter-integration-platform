@@ -765,6 +765,9 @@ public class McpKeyService {
                 row.put("keyId", record.getId());
                 row.put("keyName", record.getName());
                 row.put("owner", record.getOwner());
+                // 2026-11-20：回落路径的行也带 argsDigest 键（null）——REST 面的行形状
+                // 按同一份 toMap 契约稳定，前端不必按 source 分支取字段。
+                row.put("argsDigest", null);
                 rows.add(row);
             }
         }

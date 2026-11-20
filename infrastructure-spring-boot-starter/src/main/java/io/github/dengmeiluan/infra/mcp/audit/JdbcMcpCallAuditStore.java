@@ -55,16 +55,17 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
             + "origin VARCHAR(160),"
             + "transport VARCHAR(32),"
             + "key_id VARCHAR(64),"
-            + "key_name VARCHAR(128)"
+            + "key_name VARCHAR(128),"
+            + "args_digest VARCHAR(512)"
             + ")";
 
     private static final String INSERT_SQL = "INSERT INTO " + TABLE
             + " (id, method, tool, at_ms, ok, ms, billable, request_id, ip, remote_ip, ua, http,"
-            + " origin, transport, key_id, key_name)"
-            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+            + " origin, transport, key_id, key_name, args_digest)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
     private static final String SELECT_COLUMNS = "SELECT method, tool, at_ms, ok, ms, billable,"
-            + " request_id, ip, remote_ip, ua, http, origin, transport, key_id, key_name"
+            + " request_id, ip, remote_ip, ua, http, origin, transport, key_id, key_name, args_digest"
             + " FROM " + TABLE;
 
     private final JdbcTemplate jdbc;
@@ -85,6 +86,24 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
             // MySQL 8 无 IF NOT EXISTS 语法：缺索引只影响面板拉取的排序性能，不影响正确性
             log.debug("[Infrastructure] infra_mcp_call 索引创建跳过（方言不支持 IF NOT EXISTS）：{}",
                     ex.getMessage());
+        }
+        try {
+            // 2026-11-20 加列（argsDigest 参数留档）：CREATE TABLE IF NOT EXISTS 不会给
+            // **已存在**的旧表补列，没这列的旧表会让 INSERT 整体失败——而失败被
+            // Recorder 吞掉只 WARN，等于升级后审计静默全丢（最难发现的那种）。
+            // 新表（DDL 已含该列）这里报「列已存在」属预期幂等走 debug；
+            // 其余（账号无 ALTER 权限/方言拒绝）升 warn 留线索，判例同 JdbcMcpKeyStore。
+            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN args_digest VARCHAR(512)");
+        } catch (RuntimeException ex) {
+            String message = ex.getMessage() == null ? "" : ex.getMessage();
+            boolean alreadyExists = message.contains("already exists")
+                    || message.contains("已存在") || message.contains("duplicate column");
+            if (alreadyExists) {
+                log.debug("[Infrastructure] infra_mcp_call 补列 args_digest 跳过（列已存在）：{}", message);
+            } else {
+                log.warn("[Infrastructure] infra_mcp_call 补列 args_digest 失败（参数留档字段可能"
+                        + "不可用，写入该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", message);
+            }
         }
     }
 
@@ -112,7 +131,8 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
                 record.getOrigin(),
                 record.getTransport(),
                 record.getKeyId(),
-                record.getKeyName()
+                record.getKeyName(),
+                record.getArgsDigest()
         });
     }
 
@@ -172,6 +192,7 @@ public class JdbcMcpCallAuditStore implements McpCallAuditStore {
         record.setTransport(rs.getString("transport"));
         record.setKeyId(rs.getString("key_id"));
         record.setKeyName(rs.getString("key_name"));
+        record.setArgsDigest(rs.getString("args_digest"));
         return record;
     }
 

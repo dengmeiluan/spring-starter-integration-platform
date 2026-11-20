@@ -148,7 +148,11 @@ class McpKeyCallsAuditTest {
                 .andExpect(jsonPath("$.data.count").value(2))
                 .andExpect(jsonPath("$.data.durable").value(false))
                 .andExpect(jsonPath("$.data.calls[0].method").value("tools/call"))
-                .andExpect(jsonPath("$.data.calls[0].requestId").value("req-1700000001000"));
+                .andExpect(jsonPath("$.data.calls[0].requestId").value("req-1700000001000"))
+                // 2026-11-20：argsDigest 读面透出（append 夹具不设该字段＝存量形态）——
+                // null 诚实，不伪造空串
+                .andExpect(jsonPath("$.data.calls[0].argsDigest").value(
+                        org.hamcrest.Matchers.nullValue()));
     }
 
     @Test
