@@ -284,7 +284,8 @@ test('规则字段名补等宽：sources-rule-field 显式 mono（机器字段�
 });
 
 test('Sources→连接中心两个入口都走 goConnectionsFromSources（统一出口，勿私拼 URL）', () => {
-  assert.match(page, /import \{ goConnectionsFromSources \} from '\.\/crossModuleNav';/, '缺统一跳转出口');
+  // 2026-11-21 起同文件还有 →资源中心出口（goResourceLocatorFromSources），import 合并同源
+  assert.match(page, /import \{ goConnectionsFromSources, goResourceLocatorFromSources \} from '\.\/crossModuleNav';/, '缺统一跳转出口');
   assert.match(page, /goConnectionsFromSources\(keyword, navigate\);/, '出口没接 postMessage+navigate 双轨 helper');
   // 规则项入口：折叠态/平铺态两个消费点都接 lookupConnections
   assert.equal((page.match(/onLookup=\{lookupConnections\}/g) || []).length, 2, '规则列表两个分支都要接 onLookup');

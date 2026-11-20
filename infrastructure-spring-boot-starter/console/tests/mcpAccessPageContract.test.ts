@@ -2314,8 +2314,9 @@ test('W8：02 工具目录分栏可拖——手柄 separator 全套 + 变量下�
   assert.match(page, /'--mcp-tools-w': `\$\{toolsWidth\}px`/, 'JSX 没有下发详情栏宽度变量');
   // 窄档（≤1024 单列）手柄必须藏：02 复用 .mcp-inspector-handle 的既有藏柄规则
   assert.match(css, /\.mcp-inspector-handle \{ display: none; \}/, '窄档没有藏分栏手柄（02/04 共用此规则）');
-  // 03 客户端分栏不吃这把变量（那是另一处面板，锁死比例是既有裁决）
-  assert.match(css, /\.mcp-split-clients \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.5fr\); \}/, '03 客户端分栏模板被误改');
+  // 03 客户端分栏变量化（2026-11-21 波6 W-MCP-A 改约：用户令「可拉伸」推翻锁死比例
+  // 旧裁决；并回原行后与 02 工具分栏同款——变量默认值声明在 CSS 组件层 + 6px 手柄列）
+  assert.match(css, /\.mcp-split-clients \{ --mcp-clients-w: 640px; grid-template-columns: minmax\(0, 1fr\) 6px var\(--mcp-clients-w\); \}/, '03 客户端分栏模板没有变量化（或缺 6px 手柄列）');
 });
 
 test('凭据口径四档：控件/文案/徽标/透传/预填五处齐备（2026-11-20 credentialScope）', () => {

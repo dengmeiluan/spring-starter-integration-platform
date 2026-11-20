@@ -646,6 +646,22 @@ const clampAuditColWidth = (width: number) =>
  */
 const KEY_COL_DEFAULT_WIDTHS = [160, 120];
 
+/*
+ * 2026-11-21 W6 批2（审计→带参重放）：深链 mcp-args 的 URL 长度上限。
+ * argsDigest 本身 ≤512 字符（服务端打码口径），encodeURIComponent 后最坏 ~1.5k，
+ * 正常不会触线；上限是给「手改留档/未来放宽口径」的诚实降级防线：超线截断 +
+ * 黄条提示手动粘贴，绝不静默丢尾（截断的 JSON 一定不是发请求的人想要的参数）。
+ * 常量在模块层的原因同 AUDIT_COL_*（useCallback 依赖数组不吃每次重建的字面量）。
+ */
+const REPLAY_ARGS_URL_LIMIT = 2000;
+
+/*
+ * 2026-11-21 W6 批2：资源模板串折叠阈值——≥3 个模板的 join(' · ') 单行不可收起，
+ * 折叠为「N 个模板」details/summary（SourcesPage 规则折叠 ≥5 同范式，本页模板更稀疏
+ * 取 3）。1~2 个仍单行直出：折叠一颗模板的收益抵不过一次点击。
+ */
+const RESOURCE_TEMPLATE_COLLAPSE_THRESHOLD = 3;
+
 export default function McpAccessPage() {
   const canView = useAuthStore((state) => state.permissions.includes(VIEW_PERMISSION));
   // 权限串裁决按钮可见性：没权限就不渲染，而不是让人点了再吃 403。
@@ -847,6 +863,165 @@ export default function McpAccessPage() {
     const delta = event.key === 'ArrowLeft' ? step : -step;
     setToolsWidth(Math.min(TOOLS_MAX_WIDTH, Math.max(TOOLS_MIN_WIDTH, toolsWidth + delta)));
   }, [toolsWidth]);
+
+  /*
+   * 2026-11-21 W6 批1（用户实报「无法拉伸」收尾）：三处仍写死比例的硬分栏补拖宽手柄——
+   * 01 总览（三接入面矩阵 / 连接体检，原 1.65fr/1fr）、02 资源面/提示词面（原两栏等宽）、
+   * 03 客户端矩阵/详情（原 1fr/1.5fr）。全套照 mcp-split-tools 范式：右栏宽经 CSS 变量
+   * 下发、两栏间 6px 手柄列（复用 .mcp-inspector-handle 几何）、双击复位、键盘 ←/→
+   * ±16 / Shift ±48（栏宽尺度同 tools 档）、宽度记忆 localStorage（键待 Lead 补登记
+   * prefsKeys，同 keyView 「Lead 补记」先例）、≤1024 单列降级由 CSS 藏柄。
+   * 默认值 = 原 fr 档在常见宿主宽（stage ~1060px）下的取整：01 右栏 1/(1.65+1)≈400、
+   * 02 等宽 1:1≈540、03 右栏 1.5/(1+1.5)≈640。
+   */
+  const OVERVIEW_SPLIT_DEFAULT_WIDTH = 400;
+  const OVERVIEW_SPLIT_MIN_WIDTH = 280;
+  const OVERVIEW_SPLIT_MAX_WIDTH = 720;
+  const overviewSplitWidthPrefKey = 'infra.mcp.overviewSplitWidth.v1';
+  const [overviewSplitWidth, setOverviewSplitWidth] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem(overviewSplitWidthPrefKey));
+      return Number.isFinite(raw) && raw >= OVERVIEW_SPLIT_MIN_WIDTH && raw <= OVERVIEW_SPLIT_MAX_WIDTH ? Math.round(raw) : OVERVIEW_SPLIT_DEFAULT_WIDTH;
+    } catch {
+      return OVERVIEW_SPLIT_DEFAULT_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(overviewSplitWidthPrefKey, String(overviewSplitWidth));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [overviewSplitWidth]);
+  const startOverviewSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = overviewSplitWidth;
+    const onMove = (move: MouseEvent) => {
+      // 体检栏在右：手柄向左拖（x 减小）才是加宽——与检查器/工具详情同向，
+      // 「拖动方向 = 分隔线移动方向」的直觉各手柄一致。
+      const next = Math.min(OVERVIEW_SPLIT_MAX_WIDTH, Math.max(OVERVIEW_SPLIT_MIN_WIDTH, Math.round(startWidth - (move.clientX - startX))));
+      setOverviewSplitWidth(next);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [overviewSplitWidth]);
+  const onOverviewSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+    // 键盘与拖拽同向（← = 手柄左移 = 体检栏加宽）；Home 复位 400（与双击同语义）；
+    // 钳制复用同一对常量，不许键盘路径另写一套边界——两套边界迟早漂移。
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setOverviewSplitWidth(OVERVIEW_SPLIT_DEFAULT_WIDTH);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+    event.preventDefault();
+    const step = event.shiftKey ? 48 : 16;
+    const delta = event.key === 'ArrowLeft' ? step : -step;
+    setOverviewSplitWidth(Math.min(OVERVIEW_SPLIT_MAX_WIDTH, Math.max(OVERVIEW_SPLIT_MIN_WIDTH, overviewSplitWidth + delta)));
+  }, [overviewSplitWidth]);
+
+  const CLIENTS_SPLIT_DEFAULT_WIDTH = 640;
+  const CLIENTS_SPLIT_MIN_WIDTH = 400;
+  const CLIENTS_SPLIT_MAX_WIDTH = 960;
+  const clientsSplitWidthPrefKey = 'infra.mcp.clientsSplitWidth.v1';
+  const [clientsSplitWidth, setClientsSplitWidth] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem(clientsSplitWidthPrefKey));
+      return Number.isFinite(raw) && raw >= CLIENTS_SPLIT_MIN_WIDTH && raw <= CLIENTS_SPLIT_MAX_WIDTH ? Math.round(raw) : CLIENTS_SPLIT_DEFAULT_WIDTH;
+    } catch {
+      return CLIENTS_SPLIT_DEFAULT_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(clientsSplitWidthPrefKey, String(clientsSplitWidth));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [clientsSplitWidth]);
+  const startClientsSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = clientsSplitWidth;
+    const onMove = (move: MouseEvent) => {
+      // 详情栏在右：手柄向左拖（x 减小）才是加宽——与检查器/工具详情同向。
+      const next = Math.min(CLIENTS_SPLIT_MAX_WIDTH, Math.max(CLIENTS_SPLIT_MIN_WIDTH, Math.round(startWidth - (move.clientX - startX))));
+      setClientsSplitWidth(next);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [clientsSplitWidth]);
+  const onClientsSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+    // 键盘与拖拽同向（← = 手柄左移 = 详情栏加宽）；Home 复位 640（与双击同语义）。
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setClientsSplitWidth(CLIENTS_SPLIT_DEFAULT_WIDTH);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+    event.preventDefault();
+    const step = event.shiftKey ? 48 : 16;
+    const delta = event.key === 'ArrowLeft' ? step : -step;
+    setClientsSplitWidth(Math.min(CLIENTS_SPLIT_MAX_WIDTH, Math.max(CLIENTS_SPLIT_MIN_WIDTH, clientsSplitWidth + delta)));
+  }, [clientsSplitWidth]);
+
+  const SURFACE_SPLIT_DEFAULT_WIDTH = 540;
+  const SURFACE_SPLIT_MIN_WIDTH = 300;
+  const SURFACE_SPLIT_MAX_WIDTH = 860;
+  const surfaceSplitWidthPrefKey = 'infra.mcp.surfaceSplitWidth.v1';
+  const [surfaceSplitWidth, setSurfaceSplitWidth] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem(surfaceSplitWidthPrefKey));
+      return Number.isFinite(raw) && raw >= SURFACE_SPLIT_MIN_WIDTH && raw <= SURFACE_SPLIT_MAX_WIDTH ? Math.round(raw) : SURFACE_SPLIT_DEFAULT_WIDTH;
+    } catch {
+      return SURFACE_SPLIT_DEFAULT_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(surfaceSplitWidthPrefKey, String(surfaceSplitWidth));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [surfaceSplitWidth]);
+  const startSurfaceSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = surfaceSplitWidth;
+    const onMove = (move: MouseEvent) => {
+      // 提示词面在右：手柄向左拖（x 减小）才是加宽——与另两条右栏手柄同向。
+      const next = Math.min(SURFACE_SPLIT_MAX_WIDTH, Math.max(SURFACE_SPLIT_MIN_WIDTH, Math.round(startWidth - (move.clientX - startX))));
+      setSurfaceSplitWidth(next);
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [surfaceSplitWidth]);
+  const onSurfaceSplitKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+    // 键盘与拖拽同向（← = 手柄左移 = 提示词面加宽）；Home 复位 540（与双击同语义）。
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setSurfaceSplitWidth(SURFACE_SPLIT_DEFAULT_WIDTH);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+    event.preventDefault();
+    const step = event.shiftKey ? 48 : 16;
+    const delta = event.key === 'ArrowLeft' ? step : -step;
+    setSurfaceSplitWidth(Math.min(SURFACE_SPLIT_MAX_WIDTH, Math.max(SURFACE_SPLIT_MIN_WIDTH, surfaceSplitWidth + delta)));
+  }, [surfaceSplitWidth]);
 
   const [auditColWidths, setAuditColWidths] = useState<number[]>(() => {
     try {
@@ -1071,6 +1246,15 @@ export default function McpAccessPage() {
    * 只有被点的那一行亮；右侧策略表同步高亮同一动作。
    */
   const [selectedAction, setSelectedAction] = useState<string | null>(null);
+  /*
+   * 2026-11-21 W6 批2：带参重放（05 审计「带参重试」的深链落点状态）。
+   * replayArgs = 02 重放框里的参数 JSON 文本（null = 不在重放态，整块不渲染）；
+   * truncated 标记发送端因 URL 上限截断过，黄条据此提示手动补齐。
+   * 本页不做发请求的试跑（文件头「为什么砍掉工具试跑」的既定裁决不推翻），
+   * 重放 = 可编辑参数 + 生成可复制的 curl 命令，请求由用户在终端自己发。
+   */
+  const [replayArgs, setReplayArgs] = useState<string | null>(null);
+  const [replayArgsTruncated, setReplayArgsTruncated] = useState(false);
   /**
    * 工具清单分批显示（2026-11-19，与 ConfigCenter 的 XNS_REVEAL_STEP 同范式）。
    *
@@ -1635,6 +1819,34 @@ export default function McpAccessPage() {
       params: { name: activeTool?.name ?? 'infra_connections', arguments: { action: picked } },
     };
   }, [activeTool, selectedAction]);
+
+  /*
+   * 2026-11-21 W6 批2：重放命令（带参重放的出口）。参数框内容是合法 JSON 对象时，
+   * 生成「可复制的 curl」——本页不发请求（文件头「为什么砍掉工具试跑」的既定裁决），
+   * 命令复制后在终端执行，试错留档由审计如实记录。非法 JSON / 非对象（数组、裸值）
+   * 返回 null：表单落行内错误而不是替用户猜一个形状。
+   * 参数重序列化为压缩单行：TextArea 里的换行缩进进 -d 参数会把命令折成多段。
+   */
+  const replayCommand = useMemo(() => {
+    if (replayArgs === null || !activeTool) {
+      return null;
+    }
+    try {
+      const parsed: unknown = JSON.parse(replayArgs);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        return null;
+      }
+      // -d '...' 是 shell 单引号串：值里的 '（O'Brien 这类）会提前闭合引号串，
+      // 轻则命令折断、重则拼接注入。先按 POSIX 惯例转成 '\''（闭引号+转义引号+重开）
+      // 再拼。endpointUrl 在引号串外且由 origin+path 拼成，无单引号，不在此列。
+      const argumentsJson = JSON.stringify(parsed).replaceAll("'", "'\\''");
+      return 'curl -s -X POST -H "Authorization: Bearer $INFRA_MCP_TOKEN" -H "Content-Type: application/json" '
+        + `-H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",`
+        + `"params":{"name":"${activeTool.name}","arguments":${argumentsJson}}}' ${endpointUrl}`;
+    } catch {
+      return null;
+    }
+  }, [replayArgs, activeTool, endpointUrl]);
 
   /*
    * 2026-11-20 inputSchema 消费（前端半）：字段未到时返回空数组、整块不渲染
@@ -2321,6 +2533,27 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   }, [navigate]);
 
   /*
+   * 2026-11-21 W6 批2：05 审计「带参重试」（斥候E P0 断链的接回）。
+   * argsDigest 是打码的参数留档，原来只能整块复制再自己拼 curl；现在把原文塞进
+   * /mcp 深链（mcp-tool + mcp-args），落点是 02 的重放框（可编辑补真值 + 生成命令）。
+   * URL 里 JSON 必须 encodeURIComponent；超 2000 字符截断到合法百分号边界（结尾半个
+   * 转义序列会让解码吃进字面 %），带 mcp-args-trunc=1 让黄条如实说明「被截过」。
+   * 同页（KeepAlive 不重挂）也走得通：shim navigate 派发 hashchange，深链消费体
+   * 在 hashchange 里补吃（见 consumeMcpDeepLink 注释）。
+   */
+  const replayCallFromAudit = useCallback((call: McpCallRow) => {
+    const raw = call.argsDigest ?? '';
+    let encoded = encodeURIComponent(raw);
+    let truncated = false;
+    if (encoded.length > REPLAY_ARGS_URL_LIMIT) {
+      encoded = encoded.slice(0, REPLAY_ARGS_URL_LIMIT).replace(/%[0-9A-Fa-f]?$/, '');
+      truncated = true;
+      notify(`参数超过 URL ${REPLAY_ARGS_URL_LIMIT} 字符上限，链接只带前一部分：请在 02 重放框手动补齐（本行「复制参数」可取完整 JSON）`, { tone: 'warning' });
+    }
+    navigate(`/mcp?mcp-tool=${encodeURIComponent(call.tool || '')}&mcp-args=${encoded}${truncated ? '&mcp-args-trunc=1' : ''}`);
+  }, [navigate]);
+
+  /*
    * 2026-11-20 板块打通的 URL 深链**接收端**：外部（文档 / 工单 / 其它控制台页）用
    * `navigate('/mcp?mcp-tab=tools&mcp-tool=infra_resources')` 直达某台 / 某工具 / 某密钥。
    *
@@ -2349,11 +2582,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
    */
   const deepLinkConsumedRef = useRef(false);
   const pendingDeepKeyRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (deepLinkConsumedRef.current) {
-      return;
-    }
-    deepLinkConsumedRef.current = true;
+  /*
+   * 2026-11-21 W6 批2：消费体抽成 useCallback——同页深链重放（05「带参重试」navigate
+   * 到 /mcp?mcp-tool=…&mcp-args=…）时本页因 KeepAlive 不重挂载，挂载 effect 不会再跑；
+   * shim navigate 固定派发 hashchange，在 hashchange 里补一次消费即可。消费体吃完即清
+   * mcp-*（清理走 replaceState，不触发 hashchange），不会循环触发。
+   */
+  const consumeMcpDeepLink = useCallback(() => {
     const search = window.location.search;
     if (!search) {
       return;
@@ -2366,10 +2601,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       // search 是别人的（cc-* 等跨页残留）：既不消费，也不改写。
       return;
     }
-    // 无论参数认不认，mcp-* 三键都要清掉：非法值留在 search 里，每次刷新都会重放一遍。
+    const argsParam = params.get('mcp-args');
+    const argsTruncated = params.get('mcp-args-trunc') === '1';
+    // 无论参数认不认，mcp-* 各键都要清掉：非法值留在 search 里，每次刷新都会重放一遍。
     params.delete('mcp-tab');
     params.delete('mcp-tool');
     params.delete('mcp-key');
+    params.delete('mcp-args');
+    params.delete('mcp-args-trunc');
     const nextSearch = params.toString();
     window.history.replaceState(
       null,
@@ -2390,7 +2629,27 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     if (keyParam) {
       pendingDeepKeyRef.current = keyParam;
     }
+    // 带参重放（W6 批2）：mcp-args 只与 mcp-tool 同行——没有工具名的重放没有落点，
+    // 整段忽略（与 mcp-tab 非法值整段忽略同一裁决；键仍已被上面清掉，刷新不会重放）。
+    if (argsParam !== null && toolParam) {
+      setReplayArgs(argsParam);
+      setReplayArgsTruncated(argsTruncated);
+    }
   }, []);
+  useEffect(() => {
+    if (deepLinkConsumedRef.current) {
+      return;
+    }
+    deepLinkConsumedRef.current = true;
+    consumeMcpDeepLink();
+    // consumeMcpDeepLink 是 useCallback([]) 的稳定引用，挂载语义与原一次性 effect 等价。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const onDeepLinkHashChange = () => consumeMcpDeepLink();
+    window.addEventListener('hashchange', onDeepLinkHashChange);
+    return () => window.removeEventListener('hashchange', onDeepLinkHashChange);
+  }, [consumeMcpDeepLink]);
   useEffect(() => {
     const keyId = pendingDeepKeyRef.current;
     // 台账没回来（或明确失败）前不消费：keys.some 需要真台账；失败时留 ref 等手动
@@ -2761,7 +3020,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             ) : null}
           </div>
         ) : null}
-        <div className="mcp-split">
+        {/*
+          W6 批1：01 总览分栏（矩阵/体检）右栏宽经 CSS 变量下发（原 1.65fr/1fr 锁死），
+          两栏间 6px 手柄列（复用 .mcp-inspector-handle 几何），变量纪律同 --mcp-tools-w。
+        */}
+        <div
+          className="mcp-split"
+          style={{ '--mcp-overview-w': `${overviewSplitWidth}px` } as React.CSSProperties}
+        >
           <section className="mcp-card" aria-label="三接入面矩阵">
             <div className="mcp-card-head">
               <span className="mcp-eyebrow">SURFACES</span>
@@ -2810,6 +3076,21 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               />
             ) : null}
           </section>
+
+          <div
+            className="mcp-inspector-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整体检栏宽度，双击恢复默认"
+            title="拖拽调整宽度；双击恢复 400px"
+            tabIndex={0}
+            aria-valuemin={OVERVIEW_SPLIT_MIN_WIDTH}
+            aria-valuemax={OVERVIEW_SPLIT_MAX_WIDTH}
+            aria-valuenow={overviewSplitWidth}
+            onMouseDown={startOverviewSplitResize}
+            onDoubleClick={() => setOverviewSplitWidth(OVERVIEW_SPLIT_DEFAULT_WIDTH)}
+            onKeyDown={onOverviewSplitKeyDown}
+          />
 
           <aside className="mcp-card" aria-label="连接体检">
             <div className="mcp-card-head">
@@ -3048,7 +3329,30 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
   // ─────────────────────────── 渲染：02 工具目录 ────────────────────────────
 
-  const renderTools = () => (
+  const renderTools = () => {
+    /*
+     * W6 批2：模板说明段抽成局部件——<3 个模板单行直出；≥3 个折叠进 details（SourcesPage
+     * 规则折叠同范式），展开态复用同一段内容（折叠只改壳，串与复制钮只有一份）。
+     */
+    const templateNote = (
+      <p className="mcp-note">
+        模板：{resourceTemplates.map((template) => template.uriTemplate).join(' · ')}
+        {' '}——带变量的地址只能走 <code>resources/templates/list</code>，不能当具体资源读。
+        {' '}
+        <button
+          type="button"
+          className="mcp-link-button"
+          aria-label="复制全部资源模板地址"
+          onClick={() => void copyText(
+            resourceTemplates.map((template) => template.uriTemplate).join('\n'),
+            '资源模板地址',
+          )}
+        >
+          复制模板
+        </button>
+      </p>
+    );
+    return (
     <div className="mcp-stage-body">
       {/* W8：详情栏宽经 CSS 变量下发（变量纪律同 --mcp-inspector-w——不能内联
           gridTemplateColumns，那会压过 ≤1024 媒体查询的单列降级）。 */}
@@ -3219,6 +3523,60 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   </Button>
                 ) : null}
               </div>
+              {/*
+                W6 批2：带参重放（05 审计「带参重试」深链的落点）。参数来自审计留档——
+                敏感值已被服务端打码 ***，黄条置顶说明必须手补真值；本页不发请求，
+                出口是「补齐后生成可复制的 curl」。放在详情卡顶部：深链到达的人第一屏
+                就要看到它（606px 宿主内高下放下面等于看不见）。元素直接作 .mcp-card
+                子块排布（同 mcp-audit-detail 的排布语言，零新样式——样式预算见
+                cssStructure 的基线+余量口径）。
+              */}
+              {replayArgs !== null && activeTool ? (
+                <>
+                  <Alert
+                    type="warning"
+                    showIcon
+                    className="mcp-inline-alert"
+                    aria-label="带参重放"
+                    title="参数来自审计留档：敏感值已打码为 ***（需手动补齐真值后再复制命令；本页不发请求，命令由你在终端执行）"
+                  />
+                  {replayArgsTruncated ? (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      className="mcp-inline-alert"
+                      title={`参数超过 URL ${REPLAY_ARGS_URL_LIMIT} 字符上限，此处只带回前一部分——请回 05 审计行「复制参数」取完整 JSON 粘贴补齐`}
+                    />
+                  ) : null}
+                  <Input.TextArea
+                    aria-label="重放调用参数(JSON 对象,可编辑)"
+                    value={replayArgs}
+                    onChange={(event) => setReplayArgs(event.target.value)}
+                    rows={4}
+                  />
+                  {replayCommand ? (
+                    <code className="mcp-command-code">{replayCommand}</code>
+                  ) : (
+                    <p className="mcp-field-error">当前参数不是合法的 JSON 对象，修正后自动生成重放命令。</p>
+                  )}
+                  <div className="mcp-actions-row">
+                    <Button
+                      size="small"
+                      disabled={!replayCommand}
+                      onClick={() => void copyText(replayCommand || '', '重放命令')}
+                    >
+                      复制重放命令
+                    </Button>
+                    {/* 收起重放 = 退出重放态：清空而不是留着半份打码参数，下次深链重新预填。 */}
+                    <Button
+                      size="small"
+                      onClick={() => { setReplayArgs(null); setReplayArgsTruncated(false); }}
+                    >
+                      收起重放
+                    </Button>
+                  </div>
+                </>
+              ) : null}
               <div className="mcp-table" role="table" aria-label="动作策略">
                 <div className="mcp-table-row is-head mcp-table-row-3" role="row">
                   <span role="columnheader">动作</span>
@@ -3323,8 +3681,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         资源与提示词（P3）：docs/MCP.md §8.1 的 IA 里，02 工具目录回答的是
         「它们能调用什么」——只列 tools 会把这条回答讲一半。资源是可寻址的只读事实，
         提示词是「这个服务擅长回答什么问题」的入口，两者都是客户端会看到的面。
+        W6 批1：右栏（提示词面）宽经 CSS 变量 --mcp-surface-w 下发（默认 540 ≈ 原等宽
+        档在常见宿主宽下的取值），变量纪律同 --mcp-tools-w：≤1024 单列降级照常覆盖。
       */}
-      <div className="mcp-surface-split">
+      <div
+        className="mcp-surface-split"
+        style={{ '--mcp-surface-w': `${surfaceSplitWidth}px` } as React.CSSProperties}
+      >
         <section className="mcp-card" aria-label="资源与提示词">
           <div className="mcp-card-head">
             <span className="mcp-eyebrow">RESOURCES</span>
@@ -3365,24 +3728,40 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </div>
           )}
           {resourceTemplates.length > 0 ? (
-            <p className="mcp-note">
-              模板：{resourceTemplates.map((template) => template.uriTemplate).join(' · ')}
-              {' '}——带变量的地址只能走 <code>resources/templates/list</code>，不能当具体资源读。
-              {' '}
-              <button
-                type="button"
-                className="mcp-link-button"
-                aria-label="复制全部资源模板地址"
-                onClick={() => void copyText(
-                  resourceTemplates.map((template) => template.uriTemplate).join('\n'),
-                  '资源模板地址',
-                )}
-              >
-                复制模板
-              </button>
-            </p>
+            resourceTemplates.length >= RESOURCE_TEMPLATE_COLLAPSE_THRESHOLD ? (
+              /* 2026-11-21 W6 批2：≥3 个模板折叠为「N 个模板」摘要行（details/summary，
+                 无 JS 状态、刷新回默认收起）；单行 join(' · ') 在模板多时是不可收起的
+                 长串。展开态复用 templateNote——完整串与「复制模板」钮都在。 */
+              <details className="mcp-details">
+                <summary className="mcp-details-summary">
+                  模板：{resourceTemplates.length} 个（默认收起，展开查看全部）
+                </summary>
+                <div className="mcp-details-body">{templateNote}</div>
+              </details>
+            ) : (
+              templateNote
+            )
           ) : null}
         </section>
+
+        {/*
+          W6 批1：资源面/提示词面之间的拖宽手柄（原两栏等宽锁死），全套照 .mcp-split-ledger
+          的检查器手柄（role=separator + 双击复位 540 + 键盘路径 onSurfaceSplitKeyDown）。
+        */}
+        <div
+          className="mcp-inspector-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调整提示词面宽度，双击恢复默认"
+          title="拖拽调整宽度；双击恢复 540px"
+          tabIndex={0}
+          aria-valuemin={SURFACE_SPLIT_MIN_WIDTH}
+          aria-valuemax={SURFACE_SPLIT_MAX_WIDTH}
+          aria-valuenow={surfaceSplitWidth}
+          onMouseDown={startSurfaceSplitResize}
+          onDoubleClick={() => setSurfaceSplitWidth(SURFACE_SPLIT_DEFAULT_WIDTH)}
+          onKeyDown={onSurfaceSplitKeyDown}
+        />
 
         <section className="mcp-card" aria-label="提示词面">
           <div className="mcp-card-head">
@@ -3451,7 +3830,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         </section>
       </div>
     </div>
-  );
+    );
+  };
 
   // ─────────────────────────── 渲染：03 客户端接入 ──────────────────────────
 
@@ -3490,7 +3870,16 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         ))}
       </ol>
 
-      <div className="mcp-split mcp-split-clients">
+      {/*
+        W6 批1：客户端矩阵/详情分栏右栏宽经 CSS 变量 --mcp-clients-w 下发（原 1fr/1.5fr
+        锁死）。变量模板现在直接写在 .mcp-split-clients 原行：曾短暂挂在 -resizable
+        附加类上（mcpAccessPageContract:2318 逐字钉着旧比例行），Lead 改约后附加类
+        退役并回原行（见 mcp-tools.css 同注）。
+      */}
+      <div
+        className="mcp-split mcp-split-clients"
+        style={{ '--mcp-clients-w': `${clientsSplitWidth}px` } as React.CSSProperties}
+      >
         <aside className="mcp-card" aria-label="客户端矩阵">
           <div className="mcp-card-head">
             <span className="mcp-eyebrow">CLIENTS</span>
@@ -3556,6 +3945,25 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </p>
           ) : null}
         </aside>
+
+        {/*
+          W6 批1：矩阵/详情之间的拖宽手柄（6px 独立列），全套照 .mcp-split-ledger 的
+          检查器手柄（role=separator + 双击复位 640 + 键盘路径 onClientsSplitKeyDown）。
+        */}
+        <div
+          className="mcp-inspector-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调整客户端详情宽度，双击恢复默认"
+          title="拖拽调整宽度；双击恢复 640px"
+          tabIndex={0}
+          aria-valuemin={CLIENTS_SPLIT_MIN_WIDTH}
+          aria-valuemax={CLIENTS_SPLIT_MAX_WIDTH}
+          aria-valuenow={clientsSplitWidth}
+          onMouseDown={startClientsSplitResize}
+          onDoubleClick={() => setClientsSplitWidth(CLIENTS_SPLIT_DEFAULT_WIDTH)}
+          onKeyDown={onClientsSplitKeyDown}
+        />
 
         <section className="mcp-card" aria-label="客户端详情">
           <div className="mcp-card-head">
@@ -5414,6 +5822,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                             >
                               复制参数
                             </Button>
+                            {/* 2026-11-21 W6 批2：带参重试（斥候E P0 断链）——留档参数原来
+                                只能整块复制再自己拼命令；现在带原文深链去 02 重放框（可编辑
+                                补真值 + 生成 curl）。仅 tools/call 行：别的方法没有
+                                arguments 语义，重放没有落点。 */}
+                            {call.method === 'tools/call' && call.tool ? (
+                              <Button
+                                size="small"
+                                title="带留档参数去 02 工具目录：打码值（***）需在那边补真值，再复制重放命令"
+                                onClick={(event) => { event.stopPropagation(); replayCallFromAudit(call); }}
+                              >
+                                带参重试
+                              </Button>
+                            ) : null}
                           </div>
                           {/* 2026-11-20 打通：infra_connections 的 connectionId/keyword 值渲染为
                               可点链接（跳连接中心带 c-q 检索词）；其它工具/其它参数仍是纯着色文本。

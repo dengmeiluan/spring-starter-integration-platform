@@ -1,5 +1,9 @@
 import { Alert, Button, Drawer, Input, Space, Typography } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
+import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import SemanticTag from '../../components/SemanticTag';
+import { panelCellStyle, panelCellTone } from '../resource-locator/panelCellTone';
+import { formatDuration } from '../../utils/datetime';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Plan2-E1 壳瘦身：Redis Key 探活抽屉（仅测试环境开放），自 ConnectionsPage 拆出。
 // 2.0.53：socketConnected 死 prop 删除——探活走 HTTP（probeRedisKey），断连不影响本抽屉。
@@ -27,11 +31,13 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
     safeEndpointSummary, setProbeElapsedMs, setProbeError, setProbeKey,
     setProbeResult,
   } = props;
+  // 2026-11-21 R117 尾批：抽屉宽度拖拽+记忆（ExportDrawer 同款三行接线；键已登记 prefsKeys）
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.redisProbeDrawer.width.v1');
   return (
     <>
         {/* 2.0.47 无弹窗收尾:最后两个弹窗转右侧抽屉(与预检/刷新同款,点遮罩即关) */}
         <Drawer
-          width="min(520px, 100vw)"
+          width={drawerWidth ?? 'min(520px, 100vw)'}
           title={probeTarget ? `Redis Key 探活：${probeTarget.displayName}` : 'Redis Key 探活'}
           open={Boolean(probeTarget)}
           destroyOnHidden
@@ -51,6 +57,17 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
             </DrawerFooter>
           )}
         >
+          {/* 左缘拖拽手柄：与 ExportDrawer/PlatformLinkEditModal 同款（样式由 detail-drawer.css
+              的 .infra-drawer-resize-handle 提供，ConsoleApp 全局引入），双击恢复默认宽度。 */}
+          <div
+            className="infra-drawer-resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整抽屉宽度，双击恢复默认"
+            title="拖拽调整抽屉宽度；双击恢复默认宽度"
+            onMouseDown={startDrawerResize}
+            onDoubleClick={resetDrawerWidth}
+          />
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Alert
               type="info"
@@ -103,8 +120,18 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
               <div className="connection-redis-probe-result">
                 <Alert type={probePresentation.tone} showIcon title={probePresentation.conclusion} />
                 <dl className="infrastructure-detail-grid">
-                  <div><dt>连通性</dt><dd>{probePresentation.reachableText}</dd></div>
-                  <div><dt>命中 Key 数</dt><dd>{probePresentation.matchedKeys}</dd></div>
+                  <div>
+                    <dt>连通性</dt>
+                    <dd>
+                      {/* R117 尾批：结论行分色——tone 由 redisKeyProbePresentation 按 outcome
+                          裁定（成功 success 绿/失败 error 红/受限 warning），透传 SemanticTag。 */}
+                      <SemanticTag tone={probePresentation.tone}>{probePresentation.reachableText}</SemanticTag>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>命中 Key 数</dt>
+                    <dd><PanelToneText title="命中 Key 数" value={String(probePresentation.matchedKeys)} /></dd>
+                  </div>
                   {/* Key 类型（string/hash/zset…）是机器枚举值，包 <code> 走等宽——原
                       className="infra-mono" 全仓 CSS 无定义（死类），实际渲染正文字体；
                       detail-grid 内 code 已有 --qh-mono 规则（detail-drawer.css）。 */}
@@ -113,8 +140,8 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
                     <div><dt>TTL</dt><dd>{Number(probeResult.ttlSeconds) < 0 ? '永久' : `剩余 ${Number(probeResult.ttlSeconds).toLocaleString()} 秒`}</dd></div>
                   ) : null}
                   <div>
-                    <dt>耗时</dt>
-                    <dd>{probeElapsedMs !== null ? `${probeElapsedMs.toLocaleString()} ms（端到端）` : '—'}</dd>
+                    <dt>耗时（端到端）</dt>
+                    <dd><PanelToneText title="耗时" value={probeElapsedMs !== null ? formatDuration(probeElapsedMs) : '—'} /></dd>
                   </div>
                 </dl>
               </div>
@@ -122,5 +149,25 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
           </Space>
         </Drawer>
     </>
+  );
+}
+
+/* R117 尾批：数值行对齐资源中心 panelCellTone 能力——判据/样式映射走
+   resource-locator 的纯函数（ResourceDetailPanels 同款渲染），本组件不另造口径：
+   数字量值（命中数/耗时）等宽数字+主色，占位符（—）退三级灰。 */
+function PanelToneText({ title, value }: { title: string; value: string }) {
+  const tone = panelCellTone(title, value);
+  const toneStyle = panelCellStyle(tone);
+  return (
+    <Typography.Text
+      strong={toneStyle.strong}
+      type={toneStyle.secondary ? 'secondary' : undefined}
+      style={{
+        ...(toneStyle.fontVariantNumeric ? { fontVariantNumeric: 'tabular-nums' as const } : null),
+        ...(toneStyle.color ? { color: toneStyle.color } : null),
+      }}
+    >
+      {value}
+    </Typography.Text>
   );
 }

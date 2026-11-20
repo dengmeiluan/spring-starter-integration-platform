@@ -20,6 +20,12 @@ export const SOURCES_PATH = '/sources';
  * `#${path}` 兜底恰好落到它。只作 from 返回条引用，不改 shim。
  */
 export const PLATFORM_LINKS_PATH = '/platform-links';
+/**
+ * 服务配置中心页的站内 shim 路径，与 SOURCES_PATH 同形态：壳路由键是
+ * `#/config-center`（ConsoleApp），不在 HASH_BY_PATH 显式映射表里——shim navigate
+ * 的 `#${path}` 兜底恰好落到它。from 返回条引用 + 配置中心跨模块出口的目标路径。
+ */
+export const CONFIG_CENTER_PATH = '/config-center';
 
 /**
  * 「新开页签」的跨模块入口共用：把 shim 路径（/infrastructure/xxx?query）落成部署
@@ -51,8 +57,26 @@ export function postCrossModuleNavToHost(shimUrl: string): boolean {
   const queryStart = shimUrl.indexOf('?');
   const path = queryStart >= 0 ? shimUrl.slice(0, queryStart) : shimUrl;
   const query = queryStart >= 0 ? shimUrl.slice(queryStart + 1) : '';
-  // 只放行三个站内路由，path 白名单与门户侧一致
-  if (![CONNECTIONS_PATH, RESOURCE_LOCATOR_PATH, '/infrastructure/platform-links'].includes(path)) {
+  /*
+   * 只放行站内路由，path 白名单与门户侧一致。2026-11-21 板块信息打通扩列：
+   * 补 /config-center、/sources、/mcp 三项，**推翻**此前「对齐 W3 判例不扩列」的
+   * 历史判断（W3 判例见 ResourceLocatorPage.locationConfigProfileUrl 注释——
+   * 当时配置中心深链只在独立 console 场景用、纯 shim navigate 已够，故刻意不扩列）。
+   * 推翻原因（用户令+场景）：用户令「板块信息打通」后，配置中心/Sources 的跨模块
+   * 出口（配置行→资源中心、配置行→连接中心、来源行→资源中心）在 IAB 嵌入形态下
+   * 必须走 postMessage 请门户切 tab 并透传 query（iframe 内 shim 跳转 query 会丢，
+   * 220 批实测），而 postMessage 的 path 必须过本白名单——不扩列则新动线在门户里
+   * 全部退化为「跳过去但没过滤」。历史判例引用保留（上文），后人可循迹两轮裁决的
+   * 各自前提。门户侧（quotehub AdminLayout infra-console-nav）需同步认这三个 path。
+   */
+  if (![
+    CONNECTIONS_PATH,
+    RESOURCE_LOCATOR_PATH,
+    '/infrastructure/platform-links',
+    CONFIG_CENTER_PATH,
+    SOURCES_PATH,
+    '/mcp',
+  ].includes(path)) {
     return false;
   }
   try {
@@ -151,6 +175,10 @@ const RESOURCE_URL_FIELDS: Array<{
   { key: 'environments', param: 'env' },
   { key: 'productTypes', param: 'product' },
   { key: 'resourceTypes', param: 'type' },
+  // 2026-11-21 板块信息打通：Sources 页「检索此来源资源」动线需要按来源过滤——
+  // 参数名 `source` 对齐接收端 parseLocatorQuery 既已认的键（多源接入动态白名单，
+  // 形状校验 [A-Za-z0-9._-]{1,64}），sourceId（24 位 hex）天然匹配。
+  { key: 'sourceIds', param: 'source' },
 ];
 
 /** 一次最多携带多少个筛选值；超过后其余值丢弃，避免 URL 过长。
@@ -350,6 +378,92 @@ export function goConnectionsFromPlatformLinks(
   });
   const url = search ? `${CONNECTIONS_PATH}?${search}` : CONNECTIONS_PATH;
   // 同 goConnectionsFromSources：白名单裁决集中在 postCrossModuleNavToHost
+  postCrossModuleNavToHost(url);
+  navigate(url);
+}
+
+/*
+ * 2026-11-21 板块信息打通：三条新动线的出口（配置中心↔资源/连接中心、Sources→
+ * 资源中心）。与 goConnectionsFromSources / goConnectionsFromPlatformLinks 同一条
+ * 双轨：postMessage 请门户切 tab 并透传 query + shim navigate 兜底。
+ */
+
+/**
+ * 资源中心 URL 组装（带 from 返回条）：筛选走 serializeResourceQueryForNav
+ * （q/env/product/type/source 裸参，接收端 parseLocatorQuery 全认）；from 过
+ * normalizeFromTarget 同一套安全校验后以裸 `from` 追加——与连接中心的 from 参数
+ * 同名同形。注：资源中心当前不消费 from（parseLocatorQuery 只认筛选白名单键，
+ * from 被忽略、无害），带上是为 URL 自述来路 + 未来资源中心补来源条时零改动可用。
+ */
+function buildResourceLocatorUrl(
+  query: InfrastructureResourceQuery,
+  from: ConnectionNavFrom,
+): string {
+  const params = new URLSearchParams(serializeResourceQueryForNav(query));
+  const safeFrom = normalizeFromTarget(from);
+  if (safeFrom) {
+    params.set('from', JSON.stringify(safeFrom));
+  }
+  const merged = params.toString();
+  return merged ? `${RESOURCE_LOCATOR_PATH}?${merged}` : RESOURCE_LOCATOR_PATH;
+}
+
+/**
+ * 配置中心→资源中心（正反向对称刀）：资源位置行早有「→配置中心」深链
+ * （cc-ns/cc-group/cc-kw），反向缺失——配置行右键补「在资源中心检索」。keyword 取
+ * dataId 原样作 q 子串：*_conn 类配置的 dataId（xxx_conn.properties）即资源目录里
+ * 该位置的连接配置锚点；非连接类配置命不中属预期——入口全行都给（不搞类型判断，
+ * 命中与否由用户在落点自判）。from 固定服务配置页。
+ */
+export function goResourceLocatorFromConfigCenter(
+  dataId: string,
+  navigate: (path: string) => void,
+): void {
+  const keyword = (dataId ?? '').trim();
+  const url = buildResourceLocatorUrl(
+    keyword ? { keyword } : {},
+    { path: CONFIG_CENTER_PATH, label: '服务配置' },
+  );
+  // RESOURCE_LOCATOR_PATH 原本就在 postCrossModuleNavToHost 白名单内
+  postCrossModuleNavToHost(url);
+  navigate(url);
+}
+
+/**
+ * 配置中心→连接中心（规范化收口）：配置行右键「在连接中心查此 Data ID」此前拼裸
+ * `/connections?c-q=`——路径不经 CONNECTIONS_PATH 约定、不带 from 返回条、不走
+ * postMessage 双轨（IAB 嵌入下 iframe shim 跳转 query 会丢）。收口为本文件统一的
+ * 双轨出口；c-q 子串约定与 dataId 取值不变（接收端行为零变化，只补 from）。
+ */
+export function goConnectionsFromConfigCenter(
+  dataId: string,
+  navigate: (path: string) => void,
+): void {
+  const keyword = (dataId ?? '').trim();
+  const search = buildConnectionUrlQuery({
+    ...(keyword ? { keyword } : {}),
+    from: { path: CONFIG_CENTER_PATH, label: '服务配置' },
+  });
+  const url = search ? `${CONNECTIONS_PATH}?${search}` : CONNECTIONS_PATH;
+  postCrossModuleNavToHost(url);
+  navigate(url);
+}
+
+/**
+ * Sources→资源中心：来源行此前只有→连接中心一条出线；「这个来源扫描出了哪些资源」
+ * 是接入方调试 SPI 时的天然问题。sourceIds=该源 id 经 `source` 参数透传（接收端
+ * parseLocatorQuery 的多源动态白名单认，形状校验恰好覆盖 24 位 hex 的 sourceId）。
+ * from 固定 SOURCES_PATH + 「接入与规则」（与 goConnectionsFromSources 同一 label）。
+ */
+export function goResourceLocatorFromSources(
+  sourceId: string,
+  navigate: (path: string) => void,
+): void {
+  const trimmed = (sourceId ?? '').trim();
+  const url = buildResourceLocatorUrl(
+    trimmed ? { sourceIds: [trimmed] } : {},
+    { path: SOURCES_PATH, label: '接入与规则' },
+  );
   postCrossModuleNavToHost(url);
   navigate(url);
 }

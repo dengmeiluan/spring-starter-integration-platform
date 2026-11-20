@@ -120,7 +120,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
 | `infra_connections` | `list`（只读）/ `get`（只读）/ `verification-history`（只读）/ `refresh`（写） | list：`infra:connection:view`；get：`infra:connection:view` + `connectionId`（必填）；verification-history：`infra:connection:view` + `connectionId`（必填）；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果（2026-11-19 起 list 响应带 `nextCursor` 游标，见下方条目；2026-11-20 起 list/refresh 响应带 `credentialScope` 回显本 key 的凭据口径、行内凭据坐标按口径裁剪，见下方「凭据口径」条目）；get（2026-11-20 起接入）按 `connectionId` 单查，返回 `connection` 行 + `credentialScope` 回显——行内凭据坐标与 list **同款口径裁剪**（单查绕过口径即后门），不存在 → `-32602`；verification-history 返回该连接的校验轨迹（records[connectivityStatus/reasonCode/verifiedAt/latencyMs/sourceLabel]，2026-11-20 起接入，与 REST 同源）；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
-| `infra_resources` | `search`（只读）/ `get`（只读）/ `sources`（只读）/ `refresh-single`（写） | search：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `resourceKey`（必填）；sources：`infra:resource-locator:view`（可选 `sourceId` 精确过滤）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；get（2026-11-20 起接入）按 `resourceKey` 单查详情——`resource` 分组行 + `locations` 所在位置 + `structureVariants`/`scanStates`/`capabilities`/`locationHealth`，与资源面 `infra://resources/{resourceKey}` 同一条 `detail` 链，查不到 → `-32602`；sources 返回接入源描述符数组（rules/keywordFields/scanStatus 等 14 字段，解释「资源为何命中/来自哪个源」，2026-11-20 起接入）；refresh-single 触发单资源刷新（access scope 由 key 权限派生） |
+| `infra_resources` | `search`（只读）/ `get`（只读）/ `sources`（只读）/ `table-metadata` `topic-config` `consumer-group-detail` `index-mapping` `detail-panels`（只读，2026-11-21 起接入）/ `refresh-single`（写） | search：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `resourceKey`（必填）；sources：`infra:resource-locator:view`（可选 `sourceId` 精确过滤）；table-metadata：`infra:resource-locator:view` + `resourceKey` + `structureVariantId`（两参必填）；topic-config / consumer-group-detail / index-mapping / detail-panels：`infra:resource-locator:view` + `resourceKey`（必填）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；get（2026-11-20 起接入）按 `resourceKey` 单查详情——`resource` 分组行 + `locations` 所在位置 + `structureVariants`/`scanStates`/`capabilities`/`locationHealth`，与资源面 `infra://resources/{resourceKey}` 同一条 `detail` 链，查不到 → `-32602`；sources 返回接入源描述符数组（rules/keywordFields/scanStatus 等 14 字段，解释「资源为何命中/来自哪个源」，2026-11-20 起接入）；refresh-single 触发单资源刷新（access scope 由 key 权限派生）；资源详情面板族五个只读 action（2026-11-21 起接入，均与 REST `GET /resource-locator/{resourceKey}/…` 同一条 service 链）：table-metadata 返回表结构元数据（columns 列定义/indexes 索引/ddl 完整建表原文/ddlSections PG 附加段，仅 TABLE 资源）；topic-config 返回 TOPIC 配置定义（白名单 KV 文本，仅 TOPIC）；consumer-group-detail 返回消费组快照（state/成员/lag，仅 CONSUMER_GROUP）；index-mapping 返回 ES 索引 mapping（JSON 原文，仅 INDEX）；detail-panels 返回实时元信息面板（sections 三型 kv-table/child-table/metrics）。resourceKey 不存在或资源类型不符 → `-32602`（类型前置校验语义与 REST 400/404 对齐，报文点明各动作的开放类型） |
 | `infra_platform_links` | `list`（只读）/ `get`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `id`（必填）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；get（2026-11-20 起接入）按 `id` 单查，返回行字段同 list——**秘钥面纪律不变**：凭据只有 `hasSecret` 位，明文任何路径取不到，不存在 → `-32602`；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
 | `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff` / `diff-group` / `search-content` / `list-history` / `get-history` / `list-listeners`（全部只读） | `infra:config:view`（十一个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）；`diff-group` **组级跨环境对比**（两侧目录按严格同名 dataId 配对 → `both`/`leftOnly`/`rightOnly` 三组清单+真值计数，各组前 30 条字典序、超出 `truncated=true`；双侧都在的**不自动逐份 diff**——用 `get-configs`+`diff` 逐份，见下方条目）；`search-content` **按内容找配置**（改了密码/域名想知道哪些文件里有：keyword 子串匹配原文、大小写不敏感；命中只回坐标+行号+前后 40 字符片段，**密钥行只回坐标不回片段**；单次扫描上限 500 份、`pageSize` 默认 20 上限 50 超限 `-32602`，见下方条目）；`list-history`/`get-history`（2026-11-20 起接入）**配置变更历史**（Nacos v1 history 端点：`list-history` 回 `nid`/`lastModifiedAt`/`md5` 版本记录分页（`pageSize` 默认 10 上限 100），`get-history` 按 `nid` 取该版本原文——生产环境与 `get-config` 同链脱敏；该端点在数据面上是否开放不确定，**不可用时结构化返回 `{available:false, code:"HISTORY_NOT_AVAILABLE"}`**，须如实转述「该数据面不支持历史查询」，不可当成「没有历史」，与 REST `GET /config-center/history(-content)` 的 409 同源）。；`list-listeners`（2026-11-21 起接入）**监听者查询**——「改了配置哪些实例还没收到」：返回正在订阅该配置的客户端列表（`ip`/`appName`/`agent`/`md5`/`status` 五字段全可空，数据面命名漂移防御性归一），**客户端 md5 与服务端不一致 = 该实例还没收到最新配置**；该端点在数据面上是否开放不确定（v1 listener 形态漂移，GET 405 自动改 POST 表单重试一次），不可用时结构化返回 `{available:false, code:"LISTENER_NOT_AVAILABLE"}`，须如实转述「该数据面不支持监听者查询」，与 REST `GET /config-center/listeners` 的 409 同源。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
@@ -441,6 +441,16 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 # 1) 打印主流客户端配置片段
 node mcp/infra-mcp-cli.mjs install
 
+# 1b) 直接落盘（2026-11-21 波6 W-CLI）：--write 深度合并进既有 mcp.json——
+#     upsert infrastructure 条目、保留其他服务器与顶层键、写回前先生成 .bak-<时间戳> 备份；
+#     JSON 损坏一律拒写（原文件一字节不动）；未设置 INFRA_MCP_TOKEN（或 token 仍是
+#     <YOUR_MCP_TOKEN> 占位符形态）同样拒写——绝不落盘一条永远 401 的死配置，改用 --print 手动粘贴。
+#     JSON 形态均可自动写入（vscode 与 copilot-agent 同为 {servers:…} 可合并形状，
+#     2026-11-21 修正此前对 vscode 的误拒）；拒写 8 家 = generic-http/cherry-studio/jetbrains
+#     （无独立配置文件）+ codex/deepseek-runtime/goose（TOML/YAML）+ stdio-bridge/local-node
+#     （configPath 是可执行本体），拒写时附可粘贴片段
+node mcp/infra-mcp-cli.mjs install cursor --write
+
 # 2) 验证连通性（initialize + tools/list）
 INFRA_MCP_URL=http://127.0.0.1:5602/mcp INFRA_MCP_TOKEN=<token> node mcp/infra-mcp-cli.mjs probe
 
@@ -752,7 +762,9 @@ null 与存量记录一律按 full 解释；JDBC 档落 `infra_mcp_key.credentia
 # 列出客户端 id、配置路径与片段类型
 node mcp/infra-mcp-cli.mjs list --json
 
-# 检查本机命令/官方配置路径；installed 无法可靠判断时返回 null
+# 检查本机命令/官方配置路径；installed 无法可靠判断时返回 null；
+# 2026-11-21 波6 起 detect 同时逐家探测名册声明的 CLI 命令（claude/code/qoder…），
+# JSON 模式每行带 cliFound；未安装不算错误（✗ 如实呈现）
 node mcp/infra-mcp-cli.mjs detect --json
 
 # 真实跑服务卡 + initialize + tools/list；HTTP/JSON-RPC 失败返回非零

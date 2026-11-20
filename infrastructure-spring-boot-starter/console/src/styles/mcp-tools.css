@@ -223,18 +223,18 @@
 .mcp-ui-steps-list { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
 
 /* ===== 双栏：1024 以下降成单列（Inspector 折进台账下方，不做抽屉） ===== */
-.mcp-split { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr); gap: 16px; align-items: start; min-width: 0; }
+/* 2026-11-21 W6 批1：01 总览（默认 400 ≈ 原 1.65/1 档）与 03 矩阵/详情（默认 640 ≈ 原 1.5fr 档）右栏宽经变量下发 + 6px 手柄列（纪律同 --mcp-inspector-w）；03 的变量模板现在直接写在 .mcp-split-clients 原行——曾短暂挂在 -resizable 附加类（mcpAccessPageContract:2318 逐字钉着旧比例行），Lead 改约后附加类退役并回原行。 */
+.mcp-split { --mcp-overview-w: 400px; display: grid; grid-template-columns: minmax(0, 1fr) 6px var(--mcp-overview-w); gap: 16px; align-items: start; min-width: 0; }
 /* 2026-11-20 W8：02 工具目录分栏同刀——右栏（详情）宽经变量下发（默认 560px ≈ 原
    1.5fr 档，JSX 拖拽钳 320~860），两栏间插 6px 手柄列（复用 .mcp-inspector-handle
    几何）。变量纪律同 --mcp-inspector-w：只提供取值，≤1024 单列降级照常覆盖本声明。 */
 .mcp-split-tools { --mcp-tools-w: 560px; grid-template-columns: minmax(0, 1fr) 6px var(--mcp-tools-w); }
-.mcp-split-clients { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+.mcp-split-clients { --mcp-clients-w: 640px; grid-template-columns: minmax(0, 1fr) 6px var(--mcp-clients-w); }
 /* 2026-11-19 刀1：检查器列宽经 CSS 变量下发（默认 320px，JSX 拖拽钳 260~560），两列间插
    6px 手柄列。变量纪律同 --mcp-rail-cols：只提供取值，≤1024 单列降级照常覆盖本声明。 */
 .mcp-split-ledger { --mcp-inspector-w: 320px; grid-template-columns: minmax(0, 1fr) 6px var(--mcp-inspector-w); }
-/* 资源面 / 提示词面：02 工具目录的第三段。两栏等宽——它们是同一层级的两个目录，
-   用 1.65/1 那种「主次」比例会把提示词读成附注。 */
-.mcp-surface-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; min-width: 0; }
+/* 资源面 / 提示词面：02 的第三段。默认 540 ≈ 原两栏等宽档（同级目录不给「主次」比例）；W6 批1 起等宽只是默认值，钳 300~860。 */
+.mcp-surface-split { --mcp-surface-w: 540px; display: grid; grid-template-columns: minmax(0, 1fr) 6px var(--mcp-surface-w); gap: 16px; align-items: start; min-width: 0; }
 .mcp-prompt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px; border-radius: var(--infra-radius-md); }
 .mcp-prompt-row:nth-child(even) { background: var(--qh-row-stripe-bg); }
 .mcp-prompt-row > .mcp-note { grid-column: 1 / -1; }

@@ -33,9 +33,9 @@ test('W16-1：xns 行点击链补 setXnsMode(false)——病根是主列表 hidd
 });
 
 // ── ② 配置行右键菜单 ───────────────────────────────────────────────────────
-test('W16-2：配置行右键菜单四项（复制 dataId / 三段坐标 / 深链 / 连接中心追查）', () => {
-  // 四项 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足）
-  for (const label of ['复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID']) {
+test('W16-2：配置行右键菜单五项（复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索）', () => {
+  // 五项 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足）
+  for (const label of ['复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID', '在资源中心检索此 Data ID']) {
     assert.equal(
       (page.match(new RegExp(`label: '${label}'`, 'g')) ?? []).length,
       1,
@@ -45,18 +45,26 @@ test('W16-2：配置行右键菜单四项（复制 dataId / 三段坐标 / 深�
   // 菜单锚：主列表行（copy-dataid 项），触发方式与处理链必须在同一菜单块里
   const at = page.indexOf(`{ key: 'copy-dataid', label: '复制 Data ID' },`);
   assert.ok(at > 0, '找不到配置行右键菜单块');
-  const slice = page.slice(at - 500, at + 1600);
+  const slice = page.slice(at - 500, at + 1800);
   assert.match(slice, /trigger=\{\['contextMenu'\]\}/, '行右键没有用 contextMenu 触发（左栏范式）');
   // 三段坐标走 configHitPath（与内容抽屉「复制路径」同一语言，空 ns 兜底空串）
   assert.match(slice, /configHitPath\(\{\s*namespaceId: activeNamespaceId \?\? '',/, '坐标拼装没有走 configHitPath（同一语言）');
   // 深链 cc-kw=dataId（与连接中心「查看配置」跳入本页同一契约）
   assert.match(page, /const entryShareLink = useCallback\(\(entry: Pick<ConfigEntry, 'group' \| 'dataId'>\) => \{/, '缺 entryShareLink 深链工厂');
   assert.match(page, /keyword: entry\.dataId,/, '配置深链没有把 dataId 写进 cc-kw');
-  // 跳连接中心：c-q 参数 + encodeURIComponent（dataId 里的 &/# 会撕碎查询串）
+  // 跳连接中心（2026-11-21 裸路径规范化收口）：统一走 crossModuleNav.goConnectionsFromConfigCenter
+  // ——CONNECTIONS_PATH 约定 + from 返回条 + postMessage 双轨；c-q 子串与编码由该出口
+  // 的 URLSearchParams 内建，URL 契约由 crossModuleLinks.test.ts 钉住。
   assert.match(
     slice,
-    /`\/connections\?c-q=\$\{encodeURIComponent\(entry\.dataId\)\}`/,
-    '「在连接中心查此 Data ID」没有走 /connections?c-q= 深链或没做 encodeURIComponent',
+    /goConnectionsFromConfigCenter\(entry\.dataId, navigateConsoleRoute\)/,
+    '「在连接中心查此 Data ID」没有走 goConnectionsFromConfigCenter 统一出口（勿私拼 URL）',
+  );
+  // 反向动线（2026-11-21 板块信息打通）：资源位置行→配置中心深链的对称刀
+  assert.match(
+    slice,
+    /goResourceLocatorFromConfigCenter\(entry\.dataId, navigateConsoleRoute\)/,
+    '「在资源中心检索此 Data ID」没有走 goResourceLocatorFromConfigCenter 统一出口',
   );
 });
 

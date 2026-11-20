@@ -73,6 +73,16 @@ import HealthHeatGrid from './HealthHeatGrid';
 import { CommandPalette } from '../components/CommandPalette';
 import { resourcePaletteGroups } from '../features/resource-locator/resourcePaletteView';
 import SemanticTag from '../components/SemanticTag';
+// 列漏斗（2026-11-21 W-FACET，ES 控制台 BrowserView QRT 列漏斗法则）：四列列头挂
+// 值分布面板，点选即回写主筛选；分布/过滤/回写纯函数在 columnFunnelView.ts
+import { attachColumnFunnels } from '../features/resource-locator/ColumnFunnel';
+import {
+  aggregateArrayFieldDistribution,
+  buildFunnelEntries,
+  RESOURCE_FUNNEL_LABELERS,
+  RESOURCE_FUNNEL_TONES,
+  toggleFunnelValue,
+} from '../features/resource-locator/columnFunnelView';
 import { InlineSearch } from '../components/InlineSearch';
 // 2026-11-19 R49 终审 P2-1 补迁：本页 message.useMessage() 整体迁 notify 单源
 // （ConsoleApp 全局挂载的 NoticeHost 承载）——顶部 message 与 NoticeHost 左下角
@@ -1571,6 +1581,90 @@ export default function ResourceLocatorPage() {
   [copySafeIdentifier, openDetail, query, records, tablePrefs, resourceColumnResize, tableContentWidth, searchActive, searchAppliedKw],
   );
 
+  /* ═══ 列漏斗（2026-11-21 W-FACET，标杆 ES 控制台 BrowserView QRT 列漏斗法则）═══
+     四列（资源类型/产品/环境/结构状态）列头挂值分布面板，点选即回写主筛选——
+     复用 query 既有字段（updateFilter 单口），与工具栏「更多筛选」Select 同状态，
+     不另立筛选模型。数据源（诚实口径，不装全量）：
+     ① resourceType/productType/structureStatus 优先消费 REST catalog-stats
+        （后端 GROUP BY 全量值分布，43k 行不打折）；
+     ② environments 无逐列分布端点（CatalogStats 无该维），恒为「基于当前页」客户端聚合；
+     ③ stats 未返回/加载失败时三列同样降级当前页聚合，面板口径标注同步降级。
+     注：disabled 用 listError 内联判断而非 catalogQueryBlocked——后者定义在本段
+     之后（TDZ：useMemo 回调渲染期同步执行，引用未初始化 const 会 ReferenceError）。 */
+  const funnelPanels = useMemo(() => {
+    const pageRows = (pick: (row: InfrastructureResourceGroupVO) => readonly string[]) => (
+      aggregateArrayFieldDistribution(records, pick)
+    );
+    const typeRows = catalogStats?.typeCounts?.length
+      ? { rows: catalogStats.typeCounts.map((item) => ({ value: item.resourceType, count: item.logicalCount })), scope: 'catalog-stats' as const }
+      : { rows: pageRows((row) => [row.resourceType]), scope: 'current-page' as const };
+    const productRows = catalogStats?.productTypeCounts?.length
+      ? { rows: catalogStats.productTypeCounts.map((item) => ({ value: item.productType, count: item.logicalCount })), scope: 'catalog-stats' as const }
+      : { rows: pageRows((row) => [row.productType]), scope: 'current-page' as const };
+    const structureRows = catalogStats?.structureCounts?.length
+      ? { rows: catalogStats.structureCounts.map((item) => ({ value: item.structureStatus, count: item.logicalCount })), scope: 'catalog-stats' as const }
+      : { rows: pageRows((row) => (row.structureStatus ? [row.structureStatus] : [])), scope: 'current-page' as const };
+    const environmentRows = { rows: pageRows((row) => row.environments ?? []), scope: 'current-page' as const };
+    const funnelDisabled = listError?.kind === 'not-ready';
+    return {
+      resourceType: {
+        label: '资源类型',
+        entries: buildFunnelEntries(typeRows.rows, RESOURCE_FUNNEL_LABELERS.resourceType, RESOURCE_FUNNEL_TONES.resourceType),
+        selected: query.resourceTypes ?? [],
+        scope: typeRows.scope,
+        disabled: funnelDisabled,
+        onToggle: (value: string) => {
+          const next = toggleFunnelValue(query.resourceTypes ?? [], value);
+          updateFilter('resourceTypes', (next.length ? next : undefined) as InfrastructureResourceQuery['resourceTypes']);
+        },
+        onClear: () => updateFilter('resourceTypes', undefined),
+      },
+      productType: {
+        label: '产品',
+        entries: buildFunnelEntries(productRows.rows, RESOURCE_FUNNEL_LABELERS.productType, RESOURCE_FUNNEL_TONES.productType),
+        selected: query.productTypes ?? [],
+        scope: productRows.scope,
+        disabled: funnelDisabled,
+        onToggle: (value: string) => {
+          const next = toggleFunnelValue(query.productTypes ?? [], value);
+          updateFilter('productTypes', (next.length ? next : undefined) as InfrastructureResourceQuery['productTypes']);
+        },
+        onClear: () => updateFilter('productTypes', undefined),
+      },
+      environments: {
+        label: '环境',
+        entries: buildFunnelEntries(environmentRows.rows, RESOURCE_FUNNEL_LABELERS.environment, RESOURCE_FUNNEL_TONES.environment),
+        selected: query.environments ?? [],
+        scope: environmentRows.scope,
+        disabled: funnelDisabled,
+        onToggle: (value: string) => {
+          const next = toggleFunnelValue(query.environments ?? [], value);
+          updateFilter('environments', (next.length ? next : undefined) as InfrastructureResourceQuery['environments']);
+        },
+        onClear: () => updateFilter('environments', undefined),
+      },
+      structureStatus: {
+        label: '结构状态',
+        entries: buildFunnelEntries(structureRows.rows, RESOURCE_FUNNEL_LABELERS.structureStatus, RESOURCE_FUNNEL_TONES.structureStatus),
+        selected: query.structureStatuses ?? [],
+        scope: structureRows.scope,
+        disabled: funnelDisabled,
+        onToggle: (value: string) => {
+          const next = toggleFunnelValue(query.structureStatuses ?? [], value);
+          updateFilter('structureStatuses', (next.length ? next : undefined) as InfrastructureResourceQuery['structureStatuses']);
+        },
+        onClear: () => updateFilter('structureStatuses', undefined),
+      },
+    };
+  }, [records, catalogStats, query.resourceTypes, query.productTypes, query.environments, query.structureStatuses, listError, updateFilter]);
+
+  // 列头注入漏斗钮：只包 title，onHeaderCell（列宽拖拽/键盘）原样穿透——
+  // 下游 visibleColumns → columnsKeyboard 的既有包装层不受影响
+  const funnelColumns = useMemo(
+    () => attachColumnFunnels(columns, funnelPanels),
+    [columns, funnelPanels],
+  );
+
   // 记忆性 #6：列偏好过滤层——条件列（库/Schema）逻辑之上，用户显隐偏好独立生效。
   // 列 key=dataIndex||key，与 RESOURCE_DEFAULT_COLUMNS 一一对应；scroll.x 按过滤后
   // 列宽和动态计算（既有 reduce），隐藏列不产生空横滚。
@@ -1580,7 +1674,7 @@ export default function ResourceLocatorPage() {
     [tablePrefs],
   );
   const visibleColumns = useMemo(() => {
-    const filtered = (columns ?? []).filter((column) => {
+    const filtered = funnelColumns.filter((column) => {
       const key = String((column as { key?: string }).key
         ?? (column as { dataIndex?: string | string[] }).dataIndex ?? '');
       // 不在偏好集合的列（如操作列，结构必显）原样保留
@@ -1603,7 +1697,7 @@ export default function ResourceLocatorPage() {
       }
       return (column as { fixed?: string }).fixed ? column : { ...column, fixed: 'left' as const };
     });
-  }, [columns, visibleColumnKeys, tablePrefs.freezeN, tablePrefs.order]);
+  }, [funnelColumns, visibleColumnKeys, tablePrefs.freezeN, tablePrefs.order]);
   const searchCols = useMemo(
     // 二百四十四批·修复：补 dataIndex fallback——RL 字面量列只有 dataIndex 没有 key，
     // 此前列键全为空串，Ctrl+F 搜索与导出列管道自 238 批起实际不可用（0 命中）

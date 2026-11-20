@@ -47,7 +47,9 @@ import static org.mockito.Mockito.when;
  *       （{@link McpCredentialScope} 非 full）的 key 只要带 {@code infra:config:view} 就能
  *       读到。铁令「密码永不透出 MCP 面」落成纪律：**受限口径视一切命名空间按生产纪律**，
  *       工具面与资源面的配置内容出参一律过 {@code ConfigSecretMasker}（幂等：已打码的
- *       生产内容重复施加零变化）；full 档行为零变化（联调看真值是既定取舍）。</li>
+ *       生产内容重复施加零变化）；full 档行为零变化（联调看真值是既定取舍）。
+ *       2026-11-21 P0 深化：脱敏档位=key 的 credentialScope——meta 档连接坐标
+ *       （host/port/url）也遮蔽，endpoint 档加打账号键，配置面不再旁路连接面裁剪。</li>
  *   <li><b>G6 口径回显补齐</b>：资源面 connections payload / 单连接资源与工具面
  *       infra_session 都要回显 credentialScope——agent 看到 endpointSummary=null 无法
  *       区分「无权看」与「没有」，回显口径是消歧的唯一手段。</li>
@@ -113,7 +115,35 @@ class McpFaceHardeningTest {
         assertTrue(vo.getContent().contains("passwd=******"), "受限档的凭据值必须打码，实际=" + vo.getContent());
         assertFalse(vo.getContent().contains("plain-secret"), "明文密码永不透出 MCP 面");
         assertTrue(vo.isMasked(), "invoker 侧打码后 masked 位必须如实置真，否则读者把打码值当原文");
-        assertTrue(vo.getContent().contains("host=mysql.qa.internal"), "非凭据行原样保留（读者仍能看结构）");
+        // 2026-11-21 P0：meta 档的连接坐标（host/port）同样遮蔽——配置面脱敏档位化后
+        // 不再是固定正则，meta 档 key 不能再从配置原文读到「连哪儿」
+        assertFalse(vo.getContent().contains("mysql.qa.internal"), "meta 档 host 必须打码");
+        assertFalse(vo.getContent().contains("3306"), "meta 档 port 必须打码");
+    }
+
+    /**
+     * 2026-11-21 P0：endpoint-account 档的口径语义端到端——连接坐标与账号保留
+     * （连接面该档 endpointSummary/principalSummary 仍在），秘钥类照打。原来「非凭据行
+     * 原样保留」的断言由本档接管（meta 档已升级为连接坐标全遮蔽）。
+     */
+    @Test
+    void endpointAccountScopeKeepsCoordinatesButMasksSecrets() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig("qa", null, "app_conn.properties")).thenReturn(contentVo(
+                QA_BODY + "username=app_rw\n", false));
+
+        InfrastructureConfigContentVO vo = (InfrastructureConfigContentVO) configInvoker(service).invoke(
+                scopedPrincipal(McpCredentialScope.ENDPOINT_ACCOUNT, "infra:config:view"),
+                "infra_config_center", "get-config",
+                args("namespaceId", "qa", "dataId", "app_conn.properties"));
+
+        assertTrue(vo.getContent().contains("host=mysql.qa.internal"),
+                "endpoint-account 档保留连接坐标（排障要知道连哪儿），实际=" + vo.getContent());
+        assertTrue(vo.getContent().contains("username=app_rw"),
+                "endpoint-account 档保留账号键（连接面该档 principalSummary 仍在）");
+        assertTrue(vo.getContent().contains("passwd=******"), "秘钥类照打——档位不豁免口令");
+        assertFalse(vo.getContent().contains("plain-secret"));
+        assertTrue(vo.isMasked());
     }
 
     @Test

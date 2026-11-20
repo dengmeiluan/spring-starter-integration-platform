@@ -1,6 +1,8 @@
 package io.github.dengmeiluan.infra.mcp;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureMatchMode;
@@ -319,6 +321,79 @@ public class McpToolInvoker implements McpToolDispatcher {
                             + "可先用 infra_resources.search 按 keyword 检索拿到正确的 resourceKey");
                 }
                 return detail;
+            }
+            /*
+             * 2026-11-21：资源详情面板族五个只读 action（REST /resource-locator/{resourceKey}/
+             * 下的 table-metadata / topic-config / consumer-group-detail / index-mapping /
+             * detail-panels 此前零 MCP 暴露——agent 查不到「这张表什么结构」「这个 topic
+             * 什么配置」）。复用同一条 service 链与同款 resourceScope 派生（与 get 分支
+             * 同判例），权限同 search/get 的 RESOURCE_VIEW。服务层按资源类型前置校验
+             * （table-metadata→TABLE、topic-config→TOPIC、consumer-group-detail→
+             * CONSUMER_GROUP、index-mapping→INDEX、detail-panels→面板注册表 supports），
+             * 域异常经 translateCatalogException 按 REST 的 400/403/404 语义就近翻译。
+             */
+            if ("table-metadata".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                String resourceKey = requireResourceKeyArg(args);
+                String structureVariantId = str(args, "structureVariantId");
+                if (structureVariantId == null || structureVariantId.isEmpty()) {
+                    throw McpException.invalidParams(
+                            "structureVariantId 必填（来自 get 返回的 structureVariants[]."
+                                    + "structureVariantId，占位值 unfingerprinted）");
+                }
+                final String key = resourceKey;
+                final String variant = structureVariantId;
+                return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return resourceLocatorService.tableMetadata(
+                                key, variant, resourceScope(principal));
+                    }
+                });
+            }
+            if ("topic-config".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                final String resourceKey = requireResourceKeyArg(args);
+                return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return resourceLocatorService.topicConfigs(
+                                resourceKey, resourceScope(principal));
+                    }
+                });
+            }
+            if ("consumer-group-detail".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                final String resourceKey = requireResourceKeyArg(args);
+                return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return resourceLocatorService.consumerGroupDetails(
+                                resourceKey, resourceScope(principal));
+                    }
+                });
+            }
+            if ("index-mapping".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                final String resourceKey = requireResourceKeyArg(args);
+                return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return resourceLocatorService.indexMapping(
+                                resourceKey, resourceScope(principal));
+                    }
+                });
+            }
+            if ("detail-panels".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                final String resourceKey = requireResourceKeyArg(args);
+                return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return resourceLocatorService.detailPanels(
+                                resourceKey, resourceScope(principal));
+                    }
+                });
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -921,6 +996,71 @@ public class McpToolInvoker implements McpToolDispatcher {
     }
 
     /**
+     * 详情面板族共用的 resourceKey 必填检查（与 get 分支的消息/语义逐字同款——
+     * 同一个参数在七个 action 下报错口径必须一致，多写一份措辞就会漂移）。
+     */
+    private static String requireResourceKeyArg(Map<String, Object> args) {
+        String resourceKey = str(args, "resourceKey");
+        if (resourceKey == null || resourceKey.isEmpty()) {
+            throw McpException.invalidParams("resourceKey 必填");
+        }
+        return resourceKey;
+    }
+
+    /**
+     * 详情面板族的域异常翻译入口（2026-11-21）：service 链抛出的
+     * {@link InfrastructureCatalogException} 按 {@code catalogToRpc} 就近翻译成
+     * JSON-RPC 错误；service 方法要么返回 VO 要么抛域异常，返回 null 不在此链语义内。
+     */
+    private Object translateCatalogException(String resourceKey,
+                                             java.util.function.Supplier<Object> fetch) {
+        try {
+            return fetch.get();
+        } catch (InfrastructureCatalogException ex) {
+            throw catalogToRpc(ex, resourceKey);
+        }
+    }
+
+    /**
+     * REST 400/403/404 语义 → JSON-RPC 错误码的就近翻译（与 REST 面的
+     * {@code InfrastructureExceptionHandler#statusFor} 同一张对照表的 MCP 版）。
+     *
+     * <p>为什么必须翻：放任域异常上抛会被 handler 的 catch(RuntimeException) 原样
+     * 甩出（只记账不改形），agent 统一看到 -32603 级别的失败——无从分辨「resourceKey
+     * 拼错（改参数再试）」「类型不符（换 action）」「数据面暂不可用（稍后重试）」。
+     * 对照关系：RESOURCE_NOT_FOUND（REST 404）与类型/参数前置校验 INVALID_REQUEST、
+     * UNSUPPORTED_RESOURCE_TYPE（REST 400）→ -32602（参数问题，与 get 的「查无此键
+     * 按参数问题报」同判例）；SCOPE_FORBIDDEN（REST 403，生产位置策略门）→ -32003；
+     * 其余 SOURCE_x / DATA_STORE_x 等数据面错误（REST 503/500）→ -32603 带域码名——
+     * 对 agent 的含义是「稍后重试或换来源」，不是参数问题。
+     */
+    private static McpException catalogToRpc(InfrastructureCatalogException ex, String resourceKey) {
+        InfrastructureCatalogErrorCode code = ex.getErrorCode();
+        if (code == InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND) {
+            return McpException.invalidParams("resourceKey=\"" + resourceKey
+                    + "\" 不存在（已删除、尚未扫描，或 resourceKey 拼写有误）；"
+                    + "可先用 infra_resources.search 按 keyword 检索拿到正确的 resourceKey");
+        }
+        if (code == InfrastructureCatalogErrorCode.INVALID_REQUEST) {
+            return McpException.invalidParams("INVALID_REQUEST：resourceKey=\"" + resourceKey
+                    + "\" 的参数或资源类型不符合该动作（table-metadata 仅 TABLE 资源且 "
+                    + "structureVariantId 须为 12 位指纹前缀或 unfingerprinted；topic-config "
+                    + "仅 TOPIC；consumer-group-detail 仅 CONSUMER_GROUP；index-mapping 仅 INDEX）；"
+                    + "可先用 infra_resources.get 确认 resourceType");
+        }
+        if (code == InfrastructureCatalogErrorCode.UNSUPPORTED_RESOURCE_TYPE) {
+            return McpException.invalidParams("该资源类型/产品未实现此面（UNSUPPORTED_RESOURCE_TYPE，"
+                    + "resourceKey=\"" + resourceKey + "\"：如 detail-panels 未覆盖该产品，"
+                    + "或该产品的 scanner 未实现这个定义端点）");
+        }
+        if (code == InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN) {
+            return McpException.forbidden("范围被拒（SCOPE_FORBIDDEN，resourceKey="
+                    + resourceKey + "）：该资源所在位置超出本 key 的可见/生产策略范围");
+        }
+        return McpException.internal("数据面错误 " + code.name() + "：" + code.getSafeMessage());
+    }
+
+    /**
      * 来源声明取数 + 可选 sourceId 精确过滤（2026-11-20，仅 infra_resources.sources）。
      *
      * <p>为什么在 invoker 层内存过滤而不是下沉 service：REST 侧 /sources 没有查询参数形态
@@ -1418,9 +1558,15 @@ public class McpToolInvoker implements McpToolDispatcher {
         return principal != null && principal.getCredentialScope() != McpCredentialScope.FULL;
     }
 
-    /** 文本出口的口径脱敏（受限档才施加；null/无命中原样返回，{@link ConfigSecretMasker#mask} 幂等）。 */
+    /**
+     * 文本出口的口径脱敏（受限档才施加；null/无命中原样返回，{@link ConfigSecretMasker#mask} 幂等）。
+     * 2026-11-21 P0：脱敏档位=当前 key 的 credentialScope——原来固定 full 词汇表，
+     * meta 档仍能从配置原文读到 host/username，旁路连接面裁剪。
+     */
     static String maskConfigBodyIfRestricted(McpPrincipal principal, String content) {
-        return restrictedConfigScope(principal) ? ConfigSecretMasker.mask(content) : content;
+        return restrictedConfigScope(principal)
+                ? ConfigSecretMasker.mask(content, principal.getCredentialScope())
+                : content;
     }
 
     /**
@@ -1433,7 +1579,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         if (vo == null || !restrictedConfigScope(principal)) {
             return vo;
         }
-        String maskedBody = ConfigSecretMasker.mask(vo.getContent());
+        String maskedBody = ConfigSecretMasker.mask(vo.getContent(), principal.getCredentialScope());
         if (maskedBody.equals(vo.getContent())) {
             return vo;
         }
@@ -1499,7 +1645,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         if (vo == null || !restrictedConfigScope(principal)) {
             return vo;
         }
-        String maskedBody = ConfigSecretMasker.mask(vo.getContent());
+        String maskedBody = ConfigSecretMasker.mask(vo.getContent(), principal.getCredentialScope());
         if (maskedBody.equals(vo.getContent())) {
             return vo;
         }
@@ -1801,7 +1947,7 @@ public class McpToolInvoker implements McpToolDispatcher {
             } else {
                 hit.put("redacted", Boolean.FALSE);
                 hit.put("snippet", scopeMasked
-                        ? ConfigSecretMasker.mask(match.getPreview())
+                        ? ConfigSecretMasker.mask(match.getPreview(), principal.getCredentialScope())
                         : match.getPreview());
             }
             hit.put("masked", Boolean.valueOf(match.isMasked()));
@@ -2337,6 +2483,19 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-20：单资源单查（只读；只收 resourceKey——search 的过滤/分页/排序
         // 参数对单查无意义，混进来说明拼错了动作）。
         registerKnownArguments(known, "infra_resources.get",
+                "resourceKey");
+        // 2026-11-21：资源详情面板族（只读；与 REST 五个懒加载端点同名同义——
+        // table-metadata 比 REST 的 @RequestParam 多不了任何参数，其余四个只收
+        // resourceKey。confirm 一概不收：只读动作收 confirm 说明调用端拼错了动作）。
+        registerKnownArguments(known, "infra_resources.table-metadata",
+                "resourceKey", "structureVariantId");
+        registerKnownArguments(known, "infra_resources.topic-config",
+                "resourceKey");
+        registerKnownArguments(known, "infra_resources.consumer-group-detail",
+                "resourceKey");
+        registerKnownArguments(known, "infra_resources.index-mapping",
+                "resourceKey");
+        registerKnownArguments(known, "infra_resources.detail-panels",
                 "resourceKey");
         registerKnownArguments(known, "infra_config_center.list-namespaces");
         registerKnownArguments(known, "infra_config_center.list-groups",

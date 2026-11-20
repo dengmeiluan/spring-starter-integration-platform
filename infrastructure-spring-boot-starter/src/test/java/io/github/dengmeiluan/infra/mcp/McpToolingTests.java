@@ -2475,7 +2475,8 @@ public final class McpToolingTests {
          * 新 action 必须同时落在注册表的 action 集（tools/call 的派发门
          * McpJsonRpcHandler 读 definition.getActions()，缺登记＝运行时 actionUnsupported）。
          * 2026-11-20 起 three-get（infra_connections/infra_resources/infra_platform_links
-         * 的单查）随迁入列。
+         * 的单查）随迁入列；2026-11-21 起资源详情面板族五支（table-metadata/topic-config/
+         * consumer-group-detail/index-mapping/detail-panels）随迁入列。
          */
         @Test
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
@@ -2483,7 +2484,9 @@ public final class McpToolingTests {
                             "list", "get", "refresh", "verification-history")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "search", "get", "refresh-single", "sources")),
+                            "search", "get", "refresh-single", "sources",
+                            "table-metadata", "topic-config", "consumer-group-detail",
+                            "index-mapping", "detail-panels")),
                     registry.find("infra_resources").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "list", "get", "create", "update", "delete")),

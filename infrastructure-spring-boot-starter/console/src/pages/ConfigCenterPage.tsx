@@ -24,10 +24,12 @@ import { readConfigCenterUrlState, writeConfigCenterUrlSearch } from '../feature
 // 行右键「复制坐标」的三段拼装（ns/group/dataId）：与内容抽屉「复制路径」同一语言
 //（configHitPath 已处理空值边界，有单测）——两处各写一份迟早漂移。
 import { configHitPath } from '../features/config-center/hitPath';
-// 2026-11-20 W16：行右键「在连接中心查此 Data ID」的跨页跳转。走 shim（壳 hash 路由
-// 包装）——与连接/资源页 useNavigate 同一实现；crossModuleNav.goConnections* 是为
-// 多复用点设计的注入式纯函数，本页只有这一处跳转，直接调 shim 更省（该文件禁改）。
+// 2026-11-20 W16：行右键跨页跳转。走 shim（壳 hash 路由包装）——与连接/资源页
+// useNavigate 同一实现。2026-11-21 板块信息打通收口：跳连接中心改走 crossModuleNav
+// 统一出口（CONNECTIONS_PATH 约定 + from 返回条 + postMessage 双轨），并补
+// 「在资源中心检索此 Data ID」反向动线（资源位置行→配置中心深链的对称刀）。
 import { useNavigate } from '../shell/reactRouterShim';
+import { goConnectionsFromConfigCenter, goResourceLocatorFromConfigCenter } from './crossModuleNav';
 // 主列表排序（2026-11-19）：循环/比较/aria-sort 都在纯函数里（有单测），页面只接线。
 import {
   applyListSort,
@@ -2300,10 +2302,13 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     {/*
                       2026-11-20 W16：配置行右键菜单（复用左栏分组右键的 Dropdown contextMenu 范式）。
                       行内按钮只有「打开」——想在群里报一条配置（dataId / 三段坐标 / 深链）或
-                      顺藤去连接中心查谁在用它，此前只能手抄。四项都是「带走/追查」类动作，
+                      顺藤去连接中心查谁在用它，此前只能手抄。五项都是「带走/追查」类动作，
                       不占行内空间（84px 尾轨已有「与环境对比」）；坐标拼装走 configHitPath
-                      （与内容抽屉「复制路径」同一语言），跳连接中心走 c-q 深链（该页 keyword
-                      参数名，crossModuleNav 既有约定——encodeURIComponent 防 &/# 撕碎查询串）。
+                      （与内容抽屉「复制路径」同一语言）。2026-11-21 板块信息打通：两个跳转项
+                      收口到 crossModuleNav 统一出口——「查此 Data ID」此前拼裸
+                      /connections?c-q=（不经 CONNECTIONS_PATH 约定、无 from 返回条、无
+                      postMessage 双轨），并新增反向动线「在资源中心检索」（资源位置行→
+                      配置中心深链的对称刀，q=dataId 子串 + from）。
                     */}
                     <Dropdown
                       trigger={['contextMenu']}
@@ -2313,6 +2318,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                           { key: 'copy-coord', label: '复制坐标（命名空间/分组/Data ID）' },
                           { key: 'copy-link', label: '复制该配置链接' },
                           { key: 'find-connections', label: '在连接中心查此 Data ID' },
+                          { key: 'find-resources', label: '在资源中心检索此 Data ID' },
                         ],
                         onClick: ({ key, domEvent }) => {
                           domEvent.stopPropagation();
@@ -2330,7 +2336,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                           } else if (key === 'copy-link') {
                             copyToClipboard(entryShareLink(entry), '已复制该配置的链接');
                           } else if (key === 'find-connections') {
-                            navigateConsoleRoute(`/connections?c-q=${encodeURIComponent(entry.dataId)}`);
+                            goConnectionsFromConfigCenter(entry.dataId, navigateConsoleRoute);
+                          } else if (key === 'find-resources') {
+                            goResourceLocatorFromConfigCenter(entry.dataId, navigateConsoleRoute);
                           }
                         },
                       }}

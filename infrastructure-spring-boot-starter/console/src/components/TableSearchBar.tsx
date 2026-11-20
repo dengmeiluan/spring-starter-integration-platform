@@ -48,7 +48,10 @@ export function TableSearchBar(props: TableSearchBarProps) {
         placeholder={props.placeholder ?? '结果内查找…'}
         value={props.value}
         allowClear={false}
-        style={{ width: 180 }}
+        /* 180px 硬宽在长关键词下只见尾不见头。minWidth 保底原宽度（窄容器
+           布局不变），grow 在条带有余量时伸展（封顶 420）；关闭钮的
+           margin-left:auto 在 grow 之后才分剩余空间，右贴不受影响 */
+        style={{ minWidth: 180, maxWidth: 420, flex: '1 1 180px' }}
         onChange={(e) => props.onChange(e.target.value)}
         onKeyDown={(e) => {
           if (!navReady) return;

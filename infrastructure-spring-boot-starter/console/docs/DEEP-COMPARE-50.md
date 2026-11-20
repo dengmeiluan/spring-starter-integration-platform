@@ -1051,6 +1051,57 @@ memo 复活。
 - 门禁终态:前端 **1921/1920+1跳**/tsc 0/lint 0;后端 **3938/0**(+10)。
 - 剩余用户门控:quotehub 发版后产线 zcode http 条目复活复验;发版 2.0.108 留用户令。
 
+### 波6 [用户令「全栈能力做强/体验拉满/细粒度口径/资源中心极致」] 五斥候+十工蚁+兵蚁三修 — ✅(2026-11-21)
+
+- **侦察纠偏三判**(五路斥候):①用户预设「无定时扫描」不成立——Scheduler+退避+stale
+  三件套齐全,真缺口是**扫描零可视化**;②「细粒度口径」的 endpoint-account 档已落地且
+  UX 完整,用户直觉的技术实质=**配置面旁路**(ConfigSecretMasker 固定正则 username/url/
+  host 不打码,受限档 key 从配置原文读回连接串+账号);③客户端 24 家已全覆盖点名诸家,
+  真缺口=install 不落盘+detect 只探 node。
+- **W-SCOPE(P0 旁路封堵)**:ConfigSecretMasker 四档感知——full 零变化/endpoint-account
+  留坐标+账号/endpoint 加打账号/meta 全遮坐标;补洞一=受限档 url 值内嵌凭据检测
+  (?password= 与 scheme://user:pass@);补洞二=ro_ 只读豁免仅 full 档(受限档继续豁免即
+  旁路);McpToolInvoker 四出口接线(maskConfigBodyIfRestricted/maskedConfigContent/
+  maskedHistoryContent/search-content snippet),资源面 infra://configs 复用链自动同款;
+  新 ConfigSecretMaskerScopeTests 10 例(三份配置×四档集合相等断言)。
+- **W-MCP-A**:MCP 页三处硬分栏(01 总览/02 资源面↔提示词/03 客户端)补拖宽手柄全套
+  (mcp-inspector-handle 范式:变量下发/双击复位/键盘±16/Shift±48/Home/记忆消毒/≤1024
+  藏柄);资源模板 ≥3 折叠 details;**审计→带参重放链**(05 行「带参重试」→ mcp-args 深链
+  →02 表单预填+打码值手补黄条+2000 截断百分号边界+hashchange 补吃 KeepAlive 同页深链+
+  curl 命令出口)。
+- **W-DRAWERS**:五弹层宽度记忆(4 抽屉接 useResizableDrawer+CopyDiagnosticsModal S/M/L
+  三档);RedisProbe 探活结果 tone 分层+耗时 formatDuration 人话化。
+- **W-CFG**:配置校验器(纯前端)——properties/yaml/json 三格式行级 lint(重复键/缺=/tab/
+  parse 行号/尾逗号),行号槽三档标色+问题面板全量+点击跳转;校验关路径字节不动。
+- **W-TITLE**:检索框 minWidth:180+flex 弹性封顶 420;建议项 title 全量口径。
+- **W-LINK**:三 P0 断链——配置→资源(右键第五项,正反向对称)/Sources→资源(source=
+  参数接收端已消费零降级)/裸路径收口走统一出口+from;postMessage 白名单补 /config-center、
+  /sources、/mcp(判例注释写明用户令推翻 W3 不扩列);命令面板项侦察条件不成立诚实未做。
+- **W-CLI**:install --write 真落盘——深度 upsert 合并(保留其他条目/顶层键)+时间戳备份
+  (同秒撞名加序号)+损坏 JSON 拒写不猜测修复;detect 逐家探测 CLI 命令(JSON 带 cliFound,
+  未安装 ✗ 不算错);HOME 重定向测试 9+旧 13 回归。
+- **W-FACET**:资源中心四列漏斗(资源类型/产品/结构状态走 catalog-stats 全量口径,环境列
+  诚实降级「基于当前页」聚合)——值分布+mini-bar 分类色 token+值内搜索+点选回写主筛选
+  单口;勘误:目录状态列后端无筛选字段不可点筛,落结构状态列。
+- **W-SCAN**:扫描态势可视化——四态徽标(与 SourcesPage.scanLabel 同词防双真相)+
+  RelativeTime+覆盖读数带(失败源 errorCode Tooltip)+手动刷新快照回看(「本地快照·时间」
+  口径,WS 事件面订阅零侵入);后端无退避下发字段不造倒计时。
+- **W-JAVA-TOOLS**:infra_resources 五新只读 action(table-metadata/topic-config/
+  consumer-group-detail/index-mapping/detail-panels)——service 直通零复制,-32602/
+  -32003/-32603 错误码照搬 REST 对照表,R143 三关纪律,21 新例+钉数同步,后端全量绿。
+- **兵蚁终审四 P2 全修+三 P3 顺手清**:①URL 空用户名形态(redis://:pass@)漏检→正则
+  放宽补洞;②yaml 同级不同父重复键误报→已见键栈按父级指纹;③curl 重放单引号注入→
+  POSIX 转义;④无 token --write 占位符落盘→诚实拒写非零退出;⑤scanSnapshot 键补登记
+  (守卫盲区:注入式 storage 三正则全抓不到,记判例);⑥vscode 可安全合并却拒写→放开;
+  ⑦-resizable 退役后两处注释陈尸→随迁。P3 记档两条:consolePopupWidthMemory 纯函数
+  假覆盖(VITEST 逃生门全仓唯一,拆直测待后续)/ManualCopyDrawer·HotkeyPanel 100vw
+  失守(不吃 .infrastructure-drawer 兜底,窄视口风险面窄记档)。
+- Lead 收尾:prefsKeys 三键登记(overviewSplitWidth/surfaceSplitWidth/clientsSplitWidth)+
+  FieldCopyDrawer 固定宽锁随迁(useResizableDrawer 判例)+mcpAccessPageContract:2318
+  改约并回(-resizable 附加类退役,CSS 变量化直书原行)+docs/MCP.md 补 --write/detect 两段。
+- 门禁终态:前端 **2002/2000+2跳 0 fail(+81)**/tsc 0/lint 0;后端 **3971/0(+33)**;CLI
+  node --test 14/14。~42 文件。候发版随波5一并(2.0.108 已 bump,本批并入)。
+
 ### 发版执行手册(2.0.108 候令态,2026-11-21)
 
 > 用户令「发布」即按序执行;令「跳过」则本手册作废、战役终态=本地全链路打通。

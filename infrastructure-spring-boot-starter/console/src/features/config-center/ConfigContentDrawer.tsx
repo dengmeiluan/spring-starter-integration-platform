@@ -19,6 +19,14 @@ import ConfigListenersPanel from './ConfigListenersPanel';
 // 2026-11-20 C4：配置原文下载——文件名/扩展名拼装在纯函数里（有单测），
 // 下载复用 tableExport.downloadText（与列表导出 CSV 同一通道，零新实现）。
 import { contentDownloadFilename } from './contentExport';
+// 2026-11-21 W-CFG：配置原文校验（标杆法则 ConfigValidator 移植）——行级体检，
+// 只读不阻断。纯函数在独立文件（node:test 直测，contentExport.ts 同款裁决）。
+import {
+  persistValidatePref,
+  readValidatePref,
+  validateConfigContent,
+  type ContentIssueLevel,
+} from './contentValidator';
 import { downloadText } from '../table-align/tableExport';
 import VirtualizedCodeLines, { type CodeScrollRequest } from './VirtualizedCodeLines';
 import { findHitLineNumbers } from './virtualizedLines';
@@ -124,6 +132,19 @@ export default function ConfigContentDrawer({
   const [historyContent, setHistoryContent] = useState<ConfigContent | null>(null);
   const [historyContentLoading, setHistoryContentLoading] = useState(false);
   const [historyContentFailed, setHistoryContentFailed] = useState(false);
+  /*
+   * 2026-11-21 W-CFG：校验开关（配置原文体检）。与 wrapLines 不同，这是抽屉自己的
+   * 偏好（换行开关归页面管），直接读写 localStorage（infra.config.contentValidate.v1，
+   * 与 railCollapsed 同款 '1'/'0' 载荷，已登记 prefsKeys）。惰性读一次——
+   * useState 初值函数而不是每次渲染都读存储。
+   */
+  const [validateOpen, setValidateOpen] = useState(readValidatePref);
+  const toggleValidate = React.useCallback(() => {
+    setValidateOpen((current) => {
+      persistValidatePref(!current);
+      return !current;
+    });
+  }, []);
   // 窗口化模式的检索跳转请求（seq 自增：同一行连按两次也要触发滚动）
   const [scrollRequest, setScrollRequest] = useState<CodeScrollRequest | null>(null);
   /** 历史版优先展示；非历史态与原 content 完全同引用，既有行为零变化。 */
@@ -140,6 +161,39 @@ export default function ConfigContentDrawer({
     [displayed?.content],
   );
   const overLimit = contentLines.length > STRUCTURED_LINE_LIMIT;
+  /*
+   * 2026-11-21 W-CFG：校验结果三件套（只在开关开启才算——512K 配置的逐行扫描
+   * 不该为「没开体检」的用户白跑）。issues 全量（问题面板不随虚拟化窗口截断）；
+   * lineIssueLevel 是「行号 → 该行最高级别」索引（0-based，与渲染行号同一口径），
+   * 行号槽标色只在可见行渲染时查表，窗口内零额外扫描。
+   */
+  const issues = React.useMemo(
+    () => (validateOpen && displayed?.content ? validateConfigContent(displayed.content, displayed.format) : []),
+    [validateOpen, displayed?.content, displayed?.format],
+  );
+  const issueCounts = React.useMemo(() => {
+    let errors = 0;
+    let warns = 0;
+    for (const issue of issues) {
+      if (issue.level === 'error') {
+        errors += 1;
+      } else if (issue.level === 'warn') {
+        warns += 1;
+      }
+    }
+    return { errors, warns };
+  }, [issues]);
+  const lineIssueLevel = React.useMemo(() => {
+    const rank: Record<ContentIssueLevel, number> = { error: 0, warn: 1, info: 2 };
+    const map = new Map<number, ContentIssueLevel>();
+    for (const issue of issues) {
+      const prev = map.get(issue.line - 1);
+      if (!prev || rank[issue.level] < rank[prev]) {
+        map.set(issue.line - 1, issue.level);
+      }
+    }
+    return map;
+  }, [issues]);
   const hitLineNumbers = React.useMemo(
     () => (overLimit ? findHitLineNumbers(contentLines, needle) : []),
     [overLimit, contentLines, needle],
@@ -155,8 +209,10 @@ export default function ConfigContentDrawer({
       wrapLines,
       expandedValues,
       onToggleValue: toggleValue,
+      // 校验态的行级问题索引；null=开关关，不渲染行号槽（两条渲染路径共用）
+      validate: validateOpen ? lineIssueLevel : null,
     };
-  }, [displayed?.format, needle, wrapLines, expandedValues, toggleValue]);
+  }, [displayed?.format, needle, wrapLines, expandedValues, toggleValue, validateOpen, lineIssueLevel]);
   React.useEffect(() => {
     /*
      * 2026-11-20 W19：窗口化模式下 <mark> 只存在于已渲染窗口内，DOM 计数会漏掉
@@ -201,6 +257,36 @@ export default function ConfigContentDrawer({
     });
     (marks[next] as HTMLElement).scrollIntoView({ block: 'center' });
     setHitIndex(next);
+  };
+  /*
+   * 2026-11-21 W-CFG：问题面板点击行号 → 定位该行。复用检索跳转机制：
+   * 窗口化路径走 scrollRequest（目标行可能在渲染窗口外）；全量路径直接查行号槽
+   * （data-cc-line）scrollIntoView。检索过滤态会把目标行从 DOM 滤掉——先清词再跳，
+   * 渲染是异步的，rAF 重试到行号槽出现为止（有限次数，目标真不在 DOM 时安静放弃，
+   * 例如历史列表态占着原文渲染位——此时问题面板仍可看，只是跳不过去）。
+   */
+  const jumpToIssueLine = (lineNo: number) => {
+    const target = Math.max(0, lineNo - 1);
+    if (overLimit) {
+      setScrollRequest({ line: target, seq: (scrollRequest?.seq ?? 0) + 1 });
+      return;
+    }
+    if (needle.trim()) {
+      setNeedle('');
+    }
+    let attempts = 0;
+    const tryScroll = () => {
+      const el = contentRef.current?.querySelector(`[data-cc-line="${target}"]`);
+      if (el) {
+        el.scrollIntoView({ block: 'center' });
+        return;
+      }
+      if (attempts < 10) {
+        attempts += 1;
+        window.requestAnimationFrame(tryScroll);
+      }
+    };
+    window.requestAnimationFrame(tryScroll);
   };
   /*
    * 2026-11-18：搜到之后要能**带走**。此前能跳第 n/m 处，但没法把"改哪个 key"说清楚，
@@ -329,6 +415,14 @@ export default function ConfigContentDrawer({
           />
           <Button size="small" onClick={onToggleWrap}>
             {wrapLines ? '关闭软换行' : '开启软换行'}
+          </Button>
+          {/*
+            2026-11-21 W-CFG：配置原文校验开关（与换行开关同位置同档）。开启后：
+            行首出问题行标色的行号槽 + 底部全量问题面板 + 顶部「N 错误 · M 警告」徽标。
+            体检不阻断（这是查看器不是编辑器）；开关状态记 localStorage（prefsKeys 已登记）。
+          */}
+          <Button size="small" onClick={toggleValidate} disabled={!displayed} aria-pressed={validateOpen}>
+            {validateOpen ? '收起校验' : '校验'}
           </Button>
           {/*
             2026-11-18：对比能力一直在（`openDiff` + ConfigDiffDrawer + /config/diff 自动配对同名），
@@ -513,10 +607,19 @@ export default function ConfigContentDrawer({
               不增高、不加边框，仍是同一行 chips；大小用等宽数字便于与列表里的量级对齐。
             */}
             <Space size={8} wrap>
-              <SemanticTag tone="neutral">命名空间 · {displayed.namespaceId}</SemanticTag>
+              <SemanticTag tone="neutral" title={displayed.namespaceId}>命名空间 · {displayed.namespaceId}</SemanticTag>
               <SemanticTag tone="neutral" title={displayed.group}>分组 · {displayed.group}</SemanticTag>
               <SemanticTag tone="neutral">格式 · {displayed.format}</SemanticTag>
               {displayed.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
+              {/*
+                2026-11-21 W-CFG：校验摘要徽标（校验开启时常驻）：有错红 / 无错有警黄 / 全清灰。
+                只报错误/警告两级（提示级不进徽标，详情在底部面板）——徽标是结论不是清单。
+              */}
+              {validateOpen ? (
+                <SemanticTag tone={issueCounts.errors > 0 ? 'error' : issueCounts.warns > 0 ? 'warning' : 'neutral'}>
+                  {issueCounts.errors} 错误 · {issueCounts.warns} 警告
+                </SemanticTag>
+              ) : null}
               <Typography.Text type="secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>{displayed.sizeBytes} 字符</Typography.Text>
             </Space>
           </div>
@@ -595,9 +698,48 @@ export default function ConfigContentDrawer({
                     scrollRequest={scrollRequest}
                   />
                 </>
-              ) : structured(displayed.content, displayed.format, wrapLines, needle, expandedValues, toggleValue)}
+              ) : validateOpen
+                ? structured(displayed.content, displayed.format, wrapLines, needle, expandedValues, toggleValue, lineIssueLevel)
+                : structured(displayed.content, displayed.format, wrapLines, needle, expandedValues, toggleValue)}
             </pre>
           )}
+          {/*
+            2026-11-21 W-CFG：校验问题面板（底部）。**全量列出**——虚拟化窗口只约束
+            原文区渲染，面板是独立列表（自身 maxHeight 内滚），不随窗口截断；行号可点
+            跳转（jumpToIssueLine：窗口化走 scrollRequest，全量路径查行号槽定位）。
+            面板常驻于原文/历史/监听者三态之下（校验结果属于 displayed，与渲染位无关）。
+          */}
+          {validateOpen ? (
+            <div style={{ marginTop: 12, borderTop: '1px solid var(--infra-border)', paddingTop: 8 }}>
+              {issues.length === 0 ? (
+                <Typography.Text type="secondary">
+                  体检完毕，没发现问题（重复键 / 缺分隔符 / tab 缩进 / JSON 语法这类常见坑都查过一遍）
+                </Typography.Text>
+              ) : (
+                <>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    共 {issues.length} 条，行号可点跳转——体检结论只读不阻断，改不改、怎么改由你定
+                  </Typography.Text>
+                  <div style={{ marginTop: 6, maxHeight: 220, overflowY: 'auto' }}>
+                    {issues.map((issue, index) => (
+                      <div key={`${issue.line}-${index}`} style={{ display: 'flex', gap: 8, alignItems: 'baseline', padding: '2px 0' }}>
+                        <SemanticTag tone={issue.level === 'error' ? 'error' : issue.level === 'warn' ? 'warning' : 'info'}>
+                          {issue.level === 'error' ? '错误' : issue.level === 'warn' ? '警告' : '提示'}
+                        </SemanticTag>
+                        <button type="button" className="cc-val-toggle" onClick={() => jumpToIssueLine(issue.line)} title="跳转到该行">
+                          第 {issue.line} 行
+                        </button>
+                        <Typography.Text style={{ fontSize: 12 }}>{issue.message}</Typography.Text>
+                        {issue.hint ? (
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{issue.hint}</Typography.Text>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          ) : null}
         </>
       ) : null}
     </Drawer>
@@ -629,6 +771,7 @@ function structured(
   needle: string,
   expandedValues: ReadonlySet<string>,
   onToggleValue: (lineKey: string) => void,
+  validate: ReadonlyMap<number, ContentIssueLevel> | null = null,
 ) {
   if (!raw) {
     return raw;
@@ -657,7 +800,20 @@ function structured(
     wrapLines,
     expandedValues,
     onToggleValue,
+    validate,
   };
+  /*
+   * 2026-11-21 W-CFG：校验态分支。行号槽/问题面板的行号是原始行号口径，而上面的
+   * visible 过滤后只剩可见序号——检索与校验同开时序号会和「第 N 行」对不上。这里
+   * 带**原始行号**重走一遍过滤（检索过滤与高亮照常）；校验关闭时本分支不进，
+   * 下方原路径一行不动（configCenterVirtualized 契约锁的就是它）。
+   */
+  if (validate) {
+    return lines
+      .map((line, no) => ({ line, no }))
+      .filter(({ line }) => !lowerNeedle || line.toLowerCase().includes(lowerNeedle))
+      .map(({ line, no }) => renderConfigLine(line, `cc-${no}`, ctx));
+  }
   return visible.map((line, index) => renderConfigLine(line, `cc-${index}`, ctx));
 }
 
@@ -669,16 +825,26 @@ interface LineRenderContext {
   wrapLines: boolean;
   expandedValues: ReadonlySet<string>;
   onToggleValue: (lineKey: string) => void;
+  /** 校验态的行级问题索引（0-based 行号 → 最高级别）；null=校验关，不渲染行号槽。 */
+  validate: ReadonlyMap<number, ContentIssueLevel> | null;
 }
 
 /**
  * 渲染**一行**配置（≤4000 全量路径与窗口化路径共用）：
  * key 为该行的 React key（全量路径=可见序号，窗口化路径=原始行号——窗口滑移时保持稳定）。
+ * 行号从 key 解析（`cc-<n>`）：窗口化路径与校验态全量路径（原始行号 map）拿到的都是
+ * 原始行号——校验行号槽靠它定位；非校验全量路径 key 是过滤序号，但 validate 为 null
+ * 不渲染行号槽，序号不会被用到。
  */
 function renderConfigLine(line: string, key: string, ctx: LineRenderContext): React.ReactNode {
+  // 2026-11-21 W-CFG：校验开启时行首给行号槽（问题行按最高级别标色）。
+  const lineNumber = Number(key.slice(3));
+  const lineNoSlot = ctx.validate
+    ? renderLineNoSlot(lineNumber, ctx.validate.get(lineNumber))
+    : null;
   if (ctx.isJson) {
     return (
-      <span key={key} className={`cc-line${ctx.hitClass}`}>{renderJsonLine(line, ctx.lowerNeedle, key)}</span>
+      <span key={key} className={`cc-line${ctx.hitClass}`}>{lineNoSlot}{renderJsonLine(line, ctx.lowerNeedle, key)}</span>
     );
   }
   /*
@@ -690,7 +856,7 @@ function renderConfigLine(line: string, key: string, ctx: LineRenderContext): Re
   const token = classifyConfigLine(line);
   if (token.kind === 'comment') {
     return (
-      <span key={key} className={`cc-line is-comment${ctx.hitClass}`}>{highlightText(line, ctx.lowerNeedle, key)}</span>
+      <span key={key} className={`cc-line is-comment${ctx.hitClass}`}>{lineNoSlot}{highlightText(line, ctx.lowerNeedle, key)}</span>
     );
   }
   if (token.kind === 'kv') {
@@ -721,6 +887,7 @@ function renderConfigLine(line: string, key: string, ctx: LineRenderContext): Re
     const isMaskedValue = /^\*+$/.test(valueText);
     return (
       <span key={key} className={`cc-line${ctx.wrapLines ? ' is-wrapped' : ''}${ctx.hitClass}`}>
+        {lineNoSlot}
         <span className="cc-key">{highlightText(token.key ?? '', ctx.lowerNeedle, `${key}-k`)}</span>
         <span className="cc-eq">{token.separator}</span>
         <span className={`cc-val${isMaskedValue ? ' is-masked' : ''}`} style={valueStyle}>
@@ -740,7 +907,49 @@ function renderConfigLine(line: string, key: string, ctx: LineRenderContext): Re
       </span>
     );
   }
-  return <span key={key} className={`cc-line${ctx.hitClass}`}>{highlightText(line, ctx.lowerNeedle, key)}</span>;
+  return <span key={key} className={`cc-line${ctx.hitClass}`}>{lineNoSlot}{highlightText(line, ctx.lowerNeedle, key)}</span>;
+}
+
+/*
+ * 2026-11-21 W-CFG：校验态的行号槽。开关开启时每行行首给行号（1-based，与问题
+ * 面板报的「第 N 行」同口径）；有问题的行按最高级别标色——error 红底 / warn 黄底 /
+ * info 青点，干净行灰行号。样式全内联：cc-* 类的作用域锁在 .config-center-content，
+ * CSS 里没有行号槽类可挂（与值类型三态色同一裁决，不为本刀另开 CSS 改动）。
+ * data-cc-line 属性是问题面板点击跳转的定位锚（jumpToIssueLine querySelector 直达）。
+ */
+function renderLineNoSlot(lineNumber: number, level: ContentIssueLevel | undefined): React.ReactNode {
+  const base: React.CSSProperties = {
+    display: 'inline-block',
+    minWidth: '3.5em',
+    marginRight: 12,
+    textAlign: 'right',
+    color: 'var(--infra-text-tertiary)',
+    fontVariantNumeric: 'tabular-nums',
+    userSelect: 'none',
+  };
+  if (level === 'error') {
+    return (
+      <span data-cc-line={lineNumber} style={{ ...base, padding: '0 4px', borderRadius: 2, background: 'var(--qh-error-bg)', color: 'var(--qh-error)', fontWeight: 600 }}>
+        {lineNumber + 1}
+      </span>
+    );
+  }
+  if (level === 'warn') {
+    return (
+      <span data-cc-line={lineNumber} style={{ ...base, padding: '0 4px', borderRadius: 2, background: 'var(--qh-warning-bg)', color: 'var(--infra-warning)', fontWeight: 600 }}>
+        {lineNumber + 1}
+      </span>
+    );
+  }
+  if (level === 'info') {
+    return (
+      <span data-cc-line={lineNumber} style={base}>
+        <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: 'var(--qh-info)', marginRight: 4, verticalAlign: 'middle' }} />
+        {lineNumber + 1}
+      </span>
+    );
+  }
+  return <span data-cc-line={lineNumber} style={base}>{lineNumber + 1}</span>;
 }
 
 /*

@@ -58,8 +58,20 @@ public class McpToolRegistry {
                         + "sources（只读）列出授权来源的注册事实与匹配规则"
                         + "（sourceId/keywordFields/rules/scanStatus 等，与 REST /resource-locator/sources 同源），"
                         + "可选 sourceId 精确过滤（MCP 侧内存过滤：来源表是小表，无命中 items 为空；"
-                        + "返回 {items,count} 信封）。",
-                Arrays.asList("search", "get", "refresh-single", "sources"), false,
+                        + "返回 {items,count} 信封）。"
+                        + "2026-11-21 起资源详情面板族五个懒加载面全部暴露（只读，均与 REST "
+                        + "/resource-locator/{resourceKey}/… 同一条 service 链，权限同 search/get 的 "
+                        + "infra:resource-locator:view）：table-metadata（TABLE 的列/索引/DDL，"
+                        + "structureVariantId 必填＝get 返回的 structureVariants[].structureVariantId，"
+                        + "占位值 unfingerprinted）、topic-config（TOPIC 配置定义 KV 文本）、"
+                        + "consumer-group-detail（CONSUMER_GROUP 的 state/成员/lag 快照）、"
+                        + "index-mapping（ES INDEX 的 mapping JSON 原文）、detail-panels（每产品"
+                        + "实时元信息面板 sections）。每个动作只对各自资源类型开放——类型不符或"
+                        + "resourceKey 不存在按 -32602 报（语义与 REST 400/404 对齐），可先用 "
+                        + "infra_resources.get 确认 resourceType。",
+                Arrays.asList("search", "get", "refresh-single", "sources",
+                        "table-metadata", "topic-config", "consumer-group-detail",
+                        "index-mapping", "detail-panels"), false,
                 resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",
                 "平台链接：公司内部平台的跳转地址与凭据目录。list 只读（支持 keyword/environment/platformGroup"
@@ -511,8 +523,15 @@ public class McpToolRegistry {
         // 2026-11-20 契约补齐：confirm/resourceKey（refresh-single）与 sourceId（sources）
         // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
         properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh-single：必须 true）"));
-        properties.put("resourceKey", property("string", "资源键（get / refresh-single 必填）"));
+        properties.put("resourceKey", property("string",
+                "资源键（get / refresh-single / table-metadata / topic-config / "
+                        + "consumer-group-detail / index-mapping / detail-panels 必填）"));
         properties.put("sourceId", property("string", "来源键精确过滤（仅 sources；空=全部来源）"));
+        // 2026-11-21：资源详情面板族——table-metadata 的第二个必填参数（与 REST 端点
+        // @RequestParam structureVariantId 同名同义；占位值 unfingerprinted 对应无指纹变体）。
+        properties.put("structureVariantId", property("string",
+                "结构变体 id（仅 table-metadata 必填）：12 位指纹前缀或占位值 unfingerprinted，"
+                        + "来自 get 返回的 structureVariants[].structureVariantId"));
         return properties;
     }
 
@@ -665,8 +684,10 @@ public class McpToolRegistry {
     /**
      * 资源工具的返回形状（search 为 PageResult 分组分页；refresh-single 为 {message}
      * 受理回执信封（2026-11-21 判例：结构化返回一律对象）；sources 为 {items,count}
-     * 来源声明信封——行字段是 InfrastructureSourceDescriptorVO 全字段；get 为 detail VO
-     * ——按 action 四选一）。
+     * 来源声明信封——行字段是 InfrastructureSourceDescriptorVO 全字段；get 为 detail VO；
+     * 2026-11-21 起再加详情面板族三支：table-metadata（表结构 VO 全字段）、
+     * topic-config/consumer-group-detail/index-mapping 共用的 {definitionText}、
+     * detail-panels（面板 sections）——按 action 九选一。
      */
     private static Map<String, Object> resourceOutputSchema() {
         Map<String, Object> pageProperties = new LinkedHashMap<String, Object>();
@@ -734,12 +755,111 @@ public class McpToolRegistry {
                 "各位置的健康/连通状态（可空数组）"));
         Map<String, Object> get = objectSchema(getProperties,
                 "action=get：按 resourceKey 单查的资源详情（与资源面 infra://resources/{resourceKey} 同一条 detail 链）");
+        /*
+         * 2026-11-21：资源详情面板族五支（REST detail-panels/table-metadata/topic-config/
+         * consumer-group-detail/index-mapping 的 MCP 暴露）。table-metadata 逐字段对齐
+         * InfrastructureTableMetadataVO（含 columns/indexes 行内字段，@JsonInclude(NON_NULL)
+         * 下可空字段 null 不序列化）；三个定义面共用 InfrastructureResourceDefinitionVO 的
+         * {definitionText} 单键形状；detail-panels 对齐 InfrastructureResourcePanelVO
+         * （sections 三型 kv-table/child-table/metrics，值一律服务端格式化字符串）。
+         */
+        Map<String, Object> columnRow = new LinkedHashMap<String, Object>();
+        columnRow.put("name", property("string", "列名"));
+        columnRow.put("type", property("string", "数据类型"));
+        columnRow.put("length", integerProperty("长度（可空）"));
+        columnRow.put("precision", integerProperty("精度（可空）"));
+        columnRow.put("scale", integerProperty("小数位（可空）"));
+        columnRow.put("nullable", booleanProperty("是否可空"));
+        columnRow.put("defaultValue", property("string", "默认值（可空）"));
+        columnRow.put("primaryKeyPosition", integerProperty("主键位置（非主键为 null）"));
+        columnRow.put("generated", booleanProperty("是否生成列"));
+        columnRow.put("autoIncrement", booleanProperty("是否自增"));
+        columnRow.put("comment", property("string", "列注释（可空）"));
+        Map<String, Object> indexRow = new LinkedHashMap<String, Object>();
+        indexRow.put("name", property("string", "索引名"));
+        indexRow.put("primary", booleanProperty("是否主键索引"));
+        indexRow.put("unique", booleanProperty("是否唯一索引"));
+        indexRow.put("columns", arrayOfStrings("索引列（顺序即索引定义序）"));
+        indexRow.put("prefixLengths", property("array",
+                "各列前缀长度（可空数组；items 为 integer）"));
+        Map<String, Object> ddlSectionRow = new LinkedHashMap<String, Object>();
+        ddlSectionRow.put("name", property("string", "段名（如触发器/规则/RLS）"));
+        ddlSectionRow.put("text", property("string", "段定义文本"));
+        Map<String, Object> tableProperties = new LinkedHashMap<String, Object>();
+        tableProperties.put("physicalResourceName", property("string", "物理资源名"));
+        tableProperties.put("environment", property("string", "环境"));
+        tableProperties.put("providerType", property("string", "提供者类型"));
+        tableProperties.put("instanceId", property("string", "实例 id"));
+        tableProperties.put("instanceName", property("string", "实例名"));
+        tableProperties.put("parentPath", property("string", "父级路径（库名）"));
+        tableProperties.put("inspectedAt", property("string", "取样时刻 ISO-8601（可空）"));
+        tableProperties.put("tableComment", property("string", "表注释（可空）"));
+        tableProperties.put("columns", arrayOfObjects(columnRow, "列定义行",
+                "表的列清单（名称/类型/可空/默认值/注释等）"));
+        tableProperties.put("indexes", arrayOfObjects(indexRow, "索引定义行",
+                "表的索引清单（主键/唯一/组合列序）"));
+        tableProperties.put("ddl", property("string",
+                "完整 DDL 原文（拉取失败为 null——留白不断链，可先重试 refresh-single）"));
+        tableProperties.put("ddlSections", arrayOfObjects(ddlSectionRow, "附加定义段",
+                "PG 附加定义段（触发器/规则/RLS；非 PG 或无则为 null）"));
+        tableProperties.put("ddlTruncated", booleanProperty("DDL 超 512KB 截断标记"));
+        Map<String, Object> tableMetadata = objectSchema(tableProperties,
+                "action=table-metadata：表结构元数据（列/索引/DDL，与 REST "
+                        + "/{resourceKey}/table-metadata 同源；structureVariantId 必填）");
+        Map<String, Object> definitionProperties = new LinkedHashMap<String, Object>();
+        definitionProperties.put("definitionText", property("string",
+                "定义等价物全文：topic-config=白名单 KV 等宽行、index-mapping=JSON 原文、"
+                        + "consumer-group-detail=state/成员/lag 快照 KV——原样透传不解析"));
+        Map<String, Object> definition = objectSchema(definitionProperties,
+                "action=topic-config / consumer-group-detail / index-mapping：资源定义文本"
+                        + "（三个动作共用 {definitionText} 单键形状，与 REST 对应端点同源）");
+        Map<String, Object> panelEntry = new LinkedHashMap<String, Object>();
+        panelEntry.put("label", property("string", "条目标签"));
+        panelEntry.put("value", property("string", "条目值（服务端已格式化成字符串）"));
+        panelEntry.put("hint", property("string", "补充说明（可空）"));
+        panelEntry.put("state", property("string", "状态色：OK/WARN/ERROR/NEUTRAL（可空）"));
+        Map<String, Object> panelMetric = new LinkedHashMap<String, Object>();
+        panelMetric.put("label", property("string", "指标名"));
+        panelMetric.put("value", property("string", "指标值（服务端已格式化）"));
+        panelMetric.put("unit", property("string", "单位（可空）"));
+        panelMetric.put("hint", property("string", "补充说明（可空）"));
+        panelMetric.put("state", property("string", "状态色：OK/WARN/ERROR/NEUTRAL（可空）"));
+        Map<String, Object> sectionProperties = new LinkedHashMap<String, Object>();
+        sectionProperties.put("key", property("string", "区块键"));
+        sectionProperties.put("title", property("string", "区块标题"));
+        sectionProperties.put("type", property("string", "区块类型：KV_TABLE/CHILD_TABLE/METRICS"));
+        sectionProperties.put("entries", arrayOfObjects(panelEntry, "键值行",
+                "KV_TABLE 型区块的 label/value 行（其余型为 null）"));
+        sectionProperties.put("metrics", arrayOfObjects(panelMetric, "指标块",
+                "METRICS 型区块的指标行（其余型为 null）"));
+        sectionProperties.put("columns", arrayOfStrings("CHILD_TABLE 型区块的列名（顺序即展示序；其余型为 null）"));
+        Map<String, Object> rowsProperty = property("array",
+                "CHILD_TABLE 型区块的行：每行是与 columns 等长的字符串列表（其余型为 null）");
+        Map<String, Object> rowsItems = new LinkedHashMap<String, Object>();
+        rowsItems.put("type", "array");
+        Map<String, Object> rowsItemsItems = new LinkedHashMap<String, Object>();
+        rowsItemsItems.put("type", "string");
+        rowsItems.put("items", rowsItemsItems);
+        rowsProperty.put("items", rowsItems);
+        sectionProperties.put("rows", rowsProperty);
+        sectionProperties.put("note", property("string", "截断/口径说明（可空）"));
+        Map<String, Object> panelProperties = new LinkedHashMap<String, Object>();
+        panelProperties.put("panelKind", property("string", "面板类型（每类资源一个）"));
+        panelProperties.put("generatedAtEpochMs", integerProperty("面板生成时刻 epoch 毫秒"));
+        panelProperties.put("ttlSeconds", integerProperty("前端建议刷新间隔秒"));
+        panelProperties.put("sections", arrayOfObjects(sectionProperties, "面板区块",
+                "结构化区块列表（实时取数，驱动通用渲染器）"));
+        Map<String, Object> detailPanels = objectSchema(panelProperties,
+                "action=detail-panels：资源实时元信息面板（与 REST /{resourceKey}/detail-panels 同源）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(page);
         variants.add(receipt);
         variants.add(sources);
         variants.add(get);
-        return oneOfSchema(variants, "按 action 四选一");
+        variants.add(tableMetadata);
+        variants.add(definition);
+        variants.add(detailPanels);
+        return oneOfSchema(variants, "按 action 九选一");
     }
 
     /** 平台链接行（InfrastructurePlatformLinkVO；secret 结构性不存在，只有 hasSecret 位）。 */

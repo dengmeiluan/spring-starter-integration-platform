@@ -1,5 +1,6 @@
 import { Alert, Button, Checkbox, Drawer } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
+import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Plan2-E1 壳瘦身：复制所选字段抽屉，自 ConnectionsPage 拆出。
 type ConnectionCopyField = any;
@@ -23,10 +24,12 @@ export function FieldCopyDrawer(props: FieldCopyDrawerProps) {
     fieldCopyOpen, fieldCopyRecords, setFieldCopyFields, setFieldCopyOpen,
     setFieldCopyRecords, copyingFields,
   } = props;
+  // 2026-11-21 R117 尾批：抽屉宽度拖拽+记忆（ExportDrawer 同款三行接线；键已登记 prefsKeys）
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.fieldCopyDrawer.width.v1');
   return (
     <>
         <Drawer
-          width="min(520px, 100vw)"
+          width={drawerWidth ?? 'min(520px, 100vw)'}
           title="复制所选字段"
           open={fieldCopyOpen}
           onClose={() => {
@@ -54,6 +57,17 @@ export function FieldCopyDrawer(props: FieldCopyDrawerProps) {
             </DrawerFooter>
           )}
         >
+          {/* 左缘拖拽手柄：与 ExportDrawer/PlatformLinkEditModal 同款（样式由 detail-drawer.css
+              的 .infra-drawer-resize-handle 提供，ConsoleApp 全局引入），双击恢复默认宽度。 */}
+          <div
+            className="infra-drawer-resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整抽屉宽度，双击恢复默认"
+            title="拖拽调整抽屉宽度；双击恢复默认宽度"
+            onMouseDown={startDrawerResize}
+            onDoubleClick={resetDrawerWidth}
+          />
           <div className="connection-field-copy-dialog">
             <Alert
               type="info"

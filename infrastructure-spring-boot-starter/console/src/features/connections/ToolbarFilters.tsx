@@ -147,8 +147,13 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                   onChange={(value: any) => setSuggestKeyword(value)}
                   options={suggestOptions.map((item: any) => ({
                     value: item.key,
+                    // 建议项是名称+计数两段 flex，名称超长被裁断后无处看全——
+                    // 原生 title 悬停给全量口径（SearchBox 建议项同刀）
                     label: (
-                      <span className="infra-filter-chip-suggest">
+                      <span
+                        className="infra-filter-chip-suggest"
+                        title={`${item.label}（${item.count} 条 · ${item.sharePercent}%）`}
+                      >
                         <span>{item.label}</span>
                         <span className="infra-filter-chip-count">
                           {item.count} 条 · {item.sharePercent}%

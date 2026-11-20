@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Typography } from 'antd';
 import DrawerFooter from './DrawerFooter';
 import CopyDiagnosticsModal from './CopyDiagnosticsModal';
+import { useResizableDrawer } from '../hooks/useResizableDrawer';
 import { copyWithManualFallback, useManualCopyStore } from '../utils/manualCopy';
 
 /**
@@ -16,6 +17,8 @@ export default function ManualCopyDrawer() {
   const closeManualCopy = useManualCopyStore((s) => s.closeManualCopy);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [diagOpen, setDiagOpen] = useState(false);
+  // 2026-11-21 R117 尾批：抽屉宽度拖拽+记忆（ExportDrawer 同款三行接线；键已登记 prefsKeys）
+  const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.app.manualCopyDrawer.width.v1');
 
   // 打开动效完成后 rc-drawer 会把焦点塞给面板容器 DIV 且可能在数帧内多次发生
   // （嵌套抽屉实测：rAF 与打开完成回调的单次 select 都被顶掉，selectedLen=0）——
@@ -65,7 +68,7 @@ export default function ManualCopyDrawer() {
       onClose={closeManualCopy}
       title={`${label}——手动复制`}
       // 窄视口/iframe 钳制：与五抽屉同款纪律（ExportDrawer 教训——固定 px 溢出横向滚动）
-      width="min(520px, 100vw)"
+      width={drawerWidth ?? 'min(520px, 100vw)'}
       footer={(
         <DrawerFooter>
           <Button onClick={() => void retry()}>
@@ -76,9 +79,20 @@ export default function ManualCopyDrawer() {
           </Button>
         </DrawerFooter>
       )}
-    >
-      <Alert
-        type="info"
+      >
+        {/* 左缘拖拽手柄：与 ExportDrawer/PlatformLinkEditModal 同款（样式由 detail-drawer.css
+            的 .infra-drawer-resize-handle 提供，ConsoleApp 全局引入），双击恢复默认宽度。 */}
+        <div
+          className="infra-drawer-resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调整抽屉宽度，双击恢复默认"
+          title="拖拽调整抽屉宽度；双击恢复默认宽度"
+          onMouseDown={startDrawerResize}
+          onDoubleClick={resetDrawerWidth}
+        />
+        <Alert
+          type="info"
         showIcon
         title="浏览器限制了自动复制"
         description="内容已为你全选：直接按 Ctrl+C（Mac 为 ⌘C）即可复制。"

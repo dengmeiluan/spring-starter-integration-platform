@@ -21,7 +21,12 @@ import { copyWithManualFallback } from '../utils/manualCopy';
 // 是过度抽象，两页共用同一分词器即无第二真相源，由 sourcesPageContract 守卫钉住）。
 import { classifyConfigLine } from '../features/config-center/configLineTokenize';
 // 2026-11-20 Sources→连接中心打通（用户令「板块信息打通」）：出口统一在 crossModuleNav。
-import { goConnectionsFromSources } from './crossModuleNav';
+// 2026-11-21 补→资源中心动线（来源行「检索此来源资源」，source=sourceId）：同一出口文件。
+import { goConnectionsFromSources, goResourceLocatorFromSources } from './crossModuleNav';
+// 2026-11-21 扫描态势区（斥候D TOP1：定时扫描零可视化）：逐源徽标/覆盖读数/
+// 手动刷新本地快照回看。数据与逻辑全在组件内（sources 端点 scanStatus +
+// options 端点 scanCoverage 失败细节），页面只接线——不动本页既有目录行内点。
+import ScanTimeline from '../features/resource-locator/ScanTimeline';
 // 2026-11-19 R49 终审 P2-1 补迁：本页 message.useMessage() 迁 notify 单源（ConsoleApp
 // 全局挂载的 NoticeHost 承载）——顶部 message 与左下角 notice 两条反馈链路并存就是
 // 漂移源；文案逐字不变，tone 按语义（R23a 同口径）。
@@ -502,6 +507,15 @@ export default function SourcesPage() {
     goConnectionsFromSources(keyword, navigate);
   }, [navigate]);
 
+  /*
+   * 2026-11-21 板块信息打通：来源行→资源中心。与 lookupConnections 同一条双轨
+   * （postMessage 请门户切 tab 透传 source 筛选 + shim navigate 兜底）——接入方
+   * 调试 SPI 时「这个来源扫描出了哪些资源」此前只能去资源中心手点来源筛选。
+   */
+  const lookupResources = useCallback((sourceId: string) => {
+    goResourceLocatorFromSources(sourceId, navigate);
+  }, [navigate]);
+
   // 切换来源时丢掉上一份草稿：草稿是**这个来源**的规则，带过去会让两边的值互相污染。
   const selectSource = (sourceId: string) => {
     setSelectedId(sourceId);
@@ -693,6 +707,11 @@ export default function SourcesPage() {
         </span>
       </section>
 
+      {/* 2026-11-21 扫描态势区：定时轮扫从黑箱到可见（逐源徽标/覆盖读数/手动刷新
+          本地快照回看）。单源降级态（无来源目录）不渲染——那里整页是接入指引，
+          态势没有可依附的来源面。 */}
+      {ordered.length ? <ScanTimeline sources={ordered} /> : null}
+
       {loading && !ordered.length ? (
         <div className="sources-skeleton">
           <Skeleton active title={false} paragraph={{ rows: 6 }} />
@@ -771,7 +790,10 @@ export default function SourcesPage() {
                         2026-11-20 板块打通：同一行补「查连接」次级入口——来源标识
                         （sourceLabel，人读标识；sourceId 是 hex 命不中连接名）→ 连接检索。
                         行本体是 <button>，HTML 不允许按钮嵌按钮：role=button 的 span +
-                        阻断冒泡/键盘激活（Enter/Space）是行内次级动作的通行做法。 */}
+                        阻断冒泡/键盘激活（Enter/Space）是行内次级动作的通行做法。
+                        2026-11-21 补「查资源」：sourceId 恰是资源中心 source 筛选的
+                        值域（hex 命不中连接名，但正是来源过滤要的 id）——两个次级入口
+                        并排，em 的 flex gap 4px 自带间距，零新样式。 */}
                     {/* W20 code-chip 套用：hex 标识与匹配字段列挂 .infra-code-chip
                         （等宽坐标 chip 原语）；来源名 b 行是行卡标题，按克制原则不套。 */}
                     <em className="infra-code-chip" title={item.sourceId}>
@@ -794,6 +816,25 @@ export default function SourcesPage() {
                         }}
                       >
                         查连接
+                      </span>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        className="sources-lookup"
+                        title={`在资源中心检索此来源的资源（按来源 ${item.sourceId} 过滤）`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          lookupResources(item.sourceId);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            lookupResources(item.sourceId);
+                          }
+                        }}
+                      >
+                        查资源
                       </span>
                     </em>
                   </span>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Modal, Typography } from 'antd';
+import { Alert, Button, Modal, Radio, Typography } from 'antd';
 
 /**
  * 221 批：复制诊断面板——把「剪贴板为什么写不进去」的取证放进用户的真实环境。
@@ -14,6 +14,25 @@ interface ProbeStep {
   label: string;
   value: string;
   tone?: 'ok' | 'bad' | 'info';
+}
+
+/* R117 尾批：三档宽度（S=560 即原固定宽）。档位解析独立成纯函数：坏存量/空值
+   一律回默认档 S，可单测。 */
+const COPY_DIAG_SIZE_KEY = 'infra.app.copyDiagModal.size.v1';
+export const COPY_DIAG_WIDTHS = { S: 560, M: 720, L: 900 } as const;
+export type CopyDiagSize = keyof typeof COPY_DIAG_WIDTHS;
+
+export function resolveCopyDiagSize(raw: string | null): CopyDiagSize {
+  return raw === 'M' || raw === 'L' ? raw : 'S';
+}
+
+function readStoredSize(): CopyDiagSize {
+  try {
+    return resolveCopyDiagSize(window.localStorage.getItem(COPY_DIAG_SIZE_KEY));
+  } catch {
+    /* 非浏览器环境/隐私模式：默认档 */
+    return 'S';
+  }
 }
 
 function probeEnv(): ProbeStep[] {
@@ -69,6 +88,18 @@ export default function CopyDiagnosticsModal({ open, onClose }: { open: boolean;
   const [envSteps] = useState<ProbeStep[]>(() => (open ? probeEnv() : []));
   const [runSteps, setRunSteps] = useState<ProbeStep[]>([]);
   const [running, setRunning] = useState(false);
+  // R117 尾批：Modal 形态不适用 useResizableDrawer（左缘手柄 + 视口-鼠标算宽都是
+  // Drawer 右贴几何专用），仓库也无 Modal 宽度记忆先例——最小诚实实现：S/M/L 三档
+  // 切换钮 + localStorage 记忆（键已登记 prefsKeys），S=560 即原固定宽。
+  const [size, setSize] = useState<CopyDiagSize>(readStoredSize);
+  const changeSize = (next: CopyDiagSize) => {
+    setSize(next);
+    try {
+      window.localStorage.setItem(COPY_DIAG_SIZE_KEY, next);
+    } catch {
+      /* 非浏览器环境/隐私模式：仅内存态 */
+    }
+  };
 
   const run = async () => {
     setRunning(true);
@@ -95,16 +126,30 @@ export default function CopyDiagnosticsModal({ open, onClose }: { open: boolean;
       onCancel={onClose}
       title="复制通道诊断"
       footer={(
-        <>
-          <Button onClick={onClose}>关闭</Button>
-          <Button type="primary" loading={running} onClick={() => void run()}>
-            运行复制诊断
-          </Button>
-        </>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Radio.Group
+            size="small"
+            optionType="button"
+            aria-label="弹窗宽度档位"
+            value={size}
+            onChange={(event) => changeSize(resolveCopyDiagSize(String(event.target.value ?? '')))}
+            options={(Object.keys(COPY_DIAG_WIDTHS) as CopyDiagSize[]).map((key) => ({
+              value: key,
+              label: key,
+            }))}
+          />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button onClick={onClose}>关闭</Button>
+            <Button type="primary" loading={running} onClick={() => void run()}>
+              运行复制诊断
+            </Button>
+          </div>
+        </div>
       )}
       /* 窄视口/iframe 钳制（W-P2#4）：固定 560px 在 <560 视口溢出——min 形态与
-         ManualCopyDrawer 的 min(520px,100vw) 同款纪律 */
-      width="min(560px, 100vw)"
+         ManualCopyDrawer 的 min(520px,100vw) 同款纪律；R117 尾批起 560 为 S 档基准，
+         M/L 档同样被 100vw 兜底 */
+      width={`min(${COPY_DIAG_WIDTHS[size]}px, 100vw)`}
     >
       <Alert
         type="info"

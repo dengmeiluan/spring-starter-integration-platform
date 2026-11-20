@@ -4,18 +4,23 @@
  *
  * 子命令：
  *   list    列出支持的客户端与配置形状
- *   detect  检查本机命令/官方配置路径（installed 无法可靠判断时为 null）
+ *   detect  检查本机命令/官方配置路径（installed 无法可靠判断时为 null）；人类模式输出
+ *           客户端/命令/找到与否三列表（✗ = 未检出不算错误；只探名册声明的命令）
  *   probe   GET 服务卡 + initialize + tools/list，失败返回非零退出码
- *   install 生成指定客户端配置片段
- *   config  install 的别名，便于脚本语义更清楚
+ *   install 生成指定客户端配置片段；--write 才落盘：读现有 JSON → upsert 目标条目
+ *           （保留其他条目，绝不整文件覆盖）→ 先备份 .bak-<时间戳> 再写回（2026-11-21）。
+ *           默认（及 --print）只打印不动文件——安全默认。JSON 损坏/格式未收录一律拒绝写入；
+ *           未设置 INFRA_MCP_TOKEN（或 token 仍是占位符形态）同样拒绝写入——绝不落盘
+ *           一条永远 401 的死配置（打印模式不受影响）
+ * config  install 的别名，便于脚本语义更清楚
  *   call    试跑单个工具：拼 JSON-RPC tools/call 发请求并 pretty-print 响应（2026-11-19 R22）
  *
  * URL/token：--url/--token 优先，其次 INFRA_MCP_URL/INFRA_MCP_TOKEN（call 的 url 是位置参数）。
  */
 import process from 'node:process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCallRequest, parseCallArgv } from './callArgs.mjs';
 
@@ -23,49 +28,58 @@ const BRIDGE_PATH = fileURLToPath(new URL('./infra-mcp-stdio.mjs', import.meta.u
 const DEFAULT_URL = process.env.INFRA_MCP_URL || 'http://127.0.0.1:5602/mcp';
 const DEFAULT_TOKEN = process.env.INFRA_MCP_TOKEN || '';
 
+// cli：该客户端官方 CLI 的可执行命令名，detect 逐个探测（where/which 语义，只探名册声明的命令）。
+// null = 无 CLI（GUI/插件/远程）或命令名未在官方文档核实——不虚构（2026-11-21 detect 增强战役）。
+// 守卫 mcpAccessPageContract 按 `{ id: '...'` 对账页面与 CLI 的 id 集合：名册成员/顺序/configPath 均不变。
 const CLIENTS = [
-  { id: 'generic-http', name: '通用 HTTP', kind: 'remote', configPath: '任意支持 Streamable HTTP 的客户端', snippet: 'json' },
-  { id: 'cursor', name: 'Cursor', kind: 'ide', configPath: join(homedir(), '.cursor', 'mcp.json'), snippet: 'json' },
-  { id: 'claude-code', name: 'Claude Code', kind: 'cli', configPath: join(process.cwd(), '.mcp.json'), snippet: 'command' },
+  { id: 'generic-http', name: '通用 HTTP', kind: 'remote', configPath: '任意支持 Streamable HTTP 的客户端', snippet: 'json', cli: null },
+  { id: 'cursor', name: 'Cursor', kind: 'ide', configPath: join(homedir(), '.cursor', 'mcp.json'), snippet: 'json', cli: 'cursor' },
+  { id: 'claude-code', name: 'Claude Code', kind: 'cli', configPath: join(process.cwd(), '.mcp.json'), snippet: 'command', cli: 'claude' },
   { id: 'claude-desktop', name: 'Claude Desktop', kind: 'desktop', configPath: process.platform === 'win32'
     ? join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
-    : join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'), snippet: 'json' },
-  { id: 'vscode', name: 'VS Code', kind: 'ide', configPath: join(process.cwd(), '.vscode', 'mcp.json'), snippet: 'vscode' },
-  { id: 'windsurf', name: 'Windsurf', kind: 'ide', configPath: join(homedir(), '.codeium', 'windsurf', 'mcp_config.json'), snippet: 'json' },
-  { id: 'codex', name: 'Codex', kind: 'cli', configPath: join(homedir(), '.codex', 'config.toml'), snippet: 'toml' },
-  { id: 'deepseek-runtime', name: 'DeepSeekRuntime', kind: 'cli', configPath: join(process.cwd(), 'cordis.yml'), snippet: 'yaml' },
-  { id: 'opencode', name: 'OpenCode', kind: 'cli', configPath: join(homedir(), '.config', 'opencode', 'opencode.json'), snippet: 'json' },
-  { id: 'trae', name: 'TRAE', kind: 'ide', configPath: join(process.cwd(), '.trae', 'mcp.json'), snippet: 'json' },
-  { id: 'codebuddy', name: 'CodeBuddy Code CLI', kind: 'cli', configPath: join(homedir(), '.codebuddy', '.mcp.json'), snippet: 'json' },
-  { id: 'qoder', name: 'Qoder', kind: 'cli', configPath: join(homedir(), '.qoder', 'settings.json'), snippet: 'json' },
-  { id: 'cherry-studio', name: 'Cherry Studio', kind: 'desktop', configPath: '面板内粘贴', snippet: 'json' },
-  { id: 'antigravity', name: 'Antigravity', kind: 'ide', configPath: join(homedir(), '.gemini', 'config', 'mcp_config.json'), snippet: 'json' },
+    : join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'), snippet: 'json', cli: null },
+  { id: 'vscode', name: 'VS Code', kind: 'ide', configPath: join(process.cwd(), '.vscode', 'mcp.json'), snippet: 'vscode', cli: 'code' },
+  { id: 'windsurf', name: 'Windsurf', kind: 'ide', configPath: join(homedir(), '.codeium', 'windsurf', 'mcp_config.json'), snippet: 'json', cli: 'windsurf' },
+  { id: 'codex', name: 'Codex', kind: 'cli', configPath: join(homedir(), '.codex', 'config.toml'), snippet: 'toml', cli: 'codex' },
+  { id: 'deepseek-runtime', name: 'DeepSeekRuntime', kind: 'cli', configPath: join(process.cwd(), 'cordis.yml'), snippet: 'yaml', cli: null },
+  { id: 'opencode', name: 'OpenCode', kind: 'cli', configPath: join(homedir(), '.config', 'opencode', 'opencode.json'), snippet: 'json', cli: 'opencode' },
+  { id: 'trae', name: 'TRAE', kind: 'ide', configPath: join(process.cwd(), '.trae', 'mcp.json'), snippet: 'json', cli: null },
+  { id: 'codebuddy', name: 'CodeBuddy Code CLI', kind: 'cli', configPath: join(homedir(), '.codebuddy', '.mcp.json'), snippet: 'json', cli: 'codebuddy' },
+  { id: 'qoder', name: 'Qoder', kind: 'cli', configPath: join(homedir(), '.qoder', 'settings.json'), snippet: 'json', cli: 'qoder' },
+  { id: 'cherry-studio', name: 'Cherry Studio', kind: 'desktop', configPath: '面板内粘贴', snippet: 'json', cli: null },
+  { id: 'antigravity', name: 'Antigravity', kind: 'ide', configPath: join(homedir(), '.gemini', 'config', 'mcp_config.json'), snippet: 'json', cli: null },
   // 2026-11-20 与页面 CLIENTS 同批补的 7 家（守卫 mcpAccessPageContract 对账两边 id 集合）：
   // 每家 configPath 按官方文档核实，没有官方出处的国产客户端不进清单。
-  { id: 'gemini-cli', name: 'Gemini CLI', kind: 'cli', configPath: join(homedir(), '.gemini', 'settings.json'), snippet: 'json' },
-  { id: 'cline', name: 'Cline', kind: 'ide', configPath: join(homedir(), '.cline', 'data', 'settings', 'cline_mcp_settings.json'), snippet: 'json' },
-  { id: 'roo-code', name: 'Roo Code', kind: 'ide', configPath: join(process.cwd(), '.roo', 'mcp.json'), snippet: 'json' },
-  { id: 'zed', name: 'Zed', kind: 'ide', configPath: join(homedir(), '.config', 'zed', 'settings.json'), snippet: 'json' },
-  { id: 'goose', name: 'Goose', kind: 'cli', configPath: join(homedir(), '.config', 'goose', 'config.yaml'), snippet: 'yaml' },
-  { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: 'remote', configPath: join(process.cwd(), '.github', 'mcp.json'), snippet: 'json' },
-  { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'ide', configPath: 'Settings | AI | MCP（无独立配置文件）', snippet: 'json' },
+  { id: 'gemini-cli', name: 'Gemini CLI', kind: 'cli', configPath: join(homedir(), '.gemini', 'settings.json'), snippet: 'json', cli: 'gemini' },
+  { id: 'cline', name: 'Cline', kind: 'ide', configPath: join(homedir(), '.cline', 'data', 'settings', 'cline_mcp_settings.json'), snippet: 'json', cli: null },
+  { id: 'roo-code', name: 'Roo Code', kind: 'ide', configPath: join(process.cwd(), '.roo', 'mcp.json'), snippet: 'json', cli: null },
+  { id: 'zed', name: 'Zed', kind: 'ide', configPath: join(homedir(), '.config', 'zed', 'settings.json'), snippet: 'json', cli: 'zed' },
+  { id: 'goose', name: 'Goose', kind: 'cli', configPath: join(homedir(), '.config', 'goose', 'config.yaml'), snippet: 'yaml', cli: 'goose' },
+  { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: 'remote', configPath: join(process.cwd(), '.github', 'mcp.json'), snippet: 'json', cli: null },
+  { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'ide', configPath: 'Settings | AI | MCP（无独立配置文件）', snippet: 'json', cli: null },
   // 2026-11-20 zcode 接入战役：ZCode 对 http transport 响应做严格校验（本仓响应顶层非标 requestId 键被拒），
   // 接入正路是 stdio 桥；snippet 标 'command' 指「以 command（stdio）形态接入」，实际片段是 config.json 里的 JSON。
-  { id: 'zcode', name: 'ZCode', kind: 'cli', configPath: join(homedir(), '.zcode', 'cli', 'config.json'), snippet: 'command' },
-  { id: 'stdio-bridge', name: 'stdio 桥', kind: 'bridge', configPath: BRIDGE_PATH, snippet: 'command' },
-  { id: 'local-node', name: '本地 Node CLI', kind: 'cli', configPath: fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url)), snippet: 'command' },
+  { id: 'zcode', name: 'ZCode', kind: 'cli', configPath: join(homedir(), '.zcode', 'cli', 'config.json'), snippet: 'command', cli: 'zcode' },
+  { id: 'stdio-bridge', name: 'stdio 桥', kind: 'bridge', configPath: BRIDGE_PATH, snippet: 'command', cli: 'node' },
+  { id: 'local-node', name: '本地 Node CLI', kind: 'cli', configPath: fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url)), snippet: 'command', cli: 'node' },
 ];
 
 function parseArgs(argv) {
-  const args = { command: argv[0] || 'help', json: false, surface: 'full', client: 'generic-http', url: DEFAULT_URL, token: DEFAULT_TOKEN };
+  const args = { command: argv[0] || 'help', json: false, surface: 'full', client: 'generic-http', url: DEFAULT_URL, token: DEFAULT_TOKEN, write: false };
+  // install 的客户端既可 --client ID 也可位置参数（install cursor）；第一个非选项 token 视为 client
+  let positionalClient;
   for (let i = 1; i < argv.length; i += 1) {
     const value = argv[i];
     if (value === '--json') args.json = true;
+    else if (value === '--write') args.write = true;
+    else if (value === '--print') args.write = false;
     else if (value === '--client') args.client = argv[++i] || args.client;
     else if (value === '--url') args.url = argv[++i] || args.url;
     else if (value === '--token') args.token = argv[++i] || args.token;
     else if (value === '--surface') args.surface = argv[++i] || args.surface;
+    else if (!value.startsWith('--') && positionalClient === undefined) positionalClient = value;
   }
+  if (positionalClient !== undefined) args.client = positionalClient;
   return args;
 }
 
@@ -93,11 +107,41 @@ function detect() {
     name: client.name,
     kind: client.kind,
     commandFound: client.kind === 'cli' || client.kind === 'bridge' ? commandFound('node') : null,
+    // 2026-11-21：除 node 外逐家探测名册声明的官方 CLI 命令（cli=null 的不探，绝不虚构命令名）
+    cli: client.cli ?? null,
+    cliFound: client.cli ? commandFound(client.cli) : null,
     configPath: client.configPath,
     configFound: client.kind === 'remote' || client.configPath.includes('面板内') ? null : existsSync(client.configPath),
     // 配置格式跨版本且常含 JSON/TOML/YAML 多种布局；无法稳定解析时必须诚实回 null。
     installed: null,
   }));
+}
+
+// ── detect 人类模式三列表（客户端/命令/找到与否）：✗ 只代表未检出，不算错误 ──
+// CJK 字符占 2 列，padEnd 按 code unit 计数会把中文行挤歪，这里按显示宽度补空格。
+function displayWidth(text) {
+  let width = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    width += code >= 0x1100 && (code <= 0x115f || (code >= 0x2e80 && code <= 0xa4cf)) ? 2 : 1;
+  }
+  return width;
+}
+
+function padCell(text, width) {
+  return text + ' '.repeat(Math.max(0, width - displayWidth(text)));
+}
+
+function detectTable(rows) {
+  const nameWidth = Math.max(displayWidth('客户端'), ...rows.map((row) => displayWidth(row.name))) + 2;
+  const cmdWidth = Math.max(displayWidth('命令'), ...rows.map((row) => displayWidth(row.cli ?? '—'))) + 2;
+  const lines = [padCell('客户端', nameWidth) + padCell('命令', cmdWidth) + '找到'];
+  for (const row of rows) {
+    const mark = row.cli ? (row.cliFound ? '✓' : '✗') : '—';
+    lines.push(padCell(row.name, nameWidth) + padCell(row.cli ?? '—', cmdWidth) + mark);
+  }
+  lines.push('（✗ = 未检出该命令，未安装很正常，不算错误；— = 名册未收录该客户端的 CLI 命令，不做探测）');
+  return lines.join('\n');
 }
 
 function endpoint(url, surface) {
@@ -155,6 +199,146 @@ function configFor(client, url, token, surface) {
     return `node "${fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url))}" probe --url "${target}" --token "${value}" --json`;
   }
   return JSON.stringify(jsonConfig(client, url, token, surface), null, 2);
+}
+
+// ═══ 2026-11-21 install --write：从「打印片段」升级到「真落盘」 ═══
+// 合并语义：读现有 JSON → 在该客户端对应结构上 upsert `infrastructure` 条目（保留其他
+// 服务器条目与无关顶层键，绝不整文件覆盖）→ 先备份 .bak-<时间戳> 再写回。JSON 损坏或
+// 格式未收录一律拒绝写入并诚实报错，不猜测修复。
+
+// 没有独立配置文件（面板/设置界面内配置）、configPath 是可执行文件本体的客户端：--write 诚实拒绝
+const NO_CONFIG_FILE = new Set(['generic-http', 'cherry-studio', 'jetbrains']);
+const EXEC_SELF_CONFIG = new Set(['stdio-bridge', 'local-node']);
+
+function refusalReason(client) {
+  if (NO_CONFIG_FILE.has(client.id)) return '该客户端没有独立配置文件（在面板/设置界面内粘贴），配置路径未收录';
+  if (EXEC_SELF_CONFIG.has(client.id)) return '该客户端的 configPath 指向本仓可执行文件本体，不是可合并的配置文件';
+  if (client.snippet === 'toml') return '该客户端配置格式是 TOML，本 CLI 只做 JSON 自动合并，请手动粘贴';
+  if (client.snippet === 'yaml') return '该客户端配置格式是 YAML，本 CLI 只做 JSON 自动合并，请手动粘贴';
+  return '该客户端配置形态不支持自动写入';
+}
+
+/**
+ * token 缺失或仍是占位符形态（本 CLI 打印的 <YOUR_MCP_TOKEN>、文档示例的 <token> 这类
+ * 照抄原样传进来的）。占位符 token 落盘 = 一条永远 401 的死配置且还报 written:true——
+ * 比不写更糟，--write 一律拒写；打印模式不受影响（占位符本就供手动粘贴）。
+ */
+function tokenIsPlaceholder(token) {
+  const value = String(token || '').trim();
+  return !value || value.includes('YOUR_MCP_TOKEN') || (value.startsWith('<') && value.endsWith('>'));
+}
+
+/**
+ * 取「可合并进配置文件的 JSON 片段」文本；null 表示该客户端不支持自动写入。
+ * WYSIWYG：落盘内容与 install 打印的片段同源（configFor/jsonConfig），绝不另造一份形状。
+ */
+function jsonFragmentFor(client, url, token, surface) {
+  if (client.snippet === 'json' || client.id === 'zcode') return configFor(client, url, token, surface);
+  // claude-code 默认打印 `claude mcp add` 命令（官方推荐入口），但工程级 .mcp.json 文件同样
+  // 是官方支持的配置（形状 mcpServers）——--write 落盘用文件形态。
+  // vscode 同理（2026-11-21 修正）：片段 {servers:{infrastructure:…}} 与 copilot-agent 同形，
+  // 是可安全深度合并的 JSON——此前被 snippet!=='json' 一刀切误拒，属于拒写矛盾。
+  if (client.id === 'claude-code' || client.id === 'vscode') return JSON.stringify(jsonConfig(client, url, token, surface), null, 2);
+  return null;
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 片段是「单键链」对象（mcpServers.infrastructure / mcp.servers.infrastructure），返回叶子键路径 */
+function fragmentLeafPath(fragment) {
+  const path = [];
+  let node = fragment;
+  while (isPlainObject(node) && Object.keys(node).length === 1) {
+    const key = Object.keys(node)[0];
+    path.push(key);
+    node = node[key];
+  }
+  return path;
+}
+
+function pathExists(root, keys) {
+  let node = root;
+  for (const key of keys) {
+    if (!isPlainObject(node) || !(key in node)) return false;
+    node = node[key];
+  }
+  return true;
+}
+
+/** 深度 upsert：fragment 的对象层级逐层合入 root；要用对象覆盖现有非对象时拒绝（保护用户数据） */
+function deepUpsert(root, fragment, label) {
+  for (const [key, value] of Object.entries(fragment)) {
+    if (isPlainObject(value)) {
+      if (root[key] === undefined) root[key] = {};
+      else if (!isPlainObject(root[key])) {
+        throw new Error(`拒绝写入：现有 ${label}${key} 不是对象（是 ${Array.isArray(root[key]) ? '数组' : typeof root[key]}），自动合并会覆盖它；请先手动处理该键再重试`);
+      }
+      deepUpsert(root[key], value, `${label}${key}.`);
+    } else {
+      root[key] = value;
+    }
+  }
+}
+
+function backupTimestamp() {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
+/**
+ * install --write 主逻辑。返回 { written:true, …报告 }；不支持自动写入时返回
+ * { written:false, reason }；文件损坏/形状可疑时直接抛错——原文件一字节不动，绝不猜测修复。
+ */
+function writeInstall(client, url, token, surface) {
+  const fragmentText = jsonFragmentFor(client, url, token, surface);
+  if (fragmentText === null || NO_CONFIG_FILE.has(client.id) || EXEC_SELF_CONFIG.has(client.id)) {
+    return { written: false, client: client.id, configPath: client.configPath, reason: refusalReason(client) };
+  }
+  // P2（2026-11-21）：客户端可写但 token 缺失/占位符 → 拒写走诚实拒绝通道（非零退出、
+  // 原文件不动、仍附可粘贴片段）。放在格式拒写之后：永远写不进的客户端先报格式原因。
+  if (tokenIsPlaceholder(token)) {
+    return { written: false, client: client.id, configPath: client.configPath, reason: '未设置 INFRA_MCP_TOKEN，拒绝落盘占位符（会写成永远 401 的死配置）；请 export INFRA_MCP_TOKEN 后重试，或用 --print 手动粘贴' };
+  }
+  const configPath = client.configPath;
+  const existed = existsSync(configPath);
+  let originalText = null;
+  let originalBytes = null;
+  if (existed) {
+    originalBytes = readFileSync(configPath);
+    originalText = originalBytes.toString('utf8');
+    // UTF-8 BOM 是编码装饰不是内容：剥掉只为解析，备份仍存原字节
+    if (originalText.charCodeAt(0) === 0xfeff) originalText = originalText.slice(1);
+  }
+  let root = {};
+  if (existed) {
+    try {
+      root = JSON.parse(originalText);
+    } catch (error) {
+      throw new Error(`拒绝写入：${configPath} 不是合法 JSON（${error.message}）。本 CLI 不猜测修复——建议先复制一份手动备份（如 ${configPath}.bak），用编辑器修复后再重试`);
+    }
+    if (!isPlainObject(root)) {
+      throw new Error(`拒绝写入：${configPath} 顶层不是 JSON 对象（是 ${Array.isArray(root) ? '数组' : typeof root}），请手动处理`);
+    }
+  }
+  const fragment = JSON.parse(fragmentText); // 片段由本 CLI 生成，必然合法；解析失败即本仓 bug
+  const leaf = fragmentLeafPath(fragment);
+  if (leaf.length < 2) throw new Error(`内部错误：${client.id} 片段形状无法定位服务器键（${JSON.stringify(leaf)}）`);
+  const action = pathExists(root, leaf) ? 'updated' : 'added';
+  deepUpsert(root, fragment, '');
+  let backup = null;
+  if (existed) {
+    // 同一秒内重复 --write 会撞名：撞名时追加序号，绝不覆盖已有备份
+    const stamp = backupTimestamp();
+    backup = `${configPath}.bak-${stamp}`;
+    for (let i = 2; existsSync(backup); i += 1) backup = `${configPath}.bak-${stamp}-${i}`;
+    writeFileSync(backup, originalBytes);
+  }
+  mkdirSync(dirname(configPath), { recursive: true });
+  writeFileSync(configPath, `${JSON.stringify(root, null, 2)}\n`);
+  return { written: true, client: client.id, path: configPath, key: leaf.join('.'), action, created: !existed, backup };
 }
 
 function extractJson(text) {
@@ -222,6 +406,7 @@ async function callTool(argv) {
 
 function usage() {
   return '用法：infra-mcp <list|detect|probe|install|config|call> [--client ID] [--url URL] [--token TOKEN] [--surface compact|full] [--json]\n'
+    + '      infra-mcp install [client] [--write|--print]  # 默认/--print 只打印片段；--write 合并写入配置文件（先备份 .bak-<时间戳>，不整文件覆盖）\n'
     + '      infra-mcp call <url> <tool> <action> [--arg k=v ...] [--token TOKEN] [--json]';
 }
 
@@ -230,10 +415,23 @@ try {
   if (args.command === 'list') {
     print({ clients: CLIENTS }, args.json);
   } else if (args.command === 'detect') {
-    print({ clients: detect() }, args.json);
+    if (args.json) print({ clients: detect() }, true);
+    else console.log(detectTable(detect()));
   } else if (args.command === 'install' || args.command === 'config') {
     const client = clientById(args.client);
-    print({ client: client.id, url: endpoint(args.url, args.surface), config: configFor(client, args.url, args.token, args.surface) }, args.json);
+    const snippet = configFor(client, args.url, args.token, args.surface);
+    if (!args.write) {
+      // 安全默认：只打印片段，绝不动文件（--print 显式回到此模式）
+      print({ client: client.id, url: endpoint(args.url, args.surface), config: snippet }, args.json);
+    } else {
+      const result = writeInstall(client, args.url, args.token, args.surface);
+      if (result.written) print(result, args.json);
+      else {
+        // 诚实拒绝：片段仍给全供手动粘贴；退出码非零——脚本必须能判定「没写进去」
+        print({ ...result, config: snippet }, args.json);
+        process.exitCode = 1;
+      }
+    }
   } else if (args.command === 'probe') {
     const result = await probe(args);
     print(result, args.json);

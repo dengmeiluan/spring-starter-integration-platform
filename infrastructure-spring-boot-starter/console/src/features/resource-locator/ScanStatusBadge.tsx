@@ -1,0 +1,74 @@
+import React from 'react';
+import { Tooltip } from 'antd';
+import { scanStatusPresentation, type ScanStatusTone } from './scanTimelineView';
+
+/**
+ * 扫描状态徽标（点 + 词面 + 失败细节悬停）——SourcesPage「扫描态势」区专用。
+ *
+ * 语义与 SourcesPage 行内点同源：scanStatusPresentation 的 tone 判定 + .infra-dot
+ * 通用件（R65 批接后跨页状态点同径同色）。行内点只配色（title 藏语义），本徽标
+ * 是态势区的「点 + 文字」双通道形态，故 tone→类名映射在这里再出一层
+ * （'error'→'err'、'unknown'→基础灰档），与 SourcesPage.scanDotClass 同口径，
+ * spec 钉两处一致。
+ */
+export function scanBadgeDotClass(tone: ScanStatusTone): string {
+  const modifier = tone === 'error' ? 'err' : tone === 'unknown' ? '' : tone;
+  return `infra-dot${modifier ? ` infra-dot-${modifier}` : ''}`;
+}
+
+/** 失败细节的悬停正文：后端给多少说多少（无细节就不渲染 Tooltip——不编造）。 */
+function failureTooltipTitle(errorCode: string | null, errorSummary: string | null, consecutiveFailures: number | null): React.ReactNode {
+  const lines: React.ReactNode[] = [];
+  if (errorSummary) {
+    lines.push(<div key="summary">{errorSummary}</div>);
+  }
+  if (errorCode) {
+    lines.push(<div key="code">错误码：{errorCode}</div>);
+  }
+  if (consecutiveFailures !== null && consecutiveFailures > 0) {
+    lines.push(
+      <div key="failures">
+        已连续失败 {consecutiveFailures} 次，按退避策略自动降频重试
+      </div>,
+    );
+  }
+  return lines.length ? <>{lines}</> : null;
+}
+
+export interface ScanStatusBadgeProps {
+  /** scanStatus 原值（SUCCESS/PARTIAL/FAILED/null）；后端新枚举落灰档。 */
+  status?: string | null;
+  /** 以下三细节来自 options.scanCoverage.failureSources，缺省 null 即不展示。 */
+  errorCode?: string | null;
+  errorSummary?: string | null;
+  consecutiveFailures?: number | null;
+  /** 纯点形态（读数带内不放词面）时置 false。 */
+  withLabel?: boolean;
+}
+
+export default function ScanStatusBadge({
+  status,
+  errorCode = null,
+  errorSummary = null,
+  consecutiveFailures = null,
+  withLabel = true,
+}: ScanStatusBadgeProps) {
+  const presentation = scanStatusPresentation(status);
+  const detail = (status === 'FAILED' || status === 'PARTIAL')
+    ? failureTooltipTitle(errorCode, errorSummary, consecutiveFailures)
+    : null;
+  const body = (
+    <>
+      <i className={scanBadgeDotClass(presentation.tone)} aria-hidden="true" />
+      {withLabel ? <span>{presentation.label}</span> : null}
+    </>
+  );
+  if (!detail) {
+    return <span className="scan-status-badge">{body}</span>;
+  }
+  return (
+    <Tooltip trigger={['hover', 'focus']} title={detail}>
+      <span className="scan-status-badge" tabIndex={0}>{body}</span>
+    </Tooltip>
+  );
+}
