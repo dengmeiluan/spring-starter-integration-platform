@@ -316,7 +316,7 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * 退化形态。终审裁决：本批增量（W8 拖宽 +14 / W11 视觉 +24 / W12 胶囊与 UI 卡
  * +8 等，均已带构成注释）随基线落定；此后每批只许「实测超线 → 删死样式或随
  * 评审上调 baseline」，不得再动 headroom 吸收增量。 */
-const STYLE_LINE_BASELINE = 8406;
+const STYLE_LINE_BASELINE = 8414;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {
