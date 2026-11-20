@@ -104,8 +104,10 @@ test('接线①：Ctrl+F 捕获级接管——capture:true + preventDefault + st
 });
 
 test('接线②：ConnectionsTable 吃 findRowState 映射行高亮类，查找条挂表头行右端', () => {
-  // rowClassName 消费 findRowState → find-hit / find-hit-current
-  assert.match(tableSource, /findRowState\?\.\(index\)/);
+  // rowClassName 消费 findRowState → find-hit / find-hit-current。
+  // W22（2026-11-20）：dataSource 改喂窗口切片后，antd 的 index 是切片内序，
+  // +rowIndexBase 还原全量可见集序——与 useTableFind 的 rows（全量）同源。
+  assert.match(tableSource, /findRowState\?\.\(rowIndexBase \+ index\)/);
   assert.match(tableSource, /findState === 'hit-current' \? 'find-hit-current' : 'find-hit'/);
   // 查找条经 headerExtra 落在 title 行（表头行）右端（marginLeft:auto 右靠）
   assert.match(tableSource, /headerExtra/);

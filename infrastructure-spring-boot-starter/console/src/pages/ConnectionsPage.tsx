@@ -2,8 +2,6 @@ import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@an
 import { Alert, Button, Modal, Popconfirm, Segmented, Space, Spin, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { mapMeasureRowKey } from '../utils/measureRowChildren';
-import type { CSSProperties, ReactNode } from 'react';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
 // navigate('/infrastructure/...') 由 shim 落成壳 hash + 真实 search。
 import { useNavigate } from 'react-router';
@@ -19,7 +17,6 @@ import { computeMatchedRows, capMatched, isSearching } from '../features/table-a
 import { useSearchDebounce } from '../features/table-align/searchDebounce';
 import { useAutoRefreshX } from '../hooks/useAutoRefreshX';
 import { nextCursor, prevCursor } from '../utils/table-core/hitCursor';
-import { targetRowIndex, findRowElement, type RowNavKey } from '../features/table-align/rowNav';
 import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../features/table-align/tableExport';
 import { useAuthStore } from '../store/auth';
 import { useServerPagination } from '../hooks/useServerPagination';
@@ -39,7 +36,6 @@ import { ConnectionPageChrome, ConnectionPageMasthead } from '../features/connec
 import { pageFromParams } from '../hooks/useServerPagination';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
-import { useTableWindowSync } from '../hooks/useTableWindowSync';
 import ConnectionHealthBand from './ConnectionHealthBand';
 import { copyWithManualFallback, copiedToastText, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
 import { formatDateTime, formatDuration } from '../utils/datetime';
@@ -58,7 +54,6 @@ import { localDebugProviderBreakdown, localDebugProviderExclusionGuidance, local
 import { DEFAULT_CONNECTION_COPY_FIELDS, buildSafeConnectionFieldCopy, connectionCopyFieldOptions } from '../features/connections/connectionTableActions';
 import type { ConnectionCopyField } from '../features/connections/connectionTableActions';
 import { activeConnectionFilterLabels, buildSafeNacosCoordinates, canCopy, canReveal, connectionCredentialPresentation, connectionDetailLabel, connectionEmptyState, connectionNamespaceIdentity, connectionOverviewConclusion, connectionOverviewScope, connectionProductLabel, connectionPrincipalSummary, connectionRefreshHint, connectionHealthRowPresentation, connectionRecordStatusLabel, connectionResolutionGuidance, connectionRowIdentityResolver, connectionSnapshotFreshnessText, connectionStatusLabel, connectionVerificationPresentation, connectionVerificationSummary, connectionVerificationTally, preferredConnectionCopyFormat, snapshotRotationNotice, summarizeConnections, summarizeConnectionWorkbench, verificationHistoryPresentation } from '../features/connections/connectionsView';
-import { calculateWindowSpacers, type WindowedRenderView } from '../features/windowedTable';
 import { buildConnectionFamilySegmentOptions } from './familySegmentOptions';
 import { DEFAULT_COLUMNS, applyPreset, mergeColumnPrefs, readPreset, visibleColumns } from '../features/connections/connectionTablePrefs';
 import type { Density, TablePrefs } from '../features/connections/connectionTablePrefs';
@@ -302,10 +297,6 @@ export default function ConnectionsPage() {
     'infra.connections.dismissedBanners.v1');
   // records 现在是服务端当前页（服务端分页契约 2.0.0），不再持有全量集合。
   const [records, setRecords] = useState<InfrastructureConnectionVO[]>([]);
-  // 第六十八轮·第二批（2026-09-08 卡顿根治）：窗口化渲染——滚动走原生（React 零
-  // 参与），仅维护「当前渲染窗口」；主题切换（纯 CSS 变量翻转）的重算成本 ∝ DOM
-  // 节点数，全量 100 行时 6×CPU 冻结 2.2s，窗口化后 DOM≈视口行+过扫。
-  const [renderWindow, setRenderWindow] = useState<WindowedRenderView>({ start: 0, count: 0 });
   // 行高校准：窗口算术用实测首行高（双行内容列决定，产线实测 87px），未测前用密度档位兜底。
   const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   // 服务端 facets：环境/产品/解析/凭据/架构五维全量口径计数（不受当前筛选影响）。
@@ -467,31 +458,12 @@ export default function ConnectionsPage() {
   const [tableContentWidth, setTableContentWidth] = useState(0);
   const nominalRowHeight = 87; // 产线实测行高（双行内容列）；校准 effect 会以首行实高覆盖
   const effectiveRowHeight = measuredRowHeight || nominalRowHeight;
-  // 滚动→窗口同步下沉到 hooks/useTableWindowSync（页面有 3620 行硬预算；那里同时承载
-  // 「覆盖得住就整帧零工作」的快路径——理由与实测见该 hook 的文件注释）。
-  /*
-   * 2026-11-19：键盘导航的锚点行下标。窗口是滚动驱动的，重算会把正在聚焦的行移出渲染范围，
-   * 行节点被卸载后 activeElement 退化成 <body>（实测 264ms 时发生）。窗口计算时强制包含锚点，
-   * 聚焦即可稳定；600ms 后清空，不影响后续正常滚动。
-   */
-  const [navAnchorIndex, setNavAnchorIndex] = useState<number | null>(null);
-  const navAnchorTimerRef = useRef<number | null>(null);
-  const markNavAnchor = useCallback((index: number | null) => {
-    setNavAnchorIndex(index);
-    if (navAnchorTimerRef.current !== null) {
-      window.clearTimeout(navAnchorTimerRef.current);
-    }
-    navAnchorTimerRef.current = window.setTimeout(() => setNavAnchorIndex(null), 600);
-  }, []);
-  useTableWindowSync({
-    regionRef: tableRegionRef,
-    scrollerSelector: '.connection-table-region .ant-table-content',
-    total: records.length,
-    rowHeight: effectiveRowHeight,
-    renderWindow,
-    setRenderWindow,
-    anchorIndex: navAnchorIndex,
-});
+  /* W22 性能根治（2026-11-20）：renderWindow 状态/窗口切片/占位行/键盘导航锚点
+     整体下沉到 ConnectionsTable（表内自治）——此前滑移一次重渲整页（antd 渲染
+     30% 热点的结构性根因，windowedTable.ts 2026-11-18 判例），下沉后滑移只重渲
+     表格子树。页面只留两样：
+     · 行高校准（下方 effect）——页面级「结果内查找」的 scrollTop 定位仍需要；
+     · 全量可见集直传（visibleSource）——切片在表内完成。 */
   // 行高校准：读渲染后的首行实高（一次性读，不在滚动路径上）。
   useLayoutEffect(() => {
     if (records.length === 0) {
@@ -504,10 +476,6 @@ export default function ConnectionsPage() {
     const h = row.offsetHeight;
     setMeasuredRowHeight((current) => (current === h ? current : h));
   }, [records.length, tablePrefs.density]);
-  // 窗口滑移的位置稳定交给浏览器原生 scroll anchoring（Chromium 对占位行高度
-  // 变化自动调 scrollTop，按真实锚节点而非名义行高——拖动滚动条/非均匀行高都
-  // 正确；69 轮实证手动补偿在高宽拖拽下会过/欠补偿造成「自动滚到顶/底」）。
-  // 窗口切片：dataSource 只喂当前窗口，DOM 行数恒≈视口行（含过扫）
   /* ═══ 二百三十八批 I3/I4：结果内查找 + 表数据导出 ═══
      搜索=过滤模式（只看命中行；>300 截断护栏）；扫描范围=当前页 records × 可见列 */
   const [searchOpen, setSearchOpen] = useState(false);
@@ -630,59 +598,6 @@ export default function ConnectionsPage() {
       ] },
     ]);
   }, [query, searchActive, searchCols, searchGetText, searchOnlyMatches, visibleSource]);
-  const windowedRecords = useMemo(
-    () => (visibleSource.length === 0
-      ? visibleSource
-      : visibleSource.slice(renderWindow.start, renderWindow.start + renderWindow.count)),
-    [visibleSource, renderWindow],
-  );
-  // 上下占位行高：撑起滚动条真实比例
-  const windowSpacers = useMemo(
-    () => calculateWindowSpacers(
-      renderWindow.start, renderWindow.count, effectiveRowHeight, visibleSource.length),
-    [renderWindow, visibleSource.length, effectiveRowHeight],
-  );
-  // 占位 tr 经 components.body.wrapper 注入——dataSource 只见真实记录，行选择/
-  // 展开/onRow 零守卫扩散；窗口未滑移时 spacers 恒等，wrapper 引用稳定。
-  // 二百四十六批：测量行重挂 key 走 ref 镜像（tableSortRef 先例）——wrapper 在
-  // columns 声明之前定义，deps 不能直读后者；ref.current 在表体渲染时必为新值。
-  const declaredWidthSignatureRef = useRef('');
-  /*
-   * 2026-11-19：spacers 改走 ref 镜像（同 declaredWidthSignatureRef 先例）。
-   *
-   * 原因（实测证据链）：wrapper 的 useMemo 依赖含 `windowSpacers`，于是**每次窗口滑移都会
-   * 产生新的 wrapper 函数身份**→ antd 视作换了组件 → 整表 tbody 重挂载 → 正在聚焦的 tr 被卸载，
-   * `document.activeElement` 退化为 `<body>`。键盘 Home/End 触发大跨度滑移，必现。
-   * 事件证据：`focusout(relatedTarget=null)` → `focusin` → `focusout` 反复，且
-   * MutationObserver **没有** rows-removed 事件（说明是挂载替换而非行删除）。
-   *
-   * 修法：wrapper 身份恒定（deps 全空），spacers 数值仍随重渲染经 ref 读到最新值。
-   */
-  const windowSpacersRef = useRef(windowSpacers);
-  windowSpacersRef.current = windowSpacers;
-  const windowTbodyComponents = useMemo<TableProps<InfrastructureConnectionVO>['components']>(() => ({
-    body: {
-      wrapper: function ConnectionWindowTbody({ children, className, style }: {
-        children?: ReactNode; className?: string; style?: CSSProperties;
-      }) {
-        return (
-          <tbody className={className} style={style}>
-            {windowSpacersRef.current.top > 0 ? (
-              <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacersRef.current.top, padding: 0, border: 'none' }} />
-              </tr>
-            ) : null}
-            {mapMeasureRowKey(children, declaredWidthSignatureRef.current)}
-            {windowSpacersRef.current.bottom > 0 ? (
-              <tr aria-hidden="true" className="infra-window-spacer">
-                <td colSpan={999} style={{ height: windowSpacersRef.current.bottom, padding: 0, border: 'none' }} />
-              </tr>
-            ) : null}
-          </tbody>
-        );
-      },
-    },
-  }), []);
   useEffect(() => {
     // 213 批审计#7：填充基准取**外层稳定容器**（antd 内部滚动节点会被 rc-table 重建，
     // 致 RO 失联、基准停在陈旧值——实测溢出 92px 操作列出视口）。
@@ -2319,53 +2234,13 @@ export default function ConnectionsPage() {
   }, [tablePrefs, visibleColumnKeys, moveColumnOrder, setFreezeN, toggleColumnVisibility, copySafeDetailValue]);
 
   /* 二百四十四批（I3 键盘语义对位，es useRowNav/RT onGridKeydown）：↑↓/Home/End
-     行焦点移动+Ctrl+C 复制焦点行+Esc 清勾选。窗口化滚动跟随：目标行在渲染窗外
-     时先滑窗，pendingFocus effect 在重渲后落焦。 */
-  const visibleRowKeys = useMemo(() => visibleSource.map((r) => r.connectionId), [visibleSource]);
-  const pendingFocusKeyRef = useRef<string | null>(null);
-  useEffect(() => {
-    const key = pendingFocusKeyRef.current;
-    if (key === null) return;
-    const el = findRowElement(tableRegionRef.current, key);
-    if (el) {
-      pendingFocusKeyRef.current = null;
-      el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: 'nearest' });
-    }
-  }, [windowedRecords]);
+     行焦点移动+Ctrl+C 复制焦点行+Esc 清勾选——W22 随 renderWindow 一起下沉到
+     ConnectionsTable（窗口化滚动跟随/导航锚点/pendingFocus 均为表内自治）。 */
   const copyRowJson = useCallback((record: InfrastructureConnectionVO) => {
     const head = ['connectionId', ...searchCols];
     const payload = Object.fromEntries(head.map((col) => [col, searchGetText(record, col)]));
     void copySafeDetailValue(JSON.stringify(payload, null, 2), '行 JSON');
   }, [searchCols, searchGetText, copySafeDetailValue]);
-  const navRowFocus = useCallback((
-    record: InfrastructureConnectionVO,
-    navKey: RowNavKey,
-  ) => {
-    const current = visibleRowKeys.indexOf(record.connectionId);
-    const target = targetRowIndex(current, visibleRowKeys.length, navKey);
-    if (target === null) return;
-    const targetKey = visibleRowKeys[target];
-    markNavAnchor(target);
-    const rowEl = findRowElement(tableRegionRef.current, targetKey);
-    if (rowEl) {
-      rowEl.focus({ preventScroll: true });
-      rowEl.scrollIntoView({ block: 'nearest' });
-      return;
-    }
-    pendingFocusKeyRef.current = targetKey;
-    const scroller = document.querySelector<HTMLElement>('.connection-table-region .ant-table-content');
-    if (!scroller) return;
-    const rowH = effectiveRowHeight || 87;
-    scroller.scrollTop = Math.max(0, rowH * target - scroller.clientHeight / 2);
-    /*
-     * 2026-11-19：这里曾加过一次"延迟重试聚焦"，实测**反而更糟**——连接表格没有开虚拟滚动
-     * （资源表格才是自定义窗口化），重试的 setTimeout 与 antd 的重渲染打架，结果是
-     * ↓ 也一起失效（改前 ↓ 可用，改后 End/Home/↓ 三者全部落到 <body>）。已回退。
-     * 现状：↓↑ 正常，Home/End 落到 body（已知缺陷，根因待查：KeyboardEvent 到 antd
-     * 组件层后被吞，还是 row 元素在 focus 后立刻被替换）。
-     */
-  }, [visibleRowKeys, effectiveRowHeight, markNavAnchor]);
 
   const renderSafeDetailValue = (
     value: string | null | undefined,
@@ -2524,19 +2399,8 @@ export default function ConnectionsPage() {
     [columns, tableSort, applyColumnWidth, applyTableSort, visibleSource, searchGetText],
   );
 
-
-
-
-  // 二百四十六批：antd 6 MeasureCell 仅挂载时上报一次列宽（useLayoutEffect []）——
-  // 列填充/列宽拖拽是挂载后变更，表头 colgroup 停在挂载宽，横滚后表头/表体逐列
-  // 错位（用户实报「第一列冻结但表头没跟着走」割裂，资源页同款）。以声明列宽签名
-  // 为 key 重挂测量行：宽度一变即重报最新宽度，表头 colgroup 收敛到声明值；
-  // 测量行 aria-hidden height:0，重挂无视觉/滚动/焦点影响。
-  const declaredWidthSignature = useMemo(
-    () => (columns ?? []).map((column) => `${(column as { key?: string }).key ?? ''}:${column.width}`).join('|'),
-    [columns],
-  );
-  declaredWidthSignatureRef.current = declaredWidthSignature;
+  // 二百四十六批的声明列宽签名/测量行重挂（MeasureCell 挂载一次性量宽 → 签名重挂）
+  // 已随占位 wrapper 一起下沉 ConnectionsTable（W22）——表内经 columns prop 派生。
 
   const rowSelection = useMemo<TableProps<InfrastructureConnectionVO>['rowSelection']>(() => ({
     selectedRowKeys: selectedConnectionIds,
@@ -3375,9 +3239,8 @@ export default function ConnectionsPage() {
         copySafeDetailValue={copySafeDetailValue}
         onOpenFromMenu={(record) => setSelected(record)}
         columns={columnsKeyboard}
-        dataSource={windowedRecords}
+        dataSource={visibleSource}
         rowSelection={rowSelection}
-        components={windowTbodyComponents}
         density={tablePrefs.density}
         refetching={loading && listLoadedOnce}
         hitCurrentRow={hitCurrentRow}
@@ -3397,7 +3260,6 @@ export default function ConnectionsPage() {
           event.preventDefault();
           setCtxMenu({ x: event.clientX, y: event.clientY, record });
         }}
-        onRowNavigate={navRowFocus}
         onCopyRowJson={copyRowJson}
         onClearSelection={() => dispatchSelection({ type: 'CLEAR' })}
         total={total}

@@ -548,8 +548,10 @@ test('round 46: byte-text columns sort numerically and bars move smoothly', () =
   const normalizedView = viewSource.replace(/\s+/g, ' ');
   assert.ok(normalizedView.includes('parsePanelNumber(a) ?? parseByteSizeText(a)'));
   assert.ok(normalizedView.includes('export function barValueOf('));
-  // 微动效：条形/占比段宽度过渡+reduced-motion 禁用（AA 纪律）
-  assert.ok(cssSource.includes('transition: width 0.24s ease;'));
+  // 微动效随迁（2026-11-20 W21 清存量）：width 是布局属性，布局属性过渡是抖动
+  // 放大器（「禁 animate 布局属性」立法）——条形/占比段宽度改为即跳变，只保留
+  // 出现时 180ms 淡入（opacity 合成属性）+reduced-motion 禁用（AA 纪律）。
+  assert.doesNotMatch(cssSource, /transition:s*width/, '布局属性 width 不得进过渡列表（抖动放大器，W21 清存量）');
   assert.ok(cssSource.includes('@keyframes infra-fade-in'));
   assert.ok(cssSource.includes('@media (prefers-reduced-motion: reduce)'));
 });

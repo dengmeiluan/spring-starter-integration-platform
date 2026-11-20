@@ -748,7 +748,6 @@
      2px 只留给「2px 宽的竖条」这类真几何件）。 */
   border-radius: var(--infra-radius-pill);
   pointer-events: none;
-  transition: width 0.24s ease;
 }
 .infra-panel-bar-value {
   position: relative;
@@ -845,12 +844,10 @@
 .infra-storage-split-data {
   background: var(--qh-primary);
   opacity: 0.8;
-  transition: width 0.24s ease;
 }
 .infra-storage-split-index {
   background: var(--qh-warning);
   opacity: 0.8;
-  transition: width 0.24s ease;
 }
 /* 第四十七轮：面板子表列宽拖拽手柄——th 右缘 8px 热区（sticky 表头兼容，
    伪元素随 th 定位），hover 显品牌色竖线。 */
@@ -890,8 +887,9 @@ th[data-panel-resizable]:hover::after {
   background: var(--qh-warning);
 }
 
-/* 第四十六轮（2026-09-07 美感微动效）：可视化元素出现/变化的轻过渡——
-   条形与占比段 width 平滑跟随数据，出现时 180ms 淡入；prefers-reduced-motion
+/* 第四十六轮（2026-09-07 美感微动效）：可视化元素出现的轻过渡——180ms 淡入。
+   条形/占比段的 width 过渡 2026-11-20 W21 删除（布局属性过渡是抖动放大器，
+   「禁 animate 布局属性」立法清存量；数据刷新宽度即跳变）；reduced-motion
    用户全部禁用（前庭友好，AA 纪律）。 */
 .infra-panel-bar-cell,
 .infra-panel-sparkline,

@@ -16,9 +16,13 @@
 /* 2) 名称等宽：连接名/资源名/坐标类标识统一 monospace——长表名可扫读、可对比。
    W20（斥候G 双证审计 TOP5-1）：名称列叠 code-chip 底——配方即下方 .infra-code-chip
    原语（一处改、连接表/资源表两页受益）。antd 的 strong 是包在 .ant-typography
-   span 内部的裸 inline 元素，chip 底天然贴内容，不与外层的截断链路冲突。 */
+   span 内部的裸 inline 元素，chip 底天然贴内容，不与外层的截断链路冲突。
+   W21（2026-11-20 防御收窄）：资源表侧 .ant-table-cell → td——antd v6 表头 th 同挂
+   .ant-table-cell，宽选择器会把表头里的 strong 误染 chip 底；td 只挂数据格。
+   .connection-compact-cell 不收：挂点全查（connectionColumnRenderers 六处 +
+   ExportDrawer 导出确认表一处）均为表格数据格，无非表格挂点。 */
 .connection-compact-cell strong,
-.infra-resource-table .ant-table-cell strong {
+.infra-resource-table td strong {
   font-family: var(--infra-font-mono);
   font-size: var(--infra-font-size-group);
   letter-spacing: 0.2px;
@@ -1477,3 +1481,41 @@ html[data-theme='light'] .ant-input::placeholder {
 .infra-empty-state.infra-empty-state-compact { gap: 2px; padding: 12px 8px; }
 .infra-empty-state-compact .infra-empty-state-icon { width: 36px; height: 36px; font-size: var(--infra-font-size-body); }
 html[data-theme='dark'] .infra-empty-state-icon { background: radial-gradient(circle at 50% 38%, var(--qh-primary-bg), transparent 100%); border-color: color-mix(in srgb, var(--qh-primary) 30%, transparent); }
+
+/* ══ P0 防抖（2026-11-20 W21）：滚动条槽位稳定化 ═══════════════════════════
+   产线 2.0.103/2.0.104 真机三处抖动（搜索框 focus/「全部分组」下拉/连接表列头
+   hover）三环境 headless rAF 几何对比零复现=真机特有：Windows 经典滚动条 17px
+   进出引发 reflow 震荡循环（出现→内容宽缩→重排变矮→消失→再重排）。stable 让
+   槽位常驻，滚动条进出不再改内容宽。overlay 滚动条环境（headless/mac）槽位宽 0，
+   几何零变化（探针/对齐审计不受影响）。覆盖=全部纵向 overflow:auto 容器（页面
+   主滚动区+面板内滚列表/抽屉/代码块）。刻意不加的：纯横向容器（mcp-key-table/
+   mcp 代码格/segmented 条）——横滚条出现是列宽超限的稳态条件而非临界震荡，
+   both-edges 反而常驻吃 2×17px；资源表 .ant-table-body 由 antd scroll.y 内联
+   overflow-y:scroll 槽位天然常驻，不重复接。 */
+:where(
+  .infrastructure-connections-page.page-panel,
+  .infrastructure-connections-page .connection-table-region .ant-table-content,
+  .sources-page,
+  .platform-links-page,
+  .infra-ddl-text,
+  .sources-contract-code,
+  .mcp-stage,
+  .mcp-tool-list,
+  .mcp-client-grid,
+  .mcp-check-grid,
+  .mcp-key-list,
+  .connection-verification-history-list,
+  .command-palette-scroll,
+  .infra-refresh-outcomes,
+  .infra-structure-preview,
+  .infra-copy-diag-report,
+  .infrastructure-resource-locator.page-panel,
+  .infrastructure-config-center-page.page-panel,
+  .config-center-tree,
+  .config-center-list,
+  .config-center-content,
+  .config-center-diff-body,
+  .cc-groupdiff-body
+) {
+  scrollbar-gutter: stable;
+}

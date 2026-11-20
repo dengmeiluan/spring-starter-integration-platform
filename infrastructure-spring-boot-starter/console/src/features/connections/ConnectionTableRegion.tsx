@@ -2,7 +2,6 @@ import type { ReactNode, RefObject } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { ConfigProvider, Pagination } from 'antd';
 import type { TableProps } from 'antd';
-import type { RowNavKey } from '../table-align/rowNav';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import { ConnectionsTable } from './ConnectionsTable';
 import { BackToTop } from '../../components/BackToTop';
@@ -67,9 +66,9 @@ export interface ConnectionTableRegionProps {
 
   // ── 表格本体 ────────────────────────────────────────────────────────────
   columns: TableProps<InfrastructureConnectionVO>['columns'];
+  /** 全量可见集（筛选后当前页）——窗口切片由 ConnectionsTable 自治（W22）。 */
   dataSource: InfrastructureConnectionVO[];
   rowSelection: TableProps<InfrastructureConnectionVO>['rowSelection'];
-  components: TableProps<InfrastructureConnectionVO>['components'];
   density: string;
   refetching: boolean;
   // 页面在「未搜索/无命中」时给的是 undefined（不是 null），两种空值都要能接
@@ -86,8 +85,6 @@ export interface ConnectionTableRegionProps {
   onOpenDetails: (record: InfrastructureConnectionVO) => void;
   onOpenDiagnostics: (record: InfrastructureConnectionVO) => void;
   onContextMenu: (event: React.MouseEvent, record: InfrastructureConnectionVO) => void;
-  // 键名必须是 RowNavKey 的字面量联合：声明成 string 会让「只处理四个方向键」的回调接不上
-  onRowNavigate: (record: InfrastructureConnectionVO, key: RowNavKey) => void;
   onCopyRowJson: (record: InfrastructureConnectionVO) => void;
   onClearSelection: () => void;
 
@@ -155,11 +152,22 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
     [],
   );
   const tableFind = useTableFind<InfrastructureConnectionVO>({
+    // rows=全量可见集（W22 后 dataSource 不再预切片）：命中计数覆盖整页所见集，
+    // 窗外行也能命中；行是否在 DOM 由 R29 协议（data-find-row）判定
     rows: table.dataSource,
     rowKey: (row) => row.connectionId,
     cellText: findCellText,
     containerRef: findContainerRef,
     enabled: table.dataSource.length > 0,
+    // R29 窗外补偿（资源中心先例同款）：命中行不在 DOM（窗口化窗外）时直推
+    // scrollTop，滚动监听随后滑窗渲染出该行——落点按 clientHeight/2 预居中。
+    // 行高现场量首行实高（导航频率低，一次同步读可接受），失败兜底名义值 87。
+    onCursorOutOfView: (rowIndex) => {
+      const scroller = findContainerRef.current;
+      if (!scroller) return;
+      const rowH = scroller.querySelector<HTMLElement>('tr.ant-table-row')?.offsetHeight || 87;
+      scroller.scrollTop = Math.max(0, rowH * rowIndex - scroller.clientHeight / 2);
+    },
   });
   // 查找条（全内联样式，样式预算零开销）：input + N/M 计数 + ↑↓ + ✕，Enter/Shift+Enter 游标
   const findBar = tableFind.findOpen ? (
@@ -285,8 +293,8 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
           columns={table.columns}
           dataSource={table.dataSource}
           rowSelection={table.rowSelection}
-          components={table.components}
           density={table.density}
+          scrollHostRef={regionRef}
           refetching={table.refetching}
           hitCurrentRow={table.hitCurrentRow}
           sortLabel={table.sortLabel}
@@ -304,7 +312,6 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
           onOpenDetails={table.onOpenDetails}
           onOpenDiagnostics={table.onOpenDiagnostics}
           onContextMenu={table.onContextMenu}
-          onRowNavigate={table.onRowNavigate}
           onCopyRowJson={table.onCopyRowJson}
           onClearSelection={table.onClearSelection}
           selectionCount={table.selectionCount}

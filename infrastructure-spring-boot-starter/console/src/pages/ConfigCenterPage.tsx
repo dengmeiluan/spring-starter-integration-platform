@@ -1106,6 +1106,35 @@ export default function ConfigCenterPage() {
     [visibleEntries, groupClusters, listReveal, collapsedGroups],
   );
   /*
+   * 无限滚动哨兵（2026-11-20 W21，用户令）：「显示更多」按钮保留（键盘/触摸与
+   * 无 IntersectionObserver 环境的唯一出口），列表尾再挂哨兵自动放行下一批。
+   * 滚动容器是 .config-center-list（overflow-y:auto，列头 sticky 的同一容器），
+   * 哨兵用隐式根（viewport，嵌套滚动容器的裁剪自动生效）+ rootMargin 600px
+   * 提前量——距底约一屏就开始补批，用户不必等刹停。防抖=上膛位：一次命中只
+   * 放行一批，新批落地（行数/余量变化重跑本 effect）才重新上膛——滚动中
+   * intersection 抖动、同帧多次回调都合并成一次 +50。每批重建 observer 还有个
+   * 必要性：IO 对「稳定居间」不重复派发回调，补批后哨兵若仍在提前量内不重建
+   * 就假死。到底（hiddenCount=0）哨兵随条件渲染卸载，清理函数 disconnect，
+   * 零常驻监听。
+   */
+  const listSentinelRef = useRef<HTMLDivElement | null>(null);
+  const listSentinelArmedRef = useRef(true);
+  useEffect(() => {
+    listSentinelArmedRef.current = true;
+    const sentinel = listSentinelRef.current;
+    if (!sentinel || revealPlan.hiddenCount <= 0 || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting) && listSentinelArmedRef.current) {
+        listSentinelArmedRef.current = false;
+        setListReveal((current) => current + LIST_REVEAL_STEP);
+      }
+    }, { rootMargin: '600px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [revealPlan.hiddenCount, revealPlan.rows.length]);
+  /*
    * 2026-11-19：列表导出 CSV。口径=**当下所见**：普通模式导 visibleEntries
    * （当前排序 + 分组筛选后的行集），xns 模式导 xnsExportRows（分组索引形态）。
    * 2026-11-20 W16：reveal 截断与组折叠**不进导出**（xnsExportRows 诚实导出先例）——
@@ -2144,6 +2173,12 @@ const openConfig = useCallback((entry: ConfigEntry) => {
               显示更多（还有 {revealPlan.hiddenCount} 条）
             </button>
           ) : null}
+          {/*
+            无限滚动哨兵（观察逻辑见上方 effect）：挂列表尾=滚动容器（.config-center-list）
+            最底；aria-hidden 不进无障碍树（纯观察点，无内容无交互）；零高度零样式，
+            样式预算零增量。与按钮同一卸载条件——到底即摘。
+          */}
+          {revealPlan.hiddenCount > 0 ? <div ref={listSentinelRef} aria-hidden="true" /> : null}
         </section>
         </div>
       </div>

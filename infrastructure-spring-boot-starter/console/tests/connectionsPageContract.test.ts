@@ -1133,7 +1133,10 @@ test('W20 code-chip 原语落 polish.css，两表名称列一处规则两页套�
   // 包裹且无测量循环），断言随之改锁新形态并禁回 fit-content 旧形态。
   assert.match(chip[1], /display:\s*inline-block/, 'chip 必须 inline-block 收缩包裹');
   assert.doesNotMatch(chip[1], /width:\s*fit-content/, 'fit-content 已因缩放态抖动退役');
-  const nameRule = /\.connection-compact-cell strong,\s*\.infra-resource-table \.ant-table-cell strong\s*\{([^}]*)\}/.exec(styles);
+  // W21（2026-11-20 防御收窄）：资源表侧 .ant-table-cell → td——antd v6 表头 th 同挂
+  // .ant-table-cell，宽选择器会误染表头 strong；.connection-compact-cell 挂点全查为
+  // 表格数据格（connectionColumnRenderers + ExportDrawer 导出确认表），保持不收。
+  const nameRule = /\.connection-compact-cell strong,\s*\.infra-resource-table td strong\s*\{([^}]*)\}/.exec(styles);
   assert.ok(nameRule, '找不到两表名称列的 strong 等宽规则');
   assert.match(nameRule[1], /background:\s*var\(--qh-bg-code\)/, '连接表/资源表名称列未套 chip 底');
   assert.match(nameRule[1], /border-radius:\s*var\(--infra-radius-md\)/, '名称列 chip 圆角未走 md 档');
@@ -1777,9 +1780,11 @@ test('第三十二轮：列宽拖拽记忆——onHeaderCell 热区接线+widths
 test('二百四十六批：测量行按列宽签名重挂——表头 colgroup 随宽度变更收敛（横滚割裂根治）', () => {
   // antd 6 MeasureCell 只在挂载时上报列宽；列填充/拖拽是挂载后变更，
   // 表头 colgroup 停在挂载宽导致表头/表体逐列错位。签名 key 强制测量行重报。
-  assert.match(source, /const declaredWidthSignature = useMemo\(/);
-  assert.match(source, /mapMeasureRowKey\(children, declaredWidthSignatureRef\.current\)/);
-  assert.match(source, /declaredWidthSignatureRef\.current = declaredWidthSignature;/);
+  // W22（2026-11-20）：签名/重挂随占位 wrapper 自页面下沉 ConnectionsTable
+  // （滑移只重渲表格子树的结构性收敛），断言改读表组件源码。
+  assert.match(tableComponentSource, /const declaredWidthSignature = useMemo\(/);
+  assert.match(tableComponentSource, /mapMeasureRowKey\(children, declaredWidthSignatureRef\.current\)/);
+  assert.match(tableComponentSource, /declaredWidthSignatureRef\.current = declaredWidthSignature;/);
   // 拖拽手柄样式不得覆盖冻结列的 sticky 定位
   assert.doesNotMatch(combinedSource, /th\[data-resizable\]\s*\{\s*position:\s*relative/);
 });

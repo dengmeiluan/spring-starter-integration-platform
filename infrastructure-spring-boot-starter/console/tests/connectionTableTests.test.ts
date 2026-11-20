@@ -627,17 +627,19 @@ test('mapMeasureRowKey：数据行与测量行共存时只改写测量行', () =
 
 /* 二百七十三批（守卫批）：测量行重挂的架构裁决防拆——
    246 批根治（MeasureCell 挂载一次性量宽→签名重挂）经 267 批去重为共享工具，
-   双页必须继续经 utils/measureRowChildren 接入；任何一页私联 inline 实现即红。 */
-test('架构守卫：测量行重挂必须双页共用共享工具（267 去重裁决防回潮）', async () => {
+   双页必须继续经 utils/measureRowChildren 接入；任何一页私联 inline 实现即红。
+   W22（2026-11-20）：连接侧接入点随占位 wrapper 从页面下沉 ConnectionsTable——
+   守卫改盯表组件（资源页仍钉页面），裁决不变：两处接入必须走共享工具。 */
+test('架构守卫：测量行重挂必须两表共用共享工具（267 去重裁决防回潮）', async () => {
   const { readFileSync } = await import('node:fs');
   const { fileURLToPath } = await import('node:url');
   const path = await import('node:path');
   const here = path.dirname(fileURLToPath(import.meta.url));
   const read = (p: string) => readFileSync(path.join(here, p), 'utf8').replace(/\r\n/g, '\n');
-  for (const page of ['../src/pages/ResourceLocatorPage.tsx', '../src/pages/ConnectionsPage.tsx']) {
+  for (const page of ['../src/pages/ResourceLocatorPage.tsx', '../src/features/connections/ConnectionsTable.tsx']) {
     const src = read(page);
     assert.ok(
-      src.includes("from '../utils/measureRowChildren'") && src.includes('mapMeasureRowKey('),
+      /from '(\.\.\/)+utils\/measureRowChildren'/.test(src) && src.includes('mapMeasureRowKey('),
       `${page} 未接共享测量行重挂工具——246 根治/267 去重架构被拆`,
     );
   }

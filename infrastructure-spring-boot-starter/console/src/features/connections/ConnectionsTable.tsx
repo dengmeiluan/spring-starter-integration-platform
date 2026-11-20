@@ -1,8 +1,10 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Skeleton, Space, Table, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { RowNavKey } from '../table-align/rowNav';
+import { findRowElement, targetRowIndex } from '../table-align/rowNav';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import {
   connectionConnectivityLabel,
@@ -13,12 +15,18 @@ import { connectionHealthRowPresentation } from './connectionsView';
 import SemanticTag from '../../components/SemanticTag';
 import { VERIFICATION_FAILED_CONNECTIVITY_STATUSES, productFamilyTone } from './connectionPagePresentation';
 import { formatDateTime } from '../../utils/datetime';
+import { useTableWindowSync } from '../../hooks/useTableWindowSync';
+import { hitRowDataAttr } from '../../hooks/useTableFind';
+import { calculateWindowSpacers, type WindowedRenderView } from '../windowedTable';
+import { mapMeasureRowKey } from '../../utils/measureRowChildren';
+import { shouldWindowTable } from './connectionWindowing';
 
 /**
- * 连接表本体（坐标台 2026-11-13 自 4.2k 行页面下沉）。
+ * 连接表本体（坐标台 2026-11-13 自 4k 行页面下沉）。
  *
- * 边界：本组件只管「表格怎么画」——列、行选择、行激活、空态/加载态、行内诊断展开。
- * 数据、筛选、窗口化、导出、分页状态全部由页面与 hooks 提供，不在这里产生。
+ * 边界：本组件只管「表格怎么画」——列、行选择、行激活、空态/加载态、行内诊断展开，
+ * 以及**窗口化渲染自治**（W22 性能根治，2026-11-20 自页面下沉，见下方专节）。
+ * 数据、筛选、导出、分页状态由页面与 hooks 提供，不在这里产生。
  *
  * 三条不变量（逐条来自踩坑，搬出来必须保住）：
  * 1. **让位规则**：行激活必须放过行内交互元素（按钮/复选框/展开图标/链接）——
@@ -27,19 +35,30 @@ import { formatDateTime } from '../../utils/datetime';
  *    Esc 清勾选；但按键来自行内可聚焦子元素时不触发行激活，否则会吞掉原生激活；
  * 3. **空态三态不撒谎**：加载中给骨架、失败给「未加载 + 重新加载」、真空给引导，
  *    三种状态绝不能互相冒充。
+ *
+ * <h3>W22 窗口化自治（renderWindow 状态为何在表内）</h3>
+ * 2026-11-18 生产实测结论（windowedTable.ts 判例）：滚动长帧成本几乎全在
+ * 「滑移触发整表重渲」，微调阈值无效，需结构性收敛。此前 renderWindow 住在
+ * 3600 行的页面里——每滑一次移整页（含筛选栏/KPI/抽屉宿主等全部分支）重执行；
+ * 下沉到本组件后滑移只重渲表格子树，columns/rowSelection 等 props 引用在
+ * 滑移期间恒定（页面不重渲），rc-table 内部 memo 得以生效。
+ * dataSource 约定：入参是**全量可见集**（筛选后当前页），窗口切片在本组件内完成。
  */
 export interface ConnectionsTableProps {
   columns: TableProps<InfrastructureConnectionVO>['columns'];
+  /** 全量可见集（筛选后当前页）——窗口切片在表内自治完成，调用方不再预切片。 */
   dataSource: InfrastructureConnectionVO[];
   rowSelection: TableProps<InfrastructureConnectionVO>['rowSelection'];
-  components: TableProps<InfrastructureConnectionVO>['components'];
   density: string;
+  /** 表区宿主 ref：窗口同步/行高量测/行导航以它为锚 querySelector 滚动容器。 */
+  scrollHostRef: RefObject<HTMLElement | null>;
   refetching: boolean;
   hitCurrentRow: InfrastructureConnectionVO | null | undefined;
   sortLabel: string | null;
   /** R5 表内查找：表头行右端挂载点（查找条由区域壳注入，全内联样式）。 */
   headerExtra?: ReactNode;
-  /** R5 表内查找：行高亮判定（'hit-current'=当前命中，'hit'=命中）——类名映射成 find-hit*。 */
+  /** R5 表内查找：行高亮判定（'hit-current'=当前命中，'hit'=命中）——类名映射成 find-hit*。
+   * 入参是 dataSource（全量可见集）内序号——窗口切片的序号还原由表内完成。 */
   findRowState?: (index: number) => 'hit-current' | 'hit' | null;
   /** 三态：首次加载中 / 加载失败 / 已加载。 */
   listLoadedOnce: boolean;
@@ -55,7 +74,6 @@ export interface ConnectionsTableProps {
   onOpenDetails: (record: InfrastructureConnectionVO) => void;
   onOpenDiagnostics: (record: InfrastructureConnectionVO) => void;
   onContextMenu: (event: React.MouseEvent, record: InfrastructureConnectionVO) => void;
-  onRowNavigate: (record: InfrastructureConnectionVO, key: RowNavKey) => void;
   onCopyRowJson: (record: InfrastructureConnectionVO) => void;
   onClearSelection: () => void;
   selectionCount: number;
@@ -63,11 +81,146 @@ export interface ConnectionsTableProps {
 
 export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
   const {
-    columns, dataSource, rowSelection, components, density, refetching,
+    columns, dataSource, rowSelection, density, scrollHostRef, refetching,
     hitCurrentRow, sortLabel, headerExtra, findRowState, listLoadedOnce, listLoadFailed, loading,
     emptyState, keyword, selectionCount,
   } = props;
   const isEmpty = dataSource.length === 0;
+
+  /* ══ W22 窗口化自治（2026-11-20 自页面下沉；语义与页面版逐条等价）══════════
+     开关（connectionWindowing）：≤80 行直渲——切片/占位/滚动监听/导航锚点全部
+     让路，dataSource 原引用直通，小表零成本。 */
+  const windowingEnabled = shouldWindowTable(dataSource.length);
+  const [renderWindow, setRenderWindow] = useState<WindowedRenderView>({ start: 0, count: 0 });
+  // 行高：窗口算术用实测首行高（双行内容列，产线实测 87px），未测前用名义值兜底
+  const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
+  const effectiveRowHeight = measuredRowHeight || 87;
+  useLayoutEffect(() => {
+    if (dataSource.length === 0) {
+      setMeasuredRowHeight(0);
+      return;
+    }
+    const row = scrollHostRef.current
+      ?.querySelector<HTMLElement>('.connection-table-region .ant-table-tbody > tr.ant-table-row');
+    if (!row) return;
+    const h = row.offsetHeight;
+    setMeasuredRowHeight((current) => (current === h ? current : h));
+  }, [dataSource.length, density, scrollHostRef]);
+
+  /* 键盘导航锚点：窗口是滚动驱动的，重算会把正在聚焦的行移出渲染范围，行节点
+     卸载后 activeElement 退化成 <body>（2026-11-19 实测 264ms 时发生）。窗口计算
+     时强制包含锚点；600ms 后清空，不影响后续正常滚动。 */
+  const [navAnchorIndex, setNavAnchorIndex] = useState<number | null>(null);
+  const navAnchorTimerRef = useRef<number | null>(null);
+  const markNavAnchor = useCallback((index: number | null) => {
+    setNavAnchorIndex(index);
+    if (navAnchorTimerRef.current !== null) {
+      window.clearTimeout(navAnchorTimerRef.current);
+    }
+    navAnchorTimerRef.current = window.setTimeout(() => setNavAnchorIndex(null), 600);
+  }, []);
+  useTableWindowSync({
+    regionRef: scrollHostRef,
+    scrollerSelector: '.connection-table-region .ant-table-content',
+    // 窗口化关闭时传 0：hook 不挂滚动监听（小表零成本路径的一部分）
+    total: windowingEnabled ? dataSource.length : 0,
+    rowHeight: effectiveRowHeight,
+    renderWindow,
+    setRenderWindow,
+    anchorIndex: navAnchorIndex,
+  });
+
+  // 窗口切片：未初始化（count=0）或直渲时原引用直通——挂载首帧不闪空表。
+  // 窗口滑移的位置稳定交给浏览器原生 scroll anchoring（Chromium 对占位行高度
+  // 变化自动调 scrollTop，按真实锚节点而非名义行高——拖动滚动条/非均匀行高都
+  // 正确；69 轮实证手动补偿在高宽拖拽下会过/欠补偿造成「自动滚到顶/底」）。
+  const windowedRecords = useMemo(
+    () => (windowingEnabled && renderWindow.count > 0
+      ? dataSource.slice(renderWindow.start, renderWindow.start + renderWindow.count)
+      : dataSource),
+    [dataSource, renderWindow, windowingEnabled],
+  );
+  // 上下占位行高：撑起滚动条真实比例
+  const windowSpacers = useMemo(
+    () => (windowingEnabled && renderWindow.count > 0
+      ? calculateWindowSpacers(renderWindow.start, renderWindow.count, effectiveRowHeight, dataSource.length)
+      : { top: 0, bottom: 0 }),
+    [renderWindow, windowingEnabled, dataSource.length, effectiveRowHeight],
+  );
+  // antd 行回调给的 index 是切片内序——全量序 = 窗口起点 + index（直渲时起点恒 0）
+  const rowIndexBase = windowingEnabled && renderWindow.count > 0 ? renderWindow.start : 0;
+
+  // 占位 tr 经 components.body.wrapper 注入——dataSource 只见真实记录，行选择/
+  // 展开/onRow 零守卫扩散。spacers 与列宽签名走 ref 镜像：wrapper 身份恒定
+  // （deps 全空），否则每次滑移产生新函数身份 → antd 视作换组件 → 整表 tbody
+  // 重挂载 → 聚焦行被卸载（2026-11-19 实测事件链：focusout→focusin→focusout）。
+  const windowSpacersRef = useRef(windowSpacers);
+  windowSpacersRef.current = windowSpacers;
+  // 声明列宽签名：antd6 MeasureCell 仅挂载时上报一次列宽，签名变更重挂测量行，
+  // 表头 colgroup 才能随列宽拖拽/填充收敛（二百四十六批机制，随 wrapper 一起下沉）
+  const declaredWidthSignature = useMemo(
+    () => (columns ?? []).map((column) => `${(column as { key?: string }).key ?? ''}:${column.width}`).join('|'),
+    [columns],
+  );
+  const declaredWidthSignatureRef = useRef(declaredWidthSignature);
+  declaredWidthSignatureRef.current = declaredWidthSignature;
+  const windowTbodyComponents = useMemo<TableProps<InfrastructureConnectionVO>['components']>(() => ({
+    body: {
+      wrapper: function ConnectionWindowTbody({ children, className, style }: {
+        children?: ReactNode; className?: string; style?: CSSProperties;
+      }) {
+        return (
+          <tbody className={className} style={style}>
+            {windowSpacersRef.current.top > 0 ? (
+              <tr aria-hidden="true" className="infra-window-spacer">
+                <td colSpan={999} style={{ height: windowSpacersRef.current.top, padding: 0, border: 'none' }} />
+              </tr>
+            ) : null}
+            {mapMeasureRowKey(children, declaredWidthSignatureRef.current)}
+            {windowSpacersRef.current.bottom > 0 ? (
+              <tr aria-hidden="true" className="infra-window-spacer">
+                <td colSpan={999} style={{ height: windowSpacersRef.current.bottom, padding: 0, border: 'none' }} />
+              </tr>
+            ) : null}
+          </tbody>
+        );
+      },
+    },
+  }), []);
+
+  /* 键盘行导航（↑↓/Home/End）：目标行在渲染窗外时先滑窗（直推 scrollTop，
+     滚动监听随后滑移窗口），pendingFocus 在重渲后落焦——navAnchor 保窗口必含目标行。 */
+  const rowKeys = useMemo(() => dataSource.map((row) => row.connectionId), [dataSource]);
+  const pendingFocusKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = pendingFocusKeyRef.current;
+    if (key === null) return;
+    const el = findRowElement(scrollHostRef.current, key);
+    if (el) {
+      pendingFocusKeyRef.current = null;
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [windowedRecords, scrollHostRef]);
+  const handleRowNavigate = useCallback((record: InfrastructureConnectionVO, navKey: RowNavKey) => {
+    const current = rowKeys.indexOf(record.connectionId);
+    const target = targetRowIndex(current, rowKeys.length, navKey);
+    if (target === null) return;
+    const targetKey = rowKeys[target];
+    markNavAnchor(target);
+    const rowEl = findRowElement(scrollHostRef.current, targetKey);
+    if (rowEl) {
+      rowEl.focus({ preventScroll: true });
+      rowEl.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    pendingFocusKeyRef.current = targetKey;
+    const scroller = scrollHostRef.current
+      ?.querySelector<HTMLElement>('.connection-table-region .ant-table-content');
+    if (!scroller) return;
+    const rowH = effectiveRowHeight || 87;
+    scroller.scrollTop = Math.max(0, rowH * target - scroller.clientHeight / 2);
+  }, [rowKeys, effectiveRowHeight, markNavAnchor, scrollHostRef]);
 
   /* 表格横向溢出的根因与修法（2026-11-16 已修，勿回退）：
      症状：表格区出现垂直滚动条时，横向多出正好一个滚动条宽，横滚动条常显却几乎不能滚。
@@ -157,8 +310,9 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
         if (hitCurrentRow && record === hitCurrentRow) {
           classes.push('infra-hit-cur');
         }
-        // R5 表内查找：游标命中行原地高亮（index 即 dataSource 行序，与 rows 同源）
-        const findState = findRowState?.(index);
+        // R5 表内查找：游标命中行原地高亮。antd 的 index 是窗口切片内序，
+        // +rowIndexBase 还原成全量可见集序——与 useTableFind 的 rows 同源
+        const findState = findRowState?.(rowIndexBase + index);
         if (findState) {
           classes.push(findState === 'hit-current' ? 'find-hit-current' : 'find-hit');
         }
@@ -166,8 +320,8 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
       }}
       rowSelection={rowSelection}
       columns={columns}
-      dataSource={dataSource}
-      components={components}
+      dataSource={windowedRecords}
+      components={windowTbodyComponents}
       expandable={{
         // 验证失败终态的行可展开行内诊断（来源类型 + 最近错误摘要 + 诊断入口），
         // 无需先开抽屉；其他状态行不渲染展开图标。
@@ -224,8 +378,11 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
         props.onSortChange(next?.columnKey as string | undefined, next?.order ?? undefined);
       }}
       locale={{ emptyText: isEmpty || !listLoadedOnce || listLoadFailed ? emptyNode : emptyNode }}
-      onRow={(record) => ({
+      onRow={(record, index) => ({
         className: 'infrastructure-table-row',
+        // R29 窗口化协议（2026-11-19，资源中心先例）：行挂 data-find-row=全量可见集序，
+        // useTableFind 由此判定「行不在 DOM 是窗外」→ 回调区域壳滑窗补偿
+        ...hitRowDataAttr(rowIndexBase + (index ?? 0)),
         tabIndex: 0,
         onContextMenu: (event: React.MouseEvent) => props.onContextMenu(event, record),
         onClick: (event) => {
@@ -250,7 +407,7 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp'
             || event.key === 'Home' || event.key === 'End') {
             event.preventDefault();
-            props.onRowNavigate(record, event.key);
+            handleRowNavigate(record, event.key);
             return;
           }
           if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {

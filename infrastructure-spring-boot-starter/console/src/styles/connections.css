@@ -1803,7 +1803,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
   display: block;
   height: 100%;
   border-radius: var(--infra-radius-lg);
-  transition: width 0.24s ease;
 }
 .connection-kpi-share.is-usable .connection-kpi-share-fill {
   background: var(--qh-success);
@@ -1813,12 +1812,6 @@ html[data-theme='dark'] .infra-saved-view-menu {
 }
 .connection-kpi-share.is-meta .connection-kpi-share-fill {
   background: var(--qh-info);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .connection-kpi-share-fill {
-    transition: none;
-  }
 }
 
 /* 第五十轮（2026-09-07 微动效第二批）：行 hover 背景柔和过渡（antd 默认瞬变
