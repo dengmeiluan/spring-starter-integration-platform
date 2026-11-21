@@ -49,7 +49,7 @@ jobs:
           # 这一步是这条工作流最值钱的部分：没有它，发布出去的可能是一张白屏。
           node scripts/verify-demo-site.mjs
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: infrastructure-spring-boot-starter/console/dist/demo
 
