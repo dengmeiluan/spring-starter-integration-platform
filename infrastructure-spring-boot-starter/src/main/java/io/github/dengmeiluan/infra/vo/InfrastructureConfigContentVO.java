@@ -29,4 +29,15 @@ public class InfrastructureConfigContentVO {
      * <p>页面必须显式提示，否则读者会把打码值当成真实配置内容去比对。
      */
     boolean masked;
+
+    /**
+     * 出参内容的 MD5（hex 小写，2026-11-21 配置写路径）——MCP 面 publish-config
+     * 乐观锁的取码通道：调用方把它原样回传为下次 publish-config 的 baseMd5。
+     *
+     * <p>REST 面不走这个字段（走 GET /config 的 ETag 响应头，同一算法同一值），
+     * 服务层不填充——恒 null 由 MCP invoker 出口计算（对<b>本 key 实际拿到的
+     * content</b> 算：脱敏/截断后的出参；受限档与远端原文 MD5 必然不等 → 发布恒
+     * PUBLISH_CONFLICT，「没看到全文就不该能覆盖写」的 fail-closed 与 REST 同款）。
+     */
+    String md5;
 }

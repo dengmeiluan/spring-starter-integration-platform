@@ -30,6 +30,11 @@ import io.github.dengmeiluan.infra.scanner.InfrastructureScanProgress;
 import io.github.dengmeiluan.infra.scanner.InfrastructureResourceScanner;
 import io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow;
+import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionSourceRow;
+import io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureOrphanSuspectRow;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO;
@@ -576,6 +581,265 @@ class InfrastructureResourceLocatorServiceImplTest {
         verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
                 captor.capture(), anyString(), anyInt(), anyInt(), anyList());
         return captor.getValue();
+    }
+
+    // ── 2026-11-21 波7 K4：sourceIds 过滤真接线（交集下推）────────────────────
+
+    @Test
+    void searchIntersectsRequestedSourceIdsWithAuthorizedKeysAndPushesIntersection() {
+        // 前端 POST body 的 sourceIds（值=/sources 下发的 sourceId=source_key）与
+        // V7 预解析授权 key 集**求交后替换**半连接 IN 列表——被点名的未授权 key 与
+        // 垃圾值自然落空（不产生越权面，也不放大授权范围）。
+        String authorizedA = repeat('a', 64);
+        String authorizedB = repeat('b', 64);
+        InfrastructureResourceQuery query = query();
+        query.setSourceIds(Arrays.asList(authorizedB, "not-a-real-source-id"));
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(catalogMapper.selectAuthorizedSourceKeys(
+                eq(InfrastructureCatalogOrigin.REAL),
+                eq(Collections.singletonList(allowed))))
+                .thenReturn(Arrays.asList(authorizedA, authorizedB));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), anyInt(), anyInt(), anyList()))
+                .thenReturn(Collections.emptyList());
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+                .thenReturn(0L);
+
+        service.search(query, BOTH);
+
+        // 下推断言：count/selectPage 半连接数组只含被点名且授权的 b
+        verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
+                anyString(), anyString(), anyInt(), anyInt(),
+                eq(Collections.singletonList(authorizedB)));
+        verify(docMapper).count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                eq(Collections.singletonList(authorizedB)));
+    }
+
+    @Test
+    void searchFailsClosedWhenRequestedSourceIdsMissEveryAuthorizedKey() {
+        // 只点不存在/未授权的来源：交集空 = 空结果（fail-closed），不回退全量、
+        // 不触投影查询——语义是「该来源下没有你能看的资源」，不是「忽略过滤器」。
+        InfrastructureResourceQuery query = query();
+        query.setSourceIds(Collections.singletonList(repeat('f', 64)));
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, BOTH);
+
+        assertEquals(0L, result.getTotal());
+        assertTrue(result.getRecords().isEmpty());
+        verify(docMapper, never()).selectPage(any(), anyString(), anyString(),
+                anyInt(), anyInt(), anyList());
+        verify(docMapper, never()).count(any(), anyString(), anyList());
+    }
+
+    // ── 2026-11-21 波7 K4：实例×类型矩阵 / 跨源收养审计 ───────────────────────
+
+    @Test
+    void instanceTypeMatrixAssemblesCellsWithDistinctCountsAndAuthzPushdown() {
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        List<InfrastructureInstanceTypeMatrixVO.Cell> cells = new ArrayList<>();
+        cells.add(matrixCell("inst-1", "Instance One", "TOPIC", 5L));
+        cells.add(matrixCell("inst-1", "Instance One", "TABLE", 2L));
+        cells.add(matrixCell("inst-2", "Instance Two", "TOPIC", 1L));
+        when(catalogMapper.selectInstanceTypeMatrix(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(cells);
+
+        InfrastructureInstanceTypeMatrixVO result = service.instanceTypeMatrix(BOTH);
+
+        assertEquals(3, result.getCells().size());
+        assertEquals("inst-1", result.getCells().get(0).getInstanceId());
+        assertEquals("Instance One", result.getCells().get(0).getInstanceName());
+        assertEquals("TOPIC", result.getCells().get(0).getResourceType());
+        assertEquals(5L, result.getCells().get(0).getCount());
+        assertEquals(2, result.getInstanceCount());
+        assertEquals(2, result.getTypeCount());
+        assertTrue(result.getGeneratedAtEpochMs() > 0L);
+        // 授权下推：V7 预解析 key 数组进事实表 GROUP BY
+        verify(catalogMapper).selectInstanceTypeMatrix(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS));
+    }
+
+    @Test
+    void instanceTypeMatrixFailsClosedOnEmptyAuthorizedKeysWithoutCatalogScan() {
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(catalogMapper.selectAuthorizedSourceKeys(
+                eq(InfrastructureCatalogOrigin.REAL), anyList()))
+                .thenReturn(Collections.emptyList());
+
+        InfrastructureInstanceTypeMatrixVO result = service.instanceTypeMatrix(BOTH);
+
+        assertTrue(result.getCells().isEmpty());
+        assertEquals(0, result.getInstanceCount());
+        assertEquals(0, result.getTypeCount());
+        verify(catalogMapper, never()).selectInstanceTypeMatrix(any(), anyList());
+    }
+
+    @Test
+    void adoptionAuditAssemblesCrossSourceGroupsAndOrphanSuspects() {
+        String identityA = repeat('c', 64);
+        String identityB = repeat('d', 64);
+        stubAuditScope();
+        when(catalogMapper.selectAdoptionGroups(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201)))
+                .thenReturn(Arrays.asList(
+                        adoptionGroup(identityA, 2L, "orders"),
+                        adoptionGroup(identityB, 2L, null)));
+        LocalDateTime seen = LocalDateTime.of(2026, 11, 20, 12, 0, 0);
+        when(catalogMapper.selectAdoptionSources(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), anyList()))
+                .thenReturn(Arrays.asList(
+                        adoptionSource(identityA, AUTHORIZED_SOURCE_KEYS.get(0),
+                                "ALIYUN", "uat", 3L, seen),
+                        adoptionSource(identityA, repeat('b', 64),
+                                "NACOS", "dev", 1L, null),
+                        adoptionSource(identityB, AUTHORIZED_SOURCE_KEYS.get(0),
+                                "ALIYUN", "uat", 2L, seen)));
+        when(scanStateMapper.selectOrphanSuspects(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
+                any(LocalDateTime.class)))
+                .thenReturn(Collections.singletonList(
+                        orphanRow(repeat('b', 64), "NACOS", "FAILED", seen, 42L)));
+
+        InfrastructureAdoptionAuditVO result = service.adoptionAudit(BOTH);
+
+        assertFalse(result.isTruncated());
+        assertEquals(2, result.getAdoptedGroups().size());
+        InfrastructureAdoptionAuditVO.AdoptedGroup first = result.getAdoptedGroups().get(0);
+        assertEquals(identityA, first.getLogicalKey());
+        assertEquals("orders", first.getDisplayName());
+        assertEquals(2, first.getSources().size());
+        assertEquals(AUTHORIZED_SOURCE_KEYS.get(0), first.getSources().get(0).getSourceKey());
+        assertEquals(3L, first.getSources().get(0).getMemberCount());
+        // 库内 LocalDateTime 按 UTC 换算 epochMs；无行(null)保留 null=从未见过
+        assertEquals(seen.toInstant(ZoneOffset.UTC).toEpochMilli(),
+                first.getSources().get(0).getLastSeenAtEpochMs().longValue());
+        assertNull(first.getSources().get(1).getLastSeenAtEpochMs());
+        // displayName 逻辑组表无行时如实 null（不拿键冒充）
+        assertNull(result.getAdoptedGroups().get(1).getDisplayName());
+        assertEquals(1, result.getOrphanSuspects().size());
+        InfrastructureAdoptionAuditVO.OrphanSuspect suspect =
+                result.getOrphanSuspects().get(0);
+        assertEquals(repeat('b', 64), suspect.getSourceKey());
+        assertEquals("NACOS", suspect.getProviderType());
+        assertEquals("FAILED", suspect.getScanStatus());
+        assertEquals(42L, suspect.getActiveResources());
+        assertTrue(result.getGeneratedAtEpochMs() > 0L);
+    }
+
+    @Test
+    void adoptionAuditTruncatesAtTwoHundredGroupsAndNarrowsSourceQuery() {
+        stubAuditScope();
+        List<InfrastructureAdoptionGroupRow> groupRows = new ArrayList<>();
+        for (int i = 0; i < 201; i++) {
+            groupRows.add(adoptionGroup("identity-" + i, 2L, null));
+        }
+        when(catalogMapper.selectAdoptionGroups(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201)))
+                .thenReturn(groupRows);
+        when(catalogMapper.selectAdoptionSources(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), anyList()))
+                .thenReturn(Collections.emptyList());
+        when(scanStateMapper.selectOrphanSuspects(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
+                any(LocalDateTime.class)))
+                .thenReturn(Collections.emptyList());
+
+        InfrastructureAdoptionAuditVO result = service.adoptionAudit(BOTH);
+
+        assertTrue(result.isTruncated(), "第 201 行存在即截断（不装全量）");
+        assertEquals(200, result.getAdoptedGroups().size());
+        // 第二步只对前 200 组取明细（IN 列表有界）
+        ArgumentCaptor<List<String>> identities = ArgumentCaptor.forClass(List.class);
+        verify(catalogMapper).selectAdoptionSources(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
+                identities.capture());
+        assertEquals(200, identities.getValue().size());
+    }
+
+    @Test
+    void analyticsEndpointsRejectViewlessScopeBeforeAnyMapper() {
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> service.instanceTypeMatrix(CONFIG_ONLY));
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> service.adoptionAudit(CONFIG_ONLY));
+
+        verifyNoInteractions(catalogMapper, scanStateMapper, groupMapper);
+        verifyNoInteractions(policy);
+    }
+
+    private void stubAuditScope() {
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+    }
+
+    private static InfrastructureInstanceTypeMatrixVO.Cell matrixCell(
+            String instanceId, String instanceName, String resourceType, long count) {
+        InfrastructureInstanceTypeMatrixVO.Cell cell =
+                new InfrastructureInstanceTypeMatrixVO.Cell();
+        cell.setInstanceId(instanceId);
+        cell.setInstanceName(instanceName);
+        cell.setResourceType(resourceType);
+        cell.setCount(count);
+        return cell;
+    }
+
+    private static InfrastructureAdoptionGroupRow adoptionGroup(
+            String identity, long sourceCount, String displayName) {
+        InfrastructureAdoptionGroupRow row = new InfrastructureAdoptionGroupRow();
+        row.setLogicalIdentity(identity);
+        row.setSourceCount(sourceCount);
+        row.setDisplayName(displayName);
+        return row;
+    }
+
+    private static InfrastructureAdoptionSourceRow adoptionSource(
+            String identity, String sourceKey, String providerType,
+            String environment, long memberCount, LocalDateTime lastSeenAt) {
+        InfrastructureAdoptionSourceRow row = new InfrastructureAdoptionSourceRow();
+        row.setLogicalIdentity(identity);
+        row.setSourceKey(sourceKey);
+        row.setProviderType(providerType);
+        row.setEnvironment(environment);
+        row.setMemberCount(memberCount);
+        row.setLastSeenAt(lastSeenAt);
+        return row;
+    }
+
+    private static InfrastructureOrphanSuspectRow orphanRow(
+            String sourceKey, String providerType, String scanStatus,
+            LocalDateTime lastAttemptAt, long activeResources) {
+        InfrastructureOrphanSuspectRow row = new InfrastructureOrphanSuspectRow();
+        row.setSourceKey(sourceKey);
+        row.setProviderType(providerType);
+        row.setScanStatus(scanStatus);
+        row.setLastAttemptAt(lastAttemptAt);
+        row.setActiveResources(activeResources);
+        return row;
     }
 
     @Test

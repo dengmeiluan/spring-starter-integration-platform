@@ -14,14 +14,18 @@ import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearcher;
 import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc;
 import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyException;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyPermissions;
@@ -82,6 +86,8 @@ public class McpToolInvoker implements McpToolDispatcher {
     static final String RESOURCE_VIEW = "infra:resource-locator:view";
     static final String RESOURCE_CONFIG = "infra:resource-locator:config";
     static final String CONFIG_CENTER_VIEW = "infra:config:view";
+    /** 2026-11-21 配置写路径：publish-config 的第二道权限门（REST /config-center/publish 双权同款）。 */
+    static final String CONFIG_CENTER_WRITE = "infra:config:write";
 
     private final InfrastructurePlatformLinkService platformLinkService;
     private final InfrastructureConnectionService connectionService;
@@ -98,6 +104,18 @@ public class McpToolInvoker implements McpToolDispatcher {
      * null 时配额块如实标 enforced=false，不影响身份/权限回显。
      */
     private final McpKeyService keyService;
+    /**
+     * 2026-11-21 配置活桥（infra_unified_search 的 CONFIG 分组）：统一搜索的查询侧编排。
+     * 可为 null（核心未装配时 QueryService bean 不存在），null 时 CONFIG 分组静默缺席
+     * ——与 {@link InfrastructureUnifiedSearchQueryService#searchConfigObjects} 的
+     * 「桥未装配=合法部署形态」同一语义，doc 侧结果照常返回。
+     *
+     * <p>刻意 setter 软注入而不是构造参数：构造链已被自动配置
+     * （InfrastructureMcpAutoConfiguration#mcpToolDispatcher）钉死六参，为一个可缺的
+     * 加分项改装配签名会让所有自定义 dispatcher 的宿主跟着改；{@code @Autowired(required=false)}
+     * 由容器对 @Bean 产物统一后置处理，宿主不装配就不注入，测试直接 new 保持 null。
+     */
+    private InfrastructureUnifiedSearchQueryService unifiedSearchQueryService;
 
     public McpToolInvoker(InfrastructurePlatformLinkService platformLinkService,
                           InfrastructureConnectionService connectionService,
@@ -125,6 +143,16 @@ public class McpToolInvoker implements McpToolDispatcher {
         this.configCenterService = configCenterService;
         this.unifiedSearchMapper = unifiedSearchMapper;
         this.keyService = keyService;
+    }
+
+    /**
+     * 配置活桥软注入（理由见字段注释：构造链不动，宿主不装配不注入）。
+     * REST 面的 QueryService 由核心装配（@ComponentScan），MCP 独立开门时不存在。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUnifiedSearchQueryService(
+            InfrastructureUnifiedSearchQueryService unifiedSearchQueryService) {
+        this.unifiedSearchQueryService = unifiedSearchQueryService;
     }
 
     @Override
@@ -217,6 +245,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 requirePermission(principal, CONNECTION_REFRESH);
                 requireConfirm(args);
                 InfrastructureConnectionQuery query = connectionQuery(args);
+                // per-key ns 作用域（同 list 的下推判例：进 query 不后滤）。
+                applyConnectionNamespaceScope(principal, query);
                 // 生产写禁令（硬不变量）：environments 为空=全环境含生产，一律拒绝。
                 McpProductionGuard.requireNonProductionConnectionRefresh(query);
                 // refresh 返回的目录行与 list 同源：受限 key 刷完看到的行必须同款裁剪，
@@ -398,8 +428,9 @@ public class McpToolInvoker implements McpToolDispatcher {
             throw McpException.actionUnsupported(tool, action);
         }
         if ("infra_config_center".equals(tool)) {
-            // 服务配置中心：三个只读 action，全部要求 infra:config:view。
-            // 本工具没有任何写动作——注册表里也不许出现（只登记已实现 action）。
+            // 服务配置中心：十一个只读 action 全部要求 infra:config:view；
+            // publish-config 是唯一写动作（allow-write + infra:config:write + confirm，
+            // 2026-11-21 配置写路径，生产拒由服务层承担）。
             if (configCenterService == null) {
                 // 不能报「action 不支持」——那会把「运维忘开配置中心」误导成「工具没实现」，
                 // 排查方向直接跑偏。明说是未启用。
@@ -408,6 +439,13 @@ public class McpToolInvoker implements McpToolDispatcher {
             }
             if ("list-namespaces".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
+                /*
+                 * per-key ns 作用域边界（2026-11-21）：list-namespaces/list-groups 是
+                 * 跨命名空间的全局索引，不按 policy.namespaces 过滤（索引行只有目录事实，
+                 * 无内容）；作用域的执行点在**带 namespaceId 参数的具体 action**（分派前
+                 * requireConfigNamespaceAllowed fail-closed）。这里不滤也不受限于索引面
+                 * ——但受限于命名空间内的每一步下钻。
+                 */
                 // 2026-11-21 判例：清单类返回包 {items,count}（结构化返回一律对象，
                 // zcode 严格校验 structuredContent 必须对得上 outputSchema）。
                 return listEnvelope(configCenterService.listNamespaces());
@@ -418,6 +456,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                  * 为什么单独给这个 action：外部调用方最常问「有哪些分组 / 某关键字下有哪些分组」，
                  * 而 list-configs 需要先知道 namespaceId 且只返回 Data ID——两者不能互相替代。
                  * 2026-11-21：返回包 {items,count} 信封（同 list-namespaces 判例）。
+                 * ns 作用域边界同 list-namespaces：全局索引不滤（见上一分支注释）。
                  */
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 return listEnvelope(configCenterService.listGroups(str(args, "keyword")));
@@ -428,6 +467,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (namespaceId == null || namespaceId.isEmpty()) {
                     throw McpException.invalidParams("namespaceId 必填");
                 }
+                requireConfigNamespaceAllowed(principal, namespaceId);
                 return configCenterService.listConfigs(namespaceId, str(args, "group"),
                         str(args, "keyword"), integer(args, "pageNum", 1),
                         integer(args, "pageSize", 50));
@@ -442,16 +482,63 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (dataId == null || dataId.isEmpty()) {
                     throw McpException.invalidParams("dataId 必填");
                 }
+                requireConfigNamespaceAllowed(principal, namespaceId);
                 // 2026-11-20 G1：受限凭据档（非 full）一律过生产纪律脱敏——服务层只对
                 // 生产命名空间打码，非生产 *_conn.properties 的 passwd= 明文会原样出参，
                 // 受限档 key 只要带 infra:config:view 就能读到，这是「密码永不透出 MCP 面」
                 // 铁令的旁路。full 档零变化（联调看真值是既定取舍）。
-                return maskedConfigContent(principal,
-                        configCenterService.getConfig(namespaceId, str(args, "group"), dataId));
+                // 2026-11-21：回执补 md5（publish-config 乐观锁的取码通道）——对**本 key
+                // 实际拿到的 content**（脱敏/截断后）计算，与 REST GET /config 的 ETag 头
+                // 同算法同值；受限档 md5 与远端原文必不等 → 发布恒冲突（fail-closed 是设计）。
+                return withContentMd5(maskedConfigContent(principal,
+                        configCenterService.getConfig(namespaceId, str(args, "group"), dataId)));
             }
             if ("get-configs".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 return configCenterBatchGet(principal, args);
+            }
+            if ("publish-config".equals(action)) {
+                /*
+                 * 2026-11-21 配置写路径：发布一份配置全文（唯一写动作）。
+                 * 门禁四道与 REST POST /config-center/publish 的双权同构：allow-write
+                 * （key 总闸）+ infra:config:write（域权限；view 已由本工具分支共性把住）
+                 * + per-key ns 作用域（带 namespaceId 的 action 分派前判定）+ confirm=true
+                 * （缺 -32602，判例 :2233-2239）。生产拒不在 MCP 层重复——服务层按
+                 * 「生产命名空间且 allow-publish-production=false → PRODUCTION_PUBLISH_FORBIDDEN」
+                 * 承担（REST/MCP 同一条链，McpProductionGuard 的硬不变量不覆盖这条）。
+                 * PUBLISH_CONFLICT → -32603 如实带码（JSON-RPC 无 409 家族；语义=刷新重试，
+                 * 不是要上报的事故）。content 绝不回显、绝不进审计（argsDigest 整值打码）。
+                 */
+                requireWrite(principal);
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                requirePermission(principal, CONFIG_CENTER_WRITE);
+                String namespaceId = requireText(args, "namespaceId");
+                String dataId = requireText(args, "dataId");
+                String content = requireText(args, "content");
+                String baseMd5 = requireText(args, "baseMd5");
+                requireConfigNamespaceAllowed(principal, namespaceId);
+                requireConfirm(args);
+                InfrastructureConfigPublishRequest request = new InfrastructureConfigPublishRequest();
+                request.setNamespaceId(namespaceId);
+                request.setGroup(str(args, "group"));
+                request.setDataId(dataId);
+                request.setContent(content);
+                request.setBaseMd5(baseMd5);
+                InfrastructureConfigPublishResult published;
+                try {
+                    published = configCenterService.publish(request);
+                } catch (InfrastructureConfigCenterException ex) {
+                    throw publishFailureToRpc(ex);
+                }
+                // R143：全分支 Map。回执只回坐标 + 新 md5（下一次的 baseMd5）+ 服务端时刻，
+                // content 结构性不回显。
+                Map<String, Object> receipt = new LinkedHashMap<String, Object>();
+                receipt.put("namespaceId", published.getNamespaceId());
+                receipt.put("group", published.getGroup());
+                receipt.put("dataId", published.getDataId());
+                receipt.put("md5", published.getMd5());
+                receipt.put("publishedAtEpochMs", Long.valueOf(published.getPublishedAtEpochMs()));
+                return receipt;
             }
             if ("diff".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
@@ -467,6 +554,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (rightNamespaceId == null || rightNamespaceId.isEmpty()) {
                     throw McpException.invalidParams("rightNamespaceId 必填");
                 }
+                requireConfigNamespaceAllowed(principal, leftNamespaceId);
+                requireConfigNamespaceAllowed(principal, rightNamespaceId);
                 // rightDataId 可空＝自动配对；配不上时返回 paired=false，调用方必须读这个字段，
                 // 不能把空 diff 当成「两边一样」。
                 // 2026-11-20 G1：diff 的行文本（left/right）是内容出参，与 get-config 同一条封堵线。
@@ -480,7 +569,7 @@ public class McpToolInvoker implements McpToolDispatcher {
             }
             if ("diff-group".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
-                return configCenterDiffGroup(args);
+                return configCenterDiffGroup(principal, args);
             }
             if ("search-content".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
@@ -496,7 +585,7 @@ public class McpToolInvoker implements McpToolDispatcher {
             }
             if ("list-listeners".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
-                return configCenterListeners(args);
+                return configCenterListeners(principal, args);
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -551,7 +640,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (normalized.isEmpty() || objectTypes.isEmpty()) {
                     return unifiedSearchEnvelope(Collections.<InfrastructureUnifiedSearchGroupVO>emptyList());
                 }
-                int window = offset + InfrastructureUnifiedSearchService.clampLimit(limit);
+                int clampedLimit = InfrastructureUnifiedSearchService.clampLimit(limit);
+                int window = offset + clampedLimit;
                 if (window > UNIFIED_SEARCH_MAX_WINDOW) {
                     throw McpException.invalidParams("offset+limit 超出单次可翻页窗口上限 "
                             + UNIFIED_SEARCH_MAX_WINDOW + "（limit 已收敛到 [1,20]）：请缩小 offset 或收窄检索词");
@@ -565,7 +655,27 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // toConnectionDoc）只落 title/subtitle/environment/productType/healthState 等
                 // 目录元信息，结构性不含 endpointSummary/principalSummary/detailFields——
                 // credentialScope 在此无需逐行裁剪；往投影加凭据字段的人必须同步在本分支裁。
-                return unifiedSearchEnvelope(unifiedSearchGroups(slice(docs, offset, window)));
+                List<InfrastructureUnifiedSearchVO> items =
+                        unifiedSearchItems(slice(docs, offset, window));
+                /*
+                 * 2026-11-21 CONFIG 活桥（波7 K9）：CONFIG 不进 doc 表（Lead 裁决——配置坐标
+                 * 在 Nacos 数据面实时存在，物化投影成本/一致性不划算），白名单含 CONFIG 时
+                 * 经 QueryService#searchConfigObjects 直查数据面并组进同一信封。刻意调用
+                 * **public 入口**而不是本类自遍历：权限判定（infra:config:view fail-closed）、
+                 * 命中形态（title=dataId/subtitle=ns|group/objectKey 三段坐标）、预算与
+                 * 诚实降级全部收敛在那一个方法里，REST 与 MCP 两条入口同一份字节
+                 * （K9 测试已钉调用形态：显式传 key 权限串，不吃宿主会话）。活桥缺席
+                 * （QueryService 未装配）时 CONFIG 组静默空——doc 侧结果照常。
+                 * offset 同语义作用于活桥：取数请求 offset+clampedLimit 条再切片（桥内钳
+                 * [1,20]），前几页 CONFIG 组与 doc 侧一致连续翻页；超出桥上限即空组
+                 * ——「配置坐标命中已翻尽」，工具描述同步声明该上限（兵蚁 P3-1 修）。
+                 */
+                if (objectTypes.contains("CONFIG") && unifiedSearchQueryService != null) {
+                    items.addAll(slice(unifiedSearchQueryService.searchConfigObjects(
+                            normalized, principal.getPermissions(), offset + clampedLimit),
+                            offset, offset + clampedLimit));
+                }
+                return unifiedSearchEnvelope(unifiedSearchGroupsOf(items));
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -996,6 +1106,34 @@ public class McpToolInvoker implements McpToolDispatcher {
     }
 
     /**
+     * 连接目录的 per-key ns 作用域下推（2026-11-21）：policy 圈了 namespaces 时把它写进
+     * query.namespaces（服务端 WHERE 过滤）。**下推不后滤**（S2 判例）：拿到结果再在
+     * invoker 层滤行，total（服务端 count）仍是未过滤口径——「命中 100 条、看到 3 条」
+     * 的谎报比空结果更误导翻页。调用方显式 namespaces（MCP 面当前未开放该参数，防御
+     * 未来开放）与 policy 求交——空交集时如实下推空集（一页翻不到，不是忽略作用域
+     * 返回全部）。policy 未圈（null）零变化。
+     */
+    private static void applyConnectionNamespaceScope(
+            McpPrincipal principal, InfrastructureConnectionQuery query) {
+        Set<String> allowed = principal.getCredentialPolicy().getNamespaces();
+        if (allowed == null || allowed.isEmpty()) {
+            return;
+        }
+        List<String> requested = query.getNamespaces();
+        List<String> effective = new ArrayList<String>();
+        if (requested == null || requested.isEmpty()) {
+            effective.addAll(allowed);
+        } else {
+            for (String namespace : requested) {
+                if (allowed.contains(namespace)) {
+                    effective.add(namespace);
+                }
+            }
+        }
+        query.setNamespaces(effective);
+    }
+
+    /**
      * 详情面板族共用的 resourceKey 必填检查（与 get 分支的消息/语义逐字同款——
      * 同一个参数在七个 action 下报错口径必须一致，多写一份措辞就会漂移）。
      */
@@ -1100,7 +1238,9 @@ public class McpToolInvoker implements McpToolDispatcher {
      */
     private Object connectionsListResult(McpPrincipal principal, Map<String, Object> args) {
         McpListCursor.Decoded cursor = McpListCursor.take(args, "infra_connections");
-        final McpCredentialScope credentialScope = principal.getCredentialScope();
+        // 2026-11-21 策略化：整份 policy（口径+allowlist+ns）下传信封——applyTo 在 policy
+        // 上是唯一裁剪实现（档粗裁 ∩ allowlist 交集），出口不再散拼 scope+allowlist 两步。
+        final McpCredentialPolicy credentialPolicy = principal.getCredentialPolicy();
         String argSortBy = str(args, "sortBy");
         if (argSortBy != null) {
             requireChoice("sortBy", argSortBy, SORT_BY_VALUES);
@@ -1119,6 +1259,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                     + "，本次=" + pageSize + "）：改窗口会让页码算术失去意义，请翻完本轮或从头翻");
         }
         InfrastructureConnectionQuery query = connectionQuery(args);
+        // per-key ns 作用域（2026-11-21）：policy 圈了 namespaces 时下推进 query——
+        // 下推不后滤（S2 判例）：后滤会让 total（服务端计数）保持未过滤口径而谎报命中数。
+        applyConnectionNamespaceScope(principal, query);
         query.setSortBy(sortBy);
         // page 模式首页保持旧口径：sortOrder 只透传调用方原值（缺省 null=服务端默认序），
         // 「生效 asc」只是游标编码的占位语义，不得下推成查询参数——默认序不变有测试钉住
@@ -1162,7 +1305,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                     new EnvelopeSupplier<InfrastructureConnectionVO>() {
                         @Override
                         public Object envelope(List<InfrastructureConnectionVO> records, String nextCursor) {
-                            return connectionEnvelope(lastVo[0], records, nextCursor, credentialScope);
+                            return connectionEnvelope(lastVo[0], records, nextCursor, credentialPolicy);
                         }
                     });
         }
@@ -1171,7 +1314,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 new EnvelopeSupplier<InfrastructureConnectionVO>() {
                     @Override
                     public Object envelope(List<InfrastructureConnectionVO> records, String nextCursor) {
-                        return connectionEnvelope(lastVo[0], records, nextCursor, credentialScope);
+                        return connectionEnvelope(lastVo[0], records, nextCursor, credentialPolicy);
                     }
                 });
     }
@@ -1209,10 +1352,10 @@ public class McpToolInvoker implements McpToolDispatcher {
                     + "\" 不存在（已下线、尚未发现，或 connectionId 拼写有误）；"
                     + "可先用 infra_connections.list 按 keyword 检索拿到正确的 connectionId");
         }
-        McpCredentialScope scope = principal.getCredentialScope();
+        McpCredentialPolicy policy = principal.getCredentialPolicy();
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("connection", scope.applyTo(matched));
-        result.put("credentialScope", scope.wireName());
+        result.put("connection", policy.applyTo(matched));
+        result.put("credentialScope", policy.getCredentialScope().wireName());
         return result;
     }
 
@@ -1220,15 +1363,23 @@ public class McpToolInvoker implements McpToolDispatcher {
      * refresh 结果按调用方口径裁剪（2026-11-20）：list/refresh 同源同裁——VO 是 @Value
      * 不可变，这里用同构构造重建（records 换裁剪副本，其余字段原样搬运）。
      * 结果为 null（未装配/替身）时原样返回 null，保持旧「数据面缺席」语义。
+     * 2026-11-21 策略化：裁剪走 {@link McpCredentialPolicy#applyTo}（档 ∩ allowlist，
+     * 与 list 同一实现）；「无裁剪力」短路从「full 档」放宽为「full 档且无 allowlist」
+     * ——full+allowlist 的 key 在 list 侧行内被交集收窄，refresh 若短路就是绕过口径的后门。
      */
     private static InfrastructureConnectionListVO trimmedRefreshResult(
             McpPrincipal principal, InfrastructureConnectionListVO refreshed) {
-        if (refreshed == null || principal.getCredentialScope() == McpCredentialScope.FULL) {
+        if (refreshed == null) {
+            return refreshed;
+        }
+        McpCredentialPolicy policy = principal.getCredentialPolicy();
+        if (policy.getCredentialScope() == McpCredentialScope.FULL
+                && policy.getFieldAllowlist() == null) {
             return refreshed;
         }
         List<InfrastructureConnectionVO> trimmed = new ArrayList<InfrastructureConnectionVO>();
         for (InfrastructureConnectionVO row : refreshed.getRecords()) {
-            trimmed.add(principal.getCredentialScope().applyTo(row));
+            trimmed.add(policy.applyTo(row));
         }
         return new InfrastructureConnectionListVO(trimmed, refreshed.getOptions(),
                 refreshed.getWarnings(), refreshed.getCacheExpiresAt(), refreshed.isFromCache(),
@@ -1454,18 +1605,22 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 连接信封：逐字段搬 VO（与 @Value 序列化字段同集）+ nextCursor + credentialScope。
      * 两处加字段必须同步（契约测试钉住：VO 字段 + nextCursor + credentialScope = 信封键集）。
      *
-     * <p>2026-11-20：records 逐行按调用方 key 的口径裁剪（{@link McpCredentialScope#applyTo}
-     * 构造副本，目录元信息不动），信封回显 credentialScope 让调用方知道本轮行经过哪档——
-     * 不回显的话，endpointSummary=null 会被读成「这条连接没有连接串」，而事实是
-     * 「本 key 无权看」，两个事实对下一步动作的指引完全不同。
+     * <p>2026-11-20：records 逐行按调用方 key 的口径裁剪（构造副本，目录元信息不动），
+     * 信封回显 credentialScope 让调用方知道本轮行经过哪档——不回显的话，
+     * endpointSummary=null 会被读成「这条连接没有连接串」，而事实是「本 key 无权看」，
+     * 两个事实对下一步动作的指引完全不同。
+     * 2026-11-21 策略化：裁剪入口从 {@link McpCredentialScope#applyTo}（仅档位）升级为
+     * {@link McpCredentialPolicy#applyTo}（档位 ∩ allowlist 交集 + 摘要按族归零）——
+     * 信封键集不变（credentialScope 回显保持最小，allowlist/namespaces 摘要不进信封：
+     * 键集有契约测试，扩展面走 infra_mcp_admin.keys-get）。
      */
     private static Map<String, Object> connectionEnvelope(InfrastructureConnectionListVO vo,
                                                           List<InfrastructureConnectionVO> records,
                                                           String nextCursor,
-                                                          McpCredentialScope credentialScope) {
+                                                          McpCredentialPolicy credentialPolicy) {
         List<InfrastructureConnectionVO> trimmed = new ArrayList<InfrastructureConnectionVO>();
         for (InfrastructureConnectionVO row : records) {
-            trimmed.add(credentialScope.applyTo(row));
+            trimmed.add(credentialPolicy.applyTo(row));
         }
         Map<String, Object> envelope = new LinkedHashMap<String, Object>();
         envelope.put("records", trimmed);
@@ -1480,7 +1635,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         envelope.put("total", Long.valueOf(vo.getTotal()));
         envelope.put("facets", vo.getFacets());
         envelope.put("scopeSummary", vo.getScopeSummary());
-        envelope.put("credentialScope", credentialScope.wireName());
+        envelope.put("credentialScope", credentialPolicy.getCredentialScope().wireName());
         envelope.put("nextCursor", nextCursor);
         return envelope;
     }
@@ -1562,10 +1717,13 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 文本出口的口径脱敏（受限档才施加；null/无命中原样返回，{@link ConfigSecretMasker#mask} 幂等）。
      * 2026-11-21 P0：脱敏档位=当前 key 的 credentialScope——原来固定 full 词汇表，
      * meta 档仍能从配置原文读到 host/username，旁路连接面裁剪。
+     * 2026-11-21 策略化：allowlist 随 policy 传给三参 mask——字段白名单是打码的**收窄器**
+     * （键可见 iff 档允许且叶段 ∈ allowlist，只收不放），出口不再各自散拼判定（choke point）。
      */
     static String maskConfigBodyIfRestricted(McpPrincipal principal, String content) {
         return restrictedConfigScope(principal)
-                ? ConfigSecretMasker.mask(content, principal.getCredentialScope())
+                ? ConfigSecretMasker.mask(content, principal.getCredentialScope(),
+                        principal.getCredentialPolicy().getFieldAllowlist())
                 : content;
     }
 
@@ -1573,13 +1731,17 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 单份配置原文的口径脱敏：受限档且确有凭据键被打码时重建 VO（masked 如实置真，
      * sizeBytes 保留数据面事实的原文大小——打码改的是出参不是原文）；否则原样返回同一实例
      * （幂等：服务层已打码的生产内容 / 无凭据键的普通配置零变化、不虚标 masked）。
+     * 2026-11-21 策略化：allowlist 随 policy 下传（同 {@link #maskConfigBodyIfRestricted}）；
+     * md5 原样透传（get-config 出口随后由 withContentMd5 对打码后的内容重算——
+     * 打码改了出参，旧 md5 对新内容必然不等，透传只为 builder 完整性）。
      */
     static InfrastructureConfigContentVO maskedConfigContent(
             McpPrincipal principal, InfrastructureConfigContentVO vo) {
         if (vo == null || !restrictedConfigScope(principal)) {
             return vo;
         }
-        String maskedBody = ConfigSecretMasker.mask(vo.getContent(), principal.getCredentialScope());
+        String maskedBody = ConfigSecretMasker.mask(vo.getContent(), principal.getCredentialScope(),
+                principal.getCredentialPolicy().getFieldAllowlist());
         if (maskedBody.equals(vo.getContent())) {
             return vo;
         }
@@ -1593,6 +1755,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 .truncated(vo.isTruncated())
                 .publicGroup(vo.isPublicGroup())
                 .masked(true)
+                .md5(vo.getMd5())
                 .build();
     }
 
@@ -1639,13 +1802,17 @@ public class McpToolInvoker implements McpToolDispatcher {
                 .build();
     }
 
-    /** 历史原文的口径脱敏（与 maskedConfigContent 同款取舍：确有打码才重建并置 masked）。 */
+    /**
+     * 历史原文的口径脱敏（与 maskedConfigContent 同款取舍：确有打码才重建并置 masked）。
+     * 2026-11-21 策略化：allowlist 随 policy 下传三参 mask（同款收窄器语义）。
+     */
     private static InfrastructureConfigHistoryContentVO maskedHistoryContent(
             McpPrincipal principal, InfrastructureConfigHistoryContentVO vo) {
         if (vo == null || !restrictedConfigScope(principal)) {
             return vo;
         }
-        String maskedBody = ConfigSecretMasker.mask(vo.getContent(), principal.getCredentialScope());
+        String maskedBody = ConfigSecretMasker.mask(vo.getContent(), principal.getCredentialScope(),
+                principal.getCredentialPolicy().getFieldAllowlist());
         if (maskedBody.equals(vo.getContent())) {
             return vo;
         }
@@ -1658,6 +1825,92 @@ public class McpToolInvoker implements McpToolDispatcher {
                 .masked(true)
                 .truncated(vo.isTruncated())
                 .build();
+    }
+
+    // ═══ 2026-11-21 配置写路径与 per-key 命名空间作用域（infra_config_center） ═══
+
+    /**
+     * per-key 命名空间作用域判定（2026-11-21）：infra_config_center 一切带 namespaceId
+     * 参数的 action（含 publish-config、diff 的 left/right 两侧）分派前过这一道——
+     * key 的凭据策略圈了 namespaces 集合时，圈外命名空间一律 -32003（fail-closed：
+     * 签发人明确圈了范围，就把「圈外的一切」挡住）。集合 null/空=不限制（yml/存量 key
+     * 全零变化）。判定收敛在 {@link McpCredentialPolicy#namespaceAllowed}——唯一事实源，
+     * 本方法只做 MCP 错误翻译，绝不复制第二套集合判定。
+     */
+    private static void requireConfigNamespaceAllowed(McpPrincipal principal, String namespaceId) {
+        if (!principal.getCredentialPolicy().namespaceAllowed(namespaceId)) {
+            throw McpException.forbidden("key 未授权该命名空间（per-key namespaces 作用域）："
+                    + namespaceId + " 不在本 key 的命名空间清单内——连接/配置两面的下钻被拒；"
+                    + "需要访问请让签发人把该命名空间加进 key 的 namespaces，或换一把具备该作用域的 key");
+        }
+    }
+
+    /**
+     * publish-config 的服务层异常 → JSON-RPC 错误（2026-11-21）。
+     *
+     * <p>对照 REST 的 statusFor：PRODUCTION_PUBLISH_FORBIDDEN（REST 403）是策略拒绝 →
+     * -32003 forbidden（对 agent 的含义=「换非生产命名空间或走人工流程」，不是参数错）；
+     * PUBLISH_CONFLICT（REST 409）是乐观锁冲突 → -32603 家族如实带码（JSON-RPC 没有
+     * 409 家族；语义=「远端已被别人修改，重新 get-config 取新 md5 再试」，可自愈重试，
+     * 不是要上报的事故）；其余（DATA_PLANE_TIMEOUT 等）→ -32603 带域码名。
+     */
+    private static McpException publishFailureToRpc(InfrastructureConfigCenterException ex) {
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode() + "：" + ex.getMessage()
+                    + "（生产命名空间默认拒发；MCP 面与 REST /config-center/publish 同一条服务层链，"
+                    + "infrastructure.config-center.allow-publish-production 由宿主运维决策）");
+        }
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT) {
+            return McpException.internal(ex.getCode() + "：" + ex.getMessage()
+                    + "——远端内容已被他人修改，请重新 get-config 取新 md5 作 baseMd5 再试（不是事故，重试可自愈）");
+        }
+        return McpException.internal("数据面错误 " + ex.getCode() + "：" + ex.getMessage());
+    }
+
+    /**
+     * get-config 出口补 md5（2026-11-21 配置写路径）：对<b>出参 content</b>（本 key 实际
+     * 拿到的、已过截断与口径脱敏的内容）计算 MD5——与 REST GET /config 的 ETag 头同算法
+     * 同值（UTF-8 字节的 MD5 hex 小写，算法副本见下 {@link #md5Hex}）。null VO 原样返回
+     * （服务层 getConfig 对不可见/不存在走异常，null 只是防御替身）。
+     */
+    private static InfrastructureConfigContentVO withContentMd5(InfrastructureConfigContentVO vo) {
+        if (vo == null) {
+            return vo;
+        }
+        return InfrastructureConfigContentVO.builder()
+                .namespaceId(vo.getNamespaceId())
+                .group(vo.getGroup())
+                .dataId(vo.getDataId())
+                .format(vo.getFormat())
+                .content(vo.getContent())
+                .sizeBytes(vo.getSizeBytes())
+                .truncated(vo.isTruncated())
+                .publicGroup(vo.isPublicGroup())
+                .masked(vo.isMasked())
+                .md5(md5Hex(vo.getContent()))
+                .build();
+    }
+
+    /**
+     * UTF-8 字节的 MD5 十六进制小写——与服务层/REST 控制器的同名算法是第三份**有意副本**
+     *（那两份各自 package-private，跨包够不着；「同一算法三处」由契约测试的等值断言钉住，
+     * 与 phrasePrefixTokens 的副本判例同款：合并需要跨包公开一个 util，为一个算法
+     * 扩公开面不值）。与 GET /config 的 ETag、publish 的 baseMd5/casMd5 同值。
+     */
+    private static String md5Hex(String value) {
+        try {
+            byte[] bytes = java.security.MessageDigest.getInstance("MD5")
+                    .digest((value == null ? "" : value)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(bytes.length * 2);
+            for (byte item : bytes) {
+                result.append(Character.forDigit((item >>> 4) & 0x0f, 16));
+                result.append(Character.forDigit(item & 0x0f, 16));
+            }
+            return result.toString();
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("MD5 is unavailable", ex);
+        }
     }
 
     // ═══ 2026-11-19 刀2：infra_config_center.get-configs 批量取原文 ═══
@@ -1683,6 +1936,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         if (namespaceId == null || namespaceId.isEmpty()) {
             throw McpException.invalidParams("namespaceId 必填");
         }
+        requireConfigNamespaceAllowed(principal, namespaceId);
         List<String> dataIds = requireDataIds(args);
         String group = str(args, "group");
         List<Map<String, Object>> records = new ArrayList<Map<String, Object>>(dataIds.size());
@@ -1692,6 +1946,7 @@ public class McpToolInvoker implements McpToolDispatcher {
             record.put("dataId", dataId);
             try {
                 // 2026-11-20 G1：批量逐项与 get-config 同一条封堵线（守卫同链，脱敏也同链）。
+                // 2026-11-21：逐项回 md5（与 get-config 同一条取码通道，publish-config 的 baseMd5）。
                 InfrastructureConfigContentVO vo = maskedConfigContent(principal,
                         configCenterService.getConfig(namespaceId, group, dataId));
                 record.put("content", vo.getContent());
@@ -1699,6 +1954,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 record.put("sizeBytes", Long.valueOf(vo.getSizeBytes()));
                 record.put("truncated", Boolean.valueOf(vo.isTruncated()));
                 record.put("masked", Boolean.valueOf(vo.isMasked()));
+                record.put("md5", md5Hex(vo.getContent()));
             } catch (InfrastructureConfigCenterException ex) {
                 // 领域失败（命名空间不可见/数据面超时/不存在——分组白名单拒也按不存在
                 // 报，与服务侧「列表与原文同口径」的刻意混淆一致）：落短码继续下一条
@@ -1819,11 +2075,15 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 返回顺序的稳定序）；**计数恒为组内真值**，清单条数 < 计数即被截断，另有顶层
      * truncated 位与 hint 说明。任一侧目录打满分页护栏时同样 truncated=true。</p>
      */
-    private Object configCenterDiffGroup(Map<String, Object> args) {
+    private Object configCenterDiffGroup(McpPrincipal principal, Map<String, Object> args) {
         String leftNamespaceId = requireText(args, "leftNamespaceId");
         String leftGroup = requireText(args, "leftGroup");
         String rightNamespaceId = requireText(args, "rightNamespaceId");
         String rightGroup = requireText(args, "rightGroup");
+        // per-key ns 作用域：组级对比两侧命名空间都在作用域内才放行（分派前判定的
+        // helper 落在参数解析后，与本类其它 ns action 同一口径）。
+        requireConfigNamespaceAllowed(principal, leftNamespaceId);
+        requireConfigNamespaceAllowed(principal, rightNamespaceId);
 
         ConfigCatalog left = listConfigCatalog(leftNamespaceId, leftGroup);
         ConfigCatalog right = listConfigCatalog(rightNamespaceId, rightGroup);
@@ -1924,6 +2184,12 @@ public class McpToolInvoker implements McpToolDispatcher {
         boolean scopeMasked = principal.getCredentialScope() != McpCredentialScope.FULL;
         String namespaceId = str(args, "namespaceId");
         String group = str(args, "group");
+        if (namespaceId != null && !namespaceId.isEmpty()) {
+            // per-key ns 作用域：显式收窄到某命名空间时判定（缺省=全部可见命名空间，
+            // 全局扫描的坐标命中不受 ns 作用域限制——与 list-namespaces 的索引面边界同口径，
+            // 内容面仍受 scopeMasked 的打码总闸约束）。
+            requireConfigNamespaceAllowed(principal, namespaceId);
+        }
         int pageSize = integer(args, "pageSize", CONTENT_SEARCH_DEFAULT_PAGE_SIZE);
         if (pageSize < 1 || pageSize > CONTENT_SEARCH_MAX_PAGE_SIZE) {
             throw McpException.invalidParams("pageSize 取值 1~" + CONTENT_SEARCH_MAX_PAGE_SIZE
@@ -1946,8 +2212,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                 hit.put("redacted", Boolean.TRUE);
             } else {
                 hit.put("redacted", Boolean.FALSE);
+                // 2026-11-21 策略化：allowlist 随 policy 下传三参 mask（片段里的
+                // host/username 等键受字段白名单收窄，与 get-config 原文同一条判定）。
                 hit.put("snippet", scopeMasked
-                        ? ConfigSecretMasker.mask(match.getPreview(), principal.getCredentialScope())
+                        ? ConfigSecretMasker.mask(match.getPreview(), principal.getCredentialScope(),
+                                principal.getCredentialPolicy().getFieldAllowlist())
                         : match.getPreview());
             }
             hit.put("masked", Boolean.valueOf(match.isMasked()));
@@ -1990,6 +2259,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         String namespaceId = requireText(args, "namespaceId");
         String group = requireText(args, "group");
         String dataId = requireText(args, "dataId");
+        requireConfigNamespaceAllowed(principal, namespaceId);
         try {
             if (byNid) {
                 int nid = integer(args, "nid", -1);
@@ -2023,10 +2293,11 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 误判成正常。其余错误码（命名空间不可见/配置不存在/超时）不是能力问题，照常抛。
      * 监听者行只有连接元数据（ip/appName/agent/md5/status），不含配置内容，无需脱敏链。
      */
-    private Object configCenterListeners(Map<String, Object> args) {
+    private Object configCenterListeners(McpPrincipal principal, Map<String, Object> args) {
         String namespaceId = requireText(args, "namespaceId");
         String group = requireText(args, "group");
         String dataId = requireText(args, "dataId");
+        requireConfigNamespaceAllowed(principal, namespaceId);
         try {
             return configCenterService.listConfigListeners(namespaceId, group, dataId);
         } catch (InfrastructureConfigCenterException ex) {
@@ -2054,10 +2325,10 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 统一搜索取数窗口内的 offset 切片（2026-11-19）：docs 是 mapper 按 LIMIT window
      * 取回的头部（≤window 条），返回其中 [offset, window) 段。offset 超过实际命中数
      * （翻完了）返回空列表而非报错——「没有更多」是正常结果不是错误。subList 视图
-     * 即可：调用方 {@link #unifiedSearchGroups} 只读遍历，不保留引用。
+     * 即可：调用方只读遍历，不保留引用。2026-11-21 泛型化：CONFIG 活桥的 VO 列表
+     * 与 doc 列表共用同一窗口切片语义（跳过前 offset 条）。
      */
-    private static List<InfrastructureUnifiedSearchDoc> slice(
-            List<InfrastructureUnifiedSearchDoc> docs, int offset, int window) {
+    private static <T> List<T> slice(List<T> docs, int offset, int window) {
         if (docs == null || offset >= docs.size()) {
             return Collections.emptyList();
         }
@@ -2527,6 +2798,10 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-20：监听者查询（坐标三件全必填——「改了配置哪些实例还没收到」的排障入口）。
         registerKnownArguments(known, "infra_config_center.list-listeners",
                 "namespaceId", "group", "dataId");
+        // 2026-11-21 配置写路径：发布一份配置全文（唯一写动作；坐标三件+全文+乐观锁码+确认，
+        // group 可空=public 分组，与 REST POST /config-center/publish 的 body 字段同名同义）。
+        registerKnownArguments(known, "infra_config_center.publish-config",
+                "namespaceId", "group", "dataId", "content", "baseMd5", "confirm");
         registerKnownArguments(known, "infra_session.session");
         // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",
@@ -2762,20 +3037,31 @@ public class McpToolInvoker implements McpToolDispatcher {
         return usage;
     }
 
-    /** 统一搜索的门禁：两域查看权任一即可（与 REST 控制器的 @PreAuthorize「或」同构）。 */
+    /**
+     * 统一搜索的门禁：三域查看权任一即可（与 REST 控制器的 @PreAuthorize「或」同构）。
+     * 2026-11-21 补第三权 {@code infra:config:view}（波7 K9）：CONFIG 走活桥后，
+     * config-only 用户在统一搜索里有自己可检索的域——挡住他会把「你有权搜的东西」
+     * 藏在一个你调不动的工具里（与 Task 7 的失效模式同款）。真正的裁剪仍按
+     * searchableObjectTypes 白名单下推（config-only 只出 CONFIG 分组）。
+     */
     private void requireAnyViewPermission(McpPrincipal principal) {
-        if (!principal.hasPermission(CONNECTION_VIEW) && !principal.hasPermission(RESOURCE_VIEW)) {
+        if (!principal.hasPermission(CONNECTION_VIEW)
+                && !principal.hasPermission(RESOURCE_VIEW)
+                && !principal.hasPermission(CONFIG_CENTER_VIEW)) {
             throw McpException.forbidden(
-                    "缺少权限 " + CONNECTION_VIEW + " 或 " + RESOURCE_VIEW + "（任一即可）");
+                    "缺少权限 " + CONNECTION_VIEW + " / " + CONFIG_CENTER_VIEW + " / "
+                            + RESOURCE_VIEW + "（任一即可）");
         }
     }
 
     /**
-     * entity → 分组 VO。与 {@code InfrastructureUnifiedSearchQueryService#toVos/toGroups}
-     * 同款（它们是 private static，无法直接复用；只搬 VO 声明的 7 个字段，searchText
+     * entity → VO（统一搜索 doc 侧）。与 {@code InfrastructureUnifiedSearchQueryService#toVos}
+     * 同款（它是 private static，无法直接复用；只搬 VO 声明的 7 个字段，searchText
      * 与投影表自增 id 刻意不出参——理由见那边的 javadoc，两处若加字段必须同步）。
+     * 2026-11-21 从 unifiedSearchGroups 拆出：CONFIG 活桥产出的就是 VO（不是 doc），
+     * 两路命中要合流进同一分组器——拆成「doc→VO」与「VO→分组」两步，活桥只接第二步。
      */
-    private static List<InfrastructureUnifiedSearchGroupVO> unifiedSearchGroups(
+    private static List<InfrastructureUnifiedSearchVO> unifiedSearchItems(
             List<InfrastructureUnifiedSearchDoc> docs) {
         List<InfrastructureUnifiedSearchVO> vos = new ArrayList<InfrastructureUnifiedSearchVO>();
         if (docs != null) {
@@ -2794,6 +3080,16 @@ public class McpToolInvoker implements McpToolDispatcher {
                 vos.add(vo);
             }
         }
+        return vos;
+    }
+
+    /**
+     * VO → 分组（doc 侧与 CONFIG 活桥侧的合流点）：分组序/展示名全部来自
+     * {@link InfrastructureUnifiedSearchService}（GROUP_ORDER 固定序，CONFIG 紧跟
+     * CONNECTION——与命令面板同一份口径，MCP 不自造第二套分组序）。
+     */
+    private static List<InfrastructureUnifiedSearchGroupVO> unifiedSearchGroupsOf(
+            List<InfrastructureUnifiedSearchVO> vos) {
         List<InfrastructureUnifiedSearchGroupVO> groups = new ArrayList<InfrastructureUnifiedSearchGroupVO>();
         for (Map.Entry<String, List<InfrastructureUnifiedSearchVO>> entry
                 : InfrastructureUnifiedSearchService.groupByObjectType(vos).entrySet()) {

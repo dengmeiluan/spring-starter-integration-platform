@@ -84,4 +84,77 @@ class VoContractsTest {
             assertNull(vo.getDdlSections());
             assertFalse(vo.isDdlTruncated());
         }
+
+    // ── 2026-11-21 波7 K4：catalog-stats 扩维两维 + 矩阵/审计两 VO（前端契约逐字）──
+
+    @Test
+    void catalogStatsExtendedDimensionsCarryContractFieldNames() {
+        // environmentCounts：{value,count}——count=含该环境的逻辑组数
+        InfrastructureCatalogStatsVO.EnvironmentCount env =
+                new InfrastructureCatalogStatsVO.EnvironmentCount();
+        env.setValue("uat");
+        env.setCount(7L);
+        assertEquals("uat", env.getValue());
+        assertEquals(7L, env.getCount());
+        // memberHistogram：{label,groupCount,memberSum}——桶序是渲染契约
+        InfrastructureCatalogStatsVO.MemberBucket bucket =
+                new InfrastructureCatalogStatsVO.MemberBucket();
+        bucket.setLabel("257+");
+        bucket.setGroupCount(2L);
+        bucket.setMemberSum(600L);
+        assertEquals("257+", bucket.getLabel());
+        assertEquals(2L, bucket.getGroupCount());
+        assertEquals(600L, bucket.getMemberSum());
+        // 两维缺省 null（旧后端缺席=前端 undefined；聚合失败=null，语义分开）
+        InfrastructureCatalogStatsVO vo = new InfrastructureCatalogStatsVO();
+        assertNull(vo.getEnvironmentCounts());
+        assertNull(vo.getMemberHistogram());
+    }
+
+    @Test
+    void instanceTypeMatrixVoCarriesSparseCellsAndDerivedCounts() {
+        InfrastructureInstanceTypeMatrixVO.Cell cell =
+                new InfrastructureInstanceTypeMatrixVO.Cell();
+        cell.setInstanceId("rm-xxx");
+        cell.setInstanceName("订单库主实例");
+        cell.setResourceType("DATABASE");
+        cell.setCount(12L);
+        InfrastructureInstanceTypeMatrixVO vo = new InfrastructureInstanceTypeMatrixVO();
+        vo.setCells(Collections.singletonList(cell));
+        vo.setInstanceCount(1);
+        vo.setTypeCount(1);
+        vo.setGeneratedAtEpochMs(1732166400000L);
+        assertEquals("rm-xxx", vo.getCells().get(0).getInstanceId());
+        assertEquals("订单库主实例", vo.getCells().get(0).getInstanceName());
+        assertEquals("DATABASE", vo.getCells().get(0).getResourceType());
+        assertEquals(12L, vo.getCells().get(0).getCount());
+        assertEquals(1, vo.getInstanceCount());
+        assertEquals(1, vo.getTypeCount());
+        assertEquals(1732166400000L, vo.getGeneratedAtEpochMs());
+    }
+
+    @Test
+    void adoptionAuditVoKeepsNullabilityHonest() {
+        // displayName 可 null（逻辑组表无行不冒充）；lastSeenAtEpochMs null=从未见过；
+        // scanStatus null=从未扫描；truncated=true 时前端必须标注「已截断」
+        InfrastructureAdoptionAuditVO.AdoptedGroup group =
+                new InfrastructureAdoptionAuditVO.AdoptedGroup();
+        group.setLogicalKey("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
+        group.setDisplayName(null);
+        group.setSources(Collections.emptyList());
+        assertNull(group.getDisplayName());
+        InfrastructureAdoptionAuditVO.SourceContrib contrib =
+                new InfrastructureAdoptionAuditVO.SourceContrib();
+        contrib.setLastSeenAtEpochMs(null);
+        assertNull(contrib.getLastSeenAtEpochMs());
+        InfrastructureAdoptionAuditVO.OrphanSuspect suspect =
+                new InfrastructureAdoptionAuditVO.OrphanSuspect();
+        suspect.setScanStatus(null);
+        suspect.setActiveResources(3L);
+        assertNull(suspect.getScanStatus());
+        assertEquals(3L, suspect.getActiveResources());
+        InfrastructureAdoptionAuditVO vo = new InfrastructureAdoptionAuditVO();
+        vo.setTruncated(true);
+        assertTrue(vo.isTruncated());
+    }
 }

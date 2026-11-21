@@ -58,17 +58,26 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpHeaders;
 import javax.servlet.http.HttpServletRequest;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import io.github.dengmeiluan.infra.core.InfrastructureUserRecentService;
+import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler;
+import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
+import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO;
 
 /**
  * WebControllerTests 域套件容器：成员为原有测试类，原样收录为静态嵌套类。
@@ -78,10 +87,11 @@ import io.github.dengmeiluan.infra.core.InfrastructureUserRecentService;
  * @see InfrastructureSavedViewControllerTest
  * @see InfrastructureExceptionHandlerTest
  * @see InfrastructureConfigCenterControllerTest
+ * @see InfrastructureResourceLocatorAnalyticsControllerTest
  * @see WebContractsTest
  */
 @Suite
-@SelectClasses({WebControllerTests.InfrastructureSavedViewControllerTest.class, WebControllerTests.InfrastructureExceptionHandlerTest.class, WebControllerTests.InfrastructureConfigCenterControllerTest.class, WebControllerTests.WebContractsTest.class})
+@SelectClasses({WebControllerTests.InfrastructureSavedViewControllerTest.class, WebControllerTests.InfrastructureExceptionHandlerTest.class, WebControllerTests.InfrastructureConfigCenterControllerTest.class, WebControllerTests.InfrastructureResourceLocatorAnalyticsControllerTest.class, WebControllerTests.WebContractsTest.class})
 public final class WebControllerTests {
     private WebControllerTests() {
     }
@@ -845,10 +855,220 @@ public final class WebControllerTests {
                     5L);
         }
 
+        // ── 2026-11-21：配置写路径（GET /config ETag 取码 + POST /publish）──
+
+        @Test
+        void configEndpointCarriesETagEqualToContentMd5() {
+            when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
+            when(service.getConfig("n-qa", "DEFAULT_GROUP", "a.properties"))
+                    .thenReturn(InfrastructureConfigContentVO.builder()
+                            .namespaceId("n-qa").group("DEFAULT_GROUP").dataId("a.properties")
+                            .format("PROPERTIES").content("password=super-secret")
+                            .sizeBytes(20L).truncated(false).publicGroup(true).build());
+
+            ResponseEntity<Result<InfrastructureConfigContentVO>> response =
+                    controller.config("n-qa", "DEFAULT_GROUP", "a.properties", request());
+
+            // ETag = 响应体内容的 MD5（hex 小写，RFC 7232 实体标签带引号）——
+            // 编辑器乐观锁的取码通道，保存时原样回传为 POST /publish 的 baseMd5
+            assertEquals("\"" + md5Hex("password=super-secret") + "\"",
+                    response.getHeaders().getFirst(HttpHeaders.ETAG),
+                    "ETag 必须等于内容 MD5（hex 小写加引号）");
+            assertEquals("password=super-secret", response.getBody().getData().getContent(),
+                    "响应体不得因加头而变化");
+            assertEquals("no-store", response.getHeaders().getCacheControl(),
+                    "加 ETag 不改变 no-store 语义（配置原文不可被中间缓存留存）");
+        }
+
+        @Test
+        void publishEndpointRequiresBothViewAndWriteAuthorities() throws Exception {
+            Method publish = InfrastructureConfigCenterController.class
+                    .getDeclaredMethod("publish",
+                            InfrastructureConfigPublishRequest.class, HttpServletRequest.class);
+            PostMapping post = publish.getAnnotation(PostMapping.class);
+            assertNotNull(post, "publish 必须是 POST（写动作不得挂在 GET 上）");
+            assertEquals("/publish", post.value()[0]);
+            PreAuthorize guard = publish.getAnnotation(PreAuthorize.class);
+            assertNotNull(guard, "publish 缺少权限注解");
+            assertTrue(guard.value().contains("infra:config:view"),
+                    "写的人必须先能看（取不到原文与 ETag 构造不出 baseMd5）");
+            assertTrue(guard.value().contains("infra:config:write"),
+                    "写权限点必须是独立的 infra:config:write");
+        }
+
+        @Test
+        void publishDelegatesToServiceAndNeverLeaksContentIntoAudit() {
+            when(digestService.digestKeyword(anyString())).thenReturn("c-q=abc");
+            InfrastructureConfigPublishResult outcome = new InfrastructureConfigPublishResult(
+                    "n-qa", "DEFAULT_GROUP", "a.properties", "0a1b2c3d4e5f60718293a4b5c6d7e8f9", 123L);
+            when(service.publish(any(InfrastructureConfigPublishRequest.class))).thenReturn(outcome);
+            InfrastructureConfigPublishRequest body = new InfrastructureConfigPublishRequest();
+            body.setNamespaceId("n-qa");
+            body.setGroup("DEFAULT_GROUP");
+            body.setDataId("a.properties");
+            body.setContent("password=new-secret-value");
+            body.setBaseMd5("d41d8cd98f00b204e9800998ecf8427e");
+
+            ResponseEntity<Result<InfrastructureConfigPublishResult>> response =
+                    controller.publish(body, request());
+
+            assertSame(outcome, response.getBody().getData());
+            verify(service).publish(body);
+            ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+            verify(enrichment, org.mockito.Mockito.atLeastOnce()).setResource(captor.capture());
+            for (String resource : captor.getAllValues()) {
+                assertTrue(resource.contains("CONFIG_PUBLISH"), "审计串应标记动作类型");
+                assertFalse(resource.contains("new-secret-value"),
+                        "发布内容可能就是新口令本身，绝不进审计串");
+                assertFalse(resource.contains("d41d8cd98f00b204e9800998ecf8427e"),
+                        "baseMd5 不进审计串（可被用于内容指纹比对）");
+            }
+        }
+
+        @Test
+        void publishRejectsBlankRequiredFieldsAsBadRequest() {
+            InfrastructureConfigPublishRequest body = new InfrastructureConfigPublishRequest();
+            body.setNamespaceId("n-qa");
+            body.setDataId("a.properties");
+            body.setContent("k=v");
+            body.setBaseMd5("   ");
+            assertThrows(BizException.class, () -> controller.publish(body, request()));
+            assertThrows(BizException.class, () -> controller.publish(null, request()));
+        }
+
+        /** 独立于生产实现的 MD5（hex 小写）：ETag 断言不能用被测代码自己算的值自证。 */
+        private static String md5Hex(String value) {
+            try {
+                byte[] bytes = java.security.MessageDigest.getInstance("MD5")
+                        .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                StringBuilder result = new StringBuilder(bytes.length * 2);
+                for (byte item : bytes) {
+                    result.append(Character.forDigit((item >>> 4) & 0x0f, 16));
+                    result.append(Character.forDigit(item & 0x0f, 16));
+                }
+                return result.toString();
+            } catch (java.security.NoSuchAlgorithmException ex) {
+                throw new IllegalStateException(ex);
+            }
+        }
+
         private static HttpServletRequest request() {
             HttpServletRequest request = mock(HttpServletRequest.class);
             when(request.getParameterMap())
                     .thenReturn(Collections.<String, String[]>emptyMap());
+            return request;
+        }
+    }
+
+
+    // ──── InfrastructureResourceLocatorAnalyticsControllerTest ────
+
+    /**
+     * 2026-11-21 波7 K4：资源中心分析端点族（instance-type-matrix / adoption-audit）
+     * 的控制器契约——权限点、no-store、Result 包装、GET search 的 sourceIds 白名单。
+     * 本仓库无 MockMvc 设施（全模块零引用），沿用本套件惯例：mock request 直接调方法。
+     */
+    static class InfrastructureResourceLocatorAnalyticsControllerTest {
+
+        private final InfrastructureResourceLocatorService service =
+                mock(InfrastructureResourceLocatorService.class);
+        private final InfrastructureAuditDigestService digestService =
+                mock(InfrastructureAuditDigestService.class);
+        private final InfrastructureResourceScanScheduler scanScheduler =
+                mock(InfrastructureResourceScanScheduler.class);
+        private final InfrastructureAuditEnrichment enrichment =
+                mock(InfrastructureAuditEnrichment.class);
+        private final InfrastructureResourceLocatorController controller =
+                new InfrastructureResourceLocatorController(
+                        service, digestService, scanScheduler, enrichment);
+
+        @Test
+        void analyticsEndpointsAreGetAndViewAuthorityOnly() throws Exception {
+            RequestMapping classMapping =
+                    InfrastructureResourceLocatorController.class.getAnnotation(RequestMapping.class);
+            assertNotNull(classMapping);
+            assertEquals("/api/infrastructure/resource-locator", classMapping.value()[0]);
+
+            Method matrix = InfrastructureResourceLocatorController.class
+                    .getDeclaredMethod("instanceTypeMatrix", HttpServletRequest.class);
+            Method audit = InfrastructureResourceLocatorController.class
+                    .getDeclaredMethod("adoptionAudit", HttpServletRequest.class);
+            for (Method method : Arrays.asList(matrix, audit)) {
+                assertNotNull(method.getAnnotation(GetMapping.class),
+                        method.getName() + " 必须是 GET（只读分析端点）");
+                PreAuthorize guard = method.getAnnotation(PreAuthorize.class);
+                assertNotNull(guard, method.getName() + " 缺少权限注解");
+                // 新统计只挂 view（沿 statsAggregate 判例）——不得引入 config/refresh 权限
+                assertEquals("hasAuthority('infra:resource-locator:view')", guard.value(),
+                        method.getName() + " 权限点必须恰为 view 单权限");
+            }
+        }
+
+        @Test
+        void matrixEndpointWrapsResultNoStoreAndAuditsCellCount() {
+            InfrastructureInstanceTypeMatrixVO vo = new InfrastructureInstanceTypeMatrixVO();
+            vo.setCells(Collections.<InfrastructureInstanceTypeMatrixVO.Cell>emptyList());
+            vo.setInstanceCount(0);
+            vo.setTypeCount(0);
+            vo.setGeneratedAtEpochMs(1L);
+            when(service.instanceTypeMatrix(any())).thenReturn(vo);
+
+            ResponseEntity<Result<InfrastructureInstanceTypeMatrixVO>> response =
+                    controller.instanceTypeMatrix(request());
+
+            assertSame(vo, response.getBody().getData());
+            assertEquals("no-store", response.getHeaders().getCacheControl());
+            verify(enrichment).setOutcomeCounts(0, 0, 0, 0);
+            verify(enrichment, org.mockito.Mockito.atLeastOnce())
+                    .setResource(org.mockito.ArgumentMatchers.contains("INSTANCE_TYPE_MATRIX"));
+        }
+
+        @Test
+        void adoptionEndpointWrapsResultNoStoreAndAuditsGroupCount() {
+            InfrastructureAdoptionAuditVO vo = new InfrastructureAdoptionAuditVO();
+            vo.setAdoptedGroups(Collections.<InfrastructureAdoptionAuditVO.AdoptedGroup>emptyList());
+            vo.setOrphanSuspects(Collections.<InfrastructureAdoptionAuditVO.OrphanSuspect>emptyList());
+            vo.setTruncated(false);
+            vo.setGeneratedAtEpochMs(1L);
+            when(service.adoptionAudit(any())).thenReturn(vo);
+
+            ResponseEntity<Result<InfrastructureAdoptionAuditVO>> response =
+                    controller.adoptionAudit(request());
+
+            assertSame(vo, response.getBody().getData());
+            assertEquals("no-store", response.getHeaders().getCacheControl());
+            verify(enrichment, org.mockito.Mockito.atLeastOnce())
+                    .setResource(org.mockito.ArgumentMatchers.contains("ADOPTION_AUDIT"));
+        }
+
+        /**
+         * sourceIds 是 2026-11-21 真接线的过滤参数：GET 侧 requireOnly 白名单必须
+         * 收录（漏登记=前端传参直接 400，功能不可用）；未知参数仍被拒（白名单本身
+         * 没有放开）。POST 侧 @RequestBody 不走该守卫。
+         */
+        @Test
+        void searchGetWhitelistAcceptsSourceIdsAndStillRejectsUnknownFields() {
+            when(digestService.digestKeyword(any())).thenReturn("kw=digest");
+            when(service.search(any(InfrastructureResourceQuery.class), any()))
+                    .thenReturn(new PageResult<>(0L, Collections.emptyList()));
+
+            // sourceIds 在白名单内：放行并透传到服务层
+            controller.search(new InfrastructureResourceQuery(), request("sourceIds"));
+
+            verify(service).search(any(InfrastructureResourceQuery.class), any());
+            // 白名单外的参数仍拒绝（守卫没有被放开）
+            assertThrows(InfrastructureCatalogException.class,
+                    () -> controller.search(new InfrastructureResourceQuery(), request("bogus")),
+                    "未知参数必须被 requireOnly 拒绝");
+        }
+
+        private static HttpServletRequest request(String... params) {
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            Map<String, String[]> parameterMap = new LinkedHashMap<>();
+            for (String param : params) {
+                parameterMap.put(param, new String[] {"value"});
+            }
+            when(request.getParameterMap()).thenReturn(parameterMap);
             return request;
         }
     }

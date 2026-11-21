@@ -98,9 +98,16 @@ public class McpCallAuditRecorder {
      * 敏感键名片段（小写包含即命中）：password/secret/token/apikey/authorization。
      * 判定前去掉 {@code - _ . 空格} 分隔符——{@code api_key} / {@code Api-Key} /
      * {@code API KEY} 是同一个键的四种写法，只认一种等于漏掉其余三种。
+     *
+     * <p>2026-11-21 加 {@code content}：infra_config_center.publish-config 的
+     * {@code content} 参数是配置全文——非生产的 {@code *_conn.properties} 里躺着
+     * {@code passwd=} 明文，留档串会被它整个带走。REST /config-center/publish 的
+     * 审计纪律是「坐标走摘要、content 绝不进任何日志/审计串」，argsDigest 必须同一条线：
+     * 键保留（如实记「本次调用带了全文」）但值整码 {@value #ARGS_MASK}——整值打码
+     * 后截断无论断在哪都不可能劈出半截配置明文。
      */
     private static final String[] SENSITIVE_KEY_PARTS =
-            {"password", "secret", "token", "apikey", "authorization"};
+            {"password", "secret", "token", "apikey", "authorization", "content"};
 
     /**
      * 把一次 {@code tools/call} 的参数 Map 变成可留档的 JSON 串（脱敏 + 截断）。

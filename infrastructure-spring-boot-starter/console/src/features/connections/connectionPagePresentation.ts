@@ -37,12 +37,17 @@ export const PREFLIGHT_CATEGORY_LABELS: Record<InfrastructureExportPreflightCate
   SNAPSHOT_CHANGED: '快照已变化',
 };
 
+// 2026-11-21 视觉小刀：option 补原生 title（=label 全值）——工具栏窄下拉里被截断的
+// 长标签（产品名/实例名）悬停可看全；在 helper 内加，调用方零改。
 export const selectOptions = <T extends string,>(
   // values 可能为空（首载/筛选未选）：调用方（工具栏契约）按 string[] | undefined 传
   values: T[] | undefined,
   labeler: (value: T) => string = (value) => value,
 ) => (
-  (values ?? []).map((value) => ({ label: labeler(value), value }))
+  (values ?? []).map((value) => {
+    const label = labeler(value);
+    return { label, value, title: label };
+  })
 );
 
 // facets 计数下拉：有服务端计数时显示「label (N)」，无计数（首载/请求失败）回退 options 枚举。
@@ -51,10 +56,10 @@ export const facetSelectOptions = (
   values: string[] | undefined,
   labeler: (value: string) => string = (value) => value,
 ) => (counts
-  ? Object.keys(counts).map((value) => ({
-    label: `${labeler(value)} (${counts[value].toLocaleString()})`,
-    value,
-  }))
+  ? Object.keys(counts).map((value) => {
+    const label = `${labeler(value)} (${counts[value].toLocaleString()})`;
+    return { label, value, title: label };
+  })
   : selectOptions(values, labeler));
 
 export const displayValue = (value: string | null | undefined) => value || '-';

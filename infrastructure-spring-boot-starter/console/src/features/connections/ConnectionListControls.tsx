@@ -225,6 +225,9 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
             <Modal
               title="保存当前布局"
               open={presetSaveOpen}
+              /* 2026-11-21 视觉小刀：窄视口/iframe 钳制（PageQuickPalette 同款）——
+                  antd Modal 默认 520 固定宽在窄视口溢出 */
+              width="min(520px, 100vw)"
               okText="保存"
               cancelText="取消"
               okButtonProps={{ disabled: !presetName.trim() }}

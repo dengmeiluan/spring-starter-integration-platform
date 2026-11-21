@@ -14,6 +14,7 @@ import { ApiError } from '../api/request';
 import { useAuthStore } from '../store/auth';
 import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
 import { useScopedDraft } from '../hooks/useScopedDraft';
+import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import DraftBadge from '../components/DraftBadge';
 import { copyWithManualFallback } from '../utils/manualCopy';
 // 2026-11-20 契约/草稿 yml 着色：复用 config-center 的行分类纯函数 classifyConfigLine
@@ -328,6 +329,11 @@ export default function SourcesPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [sources, setSources] = useState<ResourceSourceDescriptor[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /* 2026-11-21 波7 K5：读数带收起（六页读数带收起补齐的最后一块——此前本页是
+     唯一漏网）。沿 ResourceLocatorPage 同款按钮形态与文案（useChromeCollapse +
+     infra-readout-collapse 容器类），独立偏好键互不影响。 */
+  const { collapsed: overviewCollapsed, toggle: toggleOverview } =
+    useChromeCollapse('infra.sources.overviewCollapsed.v1');
   /*
    * 规则草稿：null = 未编辑（展示后端生效值）。一旦编辑就以草稿为准，直到「重置」或切换来源。
    * R30（2026-11-19，ES 法则 12 对位）：draft+sourceId 成对进 useScopedDraft
@@ -685,6 +691,16 @@ export default function SourcesPage() {
         </div>
       </header>
 
+      {/* 2026-11-21 波7 K5：收起开关与资源中心同款（纯文字按钮 + title 提示，
+          infra-readout-collapse 容器类复用，零新增 CSS） */}
+      <div className="infra-readout-collapse">
+        <Button type="text" size="small" onClick={toggleOverview} aria-expanded={!overviewCollapsed}
+          title={overviewCollapsed ? '展开概览（来源与规则读数带）' : '收起概览，给来源目录让出高度'}
+          aria-label={overviewCollapsed ? '展开概览' : '收起概览'}>
+          {overviewCollapsed ? '展开概览' : '收起概览'}
+        </Button>
+      </div>
+      {overviewCollapsed ? null : (
       <section className="infra-readout-band" aria-label="来源与规则读数">
         <div className="infra-readout-cell">
           <span className="infra-readout-value">{totals.sources.toLocaleString()}</span>
@@ -706,6 +722,7 @@ export default function SourcesPage() {
           {sessionExpired ? '会话已失效，读数为只读缓存' : '声明式接入 · 只读'}
         </span>
       </section>
+      )}
 
       {/* 2026-11-21 扫描态势区：定时轮扫从黑箱到可见（逐源徽标/覆盖读数/手动刷新
           本地快照回看）。单源降级态（无来源目录）不渲染——那里整页是接入指引，

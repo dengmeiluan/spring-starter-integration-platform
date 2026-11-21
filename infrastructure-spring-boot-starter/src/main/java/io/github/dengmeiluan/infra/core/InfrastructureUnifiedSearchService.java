@@ -16,7 +16,15 @@ import java.util.Set;
  * 命令面板跨对象搜索的分组编排（Task 8）。
  *
  * <p>分组顺序是固定的产品决策而非数据顺序：连接排在最前，因为控制台的高频动作
- * 是取用连接；空分组直接省略，不渲染「资源 · 0」这类零信息量的标题。</p>
+ * 是取用连接；CONFIG（2026-11-21 波7）紧跟连接——「这条配置在哪」是仅次于取连接的
+ * 高频定位动作（Lead 裁决，用户定位频次）；空分组直接省略，不渲染「资源 · 0」这类
+ * 零信息量的标题。</p>
+ *
+ * <p><b>CONFIG 分区走活桥，不进 infra_unified_search_doc</b>（Lead 裁决）：配置坐标在
+ * Nacos 数据面实时存在、starter 本地无配置持久化，物化一条新投影链成本/一致性风险高；
+ * 该表的 CHECK 约束只约束写入，活桥不写表故零迁移。检索由
+ * {@code InfrastructureUnifiedSearchQueryService#searchConfigObjects} 直查数据面并组装
+ * 坐标三件套（title=dataId、subtitle=namespaceId/group、objectKey=ns|group|dataId）。</p>
  *
  * <p>分组内部**保留入参顺序**——相关性/计数排序是上游 SQL 的职责，这里再排一次
  * 会静默盖掉上游排序。未知 objectType（含 null）直接丢弃而非归入「其他」：
@@ -30,13 +38,14 @@ import java.util.Set;
 public final class InfrastructureUnifiedSearchService {
 
     private static final List<String> GROUP_ORDER =
-            Collections.unmodifiableList(Arrays.asList("CONNECTION", "RESOURCE", "PLATFORM_LINK"));
+            Collections.unmodifiableList(Arrays.asList("CONNECTION", "CONFIG", "RESOURCE", "PLATFORM_LINK"));
 
     private static final Map<String, String> OBJECT_TYPE_LABELS;
 
     static {
         Map<String, String> labels = new HashMap<String, String>();
         labels.put("CONNECTION", "连接");
+        labels.put("CONFIG", "配置");
         labels.put("RESOURCE", "资源");
         labels.put("PLATFORM_LINK", "平台链接");
         OBJECT_TYPE_LABELS = Collections.unmodifiableMap(labels);
@@ -52,6 +61,14 @@ public final class InfrastructureUnifiedSearchService {
      */
     public static final String PERMISSION_RESOURCE_LOCATOR_VIEW = "infra:resource-locator:view";
 
+    /**
+     * 服务配置中心查看权（{@code InfrastructureConfigCenterController} 全部读端点用的
+     * 就是它）。CONFIG 分区走活桥直查数据面（见类注释），持该权限即可在统一搜索里
+     * 检索**配置坐标**（dataId/group/namespace），内容零出参——与配置中心检索框的
+     * 门禁同串，不另造权限。
+     */
+    public static final String PERMISSION_CONFIG_VIEW = "infra:config:view";
+
     private static final int MAX_KEYWORD_LENGTH = 128;
     private static final int MAX_LIMIT = 20;
     private static final int DEFAULT_LIMIT = 8;
@@ -63,16 +80,23 @@ public final class InfrastructureUnifiedSearchService {
      * 按调用者权限裁剪可检索的 object_type 白名单——**统一搜索的权限必须按类型下推，
      * 不能靠端点上一个 @PreAuthorize 一刀切**。
      *
-     * <p>三类对象分属两个权限域（已逐一核实既有读路径）：</p>
+     * <p>四类对象分属三个权限域（已逐一核实既有读路径）：</p>
      * <ul>
      *   <li>CONNECTION —— {@code infra:connection:view}</li>
+     *   <li>CONFIG —— {@code infra:config:view}（活桥直查数据面坐标，见类注释；内容零出参）</li>
      *   <li>PLATFORM_LINK —— {@code infra:resource-locator:view}</li>
      *   <li>RESOURCE —— {@code infra:resource-locator:view} <b>加一层行级授权</b></li>
      * </ul>
      *
      * <p>若端点只挂单一权限，只有资源定位权的用户就能枚举**连接**清单（反之亦然）。
      * 这与 Task 7 记录的失效模式同款——那次是「只有资源定位权限的用户能枚举连接维度分布」。
-     * 故端点做「或」的门禁（两权之一即可进门），进门后由本函数按类型裁剪结果。</p>
+     * 故端点做「或」的门禁（任一域查看权即可进门），进门后由本函数按类型裁剪结果。</p>
+     *
+     * <p><b>CONFIG 下推进 SQL 的 {@code in (...)} 是无害的</b>：doc 表没有 CONFIG 行
+     * （CHECK 约束只约束写入、活桥不写表），SQL 侧零命中；真正的 CONFIG 结果由活桥
+     * 在 Java 侧聚合。REST 与 MCP 两入口共用本白名单——MCP 侧
+     * {@code McpToolInvoker} 直接调本函数（不走 QueryService 的宿主会话），扩了 CONFIG
+     * 之后 key 持 {@code infra:config:view} 即自动放行该类型。</p>
      *
      * <p><b>RESOURCE 刻意不放行（fail-closed），理由不是权限串而是行级授权缺口</b>：
      * 资源侧每一条既有读路径（{@code InfrastructureResourceSearchDocMapper} 的
@@ -97,6 +121,10 @@ public final class InfrastructureUnifiedSearchService {
         }
         if (permissions.contains(PERMISSION_CONNECTION_VIEW)) {
             types.add("CONNECTION");
+        }
+        if (permissions.contains(PERMISSION_CONFIG_VIEW)) {
+            // 序与 GROUP_ORDER 一致：CONFIG 紧跟 CONNECTION（配置定位频次裁决，见类注释）
+            types.add("CONFIG");
         }
         if (permissions.contains(PERMISSION_RESOURCE_LOCATOR_VIEW)) {
             types.add("PLATFORM_LINK");

@@ -59,4 +59,16 @@ public interface InfrastructureResourceScanStateMapper {
     InfrastructureResourceScanState selectStructureSignature(
             @Param("catalogOrigin") InfrastructureCatalogOrigin catalogOrigin,
             @Param("sourceKey") String sourceKey);
+
+    /**
+     * 2026-11-21 波7 K4（adoption-audit）：孤儿嫌疑行——扫描态异常（判据写死在 SQL
+     * 注释：status='FAILED' / consecutive_failures≥3 / last_attempt_at 为 null 或
+     * 落后 staleBefore=24h）且该 source_key 名下活跃目录行数 &gt;0（源正常下线资源已清
+     * 的不算孤儿）。providerType 由源注册表 LEFT JOIN 补齐（无注册行=null）。
+     * 授权纪律同 {@link #aggregateStatusCounts}：authzSourceKeys 必须是授权集合。
+     */
+    List<io.github.dengmeiluan.infra.vo.InfrastructureOrphanSuspectRow> selectOrphanSuspects(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys,
+            @Param("staleBefore") java.time.LocalDateTime staleBefore);
 }

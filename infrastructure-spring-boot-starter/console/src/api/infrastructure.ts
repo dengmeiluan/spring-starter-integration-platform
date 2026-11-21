@@ -962,6 +962,14 @@ export interface CatalogStats {
   productStructureCounts?: Array<{ productType: string; structureStatus: string; logicalCount: number }>;
   /** 多源接入：已合并来源与各源逻辑计数（旧后端/单源可缺省，不渲染多源入口）。 */
   sourceCounts?: Array<{ sourceId: string; sourceLabel: string; logicalCount: number }>;
+  /* 2026-11-21 波7 K5（资源聚合识别）：下面两维由后端 catalog-stats 扩展下发，
+     **旧后端缺席 = undefined**（前端按契约⑧先例诚实降级，绝不拿当前页冒充全量）；
+     environmentCounts 的 null 是后端显式声明「该维聚合失败」——与缺省同走降级，
+     但语义不同（拿到过响应 vs 从未提供），类型上分开表达。 */
+  /** 环境维全量计数（驱动环境列漏斗的全量口径；null=该维聚合失败）。 */
+  environmentCounts?: Array<{ value: string; count: number }> | null;
+  /** 逻辑资源成员规模直方图（桶序 1 / 2-4 / 5-16 / 17-64 / 65-256 / 257+）。 */
+  memberHistogram?: Array<{ label: string; groupCount: number; memberSum: number }>;
 }
 
 // 建议与统计都只是页面增强：调用方自行 catch 降级，不打全局错误提示。
@@ -991,6 +999,59 @@ export function fetchResourceSuggestions(
 export function getCatalogStats() {
   return request.get<unknown, CatalogStats>(
     '/infrastructure/resource-locator/catalog-stats',
+    { suppressGlobalError: true },
+  );
+}
+
+/* ══ 2026-11-21 波7 K5：资源聚合识别三件套的两个独立端点 ══
+   后端由 K4 子波3 实现；前端按「缺席诚实降级」先行消费（沿列漏斗契约⑧判例：
+   旧后端 404/字段缺省 → 调用方 catch 后渲染空态文案，不冒充数据）。
+   suppressGlobalError: 页面增强数据，失败不打全局横幅。 */
+
+// 实例×资源类型交叉计数（热力矩阵）：cells 是稀疏三元组，前端 pivot 成行/列矩阵
+export interface InstanceTypeMatrixVO {
+  cells: Array<{ instanceId: string; instanceName: string; resourceType: string; count: number }>;
+  instanceCount: number;
+  typeCount: number;
+  generatedAtEpochMs: number;
+}
+
+export function getInstanceTypeMatrix() {
+  return request.get<unknown, InstanceTypeMatrixVO>(
+    '/infrastructure/resource-locator/instance-type-matrix',
+    { suppressGlobalError: true },
+  );
+}
+
+// 跨源收养审计：同逻辑键被多来源声明的组（跨源）+ 源已失联但资源仍活跃的嫌疑（孤儿）
+export interface AdoptionAuditVO {
+  adoptedGroups: Array<{
+    logicalKey: string;
+    displayName: string;
+    sources: Array<{
+      sourceKey: string;
+      providerType: string;
+      environment: string;
+      memberCount: number;
+      lastSeenAtEpochMs: number;
+    }>;
+  }>;
+  orphanSuspects: Array<{
+    sourceKey: string;
+    providerType: string;
+    /** 扫描状态（SUCCESS/PARTIAL/FAILED）；从未扫描为 null。 */
+    scanStatus: string | null;
+    activeResources: number;
+    lastScanAtEpochMs: number | null;
+  }>;
+  /** 后端为保护载荷设的上限截断（true 时尾部必须标注「已截断」，不得装全量）。 */
+  truncated: boolean;
+  generatedAtEpochMs: number;
+}
+
+export function getAdoptionAudit() {
+  return request.get<unknown, AdoptionAuditVO>(
+    '/infrastructure/resource-locator/adoption-audit',
     { suppressGlobalError: true },
   );
 }

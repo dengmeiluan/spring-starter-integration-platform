@@ -459,4 +459,92 @@ class McpKeyAdminControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.ROLE_TOO_HIGH));
     }
+
+    // ───────────── 2026-11-21：口径试算 POST /keys/scope-preview ─────────────
+
+    /** 权限门禁由反射钉住（standalone 下 @PreAuthorize 不生效，同本类既定口径）。 */
+    @Test
+    void scopePreviewCarriesKeyIssuePermission() throws Exception {
+        java.lang.reflect.Method preview = McpKeyAdminController.class
+                .getMethod("scopePreview", McpKeySpec.class);
+        assertTrue(preview.getAnnotation(PreAuthorize.class).value()
+                        .contains(McpKeyPermissions.KEY_ISSUE),
+                "试算复用签发权限：能签 key 的人才能试算口径（看台账的 OVERVIEW 不该顺带拿到）");
+    }
+
+    @Test
+    void scopePreviewReturnsDeterministicBeforeAfterWithSyntheticFixture() throws Exception {
+        McpKeyService service = service(new InMemoryMcpKeyStore());
+        MockMvc mvc = adminMvc(service);
+        String body = "{\"credentialScope\":\"full\","
+                + "\"fieldAllowlist\":[\"url\",\"username\"],"
+                + "\"namespaces\":[\"ns-a\"]}";
+
+        MvcResult first = mvc.perform(post("/api/infrastructure/mcp/keys/scope-preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.credentialScope").value("full"))
+                .andExpect(jsonPath("$.data.fieldVerdicts").isArray())
+                .andExpect(jsonPath("$.data.notes").isArray())
+                .andReturn();
+        // 中文断言必须按 UTF-8 解码：standalone MockMvc 的默认响应编码是 ISO-8859-1，
+        // 用无参 getContentAsString() 会把 notes 读成乱码导致假失败
+        JsonNode data = JSON.readTree(first.getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).path("data");
+        // 前后对照：after 只剩交集字段，两族交集皆非空 → 两摘要保留
+        assertEquals(2, data.path("connectionAfter").path("detailFields").size());
+        assertEquals("app_rw", data.path("connectionAfter").path("principalSummary").asText());
+        assertFalse(data.path("connectionAfter").path("detailFields").has("host"),
+                "不在 allowlist 的字段必须从 after 里消失");
+        // 配置面同参打码：密码/秘钥类值 ******，url/username 原样（叶段 ∈ allowlist）
+        String configAfter = data.path("configAfter").asText();
+        assertTrue(configAfter.contains("jdbc.password=******"), "密码键恒打码");
+        assertTrue(configAfter.contains("jdbc.username=app_rw"), "username ∈ allowlist 保留");
+        assertTrue(configAfter.contains("jdbc.url=jdbc:mysql://sample-mysql.internal"),
+                "url ∈ allowlist 且 full 档不做值检测（值内嵌段照透，full 既有取舍）");
+        // notes 必须含资源面诚实边界（不适用作用域不是说漏）
+        boolean resourceFaceNoted = false;
+        for (JsonNode note : data.path("notes")) {
+            resourceFaceNoted |= note.asText().contains("资源面");
+        }
+        assertTrue(resourceFaceNoted, "notes 写明资源面不适用：实际=" + data.path("notes"));
+
+        // 确定性 + 不触真实数据面：store 里签一把真 key 再试算，输出逐字节不变
+        mvc.perform(post("/api/infrastructure/mcp/keys")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(spec("real-key", "infra:connection:view")))
+                .andExpect(status().isCreated());
+        MvcResult second = mvc.perform(post("/api/infrastructure/mcp/keys/scope-preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk()).andReturn();
+        assertEquals(first.getResponse().getContentAsString(),
+                second.getResponse().getContentAsString(),
+                "fixture 全合成：store 里有真实 key 也不得影响试算输出");
+    }
+
+    @Test
+    void scopePreviewRejectsIllegalFieldsLikeIssue() throws Exception {
+        MockMvc mvc = adminMvc(service(new InMemoryMcpKeyStore()));
+        // 密码类字段：任何口径不可见，试算直接 400（与签发同一套校验）
+        mvc.perform(post("/api/infrastructure/mcp/keys/scope-preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"credentialScope\":\"full\",\"fieldAllowlist\":[\"password\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.INVALID_REQUEST));
+        // 未知字段：报文带合法全集
+        mvc.perform(post("/api/infrastructure/mcp/keys/scope-preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"credentialScope\":\"endpoint\",\"fieldAllowlist\":[\"urls\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.INVALID_REQUEST));
+        // 非法口径：照 requireCredentialScope 风格报四档全集
+        mvc.perform(post("/api/infrastructure/mcp/keys/scope-preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"credentialScope\":\"everything\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data.errorCode").value(McpKeyException.INVALID_REQUEST));
+    }
 }

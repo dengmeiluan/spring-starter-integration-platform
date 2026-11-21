@@ -2,11 +2,14 @@ package io.github.dengmeiluan.infra.configcenter;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
+import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.config.InfrastructureConfigCenterProperties;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.model.MseNamespace;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
@@ -71,6 +74,11 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
     private final InfrastructureModuleProperties moduleProperties;
     private final MseNacosGateway gateway;
     private final NacosDataPlaneClient dataPlaneClient;
+    /**
+     * 发布内部审计（2026-11-21 写路径）。可为 null：旧构造器/既有测试替身不带审计，
+     * 此时 publish 照常工作、只是不记 INTERNAL 账（HTTP 切面的 enrichment 审计仍在）。
+     */
+    private final InfrastructureConfigPublishAuditService publishAudit;
 
     /** 分组索引缓存（2026-11-18）：volatile 双字段，读写都在本类内，不需要锁。 */
     private volatile java.util.List<InfrastructureConfigGroupVO> groupIndexCache;
@@ -85,10 +93,20 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             InfrastructureModuleProperties moduleProperties,
             MseNacosGateway gateway,
             NacosDataPlaneClient dataPlaneClient) {
+        this(properties, moduleProperties, gateway, dataPlaneClient, null);
+    }
+
+    public DefaultInfrastructureConfigCenterService(
+            InfrastructureConfigCenterProperties properties,
+            InfrastructureModuleProperties moduleProperties,
+            MseNacosGateway gateway,
+            NacosDataPlaneClient dataPlaneClient,
+            InfrastructureConfigPublishAuditService publishAudit) {
         this.properties = properties;
         this.moduleProperties = moduleProperties;
         this.gateway = gateway;
         this.dataPlaneClient = dataPlaneClient;
+        this.publishAudit = publishAudit;
     }
 
     @Override
@@ -850,5 +868,119 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         }
         return new InfrastructureConfigListenersVO(
                 ref.namespaceId, resolvedGroup, dataId, true, listeners);
+    }
+
+    // ── 配置发布（2026-11-21 写路径；乐观锁 baseMd5 → casMd5）─────────────────
+
+    @Override
+    public InfrastructureConfigPublishResult publish(InfrastructureConfigPublishRequest request) {
+        // 必填守卫：content 允许空串（清空配置是合法语义），但 null/baseMd5 空白不行
+        if (request == null
+                || isBlank(request.getNamespaceId())
+                || isBlank(request.getDataId())
+                || request.getContent() == null
+                || isBlank(request.getBaseMd5())) {
+            throw new BizException("publish 请求缺少必填字段（namespaceId/dataId/content/baseMd5）");
+        }
+        NamespaceRef ref = requireVisibleNamespace(request.getNamespaceId());
+        String resolvedGroup = isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup();
+        if (!groupVisible(resolvedGroup)) {
+            // 可见性开关必须同时管住「写」（与列表/原文/历史/监听同判例）
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        if (isProductionEnvironment(ref.environment) && !properties.isAllowPublishProduction()) {
+            // 生产默认拒发（fail-closed）：配置写路径对生产命名空间整体禁写，
+            // 开关显式打开才放行。决策留 INTERNAL 审计（坐标摘要式，不带原文）
+            auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
+                    InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN);
+        }
+        String current;
+        try {
+            // 重读远端原文（与 getConfig 同一浏览链）：CAS 前置条件必须建立在
+            // 「此刻的远端事实」上，不能信任编辑器取码时刻的快照
+            current = dataPlaneClient.readConfig(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, request.getDataId());
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 发布前取远端原文失败 instance={} namespace={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId, ex.getClass().getName(), ex.getMessage());
+            throw translate(ex, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        if (current == null) {
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        String currentMd5 = md5Hex(current);
+        if (!currentMd5.equalsIgnoreCase(request.getBaseMd5().trim())) {
+            // 乐观锁不命中：远端内容已被别人修改——语义是「刷新后重试」，不是「发布失败」。
+            // 注：生产读侧打码开着时这里恒冲突（打码内容≠远端原文），fail-closed 是有意的
+            auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
+                    InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT);
+        }
+        try {
+            // casMd5 = 当前远端 MD5：数据面侧的最后一段锁（本地比对与远端落库之间仍有竞态窗口）
+            dataPlaneClient.publishConfig(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, request.getDataId(), request.getContent(),
+                    publishTypeOf(request.getDataId()), currentMd5);
+        } catch (InfrastructureConfigCenterException ex) {
+            auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false, ex.getCode());
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 发布数据面调用失败 instance={} namespace={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId, ex.getClass().getName(), ex.getMessage());
+            InfrastructureConfigCenterException translated =
+                    translate(ex, InfrastructureConfigCenterErrorCode.PUBLISH_REJECTED);
+            auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
+                    translated.getCode());
+            throw translated;
+        }
+        InfrastructureConfigPublishResult result = new InfrastructureConfigPublishResult(
+                ref.namespaceId, resolvedGroup, request.getDataId(),
+                md5Hex(request.getContent()), System.currentTimeMillis());
+        auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), true, null);
+        return result;
+    }
+
+    /** 发布内部审计；未接审计服务（旧构造器/测试替身）时静默跳过，不进业务异常路径。 */
+    private void auditPublish(
+            String namespaceId, String group, String dataId,
+            boolean success, String reasonCode) {
+        if (publishAudit != null) {
+            publishAudit.recordPublish(namespaceId, group, dataId, success, reasonCode);
+        }
+    }
+
+    /** 发布类型参数：取 Data ID 扩展名小写（properties/yaml/json…）；无扩展名则 null（数据面自推）。 */
+    private static String publishTypeOf(String dataId) {
+        if (dataId == null) {
+            return null;
+        }
+        int dot = dataId.lastIndexOf('.');
+        if (dot < 0 || dot == dataId.length() - 1) {
+            return null;
+        }
+        return dataId.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** UTF-8 字节的 MD5 十六进制小写（GET /config 的 ETag 与 publish 的 baseMd5 同算法）。 */
+    static String md5Hex(String value) {
+        try {
+            byte[] bytes = java.security.MessageDigest.getInstance("MD5")
+                    .digest((value == null ? "" : value).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(bytes.length * 2);
+            for (byte item : bytes) {
+                result.append(Character.forDigit((item >>> 4) & 0x0f, 16));
+                result.append(Character.forDigit(item & 0x0f, 16));
+            }
+            return result.toString();
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("MD5 is unavailable", ex);
+        }
     }
 }

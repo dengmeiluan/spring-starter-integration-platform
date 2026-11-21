@@ -32,6 +32,17 @@ public class McpKeySpec {
      * 控制 MCP 连接面能看到多少凭据坐标，见 {@link McpCredentialScope}。
      */
     private String credentialScope;
+    /**
+     * 字段级白名单（2026-11-21，可空）：null/空 = 不限制；非空 = 可见字段 =
+     * 档允许 ∩ 本清单（只收不放）。合法值见 {@link McpKeyFieldCatalog}，
+     * 密码类字段校验层直接 400。用户诉求：「最多能查到连接串/账号，暂时不提供密码」。
+     */
+    private List<String> fieldAllowlist;
+    /**
+     * 命名空间作用域（可空）：null/空 = 不限制；非空 = key 只能触达所列 namespaceId
+     * （仅约束连接/配置两面；资源面数据模型无 ns 列，不适用）。
+     */
+    private List<String> namespaces;
     private Integer requestsPerMinute;
     private Long dailyQuota;
     private Long monthlyQuota;
@@ -84,6 +95,22 @@ public class McpKeySpec {
 
     public void setCredentialScope(String credentialScope) {
         this.credentialScope = credentialScope;
+    }
+
+    public List<String> getFieldAllowlist() {
+        return fieldAllowlist;
+    }
+
+    public void setFieldAllowlist(List<String> fieldAllowlist) {
+        this.fieldAllowlist = fieldAllowlist;
+    }
+
+    public List<String> getNamespaces() {
+        return namespaces;
+    }
+
+    public void setNamespaces(List<String> namespaces) {
+        this.namespaces = namespaces;
     }
 
     public Integer getRequestsPerMinute() {

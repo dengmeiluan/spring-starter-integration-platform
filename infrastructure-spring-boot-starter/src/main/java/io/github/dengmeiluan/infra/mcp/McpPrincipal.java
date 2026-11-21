@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 
 import java.util.Collections;
@@ -33,8 +34,13 @@ public final class McpPrincipal {
     /**
      * 凭据口径（2026-11-20）：MCP 连接面按它裁剪凭据坐标字段，四档见
      * {@link McpCredentialScope}。yml key 与存量 store key 一律 FULL（默认档）。
+     *
+     * <p>2026-11-21 起改为持有完整策略 {@link McpCredentialPolicy}（口径 + 字段白名单
+     * + 命名空间作用域）：出口接线只需要这一个对象就能完成连接行裁剪、配置打码参数
+     * 与命名空间判定，散着传三样必有出口漏拼。档位经 {@link #getCredentialScope()}
+     * 从 policy 读出——单一事实源，两者不可能不一致。
      */
-    private final McpCredentialScope credentialScope;
+    private final McpCredentialPolicy credentialPolicy;
 
     /** 兼容旧签名的构造器：yml bootstrap key 语义（source=config、无白名单、无 keyId）。 */
     public McpPrincipal(String name, Set<String> permissions, boolean allowWrite) {
@@ -44,12 +50,24 @@ public final class McpPrincipal {
 
     public McpPrincipal(String name, Set<String> permissions, boolean allowWrite, String source,
                         List<String> allowedTools, String keyId) {
-        this(name, permissions, allowWrite, source, allowedTools, keyId, null);
+        // 显式转型消歧：7 参构造有 scope/policy 两个重载，裸 null 会「引用不明确」
+        this(name, permissions, allowWrite, source, allowedTools, keyId, (McpCredentialScope) null);
     }
 
     /** 全参构造（2026-11-20 加 credentialScope；旧签名一律委托到这，默认 full）。 */
     public McpPrincipal(String name, Set<String> permissions, boolean allowWrite, String source,
                         List<String> allowedTools, String keyId, McpCredentialScope credentialScope) {
+        this(name, permissions, allowWrite, source, allowedTools, keyId,
+                credentialScope == null ? null
+                        : new McpCredentialPolicy(credentialScope, null, null));
+    }
+
+    /**
+     * 策略构造（2026-11-21）：policy=null → FULL_POLICY（yml/存量 key 无字段 = 不限制），
+     * 与旧七参构造的「null scope → full」同一回落判例。
+     */
+    public McpPrincipal(String name, Set<String> permissions, boolean allowWrite, String source,
+                        List<String> allowedTools, String keyId, McpCredentialPolicy credentialPolicy) {
         this.name = name;
         this.permissions = permissions == null ? Collections.<String>emptySet() : permissions;
         this.allowWrite = allowWrite;
@@ -57,7 +75,8 @@ public final class McpPrincipal {
         this.allowedTools = allowedTools == null
                 ? Collections.<String>emptyList() : allowedTools;
         this.keyId = keyId;
-        this.credentialScope = credentialScope == null ? McpCredentialScope.FULL : credentialScope;
+        this.credentialPolicy = credentialPolicy == null
+                ? McpCredentialPolicy.FULL_POLICY : credentialPolicy;
     }
 
     public String getName() {
@@ -84,9 +103,14 @@ public final class McpPrincipal {
         return keyId;
     }
 
-    /** 凭据口径（永不为 null；yml/存量 key = full）。 */
+    /** 凭据口径（永不为 null；yml/存量 key = full）——从 policy 读出，单一事实源。 */
     public McpCredentialScope getCredentialScope() {
-        return credentialScope;
+        return credentialPolicy.getCredentialScope();
+    }
+
+    /** 完整凭据策略（永不为 null；yml/存量 key = FULL_POLICY 不限制）。 */
+    public McpCredentialPolicy getCredentialPolicy() {
+        return credentialPolicy;
     }
 
     public boolean hasPermission(String permission) {

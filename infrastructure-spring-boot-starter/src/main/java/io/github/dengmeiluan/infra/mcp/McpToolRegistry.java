@@ -131,10 +131,25 @@ public class McpToolRegistry {
                         + "status，客户端 md5 与服务端不一致=该实例还没收到最新配置），"
                         + "监听端点同样不确定：不可用时**结构化返回 available:false + "
                         + "code=LISTENER_NOT_AVAILABLE**（不是报错也不是空列表——空列表会"
-                        + "被读成「没有实例在监听」，把推送故障误判成正常）。全部只读。",
+                        + "被读成「没有实例在监听」，把推送故障误判成正常）。"
+                        + "2026-11-21 起唯一写动作 publish-config 发布一份配置全文："
+                        + "需 allow-write + infra:config:write + confirm=true + "
+                        + "namespaceId/dataId/content/baseMd5（baseMd5 乐观锁＝get-config/"
+                        + "get-configs 回执的 md5 字段——REST 走 ETag 头，MCP 走字段，同值）；"
+                        + "远端已被他人修改 → PUBLISH_CONFLICT（-32603 如实带码，"
+                        + "语义是「重新 get-config 取新 md5 再试」，不是失败要报告人）；"
+                        + "生产命名空间默认拒发（PRODUCTION_PUBLISH_FORBIDDEN -32003，"
+                        + "由服务层承担——与 REST POST /config-center/publish 同一条链，"
+                        + "infrastructure.config-center.allow-publish-production 控制，"
+                        + "**不在 MCP 面生产写硬禁令内**，见 §4.1）；"
+                        + "受限凭据档读到的是打码内容、其 md5 与远端原文必不等 → 发布恒冲突"
+                        + "（没看到全文就不该能覆盖写，fail-closed 是设计）；"
+                        + "content 绝不进审计留档（argsDigest 整值打码，坐标照记）。"
+                        + "其余十一个 action 只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config",
                         "get-configs", "diff", "diff-group", "search-content",
-                        "list-history", "get-history", "list-listeners"), true,
+                        "list-history", "get-history", "list-listeners", "publish-config"),
+                false,
                 configCenterProperties(), configCenterOutputSchema());
         /*
          * 2026-11-19 P0：REST /api/infrastructure/search（命令面板）的 MCP 暴露。
@@ -146,15 +161,22 @@ public class McpToolRegistry {
          * 需要检索资源目录请用 infra_resources.search。
          */
         register("infra_unified_search",
-                "统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组、"
+                "统一搜索：一次输入同时检索连接目录、配置坐标与平台链接，按 objectType 分组、"
                         + "以 {groups:[...],count:N} 对象信封返回（2026-11-20 起信封化，"
                         + "count=groups 内条目总数；search，只读；title 精确匹配置顶，"
                         + "search_text 分词模糊召回）。"
-                        + "门禁是 infra:connection:view 或 infra:resource-locator:view 任一，"
-                        + "结果再按本 key 的权限裁剪分组：只有连接权看不到 PLATFORM_LINK 分组，反之亦然"
-                        + "——空结果可能是「无命中」也可能是「无对应域查看权」，先 infra_session 自检。"
+                        + "门禁是 infra:connection:view / infra:config:view / "
+                        + "infra:resource-locator:view 任一（2026-11-21 起补第三权："
+                        + "config-only 用户同权放行），"
+                        + "结果再按本 key 的权限裁剪分组：只有连接权看不到 PLATFORM_LINK 分组，"
+                        + "只有配置权看不到 CONNECTION/PLATFORM_LINK——"
+                        + "空结果可能是「无命中」也可能是「无对应域查看权」，先 infra_session 自检。"
                         + "检索范围刻意不含资源（RESOURCE 分区有行级授权缺口）：找库/表/Topic 请用 "
-                        + "infra_resources.search。q 空白/超长返回 {groups:[],count:0} 而非报错"
+                        + "infra_resources.search。CONFIG 走活桥（2026-11-21 起）："
+                        + "配置坐标不进投影表，命中时实时查配置中心目录（仅坐标不触内容——"
+                        + "title=dataId、subtitle=namespaceId/group；命中顺序=命名空间登记序，"
+                        + "无相关性信号；活桥命中上限 20 条，翻尽该组为空≠全局翻尽）。"
+                        + "q 空白/超长返回 {groups:[],count:0} 而非报错"
                         + "（与命令面板一致）；"
                         + "limit 收敛到 [1,20]；offset 翻页（默认 0，offset+limit≤200）。",
                 Arrays.asList("search"), true, unifiedSearchProperties(), unifiedSearchOutputSchema());
@@ -183,8 +205,10 @@ public class McpToolRegistry {
                         + "byHour UTC 小时升序——与 REST 面板同一份 summarizeBy* 计算），参数只收五个筛选位"
                         + "（keyId/window/status/minMs/keyword）；聚合按窗口内口径（覆盖最近最多 2000 条留档，"
                         + "rows/truncated 如实标明覆盖范围），要逐条翻留档用 calls。"
-                        + "keys-list 分页查看密钥台账（redacted：永不含明文/哈希；keyword 匹配"
-                        + " name/owner/prefix；每行含 credentialScope 口径与 allowedTools/permissions 边界）；"
+                + "keys-list 分页查看密钥台账（redacted：永不含明文/哈希；keyword 匹配"
+                + " name/owner/prefix；每行含 credentialScope 口径与 allowedTools/permissions 边界，"
+                + "2026-11-21 起另回显 fieldAllowlist（字段白名单）与 namespaces"
+                + "（命名空间作用域）——凭据策略三件套在同一行可查，空=不限制）；"
                         + "keys-get 按 keyId 单查；keys-rotate 轮换（写：confirm=true；新明文 secret "
                         + "只随本次响应出现一次，旧明文立即失效）；keys-revoke 撤销（写：confirm=true，"
                         + "不可逆）。三个按 keyId 的动作与 REST /keys 同一条 McpKeyService 链。",
@@ -305,7 +329,9 @@ public class McpToolRegistry {
         keyRow.put("id", property("string", "key 记录 id（keys-get/keys-rotate/keys-revoke 的 keyId）"));
         keyRow.put("credentialScope", property("string",
                 "凭据口径：full / endpoint-account / endpoint / meta（控制该 key 在 MCP 连接面"
-                        + "能看到的凭据坐标，null/存量一律 full）"));
+                        + "能看到的凭据坐标，null/存量一律 full）；行内另回显 fieldAllowlist"
+                        + "（字段级白名单，空=不限制）与 namespaces（命名空间作用域，空=不限制）"
+                        + "——同一策略三件套，只收不放（allowlist 永不比所在档更宽）"));
         Map<String, Object> keysListProperties = new LinkedHashMap<String, Object>();
         keysListProperties.put("records", arrayOfObjects(keyRow, "密钥台账行（redacted 白名单视图）",
                 "action=keys-list：当前页台账（keyword 过滤 name/owner/prefix 后分页）"));
@@ -389,9 +415,9 @@ public class McpToolRegistry {
     /** 服务配置中心各 action 的参数集。 */
     private static Map<String, Object> configCenterProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
-        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config / list-history / get-history 必填；search-content 可选=缺省搜全部可见命名空间）"));
+        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config / list-history / get-history / publish-config 必填；search-content 可选=缺省搜全部可见命名空间）"));
         properties.put("group", property("string", "分组名，可空表示不限（search-content 里是收窄扫描范围的过滤；list-history / get-history 里是定位配置的坐标之一）"));
-        properties.put("dataId", property("string", "Data ID（get-config / list-history / get-history 必填）"));
+        properties.put("dataId", property("string", "Data ID（get-config / list-history / get-history / publish-config 必填）"));
         // 2026-11-19 刀2：批量取原文（get-configs 必填，1~10 条，逐项隔离失败）。
         properties.put("dataIds", arrayOfStrings("Data ID 数组（get-configs 必填，1~10 条；逐项隔离失败，某条读不到只落该项 error）"));
         properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名；search-content 里匹配配置原文（大小写不敏感）"));
@@ -410,6 +436,17 @@ public class McpToolRegistry {
                 "diff 可选，默认 false：行首尾空白（含 \\t）差异不算差异——被消解的行按 unchanged 计数，行文本仍回原文"));
         properties.put("ignoreComments", booleanProperty(
                 "diff 可选，默认 false：行首 # 或 // 起头（允许前置空白）的注释行不算差异——两侧注释文案漂移不进 +/- 列表"));
+        // 2026-11-21 配置写路径（publish-config）：content/baseMd5/confirm 三个写动作专属参数。
+        // content 只作入参声明（全文进、回执只回坐标+新 md5，绝不回显原文）。
+        properties.put("content", property("string",
+                "要发布的配置全文（仅 publish-config 必填）——发布的就是全文不是增量补丁；"
+                        + "绝不进审计留档（argsDigest 整值打码）"));
+        properties.put("baseMd5", property("string",
+                "乐观锁前置条件 MD5（仅 publish-config 必填）——来自 get-config/get-configs 回执的 "
+                        + "md5 字段（REST 面等价物是 GET /config 的 ETag 头，同值）；"
+                        + "远端已被他人修改 → PUBLISH_CONFLICT，重新取 md5 再试"));
+        properties.put("confirm", booleanProperty(
+                "写动作显式确认（仅 publish-config：必须 true）"));
         return properties;
     }
 
@@ -991,6 +1028,11 @@ public class McpToolRegistry {
         contentProperties.put("truncated", booleanProperty("原文是否被截断"));
         contentProperties.put("publicGroup", booleanProperty("是否公共分组"));
         contentProperties.put("masked", booleanProperty("是否被脱敏"));
+        // 2026-11-21 配置写路径：md5 回显——publish-config 乐观锁的取码通道（对出参内容
+        // 计算：脱敏/截断后的 content；REST 面等价物是 GET /config 的 ETag 头，同算法同值）。
+        contentProperties.put("md5", property("string",
+                "出参内容的 MD5（hex 小写）——作为下次 publish-config 的 baseMd5 原样回传；"
+                        + "受限档对打码后内容计算、与远端原文必不等（发布恒冲突是设计）"));
         Map<String, Object> content = objectSchema(contentProperties,
                 "action=get-config：单份配置原文");
         // get-configs（2026-11-19 刀2：批量取原文，逐项隔离失败）
@@ -1001,6 +1043,8 @@ public class McpToolRegistry {
         batchRow.put("sizeBytes", integerProperty("原文字节数（该项失败时无此字段）"));
         batchRow.put("truncated", booleanProperty("原文是否被截断（该项失败时无此字段）"));
         batchRow.put("masked", booleanProperty("是否被脱敏（该项失败时无此字段）"));
+        // 2026-11-21：批量行同款 md5 回显（与 get-config 同一条取码通道，逐项独立）。
+        batchRow.put("md5", property("string", "该项出参内容的 MD5（hex 小写）——作为 publish-config 的 baseMd5（该项失败时无此字段）"));
         batchRow.put("error", property("string", "失败短码：NAMESPACE_NOT_VISIBLE / DATA_PLANE_TIMEOUT / "
                 + "CONFIG_NOT_FOUND（含分组白名单拒）/ INTERNAL（成功时无此字段）"));
         Map<String, Object> batchProperties = new LinkedHashMap<String, Object>();
@@ -1130,6 +1174,19 @@ public class McpToolRegistry {
                 "action=list-listeners：当前监听该配置的客户端（只有连接元数据，不含配置内容）"));
         Map<String, Object> listeners = objectSchema(listenersProperties,
                 "action=list-listeners：配置监听者列表（数据面不支持时为 {available:false, code:LISTENER_NOT_AVAILABLE}）");
+        // publish-config（2026-11-21 配置写路径）：发布回执——坐标 + 发布后内容的新 md5
+        //（下一次发布的 baseMd5，无需再拉一次原文取码）+ 服务端时刻。字段与
+        // InfrastructureConfigPublishResult 同集；content 绝不回显（进什么不重要，回坐标即可）。
+        Map<String, Object> publishProperties = new LinkedHashMap<String, Object>();
+        publishProperties.put("namespaceId", property("string", "发布落地的命名空间 ID"));
+        publishProperties.put("group", property("string", "发布落地的分组（请求缺省=public 分组）"));
+        publishProperties.put("dataId", property("string", "发布落地的 Data ID"));
+        publishProperties.put("md5", property("string",
+                "发布后内容的 MD5（hex 小写）——下一次 publish-config 的 baseMd5"));
+        publishProperties.put("publishedAtEpochMs", integerProperty("发布落地时刻（epoch 毫秒，服务端时钟）"));
+        Map<String, Object> publish = objectSchema(publishProperties,
+                "action=publish-config：发布回执（写：需 allow-write + infra:config:write + confirm=true；"
+                        + "PUBLISH_CONFLICT=远端已被改，重取 md5 再试；生产默认拒发由服务层承担）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(namespaces);
         variants.add(groups);
@@ -1142,7 +1199,8 @@ public class McpToolRegistry {
         variants.add(history);
         variants.add(historyContent);
         variants.add(listeners);
-        return oneOfSchema(variants, "按 action 十一选一（全部只读）");
+        variants.add(publish);
+        return oneOfSchema(variants, "按 action 十二选一（十一个只读 + publish-config 写）");
     }
 
     /**
@@ -1155,7 +1213,9 @@ public class McpToolRegistry {
      */
     private static Map<String, Object> unifiedSearchOutputSchema() {
         Map<String, Object> itemProperties = new LinkedHashMap<String, Object>();
-        itemProperties.put("objectType", property("string", "对象类型（如 CONNECTION / PLATFORM_LINK）"));
+        itemProperties.put("objectType", property("string",
+                "对象类型（如 CONNECTION / CONFIG / PLATFORM_LINK——CONFIG 走活桥："
+                        + "配置坐标实时查配置中心目录，仅坐标不触内容）"));
         itemProperties.put("objectKey", property("string", "对象键"));
         itemProperties.put("title", property("string", "标题"));
         itemProperties.put("subtitle", property("string", "副标题"));

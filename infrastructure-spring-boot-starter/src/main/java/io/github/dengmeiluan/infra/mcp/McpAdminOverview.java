@@ -226,6 +226,9 @@ public final class McpAdminOverview {
      * 面板就会对运维说谎（显示一个根本不存在的写入口）。
      * 2026-11-20 加 keys-rotate / keys-revoke（infra_mcp_admin 的密钥写动作，
      * 需 confirm=true）：漏标会让面板把「能撤销凭据的入口」显示成只读。
+     * 2026-11-21 加 publish-config（infra_config_center 的配置发布写动作，
+     * 需 allow-write + infra:config:write + confirm=true）：漏标同理——
+     * 「能改生产配置的入口」被显示成只读比多标严重。
      */
     static boolean isWriteAction(String action) {
         return "refresh".equals(action)
@@ -234,6 +237,7 @@ public final class McpAdminOverview {
                 || "update".equals(action)
                 || "delete".equals(action)
                 || "keys-rotate".equals(action)
-                || "keys-revoke".equals(action);
+                || "keys-revoke".equals(action)
+                || "publish-config".equals(action);
     }
 }

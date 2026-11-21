@@ -115,7 +115,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 回落时 `result` 会带 `requestedProtocolVersion` 与 `fallbackReason`——如实告知，不静默改写。
 
 
-## 4. 工具面（当前切片：只读）
+## 4. 工具面（读为主 + 白名单写动作）
 
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
@@ -123,12 +123,14 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 | `infra_resources` | `search`（只读）/ `get`（只读）/ `sources`（只读）/ `table-metadata` `topic-config` `consumer-group-detail` `index-mapping` `detail-panels`（只读，2026-11-21 起接入）/ `refresh-single`（写） | search：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `resourceKey`（必填）；sources：`infra:resource-locator:view`（可选 `sourceId` 精确过滤）；table-metadata：`infra:resource-locator:view` + `resourceKey` + `structureVariantId`（两参必填）；topic-config / consumer-group-detail / index-mapping / detail-panels：`infra:resource-locator:view` + `resourceKey`（必填）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；get（2026-11-20 起接入）按 `resourceKey` 单查详情——`resource` 分组行 + `locations` 所在位置 + `structureVariants`/`scanStates`/`capabilities`/`locationHealth`，与资源面 `infra://resources/{resourceKey}` 同一条 `detail` 链，查不到 → `-32602`；sources 返回接入源描述符数组（rules/keywordFields/scanStatus 等 14 字段，解释「资源为何命中/来自哪个源」，2026-11-20 起接入）；refresh-single 触发单资源刷新（access scope 由 key 权限派生）；资源详情面板族五个只读 action（2026-11-21 起接入，均与 REST `GET /resource-locator/{resourceKey}/…` 同一条 service 链）：table-metadata 返回表结构元数据（columns 列定义/indexes 索引/ddl 完整建表原文/ddlSections PG 附加段，仅 TABLE 资源）；topic-config 返回 TOPIC 配置定义（白名单 KV 文本，仅 TOPIC）；consumer-group-detail 返回消费组快照（state/成员/lag，仅 CONSUMER_GROUP）；index-mapping 返回 ES 索引 mapping（JSON 原文，仅 INDEX）；detail-panels 返回实时元信息面板（sections 三型 kv-table/child-table/metrics）。resourceKey 不存在或资源类型不符 → `-32602`（类型前置校验语义与 REST 400/404 对齐，报文点明各动作的开放类型） |
 | `infra_platform_links` | `list`（只读）/ `get`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `id`（必填）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；get（2026-11-20 起接入）按 `id` 单查，返回行字段同 list——**秘钥面纪律不变**：凭据只有 `hasSecret` 位，明文任何路径取不到，不存在 → `-32602`；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
-| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff` / `diff-group` / `search-content` / `list-history` / `get-history` / `list-listeners`（全部只读） | `infra:config:view`（十一个 action 各自校验；无写动作） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）；`diff-group` **组级跨环境对比**（两侧目录按严格同名 dataId 配对 → `both`/`leftOnly`/`rightOnly` 三组清单+真值计数，各组前 30 条字典序、超出 `truncated=true`；双侧都在的**不自动逐份 diff**——用 `get-configs`+`diff` 逐份，见下方条目）；`search-content` **按内容找配置**（改了密码/域名想知道哪些文件里有：keyword 子串匹配原文、大小写不敏感；命中只回坐标+行号+前后 40 字符片段，**密钥行只回坐标不回片段**；单次扫描上限 500 份、`pageSize` 默认 20 上限 50 超限 `-32602`，见下方条目）；`list-history`/`get-history`（2026-11-20 起接入）**配置变更历史**（Nacos v1 history 端点：`list-history` 回 `nid`/`lastModifiedAt`/`md5` 版本记录分页（`pageSize` 默认 10 上限 100），`get-history` 按 `nid` 取该版本原文——生产环境与 `get-config` 同链脱敏；该端点在数据面上是否开放不确定，**不可用时结构化返回 `{available:false, code:"HISTORY_NOT_AVAILABLE"}`**，须如实转述「该数据面不支持历史查询」，不可当成「没有历史」，与 REST `GET /config-center/history(-content)` 的 409 同源）。；`list-listeners`（2026-11-21 起接入）**监听者查询**——「改了配置哪些实例还没收到」：返回正在订阅该配置的客户端列表（`ip`/`appName`/`agent`/`md5`/`status` 五字段全可空，数据面命名漂移防御性归一），**客户端 md5 与服务端不一致 = 该实例还没收到最新配置**；该端点在数据面上是否开放不确定（v1 listener 形态漂移，GET 405 自动改 POST 表单重试一次），不可用时结构化返回 `{available:false, code:"LISTENER_NOT_AVAILABLE"}`，须如实转述「该数据面不支持监听者查询」，与 REST `GET /config-center/listeners` 的 409 同源。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
-| `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:resource-locator:view`（任一即可进门，结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]；2026-11-19 起支持 `offset` 翻页（`offset+limit ≤ 200`，见下方条目）。依赖 PG 投影表，未装配时明确报错 |
+| `infra_config_center` | `list-namespaces` / `list-groups` / `list-configs` / `get-config` / `get-configs` / `diff` / `diff-group` / `search-content` / `list-history` / `get-history` / `list-listeners`（十一项只读）/ `publish-config`（写，2026-11-21 起接入） | 只读十一项：`infra:config:view`（各自校验）；publish-config：`allow-write: true` + `infra:config:view` AND `infra:config:write`（双权，与 REST `POST /config-center/publish` 同构）+ `confirm: true` + 坐标三件 + `content` + `baseMd5`（必填） | 服务配置中心：命名空间列表**带 `scope=REGISTERED\|ALL`**（让调用方知道看到的是全集还是子集）；`list-groups` 按关键字**跨命名空间列出分组**（服务端 60s 索引缓存，每组返回配置条数；`list-configs` 必须先知道 namespaceId 且只回 Data ID，不能替代它）；Data ID 分页列表；单份原文（超阈值 `truncated=true`；2026-11-21 起回执带 `md5` 字段＝出参内容的 MD5，**publish-config 乐观锁的取码通道**——REST 走 ETag 头，MCP 走字段，同值；受限档对打码后内容计算，与远端原文必不等 → 发布恒冲突，fail-closed 是设计）；`get-configs` **批量取原文**（排障对比 5-10 份配置，逐项隔离失败，行内同款 `md5`，见下方条目）；`diff` 跨环境对比（`rightDataId` 可空＝自动配对，**`paired=false` 表示没配上对，不可当成「两边一样」**）；`diff-group` **组级跨环境对比**（两侧目录按严格同名 dataId 配对 → `both`/`leftOnly`/`rightOnly` 三组清单+真值计数，各组前 30 条字典序、超出 `truncated=true`；双侧都在的**不自动逐份 diff**——用 `get-configs`+`diff` 逐份，见下方条目）；`search-content` **按内容找配置**（改了密码/域名想知道哪些文件里有：keyword 子串匹配原文、大小写不敏感；命中只回坐标+行号+前后 40 字符片段，**密钥行只回坐标不回片段**；单次扫描上限 500 份、`pageSize` 默认 20 上限 50 超限 `-32602`，见下方条目）；`list-history`/`get-history`（2026-11-20 起接入）**配置变更历史**（Nacos v1 history 端点：`list-history` 回 `nid`/`lastModifiedAt`/`md5` 版本记录分页（`pageSize` 默认 10 上限 100），`get-history` 按 `nid` 取该版本原文——生产环境与 `get-config` 同链脱敏；该端点在数据面上是否开放不确定，**不可用时结构化返回 `{available:false, code:"HISTORY_NOT_AVAILABLE"}`**，须如实转述「该数据面不支持历史查询」，不可当成「没有历史」，与 REST `GET /config-center/history(-content)` 的 409 同源）。；`list-listeners`（2026-11-21 起接入）**监听者查询**——「改了配置哪些实例还没收到」：返回正在订阅该配置的客户端列表（`ip`/`appName`/`agent`/`md5`/`status` 五字段全可空，数据面命名漂移防御性归一），**客户端 md5 与服务端不一致 = 该实例还没收到最新配置**；该端点在数据面上是否开放不确定（v1 listener 形态漂移，GET 405 自动改 POST 表单重试一次），不可用时结构化返回 `{available:false, code:"LISTENER_NOT_AVAILABLE"}`，须如实转述「该数据面不支持监听者查询」，与 REST `GET /config-center/listeners` 的 409 同源。`publish-config`（2026-11-21 起接入）**发布一份配置全文**：`baseMd5` 乐观锁取自 `get-config`/`get-configs` 回执的 `md5`，远端已被他人修改 → `PUBLISH_CONFLICT`（`-32603` 如实带码，语义=重取 `md5` 再试，可自愈）；生产命名空间默认拒发 `PRODUCTION_PUBLISH_FORBIDDEN`（`-32003`，**由服务层承担**——与 REST 同一条链、`infrastructure.config-center.allow-publish-production` 控制，不在 §4.1 的 MCP 面硬禁令内，见 §4.1 表末行）；回执只回坐标+新 `md5`+`publishedAtEpochMs`（`content` 绝不回显、绝不进审计留档——argsDigest 整值打码，坐标照记）。与连接中心是两个入口：连接中心是解析后的连接，这里是配置文件本身 |
+| `infra_unified_search` | `search`（只读） | `infra:connection:view` 或 `infra:config:view` 或 `infra:resource-locator:view`（三权任一即可进门，2026-11-21 起补第三权；结果再按 key 权限裁剪分组） | 统一搜索：一次输入同时检索连接目录、**配置坐标（活桥）**与平台链接，按 objectType 分组返回（title 精确匹配置顶 + search_text 分词召回）；CONFIG 走活桥（2026-11-21 起）：配置坐标不进投影表，命中时实时查配置中心目录——**仅坐标不触内容**（title=dataId、subtitle=namespaceId/group），命中顺序=命名空间登记序（无相关性信号），活桥未装配时 CONFIG 组静默缺席；检索范围刻意**不含资源**（RESOURCE 分区有行级授权缺口，找库/表/Topic 用 `infra_resources.search`）；`q` 空白/超长返回空分组而非报错；`limit` 收敛 [1,20]；2026-11-19 起支持 `offset` 翻页（`offset+limit ≤ 200`，见下方条目）。依赖 PG 投影表，未装配时明确报错 |
 | `infra_mcp_admin` | `calls`（只读）/ `call-stats`（只读）/ `keys-list` `keys-get`（只读）/ `keys-rotate` `keys-revoke`（写） | **仅 ADMIN 角色 key**（权限串含 `infra:mcp:key:manage-all`，`McpKeyRole.of` 是唯一角色来源；列表层 tools/list / 服务卡对该工具按角色收窄，执行层 invoker 再判一次——双保险） | 调用留档分页查询（2026-11-19 刀3）：`records`（method/tool/IP/UA/HTTP/requestId/`at`/`ms`/`ok`/keyId/keyName/billable + 2026-11-20 起每行另带 `argsDigest`＝本次 `tools/call` 的参数留档 JSON，敏感键值打码 `***`、超长截断 512 字符带尾标，存量留档与非 tools/call 调用为 `null`）+ `total`（本页条数口径）+ `truncated`/`limit`/`offset`/`source`/`durable`。与 REST `GET /keys/calls` **同源同语义**（同一 `McpKeyService#calls` 链、同一 `McpCallFilter`，不复制判定）；参数 `keyId`/`window`(`all\|1h\|24h\|7d`)/`status`(`ok\|fail\|all`)/`minMs`/`keyword`/`limit`（默认 20、上限 200，超限 `-32602` 而非静默收敛——审计导出是典型滥用面）/`offset`（≥0）。`call-stats`（2026-11-20 起接入）＝同参聚合视图：`byKey`/`byTool`/`byHour` 三份汇总直取（窗口 ≤2000 条口径，`rows`/`truncated` 如实标注；`limit`/`offset` 刻意不收——导出明细用 `calls`），自答「哪把 key 在失败、哪个工具最慢」。`keys-list`/`keys-get`/`keys-rotate`/`keys-revoke`（2026-11-20 起接入）＝密钥台账四动作，与 REST `/api/infrastructure/mcp/keys` 同一条 `McpKeyService` 链：`keys-list` 分页 redacted 台账（参数 `keyword`（匹配 name/owner/prefix 三路子串）+ `pageNum`/`pageSize`（默认 20、上限 200，超限 `-32602`），返回 `records`（**永不含明文/哈希**，每行含 `credentialScope` 口径位）+ `total`（过滤后真值）+ `pageNum`/`pageSize`）；`keys-get` 按 `keyId` 单查（返回 `key` 对象，不存在 → `-32602`）；`keys-rotate` 轮换（写：`confirm: true`；新明文 `secret` **只随本次响应出现一次**，旧明文立即失效；口径/权限/用量全保留）；`keys-revoke` 撤销（写：`confirm: true`，不可逆：`enabled=false` + `revokedAt`） |
-> 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`
+> 三中心只读已接入；写操作按同款门禁接入：连接刷新 `refresh`、平台链接 `create/update/delete`、
+> 资源 `refresh-single`、密钥 `keys-rotate`/`keys-revoke`、配置发布 `publish-config`，
 > 均需 API-key `allow-write: true` + 对应权限 + 参数 `confirm: true` 显式确认 + 审计。
-> **生产写被硬禁（见 §4.1）**，读不受影响。
+> **生产写被硬禁（见 §4.1）**，读不受影响；唯一例外是 `publish-config`——生产拒由
+> **服务层**承担（与 REST 同一条链，`allow-publish-production` 控制），见 §4.1 表末行。
 > 资源写动作在后续切片接入，并同步扩展工具枚举与 parity 测试。
 > **声明了却没实现的动作不允许存在**。
 
@@ -285,6 +287,7 @@ MCP 的调用方在进程之外、不在任何一次评审里——生产写漂�
 | `infra_platform_links.create` | 请求里的 `environment` | 指向生产 → 拒绝 |
 | `infra_platform_links.update` | **既有行 + 新值两侧都查** | 既有行在生产 → 拒绝（改到 qa 也算对生产行的写）；新值指向生产 → 拒绝 |
 | `infra_platform_links.delete` | 既有行 | 既有行在生产 → 拒绝 |
+| `infra_config_center.publish-config`（2026-11-21） | 目标命名空间的环境（**服务层**判定，与 REST `POST /config-center/publish` 同一条链） | 生产命名空间 → `PRODUCTION_PUBLISH_FORBIDDEN`（`-32003`）；**例外语义**：本行不是 `McpProductionGuard` 的代码硬不变量——`infrastructure.config-center.allow-publish-production=true` 显式打开时生产可发（REST 与 MCP 同时放行，发布动作的生产策略由宿主运维决策；其余五行的硬禁令没有任何配置能打开） |
 
 **生产判定是白名单，不是黑名单**（2026-11-14 改的，别按旧口径理解）：
 
@@ -446,9 +449,12 @@ node mcp/infra-mcp-cli.mjs install
 #     JSON 损坏一律拒写（原文件一字节不动）；未设置 INFRA_MCP_TOKEN（或 token 仍是
 #     <YOUR_MCP_TOKEN> 占位符形态）同样拒写——绝不落盘一条永远 401 的死配置，改用 --print 手动粘贴。
 #     JSON 形态均可自动写入（vscode 与 copilot-agent 同为 {servers:…} 可合并形状，
-#     2026-11-21 修正此前对 vscode 的误拒）；拒写 8 家 = generic-http/cherry-studio/jetbrains
-#     （无独立配置文件）+ codex/deepseek-runtime/goose（TOML/YAML）+ stdio-bridge/local-node
-#     （configPath 是可执行本体），拒写时附可粘贴片段
+#     2026-11-21 修正此前对 vscode 的误拒）；codex（TOML）自 2026-11-21 波7 起同样可写——
+#     段级合并语义：[mcp_servers.infrastructure] 段整段替换（旧段废弃键不残留）、
+#     段外配置与注释一字不动；多行字符串等无法安全定位段头的形态一律拒写（原文件不动）。
+#     拒写 7 家 = generic-http/cherry-studio/jetbrains（无独立配置文件）+
+#     deepseek-runtime/goose（YAML）+ stdio-bridge/local-node（configPath 是可执行本体），
+#     拒写时附可粘贴片段
 node mcp/infra-mcp-cli.mjs install cursor --write
 
 # 2) 验证连通性（initialize + tools/list）
@@ -516,8 +522,8 @@ node mcp/infra-mcp-cli.mjs call http://127.0.0.1:5602/mcp infra_connections list
 
 ## 7. 安全姿态（默认 fail-closed）
 
-- 默认只读；写/破坏性动作需 `allow-write: true` + 对应权限 + `confirm: true` + 审计（连接 `refresh` 已按此门禁接入）。
-- **生产写永远不出 MCP**（§4.1）：不是「默认关闭」，是代码里的硬不变量，无配置可开。
+- 默认只读；写/破坏性动作需 `allow-write: true` + 对应权限 + `confirm: true` + 审计（连接 `refresh`、配置发布 `publish-config` 已按此门禁接入）。
+- **生产写永远不出 MCP**（§4.1）：不是「默认关闭」，是代码里的硬不变量，无配置可开。唯一例外：`infra_config_center.publish-config` 的生产拒由**服务层**承担（与 REST `/config-center/publish` 同一条链、`allow-publish-production` 控制）——该动作的生产策略语义与 REST 完全一致，不因走 MCP 面而更宽或更窄（见 §4.1 表末行）。
 - **secret-reveal / copy 默认完全不进 MCP 工具面**（最敏感能力）。
 - key 比对定长比较；key 从密管/环境注入，勿明文入库。
 - 多实例部署时 key 配置应一致（或改由 `McpKeyStore` SPI 统一管理，后续切片）。
@@ -563,6 +569,7 @@ node mcp/infra-mcp-cli.mjs call http://127.0.0.1:5602/mcp infra_connections list
 | `GET /api/infrastructure/mcp/keys/{id}/secret` | 取回明文（owner 或 ADMIN） | 明文只在签发/轮换响应里出现、丢了就得轮换的话，用户要改所有客户端；认证只认哈希，回显是另一条链，随时取回不削弱认证面 |
 | `GET /api/infrastructure/mcp/keys/calls` | 调用审计（**读独立审计存储**） | 默认保留 30 天（最低 7 天），`limit` 夹 1..2000；非 ADMIN 指定他人 key → 403；筛选参数见 §5 分页/筛选一段 |
 | `GET /api/infrastructure/mcp/keys/calls/export` | 导出 CSV（**服务端渲染**） | 复用 `infra:mcp:overview`（不另造「导出权限」）；`format=detail`（默认）或 `format=summary`；跟随全部筛选参数；响应头 `X-MCP-Export-Schema`（契约版本）/ `-Rows` / `-Scanned` / `-Filtered` / `-Truncated` |
+| `POST /api/infrastructure/mcp/keys/scope-preview` | 口径试算（2026-11-21 签发沙盘） | 复用 `infra:mcp:key:issue`（能签 key 的人才能试算——试算结果是签发决策的一半，看台账的 OVERVIEW 不该顺带拿到）；body 为可选 `McpKeySpec`（缺省按表单当前值），对**全合成 fixture** 跑 `credentialScope` 口径——不读任何真实连接/配置数据，响应仍 no-store（与六个端点同一条缓存纪律） |
 
 key 记录字段：`id / prefix / name / owner / role / keyHash / secretEncrypted /
 allowedTools / permissions / credentialScope / requestsPerMinute / dailyQuota / monthlyQuota /
@@ -817,3 +824,15 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 | 提示词 | 3 条，全部含「生产写被硬禁」措辞 | 模型先读提示词再决定调用；让它一开始就知道边界，比撞 403 再解释便宜 |
 | `resources/read` 计费 | 与 `tools/call` 同为计费口径 | 参考实现 §C.4 明确：`tools/call` + `resources/read` 计费，列表不计 |
 | 管理端 overview 暴露资源/提示词 | `GET /api/infrastructure/mcp/overview` 的 `resources` / `resourceTemplates` / `prompts` 与 `GET /mcp` 服务卡同形，`summary` 的计数与列表同源 | 面板的「资源/提示词」读数与 02 工具目录都读这里。曾经 P3 已交付但 overview 没暴露，页面只好显示「—」并写着「P3 补齐后自动有值」——**已交付的能力在运维眼里等于不存在**；这条不是风格问题，是可见性缺陷 |
+
+### 8.8 console 消费的 REST 端点表（写路径与分析面，2026-11-21 补齐）
+
+> 为什么在 MCP 文档里写 REST：这些端点是 MCP 接入控制台（§8.1 五工作台）与服务配置中心
+> 页面的**数据面**，与 §8.2 的 keys 表同族；曾因只写 MCP 面导致 scope-preview 撞上
+> `mcpDocsDrift` 守卫（实现先行、文档欠账）。表格式沿 §8.2。
+
+| Method + Path | 语义 | 关键约束 |
+|---|---|---|
+| `POST /api/infrastructure/config-center/publish` | 发布一份配置（2026-11-21 写路径） | **双权**：`infra:config:view` AND `infra:config:write`（写的人必须先能看——取不到原文与 ETag 就构造不出合法 `baseMd5`）；**乐观锁**：`baseMd5` 取自 `GET /config-center/config` 响应头 `ETag`（对响应体内容算 MD5），远端已被他人修改 → `PUBLISH_CONFLICT` 409（语义是「刷新后重试」；生产读侧打码开着时**恒冲突**——没看到全文就不该能覆盖写，fail-closed 是设计）；**生产默认拒发**：生产命名空间 → `PRODUCTION_PUBLISH_FORBIDDEN` 403（`infrastructure.config-center.allow-publish-production` 显式打开才放行）；数据面侧再带 `casMd5` 第二段锁；`content` 绝不进任何日志/审计串（坐标走摘要） |
+| `GET /api/infrastructure/resource-locator/instance-type-matrix` | 实例×资源类型交叉计数（热力矩阵，2026-11-21 波7） | `infra:resource-locator:view`；返回 `cells`（稀疏三元组 `{instanceId,instanceName,resourceType,count}`，count=该实例该类型的活跃物理目录行数）+ `instanceCount`/`typeCount`（与 cells 同源去重）+ `generatedAtEpochMs`；行级授权经源注册表预解析 source_key 数组下推（V7 半连接，与检索同纪律）；旧后端缺席时前端按 404 诚实降级 |
+| `GET /api/infrastructure/resource-locator/adoption-audit` | 跨源收养审计（2026-11-21 波7） | `infra:resource-locator:view`；`adoptedGroups`（同 logical_identity 多 source_key 的组，按 sourceCount 降序，**上限 200、超出 `truncated=true` 不得装全量**；`displayName` 逻辑组表有则带、无则 null）+ `orphanSuspects`（扫描态异常且仍有活跃资源：FAILED / 连续失败≥3 / 24h 无尝试，判据写死在 mapper）+ `truncated` + `generatedAtEpochMs`；授权下推同上 |

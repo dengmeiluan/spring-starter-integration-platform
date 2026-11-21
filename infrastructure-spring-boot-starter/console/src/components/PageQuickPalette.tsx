@@ -93,7 +93,9 @@ export default function PageQuickPalette({ actions }: { actions: QuickAction[] }
       onCancel={() => setOpen(false)}
       footer={null}
       title="快速动作（Ctrl/⌘+K）"
-      width={520}
+      /* 2026-11-21 视觉小刀：窄视口/iframe 钳制——固定 520px 在 <520 视口溢出，
+         与 ManualCopyDrawer 的 min(520px,100vw) 同款纪律 */
+      width="min(520px, 100vw)"
       destroyOnHidden
     >
       <Input

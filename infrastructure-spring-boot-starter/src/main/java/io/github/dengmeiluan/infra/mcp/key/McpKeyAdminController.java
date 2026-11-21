@@ -220,6 +220,26 @@ public class McpKeyAdminController {
         });
     }
 
+    /**
+     * 口径试算（2026-11-21）：对全合成 fixture 跑与签发同一套校验与裁剪，输出
+     * 连接行/配置文本的前后对照与逐字段裁决——签发人先看沙盘再落笔。
+     *
+     * <p>权限复用 {@code infra:mcp:key:issue}：能签 key 的人才能试算口径（试算结果
+     * 本身不含真值，但它是签发决策的一半，看台账的 OVERVIEW 不该顺带拿到）。
+     * 不读任何真实连接/配置数据，响应仍 no-store（与六个端点同一条缓存纪律）。
+     */
+    @PostMapping("/scope-preview")
+    @PreAuthorize("hasAuthority('" + McpKeyPermissions.KEY_ISSUE + "')")
+    public ResponseEntity<Result<Map<String, Object>>> scopePreview(
+            @RequestBody(required = false) final McpKeySpec spec) {
+        return ok(new Body() {
+            @Override
+            public Map<String, Object> get() {
+                return service.previewScope(spec).toMap();
+            }
+        });
+    }
+
     /** 轮换：旧明文立即失效，新明文只在此响应出现一次。 */
     @PostMapping("/{id}/rotate")
     @PreAuthorize("hasAuthority('" + McpKeyPermissions.KEY_ISSUE + "')")

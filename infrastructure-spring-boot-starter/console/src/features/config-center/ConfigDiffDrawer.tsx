@@ -279,8 +279,12 @@ export default function ConfigDiffDrawer({
                   disabled={!candidateDataIds.length}
                   placeholder={candidateDataIds.length ? '选择要对比的 Data ID' : '该命名空间暂无可用 Data ID'}
                   style={{ minWidth: 320 }}
-                  options={candidateDataIds.map((dataId) => ({ label: dataId, value: dataId }))}
+                  options={candidateDataIds.map((dataId) => ({ label: dataId, value: dataId, title: dataId }))}
                   onChange={onPickRightDataId}
+                  // 2026-11-21 K2F 顺手：Data ID 是长等宽串，下拉宽度贴输入框会被截成
+                  // 无信息量前缀——弹层放宽到选项实际宽（连接中心下拉同款判例），
+                  // option 补 title 供悬停看全名。
+                  popupMatchSelectWidth={false}
                 />
               </Space>
             </Space>
@@ -306,8 +310,10 @@ export default function ConfigDiffDrawer({
                   showSearch
                   placeholder="选择要对比的 Data ID"
                   style={{ minWidth: 320 }}
-                  options={candidateDataIds.map((dataId) => ({ label: dataId, value: dataId }))}
+                  options={candidateDataIds.map((dataId) => ({ label: dataId, value: dataId, title: dataId }))}
                   onChange={onPickRightDataId}
+                  // 2026-11-21 K2F 顺手：与上方失败态的同一下拉同款（放宽弹层 + option title）
+                  popupMatchSelectWidth={false}
                 />
               </Space>
             </Space>

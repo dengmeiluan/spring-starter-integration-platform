@@ -52,6 +52,17 @@ public class McpKeyRecord {
      * null = 存量 key，按 full 解释（默认档，零行为变化）。
      */
     private String credentialScope;
+    /**
+     * 字段级白名单（2026-11-21）：null/空 = 不限制；非空 = 可见字段 = 档允许 ∩ 本清单。
+     * null 保持 null（存量 key 不改写落库值），读取侧 null → 不限制，见
+     * {@link McpCredentialPolicy#fromKey}。密码类字段进不了这里（签发链 400）。
+     */
+    private List<String> fieldAllowlist;
+    /**
+     * 命名空间作用域（2026-11-21）：null/空 = 不限制；非空 = key 只能触达所列
+     * namespaceId（仅约束连接/配置两面；资源面数据模型无 ns 列，不适用）。
+     */
+    private List<String> namespaces;
 
     private int requestsPerMinute = 60;
     private long dailyQuota = 5000L;
@@ -163,6 +174,12 @@ public class McpKeyRecord {
         view.put("permissions", new ArrayList<String>(permissions));
         // 口径永远回显归一后的 wire 名（null/未知 → full）：面板不必自己解释落库空值
         view.put("credentialScope", McpCredentialScope.ofStored(credentialScope).wireName());
+        // 字段白名单/命名空间作用域（2026-11-21）：白名单式回显（null → 空清单 =
+        // 不限制，与存储形态的语义等价在 policy 侧归一，面板不必区分 null 与空）
+        view.put("fieldAllowlist", fieldAllowlist == null
+                ? new ArrayList<String>() : new ArrayList<String>(fieldAllowlist));
+        view.put("namespaces", namespaces == null
+                ? new ArrayList<String>() : new ArrayList<String>(namespaces));
         view.put("requestsPerMinute", requestsPerMinute);
         view.put("dailyQuota", dailyQuota);
         view.put("monthlyQuota", monthlyQuota);
@@ -216,6 +233,10 @@ public class McpKeyRecord {
         copy.allowedTools = new ArrayList<String>(allowedTools);
         copy.permissions = new ArrayList<String>(permissions);
         copy.credentialScope = credentialScope;
+        copy.fieldAllowlist = fieldAllowlist == null
+                ? null : new ArrayList<String>(fieldAllowlist);
+        copy.namespaces = namespaces == null
+                ? null : new ArrayList<String>(namespaces);
         copy.requestsPerMinute = requestsPerMinute;
         copy.dailyQuota = dailyQuota;
         copy.monthlyQuota = monthlyQuota;
@@ -320,6 +341,22 @@ public class McpKeyRecord {
 
     public void setCredentialScope(String credentialScope) {
         this.credentialScope = credentialScope;
+    }
+
+    public List<String> getFieldAllowlist() {
+        return fieldAllowlist;
+    }
+
+    public void setFieldAllowlist(List<String> fieldAllowlist) {
+        this.fieldAllowlist = fieldAllowlist;
+    }
+
+    public List<String> getNamespaces() {
+        return namespaces;
+    }
+
+    public void setNamespaces(List<String> namespaces) {
+        this.namespaces = namespaces;
     }
 
     public int getRequestsPerMinute() {

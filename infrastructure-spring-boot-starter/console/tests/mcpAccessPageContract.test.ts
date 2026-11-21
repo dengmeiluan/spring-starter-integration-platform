@@ -864,7 +864,9 @@ test('2026-11-20 审计 args（前端半）：argsDigest 可选字段 + 排障�
   // 换成 renderArgsDigest(...)——着色分词原样移入该函数内部（jsonLineTokens(prettyArgsDigest(raw))，
   // 不做第二套分词器），锁从「调用处形态」改为钉「函数内部仍走同一着色器 + 调用点」两半。
   assert.match(page, /call\.argsDigest \? \(/, '调用参数节不是以 argsDigest 存在为前提的条件渲染');
-  assert.match(page, /renderArgsDigest\(call\.argsDigest, connectionArgLinks\(call\.tool, call\.argsDigest\)/, '调用参数节没有走带链接渲染');
+  // 2026-11-21 K7 泛化随迁：链接值从 connectionArgLinks(...) 单工具裁决改为规则表
+  // argLinksFor → argLinks.values/openArgLink/argLinkLabel 四参（守卫意图不变：带链接渲染）。
+  assert.match(page, /renderArgsDigest\(call\.argsDigest, argLinks\?\.values \?\? \[\], openArgLink, argLinkLabel\)/, '调用参数节没有走带链接渲染');
   assert.match(page, /jsonLineTokens\(prettyArgsDigest\(raw\)\)/, 'renderArgsDigest 内部没有沿用既有 JSON 着色器');
   assert.match(page, /copyText\(call\.argsDigest \|\| '', '调用参数'\)/, '调用参数节缺复制钮');
   // 美化降级：parse 失败（截断/异形串）原样返回——着色器对非 JSON 无害降级为 plain，
@@ -1872,9 +1874,11 @@ test('R56: 被省略号截断的读数补 title——信号链节点/体检读�
   assert.match(page, /className="mcp-signal-main" title=\{node\.main\}/, '信号链主行没有悬停全文');
   assert.match(page, /className="mcp-signal-sub" title=\{node\.sub\}/, '信号链副行没有悬停全文');
   // 体检读数 4 格同判据（协议版本号是最容易被截的那个值）
+  // 2026-11-21 K7 随迁：值行接 numeric tone（doctorValueToneStyle 的 style 前置于
+  // title），title 语义不变——显示与悬停仍同一份表达式。
   assert.match(
     page,
-    /className="mcp-doctor-value" title=\{overview\?\.protocolVersion \?\? '—'\}/,
+    /className="mcp-doctor-value" style=\{doctorValueToneStyle\(overview\?\.protocolVersion \?\? '—'\)\} title=\{overview\?\.protocolVersion \?\? '—'\}/,
     '体检读数（协议）没有悬停全文',
   );
   // 最近调用 mini 列表：完整串先拼进 toolLabel，显示与 title 共用同一份拼法（不会漂移）
@@ -2404,14 +2408,83 @@ test('签发默认档读后端 defaultCredentialScope，三道回落 full（2026
   assert.match(page, /default-credential-scope 决定/, '口径说明缺「默认档由宿主决定」标注');
 });
 
-test('审计 argsDigest 的连接参数链接只对 infra_connections 生效，且走 CONNECTIONS 白名单通道（2026-11-20 打通）', () => {
-  // 动线：留档详情里「这次调用碰了哪条连接」的线索是 connectionId/keyword 参数值。
-  // 只对 infra_connections 做——其它工具的参数值点了没有落点，全变链接是噪声。
-  assert.match(page, /tool !== 'infra_connections'/, '连接参数链接没有按工具名收口');
-  assert.match(page, /const CONNECTION_ARG_LINK_KEYS = \['connectionId', 'keyword'\]/, '待链接参数集缺失或被扩大');
-  assert.match(page, /renderArgsDigest\(call\.argsDigest, connectionArgLinks\(call\.tool, call\.argsDigest\)/, '留档详情没有走带链接渲染');
-  // 出口必须与 Sources/平台链接同一条双轨（postMessage 请门户切 tab + shim navigate 兜底），
+test('审计 argsDigest 的参数链接按工具规则表收口：infra_connections 原样 + infra_resources → 资源中心（2026-11-21 K7 随迁）', () => {
+  // 动线：留档详情里「这次调用碰了哪条连接/哪个资源」的线索是 connectionId/keyword 与
+  // resourceKey/keyword 参数值。2026-11-20 只对 infra_connections 做；2026-11-21 K7 泛化为
+  // 按工具的规则表（ARG_LINK_RULES）——infra_connections 行为逐字不变（键集与落点都原样），
+  // 新增 infra_resources → 资源中心。仍然只对表内工具做：其它工具的参数值点了没有落点，
+  // 全变链接是噪声。
+  assert.match(page, /const CONNECTION_ARG_LINK_KEYS = \['connectionId', 'keyword'\]/, '连接侧待链接参数集缺失或被扩大');
+  assert.match(page, /const RESOURCE_ARG_LINK_KEYS = \['resourceKey', 'keyword'\]/, '资源侧待链接参数集缺失或被扩大');
+  // 规则表收口：两个工具各一条，target 决定落点；argLinksFor 对表外工具返回空集
+  assert.match(page, /const ARG_LINK_RULES: Record<string, \{ keys: readonly string\[\]; target: 'connections' \| 'resources' \}>/, '缺按工具的链接规则表');
+  assert.match(page, /infra_connections: \{ keys: CONNECTION_ARG_LINK_KEYS, target: 'connections' \}/, '连接侧规则条缺失或落点被改');
+  assert.match(page, /infra_resources: \{ keys: RESOURCE_ARG_LINK_KEYS, target: 'resources' \}/, '资源侧规则条缺失或落点被改');
+  // 惰性裁决：只在展开行才 argLinksFor（内部 JSON.parse）——一页 500 行不该行行白 parse
+  assert.match(page, /const argLinks = expanded \? argLinksFor\(call\.tool, call\.argsDigest \?\? ''\) : null;/, '留档行没有走规则表裁决（或丢了惰性化）');
+  assert.match(page, /renderArgsDigest\(call\.argsDigest, argLinks\?\.values \?\? \[\], openArgLink, argLinkLabel\)/, '留档详情没有走带链接渲染（四参形态）');
+  // 连接侧出口必须与 Sources/平台链接同一条双轨（postMessage 请门户切 tab + shim navigate 兜底），
   // 检索词作 c-q 子串由 buildConnectionUrlQuery 统一序列化，不许手拼 query
   assert.match(page, /buildConnectionUrlQuery\(\{ keyword, from: \{ path: '\/mcp', label: 'MCP 接入' \} \}\)/, '跳转 query 没有走 buildConnectionUrlQuery（from 缺 /mcp 来源条就断了）');
   assert.match(page, /postCrossModuleNavToHost\(url\);\s*\n\s*navigate\(url\);/, '缺 postMessage+navigate 双轨出口');
+  // 资源侧出口：q 裸参（parseLocatorQuery 认）+ RESOURCE_LOCATOR_PATH 常量（不手拼路径串）
+  assert.match(page, /`\$\{RESOURCE_LOCATOR_PATH\}\?q=\$\{encodeURIComponent\(keyword\)\}`/, '资源中心跳转没有走 q 裸参 + 路径常量');
+});
+
+test('凭据细粒度收窄：签发表单三件套 + 试算面板 + 四处接线（2026-11-21 K7）', () => {
+  // 用户原话驱动：「我只希望最多能查到连接串/账号，暂时不提供密码——这类细粒度控制」。
+  // 后端契约（K3 子波2）：McpKeySpecInput 增 fieldAllowlist/namespaces（null/空=不限制）；
+  // POST /keys/scope-preview 回合成样例 before/after；McpKeyRecord 回显同名字段。
+  // ① 类型面：请求体与 key VO 都要有两个可选字段（漏了 VO 回显永远空、漏了请求体表单是死控件）
+  assert.match(api, /fieldAllowlist\?: string\[\]/, 'api 请求体缺 fieldAllowlist');
+  assert.match(api, /namespaces\?: string\[\]/, 'api 请求体缺 namespaces');
+  assert.match(api, /fieldAllowlist\?: string\[\] \| null/, 'api key VO 缺 fieldAllowlist 回显字段');
+  assert.match(api, /keys\/scope-preview/, '缺 scope-preview 端点');
+  assert.match(api, /connectionBefore/, 'scope-preview 响应缺 before/after 对照字段');
+  assert.match(api, /fieldVerdicts/, 'scope-preview 响应缺字段裁决');
+  // ② 表单三件套：可折叠区（details）+ 字段勾选组（三组分组，仿工具白名单）+ ns tags
+  assert.match(page, /<details className="mcp-details">/, '字段级收窄没有用可折叠 details（默认收起）');
+  assert.match(page, /字段级收窄（\{draft\.fieldAllowlist\.length/, '折叠摘要没有显示已勾数');
+  for (const phrase of ['只收不放', '未勾任何 = 不限制', '密码/secret 永不在可选列表']) {
+    assert.ok(page.includes(phrase), `收窄区缺文案「${phrase}」——勾选语义不说清就是盲勾`);
+  }
+  // 字段目录来自纯函数层（三组分档），勾选 checkbox 绑 draft.fieldAllowlist
+  assert.match(page, /SCOPE_FIELD_GROUPS\.map\(\(group\) =>/, '字段勾选组没有按目录三组渲染');
+  assert.match(page, /aria-label="新密钥的命名空间限定"/, 'ns tags 输入缺可访问名');
+  assert.ok(page.includes('仅约束连接与配置查询'), 'ns 输入缺「资源面不适用」的如实标注');
+  // ③ 试算面板：按需按钮 + before/after 对照 + fieldVerdicts 小表 + 合成样例口径
+  assert.match(page, /runScopePreview/, '缺试算 handler');
+  assert.match(page, /试算当前组合/, '缺试算按钮');
+  assert.ok(page.includes('合成样例，非真实数据'), '试算面板没标「合成样例」口径');
+  assert.match(page, /scopePreviewModel\.connectionRows/, '试算面板缺连接行对照');
+  assert.match(page, /scopePreviewModel\.fieldVerdicts/, '试算面板缺字段裁决小表');
+  assert.match(page, /scopePreviewModel\.configBefore/, '试算面板缺配置片段打码对照');
+  // ④ 四处接线：提交透传（空不带字段）、编辑预填、模板继承；空白/定向签发走 EMPTY_DRAFT
+  assert.match(page, /scopePayloadForSubmit\(draft\.fieldAllowlist, draft\.namespaces\)/, '提交没有走归一载荷（空=不带字段）');
+  assert.match(page, /fieldAllowlist: normalizeFieldSelection\(key\.fieldAllowlist \?\? \[\]\)/, '编辑/模板预填没有回填收窄现值');
+  assert.match(page, /namespaces: normalizeNamespaces\(key\.namespaces \?\? \[\]\)/, '编辑/模板预填没有回填 ns 现值');
+  // 表单重开作废旧试算：换一把 key 编辑还显示上一把的对照是张冠李戴
+  assert.match(page, /if \(formOpen\) \{\s*\n\s*setScopePreviewData\(null\);/, '表单重开没有作废旧试算');
+});
+
+test('细粒度收窄回显：inspector 概览/管理动作/审计行三处补缺（2026-11-21 K7）', () => {
+  // 后端已存（key VO 回显 + auditLog 条目 + 调用留档行 credentialScope），前端缺的是渲染。
+  // ① 检查器概览「事实清单」：收窄摘要（有才渲染，空=一行不出）
+  assert.match(page, /scopeNarrowingSummary\(activeKey\.fieldAllowlist, activeKey\.namespaces\)/, '检查器概览缺收窄摘要行');
+  // ② 管理动作页签：entry.credentialScope 徽标（复用 credentialScopeFlag）+ 收窄摘要
+  assert.match(page, /credentialScopeFlag\(entry\.credentialScope\)/, '管理动作行没有渲染当时的凭据口径');
+  assert.match(page, /scopeNarrowingSummary\(entry\.fieldAllowlist, entry\.namespaces\)/, '管理动作行没有渲染收窄摘要');
+  // ③ 调用留档行（McpCallRow.credentialScope）：徽标挂 KEY 列（口径属于那把 key，不新增第十列）
+  assert.match(api, /credentialScope\?: string;\n\}/, 'McpCallRow 缺 credentialScope 字段');
+  assert.match(page, /credentialScopeFlag\(call\.credentialScope\)/, '调用留档行没有挂口径徽标');
+});
+
+test('资源面高亮分层 + 体检值 numeric tone（2026-11-21 K7，用户令「扁平化不代表所有信息没有高亮区分」）', () => {
+  // 资源行三档分层：URI（等宽坐标 + title 全文）/ 权限串（键值 chip 档）/ 描述（散文 muted 档）。
+  assert.match(page, /<code className="mcp-cell-mono" title=\{resource\.uri\}>/, 'URI 长串缺 title 悬停全文');
+  // 权限串换 infra-code-chip 键值档（与描述段拉开灰阶差），且保留 mono（mcp-resource-perm）
+  assert.match(page, /className="infra-code-chip mcp-resource-perm" title=\{`读取该资源需要的权限串/, '权限串没有换键值 chip 档或缺 title');
+  // 体检值走 panelCellTone 同款判据（跨域纯函数复用，零新 CSS）
+  assert.match(page, /import \{ panelCellStyle, panelCellTone \} from '\.\.\/features\/resource-locator\/panelCellTone';/, '没有复用 panelCellTone（判据/取色同源）');
+  assert.match(page, /doctorValueToneStyle\(String\(tools\.length\)\)/, '体检值没有接 numeric tone');
 });

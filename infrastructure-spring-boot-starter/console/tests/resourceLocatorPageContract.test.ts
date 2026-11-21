@@ -1380,3 +1380,33 @@ test('资源类型/产品列走分类档 tone（2026-11-19 刀1）：resourceTyp
   // 环境列是语义档（生产红线琥珀），与分类档正交：EnvTag 口径零触碰
   assert.match(cols, /<EnvTag key=\{value\} environment=\{value\} \/>/);
 });
+// ═══ 2026-11-21 波7 K5（聚合识别三件套）：新入口/新抽屉并列追加 ═══
+// 行为细节（桶归一/pivot/tone/契约锁）在 resourceDistribution.test.ts；此处锁页面
+// 集成面：入口可见、抽屉挂载、懒加载、以及最关键的——URL 参数族与主表列零改动。
+
+test('K5 聚合识别两入口挂载且抽屉懒加载，URL 参数族零扩键（跨页跳转契约不动）', () => {
+  // 工具栏两入口（目录级视图，不随当前筛选）
+  assert.match(source, />\s*分布\s*<\/Button>/);
+  assert.match(source, />\s*跨源与孤儿\s*<\/Button>/);
+  // 两抽屉挂在 RefreshSourceDrawer 旁（详情抽屉之外的第二层抽屉群）
+  assert.match(source, /<InstanceTypeMatrixDrawer/);
+  assert.match(source, /<AdoptionAuditDrawer/);
+  // 懒加载：抽屉打开才发请求，失败置 null（抽屉内诚实空态，不打全局横幅）
+  assert.match(source, /if \(!matrixOpen\) return;/);
+  assert.match(source, /if \(!auditOpen\) return;/);
+  // URL 参数族是 usePageUrlParamSync 契约（键集漂移由 usePageUrlParamSync.test.ts 钉住）：
+  // 新入口不得私扩键——本用例锁 LOCATOR_URL_KEYS 仍是认领的 12 键原集
+  const urlKeys = source.match(/const LOCATOR_URL_KEYS = \[([\s\S]*?)\];/);
+  assert.ok(urlKeys, 'LOCATOR_URL_KEYS should exist');
+  const keys = urlKeys[1].match(/'([a-z]+)'/g) ?? [];
+  assert.equal(keys.length, 12, `URL 参数族键数漂移：期望 12，实际 ${keys.length}`);
+});
+
+test('K5 环境列漏斗升级随迁：environmentCounts 在场切全量口径，缺席维持当前页（诚实降级）', () => {
+  // 判据=「有全量则全量+标注，否则当前页」——依赖后端 catalog-stats.environmentCounts
+  // 字段（K4 子波3）；旧后端缺席（undefined/null）时环境列回退当前页聚合并标注，
+  // 面板口径徽标由 ColumnFunnel 的 scope 标注承载（全量口径 · catalog-stats）
+  assert.match(source, /const environmentRows = catalogStats\?\.environmentCounts\?\.length/);
+  assert.match(source, /scope: 'catalog-stats' as const \}/);
+  assert.match(source, /scope: 'current-page' as const \}/);
+});

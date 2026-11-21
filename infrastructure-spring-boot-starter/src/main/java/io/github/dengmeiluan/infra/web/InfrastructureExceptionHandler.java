@@ -82,6 +82,19 @@ public class InfrastructureExceptionHandler {
                 // 与「没有历史」（404）和「数据面超时」（504）都必须可区分
                 status = HttpStatus.CONFLICT;
                 break;
+            case PUBLISH_CONFLICT:
+                // 409：乐观锁冲突——远端内容在「取码」与「发布」之间已被修改，
+                // 与 502（数据面拒发）/ 403（生产拒发）都必须可区分，前端据此提示「刷新后重试」
+                status = HttpStatus.CONFLICT;
+                break;
+            case PRODUCTION_PUBLISH_FORBIDDEN:
+                // 403：本地策略拒发（生产命名空间默认禁写）——不是数据面的问题
+                status = HttpStatus.FORBIDDEN;
+                break;
+            case PUBLISH_REJECTED:
+                // 502：数据面拒发/发布失败（响应 false 之外的一切失败形态，含 400=CAS 不支持）
+                status = HttpStatus.BAD_GATEWAY;
+                break;
             default:
                 status = HttpStatus.INTERNAL_SERVER_ERROR;
                 break;
@@ -102,6 +115,13 @@ public class InfrastructureExceptionHandler {
                 return "The config was not found";
             case HISTORY_NOT_AVAILABLE:
                 return "Config history is not available on this data plane";
+            case PUBLISH_CONFLICT:
+                // 语义契约：远端内容已被修改，正确动作是「刷新后重试」而非重发
+                return "The remote config has been modified, please refresh and retry";
+            case PRODUCTION_PUBLISH_FORBIDDEN:
+                return "Publishing to the production namespace is forbidden";
+            case PUBLISH_REJECTED:
+                return "The config data plane rejected the publish";
             default:
                 return "The config center request failed";
         }

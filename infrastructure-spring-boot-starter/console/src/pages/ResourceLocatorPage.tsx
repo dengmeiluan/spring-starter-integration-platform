@@ -1,4 +1,4 @@
-import { ApiOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons';
+import { ApiOutlined, AppstoreOutlined, AuditOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
@@ -26,8 +26,8 @@ import { subscribeUserEvent, subscribeUserEventConnectionState, requestUserEvent
 import { wsActionErrorPresentation } from '../features/connections/connectionCapabilities';
 import { connectionJobOutcome, connectionProgressReducer, emptyConnectionProgress, parseConnectionProgressEvent } from '../features/connections/connectionProgress';
 import { INFRA_TERMS } from './infraTerms';
-import { fetchResourceSuggestions, getCatalogStats, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
-import type { CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, ResourceSourceDescriptor } from '../api/infrastructure';
+import { fetchResourceSuggestions, getAdoptionAudit, getCatalogStats, getInstanceTypeMatrix, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
+import type { AdoptionAuditVO, CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, InstanceTypeMatrixVO, ResourceSourceDescriptor } from '../api/infrastructure';
 import { BackToTop } from '../components/BackToTop';
 import PermissionButton from '../components/PermissionButton';
 import { SearchBox } from '../components/SearchBox';
@@ -84,6 +84,11 @@ import {
   toggleFunnelValue,
 } from '../features/resource-locator/columnFunnelView';
 import { InlineSearch } from '../components/InlineSearch';
+// 波7 K5（2026-11-21 聚合识别三件套）：规模分布横条 + 实例×类型矩阵/跨源审计两抽屉
+import { AdoptionAuditDrawer, InstanceTypeMatrixDrawer, MemberHistogramStrip } from '../features/resource-locator/ResourceDistributionDrawers';
+import { normalizeMemberHistogram } from '../features/resource-locator/resourceDistributionView';
+// 表结构表格视图的字段分层（主键 strong/类型 muted/数值 numeric——预览视图同款语言）
+import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 // 2026-11-19 R49 终审 P2-1 补迁：本页 message.useMessage() 整体迁 notify 单源
 // （ConsoleApp 全局挂载的 NoticeHost 承载）——顶部 message 与 NoticeHost 左下角
 // 两条反馈链路并存本身就是漂移源；文案逐字不变，error 档 notify 无对应落最近
@@ -537,6 +542,37 @@ export default function ResourceLocatorPage() {
   useEffect(() => {
     loadCatalogStats();
   }, [loadCatalogStats]);
+
+  /* 波7 K5（2026-11-21 聚合识别）：实例×类型矩阵 / 跨源审计是目录级快照端点，
+     抽屉打开才拉（懒加载——关闭态零请求）；失败置 null，抽屉内给「后端未提供」
+     诚实空态（沿列漏斗契约⑧缺席降级先例，不拿当前页数据冒充）。 */
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  const [matrix, setMatrix] = useState<InstanceTypeMatrixVO | null>(null);
+  const [matrixLoading, setMatrixLoading] = useState(false);
+  useEffect(() => {
+    if (!matrixOpen) return;
+    let cancelled = false;
+    setMatrixLoading(true);
+    getInstanceTypeMatrix()
+      .then((data) => { if (!cancelled) setMatrix(data); })
+      .catch(() => { if (!cancelled) setMatrix(null); })
+      .finally(() => { if (!cancelled) setMatrixLoading(false); });
+    return () => { cancelled = true; };
+  }, [matrixOpen]);
+
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [adoptionAudit, setAdoptionAudit] = useState<AdoptionAuditVO | null>(null);
+  const [adoptionAuditLoading, setAdoptionAuditLoading] = useState(false);
+  useEffect(() => {
+    if (!auditOpen) return;
+    let cancelled = false;
+    setAdoptionAuditLoading(true);
+    getAdoptionAudit()
+      .then((data) => { if (!cancelled) setAdoptionAudit(data); })
+      .catch(() => { if (!cancelled) setAdoptionAudit(null); })
+      .finally(() => { if (!cancelled) setAdoptionAuditLoading(false); });
+    return () => { cancelled = true; };
+  }, [auditOpen]);
 
   // 单源/旧后端没有来源声明端点：静默保持空数组，弹层回退为仅计数筛选
   useEffect(() => {
@@ -1585,10 +1621,13 @@ export default function ResourceLocatorPage() {
      四列（资源类型/产品/环境/结构状态）列头挂值分布面板，点选即回写主筛选——
      复用 query 既有字段（updateFilter 单口），与工具栏「更多筛选」Select 同状态，
      不另立筛选模型。数据源（诚实口径，不装全量）：
-     ① resourceType/productType/structureStatus 优先消费 REST catalog-stats
-        （后端 GROUP BY 全量值分布，43k 行不打折）；
-     ② environments 无逐列分布端点（CatalogStats 无该维），恒为「基于当前页」客户端聚合；
-     ③ stats 未返回/加载失败时三列同样降级当前页聚合，面板口径标注同步降级。
+     ① resourceType/productType/structureStatus/environmentCounts 优先消费 REST
+        catalog-stats（后端 GROUP BY 全量值分布，43k 行不打折）；
+     ② 环境列 2026-11-21 波7 K5 升级：后端 catalog-stats 新增 environmentCounts
+        （全量环境维聚合）后切全量口径并标「全量」；旧后端该字段缺席（undefined）
+        或该维聚合失败（null）时维持「基于当前页」客户端聚合并标注——契约⑧随迁
+        （判据=「有全量则全量+标注，否则当前页」，依赖后端字段而非前端硬编码）；
+     ③ stats 未返回/加载失败时四列同样降级当前页聚合，面板口径标注同步降级。
      注：disabled 用 listError 内联判断而非 catalogQueryBlocked——后者定义在本段
      之后（TDZ：useMemo 回调渲染期同步执行，引用未初始化 const 会 ReferenceError）。 */
   const funnelPanels = useMemo(() => {
@@ -1604,7 +1643,9 @@ export default function ResourceLocatorPage() {
     const structureRows = catalogStats?.structureCounts?.length
       ? { rows: catalogStats.structureCounts.map((item) => ({ value: item.structureStatus, count: item.logicalCount })), scope: 'catalog-stats' as const }
       : { rows: pageRows((row) => (row.structureStatus ? [row.structureStatus] : [])), scope: 'current-page' as const };
-    const environmentRows = { rows: pageRows((row) => row.environments ?? []), scope: 'current-page' as const };
+    const environmentRows = catalogStats?.environmentCounts?.length
+      ? { rows: catalogStats.environmentCounts.map((item) => ({ value: item.value, count: item.count })), scope: 'catalog-stats' as const }
+      : { rows: pageRows((row) => row.environments ?? []), scope: 'current-page' as const };
     const funnelDisabled = listError?.kind === 'not-ready';
     return {
       resourceType: {
@@ -2667,6 +2708,13 @@ export default function ResourceLocatorPage() {
         || (column.comment || '').toLowerCase().includes(normalizedColumnKeyword)
       ))
       : columns;
+    /* 波7 K5：主键字段名集合——与预览视图 structurePreviewItems 同一推导（主键索引的
+       成员列）。表格视图据此给主键字段 strong 档（主色强调），对齐预览的
+       infra-tag-key 角标语言：预览有的强调，表格视图也要有。 */
+    const structurePrimaryKeyNames = new Set<string>();
+    (tableMetadata?.indexes || []).forEach((index) => {
+      if (index.primary) (index.columns || []).forEach((name) => structurePrimaryKeyNames.add(name));
+    });
     const structure = isTable ? (
       <div className="infra-detail-stack">
         <div className="infra-detail-section-heading">
@@ -2677,10 +2725,15 @@ export default function ResourceLocatorPage() {
         </div>
         {variants.length ? (
           shouldShowVariantSelector(variants) ? (
-            // 多变体（结构漂移）才给切换：选项语义化（成员数·环境），哈希降 tooltip
+            // 多变体（结构漂移）才给切换：选项语义化（成员数·环境），哈希降 tooltip；
+            // 波7 K5 补齐检索与展开：popupMatchSelectWidth=false 让长选项不被
+            // 触发器宽度截断，showSearch 支持按 label 检索（变体多时定位）
             <Select
               size="small"
               style={{ minWidth: 220 }}
+              popupMatchSelectWidth={false}
+              showSearch
+              optionFilterProp="label"
               value={effectiveVariantId}
               onChange={(value) => selectVariant(detail.resource.resourceKey, value)}
               options={variants.map((variant, index) => ({
@@ -2821,17 +2874,32 @@ export default function ResourceLocatorPage() {
                   width: defColWidths['def|name'] ?? 200, ellipsis: true,
                   onHeaderCell: () => defResizeProps('def|name'),
                   sorter: (a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')),
-                  render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
+                  // 波7 K5 分层：主键字段 strong（主色）对齐预览 infra-tag-key 强调；其余 plain
+                  render: (value: string, record) => (
+                    <Typography.Text
+                      code
+                      {...panelCellStyle(structurePrimaryKeyNames.has(record.name) ? 'strong' : 'plain')}
+                    >
+                      {value}
+                    </Typography.Text>
+                  ),
                 },
                 {
                   title: '类型', dataIndex: 'type',
                   width: defColWidths['def|type'] ?? 140, ellipsis: true,
                   onHeaderCell: () => defResizeProps('def|type'),
                   sorter: (a, b) => String(a.type ?? '').localeCompare(String(b.type ?? '')),
-                  render: (value: string, record) => {
-                    const lengthText = record.length ? `(${record.length})` : '';
-                    return `${value || '-'}${lengthText}`;
-                  },
+                  // 波7 K5 分层：类型本体 muted（次级），长度 (n) 是数值读数 numeric（主色等宽）
+                  render: (value: string, record) => (
+                    record.length ? (
+                      <>
+                        <Typography.Text {...panelCellStyle('muted')}>{value || '-'}</Typography.Text>
+                        <Typography.Text {...panelCellStyle('numeric')}>{`(${record.length})`}</Typography.Text>
+                      </>
+                    ) : (
+                      <Typography.Text {...panelCellStyle(panelCellTone('类型', value || '-'))}>{value || '-'}</Typography.Text>
+                    )
+                  ),
                 },
                 {
                     // React 对裸布尔渲染为空——必须显式映射文案（此前可空列恒空白）
@@ -2839,21 +2907,31 @@ export default function ResourceLocatorPage() {
                     width: defColWidths['def|nullable'] ?? 60,
                     onHeaderCell: () => defResizeProps('def|nullable'),
                     sorter: (a, b) => Number(b.nullable ?? 0) - Number(a.nullable ?? 0),
-                    render: (value: boolean | null) => (value == null ? '-' : value ? '是' : '否'),
+                    render: (value: boolean | null) => {
+                      // 波7 K5 分层：占位符 '-' 走 muted（panelCellTone 双判据），文案本体 plain
+                      const text = value == null ? '-' : value ? '是' : '否';
+                      return <Typography.Text {...panelCellStyle(panelCellTone('可空', text))}>{text}</Typography.Text>;
+                    },
                 },
                 {
                   title: '备注', dataIndex: 'comment',
                   width: defColWidths['def|comment'] ?? 220, ellipsis: true,
                   onHeaderCell: () => defResizeProps('def|comment'),
                   sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
-                  render: displayValue,
+                  render: (value: string | null) => {
+                    const text = displayValue(value);
+                    return <Typography.Text {...panelCellStyle(panelCellTone('备注', text))}>{text}</Typography.Text>;
+                  },
                 },
                 {
-                    title: '默认值', dataIndex: 'defaultValue',
-                    width: defColWidths['def|defaultValue'] ?? 140, ellipsis: true,
-                    onHeaderCell: () => defResizeProps('def|defaultValue'),
-                    sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
-                    render: displayValue,
+                  title: '默认值', dataIndex: 'defaultValue',
+                  width: defColWidths['def|defaultValue'] ?? 140, ellipsis: true,
+                  onHeaderCell: () => defResizeProps('def|defaultValue'),
+                  sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
+                  render: (value: string | null) => {
+                    const text = displayValue(value);
+                    return <Typography.Text {...panelCellStyle(panelCellTone('默认值', text))}>{text}</Typography.Text>;
+                  },
                 },
                 {
                   title: '操作', key: 'actions',
@@ -2897,18 +2975,36 @@ export default function ResourceLocatorPage() {
                 title: '名称', dataIndex: 'name',
                 width: defColWidths['idx|name'] ?? 200,
                 onHeaderCell: () => defResizeProps('idx|name'),
+                // 波7 K5 分层：索引名 plain（panelCellTone 兜底占位符/数值形态）
+                render: (value: string | null) => (
+                  <Typography.Text {...panelCellStyle(panelCellTone('名称', String(value ?? '')))}>
+                    {value ?? ''}
+                  </Typography.Text>
+                ),
               },
               {
                 title: '类型', dataIndex: 'type',
                 width: defColWidths['idx|type'] ?? 80,
                 onHeaderCell: () => defResizeProps('idx|type'),
-                render: (_, record) => record.primary ? '主键' : record.unique ? '唯一' : '普通',
+                // 波7 K5 分层：主键索引 strong（与字段表主键/预览 infra-tag-key 同一强调语言）
+                render: (_, record) => {
+                  const text = record.primary ? '主键' : record.unique ? '唯一' : '普通';
+                  return (
+                    <Typography.Text {...panelCellStyle(record.primary ? 'strong' : panelCellTone('类型', text))}>
+                      {text}
+                    </Typography.Text>
+                  );
+                },
               },
               {
                 title: '列', dataIndex: 'columns',
                 width: defColWidths['idx|columns'] ?? undefined,
                 onHeaderCell: () => defResizeProps('idx|columns'),
-                render: (_, record) => (record.columns || []).join(', '),
+                render: (_, record) => (
+                  <Typography.Text {...panelCellStyle(panelCellTone('列', (record.columns || []).join(', ')))}>
+                    {(record.columns || []).join(', ')}
+                  </Typography.Text>
+                ),
               },
             ]}
             scroll={{ x: idxScrollX }}
@@ -3110,6 +3206,12 @@ export default function ResourceLocatorPage() {
   }, [detail, detailTabKey]);
 
   const driftMetric = structureDriftPresentation(overviewMetrics, Boolean(listError));
+  /* 波7 K5：规模分布横条的数据面——memberHistogram 随 catalog-stats 下发；旧后端
+     缺席（undefined）/聚合为空时归一函数返回 null，横条整区隐藏（不占位不装） */
+  const memberHistogramBuckets = useMemo(
+    () => normalizeMemberHistogram(catalogStats?.memberHistogram),
+    [catalogStats],
+  );
   // 数据驱动修正：漂移计数优先用 catalog-stats 的全量 structureCounts（后端按逻辑身份聚合派生），
   // 当前页 records 统计会漏报全量漂移（57931 里约 2.6% 漂移，当前页 20 条几乎必然 0）。
   const statsDriftCount = driftCountFromStats(catalogStats?.structureCounts);
@@ -3504,6 +3606,7 @@ const readoutHints = {
         />
       ) : null}
       {readoutCollapsed ? null : (
+        <>
         <section className="infra-readout-band" aria-label="目录读数">
         <div className="infra-readout-cell" title={readoutHints.logical ?? undefined}>
           <span className="infra-readout-value">{readoutValue(total)}</span>
@@ -3611,6 +3714,11 @@ const readoutHints = {
         </div>
         <span className="infra-readout-note">{catalogUpdatedAtShort}</span>
       </section>
+      {/* 波7 K5：规模分布横条（memberHistogram）——缺席时整区隐藏而非「后端未提供」
+          占位文案：读数带是常驻概览，没有全量口径的数据不占位（与契约⑧
+          「没有全量就不装」同一诚实纪律；后端补字段后自动出现，前端零改动） */}
+      {memberHistogramBuckets ? <MemberHistogramStrip buckets={memberHistogramBuckets} /> : null}
+        </>
       )}
 
       <div className="toolbar infra-resource-toolbar">
@@ -3812,6 +3920,24 @@ const readoutHints = {
             >
               <Button size="small" icon={<DownloadOutlined />}>导出</Button>
             </Dropdown>
+            {/* 波7 K5（2026-11-21 聚合识别）：两入口都是目录级视图（不随当前筛选），
+                独立抽屉承载；旧后端无对应端点时抽屉内给诚实空态 */}
+            <Button
+              size="small"
+              icon={<AppstoreOutlined />}
+              title="实例 × 资源类型热力矩阵：全目录实例维分布，点格即按类型筛选"
+              onClick={() => setMatrixOpen(true)}
+            >
+              分布
+            </Button>
+            <Button
+              size="small"
+              icon={<AuditOutlined />}
+              title="跨源同源组与孤儿嫌疑审计：同一逻辑资源的来源收养关系、失联来源的残留资源"
+              onClick={() => setAuditOpen(true)}
+            >
+              跨源与孤儿
+            </Button>
           </Space>
         <span className="infra-toolbar-divider" aria-hidden="true" />
         <Space size={8}>
@@ -4520,6 +4646,33 @@ const readoutHints = {
         cancelResourceRefresh={cancelResourceRefresh}
         refreshStarting={refreshStarting}
         cancellingRefresh={cancellingRefresh}
+      />
+
+      {/* 波7 K5：实例×类型矩阵抽屉——点格回写主表资源类型筛选（updateFilter 单口，
+          与列漏斗/更多筛选同状态源）+ hint 反馈；关抽屉让筛选结果立即可见 */}
+      <InstanceTypeMatrixDrawer
+        open={matrixOpen}
+        onClose={() => setMatrixOpen(false)}
+        matrix={matrix}
+        loading={matrixLoading}
+        onPickType={(resourceType: string) => {
+          setMatrixOpen(false);
+          updateFilter('resourceTypes', [resourceType] as InfrastructureResourceQuery['resourceTypes']);
+          notify(`已按类型筛选：${resourceTypeLabel(resourceType)}`);
+        }}
+      />
+
+      {/* 波7 K5：跨源审计抽屉——点跨源组按 displayName 检索（applyKeyword 单口，
+          关键词变化必重置页码的既有语义自动生效） */}
+      <AdoptionAuditDrawer
+        open={auditOpen}
+        onClose={() => setAuditOpen(false)}
+        audit={adoptionAudit}
+        loading={adoptionAuditLoading}
+        onPickGroup={(displayName: string) => {
+          setAuditOpen(false);
+          applyKeyword(displayName);
+        }}
       />
 
       <CommandPalette

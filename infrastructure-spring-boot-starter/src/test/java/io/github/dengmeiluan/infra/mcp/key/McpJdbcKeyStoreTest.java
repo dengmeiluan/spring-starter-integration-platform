@@ -166,4 +166,65 @@ class McpJdbcKeyStoreTest {
                 .queryForObject("SELECT COUNT(*) FROM infra_mcp_key", Integer.class);
         assertEquals(Integer.valueOf(1), rows, "表名固定为 infra_mcp_key（宿主可据此自行加迁移）");
     }
+
+    // ───────────── 2026-11-21：field_allowlist / namespaces 新列 ─────────────
+
+    @Test
+    void fieldAllowlistAndNamespacesRoundTripAndLegacyNullKept() {
+        DataSource dataSource = dataSource();
+        JdbcMcpKeyStore store = new JdbcMcpKeyStore(dataSource, new ObjectMapper());
+
+        // 新字段记录：JSON 数组文本往返（顺序保留）
+        McpKeyRecord scoped = record("scoped", "hash-scoped");
+        scoped.setCredentialScope("endpoint-account");
+        scoped.setFieldAllowlist(Arrays.asList("url", "username"));
+        scoped.setNamespaces(Arrays.asList("ns-a", "ns-b"));
+        store.create(scoped);
+        McpKeyRecord loaded = store.findById("scoped");
+        assertEquals(Arrays.asList("url", "username"), loaded.getFieldAllowlist(),
+                "字段白名单 JSON 往返不丢（丢了=重启后静默放宽成不限制）");
+        assertEquals(Arrays.asList("ns-a", "ns-b"), loaded.getNamespaces(),
+                "命名空间作用域 JSON 往返不丢（丢了=重启后静默失去作用域）");
+        assertEquals("endpoint-account", loaded.getCredentialScope());
+
+        // 存量记录：null 保持 null（读取侧按不限制解释，不改写落库值）
+        McpKeyRecord legacy = record("legacy", "hash-legacy");
+        store.create(legacy);
+        assertNull(store.findById("legacy").getFieldAllowlist(), "存量行 null 保持 null");
+        assertNull(store.findById("legacy").getNamespaces(), "存量行 null 保持 null");
+
+        // 清空（传 null 落库）后再读回仍是 null；直接核列值确认落的是 NULL 而非 "[]" 或 "null"
+        scoped.setFieldAllowlist(null);
+        scoped.setNamespaces(null);
+        store.update(scoped);
+        assertNull(store.findById("scoped").getFieldAllowlist(), "清空后读回 null");
+        assertNull(store.findById("scoped").getNamespaces(), "清空后读回 null");
+        java.util.Map<String, Object> columns = new JdbcTemplate(dataSource).queryForMap(
+                "SELECT field_allowlist, namespaces FROM infra_mcp_key WHERE id = ?", "scoped");
+        assertNull(columns.get("FIELD_ALLOWLIST"), "落库形态是 NULL（不是空串/[]/null 字面量）");
+        assertNull(columns.get("NAMESPACES"), "落库形态是 NULL（不是空串/[]/null 字面量）");
+    }
+
+    @Test
+    void missingColumnsOnLegacyTableAreReAddedIdempotently() {
+        // 模拟「旧表升级」：先建出带新列的表，再把两列 DROP 掉还原成旧形态，
+        // 重新构造 store 必须把列补回来（CREATE TABLE IF NOT EXISTS 不会给旧表补列，
+        // 补列靠 ALTER 的幂等重试）——补不回来，升级宿主的第一次读写就整体失败。
+        DataSource dataSource = dataSource();
+        new JdbcMcpKeyStore(dataSource, new ObjectMapper());
+        new JdbcTemplate(dataSource).execute("ALTER TABLE infra_mcp_key DROP COLUMN field_allowlist");
+        new JdbcTemplate(dataSource).execute("ALTER TABLE infra_mcp_key DROP COLUMN namespaces");
+
+        JdbcMcpKeyStore upgraded = new JdbcMcpKeyStore(dataSource, new ObjectMapper());
+        McpKeyRecord record = record("after-upgrade", "hash-up");
+        record.setFieldAllowlist(Arrays.asList("url"));
+        record.setNamespaces(Arrays.asList("ns-a"));
+        upgraded.create(record);
+        assertEquals(Arrays.asList("url"), upgraded.findById("after-upgrade").getFieldAllowlist(),
+                "旧表补列后新字段可写可读");
+        assertEquals(Arrays.asList("ns-a"), upgraded.findById("after-upgrade").getNamespaces());
+        // 再构造一次（列已存在）不抛：幂等补列的「duplicate column」路径
+        new JdbcMcpKeyStore(dataSource, new ObjectMapper());
+        assertEquals(Arrays.asList("url"), upgraded.findById("after-upgrade").getFieldAllowlist());
+    }
 }

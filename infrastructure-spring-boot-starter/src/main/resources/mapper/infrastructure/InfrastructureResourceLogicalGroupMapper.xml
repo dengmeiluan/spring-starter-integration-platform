@@ -205,4 +205,61 @@
         delete from infra_resource_logical_group where catalog_origin = #{origin}
     </delete>
 
+    <!-- ══ 2026-11-21 波7 K4：catalog-stats 扩维两聚合（逻辑组表路径）═══
+         两查询刻意走本表（约 5 万行）而非投影表 unnest——环境维曾在 /options 的
+         投影表 unnest 上撞 statement timeout（9 万行全表展开，见 optionFacets 降级注释）。
+         授权下推与 SearchDocMapper.TrustedLocationExists 同款 EXISTS 半连接，此处
+         内联而不跨 namespace include：XML mapper 装配顺序不保证 SearchDoc 先解析，
+         跨文件 refid 会在装配期炸（Could not find SQL fragment）。
+         authzSourceKeys 调用侧保证非空（空集=无授权源，服务层短路不触本查询）。 -->
+    <select id="selectEnvironmentGroupCounts" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select e as facetValue, count(1) as facetCount
+        from infra_resource_logical_group g, unnest(string_to_array(g.environments, ',')) as e
+        where g.catalog_origin = #{origin}
+          and e &lt;&gt; ''
+          and exists (
+              select 1
+              from infra_resource_catalog authz_c
+              where authz_c.catalog_origin = #{origin}
+                and authz_c.active = true
+                and authz_c.logical_identity = g.logical_identity
+                and authz_c.source_key in
+              <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                  #{authzSourceKey}
+              </foreach>
+          )
+        group by e
+        order by e asc
+    </select>
+
+    <!-- 桶序固定（bucket=1 起序号即排序键）：1=1 / 2=2-4 / 3=5-16 / 4=17-64 / 5=65-256 / 6=257+；
+         member_count 生成列恒≥1（rollup count(1)），bucket&lt;=1 分支兜住历史 0 值行。 -->
+    <select id="selectMemberHistogram" resultType="io.github.dengmeiluan.infra.vo.InfrastructureMemberHistogramRow">
+        select case
+                   when g.member_count &lt;= 1 then 1
+                   when g.member_count &lt;= 4 then 2
+                   when g.member_count &lt;= 16 then 3
+                   when g.member_count &lt;= 64 then 4
+                   when g.member_count &lt;= 256 then 5
+                   else 6
+               end as bucket,
+               count(1) as groupCount,
+               sum(g.member_count) as memberSum
+        from infra_resource_logical_group g
+        where g.catalog_origin = #{origin}
+          and exists (
+              select 1
+              from infra_resource_catalog authz_c
+              where authz_c.catalog_origin = #{origin}
+                and authz_c.active = true
+                and authz_c.logical_identity = g.logical_identity
+                and authz_c.source_key in
+              <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                  #{authzSourceKey}
+              </foreach>
+          )
+        group by 1
+        order by 1
+    </select>
+
 </mapper>

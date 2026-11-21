@@ -27,8 +27,12 @@ export type PaletteState = 'empty' | 'input' | 'filter' | 'secondary';
  *
  * RESOURCE 在此仅为**渲染**放行：统一搜索后端 searchableObjectTypes 依旧只回
  * CONNECTION / PLATFORM_LINK（RESOURCE 分区无行级判据），资源结果只能来自带
- * infra:resource-locator:view 的 resource-locator 端点。不要据此向统一搜索下推 RESOURCE。 */
-export const PALETTE_OBJECT_TYPES: readonly string[] = ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE'];
+ * infra:resource-locator:view 的 resource-locator 端点。不要据此向统一搜索下推 RESOURCE。
+ *
+ * CONFIG（2026-11-21 板块信息打通）与 RESOURCE 同款**仅渲染**放行：统一搜索的
+ * CONFIG 分区由后端 searchableObjectTypes 扩列落地（并行子波），前端先行渲染——
+ * 后端未回该分区前面板无 CONFIG 数据、零行为变化；落地即点亮，无需再改这里。 */
+export const PALETTE_OBJECT_TYPES: readonly string[] = ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE', 'CONFIG'];
 
 export interface PaletteResultGroup {
   objectType: string;
@@ -188,6 +192,16 @@ export function secondaryActionsFor(item: PaletteResultItem): SecondaryPaletteAc
       { key: 'open-resource-detail', label: '打开资源定位抽屉', permission: RESOURCE_LOCATOR_VIEW_PERMISSION },
     );
   }
+  if (item.objectType === 'CONFIG') {
+    // 2026-11-21 板块信息打通·CONFIG 分区：唯一出口「在配置中心检索」——点击经面板
+    // else 分支落到宿主 openPaletteItem 的 CONFIG 分支（拼 cc-kw 深链跳配置中心）。
+    // 不挂权限门：服务配置页与壳导航本身无页级门（infra:config:view 缺失时接口 403
+    // 由页面内嵌提示态承接，不是整页 Result），面板与页面/导航同权可见——挂门反而
+    // 造成「导航能进、面板不给跳」的不一致，不构成 R41 说的「面板比页面多说话」。
+    actions.push(
+      { key: 'open-config-center', label: '在配置中心检索' },
+    );
+  }
   return actions.filter((action) => !action.permission || permitted(action.permission));
 }
 
@@ -195,25 +209,33 @@ const PALETTE_OBJECT_TYPE_LABELS: Record<string, string> = {
   CONNECTION: '连接',
   PLATFORM_LINK: '平台链接',
   RESOURCE: '资源',
+  CONFIG: '配置',
 };
 
 /** 对象类型标签（枚举过 label 函数——不得直接渲染裸枚举值）。
  * 未登记类型原文直出，不冒充某个已知标签（与 resourceLocatorView.metadataLabel 回退惯例一致）。 */
 export const paletteObjectTypeLabel = (objectType: string) => PALETTE_OBJECT_TYPE_LABELS[objectType] || objectType;
 
-/** 对象类型 → 分类色档（2026-11-19 刀1 三族）：身份恒定映射，
+/** 对象类型 → 分类色档（2026-11-19 刀1 三族 + 2026-11-21 CONFIG 档）：身份恒定映射，
  * 与 resourceTypeTone / productFamilyTone 同口径——分类色承载「是哪类对象」而非状态。
  * 未登记类型回 neutral（灰），不冒领分类色。渲染端由 SemanticTag 消费
  * （polish.css 的 .infra-semantic-tag--* token）。
  * 写法与 resourceTypeTone 同构（索引 Record + 色名数组），色名不落在
- * 「key: '色名'」形态里——designTokenContracts 的 antd 预设色名守卫按该形态扫描。 */
+ * 「key: '色名'」形态里——designTokenContracts 的 antd 预设色名守卫按该形态扫描。
+ *
+ * CONFIG 取 neutral（2026-11-21 板块信息打通）：分类三色 cyan/violet/purple 已被
+ * 连接/平台链接/资源占满，语义四档（success/warning/error/info）按纪律不参与分类
+ * ——现有 tone 体系里唯一未占用的中性档就是 neutral（灰），零新增 CSS 即可渲染；
+ * 代价是 CONFIG 徽标与未登记类型的回退灰同色（可接受：灰=「不冒领身份」的语义
+ * 对配置条目同样成立）。 */
 const PALETTE_OBJECT_TYPE_TONE_INDEX: Record<string, number> = {
   CONNECTION: 0,
   PLATFORM_LINK: 1,
   RESOURCE: 2,
+  CONFIG: 3,
 };
 
-const PALETTE_OBJECT_TYPE_TONES = ['cyan', 'violet', 'purple'] as const;
+const PALETTE_OBJECT_TYPE_TONES = ['cyan', 'violet', 'purple', 'neutral'] as const;
 
 export const paletteObjectTypeTone = (
   objectType: string,

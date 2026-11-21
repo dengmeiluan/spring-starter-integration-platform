@@ -16,7 +16,9 @@ export function HotkeyPanel({ open, onClose }: { open: boolean; onClose: () => v
       onClose={onClose}
       title="键盘速查"
       placement="right"
-      width={drawerWidth ?? 380}
+      /* 2026-11-21 视觉小刀：默认宽 100vw 钳——窄视口/iframe 下 380 固定宽溢出，
+         与 FieldCopyDrawer 等四弹层的 min(…px, 100vw) 同款纪律 */
+      width={drawerWidth ?? 'min(380px, 100vw)'}
       destroyOnHidden
     >
       {/* 左缘拖拽手柄：与 ExportDrawer/PlatformLinkEditModal 同款（样式由 detail-drawer.css

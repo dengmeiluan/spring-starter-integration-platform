@@ -341,7 +341,12 @@ const resourceTypeRank = (value: string) => {
 export const resourceTypeOptions = <T extends string>(
   values: readonly T[] | null | undefined,
 ) => (values || [])
-  .map((value) => ({ label: resourceTypeLabel(value), value }))
+  // 波7 K5 顺手补齐：option 带原生 title（=label 全值）——窄下拉里被截断的长标签
+  // 悬停可看全（连接侧 selectOptions 2026-11-21 同款），调用方零改
+  .map((value) => {
+    const label = resourceTypeLabel(value);
+    return { label, value, title: label };
+  })
   .sort((left, right) => (
     resourceTypeRank(left.value) - resourceTypeRank(right.value)
     || left.value.localeCompare(right.value)

@@ -31,6 +31,12 @@ import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsAggregateVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureMemberHistogramRow;
+import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow;
+import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionSourceRow;
+import io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureOrphanSuspectRow;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceActionCapabilitiesVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
@@ -111,6 +117,10 @@ public class InfrastructureResourceLocatorServiceImpl
     private static final int MAX_SUGGEST_LIMIT = 20;
     private static final int MAX_RESOURCE_KEY_LENGTH = 64;
     private static final int PARENT_PATH_SUMMARY_LIMIT = 3;
+    /** 2026-11-21 波7 K4：adoption-audit 跨源组上限（前端契约 200+truncated）。 */
+    private static final int ADOPTION_GROUP_LIMIT = 200;
+    /** 2026-11-21 波7 K4：孤儿嫌疑「超窗」判据——最近一次扫描尝试落后 24h（一个调度日）。 */
+    private static final long ORPHAN_STALE_WINDOW_HOURS = 24L;
     private static final int HARD_MAX_SEARCH_GROUPS =
             MAX_PAGE_NUMBER * MAX_PAGE_SIZE;
     private static final int HARD_LIVE_CANDIDATE_LIMIT = 20;
@@ -716,7 +726,15 @@ public class InfrastructureResourceLocatorServiceImpl
         // → 143ms）。解析空集 = 无授权源（fail-closed，等价旧 1=0 全挡，不泄露 total）。
         List<String> authzSourceKeys =
                 resolveAuthorizedSourceKeys(runtime.origin(), allowed);
-        if (authzSourceKeys.isEmpty()) {
+        // 2026-11-21 波7 K4（sourceIds 真接线）：按来源过滤 = 请求 sourceIds 与授权
+        // key 集合**求交后替换**下推数组——EXISTS 半连接的 source_key IN 列表本身
+        // 就是过滤器，单变量贯穿 count/selectPage/页装配（组卡环境/计数同口径收窄）。
+        // 刻意不进 Router whereSql：内层 EXISTS 需要 catalog_origin 绑定参数走
+        // (catalog_origin, active, logical_identity) 索引前缀，字符串拼接给不出。
+        // 未授权/不存在的 id 交完即空集，走下方 fail-closed 空页（不泄露全库 total）。
+        List<String> effectiveSourceKeys =
+                restrictByRequestedSourceIds(authzSourceKeys, normalized.sourceIds);
+        if (effectiveSourceKeys.isEmpty()) {
             return new PageResult<>(0L, Collections.<InfrastructureResourceGroupVO>emptyList());
         }
         SearchQueryRouter.Filters filters = new SearchQueryRouter.Filters(
@@ -748,19 +766,19 @@ public class InfrastructureResourceLocatorServiceImpl
                 && userOrderBy == null;
         CompletableFuture<Long> totalFuture = CompletableFuture.supplyAsync(
                 () -> readRetry(() -> docMapper.count(
-                        runtime.origin(), routed.whereSql, authzSourceKeys)),
+                        runtime.origin(), routed.whereSql, effectiveSourceKeys)),
                 projectionQueryExecutor);
         CompletableFuture<List<InfrastructureResourceSearchDoc>> pageFuture =
                 CompletableFuture.supplyAsync(() -> readRetry(() -> keyset
                         ? docMapper.selectPageKeyset(
                                 runtime.origin(), routed.whereSql,
                                 normalized.cursor.trim(), normalized.pageSize,
-                                authzSourceKeys)
+                                effectiveSourceKeys)
                         : docMapper.selectPage(
                                 runtime.origin(), routed.whereSql,
                                 userOrderBy != null ? userOrderBy : routed.orderBySql,
                                 offsetOf(normalized.pageNum, normalized.pageSize),
-                                normalized.pageSize, authzSourceKeys)),
+                                normalized.pageSize, effectiveSourceKeys)),
                         projectionQueryExecutor);
         long total = joinQuery(totalFuture);
         if (total < 0L || total > maxSearchGroups) {
@@ -769,8 +787,28 @@ public class InfrastructureResourceLocatorServiceImpl
         List<InfrastructureResourceSearchDoc> page = safeDocs(joinQuery(pageFuture));
         List<InfrastructureResourceGroupVO> records = page.isEmpty()
                 ? Collections.<InfrastructureResourceGroupVO>emptyList()
-                : assembleGroupVOs(runtime.origin(), page, allowed, authzSourceKeys);
+                : assembleGroupVOs(runtime.origin(), page, allowed, effectiveSourceKeys);
         return new PageResult<>(total, Collections.unmodifiableList(records));
+    }
+
+    /**
+     * 2026-11-21 波7 K4：sourceIds 过滤的交集实现。请求列表为空=不过滤（原样返回
+     * 授权集合）；非空时只保留被点名的授权 key——交集为空即「用户只要未授权/不存在
+     * 的来源」，语义是空结果而非回退全量（fail-closed）。请求值只作 bind 参数参与
+     * IN 列表比对，无拼接注入面；字符集不做校验（hex64 授权 key 天然滤掉垃圾值）。
+     */
+    private static List<String> restrictByRequestedSourceIds(
+            List<String> authzSourceKeys, List<String> requestedSourceIds) {
+        if (requestedSourceIds == null || requestedSourceIds.isEmpty()) {
+            return authzSourceKeys;
+        }
+        List<String> effective = new ArrayList<>(authzSourceKeys.size());
+        for (String key : authzSourceKeys) {
+            if (requestedSourceIds.contains(key)) {
+                effective.add(key);
+            }
+        }
+        return Collections.unmodifiableList(effective);
     }
 
     /**
@@ -942,6 +980,8 @@ public class InfrastructureResourceLocatorServiceImpl
             result.setStructureCounts(Collections.emptyList());
             result.setProductTypeCounts(Collections.emptyList());
             result.setProductStructureCounts(Collections.emptyList());
+            result.setEnvironmentCounts(Collections.emptyList());
+            result.setMemberHistogram(emptyMemberHistogram());
             return result;
         }
         List<String> authzSourceKeys =
@@ -954,6 +994,8 @@ public class InfrastructureResourceLocatorServiceImpl
             result.setStructureCounts(Collections.emptyList());
             result.setProductTypeCounts(Collections.emptyList());
             result.setProductStructureCounts(Collections.emptyList());
+            result.setEnvironmentCounts(Collections.emptyList());
+            result.setMemberHistogram(emptyMemberHistogram());
             return result;
         }
         List<InfrastructureCatalogStatsAggregateVO> rows = safeStatsRows(
@@ -1028,7 +1070,291 @@ public class InfrastructureResourceLocatorServiceImpl
         result.setStructureCounts(Collections.unmodifiableList(structureCounts));
         result.setProductTypeCounts(Collections.unmodifiableList(productTypeCounts));
         result.setProductStructureCounts(Collections.unmodifiableList(productStructureCounts));
+        // 2026-11-21 波7 K4：两维扩维（逻辑组表路径，独立两条查询）。性能优先独立而非
+        // 并入 GROUPING SETS：这两维的数据源是逻辑组表（5 万行），与投影表（9 万行）
+        // 分属两表无法单查询；各自带超时降级 null（沿 facetOrDegrade/HISTORY/LISTENER
+        // 诚实降级判例——一个维度失败不该让整条 catalog-stats 500）。
+        result.setEnvironmentCounts(
+                environmentCountsOrDegrade(runtime.origin(), authzSourceKeys));
+        result.setMemberHistogram(
+                memberHistogramOrDegrade(runtime.origin(), authzSourceKeys));
         return result;
+    }
+
+    /** 直方图桶 label 常量（与 mapper selectMemberHistogram 的 bucket 序号一一对应）。 */
+    private static final String[] MEMBER_BUCKET_LABELS = {
+            "1", "2-4", "5-16", "17-64", "65-256", "257+"};
+
+    /** 零值六桶（无授权源等短路路径用——桶序是契约，形状恒定不含糊）。 */
+    private static List<InfrastructureCatalogStatsVO.MemberBucket> emptyMemberHistogram() {
+        List<InfrastructureCatalogStatsVO.MemberBucket> buckets = new ArrayList<>(
+                MEMBER_BUCKET_LABELS.length);
+        for (String label : MEMBER_BUCKET_LABELS) {
+            InfrastructureCatalogStatsVO.MemberBucket bucket =
+                    new InfrastructureCatalogStatsVO.MemberBucket();
+            bucket.setLabel(label);
+            bucket.setGroupCount(0L);
+            bucket.setMemberSum(0L);
+            buckets.add(bucket);
+        }
+        return Collections.unmodifiableList(buckets);
+    }
+
+    /**
+     * 2026-11-21 波7 K4：环境维全量计数（count=含该环境的逻辑组数）。走逻辑组表
+     * string_to_array 路径（环境维曾在投影表 unnest 上撞 statement timeout，见
+     * optionFacets 降级注释）。失败/未装配（groupMapper null）→ null：与「拿到过
+     * 空列表」语义分开（契约：null=该维聚合失败，前端按缺席降级）。
+     */
+    private List<InfrastructureCatalogStatsVO.EnvironmentCount> environmentCountsOrDegrade(
+            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+        try {
+            if (groupMapper == null) {
+                return null;
+            }
+            List<InfrastructureFacetCountVO> rows = readRetry(() ->
+                    groupMapper.selectEnvironmentGroupCounts(origin, authzSourceKeys));
+            if (rows == null) {
+                return null;
+            }
+            List<InfrastructureCatalogStatsVO.EnvironmentCount> counts =
+                    new ArrayList<>(rows.size());
+            for (InfrastructureFacetCountVO row : rows) {
+                if (row == null || row.getFacetValue() == null) {
+                    return null;
+                }
+                InfrastructureCatalogStatsVO.EnvironmentCount count =
+                        new InfrastructureCatalogStatsVO.EnvironmentCount();
+                count.setValue(row.getFacetValue());
+                count.setCount(row.getFacetCount());
+                counts.add(count);
+            }
+            return Collections.unmodifiableList(counts);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] catalog-stats 环境维聚合失败，本次该维降级 null"
+                            + "（其余维度不受影响）：{}", ex.toString());
+            return null;
+        }
+    }
+
+    /**
+     * 2026-11-21 波7 K4：成员规模直方图（桶序 1/2-4/5-16/17-64/65-256/257+，恒输出
+     * 六桶含零桶——桶序是前端渲染契约）。失败/未装配 → null（同上诚实降级）。
+     */
+    private List<InfrastructureCatalogStatsVO.MemberBucket> memberHistogramOrDegrade(
+            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+        try {
+            if (groupMapper == null) {
+                return null;
+            }
+            List<InfrastructureMemberHistogramRow> rows = readRetry(() ->
+                    groupMapper.selectMemberHistogram(origin, authzSourceKeys));
+            if (rows == null) {
+                return null;
+            }
+            long[] groupCounts = new long[MEMBER_BUCKET_LABELS.length];
+            long[] memberSums = new long[MEMBER_BUCKET_LABELS.length];
+            for (InfrastructureMemberHistogramRow row : rows) {
+                if (row == null || row.getBucket() < 1
+                        || row.getBucket() > MEMBER_BUCKET_LABELS.length) {
+                    return null;
+                }
+                groupCounts[row.getBucket() - 1] = row.getGroupCount();
+                memberSums[row.getBucket() - 1] = row.getMemberSum();
+            }
+            List<InfrastructureCatalogStatsVO.MemberBucket> buckets =
+                    new ArrayList<>(MEMBER_BUCKET_LABELS.length);
+            for (int i = 0; i < MEMBER_BUCKET_LABELS.length; i++) {
+                InfrastructureCatalogStatsVO.MemberBucket bucket =
+                        new InfrastructureCatalogStatsVO.MemberBucket();
+                bucket.setLabel(MEMBER_BUCKET_LABELS[i]);
+                bucket.setGroupCount(groupCounts[i]);
+                bucket.setMemberSum(memberSums[i]);
+                buckets.add(bucket);
+            }
+            return Collections.unmodifiableList(buckets);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] catalog-stats 成员直方图聚合失败，本次该维降级 null"
+                            + "（其余维度不受影响）：{}", ex.toString());
+            return null;
+        }
+    }
+
+    /**
+     * 2026-11-21 波7 K4：实例×资源类型交叉计数（热力矩阵）。单查询 catalog 事实表
+     * GROUP BY instance_id, resource_type（授权 source_key IN 直连下推——本表自带
+     * source_key 列，走 idx_infra_resource_catalog_origin_source）；instanceCount/
+     * typeCount 与 cells 同源去重。授权空集 fail-closed 返回空矩阵。
+     */
+    @Override
+    public InfrastructureInstanceTypeMatrixVO instanceTypeMatrix(
+            InfrastructureAccessScope access) {
+        requireView(access);
+        List<InfrastructureAllowedLocation> allowed = safeAllowedScope(
+                policy.allowedCatalogScope(
+                        access, InfrastructureCatalogAction.SEARCH,
+                        EnumSet.allOf(InfrastructureResourceType.class)));
+        InfrastructureInstanceTypeMatrixVO result = new InfrastructureInstanceTypeMatrixVO();
+        result.setGeneratedAtEpochMs(System.currentTimeMillis());
+        if (allowed.isEmpty()) {
+            result.setCells(Collections.emptyList());
+            result.setInstanceCount(0);
+            result.setTypeCount(0);
+            return result;
+        }
+        List<String> authzSourceKeys =
+                resolveAuthorizedSourceKeys(runtime.origin(), allowed);
+        if (authzSourceKeys.isEmpty()) {
+            result.setCells(Collections.emptyList());
+            result.setInstanceCount(0);
+            result.setTypeCount(0);
+            return result;
+        }
+        List<InfrastructureInstanceTypeMatrixVO.Cell> cells = readRetry(() ->
+                catalogMapper.selectInstanceTypeMatrix(runtime.origin(), authzSourceKeys));
+        if (cells == null) {
+            throw internalError();
+        }
+        Set<String> instances = new LinkedHashSet<>();
+        Set<String> types = new LinkedHashSet<>();
+        for (InfrastructureInstanceTypeMatrixVO.Cell cell : cells) {
+            if (cell == null || cell.getInstanceId() == null
+                    || cell.getResourceType() == null) {
+                throw internalError();
+            }
+            instances.add(cell.getInstanceId());
+            types.add(cell.getResourceType());
+        }
+        result.setCells(Collections.unmodifiableList(cells));
+        result.setInstanceCount(instances.size());
+        result.setTypeCount(types.size());
+        return result;
+    }
+
+    /**
+     * 2026-11-21 波7 K4：跨源收养审计。跨源组两步查询（组清单 HAVING
+     * count(distinct source_key)&gt;1 上限 200+1 判 truncated → 组内按源聚合），
+     * 孤儿嫌疑单查询（扫描态异常判据写死在 mapper SQL 注释：FAILED / 连续失败≥3 /
+     * last_attempt_at null 或落后 24h，且活跃资源&gt;0）。全部只挂 view 权限 +
+     * authzSourceKeys 下推；displayName 逻辑组表有则带、无则 null（不冒充）。
+     */
+    @Override
+    public InfrastructureAdoptionAuditVO adoptionAudit(InfrastructureAccessScope access) {
+        requireView(access);
+        List<InfrastructureAllowedLocation> allowed = safeAllowedScope(
+                policy.allowedCatalogScope(
+                        access, InfrastructureCatalogAction.SEARCH,
+                        EnumSet.allOf(InfrastructureResourceType.class)));
+        InfrastructureAdoptionAuditVO result = new InfrastructureAdoptionAuditVO();
+        result.setGeneratedAtEpochMs(System.currentTimeMillis());
+        if (allowed.isEmpty()) {
+            result.setAdoptedGroups(Collections.emptyList());
+            result.setOrphanSuspects(Collections.emptyList());
+            result.setTruncated(false);
+            return result;
+        }
+        List<String> authzSourceKeys =
+                resolveAuthorizedSourceKeys(runtime.origin(), allowed);
+        if (authzSourceKeys.isEmpty()) {
+            result.setAdoptedGroups(Collections.emptyList());
+            result.setOrphanSuspects(Collections.emptyList());
+            result.setTruncated(false);
+            return result;
+        }
+        // 第一步：组清单取 上限+1——多出一行即 truncated（不装全量，前端按契约标注）
+        List<InfrastructureAdoptionGroupRow> groupRows = readRetry(() ->
+                catalogMapper.selectAdoptionGroups(
+                        runtime.origin(), authzSourceKeys, ADOPTION_GROUP_LIMIT + 1));
+        if (groupRows == null) {
+            throw internalError();
+        }
+        boolean truncated = groupRows.size() > ADOPTION_GROUP_LIMIT;
+        List<InfrastructureAdoptionGroupRow> visibleGroups = truncated
+                ? groupRows.subList(0, ADOPTION_GROUP_LIMIT) : groupRows;
+        List<InfrastructureAdoptionAuditVO.AdoptedGroup> adoptedGroups =
+                new ArrayList<>(visibleGroups.size());
+        if (!visibleGroups.isEmpty()) {
+            List<String> identities = new ArrayList<>(visibleGroups.size());
+            for (InfrastructureAdoptionGroupRow row : visibleGroups) {
+                if (row == null || row.getLogicalIdentity() == null) {
+                    throw internalError();
+                }
+                identities.add(row.getLogicalIdentity());
+            }
+            // 第二步：组内按 (identity, source_key) 聚合（IN 列表 ≤ 上限，有界）
+            Map<String, List<InfrastructureAdoptionSourceRow>> sourcesByIdentity =
+                    new LinkedHashMap<>();
+            for (InfrastructureAdoptionSourceRow row : readRetry(() ->
+                    catalogMapper.selectAdoptionSources(
+                            runtime.origin(), authzSourceKeys, identities))) {
+                if (row == null || row.getLogicalIdentity() == null) {
+                    throw internalError();
+                }
+                sourcesByIdentity.computeIfAbsent(
+                        row.getLogicalIdentity(), key -> new ArrayList<>()).add(row);
+            }
+            for (InfrastructureAdoptionGroupRow group : visibleGroups) {
+                InfrastructureAdoptionAuditVO.AdoptedGroup adopted =
+                        new InfrastructureAdoptionAuditVO.AdoptedGroup();
+                adopted.setLogicalKey(group.getLogicalIdentity());
+                adopted.setDisplayName(group.getDisplayName());
+                List<InfrastructureAdoptionAuditVO.SourceContrib> contribs =
+                        new ArrayList<>();
+                List<InfrastructureAdoptionSourceRow> rows =
+                        sourcesByIdentity.get(group.getLogicalIdentity());
+                if (rows != null) {
+                    for (InfrastructureAdoptionSourceRow row : rows) {
+                        InfrastructureAdoptionAuditVO.SourceContrib contrib =
+                                new InfrastructureAdoptionAuditVO.SourceContrib();
+                        contrib.setSourceKey(row.getSourceKey());
+                        contrib.setProviderType(row.getProviderType());
+                        contrib.setEnvironment(row.getEnvironment());
+                        contrib.setMemberCount(row.getMemberCount());
+                        contrib.setLastSeenAtEpochMs(
+                                epochMillisOrNull(row.getLastSeenAt()));
+                        contribs.add(contrib);
+                    }
+                }
+                adopted.setSources(Collections.unmodifiableList(contribs));
+                adoptedGroups.add(adopted);
+            }
+        }
+        result.setAdoptedGroups(Collections.unmodifiableList(adoptedGroups));
+        result.setOrphanSuspects(orphanSuspectsOf(
+                runtime.origin(), authzSourceKeys));
+        result.setTruncated(truncated);
+        return result;
+    }
+
+    /** 孤儿嫌疑装配：行→VO（LocalDateTime→epochMs，null 保留 null=从未扫描）。 */
+    private List<InfrastructureAdoptionAuditVO.OrphanSuspect> orphanSuspectsOf(
+            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+        // 超窗判据（与 mapper SQL 注释同口径）：now-24h，clock 可测注入
+        LocalDateTime staleBefore = LocalDateTime.now(clock)
+                .minusHours(ORPHAN_STALE_WINDOW_HOURS);
+        List<InfrastructureAdoptionAuditVO.OrphanSuspect> suspects = new ArrayList<>();
+        for (InfrastructureOrphanSuspectRow row : readRetry(() ->
+                scanStateMapper.selectOrphanSuspects(
+                        origin, authzSourceKeys, staleBefore))) {
+            if (row == null || row.getSourceKey() == null) {
+                throw internalError();
+            }
+            InfrastructureAdoptionAuditVO.OrphanSuspect suspect =
+                    new InfrastructureAdoptionAuditVO.OrphanSuspect();
+            suspect.setSourceKey(row.getSourceKey());
+            suspect.setProviderType(row.getProviderType());
+            suspect.setScanStatus(row.getScanStatus());
+            suspect.setActiveResources(row.getActiveResources());
+            suspect.setLastScanAtEpochMs(epochMillisOrNull(row.getLastAttemptAt()));
+            suspects.add(suspect);
+        }
+        return Collections.unmodifiableList(suspects);
+    }
+
+    /** LocalDateTime（库内 UTC 语义，沿 instant() 判例）→ epoch millis；null 透传。 */
+    private static Long epochMillisOrNull(LocalDateTime value) {
+        return value == null ? null : Long.valueOf(
+                value.toInstant(ZoneOffset.UTC).toEpochMilli());
     }
 
     @Override
@@ -2367,13 +2693,28 @@ public class InfrastructureResourceLocatorServiceImpl
         if (parentPath != null && parentPath.length() > 256) {
             throw invalidRequest();
         }
+        // 2026-11-21 波7 K4：sourceIds（按来源过滤）——trim、去空、去重；
+        // 字符集不校验（见 restrictByRequestedSourceIds：交集滤垃圾，无注入面）。
+        List<String> sourceIds = new ArrayList<>();
+        if (query.getSourceIds() != null) {
+            for (String sourceId : query.getSourceIds()) {
+                if (sourceId == null) {
+                    continue;
+                }
+                String trimmed = sourceId.trim();
+                if (!trimmed.isEmpty() && !sourceIds.contains(trimmed)) {
+                    sourceIds.add(trimmed);
+                }
+            }
+        }
         return new NormalizedQuery(
                 normalizedKeyword,
                 parentPath,
                 matchMode,
                 environments, products, resources, structureStatuses,
                 pageNumber, pageSize,
-                query.getCursor());
+                query.getCursor(),
+                sourceIds);
     }
 
     /**
@@ -3760,6 +4101,8 @@ public class InfrastructureResourceLocatorServiceImpl
         private final int pageSize;
         /** 2.0.13 keyset 分页游标（可选）：上一页末条 display_name。 */
         private final String cursor;
+        /** 2026-11-21 波7 K4：按来源过滤（trim/去空/去重后的 sourceIds；空=不过滤）。 */
+        private final List<String> sourceIds;
 
         private NormalizedQuery(
                 String keyword,
@@ -3772,7 +4115,8 @@ public class InfrastructureResourceLocatorServiceImpl
                 int pageNum,
                 int pageSize) {
             this(keyword, parentPath, matchMode, environments, productTypes,
-                    resourceTypes, structureStatuses, pageNum, pageSize, null);
+                    resourceTypes, structureStatuses, pageNum, pageSize, null,
+                    Collections.<String>emptyList());
         }
 
         private NormalizedQuery(
@@ -3786,6 +4130,23 @@ public class InfrastructureResourceLocatorServiceImpl
                 int pageNum,
                 int pageSize,
                 String cursor) {
+            this(keyword, parentPath, matchMode, environments, productTypes,
+                    resourceTypes, structureStatuses, pageNum, pageSize, cursor,
+                    Collections.<String>emptyList());
+        }
+
+        private NormalizedQuery(
+                String keyword,
+                String parentPath,
+                InfrastructureMatchMode matchMode,
+                List<String> environments,
+                List<InfrastructureProductType> productTypes,
+                Set<InfrastructureResourceType> resourceTypes,
+                List<InfrastructureStructureStatus> structureStatuses,
+                int pageNum,
+                int pageSize,
+                String cursor,
+                List<String> sourceIds) {
             this.keyword = keyword;
             this.parentPath = parentPath;
             this.matchMode = matchMode;
@@ -3796,6 +4157,7 @@ public class InfrastructureResourceLocatorServiceImpl
             this.pageNum = pageNum;
             this.pageSize = pageSize;
             this.cursor = cursor;
+            this.sourceIds = sourceIds;
         }
     }
 

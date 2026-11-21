@@ -702,9 +702,11 @@ test('orders resource type filters by containment instead of enum spelling', () 
       .map((option) => option.label),
     ['实例', '数据库', '表', '消费组', '索引', '索引别名'],
   );
+  // 2026-11-21 波7 K5 随迁：option 补原生 title（=label 全值，窄下拉截断悬停可见，
+  // 连接侧 selectOptions 同款）——形状断言同步带上 title
   assert.deepEqual(resourceTypeOptions(['TABLE', 'FUTURE_TYPE']), [
-    { label: '表', value: 'TABLE' },
-    { label: 'FUTURE_TYPE', value: 'FUTURE_TYPE' },
+    { label: '表', value: 'TABLE', title: '表' },
+    { label: 'FUTURE_TYPE', value: 'FUTURE_TYPE', title: 'FUTURE_TYPE' },
   ]);
   assert.deepEqual(resourceTypeOptions(null), []);
 });

@@ -38,6 +38,7 @@ public class ConsoleSecurityContext implements InfrastructureSecurityContext {
                     "infra:resource-locator:config",
                     "infra:resource-locator:refresh",
                     "infra:config:view",
+                    "infra:config:write",
                     "infra:mcp:overview")));
 
     private final InfraUser consoleUser =

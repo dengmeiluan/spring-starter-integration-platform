@@ -10,6 +10,13 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     optionalAuthProbe?: boolean;
     suppressGlobalError?: boolean;
+    /**
+     * 2026-11-21 K2F：opt-in 透传完整 AxiosResponse（不解 `{code,data}` 信封）。
+     * 只为「响应头里有解包拿不到的信息」的调用面存在——配置中心 GET /config 的
+     * ETag 乐观锁头。默认关闭，所有既有调用行为零变化；开启后信封解包/错误归一
+     * 由调用方本地完成（见 api/configCenter.getConfigContent）。
+     */
+    rawResponse?: boolean;
   }
 }
 
@@ -51,6 +58,11 @@ request.interceptors.request.use((config) => {
 
 request.interceptors.response.use(
   (response): any => {
+    // K2F rawResponse：透传完整响应（调用方需要响应头，如 GET /config 的 ETag）。
+    // 放在最前——信封判定/解包都只服务解包型调用，对 raw 型没有意义。
+    if (response.config?.rawResponse) {
+      return response;
+    }
     // 拦截器只对 **JSON 信封**（{code, data}）负责。CSV / 附件 / 纯文本必须原样返回：
     // 否则 `result.code` 是 undefined，会被当成失败响应 reject 掉——
     // 2026-11-18 实测：留档导出接口 200 + text/csv，前端却报「导出失败」，

@@ -149,8 +149,9 @@ test('--write 配置文件不存在时新建（claude-code 工程级 .mcp.json�
 
 test('--write 未收录路径/格式的客户端诚实拒绝、给出片段、非零退出', () => {
   withTempHome((home) => {
-    // codex=TomL、deepseek-runtime/goose=YAML、cherry-studio=面板内、generic-http=无路径、stdio-bridge=可执行本体
-    for (const id of ['codex', 'deepseek-runtime', 'goose', 'cherry-studio', 'generic-http', 'stdio-bridge']) {
+    // deepseek-runtime/goose=YAML、cherry-studio=面板内、generic-http=无路径、stdio-bridge=可执行本体
+    // （codex 的 TOML 自 2026-11-21 波7 起走段级 upsert 通道，不再在此清单——见下方 codex 用例组）
+    for (const id of ['deepseek-runtime', 'goose', 'cherry-studio', 'generic-http', 'stdio-bridge']) {
       const result = runCli(['install', id, '--write', '--json'], home);
       assert.notEqual(result.status, 0, `${id} 不支持自动写入必须非零退出`);
       const output = JSON.parse(result.stdout);
@@ -239,6 +240,121 @@ test('--write 有 token（--token 传入或 INFRA_MCP_TOKEN 环境变量）：�
     assert.equal(byEnv.status, 0, byEnv.stderr);
     const mergedEnv = JSON.parse(readFileSync(join(home, '.qoder', 'settings.json'), 'utf8'));
     assert.equal(mergedEnv.mcpServers.infrastructure.headers.Authorization, 'Bearer unit-test-token');
+  });
+});
+
+test('--write codex TOML 段新建：config.toml 不存在时文件尾追加段、无需备份', () => {
+  withTempHome((home) => {
+    const result = runCli(['install', 'codex', '--write', '--json'], home);
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.written, true);
+    assert.equal(report.created, true);
+    assert.equal(report.action, 'added');
+    assert.equal(report.key, 'mcp_servers.infrastructure');
+    assert.equal(report.backup, null, '新建没有原文件，无需备份');
+    const content = readFileSync(join(home, '.codex', 'config.toml'), 'utf8');
+    assert.match(content, /^\[mcp_servers\.infrastructure\]/m, '段头必须顶格在首行');
+    assert.match(content, /\[mcp_servers\.infrastructure\.env\]/, 'env 子表头必须写入');
+    assert.match(content, /INFRA_MCP_TOKEN = "unit-test-token"/, '真实 token 要落盘');
+    assert.ok(!content.includes('YOUR_MCP_TOKEN'), '落盘内容不得残留占位符');
+    assert.ok(content.endsWith('\n'), '文件尾要有换行');
+  });
+});
+
+test('--write codex 段整段替换：段外配置与注释一字不动、段内旧键不残留（含旧 env 子表）', () => {
+  withTempHome((home) => {
+    const configDir = join(home, '.codex');
+    const configPath = join(configDir, 'config.toml');
+    mkdirSync(configDir, { recursive: true });
+    const original = [
+      '# 用户注释：文件开头',
+      'model = "gpt-5.1"',
+      '',
+      '[profile.fast]',
+      'reasoning_effort = "low"',
+      '',
+      '[mcp_servers.infrastructure]',
+      'command = "python"',        // 旧 command：必须被新段替换掉
+      'startup_timeout = 30',      // 废弃键：整段替换语义下不得残留
+      '',
+      '[mcp_servers.infrastructure.env]',
+      'INFRA_MCP_URL = "http://old.example/mcp"',
+      'INFRA_MCP_TOKEN = "stale-token"',
+      '',
+      '[mcp_servers.other]',
+      'command = "keep-me"',
+      '',
+    ].join('\n');
+    writeFileSync(configPath, original);
+
+    const result = runCli(['install', 'codex', '--write', '--json'], home);
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.action, 'updated');
+    assert.ok(report.backup?.includes('.bak-'), '必须生成 .bak-<时间戳> 备份');
+    assert.equal(readFileSync(report.backup, 'utf8'), original, '备份必须是写入前的原内容');
+
+    const merged = readFileSync(configPath, 'utf8');
+    // 段外一字不动：开头注释与顶层键原样、其他表原样
+    assert.ok(merged.startsWith('# 用户注释：文件开头\nmodel = "gpt-5.1"\n'), '主段之前的内容必须原样保留');
+    assert.match(merged, /\[profile\.fast\]\nreasoning_effort = "low"/, '无关表必须原样保留');
+    assert.match(merged, /\[mcp_servers\.other\]\ncommand = "keep-me"/, '同清单其他服务器必须保留');
+    // 段内旧键清理 = 整段替换语义断言
+    assert.ok(!merged.includes('command = "python"'), '旧 command 必须被替换');
+    assert.ok(!merged.includes('startup_timeout'), '旧段废弃键不得残留');
+    assert.ok(!merged.includes('stale-token'), '旧 token 不得残留');
+    assert.ok(!merged.includes('http://old.example'), '旧 URL 不得残留');
+    // 新段形态（与 install 打印片段同源）且旧 env 子表被整段吃掉、不与新的重复
+    assert.match(merged, /\[mcp_servers\.infrastructure\]\ncommand = "node"/);
+    assert.match(merged, /INFRA_MCP_URL = "http:\/\/127\.0\.0\.1:5602\/mcp"/);
+    assert.equal((merged.match(/\[mcp_servers\.infrastructure\]/g) || []).length, 1, '主段头只能有一份');
+    assert.equal((merged.match(/\[mcp_servers\.infrastructure\.env\]/g) || []).length, 1, 'env 子表头只能有一份');
+  });
+});
+
+test('--write codex 多行字符串在场：fail-closed 拒写、原文件一字节不动、不生成备份', () => {
+  withTempHome((home) => {
+    const configDir = join(home, '.codex');
+    const configPath = join(configDir, 'config.toml');
+    mkdirSync(configDir, { recursive: true });
+    for (const fence of ['\'\'\'', '"""']) {
+      // 段头夹在多行字符串内：文本扫描无法证明它在字符串外，必须保守拒写
+      const original = `[instructions]\ntext = ${fence}\n[mcp_servers.infrastructure]\ncommand = "fake"\n${fence}\n`;
+      writeFileSync(configPath, original);
+      const result = runCli(['install', 'codex', '--write', '--json'], home);
+      assert.notEqual(result.status, 0, `${fence} 在场必须非零退出`);
+      const output = JSON.parse(result.stdout);
+      assert.match(output.error, /拒绝写入/);
+      assert.match(output.error, /多行字符串/, '报错要点名多行字符串形态');
+      assert.equal(readFileSync(configPath, 'utf8'), original, '原文件必须一字节不动');
+      assert.equal(readdirSync(configDir).filter((name) => name.includes('.bak')).length, 0, '拒写时不得生成备份');
+    }
+  });
+});
+
+test('--write codex 无 token 拒写 + 无法安全定位的孤儿子表头拒写', () => {
+  withTempHome((home) => {
+    // 无 token：连配置目录都不创建（与 JSON 通道同一条纪律）
+    const noToken = runCli(['install', 'codex', '--write', '--json'], home, undefined, { INFRA_MCP_TOKEN: '' });
+    assert.notEqual(noToken.status, 0, '无 token 的 --write 必须非零退出');
+    const output = JSON.parse(noToken.stdout);
+    assert.equal(output.written, false);
+    assert.match(output.reason, /INFRA_MCP_TOKEN/);
+    assert.equal(existsSync(join(home, '.codex')), false, '绝不创建带占位符的死配置');
+
+    // 只有 [mcp_servers.infrastructure.env] 子表头没有主头（TOML 合法写法）：
+    // 追加新段会与既有子表重复定义，按无法安全定位拒写
+    const configDir = join(home, '.codex');
+    mkdirSync(configDir, { recursive: true });
+    const configPath = join(configDir, 'config.toml');
+    const orphan = '[mcp_servers.infrastructure.env]\nINFRA_MCP_TOKEN = "old"\n';
+    writeFileSync(configPath, orphan);
+    const result = runCli(['install', 'codex', '--write', '--json'], home);
+    assert.notEqual(result.status, 0, '孤儿子表头必须拒写');
+    assert.match(JSON.parse(result.stdout).error, /子表头/);
+    assert.equal(readFileSync(configPath, 'utf8'), orphan, '原文件必须一字节不动');
+    assert.equal(readdirSync(configDir).filter((name) => name.includes('.bak')).length, 0, '拒写时不得生成备份');
   });
 });
 

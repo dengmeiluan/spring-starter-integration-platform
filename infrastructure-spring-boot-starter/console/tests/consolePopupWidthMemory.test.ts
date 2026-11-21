@@ -1,27 +1,19 @@
 // R117 尾批契约：五个固定宽弹层的宽度记忆接线 + Redis 探活结果 tone 化。
 //
-// 双 runner 兼容：仓库测试体系是 node --test（run-tests.mjs glob tests/*.test.ts），
-// 而验收口径是 npx vitest run——vitest 能执行 node:test 测试体但不认 suite（整文件
-// "No test suite found" 红），node:test 又解析不了未安装的 'vitest' 包。按 vitest
-// 注入的 VITEST 环境变量分派 runner；断言统一走 node:assert（两家都认抛错）。
-// 另：node 原生 runner 只剥类型不转 JSX，tsx 模块只能 vitest 分支动态 import
-// （node 分支 skip），源码断言一律 readFileSync + stripComments（仓库守卫范式）。
+// 2026-11-21 P3 债清偿：档位解析抽 copyDiagSize.ts（纯 .ts，两侧 runner 都能静态
+// import）后，本文件不再需要按 VITEST 环境变量分派 runner——裸 node:test 测试体
+// vitest 也认（只有 suite 不认），与仓库其他测试文件同构。tsx 源码断言依旧走
+// readFileSync + stripComments（仓库守卫范式，node 原生 runner 只剥类型不转 JSX）。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import test from 'node:test';
 import { PREF_KEYS } from '../src/features/prefsKeys.ts';
 import { redisKeyProbePresentation } from '../src/features/connections/connectionCapabilities.ts';
 import { formatDuration } from '../src/utils/datetime.ts';
+import { COPY_DIAG_WIDTHS, resolveCopyDiagSize } from '../src/components/copyDiagSize.ts';
 import { stripComments } from './helpers/sourceText.ts';
-
-type RunnerTest = (name: string, fn: (t: { skip: () => void }) => void | Promise<void>) => void;
-// 字面量动态 import 是双 runner 的关键：vitest 下字面量被其 self-alias 接管
-// （变量形式会落回路径解析报 Cannot find module）；node --test 下该分支不执行，
-// 动态 import 只在执行到时才解析——加载期不触碰未安装的 'vitest' 包。
-const test: RunnerTest = process.env.VITEST
-  ? (await import('vitest')).test
-  : (await import('node:test')).test;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const srcOf = (relative: string) => stripComments(readFileSync(path.resolve(here, relative), 'utf8'));
@@ -46,7 +38,7 @@ const RESIZABLE_POPUPS = [
   {
     file: '../src/components/HotkeyPanel.tsx',
     key: 'infra.app.hotkeyPanel.width.v1',
-    fallback: 'width={drawerWidth ?? 380}',
+    fallback: 'width={drawerWidth ?? \'min(380px, 100vw)\'}',
   },
 ] as const;
 
@@ -87,13 +79,8 @@ test('宽度记忆持久化：五个新键全部登记 prefsKeys，setItem 由 h
   assert.ok(hook.includes('localStorage.setItem(storageKey'), 'hook 应承担宽度写入持久化');
 });
 
-test('CopyDiagnosticsModal：三档宽度解析纯函数（默认 S/M、L 记忆/坏存量回 S）', async (t) => {
-  if (!process.env.VITEST) {
-    // node 原生 runner 不转 JSX，无法 import tsx 模块——档位行为断言只在 vitest 跑
-    t.skip();
-    return;
-  }
-  const { COPY_DIAG_WIDTHS, resolveCopyDiagSize } = await import('../src/components/CopyDiagnosticsModal.tsx');
+test('copyDiagSize：三档宽度解析纯函数（默认 S/M、L 记忆/坏存量回 S）', () => {
+  // 2026-11-21 P3 债清偿：纯函数抽出 tsx 后静态 import 直测，vitest 逃生门/t.skip 删除
   assert.equal(resolveCopyDiagSize('S'), 'S');
   assert.equal(resolveCopyDiagSize('M'), 'M');
   assert.equal(resolveCopyDiagSize('L'), 'L');

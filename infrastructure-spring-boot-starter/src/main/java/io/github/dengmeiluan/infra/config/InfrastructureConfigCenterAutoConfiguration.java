@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.config;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
 import io.github.dengmeiluan.infra.configcenter.DefaultInfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -37,9 +38,10 @@ public class InfrastructureConfigCenterAutoConfiguration {
     public InfrastructureConfigCenterService infrastructureConfigCenterService(
             InfrastructureModuleProperties moduleProperties,
             MseNacosGateway mseNacosGateway,
-            NacosDataPlaneClient nacosDataPlaneClient) {
+            NacosDataPlaneClient nacosDataPlaneClient,
+            InfrastructureConfigPublishAuditService publishAuditService) {
         return new DefaultInfrastructureConfigCenterService(
                 moduleProperties.getConfigCenter(), moduleProperties,
-                mseNacosGateway, nacosDataPlaneClient);
+                mseNacosGateway, nacosDataPlaneClient, publishAuditService);
     }
 }

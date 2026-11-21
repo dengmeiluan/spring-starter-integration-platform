@@ -25,10 +25,15 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.config.view.v1', usedBy: 'ConfigCenterPage', purpose: '浏览位置记忆（命名空间 + 分组）' },
   { key: 'infra.config.drawerWidth.v1', usedBy: 'ConfigContentDrawer(useResizableDrawer)', purpose: '配置原文抽屉宽度记忆' },
   { key: 'infra.config.diffDrawer.width.v1', usedBy: 'ConfigDiffDrawer(useResizableDrawer)', purpose: '跨环境对比抽屉宽度记忆（两栏并排最需要宽度）' },
+  // 2026-11-21 K2F：写路径编辑抽屉宽度记忆（草稿编辑+对比并排同样吃宽度）。
+  // 写路径刻意只此一个新键：草稿本身不落盘（配置原文可能含口令，见 ConfigEditDrawer 头注释）。
+  { key: 'infra.config.editDrawer.width.v1', usedBy: 'ConfigEditDrawer(useResizableDrawer)', purpose: '配置编辑抽屉宽度记忆' },
   // 2026-11-21 W-CFG：配置原文抽屉校验开关（行号槽标色 + 问题面板的体检态，默认关）
   { key: 'infra.config.contentValidate.v1', usedBy: 'ConfigContentDrawer(contentValidator)', purpose: '配置原文校验开关' },
   { key: 'infra.config.railWidth.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏宽度记忆（160–520）' },
   { key: 'infra.config.railCollapsed.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏收起状态' },
+  // 2026-11-21 波7 K12：主列表列宽三轨（分组/格式/对比钮）拖拽记忆，数组逐列 96–480
+  { key: 'infra.config.colWidths.v1', usedBy: 'ConfigCenterPage', purpose: '主列表列宽三轨记忆（数组，逐列 96–480，默认 160/176/84）' },
   // 2026-11-19：接入与规则页契约侧栏三件套（拖宽/折行开关）
   { key: 'infra.sources.contractWidth.v1', usedBy: 'SourcesPage', purpose: '契约侧栏宽度记忆（260–560，双击复位 380）' },
   { key: 'infra.sources.wrapLines.v1', usedBy: 'SourcesPage', purpose: '契约代码块折行开关（默认不折）' },
@@ -71,4 +76,9 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.mcp.overviewSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '01 总览 矩阵↔体检分栏宽度记忆（280–720，双击复位 400）' },
   { key: 'infra.mcp.surfaceSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '02 资源面↔提示词面分栏宽度记忆（300–860，双击复位 540）' },
   { key: 'infra.mcp.clientsSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '03 客户端矩阵↔详情分栏宽度记忆（400–960，双击复位 640）' },
+  // 2026-11-21 波7 K5（聚合识别三件套）：实例×类型矩阵 / 跨源审计两抽屉拖宽记忆
+  // + 接入与规则页读数带收起（六页读数带收起补齐的最后一块）
+  { key: 'infra.locator.matrixDrawer.width.v1', usedBy: 'InstanceTypeMatrixDrawer(useResizableDrawer)', purpose: '实例×类型热力矩阵抽屉宽度记忆' },
+  { key: 'infra.locator.auditDrawer.width.v1', usedBy: 'AdoptionAuditDrawer(useResizableDrawer)', purpose: '跨源与孤儿审计抽屉宽度记忆' },
+  { key: 'infra.sources.overviewCollapsed.v1', usedBy: 'SourcesPage(useChromeCollapse)', purpose: '接入与规则页读数带收起状态' },
 ];

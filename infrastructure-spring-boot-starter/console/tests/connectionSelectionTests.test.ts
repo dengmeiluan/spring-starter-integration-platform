@@ -292,16 +292,17 @@ test('resolves the selected option back to the exact backend template key', () =
 // @ts-expect-error Node's native TypeScript test runner requires the explicit extension.
 
 test('selectOptions maps values with optional labeler', () => {
+  // 2026-11-21 视觉小刀随迁：option 补原生 title（=label 全值），窄下拉截断可悬停看全
   assert.deepEqual(selectOptions(['a', 'b']), [
-    { label: 'a', value: 'a' },
-    { label: 'b', value: 'b' },
+    { label: 'a', value: 'a', title: 'a' },
+    { label: 'b', value: 'b', title: 'b' },
   ]);
-  assert.deepEqual(selectOptions(['a'], (v) => v.toUpperCase()), [{ label: 'A', value: 'a' }]);
+  assert.deepEqual(selectOptions(['a'], (v) => v.toUpperCase()), [{ label: 'A', value: 'a', title: 'A' }]);
 });
 
 test('facetSelectOptions shows server counts when present, falls back to enum', () => {
-  assert.deepEqual(facetSelectOptions({ x: 2 }, ['y']), [{ label: 'x (2)', value: 'x' }]);
-  assert.deepEqual(facetSelectOptions(undefined, ['y']), [{ label: 'y', value: 'y' }]);
+  assert.deepEqual(facetSelectOptions({ x: 2 }, ['y']), [{ label: 'x (2)', value: 'x', title: 'x (2)' }]);
+  assert.deepEqual(facetSelectOptions(undefined, ['y']), [{ label: 'y', value: 'y', title: 'y' }]);
 });
 
 test('color helpers map statuses to antd tones', () => {

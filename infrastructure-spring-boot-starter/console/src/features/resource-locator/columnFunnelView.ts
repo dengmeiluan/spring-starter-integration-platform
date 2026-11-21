@@ -7,8 +7,11 @@
  * 数据源口径（诚实原则，不装全量）：
  * - resourceType / productType / structureStatus 优先消费 REST catalog-stats
  *   （后端 GROUP BY 一次产出的全量值分布，不受当前筛选影响）；
- * - environments 没有逐列分布端点（CatalogStats 无该维），恒为「基于当前页」客户端聚合；
- * - catalog-stats 未返回/加载失败时，三列同样降级当前页聚合，面板标注同步降级。
+ * - environments：2026-11-21 波7 后端补了 environmentCounts 全量维（逻辑组表
+ *   string_to_array 聚合，失败降级 null）——在场时切全量口径并标注「全量」，
+ *   缺席/null 时降级「基于当前页」客户端聚合（页面层装配为权威口径，本文件
+ *   只提供聚合原语 aggregateArrayFieldDistribution，两态选择在页面层）；
+ * - catalog-stats 未返回/加载失败时，各列同样降级当前页聚合，面板标注同步降级。
  */
 import { connectionEnvironmentLabel, isProductionEnvironment } from '../connections/connectionCapabilities';
 import { productFamilyTone } from '../connections/connectionPagePresentation';

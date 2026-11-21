@@ -1,0 +1,340 @@
+// 资源分布可视化三件套（2026-11-21 波7 K5，用户令「聚合识别做到极致」）的 spec。
+//
+// 覆盖：
+// ① 规模直方图桶归一（固定桶序重排 / 缺席→null 诚实 / 非法行剔除 / 同桶合并 /
+//    share+barPercent 归一 / 未知桶缀尾）；
+// ② 矩阵 pivot（稀疏 cells→行列矩阵+双侧合计+排序 / 非法格剔除 / 枢轴不变量）；
+// ③ 矩阵格 tone 分档阈值（空/低/中/高）；
+// ④ 跨源收养视图模型（单源组过滤 / sourceCount 排序 / memberTotal / provider 徽标 tone）；
+// ⑤ 孤儿 tone 判定（FAILED 或活跃资源>0 = error，否则 warning）；
+// ⑥ 缺席降级判定三件（histogram/matrix/audit）；
+// ⑦ 页面与组件接线的源码契约锁（环境列漏斗全量升级 / 规模条隐藏纪律 / 工具栏
+//    两入口 / 点格回写主筛选 / 表结构 panelCellTone 分层 / 抽屉诚实空态与 truncated
+//    标注 / SourcesPage 收起接线 / prefsKeys 新键登记）——node:test 无浏览器环境，
+//    按本仓惯例（configCenterDrawerContract 判例）锁源码文本，一律 stripComments。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { register } from 'node:module';
+import { stripComments } from './helpers/sourceText.ts';
+
+// resourceDistributionView.ts 运行时引 connectionPagePresentation（vite 风格无扩展名
+// 模块）——测试进程内补解析（resourceLocatorColumnFunnel.test.ts 同款判例）。
+register('./helpers/ts-extension-resolver.mjs', import.meta.url);
+const {
+  MEMBER_HISTOGRAM_BUCKET_ORDER,
+  adoptionAuditAbsent,
+  adoptionGroupViews,
+  instanceTypeMatrixAbsent,
+  matrixCellTone,
+  memberHistogramAbsent,
+  normalizeMemberHistogram,
+  orphanSuspectTone,
+  pivotInstanceTypeMatrix,
+} = await import('../src/features/resource-locator/resourceDistributionView.ts');
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const read = (rel: string) => stripComments(
+  fs.readFileSync(path.resolve(here, rel), 'utf8'),
+);
+const locatorPage = read('../src/pages/ResourceLocatorPage.tsx');
+const drawersTsx = read('../src/features/resource-locator/ResourceDistributionDrawers.tsx');
+const apiSource = read('../src/api/infrastructure.ts');
+const sourcesPage = read('../src/pages/SourcesPage.tsx');
+const prefsKeys = read('../src/features/prefsKeys.ts');
+
+/* ═══ ① 规模直方图桶归一 ═══ */
+
+test('normalizeMemberHistogram：缺席（undefined/null/空数组）→ null，memberHistogramAbsent 同判', () => {
+  assert.equal(normalizeMemberHistogram(undefined), null);
+  assert.equal(normalizeMemberHistogram(null), null);
+  assert.equal(normalizeMemberHistogram([]), null);
+  assert.equal(memberHistogramAbsent({ logicalCount: 1, physicalCount: 1, typeCounts: [], structureCounts: [], productTypeCounts: [] }), true);
+  assert.equal(memberHistogramAbsent(null), true, 'stats 整体缺席同样算缺席');
+});
+
+test('normalizeMemberHistogram：后端乱序输入按固定桶序重排（对数桶可读序不依赖后端排序）', () => {
+  const buckets = normalizeMemberHistogram([
+    { label: '257+', groupCount: 3, memberSum: 900 },
+    { label: '1', groupCount: 50, memberSum: 50 },
+    { label: '5-16', groupCount: 20, memberSum: 150 },
+    { label: '2-4', groupCount: 30, memberSum: 90 },
+    { label: '17-64', groupCount: 10, memberSum: 300 },
+    { label: '65-256', groupCount: 5, memberSum: 500 },
+  ])!;
+  assert.deepEqual(buckets.map((bucket) => bucket.key), [...MEMBER_HISTOGRAM_BUCKET_ORDER]);
+});
+
+test('normalizeMemberHistogram：share 按 total、barPercent 按最大值（最长满格、下限 2% 防零宽）', () => {
+  const buckets = normalizeMemberHistogram([
+    { label: '1', groupCount: 100, memberSum: 100 },
+    { label: '2-4', groupCount: 50, memberSum: 150 },
+    { label: '257+', groupCount: 1, memberSum: 300 },
+  ])!;
+  const byKey = new Map(buckets.map((bucket) => [bucket.key, bucket]));
+  assert.equal(byKey.get('1')!.barPercent, 100, '最长桶满格');
+  assert.equal(byKey.get('2-4')!.barPercent, 50);
+  assert.equal(byKey.get('257+')!.barPercent, 2, '1/100 按下限钳到 2% 防零宽');
+  assert.equal(byKey.get('1')!.share, 100 / 151, 'share 分母是全桶组数合计');
+  assert.equal(byKey.get('257+')!.share, 1 / 151);
+});
+
+test('normalizeMemberHistogram：非法行剔除（空标签/负计数）、同桶重复合并（累加不覆盖）', () => {
+  const buckets = normalizeMemberHistogram([
+    { label: '  ', groupCount: 9, memberSum: 9 },
+    { label: '1', groupCount: -5, memberSum: 0 },
+    { label: '1', groupCount: 10, memberSum: 10 },
+    { label: '1', groupCount: 5, memberSum: 5 },
+  ])!;
+  assert.equal(buckets.length, 1, '空标签与负计数行不得成为桶');
+  assert.equal(buckets[0].groupCount, 15, '同桶重复必须累加（覆盖会静默丢组）');
+  assert.equal(buckets[0].memberSum, 15);
+});
+
+test('normalizeMemberHistogram：后端自定义桶按到达序缀尾（未知桶不丢）', () => {
+  const buckets = normalizeMemberHistogram([
+    { label: '2-4', groupCount: 2, memberSum: 6 },
+    { label: 'custom-x', groupCount: 1, memberSum: 1 },
+    { label: '1', groupCount: 4, memberSum: 4 },
+  ])!;
+  assert.deepEqual(buckets.map((bucket) => bucket.key), ['1', '2-4', 'custom-x']);
+});
+
+/* ═══ ② 矩阵 pivot ═══ */
+
+test('pivotInstanceTypeMatrix：稀疏 cells → 行=实例/列=类型，双侧合计与 grandTotal 枢轴不变量', () => {
+  const view = pivotInstanceTypeMatrix([
+    { instanceId: 'i1', instanceName: 'MySQL-A', resourceType: 'TABLE', count: 10 },
+    { instanceId: 'i1', instanceName: 'MySQL-A', resourceType: 'DATABASE', count: 2 },
+    { instanceId: 'i2', instanceName: 'Kafka-B', resourceType: 'TOPIC', count: 7 },
+  ]);
+  assert.equal(view.rows.length, 2);
+  assert.equal(view.types.length, 3);
+  assert.equal(view.grandTotal, 19);
+  // 行按合计降序：MySQL-A(12) 在前
+  assert.equal(view.rows[0].instanceName, 'MySQL-A');
+  assert.equal(view.rows[0].total, 12);
+  // 列按合计降序：TABLE(10) > TOPIC(7) > DATABASE(2)
+  assert.deepEqual(view.types.map((type) => type.resourceType), ['TABLE', 'TOPIC', 'DATABASE']);
+  // 枢轴不变量：行合计和 = 列合计和 = grandTotal
+  assert.equal(view.types.reduce((sum, type) => sum + type.total, 0), view.grandTotal);
+  // 缺格=0 的稀疏语义：Kafka-B 行没有 TABLE 格
+  assert.equal(view.rows[1].cells['TABLE'] ?? 0, 0);
+});
+
+test('pivotInstanceTypeMatrix：同合计按名字典序稳定；instanceName 缺席回退 instanceId', () => {
+  const view = pivotInstanceTypeMatrix([
+    { instanceId: 'b', instanceName: '', resourceType: 'TABLE', count: 5 },
+    { instanceId: 'a', instanceName: '', resourceType: 'TABLE', count: 5 },
+  ]);
+  assert.deepEqual(view.rows.map((row) => row.instanceName), ['a', 'b'], '同合计按名字典序，空名回退 id');
+});
+
+test('pivotInstanceTypeMatrix：非法格剔除（空 id/type、非正计数）；null/空 → 空视图 + absent 判定', () => {
+  assert.deepEqual(pivotInstanceTypeMatrix(null), { rows: [], types: [], grandTotal: 0 });
+  assert.equal(pivotInstanceTypeMatrix([]).rows.length, 0);
+  const view = pivotInstanceTypeMatrix([
+    { instanceId: '', instanceName: 'x', resourceType: 'TABLE', count: 5 },
+    { instanceId: 'i1', instanceName: 'x', resourceType: ' ', count: 5 },
+    { instanceId: 'i1', instanceName: 'x', resourceType: 'TABLE', count: 0 },
+  ]);
+  assert.equal(view.rows.length, 0, '三类非法格都不得进矩阵');
+  assert.equal(instanceTypeMatrixAbsent(null), true);
+  assert.equal(instanceTypeMatrixAbsent({ cells: [], instanceCount: 0, typeCount: 0, generatedAtEpochMs: 0 }), true);
+  assert.equal(instanceTypeMatrixAbsent({ cells: [{ instanceId: 'i', instanceName: 'n', resourceType: 'TABLE', count: 1 }], instanceCount: 1, typeCount: 1, generatedAtEpochMs: 0 }), false);
+});
+
+/* ═══ ③ 矩阵格 tone 分档 ═══ */
+
+test('matrixCellTone：空/低(<25%)/中(25–60%)/高(≥60%) 相对全矩阵最大格分档', () => {
+  assert.equal(matrixCellTone(0, 100), 'empty');
+  assert.equal(matrixCellTone(5, 0), 'empty', '空分布没有档位可言');
+  assert.equal(matrixCellTone(10, 100), 'low');
+  assert.equal(matrixCellTone(24, 100), 'low');
+  assert.equal(matrixCellTone(25, 100), 'mid');
+  assert.equal(matrixCellTone(59, 100), 'mid');
+  assert.equal(matrixCellTone(60, 100), 'high');
+  assert.equal(matrixCellTone(100, 100), 'high');
+});
+
+/* ═══ ④ 跨源收养视图模型 ═══ */
+
+test('adoptionGroupViews：单源组过滤（跨源才留）、sourceCount 降序、memberTotal 合计', () => {
+  const groups = adoptionGroupViews([
+    {
+      logicalKey: 'k1', displayName: '订单表',
+      sources: [
+        { sourceKey: 's1', providerType: 'NACOS', environment: 'uat', memberCount: 3, lastSeenAtEpochMs: 1 },
+      ],
+    },
+    {
+      logicalKey: 'k2', displayName: 'alpha',
+      sources: [
+        { sourceKey: 's1', providerType: 'NACOS', environment: 'uat', memberCount: 2, lastSeenAtEpochMs: 1 },
+        { sourceKey: 's2', providerType: 'ALIYUN', environment: 'prod', memberCount: 5, lastSeenAtEpochMs: 2 },
+      ],
+    },
+    {
+      logicalKey: 'k3', displayName: 'beta',
+      sources: [
+        { sourceKey: 'a', providerType: 'SELF_HOSTED', environment: 'qa', memberCount: 1, lastSeenAtEpochMs: 0 },
+        { sourceKey: 'b', providerType: 'NACOS', environment: 'uat', memberCount: 1, lastSeenAtEpochMs: 0 },
+        { sourceKey: 'c', providerType: 'ALIYUN', environment: 'uat', memberCount: 1, lastSeenAtEpochMs: 0 },
+      ],
+    },
+  ]);
+  assert.deepEqual(groups.map((group) => group.displayName), ['beta', 'alpha'], 'k1 单源被过滤，其余按 sourceCount 降序');
+  assert.equal(groups[0].sourceCount, 3);
+  assert.equal(groups[1].memberTotal, 7);
+  // provider 徽标 tone 与 productFamilyTone 同源（同 providerType 恒同色）
+  assert.equal(groups[1].sources[0].tone, groups[0].sources[1].tone, 'NACOS 两处同 tone');
+});
+
+test('adoptionGroupViews：displayName 缺席回退 logicalKey（不渲染空标题）；null/空入参安全', () => {
+  const groups = adoptionGroupViews([
+    {
+      logicalKey: 'raw-key', displayName: '',
+      sources: [
+        { sourceKey: 's1', providerType: 'NACOS', environment: 'uat', memberCount: 1, lastSeenAtEpochMs: 0 },
+        { sourceKey: 's2', providerType: 'ALIYUN', environment: 'uat', memberCount: 1, lastSeenAtEpochMs: 0 },
+      ],
+    },
+  ]);
+  assert.equal(groups[0].displayName, 'raw-key');
+  assert.deepEqual(adoptionGroupViews(null), []);
+  assert.deepEqual(adoptionGroupViews(undefined), []);
+});
+
+/* ═══ ⑤ 孤儿 tone 判定 ═══ */
+
+test('orphanSuspectTone：FAILED 或仍有活跃资源 = error（要人管），否则 warning', () => {
+  assert.equal(orphanSuspectTone({ sourceKey: 's', providerType: 'NACOS', scanStatus: 'FAILED', activeResources: 0, lastScanAtEpochMs: null }), 'error');
+  assert.equal(orphanSuspectTone({ sourceKey: 's', providerType: 'NACOS', scanStatus: 'PARTIAL', activeResources: 12, lastScanAtEpochMs: 1 }), 'error', '源失联但资源仍活跃是最高优先级');
+  assert.equal(orphanSuspectTone({ sourceKey: 's', providerType: 'NACOS', scanStatus: 'PARTIAL', activeResources: 0, lastScanAtEpochMs: 1 }), 'warning');
+  assert.equal(orphanSuspectTone({ sourceKey: 's', providerType: 'NACOS', scanStatus: null, activeResources: 0, lastScanAtEpochMs: null }), 'warning');
+});
+
+test('adoptionAuditAbsent：null/undefined=缺席；空载荷不缺席（那是「无跨源无孤儿」的结论）', () => {
+  assert.equal(adoptionAuditAbsent(null), true);
+  assert.equal(adoptionAuditAbsent(undefined), true);
+  assert.equal(adoptionAuditAbsent({ adoptedGroups: [], orphanSuspects: [], truncated: false, generatedAtEpochMs: 0 }), false);
+});
+
+/* ═══ ⑦ 页面与组件接线契约锁（源码文本，stripComments 后） ═══ */
+
+test('契约①：环境列漏斗升级——environmentCounts 在场切 catalog-stats 全量口径，缺席/null 维持当前页聚合', () => {
+  assert.match(
+    locatorPage,
+    /const environmentRows = catalogStats\?\.environmentCounts\?\.length/,
+    '环境列必须优先消费后端 environmentCounts 全量分布',
+  );
+  assert.match(
+    locatorPage,
+    /catalogStats\.environmentCounts\.map\(\(item\) => \(\{ value: item\.value, count: item\.count \}\)\), scope: 'catalog-stats' as const/,
+    '在场时 scope 必须标 catalog-stats（全量徽标由 ColumnFunnel 面板口径标注承载）',
+  );
+  assert.match(
+    locatorPage,
+    /: \{ rows: pageRows\(\(row\) => row\.environments \?\? \[\]\), scope: 'current-page' as const \}/,
+    '缺席/null 必须回退当前页聚合并标 current-page（不得冒充全量）',
+  );
+});
+
+test('契约②：规模分布横条——挂载在读数带收起条件内，缺席整区隐藏（memberHistogram 归一 null 不渲染）', () => {
+  assert.match(locatorPage, /const memberHistogramBuckets = useMemo\(/);
+  assert.match(locatorPage, /normalizeMemberHistogram\(catalogStats\?\.memberHistogram\)/);
+  assert.match(
+    locatorPage,
+    /memberHistogramBuckets \? <MemberHistogramStrip buckets=\{memberHistogramBuckets\} \/> : null/,
+    '缺席=隐藏（不是占位文案）——与契约⑧「没有全量就不装」同一诚实纪律',
+  );
+  assert.match(drawersTsx, /infra-heading-coverage-track/, '横条轨道必须复用 coverage 胶囊轨道类（零新增 CSS）');
+  assert.match(drawersTsx, /infra-heading-coverage-fill/);
+});
+
+test('契约③：工具栏两入口 + 两抽屉挂载（懒加载，不动 URL 参数族）', () => {
+  assert.match(locatorPage, /onClick=\{\(\) => setMatrixOpen\(true\)\}/, '「分布」入口缺失');
+  assert.match(locatorPage, /onClick=\{\(\) => setAuditOpen\(true\)\}/, '「跨源与孤儿」入口缺失');
+  assert.match(locatorPage, /<InstanceTypeMatrixDrawer/);
+  assert.match(locatorPage, /<AdoptionAuditDrawer/);
+  assert.match(locatorPage, /getInstanceTypeMatrix\(\)/);
+  assert.match(locatorPage, /getAdoptionAudit\(\)/);
+  // 懒加载纪律：抽屉打开才发请求（关闭态零请求），失败置 null 走诚实空态
+  assert.match(locatorPage, /if \(!matrixOpen\) return;/);
+  assert.match(locatorPage, /if \(!auditOpen\) return;/);
+  // URL 参数族零改动：LOCATOR_URL_KEYS 不因新入口扩键
+  const urlKeys = locatorPage.match(/const LOCATOR_URL_KEYS = \[([\s\S]*?)\];/);
+  assert.ok(urlKeys, 'LOCATOR_URL_KEYS 应存在');
+  assert.doesNotMatch(urlKeys[1], /matrix|audit|drawer/i, '新入口不得私扩 URL 键（pageContract URL 参数族契约）');
+});
+
+test('契约④：矩阵点格回写主表资源类型筛选（updateFilter 单口 + hint），审计点组走 applyKeyword', () => {
+  assert.match(
+    locatorPage,
+    /updateFilter\('resourceTypes', \[resourceType\] as InfrastructureResourceQuery\['resourceTypes'\]\)/,
+    '点格必须回写主筛选单口（与列漏斗/更多筛选同状态源）',
+  );
+  assert.match(locatorPage, /已按类型筛选：\$\{resourceTypeLabel\(resourceType\)\}/, '回写后必须给「已按类型筛选」hint');
+  assert.match(locatorPage, /onPickGroup=\{\(displayName: string\) => \{/);
+  assert.match(locatorPage, /applyKeyword\(displayName\)/, '点跨源组按 displayName 检索（applyKeyword 单口）');
+});
+
+test('契约⑤：抽屉形态——useResizableDrawer 既有形态 + truncated 诚实标注 + 缺席空态', () => {
+  assert.match(drawersTsx, /useResizableDrawer\('infra\.locator\.matrixDrawer\.width\.v1'\)/);
+  assert.match(drawersTsx, /useResizableDrawer\('infra\.locator\.auditDrawer\.width\.v1'\)/);
+  assert.match(drawersTsx, /infra-drawer-resize-handle/);
+  assert.match(drawersTsx, /aria-label="拖拽调整抽屉宽度，双击恢复默认"/);
+  // truncated 不得装全量
+  assert.match(drawersTsx, /audit\.truncated \? \(/);
+  assert.match(drawersTsx, /结果已截断/);
+  // 缺席诚实空态（旧后端无端点）
+  assert.match(drawersTsx, /后端未提供实例×类型聚合/);
+  assert.match(drawersTsx, /后端未提供跨源审计/);
+  // 孤儿 hint 与活跃读数
+  assert.match(drawersTsx, /源失联但资源仍活跃/);
+  assert.match(drawersTsx, /orphan\.activeResources\.toLocaleString\(\)/);
+  // 矩阵克隆 HealthHeatGrid 形态：行=实例 title 全名、点格计数>0 才可点
+  assert.match(drawersTsx, /className="infra-health-grid-row"/);
+  assert.match(drawersTsx, /title=\{row\.instanceName\}/);
+  assert.match(drawersTsx, /count > 0 && onPickType\(type\.resourceType\)/);
+});
+
+test('契约⑥：表结构表格视图接 panelCellTone 分层——主键 strong 对齐预览 infra-tag-key 语言', () => {
+  // 主键集合与预览同源推导（索引 primary 成员）
+  assert.match(locatorPage, /const structurePrimaryKeyNames = new Set<string>\(\);/);
+  assert.match(locatorPage, /structurePrimaryKeyNames\.has\(record\.name\) \? 'strong' : 'plain'/);
+  // 类型 muted + 长度 numeric 双档
+  assert.match(locatorPage, /panelCellStyle\('muted'\)\}>\{value \|\| '-'\}<\/Typography\.Text>/);
+  assert.match(locatorPage, /panelCellStyle\('numeric'\)\}>\{`\(\$\{record\.length\}\)`\}/);
+  // 占位/可空/备注走 panelCellTone 双判据
+  assert.match(locatorPage, /panelCellTone\('可空', text\)/);
+  assert.match(locatorPage, /panelCellTone\('备注', text\)/);
+  // 索引表主键 strong（预览 infra-tag-key 同一强调语言）
+  assert.match(locatorPage, /record\.primary \? 'strong' : panelCellTone\('类型', text\)/);
+  // 结构变体 Select 检索增强（长选项不被触发器宽度截断）
+  assert.match(locatorPage, /popupMatchSelectWidth=\{false\}\s*\n\s*showSearch\s*\n\s*optionFilterProp="label"/);
+});
+
+test('契约⑦：api 三端点路径与可缺省类型（旧后端缺席=undefined 的诚实契约）', () => {
+  assert.match(apiSource, /environmentCounts\?: Array<\{ value: string; count: number \}> \| null/, 'CatalogStats 未声明 environmentCounts（可缺省+null 双语义）');
+  assert.match(apiSource, /memberHistogram\?: Array<\{ label: string; groupCount: number; memberSum: number \}>/);
+  assert.match(apiSource, /'\/infrastructure\/resource-locator\/instance-type-matrix'/);
+  assert.match(apiSource, /'\/infrastructure\/resource-locator\/adoption-audit'/);
+  assert.match(apiSource, /truncated: boolean/, 'adoption-audit 必须带 truncated（截断标注的事实源）');
+});
+
+test('契约⑧：SourcesPage 读数带收起接 useChromeCollapse，新键登记 prefsKeys', () => {
+  assert.match(sourcesPage, /useChromeCollapse\('infra\.sources\.overviewCollapsed\.v1'\)/);
+  assert.match(sourcesPage, /aria-expanded=\{!overviewCollapsed\}/);
+  assert.match(sourcesPage, /overviewCollapsed \? '展开概览' : '收起概览'/);
+  // 三新键入册（prefsAllowlist 双向对账的事实源）
+  for (const key of [
+    'infra.locator.matrixDrawer.width.v1',
+    'infra.locator.auditDrawer.width.v1',
+    'infra.sources.overviewCollapsed.v1',
+  ]) {
+    assert.ok(prefsKeys.includes(key), `prefsKeys 未登记 ${key}`);
+  }
+});

@@ -215,6 +215,10 @@ public class McpKeyService {
         // 2026-11-20：凭据口径（四档）。校验在配额/落库之前——口径是凭据边界，
         // 拼错值静默落成默认 full 等于把「最宽档」发给以为自己在收紧的签发人。
         McpCredentialScope credentialScope = requireCredentialScope(request.getCredentialScope());
+        // 2026-11-21：字段白名单与命名空间作用域，同判例——校验先于配额/落库，
+        // 非法字段（未知键/密码类）必须 400 而不是静默落库成「部分生效」。
+        List<String> fieldAllowlist = requireFieldAllowlist(request.getFieldAllowlist());
+        List<String> namespaces = requireNamespaces(request.getNamespaces());
 
         int rpm = request.getRequestsPerMinute() == null
                 ? Math.min(60, targetRole.getRequestsPerMinute())
@@ -244,6 +248,8 @@ public class McpKeyService {
         record.setAllowedTools(allowedTools);
         record.setPermissions(permissions);
         record.setCredentialScope(credentialScope.wireName());
+        record.setFieldAllowlist(fieldAllowlist);
+        record.setNamespaces(namespaces);
         record.setRequestsPerMinute(rpm);
         record.setDailyQuota(daily);
         record.setMonthlyQuota(monthly);
@@ -253,7 +259,8 @@ public class McpKeyService {
 
         // 先记账再落库：签发本身也要在 auditLog 里留下「谁发的」，一次写入写完
         // 2026-11-20 G4：create 条目带签出档——「什么时候发了一把什么口径的 key」是追问的起点
-        appendAudit(record, "create", caller, now, credentialScope.wireName());
+        appendAudit(record, "create", caller, now,
+                policySnapshot(credentialScope.wireName(), fieldAllowlist, namespaces));
         store.create(record);
         audit(caller, "key.create", true, "id=" + record.getId() + " owner=" + owner);
         return new Issued(record, secret);
@@ -271,6 +278,11 @@ public class McpKeyService {
         // 2026-11-20 G4：改前口径必须在任何改动之前取走——update 条目要记「改前→改后」，
         // 只记改后无法回答「口径是什么时候从哪档变过来的」
         String scopeBefore = McpCredentialScope.ofStored(record.getCredentialScope()).wireName();
+        // 2026-11-21：字段白名单/命名空间的改前值同判例（快照先取，改后值落库前再拼）
+        List<String> fieldsBefore = record.getFieldAllowlist() == null
+                ? null : new ArrayList<String>(record.getFieldAllowlist());
+        List<String> namespacesBefore = record.getNamespaces() == null
+                ? null : new ArrayList<String>(record.getNamespaces());
 
         McpKeyRole role = McpKeyRole.parse(record.getRole());
         if (role == null) {
@@ -290,6 +302,14 @@ public class McpKeyService {
         if (StringUtils.hasText(request.getCredentialScope())) {
             record.setCredentialScope(requireCredentialScope(request.getCredentialScope()).wireName());
         }
+        // 2026-11-21：字段白名单/命名空间同款「null = 不改」；传空清单/全空白 = 清空
+        // （归一后为空 → 落 null = 不限制），与配额「给了就校验」同判例。
+        if (request.getFieldAllowlist() != null) {
+            record.setFieldAllowlist(requireFieldAllowlist(request.getFieldAllowlist()));
+        }
+        if (request.getNamespaces() != null) {
+            record.setNamespaces(requireNamespaces(request.getNamespaces()));
+        }
         if (request.getRequestsPerMinute() != null) {
             record.setRequestsPerMinute((int) clampQuota("requestsPerMinute",
                     request.getRequestsPerMinute().longValue(), role.getRequestsPerMinute(), role));
@@ -307,7 +327,9 @@ public class McpKeyService {
         }
 
         appendAudit(record, "update", caller, now,
-                scopeBefore + "->" + McpCredentialScope.ofStored(record.getCredentialScope()).wireName());
+                policySnapshot(scopeBefore, fieldsBefore, namespacesBefore) + "->"
+                        + policySnapshot(McpCredentialScope.ofStored(record.getCredentialScope()).wireName(),
+                        record.getFieldAllowlist(), record.getNamespaces()));
         store.update(record);
         audit(caller, "key.update", true, "id=" + record.getId());
         return record;
@@ -331,7 +353,8 @@ public class McpKeyService {
 
         // 2026-11-20 G4：rotate 明记「口径保留」——轮换换凭据不换边界，留档要说得出来
         appendAudit(record, "rotate", caller, now,
-                McpCredentialScope.ofStored(record.getCredentialScope()).wireName() + "(轮换保留)");
+                policySnapshot(McpCredentialScope.ofStored(record.getCredentialScope()).wireName(),
+                        record.getFieldAllowlist(), record.getNamespaces()) + "(轮换保留)");
         store.update(record);
         audit(caller, "key.rotate", true, "id=" + record.getId());
         return new Issued(record, secret);
@@ -352,6 +375,26 @@ public class McpKeyService {
         store.update(revoked);
         audit(caller, "key.revoke", true, "id=" + revoked.getId());
         return revoked;
+    }
+
+    /**
+     * 口径试算（2026-11-21，POST /keys/scope-preview 的数据面）：对**全合成 fixture**
+     * 跑一遍与签发完全相同的校验（同一组 require* 助手）与同一套裁剪代码
+     * （{@link McpCredentialPolicy#applyTo} + {@code ConfigSecretMasker} 字段感知
+     * overload），输出「前/后对照 + 逐字段裁决」。
+     *
+     * <p><b>为什么不读真实目录</b>：试算的读者是「还没签发的人」，让他看真实连接
+     * 等于在门禁之外先开了一扇展示窗；而合成 fixture 对同一入参产出确定性结果，
+     * 也让前后对照可以被断言（读真实数据则每次刷新都可能变）。
+     */
+    public McpKeyScopePreview previewScope(McpKeySpec spec) {
+        McpKeySpec request = spec == null ? new McpKeySpec() : spec;
+        // 校验同签发：非法口径/字段/命名空间在试算里就必须 400——
+        // 否则「试算通过、签发被拒」两套口径互相打脸。
+        McpCredentialScope scope = requireCredentialScope(request.getCredentialScope());
+        List<String> fieldAllowlist = requireFieldAllowlist(request.getFieldAllowlist());
+        List<String> namespaces = requireNamespaces(request.getNamespaces());
+        return McpKeyScopePreview.simulate(scope, fieldAllowlist, namespaces);
     }
 
     // ───────────────────────── 读面 ─────────────────────────
@@ -1064,6 +1107,80 @@ public class McpKeyService {
         return parsed;
     }
 
+    /**
+     * 字段白名单严格校验（2026-11-21）：null/空 = 不限制（落 null）；每一项必须
+     * ∈ {@link McpKeyFieldCatalog} 合法全集且非密码类——密码类字段（password/
+     * secretKey/token 等）任何档都不可见，收进 allowlist 等于让签发人以为密码
+     * 可见性被精确控制了，必须当场 400（报文风格与 {@link #requireCredentialScope} 同款）。
+     *
+     * @return 归一后的清单（去空去重、顺序保留）；归一后为空 → null（不限制）
+     */
+    private static List<String> requireFieldAllowlist(List<String> requested) {
+        if (requested == null) {
+            return null;
+        }
+        List<String> normalized = McpKeySpec.normalize(requested);
+        if (normalized.isEmpty()) {
+            return null;
+        }
+        for (String field : normalized) {
+            if (McpKeyFieldCatalog.isSecretField(field)) {
+                throw McpKeyException.invalidRequest("fieldAllowlist 含密码类字段 \"" + field
+                        + "\"：密码类字段任何口径都不可见（用户诉求：最多查到连接串/账号，"
+                        + "暂时不提供密码）；合法字段是 "
+                        + McpKeyFieldCatalog.describeAllFields());
+            }
+            if (!McpKeyFieldCatalog.isAllowableField(field)) {
+                throw McpKeyException.invalidRequest("fieldAllowlist 字段 \"" + field
+                        + "\" 无法识别：合法字段是 " + McpKeyFieldCatalog.describeAllFields()
+                        + "（留空 = 不限制；密码类字段不可选）");
+            }
+        }
+        return normalized;
+    }
+
+    /**
+     * 命名空间作用域校验（2026-11-21）：null/空 = 不限制；非空时每项必须是
+     * 非空白串（空白项 400 而不是静默丢弃——「以为圈了 ns-a、实际圈了个空串」
+     * 是作用域错觉）。去重去空格、顺序保留。
+     *
+     * @return 归一后的清单；归一后为空 → null（不限制）
+     */
+    private static List<String> requireNamespaces(List<String> requested) {
+        if (requested == null) {
+            return null;
+        }
+        List<String> normalized = new ArrayList<String>();
+        for (String item : requested) {
+            if (item == null || item.trim().isEmpty()) {
+                throw McpKeyException.invalidRequest("namespaces 含空白项：每一项都必须是"
+                        + "非空白的 namespaceId（留空清单 = 不限制）");
+            }
+            String trimmed = item.trim();
+            if (!normalized.contains(trimmed)) {
+                normalized.add(trimmed);
+            }
+        }
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    /**
+     * 审计快照串（2026-11-21）：「档位 [+ fields=[..]] [+ ns=[..]]」——仍是
+     * 一个扁平字符串（不新造容器，判例同 credentialScope 快照）；未设置的字段
+     * 不拼进去，既有条目（如 {@code full->meta}）形态零变化。
+     */
+    private static String policySnapshot(String scopeWireName,
+                                         List<String> fieldAllowlist, List<String> namespaces) {
+        StringBuilder snapshot = new StringBuilder(scopeWireName);
+        if (fieldAllowlist != null && !fieldAllowlist.isEmpty()) {
+            snapshot.append(" fields=").append(fieldAllowlist);
+        }
+        if (namespaces != null && !namespaces.isEmpty()) {
+            snapshot.append(" ns=").append(namespaces);
+        }
+        return snapshot.toString();
+    }
+
     /** 权限串：只收 infra:*，且（非 manage-all 时）不得超出签发人自己拥有的集合。 */
     private List<String> normalizePermissions(Caller caller, List<String> requested) {
         if (requested == null) {
@@ -1176,6 +1293,8 @@ public class McpKeyService {
      * <p>2026-11-20 G4 起 {@code credentialScope} 携带口径事实，仍是一个扁平字符串键
      * （不新造容器）：create 记签出档、update 记「改前-&gt;改后」、rotate 记
      * 「档(轮换保留)」；revoke 不动口径，传 null 即维持既有条目形状。
+     * 2026-11-21 起快照串可追加 {@code fields=[..]} / {@code ns=[..]} 摘要
+     * （未设置不拼，见 {@link #policySnapshot}）。
      */
     private void appendAudit(McpKeyRecord record, String action, Caller caller, long now,
                              String credentialScope) {

@@ -1121,3 +1121,68 @@ memo 复活。
 6. 产线端到端:headless `node "C:\Program Files\ZCode\resources\glm\zcode.cjs" -p "调
    infrastructure 的 infra_session 报 name/credentialScope"`;有受限档产线 key 则加验
    密码不透(endpoint-account 档 detailFields 空/配置内容打码)。
+
+### 波7 [用户令「全部做完全部升级/细粒度口径/资源中心极致/板块打通/支持更多客户端」] 五斥候+十二工蚁五子波+兵蚁两P3 — ✅(2026-11-21)
+
+- **战法**:五路斥候并行(配置写路径/凭据升维/资源数据面/视觉残面/搜索打通,全部带 file:line 证据)
+  →十二工蚁五子波(**Java 工蚁串行占 mvn 防共享 target 撞车**,前端/CLI 并行)→兵蚁终审(无P0/P1/P2,
+  2×P3 Lead 顺手修)→Lead 收尾五刀+视觉审计甄别。
+- **R152 [配置中心] 写路径四步走全栈(K1+K2F)**:NacosDataPlaneClient.publishConfig(casMd5 乐观锁,
+  "false"→PUBLISH_CONFLICT/400→CAS 不支持 fail-closed 不裸发)+Service.publish(baseMd5 前置比对→
+  生产命名空间默认拒[allow-publish-production 开关])+REST POST /publish(双权 infra:config:view+write
+  /审计 digest 摘要 content 绝不进任何账)+GET /config **ETag 取码通道**(打码内容 md5≠原文 md5→发布
+  恒冲突=fail-closed「没看到全文不许覆盖写」判例,三处注释钉住);前端 ConfigEditDrawer 四步(草稿仅
+  组件内存不落盘[口令不进 sessionStorage 裁决]/校验门 error 阻断/diff 预览/受控确认+409 冲突态
+  「重新拉取远端」草稿保留)+行菜单 5→7(编辑内容权限门+用 MCP 查询);request.ts opt-in rawResponse
+  透传(ETag 头在信封解包后必丢的基建缺口)。
+- **R153 [凭据口径] 字段级 allowlist+ns 作用域+试算面板全链(K3+K7+K8 出口)**:McpKeyFieldCatalog
+  (23 键三族,parser safeFields 实测并集,密码类 400 拒绝——「以为控制了实际静默忽略」比报错更险)
+  +McpCredentialPolicy(交集只收不放/两摘要按族归零/endpoint-account+[url] 即「只给连接串不给账号」
+  =用户原话直达)+JdbcStore 两列(小写化 ALTER 判例)+scope-preview REST(全合成 fixture 复用同一
+  applyTo/mask 代码,绝不读真实目录=签发人的 reveal 甲骨风险封死);invoker 四出口+连接三点+
+  ResourceReader 全部换 policy(choke point 单点,兵蚁核过零散写)+ns 十处 action 前置判定+连接
+  query.namespaces 求交下推(不后滤防 total 谎报);前端签发三件套(23 键勾选组/ns tags/试算面板)
+  +回显三处(记录页签快照/calls 徽标/inspector 摘要)。
+- **R154 [资源中心] 直方图+热力矩阵+收养审计+sourceIds 真接线(K4+K5)**:catalog-stats 扩
+  environmentCounts(逻辑组表 string_to_array 聚合防投影表 unnest 超时红区,失败降级 null 诚实)+
+  memberHistogram(六桶规模分布)+GET instance-type-matrix(实例×类型计数,authz 下推)+
+  GET adoption-audit(跨源同源组 HAVING count(distinct source_key)>1 上限200 truncated+孤儿嫌疑
+  三判据注释写死)+InfrastructureResourceQuery.sourceIds(**与授权 key 求交替换半连接**——
+  内层 EXISTS 需 #{origin} 绑定走索引前缀,whereSql 拼不出的技术裁决,未授权 id 落空集 fail-closed
+  不泄露全库 total);前端 MemberHistogramStrip(coverage-track 零新CSS)/InstanceTypeMatrixDrawer
+  (HealthHeatGrid 克隆+行列合计+点格回写筛选)/AdoptionAuditDrawer(跨源组+孤儿+truncated 标注)
+  /环境漏斗全量升级(契约⑧判据随迁「有全量则全量+标注」)/表结构 tab 接 panelCellTone(属性定义
+  分层:主键 strong 对齐预览 infra-tag-key/类型 muted/长度 numeric)。
+- **R155 [板块打通] 统一搜索 CONFIG 活桥+三对称动线(K9+K6+K8)**:**Lead 裁决 CONFIG 不进 doc 表
+  不做迁移**——配置坐标在 Nacos 实时存在物化投影成本/一致性不划算,活桥=searchConfigObjects
+  (listConfigs 坐标 only 零触内容,800ms 跨 ns 软预算,REST/MCP 同一份字节);GROUP_ORDER 插
+  CONNECTION 后;三权门禁(invoker requireAnyViewPermission+REST @PreAuthorize 补 infra:config:view
+  OR 分支);命令面板 CONFIG 分区(neutral 档,cc-kw 深链)/配置行「用 MCP 查询」/平台链接→MCP/
+  审计→资源(ARG_LINK_RULES 泛化,infra_resources 的 resourceKey/keyword 可点跳资源页 q=)。
+- **R156 [MCP 工具面] publish-config action+readOnly 如实(K8)**:六处接线(actions/描述/readOnly
+  true→false/参数 content+baseMd5+confirm/outputSchema/KNOWN_ARGUMENTS)+四道门(requireWrite→
+  infra:config:write→ns 检查→requireConfirm)+get-config/get-configs 回执加 **md5 字段**(MCP 面
+  取码通道,与 REST ETag 同算法同值,测试等值断言钉住)+SENSITIVE_KEY_PARTS 加 content(publish
+  全文绝不进 argsDigest)+McpAdminOverview isWriteAction 如实(漏标=「能改生产配置的入口」显示
+  成只读)。
+- **R157 [视觉交互] 全局小刀收敛(K6+K12+K5)**:option title 四 helper 族/ConfigDiffDrawer 两 Select
+  popup+title/HotkeyPanel min(380px,100vw)/两 Modal 100vw 钳/copyDiag 拆直测(删 VITEST 逃生门
+  假覆盖,P3 债清)/Sources 读数带收起(六页漏网补齐)/结构变体 Select popup+showSearch/**配置主列表
+  列宽拖拽**(四轨变量化+三手柄键盘±8/Shift±24/Home/双击复位/96-480 钳制/≤1024 藏柄/持久化
+  infra.config.colWidths.v1,1fr 列吸收余量,列左缘零漂移)。
+- **R158 [CLI] codex TOML 段级 upsert(K11)**:write 拒写 8→7 家;整段替换保段外字节(注释/其他
+  配置一字不动)/多行字符串在场一票拒(宁误拒不误写)/孤儿子表头拒/重复主头拒/无 token 拒/备份
+  同秒加序号——fail-closed 边界六形态全配测试。
+- **兵蚁两 P3 Lead 修**:①活桥翻页语义(取数改 offset+limit 条再切片,前几页 CONFIG 组连续,
+  工具描述声明「活桥命中上限 20 条,翻尽该组为空≠全局翻尽」);②ConfigPublishAuditService 摘要
+  口径注释(与 digestKeyword 是两种口径,「对不上」≠「被篡改」防后人误判)。
+- **Lead 收尾判例**:①前端字段目录 13 键→**23 键对齐后端 FieldCatalog**(K7 先行版少 10 键=
+  「后端可签面板勾不到」静默缺口;accessKey/accesskey 两 wire 键不能被大小写回退折叠→归一改
+  **精确命中优先**+回退表首见优先);②CSS 基线 8414→8454 一次到位恢复余量 40(P1-1 判例复用,
+  构成注释写明);③**AI 审图三页甄别——几何实测推翻「步骤带截断」幻觉**(四卡 sw==cw anyClip 全空,
+  R91 判例三验;读数带基线/列头缺失等发现均与仪器/probe 矛盾=假阳性;mock 数据量少导致的右侧
+  留白=真实数据自消类)。
+- **门禁终态**:前端 **2059/2058+1跳 0 fail(+57)**/tsc 0/lint 0/CSS 8454≤上限;后端 **4071/0(+100)**;
+  CLI node --test 18+13;probe 18/18;alignment 0 超差;pages-render 36/36;design-review 36 图+AI
+  甄别。~91 文件 +5813/-348+25 新文件。**未 bump 未发版——2.0.108 候令态已含波5+6+7 三波**,
+  发布按发版执行手册六步(含波7 新端点的产线核验项)。

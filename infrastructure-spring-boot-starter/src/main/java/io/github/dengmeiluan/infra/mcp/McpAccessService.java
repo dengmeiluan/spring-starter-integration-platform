@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyException;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
@@ -173,10 +174,11 @@ public class McpAccessService {
         // 2026-11-20：凭据口径随记录走（null/未知 → full，存量 key 零变化）。
         // 口径是**签发时定死**的快照——运行期改口径走 PUT /keys/{id}，下次认证生效，
         // 不做热更新（与本类「认证只读记录」的定位一致）。
+        // 2026-11-21：改为装配完整策略（口径 + 字段白名单 + 命名空间，记录无字段 → 不限制）。
         return new McpPrincipal(record.getName(), new HashSet<String>(record.getPermissions()),
                 record.allowWrite(), McpPrincipal.SOURCE_KEY_STORE,
                 new ArrayList<String>(record.getAllowedTools()), record.getId(),
-                McpCredentialScope.ofStored(record.getCredentialScope()));
+                McpCredentialPolicy.fromKey(record));
     }
 
     /** 回落：宿主 yml 的 bootstrap key（不受配额约束，principal 标注 source=config）。 */

@@ -282,4 +282,121 @@ class ConfigSecretMaskerScopeTests {
         assertFalse(ConfigSecretMasker.isMaskedKey("ro_passwd", McpCredentialScope.FULL));
         assertTrue(ConfigSecretMasker.isMaskedKey("ro_passwd", McpCredentialScope.META));
     }
+
+    // ───────────────── 2026-11-21 字段感知：allowlist 交集打码（三份配置 × 有/无 allowlist） ─────────────────
+
+    /**
+     * 叶段取键（与被测实现同判例：配置键普遍带命名空间前缀，allowlist 词汇表是
+     * detailFields 键，按最后一段精确匹配）。
+     */
+    private static String leaf(String key) {
+        int dot = key.lastIndexOf('.');
+        return dot >= 0 && dot < key.length() - 1 ? key.substring(dot + 1) : key;
+    }
+
+    private static java.util.Set<String> allowlist(String... fields) {
+        return new LinkedHashSet<String>(Arrays.asList(fields));
+    }
+
+    @Test
+    void propertiesBodyAllowlistIntersectionAcrossScopes() {
+        // 有 allowlist={url}：档位保留的 username 也被交集收掉——键可见 iff 档允许且 ∈ allowlist
+        for (McpCredentialScope scope : Arrays.asList(McpCredentialScope.FULL,
+                McpCredentialScope.ENDPOINT_ACCOUNT)) {
+            String masked = ConfigSecretMasker.mask(PROPERTIES_BODY, scope, allowlist("url"));
+            assertEquals(set("jdbc.username", "jdbc.password"), maskedKeys(masked),
+                    scope + " 档 + allowlist={url} 打码键集合");
+            assertEquals(set("jdbc.url"), keptKeys(masked), scope + " 档 + allowlist={url} 保留键集合");
+        }
+        // endpoint 档 + allowlist={url}：与上同集（endpoint 本就打账号键，allowlist 只留 url）
+        String endpoint = ConfigSecretMasker.mask(PROPERTIES_BODY,
+                McpCredentialScope.ENDPOINT, allowlist("url"));
+        assertEquals(set("jdbc.username", "jdbc.password"), maskedKeys(endpoint));
+        assertEquals(set("jdbc.url"), keptKeys(endpoint));
+        // meta 档 + allowlist={url}：url 键被档位收走，allowlist 不能放回（只收不放）
+        String meta = ConfigSecretMasker.mask(PROPERTIES_BODY,
+                McpCredentialScope.META, allowlist("url"));
+        assertEquals(set("jdbc.url", "jdbc.username", "jdbc.password"), maskedKeys(meta));
+        assertEquals(set(), keptKeys(meta));
+        // 无 allowlist（null）= 与两参入口逐字节一致：零第二套口径
+        assertEquals(ConfigSecretMasker.mask(PROPERTIES_BODY, McpCredentialScope.ENDPOINT),
+                ConfigSecretMasker.mask(PROPERTIES_BODY, McpCredentialScope.ENDPOINT, null));
+        // 密码键永不被 allowlist 豁免：allowlist 写 password 也一样打（校验层根本不让它进来）
+        String sneaky = ConfigSecretMasker.mask("jdbc.password=plain\njdbc.url=jdbc:x\n",
+                McpCredentialScope.FULL, allowlist("password", "url"));
+        assertEquals(set("jdbc.password"), maskedKeys(sneaky), "allowlist 不能反向豁免档位判定的密码键");
+    }
+
+    @Test
+    void yamlBodyAllowlistIntersection() {
+        // allowlist={host,port}：两坐标键保留，秘钥类照打（档位恒打 + 交集无关）
+        String masked = ConfigSecretMasker.mask(YAML_BODY,
+                McpCredentialScope.ENDPOINT_ACCOUNT, allowlist("host", "port"));
+        assertEquals(set("accessKey", "secretKey"), maskedKeys(masked));
+        assertEquals(set("host", "port"), keptKeys(masked));
+        // allowlist={host}：port 被交集收掉
+        String hostOnly = ConfigSecretMasker.mask(YAML_BODY,
+                McpCredentialScope.ENDPOINT_ACCOUNT, allowlist("host"));
+        assertEquals(set("port", "accessKey", "secretKey"), maskedKeys(hostOnly));
+        assertEquals(set("host"), keptKeys(hostOnly));
+    }
+
+    @Test
+    void nonConnectionBodyIsAlsoIntersectedByAllowlist() {
+        // 诚实边界：allowlist 是键可见性判定，不区分「连接配置/非连接配置」——
+        // 非连接键（app.name 等叶段不在 allowlist）同样被打码。方向是只收不放
+        // （fail-closed）；要与档位语义「非连接内容不动」区分开：那是不带 allowlist 的行为。
+        String masked = ConfigSecretMasker.mask(NON_CONN_BODY,
+                McpCredentialScope.FULL, allowlist("url"));
+        assertEquals(set("app.name", "app.timeout", "logging.level.root"), maskedKeys(masked),
+                "allowlist 非空时非连接键同样按交集打码（叶段不在清单 = 不可见）");
+        // 无 allowlist：非连接内容仍零变化（既有契约不因新参数破坏）
+        assertEquals(NON_CONN_BODY, ConfigSecretMasker.mask(NON_CONN_BODY,
+                McpCredentialScope.FULL, null));
+    }
+
+    @Test
+    void allowlistMatchesLeafSegmentExactlyNotSubstrings() {
+        // 精确匹配（叶段、无子串）：host ≠ hostname，allowlist={host} 不放行 hostname
+        String body = "db.hostname=mysql.qa.internal\ndb.host=mysql2.qa.internal\n";
+        String masked = ConfigSecretMasker.mask(body, McpCredentialScope.FULL, allowlist("host"));
+        assertEquals(set("db.hostname"), maskedKeys(masked), "子串/前缀命中不算在 allowlist 里");
+        assertEquals(set("db.host"), keptKeys(masked));
+    }
+
+    @Test
+    void allowlistMaskingIsIdempotentAndKeepsUrlEmbeddedDetection() {
+        String body = PROPERTIES_BODY + "ro_passwd=ro-only\n";
+        for (McpCredentialScope scope : McpCredentialScope.values()) {
+            java.util.Set<String> allowlist = allowlist("url", "username");
+            String once = ConfigSecretMasker.mask(body, scope, allowlist);
+            assertEquals(once, ConfigSecretMasker.mask(once, scope, allowlist),
+                    scope + " 档：allowlist 打码后再过同参数零变化");
+        }
+        // 值内嵌凭据检测不因 allowlist 放松：url 可见（∈ allowlist），但 ?password= 仍整值打码
+        String embedded = "jdbc.url=jdbc:mysql://h?user=u&password=inline-secret&db=app\n";
+        String masked = ConfigSecretMasker.mask(embedded,
+                McpCredentialScope.ENDPOINT_ACCOUNT, allowlist("url"));
+        assertFalse(masked.contains("inline-secret"),
+                "键 ∈ allowlist 放行的是连接坐标，不是借 url 之身透出的凭据段");
+    }
+
+    @Test
+    void isMaskedKeyAllowlistOverloadDelegatesAndIntersects() {
+        // 两参 = 三参传 null（零第二套口径）；allowlist 交集只收不放
+        for (String key : new String[]{"jdbc.password", "jdbc.username", "jdbc.url", "ro_passwd"}) {
+            for (McpCredentialScope scope : McpCredentialScope.values()) {
+                assertEquals(ConfigSecretMasker.isMaskedKey(key, scope),
+                        ConfigSecretMasker.isMaskedKey(key, scope, null),
+                        key + " / " + scope);
+            }
+        }
+        assertFalse(ConfigSecretMasker.isMaskedKey("jdbc.url", McpCredentialScope.FULL, allowlist("url")));
+        assertTrue(ConfigSecretMasker.isMaskedKey("jdbc.url", McpCredentialScope.FULL, allowlist("host")),
+                "档位允许但叶段不在 allowlist → 不可见");
+        assertTrue(ConfigSecretMasker.isMaskedKey("jdbc.password", McpCredentialScope.FULL,
+                allowlist("password")), "密码键不被 allowlist 豁免");
+        assertFalse(ConfigSecretMasker.isMaskedKey("a.b.host", McpCredentialScope.FULL, allowlist("host")),
+                "带命名空间前缀的键按叶段命中");
+    }
 }

@@ -3,7 +3,7 @@
 // 改动请改到成员块内并保持「原 X」标记可追溯。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EMPTY_STATE_COMMANDS, PALETTE_OBJECT_TYPES, PALETTE_SYNTAX_HINTS, paletteObjectTypeLabel, paletteStateOf, recentPaletteItems, secondaryActionsFor, visibleResultGroups } from '../src/pages/commandPaletteView.ts';
+import { EMPTY_STATE_COMMANDS, PALETTE_OBJECT_TYPES, PALETTE_SYNTAX_HINTS, paletteObjectTypeLabel, paletteObjectTypeTone, paletteStateOf, recentPaletteItems, secondaryActionsFor, visibleResultGroups } from '../src/pages/commandPaletteView.ts';
 import { serializeInfrastructureQuery } from '../src/api/infrastructureQuery.ts';
 import * as apiError from '../src/api/apiError.ts';
 import { isRawNetworkFailureMessage } from '../src/api/apiError.ts';
@@ -33,7 +33,8 @@ import { useAuthStore } from '../src/store/auth.ts';
 const item = (objectType: string, key: string) => ({ objectType, objectKey: key, title: key, subtitle: null });
 
 test('对象类型闭集与后端 V11 chk 约束逐字一致', () => {
-  assert.deepEqual(PALETTE_OBJECT_TYPES, ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE']);
+  // 2026-11-21 板块信息打通随迁：CONFIG 仅渲染放行（后端分区由并行子波扩列）
+  assert.deepEqual(PALETTE_OBJECT_TYPES, ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE', 'CONFIG']);
 });
 
 test('四态判定：空态/输入态/筛选流/二级', () => {
@@ -62,7 +63,7 @@ test('对象类型闭合：未登记类型 fail-closed 丢弃；空组收敛', (
   assert.ok(groups.every((group) => group.items.every((it) => PALETTE_TYPE_GUARD(it.objectType))), '未登记类型漏出');
 });
 
-const PALETTE_TYPE_GUARD = (type: string) => ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE'].includes(type);
+const PALETTE_TYPE_GUARD = (type: string) => ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE', 'CONFIG'].includes(type);
 
 test('最近使用映射：未登记类型与重复 key 丢弃', () => {
   const items = recentPaletteItems([
@@ -150,6 +151,23 @@ test('对象类型标签函数覆盖三类已登记类型与未登记回退', ()
   assert.equal(paletteObjectTypeLabel('PLATFORM_LINK'), '平台链接');
   assert.equal(paletteObjectTypeLabel('RESOURCE'), '资源');
   assert.equal(paletteObjectTypeLabel('SECRET_STORE'), 'SECRET_STORE', '未登记类型原文直出');
+});
+
+// 2026-11-21 板块信息打通·CONFIG 分区（后端分区由并行子波落地，前端先行渲染）：
+// 标签/色调/二级动作三件套钉住——任一被误删，CONFIG 命中分组就退化为裸枚举值/
+// 回退灰/二级空面板，面板比页面少说话。
+test('CONFIG 分区三件套：标签「配置」、色调 neutral、二级动作在配置中心检索', () => {
+  assert.equal(paletteObjectTypeLabel('CONFIG'), '配置', 'CONFIG 标签应为「配置」');
+  // 分类三色 cyan/violet/purple 已被连接/平台链接/资源占满——CONFIG 走唯一未占用的
+  // 中性档 neutral（灰），不与既有三类身份色相撞
+  assert.equal(paletteObjectTypeTone('CONFIG'), 'neutral');
+  assert.equal(paletteObjectTypeTone('CONNECTION'), 'cyan', '既有三类色调不得随迁漂移');
+  assert.equal(paletteObjectTypeTone('PLATFORM_LINK'), 'violet');
+  assert.equal(paletteObjectTypeTone('RESOURCE'), 'purple');
+  const actions = secondaryActionsFor(item('CONFIG', 'order_conn.properties'));
+  assert.deepEqual(actions.map((action) => action.key), ['open-config-center']);
+  assert.equal(actions[0].label, '在配置中心检索');
+  assert.equal(actions[0].permission, undefined, '配置中心页无页级门（403 页内承接），动作不挂门');
 });
 }
 

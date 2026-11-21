@@ -4,6 +4,10 @@ import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from 
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
+// 2026-11-21 K2F：写路径编辑抽屉（草稿→对比→校验门→受控发布）。读路径查看器
+//（ConfigContentDrawer）保持不动——两者复用同一校验纯函数但消费语义相反
+//（那边只读不阻断、这边 error 拦发布），见 ConfigEditDrawer 头注释。
+import ConfigEditDrawer, { type ConfigEditTarget } from '../features/config-center/ConfigEditDrawer';
 // 内容检索结果面板（2026-11-20 C1）：「按内容」模式开启时替代主列表（与 xns 面板
 // 同一裁决——两个结果列表并排会让人分不清在看哪一份）。
 import ContentSearchPanel from '../features/config-center/ContentSearchPanel';
@@ -58,6 +62,10 @@ import { softBreakPoints } from '../features/config-center/softBreak';
 import { entriesToCsv, xnsGroupsToCsv } from '../features/config-center/listExport';
 import { downloadText } from '../features/table-align/tableExport';
 import { notify } from '../components/NoticeHost';
+// 2026-11-21 K2F：行右键「编辑内容」的权限门（infra:config:write）。菜单项不是
+// Button，没法挂 PermissionButton——用同一判据（permissions.includes）直接判，
+// 无权限不渲染该菜单项（PermissionButton 同款「无权限返回 null」语义）。
+import { useAuthStore } from '../store/auth';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。
@@ -122,6 +130,35 @@ const SORT_HEAD_BUTTON_STYLE: React.CSSProperties = {
   cursor: 'pointer',
 };
 
+/*
+ * 2026-11-21 K12（用户令「列表无法拉伸布局调整」主列表收尾）：右侧主列表列宽拖拽。
+ * 三条定轨经 CSS 变量 --cc-col-w-2/3/4 下发（默认值 = CSS 轨道声明里的 var() 回退，
+ * 两处必须同步改）。范式照 McpAccessPage 审计表九列（mcp-audit-col-handle）：
+ * 拖拽 ±1px、键盘 ←/→ ±8 / Shift ±24（与 cc-rail-handle 同档，任务口径）、
+ * Home/双击复位默认、逐列钳制。轨 1（Data ID）是 minmax(0,1fr) 弹性轨——
+ * 三条定轨变宽时它吸收余量，不设柄。常量在模块层的原因同 AUDIT_COL_*
+ * （useCallback 依赖数组不吃每次渲染重建的字面量）。
+ */
+const CC_COL_COUNT = 3;
+const CC_COL_DEFAULT_WIDTHS = [160, 176, 84];
+const CC_COL_MIN_WIDTH = 96;
+const CC_COL_MAX_WIDTH = 480;
+const clampCcColWidth = (width: number) =>
+  Math.min(CC_COL_MAX_WIDTH, Math.max(CC_COL_MIN_WIDTH, Math.round(width)));
+
+/**
+ * 列头格包裹层（K12）：轨 2/3/4 格包一层 relative 锚，手柄（.cc-col-handle）
+ * 绝对定位在格右缘（mcp-audit-col-handle 同款几何，CSS 只占一行预算）。
+ * 手柄不能进排序 button（交互元素嵌套是无效 ARIA），必须与 button 平级放格内
+ * ——与 McpAccessPage 审计表 columnheader>button+handle 同构。布局走内联：
+ * 本页列头既有先例（SORT_HEAD_BUTTON_STYLE 头注释「样式预算，内联成形」）。
+ */
+const CC_COL_CELL_STYLE: React.CSSProperties = {
+  position: 'relative',
+  display: 'flex',
+  alignItems: 'center',
+};
+
 /**
  * 主列表组头行容器（2026-11-20 组聚拢）：与 .config-center-row-wrap 同构
  * （flex + 12px gap + 右 10px 内边距），让组头右缘的「整组对比」钮与行内
@@ -184,6 +221,15 @@ export default function ConfigCenterPage() {
   // 跨页跳转闭包（shim 工厂，0 参调用；闭包调用时才触碰 window/history）：
   // 行右键「在连接中心查此 Data ID」用（2026-11-20 W16）。
   const navigateConsoleRoute = useNavigate();
+  // 2026-11-21 K2F：写路径入口权限（行右键「编辑内容」的菜单项门）。
+  const canWriteConfig = useAuthStore((state) => state.permissions.includes('infra:config:write'));
+  /*
+   * 2026-11-21 K2F：编辑抽屉态。target 每次打开都是新对象（编辑抽屉的 open effect
+   * 以引用变化触发重置+拉原文/ETag，见 ConfigEditDrawer 头注释）；发布成功由
+   * onPublished 回调刷新列表（含配置计数概览）。
+   */
+  const [editOpen, setEditOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<ConfigEditTarget | null>(null);
   // 2026-11-18：分组栏（命名空间 + 分组树）此前固定 240px（≤1024 时 180px）、且不可收起——
   // 左侧占了近半屏高度，右侧列表反而看不了几行。这里补两件事：
   //   · 拖右缘调宽（双击恢复 240），宽度记忆进 localStorage
@@ -229,6 +275,59 @@ export default function ConfigCenterPage() {
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
   }, [railWidth]);
+  /*
+   * K12 主列表列宽（轨 2/3/4）：整组存 infra.config.colWidths.v1（数组 [分组轨, 格式轨, 对比钮]）。
+   * 读回逐项过钳制——老载荷越界（钳制范围改过）就地拉回界内而不是丢弃整组
+   * （与 infra.mcp.auditColWidths.v1 同裁决）；缺列 / 非有限数 / 解析失败回落默认整组。
+   */
+  const [ccColWidths, setCcColWidths] = useState<number[]>(() => {
+    try {
+      const raw: unknown = JSON.parse(window.localStorage.getItem('infra.config.colWidths.v1') ?? 'null');
+      if (Array.isArray(raw) && raw.length === CC_COL_COUNT && raw.every((item) => Number.isFinite(item))) {
+        return (raw as number[]).map(clampCcColWidth);
+      }
+    } catch { /* 脏载荷 / 隐私模式：回默认整组 */ }
+    return [...CC_COL_DEFAULT_WIDTHS];
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.config.colWidths.v1', JSON.stringify(ccColWidths));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [ccColWidths]);
+  const setCcColWidth = useCallback((index: number, width: number) => {
+    // 函数式更新：拖拽 mousemove 闭包的是起始宽度，setState 不得再依赖旧 state（mcp 同款）。
+    setCcColWidths((current) => current.map((value, i) => (i === index ? clampCcColWidth(width) : value)));
+  }, []);
+  const startCcColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = ccColWidths[index];
+    const onMove = (move: MouseEvent) => {
+      // 列右缘柄：向右拖 = 该列加宽（手柄方向与宽度变化同向，与 rail/审计列同一惯例）。
+      setCcColWidth(index, startWidth + (move.clientX - startX));
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [ccColWidths, setCcColWidth]);
+  const onCcColHandleKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
+    // 键盘调宽（cc-rail-handle 同档）：←/→ ±8、Shift ±24；Home 复位该列默认（与双击同语义，按列独立）。
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setCcColWidth(index, CC_COL_DEFAULT_WIDTHS[index]);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+    event.preventDefault();
+    const step = event.shiftKey ? 24 : 8;
+    const delta = event.key === 'ArrowLeft' ? -step : step;
+    setCcColWidth(index, ccColWidths[index] + delta);
+  }, [ccColWidths, setCcColWidth]);
   const [namespaces, setNamespaces] = useState<ConfigNamespace[]>([]);
   const [namespacesLoading, setNamespacesLoading] = useState(true);
   const [namespacesFailed, setNamespacesFailed] = useState(false);
@@ -255,6 +354,24 @@ export default function ConfigCenterPage() {
   });
   const [activeNamespaceId, setActiveNamespaceId] = useState<string | null>(initialView.namespaceId);
   const [activeGroup, setActiveGroup] = useState<string | null>(initialView.group);
+
+  /*
+   * 2026-11-21 K2F：行右键「编辑内容」的打开动线（声明在 activeNamespaceId 之后——
+   * useCallback 依赖数组渲染期立即求值，先用后声明会 TDZ）。target 每次打开都是新对象
+   * （编辑抽屉的 open effect 以引用变化触发重置+拉原文/ETag，见 ConfigEditDrawer 头注释）。
+   */
+  const openEditConfig = useCallback((entry: ConfigEntry) => {
+    if (!activeNamespaceId) {
+      return;
+    }
+    setEditTarget({
+      namespaceId: activeNamespaceId,
+      group: entry.group,
+      dataId: entry.dataId,
+      format: entry.format,
+    });
+    setEditOpen(true);
+  }, [activeNamespaceId]);
 
   // 记住「在哪个命名空间、看哪个分组」：刷新/会话过期重进后不再被拉回列表首项。
   useEffect(() => {
@@ -1289,6 +1406,35 @@ export default function ConfigCenterPage() {
       {listSort?.field === field ? (listSort.order === 'asc' ? '↑' : '↓') : '↕'}
     </span>
   );
+  /*
+   * K12：三轨宽度 → CSS 变量挂主列表滚动容器（列头/行/组头/对比钮全在其内，
+   * 行四轨与 wrap 尾轨的 flex-basis 都从这里取值）。inline 优先级高于轨道声明里
+   * var() 的回退默认，拖拽值才能盖过默认（mcp auditColStyle 同款）；挂主列表而
+   * 不挂更外层，是让 xns/⌘K 面板的行保持 CSS 回退默认，不吃主列表的拖拽值。
+   */
+  const ccColStyle = {
+    '--cc-col-w-2': `${ccColWidths[0]}px`,
+    '--cc-col-w-3': `${ccColWidths[1]}px`,
+    '--cc-col-w-4': `${ccColWidths[2]}px`,
+  } as React.CSSProperties;
+  /** 列头右缘调宽柄（真 span 不是伪元素——键盘/读屏要它能聚焦、能播报 aria 值域）。 */
+  const ccColHandle = (index: number, label: string) => (
+    <span
+      className="cc-col-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`拖拽调整${label}列宽，双击恢复默认`}
+      title={`拖拽调整宽度；双击恢复 ${CC_COL_DEFAULT_WIDTHS[index]}px`}
+      // ARIA window-splitter：可调值的 separator 必须可聚焦 + 播报值域（cc-rail-handle 同款）。
+      tabIndex={0}
+      aria-valuemin={CC_COL_MIN_WIDTH}
+      aria-valuemax={CC_COL_MAX_WIDTH}
+      aria-valuenow={ccColWidths[index]}
+      onMouseDown={(event) => startCcColResize(event, index)}
+      onDoubleClick={() => setCcColWidth(index, CC_COL_DEFAULT_WIDTHS[index])}
+      onKeyDown={(event) => onCcColHandleKeyDown(event, index)}
+    />
+  );
 
     /*
    * 2026-11-19：抽屉内上一条/下一条。位置按「当前列表顺序」计算，
@@ -1333,7 +1479,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
     setContentFailed(false);
     setContent(null);
     getConfigContent({ namespaceId: targetNamespaceId, group: entry.group, dataId: entry.dataId })
-      .then((result) => setContent(result))
+      // 2026-11-21 K2F：getConfigContent 改返回 {content, etag}（写路径需要 ETag 乐观锁）。
+      // 读路径查看器只要原文——解包 result.content，行为零变化。
+      .then((result) => setContent(result.content))
       .catch(() => {
         setContent(null);
         setContentFailed(true);
@@ -2112,7 +2260,13 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             ))}
           </div>
         ) : null}
-        <section className="config-center-list" data-roving-selector="button.config-center-row" onKeyDown={handleRovingKeyDown}>
+        <section
+          className="config-center-list"
+          data-roving-selector="button.config-center-row"
+          onKeyDown={handleRovingKeyDown}
+          /* K12：列宽三轨变量在此下发（列头四轨/行三轨/对比钮尾轨全吃这份值，见 ccColStyle 注释） */
+          style={ccColStyle}
+        >
           {/*
             列头（2026-11-19 实拍修复）：此前右侧五行信息（文件名/分组/public/格式/—）全裸排、
             无表头，读者只能靠猜「—那一列是什么」。列宽与行网格共用同一套轨道（见 CSS），
@@ -2128,6 +2282,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               排序态写 cc-sort/cc-order 深链（刷新/分享不丢）。
               列头容器不再 aria-hidden：排序列是 button（键盘可达、aria-sort 报方向），
               对齐连接表 R9 模式；「对比」列非数据列，保持纯标签。
+              K12 列宽拖拽：轨 2/3/4 格包 cell（relative 锚，CC_COL_CELL_STYLE），
+              每格右缘一枚手柄（ccColHandle，mcp-audit-col-handle 同款绝对定位）。
+              轨 1（数据文件）是 1fr 弹性轨吸收余量，不设柄；柄只做调宽，不碰排序
+              button 的语义与键盘路径（列头格内按钮先读、柄后读，Tab 序不抢先）。
             */
             <div className="config-center-list-head">
               <button
@@ -2140,27 +2298,36 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 <span>数据文件</span>
                 {sortArrow('dataId')}
               </button>
-              <button
-                type="button"
-                style={SORT_HEAD_BUTTON_STYLE}
-                aria-sort={ariaSortOf(listSort, 'group')}
-                title="按分组排序（升序 → 降序 → 默认序）"
-                onClick={() => toggleListSort('group')}
-              >
-                <span>分组</span>
-                {sortArrow('group')}
-              </button>
-              <button
-                type="button"
-                style={SORT_HEAD_BUTTON_STYLE}
-                aria-sort={ariaSortOf(listSort, 'format')}
-                title="按格式排序（升序 → 降序 → 默认序）"
-                onClick={() => toggleListSort('format')}
-              >
-                <span>格式</span>
-                {sortArrow('format')}
-              </button>
-              <span aria-hidden="true">对比</span>
+              <span style={CC_COL_CELL_STYLE}>
+                <button
+                  type="button"
+                  style={SORT_HEAD_BUTTON_STYLE}
+                  aria-sort={ariaSortOf(listSort, 'group')}
+                  title="按分组排序（升序 → 降序 → 默认序）"
+                  onClick={() => toggleListSort('group')}
+                >
+                  <span>分组</span>
+                  {sortArrow('group')}
+                </button>
+                {ccColHandle(0, '分组')}
+              </span>
+              <span style={CC_COL_CELL_STYLE}>
+                <button
+                  type="button"
+                  style={SORT_HEAD_BUTTON_STYLE}
+                  aria-sort={ariaSortOf(listSort, 'format')}
+                  title="按格式排序（升序 → 降序 → 默认序）"
+                  onClick={() => toggleListSort('format')}
+                >
+                  <span>格式</span>
+                  {sortArrow('format')}
+                </button>
+                {ccColHandle(1, '格式')}
+              </span>
+              <span style={CC_COL_CELL_STYLE}>
+                <span aria-hidden="true">对比</span>
+                {ccColHandle(2, '对比')}
+              </span>
             </div>
           ) : null}
           {entriesLoading ? <Skeleton active title={false} paragraph={{ rows: 8 }} /> : null}
@@ -2314,15 +2481,26 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       trigger={['contextMenu']}
                       menu={{
                         items: [
+                          /*
+                           * 2026-11-21 K2F 五→七项：「编辑内容」（写路径入口，权限门
+                           * infra:config:write——无权限不渲染该项，与 PermissionButton
+                           * 「无权限返回 null」同语义）+「用 MCP 查询」（连接中心右键
+                           * open-mcp 项同款跳转形态：navigate('/mcp?mcp-tool=…')，
+                           * 接收端 McpAccessPage 解析 mcp-tool 预选工具）。
+                           */
+                          ...(canWriteConfig ? [{ key: 'edit-content', label: '编辑内容' }] : []),
                           { key: 'copy-dataid', label: '复制 Data ID' },
                           { key: 'copy-coord', label: '复制坐标（命名空间/分组/Data ID）' },
                           { key: 'copy-link', label: '复制该配置链接' },
                           { key: 'find-connections', label: '在连接中心查此 Data ID' },
                           { key: 'find-resources', label: '在资源中心检索此 Data ID' },
+                          { key: 'query-mcp', label: '用 MCP 查询' },
                         ],
                         onClick: ({ key, domEvent }) => {
                           domEvent.stopPropagation();
-                          if (key === 'copy-dataid') {
+                          if (key === 'edit-content') {
+                            openEditConfig(entry);
+                          } else if (key === 'copy-dataid') {
                             copyToClipboard(entry.dataId, `已复制 Data ID：${entry.dataId}`);
                           } else if (key === 'copy-coord') {
                             copyToClipboard(
@@ -2339,6 +2517,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                             goConnectionsFromConfigCenter(entry.dataId, navigateConsoleRoute);
                           } else if (key === 'find-resources') {
                             goResourceLocatorFromConfigCenter(entry.dataId, navigateConsoleRoute);
+                          } else if (key === 'query-mcp') {
+                            navigateConsoleRoute('/mcp?mcp-tool=infra_config_center');
                           }
                         },
                       }}
@@ -2354,9 +2534,20 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                         ))}
                       </span>
                       <span className="config-center-row-group" title={entry.group}><SoftBreakText text={entry.group} /></span>
-                      <Space size={6}>
-                        {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
-                        <SemanticTag tone="neutral">{entry.format}</SemanticTag>
+                      {/*
+                        2026-11-21 K2F 徽标分层小刀（用户令「扁平化不是没有高亮区分」）：
+                        此前 format 与 publicGroup 徽标同为 SemanticTag neutral 同灰，扫读无差。
+                        现在两档差：format = 等宽小码胶囊（.infra-code-chip 跨页原语，零新 CSS，
+                        「格式是机器读法」的既有语言）；publicGroup = 保持中性灰签但整组右对齐
+                        + 轻降透明（它是背景属性不是重点）。两态布尔语义不动——刀4 契约
+                        （configCenterTests.test.ts）锁 public/非 public 逐字同款，这里只调
+                        位置与权重，css 里 .config-center-row 几何（列轨）一行未动。
+                      */}
+                      <Space size={6} style={{ justifySelf: 'end' }}>
+                        <span className="infra-code-chip">{entry.format}</span>
+                        <span style={{ opacity: 0.75 }}>
+                          {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
+                        </span>
                         {/* 2026-11-19：size 列只在真有值时渲染。列表端点恒返 null
                             （DefaultInfrastructureConfigCenterService 组装列表时就不填 sizeBytes，
                             只有读单份原文才有长度），实拍整列「—」是死列白占宽度；
@@ -2423,6 +2614,20 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           // 失败态下 content 为 null，必须用记住的那一条重发；否则重试是死键
           if (pendingEntry) {
             openConfig(pendingEntry);
+          }
+        }}
+      />
+
+      {/* 2026-11-21 K2F：写路径编辑抽屉。打开时抽屉内部先拉原文+ETag（见其 open effect）；
+          发布成功回调刷新列表与概览（配置内容已变，缓存里的 size/计数都要重新对账）。 */}
+      <ConfigEditDrawer
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        target={editTarget}
+        onPublished={() => {
+          loadNamespaces();
+          if (activeNamespaceId) {
+            loadEntries(activeNamespaceId, activeGroup, keyword);
           }
         }}
       />

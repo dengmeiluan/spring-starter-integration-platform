@@ -14,7 +14,7 @@ import lombok.Data;
  */
 @Data
 public class InfrastructureUnifiedSearchVO {
-    /** CONNECTION / RESOURCE / PLATFORM_LINK。 */
+    /** CONNECTION / CONFIG / PLATFORM_LINK（CONFIG 走活桥：2026-11-21 起配置坐标实时并入，仅坐标不触内容）。 */
     private String objectType;
     /** 该对象在其自身域内的主键（connectionId / resourceKey / linkId）。 */
     private String objectKey;

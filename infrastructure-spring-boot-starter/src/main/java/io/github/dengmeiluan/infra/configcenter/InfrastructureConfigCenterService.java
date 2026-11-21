@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.configcenter;
 
 import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
@@ -140,4 +141,22 @@ public interface InfrastructureConfigCenterService {
      */
     InfrastructureConfigListenersVO listConfigListeners(
             String namespaceId, String group, String dataId);
+
+    /**
+     * 发布一份配置（2026-11-21 配置写路径，乐观锁 md5 + casMd5）。
+     *
+     * <p>流程：坐标解析（与 {@link #getConfig} 同链）→ 生产判定（生产命名空间且
+     * {@code infrastructure.config-center.allow-publish-production=false} 时抛
+     * {@code PRODUCTION_PUBLISH_FORBIDDEN}，默认拒发）→ 重读远端原文并本地算 MD5 与
+     * {@code request.baseMd5} 比对（不等即 {@code PUBLISH_CONFLICT}：远端内容已被修改，
+     * 请刷新后重试）→ 以当前远端 MD5 作 casMd5 调数据面 {@code publishConfig} →
+     * 成功后记 starter 内部审计（坐标摘要式，原文绝不进审计串）。
+     *
+     * <p>注意脱敏/截断链的 fail-closed 语义：生产读侧打码开着时，编辑器拿到的
+     * baseMd5 是打码内容的 MD5，与远端原文 MD5 必然不等 → 发布恒冲突。这是有意的
+     * （没看到全文就不该能覆盖写），不是缺陷。
+     *
+     * @return {@link InfrastructureConfigPublishResult}，md5 = 发布后内容的 MD5（hex 小写）
+     */
+    InfrastructureConfigPublishResult publish(InfrastructureConfigPublishRequest request);
 }

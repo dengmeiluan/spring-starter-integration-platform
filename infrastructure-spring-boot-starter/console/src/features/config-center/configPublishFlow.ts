@@ -1,0 +1,322 @@
+/**
+ * 配置发布流（写路径）的纯函数层（2026-11-21 K2F：草稿 → diff 预览 → 校验门 → 受控发布）。
+ *
+ * <h3>定位：与查看器（ConfigContentDrawer）的分界</h3>
+ * 查看器侧 contentValidator 的头注释自认「抽屉是查看器不是编辑器——校验只读不阻断」。
+ * 编辑器**相反**：校验是门禁——error 级问题必须拦住发布按钮。两边的纪律都成立，
+ * 分界就在本文件：编辑器侧复用同一个纯函数 validateConfigContent（不复制第二套判据），
+ * 但在其结果上另立「能不能发」的裁决，不动查看器与其测试。
+ *
+ * <h3>为什么独立纯函数文件</h3>
+ * 步骤守卫 / 冲突文案 / 回执归一 / 草稿对比这四件事的判据写错时表现都是「该拦没拦」
+ * 或「把冲突伪装成网络错误」——比没有这个功能更危险。组件 import 了 antd 组件树
+ * 无法被 node:test 直测（contentValidator.ts 同款裁决），全部收进本模块钉单测。
+ *
+ * <h3>diff 计算的裁决</h3>
+ * 仓内已有的 diffView.diffLinesForView 只是**行筛选**（只看差异开关），行级 diff 一直
+ * 由后端 /diff 端点计算——那是「跨环境两份已发布配置」的对比。编辑器的「草稿 vs 远端」
+ * 草稿只在浏览器内存里，后端看不见，所以这里补**仓内第一套（也是唯一一套）本地行级
+ * diff 纯函数**；渲染复用 ConfigDiffDrawer 的 .config-center-diff-* 类名体系，
+ * 行 kind 用 EQUAL/ADDED/REMOVED/CHANGED（与 diffView.DiffLineKind 同词表，
+ * 后端 ConfigDiffLine 的 SAME 在前端视图层无消费差异）。
+ */
+import type { ContentIssue } from './contentValidator.ts';
+
+/* ── 步骤状态机 ─────────────────────────────────────────────────────── */
+
+/** 写路径三步：编辑草稿 → 与远端对比预览 → 受控发布（确认弹层）。 */
+export type PublishFlowStep = 'edit' | 'preview' | 'publish';
+
+/**
+ * 单向转移表：edit → preview → publish。publish 是终态（确认动作本身，无后继），
+ * 返回 null 表示不可再进——把「线性三步、不许跳步也不许倒退成环」钉进类型外的运行时。
+ */
+export function nextPublishStep(step: PublishFlowStep): PublishFlowStep | null {
+  if (step === 'edit') {
+    return 'preview';
+  }
+  if (step === 'preview') {
+    return 'publish';
+  }
+  return null;
+}
+
+/** UI 布尔态 → 步骤名（diffOpen=对比开关，confirmOpen=发布确认弹层）。 */
+export function resolvePublishStep(opts: { diffOpen: boolean; confirmOpen: boolean }): PublishFlowStep {
+  if (opts.confirmOpen) {
+    return 'publish';
+  }
+  return opts.diffOpen ? 'preview' : 'edit';
+}
+
+/* ── 校验门 ─────────────────────────────────────────────────────────── */
+
+/**
+ * 校验门：无 error 级问题才许发布（warn/info 不拦——体检结论里它们是「建议」不是「事故」，
+ * 与查看器侧「只读不阻断」的档位划分一致：那边什么都不拦，这边只拦 error）。
+ */
+export function canPublish(issues: readonly ContentIssue[]): boolean {
+  return !issues.some((issue) => issue.level === 'error');
+}
+
+/**
+ * 进入发布确认（preview→publish）的双重守卫：内容已变（没改就发是无效请求，
+ * 还会白白推一版历史）且过了校验门。disabled 判据与确认弹层守卫同源，不会出现
+ * 「按钮亮着、点了却被拦」的两张皮。
+ */
+export function canEnterPublishConfirm(opts: {
+  contentChanged: boolean;
+  issues: readonly ContentIssue[];
+}): boolean {
+  return opts.contentChanged && canPublish(opts.issues);
+}
+
+/** 草稿是否与远端快照不同（textarea 不改行尾符，严格不等即语义不等）。 */
+export function contentChanged(draft: string, remote: string): boolean {
+  return draft !== remote;
+}
+
+/* ── ETag 持有态 ────────────────────────────────────────────────────── */
+
+/**
+ * 远端快照的持有态：原文 + 打开（或重取）时的 ETag（= 服务端内容 md5，乐观锁 baseMd5
+ * 的来源）+ 拉取时刻。编辑期间它**不动**——重取远端（409 冲突后）才整体替换，
+ * 避免出现「草稿对比用新原文、发布校验用旧 ETag」的错配。
+ */
+export interface RemoteSnapshot {
+  content: string;
+  /** GET /config 的 ETag 响应头（axios 归一小写 etag）；拿不到为 null（旧网关无此头）。 */
+  etag: string | null;
+  /** 拉取时刻（Date.now()），仅供界面说明快照多新，不参与任何判定。 */
+  fetchedAtEpochMs: number;
+}
+
+export function createRemoteSnapshot(content: string, etag: string | null): RemoteSnapshot {
+  return { content, etag, fetchedAtEpochMs: Date.now() };
+}
+
+/* ── 冲突/拒发文案归一 ───────────────────────────────────────────────── */
+
+/** 发布被拒的界面文案（黄条）；refetchable=该态下「重新拉取远端」动作有意义。 */
+export interface PublishBlockNotice {
+  title: string;
+  description: string;
+  refetchable: boolean;
+}
+
+/**
+ * 发布失败 errorCode → 人话文案归一。输入是 api/configCenter 判别出的 domainCode
+ * （'PUBLISH_CONFLICT' | 'PRODUCTION_PUBLISH_FORBIDDEN' | 其它/null）。
+ * 409 与 403 的处置完全不同（前者重取再发、后者找宿主改配置），混成一句
+ * 「发布失败请重试」会让 403 用户无限重试一个永远 403 的请求。
+ */
+export function publishBlockNotice(errorCode: string | null | undefined): PublishBlockNotice {
+  if (errorCode === 'PUBLISH_CONFLICT') {
+    return {
+      title: '远端配置已被修改，这次发布被拒（409 冲突）',
+      description: '打开编辑器之后，别人（或其它入口）已经发布了这份配置——你的草稿没有被覆盖。'
+        + '点「重新拉取远端」取回最新原文与新 ETag，再对比一次差异后重新发布。',
+      refetchable: true,
+    };
+  }
+  if (errorCode === 'PRODUCTION_PUBLISH_FORBIDDEN') {
+    return {
+      title: '生产命名空间默认禁止发布',
+      description: '生产命名空间默认禁止发布，需宿主开启 allow-publish-production（infrastructure 配置项）。'
+        + '这不是权限问题，重试与授权都没有用——请联系宿主管理员。',
+      refetchable: false,
+    };
+  }
+  return {
+    title: '发布请求失败',
+    description: '这次发布没有成功（网络/服务端异常），内容未发布。可以直接重试；'
+      + '反复失败时先确认服务端状态，不要盲目重发。',
+    refetchable: false,
+  };
+}
+
+/* ── 发布回执归一 ───────────────────────────────────────────────────── */
+
+/** 发布成功的回执（200 体 {namespaceId,group,dataId,md5,publishedAtEpochMs}）。 */
+export interface PublishReceipt {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  md5: string;
+  publishedAtEpochMs: number;
+}
+
+/**
+ * 回体 → 回执：逐字段归一（null 容忍、数值防御），坐标缺省回落请求参数
+ * （fetchConfigListeners 同款裁决——响应没回显也不至于拿到 undefined 坐标）。
+ */
+export function normalizePublishReceipt(
+  raw: unknown,
+  coords: { namespaceId: string; group: string; dataId: string },
+): PublishReceipt {
+  const body = (raw ?? {}) as Partial<PublishReceipt>;
+  return {
+    namespaceId: body.namespaceId ?? coords.namespaceId,
+    group: body.group ?? coords.group,
+    dataId: body.dataId ?? coords.dataId,
+    md5: body.md5 ?? '',
+    publishedAtEpochMs: Number(body.publishedAtEpochMs ?? 0),
+  };
+}
+
+/* ── 草稿 vs 远端的本地行级 diff ────────────────────────────────────── */
+
+/** 与视图层 diffView.DiffLineKind 同词表（EQUAL 而非后端的 SAME——diffLinesForView 按它筛）。 */
+export type DraftDiffKind = 'EQUAL' | 'ADDED' | 'REMOVED' | 'CHANGED';
+
+/** 对比的一行（并排形态，与后端 ConfigDiffLine 同构；left/right 为 null 表示该侧没有这行）。 */
+export interface DraftDiffLine {
+  kind: DraftDiffKind;
+  /** 1-based；该侧没有这行时为 0（渲染层 `leftNumber || ''` 同 ConfigDiffDrawer）。 */
+  leftNumber: number;
+  rightNumber: number;
+  left: string | null;
+  right: string | null;
+}
+
+/**
+ * LCS 矩阵的行数上限：超过它的配置（两侧各 >4000 行）走朴素逐行对齐。
+ * 4000² = 1600 万格 Int32Array（64MB 边缘）不值得——超长配置多是机器生成的大 JSON，
+ * 逐行对齐的读法（同位行 EQUAL/CHANGED + 尾差 ADDED/REMOVED）足够人眼核对。
+ * 阈值与查看器 STRUCTURED_LINE_LIMIT 同档（4000）。
+ */
+export const DIFF_LCS_LINE_LIMIT = 4000;
+
+export function diffDraftAgainstRemote(remote: string, draft: string): DraftDiffLine[] {
+  // CRLF 归一（contentValidator.contentLinesOf 同口径）：对比判定不受行尾符干扰
+  const left = remote.split('\n').map((line) => line.replace(/\r$/, ''));
+  const right = draft.split('\n').map((line) => line.replace(/\r$/, ''));
+  if (left.length > DIFF_LCS_LINE_LIMIT || right.length > DIFF_LCS_LINE_LIMIT) {
+    return naiveAlign(left, right);
+  }
+  return lcsAlign(left, right);
+}
+
+/** 草稿对比摘要：+N −N ~N 计数与「是否一处没动」（发布按钮的内容未变判据用 identical）。 */
+export function summarizeDraftDiff(lines: readonly DraftDiffLine[]): {
+  added: number;
+  removed: number;
+  changed: number;
+  identical: boolean;
+} {
+  let added = 0;
+  let removed = 0;
+  let changed = 0;
+  for (const line of lines) {
+    if (line.kind === 'ADDED') {
+      added += 1;
+    } else if (line.kind === 'REMOVED') {
+      removed += 1;
+    } else if (line.kind === 'CHANGED') {
+      changed += 1;
+    }
+  }
+  return { added, removed, changed, identical: added + removed + changed === 0 };
+}
+
+/**
+ * LCS 对齐（经典 DP + 回溯）：先产出 equal/del/ins 操作序列，再把相邻 del 块与 ins 块
+ * 按位配对成 CHANGED（与后端 /diff 的行形态一致：改一行 = 一行并排而不是一删一增）。
+ */
+function lcsAlign(a: readonly string[], b: readonly string[]): DraftDiffLine[] {
+  const n = a.length;
+  const m = b.length;
+  const width = m + 1;
+  // dp[i*width+j] = a[i..] 与 b[j..] 的 LCS 长度；倒序填表。Int32Array 避免 1600 万个
+  // 普通数组的双精度槽位（V8 下普通 number 数组按双精度存储，内存翻倍且更慢）。
+  const dp = new Int32Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i * width + j] = a[i] === b[j]
+        ? dp[(i + 1) * width + j + 1] + 1
+        : Math.max(dp[(i + 1) * width + j], dp[i * width + j + 1]);
+    }
+  }
+  type Op = { t: 'eq' | 'del' | 'ins'; i: number; j: number };
+  const ops: Op[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      ops.push({ t: 'eq', i, j });
+      i += 1;
+      j += 1;
+    } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) {
+      ops.push({ t: 'del', i, j: 0 });
+      i += 1;
+    } else {
+      ops.push({ t: 'ins', i: 0, j });
+      j += 1;
+    }
+  }
+  while (i < n) {
+    ops.push({ t: 'del', i, j: 0 });
+    i += 1;
+  }
+  while (j < m) {
+    ops.push({ t: 'ins', i: 0, j });
+    j += 1;
+  }
+  return assemble(ops, a, b);
+}
+
+/** 朴素对齐（超长配置降级）：同位行 EQUAL/CHANGED，长的尾巴整段 ADDED/REMOVED。 */
+function naiveAlign(a: readonly string[], b: readonly string[]): DraftDiffLine[] {
+  const out: DraftDiffLine[] = [];
+  const shared = Math.min(a.length, b.length);
+  for (let i = 0; i < shared; i += 1) {
+    if (a[i] === b[i]) {
+      out.push({ kind: 'EQUAL', leftNumber: i + 1, rightNumber: i + 1, left: a[i], right: b[i] });
+    } else {
+      out.push({ kind: 'CHANGED', leftNumber: i + 1, rightNumber: i + 1, left: a[i], right: b[i] });
+    }
+  }
+  for (let i = shared; i < a.length; i += 1) {
+    out.push({ kind: 'REMOVED', leftNumber: i + 1, rightNumber: 0, left: a[i], right: null });
+  }
+  for (let j = shared; j < b.length; j += 1) {
+    out.push({ kind: 'ADDED', leftNumber: 0, rightNumber: j + 1, left: null, right: b[j] });
+  }
+  return out;
+}
+
+/** 操作序列 → 并排行：相邻的 del/ins 连续块按 min(长度) 配对为 CHANGED，余量落 ADDED/REMOVED。 */
+function assemble(ops: ReadonlyArray<{ t: 'eq' | 'del' | 'ins'; i: number; j: number }>, a: readonly string[], b: readonly string[]): DraftDiffLine[] {
+  const out: DraftDiffLine[] = [];
+  let cursor = 0;
+  while (cursor < ops.length) {
+    const op = ops[cursor];
+    if (op.t === 'eq') {
+      out.push({ kind: 'EQUAL', leftNumber: op.i + 1, rightNumber: op.j + 1, left: a[op.i], right: b[op.j] });
+      cursor += 1;
+      continue;
+    }
+    // 收集连续的 del 块与紧随的 ins 块（LCS 回溯输出里 del 与 ins 只会以连续块交替出现）
+    const dels: number[] = [];
+    const ins: number[] = [];
+    while (cursor < ops.length && ops[cursor].t === 'del') {
+      dels.push(ops[cursor].i);
+      cursor += 1;
+    }
+    while (cursor < ops.length && ops[cursor].t === 'ins') {
+      ins.push(ops[cursor].j);
+      cursor += 1;
+    }
+    const pairs = Math.min(dels.length, ins.length);
+    for (let k = 0; k < pairs; k += 1) {
+      out.push({ kind: 'CHANGED', leftNumber: dels[k] + 1, rightNumber: ins[k] + 1, left: a[dels[k]], right: b[ins[k]] });
+    }
+    for (let k = pairs; k < dels.length; k += 1) {
+      out.push({ kind: 'REMOVED', leftNumber: dels[k] + 1, rightNumber: 0, left: a[dels[k]], right: null });
+    }
+    for (let k = pairs; k < ins.length; k += 1) {
+      out.push({ kind: 'ADDED', leftNumber: 0, rightNumber: ins[k] + 1, left: null, right: b[ins[k]] });
+    }
+  }
+  return out;
+}

@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { Alert, Button, Modal, Radio, Typography } from 'antd';
+// 2026-11-21 P3 债清偿：三档宽度常量与档位解析抽到纯 .ts（copyDiagSize）——
+// node 原生 runner 也能静态 import 直测，不再依赖 vitest 分支逃生门。
+import { COPY_DIAG_WIDTHS, resolveCopyDiagSize, type CopyDiagSize } from './copyDiagSize';
 
 /**
  * 221 批：复制诊断面板——把「剪贴板为什么写不进去」的取证放进用户的真实环境。
@@ -16,15 +19,8 @@ interface ProbeStep {
   tone?: 'ok' | 'bad' | 'info';
 }
 
-/* R117 尾批：三档宽度（S=560 即原固定宽）。档位解析独立成纯函数：坏存量/空值
-   一律回默认档 S，可单测。 */
+/* R117 尾批：三档宽度（S=560 即原固定宽）。宽度档常量/解析已抽 copyDiagSize.ts。 */
 const COPY_DIAG_SIZE_KEY = 'infra.app.copyDiagModal.size.v1';
-export const COPY_DIAG_WIDTHS = { S: 560, M: 720, L: 900 } as const;
-export type CopyDiagSize = keyof typeof COPY_DIAG_WIDTHS;
-
-export function resolveCopyDiagSize(raw: string | null): CopyDiagSize {
-  return raw === 'M' || raw === 'L' ? raw : 'S';
-}
 
 function readStoredSize(): CopyDiagSize {
   try {

@@ -1,5 +1,10 @@
-import { ApiError } from './apiError';
+import { ApiError, shouldPresentRequestError, toApiError } from './apiError';
 import request from './request';
+import { notify } from '../components/NoticeHost';
+import type { ApiResult } from '../types';
+// 发布回执归一纯函数（K2F 写路径）：该模块是纯函数层（无 React/antd 依赖），
+// 此处反向 import 无环；api 层不复制第二套 null 容忍归一。
+import { normalizePublishReceipt, type PublishReceipt } from '../features/config-center/configPublishFlow.ts';
 
 /**
  * 服务配置中心 API 客户端。
@@ -141,21 +146,111 @@ export interface ConfigGroupRef {
   configCount: number;
   staleAfterMillis: number;
 }
+
+/**
+ * GET /config 的返回（2026-11-21 K2F 写路径改造）：原文 + ETag 响应头。
+ *
+ * ETag = 当前内容 md5 hex，是发布乐观锁（POST /publish 的 baseMd5）的依据——
+ * 服务端比对不一致回 409 PUBLISH_CONFLICT，防「打开编辑器后别人先发了」的静默覆盖。
+ * 旧网关没有这个头时 etag=null（发布退化成无锁直发，由后端自行裁决）。
+ */
+export interface ConfigContentWithEtag {
+  content: ConfigContent;
+  etag: string | null;
+}
+
 export async function getConfigContent(params: {
   namespaceId: string;
   group: string;
   dataId: string;
-}): Promise<ConfigContent> {
+}): Promise<ConfigContentWithEtag> {
   // 原文读取可能比普通列表慢：单独放宽超时。axios 全局默认 15s 先断的话，
   // 后端「数据面超时」的错误码永远到不了页面，用户看到的只是「网络异常」。
-  return await request.get(`${BASE}/config`, {
+  // 2026-11-21 K2F：改走 rawResponse 透传（request.ts 的 opt-in）——ETag 在响应头里，
+  // 信封被拦截器解包成 data 后头就丢了。信封解包/错误归一在此本地完成
+  //（与拦截器同判：JSON 信封 code!==200 → toApiError reject；HTTP 层错误仍走
+  // 拦截器 error handler 的 401/notify 链，rawResponse 只让过 success 分支）。
+  const response = await request.get(`${BASE}/config`, {
     timeout: 60_000,
+    rawResponse: true,
     params: {
       namespaceId: params.namespaceId,
       group: params.group,
       dataId: params.dataId,
     },
-  }) as ConfigContent;
+  });
+  const body = response.data as ApiResult<ConfigContent> | ConfigContent | null;
+  if (body && typeof body === 'object' && 'code' in body && body.code !== 200) {
+    // 与拦截器 success 分支同款：信封错误 → toApiError + 全局提示（未被 suppress）+ reject
+    const apiError = toApiError(body, response.status);
+    if (shouldPresentRequestError(response.config)) {
+      notify(apiError.message, { tone: 'warning' });
+    }
+    throw apiError;
+  }
+  const content = ('data' in (body ?? {}) ? (body as ApiResult<ConfigContent>).data : body) as ConfigContent;
+  // axios 响应头名归一小写（content-type 同判例），读 etag 不读 ETag
+  return { content, etag: response.headers?.etag ?? null };
+}
+
+/*
+ * ── 受控发布（2026-11-21 K2F 写路径第四步，后端契约 K1 同波）────────────
+ *
+ * <p>REST 契约：
+ * <ul>
+ *   <li>POST /api/infrastructure/config-center/publish，body
+ *       {namespaceId, group, dataId, content, baseMd5}；</li>
+ *   <li>200 → {namespaceId, group, dataId, md5, publishedAtEpochMs}；</li>
+ *   <li>409 → errorCode PUBLISH_CONFLICT（baseMd5 与远端不一致=远端已变更）；</li>
+ *   <li>403 → PRODUCTION_PUBLISH_FORBIDDEN（生产命名空间默认禁发）。</li>
+ * </ul>
+ *
+ * <p>suppressGlobalError：409/403 是**业务语义态**（重取再发 / 找宿主开配置），
+ * 由编辑抽屉内嵌黄条给人话文案与处置动作——全局 toast 一句「发布失败」反而
+ * 掩盖冲突语义，与 history/listeners 的能力探测降级同一裁决。
+ */
+
+/** 发布成功回执（契约字段的归一结果，见 configPublishFlow.normalizePublishReceipt）。 */
+export type ConfigPublishResult = PublishReceipt;
+
+export async function publishConfig(params: {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  content: string;
+  /** GET /config 拿到的 ETag（内容 md5 hex）；null=旧网关无锁直发。 */
+  baseMd5: string | null;
+}): Promise<ConfigPublishResult> {
+  const data = await request.post<unknown, unknown>(`${BASE}/publish`, {
+    namespaceId: params.namespaceId,
+    group: params.group,
+    dataId: params.dataId,
+    content: params.content,
+    ...(params.baseMd5 ? { baseMd5: params.baseMd5 } : {}),
+  }, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+  });
+  // 归一收口在纯函数 configPublishFlow（有单测）——api 层不复制第二套 null 容忍；
+  // 该模块是纯函数（无 React/antd 依赖），此处反向 import 无环。
+  return normalizePublishReceipt(data, params);
+}
+
+/**
+ * 409（或信封 errorCode）= 乐观锁冲突：远端内容已变更（isHistoryNotAvailable 同款双通道）。
+ *
+ * <p>HTTP status 是主判；domainCode 兜底——后端若把它包进 `{code,data:{errorCode}}`
+ * 信封，axios 错误路径经 toApiError 只保留 errorCode，httpStatus 可能缺失。
+ */
+export function isPublishConflict(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.httpStatus === 409 || error.domainCode === 'PUBLISH_CONFLICT');
+}
+
+/** 403（或信封 errorCode）= 生产命名空间默认禁发（宿主未开 allow-publish-production）。 */
+export function isProductionPublishForbidden(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.httpStatus === 403 || error.domainCode === 'PRODUCTION_PUBLISH_FORBIDDEN');
 }
 
 export async function diffConfig(params: {

@@ -8,8 +8,11 @@
  *           客户端/命令/找到与否三列表（✗ = 未检出不算错误；只探名册声明的命令）
  *   probe   GET 服务卡 + initialize + tools/list，失败返回非零退出码
  *   install 生成指定客户端配置片段；--write 才落盘：读现有 JSON → upsert 目标条目
- *           （保留其他条目，绝不整文件覆盖）→ 先备份 .bak-<时间戳> 再写回（2026-11-21）。
- *           默认（及 --print）只打印不动文件——安全默认。JSON 损坏/格式未收录一律拒绝写入；
+ *           （保留其他条目，绝不整文件覆盖）；codex（TOML）做段级 upsert——
+ *           [mcp_servers.infrastructure] 段整段替换、段外配置一字不动（2026-11-21 波7）。
+ *           → 先备份 .bak-<时间戳> 再写回（2026-11-21）。
+ *           默认（及 --print）只打印不动文件——安全默认。JSON 损坏/TOML 无法安全定位段/
+ *           格式未收录一律拒绝写入；
  *           未设置 INFRA_MCP_TOKEN（或 token 仍是占位符形态）同样拒绝写入——绝不落盘
  *           一条永远 401 的死配置（打印模式不受影响）
  * config  install 的别名，便于脚本语义更清楚
@@ -213,8 +216,8 @@ const EXEC_SELF_CONFIG = new Set(['stdio-bridge', 'local-node']);
 function refusalReason(client) {
   if (NO_CONFIG_FILE.has(client.id)) return '该客户端没有独立配置文件（在面板/设置界面内粘贴），配置路径未收录';
   if (EXEC_SELF_CONFIG.has(client.id)) return '该客户端的 configPath 指向本仓可执行文件本体，不是可合并的配置文件';
-  if (client.snippet === 'toml') return '该客户端配置格式是 TOML，本 CLI 只做 JSON 自动合并，请手动粘贴';
-  if (client.snippet === 'yaml') return '该客户端配置格式是 YAML，本 CLI 只做 JSON 自动合并，请手动粘贴';
+  // TOML 客户端（codex）自 2026-11-21 波7 起走段级 upsert 通道，不再按格式拒写
+  if (client.snippet === 'yaml') return '该客户端配置格式是 YAML，本 CLI 只做 JSON/TOML 自动合并，请手动粘贴';
   return '该客户端配置形态不支持自动写入';
 }
 
@@ -293,6 +296,8 @@ function backupTimestamp() {
  * { written:false, reason }；文件损坏/形状可疑时直接抛错——原文件一字节不动，绝不猜测修复。
  */
 function writeInstall(client, url, token, surface) {
+  // TOML 客户端（codex）走段级 upsert 通道，与 JSON 深度合并并列（2026-11-21 波7 K11）
+  if (client.snippet === 'toml') return writeTomlInstall(client, url, token, surface);
   const fragmentText = jsonFragmentFor(client, url, token, surface);
   if (fragmentText === null || NO_CONFIG_FILE.has(client.id) || EXEC_SELF_CONFIG.has(client.id)) {
     return { written: false, client: client.id, configPath: client.configPath, reason: refusalReason(client) };
@@ -339,6 +344,119 @@ function writeInstall(client, url, token, surface) {
   mkdirSync(dirname(configPath), { recursive: true });
   writeFileSync(configPath, `${JSON.stringify(root, null, 2)}\n`);
   return { written: true, client: client.id, path: configPath, key: leaf.join('.'), action, created: !existed, backup };
+}
+
+// ═══ 2026-11-21 波7 K11：codex（TOML）段级 upsert——与 JSON 深度合并并列的落盘通道 ═══
+// codex 官方形态是 ~/.codex/config.toml 的 [mcp_servers.<name>] 段 + command/args/env 键。
+// 零依赖不做完整 TOML 解析：只做「段」级文本手术——定位 [mcp_servers.infrastructure] 主头，
+// 整段替换为本 CLI 生成的段（与 install 打印片段同源，WYSIWYG），段外字节一字不动。
+
+/** 文本里是否存在 [sectionName] 主头行（顶格、行首无缩进才是有效 TOML 表头） */
+function tomlSectionExists(text, sectionName) {
+  return String(text || '').split('\n').some((line) => line.startsWith(`[${sectionName}]`));
+}
+
+/**
+ * TOML 段级 upsert：把 sectionBody 作为 [sectionName] 段合并进 text，返回新文本。
+ * 段 = 从 [sectionName] 主头行首到下一个「其他表」的顶格头行首或文件尾
+ * （[sectionName.*] 子表头是本段的延续，整段替换一并吃掉——旧段废弃键不残留）；
+ * 段不存在则文件尾追加（前保换行、空一行与既有内容分隔）。
+ * fail-closed：文本扫描无法安全定位段头的形态一律抛错（调用方保持原文件一字节不动）——
+ * 多行字符串会吞掉其后任意行（段头看似顶格也可能在字符串内）、重复主头、段外孤儿子表头。
+ */
+function upsertTomlSection(text, sectionName, sectionBody) {
+  const source = String(text || '');
+  // 粗检：'''/""" 在场时无法证明任何段头在字符串外——宁误拒不误写，一律按无法定位拒写
+  if (source.includes("'''") || source.includes('"""')) {
+    throw new Error('文件含多行字符串定界符（\'\'\' 或 \"\"\"），段头可能被吞进字符串内');
+  }
+  const lines = source.split('\n'); // CRLF 的 \r 留在行尾，不影响行首前缀匹配
+  const rowStarts = [];
+  let offset = 0;
+  for (const line of lines) {
+    rowStarts.push(offset);
+    offset += line.length + 1; // +1 = 被 split 吃掉的 \n
+  }
+  const isHeaderLine = (line) => line.startsWith('[');
+  const isMainHeader = (line) => line.startsWith(`[${sectionName}]`); // 含 ] 才不误吞 [name2]
+  const isChildHeader = (line) => line.startsWith(`[${sectionName}.`);
+  const mainStarts = [];
+  const childStarts = [];
+  lines.forEach((line, index) => {
+    if (!isHeaderLine(line)) return;
+    if (isMainHeader(line)) mainStarts.push(rowStarts[index]);
+    else if (isChildHeader(line)) childStarts.push(rowStarts[index]);
+  });
+  if (mainStarts.length > 1) throw new Error(`存在 ${mainStarts.length} 个 [${sectionName}] 段头，TOML 不允许重复定义表`);
+  if (mainStarts.length === 0) {
+    if (childStarts.length > 0) {
+      // TOML 允许只有 [a.b] 子表而没有 [a] 主头：此时追加新段必然与既有子表重复定义
+      throw new Error(`只有 [${sectionName}.…] 子表头而没有 [${sectionName}] 主头，追加会造成子表重复定义`);
+    }
+    const base = source === '' || source.endsWith('\n') ? source : `${source}\n`;
+    return base === '' ? `${sectionBody}\n` : `${base}\n${sectionBody}\n`;
+  }
+  const mainStart = mainStarts[0];
+  // 段尾 = 主头之后第一个「其他表」顶格头行首或文件尾（infrastructure 子表头是段内延续，不算段尾）
+  let sectionEnd = source.length;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (rowStarts[index] <= mainStart || !isHeaderLine(line)) continue;
+    if (isMainHeader(line) || isChildHeader(line)) continue; // 重复主头已在上面拦截，这里只剩段内子表头
+    sectionEnd = rowStarts[index];
+    break;
+  }
+  // 段外（其他表之后）还有 infrastructure 子表头：整段替换后与新生成段重复定义，拒写
+  if (childStarts.some((pos) => pos >= sectionEnd)) {
+    throw new Error(`[${sectionName}.…] 子表头出现在 [${sectionName}] 段之外，整段替换会造成子表重复定义`);
+  }
+  // 整段替换：slice 拼接保证段外字节一字不动（用户其余配置与注释原样保留）
+  return `${source.slice(0, mainStart)}${sectionBody}\n${source.slice(sectionEnd)}`;
+}
+
+/**
+ * TOML 客户端的 --write 主逻辑，语义与 JSON 通道对齐：无 token/占位符 token 拒写、
+ * 备份 .bak-<时间戳>（同秒加序号）、BOM 剥离、无法安全定位段的形态抛错拒写
+ * （原文件一字节不动、非零退出）。落盘段与 install 打印的 toml 片段同源（configFor）。
+ */
+function writeTomlInstall(client, url, token, surface) {
+  if (NO_CONFIG_FILE.has(client.id) || EXEC_SELF_CONFIG.has(client.id)) {
+    return { written: false, client: client.id, configPath: client.configPath, reason: refusalReason(client) };
+  }
+  // 与 JSON 通道同一条纪律：占位符 token 落盘 = 永远 401 的死配置，拒写（打印模式不受影响）
+  if (tokenIsPlaceholder(token)) {
+    return { written: false, client: client.id, configPath: client.configPath, reason: '未设置 INFRA_MCP_TOKEN，拒绝落盘占位符（会写成永远 401 的死配置）；请 export INFRA_MCP_TOKEN 后重试，或用 --print 手动粘贴' };
+  }
+  const configPath = client.configPath;
+  const sectionName = 'mcp_servers.infrastructure';
+  const existed = existsSync(configPath);
+  let originalText = '';
+  let originalBytes = null;
+  if (existed) {
+    originalBytes = readFileSync(configPath);
+    originalText = originalBytes.toString('utf8');
+    // UTF-8 BOM 是编码装饰不是内容：剥掉只为合并，备份仍存原字节（与 JSON 通道同款）
+    if (originalText.charCodeAt(0) === 0xfeff) originalText = originalText.slice(1);
+  }
+  const sectionBody = configFor(client, url, token, surface);
+  let newText;
+  try {
+    newText = upsertTomlSection(originalText, sectionName, sectionBody);
+  } catch (error) {
+    throw new Error(`拒绝写入：${configPath} 无法安全定位 [${sectionName}] 段（${error.message}）。本 CLI 不猜测修复——建议先复制一份手动备份（如 ${configPath}.bak），处理后再重试`);
+  }
+  const action = tomlSectionExists(originalText, sectionName) ? 'updated' : 'added';
+  let backup = null;
+  if (existed) {
+    // 同一秒内重复 --write 会撞名：撞名时追加序号，绝不覆盖已有备份（与 JSON 通道同款）
+    const stamp = backupTimestamp();
+    backup = `${configPath}.bak-${stamp}`;
+    for (let i = 2; existsSync(backup); i += 1) backup = `${configPath}.bak-${stamp}-${i}`;
+    writeFileSync(backup, originalBytes);
+  }
+  mkdirSync(dirname(configPath), { recursive: true });
+  writeFileSync(configPath, newText);
+  return { written: true, client: client.id, path: configPath, key: sectionName, action, created: !existed, backup };
 }
 
 function extractJson(text) {

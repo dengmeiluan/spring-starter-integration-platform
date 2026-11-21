@@ -54,4 +54,24 @@ public interface InfrastructureResourceLogicalGroupMapper {
     List<String> selectIdentitiesByOrigin(@Param("origin") InfrastructureCatalogOrigin origin);
 
     int deleteAllByOrigin(@Param("origin") InfrastructureCatalogOrigin origin);
+
+    /**
+     * 2026-11-21 波7 K4（catalog-stats 环境维扩维）：环境全量计数——count=含该环境的
+     * **逻辑组数**。刻意走逻辑组表（约 5 万行）的 string_to_array(environments,',')
+     * 而非投影表 unnest：环境维曾在 /options 的投影表 unnest 上撞 statement timeout
+     * （9 万行全表展开）。授权下推与检索投影同款 EXISTS 半连接（内联形态，见 SQL
+     * 注释——跨 mapper include 有装配顺序依赖，不引用 SearchDocMapper 片段）。
+     */
+    List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO> selectEnvironmentGroupCounts(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
+
+    /**
+     * 2026-11-21 波7 K4（catalog-stats 成员规模直方图）：member_count 分桶聚合
+     * （桶序 1/2-4/5-16/17-64/65-256/257+，bucket 列即 1 起桶序）。同表同款
+     * EXISTS 授权下推；5 万行单表 GROUP BY 走全表顺序扫（与 countByOrigin 同量级）。
+     */
+    List<io.github.dengmeiluan.infra.vo.InfrastructureMemberHistogramRow> selectMemberHistogram(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
 }

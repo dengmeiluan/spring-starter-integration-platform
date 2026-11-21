@@ -52,6 +52,8 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + "secret_encrypted TEXT,"
             + "allowed_tools TEXT,"
             + "permissions TEXT,"
+            + "field_allowlist TEXT,"
+            + "namespaces TEXT,"
             + "requests_per_minute INT NOT NULL,"
             + "daily_quota BIGINT NOT NULL,"
             + "monthly_quota BIGINT NOT NULL,"
@@ -77,15 +79,17 @@ public class JdbcMcpKeyStore implements McpKeyStore {
 
     private static final String INSERT_SQL = "INSERT INTO " + TABLE
             + " (id, prefix, name, owner_name, role_name, credential_scope, key_hash, secret_encrypted,"
-            + " allowed_tools, permissions, requests_per_minute, daily_quota, monthly_quota, enabled,"
+            + " allowed_tools, permissions, field_allowlist, namespaces, requests_per_minute,"
+            + " daily_quota, monthly_quota, enabled,"
             + " created_at, expires_at, last_used_at, revoked_at, request_count, error_count, tool_counts,"
             + " daily_counts, audit_log, recent_calls, last_tool, window_start, window_count,"
             + " day_key, day_count, month_key, month_count)"
-            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
     private static final String UPDATE_SQL = "UPDATE " + TABLE
             + " SET prefix=?, name=?, owner_name=?, role_name=?, credential_scope=?, key_hash=?,"
-            + " secret_encrypted=?, allowed_tools=?, permissions=?, requests_per_minute=?,"
+            + " secret_encrypted=?, allowed_tools=?, permissions=?, field_allowlist=?, namespaces=?,"
+            + " requests_per_minute=?,"
             + " daily_quota=?, monthly_quota=?, enabled=?, created_at=?, expires_at=?, last_used_at=?,"
             + " revoked_at=?, request_count=?, error_count=?, tool_counts=?, daily_counts=?,"
             + " audit_log=?, recent_calls=?, last_tool=?, window_start=?, window_count=?,"
@@ -94,6 +98,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
 
     private static final String SELECT_COLUMNS = "SELECT id, prefix, name, owner_name, role_name,"
             + " credential_scope, key_hash, secret_encrypted, allowed_tools, permissions,"
+            + " field_allowlist, namespaces,"
             + " requests_per_minute, daily_quota, monthly_quota, enabled, created_at, expires_at,"
             + " last_used_at, revoked_at, request_count, error_count, tool_counts, daily_counts,"
             + " audit_log, recent_calls, last_tool, window_start, window_count, day_key, day_count,"
@@ -135,6 +140,30 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             } else {
                 log.warn("[Infrastructure] infra_mcp_key 补列 credential_scope 失败（credential_scope 口径字段"
                         + "可能不可用，读写该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", message);
+            }
+        }
+        // 2026-11-21 加列（字段白名单/命名空间作用域，JSON 数组文本，null 保持 null）：
+        // 判例同 credential_scope，但幂等判断按 mcp/audit/JdbcMcpCallAuditStore 的小写化
+        // 写法（MySQL 报「Duplicate column name」大写 D，旧 contains 匹配不上会每次启动
+        // 打 WARN 噪声——不抄上面 credential_scope 的旧写法，那是已知债）。
+        ensureColumn("field_allowlist");
+        ensureColumn("namespaces");
+    }
+
+    /** 单列幂等补列：已存在（小写化判 duplicate column / already exists / 已存在）走 debug，其余 warn。 */
+    private void ensureColumn(String column) {
+        try {
+            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN " + column + " TEXT");
+        } catch (RuntimeException ex) {
+            String message = ex.getMessage() == null ? "" : ex.getMessage();
+            String lower = message.toLowerCase(java.util.Locale.ROOT);
+            boolean alreadyExists = lower.contains("duplicate column")
+                    || lower.contains("already exists") || message.contains("已存在");
+            if (alreadyExists) {
+                log.debug("[Infrastructure] infra_mcp_key 补列 {} 跳过（列已存在）：{}", column, message);
+            } else {
+                log.warn("[Infrastructure] infra_mcp_key 补列 {} 失败（作用域字段可能不可用，"
+                        + "读写该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", column, message);
             }
         }
     }
@@ -206,6 +235,12 @@ public class JdbcMcpKeyStore implements McpKeyStore {
         record.setSecretEncrypted(rs.getString("secret_encrypted"));
         record.setAllowedTools(readList(rs.getString("allowed_tools")));
         record.setPermissions(readList(rs.getString("permissions")));
+        // 2026-11-21：字段白名单/命名空间（JSON 数组文本）。列值为 null（存量行）或
+        // 空串都读成 null——「不限制」在记录上的表示是 null，别把空清单当第二态。
+        List<String> fieldAllowlist = readList(rs.getString("field_allowlist"));
+        record.setFieldAllowlist(fieldAllowlist.isEmpty() ? null : fieldAllowlist);
+        List<String> namespaces = readList(rs.getString("namespaces"));
+        record.setNamespaces(namespaces.isEmpty() ? null : namespaces);
         record.setRequestsPerMinute(rs.getInt("requests_per_minute"));
         record.setDailyQuota(rs.getLong("daily_quota"));
         record.setMonthlyQuota(rs.getLong("monthly_quota"));
@@ -255,6 +290,12 @@ public class JdbcMcpKeyStore implements McpKeyStore {
                 record.getSecretEncrypted(),
                 writeJson(record.getAllowedTools()),
                 writeJson(record.getPermissions()),
+                // null 保持 null（沿「存量行 = 不限制」的落库形态；writeJson 的
+                // null→空对象兜底会破坏该语义，这里单独判空）
+                record.getFieldAllowlist() == null || record.getFieldAllowlist().isEmpty()
+                        ? null : writeJson(record.getFieldAllowlist()),
+                record.getNamespaces() == null || record.getNamespaces().isEmpty()
+                        ? null : writeJson(record.getNamespaces()),
                 record.getRequestsPerMinute(),
                 record.getDailyQuota(),
                 record.getMonthlyQuota(),

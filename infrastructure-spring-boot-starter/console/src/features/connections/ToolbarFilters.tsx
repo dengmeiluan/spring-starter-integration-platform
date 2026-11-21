@@ -165,6 +165,9 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
                   onSelect={(_: unknown, option: { item: SuggestMenuItem }) => toggleSuggest(option.item)}
                   placeholder="加条件"
                   allowClear
+                  /* 2026-11-21 视觉小刀：下拉宽度不钳到触发框——「名称+计数」两段建议项
+                     被窄触发框截断后计数不可见（option 自带的原生 title 只兜名称全量） */
+                  popupMatchSelectWidth={false}
                 />
               ) : null}
             <Segmented

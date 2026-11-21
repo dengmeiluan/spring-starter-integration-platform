@@ -162,7 +162,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
+  overflow-y: auto; /* K12 列宽默认值声明点（var() 守卫要求）；inline 拖拽值同元素更高会盖过，须与轨道回退、CC_COL_DEFAULT_WIDTHS 同步 */ --cc-col-w-2: 160px; --cc-col-w-3: 176px; --cc-col-w-4: 84px;
 }
 
 /* 扁平语言 v2（2026-11-17）：上一版这里写着「极细分隔线，不用斑马纹——读起来像
@@ -171,7 +171,7 @@
    改由斑马底承担分隔后，长表可读性反而更好。行线归零，隔行底色由 --qh-row-stripe-bg
    承担，行距仍由 padding 保证。
    2026-11-19：第三轨从 auto 改定 176px——列头要与行逐列对齐，auto 轨随内容漂移；
-   tags 实测 ~150px，176 留余量（.ant-space 兜底裁切，全文在 title）。
+   tags 实测 ~150px，176 留余量（.ant-space 兜底裁切，全文在 title）。2026-11-21 K12：轨2/3 变量化，回退=默认值，改默认须与 ConfigCenterPage 的 CC_COL_DEFAULT_WIDTHS 同步（判例详注在彼处——⌘K 行 portal 在 body 下，回退不可省）。
    同日刀3 实测锚定（CDP 几何，flat-preview mock）：1440 展开 / 1024 / rail 收起三态下
    行容器右缘与列表右缘的间距全部为 0（对比钮 84px 贴右缘），「右列表右侧 ~400px 空白」
    的视觉审记实为**短 dataId 在 1fr 轨道内的自然留白**（文件名 ~180px vs 轨道 522px）——
@@ -179,7 +179,7 @@
    auto / space-between：那会让列头四轨与行错位，推翻上面的定轨判例。 */
 .config-center-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 160px 176px;
+  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 176px);
   align-items: center;
   gap: 12px;
   padding: 8px 10px;
@@ -206,14 +206,14 @@
 /* 列头轨道与行同参（1fr/160px/176px + 尾列 84px 对齐常显对比钮），右缘 padding 与行容器一致。
    sticky + 不透明底（兵蚁审查修正）：在滚动容器内钉顶，且与行同宽同偏移——
    放容器外会被经典滚动条（~15px）顶出轨道错位；透明底会让滚过的行透出来
-   （connections 表头同判例）。背景用 --qh-panel-bg（mcp-stage-head 同款）。 */
+   （connections 表头同判例）。背景用 --qh-panel-bg（mcp-stage-head 同款）。2026-11-21 K12：四轨变量化，拖拽值由主列表容器 inline 下发，回退=行轨同款默认。 */
 .config-center-list-head {
   position: sticky;
   top: 0;
   z-index: 1;
   background: var(--qh-panel-bg);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 160px 176px 84px;
+  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 176px) var(--cc-col-w-4, 84px);
   gap: 12px;
   padding: 2px 10px 6px;
   /* 视觉审计（2026-11-19 实拍）：无下缘时列头与首行之间只有空白，"列头感"弱。
@@ -355,7 +355,7 @@
 /* 行内对比入口（2026-11-19 重做）：旧版是 opacity:0 悬停显形——实拍半透明钮
    悬浮在行内容上像浮层遮挡；且未悬停时它仍占着布局位（opacity 不脱流），
    每行右侧永远有一段"看不见的空"。改成**常显静默钮**：无框、次级色、定宽 84px
-   与列头第四列对齐；悬停只变色不加框，扁平语言 v2 通道内表达。 */
+   与列头第四列对齐；悬停只变色不加框，扁平语言 v2 通道内表达。2026-11-21 K12：定宽改 var(--cc-col-w-4)——wrap/组头不是 grid，尾轨用 flex-basis 吃同一变量。 */
 .config-center-row-wrap {
   position: relative;
   display: flex;
@@ -374,7 +374,7 @@
 }
 
 .config-center-row-diff {
-  flex: 0 0 84px;
+  flex: 0 0 var(--cc-col-w-4, 84px);
   align-self: center;
   padding: 2px 0;
   border: 0;
@@ -494,11 +494,12 @@
    2026-11-19：手柄常态给一根 2px 中线——实拍反馈"左右两栏缺乏分隔、边界模糊"，
    6px 空白手柄不悬停时不可见，分栏关系全靠猜；中线即分隔线也是拖拽暗示。 */
 .cc-rail-handle{height:100%;cursor:ew-resize;z-index:5;transition:background .15s ease}
-/* 2026-11-19：键盘调宽可达（tabIndex 后必须有可见焦点，照仓内 focus-visible 先例） */
-.cc-rail-handle:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
-.cc-rail-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border-secondary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
-.cc-rail-handle:hover{background:var(--qh-border);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
-.cc-rail-handle:hover::before{background:var(--qh-primary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+/* 2026-11-19：键盘调宽可达（tabIndex 后必须有可见焦点，照仓内 focus-visible 先例）。2026-11-21 K12：列宽柄 .cc-col-handle 复用本族反馈件（分组共享，mcp 两柄同判例），几何独占下方一行，relative 锚走 JSX 内联。 */
+.cc-rail-handle:focus-visible,.cc-col-handle:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
+.cc-rail-handle::before,.cc-col-handle::before{content:'';display:block;width:2px;height:100%;margin:0 auto;background:var(--qh-border-secondary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.cc-rail-handle:hover,.cc-col-handle:hover{background:var(--qh-border);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.cc-rail-handle:hover::before,.cc-col-handle:hover::before{background:var(--qh-primary);transition:background var(--infra-duration-feedback) var(--infra-ease-feedback)}
+.cc-col-handle{position:absolute;top:0;right:-7px;bottom:0;width:14px;cursor:col-resize;z-index:1}
 
 /* 2026-11-19：超长值的展开/收起按钮（阈值 200 字符，见 ConfigContentDrawer）。
    裸色值 #0b6b5f → var(--qh-primary)（令牌纪律 §10.28，值同源）。 */

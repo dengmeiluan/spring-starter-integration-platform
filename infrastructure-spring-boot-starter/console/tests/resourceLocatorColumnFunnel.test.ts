@@ -241,13 +241,25 @@ test('契约⑦：页面四列挂载 + 回写主筛选用既有字段（updateFi
   }
 });
 
-test('契约⑧：数据源决策落地——REST catalog-stats 三列优先，环境列恒当前页聚合，stats 缺席降级', () => {
+/* 契约⑧随迁（2026-11-21 波7 K5）：环境列由「恒当前页」升级为「有全量则全量+标注，
+   否则当前页」——后端 catalog-stats 新增 environmentCounts 字段（全量环境维聚合）后
+   环境列切 catalog-stats 口径；旧后端该字段缺席（undefined）或该维聚合失败（null）
+   时维持当前页聚合。判据依赖后端字段而非前端硬编码——「缺席=undefined/null」的
+   诚实降级语义与三列 stats 缺席降级完全同构（resourceDistribution.test.ts 契约①
+   另有环境列判据的正反向锁，此处保留页面装配层视角）。 */
+test('契约⑧：数据源决策落地——REST catalog-stats 四列优先（环境列依赖 environmentCounts），缺席降级当前页', () => {
   assert.match(locatorPage, /catalogStats\?\.typeCounts\?\.length/, '资源类型分布必须优先 REST stats');
   assert.match(locatorPage, /catalogStats\?\.productTypeCounts\?\.length/, '产品分布必须优先 REST stats');
   assert.match(locatorPage, /catalogStats\?\.structureCounts\?\.length/, '结构状态分布必须优先 REST stats');
-  const environmentPanel = locatorPage.match(
-    /const environmentRows = \{ rows: pageRows\(\(row\) => row\.environments \?\? \[\]\), scope: 'current-page' as const \}/,
+  assert.match(
+    locatorPage,
+    /const environmentRows = catalogStats\?\.environmentCounts\?\.length/,
+    '环境列必须优先消费 environmentCounts 全量分布（在场即切 catalog-stats 口径）',
   );
-  assert.ok(environmentPanel, '环境列没有 REST 分布端点，必须恒走当前页聚合并标 current-page');
+  assert.match(
+    locatorPage,
+    /: \{ rows: pageRows\(\(row\) => row\.environments \?\? \[\]\), scope: 'current-page' as const \}/,
+    'environmentCounts 缺席/null 必须回退当前页聚合并标 current-page（不得冒充全量）',
+  );
   assert.match(locatorPage, /aggregateArrayFieldDistribution\(records/, '降级聚合必须消费当前已加载行');
 });

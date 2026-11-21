@@ -152,6 +152,16 @@ export interface McpKeyRecord {
    * full / endpoint-account / endpoint / meta。缺省按 full 解释（存量 key 零变化）。
    */
   credentialScope?: string;
+  /**
+   * 字段级收窄（2026-11-21 K7）：null/空 = 不限制；非空 = 只放行所列字段（只收不放，
+   * 与口径四档叠加生效）。字段 wire 名目录见 features/mcp/scopePolicyView.ts。
+   */
+  fieldAllowlist?: string[] | null;
+  /**
+   * 命名空间限定（2026-11-21 K7）：null/空 = 不限制；仅约束连接与配置两面的查询，
+   * 资源面不适用（资源面按 URI 寻址、无 ns 维度）——表单侧要如实标注。
+   */
+  namespaces?: string[] | null;
 }
 
 export interface McpCaller {
@@ -214,6 +224,11 @@ export interface McpCallRow {
    * 缺省不是错误，页面按「字段在不在」决定整节不渲染（与 inputSchema 同一降级口径）。
    */
   argsDigest?: string;
+  /**
+   * 这条调用发生时那把 key 的凭据口径（2026-11-21 K7，后端留档已带）：审计行据此
+   * 挂口径徽标。缺省按 full 解释（存量留档无此字段），full 不渲染徽标（同台账口径）。
+   */
+  credentialScope?: string;
 }
 
 /**
@@ -301,6 +316,34 @@ export interface McpKeySpecInput {
    * 非法值后端 400 并回四档全集；更新时缺省 = 不改（null 语义），签发缺省 = full。
    */
   credentialScope?: string;
+  /**
+   * 字段级收窄（2026-11-21 K7）：wire 名同后端；null/空/缺省 = 不限制（提交侧
+   * 归一为空就**不带**该字段，与后端缺省语义对齐——见 scopePayloadForSubmit）。
+   */
+  fieldAllowlist?: string[];
+  /** 命名空间限定（2026-11-21 K7）：null/空/缺省 = 不限制；仅约束连接与配置查询。 */
+  namespaces?: string[];
+}
+
+/** scope-preview 的一条字段裁决：这个字段在该口径+收窄下露不露、为什么。 */
+export interface McpScopeVerdict {
+  field: string;
+  visible: boolean;
+  reason: string;
+}
+
+/** `POST /keys/scope-preview` 的响应（2026-11-21 K7，K3 子波2 契约）。 */
+export interface McpScopePreview {
+  /** 收窄前的连接行合成样例字段（detailFields 形态，非真实数据）。 */
+  connectionBefore: Array<{ field: string; value: string }>;
+  /** 收窄后的同上——与 before 按 field 名对齐由视图模型做（scopePolicyView）。 */
+  connectionAfter: Array<{ field: string; value: string }>;
+  /** 配置片段（合成样例）收窄前/后文本，打码对照。 */
+  configBefore: string;
+  configAfter: string;
+  fieldVerdicts: McpScopeVerdict[];
+  /** 服务端边注（合成样例口径、ns 不适用资源面等）。 */
+  notes: string[];
 }
 
 /** 签发/轮换响应：`secret` 是**唯一一次**的完整明文。 */
@@ -434,6 +477,53 @@ export async function listMcpKeyCalls(params: {
 
 export async function issueMcpKey(spec: McpKeySpecInput): Promise<McpIssuedKey> {
   return request.post<unknown, McpIssuedKey>(`${BASE}/keys`, spec, quiet);
+}
+
+/**
+ * 口径试算（2026-11-21 K7）：把「四档口径 + 字段收窄 + ns 限定」的组合喂给后端，
+ * 拿回**合成样例**的 before/after 对照——回答「勾成这样，工具面看到什么」。
+ *
+ * <p>样例由后端合成（不读真实连接）：试算的意义是让签发人**在提交前**看见收窄效果，
+ * 拿真实数据回答这个问题反而是泄密。响应字段逐项兜底（缺/异形降空），视图化在
+ * `features/mcp/scopePolicyView.ts` 的 buildScopePreviewModel——这里只做传输与形状兜底。
+ */
+export async function scopePreview(body: {
+  credentialScope: string;
+  fieldAllowlist?: string[];
+  namespaces?: string[];
+}): Promise<McpScopePreview> {
+  const data = await request.post<unknown, Partial<McpScopePreview> | null>(`${BASE}/keys/scope-preview`, body, quiet);
+  const raw = data ?? {};
+  const asFields = (value: unknown): Array<{ field: string; value: string }> =>
+    Array.isArray(value)
+      ? value
+        .map((item) => {
+          const row = item as { field?: unknown; value?: unknown } | null;
+          return typeof row?.field === 'string' && typeof row?.value === 'string'
+            ? { field: row.field, value: row.value }
+            : null;
+        })
+        .filter((item): item is { field: string; value: string } => item !== null)
+      : [];
+  return {
+    connectionBefore: asFields(raw.connectionBefore),
+    connectionAfter: asFields(raw.connectionAfter),
+    configBefore: typeof raw.configBefore === 'string' ? raw.configBefore : '',
+    configAfter: typeof raw.configAfter === 'string' ? raw.configAfter : '',
+    fieldVerdicts: Array.isArray(raw.fieldVerdicts)
+      ? raw.fieldVerdicts
+        .map((item) => {
+          const row = item as { field?: unknown; visible?: unknown; reason?: unknown } | null;
+          return typeof row?.field === 'string'
+            ? { field: row.field, visible: row.visible === true, reason: typeof row.reason === 'string' ? row.reason : '' }
+            : null;
+        })
+        .filter((item): item is McpScopeVerdict => item !== null)
+      : [],
+    notes: Array.isArray(raw.notes)
+      ? raw.notes.filter((item): item is string => typeof item === 'string')
+      : [],
+  };
 }
 
 export async function updateMcpKey(id: string, spec: Partial<McpKeySpecInput>): Promise<McpKeyRecord> {

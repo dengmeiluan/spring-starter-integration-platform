@@ -9,6 +9,7 @@ import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.mcp.audit.InMemoryMcpCallAuditStore;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
@@ -33,8 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import org.mockito.ArgumentCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -73,6 +78,13 @@ class McpFaceHardeningTest {
         return new McpPrincipal("face-key", new HashSet<String>(Arrays.asList(permissions)),
                 false, McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(),
                 "kid-face", scope);
+    }
+
+    /** 策略构造（2026-11-21 出口策略化）：policy=null 走 FULL_POLICY，等价七参 scope 构造。 */
+    private static McpPrincipal policyPrincipal(McpCredentialPolicy policy, String... permissions) {
+        return new McpPrincipal("face-key", new HashSet<String>(Arrays.asList(permissions)),
+                false, McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(),
+                "kid-face", policy);
     }
 
     private static Map<String, Object> args(Object... keyValues) {
@@ -159,7 +171,17 @@ class McpFaceHardeningTest {
 
         assertEquals(QA_BODY, vo.getContent(), "full 档零变化：非生产看真值是既定取舍");
         assertFalse(vo.isMasked());
-        assertEquals(raw, vo, "无打码必要时应原样返回同一契约（不重建）");
+        // 2026-11-21 随迁（publish-config 取码通道）：full 档出口会重建 VO 以填 md5
+        // （与 REST ETag 同算法同值）——原「同实例不重建」断言随迁为「其余契约逐字段不变」。
+        assertEquals(raw.getNamespaceId(), vo.getNamespaceId());
+        assertEquals(raw.getGroup(), vo.getGroup());
+        assertEquals(raw.getDataId(), vo.getDataId());
+        assertEquals(raw.getFormat(), vo.getFormat());
+        assertEquals(raw.getSizeBytes(), vo.getSizeBytes());
+        assertEquals(raw.isTruncated(), vo.isTruncated());
+        assertEquals(raw.isPublicGroup(), vo.isPublicGroup());
+        assertEquals("6cfb807f7548354d3cda34f9c3dcddbe", vo.getMd5(),
+                "md5=MD5(原文) hex 小写（与 REST GET /config 的 ETag 同值）——publish-config 的取码通道");
     }
 
     @Test
@@ -460,6 +482,122 @@ class McpFaceHardeningTest {
         assertEquals("full", rows.get(0).getCredentialScope(),
                 "审计必须落实时口径快照（yml bootstrap key 默认 full 档）");
         assertNotNull(rows.get(0).getRequestId(), "id 追踪移到头/审计后，审计列仍在");
+    }
+
+    // ───────────────────────── 2026-11-21 出口策略化（波7 K8 任务二） ─────────────────────────
+
+    /**
+     * 受限档 + fieldAllowlist 的打码**交集**：键可见 iff 档允许 AND 叶段 ∈ allowlist
+     * （allowlist 只收不放）。endpoint-account 档本会保留 host/username，
+     * allowlist={host} 后 username 也被打码——档与白名单两道判定同时起作用。
+     */
+    @Test
+    void allowlistIntersectsScopeMaskingOnConfigContent() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        String body = "host=mysql.qa.internal\nusername=app_rw\npasswd=plain-secret\n";
+        when(service.getConfig("qa", null, "app_conn.properties")).thenReturn(contentVo(body, false));
+
+        McpPrincipal key = policyPrincipal(
+                new McpCredentialPolicy(McpCredentialScope.ENDPOINT_ACCOUNT,
+                        new HashSet<String>(Collections.singletonList("host")), null),
+                "infra:config:view");
+
+        InfrastructureConfigContentVO vo = (InfrastructureConfigContentVO) configInvoker(service).invoke(
+                key, "infra_config_center", "get-config",
+                args("namespaceId", "qa", "dataId", "app_conn.properties"));
+
+        assertTrue(vo.getContent().contains("host=mysql.qa.internal"),
+                "host 叶段 ∈ allowlist 且档允许 → 保留");
+        assertTrue(vo.getContent().contains("username=******"),
+                "username 档允许（endpoint-account 保留账号）但叶段 ∉ allowlist → 打码（交集只收不放），实际="
+                        + vo.getContent());
+        assertTrue(vo.getContent().contains("passwd=******"), "秘钥类档位恒打，allowlist 不能反向豁免");
+        assertTrue(vo.isMasked(), "确有打码必须如实置 masked=true");
+    }
+
+    /** per-key ns 作用域：圈了 [qa] 的 key 对 prod 的 get-config 在分派前 -32003（不触数据面）。 */
+    @Test
+    void namespaceScopeRejectsConfigReadsOutsideTheKeyScope() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        McpPrincipal scoped = policyPrincipal(
+                new McpCredentialPolicy(McpCredentialScope.FULL, null,
+                        new HashSet<String>(Collections.singletonList("qa"))),
+                "infra:config:view");
+
+        McpException ex = assertThrows(McpException.class, () ->
+                configInvoker(service).invoke(scoped, "infra_config_center", "get-config",
+                        args("namespaceId", "prod", "dataId", "app_conn.properties")));
+        assertEquals(-32003, ex.getCode());
+        assertTrue(String.valueOf(ex.getMessage()).contains("prod"),
+                "报错要点名被拒的命名空间，实际=" + ex.getMessage());
+        verify(service, never()).getConfig(any(), any(), any());
+    }
+
+    /**
+     * 连接目录的 ns 作用域**下推**断言（S2 判例：下推不后滤，防 total 谎报）：
+     * policy 圈了 [qa] 时 query.namespaces 被置为 [qa]（服务端 WHERE 过滤），
+     * 不是拿到结果再滤行——后滤会让 total 保持未过滤口径。
+     */
+    @Test
+    void connectionListPushesNamespaceScopeIntoTheQuery() {
+        InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+        when(connections.list(any())).thenReturn(null);
+        McpToolInvoker invoker = new McpToolInvoker(
+                mock(InfrastructurePlatformLinkService.class), connections,
+                mock(InfrastructureResourceLocatorService.class));
+
+        McpPrincipal scoped = policyPrincipal(
+                new McpCredentialPolicy(McpCredentialScope.FULL, null,
+                        new HashSet<String>(Arrays.asList("qa", "uat"))),
+                "infra:connection:view");
+        invoker.invoke(scoped, "infra_connections", "list", args("keyword", "order"));
+
+        ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+        verify(connections).list(captor.capture());
+        assertEquals(Arrays.asList("qa", "uat"), captor.getValue().getNamespaces(),
+                "policy 命名空间集下推进 query（服务端过滤，total 与行同口径）");
+    }
+
+    /** 未圈 ns 的 key（FULL_POLICY）零变化回归：query.namespaces 保持空（不过滤）。 */
+    @Test
+    void connectionQueryStaysUntouchedWithoutNamespaceScope() {
+        InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+        when(connections.list(any())).thenReturn(null);
+        McpToolInvoker invoker = new McpToolInvoker(
+                mock(InfrastructurePlatformLinkService.class), connections,
+                mock(InfrastructureResourceLocatorService.class));
+
+        invoker.invoke(policyPrincipal(McpCredentialPolicy.FULL_POLICY, "infra:connection:view"),
+                "infra_connections", "list", args("keyword", "order"));
+
+        ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+        verify(connections).list(captor.capture());
+        assertTrue(captor.getValue().getNamespaces().isEmpty(),
+                "未圈作用域零变化：不下推、不过滤");
+    }
+
+    /**
+     * FULL_POLICY（策略构造）零变化回归：get-config 出参原文原样、VO 同实例透传
+     * （既有的 fullScopeKeepsNonProductionConfigVerbatim 是七参 scope 构造版，
+     * 这里钉策略构造同样零变化——出口策略化不许改变 full 档行为）。
+     */
+    @Test
+    void fullPolicyKeepsNonProductionConfigVerbatim() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        InfrastructureConfigContentVO vo = contentVo(QA_BODY, false);
+        when(service.getConfig("qa", null, "app_conn.properties")).thenReturn(vo);
+
+        Object result = configInvoker(service).invoke(
+                policyPrincipal(McpCredentialPolicy.FULL_POLICY, "infra:config:view"),
+                "infra_config_center", "get-config",
+                args("namespaceId", "qa", "dataId", "app_conn.properties"));
+
+        InfrastructureConfigContentVO receipt = (InfrastructureConfigContentVO) result;
+        assertEquals(QA_BODY, receipt.getContent(), "full 档（无 allowlist）原文零变化");
+        assertEquals("6cfb807f7548354d3cda34f9c3dcddbe", receipt.getMd5(),
+                "md5 取码通道照常计算（对原文，hex 小写），与 REST ETag 同算法同值");
     }
 
     // ───────────────────────── 小工具 ─────────────────────────

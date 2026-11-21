@@ -31,7 +31,7 @@
 | **自定义接入** | 每来源一条声明式匹配规则（命中字段 / 关键字模式 / 命中条件），**约定优先** | 新增来源只写一个 Provider 加一个 Scanner；规则写错在**启动期** fail-fast 并列出可用值，不静默失效 |
 | **MCP 工具面** | `POST /mcp`（streamable-HTTP JSON-RPC）+ `GET /mcp` 发现；Bearer API-key（fail-closed）+ 按工具/动作权限 + 审计 | **生产写是硬不变量**：环境判定用 fail-closed 白名单（未知即生产），并有真实 HTTP 端到端证据 |
 | **宿主优先** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` 等 SPI，`@ConditionalOnMissingBean` 装配；缺 SPI 且未显式关闭则 fail-fast | 不是「换个 logo 的伪嵌入」，控制台共享宿主登录态、路由与权限 |
-| **可验证交付** | 后端 3600+ / console 1900+ 个测试（**下限写法**：加测试不会让文档过期，同时禁止虚报——下限高于实际即为虚报）；六页**真实渲染** 36 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
+| **可验证交付** | 后端 3600+ / console 2000+ 个测试（**下限写法**：加测试不会让文档过期，同时禁止虚报——下限高于实际即为虚报）；六页**真实渲染** 36 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
 
 ### 六个页面实际长什么样（合成数据，非示意图）
 
@@ -99,8 +99,8 @@ infrastructure:
       environment: qa
 ```
 
-放行 `/infrastructure-console/**` 与 `/ws/infrastructure`，并把 **11 个** `infra:*` 权限串纳入角色授权
-（只看连接中心的**最小集是 4 个**；11 个是完整集——少授不会报错，只会让对应页面变成「无权限」死页）。
+放行 `/infrastructure-console/**` 与 `/ws/infrastructure`，并把 **12 个** `infra:*` 权限串纳入角色授权
+（只看连接中心的**最小集是 4 个**；12 个是完整集——少授不会报错，只会让对应页面变成「无权限」死页）。
 
 > 完整步骤（含三个前置条件与六个高频故障处置）见 **[docs/QUICKSTART.md](docs/QUICKSTART.md)**。
 

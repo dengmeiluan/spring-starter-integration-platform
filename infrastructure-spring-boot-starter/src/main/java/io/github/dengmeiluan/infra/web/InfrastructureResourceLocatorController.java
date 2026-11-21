@@ -84,7 +84,8 @@ public class InfrastructureResourceLocatorController {
             HttpServletRequest request) {
         InfrastructureRequestFieldGuard.requireOnly(request,
                 "keyword", "matchMode", "environments", "productTypes", "resourceTypes",
-                "structureStatuses", "parentPath", "pageNum", "pageSize", "cursor");
+                "structureStatuses", "parentPath", "pageNum", "pageSize", "cursor",
+                "sourceIds");
         return doSearch(query);
     }
 
@@ -137,6 +138,45 @@ public class InfrastructureResourceLocatorController {
         auditEnrichment.setResource("action=CATALOG_STATS;status=STARTED");
         InfrastructureCatalogStatsVO result = service.catalogStats(accessScope());
         auditEnrichment.setResource("action=CATALOG_STATS;status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 2026-11-21 波7 K4（资源聚合识别）：实例×资源类型交叉计数（热力矩阵）。
+     * cells 是稀疏三元组，前端 pivot 成矩阵；只挂 view + authzSourceKeys 下推。
+     */
+    @GetMapping("/instance-type-matrix")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO>> instanceTypeMatrix(
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        auditEnrichment.setResource("action=INSTANCE_TYPE_MATRIX;status=STARTED");
+        io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO result =
+                service.instanceTypeMatrix(accessScope());
+        int cellCount = result == null || result.getCells() == null
+                ? 0 : result.getCells().size();
+        auditEnrichment.setOutcomeCounts(cellCount, cellCount, 0, 0);
+        auditEnrichment.setResource("action=INSTANCE_TYPE_MATRIX;cellCount=" + cellCount
+                + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 2026-11-21 波7 K4（跨源收养审计）：跨源组（同逻辑键多来源，上限 200+truncated）
+     * + 孤儿嫌疑（扫描态异常且仍有活跃资源）。只挂 view + authzSourceKeys 下推。
+     */
+    @GetMapping("/adoption-audit")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO>> adoptionAudit(
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        auditEnrichment.setResource("action=ADOPTION_AUDIT;status=STARTED");
+        io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO result =
+                service.adoptionAudit(accessScope());
+        int groupCount = result == null || result.getAdoptedGroups() == null
+                ? 0 : result.getAdoptedGroups().size();
+        auditEnrichment.setResource("action=ADOPTION_AUDIT;adoptedGroups=" + groupCount
+                + ";status=SUCCESS");
         return noStore(Result.ok(result));
     }
 

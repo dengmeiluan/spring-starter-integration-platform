@@ -155,4 +155,48 @@
         </choose>
         group by status
     </select>
+
+    <!-- 2026-11-21 波7 K4（adoption-audit）：孤儿嫌疑行。判据写死（勿改单边）：
+         ① status='FAILED'（上次扫描失败）；
+         ② consecutive_failures >= 3（连续失败 3 次起疑——单次抖动不算）；
+         ③ last_attempt_at 为 null（占位行从未被调度）或落后 staleBefore（调用侧
+            固定传 now-24h：超过一个调度日没有任何尝试=扫描停滞）。
+         三者 OR 命中后还须 active_resources > 0——源正常下线（资源已被 stale 失活
+         批清掉）不是孤儿，只是历史。provider_type 由源注册表 LEFT JOIN 补（注册表
+         每 source_key × resource_type 一行，min() 收敛 join 重复；无注册行=null）。
+         授权下推：authzSourceKeys（V7 预解析，调用侧保证非空）。 -->
+    <select id="selectOrphanSuspects"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureOrphanSuspectRow">
+        select t.source_key as sourceKey,
+               t.provider_type as providerType,
+               t.scan_status as scanStatus,
+               t.last_attempt_at as lastAttemptAt,
+               t.active_resources as activeResources
+        from (
+            select s.source_key,
+                   min(r.provider_type) as provider_type,
+                   s.status as scan_status,
+                   s.last_attempt_at,
+                   (select count(1)
+                    from infra_resource_catalog c
+                    where c.catalog_origin = s.catalog_origin
+                      and c.source_key = s.source_key
+                      and c.active = true) as active_resources
+            from infra_resource_scan_state s
+            left join infra_resource_source_registry r
+              on r.catalog_origin = s.catalog_origin and r.source_key = s.source_key
+            where s.catalog_origin = #{origin}
+              and s.source_key in
+            <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                #{authzSourceKey}
+            </foreach>
+              and (s.status = 'FAILED'
+                   or s.consecutive_failures &gt;= 3
+                   or s.last_attempt_at is null
+                   or s.last_attempt_at &lt; #{staleBefore})
+            group by s.source_key, s.status, s.last_attempt_at
+        ) t
+        where t.active_resources &gt; 0
+        order by t.source_key asc
+    </select>
 </mapper>

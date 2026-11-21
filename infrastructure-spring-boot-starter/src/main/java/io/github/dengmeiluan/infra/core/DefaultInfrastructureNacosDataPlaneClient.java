@@ -308,6 +308,125 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
         }
     }
 
+    // ── 配置发布语义（2026-11-21，配置写路径；POST 同一个 CONFIG_PATH）────────
+    // 三种失败必须可区分（见 NacosDataPlaneClient#publishConfig 的契约注释）：
+    // false=冲突（刷新重试）、400=CAS 不支持（fail-closed 不裸发重试）、其余=拒发。
+
+    @Override
+    public String publishConfig(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            String content,
+            String type,
+            String casMd5) {
+        validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
+        if (!safeCoordinate(dataId)) {
+            throw registrationInvalid();
+        }
+        if (casMd5 == null || casMd5.trim().isEmpty()) {
+            // 无 casMd5 = 无锁覆盖写，本客户端不提供这个形态（调用方必须先取远端 MD5）
+            throw registrationInvalid();
+        }
+        String formBody = publishFormBody(dataId, group, namespaceId, content, type, casMd5);
+        HttpURLConnection connection = null;
+        int statusCode = -1;
+        try {
+            connection = openSignedPost(domain,
+                    requestUrl(CONFIG_PATH, serverAddress),
+                    namespaceId, group, dataId, formBody);
+            statusCode = connection.getResponseCode();
+            if (statusCode == HttpURLConnection.HTTP_BAD_REQUEST) {
+                // 400：该数据面不认识 casMd5 参数（老版本数据面）——能力缺失。
+                // fail-closed：去掉 casMd5 裸发重试等于无锁覆盖写，宁可拒发也不降级。
+                log.warn("Nacos data plane publish rejected "
+                        + "reasonCode=PUBLISH_REJECTED statusClass=HTTP_4XX outcome=CAS_UNSUPPORTED");
+                throw publishRejected();
+            }
+            if (statusCode < 200 || statusCode >= 300) {
+                log.warn("Nacos data plane publish rejected "
+                        + "reasonCode=PUBLISH_REJECTED statusClass={} outcome={}",
+                        statusClass(statusCode), statusOutcome(statusCode));
+                throw publishRejected();
+            }
+            requireContentLength(connection, MAX_CONFIG_RESPONSE_BYTES);
+            String body;
+            try (InputStream input = new BoundedInputStream(
+                    connection.getInputStream(), MAX_CONFIG_RESPONSE_BYTES)) {
+                body = decodeUtf8(readAll(input));
+            }
+            String verdict = body == null ? "" : body.trim();
+            if ("true".equals(verdict)) {
+                log.info("Nacos data plane publish completed statusClass={} outcome=OK",
+                        statusClass(statusCode));
+                return body;
+            }
+            if ("false".equals(verdict)) {
+                // casMd5 未命中：远端内容在「取码」与「发布」之间被别人改了——冲突，
+                // 调用方的正确动作是「刷新后重试」，与「数据面拒发」必须可区分
+                log.warn("Nacos data plane publish conflict "
+                        + "reasonCode=PUBLISH_CONFLICT statusClass={} outcome=CAS_MISMATCH",
+                        statusClass(statusCode));
+                throw publishConflict();
+            }
+            // 既不是 true 也不是 false（如网关把请求落到登录页 HTML）：不猜成功，拒发
+            log.warn("Nacos data plane publish rejected "
+                    + "reasonCode=PUBLISH_REJECTED statusClass={} outcome=INVALID_RESPONSE",
+                    statusClass(statusCode));
+            throw publishRejected();
+        } catch (InfrastructureConfigCenterException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            if (statusCode >= 200 && statusCode < 300) {
+                log.warn("Nacos data plane publish rejected "
+                        + "reasonCode=PUBLISH_REJECTED statusClass=HTTP_2XX outcome=INVALID_RESPONSE");
+            }
+            throw publishRejected();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /**
+     * 发布表单体：参数序 dataId/group/tenant/content/type/casMd5。
+     * type 为空时省略（数据面按扩展名自推）；content 为 null 时按空串发（等价清空内容）。
+     */
+    private String publishFormBody(
+            String dataId, String group, String tenant,
+            String content, String type, String casMd5) {
+        List<String> pairs = new ArrayList<>();
+        pairs.add("dataId");
+        pairs.add(dataId);
+        pairs.add("group");
+        pairs.add(group);
+        pairs.add("tenant");
+        pairs.add(tenant);
+        pairs.add("content");
+        pairs.add(content == null ? "" : content);
+        if (type != null && !type.trim().isEmpty()) {
+            pairs.add("type");
+            pairs.add(type);
+        }
+        pairs.add("casMd5");
+        pairs.add(casMd5);
+        return queryString(pairs.toArray(new String[0]));
+    }
+
+    private static InfrastructureConfigCenterException publishConflict() {
+        return new InfrastructureConfigCenterException(
+                InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT);
+    }
+
+    private static InfrastructureConfigCenterException publishRejected() {
+        return new InfrastructureConfigCenterException(
+                InfrastructureConfigCenterErrorCode.PUBLISH_REJECTED);
+    }
+
     /** 浏览语义的解析：与 {@link #parseMetadata} 相同，但**不做** {@code isConnectionDataId} 过筛。 */
     private static String statusClass(int statusCode) {
         if (statusCode >= 200 && statusCode < 300) {

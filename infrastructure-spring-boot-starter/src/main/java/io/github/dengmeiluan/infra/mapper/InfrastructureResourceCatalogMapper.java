@@ -148,4 +148,35 @@ public interface InfrastructureResourceCatalogMapper {
             @Param("productType") io.github.dengmeiluan.infra.catalog.InfrastructureProductType productType,
             @Param("parentPath") String parentPath,
             @Param("namePrefix") String namePrefix);
+
+    /**
+     * 2026-11-21 波7 K4：实例×资源类型交叉计数（热力矩阵）。catalog 事实表
+     * GROUP BY instance_id, resource_type（active + origin + source_key IN 授权
+     * 下推，走 idx_infra_resource_catalog_origin_source 索引前缀）；instance_id
+     * 基数由源注册表规模封顶，格数天然有界，不加 LIMIT。
+     */
+    java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO.Cell> selectInstanceTypeMatrix(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
+
+    /**
+     * 2026-11-21 波7 K4：跨源组清单（adoption-audit 第一步）——按 logical_identity
+     * 聚合、HAVING count(distinct source_key)&gt;1（走 idx_infra_resource_logical_identity
+     * 索引），LEFT JOIN 逻辑组表取 displayName（无行=null）。limit 由调用侧传
+     * 「上限+1」用于 truncated 判定。
+     */
+    java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow> selectAdoptionGroups(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys,
+            @Param("limit") int limit);
+
+    /**
+     * 2026-11-21 波7 K4：跨源组内单来源明细（adoption-audit 第二步）——仅对第一步
+     * 给出的 identity 清单（≤上限+1 个）按 (logical_identity, source_key) 聚合，
+     * IN 双列表有界。
+     */
+    java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureAdoptionSourceRow> selectAdoptionSources(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys,
+            @Param("identities") List<String> identities);
 }

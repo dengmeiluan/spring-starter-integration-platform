@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Popconfirm, Space, Tag, Typography } from 'antd';
 import {
+  ApiOutlined,
   CopyOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
@@ -163,6 +164,17 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
           : '尚未记录更新人'}
       </Typography.Text>
       <Space size={4}>
+        {/* 2026-11-21 板块信息打通·平台链接→MCP 对称入口：与连接中心右键 open-mcp、
+            资源详情 footer 同款跳转形态（navigate('/mcp?mcp-tool=…')，接收端 McpAccessPage
+            解析 mcp-tool 预选工具）；postMessage 白名单已含 /mcp，零扩列。 */}
+        <Button
+          size="small"
+          icon={<ApiOutlined />}
+          title="在 MCP 接入页用 infra_platform_links 工具查询平台链接"
+          onClick={() => navigateInConsole('/mcp?mcp-tool=infra_platform_links')}
+        >
+          用 MCP 查询
+        </Button>
         <PermissionButton permission={props.configPermission} size="small" onClick={props.onEdit}>
           编辑
         </PermissionButton>

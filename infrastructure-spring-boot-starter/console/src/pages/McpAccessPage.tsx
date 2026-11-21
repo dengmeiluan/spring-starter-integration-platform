@@ -23,6 +23,7 @@ import {
   buildConnectionUrlQuery,
   CONNECTIONS_PATH,
   postCrossModuleNavToHost,
+  RESOURCE_LOCATOR_PATH,
 } from './crossModuleNav';
 import {
   DOCTOR_SCHEMA_VERSION,
@@ -42,6 +43,7 @@ import {
   revealMcpKeySecret,
   revokeMcpKey,
   rotateMcpKey,
+  scopePreview,
   updateMcpKey,
   type McpCallKeySummary,
   type McpCallHourSummary,
@@ -54,6 +56,7 @@ import {
   type McpOverview,
   type McpRoleCap,
   type McpToolRow,
+  type McpScopePreview,
 } from '../api/mcp';
 import { ApiError } from '../api/request';
 import DraftBadge from '../components/DraftBadge';
@@ -79,6 +82,19 @@ import { downloadText } from '../features/table-align/tableExport';
 // 2026-11-20：JSON 代码块着色分词（纯函数，带独立单测 configLineTokenize.test.ts）。
 // 跨 feature 只读引用——与上方 tableExport 同形态；不动 config-center 任何可变物。
 import { jsonLineTokens } from '../features/config-center/configLineTokenize';
+// 2026-11-21 K7（凭据细粒度收窄）：字段目录/归一/试算视图模型/回显摘要的纯函数层，
+// 独立单测 mcpScopePolicy.test.ts。跨域 import 同 RedisProbeDrawer 先例（合法）。
+import {
+  SCOPE_FIELD_GROUPS,
+  buildScopePreviewModel,
+  normalizeFieldSelection,
+  normalizeNamespaces,
+  scopeNarrowingSummary,
+  scopePayloadForSubmit,
+} from '../features/mcp/scopePolicyView';
+// 2026-11-21 K7（体检值 numeric tone）：对齐资源中心 panelCellTone 的判据/取色——
+// 只读纯函数跨域引用（RedisProbeDrawer import panelCellTone 同先例），零新 CSS。
+import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 
 /**
  * MCP 接入控制台（2026-11-17 五工作台重做）。
@@ -374,6 +390,16 @@ interface KeyDraft {
   expiresInDays: number;
   /** 凭据口径（四档见 CREDENTIAL_SCOPES）；签发预填后端默认档（defaultCredentialScope，回落 full），编辑/模板预填 key 现值。 */
   credentialScope: string;
+  /**
+   * 字段级收窄（2026-11-21 K7）：勾选目录（SCOPE_FIELD_GROUPS）的 wire 名子集。
+   * 空数组 = 不限制（后端 null 语义）；提交侧走 scopePayloadForSubmit（空不带字段）。
+   */
+  fieldAllowlist: string[];
+  /**
+   * 命名空间限定（2026-11-21 K7）：留空 = 不限制；仅约束连接与配置查询（资源面
+   * 不适用）。归一（去空/大小写不敏感去重）见 scopePolicyView.normalizeNamespaces。
+   */
+  namespaces: string[];
 }
 
 const EMPTY_DRAFT: KeyDraft = {
@@ -387,6 +413,10 @@ const EMPTY_DRAFT: KeyDraft = {
   dailyQuota: 5000,
   monthlyQuota: 100000,
   credentialScope: 'full',
+  // 细粒度收窄默认不勾/不填 = 不限制（与后端 null 语义一致；「最小权限起步」不等于
+  // 默认收字段——字段目录是全量坐标+账号，默认勾上反而是默认放开）
+  fieldAllowlist: [],
+  namespaces: [],
   expiresInDays: 0,
 };
 
@@ -464,6 +494,18 @@ const lastSevenUtcDays = (): string[] => {
 const KEY_EXPIRY_WARN_MS = 7 * 24 * 60 * 60 * 1000;
 
 /*
+ * 体检值 numeric tone（2026-11-21 K7）：对齐资源中心 panelCellTone 的同款视觉——
+ * 数值走主色（从读数行里跳出来），占位符（—）退三级灰；tabular-nums 已在
+ * .mcp-doctor-value 里。判据复用 panelCellTone（值形态优先、列名只作补充），
+ * 取色复用 panelCellStyle——两个都是纯函数，跨域只读引用（RedisProbeDrawer 同先例）。
+ * 列名传空串：这里的读数没有列名语境，值形态（数字/占位符）本身就够判。
+ */
+const doctorValueToneStyle = (raw: string): React.CSSProperties | undefined => {
+  const color = panelCellStyle(panelCellTone('', raw)).color;
+  return color ? { color } : undefined;
+};
+
+/*
  * 2026-11-20：JSON 代码块逐 token 着色（02 示例调用 / 03 客户端配置 / 明文弹窗两段
  * 可粘贴客户端 JSON，共四处 mcp-code-block）。原先整块单色 secondary——「要粘走的
  * 机器串」与「读给人看的键」没有分色。分词复用 config-center 的 jsonLineTokens
@@ -495,23 +537,42 @@ const prettyArgsDigest = (raw: string): string => {
 
 /*
  * 2026-11-20 板块打通·05 → 连接中心：infra_connections 调用参数里的 connectionId（单查）
- * 与 keyword（连接名/Data ID 检索词）值，在留档详情里从纯文本变成可点链接。只对这一个
- * 工具做——其它工具的参数值点了没有落点，全变链接是噪声（任务口径：别把所有参数变链接）。
- * 取值三道防御：工具不对 / parse 失败 / 字段非字符串——一律返回空集，渲染原样整块。
+ * 与 keyword（连接名/Data ID 检索词）值，在留档详情里从纯文本变成可点链接。
+ * 2026-11-21 K7 泛化：从「单工具单白名单」改成**按工具的链接规则表**——新增
+ * infra_resources（resourceKey/keyword → 资源中心 q 检索词），infra_connections 行为
+ * 逐字不变（键集与落点都原样）。仍然只对表内工具做——其它工具的参数值点了没有
+ * 落点，全变链接是噪声（任务口径：别把所有参数变链接）。
+ * 取值三道防御：工具不在规则表 / parse 失败 / 字段非字符串——一律返回空集，
+ * 渲染原样整块。
  */
 const CONNECTION_ARG_LINK_KEYS = ['connectionId', 'keyword'] as const;
+const RESOURCE_ARG_LINK_KEYS = ['resourceKey', 'keyword'] as const;
 
-const connectionArgLinks = (tool: string | undefined, raw: string): string[] => {
-  if (tool !== 'infra_connections') {
-    return [];
+/** 按工具的链接规则：keys=可点参数名（wire 名），target=值点击后的落点页。 */
+const ARG_LINK_RULES: Record<string, { keys: readonly string[]; target: 'connections' | 'resources' }> = {
+  infra_connections: { keys: CONNECTION_ARG_LINK_KEYS, target: 'connections' },
+  infra_resources: { keys: RESOURCE_ARG_LINK_KEYS, target: 'resources' },
+};
+
+/** 留档参数的可点值集合 + 落点（无规则的工具返回空集，渲染原样整块）。 */
+const argLinksFor = (
+  tool: string | undefined,
+  raw: string,
+): { target: 'connections' | 'resources'; values: string[] } => {
+  const rule = tool ? ARG_LINK_RULES[tool] : undefined;
+  if (!rule) {
+    return { target: 'connections', values: [] };
   }
   try {
     const args = JSON.parse(raw) as Record<string, unknown>;
-    return CONNECTION_ARG_LINK_KEYS
-      .map((key) => (typeof args[key] === 'string' ? args[key] as string : ''))
-      .filter(Boolean);
+    return {
+      target: rule.target,
+      values: rule.keys
+        .map((key) => (typeof args[key] === 'string' ? args[key] as string : ''))
+        .filter(Boolean),
+    };
   } catch {
-    return [];
+    return { target: rule.target, values: [] };
   }
 };
 
@@ -525,6 +586,7 @@ const renderArgsDigest = (
   raw: string,
   links: string[],
   onOpen: (keyword: string) => void,
+  openLabel: string,
 ): React.ReactNode =>
   jsonLineTokens(prettyArgsDigest(raw)).map((token, index) => {
     if (token.kind !== 'string') {
@@ -546,7 +608,7 @@ const renderArgsDigest = (
         key={index}
         type="button"
         className="mcp-link-button"
-        title={`在连接中心检索 ${value}`}
+        title={`${openLabel} ${value}`}
         onClick={() => onOpen(value)}
       >
         {token.text}
@@ -1336,6 +1398,16 @@ export default function McpAccessPage() {
   const [templateFrom, setTemplateFrom] = useState('');
   const [draft, setDraft] = useState<KeyDraft>(EMPTY_DRAFT);
   const [submitting, setSubmitting] = useState(false);
+  /**
+   * 口径试算（2026-11-21 K7）：签发表单「字段级收窄」区里的对照面板数据。
+   *
+   * <p>试算是**按需拉取**（点「试算」按钮才发请求）：收窄配置是低频高级面，
+   * 挂在表单每次 draft 变化上自动重拉，只会让「填个名字都打一次接口」。
+   * preview=null 表示从未试算（面板不渲染）；error 用文案（页面自己拥有失败呈现）。
+   */
+  const [scopePreviewData, setScopePreviewData] = useState<McpScopePreview | null>(null);
+  const [scopePreviewLoading, setScopePreviewLoading] = useState(false);
+  const [scopePreviewError, setScopePreviewError] = useState('');
   // keyId 是五项草稿之一：初值从草稿播种（空串 = 全部 key），刷新后 key 作用域也回来
   const [selectedKeyId, setSelectedKeyId] = useState<string | null>(callFiltersDraft.value.keyId || null);
   const [inspectorTab, setInspectorTab] = useState<'summary' | 'scope' | 'calls' | 'log'>('summary');
@@ -2238,6 +2310,9 @@ const openIssueFormFromTemplate = useCallback((key: McpKeyRecord) => {
     expiresInDays: remainingDays || EMPTY_DRAFT.expiresInDays,
     // 模板继承的是配置，凭据口径属于配置的一部分——受限口径的 key 签出的副本默认同样受限
     credentialScope: key.credentialScope ?? 'full',
+    // 收窄配置同属「口径的一部分」：模板副本默认继承同等收窄（走归一收编大小写漂值）
+    fieldAllowlist: normalizeFieldSelection(key.fieldAllowlist ?? []),
+    namespaces: normalizeNamespaces(key.namespaces ?? []),
   });
   setFormOpen(true);
   revealIssueForm();
@@ -2264,9 +2339,53 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     expiresInDays: remainingDays,
     // 编辑预填现口径：缺省（旧版 key 没这个字段）按 full 解释——与后端的解析口径一致
     credentialScope: key.credentialScope ?? 'full',
+    // 收窄两维同理预填现值（归一防脏值进 checkbox；空=不限制，勾选组全不勾）
+    fieldAllowlist: normalizeFieldSelection(key.fieldAllowlist ?? []),
+    namespaces: normalizeNamespaces(key.namespaces ?? []),
   });
     setFormOpen(true);
   }, []);
+
+  /*
+   * 口径试算（2026-11-21 K7）：把表单当前的「口径四档 + 字段收窄 + ns 限定」组合
+   * 发给 scope-preview，拿回**合成样例**的 before/after 对照。三个刻意决定：
+   * ① 按需拉取（点按钮才发请求）——收窄是低频高级面，挂在 draft 变化上自动重拉
+   *    会变成「填个名字都打一次接口」；
+   * ② 失败留在面板内说原因（scopePreviewError），不弹全局 toast——与读接口同口径；
+   * ③ 表单重开即作废旧试算（下方 formOpen effect）：换一把 key 编辑还显示上一把的
+   *    对照，比没有对照更糟——那是张冠李戴的证据。
+   */
+  const runScopePreview = useCallback(async () => {
+    setScopePreviewLoading(true);
+    setScopePreviewError('');
+    try {
+      const data = await scopePreview({
+        credentialScope: draft.credentialScope,
+        ...scopePayloadForSubmit(draft.fieldAllowlist, draft.namespaces),
+      });
+      setScopePreviewData(data);
+    } catch (error) {
+      // 保留上一次成功结果吗？不——收窄配置已变而对照没跟上同样是误导，直接清。
+      setScopePreviewData(null);
+      setScopePreviewError(errorText(error, '试算未完成（scope-preview 不可用）'));
+    } finally {
+      setScopePreviewLoading(false);
+    }
+  }, [draft.credentialScope, draft.fieldAllowlist, draft.namespaces]);
+
+  // 表单每次打开都从零开始试算（四个签发入口共用：空白/定向/模板/编辑）。
+  useEffect(() => {
+    if (formOpen) {
+      setScopePreviewData(null);
+      setScopePreviewError('');
+    }
+  }, [formOpen]);
+
+  /** 试算结果的视图模型（before/after 按 field 对齐 + 裁决/notes 容错解析），纯函数见 scopePolicyView。 */
+  const scopePreviewModel = useMemo(
+    () => (scopePreviewData ? buildScopePreviewModel(scopePreviewData) : null),
+    [scopePreviewData],
+  );
 
   const submitDraft = useCallback(async () => {
     if (!draft.name.trim() || draft.allowedTools.length === 0) {
@@ -2286,6 +2405,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       // 凭据口径随请求透传：签发缺省=full，更新传当前选择（后端 null/缺省=不改语义，
       // 这里显式传值——用户在表单里改了口径而请求不带字段，是「看着改了、实际没改」）
       credentialScope: draft.credentialScope,
+      // 细粒度收窄两维（2026-11-21 K7）：归一后为空不带字段（=不限制，与后端 null
+      // 语义对齐）；清除全部勾选后保存，请求不带 fieldAllowlist 即回到不限制
+      ...scopePayloadForSubmit(draft.fieldAllowlist, draft.namespaces),
     };
     try {
       if (editingId) {
@@ -2528,6 +2650,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     const search = buildConnectionUrlQuery({ keyword, from: { path: '/mcp', label: 'MCP 接入' } });
     const url = `${CONNECTIONS_PATH}?${search}`;
     // CONNECTIONS_PATH 在 postCrossModuleNavToHost 的 path 白名单内，放行由它统一裁决
+    postCrossModuleNavToHost(url);
+    navigate(url);
+  }, [navigate]);
+
+  /*
+   * 2026-11-21 K7 板块打通·05 → 资源中心（与 openConnectionsFromAudit 同族的跳转器）：
+   * 动线是留档详情里 infra_resources 的 resourceKey/keyword 参数值——「这次调用碰了
+   * 哪个资源」的线索，原来只能手抄去资源中心重搜。检索词作 q 裸参透传（接收端
+   * parseLocatorQuery 认 q，ResourceLocatorPage 挂载即消费）；出口与连接中心同一条
+   * 双轨（RESOURCE_LOCATOR_PATH 也在 postCrossModuleNavToHost 白名单内）。
+   */
+  const openResourcesFromAudit = useCallback((keyword: string) => {
+    const url = `${RESOURCE_LOCATOR_PATH}?q=${encodeURIComponent(keyword)}`;
     postCrossModuleNavToHost(url);
     navigate(url);
   }, [navigate]);
@@ -3109,19 +3244,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   （协议版本号是最容易被截的那个），title 给完整值——显示与悬停同一份表达式，
                   不会出现两套口径。 */}
               <div className="mcp-doctor-readout">
-                <span className="mcp-doctor-value" title={overview?.protocolVersion ?? '—'}>{overview?.protocolVersion ?? '—'}</span>
+                <span className="mcp-doctor-value" style={doctorValueToneStyle(overview?.protocolVersion ?? '—')} title={overview?.protocolVersion ?? '—'}>{overview?.protocolVersion ?? '—'}</span>
                 <span className="mcp-doctor-label">协议</span>
               </div>
               <div className="mcp-doctor-readout">
-                <span className="mcp-doctor-value" title={String(tools.length)}>{tools.length}</span>
+                <span className="mcp-doctor-value" style={doctorValueToneStyle(String(tools.length))} title={String(tools.length)}>{tools.length}</span>
                 <span className="mcp-doctor-label">工具</span>
               </div>
               <div className="mcp-doctor-readout">
-                <span className="mcp-doctor-value" title={String(overview?.resources?.length ?? '—')}>{overview?.resources?.length ?? '—'}</span>
+                <span className="mcp-doctor-value" style={doctorValueToneStyle(String(overview?.resources?.length ?? '—'))} title={String(overview?.resources?.length ?? '—')}>{overview?.resources?.length ?? '—'}</span>
                 <span className="mcp-doctor-label">资源</span>
               </div>
               <div className="mcp-doctor-readout">
-                <span className="mcp-doctor-value" title={String(overview?.prompts?.length ?? '—')}>{overview?.prompts?.length ?? '—'}</span>
+                <span className="mcp-doctor-value" style={doctorValueToneStyle(String(overview?.prompts?.length ?? '—'))} title={String(overview?.prompts?.length ?? '—')}>{overview?.prompts?.length ?? '—'}</span>
                 <span className="mcp-doctor-label">提示词</span>
               </div>
             </div>
@@ -3707,7 +3842,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <div className="mcp-tool-list">
               {resources.map((resource) => (
                 <div className="mcp-resource-row" key={resource.uri}>
-                  <code className="mcp-cell-mono">{resource.uri}</code>
+                  {/* 高亮分层（2026-11-21 K7，用户原话「扁平化不代表所有信息没有高亮区分」）：
+                      URI 是 nowrap+横向滚动的等宽长串（mcp-resource-row > .mcp-cell-mono），
+                      滚出视口的部分看不到——title 悬停给全文（与 R56 同族，零新样式）。 */}
+                  <code className="mcp-cell-mono" title={resource.uri}>{resource.uri}</code>
                   {/* 2026-11-19：URI 是可寻址的机器串，agent/人拿到就能读——但原来只是一段
                       等宽文本，得手动选中。页里其它机器串（端点、命令、key）都有复制按钮，
                       这里补上，保持一致。 */}
@@ -3720,7 +3858,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     复制
                   </button>
                   {resource.requiredPermission
-                    ? <span className="mcp-flag mcp-resource-perm">{resource.requiredPermission}</span>
+                    /* 权限串从 mcp-flag 浅底胶囊换成 infra-code-chip 键值档（等宽 + 代码底）：
+                       与下一行的散文描述（mcp-note 三级灰）拉开灰阶差——flag 档的浅底胶囊
+                       在同区块里与描述段视觉同权，「读哪个是坐标、哪个是说明」要靠猜。
+                       infra-code-chip 是 polish.css 的跨页原语（platform-links 地址同款），
+                       零新 CSS。title 说清这枚串的用途：粘到宿主角色配置里才有用。 */
+                    ? <span className="infra-code-chip mcp-resource-perm" title={`读取该资源需要的权限串 ${resource.requiredPermission}：宿主角色授出它，这把 key 才读得到`}>{resource.requiredPermission}</span>
                     : <span className="mcp-muted">—</span>}
                   <span className="mcp-note mcp-note-tight">{resource.description ?? '—'}</span>
                 </div>
@@ -4290,6 +4433,165 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ? '（本表单的默认档由宿主 infrastructure.mcp.default-credential-scope 决定）'
           : ''}
       </p>
+      {/*
+        字段级收窄（2026-11-21 K7）：口径四档回答「露到哪一层」，用户原话要的是
+        「最多能查到连接串/账号，暂时不提供密码——这类细粒度控制」——同一档里还想
+        再挑字段。三个刻意决定：
+        ① 默认收起（details/summary，零 JS 状态零新 CSS）：不收窄的签发（绝大多数）
+           不该被 15 个勾选框顶下去；
+        ② 勾了才收窄：**未勾任何 = 不限制**（与后端 null 语义一致），勾选只收不放——
+           这句话必须写在面板里，否则「勾了 username 没勾 url」会被读成「只露 username」
+           之外还能顺带看到别的；
+        ③ 密码/secret 永不在可选列表：任何口径都不透密码，列成可勾选项本身就是误导。
+      */}
+      <details className="mcp-details">
+        <summary className="mcp-details-summary">
+          字段级收窄（{draft.fieldAllowlist.length
+            ? `已勾 ${draft.fieldAllowlist.length} 项 · 只放行所列字段`
+            : '未启用 · 默认不限制'}）
+          {draft.namespaces.length ? ` · ns ${draft.namespaces.length} 个` : ''}
+        </summary>
+        <div className="mcp-details-body">
+          <p className="mcp-note mcp-note-tight">
+            勾选即只放行所列字段，只收不放；未勾任何 = 不限制（随口径四档走）。
+            密码/secret 永不在可选列表——任何口径都不透。
+          </p>
+          {SCOPE_FIELD_GROUPS.map((group) => {
+            const picked = group.fields.filter((item) => draft.fieldAllowlist.includes(item.field)).length;
+            return (
+              <div className="mcp-field-group" key={group.key}>
+                <span className="mcp-field-label">
+                  {group.label}（{picked}/{group.fields.length}）——{group.hint}
+                </span>
+                <div className="mcp-check-grid">
+                  {group.fields.map((item) => (
+                    <Checkbox
+                      key={item.field}
+                      checked={draft.fieldAllowlist.includes(item.field)}
+                      onChange={(event) => setDraft({
+                        ...draft,
+                        fieldAllowlist: normalizeFieldSelection(event.target.checked
+                          ? [...draft.fieldAllowlist, item.field]
+                          : draft.fieldAllowlist.filter((field) => field !== item.field)),
+                      })}
+                    >
+                      {/* 与工具白名单同款：label 挂 title 悬停看 wire 名（勾的值就是它） */}
+                      <span title={item.field}>{item.label}</span>
+                    </Checkbox>
+                  ))}
+                </div>
+                <div className="mcp-actions-row">
+                  {/* 组内全选/清空：mcp-link-button 同「显示全部」形态，零新样式 */}
+                  <button
+                    type="button"
+                    className="mcp-link-button"
+                    onClick={() => setDraft({
+                      ...draft,
+                      fieldAllowlist: normalizeFieldSelection([
+                        ...draft.fieldAllowlist,
+                        ...group.fields.map((item) => item.field),
+                      ]),
+                    })}
+                  >
+                    全选本组
+                  </button>
+                  <button
+                    type="button"
+                    className="mcp-link-button"
+                    onClick={() => setDraft({
+                      ...draft,
+                      fieldAllowlist: draft.fieldAllowlist.filter(
+                        (field) => !group.fields.some((item) => item.field === field),
+                      ),
+                    })}
+                  >
+                    清空本组
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          <div className="mcp-field-group">
+            <span className="mcp-field-label">命名空间（{draft.namespaces.length} 个）</span>
+            {/* mode=tags：ns 是开放词表（宿主自定义），不能给死 options；aria-label
+                同权限串下拉的裁决——读屏从包裹 label 拿不到组合框名字。 */}
+            <Select
+              mode="tags"
+              size="small"
+              aria-label="新密钥的命名空间限定"
+              value={draft.namespaces}
+              onChange={(value) => setDraft({ ...draft, namespaces: normalizeNamespaces(value) })}
+              placeholder="prod"
+              popupMatchSelectWidth={false}
+            />
+            <p className="mcp-note mcp-note-tight">
+              留空 = 不限制；仅约束连接与配置查询（infra_connections / infra_configs），
+              资源面按 URI 寻址、不适用命名空间维度——如实标注，别让人以为它护住了一切。
+            </p>
+          </div>
+          {/*
+            口径试算（scope-preview）：合成样例的 before/after 对照——回答「勾成这样，
+            工具面看到什么」。样例由后端合成（不读真实连接），试算本身不构成泄密面。
+          */}
+          <div className="mcp-field-group">
+            <div className="mcp-actions-row">
+              <span className="mcp-field-label">口径试算（合成样例，非真实数据）</span>
+              <Button size="small" loading={scopePreviewLoading} onClick={() => void runScopePreview()}>
+                试算当前组合
+              </Button>
+            </div>
+            {scopePreviewError
+              ? <p className="mcp-note mcp-note-tight">{scopePreviewError}</p>
+              : null}
+            {scopePreviewModel ? (
+              <div className="mcp-inspector-body">
+                {/* notes 渲染档：服务端边注（合成样例口径/ns 边界），逐条一档 */}
+                {scopePreviewModel.notes.map((note) => (
+                  <p className="mcp-note mcp-note-tight" key={note}>{note}</p>
+                ))}
+                <div className="mcp-actions-row">
+                  <span className="mcp-field-label">连接行对照（字段 · 收窄前 → 收窄后）</span>
+                </div>
+                <div className="mcp-audit-detail-grid">
+                  {scopePreviewModel.connectionRows.map((row) => (
+                    <React.Fragment key={row.field}>
+                      <span>{row.field}</span>
+                      <code>{row.changed ? `${row.before} → ${row.after}` : row.before}</code>
+                    </React.Fragment>
+                  ))}
+                </div>
+                <div className="mcp-actions-row">
+                  <span className="mcp-field-label">配置片段打码对照</span>
+                </div>
+                <div className="mcp-audit-detail-grid">
+                  <span>收窄前</span>
+                  <pre className="mcp-code-block">{scopePreviewModel.configBefore || '—'}</pre>
+                  <span>收窄后</span>
+                  <pre className="mcp-code-block">{scopePreviewModel.configAfter || '—'}</pre>
+                </div>
+                <div className="mcp-actions-row">
+                  <span className="mcp-field-label">字段裁决（这个组合下露不露、为什么）</span>
+                </div>
+                <div className="mcp-audit-detail-grid">
+                  {scopePreviewModel.fieldVerdicts.map((verdict) => (
+                    <React.Fragment key={verdict.field}>
+                      <span>{verdict.field}</span>
+                      {/* 不透降 muted：对照表的信息是「哪些还在」，被打码的是默认态 */}
+                      <span className={verdict.visible ? undefined : 'mcp-muted'}>
+                        {verdict.visible ? '可见' : '不透'}{verdict.reason ? `——${verdict.reason}` : ''}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+            ) : (!scopePreviewError && !scopePreviewLoading ? (
+              <p className="mcp-note mcp-note-tight">
+                先试算再提交：对照表显示「勾成这样，工具面看到什么」（连接行字段与配置片段）。
+              </p>
+            ) : null)}
+          </div>
+        </div>
+      </details>
       {activeCap ? (
         <p className="mcp-note mcp-note-tight">
           角色上限：{activeCap.requestsPerMinute}/min · 日 {activeCap.dailyQuota} · 月 {activeCap.monthlyQuota} ·
@@ -4820,6 +5122,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 <span title={CREDENTIAL_SCOPES.find((scope) => scope.value === activeKey.credentialScope)?.note ?? CREDENTIAL_SCOPES[0].note}>
                   凭据口径 {CREDENTIAL_SCOPES.find((scope) => scope.value === activeKey.credentialScope)?.label ?? CREDENTIAL_SCOPES[0].label}
                 </span>
+                {/* 细粒度收窄摘要（2026-11-21 K7）：口径四档之上的两维补充。检查器是
+                    「这把 key 的事实清单」，有收窄就如实写全（摘要行来自纯函数
+                    scopeNarrowingSummary——空数组=无收窄，一行都不渲染）。 */}
+                {scopeNarrowingSummary(activeKey.fieldAllowlist, activeKey.namespaces).map((line) => (
+                  <span key={line}>{line}</span>
+                ))}
               </div>
               {canIssue ? (
                 <Button size="small" onClick={() => openIssueFormFromTemplate(activeKey)}>以此为模板签发</Button>
@@ -5007,6 +5315,20 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 <div className="mcp-log-row" key={`${String(entry.at)}-${index}`}>
                   <span className="mcp-flag">{AUDIT_ACTION_LABEL[String(entry.action)] ?? String(entry.action ?? '—')}</span>
                   <span>{String(entry.actor ?? '—')}</span>
+                  {/*
+                    回显补缺（2026-11-21 K7）：后端在签发/编辑动作里已存 credentialScope
+                    与收窄两维，但这一页只渲染 action/actor/at——「这把 key 当初是按什么口径
+                    签的」只能去猜。徽标复用 credentialScopeFlag（full 不挂牌的同款克制）；
+                    entry 是宽松 Record，值经 String 收口（旧记录无此字段时不渲染）。
+                  */}
+                  {typeof entry.credentialScope === 'string' && entry.credentialScope
+                    ? credentialScopeFlag(entry.credentialScope)
+                    : null}
+                  {scopeNarrowingSummary(entry.fieldAllowlist, entry.namespaces).length ? (
+                    <span className="mcp-muted" title={scopeNarrowingSummary(entry.fieldAllowlist, entry.namespaces).join('\n')}>
+                      {scopeNarrowingSummary(entry.fieldAllowlist, entry.namespaces).length === 2 ? '字段+ns 收窄' : '已收窄'}
+                    </span>
+                  ) : null}
                   <span className="mcp-muted">{formatEpoch(Number(entry.at) || null)}</span>
                 </div>
               ))}
@@ -5701,6 +6023,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             {pageCalls.map((call, index) => {
               const rowKey = `${call.at}-${call.requestId ?? index}`;
               const expanded = expandedCall === rowKey;
+              // 参数链接按工具规则表裁决（K7 泛化）：落点连接中心或资源中心，展开包两处共用。
+              // 只在展开行才算（argLinksFor 内部 JSON.parse）——一页 500 行，提到顶部
+              // 会让每行都白 parse 一次 512 字符的 argsDigest。
+              const argLinks = expanded ? argLinksFor(call.tool, call.argsDigest ?? '') : null;
+              const openArgLink = argLinks?.target === 'resources' ? openResourcesFromAudit : openConnectionsFromAudit;
+              const argLinkLabel = argLinks?.target === 'resources' ? '在资源中心检索' : '在连接中心检索';
               return (
                 <div key={rowKey} className="mcp-audit-row-wrap">
                   <div
@@ -5725,6 +6053,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     </span>
                     <span role="cell" data-label="KEY">
                       {call.keyName || '—'}
+                      {/* 口径徽标（2026-11-21 K7）：留档行后端已带 credentialScope。挂 KEY 列
+                          （口径属于那把 key，语义同源）而不是新增第十列——九列表宽已是
+                          调宽柄+窄档降级的边界，加列的排版成本高于这一枚小签的收益；
+                          full 不渲染（与台账/卡片同款克制，见 credentialScopeFlag）。 */}
+                      {credentialScopeFlag(call.credentialScope)}
                       {/* 不再截成 8 位：id 本身只有 16 字符左右，截断反而让「轮换前后是两把 key」
                           这件事看不出来；溢出交给 ellipsis，完整值放 title。 */}
                       {/* 2026-11-19 R19 五台打通：keyId 从纯文本变可点——从 05 一条可疑调用出发，
@@ -5836,10 +6169,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                               </Button>
                             ) : null}
                           </div>
-                          {/* 2026-11-20 打通：infra_connections 的 connectionId/keyword 值渲染为
-                              可点链接（跳连接中心带 c-q 检索词）；其它工具/其它参数仍是纯着色文本。
-                              renderArgsDigest 内部沿用 prettyArgsDigest + jsonLineTokens，零双套分词。 */}
-                          <pre className="mcp-code-block">{renderArgsDigest(call.argsDigest, connectionArgLinks(call.tool, call.argsDigest), openConnectionsFromAudit)}</pre>
+                          {/* 2026-11-20 打通 → 2026-11-21 K7 泛化：infra_connections 的
+                              connectionId/keyword → 连接中心（c-q），infra_resources 的
+                              resourceKey/keyword → 资源中心（q）；规则表见 ARG_LINK_RULES，
+                              其它工具/其它参数仍是纯着色文本。renderArgsDigest 内部沿用
+                              prettyArgsDigest + jsonLineTokens，零双套分词。 */}
+                          <pre className="mcp-code-block">{renderArgsDigest(call.argsDigest, argLinks?.values ?? [], openArgLink, argLinkLabel)}</pre>
                         </>
                       ) : null}
                       <div className="mcp-actions-row">

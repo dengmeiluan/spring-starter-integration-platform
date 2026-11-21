@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.configcenter;
 
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -119,15 +120,36 @@ public final class ConfigSecretMasker {
      * 都清空了——只读口令在受限档同样不可揭示，配置面若继续豁免 ro_ 就成了那道封堵的旁路。
      */
     public static boolean isMaskedKey(String key, McpCredentialScope scope) {
+        return isMaskedKey(key, scope, null);
+    }
+
+    /**
+     * 字段感知判定（2026-11-21，allowlist overload）：键可见 iff 档位允许
+     * <b>且</b>（allowlist 为 null/空 = 不限制，或键 ∈ allowlist）。
+     *
+     * <p>allowlist 的词汇表是连接行 detailFields 键（{@code url/username/…}，无前缀），
+     * 而配置键普遍带命名空间前缀（{@code public.mysql_conn.jdbc.url}）——按整串
+     * 精确匹配会让前缀键永远命不中，allowlist 形同虚设。故与 {@link #isMaskedKey}
+     * 的 ro_ 豁免同判例：取<b>最后一段</b>（叶段）做精确匹配（无子串/无模式）。
+     * 档位已判打码的键（秘钥类等）本恒 true，allowlist 不能反向豁免——只收不放。
+     */
+    public static boolean isMaskedKey(String key, McpCredentialScope scope, Set<String> fieldAllowlist) {
         if (key == null) {
             return false;
         }
-        McpCredentialScope effective = scope == null ? McpCredentialScope.FULL : scope;
-        String leaf = key;
-        int dot = key.lastIndexOf('.');
-        if (dot >= 0 && dot < key.length() - 1) {
-            leaf = key.substring(dot + 1);
+        if (scopeMasked(key, scope)) {
+            return true;
         }
+        if (fieldAllowlist == null || fieldAllowlist.isEmpty()) {
+            return false;
+        }
+        return !fieldAllowlist.contains(leafKey(key));
+    }
+
+    /** 档位判定本体（2026-11-21 从两参入口抽出：两个公开 overload 共用，零第二套口径）。 */
+    private static boolean scopeMasked(String key, McpCredentialScope scope) {
+        McpCredentialScope effective = scope == null ? McpCredentialScope.FULL : scope;
+        String leaf = leafKey(key);
         if (effective == McpCredentialScope.FULL && READ_ONLY_KEY.matcher(leaf).matches()) {
             return false;
         }
@@ -143,14 +165,22 @@ public final class ConfigSecretMasker {
         return effective == McpCredentialScope.META && ENDPOINT_KEY.matcher(key).matches();
     }
 
+    /** 取叶段键名（最后一个 {@code .} 之后；判例见 ro_ 豁免——配置键普遍带命名空间前缀）。 */
+    private static String leafKey(String key) {
+        int dot = key.lastIndexOf('.');
+        return dot >= 0 && dot < key.length() - 1 ? key.substring(dot + 1) : key;
+    }
+
     /**
      * 键值对在指定档位下是否必须打码：键名命中（{@link #isMaskedKey}），或
      * endpoint-account/endpoint 档保留的 url 类键值内嵌凭据段
      * （{@link #URL_EMBEDDED_SECRET}——meta 档 url 键本身已打，无需值检测；full 档
-     * 不做值检测，理由见该 Pattern 的注释）。
+     * 不做值检测，理由见该 Pattern 的注释）。allowlist 透传给键名判定：键不可见
+     * 则整值打码；键可见但值内嵌凭据段的仍整值打码（可见的是连接坐标，不是凭据）。
      */
-    private static boolean maskedValue(String key, String value, McpCredentialScope scope) {
-        if (isMaskedKey(key, scope)) {
+    private static boolean maskedValue(String key, String value, McpCredentialScope scope,
+                                       Set<String> fieldAllowlist) {
+        if (isMaskedKey(key, scope, fieldAllowlist)) {
             return true;
         }
         return (scope == McpCredentialScope.ENDPOINT_ACCOUNT || scope == McpCredentialScope.ENDPOINT)
@@ -169,6 +199,16 @@ public final class ConfigSecretMasker {
      * 幂等：已打码的值再过任何档位都零变化。
      */
     public static String mask(String content, McpCredentialScope scope) {
+        return mask(content, scope, null);
+    }
+
+    /**
+     * 字段感知脱敏（2026-11-21，allowlist overload）：在档位判定之上再按字段白名单
+     * 交集——键可见 iff 档位允许且（allowlist null/空 或 叶段 ∈ allowlist，见
+     * {@link #isMaskedKey(String, McpCredentialScope, Set)}）。allowlist=null 时与
+     * 两参入口**完全同一实现**（委托而非分叉），零第二套口径；幂等性同两参形态。
+     */
+    public static String mask(String content, McpCredentialScope scope, Set<String> fieldAllowlist) {
         if (content == null || content.isEmpty()) {
             return content;
         }
@@ -179,18 +219,19 @@ public final class ConfigSecretMasker {
             if (i > 0) {
                 out.append('\n');
             }
-            out.append(maskJsonPairs(maskLine(lines[i], effective), effective));
+            out.append(maskJsonPairs(maskLine(lines[i], effective, fieldAllowlist),
+                    effective, fieldAllowlist));
         }
         return out.toString();
     }
 
     /** 行内可能有多组 `"key": "value"`（JSON），按配对再打一遍。 */
-    private static String maskJsonPairs(String line, McpCredentialScope scope) {
+    private static String maskJsonPairs(String line, McpCredentialScope scope, Set<String> fieldAllowlist) {
         Matcher m = JSON_PAIR.matcher(line);
         StringBuffer sb = new StringBuffer();
         boolean changed = false;
         while (m.find()) {
-            if (!maskedValue(m.group(2), m.group(3), scope) || MASK.equals(m.group(3))) {
+            if (!maskedValue(m.group(2), m.group(3), scope, fieldAllowlist) || MASK.equals(m.group(3))) {
                 continue;
             }
             m.appendReplacement(sb, Matcher.quoteReplacement(m.group(1) + MASK + m.group(4)));
@@ -203,9 +244,9 @@ public final class ConfigSecretMasker {
         return sb.toString();
     }
 
-    private static String maskLine(String line, McpCredentialScope scope) {
+    private static String maskLine(String line, McpCredentialScope scope, Set<String> fieldAllowlist) {
         Matcher m = LINE.matcher(line);
-        if (!m.matches() || !maskedValue(m.group(3), m.group(5), scope)) {
+        if (!m.matches() || !maskedValue(m.group(3), m.group(5), scope, fieldAllowlist)) {
             return line;
         }
         String value = m.group(5);

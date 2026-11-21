@@ -55,6 +55,17 @@ public class InfrastructureConfigCenterProperties {
      */
     private boolean maskProductionSecrets = true;
 
+    /**
+     * 是否允许向生产命名空间发布配置（默认 **false**，2026-11-21 配置写路径）。
+     *
+     * <p>读路径 {@link #maskProductionSecrets} 默认打码、写路径默认整体拒发——两者共同
+     * 构成「生产配置改不动也看不全」的双闸。要打开生产发布必须显式置 true，并且应
+     * 同时意识到：读侧打码开着时，编辑器拿到的 baseMd5 是打码内容的 MD5，与服务端
+     * 比对的远端原文 MD5 必然不等 → 发布恒冲突（fail-closed，见 publish 链实现注释）。
+     * 想真正可编辑生产，需要连脱敏口径一起评估，而不是只掰这一个开关。
+     */
+    private boolean allowPublishProduction = false;
+
     public void setNamespaces(List<Namespace> namespaces) {
         this.namespaces = namespaces == null
                 ? new ArrayList<Namespace>()

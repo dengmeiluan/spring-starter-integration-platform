@@ -433,10 +433,13 @@ test('dataId 列接线：渲染走 softBreakPoints 插 <wbr>，CSS 不再用 any
     // 全为 0、对比钮贴右缘——「右侧 ~400px 空白」是短 dataId 在 1fr 轨道内的自然
     // 留白（目录语言），不是容器未撑满。把轨道改 auto/space-between 会让列头四轨
     // 与行错位（2026-11-19 定轨判例），此测试就是那条判例的机械化。
+    // 2026-11-21 K12 随迁：定轨值经 --cc-col-w-2/3 变量化（列宽拖拽），字面量断言
+    // 改锁「变量形态 + 回退默认值」——回退必须保留：⌘K 面板的行 portal 在 body 下
+    // 吃不到主列表 inline 变量，缺回退整条 grid 声明失效（轨道塌成单列堆叠）。
     const rule = /\.config-center-row\s*\{[^}]*\}/.exec(css4)?.[0] ?? '';
     assert.ok(rule, '找不到 .config-center-row 主规则');
-    assert.match(rule, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*160px\s*176px/,
-      '行三轨被改动——列头与行将不再逐列对齐');
+    assert.match(rule, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s*var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)/,
+      '行三轨被改动——列头与行将不再逐列对齐（K12 变量形态，回退=定轨默认）');
     assert.doesNotMatch(rule, /space-between/, 'space-between 会让分组/格式列随内容漂移');
   });
 
@@ -571,4 +574,93 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
   // 防御：页数上限仍在（防后端 total 异常时失控）
   assert.match(slice, /MAX_DIFF_CANDIDATE_PAGES/, '页数上限守卫被删');
 });
+}
+
+// ── K12 主列表列宽拖拽（2026-11-21，用户令「列表无法拉伸布局调整」主列表收尾） ──
+// 范式照 McpAccessPage 审计表九列（mcp-audit-col-handle）：轨 2/3/4 右缘三柄，
+// 拖拽 ±1px、键盘 ←/→ ±8 / Shift ±24、Home/双击复位默认、逐列钳制 96–480，
+// 整组持久化 infra.config.colWidths.v1（损坏/缺列回落默认整组）。
+{
+  const pageK12 = stripComments(readFileSync(
+    new URL('../src/pages/ConfigCenterPage.tsx', import.meta.url),
+    'utf8',
+  ).replace(/\r\n/g, '\n'));
+  const cssK12 = stripComments(readFileSync(
+    new URL('../src/styles/config-center.css', import.meta.url),
+    'utf8',
+  ).replace(/\r\n/g, '\n'));
+
+  test('K12：列头四轨/行三轨/尾轨 flex-basis 同吃 --cc-col-w-* 变量（回退=默认值）', () => {
+    // 三处取值点必须同名同回退：列头（grid 四轨）、行（grid 三轨）、wrap/组头尾钮
+    // （flex-basis 不是 grid 轨，但几何上是第 4 轨）。回退不可省：⌘K 面板的行 portal
+    // 在 body 下吃不到主列表 inline 变量，缺回退整条 grid 声明失效（轨道塌成堆叠）。
+    const headRule = /\.config-center-list-head\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
+    assert.match(headRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)\s*var\(--cc-col-w-4,\s*84px\)/,
+      '列头四轨没吃列宽变量（或丢了回退默认）');
+    const rowRule = /\.config-center-row\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
+    assert.match(rowRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)/,
+      '行三轨没吃列宽变量（或丢了回退默认）');
+    const diffRule = /\.config-center-row-diff\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
+    assert.match(diffRule, /flex:\s*0 0 var\(--cc-col-w-4,\s*84px\)/, '对比钮尾轨没吃第 4 轨变量');
+    // 默认值双源纪律：CSS 回退必须与 JSX 常量同值（漂移=复位后的轨与初始轨不一致）
+    assert.match(pageK12, /const CC_COL_DEFAULT_WIDTHS = \[160, 176, 84\];/, 'JSX 默认值表被改动——CSS 回退 160/176/84 需同步');
+  });
+
+  test('K12：三柄 ARIA window-splitter 可达（separator+tabIndex+值域），轨 1 弹性轨无柄', () => {
+    // 手柄是真 span 不是伪元素：键盘/读屏要能聚焦、能播报值域（mcp auditColHandle 同款）。
+    assert.match(pageK12, /className="cc-col-handle"/, '没有列宽手柄类');
+    assert.match(pageK12, /aria-valuemin=\{CC_COL_MIN_WIDTH\}[\s\S]{0,120}aria-valuenow=\{ccColWidths\[index\]\}/, '手柄缺值域播报');
+    assert.match(pageK12, /const CC_COL_MIN_WIDTH = 96;/, '下限钳制值被改动');
+    assert.match(pageK12, /const CC_COL_MAX_WIDTH = 480;/, '上限钳制值被改动');
+    // 三枚手柄分别挂 分组/格式/对比 三格；数据文件列（1fr 弹性轨吸收余量）不设柄
+    assert.match(pageK12, /ccColHandle\(0, '分组'\)/, '分组列缺手柄');
+    assert.match(pageK12, /ccColHandle\(1, '格式'\)/, '格式列缺手柄');
+    assert.match(pageK12, /ccColHandle\(2, '对比'\)/, '对比列缺手柄');
+    // 手柄与排序 button 平级在 cell 内（交互嵌套是无效 ARIA）；cell 是 relative 锚
+    assert.match(pageK12, /position: 'relative',[\s\S]{0,80}display: 'flex',/, '列头格缺 relative 锚（CC_COL_CELL_STYLE）');
+  });
+
+  test('K12：拖拽 ±1px 连续步进 + 键盘 ←/→ ±8、Shift ±24、Home/双击复位', () => {
+    assert.match(pageK12, /startWidth \+ \(move\.clientX - startX\)/, '拖拽没有按位移连续步进');
+    assert.match(pageK12, /onDoubleClick=\{\(\) => setCcColWidth\(index, CC_COL_DEFAULT_WIDTHS\[index\]\)\}/, '双击缺复位默认');
+    // 锚在回调段内断言：rail 手柄也有同款 `? 24 : 8`，裸查全文会假绿（W8 锚段先例）
+    const kdAt = pageK12.indexOf('const onCcColHandleKeyDown');
+    assert.ok(kdAt > 0, '找不到列宽手柄键盘回调');
+    const kd = pageK12.slice(kdAt, kdAt + 700);
+    assert.match(kd, /event\.shiftKey \? 24 : 8/, '缺 ←/→ ±8 与 Shift 加速 ±24');
+    assert.match(kd, /event\.key === 'Home'[\s\S]{0,120}setCcColWidth\(index, CC_COL_DEFAULT_WIDTHS\[index\]\)/, 'Home 缺复位默认');
+  });
+
+  test('K12：钳制 96–480 读写同界（读回逐项过钳，越界载荷就地拉回）', () => {
+    assert.match(pageK12, /const clampCcColWidth = \(width: number\) =>[\s\S]{0,140}Math\.min\(CC_COL_MAX_WIDTH, Math\.max\(CC_COL_MIN_WIDTH, Math\.round\(width\)\)\)/,
+      '钳制函数被改动（round + 上下界三件缺一不可）');
+    assert.match(pageK12, /raw\.length === CC_COL_COUNT && raw\.every\(\(item\) => Number\.isFinite\(item\)\)/, '载荷校验缺列数/有限数守卫');
+    assert.match(pageK12, /return \(raw as number\[\]\)\.map\(clampCcColWidth\)/, '读回没有逐项过钳制（老载荷越界会被原样吃进）');
+    assert.match(pageK12, /return \[\.\.\.CC_COL_DEFAULT_WIDTHS\];/, '损坏/缺列没有回落默认整组');
+  });
+
+  test('K12：持久化 infra.config.colWidths.v1 整组往返 + 变量挂主列表滚动容器', () => {
+    assert.match(pageK12, /localStorage\.getItem\('infra\.config\.colWidths\.v1'\)/, '缺读键');
+    assert.match(pageK12, /localStorage\.setItem\('infra\.config\.colWidths\.v1', JSON\.stringify\(ccColWidths\)\)/, '缺整组写键');
+    // inline 变量挂主列表滚动容器：列头/行/组头/尾钮全在其内；xns/⌘K 面板不吃主列表值
+    // （保持 CSS 回退默认）。inline 优先级高于 var() 回退，拖拽值才能盖过默认。
+    assert.match(pageK12, /'--cc-col-w-2': `\$\{ccColWidths\[0\]\}px`/, '轨 2 变量没下发');
+    assert.match(pageK12, /'--cc-col-w-3': `\$\{ccColWidths\[1\]\}px`/, '轨 3 变量没下发');
+    assert.match(pageK12, /'--cc-col-w-4': `\$\{ccColWidths\[2\]\}px`/, '轨 4 变量没下发');
+    assert.match(pageK12, /className="config-center-list"[\s\S]{0,240}style=\{ccColStyle\}/, '变量没挂主列表滚动容器');
+  });
+
+  test('K12：手柄反馈件与 rail 共享选择器组 + ≤1024 随列头整体隐藏', () => {
+    // 反馈件（焦点环/中线/hover）与 .cc-rail-handle 分组共享——样式预算零摊销
+    // （mcp-tools.css inspector/audit 两柄同款判例）；focus-visible 是键盘可达硬条件。
+    assert.match(cssK12, /\.cc-rail-handle:focus-visible,\s*\.cc-col-handle:focus-visible/, '焦点环没有共享声明');
+    assert.match(cssK12, /\.cc-rail-handle::before,\s*\.cc-col-handle::before/, '中线没有共享声明');
+    assert.match(cssK12, /\.cc-col-handle\{position:\s*absolute;\s*top:\s*0;\s*right:\s*-7px;\s*bottom:\s*0;\s*width:\s*14px;\s*cursor:\s*col-resize;\s*z-index:\s*1\}/,
+      '手柄几何行被改动（mcp-audit-col-handle 同款 14px 热区，绝对定位不占列宽）');
+    // ≤1024 藏柄沿 mcp-inspector-handle 判例——本页列头在窄档因分组列隐藏、四轨不再
+    // 对应行结构而整行 display:none，手柄在列头内随之消失，无需单写藏柄规则。
+    const narrow = /@media \(max-width: 1024px\)\s*\{[\s\S]{0,500}?\n\}/.exec(cssK12)?.[0] ?? '';
+    assert.ok(narrow, '找不到 ≤1024 媒体块');
+    assert.match(narrow, /\.config-center-list-head\s*\{[^}]*display:\s*none/, '≤1024 列头没有整行隐藏（手柄藏匿的前提）');
+  });
 }

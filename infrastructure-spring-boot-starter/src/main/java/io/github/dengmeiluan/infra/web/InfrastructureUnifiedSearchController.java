@@ -21,12 +21,14 @@ import java.util.List;
  * 挂进 {@code /connections} 或 {@code /resource-locator} 会让下一个人顺手给它套上
  * 那个控制器的单一权限——而那正是 Task 7 记过的失效模式（简报把两个控制器的权限
  * 坐标混在一起，照做会让只有资源定位权限的用户枚举连接维度分布）。独立落位使
- * 「这里必须是两个权限的或」在代码形态上就成立，不依赖后人记得。</p>
+ * 「这里必须是权限的或」在代码形态上就成立，不依赖后人记得。</p>
  *
  * <h3>门禁是「或」，裁剪在服务层</h3>
- * <p>{@code @PreAuthorize} 只负责挡住两权皆无的调用者；**真正的授权发生在
+ * <p>{@code @PreAuthorize} 只负责挡住权限皆无的调用者；**真正的授权发生在
  * {@code InfrastructureUnifiedSearchQueryService}**，它按调用者权限串裁出可检索的
- * object_type 白名单并下推进 SQL。
+ * object_type 白名单并下推进 SQL（2026-11-21 波7 补第三个或分支
+ * {@code infra:config:view}：CONFIG 分区走活桥只在服务层取目录坐标，同理
+ * 单挂配置权不应放行连接/平台链接维度——白名单裁剪兜住）。
  * 单挂 {@code infra:connection:view} 会让只有该权限的用户搜到平台链接；
  * 单挂 {@code infra:resource-locator:view} 则反过来泄露连接清单。
  * 用 {@code and} 也不对——那会把只有一类权限的用户整个挡在门外，
@@ -52,7 +54,9 @@ public class InfrastructureUnifiedSearchController {
      * @param limit   条目总数上限，服务层收敛到 [1, 20]
      */
     @GetMapping
+    // 2026-11-21 波7 K9：补第三权 infra:config:view——CONFIG 活桥上线，config-only 用户同权放行。
     @PreAuthorize("hasAuthority('infra:connection:view')"
+            + " or hasAuthority('infra:config:view')"
             + " or hasAuthority('infra:resource-locator:view')")
     public ResponseEntity<Result<List<InfrastructureUnifiedSearchGroupVO>>> search(
             @RequestParam("q") String keyword,

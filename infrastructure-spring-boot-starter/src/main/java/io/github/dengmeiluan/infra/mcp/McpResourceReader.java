@@ -9,7 +9,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
-import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
@@ -161,7 +161,7 @@ public class McpResourceReader {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         if (list != null && list.getRecords() != null) {
             for (InfrastructureConnectionVO record : list.getRecords()) {
-                rows.add(connectionRow(record, credentialScope(principal)));
+                rows.add(connectionRow(record, credentialPolicy(principal)));
             }
         }
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
@@ -171,7 +171,9 @@ public class McpResourceReader {
         payload.put("items", rows);
         // 2026-11-20 G6：回显凭据口径——受限档行内 endpointSummary/principalSummary 为 null，
         // agent 不回显口径就无法区分「无权看」与「没有」（工具面信封 2026-11-20 起已带，此处补齐）。
-        payload.put("credentialScope", credentialScope(principal).wireName());
+        // 2026-11-21 策略化：口径从 policy 读出（单一事实源）；allowlist/namespaces 摘要
+        // 不进资源面信封（键集保持最小，台账查询走 infra_mcp_admin.keys-get）。
+        payload.put("credentialScope", credentialPolicy(principal).getCredentialScope().wireName());
         return payload;
     }
 
@@ -199,9 +201,9 @@ public class McpResourceReader {
         }
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("center", "connections");
-        payload.put("item", connectionRow(matched, credentialScope(principal)));
+        payload.put("item", connectionRow(matched, credentialPolicy(principal)));
         // 2026-11-20 G6：单连接资源同款口径回显（理由同 connections 列表资源）。
-        payload.put("credentialScope", credentialScope(principal).wireName());
+        payload.put("credentialScope", credentialPolicy(principal).getCredentialScope().wireName());
         return payload;
     }
 
@@ -353,35 +355,46 @@ public class McpResourceReader {
     // ───────────────────────── 白名单组装 ─────────────────────────
 
     /**
-     * 连接行（白名单组装）。2026-11-20 起凭据坐标两键按调用方 key 的
-     * {@link McpCredentialScope} 裁剪——resources/read（infra://connections[/{id}]）
-     * 与工具面 infra_connections.list 是同一份连接数据，只裁工具面会让资源面变成
-     * 绕过口径的后门。detailFields 本就不在该白名单里，无需处理。
+     * 连接行（白名单组装）。2026-11-20 起凭据坐标两键按调用方 key 的凭据口径裁剪
+     * ——resources/read（infra://connections[/{id}]）与工具面 infra_connections.list
+     * 是同一份连接数据，只裁工具面会让资源面变成绕过口径的后门。
+     * 2026-11-21 策略化：裁剪入口升级为 {@link McpCredentialPolicy#applyTo}
+     * （档位粗裁 ∩ allowlist 交集 + 摘要按族归零，与工具面同一实现——choke point，
+     * 资源面不自拼第二套判定）；行组装读裁剪后副本的两摘要键。
+     * detailFields 本就不在该白名单里，无需处理。
+     *
+     * <p><b>ns 作用域边界（诚实说明）</b>：policy.namespaces 只约束连接/配置两面的
+     * **下钻动作**（工具面 infra_config_center 按 namespaceId 分派前判定、连接目录
+     * query 下推）；资源面的连接列表/单连接是目录读取，不按 ns 过滤——与
+     * McpCredentialPolicy 类注释的「资源面数据模型无 ns 列，不适用」同一条诚实边界。
      */
     private Map<String, Object> connectionRow(InfrastructureConnectionVO record,
-                                              McpCredentialScope scope) {
+                                              McpCredentialPolicy policy) {
+        // 先过 policy 裁剪（副本）：endpointSummary/principalSummary 在受限档或
+        // allowlist 族归零时已是 null，行组装照抄即得——两摘要的可见性判定只有 policy 一处。
+        InfrastructureConnectionVO scoped = policy.applyTo(record);
         Map<String, Object> row = new LinkedHashMap<String, Object>();
-        row.put("connectionId", record.getConnectionId());
-        row.put("displayName", record.getDisplayName());
-        row.put("environment", record.getEnvironment());
-        row.put("productType", record.getProductType());
-        row.put("regionId", record.getRegionId());
-        row.put("instanceName", record.getInstanceName());
-        row.put("namespace", record.getNamespace());
-        row.put("group", record.getGroup());
-        row.put("dataId", record.getDataId());
-        row.put("endpointSummary", scope.revealsEndpoint() ? record.getEndpointSummary() : null);
-        row.put("principalSummary", scope.revealsPrincipal() ? record.getPrincipalSummary() : null);
-        row.put("secretState", record.getSecretState() == null ? null : record.getSecretState().name());
-        row.put("parseStatus", record.getParseStatus());
-        row.put("connectivityStatus", record.getConnectivityStatus());
-        row.put("healthState", record.getHealthState());
-        row.put("architectureType", record.getArchitectureType());
-        row.put("accessMode", record.getAccessMode());
+        row.put("connectionId", scoped.getConnectionId());
+        row.put("displayName", scoped.getDisplayName());
+        row.put("environment", scoped.getEnvironment());
+        row.put("productType", scoped.getProductType());
+        row.put("regionId", scoped.getRegionId());
+        row.put("instanceName", scoped.getInstanceName());
+        row.put("namespace", scoped.getNamespace());
+        row.put("group", scoped.getGroup());
+        row.put("dataId", scoped.getDataId());
+        row.put("endpointSummary", scoped.getEndpointSummary());
+        row.put("principalSummary", scoped.getPrincipalSummary());
+        row.put("secretState", scoped.getSecretState() == null ? null : scoped.getSecretState().name());
+        row.put("parseStatus", scoped.getParseStatus());
+        row.put("connectivityStatus", scoped.getConnectivityStatus());
+        row.put("healthState", scoped.getHealthState());
+        row.put("architectureType", scoped.getArchitectureType());
+        row.put("accessMode", scoped.getAccessMode());
         row.put("lastVerifiedAt",
-                record.getLastVerifiedAt() == null ? null : record.getLastVerifiedAt().toString());
-        row.put("latencyMs", record.getLatencyMs() == null ? null : record.getLatencyMs());
-        row.put("stale", Boolean.valueOf(record.isStale()));
+                scoped.getLastVerifiedAt() == null ? null : scoped.getLastVerifiedAt().toString());
+        row.put("latencyMs", scoped.getLatencyMs() == null ? null : scoped.getLatencyMs());
+        row.put("stale", Boolean.valueOf(scoped.isStale()));
         return row;
     }
 
@@ -474,9 +487,13 @@ public class McpResourceReader {
 
     // ───────────────────────── 小工具 ─────────────────────────
 
-    /** 调用方凭据口径（principal 为 null 的防御路径按 full——与 McpPrincipal 默认档一致）。 */
-    private static McpCredentialScope credentialScope(McpPrincipal principal) {
-        return principal == null ? McpCredentialScope.FULL : principal.getCredentialScope();
+    /**
+     * 调用方凭据策略（principal 为 null 的防御路径按 FULL_POLICY——与 McpPrincipal
+     * 默认策略一致）。2026-11-21 从 scope 升级为整份 policy：出口只需持有一个对象
+     * 就能完成连接行裁剪与口径回显（choke point，理由同 McpCredentialPolicy 类注释）。
+     */
+    private static McpCredentialPolicy credentialPolicy(McpPrincipal principal) {
+        return principal == null ? McpCredentialPolicy.FULL_POLICY : principal.getCredentialPolicy();
     }
 
     private InfrastructureAccessScope scope(McpPrincipal principal) {

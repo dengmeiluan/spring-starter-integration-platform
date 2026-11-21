@@ -530,4 +530,77 @@
                or (parent_path is null and #{parentPath} is null))
         limit 50
     </select>
+
+    <!-- ══ 2026-11-21 波7 K4：实例×类型矩阵 + 跨源收养审计（只读聚合）═══
+         授权下推统一为 source_key IN（authzSourceKeys 由 V7 源注册表预解析，
+         调用侧保证非空；本表自带 source_key 列，直连 IN 无需 EXISTS 包一层）。
+         列别名 camelCase 沿 statsAggregate 的 resultType 别名自动映射先例
+         （sqlSessionFactory 未开 mapUnderscoreToCamelCase）。 -->
+    <select id="selectInstanceTypeMatrix"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO$Cell">
+        select instance_id as instanceId,
+               max(instance_name) as instanceName,
+               resource_type as resourceType,
+               count(1) as count
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and instance_id is not null
+          and source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        group by instance_id, resource_type
+        order by instance_id asc, resource_type asc
+    </select>
+
+    <!-- 跨源组第一步：组清单（limit 由服务层传 上限+1 用于 truncated 判定）。
+         HAVING count(distinct source_key)>1 走 idx_infra_resource_logical_identity
+         分组（(catalog_origin, active, logical_identity) 索引前缀）；displayName
+         由逻辑组表 LEFT JOIN 补（无行=null，维护链滞后时如实给 null）。 -->
+    <select id="selectAdoptionGroups"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow">
+        select c.logical_identity as logicalIdentity,
+               count(distinct c.source_key) as sourceCount,
+               min(coalesce(g.logical_resource_name, g.resource_name)) as displayName
+        from infra_resource_catalog c
+        left join infra_resource_logical_group g
+          on g.catalog_origin = c.catalog_origin and g.logical_identity = c.logical_identity
+        where c.catalog_origin = #{origin}
+          and c.active = true
+          and c.source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        group by c.logical_identity
+        having count(distinct c.source_key) &gt; 1
+        order by count(distinct c.source_key) desc, c.logical_identity asc
+        limit #{limit}
+    </select>
+
+    <!-- 跨源组第二步：组内单来源明细（identities ≤ 上限+1 个，IN 列表有界）。
+         同一 source_key 单射同源坐标（provider/environment 恒单值），min() 仅收敛
+         join 语义不引入选择歧义。 -->
+    <select id="selectAdoptionSources"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureAdoptionSourceRow">
+        select logical_identity as logicalIdentity,
+               source_key as sourceKey,
+               min(provider_type) as providerType,
+               min(environment) as environment,
+               count(1) as memberCount,
+               max(last_seen_at) as lastSeenAt
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+          and logical_identity in
+        <foreach collection="identities" item="identity" open="(" separator="," close=")">
+            #{identity}
+        </foreach>
+        group by logical_identity, source_key
+        order by logical_identity asc, source_key asc
+    </select>
 </mapper>

@@ -158,7 +158,7 @@ public class HostInfrastructureSecurityContext implements InfrastructureSecurity
 ```
 
 `InfraUser(Long id, String username, Set<String> permissions)`：permissions 为宿主权限串全集。
-starter 一共消费 **11 个**权限串，宿主需将它们全部纳入角色授权体系——
+starter 一共消费 **12 个**权限串，宿主需将它们全部纳入角色授权体系——
 漏授不会报错，只会让对应页面/动作变成「无权限」死页（2026-11-16 实测：漏授
 `infra:mcp:overview` 时 MCP 工具面只剩一行红字提示）：
 
@@ -171,6 +171,7 @@ starter 一共消费 **11 个**权限串，宿主需将它们全部纳入角色�
 | `infra:resource-locator:config` | 资源中心写（verify / live-search / refresh / refresh-all、WS RESOURCE_REFRESH） |
 | `infra:resource-locator:refresh` | 资源刷新（WS `RESOURCE_REFRESH` 的刷新动作） |
 | `infra:config:view` | 服务配置中心只读（命名空间 / Data ID 列表 / 配置原文、MCP `infra_config_center` 三个 action） |
+| `infra:config:write` | 服务配置中心写（console 编辑器受控发布 `POST /api/infrastructure/config-center/publish`，带 ETag 乐观锁——409 拒绝覆盖他人变更；生产命名空间默认禁发） |
 | `infra:mcp:overview` | MCP 工具面与密钥台账（只读查看有哪些工具 / key / 调用预览、`GET /api/infrastructure/mcp/keys` 与 `/calls`、取回明文；**看配置面 ≠ 能用 MCP 写**） |
 | `infra:mcp:key:issue` | **P1 新增**：签发 / 轮换 / 原地改配额（`POST /keys`、`PUT /keys/{id}`、`POST /keys/{id}/rotate`） |
 | `infra:mcp:key:revoke` | **P1 新增**：撤销（`POST /keys/{id}/revoke`）。刻意与签发分开——能发不能撤，事故时无人能止血 |

@@ -59,7 +59,7 @@ import { DEFAULT_COLUMNS, applyPreset, mergeColumnPrefs, readPreset, visibleColu
 import type { Density, TablePrefs } from '../features/connections/connectionTablePrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
 import { reorderArr } from '../utils/table-core/reorderArr';
-import { buildConnectionToResourceUrl, parseConnectionUrlQuery, CONNECTION_URL_FIELDS } from './crossModuleNav';
+import { buildConnectionToResourceUrl, parseConnectionUrlQuery, CONNECTION_URL_FIELDS, CONFIG_CENTER_PATH } from './crossModuleNav';
 import { filterChipItemsOf, removeFilterChip, suggestMenuItems, toggleFilterChip, type FilterChipItem, type SuggestMenuItem, type FilterField } from '../features/connections/filterChipsView';
 import { ConnectionKpiRow } from '../features/connections/ConnectionKpiRow';
 import { ToolbarFilters } from '../features/connections/ToolbarFilters';
@@ -1171,6 +1171,15 @@ export default function ConnectionsPage() {
     // Plan2-D3：平台链接并入面板可跳转（shim 映射 /infrastructure/platform-links → #/platform-links）
     if (item.objectType === 'PLATFORM_LINK') {
       navigate('/infrastructure/platform-links');
+    }
+    // 2026-11-21 板块信息打通·CONFIG 分区：二级动作 open-config-center 经面板 else
+    // 分支落到这里——cc-kw 深链跳服务配置页（接收端首挂载读 location.search 初始化
+    // 检索词）。已核实 cc-mode 唯一合法值是 xns（跨命名空间档），「按内容检索」是
+    // 配置中心页内会话态、刻意不上 URL（其页内注释明言内容模式不写 cc-kw/cc-mode）
+    // ——故只带 cc-kw 坐标检索，不带 cc-mode。跳转形态与 open-resources 同款
+    // （shim navigate 携 query，query 写真实 location.search 不经 hash）。
+    if (item.objectType === 'CONFIG') {
+      navigate(`${CONFIG_CENTER_PATH}?cc-kw=${encodeURIComponent(item.title.trim())}`);
     }
   }, [navigate, query, replaceQuery]);
 

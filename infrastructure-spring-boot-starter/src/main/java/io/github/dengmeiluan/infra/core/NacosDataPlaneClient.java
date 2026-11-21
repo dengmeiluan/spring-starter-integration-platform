@@ -93,6 +93,34 @@ public interface NacosDataPlaneClient {
             String dataId);
 
     /**
+     * 配置发布语义（2026-11-21，配置写路径）：带 CAS 乐观锁地发布一份配置原文。
+     *
+     * <p>POST 同一个 {@code /nacos/v1/cs/configs} 端点，表单参数
+     * {@code dataId/group/tenant(=namespaceId)/content/type/casMd5}。结果判定：
+     * <ul>
+     *   <li>2xx 且响应体为 {@code true} → 发布成功，返回响应体；</li>
+     *   <li>2xx 且响应体为 {@code false} → casMd5 未命中（远端已被别人改），
+     *       抛 {@code InfrastructureConfigCenterException(PUBLISH_CONFLICT)}；</li>
+     *   <li>HTTP 400 → 该数据面不认识 casMd5 参数（能力缺失）——fail-closed 抛
+     *       {@code PUBLISH_REJECTED}，<b>绝不</b>去掉 casMd5 裸发重试（那等于无锁覆盖写）；</li>
+     *   <li>其余非 2xx / 响应形态不对 → {@code PUBLISH_REJECTED}。</li>
+     * </ul>
+     *
+     * @param type   配置格式（properties/yaml/json…）；null/空表示不带 type 参数（数据面自推）
+     * @param casMd5 发布前置条件：远端当前内容的 MD5；不满足即拒绝（绝不裸发）
+     */
+    String publishConfig(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            String content,
+            String type,
+            String casMd5);
+
+    /**
      * 配置历史语义：列某份配置的变更版本记录（不含原文）。
      *
      * <p><b>数据面能力探测</b>：Nacos v1 的 history 端点在 MSE 数据面上是否开放不确定。
@@ -189,6 +217,19 @@ public interface NacosDataPlaneClient {
             String dataId) {
         return getConfigContent(AliyunCredentialDomain.TEST, serverAddress, instanceId,
                 namespaceId, group, dataId);
+    }
+
+    default String publishConfig(
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            String content,
+            String type,
+            String casMd5) {
+        return publishConfig(AliyunCredentialDomain.TEST, serverAddress, instanceId,
+                namespaceId, group, dataId, content, type, casMd5);
     }
 
     default List<NacosConfigHistoryItem> listConfigHistory(

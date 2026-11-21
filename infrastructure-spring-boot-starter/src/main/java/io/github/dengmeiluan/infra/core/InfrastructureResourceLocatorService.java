@@ -43,6 +43,20 @@ public interface InfrastructureResourceLocatorService {
 
     InfrastructureCatalogStatsVO catalogStats(InfrastructureAccessScope access);
 
+    /**
+     * 2026-11-21 波7 K4：实例×资源类型交叉计数（热力矩阵）。catalog 事实表
+     * GROUP BY（active+origin+authzSourceKeys 下推）；只挂 view 权限。
+     */
+    io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO instanceTypeMatrix(
+            InfrastructureAccessScope access);
+
+    /**
+     * 2026-11-21 波7 K4：跨源收养审计——跨源组（同 logical_identity 多 source_key，
+     * 上限 200+truncated）+ 孤儿嫌疑（扫描态异常且仍有活跃资源）。只挂 view 权限。
+     */
+    io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO adoptionAudit(
+            InfrastructureAccessScope access);
+
     InfrastructureResourceDetailVO detail(
             String resourceKey, InfrastructureAccessScope access);
 

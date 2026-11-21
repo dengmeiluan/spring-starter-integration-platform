@@ -38,6 +38,15 @@ public class InfrastructureResourceQuery extends PageQuery {
     private List<InfrastructureStructureStatus> structureStatuses = new ArrayList<>();
 
     /**
+     * 2026-11-21 波7 K4（sourceIds 真接线）：按来源过滤（值=source_key，即 /sources
+     * 下发的 sourceId）。前端此前已在 POST body 传该字段（旧后端忽略）；本字段接入
+     * 后在服务层与授权 source_key 集合求交——交集即下推半连接的 IN 列表，未授权/
+     * 不存在的 id 自然落空集（空结果，fail-closed），不产生越权面。
+     */
+    @Size(max = 25)
+    private List<String> sourceIds = new ArrayList<>();
+
+    /**
      * keyset 分页游标（2.0.13 可选参数）：上一页末条 display_name。
      * 提供时服务端走 keyset（display_name > cursor ORDER BY display_name LIMIT pageSize，
      * 恒定 O(1) 深页性能）；不提供时走原 offset 分页（完全向后兼容）。

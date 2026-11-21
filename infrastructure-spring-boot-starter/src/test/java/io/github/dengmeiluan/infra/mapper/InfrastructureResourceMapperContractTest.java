@@ -56,9 +56,12 @@ class InfrastructureResourceMapperContractTest {
                 "upsertBatch", "selectActiveBySourceKey", "incrementMissing", "resetMissing",
                 "markInactive", "selectLatestSeenAt",
                 "selectByResourceKey",
-                "selectLogicalFamilyLocations", "markOneInactive", "touchVerified");
+                "selectLogicalFamilyLocations", "markOneInactive", "touchVerified",
+                // 2026-11-21 波7 K4：矩阵/审计只读聚合
+                "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources");
         assertStatementIds(configuration, SCAN_STATE_NAMESPACE, "upsert", "selectBySourceKeys",
-                "selectBackoffBlockedSourceKeys", "aggregateStatusCounts");
+                "selectBackoffBlockedSourceKeys", "aggregateStatusCounts",
+                "selectOrphanSuspects");
     }
 
     @Test
@@ -490,6 +493,101 @@ class InfrastructureResourceMapperContractTest {
                 "单 token 同样须方括号闭合——实际: " + single);
     }
 
+    /**
+     * 2026-11-21 波7 K4：矩阵/审计/统计扩维五条新语句的 BoundSql 真渲染锁——
+     * 单测全部 mock mapper，动态 SQL（foreach/比较符转义/嵌套类 resultType）只有
+     * 真渲染才能发现装配期错误（沿 suggest 事故判例）。逐条断言：
+     * 授权 source_key IN 绑定参数、关键谓词（active/origin/having/桶序）逐字在。
+     */
+    @Test
+    void analyticsStatementsRenderBoundAuthzPushdownAndRequiredPredicates()
+            throws Exception {
+        Configuration catalogAndState = parse(
+                "mapper/infrastructure/InfrastructureResourceCatalogMapper.xml",
+                "mapper/infrastructure/InfrastructureResourceScanStateMapper.xml",
+                "mapper/infrastructure/InfrastructureResourceLogicalGroupMapper.xml");
+        List<String> authz = Arrays.asList(
+                repeatHex(64), repeatHex(64).replace('a', 'b'));
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("origin", InfrastructureCatalogOrigin.REAL);
+        params.put("authzSourceKeys", authz);
+
+        // 矩阵：instance_id 维度 + active + 授权 IN + 无 LIMIT（基数天然有界）
+        String matrix = render(catalogAndState, CATALOG_NAMESPACE
+                + ".selectInstanceTypeMatrix", params).replaceAll("\\s+", " ");
+        assertTrue(matrix.contains("group by instance_id, resource_type"));
+        assertTrue(matrix.contains("active = true"));
+        assertTrue(matrix.contains("source_key in ( ? , ? )"));
+        assertFalse(matrix.contains("limit"), "矩阵格数有界（实例×类型），刻意不带 LIMIT");
+
+        // 跨源组第一步：HAVING > 1 + displayName LEFT JOIN + 上限绑定参数
+        params.put("limit", 201);
+        String groups = render(catalogAndState, CATALOG_NAMESPACE
+                + ".selectAdoptionGroups", params).replaceAll("\\s+", " ");
+        assertTrue(groups.contains("having count(distinct c.source_key) > 1"));
+        assertTrue(groups.contains("left join infra_resource_logical_group g"));
+        assertTrue(groups.contains("limit ?"));
+
+        // 跨源组第二步：identity IN 双列表
+        params.put("identities", Arrays.asList(repeatHex(64), repeatHex(64)));
+        String sources = render(catalogAndState, CATALOG_NAMESPACE
+                + ".selectAdoptionSources", params).replaceAll("\\s+", " ");
+        assertTrue(sources.contains("group by logical_identity, source_key"));
+        assertTrue(sources.contains("logical_identity in ( ? , ? )"));
+        assertTrue(sources.contains("max(last_seen_at) as lastSeenAt"));
+
+        // 孤儿嫌疑：三判据 OR + active_resources > 0 + 注册表 LEFT JOIN
+        params.put("staleBefore", java.time.LocalDateTime.of(2026, 11, 20, 0, 0));
+        String orphans = render(catalogAndState, SCAN_STATE_NAMESPACE
+                + ".selectOrphanSuspects", params).replaceAll("\\s+", " ");
+        assertTrue(orphans.contains("s.status = 'FAILED'"));
+        assertTrue(orphans.contains("s.consecutive_failures >= 3"));
+        assertTrue(orphans.contains("s.last_attempt_at is null"));
+        assertTrue(orphans.contains("s.last_attempt_at < ?"));
+        assertTrue(orphans.contains("t.active_resources > 0"));
+        assertTrue(orphans.contains("left join infra_resource_source_registry r"));
+        assertFalse(orphans.contains("${"), "孤儿查询不得出现未绑定拼接");
+
+        // 逻辑组两聚合：EXISTS 半连接授权下推 + 环境 CSV 展开 + 桶序
+        String envCounts = render(catalogAndState,
+                "io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper"
+                        + ".selectEnvironmentGroupCounts", params).replaceAll("\\s+", " ");
+        assertTrue(envCounts.contains("unnest(string_to_array(g.environments, ','))"));
+        assertTrue(envCounts.contains("authz_c.logical_identity = g.logical_identity"));
+        assertTrue(envCounts.contains("authz_c.source_key in ( ? , ? )"));
+        assertTrue(envCounts.contains("authz_c.active = true"));
+        assertFalse(envCounts.contains("infra_resource_search_doc"),
+                "环境维刻意走逻辑组表而非投影表 unnest（超时判例）");
+
+        String histogram = render(catalogAndState,
+                "io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper"
+                        + ".selectMemberHistogram", params).replaceAll("\\s+", " ");
+        assertTrue(histogram.contains("g.member_count <= 256"));
+        assertTrue(histogram.contains("else 6"));
+        assertTrue(histogram.contains("authz_c.source_key in ( ? , ? )"));
+
+        // 全部新语句零 ${} 拼接（绑定参数形态）
+        for (String resource : Arrays.asList(
+                "mapper/infrastructure/InfrastructureResourceCatalogMapper.xml",
+                "mapper/infrastructure/InfrastructureResourceScanStateMapper.xml",
+                "mapper/infrastructure/InfrastructureResourceLogicalGroupMapper.xml")) {
+            assertFalse(readResource(resource).matches("(?s).*\\$\\{[^}]+}.*"));
+        }
+    }
+
+    private static String render(Configuration configuration, String statementId,
+            Map<String, Object> params) {
+        return configuration.getMappedStatement(statementId).getBoundSql(params).getSql();
+    }
+
+    private static String repeatHex(int length) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append('a');
+        }
+        return sb.toString();
+    }
+
     @Test
     void mapperInterfacesExposeOnlyTheApprovedPersistenceContract() throws Exception {
         Class<?> catalogMapper = Class.forName(CATALOG_NAMESPACE);
@@ -519,7 +617,9 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-09-23 跨源收养:扫描期未确认孤行的两级确认(审计缺口②)
                 "countConfirmedShardSiblings", "findIsolatedShardPeers",
                 // 2026-09-24 stale 失活批:源下线后按 last_seen_at 全局扫尾(审计遗漏①)
-                "deactivateStaleRows"));
+                "deactivateStaleRows",
+                // 2026-11-21 波7 K4:实例×类型矩阵 + 跨源收养审计两步查询(只读聚合)
+                "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources"));
         assertEquals(expectedCatalogMethods,
                 Arrays.stream(catalogMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedParamNames = new LinkedHashMap<>();
@@ -557,6 +657,13 @@ class InfrastructureResourceMapperContractTest {
                 "origin", "sourceKey", "productType", "parentPath", "namePrefix"));
         expectedParamNames.put("deactivateStaleRows", Arrays.asList(
                 "origin", "staleBefore", "updateTime"));
+        // 2026-11-21 波7 K4:矩阵/审计查询的参数名单(授权 source_key IN 下推)
+        expectedParamNames.put("selectInstanceTypeMatrix",
+                Arrays.asList("origin", "authzSourceKeys"));
+        expectedParamNames.put("selectAdoptionGroups",
+                Arrays.asList("origin", "authzSourceKeys", "limit"));
+        expectedParamNames.put("selectAdoptionSources",
+                Arrays.asList("origin", "authzSourceKeys", "identities"));
         for (Method method : catalogMapper.getDeclaredMethods()) {
             assertTrue(Modifier.isPublic(method.getModifiers()));
             assertEquals(expectedParamNames.get(method.getName()), paramNames(method));
@@ -566,7 +673,9 @@ class InfrastructureResourceMapperContractTest {
         Set<String> expectedScanMethods = new HashSet<>(Arrays.asList(
                 "upsert", "selectBySourceKeys", "selectBackoffBlockedSourceKeys",
                 "aggregateStatusCounts", "selectFailureRowsBySourceKeys",
-                "upsertStructureSignature", "selectStructureSignature"));
+                "upsertStructureSignature", "selectStructureSignature",
+                // 2026-11-21 波7 K4:孤儿嫌疑查询(adoption-audit 扫描态侧)
+                "selectOrphanSuspects"));
         assertEquals(expectedScanMethods,
                 Arrays.stream(scanMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedScanParams = new LinkedHashMap<>();
@@ -575,6 +684,8 @@ class InfrastructureResourceMapperContractTest {
         expectedScanParams.put("selectBackoffBlockedSourceKeys", Arrays.asList("origin", "now"));
         expectedScanParams.put("aggregateStatusCounts", Arrays.asList("origin", "sourceKeys"));
         expectedScanParams.put("selectFailureRowsBySourceKeys", Arrays.asList("origin", "sourceKeys"));
+        expectedScanParams.put("selectOrphanSuspects",
+                Arrays.asList("origin", "authzSourceKeys", "staleBefore"));
         // 2.0.60 GC 治理:结构签名持久化
         expectedScanParams.put("upsertStructureSignature",
                 Arrays.asList("catalogOrigin", "sourceKey", "signature", "signatureMillis"));

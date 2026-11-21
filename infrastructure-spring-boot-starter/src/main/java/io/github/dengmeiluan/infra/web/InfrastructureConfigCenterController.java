@@ -9,6 +9,8 @@ import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
@@ -20,10 +22,13 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureErrorVO;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -35,13 +40,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 服务配置中心只读端点。
+ * 服务配置中心端点。
  *
- * <p>三个端点全部 {@code GET} + {@code infra:config:view}：配置中心读的是任意 Data ID 的原文，
- * 权限点与连接中心分开给——「能看连接」不等于「能看配置文件内容」。
+ * <p>读路径全部 {@code GET} + {@code infra:config:view}：配置中心读的是任意 Data ID 的原文，
+ * 权限点与连接中心分开给——「能看连接」不等于「能看配置文件内容」。写路径
+ * （{@code POST /publish}，2026-11-21）另需 {@code infra:config:write}——能看 ≠ 能改。
  *
  * <p><b>审计纪律</b>：审计串只记命名空间 / 分组 / Data ID（长 Data ID 走摘要），
- * <b>绝不带原文</b>。原文进审计等于把配置内容复制进日志表。
+ * <b>绝不带原文</b>。原文进审计等于把配置内容复制进日志表；对发布端点这条是双倍的——
+ * 发布的内容可能就是新口令本身。
  */
 @RestController
 @RequestMapping("/api/infrastructure/config-center")
@@ -49,6 +56,8 @@ import java.util.Map;
 public class InfrastructureConfigCenterController {
 
     private static final String VIEW = "infra:config:view";
+    /** 写权限点（2026-11-21 配置写路径）：与 VIEW 分权——能看配置 ≠ 能改配置。 */
+    private static final String WRITE = "infra:config:write";
 
     private final InfrastructureConfigCenterService service;
     private final InfrastructureAuditEnrichment auditEnrichment;
@@ -117,6 +126,49 @@ public class InfrastructureConfigCenterController {
         auditEnrichment.setResource("action=CONFIG" + scope
                 + ";truncated=" + (result != null && result.isTruncated())
                 + ";status=SUCCESS");
+        // ETag = 本响应体内容的 MD5（hex 小写，RFC 7232 实体标签带引号）：编辑器乐观锁的
+        // 取码通道——保存时原样回传为 POST /publish 的 baseMd5。注意它对「响应体里的
+        // 内容」计算（生产脱敏/超长截断后与远端原文不一致），此时发布必然 PUBLISH_CONFLICT
+        // （没看到全文就不该能覆盖写），fail-closed 是设计而非缺陷。响应体/no-store 均不变。
+        String etag = md5Hex(result == null ? "" : result.getContent());
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.ETAG, "\"" + etag + "\"")
+                .body(Result.ok(result));
+    }
+
+    /**
+     * 发布一份配置（2026-11-21 配置写路径，乐观锁 md5 + casMd5）。
+     *
+     * <p><b>双权</b>：view AND write——写的人必须先能看（取不到原文与 ETag 就构造不出
+     * 合法的 baseMd5），只有 view 的人绝不能改。
+     *
+     * <p><b>body 守卫</b>：沿仓内 POST 先例（McpKeyAdminController 签发端点）——
+     * {@code @RequestBody(required=false)} + 缺字段即 400，不引 @Valid 双轨。
+     *
+     * <p><b>审计纪律</b>：坐标走摘要（digestKeyword(dataId)）；content 绝不进任何
+     * 日志/审计串（含失败路径——错误文案由错误码映射给出，不回显请求）。
+     */
+    @PostMapping("/publish")
+    @PreAuthorize("hasAuthority('infra:config:view') and hasAuthority('" + WRITE + "')")
+    public ResponseEntity<Result<InfrastructureConfigPublishResult>> publish(
+            @RequestBody(required = false) InfrastructureConfigPublishRequest body,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        if (body == null
+                || isBlank(body.getNamespaceId())
+                || isBlank(body.getDataId())
+                || body.getContent() == null
+                || isBlank(body.getBaseMd5())) {
+            throw new BizException("publish 请求缺少必填字段（namespaceId/dataId/content/baseMd5）");
+        }
+        String scope = ";namespace=" + body.getNamespaceId()
+                + ";group=" + safe(body.getGroup())
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(body.getDataId());
+        auditEnrichment.setResource("action=CONFIG_PUBLISH" + scope + ";status=STARTED");
+        InfrastructureConfigPublishResult result = service.publish(body);
+        auditEnrichment.setResource("action=CONFIG_PUBLISH" + scope
+                + ";status=SUCCESS");
         return noStore(Result.ok(result));
     }
 
@@ -156,6 +208,27 @@ public class InfrastructureConfigCenterController {
 
     private static String safe(String value) {
         return value == null ? "" : value;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    /** UTF-8 字节的 MD5 十六进制小写——与发布链的 baseMd5/casMd5 同算法（见 service 的 md5Hex）。 */
+    private static String md5Hex(String value) {
+        try {
+            byte[] bytes = java.security.MessageDigest.getInstance("MD5")
+                    .digest((value == null ? "" : value)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder result = new StringBuilder(bytes.length * 2);
+            for (byte item : bytes) {
+                result.append(Character.forDigit((item >>> 4) & 0x0f, 16));
+                result.append(Character.forDigit(item & 0x0f, 16));
+            }
+            return result.toString();
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("MD5 is unavailable", ex);
+        }
     }
 
     private <T> ResponseEntity<Result<T>> noStore(Result<T> body) {

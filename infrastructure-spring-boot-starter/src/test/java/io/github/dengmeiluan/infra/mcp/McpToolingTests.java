@@ -52,6 +52,10 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
+import io.github.dengmeiluan.infra.mcp.audit.McpCallAuditRecorder;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
@@ -73,13 +77,15 @@ import java.util.LinkedHashSet;
  * @see McpConfigDiffGroupTest
  * @see McpConfigSearchContentTest
  * @see McpConfigListenersTest
+ * @see McpConfigPublishTest
  */
 @Suite
 @SelectClasses({McpToolingTests.McpToolInvokerTest.class, McpToolingTests.McpAdminOverviewTest.class,
         McpToolingTests.McpConfigCenterToolTest.class, McpToolingTests.McpP0HardeningTest.class,
         McpToolingTests.McpOutputSchemaTest.class, McpToolingTests.McpCursorPaginationTest.class,
         McpToolingTests.McpConfigBatchGetTest.class, McpToolingTests.McpConfigDiffGroupTest.class,
-        McpToolingTests.McpConfigSearchContentTest.class, McpToolingTests.McpConfigListenersTest.class})
+        McpToolingTests.McpConfigSearchContentTest.class, McpToolingTests.McpConfigListenersTest.class,
+        McpToolingTests.McpConfigPublishTest.class})
 public final class McpToolingTests {
     private McpToolingTests() {
     }
@@ -1048,7 +1054,11 @@ public final class McpToolingTests {
         void registryExposesThreeReadOnlyActions() {
             McpToolDefinition definition = new McpToolRegistry().find("infra_config_center");
             assertNotNull(definition, "infra_config_center 必须已注册");
-            assertTrue(definition.isReadOnly(), "配置中心不得有写动作");
+            // 2026-11-21 随迁（配置写路径）：publish-config 落地后工具不再是纯只读——
+            // readOnly 如实标 false（协议 annotations 同源，判例 infra_mcp_admin），
+            // 写动作唯一、且只走 allow-write + infra:config:write + confirm 四道门。
+            assertFalse(definition.isReadOnly(),
+                    "publish-config 是写动作，readOnly 必须如实 false（annotations 不许说谎）");
         // 2026-11-19：新增 list-groups（跨命名空间分组索引，只读）——外部调用方最常问
         // 「有哪些分组 / 某关键字下有哪些分组」，list-configs 需要先知道 namespaceId 且只回 Data ID，不能替代。
         // 2026-11-19 刀2：新增 get-configs（批量取原文，只读，逐项隔离失败）。
@@ -1057,10 +1067,11 @@ public final class McpToolingTests {
         // 结构化返回 available:false 而非报错）。
         // 2026-11-20：新增 list-listeners（监听者查询，只读——「改了配置哪些实例还没收到」；
         // 不可用时间样结构化 available:false 而非报错）。
+        // 2026-11-21：新增 publish-config（唯一写动作——乐观锁 md5 + 生产拒由服务层承担）。
             assertEquals(new LinkedHashSet<String>(
                             java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs",
                                     "get-config", "get-configs", "diff", "diff-group", "search-content",
-                                    "list-history", "get-history", "list-listeners")),
+                                    "list-history", "get-history", "list-listeners", "publish-config")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 
@@ -1947,13 +1958,98 @@ public final class McpToolingTests {
         }
 
         @Test
-        void unifiedSearchRejectsCallerWithoutEitherViewPermission() {
+        void unifiedSearchRejectsCallerWithoutAnyOfTheThreeViewPermissions() {
+            // 2026-11-21 随迁（波7 K9）：门禁补第三权 infra:config:view 后，
+            // config:view-only 调用者合法进门（CONFIG 走活桥）——判据改为**三权全无**才拒。
             McpException ex = assertThrows(McpException.class, () ->
-                    invoker.invoke(principal("infra:config:view"),
+                    invoker.invoke(principal("infra:connection:refresh"),
                             "infra_unified_search", "search", args("q", "行情")));
-            assertNotNull(ex);
+            assertEquals(-32003, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("infra:config:view"),
+                    "报错要列出三权全集（含新补的 config:view），实际=" + ex.getMessage());
             verify(unifiedSearch, never()).search(any(), any(), any(),
                     org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        void unifiedSearchAdmitsConfigOnlyCallerWithConfigTypesPushedDown() {
+            // config-only：进门放行（此前被拒），objectTypes 下推只含 CONFIG——
+            // doc 表没有 CONFIG 分区（投影零命中），空分组是正确结果而非越权
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+            Object result = invoker.invoke(principal("infra:config:view"),
+                    "infra_unified_search", "search", args("q", "quote"));
+            assertTrue(result instanceof Map, "config-only 也要拿到 {groups,count} 信封，实际=" + result);
+            @SuppressWarnings("rawtypes")
+            ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
+            verify(unifiedSearch).search(any(), any(), types.capture(),
+                    org.mockito.ArgumentMatchers.anyInt());
+            assertEquals(Collections.singletonList("CONFIG"), types.getValue(),
+                    "object_type 白名单按 key 权限下推：config-only 只出 CONFIG");
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void unifiedSearchConfigBridgeFeedsTheConfigGroupIntoTheEnvelope() {
+            // CONFIG 活桥（2026-11-21）：QueryService#searchConfigObjects 的命中组进同一信封——
+            // 调用形态与 K9 测试钉住的 public 入口一致（显式传 key 权限串，不吃宿主会话）
+            io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
+            invoker.setUnifiedSearchQueryService(bridge);
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+            io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO hit =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO();
+            hit.setObjectType("CONFIG");
+            hit.setObjectKey("ns-qa|DEFAULT_GROUP|quote.yaml");
+            hit.setTitle("quote.yaml");
+            hit.setSubtitle("ns-qa/DEFAULT_GROUP");
+            when(bridge.searchConfigObjects(org.mockito.ArgumentMatchers.eq("quote"), any(),
+                    org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Collections.singletonList(hit));
+
+            Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
+                    principal("infra:config:view"),
+                    "infra_unified_search", "search", args("q", "quote", "limit", "8"));
+
+            List<?> groups = (List<?>) envelope.get("groups");
+            assertEquals(1, groups.size(), "零 doc 命中 + 1 条活桥命中 → 只有 CONFIG 分组");
+            io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO group =
+                    (io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO) groups.get(0);
+            assertEquals("CONFIG", group.getObjectType());
+            assertEquals("配置", group.getLabel(), "展示名与命令面板同一份 objectTypeLabel");
+            assertEquals("ns-qa|DEFAULT_GROUP|quote.yaml", group.getItems().get(0).getObjectKey());
+            assertEquals(1, ((Number) envelope.get("count")).intValue(), "count 计入活桥命中");
+            // 白名单不含 CONFIG（connection-only）时活桥不被触——权限下推同一条判定
+            verify(bridge, times(1)).searchConfigObjects(any(), any(),
+                    org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        void unifiedSearchConfigBridgeIsNotTouchedWithoutConfigPermission() {
+            io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
+            invoker.setUnifiedSearchQueryService(bridge);
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+            invoker.invoke(principal("infra:connection:view"),
+                    "infra_unified_search", "search", args("q", "quote"));
+            verify(bridge, never()).searchConfigObjects(any(), any(),
+                    org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void unifiedSearchConfigBridgeAbsentsSilentlyWhenNotAssembled() {
+            // 活桥未装配（核心开门但 QueryService 缺席的防御路径）：CONFIG 组静默空，
+            // doc 侧结果照常——与 K9 的「桥缺席=合法部署形态」同一语义
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+            Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
+                    principal("infra:config:view"),
+                    "infra_unified_search", "search", args("q", "quote"));
+            assertTrue(((List<?>) envelope.get("groups")).isEmpty(), "无桥无命中 → 空分组而非报错");
+            assertEquals(0, ((Number) envelope.get("count")).intValue());
         }
 
         @Test
@@ -3751,6 +3847,260 @@ public final class McpToolingTests {
             Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
             assertTrue(properties.containsKey("available"), "不可用形态字段必须声明");
             assertTrue(properties.containsKey("listeners"), "监听者行必须声明");
+        }
+    }
+
+    // ──── McpConfigPublishTest（2026-11-21 配置写路径：publish-config） ────
+
+    /**
+     * publish-config 的行为锁（2026-11-21 波7 K8）：四道门禁（allow-write / 双权 /
+     * per-key ns / confirm）逐道 fail-closed、成功链回执形状（R143：Map）、
+     * PUBLISH_CONFLICT→-32603 如实带码、生产拒→-32003（服务层承担）、
+     * get-config/get-configs 的 md5 取码通道（与 REST ETag 同算法同值）、
+     * argsDigest 坐标照记 content 永不落档。
+     */
+    static class McpConfigPublishTest {
+
+        private final InfrastructureConfigCenterService service =
+                mock(InfrastructureConfigCenterService.class);
+        private final McpToolInvoker invoker = new McpToolInvoker(
+                mock(InfrastructurePlatformLinkService.class),
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                service);
+
+        /** 合法写者：allow-write + 双权（view AND write，与 REST /config-center/publish 同构）。 */
+        private static McpPrincipal writer() {
+            return new McpPrincipal("publish-key",
+                    new HashSet<String>(Arrays.asList(
+                            "infra:config:view", "infra:config:write")), true);
+        }
+
+        private static Map<String, Object> args(Object... keyValues) {
+            Map<String, Object> map = new LinkedHashMap<String, Object>();
+            for (int i = 0; i + 1 < keyValues.length; i += 2) {
+                map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+            }
+            return map;
+        }
+
+        /** publish-config 的标准入参（坐标三件 + 全文 + 乐观锁码 + 确认）。 */
+        private static Map<String, Object> publishArgs() {
+            return args("namespaceId", "ns-qa", "group", "DEFAULT_GROUP", "dataId", "app.yaml",
+                    "content", "k: v\npasswd=plain-secret\n", "baseMd5", "0123abcd",
+                    "confirm", Boolean.TRUE);
+        }
+
+        @Test
+        void withoutAllowWriteKeyIsRejectedBeforeTouchingTheService() {
+            McpPrincipal readOnlyKey = new McpPrincipal("ro-key",
+                    new HashSet<String>(Arrays.asList(
+                            "infra:config:view", "infra:config:write")), false);
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(readOnlyKey, "infra_config_center", "publish-config",
+                            publishArgs()));
+            assertEquals(-32003, ex.getCode());
+            verify(service, never()).publish(any());
+        }
+
+        @Test
+        void withoutConfigWritePermissionIsRejectedEvenWithAllowWrite() {
+            // view-only（allow-write=true 但权限串只有 view）：写的人必须先能看，
+            // 只有 view 的人绝不能改——REST 双权语义在 MCP 面同款
+            McpPrincipal viewer = new McpPrincipal("view-key",
+                    new HashSet<String>(Collections.singletonList("infra:config:view")), true);
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(viewer, "infra_config_center", "publish-config", publishArgs()));
+            assertEquals(-32003, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("infra:config:write"),
+                    "报错要点名缺的权限串，实际=" + ex.getMessage());
+            verify(service, never()).publish(any());
+        }
+
+        @Test
+        void missingConfirmIsRejectedAsInvalidParams() {
+            Map<String, Object> noConfirm = publishArgs();
+            noConfirm.remove("confirm");
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(writer(), "infra_config_center", "publish-config", noConfirm));
+            assertEquals(-32602, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("confirm"),
+                    "报错要说明缺 confirm，实际=" + ex.getMessage());
+            verify(service, never()).publish(any());
+        }
+
+        @Test
+        void missingCoordinatesOrBodyIsRejectedAsInvalidParams() {
+            for (String missing : Arrays.asList("namespaceId", "dataId", "content", "baseMd5")) {
+                Map<String, Object> incomplete = publishArgs();
+                incomplete.remove(missing);
+                McpException ex = assertThrows(McpException.class, () ->
+                        invoker.invoke(writer(), "infra_config_center", "publish-config", incomplete));
+                assertEquals(-32602, ex.getCode(), missing + " 缺失应 -32602");
+            }
+            verify(service, never()).publish(any());
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void happyPathPassesRequestThroughAndReturnsReceiptMap() {
+            when(service.publish(any())).thenReturn(new InfrastructureConfigPublishResult(
+                    "ns-qa", "DEFAULT_GROUP", "app.yaml", "9a8b7c", 1732200000000L));
+
+            Object result = invoker.invoke(writer(), "infra_config_center", "publish-config",
+                    publishArgs());
+
+            // R143：全分支 Map——structuredContent 挂得上 outputSchema 的 object 形
+            assertTrue(result instanceof Map, "回执必须是 Map（R143），实际=" + result);
+            Map<String, Object> receipt = (Map<String, Object>) result;
+            assertEquals(new LinkedHashSet<String>(Arrays.asList(
+                    "namespaceId", "group", "dataId", "md5", "publishedAtEpochMs")),
+                    receipt.keySet(), "回执字段必须恰为坐标三件 + 新 md5 + 时刻");
+            assertEquals("9a8b7c", receipt.get("md5"));
+            assertEquals(1732200000000L, ((Number) receipt.get("publishedAtEpochMs")).longValue());
+            assertFalse(receipt.containsKey("content"), "content 绝不回显");
+
+            ArgumentCaptor<InfrastructureConfigPublishRequest> captor =
+                    ArgumentCaptor.forClass(InfrastructureConfigPublishRequest.class);
+            verify(service).publish(captor.capture());
+            InfrastructureConfigPublishRequest request = captor.getValue();
+            assertEquals("ns-qa", request.getNamespaceId());
+            assertEquals("DEFAULT_GROUP", request.getGroup());
+            assertEquals("app.yaml", request.getDataId());
+            assertEquals("k: v\npasswd=plain-secret\n", request.getContent(),
+                    "发布的就是全文（服务链只收到原文，脱敏不在 MCP 层预施加）");
+            assertEquals("0123abcd", request.getBaseMd5());
+        }
+
+        @Test
+        void publishConflictMapsToInternalCarryingTheStableCode() {
+            when(service.publish(any())).thenThrow(new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT));
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(writer(), "infra_config_center", "publish-config", publishArgs()));
+            // -32603 家族如实映射（JSON-RPC 无 409 家族）：带稳定码名 + 自愈指引
+            assertEquals(-32603, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("PUBLISH_CONFLICT"),
+                    "报错要带稳定码 PUBLISH_CONFLICT，实际=" + ex.getMessage());
+            assertTrue(String.valueOf(ex.getMessage()).contains("md5"),
+                    "报错要给出「重取 md5 再试」的指引，实际=" + ex.getMessage());
+        }
+
+        @Test
+        void productionForbiddenMapsToForbiddenBecauseServiceOwnsTheBan() {
+            // 生产拒由服务层承担（MCP 层不重复 McpProductionGuard——REST/MCP 同一条链）
+            when(service.publish(any())).thenThrow(new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN));
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(writer(), "infra_config_center", "publish-config", publishArgs()));
+            assertEquals(-32003, ex.getCode(), "生产拒是策略拒绝（REST 403 语义）→ -32003");
+            assertTrue(String.valueOf(ex.getMessage()).contains("PRODUCTION_PUBLISH_FORBIDDEN"),
+                    "实际=" + ex.getMessage());
+        }
+
+        @Test
+        void namespaceScopeRejectsNamespacesOutsideTheKeyPolicy() {
+            // per-key ns 作用域：policy 圈了 [ns-qa]，对 ns-prod 的发布在分派前被拒
+            McpPrincipal scoped = new McpPrincipal("scoped-key",
+                    new HashSet<String>(Arrays.asList(
+                            "infra:config:view", "infra:config:write")), true,
+                    McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(), "kid-pub",
+                    new McpCredentialPolicy(McpCredentialScope.FULL, null,
+                            new LinkedHashSet<String>(Collections.singletonList("ns-qa"))));
+            Map<String, Object> outOfScope = publishArgs();
+            outOfScope.put("namespaceId", "ns-prod");
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(scoped, "infra_config_center", "publish-config", outOfScope));
+            assertEquals(-32003, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("ns-prod"),
+                    "报错要点名被拒的命名空间，实际=" + ex.getMessage());
+            verify(service, never()).publish(any());
+        }
+
+        @Test
+        void argsDigestKeepsCoordinatesButNeverTheContentBody() {
+            // 审计纪律（与 REST /publish 的「坐标走摘要、content 绝不进审计串」同一条线）：
+            // handler 层 argsDigest 自动留档——键保留（带了全文是排障事实）、值整码。
+            String digest = McpCallAuditRecorder.argsDigest(publishArgs(),
+                    new com.fasterxml.jackson.databind.ObjectMapper());
+            assertTrue(digest.contains("ns-qa"), "坐标要照记，实际=" + digest);
+            assertTrue(digest.contains("app.yaml"), "坐标要照记，实际=" + digest);
+            assertFalse(digest.contains("plain-secret"), "content 明文绝不落档，实际=" + digest);
+            assertTrue(digest.contains("content"), "键保留（如实记「带了全文」），实际=" + digest);
+            assertTrue(digest.contains("***"), "值整码，实际=" + digest);
+        }
+
+        @Test
+        void getConfigReceiptCarriesMd5EqualToTheRestEtagAlgorithm() {
+            // 取码通道等值断言：md5 = MD5(出参 content) hex 小写——与 REST GET /config
+            // 的 ETag 头同算法同值（REST 对响应体内容计算，MCP 对同一份出参计算）。
+            String body = "host=mysql.qa.internal\npasswd=plain-secret\n";
+            when(service.getConfig("ns-qa", "DEFAULT_GROUP", "app.yaml")).thenReturn(
+                    InfrastructureConfigContentVO.builder()
+                            .namespaceId("ns-qa").group("DEFAULT_GROUP").dataId("app.yaml")
+                            .format("PROPERTIES").content(body).sizeBytes(body.length())
+                            .truncated(false).publicGroup(true).masked(false).build());
+
+            Object result = invoker.invoke(
+                    new McpPrincipal("reader-key",
+                            new HashSet<String>(Collections.singletonList("infra:config:view")),
+                            false),
+                    "infra_config_center", "get-config",
+                    args("namespaceId", "ns-qa", "group", "DEFAULT_GROUP", "dataId", "app.yaml"));
+
+            InfrastructureConfigContentVO vo = (InfrastructureConfigContentVO) result;
+            assertEquals("1f42b508a4001cfa9212162c5adfb399", vo.getMd5(),
+                    "md5 必须是 UTF-8 字节 MD5 hex 小写（与 REST ETag 同算法同值）");
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void batchRowsCarryPerItemMd5() {
+            when(service.getConfig(any(), any(), any())).thenReturn(
+                    InfrastructureConfigContentVO.builder()
+                            .namespaceId("ns-qa").group("DEFAULT_GROUP").dataId("a.yaml")
+                            .format("yaml").content("k: a").sizeBytes(4L)
+                            .truncated(false).publicGroup(true).masked(false).build());
+
+            Object result = invoker.invoke(
+                    new McpPrincipal("batch-reader",
+                            new HashSet<String>(Collections.singletonList("infra:config:view")),
+                            false),
+                    "infra_config_center", "get-configs",
+                    args("namespaceId", "ns-qa", "dataIds", Collections.singletonList("a.yaml")));
+
+            Map<String, Object> row = ((List<Map<String, Object>>) ((Map<String, Object>) result)
+                    .get("records")).get(0);
+            // MD5("k: a") 的 hex 小写——逐项独立取码，与 get-config 同一条通道
+            assertEquals("b2a568439292c49b8e9da5bbf9ee5f79", String.valueOf(row.get("md5")),
+                    "批量行 md5 与 get-config 同算法同值");
+        }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void outputSchemaDeclaresPublishBranchWithExactlyTheReceiptFields() {
+            List<Map<String, Object>> variants = (List<Map<String, Object>>)
+                    new McpToolRegistry().find("infra_config_center").getOutputSchema().get("oneOf");
+            Map<String, Object> branch = null;
+            for (Map<String, Object> variant : variants) {
+                if (String.valueOf(variant.get("description")).contains("publish-config")) {
+                    branch = variant;
+                }
+            }
+            assertNotNull(branch, "outputSchema 必须声明 publish-config 分支");
+            assertEquals("object", String.valueOf(branch.get("type")),
+                    "oneOf 变体必须是 object 形（2026-11-21 判例）");
+            Map<String, Object> properties = (Map<String, Object>) branch.get("properties");
+            assertEquals(new LinkedHashSet<String>(Arrays.asList(
+                    "namespaceId", "group", "dataId", "md5", "publishedAtEpochMs")),
+                    properties.keySet(), "回执五键与 schema 声明同集");
+        }
+
+        @Test
+        void publishConfigIsRegisteredAsAWriteActionForTheConsoleOverview() {
+            // 面板如实：写动作清单漏标会让「能改生产配置的入口」被显示成只读
+            assertTrue(McpAdminOverview.isWriteAction("publish-config"),
+                    "publish-config 必须标成写动作（McpAdminOverview 白名单）");
         }
     }
 

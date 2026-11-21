@@ -33,9 +33,11 @@ test('W16-1：xns 行点击链补 setXnsMode(false)——病根是主列表 hidd
 });
 
 // ── ② 配置行右键菜单 ───────────────────────────────────────────────────────
-test('W16-2：配置行右键菜单五项（复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索）', () => {
-  // 五项 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足）
-  for (const label of ['复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID', '在资源中心检索此 Data ID']) {
+// 2026-11-21 K2F 五→七项：+「编辑内容」（写路径入口，infra:config:write 权限门）
+// +「用 MCP 查询」（连接中心右键 open-mcp 项同款跳转形态）。原五项锁原样保留。
+test('W16-2：配置行右键菜单七项（编辑内容 / 复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索 / 用 MCP 查询）', () => {
+  // 七项 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足）
+  for (const label of ['编辑内容', '复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID', '在资源中心检索此 Data ID', '用 MCP 查询']) {
     assert.equal(
       (page.match(new RegExp(`label: '${label}'`, 'g')) ?? []).length,
       1,
@@ -45,7 +47,7 @@ test('W16-2：配置行右键菜单五项（复制 dataId / 三段坐标 / 深�
   // 菜单锚：主列表行（copy-dataid 项），触发方式与处理链必须在同一菜单块里
   const at = page.indexOf(`{ key: 'copy-dataid', label: '复制 Data ID' },`);
   assert.ok(at > 0, '找不到配置行右键菜单块');
-  const slice = page.slice(at - 500, at + 1800);
+  const slice = page.slice(at - 800, at + 2600);
   assert.match(slice, /trigger=\{\['contextMenu'\]\}/, '行右键没有用 contextMenu 触发（左栏范式）');
   // 三段坐标走 configHitPath（与内容抽屉「复制路径」同一语言，空 ns 兜底空串）
   assert.match(slice, /configHitPath\(\{\s*namespaceId: activeNamespaceId \?\? '',/, '坐标拼装没有走 configHitPath（同一语言）');
@@ -66,6 +68,25 @@ test('W16-2：配置行右键菜单五项（复制 dataId / 三段坐标 / 深�
     /goResourceLocatorFromConfigCenter\(entry\.dataId, navigateConsoleRoute\)/,
     '「在资源中心检索此 Data ID」没有走 goResourceLocatorFromConfigCenter 统一出口',
   );
+  // K2F 新增两项的接线锁：
+  // ①「编辑内容」必须被 infra:config:write 权限门包住（无权限不渲染该项——
+  //    PermissionButton「无权限返回 null」同语义），且打开动线进 openEditConfig
+  assert.match(
+    slice,
+    /\.\.\.\(canWriteConfig \? \[\{ key: 'edit-content', label: '编辑内容' \}\] : \[\]\)/,
+    '「编辑内容」没有挂在 canWriteConfig 权限门内（无权限必须不渲染该项）',
+  );
+  assert.match(page, /state\.permissions\.includes\('infra:config:write'\)/, '写权限判据不是 permissions.includes(infra:config:write)');
+  assert.match(slice, /openEditConfig\(entry\)/, '「编辑内容」没有接 openEditConfig 打开动线');
+  // ②「用 MCP 查询」跳 /mcp?mcp-tool=infra_config_center（连接中心 open-mcp 项同款形态）
+  assert.match(
+    slice,
+    /navigateConsoleRoute\('\/mcp\?mcp-tool=infra_config_center'\)/,
+    '「用 MCP 查询」没有跳 /mcp?mcp-tool=infra_config_center',
+  );
+  // 写路径抽屉挂载锁：编辑抽屉必须被挂载且发布成功回调刷新列表（否则菜单项是死接线）
+  assert.match(page, /<ConfigEditDrawer/, '缺 ConfigEditDrawer 挂载');
+  assert.match(page, /import ConfigEditDrawer, \{ type ConfigEditTarget \} from '\.\.\/features\/config-center\/ConfigEditDrawer';/, 'ConfigEditDrawer 导入形态');
 });
 
 // ── ③ 组头行右键复用左栏菜单 ────────────────────────────────────────────────
