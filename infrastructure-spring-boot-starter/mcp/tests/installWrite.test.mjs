@@ -149,10 +149,12 @@ test('--write 配置文件不存在时新建（claude-code 工程级 .mcp.json�
 
 test('--write 未收录路径/格式的客户端诚实拒绝、给出片段、非零退出', () => {
   withTempHome((home) => {
+    // 拒写全集 9 家（2026-11-21 波10 R188 口径对齐：名册 33 家 − 9 拒写 = 24 可写）：
     // deepseek-runtime/goose/continue=YAML、cherry-studio=面板内、generic-http=无路径、
-    // stdio-bridge=可执行本体、crush=crushrc（Bash 语法，2026-11-21 波8）
+    // jetbrains=无独立配置文件（NO_CONFIG_FILE，波10 补）、stdio-bridge/local-node=可执行
+    // 本体（EXEC_SELF_CONFIG，波10 补）、crush=crushrc（Bash 语法，2026-11-21 波8）
     // （codex 的 TOML 自 2026-11-21 波7 起走段级 upsert 通道，不再在此清单——见下方 codex 用例组）
-    for (const id of ['deepseek-runtime', 'goose', 'continue', 'cherry-studio', 'generic-http', 'stdio-bridge', 'crush']) {
+    for (const id of ['deepseek-runtime', 'goose', 'continue', 'cherry-studio', 'generic-http', 'jetbrains', 'stdio-bridge', 'local-node', 'crush']) {
       const result = runCli(['install', id, '--write', '--json'], home);
       assert.notEqual(result.status, 0, `${id} 不支持自动写入必须非零退出`);
       const output = JSON.parse(result.stdout);
@@ -160,6 +162,35 @@ test('--write 未收录路径/格式的客户端诚实拒绝、给出片段、�
       assert.ok(output.reason && output.reason.length > 0, `${id} 必须给出拒绝原因`);
       assert.ok(output.config && output.config.length > 0, `${id} 拒绝时仍要列出可手动粘贴的片段`);
     }
+  });
+});
+
+test('claude-desktop（波10 P0 死配置修复）：片段与落盘都必须是 stdio 桥形态，不出现 url/type/headers', () => {
+  withTempHome((home) => {
+    // claude_desktop_config.json 只认 stdio 的 command/args/env（console McpAccessPage 的
+    // note 同口径）；此前默认分支产 type:http 形态 = 落盘即死配置（加载不到且无报错）。
+    // --json 输出的 config 字段是字符串化 JSON（波8 用例同款二次 parse）
+    const printed = JSON.parse(JSON.parse(runCli(['install', 'claude-desktop', '--json'], home).stdout).config);
+    const snippet = printed.mcpServers?.infrastructure;
+    assert.ok(snippet?.command, 'claude-desktop 必须给 stdio 桥 command');
+    assert.ok(snippet.command === process.execPath, 'command 必须是本机 node 绝对路径（GUI 应用不查 PATH，zcode 同判例）');
+    assert.ok(Array.isArray(snippet.args) && snippet.args.length > 0, 'args 必须带桥路径');
+    assert.equal(snippet.env?.INFRA_MCP_TOKEN, 'unit-test-token');
+    for (const dead of ['url', 'type', 'headers']) {
+      assert.ok(!(dead in snippet), `死配置键 ${dead} 不得出现在 claude-desktop 片段（Claude Desktop 只认 stdio）`);
+    }
+
+    // --write 落盘同源（WYSIWYG）：APPDATA 已由 runCli 重定向到临时 home
+    const written = runCli(['install', 'claude-desktop', '--write', '--json'], home);
+    assert.equal(written.status, 0, `claude-desktop 应可写：${written.stderr}`);
+    const report = JSON.parse(written.stdout);
+    assert.equal(report.written, true);
+    assert.equal(report.key, 'mcpServers.infrastructure');
+    // 落盘路径取 CLI 报告值（win32 走 APPDATA、darwin 走 ~/Library，测试不自己拼平台路径）
+    const merged = JSON.parse(readFileSync(report.path, 'utf8'));
+    assert.equal(merged.mcpServers.infrastructure.command, process.execPath, '落盘形态与打印片段同源（stdio 桥 + node 绝对路径）');
+    assert.ok(!('url' in merged.mcpServers.infrastructure), '落盘不得残留 http 直连形态');
+    assert.ok(!JSON.stringify(merged).includes('YOUR_MCP_TOKEN'), '落盘内容不得残留占位符');
   });
 });
 

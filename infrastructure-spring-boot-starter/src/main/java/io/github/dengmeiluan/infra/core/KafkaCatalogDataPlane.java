@@ -133,4 +133,21 @@ public interface KafkaCatalogDataPlane {
             String topic) {
         return Collections.emptyMap();
     }
+
+    /**
+     * 2026-11-21 波10 R183 集群元信息：{@code describeCluster} 只读元数据（broker 数/
+     * controller id/cluster id——与 DescribeTopics 同安全级的元数据面，无数据面流量）。
+     * 返回 KV 白名单 brokerCount/controllerId/clusterId。fail-closed：失败返回空 map
+     * （调用方缺对应条目，不编造）。默认实现空 map（可选能力）。
+     */
+    default Map<String, String> describeClusterDetails(
+            String bootstrapServers,
+            String securityProtocol,
+            String saslMechanism,
+            String username,
+            char[] password,
+            int connectTimeoutSeconds,
+            int operationTimeoutSeconds) {
+        return Collections.emptyMap();
+    }
 }

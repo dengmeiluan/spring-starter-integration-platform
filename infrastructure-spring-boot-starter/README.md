@@ -170,8 +170,8 @@ starter 一共消费 **12 个**权限串，宿主需将它们全部纳入角色�
 | `infra:resource-locator:view` | 资源中心只读（搜索 / 详情 / 元数据 / 跳转链接） |
 | `infra:resource-locator:config` | 资源中心写（verify / live-search / refresh / refresh-all、WS RESOURCE_REFRESH） |
 | `infra:resource-locator:refresh` | 资源刷新（WS `RESOURCE_REFRESH` 的刷新动作） |
-| `infra:config:view` | 服务配置中心只读（命名空间 / Data ID 列表 / 配置原文、MCP `infra_config_center` 三个 action） |
-| `infra:config:write` | 服务配置中心写（console 编辑器受控发布 `POST /api/infrastructure/config-center/publish`，带 ETag 乐观锁——409 拒绝覆盖他人变更；生产命名空间默认禁发） |
+| `infra:config:view` | 服务配置中心只读（命名空间 / Data ID 列表 / 配置原文、MCP `infra_config_center` 的 11 个只读 action） |
+| `infra:config:write` | 服务配置中心写（console 编辑器受控发布 `POST /api/infrastructure/config-center/publish`，带 ETag 乐观锁——409 拒绝覆盖他人变更；生产命名空间默认禁发。2026-11-21 波10 起兼管删除 `POST .../delete` 与 MCP `delete-config`——删除回执带被删内容 MD5 供对账，生产默认拒删是**独立开关** `allow-delete-production`，与发布开关互不代开） |
 | `infra:mcp:overview` | MCP 工具面与密钥台账（只读查看有哪些工具 / key / 调用预览、`GET /api/infrastructure/mcp/keys` 与 `/calls`、取回明文；**看配置面 ≠ 能用 MCP 写**） |
 | `infra:mcp:key:issue` | **P1 新增**：签发 / 轮换 / 原地改配额（`POST /keys`、`PUT /keys/{id}`、`POST /keys/{id}/rotate`） |
 | `infra:mcp:key:revoke` | **P1 新增**：撤销（`POST /keys/{id}/revoke`）。刻意与签发分开——能发不能撤，事故时无人能止血 |
@@ -393,7 +393,7 @@ infrastructure:
 
 ### HTTP：服务配置中心 `/api/infrastructure/config-center`
 
-仅当 `infrastructure.config-center.enabled=true` 时装配。全部 `GET`，全部 `no-store`。
+仅当 `infrastructure.config-center.enabled=true` 时装配。读路径全部 `GET`、写路径 `POST`，全部 `no-store`。
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
@@ -401,6 +401,7 @@ infrastructure:
 | GET | `/configs?namespaceId&group&keyword&pageNum&pageSize` | view | Data ID 列表（分页；`pageSize` 上限 200） |
 | GET | `/config?namespaceId&group&dataId` | view | 单份配置原文（超阈值 `truncated=true`） |
 | GET | `/diff?leftNamespaceId&leftGroup&leftDataId&rightNamespaceId&rightGroup&rightDataId` | view | 跨环境对比；`rightDataId` 可空＝自动配对（同名 → 去环境前后缀）。**`paired=false` 表示没配上对，不是「无差异」** |
+| POST | `/delete` | view **AND** `infra:config:write` | 删除一份配置（2026-11-21 波10 DELETE 链，与 `POST /publish` 对称）。body `{namespaceId, group, dataId, expectedMd5?}`；`expectedMd5`=想删版本的内容 MD5（可空=无锁删除），不符 → `DELETE_CONFLICT` 409；删后服务端回读校验，没删掉 → `DELETE_REJECTED` 502。生产命名空间默认拒删（`DELETE` 独立开关 `infrastructure.config-center.allow-delete-production`，默认 false）；public 命名空间无条件拒删（`PUBLIC_WRITE_FORBIDDEN` 403，删除就是写入、红线一体） |
 
 **失败语义（三者不可混同，任一被渲染成空列表都是事故）**：
 

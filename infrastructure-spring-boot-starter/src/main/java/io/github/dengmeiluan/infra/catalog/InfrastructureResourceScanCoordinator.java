@@ -231,10 +231,12 @@ public class InfrastructureResourceScanCoordinator {
             cacheBatchReuse(source, batch);
             return batch;
         } catch (RuntimeException exception) {
+            // 2026-11-21 波10 R182：文案过 maskCredentialShaped（MySQL 拒绝形态等凭据文本
+            // 整值 ***）；堆栈 throwable 参数不动——堆栈本身无凭据，文案才有
             log.error("[SCAN-RECONCILE] failed sourceKey={} type={} msg={}",
                     source == null ? "null" : source.getSourceKey(),
                     exception.getClass().getSimpleName(),
-                    exception.getMessage(), exception);
+                    InfrastructureSafeText.maskCredentialShaped(exception.getMessage()), exception);
             throw exception;
         } finally {
             reconciliationFinished(source.getSourceKey(), token, operation);

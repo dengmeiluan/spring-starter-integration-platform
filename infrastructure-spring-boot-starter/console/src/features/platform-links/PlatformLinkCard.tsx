@@ -14,7 +14,7 @@ import { connectionEnvironmentLabel } from '../connections/connectionCapabilitie
 import { formatPlatformLinkUpdatedAt, platformLinkEnvironmentTone, relativePlatformLinkUpdatedAt } from '../../pages/platformLinksView';
 import type { PlatformLinkEnvironmentTone } from '../../pages/platformLinksView';
 import { MASKED_SECRET, isSecretExpired, remainingSeconds } from '../../pages/secretVisibility';
-import { goConnectionsFromPlatformLinks } from '../../pages/crossModuleNav';
+import { goConnectionsFromPlatformLinks, goResourceLocatorFromPlatformLinks } from '../../pages/crossModuleNav';
 // 经 vite alias，'react-router' 即 shell/reactRouterShim——这里直取 shim 实现
 //（useNavigate 非 React hook、无内部状态），别名去 use* 前缀避开 hooks lint；
 // 0 参调用工厂取导航闭包（闭包在调用时才触碰 window/history，模块加载无副作用）。
@@ -244,6 +244,22 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
               onClick={() => goConnectionsFromPlatformLinks(link.environment, navigateInConsole)}
             >
               看该环境的连接
+            </Button>
+          ) : null}
+          {/* 2026-11-21 波10 R188 板块打通·平台链接→资源中心（跨板块第三口）：该环境
+              有哪些资源此前要自己去资源中心重筛。env 归一（prd/production→prod）与
+              筛选推导复用 resourceQueryFromConnection 既有口径，双轨出口在
+              crossModuleNav.goResourceLocatorFromPlatformLinks（from 返回条成环——资源
+              中心来源条 B3 已接线）。无环境的链接不渲染（同「看该环境的连接」判据：
+              没有环境就没有谓词）；与「看该环境的连接」同为 type="link" 次级动作，
+              不平铺成主按钮。 */}
+          {link.environment ? (
+            <Button
+              size="small" type="link"
+              title={`在资源中心筛选 ${connectionEnvironmentLabel(link.environment)} 环境的资源`}
+              onClick={() => goResourceLocatorFromPlatformLinks(link.environment, navigateInConsole)}
+            >
+              看该环境的资源
             </Button>
           ) : null}
           <Button

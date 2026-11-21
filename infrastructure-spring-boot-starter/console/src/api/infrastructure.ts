@@ -853,6 +853,16 @@ export interface InfrastructureResourceLocationHealthVO {
   healthNextActionLabel: string | null;
 }
 
+/**
+ * 波10 R184：资源→连接反查行（后端 join PUBLISHED 快照 source_key，零新表）。
+ * 无凭据字段（MCP 面序列化安全）；id=连接中心主键（前端跳转键）。
+ */
+export interface InfrastructureRelatedConnectionVO {
+  id: string;
+  name: string;
+  provider: string;
+}
+
 export interface InfrastructureResourceDetailVO {
   resource: InfrastructureResourceGroupVO;
   structureVariants: InfrastructureResourceStructureVariantVO[];
@@ -860,6 +870,8 @@ export interface InfrastructureResourceDetailVO {
   scanStates: InfrastructureResourceScanStateVO[];
   capabilities?: InfrastructureResourceActionCapabilitiesVO | null;
   locationHealth?: InfrastructureResourceLocationHealthVO[] | null;
+  /** 两态语义（V14 resourceCount 同款契约）：null=反查不可得（不渲染连接区）；空数组=查过了、确实没有连接引用该资源。 */
+  relatedConnections?: InfrastructureRelatedConnectionVO[] | null;
 }
 
 export interface InfrastructureTableColumnVO {

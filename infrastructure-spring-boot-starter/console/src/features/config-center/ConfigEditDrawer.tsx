@@ -91,6 +91,14 @@ const EDITOR_LINE_HEIGHT = 20;
 /** 新建模式的发布哨兵（与服务端 BASE_MD5_CREATE 同值；语义=跳过 CAS 直发新配置）。 */
 const BASE_MD5_CREATE = 'CREATE';
 
+/*
+ * 2026-11-21 波10 W-F3·编辑器折行偏好键（prefsKeys 已登记）。载荷 '1'/'0'，默认 '0'
+ * （不折——编辑器既有行为；查看器 wrapLines 默认开是读路径语义，写路径要看见行边界）。
+ * 键不与查看器共用：读偏好开的人未必想编辑器也折（textarea 折行下行号槽收起，
+ * 两边行为不同，偏好各记各的——infra.sources.wrapLines 同款独立键判例）。
+ */
+const EDIT_WRAP_PREF_KEY = 'infra.config.editWrap.v1';
+
 export default function ConfigEditDrawer({
   open,
   onClose,
@@ -125,6 +133,18 @@ export default function ConfigEditDrawer({
   const [createFormat, setCreateFormat] = useState('properties');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLPreElement | null>(null);
+  /**
+   * 单文件导入的隐藏 file input（2026-11-21 波10 W-F3）：accept 收配置五类后缀，
+   * 读文本入编辑器当草稿——不直接发布，后续仍走既有校验器+diff+CAS 全链（后端零改动）。
+   */
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+  /**
+   * 编辑器折行偏好（2026-11-21 波10 W-F3）：默认不折（编辑器既有行为）；开时
+   * textarea wrap="soft" + pre-wrap（行高不变），行号槽收起——textarea 折行下
+   * 行号无法与视觉行逐行对齐，收起比错位诚实。开关持久化 localStorage（键已登记
+   * prefsKeys），对照查看器 wrapLines 开关同款偏好语言。
+   */
+  const [wrapDraft, setWrapDraft] = useState(() => localStorage.getItem(EDIT_WRAP_PREF_KEY) === '1');
   /** 防串台 epoch（ConfigDiffDrawer ignoreEpochRef 同范式）：换目标/重取时作废在途回包。 */
   const fetchEpochRef = useRef(0);
 
@@ -339,6 +359,34 @@ export default function ConfigEditDrawer({
     setDraft(outcome.content);
     notify(outcome.label, { tone: 'success' });
   }, [draft, format]);
+
+  /*
+   * 单文件导入（2026-11-21 波10 W-F3）：读本地文件文本入草稿编辑器。刻意只入编辑器
+   * 不直接发布——导入的内容同样要过「diff 预览 + 校验门 + baseMd5 CAS」全链（后端
+   * 零改动，与手敲/粘贴完全同一待遇）。导入会替换当前草稿（有意动作，title 已说明；
+   * 关闭时的草稿保护弹层仍兜底「未发布修改」场景）。读失败如实 notify，不静默。
+   */
+  const handleImportFile = useCallback(async (file: File | undefined) => {
+    if (!file) {
+      return;
+    }
+    try {
+      const text = await file.text();
+      setDraft(text);
+      notify(`已导入 ${file.name}（${text.length} 字符）入草稿——发布仍需走对比与校验门`);
+    } catch {
+      notify('文件读取失败（可能已被移动或无权限），草稿未改动', { tone: 'warning' });
+    }
+  }, []);
+
+  /** 折行开关：翻转即持久化（'1'/'0' 载荷，railCollapsed 同款）。 */
+  const toggleWrapDraft = useCallback(() => {
+    setWrapDraft((current) => {
+      const next = !current;
+      localStorage.setItem(EDIT_WRAP_PREF_KEY, next ? '1' : '0');
+      return next;
+    });
+  }, []);
 
   /* ── 发布（第四步：受控发布） ── */
 
@@ -634,19 +682,65 @@ export default function ConfigEditDrawer({
           />
 
           {/*
+            编辑区工具行（2026-11-21 波10 W-F3）：导入文件 + 折行开关。导入读本地文件
+            文本**入草稿**（不直接发布——后续仍走 diff+校验门+CAS 全链，后端零改动）；
+            折行开关对照查看器 wrapLines 的偏好语言（localStorage 持久化，键已登记
+            prefsKeys）。两个都是小动作按钮，text 档不抢「发布…」的主行动视线。
+          */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }} data-testid="cc-edit-toolbar">
+            <input
+              ref={importFileRef}
+              type="file"
+              accept=".properties,.yml,.yaml,.json,.txt"
+              hidden
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(event) => {
+                void handleImportFile(event.target.files?.[0]);
+                // 清空值：同一文件可重复导入（onChange 按 value 变化触发）
+                event.target.value = '';
+              }}
+            />
+            <Button
+              size="small"
+              onClick={() => importFileRef.current?.click()}
+              title="从本地文件读入草稿（.properties/.yml/.yaml/.json/.txt）——只入编辑器不直接发布，仍需走对比与校验门；导入会替换当前草稿"
+            >
+              导入文件…
+            </Button>
+            <Button
+              size="small"
+              type="text"
+              aria-pressed={wrapDraft}
+              onClick={toggleWrapDraft}
+              title={wrapDraft
+                ? '关闭软换行：长行恢复横向滚动，行号槽恢复显示'
+                : '开启软换行：长行在窗口边界折行显示（行高不变；折行下行号槽收起——textarea 折行中行号无法与视觉行对齐）'}
+            >
+              {wrapDraft ? '关闭软换行' : '开启软换行'}
+            </Button>
+          </div>
+
+          {/*
             编辑器主体：自绘「行号槽 + 等宽 textarea」（不引重编辑器——写路径改的常是
             几行键值，编辑器能力只需要等宽/行号/滚动同步三样）。行号槽复用查看器
             renderLineNoSlot 的形态语言（问题行按最高级别标色）但独立实现：查看器的
             行号渲染在 pre 原文里，这里是 textarea 旁的 gutter，滚动同步靠 onScroll。
+            折行态（wrapDraft）：textarea wrap="soft" + pre-wrap（行高不变——
+            EDITOR_LINE_HEIGHT 恒钉），行号槽收起（textarea 折行中行号无法与视觉行
+            逐行对齐，错位比缺席更误导；校验面板的行号跳转仍可用，滚动定位按逻辑行
+            估算，长行折叠处会有偏差——折行模式的已知取舍）。
           */}
           <div style={{ display: 'flex', border: '1px solid var(--qh-border-secondary)', borderRadius: 'var(--infra-radius-md)', background: 'var(--qh-bg-code)' }}>
-            <pre
-              ref={gutterRef}
-              aria-hidden="true"
-              style={{ margin: 0, padding: '8px 6px 8px 0', width: 52, textAlign: 'right', overflow: 'hidden', flexShrink: 0, borderRight: '1px solid var(--qh-border-secondary)', fontFamily: 'var(--qh-mono)', fontSize: 12, lineHeight: `${EDITOR_LINE_HEIGHT}px`, color: 'var(--qh-text-tertiary)', userSelect: 'none', fontVariantNumeric: 'tabular-nums' }}
-            >
-              {draftLines.map((_, index) => renderGutterSlot(index + 1, lineTopIssue.get(index + 1), focusLine === index + 1))}
-            </pre>
+            {wrapDraft ? null : (
+              <pre
+                ref={gutterRef}
+                aria-hidden="true"
+                style={{ margin: 0, padding: '8px 6px 8px 0', width: 52, textAlign: 'right', overflow: 'hidden', flexShrink: 0, borderRight: '1px solid var(--qh-border-secondary)', fontFamily: 'var(--qh-mono)', fontSize: 12, lineHeight: `${EDITOR_LINE_HEIGHT}px`, color: 'var(--qh-text-tertiary)', userSelect: 'none', fontVariantNumeric: 'tabular-nums' }}
+              >
+                {draftLines.map((_, index) => renderGutterSlot(index + 1, lineTopIssue.get(index + 1), focusLine === index + 1))}
+              </pre>
+            )}
             <textarea
               ref={textareaRef}
               value={draft}
@@ -658,9 +752,9 @@ export default function ConfigEditDrawer({
                 }
               }}
               spellCheck={false}
-              wrap="off"
+              wrap={wrapDraft ? 'soft' : 'off'}
               aria-label={`${effectiveDataId || '新配置'} 草稿编辑区`}
-              style={{ flex: 1, minHeight: 320, border: 0, outline: 'none', resize: 'vertical', padding: '8px 12px', fontFamily: 'var(--qh-mono)', fontSize: 12, lineHeight: `${EDITOR_LINE_HEIGHT}px`, background: 'transparent', color: 'var(--qh-text)', whiteSpace: 'pre', overflowX: 'auto', caretColor: 'var(--qh-primary)' }}
+              style={{ flex: 1, minHeight: 320, border: 0, outline: 'none', resize: 'vertical', padding: '8px 12px', fontFamily: 'var(--qh-mono)', fontSize: 12, lineHeight: `${EDITOR_LINE_HEIGHT}px`, background: 'transparent', color: 'var(--qh-text)', whiteSpace: wrapDraft ? 'pre-wrap' : 'pre', overflowX: wrapDraft ? 'hidden' : 'auto', caretColor: 'var(--qh-primary)' }}
             />
           </div>
 

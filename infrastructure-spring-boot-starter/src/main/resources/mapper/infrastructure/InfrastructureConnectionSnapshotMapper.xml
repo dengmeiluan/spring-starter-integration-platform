@@ -53,6 +53,14 @@
         <result column="update_time" property="updateTime"/>
     </resultMap>
 
+    <!-- 2026-11-21 波10 R184 资源→连接反查投影（显式 resultMap，Task 3 C1 判例）。 -->
+    <resultMap id="RelatedConnectionProjectionMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureRelatedConnectionProjection">
+        <result column="connection_id" property="connectionId"/>
+        <result column="connection_name" property="connectionName"/>
+        <result column="provider_type" property="providerType"/>
+    </resultMap>
+
     <resultMap id="SourceStateMap"
                type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionSourceState">
         <id column="id" property="id"/>
@@ -225,6 +233,30 @@
                      ELSE 3
                  END,
                  r.data_id, r.connection_id
+    </select>
+
+    <!-- 2026-11-21 波10 R184 资源→连接反查：按 connection_source_key（=目录位置
+         source_key，V14 infra_connection_resource_count 同域键）取「引用这些源的
+         连接」投影。join PUBLISHED 快照锁代际（不锁则读到 SUPERSEDED 代际里同名
+         连接的旧源坐标——V14 selectByConnectionIds 同判例）；connection_source_key
+         上有 idx_infra_connection_record_source 索引。displayName 从 record_json
+         提升（V5 搜索投影 record_json ->> 同判例），坏 JSON 行 ->> 得 null 时回退
+         instance_name/data_id 强类型列——name 尽量不空，但 id 才是跳转键。
+         一个 source 可对应多条连接（V14 判例），全部返回；ORDER BY connection_id
+         保出参稳定。 -->
+    <select id="selectPublishedConnectionsBySourceKeys" resultMap="RelatedConnectionProjectionMap">
+        SELECT r.connection_id AS connection_id,
+               COALESCE(r.record_json ->> 'displayName', r.instance_name, r.data_id)
+                   AS connection_name,
+               r.provider_type AS provider_type
+        FROM infra_connection_snapshot_record r
+        INNER JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        WHERE s.status = 'PUBLISHED'
+          AND r.connection_source_key IN
+          <foreach item="sourceKey" collection="sourceKeys" open="(" separator="," close=")">
+              #{sourceKey}
+          </foreach>
+        ORDER BY r.connection_id
     </select>
 
     <!-- PG 方言（UPDATE ... FROM）：底座强制 PG（InfrastructureDataSourceConfig），

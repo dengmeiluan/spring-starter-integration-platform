@@ -2285,23 +2285,31 @@ test('04 双视图不改变默认：卡片流仍是默认渲染路径，分批�
  * infra.mcp.toolsSplitWidth.v1）由 Lead 登记 prefsKeys，本文件只钉页面侧用法。
  */
 
-test('W8：密钥表格视图两条 fr 轨可拖——变量下发 + 表头柄 + 整组持久化（2026-11-20）', () => {
-  // 七轨只有两条可压（名称·前缀=轨1、最近使用=轨6，其余是定宽/auto 操作轨），
-  // 柄也只挂这两列——多挂是死柄，少挂是缺口。
+test('W8：密钥表格视图可拖轨——变量下发 + 表头柄 + 整组持久化（2026-11-20；R185 刀6 扩四轨）', () => {
+  // 七轨里名称·前缀（轨1）/状态（轨2）/角色（轨3）/最近使用（轨6）四列可拖
+  // （R185 W-F1 刀6：状态叠「临时口径」第二行、角色是 OPERATOR 黑话 token，
+  // 72/88 死宽常截）；柄也只挂这四列——多挂是死柄，少挂是缺口。
   const handleUses = (page.match(/keyColHandle\(\d, '/g) ?? []).length;
-  assert.strictEqual(handleUses, 2, `两条可拖轨应有两处列宽柄调用，实际 ${handleUses}`);
+  assert.strictEqual(handleUses, 4, `四条可拖轨应有四处列宽柄调用，实际 ${handleUses}`);
   assert.match(page, /keyColHandle\(0, '名称 · 前缀'\)/, '轨1（名称·前缀）没有挂柄');
-  assert.match(page, /keyColHandle\(1, '最近使用'\)/, '轨6（最近使用）没有挂柄');
-  assert.match(page, /const KEY_COL_DEFAULT_WIDTHS = \[160, 120\];/, '默认列宽数组缺失（或与内容常见宽漂移）');
+  assert.match(page, /keyColHandle\(1, '状态'\)/, '轨2（状态）没有挂柄（R185 刀6）');
+  assert.match(page, /keyColHandle\(2, '角色'\)/, '轨3（角色）没有挂柄（R185 刀6）');
+  assert.match(page, /keyColHandle\(3, '最近使用'\)/, '轨6（最近使用）没有挂柄');
+  assert.match(page, /const KEY_COL_DEFAULT_WIDTHS = \[160, 72, 88, 120\];/, '默认列宽数组缺失（或与内容常见宽漂移）');
   // 列模板吃变量且保住 1.5fr/1fr 弹性上限（对齐审计刀2 的 minmax(var, fr) 形态：
-  // 纯 px 会把表钉死七段固定宽，宽屏右侧留白）
+  // 纯 px 会把表钉死七段固定宽，宽屏右侧留白）；状态/角色两轨是 var 直出
+  // （定宽内容列，minmax(var, fr) 的 fr 档会抢弹性轨的份额）。
   assert.match(css, /minmax\(var\(--mcp-key-col-1\), 1\.5fr\)/, '轨1 没有吃变量（或丢了弹性上限）');
+  assert.match(css, /var\(--mcp-key-col-2\) var\(--mcp-key-col-3\)/, '轨2/轨3（状态/角色）没有吃变量（R185 刀6）');
   assert.match(css, /minmax\(var\(--mcp-key-col-6\), 1fr\)/, '轨6 没有吃变量');
   // 默认值必须声明在表容器 .mcp-key-table：写在行类 .mcp-key-grid 上会被自身声明
   // 压过 JSX 下发的继承值（同审计刀2 的位置裁决，写错位置拖拽不生效）。
   assert.match(css, /\.mcp-key-table \{[^}]*--mcp-key-col-1: 160px;/, '默认值没有声明在表容器上');
+  assert.match(css, /\.mcp-key-table \{[^}]*--mcp-key-col-2: 72px; --mcp-key-col-3: 88px;/, '轨2/轨3 默认值没有声明在表容器上');
   assert.match(page, /'--mcp-key-col-1': `\$\{keyColWidths\[0\]\}px`/, 'JSX 没有下发轨1 宽度变量');
-  assert.match(page, /'--mcp-key-col-6': `\$\{keyColWidths\[1\]\}px`/, 'JSX 没有下发轨6 宽度变量');
+  assert.match(page, /'--mcp-key-col-2': `\$\{keyColWidths\[1\]\}px`/, 'JSX 没有下发轨2 宽度变量（R185 刀6）');
+  assert.match(page, /'--mcp-key-col-3': `\$\{keyColWidths\[2\]\}px`/, 'JSX 没有下发轨3 宽度变量（R185 刀6）');
+  assert.match(page, /'--mcp-key-col-6': `\$\{keyColWidths\[3\]\}px`/, 'JSX 没有下发轨6 宽度变量');
   assert.match(page, /className="mcp-table mcp-key-table" role="table" aria-label="密钥台账表格" style=\{keyColStyle\}/, '变量没有挂在表容器上');
   // 柄全套 ARIA + 双击复位：切片钉在 keyColHandle 定义上（裸查会被审计柄误满足）
   const handleDefAt = page.indexOf('const keyColHandle');
@@ -2314,7 +2322,7 @@ test('W8：密钥表格视图两条 fr 轨可拖——变量下发 + 表头柄 +
   assert.match(handleSlice, /aria-valuemax=\{AUDIT_COL_MAX_WIDTH\}/, '柄没有复用审计列钳制上界');
   assert.match(handleSlice, /aria-valuenow=\{keyColWidths\[index\]\}/, '柄缺 aria-valuenow（读屏播不出当前列宽）');
   assert.match(handleSlice, /onDoubleClick=\{\(\) => setKeyColWidth\(index, KEY_COL_DEFAULT_WIDTHS\[index\]\)\}/, '柄没有双击复位该列默认');
-  // 整组 JSON 数组读写（读回逐项过钳制），键名与 Lead 登记的 infra.mcp.keyColWidths.v1 一致
+  // 整组 JSON 数组读写（读回逐项过钳制），键名与登记的 infra.mcp.keyColWidths.v1 一致
   assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\('infra\.mcp\.keyColWidths\.v1'\)/, '列宽数组没有按 JSON 读回');
   assert.match(page, /JSON\.stringify\(keyColWidths\)/, '列宽没有整组写 localStorage');
   // 表头格必须有 relative 锚：柄绝对定位在列边界（right:-7px），没有锚就锚到最近的定位祖先

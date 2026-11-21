@@ -8,9 +8,11 @@ import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigDeleteResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
 import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
@@ -183,13 +185,48 @@ public class InfrastructureConfigCenterController {
     }
 
     /**
+     * 删除一份配置（2026-11-21 波10 DELETE 链，与 POST /publish 完全对称的写端点）。
+     *
+     * <p><b>双权</b>：view AND write——删的人必须先能看（取不到原文与 ETag 就构造不出
+     * 合法的 expectedMd5），只有 view 的人绝不能删。
+     *
+     * <p><b>body 守卫</b>：沿仓内 POST 先例——{@code @RequestBody(required=false)} +
+     * 缺字段即 400。{@code expectedMd5} <b>可空</b>=无锁删除（REST 面给 UI 流程灵活性；
+     * MCP 面刻意必填防误删，见 McpToolInvoker delete-config 分支注释）。
+     *
+     * <p><b>审计纪律</b>：坐标走摘要（digestKeyword(dataId)）；expectedMd5 不进审计串
+     * （可被用于内容指纹比对）。响应与 /publish 同信封风格（Result&lt;DeleteResult&gt;）。
+     */
+    @PostMapping("/delete")
+    @PreAuthorize("hasAuthority('infra:config:view') and hasAuthority('" + WRITE + "')")
+    public ResponseEntity<Result<InfrastructureConfigDeleteResult>> delete(
+            @RequestBody(required = false) InfrastructureConfigDeleteRequest body,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        if (body == null
+                || isBlank(body.getNamespaceId())
+                || isBlank(body.getDataId())) {
+            throw new BizException("delete 请求缺少必填字段（namespaceId/dataId）");
+        }
+        String scope = ";namespace=" + body.getNamespaceId()
+                + ";group=" + safe(body.getGroup())
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(body.getDataId());
+        auditEnrichment.setResource("action=CONFIG_DELETE" + scope + ";status=STARTED");
+        InfrastructureConfigDeleteResult result = service.deleteConfig(body);
+        auditEnrichment.setResource("action=CONFIG_DELETE" + scope
+                + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
      * 发布记录查询（2026-11-21 写侧闭环）：读 starter 内置审计表，按 ns/group/dataId
      * 过滤 + 分页（时间倒序）。
      *
      * <p><b>响应契约（前端已按此实现）</b>：{@code {records:[{atEpochMs, namespaceId,
-     * group, dataId, contentMd5, operator, success, reasonCode}], available}}。
+     * group, dataId, contentMd5, operator, success, reasonCode, opType}], available}}。
      * available=false 表示该宿主没配 DataSource（只有 SPI 账、无内置表）——与「没有
      * 发布过」（200 空列表）必须可区分，前端不得把前者渲染成空列表。
+     * {@code opType}（2026-11-21 波10 DELETE 链）：PUBLISH/DELETE 二值，旧行兜底 PUBLISH。
      *
      * <p><b>凭据纪律</b>：contentMd5 是内容 MD5 摘要（32 hex），**绝不是原文**——
      * 审计表里就没有原文这一列，这里也不可能回出来。
@@ -229,6 +266,7 @@ public class InfrastructureConfigCenterController {
             item.put("operator", row.getOperator());
             item.put("success", Boolean.valueOf(row.isSuccess()));
             item.put("reasonCode", row.getReasonCode());
+            item.put("opType", row.getOpType());
             records.add(item);
         }
         Map<String, Object> body = new LinkedHashMap<>();

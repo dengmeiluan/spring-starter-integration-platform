@@ -3,9 +3,13 @@ import test from 'node:test';
 import {
   CONFIG_CENTER_PATH,
   CONNECTIONS_PATH,
+  PLATFORM_LINKS_NAV_PATH,
+  PLATFORM_LINKS_PATH,
   RESOURCE_LOCATOR_PATH,
+  buildPlatformLinksUrl,
   goConnectionsFromConfigCenter,
   goResourceLocatorFromConfigCenter,
+  goResourceLocatorFromPlatformLinks,
   goResourceLocatorFromSources,
   parseConnectionUrlQuery,
   postCrossModuleNavToHost,
@@ -141,4 +145,57 @@ test('白名单扩列：/config-center、/sources、/mcp 过桥发消息，外�
   assert.equal(postCrossModuleNavToHost('/admin/users?x=1'), false);
   assert.equal(postCrossModuleNavToHost('https://evil.example/?x=1'), false);
   assert.equal(posted.length, 3);
+});
+
+/*
+ * 2026-11-21 波10 R187/R188（W-F4 板块打通）：平台链接出线第三口 + 入线成环。
+ * 与上组同一套验收：env 归一走 resourceQueryFromConnection 既有口径、postMessage 轨
+ * 过白名单（白名单字面量已收编 PLATFORM_LINKS_NAV_PATH）、navigate 兜底轨同一 URL、
+ * 接收端 parseLocatorQuery / PlatformLinksPage 的 ?env= 消费各自闭环。
+ */
+
+test('platform-links→resource-locator（R188 第三口）：env 归一 prd→prod + from 返回条，双轨都走', () => {
+  const posted = stubWindow();
+  const navigated: string[] = [];
+  goResourceLocatorFromPlatformLinks('prd', (path) => navigated.push(path));
+  assert.equal(navigated.length, 1);
+  assert.ok(navigated[0].startsWith(`${RESOURCE_LOCATOR_PATH}?`), '目标必须是资源中心路径');
+  const search = navigated[0].split('?')[1] || '';
+  // 归一口径与 resourceQueryFromConnection 相同：连接/平台侧 prd/production 变体 → 资源目录 prod
+  assert.equal(new URLSearchParams(search).get('env'), 'prod', 'prd 必须归一成资源目录值域的 prod');
+  assert.ok(!new URLSearchParams(search).get('q'), '平台链接没有资源名词汇，不得带 q（空筛比全量更糟）');
+  assert.deepEqual(posted, [[
+    { type: 'infra-console-nav', path: RESOURCE_LOCATOR_PATH, query: search },
+    'http://quotehub.innodealing.com',
+  ]]);
+  // 闭环①：资源页挂载解析器读回 env 筛选
+  const parsed = parseLocatorQuery(new URLSearchParams(search));
+  assert.deepEqual(parsed.environments, ['prod']);
+  // 闭环②：from 返回条指向平台链接页（资源中心来源条 B3 已接线，labelOfFrom 钉「来自平台链接」）
+  const from = JSON.parse(new URLSearchParams(search).get('from') || '{}');
+  assert.equal(from.path, PLATFORM_LINKS_PATH);
+});
+
+test('platform-links→resource-locator：空环境降级为无 env 跳全量，from 返回条仍在', () => {
+  stubStandaloneWindow();
+  const navigated: string[] = [];
+  goResourceLocatorFromPlatformLinks('   ', (path) => navigated.push(path));
+  const params = new URLSearchParams(navigated[0].split('?')[1] || '');
+  assert.equal(params.get('env'), null, '空环境不该带 env（跳全量而不是空筛）');
+  assert.notEqual(params.get('from'), null, 'from 返回条仍在（config-center 空值判例同款）');
+});
+
+test('buildPlatformLinksUrl（R188 入线）：?env= 深链形态 + 空值降级 + 白名单收编', () => {
+  // env 原样透传不归一：跳转方带的就是平台链接登记原值，全等比对必然命中
+  assert.equal(buildPlatformLinksUrl('uat'), `${PLATFORM_LINKS_NAV_PATH}?env=uat`);
+  assert.equal(buildPlatformLinksUrl(' 生产环境 '), `${PLATFORM_LINKS_NAV_PATH}?env=${encodeURIComponent('生产环境')}`);
+  assert.equal(buildPlatformLinksUrl(null), PLATFORM_LINKS_NAV_PATH, '空环境降级裸路径');
+  assert.equal(buildPlatformLinksUrl('  '), PLATFORM_LINKS_NAV_PATH);
+  // 白名单收编：构造器产物的 path 必须过 postCrossModuleNavToHost（IAB 内 query 不丢的前提）
+  const posted = stubWindow();
+  assert.equal(postCrossModuleNavToHost(buildPlatformLinksUrl('uat')), true);
+  const payload = posted[0][0] as { type: string; path: string; query: string };
+  assert.equal(payload.type, 'infra-console-nav');
+  assert.equal(payload.path, PLATFORM_LINKS_NAV_PATH);
+  assert.equal(payload.query, 'env=uat');
 });

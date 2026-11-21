@@ -275,8 +275,21 @@ for (const testCase of CASES) {
           `施加破坏后 ${testCase.guard} 仍然是绿的——这条守卫没有在守它声称守的事`,
         );
       } finally {
-        // 字节级还原：断言失败也不能把破坏留在工作区
-        writeFileSync(file, original);
+        // 字节级还原：断言失败也不能把破坏留在工作区。
+        // Windows 句柄竞争（杀软/索引/并行读者）会让单次 writeFileSync 偶发
+        // EUNKNOWN/EBUSY——还原一旦失败=破坏永久留在工作区+下轮连锁红
+        // （2026-11-21 波10 三连实锤：CONTRIBUTING.md/toolbarFiltersProps/
+        // ConnectionsPage.tsx 全在改写窗口后被留下破坏态）。重试兜底：
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            writeFileSync(file, original);
+            break;
+          } catch (err) {
+            if (attempt >= 4) throw err;
+            const until = Date.now() + 60;
+            while (Date.now() < until) { /* spin */ }
+          }
+        }
       }
     } finally {
       releaseLock(lockPath);

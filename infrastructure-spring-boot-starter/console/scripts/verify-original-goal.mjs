@@ -107,7 +107,9 @@ const hasToolRegistration = /register\("infra_config_center",/.test(registry);
 // 2026-11-21 波7 窗口 3200→4100：publish-config 动作 + get-config/get-configs 的
 // md5 取码说明 + keys/unified_search 描述扩段（K8 收口批）把 Arrays.asList 推出
 // 3200 窗口——六演同型，断言仍是「动作列表里有 get-config」。
-const declaresActions = /"infra_config_center"[\s\S]{0,4100}?Arrays\.asList\([^)]*"get-config"/.test(registry);
+// 2026-11-21 波10 窗口 4100→5200：delete-config 动作描述段（W-J1，含 expectedMd5
+// 防误删说明）把 Arrays.asList 推出 4100 窗口——七演同型，放宽容的是定位不是断言。
+const declaresActions = /"infra_config_center"[\s\S]{0,5200}?Arrays\.asList\([^)]*"get-config"/.test(registry);
 // 2026-11-16 批2 测试套件化：测试类 McpConfigCenterToolTest 移入 McpToolingTests 域套件
 // （静态嵌套类），判据从「原文件存在」改为「套件文件存在且确实收录该测试类」。
 const mcpToolingSuite = join(

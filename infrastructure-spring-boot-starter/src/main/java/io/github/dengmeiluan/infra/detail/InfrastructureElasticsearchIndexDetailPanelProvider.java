@@ -30,10 +30,10 @@ import java.util.Set;
  * 数据面复用同一 ES 客户端（listIndicesForAlias / getDataStreamDetail，均只读 _cat）。</p>
  *
  * <p>2026-11-21 波9 W-J3 面板覆盖矩阵补缺：INSTANCE（集群级 KV）收编——索引总数/
- * 集群健康（详列行 health 汇聚，最差优先）/别名总数/数据流总数，全部来自既有
- * list 型 _cat 详列通道。version 与节点数是诚实缺口：数据面白名单只有
- * indices/aliases/data_streams 三类 list 端点（无 _cat/health、_cat/nodes、GET /），
- * 按判例不新造重连接、不冒充。</p>
+ * 别名总数/数据流总数来自既有 list 型 _cat 详列通道。波10 R183：集群健康/节点数/
+ * 活跃分片/集群名/版本改由数据面 {@code getClusterHealth}（/_cluster/health + GET /
+ * 白名单五键）给出——集群级判定替换原「最差索引冒充」，取不到时才退回索引面汇聚
+ * 降级（hint 如实标注口径，不冒充）。</p>
  *
  * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（名称/状态/分片/
  * 别名指向），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
@@ -136,13 +136,16 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
     }
 
     /**
-     * 2026-11-21 波9 W-J3：ES INSTANCE 面板——集群级 KV（索引总数/集群健康汇聚/
-     * 别名总数/数据流总数），全部来自既有 list 型 _cat 详列通道。version/节点数是
-     * 诚实缺口（数据面无 _cat/health、_cat/nodes 现成方法，如实省略，不新造端点）。
+     * 2026-11-21 波9 W-J3：ES INSTANCE 面板——集群级 KV。索引/别名/数据流计数来自
+     * 既有 list 型 _cat 详列通道；集群健康/节点数/活跃分片/集群名/版本来自
+     * getClusterHealth（波10 R183：/_cluster/health + GET / 白名单五键，集群级判定
+     * 替换「最差索引冒充」——取不到时才退回索引面汇聚降级，hint 如实标注口径）。
      * fail-closed：详列空列表无法区分「不可达」与「真空集群」，出 WARN 如实标注。
      */
     private InfrastructureResourcePanelVO buildInstance(
             String baseUri, String username, char[] password, int timeout, String instance) {
+        Map<String, String> clusterHealth =
+                dataPlane.getClusterHealth(baseUri, username, password, timeout);
         List<Map<String, String>> indexRows =
                 dataPlane.listIndicesDetailed(baseUri, username, password, timeout);
         List<Map<String, String>> aliasRows =
@@ -152,20 +155,44 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
         List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "实例", instance, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        // 集群级健康（/_cluster/health）：拿到就按集群级判定出条目
+        if (clusterHealth != null && !clusterHealth.isEmpty()) {
+            String status = clusterHealth.get("status");
+            if (status != null) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "集群健康", healthText(status), "GET /_cluster/health 的集群级判定",
+                        healthState(status)));
+            }
+            addPair(entries, "节点数", clusterHealth.get("numberOfNodes"), null);
+            addPair(entries, "活跃分片", clusterHealth.get("activeShards"), null);
+            addPair(entries, "集群名", clusterHealth.get("cluster_name"), null);
+            addPair(entries, "版本", clusterHealth.get("version"), null);
+        }
         if (indexRows == null || indexRows.isEmpty()) {
-            entries.add(new InfrastructureResourcePanelVO.Entry(
-                    "实时面", "暂无详列数据（集群不可达或无索引）", null,
-                    InfrastructureResourcePanelVO.EntryState.WARN));
+            if (clusterHealth == null || clusterHealth.isEmpty()) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "实时面", "暂无详列数据（集群不可达或无索引）", null,
+                        InfrastructureResourcePanelVO.EntryState.WARN));
+            } else {
+                // 集群级健康已到手：详列空是「空集群」而非「不可达」——计数 0 如实下发
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "索引总数", "0", null,
+                        InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            }
         } else {
             entries.add(new InfrastructureResourcePanelVO.Entry(
                     "索引总数", String.valueOf(indexRows.size()), null,
                     InfrastructureResourcePanelVO.EntryState.NEUTRAL));
-            String worst = worstHealth(indexRows);
-            if (worst != null) {
-                entries.add(new InfrastructureResourcePanelVO.Entry(
-                        "集群健康（最差索引）", healthText(worst),
-                        "按全部索引 health 汇聚取最差（RED>YELLOW>GREEN），非 _cat/health 的集群级判定",
-                        healthState(worst)));
+            if (clusterHealth == null || clusterHealth.isEmpty()) {
+                // 集群级健康不可得（_cluster/health 无权限/被关）：退回索引面汇聚，
+                // hint 标明口径是汇聚而非集群级判定（不再冒充）
+                String worst = worstHealth(indexRows);
+                if (worst != null) {
+                    entries.add(new InfrastructureResourcePanelVO.Entry(
+                            "集群健康（最差索引）", healthText(worst),
+                            "_cluster/health 不可得，按全部索引 health 汇聚取最差（RED>YELLOW>GREEN）",
+                            healthState(worst)));
+                }
             }
         }
         if (aliasRows != null && !aliasRows.isEmpty()) {

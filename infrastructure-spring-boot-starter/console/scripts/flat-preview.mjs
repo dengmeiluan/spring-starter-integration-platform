@@ -60,6 +60,7 @@ import {
   configGroupsMock,
   configContentMock,
   configDiffMock,
+  deleteConfigEntryMock,
   MCP_OVERVIEW_MOCK,
   MCP_KEYS_MOCK,
   MCP_CALLS_MOCK,
@@ -163,6 +164,18 @@ function mutate(method, path, body) {
     const record = fakeKeyRecord(body);
     keys.unshift(record);
     return { key: record, secret: fakeSecret() };
+  }
+  // 2026-11-21 波10 W-F3：受控删除（对照后端 POST /config-center/delete 契约）——
+  // 内存态真删（keys 的 revoke/update 同款「变更端点真改态」模式，否则预览站
+  // 「删除成功」但列表不动，教出错误预期）。删不到按 CONFIG_NOT_FOUND / 404 回
+  // （「已被他人删除」分支可在预览站演示）。乐观锁/生产开关红线的拒绝分支是宿主
+  // 侧策略，预览数据无宿主，不在此模拟（入口置灰已把 public/生产挡在前端）。
+  if (path.endsWith('/infrastructure/config-center/delete')) {
+    const receipt = deleteConfigEntryMock(body?.namespaceId, body?.group, body?.dataId);
+    if (!receipt) {
+      return { __status: 404, code: 'CONFIG_NOT_FOUND', message: '预览：没有这份配置（可能已被删除）' };
+    }
+    return receipt;
   }
   return null;
 }

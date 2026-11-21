@@ -486,6 +486,62 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
         }
     }
 
+    /**
+     * 2026-11-21 波10 R183 集群元信息：describeCluster 只读元数据（broker 数/
+     * controller id/cluster id），超时与 DescribeTopics 同款。与
+     * {@link #describeCluster}（连接探活的 ProbeOutcome 语义）不同名——本方法
+     * 返回数据面 KV 白名单。fail-closed：任何失败返回空 map。
+     */
+    @Override
+    public Map<String, String> describeClusterDetails(
+            String bootstrapServers,
+            String securityProtocol,
+            String saslMechanism,
+            String username,
+            char[] password,
+            int connectTimeoutSeconds,
+            int operationTimeoutSeconds) {
+        Properties config = buildConfig(bootstrapServers, securityProtocol, saslMechanism,
+                username, password, connectTimeoutSeconds, operationTimeoutSeconds);
+        if (config == null) {
+            return Collections.emptyMap();
+        }
+        try (Admin admin = Admin.create(config)) {
+            // 单次 describeCluster 取三面（nodes/controllerId/clusterId 各一个 future）
+            org.apache.kafka.clients.admin.DescribeClusterResult cluster =
+                    admin.describeCluster();
+            Collection<?> nodes = cluster.nodes()
+                    .get(operationTimeoutSeconds, TimeUnit.SECONDS);
+            Map<String, String> result = new LinkedHashMap<>();
+            if (nodes != null) {
+                result.put("brokerCount", String.valueOf(nodes.size()));
+            }
+            try {
+                org.apache.kafka.common.Node controller = cluster.controller()
+                        .get(operationTimeoutSeconds, TimeUnit.SECONDS);
+                if (controller != null) {
+                    result.put("controllerId", String.valueOf(controller.id()));
+                }
+            } catch (Exception controllerFailure) {
+                // controller 面失败只缺该键（/controller 选举间隙可无 controller）
+            }
+            try {
+                String clusterId = cluster.clusterId()
+                        .get(operationTimeoutSeconds, TimeUnit.SECONDS);
+                if (clusterId != null && !clusterId.isEmpty()) {
+                    result.put("clusterId", clusterId);
+                }
+            } catch (Exception clusterIdFailure) {
+                // clusterId 面失败只缺该键（旧 broker 可不支持）
+            }
+            return result;
+        } catch (Exception exception) {
+            return Collections.emptyMap();
+        } finally {
+            config.clear();
+        }
+    }
+
     /** 消费组是否与本 topic 关联（活跃分配或提交记录），命中返回行否则 null。 */
     private static KafkaTopicPanelSnapshot.GroupRow topicGroupRow(
             Admin admin, int operationTimeoutSeconds, String topic,

@@ -170,6 +170,13 @@ export async function getConfigContent(params: {
   namespaceId: string;
   group: string;
   dataId: string;
+  /**
+   * 2026-11-21 波10 终审 P1·opt-in 抑制全局错误 toast（与 history/listeners 的
+   * suppressGlobalError 同一 opt-in 模式，只是这里还要透传给本地信封归一分支）：
+   * 整组克隆逐份读目标环境时，404「配置不存在」是每份的**常态路径**，30 份逐条弹
+   * 全局 toast 就是风暴；失败语义由调用方（克隆弹层失败清单）承担。
+   */
+  suppressGlobalError?: boolean;
 }): Promise<ConfigContentWithEtag> {
   // 原文读取可能比普通列表慢：单独放宽超时。axios 全局默认 15s 先断的话，
   // 后端「数据面超时」的错误码永远到不了页面，用户看到的只是「网络异常」。
@@ -180,6 +187,7 @@ export async function getConfigContent(params: {
   const response = await request.get(`${BASE}/config`, {
     timeout: 60_000,
     rawResponse: true,
+    suppressGlobalError: params.suppressGlobalError,
     params: {
       namespaceId: params.namespaceId,
       group: params.group,
@@ -270,6 +278,88 @@ export function isPublicWriteForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.domainCode === 'PUBLIC_WRITE_FORBIDDEN';
 }
 
+/*
+ * ── 受控删除（2026-11-21 波10 R178 前端面，后端契约 W-J1 同波）──────────────
+ *
+ * <p>REST 契约：POST /api/infrastructure/config-center/delete，body
+ * {namespaceId, group?, dataId, expectedMd5?}；权限 = infra:config:view
+ * AND infra:config:write。
+ * <ul>
+ *   <li>200 → data {namespaceId, group, dataId, deletedMd5, deletedAtEpochMs}；</li>
+ *   <li>409 → DELETE_CONFLICT（expectedMd5 与远端不一致 = 远端已被他人变更，
+ *       提示「内容已被他人变更，请刷新后重试」）；</li>
+ *   <li>403 → PRODUCTION_DELETE_FORBIDDEN（生产默认拒删，独立开关
+ *       allow-delete-production——与发布的 allow-publish-production 是两个开关）；
+ *       PUBLIC_WRITE_FORBIDDEN（public 无条件拒删，判据复用 isPublicWriteForbidden）；</li>
+ *   <li>404 → CONFIG_NOT_FOUND（该配置已不存在）；502 → DELETE_REJECTED
+ *       （数据面拒删）。</li>
+ * </ul>
+ *
+ * <p>group 可空 = public 分组（Nacos 空 group 形态）；expectedMd5 可空 = 无锁删除
+ * （不带乐观锁直接删——UI 默认携带列表通道已知 md5 防误删，列表没给 md5 时才裸删）。
+ *
+ * <p>suppressGlobalError：409/403/404 全是业务语义态，由页面 notify 人话呈现
+ * （publishConfig 同裁决——全局 toast 一句「删除失败」会掩盖冲突语义）。
+ */
+
+/** 删除成功回执（契约字段；deletedMd5 可空容忍 = 服务端没回，不编造）。 */
+export interface ConfigDeleteResult {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  deletedMd5: string | null;
+  deletedAtEpochMs: number;
+}
+
+export async function deleteConfig(params: {
+  namespaceId: string;
+  /** 空 = public 分组（与后端契约的 group 可空形态对齐）。 */
+  group?: string;
+  dataId: string;
+  /** 列表通道已知的内容 md5；null = 无锁删除。 */
+  expectedMd5?: string | null;
+}): Promise<ConfigDeleteResult> {
+  const data = await request.post<unknown, unknown>(`${BASE}/delete`, {
+    namespaceId: params.namespaceId,
+    ...(params.group ? { group: params.group } : {}),
+    dataId: params.dataId,
+    ...(params.expectedMd5 ? { expectedMd5: params.expectedMd5 } : {}),
+  }, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+  }) as Partial<ConfigDeleteResult> | null;
+  // 逐字段归一（normalizePublishReceipt 同款 null 容忍精神，删除回执字段少直接内联）：
+  // 坐标缺省回落请求参数（响应没回显也不至于拿到 undefined），时间缺省 0（展示层按「未知」降级）。
+  return {
+    namespaceId: data?.namespaceId ?? params.namespaceId,
+    group: data?.group ?? params.group ?? '',
+    dataId: data?.dataId ?? params.dataId,
+    deletedMd5: data?.deletedMd5 ?? null,
+    deletedAtEpochMs: Number(data?.deletedAtEpochMs ?? 0),
+  };
+}
+
+/** 409（或信封 errorCode）= 删除乐观锁冲突：远端内容已被他人变更（isPublishConflict 同款双通道）。 */
+export function isDeleteConflict(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.httpStatus === 409 || error.domainCode === 'DELETE_CONFLICT');
+}
+
+/**
+ * 403 + PRODUCTION_DELETE_FORBIDDEN = 生产命名空间默认拒删（独立开关，与发布开关分立）。
+ * 判据只认 domainCode——403 同时承载「生产拒」「public 拒」两种语义（isPublicWriteForbidden
+ * 头注释同裁决），按状态码归并会把 public 红线误报成「找宿主开开关」。
+ */
+export function isProductionDeleteForbidden(error: unknown): boolean {
+  return error instanceof ApiError && error.domainCode === 'PRODUCTION_DELETE_FORBIDDEN';
+}
+
+/** 404（或信封 errorCode）= 该配置已不存在（可能已被他人删除）。 */
+export function isConfigNotFound(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.httpStatus === 404 || error.domainCode === 'CONFIG_NOT_FOUND');
+}
+
 export async function diffConfig(params: {
   leftNamespaceId: string;
   leftGroup: string;
@@ -307,7 +397,12 @@ export async function diffConfig(params: {
  * </ul>
  */
 
-/** 一条发布审计记录（契约字段；operator/reasonCode 可空 = 没记录到，不伪造）。 */
+/**
+ * 一条发布审计记录（契约字段；operator/reasonCode 可空 = 没记录到，不伪造）。
+ * opType（2026-11-21 波10 R180）：动作类型 PUBLISH|DELETE——删除入审计后流水要能
+ * 区分「这行是发布还是删除」。旧行没这个字段（缺省/null）按 PUBLISH 兜底展示，
+ * 展示层归一函数 {@link auditOpType}。
+ */
 export interface ConfigPublishAuditRecord {
   atEpochMs: number;
   namespaceId: string | null;
@@ -317,6 +412,12 @@ export interface ConfigPublishAuditRecord {
   operator: string | null;
   success: boolean;
   reasonCode: string | null;
+  opType?: string | null;
+}
+
+/** 审计行动作归一：'DELETE' → DELETE，其余（缺省/null/未知值/旧行）→ PUBLISH。 */
+export function auditOpType(record: Pick<ConfigPublishAuditRecord, 'opType'>): 'PUBLISH' | 'DELETE' {
+  return (record.opType ?? '').trim().toUpperCase() === 'DELETE' ? 'DELETE' : 'PUBLISH';
 }
 
 export interface ConfigPublishAuditPage {

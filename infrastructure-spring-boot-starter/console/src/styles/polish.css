@@ -1419,8 +1419,25 @@ html[data-theme='dark'] .ant-empty-image {
 .infra-panel-cell,
 .infra-panel-metric-value,
 .infra-tsb-count,
-.infra-code-chip {
+.infra-code-chip,
+/* R186 扁平高亮追加：导出预检 dedup 七格与分类计数格的 strong 计数（此前紧邻的
+   Provider 分布计数已内联 tabular——同抽屉两样口径，并入基线统一；TSX 零改动）。 */
+.connection-preflight-dedup strong,
+.connection-preflight-counts strong {
   font-variant-numeric: tabular-nums;
+}
+
+/* ══ LocatorHero 计数档（2026-11-21 R186 扁平高亮）═══════════════════════
+   标题「搜索 N 个逻辑资源 · N 个物理成员」与 chip 计数是数值读法——比例字宽下
+   轮询/统计变化会横向跳字（tabular-nums 基线判例的页面级补点）；chip 计数
+   降权 secondary（infra-source-filter-count 同档判例）。基础样式住
+   resource-locator.css（W-F1 文件锁），本波只在此补计数属性、不动彼文件。 */
+.infra-locator-hero-title,
+.infra-locator-hero-chip .infra-locator-hero-count {
+  font-variant-numeric: tabular-nums;
+}
+.infra-locator-hero-chip .infra-locator-hero-count {
+  color: var(--qh-text-secondary);
 }
 
 /* 裸 <mark> 全站兜底（2026-11-21 R160）：mark 是检索命中词的唯一视觉信号，

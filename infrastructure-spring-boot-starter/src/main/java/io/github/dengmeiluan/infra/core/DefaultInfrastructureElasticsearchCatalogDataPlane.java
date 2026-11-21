@@ -492,6 +492,45 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         return rows.isEmpty() ? java.util.Collections.emptyMap() : rows.get(0);
     }
 
+    /** 2026-11-21 波10 R183：集群健康白名单行（_cluster/health 四键 + GET / 的 version 一键）。 */
+    @Override
+    public java.util.Map<String, String> getClusterHealth(
+            String baseUri, String username, char[] password, int timeoutSeconds) {
+        String healthBody = requestRaw(baseUri, username, password, "/_cluster/health");
+        String rootBody = requestRaw(baseUri, username, password, "/");
+        if (healthBody == null) {
+            // status/节点数/分片数全部来自 _cluster/health——该请求失败即无集群级判定
+            return java.util.Collections.emptyMap();
+        }
+        try {
+            JsonNode health = objectMapper.readTree(healthBody);
+            if (health == null || !health.isObject()) {
+                return java.util.Collections.emptyMap();
+            }
+            java.util.Map<String, String> row = new java.util.LinkedHashMap<>();
+            copyField(health, "cluster_name", row);
+            JsonNode status = health.get("status");
+            if (status != null && status.isTextual() && !status.textValue().isEmpty()) {
+                row.put("status", status.textValue()
+                        .toUpperCase(java.util.Locale.ROOT));
+            }
+            copyNumericField(health, "number_of_nodes", "numberOfNodes", row);
+            copyNumericField(health, "active_shards", "activeShards", row);
+            // version 只在 GET / 根端点（_cluster/health 无该键）；失败只缺这一键
+            if (rootBody != null) {
+                JsonNode root = objectMapper.readTree(rootBody);
+                JsonNode number = root == null ? null : root.path("version").get("number");
+                if (number != null && number.isTextual() && !number.textValue().isEmpty()) {
+                    row.put("version", number.textValue());
+                }
+            }
+            return row.isEmpty()
+                    ? java.util.Collections.emptyMap() : java.util.Collections.unmodifiableMap(row);
+        } catch (java.io.IOException exception) {
+            return java.util.Collections.emptyMap();
+        }
+    }
+
     /** _cat JSON 行→保序 KV 行拷贝（仅收文本/数字列，行数超限整体拒绝——fail-closed 同族）。 */
     private java.util.List<java.util.Map<String, String>> copyRows(
             String body, String... fields) {

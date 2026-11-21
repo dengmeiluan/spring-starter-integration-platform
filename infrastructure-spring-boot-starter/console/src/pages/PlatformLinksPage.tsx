@@ -6,6 +6,7 @@ import {
   Result,
   Skeleton,
   Space,
+  Tag,
   Typography,
 } from 'antd';
 import EmptyState from '../components/EmptyState';
@@ -61,6 +62,14 @@ export default function PlatformLinksPage() {
   // 关键词落 URL（?q=）——另两页筛选全量持久化，本页此前刷新/分享一律丢词
   const [keyword, setKeyword] = useState(
     () => new URLSearchParams(window.location.search).get('q') || '',
+  );
+  // 2026-11-21 波10 R188 平台链接入线成环：?env= 深链消费（跳转方带环境上下文——
+  // 连接中心面板「打开平台链接页」经 buildPlatformLinksUrl 带 env 原值）。大小写不
+  // 敏感全等比对 environment（跳转方带的就是登记原值，全等必命中；词形不匹配时不筛
+  // ——诚实降级，好过空筛）。URL 不落盘（无新 localStorage 键），与 ?q= 同一条
+  // 挂载懒初始化 + usePageUrlParamSync 接线。
+  const [envFilter, setEnvFilter] = useState(
+    () => (new URLSearchParams(window.location.search).get('env') || '').trim(),
   );
   const [revealed, setRevealed] = useState<Record<number, RevealedSecret>>({});
   // 按卡片维度的进行中集合：防连点重复打审计写接口（reveal/copy 各写一条审计）；
@@ -149,20 +158,22 @@ export default function PlatformLinksPage() {
     load();
   }, [load]);
 
-  /* B4：KeepAlive 二次进入的 ?q= 深链重读。keyword 此前只在挂载时懒初始化读一次
+  /* B4：KeepAlive 二次进入的 ?q=/?env= 深链重读。keyword 此前只在挂载时懒初始化读一次
      URL（上方 useState 初值函数）——壳是 hash 路由 + KeepAlive，切走再切回不重挂载，
      他页跳回携带的 ?q= 全部被静默吞掉。接线与另三页同款（usePageUrlParamSync），
      防自覆盖依赖下方回写 effect 走 replaceState 不派发事件。声明在回写 effect
-     之前：其依赖数组要引用 refreshConsumed（先声明才不触发 TDZ）。 */
+     之前：其依赖数组要引用 refreshConsumed（先声明才不触发 TDZ）。
+     R188：env 同认（跳转方带 env 深链二次进入同样要重读）。 */
   const refreshConsumed = usePageUrlParamSync({
-    keys: ['q'],
+    keys: ['q', 'env'],
     routeHash: '#/platform-links',
     apply: (params) => {
       setKeyword(params.get('q') || '');
+      setEnvFilter((params.get('env') || '').trim());
     },
   });
 
-  // 关键词回写 URL（replaceState 无历史条目；shim 包装保 hash），刷新/分享不丢
+  // 关键词/环境回写 URL（replaceState 无历史条目；shim 包装保 hash），刷新/分享不丢
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const trimmed = keyword.trim();
@@ -171,17 +182,27 @@ export default function PlatformLinksPage() {
     } else {
       params.delete('q');
     }
+    const envTrimmed = envFilter.trim();
+    if (envTrimmed) {
+      params.set('env', envTrimmed);
+    } else {
+      params.delete('env');
+    }
     const qs = params.toString();
     window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
     // B4 consumed 对齐：回写走 replaceState 不派发事件，hook 感知不到词已变——
     // 末尾显式对齐，否则页内改词后他页跳回携同词深链会被同值守卫静默吞掉。
     refreshConsumed();
-  }, [keyword, refreshConsumed]);
+  }, [keyword, envFilter, refreshConsumed]);
 
-  const groups = useMemo(
-    () => groupPlatformLinks(filterPlatformLinks(links, keyword)),
-    [links, keyword],
-  );
+  const groups = useMemo(() => {
+    // R188：env 深链先过一遍（大小写不敏感全等），再走既有 keyword 过滤——两个
+    // 筛选叠加而不是互斥（面板跳来带 env、用户在落点再搜词是正常动线）。
+    const byEnv = envFilter
+      ? links.filter((item) => (item.environment || '').trim().toLowerCase() === envFilter.toLowerCase())
+      : links;
+    return groupPlatformLinks(filterPlatformLinks(byEnv, keyword));
+  }, [links, keyword, envFilter]);
   const existingGroups = useMemo(
     () => [...new Set(links.map((item) => item.platformGroup))],
     [links],
@@ -426,6 +447,13 @@ export default function PlatformLinksPage() {
               fetchSuggestions={async () => []}
             />
           </div>
+          {/* R188 env 深链的可视 + 可解除形态：胶囊显示当前环境筛选，关闭即清
+              （URL env 参数由下方回写 effect 同步抹掉，刷新/分享不复活）。 */}
+          {envFilter ? (
+            <Tag closable onClose={() => setEnvFilter('')}>
+              环境：{envFilter}
+            </Tag>
+          ) : null}
           <PermissionButton
             permission={CONFIG_PERMISSION} type="primary" icon={<PlusOutlined />} onClick={openCreate}
           >
@@ -458,7 +486,7 @@ export default function PlatformLinksPage() {
           </>
         )}
         <span className="infra-readout-note">
-          {keyword.trim()
+          {keyword.trim() || envFilter
             ? `匹配 ${groups.reduce((sum, group) => sum + group.items.length, 0).toLocaleString()} 条`
             : '按分组索引'}
         </span>
@@ -505,11 +533,11 @@ export default function PlatformLinksPage() {
         </Empty>
       )}
 
-      {!loading && !loadError && links.length > 0 && groups.length === 0 && (
-        <EmptyState description={`没有匹配「${keyword.trim()}」的平台链接，换个关键词试试`} />
-      )}
+      {!loading && !loadError && links.length > 0 && groups.length === 0 && (keyword.trim() || envFilter) ? (
+        <EmptyState description={`没有匹配${[keyword.trim() ? `「${keyword.trim()}」` : '', envFilter ? `环境「${envFilter}」` : ''].filter(Boolean).join(' + ')}的平台链接，换个条件试试`} />
+      ) : null}
 
-      {!loadError && keyword.trim() && groups.length > 0 ? (
+      {!loadError && (keyword.trim() || envFilter) && groups.length > 0 ? (
         <Typography.Text type="secondary" className="platform-link-match-count">
           匹配 {groups.reduce((sum, g) => sum + g.items.length, 0)} 条 · {groups.length} 个分组
         </Typography.Text>

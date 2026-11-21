@@ -11,6 +11,7 @@ import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceRefreshRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshotRecord;
+import io.github.dengmeiluan.infra.entity.InfrastructureRelatedConnectionProjection;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalog;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState;
 import io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow;
@@ -2162,6 +2163,198 @@ class InfrastructureResourceLocatorServiceImplTest {
                 service.detail(row.getResourceKey(), VIEW);
 
         assertTrue(detail.getLocationHealth().isEmpty());
+    }
+
+    // ── 2026-11-21 波10 R184：资源→连接反查 relatedConnections ──────────────────
+
+    @Test
+    void detailCarriesRelatedConnectionsFromSourceKeys() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.NACOS, "uat",
+                InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE, "orders", "trade",
+                "nacos-a", "mse-a");
+        stubLocatorDetailChain(row, VIEW);
+        service.setSnapshotMapper(snapshotMapper);
+        // 一个 source 可对应多条连接（V14 判例）：全部列出（row 默认 sourceKey=b*64）
+        when(snapshotMapper.selectPublishedConnectionsBySourceKeys(
+                Collections.singletonList(repeat('b', 64))))
+                .thenReturn(Arrays.asList(
+                        relatedConnection("conn-a", "uat 订单库", "NACOS"),
+                        relatedConnection("conn-b", "uat 订单库（只读）", "NACOS")));
+
+        InfrastructureResourceDetailVO detail =
+                service.detail(row.getResourceKey(), VIEW);
+
+        assertEquals(2, detail.getRelatedConnections().size());
+        assertEquals("conn-a", detail.getRelatedConnections().get(0).getId());
+        assertEquals("uat 订单库", detail.getRelatedConnections().get(0).getName());
+        assertEquals("NACOS", detail.getRelatedConnections().get(0).getProvider());
+        assertEquals("conn-b", detail.getRelatedConnections().get(1).getId());
+    }
+
+    @Test
+    void detailDeduplicatesRelatedConnectionsByConnectionId() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.NACOS, "uat",
+                InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE, "orders", "trade",
+                "nacos-a", "mse-a");
+        stubLocatorDetailChain(row, VIEW);
+        service.setSnapshotMapper(snapshotMapper);
+        when(snapshotMapper.selectPublishedConnectionsBySourceKeys(anyList()))
+                .thenReturn(Arrays.asList(
+                        relatedConnection("conn-a", "uat 订单库", "NACOS"),
+                        relatedConnection("conn-a", "uat 订单库", "NACOS")));
+
+        InfrastructureResourceDetailVO detail =
+                service.detail(row.getResourceKey(), VIEW);
+
+        assertEquals(1, detail.getRelatedConnections().size(),
+                "同一 connection_id 去重（防御重复行）");
+    }
+
+    @Test
+    void detailTreatsEmptyRelatedConnectionsAsNoReference() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.NACOS, "uat",
+                InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE, "orders", "trade",
+                "nacos-a", "mse-a");
+        stubLocatorDetailChain(row, VIEW);
+        service.setSnapshotMapper(snapshotMapper);
+        when(snapshotMapper.selectPublishedConnectionsBySourceKeys(anyList()))
+                .thenReturn(Collections.emptyList());
+
+        InfrastructureResourceDetailVO detail =
+                service.detail(row.getResourceKey(), VIEW);
+
+        // null 与空集是两件事（V14 resourceCount 同款契约）：
+        // 空集 = 查过了、确实没有连接引用该资源——前端显示「无关联连接」
+        assertNotNull(detail.getRelatedConnections());
+        assertTrue(detail.getRelatedConnections().isEmpty());
+    }
+
+    @Test
+    void detailNullsRelatedConnectionsWhenSnapshotMapperAbsent() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.NACOS, "uat",
+                InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE, "orders", "trade",
+                "nacos-a", "mse-a");
+        stubLocatorDetailChain(row, VIEW);
+        // 不注入 snapshotMapper（窄构造用例）：反查不可得 → null（前端不渲染连接区）
+
+        InfrastructureResourceDetailVO detail =
+                service.detail(row.getResourceKey(), VIEW);
+
+        assertNull(detail.getRelatedConnections(),
+                "null=反查不可得，不是「没有引用」——一视同仁当空集是把没查到伪装成没有");
+    }
+
+    @Test
+    void detailNullsRelatedConnectionsWhenLookupDegrades() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.NACOS, "uat",
+                InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE, "orders", "trade",
+                "nacos-a", "mse-a");
+        stubLocatorDetailChain(row, VIEW);
+        service.setSnapshotMapper(snapshotMapper);
+        when(snapshotMapper.selectPublishedConnectionsBySourceKeys(anyList()))
+                .thenThrow(new RuntimeException("snapshot store down"));
+
+        // 降级不拖垮 detail 主干（facetOrDegrade 同判例）：反查 null，其余字段照常
+        InfrastructureResourceDetailVO detail =
+                service.detail(row.getResourceKey(), VIEW);
+
+        assertNull(detail.getRelatedConnections());
+        assertNotNull(detail.getResource());
+        assertEquals(1, detail.getLocations().size());
+    }
+
+    @Test
+    void relatedConnectionsRowCarriesNoCredentialFields() {
+        // 铁律②（detailNeverLeaksCredentialFieldsThroughHealthPayload 同款）：
+        // 反查行只有 id/name/provider 三字段——detail VO 若被 MCP 面序列化带出，
+        // 本行不构成凭据旁路。
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.NACOS, "uat",
+                InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE, "orders", "trade",
+                "nacos-a", "mse-a");
+        stubLocatorDetailChain(row, VIEW);
+        service.setSnapshotMapper(snapshotMapper);
+        when(snapshotMapper.selectPublishedConnectionsBySourceKeys(anyList()))
+                .thenReturn(Collections.singletonList(
+                        relatedConnection("conn-a", "uat 订单库", "NACOS")));
+
+        InfrastructureResourceDetailVO detail =
+                service.detail(row.getResourceKey(), VIEW);
+
+        String rowText = detail.getRelatedConnections().get(0).toString();
+        assertFalse(rowText.contains("password"));
+        assertFalse(rowText.contains("secret"));
+    }
+
+    @Test
+    void detailLookupDegradeWarnMasksCredentialShapedMessage() {
+        // 2026-11-21 波10 P2-7：降级 warn 此前直拼 ex.toString()——message 呈凭据形态
+        // （MySQL 拒绝形态）时整条进日志；收口到 maskCredentialShaped（同族站点同款）。
+        // ListAppender 抓真实日志行（判例同 McpKeyAdminControllerTest）。
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.NACOS, "uat",
+                InfrastructureProductType.MYSQL,
+                InfrastructureResourceType.TABLE, "orders", "trade",
+                "nacos-a", "mse-a");
+        stubLocatorDetailChain(row, VIEW);
+        service.setSnapshotMapper(snapshotMapper);
+        when(snapshotMapper.selectPublishedConnectionsBySourceKeys(anyList()))
+                .thenThrow(new RuntimeException(
+                        "Access denied for user 'root'@'10.0.0.1' (using password: YES)"));
+
+        ch.qos.logback.classic.Logger serviceLogger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(
+                        InfrastructureResourceLocatorServiceImpl.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        serviceLogger.addAppender(appender);
+        ch.qos.logback.classic.Level previousLevel = serviceLogger.getLevel();
+        serviceLogger.setLevel(ch.qos.logback.classic.Level.WARN);
+        try {
+            InfrastructureResourceDetailVO detail =
+                    service.detail(row.getResourceKey(), VIEW);
+            assertNull(detail.getRelatedConnections(), "降级行为不变：反查 null");
+
+            String degradeLog = null;
+            for (ch.qos.logback.classic.spi.ILoggingEvent event : appender.list) {
+                if (event.getFormattedMessage().contains("反查关联连接降级")) {
+                    degradeLog = event.getFormattedMessage();
+                    break;
+                }
+            }
+            assertNotNull(degradeLog, "降级 warn 必须存在");
+            assertFalse(degradeLog.contains("using password: YES"),
+                    "凭据形态文案不得进日志（应整值 ***），实际=" + degradeLog);
+            assertTrue(degradeLog.contains("***"),
+                    "凭据形态文案整值打码，实际=" + degradeLog);
+            assertTrue(degradeLog.contains("java.lang.RuntimeException"),
+                    "异常类名保留（排障定位用），实际=" + degradeLog);
+        } finally {
+            serviceLogger.detachAppender(appender);
+            serviceLogger.setLevel(previousLevel);
+        }
+    }
+
+    private static InfrastructureRelatedConnectionProjection relatedConnection(
+            String connectionId, String connectionName, String providerType) {
+        InfrastructureRelatedConnectionProjection projection =
+                new InfrastructureRelatedConnectionProjection();
+        projection.setConnectionId(connectionId);
+        projection.setConnectionName(connectionName);
+        projection.setProviderType(providerType);
+        return projection;
     }
 
     private static InfrastructureConnectionSnapshotRecord healthRecord(

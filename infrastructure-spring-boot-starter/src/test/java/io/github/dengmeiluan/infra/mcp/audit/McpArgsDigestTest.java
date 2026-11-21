@@ -105,6 +105,57 @@ class McpArgsDigestTest {
         assertTrue(digest.contains("\"accessKey\":\"***\""), "键保留、值整码（实际=" + digest + "）");
     }
 
+    // ───────────────────────── ①b 值形态兜底（2026-11-21 波10 R182） ─────────────────────────
+
+    /**
+     * 键名判定之外的值形态双保险：live-search keyword / 统一搜索 q / redis-key-probe key
+     * 等非敏感键名，值本身呈凭据形态（用户把 {@code passwd=xxx} 当关键词传入）时同样整值
+     * 打码——判定复用 {@code InfrastructureSafeText.isCredentialShaped}（与 G1 判例同构）。
+     */
+    @Test
+    void credentialShapedValueUnderNonSensitiveKeyIsMasked() {
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("keyword", "passwd=TopSecret123");
+        args.put("q", "password: Hunter2");
+        args.put("key", "token=abcd-efgh");
+        args.put("normalKeyword", "orders-db");
+
+        String digest = McpCallAuditRecorder.argsDigest(args, JSON);
+
+        assertFalse(digest.contains("TopSecret123"), "keyword 值呈 passwd= 形态必须整值打码");
+        assertFalse(digest.contains("Hunter2"), "q 值呈 password: 形态必须整值打码");
+        assertFalse(digest.contains("abcd-efgh"), "key 值呈 token= 形态必须整值打码");
+        assertTrue(digest.contains("\"keyword\":\"***\""), "键保留、值整码（实际=" + digest + "）");
+        assertTrue(digest.contains("\"normalKeyword\":\"orders-db\""),
+                "非凭据形态的值原样保留（不误伤检索词）");
+    }
+
+    @Test
+    void credentialShapedValueIsMaskedInsideListsToo() {
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("keywords", new ArrayList<Object>(Arrays.asList(
+                "orders", "secret=InnerLeak9", "users")));
+
+        String digest = McpCallAuditRecorder.argsDigest(args, JSON);
+
+        assertFalse(digest.contains("InnerLeak9"), "List 内 String 值的凭据形态同样打码");
+        assertTrue(digest.contains("orders"), "正常词不受影响");
+        assertTrue(digest.contains("users"), "普通词（无键值形态）不受影响");
+    }
+
+    @Test
+    void liveSearchKeywordWithCredentialShapedValueLandsMaskedInAuditStore() {
+        // 端到端：经 handler 的 tools/call 落档，argsDigest 里的 keyword 已是 ***
+        Map<String, Object> response = call(echo(),
+                "{\"action\":\"list\",\"keyword\":\"passwd=EndToEndLeak\"}");
+        assertNull(response.get("error"), "调用本身成功：" + response);
+        String digest = lastAudit().getArgsDigest();
+        assertNotNull(digest, "参数留档必须存在");
+        assertFalse(digest.contains("EndToEndLeak"),
+                "端到端：凭据形态关键词不得明文落审计库（实际=" + digest + "）");
+        assertTrue(digest.contains("***"), "落档值为整码（实际=" + digest + "）");
+    }
+
     @Test
     void nullOrEmptyArgumentsRecordAsEmptyJsonObject() {
         assertEquals("{}", McpCallAuditRecorder.argsDigest(null, JSON));

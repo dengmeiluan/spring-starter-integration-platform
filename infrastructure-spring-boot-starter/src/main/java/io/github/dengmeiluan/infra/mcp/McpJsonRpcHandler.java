@@ -249,14 +249,31 @@ public class McpJsonRpcHandler {
             logDenied(ex, principal, method, context);
             return withProtocolFields(response, context);
         } catch (JsonProcessingException ex) {
-            response = failure(id, -32700, "PARSE_ERROR: " + ex.getOriginalMessage());
+            // 2026-11-21 波10 R182：不回显 originalMessage——Jackson 的报错文案会带输入
+            // 片段（Unrecognized token 'xxx'），接入方把密钥写进畸形 JSON 时等于回显第二遍；
+            // 只留异常类名 + 行列位置（位置只取数字：JsonLocation.toString 会带 sourceRef
+            // =原始输入串，同样不能上 wire）
+            // 2026-11-21 波10 P2-3：服务端留痕（日志是可信面）——排查「谁发来了畸形 JSON」
+            // 需要 originalMessage；requestId 供与 wire 面的固定文案对账
+            LOG.warn("[mcp-parse-error] requestId={} parse={}{} originalMessage={}",
+                    requestId, ex.getClass().getSimpleName(), parseLocationOf(ex),
+                    ex.getOriginalMessage());
+            response = failure(id, -32700,
+                    "PARSE_ERROR: " + ex.getClass().getSimpleName() + parseLocationOf(ex));
             audit(method, tool, false, false, startedAt, context, principal);
             if (auditRecorder != null) {
                 auditRecorder.logDenied(400, -32700, null, view(context), method, context.getHttp());
             }
             return withProtocolFields(response, context);
         } catch (RuntimeException ex) {
-            response = failure(id, -32603, "INTERNAL_ERROR: " + ex.getMessage());
+            // 2026-11-21 波10 R182：固定文案 + requestId 对账通道——任意 RuntimeException 的
+            // message（可能带数据面坐标/凭据线索，如 Nacos SDK 报文）不再透给调用方；
+            // 完整栈打服务端 ERROR 日志，凭 requestId 关联。tools/call 的 rethrow 通道
+            //（toolCall 内层记账后上抛）也落本分支，同一款文案。
+            LOG.error("[mcp-internal-error] requestId={} method={} tool={}",
+                    requestId, method, tool, ex);
+            response = failure(id, -32603, "INTERNAL_ERROR: 服务端内部错误"
+                    + "（细节见服务端日志，凭 requestId 对账）：requestId=" + requestId);
             audit(method, tool, false, false, startedAt, context, principal);
             if (auditRecorder != null) {
                 auditRecorder.logDenied(500, -32603, null, view(context), method, context.getHttp());
@@ -348,6 +365,19 @@ public class McpJsonRpcHandler {
         }
         JsonNode id = item.get("id");
         return id == null || id.isNull();
+    }
+
+    /**
+     * 解析失败位置的行列描述（2026-11-21 波10 R182，PARSE_ERROR 收口的配套）：
+     * 只取数字——{@code JsonLocation.toString()} 会带 {@code sourceRef}（对 String 输入
+     * 就是原始请求体），把它拼进错误 message 等于把畸形原文（可能含密钥）回显给调用方。
+     */
+    private static String parseLocationOf(JsonProcessingException ex) {
+        com.fasterxml.jackson.core.JsonLocation location = ex.getLocation();
+        if (location == null) {
+            return "";
+        }
+        return " at line " + location.getLineNr() + ", column " + location.getColumnNr();
     }
 
     // ───────────────────────── tools ─────────────────────────

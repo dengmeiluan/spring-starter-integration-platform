@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
 import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
+import { deleteConfig, diffConfig, getConfigContent, isConfigNotFound, isDeleteConflict, isProductionDeleteForbidden, isPublicWriteForbidden, isPublishConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, publishConfig, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
 // 2026-11-21 写侧闭环：最近变更列的相对时间与 md5 短码（history.ts 纯函数，有单测）。
 import { formatRelativeTime, shortMd5 } from '../features/config-center/history';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
@@ -80,7 +80,14 @@ import { isPublicNamespaceShape } from '../features/config-center/configPublishF
 // 2026-11-21 波9 W-F2b：单文件对比的右侧环境默认值统一走 suggestRightNamespace
 //（相邻环境推断，纯函数有单测）——此前本页自写一份「第一个其它命名空间」，
 // 与 GroupDiffDrawer 两套推断各猜各的（openDiff 早期版本就是这么错的，见该函数注释）。
-import { suggestRightNamespace } from '../features/config-center/groupDiff';
+import { GROUP_DIFF_MAX_FILES, suggestRightNamespace } from '../features/config-center/groupDiff';
+// 2026-11-21 波10 W-F3：整组克隆的清单截断（GROUP_DIFF_MAX_FILES=30，整组 diff 同纪律）
+// 与并发池（≤3，groupExport 共用落点，有单测）。纯函数层 import，页面只接线。
+import {
+  buildGroupExportPlan,
+  runConcurrencyPool,
+  GROUP_EXPORT_POOL_CONCURRENCY,
+} from '../features/config-center/groupExport';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。
@@ -756,6 +763,30 @@ export default function ConfigCenterPage() {
   const [publishStreamOpen, setPublishStreamOpen] = useState(false);
   const [envMatrixOpen, setEnvMatrixOpen] = useState(false);
   const [envMatrixGroup, setEnvMatrixGroup] = useState<string | null>(null);
+  /*
+   * 2026-11-21 波10 W-F3·受控删除（行右键「删除配置」）：会话态弹层（对照整组对比
+   * 弹层态同裁决，不进 URL/持久化）。expectedMd5 用打开那一刻的 entry.md5（列表通道
+   * 已知值）——弹层期间列表可能刷新，执行时以 deleteTarget 快照为准（不追新），
+   * 409 冲突正是这套乐观锁要抓的「你看到的内容已经不是当前内容」。
+   */
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ConfigEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  /*
+   * 2026-11-21 波10 W-F3·整组克隆到目标环境（组头/左栏分组右键「整组克隆到…」）：
+   * 弹层选目标 ns + 清单预览 → 逐份现场 fetch 源原文 → 既有单文件 publish 链。
+   * clonePlan 是**打开时现场拉的组内全量清单**（不吃 entries——那可能正被关键字
+   * 过滤收窄，克隆的宾语是整组不是当前过滤视图）；拉取失败/进行中不提供开始钮。
+   */
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [cloneGroup, setCloneGroup] = useState<string | null>(null);
+  const [cloneTargetNs, setCloneTargetNs] = useState<string | null>(null);
+  const [clonePlan, setClonePlan] = useState<Array<Pick<ConfigEntry, 'dataId' | 'format'>> | null>(null);
+  const [cloneListLoading, setCloneListLoading] = useState(false);
+  const [cloneListFailed, setCloneListFailed] = useState(false);
+  const [cloneRunning, setCloneRunning] = useState(false);
+  /** 克隆进度：N/M 成功 + 失败清单（dataId+原因）；null=未开始。 */
+  const [cloneProgress, setCloneProgress] = useState<{ done: number; ok: number; failures: Array<{ dataId: string; reason: string }> } | null>(null);
   /**
    * 整组对比行内「查看」：合成最小 ConfigEntry 走**同一条 openDiff 链**——
    * 单文件明细复用既有 ConfigDiffDrawer（复用不重写），右侧命名空间沿用
@@ -903,6 +934,175 @@ export default function ConfigCenterPage() {
       })
       .finally(() => setEntriesLoading(false));
   }, []);
+
+  /*
+   * 2026-11-21 波10 W-F3·受控删除执行（后端契约 W-J1：POST /delete 带 expectedMd5
+   * 乐观锁）。失败分类走 api 判别，每类给人话 + 对应处置：
+   * - 409 DELETE_CONFLICT：内容已被他人变更——刷新列表让人重看再决定；
+   * - 403 public（PUBLIC_WRITE_FORBIDDEN）：无条件拒删（入口本应置灰，这是兜底）；
+   * - 403 生产（PRODUCTION_DELETE_FORBIDDEN）：独立开关 allow-delete-production；
+   * - 404 CONFIG_NOT_FOUND：可能已被他人删除——刷新列表对账即结束；
+   * - 其余：如实报「删除未完成」，不冒充任何一种语义态。
+   * 成功：notify 带 md5 短码 + 刷新列表与命名空间计数（条数变了）。
+   */
+  const doDeleteEntry = useCallback(async (entry: ConfigEntry) => {
+    if (!activeNamespaceId) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      const receipt = await deleteConfig({
+        namespaceId: activeNamespaceId,
+        group: entry.group,
+        dataId: entry.dataId,
+        expectedMd5: entry.md5 ?? null,
+      });
+      notify(`已删除 ${receipt.dataId}${receipt.deletedMd5 ? `（删除前内容 md5 ${shortMd5(receipt.deletedMd5)}）` : ''}`);
+      setDeleteOpen(false);
+      setDeleteTarget(null);
+      loadNamespaces();
+      loadEntries(activeNamespaceId, activeGroup, keyword);
+    } catch (error) {
+      if (isDeleteConflict(error)) {
+        notify('内容已被他人变更，请刷新后重试（删除未执行）', { tone: 'warning' });
+        loadEntries(activeNamespaceId, activeGroup, keyword);
+      } else if (isPublicWriteForbidden(error)) {
+        notify('public 命名空间严格禁止删除（服务端无条件拒绝，无任何开关可放行）', { tone: 'warning' });
+      } else if (isProductionDeleteForbidden(error)) {
+        notify('生产命名空间默认禁止删除，如需删除请联系管理员开启 allow-delete-production 开关（开关状态前端不可见，以实际为准）', { tone: 'warning' });
+      } else if (isConfigNotFound(error)) {
+        notify('该配置已不存在（可能已被他人删除），列表已刷新', { tone: 'info' });
+        setDeleteOpen(false);
+        setDeleteTarget(null);
+        loadEntries(activeNamespaceId, activeGroup, keyword);
+      } else {
+        notify('删除未完成（数据面拒绝或网络异常），请重试', { tone: 'warning' });
+      }
+    } finally {
+      setDeleting(false);
+    }
+  }, [activeNamespaceId, activeGroup, keyword, loadEntries, loadNamespaces]);
+
+  /*
+   * 2026-11-21 波10 W-F3·打开克隆弹层：现场拉组内全量清单（GroupDiffDrawer 同款
+   * listConfigEntries({group, pageSize:200})——不吃 entries，当前关键字过滤不该收窄
+   * 「整组」的宾语），拉到后经 buildGroupExportPlan 按 dataId 序截前 30 份
+   * （GROUP_DIFF_MAX_FILES，整组 diff 同纪律；截断如实进预览文案）。
+   */
+  const openCloneGroup = useCallback(async (group: string) => {
+    if (!activeNamespaceId) {
+      return;
+    }
+    setCloneGroup(group);
+    setCloneOpen(true);
+    setCloneTargetNs(null);
+    setCloneProgress(null);
+    setClonePlan(null);
+    setCloneListFailed(false);
+    setCloneListLoading(true);
+    try {
+      const page = await listConfigEntries({ namespaceId: activeNamespaceId, group, pageNum: 1, pageSize: 200 });
+      setClonePlan(buildGroupExportPlan(page.records).items.map(({ dataId, format }) => ({ dataId, format })));
+    } catch {
+      setCloneListFailed(true);
+    } finally {
+      setCloneListLoading(false);
+    }
+  }, [activeNamespaceId]);
+
+  /*
+   * 2026-11-21 波10 W-F3·整组克隆执行。每份文件三步（全部现场拉，绝不缓存）：
+   * ① fetch 源环境原文（getConfigContent 带 ETag 通道——R173 判例：绝不用显示层
+   *   可能 masked 的内容 seed；fetch 回来仍 masked（该账号在源环境只见掩码）→
+   *   该份记失败「源内容脱敏」，绝不把 ****** 写进目标环境）；
+   * ② fetch 目标环境同坐标配置拿 ETag：拿到 → baseMd5=ETag（走既有 publish CAS 链，
+   *   目标被人改过则 409 该份失败）；404/CONFIG_NOT_FOUND（目标还没有）→
+   *   baseMd5=CREATE 哨兵新建；其余 fetch 失败或 200 无 ETag → 基准不明，该份记
+   *   失败绝不盲发（终审 P1：catch 吞一切错误把「读取失败」当「目标不存在」，
+   *   CREATE 哨兵会跳过 CAS 无锁覆盖目标既有内容）；
+   * ③ publishConfig 到目标 ns（group/dataId 原坐标不变，环境是克隆唯一变量）。
+   * 并发 ≤3（runConcurrencyPool，groupExport 共用落点）；失败不中断（记 dataId+
+   * 原因继续下一份）；30 份上限在 openCloneGroup 的清单截断已生效。
+   * 终审 P1 toast 风暴：两次 getConfigContent 都带 suppressGlobalError——全新目标
+   * 环境克隆主用例每份目标 404 都弹全局「配置不存在」最多 30 条；失败语义由弹层
+   * 失败清单承担。终审 P2：汇总 notify 在池 await 完成后用局部计数发出（StrictMode
+   * 下 setState updater 会被双调用，notify 这种副作用放进 updater 就是双 toast）。
+   */
+  const runCloneGroup = useCallback(async () => {
+    if (!activeNamespaceId || !cloneGroup || !cloneTargetNs || !clonePlan) {
+      return;
+    }
+    setCloneRunning(true);
+    setCloneProgress({ done: 0, ok: 0, failures: [] });
+    let done = 0;
+    let ok = 0;
+    const failures: Array<{ dataId: string; reason: string }> = [];
+    await runConcurrencyPool(clonePlan, async (item) => {
+      let reason: string | null = null;
+      try {
+        const source = await getConfigContent({
+          namespaceId: activeNamespaceId,
+          group: cloneGroup,
+          dataId: item.dataId,
+          suppressGlobalError: true,
+        });
+        if (source.content.masked === true || source.content.truncated === true) {
+          reason = '源内容被脱敏/截断，禁止克隆（会把掩码/残文写进目标环境）';
+        } else {
+          let baseMd5 = 'CREATE';
+          try {
+            const target = await getConfigContent({
+              namespaceId: cloneTargetNs,
+              group: cloneGroup,
+              dataId: item.dataId,
+              suppressGlobalError: true,
+            });
+            if (target.etag) {
+              baseMd5 = target.etag;
+            } else {
+              reason = '目标基准缺失（无 ETag），无法带乐观锁克隆';
+            }
+          } catch (error) {
+            if (isConfigNotFound(error)) {
+              /* 目标尚无该配置 → CREATE 哨兵新建（404 是常态不是错误） */
+            } else {
+              reason = '目标基准读取失败（网络/权限/数据面拒绝）';
+            }
+          }
+          if (!reason) {
+            await publishConfig({
+              namespaceId: cloneTargetNs,
+              group: cloneGroup,
+              dataId: item.dataId,
+              content: source.content.content,
+              baseMd5,
+            });
+          }
+        }
+      } catch (error) {
+        reason = isPublishConflict(error)
+          ? '目标环境内容已变更（CAS 冲突），请单独核对后重试'
+          : '源读取或发布失败（网络/权限/数据面拒绝）';
+      }
+      done += 1;
+      if (reason) {
+        failures.push({ dataId: item.dataId, reason });
+      } else {
+        ok += 1;
+      }
+      setCloneProgress((prev) => ({
+        done: (prev?.done ?? 0) + 1,
+        ok: (prev?.ok ?? 0) + (reason ? 0 : 1),
+        failures: reason ? [...(prev?.failures ?? []), { dataId: item.dataId, reason }] : (prev?.failures ?? []),
+      }));
+    }, { concurrency: GROUP_EXPORT_POOL_CONCURRENCY });
+    setCloneRunning(false);
+    notify(failures.length
+      ? `整组克隆完成：成功 ${ok}/${done}，失败 ${failures.length} 份（见弹层清单）`
+      : `整组克隆完成：${ok}/${done} 份已发布到 ${cloneTargetNs}`,
+      failures.length ? { tone: 'warning' } : undefined);
+    loadNamespaces();
+  }, [activeNamespaceId, cloneGroup, cloneTargetNs, clonePlan, loadNamespaces]);
 
   /**
    * 2026-11-19 实测：下面那个 effect 直接吃 `keyword`，于是**每敲一个字符就发一个请求**
@@ -1079,6 +1279,16 @@ export default function ConfigCenterPage() {
        * （窄 iframe 里已实测过一次）。命名空间不足 2 个时禁用（没有可对比的对端）。
        */
       { key: 'group-diff', label: '整组对比…', disabled: namespaces.length < 2 },
+      /*
+       * 2026-11-21 波10 W-F3·整组克隆入口（组头/左栏分组右键同一份工厂——「整组对比」
+       * 同款共享裁决）。无写权限不渲染（行菜单 edit-content/delete-config 同语义）；
+       * 命名空间不足 2 无目标环境可去。弹层内选目标 ns（public/生产目标在 Select
+       * 选项里置灰，蓝本子菜单同判据）+ 清单预览 + 逐份 publish 的进度与失败清单。
+       */
+      ...(canWriteConfig && namespaces.length > 1 ? [{
+        key: 'clone-group',
+        label: '整组克隆到…',
+      }] : []),
     ],
     onClick: ({ key, domEvent }) => {
       domEvent.stopPropagation();
@@ -1091,9 +1301,11 @@ export default function ConfigCenterPage() {
       } else if (key === 'group-diff') {
         setGroupDiffGroup(group);
         setGroupDiffOpen(true);
+      } else if (key === 'clone-group') {
+        void openCloneGroup(group);
       }
     },
-  }), [copyToClipboard, groupShareLink, namespaces.length]);
+  }), [copyToClipboard, groupShareLink, namespaces.length, canWriteConfig, openCloneGroup]);
   /* KeepAlive 二次进入 URL 重读（2026-11-20）：上方挂载懒初始化（initialView/keyword/
      listSort/xnsMode 四处 useState 初值里的 readConfigCenterUrlState）只消费首挂载那一次，
      切 tab 后页面常驻不重挂——连接中心行内「查看配置」跳 cc-* 三键进来时定位全丢。这里
@@ -2838,6 +3050,25 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                             disabled: activeNamespaceIsPublic || activeNamespaceIsProduction,
                           }] : []),
                           /*
+                           * 2026-11-21 波10 W-F3·受控删除入口（后端 POST /delete，契约 W-J1）。
+                           * 红线置灰判据与「编辑内容」同款两处互指（R168 同裁决：同一条红线
+                           * 不允许两种入口强度）——差异只在人话里的动作与开关名：删除的独立
+                           * 开关是 allow-delete-production（与 allow-publish-production 分立，
+                           * 后端两道独立配置）。danger 红档（不可逆动作的既有档位语言）。
+                           * 点开先过确认弹窗（坐标+md5 短码+可恢复提示+expectedMd5 防误删），
+                           * 不是点了就删。
+                           */
+                          ...(canWriteConfig ? [{
+                            key: 'delete-config',
+                            danger: true,
+                            label: <span title={activeNamespaceIsPublic
+                              ? 'public 命名空间严格禁止写入——删除同样被服务端无条件拒绝，无任何开关可放行'
+                              : activeNamespaceIsProduction
+                                ? '生产命名空间默认禁止删除，如需删除请联系管理员开启 allow-delete-production 开关（开关状态前端不可见，以实际为准）'
+                                : '删除该配置（先过确认弹窗；携带当前 md5 乐观锁，被他人变更会拒绝）'}>删除配置</span>,
+                            disabled: activeNamespaceIsPublic || activeNamespaceIsProduction,
+                          }] : []),
+                          /*
                            * 2026-11-21 波9 W-F2b·蓝本新建（P1）：以当前配置原文为草稿，
                            * 在**目标环境**走既有「新建配置」通道（CREATE 哨兵）。目标在
                            * 子菜单里选（其它 ns 列表，排除当前）；红线两档置灰与页头
@@ -2881,6 +3112,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                             void openBlueprintCreate(entry, key.slice('blueprint:'.length));
                           } else if (key === 'edit-content') {
                             openEditConfig(entry);
+                          } else if (key === 'delete-config') {
+                            // 删除确认弹窗：entry 快照进 deleteTarget（expectedMd5 取
+                            // 打开那一刻的列表 md5），执行与文案在 doDeleteEntry。
+                            setDeleteTarget(entry);
+                            setDeleteOpen(true);
                           } else if (key === 'env-overview') {
                             setEnvOverviewTarget({ group: entry.group, dataId: entry.dataId });
                             setEnvOverviewOpen(true);
@@ -3124,6 +3360,134 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         onClose={() => setPublishStreamOpen(false)}
         namespaces={namespaces}
       />
+
+      {/*
+        2026-11-21 波10 W-F3·删除确认弹窗（受控 Modal——deleting 态要参与按钮 loading，
+        与 ConfigEditDrawer 的发布确认弹层同裁决）。四要素：坐标 / md5 短码（乐观锁
+        语义：被他人变更会 409 拒删）/ 恢复路径提示（历史回滚=新建式发布，链路已有）/
+        danger 主行动。expectedMd5 在 doDeleteEntry 里取 deleteTarget.md5（打开那一刻
+        的列表已知值）——弹层常驻展示短码让人意识到「删的就是这个版本」。
+      */}
+      <Modal
+        open={deleteOpen}
+        title={`删除 ${deleteTarget?.dataId ?? ''} ？`}
+        okText="确认删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        closable
+        width="min(520px, 100vw)"
+        confirmLoading={deleting}
+        onCancel={() => {
+          if (!deleting) {
+            setDeleteOpen(false);
+            setDeleteTarget(null);
+          }
+        }}
+        onOk={() => deleteTarget && void doDeleteEntry(deleteTarget)}
+      >
+        <Space direction="vertical" size={6}>
+          <Typography.Text>
+            命名空间 <Typography.Text code>{activeNamespaceId ?? ''}</Typography.Text>
+            {' · '}分组 <Typography.Text code>{deleteTarget?.group || '（public 分组）'}</Typography.Text>
+            {' · '}Data ID <Typography.Text code>{deleteTarget?.dataId ?? ''}</Typography.Text>
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {deleteTarget?.md5
+              ? <>将携带当前内容 md5 乐观锁（<span className="infra-code-chip" title={deleteTarget.md5}>{shortMd5(deleteTarget.md5)}</span>）删除——若这段时间内容已被他人变更，服务端会拒绝（409），不会删错版本。</>
+              : '列表未返回该配置的内容 md5，删除将不带乐观锁（无法校验是否删到了最新版本）。'}
+          </Typography.Text>
+          <Typography.Text type="warning" style={{ fontSize: 12 }}>
+            删除立即生效（全部监听客户端收到空配置）；删错可从历史版恢复——历史面板「回滚到此版」以新建式发布还原。
+          </Typography.Text>
+        </Space>
+      </Modal>
+
+      {/*
+        2026-11-21 波10 W-F3·整组克隆弹窗（对照 ConfigEditDrawer 受控 Modal 模式）。
+        三段：目标 ns 选择（public/生产目标置灰，蓝本子菜单同判据——红线不容两种
+        入口强度）→ 清单预览（打开时现场拉的全量清单，截断如实；对照整组导出
+        Popconfirm 的份数+上限文案）→ 执行/进度/失败清单（部分失败对照仓内批量
+        操作模式：N/M + 失败行 dataId+原因，失败不中断）。克隆中禁关（请求在飞）。
+      */}
+      <Modal
+        open={cloneOpen}
+        title={cloneGroup ? `整组克隆 ${cloneGroup} 到目标环境` : '整组克隆'}
+        okText={cloneRunning ? `克隆中（${cloneProgress?.done ?? 0}/${clonePlan?.length ?? 0}）` : cloneProgress ? '重新克隆' : '开始克隆'}
+        cancelText="关闭"
+        closable={!cloneRunning}
+        width="min(560px, 100vw)"
+        okButtonProps={{ disabled: !cloneTargetNs || !clonePlan?.length || cloneListLoading || cloneListFailed || cloneRunning }}
+        confirmLoading={cloneRunning}
+        maskClosable={!cloneRunning}
+        onCancel={() => {
+          if (!cloneRunning) {
+            setCloneOpen(false);
+          }
+        }}
+        onOk={() => void runCloneGroup()}
+      >
+        <Space direction="vertical" size={8} style={{ width: '100%' }}>
+          <Typography.Text>
+            源环境 <Typography.Text code>{activeNamespaceId ?? ''}</Typography.Text>
+            {' · '}分组 <Typography.Text code>{cloneGroup ?? ''}</Typography.Text>
+          </Typography.Text>
+          <Select
+            style={{ width: 'min(360px, 80vw)' }}
+            aria-label="选择整组克隆的目标命名空间"
+            placeholder="选择目标环境"
+            value={cloneTargetNs ?? undefined}
+            onChange={(value: string | undefined) => setCloneTargetNs(value ?? null)}
+            disabled={cloneRunning}
+            options={namespaces
+              .filter((item) => item.namespaceId !== activeNamespaceId)
+              .map((item) => ({
+                value: item.namespaceId,
+                label: item.namespaceId + (item.environment ? `（${item.environment}）` : ''),
+                // 目标红线置灰与蓝本子菜单同判据：public 目标无条件拒写、生产目标默认禁
+                disabled: isPublicNamespaceShape(item.namespaceId, item.namespaceName)
+                  || (item.environment ?? '').trim().toLowerCase() === 'prod',
+              }))}
+          />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {cloneListLoading
+              ? '正在读取组内文件清单…'
+              : cloneListFailed
+                ? '组内清单读取失败——关闭后重开重试（这不是「该组没有文件」）。'
+                : clonePlan
+                  ? `将逐份克隆 ${clonePlan.length} 个文件（按 Data ID 序，并发 ${GROUP_EXPORT_POOL_CONCURRENCY}）`
+                    + (clonePlan.length >= GROUP_DIFF_MAX_FILES ? `；单轮上限 ${GROUP_DIFF_MAX_FILES} 份（整组对比同纪律）` : '')
+                    + '。每份以目标环境当前内容为乐观锁基准（目标没有则新建）；源内容被脱敏的文件会跳过并记入失败清单，绝不把掩码写进目标环境。'
+                  : ''}
+          </Typography.Text>
+          {clonePlan && clonePlan.length > 0 && !cloneListLoading ? (
+            <div style={{ maxHeight: 160, overflowY: 'auto', borderTop: '1px solid var(--qh-border-secondary)', paddingTop: 8 }} data-testid="cc-clone-plan">
+              {clonePlan.map((item) => (
+                <Typography.Text key={item.dataId} style={{ display: 'block', fontSize: 12, padding: '1px 0' }} title={`${item.dataId}（${item.format}）`}>
+                  {item.dataId}
+                </Typography.Text>
+              ))}
+            </div>
+          ) : null}
+          {cloneProgress ? (
+            <div data-testid="cc-clone-progress" style={{ borderTop: '1px solid var(--qh-border-secondary)', paddingTop: 8 }}>
+              <Typography.Text style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                进度：{cloneProgress.done}/{clonePlan?.length ?? 0}，成功 {cloneProgress.ok}
+                {cloneProgress.failures.length ? `，失败 ${cloneProgress.failures.length}` : ''}
+                {cloneRunning ? '（进行中，失败不中断）' : '（已完成）'}
+              </Typography.Text>
+              {cloneProgress.failures.length ? (
+                <div style={{ marginTop: 4 }}>
+                  {cloneProgress.failures.map((failure) => (
+                    <Typography.Text key={failure.dataId} type="danger" style={{ display: 'block', fontSize: 12, padding: '1px 0' }} title={failure.reason}>
+                      {failure.dataId}：{failure.reason}
+                    </Typography.Text>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </Space>
+      </Modal>
     </div>
   );
 }

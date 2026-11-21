@@ -100,6 +100,19 @@ public class InfrastructureExceptionHandler {
                 // 502：数据面拒发/发布失败（响应 false 之外的一切失败形态，含 400=CAS 不支持）
                 status = HttpStatus.BAD_GATEWAY;
                 break;
+            case DELETE_CONFLICT:
+                // 409（2026-11-21 波10 DELETE 链）：删除的乐观锁冲突——expectedMd5 与远端
+                // 当前内容不符，语义同 PUBLISH_CONFLICT（刷新后重试），与 502（拒删）分码
+                status = HttpStatus.CONFLICT;
+                break;
+            case PRODUCTION_DELETE_FORBIDDEN:
+                // 403：本地策略拒删（生产命名空间默认禁删，独立开关 allow-delete-production）
+                status = HttpStatus.FORBIDDEN;
+                break;
+            case DELETE_REJECTED:
+                // 502：数据面拒删/删除失败（含删后回读兜底发现内容仍在）
+                status = HttpStatus.BAD_GATEWAY;
+                break;
             default:
                 status = HttpStatus.INTERNAL_SERVER_ERROR;
                 break;
@@ -129,6 +142,12 @@ public class InfrastructureExceptionHandler {
                 return "Writing to the public namespace is strictly forbidden";
             case PUBLISH_REJECTED:
                 return "The config data plane rejected the publish";
+            case DELETE_CONFLICT:
+                return "The remote config has been modified, please refresh and retry the delete";
+            case PRODUCTION_DELETE_FORBIDDEN:
+                return "Deleting from the production namespace is forbidden";
+            case DELETE_REJECTED:
+                return "The config data plane rejected the delete";
             default:
                 return "The config center request failed";
         }

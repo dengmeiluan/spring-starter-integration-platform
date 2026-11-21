@@ -3,6 +3,7 @@ import { Alert, Button, Drawer, Typography } from 'antd';
 import { getConfigContent } from '../../api/configCenter';
 import { ApiError } from '../../api/apiError';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+import EnvTag from '../../components/EnvTag';
 import { shortMd5 } from './history';
 
 /*
@@ -197,9 +198,9 @@ export default function ConfigEnvOverviewDrawer({
                 <Typography.Text strong={row.namespaceId === namespaceId} style={{ overflowWrap: 'break-word', flex: '1 1 auto' }}>
                   {row.namespaceId === namespaceId ? '◆ ' : ''}{row.namespaceName || row.namespaceId}
                 </Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                  {row.environment ?? '—'}
-                </Typography.Text>
+                {/* R186 扁平高亮：环境身份走 EnvTag 唯一口径（资源定位页/资源分布抽屉
+                    同款消费；生产=琥珀/测试=中性，比裸 secondary 文本多一层可扫读的身份档）。 */}
+                <EnvTag environment={row.environment} />
                 <Typography.Text
                   title={row.state === 'error' ? row.errorText : undefined}
                   style={{

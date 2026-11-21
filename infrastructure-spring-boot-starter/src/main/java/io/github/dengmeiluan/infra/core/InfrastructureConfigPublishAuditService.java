@@ -40,6 +40,20 @@ public class InfrastructureConfigPublishAuditService {
 
     private static final Logger log = LoggerFactory.getLogger(InfrastructureConfigPublishAuditService.class);
 
+    /**
+     * 审计操作类型（2026-11-21 波10 DELETE 链）：{@value OP_TYPE_PUBLISH}=发布、
+     * {@value OP_TYPE_DELETE}=删除。
+     *
+     * <p><b>为什么二值而不是 CREATE/UPDATE/DELETE 三值</b>：发布链虽有 CREATE 哨兵
+     * （{@code baseMd5=CREATE}），但那是**调用方声明**而非远端事实，且守卫失败路径
+     * （public 红线 / 生产拒 / 参数缺失）发生在哨兵解析**之前**——强行三值会让
+     * 「失败的 CREATE」「失败的 UPDATE」在这些节点不可判定，只能再引入第四个值。
+     * 「首次 or 更新」要看数据面事实时，Nacos /history 的 opType（I/U/D）比 starter
+     * 审计的调用方声明更可信。二值先落，列已就位，未来需要细分时 ALTER 补值即可。
+     */
+    public static final String OP_TYPE_PUBLISH = "PUBLISH";
+    public static final String OP_TYPE_DELETE = "DELETE";
+
     private final InfrastructureAuditLogger auditLogger;
     /** console 操作人来源；缺失（宿主未提供且非独立模式）时 operator 记 null（诚实保留）。 */
     private final InfrastructureSecurityContext securityContext;
@@ -67,7 +81,8 @@ public class InfrastructureConfigPublishAuditService {
     }
 
     /**
-     * 记一次发布决策（成功与失败都记；双写）。
+     * 记一次发布决策（成功与失败都记；双写）。兼容形态：操作类型恒
+     * {@link #OP_TYPE_PUBLISH}——新调用方（含删除链）应走带 opType 的重载。
      *
      * @param namespaceId 命名空间（坐标短值，直接进审计串）
      * @param group       分组（同上）
@@ -84,20 +99,38 @@ public class InfrastructureConfigPublishAuditService {
                               String contentMd5,
                               boolean success,
                               String errorMsg) {
-        writeSpiAudit(namespaceId, group, dataId, success, errorMsg);
-        writeInternalStore(namespaceId, group, dataId, contentMd5, success, errorMsg);
+        recordPublish(namespaceId, group, dataId, contentMd5, success, errorMsg, OP_TYPE_PUBLISH);
+    }
+
+    /**
+     * 记一次配置写决策（发布或删除，2026-11-21 波10 DELETE 链起支持 opType；双写）。
+     *
+     * @param opType 操作类型：{@link #OP_TYPE_PUBLISH} / {@link #OP_TYPE_DELETE}——
+     *               SPI 账的 action/url 与内置账的 op_type 列都按它区分
+     *               （删配置是高危操作，混进「发布」聚合里会被稀释看不见）
+     */
+    public void recordPublish(String namespaceId,
+                              String group,
+                              String dataId,
+                              String contentMd5,
+                              boolean success,
+                              String errorMsg,
+                              String opType) {
+        writeSpiAudit(namespaceId, group, dataId, success, errorMsg, opType);
+        writeInternalStore(namespaceId, group, dataId, contentMd5, success, errorMsg, opType);
     }
 
     private void writeSpiAudit(String namespaceId, String group, String dataId,
-                               boolean success, String errorMsg) {
-        String resource = "config-publish ns=" + clip(namespaceId, 64)
+                               boolean success, String errorMsg, String opType) {
+        boolean delete = OP_TYPE_DELETE.equals(opType);
+        String resource = (delete ? "config-delete" : "config-publish") + " ns=" + clip(namespaceId, 64)
                 + " group=" + clip(group, 64)
                 + " dataId=" + digest(dataId);
         InfraAuditEvent.Builder event = InfraAuditEvent.builder()
                 .module("基础设施")
-                .action("CONFIG_PUBLISH")
+                .action(delete ? "CONFIG_DELETE" : "CONFIG_PUBLISH")
                 .method("INTERNAL")
-                .url("/api/infrastructure/config-center/publish")
+                .url("/api/infrastructure/config-center/" + (delete ? "delete" : "publish"))
                 .success(success)
                 .resource(resource);
         if (!success) {
@@ -111,14 +144,15 @@ public class InfrastructureConfigPublishAuditService {
     }
 
     private void writeInternalStore(String namespaceId, String group, String dataId,
-                                    String contentMd5, boolean success, String errorMsg) {
+                                    String contentMd5, boolean success, String errorMsg, String opType) {
         if (jdbcStore == null) {
             return;
         }
         try {
             jdbcStore.append(new JdbcConfigPublishAuditStore.PublishAuditRecord(
                     System.currentTimeMillis(), namespaceId, group, dataId,
-                    contentMd5, currentOperator(), success, errorMsg));
+                    contentMd5, currentOperator(), success, errorMsg,
+                    opType == null ? OP_TYPE_PUBLISH : opType));
         } catch (RuntimeException ex) {
             // 内置账写失败只留 debug 线索：SPI 账已记，发布结果不受影响
             log.debug("[Infrastructure] 配置发布内置审计写入失败：{}", ex.getMessage());

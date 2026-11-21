@@ -60,3 +60,17 @@ test('契约⑥：操作人筛选如实——本地过滤（后端无此参数�
 test('契约⑦：防串台 epoch——筛选变更/重开作废在途回包', () => {
   assert.match(drawer, /epochRef\.current !== epoch/, '在途回包必须过 epoch 检查才落地');
 });
+
+/*
+ * 契约⑧（2026-11-21 波10 R180）：opType 列——删除入审计后流水要能区分发布/删除。
+ * 三件事：归一走 auditOpType（api 层单源，旧行缺字段兜底 PUBLISH）、DELETE 警示档
+ * （--qh-warning 琥珀——删除是不可逆动作，凭据=琥珀不用 error 红判例延伸）、
+ * PUBLISH（含旧行兜底）中性次要文本勿特殊显示。
+ */
+test('契约⑧：opType 列——auditOpType 归一 + DELETE 警示档 + PUBLISH 勿特殊显示', () => {
+  assert.match(drawer, /const op = auditOpType\(record\);/, 'opType 归一必须走 api 层 auditOpType（旧行兜底 PUBLISH 的单源）');
+  assert.match(drawer, /color: 'var\(--qh-warning\)'/, 'DELETE 行必须警示档（--qh-warning 琥珀）');
+  // DELETE 是强调档（weight 600），PUBLISH 是 secondary——两档语义不得互换
+  assert.match(drawer, /\.\.\.\(op === 'DELETE' \? \{ color: 'var\(--qh-warning\)', fontWeight: 600 \} : null\)/, '警示档样式必须只作用于 DELETE 行');
+  assert.match(drawer, /type=\{op === 'DELETE' \? undefined : 'secondary'\}/, 'PUBLISH（含旧行兜底）必须中性 secondary，勿特殊显示');
+});

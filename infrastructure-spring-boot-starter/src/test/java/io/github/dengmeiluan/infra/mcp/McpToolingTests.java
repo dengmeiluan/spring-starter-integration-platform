@@ -1332,10 +1332,12 @@ public final class McpToolingTests {
         // 2026-11-20：新增 list-listeners（监听者查询，只读——「改了配置哪些实例还没收到」；
         // 不可用时间样结构化 available:false 而非报错）。
         // 2026-11-21：新增 publish-config（唯一写动作——乐观锁 md5 + 生产拒由服务层承担）。
+        // 2026-11-21 波10：新增 delete-config（第二个写动作——删除链，门禁同款 + expectedMd5 必传）。
             assertEquals(new LinkedHashSet<String>(
                             java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs",
                                     "get-config", "get-configs", "diff", "diff-group", "search-content",
-                                    "list-history", "get-history", "list-listeners", "publish-config")),
+                                    "list-history", "get-history", "list-listeners", "publish-config",
+                                    "delete-config")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 
@@ -1532,19 +1534,22 @@ public final class McpToolingTests {
 
         @Test
         void historyOtherErrorCodesStillSurfaceAsErrors() {
-            // 只有「能力不可用」降级成结构化返回；命名空间不可见等照常抛——
-            // 否则调用方把 404 语义也当成「不支持历史查询」，排查方向跑偏
+            // 只有「能力不可用」降级成结构化返回；命名空间不可见等照常报错——
+            // 否则调用方把 404 语义也当成「不支持历史查询」，排查方向跑偏。
+            // 2026-11-21 波10 R182：出口从原样上抛域异常改为翻译成 -32603 带稳定码
+            // （域异常 message 曾含数据面原文，落 handler 会以 INTERNAL_ERROR 拼出透给调用方）
             when(service.listHistory("n1", "DEFAULT_GROUP", "a.properties", 1, 10))
                     .thenThrow(new InfrastructureConfigCenterException(
                             InfrastructureConfigCenterErrorCode.NAMESPACE_NOT_VISIBLE));
             McpToolInvoker invoker = invoker();
 
-            InfrastructureConfigCenterException ex = assertThrows(
-                    InfrastructureConfigCenterException.class,
+            McpException ex = assertThrows(
+                    McpException.class,
                     () -> invoker.invoke(principalWith("infra:config:view"),
                             "infra_config_center", "list-history", historyArgs(null)));
-            assertEquals(InfrastructureConfigCenterErrorCode.NAMESPACE_NOT_VISIBLE,
-                    ex.getErrorCode());
+            assertEquals(-32603, ex.getCode());
+            assertTrue(String.valueOf(ex.getMessage()).contains("NAMESPACE_NOT_VISIBLE"),
+                    "报错要带稳定码以便分辨语义，实际=" + ex.getMessage());
         }
 
         @Test

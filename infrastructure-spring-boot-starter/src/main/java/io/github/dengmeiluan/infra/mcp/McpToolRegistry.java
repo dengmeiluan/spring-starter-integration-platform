@@ -156,7 +156,7 @@ public class McpToolRegistry {
                         + "监听端点同样不确定：不可用时**结构化返回 available:false + "
                         + "code=LISTENER_NOT_AVAILABLE**（不是报错也不是空列表——空列表会"
                         + "被读成「没有实例在监听」，把推送故障误判成正常）。"
-                        + "2026-11-21 起唯一写动作 publish-config 发布一份配置全文："
+                        + "2026-11-21 起写动作 publish-config 发布一份配置全文："
                         + "需 allow-write + infra:config:write + confirm=true + "
                         + "namespaceId/dataId/content/baseMd5（baseMd5 乐观锁＝get-config/"
                         + "get-configs 回执的 md5 字段——REST 走 ETag 头，MCP 走字段，同值）；"
@@ -169,10 +169,22 @@ public class McpToolRegistry {
                         + "受限凭据档读到的是打码内容、其 md5 与远端原文必不等 → 发布恒冲突"
                         + "（没看到全文就不该能覆盖写，fail-closed 是设计）；"
                         + "content 绝不进审计留档（argsDigest 整值打码，坐标照记）。"
+                        + "2026-11-21 波10 起另一写动作 delete-config 删除一份配置："
+                        + "需 allow-write + infra:config:write + confirm=true + "
+                        + "namespaceId/dataId/expectedMd5（**MCP 面必传**防误删——REST 面"
+                        + "可空是 UI 流程的明知而为，模型调用没有这个语境；取码通道与 publish "
+                        + "同源：get-config/get-configs 回执的 md5）；"
+                        + "想删的版本已被他人修改 → DELETE_CONFLICT（-32603 如实带码，"
+                        + "重取 md5 再试或放弃）；删除后服务端回读校验，没删掉如实 DELETE_REJECTED"
+                        + "绝不报成功；生产命名空间默认拒删（PRODUCTION_DELETE_FORBIDDEN -32003，"
+                        + "独立开关 allow-delete-production——与发布开关刻意分开：删除不可逆、"
+                        + "恢复只能去数据面控制台捞 history）；public 命名空间无条件拒删"
+                        + "（删除就是写入，红线一体）。审计 opType=DELETE 与发布分流。"
                         + "其余十一个 action 只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config",
                         "get-configs", "diff", "diff-group", "search-content",
-                        "list-history", "get-history", "list-listeners", "publish-config"),
+                        "list-history", "get-history", "list-listeners", "publish-config",
+                        "delete-config"),
                 false,
                 configCenterProperties(), configCenterOutputSchema());
         /*
@@ -439,9 +451,9 @@ public class McpToolRegistry {
     /** 服务配置中心各 action 的参数集。 */
     private static Map<String, Object> configCenterProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
-        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config / list-history / get-history / publish-config 必填；search-content 可选=缺省搜全部可见命名空间）"));
+        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config / list-history / get-history / publish-config / delete-config 必填；search-content 可选=缺省搜全部可见命名空间）"));
         properties.put("group", property("string", "分组名，可空表示不限（search-content 里是收窄扫描范围的过滤；list-history / get-history 里是定位配置的坐标之一）"));
-        properties.put("dataId", property("string", "Data ID（get-config / list-history / get-history / publish-config 必填）"));
+        properties.put("dataId", property("string", "Data ID（get-config / list-history / get-history / publish-config / delete-config 必填）"));
         // 2026-11-19 刀2：批量取原文（get-configs 必填，1~10 条，逐项隔离失败）。
         properties.put("dataIds", arrayOfStrings("Data ID 数组（get-configs 必填，1~10 条；逐项隔离失败，某条读不到只落该项 error）"));
         properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名；search-content 里匹配配置原文（大小写不敏感）"));
@@ -467,10 +479,16 @@ public class McpToolRegistry {
                         + "绝不进审计留档（argsDigest 整值打码）"));
         properties.put("baseMd5", property("string",
                 "乐观锁前置条件 MD5（仅 publish-config 必填）——来自 get-config/get-configs 回执的 "
-                        + "md5 字段（REST 面等价物是 GET /config 的 ETag 头，同值）；"
-                        + "远端已被他人修改 → PUBLISH_CONFLICT，重新取 md5 再试"));
+                + "md5 字段（REST 面等价物是 GET /config 的 ETag 头，同值）；"
+                + "远端已被他人修改 → PUBLISH_CONFLICT，重新取 md5 再试"));
+        // 2026-11-21 波10 DELETE 链：delete-config 的乐观锁码（与 baseMd5 同来源同算法，
+        // 不同名——语义是「想删的这个版本的码」，不是「编辑基线的码」）。
+        properties.put("expectedMd5", property("string",
+                "删除的乐观锁前置条件 MD5（仅 delete-config 必填——MCP 面刻意必传防误删）——"
+                + "想删的那个版本的内容 MD5，来自 get-config/get-configs 回执的 md5 字段；"
+                + "远端已被他人修改 → DELETE_CONFLICT，重取 md5 再试或放弃"));
         properties.put("confirm", booleanProperty(
-                "写动作显式确认（仅 publish-config：必须 true）"));
+                "写动作显式确认（仅 publish-config / delete-config：必须 true）"));
         return properties;
     }
 
@@ -876,6 +894,10 @@ public class McpToolRegistry {
                 "该资源可执行的动作能力位（可空——数据面未提供时为 null）"));
         getProperties.put("locationHealth", arrayOfOpaqueObjects("位置健康行",
                 "各位置的健康/连通状态（可空数组）"));
+        // 2026-11-21 波10 R184：资源→连接反查行（id/name/provider，无凭据字段是契约）。
+        // null=反查不可得（快照面未装配/降级），空数组=查过但无连接引用——两态语义不同。
+        getProperties.put("relatedConnections", arrayOfOpaqueObjects("关联连接行",
+                "引用该资源的连接（id/name/provider；null=反查不可得，空数组=无引用）"));
         Map<String, Object> get = objectSchema(getProperties,
                 "action=get：按 resourceKey 单查的资源详情（与资源面 infra://resources/{resourceKey} 同一条 detail 链）");
         /*
@@ -1100,7 +1122,7 @@ public class McpToolRegistry {
         return objectSchema(properties, "action=session：当前 key 的身份/权限/配额回显");
     }
 
-    /** 服务配置中心（十个只读 action 各一支）。 */
+    /** 服务配置中心（十一个只读 + publish-config/delete-config 两个写，各一支）。 */
     private static Map<String, Object> configCenterOutputSchema() {
         // list-namespaces
         Map<String, Object> namespaceRow = new LinkedHashMap<String, Object>();
@@ -1312,6 +1334,20 @@ public class McpToolRegistry {
         Map<String, Object> publish = objectSchema(publishProperties,
                 "action=publish-config：发布回执（写：需 allow-write + infra:config:write + confirm=true；"
                         + "PUBLISH_CONFLICT=远端已被改，重取 md5 再试；生产默认拒发由服务层承担）");
+        // delete-config（2026-11-21 波10 DELETE 链）：删除回执——坐标 + 被删内容 md5
+        //（事后对账「删掉的是哪个版本」；回滚恢复时可据此从 history 定位该版本）+ 服务端时刻。
+        // 字段与 InfrastructureConfigDeleteResult 同集。
+        Map<String, Object> deleteProperties = new LinkedHashMap<String, Object>();
+        deleteProperties.put("namespaceId", property("string", "删除落地的命名空间 ID"));
+        deleteProperties.put("group", property("string", "删除落地的分组（请求缺省=public 分组）"));
+        deleteProperties.put("dataId", property("string", "删除落地的 Data ID"));
+        deleteProperties.put("deletedMd5", property("string",
+                "被删内容的 MD5（hex 小写）——对账「删掉的是哪个版本」的第一手事实"));
+        deleteProperties.put("deletedAtEpochMs", integerProperty("删除落地时刻（epoch 毫秒，服务端时钟）"));
+        Map<String, Object> delete = objectSchema(deleteProperties,
+                "action=delete-config：删除回执（写：需 allow-write + infra:config:write + confirm=true"
+                        + " + expectedMd5 必传；DELETE_CONFLICT=想删的版本已被改，重取 md5 再试或放弃；"
+                        + "生产默认拒删由服务层承担，独立开关 allow-delete-production）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(namespaces);
         variants.add(groups);
@@ -1325,7 +1361,8 @@ public class McpToolRegistry {
         variants.add(historyContent);
         variants.add(listeners);
         variants.add(publish);
-        return oneOfSchema(variants, "按 action 十二选一（十一个只读 + publish-config 写）");
+        variants.add(delete);
+        return oneOfSchema(variants, "按 action 十三选一（十一个只读 + publish-config/delete-config 两个写）");
     }
 
     /**

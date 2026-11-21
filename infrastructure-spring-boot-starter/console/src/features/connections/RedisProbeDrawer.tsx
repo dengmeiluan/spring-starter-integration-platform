@@ -76,7 +76,11 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
             />
             {probeTarget ? (
               <Typography.Text type="secondary">
-                目标连接：{probeTarget.displayName} · 端点 {safeEndpointSummary(probeTarget.endpointSummary)}
+                {/* R186 扁平高亮：host:port 是机器坐标（可逐字符核对），包 <code> 走
+                    等宽——detail-grid 外裸 code 只有 UA 默认等宽，套跨页原语
+                    .infra-code-chip（--qh-mono+淡底，Key 类型行的同语义升档）。 */}
+                目标连接：{probeTarget.displayName} · 端点{' '}
+                <code className="infra-code-chip">{safeEndpointSummary(probeTarget.endpointSummary)}</code>
               </Typography.Text>
             ) : null}
             <Input

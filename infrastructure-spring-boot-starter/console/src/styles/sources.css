@@ -42,9 +42,9 @@
   align-items: start;
 }
 
-.sources-directory {
-  min-width: 0;
-}
+/* R185 W-F1 刀3：列宽变量默认值声明在目录容器（inline 变量盖过类默认，行/表头模板
+   继承——写在行类上会「看着动了、松手弹回去」）；overflow-x 兜拖宽后的超宽轨道。 */
+.sources-directory { min-width: 0; --sources-dir-col-2: 140px; --sources-dir-col-3: 170px; overflow-x: auto; }
 
 /* 左列：目录 + 接入指引（指引贴在同一列的目录之后——右列契约是常驻侧栏，
    让两列各自有内容，而不是把指引甩到整页底部形成一块空窗）。
@@ -69,9 +69,11 @@
   margin-top: auto;
 }
 
+/* R185 W-F1 刀3：列2（来源）/列3（匹配字段）minmax 下限吃容器变量（表头拖柄调它），
+   上限 fr 保留弹性（与 MCP 密钥表 minmax(var, fr) 同形态）。 */
 .sources-directory-head {
   display: grid;
-  grid-template-columns: 56px minmax(140px, 1.1fr) minmax(170px, 1.5fr) 88px 68px 56px;
+  grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px;
   gap: 12px;
   padding: 6px 10px 8px;
   border-bottom: 1px solid var(--qh-border-secondary);
@@ -80,6 +82,15 @@
   letter-spacing: 0.02em;
   color: var(--qh-text-tertiary);
 }
+
+/* 表头格给列宽柄当定位锚；柄= mcp-audit-col-handle 同配方（右缘热区、2px 中线、
+   hover 显意图、焦点环，120ms feedback 过渡对齐全站手柄语言）。 */
+.sources-directory-head > span { position: relative; }
+.sources-dir-col-handle { position: absolute; top: 0; right: -6px; bottom: 0; width: 12px; cursor: col-resize; z-index: 1; }
+.sources-dir-col-handle::before { content: ''; display: block; width: 2px; height: 100%; margin: 0 auto; background: var(--qh-border-secondary); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
+.sources-dir-col-handle:hover { background: var(--qh-border); }
+.sources-dir-col-handle:hover::before, .sources-dir-col-handle:focus-visible::before { background: var(--qh-primary); }
+.sources-dir-col-handle:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: -2px; }
 
 .sources-directory-head .is-num,
 .sources-row .is-num {
@@ -95,7 +106,7 @@
 .sources-row {
   position: relative;
   display: grid;
-  grid-template-columns: 56px minmax(140px, 1.1fr) minmax(170px, 1.5fr) 88px 68px 56px;
+  grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px;
   gap: 12px;
   align-items: center;
   width: 100%;

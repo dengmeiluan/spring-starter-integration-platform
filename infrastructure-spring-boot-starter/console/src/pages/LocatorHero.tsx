@@ -26,7 +26,9 @@ const LocatorHero: React.FC<LocatorHeroProps> = ({ stats, typeCounts, onTypeBrow
           className="infra-locator-hero-chip"
           onClick={() => onTypeBrowse(t.resourceType)}
         >
-          {t.label}{t.count === null ? '' : ` ${t.count.toLocaleString()}`}
+          {/* R186 扁平高亮：计数是数值读法——tabular-nums + secondary 降权
+              （infra-source-filter-count 同判例，样式住 polish.css）。 */}
+          {t.label}{t.count === null ? '' : <>{' '}<span className="infra-locator-hero-count">{t.count.toLocaleString()}</span></>}
         </button>
       ))}
     </div>

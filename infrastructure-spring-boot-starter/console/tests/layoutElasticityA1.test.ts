@@ -166,7 +166,8 @@ test('P3 编辑弹窗环境 AutoComplete：与分组字段同口径的弹层自�
 
 test('B4 平台链接页深链：?q= 接 usePageUrlParamSync（KeepAlive 二次进入重读）', () => {
   assert.match(linksPage, /usePageUrlParamSync\(\{/);
-  assert.match(linksPage, /keys: \['q'\]/, '认领键集只认 q');
+  // R188 入线成环随迁：认领键集 q → q+env（连接中心面板带 ?env= 深链二次进入同样要重读）
+  assert.match(linksPage, /keys: \['q', 'env'\]/, '认领键集认 q 与 env');
   assert.match(linksPage, /routeHash: '#\/platform-links'/);
   // 回写 effect 末尾必须对齐 consumed，否则页内改词后同词深链被静默吞掉
   assert.match(linksPage, /refreshConsumed\(\);/);

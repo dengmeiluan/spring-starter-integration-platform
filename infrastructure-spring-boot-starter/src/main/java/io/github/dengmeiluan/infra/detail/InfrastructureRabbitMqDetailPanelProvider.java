@@ -98,6 +98,7 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
     public Set<InfrastructureResourceType> supportedResourceTypes(
             InfrastructureProductType productType) {
         return Collections.unmodifiableSet(EnumSet.of(
+                InfrastructureResourceType.INSTANCE,
                 InfrastructureResourceType.QUEUE,
                 InfrastructureResourceType.EXCHANGE));
     }
@@ -114,8 +115,11 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
         if (target.getResourceType() == InfrastructureResourceType.EXCHANGE) {
             return exchangePanels(source, target);
         }
+        if (target.getResourceType() == InfrastructureResourceType.INSTANCE) {
+            return instancePanels(source, target);
+        }
         throw new UnsupportedOperationException(
-                "RabbitMQ panels support QUEUE and EXCHANGE only");
+                "RabbitMQ panels support INSTANCE, QUEUE and EXCHANGE only");
     }
 
     // ───────────────────────── QUEUE ─────────────────────────
@@ -217,6 +221,54 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
                 "bindings", "绑定关系（" + exchangeName + " → 目的地）",
                 InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
                 null, null, columns, rows, note);
+    }
+
+    // ───────────────────────── INSTANCE ─────────────────────────
+
+    /**
+     * 2026-11-21 波10 R183：RabbitMQ INSTANCE 面板——集群概览 KV（read-only
+     * {@code GET /api/overview}，集群级端点无 vhost 段）。NACOS-only/TDMQ 判例与
+     * QUEUE/EXCHANGE 同款：非 NACOS 来源或 TDMQ 形态 host 一律 SOURCE_DISABLED
+     * （管理 API 不可达不装作探测失败）。overview 取不到（管理 API 关闭/权限不足）
+     * 出 WARN 条目如实标注，不编造数值。
+     */
+    private InfrastructureResourcePanelVO instancePanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getProviderType() != InfrastructureProviderType.NACOS) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        return withManagementContext(source, (context, name) -> {
+            Map<String, String> overview = dataPlane.getOverview(
+                    context.base, context.username, context.password, context.timeout);
+            List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实例", name, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            if (overview == null || overview.isEmpty()) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "实时面", "暂无集群概览（管理 API 不可达、未开放或凭据无只读权限）",
+                        null, InfrastructureResourcePanelVO.EntryState.WARN));
+            } else {
+                addEntry(entries, "集群名", overview.get("cluster_name"));
+                addEntry(entries, "RabbitMQ 版本", overview.get("product_version"));
+                addEntry(entries, "队列总数", overview.get("queue_total"));
+                addEntry(entries, "消息堆积", formatCount(overview.get("messages")));
+                addEntry(entries, "待投递（ready）",
+                        formatCount(overview.get("messages_ready")));
+                addEntry(entries, "未确认（unacked）",
+                        formatCount(overview.get("messages_unacknowledged")));
+                addEntry(entries, "发布速率（/s）", overview.get("publish_rate"));
+                addEntry(entries, "投递速率（/s）", overview.get("deliver_get_rate"));
+            }
+            List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+            sections.add(new InfrastructureResourcePanelVO.Section(
+                    "overview", "集群概览",
+                    InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                    entries, null, null, null, null));
+            return new InfrastructureResourcePanelVO(
+                    "RABBITMQ_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
+                    Collections.unmodifiableList(sections));
+        }, target.getResourceName());
     }
 
     // ───────────────────────── 连接上下文（scanner 同判） ─────────────────────────

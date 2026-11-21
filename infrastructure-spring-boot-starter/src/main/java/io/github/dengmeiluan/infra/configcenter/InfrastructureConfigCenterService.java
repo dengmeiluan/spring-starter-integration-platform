@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.configcenter;
 
 import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
@@ -159,4 +160,37 @@ public interface InfrastructureConfigCenterService {
      * @return {@link InfrastructureConfigPublishResult}，md5 = 发布后内容的 MD5（hex 小写）
      */
     InfrastructureConfigPublishResult publish(InfrastructureConfigPublishRequest request);
+
+    /**
+     * 删除一份配置（2026-11-21 波10 DELETE 链）。
+     *
+     * <p>守卫链完整镜像 {@link #publish}：public 两道红线拒删（PUBLIC_WRITE_FORBIDDEN，
+     * 无任何开关可放行——删除就是写入，红线一体）→ requireVisibleNamespace →
+     * groupVisible → 生产拒删**独立开关**
+     * {@code infrastructure.config-center.allow-delete-production}（默认拒，与
+     * allow-publish-production 互不代开：发布误操作可回滚、删除恢复只能去数据面
+     * 控制台捞 history，风险不同级）。
+     *
+     * <p><b>乐观锁（Nacos v1 DELETE 无 casMd5 → service 层模拟）</b>：先重读远端原文
+     * → 本地算 MD5 与 {@code request.expectedMd5} 比对（不等即 {@code DELETE_CONFLICT}；
+     * expectedMd5 可空=跳过比对的无锁删除，调用方明知而为之）→ DELETE → <b>删后回读
+     * 404 校验兜底</b>（回读仍拿得到内容 → {@code DELETE_REJECTED}，没删掉却报成功
+     * 是事故）。
+     *
+     * <p>注意脱敏/截断链的 fail-closed 语义（publish 同款，2026-11-21 波10 P2-10）：
+     * {@code maskProductionSecrets=true} 时 GET 的 md5 基于打码内容，expectedMd5 与
+     * 远端原文必不等 → DELETE_CONFLICT 恒触发（fail-closed 是设计：没看到全文就不该
+     * 能删它），不是缺陷。
+     *
+     * <p><b>TOCTOU 窗口（诚实标注）</b>：比对与删除之间远端被并发修改时，本链删掉的
+     * 是「别人的新版本」——Nacos v1 DELETE 协议没有条件删除参数，这个窗口在协议层
+     * 闭合不了，只能靠 expectedMd5 比对缩小 + 删后回读兜底事后发现。判例：把
+     * expectedMd5 留空（无锁删除）的调用方自行承担该窗口的全部风险。
+     *
+     * <p>预读读不到（CONFIG_NOT_FOUND）时如实上抛而不是幂等成功：调用方坐标系里它
+     * 应该存在，静默「删成功」会把「坐标写错」藏成「已清理」。
+     *
+     * @return {@link InfrastructureConfigDeleteResult}，deletedMd5 = 被删内容的 MD5
+     */
+    InfrastructureConfigDeleteResult deleteConfig(InfrastructureConfigDeleteRequest request);
 }

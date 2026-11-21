@@ -98,7 +98,9 @@ export default function ContentSearchPanel({
         头部诚实标注：命中数 / 扫描份数 / 耗时三项常驻；truncated 与 errors 是
         「结果不完备」的两条独立通道，各自显式，不许并入「命中 N 处」一句话里。
       */}
-      <Typography.Text type="secondary" style={{ display: 'block', padding: '2px 0' }}>
+      {/* R186 扁平高亮：命中/扫描/耗时三读数 tabular-nums（内联零新 CSS，
+          轮询重查时比例字宽跳字）。 */}
+      <Typography.Text type="secondary" style={{ display: 'block', padding: '2px 0', fontVariantNumeric: 'tabular-nums' }}>
         命中 {result.matches.length} 处
         {result.truncated ? '（超过上限，已截断——换更具体的关键词或限定命名空间）' : ''}
         {' · '}扫描 {result.scannedConfigs} 份
@@ -156,7 +158,12 @@ export default function ContentSearchPanel({
             >
               <span className="config-center-row-dataid" title={match.dataId}><SoftBreakText text={match.dataId} /></span>
               <span className="config-center-row-group" title={match.group}><SoftBreakText text={match.group} /></span>
-              <span className="config-center-row-group" title={`${match.namespaceId} · 第 ${match.lineNumber} 行`}>
+              {/* 行号是数值读法：轨内联 tabular-nums（namespaceId 字母不受影响），零新 CSS。 */}
+              <span
+                className="config-center-row-group"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+                title={`${match.namespaceId} · 第 ${match.lineNumber} 行`}
+              >
                 <SoftBreakText text={match.namespaceId} /> · 行 {match.lineNumber}
               </span>
             </button>

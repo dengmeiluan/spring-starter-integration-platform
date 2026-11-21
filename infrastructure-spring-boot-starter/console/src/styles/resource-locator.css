@@ -79,13 +79,18 @@
   flex: 0 0 auto;
 }
 
-/* 二百五十四批二改：「更多筛选」弹层（环境/产品/资源类型/结构状态四筛选）——2×2 栅格 */
+/* 二百五十四批二改：「更多筛选」弹层（环境/产品/资源类型/结构状态四筛选）——2×2 栅格
+   R185 W-F1 刀4：460 定宽钳到 calc(100vw - 24px)；≤404px（弹层已 <380）降 1×N 单列。 */
 .infra-resource-more-filters {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  width: 460px;
+  width: min(460px, calc(100vw - 24px));
 }
+@media (max-width: 404px) { .infra-resource-more-filters { grid-template-columns: minmax(0, 1fr); } }
+
+/* R185 W-F1 刀7：筛选回声 chips 值超长一行截断（title 全文出口在 JSX）。 */
+.infra-resource-active-filters .ant-tag { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 二百六十五批：激活态可视化——计数之外提示「有筛选藏在弹层里生效」。
    扁平语言 v2（2026-11-17）：主色描边换成品牌柔底。激活/选中只有一种符号

@@ -224,6 +224,15 @@ function jsonConfig(client, url, token, surface) {
   if (client.id === 'q-cli') {
     return { mcpServers: { infrastructure: { command: 'node', args: [BRIDGE_PATH], env: { INFRA_MCP_URL: target, INFRA_MCP_TOKEN: value } } } };
   }
+  // Claude Desktop（2026-11-21 波10 P0 死配置修复）：claude_desktop_config.json 只认 stdio
+  // 的 command/args/env，不支持 type:http/url/headers 远程条目（官方 model-config 文档
+  // 仅有 stdio 形态；自家 console McpAccessPage 的 note 同口径——「只认 mcpServers」）。
+  // 此前走默认分支产 http 形态 = 落盘即死配置（Claude Desktop 加载不到任何东西且无报错）。
+  // 接入正路走本仓 stdio 桥（与 q-cli 同思路）；command 用 process.execPath 给出本机
+  // node 绝对路径——GUI 应用拉子进程不查 shell PATH，简名 node 会因路径缺失静默失败（zcode 判例）。
+  if (client.id === 'claude-desktop') {
+    return { mcpServers: { infrastructure: { command: process.execPath, args: [BRIDGE_PATH], env: { INFRA_MCP_URL: target, INFRA_MCP_TOKEN: value } } } };
+  }
   // Warp 远程条目官方示例就是 url + headers（无 type/command 即远程），Bearer 可直连。
   if (client.id === 'warp') {
     return { mcpServers: { infrastructure: { url: target, headers: { Authorization: `Bearer ${value}` } } } };

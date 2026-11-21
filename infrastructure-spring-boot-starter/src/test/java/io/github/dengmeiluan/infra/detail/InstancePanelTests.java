@@ -724,10 +724,13 @@ public final class InstancePanelTests {
 
         @Test
         void nonCollectionTargetUnsupported() {
+            // 2026-11-21 波10 R183 随迁：INSTANCE 已收编（集群级 KV 面板），靶子改用
+            // 真正不支持的 QUEUE——「Milvus 面板只认 INSTANCE/COLLECTION」的不变式不变
+            // （R175 支持矩阵随迁判例：支持矩阵变了靶子随迁，不是删测试）。
             InfrastructureVerificationTarget badTarget =
                     InfrastructureVerificationTarget.builder()
                             .resourceKey("k").productType(InfrastructureProductType.MILVUS)
-                            .resourceType(InfrastructureResourceType.INSTANCE)
+                            .resourceType(InfrastructureResourceType.QUEUE)
                             .resourceName("mse-milvus").parentPath(null).build();
             assertThrows(UnsupportedOperationException.class,
                     () -> provider(dataPlane(stubData(), "Loaded"))

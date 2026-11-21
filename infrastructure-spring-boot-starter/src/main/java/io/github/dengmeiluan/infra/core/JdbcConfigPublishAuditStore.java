@@ -45,15 +45,18 @@ public class JdbcConfigPublishAuditStore {
             + "content_md5 VARCHAR(64),"
             + "operator VARCHAR(128),"
             + "success BOOLEAN,"
-            + "reason_code VARCHAR(64)"
+            + "reason_code VARCHAR(64),"
+            // 2026-11-21 波10 DELETE 链：PUBLISH/DELETE 二值（见 InfrastructureConfigPublishAuditService#OP_TYPE_*）
+            + "op_type VARCHAR(16)"
             + ")";
 
     private static final String INSERT_SQL = "INSERT INTO " + TABLE
-            + " (id, at_ms, namespace_id, group_name, data_id, content_md5, operator, success, reason_code)"
-            + " VALUES (?,?,?,?,?,?,?,?,?)";
+            + " (id, at_ms, namespace_id, group_name, data_id, content_md5, operator, success,"
+            + " reason_code, op_type)"
+            + " VALUES (?,?,?,?,?,?,?,?,?,?)";
 
     private static final String SELECT_COLUMNS = "SELECT at_ms, namespace_id, group_name, data_id,"
-            + " content_md5, operator, success, reason_code"
+            + " content_md5, operator, success, reason_code, op_type"
             + " FROM " + TABLE;
 
     /** 一条发布审计记录（查询返回形态；写入侧由 InfrastructureConfigPublishAuditService 组装）。 */
@@ -66,9 +69,21 @@ public class JdbcConfigPublishAuditStore {
         private final String operator;
         private final boolean success;
         private final String reasonCode;
+        private final String opType;
 
+        /**
+         * 旧形态（2026-11-21 波10 之前的九参）：语义恒 PUBLISH——兼容既有调用方
+         * （含测试夹具），不为兼容面引入「未知操作」第三态。
+         */
         public PublishAuditRecord(long atEpochMs, String namespaceId, String group, String dataId,
                                   String contentMd5, String operator, boolean success, String reasonCode) {
+            this(atEpochMs, namespaceId, group, dataId, contentMd5, operator, success, reasonCode,
+                    InfrastructureConfigPublishAuditService.OP_TYPE_PUBLISH);
+        }
+
+        public PublishAuditRecord(long atEpochMs, String namespaceId, String group, String dataId,
+                                  String contentMd5, String operator, boolean success,
+                                  String reasonCode, String opType) {
             this.atEpochMs = atEpochMs;
             this.namespaceId = namespaceId;
             this.group = group;
@@ -77,6 +92,7 @@ public class JdbcConfigPublishAuditStore {
             this.operator = operator;
             this.success = success;
             this.reasonCode = reasonCode;
+            this.opType = opType;
         }
 
         public long getAtEpochMs() {
@@ -110,11 +126,17 @@ public class JdbcConfigPublishAuditStore {
         public String getReasonCode() {
             return reasonCode;
         }
+
+        /** 操作类型（PUBLISH/DELETE）；读侧对旧行 NULL 兜底为 PUBLISH。 */
+        public String getOpType() {
+            return opType;
+        }
     }
 
     private static final RowMapper<PublishAuditRecord> ROW_MAPPER = new RowMapper<PublishAuditRecord>() {
         @Override
         public PublishAuditRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
+            String opType = rs.getString("op_type");
             return new PublishAuditRecord(
                     rs.getLong("at_ms"),
                     rs.getString("namespace_id"),
@@ -123,7 +145,11 @@ public class JdbcConfigPublishAuditStore {
                     rs.getString("content_md5"),
                     rs.getString("operator"),
                     rs.getBoolean("success"),
-                    rs.getString("reason_code"));
+                    rs.getString("reason_code"),
+                    // 旧行（补列前的历史流水）op_type 为 NULL——「那时只有发布」是事实，
+                    // 读侧兜底 PUBLISH 而不是透传 null 让面板出现第三种语义
+                    opType == null || opType.trim().isEmpty()
+                            ? InfrastructureConfigPublishAuditService.OP_TYPE_PUBLISH : opType);
         }
     };
 
@@ -146,6 +172,25 @@ public class JdbcConfigPublishAuditStore {
             log.debug("[Infrastructure] {} 索引创建跳过（方言不支持 IF NOT EXISTS）：{}",
                     TABLE, ex.getMessage());
         }
+        try {
+            // 2026-11-21 波10 DELETE 链加列（op_type）：CREATE TABLE IF NOT EXISTS 不会给
+            // **已存在**的旧表补列，没这列的旧表会让 INSERT 整体失败——失败被
+            // InfrastructureConfigPublishAuditService 吞掉只 debug，等于升级后审计静默全丢。
+            // 判例逐字照 JdbcMcpCallAuditStore#ensureSchema 的 args_digest 补列
+            //（含「已存在」判定的消息小写化，MySQL「Duplicate column name」首字母大写）。
+            jdbc.execute("ALTER TABLE " + TABLE + " ADD COLUMN op_type VARCHAR(16)");
+        } catch (RuntimeException ex) {
+            String message = ex.getMessage() == null ? "" : ex.getMessage();
+            boolean alreadyExists = message.toLowerCase(java.util.Locale.ROOT).contains("already exists")
+                    || message.contains("已存在")
+                    || message.toLowerCase(java.util.Locale.ROOT).contains("duplicate column");
+            if (alreadyExists) {
+                log.debug("[Infrastructure] {} 补列 op_type 跳过（列已存在）：{}", TABLE, message);
+            } else {
+                log.warn("[Infrastructure] {} 补列 op_type 失败（操作类型字段可能不可用，"
+                        + "写入该表将整体失败，请检查 DB 账号 ALTER 权限/方言）：{}", TABLE, message);
+            }
+        }
     }
 
     /** 追加一条（主键自发 UUID：审计只追加，无冲突；不依赖三方言差异的自增列）。 */
@@ -162,7 +207,10 @@ public class JdbcConfigPublishAuditStore {
                 clip(record.getContentMd5(), 64),
                 clip(record.getOperator(), 128),
                 Boolean.valueOf(record.isSuccess()),
-                clip(record.getReasonCode(), 64)
+                clip(record.getReasonCode(), 64),
+                // 写入侧兜底：null 不落库（读侧对旧行已有同值兜底，这里防新行出现第三态）
+                clip(record.getOpType() == null
+                        ? InfrastructureConfigPublishAuditService.OP_TYPE_PUBLISH : record.getOpType(), 16)
         });
     }
 

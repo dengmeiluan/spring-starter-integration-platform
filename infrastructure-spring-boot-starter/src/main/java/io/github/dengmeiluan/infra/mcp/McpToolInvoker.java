@@ -16,6 +16,7 @@ import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearcher;
 import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigDeleteResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
@@ -24,6 +25,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
@@ -195,7 +197,7 @@ public class McpToolInvoker implements McpToolDispatcher {
             }
             if ("list".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
-                return platformLinkPage(args);
+                return platformLinkPage(principal, args);
             }
             /*
              * 2026-11-20：单条平台链接单查（只读）。权限同 list（RESOURCE_VIEW）；从
@@ -203,13 +205,15 @@ public class McpToolInvoker implements McpToolDispatcher {
              * 同判例——为 MCP 单独扩 findById 会让 REST/MCP 两条读路径分叉）。
              * 返回 VO 本体：秘钥面纪律不变——VO 结构性只有 hasSecret 位，明文任何
              * 路径都取不到。找不到按 keys-get 判例报 -32602。
+             * 2026-11-21 波10 R181：命中行过 scopedPlatformLink 与 list 同款四档裁剪
+             * （meta/endpoint 档 account=null）——单查若不裁，它就是 list 之外的后门。
              */
             if ("get".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
                 long id = requireLong(args, "id");
                 for (InfrastructurePlatformLinkVO row : platformLinkService.list()) {
                     if (row != null && row.getId() != null && row.getId().longValue() == id) {
-                        return row;
+                        return scopedPlatformLink(principal, row);
                     }
                 }
                 throw McpException.invalidParams("id=" + id + " 不存在（已删除或从未创建）；"
@@ -571,8 +575,8 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
         if ("infra_config_center".equals(tool)) {
             // 服务配置中心：十一个只读 action 全部要求 infra:config:view；
-            // publish-config 是唯一写动作（allow-write + infra:config:write + confirm，
-            // 2026-11-21 配置写路径，生产拒由服务层承担）。
+            // publish-config / delete-config 是两个写动作（allow-write + infra:config:write
+            // + confirm，2026-11-21 配置写路径 / 波10 DELETE 链，生产拒由服务层承担）。
             if (configCenterService == null) {
                 // 不能报「action 不支持」——那会把「运维忘开配置中心」误导成「工具没实现」，
                 // 排查方向直接跑偏。明说是未启用。
@@ -610,9 +614,16 @@ public class McpToolInvoker implements McpToolDispatcher {
                     throw McpException.invalidParams("namespaceId 必填");
                 }
                 requireConfigNamespaceAllowed(principal, namespaceId);
-                return configCenterService.listConfigs(namespaceId, str(args, "group"),
-                        str(args, "keyword"), integer(args, "pageNum", 1),
-                        integer(args, "pageSize", 50));
+                try {
+                    return configCenterService.listConfigs(namespaceId, str(args, "group"),
+                            str(args, "keyword"), integer(args, "pageNum", 1),
+                            integer(args, "pageSize", 50));
+                } catch (InfrastructureConfigCenterException ex) {
+                    // 2026-11-21 波10 P1-1：读动作域异常收口（同 history/listeners 判例）——
+                    // 裸抛落 handler 的 INTERNAL_ERROR 固定文案后，调用方连
+                    // NAMESPACE_NOT_VISIBLE / DATA_PLANE_TIMEOUT 都分辨不出
+                    throw configCenterFailureToRpc(ex);
+                }
             }
             if ("get-config".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
@@ -632,8 +643,15 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // 2026-11-21：回执补 md5（publish-config 乐观锁的取码通道）——对**本 key
                 // 实际拿到的 content**（脱敏/截断后）计算，与 REST GET /config 的 ETag 头
                 // 同算法同值；受限档 md5 与远端原文必不等 → 发布恒冲突（fail-closed 是设计）。
-                return withContentMd5(maskedConfigContent(principal,
-                        configCenterService.getConfig(namespaceId, str(args, "group"), dataId)));
+                try {
+                    return withContentMd5(maskedConfigContent(principal,
+                            configCenterService.getConfig(namespaceId, str(args, "group"), dataId)));
+                } catch (InfrastructureConfigCenterException ex) {
+                    // 2026-11-21 波10 P1-1：CONFIG_NOT_FOUND 是取码通道的语义成员
+                    //（取不到 md5 就没有后续 publish/delete），裸抛会把它淹进
+                    // INTERNAL_ERROR 固定文案——收口保稳定码
+                    throw configCenterFailureToRpc(ex);
+                }
             }
             if ("get-configs".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
@@ -682,6 +700,47 @@ public class McpToolInvoker implements McpToolDispatcher {
                 receipt.put("publishedAtEpochMs", Long.valueOf(published.getPublishedAtEpochMs()));
                 return receipt;
             }
+            if ("delete-config".equals(action)) {
+                /*
+                 * 2026-11-21 波10 DELETE 链：删除一份配置。门禁四道与 publish-config
+                 * 完全镜像：allow-write（key 总闸）+ infra:config:write（域权限，view 已由
+                 * 分支共性把住）+ per-key ns 作用域 + confirm=true。生产拒删由服务层承担
+                 * （独立开关 allow-delete-production，与 allow-publish-production 分开）。
+                 *
+                 * expectedMd5 在 MCP 面**必传**（REST 面可空）：REST 的空=无锁删除是
+                 * UI 流程里「用户看着原文点删除」的明知而为；模型调用没有这个语境——
+                 * 漏传这一道就等于允许模型盲删任意版本（调用方看不到的并发修改会一起
+                 * 被删掉）。取码通道与 publish 同源：get-config/get-configs 回执的 md5。
+                 * DELETE_CONFLICT → -32603 如实带码（语义=重取 md5 再试或放弃）。
+                 */
+                requireWrite(principal);
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                requirePermission(principal, CONFIG_CENTER_WRITE);
+                String namespaceId = requireText(args, "namespaceId");
+                String dataId = requireText(args, "dataId");
+                String expectedMd5 = requireText(args, "expectedMd5");
+                requireConfigNamespaceAllowed(principal, namespaceId);
+                requireConfirm(args);
+                InfrastructureConfigDeleteRequest request = new InfrastructureConfigDeleteRequest();
+                request.setNamespaceId(namespaceId);
+                request.setGroup(str(args, "group"));
+                request.setDataId(dataId);
+                request.setExpectedMd5(expectedMd5);
+                InfrastructureConfigDeleteResult deleted;
+                try {
+                    deleted = configCenterService.deleteConfig(request);
+                } catch (InfrastructureConfigCenterException ex) {
+                    throw deleteFailureToRpc(ex);
+                }
+                // R143：全分支 Map。回执只回坐标 + 被删内容 md5 + 服务端时刻。
+                Map<String, Object> receipt = new LinkedHashMap<String, Object>();
+                receipt.put("namespaceId", deleted.getNamespaceId());
+                receipt.put("group", deleted.getGroup());
+                receipt.put("dataId", deleted.getDataId());
+                receipt.put("deletedMd5", deleted.getDeletedMd5());
+                receipt.put("deletedAtEpochMs", Long.valueOf(deleted.getDeletedAtEpochMs()));
+                return receipt;
+            }
             if ("diff".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 String leftNamespaceId = str(args, "leftNamespaceId");
@@ -703,11 +762,17 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // 2026-11-20 G1：diff 的行文本（left/right）是内容出参，与 get-config 同一条封堵线。
                 // 2026-11-21 R149：ignoreWhitespace/ignoreComments 可选 boolean（缺省 false）——
                 // 排障时过滤注释/缩进漂移；语义边界见 ConfigDiffEngine#diff 的 javadoc。
-                return maskedDiff(principal, configCenterService.diffConfig(leftNamespaceId,
-                        str(args, "leftGroup"), leftDataId, rightNamespaceId,
-                        str(args, "rightGroup"), str(args, "rightDataId"),
-                        bool(args, "ignoreWhitespace", false),
-                        bool(args, "ignoreComments", false)));
+                try {
+                    return maskedDiff(principal, configCenterService.diffConfig(leftNamespaceId,
+                            str(args, "leftGroup"), leftDataId, rightNamespaceId,
+                            str(args, "rightGroup"), str(args, "rightDataId"),
+                            bool(args, "ignoreWhitespace", false),
+                            bool(args, "ignoreComments", false)));
+                } catch (InfrastructureConfigCenterException ex) {
+                    // 2026-11-21 波10 P1-1：同 list-configs/get-config 判例——读动作
+                    // 域异常收口保稳定码（NAMESPACE_NOT_VISIBLE / DATA_PLANE_TIMEOUT 等）
+                    throw configCenterFailureToRpc(ex);
+                }
             }
             if ("diff-group".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
@@ -2037,24 +2102,58 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 不是要上报的事故）；其余（DATA_PLANE_TIMEOUT 等）→ -32603 带域码名。
      */
     private static McpException publishFailureToRpc(InfrastructureConfigCenterException ex) {
+        // 2026-11-21 波10 R182：不再拼 ex.getMessage()——双参构造（translate 包 cause）的
+        // message 曾带 Nacos SDK 原文（serverAddr/user 坐标）；异常收口后 message=code，
+        // 这里只透 code+固定文案，原文留服务端日志（cause 在异常链上，打堆栈即见）。
         if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN) {
             // 2026-11-21 用户红线：public 共享命名空间无条件禁写（无开关可放行）。
             // 照 PRODUCTION_PUBLISH_FORBIDDEN 范式 → -32003 forbidden（策略拒绝），
             // 对 agent 的含义=「换非 public 命名空间或走人工流程」，不是参数错。
-            return McpException.forbidden(ex.getCode() + "：" + ex.getMessage()
+            return McpException.forbidden(ex.getCode()
                     + "（public 是共享命名空间，严禁写入；无任何开关可放行——"
                     + "请改在业务命名空间发布，或走数据面人工流程）");
         }
         if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN) {
-            return McpException.forbidden(ex.getCode() + "：" + ex.getMessage()
+            return McpException.forbidden(ex.getCode()
                     + "（生产命名空间默认拒发；MCP 面与 REST /config-center/publish 同一条服务层链，"
                     + "infrastructure.config-center.allow-publish-production 由宿主运维决策）");
         }
         if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT) {
-            return McpException.internal(ex.getCode() + "：" + ex.getMessage()
+            return McpException.internal(ex.getCode()
                     + "——远端内容已被他人修改，请重新 get-config 取新 md5 作 baseMd5 再试（不是事故，重试可自愈）");
         }
-        return McpException.internal("数据面错误 " + ex.getCode() + "：" + ex.getMessage());
+        return McpException.internal("数据面错误 " + ex.getCode() + "：" + ex.getSafeMessage());
+    }
+
+    /**
+     * delete-config 的服务层异常 → JSON-RPC 错误（2026-11-21 波10 DELETE 链，判例与
+     * {@link #publishFailureToRpc} 逐条镜像）：PUBLIC_WRITE_FORBIDDEN /
+     * PRODUCTION_DELETE_FORBIDDEN（REST 403）是策略拒绝 → -32003 forbidden（对 agent 的
+     * 含义=「换命名空间或走人工流程」）；DELETE_CONFLICT（REST 409）是乐观锁冲突 →
+     * -32603 家族如实带码（语义=「重新 get-config 取新 md5 再试或放弃」，不是事故）；
+     * 其余（DELETE_REJECTED / DATA_PLANE_TIMEOUT 等）→ -32603 带域码名。
+     */
+    private static McpException deleteFailureToRpc(InfrastructureConfigCenterException ex) {
+        // 2026-11-21 波10 P2-1：不再拼 ex.getMessage()——异常收口后 message==code，
+        // 拼上会呈「DELETE_CONFLICT：DELETE_CONFLICT——…」code 重复两遍；对齐
+        // publishFailureToRpc 形态只拼 code+固定文案（原文留服务端日志，见异常链 cause）
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode()
+                    + "（public 是共享命名空间，删除就是写入、严禁；无任何开关可放行——"
+                    + "请改在业务命名空间操作，或走数据面人工流程）");
+        }
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PRODUCTION_DELETE_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode()
+                    + "（生产命名空间默认拒删；MCP 面与 REST /config-center/delete 同一条服务层链，"
+                    + "infrastructure.config-center.allow-delete-production 由宿主运维决策——"
+                    + "与发布开关刻意分开：删除恢复只能去数据面控制台捞 history）");
+        }
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.DELETE_CONFLICT) {
+            return McpException.internal(ex.getCode()
+                    + "——想删的版本已被他人修改，请重新 get-config 取新 md5 作 expectedMd5 再试"
+                    + "（或放弃删除；不是事故，重试可自愈）");
+        }
+        return McpException.internal("数据面错误 " + ex.getCode() + "：" + ex.getSafeMessage());
     }
 
     /**
@@ -2389,8 +2488,15 @@ public class McpToolInvoker implements McpToolDispatcher {
                     + "，实际收到 " + pageSize);
         }
 
-        ConfigContentSearchResult searched = ConfigContentSearcher.search(
-                configCenterService, keyword, namespaceId, group);
+        ConfigContentSearchResult searched;
+        try {
+            searched = ConfigContentSearcher.search(
+                    configCenterService, keyword, namespaceId, group);
+        } catch (InfrastructureConfigCenterException ex) {
+            // 2026-11-21 波10 P1-1：searcher 只吞单份 getConfig 的失败（落 errors 短码），
+            // listNamespaces/listConfigs 的域异常在 try 外裸抛——同样收口保稳定码
+            throw configCenterFailureToRpc(ex);
+        }
         List<ConfigContentSearchResult.Match> all = searched.getMatches();
         List<Map<String, Object>> hits = new ArrayList<Map<String, Object>>(
                 Math.min(pageSize, all.size()));
@@ -2473,7 +2579,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                         InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE.getCode());
                 return unavailable;
             }
-            throw ex;
+            // 2026-11-21 波10 R182：不原样上抛——域异常落 handler 会以 INTERNAL_ERROR 拼
+            // message（曾含 Nacos 原文坐标）；这里翻译成 -32603 带 stable code，原文留服务端日志
+            throw configCenterFailureToRpc(ex);
         }
     }
 
@@ -2501,8 +2609,23 @@ public class McpToolInvoker implements McpToolDispatcher {
                         InfrastructureConfigCenterErrorCode.LISTENER_NOT_AVAILABLE.getCode());
                 return unavailable;
             }
-            throw ex;
+            // 2026-11-21 波10 R182：同 list-history 判例——翻译成带 stable code 的
+            // JSON-RPC 错误，数据面原文绝不透 MCP 面
+            throw configCenterFailureToRpc(ex);
         }
+    }
+
+    /**
+     * 配置域异常的兜底翻译（2026-11-21 波10 R182）：MCP 面只透 code+固定文案。
+     *
+     * <p>服务层 {@code translate} 包住数据面异常构造域异常时，cause（Nacos SDK 报文，
+     * 常带 serverAddr/user 坐标）保留在异常链上供服务端日志对账；本翻译只取稳定码
+     * （对照 catalog 面 {@code catalogToRpc} 兜底分支 {@code code.getSafeMessage()} 先例）。
+     * 错误码保持 -32603（翻译前的落点就是 handler 的 INTERNAL_ERROR 家族，语义不变）。</p>
+     */
+    private static McpException configCenterFailureToRpc(InfrastructureConfigCenterException ex) {
+        return McpException.internal(ex.getCode() + "：配置中心读取失败（稳定码见前；"
+                + "报文原文留服务端日志，不透 MCP 面）");
     }
 
     /** 必填非空字符串参数：缺失/空白同 -32602（与 get-config 的手写检查同一语义，收敛成一个 helper）。 */
@@ -2550,8 +2673,13 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 而非报错：integer() 已对非整数 fail-fast，剩下的只是调优——pageSize=500 收敛
      * 成 200、pageNum=0 收敛成 1，比拒掉整次调用更符合「格式严格、边界宽容」的分工
      * （与 config_center list-configs 的 pageSize 上限同款）。</p>
+     *
+     * <p>2026-11-21 波10 R181：出参 records 逐行过 {@link #scopedPlatformLink} 四档裁剪
+     * （meta/endpoint 档 account=null）——计数/过滤/排序按未裁剪原行进行，裁剪只作用于
+     * 出参字段（total 与命中集不受口径影响，与连接面「裁凭据坐标不裁目录可见性」同判例）。</p>
      */
-    private PageResult<InfrastructurePlatformLinkVO> platformLinkPage(Map<String, Object> args) {
+    private PageResult<InfrastructurePlatformLinkVO> platformLinkPage(
+            McpPrincipal principal, Map<String, Object> args) {
         final String sortBy = str(args, "sortBy");
         if (sortBy != null) {
             requireChoice("sortBy", sortBy, PLATFORM_LINK_SORT_BY_VALUES);
@@ -2598,11 +2726,39 @@ public class McpToolInvoker implements McpToolDispatcher {
         if (from >= matched.size()) {
             records = Collections.emptyList();
         } else {
-            records = new ArrayList<InfrastructurePlatformLinkVO>(matched.subList((int) from,
-                    (int) Math.min(from + pageSize, matched.size())));
+            List<InfrastructurePlatformLinkVO> page = matched.subList((int) from,
+                    (int) Math.min(from + pageSize, matched.size()));
+            records = new ArrayList<InfrastructurePlatformLinkVO>(page.size());
+            for (InfrastructurePlatformLinkVO row : page) {
+                records.add(scopedPlatformLink(principal, row));
+            }
         }
         // totalReliable 恒 true（PageResult 默认）：内存里拿到的是全量行，计数不是估算。
         return new PageResult<InfrastructurePlatformLinkVO>(matched.size(), records);
+    }
+
+    /**
+     * platform_links 出参按调用方凭据口径裁剪 account（2026-11-21 波10 R181，MCP 出参专用）。
+     *
+     * <p>背景：连接面（endpointSummary/principalSummary）早已按四档裁剪，但平台链接的
+     * account 原样出参——meta/endpoint 档的 key 也能读到链接账号，用户口径
+     * 「最多能查到连接串/账号」的天花板被绕过。裁剪规则与 {@link McpCredentialScope}
+     * 同构：account 即 principal 坐标，按 {@code revealsPrincipal()} 判定——
+     * full/endpoint-account 保留（endpoint-account 正是「最多到账号」的口径语义）、
+     * endpoint/meta 置 null；url 四档保留（类比 console-link 仅 view 可见：入口坐标
+     * 不是凭据）；hasSecret 布尔位恒在（布尔非凭据，「有没有配密钥」是运维事实）。
+     * full 档零变化：原样返回同一实例（默认档零复制，与 McpCredentialScope.applyTo 同取舍）。
+     * REST 面不裁（与连接面同判例：口径只作用于 MCP 出参）。</p>
+     */
+    private static InfrastructurePlatformLinkVO scopedPlatformLink(
+            McpPrincipal principal, InfrastructurePlatformLinkVO row) {
+        if (row == null || principal.getCredentialPolicy().getCredentialScope().revealsPrincipal()) {
+            return row;
+        }
+        return new InfrastructurePlatformLinkVO(row.getId(), row.getPlatformGroup(),
+                row.getLinkName(), row.getEnvironment(), row.getUrl(), null,
+                row.isHasSecret(), row.getRemark(), row.getSortNo(),
+                row.getUpdatedBy(), row.getUpdatedAt());
     }
 
     /** keyword 命中：linkName/platformGroup/url 三路子串、大小写不敏感；空/空白＝不过滤。 */
@@ -3014,10 +3170,16 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-20：监听者查询（坐标三件全必填——「改了配置哪些实例还没收到」的排障入口）。
         registerKnownArguments(known, "infra_config_center.list-listeners",
                 "namespaceId", "group", "dataId");
-        // 2026-11-21 配置写路径：发布一份配置全文（唯一写动作；坐标三件+全文+乐观锁码+确认，
+        // 2026-11-21 配置写路径：发布一份配置全文（坐标三件+全文+乐观锁码+确认，
         // group 可空=public 分组，与 REST POST /config-center/publish 的 body 字段同名同义）。
         registerKnownArguments(known, "infra_config_center.publish-config",
                 "namespaceId", "group", "dataId", "content", "baseMd5", "confirm");
+        // 2026-11-21 波10 DELETE 链：删除一份配置（坐标三件+乐观锁码+确认；expectedMd5
+        // 在 MCP 面必传防误删——REST 面可空，见 invoker 分支注释；与 REST POST
+        // /config-center/delete 的 body 字段同名同义。content 一概不收：删除没有内容语义，
+        // 混进来说明调用端拼错了动作——fail-closed 拦下）。
+        registerKnownArguments(known, "infra_config_center.delete-config",
+                "namespaceId", "group", "dataId", "expectedMd5", "confirm");
         registerKnownArguments(known, "infra_session.session");
         // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",

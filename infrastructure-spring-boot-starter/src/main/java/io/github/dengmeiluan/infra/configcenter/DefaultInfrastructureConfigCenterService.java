@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.configcenter;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSafeText;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.config.InfrastructureConfigCenterProperties;
@@ -9,6 +10,7 @@ import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.model.MseNamespace;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
@@ -532,7 +534,7 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             // （不含任何凭据），再按原语义翻译。
             log.warn("[ConfigCenter] 数据面调用失败 instance={} namespace={} group={} domain={} ex={}: {}",
                     ref.instanceId, ref.namespaceId, group, ref.domain,
-                    ex.getClass().getName(), ex.getMessage());
+                    ex.getClass().getName(), InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
             throw translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
         }
     }
@@ -755,7 +757,7 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         } catch (RuntimeException ex) {
             log.warn("[ConfigCenter] 历史列表数据面调用失败 instance={} namespace={} ex={}: {}",
                     ref.instanceId, ref.namespaceId,
-                    ex.getClass().getName(), ex.getMessage());
+                    ex.getClass().getName(), InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
             throw translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
         }
         List<InfrastructureConfigHistoryVO.HistoryItemVO> records =
@@ -810,7 +812,7 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         } catch (RuntimeException ex) {
             log.warn("[ConfigCenter] 历史原文数据面调用失败 instance={} namespace={} ex={}: {}",
                     ref.instanceId, ref.namespaceId,
-                    ex.getClass().getName(), ex.getMessage());
+                    ex.getClass().getName(), InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
             throw translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
         }
         if (content == null) {
@@ -866,7 +868,7 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         } catch (RuntimeException ex) {
             log.warn("[ConfigCenter] 监听者查询数据面调用失败 instance={} namespace={} ex={}: {}",
                     ref.instanceId, ref.namespaceId,
-                    ex.getClass().getName(), ex.getMessage());
+                    ex.getClass().getName(), InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
             throw translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
         }
         return new InfrastructureConfigListenersVO(
@@ -973,7 +975,8 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                 if (translated.getErrorCode()
                         != InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND) {
                     log.warn("[ConfigCenter] 新建预读失败（非「不存在」）instance={} namespace={} ex={}: {}",
-                            ref.instanceId, ref.namespaceId, ex.getClass().getName(), ex.getMessage());
+                            ref.instanceId, ref.namespaceId, ex.getClass().getName(),
+                            InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
                     auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
                             translated.getCode());
                     throw translated;
@@ -997,7 +1000,8 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                         resolvedGroup, request.getDataId());
             } catch (RuntimeException ex) {
                 log.warn("[ConfigCenter] 发布前取远端原文失败 instance={} namespace={} ex={}: {}",
-                        ref.instanceId, ref.namespaceId, ex.getClass().getName(), ex.getMessage());
+                        ref.instanceId, ref.namespaceId, ex.getClass().getName(),
+                        InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
                 throw translate(ex, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
             }
             if (current == null) {
@@ -1027,7 +1031,8 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             throw ex;
         } catch (RuntimeException ex) {
             log.warn("[ConfigCenter] 发布数据面调用失败 instance={} namespace={} ex={}: {}",
-                    ref.instanceId, ref.namespaceId, ex.getClass().getName(), ex.getMessage());
+                    ref.instanceId, ref.namespaceId, ex.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
             InfrastructureConfigCenterException translated =
                     translate(ex, InfrastructureConfigCenterErrorCode.PUBLISH_REJECTED);
             auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
@@ -1041,6 +1046,159 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(),
                 publishedMd5, true, null);
         return result;
+    }
+
+    // ── 配置删除（2026-11-21 波10 DELETE 链；守卫链镜像 publish，乐观锁=先重读+比对）──
+
+    @Override
+    public InfrastructureConfigDeleteResult deleteConfig(InfrastructureConfigDeleteRequest request) {
+        // public 红线第一道（判例同 publish：删除就是写入，共享命名空间红线一体，
+        // 无任何开关可放行——allow-delete-production 打开也只放行「生产其他命名空间」）
+        if (request != null && isPublicNamespace(request.getNamespaceId(), null)) {
+            auditDelete(request.getNamespaceId(),
+                    isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup(),
+                    request.getDataId(), null, false,
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN);
+        }
+        // 必填守卫：expectedMd5 允许空（无锁删除是契约内的明知而为），坐标不行
+        if (request == null
+                || isBlank(request.getNamespaceId())
+                || isBlank(request.getDataId())) {
+            throw new BizException("delete 请求缺少必填字段（namespaceId/dataId）");
+        }
+        NamespaceRef ref = requireVisibleNamespace(request.getNamespaceId());
+        // public 红线第二道（显示名形态）
+        if (isPublicNamespace(ref.namespaceId, ref.namespaceName)) {
+            auditDelete(ref.namespaceId,
+                    isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup(),
+                    request.getDataId(), null, false,
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN);
+        }
+        String resolvedGroup = isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup();
+        if (!groupVisible(resolvedGroup)) {
+            // 可见性开关必须同时管住「删」（与列表/原文/历史/监听/发布同判例）
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        if (isProductionEnvironment(ref.environment) && !properties.isAllowDeleteProduction()) {
+            // 生产默认拒删（fail-closed，独立开关——与 allow-publish-production 刻意分开：
+            // 发布误操作可回滚、删除恢复只能去数据面控制台捞 history，风险不同级）
+            auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(), null, false,
+                    InfrastructureConfigCenterErrorCode.PRODUCTION_DELETE_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PRODUCTION_DELETE_FORBIDDEN);
+        }
+        /*
+         * 乐观锁（Nacos v1 DELETE 无 casMd5 → service 层模拟）：先重读远端原文。
+         * 预读读不到 → 如实 CONFIG_NOT_FOUND（不幂等成功：静默「删成功」会把「坐标写错」
+         * 藏成「已清理」）。expectedMd5 与远端当前 MD5 比对（引号归一同 publish 判例：
+         * ETag 取码通道原样回传 "hex" 形态），不等 → DELETE_CONFLICT，绝不盲删新版本。
+         *
+         * TOCTOU 窗口（诚实标注）：比对与删除之间远端被并发修改时，删掉的是「别人的
+         * 新版本」——协议层无条件删除参数，闭合不了；expectedMd5 比对缩小窗口 +
+         * 删后回读兜底事后发现（见下）。无锁删除（expectedMd5 空）= 调用方自担该窗口。
+         */
+        String current;
+        try {
+            current = dataPlaneClient.readConfig(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, request.getDataId());
+        } catch (RuntimeException ex) {
+            InfrastructureConfigCenterException translated =
+                    translate(ex, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+            if (translated.getErrorCode() != InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND) {
+                log.warn("[ConfigCenter] 删除前预读失败（非「不存在」）instance={} namespace={} ex={}: {}",
+                        ref.instanceId, ref.namespaceId, ex.getClass().getName(),
+                        InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+                auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(), null,
+                        false, translated.getCode());
+                throw translated;
+            }
+            // 读不到 = 远端无此配置：没有可删的东西，如实告知（见上）
+            auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(), null,
+                    false, translated.getCode());
+            throw translated;
+        }
+        if (current == null) {
+            auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(), null, false,
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        String currentMd5 = md5Hex(current);
+        if (!isBlank(request.getExpectedMd5())) {
+            String expectedMd5 = stripPairedQuotes(request.getExpectedMd5().trim());
+            if (!currentMd5.equalsIgnoreCase(expectedMd5)) {
+                // 想删的版本已被别人改：刷新后重试（或放弃），语义同 PUBLISH_CONFLICT，
+                // 分码只为审计流水里 opType=DELETE 不配 PUBLISH 前缀的码。
+                // 注：maskProductionSecrets=true 时 GET 的 md5 基于打码内容，expectedMd5
+                // 与远端原文必不等 → 这里恒冲突（fail-closed 是设计，publish 同款）
+                auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(), null, false,
+                        InfrastructureConfigCenterErrorCode.DELETE_CONFLICT.getCode());
+                throw new InfrastructureConfigCenterException(
+                        InfrastructureConfigCenterErrorCode.DELETE_CONFLICT);
+            }
+        }
+        try {
+            dataPlaneClient.deleteConfig(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, request.getDataId());
+        } catch (InfrastructureConfigCenterException ex) {
+            auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(), null, false, ex.getCode());
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 删除数据面调用失败 instance={} namespace={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId, ex.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            InfrastructureConfigCenterException translated =
+                    translate(ex, InfrastructureConfigCenterErrorCode.DELETE_REJECTED);
+            auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(), null,
+                    false, translated.getCode());
+            throw translated;
+        }
+        /*
+         * 删后回读 404 校验兜底：回读仍拿得到内容 = 没删掉（或并发被重发）——
+         * DELETE_REJECTED，绝不报成功（「没删掉」被读成「删掉了」是事故）。
+         * 判例说明：回读时被人重新 publish 也会走到这里被误报失败——方向是 fail-closed
+         * （宁可误报失败让人复核，不假成功），与 publish 链「生产打码恒冲突」同哲学。
+         */
+        String reread;
+        try {
+            reread = dataPlaneClient.readConfig(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, request.getDataId());
+        } catch (RuntimeException ex) {
+            // 回读写成「读不到」：数据面删除后对不存在的配置回 404/非 2xx，
+            // 客户端把它翻译成 CONFIG_NOT_FOUND 类异常——这正是「删掉了」的预期形态
+            reread = null;
+        }
+        if (reread != null) {
+            auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(), null, false,
+                    InfrastructureConfigCenterErrorCode.DELETE_REJECTED.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.DELETE_REJECTED);
+        }
+        InfrastructureConfigDeleteResult result = new InfrastructureConfigDeleteResult(
+                ref.namespaceId, resolvedGroup, request.getDataId(),
+                currentMd5, System.currentTimeMillis());
+        // 成功审计带被删内容 MD5：事后对账「删掉的是哪个版本」的第一手事实
+        auditDelete(ref.namespaceId, resolvedGroup, request.getDataId(),
+                currentMd5, true, null);
+        return result;
+    }
+
+    /** 删除内部审计（opType=DELETE；成功带被删内容 MD5 摘要，原文绝不进账）。 */
+    private void auditDelete(
+            String namespaceId, String group, String dataId, String contentMd5,
+            boolean success, String reasonCode) {
+        if (publishAudit != null) {
+            publishAudit.recordPublish(namespaceId, group, dataId, contentMd5,
+                    success, reasonCode, InfrastructureConfigPublishAuditService.OP_TYPE_DELETE);
+        }
     }
 
     /**

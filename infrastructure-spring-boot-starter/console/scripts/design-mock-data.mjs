@@ -510,6 +510,17 @@ export function resourceDetailMock(resourceKey) {
       environments,
     }],
     locations,
+    // 波10 终审守卫锚：relatedConnections 三态都要在预览站可演示——REDIS 组恒 null
+    //（模拟旧宿主没回这字段：反查不可得，整节不渲染，不冒充「无连接」）；MILVUS 组
+    // 恒 []（连接明明存在却返回空：演示「查过了确实没有」，显示「无关联连接」）；
+    // 其余映射同 productType 连接（有值出按钮，点击跳连接中心 keyword 检索）。
+    relatedConnections: group.productType === 'REDIS' ? null
+      : group.productType === 'MILVUS' ? []
+      : ALL_CONNECTIONS.filter((conn) => conn.productType === group.productType).slice(0, 3).map((conn) => ({
+        id: conn.connectionId,
+        name: conn.displayName,
+        provider: conn.providerType,
+      })),
     scanStates: [
       {
         sourceKey: 'a'.repeat(64),
@@ -663,6 +674,34 @@ const CONFIG_ENTRIES = {
 
 export function configEntriesMock(namespaceId) {
   return CONFIG_ENTRIES[namespaceId] || [];
+}
+
+/**
+ * 受控删除（2026-11-21 波10 W-F3，flat-preview 的 POST /config-center/delete 消费）：
+ * 真删内存态并回后端契约回执（namespaceId/group/dataId/deletedMd5/deletedAtEpochMs）。
+ * 删不到返回 null（调用方按 CONFIG_NOT_FOUND / 404 回）——与后端「该配置已不存在」
+ * 分支同语义，预览站可演示「已被他人删除」路径。deletedMd5 是 dataId 确定性伪指纹
+ * （mock 内容不真算 md5，形态对即可——configContentMock 合成内容同精神）。
+ */
+export function deleteConfigEntryMock(namespaceId, group, dataId) {
+  const rows = CONFIG_ENTRIES[namespaceId];
+  if (!Array.isArray(rows) || !dataId) return null;
+  // 2026-11-21 终审 P2：group 精确匹配——此前 `!group ||` 把「不传组」当跨组通配，
+  // 同名 dataId 会删错组（真实后端按坐标三元组定位，public 分组是空串形态，绝不是通配）。
+  const index = rows.findIndex((item) => item.dataId === dataId && item.group === (group ?? ''));
+  if (index < 0) return null;
+  const [removed] = rows.splice(index, 1);
+  let hash = 0;
+  for (const ch of `${namespaceId}/${removed.group}/${dataId}`) {
+    hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  }
+  return {
+    namespaceId,
+    group: removed.group,
+    dataId,
+    deletedMd5: hash.toString(16).padStart(8, '0').repeat(4),
+    deletedAtEpochMs: Date.now(),
+  };
 }
 
 /**

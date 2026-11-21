@@ -41,9 +41,12 @@ test('W16-1：xns 行点击链补 setXnsMode(false)——病根是主列表 hidd
 // 同日 R168：public 之外补生产档置灰——与页头「新建配置」按钮同一判据（红线不容
 // 两种入口强度），tooltip 走「默认禁止+联系管理员开启」诚实口径（开关真值前端
 // 取不到，置灰是预判非终审）。
-test('W16-2：配置行右键菜单八项（编辑内容[public/生产 置灰] / 复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索 / 全环境查此 / 用 MCP 查询）', () => {
+// 同日波10 W-F3：八→九项：+「删除配置」（danger 红档；受控删除 POST /delete 契约
+// W-J1）——置灰判据与「编辑内容」同款两处互指，差异只在开关名（删除的独立开关
+// allow-delete-production）与动作语义（不可逆）。
+test('W16-2：配置行右键菜单九项（编辑内容[public/生产 置灰] / 删除配置[danger+同款置灰] / 复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索 / 全环境查此 / 用 MCP 查询）', () => {
   // 七个纯文本 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足；
-  // 「编辑内容」是 JSX label 单独锁，不进这个循环）
+  // 「编辑内容」「删除配置」是 JSX label 单独锁，不进这个循环）
   for (const label of ['复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID', '在资源中心检索此 Data ID', '全环境查此 Data ID', '用 MCP 查询']) {
     assert.equal(
       (page.match(new RegExp(`label: '${label}'`, 'g')) ?? []).length,
@@ -55,9 +58,11 @@ test('W16-2：配置行右键菜单八项（编辑内容[public/生产 置灰] /
   // 2026-11-21 波9 W-F2b：菜单加「以此为蓝本 → 其它环境新建」子菜单（edit-content
   // 与 copy-dataid 之间，~1.3k 字符），copy-dataid 锚点相对 trigger 后移——窗口
   // 前移量 1400→2600 适配菜单变长，断言集与语义零变化（后窗 3000 仍覆盖 onClick 链尾）。
+  // 同日波10 W-F3：「删除配置」再插在 edit-content 之后（~0.9k 字符）——前窗
+  // 2600→3600 适配，断言集与语义零变化。
   const at = page.indexOf(`{ key: 'copy-dataid', label: '复制 Data ID' },`);
   assert.ok(at > 0, '找不到配置行右键菜单块');
-  const slice = page.slice(at - 2600, at + 3000);
+  const slice = page.slice(at - 3600, at + 3000);
   assert.match(slice, /trigger=\{\['contextMenu'\]\}/, '行右键没有用 contextMenu 触发（左栏范式）');
   // 三段坐标走 configHitPath（与内容抽屉「复制路径」同一语言，空 ns 兜底空串）
   assert.match(slice, /configHitPath\(\{\s*namespaceId: activeNamespaceId \?\? '',/, '坐标拼装没有走 configHitPath（同一语言）');
@@ -97,6 +102,24 @@ test('W16-2：配置行右键菜单八项（编辑内容[public/生产 置灰] /
   assert.match(slice, /disabled: activeNamespaceIsPublic \|\| activeNamespaceIsProduction,/, '「编辑内容」在 public/生产命名空间没有置灰（红线：与页头新建配置同一判据）');
   assert.match(page, /state\.permissions\.includes\('infra:config:write'\)/, '写权限判据不是 permissions.includes(infra:config:write)');
   assert.match(slice, /openEditConfig\(entry\)/, '「编辑内容」没有接 openEditConfig 打开动线');
+  // ①-b（2026-11-21 波10 W-F3）「删除配置」：权限门内 + danger 红档 + 红线置灰
+  //    与「编辑内容」同判据互指（allow-delete-production 独立开关的诚实口径）+
+  //    点击进确认弹窗（deleteTarget 快照），绝不是点了就删。
+  assert.match(
+    slice,
+    /\.\.\.\(canWriteConfig \? \[\{\s*key: 'delete-config',\s*danger: true,\s*label: <span title=\{activeNamespaceIsPublic/,
+    '「删除配置」没有挂在 canWriteConfig 权限门内（或丢了 danger 档/红线 tooltip）',
+  );
+  assert.match(
+    slice,
+    /: activeNamespaceIsProduction\s*\?\s*'生产命名空间默认禁止删除，如需删除请联系管理员开启 allow-delete-production 开关/,
+    '「删除配置」生产档 tooltip 必须指向删除的独立开关 allow-delete-production（与发布开关分立）',
+  );
+  assert.match(
+    slice,
+    /key === 'delete-config'\) \{\s*setDeleteTarget\(entry\);\s*setDeleteOpen\(true\);/,
+    '「删除配置」没有先过确认弹窗（setDeleteTarget/setDeleteOpen）——不可逆动作不允许点了就删',
+  );
   // ②「全环境查此 Data ID」（写侧闭环·单条多环境总览）：坐标进 envOverviewTarget
   assert.match(
     slice,

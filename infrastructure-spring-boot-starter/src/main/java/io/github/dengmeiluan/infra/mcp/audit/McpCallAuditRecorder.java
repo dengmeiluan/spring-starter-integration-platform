@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.mcp.audit;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureSafeText;
 import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
 import org.slf4j.Logger;
@@ -166,8 +167,13 @@ public class McpCallAuditRecorder {
 
     /**
      * 递归脱敏：Map 按键名判定（命中 → 整值 {@value #ARGS_MASK}，未命中 → 递归下钻），
-     * List 逐项递归，其余（String/Number/Boolean/null）原样。返回副本，不改调用方入参
-     * ——参数 Map 是 invoker 的执行输入，脱敏绝不能污染它。
+     * List 逐项递归；String 值追加**值形态兜底**（2026-11-21 波10 R182）——非敏感键名
+     * （live-search keyword / 统一搜索 q / redis-key-probe key 等）的值若呈凭据形态
+     * （用户把 {@code passwd=xxx} 当关键词传入），同样整值 {@value #ARGS_MASK}——判定复用
+     * {@link InfrastructureSafeText#isCredentialShaped}（单一事实源，与 G1 判例同构）。
+     * 键名+值形态双保险：键名命中永远整码（不看值），键名未命中但值呈形态同样整码。
+     * Number/Boolean/null 原样。返回副本，不改调用方入参——参数 Map 是 invoker 的执行
+     * 输入，脱敏绝不能污染它。
      */
     private static Object mask(Object value) {
         if (value instanceof Map) {
@@ -186,6 +192,10 @@ public class McpCallAuditRecorder {
                 copy.add(mask(item));
             }
             return copy;
+        }
+        if (value instanceof String
+                && InfrastructureSafeText.isCredentialShaped((String) value)) {
+            return ARGS_MASK;
         }
         return value;
     }

@@ -77,4 +77,20 @@ public interface RabbitMqCatalogDataPlane {
             String exchangeName) {
         return java.util.Collections.emptyList();
     }
+
+    /**
+     * 2026-11-21 波10 R183 RabbitMQ INSTANCE 面板：集群概览（read-only
+     * {@code GET /api/overview}，集群级端点无 vhost 段）。行键为白名单收窄子集
+     * （product_version/cluster_name/queue_total/messages/messages_ready/
+     * messages_unacknowledged/publish_rate/deliver_get_rate——嵌套节点拍平命名，
+     * 不透传整个 JSON，面板口径在实现侧一次收窄）。fail-closed：失败/响应不含
+     * 任何白名单键返回 null（调用方以「暂无集群概览」如实呈现，不编造）。
+     */
+    default java.util.Map<String, String> getOverview(
+            String managementBaseUri,
+            String username,
+            char[] password,
+            int timeoutSeconds) {
+        return null;
+    }
 }

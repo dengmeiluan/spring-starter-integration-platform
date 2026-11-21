@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.mapper;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshot;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshotRecord;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSourceState;
+import io.github.dengmeiluan.infra.entity.InfrastructureRelatedConnectionProjection;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDateTime;
@@ -42,6 +43,18 @@ public interface InfrastructureConnectionSnapshotMapper {
      */
     List<InfrastructureConnectionSnapshotRecord> selectPublishedRecordsByDataIds(
             @Param("dataIds") List<String> dataIds);
+
+    /**
+     * 2026-11-21 波10 R184 资源→连接反查：按 connection_source_key（=目录位置
+     * source_key，V14 计数同域键）批量取「引用这些源的连接」投影行
+     * （connection_id / displayName / provider_type）。一个 source 可对应多条连接
+     * （V14 判例），全部返回；displayName 提取失败回退 instance_name/data_id。
+     *
+     * <p><b>非空契约</b>：{@code sourceKeys} 必须非空（{@code in ()} 非法 SQL）。
+     * 调用侧为空时短路不查库。</p>
+     */
+    List<InfrastructureRelatedConnectionProjection> selectPublishedConnectionsBySourceKeys(
+            @Param("sourceKeys") List<String> sourceKeys);
 
     int updatePublishedRecordVerification(
             @Param("record") InfrastructureConnectionSnapshotRecord record);

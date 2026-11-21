@@ -63,7 +63,9 @@ test('W-F2b-4：两个主搜框 300px 死宽改弹性（220 保底 / 420 封顶�
 
 // ── ③ 对比默认环境推断统一 ─────────────────────────────────────────────────
 test('W-F2b-5：openDiff 默认右侧环境统一走 suggestRightNamespace（与 GroupDiffDrawer 同一推断）', () => {
-  assert.match(page, /import \{ suggestRightNamespace \} from '\.\.\/features\/config-center\/groupDiff';/, '缺 suggestRightNamespace 导入');
+  // 2026-11-21 波10 W-F3 随迁：import 行并入了 GROUP_DIFF_MAX_FILES（整组克隆消费
+  // 同一模块的截断常量），锁「从 groupDiff 导入且含 suggestRightNamespace」的宽松形态。
+  assert.match(page, /import \{[^}]*suggestRightNamespace[^}]*\} from '\.\.\/features\/config-center\/groupDiff';/, '缺 suggestRightNamespace 导入');
   const at = page.indexOf('const openDiff = useCallback');
   assert.ok(at > 0, '找不到 openDiff');
   const slice = page.slice(at, at + 900);

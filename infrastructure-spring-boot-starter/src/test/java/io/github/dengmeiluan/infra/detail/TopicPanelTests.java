@@ -528,6 +528,8 @@ public final class TopicPanelTests {
             Map<String, io.github.dengmeiluan.infra.core.KafkaTopicMetadata> topicMetadata =
                     Collections.emptyMap();
             int describeTopicMetadataCalls;
+            // 2026-11-21 波10 R183：describeCluster 集群元数据（broker 数/控制器/集群 ID）
+            Map<String, String> cluster = Collections.emptyMap();
 
             @Override
             public List<String> listTopics(
@@ -572,6 +574,14 @@ public final class TopicPanelTests {
                 this.groupArg = groupId;
                 this.maxPartitionsArg = maxPartitions;
                 return groupSnapshot;
+            }
+
+            @Override
+            public Map<String, String> describeClusterDetails(
+                    String bootstrapServers, String securityProtocol, String saslMechanism,
+                    String username, char[] password, int connectTimeoutSeconds,
+                    int operationTimeoutSeconds) {
+                return cluster;
             }
         }
 
@@ -848,6 +858,12 @@ public final class TopicPanelTests {
             metadata.put("payments",
                     new io.github.dengmeiluan.infra.core.KafkaTopicMetadata(6, 3));
             plane.topicMetadata = metadata;
+            // 2026-11-21 波10 R183：describeCluster 集群元数据（broker 数/控制器/集群 ID）
+            Map<String, String> cluster = new LinkedHashMap<>();
+            cluster.put("brokerCount", "3");
+            cluster.put("controllerId", "1");
+            cluster.put("clusterId", "kafka-cluster-uat");
+            plane.cluster = cluster;
             InfrastructureVerificationTarget instanceTarget =
                     InfrastructureVerificationTarget.builder()
                             .resourceKey("k").productType(InfrastructureProductType.KAFKA)
@@ -862,6 +878,9 @@ public final class TopicPanelTests {
             assertEquals(InfrastructureResourcePanelVO.SectionType.KV_TABLE, overview.getType());
             Map<String, String> kv = new LinkedHashMap<>();
             overview.getEntries().forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
+            assertEquals("3", kv.get("Broker 数"), "describeCluster 只读元数据（波10 缺口补齐）");
+            assertEquals("1", kv.get("控制器 ID"));
+            assertEquals("kafka-cluster-uat", kv.get("集群 ID"));
             assertEquals("3", kv.get("Topic 总数"));
             assertEquals("14", kv.get("分区总数"), "Σ 各 topic 分区数（8+6；traces 元数据缺如实 hint）");
             assertEquals("2", kv.get("消费组总数"));

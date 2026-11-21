@@ -131,4 +131,19 @@ public interface ElasticsearchCatalogDataPlane {
             String baseUri, String username, char[] password, int timeoutSeconds, String dataStream) {
         return java.util.Collections.emptyMap();
     }
+
+    /**
+     * 2026-11-21 波10 R183 ES 集群健康：read-only {@code GET /_cluster/health}
+     * （status/number_of_nodes/active_shards/cluster_name 四键）+ {@code GET /}
+     * （version.number 一键）两次轻量 GET。行键白名单收窄为
+     * status/numberOfNodes/activeShards/cluster_name/version 五键，不透传整个 JSON。
+     * fail-closed（2026-11-21 波10 P2-2 校准为实现的真实现行为）：
+     * _cluster/health 失败返回空 Map（status/节点数/分片数全部来自该请求——失败即
+     * 无集群级判定，调用方退回索引面汇聚或如实标注，不编造）；根端点（GET /）失败
+     * 只缺 version 键，其余四键照给——版本不是集群级判定的前提。
+     */
+    default java.util.Map<String, String> getClusterHealth(
+            String baseUri, String username, char[] password, int timeoutSeconds) {
+        return java.util.Collections.emptyMap();
+    }
 }

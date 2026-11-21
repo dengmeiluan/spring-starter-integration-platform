@@ -229,6 +229,9 @@ public final class McpAdminOverview {
      * 2026-11-21 加 publish-config（infra_config_center 的配置发布写动作，
      * 需 allow-write + infra:config:write + confirm=true）：漏标同理——
      * 「能改生产配置的入口」被显示成只读比多标严重。
+     * 2026-11-21 波10 加 delete-config（同工具的配置删除写动作，门禁同款 +
+     * expectedMd5 必传）：漏标比 publish-config 更严重——删除不可逆，
+     * 「能删生产配置的入口」被显示成只读是最危险的一种说谎。
      */
     static boolean isWriteAction(String action) {
         return "refresh".equals(action)
@@ -238,6 +241,7 @@ public final class McpAdminOverview {
                 || "delete".equals(action)
                 || "keys-rotate".equals(action)
                 || "keys-revoke".equals(action)
-                || "publish-config".equals(action);
+                || "publish-config".equals(action)
+                || "delete-config".equals(action);
     }
 }

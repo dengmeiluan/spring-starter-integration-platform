@@ -34,9 +34,9 @@ import java.util.Set;
  *
  * <p>2026-11-21 波9 W-J3 面板覆盖矩阵补缺：INSTANCE（集群级 KV）收编——topic 总数
  * （listTopics）/消费组总数（listConsumerGroups）/分区总数（describeTopicMetadata
- * 批量元数据求和）。broker 数是诚实缺口：数据面无现成 describeCluster 方法，按
- * 判例不新造重连接、不冒充（RabbitMQ INSTANCE 同判例不点亮，本家点亮是因为三个
- * 计数全是既有 scanner 数据面通道）。
+ * 批量元数据求和）。波10 R183：broker 数/控制器 ID/集群 ID 由 describeClusterDetails
+ * 补齐（describeCluster 只读元数据与 DescribeTopics 同安全级）——原 broker 数
+ * 诚实缺口（数据面无现成 describeCluster 方法）随之撤销。
  *
  * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（名称/状态/分区/
  * 位点/堆积），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
@@ -182,11 +182,12 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
     }
 
     /**
-     * 2026-11-21 波9 W-J3：Kafka INSTANCE 面板——集群级 KV。三个计数全部来自既有
-     * scanner 数据面（listTopics/listConsumerGroups/describeTopicMetadata 批量元数据
-     * 求和），不新造连接。broker 数是诚实缺口（数据面无 describeCluster 现成方法，
-     * 如实省略条目，不冒充）。fail-closed：面取不到对应键不发（空 topic 列表无法
-     * 区分「不可达」与「真空集群」，出 WARN 如实标注）。
+     * 2026-11-21 波9 W-J3：Kafka INSTANCE 面板——集群级 KV。topic/消费组/分区计数
+     * 来自既有 scanner 数据面（listTopics/listConsumerGroups/describeTopicMetadata
+     * 批量元数据求和）；broker 数/控制器/集群 ID 来自波10 R183 的
+     * describeClusterDetails（describeCluster 只读元数据，与 DescribeTopics 同
+     * 安全级，同一 Admin 会话语义）。fail-closed：面取不到对应键不发（空 topic
+     * 列表无法区分「不可达」与「真空集群」，出 WARN 如实标注）。
      */
     private InfrastructureResourcePanelVO instancePanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
@@ -230,7 +231,11 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                 List<String> groups = dataPlane.listConsumerGroups(bootstrap,
                         securityProtocol, saslMechanism, fields.get("username"), password,
                         connectTimeout, operationTimeout);
-                return buildInstance(target.getResourceName(), topics, topicMetadata, groups);
+                Map<String, String> cluster = dataPlane.describeClusterDetails(
+                        bootstrap, securityProtocol, saslMechanism,
+                        fields.get("username"), password, connectTimeout, operationTimeout);
+                return buildInstance(target.getResourceName(), topics, topicMetadata,
+                        groups, cluster);
             } finally {
                 Arrays.fill(password, '\0');
             }
@@ -241,10 +246,19 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
             String instance,
             List<String> topics,
             Map<String, KafkaTopicMetadata> topicMetadata,
-            List<String> groups) {
+            List<String> groups,
+            Map<String, String> cluster) {
         List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 "实例", instance, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        // 集群元数据（describeCluster：broker 数/控制器/集群 ID）——空 map 时缺条目不冒充
+        if (cluster != null && !cluster.isEmpty()) {
+            addClusterEntry(entries, "Broker 数", cluster.get("brokerCount"),
+                    "describeCluster 只读元数据");
+            addClusterEntry(entries, "控制器 ID", cluster.get("controllerId"),
+                    "controller 所在 broker（选举间隙可缺席）");
+            addClusterEntry(entries, "集群 ID", cluster.get("clusterId"), null);
+        }
         if (topics.isEmpty()) {
             entries.add(new InfrastructureResourcePanelVO.Entry(
                     "实时面", "暂无 topic 数据（集群不可达或无 topic）", null,
@@ -280,6 +294,17 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
         return new InfrastructureResourcePanelVO(
                 "KAFKA_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
                 Collections.unmodifiableList(sections));
+    }
+
+    /** describeCluster 元数据条目：值缺席整行不发（fail-closed，不冒充）。 */
+    private static void addClusterEntry(
+            List<InfrastructureResourcePanelVO.Entry> entries,
+            String label, String value, String hint) {
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                label, value, hint, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
     }
 
     private InfrastructureResourcePanelVO buildTopic(

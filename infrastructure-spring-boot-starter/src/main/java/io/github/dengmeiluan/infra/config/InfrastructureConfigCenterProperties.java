@@ -66,6 +66,16 @@ public class InfrastructureConfigCenterProperties {
      */
     private boolean allowPublishProduction = false;
 
+    /**
+     * 是否允许删除生产命名空间的配置（默认 **false**，2026-11-21 波10 DELETE 链）。
+     *
+     * <p><b>与 {@link #allowPublishProduction} 刻意分开</b>：发布是覆盖写（误发还能靠
+     * Nacos /history 回滚），删除是移除坐标本身（恢复只能去数据面控制台从历史里捞），
+     * 两者风险不同级——敢开发布不等于敢开删除。生产默认拒删（fail-closed），
+     * {@code PRODUCTION_DELETE_FORBIDDEN} 独立错误码，与本开关同名同义。
+     */
+    private boolean allowDeleteProduction = false;
+
     public void setNamespaces(List<Namespace> namespaces) {
         this.namespaces = namespaces == null
                 ? new ArrayList<Namespace>()

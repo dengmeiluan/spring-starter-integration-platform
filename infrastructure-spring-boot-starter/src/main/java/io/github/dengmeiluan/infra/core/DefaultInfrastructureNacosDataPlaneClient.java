@@ -427,6 +427,97 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
                 InfrastructureConfigCenterErrorCode.PUBLISH_REJECTED);
     }
 
+    // ── 配置删除语义（2026-11-21 波10 DELETE 链；DELETE 同一个 CONFIG_PATH）────────
+    // Nacos v1 DELETE 无 casMd5：乐观锁在 service 层（先重读 + MD5 比对，见契约注释）。
+    // 一切失败形态（false/非 2xx/形态不对）如实 DELETE_REJECTED——静默当成功会让
+    // 「没删掉」被读成「删掉了」。
+
+    @Override
+    public String deleteConfig(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId) {
+        validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
+        if (!safeCoordinate(dataId)) {
+            throw registrationInvalid();
+        }
+        URL url = requestUrl(CONFIG_PATH, serverAddress,
+                "dataId", dataId,
+                "group", group,
+                "tenant", namespaceId);
+        HttpURLConnection connection = null;
+        int statusCode = -1;
+        try {
+            connection = openSignedDelete(domain, url, namespaceId, group, dataId);
+            statusCode = connection.getResponseCode();
+            if (statusCode < 200 || statusCode >= 300) {
+                log.warn("Nacos data plane delete rejected "
+                        + "reasonCode=DELETE_REJECTED statusClass={} outcome={}",
+                        statusClass(statusCode), statusOutcome(statusCode));
+                throw deleteRejected();
+            }
+            requireContentLength(connection, MAX_CONFIG_RESPONSE_BYTES);
+            String body;
+            try (InputStream input = new BoundedInputStream(
+                    connection.getInputStream(), MAX_CONFIG_RESPONSE_BYTES)) {
+                body = decodeUtf8(readAll(input));
+            }
+            String verdict = body == null ? "" : body.trim();
+            if ("true".equals(verdict)) {
+                log.info("Nacos data plane delete completed statusClass={} outcome=OK",
+                        statusClass(statusCode));
+                return body;
+            }
+            // false 或既非 true 也非 false（网关落到登录页 HTML 等）：不猜成功
+            log.warn("Nacos data plane delete rejected "
+                    + "reasonCode=DELETE_REJECTED statusClass={} outcome={}",
+                    statusClass(statusCode),
+                    "false".equals(verdict) ? "REJECTED_BY_PLANE" : "INVALID_RESPONSE");
+            throw deleteRejected();
+        } catch (InfrastructureConfigCenterException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            if (statusCode >= 200 && statusCode < 300) {
+                log.warn("Nacos data plane delete rejected "
+                        + "reasonCode=DELETE_REJECTED statusClass=HTTP_2XX outcome=INVALID_RESPONSE");
+            }
+            throw deleteRejected();
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static InfrastructureConfigCenterException deleteRejected() {
+        return new InfrastructureConfigCenterException(
+                InfrastructureConfigCenterErrorCode.DELETE_REJECTED);
+    }
+
+    /**
+     * DELETE 形态的签名请求：坐标走 query（Nacos v1 DELETE 约定），签名链与 GET 完全
+     * 同一套（Spas 头 + RAM 插件）——只差 {@code setRequestMethod("DELETE")}。判例同
+     * {@link #openSignedPost}（为动词差异单独立方法，不折腾共用签名）。
+     */
+    private HttpURLConnection openSignedDelete(
+            AliyunCredentialDomain domain,
+            URL url, String namespaceId, String group, String dataId) throws Exception {
+        HttpURLConnection connection = connectionFactory.open(url, Proxy.NO_PROXY);
+        int timeoutMillis = timeoutMillis();
+        connection.setConnectTimeout(timeoutMillis);
+        connection.setReadTimeout(timeoutMillis);
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setDoOutput(false);
+        connection.setRequestMethod("DELETE");
+        connection.setRequestProperty("Accept", "application/json, text/plain");
+        applyAuthHeaders(domain, connection, namespaceId, group, dataId);
+        return connection;
+    }
+
     /** 浏览语义的解析：与 {@link #parseMetadata} 相同，但**不做** {@code isConnectionDataId} 过筛。 */
     private static String statusClass(int statusCode) {
         if (statusCode >= 200 && statusCode < 300) {

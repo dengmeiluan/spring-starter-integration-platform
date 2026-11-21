@@ -16,7 +16,7 @@
  * K4 子波3 未上线时不装数据，给空态或整区隐藏（沿列漏斗契约⑧口径）。
  */
 import React from 'react';
-import { Drawer, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Button, Drawer, Spin, Tag, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import EmptyState from '../../components/EmptyState';
 import EnvTag from '../../components/EnvTag';
@@ -24,6 +24,10 @@ import SemanticTag from '../../components/SemanticTag';
 import { scanBadgeDotClass } from './ScanStatusBadge';
 import { scanStatusPresentation } from './scanTimelineView';
 import { providerTypeLabel, resourceTypeLabel } from './resourceLocatorView';
+import { buildSourcesUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
+// 经 vite alias，'react-router' 即 shell/reactRouterShim——0 参调用工厂取导航闭包
+//（PlatformLinkCard 同款先例：闭包在调用时才触碰 window/history，模块加载无副作用）。
+import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim';
 import {
   type MatrixCellTone,
   type MemberHistogramBucket,
@@ -35,6 +39,8 @@ import type {
   AdoptionAuditVO,
   InstanceTypeMatrixVO,
 } from '../../api/infrastructure';
+
+const navigateInConsole = navigateConsoleRoute();
 
 /* ═══ ① 规模分布横条 ═══ */
 
@@ -101,9 +107,17 @@ export interface InstanceTypeMatrixDrawerProps {
   loading?: boolean;
   /** 点格回写主表资源类型筛选（页面层注入 updateFilter('resourceTypes', ...)）。 */
   onPickType: (resourceType: string) => void;
+  /**
+   * 双维点格（2026-11-21 波10 R187 矩阵下推）：实例名 + 资源类型两维一起交给页面
+   * （热力格本来就是 实例×类型 二维，「点格只下推类型」丢了行维度）。**接线方下批
+   * 补**：ResourceLocatorPage 归 W-F1 本批禁碰，接线形态同 onPickType 挂载点
+   * （updateFilter('instances'/'resourceTypes', …) 双筛 + hint + 关抽屉）。缺席时
+   * 降级 onPickType 单维——本刀之前的行为逐字不变（既有消费方零改动）。
+   */
+  onPickCell?: (instanceName: string, resourceType: string) => void;
 }
 
-export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPickType }: InstanceTypeMatrixDrawerProps) {
+export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPickType, onPickCell }: InstanceTypeMatrixDrawerProps) {
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.matrixDrawer.width.v1');
   const view = React.useMemo(() => pivotInstanceTypeMatrix(matrix?.cells), [matrix]);
   const maxCell = React.useMemo(
@@ -184,7 +198,12 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
                           className={`infra-health-grid-cell${tone === 'empty' ? ' is-empty' : ''}`}
                           style={tone === 'empty' ? undefined : MATRIX_TONE_STYLES[tone]}
                           aria-label={label}
-                          onClick={() => count > 0 && onPickType(type.resourceType)}
+                          onClick={() => {
+                            if (count <= 0) return;
+                            // 双维优先（R187）；接线方（ResourceLocatorPage，W-F1）下批补 onPickCell
+                            if (onPickCell) onPickCell(row.instanceName, type.resourceType);
+                            else onPickType(type.resourceType);
+                          }}
                         >
                           {count === 0 ? '·' : count.toLocaleString()}
                         </button>
@@ -338,6 +357,25 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
                         最近扫描 {new Date(orphan.lastScanAtEpochMs).toLocaleString()}
                       </Typography.Text>
                     ) : null}
+                    {/* 2026-11-21 波10 R187 板块打通·孤儿行→Sources：sourceKey/provider/env
+                        此前零出口（失联来源只能看不能管——去 Sources 重新扫描/修 SPI 得自己翻）。
+                        buildSourcesUrl 是全站唯一构造器（命令面板 SOURCE 深链同款消费），双轨跳转
+                        （postMessage 请门户切 tab + shim navigate 兜底）与面板深链同一形态；
+                        sourceKey 64 位 sha256 hex 天然过构造器的形状校验。按钮恒定行尾
+                        （marginLeft:auto），不随行内元数据多少漂移。 */}
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ marginLeft: 'auto', padding: 0 }}
+                      title={`在接入与规则页打开来源 ${orphan.sourceKey}`}
+                      onClick={() => {
+                        const url = buildSourcesUrl(orphan.sourceKey);
+                        postCrossModuleNavToHost(url);
+                        navigateInConsole(url);
+                      }}
+                    >
+                      去来源页
+                    </Button>
                   </div>
                 );
               })}

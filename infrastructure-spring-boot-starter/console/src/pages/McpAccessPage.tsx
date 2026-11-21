@@ -767,13 +767,16 @@ const clampAuditColWidth = (width: number) =>
 
 /*
  * 2026-11-20 W8：密钥表格视图两条 fr 轨可拖（同页第三处吃审计列宽语言）。
- * 七轨里只有 名称·前缀（轨1）与 最近使用（轨6）是 minmax(0, fr) 可压缩轨，
- * 其余五轨是定宽/auto 的操作列（72/88/44/52px + auto），不可压也无需拖。
- * 钳制界**复用**审计列的 60~420（列宽尺度同档，另写一套迟早漂移——键盘路径
- * 同守卫注释的裁决）；默认值 = 内容常见宽（名称列带前缀 160、时间戳列 120）。
- * 常量在模块层的原因同 AUDIT_COL_*（useCallback 依赖数组不吃每次重建的字面量）。
+ * 2026-11-21 R185 W-F1 刀6：2→4 轨——状态（72）与角色（88）两列从死宽改可拖
+ * （状态列还叠「临时口径」第二行 flag，72 常截；角色是 OPERATOR 等黑话 token，
+ * 拖宽看全）。数组顺序 = 拖柄挂轨顺序：名称·前缀/状态/角色/最近使用；长度从 2
+ * 变 4，旧 2 元载荷整组判废回默认（raw.length 校验兜底，无迁移必要——列宽记忆
+ * 丢失一次无感）。钳制界**复用**审计列的 60~420（列宽尺度同档，另写一套迟早
+ * 漂移——键盘路径同守卫注释的裁决）；默认值 = 内容常见宽（名称列带前缀 160、
+ * 时间戳列 120）。常量在模块层的原因同 AUDIT_COL_*（useCallback 依赖数组不吃
+ * 每次重建的字面量）。
  */
-const KEY_COL_DEFAULT_WIDTHS = [160, 120];
+const KEY_COL_DEFAULT_WIDTHS = [160, 72, 88, 120];
 
 /*
  * 2026-11-21 波8 M1：02 工具详情的两张三列表（动作策略/参数定义）列宽可拖——
@@ -1092,6 +1095,24 @@ export default function McpAccessPage() {
       window.localStorage.setItem(overviewSplitWidthPrefKey, String(overviewSplitWidth));
     } catch { /* 隐私模式：忽略 */ }
   }, [overviewSplitWidth]);
+  /*
+   * 2026-11-21 R185 W-F1 刀8：01 总览体检栏（第三硬分栏的右栏）可收起——矩阵卡
+   * 宽度吃紧时用户只想看矩阵，体检栏整栏让位。照 railCollapsed 键模式（'1'/'0'
+   * 记忆）；收起只动 grid 轨道与渲染分支，体检数据是 overview 派生无选中态可重置
+   * （铁律：状态不重置、展开按钮位置恒定——收起后按钮固定渲染在矩阵卡正下方）。
+   */
+  const [overviewDoctorCollapsed, setOverviewDoctorCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('infra.mcp.overviewDoctorCollapsed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.mcp.overviewDoctorCollapsed.v1', overviewDoctorCollapsed ? '1' : '0');
+    } catch { /* 隐私模式：忽略 */ }
+  }, [overviewDoctorCollapsed]);
   const startOverviewSplitResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
     event.preventDefault();
     const startX = event.clientX;
@@ -2293,6 +2314,8 @@ export default function McpAccessPage() {
     const secret = onboardingSecret || '<YOUR_MCP_TOKEN>';
     if (client.snippet === 'toml') {
       return [
+        '# 桥路径：手动粘贴须把 args 改成 mcp/infra-mcp-stdio.mjs 的本机绝对路径',
+        '#（CLI 落盘自动写绝对路径：node mcp/infra-mcp-cli.mjs install codex --write）',
         '[mcp_servers.infrastructure]',
         'command = "node"',
         'args = ["mcp/infra-mcp-stdio.mjs"]',
@@ -2307,6 +2330,7 @@ export default function McpAccessPage() {
       // yaml 形状，给本仓 stdio 桥是确定可用的路径（与 codex 的 toml 桥同一思路）。
       if (client.id === 'goose') {
         return [
+          '# 桥路径：手动粘贴须把 args 改成本机绝对路径（CLI install goose --write 自动写）',
           'extensions:',
           '  infrastructure:',
           '    cmd: node',
@@ -2321,6 +2345,7 @@ export default function McpAccessPage() {
       // 文档——给 stdio 桥而非虚构 headers 键（与 goose 同一取舍）。
       if (client.id === 'continue') {
         return [
+          '# 桥路径：手动粘贴须把 args 改成本机绝对路径（CLI install continue --write 自动写）',
           'mcpServers:',
           '  - name: infrastructure',
           '    command: node',
@@ -2424,6 +2449,26 @@ export default function McpAccessPage() {
           env: { INFRA_MCP_URL: compactUrl, INFRA_MCP_TOKEN: secret },
         } },
       }, null, 2);
+    }
+    // 2026-11-21 波10 终审 P1（与 CLI 侧同判例）：Claude Desktop 的
+    // claude_desktop_config.json 只认 stdio 的 command/args/env，不支持
+    // type:http/url/headers 远程条目——默认 json 分支产的 http 形态落盘即死配置
+    // （加载不到任何东西且无报错）。改走本仓 stdio 桥（q-cli 同款）；页面拿不到
+    // 本机绝对路径（CLI install 用 process.execPath 落真值），桥路径注释行同 codex
+    // 口径告知手动改绝对路径——但 JSON 不认注释，注释行须写明粘贴前删行。
+    if (client.id === 'claude-desktop') {
+      return [
+        '// 桥路径：手动粘贴须把 command/args 改成 node 与 mcp/infra-mcp-stdio.mjs 的本机绝对路径',
+        '//（Claude Desktop 是 GUI 应用不查 PATH；CLI 落盘自动写绝对路径：node mcp/infra-mcp-cli.mjs install claude-desktop --write）',
+        '//（claude_desktop_config.json 是严格 JSON：粘贴前删除以上注释行）',
+        JSON.stringify({
+          mcpServers: { infrastructure: {
+            command: 'node',
+            args: ['mcp/infra-mcp-stdio.mjs'],
+            env: { INFRA_MCP_URL: compactUrl, INFRA_MCP_TOKEN: secret },
+          } },
+        }, null, 2),
+      ].join('\n');
     }
     if (client.id === 'warp') {
       return JSON.stringify({
@@ -3438,7 +3483,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           两栏间 6px 手柄列（复用 .mcp-inspector-handle 几何），变量纪律同 --mcp-tools-w。
         */}
         <div
-          className="mcp-split"
+          className={`mcp-split${overviewDoctorCollapsed ? ' is-doctor-collapsed' : ''}`}
           style={{ '--mcp-overview-w': `${overviewSplitWidth}px` } as React.CSSProperties}
         >
           <section className="mcp-card" aria-label="三接入面矩阵">
@@ -3490,6 +3535,9 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             ) : null}
           </section>
 
+          {/* R185 W-F1 刀8：收起态手柄与体检栏一起下岗（单列没有右栏左缘可拖），
+              展开按钮顶替 aside 的 grid 位——按钮位置恒定（矩阵卡正下方）。 */}
+          {overviewDoctorCollapsed ? null : (
           <div
             className="mcp-inspector-handle"
             role="separator"
@@ -3504,7 +3552,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             onDoubleClick={() => setOverviewSplitWidth(OVERVIEW_SPLIT_DEFAULT_WIDTH)}
             onKeyDown={onOverviewSplitKeyDown}
           />
+          )}
 
+          {overviewDoctorCollapsed ? (
+            <Button
+              type="text"
+              size="small"
+              style={{ justifySelf: 'start' }}
+              onClick={() => setOverviewDoctorCollapsed(false)}
+              aria-label="展开检查器"
+            >
+              展开检查器 ›
+            </Button>
+          ) : (
           <aside className="mcp-card" aria-label="连接体检">
             <div className="mcp-card-head">
               <span className="mcp-eyebrow">DOCTOR</span>
@@ -3516,6 +3576,15 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               >
                 {readyCount}/4 项就绪
               </span>
+              {/* R185 刀8：收起入口（rail 收起按钮同款文案/档位），只藏体检栏不动数据。 */}
+              <Button
+                type="text"
+                size="small"
+                onClick={() => setOverviewDoctorCollapsed(true)}
+                aria-label="收起检查器"
+              >
+                收起 ‹
+              </Button>
             </div>
             <div className="mcp-doctor-readouts">
               {/* R56（2026-11-19 用户实报「名字看不全」）：mcp-doctor-value 被省略号截断
@@ -3694,6 +3763,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </div>
             ) : null}
           </aside>
+          )}
         </div>
 
         <section className="mcp-card" aria-label="协议基线">
@@ -5165,14 +5235,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   ) : null;
 
   /*
-   * W8 列宽渲染件（同审计列刀2 的裁决）：两条可拖轨的宽度 → CSS 变量挂表容器上，
+   * W8 列宽渲染件（同审计列刀2 的裁决）：可拖轨宽度 → CSS 变量挂表容器上，
    * 行（.mcp-key-grid）继承取值；默认值声明在 CSS 的 .mcp-key-table（同元素 inline
    * style 盖过类规则，拖拽值才能生效——写在行类上会「看着动了、松手弹回去」）。
-   * 变量名按轨位编号（-1/-6）与审计列 col-1..9 同构。
+   * 变量名按轨位编号（-1/-2/-3/-6）与审计列 col-1..9 同构；R185 刀6 起 2→4 轨
+   * （-2 状态 / -3 角色 从 CSS 死宽并入变量）。
    */
   const keyColStyle = {
     '--mcp-key-col-1': `${keyColWidths[0]}px`,
-    '--mcp-key-col-6': `${keyColWidths[1]}px`,
+    '--mcp-key-col-2': `${keyColWidths[1]}px`,
+    '--mcp-key-col-3': `${keyColWidths[2]}px`,
+    '--mcp-key-col-6': `${keyColWidths[3]}px`,
   } as React.CSSProperties;
   /** 表头右缘调宽柄：几何/三态复用 .mcp-audit-col-handle（同一列宽柄语言只写一遍）。 */
   const keyColHandle = (index: number, label: string) => (
@@ -5255,6 +5328,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <Select
           size="small"
           aria-label="密钥排序方式"
+          value={keySort}
           onChange={(value) => setKeySort(value)}
           options={[
             { value: 'created', label: '按创建时间' },
@@ -5448,11 +5522,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           <div className="mcp-table mcp-key-table" role="table" aria-label="密钥台账表格" style={keyColStyle}>
             <div className="mcp-table-row is-head mcp-key-grid" role="row">
               <span role="columnheader">名称 · 前缀{keyColHandle(0, '名称 · 前缀')}</span>
-              <span role="columnheader">状态</span>
-              <span role="columnheader">角色</span>
+              <span role="columnheader">状态{keyColHandle(1, '状态')}</span>
+              <span role="columnheader">角色{keyColHandle(2, '角色')}</span>
               <span role="columnheader">可写</span>
               <span role="columnheader" title="白名单为空 = 全部工具">工具</span>
-              <span role="columnheader">最近使用{keyColHandle(1, '最近使用')}</span>
+              <span role="columnheader">最近使用{keyColHandle(3, '最近使用')}</span>
               <span role="columnheader">操作</span>
             </div>
             {filteredKeys.slice(0, keyReveal).map((key) => {
@@ -6650,12 +6724,15 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     <div className="mcp-audit-detail" id={`mcp-call-detail-${index}`}>
                       <div className="mcp-audit-detail-grid">
                         <span>requestId</span><code>{call.requestId || '—'}</code>
+                  {/* 「来源」是人读词（callSource 映射的接入面名），保持正文；
+                      其余五组是机器值（协议 token/URL/方法串/UA/地址），R185 W-F1
+                      刀9 统一进 code 档（.mcp-audit-detail-grid code 既有样式）。 */}
                   <span>来源</span><span>{callSource(call)}</span>
-                        <span>transport</span><span>{call.transport || '—'}</span>
-                        <span>origin</span><span>{call.origin || '—'}</span>
-                        <span>HTTP</span><span>{call.http || '—'}</span>
-                        <span>UA</span><span>{call.ua || '—'}</span>
-                        <span>主机</span><span>{call.remoteIp || call.ip || '—'}</span>
+                        <span>transport</span><code>{call.transport || '—'}</code>
+                        <span>origin</span><code>{call.origin || '—'}</code>
+                        <span>HTTP</span><code>{call.http || '—'}</code>
+                        <span>UA</span><code>{call.ua || '—'}</code>
+                        <span>主机</span><code>{call.remoteIp || call.ip || '—'}</code>
                       </div>
                       {/* 2026-11-20 审计 args（前端半，后端并行在加）：调用参数节只在
                           argsDigest 存在时渲染——存量留档 null 时整节缺席是诚实（「没留」

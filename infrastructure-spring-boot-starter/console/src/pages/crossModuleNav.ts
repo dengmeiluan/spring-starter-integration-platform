@@ -21,6 +21,14 @@ export const SOURCES_PATH = '/sources';
  */
 export const PLATFORM_LINKS_PATH = '/platform-links';
 /**
+ * 平台链接页的 **shim 导航路径**（navigate() / postMessage 白名单用的形态）——与
+ * PLATFORM_LINKS_PATH（hash 路由键 /platform-links，from 返回条引用）是两个体系：
+ * shim 映射 /infrastructure/platform-links → #/platform-links（Plan2-D3 判例）。
+ * 2026-11-21 R188 板块打通成环：白名单里的裸字面量收编为本常量（R161 收口
+ * MCP_ACCESS_PATH 同款先例——两处字面量迟早漂移），buildPlatformLinksUrl 与白名单共用。
+ */
+export const PLATFORM_LINKS_NAV_PATH = '/infrastructure/platform-links';
+/**
  * 服务配置中心页的站内 shim 路径，与 SOURCES_PATH 同形态：壳路由键是
  * `#/config-center`（ConsoleApp），不在 HASH_BY_PATH 显式映射表里——shim navigate
  * 的 `#${path}` 兜底恰好落到它。from 返回条引用 + 配置中心跨模块出口的目标路径。
@@ -79,7 +87,8 @@ export function postCrossModuleNavToHost(shimUrl: string): boolean {
   if (![
     CONNECTIONS_PATH,
     RESOURCE_LOCATOR_PATH,
-    '/infrastructure/platform-links',
+    // R188 收口：与 buildPlatformLinksUrl 共用常量（此前白名单里是裸字面量）
+    PLATFORM_LINKS_NAV_PATH,
     CONFIG_CENTER_PATH,
     SOURCES_PATH,
     // R161 收口：与 buildMcpQueryUrl 共用常量（此前两处 '/mcp' 字面量并行）
@@ -523,6 +532,47 @@ export function goResourceLocatorFromSources(
   );
   postCrossModuleNavToHost(url);
   navigate(url);
+}
+
+/*
+ * 2026-11-21 R187/R188 板块信息打通（波10）：平台链接板块的出线第三口 + 入线成环。
+ * 出线：goResourceLocatorFromPlatformLinks（卡片「看该环境的资源」）；入线：
+ * buildPlatformLinksUrl（连接中心面板「打开平台链接页」裸跳收编为 ?env= 深链，
+ * 接收端 PlatformLinksPage 挂载懒初始化 + usePageUrlParamSync 二次进入重读——
+ * 与 ?q= 同一条接线）。平台链接由此从「只出不进」变成有出有进的闭环板块。
+ */
+
+/**
+ * 平台链接→资源中心（第三口，对称「看该环境的连接」）：该环境有哪些资源此前要
+ * 自己去资源中心重筛。env 经 catalogEnvironmentOf 归一（平台/连接侧 prd/production
+ * 变体并存，资源目录只认 prod/dev/qa/uat——resourceQueryFromConnection 的既有口径），
+ * keyword 刻意不带（平台链接没有能命中资源目录的资源名词，带词必空筛——与
+ * connectionQueryFromResourceGroup「逻辑资源不带关键词」同一裁决）。from 固定平台
+ * 链接页，资源中心来源条（B3 已接线）可一键返回。空环境降级裸路径（跳全量）。
+ */
+export function goResourceLocatorFromPlatformLinks(
+  environment: string | null | undefined,
+  navigate: (path: string) => void,
+): void {
+  const trimmed = (environment ?? '').trim();
+  // 复用 resourceQueryFromConnection：env 归一（prd/production→prod）在它内部完成
+  const query = resourceQueryFromConnection(trimmed ? { environments: [trimmed] } : {});
+  const url = buildResourceLocatorUrl(query, { path: PLATFORM_LINKS_PATH, label: '平台链接' });
+  // RESOURCE_LOCATOR_PATH 原本就在 postCrossModuleNavToHost 白名单内
+  postCrossModuleNavToHost(url);
+  navigate(url);
+}
+
+/**
+ * 构造带环境筛选的平台链接深链：`/infrastructure/platform-links?env=<enc>`。空/空白
+ * 环境降级裸路径（跳全量列表而不是空筛）。env **原样透传、不归一**——跳转方
+ * （连接中心面板的平台链接条目）带的 environment 就是平台链接登记时的原值，全等
+ * 比对必然命中；跨值域归一反而制造「跳过去一片空白」的新死路。消费端
+ * PlatformLinksPage 按大小写不敏感全等过滤 environment 字段。
+ */
+export function buildPlatformLinksUrl(environment?: string | null): string {
+  const trimmed = (environment ?? '').trim();
+  return trimmed ? `${PLATFORM_LINKS_NAV_PATH}?env=${encodeURIComponent(trimmed)}` : PLATFORM_LINKS_NAV_PATH;
 }
 
 /*

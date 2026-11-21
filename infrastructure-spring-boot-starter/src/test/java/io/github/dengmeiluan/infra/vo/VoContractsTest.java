@@ -157,4 +157,29 @@ class VoContractsTest {
         vo.setTruncated(true);
         assertTrue(vo.isTruncated());
     }
+
+    // ── 2026-11-21 波10 P1-2：relatedConnections 与其余五 List 字段同走 immutableCopy ──
+
+    @Test
+    void relatedConnectionsCopiedImmutablyWithNullSemanticsPreserved() {
+        // null 保真：反查不可得（mapper 未装配/降级）≠ 查过没有（空集）——
+        // 一律走 immutableCopy 的 null 归一会把「不可得」伪装成「查过没有」
+        InfrastructureResourceDetailVO nullVo = new InfrastructureResourceDetailVO(
+                null, null, null, null, null, null, null);
+        assertNull(nullVo.getRelatedConnections(),
+                "null 必须原样保真，不得归一成空列表");
+
+        // 可变入参拷贝：构造后外部改源列表不影响 VO；出参不可变（同其余五 List 字段）
+        java.util.List<InfrastructureRelatedConnectionVO> source =
+                new java.util.ArrayList<InfrastructureRelatedConnectionVO>();
+        source.add(new InfrastructureRelatedConnectionVO("conn-1", "订单库", "NACOS"));
+        InfrastructureResourceDetailVO vo = new InfrastructureResourceDetailVO(
+                null, null, null, null, null, null, source);
+        source.add(new InfrastructureRelatedConnectionVO("conn-2", "缓存", "SELF_HOSTED"));
+        assertEquals(1, vo.getRelatedConnections().size(),
+                "VO 必须持有入参的防御性拷贝，外部后增不得透进来");
+        assertThrows(UnsupportedOperationException.class, () ->
+                vo.getRelatedConnections().add(
+                        new InfrastructureRelatedConnectionVO("conn-3", "x", "ALIYUN")));
+    }
 }

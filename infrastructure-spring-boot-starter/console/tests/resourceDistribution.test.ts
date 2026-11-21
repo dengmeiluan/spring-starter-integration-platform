@@ -301,7 +301,23 @@ test('契约⑤：抽屉形态——useResizableDrawer 既有形态 + truncated 
   // 矩阵克隆 HealthHeatGrid 形态：行=实例 title 全名、点格计数>0 才可点
   assert.match(drawersTsx, /className="infra-health-grid-row"/);
   assert.match(drawersTsx, /title=\{row\.instanceName\}/);
-  assert.match(drawersTsx, /count > 0 && onPickType\(type\.resourceType\)/);
+  // R187 双维下推随迁：count<=0 不可点的语义不变；onPickCell 优先、缺席降级 onPickType
+  assert.match(drawersTsx, /if \(count <= 0\) return;/);
+  assert.match(drawersTsx, /if \(onPickCell\) onPickCell\(row\.instanceName, type\.resourceType\)/);
+  assert.match(drawersTsx, /else onPickType\(type\.resourceType\)/);
+});
+
+test('R187 板块打通：孤儿行→Sources 出口走 buildSourcesUrl 双轨；矩阵 onPickCell 双维缺席降级单维', () => {
+  // 孤儿行出口：sourceKey 此前零出口——经 buildSourcesUrl（全站唯一构造器，命令面板
+  // SOURCE 深链同款消费）出 /sources?source= 深链，双轨（postMessage + shim navigate）。
+  assert.match(drawersTsx, /buildSourcesUrl\(orphan\.sourceKey\)/, '孤儿行必须经 buildSourcesUrl 构造深链');
+  assert.match(drawersTsx, /postCrossModuleNavToHost\(url\)/, 'postMessage 轨必须在场（IAB 内 query 不丢）');
+  assert.match(drawersTsx, /navigateInConsole\(url\)/, 'shim navigate 兜底轨必须在场');
+  // 按钮恒定行尾（位置恒定铁律：不随行内元数据多少漂移）
+  assert.match(drawersTsx, /marginLeft: 'auto'/);
+  // 双维 prop 签名：两维一起交页面（接线方=ResourceLocatorPage 归 W-F1，本批只造组件侧；
+  // 缺席降级断言见契约⑤随迁行）
+  assert.match(drawersTsx, /onPickCell\?: \(instanceName: string, resourceType: string\) => void/);
 });
 
 test('契约⑥：表结构表格视图接 panelCellTone 分层——主键 strong 对齐预览 infra-tag-key 语言', () => {

@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.scanner;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureSafeText;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
@@ -620,14 +621,18 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             return InfrastructureScanBatch.partial(resources, exception.getErrorCode(), started, elapsed(started));
         } catch (BizException exception) {
             // 凭据/配置类失败同为长期运行态，降 WARN（resolver 层不落日志，此处保留堆栈）。
+            // 2026-11-21 波10 R182：文案过 maskCredentialShaped（MySQL 拒绝形态等凭据文本
+            // 整值 ***）；堆栈 throwable 参数不动——堆栈本身无凭据，文案才有
             log.warn("[DEEP-SCAN] BizException in scanInsideResolver sourceKey={} msg={}",
-                    source.getSourceKey(), exception.getMessage(), exception);
+                    source.getSourceKey(),
+                    InfrastructureSafeText.maskCredentialShaped(exception.getMessage()), exception);
             return InfrastructureScanBatch.partial(resources,
                     InfrastructureCatalogErrorCode.READONLY_VERIFICATION_FAILED,
                     started, elapsed(started));
         } catch (RuntimeException exception) {
             log.error("[DEEP-SCAN] RuntimeException in scanInsideResolver sourceKey={} type={} msg={}",
-                    source.getSourceKey(), exception.getClass().getName(), exception.getMessage(), exception);
+                    source.getSourceKey(), exception.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(exception.getMessage()), exception);
             return InfrastructureScanBatch.partial(resources,
                     InfrastructureCatalogErrorCode.READONLY_VERIFICATION_FAILED,
                     started, elapsed(started));

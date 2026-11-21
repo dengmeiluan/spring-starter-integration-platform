@@ -111,6 +111,7 @@ public final class R166PanelTests {
         private static class StubPlane implements RabbitMqCatalogDataPlane {
             Map<String, String> queueDetail;
             List<Map<String, String>> bindings = Collections.emptyList();
+            Map<String, String> overview;
             String queuePathName;
             String exchangePathName;
 
@@ -141,6 +142,13 @@ public final class R166PanelTests {
                 this.exchangePathName = exchangeName;
                 return bindings;
             }
+
+            @Override
+            public Map<String, String> getOverview(
+                    String managementBaseUri, String username, char[] password,
+                    int timeoutSeconds) {
+                return overview;
+            }
         }
 
         private static InfrastructureRabbitMqDetailPanelProvider provider(StubPlane plane) {
@@ -157,9 +165,70 @@ public final class R166PanelTests {
                     InfrastructureResourceType.QUEUE));
             assertTrue(registry.supports(InfrastructureProductType.RABBITMQ,
                     InfrastructureResourceType.EXCHANGE));
-            // INSTANCE 不在支持集：实例级元信息没有管理 API 对应面（fail-closed 不点亮）
-            assertFalse(registry.supports(InfrastructureProductType.RABBITMQ,
+            // 2026-11-21 波10 R183 随迁：INSTANCE 收编（/api/overview 集群级 KV 面板）——
+            // 支持集从二元变三元，断言随迁而非删除（R175 支持矩阵随迁判例）。
+            assertTrue(registry.supports(InfrastructureProductType.RABBITMQ,
                     InfrastructureResourceType.INSTANCE));
+        }
+
+        // ── 2026-11-21 波10 R183 W-J3：RabbitMQ INSTANCE 集群级面板 ──────────
+
+        @Test
+        public void instancePanelAggregatesOverviewKv() {
+            StubPlane plane = new StubPlane();
+            Map<String, String> overview = new LinkedHashMap<>();
+            overview.put("product_version", "3.12.0");
+            overview.put("cluster_name", "rabbit@node-1");
+            overview.put("queue_total", "12");
+            overview.put("messages", "12345");
+            overview.put("messages_ready", "12000");
+            overview.put("messages_unacknowledged", "345");
+            overview.put("publish_rate", "1.5");
+            overview.put("deliver_get_rate", "0.8");
+            plane.overview = overview;
+
+            InfrastructureResourcePanelVO panels = provider(plane).buildPanels(
+                    source(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS),
+                    target(InfrastructureResourceType.INSTANCE, "amq-mq-test"));
+            assertEquals("RABBITMQ_INSTANCE", panels.getPanelKind());
+            Map<String, String> kv = new LinkedHashMap<>();
+            panels.getSections().get(0).getEntries()
+                    .forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
+            assertEquals("rabbit@node-1", kv.get("集群名"));
+            assertEquals("3.12.0", kv.get("RabbitMQ 版本"));
+            assertEquals("12", kv.get("队列总数"));
+            assertEquals("12,345", kv.get("消息堆积"), "堆积值千分位格式化");
+            assertEquals("12,000", kv.get("待投递（ready）"));
+            assertEquals("345", kv.get("未确认（unacked）"));
+            assertEquals("1.5", kv.get("发布速率（/s）"));
+            assertEquals("0.8", kv.get("投递速率（/s）"));
+        }
+
+        @Test
+        public void instancePanelDegradesHonestlyWhenOverviewUnavailable() {
+            StubPlane plane = new StubPlane();
+            // overview=null（管理 API 关闭/权限不足）：WARN 如实标注，不编造数值
+            InfrastructureResourcePanelVO panels = provider(plane).buildPanels(
+                    source(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS),
+                    target(InfrastructureResourceType.INSTANCE, "amq-mq-test"));
+            assertTrue(panels.getSections().get(0).getEntries().stream().anyMatch(entry ->
+                    entry.getState() == InfrastructureResourcePanelVO.EntryState.WARN
+                            && entry.getValue().contains("暂无集群概览")));
+            Map<String, String> kv = new LinkedHashMap<>();
+            panels.getSections().get(0).getEntries()
+                    .forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
+            assertFalse(kv.containsKey("队列总数"), "overview 取不到时计数不发");
+        }
+
+        @Test
+        public void instancePanelOfAliyunSourceFailsClosedWithSourceDisabled() {
+            // NACOS-only 判例复用：ALIYUN 来源无管理 API 通道（QUEUE/EXCHANGE 同判）
+            InfrastructureCatalogException exception = assertThrows(
+                    InfrastructureCatalogException.class,
+                    () -> provider(new StubPlane()).buildPanels(
+                            source(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.ALIYUN),
+                            target(InfrastructureResourceType.INSTANCE, "amq-mq-test")));
+            assertEquals(InfrastructureCatalogErrorCode.SOURCE_DISABLED, exception.getErrorCode());
         }
 
         @Test

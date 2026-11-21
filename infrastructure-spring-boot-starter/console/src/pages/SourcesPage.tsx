@@ -444,6 +444,77 @@ export default function SourcesPage() {
     return () => mql.removeEventListener('change', onChange);
   }, []);
 
+  /*
+   * 2026-11-21 R185 W-F1 刀3：目录六列死轨道变量化——「来源」（列2：来源名+hex ID+
+   * 两个次级入口）与「匹配字段」（列3：a · b · c 长串）是最长文本列，死轨道
+   * minmax(140,1.1fr)/minmax(170,1.5fr) 在窄容器下名字必截（用户直诉「名字看不全」）。
+   * 照 McpAccessPage keyColWidths（W8）范式：JSON 数组整组读写、逐项钳制 96~420
+   * （MCP 审计列同界）、键盘 ←/→ ±8、Shift ±24、Home/双击复位（契约栏手柄同款步长，
+   * 本页键盘语言的既有档）；变量挂 .sources-directory 容器，行/表头模板继承取值。
+   * 数组序 = 拖轨序：[来源, 匹配字段]，默认 [140, 170] 即原 minmax 下限（零漂移）。
+   */
+  const DIR_COL_DEFAULT_WIDTHS = [140, 170];
+  const DIR_COL_MIN_WIDTH = 96;
+  const DIR_COL_MAX_WIDTH = 420;
+  const [dirColWidths, setDirColWidths] = useState<number[]>(() => {
+    try {
+      const raw: unknown = JSON.parse(window.localStorage.getItem('infra.sources.dirColWidths.v1') ?? 'null');
+      if (Array.isArray(raw) && raw.length === DIR_COL_DEFAULT_WIDTHS.length && raw.every((item) => Number.isFinite(item))) {
+        return (raw as number[]).map((px) => Math.min(DIR_COL_MAX_WIDTH, Math.max(DIR_COL_MIN_WIDTH, Math.round(px))));
+      }
+    } catch { /* 脏载荷 / 隐私模式：回默认整组 */ }
+    return [...DIR_COL_DEFAULT_WIDTHS];
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.sources.dirColWidths.v1', JSON.stringify(dirColWidths));
+    } catch { /* 隐私模式：只失去记忆，不影响本次会话 */ }
+  }, [dirColWidths]);
+  const setDirColWidth = useCallback((index: number, width: number) => {
+    // 函数式更新：拖拽 mousemove 闭包起始宽度，不能让 setState 依赖旧 state（MCP 审计列同裁决）。
+    setDirColWidths((current) => current.map((value, i) => (
+      i === index ? Math.min(DIR_COL_MAX_WIDTH, Math.max(DIR_COL_MIN_WIDTH, Math.round(width))) : value
+    )));
+  }, []);
+  const startDirColResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = dirColWidths[index];
+    const onMove = (move: MouseEvent) => setDirColWidth(index, startWidth + (move.clientX - startX));
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [dirColWidths, setDirColWidth]);
+  /** 表头右缘调宽柄（几何复用 .sources-dir-col-handle，与 MCP 密钥表 keyColHandle 同构的局部包装）。 */
+  const dirColHandle = (index: number, label: string) => (
+    <span
+      className="sources-dir-col-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`拖拽调整${label}列宽，双击恢复默认`}
+      title={`拖拽或 ←/→ 调整宽度（Shift 加速）；双击恢复 ${DIR_COL_DEFAULT_WIDTHS[index]}px`}
+      tabIndex={0}
+      aria-valuemin={DIR_COL_MIN_WIDTH}
+      aria-valuemax={DIR_COL_MAX_WIDTH}
+      aria-valuenow={dirColWidths[index]}
+      onMouseDown={(event) => startDirColResize(event, index)}
+      onDoubleClick={() => setDirColWidth(index, DIR_COL_DEFAULT_WIDTHS[index])}
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 24 : 8;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault();
+          setDirColWidth(index, dirColWidths[index] + (event.key === 'ArrowLeft' ? -step : step));
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          setDirColWidth(index, DIR_COL_DEFAULT_WIDTHS[index]);
+        }
+      }}
+    />
+  );
+
   // 折行开关：默认**不折**——yml 的层级靠缩进表达，折行会把层级读散（sources.css 里
   // 同一条结论的注释早于本开关存在）；需要逐字读长行时再打开，状态记忆。
   const [contractWrapped, setContractWrapped] = useState<boolean>(() => {
@@ -582,6 +653,12 @@ export default function SourcesPage() {
    * 2026-11-21 板块信息打通：来源行→资源中心。与 lookupConnections 同一条双轨
    * （postMessage 请门户切 tab 透传 source 筛选 + shim navigate 兜底）——接入方
    * 调试 SPI 时「这个来源扫描出了哪些资源」此前只能去资源中心手点来源筛选。
+   * R185 W-F1 刀10（重扫轻接线裁决）：资源页虽有 startResourceRefresh(source?)
+   * 单源四元组能力，但 URL 深链白名单（q/env/product/type/source/from）没有
+   * 「触发重扫」参数——自动重扫意味着跨页替用户发 RESOURCE_REFRESH WS 任务
+   * （longJob/会话/连接态三重 guard 都在资源页组件内，深链参数绕过它们＝绕过
+   * 裁决），故刻意只做「跳过去并预填 source 筛选」，不自动触发重扫；落地后
+   * 用户用工具栏「刷新来源」或详情抽屉「重扫此源」自决（次级入口 title 已指路）。
    */
   const lookupResources = useCallback((sourceId: string) => {
     goResourceLocatorFromSources(sourceId, navigate);
@@ -826,7 +903,11 @@ export default function SourcesPage() {
           style={{ gridTemplateColumns: `minmax(0, 1fr) 6px ${contractWidth}px`, columnGap: 12 }}
         >
           <div className="sources-main">
-          <section className="sources-directory" aria-label="来源目录">
+          <section
+            className="sources-directory"
+            aria-label="来源目录"
+            style={{ '--sources-dir-col-2': `${dirColWidths[0]}px`, '--sources-dir-col-3': `${dirColWidths[1]}px` } as React.CSSProperties}
+          >
             {/* 2026-11-19 视觉审计 P2a：图例放在目录标题行上方——读者看到第一颗
                 状态点之前先拿到对照表；「部分成功/尚未扫描」单看词面不知是哪回事，
                 前缀「扫描」把语义钉回真实来源（scanStatus，见 SCAN_LEGEND 注释）。 */}
@@ -839,13 +920,17 @@ export default function SourcesPage() {
                 </span>
               ))}
             </p>
-            <div className="sources-directory-head" aria-hidden="true">
-              <span>优先级</span>
-              <span>来源</span>
-              <span>匹配字段</span>
-              <span>关键字模式</span>
-              <span className="is-num">命中项</span>
-              <span className="is-num">规则</span>
+            {/* R185 刀3：表头容器卸下 aria-hidden——列宽柄可聚焦（键盘调宽），藏在
+                aria-hidden 里的 focusable 是可达性禁区；纯文本格各自 aria-hidden 语义不变。 */}
+            <div className="sources-directory-head">
+              <span aria-hidden="true">优先级</span>
+              {/* 终审 P1：柄移出 aria-hidden 格子——可聚焦元素做 hidden 容器的子节点
+                  是可达性禁区（焦点能落、播报恒静默）；纯文本标签与柄分家成兄弟节点。 */}
+              <span aria-hidden="true">来源</span>{dirColHandle(0, '来源')}
+              <span aria-hidden="true">匹配字段</span>{dirColHandle(1, '匹配字段')}
+              <span aria-hidden="true">关键字模式</span>
+              <span className="is-num" aria-hidden="true">命中项</span>
+              <span className="is-num" aria-hidden="true">规则</span>
             </div>
             {ordered.slice(0, directoryLimit).map((item) => {
               const active = selected?.sourceId === item.sourceId;
@@ -903,7 +988,7 @@ export default function SourcesPage() {
                         role="button"
                         tabIndex={0}
                         className="sources-lookup"
-                        title={`在资源中心检索此来源的资源（按来源 ${item.sourceId} 过滤）`}
+                        title={`在资源中心检索此来源的资源（按来源 ${item.sourceId} 过滤；要重扫该来源，落地后用工具栏「刷新来源」）`}
                         onClick={(event) => {
                           event.stopPropagation();
                           lookupResources(item.sourceId);

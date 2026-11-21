@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Input, Select, Skeleton, Space, Typography } from 'antd';
-import { fetchPublishAudit, type ConfigPublishAuditRecord } from '../../api/configCenter';
+import { auditOpType, fetchPublishAudit, type ConfigPublishAuditRecord } from '../../api/configCenter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import { softBreakPoints } from './softBreak';
 import { formatHistoryTimestamp, shortMd5 } from './history';
@@ -255,12 +255,21 @@ export default function ConfigPublishStreamDrawer({
         />
       ) : (
         <div aria-label="发布流水列表" data-testid="cc-publish-stream-list">
-          {visibleRecords.map((record, index) => (
+          {visibleRecords.map((record, index) => {
+            /*
+             * 2026-11-21 波10 R180：opType 列——删除入审计后流水要能区分「这行是发布
+             * 还是删除」。归一走 auditOpType（api 层纯函数）：旧行没这个字段按 PUBLISH
+             * 兜底。DELETE 用警示档（--qh-warning 琥珀）：删除是不可逆动作，凭据=琥珀
+             * 不用 error 红的判例延伸（红是「失败」语义，删除是成功完成的动作只是
+             * 性质重）；PUBLISH 含旧行兜底一律中性次要文本，勿特殊显示。
+             */
+            const op = auditOpType(record);
+            return (
             <div
               key={`${record.atEpochMs}-${record.namespaceId ?? ''}-${record.dataId ?? ''}-${index}`}
               style={{
                 display: 'grid',
-                gridTemplateColumns: '150px 110px minmax(120px, 1fr) minmax(120px, 1fr) minmax(160px, 1.4fr) 110px 90px',
+                gridTemplateColumns: '150px 48px 110px minmax(120px, 1fr) minmax(120px, 1fr) minmax(160px, 1.4fr) 110px 90px',
                 gap: 10,
                 padding: '7px 6px',
                 borderTop: '1px solid var(--qh-border-secondary)',
@@ -270,6 +279,13 @@ export default function ConfigPublishStreamDrawer({
             >
               <Typography.Text style={{ fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--qh-mono)', whiteSpace: 'nowrap' }}>
                 {formatHistoryTimestamp(record.atEpochMs)}
+              </Typography.Text>
+              <Typography.Text
+                type={op === 'DELETE' ? undefined : 'secondary'}
+                style={{ whiteSpace: 'nowrap', ...(op === 'DELETE' ? { color: 'var(--qh-warning)', fontWeight: 600 } : null) }}
+                title={op === 'DELETE' ? '删除动作（该行是删除记录，md5 是删除前内容摘要）' : '发布动作'}
+              >
+                {op === 'DELETE' ? '删除' : '发布'}
               </Typography.Text>
               <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }} title={record.operator ?? '未记录操作人'}>
                 {record.operator ?? '—'}
@@ -301,12 +317,13 @@ export default function ConfigPublishStreamDrawer({
                   whiteSpace: 'nowrap',
                   color: record.success ? 'var(--qh-primary)' : 'var(--qh-error)',
                 }}
-                title={record.success ? '发布成功' : `被拒：${record.reasonCode ?? '未知原因'}`}
+                title={record.success ? `${op === 'DELETE' ? '删除' : '发布'}成功` : `被拒：${record.reasonCode ?? '未知原因'}`}
               >
                 {record.success ? '成功' : `被拒 ${record.reasonCode ?? ''}`}
               </Typography.Text>
             </div>
-          ))}
+            );
+          })}
           {operatorKeyword && visibleRecords.length === 0 ? (
             <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '6px 0' }}>
               已加载的 {records.length} 条中没有操作人含「{operatorFilter.trim()}」的记录——

@@ -121,6 +121,30 @@ public interface NacosDataPlaneClient {
             String casMd5);
 
     /**
+     * 配置删除语义（2026-11-21 波10 DELETE 链）：HTTP <b>DELETE</b> 打同一个
+     * {@code /nacos/v1/cs/configs} 端点，坐标走 query 三参（dataId/group/tenant）。
+     *
+     * <p>Nacos v1 DELETE <b>没有 casMd5</b>——乐观锁只能由调用方（service 层）先重读
+     * 远端原文做 MD5 比对再下发删除（比对与删除之间有 TOCTOU 窗口，见 service 的
+     * deleteConfig javadoc）。结果判定：
+     * <ul>
+     *   <li>2xx 且响应体为 {@code true} → 删除成功（Nacos v1 DELETE 幂等：配置已
+     *       不存在也回 true），返回响应体；</li>
+     *   <li>响应体 {@code false} / 其余非 2xx / 响应形态不对（如网关落到登录页
+     *       HTML）→ {@code DELETE_REJECTED}——删除面没有「冲突」家族（无 casMd5
+     *       可比对），一切失败如实抛，<b>绝不</b>静默当成功（「没删掉」被读成
+     *       「删掉了」是事故）。</li>
+     * </ul>
+     */
+    String deleteConfig(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId);
+
+    /**
      * 配置历史语义：列某份配置的变更版本记录（不含原文）。
      *
      * <p><b>数据面能力探测</b>：Nacos v1 的 history 端点在 MSE 数据面上是否开放不确定。
@@ -230,6 +254,16 @@ public interface NacosDataPlaneClient {
             String casMd5) {
         return publishConfig(AliyunCredentialDomain.TEST, serverAddress, instanceId,
                 namespaceId, group, dataId, content, type, casMd5);
+    }
+
+    default String deleteConfig(
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId) {
+        return deleteConfig(AliyunCredentialDomain.TEST, serverAddress, instanceId,
+                namespaceId, group, dataId);
     }
 
     default List<NacosConfigHistoryItem> listConfigHistory(

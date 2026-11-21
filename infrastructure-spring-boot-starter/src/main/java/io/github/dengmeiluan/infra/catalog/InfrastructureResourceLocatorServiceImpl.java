@@ -1596,7 +1596,58 @@ public class InfrastructureResourceLocatorServiceImpl
         return new InfrastructureResourceDetailVO(
                 toGroup(locations), structureVariants(locations), locationVOs,
                 states, actionCapabilities(persisted, access),
-                locationHealth(locations));
+                locationHealth(locations),
+                relatedConnections(sourceKeys));
+    }
+
+    /**
+     * 2026-11-21 波10 R184 资源→连接反查：按位置 source_key join 快照记录得出
+     * 「引用该资源的连接」行（id/name/provider，V14 计数同域键、零新表）。
+     *
+     * <p><b>null 与空集契约（V14 resourceCount 同款）</b>：mapper 未装配/查询降级
+     * 返回 null（反查不可得，前端不渲染连接区）；查询成功返回列表——空集是
+     * 「确实没有连接引用」的结论。一个 source 可对应多条连接，全部列出并按
+     * connection_id 去重。</p>
+     */
+    private List<io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO>
+            relatedConnections(List<String> sourceKeys) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (String key : sourceKeys) {
+            if (!blank(key)) {
+                keys.add(key);
+            }
+        }
+        if (snapshotMapper == null || keys.isEmpty()) {
+            return null;
+        }
+        try {
+            List<io.github.dengmeiluan.infra.entity.InfrastructureRelatedConnectionProjection> rows =
+                    snapshotMapper.selectPublishedConnectionsBySourceKeys(
+                            new ArrayList<>(keys));
+            if (rows == null) {
+                return null;
+            }
+            List<io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO> result =
+                    new ArrayList<>(rows.size());
+            Set<String> seen = new LinkedHashSet<>();
+            for (io.github.dengmeiluan.infra.entity.InfrastructureRelatedConnectionProjection row : rows) {
+                if (row == null || row.getConnectionId() == null
+                        || !seen.add(row.getConnectionId())) {
+                    continue;
+                }
+                result.add(new io.github.dengmeiluan.infra.vo.InfrastructureRelatedConnectionVO(
+                        row.getConnectionId(), row.getConnectionName(),
+                        row.getProviderType()));
+            }
+            return Collections.unmodifiableList(result);
+        } catch (RuntimeException ex) {
+            // 2026-11-21 波10 P2-7：文案过 maskCredentialShaped（同族其余站点已包）——
+            // ex.toString() 直拼时 message 若呈凭据形态（MySQL 拒绝形态等）会整条进日志
+            log.warn("[Infrastructure] detail 反查关联连接降级 null（detail 其余字段不受影响）ex={}: {}",
+                    ex.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            return null;
+        }
     }
 
     /**

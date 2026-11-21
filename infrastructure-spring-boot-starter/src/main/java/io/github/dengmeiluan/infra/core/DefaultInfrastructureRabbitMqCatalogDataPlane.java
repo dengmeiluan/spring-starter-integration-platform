@@ -160,6 +160,72 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
         }
     }
 
+    /**
+     * 2026-11-21 波10 R183：集群概览白名单键（面板口径收窄，不透传整份 JSON）。
+     * 嵌套节点拍平命名：queue_total←object_totals.queues、messages 系←queue_totals.*、
+     * publish_rate/deliver_get_rate←message_stats.*_details.rate（速率保留两位小数）。
+     */
+    @Override
+    public Map<String, String> getOverview(
+            String managementBaseUri,
+            String username,
+            char[] password,
+            int timeoutSeconds) {
+        URI base = validateBaseUri(managementBaseUri);
+        if (base == null || username == null || username.trim().isEmpty()
+                || password == null || password.length == 0) {
+            return null;
+        }
+        URI target = append(base, "/api/overview");
+        String body = executeForBody(target, username, password);
+        if (body == null) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || !root.isObject()) {
+                return null;
+            }
+            Map<String, String> row = new LinkedHashMap<String, String>();
+            putText(row, root, "product_version");
+            putText(row, root, "cluster_name");
+            putNestedNumber(row, root, "queue_total", "object_totals", "queues");
+            putNestedNumber(row, root, "messages", "queue_totals", "messages");
+            putNestedNumber(row, root, "messages_ready",
+                    "queue_totals", "messages_ready");
+            putNestedNumber(row, root, "messages_unacknowledged",
+                    "queue_totals", "messages_unacknowledged");
+            putNestedRate(row, root, "publish_rate",
+                    "message_stats", "publish_details");
+            putNestedRate(row, root, "deliver_get_rate",
+                    "message_stats", "deliver_get_details");
+            return row.isEmpty() ? null : Collections.unmodifiableMap(row);
+        } catch (java.io.IOException exception) {
+            return null;
+        }
+    }
+
+    /** 嵌套数字节点（object_totals.queues / queue_totals.messages 系）拍平进白名单行。 */
+    private static void putNestedNumber(
+            Map<String, String> row, JsonNode root, String targetKey,
+            String parentKey, String childKey) {
+        JsonNode value = root.path(parentKey).get(childKey);
+        if (value != null && value.isNumber()) {
+            row.put(targetKey, String.valueOf(value.asLong()));
+        }
+    }
+
+    /** 嵌套速率节点（message_stats.*_details.rate）：保留两位小数，四舍五入。 */
+    private static void putNestedRate(
+            Map<String, String> row, JsonNode root, String targetKey,
+            String parentKey, String detailsKey) {
+        JsonNode value = root.path(parentKey).path(detailsKey).get("rate");
+        if (value != null && value.isNumber()) {
+            double rate = Math.round(value.asDouble() * 100.0) / 100.0;
+            row.put(targetKey, String.valueOf(rate));
+        }
+    }
+
     private static void putText(Map<String, String> row, JsonNode item, String field) {
         JsonNode value = item.get(field);
         if (value != null && value.isTextual() && !value.textValue().isEmpty()) {

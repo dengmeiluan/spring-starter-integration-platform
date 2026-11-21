@@ -384,7 +384,15 @@ export default function GroupEnvMatrixDrawer({
           >
             <Typography.Text type="secondary" strong>Data ID</Typography.Text>
             {columnNamespaceIds.map((namespaceId, index) => (
-              <Typography.Text key={namespaceId} type="secondary" strong style={{ overflowWrap: 'break-word' }} title={namespaceId}>
+              // R186 扁平高亮：namespaceId 是机器坐标（dev/qa/uat…），列头补 mono
+              // 与 .mcp-cell-mono 锚点同语义（.cc-groupdiff-dataid 同值判例）。
+              <Typography.Text
+                key={namespaceId}
+                type="secondary"
+                strong
+                style={{ overflowWrap: 'break-word', fontFamily: 'var(--qh-mono)' }}
+                title={namespaceId}
+              >
                 {index === 0 ? '◆ ' : ''}{namespaceId}
               </Typography.Text>
             ))}
@@ -406,7 +414,9 @@ export default function GroupEnvMatrixDrawer({
                   alignItems: 'baseline',
                 }}
               >
-                <Typography.Text style={{ overflowWrap: 'break-word' }} title={row.dataId}>
+                {/* R186 扁平高亮：dataId 是机器坐标——复用 .cc-groupdiff-dataid
+                    （GroupDiffDrawer.tsx:548 同款，mono 定义在 config-center.css，此处零新 CSS） */}
+                <Typography.Text className="cc-groupdiff-dataid" title={row.dataId}>
                   {softBreakPoints(row.dataId).map((part, partIndex) => (
                     <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
                   ))}

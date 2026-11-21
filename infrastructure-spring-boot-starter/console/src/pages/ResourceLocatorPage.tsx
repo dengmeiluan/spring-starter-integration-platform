@@ -54,6 +54,7 @@ import { toCsv, toJson, toMarkdown, downloadText, downloadXlsx } from '../featur
 import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners';
 import { useResizableDrawer } from '../hooks/useResizableDrawer';
 import { useColumnWidths } from '../hooks/useColumnWidths';
+import { PANEL_COL_MIN_WIDTH, PANEL_COL_MAX_WIDTH } from '../features/resource-locator/panelTableView';
 import { useAuthStore } from '../store/auth';
 import { copyWithManualFallback, copiedToastText } from '../utils/manualCopy';
 import { formatDateTime, formatDuration } from '../utils/datetime';
@@ -1545,17 +1546,40 @@ export default function ResourceLocatorPage() {
   // 记忆性 #12（2026-09-06）：抽屉宽度拖拽+记忆（undefined=回默认，43 轮起 1080）
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.drawerWidth.v1');
   // 第四十八轮：定义字段表/索引表列宽拖拽+记忆（与主表/面板子表同范式，独立命名空间）
-  const { colWidths: defColWidths, startColumnResize: startDefColResize, resetColumnWidth: resetDefColWidth } = useColumnWidths('infra.locator.defColWidths.v1');
+  // R185 W-F1：解构键盘调宽回调——扫描状态/结构对比两张新拖表照 ExportDrawer（R168）
+  // 范式给柄补 ←/→ ±8、Shift ±24、Home 复位（复制既有实现，钳制由 hook 内收敛）。
+  const { colWidths: defColWidths, startColumnResize: startDefColResize, resetColumnWidth: resetDefColWidth, nudgeColumnWidth: nudgeDefColWidth } = useColumnWidths('infra.locator.defColWidths.v1');
   // 第六十三轮：索引表横向滚动宽随列宽记忆联动（拖宽后滚动范围同步）
   const idxScrollX = (defColWidths['idx|name'] ?? 200)
     + (defColWidths['idx|type'] ?? 80);
   // 2026-11-18：包成 useCallback——它是 tabs memo 的依赖之一，每次渲染新函数会让
   // 该 memo 永不命中；hook 返回的 start/reset 本身已是 useCallback，故此处稳定。
-  const defResizeProps = useCallback((widthKey: string) => ({
+  // R185 W-F1：可选 currentWidth（当前渲染宽）——给了就走 ExportDrawer（R168 键盘
+  // 可达性范式）的 separator 语义 + ←/→ 调宽 + Home 复位；不给则保持旧鼠标/双击
+  // （idx|columns 等自适应列没有可算的当前宽，键盘路径无从起步，不硬造）。
+  // 终审 P2 补刀：不给 currentWidth 时连 tabIndex 一起卸——可聚焦但按键无响应是
+  // 死焦点（可达性禁区，SourcesPage R185 同判例）；鼠标/双击路径不受影响。
+  const defResizeProps = useCallback((widthKey: string, currentWidth?: number) => ({
     'data-panel-resizable': widthKey,
+    role: 'separator' as const,
+    'aria-orientation': 'vertical' as const,
+    'aria-label': '拖拽调整列宽，双击或按 Home 恢复默认',
+    'aria-valuemin': PANEL_COL_MIN_WIDTH,
+    'aria-valuemax': PANEL_COL_MAX_WIDTH,
+    ...(currentWidth !== undefined ? { 'aria-valuenow': currentWidth, tabIndex: 0 } : {}),
     onMouseDown: (event: React.MouseEvent<HTMLTableCellElement>) => startDefColResize(event, widthKey),
     onDoubleClick: () => resetDefColWidth(widthKey),
-  }), [resetDefColWidth, startDefColResize]);
+    onKeyDown: currentWidth === undefined ? undefined : (event: React.KeyboardEvent<HTMLTableCellElement>) => {
+      const step = event.shiftKey ? 24 : 8;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        nudgeDefColWidth(widthKey, currentWidth, event.key === 'ArrowLeft' ? -step : step);
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        resetDefColWidth(widthKey);
+      }
+    },
+  }), [resetDefColWidth, startDefColResize, nudgeDefColWidth]);
   const [tablePrefs, setTablePrefs] = useState<TablePrefs>(() => {
     try {
       return mergeResourceTablePrefs(
@@ -2521,6 +2545,43 @@ export default function ResourceLocatorPage() {
             ) : null}
           </div>
         ) : null}
+        {/* 波10 R184：资源→连接反查（后端 join 快照 source_key）。两态语义：
+            null=反查不可得→整节不渲染（不冒充「无连接」）；空数组=查过了确实没有
+            →如实显示；有值→条目可点跳连接中心（name 作 keyword，与 MCP 审计
+            connectionId 跳转同形态）。 */}
+        {detail.relatedConnections ? (
+          <div className="infra-location-list">
+            <div className="infra-detail-section-heading">
+              <span>关联连接</span>
+              <Typography.Text type="secondary">
+                {detail.relatedConnections.length
+                  ? `${detail.relatedConnections.length} 条连接引用该资源`
+                  : '无关联连接'}
+              </Typography.Text>
+            </div>
+            {detail.relatedConnections.length ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px' }}>
+                {detail.relatedConnections.map((conn) => (
+                  <Button
+                    key={conn.id}
+                    type="link"
+                    size="small"
+                    title={`在连接中心查看：${conn.name}（${conn.provider}）`}
+                    onClick={() => goConnections(`${CONNECTIONS_PATH}?${buildConnectionUrlQuery({
+                      keyword: conn.name,
+                      from: { path: '/resource-locator', label: '资源中心' },
+                    })}`)}
+                  >
+                    {conn.name}
+                    <Typography.Text type="secondary">
+                      {' '}· {conn.provider}
+                    </Typography.Text>
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <div className="infra-location-list">
           {/* 2.0.53：三头并立（物理成员/发现位置/共 N 处）互相竞争标题锚点——
               合并为单标题+右对齐计数 */}
@@ -2791,19 +2852,26 @@ export default function ResourceLocatorPage() {
           {
             title: '配置来源',
             key: 'source',
-            width: 150,
+            // R185 W-F1 刀1：来源列默认宽 150→180（用户实报「名字看不全」——来源显示名
+            // 普遍 15+ 字，150 下 Tooltip 成主读取路径）；列宽交用户拖（def/idx 子表同款
+            // defResizeProps 键前缀分命名空间，记忆共用 infra.locator.defColWidths.v1）。
+            width: defColWidths['scan|source'] ?? 180,
+            onHeaderCell: () => defResizeProps('scan|source', defColWidths['scan|source'] ?? 180),
             ellipsis: true,
             render: (_, state) => (
               // 213 批审计#6：两页唯一漏网的长文本截断无 tooltip 点——全文可达+可复制
+              // R185 刀1：maxWidth 140（150 死宽时代的内距预算）改 100%——跟随列宽，
+              // 拖宽后文字不再被旧预算卡住（ellipsis 交给列级 + Text 双保险不变）。
               <Tooltip title={state.sourceDisplayName || state.sourceKey}>
-                <Typography.Text ellipsis style={{ maxWidth: 140 }}>{state.sourceDisplayName || state.sourceKey}</Typography.Text>
+                <Typography.Text ellipsis style={{ maxWidth: '100%' }}>{state.sourceDisplayName || state.sourceKey}</Typography.Text>
               </Tooltip>
             ),
           },
           {
             title: '状态',
             dataIndex: 'status',
-            width: 76,
+            width: defColWidths['scan|status'] ?? 76,
+            onHeaderCell: () => defResizeProps('scan|status', defColWidths['scan|status'] ?? 76),
             render: (value, state) => {
               // 2026-09-01 红色语义收口：SOURCE_BUSY（来源正忙）是调度跳过不是真失败，
               // 后端落库 status=FAILED——渲染层按 errorCode 降为中性「本轮跳过」，
@@ -2815,12 +2883,14 @@ export default function ResourceLocatorPage() {
                 : <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'}>{presentation.label}</SemanticTag>;
             },
           },
-          { title: '资源数', dataIndex: 'resourceCount', width: 90,
+          { title: '资源数', dataIndex: 'resourceCount', width: defColWidths['scan|count'] ?? 90,
+            onHeaderCell: () => defResizeProps('scan|count', defColWidths['scan|count'] ?? 90),
             // 审计#8：同表耗时列已格式化，资源数裸值直出与全站格式脱节；214 批加列内条形
             render: (value: number | null) => scanBarCell(value, scanResourceMax,
               value === null || value === undefined ? '-' : value.toLocaleString()) },
           // 列头不再背单位；耗时值进位格式（213 批审计#11：12,340 ms→12.34 s）
-          { title: '耗时', dataIndex: 'durationMillis', width: 88,
+          { title: '耗时', dataIndex: 'durationMillis', width: defColWidths['scan|duration'] ?? 88,
+            onHeaderCell: () => defResizeProps('scan|duration', defColWidths['scan|duration'] ?? 88),
             render: (value: number | null) => scanBarCell(value, scanDurationMax, formatDuration(value)) },
           // 「最近成功」不设宽自适应吃满剩余宽度；2.0.53 抽屉 920→720 后固定列
           // 全线收窄（150/76/70/88/150），否则自适应列被压到 3px 竖排不可读（实测）
@@ -2833,7 +2903,8 @@ export default function ResourceLocatorPage() {
           {
             title: '失败原因 / 下次尝试',
             key: 'failureReason',
-            width: 150,
+            width: defColWidths['scan|failure'] ?? 150,
+            onHeaderCell: () => defResizeProps('scan|failure', defColWidths['scan|failure'] ?? 150),
             render: (_, state) => {
               const failure = scanFailurePresentation(state.errorCode);
               const backoffText = scanNextAttemptText(state.nextAttemptAt);
@@ -3077,25 +3148,35 @@ export default function ResourceLocatorPage() {
                   dataSource={diffRows}
                   columns={[
                     {
-                      title: '字段', dataIndex: 'name', width: 200, ellipsis: true,
+                      // R185 W-F1 刀2：结构对比 diff 表四列固定宽照同抽屉字段表（def|*）
+                      // 挂 defResizeProps 列宽拖拽+记忆（键前缀 diff| 独立命名空间）。
+                      title: '字段', dataIndex: 'name',
+                      width: defColWidths['diff|field'] ?? 200, ellipsis: true,
+                      onHeaderCell: () => defResizeProps('diff|field', defColWidths['diff|field'] ?? 200),
                       render: (value: string) => (
                         <Typography.Text code>{value}</Typography.Text>
                       ),
                     },
                     {
-                      title: `A·结构 #${variantIndexOf(effectiveVariantId)}`, dataIndex: 'typeA', width: 140, ellipsis: true,
+                      title: `A·结构 #${variantIndexOf(effectiveVariantId)}`, dataIndex: 'typeA',
+                      width: defColWidths['diff|typeA'] ?? 140, ellipsis: true,
+                      onHeaderCell: () => defResizeProps('diff|typeA', defColWidths['diff|typeA'] ?? 140),
                       render: (value: string | null) => (value
                         ? <span {...typeTagProps(value)}>{value}</span>
                         : <Typography.Text type="secondary">（无此字段）</Typography.Text>),
                     },
                     {
-                      title: `B·结构 #${variantIndexOf(diffVariantB)}`, dataIndex: 'typeB', width: 140, ellipsis: true,
+                      title: `B·结构 #${variantIndexOf(diffVariantB)}`, dataIndex: 'typeB',
+                      width: defColWidths['diff|typeB'] ?? 140, ellipsis: true,
+                      onHeaderCell: () => defResizeProps('diff|typeB', defColWidths['diff|typeB'] ?? 140),
                       render: (value: string | null) => (value
                         ? <span {...typeTagProps(value)}>{value}</span>
                         : <Typography.Text type="secondary">（无此字段）</Typography.Text>),
                     },
                     {
-                      key: 'kind', width: 120,
+                      key: 'kind',
+                      width: defColWidths['diff|kind'] ?? 120,
+                      onHeaderCell: () => defResizeProps('diff|kind', defColWidths['diff|kind'] ?? 120),
                       render: (_, row) => (
                         <Tooltip title={[
                           row.typeChanged ? '类型变更' : null,
@@ -3179,7 +3260,7 @@ export default function ResourceLocatorPage() {
                 {
                   title: '字段', dataIndex: 'name',
                   width: defColWidths['def|name'] ?? 200, ellipsis: true,
-                  onHeaderCell: () => defResizeProps('def|name'),
+                  onHeaderCell: () => defResizeProps('def|name', defColWidths['def|name'] ?? 200),
                   sorter: (a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')),
                   // 波7 K5 分层：主键字段 strong（主色）对齐预览 infra-tag-key 强调；其余 plain
                   render: (value: string, record) => (
@@ -3194,7 +3275,7 @@ export default function ResourceLocatorPage() {
                 {
                   title: '类型', dataIndex: 'type',
                   width: defColWidths['def|type'] ?? 140, ellipsis: true,
-                  onHeaderCell: () => defResizeProps('def|type'),
+                  onHeaderCell: () => defResizeProps('def|type', defColWidths['def|type'] ?? 140),
                   sorter: (a, b) => String(a.type ?? '').localeCompare(String(b.type ?? '')),
                   // 波7 K5 分层：类型本体 muted（次级），长度 (n) 是数值读数 numeric（主色等宽）
                   // 波8 B3（任务8 类型色卡，A2 移交）：类型本体套 typeTagProps 单源档位
@@ -3214,7 +3295,7 @@ export default function ResourceLocatorPage() {
                     // React 对裸布尔渲染为空——必须显式映射文案（此前可空列恒空白）
                     title: '可空', dataIndex: 'nullable',
                     width: defColWidths['def|nullable'] ?? 60,
-                    onHeaderCell: () => defResizeProps('def|nullable'),
+                    onHeaderCell: () => defResizeProps('def|nullable', defColWidths['def|nullable'] ?? 60),
                     sorter: (a, b) => Number(b.nullable ?? 0) - Number(a.nullable ?? 0),
                     render: (value: boolean | null) => {
                       // 波7 K5 分层：占位符 '-' 走 muted（panelCellTone 双判据），文案本体 plain
@@ -3225,7 +3306,7 @@ export default function ResourceLocatorPage() {
                 {
                   title: '备注', dataIndex: 'comment',
                   width: defColWidths['def|comment'] ?? 220, ellipsis: true,
-                  onHeaderCell: () => defResizeProps('def|comment'),
+                  onHeaderCell: () => defResizeProps('def|comment', defColWidths['def|comment'] ?? 220),
                   sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
                   render: (value: string | null) => {
                     const text = displayValue(value);
@@ -3235,7 +3316,7 @@ export default function ResourceLocatorPage() {
                 {
                   title: '默认值', dataIndex: 'defaultValue',
                   width: defColWidths['def|defaultValue'] ?? 140, ellipsis: true,
-                  onHeaderCell: () => defResizeProps('def|defaultValue'),
+                  onHeaderCell: () => defResizeProps('def|defaultValue', defColWidths['def|defaultValue'] ?? 140),
                   sorter: (a, b) => String(a.comment ?? '').localeCompare(String(b.comment ?? '')),
                   render: (value: string | null) => {
                     const text = displayValue(value);
@@ -3245,7 +3326,7 @@ export default function ResourceLocatorPage() {
                 {
                   title: '操作', key: 'actions',
                   width: defColWidths['def|actions'] ?? 60,
-                  onHeaderCell: () => defResizeProps('def|actions'),
+                  onHeaderCell: () => defResizeProps('def|actions', defColWidths['def|actions'] ?? 60),
                   render: (_, column) => (
                     // 1.0.15：唯一动作直出为一键复制（单菜单项 Dropdown 要多点一次且零选择感）
                     <Tooltip title="复制字段名">
@@ -3283,7 +3364,7 @@ export default function ResourceLocatorPage() {
               {
                 title: '名称', dataIndex: 'name',
                 width: defColWidths['idx|name'] ?? 200,
-                onHeaderCell: () => defResizeProps('idx|name'),
+                onHeaderCell: () => defResizeProps('idx|name', defColWidths['idx|name'] ?? 200),
                 // 波7 K5 分层：索引名 plain（panelCellTone 兜底占位符/数值形态）
                 render: (value: string | null) => (
                   <Typography.Text {...panelCellStyle(panelCellTone('名称', String(value ?? '')))}>
@@ -3294,7 +3375,7 @@ export default function ResourceLocatorPage() {
               {
                 title: '类型', dataIndex: 'type',
                 width: defColWidths['idx|type'] ?? 80,
-                onHeaderCell: () => defResizeProps('idx|type'),
+                onHeaderCell: () => defResizeProps('idx|type', defColWidths['idx|type'] ?? 80),
                 /* 波7 K5 分层：主键索引 strong（与字段表主键/预览 infra-tag-key 同一强调语言）
                    波9 A2 三档语义收口：唯一索引用 SemanticTag info 档（唯一性是删改前必查的
                    约束事实，与主键同为一眼要抓的身份信息），普通索引 plain 不抢焦点。 */
@@ -4567,7 +4648,10 @@ const readoutHints = {
           </Typography.Text>
           <Space size={[4, 4]} wrap>
             {activeChips.map((chip) => (
-              <Tag key={`${chip.group}:${chip.value}`}>{chip.group}：{chip.value}</Tag>
+              // R185 W-F1 刀7：值超长（长资源名/关键词）会把回声行顶成多行瀑布——
+              // Tag 挂 title 全文 + CSS 一条截断（.infra-resource-active-filters .ant-tag），
+              // 悬停看全量，与全站「截断必有全文出口」同律。
+              <Tag key={`${chip.group}:${chip.value}`} title={`${chip.group}：${chip.value}`}>{chip.group}：{chip.value}</Tag>
             ))}
           </Space>
           {/* 全站同一动作同一词（清除全部筛选）——此前「清除/重置筛选/清除全部筛选」三套文案，
@@ -5217,13 +5301,25 @@ const readoutHints = {
         cancellingRefresh={cancellingRefresh}
       />
 
-      {/* 波7 K5：实例×类型矩阵抽屉——点格回写主表资源类型筛选（updateFilter 单口，
-          与列漏斗/更多筛选同状态源）+ hint 反馈；关抽屉让筛选结果立即可见 */}
+      {/* 波7 K5：实例×类型矩阵抽屉——点格回写主表筛选（updateFilter 单口，
+          与列漏斗/更多筛选同状态源）+ hint 反馈；关抽屉让筛选结果立即可见。
+          波10 R187：onPickCell 双维下推（实例名+类型），缺席时 Drawer 内部
+          降级 onPickType 单维（旧挂载行为不变），两 prop 均走 updateFilter 单口 */}
       <InstanceTypeMatrixDrawer
         open={matrixOpen}
         onClose={() => setMatrixOpen(false)}
         matrix={matrix}
         loading={matrixLoading}
+        onPickCell={(instanceName: string, resourceType: string) => {
+          setMatrixOpen(false);
+          // 资源查询暂无实例维筛选键（instances 属于连接查询）——用 keyword 检索
+          // 实例名近似「该实例上的这类资源」，BM25 会命中 displayName/物理名。
+          updateFilter('keyword', instanceName);
+          updateFilter('resourceTypes', [resourceType] as InfrastructureResourceQuery['resourceTypes']);
+          // 措辞诚实化（终审 P2）：keyword 是实例名的近似检索（BM25 命中 displayName/
+          // 物理名），不是实例维精确筛选——上面注释一直这么写，notify 却说「×筛选」。
+          notify(`已按实例名近似检索 + 类型筛选：${instanceName} · ${resourceTypeLabel(resourceType)}`);
+        }}
         onPickType={(resourceType: string) => {
           setMatrixOpen(false);
           updateFilter('resourceTypes', [resourceType] as InfrastructureResourceQuery['resourceTypes']);

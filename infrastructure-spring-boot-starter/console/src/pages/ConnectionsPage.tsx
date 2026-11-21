@@ -59,7 +59,7 @@ import { DEFAULT_COLUMNS, applyPreset, mergeColumnPrefs, readPreset, visibleColu
 import type { Density, TablePrefs } from '../features/connections/connectionTablePrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
 import { reorderArr } from '../utils/table-core/reorderArr';
-import { buildConnectionToResourceUrl, parseConnectionUrlQuery, CONNECTION_URL_FIELDS, CONFIG_CENTER_PATH } from './crossModuleNav';
+import { buildConnectionToResourceUrl, buildPlatformLinksUrl, parseConnectionUrlQuery, CONNECTION_URL_FIELDS, CONFIG_CENTER_PATH } from './crossModuleNav';
 import { filterChipItemsOf, removeFilterChip, suggestMenuItems, toggleFilterChip, type FilterChipItem, type SuggestMenuItem, type FilterField } from '../features/connections/filterChipsView';
 import { ConnectionKpiRow } from '../features/connections/ConnectionKpiRow';
 import { ToolbarFilters } from '../features/connections/ToolbarFilters';
@@ -1168,9 +1168,12 @@ export default function ConnectionsPage() {
       replaceQuery({ ...query, keyword: item.title } as InfrastructureConnectionQuery);
       return;
     }
-    // Plan2-D3：平台链接并入面板可跳转（shim 映射 /infrastructure/platform-links → #/platform-links）
+    // Plan2-D3：平台链接并入面板可跳转（shim 映射 /infrastructure/platform-links → #/platform-links）。
+    // 2026-11-21 波10 R188 入线成环：裸跳改带 env 深链——条目自带的 environment（统一
+    // 搜索回传的平台链接登记原值）经 buildPlatformLinksUrl 落成 ?env= 筛选，接收端
+    // PlatformLinksPage 懒初始化 + usePageUrlParamSync 已接线；无环境条目降级裸路径。
     if (item.objectType === 'PLATFORM_LINK') {
-      navigate('/infrastructure/platform-links');
+      navigate(buildPlatformLinksUrl(item.environment));
     }
     // 2026-11-21 板块信息打通·CONFIG 分区：二级动作 open-config-center 经面板 else
     // 分支落到这里——cc-kw 深链跳服务配置页（接收端首挂载读 location.search 初始化

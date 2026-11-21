@@ -1056,10 +1056,11 @@ test('renders the table comment above the field structure tabs', () => {
 });
 
 test('exposes a comment column in the field structure table', () => {
-  // 第四十八轮：备注列挂列宽记忆（默认 220 保留，可拖拽覆盖）
+  // 第四十八轮：备注列挂列宽记忆（默认 220 保留，可拖拽覆盖）；
+  // 波10 终审 P2：柄带 currentWidth（width 就在旁边，键盘调宽语义随之生效）
   assert.match(
     resourceLocatorPage,
-    /dataIndex: 'comment',\s*\n\s*width: defColWidths\['def\|comment'\] \?\? 220, ellipsis: true,\s*\n\s*onHeaderCell: \(\) => defResizeProps\('def\|comment'\),/,
+    /dataIndex: 'comment',\s*\n\s*width: defColWidths\['def\|comment'\] \?\? 220, ellipsis: true,\s*\n\s*onHeaderCell: \(\) => defResizeProps\('def\|comment', defColWidths\['def\|comment'\] \?\? 220\),/,
   );
 });
 

@@ -263,6 +263,30 @@ test('external links open in a new window with noopener,noreferrer', () => {
   assert.match(card, /window\.open\(link\.url, '_blank', 'noopener,noreferrer'\)/);
 });
 
+test('R188 板块打通：卡片第三口「看该环境的资源」——crossModuleNav 单一出口 + 环境缺省不渲染', () => {
+  // 出口必须走 crossModuleNav.goResourceLocatorFromPlatformLinks（env 归一/双轨/from 在那里）
+  assert.match(card, /goResourceLocatorFromPlatformLinks\(link\.environment, navigateInConsole\)/, '看资源的出口必须走 crossModuleNav 单一出口');
+  assert.match(card, /goConnectionsFromPlatformLinks\(link\.environment, navigateInConsole\)/, '看连接的出口不得被本刀碰丢');
+  // 跨板块次级动作被 link.environment 守卫（没有环境就没有谓词），同为 type="link" 次级形态
+  const envGated = card.match(/link\.environment \? \([\s\S]{0,600}?goResourceLocatorFromPlatformLinks[\s\S]{0,200}?\) : null/);
+  assert.ok(envGated, '看资源出口必须被 link.environment 守卫');
+});
+
+test('R188 入线成环：PlatformLinksPage 消费 ?env=（懒初始化 + usePageUrlParamSync + 回写 + 可解除胶囊）', () => {
+  // 挂载懒初始化读 env（与 ?q= 同款接线）
+  assert.match(page, /get\('env'\) \|\| ''\)\.trim\(\)/);
+  // KeepAlive 二次进入重读：认领键集含 env
+  assert.match(page, /keys: \['q', 'env'\]/);
+  // env 回写 URL（刷新/分享不丢；清筛选后参数抹掉）
+  assert.match(page, /params\.delete\('env'\)/);
+  // env 过滤是大小写不敏感全等（跳转方带登记原值，全等必命中；词形不匹配不筛而非空筛）
+  assert.match(page, /toLowerCase\(\) === envFilter\.toLowerCase\(\)/);
+  // 可见可解除：胶囊 closable 关闭即清
+  assert.match(page, /<Tag closable onClose=\{\(\) => setEnvFilter\(''\)\}/);
+  // 空态诚实：env 筛空时不说「没有匹配「」」
+  assert.match(page, /keyword\.trim\(\) \|\| envFilter/);
+});
+
 test('search placeholder declares account as a searchable field', () => {
   assert.match(page, /搜索平台 \/ 名称 \/ 环境 \/ 地址 \/ 账号/);
 });
