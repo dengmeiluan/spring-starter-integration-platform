@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **44** 个脚本，其中 **0** 个缺头注释。
+共 **45** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -28,6 +28,7 @@
 | `probe-mcp-buttons.mjs` | MCP 页面「按钮逐个点」探针：列出每个工作台里的按钮，点一下，报告发生了什么。 | Chrome |
 | `probe-mcp-consistency.mjs` | 「同一个数在几处出现时是否一致」探针。 | Chrome / 自动起预览站 |
 | `probe-mcp-perf.mjs` | MCP 面感知速度探针：首屏、切工作台、排序、过滤各要多久。 | Chrome / 自动起预览站 |
+| `probe-toolbar-overlap.mjs` | 波10 热修二批·诊断模式：页面渲染态+JS 错误+工具栏叠压几何一次量齐 | 自动起预览站 |
 | `run-tests.mjs` | console 测试运行器：把「会改写源码」的少数测试隔离出来串行跑，其余并行跑。 | — |
 | `typecheck-guard.mjs` | 类型检查守卫（增量式）：不允许新增类型错误。 | — |
 | `verify-capability-visible.mjs` | 能力可见性验证（2026-11-15） | Chrome |
