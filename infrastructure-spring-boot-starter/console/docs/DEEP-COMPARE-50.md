@@ -1438,3 +1438,13 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 - ✅panelSupported 能力位(detail capabilities 在)
 - ⚠**unified-search REST 恒 500 DATA_STORE_UNAVAILABLE=共享 PolarDB IO 窒息存量环境病非发布回归**(铁证:22:30 时段 2.0.110 同症状 statement timeout 打在 search+扫描写入;同库同窗口 suggest/BM25/catalog-stats 轻查询全通;附章十七判例完整复现——库膨胀 8.8GB+业务负载,根治=VACUUM+负载治理挂账运维域)
 - ⚠MCP key 实调未走(产线无在世 key,工具行为由 4274 单测+字节链保证——波9 同口径)
+
+### 波10 热修二批·资源中心工具栏叠印根治+2.0.113 发版回归(2026-11-22 00:1x~00:4x,用户 00:18 发版后真机实拍插报)
+
+**实报**:资源页工具栏「更多筛选」×「到链接」文字叠印重影+「跨源与孤儿」错位上浮(1920 级大屏,无弹层态)。
+**根因链(几何实测复现闭环)**:locator-search 定宽 flex:0 0 380px(shrink=0)+上限 480px,与 2.0.107 SearchBox 保底提到 280px 失配——内容总宽≈530(matchMode 96+SearchBox 280+复制视图链接钮 138+gap×3)恒超容器,尾部 CopyViewLinkButton 溢出叠印右邻「更多筛选」(probe-toolbar-overlap 实测 copyOverlapsMore=true;修后 false)。
+**修(1ba31fa4)**:内容自适应宽 flex:0 1 auto+上限 480→600(≥530 一行装下;2.0.107 提保底时没同步抬上限的失配补齐)+内部 wrap(窄档 640 既有语义上提基础态兜底,永不叠印)。实测终态:1904/2560/1280/1024 四视口 copyOverlapsMore 全 false+copyBtn right 与容器右缘严丝合缝+gap 10px。
+**⭐诊断判例三则**:①Chrome 磁盘缓存吃旧 index.html(引用已消失旧 hash 资产→MIME text/html 假死白页)——全新 user-data-dir 零缓存 profile 一步到位;②?t= 误入 hash( #/route?t= )=未知路由回退连接页假绿(query 须放 hash 外);③flat-preview 旧进程/缓存态 serve 陈旧资产——量测脚本自起 flat-preview+跑完 SIGKILL 回收(照 verify-pages-render :76 模式)。
+**新增 probe-toolbar-overlap.mjs**:叠压量测器(自起 preview+零缓存 profile+Network.setCacheDisabled+viewport 参数;scripts 索引已登记)。
+**发版 2.0.113**:mvn deploy 4274/0 一次成功→nexus 三向 34ab1ee7+BOOT-INF=0+叠印修复指纹在 jar(index-B9FSe3jg.css 含 max-width:600px);bump 55376b1b;clone bump 113→嵌套 md5≡nexus→deploy2→**产线 Started 12.1s+health 200+外层 4defc4c4**(00:39)。
+**产线回归**:console 资产同 hash 三方(index-B9FSe3jg=本地=nexus=产线)+**基础态修复规则产线逐字生效**(.locator-search{flex:0 1 auto;flex-wrap:wrap;max-width:600px;min-width:0}从产线 CSS 原样捞回)+窄档规则共存+MCP 握手 2024-11-05+console 200;树净+guardsBite 残留扫描 ALL_CLEAN+前端全量 0 红/探针 18/对齐 0 超差。待用户真机大屏终验。
