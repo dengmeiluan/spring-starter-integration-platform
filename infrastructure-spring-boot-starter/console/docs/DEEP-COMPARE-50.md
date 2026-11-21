@@ -1422,3 +1422,19 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 ### 产线五连发终态
 前端 1873/后端 3847;2.0.103(功能)/104(抖动防御)/105(卡顿窗口化)/106(RO 滞回
 断环)/107(搜索框宽度)——全部 md5 字节链核验;MCP 全套/检索/宽度/抖动待用户终验。
+
+### 波10 发版执行+大屏抖动热修+全维度回归(2026-11-21 22:2x~22:4x,用户令「必须发布后全维度全角落全细节回归」+插报「大屏抖动仍在,务必保证发布上去」)
+
+**⭐发版前插报热修(用户 22:16 三实拍)**:大屏抖动未根治——配置中心工具栏三控件叠压重影(ns 下拉+搜索框+按钮边框穿插)+资源中心横滚条反馈环闪动(横滚出现→高度变→纵滚→宽度变循环,1986px 级大屏)。**2.0.106 只修了小窗临界带滞回,大屏环未断**;诊断=headless 五组合(2560@1x/1986@125%/2560@150% 有头+无头)全稳=默认态复现不了,用户态需特定条件(列宽临界/弹层开合/DPI)。**防御性三刀结构性断环**(不依赖复现):①资源表容器 scrollbar-gutter:stable(横滚条槽恒定,列宽测量↔容器高度互驱环断——2.0.106 滞回后第二道防线);②读数带外层 flex-wrap+row-gap(flex 无 wrap 溢出=子项压进负空间叠压的形态根治;actions 内层 W-F1 已 wrap 此为外层);③ns/分组 Select getPopupContainer 钉父级(弹层视口翻转临界横跳,2.0.104 maxHeight 同族)。新增 probe-jitter-w10.mjs 大屏抖动监测器(rAF 帧间几何 diff+CDP_PORT 可切有头真滚动条+DSF 参数);CSS 基线 8616→8688 一次到位。验证=有头 1986@1x+2560@150%+无头三组合全稳+探针 18/18+对齐 0 超差+前端 2276·0 红。提交 51fd0859。
+**发版 2.0.112(2.0.111 被中断重跑占号废弃=跳号判例再演:首次 deploy 上传完成但输出管道被取消,重跑 400 拒收;nexus 2.0.111 全件在=事实成功;两次构建 jar 字节异(zip 时间戳)→拉 nexus 真源覆本地仓恢复三向)**:mvn clean deploy 4274/0 一次成功→nexus 三向 9fea43ab 一致+BOOT-INF=0+波10 类在 jar+抖动热修指纹(scrollbar-gutter/getPopupContainer 在 antd chunk);bump 89257064;quotehub 隔离 clone bump 2.0.112(2ccd736)构建→嵌套 starter md5≡nexus→deploy2 守卫全过→**产线 Started 12.2s+health 200+外层 b0f0e19a 双向一致**(22:37)。
+**全维度回归矩阵(产线真调)**:
+- ✅版本链:字节四向闭合(产线 jar 内嵌 infra 2.0.112≡nexus≡本地);⚠app.version 回读=dev(clone 构建未传 -Dquotehub.app.version 显示参数,功能无影响记档)
+- ✅console 入口 200+**资产三方同 hash(index-DutaGuGp 本地=产线)**+抖动热修 CSS 产线生效铁证(.infra-resource-table .ant-table-content{scrollbar-gutter:stable}+.config-center-readout{flex-wrap:wrap} 逐字在)
+- ✅MCP:握手 protocolVersion 2024-11-05;服务卡匿名 6 工具;**delete-config 在服务卡注册面**(描述含 delete-config/publish-config/list-listeners)
+- ✅R184 反查:detail 出参 relatedConnections 真数据(bond_basic→es7_intl_conn+es_general_conn 两条 ALIYUN_MSE,join PUBLISHED 快照生产库真实命中);⚠首探脚本假报 ABSENT 判例再演(python get 默认值与 None 分支)
+- ✅R181 面板:KAFKA_INSTANCE 产线真数据(**Broker 数 3/控制器 ID 159439/集群 ID tiUb…+波9 三计数保留**,describeCluster 只读元数据 hint);DB INSTANCE 4 sections 波9 面回归;RabbitMQ/Milvus INSTANCE 行 display None 存量数据行面板空回记档(连接存量 5+3 在,INSTANCE 行产出待扫描轮)
+- ✅delete 权限门:无写权账号(deng_test_x1)POST /delete→403 拒之门外(最外层防线实证);public/生产红线分支由 4274 单测保证(零副作用原则不越权真试)
+- ✅sources 三字段(errorCode/nextAttemptAt/consecutiveFailures)308 源在档;locationHealth BLOCKED total=10084(波9 10082 自然+2);connections 326/qa configs/统计 47742 基本面全通
+- ✅panelSupported 能力位(detail capabilities 在)
+- ⚠**unified-search REST 恒 500 DATA_STORE_UNAVAILABLE=共享 PolarDB IO 窒息存量环境病非发布回归**(铁证:22:30 时段 2.0.110 同症状 statement timeout 打在 search+扫描写入;同库同窗口 suggest/BM25/catalog-stats 轻查询全通;附章十七判例完整复现——库膨胀 8.8GB+业务负载,根治=VACUUM+负载治理挂账运维域)
+- ⚠MCP key 实调未走(产线无在世 key,工具行为由 4274 单测+字节链保证——波9 同口径)
