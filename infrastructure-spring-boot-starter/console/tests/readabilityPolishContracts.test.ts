@@ -27,18 +27,19 @@ test('建议选项 JSX 层带 title：超长名被 ellipsis 裁断后悬停仍�
   );
 });
 
-test('建议下拉弹宽钳制：480 目标宽 + maxWidth 不超视口-16px（2026-11-20 W-P2#1 随迁）', () => {
-  // 固定 480 在窄视口 iframe（<512px）会溢出屏幕右侧。antd 6 的 popupMatchSelectWidth
-  // 类型只收 boolean|number（回调钳制需类型断言绕过守卫），故走等价形态：弹层同元素
-  // 内联 max-width 恒约束 rc-trigger 写入的 width（布局规则），钳到视口-16px。
-  // 480 目标宽保留（宽屏一档可读性），钳制值不许丢。
-  assert.match(searchBox, /popupMatchSelectWidth=\{480\}/, '目标弹宽 480 被改动');
+test('建议下拉弹宽钳制：自适应宽 + maxWidth 不超视口-16px（R159-X1 随迁）', () => {
+  // 2026-11-20 W-P2#1：弹层内联 max-width 恒约束 rc-trigger 写入的 width（布局
+  // 规则），钳到视口-16px——窄视口 iframe（<512px）不溢出屏幕右侧。
+  // R159-X1：480 定宽改 {false}（弹层宽=最长选项实际宽）——定宽在长选项下截断、
+  // 在短选项下浪费；option 层已有 title 兜底（上方 options 工厂），钳制值不许丢。
+  assert.match(searchBox, /popupMatchSelectWidth=\{false\}/, '弹宽自适应被改动');
   assert.match(
     searchBox,
     /dropdownStyle=\{\{ maxHeight: 340, maxWidth: 'calc\(100vw - 16px\)', overflowY: 'auto' \}\}/,
     '弹层缺 maxWidth: calc(100vw - 16px) 视口钳制（窄视口溢出回归）',
   );
   assert.doesNotMatch(searchBox, /popupMatchSelectWidth=\{360\}/, '弹宽被回退到 360');
+  assert.doesNotMatch(searchBox, /popupMatchSelectWidth=\{480\}/, '弹宽被回退到 480 定宽（R159-X1 已废弃）');
 });
 
 // ── 2. 命令面板对象类型分类色 ────────────────────────────

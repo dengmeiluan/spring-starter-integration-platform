@@ -13,6 +13,9 @@ import { InlineSearch } from '../../components/InlineSearch';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // 2026-11-20 W19：配置历史（抽屉内嵌面板 + 原文区切换历史版）与超大配置窗口化渲染。
 import ConfigHistoryPanel from './ConfigHistoryPanel';
+// 2026-11-21 写侧闭环：发布记录（starter 内置审计表的面板消费端，与历史/监听者
+// 同一内嵌范式——常驻钮 + 能力透明降级 + 防串台重置）。
+import ConfigPublishAuditPanel from './ConfigPublishAuditPanel';
 // 2026-11-20 C2：配置监听者（哪些实例订阅了这份配置、md5 是否已生效）——
 // 与历史面板同一内嵌范式（常驻钮 + 409 能力探测透明 + 防串台重置）。
 import ConfigListenersPanel from './ConfigListenersPanel';
@@ -67,6 +70,8 @@ export default function ConfigContentDrawer({
   onCompare,
   onNavigateAdjacent,
   adjacentHint,
+  onRollbackDraft,
+  canRollback,
 }: {
   open: boolean;
   onClose: () => void;
@@ -85,6 +90,14 @@ export default function ConfigContentDrawer({
   onNavigateAdjacent?: (step: number) => void;
   /** 位置提示（`第 n/m 条`）与两端可用性；为空则不渲染导航。 */
   adjacentHint?: { hasPrev: boolean; hasNext: boolean; position: string } | null;
+  /**
+   * 历史版本回滚（2026-11-21 写侧闭环）：抽屉内拉取该版本原文后交给页面层——
+   * 页面以 seedDraft 喂编辑抽屉，天然复用 diff 预览+校验门+409+双红线四道闸。
+   * 不传则历史面板不渲染回滚钮。
+   */
+  onRollbackDraft?: (history: ConfigHistoryEntry, historyContent: ConfigContent) => void;
+  /** 回滚权限门（infra:config:write，页面层判定）。 */
+  canRollback?: boolean;
 }) {
   const [copying, setCopying] = useState(false);
   // 2026-11-18：配置原文内检索（key / 值都能搜），只显示命中行并高亮。
@@ -126,8 +139,13 @@ export default function ConfigContentDrawer({
   /*
    * 2026-11-20 C2：监听者面板开关（与历史列表同占原文渲染位——两面板互斥，
    * 开一个关另一个，切换见两个按钮的 onClick）。
+   * 2026-11-21 写侧闭环：发布记录面板（ConfigPublishAuditPanel）接进同一渲染位
+   * （三面板互斥）。
    */
   const [listenersOpen, setListenersOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  /** 回滚请求的取原文态（拉历史原文喂编辑抽屉的过渡态）。 */
+  const [rollbackLoadingNid, setRollbackLoadingNid] = useState<string | null>(null);
   const [activeHistory, setActiveHistory] = useState<ConfigHistoryEntry | null>(null);
   const [historyContent, setHistoryContent] = useState<ConfigContent | null>(null);
   const [historyContentLoading, setHistoryContentLoading] = useState(false);
@@ -347,6 +365,30 @@ export default function ConfigContentDrawer({
     void loadHistoryContent(activeHistory);
   }, [activeHistory, loadHistoryContent]);
   /*
+   * 回滚到此版（2026-11-21 写侧闭环）：拉该版本原文（复用 history-content 通道，
+   * 脱敏/截断语义同链）后交给页面层喂编辑抽屉。脱敏历史版原样交给编辑抽屉——
+   * 那边对 masked 草稿有既有禁发兜底（掩码写回线上是写路径最危险的事故形态）。
+   */
+  const rollbackToHistory = React.useCallback(async (entry: ConfigHistoryEntry) => {
+    if (!content || !onRollbackDraft) {
+      return;
+    }
+    setRollbackLoadingNid(entry.nid);
+    try {
+      const historyContent = await getConfigHistoryContent({
+        nid: entry.nid,
+        namespaceId: content.namespaceId,
+        group: content.group,
+        dataId: content.dataId,
+      });
+      onRollbackDraft(entry, historyContent);
+    } catch {
+      notify('历史版原文拉取失败，回滚未开始——请重试', { tone: 'warning' });
+    } finally {
+      setRollbackLoadingNid(null);
+    }
+  }, [content, onRollbackDraft]);
+  /*
    * 历史态重置（关抽屉重开 / 相邻导航换配置）：Drawer 的 destroyOnHidden 只销毁
    * children DOM，组件 state 会残留——不重置的话，上一条配置的历史版会「串台」
    * 到下一条配置的抽屉里。依赖含 open：open=true 且配置未变时依赖不变，不会误重置。
@@ -354,10 +396,12 @@ export default function ConfigContentDrawer({
   React.useEffect(() => {
     setHistoryListOpen(false);
     setListenersOpen(false);
+    setAuditOpen(false);
     setActiveHistory(null);
     setHistoryContent(null);
     setHistoryContentFailed(false);
     setScrollRequest(null);
+    setRollbackLoadingNid(null);
   }, [open, content?.namespaceId, content?.group, content?.dataId]);
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
   // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
@@ -445,6 +489,7 @@ export default function ConfigContentDrawer({
             onClick={() => {
               setHistoryListOpen((current) => !current);
               setListenersOpen(false);
+              setAuditOpen(false);
             }}
             disabled={!content}
             aria-expanded={historyListOpen}
@@ -455,17 +500,36 @@ export default function ConfigContentDrawer({
             2026-11-20 C2：配置监听者入口（与「历史」并列，同一能力透明口径）：
             409 时面板内嵌「该数据面不支持监听者查询」降级，不藏钮；
             开监听者关历史（互斥）。disabled 判据同历史钮——没内容就没坐标可查。
+            2026-11-21 写侧闭环：三面板互斥扩展到「发布记录」。
           */}
           <Button
             size="small"
             onClick={() => {
               setListenersOpen((current) => !current);
               setHistoryListOpen(false);
+              setAuditOpen(false);
             }}
             disabled={!content}
             aria-expanded={listenersOpen}
           >
             {listenersOpen ? '收起监听者' : '监听者'}
+          </Button>
+          {/*
+            发布记录入口（2026-11-21 写侧闭环）：读 starter 内置审计表（时间/操作人/
+            结果/md5 摘要）。能力透明口径同历史/监听者——available=false（宿主无
+            DataSource）时面板内嵌诚实降级，不藏按钮。
+          */}
+          <Button
+            size="small"
+            onClick={() => {
+              setAuditOpen((current) => !current);
+              setHistoryListOpen(false);
+              setListenersOpen(false);
+            }}
+            disabled={!content}
+            aria-expanded={auditOpen}
+          >
+            {auditOpen ? '收起发布记录' : '发布记录'}
           </Button>
           {onNavigateAdjacent && adjacentHint ? (
             <Space size={2}>
@@ -668,9 +732,17 @@ export default function ConfigContentDrawer({
                 setActiveHistory(entry);
                 setHistoryListOpen(false);
               }}
+              onRollback={onRollbackDraft ? (entry) => void rollbackToHistory(entry) : undefined}
+              canRollback={canRollback === true && rollbackLoadingNid === null}
             />
           ) : listenersOpen ? (
             <ConfigListenersPanel
+              namespaceId={displayed.namespaceId}
+              group={displayed.group}
+              dataId={displayed.dataId}
+            />
+          ) : auditOpen ? (
+            <ConfigPublishAuditPanel
               namespaceId={displayed.namespaceId}
               group={displayed.group}
               dataId={displayed.dataId}

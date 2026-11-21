@@ -109,4 +109,26 @@ public interface ElasticsearchCatalogDataPlane {
             String baseUri, String username, char[] password, int timeoutSeconds, String index) {
         return java.util.Collections.emptyList();
     }
+
+    /**
+     * 2026-11-21 波8 R166 B4 元信息面板：单别名的目标索引行（read-only
+     * {@code _cat/aliases/{alias}}，行键 alias/index/filter）。别名指向的索引列表是
+     * 别名唯一有意义的「结构面」。名字须按 ES 命名字符集校验（防路径注入）。
+     * fail-closed：失败返回空列表。
+     */
+    default java.util.List<java.util.Map<String, String>> listIndicesForAlias(
+            String baseUri, String username, char[] password, int timeoutSeconds, String alias) {
+        return java.util.Collections.emptyList();
+    }
+
+    /**
+     * 2026-11-21 波8 R166 B4 元信息面板：单数据流详情（read-only
+     * {@code _cat/data_streams/{name}}，行键 name/generation/timestamp_field/
+     * backing_indices——backing_indices 为逗号连接的后备索引名）。后备索引 + 时间字段
+     * 是数据流唯一有意义的「结构面」。fail-closed：失败/未命中返回空 Map。
+     */
+    default java.util.Map<String, String> getDataStreamDetail(
+            String baseUri, String username, char[] password, int timeoutSeconds, String dataStream) {
+        return java.util.Collections.emptyMap();
+    }
 }

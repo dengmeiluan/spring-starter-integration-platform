@@ -348,7 +348,9 @@ export function DetailDrawer(props: DetailDrawerProps) {
                   // 从未验证时给状态词而非占位符「—」——占位符读起来像"有个值被截断了"
                   : '尚未验证';
                 const foldHint = (text: string | null | undefined) => (text ? (
-                  <span className="connection-drawer-fold-hint">{text}</span>
+                  // R159-C1：折叠头摘要被 CSS（max-width 380 + ellipsis）截断时，
+                  // 原生 title 是看全坐标/摘要的最低成本出口
+                  <span className="connection-drawer-fold-hint" title={text}>{text}</span>
                 ) : null);
                 const folds = [
                   // 2.0.53 补：safeEndpointSummary 是函数——此前漏调用把函数本体当 child

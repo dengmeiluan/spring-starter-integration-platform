@@ -35,6 +35,31 @@ export function shortMd5(md5: string): string {
 }
 
 /**
+ * 相对时间（2026-11-21 最近变更列）：「3 分钟前 / 2 小时前 / 5 天前」。
+ * <60s 给「刚刚」；>=30 天转绝对日期（相对跨度太长失去「最近」语感，绝对日期更诚实）。
+ * 非法/未来时间（时钟漂移）回落 formatHistoryTimestamp 的绝对格式，不编造相对值。
+ */
+export function formatRelativeTime(epochMillis: number): string {
+  const delta = Date.now() - epochMillis;
+  if (!Number.isFinite(delta) || delta < 0) {
+    return formatHistoryTimestamp(epochMillis);
+  }
+  if (delta < 60_000) {
+    return '刚刚';
+  }
+  if (delta < 3_600_000) {
+    return `${Math.floor(delta / 60_000)} 分钟前`;
+  }
+  if (delta < 86_400_000) {
+    return `${Math.floor(delta / 3_600_000)} 小时前`;
+  }
+  if (delta < 30 * 86_400_000) {
+    return `${Math.floor(delta / 86_400_000)} 天前`;
+  }
+  return formatHistoryTimestamp(epochMillis);
+}
+
+/**
  * 历史条目的操作人段（2026-11-20 C3）：`操作人 srcUser（srcIp） · opType`。
  *
  * 诚实降级口径：三字段**全空返回空串**（展示层据此不渲染该段，不编造

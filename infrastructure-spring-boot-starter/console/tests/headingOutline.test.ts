@@ -50,5 +50,7 @@ test('MCP 工作台标题是 h2，不是 h5', () => {
 
 test('平台链接的分组标题是 h2，不是 h5', () => {
   const source = read(join(PAGES, 'PlatformLinksPage.tsx'));
-  assert.match(source, /<Typography\.Title level=\{2\}>\s*\n\s*\{group\.group/, '分组标题不是 h2');
+  // R159-P1 随迁：分组标题挂了 title={group.group || '未分组'}（截断兜底），
+  // 断言只认 level={2} 的语义，属性段用 [^>]* 放行（同 mcc 工作台断言的宽口径）。
+  assert.match(source, /<Typography\.Title level=\{2\}[^>]*>\s*\n\s*\{group\.group/, '分组标题不是 h2');
 });

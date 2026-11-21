@@ -28,12 +28,15 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   // 2026-11-21 K2F：写路径编辑抽屉宽度记忆（草稿编辑+对比并排同样吃宽度）。
   // 写路径刻意只此一个新键：草稿本身不落盘（配置原文可能含口令，见 ConfigEditDrawer 头注释）。
   { key: 'infra.config.editDrawer.width.v1', usedBy: 'ConfigEditDrawer(useResizableDrawer)', purpose: '配置编辑抽屉宽度记忆' },
+  // 2026-11-21 写侧闭环：单条多环境总览抽屉（行右键「全环境查此 Data ID」）宽度记忆。
+  { key: 'infra.config.envOverviewDrawer.width.v1', usedBy: 'ConfigEnvOverviewDrawer(useResizableDrawer)', purpose: '全环境总览抽屉宽度记忆' },
   // 2026-11-21 W-CFG：配置原文抽屉校验开关（行号槽标色 + 问题面板的体检态，默认关）
   { key: 'infra.config.contentValidate.v1', usedBy: 'ConfigContentDrawer(contentValidator)', purpose: '配置原文校验开关' },
   { key: 'infra.config.railWidth.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏宽度记忆（160–520）' },
   { key: 'infra.config.railCollapsed.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏收起状态' },
-  // 2026-11-21 波7 K12：主列表列宽三轨（分组/格式/对比钮）拖拽记忆，数组逐列 96–480
-  { key: 'infra.config.colWidths.v1', usedBy: 'ConfigCenterPage', purpose: '主列表列宽三轨记忆（数组，逐列 96–480，默认 160/176/84）' },
+  // 2026-11-21 波7 K12：主列表列宽定轨拖拽记忆，数组逐列 96–480。
+  // 同日写侧闭环：三轨→四轨（+「最近变更」列，默认 160/176/150/84）。
+  { key: 'infra.config.colWidths.v1', usedBy: 'ConfigCenterPage', purpose: '主列表列宽四轨记忆（数组，逐列 96–480，默认 160/176/150/84）' },
   // 2026-11-19：接入与规则页契约侧栏三件套（拖宽/折行开关）
   { key: 'infra.sources.contractWidth.v1', usedBy: 'SourcesPage', purpose: '契约侧栏宽度记忆（260–560，双击复位 380）' },
   { key: 'infra.sources.wrapLines.v1', usedBy: 'SourcesPage', purpose: '契约代码块折行开关（默认不折）' },
@@ -62,6 +65,9 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.platform-links.editDrawer.width.v1', usedBy: 'PlatformLinkEditModal(useResizableDrawer)', purpose: '链接编辑抽屉宽度记忆' },
   // 2026-11-20 续战三批波2（W8）：MCP 同页双标补齐——密钥表列宽 + 02 台分栏
   { key: 'infra.mcp.keyColWidths.v1', usedBy: 'McpAccessPage', purpose: '密钥表格视图两可压轨列宽记忆（数组，逐列 60–420）' },
+  // 2026-11-21 波8 M1：02 工具详情两张三列表（动作策略/参数定义）列宽拖拽（兵蚁 P1-2 补登记）
+  { key: 'infra.mcp.actionsColWidths.v1', usedBy: 'McpAccessPage(useTripleColWidths)', purpose: '工具详情动作策略三列表列宽记忆（数组，逐列钳制）' },
+  { key: 'infra.mcp.paramsColWidths.v1', usedBy: 'McpAccessPage(useTripleColWidths)', purpose: '工具详情参数定义三列表列宽记忆（数组，逐列钳制）' },
   { key: 'infra.mcp.toolsSplitWidth.v1', usedBy: 'McpAccessPage', purpose: '02 工具目录列表↔详情分栏宽度记忆（320–860，双击复位 560）' },
   // 2026-11-21 R117 尾批：拉伸能力补齐到剩余固定宽弹层——连接域两抽屉 + 全局两件套
   // 走 useResizableDrawer；复制诊断 Modal 是居中 Modal 形态（左缘手柄/视口算宽都是
@@ -81,4 +87,8 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.locator.matrixDrawer.width.v1', usedBy: 'InstanceTypeMatrixDrawer(useResizableDrawer)', purpose: '实例×类型热力矩阵抽屉宽度记忆' },
   { key: 'infra.locator.auditDrawer.width.v1', usedBy: 'AdoptionAuditDrawer(useResizableDrawer)', purpose: '跨源与孤儿审计抽屉宽度记忆' },
   { key: 'infra.sources.overviewCollapsed.v1', usedBy: 'SourcesPage(useChromeCollapse)', purpose: '接入与规则页读数带收起状态' },
+  // 2026-11-21 R159 布局弹性（工蚁 A1）：导出预检明细表列宽拖拽 + 平台链接分组
+  // 标签列拖宽——两处都是 cc 左树/def 表同款「拖拽记忆」范式的补齐。
+  { key: 'infra.connections.exportPreflightColWidths.v1', usedBy: 'ExportDrawer(useColumnWidths)', purpose: '导出预检明细表 7 列列宽记忆（逐列 40–1200）' },
+  { key: 'infra.platform-links.groupColWidth.v1', usedBy: 'PlatformLinksPage', purpose: '分组标签列宽记忆（96–320，双击复位 148）' },
 ];

@@ -1,5 +1,10 @@
 
 import { useAuthStore } from '../store/auth.ts';
+// 2026-11-21 波8 R166 B4：SOURCE/MCP 深链复用跨模块出口的路径常量与构造器
+// （crossModuleNav 归属其它工蚁的文件锁，这里只消费不改动）。显式 .ts 扩展：
+// 本文件被 node:test 直载（stripTypeScriptTypes ESM 解析不带扩展名会 ERR_MODULE_NOT_FOUND，
+// 与上方 auth.ts 的既有写法同判；vite 侧两种写法都认）。
+import { buildSourcesUrl, MCP_ACCESS_PATH } from './crossModuleNav.ts';
 
 /**
  * Plan2-C3：命令面板四态的纯视图模型。
@@ -25,14 +30,22 @@ export type PaletteState = 'empty' | 'input' | 'filter' | 'secondary';
  * 此前写 camelCase，统一搜索的**每一个**结果分组都被这里 fail-closed 丢弃，
  * 面板对象搜索自上线起静默空转（接口 200 有数据、UI 永远「没有匹配的对象」）。
  *
- * RESOURCE 在此仅为**渲染**放行：统一搜索后端 searchableObjectTypes 依旧只回
- * CONNECTION / PLATFORM_LINK（RESOURCE 分区无行级判据），资源结果只能来自带
- * infra:resource-locator:view 的 resource-locator 端点。不要据此向统一搜索下推 RESOURCE。
+ * 现状（2026-11-21 R166 订正，取代 R161「RESOURCE 待后端放行」的过渡表述）：
+ * 后端 searchableObjectTypes 已回 **CONNECTION / CONFIG / RESOURCE /
+ * PLATFORM_LINK / SOURCE / MCP_TOOL / MCP_KEY 七组**——CONFIG 自波 7 起走「活桥」
+ * （对持 infra:config:view 的调用者直查 Nacos 数据面并入配置坐标，见
+ * InfrastructureUnifiedSearchQueryService 类注释）；RESOURCE 已于 R166 放行
+ * （先决条件 = V19 给 doc 表 RESOURCE 行物化 source_keys 行级判据，检索侧与
+ * 调用者授权 source_key 集求交、判据缺席单行丢弃 fail-closed，三不变量见该
+ * Service javadoc）；SOURCE/MCP_TOOL/MCP_KEY 走 QueryService 活桥（权限门分别是
+ * resource-locator:view / mcp:overview）。
  *
- * CONFIG（2026-11-21 板块信息打通）与 RESOURCE 同款**仅渲染**放行：统一搜索的
- * CONFIG 分区由后端 searchableObjectTypes 扩列落地（并行子波），前端先行渲染——
- * 后端未回该分区前面板无 CONFIG 数据、零行为变化；落地即点亮，无需再改这里。 */
-export const PALETTE_OBJECT_TYPES: readonly string[] = ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE', 'CONFIG'];
+ * 本数组仍是**渲染白名单**：后端按调用者权限自动裁剪返回分组，前端不向
+ * /infrastructure/search 下推 objectTypes（无此参数）——这里只决定「哪些分组
+ * 允许渲染 + 跳转」。渲染位与后端七组对齐后，权限开通即亮，无前端改动。 */
+export const PALETTE_OBJECT_TYPES: readonly string[] = [
+  'CONNECTION', 'CONFIG', 'RESOURCE', 'PLATFORM_LINK', 'SOURCE', 'MCP_TOOL', 'MCP_KEY',
+];
 
 export interface PaletteResultGroup {
   objectType: string;
@@ -99,7 +112,12 @@ export function recentPaletteItems(
     }
     seen.add(key);
     // 最近使用行（infra_user_recent）不带 env/product——「去资源中心查找」时
-    // 由宿主回退 records.find 或降级为无条件跳转
+    // 由宿主回退 records.find 或降级为无条件跳转。
+    // 2026-11-21 R161 B6 批注（subtitle 环境上下文的**缺口**如实记录）：后端
+    // InfrastructureUserRecentVO 只有 objectType/objectKey/lastUsedAt/useCount 四字段，
+    // **没有 env**——subtitle 透出环境上下文（如「prd · 最近使用」）的数据面不存在，
+    // 诚实不加（编一个假上下文比没有更糟）。补齐路径：后端 VO 加 environment 字段
+    // （记录埋点时顺手落环境）后，这里改 `subtitle: row.environment ?? null` 一行点亮。
     items.push({
       objectType: row.objectType, objectKey: row.objectKey,
       title: row.objectKey, subtitle: null, environment: null, productType: null,
@@ -146,6 +164,14 @@ export function paletteStateOf(input: {
  * 另一处会被测试拦下。
  */
 export const RESOURCE_LOCATOR_VIEW_PERMISSION = 'infra:resource-locator:view';
+
+/**
+ * MCP 配置面查看权（2026-11-21 波8 R166 B4）：与后端
+ * InfrastructureUnifiedSearchService.PERMISSION_MCP_OVERVIEW、McpAdminController 的
+ * OVERVIEW_PERMISSION 同串（面板侧常量未导出，这里导出作为命令面板域的唯一来源，
+ * 判例同 RESOURCE_LOCATOR_VIEW_PERMISSION——connectionCommandPaletteContract 钉同源）。
+ */
+export const MCP_OVERVIEW_PERMISSION = 'infra:mcp:overview';
 
 /** 二级态动作：permission 缺省=本地动作（同页筛选/页内抽屉），与页面同款按钮
  *  一样无门；带串动作经 useAuthStore.hasPermission 同源裁决。 */
@@ -202,7 +228,52 @@ export function secondaryActionsFor(item: PaletteResultItem): SecondaryPaletteAc
       { key: 'open-config-center', label: '在配置中心检索' },
     );
   }
+  if (item.objectType === 'SOURCE') {
+    // 2026-11-21 波8 R166 B4·SOURCE 分区：深链 /sources?source=<sourceKey>（A3 已造
+    // buildSourcesUrl+接收端懒初始化）。挂 resource-locator:view 门——来源页与资源中心
+    // 同属资源目录域（SourcesPage 整页门即本串），无权跳过去只见「缺少权限」页。
+    actions.push(
+      { key: 'open-sources', label: '打开来源页（接入与规则）', permission: RESOURCE_LOCATOR_VIEW_PERMISSION },
+    );
+  }
+  if (item.objectType === 'MCP_TOOL' || item.objectType === 'MCP_KEY') {
+    // 2026-11-21 波8 R166 B4·MCP 两分区：深链 /mcp?mcp-tool= /mcp?mcp-key=（接收端
+    // consumeMcpDeepLink 已就位）。挂 infra:mcp:overview 门——MCP 接入页的台账/工具册
+    // 读数接口就是这道门，后端统一搜索对这两组也是同串放行（三处同源，不另造权限）。
+    actions.push(
+      item.objectType === 'MCP_TOOL'
+        ? { key: 'open-mcp-tool', label: '打开 MCP 工具台', permission: MCP_OVERVIEW_PERMISSION }
+        : { key: 'open-mcp-key', label: '打开密钥台账', permission: MCP_OVERVIEW_PERMISSION },
+    );
+  }
   return actions.filter((action) => !action.permission || permitted(action.permission));
+}
+
+/**
+ * 面板二级态的跨页深链（2026-11-21 波8 R166 B4）：SOURCE/MCP_TOOL/MCP_KEY 的跳转
+ * 目标页（SourcesPage/McpAccessPage）不在面板宿主的 openPaletteItem 分发里（各页
+ * 归属其它工蚁的文件锁），导航收编在 CommandPalette 组件内完成——本函数只出 URL
+ * （纯函数可单测），双轨跳转（postMessage+shim navigate）由组件侧执行。
+ * 未知类型返回 null（渲染端丢弃，不造死链接）。
+ */
+export function paletteDeepLinkUrl(item: PaletteResultItem): string | null {
+  const key = (item.objectKey || '').trim();
+  if (!key) {
+    return null;
+  }
+  if (item.objectType === 'SOURCE') {
+    // sourceKey 是 64 位 sha256 hex，buildSourcesUrl 的形状校验（[A-Za-z0-9._-]{1,64}）天然覆盖
+    return buildSourcesUrl(key);
+  }
+  if (item.objectType === 'MCP_TOOL') {
+    // 接收端按工具名定位（consumeMcpDeepLink 的 setSelectedTool 吃名字）
+    return `${MCP_ACCESS_PATH}?mcp-tool=${encodeURIComponent(key)}`;
+  }
+  if (item.objectType === 'MCP_KEY') {
+    // 接收端按 key id 定位（locateKeyFromLedger 的台账守卫吃 id）
+    return `${MCP_ACCESS_PATH}?mcp-key=${encodeURIComponent(key)}`;
+  }
+  return null;
 }
 
 const PALETTE_OBJECT_TYPE_LABELS: Record<string, string> = {
@@ -210,6 +281,10 @@ const PALETTE_OBJECT_TYPE_LABELS: Record<string, string> = {
   PLATFORM_LINK: '平台链接',
   RESOURCE: '资源',
   CONFIG: '配置',
+  // 2026-11-21 波8 R166 B4 扩列：与后端 OBJECT_TYPE_LABELS 同词面
+  SOURCE: '来源',
+  MCP_TOOL: 'MCP 工具',
+  MCP_KEY: 'MCP 密钥',
 };
 
 /** 对象类型标签（枚举过 label 函数——不得直接渲染裸枚举值）。
@@ -227,12 +302,17 @@ export const paletteObjectTypeLabel = (objectType: string) => PALETTE_OBJECT_TYP
  * 连接/平台链接/资源占满，语义四档（success/warning/error/info）按纪律不参与分类
  * ——现有 tone 体系里唯一未占用的中性档就是 neutral（灰），零新增 CSS 即可渲染；
  * 代价是 CONFIG 徽标与未登记类型的回退灰同色（可接受：灰=「不冒领身份」的语义
- * 对配置条目同样成立）。 */
+ * 对配置条目同样成立）。
+ * 2026-11-21 波8 R166 B4：SOURCE/MCP_TOOL/MCP_KEY 沿用同一裁决取 neutral——
+ * 复用已占的三色会破坏「身份恒定映射」（同色不同身份比多一档灰更伤扫读）。 */
 const PALETTE_OBJECT_TYPE_TONE_INDEX: Record<string, number> = {
   CONNECTION: 0,
   PLATFORM_LINK: 1,
   RESOURCE: 2,
   CONFIG: 3,
+  SOURCE: 3,
+  MCP_TOOL: 3,
+  MCP_KEY: 3,
 };
 
 const PALETTE_OBJECT_TYPE_TONES = ['cyan', 'violet', 'purple', 'neutral'] as const;

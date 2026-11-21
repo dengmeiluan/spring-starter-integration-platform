@@ -33,8 +33,9 @@ test('偏好键白名单：源码 setItem 键全部登记', () => {
     for (const match of source.matchAll(/localStorage\.setItem\(\s*'([^']+)'/g)) {
       used.add(match[1]);
     }
-    // 2) 键注入型 hook：useColumnWidths('xxx') / useResizableDrawer('xxx')
-    for (const match of source.matchAll(/use(?:ColumnWidths|ResizableDrawer)\(\s*'([^']+)'/g)) {
+    // 2) 键注入型 hook：useColumnWidths('xxx') / useResizableDrawer('xxx') /
+    //    useTripleColWidths('xxx')（2026-11-21 波8 兵蚁 P1-2：scanSnapshot 同款漏网补进正则）
+    for (const match of source.matchAll(/use(?:ColumnWidths|TripleColWidths|ResizableDrawer)\(\s*'([^']+)'/g)) {
       used.add(match[1]);
     }
     // 3) 模块级键常量 → 字面量（同文件内 `const X = 'yyy'` 再 setItem(X,…)）

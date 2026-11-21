@@ -452,9 +452,11 @@ node mcp/infra-mcp-cli.mjs install
 #     2026-11-21 修正此前对 vscode 的误拒）；codex（TOML）自 2026-11-21 波7 起同样可写——
 #     段级合并语义：[mcp_servers.infrastructure] 段整段替换（旧段废弃键不残留）、
 #     段外配置与注释一字不动；多行字符串等无法安全定位段头的形态一律拒写（原文件不动）。
-#     拒写 7 家 = generic-http/cherry-studio/jetbrains（无独立配置文件）+
-#     deepseek-runtime/goose（YAML）+ stdio-bridge/local-node（configPath 是可执行本体），
-#     拒写时附可粘贴片段
+#     拒写 9 家 = generic-http/cherry-studio/jetbrains（无独立配置文件）+
+#     deepseek-runtime/goose/continue（YAML）+ crush（crushrc 是 Bash 语法）+
+#     stdio-bridge/local-node（configPath 是可执行本体），拒写时附可粘贴片段。
+#     2026-11-21 波8 名册 24→29：新增 continue/kilo-code/q-cli/crush/warp（Aider 官方
+#     无 MCP 选项未进）；kilo-code/q-cli/warp 三家 JSON 可自动写入
 node mcp/infra-mcp-cli.mjs install cursor --write
 
 # 2) 验证连通性（initialize + tools/list）

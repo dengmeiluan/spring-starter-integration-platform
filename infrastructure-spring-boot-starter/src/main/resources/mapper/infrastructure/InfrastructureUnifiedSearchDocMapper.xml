@@ -28,15 +28,20 @@
     <!-- 整行重写 upsert。update_time 显式推进：V11 文件头写明 PG 无
          ON UPDATE CURRENT_TIMESTAMP 的列级语法，而本表**会真的 UPDATE 单行**，
          不显式写就会停在插入时刻、与 MySQL 侧行为分叉。三条写路径（本 upsert +
-         下面两条 set-based 重算）必须一致地推进它。 -->
+         下面两条 set-based 重算）必须一致地推进它。
+         source_keys（V19）：仅 RESOURCE 语义上有值，但 upsert 是整行重写、
+         CONNECTION 路径恒写 null——显式落列而非省略，避免与 rebuildResourceDocs
+         的写入口径分叉（省略列=依赖 DEFAULT NULL，语义等价但两处形态不一致）。 -->
     <insert id="upsertBatch">
         INSERT INTO infra_unified_search_doc
             (object_type, object_key, title, subtitle, search_text,
-             environment, product_type, health_state, update_time)
+             environment, product_type, health_state, source_keys, update_time)
         VALUES
         <foreach collection="docs" item="d" separator=",">
             (#{d.objectType}, #{d.objectKey}, #{d.title}, #{d.subtitle}, #{d.searchText},
-             #{d.environment}, #{d.productType}, #{d.healthState}, CURRENT_TIMESTAMP)
+             #{d.environment}, #{d.productType}, #{d.healthState},
+             #{d.sourceKeys, typeHandler=io.github.dengmeiluan.infra.typehandler.StringArrayTypeHandler},
+             CURRENT_TIMESTAMP)
         </foreach>
         ON CONFLICT (object_type, object_key) DO UPDATE SET
             title = EXCLUDED.title,
@@ -45,6 +50,7 @@
             environment = EXCLUDED.environment,
             product_type = EXCLUDED.product_type,
             health_state = EXCLUDED.health_state,
+            source_keys = EXCLUDED.source_keys,
             update_time = CURRENT_TIMESTAMP
     </insert>
 
@@ -62,11 +68,16 @@
          跨多环境时写 NULL——写 environments[1] 会给一个横跨三环境的组贴上
          「dev」的标签，那是**错的**而不只是少的；array_to_string 则可能超出 32 长度
          被静默截断。宁可让这类组在环境维上不可筛，也不给错误的环境归属。
-         health_state 恒 NULL：V11 定义为仅连接有值。 -->
+         health_state 恒 NULL：V11 定义为仅连接有值。
+         source_keys（V19，2026-11-21 波8 R166 B4）：按 logical_identity 关联子查询聚合
+         该逻辑组全部活跃位置的 source_key（distinct + ::text 归一 char(64)→text）。
+         一个组可横跨多个来源位置，行级可见性=「任一位置的 source_key 被授权」，
+         故必须聚合全集而非任取其一。无活跃位置的组写 NULL——查询侧按 fail-closed
+         丢弃该行（旧行/孤儿行的诚实形态，不编造空数组冒充「判据存在但无授权」）。 -->
     <insert id="rebuildResourceDocs">
         INSERT INTO infra_unified_search_doc
             (object_type, object_key, title, subtitle, search_text,
-             environment, product_type, health_state, update_time)
+             environment, product_type, health_state, source_keys, update_time)
         SELECT 'RESOURCE',
                d.logical_identity,
                d.display_name,
@@ -76,6 +87,11 @@
                     THEN d.environments[1] ELSE NULL END,
                d.product_type,
                NULL,
+               (SELECT array_agg(DISTINCT c.source_key::text)
+                FROM infra_resource_catalog c
+                WHERE c.catalog_origin = d.catalog_origin
+                  AND c.active = true
+                  AND c.logical_identity = d.logical_identity),
                CURRENT_TIMESTAMP
         FROM infra_resource_search_doc d
         WHERE d.catalog_origin = #{origin}
@@ -87,6 +103,7 @@
             environment = EXCLUDED.environment,
             product_type = EXCLUDED.product_type,
             health_state = EXCLUDED.health_state,
+            source_keys = EXCLUDED.source_keys,
             update_time = CURRENT_TIMESTAMP
     </insert>
 
@@ -143,7 +160,17 @@
          RESOURCE 分区退化成顺序扫描；而三类对象的 title 词元本就都在 search_text 里，
          召回不因此变窄（详见 mapper 接口 javadoc）。
          objectTypes 由调用侧按调用者权限裁剪（连接/资源分属两个权限域），
-         #{} 绑定，无拼接注入面。 -->
+         #{} 绑定，无拼接注入面。
+         RESOURCE/SOURCE 行级 fail-closed（V19，2026-11-21 波8 R166 B4）：
+         RESOURCE 行按 source_keys 与授权集**数组求交**（&&，任一 key 命中即行可见，
+         与资源主查询 TrustedLocationExists 的 EXISTS 半连接等价——那边是
+         catalog 行 source_key IN 授权集，这边把同一集合物化进 doc 行）；
+         SOURCE 行的 object_key 就是 source_key 本身，直接 IN 授权集。
+         authzSourceKeys 为 null（调用方未带判据，如 MCP 面）时**两类行整段丢弃**
+         而非放行——判据缺席即不可见，这是放行 RESOURCE 的先决条件本身；
+         「为什么单行丢弃而非组放行」：判据是行级的（不同组挂不同来源），
+         一组判据失败只能说明那一行不可见，把整组 RESOURCE 全放或全禁都会
+         把「部分来源可见」的用户推向两个错极端之一。 -->
     <select id="search" resultMap="UnifiedSearchDocMap">
         select <include refid="BaseColumns"/>
         from infra_unified_search_doc
@@ -154,6 +181,22 @@
         <foreach collection="prefixTokens" item="prefixToken" open=" and " separator=" and " close="">
             search_text @@@ pdb.phrase_prefix(ARRAY[#{prefixToken}])
         </foreach>
+        and (
+            object_type not in ('RESOURCE', 'SOURCE')
+            <if test="authzSourceKeys != null">
+                or (object_type = 'RESOURCE'
+                    and source_keys is not null
+                    and source_keys &amp;&amp; ARRAY
+                    <foreach collection="authzSourceKeys" item="authzSourceKey" open="[" separator="," close="]">
+                        #{authzSourceKey}
+                    </foreach>)
+                or (object_type = 'SOURCE'
+                    and object_key in
+                    <foreach collection="authzSourceKeys" item="authzSourceKey2" open="(" separator="," close=")">
+                        #{authzSourceKey2}
+                    </foreach>)
+            </if>
+        )
         order by case when title = #{keyword} then 0 else 1 end asc,
                  pdb.score(id) desc,
                  title asc

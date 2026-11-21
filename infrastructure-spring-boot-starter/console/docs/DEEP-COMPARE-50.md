@@ -1186,3 +1186,112 @@ memo 复活。
   CLI node --test 18+13;probe 18/18;alignment 0 超差;pages-render 36/36;design-review 36 图+AI
   甄别。~91 文件 +5813/-348+25 新文件。**未 bump 未发版——2.0.108 候令态已含波5+6+7 三波**,
   发布按发版执行手册六步(含波7 新端点的产线核验项)。
+
+### 波8 [用户令「全部做完全部升级/布局弹性/视觉分层/配置中心做强/MCP细粒度口径/板块打通/资源中心极致/支持更多客户端」+用户双红线「public 无条件禁写/生产默认禁写」] 六斥候+九工蚁 — 进行中(2026-11-21)
+
+- **战法**:六路斥候并行(布局弹性/视觉分层/配置差距/凭据口径/资源极致/板块打通,全部 file:line
+  证据)→并行组 A 四工蚁+Java 串行棒 B1→B4(共享 mvn target 防撞车)→兵蚁双路终审。
+  ⚠️批间事故:首放五工蚁被用户插话取消,半成品落盘——第二批接手验证补完(A1 修 A2 报的 6 处红、
+  B1 补 A3 报的客户端对账红);B2 二放撞使用限额被切断,SendMessage 恢复同 agent 接力。
+- **R159 [布局弹性] 12 处全清**:两命名空间/环境下拉弹层放宽+option title(G1/G2,对比链路高频);
+  折叠头坐标/阶段签/组名/SPI 接口名 title 族(C1/C4/R2/S1);资源主表类型/产品 Tag 补 title(R1,
+  连接页判例对齐);批量栏 Provider 下拉放宽(C3);预检明细表 7 列接 useColumnWidths(C2,全站最后
+  一张死宽表);分组标签列变量化+拖拽手柄+键盘调宽(P1);PLAT 页 usePageUrlParamSync 补齐(B4,
+  第六页入线);SearchBox 弹层 480 定宽改 false(X1);动作列死宽改弹性(C5);ExportDrawer 裸 Tag
+  收编+计数 tabular。**+28 测试**。
+- **R160 [视觉分层] 类型色卡体系落地**:tokens.ts 四对类型色 token(string琥珀/number青/datetime
+  紫/boolean紫红,亮暗成对,**复用既有语义不新造色相**)+polish.css `.infra-type-tag[data-tone]`
+  五档单源+typeTone.ts 纯函数映射(类型=身份跨页恒同色,对标 ES mft-type 范式);P0 诊断 tone 丢弃
+  修复(CopyDiagnosticsModal 键值两段+ok/bad/info 分色,纯文本导出不变);P0 扫描逐源状态色
+  (infra-dot 族,失败 hint title);全局 tabular-nums 基线+裸 mark 兜底;ConnectionsPage 裸 Tag
+  清零。**+14 测试,CSS 基线 8454→8554(一次到位,构成注释写明)**。
+- **R161 [板块打通] Sources 入线+预填深链**:Sources 全站唯一零入线板块终结——`/sources?source=`
+  深链(usePageUrlParamSync KeepAlive 重读+规则区初始展开);buildMcpQueryUrl 统一构造器(mcp-args
+  编码闭环,连接页示范接线 connectionId 预填,配置/资源两消费点移交 B2/B3);from 往返环纯函数族
+  (labelOfFrom 全覆盖钉死);健康带失败块「同环境资源检索」出线(B6,failedEnvironments 注入点
+  留 B3);Sources 规则行「查资源」对称(B10);commandPaletteView 过时注释订正。**+25 测试**。
+- **R162 [CLI] 名册 24→29**:Continue(~/.continue/config.yaml YAML 拒写)/Kilo Code(mcp 键可写)/
+  Amazon Q CLI(~/.aws/amazonq/mcp.json stdio 桥)/Crush(crushrc Bash 语法拒写+官方 mcp add 命令
+  片段)/Warp(url+headers 可写)——全部官方文档 URL 进代码注释(「没有官方出处不进清单」铁律);
+  Aider 官方无 MCP 支持 fetch 实证不进。拒写 7→9。**CLI 33 绿(+2),前端名册 B1 对齐 29 家**。
+- **R163 [MCP凭据] 旁路封堵+预设+临时口径+按连接覆盖(全栈)**:P0=restrictedConfigScope 谓词收紧
+  `scope!=FULL||fieldAllowlist非空`(四处出口+片段出口同谓词,full+allowlist 排除 username 时配置
+  原文该键打码);SCOPE_PRESETS 四档一键预设(仅连接串16键/连接串+账号21键/全量/meta,「非 full 档
+  fieldVisible 恒 false」语义注释钉死)+激活态高亮;临时口径快捷签发(窄口径+7 天+到期提醒,不动
+  schema);**scopeOverrides 按连接粒度覆盖全链**(JSON 列+match{productType|environment|
+  connectionId}+fieldAllowlist+expiresAt,effective=基线∩命中 override **只收不放**,过期条目
+  回基线,clock 注入;前端 override 编辑器+试算/inspector 透传;顺手修 api 层 asFields 对象形
+  断点=试算面板连接行对照恒空);密码红线三道防线测试锁定(签发 400/目录不可勾/配置面打码)。
+  顺手件:动作策略/参数定义表列宽拖拽+审计 keyName title+ARG_LINK_RULES 补 infra_config_center
+  (审计 dataId 可点跳配置中心)。**后端 +18、前端 +11 测试**。
+- **R164 [配置中心写侧闭环+用户双红线](全栈)**:用户双红线立法——**public 命名空间无条件禁写**
+  (PUBLIC_WRITE_FORBIDDEN,判据三形态:namespaceId 空串/字面 public/显示名 public,**无任何开关
+  可放行、优先级高于 allow-publish-production**;REST 403+MCP -32003 双面;前端 public ns 编辑/
+  新建入口置灰+预判 Alert)+生产其他 ns 默认拒/开 true 放行语义保持复验。写侧闭环十件:①历史回滚
+  (版本行「回滚到此版」write 权限门→seedDraft 复用 diff/校验/409/双红线四道闸,masked 走禁发
+  兜底);②新建配置(baseMd5='CREATE' 哨兵跳 CAS 直发,casMd5=md5("") 防并发先建,远端已存在→409;
+  public/生产默认禁建同红线);③发布审计可见(infra_config_publish_audit 内置表照 JdbcMcpCallAuditStore
+  范式,SPI 账双写不动,operator 存 console 操作人,GET /publish-audit 只有 md5 摘要绝无原文,
+  前端「发布记录」节);④Tab 插两空格不逃焦点;⑤InlineSearch 草稿检索;⑥格式化纯函数(properties
+  排序/JSON 美化,yaml 如实不支持);⑦草稿保护确认弹层(changed 未发布);⑧生产/public 预判 Alert
+  (writePrecheckNotice 纯函数,不再 403 撞了才知道);⑨单条多环境总览(逐环境 get 汇总有无/一致/
+  md5 表,不可达如实标);⑩最近变更列(NacosConfigMetadata 扩 md5/mtime 防御性解析秒毫秒归一+
+  第四轨列+lastModified 排序 null 恒最后)。红线测试矩阵 12+1 条(public×开关×REST/MCP 全拒/
+  CREATE 同拒/生产复验/public 可读)。**后端 4089→4105(+16)、前端 +18**。批间事故:B2 二放撞
+  使用限额切断,SendMessage 恢复同 agent 完成;误派 B2' 转向收移交件三件(xns token 化/mcp-args
+  预填/chip title)。
+- **R165 [资源中心定位/扫描/聚合极致](全栈)**:①keyset 分页前端接入(keysetCursorFor/advanceKeysetAnchor
+  纯函数,连续下翻带末条 displayName cursor,跳页/排序/失败清锚回 offset,cursor 纯内存不进 URL,
+  前后端互斥语义测试钉住);②排序白名单扩 memberCount+前端「成员数」列(**structureVariantCount 诚实
+  裁决不做**——斥候情报「投影表已有列」不实,扩列需动迁移链路超锁,白名单注明);③nextAttemptAt 透传
+  (侦察发现 scan_state 列+退避落库早已存在,只补 VO+前端「失败原因/下次尝试」同格,无值显示 - 不造
+  倒计时);④**扫描计数一致性对账**(selectCountReconciliation 一条 GROUP BY+相关子查询,三元组入
+  catalog-stats,前端「扫描对账」读数带+不一致来源行标红);⑤聚合准确度观测(unconfirmedShardCandidates
+  上界口径注释明示+shardPatternCounts 分布,AdoptionAuditDrawer 不在锁内故页面侧渲染数据同源);
+  ⑥catalog-stats 扩维三读数(typeCounts.physicalCount 零新查询补读/providerCounts/adoptedGroupTotal
+  HAVING 计数);⑦**变体结构 diff**(structureDiff.ts 纯函数字段增删/类型变更/可空/备注差异+双选对比,
+  A=当前变体零额外请求 B 独立拉取防竞态,类型值套色卡);⑧类型色卡三处接入(A2 移交);⑨MCP 预填
+  buildMcpQueryUrl('infra_resources',{keyword})(A3 移交);⑩from 来源条(infra-resource-from-banner
+  自有类,from 刻意不认领 URL 键集——对齐连接页先例:回写会抹掉 from,注释记录与构造端预期的收窄);
+  ⑪健康带 failedEnvironments 注入点亮「同环境资源检索」出线(AUTH_FAILED/UNREACHABLE 与
+  verificationTally 同口径)。**后端 4105→4110(+5)、前端 2142→2173(+31);CSS 8591 未调基线**。
+- **R166 [资源元信息+统一搜索七类扩列](全栈,B4 主力+Lead 接力收尾)**:①RabbitMQ QUEUE/EXCHANGE
+  元信息面板 provider(队列元信息 KV 表:类型/运行状态/消费者数/堆积三口径/持久化/自动删除/独占/
+  参数;交换机绑定关系子表:目标/目标类型/Routing Key/绑定属性键;ALIYUN 无 API·SELF_HOSTED 无
+  管理通道如实 SOURCE_DISABLED 不冒充);②ES ALIAS/DATA_STREAM 结构面(supports 扩三类型,
+  ALIAS→别名指向索引行/DATA_STREAM→generation+backing_indices,`_cat` 白名单列取数);
+  ③**统一搜索 RESOURCE 放行**——V19 迁移给 doc 表 RESOURCE 行物化 `source_keys` TEXT[](该逻辑组
+  全部活跃位置所在 source_key 集,TEXT[] 而非单列=多源横跨是正常形态,单列必产生假阴性),检索侧
+  `source_keys && 授权集` 数组求交=与资源主查询 TrustedLocationExists 等价行级过滤,**三不变量
+  立法**(mapper XML `object_type not in` 兜底+authzSourceKeys null 行整段丢弃/判据链解析失败单组
+  降级不连坐/单行丢弃而非组级裁决);④SOURCE/MCP_TOOL/MCP_KEY 三活桥扩列(searchableObjectTypes
+  七组,权限门 resource-locator:view/mcp:overview 按类型下推,MCP_TOOL/MCP_KEY 是管理面元数据
+  「看资源目录≠该看见有哪些接入凭据」);⑤命令面板七组登记+SOURCE 深链 `/sources?source=`+
+  MCP 双深链 `?mcp-tool=`/`?mcp-key=`(paletteDeepLinkUrl 纯函数+组件双轨跳转);⑥类型色卡
+  McpAccessPage 单点(工具详情参数定义表类型列 typeTagProps,与资源中心同源「类型=身份」)。
+- **R167 [波8 接力收尾批](Lead,上一会话 R166 中途切断后接力)**:①修三处半成品编译红
+  (InfrastructureAllowedLocation import 包名 provider→catalog/McpToolingTests 12+ 处 4 参 mock
+  随 mapper 新签名补第 5 参 authzSourceKeys 三种形态/SearchFacetTests.RecordingMapper 手写实现
+  补 5 参重写);②契约随迁两处(SavedViewTests 白名单 PLATFORM_LINK→RESOURCE+PLATFORM_LINK+
+  SOURCE 三组·两权四组,InstancePanelTests 不支持靶子 ALIAS→TABLE——「ES 面板只认三类型」不变式
+  不变);③**兵蚁双路终审 124 文件**:后端 47/前端 85,双 P0 零。P1×3 全修——REST 统一搜索门禁补
+  第四权 `infra:mcp:overview`(K9 判例同款,MCP-only 用户被挡门外)/EnvOverviewDrawer 错误分流
+  (CONFIG_NOT_FOUND→absent,其余→error+域码级短摘要 errorText 悬停,删双轨死 loading Skeleton,
+  锚定 md5 未知不着色防全表误染 warning)/prefsKeys 补两键登记+守卫正则收编 TripleColWidths
+  (scanSnapshot 同款漏网判例)。P2×6 修——restrictedConfigScope 补 override 启用谓词(保守打码,
+  override 只收不放)/RabbitMQ 名字 URL 编码(appendVhost 同判例,`/` 队列名 404 根治)/
+  SearchFacetTests 文案随迁(判据链缺席降级≠刻意不放行)/structureDiff JSDoc added·removed 对调
+  (行为对注释反)/crossModuleNav 构造端 from 认领过时预期删/scopePolicyView 下标取组改
+  find(key)。P2×1 误报关闭(命令面板七组 B4 已全备,兵蚁读 diff 减号侧误判现状)。P3×2 顺手清
+  (ConnectionHealthBand 注释随迁/EnvOverview 派生注释)。
+- **⭐R167 接力判例**:①**上下文耗尽切断的「进行中」批次,实盘完成度可能远超台账记录**——
+  R166 台账标「进行中」六子项,实地盘点五项已完整落盘(含测试),真缺口只有两行前端+三处编译红;
+  接力第一件事=逐子项核真落盘度,不做重复功;②**surefire fork 内测试间污染**——全量跑 GateTests
+  三红(Mockito final class+UnfinishedStubbing 连锁),单类跑 15/15 绿,clean test 全量 4134/4134
+  绿不复现;定性=flaky 污染非真红,以 clean 全量为准;③**兵蚁报告也要甄别**——P2-5「数组仍四组」
+  是读 git diff 减号侧(HEAD 旧值)当现状的误报,与 R91「AI 审图幻觉几何实测推翻」同族:审查结论
+  当线索,落 Edit 前先读工作树实态。
+- **门禁终态(波8 全量)**:前端 **2174/2173+1跳 0 fail**/tsc 0/lint 0/CSS 8554≤上限;后端
+  **4134/0(clean test)**;CLI node --test 33/33;pages-render 36/36;design-review 36 图
+  (manifest 几何断言全过);alignment 六页×六不变量 0 超差;interactions 18/18。**未 bump 未
+  发版——2.0.109 候令态含波5~波8 全量**。

@@ -260,12 +260,21 @@ test('契约/草稿 yml 着色：逐行 classifyConfigLine，token 三段 + 注�
 test('规则列表折叠：≥5 条默认收起为「N 条规则」摘要行（details/summary，无 JS 状态）', () => {
   assert.ok(packed.includes('constRULE_COLLAPSE_THRESHOLD=5;'), '缺折叠阈值常量（判定与文档共用，不许裸 5');
   assert.match(packed, /selected\.rules\.length>=RULE_COLLAPSE_THRESHOLD\?\(/, '缺阈值判定——长列表不折叠会占满首屏');
-  assert.match(packed, /<detailsclassName="sources-rule-fold">/, '收起态不是 details/summary 范式');
-  assert.match(packed, /\{selected\.rules\.length\}条规则/, '摘要行没报条数');
-  // 阈值以下直接平铺（不给短列表加无谓的折叠头）
+  // 2026-11-21 R161 B1（断言随迁）：details 带 open={deepLinkSourceId === selected.sourceId}
+  // ——深链命中的来源初始展开（恒定布尔，非受控开关；用户手动收起后 React 属性 diff
+  // 无变化不回写 DOM，不会被弹回）。仍是 details/summary 范式，无 JS 折叠状态。
   assert.match(
     packed,
-    /RULE_COLLAPSE_THRESHOLD\?\(<details[\s\S]{0,300}?\):\(<SourcesRuleList/,
+    /<detailsclassName="sources-rule-fold"open=\{deepLinkSourceId===selected\.sourceId\}>/,
+    '收起态不是 details/summary 范式（或 B1 深链初始展开的 open 属性被改掉）',
+  );
+  assert.match(packed, /\{selected\.rules\.length\}条规则/, '摘要行没报条数');
+  // 阈值以下直接平铺（不给短列表加无谓的折叠头）。
+  // 2026-11-21 R161 B10（窗口随迁 300→500）：规则行多了「查资源」动作，
+  // SourcesRuleList 的 props 多了 sourceId/onLookupResources 两行，折叠分支整体变长。
+  assert.match(
+    packed,
+    /RULE_COLLAPSE_THRESHOLD\?\(<details[\s\S]{0,500}?\):\(<SourcesRuleList/,
     '阈值以下分支没走平铺列表',
   );
   // 展开态不持久化：折叠实现里不出现 localStorage（浏览便利不是用户偏好）

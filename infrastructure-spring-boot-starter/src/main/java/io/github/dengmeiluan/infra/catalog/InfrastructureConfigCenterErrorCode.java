@@ -20,6 +20,10 @@ package io.github.dengmeiluan.infra.catalog;
  *       未命中），与「数据面拒发」必须可区分：前者的正确动作是「刷新后重试」。</li>
  *   <li>{@link #PRODUCTION_PUBLISH_FORBIDDEN}：生产命名空间默认拒发
  *       （{@code infrastructure.config-center.allow-publish-production} 显式打开才放行）。</li>
+ *   <li>{@link #PUBLIC_WRITE_FORBIDDEN}：public 命名空间无条件拒发（2026-11-21 用户红线：
+ *       「配置中心即使提供写功能，生产public分组不允许提供写功能严格禁止」——public 是
+ *       共享命名空间，一切环境共用，写入即全局生效，**无任何开关可放行**。判定优先级高于
+ *       {@code allow-publish-production}：开关打开也只放行「生产其他命名空间」，放不出 public）。</li>
  *   <li>{@link #PUBLISH_REJECTED}：数据面拒绝/发布失败——包括响应体 {@code false} 之外的
  *       一切失败形态：HTTP 400（该数据面不认识 casMd5 参数，fail-closed 绝不裸发重试）、
  *       其余非 2xx、响应形态不对。</li>
@@ -33,6 +37,7 @@ public enum InfrastructureConfigCenterErrorCode {
     LISTENER_NOT_AVAILABLE("LISTENER_NOT_AVAILABLE"),
     PUBLISH_CONFLICT("PUBLISH_CONFLICT"),
     PRODUCTION_PUBLISH_FORBIDDEN("PRODUCTION_PUBLISH_FORBIDDEN"),
+    PUBLIC_WRITE_FORBIDDEN("PUBLIC_WRITE_FORBIDDEN"),
     PUBLISH_REJECTED("PUBLISH_REJECTED");
 
     private final String code;

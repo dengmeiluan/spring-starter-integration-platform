@@ -6,10 +6,19 @@ public class InfrastructureCatalogStatsVO {
     public static class TypeCount {
         private String resourceType;
         private long logicalCount;
+        /**
+         * 2026-11-21 波8 B3（typeCounts 物理数）：该资源类型的物理成员总数
+         * （sum(member_count)）——statsAggregate 的 (resource_type) 分组集本来
+         * 就带 memberSum，此前只取了 logicalCount 丢掉了物理数。grouping sets
+         * 补集口径：不新增查询，同一行补读一列。
+         */
+        private long physicalCount;
         public String getResourceType() { return resourceType; }
         public void setResourceType(String resourceType) { this.resourceType = resourceType; }
         public long getLogicalCount() { return logicalCount; }
         public void setLogicalCount(long logicalCount) { this.logicalCount = logicalCount; }
+        public long getPhysicalCount() { return physicalCount; }
+        public void setPhysicalCount(long physicalCount) { this.physicalCount = physicalCount; }
     }
 
     /** 结构状态全量计数（派生字段，非表列）：漂移/一致/未指纹/不适用。 */
@@ -78,6 +87,49 @@ public class InfrastructureCatalogStatsVO {
         public void setMemberSum(long memberSum) { this.memberSum = memberSum; }
     }
 
+    /**
+     * 2026-11-21 波8 B3（providerCounts 扩维）：来源 provider 维全量计数（count=该
+     * provider 的逻辑组数，逻辑组表 GROUP BY provider_type）。null=该维聚合失败
+     * 诚实降级（同 environmentCounts 判例）；空列表=有权范围内确实没有。
+     */
+    public static class ProviderCount {
+        private String providerType;
+        private long count;
+        public String getProviderType() { return providerType; }
+        public void setProviderType(String providerType) { this.providerType = providerType; }
+        public long getCount() { return count; }
+        public void setCount(long count) { this.count = count; }
+    }
+
+    /**
+     * 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 三元组——扫描计数
+     * （scan_state.resource_count）/ 目录活跃计数（catalog 按 source_key 活跃行数）
+     * / 差值（scannedCount - catalogActiveCount，服务层计算）。差值非零即
+     * 「扫描和目录不一致」：正数=扫描见过但目录已清（stale 失活批滞后）；负数=
+     * 目录里有扫描从未上报的行（多源收养/手工写入）。前端差值非零标红。
+     * providerType/environment 取源注册表 min()（无注册行=null）。
+     */
+    public static class SourceReconcile {
+        private String sourceKey;
+        private String providerType;
+        private String environment;
+        private long scannedCount;
+        private long catalogActiveCount;
+        private long delta;
+        public String getSourceKey() { return sourceKey; }
+        public void setSourceKey(String sourceKey) { this.sourceKey = sourceKey; }
+        public String getProviderType() { return providerType; }
+        public void setProviderType(String providerType) { this.providerType = providerType; }
+        public String getEnvironment() { return environment; }
+        public void setEnvironment(String environment) { this.environment = environment; }
+        public long getScannedCount() { return scannedCount; }
+        public void setScannedCount(long scannedCount) { this.scannedCount = scannedCount; }
+        public long getCatalogActiveCount() { return catalogActiveCount; }
+        public void setCatalogActiveCount(long catalogActiveCount) { this.catalogActiveCount = catalogActiveCount; }
+        public long getDelta() { return delta; }
+        public void setDelta(long delta) { this.delta = delta; }
+    }
+
     private long logicalCount;
     private long physicalCount;
     private List<TypeCount> typeCounts;
@@ -86,6 +138,10 @@ public class InfrastructureCatalogStatsVO {
     private List<ProductStructureCount> productStructureCounts;
     private List<EnvironmentCount> environmentCounts;
     private List<MemberBucket> memberHistogram;
+    private List<ProviderCount> providerCounts;
+    private List<SourceReconcile> sourceReconcile;
+    /** 2026-11-21 波8 B3：多源组全量计数（HAVING count(distinct source_key)>1 的组数，只计数不取明细）。null=聚合失败降级。 */
+    private Long adoptedGroupTotal;
 
     public long getLogicalCount() { return logicalCount; }
     public void setLogicalCount(long logicalCount) { this.logicalCount = logicalCount; }
@@ -103,4 +159,10 @@ public class InfrastructureCatalogStatsVO {
     public void setEnvironmentCounts(List<EnvironmentCount> environmentCounts) { this.environmentCounts = environmentCounts; }
     public List<MemberBucket> getMemberHistogram() { return memberHistogram; }
     public void setMemberHistogram(List<MemberBucket> memberHistogram) { this.memberHistogram = memberHistogram; }
+    public List<ProviderCount> getProviderCounts() { return providerCounts; }
+    public void setProviderCounts(List<ProviderCount> providerCounts) { this.providerCounts = providerCounts; }
+    public List<SourceReconcile> getSourceReconcile() { return sourceReconcile; }
+    public void setSourceReconcile(List<SourceReconcile> sourceReconcile) { this.sourceReconcile = sourceReconcile; }
+    public Long getAdoptedGroupTotal() { return adoptedGroupTotal; }
+    public void setAdoptedGroupTotal(Long adoptedGroupTotal) { this.adoptedGroupTotal = adoptedGroupTotal; }
 }

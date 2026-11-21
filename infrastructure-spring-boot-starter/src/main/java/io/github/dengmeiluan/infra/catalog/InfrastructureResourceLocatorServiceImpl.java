@@ -31,6 +31,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsAggregateVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow;
 import io.github.dengmeiluan.infra.vo.InfrastructureMemberHistogramRow;
 import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow;
@@ -982,6 +983,9 @@ public class InfrastructureResourceLocatorServiceImpl
             result.setProductStructureCounts(Collections.emptyList());
             result.setEnvironmentCounts(Collections.emptyList());
             result.setMemberHistogram(emptyMemberHistogram());
+            result.setProviderCounts(Collections.emptyList());
+            result.setSourceReconcile(Collections.emptyList());
+            result.setAdoptedGroupTotal(0L);
             return result;
         }
         List<String> authzSourceKeys =
@@ -996,6 +1000,9 @@ public class InfrastructureResourceLocatorServiceImpl
             result.setProductStructureCounts(Collections.emptyList());
             result.setEnvironmentCounts(Collections.emptyList());
             result.setMemberHistogram(emptyMemberHistogram());
+            result.setProviderCounts(Collections.emptyList());
+            result.setSourceReconcile(Collections.emptyList());
+            result.setAdoptedGroupTotal(0L);
             return result;
         }
         List<InfrastructureCatalogStatsAggregateVO> rows = safeStatsRows(
@@ -1024,6 +1031,10 @@ public class InfrastructureResourceLocatorServiceImpl
                         new InfrastructureCatalogStatsVO.TypeCount();
                 typeCount.setResourceType(row.getResourceType());
                 typeCount.setLogicalCount(row.getLogicalCount());
+                // 2026-11-21 波8 B3（typeCounts 物理数）：(resource_type) 分组集的
+                // memberSum 即该类型物理成员总数——grouping sets 补集口径，零新查询。
+                typeCount.setPhysicalCount(
+                        row.getMemberSum() == null ? 0L : row.getMemberSum());
                 typeCounts.add(typeCount);
             } else if (row.getStructureStatus() != null) {
                 InfrastructureCatalogStatsVO.StructureCount structureCount =
@@ -1078,6 +1089,15 @@ public class InfrastructureResourceLocatorServiceImpl
                 environmentCountsOrDegrade(runtime.origin(), authzSourceKeys));
         result.setMemberHistogram(
                 memberHistogramOrDegrade(runtime.origin(), authzSourceKeys));
+        // 2026-11-21 波8 B3：三读扩维（providerCounts / 多源组全量计数 / 扫描计数
+        // 对账三元组）。全部独立查询 + 失败该维降级 null（同上判例——观测读数
+        // 失败不该拖垮整条 stats 主干）。
+        result.setProviderCounts(
+                providerCountsOrDegrade(runtime.origin(), authzSourceKeys));
+        result.setAdoptedGroupTotal(
+                adoptedGroupTotalOrDegrade(runtime.origin(), authzSourceKeys));
+        result.setSourceReconcile(
+                sourceReconcileOrDegrade(runtime.origin(), authzSourceKeys));
         return result;
     }
 
@@ -1181,6 +1201,96 @@ public class InfrastructureResourceLocatorServiceImpl
     }
 
     /**
+     * 2026-11-21 波8 B3（provider 维扩维）：provider_type 全量计数（逻辑组表
+     * GROUP BY，环境维同款路径）。失败/未装配 → null（诚实降级，同上两维）。
+     */
+    private List<InfrastructureCatalogStatsVO.ProviderCount> providerCountsOrDegrade(
+            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+        try {
+            if (groupMapper == null) {
+                return null;
+            }
+            List<InfrastructureFacetCountVO> rows = readRetry(() ->
+                    groupMapper.selectProviderGroupCounts(origin, authzSourceKeys));
+            if (rows == null) {
+                return null;
+            }
+            List<InfrastructureCatalogStatsVO.ProviderCount> counts =
+                    new ArrayList<>(rows.size());
+            for (InfrastructureFacetCountVO row : rows) {
+                if (row == null || row.getFacetValue() == null) {
+                    return null;
+                }
+                InfrastructureCatalogStatsVO.ProviderCount count =
+                        new InfrastructureCatalogStatsVO.ProviderCount();
+                count.setProviderType(row.getFacetValue());
+                count.setCount(row.getFacetCount());
+                counts.add(count);
+            }
+            return Collections.unmodifiableList(counts);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] catalog-stats provider 维聚合失败，本次该维降级 null"
+                            + "（其余维度不受影响）：{}", ex.toString());
+            return null;
+        }
+    }
+
+    /**
+     * 2026-11-21 波8 B3（多源组全量计数）：HAVING count(distinct source_key)&gt;1
+     * 的组数（只计数不取明细——审计抽屉的 200 组是截断视图，本读数回答截断前
+     * 全量）。失败 → null（Long，与「拿到过 0」语义分开：0 是结论，null 是没算出）。
+     */
+    private Long adoptedGroupTotalOrDegrade(
+            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+        try {
+            return Long.valueOf(readRetry(() ->
+                    catalogMapper.selectAdoptedGroupTotal(origin, authzSourceKeys)));
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] catalog-stats 多源组全量计数失败，本次该读数降级 null"
+                            + "（其余维度不受影响）：{}", ex.toString());
+            return null;
+        }
+    }
+
+    /**
+     * 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 三元组装配——
+     * scannedCount/catalogActiveCount 由 SQL 对账查出，delta 服务层计算
+     * （scanned - active，正数=扫描见过但目录已清；负数=目录有扫描未上报的行）。
+     * 失败 → null（该观测缺席，前端不渲染对账区）。
+     */
+    private List<InfrastructureCatalogStatsVO.SourceReconcile> sourceReconcileOrDegrade(
+            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+        try {
+            List<InfrastructureScanCountReconcileRow> rows = readRetry(() ->
+                    scanStateMapper.selectCountReconciliation(origin, authzSourceKeys));
+            if (rows == null) {
+                return null;
+            }
+            List<InfrastructureCatalogStatsVO.SourceReconcile> reconciles =
+                    new ArrayList<>(rows.size());
+            for (InfrastructureScanCountReconcileRow row : rows) {
+                if (row == null || row.getSourceKey() == null) {
+                    return null;
+                }
+                InfrastructureCatalogStatsVO.SourceReconcile reconcile =
+                        new InfrastructureCatalogStatsVO.SourceReconcile();
+                reconcile.setSourceKey(row.getSourceKey());
+                reconcile.setProviderType(row.getProviderType());
+                reconcile.setEnvironment(row.getEnvironment());
+                reconcile.setScannedCount(row.getScannedCount());
+                reconcile.setCatalogActiveCount(row.getCatalogActiveCount());
+                reconcile.setDelta(row.getScannedCount() - row.getCatalogActiveCount());
+                reconciles.add(reconcile);
+            }
+            return Collections.unmodifiableList(reconciles);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] catalog-stats 扫描计数对账失败，本次该维降级 null"
+                            + "（其余维度不受影响）：{}", ex.toString());
+            return null;
+        }
+    }
+
+    /**
      * 2026-11-21 波7 K4：实例×资源类型交叉计数（热力矩阵）。单查询 catalog 事实表
      * GROUP BY instance_id, resource_type（授权 source_key IN 直连下推——本表自带
      * source_key 列，走 idx_infra_resource_catalog_origin_source）；instanceCount/
@@ -1251,6 +1361,8 @@ public class InfrastructureResourceLocatorServiceImpl
             result.setAdoptedGroups(Collections.emptyList());
             result.setOrphanSuspects(Collections.emptyList());
             result.setTruncated(false);
+            result.setCandidatesUnconfirmed(0L);
+            result.setShardPatternCounts(Collections.emptyList());
             return result;
         }
         List<String> authzSourceKeys =
@@ -1259,6 +1371,8 @@ public class InfrastructureResourceLocatorServiceImpl
             result.setAdoptedGroups(Collections.emptyList());
             result.setOrphanSuspects(Collections.emptyList());
             result.setTruncated(false);
+            result.setCandidatesUnconfirmed(0L);
+            result.setShardPatternCounts(Collections.emptyList());
             return result;
         }
         // 第一步：组清单取 上限+1——多出一行即 truncated（不装全量，前端按契约标注）
@@ -1323,7 +1437,66 @@ public class InfrastructureResourceLocatorServiceImpl
         result.setOrphanSuspects(orphanSuspectsOf(
                 runtime.origin(), authzSourceKeys));
         result.setTruncated(truncated);
+        // 2026-11-21 波8 B3（聚合准确度观测）：未确认候选数 + 分片模式分布。
+        // 两读数失败各自降级（null=观测缺席）——观测挂了不该让整条审计 500
+        // （沿 catalog-stats 各维独立降级判例）。
+        result.setCandidatesUnconfirmed(candidatesUnconfirmedOrDegrade(
+                runtime.origin(), authzSourceKeys));
+        result.setShardPatternCounts(shardPatternCountsOrDegrade(
+                runtime.origin(), authzSourceKeys));
         return result;
+    }
+
+    /**
+     * 2026-11-21 波8 B3：findIsolatedShardPeers 反向统计——孤行 tier b 候选未确认数
+     * （上界口径：后缀正则近似 classifier，见 mapper 注释）。失败 → null。
+     */
+    private Long candidatesUnconfirmedOrDegrade(
+            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+        try {
+            return Long.valueOf(readRetry(() ->
+                    catalogMapper.selectUnconfirmedShardCandidates(
+                            origin, authzSourceKeys)));
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] adoption-audit 未确认候选统计失败，本次该读数降级 null"
+                            + "（审计主体不受影响）：{}", ex.toString());
+            return null;
+        }
+    }
+
+    /**
+     * 2026-11-21 波8 B3：分片模式分组分布（逻辑组表 GROUP BY shard_pattern，
+     * null 归 NONE）。失败 → null。
+     */
+    private List<InfrastructureAdoptionAuditVO.ShardPatternCount> shardPatternCountsOrDegrade(
+            InfrastructureCatalogOrigin origin, List<String> authzSourceKeys) {
+        try {
+            if (groupMapper == null) {
+                return null;
+            }
+            List<InfrastructureFacetCountVO> rows = readRetry(() ->
+                    groupMapper.selectShardPatternCounts(origin, authzSourceKeys));
+            if (rows == null) {
+                return null;
+            }
+            List<InfrastructureAdoptionAuditVO.ShardPatternCount> counts =
+                    new ArrayList<>(rows.size());
+            for (InfrastructureFacetCountVO row : rows) {
+                if (row == null || row.getFacetValue() == null) {
+                    return null;
+                }
+                InfrastructureAdoptionAuditVO.ShardPatternCount count =
+                        new InfrastructureAdoptionAuditVO.ShardPatternCount();
+                count.setShardPattern(row.getFacetValue());
+                count.setGroupCount(row.getFacetCount());
+                counts.add(count);
+            }
+            return Collections.unmodifiableList(counts);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] adoption-audit 分片模式分布聚合失败，本次该维降级 null"
+                            + "（审计主体不受影响）：{}", ex.toString());
+            return null;
+        }
     }
 
     /** 孤儿嫌疑装配：行→VO（LocalDateTime→epochMs，null 保留 null=从未扫描）。 */
@@ -1479,6 +1652,16 @@ public class InfrastructureResourceLocatorServiceImpl
      * 1.0.6 定义区能力位：与 topicConfigs()/indexMapping() 端点的 scanner 实现面严格同集——
      * KAFKA TOPIC → TOPIC_CONFIG、ES INDEX → INDEX_MAPPING；其余产品 null（前端不出定义
      * Tab）。新增 scanner 定义实现时必须同步此处，guardrail 测试锁死两集合一致。
+     *
+     * <p>2026-11-21 波8 R166 B4 判例（为何 RABBITMQ×QUEUE/EXCHANGE 与 ES×ALIAS/
+     * DATA_STREAM **不**出现在这里）：definitionKind 驱动前端「定义」Tab 并按 kind 分发到
+     * 上述三个懒加载端点——没有对应端点的 kind 是一个点了必报错而死 Tab（1.0.6
+     * 「不出死 Tab」判例）。这四组资源的结构面（队列参数/消费者数/堆积、exchange 绑定、
+     * 别名目标索引、数据流后备索引+时间字段）走的是**元信息面板 SPI**（detail/ 的
+     * ResourceDetailPanelProvider，panelSupported 能力位自动点亮「元信息」Tab），
+     * 数据面复用各自产品的面板客户端——那是 2026-09-04 产品化 SPI 立项时的既定分工：
+     * 「与官方控制台对齐的元信息深度从这里出，不再往统一薄层 detail VO 上打补丁」。
+     * 将来若给 scanner 补 definition 端点（如 RabbitMQ queue 参数 KV），再同步本方法。</p>
      */
     private static String definitionKindOf(InfrastructureResourceCatalog persisted) {
         if (persisted.getProductType() == InfrastructureProductType.KAFKA
@@ -2630,6 +2813,13 @@ public class InfrastructureResourceLocatorServiceImpl
             case "lastSeenAt":
                 return desc ? "last_seen_at desc nulls last, id desc"
                         : "last_seen_at asc nulls last, id asc";
+            // 2026-11-21 波8 B3：member_count 是投影表既有物理列（与 instance_count
+            // 不同维：成员数=活跃物理行，实例数=distinct instance_id）。刻意不加
+            // structureVariantCount——投影表无该列，服务端排序需先扩投影维护链
+            // （V19 迁移+双表加列+维护器），超出本轮刀口，见任务报告。
+            case "memberCount":
+                return desc ? "member_count desc nulls last, id desc"
+                        : "member_count asc nulls last, id asc";
             case "displayName":
                 return desc ? "display_name desc, id desc"
                         : "display_name asc, id asc";
@@ -2940,7 +3130,9 @@ public class InfrastructureResourceLocatorServiceImpl
                 instant(state.getLastAttemptAt()), instant(state.getLastSuccessAt()),
                 state.getDurationMillis() == null ? 0L : state.getDurationMillis(),
                 state.getResourceCount() == null ? 0 : state.getResourceCount(),
-                state.getErrorCode());
+                state.getErrorCode(),
+                // 2026-11-21 波8 B3：退避到期时间透传（null=不在退避期，前端不显示）
+                instant(state.getNextAttemptAfter()));
     }
 
     private static String sourceDisplayName(InfrastructureResourceCatalog row) {

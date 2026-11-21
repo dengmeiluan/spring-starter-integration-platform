@@ -57,6 +57,7 @@ import static org.mockito.Mockito.verify;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
@@ -578,8 +579,11 @@ public final class WebControllerTests {
                 mock(InfrastructureAuditEnrichment.class);
         private final InfrastructureAuditDigestService digestService =
                 mock(InfrastructureAuditDigestService.class);
+        // 2026-11-21 写侧闭环：controller 增发布记录查询（GET /publish-audit）→ 审计服务入构造
+        private final InfrastructureConfigPublishAuditService publishAuditService =
+                mock(InfrastructureConfigPublishAuditService.class);
         private final InfrastructureConfigCenterController controller =
-                new InfrastructureConfigCenterController(service, enrichment, digestService);
+                new InfrastructureConfigCenterController(service, enrichment, digestService, publishAuditService);
 
         @Test
         void diffEndpointRequiresConfigViewAndNeverLeaksContentIntoAudit() {

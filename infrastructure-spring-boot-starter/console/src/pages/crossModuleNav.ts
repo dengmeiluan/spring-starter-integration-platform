@@ -26,6 +26,13 @@ export const PLATFORM_LINKS_PATH = '/platform-links';
  * 的 `#${path}` 兜底恰好落到它。from 返回条引用 + 配置中心跨模块出口的目标路径。
  */
 export const CONFIG_CENTER_PATH = '/config-center';
+/**
+ * MCP 接入页的站内 shim 路径，与 SOURCES_PATH 同形态：壳路由键是 `#/mcp`（ConsoleApp），
+ * 不在 HASH_BY_PATH 显式映射表里——shim navigate 的 `#${path}` 兜底恰好落到它。
+ * 2026-11-21 R161 板块打通收口：postCrossModuleNavToHost 白名单与 buildMcpQueryUrl
+ * 共用本常量（此前白名单里是字面量 '/mcp'，两处字面量迟早漂移）。
+ */
+export const MCP_ACCESS_PATH = '/mcp';
 
 /**
  * 「新开页签」的跨模块入口共用：把 shim 路径（/infrastructure/xxx?query）落成部署
@@ -75,7 +82,8 @@ export function postCrossModuleNavToHost(shimUrl: string): boolean {
     '/infrastructure/platform-links',
     CONFIG_CENTER_PATH,
     SOURCES_PATH,
-    '/mcp',
+    // R161 收口：与 buildMcpQueryUrl 共用常量（此前两处 '/mcp' 字面量并行）
+    MCP_ACCESS_PATH,
   ].includes(path)) {
     return false;
   }
@@ -392,8 +400,9 @@ export function goConnectionsFromPlatformLinks(
  * 资源中心 URL 组装（带 from 返回条）：筛选走 serializeResourceQueryForNav
  * （q/env/product/type/source 裸参，接收端 parseLocatorQuery 全认）；from 过
  * normalizeFromTarget 同一套安全校验后以裸 `from` 追加——与连接中心的 from 参数
- * 同名同形。注：资源中心当前不消费 from（parseLocatorQuery 只认筛选白名单键，
- * from 被忽略、无害），带上是为 URL 自述来路 + 未来资源中心补来源条时零改动可用。
+ * 同名同形。资源页侧消费已接线（infra-resource-from-banner 自有类渲染来源条）——
+ * **from 键刻意不进 usePageUrlParamSync 认领集**（ResourceLocatorPage 头注释有先例：
+ * 认领后首轮回写即把 from 从 URL 抹掉，回不去原页），见该页的裁决记录。
  */
 function buildResourceLocatorUrl(
   query: InfrastructureResourceQuery,
@@ -406,6 +415,54 @@ function buildResourceLocatorUrl(
   }
   const merged = params.toString();
   return merged ? `${RESOURCE_LOCATOR_PATH}?${merged}` : RESOURCE_LOCATOR_PATH;
+}
+
+/*
+ * 2026-11-21 R161 板块打通（波8·B3 from 往返环通用化）：from 参数的**消费端**
+ * 构造器。往返环此前只有半圈——构造端（buildConnectionUrlQuery /
+ * buildResourceLocatorUrl）早已带 from，连接中心也消费（ConnectionPageChrome
+ * 来源条），唯独资源中心只带不收。本节补齐通用消费件，页面接线（ResourceLocatorPage
+ * 挂载懒初始化读一次 + usePageUrlParamSync 认领 'from' 键 + 来源条渲染）归 B3
+ * 工蚁——本文件只负责把「解析 + 标题」两件纯函数造好，接线时零逻辑改动。
+ */
+
+/**
+ * 资源中心 URL 里 from 参数的解析（B3 往返环消费端入口）：复用 parseFromParam
+ * 的全套安全校验（坏 JSON / 非 `/` 开头 / `//` 协议相对 / 含 `#` 的 path 一律
+ * 丢弃返回 undefined），筛选字段的解析不受影响——资源页接线时与本函数并行取
+ * parseLocatorQuery 的结果即可，两者认的键集不相交（'from' vs 筛选白名单）。
+ */
+export function parseResourceLocatorFrom(search: string): ConnectionNavFrom | undefined {
+  return parseFromParam(new URLSearchParams(search).get('from'));
+}
+
+/**
+ * 已注册 from 值（path）→ 来源条标题。**键集就是「已注册 from 值」的单一真相源**：
+ * 新增跨模块出口（goXxxFromYyy 系）登记了新 from.path 时必须同步补映射，漏登记
+ * 由 crossModuleNavA3.test.ts 钉住（对 FROM_TARGET_PATHS 逐一断言有非兜底标题）。
+ * CONNECTIONS_PATH 当前没有产生点（连接中心不出 from 指向自己），登记是为对称
+ * 完备——未来连接页出线到资源中心时零改动可用。
+ */
+const FROM_PATH_TITLES: Record<string, string> = {
+  [RESOURCE_LOCATOR_PATH]: '来自资源中心',
+  [CONNECTIONS_PATH]: '来自连接中心',
+  [SOURCES_PATH]: '来自接入与规则',
+  [PLATFORM_LINKS_PATH]: '来自平台链接',
+  [CONFIG_CENTER_PATH]: '来自服务配置中心',
+};
+
+/** 已注册 from 值全集（spec 钉映射完整性的遍历源）。 */
+export const FROM_TARGET_PATHS: readonly string[] = Object.keys(FROM_PATH_TITLES);
+
+/**
+ * 来源条标题动态化（B3）：`from → 「来自资源中心」「来自服务配置中心」…`。
+ * 消费方（ConnectionPageChrome 来源条、B3 工蚁接线的资源中心来源条）用它替代
+ * 硬编码前缀——此前连接中心来源条固定写「来自资源：」，配置中心/平台链接跳来
+ * 时会被读成「来自资源：服务配置」，语义错位。未注册 path（未来新增出口漏登记）
+ * 回退 `来自${label}` 拼装：标题仍诚实可读，spec 另行钉住已注册值不落兜底。
+ */
+export function labelOfFrom(from: ConnectionNavFrom): string {
+  return FROM_PATH_TITLES[from.path] ?? `来自${from.label}`;
 }
 
 /**
@@ -466,6 +523,77 @@ export function goResourceLocatorFromSources(
   );
   postCrossModuleNavToHost(url);
   navigate(url);
+}
+
+/*
+ * 2026-11-21 R161 板块打通（波8·B1 Sources 入线基建）：Sources 是全站唯一零入线
+ * 板块——连接/资源/配置中心都有 `?参数` 深链（挂载懒初始化 + usePageUrlParamSync
+ * 二次进入重读），Sources 只能从壳导航进、进来永远落在第一个来源。本节补
+ * `/sources?source=<sourceId>` 深链的构造/解析纯函数：参数名 `source` 与资源中心
+ * 的来源筛选同键同名（serializeResourceQueryForNav 的 source 裸参），两端语义
+ * 一致——「按来源定位」，共享链接的人不需要学第二套参数名。
+ */
+
+/** Sources 页深链认领键集（usePageUrlParamSync 的 keys 入参；键集契约由 spec 钉住）。 */
+export const SOURCES_URL_KEYS: readonly string[] = ['source'];
+
+/** sourceId 形状校验：与资源中心 parseLocatorQuery 的 source 动态白名单同一口径
+ *  （[A-Za-z0-9._-]{1,64}，sourceId 24 位 hex 天然匹配）——两端认的值域一致，
+ *  坏值（注入串/超长）在解析口丢弃，不进 setSelectedId。 */
+const SOURCE_ID_SHAPE = /^[A-Za-z0-9._-]{1,64}$/;
+
+/** 构造 Sources 深链：`/sources?source=<sourceId>`（预选该来源）。空值降级裸路径。 */
+export function buildSourcesUrl(sourceId: string): string {
+  const trimmed = (sourceId ?? '').trim();
+  return trimmed ? `${SOURCES_PATH}?source=${encodeURIComponent(trimmed)}` : SOURCES_PATH;
+}
+
+/** 解析 Sources 深链的 source 参数：无参数/形状不合法返回 null（消费端保持现状，
+ *  不误选、不报错）。SOURCES_PATH 在 postCrossModuleNavToHost 白名单内，构造端
+ *  的双轨跳转（postMessage + shim navigate）与其它板块出口同款，由调用方自理。 */
+export function parseSourcesSourceParam(search: string): string | null {
+  const raw = (new URLSearchParams(search).get('source') || '').trim();
+  if (!raw || !SOURCE_ID_SHAPE.test(raw)) {
+    return null;
+  }
+  return raw;
+}
+
+/*
+ * 2026-11-21 R161 板块打通（波8·B5 mcp-args 预填统一构造器）：跨板块跳 MCP 接入页
+ * 并预填工具 + 参数的深链，此前只有 McpAccessPage 内部一处（05 审计「带参重试」
+ * replayCallFromAudit）手拼 URL——其它消费点（连接中心「用 MCP 查询」带
+ * connectionId、后续 ConfigCenterPage/ResourceLocatorPage 的接线）各拼一份迟早
+ * 编码口径漂移。本函数收口为唯一构造器，复用 McpAccessPage 已验证的通道语义
+ * （只读参考其 consumeMcpDeepLink/replayCallFromAudit，不改该页）：
+ * `/mcp?mcp-tool=<enc>&mcp-args=<enc json>[&mcp-args-trunc=1]`——args 是
+ * Record<string,string>，JSON.stringify 后整体 encodeURIComponent；超长截断到
+ * 合法百分号边界（结尾半个转义序列会让解码吃进字面 %）并附 mcp-args-trunc=1，
+ * 接收端黄条如实说明「被截过」。截断上限 2000 与 McpAccessPage 的
+ * REPLAY_ARGS_URL_LIMIT 同值（字面量 + 注释锚定，改上限两处同步——该页不可
+ * 反向 import 本模块的页面组件，与 withPageSizeParam 同款先例）。
+ * ConfigCenterPage / ResourceLocatorPage 两处消费点的接线归后续工蚁。
+ */
+
+/** mcp-args 深链的 URL 长度上限（与 McpAccessPage.REPLAY_ARGS_URL_LIMIT 同值锚定）。 */
+const MCP_QUERY_ARGS_URL_LIMIT = 2000;
+
+/** 构造带工具与参数预填的 MCP 深链。toolName 为空降级裸 /mcp（无落点的预填
+ *  会被接收端整段忽略，不如不带）；args 空对象仍携带（`{}` 落进 02 重放框，
+ *  用户可编辑补真值——「带着结构来」正是预填的意义）。 */
+export function buildMcpQueryUrl(toolName: string, args: Record<string, string>): string {
+  const tool = (toolName ?? '').trim();
+  if (!tool) {
+    return MCP_ACCESS_PATH;
+  }
+  const raw = JSON.stringify(args ?? {});
+  let encoded = encodeURIComponent(raw);
+  let truncated = false;
+  if (encoded.length > MCP_QUERY_ARGS_URL_LIMIT) {
+    encoded = encoded.slice(0, MCP_QUERY_ARGS_URL_LIMIT).replace(/%[0-9A-Fa-f]?$/, '');
+    truncated = true;
+  }
+  return `${MCP_ACCESS_PATH}?mcp-tool=${encodeURIComponent(tool)}&mcp-args=${encoded}${truncated ? '&mcp-args-trunc=1' : ''}`;
 }
 
 /** 从连接记录推导「到资源中心找同资源」的筛选条件。 */

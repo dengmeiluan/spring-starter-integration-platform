@@ -91,6 +91,11 @@ public class InfrastructureExceptionHandler {
                 // 403：本地策略拒发（生产命名空间默认禁写）——不是数据面的问题
                 status = HttpStatus.FORBIDDEN;
                 break;
+            case PUBLIC_WRITE_FORBIDDEN:
+                // 403（2026-11-21 用户红线）：public 共享命名空间无条件禁写——
+                // 与 PRODUCTION_PUBLISH_FORBIDDEN 同为本地策略拒绝，且无开关可放行
+                status = HttpStatus.FORBIDDEN;
+                break;
             case PUBLISH_REJECTED:
                 // 502：数据面拒发/发布失败（响应 false 之外的一切失败形态，含 400=CAS 不支持）
                 status = HttpStatus.BAD_GATEWAY;
@@ -120,6 +125,8 @@ public class InfrastructureExceptionHandler {
                 return "The remote config has been modified, please refresh and retry";
             case PRODUCTION_PUBLISH_FORBIDDEN:
                 return "Publishing to the production namespace is forbidden";
+            case PUBLIC_WRITE_FORBIDDEN:
+                return "Writing to the public namespace is strictly forbidden";
             case PUBLISH_REJECTED:
                 return "The config data plane rejected the publish";
             default:

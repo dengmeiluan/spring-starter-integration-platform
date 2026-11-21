@@ -17,8 +17,10 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -74,6 +76,195 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
             int timeoutSeconds) {
         return request(managementBaseUri, virtualHost, username, password,
                 timeoutSeconds, EXCHANGES_PATH);
+    }
+
+    /** 2026-11-21 波8 R166 B4：队列详情白名单键（面板口径收窄，不透传整份 JSON）。 */
+    private static final String[] QUEUE_DETAIL_FIELDS = {
+            "name", "type", "state", "durable", "auto_delete", "exclusive",
+            "consumers", "messages", "messages_ready", "messages_unacknowledged",
+            "arguments"};
+
+    @Override
+    public Map<String, String> getQueueDetail(
+            String managementBaseUri,
+            String virtualHost,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String queueName) {
+        String body = detailRequest(managementBaseUri, virtualHost, username,
+                password, timeoutSeconds, QUEUES_PATH, queueName);
+        if (body == null) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || !root.isObject()) {
+                return null;
+            }
+            Map<String, String> row = new LinkedHashMap<String, String>();
+            for (String field : QUEUE_DETAIL_FIELDS) {
+                JsonNode value = root.get(field);
+                if (value == null || value.isNull()) {
+                    continue;
+                }
+                if (value.isBoolean()) {
+                    row.put(field, String.valueOf(value.asBoolean()));
+                } else if (value.isNumber()) {
+                    row.put(field, String.valueOf(value.asLong()));
+                } else if (value.isTextual() && !value.textValue().isEmpty()) {
+                    row.put(field, value.textValue());
+                } else if (value.isObject() && value.size() > 0) {
+                    // arguments 是对象：k=v 平铺进单值（面板 KV 一列一格的口径）
+                    row.put(field, flattenArguments(value));
+                }
+            }
+            return row.isEmpty() ? null : Collections.unmodifiableMap(row);
+        } catch (java.io.IOException exception) {
+            return null;
+        }
+    }
+
+    @Override
+    public List<Map<String, String>> listExchangeBindings(
+            String managementBaseUri,
+            String virtualHost,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String exchangeName) {
+        String body = bindingRequest(managementBaseUri, virtualHost, username,
+                password, timeoutSeconds, exchangeName);
+        if (body == null) {
+            return Collections.emptyList();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || !root.isArray() || root.size() > MAX_ITEMS) {
+                return Collections.emptyList();
+            }
+            List<Map<String, String>> rows = new ArrayList<Map<String, String>>();
+            for (JsonNode item : root) {
+                Map<String, String> row = new LinkedHashMap<String, String>();
+                putText(row, item, "destination");
+                putText(row, item, "destination_type");
+                putText(row, item, "routing_key");
+                putText(row, item, "properties_key");
+                if (!row.isEmpty()) {
+                    rows.add(Collections.unmodifiableMap(row));
+                }
+            }
+            return Collections.unmodifiableList(rows);
+        } catch (java.io.IOException exception) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static void putText(Map<String, String> row, JsonNode item, String field) {
+        JsonNode value = item.get(field);
+        if (value != null && value.isTextual() && !value.textValue().isEmpty()) {
+            row.put(field, value.textValue());
+        }
+    }
+
+    /** arguments 对象 → "k=v, k2=v2"（按 key 排序，展示口径稳定）。 */
+    private static String flattenArguments(JsonNode arguments) {
+        List<String> parts = new ArrayList<String>();
+        List<String> keys = new ArrayList<String>();
+        for (java.util.Iterator<String> it = arguments.fieldNames(); it.hasNext(); ) {
+            keys.add(it.next());
+        }
+        Collections.sort(keys);
+        for (String key : keys) {
+            JsonNode value = arguments.get(key);
+            String text = value == null ? "null"
+                    : value.isTextual() ? value.textValue() : value.toString();
+            parts.add(key + "=" + text);
+        }
+        return parts.isEmpty() ? "" : join(", ", parts);
+    }
+
+    private static String join(String separator, List<String> parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (sb.length() > 0) {
+                sb.append(separator);
+            }
+            sb.append(part);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 单对象详情请求（{@code GET {path}/{vhost}/{name}}）。名字按同一 safeItem 形状
+     * 校验后**URL 编码**拼路径——队列/交换机名与列表项同一字符集（拒绝 %、?、#、
+     * 控制字符等路径注入面），且 RabbitMQ 名字合法可含 {@code /}（amq.topic 或
+     * {@code a/b} 队列），不编码会被 URI 解析吃成多段 → 管理 API 404 → 面板恒
+     * 「暂无详列数据」（2026-11-21 波8 兵蚁 P2-2，与 appendVhost 的 vhost 编码同判例）。
+     * 非 200/超时/超限统一 null（fail-closed）。
+     */
+    private String detailRequest(
+            String managementBaseUri, String virtualHost, String username,
+            char[] password, int timeoutSeconds, String path, String name) {
+        if (!safeItem(name)) {
+            return null;
+        }
+        URI base = validateBaseUri(managementBaseUri);
+        if (base == null || username == null || username.trim().isEmpty()
+                || password == null || password.length == 0) {
+            return null;
+        }
+        URI vhostUri = appendVhost(base, path, virtualHost);
+        if (vhostUri == null) {
+            return null;
+        }
+        URI target = append(vhostUri, "/" + encodePathSegment(name));
+        return executeForBody(target, username, password);
+    }
+
+    /** 绑定请求（{@code GET /api/exchanges/{vhost}/{name}/bindings/source}）。 */
+    private String bindingRequest(
+            String managementBaseUri, String virtualHost, String username,
+            char[] password, int timeoutSeconds, String exchangeName) {
+        if (!safeItem(exchangeName)) {
+            return null;
+        }
+        URI base = validateBaseUri(managementBaseUri);
+        if (base == null || username == null || username.trim().isEmpty()
+                || password == null || password.length == 0) {
+            return null;
+        }
+        URI target = append(appendVhost(base, EXCHANGES_PATH, virtualHost),
+                "/" + encodePathSegment(exchangeName) + "/bindings/source");
+        return executeForBody(target, username, password);
+    }
+
+    /** 共享请求执行（basic auth + 体积上限 + UTF-8 读限），任何失败 null。 */
+    private String executeForBody(URI target, String username, char[] password) {
+        if (target == null) {
+            return null;
+        }
+        try {
+            return restTemplate.execute(target, HttpMethod.GET,
+                    request -> {
+                        request.getHeaders().setBasicAuth(
+                                username, new String(password), StandardCharsets.UTF_8);
+                        request.getHeaders().setAccept(
+                                Collections.singletonList(
+                                        org.springframework.http.MediaType.APPLICATION_JSON));
+                    },
+                    response -> {
+                        if (response.getStatusCode() != HttpStatus.OK) {
+                            return null;
+                        }
+                        if (response.getHeaders().getContentLength() > MAX_RESPONSE_BYTES) {
+                            return null;
+                        }
+                        return readLimited(response.getBody());
+                    });
+        } catch (RuntimeException exception) {
+            return null;
+        }
     }
 
     private List<String> request(
@@ -229,6 +420,22 @@ public class DefaultInfrastructureRabbitMqCatalogDataPlane implements RabbitMqCa
             return null;
         }
         return append(baseUri, path + "/" + encoded);
+    }
+
+    /**
+     * 队列/交换机名的路径段编码（2026-11-21 波8 兵蚁 P2-2）：名字可含 {@code /} 等
+     * 保留字符，不编码会被 {@link URI} 解析吃成多段。与 {@link #appendVhost} 同款
+     * （URLEncoder 是表单编码，空格变 + 须还原 %20）；调用方已过 safeItem（% 被拒，
+     * 双重编码形态不存在）。
+     */
+    private static String encodePathSegment(String raw) {
+        try {
+            return URLEncoder.encode(raw, StandardCharsets.UTF_8.name())
+                    .replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException exception) {
+            // UTF-8 恒支持，理论不可达；防御路径按 fail-closed 归空（拼不出合法 URI）
+            return "";
+        }
     }
 
     private static String readLimited(java.io.InputStream input) throws java.io.IOException {

@@ -228,6 +228,9 @@ export default function PlatformLinkEditModal({
             allowClear
             filterOption={(input, option) =>
               (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
+            /* R159-P3：弹层随内容放宽——与同表单「平台分组」字段（上方）同口径：
+               环境串可带后缀（qa-shard-01 这类自定义值），等宽弹层截断无 title */
+            popupMatchSelectWidth={false}
           />
         </Form.Item>
         <Form.Item

@@ -21,6 +21,7 @@ import type { InputRef } from 'antd';
 import { useNavigate } from 'react-router';
 import {
   buildConnectionUrlQuery,
+  CONFIG_CENTER_PATH,
   CONNECTIONS_PATH,
   postCrossModuleNavToHost,
   RESOURCE_LOCATOR_PATH,
@@ -84,17 +85,28 @@ import { downloadText } from '../features/table-align/tableExport';
 import { jsonLineTokens } from '../features/config-center/configLineTokenize';
 // 2026-11-21 K7（凭据细粒度收窄）：字段目录/归一/试算视图模型/回显摘要的纯函数层，
 // 独立单测 mcpScopePolicy.test.ts。跨域 import 同 RedisProbeDrawer 先例（合法）。
+// 波8 B1 追加：预设档位（SCOPE_PRESETS/matchScopePreset）与按连接覆盖（normalize/
+// 提交载荷）——「细维度」诉求的快捷方式与完整答案。
 import {
   SCOPE_FIELD_GROUPS,
+  SCOPE_PRESETS,
   buildScopePreviewModel,
+  matchScopePreset,
   normalizeFieldSelection,
   normalizeNamespaces,
+  normalizeScopeOverrides,
   scopeNarrowingSummary,
+  scopeOverridesForSubmit,
   scopePayloadForSubmit,
+  type ScopeOverrideDraft,
+  type ScopeOverrideMatchKey,
 } from '../features/mcp/scopePolicyView';
 // 2026-11-21 K7（体检值 numeric tone）：对齐资源中心 panelCellTone 的判据/取色——
 // 只读纯函数跨域引用（RedisProbeDrawer import panelCellTone 同先例），零新 CSS。
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
+// 2026-11-21 R166（类型色卡单点）：工具详情「参数定义」表的类型列走 typeTagProps——
+// 与资源中心结构 diff/列详情同源（「类型=身份，跨页恒同色」，见 typeTone.ts 头注释）。
+import { typeTagProps } from '../features/shared/typeTone';
 
 /**
  * MCP 接入控制台（2026-11-17 五工作台重做）。
@@ -283,6 +295,14 @@ const CLIENTS: ClientProfile[] = [
   { id: 'goose', name: 'Goose', kind: 'CLI 可写入', configPath: '~/.config/goose/config.yaml', snippet: 'yaml', note: 'MCP server 在它那里叫 extension，配在顶级 extensions 键下' },
   { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: '仓库托管', configPath: '.github/mcp.json（仓库根）', snippet: 'json', note: '随仓库走：PR / issue 里的 agent 读它，本地 IDE 不读这份' },
   { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'IDE / 设置界面', configPath: 'Settings | AI | MCP（2025.1+）', snippet: 'ui', uiSteps: ['打开 Settings | AI | MCP（2025.1 起内置，无需插件）', 'Add Server 选 Streamable HTTP，填端点 URL 与 Authorization 头', '也可用 Import 从 Claude Desktop 的配置一键带入'], note: '没有独立配置文件，GUI 里加，还能一键导入 Claude Desktop 配置' },
+  // 2026-11-21 波8 R162 名册扩展（CLI 侧 mcp/infra-mcp-cli.mjs 先落地，页面这边补齐
+  // 对账——守卫「页面与 CLI 的 --client 清单必须一致」）。每家 configPath 按官方文档
+  // 核实（铁律同上批：无官方出处不进清单）；片段形态与 CLI 侧 configFor 同判例。
+  { id: 'continue', name: 'Continue', kind: 'IDE 插件', configPath: '~/.continue/config.yaml', snippet: 'yaml', note: 'mcpServers 是 YAML 列表（name/command/args/env）；远程 headers 无官方文档，走 stdio 桥' },
+  { id: 'kilo-code', name: 'Kilo Code', kind: 'CLI 可写入', configPath: '~/.config/kilo/kilo.json', snippet: 'json', note: '清单嵌在 mcp 键下（OpenCode 系血统），远程条目 type: remote + headers' },
+  { id: 'q-cli', name: 'Amazon Q Developer CLI', kind: 'CLI 可写入', configPath: '~/.aws/amazonq/mcp.json', snippet: 'json', note: '远程 http 只支持 OAuth/开放端点（headers 无官方文档），接入走 stdio 桥' },
+  { id: 'crush', name: 'Crush', kind: 'CLI 可写入', configPath: '~/.config/crush/crushrc', snippet: 'command', note: '配置是 crushrc（Bash 语法），官方接法就是 mcp add 命令行；旧 JSON 格式已 deprecated' },
+  { id: 'warp', name: 'Warp', kind: 'CLI 可写入', configPath: '~/.warp/.mcp.json', snippet: 'json', note: '远程条目官方示例就是 url + headers（无 type/command 即远程），Bearer 可直连' },
   // 2026-11-20 zcode 接入战役（与 mcp/infra-mcp-cli.mjs 的 --client 清单同批；CLI 侧条目
   // 先落地，页面这边补齐对账）：服务器清单嵌在 mcp.servers 层（不是顶层 mcpServers）；
   // http 直连会被其严格校验拒绝，须走 stdio 桥；Windows 下 command 须写 node 绝对路径。
@@ -400,6 +420,12 @@ interface KeyDraft {
    * 不适用）。归一（去空/大小写不敏感去重）见 scopePolicyView.normalizeNamespaces。
    */
   namespaces: string[];
+  /**
+   * 按连接覆盖（2026-11-21 波8）：编辑器形状的条目列表（单 match 键三选一）。
+   * 空数组 = 不启用；提交侧 scopeOverridesForSubmit（有效条目才进 wire 形状，
+   * 编辑保存的清空由 submitDraft 按 editingId 显式传空数组）。
+   */
+  scopeOverrides: ScopeOverrideDraft[];
 }
 
 const EMPTY_DRAFT: KeyDraft = {
@@ -417,6 +443,7 @@ const EMPTY_DRAFT: KeyDraft = {
   // 默认收字段——字段目录是全量坐标+账号，默认勾上反而是默认放开）
   fieldAllowlist: [],
   namespaces: [],
+  scopeOverrides: [],
   expiresInDays: 0,
 };
 
@@ -547,18 +574,31 @@ const prettyArgsDigest = (raw: string): string => {
  */
 const CONNECTION_ARG_LINK_KEYS = ['connectionId', 'keyword'] as const;
 const RESOURCE_ARG_LINK_KEYS = ['resourceKey', 'keyword'] as const;
+/** 配置中心侧待链接参数（2026-11-21 波8 M3）：dataId 是配置的唯一定位键。 */
+const CONFIG_ARG_LINK_KEYS = ['dataId'] as const;
 
-/** 按工具的链接规则：keys=可点参数名（wire 名），target=值点击后的落点页。 */
-const ARG_LINK_RULES: Record<string, { keys: readonly string[]; target: 'connections' | 'resources' }> = {
+/**
+ * 按工具的链接规则：keys=可点参数名（wire 名），target=值点击后的落点页。
+ * 2026-11-21 波8 M3：新增 infra_config_center → 配置中心（dataId 可点，cc-kw 深链；
+ * 坐标齐时拼 cc-ns/cc-group——见 openConfigCenterFromAudit）。
+ */
+const ARG_LINK_RULES: Record<string, { keys: readonly string[]; target: 'connections' | 'resources' | 'config' }> = {
   infra_connections: { keys: CONNECTION_ARG_LINK_KEYS, target: 'connections' },
   infra_resources: { keys: RESOURCE_ARG_LINK_KEYS, target: 'resources' },
+  infra_config_center: { keys: CONFIG_ARG_LINK_KEYS, target: 'config' },
 };
 
 /** 留档参数的可点值集合 + 落点（无规则的工具返回空集，渲染原样整块）。 */
 const argLinksFor = (
   tool: string | undefined,
   raw: string,
-): { target: 'connections' | 'resources'; values: string[] } => {
+): {
+  target: 'connections' | 'resources' | 'config';
+  values: string[];
+  /** config 落点的伴生坐标（namespaceId/group）：坐标齐时深链拼 cc-ns/cc-group，直接定位到组。 */
+  configNs?: string;
+  configGroup?: string;
+} => {
   const rule = tool ? ARG_LINK_RULES[tool] : undefined;
   if (!rule) {
     return { target: 'connections', values: [] };
@@ -570,6 +610,12 @@ const argLinksFor = (
       values: rule.keys
         .map((key) => (typeof args[key] === 'string' ? args[key] as string : ''))
         .filter(Boolean),
+      ...(rule.target === 'config'
+        ? {
+          configNs: typeof args.namespaceId === 'string' ? args.namespaceId : undefined,
+          configGroup: typeof args.group === 'string' ? args.group : undefined,
+        }
+        : {}),
     };
   } catch {
     return { target: rule.target, values: [] };
@@ -707,6 +753,78 @@ const clampAuditColWidth = (width: number) =>
  * 常量在模块层的原因同 AUDIT_COL_*（useCallback 依赖数组不吃每次重建的字面量）。
  */
 const KEY_COL_DEFAULT_WIDTHS = [160, 120];
+
+/*
+ * 2026-11-21 波8 M1：02 工具详情的两张三列表（动作策略/参数定义）列宽可拖——
+ * 同页第四、五处吃审计列宽语言（刀2/W8 范式）。两张表都是 mcp-table-row-3 的
+ * 三轨模板，各配 --mcp-actions-col-1..3 / --mcp-params-col-1..3（容器类分别
+ * .mcp-table-actions / .mcp-table-params，默认值 = 原 minmax 最小宽）。
+ * 钳制界复用审计列的 60~420（列宽尺度同档，另写一套迟早漂移）；常量在模块层的
+ * 原因同 AUDIT_COL_*（useCallback 依赖数组不吃每次重建的字面量）。
+ */
+const ACTIONS_COL_DEFAULT_WIDTHS = [120, 80, 120];
+const PARAMS_COL_DEFAULT_WIDTHS = [120, 80, 120];
+
+/*
+ * 2026-11-21 波8 任务3：临时口径快捷签发的默认短有效期（天）。用**现有 key 级
+ * expiresInDays 机制表达**（不动 schema、不另开第二套到期判定）——临时口径本质是
+ * 「窄口径 + 短命」的组合，短命由 key 本身的到期承担，到期即整把 key 失效。
+ */
+const TEMP_SCOPE_DAYS = 7;
+
+/**
+ * M1（2026-11-21 波8）三列小表的列宽组：拖拽（右缘柄向右加宽）/ 键盘（←/→ ±16、
+ * Shift ±48、Home 复位）/ 双击复位该列默认，整组打包 localStorage。几何/钳制/键盘
+ * 步长全部复用审计列（刀2）的裁决——同一列宽柄语言在本页已是第四、五处，范式
+ * 抄 keyColWidths（W8）而非再散拼一份 mousemove 闭包。
+ */
+const useTripleColWidths = (storageKey: string, defaults: readonly number[]) => {
+  const [widths, setWidths] = useState<number[]>(() => {
+    try {
+      const raw: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null');
+      if (Array.isArray(raw) && raw.length === defaults.length && raw.every((item) => Number.isFinite(item))) {
+        return (raw as number[]).map(clampAuditColWidth);
+      }
+    } catch { /* 脏载荷 / 隐私模式：回默认整组 */ }
+    return [...defaults];
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(widths));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [storageKey, widths]);
+  const setWidth = useCallback((index: number, width: number) => {
+    // 函数式更新：拖拽 mousemove 闭包起始宽度，setState 不能依赖旧 state（同审计列）。
+    setWidths((current) => current.map((value, i) => (i === index ? clampAuditColWidth(width) : value)));
+  }, []);
+  const startResize = useCallback((event: React.MouseEvent<HTMLElement>, index: number) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = widths[index];
+    const onMove = (move: MouseEvent) => setWidth(index, startWidth + (move.clientX - startX));
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [widths, setWidth]);
+  const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLElement>, index: number) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setWidth(index, defaults[index]);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+    event.preventDefault();
+    const step = (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 48 : 16);
+    setWidth(index, widths[index] + step);
+  }, [widths, setWidth, defaults]);
+  const resetWidth = useCallback((index: number) => setWidth(index, defaults[index]), [setWidth, defaults]);
+  return { widths, startResize, onKeyDown, resetWidth };
+};
 
 /*
  * 2026-11-21 W6 批2（审计→带参重放）：深链 mcp-args 的 URL 长度上限。
@@ -1189,6 +1307,43 @@ export default function McpAccessPage() {
     const delta = event.key === 'ArrowLeft' ? -step : step;
     setKeyColWidth(index, keyColWidths[index] + delta);
   }, [keyColWidths, setKeyColWidth]);
+
+  /*
+   * 2026-11-21 波8 M1：02 工具详情两张三列表（动作策略/参数定义）的列宽组。
+   * 消费在 activeTool 渲染区（容器类挂 CSS 变量 + 表头三格右缘柄），几何复用
+   * .mcp-audit-col-handle（CSS 侧只补两张表的容器变量与列模板）。
+   */
+  const actionsCols = useTripleColWidths('infra.mcp.actionsColWidths.v1', ACTIONS_COL_DEFAULT_WIDTHS);
+  const paramsCols = useTripleColWidths('infra.mcp.paramsColWidths.v1', PARAMS_COL_DEFAULT_WIDTHS);
+  /** M1 表头右缘调宽柄（几何/三态复用 .mcp-audit-col-handle，与 keyColHandle 同构的局部包装）。 */
+  const tripleColHandle = (
+    cols: { widths: number[]; startResize: (event: React.MouseEvent<HTMLElement>, index: number) => void; onKeyDown: (event: React.KeyboardEvent<HTMLElement>, index: number) => void; resetWidth: (index: number) => void },
+    index: number,
+    label: string,
+    defaultWidth: number,
+  ) => (
+    <span
+      className="mcp-audit-col-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`拖拽调整${label}列宽，双击恢复默认`}
+      title={`拖拽调整宽度；双击恢复 ${defaultWidth}px`}
+      tabIndex={0}
+      aria-valuemin={AUDIT_COL_MIN_WIDTH}
+      aria-valuemax={AUDIT_COL_MAX_WIDTH}
+      aria-valuenow={cols.widths[index]}
+      onMouseDown={(event) => cols.startResize(event, index)}
+      onDoubleClick={() => cols.resetWidth(index)}
+      onKeyDown={(event) => cols.onKeyDown(event, index)}
+    />
+  );
+
+  /*
+   * 2026-11-21 波8 任务3：临时口径快捷签发的「已应用」标记——控制到期提醒文案的
+   * 显隐（点按钮即挂、表单重开/换签发入口即摘）。不用 draft 承载（它是提交载荷，
+   * 提醒是纯 UI 态）；不用「expiresInDays===7 推断」（用户手填 7 天不该被误标）。
+   */
+  const [tempScopeApplied, setTempScopeApplied] = useState(false);
 
   /**
    * 部署上下文路径：console 静态资源挂在 `<contextPath>/infrastructure-console/` 下。
@@ -2140,6 +2295,21 @@ export default function McpAccessPage() {
           `      INFRA_MCP_TOKEN: "${secret}"`,
         ].join('\n');
       }
+      // 2026-11-21 波8 R162（与 CLI 侧同判例）：Continue 的 mcpServers 是 YAML 列表
+      //（name/command/args/env，官方 reference 的 stdio 形态）；远程 headers 无官方
+      // 文档——给 stdio 桥而非虚构 headers 键（与 goose 同一取舍）。
+      if (client.id === 'continue') {
+        return [
+          'mcpServers:',
+          '  - name: infrastructure',
+          '    command: node',
+          '    args:',
+          '      - "mcp/infra-mcp-stdio.mjs"',
+          '    env:',
+          `      INFRA_MCP_URL: "${url}"`,
+          `      INFRA_MCP_TOKEN: "${secret}"`,
+        ].join('\n');
+      }
       return [
         'plugins:',
         '  - id: infrastructure-mcp',
@@ -2175,6 +2345,11 @@ export default function McpAccessPage() {
       if (client.id === 'claude-code') {
         return `claude mcp add --transport http infrastructure ${url} --header "Authorization: Bearer ${secret}"`;
       }
+      // 2026-11-21 波8 R162（与 CLI 侧同判例）：Crush 的配置是 crushrc（Bash 语法），
+      // 官方接法就是 mcp add 命令行（README MCPs 段）——不是 JSON 片段。
+      if (client.id === 'crush') {
+        return `mcp add infrastructure --type http --url "${url}" --header Authorization "Bearer ${secret}"`;
+      }
       return [
         `node mcp/infra-mcp-cli.mjs probe --url ${url} --token ${secret}`,
         `node mcp/infra-mcp-cli.mjs install --client ${client.id} --print`,
@@ -2208,6 +2383,30 @@ export default function McpAccessPage() {
             headers: { Authorization: `Bearer ${secret}` },
           },
         },
+      }, null, 2);
+    }
+    // 2026-11-21 波8 R162（与 CLI 侧 jsonConfig 同判例）三家特形：
+    // Kilo Code 清单嵌在 mcp 键（OpenCode 系血统），远程条目 type: remote + headers；
+    // Amazon Q CLI 远程 http 只支持 OAuth/开放端点（headers 无官方文档直连带不上 Bearer），
+    //   官方文档化的 stdio 形态 + 本仓 stdio 桥是确定可用路径（与 codex 同思路）；
+    // Warp 远程条目官方示例就是 url + headers（无 type/command 即远程），Bearer 可直连。
+    if (client.id === 'kilo-code') {
+      return JSON.stringify({
+        mcp: { infrastructure: { type: 'remote', url: compactUrl, headers: { Authorization: `Bearer ${secret}` } } },
+      }, null, 2);
+    }
+    if (client.id === 'q-cli') {
+      return JSON.stringify({
+        mcpServers: { infrastructure: {
+          command: 'node',
+          args: ['mcp/infra-mcp-stdio.mjs'],
+          env: { INFRA_MCP_URL: compactUrl, INFRA_MCP_TOKEN: secret },
+        } },
+      }, null, 2);
+    }
+    if (client.id === 'warp') {
+      return JSON.stringify({
+        mcpServers: { infrastructure: { url: compactUrl, headers: { Authorization: `Bearer ${secret}` } } },
       }, null, 2);
     }
     return JSON.stringify({
@@ -2280,6 +2479,7 @@ export default function McpAccessPage() {
       // 默认档读后端（宿主 default-credential-scope；缺失/失败回落 full——见派生注释）
       credentialScope: defaultCredentialScope,
     });
+    setTempScopeApplied(false);
     setFormOpen(true);
     revealIssueForm();
   }, [tools, caller, defaultCredentialScope, revealIssueForm]);
@@ -2313,7 +2513,10 @@ const openIssueFormFromTemplate = useCallback((key: McpKeyRecord) => {
     // 收窄配置同属「口径的一部分」：模板副本默认继承同等收窄（走归一收编大小写漂值）
     fieldAllowlist: normalizeFieldSelection(key.fieldAllowlist ?? []),
     namespaces: normalizeNamespaces(key.namespaces ?? []),
+    // 按连接覆盖同判例（2026-11-21 波8）：模板副本继承同等覆盖（容错归一，脏条目丢弃）
+    scopeOverrides: normalizeScopeOverrides(key.scopeOverrides ?? []),
   });
+  setTempScopeApplied(false);
   setFormOpen(true);
   revealIssueForm();
 }, [revealIssueForm]);
@@ -2342,7 +2545,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     // 收窄两维同理预填现值（归一防脏值进 checkbox；空=不限制，勾选组全不勾）
     fieldAllowlist: normalizeFieldSelection(key.fieldAllowlist ?? []),
     namespaces: normalizeNamespaces(key.namespaces ?? []),
+    // 按连接覆盖（2026-11-21 波8）同理预填现值：wire 形容错归一为编辑器形状
+    scopeOverrides: normalizeScopeOverrides(key.scopeOverrides ?? []),
   });
+    setTempScopeApplied(false);
     setFormOpen(true);
   }, []);
 
@@ -2354,6 +2560,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
    * ② 失败留在面板内说原因（scopePreviewError），不弹全局 toast——与读接口同口径；
    * ③ 表单重开即作废旧试算（下方 formOpen effect）：换一把 key 编辑还显示上一把的
    *    对照，比没有对照更糟——那是张冠李戴的证据。
+   * 2026-11-21 波8：覆盖条目一并进试算——样例连接带确定坐标（productType=MYSQL），
+   * match 命中它时 connectionAfter 即收窄后口径（所见即所得）。
    */
   const runScopePreview = useCallback(async () => {
     setScopePreviewLoading(true);
@@ -2362,6 +2570,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       const data = await scopePreview({
         credentialScope: draft.credentialScope,
         ...scopePayloadForSubmit(draft.fieldAllowlist, draft.namespaces),
+        ...scopeOverridesForSubmit(draft.scopeOverrides),
       });
       setScopePreviewData(data);
     } catch (error) {
@@ -2371,7 +2580,28 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     } finally {
       setScopePreviewLoading(false);
     }
-  }, [draft.credentialScope, draft.fieldAllowlist, draft.namespaces]);
+  }, [draft.credentialScope, draft.fieldAllowlist, draft.namespaces, draft.scopeOverrides]);
+
+  /*
+   * 2026-11-21 波8 任务3：临时口径快捷签发——一次点击同时落「窄口径 + 短命」：
+   * ① 有效期预填 7 天（用现有 key 级 expiresInDays 机制表达，不动 schema——到期
+   *    即整把 key 失效，不是第二套「口径到期」判定）；
+   * ② 口径预填窄集：当前已勾的收窄集原样保留（预设选中的收窄集优先），未勾任何
+   *    字段则套「仅连接串」预设；meta 档保持 meta（比连接串更窄，只收不放）；
+   * ③ 挂 tempScopeApplied 让表单显示「N 天后自动失效，到期请重新签发」——把
+   *    「短命」的后果在提交前说清楚，而不是签完才发现要重签。
+   */
+  const applyTempScope = useCallback(() => {
+    const connOnly = SCOPE_PRESETS.find((preset) => preset.key === 'conn-only');
+    setDraft((current) => ({
+      ...current,
+      expiresInDays: TEMP_SCOPE_DAYS,
+      fieldAllowlist: current.credentialScope === 'meta'
+        ? current.fieldAllowlist
+        : (current.fieldAllowlist.length ? current.fieldAllowlist : (connOnly?.fieldAllowlist ?? [])),
+    }));
+    setTempScopeApplied(true);
+  }, []);
 
   // 表单每次打开都从零开始试算（四个签发入口共用：空白/定向/模板/编辑）。
   useEffect(() => {
@@ -2408,6 +2638,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       // 细粒度收窄两维（2026-11-21 K7）：归一后为空不带字段（=不限制，与后端 null
       // 语义对齐）；清除全部勾选后保存，请求不带 fieldAllowlist 即回到不限制
       ...scopePayloadForSubmit(draft.fieldAllowlist, draft.namespaces),
+      // 按连接覆盖（2026-11-21 波8）：有效条目才带（空不带）。与上面两维的「空=不带」
+      // 不同——后端对 scopeOverrides 是「不带=不改、空数组=清空」，**编辑保存**时
+      // 条目被删光要显式传空数组，否则「删光再保存」变成「没改」（口径留在旧值）。
+      ...scopeOverridesForSubmit(draft.scopeOverrides),
+      ...(editingId && draft.scopeOverrides.every((item) => !item.matchValue.trim())
+        ? { scopeOverrides: [] as Array<{ match: Record<string, string> }> }
+        : {}),
     };
     try {
       if (editingId) {
@@ -2668,6 +2905,25 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   }, [navigate]);
 
   /*
+   * 2026-11-21 波8 M3 板块打通·05 → 配置中心（与上面两个跳转器同族）：留档详情里
+   * infra_config_center 的 dataId 参数值——「这次调用碰了哪条配置」的线索。深链走
+   * 配置中心的 cc-kw=dataId（与它自己的可分享链接同一条通道，ConfigCenterPage
+   * CONFIG_CENTER_URL_KEYS 认这组参）；**坐标齐时拼 cc-ns/cc-group**（argsDigest 里
+   * 的 namespaceId/group 是字符串时），命中组直接定位，否则只按关键词检索。
+   * CONFIG_CENTER_PATH 也在 postCrossModuleNavToHost 白名单内（双轨出口同上）。
+   */
+  const openConfigCenterFromAudit = useCallback((dataId: string, ns?: string, group?: string) => {
+    const search = [
+      ...(ns ? [`cc-ns=${encodeURIComponent(ns)}`] : []),
+      ...(group ? [`cc-group=${encodeURIComponent(group)}`] : []),
+      `cc-kw=${encodeURIComponent(dataId)}`,
+    ].join('&');
+    const url = `${CONFIG_CENTER_PATH}?${search}`;
+    postCrossModuleNavToHost(url);
+    navigate(url);
+  }, [navigate]);
+
+  /*
    * 2026-11-21 W6 批2：05 审计「带参重试」（斥候E P0 断链的接回）。
    * argsDigest 是打码的参数留档，原来只能整块复制再自己拼 curl；现在把原文塞进
    * /mcp 深链（mcp-tool + mcp-args），落点是 02 的重放框（可编辑补真值 + 生成命令）。
@@ -2817,6 +3073,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       // 与空白签发同口径：默认档读后端（定向签发不改变凭据口径的默认值语义）
       credentialScope: defaultCredentialScope,
     });
+    setTempScopeApplied(false);
     setFormOpen(true);
     // 焦点交接对齐 jumpToAudit / locateKeyFromLedger：切台后焦点若留在 02 已卸载的
     // 按钮上，键盘/读屏用户会「掉在原地」。stage 容器先接管，revealIssueForm 晚一拍
@@ -3712,11 +3969,32 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   </div>
                 </>
               ) : null}
-              <div className="mcp-table" role="table" aria-label="动作策略">
+              {/* M1（2026-11-21 波8）：两张三列表列宽可拖——容器类 mcp-table-actions/
+                  mcp-table-params 挂 --mcp-actions-col-1..3 / --mcp-params-col-1..3 变量
+                  （默认值在 CSS），表头三格右缘复用 .mcp-audit-col-handle 柄（刀2 范式）。 */}
+              <div
+                className="mcp-table mcp-table-actions"
+                role="table"
+                aria-label="动作策略"
+                style={{
+                  '--mcp-actions-col-1': `${actionsCols.widths[0]}px`,
+                  '--mcp-actions-col-2': `${actionsCols.widths[1]}px`,
+                  '--mcp-actions-col-3': `${actionsCols.widths[2]}px`,
+                } as React.CSSProperties}
+              >
                 <div className="mcp-table-row is-head mcp-table-row-3" role="row">
-                  <span role="columnheader">动作</span>
-                  <span role="columnheader">类型</span>
-                  <span role="columnheader" title="这一列回答「这个动作在生产环境能不能跑」——不是「能不能用这个工具」">生产写策略</span>
+                  <span role="columnheader">
+                    动作
+                    {tripleColHandle(actionsCols, 0, '动作', ACTIONS_COL_DEFAULT_WIDTHS[0])}
+                  </span>
+                  <span role="columnheader">
+                    类型
+                    {tripleColHandle(actionsCols, 1, '类型', ACTIONS_COL_DEFAULT_WIDTHS[1])}
+                  </span>
+                  <span role="columnheader" title="这一列回答「这个动作在生产环境能不能跑」——不是「能不能用这个工具」">
+                    生产写策略
+                    {tripleColHandle(actionsCols, 2, '生产写策略', ACTIONS_COL_DEFAULT_WIDTHS[2])}
+                  </span>
                 </div>
                 {activeTool.actionPolicy.map((policy) => (
                   <div className={`mcp-table-row mcp-table-row-3${selectedAction === policy.action ? ' is-picked' : ''}`} role="row" key={policy.action}>
@@ -3748,11 +4026,29 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     <span className="mcp-card-title">参数定义（{inputSchemaProps.length}）</span>
                     <span className="mcp-card-note">来自 tools/list 的 inputSchema</span>
                   </div>
-                  <div className="mcp-table" role="table" aria-label="参数定义">
+                  <div
+                    className="mcp-table mcp-table-params"
+                    role="table"
+                    aria-label="参数定义"
+                    style={{
+                      '--mcp-params-col-1': `${paramsCols.widths[0]}px`,
+                      '--mcp-params-col-2': `${paramsCols.widths[1]}px`,
+                      '--mcp-params-col-3': `${paramsCols.widths[2]}px`,
+                    } as React.CSSProperties}
+                  >
                     <div className="mcp-table-row is-head mcp-table-row-3" role="row">
-                      <span role="columnheader">参数</span>
-                      <span role="columnheader">类型</span>
-                      <span role="columnheader">说明</span>
+                      <span role="columnheader">
+                        参数
+                        {tripleColHandle(paramsCols, 0, '参数', PARAMS_COL_DEFAULT_WIDTHS[0])}
+                      </span>
+                      <span role="columnheader">
+                        类型
+                        {tripleColHandle(paramsCols, 1, '类型', PARAMS_COL_DEFAULT_WIDTHS[1])}
+                      </span>
+                      <span role="columnheader">
+                        说明
+                        {tripleColHandle(paramsCols, 2, '说明', PARAMS_COL_DEFAULT_WIDTHS[2])}
+                      </span>
                     </div>
                     {inputSchemaProps.map((prop) => (
                       <div className="mcp-table-row mcp-table-row-3" role="row" key={prop.name}>
@@ -3767,7 +4063,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                             {prop.required ? '必填' : '可选'}
                           </SemanticTag>
                         </span>
-                        <span role="cell" data-label="类型">{prop.type}</span>
+                        <span role="cell" data-label="类型">
+                          {/* R166：类型色卡单点——string/number/boolean 各归档（integer 等经
+                              typeTone 归一命中 number 档），未知类型 neutral 灰不占彩档 */}
+                          <span {...typeTagProps(prop.type)}>{prop.type}</span>
+                        </span>
                         <span role="cell" data-label="说明" className="mcp-note">{prop.description || '—'}</span>
                       </div>
                     ))}
@@ -4409,6 +4709,20 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             onChange={(value) => setDraft({ ...draft, expiresInDays: Number(value ?? 0) })}
           />
         </label>
+        {/* 2026-11-21 波8 任务3：临时口径快捷入口——一次点击同时落「窄口径 + 短命」。
+            有效期用现有 key 级 expiresInDays 机制表达（不动 schema），到期即整把 key
+            失效；窄口径 = 预设选中的收窄集（未勾任何则套「仅连接串」），见 applyTempScope。
+            放在有效期输入框旁：用户心智里「临时」是对有效期的修饰，不是独立开关。 */}
+        <div className="mcp-actions-row">
+          <button type="button" className="mcp-link-button" onClick={applyTempScope}>
+            临时口径（{TEMP_SCOPE_DAYS} 天）
+          </button>
+          {tempScopeApplied ? (
+            <span className="mcp-note mcp-note-tight" role="status">
+              {draft.expiresInDays} 天后自动失效，到期请重新签发
+            </span>
+          ) : null}
+        </div>
         <label className="mcp-field">
           <span className="mcp-field-label">凭据口径</span>
           {/* 2026-11-20 凭据口径四档（后端 McpCredentialScope）：决定这把 key 调工具时
@@ -4456,6 +4770,37 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             勾选即只放行所列字段，只收不放；未勾任何 = 不限制（随口径四档走）。
             密码/secret 永不在可选列表——任何口径都不透。
           </p>
+          {/*
+            预设档位（2026-11-21 波8 任务2）：一排 mcp-link-button 快捷钮，点击同时落
+            credentialScope 与 fieldAllowlist（等价于手动选档+逐组勾选的快捷方式）。
+            激活态命中判定走 matchScopePreset（集合相等——用户手工勾到同集合也该亮，
+            预设不是「只能从预设来」）；语义约束（后端 McpCredentialPolicy 钉死）：
+            非 full 档 fieldVisible 恒 false、allowlist 只能在 full 档内收窄——预设
+            只有「full+收窄清单」与「meta+无清单」两种形态，「meta+挑字段」不存在。
+          */}
+          <div className="mcp-actions-row" role="group" aria-label="凭据口径预设">
+            <span className="mcp-field-label">预设：</span>
+            {SCOPE_PRESETS.map((preset) => {
+              const active = matchScopePreset(draft.credentialScope, draft.fieldAllowlist) === preset.key;
+              return (
+                <button
+                  key={preset.key}
+                  type="button"
+                  className={`mcp-link-button${active ? ' is-active' : ''}`}
+                  aria-pressed={active}
+                  title={preset.hint}
+                  onClick={() => setDraft({
+                    ...draft,
+                    credentialScope: preset.credentialScope,
+                    // null = 不限制 → 空勾选集（后端 null 语义）；数组 → 直接替换勾选集
+                    fieldAllowlist: preset.fieldAllowlist ? [...preset.fieldAllowlist] : [],
+                  })}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
           {SCOPE_FIELD_GROUPS.map((group) => {
             const picked = group.fields.filter((item) => draft.fieldAllowlist.includes(item.field)).length;
             return (
@@ -4528,6 +4873,127 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               留空 = 不限制；仅约束连接与配置查询（infra_connections / infra_configs），
               资源面按 URI 寻址、不适用命名空间维度——如实标注，别让人以为它护住了一切。
             </p>
+          </div>
+          {/*
+            按连接覆盖（2026-11-21 波8 任务4）——用户「细维度」诉求的完整答案：
+            基线（上面的勾选）之上，按连接行坐标（productType/environment/connectionId
+            三选一）再收窄。后端语义：命中行的有效口径 = 基线 ∩ 条目清单，**只收不放**
+            （override 不能比基线宽）；expiresAt 到期条目自动失效回基线；密码类字段
+            进不了条目清单（签发链 400，红线任何口径/覆盖不可见）。
+            简版形态：每条 = match 三选一下拉 + match 值 + 可选 ISO 到期 + 复用 23 键勾选组。
+          */}
+          <div className="mcp-field-group">
+            <div className="mcp-actions-row">
+              <span className="mcp-field-label">
+                按连接覆盖（{draft.scopeOverrides.length} 条{draft.scopeOverrides.length ? ' · 命中行再收窄' : ''}）
+              </span>
+              <button
+                type="button"
+                className="mcp-link-button"
+                onClick={() => setDraft({
+                  ...draft,
+                  scopeOverrides: [
+                    ...draft.scopeOverrides,
+                    { matchKey: 'productType', matchValue: '', fieldAllowlist: [], expiresAt: '' },
+                  ],
+                })}
+              >
+                添加覆盖
+              </button>
+            </div>
+            <p className="mcp-note mcp-note-tight">
+              对命中的连接行在基线之上再收窄（基线 ∩ 覆盖清单，只收不放——覆盖不能比基线宽）；
+              expiresAt 到期自动回基线；密码任何口径/覆盖都不可见。留空 = 不启用。
+            </p>
+            {draft.scopeOverrides.map((item, index) => (
+              <div className="mcp-field-group" key={`scope-override-${index}`}>
+                <div className="mcp-actions-row">
+                  <Select
+                    size="small"
+                    aria-label={`覆盖条件维度 ${index + 1}`}
+                    value={item.matchKey}
+                    onChange={(value) => setDraft({
+                      ...draft,
+                      scopeOverrides: draft.scopeOverrides.map((entry, i) => (
+                        i === index ? { ...entry, matchKey: value as ScopeOverrideMatchKey } : entry
+                      )),
+                    })}
+                    options={[
+                      { value: 'productType', label: '按产品类型' },
+                      { value: 'environment', label: '按环境' },
+                      { value: 'connectionId', label: '按连接 ID' },
+                    ]}
+                  />
+                  <Input
+                    size="small"
+                    aria-label={`覆盖条件值 ${index + 1}`}
+                    value={item.matchValue}
+                    placeholder={item.matchKey === 'productType' ? '如 MYSQL' : item.matchKey === 'environment' ? '如 prod' : '连接 ID'}
+                    onChange={(event) => setDraft({
+                      ...draft,
+                      scopeOverrides: draft.scopeOverrides.map((entry, i) => (
+                        i === index ? { ...entry, matchValue: event.target.value } : entry
+                      )),
+                    })}
+                  />
+                  <Input
+                    size="small"
+                    aria-label={`覆盖到期时间 ${index + 1}（可选）`}
+                    value={item.expiresAt}
+                    placeholder="到期（可选，ISO-8601 如 2026-12-01T00:00:00Z）"
+                    onChange={(event) => setDraft({
+                      ...draft,
+                      scopeOverrides: draft.scopeOverrides.map((entry, i) => (
+                        i === index ? { ...entry, expiresAt: event.target.value } : entry
+                      )),
+                    })}
+                  />
+                  <button
+                    type="button"
+                    className="mcp-link-button"
+                    onClick={() => setDraft({
+                      ...draft,
+                      scopeOverrides: draft.scopeOverrides.filter((_, i) => i !== index),
+                    })}
+                  >
+                    删除
+                  </button>
+                </div>
+                {SCOPE_FIELD_GROUPS.map((group) => {
+                  const picked = group.fields.filter((fieldItem) => item.fieldAllowlist.includes(fieldItem.field)).length;
+                  return (
+                    <div className="mcp-field-group" key={`scope-override-${index}-${group.key}`}>
+                      <span className="mcp-field-label">
+                        覆盖放行 · {group.label}（{picked}/{group.fields.length}）
+                      </span>
+                      <div className="mcp-check-grid">
+                        {group.fields.map((fieldItem) => (
+                          <Checkbox
+                            key={fieldItem.field}
+                            checked={item.fieldAllowlist.includes(fieldItem.field)}
+                            onChange={(event) => setDraft({
+                              ...draft,
+                              scopeOverrides: draft.scopeOverrides.map((entry, i) => (
+                                i === index
+                                  ? {
+                                    ...entry,
+                                    fieldAllowlist: normalizeFieldSelection(event.target.checked
+                                      ? [...entry.fieldAllowlist, fieldItem.field]
+                                      : entry.fieldAllowlist.filter((field) => field !== fieldItem.field)),
+                                  }
+                                  : entry
+                              )),
+                            })}
+                          >
+                            <span title={fieldItem.field}>{fieldItem.label}</span>
+                          </Checkbox>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
           </div>
           {/*
             口径试算（scope-preview）：合成样例的 before/after 对照——回答「勾成这样，
@@ -5124,8 +5590,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 </span>
                 {/* 细粒度收窄摘要（2026-11-21 K7）：口径四档之上的两维补充。检查器是
                     「这把 key 的事实清单」，有收窄就如实写全（摘要行来自纯函数
-                    scopeNarrowingSummary——空数组=无收窄，一行都不渲染）。 */}
-                {scopeNarrowingSummary(activeKey.fieldAllowlist, activeKey.namespaces).map((line) => (
+                    scopeNarrowingSummary——空数组=无收窄，一行都不渲染）。
+                    2026-11-21 波8：第三维「按连接覆盖」以计数行进摘要（条目明细在
+                    签发表单与 scopeOverrides 回显里，摘要只报有几条与只收不放语义）。 */}
+                {scopeNarrowingSummary(
+                  activeKey.fieldAllowlist,
+                  activeKey.namespaces,
+                  (activeKey.scopeOverrides ?? []).length,
+                ).map((line) => (
                   <span key={line}>{line}</span>
                 ))}
               </div>
@@ -6027,8 +6499,18 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               // 只在展开行才算（argLinksFor 内部 JSON.parse）——一页 500 行，提到顶部
               // 会让每行都白 parse 一次 512 字符的 argsDigest。
               const argLinks = expanded ? argLinksFor(call.tool, call.argsDigest ?? '') : null;
-              const openArgLink = argLinks?.target === 'resources' ? openResourcesFromAudit : openConnectionsFromAudit;
-              const argLinkLabel = argLinks?.target === 'resources' ? '在资源中心检索' : '在连接中心检索';
+              // M3（2026-11-21 波8）：config 落点带伴生坐标（argsDigest 里的 namespaceId/
+              // group），闭包捕获进跳转器——坐标齐时深链拼 cc-ns/cc-group 直接定位到组。
+              const openArgLink = argLinks?.target === 'resources'
+                ? openResourcesFromAudit
+                : argLinks?.target === 'config'
+                  ? (dataId: string) => openConfigCenterFromAudit(dataId, argLinks?.configNs, argLinks?.configGroup)
+                  : openConnectionsFromAudit;
+              const argLinkLabel = argLinks?.target === 'resources'
+                ? '在资源中心检索'
+                : argLinks?.target === 'config'
+                  ? '在配置中心检索'
+                  : '在连接中心检索';
               return (
                 <div key={rowKey} className="mcp-audit-row-wrap">
                   <div
@@ -6052,7 +6534,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       </button>
                     </span>
                     <span role="cell" data-label="KEY">
-                      {call.keyName || '—'}
+                      {/* M2（2026-11-21 波8）：长 key 名被 ellipsis 截断时悬停看全文——
+                          与同列 keyId/time 的 title 先例同款（读数完整优先于排版紧凑）。 */}
+                      {call.keyName
+                        ? <span title={call.keyName}>{call.keyName}</span>
+                        : '—'}
                       {/* 口径徽标（2026-11-21 K7）：留档行后端已带 credentialScope。挂 KEY 列
                           （口径属于那把 key，语义同源）而不是新增第十列——九列表宽已是
                           调宽柄+窄档降级的边界，加列的排版成本高于这一枚小签的收益；

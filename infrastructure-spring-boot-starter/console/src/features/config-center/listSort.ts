@@ -9,7 +9,7 @@
  * 排序最易错的是**循环**（无序→升→降→回默认）与**稳定性**（同键回落次序），
  * 与 groupPrefix / treeKeyboard 同理：边界写进纯函数、钉进单测，页面只接线。
  */
-export type ConfigCenterSortField = 'dataId' | 'group' | 'format';
+export type ConfigCenterSortField = 'dataId' | 'group' | 'format' | 'lastModified';
 export type ConfigCenterSortOrder = 'asc' | 'desc';
 
 export interface ConfigCenterListSort {
@@ -17,8 +17,8 @@ export interface ConfigCenterListSort {
   order: ConfigCenterSortOrder;
 }
 
-/** URL 深链合法字段白名单：手改 URL 造出的非法字段直接不认（与 cc-mode 只认 xns 同理）。 */
-const SORT_FIELDS: readonly ConfigCenterSortField[] = ['dataId', 'group', 'format'];
+/** URL 深链合法字段白名单：手写 URL 造出的非法字段直接不认（与 cc-mode 只认 xns 同理）。 */
+const SORT_FIELDS: readonly ConfigCenterSortField[] = ['dataId', 'group', 'format', 'lastModified'];
 
 export function isConfigCenterSortField(value: string): value is ConfigCenterSortField {
   return (SORT_FIELDS as readonly string[]).includes(value);
@@ -56,8 +56,15 @@ export function ariaSortOf(
 /**
  * 应用排序：返回**新数组**（绝不原地改 state）；无排序态时原样返回（零开销、不重建引用）。
  * 同键回落到 dataId 比较，保证同组/同格式内部次序稳定可预期。
+ * 2026-11-21 最近变更列：lastModified 按数值时间比较（映射行上的 lastModifiedMillis），
+ * null（数据面没给）**恒排最后**——「不知道什么时候改的」不该混进时间序冒充新/旧。
  */
-export function applyListSort<T extends { dataId: string; group: string; format: string }>(
+export function applyListSort<T extends {
+  dataId: string;
+  group: string;
+  format: string;
+  lastModifiedMillis?: number | null;
+}>(
   rows: readonly T[],
   sort: ConfigCenterListSort | null,
 ): readonly T[] {
@@ -66,6 +73,24 @@ export function applyListSort<T extends { dataId: string; group: string; format:
   }
   const dir = sort.order === 'asc' ? 1 : -1;
   return [...rows].sort((left, right) => {
+    if (sort.field === 'lastModified') {
+      const leftTime = left.lastModifiedMillis ?? null;
+      const rightTime = right.lastModifiedMillis ?? null;
+      let primary: number;
+      if (leftTime === null && rightTime === null) {
+        primary = 0;
+      } else if (leftTime === null) {
+        return 1; // null 恒最后，不受升/降序影响
+      } else if (rightTime === null) {
+        return -1;
+      } else {
+        primary = leftTime === rightTime ? 0 : leftTime < rightTime ? -1 : 1;
+      }
+      if (primary !== 0) {
+        return primary * dir;
+      }
+      return left.dataId.localeCompare(right.dataId) * dir;
+    }
     const primary = String(left[sort.field]).localeCompare(String(right[sort.field]));
     if (primary !== 0) {
       return primary * dir;

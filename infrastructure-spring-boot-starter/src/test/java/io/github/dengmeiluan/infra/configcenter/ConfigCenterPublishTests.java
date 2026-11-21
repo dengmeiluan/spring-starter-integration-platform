@@ -84,7 +84,8 @@ class ConfigCenterPublishTests {
         verify(client).publishConfig(any(), anyString(), anyString(), eq("n-qa"),
                 eq("DEFAULT_GROUP"), eq("app.properties"), eq("k=v2\n"),
                 eq("properties"), eq(DefaultInfrastructureConfigCenterService.md5Hex("k=v")));
-        verify(audit).recordPublish("n-qa", "DEFAULT_GROUP", "app.properties", true, null);
+        verify(audit).recordPublish("n-qa", "DEFAULT_GROUP", "app.properties",
+                DefaultInfrastructureConfigCenterService.md5Hex("k=v2\n"), true, null);
     }
 
     @Test
@@ -101,7 +102,7 @@ class ConfigCenterPublishTests {
                 "远端内容已被修改：语义是「刷新后重试」，绝不无锁覆盖");
         verify(client, never()).publishConfig(any(), anyString(), anyString(), anyString(),
                 anyString(), anyString(), anyString(), anyString(), anyString());
-        verify(audit).recordPublish("n-qa", "DEFAULT_GROUP", "app.properties",
+        verify(audit).recordPublish("n-qa", "DEFAULT_GROUP", "app.properties", null,
                 false, "PUBLISH_CONFLICT");
     }
 
@@ -118,7 +119,7 @@ class ConfigCenterPublishTests {
                 exception.getErrorCode(), "生产命名空间默认拒发（fail-closed）");
         // 生产拒发在读原文之前裁决——读通道都不该被碰
         verifyNoInteractions(client);
-        verify(audit).recordPublish("n-prd", "DEFAULT_GROUP", "app.properties",
+        verify(audit).recordPublish("n-prd", "DEFAULT_GROUP", "app.properties", null,
                 false, "PRODUCTION_PUBLISH_FORBIDDEN");
     }
 
@@ -138,7 +139,8 @@ class ConfigCenterPublishTests {
                         "k=v2\n", DefaultInfrastructureConfigCenterService.md5Hex("k=v")));
 
         assertEquals(DefaultInfrastructureConfigCenterService.md5Hex("k=v2\n"), result.getMd5());
-        verify(audit).recordPublish("n-prd", "DEFAULT_GROUP", "app.properties", true, null);
+        verify(audit).recordPublish("n-prd", "DEFAULT_GROUP", "app.properties",
+                DefaultInfrastructureConfigCenterService.md5Hex("k=v2\n"), true, null);
     }
 
     @Test
@@ -158,7 +160,7 @@ class ConfigCenterPublishTests {
 
         // 本地比对通过、数据面 casMd5 未命中（比对与落库之间的竞态窗口）：同码上抛 + 审计
         assertEquals(InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT, exception.getErrorCode());
-        verify(audit).recordPublish("n-qa", "DEFAULT_GROUP", "app.properties",
+        verify(audit).recordPublish("n-qa", "DEFAULT_GROUP", "app.properties", null,
                 false, "PUBLISH_CONFLICT");
     }
 

@@ -197,18 +197,31 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
             </div>
             {snapshot.sourceOutcomes.length ? (
               <div style={{ marginTop: 4, display: 'grid', gap: 2 }}>
-                {snapshot.sourceOutcomes.map((outcome) => (
-                  <div
-                    key={outcome.sourceKey}
-                    style={{ fontSize: 'var(--infra-font-size-tag)', color: 'var(--qh-text-secondary)' }}
-                  >
-                    {outcome.sourceDisplayName || outcome.sourceKey}
-                    {' · '}{sourceOutcomeStatusText(outcome.status)}
-                    {outcome.reasonCode && scanFailurePresentation(outcome.reasonCode)?.label
-                      ? ` · ${scanFailurePresentation(outcome.reasonCode)?.label}`
-                      : ''}
-                  </div>
-                ))}
+                {snapshot.sourceOutcomes.map((outcome) => {
+                  /* R160 P0 逐源状态色：此前「来源名·状态·原因」全灰，成功失败靠
+                     逐字读词。与上方 ScanStatusBadge 同语言——infra-dot 圆点族
+                     （polish.css）做冗余色标；COMPLETED=ok / FAILED=err，后端未来
+                     新枚举（如跳过）落基础灰档不猜色（scanBadgeDotClass 同口径）。
+                     失败原因的完整 hint 挂 title：行内只放短 label，排查细节悬停看。 */
+                  const dotClass = outcome.status === 'COMPLETED'
+                    ? 'infra-dot infra-dot-ok'
+                    : outcome.status === 'FAILED' ? 'infra-dot infra-dot-err' : 'infra-dot';
+                  const failure = outcome.status === 'FAILED' && outcome.reasonCode
+                    ? scanFailurePresentation(outcome.reasonCode)
+                    : null;
+                  return (
+                    <div
+                      key={outcome.sourceKey}
+                      style={{ fontSize: 'var(--infra-font-size-tag)', color: 'var(--qh-text-secondary)' }}
+                      title={failure ? `${failure.label}——${failure.hint}` : undefined}
+                    >
+                      <i className={dotClass} aria-hidden="true" />
+                      {outcome.sourceDisplayName || outcome.sourceKey}
+                      {' · '}{sourceOutcomeStatusText(outcome.status)}
+                      {failure ? ` · ${failure.label}` : ''}
+                    </div>
+                  );
+                })}
               </div>
             ) : null}
           </>

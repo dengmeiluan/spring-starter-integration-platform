@@ -63,6 +63,13 @@ public class McpKeyRecord {
      * namespaceId（仅约束连接/配置两面；资源面数据模型无 ns 列，不适用）。
      */
     private List<String> namespaces;
+    /**
+     * 按连接粒度的口径覆盖（2026-11-21 波8）：条目形状
+     * {@code {match:{productType?|environment?|connectionId?}, fieldAllowlist?:[..],
+     * expiresAt?:ISO}}，命中行按「基线 ∩ 条目清单」收窄（只收不放）。null/空 = 不启用
+     * （存量 key 不改写落库值）。密码类字段进不了条目清单（签发链 400，红线不动）。
+     */
+    private List<Map<String, Object>> scopeOverrides;
 
     private int requestsPerMinute = 60;
     private long dailyQuota = 5000L;
@@ -180,6 +187,9 @@ public class McpKeyRecord {
                 ? new ArrayList<String>() : new ArrayList<String>(fieldAllowlist));
         view.put("namespaces", namespaces == null
                 ? new ArrayList<String>() : new ArrayList<String>(namespaces));
+        // 按连接粒度覆盖（2026-11-21 波8）：白名单式回显（null → 空清单 = 不启用，
+        // 与 fieldAllowlist 的归一口径一致；条目 Map 浅拷贝——值是不可变标量/清单）
+        view.put("scopeOverrides", copyOverrides());
         view.put("requestsPerMinute", requestsPerMinute);
         view.put("dailyQuota", dailyQuota);
         view.put("monthlyQuota", monthlyQuota);
@@ -203,6 +213,14 @@ public class McpKeyRecord {
         view.put("revoked", isRevoked());
         view.put("allowWrite", allowWrite());
         return view;
+    }
+
+    /** 覆盖条目的回显/拷贝副本（null 保持 null；条目 Map 浅拷贝，判例同 auditLog）。 */
+    private List<Map<String, Object>> copyOverrides() {
+        if (scopeOverrides == null) {
+            return new ArrayList<Map<String, Object>>();
+        }
+        return new ArrayList<Map<String, Object>>(scopeOverrides);
     }
 
     /** 账本类字段只回最近 N 条（C.3：toolCounts 20 / dailyCounts 31 天）。 */
@@ -237,6 +255,8 @@ public class McpKeyRecord {
                 ? null : new ArrayList<String>(fieldAllowlist);
         copy.namespaces = namespaces == null
                 ? null : new ArrayList<String>(namespaces);
+        copy.scopeOverrides = scopeOverrides == null
+                ? null : new ArrayList<Map<String, Object>>(scopeOverrides);
         copy.requestsPerMinute = requestsPerMinute;
         copy.dailyQuota = dailyQuota;
         copy.monthlyQuota = monthlyQuota;
@@ -357,6 +377,14 @@ public class McpKeyRecord {
 
     public void setNamespaces(List<String> namespaces) {
         this.namespaces = namespaces;
+    }
+
+    public List<Map<String, Object>> getScopeOverrides() {
+        return scopeOverrides;
+    }
+
+    public void setScopeOverrides(List<Map<String, Object>> scopeOverrides) {
+        this.scopeOverrides = scopeOverrides;
     }
 
     public int getRequestsPerMinute() {

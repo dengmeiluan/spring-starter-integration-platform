@@ -45,5 +45,12 @@ public class InfrastructureUnifiedSearchDoc {
     private String productType;
     /** 仅连接有值；供命令面板「待处理」分组直接筛异常。 */
     private String healthState;
+    /**
+     * RESOURCE 行的行级授权判据（V19，2026-11-21 波8 R166 B4）：该逻辑组全部
+     * 活跃位置的 source_key 集。仅 RESOURCE 分区物化时写值，其余分区恒 null。
+     * 查询侧与调用者授权 source_key 集求交（数组重叠），null=旧行无判据按
+     * fail-closed 单行丢弃——不是整组放行，见 mapper XML 的检索谓词注释。
+     */
+    private String[] sourceKeys;
     private LocalDateTime updateTime;
 }

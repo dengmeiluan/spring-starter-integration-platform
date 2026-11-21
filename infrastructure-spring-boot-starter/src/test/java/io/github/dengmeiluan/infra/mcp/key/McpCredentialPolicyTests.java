@@ -34,6 +34,8 @@ class McpCredentialPolicyTests {
     private static final Set<String> ALLOWLIST_URL_ONLY = set("url");
     private static final Set<String> ALLOWLIST_USERNAME_ONLY = set("username");
     private static final Set<String> ALLOWLIST_OTHER_ONLY = set("database");
+    /** 固定「当下」（2023-11-14T22:13:20Z）：override 的 expiresAt 判定用它，测试可推进语义靠注入。 */
+    private static final long T0 = 1_700_000_000_000L;
 
     private static Set<String> set(String... values) {
         return new LinkedHashSet<String>(Arrays.asList(values));
@@ -245,5 +247,121 @@ class McpCredentialPolicyTests {
         assertFalse(McpKeyFieldCatalog.isAllowableField("urls"), "拼错键名必须在校验层被 400 挡住");
         assertEquals("endpoint", McpKeyFieldCatalog.familyOf("url"));
         assertEquals("other", McpKeyFieldCatalog.familyOf("database"));
+    }
+
+    // ───────────── ⑦ scopeOverrides 装配语义（2026-11-21 波8：按连接粒度收窄） ─────────────
+
+    /** 带行坐标（productType/environment）的样例行：override 的 match 判定吃这三个键。 */
+    private static InfrastructureConnectionVO rowWith(String productType, String environment) {
+        return row().toBuilder().productType(productType).environment(environment).build();
+    }
+
+    /** wire 形状的覆盖条目：{match:{key:value}, fieldAllowlist:[...]}。 */
+    private static Map<String, Object> override(String matchKey, String matchValue, String... fields) {
+        Map<String, Object> entry = new LinkedHashMap<String, Object>();
+        Map<String, Object> match = new LinkedHashMap<String, Object>();
+        match.put(matchKey, matchValue);
+        entry.put("match", match);
+        entry.put("fieldAllowlist", Arrays.asList(fields));
+        return entry;
+    }
+
+    private static McpCredentialPolicy policyWithOverrides(Set<String> baseline,
+                                                           long now,
+                                                           Map<String, Object>... overrides) {
+        return new McpCredentialPolicy(McpCredentialScope.FULL, baseline, null,
+                Arrays.asList(overrides), now);
+    }
+
+    @Test
+    void overrideNarrowsOnlyRowsMatchingTheContext() {
+        // 命中：MYSQL 行的有效口径 = 基线(null=不限制) ∩ override [url] → 只剩 url
+        McpCredentialPolicy policy = policyWithOverrides(null, T0,
+                override("productType", "MYSQL", "url"));
+        InfrastructureConnectionVO hit = policy.applyTo(rowWith("MYSQL", "qa"));
+        assertEquals(Collections.singletonList("url"), hit.getObservedFieldNames(),
+                "命中行的 detailFields/observed 按「基线 ∩ override」收窄（细维度诉求的本体）");
+        assertEquals(1, hit.getDetailFields().size());
+        assertNull(hit.getPrincipalSummary(), "账号族 ∩ [url] 为空 → principalSummary 按族归零（摘要与字段同口径）");
+        // 未命中：productType=REDIS 的行不受该条影响（基线 null = 不限制，原样）
+        InfrastructureConnectionVO miss = policy.applyTo(rowWith("REDIS", "qa"));
+        assertEquals(6, miss.getDetailFields().size(), "未命中行走基线口径，override 不能越界收别人的字段");
+        // environment 维度 match：同一把 key 按 environment 分层收窄（例：qa 只露连接串）
+        McpCredentialPolicy byEnv = policyWithOverrides(null, T0,
+                override("environment", "prod", "url"));
+        assertEquals(1, byEnv.applyTo(rowWith("MYSQL", "prod")).getDetailFields().size());
+        assertEquals(6, byEnv.applyTo(rowWith("MYSQL", "qa")).getDetailFields().size(),
+                "environment 不匹配的行不受影响");
+    }
+
+    @Test
+    void expiredOverrideIsIgnoredAndBaselineSurvives() {
+        // expiresAt 已过 → 条目整条忽略（到期=回到基线，不是把整把 key 打死）
+        // T0=2023-11-14：过期串必须早于它（2022），未来串晚于它（2999）
+        Map<String, Object> expired = override("productType", "MYSQL", "url");
+        expired.put("expiresAt", "2022-01-01T00:00:00Z");
+        McpCredentialPolicy policy = policyWithOverrides(null, T0, expired);
+        assertEquals(0, policy.getScopeOverrideCount(), "过期条目构造期即丢弃（计数不含它）");
+        assertEquals(6, policy.applyTo(rowWith("MYSQL", "qa")).getDetailFields().size(),
+                "过期 override 视同没有：命中行也走基线口径");
+        // 未过期条目正常生效
+        Map<String, Object> live = override("productType", "MYSQL", "url");
+        live.put("expiresAt", "2999-01-01T00:00:00Z");
+        assertEquals(1, policyWithOverrides(null, T0, live).getScopeOverrideCount());
+        assertEquals(1, policyWithOverrides(null, T0, live)
+                .applyTo(rowWith("MYSQL", "qa")).getDetailFields().size());
+    }
+
+    @Test
+    void overrideNeverWidensBaselineAndMultipleHitsIntersect() {
+        // 只收不放（设计红线）：基线 [url, username]，override 清单写得更宽（多列 host/rwUser）
+        // ——交集仍是基线，host/rwUser 一个都放不出来
+        McpCredentialPolicy wider = policyWithOverrides(ALLOWLIST_URL_USERNAME, T0,
+                override("productType", "MYSQL", "url", "username", "host", "rwUser"));
+        InfrastructureConnectionVO after = wider.applyTo(rowWith("MYSQL", "qa"));
+        assertEquals(Arrays.asList("url", "username"), after.getObservedFieldNames(),
+                "override 不能比基线宽（交集语义），宽清单只当没写多");
+        // 多条命中逐条再交：[url,username] ∩ [url,host] = [url]
+        McpCredentialPolicy stacked = policyWithOverrides(ALLOWLIST_URL_USERNAME, T0,
+                override("productType", "MYSQL", "url", "host"));
+        assertEquals(Collections.singletonList("url"),
+                stacked.applyTo(rowWith("MYSQL", "qa")).getObservedFieldNames(),
+                "多条命中收窄可叠加（仍只收不放）");
+    }
+
+    @Test
+    void matchOnlyOverrideChangesNothing() {
+        // match-only（无 fieldAllowlist）条目：命中也不改变口径（回显/计数仍能看到它）
+        Map<String, Object> matchOnly = new LinkedHashMap<String, Object>();
+        matchOnly.put("match", Collections.singletonMap("productType", "MYSQL"));
+        McpCredentialPolicy policy = policyWithOverrides(ALLOWLIST_URL_USERNAME, T0, matchOnly);
+        assertEquals(1, policy.getScopeOverrideCount(), "match-only 条目保留在计数里（面板如实回显）");
+        assertEquals(Arrays.asList("url", "username"),
+                policy.applyTo(rowWith("MYSQL", "qa")).getObservedFieldNames(),
+                "无清单的条目命中也不收窄（与「match-only 条目无效果」的诚实语义一致）");
+        // 异形条目（match 三键全缺 / null 条目）防御性丢弃，绝不放大
+        Map<String, Object> malformed = new LinkedHashMap<String, Object>();
+        malformed.put("match", new LinkedHashMap<String, Object>());
+        malformed.put("fieldAllowlist", Arrays.asList("url"));
+        assertEquals(0, policyWithOverrides(null, T0, malformed).getScopeOverrideCount(),
+                "三键全缺 = 永真覆盖，运行期防御性丢弃（签发链已 400）");
+    }
+
+    @Test
+    void fromKeyAssemblesScopeOverridesFromWireShape() {
+        McpKeyRecord record = new McpKeyRecord();
+        record.setId("override-1");
+        record.setCredentialScope("full");
+        record.setScopeOverrides(Arrays.asList(
+                override("connectionId", "c-1", "url"),
+                override("productType", "MYSQL", "url", "host")));
+        McpCredentialPolicy policy = McpCredentialPolicy.fromKey(record, T0);
+        assertEquals(2, policy.getScopeOverrideCount(), "fromKey 装配 wire 形状的覆盖条目");
+        // connectionId 精确命中：c-1 行按 [url] 收窄（基线 null=不限制 → override 即有效口径）
+        assertEquals(Collections.singletonList("url"),
+                policy.applyTo(rowWith("MYSQL", "qa")).getObservedFieldNames(),
+                "row() 的 connectionId 是 c-1：connectionId 命中与 productType 命中两条叠加再交");
+        // 存量 key 无 overrides → 计数 0，行为与旧策略零差异
+        assertEquals(0, McpCredentialPolicy.fromKey(new McpKeyRecord(), T0).getScopeOverrideCount());
     }
 }

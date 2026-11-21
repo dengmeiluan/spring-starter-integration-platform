@@ -71,4 +71,14 @@ public interface InfrastructureResourceScanStateMapper {
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("authzSourceKeys") List<String> authzSourceKeys,
             @Param("staleBefore") java.time.LocalDateTime staleBefore);
+
+    /**
+     * 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 三元组查询——
+     * scannedCount（resource_count）vs catalogActiveCount（目录活跃行数子查询），
+     * delta 由服务层计算。provider/environment 由源注册表 LEFT JOIN 补齐。
+     * 授权纪律同 {@link #selectOrphanSuspects}：authzSourceKeys 必须是授权集合。
+     */
+    List<io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow> selectCountReconciliation(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
 }

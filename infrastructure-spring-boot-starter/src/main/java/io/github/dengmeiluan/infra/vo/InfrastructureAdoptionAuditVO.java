@@ -72,10 +72,34 @@ public class InfrastructureAdoptionAuditVO {
         public void setLastScanAtEpochMs(Long lastScanAtEpochMs) { this.lastScanAtEpochMs = lastScanAtEpochMs; }
     }
 
+    /**
+     * 2026-11-21 波8 B3（聚合准确度观测）：分片模式分布行——shardPattern=模式名
+     * （'NONE'=逻辑组表 shard_pattern 为 null 的组，即非分片资源），groupCount=该
+     * 模式的逻辑组数。数据源为逻辑组表 GROUP BY shard_pattern。
+     */
+    public static class ShardPatternCount {
+        private String shardPattern;
+        private long groupCount;
+        public String getShardPattern() { return shardPattern; }
+        public void setShardPattern(String shardPattern) { this.shardPattern = shardPattern; }
+        public long getGroupCount() { return groupCount; }
+        public void setGroupCount(long groupCount) { this.groupCount = groupCount; }
+    }
+
     private List<AdoptedGroup> adoptedGroups;
     private List<OrphanSuspect> orphanSuspects;
     private boolean truncated;
     private long generatedAtEpochMs;
+    /**
+     * 2026-11-21 波8 B3（聚合准确度观测）：findIsolatedShardPeers 的反向统计——
+     * 扫描期未被两级确认收养的孤行候选数（活跃 TABLE、PHYSICAL_ONLY、
+     * logical=physical，名字带分片后缀形态）。SQL 用后缀正则近似
+     * LogicalTableNameClassifier（不校验日期合法性/base 字符集），是候选规模的
+     * **上界口径**，注释见 mapper。null=观测聚合失败（诚实降级，前端不显示）；
+     * 0=确实没有未确认候选。
+     */
+    private Long candidatesUnconfirmed;
+    private List<ShardPatternCount> shardPatternCounts;
 
     public List<AdoptedGroup> getAdoptedGroups() { return adoptedGroups; }
     public void setAdoptedGroups(List<AdoptedGroup> adoptedGroups) { this.adoptedGroups = adoptedGroups; }
@@ -85,4 +109,8 @@ public class InfrastructureAdoptionAuditVO {
     public void setTruncated(boolean truncated) { this.truncated = truncated; }
     public long getGeneratedAtEpochMs() { return generatedAtEpochMs; }
     public void setGeneratedAtEpochMs(long generatedAtEpochMs) { this.generatedAtEpochMs = generatedAtEpochMs; }
+    public Long getCandidatesUnconfirmed() { return candidatesUnconfirmed; }
+    public void setCandidatesUnconfirmed(Long candidatesUnconfirmed) { this.candidatesUnconfirmed = candidatesUnconfirmed; }
+    public List<ShardPatternCount> getShardPatternCounts() { return shardPatternCounts; }
+    public void setShardPatternCounts(List<ShardPatternCount> shardPatternCounts) { this.shardPatternCounts = shardPatternCounts; }
 }

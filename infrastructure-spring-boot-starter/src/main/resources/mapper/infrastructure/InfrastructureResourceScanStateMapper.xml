@@ -199,4 +199,36 @@
         where t.active_resources &gt; 0
         order by t.source_key asc
     </select>
+
+    <!-- 2026-11-21 波8 B3（扫描计数一致性对账）：per-source 三元组的查询侧——
+         scannedCount=scan_state.resource_count（最近一轮扫描上报数），
+         catalogActiveCount=同 source_key 目录活跃行数（相关子查询计数，走
+         idx_infra_resource_catalog_origin_source 前缀）。一条 GROUP BY 同时对账
+         两侧；delta（scanned - active）由服务层算（SQL 算也无妨，但 VO 里三读数
+         各自独立可断言，对账测试更直白）。provider/environment 注册表 LEFT JOIN
+         min() 收敛（同孤儿查询先例）。授权下推：authzSourceKeys（调用侧保证非空）。
+         判例：resource_count 语义是「扫描轮见过的资源数」，目录侧 stale 失活/跨源
+         收养都会造成合法差值——本查询只如实对账，不预设哪侧是对的。 -->
+    <select id="selectCountReconciliation"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow">
+        select s.source_key as sourceKey,
+               min(r.provider_type) as providerType,
+               min(r.environment) as environment,
+               coalesce(s.resource_count, 0) as scannedCount,
+               (select count(1)
+                from infra_resource_catalog c
+                where c.catalog_origin = s.catalog_origin
+                  and c.source_key = s.source_key
+                  and c.active = true) as catalogActiveCount
+        from infra_resource_scan_state s
+        left join infra_resource_source_registry r
+          on r.catalog_origin = s.catalog_origin and r.source_key = s.source_key
+        where s.catalog_origin = #{origin}
+          and s.source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        group by s.source_key, s.resource_count
+        order by s.source_key asc
+    </select>
 </mapper>

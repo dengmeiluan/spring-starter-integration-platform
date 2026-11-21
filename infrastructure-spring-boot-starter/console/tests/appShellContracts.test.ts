@@ -3,7 +3,7 @@
 // 改动请改到成员块内并保持「原 X」标记可追溯。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EMPTY_STATE_COMMANDS, PALETTE_OBJECT_TYPES, PALETTE_SYNTAX_HINTS, paletteObjectTypeLabel, paletteObjectTypeTone, paletteStateOf, recentPaletteItems, secondaryActionsFor, visibleResultGroups } from '../src/pages/commandPaletteView.ts';
+import { EMPTY_STATE_COMMANDS, PALETTE_OBJECT_TYPES, PALETTE_SYNTAX_HINTS, paletteDeepLinkUrl, paletteObjectTypeLabel, paletteObjectTypeTone, paletteStateOf, recentPaletteItems, secondaryActionsFor, visibleResultGroups } from '../src/pages/commandPaletteView.ts';
 import { serializeInfrastructureQuery } from '../src/api/infrastructureQuery.ts';
 import * as apiError from '../src/api/apiError.ts';
 import { isRawNetworkFailureMessage } from '../src/api/apiError.ts';
@@ -33,8 +33,11 @@ import { useAuthStore } from '../src/store/auth.ts';
 const item = (objectType: string, key: string) => ({ objectType, objectKey: key, title: key, subtitle: null });
 
 test('对象类型闭集与后端 V11 chk 约束逐字一致', () => {
-  // 2026-11-21 板块信息打通随迁：CONFIG 仅渲染放行（后端分区由并行子波扩列）
-  assert.deepEqual(PALETTE_OBJECT_TYPES, ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE', 'CONFIG']);
+  // 2026-11-21 波8 R166 B4：七组对齐后端 searchableObjectTypes（RESOURCE 已随 V19
+  // 行级判据放行；SOURCE/MCP_TOOL/MCP_KEY 走活桥）。序与后端 GROUP_ORDER 一致。
+  assert.deepEqual(PALETTE_OBJECT_TYPES, [
+    'CONNECTION', 'CONFIG', 'RESOURCE', 'PLATFORM_LINK', 'SOURCE', 'MCP_TOOL', 'MCP_KEY',
+  ]);
 });
 
 test('四态判定：空态/输入态/筛选流/二级', () => {
@@ -63,7 +66,7 @@ test('对象类型闭合：未登记类型 fail-closed 丢弃；空组收敛', (
   assert.ok(groups.every((group) => group.items.every((it) => PALETTE_TYPE_GUARD(it.objectType))), '未登记类型漏出');
 });
 
-const PALETTE_TYPE_GUARD = (type: string) => ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE', 'CONFIG'].includes(type);
+const PALETTE_TYPE_GUARD = (type: string) => ['CONNECTION', 'PLATFORM_LINK', 'RESOURCE', 'CONFIG', 'SOURCE', 'MCP_TOOL', 'MCP_KEY'].includes(type);
 
 test('最近使用映射：未登记类型与重复 key 丢弃', () => {
   const items = recentPaletteItems([
@@ -168,6 +171,57 @@ test('CONFIG 分区三件套：标签「配置」、色调 neutral、二级动�
   assert.deepEqual(actions.map((action) => action.key), ['open-config-center']);
   assert.equal(actions[0].label, '在配置中心检索');
   assert.equal(actions[0].permission, undefined, '配置中心页无页级门（403 页内承接），动作不挂门');
+});
+
+// 2026-11-21 波8 R166 B4·SOURCE/MCP_TOOL/MCP_KEY 三分区（后端活桥放行）：标签/色调/
+// 二级动作/深链四件套钉住——任一被误删，命中分组就退化为裸枚举值/回退灰/二级空面板/死条目。
+test('SOURCE/MCP_TOOL/MCP_KEY 三分区四件套：标签、neutral 色调、权限门内动作与深链', () => {
+  assert.equal(paletteObjectTypeLabel('SOURCE'), '来源');
+  assert.equal(paletteObjectTypeLabel('MCP_TOOL'), 'MCP 工具');
+  assert.equal(paletteObjectTypeLabel('MCP_KEY'), 'MCP 密钥');
+  // 沿 CONFIG 的 neutral 裁决：复用已占三色会破坏「身份恒定映射」（同色不同身份）
+  assert.equal(paletteObjectTypeTone('SOURCE'), 'neutral');
+  assert.equal(paletteObjectTypeTone('MCP_TOOL'), 'neutral');
+  assert.equal(paletteObjectTypeTone('MCP_KEY'), 'neutral');
+  try {
+    // SOURCE 挂 resource-locator:view 门（来源页与资源中心同域整页门）
+    useAuthStore.setState({ permissions: ['infra:resource-locator:view'] });
+    const sourceActions = secondaryActionsFor(item('SOURCE', 'a'.repeat(64)));
+    assert.deepEqual(sourceActions.map((action) => action.key), ['open-sources']);
+    assert.equal(sourceActions[0].permission, 'infra:resource-locator:view');
+    // MCP 两组挂 infra:mcp:overview 门（与 MCP 接入页/后端白名单同串）
+    useAuthStore.setState({ permissions: ['infra:mcp:overview'] });
+    assert.deepEqual(
+      secondaryActionsFor(item('MCP_TOOL', 'infra_connections')).map((action) => action.key),
+      ['open-mcp-tool'],
+    );
+    assert.deepEqual(
+      secondaryActionsFor(item('MCP_KEY', 'key-42')).map((action) => action.key),
+      ['open-mcp-key'],
+    );
+    // 无权对照：动作被裁（组本身也由后端权限门挡住，双保险）
+    useAuthStore.setState({ permissions: [] });
+    assert.deepEqual(secondaryActionsFor(item('SOURCE', 'k')).map((action) => action.key), []);
+    assert.deepEqual(secondaryActionsFor(item('MCP_TOOL', 't')).map((action) => action.key), []);
+    assert.deepEqual(secondaryActionsFor(item('MCP_KEY', 'k')).map((action) => action.key), []);
+  } finally {
+    useAuthStore.setState({ permissions: [] });
+  }
+  // 深链形态：A3 已造 /sources?source=；MCP 两组走接收端 consumeMcpDeepLink 已认的
+  // mcp-tool=/mcp-key= 参数名
+  assert.equal(paletteDeepLinkUrl(item('SOURCE', 'a'.repeat(64))), `/sources?source=${'a'.repeat(64)}`);
+  assert.equal(paletteDeepLinkUrl(item('MCP_TOOL', 'infra_resources')), '/mcp?mcp-tool=infra_resources');
+  assert.equal(paletteDeepLinkUrl(item('MCP_KEY', 'key-42')), '/mcp?mcp-key=key-42');
+  assert.equal(paletteDeepLinkUrl(item('CONNECTION', 'c1')), null, '已有分发路径的类型不出深链（仍走宿主）');
+  assert.equal(paletteDeepLinkUrl(item('SOURCE', '  ')), null, '空 objectKey 不造死链接');
+  // 组渲染面：三分区命中经 visibleResultGroups 放行（闭集登记完整——漏登记即整组静默丢弃）
+  const groups = visibleResultGroups([
+    { objectType: 'SOURCE', label: '来源', items: [item('SOURCE', 's1')] },
+    { objectType: 'MCP_TOOL', label: 'MCP 工具', items: [item('MCP_TOOL', 't1')] },
+    { objectType: 'MCP_KEY', label: 'MCP 密钥', items: [item('MCP_KEY', 'k1')] },
+  ]);
+  assert.deepEqual(groups.map((group) => group.objectType), ['SOURCE', 'MCP_TOOL', 'MCP_KEY'],
+    '后端放行后三分区必须能在面板渲染（RESOURCE 同理已在上文 keeps RESOURCE groups 钉住）');
 });
 }
 
@@ -310,7 +364,8 @@ test('D1: 失效位无重试类按钮（重试必败=死胡同）', () => {
   // 资源定位页五处「重试」按钮（表元信息/筛选选项/详情/列表错误/定义区 Alert）直发 axios，
   // 失效期间必 401，必须与连接页「重新加载」同模式禁用；计数式防新增入口漏守
   // 1.0.5：定义区（TOPIC 配置/INDEX mapping）重试入口同样带 disabled={sessionExpired}，计数 4→5
-  assert.equal((locatorPage.match(/disabled=\{sessionExpired\}/g) || []).length, 5);
+  // 2026-11-21 波8 B3：变体对比视图的「对比变体元信息加载失败」重试入口同模式禁用，计数 5→6
+  assert.equal((locatorPage.match(/disabled=\{sessionExpired\}/g) || []).length, 6);
 });
 }
 

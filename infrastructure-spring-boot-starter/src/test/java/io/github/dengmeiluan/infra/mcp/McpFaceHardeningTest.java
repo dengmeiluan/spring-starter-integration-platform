@@ -184,6 +184,39 @@ class McpFaceHardeningTest {
                 "md5=MD5(原文) hex 小写（与 REST GET /config 的 ETag 同值）——publish-config 的取码通道");
     }
 
+    /**
+     * 2026-11-21 P0 旁路封堵（波8 B1）：full 档 + 非空 fieldAllowlist 的 key——
+     * restrictedConfigScope 原来只判 {@code scope != FULL}，allowlist 排除了 username
+     * 的 key 在非生产 ns 的配置原文**完全不打码**（{@code username=...} 照样出参），
+     * 连接面收窄了、配置面原样漏，同一把 key 两个面两个口径。判例修正后
+     * 「full + 设了 allowlist」也按受限处理：allowlist 是打码的**收窄器**
+     * （键可见 iff 档允许且叶段 ∈ allowlist），allowlist 内的字段保留真值。
+     */
+    @Test
+    void fullScopeWithAllowlistMasksConfigFieldsOutsideAllowlist() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.getConfig("qa", null, "app_conn.properties")).thenReturn(contentVo(
+                QA_BODY + "username=app_rw\n", false));
+
+        // full 档 + allowlist 只放 url/host/port：username 被排除——配置面必须与连接面同口径
+        McpPrincipal fullWithAllowlist = policyPrincipal(new McpCredentialPolicy(
+                McpCredentialScope.FULL,
+                new HashSet<String>(Arrays.asList("url", "host", "port")), null),
+                "infra:config:view");
+        InfrastructureConfigContentVO vo = (InfrastructureConfigContentVO) configInvoker(service).invoke(
+                fullWithAllowlist, "infra_config_center", "get-config",
+                args("namespaceId", "qa", "dataId", "app_conn.properties"));
+
+        assertFalse(vo.getContent().contains("app_rw"),
+                "allowlist 排除 username → 配置原文该键必须打码（P0 旁路封堵），实际=" + vo.getContent());
+        assertTrue(vo.getContent().contains("username=******"),
+                "被排除的键按「键可见、值打码」处理（与生产脱敏同形态），实际=" + vo.getContent());
+        assertTrue(vo.getContent().contains("host=mysql.qa.internal"),
+                "allowlist 内的 host 保留真值（收窄器只收不放，不额外遮蔽放行字段）");
+        assertFalse(vo.getContent().contains("plain-secret"), "密码任何口径都不可见（红线不动）");
+        assertTrue(vo.isMasked(), "确有打码时 masked 必须如实置真");
+    }
+
     @Test
     void restrictedScopeMaskingIsIdempotentOnProductionContent() {
         // 生产命名空间：服务层已打码（既有行为），受限档再施加必须幂等零变化

@@ -149,9 +149,10 @@ test('--write 配置文件不存在时新建（claude-code 工程级 .mcp.json�
 
 test('--write 未收录路径/格式的客户端诚实拒绝、给出片段、非零退出', () => {
   withTempHome((home) => {
-    // deepseek-runtime/goose=YAML、cherry-studio=面板内、generic-http=无路径、stdio-bridge=可执行本体
+    // deepseek-runtime/goose/continue=YAML、cherry-studio=面板内、generic-http=无路径、
+    // stdio-bridge=可执行本体、crush=crushrc（Bash 语法，2026-11-21 波8）
     // （codex 的 TOML 自 2026-11-21 波7 起走段级 upsert 通道，不再在此清单——见下方 codex 用例组）
-    for (const id of ['deepseek-runtime', 'goose', 'cherry-studio', 'generic-http', 'stdio-bridge']) {
+    for (const id of ['deepseek-runtime', 'goose', 'continue', 'cherry-studio', 'generic-http', 'stdio-bridge', 'crush']) {
       const result = runCli(['install', id, '--write', '--json'], home);
       assert.notEqual(result.status, 0, `${id} 不支持自动写入必须非零退出`);
       const output = JSON.parse(result.stdout);
@@ -372,12 +373,12 @@ test('detect 人类模式输出 客户端/命令/找到与否 三列表，未检
   });
 });
 
-test('detect --json：名册仍 24 家，每家带 cli/cliFound（未声明为 null，不虚构命令）', () => {
+test('detect --json：名册 29 家（2026-11-21 波8 24→29），每家带 cli/cliFound（未声明为 null，不虚构命令）', () => {
   withTempHome((home) => {
     const result = runCli(['detect', '--json'], home);
     assert.equal(result.status, 0);
     const { clients } = JSON.parse(result.stdout);
-    assert.equal(clients.length, 24, '客户端名册成员不得变（守卫 mcpAccessPageContract 同口径）');
+    assert.equal(clients.length, 29, '客户端名册成员不得变（守卫 mcpAccessPageContract 同口径；前端 CLIENT_COUNT 需同步 24→29）');
     for (const row of clients) {
       assert.ok('cli' in row, `${row.id} 缺 cli 字段`);
       assert.ok('cliFound' in row, `${row.id} 缺 cliFound 字段`);
@@ -386,8 +387,83 @@ test('detect --json：名册仍 24 家，每家带 cli/cliFound（未声明为 n
     }
     const declared = clients.filter((row) => row.cli).map((row) => row.id);
     assert.ok(declared.includes('claude-code') && declared.includes('zcode'));
-    for (const gui of ['jetbrains', 'claude-desktop', 'cherry-studio', 'cline', 'roo-code', 'copilot-agent', 'generic-http']) {
+    // 波8 新增：q/kilo/crush/warp 均有官方 CLI 命令（AWS/Charm/Warp 官方文档核实）
+    for (const wave8 of ['q-cli', 'kilo-code', 'crush', 'warp']) {
+      assert.ok(declared.includes(wave8), `${wave8} 应声明官方 CLI 命令`);
+    }
+    for (const gui of ['jetbrains', 'claude-desktop', 'cherry-studio', 'cline', 'roo-code', 'copilot-agent', 'generic-http', 'continue']) {
       assert.ok(!declared.includes(gui), `${gui} 无官方 CLI，不得虚构命令名`);
     }
+  });
+});
+
+test('波8 新客户端 --print 片段形态：kilo=mcp/type:remote、q-cli=stdio 桥、warp=url+headers（无 type）、continue=YAML mcpServers、crush=mcp add 命令', () => {
+  withTempHome((home) => {
+    const shapeOf = (id) => JSON.parse(runCli(['install', id, '--json'], home).stdout).config;
+
+    // Kilo Code：清单在 mcp 键（非 mcpServers），远程官方形态 type:remote + headers
+    const kilo = JSON.parse(shapeOf('kilo-code'));
+    assert.ok(kilo.mcp?.infrastructure, 'kilo-code 必须落在 mcp 键');
+    assert.equal(kilo.mcp.infrastructure.type, 'remote');
+    assert.equal(kilo.mcp.infrastructure.headers.Authorization, 'Bearer unit-test-token');
+    assert.ok(!kilo.mcpServers, 'kilo-code 不得给 mcpServers（键名与官方不符）');
+
+    // Amazon Q CLI：远程 http 官方只支持 OAuth/开放端点（无 headers 文档）→ 片段必须是 stdio 桥
+    const q = JSON.parse(shapeOf('q-cli'));
+    assert.ok(q.mcpServers?.infrastructure?.command, 'q-cli 必须给 stdio 桥 command');
+    assert.ok(Array.isArray(q.mcpServers.infrastructure.args) && q.mcpServers.infrastructure.args.length > 0);
+    assert.equal(q.mcpServers.infrastructure.env.INFRA_MCP_TOKEN, 'unit-test-token');
+    assert.ok(!q.mcpServers.infrastructure.url, 'q-cli 远程直连带不上 Bearer，不得给 url 直连形态');
+
+    // Warp：远程条目官方示例就是 url + headers（无 type/command 即远程），不虚构 type 键
+    const warp = JSON.parse(shapeOf('warp'));
+    assert.equal(warp.mcpServers.infrastructure.url, 'http://127.0.0.1:5602/mcp');
+    assert.equal(warp.mcpServers.infrastructure.headers.Authorization, 'Bearer unit-test-token');
+    assert.ok(!('type' in warp.mcpServers.infrastructure), 'Warp 官方远程示例无 type 键，不得虚构');
+
+    // Continue：YAML 列表形态（官方 reference 文档化的 name/command/args/env），走 stdio 桥
+    const con = shapeOf('continue');
+    assert.match(con, /mcpServers:\n  - name: infrastructure\n    command: node/, 'Continue 是 mcpServers YAML 列表');
+    assert.match(con, /INFRA_MCP_TOKEN: "unit-test-token"/);
+
+    // Crush：crushrc（Bash）官方接法就是 mcp add 命令行
+    const crush = shapeOf('crush');
+    assert.match(crush, /^mcp add infrastructure --type http --url "http:\/\/127\.0\.0\.1:5602\/mcp" --header Authorization "Bearer unit-test-token"$/);
+  });
+});
+
+test('--write 波8 可写三家（kilo-code/q-cli/warp）：HOME 重定向隔离下 upsert，保留既有条目与无关键', () => {
+  withTempHome((home) => {
+    // kilo-code：既有 mcp.other 与无关顶层键必须保留
+    const kiloPath = join(home, '.config', 'kilo', 'kilo.json');
+    mkdirSync(join(home, '.config', 'kilo'), { recursive: true });
+    writeFileSync(kiloPath, JSON.stringify({ mcp: { other: { type: 'remote', url: 'http://example/mcp' } }, theme: 'light' }));
+    const kilo = runCli(['install', 'kilo-code', '--write', '--json'], home);
+    assert.equal(kilo.status, 0, `kilo-code 应可写：${kilo.stderr}`);
+    const kiloMerged = JSON.parse(readFileSync(kiloPath, 'utf8'));
+    assert.ok(kiloMerged.mcp.infrastructure.type, 'kilo-code infrastructure 条目要写入 mcp 层');
+    assert.ok(kiloMerged.mcp.other, 'kilo-code 同层其他服务器必须保留');
+    assert.equal(kiloMerged.theme, 'light', 'kilo-code 无关顶层键必须保留');
+
+    // q-cli：新建 ~/.aws/amazonq/mcp.json（stdio 桥形态 + 真实 token，无占位符残留）
+    const q = runCli(['install', 'q-cli', '--write', '--json'], home);
+    assert.equal(q.status, 0, `q-cli 应可写：${q.stderr}`);
+    const qReport = JSON.parse(q.stdout);
+    assert.equal(qReport.key, 'mcpServers.infrastructure');
+    assert.equal(qReport.created, true);
+    const qMerged = JSON.parse(readFileSync(join(home, '.aws', 'amazonq', 'mcp.json'), 'utf8'));
+    assert.equal(qMerged.mcpServers.infrastructure.env.INFRA_MCP_TOKEN, 'unit-test-token');
+    assert.ok(!JSON.stringify(qMerged).includes('YOUR_MCP_TOKEN'), '落盘内容不得残留占位符');
+
+    // warp：既有 mcpServers.other 必须保留，remote 条目 url+headers 落盘
+    const warpPath = join(home, '.warp', '.mcp.json');
+    mkdirSync(join(home, '.warp'), { recursive: true });
+    writeFileSync(warpPath, JSON.stringify({ mcpServers: { other: { url: 'http://example/mcp' } } }));
+    const warp = runCli(['install', 'warp', '--write', '--json'], home);
+    assert.equal(warp.status, 0, `warp 应可写：${warp.stderr}`);
+    const warpMerged = JSON.parse(readFileSync(warpPath, 'utf8'));
+    assert.ok(warpMerged.mcpServers.other, 'warp 同层其他服务器必须保留');
+    assert.equal(warpMerged.mcpServers.infrastructure.headers.Authorization, 'Bearer unit-test-token');
+    assert.ok(!('type' in warpMerged.mcpServers.infrastructure), '落盘形态与打印片段同源（无 type 键）');
   });
 });

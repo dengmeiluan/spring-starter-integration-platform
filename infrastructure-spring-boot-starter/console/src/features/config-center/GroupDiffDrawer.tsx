@@ -398,7 +398,8 @@ export default function GroupDiffDrawer({
 
   const namespaceOptions = namespaces
     .filter((item) => item.namespaceId !== leftNamespaceId)
-    .map((item) => ({ label: item.namespaceId, value: item.namespaceId }));
+    // R159-G1：option 挂 title——命名空间 ID 是等宽长串，弹层截断后悬停可看全名
+    .map((item) => ({ label: item.namespaceId, value: item.namespaceId, title: item.namespaceId }));
 
   return (
     <Drawer
@@ -474,6 +475,9 @@ export default function GroupDiffDrawer({
           // 下拉同款（真实环境命名空间不止两三个，输入比滚动找快）。
           showSearch
           optionFilterProp="label"
+          // R159-G1：弹层放宽到选项实际宽（K2F 范式，同 ConfigDiffDrawer 手动指定
+          // Data ID 下拉）——minWidth 200 的输入框装不下 qa-shared-xxx 这类长 ID。
+          popupMatchSelectWidth={false}
         />
         {running ? (
           <>

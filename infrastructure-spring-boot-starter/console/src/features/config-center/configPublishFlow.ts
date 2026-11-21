@@ -127,12 +127,74 @@ export function publishBlockNotice(errorCode: string | null | undefined): Publis
       refetchable: false,
     };
   }
+  if (errorCode === 'PUBLIC_WRITE_FORBIDDEN') {
+    // 2026-11-21 用户红线：public 是共享命名空间，写入即对所有环境生效——
+    // 无任何开关可放行（与生产拒「找宿主开配置」的处置完全不同，必须分得开）。
+    return {
+      title: 'public 命名空间严格禁止写入',
+      description: 'public 是共享命名空间，所有环境共用，写入会即时影响全部业务——'
+        + '这里无条件禁写（无任何开关可放行）。请改在业务命名空间下发布。',
+      refetchable: false,
+    };
+  }
   return {
     title: '发布请求失败',
     description: '这次发布没有成功（网络/服务端异常），内容未发布。可以直接重试；'
       + '反复失败时先确认服务端状态，不要盲目重发。',
     refetchable: false,
   };
+}
+
+/* ── 写侧预判（打开编辑抽屉时按命名空间属性提前示警，2026-11-21 写侧闭环） ── */
+
+/**
+ * public 命名空间判据（与服务端 DefaultInfrastructureConfigCenterService.isPublicNamespace
+ * 三形态同源）：namespaceId 空串（Nacos 无 tenant 默认落 public）/ 字面 'public' /
+ * 命名空间**显示名** 'public'。大小写不敏感。public 无条件禁写（用户红线）——
+ * 编辑/新建入口在 public ns 一律置灰。
+ */
+export function isPublicNamespaceShape(
+  namespaceId: string | null | undefined,
+  namespaceName: string | null | undefined,
+): boolean {
+  const id = (namespaceId ?? '').trim().toLowerCase();
+  if (id === '' || id === 'public') {
+    return true;
+  }
+  return (namespaceName ?? '').trim().toLowerCase() === 'public';
+}
+
+/**
+ * 打开编辑器前的静态预判提示：public 恒禁、生产默认禁——**不等 403 撞了才知道**。
+ * 语气纪律：预判 ≠ 结论。生产开关状态前端拿不到（无暴露端点），文案必须带
+ * 「以实际发布结果为准」的诚实口径；public 则是确定性禁令（服务端无条件拒）。
+ * 返回 null 表示该命名空间无写侧风险提示（普通联调/测试环境，照常编辑）。
+ */
+export interface WritePrecheckNotice {
+  title: string;
+  description: string;
+}
+
+export function writePrecheckNotice(opts: {
+  namespaceIsPublic: boolean;
+  namespaceIsProduction: boolean;
+}): WritePrecheckNotice | null {
+  if (opts.namespaceIsPublic) {
+    return {
+      title: 'public 命名空间严格禁止写入',
+      description: 'public 是共享命名空间，所有环境共用，服务端无条件拒绝发布'
+        + '（无任何开关可放行）。此处编辑内容不会被允许发布，仅供查看草稿形态。',
+    };
+  }
+  if (opts.namespaceIsProduction) {
+    return {
+      title: '生产命名空间：发布默认被拒',
+      description: '生产命名空间默认禁写，仅当宿主显式开启 allow-publish-production 才放行'
+        + '（开关状态前端不可见，以实际发布结果为准）。另外生产读侧通常开启脱敏——'
+        + '脱敏内容发布恒冲突，本编辑器会直接禁发。',
+    };
+  }
+  return null;
 }
 
 /* ── 发布回执归一 ───────────────────────────────────────────────────── */

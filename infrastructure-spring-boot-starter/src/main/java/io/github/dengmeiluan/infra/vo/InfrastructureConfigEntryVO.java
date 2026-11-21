@@ -21,4 +21,11 @@ public class InfrastructureConfigEntryVO {
     String format;
     boolean publicGroup;
     Long sizeBytes;
+    /**
+     * 当前内容 md5（2026-11-21 最近变更列）：数据面 list 回了才有，否则 null——
+     * 页面据此显示 md5 短码 chip；null 不显示（判例同 sizeBytes）。
+     */
+    String md5;
+    /** 最近变更时间（epoch millis）；null = 数据面没给（判例同 sizeBytes）。 */
+    Long lastModifiedMillis;
 }

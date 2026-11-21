@@ -58,10 +58,14 @@ class InfrastructureResourceMapperContractTest {
                 "selectByResourceKey",
                 "selectLogicalFamilyLocations", "markOneInactive", "touchVerified",
                 // 2026-11-21 波7 K4：矩阵/审计只读聚合
-                "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources");
+                "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources",
+                // 2026-11-21 波8 B3：聚合观测 + catalog-stats 扩维（只读聚合）
+                "selectUnconfirmedShardCandidates", "selectAdoptedGroupTotal");
         assertStatementIds(configuration, SCAN_STATE_NAMESPACE, "upsert", "selectBySourceKeys",
                 "selectBackoffBlockedSourceKeys", "aggregateStatusCounts",
-                "selectOrphanSuspects");
+                "selectOrphanSuspects",
+                // 2026-11-21 波8 B3：扫描计数一致性对账
+                "selectCountReconciliation");
     }
 
     @Test
@@ -566,6 +570,36 @@ class InfrastructureResourceMapperContractTest {
         assertTrue(histogram.contains("else 6"));
         assertTrue(histogram.contains("authz_c.source_key in ( ? , ? )"));
 
+        // 2026-11-21 波8 B3：聚合观测 + catalog-stats 扩维——授权 IN 下推 + 判据谓词
+        String unconfirmed = render(catalogAndState, CATALOG_NAMESPACE
+                + ".selectUnconfirmedShardCandidates", params).replaceAll("\\s+", " ");
+        assertTrue(unconfirmed.contains("shard_pattern = 'PHYSICAL_ONLY'"));
+        assertTrue(unconfirmed.contains("logical_resource_name = resource_name"));
+        assertTrue(unconfirmed.contains("source_key in ( ? , ? )"));
+
+        String adoptedTotal = render(catalogAndState, CATALOG_NAMESPACE
+                + ".selectAdoptedGroupTotal", params).replaceAll("\\s+", " ");
+        assertTrue(adoptedTotal.contains("having count(distinct c.source_key) > 1"));
+        assertTrue(adoptedTotal.contains("source_key in ( ? , ? )"));
+
+        String reconcile = render(catalogAndState, SCAN_STATE_NAMESPACE
+                + ".selectCountReconciliation", params).replaceAll("\\s+", " ");
+        assertTrue(reconcile.contains("coalesce(s.resource_count, 0) as scannedCount"));
+        assertTrue(reconcile.contains("and c.active = true"));
+        assertTrue(reconcile.contains("s.source_key in ( ? , ? )"));
+
+        String providerCounts = render(catalogAndState,
+                "io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper"
+                        + ".selectProviderGroupCounts", params).replaceAll("\\s+", " ");
+        assertTrue(providerCounts.contains("group by g.provider_type"));
+        assertTrue(providerCounts.contains("authz_c.source_key in ( ? , ? )"));
+
+        String shardPatternCounts = render(catalogAndState,
+                "io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper"
+                        + ".selectShardPatternCounts", params).replaceAll("\\s+", " ");
+        assertTrue(shardPatternCounts.contains("coalesce(g.shard_pattern, 'NONE')"));
+        assertTrue(shardPatternCounts.contains("authz_c.source_key in ( ? , ? )"));
+
         // 全部新语句零 ${} 拼接（绑定参数形态）
         for (String resource : Arrays.asList(
                 "mapper/infrastructure/InfrastructureResourceCatalogMapper.xml",
@@ -619,7 +653,9 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-09-24 stale 失活批:源下线后按 last_seen_at 全局扫尾(审计遗漏①)
                 "deactivateStaleRows",
                 // 2026-11-21 波7 K4:实例×类型矩阵 + 跨源收养审计两步查询(只读聚合)
-                "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources"));
+                "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources",
+                // 2026-11-21 波8 B3:聚合观测 + catalog-stats 扩维(只读聚合)
+                "selectUnconfirmedShardCandidates", "selectAdoptedGroupTotal"));
         assertEquals(expectedCatalogMethods,
                 Arrays.stream(catalogMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedParamNames = new LinkedHashMap<>();
@@ -664,6 +700,11 @@ class InfrastructureResourceMapperContractTest {
                 Arrays.asList("origin", "authzSourceKeys", "limit"));
         expectedParamNames.put("selectAdoptionSources",
                 Arrays.asList("origin", "authzSourceKeys", "identities"));
+        // 2026-11-21 波8 B3:聚合观测 + catalog-stats 扩维的参数名单
+        expectedParamNames.put("selectUnconfirmedShardCandidates",
+                Arrays.asList("origin", "authzSourceKeys"));
+        expectedParamNames.put("selectAdoptedGroupTotal",
+                Arrays.asList("origin", "authzSourceKeys"));
         for (Method method : catalogMapper.getDeclaredMethods()) {
             assertTrue(Modifier.isPublic(method.getModifiers()));
             assertEquals(expectedParamNames.get(method.getName()), paramNames(method));
@@ -675,7 +716,9 @@ class InfrastructureResourceMapperContractTest {
                 "aggregateStatusCounts", "selectFailureRowsBySourceKeys",
                 "upsertStructureSignature", "selectStructureSignature",
                 // 2026-11-21 波7 K4:孤儿嫌疑查询(adoption-audit 扫描态侧)
-                "selectOrphanSuspects"));
+                "selectOrphanSuspects",
+                // 2026-11-21 波8 B3:扫描计数一致性对账(catalog-stats 附)
+                "selectCountReconciliation"));
         assertEquals(expectedScanMethods,
                 Arrays.stream(scanMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedScanParams = new LinkedHashMap<>();
@@ -686,6 +729,9 @@ class InfrastructureResourceMapperContractTest {
         expectedScanParams.put("selectFailureRowsBySourceKeys", Arrays.asList("origin", "sourceKeys"));
         expectedScanParams.put("selectOrphanSuspects",
                 Arrays.asList("origin", "authzSourceKeys", "staleBefore"));
+        // 2026-11-21 波8 B3:对账查询参数名单
+        expectedScanParams.put("selectCountReconciliation",
+                Arrays.asList("origin", "authzSourceKeys"));
         // 2.0.60 GC 治理:结构签名持久化
         expectedScanParams.put("upsertStructureSignature",
                 Arrays.asList("catalogOrigin", "sourceKey", "signature", "signatureMillis"));

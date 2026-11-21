@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { Alert, Button, Drawer, Space, Table, Tag, Typography, Skeleton } from 'antd';
+import { useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { Alert, Button, Drawer, Space, Table, Typography, Skeleton } from 'antd';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+// R159-C2：明细表列宽拖拽+记忆（useColumnWidths，资源中心 def 表同范式）
+import { useColumnWidths } from '../../hooks/useColumnWidths';
+import { widthOf } from '../tablePrefs';
 import {
   connectionEnvironmentLabel,
   connectionProviderLabel,
@@ -47,6 +50,20 @@ export interface ExportDrawerProps {
   PREFLIGHT_CATEGORY_LABELS: Record<string, string>;
 }
 
+/* R159-C2：预检明细表 7 列默认宽注册表（widthOf 键 = onHeaderCell 拖拽键）。
+ * 此前 7 列全固定宽（合计 908=scroll.x），「连接」列长名被 268px 截到两行 tooltip
+ * 也只能看一半——列宽交用户拖（热区 th[data-panel-resizable]，detail-drawer.css
+ * 全局伪元素手柄），记忆键独立于抽屉宽度。 */
+const PREFLIGHT_ITEM_COLUMN_BASE: Record<string, number> = {
+  'pre|connection': 268,
+  'pre|provider': 160,
+  'pre|product': 130,
+  'pre|refs': 110,
+  'pre|compat': 150,
+  'pre|preview': 90,
+  'pre|category': 180,
+};
+
 export function ExportDrawer(props: ExportDrawerProps) {
   const {
     preflightOpen, setPreflightOpen, preflight, setPreflight, preflightError, runPreflight, exporting,
@@ -65,6 +82,22 @@ export function ExportDrawer(props: ExportDrawerProps) {
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   // 2026-11-20 W3：抽屉宽度拖拽+记忆（连接详情抽屉同款三行接线；键为 Lead 预登记）
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.exportDrawer.width.v1');
+  // R159-C2：明细表列宽拖拽+记忆（与资源中心 def 表同一 hook/热区范式，独立命名空间）。
+  // widthOf 白拿 40..1200 合法值钳制；scroll.x 随记忆联动（拖宽后横向滚动范围同步）。
+  const {
+    colWidths: preColWidths,
+    startColumnResize: startPreColResize,
+    resetColumnWidth: resetPreColWidth,
+  } = useColumnWidths('infra.connections.exportPreflightColWidths.v1');
+  const preColWidth = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) =>
+    widthOf({ key, width: PREFLIGHT_ITEM_COLUMN_BASE[key] }, preColWidths);
+  const preResizeProps = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) => ({
+    'data-panel-resizable': key,
+    onMouseDown: (event: ReactMouseEvent<HTMLTableCellElement>) => startPreColResize(event, key),
+    onDoubleClick: () => resetPreColWidth(key),
+  });
+  const preScrollX = Object.entries(PREFLIGHT_ITEM_COLUMN_BASE)
+    .reduce((sum, [key, base]) => sum + widthOf({ key, width: base }, preColWidths), 0);
   const previewTemplateKey = selectedTemplateTargets?.[0]?.key ?? null;
   const runItemPreview = async (connectionId: string) => {
     if (!previewTemplateKey || !preflight) {
@@ -151,7 +184,9 @@ export function ExportDrawer(props: ExportDrawerProps) {
           <Typography.Text type="secondary">目标工具与模板</Typography.Text>
           <Space size={[4, 4]} wrap>
             {(selectedTemplateTargets || []).map((target) => (
-              <Tag key={target.id}>{connectionTemplateLabel(target.key)}</Tag>
+              // R159：裸 antd Tag 收编语义族——与下一行凭据档 SemanticTag 同语言，
+              // 走自研不透明底（antd 预设色底对比度不达标，见 SemanticTag 组件注释）
+              <SemanticTag key={target.id} tone="neutral">{connectionTemplateLabel(target.key)}</SemanticTag>
             ))}
           </Space>
           <SemanticTag tone="neutral">{includeCredentials ? '权限范围内凭据' : '安全元数据与环境变量引用'}</SemanticTag>
@@ -199,10 +234,16 @@ export function ExportDrawer(props: ExportDrawerProps) {
           <Typography.Text type="secondary">去重后 Provider 分布</Typography.Text>
           <Space size={[4, 4]} wrap>
             {preflightProviderBreakdown.map((item: any) => (
-              <Tag key={item.providerType}>
-                {connectionProviderLabel(item.providerType)} · 唯一 {item.uniqueConnections}
-                {' / '}来源引用 {item.sourceReferences}
-              </Tag>
+              // R159：裸 antd Tag 收编 SemanticTag 语义族；「唯一 N / 来源引用 N」的
+              // 计数是数值读法——tabular-nums 内联档（资源分布抽屉同判例），两位数
+              // 变三位数时不再整串抖动
+              <SemanticTag key={item.providerType} tone="neutral">
+                {connectionProviderLabel(item.providerType)}
+                {' · 唯一 '}
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{item.uniqueConnections}</span>
+                {' / 来源引用 '}
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>{item.sourceReferences}</span>
+              </SemanticTag>
             ))}
           </Space>
         </div>
@@ -227,13 +268,14 @@ export function ExportDrawer(props: ExportDrawerProps) {
             size="small"
             rowKey="connectionId"
             dataSource={preflight.items}
-            scroll={{ x: 908, y: 240 }}
+            scroll={{ x: preScrollX, y: 240 }}
             pagination={preflight.items.length > 8 ? { pageSize: 8, size: 'small' } : false}
             columns={[
               {
                 title: '连接',
                 dataIndex: 'displayName',
-                width: 268,
+                width: preColWidth('pre|connection'),
+                onHeaderCell: () => preResizeProps('pre|connection'),
                 render: (value: string | null, item) => {
                   // 这张表没有 Data ID / Namespace 列，又是确认导出凭据的最后一道关口：
                   // 只写“配置名 + 环境”会把同一环境下不同实例的同名配置渲染成一模一样的几行。
@@ -256,25 +298,29 @@ export function ExportDrawer(props: ExportDrawerProps) {
               {
                 title: 'Provider',
                 dataIndex: 'providerType',
-                width: 160,
+                width: preColWidth('pre|provider'),
+                onHeaderCell: () => preResizeProps('pre|provider'),
                 render: (value: string | null) => connectionProviderLabel(value),
               },
               {
                 title: '产品',
                 dataIndex: 'productType',
-                width: 130,
+                width: preColWidth('pre|product'),
+                onHeaderCell: () => preResizeProps('pre|product'),
                 render: (value: string | null) => connectionProductLabel(value || ''),
               },
               {
                 title: '来源引用',
                 dataIndex: 'sourceReferenceCount',
-                width: 110,
+                width: preColWidth('pre|refs'),
+                onHeaderCell: () => preResizeProps('pre|refs'),
                 render: (value: number) => <SemanticTag tone={value > 1 ? 'info' : 'neutral'}>{value}</SemanticTag>,
               },
               {
                 title: '适配工具',
                 key: 'templateCompatibility',
-                width: 150,
+                width: preColWidth('pre|compat'),
+                onHeaderCell: () => preResizeProps('pre|compat'),
                 render: (_, item) => (
                   <Typography.Text>
                     {item.compatibleTemplateCount.toLocaleString()} 可用
@@ -285,7 +331,8 @@ export function ExportDrawer(props: ExportDrawerProps) {
               {
                 title: '内容',
                 key: 'templatePreview',
-                width: 90,
+                width: preColWidth('pre|preview'),
+                onHeaderCell: () => preResizeProps('pre|preview'),
                 render: (_, item) => (
                   <Button
                     size="small"
@@ -300,7 +347,8 @@ export function ExportDrawer(props: ExportDrawerProps) {
               {
                 title: '预检结果',
                 dataIndex: 'category',
-                width: 180,
+                width: preColWidth('pre|category'),
+                onHeaderCell: () => preResizeProps('pre|category'),
                 render: (value: InfrastructureExportPreflightCategory) => (
                   <SemanticTag tone="neutral">{PREFLIGHT_CATEGORY_LABELS[value]}</SemanticTag>
                 ),

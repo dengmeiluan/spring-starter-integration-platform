@@ -389,6 +389,8 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
                 <span
                   className={progress.stages[stage] ? 'is-reached' : ''}
                   key={stage}
+                  // R159-C4：阶段签窄列里 ellipsis 截断时悬停可看全文
+                  title={label}
                 >
                   {label}
                 </span>

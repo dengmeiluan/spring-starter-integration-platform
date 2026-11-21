@@ -312,8 +312,10 @@
 
 .sources-rule {
   display: grid;
-  /* 2026-11-20：第 4 列「查连接」次级动作（auto——按内容宽，不挤值列） */
-  grid-template-columns: 96px 48px minmax(0, 1fr) auto;
+  /* 2026-11-20：第 4 列「查连接」次级动作（auto——按内容宽，不挤值列）。
+     2026-11-21 R161 B10 规则行对称：第 5 列「查资源」（与来源行同款次级出口，
+     同 auto——两个动作各自按内容宽，间距吃行级 gap 8px）。 */
+  grid-template-columns: 96px 48px minmax(0, 1fr) auto auto;
   gap: 8px;
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-tag);

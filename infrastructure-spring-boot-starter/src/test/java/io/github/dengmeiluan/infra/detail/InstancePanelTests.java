@@ -287,13 +287,15 @@ public final class InstancePanelTests {
         @Test
         void nonIndexTargetIsUnsupported() {
             StubPlane plane = new StubPlane();
-            InfrastructureVerificationTarget aliasTarget =
+            // 2026-11-21 R166 随迁：ALIAS/DATA_STREAM 已受支持，靶子改用真正不支持的
+            // TABLE——「ES 面板只认 INDEX/ALIAS/DATA_STREAM」的不变式不变。
+            InfrastructureVerificationTarget tableTarget =
                     InfrastructureVerificationTarget.builder()
                             .resourceKey("k").productType(InfrastructureProductType.ELASTICSEARCH)
-                            .resourceType(InfrastructureResourceType.ALIAS)
+                            .resourceType(InfrastructureResourceType.TABLE)
                             .resourceName("orders").parentPath(null).build();
             assertThrows(UnsupportedOperationException.class,
-                    () -> provider(plane).buildPanels(source(), aliasTarget));
+                    () -> provider(plane).buildPanels(source(), tableTarget));
         }
 
         @Test

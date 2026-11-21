@@ -27,7 +27,8 @@ public interface InfrastructureUnifiedSearchDocMapper {
      * <p>非空契约：docs 必须非空——空集合会生成 VALUES 后悬空的非法 SQL，
      * 由调用侧（InfraSearchDocMaintainer）保证非空。</p>
      * <p>行数上限同连接投影：PG extended protocol Bind 消息 UInt16 上限 65535，
-     * 每行 8 列参数 → 理论上限 ≈ 8191 行；调用侧按 UPSERT_BATCH 分批，远在其下。</p>
+     * 每行 9 列参数（V19 加 source_keys 后）→ 理论上限 ≈ 7281 行；调用侧按
+     * UPSERT_BATCH 分批，远在其下。</p>
      */
     int upsertBatch(@Param("docs") List<InfrastructureUnifiedSearchDoc> docs);
 
@@ -88,9 +89,19 @@ public interface InfrastructureUnifiedSearchDocMapper {
      * InfrastructureUnifiedSearchQueryService）：连接与资源分属两个权限域，
      * 服务端必须按类型下推过滤，不能靠单一 @PreAuthorize 一刀切。
      * 非空契约：空集合会生成 in () 的非法 SQL，调用侧短路不触本查询。</p>
+     *
+     * <p>authzSourceKeys 为 RESOURCE 分区的行级授权判据（V19，2026-11-21 波8 R166 B4）：
+     * 与资源主查询同一链路（allowedCatalogScope → selectAuthorizedSourceKeys）预解析的
+     * 授权 source_key 集。语义与资源侧 TrustedLocationExists 的「null=全开」**刻意不同**：
+     * 这里 null = **RESOURCE/SOURCE 行全部丢弃**（fail-closed）——本表读者权限由
+     * objectTypes 白名单控制、与资源详情端点不是同一道门，不带判据就不放行，
+     * 否则任何持 resource-locator:view 的调用者都能经命令面板枚举未授权资源
+     * （这正是 searchableObjectTypes javadoc 里记载的「开后门」失效模式）。
+     * 空集合由调用侧短路（先于本查询把 RESOURCE/SOURCE 从 types 移除）。</p>
      */
     List<InfrastructureUnifiedSearchDoc> search(@Param("keyword") String keyword,
             @Param("prefixTokens") List<String> prefixTokens,
             @Param("objectTypes") List<String> objectTypes,
-            @Param("limit") int limit);
+            @Param("limit") int limit,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
 }

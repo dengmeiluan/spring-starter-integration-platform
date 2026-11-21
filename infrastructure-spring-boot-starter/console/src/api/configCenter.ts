@@ -35,6 +35,13 @@ export interface ConfigEntry {
   publicGroup: boolean;
   /** 未知大小时为 null，不编造 0。 */
   sizeBytes: number | null;
+  /**
+   * 当前内容 md5（2026-11-21 最近变更列）：数据面 list 回了才有，否则缺省——
+   * null/undefined 是「数据面没给」，不显示该 chip（判例同 sizeBytes）。
+   */
+  md5?: string | null;
+  /** 最近变更时间（epoch millis）；缺省 = 数据面没给。 */
+  lastModifiedMillis?: number | null;
 }
 
 /** 单份配置原文。 */
@@ -253,6 +260,16 @@ export function isProductionPublishForbidden(error: unknown): boolean {
     && (error.httpStatus === 403 || error.domainCode === 'PRODUCTION_PUBLISH_FORBIDDEN');
 }
 
+/**
+ * 403 + PUBLIC_WRITE_FORBIDDEN = public 命名空间无条件禁写（2026-11-21 用户红线）。
+ *
+ * <p>判据**只认 domainCode**，不认裸 403——403 同时承载「生产拒」「public 拒」两种
+ * 语义（REST 面同码不同因），按状态码归并会把 public 红线误报成「找宿主开开关」。
+ */
+export function isPublicWriteForbidden(error: unknown): boolean {
+  return error instanceof ApiError && error.domainCode === 'PUBLIC_WRITE_FORBIDDEN';
+}
+
 export async function diffConfig(params: {
   leftNamespaceId: string;
   leftGroup: string;
@@ -273,6 +290,64 @@ export async function diffConfig(params: {
       ...(params.rightDataId ? { rightDataId: params.rightDataId } : {}),
     },
   }) as ConfigDiff;
+}
+
+/*
+ * ── 发布记录（2026-11-21 写侧闭环，后端 starter 内置审计表）────────────────
+ *
+ * <p>REST 契约：GET /api/infrastructure/config-center/publish-audit
+ * ?namespaceId&group&dataId&pageNum&pageSize → {records:[...], available}。
+ * <ul>
+ *   <li>records 每条 = 时间/坐标/操作人/结果/内容 md5 摘要——**只有 digest 绝无原文**
+ *      （审计表里就没有原文这一列，接口不可能回出来）；</li>
+ *   <li>available=false 表示该宿主没配 DataSource（只有 SPI 账、无内置表）——与
+ *      「没有发布过」（records 空列表）必须可区分，面板不得把前者画成空列表；</li>
+ *   <li>数据面 /history 的 srcUser 回填的是服务账号；这里的 operator 才是 console
+ *      操作人（服务端从安全上下文取）。</li>
+ * </ul>
+ */
+
+/** 一条发布审计记录（契约字段；operator/reasonCode 可空 = 没记录到，不伪造）。 */
+export interface ConfigPublishAuditRecord {
+  atEpochMs: number;
+  namespaceId: string | null;
+  group: string | null;
+  dataId: string | null;
+  contentMd5: string | null;
+  operator: string | null;
+  success: boolean;
+  reasonCode: string | null;
+}
+
+export interface ConfigPublishAuditPage {
+  records: ConfigPublishAuditRecord[];
+  available: boolean;
+}
+
+export async function fetchPublishAudit(params: {
+  namespaceId?: string;
+  group?: string;
+  dataId?: string;
+  pageNum: number;
+  pageSize: number;
+}): Promise<ConfigPublishAuditPage> {
+  // suppressGlobalError：失败由面板内嵌呈现（failed 态 + 重试），不与全局 toast 双报
+  // （历史/监听者端点同一裁决）。
+  const data = await request.get(`${BASE}/publish-audit`, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+    params: {
+      ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),
+      ...(params.group ? { group: params.group } : {}),
+      ...(params.dataId ? { dataId: params.dataId } : {}),
+      pageNum: params.pageNum,
+      pageSize: params.pageSize,
+    },
+  }) as Partial<ConfigPublishAuditPage> | null;
+  return {
+    records: Array.isArray(data?.records) ? data.records : [],
+    available: data?.available !== false,
+  };
 }
 
 /*

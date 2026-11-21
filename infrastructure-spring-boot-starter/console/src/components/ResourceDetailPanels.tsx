@@ -104,6 +104,19 @@ const PANEL_NAV_TARGETS: Record<string, Record<string, {
   ELASTICSEARCH_INDEX: {
     aliases: { columnIndex: 0, resourceType: 'ALIAS', label: '别名' },
   },
+  // 2026-11-21 波8 R166 B4·ES ALIAS 面板：目标索引子表第 0 列=索引名（scanner 产出 INDEX）
+  ELASTICSEARCH_ALIAS: {
+    targets: { columnIndex: 0, resourceType: 'INDEX', label: '索引' },
+  },
+  // 2026-11-21 波8 R166 B4·ES 数据流面板：后备索引子表第 0 列=索引名（同为 INDEX 资源）
+  ELASTICSEARCH_DATA_STREAM: {
+    targets: { columnIndex: 0, resourceType: 'INDEX', label: '索引' },
+  },
+  // 2026-11-21 波8 R166 B4·RabbitMQ：绑定子表目标列**刻意不登记导航**——QUEUE/EXCHANGE
+  // 不在资源中心 URL 白名单（URL_RESOURCE_TYPE_VALUES，features/resource-locator 归属
+  // 其它工蚁的文件锁），登记了 type 参数会被接收端静默丢弃（panelTests 钉住的死链防线）；
+  // 绑定值保留复制热区。白名单扩列 QUEUE 后，在此按既有形态补一条
+  // RABBITMQ_EXCHANGE 的 bindings 语义位（columnIndex 0 → QUEUE）即可点亮。
 };
 
 export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, onCopyJson }: ResourceDetailPanelsProps) {

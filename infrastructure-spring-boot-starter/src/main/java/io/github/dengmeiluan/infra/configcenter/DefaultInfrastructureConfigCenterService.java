@@ -158,6 +158,9 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     .format(item.getFormat())
                     .publicGroup(isPublicGroup(item.getGroup()))
                     .sizeBytes(null)
+                    // 2026-11-21 最近变更列：数据面 list 回了 md5/mtime 就透传，没给保持 null
+                    .md5(item.getMd5())
+                    .lastModifiedMillis(item.getLastModifiedMillis())
                     .build());
         }
         // total 用数据面声明的真实总数；数据面没给（-1）时回退本页长度并显式标记不可信——
@@ -872,8 +875,40 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
 
     // ── 配置发布（2026-11-21 写路径；乐观锁 baseMd5 → casMd5）─────────────────
 
+    /**
+     * 新建哨兵（2026-11-21 写侧闭环）：baseMd5 传 {@code CREATE} = 新建语义——跳过
+     * 「远端已存在内容」的 CAS 比对，把内容发布为一份**新**配置。防覆盖语义不丢：
+     * 预读确认远端不存在（读不到才放行），且 casMd5 传空内容 MD5——并发窗口内被人
+     * 先建时数据面 CAS 不命中回 false → PUBLISH_CONFLICT，fail-closed。
+     */
+    static final String BASE_MD5_CREATE = "CREATE";
+
+    /**
+     * public 命名空间判据（2026-11-21 用户红线，三形态全覆盖）：
+     * namespaceId 空串（Nacos 无 tenant 请求默认落 public）、namespaceId 字面 'public'、
+     * 命名空间**显示名** 'public'（登记表/scope=ALL 发现的命名空间可能 ID 非字面 public
+     * 但显示名是 public——同样按 public 对待）。判据大小写不敏感、忽略首尾空白。
+     */
+    static boolean isPublicNamespace(String namespaceId, String namespaceName) {
+        if (isBlank(namespaceId) || "public".equalsIgnoreCase(namespaceId.trim())) {
+            return true;
+        }
+        return namespaceName != null && "public".equalsIgnoreCase(namespaceName.trim());
+    }
+
     @Override
     public InfrastructureConfigPublishResult publish(InfrastructureConfigPublishRequest request) {
+        // public 红线第一道（按 namespaceId 本身判，不需要查登记表——空串与字面 public
+        // 在必填守卫之前就拒）：public 是共享命名空间，写入即对所有环境生效，严禁写入。
+        // 无任何开关可放行（allow-publish-production 打开也只放行「生产其他命名空间」）。
+        if (request != null && isPublicNamespace(request.getNamespaceId(), null)) {
+            auditPublish(request.getNamespaceId(),
+                    isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup(),
+                    request.getDataId(), false,
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN);
+        }
         // 必填守卫：content 允许空串（清空配置是合法语义），但 null/baseMd5 空白不行
         if (request == null
                 || isBlank(request.getNamespaceId())
@@ -883,6 +918,15 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             throw new BizException("publish 请求缺少必填字段（namespaceId/dataId/content/baseMd5）");
         }
         NamespaceRef ref = requireVisibleNamespace(request.getNamespaceId());
+        // public 红线第二道（显示名形态）：登记表里 namespaceName 叫 'public' 的同样拒
+        if (isPublicNamespace(ref.namespaceId, ref.namespaceName)) {
+            auditPublish(ref.namespaceId,
+                    isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup(),
+                    request.getDataId(), false,
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN);
+        }
         String resolvedGroup = isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup();
         if (!groupVisible(resolvedGroup)) {
             // 可见性开关必须同时管住「写」（与列表/原文/历史/监听同判例）
@@ -897,37 +941,79 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             throw new InfrastructureConfigCenterException(
                     InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN);
         }
-        String current;
+        boolean createMode = BASE_MD5_CREATE.equals(request.getBaseMd5().trim());
+        String casMd5;
+        if (createMode) {
+            /*
+             * 新建分流（current==null / 读不到 的 CONFIG_NOT_FOUND 分流）：CREATE 哨兵
+             * 跳过「远端内容 CAS」——新建语义没有「远端已存在内容」可比。但两条防覆盖
+             * 都在：① 预读**读到内容**（current != null）→ 已存在，CREATE 不可当覆盖用，
+             * 拒 PUBLISH_CONFLICT；② casMd5 = 空内容 MD5——数据面侧最后一段锁，并发
+             * 窗口内被别人先建时 CAS 不命中（fail-closed，宁可建不了也不覆盖别人）。
+             * 注：读不到（异常→CONFIG_NOT_FOUND）与真数据面故障不可区分，但发布动作
+             * 仍要过数据面 publishConfig——真故障会在那一步以 PUBLISH_REJECTED 浮出，
+             * 不会出现「数据面挂了却建成功」的幻象。
+             */
+            String current = null;
+            try {
+                current = dataPlaneClient.readConfig(
+                        ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                        resolvedGroup, request.getDataId());
+            } catch (RuntimeException ex) {
+                InfrastructureConfigCenterException translated =
+                        translate(ex, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+                if (translated.getErrorCode()
+                        != InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND) {
+                    log.warn("[ConfigCenter] 新建预读失败（非「不存在」）instance={} namespace={} ex={}: {}",
+                            ref.instanceId, ref.namespaceId, ex.getClass().getName(), ex.getMessage());
+                    auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
+                            translated.getCode());
+                    throw translated;
+                }
+                // 读不到 = 远端无此配置：新建语义成立
+            }
+            if (current != null) {
+                auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
+                        InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT.getCode());
+                throw new InfrastructureConfigCenterException(
+                        InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT);
+            }
+            casMd5 = md5Hex("");
+        } else {
+            String current;
+            try {
+                // 重读远端原文（与 getConfig 同一浏览链）：CAS 前置条件必须建立在
+                // 「此刻的远端事实」上，不能信任编辑器取码时刻的快照
+                current = dataPlaneClient.readConfig(
+                        ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                        resolvedGroup, request.getDataId());
+            } catch (RuntimeException ex) {
+                log.warn("[ConfigCenter] 发布前取远端原文失败 instance={} namespace={} ex={}: {}",
+                        ref.instanceId, ref.namespaceId, ex.getClass().getName(), ex.getMessage());
+                throw translate(ex, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+            }
+            if (current == null) {
+                throw new InfrastructureConfigCenterException(
+                        InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+            }
+            String currentMd5 = md5Hex(current);
+            if (!currentMd5.equalsIgnoreCase(request.getBaseMd5().trim())) {
+                // 乐观锁不命中：远端内容已被别人修改——语义是「刷新后重试」，不是「发布失败」。
+                // 注：生产读侧打码开着时这里恒冲突（打码内容≠远端原文），fail-closed 是有意的
+                auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
+                        InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT.getCode());
+                throw new InfrastructureConfigCenterException(
+                        InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT);
+            }
+            casMd5 = currentMd5;
+        }
         try {
-            // 重读远端原文（与 getConfig 同一浏览链）：CAS 前置条件必须建立在
-            // 「此刻的远端事实」上，不能信任编辑器取码时刻的快照
-            current = dataPlaneClient.readConfig(
-                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
-                    resolvedGroup, request.getDataId());
-        } catch (RuntimeException ex) {
-            log.warn("[ConfigCenter] 发布前取远端原文失败 instance={} namespace={} ex={}: {}",
-                    ref.instanceId, ref.namespaceId, ex.getClass().getName(), ex.getMessage());
-            throw translate(ex, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
-        }
-        if (current == null) {
-            throw new InfrastructureConfigCenterException(
-                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
-        }
-        String currentMd5 = md5Hex(current);
-        if (!currentMd5.equalsIgnoreCase(request.getBaseMd5().trim())) {
-            // 乐观锁不命中：远端内容已被别人修改——语义是「刷新后重试」，不是「发布失败」。
-            // 注：生产读侧打码开着时这里恒冲突（打码内容≠远端原文），fail-closed 是有意的
-            auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
-                    InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT.getCode());
-            throw new InfrastructureConfigCenterException(
-                    InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT);
-        }
-        try {
-            // casMd5 = 当前远端 MD5：数据面侧的最后一段锁（本地比对与远端落库之间仍有竞态窗口）
+            // casMd5 = 新建时「空内容 MD5」/ 编辑时「当前远端 MD5」：数据面侧的最后一段锁
+            // （本地比对与远端落库之间仍有竞态窗口）
             dataPlaneClient.publishConfig(
                     ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
                     resolvedGroup, request.getDataId(), request.getContent(),
-                    publishTypeOf(request.getDataId()), currentMd5);
+                    publishTypeOf(request.getDataId()), casMd5);
         } catch (InfrastructureConfigCenterException ex) {
             auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false, ex.getCode());
             throw ex;
@@ -940,19 +1026,30 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     translated.getCode());
             throw translated;
         }
+        String publishedMd5 = md5Hex(request.getContent());
         InfrastructureConfigPublishResult result = new InfrastructureConfigPublishResult(
                 ref.namespaceId, resolvedGroup, request.getDataId(),
-                md5Hex(request.getContent()), System.currentTimeMillis());
-        auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), true, null);
+                publishedMd5, System.currentTimeMillis());
+        auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(),
+                publishedMd5, true, null);
         return result;
     }
 
-    /** 发布内部审计；未接审计服务（旧构造器/测试替身）时静默跳过，不进业务异常路径。 */
+    /**
+     * 发布内部审计（成功补内容 MD5 摘要）；未接审计服务（旧构造器/测试替身）时静默跳过，
+     * 不进业务异常路径。
+     */
     private void auditPublish(
             String namespaceId, String group, String dataId,
             boolean success, String reasonCode) {
+        auditPublish(namespaceId, group, dataId, null, success, reasonCode);
+    }
+
+    private void auditPublish(
+            String namespaceId, String group, String dataId, String contentMd5,
+            boolean success, String reasonCode) {
         if (publishAudit != null) {
-            publishAudit.recordPublish(namespaceId, group, dataId, success, reasonCode);
+            publishAudit.recordPublish(namespaceId, group, dataId, contentMd5, success, reasonCode);
         }
     }
 

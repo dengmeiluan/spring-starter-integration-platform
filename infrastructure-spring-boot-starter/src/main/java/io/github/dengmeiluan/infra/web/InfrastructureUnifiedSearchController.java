@@ -55,9 +55,13 @@ public class InfrastructureUnifiedSearchController {
      */
     @GetMapping
     // 2026-11-21 波7 K9：补第三权 infra:config:view——CONFIG 活桥上线，config-only 用户同权放行。
+    // 2026-11-21 波8 R166 兵蚁 P1-1：补第四权 infra:mcp:overview——searchableObjectTypes
+    // 扩出 MCP_TOOL/MCP_KEY 两组（infra:mcp:overview 门），MCP-only 用户被挡在门外搜不到
+    // 自己有全权看的工具/密钥，与 K9 判例同款同步（方向是少放不是泄漏，fail-closed）。
     @PreAuthorize("hasAuthority('infra:connection:view')"
             + " or hasAuthority('infra:config:view')"
-            + " or hasAuthority('infra:resource-locator:view')")
+            + " or hasAuthority('infra:resource-locator:view')"
+            + " or hasAuthority('infra:mcp:overview')")
     public ResponseEntity<Result<List<InfrastructureUnifiedSearchGroupVO>>> search(
             @RequestParam("q") String keyword,
             @RequestParam(value = "limit", required = false, defaultValue = "8") int limit) {

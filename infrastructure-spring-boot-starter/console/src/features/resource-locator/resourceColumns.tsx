@@ -153,9 +153,10 @@ export function buildResourceColumns(
     // 兜底仍由它承担，二是该 CSS 类不在本次可改清单内、失去消费者会被死样式守卫
     // 抓红；tag 自身字色/底色由 .infra-semantic-tag--* 规则（更高特异性）接管。
     { title: '资源类型', dataIndex: 'resourceType', width: widthOf({ key: 'resourceType', width: 110 }, tablePrefs.widths),
-      onHeaderCell: () => resourceColumnResize('resourceType', widthOf({ key: 'resourceType', width: 110 }, tablePrefs.widths)), render: (_, record) => <span className="infra-resource-kind"><SemanticTag tone={resourceTypeTone(record.resourceType)}><HitSegments text={resourceTypeLabel(record.resourceType)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
+      // R159-R1：胶囊在窄列被 CSS 截断时，title 供悬停看全名（连接页 connectionColumnRenderers 同判例）
+      onHeaderCell: () => resourceColumnResize('resourceType', widthOf({ key: 'resourceType', width: 110 }, tablePrefs.widths)), render: (_, record) => <span className="infra-resource-kind"><SemanticTag tone={resourceTypeTone(record.resourceType)} title={resourceTypeLabel(record.resourceType)}><HitSegments text={resourceTypeLabel(record.resourceType)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
     { title: '产品', dataIndex: 'productType', width: widthOf({ key: 'productType', width: 120 }, tablePrefs.widths),
-      onHeaderCell: () => resourceColumnResize('productType', widthOf({ key: 'productType', width: 120 }, tablePrefs.widths)), render: (value) => <span className="infra-resource-kind"><SemanticTag tone={productFamilyTone(value)}><HitSegments text={productTypeLabel(value)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
+      onHeaderCell: () => resourceColumnResize('productType', widthOf({ key: 'productType', width: 120 }, tablePrefs.widths)), render: (value) => <span className="infra-resource-kind"><SemanticTag tone={productFamilyTone(value)} title={productTypeLabel(value)}><HitSegments text={productTypeLabel(value)} kw={searchAppliedKw} active={searchActive} /></SemanticTag></span> },
     {
       title: '环境', dataIndex: 'environments', width: widthOf({ key: 'environments', width: 150 }, tablePrefs.widths),
       onHeaderCell: () => resourceColumnResize('environments', widthOf({ key: 'environments', width: 150 }, tablePrefs.widths)),
@@ -196,6 +197,17 @@ export function buildResourceColumns(
       sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
       sortOrder: query.sortBy === 'instanceCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
       onHeaderCell: () => resourceColumnResize('instanceCount', widthOf({ key: 'instanceCount', width: 90 }, tablePrefs.widths)), render: (value: number) => value.toLocaleString() },
+    /* 2026-11-21 波8 B3（排序白名单扩 memberCount）：物理成员数列（physicalResourceCount
+       = 投影表 member_count，与「实例数」不同维——成员数=活跃物理行，实例数=distinct
+       instance_id）。服务端排序键是 memberCount（投影列名），applyResourceSort 做列键
+       映射；structureVariantCount 排序未解锁（投影表无该列，见任务报告）。列不在
+       RESOURCE_DEFAULT_COLUMNS 偏好集内=结构必显列（visibleColumns 的偏好过滤对
+       未登记列原样放行，操作列同款先例）。 */
+    { title: <ColumnTitle title="成员数" hint="该逻辑资源名下的活跃物理成员行数（分片表合并组的成员规模）；服务端跨页排序" />, dataIndex: 'physicalResourceCount', width: widthOf({ key: 'physicalResourceCount', width: 90 }, tablePrefs.widths), align: 'right',
+      sorter: true,
+      sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
+      sortOrder: query.sortBy === 'memberCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
+      onHeaderCell: () => resourceColumnResize('physicalResourceCount', widthOf({ key: 'physicalResourceCount', width: 90 }, tablePrefs.widths)), render: (value: number) => value.toLocaleString() },
     { title: <ColumnTitle title="目录状态" hint="资源在目录中的生命周期：目录已发现（扫描入册）/待发现/已退场" />, dataIndex: 'catalogStatus', width: widthOf({ key: 'catalogStatus', width: 110 }, tablePrefs.widths),
       onHeaderCell: () => resourceColumnResize('catalogStatus', widthOf({ key: 'catalogStatus', width: 110 }, tablePrefs.widths)),
       render: (value: string | null) => {

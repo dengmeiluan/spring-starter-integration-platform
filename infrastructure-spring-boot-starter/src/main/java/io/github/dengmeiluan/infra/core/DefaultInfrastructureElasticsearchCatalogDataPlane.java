@@ -457,6 +457,41 @@ public class DefaultInfrastructureElasticsearchCatalogDataPlane implements Elast
         return rows;
     }
 
+    /** 2026-11-21 波8 R166 B4 面板：单别名的目标索引行（_cat/aliases/{alias}）。 */
+    @Override
+    public java.util.List<java.util.Map<String, String>> listIndicesForAlias(
+            String baseUri, String username, char[] password, int timeoutSeconds, String alias) {
+        if (alias == null || !ES_NAME.matcher(alias).matches()) {
+            return java.util.Collections.emptyList();
+        }
+        String body = requestRaw(baseUri, username, password,
+                "/_cat/aliases/" + alias + "?format=json&h=alias,index,filter");
+        if (body == null) {
+            return java.util.Collections.emptyList();
+        }
+        return copyRows(body, "alias", "index", "filter");
+    }
+
+    /** 2026-11-21 波8 R166 B4 面板：单数据流详情（_cat/data_streams/{name}，首行口径）。 */
+    @Override
+    public java.util.Map<String, String> getDataStreamDetail(
+            String baseUri, String username, char[] password, int timeoutSeconds, String dataStream) {
+        if (dataStream == null || !ES_NAME.matcher(dataStream).matches()) {
+            return java.util.Collections.emptyMap();
+        }
+        String body = requestRaw(baseUri, username, password,
+                "/_cat/data_streams/" + dataStream
+                        + "?format=json&h=name,generation,timestamp_field,backing_indices");
+        if (body == null) {
+            return java.util.Collections.emptyMap();
+        }
+        java.util.List<java.util.Map<String, String>> rows =
+                copyRows(body, "name", "generation", "timestamp_field", "backing_indices");
+        // _cat 按 name 精确匹配至多一行；空=未命中或字段缺席（老版本无 timestamp_field 列），
+        // 一律空 Map 交给面板出 WARN 条目，不编造
+        return rows.isEmpty() ? java.util.Collections.emptyMap() : rows.get(0);
+    }
+
     /** _cat JSON 行→保序 KV 行拷贝（仅收文本/数字列，行数超限整体拒绝——fail-closed 同族）。 */
     private java.util.List<java.util.Map<String, String>> copyRows(
             String body, String... fields) {

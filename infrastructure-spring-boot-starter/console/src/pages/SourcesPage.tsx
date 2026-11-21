@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Result, Skeleton, Space, Tooltip, Typography } from 'antd';
 import { CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
@@ -24,6 +24,13 @@ import { classifyConfigLine } from '../features/config-center/configLineTokenize
 // 2026-11-20 Sources→连接中心打通（用户令「板块信息打通」）：出口统一在 crossModuleNav。
 // 2026-11-21 补→资源中心动线（来源行「检索此来源资源」，source=sourceId）：同一出口文件。
 import { goConnectionsFromSources, goResourceLocatorFromSources } from './crossModuleNav';
+// 2026-11-21 R161 B1 Sources 入线：/sources?source=<sourceId> 深链的解析纯函数与认领键集
+// （crossModuleNav 单一真相源）。Sources 此前是全站唯一零入线板块——连接/资源/配置中心
+// 都有 ?参数 深链，Sources 只能从壳导航进、进来永远落在第一个来源。
+import { parseSourcesSourceParam, SOURCES_URL_KEYS } from './crossModuleNav';
+// KeepAlive 二次进入的 URL 参数重读（挂载懒初始化只吃一次，hashchange 补吃二次进入），
+// 接线范式与 ConfigCenterPage / ConnectionsPage / ResourceLocatorPage 三页一致。
+import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 // 2026-11-21 扫描态势区（斥候D TOP1：定时扫描零可视化）：逐源徽标/覆盖读数/
 // 手动刷新本地快照回看。数据与逻辑全在组件内（sources 端点 scanStatus +
 // options 端点 scanCoverage 失败细节），页面只接线——不动本页既有目录行内点。
@@ -212,16 +219,18 @@ function GuideBody() {
       <div className="sources-spi" aria-label="SPI 接口清单">
         <span className="sources-spi-head">SPI 接口</span>
         <ul>
+          {/* 2026-11-21 R161 B1：code 被 .sources-spi code 的 ellipsis 截断（窄列下
+              24~34 字符的接口名必截），悬停 title 给全名——与同页其余截断字段同款口径。 */}
           <li>
-            <code>InfrastructureSourceProvider</code>
+            <code title="InfrastructureSourceProvider">InfrastructureSourceProvider</code>
             <span>发现来源：一处注册声明 → 一个来源坐标</span>
           </li>
           <li>
-            <code>InfrastructureResourceScanner</code>
+            <code title="InfrastructureResourceScanner">InfrastructureResourceScanner</code>
             <span>扫描与验证：资源身份、结构快照、只读验证</span>
           </li>
           <li>
-            <code>ResourceDetailPanelProvider</code>
+            <code title="ResourceDetailPanelProvider">ResourceDetailPanelProvider</code>
             <span>资源详情面板：为特定产品补齐专属只读信息</span>
           </li>
         </ul>
@@ -284,10 +293,17 @@ function ruleLookupKeyword(rule: ResourceSourceDescriptor['rules'][number]): str
 /**
  * 规则三元组列表（field · op · value）。value 行内 ellipsis、title 给全文；
  * 每项带「查连接」次级入口（规则值/来源标识 → 连接检索，2026-11-20 板块打通）。
+ * 2026-11-21 R161 B10 规则行对称：来源行有「查资源」（→资源中心按 source 过滤）、
+ * 规则行只有「查连接」——补「查资源」动作与来源行对称。带参方式与来源行同一现状：
+ * goResourceLocatorFromSources(sourceId)（source=sourceId 深链，规则行的 sourceId
+ * 取规则所属来源——「这条规则属于哪个来源」在契约栏语境里就是当前选中来源）。
  */
-function SourcesRuleList({ rules, onLookup }: {
+function SourcesRuleList({ rules, sourceId, onLookup, onLookupResources }: {
   rules: ResourceSourceDescriptor['rules'];
+  /** 规则所属来源的 id（「查资源」按它过滤，与来源行同参）。 */
+  sourceId: string;
   onLookup: (keyword: string) => void;
+  onLookupResources: (sourceId: string) => void;
 }) {
   return (
     <ul className="sources-rule-list">
@@ -309,6 +325,14 @@ function SourcesRuleList({ rules, onLookup }: {
                 查连接
               </button>
             ) : null}
+            <button
+              type="button"
+              className="sources-lookup"
+              title={`在资源中心检索此来源的资源（按来源 ${sourceId} 过滤）`}
+              onClick={() => onLookupResources(sourceId)}
+            >
+              查资源
+            </button>
           </li>
         );
       })}
@@ -329,6 +353,17 @@ export default function SourcesPage() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [sources, setSources] = useState<ResourceSourceDescriptor[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /*
+   * 2026-11-21 R161 B1 深链消费（挂载懒初始化半圈）：/sources?source=<sourceId> 进页
+   * 预选该来源。来源目录是异步接口——初值只把参数**记下**，等列表回来再应用（下方
+   * effect，ref 守卫只消费一次：用户随后手动切来源不被深链拉回）。id 不在目录
+   * （错链/来源已下线）不误选：selected 的 useMemo 自然兜底首行，与「不报错」约定一致。
+   * 二次进入（KeepAlive 常驻页 hashchange 重读）由下方 usePageUrlParamSync 补吃。
+   */
+  const [deepLinkSourceId, setDeepLinkSourceId] = useState<string | null>(
+    () => parseSourcesSourceParam(window.location.search),
+  );
+  const deepLinkAppliedRef = useRef(false);
   /* 2026-11-21 波7 K5：读数带收起（六页读数带收起补齐的最后一块——此前本页是
      唯一漏网）。沿 ResourceLocatorPage 同款按钮形态与文案（useChromeCollapse +
      infra-readout-collapse 容器类），独立偏好键互不影响。 */
@@ -465,6 +500,36 @@ export default function SourcesPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // B1 挂载深链应用：目录回来后选中深链来源（只消费一次；id 不在目录则静默放弃）。
+  useEffect(() => {
+    if (deepLinkAppliedRef.current || !deepLinkSourceId || !sources.length) {
+      return;
+    }
+    deepLinkAppliedRef.current = true;
+    if (sources.some((item) => item.sourceId === deepLinkSourceId)) {
+      setSelectedId(deepLinkSourceId);
+    }
+  }, [deepLinkSourceId, sources]);
+
+  /*
+   * B1 二次进入半圈（usePageUrlParamSync）：壳是 hash 路由 + KeepAlive，本页常驻后
+   * 他页跳 `#/sources?source=x` 时本页不重挂载，挂载懒初始化不再执行——这里在
+   * hashchange 里重读认领键（SOURCES_URL_KEYS=['source']）补吃。本页无 URL 回写
+   * （选中状态不进 URL），refreshConsumed 返回值无调用点，不接。
+   */
+  usePageUrlParamSync({
+    keys: SOURCES_URL_KEYS,
+    routeHash: '#/sources',
+    apply: (params) => {
+      const sourceId = parseSourcesSourceParam(params.toString());
+      if (!sourceId) {
+        return;
+      }
+      setDeepLinkSourceId(sourceId);
+      setSelectedId(sourceId);
+    },
+  });
 
   const ordered = useMemo(
     () => [...sources].sort((a, b) => a.priority - b.priority || a.sourceId.localeCompare(b.sourceId)),
@@ -1145,16 +1210,31 @@ export default function SourcesPage() {
                 {selected.rules.length ? (
                   selected.rules.length >= RULE_COLLAPSE_THRESHOLD ? (
                     /* 2026-11-20：规则 ≥5 条默认收起为「N 条规则」摘要行（details/summary，
-                       与接入指引折叠同范式，无 JS 状态）；展开态不持久化——刷新回到收起默认。 */
-                    <details className="sources-rule-fold">
+                       与接入指引折叠同范式，无 JS 状态）；展开态不持久化——刷新回到收起默认。
+                       2026-11-21 B1 例外：深链命中的来源初始展开（open 是恒定布尔——用户
+                       手动收起后 React 属性 diff 无变化不回写 DOM，不会被弹回，安全）。 */
+                    <details
+                      className="sources-rule-fold"
+                      open={deepLinkSourceId === selected.sourceId}
+                    >
                       <summary className="sources-rule-fold-summary">
                         {selected.rules.length} 条规则
                         <em>（默认收起，展开查看全部）</em>
                       </summary>
-                      <SourcesRuleList rules={selected.rules} onLookup={lookupConnections} />
+                      <SourcesRuleList
+                        rules={selected.rules}
+                        sourceId={selected.sourceId}
+                        onLookup={lookupConnections}
+                        onLookupResources={lookupResources}
+                      />
                     </details>
                   ) : (
-                    <SourcesRuleList rules={selected.rules} onLookup={lookupConnections} />
+                    <SourcesRuleList
+                      rules={selected.rules}
+                      sourceId={selected.sourceId}
+                      onLookup={lookupConnections}
+                      onLookupResources={lookupResources}
+                    />
                   )
                 ) : (
                   <p className="sources-contract-note">该来源未声明额外命中条件：按匹配字段直接命中。</p>

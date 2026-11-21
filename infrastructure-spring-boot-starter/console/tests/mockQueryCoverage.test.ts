@@ -22,6 +22,9 @@ const IGNORED = {
   matchMode: '示例数据不区分模糊/前缀，面板默认 contains',
   // 它不是行筛选：影响的是「能不能导出」，不影响返回哪些行——拿它筛行会误伤
   exportFormats: '不是行筛选：影响导出能力，不影响返回哪些行',
+  // 2026-11-21 波8 B3：keyset 游标是深页性能优化（真实 PG 投影表的 OFFSET 线性退化），
+  // 预览站内存数据集没有深页可优化——mock 走 offset 语义即与无 cursor 等价
+  cursor: 'keyset 游标只影响取数方式（display_name > cursor），不影响返回哪些行的口径；预览站数据集小，offset 即等价',
 };
 
 /** 从 TS 接口体里取字段名（`  name?: T;` 这种）。接口可能带 `extends`，所以要找到名字后的第一个 `{`。 */

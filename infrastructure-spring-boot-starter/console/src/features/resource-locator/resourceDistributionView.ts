@@ -226,3 +226,133 @@ export function orphanSuspectTone(orphan: AdoptionAuditVO['orphanSuspects'][numb
 export function adoptionAuditAbsent(audit: AdoptionAuditVO | null | undefined): boolean {
   return audit === null || audit === undefined;
 }
+
+/* ══ 2026-11-21 波8 B3：聚合观测 + 对账 + 扩维的视图模型 ══ */
+
+/** 分片模式分布行（adoption-audit 观测；复用 memberHistogram 的横条渲染范式）。 */
+export interface ShardPatternBucket {
+  key: string;
+  label: string;
+  groupCount: number;
+  /** 占比（0..1，分母=全模式组数合计）。 */
+  share: number;
+  /** 横条宽度百分比（分母=最大模式组数，下限 2% 防零宽）。 */
+  barPercent: number;
+}
+
+/**
+ * shardPatternCounts 归一：非法行剔除（负计数）、'NONE' 译作「非分片」（裸枚举
+ * 不出裸码纪律）；缺席（undefined/null/空数组）→ null（诚实降级，渲染层隐藏）。
+ * 桶序按组数降序（同数按名升序稳定）——分布条的主读数就是规模。
+ */
+export function normalizeShardPatternCounts(
+  raw: AdoptionAuditVO['shardPatternCounts'],
+): ShardPatternBucket[] | null {
+  if (!raw || !raw.length) return null;
+  const SHARD_PATTERN_LABELS: Record<string, string> = {
+    NONE: '非分片',
+    HASH: '哈希分片',
+    RANGE: '范围分片',
+    LIST: '列表分片',
+    PHYSICAL_ONLY: '物理独立表',
+  };
+  const merged = new Map<string, ShardPatternBucket>();
+  for (const row of raw) {
+    const key = (row?.shardPattern ?? '').trim();
+    const groupCount = Number(row?.groupCount) || 0;
+    if (!key || groupCount < 0) continue;
+    const existing = merged.get(key);
+    if (existing) {
+      existing.groupCount += groupCount;
+      continue;
+    }
+    merged.set(key, {
+      key,
+      label: SHARD_PATTERN_LABELS[key] ?? key,
+      groupCount,
+      share: 0,
+      barPercent: 0,
+    });
+  }
+  const ordered = [...merged.values()].sort(
+    (left, right) => right.groupCount - left.groupCount || left.key.localeCompare(right.key));
+  if (!ordered.length) return null;
+  const total = ordered.reduce((sum, bucket) => sum + bucket.groupCount, 0);
+  const peak = ordered.reduce((max, bucket) => Math.max(max, bucket.groupCount), 0);
+  return ordered.map((bucket) => ({
+    ...bucket,
+    share: total > 0 ? bucket.groupCount / total : 0,
+    barPercent: bucket.groupCount > 0 && peak > 0
+      ? Math.min(100, Math.max(2, Math.round((bucket.groupCount / peak) * 100)))
+      : 0,
+  }));
+}
+
+/** 扫描计数对账行（catalog-stats 附；delta 非零标红是本观测的存在意义）。 */
+export interface SourceReconcileView {
+  sourceKey: string;
+  /** sourceKey 的 12 位短形式（人读锚点；完整 key 进 title）。 */
+  shortKey: string;
+  providerType: string;
+  environment: string;
+  scannedCount: number;
+  catalogActiveCount: number;
+  /** 差值 = 扫描计数 - 目录活跃计数（非零即不一致）。 */
+  delta: number;
+  /** delta 非零（渲染层标红 + 差异方向文案的判据）。 */
+  inconsistent: boolean;
+}
+
+/**
+ * sourceReconcile 归一：缺席（undefined/null）→ null（诚实降级）；负计数/空 key
+ * 行剔除。inconsistent=delta≠0——正数=扫描见过但目录已清（stale 失活滞后），
+ * 负数=目录里有扫描从未上报的行（多源收养/手工写入），两方向都是「要人看一眼」。
+ */
+export function normalizeSourceReconcile(
+  raw: CatalogStats['sourceReconcile'],
+): SourceReconcileView[] | null {
+  if (!raw) return null;
+  const rows: SourceReconcileView[] = [];
+  for (const row of raw) {
+    const sourceKey = (row?.sourceKey ?? '').trim();
+    if (!sourceKey) continue;
+    const scannedCount = Number(row?.scannedCount) || 0;
+    const catalogActiveCount = Number(row?.catalogActiveCount) || 0;
+    if (scannedCount < 0 || catalogActiveCount < 0) continue;
+    // delta 后端已算；旧后端/异常形态缺失时用三元组前两元就地重算（口径同服务层）
+    const parsedDelta = Number(row?.delta);
+    const delta = Number.isFinite(parsedDelta)
+      ? parsedDelta
+      : scannedCount - catalogActiveCount;
+    rows.push({
+      sourceKey,
+      shortKey: sourceKey.slice(0, 12),
+      providerType: (row?.providerType ?? '').trim() || '-',
+      environment: (row?.environment ?? '').trim() || '-',
+      scannedCount,
+      catalogActiveCount,
+      delta,
+      inconsistent: delta !== 0,
+    });
+  }
+  // 不一致的排前（这是对账要抓的信号），一致行按 key 稳定缀尾
+  return rows.sort((left, right) => Number(right.inconsistent) - Number(left.inconsistent)
+    || left.sourceKey.localeCompare(right.sourceKey));
+}
+
+/** provider 维计数行（catalog-stats 扩维；FacetCount 直转 + 同名合并）。 */
+export function providerCountViews(
+  raw: CatalogStats['providerCounts'],
+): Array<{ providerType: string; count: number }> | null {
+  if (!raw) return null;
+  const merged = new Map<string, number>();
+  for (const row of raw) {
+    const providerType = (row?.providerType ?? '').trim();
+    if (!providerType) continue;
+    merged.set(providerType, (merged.get(providerType) ?? 0) + (Number(row?.count) || 0));
+  }
+  return [...merged.entries()]
+    .map(([providerType, count]) => ({ providerType, count }))
+    .sort((left, right) => right.count - left.count
+      || left.providerType.localeCompare(right.providerType));
+}

@@ -31,8 +31,11 @@ const {
   matrixCellTone,
   memberHistogramAbsent,
   normalizeMemberHistogram,
+  normalizeShardPatternCounts,
+  normalizeSourceReconcile,
   orphanSuspectTone,
   pivotInstanceTypeMatrix,
+  providerCountViews,
 } = await import('../src/features/resource-locator/resourceDistributionView.ts');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -305,8 +308,10 @@ test('契约⑥：表结构表格视图接 panelCellTone 分层——主键 stro
   // 主键集合与预览同源推导（索引 primary 成员）
   assert.match(locatorPage, /const structurePrimaryKeyNames = new Set<string>\(\);/);
   assert.match(locatorPage, /structurePrimaryKeyNames\.has\(record\.name\) \? 'strong' : 'plain'/);
-  // 类型 muted + 长度 numeric 双档
-  assert.match(locatorPage, /panelCellStyle\('muted'\)\}>\{value \|\| '-'\}<\/Typography\.Text>/);
+  // 2026-11-21 波8 B3：类型本体升 typeTone 单源色卡（同类型跨页恒同色，A2 移交），
+  // muted 双档退役——「类型=身份」不再让位于次级文字档
+  assert.match(locatorPage, /\{\.\.\.typeTagProps\(value\)\}>\{value \|\| '-'\}<\/span>/);
+  assert.match(locatorPage, /panelCellStyle\('numeric'\)\}>\{`\(\$\{record\.length\}\)`\}/);
   assert.match(locatorPage, /panelCellStyle\('numeric'\)\}>\{`\(\$\{record\.length\}\)`\}/);
   // 占位/可空/备注走 panelCellTone 双判据
   assert.match(locatorPage, /panelCellTone\('可空', text\)/);
@@ -337,4 +342,63 @@ test('契约⑧：SourcesPage 读数带收起接 useChromeCollapse，新键登�
   ]) {
     assert.ok(prefsKeys.includes(key), `prefsKeys 未登记 ${key}`);
   }
+});
+
+
+/* ═══ 2026-11-21 波8 B3：聚合观测 + 对账 + 扩维纯函数 ═══ */
+
+test('波8·normalizeShardPatternCounts：缺席→null；NONE 译「非分片」；按组数降序+share/barPercent 归一', () => {
+  assert.equal(normalizeShardPatternCounts(undefined), null);
+  assert.equal(normalizeShardPatternCounts(null), null);
+  assert.equal(normalizeShardPatternCounts([]), null);
+  const buckets = normalizeShardPatternCounts([
+    { shardPattern: 'NONE', groupCount: 40 },
+    { shardPattern: 'HASH', groupCount: 10 },
+    { shardPattern: '', groupCount: 5 },
+    { shardPattern: 'RANGE', groupCount: -3 },
+  ])!;
+  assert.deepEqual(buckets.map((bucket) => bucket.key), ['NONE', 'HASH'], '空名/负计数行剔除，组数降序');
+  assert.equal(buckets[0].label, '非分片', 'NONE 译人话（裸枚举不出裸码）');
+  assert.equal(buckets[0].share, 0.8, 'share 分母=全模式组数合计');
+  assert.equal(buckets[0].barPercent, 100, 'barPercent 分母=最大组数');
+  assert.equal(buckets[1].barPercent, 25);
+  // 未知模式名原样保留（后端想说的东西不丢）
+  const unknown = normalizeShardPatternCounts([{ shardPattern: 'CUSTOM_X', groupCount: 1 }])!;
+  assert.equal(unknown[0].label, 'CUSTOM_X');
+});
+
+test('波8·normalizeSourceReconcile：缺席→null；delta 非零判 inconsistent；不一致排前；就地重算口径', () => {
+  assert.equal(normalizeSourceReconcile(undefined), null);
+  assert.equal(normalizeSourceReconcile(null), null);
+  const rows = normalizeSourceReconcile([
+    { sourceKey: 'a'.repeat(64), providerType: 'ALIYUN', environment: 'uat', scannedCount: 120, catalogActiveCount: 120, delta: 0 },
+    { sourceKey: 'b'.repeat(64), providerType: null, environment: null, scannedCount: 90, catalogActiveCount: 93, delta: -3 },
+    { sourceKey: '', scannedCount: 1, catalogActiveCount: 1, delta: 0 },
+    { sourceKey: 'c'.repeat(64), scannedCount: -5, catalogActiveCount: 1, delta: 0 },
+  ])!;
+  assert.equal(rows.length, 2, '空 key/负计数行剔除');
+  assert.equal(rows[0].shortKey, 'b'.repeat(12), '不一致来源排前（对账要抓的信号）');
+  assert.equal(rows[0].inconsistent, true);
+  assert.equal(rows[0].delta, -3, '后端 delta 直用');
+  assert.equal(rows[1].inconsistent, false);
+  // delta 缺失时用三元组前两元就地重算（旧后端契约兼容）
+  const recomputed = normalizeSourceReconcile([
+    { sourceKey: 'd'.repeat(64), providerType: 'NACOS', environment: 'dev', scannedCount: 10, catalogActiveCount: 12, delta: undefined as unknown as number },
+  ])!;
+  assert.equal(recomputed[0].delta, -2);
+  assert.equal(recomputed[0].providerType, 'NACOS');
+});
+
+test('波8·providerCountViews：缺席→null；计数降序+同数名字典序；空名行剔除', () => {
+  assert.equal(providerCountViews(undefined), null);
+  assert.equal(providerCountViews(null), null);
+  const rows = providerCountViews([
+    { providerType: 'NACOS', count: 7 },
+    { providerType: 'ALIYUN', count: 12 },
+    { providerType: '', count: 99 },
+    { providerType: 'ALIYUN', count: 12 },
+  ])!;
+  assert.deepEqual(rows.map((row) => row.providerType), ['ALIYUN', 'NACOS']);
+  assert.equal(rows[0].count, 24, '同名 provider 重复行合并计数（覆盖会静默丢组）');
+  assert.equal(rows.length, 2, '空 provider 名剔除');
 });

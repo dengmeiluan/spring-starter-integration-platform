@@ -190,13 +190,17 @@ export default function ConfigDiffDrawer({
             size="small"
             style={{ minWidth: 200 }}
             value={rightNamespaceId ?? undefined}
-            options={namespaceOptions}
+            options={namespaceOptions.map((opt) => ({ ...opt, title: opt.label }))}
             onChange={onPickRightNamespace}
             placeholder="选择要对比的命名空间"
             // 2026-11-20：目标环境下拉补 showSearch——与同抽屉「手动指定 Data ID」下拉
             // 同款：真实环境命名空间一多（qa/uat/prd/灰度…），只能滚动找没有输入快。
             showSearch
             optionFilterProp="label"
+            // R159-G2：弹层放宽到选项实际宽（K2F 范式，同上方手动指定 Data ID 下拉），
+            // option 补 title 供悬停看全长命名空间 ID——props 传入的 options 没带 title，
+            // 渲染处补齐而不是改 props 类型（调用方不止一处）。
+            popupMatchSelectWidth={false}
           />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             目标环境的 Data ID 由后端按「同名 → 去环境前后缀」自动配对

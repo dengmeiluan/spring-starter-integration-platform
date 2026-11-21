@@ -1,9 +1,22 @@
 package io.github.dengmeiluan.infra.core;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
+import io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow;
 import io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
+import io.github.dengmeiluan.infra.mcp.McpToolDefinition;
+import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
+import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
@@ -16,10 +29,13 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 统一搜索的查询侧编排（Task 8b）——命令面板一次输入拿到多类对象的分组结果。
@@ -39,16 +55,23 @@ import java.util.Set;
  * <p><b>白名单为空即短路，不触 SQL</b>：空集合会生成 {@code in ()} 的非法 SQL
  * （mapper 的非空契约），且「无权 → 空结果」本就是 fail-closed 的正确语义。</p>
  *
- * <p><b>RESOURCE 当前不在白名单内</b>，理由是行级授权缺口而非权限串，
- * 详见 {@code searchableObjectTypes} 的 javadoc。后果如实记录：命令面板暂时
- * 搜不到资源，RESOURCE 分区仍是只写不读。**这是刻意的取舍**——让它可读需要先给
- * 该分区补上与资源侧 {@code TrustedLocationExists} 等价的授权判据。</p>
+ * <p><b>RESOURCE 已放行（2026-11-21 波8 R166 B4），行级判据是放行的先决条件</b>：
+ * V19 给 doc 表 RESOURCE 行物化 {@code source_keys}（该逻辑组全部活跃位置的
+ * source_key 集），本类 {@link #resolveResourceAuthz} 按与资源主查询同一链路
+ * （allowedCatalogScope → 授权 source_key 集）预解析判据并随检索下推（SQL 侧数组
+ * 求交）。判据链缺席/解析失败/为空时 RESOURCE/SOURCE 从下推白名单移除
+ * （fail-closed 单组降级，其余分组照常）；判据是行级的，**单行丢弃而非组放行**——
+ * 三不变量全文见 {@code searchableObjectTypes} javadoc。</p>
  *
- * <h3>CONFIG 走活桥（2026-11-21 波7）</h3>
+ * <h3>CONFIG 走活桥（2026-11-21 波7）；SOURCE/MCP_TOOL/MCP_KEY 走活桥（波8 R166 B4）</h3>
  * <p>CONFIG 分区不进 doc 表（Lead 裁决：配置坐标在 Nacos 数据面实时存在、starter
  * 本地无配置持久化，物化投影链成本/一致性风险高；配置内容检索另有专职
  * search-content）。本类在 doc 查询之外，对持 {@code infra:config:view} 的调用者
  * 走 {@link #searchConfigObjects} 直查数据面，把命中的配置**坐标**并入 CONFIG 分组。</p>
+ * <p>波8 扩列沿用同一裁决三次：SOURCE（源注册表小表且行级可见性与调用者授权强绑定，
+ * {@link #searchSourceObjects}）、MCP_TOOL（进程内工具册，{@link #searchMcpObjects}）、
+ * MCP_KEY（台账在宿主主库，跨数据源物化=触发点+漂移面）——都不写 doc 表，权限门
+ * 分别是 resource-locator:view（行级再收窄）与 infra:mcp:overview。</p>
  *
  * <p><b>不加 {@code @Transactional}</b>：单次只读。本模块 PG 数据源与宿主
  * {@code @Primary} MySQL 事务管理器不同源（{@code InfrastructureConnectionSnapshotStoreImpl}
@@ -73,6 +96,32 @@ public class InfrastructureUnifiedSearchQueryService {
     /** 活桥总预算（毫秒）：跨命名空间遍历的软时限，见 {@link #searchConfigObjects} 的成本模型。 */
     private static final long CONFIG_BRIDGE_BUDGET_MS = 800L;
 
+    /**
+     * RESOURCE/SOURCE 行级判据的三件套（2026-11-21 波8 R166 B4，可缺注入——判据链
+     * 任一件缺席即 fail-closed 丢弃相关分组，理由逐件写死在
+     * {@link #resolveResourceAuthz} 的注释里）。
+     */
+    private InfrastructureResourcePolicy resourcePolicy;
+    private InfrastructureResourceCatalogMapper catalogMapper;
+    private InfrastructureCatalogRuntime catalogRuntime;
+
+    /**
+     * MCP_TOOL 活桥（可缺）：MCP 未启用的部署是合法形态，缺席即 MCP_TOOL 组静默空。
+     * 工具册是进程内静态注册表（无 IO），活桥比物化便宜且永远新鲜——CONFIG 活桥
+     * 裁决的同款理由。
+     */
+    private McpToolRegistry mcpToolRegistry;
+
+    /**
+     * MCP_KEY 活桥（可缺）：key 台账在宿主主库（infra_mcp_key，JdbcMcpKeyStore 类注释
+     * ——刻意不进 starter 的 PG 迁移链），跨数据源物化进 doc 表 = 引入触发点与漂移面，
+     * 而 key 的增删恰是高频管理动作。CONFIG 活桥裁决的同款理由，且更硬。
+     */
+    private McpKeyService mcpKeyService;
+
+    /** source_key 形状（与 InfrastructureResourceLocatorServiceImpl.LOCATOR_SOURCE_KEY 同一判据：sha256 hex 64）。 */
+    private static final Pattern SOURCE_KEY_SHAPE = Pattern.compile("^[0-9a-f]{64}$");
+
     public InfrastructureUnifiedSearchQueryService(
             InfrastructureUnifiedSearchDocMapper docMapper,
             InfrastructureSecurityContext securityContext) {
@@ -90,6 +139,24 @@ public class InfrastructureUnifiedSearchQueryService {
     @Autowired(required = false)
     public void setConfigCenterService(InfrastructureConfigCenterService configCenterService) {
         this.configCenterService = configCenterService;
+    }
+
+    /** RESOURCE/SOURCE 行级判据链注入（可缺，理由见字段注释——判例同 configCenterService）。 */
+    @Autowired(required = false)
+    public void setResourceAuthzDeps(
+            InfrastructureResourcePolicy resourcePolicy,
+            InfrastructureResourceCatalogMapper catalogMapper,
+            InfrastructureCatalogRuntime catalogRuntime) {
+        this.resourcePolicy = resourcePolicy;
+        this.catalogMapper = catalogMapper;
+        this.catalogRuntime = catalogRuntime;
+    }
+
+    /** MCP 活桥注入（可缺，理由见字段注释）。 */
+    @Autowired(required = false)
+    public void setMcpBridges(McpToolRegistry mcpToolRegistry, McpKeyService mcpKeyService) {
+        this.mcpToolRegistry = mcpToolRegistry;
+        this.mcpKeyService = mcpKeyService;
     }
 
     /**
@@ -113,17 +180,42 @@ public class InfrastructureUnifiedSearchQueryService {
             return Collections.emptyList();
         }
         int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
+        // RESOURCE/SOURCE 行级判据（2026-11-21 波8 R166 B4）：与资源主查询同一链路
+        // （allowedCatalogScope → 授权 source_key 集）预解析。判据解析失败/为空时
+        // RESOURCE 从下推白名单移除（fail-closed 降级为该组不可见，其余分组照常），
+        // SOURCE 活桥同理拿到空集即空组——**单行级丢弃而非组放行**：判据是行级的，
+        // 一行判据失败只丢那一行，组级全放/全禁都会把「部分来源可见」的用户推向
+        // 两个错极端之一（判例全文见 searchableObjectTypes javadoc 与 mapper XML 注释）。
+        List<String> authzSourceKeys = resolveResourceAuthz(permissions, objectTypes);
+        List<String> pushdownTypes = new ArrayList<String>(objectTypes);
+        if (authzSourceKeys == null) {
+            // 判据链缺席：RESOURCE（doc 行数组求交）与 SOURCE（活桥 IN 过滤）同源同弃——
+            // 留在下推列表里只会在 SQL 里拼进被 fail-closed 谓词全数丢弃的类型，
+            // 白占 in (...) 名额还误导排障读日志的人。
+            pushdownTypes.remove("RESOURCE");
+            pushdownTypes.remove("SOURCE");
+        }
+        if (pushdownTypes.isEmpty()) {
+            return Collections.emptyList();
+        }
         List<InfrastructureUnifiedSearchDoc> docs = docMapper.search(
                 normalized,
                 InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
-                objectTypes,
-                clamped);
+                pushdownTypes,
+                clamped,
+                authzSourceKeys);
         List<InfrastructureUnifiedSearchVO> vos = toVos(docs);
-        if (objectTypes.contains("CONFIG")) {
+        if (pushdownTypes.contains("CONFIG")) {
             // 活桥结果并入后统一分组：GROUP_ORDER 里 CONFIG 紧跟 CONNECTION，
             // groupByObjectType 自会把它放进正确的桶。doc 侧与活桥侧各自持 limit 预算
             // （doc 侧是 SQL LIMIT 的全局预算，活桥侧独立），两组分开渲染，互不挤占。
             vos.addAll(searchConfigObjects(normalized, permissions, clamped));
+        }
+        if (pushdownTypes.contains("SOURCE")) {
+            vos.addAll(searchSourceObjects(normalized, authzSourceKeys, clamped));
+        }
+        if (pushdownTypes.contains("MCP_TOOL") || pushdownTypes.contains("MCP_KEY")) {
+            vos.addAll(searchMcpObjects(normalized, user, clamped));
         }
         return toGroups(InfrastructureUnifiedSearchService.groupByObjectType(vos));
     }
@@ -250,6 +342,292 @@ public class InfrastructureUnifiedSearchQueryService {
             }
         }
         return Collections.unmodifiableList(hits);
+    }
+
+    /**
+     * RESOURCE/SOURCE 行级判据预解析（2026-11-21 波8 R166 B4）——与资源主查询
+     * {@code InfrastructureResourceLocatorServiceImpl#search} 的链路**逐件同源**：
+     * 权限串 → {@code InfrastructureAccessScope}（view/config 两位）→
+     * {@code allowedCatalogScope(SEARCH, 全类型)}（含 prod 位置对只 view 用户的
+     * SCOPE_FORBIDDEN 收窄，与资源检索同判）→ {@code selectAuthorizedSourceKeys}
+     * （V7 源注册表毫秒级预解析）。统一搜索不另造第二套授权语义，照抄这一条。
+     *
+     * <p><b>返回值三态</b>：null=判据链不可用（依赖缺席/解析异常/无授权位置），
+     * 调用侧据此把 RESOURCE 从下推白名单移除（fail-closed，组不出现）；
+     * 非空=授权 source_key 集，随检索下推（RESOURCE 行数组求交、SOURCE 活桥 IN）。
+     * **降级只影响 RESOURCE/SOURCE 两组**，doc 侧 CONNECTION/PLATFORM_LINK 照常
+     * ——那是连接域的既有语义，不该被资源域判据链的故障连坐。</p>
+     */
+    private List<String> resolveResourceAuthz(
+            Set<String> permissions, List<String> objectTypes) {
+        if (!objectTypes.contains("RESOURCE") && !objectTypes.contains("SOURCE")) {
+            return null;
+        }
+        if (resourcePolicy == null || catalogMapper == null || catalogRuntime == null) {
+            // 判据链不完整（切片装配/测试替身）：不带判据就不放行——mapper 侧对 null
+            // 的语义是 RESOURCE/SOURCE 行整段丢弃，这正是我们要的 fail-closed 形态。
+            log.warn("[UnifiedSearch] RESOURCE/SOURCE 行级判据链未装配（policy/mapper/runtime 任一缺席），"
+                    + "本次该两组按 fail-closed 降级");
+            return null;
+        }
+        try {
+            boolean configAllowed = permissions != null
+                    && permissions.contains("infra:resource-locator:config");
+            List<InfrastructureAllowedLocation> allowed = resourcePolicy.allowedCatalogScope(
+                    new InfrastructureAccessScope(true, configAllowed),
+                    InfrastructureCatalogAction.SEARCH,
+                    EnumSet.allOf(InfrastructureResourceType.class));
+            if (allowed == null || allowed.isEmpty()) {
+                return null;
+            }
+            InfrastructureCatalogOrigin origin = catalogRuntime.origin();
+            List<String> keys = catalogMapper.selectAuthorizedSourceKeys(origin, allowed);
+            if (keys == null || keys.isEmpty()) {
+                return null;
+            }
+            List<String> safe = new ArrayList<String>(keys.size());
+            for (String key : keys) {
+                String trimmed = key == null ? null : key.trim();
+                if (trimmed != null && SOURCE_KEY_SHAPE.matcher(trimmed).matches()) {
+                    safe.add(trimmed);
+                }
+            }
+            return safe.isEmpty() ? null : Collections.unmodifiableList(safe);
+        } catch (RuntimeException ex) {
+            // 目录被禁用（requireCatalogEnabled 抛出）或解析链任何一步失败：判据缺席
+            // 即不可见。整组降级而非整次搜索 500——命令面板还有连接/配置等其它分组。
+            log.warn("[UnifiedSearch] RESOURCE/SOURCE 行级判据解析失败，本次该两组按 fail-closed 降级 ex={}: {}",
+                    ex.getClass().getName(), ex.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * SOURCE 活桥（2026-11-21 波8 R166 B4）：来源（接入与规则页的数据面）不进 doc 表
+     * ——来源坐标在源注册表里实时存在且行数是小表（数百行），行级可见性又与调用者
+     * 授权强绑定（/sources 端点本就按授权 source_key 集收窄），物化投影只会引入
+     * 「注册表已变、投影未刷」的漂移面。判例与 CONFIG 活桥同款（Lead 裁决原文见
+     * 类注释），实现改为查 starter 自己的源注册表。
+     *
+     * <ul>
+     *   <li>命中 = 标识串（label/alias/dataId/namespace/instanceId/product/env/provider/
+     *       sourceKey）含 keyword 子串，大小写不敏感——来源定位的输入习惯是敲
+     *       别名/配置名片段，与 /sources 页检索同语义，不切 token；</li>
+     *   <li>title=人读 label（product · env · alias，与
+     *       InfrastructureResourceLocatorServiceImpl#sourceLabel 同口径的轻量复刻）、
+     *       subtitle=provider · env、objectKey=source_key（前端 /sources?source= 深链
+     *       的接收端形状校验恰好覆盖 64 位 hex）、objectType=SOURCE；</li>
+     *   <li>authzSourceKeys null/空 = 判据缺席，返回空组（fail-closed，不放大可见性）；
+     *       行级收窄与 /sources 端点同一道判据（授权集即过滤器）。</li>
+     * </ul>
+     */
+    public List<InfrastructureUnifiedSearchVO> searchSourceObjects(
+            String keyword, List<String> authzSourceKeys, int limit) {
+        String normalized = InfrastructureUnifiedSearchService.normalizeKeyword(keyword);
+        if (normalized.isEmpty() || authzSourceKeys == null || authzSourceKeys.isEmpty()) {
+            return Collections.emptyList();
+        }
+        if (catalogMapper == null || catalogRuntime == null) {
+            return Collections.emptyList();
+        }
+        int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
+        List<InfrastructureSourceRegistryRow> rows;
+        try {
+            rows = catalogMapper.selectSourceRegistryRows(
+                    catalogRuntime.origin(), authzSourceKeys);
+        } catch (RuntimeException ex) {
+            // 活桥是加分项：注册表读失败只让 SOURCE 组本次缺席，不炸 doc 侧其它分组
+            log.warn("[UnifiedSearch] 来源活桥读注册表失败 ex={}: {}",
+                    ex.getClass().getName(), ex.getMessage());
+            return Collections.emptyList();
+        }
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String needle = normalized.toLowerCase(Locale.ROOT);
+        Map<String, List<InfrastructureSourceRegistryRow>> bySource = new LinkedHashMap<String, List<InfrastructureSourceRegistryRow>>();
+        for (InfrastructureSourceRegistryRow row : rows) {
+            if (row == null || row.getSourceKey() == null) {
+                continue;
+            }
+            List<InfrastructureSourceRegistryRow> bucket = bySource.get(row.getSourceKey());
+            if (bucket == null) {
+                bucket = new ArrayList<InfrastructureSourceRegistryRow>();
+                bySource.put(row.getSourceKey(), bucket);
+            }
+            bucket.add(row);
+        }
+        List<InfrastructureUnifiedSearchVO> hits = new ArrayList<InfrastructureUnifiedSearchVO>();
+        for (Map.Entry<String, List<InfrastructureSourceRegistryRow>> entry : bySource.entrySet()) {
+            if (hits.size() >= clamped) {
+                break;
+            }
+            List<InfrastructureSourceRegistryRow> bucket = entry.getValue();
+            String label = sourceLabelOf(entry.getKey(), bucket);
+            String haystack = sourceHaystack(entry.getKey(), bucket);
+            if (!haystack.toLowerCase(Locale.ROOT).contains(needle)) {
+                continue;
+            }
+            InfrastructureSourceRegistryRow head = bucket.get(0);
+            InfrastructureUnifiedSearchVO vo = new InfrastructureUnifiedSearchVO();
+            vo.setObjectType("SOURCE");
+            vo.setObjectKey(entry.getKey());
+            vo.setTitle(label);
+            vo.setSubtitle(joinNonBlank(" · ",
+                    head.getProviderType() == null ? null : head.getProviderType().name(),
+                    head.getEnvironment()));
+            vo.setEnvironment(head.getEnvironment());
+            vo.setProductType(head.getProductType() == null ? null : head.getProductType().name());
+            hits.add(vo);
+        }
+        return Collections.unmodifiableList(hits);
+    }
+
+    /**
+     * MCP 活桥（2026-11-21 波8 R166 B4）：MCP_TOOL（进程内工具册）+ MCP_KEY（宿主库
+     * key 台账）。两桥都以 {@code infra:mcp:overview} 为门（与 McpAdminController 的
+     * OVERVIEW_PERMISSION 同串）——权限判定收敛在方法内部，REST 入口与未来的直调
+     * 入口同一份字节（searchConfigObjects 同款纪律）。台账可见性与 /keys 端点同判：
+     * manage-all 见全部、其余只见本人（McpKeyService.Caller 承载）。
+     */
+    public List<InfrastructureUnifiedSearchVO> searchMcpObjects(
+            String keyword, InfraUser user, int limit) {
+        String normalized = InfrastructureUnifiedSearchService.normalizeKeyword(keyword);
+        if (normalized.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> permissions = user == null ? null : user.getPermissions();
+        if (permissions == null || !permissions.contains(
+                InfrastructureUnifiedSearchService.PERMISSION_MCP_OVERVIEW)) {
+            // fail-closed：无 MCP 管理权不进任何 MCP 数据面（与 searchableObjectTypes
+            // 同一判定，直调入口也过这道门）
+            return Collections.emptyList();
+        }
+        int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
+        String needle = normalized.toLowerCase(Locale.ROOT);
+        List<InfrastructureUnifiedSearchVO> hits = new ArrayList<InfrastructureUnifiedSearchVO>();
+        if (mcpToolRegistry != null) {
+            for (McpToolDefinition definition : mcpToolRegistry.listDefinitions()) {
+                if (hits.size() >= clamped) {
+                    break;
+                }
+                if (definition == null || definition.getName() == null
+                        || !definition.getName().toLowerCase(Locale.ROOT).contains(needle)) {
+                    continue;
+                }
+                InfrastructureUnifiedSearchVO vo = new InfrastructureUnifiedSearchVO();
+                vo.setObjectType("MCP_TOOL");
+                // objectKey=工具名：前端 /mcp?mcp-tool= 深链按名定位（consumeMcpDeepLink
+                // 的 setSelectedTool 就是吃名字）
+                vo.setObjectKey(definition.getName());
+                vo.setTitle(definition.getName());
+                vo.setSubtitle(definition.getActions() == null ? null
+                        : definition.getActions().size() + " 个动作");
+                hits.add(vo);
+            }
+        }
+        if (mcpKeyService != null && user != null && hits.size() < clamped) {
+            List<McpKeyRecord> visible;
+            try {
+                visible = mcpKeyService.list(
+                        new McpKeyService.Caller(user.getUsername(), permissions));
+            } catch (RuntimeException ex) {
+                log.warn("[UnifiedSearch] MCP key 活桥读台账失败 ex={}: {}",
+                        ex.getClass().getName(), ex.getMessage());
+                visible = Collections.emptyList();
+            }
+            for (McpKeyRecord record : visible) {
+                if (hits.size() >= clamped) {
+                    break;
+                }
+                if (record == null || record.getId() == null) {
+                    continue;
+                }
+                String name = record.getName() == null || record.getName().isEmpty()
+                        ? record.getId() : record.getName();
+                String owner = record.getOwner() == null ? "" : record.getOwner();
+                if (!name.toLowerCase(Locale.ROOT).contains(needle)
+                        && !owner.toLowerCase(Locale.ROOT).contains(needle)
+                        && !record.getId().toLowerCase(Locale.ROOT).contains(needle)) {
+                    continue;
+                }
+                InfrastructureUnifiedSearchVO vo = new InfrastructureUnifiedSearchVO();
+                vo.setObjectType("MCP_KEY");
+                // objectKey=key id：前端 /mcp?mcp-key= 深链按 id 定位（台账守卫吃 id）
+                vo.setObjectKey(record.getId());
+                vo.setTitle(name);
+                vo.setSubtitle(owner.isEmpty() ? "MCP 密钥" : owner + " · MCP 密钥");
+                hits.add(vo);
+            }
+        }
+        return Collections.unmodifiableList(hits);
+    }
+
+    /**
+     * 来源人读 label：与 InfrastructureResourceLocatorServiceImpl#sourceLabel 同口径的
+     * 轻量复刻（product · env · alias，全空回 source_key 截断形）——不 import 那个
+     * 类的私有方法，判据漂移由两侧同名注释互相锚定。
+     */
+    private static String sourceLabelOf(
+            String sourceKey, List<InfrastructureSourceRegistryRow> rows) {
+        StringBuilder label = new StringBuilder();
+        InfrastructureSourceRegistryRow head = rows.get(0);
+        if (head.getProductType() != null) {
+            label.append(head.getProductType().name());
+        }
+        if (head.getEnvironment() != null) {
+            label.append(label.length() > 0 ? " · " : "").append(head.getEnvironment());
+        }
+        if (head.getRegistrationAlias() != null
+                && !head.getRegistrationAlias().trim().isEmpty()) {
+            label.append(label.length() > 0 ? " · " : "")
+                    .append(head.getRegistrationAlias().trim());
+        }
+        if (label.length() > 0) {
+            return label.toString();
+        }
+        return sourceKey.length() > 12 ? sourceKey.substring(0, 8) + "…" : sourceKey;
+    }
+
+    /** 来源检索正文：全部标识串拼一锅（含跨行资源类型），命中判子串。 */
+    private static String sourceHaystack(
+            String sourceKey, List<InfrastructureSourceRegistryRow> rows) {
+        StringBuilder haystack = new StringBuilder(sourceKey);
+        for (InfrastructureSourceRegistryRow row : rows) {
+            appendWithSpace(haystack, row.getRegistrationAlias());
+            appendWithSpace(haystack, row.getProviderType() == null
+                    ? null : row.getProviderType().name());
+            appendWithSpace(haystack, row.getEnvironment());
+            appendWithSpace(haystack, row.getProductType() == null
+                    ? null : row.getProductType().name());
+            appendWithSpace(haystack, row.getInstanceId());
+            appendWithSpace(haystack, row.getNamespaceId());
+            appendWithSpace(haystack, row.getNamespaceName());
+            appendWithSpace(haystack, row.getConfigGroup());
+            appendWithSpace(haystack, row.getDataId());
+            appendWithSpace(haystack, row.getResourceType() == null
+                    ? null : row.getResourceType().name());
+        }
+        return haystack.toString();
+    }
+
+    private static void appendWithSpace(StringBuilder sb, String value) {
+        if (value != null && !value.isEmpty()) {
+            sb.append(' ').append(value);
+        }
+    }
+
+    private static String joinNonBlank(String separator, String... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (part != null && !part.isEmpty()) {
+                if (sb.length() > 0) {
+                    sb.append(separator);
+                }
+                sb.append(part);
+            }
+        }
+        return sb.length() == 0 ? null : sb.toString();
     }
 
     /**

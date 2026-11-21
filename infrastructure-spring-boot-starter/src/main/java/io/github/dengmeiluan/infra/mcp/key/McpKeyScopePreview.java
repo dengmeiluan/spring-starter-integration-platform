@@ -63,14 +63,21 @@ public final class McpKeyScopePreview {
 
     /**
      * 跑沙盘（入参须已过签发链同一组校验——本方法只做模拟，不再校验）。
+     *
+     * <p>2026-11-21 波8：scopeOverrides 参与沙盘——样例连接带确定坐标
+     * （productType=MYSQL / environment=qa / connectionId=sample-conn），match 命中它时
+     * connectionAfter 即按「基线 ∩ override」收窄后的口径呈现（所见即所得）；
+     * 不命中时对照仍是基线口径，notes 如实说明 override 只影响命中行。
      */
     static McpKeyScopePreview simulate(McpCredentialScope scope,
-                                       List<String> fieldAllowlist, List<String> namespaces) {
+                                       List<String> fieldAllowlist, List<String> namespaces,
+                                       List<Map<String, Object>> scopeOverrides) {
         Set<String> allowlist = fieldAllowlist == null || fieldAllowlist.isEmpty()
                 ? null : new LinkedHashSet<String>(fieldAllowlist);
         McpCredentialPolicy policy = new McpCredentialPolicy(scope, allowlist,
                 namespaces == null || namespaces.isEmpty() ? null
-                        : new LinkedHashSet<String>(namespaces));
+                        : new LinkedHashSet<String>(namespaces),
+                scopeOverrides, System.currentTimeMillis());
 
         InfrastructureConnectionVO before = sampleConnection();
         InfrastructureConnectionVO after = policy.applyTo(before);
@@ -94,6 +101,12 @@ public final class McpKeyScopePreview {
         }
         if (scope != McpCredentialScope.FULL) {
             notes.add("受限档清空 allowedRevealFields/allowedCopyFormats：受限 key 不得揭示密码");
+        }
+        if (policy.getScopeOverrideCount() > 0) {
+            notes.add("scopeOverrides " + policy.getScopeOverrideCount() + " 条：命中 match 的连接行"
+                    + "按「基线 ∩ override」更窄口径（只收不放，override 不能比基线宽；"
+                    + "expiresAt 已过的条目自动失效回基线）。样例连接坐标是 productType=MYSQL / "
+                    + "environment=qa / connectionId=sample-conn——match 命中它时，上方对照即收窄后口径");
         }
         return new McpKeyScopePreview(policy, before, after, maskedConfig, verdicts, notes);
     }
@@ -163,6 +176,9 @@ public final class McpKeyScopePreview {
                 ? new ArrayList<String>() : new ArrayList<String>(policy.getFieldAllowlist()));
         body.put("namespaces", policy.getNamespaces() == null
                 ? new ArrayList<String>() : new ArrayList<String>(policy.getNamespaces()));
+        // 覆盖条目计数回显（2026-11-21 波8）：条目明细在签发表单里，这里给试算面板
+        // 一个「本组合带几条覆盖」的读数；0 = 无覆盖（不渲染是前端的事，数据侧如实给数）
+        body.put("scopeOverrideCount", Integer.valueOf(policy.getScopeOverrideCount()));
         body.put("connectionBefore", view(connectionBefore));
         body.put("connectionAfter", view(connectionAfter));
         body.put("configBefore", CONFIG_FIXTURE);

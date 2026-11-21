@@ -29,6 +29,8 @@ import { useAuthStore } from '../store/auth';
 import { copyWithManualFallback } from '../utils/manualCopy';
 // 2026-11-19：读数带可收起——与连接页/服务配置页同一个 hook、各记各的偏好键。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+// B4：KeepAlive 二次进入的 ?q= 深链重读（另三页 usePageUrlParamSync 同款接线）
+import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
 import PlatformLinkEditModal from './PlatformLinkEditModal';
 import { filterPlatformLinks, groupPlatformLinks, platformLinkErrorText } from './platformLinksView';
@@ -96,6 +98,38 @@ export default function PlatformLinksPage() {
     });
   };
 
+  /* ── R159-P1：分组标签列宽拖拽 + 记忆（cc 左树 railWidth 同款范式）──────────
+     148px 死宽装不下长组名（如「数据同步中间件组」）；宽度走 CSS 变量
+     --platform-links-group-col（见 platform-links.css），96..320 钳制防拖丢。 */
+  const GROUP_COL_DEFAULT = 148;
+  const [groupColWidth, setGroupColWidth] = useState<number>(() => {
+    try {
+      const raw = Number(window.localStorage.getItem('infra.platform-links.groupColWidth.v1'));
+      return Number.isFinite(raw) && raw >= 96 && raw <= 320 ? Math.round(raw) : GROUP_COL_DEFAULT;
+    } catch {
+      return GROUP_COL_DEFAULT;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('infra.platform-links.groupColWidth.v1', String(groupColWidth));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [groupColWidth]);
+  const startGroupColResize = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = groupColWidth;
+    const onMove = (move: MouseEvent) => {
+      setGroupColWidth(Math.min(320, Math.max(96, Math.round(startWidth + (move.clientX - startX)))));
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, [groupColWidth]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError('');
@@ -115,6 +149,19 @@ export default function PlatformLinksPage() {
     load();
   }, [load]);
 
+  /* B4：KeepAlive 二次进入的 ?q= 深链重读。keyword 此前只在挂载时懒初始化读一次
+     URL（上方 useState 初值函数）——壳是 hash 路由 + KeepAlive，切走再切回不重挂载，
+     他页跳回携带的 ?q= 全部被静默吞掉。接线与另三页同款（usePageUrlParamSync），
+     防自覆盖依赖下方回写 effect 走 replaceState 不派发事件。声明在回写 effect
+     之前：其依赖数组要引用 refreshConsumed（先声明才不触发 TDZ）。 */
+  const refreshConsumed = usePageUrlParamSync({
+    keys: ['q'],
+    routeHash: '#/platform-links',
+    apply: (params) => {
+      setKeyword(params.get('q') || '');
+    },
+  });
+
   // 关键词回写 URL（replaceState 无历史条目；shim 包装保 hash），刷新/分享不丢
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -126,7 +173,10 @@ export default function PlatformLinksPage() {
     }
     const qs = params.toString();
     window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
-  }, [keyword]);
+    // B4 consumed 对齐：回写走 replaceState 不派发事件，hook 感知不到词已变——
+    // 末尾显式对齐，否则页内改词后他页跳回携同词深链会被同值守卫静默吞掉。
+    refreshConsumed();
+  }, [keyword, refreshConsumed]);
 
   const groups = useMemo(
     () => groupPlatformLinks(filterPlatformLinks(links, keyword)),
@@ -465,7 +515,42 @@ export default function PlatformLinksPage() {
         </Typography.Text>
       ) : null}
 
-      {!loadError && groups.map((group) => {
+      {!loadError && groups.length > 0 ? (
+        /* R159-P1：分组列表统一容器——CSS 变量（标签列宽）与拖拽手柄的落点；
+           手柄跨全部组高（top/bottom 拉满），拖一次改所有分组的标签列。 */
+        <div
+          className="platform-links-groups"
+          style={{ '--platform-links-group-col': `${groupColWidth}px` } as React.CSSProperties}
+        >
+        {/*
+          R159-P1 手柄（cc 左树 rail-handle 判例 + 键盘调宽）：←/→ ±8、Shift ±24、
+          Home 复位（与双击同语义），钳制与鼠标拖拽同界。
+        */}
+        <div
+          className="platform-links-group-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调整分组标签列宽度，双击恢复默认"
+          title="拖拽调整分组标签列宽度；双击恢复 148px"
+          tabIndex={0}
+          aria-valuemin={96}
+          aria-valuemax={320}
+          aria-valuenow={groupColWidth}
+          onMouseDown={startGroupColResize}
+          onDoubleClick={() => setGroupColWidth(GROUP_COL_DEFAULT)}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? 24 : 8;
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              const delta = event.key === 'ArrowLeft' ? -step : step;
+              setGroupColWidth(Math.min(320, Math.max(96, groupColWidth + delta)));
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              setGroupColWidth(GROUP_COL_DEFAULT);
+            }
+          }}
+        />
+        {groups.map((group) => {
         // 2026-11-19：分组三件套——批次（每组默认 12 条）、折叠头（分组 >4 个时）、
         // 「显示更多」出口。折叠默认展开；收起时条目整块不渲染（不是视觉隐藏）。
         const foldable = groups.length > GROUP_FOLD_THRESHOLD;
@@ -479,7 +564,8 @@ export default function PlatformLinksPage() {
                 包一层 group-head 是为了给折叠头按钮一个不占条目列的落点（标题仍在
                 148px 标签列，样式选择器已同步改到 .platform-link-group-head 下）。 */}
             <div className="platform-link-group-head">
-              <Typography.Title level={2}>
+              {/* R159-P1：组名挂 title——标签列拖到多宽都可能被长组名截断，悬停看全名 */}
+              <Typography.Title level={2} title={group.group || '未分组'}>
                 {group.group || '未分组'} <Typography.Text type="secondary">×{group.items.length}</Typography.Text>
               </Typography.Title>
               {foldable ? (
@@ -530,6 +616,8 @@ export default function PlatformLinksPage() {
           </section>
         );
       })}
+        </div>
+      ) : null}
 
       <PlatformLinkEditModal
         open={modalOpen}

@@ -37,16 +37,56 @@
   gap: 16px;
   flex-wrap: wrap;
 }
-/* 目录式分组：组名占左列（148px 固定标签列），条目行在右列——
-   分组是索引轴，不是一个「标题 + 卡片栅格」。 */
+/* 目录式分组：组名占左列（148px 起步的标签列），条目行在右列——
+   分组是索引轴，不是一个「标题 + 卡片栅格」。
+   R159-P1：标签列死宽 148px 变量化（--platform-links-group-col，由页面拖拽手柄
+   写入，长组名如「数据同步中间件组」此前只能被截断），变量挂分组容器。 */
 .platform-link-group {
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr);
+  grid-template-columns: var(--platform-links-group-col, 148px) minmax(0, 1fr);
   column-gap: 16px;
   align-items: start;
   /* 扁平语言 v2（2026-11-17）：分组间不再靠上缘发丝线划分，靠留白——间距令牌
      --infra-space-3（12px）替代原来那条 border-top（见 .platform-links-grid）。 */
   margin-top: var(--infra-space-3);
+}
+/* R159-P1：分组列表容器（手柄定位锚）+ 标签列右缘拖宽手柄——配方照抄
+   config-center.css 的 .cc-col-handle（cc 左树拖宽判例）：14px 热区、
+   ::before 2px 中线（常态分隔暗示，hover 品牌色）。绝对定位放在 gap 中心
+   （列宽 + gap/2 - 热区半宽），top/bottom 拉满容器即跨全部分组。 */
+.platform-links-groups {
+  position: relative;
+  /* 标签列宽默认值声明点（var() 守卫要求，cc 左树 --cc-col-w-* 同判例）：页面
+     inline style 写入的同名变量在本元素上优先级更高，拖拽值恒盖过这里的 148px。 */
+  --platform-links-group-col: 148px;
+}
+.platform-links-group-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--platform-links-group-col, 148px) + 1px);
+  width: 14px;
+  cursor: col-resize;
+  z-index: 1;
+}
+.platform-links-group-handle::before {
+  content: '';
+  display: block;
+  width: 2px;
+  height: 100%;
+  margin: 0 auto;
+  background: var(--qh-border-secondary);
+  transition: background var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.platform-links-group-handle:hover {
+  background: var(--qh-border);
+}
+.platform-links-group-handle:hover::before {
+  background: var(--qh-primary);
+}
+.platform-links-group-handle:focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -2px;
 }
 /* 2026-11-19：标题外面多包一层 group-head（折叠头按钮落点），选择器跟一步 */ .platform-link-group-head > .ant-typography {
   margin: 12px 0 0;

@@ -186,6 +186,49 @@ test('亮暗两套色板键集同构——少一个键在运行期也要红', ()
   assert.deepEqual(dark, light, '暗色色板缺键或多键：「同一组语义名映射两套色板」被破坏');
 });
 
+test('类型色卡四对 token 亮暗成对，且逐字同源于五个现成语义（R160 不新造色相）', () => {
+  // 2026-11-21 R160 视觉分层：类型=身份（string/int/date/bool 同类型跨页恒同色），
+  // 消费链 = typeTone()（档位单源）→ .infra-type-tag[data-tone]（CSS 单源）→
+  // --infra-type-*（色值单源）。本守卫钉色值层的两条红线：
+  //   ① 四对 token 亮暗两侧都必须存在（少一侧 = 暗色下悬空回退）；
+  //   ② 取值必须与源语义（code-string/warning 族 + 分类三族）逐字相同——
+  //      「不新造色相」不是口号，是防两处值漂移的机械判据（对比度也因此
+  //      与 wcagContrast 已钉的现有对同值成立，无需另算）。
+  const families = ['string', 'number', 'datetime', 'boolean'];
+  const sources = {
+    light: {
+      string: ['code-string', 'warning-bg'],
+      number: ['cyan', 'cyan-bg'],
+      datetime: ['violet', 'violet-bg'],
+      boolean: ['purple', 'purple-bg'],
+    },
+    dark: {
+      string: ['code-string', 'warning-bg'],
+      number: ['cyan', 'cyan-bg'],
+      datetime: ['violet', 'violet-bg'],
+      boolean: ['purple', 'purple-bg'],
+    },
+  };
+  for (const mode of ['light', 'dark']) {
+    const palette = INFRA_DESIGN_TOKENS.colors[mode];
+    for (const family of families) {
+      assert.ok(palette[`type-${family}`], `type-${family} 在 ${mode} 色板缺失——暗亮成对被拆`);
+      assert.ok(palette[`type-${family}-bg`], `type-${family}-bg 在 ${mode} 色板缺失——暗亮成对被拆`);
+      const [fgSource, bgSource] = sources[mode][family];
+      assert.equal(
+        palette[`type-${family}`],
+        palette[fgSource],
+        `${mode} 的 type-${family} 与源语义 ${fgSource} 漂移——类型色只许复用现成语义取值，不许长出新色相`,
+      );
+      assert.equal(
+        palette[`type-${family}-bg`],
+        palette[bgSource],
+        `${mode} 的 type-${family}-bg 与源语义 ${bgSource} 漂移`,
+      );
+    }
+  }
+});
+
 test('设计文档 §5 的基础层数值逐条落地——现编会红', () => {
   // 字阶（2026-11-14 v3 克制派重制）：40/300 读数 · 24/600 标题 · 15/600 主标识
   // · 14/400 正文 · 13/400 次要 · 12/500 字段标签 · 11/500 徽标

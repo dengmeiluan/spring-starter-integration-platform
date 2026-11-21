@@ -2,6 +2,7 @@ import type { ReactNode, RefObject } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { ConfigProvider, Pagination } from 'antd';
 import type { TableProps } from 'antd';
+import { useNavigate } from 'react-router';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import { ConnectionsTable } from './ConnectionsTable';
 import { BackToTop } from '../../components/BackToTop';
@@ -11,6 +12,12 @@ import { TableSearchBar } from '../../components/TableSearchBar';
 import { pageToParams } from '../../hooks/useServerPagination';
 import { useTableFind } from '../../hooks/useTableFind';
 import { connectionHealthRowPresentation, connectionProductLabel } from './connectionsView';
+// 2026-11-21 R161 B5 mcp-args 预填统一构造器：跨板块跳 MCP 接入页并预填工具+参数的
+// 深链此前只有 McpAccessPage 内部一处手拼（05 审计「带参重试」），各消费点自拼迟早
+// 编码口径漂移——收口为 crossModuleNav.buildMcpQueryUrl 唯一构造器（URL 形态与接收端
+// consumeMcpDeepLink 的 mcp-tool/mcp-args/mcp-args-trunc 三键对齐）。features→pages 的
+// crossModuleNav import 与 ConnectionCommandPalette / PlatformLinkCard 同款先例。
+import { buildMcpQueryUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 
 /**
  * 连接表的**区域壳**（2026-11-13 自 4k 行页面下沉）。
@@ -63,7 +70,12 @@ export interface ConnectionTableRegionProps {
   resolveRowIdentity: (record: InfrastructureConnectionVO) => { primary: string; secondary: string };
   copySafeDetailValue: (value: string, label: string) => Promise<void>;
   onOpenFromMenu: (record: InfrastructureConnectionVO) => void;
-  /** R148 连接→MCP 对称入口：跳 MCP 接入页并预选 infra_connections 工具（页面侧持 navigate）。 */
+  /**
+   * R148 连接→MCP 对称入口（历史形态：页面侧持 navigate 的无参跳转）。
+   * 2026-11-21 R161 B5 起**不再被消费**：本区域壳改为自持 navigate + buildMcpQueryUrl
+   * 构造带 connectionId 预填的深链（见 open-mcp 菜单项注释）。字段保留是因为传入方
+   * ConnectionsPage 主文件本轮文件锁死不可改——后续工蚁清理传参面时可一并删除。
+   */
   onOpenMcpQuery: () => void;
 
   // ── 表格本体 ────────────────────────────────────────────────────────────
@@ -127,9 +139,12 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
     resolveRowIdentity,
     copySafeDetailValue,
     onOpenFromMenu,
-    onOpenMcpQuery,
+    // onOpenMcpQuery 不解构（B5 起不被消费，见 props 注释；解构不用会挂 lint）
     ...table
   } = props;
+  // B5：区域壳自持 navigate（DetailDrawer / PlatformLinkCard 同款先例）——带参深链的
+  // URL 在本块构造（行上下文 connectionId 在 rowMenu.record 手里），不再绕页面侧无参回调。
+  const navigate = useNavigate();
 
   /* R5 表内查找（游标模式，es 法则 15/16 对位）：区域壳自持状态，与页面旧
      「结果内查找」（过滤模式，searchOpen 体系）互不干扰。cellText 取整行
@@ -272,13 +287,28 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
               onClick: () => void copySafeDetailValue(JSON.stringify(rowMenu.record, null, 2), '行 JSON'),
             },
             { key: 'open-detail', label: '打开详情', onClick: () => onOpenFromMenu(rowMenu.record) },
-            // R148 连接→MCP 对称入口：与资源页 footer「用 MCP 查询」同款跳转形态
-            // （navigate('/mcp?mcp-tool=…')，接收端 McpAccessPage 解析 mcp-tool 预选工具）。
-            // title 挂在 label 的 span 上——TableCellMenuItem 无 title 位，label 本就是 ReactNode。
+            /*
+             * R148 连接→MCP 对称入口；2026-11-21 R161 B5 升级为「带 connectionId 预填」
+             * 的接线示范：buildMcpQueryUrl('infra_connections', { connectionId }) 产出
+             * `/mcp?mcp-tool=infra_connections&mcp-args=<enc json>`——接收端 McpAccessPage
+             * 的 consumeMcpDeepLink 预选工具 + 把 args 落进 02 重放框（get 动作按
+             * connectionId 单查，参数名与 McpToolRegistry 注册的 schema 一致）。跳转走
+             * postMessage 双轨（MCP_ACCESS_PATH 在 postCrossModuleNavToHost 白名单内，
+             * IAB 嵌入下 iframe shim 跳转 query 会丢）+ shim navigate 兜底。
+             * ConfigCenterPage / ResourceLocatorPage 两处消费点的接线归后续工蚁
+             * （构造器本波已就位，届时各一行 buildMcpQueryUrl 调用即可）。
+             * title 挂在 label 的 span 上——TableCellMenuItem 无 title 位，label 本就是 ReactNode。
+             */
             {
               key: 'open-mcp',
-              label: <span title="在 MCP 接入页打开 infra_connections 工具">用 MCP 查询</span>,
-              onClick: onOpenMcpQuery,
+              label: <span title="在 MCP 接入页打开 infra_connections 工具，并预填该连接的 connectionId">用 MCP 查询</span>,
+              onClick: () => {
+                const url = buildMcpQueryUrl('infra_connections', {
+                  connectionId: rowMenu.record.connectionId,
+                });
+                postCrossModuleNavToHost(url);
+                navigate(url);
+              },
             },
           ]}
         />

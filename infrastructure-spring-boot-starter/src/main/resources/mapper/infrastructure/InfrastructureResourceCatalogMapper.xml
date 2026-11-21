@@ -603,4 +603,49 @@
         group by logical_identity, source_key
         order by logical_identity asc, source_key asc
     </select>
+
+    <!-- ══ 2026-11-21 波8 B3：聚合准确度观测 + catalog-stats 扩维（只读聚合）═══ -->
+
+    <!-- 未确认分片候选计数（findIsolatedShardPeers 的反向统计）：活跃 TABLE 孤行
+         （PHYSICAL_ONLY 且 logical=physical——扫描期两级确认的入围前提），名字带
+         分片后缀形态（数字后缀涵盖日期 20240501/月 202405/数字槽 01；p/w 为
+         pg_partman 分区后缀）。后缀正则是对 LogicalTableNameClassifier 的**近似**：
+         不校验日期合法性、不校验 base 字符集/长度——因此本计数是候选规模的
+         **上界口径**（真实可确认数 ≤ 本值），用于回答「还有多少潜在可收养的
+         没被收养」。授权下推：source_key IN（调用侧保证非空）。 -->
+    <select id="selectUnconfirmedShardCandidates" resultType="long">
+        select count(1)
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and resource_type = 'TABLE'
+          and shard_pattern = 'PHYSICAL_ONLY'
+          and logical_resource_name = resource_name
+          and (resource_name ~ '.+_[0-9]{1,8}$'
+               or resource_name ~ '.+_[pw][0-9]{1,4}$')
+          and source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+    </select>
+
+    <!-- 多源组全量计数（adoptedGroupTotal）：与 selectAdoptionGroups 同判据
+         （HAVING count(distinct source_key) > 1）但只数总数不取明细——审计抽屉
+         的 200 组是截断视图，本计数回答「截断前到底有多少组」。外层包一层
+         COUNT 是 PG 对「GROUP BY+HAVING 的组数」的标准形态（窗口函数
+         count(*) over () 同义但多一层语义）。 -->
+    <select id="selectAdoptedGroupTotal" resultType="long">
+        select count(1) from (
+            select c.logical_identity
+            from infra_resource_catalog c
+            where c.catalog_origin = #{origin}
+              and c.active = true
+              and c.source_key in
+            <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                #{authzSourceKey}
+            </foreach>
+            group by c.logical_identity
+            having count(distinct c.source_key) &gt; 1
+        ) t
+    </select>
 </mapper>

@@ -39,4 +39,42 @@ public interface RabbitMqCatalogDataPlane {
             String username,
             char[] password,
             int timeoutSeconds);
+
+    /**
+     * 2026-11-21 波8 R166 B4 元信息面板：单队列详情（read-only
+     * {@code GET /api/queues/{vhost}/{name}}）。行键为白名单子集
+     * （name/type/state/durable/auto_delete/exclusive/consumers/messages/
+     * messages_ready/messages_unacknowledged/arguments）——不透传整个 JSON，
+     * 面板口径在实现侧一次收窄。fail-closed：失败/不存在返回 null（调用方以
+     * 「暂无详列数据」如实呈现，不编造）。
+     *
+     * @param queueName 队列名（实现方须按 RabbitMQ 命名字符集校验，防路径注入）
+     * @return 白名单行，或 null（失败）
+     */
+    default java.util.Map<String, String> getQueueDetail(
+            String managementBaseUri,
+            String virtualHost,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String queueName) {
+        return null;
+    }
+
+    /**
+     * 2026-11-21 波8 R166 B4 元信息面板：exchange 绑定关系（read-only
+     * {@code GET /api/exchanges/{vhost}/{name}/bindings/source}——以本 exchange 为
+     * source 的绑定，即「消息从这里流向哪些目的地」）。行键
+     * destination/destination_type/routing_key/properties_key。fail-closed：失败返回
+     * 空列表（与 listQueues 的空语义同款：绑定面缺席不炸面板，note 如实说明）。
+     */
+    default java.util.List<java.util.Map<String, String>> listExchangeBindings(
+            String managementBaseUri,
+            String virtualHost,
+            String username,
+            char[] password,
+            int timeoutSeconds,
+            String exchangeName) {
+        return java.util.Collections.emptyList();
+    }
 }

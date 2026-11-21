@@ -331,9 +331,11 @@ test('catalog enums and scan failures reach users already translated', () => {
   assert.match(source, /shardPatternSummary\(detail\.resource\.shardPatterns\)/);
   assert.match(source, /shardPatternLabel\(value\)/);
   assert.match(source, /scanStatusPresentation\(value\)/);
-  assert.match(source, /title: '失败原因'/);
+  // 2026-11-21 波8 B3：失败原因列并格「下次尝试」（退避是失败后的动作）——
+  // 列头词面更新，tooltip 由合并数组产出（失败 hint + 退避说明同格）
+  assert.match(source, /title: '失败原因 \/ 下次尝试'/);
   assert.match(source, /scanFailurePresentation\(state\.errorCode\)/);
-  assert.match(source, /<Tooltip title=\{failure\.hint\}>/);
+  assert.match(source, /failure \? failure\.hint : null/);
   assert.doesNotMatch(source, /title: '错误码'/);
   assert.doesNotMatch(source, /<Tag>\{record\.resourceType\}<\/Tag>/);
 });
@@ -1038,7 +1040,7 @@ test('detail overview and location cards render canonical labels (1.0.8)', () =>
   // 坐标台（2026-11-13）曾改纯文字（.infra-resource-kind）；2026-11-19 刀1立法
   // 「分类档=身份可上色」后产品升为 SemanticTag（productFamilyTone，与连接中心
   // 同 hash 口径）。span 外壳保留（字号/截断兜底 + 死样式守卫），HitSegments 链不动。
-  assert.match(cols, /<span className="infra-resource-kind"><SemanticTag tone=\{productFamilyTone\(value\)\}><HitSegments text=\{productTypeLabel\(value\)\}/);
+  assert.match(cols, /<span className="infra-resource-kind"><SemanticTag tone=\{productFamilyTone\(value\)\}[^>]*><HitSegments text=\{productTypeLabel\(value\)\}/);
   // 动作禁用提示同因合并（同 blockReason 只念一遍）
   assert.match(source, /disabledActionSummary\(actionAffordances\)/);
   // 1.0.19：位置按真实物理位置归并（同位置多配置重复声明的聚合错误修复），prod 组排最前+生产徽标；
@@ -1341,7 +1343,9 @@ test('R13 stale 指纹口径：关键词+关键筛选，数组排序无关，翻
 test('R13 快照语义：成功回调记录查询快照，失败不记（2026-11-19）', () => {
   // 快照唯一写点在成功分支（setRecords/setTotal 旁）——失败不清场时旧快照保留，
   // 才能判出「屏上结果 ≠ 当前输入」；EXACT 回退/页码越界两个提前 return 同样不记。
-  assert.match(source, /setRecords\(result\.records \|\| \[\]\);\s*setTotal\(result\.total \|\| 0\);\s*setLastExecutedQuery\(nextQuery\);/);
+  // 2026-11-21 波8 B3：setTotal 与快照之间新增 keyset 锚推进（advanceKeysetAnchor）
+  // ——同为「成功才写」的页内状态，语义不变，断言窗口相应放宽。
+  assert.match(source, /setRecords\(result\.records \|\| \[\]\);\s*setTotal\(result\.total \|\| 0\);[\s\S]{0,400}?setLastExecutedQuery\(nextQuery\);/);
   assert.equal((source.match(/setLastExecutedQuery\(nextQuery\)/g) ?? []).length, 1);
 });
 
@@ -1363,7 +1367,7 @@ test('资源类型/产品列走分类档 tone（2026-11-19 刀1）：resourceTyp
   // hash 口径保证「同产品在连接中心与资源中心恒同色」，两处各写一份映射就会漂移。
   assert.match(
     cols,
-    /<SemanticTag tone=\{resourceTypeTone\(record\.resourceType\)\}><HitSegments text=\{resourceTypeLabel\(record\.resourceType\)\}/,
+    /<SemanticTag tone=\{resourceTypeTone\(record\.resourceType\)\}[^>]*><HitSegments text=\{resourceTypeLabel\(record\.resourceType\)\}/,
     '资源类型列必须以 resourceTypeTone(record.resourceType) 为 tone——字面量锚点',
   );
   assert.match(

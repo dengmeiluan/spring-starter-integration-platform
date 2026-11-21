@@ -1384,6 +1384,65 @@ html[data-theme='dark'] .ant-empty-image {
 .infra-dot-warn { background: var(--qh-warning); }
 .infra-dot-err { background: var(--qh-error); }
 
+/* 类型色卡档（2026-11-21 R160 视觉分层，对标 ES 控制台 .mft-type[data-t] 范式）：
+   「类型=身份，同类型跨页恒同色」——属性定义/元数据/键值配置里的数据类型小签
+   （string/int/date/bool…）唯一视觉来源。与语义五档（状态）、分类三族（产品身份）
+   正交：这里只回答「这是什么类型的值」。档位由 typeTone() 纯函数稳定映射
+   （src/features/shared/typeTone.ts 单源，消费方式见其文件头）；色值走 token
+   --infra-type-* 四对（tokens.ts 亮暗成对、取值不新造色相）；neutral 档给未知
+   类型（不占彩色档，防随手给新类型塞颜色）。形态=mono 小签（类型词是技术词汇，
+   与 sans 的语义徽标分层），11px/500/20px 高与徽标族同量级、md 圆角同族。 */
+.infra-type-tag {
+  display: inline-block;
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  font-weight: 500;
+  line-height: 20px;
+  padding: 0 8px;
+  border-radius: var(--infra-radius-md);
+  color: var(--qh-text-secondary);
+  background: var(--qh-muted-bg);
+}
+.infra-type-tag[data-tone='string'] { color: var(--infra-type-string); background: var(--infra-type-string-bg); }
+.infra-type-tag[data-tone='number'] { color: var(--infra-type-number); background: var(--infra-type-number-bg); }
+.infra-type-tag[data-tone='datetime'] { color: var(--infra-type-datetime); background: var(--infra-type-datetime-bg); }
+.infra-type-tag[data-tone='boolean'] { color: var(--infra-type-boolean); background: var(--infra-type-boolean-bg); }
+
+/* ══ tabular-nums 全局基线（2026-11-21 R160，对标 ES theme.css 的 .num/.pill/.chip）══
+   高频数值容器一律等宽数字：轮询刷新/排序变化时比例字宽（1 比 4 窄）会让读数
+   横向跳字。此前靠逐点补（readout-value / kpi-value / tsb-count / panel-cell 等
+   十余处判例散落六个切片），漏点只能靠肉眼发现——这里收敛为一条基线；
+   各切片旧声明**不删**（语义等价重复无害，逐处删是大 diff 无收益）。 */
+.infra-readout-value,
+.infra-readout-note,
+.connection-kpi-value,
+.infra-panel-cell,
+.infra-panel-metric-value,
+.infra-tsb-count,
+.infra-code-chip {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 裸 <mark> 全站兜底（2026-11-21 R160）：mark 是检索命中词的唯一视觉信号，
+   浏览器 UA 默认黄底黑字各浏览器不一。此前两处组件级各自重置
+   （config-center-content / infrastructure-table，刀1 已统一取值），未覆盖的
+   新消费点仍会吃 UA 默认——此条兜底后组件级规则语义等价、可由归属域逐步退役。 */
+mark {
+  padding: 0 1px;
+  color: var(--qh-mark-text);
+  background: var(--qh-mark-bg);
+}
+
+/* 复制诊断步骤键值行（2026-11-21 R160 P0）：tone 此前采集后被丢弃、全灰纯文本，
+   八步插桩「哪步失败」只能逐字读值猜。键=secondary 档、值=500 字重，tone 分色
+   走 data-tone（ok=success / bad=error / info=中性，结构与 .infra-type-tag 同范式）；
+   行文本仍 `${label}: ${value}` + \n 文本节点，原生选中复制产物不变（221 批
+   .infra-copy-diag-report 容器形态与 user-select 不动）。 */
+.infra-copy-diag-key { color: var(--qh-text-secondary); }
+.infra-copy-diag-val { font-weight: 500; }
+.infra-copy-diag-line[data-tone='ok'] .infra-copy-diag-val { color: var(--qh-success); }
+.infra-copy-diag-line[data-tone='bad'] .infra-copy-diag-val { color: var(--qh-error); }
+
 /* 抽屉 kv 行 dashed 分隔（2026-11-19 刀2，扁平 v2「行线归零」立法的**定向豁免**）：
    .infrastructure-detail-list 是抽屉里的单列长 kv 链（Nacos 坐标/安全解析结果，动辄十几行），
    无行线时整片灰成一坨、逐行扫读会串行——dashed 比实线轻、比无线有节奏（ES SettingsGrid 同款）。

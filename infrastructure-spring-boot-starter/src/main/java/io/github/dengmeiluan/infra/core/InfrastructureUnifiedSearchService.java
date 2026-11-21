@@ -17,8 +17,10 @@ import java.util.Set;
  *
  * <p>分组顺序是固定的产品决策而非数据顺序：连接排在最前，因为控制台的高频动作
  * 是取用连接；CONFIG（2026-11-21 波7）紧跟连接——「这条配置在哪」是仅次于取连接的
- * 高频定位动作（Lead 裁决，用户定位频次）；空分组直接省略，不渲染「资源 · 0」这类
- * 零信息量的标题。</p>
+ * 高频定位动作（Lead 裁决，用户定位频次）；2026-11-21 波8 R166 B4 在尾部扩列
+ * SOURCE / MCP_TOOL / MCP_KEY 三组（来源是资源目录域的接入口径，MCP 两组走
+ * {@code infra:mcp:overview} 管理门），排尾是因为它们的定位频次低于前四类；
+ * 空分组直接省略，不渲染「资源 · 0」这类零信息量的标题。</p>
  *
  * <p><b>CONFIG 分区走活桥，不进 infra_unified_search_doc</b>（Lead 裁决）：配置坐标在
  * Nacos 数据面实时存在、starter 本地无配置持久化，物化一条新投影链成本/一致性风险高；
@@ -38,7 +40,9 @@ import java.util.Set;
 public final class InfrastructureUnifiedSearchService {
 
     private static final List<String> GROUP_ORDER =
-            Collections.unmodifiableList(Arrays.asList("CONNECTION", "CONFIG", "RESOURCE", "PLATFORM_LINK"));
+            Collections.unmodifiableList(Arrays.asList(
+                    "CONNECTION", "CONFIG", "RESOURCE", "PLATFORM_LINK",
+                    "SOURCE", "MCP_TOOL", "MCP_KEY"));
 
     private static final Map<String, String> OBJECT_TYPE_LABELS;
 
@@ -48,6 +52,10 @@ public final class InfrastructureUnifiedSearchService {
         labels.put("CONFIG", "配置");
         labels.put("RESOURCE", "资源");
         labels.put("PLATFORM_LINK", "平台链接");
+        // 2026-11-21 波8 R166 B4 扩列：来源（资源目录域）与 MCP 工具/密钥（MCP 管理域）。
+        labels.put("SOURCE", "来源");
+        labels.put("MCP_TOOL", "MCP 工具");
+        labels.put("MCP_KEY", "MCP 密钥");
         OBJECT_TYPE_LABELS = Collections.unmodifiableMap(labels);
     }
 
@@ -63,11 +71,20 @@ public final class InfrastructureUnifiedSearchService {
 
     /**
      * 服务配置中心查看权（{@code InfrastructureConfigCenterController} 全部读端点用的
-     * 就是它）。CONFIG 分区走活桥直查数据面（见类注释），持该权限即可在统一搜索里
+     * 就是它）。CONFIG 分区走活桥直查数据面坐标（见类注释），持该权限即可在统一搜索里
      * 检索**配置坐标**（dataId/group/namespace），内容零出参——与配置中心检索框的
      * 门禁同串，不另造权限。
      */
     public static final String PERMISSION_CONFIG_VIEW = "infra:config:view";
+
+    /**
+     * MCP 配置面查看权（2026-11-21 波8 R166 B4）：与 {@code McpAdminController} 的
+     * {@code OVERVIEW_PERMISSION} 同串（McpKeyPermissions.OVERVIEW）——MCP_TOOL/MCP_KEY
+     * 分组的门内判据。工具册/密钥台账本就是这个权限串在看，命令面板不另造权限、
+     * 也不放宽到 resource-locator:view：key 名/属主是管理面元数据，看资源目录
+     * 不等于该看见有哪些接入凭据。
+     */
+    public static final String PERMISSION_MCP_OVERVIEW = "infra:mcp:overview";
 
     private static final int MAX_KEYWORD_LENGTH = 128;
     private static final int MAX_LIMIT = 20;
@@ -80,36 +97,47 @@ public final class InfrastructureUnifiedSearchService {
      * 按调用者权限裁剪可检索的 object_type 白名单——**统一搜索的权限必须按类型下推，
      * 不能靠端点上一个 @PreAuthorize 一刀切**。
      *
-     * <p>四类对象分属三个权限域（已逐一核实既有读路径）：</p>
+     * <p>七类对象分属四个权限域（已逐一核实既有读路径）：</p>
      * <ul>
      *   <li>CONNECTION —— {@code infra:connection:view}</li>
      *   <li>CONFIG —— {@code infra:config:view}（活桥直查数据面坐标，见类注释；内容零出参）</li>
-     *   <li>PLATFORM_LINK —— {@code infra:resource-locator:view}</li>
-     *   <li>RESOURCE —— {@code infra:resource-locator:view} <b>加一层行级授权</b></li>
+     *   <li>RESOURCE / PLATFORM_LINK / SOURCE —— {@code infra:resource-locator:view}；
+     *       RESOURCE 与 SOURCE 在类型门内还有一层**行级授权**（见下）</li>
+     *   <li>MCP_TOOL / MCP_KEY —— {@code infra:mcp:overview}（2026-11-21 波8 扩列，
+     *       与 MCP 运营面板同一道门；无权限时两分组整体不出现）</li>
      * </ul>
      *
      * <p>若端点只挂单一权限，只有资源定位权的用户就能枚举**连接**清单（反之亦然）。
      * 这与 Task 7 记录的失效模式同款——那次是「只有资源定位权限的用户能枚举连接维度分布」。
      * 故端点做「或」的门禁（任一域查看权即可进门），进门后由本函数按类型裁剪结果。</p>
      *
-     * <p><b>CONFIG 下推进 SQL 的 {@code in (...)} 是无害的</b>：doc 表没有 CONFIG 行
-     * （CHECK 约束只约束写入、活桥不写表），SQL 侧零命中；真正的 CONFIG 结果由活桥
-     * 在 Java 侧聚合。REST 与 MCP 两入口共用本白名单——MCP 侧
-     * {@code McpToolInvoker} 直接调本函数（不走 QueryService 的宿主会话），扩了 CONFIG
-     * 之后 key 持 {@code infra:config:view} 即自动放行该类型。</p>
+     * <p><b>CONFIG / SOURCE / MCP_TOOL / MCP_KEY 下推进 SQL 的 {@code in (...)} 是无害的</b>：
+     * doc 表没有这四类的行（CHECK 约束只约束写入、活桥不写表），SQL 侧零命中；
+     * 真正的结果由活桥在 Java 侧聚合（CONFIG/SOURCE/MCP_TOOL/MCP_KEY 四桥见
+     * QueryService）。REST 与 MCP 两入口共用本白名单——MCP 侧
+     * {@code McpToolInvoker} 直接调本函数（不走 QueryService 的宿主会话），扩列之后
+     * key 持对应权限即自动放行该类型。</p>
      *
-     * <p><b>RESOURCE 刻意不放行（fail-closed），理由不是权限串而是行级授权缺口</b>：
-     * 资源侧每一条既有读路径（{@code InfrastructureResourceSearchDocMapper} 的
-     * {@code TrustedLocationExists} 片段）都带一个 {@code source_key} EXISTS 半连接，
-     * 授权键由 {@code InfrastructureResourcePolicy#allowedCatalogScope} 按
-     * {@code viewAllowed/configAllowed} 推导——对 prod 环境的 location，
-     * {@code requireProductionAction} 会对**只有 view 无 config** 的用户抛 SCOPE_FORBIDDEN，
-     * 把那些行从 search/suggest 里剔掉。
-     * 而 infra_unified_search_doc 的 RESOURCE 分区是 {@code catalog_origin + active}
-     * 整表投影，**没有任何行级判据**（object_key 是 logical_identity，表里没有 source_key 列）。
-     * 放行 RESOURCE = 让统一搜索绕过资源侧唯一的行级授权，等于开一扇后门。
-     * 接口留着 objectTypes 下推参数，等 RESOURCE 分区补上授权判据后再放行——
-     * 不要仅仅把 RESOURCE 加进本函数的返回值。</p>
+     * <p><b>RESOURCE 已放行（2026-11-21 波8 R166 B4），行级判据齐备是先决条件</b>。
+     * 历史上 RESOURCE 刻意 fail-closed：资源侧每条既有读路径
+     * （{@code InfrastructureResourceSearchDocMapper} 的 {@code TrustedLocationExists} 片段）
+     * 都带 {@code source_key} EXISTS 半连接（授权键由
+     * {@code InfrastructureResourcePolicy#allowedCatalogScope} 推导，prod 位置对只有
+     * view 无 config 的用户抛 SCOPE_FORBIDDEN），而本表 RESOURCE 分区曾是
+     * {@code catalog_origin + active} 整表投影、无任何行级判据——放行即后门。
+     * 本次补齐判据后放行，三条不变量写死如下，改任何一条前先读：
+     * <ol>
+     *   <li>V19 给 RESOURCE 行物化 {@code source_keys}（该逻辑组全部活跃位置的
+     *       source_key 集），检索 SQL 以 {@code source_keys && 授权集}（数组求交）
+     *       做与 TrustedLocationExists 等价的行级过滤；</li>
+     *   <li>判据链（allowedCatalogScope→授权 source_key 集）解析失败或为空时，
+     *       RESOURCE 从下推白名单**移除**（fail-closed 降级为不可见，其余分组照常）；</li>
+     *   <li>检索 SQL 侧 {@code authzSourceKeys} 为 null 时 RESOURCE/SOURCE 行**整段丢弃**
+     *       （见 mapper XML 注释）——判据缺席即不可见，禁止退回「null=全开」。</li>
+     * </ol>
+     * 判据是行级的：不同资源行挂不同来源，一行判据失败只丢那一行——把整组全放或
+     * 全禁都会把「部分来源可见」的用户推向两个错极端之一，这是单行丢弃而非组级
+     * 裁决的唯一理由。</p>
      *
      * @param permissions 宿主权限串全集（{@code InfraUser#getPermissions}），可为 null
      * @return 固定序（与 {@link #groupByObjectType} 同序）的类型白名单；无任何权限返回空列表
@@ -127,7 +155,16 @@ public final class InfrastructureUnifiedSearchService {
             types.add("CONFIG");
         }
         if (permissions.contains(PERMISSION_RESOURCE_LOCATOR_VIEW)) {
+            // RESOURCE 放行前提（行级判据三不变量）见方法 javadoc；判据解析在
+            // QueryService 侧做，解析失败时它会把 RESOURCE 从这份白名单的**下推副本**
+            // 里移除（本函数保持纯静态：权限串→类型，不做 IO）。
+            types.add("RESOURCE");
             types.add("PLATFORM_LINK");
+            types.add("SOURCE");
+        }
+        if (permissions.contains(PERMISSION_MCP_OVERVIEW)) {
+            types.add("MCP_TOOL");
+            types.add("MCP_KEY");
         }
         return Collections.unmodifiableList(types);
     }

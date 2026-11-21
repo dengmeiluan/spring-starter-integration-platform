@@ -98,6 +98,24 @@ const LIGHT_COLORS = {
   'violet-bg': '#eeeaf8',
   'purple': '#8f2d72',
   'purple-bg': '#f8edf4',
+  /* 类型色卡四对（2026-11-21 R160 视觉分层，对标 ES 控制台 .mft-type[data-t] 范式）：
+     「类型=身份」——string/int/date/bool 这类数据类型小签同类型跨页恒同色，
+     映射唯一来源 = src/features/shared/typeTone.ts 纯函数，CSS 单源类 = polish.css
+     的 .infra-type-tag[data-tone=...]（neutral 档复用 muted-bg/text-secondary，
+     不设 token）。取值纪律：**不新造色相**——四对逐字取自五个现成语义
+     （string=code-string 琥珀配 warning-bg 柔底；number/datetime/boolean 逐字
+     复用 cyan/violet/purple 三族对），因此对比度与 wcagContrast 已钉的现有对
+     同值成立；visualToneA2.test.ts 另钉「与源语义同值」防两处漂移。
+     与分类色三族的分工：分类色回答「哪类产品」，类型色回答「哪类值」——
+     两者正交，类型色不参与状态语义（生产红线仍由 warning 琥珀独占）。 */
+  'type-string': '#8a5a00',
+  'type-string-bg': '#fdf4e3',
+  'type-number': '#0f6177',
+  'type-number-bg': '#e8f2f6',
+  'type-datetime': '#5c3da6',
+  'type-datetime-bg': '#eeeaf8',
+  'type-boolean': '#8f2d72',
+  'type-boolean-bg': '#f8edf4',
 } as const;
 
 export type ColorTokenName = keyof typeof LIGHT_COLORS;
@@ -164,6 +182,16 @@ const DARK_COLORS: ColorPalette = {
   'violet-bg': 'rgba(169, 155, 239, 0.14)',
   'purple': '#dd85c0',
   'purple-bg': 'rgba(221, 133, 192, 0.14)',
+  /* 类型色卡四对 · 暗色：与亮色同一策略（字色提亮 + 低透明叠加柔底），
+     取值逐字同源于暗色 code-string/warning 与三族对（见亮色块注释）。 */
+  'type-string': '#d9a949',
+  'type-string-bg': 'rgba(217, 169, 73, 0.12)',
+  'type-number': '#62c3dd',
+  'type-number-bg': 'rgba(98, 195, 221, 0.14)',
+  'type-datetime': '#a99bef',
+  'type-datetime-bg': 'rgba(169, 155, 239, 0.14)',
+  'type-boolean': '#dd85c0',
+  'type-boolean-bg': 'rgba(221, 133, 192, 0.14)',
 };
 
 /**

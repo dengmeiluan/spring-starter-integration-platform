@@ -179,4 +179,22 @@ public interface InfrastructureResourceCatalogMapper {
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("authzSourceKeys") List<String> authzSourceKeys,
             @Param("identities") List<String> identities);
+
+    /**
+     * 2026-11-21 波8 B3（聚合准确度观测）：未确认分片候选计数——findIsolatedShardPeers
+     * 的反向统计（活跃 TABLE 孤行 + 分片后缀形态，正则近似 classifier 的上界口径，
+     * 见 SQL 注释）。授权纪律同 {@link #selectInstanceTypeMatrix}。
+     */
+    long selectUnconfirmedShardCandidates(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
+
+    /**
+     * 2026-11-21 波8 B3（catalog-stats 扩维）：多源组全量计数——与
+     * {@link #selectAdoptionGroups} 同判据（HAVING count(distinct source_key)&gt;1）
+     * 但只数总数不取明细（审计抽屉 200 组是截断视图，本计数回答截断前的全量）。
+     */
+    long selectAdoptedGroupTotal(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
 }

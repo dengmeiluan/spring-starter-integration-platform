@@ -1,44 +1,95 @@
 package io.github.dengmeiluan.infra.core;
 
 import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
+import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger;
+import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
 
 /**
- * 配置发布的 starter 内部审计（2026-11-21 配置写路径）。
+ * 配置发布的 starter 内部审计（2026-11-21 配置写路径；同日写侧闭环扩为**双写**）。
  *
- * <p>形态照 {@link InfrastructureConnectionAuditService#recordHandoff}：独立 INTERNAL
- * 事件、resource 摘要式、审计失败被吞——**发布决策**（成功/失败 + 错误码）必须留下
- * 一条独立于 HTTP 切面审计的账，而配置原文绝不能进任何审计串（发布的内容可能就是
- * 新口令本身，复制进日志表等于把配置内容外泄一份）。
+ * <p>两本账并存，各司其职：
+ * <ul>
+ *   <li><b>既有 INTERNAL SPI 账</b>（{@link InfrastructureAuditLogger}，形态照
+ *       {@link InfrastructureConnectionAuditService#recordHandoff}）：独立 INTERNAL 事件、
+ *       resource 摘要式——兼容宿主审计链，继续写、一行不动；</li>
+ *   <li><b>starter 内置 JDBC 账</b>（{@link JdbcConfigPublishAuditStore}，表
+ *       {@code infra_config_publish_audit}，2026-11-21 新增）：控制台「发布记录」面板的
+ *       可查询数据源——数据面 /history 的 srcUser 回填的是**服务账号**，看不到「console 上
+ *       是谁点的发布」；内置账从 {@link InfrastructureSecurityContext} 取 console 操作人，
+ *       把这笔账留在 starter 自己手里。</li>
+ * </ul>
+ *
+ * <p>两条铁令不变：审计失败被吞（**发布决策**必须留下，但审计持久化故障不得影响业务
+ * 结果回传）；配置原文绝不能进任何审计串/审计表（发布的内容可能就是新口令本身，复制
+ * 一份等于把配置内容外泄一份——内置表只落 MD5 摘要）。
  */
 @Service
 public class InfrastructureConfigPublishAuditService {
 
-    private final InfrastructureAuditLogger auditLogger;
+    private static final Logger log = LoggerFactory.getLogger(InfrastructureConfigPublishAuditService.class);
 
-    public InfrastructureConfigPublishAuditService(InfrastructureAuditLogger auditLogger) {
+    private final InfrastructureAuditLogger auditLogger;
+    /** console 操作人来源；缺失（宿主未提供且非独立模式）时 operator 记 null（诚实保留）。 */
+    private final InfrastructureSecurityContext securityContext;
+    /** 内置 JDBC 账；无宿主 DataSource（纯读宿主/独立演示）时只写 SPI 账。 */
+    private final JdbcConfigPublishAuditStore jdbcStore;
+
+    public InfrastructureConfigPublishAuditService(
+            InfrastructureAuditLogger auditLogger,
+            Optional<InfrastructureSecurityContext> securityContext,
+            Optional<DataSource> dataSource) {
         this.auditLogger = auditLogger;
+        this.securityContext = securityContext.orElse(null);
+        this.jdbcStore = dataSource.isPresent() ? createStoreQuietly(dataSource.get()) : null;
+    }
+
+    /** 建表失败不阻断启动：内置账是增强，SPI 账仍在（JdbcMcpCallAuditStore 降级判例同款）。 */
+    private static JdbcConfigPublishAuditStore createStoreQuietly(DataSource dataSource) {
+        try {
+            return new JdbcConfigPublishAuditStore(dataSource);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] 配置发布内置审计表不可用（只写 SPI 账；可参照"
+                    + " JdbcConfigPublishAuditStore.CREATE_TABLE_SQL 自行建表）。原因：{}", ex.getMessage());
+            return null;
+        }
     }
 
     /**
-     * 记一次发布决策（成功与失败都记）。
+     * 记一次发布决策（成功与失败都记；双写）。
      *
      * @param namespaceId 命名空间（坐标短值，直接进审计串）
      * @param group       分组（同上）
-     * @param dataId      Data ID——可能很长且带敏感字面（如库名），一律走 SHA-256 摘要
+     * @param dataId      Data ID——可能很长且带敏感字面（如库名），SPI 账走 SHA-256 摘要、
+     *                    内置账存原文（面板按 dataId 过滤需要，列宽 256）
+     * @param contentMd5  发布**成功**时新内容的 MD5 摘要（32 hex）；失败时 null。
+     *                    只有摘要——原文绝不进任何账
      * @param success     发布是否成功
      * @param errorMsg    失败原因短码（如 PUBLISH_CONFLICT）；成功时传 null
      */
     public void recordPublish(String namespaceId,
                               String group,
                               String dataId,
+                              String contentMd5,
                               boolean success,
                               String errorMsg) {
+        writeSpiAudit(namespaceId, group, dataId, success, errorMsg);
+        writeInternalStore(namespaceId, group, dataId, contentMd5, success, errorMsg);
+    }
+
+    private void writeSpiAudit(String namespaceId, String group, String dataId,
+                               boolean success, String errorMsg) {
         String resource = "config-publish ns=" + clip(namespaceId, 64)
                 + " group=" + clip(group, 64)
                 + " dataId=" + digest(dataId);
@@ -56,6 +107,54 @@ public class InfrastructureConfigPublishAuditService {
             auditLogger.audit(event.build());
         } catch (RuntimeException ignored) {
             // 审计持久化失败不得把发布内容带进异常路径，也不得影响业务结果回传
+        }
+    }
+
+    private void writeInternalStore(String namespaceId, String group, String dataId,
+                                    String contentMd5, boolean success, String errorMsg) {
+        if (jdbcStore == null) {
+            return;
+        }
+        try {
+            jdbcStore.append(new JdbcConfigPublishAuditStore.PublishAuditRecord(
+                    System.currentTimeMillis(), namespaceId, group, dataId,
+                    contentMd5, currentOperator(), success, errorMsg));
+        } catch (RuntimeException ex) {
+            // 内置账写失败只留 debug 线索：SPI 账已记，发布结果不受影响
+            log.debug("[Infrastructure] 配置发布内置审计写入失败：{}", ex.getMessage());
+        }
+    }
+
+    /** 是否有内置 JDBC 账（无 DataSource 的宿主为 false——查询面据此如实报「不可用」）。 */
+    public boolean hasInternalStore() {
+        return jdbcStore != null;
+    }
+
+    /**
+     * 发布记录查询（内置账；控制台「发布记录」面板）。无内置账（无 DataSource）时返回
+     * 空列表——调用方据空列表如实呈现「无记录」，不伪造。
+     */
+    public List<JdbcConfigPublishAuditStore.PublishAuditRecord> listPublishAudit(
+            String namespaceId, String group, String dataId, int limit, int offset) {
+        if (jdbcStore == null) {
+            return Collections.emptyList();
+        }
+        try {
+            return jdbcStore.list(namespaceId, group, dataId, limit, offset);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] 配置发布审计查询失败：{}", ex.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    /** console 操作人（MCP 面调用时可能无 HTTP 用户上下文——null 诚实保留）。 */
+    private String currentOperator() {
+        try {
+            InfraUser user = securityContext == null ? null : securityContext.currentUser();
+            return user == null ? null : user.getUsername();
+        } catch (RuntimeException ex) {
+            // 安全上下文异常不进发布链路
+            return null;
         }
     }
 

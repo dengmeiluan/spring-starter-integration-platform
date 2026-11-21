@@ -415,6 +415,82 @@ export const scanStatusPresentation = (
   || { label: status || '状态未知', tone: 'default' }
 );
 
+/* ══ 2026-11-21 波8 B3：keyset 分页前端接入（cursor 翻页态判定）═══
+ * 后端 2.0.13 selectPageKeyset 已就绪（cursor 与显式排序互斥）；此前前端纯 offset。
+ * 判定抽成纯函数（node:test 直测）：只有「上一页成功载入 + 本次页码恰为上一页+1 +
+ * 无显式排序（keyset 仅支持字典序）」三个条件同时成立才携带 cursor——跳页/改排序/
+ * 改筛选/换页长自然回 offset，cursor 不进 URL（翻页态内存持有）。 */
+export interface KeysetCursorState {
+  /** 上一次成功载入的页码（cursor 的锚定页）。 */
+  pageNum: number;
+  /** 该页末条的 displayName（下一页的 keyset 游标）。 */
+  cursor: string;
+}
+
+/**
+ * 本次查询是否可携带 keyset 游标。三条件缺一回 undefined：
+ * 无锚定页 / 页码不连续（跳页）/ 显式排序存在（服务端 cursor-sortBy 互斥，
+ * 排序意图优先于深页优化——后端语义同款，前端在请求前就对齐，省一次无效下推）。
+ */
+export function keysetCursorFor(
+  anchor: KeysetCursorState | null,
+  nextQuery: { pageNum?: number; sortBy?: string },
+): string | undefined {
+  if (!anchor || !anchor.cursor || !anchor.cursor.trim()) {
+    return undefined;
+  }
+  if (nextQuery.sortBy && nextQuery.sortBy.trim()) {
+    return undefined;
+  }
+  if ((nextQuery.pageNum || 1) !== anchor.pageNum + 1) {
+    return undefined;
+  }
+  return anchor.cursor;
+}
+
+/**
+ * 成功载入一页后推进 keyset 锚定：末条显示名非空才成为新锚（空页/末条无名
+ * 不给下一页立游标——keyset 需要可比的排序值）。显示名由调用侧用
+ * resourceDisplayName 取（与投影 display_name 口径一致）。
+ */
+export function advanceKeysetAnchor(
+  pageNum: number,
+  lastDisplayName: string | null | undefined,
+): KeysetCursorState | null {
+  const displayName = (lastDisplayName ?? '').trim();
+  return displayName ? { pageNum, cursor: displayName } : null;
+}
+
+/**
+ * 2026-11-21 波8 B3（扫描 nextAttemptAt 下发）：退避到期时间的人话文案。
+ * 无值（null/undefined/非法串）返回 null——正常调度节奏里没有「下次预计」的
+ * 概念，如实不显示，不造倒计时假象。到期时间已过（时钟边界）也返回 null：
+ * 下一轮调度随时会捡起它，「预计」已失效。
+ * 近端（≤60 分钟）：退避中，预计 N 分钟后；远端：下次预计 HH:mm（本地时区）。
+ */
+export function scanNextAttemptText(
+  nextAttemptAt: string | null | undefined,
+  now: Date = new Date(),
+): string | null {
+  if (!nextAttemptAt) {
+    return null;
+  }
+  const timestamp = Date.parse(nextAttemptAt);
+  if (Number.isNaN(timestamp)) {
+    return null;
+  }
+  const diffMinutes = Math.ceil((timestamp - now.getTime()) / 60000);
+  if (diffMinutes <= 0) {
+    return null;
+  }
+  if (diffMinutes <= 60) {
+    return `退避中，预计 ${diffMinutes} 分钟后`;
+  }
+  const due = new Date(timestamp);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `下次预计 ${pad(due.getHours())}:${pad(due.getMinutes())}`;
+}
+
 /** 刷新抽屉「来源结果」行的逐来源状态词——COMPLETED/FAILED 是 WS 进度事件的
  *  sourceOutcome 取值（不落在 SCAN_STATUS_LABELS 里），直出枚举违反「枚举不出裸码」纪律 */
 export const sourceOutcomeStatusText = (status: string): string => {

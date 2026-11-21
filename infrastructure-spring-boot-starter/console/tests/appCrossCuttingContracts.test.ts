@@ -505,7 +505,8 @@ test('resource suggest and catalog stats wrap the locator endpoints', () => {
   assert.match(source, /interface ResourceSuggestItem[\s\S]*memberCount: number/);
   assert.match(source, /interface CatalogStats[\s\S]*logicalCount: number/);
   assert.match(source, /interface CatalogStats[\s\S]*physicalCount: number/);
-  assert.match(source, /interface CatalogStats[\s\S]*typeCounts: Array<\{ resourceType: string; logicalCount: number \}>/);
+  // 2026-11-21 波8 B3：typeCounts 补 physicalCount（grouping sets 补集，可缺省兼容旧后端）
+  assert.match(source, /interface CatalogStats[\s\S]*typeCounts: Array<\{ resourceType: string; logicalCount: number; physicalCount\?: number \}>/);
   assert.match(source, /function suggestResources/);
   assert.match(source, /\/infrastructure\/resource-locator\/suggest/);
   assert.match(source, /params: \{ keyword, limit \}/);

@@ -650,7 +650,15 @@ public class McpToolInvoker implements McpToolDispatcher {
                         normalized,
                         InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
                         objectTypes,
-                        window);
+                        window,
+                        // 2026-11-21 波8 R166 B4：RESOURCE/SOURCE 行级判据（V19 source_keys）。
+                        // MCP 面刻意传 null=fail-closed 丢弃这两类行——本面调用者是 API key
+                        // 认证（无宿主会话），行级判据需要把 key 权限串推导成
+                        // InfrastructureAccessScope 再走 allowedCatalogScope 链（REST 侧收敛在
+                        // InfrastructureUnifiedSearchQueryService），那是 MCP 侧的一次独立接线；
+                        // 接线前放行无判据的行等于绕过资源侧行级授权（searchableObjectTypes
+                        // javadoc 记载的「开后门」失效模式）。
+                        null);
                 // 2026-11-20 口径审计结论：CONNECTION 分区投影（InfraUnifiedSearchDocMaintainer#
                 // toConnectionDoc）只落 title/subtitle/environment/productType/healthState 等
                 // 目录元信息，结构性不含 endpointSummary/principalSummary/detailFields——
@@ -1699,18 +1707,35 @@ public class McpToolInvoker implements McpToolDispatcher {
     // ═══ 2026-11-20 G1：受限档的配置内容按生产纪律脱敏（密码永不透出 MCP 面） ═══
 
     /**
-     * 调用方是否处于**受限**凭据口径（{@link McpCredentialScope} 非 full）。
+     * 调用方是否处于**受限**凭据口径（可打码态）：{@link McpCredentialScope} 非 full，
+     * **或 full 档但设了非空 fieldAllowlist**（2026-11-21 P0 旁路封堵补刀）。
      *
      * <p>2026-11-20 G1 斥候实锤：服务层（DefaultInfrastructureConfigCenterService）只对
      * **生产命名空间**脱敏——非生产的 {@code *_conn.properties} 原文含 {@code passwd=}
      * 明文，受限档（endpoint-account/endpoint/meta）key 只要带 {@code infra:config:view}
      * 就能读到。铁令「密码永不透出 MCP 面」落成纪律：**受限口径视一切命名空间按生产纪律**，
      * 工具面与资源面（McpResourceReader#configContent 复用本判定）的配置内容出参一律
-     * 过 {@link ConfigSecretMasker}。full 档零变化——非生产看真值是 ConfigSecretMasker
-     * 类注释里的既定取舍，不因本条收紧。
+     * 过 {@link ConfigSecretMasker}。
+     *
+     * <p>2026-11-21 P0 判例修正：原来只判 {@code scope != FULL}，full 档 + 非空 allowlist
+     * 的 key 在非生产 ns 的配置原文**完全不打码**——allowlist 排除了 username，配置原文
+     * 里的 {@code username=...} 照样出参，连接面收窄了、配置面原样漏，同一把 key 两个面
+     * 两个口径。allowlist 是打码的**收窄器**（ConfigSecretMasker 三参 mask 的键可见判据），
+     * 设了它就该按它打码，与本档位无关；full 档 + 无 allowlist 零变化（非生产看真值是
+     * ConfigSecretMasker 类注释里的既定取舍，不因本条收紧）。四处出口
+     * （{@link #maskConfigBodyIfRestricted} / {@link #maskedConfigContent} /
+     * {@link #maskedDiff} / {@link #maskedHistoryContent}）都汇到本谓词，改这一处即全封。
+     *
+     * <p>2026-11-21 波8 兵蚁 P2-1 补刀：scopeOverrides 启用（非空）也算受限——override 是
+     * 连接行维度的收窄，配置面无法按行映射哪条覆盖命中，唯一安全选择是整 key 按受限
+     * 打码（保守方向；override 只可能比基线**更窄**，不会把受限误放宽）。full + 无
+     * allowlist + 无 override 的 key 零变化。
      */
     static boolean restrictedConfigScope(McpPrincipal principal) {
-        return principal != null && principal.getCredentialScope() != McpCredentialScope.FULL;
+        return principal != null
+                && (principal.getCredentialScope() != McpCredentialScope.FULL
+                        || principal.getCredentialPolicy().getFieldAllowlist() != null
+                        || principal.getCredentialPolicy().getScopeOverrideCount() > 0);
     }
 
     /**
@@ -1855,6 +1880,14 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 不是要上报的事故）；其余（DATA_PLANE_TIMEOUT 等）→ -32603 带域码名。
      */
     private static McpException publishFailureToRpc(InfrastructureConfigCenterException ex) {
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN) {
+            // 2026-11-21 用户红线：public 共享命名空间无条件禁写（无开关可放行）。
+            // 照 PRODUCTION_PUBLISH_FORBIDDEN 范式 → -32003 forbidden（策略拒绝），
+            // 对 agent 的含义=「换非 public 命名空间或走人工流程」，不是参数错。
+            return McpException.forbidden(ex.getCode() + "：" + ex.getMessage()
+                    + "（public 是共享命名空间，严禁写入；无任何开关可放行——"
+                    + "请改在业务命名空间发布，或走数据面人工流程）");
+        }
         if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN) {
             return McpException.forbidden(ex.getCode() + "：" + ex.getMessage()
                     + "（生产命名空间默认拒发；MCP 面与 REST /config-center/publish 同一条服务层链，"
@@ -2177,11 +2210,14 @@ public class McpToolInvoker implements McpToolDispatcher {
         if (keyword == null || keyword.trim().isEmpty()) {
             throw McpException.invalidParams("keyword 必填（配置原文的子串匹配关键词）");
         }
-        // 2026-11-21 兵蚁审查补洞（G1 片段出口）：非 full 档的 snippet 过生产脱敏器——
+        // 2026-11-21 兵蚁审查补洞（G1 片段出口）：受限口径的 snippet 过生产脱敏器——
         // 密钥行判定只认 marker 词汇，passwd=/pwd=/access_key= 这类行两头都不认时，
         // 40 字符片段会把明文带进模型上下文；与 get-config 的 maskedConfigContent 同一条
         // 「受限口径视一切命名空间按生产纪律」铁律，mask 幂等（已打码片段再过一遍不变）。
-        boolean scopeMasked = principal.getCredentialScope() != McpCredentialScope.FULL;
+        // 2026-11-21 P0 随迁：这里原来自拼 `scope != FULL`，与 restrictedConfigScope 判据
+        // 漂移——full+allowlist 的旁路在片段出口同样成立（allowlist 排了 username 的 key
+        // 能从片段读到 username 明文）。收敛到同一谓词，不再养第二套判定。
+        boolean scopeMasked = restrictedConfigScope(principal);
         String namespaceId = str(args, "namespaceId");
         String group = str(args, "group");
         if (namespaceId != null && !namespaceId.isEmpty()) {

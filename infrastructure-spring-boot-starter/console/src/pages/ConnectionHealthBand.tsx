@@ -1,6 +1,13 @@
 import { Tooltip } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router';
 import SemanticTag from '../components/SemanticTag';
+// 2026-11-21 R161 B6 健康态势出线：异常块「同环境资源检索」次级动作，URL 用
+// crossModuleNav.buildConnectionToResourceUrl 现成构造器（签名/用法与 ConnectionsPage
+// openConnectionInResourceLocator 同款：environments+productTypes → env/product 裸参），
+// 跳转走 postMessage 双轨 + shim navigate 兜底（本页文件锁内，ConnectionsPage 主文件
+// 本轮不可改——见下方 failedEnvironments 注释）。
+import { buildConnectionToResourceUrl, postCrossModuleNavToHost } from './crossModuleNav';
 
 export interface ConnectionHealthBandProps {
   sourceOk: number;
@@ -24,11 +31,31 @@ export interface ConnectionHealthBandProps {
   loaded: boolean;
   /** F1: 首次加载失败——与 loaded=false 组合时，占位态 Tooltip 改述失败事实而非声称加载进行中。 */
   loadFailed?: boolean;
+  /**
+   * 2026-11-21 R161 B6：失败连接所在环境的去重集合（「同环境资源检索」的带参面）。
+   * 可选 prop——ConnectionsPage 已注入（B3 任务：从失败记录聚合 environments 后
+   * 传入点亮动作，2026-11-21 兵蚁 P3-6 注释随迁）。无值/空数组时次级动作不渲染：
+   * 「同环境」没有环境上下文就名不副实，宁可不出现也不给一个全量跳转冒充。
+   * 值域走连接侧原始值（prd/prod 并存）——buildConnectionToResourceUrl 内的
+   * resourceQueryFromConnection 会做 prd→prod 目录值域归一，调用方无需预归一。
+   */
+  failedEnvironments?: readonly string[] | null;
 }
 
 // 首屏状态健康带：把来源可用性、快照标识、验证覆盖与「待验证」入口压缩到一行，
 // 替代原 10 格 KPI 按钮区与验证横幅。动作只有「刷新来源」；验证动作 W2 在展开面板回归。
+// 2026-11-21 R161 B6：异常失败块新增「同环境资源检索」出线（数据 prop 注入归后续，
+// 见 ConnectionHealthBandProps.failedEnvironments 注释）。
 export default function ConnectionHealthBand(props: ConnectionHealthBandProps) {
+  // B6：自持 navigate（ConnectionTableRegion B5 示范同款）——URL 在本块构造，
+  // 不给纯展示组件再开一条回调 prop（调用方主文件本轮锁死，回调没人传就是死接线）。
+  const navigate = useNavigate();
+  const failedEnvHints = (props.failedEnvironments || []).filter((value) => value && value.trim());
+  const searchSameEnvResources = () => {
+    const url = buildConnectionToResourceUrl({ environments: [...failedEnvHints] });
+    postCrossModuleNavToHost(url);
+    navigate(url);
+  };
   // 数据驱动：可达/失败都为 0 说明「一条都还没验证」——此时「可达 0/N」会误导成全部失联，
   // 改述「尚未验证」并把解释留给 tooltip，把待验证计数作为主信号。
   const nothingVerifiedYet = props.loaded && props.reachableCount === 0 && props.failedCount === 0;
@@ -81,11 +108,34 @@ export default function ConnectionHealthBand(props: ConnectionHealthBandProps) {
         </span>
       </Tooltip>
       {props.loaded && props.failedCount > 0 ? (
-        <Tooltip title={`${props.failedCount} 条连接已确认不可达或认证失败，可点击下方「待验证」展开面板定位`} trigger={['hover', 'focus']}>
-          <span className="infra-connection-health-failed" aria-label={`失败 ${props.failedCount}`} tabIndex={0}>
-            失败 {props.failedCount}
-          </span>
-        </Tooltip>
+        <>
+          <Tooltip title={`${props.failedCount} 条连接已确认不可达或认证失败，可点击下方「待验证」展开面板定位`} trigger={['hover', 'focus']}>
+            <span className="infra-connection-health-failed" aria-label={`失败 ${props.failedCount}`} tabIndex={0}>
+              失败 {props.failedCount}
+            </span>
+          </Tooltip>
+          {/*
+            B6 健康态势出线：异常块旁「同环境资源检索」次级动作——失败连接的同环境
+            资源（该环境的资源目录面）是排障时的下一个问题，原来要自己去资源中心重筛。
+            样式走内联（connections.css 本轮锁死；表内查找条 findBar 同款纪律），形态
+            与右侧「刷新来源」文字钮同族：透明底、主色 hover。
+          */}
+          {failedEnvHints.length ? (
+            <button
+              type="button"
+              className="infra-connection-health-resource-lookup"
+              title={`在资源中心按失败连接所在环境（${failedEnvHints.join('、')}）检索资源`}
+              onClick={searchSameEnvResources}
+              style={{
+                border: 'none', background: 'transparent', cursor: 'pointer',
+                font: 'inherit', fontSize: 12, lineHeight: '20px', padding: '0 4px',
+                borderRadius: 4, color: 'var(--qh-text-tertiary)', whiteSpace: 'nowrap',
+              }}
+            >
+              同环境资源检索
+            </button>
+          ) : null}
+        </>
       ) : null}
       {/*
         2026-11-19：这个控件看起来像"筛选器"（`100 待验证 ▾`），实际是**验证面板的开关**——

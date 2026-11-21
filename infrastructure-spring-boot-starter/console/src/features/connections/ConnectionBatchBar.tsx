@@ -190,19 +190,24 @@ export function ConnectionBatchBar(props: ConnectionBatchBarProps): ReactNode {
                 showSearch
                 optionFilterProp="label"
                 value={preferredProvider}
-                options={props.providerOptions}
+                options={props.providerOptions.map((opt) => ({ ...opt, title: opt.label }))}
                 placeholder="主 Provider（可选）"
                 onChange={(value) => invalidate(() => props.onPreferredProviderChange(value))}
+                // R159-C3：弹层放宽到选项实际宽（ToolbarFilters 判例）——两列网格里
+                // 的 Select 宽度有限，Provider 全名（如「Nacos 配置中心」）会被截断。
+                popupMatchSelectWidth={false}
               />
               <Select<InfrastructureProviderSelectionMode>
                 aria-label="Provider 策略"
                 value={providerSelectionMode}
                 disabled={!preferredProvider}
                 options={[
-                  { label: '优先目标，缺失时回退', value: 'PREFER_WITH_FALLBACK' },
-                  { label: '仅保留目标 Provider', value: 'ONLY_PREFERRED' },
+                  { label: '优先目标，缺失时回退', value: 'PREFER_WITH_FALLBACK', title: '优先目标，缺失时回退' },
+                  { label: '仅保留目标 Provider', value: 'ONLY_PREFERRED', title: '仅保留目标 Provider' },
                 ]}
                 onChange={(value) => invalidate(() => props.onProviderSelectionModeChange(value))}
+                // R159-C3：同上——窄格里的固定短语选项同样可能被弹层裁断
+                popupMatchSelectWidth={false}
               />
             </div>
             <Typography.Text type="secondary">

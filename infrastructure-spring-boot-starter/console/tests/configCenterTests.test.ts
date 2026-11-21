@@ -590,32 +590,36 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
     'utf8',
   ).replace(/\r\n/g, '\n'));
 
-  test('K12：列头四轨/行三轨/尾轨 flex-basis 同吃 --cc-col-w-* 变量（回退=默认值）', () => {
-    // 三处取值点必须同名同回退：列头（grid 四轨）、行（grid 三轨）、wrap/组头尾钮
-    // （flex-basis 不是 grid 轨，但几何上是第 4 轨）。回退不可省：⌘K 面板的行 portal
+  test('K12：列头/行/尾轨 flex-basis 同吃 --cc-col-w-* 变量（回退=默认值）', () => {
+    // 取值点必须同名同回退：列头（grid 五轨）、行（grid 四轨）、wrap/组头尾钮
+    // （flex-basis 不是 grid 轨，但几何上是尾轨）。回退不可省：⌘K 面板的行 portal
     // 在 body 下吃不到主列表 inline 变量，缺回退整条 grid 声明失效（轨道塌成堆叠）。
+    // 2026-11-21 写侧闭环：三轨→四轨演进（+「最近变更」轨 --cc-col-w-5，默认 150px；
+    // 对比尾轨仍是 -4/84px，变量名不改——持久化载荷与 CSS 变量都无需迁移）。
     const headRule = /\.config-center-list-head\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
-    assert.match(headRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)\s*var\(--cc-col-w-4,\s*84px\)/,
-      '列头四轨没吃列宽变量（或丢了回退默认）');
+    assert.match(headRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)\s*var\(--cc-col-w-5,\s*150px\)\s*var\(--cc-col-w-4,\s*84px\)/,
+      '列头五轨没吃列宽变量（或丢了回退默认）');
     const rowRule = /\.config-center-row\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
-    assert.match(rowRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)/,
-      '行三轨没吃列宽变量（或丢了回退默认）');
+    assert.match(rowRule, /var\(--cc-col-w-2,\s*160px\)\s*var\(--cc-col-w-3,\s*176px\)\s*var\(--cc-col-w-5,\s*150px\)/,
+      '行四轨没吃列宽变量（或丢了回退默认）');
     const diffRule = /\.config-center-row-diff\s*\{[^}]*\}/.exec(cssK12)?.[0] ?? '';
     assert.match(diffRule, /flex:\s*0 0 var\(--cc-col-w-4,\s*84px\)/, '对比钮尾轨没吃第 4 轨变量');
     // 默认值双源纪律：CSS 回退必须与 JSX 常量同值（漂移=复位后的轨与初始轨不一致）
-    assert.match(pageK12, /const CC_COL_DEFAULT_WIDTHS = \[160, 176, 84\];/, 'JSX 默认值表被改动——CSS 回退 160/176/84 需同步');
+    assert.match(pageK12, /const CC_COL_DEFAULT_WIDTHS = \[160, 176, 150, 84\];/, 'JSX 默认值表被改动——CSS 回退 160/176/150/84 需同步');
   });
 
-  test('K12：三柄 ARIA window-splitter 可达（separator+tabIndex+值域），轨 1 弹性轨无柄', () => {
+  test('K12：四柄 ARIA window-splitter 可达（separator+tabIndex+值域），轨 1 弹性轨无柄', () => {
     // 手柄是真 span 不是伪元素：键盘/读屏要能聚焦、能播报值域（mcp auditColHandle 同款）。
     assert.match(pageK12, /className="cc-col-handle"/, '没有列宽手柄类');
     assert.match(pageK12, /aria-valuemin=\{CC_COL_MIN_WIDTH\}[\s\S]{0,120}aria-valuenow=\{ccColWidths\[index\]\}/, '手柄缺值域播报');
     assert.match(pageK12, /const CC_COL_MIN_WIDTH = 96;/, '下限钳制值被改动');
     assert.match(pageK12, /const CC_COL_MAX_WIDTH = 480;/, '上限钳制值被改动');
-    // 三枚手柄分别挂 分组/格式/对比 三格；数据文件列（1fr 弹性轨吸收余量）不设柄
+    // 四枚手柄分别挂 分组/格式/最近变更/对比 四格；数据文件列（1fr 弹性轨吸收余量）不设柄
+    // 2026-11-21 写侧闭环：+「最近变更」列手柄（index 2，对比柄移到 3）
     assert.match(pageK12, /ccColHandle\(0, '分组'\)/, '分组列缺手柄');
     assert.match(pageK12, /ccColHandle\(1, '格式'\)/, '格式列缺手柄');
-    assert.match(pageK12, /ccColHandle\(2, '对比'\)/, '对比列缺手柄');
+    assert.match(pageK12, /ccColHandle\(2, '最近变更'\)/, '最近变更列缺手柄');
+    assert.match(pageK12, /ccColHandle\(3, '对比'\)/, '对比列缺手柄');
     // 手柄与排序 button 平级在 cell 内（交互嵌套是无效 ARIA）；cell 是 relative 锚
     assert.match(pageK12, /position: 'relative',[\s\S]{0,80}display: 'flex',/, '列头格缺 relative 锚（CC_COL_CELL_STYLE）');
   });
@@ -644,9 +648,11 @@ test('C8：diff 手动配对候选——首页拿 total、余页并行（超 200
     assert.match(pageK12, /localStorage\.setItem\('infra\.config\.colWidths\.v1', JSON\.stringify\(ccColWidths\)\)/, '缺整组写键');
     // inline 变量挂主列表滚动容器：列头/行/组头/尾钮全在其内；xns/⌘K 面板不吃主列表值
     // （保持 CSS 回退默认）。inline 优先级高于 var() 回退，拖拽值才能盖过默认。
+    // 2026-11-21 写侧闭环：+轨 5（最近变更，index 2）；对比尾轨（-4）移到 index 3。
     assert.match(pageK12, /'--cc-col-w-2': `\$\{ccColWidths\[0\]\}px`/, '轨 2 变量没下发');
     assert.match(pageK12, /'--cc-col-w-3': `\$\{ccColWidths\[1\]\}px`/, '轨 3 变量没下发');
-    assert.match(pageK12, /'--cc-col-w-4': `\$\{ccColWidths\[2\]\}px`/, '轨 4 变量没下发');
+    assert.match(pageK12, /'--cc-col-w-5': `\$\{ccColWidths\[2\]\}px`/, '轨 5（最近变更）变量没下发');
+    assert.match(pageK12, /'--cc-col-w-4': `\$\{ccColWidths\[3\]\}px`/, '轨 4（对比尾轨）变量没下发');
     assert.match(pageK12, /className="config-center-list"[\s\S]{0,240}style=\{ccColStyle\}/, '变量没挂主列表滚动容器');
   });
 

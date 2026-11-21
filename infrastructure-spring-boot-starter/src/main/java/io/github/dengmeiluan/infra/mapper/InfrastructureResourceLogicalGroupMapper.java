@@ -74,4 +74,21 @@ public interface InfrastructureResourceLogicalGroupMapper {
     List<io.github.dengmeiluan.infra.vo.InfrastructureMemberHistogramRow> selectMemberHistogram(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("authzSourceKeys") List<String> authzSourceKeys);
+
+    /**
+     * 2026-11-21 波8 B3（catalog-stats provider 维扩维）：provider_type 全量计数
+     * （count=该 provider 的逻辑组数）。同表同款 EXISTS 授权下推（环境维先例）。
+     */
+    List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO> selectProviderGroupCounts(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
+
+    /**
+     * 2026-11-21 波8 B3（adoption-audit 分片模式分布）：shard_pattern 分组计数
+     * （null 归 NONE——非分片资源），groupCount=该模式的逻辑组数。同款 EXISTS
+     * 授权下推。
+     */
+    List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO> selectShardPatternCounts(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("authzSourceKeys") List<String> authzSourceKeys);
 }

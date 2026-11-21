@@ -255,7 +255,11 @@ export function SearchBox({
         notFoundContent={null}
         options={options}
         onSelect={handleSelect}
-        popupMatchSelectWidth={480}
+        /* R159-X1：480 定宽改 {false}（弹层宽=最长选项实际宽）——定宽在长选项下
+           截断、在短选项下浪费；option 已有 title 兜底（上方 options 工厂）。
+           W-P2#1 的窄视口钳制仍由下方 dropdownStyle.maxWidth 承担（弹层自身
+           不超视口-16px，与定宽/自适应无关）。 */
+        popupMatchSelectWidth={false}
         /* 2.0.104 防御修：弹层高度封顶——建议项随输入异步到达会让弹层高度在
            antd 自动翻转（bottom↔top）临界值附近反复横跳（真机「点击搜索框疯狂
            抖动」实报的最自洽机制；headless 三环境不可复现属真机态布局病）。

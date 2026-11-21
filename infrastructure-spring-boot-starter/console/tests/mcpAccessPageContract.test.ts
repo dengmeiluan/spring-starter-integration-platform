@@ -833,8 +833,10 @@ test('窄档藏了表头，列名就得跟着值走（data-label）', () => {
   assert.match(css, /\.mcp-table-row > \[role='cell'\]\[data-label\]::before/, '窄档没有把 data-label 渲染成列名');
   // 列名的取值必须与表头一致，否则两套说法
   for (const header of ['动作', '类型', '生产写策略']) {
-    // 表头可能带 title 等属性，所以只要求「role=columnheader 且文本是它」
-    assert.match(page, new RegExp(`role="columnheader"[^>]*>${header}<`), `表头缺「${header}」`);
+    // 表头可能带 title 等属性，所以只要求「role=columnheader 且文本是它」；
+    // 2026-11-21 波8 M1 随迁：表头文本后可能跟列宽柄（{tripleColHandle(...)}），
+    // 尾部断言放宽为「文本后面是 < 或 {」，且 JSX 多行写法下 > 与文本间允许空白。
+    assert.match(page, new RegExp(`role="columnheader"[^>]*>\\s*${header}\\s*(<|\\{)`), `表头缺「${header}」`);
   }
 });
 
@@ -1435,8 +1437,11 @@ test('客户端矩阵 ≥15 家且含配置路径与片段类型（2026-11-20 �
   // 搜索框），上限守的是「每家都必须是核实过 configPath 的真客户端，不是凑数清单」。
   // 同日晚些时候 zcode 接入战役（与 mcp/infra-mcp-cli.mjs 同批，见下方「清单一致」用例）
   // 再 +1：23→24。上限随迁理由不变——zcode 是 CLI 侧已核实落地的真客户端，不是凑数。
+  // 2026-11-21 波8 R162 名册扩展再随迁：24→29（CLI 侧核实进 5 家——continue/kilo-code/
+  // q-cli/crush/warp，每家 configPath 按官方文档核实，Aider 因官方无 MCP 支持不进）。
+  // 上限守的仍是「核实过的真客户端」而非数量本身。
   assert.ok(count >= 15, `客户端矩阵只有 ${count} 家——名册扩充后要求 ≥15 家`);
-  assert.ok(count <= 24, `客户端矩阵有 ${count} 家——超过 24 家说明在往清单里凑数`);
+  assert.ok(count <= 29, `客户端矩阵有 ${count} 家——超过 29 家说明在往清单里凑数`);
   for (const field of ['kind:', 'configPath:', 'snippet:', 'note:']) {
     assert.ok(clients.includes(field), `客户端项缺字段 ${field}`);
   }
@@ -2408,27 +2413,37 @@ test('签发默认档读后端 defaultCredentialScope，三道回落 full（2026
   assert.match(page, /default-credential-scope 决定/, '口径说明缺「默认档由宿主决定」标注');
 });
 
-test('审计 argsDigest 的参数链接按工具规则表收口：infra_connections 原样 + infra_resources → 资源中心（2026-11-21 K7 随迁）', () => {
-  // 动线：留档详情里「这次调用碰了哪条连接/哪个资源」的线索是 connectionId/keyword 与
-  // resourceKey/keyword 参数值。2026-11-20 只对 infra_connections 做；2026-11-21 K7 泛化为
-  // 按工具的规则表（ARG_LINK_RULES）——infra_connections 行为逐字不变（键集与落点都原样），
-  // 新增 infra_resources → 资源中心。仍然只对表内工具做：其它工具的参数值点了没有落点，
-  // 全变链接是噪声。
+test('审计 argsDigest 的参数链接按工具规则表收口：infra_connections 原样 + infra_resources → 资源中心 + infra_config_center → 配置中心（2026-11-21 K7 随迁 / 波8 M3）', () => {
+  // 动线：留档详情里「这次调用碰了哪条连接/哪个资源/哪条配置」的线索是 connectionId/keyword、
+  // resourceKey/keyword 与 dataId 参数值。2026-11-20 只对 infra_connections 做；2026-11-21 K7
+  // 泛化为按工具的规则表（ARG_LINK_RULES）；波8 M3 补 infra_config_center → 配置中心
+  // （dataId 可点，坐标齐时拼 cc-ns/cc-group）。仍然只对表内工具做：其它工具的参数值
+  // 点了没有落点，全变链接是噪声。
   assert.match(page, /const CONNECTION_ARG_LINK_KEYS = \['connectionId', 'keyword'\]/, '连接侧待链接参数集缺失或被扩大');
   assert.match(page, /const RESOURCE_ARG_LINK_KEYS = \['resourceKey', 'keyword'\]/, '资源侧待链接参数集缺失或被扩大');
-  // 规则表收口：两个工具各一条，target 决定落点；argLinksFor 对表外工具返回空集
-  assert.match(page, /const ARG_LINK_RULES: Record<string, \{ keys: readonly string\[\]; target: 'connections' \| 'resources' \}>/, '缺按工具的链接规则表');
+  assert.match(page, /const CONFIG_ARG_LINK_KEYS = \['dataId'\] as const;/, '配置侧待链接参数集缺失或被扩大');
+  // 规则表收口：三个工具各一条，target 决定落点；argLinksFor 对表外工具返回空集
+  assert.match(page, /const ARG_LINK_RULES: Record<string, \{ keys: readonly string\[\]; target: 'connections' \| 'resources' \| 'config' \}>/, '缺按工具的链接规则表（或 target 联合类型没扩 config）');
   assert.match(page, /infra_connections: \{ keys: CONNECTION_ARG_LINK_KEYS, target: 'connections' \}/, '连接侧规则条缺失或落点被改');
   assert.match(page, /infra_resources: \{ keys: RESOURCE_ARG_LINK_KEYS, target: 'resources' \}/, '资源侧规则条缺失或落点被改');
+  assert.match(page, /infra_config_center: \{ keys: CONFIG_ARG_LINK_KEYS, target: 'config' \}/, '配置侧规则条缺失（波8 M3）');
   // 惰性裁决：只在展开行才 argLinksFor（内部 JSON.parse）——一页 500 行不该行行白 parse
   assert.match(page, /const argLinks = expanded \? argLinksFor\(call\.tool, call\.argsDigest \?\? ''\) : null;/, '留档行没有走规则表裁决（或丢了惰性化）');
   assert.match(page, /renderArgsDigest\(call\.argsDigest, argLinks\?\.values \?\? \[\], openArgLink, argLinkLabel\)/, '留档详情没有走带链接渲染（四参形态）');
+  // config 落点的伴生坐标：argLinksFor 从 argsDigest 抽 namespaceId/group（坐标齐时拼深链）
+  assert.match(page, /configNs: typeof args\.namespaceId === 'string' \? args\.namespaceId : undefined/, 'config 落点没抽 namespaceId 伴生坐标');
+  assert.match(page, /configGroup: typeof args\.group === 'string' \? args\.group : undefined/, 'config 落点没抽 group 伴生坐标');
   // 连接侧出口必须与 Sources/平台链接同一条双轨（postMessage 请门户切 tab + shim navigate 兜底），
   // 检索词作 c-q 子串由 buildConnectionUrlQuery 统一序列化，不许手拼 query
   assert.match(page, /buildConnectionUrlQuery\(\{ keyword, from: \{ path: '\/mcp', label: 'MCP 接入' \} \}\)/, '跳转 query 没有走 buildConnectionUrlQuery（from 缺 /mcp 来源条就断了）');
   assert.match(page, /postCrossModuleNavToHost\(url\);\s*\n\s*navigate\(url\);/, '缺 postMessage+navigate 双轨出口');
   // 资源侧出口：q 裸参（parseLocatorQuery 认）+ RESOURCE_LOCATOR_PATH 常量（不手拼路径串）
   assert.match(page, /`\$\{RESOURCE_LOCATOR_PATH\}\?q=\$\{encodeURIComponent\(keyword\)\}`/, '资源中心跳转没有走 q 裸参 + 路径常量');
+  // 配置侧出口（波8 M3）：CONFIG_CENTER_PATH 常量 + cc-kw=dataId + 坐标齐时拼 cc-ns/cc-group
+  assert.match(page, /cc-ns=\$\{encodeURIComponent\(ns\)\}/, '配置中心深链没拼 cc-ns');
+  assert.match(page, /cc-group=\$\{encodeURIComponent\(group\)\}/, '配置中心深链没拼 cc-group');
+  assert.match(page, /cc-kw=\$\{encodeURIComponent\(dataId\)\}/, '配置中心深链没走 cc-kw=dataId');
+  assert.match(page, /openConfigCenterFromAudit\(dataId, argLinks\?\.configNs, argLinks\?\.configGroup\)/, 'config 落点没接伴生坐标');
 });
 
 test('凭据细粒度收窄：签发表单三件套 + 试算面板 + 四处接线（2026-11-21 K7）', () => {
@@ -2469,8 +2484,9 @@ test('凭据细粒度收窄：签发表单三件套 + 试算面板 + 四处接�
 
 test('细粒度收窄回显：inspector 概览/管理动作/审计行三处补缺（2026-11-21 K7）', () => {
   // 后端已存（key VO 回显 + auditLog 条目 + 调用留档行 credentialScope），前端缺的是渲染。
-  // ① 检查器概览「事实清单」：收窄摘要（有才渲染，空=一行不出）
-  assert.match(page, /scopeNarrowingSummary\(activeKey\.fieldAllowlist, activeKey\.namespaces\)/, '检查器概览缺收窄摘要行');
+  // ① 检查器概览「事实清单」：收窄摘要（有才渲染，空=一行不出）；
+  //   2026-11-21 波8 随迁：摘要第三参带覆盖条目计数（scopeNarrowingSummary 三参形态）
+  assert.match(page, /scopeNarrowingSummary\(\s*activeKey\.fieldAllowlist,\s*activeKey\.namespaces,\s*\(activeKey\.scopeOverrides \?\? \[\]\)\.length,\s*\)/, '检查器概览缺收窄摘要行');
   // ② 管理动作页签：entry.credentialScope 徽标（复用 credentialScopeFlag）+ 收窄摘要
   assert.match(page, /credentialScopeFlag\(entry\.credentialScope\)/, '管理动作行没有渲染当时的凭据口径');
   assert.match(page, /scopeNarrowingSummary\(entry\.fieldAllowlist, entry\.namespaces\)/, '管理动作行没有渲染收窄摘要');
@@ -2487,4 +2503,107 @@ test('资源面高亮分层 + 体检值 numeric tone（2026-11-21 K7，用户令
   // 体检值走 panelCellTone 同款判据（跨域纯函数复用，零新 CSS）
   assert.match(page, /import \{ panelCellStyle, panelCellTone \} from '\.\.\/features\/resource-locator\/panelCellTone';/, '没有复用 panelCellTone（判据/取色同源）');
   assert.match(page, /doctorValueToneStyle\(String\(tools\.length\)\)/, '体检值没有接 numeric tone');
+});
+
+/* ═══════════ 波8 B1（2026-11-21）：R163 凭据口径细粒度控制——预设档位 / 临时口径 / 按连接覆盖 / M1-M3 ═══════════ */
+
+test('波8：口径预设钮一排四枚（mcp-link-button）+ 激活态判定走 matchScopePreset + 点击同落两维', () => {
+  // 预设钮渲染在勾选组上方（details-body 内）：一组 role=group 的 mcp-link-button，
+  // 点击同时 set credentialScope 与 fieldAllowlist（等价于手动选档+逐组勾选的快捷方式）
+  assert.match(page, /aria-label="凭据口径预设"/, '预设钮组缺 group 可访问名');
+  assert.match(page, /SCOPE_PRESETS\.map\(\(preset\) => \{/, '预设钮没有按 SCOPE_PRESETS 渲染');
+  assert.match(page, /className=\{`mcp-link-button\$\{active \? ' is-active' : ''\}`\}/, '预设钮缺 is-active 激活态');
+  assert.match(page, /const active = matchScopePreset\(draft\.credentialScope, draft\.fieldAllowlist\) === preset\.key;/, '激活判定没走 matchScopePreset（集合相等语义）');
+  assert.match(page, /aria-pressed=\{active\}/, '预设钮缺 aria-pressed（激活态对读屏可播报）');
+  // 点击同时落两维：credentialScope 与 fieldAllowlist（null=不限制 → 空勾选集）
+  assert.match(page, /credentialScope: preset\.credentialScope,/, '预设点击没落 credentialScope');
+  assert.match(page, /fieldAllowlist: preset\.fieldAllowlist \? \[\.\.\.preset\.fieldAllowlist\] : \[\],/, '预设点击没落 fieldAllowlist（或没按 null→空集归一）');
+  // 激活态样式只动字重/明度（mcp-tools.css），不引入底色块
+  assert.match(css, /\.mcp-link-button\.is-active \{[^}]*font-weight: 600; \}/, '预设钮激活态样式缺失或形态超纲');
+});
+
+test('波8 任务3：临时口径快捷签发——现有 expiresInDays 机制表达 + 到期提醒文案', () => {
+  // 快捷入口在有效期输入框区：一次点击同时落「窄口径 + 短命」
+  assert.match(page, /const TEMP_SCOPE_DAYS = 7;/, '临时口径默认天数常量缺失（应为 7）');
+  assert.match(page, /临时口径（\{TEMP_SCOPE_DAYS\} 天\）/, '临时口径入口按钮缺失');
+  assert.match(page, /const applyTempScope = useCallback/, '缺 applyTempScope handler');
+  // 短命：expiresInDays 预填 7（用现有 key 级机制，不动 schema——grep 不到第二套到期判定）
+  assert.match(page, /expiresInDays: TEMP_SCOPE_DAYS,/, '临时口径没预填短有效期');
+  // 窄口径：预设选中的收窄集优先，未勾任何则套「仅连接串」；meta 档保持（只收不放）
+  assert.match(page, /SCOPE_PRESETS\.find\(\(preset\) => preset\.key === 'conn-only'\)/, '未勾任何字段时没有回落「仅连接串」预设');
+  assert.match(page, /current\.credentialScope === 'meta'\s*\?\s*current\.fieldAllowlist/, 'meta 档被临时口径放宽（只收不放被破坏）');
+  // 到期提醒文案：N 天后自动失效（N=当前 draft.expiresInDays），仅点击后显示（tempScopeApplied）
+  assert.match(page, /\{draft\.expiresInDays\} 天后自动失效，到期请重新签发/, '到期提醒文案缺失');
+  assert.match(page, /tempScopeApplied \? \(/, '提醒文案没有挂在 tempScopeApplied 条件上（手填 7 天不该被误标）');
+  // 表单重开/换入口即摘（四个签发入口都要重置，否则上一把的提醒文案张冠李戴）
+  const resets = page.match(/setTempScopeApplied\(false\);/g) ?? [];
+  assert.ok(resets.length >= 4, `四个签发入口（空白/定向/模板/编辑）都要重置临时口径标记，实际 ${resets.length} 处`);
+});
+
+test('波8 任务4：按连接覆盖编辑器——match 三选一 + 23 键勾选组 + expiresAt + 删除/添加', () => {
+  // 编辑器骨架：条目计数 + 添加按钮 + 只收不放说明（语义写在面板里，盲填必错）
+  assert.match(page, /按连接覆盖（\{draft\.scopeOverrides\.length\} 条/, '覆盖编辑器缺条目计数');
+  assert.match(page, /matchKey: 'productType', matchValue: '', fieldAllowlist: \[\], expiresAt: ''/, '「添加覆盖」没有追加空白条目（默认按产品类型）');
+  for (const phrase of ['基线 ∩ 覆盖清单，只收不放', 'expiresAt 到期自动回基线', '密码任何口径/覆盖都不可见']) {
+    assert.ok(page.includes(phrase), `覆盖编辑器缺文案「${phrase}」——交集/到期/红线语义不说清就是盲填`);
+  }
+  // match 三选一（Select 三 option）+ 值输入 + 可选 ISO 到期 + 删除
+  assert.match(page, /\{ value: 'productType', label: '按产品类型' \}/, 'match 维度缺 productType 选项');
+  assert.match(page, /\{ value: 'environment', label: '按环境' \}/, 'match 维度缺 environment 选项');
+  assert.match(page, /\{ value: 'connectionId', label: '按连接 ID' \}/, 'match 维度缺 connectionId 选项');
+  assert.match(page, /placeholder="到期（可选，ISO-8601 如 2026-12-01T00:00:00Z）"/, 'expiresAt 输入缺格式示例');
+  assert.match(page, /scopeOverrides: draft\.scopeOverrides\.filter\(\(_, i\) => i !== index\),/, '缺条目删除路径');
+  // 条目清单复用 23 键目录（SCOPE_FIELD_GROUPS + normalizeFieldSelection 归一，与基线勾选同词汇表）
+  assert.match(page, /覆盖放行 · \{group\.label\}/, '条目勾选组没有按目录分组渲染');
+  assert.match(page, /fieldAllowlist: normalizeFieldSelection\(event\.target\.checked/, '条目勾选没有走目录归一（与基线同款）');
+  // 预填：编辑/模板回显 wire 形 → 编辑器形状（脏条目丢弃不放大）
+  assert.match(page, /scopeOverrides: normalizeScopeOverrides\(key\.scopeOverrides \?\? \[\]\),/, '编辑/模板预填没回填覆盖条目');
+});
+
+test('波8 任务4：覆盖条目四处接线——试算透传 / 提交载荷 / 编辑清空 / inspector 计数摘要', () => {
+  // ① 试算透传（命中合成样例 productType=MYSQL 时对照即收窄后口径）
+  assert.match(page, /\.\.\.scopeOverridesForSubmit\(draft\.scopeOverrides\),\s*\n\s*\}\);/s, '试算请求没带覆盖条目');
+  // ② 提交载荷：有效条目才带（scopeOverridesForSubmit）
+  assert.match(page, /\.\.\.scopeOverridesForSubmit\(draft\.scopeOverrides\),/, '提交没走覆盖条目归一载荷');
+  // ③ 编辑保存的清空路径：后端「不带=不改、空数组=清空」——删光条目保存必须显式传空数组
+  assert.match(page, /editingId && draft\.scopeOverrides\.every\(\(item\) => !item\.matchValue\.trim\(\)\)/, '编辑删光条目没有显式传空数组（口径会留在旧值）');
+  // ④ inspector 事实清单：override 计数行（scopeNarrowingSummary 第三参）
+  assert.match(page, /\(activeKey\.scopeOverrides \?\? \[\]\)\.length,/, '检查器摘要没带覆盖计数');
+  // ⑤ api 类型面：请求体/key VO/试算响应三处都要有 scopeOverrides（漏一处就是死控件或恒空回显）
+  assert.match(api, /scopeOverrides\?: Array<\{ match: Record<string, string>; fieldAllowlist\?: string\[\]; expiresAt\?: string \}>;/, 'api 请求体缺 scopeOverrides');
+  assert.match(api, /scopeOverrides\?: Array<Record<string, unknown>> \| null;/, 'api key VO 缺 scopeOverrides 回显字段');
+  assert.match(api, /scopeOverrideCount\?: number;/, 'scope-preview 响应缺覆盖计数');
+});
+
+test('波8 补偏：scope-preview 的 connectionBefore/After 兼容后端对象形（detailFields Map 展开成行）', () => {
+  // 后端 view(row) 回的是对象（detailFields 键值 Map）而非 [{field,value}] 数组——
+  // 原 asFields 只认数组，连接行对照恒空（试算面板长期只显示配置片段与裁决表）。
+  assert.match(api, /detailFields/, 'asFields 没有处理对象形的 detailFields');
+  assert.match(api, /Object\.entries\(details\)\.map\(\(\[field, item\]\) => \(\{ field, value: String\(item\) \}\)\)/, '对象形没有展开成 {field,value} 行');
+});
+
+test('波8 M1：02 工具详情两张三列表列宽可拖——容器变量 + 三轨模板 + 表头柄', () => {
+  // CSS：两张表各配三列变量（默认 = 原 minmax 最小宽），形态同刀2 审计列
+  assert.match(css, /\.mcp-table-actions \{\s*\n\s*--mcp-actions-col-1: 120px; --mcp-actions-col-2: 80px; --mcp-actions-col-3: 120px;/, '动作策略表缺列宽变量');
+  assert.match(css, /\.mcp-table-params \{\s*\n\s*--mcp-params-col-1: 120px; --mcp-params-col-2: 80px; --mcp-params-col-3: 120px;/, '参数定义表缺列宽变量');
+  assert.match(css, /\.mcp-table-actions \.mcp-table-row-3 \{ grid-template-columns: minmax\(var\(--mcp-actions-col-1\), 1fr\)/, '动作策略表列模板没吃变量');
+  assert.match(css, /\.mcp-table-params \.mcp-table-row-3 \{ grid-template-columns: minmax\(var\(--mcp-params-col-1\), 1fr\)/, '参数定义表列模板没吃变量');
+  // 表头柄的定位锚（columnheader 补 relative——同 .mcp-audit-grid 判例）
+  assert.match(css, /\.mcp-table-actions \.mcp-table-row-3\.is-head > \[role='columnheader'\],\s*\n\.mcp-table-params \.mcp-table-row-3\.is-head > \[role='columnheader'\] \{ position: relative; \}/, '两张表的表头缺定位锚');
+  // 页面：容器挂变量（inline style 盖过类规则，拖拽值才生效）+ 表头三格右缘柄
+  assert.match(page, /'--mcp-actions-col-1': `\$\{actionsCols\.widths\[0\]\}px`/, '动作策略表容器没下发变量');
+  assert.match(page, /'--mcp-params-col-1': `\$\{paramsCols\.widths\[0\]\}px`/, '参数定义表容器没下发变量');
+  assert.match(page, /const tripleColHandle = \(/, '缺 M1 表头柄包装（几何应复用 .mcp-audit-col-handle）');
+  assert.match(page, /className="mcp-audit-col-handle"[\s\S]{0,400}onMouseDown=\{\(event\) => cols\.startResize\(event, index\)\}/, 'M1 柄没有复用 .mcp-audit-col-handle 几何');
+  // 宽度整组持久化（localStorage）+ 默认值常量在模块层（useCallback 依赖不吃重建字面量）
+  assert.match(page, /const ACTIONS_COL_DEFAULT_WIDTHS = \[120, 80, 120\];/, '动作策略表默认列宽常量缺失');
+  assert.match(page, /const PARAMS_COL_DEFAULT_WIDTHS = \[120, 80, 120\];/, '参数定义表默认列宽常量缺失');
+  assert.match(page, /useTripleColWidths\('infra\.mcp\.actionsColWidths\.v1', ACTIONS_COL_DEFAULT_WIDTHS\)/, '动作策略表宽度没走整组持久化');
+  assert.match(page, /useTripleColWidths\('infra\.mcp\.paramsColWidths\.v1', PARAMS_COL_DEFAULT_WIDTHS\)/, '参数定义表宽度没走整组持久化');
+});
+
+test('波8 M2：审计表 KEY 列 keyName 裸文本补 title 悬停全文', () => {
+  // keyName 是 KEY 列首行的裸文本（后接口径徽标与可点 keyId）——长名被 ellipsis
+  // 截断时悬停看全文，与同列 keyId/time 的 title 先例同款。
+  assert.match(page, /\{call\.keyName\s*\n\s*\? <span title=\{call\.keyName\}>\{call\.keyName\}<\/span>\s*\n\s*: '—'\}/, 'keyName 裸文本没有挂 title');
 });

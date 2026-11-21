@@ -202,12 +202,16 @@ test('跳转 query 能被接收端 readConfigCenterUrlState 原样解析（行�
 
 // ── 6. 资源→MCP + 裸 navigate 修正 + 分类色 ─────────────────────
 
-test('资源详情抽屉 footer：次级钮跳 /mcp?mcp-tool=infra_resources', () => {
+test('资源详情抽屉 footer：次级钮经 buildMcpQueryUrl 预填 infra_resources + 当前资源名', () => {
+  // 2026-11-21 波8 B3（任务9，A3 移交）：裸 mcp-tool 深链退役——统一构造器
+  // buildMcpQueryUrl 收口（编码/截断口径单源），keyword 预填当前资源名（接收端
+  // 落进 02 重放框「带着结构来」，替代此前跳过去还要手输关键词）。
   assert.match(
     locator,
-    /navigate\('\/mcp\?mcp-tool=infra_resources'\)/,
-    'MCP 跳转形态是钉死的契约（接收端由并行工蚁解析 mcp-tool）',
+    /navigate\(buildMcpQueryUrl\('infra_resources', \{[\s\S]*?keyword: detail\.resource\.logicalResourceName \|\| detail\.resource\.resourceName \|\| '',[\s\S]*?\}\)\)/,
+    'MCP 跳转走统一构造器并携带 keyword 预填',
   );
+  assert.doesNotMatch(locator, /navigate\('\/mcp\?mcp-tool=infra_resources'\)/, '裸深链退役');
   assert.match(locator, /用 MCP 查询/);
 });
 

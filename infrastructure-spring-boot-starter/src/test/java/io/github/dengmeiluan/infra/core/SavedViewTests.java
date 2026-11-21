@@ -1083,13 +1083,17 @@ public final class SavedViewTests {
 
             mapper.reset();
             service(mapper, user(77L, "deng", LOCATOR_VIEW)).listRecent();
-            assertEquals(Arrays.asList("PLATFORM_LINK"), mapper.listedObjectTypes,
-                    "只有资源定位权 → 只能读回平台链接（RESOURCE 仍因行级授权缺口不放行）");
+            // 2026-11-21 R166 随迁：RESOURCE 放行（V19 行级判据）+ SOURCE 活桥扩列后，
+            // 资源定位权可读回三组；行级判据的执行在统一检索侧，本读侧只按类型门下推。
+            assertEquals(Arrays.asList("RESOURCE", "PLATFORM_LINK", "SOURCE"),
+                    mapper.listedObjectTypes,
+                    "只有资源定位权 → 资源/平台链接/来源三组（RESOURCE 已于 R166 放行）");
 
             mapper.reset();
             service(mapper, user(77L, "deng", CONNECTION_VIEW, LOCATOR_VIEW)).listRecent();
-            assertEquals(Arrays.asList("CONNECTION", "PLATFORM_LINK"), mapper.listedObjectTypes,
-                    "两权齐备 → 两类都能读回，且顺序与统一搜索分组同序");
+            assertEquals(Arrays.asList("CONNECTION", "RESOURCE", "PLATFORM_LINK", "SOURCE"),
+                    mapper.listedObjectTypes,
+                    "两权齐备 → 四类都能读回，且顺序与统一搜索分组同序");
         }
 
         /**

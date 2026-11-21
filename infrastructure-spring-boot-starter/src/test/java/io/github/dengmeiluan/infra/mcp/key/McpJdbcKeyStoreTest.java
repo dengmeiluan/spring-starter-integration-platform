@@ -8,6 +8,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import javax.sql.DataSource;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,6 +66,41 @@ class McpJdbcKeyStoreTest {
         // 第二次「启动」必须不抛（宿主重启/多实例并发启动的真实场景）
         JdbcMcpKeyStore second = new JdbcMcpKeyStore(dataSource, new ObjectMapper());
         assertEquals(0, second.list().size());
+    }
+
+    /**
+     * 2026-11-21 波8：scope_overrides 列（JSON 数组文本）的整记录往返——旧库升级路径
+     * 由 ensureColumn 幂等补列（判例同 field_allowlist/namespaces），这里证「写了能读回、
+     * 读回的形状逐字一致、null 保持 null（不启用不是空清单的第二态）」。
+     */
+    @Test
+    void scopeOverridesRoundTripThroughJsonColumn() {
+        JdbcMcpKeyStore store = new JdbcMcpKeyStore(dataSource(), new ObjectMapper());
+        McpKeyRecord record = record("k-ov", "hash-ov");
+        Map<String, Object> match = new LinkedHashMap<String, Object>();
+        match.put("productType", "MYSQL");
+        Map<String, Object> entry = new LinkedHashMap<String, Object>();
+        entry.put("match", match);
+        entry.put("fieldAllowlist", Arrays.asList("url", "host"));
+        entry.put("expiresAt", "2999-01-01T00:00:00Z");
+        record.setScopeOverrides(Arrays.asList(entry));
+        store.create(record);
+
+        McpKeyRecord loaded = store.findById("k-ov");
+        List<Map<String, Object>> overrides = loaded.getScopeOverrides();
+        assertEquals(1, overrides.size(), "JSON 列往返不丢条目");
+        assertEquals("MYSQL", ((Map<?, ?>) overrides.get(0).get("match")).get("productType"));
+        assertEquals(Arrays.asList("url", "host"), overrides.get(0).get("fieldAllowlist"));
+        assertEquals("2999-01-01T00:00:00Z", overrides.get(0).get("expiresAt"));
+
+        // 清空（null）：落库形态与「不启用」一致，不是空数组的第二态
+        loaded.setScopeOverrides(null);
+        store.update(loaded);
+        assertNull(store.findById("k-ov").getScopeOverrides(), "null 清空后读回仍为 null");
+
+        // 未设置覆盖的 key（存量形状）：读回 null（ensureColumn 补的列缺省即 null）
+        store.create(record("k-plain", "hash-plain"));
+        assertNull(store.findById("k-plain").getScopeOverrides());
     }
 
     @Test

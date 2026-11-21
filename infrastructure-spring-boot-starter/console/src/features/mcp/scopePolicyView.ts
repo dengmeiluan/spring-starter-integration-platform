@@ -180,6 +180,181 @@ export function scopePayloadForSubmit(
   };
 }
 
+/* ─────────────────────────── 预设档位（2026-11-21 波8 B1） ─────────────────────────── */
+
+/** 预设键：四种口径档位（与 McpAccessPage 的预设按钮一一对应）。 */
+export type ScopePresetKey = 'conn-only' | 'conn-account' | 'full' | 'meta';
+
+export interface ScopePreset {
+  key: ScopePresetKey;
+  /** 按钮文案（与 CREDENTIAL_SCOPES 四档的 label 语义对齐，但预设是「档+勾选集」的组合）。 */
+  label: string;
+  /** 悬停一句话说明（title 用）。 */
+  hint: string;
+  /** 凭据口径 wire 名（full / endpoint-account / endpoint / meta）。 */
+  credentialScope: string;
+  /**
+   * 字段勾选集：null = 不限制（全量）；数组 = 只放行所列字段（目录序）。
+   * 坐标/账号键集**取自 SCOPE_FIELD_GROUPS 的分组**而不是另抄一份键名清单——
+   * 目录是唯一真相，另抄的清单在目录扩键时必漂（「后端可签、预设勾不到」）。
+   */
+  fieldAllowlist: string[] | null;
+}
+
+/** 坐标族全键（16，目录 coordinates 组）：url/host/port/database 这类「连到哪」。 */
+const COORDINATE_FIELDS = (SCOPE_FIELD_GROUPS.find((group) => group.key === 'coordinates')?.fields ?? [])
+  .map((item) => item.field);
+/** 账号族全键（5，目录 account 组）：username/rwUser/roUser/accessKey 这类「用谁连」。 */
+const ACCOUNT_FIELDS = (SCOPE_FIELD_GROUPS.find((group) => group.key === 'account')?.fields ?? [])
+  .map((item) => item.field);
+
+/**
+ * 四档预设（2026-11-21 波8）。语义约束（斥候钉住，与后端 McpCredentialPolicy 的
+ * 裁决一致）：非 full 档 fieldVisible 恒 false、allowlist 只能在 full 档内收窄——
+ * 所以预设只有两种形态：**full + 收窄清单**（仅连接串 / 连接串+账号）与
+ * **meta + 无清单**（完全脱敏）。「meta 档还想挑字段」是自相矛盾的组合，不提供。
+ * 「全量」= full + 不限制（空勾选集），是既有默认态的显式化。
+ */
+export const SCOPE_PRESETS: ScopePreset[] = [
+  {
+    key: 'conn-only',
+    label: '仅连接串',
+    hint: 'full 档 + 只放行坐标类 16 字段（url/主机/端口/库…）：能看到连到哪，看不到用谁连',
+    credentialScope: 'full',
+    fieldAllowlist: [...COORDINATE_FIELDS],
+  },
+  {
+    key: 'conn-account',
+    label: '连接串+账号',
+    hint: 'full 档 + 坐标∪账号 21 字段：用户原话「最多能查到连接串/账号，暂时不提供密码」',
+    credentialScope: 'full',
+    fieldAllowlist: [...COORDINATE_FIELDS, ...ACCOUNT_FIELDS],
+  },
+  {
+    key: 'full',
+    label: '全量',
+    hint: 'full 档 + 不勾任何字段（默认态）：全部凭据字段按 key 权限走（密码仍永不透出）',
+    credentialScope: 'full',
+    fieldAllowlist: null,
+  },
+  {
+    key: 'meta',
+    label: '完全脱敏',
+    hint: 'meta 档：只剩名称/环境/健康态这类目录元信息，零凭据（非 full 档不能配字段清单）',
+    credentialScope: 'meta',
+    fieldAllowlist: null,
+  },
+];
+
+/**
+ * 当前「口径+勾选集」命中哪个预设（激活态高亮用）：口径全等且勾选集与预设清单
+ * **集合相等**（忽略顺序——勾选组输出目录序，用户手工勾到同集合也该亮，预设不是
+ * 「只能从预设来」而是「预设是快捷方式」）。无命中返回 null（自定义组合如实不亮）。
+ */
+export function matchScopePreset(
+  credentialScope: string,
+  fieldAllowlist: readonly string[],
+): ScopePresetKey | null {
+  const picked = normalizeFieldSelection(fieldAllowlist);
+  for (const preset of SCOPE_PRESETS) {
+    if (preset.credentialScope !== credentialScope) {
+      continue;
+    }
+    const presetFields = preset.fieldAllowlist;
+    const same =
+      (presetFields === null && picked.length === 0)
+      || (presetFields !== null
+        && presetFields.length === picked.length
+        && presetFields.every((field) => picked.includes(field)));
+    if (same) {
+      return preset.key;
+    }
+  }
+  return null;
+}
+
+/* ─────────────────────────── 按连接覆盖（scopeOverrides，2026-11-21 波8） ─────────────────────────── */
+
+/** match 三选一的维度（与后端 ScopeOverride 的三个 match 键逐字一致）。 */
+export type ScopeOverrideMatchKey = 'productType' | 'environment' | 'connectionId';
+
+/** 覆盖条目的编辑器形状：简版单 match 键（后端条目也接受多键 match，编辑时收编为首个命中键）。 */
+export interface ScopeOverrideDraft {
+  matchKey: ScopeOverrideMatchKey;
+  matchValue: string;
+  /** 收窄清单（目录序）；空 = match-only 条目（命中也不收窄，一般留给「占位待补」）。 */
+  fieldAllowlist: string[];
+  /** ISO-8601 到期串（可选）；空 = 永不过期（到期回基线由后端运行期判定）。 */
+  expiresAt: string;
+}
+
+/** wire 形状（提交/回显）：match 单键对象 + 可选清单/到期。 */
+export interface ScopeOverrideWire {
+  match: Record<string, string>;
+  fieldAllowlist?: string[];
+  expiresAt?: string;
+}
+
+const OVERRIDE_MATCH_KEYS: readonly ScopeOverrideMatchKey[] = ['productType', 'environment', 'connectionId'];
+
+/**
+ * 覆盖条目容错归一：入参是后端回显的 wire 形状（或任意脏值）。规则——
+ * match 按 productType→environment→connectionId 顺序取**首个**非空键（编辑器是单键
+ * 形态，多键条目收编为首键；后端同款顺序的 requireScopeOverrides 也按这三键取值）；
+ * match 全缺的条目**丢弃**（后端已 400，这里防御——绝不让「永真覆盖」进编辑器）；
+ * 清单走 normalizeFieldSelection（目录白名单收编）；expiresAt 只收非空字符串（trim），
+ * 不做格式校验——格式错由后端 400（报错带格式示例），前端校验是第二套真相。
+ */
+export function normalizeScopeOverrides(input: unknown): ScopeOverrideDraft[] {
+  const drafts: ScopeOverrideDraft[] = [];
+  for (const raw of Array.isArray(input) ? input : []) {
+    const entry = raw as { match?: unknown; fieldAllowlist?: unknown; expiresAt?: unknown } | null;
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    const match = (entry.match && typeof entry.match === 'object' ? entry.match : {}) as Record<string, unknown>;
+    let matchKey: ScopeOverrideMatchKey | null = null;
+    let matchValue = '';
+    for (const key of OVERRIDE_MATCH_KEYS) {
+      const value = match[key];
+      if (typeof value === 'string' && value.trim()) {
+        matchKey = key;
+        matchValue = value.trim();
+        break;
+      }
+    }
+    if (!matchKey) {
+      continue;
+    }
+    drafts.push({
+      matchKey,
+      matchValue,
+      fieldAllowlist: normalizeFieldSelection(entry.fieldAllowlist),
+      expiresAt: typeof entry.expiresAt === 'string' ? entry.expiresAt.trim() : '',
+    });
+  }
+  return drafts;
+}
+
+/**
+ * 覆盖条目提交侧载荷：**有效条目**（match 值非空）才进 wire 形状；清单为空不带
+ * fieldAllowlist 键（match-only 语义）、expiresAt 为空不带该键。整体为空 → 不带
+ * scopeOverrides 键——后端「不带 = 不改、空数组 = 清空」，编辑表单的**清空**由
+ * 页面按 editingId 显式传空数组（本函数只负责「有则带上」，清空语义归调用处）。
+ */
+export function scopeOverridesForSubmit(
+  overrides: readonly ScopeOverrideDraft[],
+): { scopeOverrides?: ScopeOverrideWire[] } {
+  const wired = overrides
+    .filter((item) => item.matchValue.trim())
+    .map((item) => ({
+      match: { [item.matchKey]: item.matchValue.trim() },
+      ...(item.fieldAllowlist.length ? { fieldAllowlist: item.fieldAllowlist } : {}),
+      ...(item.expiresAt ? { expiresAt: item.expiresAt } : {}),
+    }));
+  return wired.length ? { scopeOverrides: wired } : {};
+}
+
 /* ─────────────────────────── 试算结果视图模型 ─────────────────────────── */
 
 /** 连接行合成样例的一个字段（scope-preview 端点回的合成数据，非真实连接）。 */
@@ -298,10 +473,15 @@ export function buildScopePreviewModel(raw: ScopePreviewInput | null | undefined
  *
  * <p>返回空数组 = 无收窄（不渲染任何行——克制同口径徽标：默认态不挂牌）。
  * 输入容错走归一（后端回显 null / 旧 key 缺字段都落空数组）。
+ *
+ * <p>2026-11-21 波8：第三参（可选）= 按连接覆盖条目数，>0 追加一行计数——
+ * 条目明细（match 坐标/清单/到期）在签发表单里，摘要只报「有 N 条」与只收不放
+ * 语义，把「基线看不到的东西」与「命中行更窄」两件事在一句里说清。
  */
 export function scopeNarrowingSummary(
   fieldAllowlist: unknown,
   namespaces: unknown,
+  scopeOverrideCount?: number,
 ): string[] {
   const fields = normalizeFieldSelection(fieldAllowlist);
   const ns = normalizeNamespaces(namespaces);
@@ -311,6 +491,9 @@ export function scopeNarrowingSummary(
   }
   if (ns.length) {
     lines.push(`命名空间限定 ${ns.length} 个（${ns.join('、')}）——仅约束连接与配置查询`);
+  }
+  if (typeof scopeOverrideCount === 'number' && scopeOverrideCount > 0) {
+    lines.push(`按连接覆盖 ${scopeOverrideCount} 条（命中行再收窄，只收不放）`);
   }
   return lines;
 }

@@ -778,7 +778,11 @@
 
 .connection-local-debug-actions {
   align-content: center;
-  flex: 0 0 176px;
+  /* R159-C5：死宽 176px 改弹性——basis 176 不放大、可收缩，窄容器下与左侧
+    summary 协商分宽（Space wrap 已有，压缩时按钮自动换行）；
+    min-width 148 保住「批量复制」按钮两字短语的可读底。 */
+  flex: 0 1 176px;
+  min-width: 148px;
   justify-content: flex-end;
 }
 

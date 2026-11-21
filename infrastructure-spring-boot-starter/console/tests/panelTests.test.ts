@@ -260,6 +260,15 @@ test('PANEL_NAV_TARGETS locks the navigable semantic positions', () => {
   // ES 索引别名子表（第 0 列=别名，ElasticsearchResourceScanner 产出 ALIAS）
   assert.ok(src.includes(
     "ELASTICSEARCH_INDEX: { aliases: { columnIndex: 0, resourceType: 'ALIAS'"));
+  // 2026-11-21 波8 R166 B4：ES 别名面板目标索引子表（第 0 列=索引名 → INDEX）
+  assert.ok(src.includes(
+    "ELASTICSEARCH_ALIAS: { targets: { columnIndex: 0, resourceType: 'INDEX'"));
+  // 2026-11-21 波8 R166 B4：ES 数据流面板后备索引子表（第 0 列=索引名 → INDEX）
+  assert.ok(src.includes(
+    "ELASTICSEARCH_DATA_STREAM: { targets: { columnIndex: 0, resourceType: 'INDEX'"));
+  // 2026-11-21 波8 R166 B4：RabbitMQ 绑定子表刻意不登记导航（QUEUE 不在 URL 白名单，
+  // 登记即死链——判例见 ResourceDetailPanels 映射注释），锁「不登记」本身防后人误加
+  assert.ok(!src.includes('RABBITMQ_EXCHANGE: { bindings: {'));
 });
 
 test('navigable target types are searchable in locator URL whitelist', () => {

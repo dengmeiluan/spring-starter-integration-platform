@@ -276,7 +276,9 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
                   onClick={() => onPickGroup(group.displayName)}
                 >
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Typography.Text strong ellipsis style={{ maxWidth: '60%' }}>{group.displayName}</Typography.Text>
+                    {/* R159-R2：组名 ellipsis 此前只有 maxWidth 兜底、截断后无处看全名——
+                        tooltip 模式 ellipsis 让悬停出全文（长逻辑键跨源声明常态超 60% 宽） */}
+                    <Typography.Text strong ellipsis={{ tooltip: group.displayName }} style={{ maxWidth: '60%' }}>{group.displayName}</Typography.Text>
                     <Tag bordered={false}>{group.sourceCount} 源</Tag>
                     <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--qh-text-tertiary)' }}>
                       {group.memberTotal.toLocaleString()} 成员

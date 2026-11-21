@@ -1933,7 +1933,7 @@ public final class McpToolingTests {
             doc.setObjectKey("c1");
             doc.setTitle("行情主库");
             doc.setSubtitle("MySQL 8.0");
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Arrays.asList(doc));
 
             Object result = invoker.invoke(principal("infra:connection:view"),
@@ -1953,7 +1953,7 @@ public final class McpToolingTests {
             @SuppressWarnings("rawtypes")
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), types.capture(),
-                    org.mockito.ArgumentMatchers.anyInt());
+                    org.mockito.ArgumentMatchers.anyInt(), any());
             assertEquals(Collections.singletonList("CONNECTION"), types.getValue());
         }
 
@@ -1968,14 +1968,14 @@ public final class McpToolingTests {
             assertTrue(String.valueOf(ex.getMessage()).contains("infra:config:view"),
                     "报错要列出三权全集（含新补的 config:view），实际=" + ex.getMessage());
             verify(unifiedSearch, never()).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt());
+                    org.mockito.ArgumentMatchers.anyInt(), any());
         }
 
         @Test
         void unifiedSearchAdmitsConfigOnlyCallerWithConfigTypesPushedDown() {
             // config-only：进门放行（此前被拒），objectTypes 下推只含 CONFIG——
             // doc 表没有 CONFIG 分区（投影零命中），空分组是正确结果而非越权
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             Object result = invoker.invoke(principal("infra:config:view"),
                     "infra_unified_search", "search", args("q", "quote"));
@@ -1983,7 +1983,7 @@ public final class McpToolingTests {
             @SuppressWarnings("rawtypes")
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
             verify(unifiedSearch).search(any(), any(), types.capture(),
-                    org.mockito.ArgumentMatchers.anyInt());
+                    org.mockito.ArgumentMatchers.anyInt(), any());
             assertEquals(Collections.singletonList("CONFIG"), types.getValue(),
                     "object_type 白名单按 key 权限下推：config-only 只出 CONFIG");
         }
@@ -1996,7 +1996,7 @@ public final class McpToolingTests {
             io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
                     mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
             invoker.setUnifiedSearchQueryService(bridge);
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO hit =
                     new io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO();
@@ -2030,7 +2030,7 @@ public final class McpToolingTests {
             io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
                     mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
             invoker.setUnifiedSearchQueryService(bridge);
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             invoker.invoke(principal("infra:connection:view"),
                     "infra_unified_search", "search", args("q", "quote"));
@@ -2043,7 +2043,7 @@ public final class McpToolingTests {
         void unifiedSearchConfigBridgeAbsentsSilentlyWhenNotAssembled() {
             // 活桥未装配（核心开门但 QueryService 缺席的防御路径）：CONFIG 组静默空，
             // doc 侧结果照常——与 K9 的「桥缺席=合法部署形态」同一语义
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
             Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
                     principal("infra:config:view"),
@@ -2073,7 +2073,7 @@ public final class McpToolingTests {
                     && ((Number) ((Map<?, ?>) result).get("count")).intValue() == 0,
                     "空白 q 必须返回 {groups:[],count:0}（与命令面板一致），实际=" + result);
             verify(unifiedSearch, never()).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt());
+                    org.mockito.ArgumentMatchers.anyInt(), any());
         }
 
         // ── 2026-11-19（三刀之三）：infra_unified_search.search 补 offset ──
@@ -2097,7 +2097,7 @@ public final class McpToolingTests {
         void unifiedSearchOffsetSlicesInsideTheFetchedWindow() {
             // 5 条命中、limit=2、offset=2：应取回第 3、4 条；mapper 的 LIMIT 收
             // 窗口 4（=offset+limit），不是裸 limit——窗口取不满时切片起点就错了
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3"), doc("k4"), doc("k5")));
             @SuppressWarnings("unchecked")
             List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> groups =
@@ -2113,13 +2113,13 @@ public final class McpToolingTests {
             }
             assertEquals(Arrays.asList("k3", "k4"), keys);
             verify(unifiedSearch).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.eq(4));
+                    org.mockito.ArgumentMatchers.eq(4), any());
         }
 
         @Test
         void unifiedSearchOffsetBeyondHitsReturnsEmptyGroupsNotError() {
             // 3 条命中、offset=10：翻过了头是「翻完了」（空分组数组），不是「出错了」
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3")));
             Object result = invoker.invoke(principal("infra:connection:view"),
                     "infra_unified_search", "search", args("q", "行情", "offset", "10"));
@@ -2131,7 +2131,7 @@ public final class McpToolingTests {
         void unifiedSearchLimitAndOffsetComposeAcrossPages() {
             // 翻页连续性：limit=3 的第 0 页 [k1..k3] 与第 1 页(offset=3) [k4..k5]
             // 拼起来正好是全序命中——切片错了必然拼不齐
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Arrays.asList(doc("k1"), doc("k2"), doc("k3"), doc("k4"), doc("k5")));
             @SuppressWarnings("unchecked")
             List<io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO> firstPage =
@@ -2165,7 +2165,7 @@ public final class McpToolingTests {
                             "search", args("q", "行情", "offset", "abc")));
             assertEquals(-32602, nonInteger.getCode());
             verify(unifiedSearch, never()).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt());
+                    org.mockito.ArgumentMatchers.anyInt(), any());
         }
 
         @Test
@@ -2179,7 +2179,7 @@ public final class McpToolingTests {
             assertTrue(String.valueOf(ex.getMessage()).contains("200"),
                     "报错要带窗口上限，实际=" + ex.getMessage());
             verify(unifiedSearch, never()).search(any(), any(), any(),
-                    org.mockito.ArgumentMatchers.anyInt());
+                    org.mockito.ArgumentMatchers.anyInt(), any());
         }
 
         // ── 2026-11-20 协议合规：infra_unified_search 返回体包 {groups,count} 信封 ──
@@ -2196,7 +2196,7 @@ public final class McpToolingTests {
             link.setObjectType("PLATFORM_LINK");
             link.setObjectKey("p1");
             link.setTitle("行情面板");
-            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Arrays.asList(doc("c1"), link, doc("c2")));
             Object result = invoker.invoke(
                     principal("infra:connection:view", "infra:resource-locator:view"),
@@ -2437,7 +2437,7 @@ public final class McpToolingTests {
             doc.setObjectType("CONNECTION");
             doc.setObjectKey("c1");
             doc.setTitle("orders-db");
-            when(mapper.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+            when(mapper.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
                     .thenReturn(Collections.singletonList(doc));
             McpToolInvoker invoker = new McpToolInvoker(null, null, null, null, mapper, null);
 
@@ -3996,6 +3996,22 @@ public final class McpToolingTests {
             assertEquals(-32003, ex.getCode(), "生产拒是策略拒绝（REST 403 语义）→ -32003");
             assertTrue(String.valueOf(ex.getMessage()).contains("PRODUCTION_PUBLISH_FORBIDDEN"),
                     "实际=" + ex.getMessage());
+        }
+
+        @Test
+        void publicWriteForbiddenMapsToForbiddenWithNoSwitchHint() {
+            // 2026-11-21 用户红线：public 命名空间无条件禁写（无开关可放行）——
+            // 错误码照 PRODUCTION_PUBLISH_FORBIDDEN 范式透传 -32003 forbidden，
+            // 文案必须说清「无任何开关可放行」，不能像生产那样提示去找开关。
+            when(service.publish(any())).thenThrow(new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN));
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(writer(), "infra_config_center", "publish-config", publishArgs()));
+            assertEquals(-32003, ex.getCode(), "public 禁写是策略拒绝（REST 403 语义）→ -32003");
+            assertTrue(String.valueOf(ex.getMessage()).contains("PUBLIC_WRITE_FORBIDDEN"),
+                    "实际=" + ex.getMessage());
+            assertTrue(String.valueOf(ex.getMessage()).contains("严禁写入"),
+                    "报错要说清 public 红线语义，实际=" + ex.getMessage());
         }
 
         @Test

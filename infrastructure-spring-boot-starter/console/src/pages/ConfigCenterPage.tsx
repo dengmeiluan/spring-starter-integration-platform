@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
 import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { diffConfig, getConfigContent, listConfigEntries, listConfigGroups, listConfigNamespaces, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
+// 2026-11-21 写侧闭环：最近变更列的相对时间与 md5 短码（history.ts 纯函数，有单测）。
+import { formatRelativeTime, shortMd5 } from '../features/config-center/history';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
 import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
 // 2026-11-21 K2F：写路径编辑抽屉（草稿→对比→校验门→受控发布）。读路径查看器
@@ -14,6 +16,9 @@ import ContentSearchPanel from '../features/config-center/ContentSearchPanel';
 // 整组对比抽屉（2026-11-19，斥候B缺口「无批量/整组对比」）：发版前后比对某分组在
 // qa/prd 的整组差异——逐文件调既有 diff API 汇总成表，行内「查看」跳回单文件对比抽屉。
 import GroupDiffDrawer from '../features/config-center/GroupDiffDrawer';
+// 单条多环境总览抽屉（2026-11-21 写侧闭环）：行右键「全环境查此 Data ID」——逐环境
+// get 汇总「各环境有无/是否一致/md5」表（GroupDiffDrawer 同款独立抽屉裁决）。
+import ConfigEnvOverviewDrawer from '../features/config-center/ConfigEnvOverviewDrawer';
 // 浏览位置记忆（命名空间 + 分组）：刷新后不再被拉回列表首项。
 import { persistConfigView, readPersistedConfigView } from '../features/config-center/configCenterView';
 // 页头复用连接页组件：收起开关只有一处实现（含 aria/tooltip/持久化），
@@ -33,7 +38,7 @@ import { configHitPath } from '../features/config-center/hitPath';
 // 统一出口（CONNECTIONS_PATH 约定 + from 返回条 + postMessage 双轨），并补
 // 「在资源中心检索此 Data ID」反向动线（资源位置行→配置中心深链的对称刀）。
 import { useNavigate } from '../shell/reactRouterShim';
-import { goConnectionsFromConfigCenter, goResourceLocatorFromConfigCenter } from './crossModuleNav';
+import { buildMcpQueryUrl, goConnectionsFromConfigCenter, goResourceLocatorFromConfigCenter, postCrossModuleNavToHost } from './crossModuleNav';
 // 主列表排序（2026-11-19）：循环/比较/aria-sort 都在纯函数里（有单测），页面只接线。
 import {
   applyListSort,
@@ -66,6 +71,8 @@ import { notify } from '../components/NoticeHost';
 // Button，没法挂 PermissionButton——用同一判据（permissions.includes）直接判，
 // 无权限不渲染该菜单项（PermissionButton 同款「无权限返回 null」语义）。
 import { useAuthStore } from '../store/auth';
+// 2026-11-21 写侧闭环：public 命名空间判据纯函数（与服务端三形态同源，有单测）。
+import { isPublicNamespaceShape } from '../features/config-center/configPublishFlow';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。
@@ -139,8 +146,8 @@ const SORT_HEAD_BUTTON_STYLE: React.CSSProperties = {
  * 三条定轨变宽时它吸收余量，不设柄。常量在模块层的原因同 AUDIT_COL_*
  * （useCallback 依赖数组不吃每次渲染重建的字面量）。
  */
-const CC_COL_COUNT = 3;
-const CC_COL_DEFAULT_WIDTHS = [160, 176, 84];
+const CC_COL_COUNT = 4;
+const CC_COL_DEFAULT_WIDTHS = [160, 176, 150, 84];
 const CC_COL_MIN_WIDTH = 96;
 const CC_COL_MAX_WIDTH = 480;
 const clampCcColWidth = (width: number) =>
@@ -230,6 +237,12 @@ export default function ConfigCenterPage() {
    */
   const [editOpen, setEditOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<ConfigEditTarget | null>(null);
+  /*
+   * 2026-11-21 写侧闭环：单条多环境总览（行右键「全环境查此 Data ID」）与
+   * 历史回滚（查看抽屉 onRollbackDraft——以历史原文为草稿打开编辑抽屉）。
+   */
+  const [envOverviewOpen, setEnvOverviewOpen] = useState(false);
+  const [envOverviewTarget, setEnvOverviewTarget] = useState<{ group: string; dataId: string } | null>(null);
   // 2026-11-18：分组栏（命名空间 + 分组树）此前固定 240px（≤1024 时 180px）、且不可收起——
   // 左侧占了近半屏高度，右侧列表反而看不了几行。这里补两件事：
   //   · 拖右缘调宽（双击恢复 240），宽度记忆进 localStorage
@@ -356,11 +369,36 @@ export default function ConfigCenterPage() {
   const [activeGroup, setActiveGroup] = useState<string | null>(initialView.group);
 
   /*
+   * 2026-11-21 写侧闭环：public 命名空间判据（isPublicNamespaceShape 纯函数，与服务端
+   * 三形态同源——namespaceId 字面 'public' 或显示名 'public'）。写侧入口（编辑/新建）
+   * 在 public ns 一律置灰。声明在 openEditConfig 之前（依赖数组渲染期立即求值，
+   * 先用后声明会 TDZ）。
+   */
+  const activeNamespace = useMemo(
+    () => namespaces.find((item) => item.namespaceId === activeNamespaceId) ?? null,
+    [namespaces, activeNamespaceId],
+  );
+  const activeNamespaceIsPublic = useMemo(
+    () => activeNamespace !== null
+      && isPublicNamespaceShape(activeNamespace.namespaceId, activeNamespace.namespaceName),
+    [activeNamespace],
+  );
+  const activeNamespaceIsProduction = useMemo(
+    () => (activeNamespace?.environment ?? '').trim().toLowerCase() === 'prod',
+    [activeNamespace],
+  );
+
+  /*
    * 2026-11-21 K2F：行右键「编辑内容」的打开动线（声明在 activeNamespaceId 之后——
    * useCallback 依赖数组渲染期立即求值，先用后声明会 TDZ）。target 每次打开都是新对象
    * （编辑抽屉的 open effect 以引用变化触发重置+拉原文/ETag，见 ConfigEditDrawer 头注释）。
+   * 同日写侧闭环：可选 seed（历史回滚场景以历史原文作草稿初值，diff 基准仍拉远端）；
+   * 命名空间 public/生产属性一并下发（编辑抽屉的写侧预判文案用）。
    */
-  const openEditConfig = useCallback((entry: ConfigEntry) => {
+  const openEditConfig = useCallback((entry: ConfigEntry, seed?: {
+    draft: string;
+    masked: boolean;
+  }) => {
     if (!activeNamespaceId) {
       return;
     }
@@ -369,9 +407,55 @@ export default function ConfigCenterPage() {
       group: entry.group,
       dataId: entry.dataId,
       format: entry.format,
+      namespaceIsPublic: activeNamespaceIsPublic,
+      namespaceIsProduction: activeNamespaceIsProduction,
+      ...(seed ? { seedDraft: seed.draft, seedMasked: seed.masked } : {}),
     });
     setEditOpen(true);
-  }, [activeNamespaceId]);
+  }, [activeNamespaceId, activeNamespaceIsPublic, activeNamespaceIsProduction]);
+
+  /*
+   * 2026-11-21 写侧闭环·新建配置：页头入口（public 与生产命名空间按红线置灰），
+   * create 模式编辑抽屉内填 dataId/group/format，发布带 CREATE 哨兵。
+   */
+  const openCreateConfig = useCallback(() => {
+    if (!activeNamespaceId) {
+      return;
+    }
+    setEditTarget({
+      namespaceId: activeNamespaceId,
+      group: '',
+      dataId: '',
+      format: '',
+      mode: 'create',
+      namespaceIsPublic: activeNamespaceIsPublic,
+      namespaceIsProduction: activeNamespaceIsProduction,
+    });
+    setEditOpen(true);
+  }, [activeNamespaceId, activeNamespaceIsPublic, activeNamespaceIsProduction]);
+
+  /*
+   * 2026-11-21 写侧闭环·历史回滚：查看抽屉「回滚到此版」的落点——以历史原文作
+   * seedDraft 打开编辑抽屉（diff 基准=远端现行版，天然复用对比预览+校验门+409+双红线
+   * 四道闸）。坐标以历史内容自己的 namespaceId 为准（内容检索跨 ns 命中时它可能不是
+   * 当前浏览的 ns）；masked 历史版原样下发——编辑抽屉对脱敏草稿有既有禁发兜底。
+   */
+  const rollbackToHistory = useCallback((historyContent: ConfigContent) => {
+    setDrawerOpen(false);
+    const ns = namespaces.find((item) => item.namespaceId === historyContent.namespaceId) ?? null;
+    setEditTarget({
+      namespaceId: historyContent.namespaceId,
+      group: historyContent.group,
+      dataId: historyContent.dataId,
+      format: historyContent.format,
+      namespaceIsPublic: ns !== null
+        && isPublicNamespaceShape(ns.namespaceId, ns.namespaceName),
+      namespaceIsProduction: (ns?.environment ?? '').trim().toLowerCase() === 'prod',
+      seedDraft: historyContent.content,
+      seedMasked: historyContent.masked === true,
+    });
+    setEditOpen(true);
+  }, [namespaces]);
 
   // 记住「在哪个命名空间、看哪个分组」：刷新/会话过期重进后不再被拉回列表首项。
   useEffect(() => {
@@ -1415,7 +1499,8 @@ export default function ConfigCenterPage() {
   const ccColStyle = {
     '--cc-col-w-2': `${ccColWidths[0]}px`,
     '--cc-col-w-3': `${ccColWidths[1]}px`,
-    '--cc-col-w-4': `${ccColWidths[2]}px`,
+    '--cc-col-w-5': `${ccColWidths[2]}px`,
+    '--cc-col-w-4': `${ccColWidths[3]}px`,
   } as React.CSSProperties;
   /** 列头右缘调宽柄（真 span 不是伪元素——键盘/读屏要它能聚焦、能播报 aria 值域）。 */
   const ccColHandle = (index: number, label: string) => (
@@ -1660,6 +1745,23 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           )}
           {/* 2026-11-19：改用共用组件 CopyViewLinkButton——三个中心同一实现，避免各写一份。 */}
           <CopyViewLinkButton />
+          {/*
+            2026-11-21 写侧闭环·新建配置（权限门 infra:config:write；无权限不渲染）。
+            红线置灰：public 命名空间无条件禁建（服务端 PUBLIC_WRITE_FORBIDDEN，无开关）；
+            生产命名空间默认禁建（allow-publish-production 宿主侧决策，前端取不到开关
+            状态——置灰+tooltip 说明，以实际为准）。
+          */}
+          {canWriteConfig ? (
+            <Tooltip title={activeNamespaceIsPublic
+              ? 'public 命名空间严格禁止写入——新建配置同样被服务端无条件拒绝'
+              : activeNamespaceIsProduction
+                ? '生产命名空间默认禁写（allow-publish-production 由宿主运维决策），新建入口默认关闭'
+                : '在当前命名空间新建一份配置（Data ID / 分组 / 格式在抽屉内填写）'}>
+              <Button disabled={activeNamespaceIsPublic || activeNamespaceIsProduction} onClick={openCreateConfig}>
+                新建配置
+              </Button>
+            </Tooltip>
+          ) : null}
           {/* 2026-11-19：导出当前列表视图为 CSV（所见即所导，xns 模式导 xns 索引形态）；
               图标 + 文案对齐资源中心导出按钮（DownloadOutlined + 导出 CSV）。 */}
           <Button icon={<DownloadOutlined />} onClick={exportListCsv}>导出 CSV</Button>
@@ -1793,6 +1895,13 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   // 所以分组检索只能在前端做；而本页本来就分页全量拉取，groups 是完整的，前端过滤可靠。
                 />
               ) : null}
+              {/*
+                2026-11-21 R164 收尾移交件：筛选 chips 选中态淡底统一收编
+                var(--qh-primary-bg)（tokens.css 桥到 --infra-primary-bg，暗色随主题翻转）。
+                此前 6 处内联硬编码 rgba(11,107,95,0.12)——那是亮色调色板下的主色淡底，
+                暗色主题下不会翻转，选中 chips 一片刺眼亮绿。token 化后本页左栏前缀族
+                chips、xns 命名空间 chips、组内前缀族 chips 三族选中态同源同翻。
+              */}
               {railPrefixClusters.length > 1 ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '2px 0 4px' }}>
                   <button
@@ -1800,7 +1909,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     className="config-center-rail-prefix"
                     aria-pressed={railPrefix === null}
                     onClick={() => setRailPrefix(null)}
-                    style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === null ? 600 : 400, background: railPrefix === null ? 'rgba(11,107,95,0.12)' : 'transparent' }}
+                    style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === null ? 600 : 400, background: railPrefix === null ? 'var(--qh-primary-bg)' : 'transparent' }}
                   >
                     全部 {visibleGroups.length}
                   </button>
@@ -1812,7 +1921,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       aria-pressed={railPrefix === cluster.prefix}
                       title={`${cluster.prefix}：${cluster.rows.length} 个分组 / ${cluster.totalConfigs} 条配置`}
                       onClick={() => setRailPrefix(railPrefix === cluster.prefix ? null : cluster.prefix)}
-                      style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === cluster.prefix ? 600 : 400, background: railPrefix === cluster.prefix ? 'rgba(11,107,95,0.12)' : 'transparent' }}
+                      style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === cluster.prefix ? 600 : 400, background: railPrefix === cluster.prefix ? 'var(--qh-primary-bg)' : 'transparent' }}
                     >
                       {cluster.prefix} {cluster.rows.length}
                     </button>
@@ -1961,7 +2070,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     border: '1px solid transparent',
                     cursor: 'pointer',
                     fontWeight: xnsNamespaceFilter.length === 0 ? 600 : 400,
-                    background: xnsNamespaceFilter.length === 0 ? 'rgba(11,107,95,0.12)' : 'transparent',
+                    background: xnsNamespaceFilter.length === 0 ? 'var(--qh-primary-bg)' : 'transparent',
                   }}
                 >
                   全部 {xnsBaseMatches.length}
@@ -1984,7 +2093,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       border: '1px solid transparent',
                       cursor: 'pointer',
                       fontWeight: xnsNamespaceFilter.includes(stat.namespaceId) ? 600 : 400,
-                      background: xnsNamespaceFilter.includes(stat.namespaceId) ? 'rgba(11,107,95,0.12)' : 'transparent',
+                      background: xnsNamespaceFilter.includes(stat.namespaceId) ? 'var(--qh-primary-bg)' : 'transparent',
                     }}
                   >
                     {stat.namespaceId} {stat.count}
@@ -2032,7 +2141,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                           delete next[nsGroup.namespaceId];
                           return next;
                         })}
-                        style={{ padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontSize: 12, fontWeight: activePrefix === null ? 600 : 400, background: activePrefix === null ? 'rgba(11,107,95,0.12)' : 'transparent' }}
+                        style={{ padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontSize: 12, fontWeight: activePrefix === null ? 600 : 400, background: activePrefix === null ? 'var(--qh-primary-bg)' : 'transparent' }}
                       >
                         全部 {nsGroup.rows.length}
                       </button>
@@ -2052,7 +2161,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                             return next;
                           })}
                           title={`${cluster.prefix}：${cluster.rows.length} 个分组 / ${cluster.totalConfigs} 条配置`}
-                          style={{ padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontSize: 12, fontWeight: activePrefix === cluster.prefix ? 600 : 400, background: activePrefix === cluster.prefix ? 'rgba(11,107,95,0.12)' : 'transparent' }}
+                          style={{ padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontSize: 12, fontWeight: activePrefix === cluster.prefix ? 600 : 400, background: activePrefix === cluster.prefix ? 'var(--qh-primary-bg)' : 'transparent' }}
                         >
                           {cluster.prefix} {cluster.rows.length}
                         </button>
@@ -2325,8 +2434,25 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 {ccColHandle(1, '格式')}
               </span>
               <span style={CC_COL_CELL_STYLE}>
+                {/*
+                  2026-11-21 写侧闭环·最近变更列（数据面 list 回 mtime/md5 才有值；
+                  null 不显示、恒排最后——「不知道什么时候改的」不冒充新/旧）。
+                */}
+                <button
+                  type="button"
+                  style={SORT_HEAD_BUTTON_STYLE}
+                  aria-sort={ariaSortOf(listSort, 'lastModified')}
+                  title="按最近变更时间排序（升序 → 降序 → 默认序；数据面没给时间的行恒排最后）"
+                  onClick={() => toggleListSort('lastModified')}
+                >
+                  <span>最近变更</span>
+                  {sortArrow('lastModified')}
+                </button>
+                {ccColHandle(2, '最近变更')}
+              </span>
+              <span style={CC_COL_CELL_STYLE}>
                 <span aria-hidden="true">对比</span>
-                {ccColHandle(2, '对比')}
+                {ccColHandle(3, '对比')}
               </span>
             </div>
           ) : null}
@@ -2482,24 +2608,35 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       menu={{
                         items: [
                           /*
-                           * 2026-11-21 K2F 五→七项：「编辑内容」（写路径入口，权限门
+                           * 2026-11-21 K2F 五→八项：「编辑内容」（写路径入口，权限门
                            * infra:config:write——无权限不渲染该项，与 PermissionButton
                            * 「无权限返回 null」同语义）+「用 MCP 查询」（连接中心右键
-                           * open-mcp 项同款跳转形态：navigate('/mcp?mcp-tool=…')，
-                           * 接收端 McpAccessPage 解析 mcp-tool 预选工具）。
+                           * open-mcp 项同款跳转形态）+「全环境查此 Data ID」（写侧闭环：
+                           * 单条多环境总览——逐环境 get 汇总「有无/是否一致/md5」）。
+                           * 红线（2026-11-21 用户令）：当前命名空间是 public 时
+                           * 「编辑内容」置灰 + tooltip 说明——服务端无条件拒写
+                           * （PUBLIC_WRITE_FORBIDDEN），入口先亮后拒只会让人白改一稿。
                            */
-                          ...(canWriteConfig ? [{ key: 'edit-content', label: '编辑内容' }] : []),
+                          ...(canWriteConfig ? [{
+                            key: 'edit-content',
+                            label: <span title={activeNamespaceIsPublic ? 'public 命名空间严格禁止写入（服务端无条件拒绝发布，无任何开关可放行）' : '编辑配置内容（草稿 → 对比 → 校验门 → 受控发布）'}>编辑内容</span>,
+                            disabled: activeNamespaceIsPublic,
+                          }] : []),
                           { key: 'copy-dataid', label: '复制 Data ID' },
                           { key: 'copy-coord', label: '复制坐标（命名空间/分组/Data ID）' },
                           { key: 'copy-link', label: '复制该配置链接' },
                           { key: 'find-connections', label: '在连接中心查此 Data ID' },
                           { key: 'find-resources', label: '在资源中心检索此 Data ID' },
+                          { key: 'env-overview', label: '全环境查此 Data ID', disabled: namespaces.length < 2 },
                           { key: 'query-mcp', label: '用 MCP 查询' },
                         ],
                         onClick: ({ key, domEvent }) => {
                           domEvent.stopPropagation();
                           if (key === 'edit-content') {
                             openEditConfig(entry);
+                          } else if (key === 'env-overview') {
+                            setEnvOverviewTarget({ group: entry.group, dataId: entry.dataId });
+                            setEnvOverviewOpen(true);
                           } else if (key === 'copy-dataid') {
                             copyToClipboard(entry.dataId, `已复制 Data ID：${entry.dataId}`);
                           } else if (key === 'copy-coord') {
@@ -2518,7 +2655,18 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                           } else if (key === 'find-resources') {
                             goResourceLocatorFromConfigCenter(entry.dataId, navigateConsoleRoute);
                           } else if (key === 'query-mcp') {
-                            navigateConsoleRoute('/mcp?mcp-tool=infra_config_center');
+                            /*
+                             * 2026-11-21 R161 收口·R164 移交件：此前裸拼
+                             * '/mcp?mcp-tool=infra_config_center' 只选工具不带参——用户
+                             * 到落点还得手抄 dataId。升级 buildMcpQueryUrl 预填
+                             * {dataId}（接收端 consumeMcpDeepLink 落进 02 重放框，
+                             * get 动作按 dataId 单查，参数名与工具 schema 一致）；
+                             * 跳转走 postMessage 双轨 + navigate 兜底（IAB 嵌入下
+                             * iframe shim 跳转 query 会丢，只走 navigate 预填就白带）。
+                             */
+                            const mcpUrl = buildMcpQueryUrl('infra_config_center', { dataId: entry.dataId });
+                            postCrossModuleNavToHost(mcpUrl);
+                            navigateConsoleRoute(mcpUrl);
                           }
                         },
                       }}
@@ -2544,7 +2692,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                         位置与权重，css 里 .config-center-row 几何（列轨）一行未动。
                       */}
                       <Space size={6} style={{ justifySelf: 'end' }}>
-                        <span className="infra-code-chip">{entry.format}</span>
+                        {/* 2026-11-21 R164 移交件：format 胶囊补 title——行徽标区
+                            .config-center-row .ant-space 是 overflow:hidden + nowrap
+                            （config-center.css），窄列下胶囊可被截断；且与右侧 md5
+                            短码 chip 的 title 同范式（悬停给完整值）。 */}
+                        <span className="infra-code-chip" title={entry.format}>{entry.format}</span>
                         <span style={{ opacity: 0.75 }}>
                           {entry.publicGroup ? <SemanticTag tone="neutral">public</SemanticTag> : <SemanticTag tone="info">非 public</SemanticTag>}
                         </span>
@@ -2558,6 +2710,22 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                           </Typography.Text>
                         ) : null}
                       </Space>
+                      {/*
+                        2026-11-21 写侧闭环·最近变更列（第四轨）：相对时间 + md5 短码 chip。
+                        数据面没回 mtime/md5 时显示「—」并说明（null 是「没给」，不是 0）。
+                      */}
+                      {entry.lastModifiedMillis != null ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, minWidth: 0, whiteSpace: 'nowrap' }}>
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }} title={new Date(entry.lastModifiedMillis).toLocaleString()}>
+                            {formatRelativeTime(entry.lastModifiedMillis)}
+                          </Typography.Text>
+                          {entry.md5 ? (
+                            <span className="infra-code-chip" title={`内容 md5 ${entry.md5}`}>{shortMd5(entry.md5)}</span>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }} title="数据面列表接口未返回该配置的变更时间">—</Typography.Text>
+                      )}
                     </button>
                     </Dropdown>
                     {namespaces.length > 1 ? (
@@ -2616,6 +2784,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             openConfig(pendingEntry);
           }
         }}
+        // 2026-11-21 写侧闭环：历史面板「回滚到此版」——历史原文作 seedDraft 打开编辑抽屉
+        onRollbackDraft={(_history, historyContent) => rollbackToHistory(historyContent)}
+        canRollback={canWriteConfig}
       />
 
       {/* 2026-11-21 K2F：写路径编辑抽屉。打开时抽屉内部先拉原文+ETag（见其 open effect）；
@@ -2656,6 +2827,16 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         onPickRightNamespace={switchDiffRightNamespace}
         onPickRightDataId={(dataId) => rerunDiff(dataId)}
         onRetry={() => rerunDiff()}
+      />
+
+      {/* 2026-11-21 写侧闭环：单条多环境总览（行右键「全环境查此 Data ID」）。 */}
+      <ConfigEnvOverviewDrawer
+        open={envOverviewOpen}
+        onClose={() => setEnvOverviewOpen(false)}
+        namespaceId={activeNamespaceId}
+        group={envOverviewTarget?.group ?? null}
+        dataId={envOverviewTarget?.dataId ?? null}
+        namespaces={namespaces}
       />
     </div>
   );

@@ -136,17 +136,20 @@ public final class SearchFacetTests {
             List<String> prefixTokens;
             List<String> objectTypes;
             int limit = -1;
+            List<String> authzSourceKeys;
             int searchCalls;
             List<InfrastructureUnifiedSearchDoc> result = new ArrayList<InfrastructureUnifiedSearchDoc>();
 
             @Override
             public List<InfrastructureUnifiedSearchDoc> search(String keyword,
-                    List<String> prefixTokens, List<String> objectTypes, int limit) {
+                    List<String> prefixTokens, List<String> objectTypes, int limit,
+                    List<String> authzSourceKeys) {
                 this.searchCalls++;
                 this.keyword = keyword;
                 this.prefixTokens = prefixTokens;
                 this.objectTypes = objectTypes;
                 this.limit = limit;
+                this.authzSourceKeys = authzSourceKeys;
                 return result;
             }
 
@@ -740,12 +743,12 @@ public final class SearchFacetTests {
          */
         @Test
         void configViewGrantsConfigInPushdownWhitelistRightAfterConnections() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             service(userWith(CONNECTION_VIEW, CONFIG_VIEW)).search("quote", 8);
 
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
-            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt());
+            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any());
             assertEquals(Arrays.asList("CONNECTION", "CONFIG"), types.getValue(),
                     "CONFIG 必须放行且序=CONNECTION,CONFIG");
         }
@@ -753,12 +756,12 @@ public final class SearchFacetTests {
         /** 只有 infra:config:view → 只下推 CONFIG，连接/平台链接两域不得因它可见。 */
         @Test
         void configViewOnlyCallerPushesConfigOnlyWithoutLeakingOtherDomains() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             service(userWith(CONFIG_VIEW)).search("quote", 8);
 
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
-            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt());
+            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any());
             assertEquals(Collections.singletonList("CONFIG"), types.getValue());
             assertFalse(types.getValue().contains("CONNECTION"),
                     "连接属于另一权限域，不得因 config:view 可见");
@@ -766,30 +769,37 @@ public final class SearchFacetTests {
                     "平台链接属于资源定位域，不得因 config:view 可见");
         }
 
-        /** 三域俱全 → 白名单=[CONNECTION, CONFIG, PLATFORM_LINK]（RESOURCE 仍刻意不放行）。 */
+        /**
+         * 三域俱全 → 白名单=[CONNECTION, CONFIG, PLATFORM_LINK]。2026-11-21 R166 随迁：
+         * RESOURCE 已放行（V19 source_keys 行级判据），本替身未装判据链
+         * （setResourceAuthzDeps 缺席）→ RESOURCE/SOURCE 从下推白名单移除（fail-closed
+         * 单组降级）。判据链在场时 RESOURCE/SOURCE 保留下推的正路径由
+         * UnifiedSearchResourceGateTests#resolvedAuthzKeysAreSanitizedAndPushedDownWithResourceAndSource 锁住。
+         */
         @Test
         void threeDomainsProduceTheFullWhitelistInGroupOrder() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             service(userWith(CONNECTION_VIEW, CONFIG_VIEW, LOCATOR_VIEW)).search("quote", 8);
 
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
-            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt());
+            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any());
             assertEquals(Arrays.asList("CONNECTION", "CONFIG", "PLATFORM_LINK"), types.getValue());
             assertFalse(types.getValue().contains("RESOURCE"),
-                    "RESOURCE 行级授权缺口判例不动（见 searchableObjectTypes javadoc）");
+                    "判据链缺席（替身未装 setResourceAuthzDeps）→ RESOURCE 按降级移除，"
+                            + "非「刻意不放行」（放行判据见 searchableObjectTypes javadoc）");
         }
 
         /** 无 config:view → 白名单维持两域，且活桥连可见命名空间都不解析。 */
         @Test
         void withoutConfigViewTheBridgeIsNeverInvoked() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             service(userWith(CONNECTION_VIEW, LOCATOR_VIEW)).search("quote", 8);
 
             verify(configCenterService, never()).listNamespaces();
             ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
-            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt());
+            verify(docMapper).search(anyString(), anyList(), types.capture(), anyInt(), any());
             assertEquals(Arrays.asList("CONNECTION", "PLATFORM_LINK"), types.getValue(),
                     "无 config:view 时白名单不得多出 CONFIG");
         }
@@ -799,7 +809,7 @@ public final class SearchFacetTests {
         /** 跨命名空间聚合：登记序保留，CONFIG 分组带中文标签并落在 CONNECTION 之后。 */
         @Test
         void bridgeAggregatesCoordinateVosAcrossVisibleNamespacesInOrder() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.singletonList(doc("CONNECTION", "c1", "行情主库")));
             when(configCenterService.listNamespaces())
                     .thenReturn(Arrays.asList(ns("ns-qa"), ns("ns-prd")));
@@ -834,7 +844,7 @@ public final class SearchFacetTests {
         /** limit 截断：聚合上限=收敛后的 limit，数据面页大小也用同一值（成本模型）。 */
         @Test
         void bridgeTruncatesAggregatedHitsToTheClampedLimit() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             when(configCenterService.listNamespaces())
                     .thenReturn(Collections.singletonList(ns("ns-qa")));
@@ -862,7 +872,7 @@ public final class SearchFacetTests {
         /** 零命中 → CONFIG 分组整体省略（命令面板不渲染空分组）。 */
         @Test
         void zeroHitsOmitTheConfigGroupEntirely() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             when(configCenterService.listNamespaces())
                     .thenReturn(Collections.singletonList(ns("ns-qa")));
@@ -878,7 +888,7 @@ public final class SearchFacetTests {
         /** 单命名空间失败（数据面超时）跳过不连坐：doc 侧分组与存活 ns 的命中照常返回。 */
         @Test
         void singleNamespaceFailureIsSkippedWithoutFailingTheWholeSearch() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.singletonList(doc("CONNECTION", "c1", "行情主库")));
             when(configCenterService.listNamespaces())
                     .thenReturn(Arrays.asList(ns("ns-down"), ns("ns-up")));
@@ -904,7 +914,7 @@ public final class SearchFacetTests {
         /** 可见集解析整体失败 → CONFIG 组缺席，doc 侧照常（活桥是加分项，缺席不炸主体）。 */
         @Test
         void namespaceResolutionFailureDegradesToNoConfigGroup() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.singletonList(doc("CONNECTION", "c1", "行情主库")));
             when(configCenterService.listNamespaces())
                     .thenThrow(new RuntimeException("config plane down"));
@@ -919,7 +929,7 @@ public final class SearchFacetTests {
         /** 桥未装配（config-center 关门，合法形态）→ CONFIG 组静默缺席，doc 侧无感。 */
         @Test
         void absentBridgeLeavesDocSideResultsUntouched() {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.singletonList(doc("CONNECTION", "c1", "行情主库")));
             InfrastructureUnifiedSearchQueryService bare =
                     new InfrastructureUnifiedSearchQueryService(docMapper, sessionOf(userWith(CONNECTION_VIEW, CONFIG_VIEW)));
@@ -965,7 +975,7 @@ public final class SearchFacetTests {
          */
         @Test
         void configHitsCarryOnlyCoordinateFieldsAndNeverTouchConfigContent() throws Exception {
-            when(docMapper.search(anyString(), anyList(), anyList(), anyInt()))
+            when(docMapper.search(anyString(), anyList(), anyList(), anyInt(), any()))
                     .thenReturn(Collections.<InfrastructureUnifiedSearchDoc>emptyList());
             when(configCenterService.listNamespaces())
                     .thenReturn(Collections.singletonList(ns("ns-qa")));
@@ -1487,7 +1497,7 @@ public final class SearchFacetTests {
                     eq(AUTHORIZED_KEYS)))
                     .thenReturn(Arrays.asList(
                             aggRow(null, null, null, 7L, 12L),
-                            aggRow("TABLE", null, null, 5L, null),
+                            aggRow("TABLE", null, null, 5L, 40L),
                             aggRow("TOPIC", null, null, 2L, null)));
 
             InfrastructureCatalogStatsVO result = service.catalogStats(VIEW);
@@ -1499,6 +1509,10 @@ public final class SearchFacetTests {
             assertEquals(5L, result.getTypeCounts().get(0).getLogicalCount());
             assertEquals("TOPIC", result.getTypeCounts().get(1).getResourceType());
             assertEquals(2L, result.getTypeCounts().get(1).getLogicalCount());
+            // 2026-11-21 波8 B3（typeCounts 物理数）：(resource_type) 分组集的 memberSum
+            // 补读——grouping sets 补集口径，memberSum null（无成员行）归 0 不造数
+            assertEquals(40L, result.getTypeCounts().get(0).getPhysicalCount());
+            assertEquals(0L, result.getTypeCounts().get(1).getPhysicalCount());
             // 未涉结构/产品维度：GROUPING SETS 未输出该分组行，VO 得空列表而非 null
             assertTrue(result.getStructureCounts().isEmpty());
             assertTrue(result.getProductTypeCounts().isEmpty());
@@ -1723,6 +1737,96 @@ public final class SearchFacetTests {
             assertEquals(6, result.getMemberHistogram().size());
             assertEquals(0L, result.getMemberHistogram().get(0).getGroupCount());
             assertEquals(0L, result.getMemberHistogram().get(5).getMemberSum());
+        }
+
+        /** 2026-11-21 波8 B3：三读扩维——providerCounts（逻辑组表 provider 维）+
+         *  adoptedGroupTotal（多源组 HAVING 全量计数）+ sourceReconcile（扫描计数
+         *  对账三元组，delta=服务层算）。授权下推与既有各维同源。 */
+        @Test
+        void statsDeliverProviderAdoptedTotalAndSourceReconcileObservability() {
+            stubAllowedScope();
+            when(docMapper.statsAggregate(any(), anyList()))
+                    .thenReturn(Collections.singletonList(aggRow(null, null, null, 3L, 9L)));
+            InfrastructureFacetCountVO aliyun = new InfrastructureFacetCountVO();
+            aliyun.setFacetValue("ALIYUN");
+            aliyun.setFacetCount(12L);
+            InfrastructureFacetCountVO nacos = new InfrastructureFacetCountVO();
+            nacos.setFacetValue("NACOS");
+            nacos.setFacetCount(7L);
+            when(groupMapper.selectProviderGroupCounts(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS)))
+                    .thenReturn(Arrays.asList(aliyun, nacos));
+            when(catalogMapper.selectAdoptedGroupTotal(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS)))
+                    .thenReturn(34L);
+            io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow consistent =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow();
+            consistent.setSourceKey(AUTHORIZED_KEYS.get(0));
+            consistent.setProviderType("ALIYUN");
+            consistent.setEnvironment("uat");
+            consistent.setScannedCount(120L);
+            consistent.setCatalogActiveCount(120L);
+            io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow drifted =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow();
+            drifted.setSourceKey("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+            drifted.setScannedCount(90L);
+            drifted.setCatalogActiveCount(93L);
+            when(scanStateMapper.selectCountReconciliation(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS)))
+                    .thenReturn(Arrays.asList(consistent, drifted));
+
+            InfrastructureCatalogStatsVO result = service.catalogStats(VIEW);
+
+            // providerCounts：逻辑组表 GROUP BY provider_type 的直转
+            assertEquals(2, result.getProviderCounts().size());
+            assertEquals("ALIYUN", result.getProviderCounts().get(0).getProviderType());
+            assertEquals(12L, result.getProviderCounts().get(0).getCount());
+            assertEquals("NACOS", result.getProviderCounts().get(1).getProviderType());
+            assertEquals(7L, result.getProviderCounts().get(1).getCount());
+            // 多源组全量计数（Long：0 是结论，null 是没算出）
+            assertEquals(Long.valueOf(34L), result.getAdoptedGroupTotal());
+            // 对账三元组：一致源 delta=0；漂移源 delta=-3（目录比扫描多 3 行）
+            assertEquals(2, result.getSourceReconcile().size());
+            assertEquals(120L, result.getSourceReconcile().get(0).getScannedCount());
+            assertEquals(120L, result.getSourceReconcile().get(0).getCatalogActiveCount());
+            assertEquals(0L, result.getSourceReconcile().get(0).getDelta());
+            assertEquals("ALIYUN", result.getSourceReconcile().get(0).getProviderType());
+            assertEquals(90L, result.getSourceReconcile().get(1).getScannedCount());
+            assertEquals(93L, result.getSourceReconcile().get(1).getCatalogActiveCount());
+            assertEquals(-3L, result.getSourceReconcile().get(1).getDelta());
+            // 下推断言：三读数均收到授权 source_key 数组
+            verify(groupMapper).selectProviderGroupCounts(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS));
+            verify(catalogMapper).selectAdoptedGroupTotal(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS));
+            verify(scanStateMapper).selectCountReconciliation(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_KEYS));
+        }
+
+        /** 波8 B3 三读扩维的降级判例：对账/provider/多源计数任一失败 → 该读数 null，
+         *  既有五维与 typeCounts 物理数不受影响（不因观测读数让整条 stats 500）。 */
+        @Test
+        void statsObservabilityReadsDegradeIndividuallyOnQueryFailure() {
+            stubAllowedScope();
+            when(docMapper.statsAggregate(any(), anyList()))
+                    .thenReturn(Arrays.asList(
+                            aggRow(null, null, null, 3L, 9L),
+                            aggRow("TABLE", null, null, 2L, 6L)));
+            when(groupMapper.selectProviderGroupCounts(any(), anyList()))
+                    .thenThrow(new RuntimeException("statement timeout"));
+            when(catalogMapper.selectAdoptedGroupTotal(any(), anyList()))
+                    .thenThrow(new RuntimeException("statement timeout"));
+            when(scanStateMapper.selectCountReconciliation(any(), anyList()))
+                    .thenThrow(new RuntimeException("statement timeout"));
+
+            InfrastructureCatalogStatsVO result = service.catalogStats(VIEW);
+
+            assertNull(result.getProviderCounts(), "provider 维失败必须 null");
+            assertNull(result.getAdoptedGroupTotal(), "多源计数失败必须 null（非 0 冒充）");
+            assertNull(result.getSourceReconcile(), "对账失败必须 null");
+            assertEquals(3L, result.getLogicalCount(), "既有主干不受观测失败影响");
+            assertEquals(6L, result.getTypeCounts().get(0).getPhysicalCount(),
+                    "typeCounts 物理数来自 GROUPING SETS 同行，不受独立查询失败影响");
         }
 
         private List<InfrastructureAllowedLocation> stubAllowedScope() {

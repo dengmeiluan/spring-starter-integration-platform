@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.mcp.key;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 签发/编辑请求体（{@code POST /keys}、{@code PUT /keys/{id}} 共用）。
@@ -43,6 +44,15 @@ public class McpKeySpec {
      * （仅约束连接/配置两面；资源面数据模型无 ns 列，不适用）。
      */
     private List<String> namespaces;
+    /**
+     * 按连接粒度的口径覆盖（2026-11-21 波8，可空）：条目形状
+     * {@code {match:{productType?|environment?|connectionId?}, fieldAllowlist?:[..],
+     * expiresAt?:ISO-8601}}——命中行（match 三键全等值）的有效口径 =
+     * 基线 allowlist ∩ 条目 allowlist（只收不放）。null/空清单 = 不启用；更新时
+     * 空清单 = 清空覆盖。expiresAt 已过的条目运行期忽略（到期回基线）。
+     * 用户诉求「细维度」：全量基线之上按连接维度再收（例：仅 MYSQL 行只露连接串）。
+     */
+    private List<Map<String, Object>> scopeOverrides;
     private Integer requestsPerMinute;
     private Long dailyQuota;
     private Long monthlyQuota;
@@ -111,6 +121,14 @@ public class McpKeySpec {
 
     public void setNamespaces(List<String> namespaces) {
         this.namespaces = namespaces;
+    }
+
+    public List<Map<String, Object>> getScopeOverrides() {
+        return scopeOverrides;
+    }
+
+    public void setScopeOverrides(List<Map<String, Object>> scopeOverrides) {
+        this.scopeOverrides = scopeOverrides;
     }
 
     public Integer getRequestsPerMinute() {

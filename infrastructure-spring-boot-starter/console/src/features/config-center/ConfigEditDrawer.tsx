@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Modal, Skeleton, Space, Typography } from 'antd';
+import { Alert, Button, Drawer, Input, Modal, Select, Skeleton, Space, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import {
   getConfigContent,
   isProductionPublishForbidden,
+  isPublicWriteForbidden,
   isPublishConflict,
   publishConfig,
   type ConfigContent,
@@ -17,10 +18,13 @@ import {
   publishBlockNotice,
   resolvePublishStep,
   summarizeDraftDiff,
+  writePrecheckNotice,
   type PublishBlockNotice,
   type RemoteSnapshot,
 } from './configPublishFlow';
+import { formatConfigContent, isFormatSupported } from './configFormat';
 import { validateConfigContent, type ContentIssueLevel } from './contentValidator';
+import { InlineSearch } from '../../components/InlineSearch';
 import { notify } from '../../components/NoticeHost';
 
 /**
@@ -45,16 +49,47 @@ import { notify } from '../../components/NoticeHost';
  * <h3>脱敏/截断禁发</h3>
  * 服务端脱敏（masked=true）或截断（truncated=true）的原文**禁止从这里发布**——
  * 否则会把 `******` 掩码或半截内容当新版本写回线上，这是写路径最危险的事故形态。
+ * 历史回滚（seedDraft）喂进来的**历史版**如果本身被脱敏（seedMasked），同样禁发。
+ *
+ * <h3>2026-11-21 写侧闭环扩展</h3>
+ * <ul>
+ *   <li><b>新建模式</b>（mode=create）：dataId/group/format 表单 + 空远端快照
+ *       （diff 语义=全部新增），发布 baseMd5='CREATE' 哨兵（服务端跳过 CAS 直发）；</li>
+ *   <li><b>seedDraft 回滚</b>：历史原文作草稿初值喂入，天然复用 diff 预览+校验门+
+ *       409 冲突+双红线四道闸（页面层 openEditConfig 的可选参）；</li>
+ *   <li><b>草稿保护</b>：有未发布修改时关抽屉要过确认弹层（放弃/继续编辑）——
+ *       防止误点关闭静默丢草稿；</li>
+ *   <li><b>写侧预判</b>：打开时按命名空间属性（public 恒禁/生产默认禁）提前示警，
+ *       不等 403 撞了才知道；</li>
+ *   <li><b>编辑力</b>：Tab 插两空格（不逃焦点）、草稿检索（InlineSearch 命中跳转）、
+ *       properties/json 格式化（yaml 如实标注不自动格式化）。</li>
+ * </ul>
  */
 export interface ConfigEditTarget {
   namespaceId: string;
   group: string;
   dataId: string;
   format: string;
+  /** 新建模式（2026-11-21 写侧闭环）：dataId/group/format 由抽屉内表单给出。 */
+  mode?: 'edit' | 'create';
+  /**
+   * 草稿初值（历史回滚场景）：不传 = 拉远端原文作草稿；传入 = 以它为草稿、
+   * 远端原文仍照拉（diff 基准）。回滚草稿与远端必然不同 → changed 天然成立。
+   */
+  seedDraft?: string;
+  /** seedDraft 来自被脱敏的历史版：true 时发布禁发（掩码写回线上判例）。 */
+  seedMasked?: boolean;
+  /** 命名空间是否 public（写侧预判：public 恒禁，文案为确定性禁令）。 */
+  namespaceIsPublic?: boolean;
+  /** 命名空间是否生产（写侧预判：默认禁，文案带「以实际发布结果为准」的诚实口径）。 */
+  namespaceIsProduction?: boolean;
 }
 
 /** 编辑器行高（px）：textarea 与行号槽共用同一值钉死对齐（不读 computedStyle） */
 const EDITOR_LINE_HEIGHT = 20;
+
+/** 新建模式的发布哨兵（与服务端 BASE_MD5_CREATE 同值；语义=跳过 CAS 直发新配置）。 */
+const BASE_MD5_CREATE = 'CREATE';
 
 export default function ConfigEditDrawer({
   open,
@@ -79,10 +114,21 @@ export default function ConfigEditDrawer({
   const [publishing, setPublishing] = useState(false);
   const [blockNotice, setBlockNotice] = useState<PublishBlockNotice | null>(null);
   const [focusLine, setFocusLine] = useState<number | null>(null);
+  /** 草稿保护弹层（2026-11-21 写侧闭环）：changed 时关抽屉先过这道确认。 */
+  const [closeGuardOpen, setCloseGuardOpen] = useState(false);
+  /** 草稿检索词与命中序号（InlineSearch 范式，命中行可跳转）。 */
+  const [needle, setNeedle] = useState('');
+  const [hitIndex, setHitIndex] = useState(0);
+  /** 新建模式的坐标三件（表单受控值）。 */
+  const [createDataId, setCreateDataId] = useState('');
+  const [createGroup, setCreateGroup] = useState('DEFAULT_GROUP');
+  const [createFormat, setCreateFormat] = useState('properties');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLPreElement | null>(null);
   /** 防串台 epoch（ConfigDiffDrawer ignoreEpochRef 同范式）：换目标/重取时作废在途回包。 */
   const fetchEpochRef = useRef(0);
+
+  const createMode = target?.mode === 'create';
 
   const loadRemote = useCallback(async (tgt: ConfigEditTarget, opts: { resetDraft: boolean }) => {
     const epoch = fetchEpochRef.current + 1;
@@ -101,7 +147,7 @@ export default function ConfigEditDrawer({
       setRemote(createRemoteSnapshot(result.content.content, result.etag));
       setRemoteMeta(result.content);
       if (opts.resetDraft) {
-        setDraft(result.content.content);
+        setDraft(tgt.seedDraft ?? result.content.content);
       }
     } catch {
       if (fetchEpochRef.current !== epoch) {
@@ -118,9 +164,10 @@ export default function ConfigEditDrawer({
   }, []);
 
   /*
-   * 打开/换目标：整体重置会话态并拉原文 + ETag（草稿随之重建）。
-   * 依赖 target 引用（页面层每次打开都 set 新对象）；关抽屉不重置——
-   * 草稿留在组件内存里，KeepAlive 切页签回来还在（见类头注释的持有裁决）。
+   * 打开/换目标：整体重置会话态并拉原文 + ETag（草稿随之重建——seedDraft 场景以
+   * 历史原文为初值，diff 基准仍是远端现行版）。依赖 target 引用（页面层每次打开都
+   * set 新对象）；关抽屉不重置——草稿留在组件内存里，KeepAlive 切页签回来还在。
+   * 新建模式不拉远端（远端本来就没有）：快照 = 空内容 + CREATE 哨兵 etag。
    */
   useEffect(() => {
     if (!open || !target) {
@@ -129,18 +176,42 @@ export default function ConfigEditDrawer({
     setDraft('');
     setDiffOpen(false);
     setConfirmOpen(false);
+    setCloseGuardOpen(false);
     setPublishing(false);
     setBlockNotice(null);
     setFocusLine(null);
+    setNeedle('');
+    setHitIndex(0);
     setRemote(null);
     setRemoteMeta(null);
+    setCreateDataId('');
+    setCreateGroup('DEFAULT_GROUP');
+    setCreateFormat('properties');
+    if (target.mode === 'create') {
+      // 新建：远端快照 = 空内容 + CREATE 哨兵（diff 语义 = 全部新增行）
+      setRemote(createRemoteSnapshot('', BASE_MD5_CREATE));
+      setRemoteMeta(null);
+      return;
+    }
     void loadRemote(target, { resetDraft: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 依赖打开动作（open 翻 true）+ 目标引用，loadRemote 是无依赖稳定引用
   }, [open, target, loadRemote]);
 
+  /*
+   * 写侧预判（2026-11-21 写侧闭环）：打开即按命名空间属性示警——public 恒禁/生产
+   * 默认禁不再「撞 403 才知道」。预判与发布失败文案（publishBlockNotice）分层：
+   * 这里是提前示警（Alert 常驻），发布被拒仍会有各自的 blockNotice。
+   */
+  const precheck = useMemo(() => (target ? writePrecheckNotice({
+    namespaceIsPublic: target.namespaceIsPublic === true,
+    namespaceIsProduction: target.namespaceIsProduction === true,
+  }) : null), [target]);
+
   /* ── 派生态（全部 memo：textarea 每键重渲只算必须算的） ── */
 
-  const format = remoteMeta?.format ?? target?.format ?? '';
+  const effectiveDataId = createMode ? createDataId.trim() : (target?.dataId ?? '');
+  const effectiveGroup = createMode ? createGroup.trim() : (target?.group ?? '');
+  const format = createMode ? createFormat : (remoteMeta?.format ?? target?.format ?? '');
   const issues = useMemo(
     () => validateConfigContent(draft, format),
     [draft, format],
@@ -167,19 +238,38 @@ export default function ConfigEditDrawer({
   );
   const diffSummary = useMemo(() => summarizeDraftDiff(diffLines), [diffLines]);
   const step = resolvePublishStep({ diffOpen, confirmOpen });
+  /** 草稿检索的命中行号表（大小写不敏感子串；空词无命中）。 */
+  const hitLines = useMemo(() => {
+    const lowered = needle.trim().toLowerCase();
+    if (!lowered) {
+      return [] as number[];
+    }
+    const hits: number[] = [];
+    draftLines.forEach((line, index) => {
+      if (line.toLowerCase().includes(lowered)) {
+        hits.push(index + 1);
+      }
+    });
+    return hits;
+  }, [needle, draftLines]);
 
   /*
    * 发布禁发判据（disabled 的每一项都要能在界面上找到对应说明，不许静默灰）：
-   * - masked/truncated：原文被脱敏/截断，发布会把掩码/半截内容写回线上；
+   * - masked/truncated：原文被脱敏/截断，发布会把掩码/半截内容写回线上
+   *   （seedMasked：回滚草稿本身来自脱敏历史版，同判例）；
    * - !changed：内容未变；
-   * - 校验门：有 error 级问题（canPublish，configPublishFlow 单测钉住）。
+   * - 校验门：有 error 级问题（canPublish，configPublishFlow 单测钉住）；
+   * - 新建模式：坐标三件不全（dataId 空/扩展名无法自推 type 时不发）。
    */
-  const publishLockedByMeta = remoteMeta?.masked === true || remoteMeta?.truncated === true;
+  const publishLockedByMeta = remoteMeta?.masked === true || remoteMeta?.truncated === true
+    || target?.seedMasked === true;
   const gateBlocked = !canPublish(issues);
+  const createIncomplete = createMode && (!effectiveDataId || !effectiveGroup);
   // 校验门 + 内容未变合并走 canEnterPublishConfirm（configPublishFlow 单测钉住的守卫，
   // 与确认弹层的语义同源——不会出现「按钮亮着、确认层又被拦」的两张皮）
   const gate = canEnterPublishConfirm({ contentChanged: changed, issues });
-  const publishDisabled = publishing || remoteLoading || !remote || publishLockedByMeta || !gate;
+  const publishDisabled = publishing || remoteLoading || !remote || publishLockedByMeta
+    || !gate || createIncomplete;
 
   /* ── 行跳转（校验面板点击 → textarea 定位选中该行） ── */
 
@@ -204,30 +294,74 @@ export default function ConfigEditDrawer({
     window.setTimeout(() => setFocusLine(null), 1600);
   }, [draft]);
 
+  /* ── Tab 键插两空格（不逃焦点）+ 草稿检索跳转 ── */
+
+  const handleEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Tab') {
+      return;
+    }
+    // Tab 在 textarea 的默认行为是「焦点逃出编辑区」——写配置时按 Tab 是想缩进。
+    // 拦下并插两个空格（配置缩进语言惯例 2 空格；不插 \t——校验器把 tab 缩进列为 warn）。
+    event.preventDefault();
+    const textarea = event.currentTarget;
+    const { selectionStart, selectionEnd } = textarea;
+    const next = `${draft.slice(0, selectionStart)}  ${draft.slice(selectionEnd)}`;
+    setDraft(next);
+    // 恢复光标到插入内容之后（异步等 setDraft 生效再设 selection）
+    window.requestAnimationFrame(() => {
+      textarea.setSelectionRange(selectionStart + 2, selectionStart + 2);
+    });
+  }, [draft]);
+
+  const jumpHit = useCallback((step: number) => {
+    if (!hitLines.length) {
+      return;
+    }
+    const next = ((hitIndex + step) % hitLines.length + hitLines.length) % hitLines.length;
+    setHitIndex(next);
+    jumpToLine(hitLines[next]);
+  }, [hitLines, hitIndex, jumpToLine]);
+
+  /* ── 格式化（properties 排序 / json 美化；yaml 如实不支持） ── */
+
+  const applyFormat = useCallback(() => {
+    const outcome = formatConfigContent(draft, format);
+    if (!outcome) {
+      notify('该格式不自动格式化（yaml 的缩进语义机器重排易破坏内容）', { tone: 'info' });
+      return;
+    }
+    setDraft(outcome.content);
+    notify(outcome.label, { tone: 'success' });
+  }, [draft, format]);
+
   /* ── 发布（第四步：受控发布） ── */
 
   const doPublish = useCallback(async () => {
-    if (!target || !remote) {
+    if (!target || !remote || !effectiveDataId) {
       return;
     }
     setPublishing(true);
     try {
       const receipt = await publishConfig({
         namespaceId: target.namespaceId,
-        group: target.group,
-        dataId: target.dataId,
+        group: effectiveGroup,
+        dataId: effectiveDataId,
         content: draft,
-        baseMd5: remote.etag,
+        // 新建模式发 CREATE 哨兵（服务端跳过 CAS 直发）；编辑模式发 ETag 乐观锁
+        baseMd5: createMode ? BASE_MD5_CREATE : remote.etag,
       });
-      notify(`已发布 ${receipt.dataId}${receipt.md5 ? `（md5 ${receipt.md5}）` : ''}`);
+      notify(`已${createMode ? '新建' : '发布'} ${receipt.dataId}${receipt.md5 ? `（md5 ${receipt.md5}）` : ''}`);
       onPublished();
       onClose();
     } catch (error) {
-      // 失败分类走 api 判别（isPublishConflict/isProductionPublishForbidden），文案归一
-      // 走纯函数 publishBlockNotice——409 给重取出口、403 说人话「宿主没开配置」，
+      // 失败分类走 api 判别（isPublishConflict/isProductionPublishForbidden/
+      // isPublicWriteForbidden），文案归一走纯函数 publishBlockNotice——409 给重取出口、
+      // 403 分「public 红线（无开关）」与「生产默认拒（找宿主开配置）」两种人话，
       // 不让任何一种被伪装成「网络异常请重试」。
       if (isPublishConflict(error)) {
         setBlockNotice(publishBlockNotice('PUBLISH_CONFLICT'));
+      } else if (isPublicWriteForbidden(error)) {
+        setBlockNotice(publishBlockNotice('PUBLIC_WRITE_FORBIDDEN'));
       } else if (isProductionPublishForbidden(error)) {
         setBlockNotice(publishBlockNotice('PRODUCTION_PUBLISH_FORBIDDEN'));
       } else {
@@ -237,7 +371,7 @@ export default function ConfigEditDrawer({
     } finally {
       setPublishing(false);
     }
-  }, [target, remote, draft, onPublished, onClose]);
+  }, [target, remote, draft, createMode, effectiveDataId, effectiveGroup, onPublished, onClose]);
 
   /** 409 冲突后的「重新拉取远端」：重取原文 + 新 ETag；草稿保留，重开对比让人再看一眼再发。 */
   const refetchRemoteKeepDraft = useCallback(() => {
@@ -251,6 +385,21 @@ export default function ConfigEditDrawer({
     });
   }, [target, loadRemote]);
 
+  /*
+   * 草稿保护（2026-11-21 写侧闭环）：关闭前判「有未发布修改」。changed 含 seedDraft
+   * 回滚场景（回滚草稿 ≠ 远端现行版，天然算 changed）。发布中不允许关（请求在飞）。
+   */
+  const requestClose = useCallback(() => {
+    if (publishing) {
+      return;
+    }
+    if (changed && !confirmOpen) {
+      setCloseGuardOpen(true);
+      return;
+    }
+    onClose();
+  }, [publishing, changed, confirmOpen, onClose]);
+
   // 弹层宽度记忆（ConfigDiffDrawer 同款：左缘拖拽 + 双击恢复，偏好按键记忆）
   const { drawerWidth, startDrawerResize, resetDrawerWidth } =
     useResizableDrawer('infra.config.editDrawer.width.v1');
@@ -260,10 +409,12 @@ export default function ConfigEditDrawer({
   return (
     <Drawer
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       width={drawerWidth ?? 960}
       destroyOnHidden
-      title={target ? `编辑 ${target.dataId}` : '编辑配置'}
+      title={createMode
+        ? `新建配置 · ${target?.namespaceId ?? ''}`
+        : target ? `编辑 ${target.dataId}` : '编辑配置'}
       extra={(
         <Space size={8} wrap>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>{stepName}</Typography.Text>
@@ -279,12 +430,23 @@ export default function ConfigEditDrawer({
           </Button>
           <Button
             size="small"
+            disabled={!isFormatSupported(format)}
+            onClick={applyFormat}
+            title={isFormatSupported(format)
+              ? 'properties 按 key 排序 / JSON 美化（2 空格缩进）；操作可由后续编辑或关闭放弃'
+              : 'yaml 等格式不自动格式化——缩进语义机器重排易破坏内容'}
+          >
+            格式化
+          </Button>
+          <Button
+            size="small"
             type="primary"
             disabled={publishDisabled}
             title={
-              gateBlocked ? '校验门：有 error 级问题，修完再发'
-                : publishLockedByMeta ? '原文被服务端脱敏/截断，禁止从这里发布（会把掩码/半截内容写回线上）'
-                  : !changed ? '内容未变化' : '受控发布：确认后携带乐观锁 baseMd5 发布'
+              createIncomplete ? '补全新建坐标（Data ID / 分组）后可发布'
+                : gateBlocked ? '校验门：有 error 级问题，修完再发'
+                  : publishLockedByMeta ? '原文被服务端脱敏/截断（或回滚草稿本身脱敏），禁止从这里发布（会把掩码/半截内容写回线上）'
+                    : !changed ? '内容未变化' : createMode ? '受控发布：CREATE 哨兵新建（远端已存在会 409 拒绝）' : '受控发布：确认后携带乐观锁 baseMd5 发布'
             }
             onClick={() => setConfirmOpen(true)}
           >
@@ -298,14 +460,14 @@ export default function ConfigEditDrawer({
         role="separator"
         aria-orientation="vertical"
         aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整抽屉宽度；双击恢复默认宽度"
+        title="拖拽调整宽度；双击恢复默认宽度"
         onMouseDown={startDrawerResize}
         onDoubleClick={resetDrawerWidth}
       />
 
       {remoteLoading ? <Skeleton active title={false} paragraph={{ rows: 10 }} /> : null}
 
-      {!remoteLoading && remoteFailed ? (
+      {!remoteLoading && remoteFailed && !createMode ? (
         <Alert
           type="error"
           showIcon
@@ -317,6 +479,18 @@ export default function ConfigEditDrawer({
                 <Button size="small" onClick={() => target && void loadRemote(target, { resetDraft: true })}>重试</Button>
               </div>
             </>
+          )}
+        />
+      ) : null}
+
+      {precheck ? (
+        <Alert
+          type={target?.namespaceIsPublic ? 'error' : 'warning'}
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={precheck.title}
+          description={(
+            <Typography.Text style={{ fontSize: 12 }}>{precheck.description}</Typography.Text>
           )}
         />
       ) : null}
@@ -350,7 +524,7 @@ export default function ConfigEditDrawer({
         />
       ) : null}
 
-      {!remoteLoading && !remoteFailed && remote ? (
+      {!remoteLoading && (!remoteFailed || createMode) && remote ? (
         <>
           {/*
             草稿持有裁决的界面说明（常驻小字）：草稿只在内存（KeepAlive 切页签保留），
@@ -358,13 +532,49 @@ export default function ConfigEditDrawer({
           */}
           <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
             草稿仅保存在内存中（切页签不丢，刷新页面即丢）——配置原文可能含口令，刻意不写入任何浏览器存储。
-            {remote.etag ? ` 乐观锁基准：拉取于 ${new Date(remote.fetchedAtEpochMs).toLocaleTimeString()} 的版本。` : ' 当前网关未返回 ETag，发布不带乐观锁。'}
+            {createMode
+              ? ' 新建语义：发布携带 CREATE 哨兵（远端已存在同名配置会被拒绝）。'
+              : remote.etag && remote.etag !== BASE_MD5_CREATE
+                ? ` 乐观锁基准：拉取于 ${new Date(remote.fetchedAtEpochMs).toLocaleTimeString()} 的版本。`
+                : ' 当前网关未返回 ETag，发布不带乐观锁。'}
           </Typography.Text>
+
+          {createMode ? (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }} data-testid="cc-create-form">
+              <Input
+                allowClear
+                placeholder="Data ID（如 order-service.properties）"
+                aria-label="新建配置的 Data ID"
+                value={createDataId}
+                onChange={(event) => setCreateDataId(event.target.value)}
+                style={{ width: 'min(320px, 60vw)' }}
+              />
+              <Input
+                placeholder="分组（默认 DEFAULT_GROUP）"
+                aria-label="新建配置的分组"
+                value={createGroup}
+                onChange={(event) => setCreateGroup(event.target.value)}
+                style={{ width: 'min(200px, 40vw)' }}
+              />
+              <Select
+                aria-label="新建配置的格式"
+                value={createFormat}
+                onChange={setCreateFormat}
+                style={{ width: 128 }}
+                options={[
+                  { value: 'properties', label: 'properties' },
+                  { value: 'yaml', label: 'yaml' },
+                  { value: 'json', label: 'json' },
+                  { value: 'text', label: 'text' },
+                ]}
+              />
+            </div>
+          ) : null}
 
           {diffOpen ? (
             <div className="config-center-diff" data-testid="cc-edit-diff" style={{ marginBottom: 12 }}>
               <div className="config-center-diff-head">
-                <span>远端快照 · {target?.namespaceId}</span>
+                <span>{createMode ? '远端（空 · 新建）' : `远端快照 · ${target?.namespaceId}`}</span>
                 <span>草稿</span>
               </div>
               <div className="config-center-diff-body" style={{ maxHeight: 320 }}>
@@ -391,6 +601,31 @@ export default function ConfigEditDrawer({
           ) : null}
 
           {/*
+            草稿检索（2026-11-21 写侧闭环，复用 InlineSearch 组件——ConfigContentDrawer
+            同一形态语言）：命中行号可跳转（textarea 选中该行），命中计数「第 n/m 处」。
+          */}
+          <InlineSearch
+            value={needle}
+            onChange={(next) => {
+              setNeedle(next);
+              setHitIndex(0);
+            }}
+            ariaLabel="在草稿里检索"
+            placeholder="在草稿里搜 key / 值"
+            width={200}
+            marginBottom={8}
+            extra={needle.trim() ? (
+              <Space size={2}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {hitLines.length ? `${hitIndex + 1}/${hitLines.length}` : '无命中'}
+                </Typography.Text>
+                <Button size="small" type="text" disabled={!hitLines.length} onClick={() => jumpHit(-1)} aria-label="上一个命中">‹</Button>
+                <Button size="small" type="text" disabled={!hitLines.length} onClick={() => jumpHit(1)} aria-label="下一个命中">›</Button>
+              </Space>
+            ) : undefined}
+          />
+
+          {/*
             编辑器主体：自绘「行号槽 + 等宽 textarea」（不引重编辑器——写路径改的常是
             几行键值，编辑器能力只需要等宽/行号/滚动同步三样）。行号槽复用查看器
             renderLineNoSlot 的形态语言（问题行按最高级别标色）但独立实现：查看器的
@@ -408,6 +643,7 @@ export default function ConfigEditDrawer({
               ref={textareaRef}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={handleEditorKeyDown}
               onScroll={(event) => {
                 if (gutterRef.current) {
                   gutterRef.current.scrollTop = event.currentTarget.scrollTop;
@@ -415,7 +651,7 @@ export default function ConfigEditDrawer({
               }}
               spellCheck={false}
               wrap="off"
-              aria-label={`${target?.dataId ?? ''} 草稿编辑区`}
+              aria-label={`${effectiveDataId || '新配置'} 草稿编辑区`}
               style={{ flex: 1, minHeight: 320, border: 0, outline: 'none', resize: 'vertical', padding: '8px 12px', fontFamily: 'var(--qh-mono)', fontSize: 12, lineHeight: `${EDITOR_LINE_HEIGHT}px`, background: 'transparent', color: 'var(--qh-text)', whiteSpace: 'pre', overflowX: 'auto', caretColor: 'var(--qh-primary)' }}
             />
           </div>
@@ -469,6 +705,29 @@ export default function ConfigEditDrawer({
       ) : null}
 
       {/*
+        草稿保护弹层（2026-11-21 写侧闭环）：有未发布修改时关抽屉的确认——
+        「放弃」才真关（草稿丢弃）、「继续编辑」返回编辑。受控 Modal 而非
+        Modal.confirm：closeGuardOpen 与 publishing 等态要一起参与判定。
+      */}
+      <Modal
+        open={closeGuardOpen}
+        title="有未发布修改"
+        okText="放弃修改并关闭"
+        cancelText="继续编辑"
+        closable
+        onCancel={() => setCloseGuardOpen(false)}
+        onOk={() => {
+          setCloseGuardOpen(false);
+          onClose();
+        }}
+      >
+        <Typography.Text>
+          草稿与远端（或新建初值）不一致——关闭后草稿将丢弃（草稿只在内存中，不落盘）。
+          {target?.seedDraft !== undefined ? ' 本次草稿来自历史版本回滚。' : ''}
+        </Typography.Text>
+      </Modal>
+
+      {/*
         发布确认弹层（受控 Modal 而非命令式 Modal.confirm：步骤状态机的 confirmOpen
         布尔要参与 resolvePublishStep，命令式弹层拿不到这个态）。
         四要素齐备：右上关闭（closable）/ 取消按钮 / 主行动「确认发布」/ 说明文案
@@ -476,7 +735,7 @@ export default function ConfigEditDrawer({
       */}
       <Modal
         open={confirmOpen}
-        title={`发布 ${target?.dataId ?? ''} 到 ${target?.namespaceId ?? ''}？`}
+        title={`${createMode ? '新建' : '发布'} ${effectiveDataId} 到 ${target?.namespaceId ?? ''}？`}
         okText="确认发布"
         cancelText="取消"
         closable
@@ -490,13 +749,15 @@ export default function ConfigEditDrawer({
       >
         <Space direction="vertical" size={6}>
           <Typography.Text>
-            分组 <Typography.Text code>{target?.group}</Typography.Text>
+            分组 <Typography.Text code>{effectiveGroup || 'DEFAULT_GROUP'}</Typography.Text>
             ，变更 +{diffSummary.added} −{diffSummary.removed} ~{diffSummary.changed}。
           </Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {remote?.etag
-              ? '携带乐观锁 baseMd5 发布：若远端在你看完对比之后又被人改过，服务端会拒绝（409），草稿保留。'
-              : '当前网关未返回 ETag，发布不带乐观锁。'}
+            {createMode
+              ? '携带 CREATE 哨兵新建：若远端已存在同名配置，服务端会拒绝（409），不会覆盖。'
+              : remote?.etag && remote.etag !== BASE_MD5_CREATE
+                ? '携带乐观锁 baseMd5 发布：若远端在你看完对比之后又被人改过，服务端会拒绝（409），草稿保留。'
+                : '当前网关未返回 ETag，发布不带乐观锁。'}
           </Typography.Text>
           <Typography.Text type="warning" style={{ fontSize: 12 }}>
             发布后立即对全部监听客户端生效——请再确认对比预览里的每一处变更都是有意的。

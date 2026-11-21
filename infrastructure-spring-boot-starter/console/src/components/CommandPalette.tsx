@@ -1,6 +1,7 @@
 import { Drawer, Input, Typography, type InputRef } from 'antd';
 import { EmptyState } from './EmptyState';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
 import {
   listRecentObjects,
   recordRecentObject,
@@ -9,6 +10,7 @@ import {
 import {
   EMPTY_STATE_COMMANDS,
   PALETTE_SYNTAX_HINTS,
+  paletteDeepLinkUrl,
   paletteObjectTypeLabel,
   paletteObjectTypeTone,
   paletteStateOf,
@@ -20,6 +22,7 @@ import {
   type PaletteResultItem,
   type PaletteState,
 } from '../pages/commandPaletteView';
+import { postCrossModuleNavToHost } from '../pages/crossModuleNav';
 import SemanticTag from './SemanticTag';
 import type { SuggestMenuItem } from '../features/connections/filterChipsView';
 import { suggestMenuItems } from '../features/connections/filterChipsView';
@@ -68,6 +71,11 @@ export interface CommandPaletteProps {
  */
 export function CommandPalette(props: CommandPaletteProps) {
   const [keyword, setKeyword] = useState('');
+  // 2026-11-21 波8 R166 B4：SOURCE/MCP_TOOL/MCP_KEY 的跨页深链导航——三个目标页
+  // （Sources/McpAccess）不在宿主 openPaletteItem 分发里（文件锁归属其它工蚁），
+  // 收编在本组件内：postMessage 请门户切 tab 透传 query（IAB 内 query 不丢，220 批
+  // 判例）+ shim navigate 兜底，与 goConnectionsFromSources 同一条双轨。
+  const navigate = useNavigate();
   const [searching, setSearching] = useState(false);
   // 搜索失败单独成态：失败渲染成「没有匹配的对象」会把服务故障伪装成"系统里没有这个对象"
   const [searchFailed, setSearchFailed] = useState(false);
@@ -190,9 +198,20 @@ export function CommandPalette(props: CommandPaletteProps) {
         key: action.key,
         // 2.0.53：按 action.key 分发——此前两个动作同一 run，「去资源中心查找」
         // 永不生效（open-resources 走宿主跳资源入口，其余沿用打开对象）。
+        // 2026-11-21 波8 R166 B4：open-sources/open-mcp-tool/open-mcp-key 走面板内
+        // 深链双轨（目标页不在宿主 openPaletteItem 分发里，见组件头 navigate 注释）。
         run: () => {
+          const isDeepLinkAction = action.key === 'open-sources'
+            || action.key === 'open-mcp-tool'
+            || action.key === 'open-mcp-key';
+          const deepLink = isDeepLinkAction ? paletteDeepLinkUrl(selected) : null;
           if (action.key === 'open-resources' && props.onOpenResources) {
             props.onOpenResources(selected);
+          } else if (deepLink) {
+            // 深链跳转同样沉淀最近使用（与 onOpenItem 分支同权）
+            void recordRecentObject(selected.objectType, selected.objectKey).catch(() => {});
+            postCrossModuleNavToHost(deepLink);
+            navigate(deepLink);
           } else {
             // 二级态打开对象同样记最近使用（empty/input 态已记，唯此分支漏）
             void recordRecentObject(selected.objectType, selected.objectKey).catch(() => {});

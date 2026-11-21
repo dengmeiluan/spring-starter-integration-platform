@@ -162,6 +162,13 @@ export interface McpKeyRecord {
    * 资源面不适用（资源面按 URI 寻址、无 ns 维度）——表单侧要如实标注。
    */
   namespaces?: string[] | null;
+  /**
+   * 按连接粒度的口径覆盖（2026-11-21 波8）：null/空 = 不启用；每条
+   * {match:{productType|environment|connectionId}, fieldAllowlist?, expiresAt?}——
+   * 命中行按「基线 ∩ 条目清单」更窄（只收不放）。条目明细编辑在
+   * features/mcp/scopePolicyView.ts 的 normalizeScopeOverrides。
+   */
+  scopeOverrides?: Array<Record<string, unknown>> | null;
 }
 
 export interface McpCaller {
@@ -323,6 +330,12 @@ export interface McpKeySpecInput {
   fieldAllowlist?: string[];
   /** 命名空间限定（2026-11-21 K7）：null/空/缺省 = 不限制；仅约束连接与配置查询。 */
   namespaces?: string[];
+  /**
+   * 按连接覆盖（2026-11-21 波8）：缺省 = 不改（后端 null 语义）；**空数组 = 清空**
+   * （编辑表单的清空路径，页面按 editingId 显式传——归一函数不带空数组）。
+   * 条目形状与后端 McpKeySpec.scopeOverrides 逐字一致。
+   */
+  scopeOverrides?: Array<{ match: Record<string, string>; fieldAllowlist?: string[]; expiresAt?: string }>;
 }
 
 /** scope-preview 的一条字段裁决：这个字段在该口径+收窄下露不露、为什么。 */
@@ -334,7 +347,9 @@ export interface McpScopeVerdict {
 
 /** `POST /keys/scope-preview` 的响应（2026-11-21 K7，K3 子波2 契约）。 */
 export interface McpScopePreview {
-  /** 收窄前的连接行合成样例字段（detailFields 形态，非真实数据）。 */
+  /** 覆盖条目计数（2026-11-21 波8）：试算面板「本组合带几条覆盖」的读数；0 = 无覆盖。 */
+  scopeOverrideCount?: number;
+  /** 收窄前的连接行合成样例字段（detailFields 形态，非真实连接）。 */
   connectionBefore: Array<{ field: string; value: string }>;
   /** 收窄后的同上——与 before 按 field 名对齐由视图模型做（scopePolicyView）。 */
   connectionAfter: Array<{ field: string; value: string }>;
@@ -491,21 +506,34 @@ export async function scopePreview(body: {
   credentialScope: string;
   fieldAllowlist?: string[];
   namespaces?: string[];
+  scopeOverrides?: Array<{ match: Record<string, string>; fieldAllowlist?: string[]; expiresAt?: string }>;
 }): Promise<McpScopePreview> {
   const data = await request.post<unknown, Partial<McpScopePreview> | null>(`${BASE}/keys/scope-preview`, body, quiet);
   const raw = data ?? {};
-  const asFields = (value: unknown): Array<{ field: string; value: string }> =>
-    Array.isArray(value)
-      ? value
+  const asFields = (value: unknown): Array<{ field: string; value: string }> => {
+    if (Array.isArray(value)) {
+      return value
         .map((item) => {
           const row = item as { field?: unknown; value?: unknown } | null;
           return typeof row?.field === 'string' && typeof row?.value === 'string'
             ? { field: row.field, value: row.value }
             : null;
         })
-        .filter((item): item is { field: string; value: string } => item !== null)
-      : [];
+        .filter((item): item is { field: string; value: string } => item !== null);
+    }
+    // 2026-11-21 波8 实测纠偏：后端 connectionBefore/After 是 view(row) 的**对象形**
+    // （detailFields 键值 Map），不是 [{field,value}] 数组——原数组-only 分支让连接行
+    // 对照恒空（试算面板一直只显示配置片段与裁决表）。对象形展开成行，对照恢复。
+    if (value && typeof value === 'object') {
+      const details = (value as { detailFields?: unknown }).detailFields;
+      if (details && typeof details === 'object' && !Array.isArray(details)) {
+        return Object.entries(details).map(([field, item]) => ({ field, value: String(item) }));
+      }
+    }
+    return [];
+  };
   return {
+    scopeOverrideCount: typeof raw.scopeOverrideCount === 'number' ? raw.scopeOverrideCount : 0,
     connectionBefore: asFields(raw.connectionBefore),
     connectionAfter: asFields(raw.connectionAfter),
     configBefore: typeof raw.configBefore === 'string' ? raw.configBefore : '',

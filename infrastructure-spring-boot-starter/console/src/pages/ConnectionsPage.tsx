@@ -1,5 +1,5 @@
 import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Modal, Popconfirm, Segmented, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Modal, Popconfirm, Segmented, Space, Spin, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
@@ -1481,6 +1481,23 @@ export default function ConnectionsPage() {
   const summary = useMemo(() => summarizeConnections(records), [records]);
   const workbenchSummary = useMemo(() => summarizeConnectionWorkbench(records), [records]);
   const verificationTally = useMemo(() => connectionVerificationTally(records), [records]);
+  /* 2026-11-21 波8 B3（任务11，A3 移交）：失败连接所在环境的去重集合——
+   * ConnectionHealthBand.failedEnvironments 的数据面（点亮「同环境资源检索」
+   * 出线）。口径与 verificationTally.failed 同源：connectivityStatus ∈
+   * AUTH_FAILED/UNREACHABLE 的记录取 environment 去重；无环境的失败行跳过
+   * （「同环境」没有环境上下文就不该出现在带参跳转里——band 组件对空数组
+   * 不渲染动作，宁缺毋滥）。值走连接侧原始值（prd/prod 并存），归一在
+   * buildConnectionToResourceUrl 的 resourceQueryFromConnection 内做。 */
+  const failedEnvironments = useMemo(() => {
+    const environments = new Set<string>();
+    for (const record of records) {
+      if (VERIFICATION_FAILED_CONNECTIVITY_STATUSES.includes(record.connectivityStatus)
+        && record.environment && record.environment.trim()) {
+        environments.add(record.environment.trim());
+      }
+    }
+    return [...environments];
+  }, [records]);
   const verifyPercent = records.length
     ? Math.round((verificationTally.reachable / records.length) * 100)
     : 0;
@@ -2831,8 +2848,11 @@ export default function ConnectionsPage() {
                 仅展示配置键名，不读取或显示对应值；用于判断字段别名和配置结构是否已适配。
               </Typography.Text>
               <Space size={[4, 4]} wrap>
+                {/* R160 视觉分层示范接入：配置键名是机器串，裸 antd Tag 走默认灰底
+                    与周边分层断档——收编跨页原语 .infra-code-chip（mono + bg-code 柔底，
+                    与来源 hex/链接地址同读法），不再各说各话。 */}
                 {selected.observedFieldNames.map((field) => (
-                  <Tag key={field}>{field}</Tag>
+                  <span key={field} className="infra-code-chip">{field}</span>
                 ))}
               </Space>
             </section>
@@ -3139,6 +3159,7 @@ export default function ConnectionsPage() {
               loadFailed={listLoadFailed}
               sourceOk={availableSourceCount}
               sourceTotal={configuredSourceCount}
+              failedEnvironments={failedEnvironments}
               snapshotLabel={snapshotBandLabel}
               snapshotDetail={listLoadedOnce ? connectionSnapshotFreshnessText({
                 lastRefreshText: formatDateTime(lastSuccessfulRefreshAt),

@@ -132,6 +132,17 @@ class InfrastructureResourceLocatorServiceImplTest {
         org.junit.jupiter.api.Assertions.assertEquals(
                 "display_name desc, id desc",
                 InfrastructureResourceLocatorServiceImpl.resourceOrderByOf("displayName", "desc"));
+        // 2026-11-21 波8 B3：member_count 是投影表既有物理列（成员数与实例数不同维）
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "member_count desc nulls last, id desc",
+                InfrastructureResourceLocatorServiceImpl.resourceOrderByOf("memberCount", "desc"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "member_count asc nulls last, id asc",
+                InfrastructureResourceLocatorServiceImpl.resourceOrderByOf("memberCount", "asc"));
+        // structureVariantCount 刻意不在白名单：投影表无该列（扩列需动投影维护链，
+        // 超出本轮刀口）——未知键回退 null 的既有防线顺带钉住它
+        org.junit.jupiter.api.Assertions.assertNull(
+                InfrastructureResourceLocatorServiceImpl.resourceOrderByOf("structureVariantCount", "desc"));
         // 未知键/空键：null=回退既有排序（lenient，同连接侧 orderByOf 语义）
         org.junit.jupiter.api.Assertions.assertNull(
                 InfrastructureResourceLocatorServiceImpl.resourceOrderByOf("id; drop table x", "desc"));
@@ -583,6 +594,81 @@ class InfrastructureResourceLocatorServiceImplTest {
         return captor.getValue();
     }
 
+    // ── 2026-11-21 波8 B3：keyset 分页（cursor 与显式排序互斥）────────────────
+
+    /**
+     * 2.0.13 keyset 分页：cursor 非空且无显式排序（默认字典序）时走
+     * selectPageKeyset（display_name > cursor，恒定 O(1) 深页），不走 offset selectPage。
+     */
+    @Test
+    void searchUsesKeysetWhenCursorPresentAndDefaultOrder() {
+        InfrastructureResourceQuery query = query();
+        query.setPageNum(3);
+        query.setPageSize(5);
+        query.setCursor("orders_2024");
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "orders", null,
+                "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPageKeyset(
+                eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                eq("orders_2024"), eq(5), anyList()))
+                .thenReturn(Collections.singletonList(docOf(row.getResourceKey())));
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+                .thenReturn(7L);
+        when(catalogMapper.selectActivePositionsByIdentities(
+                eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(row));
+
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, BOTH);
+
+        assertEquals(7L, result.getTotal());
+        assertEquals(1, result.getRecords().size());
+        verify(docMapper).selectPageKeyset(eq(InfrastructureCatalogOrigin.REAL),
+                anyString(), eq("orders_2024"), eq(5), eq(AUTHORIZED_SOURCE_KEYS));
+        verify(docMapper, never()).selectPage(any(), anyString(), anyString(),
+                anyInt(), anyInt(), anyList());
+    }
+
+    /** keyset 互斥（二百四十四批 F 语义保持）：显式排序（sortBy）存在时 cursor 失效，
+     *  回落 offset selectPage——keyset 仅支持字典序，排序意图优先于深页优化。 */
+    @Test
+    void searchIgnoresCursorWhenExplicitSortPresent() {
+        InfrastructureResourceQuery query = query();
+        query.setPageNum(3);
+        query.setPageSize(5);
+        query.setCursor("orders_2024");
+        query.setSortBy("instanceCount");
+        query.setSortOrder("desc");
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), anyInt(), anyInt(), anyList()))
+                .thenReturn(Collections.emptyList());
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+                .thenReturn(0L);
+
+        service.search(query, BOTH);
+
+        ArgumentCaptor<String> orderBy = ArgumentCaptor.forClass(String.class);
+        verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                orderBy.capture(), eq(10), eq(5), eq(AUTHORIZED_SOURCE_KEYS));
+        assertEquals("instance_count desc nulls last, id desc", orderBy.getValue());
+        verify(docMapper, never()).selectPageKeyset(
+                any(), anyString(), anyString(), anyInt(), anyList());
+    }
+
     // ── 2026-11-21 波7 K4：sourceIds 过滤真接线（交集下推）────────────────────
 
     @Test
@@ -775,6 +861,59 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
                 identities.capture());
         assertEquals(200, identities.getValue().size());
+    }
+
+    /**
+     * 2026-11-21 波8 B3（聚合准确度观测）：adoption-audit 附带两观测读数——
+     * candidatesUnconfirmed（findIsolatedShardPeers 反向统计的上界口径）+
+     * shardPatternCounts（逻辑组表 GROUP BY shard_pattern，null 归 NONE）。
+     * 授权下推同审计主体（authzSourceKeys IN）。
+     */
+    @Test
+    void adoptionAuditDeliversObservabilityCountsAndDegradesIndividually() {
+        stubAuditScope();
+        when(catalogMapper.selectAdoptionGroups(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201)))
+                .thenReturn(Collections.emptyList());
+        when(scanStateMapper.selectOrphanSuspects(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
+                any(LocalDateTime.class)))
+                .thenReturn(Collections.emptyList());
+        when(catalogMapper.selectUnconfirmedShardCandidates(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(17L);
+        InfrastructureFacetCountVO hash = new InfrastructureFacetCountVO();
+        hash.setFacetValue("HASH");
+        hash.setFacetCount(9L);
+        InfrastructureFacetCountVO none = new InfrastructureFacetCountVO();
+        none.setFacetValue("NONE");
+        none.setFacetCount(40L);
+        when(groupMapper.selectShardPatternCounts(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(Arrays.asList(hash, none));
+
+        InfrastructureAdoptionAuditVO result = service.adoptionAudit(BOTH);
+
+        assertEquals(Long.valueOf(17L), result.getCandidatesUnconfirmed());
+        assertEquals(2, result.getShardPatternCounts().size());
+        assertEquals("HASH", result.getShardPatternCounts().get(0).getShardPattern());
+        assertEquals(9L, result.getShardPatternCounts().get(0).getGroupCount());
+        assertEquals("NONE", result.getShardPatternCounts().get(1).getShardPattern());
+        // 授权下推断言：两观测与审计主体同源 authzSourceKeys
+        verify(catalogMapper).selectUnconfirmedShardCandidates(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS));
+        verify(groupMapper).selectShardPatternCounts(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS));
+
+        // 诚实降级判例：观测查询失败 → 该读数 null，审计主体（组/孤儿清单）不受影响
+        when(catalogMapper.selectUnconfirmedShardCandidates(any(), anyList()))
+                .thenThrow(new RuntimeException("statement timeout"));
+        when(groupMapper.selectShardPatternCounts(any(), anyList()))
+                .thenThrow(new RuntimeException("statement timeout"));
+        InfrastructureAdoptionAuditVO degraded = service.adoptionAudit(BOTH);
+        assertNull(degraded.getCandidatesUnconfirmed(), "观测失败必须 null（非 0 冒充）");
+        assertNull(degraded.getShardPatternCounts());
+        assertTrue(degraded.getAdoptedGroups().isEmpty());
     }
 
     @Test
@@ -1759,6 +1898,10 @@ class InfrastructureResourceLocatorServiceImplTest {
         state.setLastSuccessAt(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
         state.setDurationMillis(20L);
         state.setResourceCount(1);
+        // 2026-11-21 波8 B3：退避到期时间透传（V4 既有 next_attempt_after 列）——
+        // detail 的 scanStates 带出 HTTP 边界，前端据此显示「退避中，预计 N 分钟后」
+        state.setNextAttemptAfter(
+                LocalDateTime.ofInstant(NOW.plusSeconds(600), ZoneOffset.UTC));
         when(catalogMapper.selectByResourceKey(
                 InfrastructureCatalogOrigin.REAL, row.getResourceKey())).thenReturn(row);
         when(policy.allowedCatalogScope(eq(VIEW),
@@ -1785,6 +1928,9 @@ class InfrastructureResourceLocatorServiceImplTest {
         assertEquals("nacos-a", detail.getLocations().get(0).getRegistrationAlias());
         assertEquals("uat · nacos-a · mysql.yml",
                 detail.getScanStates().get(0).getSourceDisplayName());
+        // 波8 B3：nextAttemptAt 透传断言（库内 LocalDateTime 按 UTC 换算 Instant）
+        assertEquals(NOW.plusSeconds(600),
+                detail.getScanStates().get(0).getNextAttemptAt());
         verify(policy).requireProductionLocation(
                 row, InfrastructureCatalogAction.DETAIL, VIEW);
         verifyNoInteractions(providerRegistry, scannerRegistry, coordinator,

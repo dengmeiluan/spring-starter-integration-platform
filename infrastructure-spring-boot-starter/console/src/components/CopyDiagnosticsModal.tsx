@@ -19,6 +19,28 @@ interface ProbeStep {
   tone?: 'ok' | 'bad' | 'info';
 }
 
+/**
+ * 诊断步骤键值行（R160 视觉分层，P0 tone 丢弃修复）：此前 label:value 纯文本塞
+ * pre，ProbeStep.tone 采集后被丢弃——八步插桩里「哪步失败」全靠逐字读值猜。
+ * 改为键值两段渲染：键=secondary 档、值=500 字重，tone 分色（ok=success /
+ * bad=error / info·缺省=中性，色由 polish.css .infra-copy-diag-line[data-tone]
+ * 单源定义）。行文本仍是 `${label}: ${value}` + 显式 \n 文本节点——原生选中
+ * 复制的产物与原纯文本逐字一致（导出全文纯文本能力不变，取证人无感）。
+ */
+function ProbeStepLines({ steps }: { steps: readonly ProbeStep[] }) {
+  return (
+    <pre className="infra-copy-diag-report" aria-label="复制诊断步骤">
+      {steps.map((step, index) => (
+        <span key={`${step.label}-${index}`} className="infra-copy-diag-line" data-tone={step.tone ?? 'info'}>
+          <span className="infra-copy-diag-key">{step.label}: </span>
+          <span className="infra-copy-diag-val">{step.value}</span>
+          {'\n'}
+        </span>
+      ))}
+    </pre>
+  );
+}
+
 /* R117 尾批：三档宽度（S=560 即原固定宽）。宽度档常量/解析已抽 copyDiagSize.ts。 */
 const COPY_DIAG_SIZE_KEY = 'infra.app.copyDiagModal.size.v1';
 
@@ -112,10 +134,6 @@ export default function CopyDiagnosticsModal({ open, onClose }: { open: boolean;
     }
   };
 
-  const reportText = [...envSteps, ...runSteps]
-    .map((s) => `${s.label}: ${s.value}`)
-    .join('\n');
-
   return (
     <Modal
       open={open}
@@ -156,13 +174,14 @@ export default function CopyDiagnosticsModal({ open, onClose }: { open: boolean;
       <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
         环境信息
       </Typography.Paragraph>
-      <pre className="infra-copy-diag-report">{envSteps.map((s) => `${s.label}: ${s.value}`).join('\n')}</pre>
+      <ProbeStepLines steps={envSteps} />
       {runSteps.length ? (
         <>
           <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
             插桩复制逐步状态
           </Typography.Paragraph>
-          <pre className="infra-copy-diag-report">{reportText}</pre>
+          {/* 与原 reportText 同口径：环境信息 + 插桩步骤全文回显（截图取证一屏全量） */}
+          <ProbeStepLines steps={[...envSteps, ...runSteps]} />
         </>
       ) : null}
     </Modal>

@@ -162,7 +162,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto; /* K12 列宽默认值声明点（var() 守卫要求）；inline 拖拽值同元素更高会盖过，须与轨道回退、CC_COL_DEFAULT_WIDTHS 同步 */ --cc-col-w-2: 160px; --cc-col-w-3: 176px; --cc-col-w-4: 84px;
+  overflow-y: auto; /* K12 列宽默认值声明点（var() 守卫要求）；inline 拖拽值同元素更高会盖过，须与轨道回退、CC_COL_DEFAULT_WIDTHS 同步 */ --cc-col-w-2: 160px; --cc-col-w-3: 176px; --cc-col-w-4: 84px; --cc-col-w-5: 150px;
 }
 
 /* 扁平语言 v2（2026-11-17）：上一版这里写着「极细分隔线，不用斑马纹——读起来像
@@ -179,7 +179,8 @@
    auto / space-between：那会让列头四轨与行错位，推翻上面的定轨判例。 */
 .config-center-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 176px);
+  /* 2026-11-21 写侧闭环：第四轨=最近变更（RelativeTime + md5 短码，数据面没给时空缺） */
+  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 176px) var(--cc-col-w-5, 150px);
   align-items: center;
   gap: 12px;
   padding: 8px 10px;
@@ -213,7 +214,7 @@
   z-index: 1;
   background: var(--qh-panel-bg);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 176px) var(--cc-col-w-4, 84px);
+  grid-template-columns: minmax(0, 1fr) var(--cc-col-w-2, 160px) var(--cc-col-w-3, 176px) var(--cc-col-w-5, 150px) var(--cc-col-w-4, 84px);
   gap: 12px;
   padding: 2px 10px 6px;
   /* 视觉审计（2026-11-19 实拍）：无下缘时列头与首行之间只有空白，"列头感"弱。

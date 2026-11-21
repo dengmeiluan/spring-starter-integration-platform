@@ -6,10 +6,14 @@ import { stripComments } from './helpers/sourceText.ts';
 import {
   SCOPE_FIELD_GROUPS,
   SCOPE_FIELD_ORDER,
+  SCOPE_PRESETS,
   buildScopePreviewModel,
+  matchScopePreset,
   normalizeFieldSelection,
   normalizeNamespaces,
+  normalizeScopeOverrides,
   scopeNarrowingSummary,
+  scopeOverridesForSubmit,
   scopePayloadForSubmit,
   type ScopePreviewInput,
 } from '../src/features/mcp/scopePolicyView.ts';
@@ -143,6 +147,125 @@ test('回显摘要：无收窄不渲染（空数组），有则压成人读行',
   // 只有 ns 没有 field 的组合也成立（单维收窄）
   assert.deepEqual(scopeNarrowingSummary([], ['qa']), [
     '命名空间限定 1 个（qa）——仅约束连接与配置查询',
+  ]);
+});
+
+/* ───────────── 波8 B1：预设档位 + 按连接覆盖（2026-11-21） ───────────── */
+
+test('预设档位：四档映射钉死——坐标 16 键 / 坐标∪账号 21 键 / 全量不限制 / meta 零清单', () => {
+  const byKey = Object.fromEntries(SCOPE_PRESETS.map((preset) => [preset.key, preset]));
+  const coordinates = SCOPE_FIELD_GROUPS[0].fields.map((item) => item.field);
+  const accounts = SCOPE_FIELD_GROUPS[1].fields.map((item) => item.field);
+  // 「仅连接串」= full + 坐标族 16 键（用户原话第一诉求：连到哪可见，用谁连不可见）
+  assert.equal(byKey['conn-only'].credentialScope, 'full');
+  assert.deepEqual(byKey['conn-only'].fieldAllowlist, coordinates);
+  assert.equal(byKey['conn-only'].fieldAllowlist.length, 16, '坐标族应是 16 键（目录分组是唯一真相）');
+  // 「连接串+账号」= full + 坐标∪账号 21 键（用户原话：最多查到连接串/账号）
+  assert.equal(byKey['conn-account'].credentialScope, 'full');
+  assert.deepEqual(byKey['conn-account'].fieldAllowlist, [...coordinates, ...accounts]);
+  assert.equal(byKey['conn-account'].fieldAllowlist.length, 21);
+  // 「全量」= full + 不限制（null，不是空数组——空数组在勾选集语义里等价，预设用 null 明示）
+  assert.equal(byKey.full.credentialScope, 'full');
+  assert.equal(byKey.full.fieldAllowlist, null);
+  // 「完全脱敏」= meta + 零清单（语义约束：非 full 档 fieldVisible 恒 false，
+  // allowlist 只能在 full 档内收窄——「meta+挑字段」是自相矛盾组合，预设不提供）
+  assert.equal(byKey.meta.credentialScope, 'meta');
+  assert.equal(byKey.meta.fieldAllowlist, null);
+  // 密码/secret 永不在任何预设清单里（红线：任何口径不透密码）
+  for (const preset of SCOPE_PRESETS) {
+    for (const banned of ['password', 'passwd', 'secretKey', 'token']) {
+      assert.ok(
+        !(preset.fieldAllowlist ?? []).includes(banned),
+        `预设 ${preset.key} 混入了敏感字段 ${banned}`,
+      );
+    }
+  }
+});
+
+test('预设激活判定：集合相等即命中（手工勾到同集合也亮）、自定义组合不亮', () => {
+  const connOnly = SCOPE_PRESETS.find((preset) => preset.key === 'conn-only')!;
+  const connAccount = SCOPE_PRESETS.find((preset) => preset.key === 'conn-account')!;
+  // 顺序无关：乱序勾选集与预设清单集合相等即命中（预设是快捷方式不是专属态）
+  assert.equal(matchScopePreset('full', [...connOnly.fieldAllowlist!].reverse()), 'conn-only');
+  assert.equal(matchScopePreset('full', connAccount.fieldAllowlist!), 'conn-account');
+  // full + 空 = 全量预设；meta = 完全脱敏预设
+  assert.equal(matchScopePreset('full', []), 'full');
+  assert.equal(matchScopePreset('meta', []), 'meta');
+  // 自定义组合（子集/超集/口径不匹配）如实不亮——「不亮」本身就是信息（自定义）
+  assert.equal(matchScopePreset('full', ['url']), null, '只勾 url 不是任何预设');
+  assert.equal(matchScopePreset('full', [...connAccount.fieldAllowlist!, 'credentialMode']), null);
+  assert.equal(matchScopePreset('endpoint', connOnly.fieldAllowlist!), null, 'endpoint 档不在预设词汇表');
+  assert.equal(matchScopePreset('full', null as unknown as string[]), 'full');
+});
+
+test('覆盖条目归一：wire 形收编为编辑器形状、match 全缺丢弃、脏值容错', () => {
+  // 合法 wire 形：match 单键 + 清单 + 到期 → trim 收编、清单走目录白名单
+  assert.deepEqual(
+    normalizeScopeOverrides([
+      { match: { productType: ' MYSQL ' }, fieldAllowlist: ['url', 'not-a-field', 'url'], expiresAt: ' 2026-12-01T00:00:00Z ' },
+      { match: { environment: 'prod' }, fieldAllowlist: ['username'] },
+      { match: { connectionId: 'c-1' } },
+    ]),
+    [
+      { matchKey: 'productType', matchValue: 'MYSQL', fieldAllowlist: ['url'], expiresAt: '2026-12-01T00:00:00Z' },
+      { matchKey: 'environment', matchValue: 'prod', fieldAllowlist: ['username'], expiresAt: '' },
+      { matchKey: 'connectionId', matchValue: 'c-1', fieldAllowlist: [], expiresAt: '' },
+    ],
+  );
+  // match 全缺（永真覆盖形状）/ 空白值 / 非 match 值：条目丢弃（后端已 400，前端防御不放大）
+  assert.deepEqual(
+    normalizeScopeOverrides([
+      { fieldAllowlist: ['url'] },
+      { match: { productType: '   ' }, fieldAllowlist: ['url'] },
+      { match: { productType: 42 }, fieldAllowlist: ['url'] },
+      null,
+      'garbage',
+    ]),
+    [],
+  );
+  // 多键 match 收编为按序首个命中键（productType 优先于 environment/connectionId）
+  assert.equal(
+    normalizeScopeOverrides([{ match: { environment: 'prod', productType: 'MYSQL' } }])[0].matchKey,
+    'productType',
+  );
+  // 空输入（旧 key 无此字段）与后端 null 回显都归空
+  assert.deepEqual(normalizeScopeOverrides(null), []);
+  assert.deepEqual(normalizeScopeOverrides([]), []);
+});
+
+test('覆盖条目提交载荷：有效条目才带、清单空不带 fieldAllowlist、到期空不带 expiresAt', () => {
+  // match 值空白的条目是「编辑中」状态，不进载荷（后端会 400，前端先拦）
+  assert.deepEqual(
+    scopeOverridesForSubmit([
+      { matchKey: 'productType', matchValue: ' MYSQL ', fieldAllowlist: ['url', 'host'], expiresAt: '2026-12-01T00:00:00Z' },
+      { matchKey: 'environment', matchValue: '', fieldAllowlist: ['url'], expiresAt: '' },
+      { matchKey: 'connectionId', matchValue: 'c-1', fieldAllowlist: [], expiresAt: '' },
+    ]),
+    {
+      scopeOverrides: [
+        { match: { productType: 'MYSQL' }, fieldAllowlist: ['url', 'host'], expiresAt: '2026-12-01T00:00:00Z' },
+        // match-only 条目：清单空不带 fieldAllowlist 键（与后端「无清单=不收窄」语义一致）
+        { match: { connectionId: 'c-1' } },
+      ],
+    },
+  );
+  // 全空 = 不带 scopeOverrides 键（编辑保存的显式清空由页面按 editingId 传空数组）
+  assert.deepEqual(scopeOverridesForSubmit([]), {});
+  assert.deepEqual(
+    scopeOverridesForSubmit([{ matchKey: 'productType', matchValue: '  ', fieldAllowlist: [], expiresAt: '' }]),
+    {},
+  );
+});
+
+test('回显摘要第三维：按连接覆盖计数行（波8）', () => {
+  // 计数 0 / undefined 不渲染（默认态不挂牌，判例同口径徽标）
+  assert.deepEqual(scopeNarrowingSummary(['url'], [], 0), ['字段级收窄 1 项（url）']);
+  assert.deepEqual(scopeNarrowingSummary(null, null, undefined), []);
+  // 有覆盖追加一行：报计数与只收不放语义（明细在签发表单，摘要不展开）
+  assert.deepEqual(scopeNarrowingSummary(['url'], ['prod'], 3), [
+    '字段级收窄 1 项（url）',
+    '命名空间限定 1 个（prod）——仅约束连接与配置查询',
+    '按连接覆盖 3 条（命中行再收窄，只收不放）',
   ]);
 });
 

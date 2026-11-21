@@ -321,7 +321,17 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * 列宽手柄 .cc-col-handle 几何 1 行（毛+1/净+1，抵扣核查：deadStyleSelectors 全绿
  * 无真冗余可删）= 8454 触顶。沿用 2026-11-20 P1-1 判例：余量被吃光时基线一次
  * 到位，此后仍只许「实测超线 → 删死样式或随评审上调」，不得动 headroom 吸收。 */
-const STYLE_LINE_BASELINE = 8454;
+/* **2026-11-21 波8 裁决：8454 → 8554（实测值一次到位，headroom 恢复完整 40）。**
+ * 构成（git numstat 毛/净对）：本工蚁 A2（R160 视觉分层）polish.css +59/−0——
+ *   ① 类型色卡档 .infra-type-tag[data-tone] 五档（27 行，对标 ES .mft-type 范式，
+ *      档位单源=typeTone.ts，色值单源=--infra-type-* token，契约见 visualToneA2）；
+ *   ② tabular-nums 全局基线一条（对标 ES theme.css 的 .num/.pill/.chip 收敛）；
+ *   ③ 裸 mark 全站兜底（--qh-mark-* token 对，组件级规则由归属域后续退役）；
+ *   ④ 复制诊断键值行分色 .infra-copy-diag-line[data-tone]（P0 tone 丢弃修复）。
+ * 并行会话同期净 +41（connections.css +5/−1 / platform-links.css +40/−3，非本
+ * 工蚁域、无法代拆——总量口径一起算，三刀批次同先例）= 8554 触顶。沿用 P1-1
+ * 判例：余量被吃光时基线一次到位，不得动 headroom 吸收。deadStyleSelectors 0。 */
+const STYLE_LINE_BASELINE = 8554;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

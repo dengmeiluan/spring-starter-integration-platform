@@ -35,9 +35,13 @@ test('W16-1：xns 行点击链补 setXnsMode(false)——病根是主列表 hidd
 // ── ② 配置行右键菜单 ───────────────────────────────────────────────────────
 // 2026-11-21 K2F 五→七项：+「编辑内容」（写路径入口，infra:config:write 权限门）
 // +「用 MCP 查询」（连接中心右键 open-mcp 项同款跳转形态）。原五项锁原样保留。
-test('W16-2：配置行右键菜单七项（编辑内容 / 复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索 / 用 MCP 查询）', () => {
-  // 七项 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足）
-  for (const label of ['编辑内容', '复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID', '在资源中心检索此 Data ID', '用 MCP 查询']) {
+// 同日写侧闭环 七→八项：+「全环境查此 Data ID」（单条多环境总览）；「编辑内容」
+// 升级为 JSX label——public 命名空间红线置灰（disabled + tooltip「严格禁止写入」，
+// 服务端 PUBLIC_WRITE_FORBIDDEN 无条件拒，入口先亮后拒只会让人白改一稿）。
+test('W16-2：配置行右键菜单八项（编辑内容[public 置灰] / 复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索 / 全环境查此 / 用 MCP 查询）', () => {
+  // 七个纯文本 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足；
+  // 「编辑内容」是 JSX label 单独锁，不进这个循环）
+  for (const label of ['复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID', '在资源中心检索此 Data ID', '全环境查此 Data ID', '用 MCP 查询']) {
     assert.equal(
       (page.match(new RegExp(`label: '${label}'`, 'g')) ?? []).length,
       1,
@@ -47,7 +51,7 @@ test('W16-2：配置行右键菜单七项（编辑内容 / 复制 dataId / 三�
   // 菜单锚：主列表行（copy-dataid 项），触发方式与处理链必须在同一菜单块里
   const at = page.indexOf(`{ key: 'copy-dataid', label: '复制 Data ID' },`);
   assert.ok(at > 0, '找不到配置行右键菜单块');
-  const slice = page.slice(at - 800, at + 2600);
+  const slice = page.slice(at - 1400, at + 3000);
   assert.match(slice, /trigger=\{\['contextMenu'\]\}/, '行右键没有用 contextMenu 触发（左栏范式）');
   // 三段坐标走 configHitPath（与内容抽屉「复制路径」同一语言，空 ns 兜底空串）
   assert.match(slice, /configHitPath\(\{\s*namespaceId: activeNamespaceId \?\? '',/, '坐标拼装没有走 configHitPath（同一语言）');
@@ -68,21 +72,39 @@ test('W16-2：配置行右键菜单七项（编辑内容 / 复制 dataId / 三�
     /goResourceLocatorFromConfigCenter\(entry\.dataId, navigateConsoleRoute\)/,
     '「在资源中心检索此 Data ID」没有走 goResourceLocatorFromConfigCenter 统一出口',
   );
-  // K2F 新增两项的接线锁：
+  // K2F+写侧闭环 新增三项的接线锁：
   // ①「编辑内容」必须被 infra:config:write 权限门包住（无权限不渲染该项——
-  //    PermissionButton「无权限返回 null」同语义），且打开动线进 openEditConfig
+  //    PermissionButton「无权限返回 null」同语义），public ns 置灰（用户红线：
+  //    服务端无条件拒写，入口先亮后拒只会让人白改一稿），打开动线进 openEditConfig
   assert.match(
     slice,
-    /\.\.\.\(canWriteConfig \? \[\{ key: 'edit-content', label: '编辑内容' \}\] : \[\]\)/,
-    '「编辑内容」没有挂在 canWriteConfig 权限门内（无权限必须不渲染该项）',
+    /\.\.\.\(canWriteConfig \? \[\{\s*key: 'edit-content',\s*label: <span title=\{activeNamespaceIsPublic \? 'public 命名空间严格禁止写入/,
+    '「编辑内容」没有挂在 canWriteConfig 权限门内（或丢了 public 红线 tooltip）',
   );
+  assert.match(slice, /disabled: activeNamespaceIsPublic,/, '「编辑内容」在 public 命名空间没有置灰（红线：编辑入口必须禁）');
   assert.match(page, /state\.permissions\.includes\('infra:config:write'\)/, '写权限判据不是 permissions.includes(infra:config:write)');
   assert.match(slice, /openEditConfig\(entry\)/, '「编辑内容」没有接 openEditConfig 打开动线');
-  // ②「用 MCP 查询」跳 /mcp?mcp-tool=infra_config_center（连接中心 open-mcp 项同款形态）
+  // ②「全环境查此 Data ID」（写侧闭环·单条多环境总览）：坐标进 envOverviewTarget
   assert.match(
     slice,
-    /navigateConsoleRoute\('\/mcp\?mcp-tool=infra_config_center'\)/,
-    '「用 MCP 查询」没有跳 /mcp?mcp-tool=infra_config_center',
+    /key === 'env-overview'\) \{\s*setEnvOverviewTarget\(\{ group: entry\.group, dataId: entry\.dataId \}\);\s*setEnvOverviewOpen\(true\);/,
+    '「全环境查此 Data ID」没有接 setEnvOverviewTarget/setEnvOverviewOpen 打开动线',
+  );
+  assert.match(page, /<ConfigEnvOverviewDrawer/, '缺 ConfigEnvOverviewDrawer 挂载（菜单项是死接线）');
+  // ③「用 MCP 查询」（2026-11-21 R161 收口·R164 移交件升级）：跳转 URL 由裸拼
+  // '/mcp?mcp-tool=infra_config_center' 升级为 buildMcpQueryUrl('infra_config_center',
+  // {dataId}) 预填深链（连接中心 open-mcp 项同款形态）；且必须走 postMessage 双轨
+  // （postCrossModuleNavToHost）+ navigate 兜底——IAB 嵌入下 iframe shim 跳转 query
+  // 会丢，只走 navigate 预填参数就白带。
+  assert.match(
+    slice,
+    /const mcpUrl = buildMcpQueryUrl\('infra_config_center', \{ dataId: entry\.dataId \}\);/,
+    '「用 MCP 查询」没有走 buildMcpQueryUrl 预填 dataId（勿私拼 URL）',
+  );
+  assert.match(
+    slice,
+    /postCrossModuleNavToHost\(mcpUrl\);\s*navigateConsoleRoute\(mcpUrl\);/,
+    '「用 MCP 查询」缺 postMessage 双轨（IAB 嵌入下 query 会丢，预填白带）',
   );
   // 写路径抽屉挂载锁：编辑抽屉必须被挂载且发布成功回调刷新列表（否则菜单项是死接线）
   assert.match(page, /<ConfigEditDrawer/, '缺 ConfigEditDrawer 挂载');

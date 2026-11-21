@@ -219,6 +219,8 @@ public class McpKeyService {
         // 非法字段（未知键/密码类）必须 400 而不是静默落库成「部分生效」。
         List<String> fieldAllowlist = requireFieldAllowlist(request.getFieldAllowlist());
         List<String> namespaces = requireNamespaces(request.getNamespaces());
+        // 2026-11-21 波8：按连接粒度覆盖，同判例——校验先于配额/落库（非法形状当场 400）
+        List<Map<String, Object>> scopeOverrides = requireScopeOverrides(request.getScopeOverrides());
 
         int rpm = request.getRequestsPerMinute() == null
                 ? Math.min(60, targetRole.getRequestsPerMinute())
@@ -250,6 +252,7 @@ public class McpKeyService {
         record.setCredentialScope(credentialScope.wireName());
         record.setFieldAllowlist(fieldAllowlist);
         record.setNamespaces(namespaces);
+        record.setScopeOverrides(scopeOverrides);
         record.setRequestsPerMinute(rpm);
         record.setDailyQuota(daily);
         record.setMonthlyQuota(monthly);
@@ -260,7 +263,8 @@ public class McpKeyService {
         // 先记账再落库：签发本身也要在 auditLog 里留下「谁发的」，一次写入写完
         // 2026-11-20 G4：create 条目带签出档——「什么时候发了一把什么口径的 key」是追问的起点
         appendAudit(record, "create", caller, now,
-                policySnapshot(credentialScope.wireName(), fieldAllowlist, namespaces));
+                policySnapshot(credentialScope.wireName(), fieldAllowlist, namespaces,
+                        scopeOverrides == null ? 0 : scopeOverrides.size()));
         store.create(record);
         audit(caller, "key.create", true, "id=" + record.getId() + " owner=" + owner);
         return new Issued(record, secret);
@@ -283,6 +287,9 @@ public class McpKeyService {
                 ? null : new ArrayList<String>(record.getFieldAllowlist());
         List<String> namespacesBefore = record.getNamespaces() == null
                 ? null : new ArrayList<String>(record.getNamespaces());
+        // 覆盖条目改前值同判例（快照先取；计数进 update 条目的「改前->改后」）
+        int overridesBefore = record.getScopeOverrides() == null
+                ? 0 : record.getScopeOverrides().size();
 
         McpKeyRole role = McpKeyRole.parse(record.getRole());
         if (role == null) {
@@ -310,6 +317,10 @@ public class McpKeyService {
         if (request.getNamespaces() != null) {
             record.setNamespaces(requireNamespaces(request.getNamespaces()));
         }
+        // 2026-11-21 波8：覆盖条目同款「null = 不改」；传空清单 = 清空（回到无覆盖基线）
+        if (request.getScopeOverrides() != null) {
+            record.setScopeOverrides(requireScopeOverrides(request.getScopeOverrides()));
+        }
         if (request.getRequestsPerMinute() != null) {
             record.setRequestsPerMinute((int) clampQuota("requestsPerMinute",
                     request.getRequestsPerMinute().longValue(), role.getRequestsPerMinute(), role));
@@ -327,9 +338,10 @@ public class McpKeyService {
         }
 
         appendAudit(record, "update", caller, now,
-                policySnapshot(scopeBefore, fieldsBefore, namespacesBefore) + "->"
+                policySnapshot(scopeBefore, fieldsBefore, namespacesBefore, overridesBefore) + "->"
                         + policySnapshot(McpCredentialScope.ofStored(record.getCredentialScope()).wireName(),
-                        record.getFieldAllowlist(), record.getNamespaces()));
+                        record.getFieldAllowlist(), record.getNamespaces(),
+                        record.getScopeOverrides() == null ? 0 : record.getScopeOverrides().size()));
         store.update(record);
         audit(caller, "key.update", true, "id=" + record.getId());
         return record;
@@ -354,7 +366,9 @@ public class McpKeyService {
         // 2026-11-20 G4：rotate 明记「口径保留」——轮换换凭据不换边界，留档要说得出来
         appendAudit(record, "rotate", caller, now,
                 policySnapshot(McpCredentialScope.ofStored(record.getCredentialScope()).wireName(),
-                        record.getFieldAllowlist(), record.getNamespaces()) + "(轮换保留)");
+                        record.getFieldAllowlist(), record.getNamespaces(),
+                        record.getScopeOverrides() == null ? 0 : record.getScopeOverrides().size())
+                        + "(轮换保留)");
         store.update(record);
         audit(caller, "key.rotate", true, "id=" + record.getId());
         return new Issued(record, secret);
@@ -394,7 +408,9 @@ public class McpKeyService {
         McpCredentialScope scope = requireCredentialScope(request.getCredentialScope());
         List<String> fieldAllowlist = requireFieldAllowlist(request.getFieldAllowlist());
         List<String> namespaces = requireNamespaces(request.getNamespaces());
-        return McpKeyScopePreview.simulate(scope, fieldAllowlist, namespaces);
+        // 覆盖条目同判例：试算与签发共用同一组校验（否则「试算通过、签发被拒」互相打脸）
+        List<Map<String, Object>> scopeOverrides = requireScopeOverrides(request.getScopeOverrides());
+        return McpKeyScopePreview.simulate(scope, fieldAllowlist, namespaces, scopeOverrides);
     }
 
     // ───────────────────────── 读面 ─────────────────────────
@@ -1165,12 +1181,14 @@ public class McpKeyService {
     }
 
     /**
-     * 审计快照串（2026-11-21）：「档位 [+ fields=[..]] [+ ns=[..]]」——仍是
-     * 一个扁平字符串（不新造容器，判例同 credentialScope 快照）；未设置的字段
-     * 不拼进去，既有条目（如 {@code full->meta}）形态零变化。
+     * 审计快照串（2026-11-21）：「档位 [+ fields=[..]] [+ ns=[..]] [+ overrides=N]」
+     * ——仍是一个扁平字符串（不新造容器，判例同 credentialScope 快照）；未设置的字段
+     * 不拼进去，既有条目（如 {@code full->meta}）形态零变化。覆盖条目只记**计数**
+     * 不展开（条目内容多且带 match 坐标，展开会把快照串胀成账本；台账/检查器看全量）。
      */
     private static String policySnapshot(String scopeWireName,
-                                         List<String> fieldAllowlist, List<String> namespaces) {
+                                         List<String> fieldAllowlist, List<String> namespaces,
+                                         int scopeOverrideCount) {
         StringBuilder snapshot = new StringBuilder(scopeWireName);
         if (fieldAllowlist != null && !fieldAllowlist.isEmpty()) {
             snapshot.append(" fields=").append(fieldAllowlist);
@@ -1178,7 +1196,105 @@ public class McpKeyService {
         if (namespaces != null && !namespaces.isEmpty()) {
             snapshot.append(" ns=").append(namespaces);
         }
+        if (scopeOverrideCount > 0) {
+            snapshot.append(" overrides=").append(scopeOverrideCount);
+        }
         return snapshot.toString();
+    }
+
+    /**
+     * 覆盖条目严格校验（2026-11-21 波8）：null = 不启用（落 null）；每条必须是
+     * {@code match:{productType|environment|connectionId 至少其一}} 的对象——
+     * 三键全缺的条目是「永真覆盖」（命中一切行），静默落库等于给全部连接偷偷收窄，
+     * 当场 400。条目 fieldAllowlist 走基线同一套拒绝链（未知字段 400、
+     * <b>密码类 400——红线：密码任何口径/覆盖都不可见</b>）；expiresAt 给了就必须是
+     * ISO-8601（Instant.parse 词汇），拼错 400（打错时间戳的「临时口径」会永不过期
+     * 或立即失效，静默容忍比拒绝危险）。
+     *
+     * @return 归一后的条目副本（match 键 trim、清单去重序稳、空 match 值剔除）；
+     *         归一后为空 → null（不启用）
+     */
+    private static List<Map<String, Object>> requireScopeOverrides(List<Map<String, Object>> requested) {
+        if (requested == null) {
+            return null;
+        }
+        List<Map<String, Object>> normalized = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> entry : requested) {
+            if (entry == null) {
+                continue;
+            }
+            Map<String, String> matchIn = entry.get("match") instanceof Map
+                    ? asStringMap(entry.get("match")) : null;
+            Map<String, String> match = new LinkedHashMap<String, String>();
+            for (String key : new String[] {"productType", "environment", "connectionId"}) {
+                String value = matchIn == null ? null : matchIn.get(key);
+                if (value != null && value.trim().isEmpty()) {
+                    throw McpKeyException.invalidRequest("scopeOverrides.match." + key
+                            + " 是空白串：match 值必须是非空白（或整个键不给）");
+                }
+                if (value != null) {
+                    match.put(key, value.trim());
+                }
+            }
+            if (match.isEmpty()) {
+                throw McpKeyException.invalidRequest("scopeOverrides 条目缺 match：至少给 "
+                        + "productType / environment / connectionId 之一（三键全缺 = 永真覆盖，"
+                        + "等于给全部连接偷偷收窄，必须显式圈定命中范围）");
+            }
+            Object rawAllowlist = entry.get("fieldAllowlist");
+            if (rawAllowlist != null && !(rawAllowlist instanceof List)) {
+                throw McpKeyException.invalidRequest("scopeOverrides.fieldAllowlist 必须是字符串数组"
+                        + "（与顶层 fieldAllowlist 同一词汇表，合法字段是 "
+                        + McpKeyFieldCatalog.describeAllFields() + "）");
+            }
+            List<String> allowlist = rawAllowlist == null
+                    ? null : requireFieldAllowlist(asStringList(rawAllowlist));
+            Object rawExpiresAt = entry.get("expiresAt");
+            if (rawExpiresAt != null && !(rawExpiresAt instanceof String)) {
+                throw McpKeyException.invalidRequest("scopeOverrides.expiresAt 必须是 ISO-8601 字符串"
+                        + "（如 2026-12-01T00:00:00Z），实际类型 " + rawExpiresAt.getClass().getSimpleName());
+            }
+            if (rawExpiresAt != null) {
+                try {
+                    java.time.Instant.parse((String) rawExpiresAt);
+                } catch (java.time.format.DateTimeParseException ex) {
+                    throw McpKeyException.invalidRequest("scopeOverrides.expiresAt=\""
+                            + rawExpiresAt + "\" 无法解析：请用 ISO-8601（如 2026-12-01T00:00:00Z）");
+                }
+            }
+            Map<String, Object> clean = new LinkedHashMap<String, Object>();
+            clean.put("match", new LinkedHashMap<String, String>(match));
+            if (allowlist != null) {
+                clean.put("fieldAllowlist", allowlist);
+            }
+            if (rawExpiresAt != null) {
+                clean.put("expiresAt", rawExpiresAt);
+            }
+            normalized.add(clean);
+        }
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    /** 自由 Map → 字符串值 Map（非字符串值转 String；键保序）。 */
+    private static Map<String, String> asStringMap(Object value) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                out.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+            }
+        }
+        return out;
+    }
+
+    /** 自由 List → 字符串 List（非字符串值转 String，null 剔除；requireFieldAllowlist 再判合法性）。 */
+    private static List<String> asStringList(Object value) {
+        List<String> out = new ArrayList<String>();
+        for (Object item : (List<?>) value) {
+            if (item != null) {
+                out.add(String.valueOf(item));
+            }
+        }
+        return out;
     }
 
     /** 权限串：只收 infra:*，且（非 manage-all 时）不得超出签发人自己拥有的集合。 */

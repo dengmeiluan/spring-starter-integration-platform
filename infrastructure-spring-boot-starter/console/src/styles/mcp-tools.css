@@ -201,6 +201,10 @@
 .mcp-link-button { border: 0; background: transparent; padding: 0 2px; font: inherit; font-size: var(--infra-font-size-tag); color: var(--qh-primary); cursor: pointer; }
 .mcp-link-button:hover { color: var(--qh-text); transition: color var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-link-button.is-danger { color: var(--qh-error); }
+/* 2026-11-21 波8 任务2：口径预设钮的激活态——命中当前组合的那枚加粗+主色加深。
+   只动字重与明度（不动底色/边框）：预设钮一排四枚，激活态是「回显」不是「选中开关」，
+   底色块会把快捷方式读成第四种独立档位。 */
+.mcp-link-button.is-active { color: var(--qh-text); font-weight: 600; }
 .mcp-actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .mcp-actions-end { margin-left: auto; }
 
@@ -209,6 +213,24 @@
 .mcp-table-row > [role='cell'], .mcp-table-row > [role='columnheader'] { min-width: 0; overflow-wrap: anywhere; }
 .mcp-table-row { display: grid; gap: 10px; align-items: start; padding: 8px; font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); min-width: 0; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr); }
 .mcp-table-row-3 { grid-template-columns: minmax(120px, 1fr) minmax(80px, auto) minmax(120px, auto); }
+/* 2026-11-21 波8 M1：02 工具详情两张三列表（动作策略/参数定义）列宽经变量下发
+   （--mcp-actions-col-1..3 / --mcp-params-col-1..3，默认 = 原 minmax 最小宽），
+   形态同刀2 审计列——拖拽改的是各列的最小保证宽，auto/fr 上限保留。
+   默认值声明在表容器（同 .mcp-table-audit 判例：行类上的自身声明会压过 JSX
+   从容器下发的继承值，拖拽不生效）。表头柄复用 .mcp-audit-col-handle（绝对定位
+   需要定位锚，两条选择器把 columnheader 补 relative——同 .mcp-audit-grid 的裁决）。 */
+.mcp-table-actions {
+  --mcp-actions-col-1: 120px; --mcp-actions-col-2: 80px; --mcp-actions-col-3: 120px;
+  overflow-x: auto;
+}
+.mcp-table-actions .mcp-table-row-3 { grid-template-columns: minmax(var(--mcp-actions-col-1), 1fr) minmax(var(--mcp-actions-col-2), auto) minmax(var(--mcp-actions-col-3), auto); }
+.mcp-table-params {
+  --mcp-params-col-1: 120px; --mcp-params-col-2: 80px; --mcp-params-col-3: 120px;
+  overflow-x: auto;
+}
+.mcp-table-params .mcp-table-row-3 { grid-template-columns: minmax(var(--mcp-params-col-1), 1fr) minmax(var(--mcp-params-col-2), auto) minmax(var(--mcp-params-col-3), auto); }
+.mcp-table-actions .mcp-table-row-3.is-head > [role='columnheader'],
+.mcp-table-params .mcp-table-row-3.is-head > [role='columnheader'] { position: relative; }
 .mcp-table-row.is-head { font-weight: 600; color: var(--qh-text-tertiary); padding-bottom: 6px; }
 /* 斑马：整表渲染（DOM 奇偶稳定），色带不会随滚动窗口漂移 */
 .mcp-table > .mcp-table-row:nth-child(even) { background: var(--qh-row-stripe-bg); }

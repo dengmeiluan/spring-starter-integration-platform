@@ -1,0 +1,367 @@
+package io.github.dengmeiluan.infra.detail;
+
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
+import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
+import io.github.dengmeiluan.infra.core.RabbitMqCatalogDataPlane;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * RabbitMQ 元信息面板（2026-11-21 波8 R166 B4）：QUEUE（队列参数/消费者数/消息堆积）
+ * 与 EXCHANGE（绑定关系）两个资源类型收编进本 provider 按 resourceType 分派
+ * （每产品一个 provider 的 SPI 约定，RocketMQ 的 TOPIC+CONSUMER_GROUP 同款）。
+ *
+ * <ul>
+ *   <li>数据面只走 RabbitMQ 管理 HTTP API 的只读 GET（/api/queues/{vhost}/{name}、
+ *       /api/exchanges/{vhost}/{name}/bindings/source），凭据从连接 safe/reveal 字段
+ *       取——与 {@code InfrastructureRabbitMqResourceScanner} 的 deep-scan 同一判：
+ *       host/port 解析管理端口（ssl→15671，否则 15672），username 明文 safe 字段、
+ *       password 走 reveal 用后清零；</li>
+ *   <li>ALIYUN 来源 fail-closed（SOURCE_DISABLED）——云清单网关没有 RabbitMQ
+ *       队列/交换机 API（scanner 侧同判，接入目录的资源本来就只能来自 NACOS 深扫）；</li>
+ *   <li>腾讯 TDMQ 兼容 AMQP 但无标准管理 API——host 命中 TDMQ 形态同样 SOURCE_DISABLED，
+ *       不装作「探测失败后重试」（scanner 注释：那是挂 3 秒超时的死等，不是 fail-closed）；</li>
+ *   <li>详情取不到（队列已删/权限不足）时如实出 WARN 条目，不编造数值——面板 SPI 的
+ *       fail-closed 纪律（ResourceDetailPanelProvider 接口注释）。</li>
+ * </ul>
+ */
+@Component
+public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetailPanelProvider {
+
+    private static final long TTL_SECONDS = 60;
+    /** 绑定子表行数上限：单 exchange 绑定通常个位数到几十，上限只防病态声明。 */
+    private static final int MAX_BINDING_ROWS = 100;
+
+    private final InfrastructureConnectionResolver resolver;
+    private final RabbitMqCatalogDataPlane dataPlane;
+    private final InfrastructureModuleProperties properties;
+
+    public InfrastructureRabbitMqDetailPanelProvider(
+            InfrastructureConnectionResolver resolver,
+            RabbitMqCatalogDataPlane dataPlane,
+            InfrastructureModuleProperties properties) {
+        if (resolver == null || dataPlane == null || properties == null) {
+            throw new IllegalArgumentException("RabbitMQ panel provider dependencies are required");
+        }
+        this.resolver = resolver;
+        this.dataPlane = dataPlane;
+        this.properties = properties;
+    }
+
+    @Override
+    public Set<InfrastructureProductType> productTypes() {
+        return Collections.singleton(InfrastructureProductType.RABBITMQ);
+    }
+
+    @Override
+    public Set<InfrastructureResourceType> supportedResourceTypes(
+            InfrastructureProductType productType) {
+        return Collections.unmodifiableSet(EnumSet.of(
+                InfrastructureResourceType.QUEUE,
+                InfrastructureResourceType.EXCHANGE));
+    }
+
+    @Override
+    public InfrastructureResourcePanelVO buildPanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source == null || target == null) {
+            throw new UnsupportedOperationException("RabbitMQ panels require a target");
+        }
+        if (target.getResourceType() == InfrastructureResourceType.QUEUE) {
+            return queuePanels(source, target);
+        }
+        if (target.getResourceType() == InfrastructureResourceType.EXCHANGE) {
+            return exchangePanels(source, target);
+        }
+        throw new UnsupportedOperationException(
+                "RabbitMQ panels support QUEUE and EXCHANGE only");
+    }
+
+    // ───────────────────────── QUEUE ─────────────────────────
+
+    private InfrastructureResourcePanelVO queuePanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getProviderType() != InfrastructureProviderType.NACOS) {
+            // ALIYUN 无队列/交换机 API、SELF_HOSTED 无管理通道：如实不可用
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        return withManagementContext(source, (context, name) -> {
+            Map<String, String> detail = dataPlane.getQueueDetail(
+                    context.base, context.virtualHost, context.username,
+                    context.password, context.timeout, name);
+            List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+            sections.add(queueSection(name, detail));
+            return new InfrastructureResourcePanelVO(
+                    "RABBITMQ_QUEUE", System.currentTimeMillis(), TTL_SECONDS,
+                    Collections.unmodifiableList(sections));
+        }, target.getResourceName());
+    }
+
+    private InfrastructureResourcePanelVO.Section queueSection(
+            String queueName, Map<String, String> detail) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "队列", queueName, null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        if (detail == null || detail.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "状态", "暂无详列数据（队列可能已删除、管理 API 不可达或凭据无只读权限）",
+                    null, InfrastructureResourcePanelVO.EntryState.WARN));
+        } else {
+            addEntry(entries, "类型", queueTypeText(detail.get("type")));
+            addEntry(entries, "运行状态", queueStateText(detail.get("state")));
+            addEntry(entries, "消费者数", detail.get("consumers"));
+            // 堆积三口径：messages=ready+unacknowledged（官方控制台同款）
+            addEntry(entries, "消息堆积", formatCount(detail.get("messages")));
+            addEntry(entries, "待投递（ready）", formatCount(detail.get("messages_ready")));
+            addEntry(entries, "未确认（unacked）",
+                    formatCount(detail.get("messages_unacknowledged")));
+            addEntry(entries, "持久化", booleanText(detail.get("durable")));
+            addEntry(entries, "自动删除", booleanText(detail.get("auto_delete")));
+            addEntry(entries, "独占队列", booleanText(detail.get("exclusive")));
+            addEntry(entries, "参数（arguments）", detail.get("arguments"));
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "queue", "队列元信息",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null);
+    }
+
+    // ───────────────────────── EXCHANGE ─────────────────────────
+
+    private InfrastructureResourcePanelVO exchangePanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getProviderType() != InfrastructureProviderType.NACOS) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        return withManagementContext(source, (context, name) -> {
+            List<Map<String, String>> bindings = dataPlane.listExchangeBindings(
+                    context.base, context.virtualHost, context.username,
+                    context.password, context.timeout, name);
+            List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+            sections.add(bindingSection(name, bindings));
+            return new InfrastructureResourcePanelVO(
+                    "RABBITMQ_EXCHANGE", System.currentTimeMillis(), TTL_SECONDS,
+                    Collections.unmodifiableList(sections));
+        }, target.getResourceName());
+    }
+
+    /** 绑定关系子表：source=本 exchange（「消息从这里流向哪些目的地」）。 */
+    private InfrastructureResourcePanelVO.Section bindingSection(
+            String exchangeName, List<Map<String, String>> bindings) {
+        List<String> columns = Arrays.asList("目标", "目标类型", "Routing Key", "绑定属性键");
+        List<List<String>> rows = new ArrayList<>();
+        List<Map<String, String>> safeBindings =
+                bindings == null ? Collections.<Map<String, String>>emptyList() : bindings;
+        int limit = Math.min(safeBindings.size(), MAX_BINDING_ROWS);
+        for (int index = 0; index < limit; index++) {
+            Map<String, String> binding = safeBindings.get(index);
+            rows.add(Arrays.asList(
+                    value(binding.get("destination")),
+                    destinationTypeText(binding.get("destination_type")),
+                    value(binding.get("routing_key")),
+                    value(binding.get("properties_key"))));
+        }
+        String note;
+        if (safeBindings.isEmpty()) {
+            note = "该 exchange 暂无出向绑定（或绑定查询不可用）";
+        } else if (safeBindings.size() > MAX_BINDING_ROWS) {
+            note = "共 " + safeBindings.size() + " 条绑定，仅展示前 " + MAX_BINDING_ROWS + " 条";
+        } else {
+            note = null;
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "bindings", "绑定关系（" + exchangeName + " → 目的地）",
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null, columns, rows, note);
+    }
+
+    // ───────────────────────── 连接上下文（scanner 同判） ─────────────────────────
+
+    /** 管理 API 上下文：base/virtualHost/username/password/timeout（password 用后清零）。 */
+    private static final class ManagementContext {
+        final String base;
+        final String virtualHost;
+        final String username;
+        final char[] password;
+        final int timeout;
+
+        ManagementContext(String base, String virtualHost, String username,
+                char[] password, int timeout) {
+            this.base = base;
+            this.virtualHost = virtualHost;
+            this.username = username;
+            this.password = password;
+            this.timeout = timeout;
+        }
+    }
+
+    private interface PanelBody {
+        InfrastructureResourcePanelVO build(ManagementContext context, String resourceName);
+    }
+
+    private InfrastructureResourcePanelVO withManagementContext(
+            InfrastructureSource source, PanelBody body, String resourceName) {
+        if (source.getConnectionLocator() == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        return resolver.withResolvedConnection(source.getConnectionLocator(), connection -> {
+            if (connection == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            // 与 InfrastructureRabbitMqResourceScanner.nacosDeepScan 同判：
+            // host/port 缺失即源不可用；管理端口 ssl→15671 否则 15672。
+            Map<String, String> fields = connection.getSafeFields();
+            String host = fields.get("host");
+            String port = fields.get("port");
+            if (!hasText(host) || !digitsOnly(port)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            boolean ssl = "true".equalsIgnoreCase(fields.get("ssl"));
+            String managementBase = managementBaseUri(host, port, ssl);
+            if (managementBase == null || isTencentTdmq(host)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            char[] password = connection.supportsReveal("password")
+                    ? connection.reveal("password").toCharArray() : new char[0];
+            try {
+                ManagementContext context = new ManagementContext(
+                        managementBase, fields.get("virtualHost"), fields.get("username"),
+                        password,
+                        properties.getVerification().getOperationTimeoutSeconds());
+                return body.build(context, resourceName);
+            } finally {
+                Arrays.fill(password, '\0');
+            }
+        });
+    }
+
+    /** 与 InfrastructureRabbitMqResourceScanner.managementBaseUri 同判（amqp 端口→管理端口推导）。 */
+    private static String managementBaseUri(String host, String port, boolean ssl) {
+        int amqpPort;
+        try {
+            amqpPort = Integer.parseInt(port);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+        if (amqpPort < 1 || amqpPort > 65_535) {
+            return null;
+        }
+        int managementPort = ssl ? 15671 : 15672;
+        return (ssl ? "https" : "http") + "://" + host + ":" + managementPort;
+    }
+
+    /** 与 InfrastructureRabbitMqResourceScanner.isTencentTdmq 同判（无标准管理 API 的兼容形态）。 */
+    private static boolean isTencentTdmq(String host) {
+        if (host == null || host.trim().isEmpty()) {
+            return false;
+        }
+        String value = host.trim().toLowerCase(Locale.ROOT);
+        return value.contains(".amqp.tencenttdmq.com")
+                || value.startsWith("amqp-")
+                || value.startsWith("amqps-");
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
+    private static boolean digitsOnly(String value) {
+        return hasText(value) && value.matches("[0-9]{1,5}");
+    }
+
+    // ───────────────────────── 展示口径 ─────────────────────────
+
+    private static void addEntry(
+            List<InfrastructureResourcePanelVO.Entry> entries, String label, String value) {
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                label, value, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+    }
+
+    private static String value(String raw) {
+        return raw == null || raw.isEmpty() ? "—" : raw;
+    }
+
+    /** 千分位；非数字原样返回「—」（展示层兜底，格式化口径在 PanelTextFormats）。 */
+    private static String formatCount(String raw) {
+        String formatted = PanelTextFormats.formatCount(raw);
+        return formatted == null ? "—" : formatted;
+    }
+
+    private static String queueTypeText(String type) {
+        if (type == null) {
+            return null;
+        }
+        if ("classic".equals(type)) {
+            return "classic（经典队列）";
+        }
+        if ("quorum".equals(type)) {
+            return "quorum（仲裁队列）";
+        }
+        if ("stream".equals(type)) {
+            return "stream（流队列）";
+        }
+        return type;
+    }
+
+    private static String queueStateText(String state) {
+        if (state == null) {
+            return null;
+        }
+        if ("running".equals(state)) {
+            return "运行中";
+        }
+        if ("flow".equals(state)) {
+            return "flow（内存水位受限）";
+        }
+        if ("down".equals(state)) {
+            return "down（已停止）";
+        }
+        return state;
+    }
+
+    private static String destinationTypeText(String type) {
+        if ("queue".equals(type)) {
+            return "队列";
+        }
+        if ("exchange".equals(type)) {
+            return "Exchange";
+        }
+        return value(type);
+    }
+
+    private static String booleanText(String raw) {
+        if ("true".equals(raw)) {
+            return "是";
+        }
+        if ("false".equals(raw)) {
+            return "否";
+        }
+        return null;
+    }
+}

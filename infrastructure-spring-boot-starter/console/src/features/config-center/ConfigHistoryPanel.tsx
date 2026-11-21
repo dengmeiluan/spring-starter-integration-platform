@@ -31,6 +31,8 @@ export default function ConfigHistoryPanel({
   dataId,
   activeNid,
   onPick,
+  onRollback,
+  canRollback,
 }: {
   namespaceId: string;
   group: string;
@@ -39,6 +41,14 @@ export default function ConfigHistoryPanel({
   activeNid: string | null;
   /** 点选某条历史：由抽屉切原文渲染区到该版本。 */
   onPick: (entry: ConfigHistoryEntry) => void;
+  /**
+   * 回滚到此版（2026-11-21 写侧闭环）：拉取该版本原文作草稿初值，喂编辑抽屉
+   * （seedDraft）——天然复用 diff 预览+校验门+409 冲突+双红线四道闸。
+   * 脱敏历史版（masked）由编辑抽屉的既有禁发兜底挡住。
+   */
+  onRollback?: (entry: ConfigHistoryEntry) => void;
+  /** 回滚权限门（infra:config:write，页面层判定）；false 不渲染回滚钮。 */
+  canRollback?: boolean;
 }): React.JSX.Element {
   const [entries, setEntries] = React.useState<ConfigHistoryEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -139,47 +149,75 @@ export default function ConfigHistoryPanel({
          * ——展示层据此不渲染该段（诚实降级：数据面给不了就不显示，不编造占位）。
          */
         const actor = historyActorText(entry);
+        /*
+         * 2026-11-21 写侧闭环：版本行加「回滚到此版」。行主体与回滚钮平铺在 div 里
+         * （config-center-row-wrap 同款裁决：button 嵌 button 是无效 ARIA）；
+         * 权限门 canRollback=false 不渲染（PermissionButton「无权限返回 null」同语义）。
+         */
         return (
-          <button
+          <div
             key={entry.nid}
-            type="button"
-            onClick={() => onPick(entry)}
-            title={`nid ${entry.nid} · md5 ${entry.md5}`}
-            aria-current={isActive ? 'true' : undefined}
-            style={{
-              display: 'flex',
-              width: '100%',
-              gap: 12,
-              padding: '7px 6px',
-              background: 'transparent',
-              border: 0,
-              borderTop: '1px solid var(--qh-border-secondary)',
-              cursor: 'pointer',
-              textAlign: 'left',
-              alignItems: 'baseline',
-              justifyContent: 'space-between',
-              opacity: isActive ? 1 : 0.85,
-            }}
+            style={{ display: 'flex', alignItems: 'baseline', gap: 8, borderTop: '1px solid var(--qh-border-secondary)' }}
           >
-            <Typography.Text style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-              {isActive ? '◆ ' : ''}{formatHistoryTimestamp(entry.lastModifiedAt)}
-            </Typography.Text>
-            {actor ? (
+            <button
+              type="button"
+              onClick={() => onPick(entry)}
+              title={`nid ${entry.nid} · md5 ${entry.md5}`}
+              aria-current={isActive ? 'true' : undefined}
+              style={{
+                display: 'flex',
+                flex: '1 1 auto',
+                minWidth: 0,
+                gap: 12,
+                padding: '7px 6px',
+                background: 'transparent',
+                border: 0,
+                cursor: 'pointer',
+                textAlign: 'left',
+                alignItems: 'baseline',
+                justifyContent: 'space-between',
+                opacity: isActive ? 1 : 0.85,
+              }}
+            >
+              <Typography.Text style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                {isActive ? '◆ ' : ''}{formatHistoryTimestamp(entry.lastModifiedAt)}
+              </Typography.Text>
+              {actor ? (
+                <Typography.Text
+                  type="secondary"
+                  style={{ fontSize: 12, flex: '1 1 auto', textAlign: 'center', overflowWrap: 'break-word' }}
+                  title={actor}
+                >
+                  {actor}
+                </Typography.Text>
+              ) : null}
               <Typography.Text
                 type="secondary"
-                style={{ fontSize: 12, flex: '1 1 auto', textAlign: 'center', overflowWrap: 'break-word' }}
-                title={actor}
+                style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums' }}
               >
-                {actor}
+                {shortMd5(entry.md5)}
               </Typography.Text>
+            </button>
+            {onRollback && canRollback ? (
+              <button
+                type="button"
+                onClick={() => onRollback(entry)}
+                title={`以 ${formatHistoryTimestamp(entry.lastModifiedAt)} 的版本内容为草稿打开编辑器，走对比预览+校验门后受控发布`}
+                style={{
+                  flex: '0 0 auto',
+                  padding: '2px 8px',
+                  background: 'transparent',
+                  border: '1px solid var(--qh-border-secondary)',
+                  borderRadius: 'var(--infra-radius-md)',
+                  cursor: 'pointer',
+                  fontSize: 12,
+                  color: 'var(--qh-primary)',
+                }}
+              >
+                回滚到此版
+              </button>
             ) : null}
-            <Typography.Text
-              type="secondary"
-              style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums' }}
-            >
-              {shortMd5(entry.md5)}
-            </Typography.Text>
-          </button>
+          </div>
         );
       })}
       {hasMore ? (

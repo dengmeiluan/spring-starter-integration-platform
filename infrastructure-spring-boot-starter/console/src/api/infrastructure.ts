@@ -388,7 +388,12 @@ export function suggestConnectionFacets(q: string, limit = 8) {
   );
 }
 
-/** Plan2-C3：统一搜索分组（连接 + 平台链接两类；RESOURCE 行级授权缺口，后端不下发）。 */
+/**
+ * Plan2-C3：统一搜索分组。2026-11-21 波8 R166 B4 起后端七组（CONNECTION/CONFIG/
+ * RESOURCE/PLATFORM_LINK/SOURCE/MCP_TOOL/MCP_KEY）——RESOURCE 随 V19 行级判据放行，
+ * SOURCE/MCP 两组走活桥且受 infra:mcp:overview 门裁剪；objectType 值域由后端按
+ * 调用者权限裁剪，前端只按 PALETTE_OBJECT_TYPES 闭集渲染。
+ */
 export interface InfrastructureUnifiedSearchItemVO {
   objectType: string;
   objectKey: string;
@@ -730,9 +735,15 @@ export interface InfrastructureResourceQuery {
   sourceIds?: string[];
   pageNum?: number;
   pageSize?: number;
-  /** 二百四十四批 F：显式排序键（服务端白名单 instanceCount/lastSeenAt/displayName；未知键忽略） */
+  /** 二百四十四批 F：显式排序键（服务端白名单 instanceCount/lastSeenAt/displayName/memberCount；未知键忽略） */
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
+  /**
+   * 2.0.13 keyset 分页游标：上一页末条 display_name（仅字典序默认模式下有效——
+   * 服务端 cursor 与显式排序互斥，sortBy 存在时 cursor 被忽略走 offset）。
+   * 前端语义：连续向下翻页时携带（内存态），跳页/改排序/改筛选回 offset。
+   */
+  cursor?: string;
 }
 
 export interface InfrastructureResourceGroupVO {
@@ -790,6 +801,8 @@ export interface InfrastructureResourceScanStateVO {
   durationMillis: number;
   resourceCount: number;
   errorCode: string | null;
+  /** 2026-11-21 波8 B3：退避到期时间（scan_state.next_attempt_after 透传）。null=不在退避期。 */
+  nextAttemptAt?: string | null;
 }
 
 export interface InfrastructureResourceActionCapabilitiesVO {
@@ -955,7 +968,7 @@ export interface ResourceSuggestItem {
 export interface CatalogStats {
   logicalCount: number;
   physicalCount: number;
-  typeCounts: Array<{ resourceType: string; logicalCount: number }>;
+  typeCounts: Array<{ resourceType: string; logicalCount: number; physicalCount?: number }>;
   structureCounts: Array<{ structureStatus: string; logicalCount: number }>;
   productTypeCounts: Array<{ productType: string; logicalCount: number }>;
   /** 第四十九轮健康热力格：产品×结构状态交叉计数（旧后端兼容：可能缺省）。 */
@@ -970,6 +983,22 @@ export interface CatalogStats {
   environmentCounts?: Array<{ value: string; count: number }> | null;
   /** 逻辑资源成员规模直方图（桶序 1 / 2-4 / 5-16 / 17-64 / 65-256 / 257+）。 */
   memberHistogram?: Array<{ label: string; groupCount: number; memberSum: number }>;
+  /* 2026-11-21 波8 B3（三读扩维）：provider 维计数 / 多源组全量计数 / 扫描计数
+     对账三元组。缺席(undefined)与聚合失败(null)同 environmentCounts 语义分开；
+     delta 非零即「扫描与目录不一致」，渲染层标红。 */
+  /** 来源 provider 维全量计数（null=该维聚合失败）。 */
+  providerCounts?: Array<{ providerType: string; count: number }> | null;
+  /** 多源组全量计数（HAVING 计数不取明细；null=聚合失败）。 */
+  adoptedGroupTotal?: number | null;
+  /** 扫描计数一致性对账（per-source 三元组；null=对账失败）。 */
+  sourceReconcile?: Array<{
+    sourceKey: string;
+    providerType: string | null;
+    environment: string | null;
+    scannedCount: number;
+    catalogActiveCount: number;
+    delta: number;
+  }> | null;
 }
 
 // 建议与统计都只是页面增强：调用方自行 catch 降级，不打全局错误提示。
@@ -1047,6 +1076,10 @@ export interface AdoptionAuditVO {
   /** 后端为保护载荷设的上限截断（true 时尾部必须标注「已截断」，不得装全量）。 */
   truncated: boolean;
   generatedAtEpochMs: number;
+  /* 2026-11-21 波8 B3（聚合准确度观测）：未确认候选数 + 分片模式分布。
+     null=该观测聚合失败（诚实降级不显示）；0=确实没有。 */
+  candidatesUnconfirmed?: number | null;
+  shardPatternCounts?: Array<{ shardPattern: string; groupCount: number }> | null;
 }
 
 export function getAdoptionAudit() {

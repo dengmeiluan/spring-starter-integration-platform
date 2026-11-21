@@ -10,6 +10,7 @@ import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
+import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,13 +64,21 @@ public class InfrastructureConfigCenterController {
     private final InfrastructureConfigCenterService service;
     private final InfrastructureAuditEnrichment auditEnrichment;
     private final InfrastructureAuditDigestService auditDigestService;
+    /**
+     * 发布记录查询（2026-11-21 写侧闭环）：读 starter 内置审计表
+     * {@code infra_config_publish_audit}。可为 null（宿主无 DataSource 时只写 SPI 账、
+     * 无内置表）——此时端点如实回空列表，不伪造「没有发布过」以外的语义。
+     */
+    private final InfrastructureConfigPublishAuditService publishAuditService;
 
     public InfrastructureConfigCenterController(InfrastructureConfigCenterService service,
                                                 InfrastructureAuditEnrichment auditEnrichment,
-                                                InfrastructureAuditDigestService auditDigestService) {
+                                                InfrastructureAuditDigestService auditDigestService,
+                                                InfrastructureConfigPublishAuditService publishAuditService) {
         this.service = service;
         this.auditEnrichment = auditEnrichment;
         this.auditDigestService = auditDigestService;
+        this.publishAuditService = publishAuditService;
     }
 
     @GetMapping("/namespaces")
@@ -171,6 +181,68 @@ public class InfrastructureConfigCenterController {
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));
     }
+
+    /**
+     * 发布记录查询（2026-11-21 写侧闭环）：读 starter 内置审计表，按 ns/group/dataId
+     * 过滤 + 分页（时间倒序）。
+     *
+     * <p><b>响应契约（前端已按此实现）</b>：{@code {records:[{atEpochMs, namespaceId,
+     * group, dataId, contentMd5, operator, success, reasonCode}], available}}。
+     * available=false 表示该宿主没配 DataSource（只有 SPI 账、无内置表）——与「没有
+     * 发布过」（200 空列表）必须可区分，前端不得把前者渲染成空列表。
+     *
+     * <p><b>凭据纪律</b>：contentMd5 是内容 MD5 摘要（32 hex），**绝不是原文**——
+     * 审计表里就没有原文这一列，这里也不可能回出来。
+     */
+    @GetMapping("/publish-audit")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<Map<String, Object>>> publishAudit(
+            @RequestParam(required = false) String namespaceId,
+            @RequestParam(required = false) String group,
+            @RequestParam(required = false) String dataId,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "namespaceId", "group", "dataId", "pageNum", "pageSize");
+        int page = pageNum <= 0 ? 1 : pageNum;
+        int size = pageSize <= 0 ? AUDIT_DEFAULT_PAGE_SIZE
+                : Math.min(pageSize, AUDIT_MAX_PAGE_SIZE);
+        String scope = ";namespace=" + safe(namespaceId)
+                + ";group=" + safe(group)
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(safe(dataId));
+        auditEnrichment.setResource("action=CONFIG_PUBLISH_AUDIT" + scope + ";status=STARTED");
+        boolean available = publishAuditService != null && publishAuditService.hasInternalStore();
+        List<io.github.dengmeiluan.infra.core.JdbcConfigPublishAuditStore.PublishAuditRecord> rows =
+                available && publishAuditService != null
+                        ? publishAuditService.listPublishAudit(
+                                namespaceId, group, dataId, size, (page - 1) * size)
+                        : Collections.emptyList();
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (io.github.dengmeiluan.infra.core.JdbcConfigPublishAuditStore.PublishAuditRecord row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("atEpochMs", Long.valueOf(row.getAtEpochMs()));
+            item.put("namespaceId", row.getNamespaceId());
+            item.put("group", row.getGroup());
+            item.put("dataId", row.getDataId());
+            item.put("contentMd5", row.getContentMd5());
+            item.put("operator", row.getOperator());
+            item.put("success", Boolean.valueOf(row.isSuccess()));
+            item.put("reasonCode", row.getReasonCode());
+            records.add(item);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("records", records);
+        // false（无内置表）与空列表（没发布过）必须可区分
+        body.put("available", available);
+        auditEnrichment.setResource("action=CONFIG_PUBLISH_AUDIT" + scope
+                + ";recordCount=" + records.size() + ";status=SUCCESS");
+        return noStore(Result.ok(body));
+    }
+
+    /** 发布记录分页护栏（与 history 同档：默认 10、上限 100）。 */
+    private static final int AUDIT_DEFAULT_PAGE_SIZE = 10;
+    private static final int AUDIT_MAX_PAGE_SIZE = 100;
 
     @GetMapping("/diff")
     @PreAuthorize("hasAuthority('infra:config:view')")

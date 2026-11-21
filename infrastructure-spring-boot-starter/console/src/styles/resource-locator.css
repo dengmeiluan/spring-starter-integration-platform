@@ -1181,3 +1181,13 @@
 .infra-readout-cell--action:hover{background:var(--qh-card-bg-hover)}
 .infra-readout-cell--action:focus-visible{outline:2px solid var(--qh-primary);outline-offset:-2px}
 .infra-readout-cell--action.is-active{background:var(--qh-warning-bg)}
+
+/* ══ 2026-11-21 波8 B3（任务10 from 消费端）：跨模块跳入来源条 ══
+   形态参考连接页 .infra-connection-from-banner（Alert + infra-slim-alert 共享微条
+   化），但用资源页自有类（connections.css 本轮锁死，不跨文件借用专属类）。
+   构成注释（cssStructure.test.ts 判例）：本文件 +5 行——来源条 flex 收缩一行
+   + diff 对比区是纯复用（Table/SemanticTag 既有类），无其他新增。 */
+.infra-resource-from-banner {
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+}

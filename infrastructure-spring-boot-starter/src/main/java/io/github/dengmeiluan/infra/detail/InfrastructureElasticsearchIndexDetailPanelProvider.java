@@ -23,12 +23,19 @@ import java.util.Set;
 /**
  * ES 索引元信息面板（2026-09-04）：与官方控制台对齐的概览健康/分片路由/别名。
  * 数据面全部只读 {@code _cat} 端点，fail-closed：某一路取不到只少一节，不编造。
+ *
+ * <p>2026-11-21 波8 R166 B4 扩列：ALIAS（目标索引列表——别名的结构面就是它指向谁）
+ * 与 DATA_STREAM（后备索引 + 时间字段——数据流的结构面就是滚动到哪一代、按哪个
+ * 时间字段路由）两个资源类型收编进本 provider（每产品一个 provider 的 SPI 约定），
+ * 数据面复用同一 ES 客户端（listIndicesForAlias / getDataStreamDetail，均只读 _cat）。</p>
  */
 @Component
 public class InfrastructureElasticsearchIndexDetailPanelProvider implements ResourceDetailPanelProvider {
 
     /** 分片子表行数上限（大索引可上千分片；超限截断并出 note）。 */
     private static final int MAX_SHARD_ROWS = 100;
+    /** 别名目标索引/数据流后备索引子表行数上限（正常个位数；防病态多指向）。 */
+    private static final int MAX_TARGET_ROWS = 50;
 
     private final ElasticsearchCatalogDataPlane dataPlane;
     private final InfrastructureConnectionResolver resolver;
@@ -54,21 +61,30 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
     @Override
     public Set<InfrastructureResourceType> supportedResourceTypes(
             InfrastructureProductType productType) {
-        return Collections.singleton(InfrastructureResourceType.INDEX);
+        return Collections.unmodifiableSet(java.util.EnumSet.of(
+                InfrastructureResourceType.INDEX,
+                InfrastructureResourceType.ALIAS,
+                InfrastructureResourceType.DATA_STREAM));
     }
 
     @Override
     public InfrastructureResourcePanelVO buildPanels(
             InfrastructureSource source, InfrastructureVerificationTarget target) {
-        if (source == null || target == null
-                || target.getResourceType() != InfrastructureResourceType.INDEX) {
-            throw new UnsupportedOperationException("ES panels support INDEX only");
+        if (source == null || target == null) {
+            throw new UnsupportedOperationException("ES panels require a target");
+        }
+        if (target.getResourceType() != InfrastructureResourceType.INDEX
+                && target.getResourceType() != InfrastructureResourceType.ALIAS
+                && target.getResourceType() != InfrastructureResourceType.DATA_STREAM) {
+            throw new UnsupportedOperationException(
+                    "ES panels support INDEX, ALIAS and DATA_STREAM only");
         }
         if (source.getConnectionLocator() == null) {
             throw new InfrastructureCatalogException(
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED);
         }
-        String index = target.getResourceName();
+        String resourceName = target.getResourceName();
+        final InfrastructureResourceType resourceType = target.getResourceType();
         int timeout = properties.getVerification().getOperationTimeoutSeconds();
         return resolver.withResolvedConnection(source.getConnectionLocator(), connection -> {
             if (connection == null) {
@@ -85,11 +101,117 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
                     ? connection.reveal("password").toCharArray()
                     : new char[0];
             try {
-                return build(baseUri, fields.get("username"), password, timeout, index);
+                if (resourceType == InfrastructureResourceType.ALIAS) {
+                    return buildAlias(baseUri, fields.get("username"), password, timeout,
+                            resourceName);
+                }
+                if (resourceType == InfrastructureResourceType.DATA_STREAM) {
+                    return buildDataStream(baseUri, fields.get("username"), password,
+                            timeout, resourceName);
+                }
+                return build(baseUri, fields.get("username"), password, timeout,
+                        resourceName);
             } finally {
                 Arrays.fill(password, '\0');
             }
         });
+    }
+
+    /** 2026-11-21 波8 R166 B4：别名面板——概览（指向索引数/过滤条件）+ 目标索引列表。 */
+    private InfrastructureResourcePanelVO buildAlias(
+            String baseUri, String username, char[] password, int timeout, String alias) {
+        List<Map<String, String>> targetRows =
+                dataPlane.listIndicesForAlias(baseUri, username, password, timeout, alias);
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "别名", alias, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        if (targetRows == null || targetRows.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "指向", "暂无目标索引（别名可能已删除、无指向或 _cat 不可达）", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+        } else {
+            String filter = null;
+            for (Map<String, String> row : targetRows) {
+                if (row.get("filter") != null) {
+                    filter = row.get("filter");
+                    break;
+                }
+            }
+            addPair(entries, "指向索引数", String.valueOf(targetRows.size()), null);
+            addPair(entries, "过滤条件（filter）", filter, "带过滤条件的别名是写定向别名（index routing）");
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "alias", "别名概览",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        sections.add(targetIndexSection("目标索引", targetRows));
+        return new InfrastructureResourcePanelVO(
+                "ELASTICSEARCH_ALIAS", System.currentTimeMillis(), 60,
+                Collections.unmodifiableList(sections));
+    }
+
+    /** 2026-11-21 波8 R166 B4：数据流面板——概览（代际/时间字段）+ 后备索引列表。 */
+    private InfrastructureResourcePanelVO buildDataStream(
+            String baseUri, String username, char[] password, int timeout, String dataStream) {
+        Map<String, String> detail = dataPlane.getDataStreamDetail(
+                baseUri, username, password, timeout, dataStream);
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "数据流", dataStream, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        List<Map<String, String>> backingRows = new ArrayList<Map<String, String>>();
+        if (detail == null || detail.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "状态", "暂无数据流详情（数据流可能已删除或 _cat/data_streams 不可达）",
+                    null, InfrastructureResourcePanelVO.EntryState.WARN));
+        } else {
+            addPair(entries, "代际（generation）", detail.get("generation"), null);
+            addPair(entries, "时间字段（timestamp_field）", detail.get("timestamp_field"),
+                    "写入按该字段路由到当前代后备索引");
+            String backing = detail.get("backing_indices");
+            if (backing != null && !backing.isEmpty()) {
+                for (String indexName : backing.split(",")) {
+                    String trimmed = indexName.trim();
+                    if (!trimmed.isEmpty()) {
+                        Map<String, String> row = new LinkedHashMap<String, String>();
+                        row.put("index", trimmed);
+                        backingRows.add(row);
+                    }
+                }
+                addPair(entries, "后备索引数", String.valueOf(backingRows.size()), null);
+            }
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "data_stream", "数据流概览",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        sections.add(targetIndexSection("后备索引", backingRows));
+        return new InfrastructureResourcePanelVO(
+                "ELASTICSEARCH_DATA_STREAM", System.currentTimeMillis(), 60,
+                Collections.unmodifiableList(sections));
+    }
+
+    /** 目标/后备索引子表：第 0 列=索引名（前端 PANEL_NAV_TARGETS 据此跳转 INDEX）。 */
+    private InfrastructureResourcePanelVO.Section targetIndexSection(
+            String title, List<Map<String, String>> rows) {
+        List<List<String>> table = new ArrayList<>();
+        String note = null;
+        if (rows != null) {
+            int limit = Math.min(rows.size(), MAX_TARGET_ROWS);
+            for (int index = 0; index < limit; index++) {
+                table.add(Collections.singletonList(
+                        rows.get(index).get("index") == null
+                                ? "—" : rows.get(index).get("index")));
+            }
+            if (rows.size() > MAX_TARGET_ROWS) {
+                note = "共 " + rows.size() + " 个索引，仅展示前 " + MAX_TARGET_ROWS + " 个";
+            }
+        }
+        return new InfrastructureResourcePanelVO.Section(
+                "targets", title,
+                InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null, Collections.singletonList("索引"), table, note);
     }
 
     private InfrastructureResourcePanelVO build(

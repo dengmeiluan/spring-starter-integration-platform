@@ -80,7 +80,12 @@ test('R54 换页长写回 URL size 参数(修「换页长后刷新丢页长」)'
 
 test('R148 行右键菜单含「用 MCP 查询」对称入口：跳 /mcp?mcp-tool=infra_connections', () => {
   // 跳转形态与资源页 footer 次级钮钉死同款契约（filterTrioAndCrossNav 第 6 组）：
-  // 接收端 McpAccessPage 解析 mcp-tool 预选工具，发射端 query 形态漂移=深链失效
+  // 接收端 McpAccessPage 解析 mcp-tool 预选工具，发射端 query 形态漂移=深链失效。
+  // 2026-11-21 R161 B5 升级（断言随迁）：区域壳不再走页面侧无参 onOpenMcpQuery，
+  // 改为自持 navigate + buildMcpQueryUrl('infra_connections', { connectionId }) 构造
+  // mcp-args 预填深链（统一构造器，与 McpAccessPage consumeMcpDeepLink 三键同构），
+  // 跳转走 postCrossModuleNavToHost 双轨。ConnectionsPage 侧的 onOpenMcpQuery 传参
+  // 仍在（主文件文件锁，保留 prop 面防类型炸），但已不被消费。
   const page = stripComments(readFileSync(
     new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
     'utf8',
@@ -91,6 +96,20 @@ test('R148 行右键菜单含「用 MCP 查询」对称入口：跳 /mcp?mcp-too
     '缺 onOpenMcpQuery 接线（或跳转形态漂移）——MCP 深链契约钉死 mcp-tool=infra_connections',
   );
   // 菜单项本体：label 带 title 说明（挂 span 上，TableCellMenuItem 无 title 位）+ 回调接线
-  assert.match(source, /label: <span title="在 MCP 接入页打开 infra_connections 工具">用 MCP 查询<\/span>/, '菜单项缺「用 MCP 查询」或 title 说明文案');
-  assert.match(source, /key: 'open-mcp',[\s\S]{0,200}?onClick: onOpenMcpQuery,/, '菜单项没有接 onOpenMcpQuery（死接线）');
+  assert.match(
+    source,
+    /label: <span title="在 MCP 接入页打开 infra_connections 工具，并预填该连接的 connectionId">用 MCP 查询<\/span>/,
+    '菜单项缺「用 MCP 查询」或 title 说明文案（B5 起含 connectionId 预填说明）',
+  );
+  assert.match(
+    source,
+    /key: 'open-mcp',[\s\S]{0,400}?buildMcpQueryUrl\('infra_connections', \{\s*connectionId: rowMenu\.record\.connectionId,\s*\}\)/,
+    '菜单项没走 buildMcpQueryUrl 带 connectionId 预填（B5 统一构造器）',
+  );
+  // 双轨出线：postMessage（IAB 嵌入下 iframe shim 跳转 query 会丢）+ navigate 兜底
+  assert.match(
+    source,
+    /postCrossModuleNavToHost\(url\);\s*navigate\(url\);/,
+    '跳转必须走 postMessage + navigate 双轨',
+  );
 });

@@ -60,6 +60,33 @@ const CLIENTS = [
   { id: 'goose', name: 'Goose', kind: 'cli', configPath: join(homedir(), '.config', 'goose', 'config.yaml'), snippet: 'yaml', cli: 'goose' },
   { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: 'remote', configPath: join(process.cwd(), '.github', 'mcp.json'), snippet: 'json', cli: null },
   { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'ide', configPath: 'Settings | AI | MCP（无独立配置文件）', snippet: 'json', cli: null },
+  // 2026-11-21 波8 R162 名册扩展：候选 6 家核实进 5 家，Aider 不进（官方 config 参考
+  // https://aider.chat/docs/config.html 无任何 MCP 选项，无原生 MCP 客户端支持——第三方
+  // 包装器的存在恰恰反证官方没有）。每家 configPath 按官方文档核实（铁律：无官方出处不进清单）。
+  // Continue：路径 https://docs.continue.dev/customize/deep-dives/configuration（~/.continue/config.yaml）；
+  //   形状 https://docs.continue.dev/customize/deep-dives/mcp 与 https://docs.continue.dev/reference
+  //   （mcpServers 是 YAML 列表：name/command/args/env；远程 headers 无官方文档，片段给 stdio 形态）。
+  //   无官方 CLI（VS Code/JetBrains 插件）→ cli=null；YAML → 拒写通道。
+  { id: 'continue', name: 'Continue', kind: 'ide', configPath: join(homedir(), '.continue', 'config.yaml'), snippet: 'yaml', cli: null },
+  // Kilo Code：https://kilo.ai/docs/automate/mcp/using-in-kilo-code（全局 ~/.config/kilo/kilo.jsonc，
+  //   kilo.json 变体同页；MCP 嵌在 mcp 键下、远程条目 type:remote + url + headers——headers 官方
+  //   有示例，是少数远程直连带 Bearer 的确定形态）；CLI 命令 kilo：https://kilo.ai/docs/code-with-ai/platforms/cli。
+  //   configPath 取 kilo.json（纯 JSON 语义；jsonc 带注释时 JSON 解析失败会走拒写保护，宁拒不误写）。
+  { id: 'kilo-code', name: 'Kilo Code', kind: 'cli', configPath: join(homedir(), '.config', 'kilo', 'kilo.json'), snippet: 'json', cli: 'kilo' },
+  // Amazon Q Developer CLI：https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/command-line-mcp-config-CLI.html
+  //   （mcpServers 键；远程仅 OAuth/开放端点、无 headers 文档）+ https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/mcp-ide.html
+  //   （"mcp.json files may also be used by the Q CLI"；~/.aws/amazonq/mcp.json 是官方文档记载的全局
+  //   legacy 位置，useLegacyMcpJson 默认 true 仍读）。远程带不上 Bearer → 接入正路走 stdio 桥
+  //   （command/args/env 是官方字段）；CLI 命令 q（q mcp add）。
+  { id: 'q-cli', name: 'Amazon Q Developer CLI', kind: 'cli', configPath: join(homedir(), '.aws', 'amazonq', 'mcp.json'), snippet: 'json', cli: 'q' },
+  // Crush：https://github.com/charmbracelet/crush（README Configuration/MCPs 段：配置是 crushrc
+  //   ——Bash 语法，官方接法 mcp add --type http --url … --header Authorization …；旧 JSON 格式
+  //   官方已标 deprecated，且 JSON 状态文件明确「不是配置、不要手编」）。crushrc 无既有通道 → 拒写；
+  //   CLI 命令 crush（README 同页：crush logs 等）。
+  { id: 'crush', name: 'Crush', kind: 'cli', configPath: join(homedir(), '.config', 'crush', 'crushrc'), snippet: 'command', cli: 'crush' },
+  // Warp：https://docs.warp.dev/agents/capabilities/mcp（全局 ~/.warp/.mcp.json；mcpServers 下远程
+  //   条目官方示例就是 url + headers，Bearer 可直连）；warp CLI 有 mcp 子命令：https://docs.warp.dev/developers/cli。
+  { id: 'warp', name: 'Warp', kind: 'cli', configPath: join(homedir(), '.warp', '.mcp.json'), snippet: 'json', cli: 'warp' },
   // 2026-11-20 zcode 接入战役：ZCode 对 http transport 响应做严格校验（本仓响应顶层非标 requestId 键被拒），
   // 接入正路是 stdio 桥；snippet 标 'command' 指「以 command（stdio）形态接入」，实际片段是 config.json 里的 JSON。
   { id: 'zcode', name: 'ZCode', kind: 'cli', configPath: join(homedir(), '.zcode', 'cli', 'config.json'), snippet: 'command', cli: 'zcode' },
@@ -162,6 +189,19 @@ function jsonConfig(client, url, token, surface) {
   if (client.id === 'zed') {
     return { context_servers: { infrastructure: { command: { path: 'npx', args: ['mcp-remote', target, '--header', `Authorization: Bearer ${value}`] } } } };
   }
+  // Kilo Code 的服务器清单嵌在 mcp 键（OpenCode 系血统）；远程条目官方形态 type:remote + url + headers。
+  if (client.id === 'kilo-code') {
+    return { mcp: { infrastructure: { type: 'remote', url: target, headers: { Authorization: `Bearer ${value}` } } } };
+  }
+  // Amazon Q CLI 的远程 http 只支持 OAuth/开放端点（headers 无官方文档，直连带不上 Bearer）：
+  // 官方文档化的 stdio 形态（command/args/env）+ 本仓 stdio 桥是确定可用的接入路径（与 codex 同思路）。
+  if (client.id === 'q-cli') {
+    return { mcpServers: { infrastructure: { command: 'node', args: [BRIDGE_PATH], env: { INFRA_MCP_URL: target, INFRA_MCP_TOKEN: value } } } };
+  }
+  // Warp 远程条目官方示例就是 url + headers（无 type/command 即远程），Bearer 可直连。
+  if (client.id === 'warp') {
+    return { mcpServers: { infrastructure: { url: target, headers: { Authorization: `Bearer ${value}` } } } };
+  }
   return { mcpServers: { infrastructure: { type: 'http', url: target, headers: { Authorization: `Bearer ${value}` } } } };
 }
 
@@ -177,9 +217,18 @@ function configFor(client, url, token, surface) {
     if (client.id === 'goose') {
       return `extensions:\n  infrastructure:\n    cmd: node\n    args: ["${BRIDGE_PATH.replaceAll('\\', '\\\\')}"]\n    env:\n      INFRA_MCP_URL: "${target}"\n      INFRA_MCP_TOKEN: "${value}"`;
     }
+    // Continue 的 mcpServers 是 YAML 列表（name/command/args/env，官方 reference 文档化的 stdio
+    // 形态）；远程 headers 无官方文档——给 stdio 桥而非虚构 headers 键（与 goose 同一取舍）。
+    if (client.id === 'continue') {
+      return `mcpServers:\n  - name: infrastructure\n    command: node\n    args:\n      - "${BRIDGE_PATH.replaceAll('\\', '\\\\')}"\n    env:\n      INFRA_MCP_URL: "${target}"\n      INFRA_MCP_TOKEN: "${value}"`;
+    }
     return `plugins:\n  - id: infrastructure-mcp\n    name: "@deepseek-ai/dsh-mcp-client"\n    config:\n      transport: streamable-http\n      url: "${target}"\n      headers:\n        Authorization: "Bearer ${value}"`;
   }
   if (client.snippet === 'command') {
+    // Crush 的配置是 crushrc（Bash 语法）：官方接法就是 mcp add 命令行（README MCPs 段）
+    if (client.id === 'crush') {
+      return `mcp add infrastructure --type http --url "${target}" --header Authorization "Bearer ${value}"`;
+    }
     if (client.id === 'zcode') {
       // ZCode 的服务器清单嵌在 mcp.servers（不是顶层 mcpServers），粘错层级不报错、只是不加载；
       // 且 http 直连会被其严格校验拒绝（判例见 docs/MCP.md §6 zcode 小节）——只给 stdio 桥形态。
@@ -218,6 +267,8 @@ function refusalReason(client) {
   if (EXEC_SELF_CONFIG.has(client.id)) return '该客户端的 configPath 指向本仓可执行文件本体，不是可合并的配置文件';
   // TOML 客户端（codex）自 2026-11-21 波7 起走段级 upsert 通道，不再按格式拒写
   if (client.snippet === 'yaml') return '该客户端配置格式是 YAML，本 CLI 只做 JSON/TOML 自动合并，请手动粘贴';
+  // Crush 的配置是 crushrc（Bash 语法），JSON 旧格式官方已标 deprecated（2026-11-21 波8）
+  if (client.id === 'crush') return '该客户端配置是 crushrc（Bash 语法的 mcp add 命令），本 CLI 只做 JSON/TOML 自动合并，请手动粘贴';
   return '该客户端配置形态不支持自动写入';
 }
 

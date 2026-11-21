@@ -1218,6 +1218,8 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
             }
             String dataId = null;
             String group = null;
+            String md5 = null;
+            Long lastModifiedMillis = null;
             while (parser.nextToken() != JsonToken.END_OBJECT) {
                 if (parser.currentToken() != JsonToken.FIELD_NAME) {
                     throw discoveryFailed();
@@ -1228,6 +1230,23 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
                     dataId = requireText(parser, value);
                 } else if ("group".equals(field)) {
                     group = requireText(parser, value);
+                } else if ("md5".equals(field)) {
+                    // 2026-11-21 写侧闭环（最近变更列）：防御性解析——字段形态不对就当没给，
+                    // 不猜不伪造（判例同 totalCount 的「类型不对当 -1」）。
+                    if (value == JsonToken.VALUE_STRING) {
+                        md5 = parser.getText();
+                    } else {
+                        parser.skipChildren();
+                    }
+                } else if ("mtime".equals(field) || "lastModifiedTime".equals(field)) {
+                    if (value == JsonToken.VALUE_NUMBER_INT) {
+                        long millis = parser.getLongValue();
+                        // Nacos v1/v2 的 mtime 单位漂移（秒 vs 毫秒）防御：< 10^12 视为秒
+                        lastModifiedMillis = millis < 1_000_000_000_000L
+                                ? Long.valueOf(millis * 1000L) : Long.valueOf(millis);
+                    } else {
+                        parser.skipChildren();
+                    }
                 } else {
                     parser.skipChildren();
                 }
@@ -1237,7 +1256,7 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
             }
             if (!filterConnectionDataIds || isConnectionDataId(dataId)) {
                 result.add(new NacosConfigMetadata(
-                        dataId, group, formatOf(dataId)));
+                        dataId, group, formatOf(dataId), md5, lastModifiedMillis));
             }
         }
     }

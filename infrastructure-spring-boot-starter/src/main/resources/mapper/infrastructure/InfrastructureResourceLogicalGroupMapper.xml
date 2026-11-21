@@ -262,4 +262,52 @@
         order by 1
     </select>
 
+    <!-- ══ 2026-11-21 波8 B3：catalog-stats provider 维 + adoption-audit 分片模式分布 ══ -->
+
+    <!-- provider 维全量计数（providerCounts）：逻辑组表 GROUP BY provider_type，
+         与 selectEnvironmentGroupCounts 同表同款 EXISTS 授权下推（约 5 万行单表
+         GROUP BY，与 countByOrigin 同量级）。facetValue 复用 InfrastructureFacetCountVO
+         （providerType / 计数二元组，语义同 facet）。 -->
+    <select id="selectProviderGroupCounts" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select g.provider_type as facetValue, count(1) as facetCount
+        from infra_resource_logical_group g
+        where g.catalog_origin = #{origin}
+          and exists (
+              select 1
+              from infra_resource_catalog authz_c
+              where authz_c.catalog_origin = #{origin}
+                and authz_c.active = true
+                and authz_c.logical_identity = g.logical_identity
+                and authz_c.source_key in
+              <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                  #{authzSourceKey}
+              </foreach>
+          )
+        group by g.provider_type
+        order by g.provider_type asc
+    </select>
+
+    <!-- 分片模式分布（adoption-audit 观测）：逻辑组表 GROUP BY shard_pattern——
+         null 归 'NONE'（非分片资源，coalesce 保证 facetValue 非空、分布条可排序）。
+         模式值域见 catalog 侧 InfrastructureShardPattern（HASH/RANGE/LIST/...），
+         逻辑组表的 shard_pattern 是组内 min()。同款 EXISTS 授权下推。 -->
+    <select id="selectShardPatternCounts" resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select coalesce(g.shard_pattern, 'NONE') as facetValue, count(1) as facetCount
+        from infra_resource_logical_group g
+        where g.catalog_origin = #{origin}
+          and exists (
+              select 1
+              from infra_resource_catalog authz_c
+              where authz_c.catalog_origin = #{origin}
+                and authz_c.active = true
+                and authz_c.logical_identity = g.logical_identity
+                and authz_c.source_key in
+              <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+                  #{authzSourceKey}
+              </foreach>
+          )
+        group by 1
+        order by 2 desc, 1 asc
+    </select>
+
 </mapper>

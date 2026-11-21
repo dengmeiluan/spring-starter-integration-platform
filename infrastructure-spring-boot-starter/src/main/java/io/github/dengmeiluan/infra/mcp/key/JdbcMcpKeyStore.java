@@ -54,6 +54,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
             + "permissions TEXT,"
             + "field_allowlist TEXT,"
             + "namespaces TEXT,"
+            + "scope_overrides TEXT,"
             + "requests_per_minute INT NOT NULL,"
             + "daily_quota BIGINT NOT NULL,"
             + "monthly_quota BIGINT NOT NULL,"
@@ -79,17 +80,18 @@ public class JdbcMcpKeyStore implements McpKeyStore {
 
     private static final String INSERT_SQL = "INSERT INTO " + TABLE
             + " (id, prefix, name, owner_name, role_name, credential_scope, key_hash, secret_encrypted,"
-            + " allowed_tools, permissions, field_allowlist, namespaces, requests_per_minute,"
+            + " allowed_tools, permissions, field_allowlist, namespaces, scope_overrides,"
+            + " requests_per_minute,"
             + " daily_quota, monthly_quota, enabled,"
             + " created_at, expires_at, last_used_at, revoked_at, request_count, error_count, tool_counts,"
             + " daily_counts, audit_log, recent_calls, last_tool, window_start, window_count,"
             + " day_key, day_count, month_key, month_count)"
-            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
     private static final String UPDATE_SQL = "UPDATE " + TABLE
             + " SET prefix=?, name=?, owner_name=?, role_name=?, credential_scope=?, key_hash=?,"
             + " secret_encrypted=?, allowed_tools=?, permissions=?, field_allowlist=?, namespaces=?,"
-            + " requests_per_minute=?,"
+            + " scope_overrides=?, requests_per_minute=?,"
             + " daily_quota=?, monthly_quota=?, enabled=?, created_at=?, expires_at=?, last_used_at=?,"
             + " revoked_at=?, request_count=?, error_count=?, tool_counts=?, daily_counts=?,"
             + " audit_log=?, recent_calls=?, last_tool=?, window_start=?, window_count=?,"
@@ -98,7 +100,7 @@ public class JdbcMcpKeyStore implements McpKeyStore {
 
     private static final String SELECT_COLUMNS = "SELECT id, prefix, name, owner_name, role_name,"
             + " credential_scope, key_hash, secret_encrypted, allowed_tools, permissions,"
-            + " field_allowlist, namespaces,"
+            + " field_allowlist, namespaces, scope_overrides,"
             + " requests_per_minute, daily_quota, monthly_quota, enabled, created_at, expires_at,"
             + " last_used_at, revoked_at, request_count, error_count, tool_counts, daily_counts,"
             + " audit_log, recent_calls, last_tool, window_start, window_count, day_key, day_count,"
@@ -148,6 +150,9 @@ public class JdbcMcpKeyStore implements McpKeyStore {
         // 打 WARN 噪声——不抄上面 credential_scope 的旧写法，那是已知债）。
         ensureColumn("field_allowlist");
         ensureColumn("namespaces");
+        // 2026-11-21 波8：按连接粒度口径覆盖（JSON 数组文本，条目含 match/fieldAllowlist/
+        // expiresAt）。判例同上——CREATE TABLE IF NOT EXISTS 不给已存在的旧表补列。
+        ensureColumn("scope_overrides");
     }
 
     /** 单列幂等补列：已存在（小写化判 duplicate column / already exists / 已存在）走 debug，其余 warn。 */
@@ -241,6 +246,9 @@ public class JdbcMcpKeyStore implements McpKeyStore {
         record.setFieldAllowlist(fieldAllowlist.isEmpty() ? null : fieldAllowlist);
         List<String> namespaces = readList(rs.getString("namespaces"));
         record.setNamespaces(namespaces.isEmpty() ? null : namespaces);
+        // 按连接粒度覆盖（2026-11-21 波8）：空清单归一 null（不启用），判例同上两列
+        List<Map<String, Object>> scopeOverrides = readMapList(rs.getString("scope_overrides"));
+        record.setScopeOverrides(scopeOverrides.isEmpty() ? null : scopeOverrides);
         record.setRequestsPerMinute(rs.getInt("requests_per_minute"));
         record.setDailyQuota(rs.getLong("daily_quota"));
         record.setMonthlyQuota(rs.getLong("monthly_quota"));
@@ -296,6 +304,9 @@ public class JdbcMcpKeyStore implements McpKeyStore {
                         ? null : writeJson(record.getFieldAllowlist()),
                 record.getNamespaces() == null || record.getNamespaces().isEmpty()
                         ? null : writeJson(record.getNamespaces()),
+                // 覆盖条目同款「null 保持 null」判例（空清单 = 不启用，不是第二态）
+                record.getScopeOverrides() == null || record.getScopeOverrides().isEmpty()
+                        ? null : writeJson(record.getScopeOverrides()),
                 record.getRequestsPerMinute(),
                 record.getDailyQuota(),
                 record.getMonthlyQuota(),
