@@ -165,7 +165,13 @@
          **不得** include 进 statsAggregate/facet 等带 GROUP BY 的查询（相关子查询引用
          外层列必须进 GROUP BY，否则 42803）。
          locationHealthStates 由服务层大写四态白名单归一（null/空=省略本段）；值全部
-         #{} 绑定，无拼接注入面。 -->
+         #{} 绑定，无拼接注入面。
+         ⚠ 性能前提（2026-11-21 波9 产线 EXPLAIN 实测判例）：catalog 大表环境（百万行级）
+         本半连接依赖 catalog(data_id) 索引从「健康态记录小集合」反向驱动——无索引时
+         优化器对 catalog 做 origin+active 全量回表（实测 20.3s，撞 5s statement_timeout）；
+         建 idx_infra_catalog_data_id + ANALYZE 后同一查询 264ms（降 77 倍）。该索引
+         不进启动迁移（大表建索引不可进启动事务=V19 判例），由 DBA 在启用健康过滤前
+         CREATE INDEX CONCURRENTLY 预建；小规模环境（万行级）无索引也在 timeout 内。 -->
     <sql id="LocationHealthExists">
         <if test="locationHealthStates != null and locationHealthStates.size() > 0">
             and exists (
