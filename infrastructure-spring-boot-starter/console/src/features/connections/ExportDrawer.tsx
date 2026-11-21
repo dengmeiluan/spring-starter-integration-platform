@@ -5,6 +5,7 @@ import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // R159-C2：明细表列宽拖拽+记忆（useColumnWidths，资源中心 def 表同范式）
 import { useColumnWidths } from '../../hooks/useColumnWidths';
 import { widthOf } from '../tablePrefs';
+import { PANEL_COL_MAX_WIDTH, PANEL_COL_MIN_WIDTH } from '../resource-locator/panelTableView.ts';
 import {
   connectionEnvironmentLabel,
   connectionProviderLabel,
@@ -88,13 +89,34 @@ export function ExportDrawer(props: ExportDrawerProps) {
     colWidths: preColWidths,
     startColumnResize: startPreColResize,
     resetColumnWidth: resetPreColWidth,
+    nudgeColumnWidth: nudgePreColWidth,
   } = useColumnWidths('infra.connections.exportPreflightColWidths.v1');
   const preColWidth = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) =>
     widthOf({ key, width: PREFLIGHT_ITEM_COLUMN_BASE[key] }, preColWidths);
+  /* R168 键盘可达性补齐：拖拽热区此前纯鼠标（onMouseDown）——照 PlatformLinksPage
+   * 分组手柄范式给 th 挂 ←/→ ±8、Shift ±24、Home 复位（与双击同语义）；钳制与
+   * 鼠标拖拽同界（PANEL_COL_MIN/MAX_WIDTH 60..800，nudgeColumnWidth 内收敛）。 */
   const preResizeProps = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) => ({
     'data-panel-resizable': key,
+    role: 'separator' as const,
+    'aria-orientation': 'vertical' as const,
+    'aria-label': '拖拽调整列宽，双击或按 Home 恢复默认',
+    'aria-valuemin': PANEL_COL_MIN_WIDTH,
+    'aria-valuemax': PANEL_COL_MAX_WIDTH,
+    'aria-valuenow': preColWidth(key),
+    tabIndex: 0,
     onMouseDown: (event: ReactMouseEvent<HTMLTableCellElement>) => startPreColResize(event, key),
     onDoubleClick: () => resetPreColWidth(key),
+    onKeyDown: (event: React.KeyboardEvent<HTMLTableCellElement>) => {
+      const step = event.shiftKey ? 24 : 8;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        nudgePreColWidth(key, preColWidth(key), event.key === 'ArrowLeft' ? -step : step);
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        resetPreColWidth(key);
+      }
+    },
   });
   const preScrollX = Object.entries(PREFLIGHT_ITEM_COLUMN_BASE)
     .reduce((sum, [key, base]) => sum + widthOf({ key, width: base }, preColWidths), 0);

@@ -253,7 +253,10 @@ interface SignalNode {
  *
  * 裁掉的是纯 ES 工作台入口（DBX 边界保留成「不是客户端」的说明块）。每项四个字段：
  * `configPath` 是官方配置文件位置（CLI 类可写入的也标它），`snippet` 是片段类型，
- * `kind` 是它和 MCP 的关系（CLI 可写入 / IDE 配置文件 / 桌面 GUI / stdio 桥 / 非客户端）。
+ * `kind` 是它和 MCP 的关系（CLI 可写入 / CLI 手动粘贴 / IDE 配置文件 / 桌面 GUI /
+ * stdio 桥 / 非客户端）。「CLI 手动粘贴」= CLI 在场但 install --write 拒写
+ * （YAML/Bash 语法配置，与 infra-mcp-cli.mjs 的 refusalReason 同判）——诚实档，
+ * 不与「CLI 可写入」混标（R168）。
  */
 interface ClientProfile {
   id: string;
@@ -279,7 +282,7 @@ const CLIENTS: ClientProfile[] = [
   { id: 'vscode', name: 'VS Code', kind: 'IDE / 配置文件', configPath: '.vscode/mcp.json', snippet: 'json', note: '用 servers 而不是 mcpServers，且 type 可写 http/sse' },
   { id: 'windsurf', name: 'Windsurf', kind: 'IDE / 配置文件', configPath: '~/.codeium/windsurf/mcp_config.json', snippet: 'json', note: '配置文件叫 mcp_config.json，不是 mcp.json' },
   { id: 'codex', name: 'Codex', kind: 'CLI 可写入', configPath: '~/.codex/config.toml', snippet: 'toml', note: 'TOML 表 [mcp_servers.<name>]，不是 JSON' },
-  { id: 'deepseek-runtime', name: 'DeepSeekRuntime', kind: 'CLI 可写入', configPath: 'cordis.yml', snippet: 'yaml', note: '插件条目 dsh-mcp-client，transport 写 streamable-http' },
+  { id: 'deepseek-runtime', name: 'DeepSeekRuntime', kind: 'CLI 手动粘贴', configPath: 'cordis.yml', snippet: 'yaml', note: '插件条目 dsh-mcp-client，transport 写 streamable-http（YAML 配置，install --write 拒写）' },
   { id: 'opencode', name: 'OpenCode', kind: 'CLI 可写入', configPath: '~/.config/opencode/opencode.json', snippet: 'json', note: 'mcp.servers + type: remote（不是 http）' },
   { id: 'trae', name: 'TRAE', kind: 'CLI 可写入', configPath: '.trae/mcp.json', snippet: 'json', note: '项目级配置，随仓库走' },
   { id: 'codebuddy', name: 'CodeBuddy Code CLI', kind: 'CLI 可写入', configPath: '~/.codebuddy/.mcp.json', snippet: 'json', note: 'mcpServers + type: http' },
@@ -292,7 +295,7 @@ const CLIENTS: ClientProfile[] = [
   { id: 'cline', name: 'Cline', kind: 'VS Code 插件', configPath: '~/.cline/data/settings/cline_mcp_settings.json', snippet: 'json', note: '有专用的 cline_mcp_settings.json，与 VS Code 自己的 mcp.json 是两本账' },
   { id: 'roo-code', name: 'Roo Code', kind: 'VS Code 插件', configPath: '.roo/mcp.json（项目级）', snippet: 'json', note: 'Cline 系分叉，但认项目级 .roo/ 目录而不是全局文件' },
   { id: 'zed', name: 'Zed', kind: '编辑器 / 配置文件', configPath: '~/.config/zed/settings.json', snippet: 'json', note: '键叫 context_servers 而非 mcpServers，HTTP 端点要经 mcp-remote 桥' },
-  { id: 'goose', name: 'Goose', kind: 'CLI 可写入', configPath: '~/.config/goose/config.yaml', snippet: 'yaml', note: 'MCP server 在它那里叫 extension，配在顶级 extensions 键下' },
+  { id: 'goose', name: 'Goose', kind: 'CLI 手动粘贴', configPath: '~/.config/goose/config.yaml', snippet: 'yaml', note: 'MCP server 在它那里叫 extension，配在顶级 extensions 键下（YAML 配置，install --write 拒写）' },
   { id: 'copilot-agent', name: 'Copilot Coding Agent', kind: '仓库托管', configPath: '.github/mcp.json（仓库根）', snippet: 'json', note: '随仓库走：PR / issue 里的 agent 读它，本地 IDE 不读这份' },
   { id: 'jetbrains', name: 'JetBrains AI Assistant', kind: 'IDE / 设置界面', configPath: 'Settings | AI | MCP（2025.1+）', snippet: 'ui', uiSteps: ['打开 Settings | AI | MCP（2025.1 起内置，无需插件）', 'Add Server 选 Streamable HTTP，填端点 URL 与 Authorization 头', '也可用 Import 从 Claude Desktop 的配置一键带入'], note: '没有独立配置文件，GUI 里加，还能一键导入 Claude Desktop 配置' },
   // 2026-11-21 波8 R162 名册扩展（CLI 侧 mcp/infra-mcp-cli.mjs 先落地，页面这边补齐
@@ -301,7 +304,7 @@ const CLIENTS: ClientProfile[] = [
   { id: 'continue', name: 'Continue', kind: 'IDE 插件', configPath: '~/.continue/config.yaml', snippet: 'yaml', note: 'mcpServers 是 YAML 列表（name/command/args/env）；远程 headers 无官方文档，走 stdio 桥' },
   { id: 'kilo-code', name: 'Kilo Code', kind: 'CLI 可写入', configPath: '~/.config/kilo/kilo.json', snippet: 'json', note: '清单嵌在 mcp 键下（OpenCode 系血统），远程条目 type: remote + headers' },
   { id: 'q-cli', name: 'Amazon Q Developer CLI', kind: 'CLI 可写入', configPath: '~/.aws/amazonq/mcp.json', snippet: 'json', note: '远程 http 只支持 OAuth/开放端点（headers 无官方文档），接入走 stdio 桥' },
-  { id: 'crush', name: 'Crush', kind: 'CLI 可写入', configPath: '~/.config/crush/crushrc', snippet: 'command', note: '配置是 crushrc（Bash 语法），官方接法就是 mcp add 命令行；旧 JSON 格式已 deprecated' },
+  { id: 'crush', name: 'Crush', kind: 'CLI 手动粘贴', configPath: '~/.config/crush/crushrc', snippet: 'command', note: '配置是 crushrc（Bash 语法），官方接法就是 mcp add 命令行；旧 JSON 格式已 deprecated（install --write 拒写，片段手动粘贴执行）' },
   { id: 'warp', name: 'Warp', kind: 'CLI 可写入', configPath: '~/.warp/.mcp.json', snippet: 'json', note: '远程条目官方示例就是 url + headers（无 type/command 即远程），Bearer 可直连' },
   // 2026-11-20 zcode 接入战役（与 mcp/infra-mcp-cli.mjs 的 --client 清单同批；CLI 侧条目
   // 先落地，页面这边补齐对账）：服务器清单嵌在 mcp.servers 层（不是顶层 mcpServers）；

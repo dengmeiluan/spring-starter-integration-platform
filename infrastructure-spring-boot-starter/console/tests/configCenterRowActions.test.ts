@@ -38,7 +38,10 @@ test('W16-1：xns 行点击链补 setXnsMode(false)——病根是主列表 hidd
 // 同日写侧闭环 七→八项：+「全环境查此 Data ID」（单条多环境总览）；「编辑内容」
 // 升级为 JSX label——public 命名空间红线置灰（disabled + tooltip「严格禁止写入」，
 // 服务端 PUBLIC_WRITE_FORBIDDEN 无条件拒，入口先亮后拒只会让人白改一稿）。
-test('W16-2：配置行右键菜单八项（编辑内容[public 置灰] / 复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索 / 全环境查此 / 用 MCP 查询）', () => {
+// 同日 R168：public 之外补生产档置灰——与页头「新建配置」按钮同一判据（红线不容
+// 两种入口强度），tooltip 走「默认禁止+联系管理员开启」诚实口径（开关真值前端
+// 取不到，置灰是预判非终审）。
+test('W16-2：配置行右键菜单八项（编辑内容[public/生产 置灰] / 复制 dataId / 三段坐标 / 深链 / 连接中心追查 / 资源中心检索 / 全环境查此 / 用 MCP 查询）', () => {
   // 七个纯文本 label 在行菜单里各出现一次（label: 前缀防被 toast 文案误满足；
   // 「编辑内容」是 JSX label 单独锁，不进这个循环）
   for (const label of ['复制 Data ID', '复制坐标（命名空间/分组/Data ID）', '复制该配置链接', '在连接中心查此 Data ID', '在资源中心检索此 Data ID', '全环境查此 Data ID', '用 MCP 查询']) {
@@ -76,12 +79,19 @@ test('W16-2：配置行右键菜单八项（编辑内容[public 置灰] / 复制
   // ①「编辑内容」必须被 infra:config:write 权限门包住（无权限不渲染该项——
   //    PermissionButton「无权限返回 null」同语义），public ns 置灰（用户红线：
   //    服务端无条件拒写，入口先亮后拒只会让人白改一稿），打开动线进 openEditConfig
+  //    R168：生产 ns 同判置灰——与页头「新建配置」同一判据（不容两种入口强度），
+  //    tooltip 诚实口径「默认禁止+联系管理员开启」（开关真值前端取不到）
   assert.match(
     slice,
-    /\.\.\.\(canWriteConfig \? \[\{\s*key: 'edit-content',\s*label: <span title=\{activeNamespaceIsPublic \? 'public 命名空间严格禁止写入/,
+    /\.\.\.\(canWriteConfig \? \[\{\s*key: 'edit-content',\s*label: <span title=\{activeNamespaceIsPublic\s*\?\s*'public 命名空间严格禁止写入/,
     '「编辑内容」没有挂在 canWriteConfig 权限门内（或丢了 public 红线 tooltip）',
   );
-  assert.match(slice, /disabled: activeNamespaceIsPublic,/, '「编辑内容」在 public 命名空间没有置灰（红线：编辑入口必须禁）');
+  assert.match(
+    slice,
+    /: activeNamespaceIsProduction\s*\?\s*'生产命名空间默认禁止写入，如需发布请联系管理员开启 allow-publish-production 开关/,
+    '「编辑内容」生产档 tooltip 不是诚实口径（默认禁止+联系管理员开启，勿写死「禁止」）',
+  );
+  assert.match(slice, /disabled: activeNamespaceIsPublic \|\| activeNamespaceIsProduction,/, '「编辑内容」在 public/生产命名空间没有置灰（红线：与页头新建配置同一判据）');
   assert.match(page, /state\.permissions\.includes\('infra:config:write'\)/, '写权限判据不是 permissions.includes(infra:config:write)');
   assert.match(slice, /openEditConfig\(entry\)/, '「编辑内容」没有接 openEditConfig 打开动线');
   // ②「全环境查此 Data ID」（写侧闭环·单条多环境总览）：坐标进 envOverviewTarget

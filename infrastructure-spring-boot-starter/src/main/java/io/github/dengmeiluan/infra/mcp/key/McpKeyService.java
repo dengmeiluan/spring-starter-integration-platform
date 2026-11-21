@@ -1207,7 +1207,9 @@ public class McpKeyService {
      * {@code match:{productType|environment|connectionId 至少其一}} 的对象——
      * 三键全缺的条目是「永真覆盖」（命中一切行），静默落库等于给全部连接偷偷收窄，
      * 当场 400。条目 fieldAllowlist 走基线同一套拒绝链（未知字段 400、
-     * <b>密码类 400——红线：密码任何口径/覆盖都不可见</b>）；expiresAt 给了就必须是
+     * <b>密码类 400——红线：密码任何口径/覆盖都不可见</b>）；match 出现三键之外的
+     * 未知键（如 tenant）当场 400、不静默忽略（与 fieldAllowlist 同一纪律，
+     * 2026-11-21 R168）；expiresAt 给了就必须是
      * ISO-8601（Instant.parse 词汇），拼错 400（打错时间戳的「临时口径」会永不过期
      * 或立即失效，静默容忍比拒绝危险）。
      *
@@ -1225,6 +1227,18 @@ public class McpKeyService {
             }
             Map<String, String> matchIn = entry.get("match") instanceof Map
                     ? asStringMap(entry.get("match")) : null;
+            // R168：未知 match 键 400（与 fieldAllowlist「未知字段 400」同一纪律）——
+            // 静默忽略会把「以为圈了 tenant、实际圈了个寂寞」的作用域错觉落库。
+            if (matchIn != null) {
+                for (String key : matchIn.keySet()) {
+                    if (!"productType".equals(key) && !"environment".equals(key)
+                            && !"connectionId".equals(key)) {
+                        throw McpKeyException.invalidRequest("scopeOverrides.match 含未知键 \""
+                                + key + "\"：合法键只有 productType / environment / connectionId"
+                                + "（未知键不静默忽略——与 fieldAllowlist 同一拒绝纪律）");
+                    }
+                }
+            }
             Map<String, String> match = new LinkedHashMap<String, String>();
             for (String key : new String[] {"productType", "environment", "connectionId"}) {
                 String value = matchIn == null ? null : matchIn.get(key);

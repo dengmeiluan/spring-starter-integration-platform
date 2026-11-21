@@ -1750,6 +1750,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             红线置灰：public 命名空间无条件禁建（服务端 PUBLIC_WRITE_FORBIDDEN，无开关）；
             生产命名空间默认禁建（allow-publish-production 宿主侧决策，前端取不到开关
             状态——置灰+tooltip 说明，以实际为准）。
+            2026-11-21 R168：行右键「编辑内容」菜单项（本页 ~2630 行）已扩同款生产档，
+            两处入口同一判据互指——同一条红线不允许两种入口强度。
           */}
           {canWriteConfig ? (
             <Tooltip title={activeNamespaceIsPublic
@@ -2616,11 +2618,20 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                            * 红线（2026-11-21 用户令）：当前命名空间是 public 时
                            * 「编辑内容」置灰 + tooltip 说明——服务端无条件拒写
                            * （PUBLIC_WRITE_FORBIDDEN），入口先亮后拒只会让人白改一稿。
+                           * 2026-11-21 R168：生产档同判——与页头「新建配置」按钮（本页
+                           * ~1750 行）同一判据两处互指，红线不该一个入口置灰、另一个
+                           * 入口亮着靠抽屉内 precheck+403 兜底。开关真值前端取不到，
+                           * 文案走「默认禁止 + 联系管理员开启」诚实口径（writePrecheckNotice
+                           * 同口径），置灰只是预判，非终审。
                            */
                           ...(canWriteConfig ? [{
                             key: 'edit-content',
-                            label: <span title={activeNamespaceIsPublic ? 'public 命名空间严格禁止写入（服务端无条件拒绝发布，无任何开关可放行）' : '编辑配置内容（草稿 → 对比 → 校验门 → 受控发布）'}>编辑内容</span>,
-                            disabled: activeNamespaceIsPublic,
+                            label: <span title={activeNamespaceIsPublic
+                              ? 'public 命名空间严格禁止写入（服务端无条件拒绝发布，无任何开关可放行）'
+                              : activeNamespaceIsProduction
+                                ? '生产命名空间默认禁止写入，如需发布请联系管理员开启 allow-publish-production 开关（开关状态前端不可见，以实际为准）'
+                                : '编辑配置内容（草稿 → 对比 → 校验门 → 受控发布）'}>编辑内容</span>,
+                            disabled: activeNamespaceIsPublic || activeNamespaceIsProduction,
                           }] : []),
                           { key: 'copy-dataid', label: '复制 Data ID' },
                           { key: 'copy-coord', label: '复制坐标（命名空间/分组/Data ID）' },

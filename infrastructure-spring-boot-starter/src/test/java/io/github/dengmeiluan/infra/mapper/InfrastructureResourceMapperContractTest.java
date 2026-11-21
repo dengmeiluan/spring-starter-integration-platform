@@ -551,6 +551,11 @@ class InfrastructureResourceMapperContractTest {
         assertTrue(orphans.contains("t.active_resources > 0"));
         assertTrue(orphans.contains("left join infra_resource_source_registry r"));
         assertFalse(orphans.contains("${"), "孤儿查询不得出现未绑定拼接");
+        // 2026-11-21 R168 事故回归锁（PG 42803）：SELECT 列表相关子查询不得引用
+        // 非分组列 s.catalog_origin（GROUP BY 无该列，产线共享 PolarDB 必报错）——
+        // 子查询 origin 条件必须走绑定常量（渲染为 ?），与外层 WHERE 等值。
+        assertTrue(orphans.contains("c.catalog_origin = ?"),
+                "孤儿查询子查询 origin 必须绑定常量——实际: " + orphans);
 
         // 逻辑组两聚合：EXISTS 半连接授权下推 + 环境 CSV 展开 + 桶序
         String envCounts = render(catalogAndState,
@@ -587,6 +592,9 @@ class InfrastructureResourceMapperContractTest {
         assertTrue(reconcile.contains("coalesce(s.resource_count, 0) as scannedCount"));
         assertTrue(reconcile.contains("and c.active = true"));
         assertTrue(reconcile.contains("s.source_key in ( ? , ? )"));
+        // R168 同款 42803 回归锁：对账查询子查询 origin 同样必须绑定常量
+        assertTrue(reconcile.contains("c.catalog_origin = ?"),
+                "对账查询子查询 origin 必须绑定常量——实际: " + reconcile);
 
         String providerCounts = render(catalogAndState,
                 "io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper"
@@ -607,6 +615,15 @@ class InfrastructureResourceMapperContractTest {
                 "mapper/infrastructure/InfrastructureResourceLogicalGroupMapper.xml")) {
             assertFalse(readResource(resource).matches("(?s).*\\$\\{[^}]+}.*"));
         }
+
+        // R168 源文层防回潮：两条 GROUP BY 查询的 SELECT 相关子查询不得引用
+        // 非分组列 s.catalog_origin（渲染层断言见上，此处在 XML 源文直接锁形态）
+        String scanStateXml = readResource(
+                "mapper/infrastructure/InfrastructureResourceScanStateMapper.xml");
+        assertFalse(statement(scanStateXml, "selectOrphanSuspects")
+                .contains("c.catalog_origin = s.catalog_origin"));
+        assertFalse(statement(scanStateXml, "selectCountReconciliation")
+                .contains("c.catalog_origin = s.catalog_origin"));
     }
 
     private static String render(Configuration configuration, String statementId,

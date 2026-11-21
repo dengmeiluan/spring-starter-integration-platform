@@ -89,6 +89,6 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.sources.overviewCollapsed.v1', usedBy: 'SourcesPage(useChromeCollapse)', purpose: '接入与规则页读数带收起状态' },
   // 2026-11-21 R159 布局弹性（工蚁 A1）：导出预检明细表列宽拖拽 + 平台链接分组
   // 标签列拖宽——两处都是 cc 左树/def 表同款「拖拽记忆」范式的补齐。
-  { key: 'infra.connections.exportPreflightColWidths.v1', usedBy: 'ExportDrawer(useColumnWidths)', purpose: '导出预检明细表 7 列列宽记忆（逐列 40–1200）' },
+  { key: 'infra.connections.exportPreflightColWidths.v1', usedBy: 'ExportDrawer(useColumnWidths)', purpose: '导出预检明细表 7 列列宽记忆（逐列 60–800，PANEL_COL_MIN/MAX_WIDTH 钳制）' },
   { key: 'infra.platform-links.groupColWidth.v1', usedBy: 'PlatformLinksPage', purpose: '分组标签列宽记忆（96–320，双击复位 148）' },
 ];

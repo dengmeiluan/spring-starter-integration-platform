@@ -70,5 +70,24 @@ export function useColumnWidths(storageKey: string) {
     }
   }, [storageKey]);
 
-  return { colWidths, startColumnResize, resetColumnWidth };
+  /** 键盘调宽（2026-11-21 R168 可达性补齐）：当前渲染宽 ± 步长，钳制与鼠标拖拽
+   *  同界（clampPanelColWidth），落 storage 与 onUp 同一持久化路径——调用方只管
+   *  给「当前宽 + delta」（默认宽由 widthOf 在组件层算），Home 复位走 resetColumnWidth。 */
+  const nudgeColumnWidth = useCallback(
+    (widthKey: string, currentWidth: number, delta: number) => {
+      const next = {
+        ...colWidthsRef.current,
+        [widthKey]: clampPanelColWidth(currentWidth + delta),
+      };
+      setColWidths(next);
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        /* 非浏览器环境/隐私模式 */
+      }
+    },
+    [storageKey],
+  );
+
+  return { colWidths, startColumnResize, resetColumnWidth, nudgeColumnWidth };
 }

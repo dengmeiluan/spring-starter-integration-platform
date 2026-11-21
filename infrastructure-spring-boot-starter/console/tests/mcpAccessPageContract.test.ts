@@ -1453,6 +1453,29 @@ test('客户端矩阵 ≥15 家且含配置路径与片段类型（2026-11-20 �
   }
 });
 
+test('R168 拒写族 kind 诚实档：install --write 拒写的客户端不标「CLI 可写入」', () => {
+  // CLI 侧 refusalReason 的判据：snippet==='yaml' 一律拒写（goose/deepseek-runtime/
+  // continue），crush 专门拒写（crushrc Bash 语法，JSON 旧格式已 deprecated）。
+  // 页面把这几家标「CLI 可写入」是失真——用户以为 install --write 能写进去，
+  // 实际拿到 written:false + 拒绝理由。kilo/q-cli/warp 是 JSON 真可写，保持原档。
+  const clients = arrayLiteral('CLIENTS');
+  for (const id of ['crush', 'goose', 'deepseek-runtime', 'continue']) {
+    const entry = clients.split('\n').find((line) => line.includes(`{ id: '${id}',`));
+    assert.ok(entry, `客户端矩阵缺 ${id}`);
+    assert.ok(
+      !entry.includes("kind: 'CLI 可写入'"),
+      `${id} 的 install --write 是拒写通道，kind 不得标「CLI 可写入」：${entry.trim()}`,
+    );
+  }
+  for (const id of ['kilo-code', 'q-cli', 'warp']) {
+    const entry = clients.split('\n').find((line) => line.includes(`{ id: '${id}',`));
+    assert.ok(
+      entry && entry.includes("kind: 'CLI 可写入'"),
+      `${id} 是 JSON 可写通道，kind 应保持「CLI 可写入」`,
+    );
+  }
+});
+
 test('UI 添加型客户端渲染步骤小卡，不渲染代码块（2026-11-20）', () => {
   // Cherry Studio / JetBrains 这类「设置面板里点出来」的客户端没有配置文件：
   // 给它们 mcpServers JSON 代码块，用户会去找不存在的文件。snippet: 'ui' 是第四种

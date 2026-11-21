@@ -164,7 +164,10 @@
          三者 OR 命中后还须 active_resources > 0——源正常下线（资源已被 stale 失活
          批清掉）不是孤儿，只是历史。provider_type 由源注册表 LEFT JOIN 补（注册表
          每 source_key × resource_type 一行，min() 收敛 join 重复；无注册行=null）。
-         授权下推：authzSourceKeys（V7 预解析，调用侧保证非空）。 -->
+         授权下推：authzSourceKeys（V7 预解析，调用侧保证非空）。
+         2026-11-21 R168 判例：SELECT 列表的相关子查询不得引用非分组列
+         s.catalog_origin（PG 42803——GROUP BY 无该列，产线共享 PolarDB 严查）；
+         子查询 origin 条件走绑定常量 #{origin}（与外层 WHERE 等值），勿改回 s. 列引用。 -->
     <select id="selectOrphanSuspects"
             resultType="io.github.dengmeiluan.infra.vo.InfrastructureOrphanSuspectRow">
         select t.source_key as sourceKey,
@@ -179,7 +182,7 @@
                    s.last_attempt_at,
                    (select count(1)
                     from infra_resource_catalog c
-                    where c.catalog_origin = s.catalog_origin
+                    where c.catalog_origin = #{origin}
                       and c.source_key = s.source_key
                       and c.active = true) as active_resources
             from infra_resource_scan_state s
@@ -208,7 +211,9 @@
          各自独立可断言，对账测试更直白）。provider/environment 注册表 LEFT JOIN
          min() 收敛（同孤儿查询先例）。授权下推：authzSourceKeys（调用侧保证非空）。
          判例：resource_count 语义是「扫描轮见过的资源数」，目录侧 stale 失活/跨源
-         收养都会造成合法差值——本查询只如实对账，不预设哪侧是对的。 -->
+         收养都会造成合法差值——本查询只如实对账，不预设哪侧是对的。
+         2026-11-21 R168 判例：相关子查询 origin 条件走绑定常量 #{origin}，不得引用
+         非分组列 s.catalog_origin（GROUP BY 只有 source_key/resource_count，PG 42803）。 -->
     <select id="selectCountReconciliation"
             resultType="io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow">
         select s.source_key as sourceKey,
@@ -217,7 +222,7 @@
                coalesce(s.resource_count, 0) as scannedCount,
                (select count(1)
                 from infra_resource_catalog c
-                where c.catalog_origin = s.catalog_origin
+                where c.catalog_origin = #{origin}
                   and c.source_key = s.source_key
                   and c.active = true) as catalogActiveCount
         from infra_resource_scan_state s

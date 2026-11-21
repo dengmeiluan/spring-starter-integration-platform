@@ -21,7 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>钉四组性质：
  * <ol>
  *   <li><b>签发收参与归一</b>：match 键 trim、清单去重序稳、合法形状落库并回显计数；</li>
- *   <li><b>拒绝链</b>：match 三键全缺（永真覆盖）/ 空白 match 值 / 密码类字段
+ *   <li><b>拒绝链</b>：match 三键全缺（永真覆盖）/ 空白 match 值 / 未知 match 键
+ *       （R168：与 fieldAllowlist 同纪律）/ 密码类字段
  *       （<b>红线：密码任何口径/覆盖不可见</b>）/ 未知字段 / 非法 expiresAt 全部当场 400
  *       ——静默容忍「打错时间戳的临时口径永不过期」比拒绝危险；</li>
  *   <li><b>原地改与清空</b>：null = 不改、空清单 = 清空，审计快照带 overrides 前后计数；</li>
@@ -170,6 +171,26 @@ class McpKeyScopeOverrideTest {
                 service().issue(KeyFixtures.admin(), spec));
         assertEquals(400, ex.getStatus().value());
         assertTrue(ex.getMessage().contains("ISO-8601"), "报错给出可解析的格式示例：" + ex.getMessage());
+    }
+
+    @Test
+    void issueRejectsUnknownMatchKey() {
+        // R168：未知 match 键当场 400、不静默忽略——与 fieldAllowlist「未知字段 400」
+        // 同一纪律；静默忽略会落一条「以为圈了 tenant、实际圈了个寂寞」的作用域错觉
+        McpKeySpec spec = spec("typo-match-key");
+        Map<String, Object> entry = new LinkedHashMap<String, Object>();
+        Map<String, Object> match = new LinkedHashMap<String, Object>();
+        match.put("tenant", "t-1");
+        entry.put("match", match);
+        spec.setScopeOverrides(Arrays.asList(entry));
+        McpKeyException ex = assertThrows(McpKeyException.class, () ->
+                service().issue(KeyFixtures.admin(), spec));
+        assertEquals(400, ex.getStatus().value());
+        assertTrue(ex.getMessage().contains("tenant"), "报错回显未知键名：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("productType")
+                        && ex.getMessage().contains("environment")
+                        && ex.getMessage().contains("connectionId"),
+                "报错误写明合法三键：" + ex.getMessage());
     }
 
     // ───────────── 原地改 / 清空 / 审计 ─────────────

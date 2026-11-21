@@ -91,6 +91,33 @@ test('C2 导出预检明细表：7 列接 useColumnWidths（列宽拖拽记忆 +
   assert.ok(!exportDrawer.includes('width: 268,'), '连接列不应再写死 268px');
 });
 
+test('R168 导出预检明细表拖拽热区键盘可达：←/→ 调宽 + Home 复位 + separator 语义', () => {
+  // 照 PlatformLinksPage 分组手柄范式：纯鼠标热区对键盘用户是死路——tabIndex 进
+  // Tab 序、separator 语义带 valuemax/valuemin/valuenow、←/→ ±8 / Shift ±24、
+  // Home 复位（与双击同语义）。钳制由 nudgeColumnWidth→clampPanelColWidth 收敛。
+  assert.match(exportDrawer, /nudgeColumnWidth: nudgePreColWidth/, 'useColumnWidths 应解构键盘调宽回调');
+  assert.match(exportDrawer, /role: 'separator'/, '拖拽热区应带 separator 语义');
+  assert.match(exportDrawer, /tabIndex: 0/, '拖拽热区应可 Tab 聚焦');
+  assert.match(exportDrawer, /'aria-valuemin': PANEL_COL_MIN_WIDTH/, '应带最小宽 ARIA（60）');
+  assert.match(exportDrawer, /'aria-valuemax': PANEL_COL_MAX_WIDTH/, '应带最大宽 ARIA（800）');
+  assert.match(exportDrawer, /'aria-valuenow': preColWidth\(key\)/, 'ARIA 当前值应随列宽记忆联动');
+  assert.match(
+    exportDrawer,
+    /const step = event\.shiftKey \? 24 : 8;/,
+    '键盘步长应为 ←/→ ±8、Shift ±24（与平台链接手柄同律）',
+  );
+  assert.match(
+    exportDrawer,
+    /event\.key === 'ArrowLeft' \|\| event\.key === 'ArrowRight'/,
+    '←/→ 应触发 nudgeColumnWidth 调宽',
+  );
+  assert.match(
+    exportDrawer,
+    /\} else if \(event\.key === 'Home'\) \{\s*event\.preventDefault\(\);\s*resetPreColWidth\(key\);/,
+    'Home 应复位列宽（与双击同语义）',
+  );
+});
+
 test('ExportDrawer 裸 Tag 收编：antd Tag 退场，计数走 tabular-nums', () => {
   assert.ok(!exportDrawer.includes('<Tag'), '裸 antd Tag 应全部收编为 SemanticTag');
   assert.ok(!/\bTag,/.test(exportDrawer.split('\n')[1] ?? ''), 'antd Tag import 应已移除');

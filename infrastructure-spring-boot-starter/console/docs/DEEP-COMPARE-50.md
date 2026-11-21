@@ -1295,3 +1295,32 @@ memo 复活。
   **4134/0(clean test)**;CLI node --test 33/33;pages-render 36/36;design-review 36 图
   (manifest 几何断言全过);alignment 六页×六不变量 0 超差;interactions 18/18。**未 bump 未
   发版——2.0.109 候令态含波5~波8 全量**。
+
+### R168 [兵蚁双路终审·提交后复审] 问题清零批(2026-11-21)
+
+- **Java 路终审**:双红线/凭据/fail-closed/Java8/回归/SQL 注入/审计面七维全过;**P1×1**——
+  selectCountReconciliation SELECT 列表相关子查询引用非分组列 `c.catalog_origin=s.catalog_origin`
+  (GROUP BY 无该列,PG 仅认主键 FD)→产线 PolarDB 必报 42803,扫描对账维上线即恒降级 null+每请求
+  WARN,契约测试字符串断言与 mock mapper 均抓不到;**顺带翻出波7 同款遗留** selectOrphanSuspects
+  (:175-199)——孤儿嫌疑读数自波7 起在 PG 上失败路径上(readRetry 外层无 catch 严重时 500)。
+  修法一行=子查询条件改绑定常量 `#{origin}`(与外层 WHERE 等值不参与 GROUP BY 检查),两处语句注释
+  补判例+契约测试渲染层(`c.catalog_origin = ?`)与源文层双锁防回潮。
+- **前端路终审**:交互态/草稿保护链/双红线 UI/深链契约/视觉一致性/测试质量/CLI/文档漂移八维过
+  (草稿保护=X/遮罩/ESC 全走 requestClose+changed 守卫;buildMcpQueryUrl 截断正则数学正确与实现
+  同构;typeTone 单源两消费点;xns chips 6 处全 token 化暗色翻转成立);**P2×3**——①prefsKeys
+  exportPreflightColWidths 文案「40–1200」与实际钳制 60–800(PANEL_COL_MIN/MAX)失真→文案改真值;
+  ②生产 ns「新建」置灰但行右键「编辑内容」不置灰=同一红线两种入口强度→编辑项扩生产档 disabled
+  +诚实 tooltip(开关状态前端不可见以实际为准,与 writePrecheckNotice 同律)两处注释互指;
+  ③ExportDrawer 预检表手柄纯鼠标零键盘(同波三处新表两种标准)→useColumnWidths 加
+  nudgeColumnWidth 纯函数+手柄 role=separator/tabIndex/aria 三件套+←→±8/Shift±24/Home 复位。
+- **顺手两 P3**:requireScopeOverrides match 出现三键之外的键(如 tenant)静默忽略→改 400 报错
+  写明合法三键(与 fieldAllowlist 未知字段同纪律);crush/goose/deepseek-runtime 前端 kind 统一
+  「CLI 手动粘贴」诚实档(kilo/q-cli/warp 保持「CLI 可写入」,拒写族/可写族双向断言钉死)。
+- **记档不做**:onOpenMcpQuery 死接线(下波 ConnectionsPage 解锁再删)/Sources 深链不清参(重放无害
+  可预期)/审计快照计数形式(设计声明)/内置审计表 dataId 原文(与 SPI 摘要口径有意分叉已注释,非
+  密码类不触红线)/V19 回填与 rebuild 聚合口径差(均不越权,delete-all+rebuild 既有模型固有)/
+  copyOverrides 浅拷贝(既有判例)。
+- **门禁终态**:后端 **4135/0(+1)**;前端 **2176/2175+1跳 0 fail(+2)**/tsc 0/lint 0。12 文件。
+  ⭐判例:**PG 相关子查询 GROUP BY 红线**——子查询引用外层别名列必须进 GROUP BY 或改绑定常量;
+  契约测试只断言 XML 字符串渲染,语义级 SQL 缺陷(42803)需真库或语义断言才抓得到,记入 backlog
+  (H2 无 PG FD 语义差异=同 XML 双库行为分叉盲区)。
