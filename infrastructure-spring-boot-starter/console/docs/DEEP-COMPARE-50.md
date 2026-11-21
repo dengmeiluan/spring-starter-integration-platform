@@ -1366,3 +1366,59 @@ memo 复活。
 - **R188 [⭐⭐波10 最大判例:guardsBite Windows 句柄吃还原写=破坏残留三连]**:现象=前端全量跑完 2-7 红轮换(CONTRIBUTING.md GONE 态/toolbarFiltersProps any 态/ConnectionsPage changeFilter 态/api/mcp.ts limit 行删除态),单跑修复后再跑又留新一处。根因=guardsBite 的 finally `writeFileSync(file, original)` 字节级还原在 Windows 句柄竞争(杀软/索引/并行读者)下偶发 EUNKNOWN/EBUSY——**还原一旦失败=破坏永久留在工作区+下一轮「找不到破坏点」连锁红**。连带破案=①W-J1 README 权限串总数 12 误写成 8 被权限串元守卫咬住(守卫价值再实证——文档说小=宿主漏授=死页,K2F 刚 11→12);②19:58「倒退实验」误判——实为 guardsBite 破坏残留非并行 lane。修=**还原写重试兜底**(5 次×60ms 自旋,单次句柄失败不再永久留伤)+15 用例破坏态扫描器收尾验证 ALL_CLEAN。**判例:改写型测试的还原路径必须有句柄重试兜底(Windows);「无注释无守卫随迁的怪改动」先查改写型测试运行窗口再判并行 lane**。
 - **门禁终态(波10)**:后端 **4274/0 clean**(4176→+98:R178+38/R179+28/R181+24/W-J4+8);前端 **2276/2275+1 既定 skip/0 红**(2246→+30,含两新 spec 组);tsc 0/lint 0;CLI **36/36**;pages-render **36/36**;alignment **0 超差**;interactions **18/18**;guardsBite 治本后 14/14;破坏残留扫描 ALL_CLEAN。未 bump 未发版——2.0.111 候令态含波10 全量。
 - **跳过记档 backlog**:收养处置写动作+shardPattern 证据(涉 V20 迁移,V19 事故判例后待用户令);监听者 IP 反查(数据面支持度不确定);配置标签 appName/configTags;资源健康趋势(扫描快照落健康计数涉结构);客户端新候选(Sourcegraph Cody/Qwen CLI/通义灵码等——无官方出处核实不进册,宁少勿滥);Milvus INSTANCE rowCount 通道无上限(大库 O(N) 远程调用,复用轻量 l
+
+## 附章八:产线连发与抖动卡顿攻坚(R135-R141,2026-11-20)
+
+> 用户令链:发版产线→验证 MCP 全套→抖动三报→「事件触发无限抖动」→卡顿→搜索框宽度。
+> 产线通道=quotehub 干净 clone@HEAD+QUOTEHUB_JAR_OVERRIDE+deploy2.py(守卫三道);
+> 真账号通道=deng_test_x1;当日 2.0.103→107 五连发。
+
+### R135 [发版] 2.0.103 上 nexus+产线 — ✅
+三向 md5 一致(23f8fc9d..84d2)/BOOT-INF=0/懒 chunk 指纹实证;发版四文件清单
+(pom/README/README_EN/QUICKSTART)+starter README=五处,漏一处即 readmeNumbers 红。
+
+### R136 [P0] 抖动三报攻坚 — ✅(2.0.104/106 两轮)
+- 三报:搜索框 focus/「全部分组」下拉/连接表列头;四环境 headless(本地/产线匿名/
+  产线真账号/DPI1.25)全零几何复现。
+- 2.0.104 防御双修:fit-content→inline-block(缩放态测量循环)+SearchBox 弹层
+  maxHeight 340(翻转临界震荡)。
+- ⭐2.0.106 终审:用户线索「这么大小窗口」破案——**三处 ResizeObserver 结构性
+  反馈环**(量宽/高→setState→被量对象变→RO 再触发,窗口落滚动条临界带=无限互驱);
+  scrollbar-gutter 稳视觉槽但 RO 对 1px 也派发,**滞回才是断点**(连接 measure 16px/
+  资源 updateHeight 4px/update 16px)。
+
+### R137 [perf] 卡顿实测+窗口化 — ✅(2.0.105)
+CPU 6x 节流+交互流才现形(静息采样测不出——「高配机须节流」判例再验):连接表滚动
+p95=54ms/max=3000ms、悬停 max=3963ms(Profile:antd 渲染 30%)。修=W22 窗口化
+(renderWindow 下沉表组件,滑移只重渲表格子树;antd virtual 被仓内 2026-09-08 判例
+否决;Ctrl+F 修为全页+窗外滑窗;80 行阈值)+W21(scrollbar-gutter 23 容器/transition
+布局属性清 3 处禁回潮/chip 收窄 td/无限滚动 IO 哨兵)。修后 DOM 行 100+→21、
+悬停 max -92%、滚动 max -62%。
+
+### R138 [验证] MCP 全套产线打通 — ✅
+VIEWER 谜团终审=**生产库配置漂移**(产线 JVM 连 quote_hub 库≠.env 的 dev 库;admin
+生产库缺超管角色绑定;补一条 sys_user_role(1,1) 与 dev 对齐);**key.permissions
+须签发时显式传**(allowedTools 只管工具面)。8 工具 21 action 真调全通(credentialScope
+endpoint-account 生产裁剪实证 detailFields=0/diff-group 119-31-1/MSE history
+available=true);测试 key 双 revoke 收尾。
+
+### R139 [抢修] 资源检索 500 — ✅
+用户实报「搜索框有问题/点了不变」=REST search 500 DATA_STORE_UNAVAILABLE。
+根因=**ParadeDB BM25 索引 chunk 损坏**(invalid chunk style tag: 131;statement
+timeout 打断 pdb 写入致半截 chunk)。诊断坑:count(*) 不解压=顺序扫描假绿;栈里
+Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest 复活。
+
+### R140 [UX] 搜索框宽度 — ✅(2.0.107)
+用户真诉「很短输入文本看不全」:SearchBox 组件层保底 220px(此前 0 可被挤瞎)+
+资源页 280(控件最密页);实测 1920:资源 280/连接 289/配置 300。
+
+### R141 [判例] 本段六条 — ✅
+①产线守卫链完备(deploy2 三道判据+守卫抓 WIP 是feature);②PixPin RGBA 图双视觉
+模型稳定 400(转RGB/缩图偶过)——图读不出时按强线索直击;③探针嵌 key/嵌模板的
+静默失败(旧 key/转义炸)都要从「输出空」反查;④Node fetch 解析 content[0].text
+偶发 null——工具验证以 curl 手打为准;⑤refresh 端点 body 收空 query 非确认体;
+⑥PG 抢修通道=服务器 .env 的 infrastructure.datasource.*+psycopg2 直连。
+
+### 产线五连发终态
+前端 1873/后端 3847;2.0.103(功能)/104(抖动防御)/105(卡顿窗口化)/106(RO 滞回
+断环)/107(搜索框宽度)——全部 md5 字节链核验;MCP 全套/检索/宽度/抖动待用户终验。
