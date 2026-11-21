@@ -25,6 +25,12 @@ import java.util.Set;
  * Milvus collection 元信息面板（2026-09-04 第十六轮）：加载状态/行数/维度 +
  * schema 字段子表，与 Attu（官方控制台）的 collection 总览对齐。
  * 数据面全部只读端点（describe/get_stats/get_load_state），fail-closed 缺块不编造。
+ *
+ * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（名称/状态/计数/
+ * schema），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
+ * {@code McpCredentialPolicy} 口径裁剪（对齐 McpToolInvoker 统一搜索投影处的同类注释），
+ * 面板不经手那道裁剪；往本 provider 的面板 Entry 加 host/endpoint/账号/凭据类字段前
+ * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
  */
 @Component
 public class InfrastructureMilvusCollectionDetailPanelProvider implements ResourceDetailPanelProvider {
@@ -116,10 +122,13 @@ public class InfrastructureMilvusCollectionDetailPanelProvider implements Resour
         Map<String, String> row = findRow(detailRows, collectionName);
         String loadState = dataPlane.getLoadState(
                 baseUri, username, password, timeout, collectionName);
-        // 一次看清面板三个输入（loaded/rowCount 归因观测点，哑剧防线）
-        log.warn("[MILVUS-PANEL] inputs collection={} baseUri={} detailRowCount={} "
+        // 一次看清面板三个输入（loaded/rowCount 归因观测点，哑剧防线）。
+        // 2026-11-21 波9：baseUri 从本行移除——WARN 每次构建都落 endpoint 坐标，
+        // 日志外流即坐标外流；排障归因只需要 collection 名与三个输入的取值形态，
+        // 连不上时看 baseUri 也不解决（凭据/网络排查走连接中心详情）。
+        log.warn("[MILVUS-PANEL] inputs collection={} detailRowCount={} "
                         + "matchedRow={} loadState={}",
-                collectionName, baseUri, detailRows == null ? -1 : detailRows.size(),
+                collectionName, detailRows == null ? -1 : detailRows.size(),
                 row != null, loadState);
         List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
         entries.add(new InfrastructureResourcePanelVO.Entry(

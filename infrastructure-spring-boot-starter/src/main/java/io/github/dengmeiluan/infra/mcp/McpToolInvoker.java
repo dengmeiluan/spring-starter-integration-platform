@@ -5,10 +5,12 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConsolePageType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureMatchMode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus;
+import io.github.dengmeiluan.infra.catalog.InfrastructureVerifyScope;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearcher;
@@ -16,10 +18,14 @@ import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
+import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
+import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
@@ -116,6 +122,14 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 由容器对 @Bean 产物统一后置处理，宿主不装配就不注入，测试直接 new 保持 null。
      */
     private InfrastructureUnifiedSearchQueryService unifiedSearchQueryService;
+    /**
+     * 2026-11-21 波9 W-J2：Redis 单 key 探活（infra_connections.redis-key-probe）。
+     * 可为 null（核心未装配时该 @Component 不存在），null 时该 action 明确拒绝而不是
+     * 返回空结果——与 {@code unifiedSearchQueryService} 同一条 setter 软注入判例：
+     * 构造链被自动配置钉死，为一个可缺依赖改装配签名会让所有自定义 dispatcher 的
+     * 宿主跟着改；{@code @Autowired(required=false)} 由容器对 @Bean 产物统一后置处理。
+     */
+    private InfrastructureRedisKeyProbeService redisKeyProbeService;
 
     public McpToolInvoker(InfrastructurePlatformLinkService platformLinkService,
                           InfrastructureConnectionService connectionService,
@@ -153,6 +167,13 @@ public class McpToolInvoker implements McpToolDispatcher {
     public void setUnifiedSearchQueryService(
             InfrastructureUnifiedSearchQueryService unifiedSearchQueryService) {
         this.unifiedSearchQueryService = unifiedSearchQueryService;
+    }
+
+    /** Redis 单 key 探活软注入（理由见字段注释：核心未装配是合法部署形态）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRedisKeyProbeService(
+            InfrastructureRedisKeyProbeService redisKeyProbeService) {
+        this.redisKeyProbeService = redisKeyProbeService;
     }
 
     @Override
@@ -282,6 +303,28 @@ public class McpToolInvoker implements McpToolDispatcher {
                     throw McpException.invalidParams("connectionId 必填");
                 }
                 return connectionService.verificationHistory(connectionId);
+            }
+            /*
+             * 2026-11-21 波9 W-J2：Redis 单 key 探活（只读）。与 REST POST
+             * /connections/{connectionId}/redis-key/probe 同一条链（service 直通），
+             * 权限同 list 的 CONNECTION_VIEW。EXISTS/TYPE/TTL 三个 O(1) 只读命令，
+             * 不发 KEYS/SCAN 等枚举命令（service 侧安全守卫钉住）；测试环境限定
+             * （dev/qa/uat）也在 service 侧承担——prod 连接如实返回 outcome=
+             * POLICY_BLOCKED，MCP 层不绕过也不重复第二套判定。
+             */
+            if ("redis-key-probe".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                if (redisKeyProbeService == null) {
+                    // 与 infra_config_center 的 null 检查同判例：不能把「核心未装配」
+                    // 报成「工具没实现」，排查方向会跑偏。
+                    throw McpException.forbidden(
+                            "Redis 单 key 探活未装配：infrastructure.enabled=false 时核心组件"
+                                    + "（InfrastructureRedisKeyProbeService）不装配，该动作不可用；"
+                                    + "如需使用请开启基础设施核心装配");
+                }
+                final String connectionId = requireText(args, "connectionId");
+                final String key = requireText(args, "key");
+                return redisKeyProbeService.probe(connectionId, key).toVO();
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -422,6 +465,105 @@ public class McpToolInvoker implements McpToolDispatcher {
                     public Object get() {
                         return resourceLocatorService.detailPanels(
                                 resourceKey, resourceScope(principal));
+                    }
+                });
+            }
+            /*
+             * 2026-11-21 波9 W-J2（registry 欠账回收）：资源只读探针族三支——
+             * REST POST /resource-locator/{verify,live-search,console-link} 的
+             * MCP 直通。权限与 REST @PreAuthorize 同构：verify/live-search 双权
+             * （view + config），console-link 仅 view。只读探针不是写动作：不吃
+             * allow-write 总闸、不收 confirm（只读 action 收 confirm 说明调用端
+             * 拼错了动作，白名单层已拦）。域异常经 translateCatalogException 按
+             * REST 的 400/403/404 语义就近翻译（与详情面板族同判例）。
+             */
+            if ("verify".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                requirePermission(principal, RESOURCE_CONFIG);
+                final String resourceKey = requireResourceKeyArg(args);
+                String scope = str(args, "scope");
+                if (scope == null || scope.isEmpty()) {
+                    throw McpException.invalidParams(
+                            "scope 必填（RESOURCE_ONLY=只探资源本身 / "
+                                    + "ALL_LOCATIONS=探全部所在位置，与 REST verify 的 scope 同枚举）");
+                }
+                final InfrastructureVerifyScope verifyScope =
+                        enumValue(InfrastructureVerifyScope.class, "scope", scope);
+                final InfrastructureResourceVerifyRequest request =
+                        new InfrastructureResourceVerifyRequest();
+                request.setResourceKey(resourceKey);
+                request.setScope(verifyScope);
+                return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return resourceLocatorService.verify(request, resourceScope(principal));
+                    }
+                });
+            }
+            if ("live-search".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                requirePermission(principal, RESOURCE_CONFIG);
+                final String keyword = requireText(args, "keyword");
+                final String environment = requireText(args, "environment");
+                /*
+                 * 非 prod 限定是 REST 侧语义（DTO @Pattern dev|qa|uat），MCP 面同样保：
+                 * prod 在本层按参数问题 -32602 拒下（对齐 REST 的 400），service 层
+                 * requireLiveSearchEnvironment → SCOPE_FORBIDDEN 仍是兜底——两层都
+                 * 不放行生产，不存在「MCP 绕过 REST 守卫」的路径。
+                 */
+                requireChoice("environment", environment, LIVE_SEARCH_ENVIRONMENTS);
+                final InfrastructureProductType productType = enumValue(
+                        InfrastructureProductType.class, "productType",
+                        requireText(args, "productType"));
+                final InfrastructureResourceType resourceType = enumValue(
+                        InfrastructureResourceType.class, "resourceType",
+                        requireText(args, "resourceType"));
+                final InfrastructureResourceLiveSearchRequest request =
+                        new InfrastructureResourceLiveSearchRequest();
+                request.setKeyword(keyword);
+                request.setEnvironment(environment);
+                request.setProductType(productType);
+                request.setResourceType(resourceType);
+                /*
+                 * 域异常翻译：live-search 不按 resourceKey 定位（catalogToRpc 的
+                 * 「resourceKey=… 不存在」措辞在这里会说谎），按错误码就近翻译——
+                 * INVALID_REQUEST → -32602（参数/组合不合法）、SCOPE_FORBIDDEN →
+                 * -32003（环境/位置超范围，含服务层 prod 兜底拒）、其余数据面错误
+                 * → -32603 带域码名（稍后重试或换来源）。
+                 */
+                try {
+                    return resourceLocatorService.liveSearch(request, resourceScope(principal));
+                } catch (InfrastructureCatalogException ex) {
+                    if (ex.getErrorCode() == InfrastructureCatalogErrorCode.INVALID_REQUEST) {
+                        throw McpException.invalidParams(
+                                "INVALID_REQUEST：live-search 的参数组合不合法"
+                                        + "（keyword 长度/形态、environment∈dev|qa|uat、"
+                                        + "productType/resourceType 组合；可先用 infra_resources.search 确认坐标）");
+                    }
+                    if (ex.getErrorCode() == InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN) {
+                        throw McpException.forbidden(
+                                "范围被拒（SCOPE_FORBIDDEN）：live-search 仅限非生产环境"
+                                        + "（dev|qa|uat），且该环境/产品组合须在本 key 的可见范围内");
+                    }
+                    throw McpException.internal(
+                            "数据面错误 " + ex.getErrorCode().name() + "："
+                                    + ex.getErrorCode().getSafeMessage());
+                }
+            }
+            if ("console-link".equals(action)) {
+                requirePermission(principal, RESOURCE_VIEW);
+                final String resourceKey = requireResourceKeyArg(args);
+                final InfrastructureConsolePageType pageType = enumValue(
+                        InfrastructureConsolePageType.class, "pageType",
+                        requireText(args, "pageType"));
+                final InfrastructureConsoleLinkRequest request =
+                        new InfrastructureConsoleLinkRequest();
+                request.setResourceKey(resourceKey);
+                request.setPageType(pageType);
+                return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return resourceLocatorService.consoleLink(request, resourceScope(principal));
                     }
                 });
             }
@@ -1055,7 +1197,7 @@ public class McpToolInvoker implements McpToolDispatcher {
          * 逐条同款：空白项跳过、大写归一、未知值报错、LinkedHashSet 去重保序——
          * 非法值报 INVALID_PARAMS（-32602）带合法值全集（R34 判例），一轮自我纠正。
          */
-        List<String> healthStates = healthStates(args.get("healthState"));
+        List<String> healthStates = healthStates(args.get("healthState"), "healthState");
         if (!healthStates.isEmpty()) {
             query.setHealthStates(healthStates);
         }
@@ -1105,6 +1247,17 @@ public class McpToolInvoker implements McpToolDispatcher {
         if (sortOrder != null) {
             requireChoice("sortOrder", sortOrder, SORT_ORDER_VALUES);
             query.setSortOrder(sortOrder);
+        }
+        /*
+         * 2026-11-21 波9 W-J3：位置健康过滤（仅 search）——值域/收参形态/大写归一与
+         * 连接侧 healthState 同款（healthStates 收 string 或 array 双形态，四态封闭
+         * 枚举归一无歧义），但语义不同：这是「资源组任一位置的连接健康态」（detail
+         * locationHealth 的列表级下推），不是连接目录自身的健康。服务端
+         * normalizeLocationHealthStates 是同口径第二道防线（REST/MCP 同值域）。
+         */
+        List<String> locationHealth = healthStates(args.get("locationHealth"), "locationHealth");
+        if (!locationHealth.isEmpty()) {
+            query.setLocationHealth(locationHealth);
         }
         return query;
     }
@@ -1374,6 +1527,9 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 2026-11-21 策略化：裁剪走 {@link McpCredentialPolicy#applyTo}（档 ∩ allowlist，
      * 与 list 同一实现）；「无裁剪力」短路从「full 档」放宽为「full 档且无 allowlist」
      * ——full+allowlist 的 key 在 list 侧行内被交集收窄，refresh 若短路就是绕过口径的后门。
+     * 2026-11-21 波9 W-J1 补刀：短路再补「且无 scopeOverrides」（与 {@link #restrictedConfigScope}
+     * 同一判定面）——full+无基线 allowlist+启用 override 的 key，list/get 按 override 收窄行，
+     * refresh 短路却回未收窄全量行，同一把 key 两条路两个口径。
      */
     private static InfrastructureConnectionListVO trimmedRefreshResult(
             McpPrincipal principal, InfrastructureConnectionListVO refreshed) {
@@ -1382,7 +1538,8 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
         McpCredentialPolicy policy = principal.getCredentialPolicy();
         if (policy.getCredentialScope() == McpCredentialScope.FULL
-                && policy.getFieldAllowlist() == null) {
+                && policy.getFieldAllowlist() == null
+                && policy.getScopeOverrideCount() == 0) {
             return refreshed;
         }
         List<InfrastructureConnectionVO> trimmed = new ArrayList<InfrastructureConnectionVO>();
@@ -2618,7 +2775,7 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 形态（如 number/object）按格式错误 -32602——静默忽略会让模型以为过滤生效。
      */
     @SuppressWarnings("unchecked")
-    private static List<String> healthStates(Object raw) {
+    private static List<String> healthStates(Object raw, String paramName) {
         if (raw == null) {
             return Collections.emptyList();
         }
@@ -2631,7 +2788,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 values.add(item == null ? null : String.valueOf(item));
             }
         } else {
-            throw McpException.invalidParams("参数 \"healthState\" 必须是字符串或字符串数组，实际收到: "
+            throw McpException.invalidParams("参数 \"" + paramName + "\" 必须是字符串或字符串数组，实际收到: "
                     + raw.getClass().getSimpleName());
         }
         Set<String> normalized = new LinkedHashSet<String>();
@@ -2642,7 +2799,7 @@ public class McpToolInvoker implements McpToolDispatcher {
             String upper = value.trim().toUpperCase(Locale.ROOT);
             // 报错带**原值**而非归一值：模型要能对上是自己写的哪一项坏了
             if (!HEALTH_STATE_VALUES.contains(upper)) {
-                throw McpException.invalidParams("参数 \"healthState\" 的值 \"" + value
+                throw McpException.invalidParams("参数 \"" + paramName + "\" 的值 \"" + value
                         + "\" 不在合法枚举内：合法值是 " + sortedJoin(HEALTH_STATE_VALUES));
             }
             normalized.add(upper);
@@ -2690,6 +2847,16 @@ public class McpToolInvoker implements McpToolDispatcher {
      */
     private static final Set<String> HEALTH_STATE_VALUES =
             new LinkedHashSet<String>(Arrays.asList("HEALTHY", "DEGRADED", "BLOCKED", "UNKNOWN"));
+
+    /**
+     * live-search 环境合法值（2026-11-21 波9）：与 REST DTO
+     * {@code InfrastructureResourceLiveSearchRequest} 的 {@code @Pattern(dev|qa|uat)}
+     * 同集——实时探测是非生产动作，prod 是结构性非法值（不是「写错了环境名」）。
+     * service 层 {@code requireLiveSearchEnvironment}（prod → SCOPE_FORBIDDEN）是
+     * 第二道兜底；MCP 层先按参数问题 -32602 拒下，报错带合法值全集。
+     */
+    private static final Set<String> LIVE_SEARCH_ENVIRONMENTS =
+            new LinkedHashSet<String>(Arrays.asList("dev", "qa", "uat"));
 
     /**
      * 平台链接排序键白名单（2026-11-19 P1，infra_platform_links.list 强化）：VO 里
@@ -2775,13 +2942,17 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-20：单连接单查（只读；只收 connectionId，其余同上不收）。
         registerKnownArguments(known, "infra_connections.get",
                 "connectionId");
+        // 2026-11-21 波9：Redis 单 key 探活（只读；与 REST /{connectionId}/redis-key/probe
+        // 的路径参数+body 同名同义。confirm 不收：只读动作收 confirm 说明拼错了动作）。
+        registerKnownArguments(known, "infra_connections.redis-key-probe",
+                "connectionId", "key");
         // 2026-11-19：search 补 sortBy/sortOrder（REST 侧 resourceOrderByOf 早有同款排序，
         // 白名单三份分家见 RESOURCE_SORT_BY_VALUES）。refresh-single 刻意不加——它是
         // 单资源重写动作，排序无意义，传了会被本表拦下（fail-closed）。
         registerKnownArguments(known, "infra_resources.search",
                 "keyword", "matchMode", "parentPath", "environments", "productTypes",
                 "resourceTypes", "structureStatuses", "pageNum", "pageSize",
-                "sortBy", "sortOrder", "cursor");
+                "sortBy", "sortOrder", "cursor", "locationHealth");
         registerKnownArguments(known, "infra_resources.refresh-single",
                 "confirm", "resourceKey");
         // 2026-11-20：来源声明（只读；sourceId 是 MCP 侧补的精确过滤）。
@@ -2804,6 +2975,15 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "resourceKey");
         registerKnownArguments(known, "infra_resources.detail-panels",
                 "resourceKey");
+        // 2026-11-21 波9 W-J2（registry 欠账回收）：资源只读探针族三支——与 REST
+        // POST /resource-locator/{verify,live-search,console-link} 的 body 字段同名同义。
+        // 只读动作一概不收 confirm（与详情面板族同款 fail-closed）。
+        registerKnownArguments(known, "infra_resources.verify",
+                "resourceKey", "scope");
+        registerKnownArguments(known, "infra_resources.live-search",
+                "keyword", "environment", "productType", "resourceType");
+        registerKnownArguments(known, "infra_resources.console-link",
+                "resourceKey", "pageType");
         registerKnownArguments(known, "infra_config_center.list-namespaces");
         registerKnownArguments(known, "infra_config_center.list-groups",
                 "keyword");
@@ -2976,6 +3156,27 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
         if ("structureStatuses".equals(argument)) {
             return enumNames(InfrastructureStructureStatus.values());
+        }
+        /*
+         * 2026-11-21 波9 W-J2：只读探针族的枚举候选（与校验白名单同源）。单数形态的
+         * productType/resourceType 只有 live-search 收，跨工具不歧义；environment
+         * 刻意限定 infra_resources——平台链接的 environment 是开放字符串过滤域
+         * （qa≠QA、可自定义环境名），给它建议三值枚举会建议一个 service 不认识的值。
+         */
+        if ("scope".equals(argument)) {
+            return enumNames(InfrastructureVerifyScope.values());
+        }
+        if ("pageType".equals(argument)) {
+            return enumNames(InfrastructureConsolePageType.values());
+        }
+        if ("productType".equals(argument)) {
+            return enumNames(InfrastructureProductType.values());
+        }
+        if ("resourceType".equals(argument)) {
+            return enumNames(InfrastructureResourceType.values());
+        }
+        if ("environment".equals(argument) && "infra_resources".equals(tool)) {
+            return new ArrayList<String>(LIVE_SEARCH_ENVIRONMENTS);
         }
         return Collections.emptyList();
     }

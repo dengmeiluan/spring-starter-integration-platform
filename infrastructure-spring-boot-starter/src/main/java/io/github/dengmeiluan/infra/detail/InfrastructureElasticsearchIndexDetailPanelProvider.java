@@ -28,6 +28,18 @@ import java.util.Set;
  * 与 DATA_STREAM（后备索引 + 时间字段——数据流的结构面就是滚动到哪一代、按哪个
  * 时间字段路由）两个资源类型收编进本 provider（每产品一个 provider 的 SPI 约定），
  * 数据面复用同一 ES 客户端（listIndicesForAlias / getDataStreamDetail，均只读 _cat）。</p>
+ *
+ * <p>2026-11-21 波9 W-J3 面板覆盖矩阵补缺：INSTANCE（集群级 KV）收编——索引总数/
+ * 集群健康（详列行 health 汇聚，最差优先）/别名总数/数据流总数，全部来自既有
+ * list 型 _cat 详列通道。version 与节点数是诚实缺口：数据面白名单只有
+ * indices/aliases/data_streams 三类 list 端点（无 _cat/health、_cat/nodes、GET /），
+ * 按判例不新造重连接、不冒充。</p>
+ *
+ * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（名称/状态/分片/
+ * 别名指向），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
+ * {@code McpCredentialPolicy} 口径裁剪（对齐 McpToolInvoker 统一搜索投影处的同类注释），
+ * 面板不经手那道裁剪；往本 provider 的面板 Entry 加 host/endpoint/账号/凭据类字段前
+ * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
  */
 @Component
 public class InfrastructureElasticsearchIndexDetailPanelProvider implements ResourceDetailPanelProvider {
@@ -62,6 +74,7 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
     public Set<InfrastructureResourceType> supportedResourceTypes(
             InfrastructureProductType productType) {
         return Collections.unmodifiableSet(java.util.EnumSet.of(
+                InfrastructureResourceType.INSTANCE,
                 InfrastructureResourceType.INDEX,
                 InfrastructureResourceType.ALIAS,
                 InfrastructureResourceType.DATA_STREAM));
@@ -75,9 +88,10 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
         }
         if (target.getResourceType() != InfrastructureResourceType.INDEX
                 && target.getResourceType() != InfrastructureResourceType.ALIAS
-                && target.getResourceType() != InfrastructureResourceType.DATA_STREAM) {
+                && target.getResourceType() != InfrastructureResourceType.DATA_STREAM
+                && target.getResourceType() != InfrastructureResourceType.INSTANCE) {
             throw new UnsupportedOperationException(
-                    "ES panels support INDEX, ALIAS and DATA_STREAM only");
+                    "ES panels support INSTANCE, INDEX, ALIAS and DATA_STREAM only");
         }
         if (source.getConnectionLocator() == null) {
             throw new InfrastructureCatalogException(
@@ -101,6 +115,10 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
                     ? connection.reveal("password").toCharArray()
                     : new char[0];
             try {
+                if (resourceType == InfrastructureResourceType.INSTANCE) {
+                    return buildInstance(baseUri, fields.get("username"), password, timeout,
+                            resourceName);
+                }
                 if (resourceType == InfrastructureResourceType.ALIAS) {
                     return buildAlias(baseUri, fields.get("username"), password, timeout,
                             resourceName);
@@ -115,6 +133,79 @@ public class InfrastructureElasticsearchIndexDetailPanelProvider implements Reso
                 Arrays.fill(password, '\0');
             }
         });
+    }
+
+    /**
+     * 2026-11-21 波9 W-J3：ES INSTANCE 面板——集群级 KV（索引总数/集群健康汇聚/
+     * 别名总数/数据流总数），全部来自既有 list 型 _cat 详列通道。version/节点数是
+     * 诚实缺口（数据面无 _cat/health、_cat/nodes 现成方法，如实省略，不新造端点）。
+     * fail-closed：详列空列表无法区分「不可达」与「真空集群」，出 WARN 如实标注。
+     */
+    private InfrastructureResourcePanelVO buildInstance(
+            String baseUri, String username, char[] password, int timeout, String instance) {
+        List<Map<String, String>> indexRows =
+                dataPlane.listIndicesDetailed(baseUri, username, password, timeout);
+        List<Map<String, String>> aliasRows =
+                dataPlane.listAliasesDetailed(baseUri, username, password, timeout);
+        List<Map<String, String>> dataStreamRows =
+                dataPlane.listDataStreamsDetailed(baseUri, username, password, timeout);
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实例", instance, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        if (indexRows == null || indexRows.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实时面", "暂无详列数据（集群不可达或无索引）", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+        } else {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "索引总数", String.valueOf(indexRows.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            String worst = worstHealth(indexRows);
+            if (worst != null) {
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "集群健康（最差索引）", healthText(worst),
+                        "按全部索引 health 汇聚取最差（RED>YELLOW>GREEN），非 _cat/health 的集群级判定",
+                        healthState(worst)));
+            }
+        }
+        if (aliasRows != null && !aliasRows.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "别名总数", String.valueOf(aliasRows.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        if (dataStreamRows != null && !dataStreamRows.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "数据流总数", String.valueOf(dataStreamRows.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "overview", "集群概览", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        return new InfrastructureResourcePanelVO(
+                "ELASTICSEARCH_INSTANCE", System.currentTimeMillis(), 60,
+                Collections.unmodifiableList(sections));
+    }
+
+    /** 索引详列行 health 汇聚：RED 有任一→红；YELLOW 有任一→黄；否则绿；无值返回 null。 */
+    private static String worstHealth(List<Map<String, String>> indexRows) {
+        boolean yellow = false;
+        boolean green = false;
+        for (Map<String, String> row : indexRows) {
+            String health = row.get("health");
+            if ("RED".equals(health)) {
+                return "RED";
+            }
+            if ("YELLOW".equals(health)) {
+                yellow = true;
+            } else if ("GREEN".equals(health)) {
+                green = true;
+            }
+        }
+        if (yellow) {
+            return "YELLOW";
+        }
+        return green ? "GREEN" : null;
     }
 
     /** 2026-11-21 波8 R166 B4：别名面板——概览（指向索引数/过滤条件）+ 目标索引列表。 */

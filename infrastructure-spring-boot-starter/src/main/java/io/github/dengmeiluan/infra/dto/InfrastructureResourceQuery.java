@@ -38,6 +38,18 @@ public class InfrastructureResourceQuery extends PageQuery {
     private List<InfrastructureStructureStatus> structureStatuses = new ArrayList<>();
 
     /**
+     * 2026-11-21 波9 W-J3（列表级位置健康过滤）：按位置的连接健康态过滤资源组——
+     * 「只看挂在（不）健康来源上的资源」。值域=detail.locationHealth 的四态
+     * HEALTHY/DEGRADED/BLOCKED/UNKNOWN（{@code InfrastructureConnectionHealthState}，
+     * 落库列 health_state 大写四态），不是资源自身的结构状态。服务层归一大写白名单
+     * 校验（口径与连接侧 healthStates 同款）；组聚合语义=组内任一位置命中即入选。
+     * List&lt;String&gt; 而非枚举：对齐连接侧 InfrastructureConnectionQuery.healthStates
+     * （大小写归一发生在 normalizer，绑枚举会把 400 与 500 的边界搞混）。
+     */
+    @Size(max = 4)
+    private List<String> locationHealth = new ArrayList<>();
+
+    /**
      * 2026-11-21 波7 K4（sourceIds 真接线）：按来源过滤（值=source_key，即 /sources
      * 下发的 sourceId）。前端此前已在 POST body 传该字段（旧后端忽略）；本字段接入
      * 后在服务层与授权 source_key 集合求交——交集即下推半连接的 IN 列表，未授权/

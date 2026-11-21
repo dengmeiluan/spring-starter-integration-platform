@@ -390,12 +390,17 @@ public final class UnifiedSearchResourceGateTests {
     // ──── V19 迁移与 mapper XML 的文本契约 ────
 
     /**
-     * V19 是 RESOURCE 放行的先决条件本身——列缺失/回填缺失会让所有旧行保持 NULL
-     * 判据、RESOURCE 分区对所有人不可见（fail-closed 方向的静默失效），迁移无法在
-     * 单测里真连 PG，文本契约是这一层唯一可自动化的守卫（判例同 UnifiedSearchDocMigrationTest）。
+     * V19 是 RESOURCE 放行的先决条件本身——列缺失会让所有旧行保持 NULL 判据、
+     * RESOURCE 分区对所有人不可见（fail-closed 方向的静默失效），迁移无法在单测里
+     * 真连 PG，文本契约是这一层唯一可自动化的守卫（判例同 UnifiedSearchDocMigrationTest）。
+     *
+     * <p>2.0.109 首发事故后定稿 DDL-only（2026-11-21）：存量回填对百万行 catalog 做
+     * 不分区段的 UPDATE...GROUP BY，空闲库实测 &gt;30s 必撞连接级 statement_timeout=5000
+     * （连接 options 对 Flyway 同样生效）→ 启动失败。此测试反向钉住「回填禁入启动迁移」，
+     * 存量判据交由既有分区重算路径补齐（见 {@link #recalcSqlCarriesTheSourceKeysBackfill}）。
      */
     @Test
-    public void v19MigrationAddsSourceKeysColumnAndBackfillsFromCatalog() throws Exception {
+    public void v19MigrationIsDdlOnlyAndKeepsBackfillOutOfStartupPath() throws Exception {
         Path file = Paths.get("src", "main", "resources", "infra-schema-pg",
                 "V19__unified_search_resource_source_keys.sql");
         assertTrue(Files.isRegularFile(file), "缺少 V19 迁移文件");
@@ -403,10 +408,26 @@ public final class UnifiedSearchResourceGateTests {
                 .toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
         assertTrue(sql.contains("add column if not exists source_keys text[]"),
                 "V19 必须幂等补 source_keys TEXT[] 列（数组：逻辑组可横跨多来源）");
-        assertTrue(sql.contains("update infra_unified_search_doc"),
-                "V19 必须回填存量 RESOURCE 行（否则旧行 NULL 判据永不补齐）");
-        assertTrue(sql.contains("from infra_resource_catalog") && sql.contains("active = true"),
-                "回填口径=活跃位置聚合（与检索判据同源）");
+        assertFalse(sql.contains("update infra_unified_search_doc"),
+                "V19 禁止携带存量回填 UPDATE——2.0.109 首发事故判例："
+                        + "百万行 catalog 全表 GROUP BY >30s 撞 5s statement_timeout 炸启动；"
+                        + "回填由分区重算路径承担（索引友好相关子查询 + 维护路径超时豁免）");
+        assertFalse(sql.contains("from infra_resource_catalog"),
+                "启动迁移不得读 catalog 大表（判例同上，防回填以其他 SQL 形态回流）");
+    }
+
+    /**
+     * 回填职责的下落：V19 摘掉存量回填后，分区重算 SQL 必须按 logical_identity
+     * 关联子查询聚合活跃位置写 source_keys——漏这一侧=旧行 NULL 判据永不补齐。
+     */
+    @Test
+    public void recalcSqlCarriesTheSourceKeysBackfill() throws Exception {
+        Path file = Paths.get("src", "main", "resources", "mapper", "infrastructure",
+                "InfrastructureUnifiedSearchDocMapper.xml");
+        String xml = new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
+                .toLowerCase(Locale.ROOT).replace("&amp;", "&").replaceAll("\\s+", " ");
+        assertTrue(xml.contains("from infra_resource_catalog") && xml.contains("active = true"),
+                "重算路径必须含活跃位置聚合（V19 DDL-only 化后存量判据的唯一补齐通道）");
     }
 
     /**

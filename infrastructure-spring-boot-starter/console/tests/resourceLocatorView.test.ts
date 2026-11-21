@@ -23,6 +23,8 @@ import {
   catalogRequeryAffordance,
   activeMatchDisplay,
   activeResourceFilterChips,
+  LOCATION_HEALTH_FILTER_OPTIONS,
+  locationHealthLabel,
   productionNoticeVisible,
   PRODUCTION_OBSERVE_NOTICE,
   verificationPresentation,
@@ -837,6 +839,26 @@ test('defaults a contains-mode keyword to a plain quoted chip and maps prod alia
     { group: '关键词', value: '“bond”' },
     { group: '环境', value: 'prod' },
   ]);
+});
+
+test('locationHealth states echo as readable chips（波9 W-F6 筛选回声）', () => {
+  // 四态逐条展开为「位置健康」组 chips——筛了什么在当前筛选区要看得见（按选中序）
+  const chips = activeResourceFilterChips({ locationHealth: ['BLOCKED', 'DEGRADED'] });
+  assert.deepEqual(chips, [
+    { group: '位置健康', value: '阻断' },
+    { group: '位置健康', value: '降级' },
+  ]);
+  // 未知值不裸奔枚举码也不炸——回显原值（与结构状态同款兜底）
+  assert.deepEqual(
+    activeResourceFilterChips({ locationHealth: ['WEIRD'] }),
+    [{ group: '位置健康', value: 'WEIRD' }],
+  );
+  // 选项标签覆盖 CHECK 同源四态全值域
+  assert.deepEqual(
+    LOCATION_HEALTH_FILTER_OPTIONS.map((option) => option.label),
+    ['健康', '降级', '阻断', '未知'],
+  );
+  assert.equal(locationHealthLabel('HEALTHY'), '健康');
 });
 
 test('maps every known product to its architecture family with an other fallback', () => {

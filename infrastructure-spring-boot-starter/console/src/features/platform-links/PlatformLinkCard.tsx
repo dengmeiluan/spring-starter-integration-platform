@@ -126,6 +126,10 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
             密码：
             {props.secret ? (
               <Space size={8} wrap className="platform-link-secret-row">
+                {/* 2026-11-21 波9 W-F3 双档语言：凭据明文=警示档（platform-link-secret-value，
+                    CSS 挂 warning 对——明文不是错误不用 error，对齐 SemanticTag 凭据字段
+                    tone="warning" 同族语义）；掩码=降权档（platform-link-secret-masked，
+                    opacity .55）。 */}
                 <Typography.Text code className="platform-link-secret-value">{props.secret.value}</Typography.Text>
                 <PlatformSecretCountdown expiresAt={props.secret.expiresAt} onExpire={props.onHide} />
                 <Button size="small" icon={<EyeInvisibleOutlined />} onClick={props.onHide}>
@@ -137,7 +141,7 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
               </Space>
             ) : (
               <Space size={8}>
-                <Typography.Text code>{MASKED_SECRET}</Typography.Text>
+                <Typography.Text code className="platform-link-secret-masked">{MASKED_SECRET}</Typography.Text>
                 <Button
                   size="small" icon={<EyeOutlined />}
                   loading={props.revealing}

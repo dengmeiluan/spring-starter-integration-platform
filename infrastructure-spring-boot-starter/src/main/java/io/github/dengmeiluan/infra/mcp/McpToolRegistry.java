@@ -15,8 +15,9 @@ import io.github.dengmeiluan.infra.mcp.key.McpKeyRole;
  * 工具契约 parity 失真，是外部接入方踩坑的源头。
  *
  * <p>只读切片覆盖三中心 + 会话：infra_connections(list)、infra_resources(search)、
- * infra_platform_links(list)、infra_session(session)。连接/资源的写动作（refresh/verify）
- * 在后续切片按 allow-write + 权限 + elicitation 放行。
+ * infra_platform_links(list)、infra_session(session)。连接/资源的写动作（refresh）
+ * 按 allow-write + 权限 + confirm 放行；verify/live-search 是只读探针（2026-11-21
+ * 波9 起随 REST /resource-locator 双权语义暴露，欠账回收——探活不发写、不吃 allow-write）。
  */
 public class McpToolRegistry {
 
@@ -41,8 +42,15 @@ public class McpToolRegistry {
                         + "verification-history（只读）查单连接的历次校验留档"
                         + "（connectivityStatus/耗时/失败原因码，与 REST "
                         + "/{connectionId}/verification-history 同源）；"
-                        + "status 非 AVAILABLE 时 records 为空是「留档面不可用」，不是「没校验过」。",
-                Arrays.asList("list", "get", "refresh", "verification-history"), false,
+                        + "status 非 AVAILABLE 时 records 为空是「留档面不可用」，不是「没校验过」。"
+                        + "redis-key-probe（只读）对 REDIS 连接做单 key 探活：EXISTS/TYPE/TTL 三个"
+                        + "O(1) 只读命令（connectionId+key 必填，与 REST "
+                        + "/{connectionId}/redis-key/probe 同一条链）；只发单键命令、"
+                        + "绝不发 KEYS/SCAN 等枚举命令；仅限测试环境连接（dev/qa/uat）——"
+                        + "生产连接如实返回 outcome=POLICY_BLOCKED，不是报错。"
+                        + "outcome 七态：FOUND/NOT_FOUND/AUTH_FAILED/PERMISSION_LIMITED/"
+                        + "UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND。",
+                Arrays.asList("list", "get", "refresh", "verification-history", "redis-key-probe"), false,
                 connectionProperties(), connectionOutputSchema());
         register("infra_resources",
                 "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 按资源键单查详情"
@@ -55,6 +63,10 @@ public class McpToolRegistry {
                         + "2026-11-19 起 search 支持游标续页：响应带 nextCursor（null=翻完），"
                         + "原值回传 cursor 参数取下一页（与 pageNum 互斥）——带 sortBy 时是真键分页"
                         + "（抗数据漂移，推荐），默认序（BM25 打分序）下只是尽力防重。"
+                        + "2026-11-21 波9 起 search 支持位置健康过滤 locationHealth"
+                        + "（HEALTHY/DEGRADED/BLOCKED/UNKNOWN，单值或数组）：语义是「只看挂在"
+                        + "（不）健康来源上的资源」——组内任一位置的连接健康态命中即入选，"
+                        + "排障常用 DEGRADED+BLOCKED 组合圈出异常来源上的资源。"
                         + "sources（只读）列出授权来源的注册事实与匹配规则"
                         + "（sourceId/keywordFields/rules/scanStatus 等，与 REST /resource-locator/sources 同源），"
                         + "可选 sourceId 精确过滤（MCP 侧内存过滤：来源表是小表，无命中 items 为空；"
@@ -68,10 +80,22 @@ public class McpToolRegistry {
                         + "index-mapping（ES INDEX 的 mapping JSON 原文）、detail-panels（每产品"
                         + "实时元信息面板 sections）。每个动作只对各自资源类型开放——类型不符或"
                         + "resourceKey 不存在按 -32602 报（语义与 REST 400/404 对齐），可先用 "
-                        + "infra_resources.get 确认 resourceType。",
+                        + "infra_resources.get 确认 resourceType。"
+                        + "2026-11-21 波9 起只读探针族三支（与 REST POST /resource-locator 的 "
+                        + "verify/live-search/console-link 同一条 service 链）：verify（资源探活，"
+                        + "resourceKey+scope 必填——scope=RESOURCE_ONLY 只探资源本身、"
+                        + "ALL_LOCATIONS 探全部所在位置；回 status/success/failed/timeout 计数"
+                        + "+errorCode，权限 view+config 双权同 REST）、live-search（按环境/产品/"
+                        + "类型实时探测候选资源，**仅限 dev/qa/uat**——prod 是结构性非法值，"
+                        + "MCP 层 -32602 拒下、service 层 SCOPE_FORBIDDEN 兜底，两层都不放行生产；"
+                        + "权限同 verify 的双权）、console-link（人类可点的资源控制台跳转链接，"
+                        + "resourceKey+pageType 必填——pageType=INSTANCE/TOPIC/CONSUMER_GROUP/"
+                        + "INDEX/ALIAS/DATA_STREAM；零风险只读，权限仅 view）。三个动作都是"
+                        + "只读探针：不吃 allow-write、不收 confirm。",
                 Arrays.asList("search", "get", "refresh-single", "sources",
                         "table-metadata", "topic-config", "consumer-group-detail",
-                        "index-mapping", "detail-panels"), false,
+                        "index-mapping", "detail-panels",
+                        "verify", "live-search", "console-link"), false,
                 resourceProperties(), resourceOutputSchema());
         register("infra_platform_links",
                 "平台链接：公司内部平台的跳转地址与凭据目录。list 只读（支持 keyword/environment/platformGroup"
@@ -533,7 +557,12 @@ public class McpToolRegistry {
         // inputSchema 没有声明——schema 是调用方填参的第一现场，缺声明的参数
         // 只能靠猜（四同步的 schema 半边）。
         properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh：必须 true）"));
-        properties.put("connectionId", property("string", "连接 id（get / verification-history 必填）"));
+        properties.put("connectionId", property("string", "连接 id（get / verification-history / redis-key-probe 必填）"));
+        // 2026-11-21 波9：redis-key-probe 的单 key 探活参数（与 REST body 的 key 同名同义；
+        // 只读命令 EXISTS/TYPE/TTL，测试环境限定由 service 承担——prod 连接返回 POLICY_BLOCKED）。
+        properties.put("key", property("string",
+                "要探活的 Redis key（仅 redis-key-probe 必填，≤512 字符）：EXISTS/TYPE/TTL 单键只读探活，"
+                        + "绝不发 KEYS/SCAN 等枚举命令"));
         return properties;
     }
 
@@ -546,6 +575,12 @@ public class McpToolRegistry {
         properties.put("productTypes", arrayOfStrings("产品类型枚举名数组"));
         properties.put("resourceTypes", arrayOfStrings("资源类型枚举名数组"));
         properties.put("structureStatuses", arrayOfStrings("结构状态枚举名数组"));
+        // 2026-11-21 波9 W-J3：位置健康过滤（仅 search）——值域与连接 healthState 同集
+        // （大写四态 HEALTHY/DEGRADED/BLOCKED/UNKNOWN），但语义是「资源组任一位置的
+        // 连接健康态」（组内任一位置命中即入选），不是资源结构状态。
+        properties.put("locationHealth", arrayOfStrings(
+                "位置健康过滤（仅 search）：HEALTHY/DEGRADED/BLOCKED/UNKNOWN（单值或数组，"
+                        + "大写归一；语义=资源组任一位置的连接健康态命中即入选）"));
         properties.put("pageNum", property("integer", "页码，从 1 开始"));
         properties.put("pageSize", property("integer", "每页条数（默认 20）"));
         // 2026-11-19：与 REST 侧排序能力同源（服务端 resourceOrderByOf 白名单）。
@@ -569,6 +604,23 @@ public class McpToolRegistry {
         properties.put("structureVariantId", property("string",
                 "结构变体 id（仅 table-metadata 必填）：12 位指纹前缀或占位值 unfingerprinted，"
                         + "来自 get 返回的 structureVariants[].structureVariantId"));
+        /*
+         * 2026-11-21 波9 W-J2：只读探针族三支的参数（与 REST POST /resource-locator/
+         * {verify,live-search,console-link} 的 body 字段同名同义）。environment/productType/
+         * resourceType 是 live-search 的单数形态（精确一个值），与 search 的复数过滤参数
+         * （environments/productTypes/resourceTypes，多值筛选）语义不同——参数名单复数
+         * 即语义边界，白名单按动作收窄。
+         */
+        properties.put("scope", property("string",
+                "探活范围（仅 verify 必填）：RESOURCE_ONLY=只探资源本身 / ALL_LOCATIONS=探全部所在位置"));
+        properties.put("environment", property("string",
+                "环境（仅 live-search 必填）：dev|qa|uat——实时探测是非生产动作，prod 一律拒绝"));
+        properties.put("productType", property("string",
+                "产品类型枚举名（仅 live-search 必填，单值）：如 MYSQL/KAFKA/ELASTICSEARCH/REDIS"));
+        properties.put("resourceType", property("string",
+                "资源类型枚举名（仅 live-search 必填，单值）：如 TABLE/TOPIC/INDEX/INSTANCE"));
+        properties.put("pageType", property("string",
+                "控制台页面类型（仅 console-link 必填）：INSTANCE/TOPIC/CONSUMER_GROUP/INDEX/ALIAS/DATA_STREAM"));
         return properties;
     }
 
@@ -656,7 +708,7 @@ public class McpToolRegistry {
 
     /**
      * 连接工具的返回形状（list/refresh 同型分页目录 + verification-history 校验留档 +
-     * get 单连接行，按 action 三选一）。
+     * get 单连接行 + redis-key-probe 单 key 探活结果，按 action 四选一）。
      * list/refresh 是 InfrastructureConnectionListVO 的顶层字段。
      */
     private static Map<String, Object> connectionOutputSchema() {
@@ -711,11 +763,33 @@ public class McpToolRegistry {
                 "本 key 的凭据口径（与 list 信封同源）：full/endpoint-account/endpoint/meta"));
         Map<String, Object> get = objectSchema(getProperties,
                 "action=get：按 connectionId 单查的单条连接（行内凭据坐标与 list 同款口径裁剪）");
+        /*
+         * 2026-11-21 波9：redis-key-probe（只读单 key 探活）。行字段与 RedisKeyProbeResultVO
+         * 同集（controller 同款 toVO 形状）；outcome 是七态结论枚举（FOUND/NOT_FOUND/
+         * AUTH_FAILED/PERMISSION_LIMITED/UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND）
+         * ——POLICY_BLOCKED/CONNECTION_NOT_FOUND 也是合法结果不是错误，如实转述。
+         */
+        Map<String, Object> probeProperties = new LinkedHashMap<String, Object>();
+        probeProperties.put("connectionId", property("string", "探活目标连接 id（回显请求参数）"));
+        probeProperties.put("key", property("string", "被探活的 Redis key（回显请求参数）"));
+        probeProperties.put("outcome", property("string",
+                "探活结论七态：FOUND=存在 / NOT_FOUND=不存在 / AUTH_FAILED=认证失败 / "
+                        + "PERMISSION_LIMITED=权限不足 / UNREACHABLE=网络不可达 / "
+                        + "POLICY_BLOCKED=策略拒绝（生产连接）/ CONNECTION_NOT_FOUND=连接不存在"));
+        probeProperties.put("type", property("string", "key 的 Redis 类型（string/hash/list/set/zstream 等；"
+                + "NOT_FOUND 等失败态为 null）"));
+        probeProperties.put("ttlSeconds", property("integer", "剩余 TTL 秒（-1=永不过期，-2=不存在；"
+                + "失败态为 null）"));
+        probeProperties.put("message", property("string", "结论的人类可读补充（可空）"));
+        Map<String, Object> probe = objectSchema(probeProperties,
+                "action=redis-key-probe：单 key 探活结果（EXISTS/TYPE/TTL 只读三连；与 REST "
+                        + "/{connectionId}/redis-key/probe 同源）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(page);
         variants.add(history);
         variants.add(get);
-        return oneOfSchema(variants, "按 action 三选一");
+        variants.add(probe);
+        return oneOfSchema(variants, "按 action 四选一");
     }
 
     /**
@@ -724,7 +798,9 @@ public class McpToolRegistry {
      * 来源声明信封——行字段是 InfrastructureSourceDescriptorVO 全字段；get 为 detail VO；
      * 2026-11-21 起再加详情面板族三支：table-metadata（表结构 VO 全字段）、
      * topic-config/consumer-group-detail/index-mapping 共用的 {definitionText}、
-     * detail-panels（面板 sections）——按 action 九选一。
+     * detail-panels（面板 sections）；2026-11-21 波9 再加只读探针族三支：
+     * verify（探活回执 VO 全字段）、live-search（实时探测 VO）、console-link（{url}）
+     * ——按 action 十二选一。
      */
     private static Map<String, Object> resourceOutputSchema() {
         Map<String, Object> pageProperties = new LinkedHashMap<String, Object>();
@@ -763,6 +839,16 @@ public class McpToolRegistry {
         sourceRow.put("contract", property("string", "去掉数据的 YAML 契约骨架（接入方复制成自己适配器的起点）"));
         sourceRow.put("scanStatus", property("string", "扫描状态：SUCCESS/PARTIAL/FAILED（未扫描为 null）"));
         sourceRow.put("lastSuccessAt", property("string", "最近一次成功扫描 ISO-8601（可空）"));
+        // 2026-11-21 波9 W-J2（P2）：扫描退避三件——回答「这个源为什么 FAILED/什么时候重试」。
+        // 三字段来自扫描状态表（error_code/next_attempt_after/consecutive_failures），
+        // 服务侧填充点接线前出参为 null——null=未填充，不是「没有故障」。
+        sourceRow.put("errorCode", property("string",
+                "扫描失败原因码（InfrastructureCatalogErrorCode 枚举名）：为什么 FAILED；"
+                        + "成功/未扫描/未填充为 null"));
+        sourceRow.put("nextAttemptAt", property("string",
+                "退避到期时间 ISO-8601：什么时候重试（null=不在退避期或未填充，不是「马上重试」）"));
+        sourceRow.put("consecutiveFailures", property("integer",
+                "连续失败次数（指数退避依据，成功复位 0）：区分瞬时抖动与持续故障；null=未记录"));
         sourceRow.put("ruleDeclared", booleanProperty("匹配规则是否来自宿主自定义（false=展示的是内置默认值）"));
         sourceRow.put("matchEnabled", booleanProperty("该来源是否参与检索（false=规则声明了但不生效）"));
         sourceRow.put("matchRuleKey", property("string", "自定义规则对应的 yml 键（可空）"));
@@ -888,6 +974,42 @@ public class McpToolRegistry {
                 "结构化区块列表（实时取数，驱动通用渲染器）"));
         Map<String, Object> detailPanels = objectSchema(panelProperties,
                 "action=detail-panels：资源实时元信息面板（与 REST /{resourceKey}/detail-panels 同源）");
+        /*
+         * 2026-11-21 波9 W-J2：只读探针族三支。verify/live-search 逐字段对齐
+         * InfrastructureResourceVerifyVO / InfrastructureResourceLiveSearchVO；
+         * console-link 对齐 InfrastructureConsoleLinkVO 的 {url} 单键形状。
+         * verify/live-search 需要 view+config 双权（同 REST @PreAuthorize），
+         * console-link 仅 view——三个都是只读探针，不吃 allow-write。
+         */
+        Map<String, Object> verifyProperties = new LinkedHashMap<String, Object>();
+        verifyProperties.put("resourceKey", property("string", "被探活的资源键（回显请求参数）"));
+        verifyProperties.put("status", property("string", "探活总结论：SUCCESS/PARTIAL/FAILED"));
+        verifyProperties.put("successCount", integerProperty("探活成功的位置数"));
+        verifyProperties.put("failedCount", integerProperty("探活失败的位置数"));
+        verifyProperties.put("timeoutCount", integerProperty("探活超时的位置数"));
+        verifyProperties.put("errorCode", property("string",
+                "首个失败原因码（InfrastructureCatalogErrorCode 枚举名；全部成功为 null；"
+                        + "多处不同错误时为 SOURCE_PARTIAL）"));
+        verifyProperties.put("verifiedAt", property("string", "探活时刻 ISO-8601（服务端时钟）"));
+        Map<String, Object> verify = objectSchema(verifyProperties,
+                "action=verify：资源只读探活回执（与 REST POST /resource-locator/verify 同源；"
+                        + "view+config 双权；scope=RESOURCE_ONLY/ALL_LOCATIONS 必填）");
+        Map<String, Object> liveSearchProperties = new LinkedHashMap<String, Object>();
+        liveSearchProperties.put("status", property("string", "探测总结论：SUCCESS/PARTIAL/FAILED"));
+        liveSearchProperties.put("candidateCount", integerProperty("探测的候选实例/来源数"));
+        liveSearchProperties.put("records", arrayOfOpaqueObjects("资源分组行（字段同 search 的 records 行）",
+                "实时探测命中的资源分组（不走索引目录，是数据面实况）"));
+        liveSearchProperties.put("errorCode", property("string",
+                "失败原因码（InfrastructureCatalogErrorCode 枚举名；全部成功为 null）"));
+        Map<String, Object> liveSearch = objectSchema(liveSearchProperties,
+                "action=live-search：非生产环境实时探测（与 REST POST /resource-locator/live-search 同源；"
+                        + "view+config 双权；**仅限 dev/qa/uat**——prod 一律拒绝）");
+        Map<String, Object> consoleLinkProperties = new LinkedHashMap<String, Object>();
+        consoleLinkProperties.put("url", property("string",
+                "资源控制台跳转链接（人类可点；给 agent 的用法是转述给用户，不是自己访问）"));
+        Map<String, Object> consoleLink = objectSchema(consoleLinkProperties,
+                "action=console-link：资源控制台链接（与 REST POST /resource-locator/console-link 同源；"
+                        + "零风险只读，权限仅 view）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(page);
         variants.add(receipt);
@@ -896,7 +1018,10 @@ public class McpToolRegistry {
         variants.add(tableMetadata);
         variants.add(definition);
         variants.add(detailPanels);
-        return oneOfSchema(variants, "按 action 九选一");
+        variants.add(verify);
+        variants.add(liveSearch);
+        variants.add(consoleLink);
+        return oneOfSchema(variants, "按 action 十二选一");
     }
 
     /** 平台链接行（InfrastructurePlatformLinkVO；secret 结构性不存在，只有 hasSecret 位）。 */

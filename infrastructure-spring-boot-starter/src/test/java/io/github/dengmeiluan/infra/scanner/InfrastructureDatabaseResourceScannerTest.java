@@ -2153,6 +2153,119 @@ class InfrastructureDatabaseResourceScannerTest {
         assertEquals(0, resolver.resolveCalls);
     }
 
+    // ── 2026-11-21 波9 W-J3：SCHEMA / INSTANCE 面板 ───────────────────────────
+
+    @Test
+    void schemaPanelsListTablesUnderSchemaWithCounts() throws Exception {
+        // PG 系 SCHEMA 实时面：概览 KV（表数/行数/体量）+ 表体量子表
+        // （pg_stat_user_tables 按 schema 收窄，与库面板同款数据面）
+        RecordingResolver resolver = new RecordingResolver();
+        Connection connection = mock(Connection.class);
+        resolver.resolved = resolved(postgresSource(),
+                "jdbc:postgresql://db.test/app", "reader", "secret");
+        InfrastructureDatabaseResourceScanner scanner = scanner(resolver,
+                mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), connection);
+
+        PreparedStatement aggregateStmt = mock(PreparedStatement.class);
+        ResultSet aggregateRs = mock(ResultSet.class);
+        when(connection.prepareStatement(org.mockito.ArgumentMatchers
+                .contains("coalesce(sum(n_live_tup)"))).thenReturn(aggregateStmt);
+        when(aggregateStmt.executeQuery()).thenReturn(aggregateRs);
+        when(aggregateRs.next()).thenReturn(true);
+        when(aggregateRs.getLong(1)).thenReturn(2L);
+        when(aggregateRs.getLong(2)).thenReturn(15L);
+        when(aggregateRs.getLong(3)).thenReturn(2048L);
+
+        PreparedStatement tablesStmt = mock(PreparedStatement.class);
+        ResultSet tablesRs = mock(ResultSet.class);
+        when(connection.prepareStatement(org.mockito.ArgumentMatchers
+                .contains("FROM pg_stat_user_tables WHERE schemaname = ? "
+                        + "ORDER BY pg_total_relation_size"))).thenReturn(tablesStmt);
+        when(tablesStmt.executeQuery()).thenReturn(tablesRs);
+        when(tablesRs.next()).thenReturn(true, true, false);
+        when(tablesRs.getString(1)).thenReturn("orders", "users");
+        when(tablesRs.getString(2)).thenReturn("12", "3");
+        when(tablesRs.getLong(3)).thenReturn(1536L, 512L);
+
+        InfrastructureResourcePanelVO panels = scanner.schemaDetailPanels(
+                postgresSource(), schemaTarget(InfrastructureProductType.POSTGRESQL));
+
+        assertEquals("DATABASE_SCHEMA", panels.getPanelKind());
+        assertEquals(2, panels.getSections().size());
+        InfrastructureResourcePanelVO.Section overview = panels.getSections().get(0);
+        Map<String, String> kv = new LinkedHashMap<>();
+        overview.getEntries().forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
+        assertEquals("2", kv.get("表数量"));
+        assertEquals("15", kv.get("行数（估算）"));
+        assertEquals("2.0 KiB", kv.get("总体量（含索引）"));
+        InfrastructureResourcePanelVO.Section tables = panels.getSections().get(1);
+        assertEquals(Arrays.asList("orders", "12", "1.5 KiB"), tables.getRows().get(0));
+        assertEquals(Arrays.asList("users", "3", "512 B"), tables.getRows().get(1));
+        assertEquals("行数为存储引擎/统计器估算值", tables.getNote());
+    }
+
+    @Test
+    void schemaPanelsRejectMysqlProductWhichHasNoSchemaResource() {
+        // MySQL 系无 SCHEMA 资源类型：INVALID_REQUEST 且不触连接（fail-closed）
+        RecordingResolver resolver = new RecordingResolver();
+        InfrastructureDatabaseResourceScanner scanner = scanner(resolver,
+                mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), null);
+        assertThrows(BizException.class, () -> scanner.schemaDetailPanels(
+                mysqlSource(), schemaTarget(InfrastructureProductType.MYSQL)));
+        assertEquals(0, resolver.resolveCalls);
+    }
+
+    @Test
+    void instancePanelsReturnVersionAndConnectionCounts() throws Exception {
+        // MySQL 实例面板：SHOW GLOBAL STATUS 精选 + VERSION()（与 DATABASE 面板
+        // 实例状态节同款查询——INSTANCE 是六系 scanner 都产的资源类型）
+        RecordingResolver resolver = new RecordingResolver();
+        Connection connection = mock(Connection.class);
+        resolver.resolved = resolved(mysqlSource(),
+                "jdbc:mysql://db.test/app", "reader", "secret");
+        InfrastructureDatabaseResourceScanner scanner = scanner(resolver,
+                mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), connection);
+
+        PreparedStatement statusStmt = mock(PreparedStatement.class);
+        ResultSet statusRs = mock(ResultSet.class);
+        when(connection.prepareStatement(org.mockito.ArgumentMatchers
+                .contains("SHOW GLOBAL STATUS"))).thenReturn(statusStmt);
+        when(statusStmt.executeQuery()).thenReturn(statusRs);
+        when(statusRs.next()).thenReturn(true, true, false);
+        when(statusRs.getString(1)).thenReturn("Threads_connected", "Uptime");
+        when(statusRs.getString(2)).thenReturn("7", "864000");
+
+        Statement versionStmt = mock(Statement.class);
+        ResultSet versionRs = mock(ResultSet.class);
+        when(connection.createStatement()).thenReturn(versionStmt);
+        when(versionStmt.executeQuery("SELECT VERSION()")).thenReturn(versionRs);
+        when(versionRs.next()).thenReturn(true);
+        when(versionRs.getString(1)).thenReturn("8.0.36");
+
+        InfrastructureResourcePanelVO panels = scanner.instanceDetailPanels(
+                mysqlSource(), instanceTarget(InfrastructureProductType.MYSQL));
+
+        assertEquals("DATABASE_INSTANCE", panels.getPanelKind());
+        assertEquals(1, panels.getSections().size());
+        Map<String, String> kv = new LinkedHashMap<>();
+        panels.getSections().get(0).getEntries()
+                .forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
+        assertEquals("nacos-db", kv.get("实例"), "实例名=instanceId（资源坐标本体）");
+        assertEquals("8.0.36", kv.get("数据库版本"));
+        assertEquals("10 天", kv.get("运行天数"));
+        assertEquals("7", kv.get("当前连接数"));
+    }
+
+    @Test
+    void instancePanelsRejectNonInstanceTarget() {
+        RecordingResolver resolver = new RecordingResolver();
+        InfrastructureDatabaseResourceScanner scanner = scanner(resolver,
+                mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), null);
+        assertThrows(BizException.class, () -> scanner.instanceDetailPanels(
+                mysqlSource(), databaseTarget(InfrastructureProductType.MYSQL)));
+        assertEquals(0, resolver.resolveCalls);
+    }
+
     private static InfrastructureVerificationTarget databaseTarget(
             InfrastructureProductType productType) {
         return InfrastructureVerificationTarget.builder()
@@ -2160,6 +2273,30 @@ class InfrastructureDatabaseResourceScannerTest {
                 .productType(productType)
                 .resourceType(InfrastructureResourceType.DATABASE)
                 .resourceName("app")
+                .parentPath(null)
+                .build();
+    }
+
+    /** 2026-11-21 波9 W-J3：SCHEMA 面板 target（PG 系——schema 名即资源名，无父路径）。 */
+    private static InfrastructureVerificationTarget schemaTarget(
+            InfrastructureProductType productType) {
+        return InfrastructureVerificationTarget.builder()
+                .resourceKey(String.join("", Collections.nCopies(64, "s")))
+                .productType(productType)
+                .resourceType(InfrastructureResourceType.SCHEMA)
+                .resourceName("app_schema")
+                .parentPath(null)
+                .build();
+    }
+
+    /** 2026-11-21 波9 W-J3：INSTANCE 面板 target（resourceName=instanceId，扫描产出的坐标本体）。 */
+    private static InfrastructureVerificationTarget instanceTarget(
+            InfrastructureProductType productType) {
+        return InfrastructureVerificationTarget.builder()
+                .resourceKey(String.join("", Collections.nCopies(64, "i")))
+                .productType(productType)
+                .resourceType(InfrastructureResourceType.INSTANCE)
+                .resourceName("nacos-db")
                 .parentPath(null)
                 .build();
     }

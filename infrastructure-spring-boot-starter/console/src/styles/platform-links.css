@@ -182,6 +182,13 @@
   white-space: normal;
   word-break: break-all;
 }
+/* 2026-11-21 波9 W-F3 凭据双档（另半在 detail-drawer.css，两处一次收口）：
+   明文=警示档 warning 对（凭据=琥珀不用 error——对齐 .sources-rule-origin.is-off
+   判例与连接页凭据 SemanticTag tone="warning" 族；此前明文/账号/掩码同底同色，
+   唯一敏感时段反而无识别档）；掩码=降权档 opacity .55（对齐 .cc-val.is-masked——
+   全星占位不是真实值，只降透明度）。账号保持 bg-code 常显档（非临时揭示物）。 */
+.platform-link-field .ant-typography.platform-link-secret-value code{color:var(--qh-warning);background:var(--qh-warning-bg)}
+.platform-link-field .ant-typography.platform-link-secret-masked{opacity:.55}
 .platform-link-secret-countdown {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

@@ -941,7 +941,15 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             throw new InfrastructureConfigCenterException(
                     InfrastructureConfigCenterErrorCode.PRODUCTION_PUBLISH_FORBIDDEN);
         }
-        boolean createMode = BASE_MD5_CREATE.equals(request.getBaseMd5().trim());
+        // ETag 取码通道的引号归一（2026-11-21 波9 兵蚁 P1 实锤）：GET /config 的 ETag 头按
+        // RFC 7232 带引号下发（Controller "\"" + etag + "\""），前端取码后原样回传 baseMd5——
+        // 不归一则编辑模式 CAS 恒不命中（409 死循环：重新拉取拿到的还是带引号 ETag）。
+        // 归一=trim + 剥**成对**首尾引号：裸 hex / "hex" 两形态等价；半截/单侧引号不剥
+        // （那不是合法取码形态，CAS 自然不命中，fail-closed 方向安全）。CREATE 哨兵
+        // 字面量不含引号，归一无副作用。分层判例：service 测试传裸值、前端契约只断言
+        // 透传，「带引号回传→裸值比对」闭环此前无人测（分层缝隙盲区）。
+        String baseMd5 = stripPairedQuotes(request.getBaseMd5().trim());
+        boolean createMode = BASE_MD5_CREATE.equals(baseMd5);
         String casMd5;
         if (createMode) {
             /*
@@ -997,7 +1005,7 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                         InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
             }
             String currentMd5 = md5Hex(current);
-            if (!currentMd5.equalsIgnoreCase(request.getBaseMd5().trim())) {
+            if (!currentMd5.equalsIgnoreCase(baseMd5)) {
                 // 乐观锁不命中：远端内容已被别人修改——语义是「刷新后重试」，不是「发布失败」。
                 // 注：生产读侧打码开着时这里恒冲突（打码内容≠远端原文），fail-closed 是有意的
                 auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false,
@@ -1063,6 +1071,19 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             return null;
         }
         return dataId.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * 剥成对首尾引号（2026-11-21 波9）：ETag 头按 RFC 7232 形如 {@code "hex"}，前端取码
+     * 通道原样回传——baseMd5 归一用。仅剥**成对**引号（长度 ≥2 且首尾同为 {@code "}）；
+     * 单侧/半截引号不是合法取码形态，原样返回让 CAS 自然不命中（fail-closed 方向安全）。
+     */
+    static String stripPairedQuotes(String value) {
+        if (value == null || value.length() < 2
+                || value.charAt(0) != '"' || value.charAt(value.length() - 1) != '"') {
+            return value;
+        }
+        return value.substring(1, value.length() - 1);
     }
 
     /** UTF-8 字节的 MD5 十六进制小写（GET /config 的 ETag 与 publish 的 baseMd5 同算法）。 */

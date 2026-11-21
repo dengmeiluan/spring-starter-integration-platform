@@ -179,7 +179,8 @@ export default function ConfigHistoryPanel({
                 opacity: isActive ? 1 : 0.85,
               }}
             >
-              <Typography.Text style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+              {/* 波9 B4：时间戳是机器读数——与同行 md5 同走 --qh-mono 等宽（竖读对齐） */}
+              <Typography.Text style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                 {isActive ? '◆ ' : ''}{formatHistoryTimestamp(entry.lastModifiedAt)}
               </Typography.Text>
               {actor ? (

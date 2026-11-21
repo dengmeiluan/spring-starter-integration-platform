@@ -85,7 +85,7 @@ public class InfrastructureResourceLocatorController {
         InfrastructureRequestFieldGuard.requireOnly(request,
                 "keyword", "matchMode", "environments", "productTypes", "resourceTypes",
                 "structureStatuses", "parentPath", "pageNum", "pageSize", "cursor",
-                "sourceIds");
+                "sourceIds", "locationHealth");
         return doSearch(query);
     }
 

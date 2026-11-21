@@ -201,6 +201,35 @@ public final class R166PanelTests {
         }
 
         @Test
+        public void queueArgumentsAreSanitizedBeforeEnteringPanel() {
+            // 2026-11-21 波9：arguments 由声明方任意填——凭据/坐标形态整值打码，超长截断
+            StubPlane plane = new StubPlane();
+            Map<String, String> detail = new LinkedHashMap<>();
+            detail.put("name", "orders.secret");
+            detail.put("arguments", "x-max-priority=5, password=hunter2");
+            plane.queueDetail = detail;
+            Map<String, String> kv = new LinkedHashMap<>();
+            provider(plane).buildPanels(
+                    source(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS),
+                    target(InfrastructureResourceType.QUEUE, "orders.secret"))
+                    .getSections().get(0).getEntries()
+                    .forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
+            assertEquals("***", kv.get("参数（arguments）"),
+                    "arguments 含凭据形态必须整值打码（实际=" + kv.get("参数（arguments）") + "）");
+
+            detail.put("arguments", "x-long=" + String.join("", Collections.nCopies(400, "a")));
+            Map<String, String> kvLong = new LinkedHashMap<>();
+            provider(plane).buildPanels(
+                    source(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS),
+                    target(InfrastructureResourceType.QUEUE, "orders.secret"))
+                    .getSections().get(0).getEntries()
+                    .forEach(entry -> kvLong.put(entry.getLabel(), entry.getValue()));
+            String shown = kvLong.get("参数（arguments）");
+            assertTrue(shown.endsWith("…") && shown.length() <= 201,
+                    "超长 arguments 截断到上限+尾标（实际长度=" + shown.length() + "）");
+        }
+
+        @Test
         public void queueDetailMissDegradesHonestlyWithWarnEntry() {
             StubPlane plane = new StubPlane();
             plane.queueDetail = null;
@@ -321,7 +350,10 @@ public final class R166PanelTests {
 
         @Test
         public void supportsAliasAndDataStreamBesidesIndex() {
+            // 2026-11-21 波9 W-J3 随迁：INSTANCE 收编（集群级 KV 面板）——支持集从
+            // 三元变四元，断言随迁而非删除（覆盖矩阵测试的随迁判例）。
             assertEquals(new java.util.LinkedHashSet<>(Arrays.asList(
+                    InfrastructureResourceType.INSTANCE,
                     InfrastructureResourceType.INDEX,
                     InfrastructureResourceType.ALIAS,
                     InfrastructureResourceType.DATA_STREAM)),

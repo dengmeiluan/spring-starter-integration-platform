@@ -458,7 +458,7 @@ function api(path, search, requestBody) {
     // 支持面写在下方注释表里；守卫（tests/mockQueryCoverage.test.ts）拿它跟 TS 接口对账。
     //
     //   已支持：keyword / productTypes / resourceTypes / environments / structureStatuses
-    //          / parentPath / sourceIds / sortBy / sortOrder / pageNum / pageSize
+    //          / locationHealth / parentPath / sourceIds / sortBy / sortOrder / pageNum / pageSize
     //   有意忽略：matchMode（示例数据不需要模糊/前缀区分；面板默认 contains）
     const payload = requestBody && typeof requestBody === 'object' ? requestBody : {};
     const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -478,6 +478,14 @@ function api(path, search, requestBody) {
     const envs = asArray(payload.environments);
     if (envs.length) {
       hit = hit.filter((row) => asArray(row.environments).some((env) => envs.includes(env)));
+    }
+    // locationHealth（2026-11-21 波9 W-F6）：组内任一位置健康命中即入选。搜索行没有
+    // 位置级健康列，用与 resourceDetailMock 同一条确定性规则合成（uat 位置=DEGRADED，
+    // 其余=HEALTHY）——详情侧与列表侧同一真相，预览站上筛选行为可验。
+    const healthWanted = asArray(payload.locationHealth);
+    if (healthWanted.length) {
+      const healthOf = (env) => (env === 'uat' ? 'DEGRADED' : 'HEALTHY');
+      hit = hit.filter((row) => asArray(row.environments).some((env) => healthWanted.includes(healthOf(env))));
     }
     // parentPath：库包含表——前缀匹配
     const parentPath = typeof payload.parentPath === 'string' ? payload.parentPath.trim() : '';

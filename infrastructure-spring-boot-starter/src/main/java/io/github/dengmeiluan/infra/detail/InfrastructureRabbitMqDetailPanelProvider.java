@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * RabbitMQ 元信息面板（2026-11-21 波8 R166 B4）：QUEUE（队列参数/消费者数/消息堆积）
@@ -40,6 +41,12 @@ import java.util.Set;
  *   <li>详情取不到（队列已删/权限不足）时如实出 WARN 条目，不编造数值——面板 SPI 的
  *       fail-closed 纪律（ResourceDetailPanelProvider 接口注释）。</li>
  * </ul>
+ *
+ * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（名称/状态/计数/
+ * 绑定关系），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
+ * {@code McpCredentialPolicy} 口径裁剪（对齐 McpToolInvoker 统一搜索投影处的同类注释），
+ * 面板不经手那道裁剪；往本 provider 的面板 Entry 加 host/endpoint/账号/凭据类字段前
+ * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
  */
 @Component
 public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetailPanelProvider {
@@ -47,6 +54,24 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
     private static final long TTL_SECONDS = 60;
     /** 绑定子表行数上限：单 exchange 绑定通常个位数到几十，上限只防病态声明。 */
     private static final int MAX_BINDING_ROWS = 100;
+
+    /** 队列 arguments 平铺串的展示上限：args 是运维声明的策略键值，超长截断保面板可读。 */
+    private static final int MAX_ARGUMENTS_LENGTH = 200;
+
+    /**
+     * arguments 平铺串的凭据/坐标形态检测（2026-11-21 波9）。判例与
+     * {@code InfrastructureSafeText}（catalog 包，包私有够不着）的 isCredentialShaped/
+     * hasUserInfo 同形状复制并加注来源：arguments 由声明方任意填，理论可含
+     * {@code password=…}、{@code user:pass@host}、{@code scheme://…} 等串——队列参数
+     * 面板没有这类合法需求（x-message-ttl/x-max-priority 是数字与短串），命中即整值
+     * 打码不回显原文。宁可多打：多打只是少看一条参数，漏打是把凭据摆上控制台。
+     */
+    private static final Pattern ARGUMENTS_CREDENTIAL_SHAPED = Pattern.compile(
+            "(?i).*(?:^|[?&;\\s,])(?:password|passwd|pwd|token|secret|credential"
+                    + "|access[_-]?key|api[_-]?key|private[_-]?key|authorization"
+                    + "|username|user)\\s*[:=].*");
+    private static final Pattern ARGUMENTS_USER_INFO = Pattern.compile(
+            ".*[^\\s/:]+:[^\\s@]+@[^\\s]+.*");
 
     private final InfrastructureConnectionResolver resolver;
     private final RabbitMqCatalogDataPlane dataPlane;
@@ -136,7 +161,7 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
             addEntry(entries, "持久化", booleanText(detail.get("durable")));
             addEntry(entries, "自动删除", booleanText(detail.get("auto_delete")));
             addEntry(entries, "独占队列", booleanText(detail.get("exclusive")));
-            addEntry(entries, "参数（arguments）", detail.get("arguments"));
+            addEntry(entries, "参数（arguments）", sanitizeArguments(detail.get("arguments")));
         }
         return new InfrastructureResourcePanelVO.Section(
                 "queue", "队列元信息",
@@ -301,6 +326,25 @@ public class InfrastructureRabbitMqDetailPanelProvider implements ResourceDetail
         }
         entries.add(new InfrastructureResourcePanelVO.Entry(
                 label, value, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+    }
+
+    /**
+     * arguments 出面板前的兜底 sanitize（2026-11-21 波9）：凭据/userinfo/URL 形态
+     * 整值打码 {@code ***}（判定见 {@link #ARGUMENTS_CREDENTIAL_SHAPED} 注释），
+     * 其余截断到 {@link #MAX_ARGUMENTS_LENGTH} 并加省略尾标。null/空原样返回
+     * （addEntry 对 null 自行跳过）。
+     */
+    private static String sanitizeArguments(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return raw;
+        }
+        if (raw.contains("://")
+                || ARGUMENTS_USER_INFO.matcher(raw).matches()
+                || ARGUMENTS_CREDENTIAL_SHAPED.matcher(raw).matches()) {
+            return "***";
+        }
+        return raw.length() <= MAX_ARGUMENTS_LENGTH ? raw
+                : raw.substring(0, MAX_ARGUMENTS_LENGTH) + "…";
     }
 
     private static String value(String raw) {

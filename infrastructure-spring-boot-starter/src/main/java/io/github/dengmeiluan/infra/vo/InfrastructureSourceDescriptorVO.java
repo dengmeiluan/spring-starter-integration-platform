@@ -37,6 +37,21 @@ public class InfrastructureSourceDescriptorVO {
     String scanStatus;
     /** 最近一次成功扫描时间（ISO-8601，未扫描为 null）。 */
     String lastSuccessAt;
+    /**
+     * 2026-11-21 波9 W-J2（P2）：扫描失败原因码（InfrastructureCatalogErrorCode 枚举名，
+     * 来自扫描状态表的 error_code 列）——回答「这个源为什么 FAILED」。成功/未扫描为 null。
+     */
+    String errorCode;
+    /**
+     * 退避到期时间（ISO-8601，扫描状态表的 next_attempt_after）——回答「什么时候重试」。
+     * null=当前不在退避期（正常调度节奏里没有「下次预计」的概念，不造倒计时假象）。
+     */
+    String nextAttemptAt;
+    /**
+     * 连续失败次数（指数退避依据；成功复位 0）——区分瞬时抖动与持续故障。
+     * null=未记录（未扫描或存量行无该列值）。
+     */
+    Integer consecutiveFailures;
 
     @Value
     public static class Rule {
@@ -99,6 +114,36 @@ public class InfrastructureSourceDescriptorVO {
             boolean matchEnabled,
             String matchRuleKey,
             String matchRuleYaml) {
+        this(sourceId, sourceLabel, priority, itemCount, keywordFields, keywordMode,
+                rules, contract, scanStatus, lastSuccessAt, ruleDeclared, matchEnabled,
+                matchRuleKey, matchRuleYaml, null, null, null);
+    }
+
+    /**
+     * 2026-11-21 波9 W-J2（P2）：全参构造——errorCode/nextAttemptAt/consecutiveFailures
+     * 来自扫描状态表（scan_state 的 error_code/next_attempt_after/consecutive_failures），
+     * 让 sources 出参能答「这个源为什么 FAILED/什么时候重试」。三字段在服务侧填充点
+     * （InfrastructureResourceLocatorServiceImpl#sourceDescriptor）接线前，旧构造路径
+     * 出参为 null——null=未填充，不是「没有故障」。
+     */
+    public InfrastructureSourceDescriptorVO(
+            String sourceId,
+            String sourceLabel,
+            int priority,
+            long itemCount,
+            List<String> keywordFields,
+            String keywordMode,
+            List<Rule> rules,
+            String contract,
+            String scanStatus,
+            String lastSuccessAt,
+            boolean ruleDeclared,
+            boolean matchEnabled,
+            String matchRuleKey,
+            String matchRuleYaml,
+            String errorCode,
+            String nextAttemptAt,
+            Integer consecutiveFailures) {
         this.sourceId = sourceId;
         this.sourceLabel = sourceLabel;
         this.priority = priority;
@@ -113,6 +158,9 @@ public class InfrastructureSourceDescriptorVO {
         this.matchEnabled = matchEnabled;
         this.matchRuleKey = matchRuleKey;
         this.matchRuleYaml = matchRuleYaml;
+        this.errorCode = errorCode;
+        this.nextAttemptAt = nextAttemptAt;
+        this.consecutiveFailures = consecutiveFailures;
     }
 
     private static <T> List<T> immutableCopy(List<T> values) {

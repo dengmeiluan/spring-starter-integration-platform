@@ -151,6 +151,33 @@ public final class McpToolingTests {
                             args("productTypes", Arrays.asList("__NOT_A_PRODUCT__"))));
         }
 
+        // ── 2026-11-21 波9 W-J3：search 补 locationHealth（位置健康过滤） ──
+        // 收参形态与连接侧 healthState 同款（string/array 双形态 + 大写归一），
+        // 但语义是「资源组任一位置的连接健康态」（REST 同名字段同名同义）。
+
+        @Test
+        void resourcesSearchMapsLocationHealthFilterWithUppercaseNormalization() {
+            when(resources.search(any(), any())).thenReturn(null);
+            invoker.invoke(principal("infra:resource-locator:view"), "infra_resources", "search",
+                    args("locationHealth", Arrays.asList("degraded", "BLOCKED", "degraded")));
+            ArgumentCaptor<io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery> captor =
+                    ArgumentCaptor.forClass(io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery.class);
+            verify(resources).search(captor.capture(), any());
+            assertEquals(Arrays.asList("DEGRADED", "BLOCKED"),
+                    captor.getValue().getLocationHealth(),
+                    "大写归一 + 去重保序（与连接侧 healthState 同口径）");
+        }
+
+        @Test
+        void resourcesSearchRejectsUnknownLocationHealthState() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_resources", "search",
+                            args("locationHealth", "UNHEALTHY")));
+            assertEquals(-32602, ex.getCode(), "四态封闭枚举：未知值报参数问题（R34 判例）");
+            assertTrue(ex.getMessage().contains("HEALTHY"), "报文带合法值全集（实际=" + ex.getMessage() + "）");
+            verify(resources, never()).search(any(), any());
+        }
+
         @Test
         void resourceRefreshSingleRejectsWithoutAllowWrite() {
             assertThrows(McpException.class, () ->
@@ -310,6 +337,243 @@ public final class McpToolingTests {
             assertEquals(new LinkedHashSet<String>(Arrays.asList("items", "count")),
                     oneOfVariantProperties("infra_resources", 2).keySet(),
                     "infra_resources.sources：schema 分支必须声明 items+count 信封");
+        }
+
+        // ── 2026-11-21 波9 W-J2：只读探针族（REST /resource-locator 三端点 + redis-key/probe）──
+        // 与 REST 同一条 service 链直通；权限对齐 REST @PreAuthorize（verify/live-search
+        // 双权 view+config、console-link 仅 view、redis-key-probe 仅 connection:view）；
+        // 只读不吃 allow-write、不收 confirm（白名单层拦）。
+
+        @Test
+        void resourceVerifyRejectsWithoutConfigPermission() {
+            // REST @PreAuthorize 是 view and config 双权——只有 view 的 key 在 MCP 面同判例拒绝
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_resources", "verify",
+                            args("resourceKey", "k1", "scope", "RESOURCE_ONLY")));
+            assertEquals(-32003, ex.getCode(), "缺 config 双权按权限问题报");
+            verify(resources, never()).verify(any(), any());
+        }
+
+        @Test
+        void resourceVerifyRequiresScope() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view", "infra:resource-locator:config"),
+                            "infra_resources", "verify", args("resourceKey", "k1")));
+            assertEquals(-32602, ex.getCode(), "scope 必填（REST DTO @NotNull 的同名参数化）");
+            verify(resources, never()).verify(any(), any());
+        }
+
+        @Test
+        void resourceVerifyRejectsUnknownArgument() {
+            // 只读动作不收 confirm：混进来说明调用端拼错了动作（fail-closed 判例）
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view", "infra:resource-locator:config"),
+                            "infra_resources", "verify",
+                            args("resourceKey", "k1", "scope", "RESOURCE_ONLY", "confirm", Boolean.TRUE)));
+            assertEquals(-32602, ex.getCode(), "白名单只收 resourceKey+scope");
+            assertTrue(ex.getMessage().contains("confirm"), "实际=" + ex.getMessage());
+            verify(resources, never()).verify(any(), any());
+        }
+
+        @Test
+        void resourceVerifyInvokesServiceWhenAuthorized() {
+            io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO vo =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO(
+                            "k1", "SUCCESS", 2, 0, 0, null,
+                            java.time.Instant.parse("2026-11-21T08:00:00Z"));
+            when(resources.verify(any(), any())).thenReturn(vo);
+            Object result = invoker.invoke(
+                    principal("infra:resource-locator:view", "infra:resource-locator:config"),
+                    "infra_resources", "verify",
+                    args("resourceKey", "k1", "scope", "ALL_LOCATIONS"));
+            assertEquals(vo, result, "service 直通（零形状翻译）");
+            ArgumentCaptor<io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest> request =
+                    ArgumentCaptor.forClass(
+                            io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest.class);
+            ArgumentCaptor<InfrastructureAccessScope> scope =
+                    ArgumentCaptor.forClass(InfrastructureAccessScope.class);
+            verify(resources).verify(request.capture(), scope.capture());
+            assertEquals("k1", request.getValue().getResourceKey());
+            assertEquals(io.github.dengmeiluan.infra.catalog.InfrastructureVerifyScope.ALL_LOCATIONS,
+                    request.getValue().getScope());
+            assertTrue(scope.getValue().isViewAllowed(), "viewAllowed 已前置校验，恒真");
+            assertTrue(scope.getValue().isConfigAllowed(), "configAllowed 随 key 权限派生（verify 双权）");
+        }
+
+        @Test
+        void liveSearchRejectsProdEnvironment() {
+            // 非 prod 限定是 REST 侧语义（DTO @Pattern dev|qa|uat），MCP 面同样保：
+            // prod 是结构性非法值，参数层 -32602 拒下，service 层 SCOPE_FORBIDDEN 兜底
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view", "infra:resource-locator:config"),
+                            "infra_resources", "live-search",
+                            args("keyword", "orders", "environment", "prod",
+                                    "productType", "MYSQL", "resourceType", "TABLE")));
+            assertEquals(-32602, ex.getCode(), "prod 不在合法枚举内（报错带合法值全集）");
+            assertTrue(ex.getMessage().contains("prod"), "实际=" + ex.getMessage());
+            verify(resources, never()).liveSearch(any(), any());
+        }
+
+        @Test
+        void liveSearchRejectsWithoutConfigPermission() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_resources", "live-search",
+                            args("keyword", "orders", "environment", "qa",
+                                    "productType", "MYSQL", "resourceType", "TABLE")));
+            assertEquals(-32003, ex.getCode());
+            verify(resources, never()).liveSearch(any(), any());
+        }
+
+        @Test
+        void liveSearchRejectsUnknownArgument() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view", "infra:resource-locator:config"),
+                            "infra_resources", "live-search",
+                            args("keyword", "orders", "environment", "qa",
+                                    "productType", "MYSQL", "resourceType", "TABLE",
+                                    "pageNum", "1")));
+            assertEquals(-32602, ex.getCode(), "白名单只收 keyword/environment/productType/resourceType");
+            assertTrue(ex.getMessage().contains("pageNum"), "实际=" + ex.getMessage());
+            verify(resources, never()).liveSearch(any(), any());
+        }
+
+        @Test
+        void liveSearchInvokesServiceWithAllParams() {
+            io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO vo =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO(
+                            "SUCCESS", 1, Collections.emptyList(), null);
+            when(resources.liveSearch(any(), any())).thenReturn(vo);
+            Object result = invoker.invoke(
+                    principal("infra:resource-locator:view", "infra:resource-locator:config"),
+                    "infra_resources", "live-search",
+                    args("keyword", "orders", "environment", "qa",
+                            "productType", "MYSQL", "resourceType", "TABLE"));
+            assertEquals(vo, result, "service 直通（零形状翻译）");
+            ArgumentCaptor<io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest> request =
+                    ArgumentCaptor.forClass(
+                            io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest.class);
+            verify(resources).liveSearch(request.capture(), any());
+            assertEquals("orders", request.getValue().getKeyword());
+            assertEquals("qa", request.getValue().getEnvironment());
+            assertEquals(InfrastructureProductType.MYSQL, request.getValue().getProductType());
+            assertEquals(InfrastructureResourceType.TABLE, request.getValue().getResourceType());
+        }
+
+        @Test
+        void consoleLinkRequiresPageType() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_resources", "console-link", args("resourceKey", "k1")));
+            assertEquals(-32602, ex.getCode(), "pageType 必填（REST DTO @NotNull 的同名参数化）");
+            verify(resources, never()).consoleLink(any(), any());
+        }
+
+        @Test
+        void consoleLinkRejectsUnknownPageTypeValue() {
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_resources", "console-link",
+                            args("resourceKey", "k1", "pageType", "NOT_A_PAGE")));
+            assertEquals(-32602, ex.getCode(), "pageType 是封闭枚举（INSTANCE/TOPIC/CONSUMER_GROUP/INDEX/ALIAS/DATA_STREAM）");
+            verify(resources, never()).consoleLink(any(), any());
+        }
+
+        @Test
+        void consoleLinkInvokesServiceWithViewOnlyPermission() {
+            // REST @PreAuthorize 仅 view——console-link 是零风险只读，不需要 config 双权
+            io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO vo =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO(
+                            "https://console.example.com/instance/i-1");
+            when(resources.consoleLink(any(), any())).thenReturn(vo);
+            Object result = invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_resources", "console-link",
+                    args("resourceKey", "k1", "pageType", "INSTANCE"));
+            assertEquals(vo, result, "service 直通（零形状翻译）");
+            ArgumentCaptor<io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest> request =
+                    ArgumentCaptor.forClass(
+                            io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest.class);
+            verify(resources).consoleLink(request.capture(), any());
+            assertEquals("k1", request.getValue().getResourceKey());
+            assertEquals(io.github.dengmeiluan.infra.catalog.InfrastructureConsolePageType.INSTANCE,
+                    request.getValue().getPageType());
+        }
+
+        /** 装配了 Redis 探活 service 的 invoker（软注入 setter，与自动配置的后置处理同一路径）。 */
+        private McpToolInvoker probeInvoker(io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService probe) {
+            McpToolInvoker wired = new McpToolInvoker(platform, connections, resources);
+            wired.setRedisKeyProbeService(probe);
+            return wired;
+        }
+
+        @Test
+        void redisKeyProbeRejectsWithoutConnectionView() {
+            io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService probe =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService.class);
+            McpException ex = assertThrows(McpException.class, () ->
+                    probeInvoker(probe).invoke(principal("infra:resource-locator:view"),
+                            "infra_connections", "redis-key-probe",
+                            args("connectionId", "c-1", "key", "session:k")));
+            assertEquals(-32003, ex.getCode(), "权限同 list 的 CONNECTION_VIEW");
+            verify(probe, never()).probe(any(), any());
+        }
+
+        @Test
+        void redisKeyProbeRequiresKey() {
+            io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService probe =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService.class);
+            McpException ex = assertThrows(McpException.class, () ->
+                    probeInvoker(probe).invoke(principal("infra:connection:view"),
+                            "infra_connections", "redis-key-probe", args("connectionId", "c-1")));
+            assertEquals(-32602, ex.getCode(), "key 必填（REST body @NotBlank 的同名参数化）");
+            verify(probe, never()).probe(any(), any());
+        }
+
+        @Test
+        void redisKeyProbeRejectsUnknownArgument() {
+            io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService probe =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService.class);
+            McpException ex = assertThrows(McpException.class, () ->
+                    probeInvoker(probe).invoke(principal("infra:connection:view"),
+                            "infra_connections", "redis-key-probe",
+                            args("connectionId", "c-1", "key", "session:k", "keyword", "order")));
+            assertEquals(-32602, ex.getCode(), "白名单只收 connectionId+key");
+            assertTrue(ex.getMessage().contains("keyword"), "实际=" + ex.getMessage());
+            verify(probe, never()).probe(any(), any());
+        }
+
+        @Test
+        void redisKeyProbeInvokesServiceAndReturnsVo() {
+            io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService probe =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService.class);
+            when(probe.probe("c-1", "session:k")).thenReturn(
+                    new io.github.dengmeiluan.infra.core.RedisKeyProbeResult(
+                            "c-1", "session:k",
+                            io.github.dengmeiluan.infra.core.RedisKeyProbeOutcome.FOUND,
+                            "string", Long.valueOf(60L), "ok"));
+            Object result = probeInvoker(probe).invoke(principal("infra:connection:view"),
+                    "infra_connections", "redis-key-probe",
+                    args("connectionId", "c-1", "key", "session:k"));
+            assertTrue(result instanceof io.github.dengmeiluan.infra.vo.RedisKeyProbeResultVO,
+                    "返回 controller 同款 toVO 形状，实际=" + result);
+            io.github.dengmeiluan.infra.vo.RedisKeyProbeResultVO vo =
+                    (io.github.dengmeiluan.infra.vo.RedisKeyProbeResultVO) result;
+            assertEquals("FOUND", vo.getOutcome());
+            assertEquals("string", vo.getType());
+            assertEquals(Long.valueOf(60L), vo.getTtlSeconds());
+            verify(probe).probe("c-1", "session:k");
+        }
+
+        @Test
+        void redisKeyProbeWithoutCoreReportsUnavailable() {
+            // 软注入缺位（核心未装配）≠「工具没实现」：如实报未装配，排查方向不跑偏
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:connection:view"),
+                            "infra_connections", "redis-key-probe",
+                            args("connectionId", "c-1", "key", "session:k")));
+            assertEquals(-32003, ex.getCode(), "按「未装配的可用性」报，不是 actionUnsupported");
+            assertTrue(ex.getMessage().contains("未装配"), "实际=" + ex.getMessage());
         }
 
         /** 便捷下钻：某工具 outputSchema 的 oneOf 第 index 支的 properties。 */
@@ -2543,6 +2807,33 @@ public final class McpToolingTests {
         }
 
         /**
+         * 2026-11-21 波9（P2）：来源行扫描退避三件（errorCode/nextAttemptAt/consecutiveFailures）
+         * 的出参通道。全参构造带值；旧构造路径三字段为 null——服务侧填充点
+         * （InfrastructureResourceLocatorServiceImpl#sourceDescriptor，已持有 scan_state 实体）
+         * 接线前，null=未填充，不是「没有故障」；上面的反射对账已钉住 schema 行字段同步。
+         */
+        @Test
+        void sourceDescriptorScanStateFieldsCarryThroughNewConstructor() {
+            InfrastructureSourceDescriptorVO filled = new InfrastructureSourceDescriptorVO(
+                    "s-1", "主数据源", 10, 5L,
+                    Collections.singletonList("resourceName"), "PREFIX",
+                    Collections.singletonList(new InfrastructureSourceDescriptorVO.Rule(
+                            "environment", "eq", "qa")),
+                    "sources: []", "FAILED", "2026-11-20T00:00:00Z",
+                    false, true, null, null,
+                    "SOURCE_TIMEOUT", "2026-11-21T09:00:00Z", Integer.valueOf(3));
+            assertEquals("SOURCE_TIMEOUT", filled.getErrorCode(), "为什么 FAILED");
+            assertEquals("2026-11-21T09:00:00Z", filled.getNextAttemptAt(), "什么时候重试");
+            assertEquals(Integer.valueOf(3), filled.getConsecutiveFailures(), "区分瞬时/持续");
+
+            InfrastructureSourceDescriptorVO legacy = new InfrastructureSourceDescriptorVO(
+                    "s-1", "主数据源", 10, 5L, null, "PREFIX", null, null, "SUCCESS", null);
+            assertNull(legacy.getErrorCode(), "旧构造路径：填充点接线前为 null");
+            assertNull(legacy.getNextAttemptAt());
+            assertNull(legacy.getConsecutiveFailures());
+        }
+
+        /**
          * inputSchema 四同步的全量回归（2026-11-20 契约补齐的行为锁）：每个 tool.action 的
          * KNOWN_ARGUMENTS 白名单参数必须都在该工具 inputSchema 的 properties 里声明过。
          * 补齐前 platform_links 的 id/password/confirm、connections 的 confirm 等只在白名单
@@ -2572,17 +2863,20 @@ public final class McpToolingTests {
          * McpJsonRpcHandler 读 definition.getActions()，缺登记＝运行时 actionUnsupported）。
          * 2026-11-20 起 three-get（infra_connections/infra_resources/infra_platform_links
          * 的单查）随迁入列；2026-11-21 起资源详情面板族五支（table-metadata/topic-config/
-         * consumer-group-detail/index-mapping/detail-panels）随迁入列。
+         * consumer-group-detail/index-mapping/detail-panels）随迁入列；
+         * 2026-11-21 波9 起只读探针族四支（infra_resources 的 verify/live-search/console-link
+         * + infra_connections 的 redis-key-probe）随迁入列。
          */
         @Test
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "list", "get", "refresh", "verification-history")),
+                            "list", "get", "refresh", "verification-history", "redis-key-probe")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "search", "get", "refresh-single", "sources",
                             "table-metadata", "topic-config", "consumer-group-detail",
-                            "index-mapping", "detail-panels")),
+                            "index-mapping", "detail-panels",
+                            "verify", "live-search", "console-link")),
                     registry.find("infra_resources").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "list", "get", "create", "update", "delete")),

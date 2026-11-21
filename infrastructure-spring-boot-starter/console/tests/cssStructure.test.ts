@@ -331,7 +331,16 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * 并行会话同期净 +41（connections.css +5/−1 / platform-links.css +40/−3，非本
  * 工蚁域、无法代拆——总量口径一起算，三刀批次同先例）= 8554 触顶。沿用 P1-1
  * 判例：余量被吃光时基线一次到位，不得动 headroom 吸收。deadStyleSelectors 0。 */
-const STYLE_LINE_BASELINE = 8554;
+/* **2026-11-21 波9 裁决：8554 → 8616（实测值一次到位，headroom 恢复完整 40）。**
+ * 构成（波9 布局弹性+扁平分层双档语言批，git numstat 毛/净对）：
+ *   ① W-F1 config-center.css +2（读数带 actions flex-wrap，窄视口防溢出）；
+ *   ② W-F3 双档语言 +17（platform-links.css +7：凭据明文警示档
+ *      .platform-link-secret-value 对 + 掩码降权档；detail-drawer.css +6：连接抽屉
+ *      临时显示区同款双档；sources.css +4：规则三元组键灰值亮倒挂修复）；
+ *   ③ W-F4 detail-drawer.css +6（面板 KV 值 tabular-nums 一条 + 机器值 mono 说明）。
+ * 全部为斥候核实的用户可感知缺口修复，每处带任务构成注释；deadStyleSelectors 0、
+ * flatLanguage 复验绿。沿用 P1-1/波8 判例：实测超线基线一次到位，不动 headroom。 */
+const STYLE_LINE_BASELINE = 8616;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

@@ -326,7 +326,9 @@
   /* 2026-11-20：机器字段名显式等宽（目录行 sources-row-fields 同款）——li 上虽有
      继承来源，显式声明防止未来父级改动悄悄丢掉等宽。 */
   font-family: var(--qh-mono);
-  color: var(--qh-text);
+  /* 2026-11-21 波9 W-F3 色阶倒挂修复：键降 secondary——value（核对重点）此前继承
+     li 的 secondary 灰最暗、field 反而最亮；键灰值亮与 sources-code-key/val 同向。 */
+  color: var(--qh-text-secondary);
 }
 
 .sources-rule-op {
@@ -334,6 +336,8 @@
 }
 
 .sources-rule-value {
+  /* 2026-11-21 波9 W-F3：值提到 --qh-text（核对重点最亮），op 维持 primary。 */
+  color: var(--qh-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

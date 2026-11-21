@@ -32,6 +32,12 @@ import java.util.Set;
  * 健康率）+ 实例明细子表（实例 ID/IP/端口/健康/权重）。providerType=NACOS
  * 直连；ALIYUN/MSE 来源 fail-closed（与扫描器同纪律）。NamingService 工厂
  * seam 注入（与 InfrastructureNacosServiceResourceScanner 同款，测试传 fake）。
+ *
+ * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（名称/状态/计数/
+ * 实例明细），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
+ * {@code McpCredentialPolicy} 口径裁剪（对齐 McpToolInvoker 统一搜索投影处的同类注释），
+ * 面板不经手那道裁剪；往本 provider 的面板 Entry 加 host/endpoint/账号/凭据类字段前
+ * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
  */
 @Component
 public class InfrastructureNacosServiceDetailPanelProvider implements ResourceDetailPanelProvider {

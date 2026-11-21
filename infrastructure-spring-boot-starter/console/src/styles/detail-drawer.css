@@ -371,6 +371,12 @@
 .infrastructure-secret-row .ant-typography code {
   overflow-wrap: anywhere;
 }
+/* 2026-11-21 波9 W-F3 凭据双档（platform-links.css 同款，一次收口成全站两档）：
+   明文=警示档 warning 对（明文不是错误不用 error，与「允许显示的凭据字段」
+   SemanticTag tone="warning" 同族语义；此前明文与掩码同一裸 code，reveal 后的
+   TTL 敏感窗无识别档）；掩码=降权档 opacity .55（.cc-val.is-masked 判例）。 */
+.infrastructure-secret-row .ant-typography.infrastructure-secret-plain code{color:var(--qh-warning);background:var(--qh-warning-bg)}
+.infrastructure-secret-row .ant-typography.infrastructure-secret-masked{opacity:.55}
 
 @media (max-width: 1440px) {
   /* 审计#7 原使命（1366 保单行）由二百九十六批承接：控件组并入查询行后，
@@ -690,6 +696,11 @@
 }
 /* 面板 KV 标签：antd 暗色默认白 45%（小字 AA 边缘）——统一自研 secondary，亮暗同源 */
 .infra-panel-kv .ant-descriptions-item-label { color: var(--qh-text-secondary); }
+/* 面板 KV 值数字等宽（波9 B1）：概览里连接数/QPS/存储/超时比例大量数字竖读对比，
+   proportional 数字在同列上下抖动；tabular-nums 继承进内层 Typography 值。
+   只管数字宽度不动字体族——机器串值（endpoint/version）的 mono 走渲染器
+   纯函数按键名注入，散文值不裹 code（见 ResourceDetailPanels machineValueKeyOf）。 */
+.infra-panel-kv .ant-descriptions-item-content { font-variant-numeric: tabular-nums; }
 .infra-panel-hint-icon { margin-left: 4px; font-size: var(--infra-font-size-group); color: var(--qh-text-tertiary); }
 .infra-panel-cell { font-variant-numeric: tabular-nums; }
 /* 第二十六轮：面板值/单元格点击复制（八面通用，onCopy 页面注入） */

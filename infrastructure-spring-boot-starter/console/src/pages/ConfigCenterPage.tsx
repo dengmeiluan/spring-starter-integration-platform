@@ -19,6 +19,10 @@ import GroupDiffDrawer from '../features/config-center/GroupDiffDrawer';
 // 单条多环境总览抽屉（2026-11-21 写侧闭环）：行右键「全环境查此 Data ID」——逐环境
 // get 汇总「各环境有无/是否一致/md5」表（GroupDiffDrawer 同款独立抽屉裁决）。
 import ConfigEnvOverviewDrawer from '../features/config-center/ConfigEnvOverviewDrawer';
+// 2026-11-21 波9 W-F2b：页面级「发布流水」抽屉（跨配置全库按时间倒序）与组×环境
+// 矩阵抽屉（整组 × N 环境的有无/md5 一致性矩阵）——组件由 W-F2a 落盘，本页只接线。
+import ConfigPublishStreamDrawer from '../features/config-center/ConfigPublishStreamDrawer';
+import GroupEnvMatrixDrawer from '../features/config-center/GroupEnvMatrixDrawer';
 // 浏览位置记忆（命名空间 + 分组）：刷新后不再被拉回列表首项。
 import { persistConfigView, readPersistedConfigView } from '../features/config-center/configCenterView';
 // 页头复用连接页组件：收起开关只有一处实现（含 aria/tooltip/持久化），
@@ -73,6 +77,10 @@ import { notify } from '../components/NoticeHost';
 import { useAuthStore } from '../store/auth';
 // 2026-11-21 写侧闭环：public 命名空间判据纯函数（与服务端三形态同源，有单测）。
 import { isPublicNamespaceShape } from '../features/config-center/configPublishFlow';
+// 2026-11-21 波9 W-F2b：单文件对比的右侧环境默认值统一走 suggestRightNamespace
+//（相邻环境推断，纯函数有单测）——此前本页自写一份「第一个其它命名空间」，
+// 与 GroupDiffDrawer 两套推断各猜各的（openDiff 早期版本就是这么错的，见该函数注释）。
+import { suggestRightNamespace } from '../features/config-center/groupDiff';
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览 Nacos 配置文件。
@@ -435,6 +443,55 @@ export default function ConfigCenterPage() {
   }, [activeNamespaceId, activeNamespaceIsPublic, activeNamespaceIsProduction]);
 
   /*
+   * 2026-11-21 波9 W-F2b·蓝本新建：行右键「以此为蓝本 → 其它环境」的打开动线
+   * （openCreateConfig 的形态扩展）——以当前配置原文为草稿初值，在**目标环境**
+   * 走既有「新建配置」通道（mode:'create'，发布 CREATE 哨兵；seed 只影响草稿
+   * 初值不影响哨兵，R164 既有裁决）。
+   *
+   * 红线：seed 必须现场**重新 fetch**（getConfigContent 带 ETag 通道），绝不
+   * 用显示层 content state 里的内容 seed——查看抽屉里的原文在脱敏环境下可能
+   * 是 ****** 掩码，抄走掩码发布出去就是把坏配置写进目标环境（写路径最危险的
+   * 事故形态，与 ConfigEditDrawer「脱敏禁发」判例同源）。fetch 回来的若仍
+   * masked（该账号在源环境本就只见掩码），seedMasked=true 如实传递——编辑
+   * 抽屉对脱敏草稿有既有禁发兜底。
+   *
+   * 抽屉侧（ConfigEditDrawer）的 create 分支已消费 seedDraft+按 target 预填表单
+   * （波9 Lead 落地）——本链全通。fetch 失败不打开抽屉：蓝本都不完整，打开只会
+   * 让人白填一稿。
+   */
+  const openBlueprintCreate = useCallback(async (entry: ConfigEntry, targetNamespaceId: string) => {
+    if (!activeNamespaceId) {
+      return;
+    }
+    const targetNamespace = namespaces.find((item) => item.namespaceId === targetNamespaceId) ?? null;
+    let fetched: ConfigContent | null = null;
+    try {
+      const result = await getConfigContent({
+        namespaceId: activeNamespaceId,
+        group: entry.group,
+        dataId: entry.dataId,
+      });
+      fetched = result.content;
+    } catch {
+      notify('蓝本原文读取失败，未打开新建（源配置可能已被删除或网络异常）');
+      return;
+    }
+    setEditTarget({
+      namespaceId: targetNamespaceId,
+      group: entry.group,
+      dataId: entry.dataId,
+      format: entry.format,
+      mode: 'create',
+      namespaceIsPublic: targetNamespace !== null
+        && isPublicNamespaceShape(targetNamespace.namespaceId, targetNamespace.namespaceName),
+      namespaceIsProduction: (targetNamespace?.environment ?? '').trim().toLowerCase() === 'prod',
+      seedDraft: fetched.content,
+      seedMasked: fetched.masked === true,
+    });
+    setEditOpen(true);
+  }, [activeNamespaceId, namespaces]);
+
+  /*
    * 2026-11-21 写侧闭环·历史回滚：查看抽屉「回滚到此版」的落点——以历史原文作
    * seedDraft 打开编辑抽屉（diff 基准=远端现行版，天然复用对比预览+校验门+409+双红线
    * 四道闸）。坐标以历史内容自己的 namespaceId 为准（内容检索跨 ns 命中时它可能不是
@@ -506,6 +563,26 @@ export default function ConfigCenterPage() {
    */
   const [namespaceGroups, setNamespaceGroups] = useState<Record<string, Array<[string, number]>>>({});
 
+  /*
+   * 2026-11-21 波9 W-F2b：切命名空间的单一事实源——读数带 ns Select 与左栏 ns
+   * 按钮接**同一函数**（两处入口行为永不漂移；此前 rail 收起后切环境必须先展开
+   * 分组栏，读数带只有分组下拉没有 ns 下拉）。
+   * 同名组裁决：新 ns 存在同名组（namespaceGroups 全量快照可判）则保留 activeGroup
+   * ——DEFAULT_GROUP 这类跨环境同名组是常态，「切环境核对同一组」是发版高频动线，
+   * 一刀清空等于让用户每次重选。新 ns 没有同名组、或尚无该 ns 的全量快照
+   * （没浏览过就没有快照，无法证明存在）则清空——宁可保守清掉，也不残留一个
+   * 「新环境里没有的组」让列表看起来「配置全没了」（快照未就绪的场景下次切换
+   * 自然补上，不算永久损失）。groupFilter 无条件清：旧筛选字串过滤新空间的
+   * 分组目录是「看起来是空的」事故源（既有行为原样保留）。
+   */
+  const switchNamespace = useCallback((namespaceId: string) => {
+    setActiveNamespaceId(namespaceId);
+    const keepGroup = activeGroup != null
+      && (namespaceGroups[namespaceId] ?? []).some(([group]) => group === activeGroup);
+    setActiveGroup(keepGroup ? activeGroup : null);
+    setGroupFilter('');
+  }, [activeGroup, namespaceGroups]);
+
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [content, setContent] = useState<ConfigContent | null>(null);
   const [contentLoading, setContentLoading] = useState(false);
@@ -524,18 +601,27 @@ export default function ConfigCenterPage() {
 
   /** 打开对比：默认拿「另一个命名空间」作为右侧，右侧 Data ID 交给后端自动配对。
    * 2026-11-19：加可选 rightNamespaceId——整组对比的行内「查看」跳过来时
-   * 沿用该次对比选定的目标环境，而不是又随机拿「第一个其它命名空间」。 */
+   * 沿用该次对比选定的目标环境，而不是又随机拿「第一个其它命名空间」。
+   * 2026-11-21 波9 W-F2b：默认值推断统一收编 suggestRightNamespace（相邻环境：
+   * qa→uat→prd 正向相邻是发版高频方向，末位回看上一位）——此前这里自写一份
+   * 「列表里第一个其它命名空间」，与 GroupDiffDrawer 的推断两套规则各猜各的。
+   * 推断返回 null（当前 ns 不在列表/只有一个命名空间）时直接不开：没有可信
+   * 推断就让用户在抽屉里手选，瞎猜对端是 openDiff 早期版本的错。 */
   const openDiff = useCallback((entry: ConfigEntry, rightNamespaceId?: string) => {
     if (!activeNamespaceId) {
       return;
     }
-    const other = namespaces.find((item) => item.namespaceId === rightNamespaceId)
-      ?? namespaces.find((item) => item.namespaceId !== activeNamespaceId);
+    const explicit = rightNamespaceId
+      && namespaces.some((item) => item.namespaceId === rightNamespaceId)
+      ? rightNamespaceId
+      : null;
+    const other = explicit
+      ?? suggestRightNamespace(namespaces.map((item) => item.namespaceId), activeNamespaceId);
     if (!other) {
       return;
     }
     setDiffLeft({ group: entry.group, dataId: entry.dataId });
-    setDiffRightNamespaceId(other.namespaceId);
+    setDiffRightNamespaceId(other);
     setDiffOpen(true);
     setDiffLoading(true);
     setDiffFailed(false);
@@ -544,7 +630,7 @@ export default function ConfigCenterPage() {
       leftNamespaceId: activeNamespaceId,
       leftGroup: entry.group,
       leftDataId: entry.dataId,
-      rightNamespaceId: other.namespaceId,
+      rightNamespaceId: other,
     })
       .then((result) => setDiff(result))
       .catch(() => {
@@ -662,6 +748,14 @@ export default function ConfigCenterPage() {
   // 弹层态属会话性（选完即走），不进 URL 深链——取舍见 GroupDiffDrawer 头注释。
   const [groupDiffOpen, setGroupDiffOpen] = useState(false);
   const [groupDiffGroup, setGroupDiffGroup] = useState<string | null>(null);
+  /*
+   * 2026-11-21 波9 W-F2b：页面级发布流水（读数带「发布流水」钮）与组×环境矩阵
+   * （组头行「环境矩阵」钮）两个抽屉的会话态——弹层动作不进 URL/持久化
+   * （GroupDiffDrawer 弹层态同裁决）；组件由 W-F2a 落盘，本页只接线。
+   */
+  const [publishStreamOpen, setPublishStreamOpen] = useState(false);
+  const [envMatrixOpen, setEnvMatrixOpen] = useState(false);
+  const [envMatrixGroup, setEnvMatrixGroup] = useState<string | null>(null);
   /**
    * 整组对比行内「查看」：合成最小 ConfigEntry 走**同一条 openDiff 链**——
    * 单文件明细复用既有 ConfigDiffDrawer（复用不重写），右侧命名空间沿用
@@ -1207,8 +1301,13 @@ export default function ConfigCenterPage() {
    * 执行即记账(键 infra.config.paletteRecent.v1,已入 prefsKeys 注册表)。
    * 注:ES 侧的拼音别名表在这里刻意不搬——本面板词条全是英文分组名,
    * 拼音别名没有作用对象(台账 DEEP-COMPARE-50 R4 记档)。
+   * 2026-11-21 波9 W-F2b:记账扩到 dataId 级——打开内容抽屉即记
+   * {ns,group,dataId}(ResourceLocatorPage 行点击不记账的教训:看到=用到,
+   * 打开抽屉这个动作本身就是"最近查看"),palette 命中直达重开该配置;
+   * 载荷向后兼容(旧条目无 dataId 字段=分组项,照旧走 jumpToGroup),
+   * 同键扩展形态、prefsKeys 零新键。
    */
-  const [paletteRecent, setPaletteRecent] = useState<Array<{ namespaceId: string; group: string }>>(() => {
+  const [paletteRecent, setPaletteRecent] = useState<Array<{ namespaceId: string; group: string; dataId?: string }>>(() => {
     try {
       const raw = window.localStorage.getItem('infra.config.paletteRecent.v1');
       const parsed = raw ? JSON.parse(raw) : [];
@@ -1226,7 +1325,9 @@ export default function ConfigCenterPage() {
     setPaletteRecent((prev) => {
       const next = [
         { namespaceId: row.namespaceId, group: row.group },
-        ...prev.filter((item) => !(item.namespaceId === row.namespaceId && item.group === row.group)),
+        // 去重只压同坐标的**分组项**（!item.dataId）——配置项（最近查看的某份
+        // 文件）与本动作宾语不同，跳分组不得把它挤掉。
+        ...prev.filter((item) => !(item.namespaceId === row.namespaceId && item.group === row.group && !item.dataId)),
       ].slice(0, 8);
       try {
         window.localStorage.setItem('infra.config.paletteRecent.v1', JSON.stringify(next));
@@ -1559,6 +1660,24 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
     // 记住「当前正在看哪一条」：失败后重试必须能重发同一个请求，
     // 而失败时 content 是 null——只靠 content 会让重试按钮变成死键。
     setPendingEntry(entry);
+    /*
+     * 2026-11-21 波9 W-F2b：⌘K 面板最近查看记账（dataId 级）——打开内容抽屉这个
+     * 动作本身就是「最近查看」，打开即记（ResourceLocatorPage 行点击不记账、
+     * 面板里永远空着的教训）。同键扩展（infra.config.paletteRecent.v1 载荷加可选
+     * dataId 字段），坐标三元组去重、上限 8 条同既有；记账不等 fetch 结果——
+     * 「点开过」与「加载成功」是两件事，失败重试的第二次点击也不会翻倍。
+     */
+    setPaletteRecent((prev) => {
+      const next = [
+        { namespaceId: targetNamespaceId, group: entry.group, dataId: entry.dataId },
+        ...prev.filter((item) => !(item.namespaceId === targetNamespaceId
+          && item.group === entry.group && item.dataId === entry.dataId)),
+      ].slice(0, 8);
+      try {
+        window.localStorage.setItem('infra.config.paletteRecent.v1', JSON.stringify(next));
+      } catch { /* 隐私模式:记忆是增强,不因它报错 */ }
+      return next;
+    });
     setDrawerOpen(true);
     setContentLoading(true);
     setContentFailed(false);
@@ -1653,6 +1772,29 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         )}
         <div className="config-center-readout-actions">
           {/*
+            2026-11-21 波9 W-F2b：读数带 ns 切换器。分组栏（rail）收起后，切环境
+            此前必须先展开分组栏找 ns 按钮——读数带只有分组下拉没有 ns 下拉。
+            选中态从 activeNamespaceId 派生（单一事实源，不另立状态），切换走
+            switchNamespace——与左栏 ns 按钮**同一函数**：同名组保留 / 清 groupFilter
+            的裁决只有一份，两个入口永不漂移。范式对齐分组 Select：showSearch
+            子串检索 + min() 窄屏收缩避让 + 选项 = namespaces 全量（title 挂显示名）。
+          */}
+          <Select
+            showSearch
+            aria-label="按命名空间切换"
+            value={activeNamespaceId ?? undefined}
+            onChange={(value) => switchNamespace(value)}
+            filterOption={(input, option) =>
+              String(option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())}
+            popupMatchSelectWidth={false}
+            style={{ width: 'min(200px, 34vw)' }}
+            options={namespaces.map((item) => ({
+              value: item.namespaceId,
+              label: item.namespaceId,
+              title: item.namespaceName || item.namespaceId,
+            }))}
+          />
+          {/*
             2026-11-19：显眼的「分组」下拉（用户实报"配置中心都没有按照 group 检索的"）。
             此前 group 检索已有四层（左栏子串过滤 / xns 跨 ns 索引 / ⌘K / 主搜分组命中 chips），
             但全是"要先知道在哪"的入口——形态上没有一个显眼的下拉选择。
@@ -1717,8 +1859,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               placeholder="输入关键词，检索配置内容原文"
               value={contentKeyword}
               onChange={(event) => setContentKeyword(event.target.value)}
-              /* 防抖 300ms（与坐标模式同节奏）——逐份扫描是重请求，不许逐键发起 */
-              style={{ width: 300 }}
+              /* 防抖 300ms（与坐标模式同节奏）——逐份扫描是重请求，不许逐键发起。
+                 宽度弹性（波9 W-F2b）：actions 容器已有 flex-wrap（W-F1），220 保底 /
+                 420 封顶——窄视口自动收缩换行，不再挤死并排的复制/刷新钮 */
+              style={{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 }}
             />
           ) : (
           <Input
@@ -1738,9 +1882,12 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             /*
              * 2026-11-19 实拍：240px 放不下整句 placeholder，「搜索 Data ID（跨页检索，…」
              * 被截成省略号——提示语本身就是这页最容易用错的能力（不含内容检索），截断等于没说。
-             * 300px 实测量身放整句；不用 flex 弹性，读数带右侧还有复制/刷新两钮要保底。
+             * 2026-11-21 波9 W-F2b：300px 死宽改弹性（220 保底 / 420 封顶）——当初
+             * 「不用弹性」是因为 actions 容器无换行、右侧复制/刷新两钮要保底；W-F1 已给
+             * 容器补 flex-wrap，弹性后窄视口自动换行收缩（placeholder 退回省略号是
+             * Input 常态，宽视口 420 比原 300 更宽），桌面端仍稳定舒展。
              */
-            style={{ width: 300 }}
+            style={{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 }}
           />
           )}
           {/* 2026-11-19：改用共用组件 CopyViewLinkButton——三个中心同一实现，避免各写一份。 */}
@@ -1764,6 +1911,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               </Button>
             </Tooltip>
           ) : null}
+          {/* 2026-11-21 波9 W-F2b：页面级「发布流水」入口（跨配置全库按时间倒序的
+              最近发布，与单配置抽屉内嵌的发布审计互补）——次级按钮对齐「导出 CSV」
+              档位；抽屉复用 W-F2a 组件（全库参数面/md5 只摘要/分页范式见其头注释）。 */}
+          <Button onClick={() => setPublishStreamOpen(true)}>发布流水</Button>
           {/* 2026-11-19：导出当前列表视图为 CSV（所见即所导，xns 模式导 xns 索引形态）；
               图标 + 文案对齐资源中心导出按钮（DownloadOutlined + 导出 CSV）。 */}
           <Button icon={<DownloadOutlined />} onClick={exportListCsv}>导出 CSV</Button>
@@ -1843,11 +1994,13 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 type="button"
                 className={`config-center-tree-item${namespace.namespaceId === activeNamespaceId ? ' is-active' : ''}`}
                 onClick={() => {
-                  setActiveNamespaceId(namespace.namespaceId);
-                  setActiveGroup(null);
-                  // 切命名空间必须清掉分组筛选：上一空间的关键字留在框里，
-                  // 新空间的分组列表会「看起来是空的」，而实际只是被旧关键字过滤掉了。
-                  setGroupFilter('');
+                  /*
+                   * 切 ns 单一事实源（2026-11-21 波9 W-F2b）：与读数带 ns Select 接
+                   * 同一 switchNamespace——同名组保留 / 清 groupFilter 的裁决只有一份。
+                   * 此前这里一刀 setActiveGroup(null)：DEFAULT_GROUP 等跨环境同名组
+                   * 每次切环境都要重选；现在新 ns 存在同名组（全量快照可判）则保留。
+                   */
+                  switchNamespace(namespace.namespaceId);
                 }}
               >
                 <span className="config-center-tree-name" title={namespace.namespaceName || namespace.namespaceId}>{namespace.namespaceName || namespace.namespaceId}</span>
@@ -2310,20 +2463,49 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               </Typography.Text>
             ) : null}
             {!paletteLoading && !paletteQuery.trim() && paletteRecent.map((item) => (
-              <button
-                key={`recent/${item.namespaceId}/${item.group}`}
-                type="button"
-                className="config-center-row"
-                onClick={() => jumpToGroup({ namespaceId: item.namespaceId, group: item.group } as ConfigGroupRef)}
-              >
-                <span className="config-center-row-dataid" title={item.group}><SoftBreakText text={item.group} /></span>
-                <span className="config-center-row-group" title={item.namespaceId}><SoftBreakText text={item.namespaceId} /></span>
-              </button>
+              /*
+               * 2026-11-21 波9 W-F2b：最近条目分两族——**配置项**（有 dataId，打开
+               * 内容抽屉时记的账）点击直达重开该配置：合成最小 ConfigEntry 走同一条
+               * openConfig 链（openContentMatch/openGroupDiffDetail 同款合成范式），
+               * 坐标 ns 以条目为准（跨 ns 查看过的配置也能直达，不切浏览位置）；
+               * **分组项**（旧载荷 / jumpToGroup 记的账）照旧跳分组。两族同构渲染，
+               * 宾语不同动作不同。
+               */
+              item.dataId ? (
+                <button
+                  key={`recent/${item.namespaceId}/${item.group}/${item.dataId}`}
+                  type="button"
+                  className="config-center-row"
+                  title={`查看 ${item.dataId}（${item.namespaceId} / ${item.group}）`}
+                  onClick={() => {
+                    setPaletteOpen(false);
+                    openConfig(
+                      { dataId: item.dataId ?? '', group: item.group, format: '', publicGroup: false, sizeBytes: null },
+                      item.namespaceId,
+                    );
+                  }}
+                >
+                  <span className="config-center-row-dataid" title={item.dataId}><SoftBreakText text={item.dataId} /></span>
+                  <span className="config-center-row-group" title={`${item.namespaceId} / ${item.group}`}><SoftBreakText text={item.group} /></span>
+                </button>
+              ) : (
+                <button
+                  key={`recent/${item.namespaceId}/${item.group}`}
+                  type="button"
+                  className="config-center-row"
+                  onClick={() => jumpToGroup({ namespaceId: item.namespaceId, group: item.group } as ConfigGroupRef)}
+                >
+                  <span className="config-center-row-dataid" title={item.group}><SoftBreakText text={item.group} /></span>
+                  <span className="config-center-row-group" title={item.namespaceId}><SoftBreakText text={item.namespaceId} /></span>
+                </button>
+              )
             ))}
             {!paletteLoading && paletteMatches
-              /* 空查询且最近使用在场时,主列表让出重复项(最近已置顶,不重出现) */
+              /* 空查询且最近使用在场时,主列表让出重复项(最近已置顶,不重出现)。
+                 波9 W-F2b:去重只认**分组项**(!item.dataId)——配置项与分组索引行
+                 宾语不同,最近看过某组的某文件不该把该组的分组行也吞掉。 */
               .filter((row) => paletteQuery.trim() || !paletteRecent.some(
-                (item) => item.namespaceId === row.namespaceId && item.group === row.group,
+                (item) => item.namespaceId === row.namespaceId && item.group === row.group && !item.dataId,
               ))
               .map((row) => (
               <button
@@ -2578,6 +2760,28 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   >
                     整组对比…
                   </button>
+                  {/*
+                    2026-11-21 波9 W-F2b：组×环境矩阵入口（W-F2a 组件接线）——整组
+                    对比回答「这组与**某一个**环境差多少」，矩阵回答「这组在**每个**
+                    环境各有没有 / md5 一不一致」（行=组内文件，列=全部命名空间）。
+                    样式复用 .config-center-row-diff（零新 CSS）；禁用判据对齐整组
+                    对比（命名空间不足 2 个无对端可矩阵化）；基准 ns = 打开时的
+                    activeNamespaceId（浏览位置即比对锚）。
+                  */}
+                  <button
+                    type="button"
+                    className="config-center-row-diff"
+                    disabled={namespaces.length < 2}
+                    onClick={() => {
+                      setEnvMatrixGroup(head.group);
+                      setEnvMatrixOpen(true);
+                    }}
+                    title={namespaces.length < 2
+                      ? '命名空间不足 2 个，没有可矩阵化的对端'
+                      : `组 × 环境矩阵 ${head.group}（当前命名空间为基准列）`}
+                  >
+                    环境矩阵…
+                  </button>
                 </div>
                 </Dropdown>
               ) : null;
@@ -2633,6 +2837,34 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                                 : '编辑配置内容（草稿 → 对比 → 校验门 → 受控发布）'}>编辑内容</span>,
                             disabled: activeNamespaceIsPublic || activeNamespaceIsProduction,
                           }] : []),
+                          /*
+                           * 2026-11-21 波9 W-F2b·蓝本新建（P1）：以当前配置原文为草稿，
+                           * 在**目标环境**走既有「新建配置」通道（CREATE 哨兵）。目标在
+                           * 子菜单里选（其它 ns 列表，排除当前）；红线两档置灰与页头
+                           * 「新建配置」同一判据（红线不容两种入口强度）：public 目标
+                           * 无条件拒写、生产目标默认禁（开关真值前端取不到，以实际为准）。
+                           * 没有可选目标（命名空间不足 2）时整项不渲染——灰壳子菜单
+                           * 只会误导。seed 的重新 fetch 红线见 openBlueprintCreate
+                           * 头注释——菜单只发坐标，绝不经手显示层内容。
+                           */
+                          ...(canWriteConfig && namespaces.length > 1 ? [{
+                            key: 'blueprint',
+                            label: '以此为蓝本 → 其它环境新建',
+                            children: namespaces
+                              .filter((item) => item.namespaceId !== activeNamespaceId)
+                              .map((item) => ({
+                                key: `blueprint:${item.namespaceId}`,
+                                label: <span title={isPublicNamespaceShape(item.namespaceId, item.namespaceName)
+                                  ? 'public 环境禁止写入（服务端无条件拒绝）'
+                                  : (item.environment ?? '').trim().toLowerCase() === 'prod'
+                                    ? '生产环境默认禁写（allow-publish-production 宿主决策，以实际为准）'
+                                    : `以当前原文为草稿在 ${item.namespaceId} 新建同坐标配置`}>
+                                  {item.namespaceId}{item.environment ? `（${item.environment}）` : ''}
+                                </span>,
+                                disabled: isPublicNamespaceShape(item.namespaceId, item.namespaceName)
+                                  || (item.environment ?? '').trim().toLowerCase() === 'prod',
+                              })),
+                          }] : []),
                           { key: 'copy-dataid', label: '复制 Data ID' },
                           { key: 'copy-coord', label: '复制坐标（命名空间/分组/Data ID）' },
                           { key: 'copy-link', label: '复制该配置链接' },
@@ -2643,7 +2875,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                         ],
                         onClick: ({ key, domEvent }) => {
                           domEvent.stopPropagation();
-                          if (key === 'edit-content') {
+                          if (key.startsWith('blueprint:')) {
+                            // 蓝本新建：子菜单 key 携带目标 ns（blueprint:<nsId>）——
+                            // 原文重新 fetch 的红线与失败不打开的裁决在 openBlueprintCreate。
+                            void openBlueprintCreate(entry, key.slice('blueprint:'.length));
+                          } else if (key === 'edit-content') {
                             openEditConfig(entry);
                           } else if (key === 'env-overview') {
                             setEnvOverviewTarget({ group: entry.group, dataId: entry.dataId });
@@ -2814,6 +3050,36 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         }}
       />
 
+      {/*
+        2026-11-21 波9 W-F2b：组×环境矩阵抽屉（组头行「环境矩阵…」入口）。基准 ns =
+        activeNamespaceId（浏览位置即比对锚，列序基准最前）。onCompare(dataId, ns)
+        （组件已扩参）平移到单文件 openDiff：当前列表能对上 entry 就直接比；对不上
+        （矩阵行在当前过滤外/翻页外）退整组对比兜底（setGroupDiffGroup 既有链）。
+        挂载在 GroupDiffDrawer **之前**（矩阵点格打开的整组对比要叠在矩阵之上，
+        antd 弹层按挂载序递增 z-index——下方 GroupDiffDrawer/ConfigDiffDrawer
+        注释同裁决）。
+      */}
+      <GroupEnvMatrixDrawer
+        open={envMatrixOpen}
+        onClose={() => setEnvMatrixOpen(false)}
+        group={envMatrixGroup}
+        baseNamespaceId={activeNamespaceId}
+        namespaces={namespaces}
+        onCompare={(targetDataId, targetNamespaceId) => {
+          if (!envMatrixGroup) {
+            return;
+          }
+          const entry = entries.find((item) => item.dataId === targetDataId
+            && item.group === envMatrixGroup);
+          if (entry) {
+            openDiff(entry, targetNamespaceId);
+          } else {
+            setGroupDiffGroup(envMatrixGroup);
+            setGroupDiffOpen(true);
+          }
+        }}
+      />
+
       {/* 整组对比抽屉挂在单文件对比抽屉**之前**：行内「查看」打开的 ConfigDiffDrawer
           要叠在整组汇总之上（antd 弹层按挂载序递增 z-index），反之会被汇总表盖住。 */}
       <GroupDiffDrawer
@@ -2847,6 +3113,15 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         namespaceId={activeNamespaceId}
         group={envOverviewTarget?.group ?? null}
         dataId={envOverviewTarget?.dataId ?? null}
+        namespaces={namespaces}
+      />
+
+      {/* 2026-11-21 波9 W-F2b：页面级发布流水（读数带「发布流水」入口，W-F2a 组件）。
+          全库参数面 / 操作人本地过滤口径 / md5 只摘要纪律 / 分页 append 范式见其
+          头注释，契约测试 configCenterPublishStreamContract.test.ts 已锁。 */}
+      <ConfigPublishStreamDrawer
+        open={publishStreamOpen}
+        onClose={() => setPublishStreamOpen(false)}
         namespaces={namespaces}
       />
     </div>

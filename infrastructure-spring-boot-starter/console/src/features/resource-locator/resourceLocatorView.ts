@@ -1,5 +1,6 @@
 import type {
   InfrastructureCatalogOrigin,
+  InfrastructureConnectionHealthState,
   InfrastructureMatchMode,
   InfrastructureProductType,
   InfrastructureResourceActionCapabilitiesVO,
@@ -101,6 +102,10 @@ export const activeResourceFilterChips = (
   (query.structureStatuses || []).forEach((status) => {
     const option = STRUCTURE_FILTER_OPTIONS.find((s) => s.value === status);
     chips.push({ group: '结构状态', value: option ? option.label : status });
+  });
+  // 2026-11-21 波9 W-F6（位置健康筛选）：四态入「当前筛选」回声区——筛了什么要看得见
+  (query.locationHealth || []).forEach((state) => {
+    chips.push({ group: '位置健康', value: locationHealthLabel(state) });
   });
   return chips;
 };
@@ -1852,8 +1857,32 @@ export const STRUCTURE_FILTER_OPTIONS: Array<{
   { label: '无需结构比对', value: 'NOT_APPLICABLE' },
 ];
 
+/*
+ * 2026-11-21 波9 W-F6（位置健康筛选）：四态选项与后端 CHECK 同源大写
+ * （InfrastructureConnectionHealthState，detail.locationHealth 的 healthState 值域）。
+ * 语义=组内任一位置的连接健康命中即入选（组聚合上近似）；与结构状态
+ * （资源自身结构漂移）正交——筛「位置健康」不是筛「结构」。
+ * dot 字段：渲染层圆点语气（infra-dot-ok/warn/err/灰），与 scanTone 同族色档
+ * （HEALTHY 绿/DEGRADED 琥珀/BLOCKED 红/UNKNOWN 灰），不新造色。
+ */
+export const LOCATION_HEALTH_FILTER_OPTIONS: Array<{
+  label: string;
+  value: InfrastructureConnectionHealthState;
+  dot: 'ok' | 'warn' | 'err' | '';
+}> = [
+  { label: '健康', value: 'HEALTHY', dot: 'ok' },
+  { label: '降级', value: 'DEGRADED', dot: 'warn' },
+  { label: '阻断', value: 'BLOCKED', dot: 'err' },
+  { label: '未知', value: 'UNKNOWN', dot: '' },
+];
+
+export const locationHealthLabel = (state: string): string =>
+  LOCATION_HEALTH_FILTER_OPTIONS.find((option) => option.value === state)?.label || state;
+
 const MATCH_MODE_VALUES: string[] = MATCH_MODE_OPTIONS.map((option) => option.value);
 const STRUCTURE_STATUS_VALUES: string[] = STRUCTURE_FILTER_OPTIONS
+  .map((option) => option.value);
+const LOCATION_HEALTH_VALUES: string[] = LOCATION_HEALTH_FILTER_OPTIONS
   .map((option) => option.value);
 
 // URL 直达白名单：env/product/type 与 structure 同款过滤——非法值（旧书签 env=prd、
@@ -1956,6 +1985,12 @@ export function parseLocatorQuery(params: URLSearchParams): InfrastructureResour
   if (structureStatuses.length) {
     query.structureStatuses = structureStatuses as InfrastructureStructureStatus[];
   }
+  // 2026-11-21 波9 W-F6：位置健康四态经 health 参数往返（白名单剥除与 structure 同款）
+  const locationHealth = (parseListParam(params.get('health')) || [])
+    .filter((value) => LOCATION_HEALTH_VALUES.includes(value));
+  if (locationHealth.length) {
+    query.locationHealth = locationHealth as InfrastructureConnectionHealthState[];
+  }
   // 多源接入：来源 ID 是动态白名单（插件式来源），只做形状校验
   const sourceIds = (parseListParam(params.get('source')) || [])
     .filter((value) => /^[A-Za-z0-9._-]{1,64}$/.test(value));
@@ -1991,6 +2026,7 @@ export function serializeLocatorQuery(
   appendListParam(params, 'product', query.productTypes);
   appendListParam(params, 'type', query.resourceTypes);
   appendListParam(params, 'structure', query.structureStatuses);
+  appendListParam(params, 'health', query.locationHealth);
   appendListParam(params, 'source', query.sourceIds);
   if (query.parentPath) {
     params.set('parent', query.parentPath);
@@ -2009,7 +2045,7 @@ export function serializeLocatorQuery(
   return params;
 }
 
-// B1: 跨页跳转的来源 path 带上当前完整筛选（q/mode/env/product/type/structure），
+// B1: 跨页跳转的来源 path 带上当前完整筛选（q/mode/env/product/type/structure/health），
 // 连接中心「返回资源」导航回本路径时，挂载懒初始化（parseLocatorQuery）即可原样恢复。
 // 字面量路径与 crossModuleNav.RESOURCE_LOCATOR_PATH 同值：刻意保持 view 不反向依赖 nav 模块，
 // 一致性由 crossModuleNav.test.ts 契约钉住。

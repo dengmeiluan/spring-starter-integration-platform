@@ -373,12 +373,12 @@ test('detect 人类模式输出 客户端/命令/找到与否 三列表，未检
   });
 });
 
-test('detect --json：名册 29 家（2026-11-21 波8 24→29），每家带 cli/cliFound（未声明为 null，不虚构命令）', () => {
+test('detect --json：名册 33 家（2026-11-21 波9 29→33），每家带 cli/cliFound（未声明为 null，不虚构命令）', () => {
   withTempHome((home) => {
     const result = runCli(['detect', '--json'], home);
     assert.equal(result.status, 0);
     const { clients } = JSON.parse(result.stdout);
-    assert.equal(clients.length, 29, '客户端名册成员不得变（守卫 mcpAccessPageContract 同口径；前端 CLIENT_COUNT 需同步 24→29）');
+    assert.equal(clients.length, 33, '客户端名册成员不得变（守卫 mcpAccessPageContract 同口径；前端 CLIENT_COUNT 需同步 29→33）');
     for (const row of clients) {
       assert.ok('cli' in row, `${row.id} 缺 cli 字段`);
       assert.ok('cliFound' in row, `${row.id} 缺 cliFound 字段`);
@@ -390,6 +390,10 @@ test('detect --json：名册 29 家（2026-11-21 波8 24→29），每家带 cli
     // 波8 新增：q/kilo/crush/warp 均有官方 CLI 命令（AWS/Charm/Warp 官方文档核实）
     for (const wave8 of ['q-cli', 'kilo-code', 'crush', 'warp']) {
       assert.ok(declared.includes(wave8), `${wave8} 应声明官方 CLI 命令`);
+    }
+    // 波9 新增：copilot/amp/droid/auggie 均有官方 CLI 命令（GitHub/Sourcegraph/Factory/Augment 官方文档核实）
+    for (const wave9 of ['copilot-cli', 'amp', 'droid', 'augment']) {
+      assert.ok(declared.includes(wave9), `${wave9} 应声明官方 CLI 命令`);
     }
     for (const gui of ['jetbrains', 'claude-desktop', 'cherry-studio', 'cline', 'roo-code', 'copilot-agent', 'generic-http', 'continue']) {
       assert.ok(!declared.includes(gui), `${gui} 无官方 CLI，不得虚构命令名`);
@@ -465,5 +469,77 @@ test('--write 波8 可写三家（kilo-code/q-cli/warp）：HOME 重定向隔离
     assert.ok(warpMerged.mcpServers.other, 'warp 同层其他服务器必须保留');
     assert.equal(warpMerged.mcpServers.infrastructure.headers.Authorization, 'Bearer unit-test-token');
     assert.ok(!('type' in warpMerged.mcpServers.infrastructure), '落盘形态与打印片段同源（无 type 键）');
+  });
+});
+
+test('波9 新客户端 --print 片段形态：copilot-cli=mcp add 命令、amp=字面键 amp.mcpServers 无 type、droid/augment=type:http+url+headers', () => {
+  withTempHome((home) => {
+    const shapeOf = (id) => JSON.parse(runCli(['install', id, '--json'], home).stdout).config;
+
+    // GitHub Copilot CLI：官方接入命令（--transport http + --header），与 claude-code 同判例——
+    // 给 probe 命令是「能跑但不是接入」的误导
+    const copilot = shapeOf('copilot-cli');
+    assert.match(copilot, /^copilot mcp add --transport http infrastructure http:\/\/127\.0\.0\.1:5602\/mcp --header "Authorization: Bearer unit-test-token"$/);
+
+    // Amp：字面键 amp.mcpServers（点号在键名内），远程条目 url+headers、无 type（官方示例如此）
+    const amp = JSON.parse(shapeOf('amp'));
+    assert.ok(amp['amp.mcpServers']?.infrastructure, 'amp 必须落在字面键 amp.mcpServers');
+    assert.equal(amp['amp.mcpServers'].infrastructure.url, 'http://127.0.0.1:5602/mcp');
+    assert.equal(amp['amp.mcpServers'].infrastructure.headers.Authorization, 'Bearer unit-test-token');
+    assert.ok(!('type' in amp['amp.mcpServers'].infrastructure), 'Amp 官方远程示例无 type 键，不得虚构');
+    assert.ok(!amp.mcpServers, 'amp 不得给顶层 mcpServers（键名与官方不符，粘错层级不报错只是不加载）');
+
+    // Droid：type:http + url + headers（官方 mcp.json 远程示例同形）
+    const droid = JSON.parse(shapeOf('droid'));
+    assert.equal(droid.mcpServers.infrastructure.type, 'http');
+    assert.equal(droid.mcpServers.infrastructure.url, 'http://127.0.0.1:5602/mcp');
+    assert.equal(droid.mcpServers.infrastructure.headers.Authorization, 'Bearer unit-test-token');
+
+    // Augment/Auggie：type:http + url + headers（官方 renderMCP 示例同形）
+    const aug = JSON.parse(shapeOf('augment'));
+    assert.equal(aug.mcpServers.infrastructure.type, 'http');
+    assert.equal(aug.mcpServers.infrastructure.headers.Authorization, 'Bearer unit-test-token');
+  });
+});
+
+test('--write 波9 四家（copilot-cli/amp/droid/augment）：upsert 保留既有条目与无关键，amp 落字面键层', () => {
+  withTempHome((home) => {
+    // amp：既有 settings.json 里有同键其他 server 与无关顶层键，深度合并不得动它们
+    const ampPath = join(home, '.config', 'amp', 'settings.json');
+    mkdirSync(join(home, '.config', 'amp'), { recursive: true });
+    writeFileSync(ampPath, JSON.stringify({ 'amp.mcpServers': { linear: { url: 'https://mcp.linear.app/sse' } }, 'amp.autoshare': false }));
+    const amp = runCli(['install', 'amp', '--write', '--json'], home);
+    assert.equal(amp.status, 0, `amp 应可写：${amp.stderr}`);
+    assert.equal(JSON.parse(amp.stdout).key, 'amp.mcpServers.infrastructure');
+    const ampMerged = JSON.parse(readFileSync(ampPath, 'utf8'));
+    assert.ok(ampMerged['amp.mcpServers'].infrastructure, 'amp infrastructure 条目要写入字面键层');
+    assert.ok(ampMerged['amp.mcpServers'].linear, 'amp 同键其他服务器必须保留');
+    assert.equal(ampMerged['amp.autoshare'], false, 'amp 无关顶层键必须保留');
+
+    // droid：既有 mcpServers.other 必须保留，远程条目 type:http 落盘
+    const droidPath = join(home, '.factory', 'mcp.json');
+    mkdirSync(join(home, '.factory'), { recursive: true });
+    writeFileSync(droidPath, JSON.stringify({ mcpServers: { other: { type: 'http', url: 'http://example/mcp' } } }));
+    const droid = runCli(['install', 'droid', '--write', '--json'], home);
+    assert.equal(droid.status, 0, `droid 应可写：${droid.stderr}`);
+    const droidMerged = JSON.parse(readFileSync(droidPath, 'utf8'));
+    assert.ok(droidMerged.mcpServers.other, 'droid 同层其他服务器必须保留');
+    assert.equal(droidMerged.mcpServers.infrastructure.type, 'http');
+    assert.ok(!JSON.stringify(droidMerged).includes('YOUR_MCP_TOKEN'), '落盘内容不得残留占位符');
+
+    // augment：新建 ~/.augment/settings.json（真实 token 落盘）
+    const aug = runCli(['install', 'augment', '--write', '--json'], home);
+    assert.equal(aug.status, 0, `augment 应可写：${aug.stderr}`);
+    const augMerged = JSON.parse(readFileSync(join(home, '.augment', 'settings.json'), 'utf8'));
+    assert.equal(augMerged.mcpServers.infrastructure.headers.Authorization, 'Bearer unit-test-token');
+    assert.ok(!JSON.stringify(augMerged).includes('YOUR_MCP_TOKEN'), '落盘内容不得残留占位符');
+
+    // copilot-cli：打印是 mcp add 命令，--write 落盘必须是 JSON 文件形态（claude-code 同判例）
+    const cop = runCli(['install', 'copilot-cli', '--write', '--json'], home);
+    assert.equal(cop.status, 0, `copilot-cli 应可写：${cop.stderr}`);
+    assert.equal(JSON.parse(cop.stdout).key, 'mcpServers.infrastructure');
+    const copMerged = JSON.parse(readFileSync(join(home, '.copilot', 'mcp-config.json'), 'utf8'));
+    assert.equal(copMerged.mcpServers.infrastructure.type, 'http', 'copilot-cli 落盘形态是顶层 mcpServers');
+    assert.ok(!JSON.stringify(copMerged).includes('copilot mcp add'), '落盘内容不得混入命令文本');
   });
 });

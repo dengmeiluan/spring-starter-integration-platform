@@ -70,7 +70,7 @@ export interface ConfigEditTarget {
   group: string;
   dataId: string;
   format: string;
-  /** 新建模式（2026-11-21 写侧闭环）：dataId/group/format 由抽屉内表单给出。 */
+  /** 新建模式（2026-11-21 写侧闭环）：坐标三件由抽屉内表单给出；蓝本新建（波9）页面可预填。 */
   mode?: 'edit' | 'create';
   /**
    * 草稿初值（历史回滚场景）：不传 = 拉远端原文作草稿；传入 = 以它为草稿、
@@ -184,11 +184,17 @@ export default function ConfigEditDrawer({
     setHitIndex(0);
     setRemote(null);
     setRemoteMeta(null);
-    setCreateDataId('');
-    setCreateGroup('DEFAULT_GROUP');
-    setCreateFormat('properties');
+    // 蓝本新建（波9 W-F2b）：页面可用 target 坐标预填表单（普通新建=空白初值；
+    // dataId 接口必填 string，空白新建页面传 ''，无 ?? 兜底必要）。
+    setCreateDataId(target.dataId);
+    setCreateGroup(target.group || 'DEFAULT_GROUP');
+    setCreateFormat(target.format || 'properties');
     if (target.mode === 'create') {
-      // 新建：远端快照 = 空内容 + CREATE 哨兵（diff 语义 = 全部新增行）
+      // 新建：远端快照 = 空内容 + CREATE 哨兵（diff 语义 = 全部新增行）。
+      // 蓝本场景 seedDraft = 页面从源环境 fetch 的原文（绝不用显示层可能 masked 的
+      // 内容 seed——红线见 openBlueprintCreate）；seedMasked 语义复用：蓝本取回仍是
+      // 掩码时走既有禁发兜底，掩码写回线上判例不分回滚/蓝本。
+      setDraft(target.seedDraft ?? '');
       setRemote(createRemoteSnapshot('', BASE_MD5_CREATE));
       setRemoteMeta(null);
       return;
@@ -410,7 +416,9 @@ export default function ConfigEditDrawer({
     <Drawer
       open={open}
       onClose={requestClose}
-      width={drawerWidth ?? 960}
+      // 2026-11-21 W-F1：默认宽加 100vw 钳制——裸 960 在窄视口/606px iframe 直接溢出
+      // （ManualCopyDrawer 的 min(520px,100vw) 同款纪律；记忆值由 useResizableDrawer 钳制）。
+      width={drawerWidth ?? 'min(960px, 100vw)'}
       destroyOnHidden
       title={createMode
         ? `新建配置 · ${target?.namespaceId ?? ''}`
@@ -715,6 +723,9 @@ export default function ConfigEditDrawer({
         okText="放弃修改并关闭"
         cancelText="继续编辑"
         closable
+        // 2026-11-21 W-F1：Modal 默认 520 在 <520px 视口横向溢出——min(520px,100vw)
+        // 钳制（PageQuickPalette ⌘K 弹层同款纪律）。
+        width="min(520px, 100vw)"
         onCancel={() => setCloseGuardOpen(false)}
         onOk={() => {
           setCloseGuardOpen(false);
@@ -723,7 +734,9 @@ export default function ConfigEditDrawer({
       >
         <Typography.Text>
           草稿与远端（或新建初值）不一致——关闭后草稿将丢弃（草稿只在内存中，不落盘）。
-          {target?.seedDraft !== undefined ? ' 本次草稿来自历史版本回滚。' : ''}
+          {target?.seedDraft !== undefined
+            ? target.mode === 'create' ? ' 本次草稿来自其它环境蓝本。' : ' 本次草稿来自历史版本回滚。'
+            : ''}
         </Typography.Text>
       </Modal>
 
@@ -739,6 +752,9 @@ export default function ConfigEditDrawer({
         okText="确认发布"
         cancelText="取消"
         closable
+        // 2026-11-21 W-F1：Modal 默认 520 在 <520px 视口横向溢出——min(520px,100vw)
+        // 钳制（PageQuickPalette ⌘K 弹层同款纪律）。
+        width="min(520px, 100vw)"
         confirmLoading={publishing}
         onOk={() => void doPublish()}
         onCancel={() => {

@@ -88,6 +88,36 @@ class ConfigCenterPublishTests {
                 DefaultInfrastructureConfigCenterService.md5Hex("k=v2\n"), true, null);
     }
 
+    /**
+     * 2026-11-21 波9 兵蚁 P1 实锤修复的回归锁：GET /config 的 ETag 头按 RFC 7232 带引号
+     * （Controller {@code "\"" + etag + "\""}），前端取码通道原样回传 baseMd5——service
+     * 归一剥成对引号后必须与裸 hex 等价，否则编辑模式首次发布恒 409（重新拉取拿到的
+     * 还是带引号 ETag，死循环）。此前分层盲区：service 测试传裸值、前端契约只断言透传，
+     * 「带引号回传→裸值比对」闭环无人测。
+     */
+    @Test
+    void quotedBaseMd5FromEtagChannelIsEquivalentToBareHex() {
+        when(client.readConfig(any(), anyString(), anyString(), eq("n-qa"),
+                eq("DEFAULT_GROUP"), eq("app.properties"))).thenReturn("k=v");
+        when(client.publishConfig(any(), anyString(), anyString(), eq("n-qa"),
+                eq("DEFAULT_GROUP"), eq("app.properties"), eq("k=v2\n"),
+                eq("properties"), eq(DefaultInfrastructureConfigCenterService.md5Hex("k=v"))))
+                .thenReturn("true");
+
+        // 带引号形态（HTTP ETag 头原样回传）
+        String bare = DefaultInfrastructureConfigCenterService.md5Hex("k=v");
+        InfrastructureConfigPublishResult result = service.publish(
+                request("n-qa", "DEFAULT_GROUP", "app.properties", "k=v2\n", "\"" + bare + "\""));
+
+        assertEquals(DefaultInfrastructureConfigCenterService.md5Hex("k=v2\n"), result.getMd5(),
+                "带引号 baseMd5 必须与裸 hex 等价（归一剥成对引号）");
+        // 半截/单侧引号不是合法取码形态：不剥、CAS 自然不命中（fail-closed 方向安全）
+        assertThrows(InfrastructureConfigCenterException.class,
+                () -> service.publish(request("n-qa", "DEFAULT_GROUP", "app.properties",
+                        "k=v2\n", bare + "\"")),
+                "单侧引号不归一——CAS 不命中即冲突，不是剥了再比");
+    }
+
     @Test
     void staleBaseMd5MeansConflictAndNeverTouchesTheWriteChannel() {
         when(client.readConfig(any(), anyString(), anyString(), eq("n-qa"),

@@ -64,27 +64,33 @@ public interface InfrastructureResourceSearchDocMapper {
      * 白名单产物，非用户裸输入。
      * <p>权限下推（2.0.0 重构）：authzSourceKeys 非 null 时以 source_key IN 数组
      * EXISTS 半连接在服务端过滤；null=全开。空集合非法（调用侧短路不触本查询）。</p>
+     * <p>2026-11-21 波9 W-J3：locationHealthStates 为位置健康过滤（四态大写白名单
+     * 产物，绑定参数无注入面）；null/空=不过滤（省略 EXISTS 段）。</p>
      */
     List<InfrastructureResourceSearchDoc> selectPage(@Param("origin") InfrastructureCatalogOrigin origin,
             @Param("whereSql") String whereSql, @Param("orderBySql") String orderBySql,
             @Param("offset") int offset, @Param("pageSize") int pageSize,
-            @Param("authzSourceKeys") List<String> authzSourceKeys);
+            @Param("authzSourceKeys") List<String> authzSourceKeys,
+            @Param("locationHealthStates") List<String> locationHealthStates);
 
     /**
      * keyset 分页（2.0.13 性能优化）：display_name > :cursor 恒定 O(1)——OFFSET
      * 线性退化消除（实测 OFFSET 1980=32ms → keyset <5ms）。仅支持字典序排序
      * （默认模式）；whereSql 语义同 selectPage（Router 白名单产物）。
+     * locationHealthStates 契约同 selectPage。
      */
     List<InfrastructureResourceSearchDoc> selectPageKeyset(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("whereSql") String whereSql,
             @Param("cursor") String cursor,
             @Param("pageSize") int pageSize,
-            @Param("authzSourceKeys") List<String> authzSourceKeys);
+            @Param("authzSourceKeys") List<String> authzSourceKeys,
+            @Param("locationHealthStates") List<String> locationHealthStates);
 
-    /** 检索计数（与 selectPage 同口径，含权限 source_key EXISTS 半连接）。 */
+    /** 检索计数（与 selectPage 同口径，含权限 source_key EXISTS 半连接与健康 EXISTS）。 */
     long count(@Param("origin") InfrastructureCatalogOrigin origin, @Param("whereSql") String whereSql,
-            @Param("authzSourceKeys") List<String> authzSourceKeys);
+            @Param("authzSourceKeys") List<String> authzSourceKeys,
+            @Param("locationHealthStates") List<String> locationHealthStates);
 
     /**
      * suggest 单查（Task 7）：phrase_prefix BM25 相关性建议，pdb.score 排序。

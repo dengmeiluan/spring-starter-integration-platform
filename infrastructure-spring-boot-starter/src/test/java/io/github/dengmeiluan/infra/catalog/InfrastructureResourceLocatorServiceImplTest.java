@@ -478,9 +478,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), eq(5), eq(5), anyList()))
+                anyString(), eq(5), eq(5), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(row.getResourceKey())));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(7L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -503,9 +503,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(Collections.singletonList(allowed)));
         verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
                 whereSql.capture(), orderBySql.capture(), eq(5), eq(5),
-                eq(AUTHORIZED_SOURCE_KEYS));
+                eq(AUTHORIZED_SOURCE_KEYS), anyList());
         verify(docMapper).count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                eq(AUTHORIZED_SOURCE_KEYS));
+                eq(AUTHORIZED_SOURCE_KEYS), anyList());
         String where = whereSql.getValue();
         assertTrue(where.contains("search_text ||| 'orders'"));
         assertTrue(where.contains("structure_status in ('STRUCTURE_DRIFT')"));
@@ -535,8 +535,8 @@ class InfrastructureResourceLocatorServiceImplTest {
                 () -> service.search(query, BOTH));
 
         verify(docMapper, never()).selectPage(any(), anyString(), anyString(),
-                anyInt(), anyInt(), anyList());
-        verify(docMapper, never()).count(any(), anyString(), anyList());
+                anyInt(), anyInt(), anyList(), anyList());
+        verify(docMapper, never()).count(any(), anyString(), anyList(), anyList());
     }
 
     @Test
@@ -581,16 +581,16 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.emptyList());
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(0L);
 
         service.search(query, BOTH);
 
         ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
         verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
-                captor.capture(), anyString(), anyInt(), anyInt(), anyList());
+                captor.capture(), anyString(), anyInt(), anyInt(), anyList(), anyList());
         return captor.getValue();
     }
 
@@ -619,9 +619,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPageKeyset(
                 eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                eq("orders_2024"), eq(5), anyList()))
+                eq("orders_2024"), eq(5), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(row.getResourceKey())));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(7L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -632,9 +632,9 @@ class InfrastructureResourceLocatorServiceImplTest {
         assertEquals(7L, result.getTotal());
         assertEquals(1, result.getRecords().size());
         verify(docMapper).selectPageKeyset(eq(InfrastructureCatalogOrigin.REAL),
-                anyString(), eq("orders_2024"), eq(5), eq(AUTHORIZED_SOURCE_KEYS));
+                anyString(), eq("orders_2024"), eq(5), eq(AUTHORIZED_SOURCE_KEYS), anyList());
         verify(docMapper, never()).selectPage(any(), anyString(), anyString(),
-                anyInt(), anyInt(), anyList());
+                anyInt(), anyInt(), anyList(), anyList());
     }
 
     /** keyset 互斥（二百四十四批 F 语义保持）：显式排序（sortBy）存在时 cursor 失效，
@@ -654,19 +654,19 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.emptyList());
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(0L);
 
         service.search(query, BOTH);
 
         ArgumentCaptor<String> orderBy = ArgumentCaptor.forClass(String.class);
         verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                orderBy.capture(), eq(10), eq(5), eq(AUTHORIZED_SOURCE_KEYS));
+                orderBy.capture(), eq(10), eq(5), eq(AUTHORIZED_SOURCE_KEYS), anyList());
         assertEquals("instance_count desc nulls last, id desc", orderBy.getValue());
         verify(docMapper, never()).selectPageKeyset(
-                any(), anyString(), anyString(), anyInt(), anyList());
+                any(), anyString(), anyString(), anyInt(), anyList(), anyList());
     }
 
     // ── 2026-11-21 波7 K4：sourceIds 过滤真接线（交集下推）────────────────────
@@ -691,9 +691,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(Collections.singletonList(allowed))))
                 .thenReturn(Arrays.asList(authorizedA, authorizedB));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.emptyList());
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(0L);
 
         service.search(query, BOTH);
@@ -701,9 +701,9 @@ class InfrastructureResourceLocatorServiceImplTest {
         // 下推断言：count/selectPage 半连接数组只含被点名且授权的 b
         verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
                 anyString(), anyString(), anyInt(), anyInt(),
-                eq(Collections.singletonList(authorizedB)));
+                eq(Collections.singletonList(authorizedB)), anyList());
         verify(docMapper).count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                eq(Collections.singletonList(authorizedB)));
+                eq(Collections.singletonList(authorizedB)), anyList());
     }
 
     @Test
@@ -724,8 +724,81 @@ class InfrastructureResourceLocatorServiceImplTest {
         assertEquals(0L, result.getTotal());
         assertTrue(result.getRecords().isEmpty());
         verify(docMapper, never()).selectPage(any(), anyString(), anyString(),
-                anyInt(), anyInt(), anyList());
-        verify(docMapper, never()).count(any(), anyString(), anyList());
+                anyInt(), anyInt(), anyList(), anyList());
+        verify(docMapper, never()).count(any(), anyString(), anyList(), anyList());
+    }
+
+    // ── 2026-11-21 波9 W-J3：locationHealth 位置健康过滤（EXISTS 半连接下推）──────
+
+    @Test
+    void searchPushesNormalizedLocationHealthFilterToPageAndCount() {
+        // 大小写归一 + 去重后下推：['degraded', ' DEGRADED ', 'blocked'] →
+        // [DEGRADED, BLOCKED] 单变量贯穿 count/selectPage（与 sourceIds 同款下推判例）。
+        InfrastructureResourceQuery query = query();
+        query.setLocationHealth(Arrays.asList("degraded", " DEGRADED ", "blocked"));
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
+                .thenReturn(Collections.emptyList());
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyList(), anyList()))
+                .thenReturn(0L);
+
+        service.search(query, BOTH);
+
+        List<String> expected = Arrays.asList("DEGRADED", "BLOCKED");
+        verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
+                anyString(), anyString(), anyInt(), anyInt(),
+                eq(AUTHORIZED_SOURCE_KEYS), eq(expected));
+        verify(docMapper).count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                eq(AUTHORIZED_SOURCE_KEYS), eq(expected));
+    }
+
+    @Test
+    void searchWithoutLocationHealthPassesEmptyFilterUntouched() {
+        // 不传/全空白 = 不过滤：下推空列表（mapper 侧 if 判空省略 EXISTS 段），
+        // 不影响授权 source_key 数组——缺省行为与波9 之前逐字节一致。
+        InfrastructureResourceQuery query = query();
+        query.setLocationHealth(Arrays.asList("  ", ""));
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
+                .thenReturn(Collections.emptyList());
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyList(), anyList()))
+                .thenReturn(0L);
+
+        service.search(query, BOTH);
+
+        verify(docMapper).count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                eq(AUTHORIZED_SOURCE_KEYS), eq(Collections.emptyList()));
+    }
+
+    @Test
+    void searchRejectsUnknownLocationHealthValueBeforeProjectionQueries() {
+        // 未知健康态（任务给的 UNHEALTHY 就是个好例子——真实四态里没有它）：
+        // INVALID_REQUEST 且不触投影查询——「筛了但没生效」是最难排查的错觉
+        // （与连接侧 healthStates、Router 白名单同判例）。归一发生在 normalizeQuery
+        // （allowedCatalogScope 之前），无需权限桩。
+        InfrastructureResourceQuery query = query();
+        query.setLocationHealth(Collections.singletonList("UNHEALTHY"));
+
+        assertCode(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                () -> service.search(query, BOTH));
+
+        verify(docMapper, never()).selectPage(any(), anyString(), anyString(),
+                anyInt(), anyInt(), anyList(), anyList());
+        verify(docMapper, never()).count(any(), anyString(), anyList(), anyList());
     }
 
     // ── 2026-11-21 波7 K4：实例×类型矩阵 / 跨源收养审计 ───────────────────────
@@ -999,9 +1072,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(familyKey)));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(1L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1055,9 +1128,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(familyKey)));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(1L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1092,9 +1165,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(familyKey)));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(1L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1123,9 +1196,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(instance.getResourceKey())));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(1L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1159,9 +1232,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(legacy.getResourceKey())));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(1L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1190,9 +1263,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.emptyList());
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(53_348L);
 
         PageResult<InfrastructureResourceGroupVO> result =
@@ -1201,7 +1274,7 @@ class InfrastructureResourceLocatorServiceImplTest {
         assertEquals(53_348L, result.getTotal());
         assertTrue(result.getRecords().isEmpty());
         verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
-                anyString(), anyString(), eq(53_300), eq(100), anyList());
+                anyString(), anyString(), eq(53_300), eq(100), anyList(), anyList());
         verify(catalogMapper, never()).selectActiveByLogicalIdentities(
                 any(), anyList());
     }
@@ -1224,9 +1297,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(member.getResourceKey())));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(1L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1261,12 +1334,12 @@ class InfrastructureResourceLocatorServiceImplTest {
         when(policy.allowedCatalogScope(eq(BOTH),
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenThrow(new org.springframework.dao.DataAccessResourceFailureException(
                         "An I/O error occurred while sending to the backend."))
                 .thenReturn(7L);
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(row.getResourceKey())));
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1282,7 +1355,7 @@ class InfrastructureResourceLocatorServiceImplTest {
         // count 与页内 locations 批查各一次瞬时失败 + 一次重试成功（locations 正是
         // 2026-08-20 实测的 I/O error 高发语句）
         verify(docMapper, times(2)).count(
-                eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList());
+                eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList());
         verify(catalogMapper, times(2)).selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList());
     }
@@ -1322,10 +1395,10 @@ class InfrastructureResourceLocatorServiceImplTest {
         // SQL 侧 EXISTS 过滤（mock 模拟其结果）：count/selectPage 只见有权组 A/C，
         // 无权组 B（mse-b）被服务端过滤，total=2（不是 3）
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Arrays.asList(docOf(memberA.getResourceKey()),
                         docOf(memberC.getResourceKey())));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(2L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1342,9 +1415,9 @@ class InfrastructureResourceLocatorServiceImplTest {
         ArgumentCaptor<String> whereSql = ArgumentCaptor.forClass(String.class);
         verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
                 whereSql.capture(), anyString(), anyInt(), anyInt(),
-                eq(AUTHORIZED_SOURCE_KEYS));
+                eq(AUTHORIZED_SOURCE_KEYS), anyList());
         verify(docMapper).count(eq(InfrastructureCatalogOrigin.REAL),
-                whereSql.capture(), eq(AUTHORIZED_SOURCE_KEYS));
+                whereSql.capture(), eq(AUTHORIZED_SOURCE_KEYS), anyList());
         // 权限不进 Router whereSql（source_key EXISTS 半连接承载，坐标谓词不进 SQL 文本）
         assertFalse(whereSql.getAllValues().stream()
                 .anyMatch(sql -> sql.contains("logical_identity")));
@@ -1370,9 +1443,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(member.getResourceKey())));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(1L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1384,10 +1457,10 @@ class InfrastructureResourceLocatorServiceImplTest {
         // 无缓存直接下推：两次 search 各发 count/selectPage，均携带同一授权
         // source_key 数组（V7：allowed 每次经 registry 解析，不物化不缓存）
         verify(docMapper, times(2)).count(eq(InfrastructureCatalogOrigin.REAL),
-                anyString(), eq(AUTHORIZED_SOURCE_KEYS));
+                anyString(), eq(AUTHORIZED_SOURCE_KEYS), anyList());
         verify(docMapper, times(2)).selectPage(eq(InfrastructureCatalogOrigin.REAL),
                 anyString(), anyString(), anyInt(), anyInt(),
-                eq(AUTHORIZED_SOURCE_KEYS));
+                eq(AUTHORIZED_SOURCE_KEYS), anyList());
     }
 
     @Test
@@ -1409,9 +1482,9 @@ class InfrastructureResourceLocatorServiceImplTest {
 
         assertEquals(0L, result.getTotal());
         assertTrue(result.getRecords().isEmpty());
-        verify(docMapper, never()).count(any(), anyString(), anyList());
+        verify(docMapper, never()).count(any(), anyString(), anyList(), anyList());
         verify(docMapper, never()).selectPage(any(), anyString(), anyString(),
-                anyInt(), anyInt(), anyList());
+                anyInt(), anyInt(), anyList(), anyList());
     }
 
     @Test
@@ -1423,10 +1496,10 @@ class InfrastructureResourceLocatorServiceImplTest {
         when(policy.allowedCatalogScope(eq(BOTH),
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(0L);
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.emptyList());
 
         PageResult<InfrastructureResourceGroupVO> result = service.search(tableQuery(), BOTH);
@@ -1473,9 +1546,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(allowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.singletonList(docOf(row.getResourceKey())));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(1L);
         when(catalogMapper.selectActivePositionsByIdentities(
                 eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
@@ -1548,9 +1621,9 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.SEARCH), anySet()))
                 .thenReturn(Collections.singletonList(prodAllowed));
         when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
-                anyString(), anyInt(), anyInt(), anyList()))
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenReturn(Collections.emptyList());
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList()))
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
                 .thenReturn(0L);
         InfrastructureResourceQuery production = tableQuery();
         production.setEnvironments(Collections.singletonList("prod"));
@@ -1560,7 +1633,7 @@ class InfrastructureResourceLocatorServiceImplTest {
         assertEquals(0L, page.getTotal());
         ArgumentCaptor<String> whereSql = ArgumentCaptor.forClass(String.class);
         verify(docMapper).selectPage(eq(InfrastructureCatalogOrigin.REAL),
-                whereSql.capture(), anyString(), anyInt(), anyInt(), anyList());
+                whereSql.capture(), anyString(), anyInt(), anyInt(), anyList(), anyList());
         assertTrue(whereSql.getValue().contains("('prod' = any(environments))"));
     }
 
@@ -1583,8 +1656,8 @@ class InfrastructureResourceLocatorServiceImplTest {
         assertTrue(result.getRecords().isEmpty());
         // 无可用 location 白名单 → 直接空页（allowed 空短路，不触投影查询）
         verify(docMapper, never()).selectPage(any(), anyString(), anyString(),
-                anyInt(), anyInt(), anyList());
-        verify(docMapper, never()).count(any(), anyString(), anyList());
+                anyInt(), anyInt(), anyList(), anyList());
+        verify(docMapper, never()).count(any(), anyString(), anyList(), anyList());
     }
 
     @Test

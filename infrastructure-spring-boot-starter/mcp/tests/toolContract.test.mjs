@@ -67,6 +67,11 @@ test('P5 probe 失败返回非零且成功输出协议/工具数/key 角色', ()
   assert.match(cli, /protocolVersion|protocol/, 'probe 缺协议输出');
   assert.match(cli, /toolCount|tools/, 'probe 缺工具数输出');
   assert.match(cli, /role|keyPrefix|key/, 'probe 缺 key 身份输出');
+  // 2026-11-21 波9：keyPrefix 只回显 infra_mcp_ 前缀常量——原 14 会带出 4 位密钥字符，
+  // probe 输出常被粘贴到 issue/聊天里。兵蚁 P2-2 收紧：无 infra_mcp_ 前缀的宿主自定
+  // token，前 10 字符即密钥本体，整个回显 ***（不为无前缀形态开泄漏面）。
+  assert.match(cli, /startsWith\('infra_mcp_'\) \? 'infra_mcp_…' : '\*\*\*'/,
+    'keyPrefix 必须只回显前缀常量，无前缀形态整个 *** ');
 });
 
 test('P5 install/config 支持指定客户端、URL、token 与 compact surface', () => {

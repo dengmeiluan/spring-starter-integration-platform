@@ -1181,6 +1181,19 @@ export default function ConnectionsPage() {
     if (item.objectType === 'CONFIG') {
       navigate(`${CONFIG_CENTER_PATH}?cc-kw=${encodeURIComponent(item.title.trim())}`);
     }
+    // 2026-11-21 波9 W-F3 RESOURCE 死键修复：面板 RESOURCE 分组的二级动作
+    // 「打开资源定位抽屉」（open-resource-detail）非深链键也不走 onOpenResources
+    // （那是 CONNECTION 二级动作 open-resources 的出口，已由 ConnectionCommandPalette
+    // 接线），经 CommandPalette 的 else 分支落回本 onOpenItem——此前这里没有
+    // RESOURCE 分支，点开是 no-op（面板关了、什么都没发生）。本页没有资源详情
+    // 抽屉（openConnectionInResourceLocator 是整页跳转的同族先例），如实走页面
+    // 跳转：复用 buildConnectionToResourceUrl 既有构造器（keyword→q 参数，接收端
+    // parseLocatorQuery 认），title 即资源名必中；空名降级裸路径（跳全量列表）。
+    // 跳转形态与本页另两处「连接→资源页」出口（openConnectionInResourceLocator、
+    // ConnectionCommandPalette.onOpenResources）一致：纯 shim navigate。
+    if (item.objectType === 'RESOURCE') {
+      navigate(buildConnectionToResourceUrl({ keyword: item.title.trim() }));
+    }
   }, [navigate, query, replaceQuery]);
 
   // Plan2-C4：常用视图——加载/应用/保存/删除四段编排搬进 useConnectionSavedViews。
@@ -2658,7 +2671,16 @@ export default function ConnectionsPage() {
                     <div className="infrastructure-secret-row" key={field}>
                       <div>
                         <Typography.Text type="secondary">{field}</Typography.Text>
-                        <Typography.Text code copyable={false}>
+                        {/* 2026-11-21 波9 W-F3 双档语言（与平台链接卡片同款收口）：
+                            明文=警示档（infrastructure-secret-plain，warning 对——与下方
+                            「允许显示的凭据字段」SemanticTag tone="warning" 同族语义：凭据
+                            =琥珀，明文不是错误），掩码=降权档（infrastructure-secret-masked，
+                            opacity .55）。档位定义在 detail-drawer.css 的 secret-row 区。 */}
+                        <Typography.Text
+                          code
+                          copyable={false}
+                          className={revealed[field] ? 'infrastructure-secret-plain' : 'infrastructure-secret-masked'}
+                        >
                           {revealed[field] ? revealed[field].value : MASKED_SECRET}
                         </Typography.Text>
                         {revealed[field] ? (
@@ -2825,7 +2847,10 @@ export default function ConnectionsPage() {
             description={connectionResolutionGuidance(selected)}
           />
           <dl className="infrastructure-detail-grid">
-            <div><dt>快照版本</dt><dd>{displayValue(selected.snapshotVersion || snapshotVersion)}</dd></div>
+            {/* 2026-11-21 波9 W-F3：快照版本是机器值（坐标串），改 renderSafeDetailValue
+                三件套（mono code + 复制钮，同抽屉 nacos/client tab 判例）；displayValue
+                的空值回退 '-' 与 fallback 参数同值，行为不变。 */}
+            <div><dt>快照版本</dt><dd>{renderSafeDetailValue(selected.snapshotVersion || snapshotVersion, '快照版本', '-', true)}</dd></div>
             <div><dt>来源更新</dt><dd>{formatDateTime(selected.sourceUpdatedAt || '')}</dd></div>
             <div><dt>最近验证</dt><dd>{formatDateTime(selected.lastVerifiedAt || '')}</dd></div>
             <div><dt>验证耗时</dt><dd>{formatDuration(selected.latencyMs)}</dd></div>

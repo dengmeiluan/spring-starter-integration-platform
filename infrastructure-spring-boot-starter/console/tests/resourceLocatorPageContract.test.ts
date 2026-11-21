@@ -51,6 +51,15 @@ test('resource refresh uses the shared websocket task instead of synchronous HTT
   // R53（2026-11-19 债清）：「指定刷新」同步通道随死代码全家删除——刷新只走
   // WS 异步单通道,同步助手连 import 都不许回来(防再开第二条刷新语义)
   assert.doesNotMatch(source, /refreshInfrastructureResources/);
+  // 波9 S5#4：单源重扫同走 WS 单通道——RESOURCE_REFRESH 载荷带定位四元组即单源
+  // 语义（后端 wildcardRefresh 判空兜底，空对象=全局），坐标来源=detail.locations
+  // 四元组去重；唯一源时扫描状态表 title 挂「重扫此源」（Popconfirm 写敏感确认，
+  // 不加操作列——720 宽抽屉列预算顶格判例）。多源不产行级按钮（sourceKey 是
+  // sha256 不可反解，行→坐标无 join 键，防「重扫此源」实扫多源的骗人语义）。
+  assert.match(source, /startResourceRefresh = useCallback\(async \(source\?: RefreshSourceCoordinate\) =>/);
+  assert.match(source, /environment: source\.environment,\s*providerType: source\.providerType,/);
+  assert.match(source, /const refreshableSources: RefreshSourceCoordinate\[\] = \[\];/);
+  assert.match(source, /onConfirm=\{\(\) => void startResourceRefresh\(refreshableSources\[0\]\)\}/);
 });
 
 test('resource refresh drawer renders progress and source outcome counts', () => {
@@ -155,6 +164,24 @@ test('structure status filters the full server result before pagination', () => 
   assert.match(source, /dataSource=\{windowedRecords\}/);
 });
 
+test('locationHealth filter rides the server search (波9 W-F6：四态服务端过滤)', () => {
+  // 筛选维度对齐既有四维：更多筛选弹层内的多选 Select，选中集透传服务端
+  // （后端 locationHealth 白名单 HEALTHY/DEGRADED/BLOCKED/UNKNOWN），
+  // 前端不做 records.filter 二次过滤
+  assert.match(source, /aria-label="位置健康"/);
+  assert.match(source, /value=\{query\.locationHealth\}/);
+  assert.match(source, /options=\{LOCATION_HEALTH_FILTER_OPTIONS\}/);
+  assert.match(
+    source,
+    /updateFilter\(\s*'locationHealth',\s*values\.length\s*\?\s*values\s*:\s*undefined,?\s*\)/,
+  );
+  assert.doesNotMatch(source, /records\.filter\([\s\S]{0,160}locationHealth/);
+  // 健康四态圆点走通用件 infra-dot 既有色档（ok/warn/err/灰），不新造色
+  assert.match(source, /aria-label="位置健康"[\s\S]{0,900}?infra-dot/);
+  // 弹层一键清空与摘要链路收录第五维
+  assert.match(source, /updateFilter\('locationHealth', undefined\)/);
+});
+
 test('resource detail footer offers find-connection as the primary next step', () => {
   // 2.0.53 第六轮：主操作从头部 extra 沉底 DrawerFooter（连接侧五抽屉同款语言）
   assert.match(source, /<DrawerFooter>/);
@@ -184,9 +211,10 @@ test('catalog-not-ready state avoids false zero metrics and unsafe refresh actio
 
 test('catalog-not-ready state disables controls that cannot produce resource results', () => {
   assert.match(source, /const catalogQueryBlocked = listError\?\.kind === 'not-ready'/);
+  // 2026-11-21 波9 W-F6：位置健康 Select 并入弹层，7→8（目录未就绪全弹层禁用同款门控）
   assert.equal(
     source.match(/disabled=\{catalogQueryBlocked\}/g)?.length,
-    7,
+    8,
   );
 });
 
@@ -1334,9 +1362,9 @@ test('R13 stale 判定三态：无结果 / 无成功快照 / 输入未变都不�
 test('R13 stale 指纹口径：关键词+关键筛选，数组排序无关，翻页/排序不算新问题（2026-11-19）', () => {
   // 数组筛选排序后比较——[a,b] 与 [b,a] 是同一道筛选，不该报 stale。
   assert.match(source, /Array\.isArray\(value\) \? \[\.\.\.value\]\.sort\(\)\.join\(','\) : \(value \?\? ''\)/);
-  // 指纹键 = 关键词/匹配模式/父路径/五类筛选；翻页、页长、排序是同一问题的分页取数，
-  // 进了指纹会让翻页误报 stale。
-  assert.match(source, /'keyword', 'matchMode', 'parentPath', 'environments', 'productTypes',\s*'resourceTypes', 'structureStatuses', 'sourceIds',/);
+  // 指纹键 = 关键词/匹配模式/父路径/六类筛选（波9 W-F6 增位置健康）；翻页、页长、排序
+  // 是同一问题的分页取数，进了指纹会让翻页误报 stale。
+  assert.match(source, /'keyword', 'matchMode', 'parentPath', 'environments', 'productTypes',\s*'resourceTypes', 'structureStatuses', 'locationHealth', 'sourceIds',/);
   assert.doesNotMatch(source, /STALE_QUERY_KEYS[^;]*pageNum/);
 });
 
@@ -1399,11 +1427,12 @@ test('K5 聚合识别两入口挂载且抽屉懒加载，URL 参数族零扩键�
   assert.match(source, /if \(!matrixOpen\) return;/);
   assert.match(source, /if \(!auditOpen\) return;/);
   // URL 参数族是 usePageUrlParamSync 契约（键集漂移由 usePageUrlParamSync.test.ts 钉住）：
-  // 新入口不得私扩键——本用例锁 LOCATOR_URL_KEYS 仍是认领的 12 键原集
+  // 新入口不得私扩键——本用例锁 LOCATOR_URL_KEYS 键数（2026-11-21 波9 W-F6 有意识
+  // 增 health 键：位置健康筛选的 URL 分享/回导航往返，12→13）
   const urlKeys = source.match(/const LOCATOR_URL_KEYS = \[([\s\S]*?)\];/);
   assert.ok(urlKeys, 'LOCATOR_URL_KEYS should exist');
   const keys = urlKeys[1].match(/'([a-z]+)'/g) ?? [];
-  assert.equal(keys.length, 12, `URL 参数族键数漂移：期望 12，实际 ${keys.length}`);
+  assert.equal(keys.length, 13, `URL 参数族键数漂移：期望 13，实际 ${keys.length}`);
 });
 
 test('K5 环境列漏斗升级随迁：environmentCounts 在场切全量口径，缺席维持当前页（诚实降级）', () => {

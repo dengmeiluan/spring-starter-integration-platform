@@ -2,11 +2,15 @@ import React from 'react';
 import { Alert, Button, Skeleton, Typography } from 'antd';
 import {
   fetchConfigListeners,
+  getConfigContent,
   isListenerNotAvailable,
   type ConfigListener,
+  type ConfigListenersResult,
 } from '../../api/configCenter';
 import { shortMd5 } from './history';
 import SemanticTag from '../../components/SemanticTag';
+// 2026-11-21 W-F1：md5 自动比对（见 listenerMd5.ts——纯函数独立文件供 node:test 直测）。
+import { staleListenerIndexes } from './listenerMd5';
 
 /*
  * 抽屉内嵌的配置监听者面板（2026-11-20 C2，照 ConfigHistoryPanel 范式）。
@@ -21,6 +25,22 @@ import SemanticTag from '../../components/SemanticTag';
  * 头部一句「md5 与服务端不一致 = 该实例未生效」——监听者列表的用途不是
  * 「看有哪些订阅」，而是回答「我改了配置，哪些实例还没收到」。
  *
+ * <h3>md5 自动比对（2026-11-21 W-F1）</h3>
+ * 头部口径让用户「肉眼比 8 位 hex」是给排障添活：面板自拉服务端当前内容的
+ * ETag（= 内容 md5 hex），比对后不一致行挂警示档（var(--infra-warning)，
+ * SourcesPage .sources-rule-origin.is-off 同族判例）+ 头部汇总「未生效 N/M」。
+ * 服务端基准从哪来：页面 openConfig 把 getConfigContent 的 etag 解包丢弃了
+ * （只 setContent），查看器抽屉 props 链上没有——本面板**自拉** getConfigContent
+ * 取 ETag，ConfigEditDrawer「打开时自拉原文+ETag」同一先例。拿不到 ETag
+ * （undefined/null：旧网关无该响应头、拉取失败）→ **不造对比**，退回人眼比对
+ * 现状（staleListenerIndexes 的诚实降级分支，注释见彼处）。
+ *
+ * <h3>分批渲染（reveal）</h3>
+ * 监听者端点一次性全量返回（无分页契约），大实例群（数百订阅者）全量建行
+ * 会拖慢首屏——对齐 ConfigHistoryPanel 的 reveal 范式：首屏 10 条 +「显示更多」
+ * 追加（步长与历史面板 HISTORY_PAGE_SIZE 同值 10；会话态常量不落盘，
+ * 零新 localStorage 键）。
+ *
  * <h3>字段降级纪律</h3>
  * 五字段全可空（null=数据面没回填，不是空串）：ip/appName 是行坐标，缺了
  * 用 — 占位（保持行结构可扫读）；agent/md5/status 缺了不渲染该段——
@@ -30,6 +50,9 @@ import SemanticTag from '../../components/SemanticTag';
  * 列表滚动复用外层 <pre> 的 max-height；行是**纯信息展示**（没有点选动作），
  * 用 div 而不是 button（不可点的东西不做按钮）。
  */
+
+/** 首屏渲染条数与「显示更多」步长（与历史面板 HISTORY_PAGE_SIZE 同值 10）。 */
+const LISTENERS_REVEAL_STEP = 10;
 
 export default function ConfigListenersPanel({
   namespaceId,
@@ -44,19 +67,26 @@ export default function ConfigListenersPanel({
   const [loading, setLoading] = React.useState(true);
   const [failed, setFailed] = React.useState(false);
   const [unavailable, setUnavailable] = React.useState(false);
+  /*
+   * 服务端当前内容 md5（ETag）：自动比对的基准。null=未取到（拉取失败/旧网关
+   * 无 ETag 头）——staleListenerIndexes 对缺席基准返回空集，面板退回人眼比对，
+   * 绝不拿列表数据猜。后台拉取不阻塞列表首显（见 load 尾部）。
+   */
+  const [serverMd5, setServerMd5] = React.useState<string | null>(null);
+  /** etag 后台拉取的防串台 epoch（ConfigDiffDrawer ignoreEpochRef 同范式）：换配置重开时作废在途回包。 */
+  const etagEpochRef = React.useRef(0);
+  /** 已渲染条数（reveal）：换配置/重试时随 load 重置回首屏步长。 */
+  const [revealed, setRevealed] = React.useState(LISTENERS_REVEAL_STEP);
 
   const load = React.useCallback(async () => {
     setLoading(true);
     setFailed(false);
     setUnavailable(false);
+    setServerMd5(null);
+    setRevealed(LISTENERS_REVEAL_STEP);
+    let result: ConfigListenersResult;
     try {
-      const result = await fetchConfigListeners({ namespaceId, group, dataId });
-      if (!result.available) {
-        // 200 但服务端声明不支持：与 409 同一条降级路径（防御位，见 api 注释）
-        setUnavailable(true);
-        return;
-      }
-      setListeners(result.listeners);
+      result = await fetchConfigListeners({ namespaceId, group, dataId });
     } catch (error) {
       if (isListenerNotAvailable(error)) {
         setUnavailable(true);
@@ -64,9 +94,36 @@ export default function ConfigListenersPanel({
       }
       // 其它失败（超时/5xx）按 failed 态呈现 + 重试，与历史面板同范式
       setFailed(true);
+      return;
     } finally {
       setLoading(false);
     }
+    if (!result.available) {
+      // 200 但服务端声明不支持：与 409 同一条降级路径（防御位，见 api 注释）
+      setUnavailable(true);
+      return;
+    }
+    setListeners(result.listeners);
+    /*
+     * 服务端基准后台拉取（不 await：原文可能几百 KB，不该拖住列表首显；列表
+     * 先见、比对结果到货后着色）。失败/无 ETag → null（诚实降级不比对）。
+     * epoch 防串台：快速换配置时上一次的 etag 晚到不许写进新配置的面板。
+     */
+    const epoch = etagEpochRef.current + 1;
+    etagEpochRef.current = epoch;
+    void getConfigContent({ namespaceId, group, dataId })
+      .then(({ etag }) => {
+        if (etagEpochRef.current !== epoch) {
+          return;
+        }
+        setServerMd5(etag);
+      })
+      .catch(() => {
+        if (etagEpochRef.current !== epoch) {
+          return;
+        }
+        setServerMd5(null);
+      });
   }, [namespaceId, group, dataId]);
 
   React.useEffect(() => {
@@ -107,6 +164,15 @@ export default function ConfigListenersPanel({
       />
     );
   }
+  /*
+   * md5 自动比对（2026-11-21 W-F1）：stale=不一致行索引集合；comparable=有 md5
+   * 可比的行数（分母用它而不是订阅总数——「未回填」的行既不算生效也不算未生效，
+   * 分母虚高会让人把「未知」读成「已生效」）。serverMd5 缺席时 stale 恒为空集
+   * （纯函数降级），头部比对段与行级警示随之整体沉默——不造对比。
+   */
+  const stale = staleListenerIndexes(listeners, serverMd5);
+  const comparable = listeners.filter((listener) => listener.md5?.trim()).length;
+  const visibleListeners = listeners.slice(0, revealed);
   return (
     <div aria-label="配置监听者列表">
       <Typography.Text
@@ -114,8 +180,17 @@ export default function ConfigListenersPanel({
         style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}
       >
         排障口径：实例 md5 与服务端不一致 = 该实例还没收到最新配置（未生效）——共 {listeners.length} 位订阅者。
+        {serverMd5 ? (
+          <>
+            {' '}
+            <span style={stale.size > 0 ? { color: 'var(--infra-warning)', fontWeight: 600 } : undefined}>
+              自动比对：未生效 {stale.size}/{comparable}
+            </span>
+            {comparable < listeners.length ? `（${listeners.length - comparable} 位未回填 md5，未计入）` : ''}。
+          </>
+        ) : null}
       </Typography.Text>
-      {listeners.map((listener, index) => (
+      {visibleListeners.map((listener, index) => (
         <div
           key={`${listener.ip ?? 'no-ip'}-${index}`}
           style={{
@@ -157,14 +232,48 @@ export default function ConfigListenersPanel({
           {listener.md5 ? (
             <Typography.Text
               type="secondary"
-              style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
-              title={listener.md5}
+              style={{
+                fontFamily: 'var(--qh-mono)',
+                fontVariantNumeric: 'tabular-nums',
+                whiteSpace: 'nowrap',
+                // 不一致=未生效：挂警示档（--infra-warning，与本抽屉校验 warn 行号槽
+                // 同一令牌；SourcesPage .sources-rule-origin.is-off 同族判例），
+                // inline color 盖过 type="secondary" 的灰——扫一眼先看到没生效的行。
+                ...(stale.has(index) ? { color: 'var(--infra-warning)', fontWeight: 600 } : null),
+              }}
+              title={stale.has(index)
+                ? `实例 md5 ${listener.md5} 与服务端当前内容不一致（该实例未收到最新配置）`
+                : listener.md5}
             >
               {shortMd5(listener.md5)}
             </Typography.Text>
           ) : null}
         </div>
       ))}
+      {/*
+        显示更多（reveal append，ConfigHistoryPanel「显示更多」同款形态）：步长常量
+        不落盘（会话态，零新 localStorage 键）；计数「已显/总数」让人知道还剩多少。
+      */}
+      {revealed < listeners.length ? (
+        <button
+          type="button"
+          onClick={() => setRevealed((current) => current + LISTENERS_REVEAL_STEP)}
+          aria-label="显示更多监听者"
+          style={{
+            display: 'block',
+            width: '100%',
+            padding: '6px 6px',
+            background: 'transparent',
+            border: 0,
+            borderTop: '1px solid var(--qh-border-secondary)',
+            cursor: 'pointer',
+            textAlign: 'left',
+            opacity: 0.75,
+          }}
+        >
+          显示更多（{revealed}/{listeners.length}）
+        </button>
+      ) : null}
     </div>
   );
 }

@@ -1049,6 +1049,7 @@ public final class WebControllerTests {
          * sourceIds 是 2026-11-21 真接线的过滤参数：GET 侧 requireOnly 白名单必须
          * 收录（漏登记=前端传参直接 400，功能不可用）；未知参数仍被拒（白名单本身
          * 没有放开）。POST 侧 @RequestBody 不走该守卫。
+         * 2026-11-21 波9 W-J3：locationHealth（位置健康过滤）同判例收录。
          */
         @Test
         void searchGetWhitelistAcceptsSourceIdsAndStillRejectsUnknownFields() {
@@ -1060,6 +1061,10 @@ public final class WebControllerTests {
             controller.search(new InfrastructureResourceQuery(), request("sourceIds"));
 
             verify(service).search(any(InfrastructureResourceQuery.class), any());
+            // locationHealth（波9 位置健康过滤）同白名单收录：放行透传
+            controller.search(new InfrastructureResourceQuery(), request("locationHealth"));
+            verify(service, org.mockito.Mockito.times(2))
+                    .search(any(InfrastructureResourceQuery.class), any());
             // 白名单外的参数仍拒绝（守卫没有被放开）
             assertThrows(InfrastructureCatalogException.class,
                     () -> controller.search(new InfrastructureResourceQuery(), request("bogus")),

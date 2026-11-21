@@ -421,6 +421,18 @@ function StateDot({ state }: { state: InfrastructureResourcePanelEntryState | un
   return <i className={`infra-dot infra-dot-${tone}`} aria-hidden="true" />;
 }
 
+/*
+ * 波9 B1：KV 机器串值按键名识别（纯函数）——endpoint/uri/host/version 类键的值是
+ * 可逐字符核对的标识（复制给同事/贴回终端），值走 --qh-mono 等宽；数字读数的
+ * 竖读对齐由 detail-drawer.css 的 tabular-nums 全量承担，这里只注入字符串机器值，
+ * 散文值（状态描述/负责人）保持正文字体不裹。键名含中文同义词；provider 将来
+ * 改键名时静默降级为正文字体（可接受：可读性不受损，仅少一档等宽）。
+ */
+const MACHINE_VALUE_KEY_PATTERN = /endpoint|uri|url|host|addr(ess)?|node|version|版本|地址|节点|接入点/i;
+function machineValueKeyOf(label: string): boolean {
+  return MACHINE_VALUE_KEY_PATTERN.test(label || '');
+}
+
 function KvTable({
   section,
   onCopy,
@@ -458,7 +470,13 @@ function KvTable({
             <span className="infra-panel-kv-value-row">
               <Typography.Text type={stateType(entry.state)} className="infra-panel-value">
                 <StateDot state={entry.state} />
-                <span {...copyableSpanProps(entry.value, entry.label, onCopy)}>{entry.value}</span>
+                <span
+                  /* 波9 B1：机器串值（endpoint/version 形态键）等宽——判据见 machineValueKeyOf */
+                  style={machineValueKeyOf(entry.label) ? { fontFamily: 'var(--qh-mono)' } : undefined}
+                  {...copyableSpanProps(entry.value, entry.label, onCopy)}
+                >
+                  {entry.value}
+                </span>
               </Typography.Text>
               {series.length >= 2 ? <TrendSparkline values={series} label={entry.label} /> : null}
             </span>

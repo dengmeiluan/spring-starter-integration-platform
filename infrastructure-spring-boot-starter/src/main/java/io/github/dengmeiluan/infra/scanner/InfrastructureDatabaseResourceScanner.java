@@ -1043,6 +1043,230 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         });
     }
 
+    /**
+     * 2026-11-21 波9 W-J3：SCHEMA 实时面（PG 系专属——MySQL 系无 SCHEMA 资源类型）。
+     * 该 schema 下的表清单+计数（复用 TABLE 面板同款 pg_stat_user_tables 数据面与
+     * 连接/只读会话/生产观察纪律）。只发元数据 SELECT，无任何写语义。
+     */
+    public InfrastructureResourcePanelVO schemaDetailPanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target) {
+        validateTarget(source, target, InfrastructureVerifyScope.RESOURCE_ONLY);
+        if (target.getResourceType() != InfrastructureResourceType.SCHEMA
+                || !isPostgres(source.getProductType())
+                || !supportedSource(source)) {
+            throw invalidRequest();
+        }
+        if (source.getConnectionLocator() == null) {
+            throw requiredCredential();
+        }
+        return resolver.withResolvedConnection(rebuildLocator(source), resolved -> {
+            try (Connection connection = openConnection(source, resolved)) {
+                prepareReadOnlySession(source, connection);
+                requireProductionObservation(source, resolved, connection);
+                return postgresSchemaPanels(source, target, connection);
+            } catch (SQLException exception) {
+                log.warn("[DB-SCHEMA-PANEL] query failed product={} schema={} reason={}",
+                        source.getProductType(), target.getResourceName(),
+                        exception.getMessage());
+                throw verificationFailure();
+            }
+        });
+    }
+
+    /**
+     * 2026-11-21 波9 W-J3：INSTANCE 实时面（实例级 KV）——版本/连接数等现成低成本
+     * 查询（MySQL 系 SHOW GLOBAL STATUS + VERSION()；PG 系 pg_stat_database +
+     * server_version，与 DATABASE 面板「实例状态」节同源同款）。与 DATABASE 面板的
+     * 分工：DATABASE 讲「这 个库」，INSTANCE 讲「这台实例」——后者不含库维度子表。
+     */
+    public InfrastructureResourcePanelVO instanceDetailPanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target) {
+        validateTarget(source, target, InfrastructureVerifyScope.RESOURCE_ONLY);
+        if (target.getResourceType() != InfrastructureResourceType.INSTANCE
+                || !supportedSource(source)) {
+            throw invalidRequest();
+        }
+        if (source.getConnectionLocator() == null) {
+            throw requiredCredential();
+        }
+        return resolver.withResolvedConnection(rebuildLocator(source), resolved -> {
+            try (Connection connection = openConnection(source, resolved)) {
+                prepareReadOnlySession(source, connection);
+                requireProductionObservation(source, resolved, connection);
+                return isPostgres(source.getProductType())
+                        ? postgresInstancePanels(source, target, connection)
+                        : mysqlInstancePanels(source, target, connection);
+            } catch (SQLException exception) {
+                log.warn("[DB-INSTANCE-PANEL] query failed product={} instance={} reason={}",
+                        source.getProductType(), target.getResourceName(),
+                        exception.getMessage());
+                throw verificationFailure();
+            }
+        });
+    }
+
+    /** PG SCHEMA 面板：概览 KV（表数/行数/体量）+ 表体量子表（与库面板同款数据面收窄到 schema）。 */
+    private InfrastructureResourcePanelVO postgresSchemaPanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) throws SQLException {
+        String schema = target.getResourceName();
+        long tableCount = 0;
+        long rowEstimate = 0;
+        long totalBytes = 0;
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT count(1), coalesce(sum(n_live_tup), 0), "
+                        + "coalesce(sum(pg_total_relation_size(schemaname || '.' || quote_ident(relname))), 0) "
+                        + "FROM pg_stat_user_tables WHERE schemaname = ?")) {
+            statement.setString(1, schema);
+            try (ResultSet rs = statement.executeQuery()) {
+                if (rs.next()) {
+                    tableCount = rs.getLong(1);
+                    rowEstimate = rs.getLong(2);
+                    totalBytes = rs.getLong(3);
+                }
+            }
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        panelEntry(entries, "Schema", schema);
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "表数量", String.valueOf(tableCount), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "行数（估算）", PanelTextFormats.formatCount(String.valueOf(rowEstimate)),
+                "统计器估算值（n_live_tup），非精确 COUNT",
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "总体量（含索引）", PanelTextFormats.formatBytes(totalBytes), null,
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "overview", "Schema 概览", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        // 表体量子表（体量降序；与 postgresDatabasePanels 库表体量子表同款查询按 schema 收窄）
+        List<List<String>> rows = new ArrayList<>();
+        boolean truncated = false;
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT relname, n_live_tup, "
+                        + "pg_total_relation_size(schemaname || '.' || quote_ident(relname)) "
+                        + "FROM pg_stat_user_tables WHERE schemaname = ? "
+                        + "ORDER BY pg_total_relation_size(schemaname || '.' || quote_ident(relname)) "
+                        + "DESC LIMIT 21")) {
+            statement.setString(1, schema);
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    if (rows.size() >= PANEL_TABLE_ROWS) {
+                        truncated = true;
+                        break;
+                    }
+                    rows.add(Arrays.asList(
+                            rs.getString(1),
+                            nullableCount(rs.getString(2)),
+                            PanelTextFormats.formatBytes(rs.getLong(3))));
+                }
+            }
+        }
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "tables", "表体量", InfrastructureResourcePanelVO.SectionType.CHILD_TABLE,
+                null, null,
+                Arrays.asList("表名", "行数(估算)", "总大小(含索引)"),
+                rows, tableNote(truncated, rows.size())));
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_SCHEMA", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                sections);
+    }
+
+    /** MySQL 实例面板：SHOW GLOBAL STATUS 精选 + VERSION()（与 mysqlDatabasePanels 实例状态节同款查询）。 */
+    private InfrastructureResourcePanelVO mysqlInstancePanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) throws SQLException {
+        Map<String, String> status = new LinkedHashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SHOW GLOBAL STATUS WHERE Variable_name IN "
+                        + "('Threads_connected','Connections','Max_used_connections',"
+                        + "'Questions','Slow_queries','Uptime')")) {
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    status.put(rs.getString(1), rs.getString(2));
+                }
+            }
+        }
+        String version = null;
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT VERSION()")) {
+            if (rs.next()) {
+                version = rs.getString(1);
+            }
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        panelEntry(entries, "实例", target.getResourceName());
+        panelEntry(entries, "数据库版本", version);
+        panelEntry(entries, "运行天数", uptimeDays(status.get("Uptime")));
+        panelEntry(entries, "当前连接数", status.get("Threads_connected"));
+        panelEntry(entries, "峰值连接数", status.get("Max_used_connections"));
+        panelEntry(entries, "累计查询数", PanelTextFormats.formatCount(status.get("Questions")));
+        panelEntry(entries, "慢查询累计", PanelTextFormats.formatCount(status.get("Slow_queries")));
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "status", "实例状态", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_INSTANCE", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                sections);
+    }
+
+    /** PG 实例面板：pg_stat_database 实例汇聚行 + server_version（与 postgresDatabasePanels 同款查询）。 */
+    private InfrastructureResourcePanelVO postgresInstancePanels(
+            InfrastructureSource source,
+            InfrastructureVerificationTarget target,
+            Connection connection) throws SQLException {
+        long hitBlocks = 0;
+        long readBlocks = 0;
+        long commitCount = 0;
+        long rollbackCount = 0;
+        int backends = 0;
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(
+                     "SELECT numbackends, xact_commit, xact_rollback, blks_hit, blks_read "
+                             + "FROM pg_stat_database WHERE datname = current_database()")) {
+            if (rs.next()) {
+                backends = rs.getInt(1);
+                commitCount = rs.getLong(2);
+                rollbackCount = rs.getLong(3);
+                hitBlocks = rs.getLong(4);
+                readBlocks = rs.getLong(5);
+            }
+        }
+        String version = null;
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SHOW server_version")) {
+            if (rs.next()) {
+                version = rs.getString(1);
+            }
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        panelEntry(entries, "实例", target.getResourceName());
+        panelEntry(entries, "数据库版本", version);
+        panelEntry(entries, "当前后端连接", String.valueOf(backends));
+        panelEntry(entries, "累计事务提交", String.valueOf(commitCount));
+        panelEntry(entries, "累计事务回滚", String.valueOf(rollbackCount));
+        long totalBlocks = hitBlocks + readBlocks;
+        if (totalBlocks > 0) {
+            panelEntry(entries, "缓冲命中率", String.format(java.util.Locale.ROOT, "%.1f%%",
+                    hitBlocks * 100.0 / totalBlocks));
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "status", "实例状态", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        return new InfrastructureResourcePanelVO(
+                "DATABASE_INSTANCE_PG", System.currentTimeMillis(), PANEL_TTL_SECONDS,
+                sections);
+    }
+
     private InfrastructureResourcePanelVO mysqlTablePanels(
             InfrastructureSource source,
             InfrastructureVerificationTarget target,

@@ -306,6 +306,24 @@ const CLIENTS: ClientProfile[] = [
   { id: 'q-cli', name: 'Amazon Q Developer CLI', kind: 'CLI 可写入', configPath: '~/.aws/amazonq/mcp.json', snippet: 'json', note: '远程 http 只支持 OAuth/开放端点（headers 无官方文档），接入走 stdio 桥' },
   { id: 'crush', name: 'Crush', kind: 'CLI 手动粘贴', configPath: '~/.config/crush/crushrc', snippet: 'command', note: '配置是 crushrc（Bash 语法），官方接法就是 mcp add 命令行；旧 JSON 格式已 deprecated（install --write 拒写，片段手动粘贴执行）' },
   { id: 'warp', name: 'Warp', kind: 'CLI 可写入', configPath: '~/.warp/.mcp.json', snippet: 'json', note: '远程条目官方示例就是 url + headers（无 type/command 即远程），Bearer 可直连' },
+  // 2026-11-21 波9 名册扩展（29→33，与 mcp/infra-mcp-cli.mjs 同批对账——守卫「页面与 CLI 的
+  // --client 清单必须一致」）。四家官方文档全核实（铁律同上批：无官方出处不进清单）；
+  // 四家 install --write 均可写（键结构清晰、JSON 深度合并可直达），kind 标「CLI 可写入」。
+  // GitHub Copilot CLI：~/.copilot/mcp-config.json 顶层 mcpServers，远程条目 type:http+url+headers
+  // （docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers）。
+  // 与 copilot-agent（.github/mcp.json 仓库托管）是两个客户端两条路径，不重复。
+  { id: 'copilot-cli', name: 'GitHub Copilot CLI', kind: 'CLI 可写入', configPath: '~/.copilot/mcp-config.json', snippet: 'command', note: 'copilot mcp add --transport http 一条命令写进用户级配置；与 copilot-agent（仓库托管）是两条路径' },
+  // Amp（Sourcegraph）：键是字面量 "amp.mcpServers"（点号在键名内、非嵌套），远程条目
+  // url+headers 即远程、无 type 键（ampcode.com/docs/customize/mcp）；官方命令
+  // amp mcp remote add <name> <url> --auth bearer。
+  { id: 'amp', name: 'Amp', kind: 'CLI 可写入', configPath: '~/.config/amp/settings.json', snippet: 'json', note: '键是字面量 amp.mcpServers（点号在键名内，不是嵌套对象）；远程条目 url+headers 即远程，无 type 键' },
+  // Droid（Factory）：用户级 ~/.factory/mcp.json 顶层 mcpServers，远程条目 type:http+url+headers
+  // （docs.factory.com/harness/mcp）；官方命令 droid mcp add <name> <url> --type http --header …。
+  { id: 'droid', name: 'Droid', kind: 'CLI 可写入', configPath: '~/.factory/mcp.json', snippet: 'json', note: 'mcpServers + type: http；官方命令 droid mcp add --type http --header Authorization' },
+  // Augment Code / Auggie：Auggie CLI 的 ~/.augment/settings.json 顶层 mcpServers，远程条目
+  // type:http+url+headers（docs.augmentcode.com/setup-augment/mcp + /cli/integrations）；
+  // VS Code 插件侧走 Settings 面板 / Easy MCP。CLI 命令 auggie（无 mcp add 子命令，运行期 --mcp-config 覆盖）。
+  { id: 'augment', name: 'Augment Code / Auggie', kind: 'CLI 可写入', configPath: '~/.augment/settings.json', snippet: 'json', note: 'mcpServers + type: http；VS Code 插件侧在 Settings 面板 / Easy MCP 里加' },
   // 2026-11-20 zcode 接入战役（与 mcp/infra-mcp-cli.mjs 的 --client 清单同批；CLI 侧条目
   // 先落地，页面这边补齐对账）：服务器清单嵌在 mcp.servers 层（不是顶层 mcpServers）；
   // http 直连会被其严格校验拒绝，须走 stdio 桥；Windows 下 command 须写 node 绝对路径。
@@ -4246,7 +4264,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       顶出横向滚动（实测 1280 与 390 两档都因此红）。
                       同日 chip 化（用户实报「扁平化不代表没有高亮区分」）：原先是
                       `a（必填） · b` 一行纯 tertiary 文本，必填/可选的区分全靠读括号。
-                      逐参数 chip 后：参数名走 mono（与 mcp-cell-mono 同一阅读锚点），
+                      逐参数 chip 后：参数名走 mono（与 mcp-cell-mono 同一阅读锚点；
+                      兑现处在 mcp-tools.css 的 `.mcp-prompt-args .infra-semantic-tag
+                      { font-family: var(--qh-mono) }` 容器级规则——JSX 本体不另挂类，
+                      chip 内再包 code 会叠一层 bg-code 底、破坏 SemanticTag 自己的档底），
                       必填 warning 档、可选 neutral 档——不用 error，缺必填参数并不报错
                       （只是渲染出占位符），档位重了会读成「错误」。title 把缺参后果
                       说成行内版（与本节底部那句「根本差别」同口径）。 */}
@@ -5320,7 +5341,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 {credentialScopeFlag(key.credentialScope)}
               </div>
               <div className="mcp-key-sub" title={`${key.owner} · ${key.prefix || '—'}`}>
-                {key.owner} · {key.prefix || '—'} · {key.allowedTools.length || tools.length} 工具
+                {/* 2026-11-21 D1：prefix（凭据前 8 位指纹）在 owner · N 工具 的散文混排里被读成
+                    普通词——指纹要逐字对号，等宽是刚需。挂跨页原语 infra-code-chip（来源 hex/
+                    链接地址同款，本页资源面权限串 :4169 已有先例）；表格侧同字段只挂 mcp-cell-mono
+                    不叠 chip 底（密度刀紧凑行里底色块过重，两档裁决见表格侧注释）。 */}
+                {key.owner} · <span className="infra-code-chip">{key.prefix || '—'}</span> · {key.allowedTools.length || tools.length} 工具
               </div>
               <div className="mcp-key-actions">
                 <button type="button" className="mcp-link-button" onClick={(event) => { event.stopPropagation(); void copyText(key.prefix, '前缀'); }}>
@@ -5451,7 +5476,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     >
                       {key.name || '（未命名）'}
                     </button>
-                    <span className="mcp-muted">{key.prefix || '—'}</span>
+                    {/* 2026-11-21 D1：卡片侧 prefix 挂 infra-code-chip（等宽+code 底），这里同字段
+                        只挂 mcp-cell-mono（等宽、正文色）不叠 chip 底——本表是密度刀紧凑行
+                        （2026-11-19），名称按钮旁再压一块底色会把次要信息抬到与名称同级；
+                        mono 档与同表「最近使用」列同款，指纹的等宽锚点不丢。 */}
+                    <span className="mcp-cell-mono">{key.prefix || '—'}</span>
                   </span>
                   <span role="cell" data-label="状态"><SemanticTag tone={status.tone}>{status.label}</SemanticTag>{credentialScopeFlag(key.credentialScope)}</span>
                   {/* 2026-11-20：角色列是裸 token（OPERATOR 等），表格视图一列扫过去全是黑话；

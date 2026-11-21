@@ -51,10 +51,13 @@ test('W16-2：配置行右键菜单八项（编辑内容[public/生产 置灰] /
       `行菜单缺「${label}」或出现多次`,
     );
   }
-  // 菜单锚：主列表行（copy-dataid 项），触发方式与处理链必须在同一菜单块里
+  // 菜单锚：主列表行（copy-dataid 项），触发方式与处理链必须在同一菜单块里。
+  // 2026-11-21 波9 W-F2b：菜单加「以此为蓝本 → 其它环境新建」子菜单（edit-content
+  // 与 copy-dataid 之间，~1.3k 字符），copy-dataid 锚点相对 trigger 后移——窗口
+  // 前移量 1400→2600 适配菜单变长，断言集与语义零变化（后窗 3000 仍覆盖 onClick 链尾）。
   const at = page.indexOf(`{ key: 'copy-dataid', label: '复制 Data ID' },`);
   assert.ok(at > 0, '找不到配置行右键菜单块');
-  const slice = page.slice(at - 1400, at + 3000);
+  const slice = page.slice(at - 2600, at + 3000);
   assert.match(slice, /trigger=\{\['contextMenu'\]\}/, '行右键没有用 contextMenu 触发（左栏范式）');
   // 三段坐标走 configHitPath（与内容抽屉「复制路径」同一语言，空 ns 兜底空串）
   assert.match(slice, /configHitPath\(\{\s*namespaceId: activeNamespaceId \?\? '',/, '坐标拼装没有走 configHitPath（同一语言）');

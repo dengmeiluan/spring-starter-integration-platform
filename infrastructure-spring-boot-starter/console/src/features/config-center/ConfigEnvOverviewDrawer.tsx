@@ -132,7 +132,9 @@ export default function ConfigEnvOverviewDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      width={drawerWidth ?? 720}
+      // 2026-11-21 W-F1：默认宽加 100vw 钳制——裸 720 在窄视口/606px iframe 直接溢出
+      // （ManualCopyDrawer 的 min(520px,100vw) 同款纪律；记忆值由 useResizableDrawer 钳制）。
+      width={drawerWidth ?? 'min(720px, 100vw)'}
       destroyOnHidden
       title={`全环境总览 · ${dataId ?? ''}`}
       extra={(
@@ -212,8 +214,12 @@ export default function ConfigEnvOverviewDrawer({
                   }}
                 >
                   {row.state === 'running' ? '查询中…'
-                    : row.state === 'ok' ? (row.md5 ? `有 · md5 ${shortMd5(row.md5)}` : '有 · md5 未知')
-                      : row.state === 'absent' ? '无此配置'
+                    /* 波9 B5：md5 摘要是机器读数——从整段文案拆出单独 span 挂 mono
+                       （--qh-mono），「有 · md5 」引导语保持正文字体 */
+                    : row.state === 'ok' ? (row.md5
+                      ? <>有 · md5 <span style={{ fontFamily: 'var(--qh-mono)' }}>{shortMd5(row.md5)}</span></>
+                      : '有 · md5 未知')
+                    : row.state === 'absent' ? '无此配置'
                         : `不可达 · ${row.errorText ?? '查询失败'}`}
                 </Typography.Text>
               </div>

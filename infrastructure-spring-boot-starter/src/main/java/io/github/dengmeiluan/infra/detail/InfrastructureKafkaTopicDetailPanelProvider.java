@@ -10,6 +10,7 @@ import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.KafkaCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.KafkaConsumerGroupPanelSnapshot;
+import io.github.dengmeiluan.infra.core.KafkaTopicMetadata;
 import io.github.dengmeiluan.infra.core.KafkaTopicPanelSnapshot;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,18 @@ import java.util.Set;
  * fail-closed：某一面取不到只少一节，不编造。安全链与
  * {@code InfrastructureKafkaResourceScanner.topicConfigs} 同源（bootstrap.servers +
  * security.protocol/sasl.mechanism 白名单，凭据走 reveal 用后清零）。
+ *
+ * <p>2026-11-21 波9 W-J3 面板覆盖矩阵补缺：INSTANCE（集群级 KV）收编——topic 总数
+ * （listTopics）/消费组总数（listConsumerGroups）/分区总数（describeTopicMetadata
+ * 批量元数据求和）。broker 数是诚实缺口：数据面无现成 describeCluster 方法，按
+ * 判例不新造重连接、不冒充（RabbitMQ INSTANCE 同判例不点亮，本家点亮是因为三个
+ * 计数全是既有 scanner 数据面通道）。
+ *
+ * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（名称/状态/分区/
+ * 位点/堆积），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
+ * {@code McpCredentialPolicy} 口径裁剪（对齐 McpToolInvoker 统一搜索投影处的同类注释），
+ * 面板不经手那道裁剪；往本 provider 的面板 Entry 加 host/endpoint/账号/凭据类字段前
+ * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
  */
 @Component
 public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDetailPanelProvider {
@@ -65,6 +78,7 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
     public Set<InfrastructureResourceType> supportedResourceTypes(
             InfrastructureProductType productType) {
         return Collections.unmodifiableSet(EnumSet.of(
+                InfrastructureResourceType.INSTANCE,
                 InfrastructureResourceType.TOPIC,
                 InfrastructureResourceType.CONSUMER_GROUP));
     }
@@ -78,8 +92,13 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
         if (target.getResourceType() == InfrastructureResourceType.CONSUMER_GROUP) {
             return consumerGroupPanels(source, target);
         }
+        // 2026-11-21 波9 W-J3：INSTANCE（集群级 KV——topic/消费组/分区计数）
+        if (target.getResourceType() == InfrastructureResourceType.INSTANCE) {
+            return instancePanels(source, target);
+        }
         if (target.getResourceType() != InfrastructureResourceType.TOPIC) {
-            throw new UnsupportedOperationException("Kafka panels support TOPIC and CONSUMER_GROUP only");
+            throw new UnsupportedOperationException(
+                    "Kafka panels support INSTANCE, TOPIC and CONSUMER_GROUP only");
         }
         return topicPanels(source, target);
     }
@@ -160,6 +179,107 @@ public class InfrastructureKafkaTopicDetailPanelProvider implements ResourceDeta
                 Arrays.fill(password, '\0');
             }
         });
+    }
+
+    /**
+     * 2026-11-21 波9 W-J3：Kafka INSTANCE 面板——集群级 KV。三个计数全部来自既有
+     * scanner 数据面（listTopics/listConsumerGroups/describeTopicMetadata 批量元数据
+     * 求和），不新造连接。broker 数是诚实缺口（数据面无 describeCluster 现成方法，
+     * 如实省略条目，不冒充）。fail-closed：面取不到对应键不发（空 topic 列表无法
+     * 区分「不可达」与「真空集群」，出 WARN 如实标注）。
+     */
+    private InfrastructureResourcePanelVO instancePanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        if (source.getConnectionLocator() == null) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        return resolver.withResolvedConnection(source.getConnectionLocator(), connection -> {
+            if (connection == null) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            Map<String, String> fields = connection.getSafeFields();
+            String bootstrap = fields.get("bootstrap.servers");
+            if (!hasText(bootstrap)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            String securityProtocol = normalized(fields.get("security.protocol"), "PLAINTEXT");
+            String saslMechanism = normalized(fields.get("sasl.mechanism"), "PLAIN");
+            if (!safeSecurityProtocol(securityProtocol) || !safeSaslMechanism(saslMechanism)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+            }
+            char[] password = connection.supportsReveal("password")
+                    ? connection.reveal("password").toCharArray() : new char[0];
+            try {
+                int connectTimeout =
+                        properties.getVerification().getConnectTimeoutSeconds();
+                int operationTimeout =
+                        properties.getVerification().getOperationTimeoutSeconds();
+                List<String> topics = dataPlane.listTopics(bootstrap, securityProtocol,
+                        saslMechanism, fields.get("username"), password,
+                        connectTimeout, operationTimeout);
+                // topic 面空（不可达/真空集群）时不再发 describe——省一次注定空的手笔
+                Map<String, KafkaTopicMetadata> topicMetadata = topics.isEmpty()
+                        ? Collections.emptyMap()
+                        : dataPlane.describeTopicMetadata(bootstrap, securityProtocol,
+                                saslMechanism, fields.get("username"), password,
+                                connectTimeout, operationTimeout);
+                List<String> groups = dataPlane.listConsumerGroups(bootstrap,
+                        securityProtocol, saslMechanism, fields.get("username"), password,
+                        connectTimeout, operationTimeout);
+                return buildInstance(target.getResourceName(), topics, topicMetadata, groups);
+            } finally {
+                Arrays.fill(password, '\0');
+            }
+        });
+    }
+
+    private InfrastructureResourcePanelVO buildInstance(
+            String instance,
+            List<String> topics,
+            Map<String, KafkaTopicMetadata> topicMetadata,
+            List<String> groups) {
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实例", instance, null, InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        if (topics.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "实时面", "暂无 topic 数据（集群不可达或无 topic）", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+        } else {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "Topic 总数", String.valueOf(topics.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            // describe 面取不到（空 map）时分区总数不发——不拿 0 冒充
+            if (!topicMetadata.isEmpty()) {
+                long partitionTotal = 0;
+                for (KafkaTopicMetadata metadata : topicMetadata.values()) {
+                    partitionTotal += metadata.getPartitionCount();
+                }
+                entries.add(new InfrastructureResourcePanelVO.Entry(
+                        "分区总数", PanelTextFormats.formatCount(
+                                String.valueOf(partitionTotal)),
+                        topicMetadata.size() < topics.size()
+                                ? "仅统计元数据可得的 " + topicMetadata.size() + " 个 topic"
+                                : "Σ 各 topic 分区数（DescribeTopics 批量元数据）",
+                        InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+            }
+        }
+        if (groups != null && !groups.isEmpty()) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "消费组总数", String.valueOf(groups.size()), null,
+                    InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        }
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "overview", "集群概览", InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null, null));
+        return new InfrastructureResourcePanelVO(
+                "KAFKA_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.unmodifiableList(sections));
     }
 
     private InfrastructureResourcePanelVO buildTopic(

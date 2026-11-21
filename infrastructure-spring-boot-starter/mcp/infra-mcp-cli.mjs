@@ -87,6 +87,32 @@ const CLIENTS = [
   // Warp：https://docs.warp.dev/agents/capabilities/mcp（全局 ~/.warp/.mcp.json；mcpServers 下远程
   //   条目官方示例就是 url + headers，Bearer 可直连）；warp CLI 有 mcp 子命令：https://docs.warp.dev/developers/cli。
   { id: 'warp', name: 'Warp', kind: 'cli', configPath: join(homedir(), '.warp', '.mcp.json'), snippet: 'json', cli: 'warp' },
+  // 2026-11-21 波9 W-F5 名册扩展（29→33，斥候 S5 #11-14 四家官方文档全核实；铁律同上批：
+  // 无官方出处不进清单）。写入通道裁决：四家键结构清晰且 deepUpsert 通用深度合并可直达
+  // （copilot-cli/droid/augment 走默认 mcpServers 形态；amp 是字面键 amp.mcpServers，
+  // 单键链 ['amp.mcpServers','infrastructure'] 长度 2，无需改合并实现）——全部可写。
+  // GitHub Copilot CLI：https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
+  //   （用户级 ~/.copilot/mcp-config.json 顶层 mcpServers；远程条目官方示例 type:"http"+url+headers；
+  //   官方命令 copilot mcp add --transport http <name> <url> --header "Authorization: Bearer <key>"）。
+  //   与在册 copilot-agent（.github/mcp.json 仓库托管）是两个客户端两条路径，不重复。
+  //   snippet='command' 与 claude-code 同判例：打印官方 mcp add 命令，--write 落盘用文件形态
+  //   （jsonFragmentFor 特判）。
+  { id: 'copilot-cli', name: 'GitHub Copilot CLI', kind: 'cli', configPath: join(homedir(), '.copilot', 'mcp-config.json'), snippet: 'command', cli: 'copilot' },
+  // Amp（Sourcegraph）：https://ampcode.com/docs/customize/mcp（用户配置 ~/.config/amp/settings.json；
+  //   键是字面量 "amp.mcpServers"——点号在键名字符串内、非嵌套对象，官方 JSON 示例逐字；
+  //   远程条目 url+headers、无 type 键，官方 linear/sourcegraph 示例均无（有 url 即远程）。
+  //   官方命令 amp mcp remote add <name> <url> --auth bearer）。
+  { id: 'amp', name: 'Amp', kind: 'cli', configPath: join(homedir(), '.config', 'amp', 'settings.json'), snippet: 'json', cli: 'amp' },
+  // Droid（Factory）：https://docs.factory.com/harness/mcp（用户级 ~/.factory/mcp.json 顶层
+  //   mcpServers；远程条目官方示例 type:"http"+url+headers；官方命令 droid mcp add <name> <url>
+  //   --type http --header "Authorization: Bearer <key>"，且 add 固定写进用户级配置）。
+  { id: 'droid', name: 'Droid', kind: 'cli', configPath: join(homedir(), '.factory', 'mcp.json'), snippet: 'json', cli: 'droid' },
+  // Augment Code / Auggie：https://docs.augmentcode.com/setup-augment/mcp（VS Code 插件侧
+  //   Settings 面板 / Easy MCP）+ https://docs.augmentcode.com/cli/integrations（Auggie CLI：
+  //   ~/.augment/settings.json 顶层 mcpServers；远程条目官方示例 type:"http"+url+headers，
+  //   "Headers are relevant for HTTP and SSE transports only"）。CLI 命令 auggie——运行期
+  //   --mcp-config 可临时覆盖，无 mcp add 子命令（不虚构）。
+  { id: 'augment', name: 'Augment Code / Auggie', kind: 'cli', configPath: join(homedir(), '.augment', 'settings.json'), snippet: 'json', cli: 'auggie' },
   // 2026-11-20 zcode 接入战役：ZCode 对 http transport 响应做严格校验（本仓响应顶层非标 requestId 键被拒），
   // 接入正路是 stdio 桥；snippet 标 'command' 指「以 command（stdio）形态接入」，实际片段是 config.json 里的 JSON。
   { id: 'zcode', name: 'ZCode', kind: 'cli', configPath: join(homedir(), '.zcode', 'cli', 'config.json'), snippet: 'command', cli: 'zcode' },
@@ -202,6 +228,12 @@ function jsonConfig(client, url, token, surface) {
   if (client.id === 'warp') {
     return { mcpServers: { infrastructure: { url: target, headers: { Authorization: `Bearer ${value}` } } } };
   }
+  // Amp 的服务器清单嵌在字面键 "amp.mcpServers"（点号是键名一部分，非嵌套对象——官方 JSON
+  // 示例逐字）；远程条目 url+headers 即远程、无 type 键（官方 linear/sourcegraph 示例均无，
+  // 与 warp 同判例：不虚构 type）。单键链 ['amp.mcpServers','infrastructure'] 可走既有深度合并。
+  if (client.id === 'amp') {
+    return { 'amp.mcpServers': { infrastructure: { url: target, headers: { Authorization: `Bearer ${value}` } } } };
+  }
   return { mcpServers: { infrastructure: { type: 'http', url: target, headers: { Authorization: `Bearer ${value}` } } } };
 }
 
@@ -248,6 +280,11 @@ function configFor(client, url, token, surface) {
       // Claude Code 有自己的 mcp add 子命令：给 probe 命令是「能跑但不是接入」的误导。
       return `claude mcp add --transport http infrastructure ${target} --header "Authorization: Bearer ${value}"`;
     }
+    if (client.id === 'copilot-cli') {
+      // GitHub Copilot CLI 同判例（官方接法就是 mcp add 命令，docs.github.com 的 add-mcp-servers
+      // 远程示例逐字）：给 probe 命令同样是「能跑但不是接入」的误导。
+      return `copilot mcp add --transport http infrastructure ${target} --header "Authorization: Bearer ${value}"`;
+    }
     return `node "${fileURLToPath(new URL('./infra-mcp-cli.mjs', import.meta.url))}" probe --url "${target}" --token "${value}" --json`;
   }
   return JSON.stringify(jsonConfig(client, url, token, surface), null, 2);
@@ -290,9 +327,11 @@ function jsonFragmentFor(client, url, token, surface) {
   if (client.snippet === 'json' || client.id === 'zcode') return configFor(client, url, token, surface);
   // claude-code 默认打印 `claude mcp add` 命令（官方推荐入口），但工程级 .mcp.json 文件同样
   // 是官方支持的配置（形状 mcpServers）——--write 落盘用文件形态。
+  // copilot-cli 同判例（2026-11-21 波9）：打印官方 `copilot mcp add` 命令，用户级
+  // ~/.copilot/mcp-config.json（顶层 mcpServers）同为官方文档化配置——--write 落盘用文件形态。
   // vscode 同理（2026-11-21 修正）：片段 {servers:{infrastructure:…}} 与 copilot-agent 同形，
   // 是可安全深度合并的 JSON——此前被 snippet!=='json' 一刀切误拒，属于拒写矛盾。
-  if (client.id === 'claude-code' || client.id === 'vscode') return JSON.stringify(jsonConfig(client, url, token, surface), null, 2);
+  if (client.id === 'claude-code' || client.id === 'vscode' || client.id === 'copilot-cli') return JSON.stringify(jsonConfig(client, url, token, surface), null, 2);
   return null;
 }
 
@@ -543,7 +582,13 @@ async function probe(args) {
     protocolVersion: card.data.protocolVersion || init.data.result?.protocolVersion || 'unknown',
     serverInfo: card.data.serverInfo || null,
     toolCount: Array.isArray(tools.data.result?.tools) ? tools.data.result.tools.length : 0,
-    keyPrefix: args.token ? `${args.token.slice(0, 14)}…` : null,
+    // 只回显 infra_mcp_ 前缀（10 字符）：多带 4 位密钥字符即部分密钥泄漏——
+    // probe 输出常被粘贴到 issue/聊天里，前缀本身已足够确认「用的哪把 key」。
+    // 兵蚁 P2-2 修：token 无 infra_mcp_ 前缀时（宿主自定 token 形态），前 10 字符
+    // 就是密钥本体——此时整个回显 ***（不为无前缀形态开泄漏面）。
+    keyPrefix: args.token
+      ? (args.token.startsWith('infra_mcp_') ? 'infra_mcp_…' : '***')
+      : null,
     surface: card.data.surface || 'full',
   };
 }

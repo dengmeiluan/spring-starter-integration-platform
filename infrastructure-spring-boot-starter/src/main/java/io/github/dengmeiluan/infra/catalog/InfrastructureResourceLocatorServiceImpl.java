@@ -111,6 +111,13 @@ public class InfrastructureResourceLocatorServiceImpl
     /** 2026-09-05 记忆性#8 收口：search 筛选链路 10→25（资源类型 12/产品类型 11 全选需越 10），
      *  与 InfrastructureResourceQuery @Size(max=25) 同口径；refresh 请求仍用 MAX_QUERY_VALUES=10（刷新动作非筛选场景）。 */
     private static final int MAX_SEARCH_FILTER_VALUES = 25;
+    /**
+     * 2026-11-21 波9 W-J3：位置健康过滤合法值——与 detail 侧 locationHealth 下发的
+     * 四态同集（落库列 health_state 大写，V8 CHECK；InfrastructureConnectionHealthState）。
+     * HashSet 而非枚举 EnumSet：REST 收 List&lt;String&gt; 归一后比对（连接侧同款）。
+     */
+    private static final Set<String> LOCATION_HEALTH_STATES = Collections.unmodifiableSet(
+            new LinkedHashSet<>(Arrays.asList("HEALTHY", "DEGRADED", "BLOCKED", "UNKNOWN")));
     private static final int MAX_PAGE_NUMBER = 10_000;
     /** 2.0.18：100 → 1000——控制台产品化档位 100/200/500/1000（超界仍拒绝不截断）。 */
     private static final int MAX_PAGE_SIZE = 1000;
@@ -461,6 +468,15 @@ public class InfrastructureResourceLocatorServiceImpl
                 ? state.getStatus().name() : null;
         String lastSuccessAt = state != null && state.getLastSuccessAt() != null
                 ? state.getLastSuccessAt().toString() : null;
+        // 2026-11-21 波9 W-J2 接线：失败细节与退避三字段并进出参（REST/MCP sources 同源），
+        // agent 能答「这个源为什么 FAILED / 什么时候重试」。state 为 null（未扫描）时三字段
+        // 保持 null——null=未填充，不是「没有故障」（VO 全参构造 javadoc 同口径）。
+        String errorCode = state != null && state.getErrorCode() != null
+                ? state.getErrorCode().name() : null;
+        String nextAttemptAt = state != null && state.getNextAttemptAfter() != null
+                ? state.getNextAttemptAfter().toString() : null;
+        Integer consecutiveFailures = state != null
+                ? state.getConsecutiveFailures() : null;
         return new io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO(
                 sourceKey,
                 label,
@@ -475,7 +491,10 @@ public class InfrastructureResourceLocatorServiceImpl
                 matchRuleDeclared(sourceKey),
                 matchRule.isEnabled(),
                 matchRuleKey(sourceKey),
-                matchRuleYaml(sourceKey, matchRule));
+                matchRuleYaml(sourceKey, matchRule),
+                errorCode,
+                nextAttemptAt,
+                consecutiveFailures);
     }
 
     /** 来源展示名：产品 · 环境 · 注册别名（全部来自注册表行）；无行时退回来源键前缀。 */
@@ -733,6 +752,10 @@ public class InfrastructureResourceLocatorServiceImpl
         // 刻意不进 Router whereSql：内层 EXISTS 需要 catalog_origin 绑定参数走
         // (catalog_origin, active, logical_identity) 索引前缀，字符串拼接给不出。
         // 未授权/不存在的 id 交完即空集，走下方 fail-closed 空页（不泄露全库 total）。
+        // 2026-11-21 波9 W-J3（位置健康过滤）：同判不进 Router whereSql——健康 EXISTS
+        // 同样引用 #{origin} 绑定参数，走 mapper 绑定下推（见 SearchDocMapper
+        // LocationHealthExists），且刻意不进 suggest/stats/facet（建议与 facet 计数
+        // 不受用户过滤收窄——与 productTypes 等过滤口径一致，多选后其余选项计数不消失）。
         List<String> effectiveSourceKeys =
                 restrictByRequestedSourceIds(authzSourceKeys, normalized.sourceIds);
         if (effectiveSourceKeys.isEmpty()) {
@@ -767,19 +790,21 @@ public class InfrastructureResourceLocatorServiceImpl
                 && userOrderBy == null;
         CompletableFuture<Long> totalFuture = CompletableFuture.supplyAsync(
                 () -> readRetry(() -> docMapper.count(
-                        runtime.origin(), routed.whereSql, effectiveSourceKeys)),
+                        runtime.origin(), routed.whereSql, effectiveSourceKeys,
+                        normalized.locationHealthStates)),
                 projectionQueryExecutor);
         CompletableFuture<List<InfrastructureResourceSearchDoc>> pageFuture =
                 CompletableFuture.supplyAsync(() -> readRetry(() -> keyset
                         ? docMapper.selectPageKeyset(
                                 runtime.origin(), routed.whereSql,
                                 normalized.cursor.trim(), normalized.pageSize,
-                                effectiveSourceKeys)
+                                effectiveSourceKeys, normalized.locationHealthStates)
                         : docMapper.selectPage(
                                 runtime.origin(), routed.whereSql,
                                 userOrderBy != null ? userOrderBy : routed.orderBySql,
                                 offsetOf(normalized.pageNum, normalized.pageSize),
-                                normalized.pageSize, effectiveSourceKeys)),
+                                normalized.pageSize, effectiveSourceKeys,
+                                normalized.locationHealthStates)),
                         projectionQueryExecutor);
         long total = joinQuery(totalFuture);
         if (total < 0L || total > maxSearchGroups) {
@@ -2897,6 +2922,9 @@ public class InfrastructureResourceLocatorServiceImpl
                 }
             }
         }
+        // 2026-11-21 波9 W-J3：locationHealth（位置健康过滤）——大写四态白名单归一。
+        List<String> locationHealthStates = normalizeLocationHealthStates(
+                query.getLocationHealth());
         return new NormalizedQuery(
                 normalizedKeyword,
                 parentPath,
@@ -2904,7 +2932,33 @@ public class InfrastructureResourceLocatorServiceImpl
                 environments, products, resources, structureStatuses,
                 pageNumber, pageSize,
                 query.getCursor(),
-                sourceIds);
+                sourceIds,
+                locationHealthStates);
+    }
+
+    /**
+     * 2026-11-21 波9 W-J3：位置健康过滤值归一——口径与连接侧
+     * {@code InfrastructureConnectionQueryNormalizer#normalizeHealthStates} 逐条同款
+     * （空白项跳过、大写归一、未知值报错、LinkedHashSet 去重保序），值域=detail 侧
+     * locationHealth 的四态（落库列 health_state 大写，V8 CHECK 约束）。未知值报
+     * INVALID_REQUEST 而非静默丢弃——「筛了但没生效」是最难排查的错觉（连接侧同判例）。
+     */
+    private static List<String> normalizeLocationHealthStates(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String value : raw) {
+            if (value == null || value.trim().isEmpty()) {
+                continue;
+            }
+            String upper = value.trim().toUpperCase(Locale.ROOT);
+            if (!LOCATION_HEALTH_STATES.contains(upper)) {
+                throw invalidRequest();
+            }
+            normalized.add(upper);
+        }
+        return Collections.unmodifiableList(new ArrayList<>(normalized));
     }
 
     /**
@@ -4295,6 +4349,8 @@ public class InfrastructureResourceLocatorServiceImpl
         private final String cursor;
         /** 2026-11-21 波7 K4：按来源过滤（trim/去空/去重后的 sourceIds；空=不过滤）。 */
         private final List<String> sourceIds;
+        /** 2026-11-21 波9 W-J3：位置健康过滤（大写四态白名单归一后；空=不过滤）。 */
+        private final List<String> locationHealthStates;
 
         private NormalizedQuery(
                 String keyword,
@@ -4339,6 +4395,24 @@ public class InfrastructureResourceLocatorServiceImpl
                 int pageSize,
                 String cursor,
                 List<String> sourceIds) {
+            this(keyword, parentPath, matchMode, environments, productTypes,
+                    resourceTypes, structureStatuses, pageNum, pageSize, cursor,
+                    sourceIds, Collections.<String>emptyList());
+        }
+
+        private NormalizedQuery(
+                String keyword,
+                String parentPath,
+                InfrastructureMatchMode matchMode,
+                List<String> environments,
+                List<InfrastructureProductType> productTypes,
+                Set<InfrastructureResourceType> resourceTypes,
+                List<InfrastructureStructureStatus> structureStatuses,
+                int pageNum,
+                int pageSize,
+                String cursor,
+                List<String> sourceIds,
+                List<String> locationHealthStates) {
             this.keyword = keyword;
             this.parentPath = parentPath;
             this.matchMode = matchMode;
@@ -4350,6 +4424,7 @@ public class InfrastructureResourceLocatorServiceImpl
             this.pageSize = pageSize;
             this.cursor = cursor;
             this.sourceIds = sourceIds;
+            this.locationHealthStates = locationHealthStates;
         }
     }
 

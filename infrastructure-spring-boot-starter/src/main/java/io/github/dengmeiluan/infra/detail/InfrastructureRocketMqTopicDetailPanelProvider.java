@@ -39,6 +39,12 @@ import java.util.Set;
  *   <li>ALIYUN 来源：云清单网关属性直出（有什么给什么）；</li>
  *   <li>SELF_HOSTED：仅 dashboard 枚举面，无 admin 通道——如实不支持。</li>
  * </ul>
+ *
+ * <p><b>面板 VO 护栏（2026-11-21 波9）</b>：当前面板条目=结构事实（名称/状态/堆积/
+ * 订阅关系），<b>无凭据字段是契约</b>——host/endpoint/账号/凭据的可见性由 MCP 侧按
+ * {@code McpCredentialPolicy} 口径裁剪（对齐 McpToolInvoker 统一搜索投影处的同类注释），
+ * 面板不经手那道裁剪；往本 provider 的面板 Entry 加 host/endpoint/账号/凭据类字段前
+ * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
  */
 @Component
 public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceDetailPanelProvider {

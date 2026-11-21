@@ -410,7 +410,10 @@ export default function ConfigContentDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      width={drawerWidth ?? 860}
+      // 2026-11-21 W-F1：默认宽加 100vw 钳制——窄视口/宿主 606px iframe 里裸 860 直接
+      // 横向溢出（本抽屉无 .infrastructure-drawer 的 CSS 保底类）。ManualCopyDrawer
+      // 的 min(520px,100vw) 同款纪律；记忆值路径由 useResizableDrawer 的视口平衡钳制兜底。
+      width={drawerWidth ?? 'min(860px, 100vw)'}
       title={displayed ? displayed.dataId : '配置原文'}
       destroyOnHidden
       // 左缘拖拽手柄：与连接中心/资源中心同款（.infra-drawer-resize-handle 由 detail-drawer.css 提供）

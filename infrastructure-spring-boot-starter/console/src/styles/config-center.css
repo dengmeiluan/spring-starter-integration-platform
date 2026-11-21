@@ -63,6 +63,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  /* 2026-11-21 W-F1：行内控件窄视口可换行防溢出（gap 两轴同管，行距仍在 8px 标尺；≤720px 的 width:100% 规则无需随迁——wrap 挂基础规则，宽窄两态同享）。 */
+  flex-wrap: wrap;
 }
 
 .config-center-scope-banner {

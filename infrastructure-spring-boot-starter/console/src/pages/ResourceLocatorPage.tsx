@@ -1,5 +1,5 @@
 import { ApiOutlined, AppstoreOutlined, AuditOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
+import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popconfirm, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
 
@@ -9,7 +9,7 @@ import { readoutHint } from '../features/resource-locator/readoutHint';
 import { SOURCE_REVEAL_STEP, sourcePickerView } from '../features/resource-locator/sourcePicker';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
 // navigate('/infrastructure/connections?env=...') 由 shim 落成壳 hash + 真实 search。
@@ -27,7 +27,7 @@ import { wsActionErrorPresentation } from '../features/connections/connectionCap
 import { connectionJobOutcome, connectionProgressReducer, emptyConnectionProgress, parseConnectionProgressEvent } from '../features/connections/connectionProgress';
 import { INFRA_TERMS } from './infraTerms';
 import { fetchResourceSuggestions, getAdoptionAudit, getCatalogStats, getInstanceTypeMatrix, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
-import type { AdoptionAuditVO, CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, InstanceTypeMatrixVO, ResourceSourceDescriptor } from '../api/infrastructure';
+import type { AdoptionAuditVO, CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureProviderType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, InstanceTypeMatrixVO, ResourceSourceDescriptor } from '../api/infrastructure';
 import { BackToTop } from '../components/BackToTop';
 import PermissionButton from '../components/PermissionButton';
 import { SearchBox } from '../components/SearchBox';
@@ -61,7 +61,7 @@ import { RelativeTime } from '../utils/RelativeTime';
 import EnvTag from '../components/EnvTag';
 import { refreshInfrastructureResourceSingle } from '../api/infrastructure';
 import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue } from '../features/resource-locator/resourcePagePresentation';
-import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataLabel, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
+import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locationHealthLabel, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataLabel, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
 import { credentialFailureRows, scanCoverageBadge } from '../features/resource-locator/scanCoverageView';
 import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH, buildMcpQueryUrl, parseResourceLocatorFrom, labelOfFrom } from './crossModuleNav';
@@ -111,10 +111,10 @@ const CONFIG_PERMISSION = 'infra:resource-locator:config';
 const REFRESH_PERMISSION = 'infra:resource-locator:refresh';
 const CONNECTION_CENTER_PATH = '/infrastructure/connections';
 /* KeepAlive 二次进入 URL 重读（usePageUrlParamSync）：本页认领键集 = parseLocatorQuery
-   认的键（q/mode/env/product/type/structure/source/sort/dir/parent/page/size），
+   认的键（q/mode/env/product/type/structure/health/source/sort/dir/parent/page/size），
    键集漂移由 usePageUrlParamSync.test.ts 契约钉住。 */
 const LOCATOR_URL_KEYS = [
-  'q', 'mode', 'env', 'product', 'type', 'structure', 'source',
+  'q', 'mode', 'env', 'product', 'type', 'structure', 'health', 'source',
   'sort', 'dir', 'parent', 'page', 'size',
 ];
 const EMPTY_OPTIONS: InfrastructureResourceOptionsVO = {
@@ -159,6 +159,16 @@ const SOURCE_KEYWORD_MODE_LABEL: Record<ResourceSourceDescriptor['keywordMode'],
 
 type ResourceDetailTabKey = 'locations' | 'structure' | 'definition' | 'panels' | 'sources';
 
+/* 波9 S5#4：单源重扫坐标（与后端 InfrastructureResourceRefreshRequest 的定位四元组
+   同构，requestedResourceTypes 省略=该源全部类型）。来源=detail.locations 按四元组
+   去重；startResourceRefresh(source) 把它并入 RESOURCE_REFRESH WS 载荷即单源语义。 */
+interface RefreshSourceCoordinate {
+  environment: string;
+  providerType: InfrastructureProviderType;
+  productType: InfrastructureProductType;
+  registrationAlias: string;
+}
+
 /* 2026-11-20 资源→配置打通（刀4）：位置行三坐标齐全时构造配置中心深链——复用连接中心
    W3「查看配置文件」的 connectionConfigProfileUrl（cc-ns/cc-group/cc-kw，接收端
    configCenterUrlState.readConfigCenterUrlState）。位置 VO 的 group/dataId 是
@@ -186,13 +196,13 @@ const locationConfigProfileUrl = (location: {
  * stale = 有结果 + 记过上次成功检索的输入 + 当前输入（关键词+关键筛选）≠那次。
  * 为什么要它：改关键词/筛选后检索失败不清场（保旧数据是既有纪律），屏上结果
  * 看着像当前条件的答案、其实是旧条件的——旧结果冒充新答案是排障误导源，
- * 必须显式标旧。比较口径只含「问的是什么」：关键词/匹配模式/父路径/五类筛选；
+ * 必须显式标旧。比较口径只含「问的是什么」：关键词/匹配模式/父路径/六类筛选；
  * 翻页、页长、排序是同一问题的分页取数，不构成不同问题，不进指纹
  * （否则翻一页也误报 stale）。数组筛选排序后比较——[a,b] 与 [b,a] 是同一道筛选。
  */
 const STALE_QUERY_KEYS = [
   'keyword', 'matchMode', 'parentPath', 'environments', 'productTypes',
-  'resourceTypes', 'structureStatuses', 'sourceIds',
+  'resourceTypes', 'structureStatuses', 'locationHealth', 'sourceIds',
 ] as const;
 
 function staleQueryFingerprint(query: Pick<InfrastructureResourceQuery, typeof STALE_QUERY_KEYS[number]>): string {
@@ -1148,7 +1158,11 @@ export default function ResourceLocatorPage() {
   // 2026-09-01 指定刷新（HTTP 同步逐源）：按当前筛选（环境/产品）匹配已登记来源，
   // 替代「只有全局」的重架构——单源/少源秒级完成，不再牵一发动全身。
   // 完成后重拉目录列表；逐源失败不中断（最终统一反馈成功/失败计数）。
-  const startResourceRefresh = useCallback(async () => {
+  // 波9 S5#4：可选 source=单源重扫坐标——RESOURCE_REFRESH WS 载荷带四元组时后端
+  // 即单源语义（wildcardRefresh 五字段全空才通配全局）；R53 契约明令同步 HTTP
+  // 助手（refreshInfrastructureResources）不得回归本页，单源/全局同走 WS 异步
+  // 单通道——进度抽屉/取消/完成重拉链零分叉复用。
+  const startResourceRefresh = useCallback(async (source?: RefreshSourceCoordinate) => {
     if (sessionExpired) {
       notify('门户会话已失效，请回到门户重新进入本控制台', { tone: 'warning' });
       return;
@@ -1165,7 +1179,12 @@ export default function ResourceLocatorPage() {
     try {
       const job = await requestUserEvent<InfrastructureConnectionJobVO>(
         'RESOURCE_REFRESH',
-        {},
+        source ? {
+          environment: source.environment,
+          providerType: source.providerType,
+          productType: source.productType,
+          registrationAlias: source.registrationAlias,
+        } : {},
         20000,
       );
       handledRefreshJobRef.current = null;
@@ -2071,20 +2090,23 @@ export default function ResourceLocatorPage() {
     }
     return cells;
   }, [visibleSource]);
-  /* 二百五十四批二改（工具栏 2 行定稿）：更多筛选激活计数（弹层内全部四维度）；
-     二百六十五批：激活值摘要入按钮 title——计数之外悬停即可见具体筛选值 */
+  /* 二百五十四批二改（工具栏 2 行定稿）：更多筛选激活计数（弹层内全部维度）；
+     二百六十五批：激活值摘要入按钮 title——计数之外悬停即可见具体筛选值
+     2026-11-21 波9 W-F6：位置健康并入弹层（第五维度），计数/摘要同链 */
   const moreFilterCount = [
     query.environments,
     query.productTypes,
     query.resourceTypes,
     query.structureStatuses,
+    query.locationHealth,
   ].filter((values) => values?.length).length;
   const moreFilterSummary = useMemo(() => [
     (query.environments || []).join('/'),
     (query.productTypes || []).join('/'),
     (query.resourceTypes || []).join('/'),
     (query.structureStatuses || []).join('/'),
-  ].filter(Boolean).join(' · '), [query.environments, query.productTypes, query.resourceTypes, query.structureStatuses]);
+    (query.locationHealth || []).map(locationHealthLabel).join('/'),
+  ].filter(Boolean).join(' · '), [query.environments, query.productTypes, query.resourceTypes, query.structureStatuses, query.locationHealth]);
   /* 二百六十九批（激活值摘要呈现迭代）：按钮内嵌激活值摘要——计数之外悬停即可见
      具体筛选值；值域超过 3 段时截断加 … 尾标，按钮宽度可控 */
   const moreFilterLabel = useMemo(() => {
@@ -2092,13 +2114,14 @@ export default function ResourceLocatorPage() {
     if (!values.length) return '更多筛选';
     return `更多筛选 · ${values.slice(0, 3).join(' · ')}${values.length > 3 ? ' · …' : ''}`;
   }, [moreFilterSummary]);
-  /* 二百七十二批（265 深化定稿）：弹层内实时预览的配套动作——一键清空四筛选，
+  /* 二百七十二批（265 深化定稿）：弹层内实时预览的配套动作——一键清空弹层筛选，
      免逐个打开 Select 逐项移除；无激活筛选时摘要条不渲染 */
   const clearMoreFilters = useCallback(() => {
     updateFilter('environments', undefined);
     updateFilter('productTypes', undefined);
     updateFilter('resourceTypes', undefined);
     updateFilter('structureStatuses', undefined);
+    updateFilter('locationHealth', undefined);
   }, [updateFilter]);
   /* 二百五十四批（紧凑化）：聚合统计移入分页行左位（用户实报底部统计占行）——
      tfoot（summary={aggSummary}）删除后表体可视高度再 +34px；245 批的预留实测
@@ -2557,11 +2580,14 @@ export default function ResourceLocatorPage() {
                   {/* 同构族里 Region/实例/父级路径都随环境变化——只留代表值，
                       逐环境的那份在展开其它位置时可见 */}
                   <Descriptions.Item label={collapsed ? '代表 Region' : 'Region'}>
-                    {displayValue(location.regionId)}
+                    {/* 波9 B2：Region/实例/父级路径是机器坐标（与下方命名空间/Nacos 坐标同
+                        性质，可复制可逐字符核对）——裸 span 升 code 等宽（.infra-detail-kv
+                        code 档已在 detail-drawer.css），人类可读值保持裸文本 */}
+                    <code>{displayValue(location.regionId)}</code>
                   </Descriptions.Item>
                   <Descriptions.Item label={collapsed ? '代表实例' : '实例'}>
                     <Space size={4}>
-                      <span>{displayValue(location.instanceName || location.instanceId)}</span>
+                      <code>{displayValue(location.instanceName || location.instanceId)}</code>
                       {/* 第七轮缓行项落地：坐标值一键复制——把"实例+库+表"递给 DBA 不再手选 */}
                       {/* 局部常量接住守卫值：闭包内 TS 不保留属性访问收窄（1245/1257 类） */}
                       {location.instanceName ? (
@@ -2576,7 +2602,7 @@ export default function ResourceLocatorPage() {
                   {collapsed ? null : (
                     <Descriptions.Item label="父级路径">
                       <Space size={4}>
-                        <span>{displayValue(location.parentPath)}</span>
+                        <code>{displayValue(location.parentPath)}</code>
                         {location.parentPath ? (
                           <Button
                             size="small" type="text" icon={<CopyOutlined />}
@@ -2708,6 +2734,28 @@ export default function ResourceLocatorPage() {
     // 214 批审计#13c：列内归一化基准（列内最大值，纯函数可测）
     const scanResourceMax = Math.max(0, ...detail.scanStates.map((state) => state.resourceCount ?? 0));
     const scanDurationMax = Math.max(0, ...detail.scanStates.map((state) => state.durationMillis ?? 0));
+    /* 波9 S5#4：该资源的可重扫源坐标——detail.locations 按定位四元组去重。行级
+       「重扫此源」需要行→坐标 join，但 scanState.sourceKey 是 sha256（不可反解）且
+       location VO 不带 sourceKey，逐行精确配对无键可用；坐标唯一时（绝大多数资源）
+       表级按钮=行级语义，多源时诚实不提供（避免「重扫此源」实际扫多个源的骗人
+       语义），用户走工具栏全局刷新。 */
+    const refreshableSources: RefreshSourceCoordinate[] = [];
+    {
+      const seen = new Set<string>();
+      for (const location of detail.locations) {
+        const key = `${location.environment}\u0000${location.providerType}\u0000${location.productType}\u0000${location.registrationAlias}`;
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        refreshableSources.push({
+          environment: location.environment,
+          providerType: location.providerType,
+          productType: location.productType,
+          registrationAlias: location.registrationAlias,
+        });
+      }
+    }
     const scanBarCell = (value: number | null | undefined, max: number, text: string) => (
       value === null || value === undefined || max <= 0 ? <span>{text}</span> : (
         <span className="infra-panel-bar-cell">
@@ -2722,6 +2770,23 @@ export default function ResourceLocatorPage() {
         rowKey="sourceKey"
         pagination={false}
         dataSource={detail.scanStates}
+        /* 波9 S5#4：title 区挂「重扫此源」——不加操作列（2.0.53 抽屉 720 宽列预算
+           顶格判例：固定列 150/76/90/88/150 已把「最近成功」压到自适应极限，
+           再加操作列会重蹈 3px 竖排不可读）；单源时按钮即该行语义。 */
+        title={() => refreshableSources.length === 1 ? (
+          <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <Typography.Text strong>扫描状态</Typography.Text>
+            <Popconfirm
+              title="重扫此来源"
+              description={`将对「${detail.scanStates[0]?.sourceDisplayName || '该来源'}」重新扫描并按最新结果对账`}
+              okText="重扫"
+              cancelText="取消"
+              onConfirm={() => void startResourceRefresh(refreshableSources[0])}
+            >
+              <Button size="small" type="link">重扫此源</Button>
+            </Popconfirm>
+          </span>
+        ) : <Typography.Text strong>扫描状态</Typography.Text>}
         columns={[
           {
             title: '配置来源',
@@ -2794,19 +2859,13 @@ export default function ResourceLocatorPage() {
           },
         ]}
       />
-    ) : <Empty
-      image={Empty.PRESENTED_IMAGE_SIMPLE}
-      description={null}
-    >
-      <div className="infra-resource-empty-state">
-        <Typography.Text type="secondary">
-          暂无扫描状态：该来源还没有被任何一次来源刷新覆盖
-        </Typography.Text>
-        <Typography.Text type="secondary">
-          下一步：回到工具栏执行「刷新来源」，扫描成功后这里会出现最近一次结果
-        </Typography.Text>
-      </div>
-    </Empty>;
+    ) : <EmptyState
+      /* 波9 D3：扫描状态空态收编进 EmptyState 三件套（斥候C #14 契约——新空态一律
+         经组件，防 antd Empty 直引手写副本再散花）；两行文案原文保留
+         （styleBudgetAndGuardrailContracts 锁「为什么空 + 下一步」成对出现）。 */
+      description="暂无扫描状态：该来源还没有被任何一次来源刷新覆盖"
+      hint="下一步：回到工具栏执行「刷新来源」，扫描成功后这里会出现最近一次结果"
+    />;
     const isTable = detail.resource.resourceType === 'TABLE';
     const variants = detail.structureVariants || [];
     const effectiveVariantId = selectedVariantId
@@ -3236,9 +3295,14 @@ export default function ResourceLocatorPage() {
                 title: '类型', dataIndex: 'type',
                 width: defColWidths['idx|type'] ?? 80,
                 onHeaderCell: () => defResizeProps('idx|type'),
-                // 波7 K5 分层：主键索引 strong（与字段表主键/预览 infra-tag-key 同一强调语言）
+                /* 波7 K5 分层：主键索引 strong（与字段表主键/预览 infra-tag-key 同一强调语言）
+                   波9 A2 三档语义收口：唯一索引用 SemanticTag info 档（唯一性是删改前必查的
+                   约束事实，与主键同为一眼要抓的身份信息），普通索引 plain 不抢焦点。 */
                 render: (_, record) => {
                   const text = record.primary ? '主键' : record.unique ? '唯一' : '普通';
+                  if (record.unique && !record.primary) {
+                    return <SemanticTag tone="info">{text}</SemanticTag>;
+                  }
                   return (
                     <Typography.Text {...panelCellStyle(record.primary ? 'strong' : panelCellTone('类型', text))}>
                       {text}
@@ -3250,11 +3314,26 @@ export default function ResourceLocatorPage() {
                 title: '列', dataIndex: 'columns',
                 width: defColWidths['idx|columns'] ?? undefined,
                 onHeaderCell: () => defResizeProps('idx|columns'),
-                render: (_, record) => (
-                  <Typography.Text {...panelCellStyle(panelCellTone('列', (record.columns || []).join(', ')))}>
-                    {(record.columns || []).join(', ')}
-                  </Typography.Text>
-                ),
+                /* 波9 A1：索引列名与字段名列同性质（可复制标识符）——逐个 code 等宽
+                   （对齐字段表判例），逗号分隔保留；无列时如实 muted 占位。 */
+                render: (_, record) => {
+                  const indexColumns = record.columns || [];
+                  if (!indexColumns.length) {
+                    return <Typography.Text {...panelCellStyle('muted')}>-</Typography.Text>;
+                  }
+                  return (
+                    <>
+                      {indexColumns.map((column, index) => (
+                        <Fragment key={`${column}-${index}`}>
+                          {index > 0 ? ', ' : ''}
+                          <Typography.Text code {...panelCellStyle(panelCellTone('列', column))}>
+                            {column}
+                          </Typography.Text>
+                        </Fragment>
+                      ))}
+                    </>
+                  );
+                },
               },
             ]}
             scroll={{ x: idxScrollX }}
@@ -3444,7 +3523,7 @@ export default function ResourceLocatorPage() {
     locationsExpanded, navigate, navigatePanelTarget, openConsole, openDetail,
     refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
     runRefresh, runRefreshSingle, runVerify, selectVariant, selectedResourceKey, selectedVariantId,
-    sessionExpired, showAllTablesOfDatabase, structureDiffOpen, structureView, tableMetadata,
+    sessionExpired, showAllTablesOfDatabase, startResourceRefresh, structureDiffOpen, structureView, tableMetadata,
     tableMetadataErrorCode, tableMetadataLoading,
   ]);
 
@@ -4236,7 +4315,8 @@ const readoutHints = {
             </Tooltip>
           ) : null}
           {/* 二百五十四批二改定稿（工具栏 2 行制，用户裁决）：环境/产品/资源类型/结构状态
-              四筛选收进「更多筛选」弹层 2×2 栅格——行 1=查询、行 2=视图+动作，任何视口恒 2 行 */}
+              四筛选收进「更多筛选」弹层 2×2 栅格——行 1=查询、行 2=视图+动作，任何视口恒 2 行。
+              2026-11-21 波9 W-F6：位置健康并入弹层（第五维，尾行自然续格），工具栏仍恒 2 行 */}
           <Popover
             trigger="click"
             placement="bottomRight"
@@ -4301,6 +4381,35 @@ const readoutHints = {
                   value={query.structureStatuses}
                   options={STRUCTURE_FILTER_OPTIONS}
                   onChange={(values) => updateFilter('structureStatuses', values.length ? values : undefined)}
+                />
+                {/* 2026-11-21 波9 W-F6（位置健康筛选，P1）：按位置的连接健康态过滤资源组
+                    （后端 locationHealth，四态与 CHECK 同源大写；组内任一位置命中即入选）。
+                    下拉项圆点走通用件 infra-dot 四色档（HEALTHY 绿/DEGRADED 琥珀/BLOCKED 红/
+                    UNKNOWN 灰——scanTone 同族，不新造色）；label 保持纯文本串，
+                    showSearch/optionFilterProp 三件套口径与其余四维一致 */}
+                <Select
+                  aria-label="位置健康"
+                  mode="multiple"
+                  allowClear
+                  disabled={catalogQueryBlocked}
+                  maxTagCount="responsive"
+                  showSearch
+                  optionFilterProp="label"
+                  popupMatchSelectWidth={false}
+                  maxTagPlaceholder={collapsedTagSummary(query.locationHealth || [], locationHealthLabel)}
+                  placeholder="位置健康"
+                  value={query.locationHealth}
+                  options={LOCATION_HEALTH_FILTER_OPTIONS}
+                  optionRender={(option) => {
+                    const dot = (option.data as { dot?: 'ok' | 'warn' | 'err' | '' }).dot ?? '';
+                    return (
+                      <span>
+                        <i className={dot ? `infra-dot infra-dot-${dot}` : 'infra-dot'} aria-hidden="true" />
+                        {locationHealthLabel(String(option.value))}
+                      </span>
+                    );
+                  }}
+                  onChange={(values) => updateFilter('locationHealth', values.length ? values : undefined)}
                 />
                 {/* 二百七十二批（265 深化定稿）：弹层底部已选摘要条——跨双栏实时预览
                     全部激活值全文，配一键清空；无激活筛选时不渲染 */}

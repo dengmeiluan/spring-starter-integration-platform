@@ -1,6 +1,7 @@
 -- ============================================================================
 -- V19__unified_search_resource_source_keys.sql （PostgreSQL / PolarDB pg_search 方言）
 -- 2026-11-21 波8 R166 B4：统一搜索 RESOURCE 分区放行的前置——行级授权判据列。
+-- 同日 2.0.109 首发事故后定稿为 **DDL-only**：存量回填不进启动迁移（见下）。
 --
 -- 背景（沿 V11 文件头与 InfrastructureUnifiedSearchService#searchableObjectTypes
 -- javadoc 的「RESOURCE 刻意不放行」判例）：infra_unified_search_doc 的 RESOURCE
@@ -14,28 +15,20 @@
 -- 正常形态），行级可见性 = 「任一位置的 source_key 被授权」。单列只能存一个 key，
 -- 存哪个都会把「经另一来源可见」的行误判为不可见（fail-closed 方向的假阴性）。
 --
--- 存量回填：按 logical_identity 聚合 infra_resource_catalog 活跃位置的 source_key。
--- 不按 catalog_origin 过滤是刻意的：source_key = sha256(源坐标)（V7 单射），同坐标
--- ⇒ 同 key ⇒ 同授权（allowedCatalogScope 本就按坐标判定，与 origin 无关）；不同
--- origin 的不同坐标哈希天然不相交，不会引入越权可见性。无活跃位置的旧行保持
--- NULL——查询侧对 NULL 行判 false（丢弃），下次分区重算自然补齐。
+-- ⚠ 为什么本迁移不含存量回填（2.0.109 首发事故判例）：对 infra_resource_catalog
+-- （百万行级 + 高死元组膨胀）按 logical_identity 做不分区段的 UPDATE...GROUP BY，
+-- 空闲库实测 >30s，必撞连接级 statement_timeout=5000（InfrastructureDataSourceConfig
+-- 连接 options 对 Flyway 连接同样生效）→ FlywayMigrateException → 应用启动失败。
+-- 存量 RESOURCE 行保持 NULL：查询侧对 NULL 行判 false 丢弃（fail-closed），判据
+-- 由既有分区重算路径（索引友好相关子查询 + 维护路径超时豁免）自然补齐。
+-- 律：带数据回填的迁移上产线前必须真库 EXPLAIN ANALYZE；迁移/维护路径缺
+-- SET LOCAL 超时豁免不得进启动链。
 --
--- 幂等：ADD COLUMN IF NOT EXISTS + 回填 UPDATE 天然幂等（重复执行写同值）。
+-- 幂等：ADD COLUMN IF NOT EXISTS 天然幂等；锁等待受连接级 statement_timeout
+-- 约束——等锁超时即干净回滚，不留半截 schema。
 -- ============================================================================
 
 ALTER TABLE infra_unified_search_doc
     ADD COLUMN IF NOT EXISTS source_keys TEXT[] NULL;
 
-COMMENT ON COLUMN infra_unified_search_doc.source_keys IS 'RESOURCE 行的行级授权判据：该逻辑组全部活跃位置的 source_key 集（仅 RESOURCE 分区有值；查询侧与调用者授权 source_key 集求交，NULL=旧行无判据按 fail-closed 丢弃）';
-
--- 存量回填（幂等）：RESOURCE 行按 object_key=logical_identity 对齐活跃位置聚合。
-UPDATE infra_unified_search_doc u
-SET source_keys = s.keys
-FROM (
-    SELECT c.logical_identity AS identity, array_agg(DISTINCT c.source_key::text) AS keys
-    FROM infra_resource_catalog c
-    WHERE c.active = true
-    GROUP BY c.logical_identity
-) s
-WHERE u.object_type = 'RESOURCE'
-  AND u.object_key = s.identity;
+COMMENT ON COLUMN infra_unified_search_doc.source_keys IS 'RESOURCE 行的行级授权判据：该逻辑组全部活跃位置的 source_key 集（仅 RESOURCE 分区有值；查询侧与调用者授权 source_key 集求交，NULL=旧行无判据按 fail-closed 丢弃，由分区重算路径补齐）';

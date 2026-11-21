@@ -731,6 +731,13 @@ export interface InfrastructureResourceQuery {
   productTypes?: InfrastructureProductType[];
   resourceTypes?: InfrastructureResourceType[];
   structureStatuses?: InfrastructureStructureStatus[];
+  /**
+   * 2026-11-21 波9 W-J3（列表级位置健康过滤）：按位置的连接健康态过滤资源组
+   * （组内任一位置的任一 published 记录命中即入选）。值域=InfrastructureConnectionHealthState
+   * 四态（后端 CHECK 同源大写；未知值服务层 400），不是资源自身的结构状态。
+   * 旧后端忽略该字段时不改变结果。
+   */
+  locationHealth?: InfrastructureConnectionHealthState[];
   /** 多源接入：按来源过滤（SPI 契约扩展；旧后端忽略时不改变结果）。 */
   sourceIds?: string[];
   pageNum?: number;
@@ -923,13 +930,13 @@ export interface InfrastructureResourceRefreshRequest {
   requestedResourceTypes: InfrastructureResourceType[];
 }
 
-export interface InfrastructureResourceRefreshVO {
-  status: string;
-  sourceCount: number;
-  successCount: number;
-  failedCount: number;
-  errorCode: string | null;
-}
+/*
+ * 波9 删除僵尸 refreshInfrastructureResources/refreshAllInfrastructureResources 两函数
+ * 与 InfrastructureResourceRefreshVO（全仓零调用方；R53 立法「单源/全局刷新同走 WS 异步
+ * 单通道，同步助手连 import 都不许回来」——留下无人 import 的封装=再开第二条刷新语义
+ * 的后门）。InfrastructureResourceRefreshRequest 保留：WS 单源重扫载荷（波9 S5#4）
+ * 仍以它的定位四元组为契约。
+ */
 
 export interface InfrastructureConsoleLinkRequest {
   resourceKey: string;
@@ -1188,20 +1195,6 @@ export function getInfrastructureConsumerGroupDetail(resourceKey: string) {
 export function getInfrastructureResourcePanels(resourceKey: string) {
   return request.get<unknown, InfrastructureResourcePanelVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/detail-panels`,
-    { suppressGlobalError: true },
-  );
-}
-
-export function refreshInfrastructureResources(params: InfrastructureResourceRefreshRequest) {
-  return request.post<unknown, InfrastructureResourceRefreshVO>(
-    '/infrastructure/resource-locator/refresh', params,
-    { suppressGlobalError: true },
-  );
-}
-
-export function refreshAllInfrastructureResources() {
-  return request.post<unknown, null>(
-    '/infrastructure/resource-locator/refresh-all', {},
     { suppressGlobalError: true },
   );
 }

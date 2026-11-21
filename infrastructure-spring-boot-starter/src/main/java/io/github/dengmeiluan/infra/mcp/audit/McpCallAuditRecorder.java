@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.mcp.audit;
 
+import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -95,7 +96,8 @@ public class McpCallAuditRecorder {
     static final String ARGS_MASK = "***";
 
     /**
-     * 敏感键名片段（小写包含即命中）：password/secret/token/apikey/authorization。
+     * 敏感键名片段（小写包含即命中）：password/passwd/pwd/secret/token/apikey/
+     * authorization/credential/privatekey/accesskey/content。
      * 判定前去掉 {@code - _ . 空格} 分隔符——{@code api_key} / {@code Api-Key} /
      * {@code API KEY} 是同一个键的四种写法，只认一种等于漏掉其余三种。
      *
@@ -105,9 +107,19 @@ public class McpCallAuditRecorder {
      * 审计纪律是「坐标走摘要、content 绝不进任何日志/审计串」，argsDigest 必须同一条线：
      * 键保留（如实记「本次调用带了全文」）但值整码 {@value #ARGS_MASK}——整值打码
      * 后截断无论断在哪都不可能劈出半截配置明文。
+     *
+     * <p>2026-11-21 波9 对齐 {@link ConfigSecretMasker}：原词表比其 SECRET_KEY 词汇表
+     * （passwd/pwd/credential/private[._-]?key/access[._-]?key…）窄——同一把
+     * {@code accessKey=}/{@code privateKey=}/{@code pwd=} 参数在配置面被打码、在
+     * argsDigest 里明文留档。修法=双保险（见 {@link #isSensitiveArgKey}）：基线判定
+     * 直接复用 {@link ConfigSecretMasker#isSecretKey}（单一事实源，那边加词这边自动
+     * 跟进，防两表漂移），本地片段兜住基线正则不容忍的<b>空格分隔</b>形态
+     * （{@code access key}）与基线 full 档的 {@code ro_} 只读豁免——审计串没有
+     * 「经授权的显示」动作，只读口令同样整码，豁免带到这里只会漏不会对。
      */
     private static final String[] SENSITIVE_KEY_PARTS =
-            {"password", "secret", "token", "apikey", "authorization", "content"};
+            {"password", "passwd", "pwd", "secret", "token", "apikey",
+                    "authorization", "credential", "privatekey", "accesskey", "content"};
 
     /**
      * 把一次 {@code tools/call} 的参数 Map 变成可留档的 JSON 串（脱敏 + 截断）。
@@ -178,10 +190,18 @@ public class McpCallAuditRecorder {
         return value;
     }
 
-    /** 敏感键判定：小写 + 去分隔符后包含任一片段（口径见 {@link #SENSITIVE_KEY_PARTS}）。 */
+    /**
+     * 敏感键判定：先复用 {@link ConfigSecretMasker#isSecretKey} 基线（防两表漂移），
+     * 再按本地去分隔符片段兜底（口径见 {@link #SENSITIVE_KEY_PARTS}）——两者取或，
+     * 只收不放：基线将来的新词自动生效，本地片段覆盖基线不容忍的空格分隔形态与
+     * ro_ 豁免（审计侧不适用，见 SENSITIVE_KEY_PARTS 注释末段）。
+     */
     static boolean isSensitiveArgKey(String key) {
         if (key == null) {
             return false;
+        }
+        if (ConfigSecretMasker.isSecretKey(key)) {
+            return true;
         }
         String normalized = key.toLowerCase(java.util.Locale.ROOT)
                 .replace("-", "").replace("_", "").replace(".", "").replace(" ", "");

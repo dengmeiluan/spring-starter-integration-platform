@@ -1439,9 +1439,11 @@ test('客户端矩阵 ≥15 家且含配置路径与片段类型（2026-11-20 �
   // 再 +1：23→24。上限随迁理由不变——zcode 是 CLI 侧已核实落地的真客户端，不是凑数。
   // 2026-11-21 波8 R162 名册扩展再随迁：24→29（CLI 侧核实进 5 家——continue/kilo-code/
   // q-cli/crush/warp，每家 configPath 按官方文档核实，Aider 因官方无 MCP 支持不进）。
+  // 同日波9 W-F5 再随迁：29→33（copilot-cli/amp/droid/augment 四家，官方文档核实——
+  // docs.github.com / ampcode.com / docs.factory.com / docs.augmentcode.com）。
   // 上限守的仍是「核实过的真客户端」而非数量本身。
   assert.ok(count >= 15, `客户端矩阵只有 ${count} 家——名册扩充后要求 ≥15 家`);
-  assert.ok(count <= 29, `客户端矩阵有 ${count} 家——超过 29 家说明在往清单里凑数`);
+  assert.ok(count <= 33, `客户端矩阵有 ${count} 家——超过 33 家说明在往清单里凑数`);
   for (const field of ['kind:', 'configPath:', 'snippet:', 'note:']) {
     assert.ok(clients.includes(field), `客户端项缺字段 ${field}`);
   }
@@ -1467,7 +1469,10 @@ test('R168 拒写族 kind 诚实档：install --write 拒写的客户端不标�
       `${id} 的 install --write 是拒写通道，kind 不得标「CLI 可写入」：${entry.trim()}`,
     );
   }
-  for (const id of ['kilo-code', 'q-cli', 'warp']) {
+  // 波9（2026-11-21）随迁：copilot-cli/amp/droid/augment 四家键结构清晰、JSON 深度合并
+  // 可直达（amp 是字面键 amp.mcpServers，单键链长度 2），install --write 均可写——
+  // 与 kilo/q-cli/warp 同档，kind 标「CLI 可写入」。
+  for (const id of ['kilo-code', 'q-cli', 'warp', 'copilot-cli', 'amp', 'droid', 'augment']) {
     const entry = clients.split('\n').find((line) => line.includes(`{ id: '${id}',`));
     assert.ok(
       entry && entry.includes("kind: 'CLI 可写入'"),

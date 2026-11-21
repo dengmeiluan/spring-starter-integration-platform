@@ -103,7 +103,8 @@ export default function ConfigPublishAuditPanel({
             justifyContent: 'space-between',
           }}
         >
-          <Typography.Text style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+          {/* 波9 B4：时间戳是机器读数——与同行 contentMd5 同走 --qh-mono 等宽（竖读对齐） */}
+          <Typography.Text style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             {formatHistoryTimestamp(record.atEpochMs)}
           </Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12, flex: '1 1 auto', textAlign: 'center' }}>

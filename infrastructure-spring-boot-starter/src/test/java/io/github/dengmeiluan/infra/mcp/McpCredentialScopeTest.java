@@ -7,6 +7,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc;
 import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
@@ -234,6 +235,44 @@ class McpCredentialScopeTest {
         assertTrue(records.get(0).getDetailFields().isEmpty());
         assertTrue(records.get(0).getAllowedRevealFields().isEmpty());
         assertTrue(records.get(0).getAllowedCopyFormats().isEmpty());
+    }
+
+    @Test
+    void refreshResultRowsAreTrimmedWhenFullScopeWithScopeOverrides() {
+        // 2026-11-21 波9：full 档 + 无基线 allowlist + 启用 override——「无裁剪力」短路
+        // 若只看档位与 allowlist，refresh 回的就是未收窄全量行（list/get 按 override
+        // 收窄、refresh 全量，同一把 key 两条路两个口径），短路必须把 override 计入
+        Map<String, Object> match = new LinkedHashMap<String, Object>();
+        match.put("productType", "MYSQL");
+        Map<String, Object> entry = new LinkedHashMap<String, Object>();
+        entry.put("match", match);
+        entry.put("fieldAllowlist", Arrays.asList("username"));
+        McpPrincipal writer = new McpPrincipal("override-writer",
+                new HashSet<String>(Arrays.asList("infra:connection:view",
+                        "infra:connection:refresh")), true,
+                McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(), "key-3",
+                new McpCredentialPolicy(McpCredentialScope.FULL, null, null,
+                        Collections.singletonList(entry), 0L));
+        InfrastructureConnectionListVO refreshed = new InfrastructureConnectionListVO(
+                Collections.singletonList(fullConnection()),
+                null, Collections.<String>emptyList(), null, false,
+                null, null, null, Collections.emptyList(),
+                1L, InfrastructureConnectionListVO.ConnectionFacets.empty());
+        when(connections.refresh(any())).thenReturn(refreshed);
+
+        Object result = invoker.invoke(writer, "infra_connections", "refresh",
+                args("confirm", Boolean.TRUE, "environments",
+                        Arrays.asList("qa")));
+        @SuppressWarnings("unchecked")
+        List<InfrastructureConnectionVO> records =
+                ((InfrastructureConnectionListVO) result).getRecords();
+        InfrastructureConnectionVO row = records.get(0);
+        assertNull(row.getEndpointSummary(),
+                "endpoint 族不在 override 有效清单内：连接串摘要归零（未收窄则此处泄露）");
+        assertEquals("app_rw", row.getPrincipalSummary(),
+                "username ∈ 账号族：账号摘要按 override 有效口径保留");
+        assertEquals(Collections.singleton("username"), row.getDetailFields().keySet(),
+                "detailFields 按 override 有效清单收窄到仅 username（未收窄则是 endpoint+username 两键）");
     }
 
     // ───────────────────────── ③ 旁路同裁：resources/read ─────────────────────────

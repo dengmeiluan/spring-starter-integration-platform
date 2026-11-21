@@ -85,6 +85,8 @@ test('编辑抽屉接 useResizableDrawer：独立键记忆、默认回退 min(64
 test('掩码占位与账号/明文同样走 Typography.Text code（等宽体）', () => {
   // 同一张卡：账号（:108）与揭示后明文（:121）都是 Text code，掩码占位此前是裸
   // span——三态字体不一致，切「显示」时占位会视觉跳变。钉住不许回裸 span。
-  assert.match(card, /<Typography\.Text code>\{MASKED_SECRET\}<\/Typography\.Text>/);
+  // 波9 双档语言：掩码可带降权档类名（platform-link-secret-masked，opacity .55
+  // 对齐 .cc-val.is-masked 判例），但等宽体本体必须保持 Text code。
+  assert.match(card, /<Typography\.Text code[^>]*>\{MASKED_SECRET\}<\/Typography\.Text>/);
   assert.doesNotMatch(card, /<span>\{MASKED_SECRET\}<\/span>/, '掩码占位回退成了裸 span');
 });

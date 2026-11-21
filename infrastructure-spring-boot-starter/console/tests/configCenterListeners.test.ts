@@ -4,6 +4,9 @@ import test from 'node:test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
+// 2026-11-21 W-F1：md5 比对纯函数直测（不含 DOM——纯函数独立 .ts 文件才可被
+// node:test import；放 .tsx 里 JSX 无转译环境，直测无从谈起）。
+import { staleListenerIndexes } from '../src/features/config-center/listenerMd5.ts';
 
 /*
  * 配置监听者消费的契约锁（2026-11-20 W-CFG-FE 批次 C2，后端 W-CFG-BE 已落地）。
@@ -81,7 +84,13 @@ test('契约④：头部排障语义 + 行五字段渲染（ip/appName mono、ag
   assert.match(panel, /listener\.status \? \(/, 'status 必须条件渲染（null 不编造）');
   assert.match(panel, /<SemanticTag tone="neutral"/, 'status 没走 SemanticTag（本页徽标语言）');
   assert.match(panel, /shortMd5\(listener\.md5\)/, 'md5 必须截短显示（shortMd5 与历史面板同源）');
-  assert.match(panel, /title=\{listener\.md5\}/, 'md5 截短后 title 必须给全串（比对用）');
+  // 2026-11-21 W-F1：md5 的 title 升级为三元——stale 行给「与服务端不一致」判据，
+  // 非 stale 行仍给全串（比对用）；两分支都必须含实例 md5 本串，不截断到短码。
+  assert.match(
+    panel,
+    /title=\{stale\.has\(index\)\s*\?\s*`实例 md5 \$\{listener\.md5\} 与服务端当前内容不一致（该实例未收到最新配置）`\s*:\s*listener\.md5\}/,
+    'md5 截短后 title 必须给全串（比对用）；stale 行还须说明判据',
+  );
 });
 
 test('契约④：空态诚实——「没有客户端订阅」不与失败/降级混流', () => {
@@ -128,4 +137,75 @@ test('契约⑥（防串台）：换配置/关抽屉必须重置监听者面板�
     /\}, \[open, content\?\.namespaceId, content\?\.group, content\?\.dataId\]\);/,
     '重置 effect 必须同时依赖 open 与配置三段坐标（历史面板同款判据）',
   );
+});
+
+/* ── ④ md5 自动比对（2026-11-21 W-F1：纯函数行为 + 面板接线） ──────── */
+
+test('纯函数①：服务端基准缺席（undefined/null/空白）→ 空集——拿不到基准绝不造对比', () => {
+  const listeners = [{ ip: '10.0.0.1', md5: 'aaa' }, { ip: '10.0.0.2', md5: 'bbb' }];
+  assert.equal(staleListenerIndexes(listeners, undefined).size, 0, 'undefined 基准必须给空集');
+  assert.equal(staleListenerIndexes(listeners, null).size, 0, 'null 基准必须给空集（旧网关无 ETag）');
+  assert.equal(staleListenerIndexes(listeners, '').size, 0, '空串基准必须给空集');
+  assert.equal(staleListenerIndexes(listeners, '   ').size, 0, '空白串基准必须给空集');
+  assert.equal(staleListenerIndexes([], 'abc').size, 0, '空列表天然空集');
+});
+
+test('纯函数②：实例 md5 未回填不计入——「没给」≠「未生效」，不伪造警示', () => {
+  const listeners = [{ ip: 'a' }, { ip: 'b', md5: null }, { ip: 'c', md5: '' }, { ip: 'd', md5: '   ' }];
+  assert.equal(staleListenerIndexes(listeners, 'aaa').size, 0, '未回填行全部不计入不一致集合');
+});
+
+test('纯函数③：大小写/首尾空白归一比对，同值异形不误判；真不一致索引入集', () => {
+  const listeners = [
+    { ip: 'a', md5: 'ABCDEF12' },       // 与基准同值（大小写异形）→ 不入集
+    { ip: 'b', md5: 'abcdef12\n' },     // 首尾空白异形 → 不入集
+    { ip: 'c', md5: 'ffffffff' },       // 真不一致 → 入集（索引 2）
+    { ip: 'd', md5: 'ABCDEF12' },       // 再次一致 → 不入集
+  ];
+  const stale = staleListenerIndexes(listeners, 'abcdef12');
+  assert.deepEqual([...stale].sort(), [2], '只有真不一致的行进入集合（索引口径与渲染行序一致）');
+});
+
+test('纯函数③b：ETag 带引号基准与裸 hex 实例 md5 跨通道比对不误报（波9 兵蚁 P0-1）', () => {
+  // HTTP ETag 头按 RFC 7232 形如 "hex" 原样透传，listener.md5 是裸 hex——不剥成对
+  // 引号则所有回填 md5 的实例全部误报「未生效」（狼来了告警）。
+  const listeners = [
+    { ip: 'a', md5: 'abcdef12' },       // 与基准同值（基准带引号）→ 不入集
+    { ip: 'b', md5: 'ffffffff' },       // 真不一致 → 入集（索引 1）
+  ];
+  const stale = staleListenerIndexes(listeners, '"ABCDEF12"');
+  assert.deepEqual([...stale].sort(), [1], '带引号 ETag 基准剥成对引号后与裸 hex 等价');
+});
+
+test('接线④：面板自拉 ETag 做基准 + staleListenerIndexes 接线 + 头部「未生效 N/M」汇总', () => {
+  // 基准来源：页面 openConfig 把 getConfigContent 的 etag 解包丢弃（查看器 props 链没有），
+  // 面板必须自己拉（ConfigEditDrawer「打开时自拉原文+ETag」同款先例）
+  assert.match(panel, /import \{\s*fetchConfigListeners,\s*getConfigContent,/, '面板必须引入 getConfigContent（自拉 ETag 基准）');
+  assert.match(panel, /import \{ staleListenerIndexes \} from '\.\/listenerMd5';/, '比对必须走独立纯函数（node:test 可直测）');
+  assert.match(panel, /staleListenerIndexes\(listeners, serverMd5\)/, '纯函数必须以 listeners+serverMd5 接线');
+  // 头部汇总（任务钉的口径）：有基准才显示，分母是「可比数」而不是订阅总数
+  assert.match(panel, /自动比对：未生效 \{stale\.size\}\/\{comparable\}/, '头部缺「未生效 N/M」汇总');
+  assert.match(panel, /listener\.md5\?\.trim\(\)\)\.length/, '可比数分母必须只数有 md5 的行（未回填不计入分母）');
+  // 行级警示档：不一致行 md5 挂 --infra-warning（与查看器校验 warn 行号槽同一令牌）
+  assert.match(panel, /var\(--infra-warning\)/, '不一致行 md5 必须挂警示档令牌');
+  assert.match(panel, /与服务端当前内容不一致（该实例未收到最新配置）/, '不一致行 title 必须说明判据（悬停可读）');
+});
+
+test('接线⑤：etag 拉取失败诚实降级 + epoch 防串台', () => {
+  // 拿不到基准 = 退回人眼比对现状：catch → setServerMd5(null)（纯函数对 null 给空集）
+  assert.match(panel, /setServerMd5\(etag\)/, 'etag 到货必须落地（着色驱动）');
+  assert.ok(panel.includes('setServerMd5(null);'), 'etag 拉取失败必须回 null（不造对比）');
+  // 防串台：换配置时上一个 etag 晚到不许写进新面板（ConfigDiffDrawer ignoreEpochRef 同范式）
+  assert.match(panel, /etagEpochRef/, 'etag 后台拉取必须有 epoch 防串台');
+  assert.match(panel, /etagEpochRef\.current !== epoch/, '晚到的 etag 回包必须被 epoch 作废');
+});
+
+test('接线⑥：reveal 分批渲染——首屏步长与历史面板同值 + slice 渲染 + 「显示更多」追加', () => {
+  assert.match(panel, /const LISTENERS_REVEAL_STEP = 10;/, 'reveal 步长常量必须是 10（与历史面板 HISTORY_PAGE_SIZE 同值）');
+  assert.match(panel, /listeners\.slice\(0, revealed\)/, '渲染必须走 slice(0, revealed) 分批（全量 map 会拖慢大实例群首屏）');
+  assert.match(panel, /setRevealed\(\(current\) => current \+ LISTENERS_REVEAL_STEP\)/, '「显示更多」必须按步长追加');
+  assert.match(panel, /revealed < listeners\.length \? \(/, '没有剩余时不得渲染「显示更多」钮');
+  assert.match(panel, /setRevealed\(LISTENERS_REVEAL_STEP\);/, 'load 重试/换坐标必须重置回首屏步长');
+  // 零新 localStorage 键（任务纪律）：reveal 步长是会话态常量，不得落盘
+  assert.ok(!panel.includes('localStorage'), 'reveal 偏好不得落盘（会话态常量，零新键）');
 });

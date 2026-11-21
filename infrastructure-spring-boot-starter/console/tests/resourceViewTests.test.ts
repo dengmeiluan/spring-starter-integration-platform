@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pageFromParams, pageToParams } from '../src/hooks/useServerPagination.ts';
-import { DEFAULT_PAGE_SIZE, MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, locatorReturnPath, parseLocatorQuery, serializeLocatorQuery } from '../src/features/resource-locator/resourceLocatorView.ts';
+import { DEFAULT_PAGE_SIZE, MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locatorReturnPath, parseLocatorQuery, serializeLocatorQuery } from '../src/features/resource-locator/resourceLocatorView.ts';
 import { envBadges, middleTruncate, shardBadge, truncateAroundKeyword } from '../src/features/resource-locator/resourceNameView.ts';
 import { alertType, consolePageType, displayValue, panelAgeText } from '../src/features/resource-locator/resourcePagePresentation.ts';
 import { resourcePaletteGroups, resourceSuggestToFacets } from '../src/features/resource-locator/resourcePaletteView.ts';
@@ -218,6 +218,24 @@ test('the parser whitelists exactly the values offered by the filter controls', 
   MATCH_MODE_OPTIONS.forEach((option) => {
     assert.equal(parse('?q=x&mode=' + option.value).matchMode, option.value);
   });
+});
+
+test('locationHealth 四态经 health 参数往返（波9 W-F6：URL 分享/回导航不丢）', () => {
+  // 白名单只认 CHECK 同源大写四态——小写/拼错静默剥除，不直发后端吃 400
+  assert.deepEqual(parse('?health=HEALTHY,NOPE').locationHealth, ['HEALTHY']);
+  assert.equal(parse('?health=healthy').locationHealth, undefined);
+  assert.equal(parse('?health=').locationHealth, undefined);
+  // 全四态 round-trip：序列化再解析回原值（URLSearchParams 会把逗号编码为 %2C，
+  // 断言走对偶解析而非裸子串——sourceIds round-trip 同款口径）
+  const allStates = LOCATION_HEALTH_FILTER_OPTIONS.map((option) => option.value);
+  const serialized = serializeLocatorQuery({
+    ...parse(''),
+    locationHealth: allStates,
+  }).toString();
+  assert.ok(serialized.includes('health='));
+  assert.deepEqual(parse(serialized).locationHealth, allStates);
+  // 未设置时不落参数（默认 URL 干净）
+  assert.ok(!serializeLocatorQuery({ pageNum: 1, pageSize: DEFAULT_PAGE_SIZE }).toString().includes('health='));
 });
 
 test('全产品类型 12 值 URL 往返不丢（审计#8 收口：产品全选需越旧上限 10）', () => {

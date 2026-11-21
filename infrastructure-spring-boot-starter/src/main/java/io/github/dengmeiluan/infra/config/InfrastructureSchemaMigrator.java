@@ -63,7 +63,11 @@ public class InfrastructureSchemaMigrator implements SmartInitializingSingleton 
                 .baselineVersion(flyway.getBaselineVersion())
                 .baselineOnMigrate(flyway.isBaselineOnMigrate())
                 // outOfOrder=true：独立 history 表（与宿主版本序互不干扰）+ 迁移脚本只增不改
-                // （无原地修订），故允许乱序——热修分支版本号可能低于主干已应用版本
+                // （无原地修订），故允许乱序——热修分支版本号可能低于主干已应用版本。
+                // ⚠ V19 是首个原地修订判例（2026-11-21 波9）：2.0.109 首发迁移超时炸启动，
+                // 带回填版 V19 从未在任何环境成功入 history（产线的 V19 行是事故后手工
+                // INSERT、重发前删除）——若未来必须再原地修订已应用脚本，须同步给出
+                // history checksum 处置方案（flyway repair 或发布说明），不得静默改文。
                 .outOfOrder(true);
         // PG 检索对象落位独立 schema：schemas() 首项即默认 schema（Flyway 8 校验：
         // defaultSchema 必须含于 schemas，故用 schemas 一把设）；空 schema（如 H2 测试基座）

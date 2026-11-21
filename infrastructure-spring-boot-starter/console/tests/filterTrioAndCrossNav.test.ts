@@ -8,7 +8,7 @@ import { readConfigCenterUrlState } from '../src/features/config-center/configCe
  * 2026-11-20 W3 可用性三批的回归锁（六组）：
  *
  * <ol>
- *   <li>**筛选下拉三件套**：连接工具栏 6 个 + 资源页「更多筛选」4 个多选 Select 统一
+ *   <li>**筛选下拉三件套**：连接工具栏 6 个 + 资源页「更多筛选」5 个多选 Select 统一
  *       showSearch + optionFilterProp="label" + popupMatchSelectWidth={false} +
  *       maxTagPlaceholder（折叠 +N 悬停列全已选值）——值域大的维度必须可检索；
  *       批量栏两个**短枚举**（去重方式/Provider 策略）刻意不给检索，防"把检索撒给
@@ -74,8 +74,9 @@ test('连接工具栏六个多选 Select 三件套齐备（环境/产品/连通�
   }
 });
 
-test('资源页「更多筛选」四个多选 Select 三件套齐备', () => {
-  for (const label of ['环境', '产品', '资源类型', '结构状态']) {
+test('资源页「更多筛选」五个多选 Select 三件套齐备', () => {
+  // 2026-11-21 波9 W-F6：位置健康并入弹层（第五维）——同三件套口径
+  for (const label of ['环境', '产品', '资源类型', '结构状态', '位置健康']) {
     const block = elementBlock(locator, label);
     for (const pattern of TRIO) {
       assert.match(

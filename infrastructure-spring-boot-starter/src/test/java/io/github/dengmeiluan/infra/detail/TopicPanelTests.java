@@ -522,13 +522,19 @@ public final class TopicPanelTests {
             Integer maxGroupsArg;
             String groupArg;
             Integer maxPartitionsArg;
+            // 2026-11-21 波9 W-J3：INSTANCE 面板（集群级计数）三面可控返回
+            List<String> topics = Collections.emptyList();
+            List<String> groups = Collections.emptyList();
+            Map<String, io.github.dengmeiluan.infra.core.KafkaTopicMetadata> topicMetadata =
+                    Collections.emptyMap();
+            int describeTopicMetadataCalls;
 
             @Override
             public List<String> listTopics(
                     String bootstrapServers, String securityProtocol, String saslMechanism,
                     String username, char[] password, int connectTimeoutSeconds,
                     int operationTimeoutSeconds) {
-                return Collections.emptyList();
+                return topics;
             }
 
             @Override
@@ -536,7 +542,16 @@ public final class TopicPanelTests {
                     String bootstrapServers, String securityProtocol, String saslMechanism,
                     String username, char[] password, int connectTimeoutSeconds,
                     int operationTimeoutSeconds) {
-                return Collections.emptyList();
+                return groups;
+            }
+
+            @Override
+            public Map<String, io.github.dengmeiluan.infra.core.KafkaTopicMetadata> describeTopicMetadata(
+                    String bootstrapServers, String securityProtocol, String saslMechanism,
+                    String username, char[] password, int connectTimeoutSeconds,
+                    int operationTimeoutSeconds) {
+                describeTopicMetadataCalls++;
+                return topicMetadata;
             }
 
             @Override
@@ -807,13 +822,79 @@ public final class TopicPanelTests {
         @Test
         void nonTopicTargetIsUnsupported() {
             StubPlane plane = new StubPlane();
+            // 2026-11-21 波9 W-J3 随迁：INSTANCE 已受支持（集群级 KV 面板），靶子改用
+            // 真正不支持的 TABLE——「Kafka 面板只认 INSTANCE/TOPIC/CONSUMER_GROUP」的
+            // 不变式不变（R166 判例：支持矩阵变了靶子随迁，不是删测试）。
+            InfrastructureVerificationTarget tableTarget =
+                    InfrastructureVerificationTarget.builder()
+                            .resourceKey("k").productType(InfrastructureProductType.KAFKA)
+                            .resourceType(InfrastructureResourceType.TABLE)
+                            .resourceName("orders").parentPath(null).build();
+            assertThrows(UnsupportedOperationException.class,
+                    () -> provider(plane).buildPanels(source(), tableTarget));
+        }
+
+        // ── 2026-11-21 波9 W-J3：INSTANCE 集群级面板 ─────────────────────────
+
+        @Test
+        void instancePanelAggregatesClusterCountsFromExistingDataPlane() {
+            StubPlane plane = new StubPlane();
+            plane.topics = Arrays.asList("orders-events", "payments", "traces");
+            plane.groups = Arrays.asList("order-consumer", "payment-consumer");
+            Map<String, io.github.dengmeiluan.infra.core.KafkaTopicMetadata> metadata =
+                    new LinkedHashMap<>();
+            metadata.put("orders-events",
+                    new io.github.dengmeiluan.infra.core.KafkaTopicMetadata(8, 3));
+            metadata.put("payments",
+                    new io.github.dengmeiluan.infra.core.KafkaTopicMetadata(6, 3));
+            plane.topicMetadata = metadata;
             InfrastructureVerificationTarget instanceTarget =
                     InfrastructureVerificationTarget.builder()
                             .resourceKey("k").productType(InfrastructureProductType.KAFKA)
                             .resourceType(InfrastructureResourceType.INSTANCE)
                             .resourceName("alikafka-test").parentPath(null).build();
-            assertThrows(UnsupportedOperationException.class,
-                    () -> provider(plane).buildPanels(source(), instanceTarget));
+
+            InfrastructureResourcePanelVO panels =
+                    provider(plane).buildPanels(source(), instanceTarget);
+
+            assertEquals("KAFKA_INSTANCE", panels.getPanelKind());
+            InfrastructureResourcePanelVO.Section overview = panels.getSections().get(0);
+            assertEquals(InfrastructureResourcePanelVO.SectionType.KV_TABLE, overview.getType());
+            Map<String, String> kv = new LinkedHashMap<>();
+            overview.getEntries().forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
+            assertEquals("3", kv.get("Topic 总数"));
+            assertEquals("14", kv.get("分区总数"), "Σ 各 topic 分区数（8+6；traces 元数据缺如实 hint）");
+            assertEquals("2", kv.get("消费组总数"));
+            // 元数据不完整时 hint 如实标注（不冒充全量口径）
+            assertTrue(overview.getEntries().stream()
+                    .filter(entry -> "分区总数".equals(entry.getLabel()))
+                    .findFirst().get().getHint().contains("2 个 topic"));
+        }
+
+        @Test
+        void instancePanelDegradesHonestlyWhenTopicFaceUnavailable() {
+            StubPlane plane = new StubPlane();
+            // topic 面空（不可达/真空集群不可分）：WARN 如实标注，计数不发，
+            // 且不再发注定空的 describeTopicMetadata 手笔
+            plane.topics = Collections.emptyList();
+            plane.groups = Collections.emptyList();
+            InfrastructureVerificationTarget instanceTarget =
+                    InfrastructureVerificationTarget.builder()
+                            .resourceKey("k").productType(InfrastructureProductType.KAFKA)
+                            .resourceType(InfrastructureResourceType.INSTANCE)
+                            .resourceName("alikafka-test").parentPath(null).build();
+
+            InfrastructureResourcePanelVO panels =
+                    provider(plane).buildPanels(source(), instanceTarget);
+
+            InfrastructureResourcePanelVO.Section overview = panels.getSections().get(0);
+            assertTrue(overview.getEntries().stream().anyMatch(entry ->
+                    entry.getState() == InfrastructureResourcePanelVO.EntryState.WARN
+                            && entry.getValue().contains("暂无 topic 数据")));
+            Map<String, String> kv = new LinkedHashMap<>();
+            overview.getEntries().forEach(entry -> kv.put(entry.getLabel(), entry.getValue()));
+            assertNull(kv.get("Topic 总数"), "不可达时计数不发（0 会冒充真空集群）");
+            assertEquals(0, plane.describeTopicMetadataCalls);
         }
 
         @Test

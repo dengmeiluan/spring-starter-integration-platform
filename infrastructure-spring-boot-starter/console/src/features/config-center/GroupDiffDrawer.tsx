@@ -405,7 +405,9 @@ export default function GroupDiffDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      width={drawerWidth ?? 1080}
+      // 2026-11-21 W-F1：默认宽加 100vw 钳制——裸 1080 在窄视口/606px iframe 直接溢出
+      // （与单文件对比抽屉同改；ManualCopyDrawer 的 min(520px,100vw) 同款纪律）。
+      width={drawerWidth ?? 'min(1080px, 100vw)'}
       destroyOnHidden
       title={group ? `整组对比 · ${group}` : '整组对比'}
       extra={rows.length ? (

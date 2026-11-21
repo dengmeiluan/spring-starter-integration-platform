@@ -79,6 +79,33 @@ class McpArgsDigestTest {
     }
 
     @Test
+    void masksCredentialShapedKeysAlignedWithConfigSecretMasker() {
+        // 2026-11-21 波9：词表对齐 ConfigSecretMasker.SECRET_KEY——accessKey/privateKey/
+        // pwd/passwd 这类键在配置面被打码，argsDigest 若不认识就是明文留档的旁路
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("accessKey", "LTAI5tNoLeak");
+        args.put("privateKey", "-----NoLeak-----");
+        args.put("pwd", "no-leak-pwd");
+        args.put("ro_passwd", "ro-no-leak");
+        args.put("credential", "no-leak-cred");
+        args.put("access key", "space-separated-no-leak");
+        args.put("keyword", "orders");
+
+        String digest = McpCallAuditRecorder.argsDigest(args, JSON);
+
+        assertFalse(digest.contains("LTAI5tNoLeak"), "accessKey 必须打码（基线词表对齐）");
+        assertFalse(digest.contains("-----NoLeak-----"), "privateKey 必须打码（基线词表对齐）");
+        assertFalse(digest.contains("no-leak-pwd"), "pwd 必须打码（基线词表对齐）");
+        assertFalse(digest.contains("ro-no-leak"), "ro_passwd 必须打码——基线 full 档的 ro_ 只读豁免"
+                + "是「经授权的显示」语义，审计串没有该动作，同样整码");
+        assertFalse(digest.contains("no-leak-cred"), "credential 必须打码（基线词表对齐）");
+        assertFalse(digest.contains("space-separated-no-leak"),
+                "空格分隔的 access key 形态必须打码（去分隔符归一兜底）");
+        assertTrue(digest.contains("\"keyword\":\"orders\""), "非敏感键原样保留");
+        assertTrue(digest.contains("\"accessKey\":\"***\""), "键保留、值整码（实际=" + digest + "）");
+    }
+
+    @Test
     void nullOrEmptyArgumentsRecordAsEmptyJsonObject() {
         assertEquals("{}", McpCallAuditRecorder.argsDigest(null, JSON));
         assertEquals("{}", McpCallAuditRecorder.argsDigest(
