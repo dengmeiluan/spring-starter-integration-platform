@@ -340,7 +340,20 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *   ③ W-F4 detail-drawer.css +6（面板 KV 值 tabular-nums 一条 + 机器值 mono 说明）。
  * 全部为斥候核实的用户可感知缺口修复，每处带任务构成注释；deadStyleSelectors 0、
  * flatLanguage 复验绿。沿用 P1-1/波8 判例：实测超线基线一次到位，不动 headroom。 */
-const STYLE_LINE_BASELINE = 8616;
+/* **2026-11-21 波10 发版前置热修裁决：8616 → 8688（实测值一次到位，headroom 恢复完整 40）。**
+ * 构成（大屏抖动实报热修批，用户 22:16 三实拍：配置中心工具栏控件叠压重影 +
+ * 资源中心横滚条反馈环闪动；git numstat 毛/净对）：
+ *   ① resource-locator.css +9（.ant-table-content scrollbar-gutter:stable——横滚条
+ *      出现/消失不再引起内容宽跳档，断列宽测量↔容器高度互驱环，2.0.106 滞回
+ *      判例之后的第二道结构性防线）；
+ *   ② config-center.css +9（读数带外层 flex-wrap+row-gap——actions 内层 W-F1 已
+ *      wrap，外层读数格+actions 行再防线，防总宽超容器时 flex 无 wrap 把子项压进
+ *      负空间=控件横向叠压重影）；
+ *   ③ 波10 批内增量（W-F2 polish.css 双块 +17 / W-F1 sources.css 变量化等 +14 /
+ *      mcp-tools.css 密钥四轨+体检收起 +22 / resource-locator.css 弹层钳制+回声
+ *      chips +10——各工蚁带构成注释落账）。沿用 P1-1/波8/波9 判例：实测超线基线
+ * 一次到位，不动 headroom。 */
+const STYLE_LINE_BASELINE = 8688;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

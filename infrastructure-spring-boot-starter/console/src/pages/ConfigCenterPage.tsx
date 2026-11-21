@@ -1999,6 +1999,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             filterOption={(input, option) =>
               String(option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())}
             popupMatchSelectWidth={false}
+            // 2026-11-21 波10 发版前置热修（大屏抖动实报）：弹层钉触发器父级，
+            // 防视口边界自动翻转在临界带横跳（2.0.104 SearchBox maxHeight 同族防御）
+            getPopupContainer={(trigger) => trigger.parentElement}
             style={{ width: 'min(200px, 34vw)' }}
             options={namespaces.map((item) => ({
               value: item.namespaceId,
@@ -2032,6 +2035,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               // 宽度 min()：读数带 actions 无换行预算（样式文件不在本次范围），窄 iframe 里
               // 与 300px 主搜框并排时收缩避让，桌面仍是稳定 200px
               popupMatchSelectWidth={false}
+              // 同上：大屏抖动热修——弹层钉父级防翻转横跳
+              getPopupContainer={(trigger) => trigger.parentElement}
               style={{ width: 'min(200px, 34vw)' }}
               options={[
                 { value: GROUP_ALL_VALUE, label: `全部分组（${groupSelectSource.length}）` },

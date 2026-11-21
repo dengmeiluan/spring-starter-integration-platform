@@ -2321,7 +2321,7 @@ class InfrastructureResourceLocatorServiceImplTest {
         appender.start();
         serviceLogger.addAppender(appender);
         ch.qos.logback.classic.Level previousLevel = serviceLogger.getLevel();
-        serviceLogger.setLevel(ch.qos.logback.classic.Level.WARN);
+        serviceLogger.setLevel(ch.qos.logback.classic.Level.INFO);
         try {
             InfrastructureResourceDetailVO detail =
                     service.detail(row.getResourceKey(), VIEW);

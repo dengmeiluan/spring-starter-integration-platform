@@ -131,7 +131,7 @@ class McpRpcErrorChannelTest {
         appender.start();
         handlerLogger.addAppender(appender);
         ch.qos.logback.classic.Level previousLevel = handlerLogger.getLevel();
-        handlerLogger.setLevel(ch.qos.logback.classic.Level.WARN);
+        handlerLogger.setLevel(ch.qos.logback.classic.Level.INFO);
         try {
             Map<?, ?> response = (Map<?, ?>) handlerWithFailure(null).handle(
                     "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\",\"extra\":SUPERSECRET123}", AUTH);

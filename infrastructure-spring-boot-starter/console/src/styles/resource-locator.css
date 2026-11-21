@@ -574,6 +574,14 @@
   min-height: min(320px, calc(100vh - 390px));
 }
 
+/* 2026-11-21 波10 发版前置热修（用户实报大屏抖动，22:16 实拍三图）：表格容器
+   横向滚动条出现/消失会让内容宽度跳一档（滚动条占位往返），列宽测量与容器高度
+   在两态间互驱形成无限闪动——scrollbar-gutter:stable 让滚动条槽恒定占位，
+   横滚在场与否内容宽恒定，环断（2.0.106 滞回判例之后的第二道结构性防线）。 */
+.infra-resource-table .ant-table-content {
+  scrollbar-gutter: stable;
+}
+
 .infrastructure-resource-locator
   .infra-resource-table.ant-table-wrapper
   .ant-table-thead > tr > th.ant-table-cell[class*='ant-table-cell-fix-'],

@@ -18,6 +18,12 @@
      右侧 32px 输入框各落各的层，一行里三套基线。改 center 统一垂直重心。 */
   align-items: center;
   gap: 32px;
+  /* 2026-11-21 波10 发版前置热修（用户实报大屏工具栏控件叠压，22:16 实拍）：
+     读数格 + actions 总宽超出容器时，无 wrap 的 flex 行把子项压进负空间=控件
+     横向叠压重影。换行兜底（actions 内层 W-F1 已 wrap，这是外层行防线）；
+     row-gap 与列 gap 同走 32px 档，换行后读数带不叠压不溢出。 */
+  flex-wrap: wrap;
+  row-gap: 12px;
   padding: 12px 0 var(--infra-space-3);
 }
 
