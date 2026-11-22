@@ -77,6 +77,18 @@ test('克隆入口：挂在 groupContextMenu 共享工厂（左栏+组头零复�
   assert.match(page, /\.\.\.\(canWriteConfig && namespaces\.length > 1 \? \[\{\s*key: 'clone-group',/, '克隆项必须在写权限门内（无权限不渲染）');
 });
 
+test('克隆目标 ns Select 判例三件套：showSearch + 弹层放宽 + option 原生 title（2026-11-22）', () => {
+  // 与读数带 ns 切换 Select（同文件既有判例）逐字对齐：环境一多滚动找没有输入快；
+  // 长 ns ID 不被窄输入框截断；title 悬停看全登记名。
+  const at = page.indexOf('aria-label="选择整组克隆的目标命名空间"');
+  assert.ok(at > 0, '缺克隆目标 ns Select');
+  const slice = page.slice(Math.max(0, at - 400), at + 1400);
+  assert.match(slice, /showSearch/, '目标 ns Select 必须可搜索（判例三件套之一）');
+  assert.match(slice, /filterOption=\{\(input, option\) =>/, '搜索必须走 filterOption 子串匹配（ns 切换 Select 同款）');
+  assert.match(slice, /popupMatchSelectWidth=\{false\}/, '弹层必须放宽到选项实际宽（长 ns ID 截断成前缀不可辨）');
+  assert.match(slice, /title: item\.namespaceName \|\| item\.namespaceId,/, 'option 必须挂原生 title（悬停看全登记名，ns 切换 Select 同款载荷）');
+});
+
 test('克隆清单：现场拉组内全量（listConfigEntries + group），不吃被关键字过滤的 entries', () => {
   // 宾语是「整组」不是「当前过滤视图」——清单必须独立拉（GroupDiffDrawer 同款取法）
   const at = page.indexOf('const openCloneGroup = useCallback');
@@ -130,6 +142,16 @@ test('克隆进度：N/M+失败清单（dataId+原因）呈现，失败不中断
   const cloneAt = page.indexOf('const runCloneGroup = useCallback');
   const cloneSlice = page.slice(cloneAt, cloneAt + 4000);
   assert.match(cloneSlice, /const failures: Array<\{ dataId: string; reason: string \}> = \[\];/, '汇总须用局部计数（池 worker 内累计）');
+});
+
+test('克隆清单展开出口：超阈值给「展开全部 N 条/收起」，maxHeight 160→480（2026-11-22）', () => {
+  // 固定 maxHeight 160 只能滚动——30 份的组核对清单要「展开」出口；展开 ×3 防弹窗溢出
+  assert.match(page, /data-testid="cc-clone-plan-expand"/, '缺清单展开开关锚');
+  assert.match(page, /maxHeight: clonePlanExpanded \? CLONE_PLAN_MAX_EXPANDED : CLONE_PLAN_MAX_COLLAPSED,/, '展开/收起必须切换 maxHeight（480/160）');
+  assert.match(page, /展开全部 \$\{clonePlan\.length\} 条/, '展开钮必须给真实总数 N');
+  // 会话态纪律：弹窗重开复位（不持久化），克隆进行中禁用（防拖动滚动打断核对）
+  assert.match(page, /setClonePlanExpanded\(false\);/, '重开弹窗必须复位展开态（会话态）');
+  assert.match(page, /disabled=\{cloneRunning\}/, '克隆进行中展开钮必须禁用');
 });
 
 /* ── ③ 单文件导入：只入草稿，不直发 ──────────────────────────────────────── */

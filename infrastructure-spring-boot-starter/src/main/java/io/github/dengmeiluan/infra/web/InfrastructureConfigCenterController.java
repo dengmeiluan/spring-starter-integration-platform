@@ -11,9 +11,11 @@ import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterServic
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigDeleteResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigRollbackResult;
 import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigRollbackRequest;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
@@ -214,6 +216,46 @@ public class InfrastructureConfigCenterController {
         auditEnrichment.setResource("action=CONFIG_DELETE" + scope + ";status=STARTED");
         InfrastructureConfigDeleteResult result = service.deleteConfig(body);
         auditEnrichment.setResource("action=CONFIG_DELETE" + scope
+                + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 一键回滚（2026-11-22）：把历史版本 {@code nid} 的原文以 CAS 发布为当前内容——
+     * 替代前端「拉 history-content 再走 publish」的三跳（原稿经手浏览器往返既是外泄面
+     * 也是打码损坏面）。守卫链/审计/op_type=ROLLBACK 见 service 实现的 javadoc。
+     *
+     * <p><b>双权</b>：view AND write——与 /publish、/delete 同判例（滚的人必须先能看，
+     * 取不到原文与 ETag 就构造不出合法的 expectedMd5）。
+     *
+     * <p><b>body 守卫</b>：沿仓内 POST 先例——{@code @RequestBody(required=false)} +
+     * 缺字段即 400。expectedMd5 <b>必填</b>（回滚是覆盖写，不提供无锁形态——与 delete
+     * 的可空契约位刻意不同）。
+     *
+     * <p><b>审计纪律</b>：坐标走摘要（digestKeyword(dataId)）；nid 是版本号可进审计串；
+     * expectedMd5 不进审计串；历史原文绝不经手本层（内容源在服务端内部直达数据面）。
+     */
+    @PostMapping("/rollback")
+    @PreAuthorize("hasAuthority('infra:config:view') and hasAuthority('" + WRITE + "')")
+    public ResponseEntity<Result<InfrastructureConfigRollbackResult>> rollback(
+            @RequestBody(required = false) InfrastructureConfigRollbackRequest body,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        if (body == null
+                || isBlank(body.getNamespaceId())
+                || isBlank(body.getDataId())
+                || body.getNid() == null
+                || body.getNid() <= 0
+                || isBlank(body.getExpectedMd5())) {
+            throw new BizException("rollback 请求缺少必填字段（namespaceId/dataId/nid/expectedMd5）");
+        }
+        String scope = ";namespace=" + body.getNamespaceId()
+                + ";group=" + safe(body.getGroup())
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(body.getDataId())
+                + ";nid=" + body.getNid();
+        auditEnrichment.setResource("action=CONFIG_ROLLBACK" + scope + ";status=STARTED");
+        InfrastructureConfigRollbackResult result = service.rollback(body);
+        auditEnrichment.setResource("action=CONFIG_ROLLBACK" + scope
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));
     }

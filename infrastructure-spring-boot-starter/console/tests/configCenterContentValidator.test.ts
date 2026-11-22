@@ -218,7 +218,10 @@ test('接线：顶部徽标「N 错误 · M 警告」，tone 三档（有错红/
 
 test('接线：问题面板全量列出（虚拟化窗口外的问题不截断）+ 只读不阻断', () => {
   assert.match(drawer, /issues\.map\(\(issue, index\)/, '面板必须全量 map issues——不随虚拟化窗口截断');
-  assert.match(drawer, /maxHeight: 220, overflowY: 'auto'/, '面板自身内滚（不是砍列表）');
+  // 2026-11-22 展开出口批：固定 220 升级为收起 220 / 展开 70vh 双档（issuesExpanded），
+  // 「面板自身内滚（不是砍列表）」的语义由 overflowY: 'auto' 常驻承担
+  assert.match(drawer, /maxHeight: issuesExpanded \? ISSUES_MAX_EXPANDED : ISSUES_MAX_COLLAPSED, overflowY: 'auto'/, '面板自身内滚（不是砍列表）；展开档切换不丢内滚');
+  assert.match(drawer, /ISSUES_MAX_COLLAPSED = 220;/, '收起档必须保持 220（既有密度不变）');
   // 只读不阻断：体检是「有什么坑」的告知，不是保存门禁——不得出现阻断动作
   assert.ok(!drawer.includes('Popconfirm'), '体检态不得加确认弹窗（阻断）');
   assert.match(drawer, /体检结论只读不阻断/, '面板必须自述「只读不阻断」口径（读者预期管理）');

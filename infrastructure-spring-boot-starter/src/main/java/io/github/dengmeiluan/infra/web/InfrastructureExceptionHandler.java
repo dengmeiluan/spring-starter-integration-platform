@@ -113,6 +113,16 @@ public class InfrastructureExceptionHandler {
                 // 502：数据面拒删/删除失败（含删后回读兜底发现内容仍在）
                 status = HttpStatus.BAD_GATEWAY;
                 break;
+            case ROLLBACK_CONFLICT:
+                // 409（2026-11-22 一键回滚）：回滚的乐观锁冲突——expectedMd5 与远端当前
+                // 内容不符，语义同 PUBLISH_CONFLICT（刷新后重试）；分码判例同 DELETE_CONFLICT
+                status = HttpStatus.CONFLICT;
+                break;
+            case PRODUCTION_ROLLBACK_FORBIDDEN:
+                // 403：本地策略拒回滚（生产命名空间默认禁写，与发布同门开关
+                // allow-publish-production——回滚就是覆盖写，不另设第三开关）
+                status = HttpStatus.FORBIDDEN;
+                break;
             default:
                 status = HttpStatus.INTERNAL_SERVER_ERROR;
                 break;
@@ -148,6 +158,11 @@ public class InfrastructureExceptionHandler {
                 return "Deleting from the production namespace is forbidden";
             case DELETE_REJECTED:
                 return "The config data plane rejected the delete";
+            case ROLLBACK_CONFLICT:
+                // 语义契约：远端内容已被修改，正确动作是「刷新后重试」而非重滚
+                return "The remote config has been modified, please refresh and retry the rollback";
+            case PRODUCTION_ROLLBACK_FORBIDDEN:
+                return "Rolling back in the production namespace is forbidden";
             default:
                 return "The config center request failed";
         }

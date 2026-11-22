@@ -1,6 +1,8 @@
 package io.github.dengmeiluan.infra.mcp;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
@@ -9,6 +11,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureConsolePageType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureMatchMode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerifyScope;
 import io.github.dengmeiluan.infra.common.PageResult;
@@ -32,6 +35,7 @@ import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureUnifiedSearchDocMapper;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
@@ -41,6 +45,7 @@ import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRole;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
@@ -60,6 +65,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -67,6 +73,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 把 MCP 工具调用派发到后端服务（三中心 + 统一搜索 + 会话）。
@@ -132,6 +139,27 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 宿主跟着改；{@code @Autowired(required=false)} 由容器对 @Bean 产物统一后置处理。
      */
     private InfrastructureRedisKeyProbeService redisKeyProbeService;
+    /**
+     * 2026-11-22 RESOURCE/SOURCE 行级判据三件套（统一搜索 MCP 面接线）：与 REST 面
+     * {@code InfrastructureUnifiedSearchQueryService#resolveResourceAuthz} **同一判据链**
+     * 的依赖——policy.allowedCatalogScope → catalogMapper.selectAuthorizedSourceKeys。
+     * 任一件可为 null（核心未装配/切片装配），null=判据不可得=RESOURCE/SOURCE 两组
+     * fail-closed 丢弃（mapper 对 null 判据的语义就是这两类行整段丢弃，与 REST 面
+     * 「判据链任一件缺席即降级」同语义，不放大可见性）。刻意 setter 软注入而非构造
+     * 参数：判例同 {@link #unifiedSearchQueryService}（构造链被自动配置钉死六参，
+     * 为可缺依赖改装配签名会让所有自定义 dispatcher 的宿主跟着改）。
+     */
+    private InfrastructureResourcePolicy resourcePolicy;
+    private InfrastructureResourceCatalogMapper resourceCatalogMapper;
+    private InfrastructureCatalogRuntime catalogRuntime;
+
+    /**
+     * source_key 形状（与 {@code InfrastructureResourceLocatorServiceImpl#LOCATOR_SOURCE_KEY}、
+     * {@code InfrastructureUnifiedSearchQueryService#SOURCE_KEY_SHAPE} 同一判据：sha256 hex 64）。
+     * 三处各自私有——跨包够不着，判据漂移由同名注释互相锚定（QueryService#sourceLabelOf
+     * 的既定判例）。
+     */
+    private static final Pattern SOURCE_KEY_SHAPE = Pattern.compile("^[0-9a-f]{64}$");
 
     public McpToolInvoker(InfrastructurePlatformLinkService platformLinkService,
                           InfrastructureConnectionService connectionService,
@@ -176,6 +204,23 @@ public class McpToolInvoker implements McpToolDispatcher {
     public void setRedisKeyProbeService(
             InfrastructureRedisKeyProbeService redisKeyProbeService) {
         this.redisKeyProbeService = redisKeyProbeService;
+    }
+
+    /**
+     * RESOURCE/SOURCE 行级判据三件套软注入（理由见字段注释——判例同
+     * {@link #setUnifiedSearchQueryService}；参数形态与 REST 面
+     * {@code InfrastructureUnifiedSearchQueryService#setResourceAuthzDeps} 逐字同款，
+     * 装配语义两侧同源：容器对多参 {@code @Autowired(required=false)} 方法缺任一参数
+     * 即整方法跳过，三件套要么全在要么全无）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setResourceAuthzDeps(
+            InfrastructureResourcePolicy resourcePolicy,
+            InfrastructureResourceCatalogMapper resourceCatalogMapper,
+            InfrastructureCatalogRuntime catalogRuntime) {
+        this.resourcePolicy = resourcePolicy;
+        this.resourceCatalogMapper = resourceCatalogMapper;
+        this.catalogRuntime = catalogRuntime;
     }
 
     @Override
@@ -853,19 +898,40 @@ public class McpToolInvoker implements McpToolDispatcher {
                     throw McpException.invalidParams("offset+limit 超出单次可翻页窗口上限 "
                             + UNIFIED_SEARCH_MAX_WINDOW + "（limit 已收敛到 [1,20]）：请缩小 offset 或收窄检索词");
                 }
+                /*
+                 * 2026-11-22 RESOURCE/SOURCE 行级判据接线（补 2026-11-21 波8 R166 B4 在
+                 * MCP 面遗留的「一次独立接线」）：判据链与 REST 面
+                 * InfrastructureUnifiedSearchQueryService#resolveResourceAuthz 逐件同源——
+                 * key 权限串经 {@link #resourceScope}（与 infra_resources.search 同一
+                 * AccessScope 构造：viewAllowed 恒真已过门禁、configAllowed 取 key 权限）
+                 * 走 allowedCatalogScope(SEARCH, 全类型) → selectAuthorizedSourceKeys
+                 * （V7 毫秒级预解析），授权 source_key 集随检索下推：mapper 侧 RESOURCE 行
+                 * 按 V19 物化 source_keys 数组求交、SOURCE 行按 object_key IN（行级过滤
+                 * 全在 SQL，本层不做后滤）。fail-closed 红线不变：判据不可得（三件套未
+                 * 装配/解析异常/无授权位置/授权集为空）时**继续传 null 并从下推白名单移除
+                 * 这两类**——mapper 对 null 的语义是两类行整段丢弃，这正是要的形态；
+                 * 不许把「判据拿不到」放大成放行（searchableObjectTypes javadoc 记载的
+                 * 「开后门」失效模式）。降级语义与 REST 面 QueryService#search 的同位置
+                 * 分支同款：只影响 RESOURCE/SOURCE 两组，CONNECTION/CONFIG/PLATFORM_LINK
+                 * 照常，不被资源域判据链故障连坐。
+                 */
+                List<String> authzSourceKeys = resolveResourceAuthz(principal, objectTypes);
+                List<String> pushdownTypes = new ArrayList<String>(objectTypes);
+                if (authzSourceKeys == null) {
+                    // 与 REST 面同款：留在下推列表里只会拼进被 fail-closed 谓词全数丢弃
+                    // 的类型，白占 in (...) 名额还误导排障读日志的人。
+                    pushdownTypes.remove("RESOURCE");
+                    pushdownTypes.remove("SOURCE");
+                }
+                if (pushdownTypes.isEmpty()) {
+                    return unifiedSearchEnvelope(Collections.<InfrastructureUnifiedSearchGroupVO>emptyList());
+                }
                 List<InfrastructureUnifiedSearchDoc> docs = unifiedSearchMapper.search(
                         normalized,
                         InfrastructureUnifiedSearchService.phrasePrefixTokens(normalized),
-                        objectTypes,
+                        pushdownTypes,
                         window,
-                        // 2026-11-21 波8 R166 B4：RESOURCE/SOURCE 行级判据（V19 source_keys）。
-                        // MCP 面刻意传 null=fail-closed 丢弃这两类行——本面调用者是 API key
-                        // 认证（无宿主会话），行级判据需要把 key 权限串推导成
-                        // InfrastructureAccessScope 再走 allowedCatalogScope 链（REST 侧收敛在
-                        // InfrastructureUnifiedSearchQueryService），那是 MCP 侧的一次独立接线；
-                        // 接线前放行无判据的行等于绕过资源侧行级授权（searchableObjectTypes
-                        // javadoc 记载的「开后门」失效模式）。
-                        null);
+                        authzSourceKeys);
                 // 2026-11-20 口径审计结论：CONNECTION 分区投影（InfraUnifiedSearchDocMaintainer#
                 // toConnectionDoc）只落 title/subtitle/environment/productType/healthState 等
                 // 目录元信息，结构性不含 endpointSummary/principalSummary/detailFields——
@@ -888,6 +954,23 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (objectTypes.contains("CONFIG") && unifiedSearchQueryService != null) {
                     items.addAll(slice(unifiedSearchQueryService.searchConfigObjects(
                             normalized, principal.getPermissions(), offset + clampedLimit),
+                            offset, offset + clampedLimit));
+                }
+                /*
+                 * SOURCE 活桥（2026-11-22 与 RESOURCE 判据接线同批）：来源不进 doc 表
+                 * （CONFIG 活桥同款 Lead 裁决——来源坐标在源注册表实时存在且行级可见性
+                 * 与调用者授权强绑定），经 QueryService#searchSourceObjects 直查注册表。
+                 * 刻意调 **public 入口**（searchConfigObjects 同纪律）：它显式收授权集、
+                 * 不吃宿主会话，REST 与 MCP 两条入口同一份字节；行级收窄与 /sources
+                 * 端点同一道判据（授权集即过滤器），桥内对判据缺席/注册表读失败均
+                 * fail-closed 返回空组。桥缺席（QueryService 未装配）时 SOURCE 组静默空
+                 * ——与 CONFIG 活桥缺席同语义，doc 侧结果照常。条件用 pushdownTypes
+                 * （判据缺席时 SOURCE 已被移除，活桥不会被无判据触达）。offset 同语义
+                 * 作用于活桥：取数 offset+clampedLimit 条再切片，前几页连续翻页。
+                 */
+                if (pushdownTypes.contains("SOURCE") && unifiedSearchQueryService != null) {
+                    items.addAll(slice(unifiedSearchQueryService.searchSourceObjects(
+                            normalized, authzSourceKeys, offset + clampedLimit),
                             offset, offset + clampedLimit));
                 }
                 return unifiedSearchEnvelope(unifiedSearchGroupsOf(items));
@@ -1329,6 +1412,62 @@ public class McpToolInvoker implements McpToolDispatcher {
 
     private InfrastructureAccessScope resourceScope(McpPrincipal principal) {
         return new InfrastructureAccessScope(true, principal.hasPermission(RESOURCE_CONFIG));
+    }
+
+    /**
+     * 统一搜索 RESOURCE/SOURCE 行级判据预解析（2026-11-22 MCP 面接线）——与 REST 面
+     * {@code InfrastructureUnifiedSearchQueryService#resolveResourceAuthz} 的链路
+     * **逐件同源**（那边 javadoc 的原文判据链）：{@link #resourceScope}（key 权限 →
+     * AccessScope，与 infra_resources.search 同一构造）→
+     * {@code allowedCatalogScope(SEARCH, 全类型)}（含 prod 位置对只 view 用户的
+     * SCOPE_FORBIDDEN 收窄，与资源检索同判）→ {@code selectAuthorizedSourceKeys}
+     * （V7 源注册表毫秒级预解析）→ sha256 hex 形状过滤（脏 key 剔除而非熔断）。
+     * 统一搜索不另造第二套授权语义；两侧代码各自私有（QueryService 同款理由——
+     * 跨包够不着），判据漂移由本注释与 QueryService#resolveResourceAuthz 互相锚定。
+     *
+     * <p><b>返回值三态</b>：null=判据不可得（三件套未装配 / 白名单不含 RESOURCE 与
+     * SOURCE / 解析异常 / 无授权位置 / 授权集形状过滤后为空），调用侧据此把两类从
+     * 下推白名单移除（fail-closed，两组不出现，其余分组照常）；非空=授权 source_key
+     * 集，随检索下推（RESOURCE 行数组求交、SOURCE 活桥 IN）。异常吞掉而非上抛：
+     * 判据缺席即不可见，不把资源域判据链的故障放大成整次搜索失败——REST 面同款
+     * 降级（那边有 warn 日志；本类无日志设施，降级行为由两侧同构测试钉住）。
+     */
+    private List<String> resolveResourceAuthz(
+            McpPrincipal principal, List<String> objectTypes) {
+        if (!objectTypes.contains("RESOURCE") && !objectTypes.contains("SOURCE")) {
+            return null;
+        }
+        if (resourcePolicy == null || resourceCatalogMapper == null || catalogRuntime == null) {
+            // 判据链不完整（核心未装配/切片装配/测试替身）：不带判据就不放行——
+            // mapper 侧对 null 的语义是 RESOURCE/SOURCE 行整段丢弃，fail-closed。
+            return null;
+        }
+        try {
+            List<InfrastructureAllowedLocation> allowed = resourcePolicy.allowedCatalogScope(
+                    resourceScope(principal),
+                    InfrastructureCatalogAction.SEARCH,
+                    EnumSet.allOf(InfrastructureResourceType.class));
+            if (allowed == null || allowed.isEmpty()) {
+                return null;
+            }
+            List<String> keys = resourceCatalogMapper.selectAuthorizedSourceKeys(
+                    catalogRuntime.origin(), allowed);
+            if (keys == null || keys.isEmpty()) {
+                return null;
+            }
+            List<String> safe = new ArrayList<String>(keys.size());
+            for (String key : keys) {
+                String trimmed = key == null ? null : key.trim();
+                if (trimmed != null && SOURCE_KEY_SHAPE.matcher(trimmed).matches()) {
+                    safe.add(trimmed);
+                }
+            }
+            return safe.isEmpty() ? null : Collections.unmodifiableList(safe);
+        } catch (RuntimeException ex) {
+            // 目录被禁用（requireCatalogEnabled 抛出）或解析链任何一步失败：判据缺席
+            // 即不可见（fail-closed），不放大成整次搜索失败。
+            return null;
+        }
     }
 
     /**

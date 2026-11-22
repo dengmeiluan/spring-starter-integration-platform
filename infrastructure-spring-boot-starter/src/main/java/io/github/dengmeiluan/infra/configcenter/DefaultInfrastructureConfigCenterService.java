@@ -12,6 +12,7 @@ import io.github.dengmeiluan.infra.core.MseNacosGateway;
 import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigRollbackRequest;
 import io.github.dengmeiluan.infra.model.MseNamespace;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
@@ -1046,6 +1047,181 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(),
                 publishedMd5, true, null);
         return result;
+    }
+
+    // ── 配置回滚（2026-11-22 一键回滚；守卫链镜像 publish，内容源=历史原文）─────────
+
+    @Override
+    public InfrastructureConfigRollbackResult rollback(InfrastructureConfigRollbackRequest request) {
+        // public 红线第一道（判据同 publish/delete：回滚就是覆盖写，共享命名空间红线一体，
+        // 无任何开关可放行——allow-publish-production 打开也只放行「生产其他命名空间」）
+        if (request != null && isPublicNamespace(request.getNamespaceId(), null)) {
+            auditRollback(request.getNamespaceId(),
+                    isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup(),
+                    request.getDataId(), nidOf(request), null, false,
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN);
+        }
+        // 必填守卫：nid ≤0 无版本语义；expectedMd5 必填——回滚没有 delete 的「可空=无锁」
+        // 契约位（无锁删除尚可删后回读兜底发现，无锁回滚的覆盖写没有任何事后校验手段）
+        if (request == null
+                || isBlank(request.getNamespaceId())
+                || isBlank(request.getDataId())
+                || request.getNid() == null
+                || request.getNid() <= 0
+                || isBlank(request.getExpectedMd5())) {
+            throw new BizException("rollback 请求缺少必填字段（namespaceId/dataId/nid/expectedMd5）");
+        }
+        NamespaceRef ref = requireVisibleNamespace(request.getNamespaceId());
+        // public 红线第二道（显示名形态）
+        if (isPublicNamespace(ref.namespaceId, ref.namespaceName)) {
+            auditRollback(ref.namespaceId,
+                    isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup(),
+                    request.getDataId(), request.getNid(), null, false,
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN);
+        }
+        String resolvedGroup = isBlank(request.getGroup()) ? PUBLIC_GROUP : request.getGroup();
+        if (!groupVisible(resolvedGroup)) {
+            // 可见性开关必须同时管住「回滚」（与列表/原文/历史/监听/发布/删除同判例）
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        if (isProductionEnvironment(ref.environment) && !properties.isAllowPublishProduction()) {
+            // 生产默认拒回滚（fail-closed）：与发布同门开关——回滚就是覆盖写，风险同级，
+            // 不另设第三开关（敢开发布=敢开回滚，语义上是一体决策）。分码只为审计流水
+            // 与报文文案可区分「拒的是回滚」
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false,
+                    InfrastructureConfigCenterErrorCode.PRODUCTION_ROLLBACK_FORBIDDEN.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.PRODUCTION_ROLLBACK_FORBIDDEN);
+        }
+        /*
+         * ① 取历史原文——刻意直连数据面（不走本类 getHistoryContent）：那条读链对生产
+         * 命名空间做脱敏/截断，把打码后的 ****** 发回数据面等于内容损坏；写路径必须用
+         * 未脱敏原文，原文也绝不经手调用方往返（多一跳复制就多一份外泄面）。
+         * HISTORY_NOT_AVAILABLE 原样上抛（REST→409，与 /history 端点同语义：该数据面
+         * 不具备历史能力时绝不伪造「回滚成功」）。
+         */
+        String historyContent;
+        try {
+            historyContent = dataPlaneClient.getConfigHistoryContent(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, request.getDataId(), request.getNid());
+        } catch (InfrastructureConfigCenterException ex) {
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false, ex.getCode());
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 回滚取历史原文失败 instance={} namespace={} nid={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId, request.getNid(),
+                    ex.getClass().getName(), InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            InfrastructureConfigCenterException translated =
+                    translate(ex, InfrastructureConfigCenterErrorCode.DATA_PLANE_TIMEOUT);
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false, translated.getCode());
+            throw translated;
+        }
+        if (historyContent == null) {
+            // 形态兜底：null 原文不可发布（发布 null = 清空配置，那不是回滚语义）——
+            // 按历史不可用如实报，绝不降级成「发布空内容」
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false,
+                    InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.HISTORY_NOT_AVAILABLE);
+        }
+        /*
+         * ② CAS 前置（与 publish 同构）：重读远端当前原文，本地算 MD5 与 expectedMd5
+         * 比对（引号归一判例同 publish/delete：ETag 取码通道原样回传 "hex" 形态等价）。
+         * 不等 → ROLLBACK_CONFLICT：想覆盖的基线已被别人改，语义是「刷新后重试」，
+         * 绝不无锁盲滚盖掉别人的新版本。注：生产读侧打码开着时 expectedMd5 基于打码
+         * 内容，恒冲突（fail-closed 是设计：没看到全文就不该能覆盖写，publish 同款）。
+         */
+        String current;
+        try {
+            current = dataPlaneClient.readConfig(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, request.getDataId());
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 回滚前取远端原文失败 instance={} namespace={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId, ex.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            InfrastructureConfigCenterException translated =
+                    translate(ex, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false, translated.getCode());
+            throw translated;
+        }
+        if (current == null) {
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false, InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.CONFIG_NOT_FOUND);
+        }
+        String currentMd5 = md5Hex(current);
+        String expectedMd5 = stripPairedQuotes(request.getExpectedMd5().trim());
+        if (!currentMd5.equalsIgnoreCase(expectedMd5)) {
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false, InfrastructureConfigCenterErrorCode.ROLLBACK_CONFLICT.getCode());
+            throw new InfrastructureConfigCenterException(
+                    InfrastructureConfigCenterErrorCode.ROLLBACK_CONFLICT);
+        }
+        /*
+         * ③ 发布（casMd5=当前远端 MD5：数据面侧最后一段锁，本地比对与远端落库之间的
+         * 竞态窗口由它兜住）。数据面失败沿用 PUBLISH_REJECTED——回滚在数据面就是一次
+         * publish，该码如实；审计行 opType=ROLLBACK 已把动作语义分开。
+         */
+        try {
+            dataPlaneClient.publishConfig(
+                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                    resolvedGroup, request.getDataId(), historyContent,
+                    publishTypeOf(request.getDataId()), currentMd5);
+        } catch (InfrastructureConfigCenterException ex) {
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false, ex.getCode());
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.warn("[ConfigCenter] 回滚发布数据面调用失败 instance={} namespace={} nid={} ex={}: {}",
+                    ref.instanceId, ref.namespaceId, request.getNid(),
+                    ex.getClass().getName(), InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            InfrastructureConfigCenterException translated =
+                    translate(ex, InfrastructureConfigCenterErrorCode.PUBLISH_REJECTED);
+            auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                    null, false, translated.getCode());
+            throw translated;
+        }
+        String rolledBackMd5 = md5Hex(historyContent);
+        InfrastructureConfigRollbackResult result = new InfrastructureConfigRollbackResult(
+                ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                rolledBackMd5, System.currentTimeMillis());
+        auditRollback(ref.namespaceId, resolvedGroup, request.getDataId(), request.getNid(),
+                rolledBackMd5, true, null);
+        return result;
+    }
+
+    /** 回滚审计的 nid 取值（public 第一道红线在必填守卫之前，nid 可能尚未校验——原样记账）。 */
+    private static long nidOf(InfrastructureConfigRollbackRequest request) {
+        return request.getNid() == null ? 0L : request.getNid();
+    }
+
+    /**
+     * 回滚内部审计（opType=ROLLBACK）。成功行 reason_code 落 {@code ROLLBACK_FROM_nid_<nid>}
+     * 溯源码——审计表没有 nid 列，「回滚到哪一版」只能记在那里（列宽 64，前缀 18 字符 +
+     * 最长 19 位 nid = 37，不会截断）；失败行 reason_code 与 publish/delete 同判例（失败
+     * 短码）。contentMd5 只有摘要，原文绝不进账。
+     */
+    private void auditRollback(
+            String namespaceId, String group, String dataId, long nid,
+            String contentMd5, boolean success, String reasonCode) {
+        if (publishAudit != null) {
+            publishAudit.recordPublish(namespaceId, group, dataId, contentMd5, success,
+                    success ? "ROLLBACK_FROM_nid_" + nid : reasonCode,
+                    InfrastructureConfigPublishAuditService.OP_TYPE_ROLLBACK);
+        }
     }
 
     // ── 配置删除（2026-11-21 波10 DELETE 链；守卫链镜像 publish，乐观锁=先重读+比对）──

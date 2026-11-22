@@ -89,10 +89,13 @@ public final class McpKeyScopePreview {
         }
 
         List<String> notes = new ArrayList<String>();
-        notes.add("fieldAllowlist 只收不放：可见字段 = 档允许 ∩ fieldAllowlist，"
+        notes.add("fieldAllowlist 只收不放：可见字段 = 档允许族 ∩ fieldAllowlist，"
                 + "allowlist 永远不能比所在档更宽");
+        notes.add("档内明细（2026-11-22）：非 full 档的 detailFields 按档允许族裁剪"
+                + "而非整档清空——endpoint-account=连接串+账号族、endpoint=连接串族、"
+                + "meta=空集；fieldAllowlist 在此之上再收窄");
         notes.add("密码类字段（password/secretKey/token 等）不在字段目录内，"
-                + "任何档与任何 allowlist 都不可见");
+                + "任何档与任何 allowlist 都不可见（出口层另有运行期双保险）");
         notes.add("namespaces 仅约束连接面与配置面：资源面（资源目录/定位）数据模型"
                 + "无 namespace 列，本作用域不适用（诚实边界，不是遗漏）");
         if (policy.getNamespaces() != null) {
@@ -135,14 +138,23 @@ public final class McpKeyScopePreview {
                 .build();
     }
 
-    /** 单字段裁决：可见性 + 一句话理由（面板直接渲染，不二解释）。 */
+    /** 单字段裁决：可见性 + 一句话理由（面板直接渲染，不二解释；档内明细语义 2026-11-22）。 */
     private static Map<String, Object> verdict(McpCredentialPolicy policy, String field) {
         Map<String, Object> verdict = new LinkedHashMap<String, Object>();
         verdict.put("field", field);
         verdict.put("visible", Boolean.valueOf(policy.fieldVisible(field)));
         if (policy.getCredentialScope() != McpCredentialScope.FULL) {
-            verdict.put("reason", policy.getCredentialScope().wireName()
-                    + " 档清空 detailFields：档不允许（allowlist 只能收不能放）");
+            String tier = policy.getCredentialScope().wireName();
+            if (!policy.getCredentialScope().allowsDetailField(field)) {
+                verdict.put("reason", tier + " 档允许族不含 " + field
+                        + "（档内明细 = 档允许族 ∩ allowlist，allowlist 只能收不能放）");
+            } else if (policy.getFieldAllowlist() == null) {
+                verdict.put("reason", tier + " 档允许，未设 fieldAllowlist（不额外收窄）");
+            } else if (policy.getFieldAllowlist().contains(field)) {
+                verdict.put("reason", tier + " 档允许且在 fieldAllowlist 中");
+            } else {
+                verdict.put("reason", tier + " 档允许但不在 fieldAllowlist 中");
+            }
         } else if (policy.getFieldAllowlist() == null) {
             verdict.put("reason", "full 档允许，未设 fieldAllowlist（不限制）");
         } else if (policy.getFieldAllowlist().contains(field)) {

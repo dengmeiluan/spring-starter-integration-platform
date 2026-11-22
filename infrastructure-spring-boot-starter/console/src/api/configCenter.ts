@@ -360,6 +360,77 @@ export function isConfigNotFound(error: unknown): boolean {
     && (error.httpStatus === 404 || error.domainCode === 'CONFIG_NOT_FOUND');
 }
 
+/*
+ * ── 受控回滚（2026-11-22 一键回滚，后端 POST /rollback 同波）──────────────────
+ *
+ * <p>REST 契约：POST /api/infrastructure/config-center/rollback，body
+ * {namespaceId, group, dataId, nid, expectedMd5}；权限 = infra:config:view
+ * AND infra:config:write（与 publish/delete 同权）。
+ * <ul>
+ *   <li>200 → data {namespaceId, group, dataId, nid, md5, rolledBackAtEpochMs}——
+ *       md5 是回滚后内容（历史版本原文）的 md5，可直接当编辑器下一次 baseMd5；</li>
+ *   <li>409 → ROLLBACK_CONFLICT（expectedMd5 与远端当前不一致 = 远端已被他人变更，
+ *       语义「刷新后重试」）/ HISTORY_NOT_AVAILABLE（该数据面不支持历史查询，
+ *       判据复用 isHistoryNotAvailable——与历史面板同语义）；</li>
+ *   <li>403 → PRODUCTION_ROLLBACK_FORBIDDEN（生产默认拒回滚，与发布**同门开关**
+ *       allow-publish-production，报文文案与发布拒分码区分）/ PUBLIC_WRITE_FORBIDDEN
+ *       （public 无条件拒，判据复用 isPublicWriteForbidden）。</li>
+ * </ul>
+ *
+ * <p>与既有「三跳回滚」（拉 history-content → 编辑器草稿 → publish）不同：历史原文在
+ * 服务端内部直达数据面，不经手浏览器往返。expectedMd5 **必填**（回滚是覆盖写，
+ * 后端不提供 delete 那种「可空=无锁」契约位）。
+ *
+ * <p>suppressGlobalError：409/403 全是业务语义态，由调用方内嵌呈现——全局 toast
+ * 一句「回滚失败」会掩盖冲突语义（publishConfig/deleteConfig 同裁决）。
+ */
+
+/**
+ * axios 实例别名：rollbackConfig 的形参名按消费契约（页面/抽屉调用面）钉为 `request`，
+ * 在函数体内会遮蔽顶部 import 的同名 axios 实例——先在模块层留个别名供其内部使用。
+ */
+const axiosRequest = request;
+
+export async function rollbackConfig(request: {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  /** 目标历史版本 id（GET /history 记录的 nid；字符串形态，发 wire 前转 number）。 */
+  nid: string;
+  /** 调用方视角当前内容的 md5（GET /config 的 ETag，带引号形态可原样回传）；与远端不符 → 409。 */
+  expectedMd5: string;
+}): Promise<{ md5: string }> {
+  const data = await axiosRequest.post<unknown, unknown>(`${BASE}/rollback`, {
+    namespaceId: request.namespaceId,
+    group: request.group,
+    dataId: request.dataId,
+    // nid 契约形态是 string（HistoryEntry.nid 同源）；脏值转 NaN 后序列化为 null，
+    // 由后端必填守卫 400 兜住（fail-closed，不在前端编造 0）
+    nid: Number(request.nid),
+    expectedMd5: request.expectedMd5,
+  }, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+  }) as Partial<{ md5: string }> | null;
+  // md5 缺省容忍 = 服务端没回（不编造）：空串由调用方按「未知」降级
+  return { md5: data?.md5 ?? '' };
+}
+
+/** 409（或信封 errorCode）= 回滚乐观锁冲突：想覆盖的基线已被他人变更（isDeleteConflict 同款双通道）。 */
+export function isRollbackConflict(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.httpStatus === 409 || error.domainCode === 'ROLLBACK_CONFLICT');
+}
+
+/**
+ * 403 + PRODUCTION_ROLLBACK_FORBIDDEN = 生产命名空间默认拒回滚（与发布同门开关）。
+ * 判据只认 domainCode——403 同时承载「生产拒」「public 拒」两种语义
+ * （isPublicWriteForbidden 头注释同裁决）。
+ */
+export function isProductionRollbackForbidden(error: unknown): boolean {
+  return error instanceof ApiError && error.domainCode === 'PRODUCTION_ROLLBACK_FORBIDDEN';
+}
+
 export async function diffConfig(params: {
   leftNamespaceId: string;
   leftGroup: string;
@@ -415,9 +486,17 @@ export interface ConfigPublishAuditRecord {
   opType?: string | null;
 }
 
-/** 审计行动作归一：'DELETE' → DELETE，其余（缺省/null/未知值/旧行）→ PUBLISH。 */
-export function auditOpType(record: Pick<ConfigPublishAuditRecord, 'opType'>): 'PUBLISH' | 'DELETE' {
-  return (record.opType ?? '').trim().toUpperCase() === 'DELETE' ? 'DELETE' : 'PUBLISH';
+/**
+ * 审计行动作归一：'DELETE' → DELETE，'ROLLBACK' → ROLLBACK（2026-11-22 一键回滚扩值），
+ * 其余（缺省/null/未知值/旧行）→ PUBLISH。
+ *
+ * <p>ROLLBACK 是安全扩枚举：后端 op_type 列与读取面全透传、无枚举拒绝链。返回类型
+ * 同步放宽为三值——消费方（发布流水抽屉）当前只分 DELETE 档，ROLLBACK 行暂按
+ * 非 DELETE 分支渲染；类型先放宽让消费方补档时无需再动 api 层。
+ */
+export function auditOpType(record: Pick<ConfigPublishAuditRecord, 'opType'>): 'PUBLISH' | 'DELETE' | 'ROLLBACK' {
+  const normalized = (record.opType ?? '').trim().toUpperCase();
+  return normalized === 'DELETE' ? 'DELETE' : normalized === 'ROLLBACK' ? 'ROLLBACK' : 'PUBLISH';
 }
 
 export interface ConfigPublishAuditPage {

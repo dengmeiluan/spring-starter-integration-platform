@@ -440,13 +440,21 @@ export function recordRecentObject(objectType: string, objectKey: string) {
   );
 }
 
-/** Plan2-C4：常用视图（saved-views）。分页与排序不被存（codec 契约），只有筛选。 */
+/**
+ * Plan2-C4：常用视图（saved-views）。连接域不存分页与排序（codec 契约）；
+ * 资源域不存分页与游标但<b>存排序</b>（资源页排序是跨页服务端语义，取舍差异见
+ * 后端 InfrastructureSavedViewCodec#encodeResource 注释）。
+ */
 export interface InfrastructureSavedViewVO {
   id: number;
   scope: string;
   name: string;
   filterJson: string;
-  /** 可分享片段：#/connections?environments=...&keyword=...（重复键、百分号编码）。 */
+  /**
+   * 可分享片段，按域两种形态：#/connections?environments=...&keyword=...（重复键、
+   * 百分号编码）；#/resource-locator?q=...&env=prod,uat（逗号连接多值，参数名与
+   * parseLocatorQuery 键约定一致）。坏行（手改库）为 null——列表侧照常渲染其余行。
+   */
   urlFragment: string;
 }
 
@@ -469,6 +477,21 @@ export function saveSavedView(name: string, query: InfrastructureConnectionQuery
   return request.post<unknown, InfrastructureSavedViewVO>(
     `/infrastructure/saved-views?${search}`,
     null,
+    { suppressGlobalError: true },
+  );
+}
+
+/**
+ * 资源定位页的保存（SavedView 扩 resource-locator）：筛选条件以 JSON body 提交——
+ * 与资源列表 POST /resource-locator/search 同形（「保存我现在看的这一屏」= 把刚才
+ * 那次列表请求原样再发一遍加一个名字）。🔴 与连接域相反：这里的端点 consumes=
+ * application/json 且有 @RequestBody，发 query string / null body 会撞 415。
+ * 分页（pageNum/pageSize/cursor）后端 codec 不编，随 body 带上无害。
+ */
+export function saveResourceSavedView(name: string, query: InfrastructureResourceQuery) {
+  return request.post<unknown, InfrastructureSavedViewVO>(
+    `/infrastructure/saved-views?name=${encodeURIComponent(name)}&scope=resource-locator`,
+    query,
     { suppressGlobalError: true },
   );
 }

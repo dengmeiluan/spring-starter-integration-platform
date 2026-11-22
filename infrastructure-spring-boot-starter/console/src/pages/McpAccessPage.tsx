@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  AutoComplete,
   Button,
   Checkbox,
   Dropdown,
@@ -89,6 +90,7 @@ import { jsonLineTokens } from '../features/config-center/configLineTokenize';
 // 提交载荷）——「细维度」诉求的快捷方式与完整答案。
 import {
   SCOPE_FIELD_GROUPS,
+  SCOPE_OVERRIDE_MATCH_KEYS,
   SCOPE_PRESETS,
   buildScopePreviewModel,
   matchScopePreset,
@@ -96,6 +98,7 @@ import {
   normalizeNamespaces,
   normalizeScopeOverrides,
   scopeNarrowingSummary,
+  scopeOverrideMatchSummary,
   scopeOverridesForSubmit,
   scopePayloadForSubmit,
   type ScopeOverrideDraft,
@@ -373,6 +376,19 @@ const CREDENTIAL_SCOPE_BADGES: Record<string, string> = {
   meta: '仅元数据',
 };
 
+/**
+ * 覆盖条件值的输入提示（按 matchKey 分档）：三键自由输入走 Input；tool 的值是
+ * 工具名（编辑器里改走工具清单 Select，此表只兜 placeholder 口径）、action 的值
+ * 是动作名（AutoComplete 自由输入，全集前端没有——提示给示例而非枚举）。
+ */
+const OVERRIDE_VALUE_PLACEHOLDERS: Record<ScopeOverrideMatchKey, string> = {
+  productType: '如 MYSQL',
+  environment: '如 prod',
+  connectionId: '连接 ID',
+  tool: '工具名（如 infra_connections）',
+  action: '动作名（如 get / search）',
+};
+
 /** 密钥卡/表格/检查器共用的口径徽标：full（或缺省）不渲染——克制，别把默认档做成噪声。 */
 const credentialScopeFlag = (scope?: string) => (
   scope && scope !== 'full' && CREDENTIAL_SCOPE_BADGES[scope]
@@ -442,7 +458,7 @@ interface KeyDraft {
    */
   namespaces: string[];
   /**
-   * 按连接覆盖（2026-11-21 波8）：编辑器形状的条目列表（单 match 键三选一）。
+   * 按连接覆盖（2026-11-21 波8；2026-11-22 match 键扩五选一）：编辑器形状的条目列表。
    * 空数组 = 不启用；提交侧 scopeOverridesForSubmit（有效条目才进 wire 形状，
    * 编辑保存的清空由 submitDraft 按 editingId 显式传空数组）。
    */
@@ -2683,6 +2699,29 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     [scopePreviewData],
   );
 
+  /*
+   * 覆盖条件值的两份候选清单（2026-11-22 match 键扩 tool/action）：
+   * ① tool 的值 = 工具目录全集（与工具白名单勾选同一数据源 overview.tools，单选等值
+   *    匹配——后端 wire 是单值，不提供多选形态）；
+   * ② action 的值 = 各工具 actions 的去重并集，只做 AutoComplete 的提示性候选——
+   *    动作全集前端没有权威清单（每台工具自定义），候选 ≠ 全集，输入始终自由。
+   */
+  const overrideToolOptions = useMemo(
+    () => tools.map((tool) => ({ value: tool.name, label: tool.name, title: tool.name })),
+    [tools],
+  );
+  const overrideActionOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const tool of tools) {
+      for (const action of tool.actions) {
+        if (action.trim()) {
+          names.add(action.trim());
+        }
+      }
+    }
+    return [...names].sort().map((name) => ({ value: name, label: name, title: name }));
+  }, [tools]);
+
   const submitDraft = useCallback(async () => {
     if (!draft.name.trim() || draft.allowedTools.length === 0) {
       return;
@@ -3186,6 +3225,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   }
   if (draft.permissions.length === 0) {
     draftMissing.push('至少 1 个权限串');
+  }
+  // 覆盖条件值（2026-11-22 tool/action 扩键）：这两键的值是「调用面坐标」，空值条目
+  // 会被提交侧静默过滤（scopeOverridesForSubmit 只带有效条目）——用户以为收窄生效了
+  // 实际没有。三键沿波8 判例（空=编辑中，静默过滤）；新键从第一天就钉「非空才可保存」。
+  if (draft.scopeOverrides.some((item) => (item.matchKey === 'tool' || item.matchKey === 'action') && !item.matchValue.trim())) {
+    draftMissing.push('覆盖条件值（按工具/按动作）');
   }
 
   // 2026-11-19：签发/编辑表单 Enter=提交（CMP R10，对标 ES 控制台法则 20）。中文输入法
@@ -4969,12 +5014,15 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </p>
           </div>
           {/*
-            按连接覆盖（2026-11-21 波8 任务4）——用户「细维度」诉求的完整答案：
-            基线（上面的勾选）之上，按连接行坐标（productType/environment/connectionId
-            三选一）再收窄。后端语义：命中行的有效口径 = 基线 ∩ 条目清单，**只收不放**
-            （override 不能比基线宽）；expiresAt 到期条目自动失效回基线；密码类字段
-            进不了条目清单（签发链 400，红线任何口径/覆盖不可见）。
-            简版形态：每条 = match 三选一下拉 + match 值 + 可选 ISO 到期 + 复用 23 键勾选组。
+            按连接覆盖（2026-11-21 波8 任务4；2026-11-22 match 键扩五选一）——用户
+            「细维度」诉求的完整答案：基线（上面的勾选）之上，按命中维度（productType/
+            environment/connectionId 三键看连接行坐标，tool/action 两键看调用面——调了
+            哪个工具/哪个动作）再收窄。后端语义：命中行的有效口径 = 基线 ∩ 条目清单，
+            **只收不放**（override 不能比基线宽）；expiresAt 到期条目自动失效回基线；
+            密码类字段进不了条目清单（签发链 400，红线任何口径/覆盖不可见）。
+            简版形态：每条 = match 五选一下拉 + match 值 + 可选 ISO 到期 + 复用 23 键勾选组；
+            tool 值走工具目录 Select（单选等值匹配），action 值走 AutoComplete 自由输入
+            （动作全集前端没有权威清单，候选只是各工具 actions 的已知并集）。
           */}
           <div className="mcp-field-group">
             <div className="mcp-actions-row">
@@ -5012,24 +5060,62 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                         i === index ? { ...entry, matchKey: value as ScopeOverrideMatchKey } : entry
                       )),
                     })}
-                    options={[
-                      { value: 'productType', label: '按产品类型' },
-                      { value: 'environment', label: '按环境' },
-                      { value: 'connectionId', label: '按连接 ID' },
-                    ]}
+                    options={SCOPE_OVERRIDE_MATCH_KEYS.map((meta) => ({
+                      value: meta.key,
+                      label: meta.label,
+                      // 每键一句说明挂 option title（判例同权限串下拉：悬停看全量口径）
+                      title: meta.hint,
+                    }))}
                   />
-                  <Input
-                    size="small"
-                    aria-label={`覆盖条件值 ${index + 1}`}
-                    value={item.matchValue}
-                    placeholder={item.matchKey === 'productType' ? '如 MYSQL' : item.matchKey === 'environment' ? '如 prod' : '连接 ID'}
-                    onChange={(event) => setDraft({
-                      ...draft,
-                      scopeOverrides: draft.scopeOverrides.map((entry, i) => (
-                        i === index ? { ...entry, matchValue: event.target.value } : entry
-                      )),
-                    })}
-                  />
+                  {item.matchKey === 'tool' ? (
+                    /* 工具名单选等值匹配（后端 wire 是单值）：选项=工具目录全集（与白名单
+                       勾选同源），长工具名判例同权限串下拉——option title + 弹层宽度放开。 */
+                    <Select
+                      size="small"
+                      aria-label={`覆盖条件值 ${index + 1}`}
+                      value={item.matchValue || undefined}
+                      allowClear
+                      onChange={(value) => setDraft({
+                        ...draft,
+                        scopeOverrides: draft.scopeOverrides.map((entry, i) => (
+                          i === index ? { ...entry, matchValue: value ?? '' } : entry
+                        )),
+                      })}
+                      options={overrideToolOptions}
+                      placeholder={OVERRIDE_VALUE_PLACEHOLDERS.tool}
+                      popupMatchSelectWidth={false}
+                    />
+                  ) : item.matchKey === 'action' ? (
+                    /* 动作名自由输入（全集前端没有）：AutoComplete 只给已知动作并集做
+                       提示性候选，形态判例同 ToolbarFilters 的「加条件」框。 */
+                    <AutoComplete
+                      size="small"
+                      aria-label={`覆盖条件值 ${index + 1}`}
+                      value={item.matchValue}
+                      allowClear
+                      onChange={(value) => setDraft({
+                        ...draft,
+                        scopeOverrides: draft.scopeOverrides.map((entry, i) => (
+                          i === index ? { ...entry, matchValue: value } : entry
+                        )),
+                      })}
+                      options={overrideActionOptions}
+                      placeholder={OVERRIDE_VALUE_PLACEHOLDERS.action}
+                    />
+                  ) : (
+                    <Input
+                      size="small"
+                      aria-label={`覆盖条件值 ${index + 1}`}
+                      value={item.matchValue}
+                      placeholder={OVERRIDE_VALUE_PLACEHOLDERS[item.matchKey]}
+                      onChange={(event) => setDraft({
+                        ...draft,
+                        scopeOverrides: draft.scopeOverrides.map((entry, i) => (
+                          i === index ? { ...entry, matchValue: event.target.value } : entry
+                        )),
+                      })}
+                    />
+                  )}
                   <Input
                     size="small"
                     aria-label={`覆盖到期时间 ${index + 1}（可选）`}
@@ -5053,6 +5139,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     删除
                   </button>
                 </div>
+                {/* 每条一行的 match 摘要（列表态人读文本）：「工具=infra_connections」
+                    「动作=get」这类短名形态，键说明跟随当前选择（判例同口径四档的动态 note）。 */}
+                <p className="mcp-note mcp-note-tight">
+                  命中:{scopeOverrideMatchSummary(item.matchKey, item.matchValue)}
+                  ——{SCOPE_OVERRIDE_MATCH_KEYS.find((meta) => meta.key === item.matchKey)?.hint ?? ''}
+                </p>
+                {/* tool/action 空值行内提示：这两键空条目会被提交侧静默过滤（以为生效
+                    实际没有），与保存闸（draftMissing）同判据,在这里先说清楚。 */}
+                {(item.matchKey === 'tool' || item.matchKey === 'action') && !item.matchValue.trim() ? (
+                  <p className="mcp-field-error">
+                    按{SCOPE_OVERRIDE_MATCH_KEYS.find((meta) => meta.key === item.matchKey)?.shortLabel}的值未填,该条目不会生效——填写后才能保存
+                  </p>
+                ) : null}
                 {SCOPE_FIELD_GROUPS.map((group) => {
                   const picked = group.fields.filter((fieldItem) => item.fieldAllowlist.includes(fieldItem.field)).length;
                   return (

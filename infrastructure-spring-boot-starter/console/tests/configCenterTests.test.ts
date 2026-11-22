@@ -285,6 +285,33 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     // 去重：置顶的最近项不许在主列表重复出现
     assert.match(page, /paletteRecent\.some\(\s*\(item\) => item\.namespaceId === row\.namespaceId/, '最近项与主列表未去重');
   });
+
+  test('⌘K 结果区展开出口：超阈值给「展开全部 N 条/收起」，选择后自动收复（2026-11-22）', () => {
+    // 固定 maxHeight 320 只能滚动——索引命中 20 条 + 最近 8 条时尾部要有出口；
+    // 展开 ×3 防弹窗溢出；展开态是会话态（useState），选择（jumpToGroup/openConfig）
+    // 与关闭都收回复原，防下次打开残留满屏列表。
+    assert.match(page, /data-testid="cc-palette-expand"/, '缺 palette 展开开关锚');
+    assert.match(page, /maxHeight: paletteExpanded \? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED/, '展开/收起必须切换 maxHeight（960/320）');
+    assert.match(page, /展开全部 \$\{paletteRowCount\} 条/, '展开钮必须给真实行数 N（含最近使用段）');
+    assert.match(page, /paletteRowCount > PALETTE_EXPAND_THRESHOLD/, '开关必须超阈值才渲染（≤9 行时是噪点）');
+    assert.match(page, /setPaletteOpen\(false\);\s*setPaletteExpanded\(false\);\s*openConfig\(/, '选择配置项后展开态未收复');
+    assert.match(page, /setPaletteOpen\(false\);\s*setPaletteExpanded\(false\);\s*setPaletteQuery\(''\);/, 'jumpToGroup 后展开态未收复');
+  });
+
+  test('xns/⌘K 行信息分层：ns 名环境语义色 + 条数 tabular-nums（2026-11-22）', () => {
+    // xns 索引行与 ⌘K 结果行此前是「两段同一种灰」，与主列表行（等宽胶囊+徽标）分层
+    // 不对齐。轻量提升：ns 段套环境语义色（生产=琥珀+600，EnvTag production 同源 var；
+    // 刻意不加 EnvTag 徽标——20px Tag 会撑行高，这里只做字重/颜色微分层）。
+    assert.match(page, /import \{ isProductionEnvironment \} from '\.\.\/features\/connections\/connectionCapabilities';/, '环境判据必须与 EnvTag 同源（isProductionEnvironment）');
+    assert.match(page, /isProductionEnvironment\(environment\) \? \{ color: 'var\(--qh-warning\)', fontWeight: 600 \} : \{\}/, 'nsEnvTone 必须：生产=琥珀+600、非生产保持行内默认（不猜色）');
+    assert.match(page, /const nsEnvTone = useCallback/, 'nsEnvTone 必须是单一实现（palette 三处行 + xns 组头共用，不内联复制四份）');
+    // 应用点：xns 组头 ns 名 + palette 匹配行 ns 段
+    assert.match(page, /<span style=\{nsEnvTone\(nsGroup\.namespaceId\)\}>\{nsGroup\.namespaceId\}<\/span>/, 'xns 组头 ns 名没套环境语义色');
+    assert.match(page, /<span style=\{nsEnvTone\(row\.namespaceId\)\}><SoftBreakText text=\{row\.namespaceId\} \/><\/span>/, 'palette 匹配行 ns 段没套环境语义色');
+    // 条数走机器读数档（tabular-nums，与主列表 md5 chip 同语言）；行高密度不动（纯字重/字族/颜色）
+    assert.match(page, /fontVariantNumeric: 'tabular-nums' \}\}>\{row\.configCount\} 条/, 'xns/palette 行条数没走 tabular-nums');
+    assert.doesNotMatch(page, /nsEnvTone[^\n]*lineHeight/, '分层不得改行高（行高与密度不变是任务口径）');
+  });
 }
 
 // ── 分组下拉 + 主列表排序（2026-11-19） ─────────────────────────────

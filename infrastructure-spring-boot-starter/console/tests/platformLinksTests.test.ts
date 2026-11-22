@@ -253,6 +253,18 @@ test('readout band collapses and groups render in batches (2026-11-19 质量对�
   assert.match(page, /aria-expanded=\{!folded\}/);
 });
 
+test('group fold state persists via localStorage (2026-11-22 布局残余清零)', () => {
+  // 折叠态此前是会话态 useState——刷新即回全展开，「收起长组」的偏好每次重按。
+  // 键与读数带/列宽同一 infra.platform-links.* 命名域（prefsAllowlist 已登记）；
+  // 默认空集=全展开（不破坏现有直达习惯）；组名是稳定标识，跨筛选仍有效。
+  assert.match(page, /'infra\.platform-links\.foldedGroups\.v1'/);
+  // 懒初始化解析：JSON 数组 → Set（非字符串条目剔除；解析失败/隐私模式静默回空集）
+  assert.match(page, /JSON\.parse\(window\.localStorage\.getItem\(FOLDED_GROUPS_KEY\) \|\| 'null'\)/);
+  assert.match(page, /parsed\.filter\(\(name\): name is string => typeof name === 'string'\)/);
+  // 变更写回：toggleGroupFold 的 Set 增删经 effect 落盘（数组载荷）
+  assert.match(page, /localStorage\.setItem\(FOLDED_GROUPS_KEY, JSON\.stringify\(\[\.\.\.foldedGroups\]\)\)/);
+});
+
 test('session expiry follows the D1 invariant: guards plus guidance instead of doomed retry', () => {
   assert.match(page, /sessionExpired/);
   // 会话失效时「重试」必败（token 已清），加载失败态换门户引导文案，动作入口前置拦截

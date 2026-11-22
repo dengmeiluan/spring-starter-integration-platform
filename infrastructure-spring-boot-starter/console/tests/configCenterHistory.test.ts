@@ -62,6 +62,110 @@ test('契约④：面板正常渲染态——时间/短 md5/显示更多/失败�
   assert.match(panel, /onClick=\{retry\}/, '失败态必须带重试入口');
 });
 
+/*
+ * ── 契约⑧（C5 色调分层）：md5 短码 = 机器读法胶囊、时间/操作人 = 背景信息 ──────
+ * 对照主列表行（format 胶囊 / md5 chip 的 .infra-code-chip 跨页原语）：历史条目里
+ * md5 是「版本指纹」这一辨识主体，套 chip；时间与操作人降 secondary——行的重点
+ * 从「一排同灰文本」变成「版本指纹突出、背景信息退后」。
+ */
+test('契约⑧：md5 短码套 infra-code-chip 胶囊、时间戳降 secondary（色调分层）', () => {
+  assert.match(
+    panel,
+    /className="infra-code-chip" title=\{`内容 md5 \$\{entry\.md5\}`\}/,
+    'md5 短码必须套跨页原语 chip（主列表行同款「机器读法」语言，零新 CSS），title 悬停给全串',
+  );
+  assert.match(
+    panel,
+    /<Typography\.Text type="secondary" style=\{\{ fontFamily: 'var\(--qh-mono\)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' \}\}>/,
+    '时间戳必须降 secondary（背景信息）且保持 --qh-mono 等宽（竖读对齐不回退）',
+  );
+});
+
+/*
+ * ── 契约⑨：一键回滚 API（2026-11-22，后端 POST /config-center/rollback 同波）──
+ * 回滚从「拉 history-content → 编辑器草稿 → publish」三跳改为单端点：历史原文在
+ * 服务端内部直达数据面，不经手浏览器往返。rollbackConfig 的函数名/参数名/签名是
+ * 页面侧（工蚁5）的消费契约，逐字钉死。
+ */
+test('契约⑨：rollbackConfig 钉在 POST /rollback 上，五入参逐字段映射 + 抑制全局报错', () => {
+  assert.match(api, /`\$\{BASE\}\/rollback`/, '回滚端点必须复用 BASE 拼 /rollback（独立前缀会脱离权限点）');
+  const start = api.indexOf('export async function rollbackConfig');
+  assert.ok(start >= 0, 'rollbackConfig 未导出（消费契约钉死的函数名）');
+  const end = api.indexOf('\nexport ', start + 10);
+  const rollbackFn = api.slice(start, end < 0 ? undefined : end);
+  assert.match(
+    rollbackFn,
+    /rollbackConfig\(request: \{\s*namespaceId: string;\s*group: string;\s*dataId: string;\s*nid: string;\s*expectedMd5: string;\s*\}\): Promise<\{ md5: string \}>/,
+    '签名必须逐字一致：参数名 request，五字段类型与返回 {md5: string} 钉死（页面侧按此接线）',
+  );
+  for (const param of ['namespaceId', 'group', 'dataId', 'nid', 'expectedMd5']) {
+    assert.ok(rollbackFn.includes(`request.${param}`), `rollbackConfig 必须逐字段映射 ${param}`);
+  }
+  assert.match(rollbackFn, /Number\(request\.nid\)/, 'nid 契约是 string（HistoryEntry 同源），发 wire 前转 number');
+  assert.match(rollbackFn, /suppressGlobalError: true/, '409/403 是业务语义态，必须 suppressGlobalError（调用方内嵌呈现，不与全局 toast 双报）');
+  assert.match(rollbackFn, /data\?\.md5 \?\? ''/, 'md5 缺省容忍（服务端没回不编造），调用方按「未知」降级');
+});
+
+/** 契约⑨辅助：回滚的错误判定双通道（与 isDeleteConflict 同款形态）。 */
+test('契约⑨：回滚冲突/生产拒判定函数只认 domainCode 区分语义', () => {
+  assert.match(api, /domainCode === 'ROLLBACK_CONFLICT'/, 'isRollbackConflict 兜底判据必须是 ROLLBACK_CONFLICT 信封码');
+  assert.match(api, /domainCode === 'PRODUCTION_ROLLBACK_FORBIDDEN'/, 'isProductionRollbackForbidden 只认 domainCode（403 双语义不并档）');
+});
+
+/*
+ * 契约⑨-接线（2026-11-22 一键回滚页面侧）：查看抽屉「回滚到此版」直调 POST /rollback，
+ * 旧「拉 history-content → seedDraft 编辑器 → publish」三跳删除。锁四件事：
+ * 直调单端点（不经手历史原文）、expectedMd5 取查看路径留存的当前 ETag（必填契约，
+ * 缺失时如实降级不盲发）、失败四分类走既有 notify 横幅（删除链同语言）、
+ * 成功后刷新当前内容+ETag 与列表 md5 链。
+ */
+test('契约⑨-接线：页面直调 rollbackConfig 单端点，三跳路径（seedDraft/编辑器）不再出现在回滚链', () => {
+  const page = read('../src/pages/ConfigCenterPage.tsx');
+  const at = page.indexOf('const rollbackToHistory = useCallback');
+  assert.ok(at > 0, '缺页面级 rollbackToHistory');
+  const slice = page.slice(at, at + 2600);
+  assert.match(slice, /await rollbackConfig\(\{/, '回滚必须直调 rollbackConfig（单端点）');
+  assert.match(slice, /nid: history\.nid,/, '目标历史版必须取 history.nid');
+  assert.match(slice, /expectedMd5: currentMd5,/, '乐观锁基准必须是当前内容 md5');
+  assert.match(slice, /const currentMd5 = contentEtag \?\? pendingEntry\.md5 \?\? null;/, '基准来源必须是查看路径 ETag（列表 md5 兜底）');
+  assert.match(slice, /无法安全回滚——刷新重开此配置后重试/, '基准缺失必须如实降级（契约必填，不盲发覆盖写）');
+  assert.doesNotMatch(slice, /setEditTarget\(/, '回滚链不得再开编辑抽屉（三跳已删）');
+  assert.doesNotMatch(slice, /seedDraft/, '回滚链不得再走 seedDraft 草稿路径');
+  // 成功后刷新当前内容+ETag（下一轮乐观锁基准）与列表 md5 链（浏览坐标同 ns 才有意义）
+  assert.match(slice, /openConfig\(pendingEntry, content\.namespaceId\);/, '成功后必须刷新当前内容+ETag');
+  assert.match(slice, /loadEntries\(activeNamespaceId, activeGroup, keyword\);/, '成功后必须刷新列表 md5 链');
+  // 失败分类：409 刷新出口 + 生产/public/历史不可用三态语义横幅（notify 单源）
+  assert.match(slice, /isRollbackConflict\(error\)/, '页面必须消费 409 判别');
+  assert.match(slice, /内容已被他人变更，请刷新后重试（回滚未执行）/, '409 文案必须是「刷新后重试」（契约口径）');
+  assert.match(slice, /isProductionRollbackForbidden\(error\)/, '页面必须消费生产拒判别');
+  assert.match(slice, /isHistoryNotAvailable\(error\)/, '页面必须消费历史不可用判别（与历史面板同语义）');
+  // 查看路径留存 ETag（读路径此前解包丢弃——回滚乐观锁的数据源）
+  assert.match(page, /setContentEtag\(result\.etag \?\? null\);/, 'openConfig 必须留存当前内容 ETag');
+});
+
+test('契约⑨-接线：抽屉回滚不再拉 history-content（原文不经手浏览器），loading 覆盖全程', () => {
+  const at = drawer.indexOf('const rollbackToHistory = React.useCallback');
+  assert.ok(at > 0, '缺抽屉级 rollbackToHistory');
+  const slice = drawer.slice(at, at + 700);
+  assert.doesNotMatch(slice, /getConfigHistoryContent/, '回滚链不得拉历史原文（服务端内部直达，浏览器往返纯浪费）');
+  assert.match(slice, /await onRollbackDraft\(entry\);/, '抽屉必须 await 页面回调（loading 覆盖请求全程）');
+  assert.match(drawer, /onRollbackDraft\?: \(history: ConfigHistoryEntry\) => void \| Promise<void>;/, '回调签名必须只带 history（单端点坐标+nid 足够）');
+});
+
+/*
+ * ── 契约⑩：auditOpType 扩 ROLLBACK（2026-11-22 回滚入审计的读取面兼容）──
+ * 后端 op_type 列与读取面全透传（无枚举拒绝链），安全扩第三值；旧行/未知值兜底
+ * PUBLISH 不变。类型同步放宽，消费方（发布流水抽屉）补 ROLLBACK 档时无需再动 api。
+ */
+test('契约⑩：auditOpType 三值归一——ROLLBACK 显式识别、旧行兜底 PUBLISH 不变', () => {
+  assert.match(api, /'PUBLISH' \| 'DELETE' \| 'ROLLBACK'/, 'auditOpType 返回类型必须含 ROLLBACK');
+  assert.match(
+    api,
+    /normalized === 'DELETE' \? 'DELETE' : normalized === 'ROLLBACK' \? 'ROLLBACK' : 'PUBLISH'/,
+    '归一顺序：DELETE/ROLLBACK 显式识别，其余（缺省/null/未知值/旧行）兜底 PUBLISH',
+  );
+});
+
 test('契约⑤：抽屉历史入口常驻（不与可选能力挂钩）+ 历史版标注 + 返回当前版', () => {
   // 按钮不在 onCompare/onNavigateAdjacent 等可选 prop 的条件块里——常驻（能力探测透明）
   assert.match(drawer, /'收起历史' : '历史'/, '历史按钮必须是常驻 toggle（开=收起历史）');

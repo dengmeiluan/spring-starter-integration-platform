@@ -86,3 +86,32 @@ test('产品列走 productFamilyTone 分类档（2026-11-19 刀1），HitSegment
     '产品列 HitSegments 命中高亮丢失——查找态反馈闭环断裂',
   );
 });
+
+test('机器值等宽档：instance/namespace/dataId 列走 connection-cell-machine（2026-11-22）', () => {
+  // 判据是 components/ResourceDetailPanels.tsx machineValueKeyOf 在 connections 域的
+  // 同构实现——本地纯函数 + 注释回链，**不跨 features import**（resource-locator 域
+  // 不被连接表反向耦合）。title 全文（R159-C4）保持：等宽档只加字体类，不动 title。
+  assert.match(renderers, /function machineValueKeyOf\(key: string\): boolean/);
+  assert.match(renderers, /const MACHINE_VALUE_KEY_PATTERN = \/endpoint\|uri\|url\|host\|addr\(ess\)\?/);
+  assert.doesNotMatch(renderers, /import[^\n]*ResourceDetailPanels/, '判据不得跨 features import 原函数');
+  // 四格接线：实例名 / endpoint 摘要 / namespace 主+副 / Data ID
+  for (const keyAnchor of ['instanceName', 'nacosServerAddress', 'namespaceId', 'dataId']) {
+    assert.match(
+      renderers,
+      new RegExp(`machineValueKeyOf\\('${keyAnchor}'\\)`),
+      `${keyAnchor} 判据接线缺失——机器值列丢等宽档`,
+    );
+  }
+  assert.match(
+    renderers,
+    /'connection-cell-text connection-cell-machine'/,
+    '命中态必须叠加 connection-cell-machine 类（未命中回 connection-cell-text）',
+  );
+  // CSS 本体：等宽 + tabular-nums（.connection-name-primary 同款 --infra-font-mono 先例）
+  const css = readFileSync(new URL('../src/styles/connections.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.connection-cell-machine \{\s*font-family: var\(--infra-font-mono\);\s*font-variant-numeric: tabular-nums;\s*\}/,
+    'connections.css 缺 .connection-cell-machine 类',
+  );
+});

@@ -286,7 +286,10 @@ export default function ConsoleApp() {
                 className="infra-slim-alert"
                 type="warning"
                 showIcon
-                title="操作权限加载失败，操作按钮已隐藏"
+                /* 2026-11-22：infra-slim-alert 的标题是纯 CSS 截断（polish.css nowrap+
+                   ellipsis、无原生提示）——主文本包 span 挂原生 title，被截断后悬停可看
+                   全文（R159-P1 组名 title 同款「纯 CSS 截断点配对 title」纪律）。 */
+                title={<span title="操作权限加载失败，操作按钮已隐藏">操作权限加载失败，操作按钮已隐藏</span>}
                 action={(
                   <Button size="small" onClick={() => setPermissionReload((n) => n + 1)}>
                     重试

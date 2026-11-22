@@ -1,6 +1,15 @@
 import type { InfrastructureConnectionQuery, InfrastructureSavedViewVO } from '../../api/infrastructure';
 import { CONNECTION_URL_FIELDS } from '../../pages/crossModuleNav.ts';
 
+// SavedViewItem / savedViewItems / normalizeSavedViewName 已提出到域无关共享文件
+// （features/savedViews/savedViewNaming.ts——资源定位页 SavedView 扩域共用），
+// 此处 re-export 维持既有 import 路径与测试锚点不变。
+export {
+  normalizeSavedViewName,
+  savedViewItems,
+  type SavedViewItem,
+} from '../savedViews/savedViewNaming.ts';
+
 /**
  * Plan2-C4：常用视图的视图模型——保存/应用/删除的纯逻辑。
  *
@@ -11,17 +20,6 @@ import { CONNECTION_URL_FIELDS } from '../../pages/crossModuleNav.ts';
 
 /** urlFragment 白名单键 = 15 个复数下推字段（与后端 codec DIMENSIONS 同集）。 */
 const SAVED_VIEW_FIELDS = CONNECTION_URL_FIELDS.map(({ field }) => field);
-
-export interface SavedViewItem {
-  id: number;
-  name: string;
-}
-
-export function savedViewItems(views: readonly InfrastructureSavedViewVO[] | null | undefined): SavedViewItem[] {
-  return (views || [])
-    .filter((view) => view && typeof view.id === 'number' && !!(view.name || '').trim())
-    .map((view) => ({ id: view.id, name: (view.name || '').trim() }));
-}
 
 /** 视图 → 筛选 query（urlFragment 反解；未知键丢弃；无片段 = 空筛选）。 */
 export function queryFromSavedView(view: Pick<InfrastructureSavedViewVO, 'urlFragment'>): InfrastructureConnectionQuery {
@@ -45,13 +43,4 @@ export function queryFromSavedView(view: Pick<InfrastructureSavedViewVO, 'urlFra
     query.keyword = keyword;
   }
   return query;
-}
-
-/** 保存的输入守卫：空名/超长名在后端是 400，前端先挡一遍避免无效请求。 */
-export function normalizeSavedViewName(name: string): string | null {
-  const trimmed = (name || '').trim();
-  if (!trimmed || trimmed.length > 128) {
-    return null;
-  }
-  return trimmed;
 }

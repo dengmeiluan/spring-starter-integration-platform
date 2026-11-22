@@ -320,6 +320,27 @@ test('R187 板块打通：孤儿行→Sources 出口走 buildSourcesUrl 双轨�
   assert.match(drawersTsx, /onPickCell\?: \(instanceName: string, resourceType: string\) => void/);
 });
 
+test('2026-11-22 布局残余清零：三处固定高列表「展开全部/收起」+ 各自偏好键记忆', () => {
+  // 矩阵 460 / 同源组 380 / 孤儿 300 此前纯内滚，长清单只能小窗滚——展开后
+  // maxHeight 解除（undefined 分支）、列表随抽屉整体滚动，收起回原值。
+  // 键沿 infra.locator.*.v1 命名风格三处各自独立（矩阵与两张审计清单诉求互不相关）。
+  assert.match(drawersTsx, /useListExpandedPreference\('infra\.locator\.matrixExpanded\.v1'\)/);
+  assert.match(drawersTsx, /useListExpandedPreference\('infra\.locator\.auditGroupsExpanded\.v1'\)/);
+  assert.match(drawersTsx, /useListExpandedPreference\('infra\.locator\.auditOrphansExpanded\.v1'\)/);
+  // 展开解除上限 / 收起回原值（460/380/300 字面量钉死，不许顺手改档）
+  assert.match(drawersTsx, /maxHeight: matrixExpanded \? undefined : 460/);
+  assert.match(drawersTsx, /maxHeight: groupsExpanded \? undefined : 380/);
+  assert.match(drawersTsx, /maxHeight: orphansExpanded \? undefined : 300/);
+  // 切换钮：aria-expanded + 展开全部/收起文案（SourcesPage 收起钮同款形态）
+  assert.match(drawersTsx, /aria-expanded=\{matrixExpanded\}/);
+  assert.match(drawersTsx, /aria-expanded=\{groupsExpanded\}/);
+  assert.match(drawersTsx, /aria-expanded=\{orphansExpanded\}/);
+  assert.match(drawersTsx, /\{orphansExpanded \? '收起' : '展开全部'\}/);
+  // 偏好读写：'1'/'0' 载荷（useChromeCollapse 同款）+ 读写容错
+  assert.match(drawersTsx, /localStorage\.getItem\(storageKey\) === '1'/);
+  assert.match(drawersTsx, /localStorage\.setItem\(storageKey, next \? '1' : '0'\)/);
+});
+
 test('契约⑥：表结构表格视图接 panelCellTone 分层——主键 strong 对齐预览 infra-tag-key 语言', () => {
   // 主键集合与预览同源推导（索引 primary 成员）
   assert.match(locatorPage, /const structurePrimaryKeyNames = new Set<string>\(\);/);

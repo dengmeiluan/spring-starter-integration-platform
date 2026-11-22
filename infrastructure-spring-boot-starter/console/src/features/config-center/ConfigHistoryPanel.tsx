@@ -21,7 +21,8 @@ import { formatHistoryTimestamp, historyActorText, shortMd5 } from './history';
  * 历史条目是「翻最近几次改动」，往下加载比跳页更贴近动线。
  *
  * <h3>零新 CSS</h3> 条目用原生 button + 内联样式（复用 --qh-* 令牌），
- * 样式预算零压力；列表滚动复用外层 <pre> 的 max-height。
+ * 样式预算零压力；md5 短码复用跨页原语 .infra-code-chip（既有 CSS，非新增）；
+ * 列表滚动复用外层 <pre> 的 max-height。
  */
 const HISTORY_PAGE_SIZE = 10;
 
@@ -179,8 +180,13 @@ export default function ConfigHistoryPanel({
                 opacity: isActive ? 1 : 0.85,
               }}
             >
-              {/* 波9 B4：时间戳是机器读数——与同行 md5 同走 --qh-mono 等宽（竖读对齐） */}
-              <Typography.Text style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+              {/*
+               * 波9 B4 + C5 色调分层：时间戳是机器读数——与同行 md5 同走 --qh-mono 等宽
+               * （竖读对齐），颜色降 secondary（时间/操作人是背景信息，md5 版本指纹才是
+               * 行的辨识主体）；md5 短码套 .infra-code-chip 跨页原语（主列表行同款：
+               * 等宽 + bg-code 底的「机器读法」语言），title 悬停给全串。
+               */}
+              <Typography.Text type="secondary" style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                 {isActive ? '◆ ' : ''}{formatHistoryTimestamp(entry.lastModifiedAt)}
               </Typography.Text>
               {actor ? (
@@ -192,12 +198,7 @@ export default function ConfigHistoryPanel({
                   {actor}
                 </Typography.Text>
               ) : null}
-              <Typography.Text
-                type="secondary"
-                style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums' }}
-              >
-                {shortMd5(entry.md5)}
-              </Typography.Text>
+              <span className="infra-code-chip" title={`内容 md5 ${entry.md5}`}>{shortMd5(entry.md5)}</span>
             </button>
             {onRollback && canRollback ? (
               <button

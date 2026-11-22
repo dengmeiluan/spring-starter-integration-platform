@@ -24,6 +24,7 @@ import {
 } from './configPublishFlow';
 import { formatConfigContent, isFormatSupported } from './configFormat';
 import { validateConfigContent, type ContentIssueLevel } from './contentValidator';
+import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
 import { InlineSearch } from '../../components/InlineSearch';
 import { notify } from '../../components/NoticeHost';
 
@@ -99,6 +100,16 @@ const BASE_MD5_CREATE = 'CREATE';
  */
 const EDIT_WRAP_PREF_KEY = 'infra.config.editWrap.v1';
 
+/*
+ * 2026-11-22 固定 maxHeight 补「展开」出口：对比预览 diff-body maxHeight 320（≈15 行）
+ * 此前只能内滚——发版核对长配置时一屏看不了几处差异。收起 320 / 展开 960（×3，抽屉
+ * 场景防溢出）。**偏好持久化**（与折行开关同款 '1'/'0' 载荷，键已登记 prefsKeys）：
+ * 抽屉是反复进出的工作台（对照弹窗的会话态——Modal 即开即走，抽屉偏好跨会话成立）。
+ */
+const EDIT_DIFF_EXPANDED_PREF_KEY = 'infra.config.editDiffExpanded.v1';
+const EDIT_DIFF_MAX_COLLAPSED = 320;
+const EDIT_DIFF_MAX_EXPANDED = 960;
+
 export default function ConfigEditDrawer({
   open,
   onClose,
@@ -145,6 +156,63 @@ export default function ConfigEditDrawer({
    * prefsKeys），对照查看器 wrapLines 开关同款偏好语言。
    */
   const [wrapDraft, setWrapDraft] = useState(() => localStorage.getItem(EDIT_WRAP_PREF_KEY) === '1');
+  /** 对比预览展开态（2026-11-22，见 EDIT_DIFF_EXPANDED_PREF_KEY 注释；惰性读一次）。 */
+  const [diffExpanded, setDiffExpanded] = useState(() => localStorage.getItem(EDIT_DIFF_EXPANDED_PREF_KEY) === '1');
+  const toggleDiffExpanded = useCallback(() => {
+    setDiffExpanded((current) => {
+      localStorage.setItem(EDIT_DIFF_EXPANDED_PREF_KEY, !current ? '1' : '0');
+      return !current;
+    });
+  }, []);
+  /*
+   * 2026-11-22 diff 左右列宽拖拽：本抽屉的对比预览与 ConfigDiffDrawer 是同构视图
+   * （同一 config-center-diff-row 四段），手柄/键盘/双击行为与那边逐字同款；
+   * 偏好共用一键（infra.config.diffSplit.v1，见 diffSplit.ts 头注释）。
+   */
+  const [splitPct, setSplitPct] = useState(readDiffSplitPref);
+  const diffBoxRef = useRef<HTMLDivElement | null>(null);
+  const applySplitFromX = (clientX: number, rect: DOMRect) => {
+    const contentWidth = rect.width - 88;
+    if (contentWidth <= 0) {
+      return;
+    }
+    setSplitPct(clampDiffSplit(((clientX - rect.left - 44) / contentWidth) * 100));
+  };
+  const startSplitResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const box = diffBoxRef.current;
+    if (!box) {
+      return;
+    }
+    event.preventDefault();
+    const rect = box.getBoundingClientRect();
+    let latest = splitPct;
+    const onMove = (move: PointerEvent) => {
+      applySplitFromX(move.clientX, rect);
+      latest = clampDiffSplit(((move.clientX - rect.left - 44) / (rect.width - 88)) * 100);
+    };
+    const onUp = () => {
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      persistDiffSplit(latest);
+    };
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  };
+  const resetSplit = () => {
+    setSplitPct(DIFF_SPLIT_DEFAULT);
+    persistDiffSplit(DIFF_SPLIT_DEFAULT);
+  };
+  const nudgeSplit = (deltaPct: number) => {
+    setSplitPct((prev) => {
+      const next = clampDiffSplit(prev + deltaPct);
+      persistDiffSplit(next);
+      return next;
+    });
+  };
   /** 防串台 epoch（ConfigDiffDrawer ignoreEpochRef 同范式）：换目标/重取时作废在途回包。 */
   const fetchEpochRef = useRef(0);
 
@@ -628,12 +696,50 @@ export default function ConfigEditDrawer({
           ) : null}
 
           {diffOpen ? (
-            <div className="config-center-diff" data-testid="cc-edit-diff" style={{ marginBottom: 12 }}>
+            <div
+              className="config-center-diff"
+              data-testid="cc-edit-diff"
+              style={{ marginBottom: 12, '--cc-diff-left': `${splitPct}fr`, '--cc-diff-right': `${100 - splitPct}fr` } as React.CSSProperties}
+              ref={diffBoxRef}
+            >
+              {/* 左右列宽拖拽手柄（2026-11-22）：与 ConfigDiffDrawer 同构同键，见上方 splitPct 注释 */}
+              <div
+                className="cc-diff-split-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="拖拽调整对比左右列宽，双击恢复各半"
+                title="拖拽调整左右列宽；双击恢复 50/50；方向键微调"
+                tabIndex={0}
+                aria-valuemin={DIFF_SPLIT_MIN}
+                aria-valuemax={DIFF_SPLIT_MAX}
+                aria-valuenow={splitPct}
+                style={{ left: `calc(44px + (100% - 88px) * ${splitPct / 100} - 4px)` }}
+                data-testid="cc-diff-split-handle"
+                onPointerDown={startSplitResize}
+                onDoubleClick={resetSplit}
+                onKeyDown={(event) => {
+                  const step = event.shiftKey ? 16 : 4;
+                  if (event.key === 'ArrowLeft') {
+                    event.preventDefault();
+                    nudgeSplit(-step);
+                  } else if (event.key === 'ArrowRight') {
+                    event.preventDefault();
+                    nudgeSplit(step);
+                  } else if (event.key === 'Home') {
+                    event.preventDefault();
+                    resetSplit();
+                  }
+                }}
+              />
               <div className="config-center-diff-head">
                 <span>{createMode ? '远端（空 · 新建）' : `远端快照 · ${target?.namespaceId}`}</span>
                 <span>草稿</span>
               </div>
-              <div className="config-center-diff-body" style={{ maxHeight: 320 }}>
+              <div
+                className="config-center-diff-body"
+                style={{ maxHeight: diffExpanded ? EDIT_DIFF_MAX_EXPANDED : EDIT_DIFF_MAX_COLLAPSED }}
+                data-testid="cc-edit-diff-body"
+              >
                 {diffSummary.identical ? (
                   <div className="config-center-diff-row is-equal">
                     <span className="config-center-diff-num" />
@@ -653,6 +759,19 @@ export default function ConfigEditDrawer({
                   </div>
                 ))}
               </div>
+              {/* 展开/收起出口（2026-11-22）：形态对照 ConfigContentDrawer 校验面板同款尾钮 */}
+              {!diffSummary.identical ? (
+                <button
+                  type="button"
+                  data-testid="cc-edit-diff-expand"
+                  aria-pressed={diffExpanded}
+                  onClick={toggleDiffExpanded}
+                  title={diffExpanded ? '收起对比预览，回到首屏高度' : '展开对比预览（约三倍高，抽屉内滚动）'}
+                  style={{ display: 'block', width: '100%', padding: '4px 10px', background: 'transparent', border: 0, borderTop: '1px solid var(--qh-border-secondary)', cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+                >
+                  {diffExpanded ? '收起对比 ‹' : '展开对比（差异多时拉高看） ›'}
+                </button>
+              ) : null}
             </div>
           ) : null}
 

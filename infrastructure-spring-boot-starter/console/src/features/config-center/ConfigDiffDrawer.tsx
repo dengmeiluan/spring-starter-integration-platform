@@ -6,6 +6,7 @@ import request from '../../api/request';
 import type { ConfigDiff } from '../../api/configCenter';
 import { diffLinesForView } from './diffView';
 import { classifyConfigLine, configValueKind } from './configLineTokenize';
+import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
 
 /**
  * 跨环境配置对比抽屉。
@@ -153,6 +154,90 @@ export default function ConfigDiffDrawer({
   // 与配置原文抽屉/连接抽屉/资源抽屉同款：左缘拖拽调宽 + 双击恢复（偏好按 key 记忆）。
   const { drawerWidth, startDrawerResize, resetDrawerWidth } =
     useResizableDrawer('infra.config.diffDrawer.width.v1');
+
+  /*
+   * 2026-11-22 diff 左右列宽拖拽：行内四段（左行号/左格/右行号/右格）等宽，长键名行
+   * 只能拖抽屉整体——补「左右分割手柄」调左右内容格比例（行号槽 44px 固定不动）。
+   * 偏好与 ConfigEditDrawer 的同构 diff 视图共用一键（见 diffSplit.ts 头注释）；
+   * 键盘 ←→ ±4% / Shift ±16%（rail 手柄同 ARIA separator 模式），双击复位 50/50。
+   */
+  const [splitPct, setSplitPct] = useState(readDiffSplitPref);
+  const diffBoxRef = useRef<HTMLDivElement | null>(null);
+  const applySplitFromX = (clientX: number, rect: DOMRect) => {
+    // 内容区 = 容器宽 − 两个 44px 行号槽；ratio 即左格占比（20–80 钳制）
+    const contentWidth = rect.width - 88;
+    if (contentWidth <= 0) {
+      return;
+    }
+    setSplitPct(clampDiffSplit(((clientX - rect.left - 44) / contentWidth) * 100));
+  };
+  const startSplitResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const box = diffBoxRef.current;
+    if (!box) {
+      return;
+    }
+    event.preventDefault();
+    const rect = box.getBoundingClientRect();
+    let latest = splitPct;
+    const onMove = (move: PointerEvent) => {
+      applySplitFromX(move.clientX, rect);
+      latest = clampDiffSplit(((move.clientX - rect.left - 44) / (rect.width - 88)) * 100);
+    };
+    const onUp = () => {
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      // 松手才落盘（拖拽中只 setState，useResizableDrawer 同纪律）
+      persistDiffSplit(latest);
+    };
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  };
+  const resetSplit = () => {
+    setSplitPct(DIFF_SPLIT_DEFAULT);
+    persistDiffSplit(DIFF_SPLIT_DEFAULT);
+  };
+  const nudgeSplit = (deltaPct: number) => {
+    setSplitPct((prev) => {
+      const next = clampDiffSplit(prev + deltaPct);
+      persistDiffSplit(next);
+      return next;
+    });
+  };
+  /** 分割手柄 JSX：两抽屉同构视图共用同一形态（ConfigEditDrawer 同款逐字）。 */
+  const splitHandle = (
+    <div
+      className="cc-diff-split-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="拖拽调整对比左右列宽，双击恢复各半"
+      title="拖拽调整左右列宽；双击恢复 50/50；方向键微调"
+      tabIndex={0}
+      aria-valuemin={DIFF_SPLIT_MIN}
+      aria-valuemax={DIFF_SPLIT_MAX}
+      aria-valuenow={splitPct}
+      style={{ left: `calc(44px + (100% - 88px) * ${splitPct / 100} - 4px)` }}
+      data-testid="cc-diff-split-handle"
+      onPointerDown={startSplitResize}
+      onDoubleClick={resetSplit}
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 16 : 4;
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          nudgeSplit(-step);
+        } else if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          nudgeSplit(step);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          resetSplit();
+        }
+      }}
+    />
+  );
 
   return (
     <Drawer
@@ -346,7 +431,12 @@ export default function ConfigDiffDrawer({
       ) : null}
 
       {!viewLoading && !failed && effectiveDiff && effectiveDiff.paired && !effectiveDiff.identical ? (
-        <div className="config-center-diff">
+        <div
+          className="config-center-diff"
+          ref={diffBoxRef}
+          style={{ '--cc-diff-left': `${splitPct}fr`, '--cc-diff-right': `${100 - splitPct}fr` } as React.CSSProperties}
+        >
+          {splitHandle}
           <div className="config-center-diff-head">
             <span>{effectiveDiff.leftEnvironment || effectiveDiff.leftNamespaceId} · {effectiveDiff.leftGroup}</span>
             <Button

@@ -1203,11 +1203,15 @@ public class McpKeyService {
     }
 
     /**
-     * 覆盖条目严格校验（2026-11-21 波8）：null = 不启用（落 null）；每条必须是
-     * {@code match:{productType|environment|connectionId 至少其一}} 的对象——
-     * 三键全缺的条目是「永真覆盖」（命中一切行），静默落库等于给全部连接偷偷收窄，
-     * 当场 400。条目 fieldAllowlist 走基线同一套拒绝链（未知字段 400、
-     * <b>密码类 400——红线：密码任何口径/覆盖都不可见</b>）；match 出现三键之外的
+     * 覆盖条目严格校验（2026-11-21 波8；2026-11-22 match 增 tool/action 键）：
+     * null = 不启用（落 null）；每条必须是
+     * {@code match:{productType|environment|connectionId|tool|action 至少其一}} 的对象——
+     * 五键全缺的条目是「永真覆盖」（命中一切行），静默落库等于给全部连接偷偷收窄，
+     * 当场 400。tool/action 是调用上下文键（值如 {@code infra_connections} / {@code get}，
+     * 只校验非空白字符串，不校验是否真实存在的工具——工具表是调用方语义），
+     * 运行期只在 {@code McpCredentialPolicy#applyTo(row, tool, action)} 传入等值上下文时
+     * 命中。条目 fieldAllowlist 走基线同一套拒绝链（未知字段 400、
+     * <b>密码类 400——红线：密码任何口径/覆盖都不可见</b>）；match 出现五键之外的
      * 未知键（如 tenant）当场 400、不静默忽略（与 fieldAllowlist 同一纪律，
      * 2026-11-21 R168）；expiresAt 给了就必须是
      * ISO-8601（Instant.parse 词汇），拼错 400（打错时间戳的「临时口径」会永不过期
@@ -1232,15 +1236,17 @@ public class McpKeyService {
             if (matchIn != null) {
                 for (String key : matchIn.keySet()) {
                     if (!"productType".equals(key) && !"environment".equals(key)
-                            && !"connectionId".equals(key)) {
+                            && !"connectionId".equals(key) && !"tool".equals(key)
+                            && !"action".equals(key)) {
                         throw McpKeyException.invalidRequest("scopeOverrides.match 含未知键 \""
                                 + key + "\"：合法键只有 productType / environment / connectionId"
+                                + " / tool / action"
                                 + "（未知键不静默忽略——与 fieldAllowlist 同一拒绝纪律）");
                     }
                 }
             }
             Map<String, String> match = new LinkedHashMap<String, String>();
-            for (String key : new String[] {"productType", "environment", "connectionId"}) {
+            for (String key : new String[] {"productType", "environment", "connectionId", "tool", "action"}) {
                 String value = matchIn == null ? null : matchIn.get(key);
                 if (value != null && value.trim().isEmpty()) {
                     throw McpKeyException.invalidRequest("scopeOverrides.match." + key
@@ -1252,7 +1258,8 @@ public class McpKeyService {
             }
             if (match.isEmpty()) {
                 throw McpKeyException.invalidRequest("scopeOverrides 条目缺 match：至少给 "
-                        + "productType / environment / connectionId 之一（三键全缺 = 永真覆盖，"
+                        + "productType / environment / connectionId / tool / action 之一"
+                        + "（五键全缺 = 永真覆盖，"
                         + "等于给全部连接偷偷收窄，必须显式圈定命中范围）");
             }
             Object rawAllowlist = entry.get("fieldAllowlist");

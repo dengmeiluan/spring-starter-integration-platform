@@ -861,8 +861,12 @@ public final class McpToolingTests {
             assertEquals("mysql-qa.internal:3306", row.getEndpointSummary(),
                     "endpoint-account 档保留连接串摘要");
             assertEquals("app_rw", row.getPrincipalSummary(), "endpoint-account 档保留账号摘要");
-            assertTrue(row.getDetailFields().isEmpty(),
-                    "endpoint-account 档 detailFields 必须置空——单查不得绕过 credentialScope（本批最重要断言）");
+            assertEquals(2, row.getDetailFields().size(),
+                    "endpoint-account 档按档允许族保留明细（波11 档内明细语义）——单查不得绕过 credentialScope 的实质=档外/密码字段不可见");
+            assertEquals("mysql-qa.internal:3306", row.getDetailFields().get("endpoint"),
+                    "坐标族明细可见（连接串）");
+            assertEquals("app_rw", row.getDetailFields().get("username"),
+                    "账号族明细可见");
             assertTrue(row.getAllowedRevealFields().isEmpty(), "揭示位清空（受限 key 不得揭示）");
             assertTrue(row.getAllowedCopyFormats().isEmpty(), "复制位清空");
             assertEquals("orders-db", row.getDisplayName(), "目录元信息任何档都不动");
@@ -2449,6 +2453,213 @@ public final class McpToolingTests {
                     "报错要带窗口上限，实际=" + ex.getMessage());
             verify(unifiedSearch, never()).search(any(), any(), any(),
                     org.mockito.ArgumentMatchers.anyInt(), any());
+        }
+
+        // ── 2026-11-22 RESOURCE/SOURCE 行级授权接线（补波8 R166 B4 在 MCP 面的独立接线）──
+        // 判据链三件套的 mock 形态与 REST 面 UnifiedSearchResourceGateTests 同款；行为契约：
+        // 有资源权 + 判据可得 → RESOURCE/SOURCE 留在下推白名单、授权 source_key 集
+        // （形状过滤后）传给 mapper 且喂给 SOURCE 活桥（同一份判据）；判据不可得
+        // （链缺席/解析失败/授权集空）→ 两组从下推白名单移除、判据传 null——
+        // mapper 对 null 的语义是整段丢弃，fail-closed 不放大；无资源权 → 类型门
+        // （searchableObjectTypes）先挡，判据链根本不触。
+
+        /** 64 位 hex 的合法 source_key 形状（sha256 输出），与 REST 面测试同款样本。 */
+        private static String hex64(char c) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 64; i++) {
+                sb.append(c);
+            }
+            return sb.toString();
+        }
+
+        /** REAL origin 的判据运行时替身（与 REST 面 runtimeOfRealOrigin 同款）。 */
+        private static io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime realOriginRuntime() {
+            org.springframework.core.env.Environment environment =
+                    mock(org.springframework.core.env.Environment.class);
+            when(environment.getActiveProfiles()).thenReturn(new String[0]);
+            return new io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime(environment);
+        }
+
+        /** 判据链的 policy 替身：allowedCatalogScope 恒还单个 NACOS/qa 授权位置。 */
+        private static io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy policyOfLocations() {
+            io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy policy =
+                    mock(io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy.class);
+            when(policy.allowedCatalogScope(
+                    any(io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope.class),
+                    any(io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction.class),
+                    org.mockito.ArgumentMatchers.anySet()))
+                    .thenReturn(Collections.singletonList(
+                            io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation.builder()
+                                    .providerType(io.github.dengmeiluan.infra.catalog.InfrastructureProviderType.NACOS)
+                                    .environment("qa")
+                                    .build()));
+            return policy;
+        }
+
+        /** 判据链的 catalog mapper 替身：还「两个合法 + 一个脏 + 一个 null」的原始集。 */
+        private static io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper mapperOfKeys(
+                String... rawKeys) {
+            io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper catalogMapper =
+                    mock(io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper.class);
+            when(catalogMapper.selectAuthorizedSourceKeys(any(), any()))
+                    .thenReturn(Arrays.asList(rawKeys));
+            return catalogMapper;
+        }
+
+        @Test
+        @SuppressWarnings("rawtypes")
+        void unifiedSearchPushesAuthorizedSourceKeysForResourceAndSourceGroups() {
+            // 有资源权 + 判据链完整：RESOURCE/SOURCE 留在下推白名单（GROUP_ORDER 序），
+            // 授权集按 sha256 hex 形状过滤后传给 mapper——授权外的行由 SQL 谓词丢弃
+            String keyA = hex64('a');
+            String keyB = hex64('b');
+            invoker.setResourceAuthzDeps(policyOfLocations(),
+                    mapperOfKeys(keyA, "NOT-A-SHA256", null, keyB), realOriginRuntime());
+            io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc resource =
+                    new io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc();
+            resource.setObjectType("RESOURCE");
+            resource.setObjectKey("identity-1");
+            resource.setTitle("订单库");
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+                    .thenReturn(Collections.singletonList(resource));
+
+            Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
+                    principal("infra:resource-locator:view"),
+                    "infra_unified_search", "search", args("q", "orders"));
+
+            ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
+            ArgumentCaptor<List> authz = ArgumentCaptor.forClass(List.class);
+            verify(unifiedSearch).search(any(), any(), types.capture(),
+                    org.mockito.ArgumentMatchers.anyInt(), authz.capture());
+            assertEquals(Arrays.asList("RESOURCE", "PLATFORM_LINK", "SOURCE"), types.getValue(),
+                    "判据在场时资源域三组保留下推（类型门 + 行级判据双层都在）");
+            assertEquals(Arrays.asList(keyA, keyB), authz.getValue(),
+                    "授权集按形状过滤后原序下推（脏 key/null 剔除，判据链的防御形态）");
+            List<?> groups = (List<?>) envelope.get("groups");
+            assertEquals("RESOURCE", ((io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO)
+                    groups.get(0)).getObjectType(), "授权 doc 行照常进信封（行级过滤在 SQL）");
+        }
+
+        @Test
+        @SuppressWarnings("rawtypes")
+        void unifiedSearchDropsResourceAndSourceWhenAuthzChainNotAssembled() {
+            // 判据链缺席（三件套未软注入）：fail-closed——RESOURCE/SOURCE 从下推白名单
+            // 移除（PLATFORM_LINK 留下：连接域语义不该被资源域判据链连坐），判据传 null
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+            io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
+            invoker.setUnifiedSearchQueryService(bridge);
+
+            invoker.invoke(principal("infra:resource-locator:view"),
+                    "infra_unified_search", "search", args("q", "orders"));
+
+            ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
+            ArgumentCaptor<List> authz = ArgumentCaptor.forClass(List.class);
+            verify(unifiedSearch).search(any(), any(), types.capture(),
+                    org.mockito.ArgumentMatchers.anyInt(), authz.capture());
+            assertEquals(Collections.singletonList("PLATFORM_LINK"), types.getValue(),
+                    "判据链缺席时 RESOURCE/SOURCE 移除、PLATFORM_LINK 照常（fail-closed 单组降级）");
+            assertEquals(null, authz.getValue(), "判据缺席时传 null——mapper 侧两类行整段丢弃，不许当全开放行");
+            verify(bridge, never()).searchSourceObjects(any(), any(),
+                    org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
+        @SuppressWarnings("rawtypes")
+        void unifiedSearchDegradesResourceGroupsOnlyWhenAuthzResolutionFails() {
+            // 判据解析失败（目录禁用抛出/链路异常）：只降级 RESOURCE/SOURCE 两组，
+            // 搜索整体不炸、CONNECTION 照常——REST 面 authzResolutionFailure 同判
+            io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy broken =
+                    mock(io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy.class);
+            when(broken.allowedCatalogScope(
+                    any(io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope.class),
+                    any(io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction.class),
+                    org.mockito.ArgumentMatchers.anySet()))
+                    .thenThrow(new RuntimeException("catalog disabled"));
+            invoker.setResourceAuthzDeps(broken,
+                    mapperOfKeys(hex64('a')), realOriginRuntime());
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+
+            Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
+                    principal("infra:connection:view", "infra:resource-locator:view"),
+                    "infra_unified_search", "search", args("q", "orders"));
+
+            assertTrue(envelope.containsKey("groups"), "判据链故障不炸整次搜索（诚实降级）");
+            ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
+            verify(unifiedSearch).search(any(), any(), types.capture(),
+                    org.mockito.ArgumentMatchers.anyInt(), any());
+            assertEquals(Arrays.asList("CONNECTION", "PLATFORM_LINK"), types.getValue(),
+                    "解析失败只废 RESOURCE/SOURCE，连接组不得被资源域判据连坐");
+        }
+
+        @Test
+        @SuppressWarnings("rawtypes")
+        void unifiedSearchNeverTouchesAuthzChainWithoutLocatorPermission() {
+            // 无资源权：类型门（searchableObjectTypes）先挡——RESOURCE/SOURCE 不在
+            // 下推白名单，判据链整段不触（policy 的 allowedCatalogScope 一次都不调）
+            io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy policy = policyOfLocations();
+            invoker.setResourceAuthzDeps(policy,
+                    mapperOfKeys(hex64('a')), realOriginRuntime());
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+
+            invoker.invoke(principal("infra:connection:view"),
+                    "infra_unified_search", "search", args("q", "orders"));
+
+            ArgumentCaptor<List> types = ArgumentCaptor.forClass(List.class);
+            verify(unifiedSearch).search(any(), any(), types.capture(),
+                    org.mockito.ArgumentMatchers.anyInt(), any());
+            assertEquals(Collections.singletonList("CONNECTION"), types.getValue(),
+                    "无资源定位权时 RESOURCE/SOURCE 不出现在下推白名单（分组仍丢弃）");
+            verify(policy, never()).allowedCatalogScope(
+                    any(io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope.class),
+                    any(io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction.class),
+                    org.mockito.ArgumentMatchers.anySet());
+        }
+
+        @Test
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        void unifiedSearchSourceBridgeFeedsHitsWithTheSameAuthzKeys() {
+            // SOURCE 活桥：吃与 doc 侧同一份授权集（判据链解析一次、两路共用），
+            // 桥的命中组进同一信封；桥缺席/判据缺席时不触（前两用例已钉 never()）
+            String keyA = hex64('a');
+            String keyB = hex64('b');
+            invoker.setResourceAuthzDeps(policyOfLocations(),
+                    mapperOfKeys(keyA, keyB), realOriginRuntime());
+            io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService bridge =
+                    mock(io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService.class);
+            invoker.setUnifiedSearchQueryService(bridge);
+            when(unifiedSearch.search(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any()))
+                    .thenReturn(Collections.<io.github.dengmeiluan.infra.entity.InfrastructureUnifiedSearchDoc>emptyList());
+            io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO hit =
+                    new io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchVO();
+            hit.setObjectType("SOURCE");
+            hit.setObjectKey(keyA);
+            hit.setTitle("MYSQL · qa · quote-conn");
+            when(bridge.searchSourceObjects(any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenReturn(Collections.singletonList(hit));
+
+            Map<String, Object> envelope = (Map<String, Object>) invoker.invoke(
+                    principal("infra:resource-locator:view"),
+                    "infra_unified_search", "search", args("q", "quote"));
+
+            ArgumentCaptor<List> authz = ArgumentCaptor.forClass(List.class);
+            verify(unifiedSearch).search(any(), any(), any(),
+                    org.mockito.ArgumentMatchers.anyInt(), authz.capture());
+            verify(bridge).searchSourceObjects(org.mockito.ArgumentMatchers.eq("quote"),
+                    org.mockito.ArgumentMatchers.eq(Arrays.asList(keyA, keyB)),
+                    org.mockito.ArgumentMatchers.anyInt());
+            assertEquals(Arrays.asList(keyA, keyB), authz.getValue(),
+                    "doc 侧与活桥侧收到同一份判据（一次解析、两路共用，不自造第二套）");
+            List<?> groups = (List<?>) envelope.get("groups");
+            assertEquals(1, groups.size(), "零 doc 命中 + 1 条活桥命中 → 只有 SOURCE 分组");
+            io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO group =
+                    (io.github.dengmeiluan.infra.vo.InfrastructureUnifiedSearchGroupVO) groups.get(0);
+            assertEquals("SOURCE", group.getObjectType());
+            assertEquals("来源", group.getLabel());
+            assertEquals(1, ((Number) envelope.get("count")).intValue(), "count 计入活桥命中");
         }
 
         // ── 2026-11-20 协议合规：infra_unified_search 返回体包 {groups,count} 信封 ──

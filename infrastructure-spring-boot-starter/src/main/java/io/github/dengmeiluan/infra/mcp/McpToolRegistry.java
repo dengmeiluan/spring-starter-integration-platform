@@ -192,12 +192,15 @@ public class McpToolRegistry {
          * 为什么值得单独一个工具：跨中心定位对象时，外部 agent 只能
          * infra_connections + infra_platform_links 各查一次再自己对齐关键词口径；
          * 统一搜索一张投影表一次出全（title 精确档 + search_text 分词档双路召回）。
-         * 检索范围如实声明：RESOURCE 分区暂不在此工具返回（行级授权缺口，
-         * 见 InfrastructureUnifiedSearchService#searchableObjectTypes 的说明），
-         * 需要检索资源目录请用 infra_resources.search。
+         * 2026-11-22 RESOURCE/SOURCE 行级判据接线：此前 MCP 面刻意 fail-closed 丢弃
+         * 这两类行（判据链需要把 key 权限串推导成 AccessScope，见 invoker 接线注释）；
+         * 现按与 REST 面同源的授权 source_key 集下推放行——授权外来源的行不出现，
+         * 判据不可得时两组仍整段不出现（fail-closed 不放大），深度资源检索仍用
+         * infra_resources.search。
          */
         register("infra_unified_search",
-                "统一搜索：一次输入同时检索连接目录、配置坐标与平台链接，按 objectType 分组、"
+                "统一搜索：一次输入同时检索连接目录、配置坐标、平台链接、资源与来源，"
+                        + "按 objectType 分组、"
                         + "以 {groups:[...],count:N} 对象信封返回（2026-11-20 起信封化，"
                         + "count=groups 内条目总数；search，只读；title 精确匹配置顶，"
                         + "search_text 分词模糊召回）。"
@@ -205,10 +208,14 @@ public class McpToolRegistry {
                         + "infra:resource-locator:view 任一（2026-11-21 起补第三权："
                         + "config-only 用户同权放行），"
                         + "结果再按本 key 的权限裁剪分组：只有连接权看不到 PLATFORM_LINK 分组，"
-                        + "只有配置权看不到 CONNECTION/PLATFORM_LINK——"
+                        + "只有配置权看不到 CONNECTION/PLATFORM_LINK，"
+                        + "无资源定位权看不到 RESOURCE/SOURCE 分组——"
                         + "空结果可能是「无命中」也可能是「无对应域查看权」，先 infra_session 自检。"
-                        + "检索范围刻意不含资源（RESOURCE 分区有行级授权缺口）：找库/表/Topic 请用 "
-                        + "infra_resources.search。CONFIG 走活桥（2026-11-21 起）："
+                        + "RESOURCE/SOURCE 分组行级授权（2026-11-22 起）：持资源定位权的 key "
+                        + "也只看到授权来源内的行（授权外 sourceKey 的行不出现；行级判据不可得时"
+                        + "该两组整段不出现，fail-closed 而非放行）。"
+                        + "找库/表/Topic 的深度检索与过滤仍请用 infra_resources.search。"
+                        + "CONFIG 走活桥（2026-11-21 起）："
                         + "配置坐标不进投影表，命中时实时查配置中心目录（仅坐标不触内容——"
                         + "title=dataId、subtitle=namespaceId/group；命中顺序=命名空间登记序，"
                         + "无相关性信号；活桥命中上限 20 条，翻尽该组为空≠全局翻尽）。"
@@ -1376,8 +1383,9 @@ public class McpToolRegistry {
     private static Map<String, Object> unifiedSearchOutputSchema() {
         Map<String, Object> itemProperties = new LinkedHashMap<String, Object>();
         itemProperties.put("objectType", property("string",
-                "对象类型（如 CONNECTION / CONFIG / PLATFORM_LINK——CONFIG 走活桥："
-                        + "配置坐标实时查配置中心目录，仅坐标不触内容）"));
+                "对象类型（如 CONNECTION / CONFIG / PLATFORM_LINK / RESOURCE / SOURCE——"
+                        + "CONFIG 走活桥：配置坐标实时查配置中心目录，仅坐标不触内容；"
+                        + "RESOURCE/SOURCE 行按本 key 的授权来源集过滤，授权外/判据不可得时不出组）"));
         itemProperties.put("objectKey", property("string", "对象键"));
         itemProperties.put("title", property("string", "标题"));
         itemProperties.put("subtitle", property("string", "副标题"));

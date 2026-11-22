@@ -90,7 +90,26 @@ export default function PlatformLinksPage() {
   const GROUP_BATCH_SIZE = 12;
   const GROUP_FOLD_THRESHOLD = 4;
   const [groupLimits, setGroupLimits] = useState<Record<string, number>>({});
-  const [foldedGroups, setFoldedGroups] = useState<Set<string>>(new Set());
+  // 2026-11-22 跨页域布局残余清零：折叠态持久化（infra.platform-links.foldedGroups.v1，
+  // JSON 数组载荷）——此前是会话态 useState，刷新即回全展开，「收起长组」的偏好每次
+  // 都要重按。默认展开（未设置=空集，不破坏现有直达习惯）；解析失败/隐私模式静默
+  // 降级为本次会话态。组名是稳定标识（platformGroup 原值），跨筛选/深链过滤仍有效。
+  const FOLDED_GROUPS_KEY = 'infra.platform-links.foldedGroups.v1';
+  const [foldedGroups, setFoldedGroups] = useState<Set<string>>(() => {
+    try {
+      const parsed: unknown = JSON.parse(window.localStorage.getItem(FOLDED_GROUPS_KEY) || 'null');
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((name): name is string => typeof name === 'string'))
+        : new Set<string>();
+    } catch {
+      return new Set<string>();
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FOLDED_GROUPS_KEY, JSON.stringify([...foldedGroups]));
+    } catch { /* 隐私模式：忽略 */ }
+  }, [foldedGroups]);
   const limitOfGroup = (name: string) => groupLimits[name] ?? GROUP_BATCH_SIZE;
   const showMoreInGroup = (name: string) => {
     setGroupLimits((prev) => ({ ...prev, [name]: (prev[name] ?? GROUP_BATCH_SIZE) + GROUP_BATCH_SIZE }));

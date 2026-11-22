@@ -2576,17 +2576,33 @@ test('波8 任务3：临时口径快捷签发——现有 expiresInDays 机制�
   assert.ok(resets.length >= 4, `四个签发入口（空白/定向/模板/编辑）都要重置临时口径标记，实际 ${resets.length} 处`);
 });
 
-test('波8 任务4：按连接覆盖编辑器——match 三选一 + 23 键勾选组 + expiresAt + 删除/添加', () => {
+test('波8 任务4 + 2026-11-22 扩键：按连接覆盖编辑器——match 五选一 + 23 键勾选组 + expiresAt + 删除/添加', () => {
   // 编辑器骨架：条目计数 + 添加按钮 + 只收不放说明（语义写在面板里，盲填必错）
   assert.match(page, /按连接覆盖（\{draft\.scopeOverrides\.length\} 条/, '覆盖编辑器缺条目计数');
   assert.match(page, /matchKey: 'productType', matchValue: '', fieldAllowlist: \[\], expiresAt: ''/, '「添加覆盖」没有追加空白条目（默认按产品类型）');
   for (const phrase of ['基线 ∩ 覆盖清单，只收不放', 'expiresAt 到期自动回基线', '密码任何口径/覆盖都不可见']) {
     assert.ok(page.includes(phrase), `覆盖编辑器缺文案「${phrase}」——交集/到期/红线语义不说清就是盲填`);
   }
-  // match 三选一（Select 三 option）+ 值输入 + 可选 ISO 到期 + 删除
-  assert.match(page, /\{ value: 'productType', label: '按产品类型' \}/, 'match 维度缺 productType 选项');
-  assert.match(page, /\{ value: 'environment', label: '按环境' \}/, 'match 维度缺 environment 选项');
-  assert.match(page, /\{ value: 'connectionId', label: '按连接 ID' \}/, 'match 维度缺 connectionId 选项');
+  // match 五选一（2026-11-22 扩 tool/action）：下拉 options 从五键目录生成（单一真相，
+  // 字面量三选一形态已随扩键退役），每键一句说明挂 option title（判例同权限串下拉）
+  assert.match(page, /options=\{SCOPE_OVERRIDE_MATCH_KEYS\.map\(\(meta\) => \(\{/, 'match 维度下拉没有走五键目录');
+  assert.match(page, /value: meta\.key,\s*\n\s*label: meta\.label,\s*\n\s*title: meta\.hint,/, 'match 维度 option 缺「键=标签=说明」三件（或没挂 title 悬停说明）');
+  // 值输入按 matchKey 分档：tool=工具目录单选 Select（等值匹配，可清空回落空串）；
+  // action=AutoComplete 自由输入（候选只是已知动作并集，不是全集）；三键保持自由 Input
+  assert.match(page, /options=\{overrideToolOptions\}/, 'tool 维度没有复用工具目录清单（同白名单数据源）');
+  assert.match(page, /matchValue: value \?\? ''/, 'tool Select 清空（allowClear）没回落空串');
+  assert.match(page, /options=\{overrideActionOptions\}/, 'action 维度缺 AutoComplete 已知动作候选');
+  assert.match(page, /const overrideToolOptions = useMemo\(/, '缺工具候选 useMemo（tools 变化才重建）');
+  assert.match(page, /const overrideActionOptions = useMemo\(/, '缺动作候选 useMemo');
+  // tool/action 空值=不可保存（提交侧会静默过滤，用户以为生效实际没有）：
+  // 保存闸走 draftMissing（与名称/工具/权限串同一道闸），行内再给一条 mcp-field-error
+  assert.match(
+    page,
+    /draft\.scopeOverrides\.some\(\(item\) => \(item\.matchKey === 'tool' \|\| item\.matchKey === 'action'\) && !item\.matchValue\.trim\(\)\)/,
+    'tool/action 空值没有进提交闸（draftMissing）',
+  );
+  assert.match(page, /scopeOverrideMatchSummary\(item\.matchKey, item\.matchValue\)/, '条目缺 match 摘要行（工具=infra_connections 这类短名形态）');
+  assert.match(page, /placeholder=\{OVERRIDE_VALUE_PLACEHOLDERS\[item\.matchKey\]\}/, '三键值输入没有走按键 placeholder 目录');
   assert.match(page, /placeholder="到期（可选，ISO-8601 如 2026-12-01T00:00:00Z）"/, 'expiresAt 输入缺格式示例');
   assert.match(page, /scopeOverrides: draft\.scopeOverrides\.filter\(\(_, i\) => i !== index\),/, '缺条目删除路径');
   // 条目清单复用 23 键目录（SCOPE_FIELD_GROUPS + normalizeFieldSelection 归一，与基线勾选同词汇表）

@@ -111,6 +111,10 @@ public final class SavedViewSchemaTests {
 
         private static final String PG_SCRIPT = "infra-schema-pg/V13__saved_view.sql";
 
+        /** V20 把 scope 的 CHECK 放宽到两个域——「表在库里的终态」= V13 + V20。 */
+        private static final String PG_V20 =
+                "infra-schema-pg/V20__saved_view_resource_locator_scope.sql";
+
         /** mapper 正本 XML：下半段的三个用例跑的是它，不是手抄的等价 SQL。 */
         private static final String MAPPER_XML =
                 "mapper/infrastructure/InfrastructureSavedViewMapper.xml";
@@ -237,11 +241,13 @@ public final class SavedViewSchemaTests {
         /**
          * DB 必须兜住 scope 取值域：多一个没有编解码器的页面域，就是一条能写进去、
          * 读回来却解不开的行——用户存了个视图，打开时什么也没有。
+         * 终态 = V13 建表 + V20 放宽 CHECK 到两个域，两个脚本一起应用。
          */
         @Test
         void checkConstraintRejectsScopesThatHaveNoCodec() throws Exception {
             try (Connection conn = h2("saved_view_check")) {
                 applyScript(conn, read(PG_SCRIPT));
+                applyScript(conn, read(PG_V20));
 
                 SQLException rejection = null;
                 try {
@@ -250,8 +256,7 @@ public final class SavedViewSchemaTests {
                     rejection = ex;
                 }
                 assertNotNull(rejection,
-                        "CHECK 没拦住 resources —— 该页面域今天没有编解码器"
-                                + "（toUrlFragment 写死 #/connections?），存进去就读不回来");
+                        "CHECK 没拦住 resources —— 该页面域没有编解码器，存进去就读不回来");
                 assertTrue(String.valueOf(rejection.getMessage()).toUpperCase(Locale.ROOT)
                                 .contains("CHK_INFRA_SAVED_VIEW_SCOPE"),
                         "拒绝原因不是那个具名 CHECK 约束：" + rejection.getMessage());
@@ -262,6 +267,36 @@ public final class SavedViewSchemaTests {
                 }
                 assertEquals(InfrastructureSavedViewCodec.supportedScopes().size(),
                         rowCount(conn, "77"), "CHECK 比编解码器窄，合法的页面域被挡在门外");
+            }
+        }
+
+        /**
+         * 🔴 V20 的幂等在<b>重启语义</b>下验证：runner 每次启动重跑全部 V*.sql
+         * 且任一语句失败即抛启动异常（InfrastructureSchemaScriptRunner:34-38），
+         * 所以「V13+V20 连续应用两次、第二次零失败」不是锦上添花——是第二次启动
+         * 能不能起来的全部答案。裸 ADD CONSTRAINT 第二次会撞「约束已存在」直接炸。
+         */
+        @Test
+        void v20SurvivesTheRestartingRunnerWithoutAnyFailedStatement() throws Exception {
+            try (Connection conn = h2("saved_view_v20_idempotent")) {
+                applyScript(conn, read(PG_SCRIPT));
+                List<String> firstPass = applyScript(conn, read(PG_V20));
+                List<String> secondPass = applyScript(conn, read(PG_V20));
+
+                assertTrue(firstPass.isEmpty() && secondPass.isEmpty(),
+                        "V20 两次执行出现了失败语句（runner 语义下=启动失败）：首次="
+                                + firstPass + " 重启=" + secondPass);
+                // 终态不因重复执行漂移：两域放行、无编解码器的域仍拒
+                for (String scope : InfrastructureSavedViewCodec.supportedScopes()) {
+                    insert(conn, "77", scope, "重启后视图-" + scope, filterJson());
+                }
+                SQLException rejection = null;
+                try {
+                    insert(conn, "77", "resources", "重启后资源视图", filterJson());
+                } catch (SQLException ex) {
+                    rejection = ex;
+                }
+                assertNotNull(rejection, "重复执行后 CHECK 取值域漂了——resources 被放行");
             }
         }
 
@@ -754,6 +789,9 @@ public final class SavedViewSchemaTests {
 
         /**
          * scope 的取值域必须由 DB 兜住，且必须与编解码器支持的域<b>逐字一致</b>。
+         * 比对对象是 V13 + V20 的<b>并集</b>：V13 建初版 CHECK，V20 把它放宽到两个域，
+         * 「表在库里的终态」由两份迁移共同决定（存量库上 V13 的 IF NOT EXISTS 整段
+         * 跳过，改历史迁移对终态无效——CHECK 的修正只能走新版本号）。
          *
          * <p>两处分叉的后果是不对称的：CHECK 比编解码器<b>宽</b>，就会存进能写不能读的行
          * ——用户存了个视图，打开时什么也没有；CHECK 比编解码器<b>窄</b>，
@@ -761,7 +799,8 @@ public final class SavedViewSchemaTests {
          */
         @Test
         void checkConstraintValueDomainMatchesTheCodecScopesVerbatim() throws IOException {
-            String sql = body(read(PG));
+            String sql = body(read(PG)) + " " + body(read(
+                    "infra-schema-pg/V20__saved_view_resource_locator_scope.sql"));
             assertTrue(sql.contains("chk_infra_saved_view_scope"), "缺 scope 取值域 CHECK 约束");
 
             Set<String> inSql = new HashSet<String>();
@@ -773,6 +812,21 @@ public final class SavedViewSchemaTests {
             assertEquals(new TreeSet<String>(InfrastructureSavedViewCodec.supportedScopes()),
                     new TreeSet<String>(inSql),
                     "CHECK 取值域与编解码器支持的页面域不一致");
+        }
+
+        /**
+         * V20 的幂等形态是文本契约（正本 SQL 在 H2 上可执行，见 SqlExecutionTest 的
+         * 重启语义用例；这里钉「先 DROP IF EXISTS 再同名 ADD」这对结构不被拆散）——
+         * 拆散任一半，要么第二次启动撞「约束已存在」炸掉，要么约束永远建不回来。
+         */
+        @Test
+        void v20DropsBeforeItAddsSoTheRestartingRunnerNeverChokes() throws IOException {
+            String sql = body(read(
+                    "infra-schema-pg/V20__saved_view_resource_locator_scope.sql"));
+            assertTrue(sql.contains("drop constraint if exists chk_infra_saved_view_scope"),
+                    "V20 缺 DROP CONSTRAINT IF EXISTS——裸 ADD 在第二次启动撞「约束已存在」");
+            assertTrue(sql.contains("add constraint chk_infra_saved_view_scope"),
+                    "V20 缺同名 ADD CONSTRAINT——约束被删了没建回来");
         }
 
         /**
@@ -830,7 +884,7 @@ public final class SavedViewSchemaTests {
          */
         @Test
         void deprecatedMysqlDirectoryGetsNoNewMigrationForThisTable() {
-            for (int version = 8; version <= 13; version++) {
+            for (int version = 8; version <= 20; version++) {
                 assertMigrationAbsent("infra-schema/V" + version + "__saved_view.sql");
             }
         }

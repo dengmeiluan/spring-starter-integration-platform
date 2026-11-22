@@ -42,6 +42,35 @@ import type {
 
 const navigateInConsole = navigateConsoleRoute();
 
+/*
+ * 2026-11-22 跨页域布局残余清零：三处固定高列表（矩阵 460 / 同源组 380 / 孤儿 300）
+ * 的「展开全部/收起」偏好——长清单此前只能在小窗内滚，展开后 maxHeight 解除、列表
+ * 随抽屉整体滚动，收起回原值。localStorage 记忆（'1'=展开 / '0'=收起，未设置=
+ * 收起默认，不破坏既有视觉），键沿 infra.locator.*.v1 命名风格三处各自独立（矩阵与
+ * 两张审计清单的展开诉求互不相关）；隐私模式静默降级为仅本次会话生效
+ * （useChromeCollapse 同款容错口径）。切换钮形态对照 SourcesPage 读数带收起钮
+ * （Button type="text" size="small" + aria-expanded + title）。
+ */
+function useListExpandedPreference(storageKey: string) {
+  const [expanded, setExpanded] = React.useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(storageKey) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggle = React.useCallback(() => {
+    setExpanded((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem(storageKey, next ? '1' : '0');
+      } catch { /* 隐私模式：偏好写不进只影响「记忆」，不影响本次切换 */ }
+      return next;
+    });
+  }, [storageKey]);
+  return { expanded, toggle };
+}
+
 /* ═══ ① 规模分布横条 ═══ */
 
 export function MemberHistogramStrip({ buckets }: { buckets: readonly MemberHistogramBucket[] }) {
@@ -119,6 +148,7 @@ export interface InstanceTypeMatrixDrawerProps {
 
 export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPickType, onPickCell }: InstanceTypeMatrixDrawerProps) {
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.matrixDrawer.width.v1');
+  const { expanded: matrixExpanded, toggle: toggleMatrixExpanded } = useListExpandedPreference('infra.locator.matrixExpanded.v1');
   const view = React.useMemo(() => pivotInstanceTypeMatrix(matrix?.cells), [matrix]);
   const maxCell = React.useMemo(
     () => view.rows.reduce((peak, row) => Math.max(peak, ...Object.values(row.cells)), 0),
@@ -164,8 +194,20 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
               </span>
               <span className="infra-health-grid-legend-item">合计 {view.grandTotal.toLocaleString()}</span>
             </span>
+            {/* 展开全部/收起（SourcesPage 收起钮同款形态）：marginLeft:auto 推到标题行
+                最右（孤儿行「去来源页」同款先例） */}
+            <Button
+              type="text"
+              size="small"
+              style={{ marginLeft: 'auto' }}
+              aria-expanded={matrixExpanded}
+              title={matrixExpanded ? '收起矩阵，恢复 460px 内滚' : '展开全部行：高度不设限，列表随抽屉整体滚动'}
+              onClick={toggleMatrixExpanded}
+            >
+              {matrixExpanded ? '收起' : '展开全部'}
+            </Button>
           </div>
-          <div style={{ overflowX: 'auto', maxHeight: 460, overflowY: 'auto' }}>
+          <div style={{ overflowX: 'auto', maxHeight: matrixExpanded ? undefined : 460, overflowY: 'auto' }}>
             {/* 表头行：实例名槽 + 各类型列（title 给中文全名）+ 行合计槽 */}
             <div className="infra-health-grid-row" style={{ position: 'sticky', top: 0, zIndex: 1, background: 'var(--row-bg, var(--qh-table-fixed-bg))' }}>
               <span className="infra-health-grid-product" style={{ fontWeight: 600 }}>实例</span>
@@ -247,6 +289,8 @@ export interface AdoptionAuditDrawerProps {
 
 export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup }: AdoptionAuditDrawerProps) {
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.auditDrawer.width.v1');
+  const { expanded: groupsExpanded, toggle: toggleGroupsExpanded } = useListExpandedPreference('infra.locator.auditGroupsExpanded.v1');
+  const { expanded: orphansExpanded, toggle: toggleOrphansExpanded } = useListExpandedPreference('infra.locator.auditOrphansExpanded.v1');
   const groups = React.useMemo(() => adoptionGroupViews(audit?.adoptedGroups), [audit]);
   const orphans = audit?.orphanSuspects ?? [];
   return (
@@ -279,12 +323,28 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
           {/* ── 节① 跨源同源组 ── */}
           <div className="infra-detail-section-heading">
             <Typography.Text strong>跨源同源组</Typography.Text>
-            <Typography.Text type="secondary">
-              {groups.length.toLocaleString()} 组 · 同一逻辑资源被多个来源声明
-            </Typography.Text>
+            {/* 展开钮与计数同住一个右对齐容器：heading 是 space-between，按钮作第三
+                child 会把计数挤到行中；容器 span 仍是 last-child，polish.css 的计数档
+                （弱色/mono）经继承原样生效。空清单（0 组）不渲染钮——无展开意义。 */}
+            <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
+              <Typography.Text type="secondary">
+                {groups.length.toLocaleString()} 组 · 同一逻辑资源被多个来源声明
+              </Typography.Text>
+              {groups.length ? (
+                <Button
+                  type="text"
+                  size="small"
+                  aria-expanded={groupsExpanded}
+                  title={groupsExpanded ? '收起同源组清单，恢复 380px 内滚' : '展开全部组：高度不设限，列表随抽屉整体滚动'}
+                  onClick={toggleGroupsExpanded}
+                >
+                  {groupsExpanded ? '收起' : '展开全部'}
+                </Button>
+              ) : null}
+            </span>
           </div>
           {groups.length ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 380, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: groupsExpanded ? undefined : 380, overflowY: 'auto' }}>
               {groups.map((group) => (
                 <button
                   key={group.logicalKey}
@@ -323,12 +383,26 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
           {/* ── 节② 孤儿嫌疑 ── */}
           <div className="infra-detail-section-heading">
             <Typography.Text strong>孤儿嫌疑</Typography.Text>
-            <Typography.Text type="secondary">
-              {orphans.length.toLocaleString()} 个 · 源失联但资源仍活跃
-            </Typography.Text>
+            {/* 同节①：计数+展开钮同一右对齐容器（last-child 继承口径见上）；0 个不渲染钮 */}
+            <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
+              <Typography.Text type="secondary">
+                {orphans.length.toLocaleString()} 个 · 源失联但资源仍活跃
+              </Typography.Text>
+              {orphans.length ? (
+                <Button
+                  type="text"
+                  size="small"
+                  aria-expanded={orphansExpanded}
+                  title={orphansExpanded ? '收起孤儿清单，恢复 300px 内滚' : '展开全部孤儿：高度不设限，列表随抽屉整体滚动'}
+                  onClick={toggleOrphansExpanded}
+                >
+                  {orphansExpanded ? '收起' : '展开全部'}
+                </Button>
+              ) : null}
+            </span>
           </div>
           {orphans.length ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: orphansExpanded ? undefined : 300, overflowY: 'auto' }}>
               {orphans.map((orphan) => {
                 const presentation = scanStatusPresentation(orphan.scanStatus);
                 return (

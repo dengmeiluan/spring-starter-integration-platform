@@ -40,8 +40,9 @@ export interface ScopeFieldGroup {
  * 字段目录（三组）。字段名是后端信封的 wire 名，不是本文件发明的——新增字段
  * 以后端落了为准，这里只做登记与分档。
  *
- * <p>全集与后端 mcp/key/McpKeyFieldCatalog 的 23 键逐字对齐（2026-11-21 波7
- * Lead 对齐）：proxyPort/roHost/ssl/virtualHost/namesrvaddr/namespace/
+ * <p>全集与后端 mcp/key/McpKeyFieldCatalog 的 24 键逐字对齐（2026-11-21 波7
+ * Lead 对齐；2026-11-22 波11 补 endpoint 真实键）：proxyPort/roHost/ssl/
+ * virtualHost/namesrvaddr/namespace/
  * serviceName/roUser/accesskey/integrationType 十键来自 RabbitMQ/RocketMQ/
  * Oracle parser 的真实 safeFields，前端此前 13 键目录会让这些键「后端可签、
  * 面板勾不到」。注意 accessKey 与 accesskey 是两个不同 wire 键（RocketMQ
@@ -56,6 +57,7 @@ export const SCOPE_FIELD_GROUPS: ScopeFieldGroup[] = [
     hint: '“这条连接在哪”——url、主机、端口、库/桶这类寻址字段',
     fields: [
       { field: 'url', label: 'url（连接串）' },
+      { field: 'endpoint', label: 'endpoint（端点）' },
       { field: 'endpointHost', label: 'endpointHost（端点主机）' },
       { field: 'host', label: 'host（主机）' },
       { field: 'port', label: 'port（端口）' },
@@ -275,8 +277,32 @@ export function matchScopePreset(
 
 /* ─────────────────────────── 按连接覆盖（scopeOverrides，2026-11-21 波8） ─────────────────────────── */
 
-/** match 三选一的维度（与后端 ScopeOverride 的三个 match 键逐字一致）。 */
-export type ScopeOverrideMatchKey = 'productType' | 'environment' | 'connectionId';
+/**
+ * match 五选一的维度（与后端 ScopeOverride 的 match 键逐字一致）。2026-11-22 扩两键：
+ * tool / action——前三个键按**连接行坐标**命中，后两个按**调用面**命中（调哪个工具、
+ * 调哪个动作），粒度从「哪条连接」细化到「哪次调用碰了哪个工具/动作」。
+ */
+export type ScopeOverrideMatchKey = 'productType' | 'environment' | 'connectionId' | 'tool' | 'action';
+
+/** 单个 match 键的视图元数据（下拉 option + 摘要 + 一句说明，编辑器渲染的唯一词汇表）。 */
+export interface ScopeOverrideMatchKeyMeta {
+  key: ScopeOverrideMatchKey;
+  /** 下拉 option 文案（「按…」形态）。 */
+  label: string;
+  /** 行内摘要用的短名（「工具=infra_connections」这类，去掉「按」字读得顺）。 */
+  shortLabel: string;
+  /** 每键一句中文说明：这把钥匙什么时候命中（口径是「工具面」还是「连接面」必须说清，盲选必错）。 */
+  hint: string;
+}
+
+/** 五键目录（收编顺序 = 数组序，多键 match 条目收编为首个命中键）。 */
+export const SCOPE_OVERRIDE_MATCH_KEYS: readonly ScopeOverrideMatchKeyMeta[] = [
+  { key: 'productType', label: '按产品类型', shortLabel: '产品类型', hint: '仅产品类型等于该值的连接行命中时收窄（如 MYSQL）' },
+  { key: 'environment', label: '按环境', shortLabel: '环境', hint: '仅环境等于该值的连接行命中时收窄（如 prod）' },
+  { key: 'connectionId', label: '按连接 ID', shortLabel: '连接 ID', hint: '仅连接 ID 等于该值的单条连接命中时收窄' },
+  { key: 'tool', label: '按工具', shortLabel: '工具', hint: '仅该 MCP 工具调用时收窄（如 infra_connections），不看连接坐标' },
+  { key: 'action', label: '按动作', shortLabel: '动作', hint: '仅该工具动作调用时收窄（如 get / search），动作全集以工具目录定义为准' },
+];
 
 /** 覆盖条目的编辑器形状：简版单 match 键（后端条目也接受多键 match，编辑时收编为首个命中键）。 */
 export interface ScopeOverrideDraft {
@@ -295,12 +321,23 @@ export interface ScopeOverrideWire {
   expiresAt?: string;
 }
 
-const OVERRIDE_MATCH_KEYS: readonly ScopeOverrideMatchKey[] = ['productType', 'environment', 'connectionId'];
+const OVERRIDE_MATCH_KEYS: readonly ScopeOverrideMatchKey[] = SCOPE_OVERRIDE_MATCH_KEYS.map((meta) => meta.key);
+
+/**
+ * 单条目 match 摘要（编辑器列表态一行人读文本）：「工具=infra_connections」「动作=get」。
+ * 值空白时如实显示「待填」——空条目是编辑中状态，摘要不说谎（提交闸另见页面侧校验）。
+ */
+export function scopeOverrideMatchSummary(matchKey: ScopeOverrideMatchKey, matchValue: string): string {
+  const meta = SCOPE_OVERRIDE_MATCH_KEYS.find((item) => item.key === matchKey);
+  const value = matchValue.trim();
+  return `${meta ? meta.shortLabel : matchKey}=${value || '待填'}`;
+}
 
 /**
  * 覆盖条目容错归一：入参是后端回显的 wire 形状（或任意脏值）。规则——
- * match 按 productType→environment→connectionId 顺序取**首个**非空键（编辑器是单键
- * 形态，多键条目收编为首键；后端同款顺序的 requireScopeOverrides 也按这三键取值）；
+ * match 按 SCOPE_OVERRIDE_MATCH_KEYS 目录序（productType→environment→connectionId→
+ * tool→action）取**首个**非空键（编辑器是单键形态，多键条目收编为首键；后端同款
+ * 顺序的 requireScopeOverrides 也按这五键取值）；
  * match 全缺的条目**丢弃**（后端已 400，这里防御——绝不让「永真覆盖」进编辑器）；
  * 清单走 normalizeFieldSelection（目录白名单收编）；expiresAt 只收非空字符串（trim），
  * 不做格式校验——格式错由后端 400（报错带格式示例），前端校验是第二套真相。

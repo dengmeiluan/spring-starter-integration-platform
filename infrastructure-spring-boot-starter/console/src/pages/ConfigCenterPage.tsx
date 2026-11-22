@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
 import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { deleteConfig, diffConfig, getConfigContent, isConfigNotFound, isDeleteConflict, isProductionDeleteForbidden, isPublicWriteForbidden, isPublishConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, publishConfig, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigNamespace } from '../api/configCenter';
+import { deleteConfig, diffConfig, getConfigContent, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, publishConfig, rollbackConfig, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigNamespace } from '../api/configCenter';
 // 2026-11-21 写侧闭环：最近变更列的相对时间与 md5 短码（history.ts 纯函数，有单测）。
 import { formatRelativeTime, shortMd5 } from '../features/config-center/history';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
@@ -28,6 +28,8 @@ import { persistConfigView, readPersistedConfigView } from '../features/config-c
 // 页头复用连接页组件：收起开关只有一处实现（含 aria/tooltip/持久化），
 // 两个页面各记各的偏好键，视觉与行为天然一致。
 import { ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
+// 2026-11-22 xns/⌘K 行 ns 环境语义色：判据与 EnvTag 同源（白名单之外一律生产）
+import { isProductionEnvironment } from '../features/connections/connectionCapabilities';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
@@ -393,6 +395,18 @@ export default function ConfigCenterPage() {
     () => namespaces.find((item) => item.namespaceId === activeNamespaceId) ?? null,
     [namespaces, activeNamespaceId],
   );
+  /*
+   * 2026-11-22 xns/⌘K 行信息分层：ns 名的环境语义色小工具——生产=琥珀 + 600
+   * （EnvTag production 同源 var(--qh-warning)，对照 components/EnvTag.tsx 口径：
+   * 环境身份色是「能不能动」的第一判断依据）。刻意不加 EnvTag 徽标：Tag 是 20px 高
+   * 的胶囊，塞进 28px 密度行会撑行高——这里只要纯字重/颜色微分层（行高与密度不动）。
+   * 判据复用 isProductionEnvironment（EnvTag 同一函数，白名单之外一律生产），
+   * environment 未登记的 ns 返回空样式（保持次级灰，不猜）。
+   */
+  const nsEnvTone = useCallback((namespaceId: string): React.CSSProperties => {
+    const environment = namespaces.find((item) => item.namespaceId === namespaceId)?.environment;
+    return isProductionEnvironment(environment) ? { color: 'var(--qh-warning)', fontWeight: 600 } : {};
+  }, [namespaces]);
   const activeNamespaceIsPublic = useMemo(
     () => activeNamespace !== null
       && isPublicNamespaceShape(activeNamespace.namespaceId, activeNamespace.namespaceName),
@@ -499,27 +513,11 @@ export default function ConfigCenterPage() {
   }, [activeNamespaceId, namespaces]);
 
   /*
-   * 2026-11-21 写侧闭环·历史回滚：查看抽屉「回滚到此版」的落点——以历史原文作
-   * seedDraft 打开编辑抽屉（diff 基准=远端现行版，天然复用对比预览+校验门+409+双红线
-   * 四道闸）。坐标以历史内容自己的 namespaceId 为准（内容检索跨 ns 命中时它可能不是
-   * 当前浏览的 ns）；masked 历史版原样下发——编辑抽屉对脱敏草稿有既有禁发兜底。
+   * 2026-11-22 一键回滚：查看抽屉「回滚到此版」的落点已迁至 POST /rollback 单端点
+   * （rollbackToHistory，声明在 openConfig 之后——依赖其刷新链）。旧「拉 history-content
+   * → seedDraft 编辑器 → publish」三跳路径删除：历史原文在服务端内部直达数据面，
+   * 不经手浏览器往返，也天然绕开「脱敏历史版原文经草稿写回」的整条风险面。
    */
-  const rollbackToHistory = useCallback((historyContent: ConfigContent) => {
-    setDrawerOpen(false);
-    const ns = namespaces.find((item) => item.namespaceId === historyContent.namespaceId) ?? null;
-    setEditTarget({
-      namespaceId: historyContent.namespaceId,
-      group: historyContent.group,
-      dataId: historyContent.dataId,
-      format: historyContent.format,
-      namespaceIsPublic: ns !== null
-        && isPublicNamespaceShape(ns.namespaceId, ns.namespaceName),
-      namespaceIsProduction: (ns?.environment ?? '').trim().toLowerCase() === 'prod',
-      seedDraft: historyContent.content,
-      seedMasked: historyContent.masked === true,
-    });
-    setEditOpen(true);
-  }, [namespaces]);
 
   // 记住「在哪个命名空间、看哪个分组」：刷新/会话过期重进后不再被拉回列表首项。
   useEffect(() => {
@@ -594,6 +592,12 @@ export default function ConfigCenterPage() {
   const [content, setContent] = useState<ConfigContent | null>(null);
   const [contentLoading, setContentLoading] = useState(false);
   const [contentFailed, setContentFailed] = useState(false);
+  /*
+   * 2026-11-22 一键回滚：当前内容的 md5（GET /config 的 ETag，写路径乐观锁同源）。
+   * 回滚契约 expectedMd5 **必填**（回滚是覆盖写，无「无锁」档位）——查看器读路径此前
+   * 把 etag 解包丢弃，这里补存一份；null = 网关没给（回滚按钮会如实降级，不盲发）。
+   */
+  const [contentEtag, setContentEtag] = useState<string | null>(null);
   const [wrapLines, setWrapLines] = useState(true);
   // 抽屉当前正在看的那一条（失败后重试要重发同一个请求，不能靠 content——失败时它是 null）
   const [pendingEntry, setPendingEntry] = useState<ConfigEntry | null>(null);
@@ -785,6 +789,16 @@ export default function ConfigCenterPage() {
   const [cloneListLoading, setCloneListLoading] = useState(false);
   const [cloneListFailed, setCloneListFailed] = useState(false);
   const [cloneRunning, setCloneRunning] = useState(false);
+  /*
+   * 2026-11-22 固定 maxHeight 补「展开」出口：清单预览 maxHeight 160（≈8 行）此前只能
+   * 滚动——30 份的组想核对「目标里有没有某文件」得一直拖滚动条。收起 160 / 展开 480
+   * （×3，弹窗场景防溢出）。会话态不持久化（弹窗即开即走）；关弹窗重开自然回收起。
+   * 阈值 8：≤8 行 160px 装得下，开关是噪点。
+   */
+  const [clonePlanExpanded, setClonePlanExpanded] = useState(false);
+  const CLONE_PLAN_MAX_COLLAPSED = 160;
+  const CLONE_PLAN_MAX_EXPANDED = 480;
+  const CLONE_PLAN_EXPAND_THRESHOLD = 8;
   /** 克隆进度：N/M 成功 + 失败清单（dataId+原因）；null=未开始。 */
   const [cloneProgress, setCloneProgress] = useState<{ done: number; ok: number; failures: Array<{ dataId: string; reason: string }> } | null>(null);
   /**
@@ -996,6 +1010,8 @@ export default function ConfigCenterPage() {
     setCloneGroup(group);
     setCloneOpen(true);
     setCloneTargetNs(null);
+    // 展开态随弹窗重开复位（会话态纪律，见 clonePlanExpanded 注释）
+    setClonePlanExpanded(false);
     setCloneProgress(null);
     setClonePlan(null);
     setCloneListFailed(false);
@@ -1528,11 +1544,32 @@ export default function ConfigCenterPage() {
       return [];
     }
   });
+  /*
+   * 2026-11-22 固定 maxHeight 补「展开」出口：palette 结果区 maxHeight 320（≈9 行）
+   * 此前没有出口——741 组的索引里命中 20 条 + 最近使用 8 条时，尾部只能靠滚动条猜。
+   * 收起 320 / 展开 960（×3，弹窗场景防溢出——不再无限解除，Modal 本身不是滚动容器）。
+   * 展开态是**会话态**（useState 不落 localStorage）：弹窗即开即走的浏览辅助，不是偏好；
+   * 选择任意条目（jumpToGroup / openConfig）后自动收回复原，防下次打开残留满屏列表。
+   * 阈值取 9：≤9 行时 320px 装得下，开关是噪点；行数含最近使用段（空查询才渲染）。
+   * 去重规则与渲染严格同源（paletteMatchRows 即主列表数据源，行数不会与所见漂移）。
+   */
+  const [paletteExpanded, setPaletteExpanded] = useState(false);
+  const paletteMatchRows = useMemo(() => (paletteQuery.trim()
+    ? paletteMatches
+    : paletteMatches.filter((row) => !paletteRecent.some(
+      (item) => item.namespaceId === row.namespaceId && item.group === row.group && !item.dataId,
+    ))), [paletteMatches, paletteQuery, paletteRecent]);
+  const paletteRowCount = (paletteQuery.trim() ? 0 : paletteRecent.length) + paletteMatchRows.length;
+  const PALETTE_LIST_MAX_COLLAPSED = 320;
+  const PALETTE_LIST_MAX_EXPANDED = 960;
+  const PALETTE_EXPAND_THRESHOLD = 9;
   const jumpToGroup = useCallback((row: ConfigGroupRef) => {
     setActiveNamespaceId(row.namespaceId);
     setActiveGroup(row.group);
     setKeyword('');
     setPaletteOpen(false);
+    // 选择即收回复原（2026-11-22 展开出口纪律，见 paletteExpanded 注释）
+    setPaletteExpanded(false);
     setPaletteQuery('');
     setPaletteRecent((prev) => {
       const next = [
@@ -1894,12 +1931,18 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
     setContentLoading(true);
     setContentFailed(false);
     setContent(null);
+    setContentEtag(null);
     getConfigContent({ namespaceId: targetNamespaceId, group: entry.group, dataId: entry.dataId })
       // 2026-11-21 K2F：getConfigContent 改返回 {content, etag}（写路径需要 ETag 乐观锁）。
       // 读路径查看器只要原文——解包 result.content，行为零变化。
-      .then((result) => setContent(result.content))
+      // 2026-11-22 一键回滚：etag 一并留存（expectedMd5 乐观锁基准）。
+      .then((result) => {
+        setContent(result.content);
+        setContentEtag(result.etag ?? null);
+      })
       .catch(() => {
         setContent(null);
+        setContentEtag(null);
         setContentFailed(true);
       })
       .finally(() => setContentLoading(false));
@@ -1916,6 +1959,54 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
       match.namespaceId,
     );
   }, [openConfig]);
+
+  /*
+   * 2026-11-22 一键回滚（POST /rollback 同波）：查看抽屉「回滚到此版」直调单端点，
+   * 替代旧「拉 history-content → seedDraft 编辑器 → publish」三跳——历史原文服务端内部
+   * 直达数据面，不经手浏览器；expectedMd5 = 查看路径留存的当前内容 ETag（乐观锁：
+   * 被他人变更回 409 刷新后重试，绝不覆盖别人的发布）。成功后刷新当前内容+ETag、
+   * 历史面板（抽屉重开即重拉）与列表 md5 链；失败分类走既有 notify 横幅（删除链同语言）。
+   * 声明在 openConfig/loadEntries 之后——useCallback 依赖渲染期立即求值，先用后声明 TDZ。
+   */
+  const rollbackToHistory = useCallback(async (history: ConfigHistoryEntry) => {
+    if (!content || !pendingEntry) {
+      return;
+    }
+    const currentMd5 = contentEtag ?? pendingEntry.md5 ?? null;
+    if (!currentMd5) {
+      // 契约 expectedMd5 必填：网关与列表都没给当前 md5 时如实降级，不盲发覆盖写
+      notify('当前网关未返回内容 md5，无法安全回滚——刷新重开此配置后重试', { tone: 'warning' });
+      return;
+    }
+    try {
+      const receipt = await rollbackConfig({
+        namespaceId: content.namespaceId,
+        group: content.group,
+        dataId: content.dataId,
+        nid: history.nid,
+        expectedMd5: currentMd5,
+      });
+      notify(`已回滚到 nid ${history.nid} 版${receipt.md5 ? `（回滚后内容 md5 ${shortMd5(receipt.md5)}）` : ''}`);
+      // 刷新当前内容+ETag（下一轮回滚的乐观锁基准）；列表 md5 链只在回滚坐标=当前浏览 ns 时重拉
+      openConfig(pendingEntry, content.namespaceId);
+      if (content.namespaceId === activeNamespaceId) {
+        loadEntries(activeNamespaceId, activeGroup, keyword);
+      }
+    } catch (error) {
+      if (isRollbackConflict(error)) {
+        notify('内容已被他人变更，请刷新后重试（回滚未执行）', { tone: 'warning' });
+        openConfig(pendingEntry, content.namespaceId);
+      } else if (isProductionRollbackForbidden(error)) {
+        notify('生产命名空间默认禁止回滚，如需回滚请联系管理员开启 allow-publish-production 开关（开关状态前端不可见，以实际为准）', { tone: 'warning' });
+      } else if (isPublicWriteForbidden(error)) {
+        notify('public 命名空间严格禁止写入（服务端无条件拒绝，无任何开关可放行）', { tone: 'warning' });
+      } else if (isHistoryNotAvailable(error)) {
+        notify('该宿主数据面不支持历史查询，无法回滚（历史面板同语义）', { tone: 'warning' });
+      } else {
+        notify('回滚未完成（数据面拒绝或网络异常），请重试', { tone: 'warning' });
+      }
+    }
+  }, [content, pendingEntry, contentEtag, activeNamespaceId, activeGroup, keyword, openConfig, loadEntries]);
 
   /* 2026-11-19：抽屉内上一条/下一条——按当前列表顺序（含排序）移动，不跨页、不跨命名空间。 */
   const navigateAdjacent = useCallback((step: number) => {
@@ -2497,7 +2588,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 8, padding: '4px 6px', background: 'transparent', border: 0, cursor: 'pointer', fontWeight: 600, textAlign: 'left' }}
                   >
                     <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
-                    <span>{nsGroup.namespaceId}</span>
+                    {/* 2026-11-22 信息分层：组头 ns 名套环境语义色（生产=琥珀+600，EnvTag
+                        production 同源；行内 palette/xns 行同款 nsEnvTone，字重色微分层不控行高） */}
+                    <span style={nsEnvTone(nsGroup.namespaceId)}>{nsGroup.namespaceId}</span>
                     <span style={{ fontWeight: 400, opacity: 0.7 }}>
                       {nsGroup.rows.length} 个分组 / {nsGroup.totalConfigs} 条
                     </span>
@@ -2588,8 +2681,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                         }}
                       >
                         <span className="config-center-row-dataid" title={`${row.namespaceId} / ${row.group}`}><SoftBreakText text={row.group} /></span>
-                        {/* 命名空间已在组表头显示，行内不再重复——把宽度留给 group 名（"名字看不全"的直接来源） */}
-                        <span className="config-center-row-group" title={`${row.configCount} 条配置`}>
+                        {/* 命名空间已在组表头显示，行内不再重复——把宽度留给 group 名（"名字看不全"的直接来源）。
+                            2026-11-22 信息分层：条数走 tabular-nums（机器读数档，与 palette 行/主列表 md5 chip 同语言）。 */}
+                        <span className="config-center-row-group" title={`${row.configCount} 条配置`} style={{ fontVariantNumeric: 'tabular-nums' }}>
                           {row.configCount} 条
                         </span>
                       </button>
@@ -2653,7 +2747,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         {/* 2026-11-19：Ctrl/⌘+K 快速跳转（轻量版命令面板）——741 个分组里靠滚动找太慢 */}
         <Modal
           open={paletteOpen}
-          onCancel={() => setPaletteOpen(false)}
+          onCancel={() => { setPaletteOpen(false); setPaletteExpanded(false); }}
           footer={null}
           title="跳转到分组（Ctrl/⌘+K）"
           /* A3（2026-11-20）：固定 520px 在 <520px 视口横向溢出被裁——min() 随视口收缩 */
@@ -2668,7 +2762,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             onChange={(event) => setPaletteQuery(event.target.value)}
             onPressEnter={() => { if (paletteMatches[0]) { jumpToGroup(paletteMatches[0]); } }}
           />
-          <div style={{ marginTop: 8, maxHeight: 320, overflowY: 'auto' }}>
+          <div
+            style={{ marginTop: 8, maxHeight: paletteExpanded ? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED, overflowY: 'auto' }}
+            data-testid="cc-palette-results"
+          >
             {paletteLoading ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : null}
             {!paletteLoading && paletteMatches.length === 0 && paletteRecent.length === 0 ? (
               /* CMP R4:空态必带下一步 hint(ES 法则 23),不是一句干巴巴的"没有" */
@@ -2696,6 +2793,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   title={`查看 ${item.dataId}（${item.namespaceId} / ${item.group}）`}
                   onClick={() => {
                     setPaletteOpen(false);
+                    // 展开态随选择收回复原（弹窗场景防溢出，见 paletteExpanded 注释）
+                    setPaletteExpanded(false);
                     openConfig(
                       { dataId: item.dataId ?? '', group: item.group, format: '', publicGroup: false, sizeBytes: null },
                       item.namespaceId,
@@ -2703,7 +2802,14 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   }}
                 >
                   <span className="config-center-row-dataid" title={item.dataId}><SoftBreakText text={item.dataId} /></span>
-                  <span className="config-center-row-group" title={`${item.namespaceId} / ${item.group}`}><SoftBreakText text={item.group} /></span>
+                  {/* 2026-11-22 信息分层：ns 段套环境语义色（生产=琥珀+600，EnvTag production
+                      同源 var；不加徽标不控行高），group 名保持次级灰——两段从「同一种灰」
+                      变成「坐标里谁是环境、谁是分组」一眼可辨。 */}
+                  <span className="config-center-row-group" title={`${item.namespaceId} / ${item.group}`}>
+                    <span style={nsEnvTone(item.namespaceId)}><SoftBreakText text={item.namespaceId} /></span>
+                    {' / '}
+                    <SoftBreakText text={item.group} />
+                  </span>
                 </button>
               ) : (
                 <button
@@ -2713,17 +2819,17 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   onClick={() => jumpToGroup({ namespaceId: item.namespaceId, group: item.group } as ConfigGroupRef)}
                 >
                   <span className="config-center-row-dataid" title={item.group}><SoftBreakText text={item.group} /></span>
-                  <span className="config-center-row-group" title={item.namespaceId}><SoftBreakText text={item.namespaceId} /></span>
+                  <span className="config-center-row-group" title={item.namespaceId}>
+                    <span style={nsEnvTone(item.namespaceId)}><SoftBreakText text={item.namespaceId} /></span>
+                  </span>
                 </button>
               )
             ))}
-            {!paletteLoading && paletteMatches
+            {!paletteLoading && paletteMatchRows
               /* 空查询且最近使用在场时,主列表让出重复项(最近已置顶,不重出现)。
                  波9 W-F2b:去重只认**分组项**(!item.dataId)——配置项与分组索引行
-                 宾语不同,最近看过某组的某文件不该把该组的分组行也吞掉。 */
-              .filter((row) => paletteQuery.trim() || !paletteRecent.some(
-                (item) => item.namespaceId === row.namespaceId && item.group === row.group && !item.dataId,
-              ))
+                 宾语不同,最近看过某组的某文件不该把该组的分组行也吞掉。
+                 2026-11-22:去重结果上移为 paletteMatchRows(展开开关的行数也吃它)。 */
               .map((row) => (
               <button
                 key={`${row.namespaceId}/${row.group}`}
@@ -2732,11 +2838,27 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 onClick={() => jumpToGroup(row)}
               >
                 <span className="config-center-row-dataid" title={row.group}><SoftBreakText text={row.group} /></span>
+                {/* 信息分层同上:ns 环境语义色 + 条数 tabular-nums(机器读数档,竖读对齐) */}
                 <span className="config-center-row-group" title={row.namespaceId}>
-                  <SoftBreakText text={row.namespaceId} /> · {row.configCount} 条
+                  <span style={nsEnvTone(row.namespaceId)}><SoftBreakText text={row.namespaceId} /></span>
+                  {' · '}
+                  <span style={{ fontVariantNumeric: 'tabular-nums' }}>{row.configCount} 条</span>
                 </span>
               </button>
             ))}
+            {/* 展开/收起出口(2026-11-22):超阈值才渲染,形态对照 xns 前缀族「…另有 N 族」钮 */}
+            {!paletteLoading && paletteRowCount > PALETTE_EXPAND_THRESHOLD ? (
+              <button
+                type="button"
+                data-testid="cc-palette-expand"
+                aria-expanded={paletteExpanded}
+                onClick={() => setPaletteExpanded((prev) => !prev)}
+                title={paletteExpanded ? '收起结果区，回到前几条' : `展开全部 ${paletteRowCount} 条（当前区高度受限于弹窗内滚动）`}
+                style={{ display: 'block', width: '100%', padding: '4px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+              >
+                {paletteExpanded ? '收起 ‹' : `展开全部 ${paletteRowCount} 条 ›`}
+              </button>
+            ) : null}
           </div>
         </Modal>
 
@@ -3272,8 +3394,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             openConfig(pendingEntry);
           }
         }}
-        // 2026-11-21 写侧闭环：历史面板「回滚到此版」——历史原文作 seedDraft 打开编辑抽屉
-        onRollbackDraft={(_history, historyContent) => rollbackToHistory(historyContent)}
+        // 2026-11-22 一键回滚：历史面板「回滚到此版」直调 POST /rollback（三跳路径已删，
+        // 见 rollbackToHistory 注释）；loading 态由抽屉 rollbackLoadingNid 承接（await 全程）
+        onRollbackDraft={(history) => void rollbackToHistory(history)}
         canRollback={canWriteConfig}
       />
 
@@ -3437,6 +3560,14 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             {' · '}分组 <Typography.Text code>{cloneGroup ?? ''}</Typography.Text>
           </Typography.Text>
           <Select
+            // 2026-11-22 判例对齐三件套（读数带 ns 切换 Select 同款，见同文件 ns 切换处注释）：
+            // ① showSearch——真实环境命名空间一多（qa/uat/prd/灰度…），滚动找没有输入快；
+            // ② popupMatchSelectWidth={false}——弹层放宽到选项实际宽，长 ns ID 不被窄输入框截成
+            //    无信息量前缀；③ option 原生 title——悬停看全登记名。
+            showSearch
+            filterOption={(input, option) =>
+              String(option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())}
+            popupMatchSelectWidth={false}
             style={{ width: 'min(360px, 80vw)' }}
             aria-label="选择整组克隆的目标命名空间"
             placeholder="选择目标环境"
@@ -3448,6 +3579,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               .map((item) => ({
                 value: item.namespaceId,
                 label: item.namespaceId + (item.environment ? `（${item.environment}）` : ''),
+                title: item.namespaceName || item.namespaceId,
                 // 目标红线置灰与蓝本子菜单同判据：public 目标无条件拒写、生产目标默认禁
                 disabled: isPublicNamespaceShape(item.namespaceId, item.namespaceName)
                   || (item.environment ?? '').trim().toLowerCase() === 'prod',
@@ -3465,12 +3597,34 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   : ''}
           </Typography.Text>
           {clonePlan && clonePlan.length > 0 && !cloneListLoading ? (
-            <div style={{ maxHeight: 160, overflowY: 'auto', borderTop: '1px solid var(--qh-border-secondary)', paddingTop: 8 }} data-testid="cc-clone-plan">
+            <div
+              style={{
+                maxHeight: clonePlanExpanded ? CLONE_PLAN_MAX_EXPANDED : CLONE_PLAN_MAX_COLLAPSED,
+                overflowY: 'auto',
+                borderTop: '1px solid var(--qh-border-secondary)',
+                paddingTop: 8,
+              }}
+              data-testid="cc-clone-plan"
+            >
               {clonePlan.map((item) => (
                 <Typography.Text key={item.dataId} style={{ display: 'block', fontSize: 12, padding: '1px 0' }} title={`${item.dataId}（${item.format}）`}>
                   {item.dataId}
                 </Typography.Text>
               ))}
+              {/* 展开/收起出口（2026-11-22）：超阈值才渲染，形态对照 xns 前缀族收起钮 */}
+              {clonePlan.length > CLONE_PLAN_EXPAND_THRESHOLD ? (
+                <button
+                  type="button"
+                  data-testid="cc-clone-plan-expand"
+                  aria-expanded={clonePlanExpanded}
+                  disabled={cloneRunning}
+                  onClick={() => setClonePlanExpanded((prev) => !prev)}
+                  title={clonePlanExpanded ? '收起清单，回到前几条' : `展开全部 ${clonePlan.length} 个文件`}
+                  style={{ display: 'block', width: '100%', padding: '4px 0', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+                >
+                  {clonePlanExpanded ? '收起 ‹' : `展开全部 ${clonePlan.length} 条 ›`}
+                </button>
+              ) : null}
             </div>
           ) : null}
           {cloneProgress ? (

@@ -35,8 +35,10 @@ public class McpKeySpec {
     private String credentialScope;
     /**
      * 字段级白名单（2026-11-21，可空）：null/空 = 不限制；非空 = 可见字段 =
-     * 档允许 ∩ 本清单（只收不放）。合法值见 {@link McpKeyFieldCatalog}，
-     * 密码类字段校验层直接 400。用户诉求：「最多能查到连接串/账号，暂时不提供密码」。
+     * 档允许族 ∩ 本清单（只收不放）。合法值见 {@link McpKeyFieldCatalog}，
+     * 密码类字段校验层直接 400。用户诉求：「最多能查到连接串/账号，暂时不提供密码」
+     * ——2026-11-22 档内明细：非 full 档明细不再整档清空，而是 ∩ 档允许族
+     * （endpoint-account=连接串+账号、endpoint=连接串、meta=空）。
      */
     private List<String> fieldAllowlist;
     /**
@@ -45,12 +47,15 @@ public class McpKeySpec {
      */
     private List<String> namespaces;
     /**
-     * 按连接粒度的口径覆盖（2026-11-21 波8，可空）：条目形状
-     * {@code {match:{productType?|environment?|connectionId?}, fieldAllowlist?:[..],
-     * expiresAt?:ISO-8601}}——命中行（match 三键全等值）的有效口径 =
-     * 基线 allowlist ∩ 条目 allowlist（只收不放）。null/空清单 = 不启用；更新时
-     * 空清单 = 清空覆盖。expiresAt 已过的条目运行期忽略（到期回基线）。
-     * 用户诉求「细维度」：全量基线之上按连接维度再收（例：仅 MYSQL 行只露连接串）。
+     * 按连接粒度的口径覆盖（2026-11-21 波8；2026-11-22 match 增 tool/action，可空）：
+     * 条目形状 {@code {match:{productType?|environment?|connectionId?|tool?|action?},
+     * fieldAllowlist?:[..], expiresAt?:ISO-8601}}——命中行（已给的 match 键全部等值；
+     * tool/action 是调用上下文键，如 {@code tool:"infra_connections" / action:"get"}，
+     * 只在等值工具/动作调用时命中）的有效口径 =
+     * 基线 allowlist ∩ 条目 allowlist（只收不放，且不超所在档允许族）。null/空清单 =
+     * 不启用；更新时空清单 = 清空覆盖。expiresAt 已过的条目运行期忽略（到期回基线）。
+     * 用户诉求「细维度」：全量基线之上按连接维度再收（例：仅 MYSQL 行只露连接串，
+     * 或仅在 get 动作里收窄）。
      */
     private List<Map<String, Object>> scopeOverrides;
     private Integer requestsPerMinute;

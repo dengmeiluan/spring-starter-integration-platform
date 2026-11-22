@@ -41,13 +41,15 @@ import java.util.regex.Pattern;
 public final class McpKeyFieldCatalog {
 
     /**
-     * 连接坐标族：url/endpointHost/host/port/scheme/addresses/uris/bucket/proxyPort/
-     * roHost/ssl/virtualHost/namesrvaddr/namespace/serviceName（后五个来自
-     * RabbitMQ/RocketMQ/Oracle parser 的实际 safeFields 键）。
+     * 连接坐标族：url/endpoint/endpointHost/host/port/scheme/addresses/uris/bucket/
+     * proxyPort/roHost/ssl/virtualHost/namesrvaddr/namespace/serviceName（virtualHost 起
+     * 来自 RabbitMQ/RocketMQ/Oracle parser 的实际 safeFields 键；endpoint 为
+     * ServiceIntegrationConnectionParser OSS/阿里云分支 properties.put("endpoint", safeUrl)
+     * 的真实产出键——波11 档内明细语义暴露的目录缺口）。
      */
     public static final Set<String> ENDPOINT_FIELDS = Collections.unmodifiableSet(
             new LinkedHashSet<String>(Arrays.asList(
-                    "url", "endpointHost", "host", "port", "scheme", "addresses",
+                    "url", "endpoint", "endpointHost", "host", "port", "scheme", "addresses",
                     "uris", "bucket", "proxyPort", "roHost", "ssl",
                     "virtualHost", "namesrvaddr", "namespace", "serviceName")));
 

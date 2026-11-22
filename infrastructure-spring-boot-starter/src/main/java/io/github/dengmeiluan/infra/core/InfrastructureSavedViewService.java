@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.core;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureSavedView;
 import io.github.dengmeiluan.infra.mapper.InfrastructureSavedViewMapper;
 import io.github.dengmeiluan.infra.spi.InfraUser;
@@ -139,10 +140,12 @@ public class InfrastructureSavedViewService {
     }
 
     /**
-     * 把一组筛选条件存成当前用户的常用视图。<b>同名即覆盖条件</b>——用户填了一个
+     * 把一组连接页筛选条件存成当前用户的常用视图。<b>同名即覆盖条件</b>——用户填了一个
      * 已存在的名字，意图就是「用新条件替换它」（见 mapper 的 upsert 说明）。
      *
-     * @param scope 页面域；必须在 {@link InfrastructureSavedViewCodec#supportedScopes()} 内
+     * @param scope 页面域；必须是 {@link InfrastructureSavedViewCodec#SCOPE_CONNECTIONS}——
+     *              连接查询对象配连接域的编解码器，错配域写进去的行读回时按另一套维度表
+     *              解，结果是「存了个视图，打开什么也没有」（域×类型一致性校验）
      * @param name  用户起的名字；两端空白会被 trim 掉——不 trim 的话
      *              {@code "生产异常"} 与 {@code " 生产异常"} 是唯一键上的两个不同值，
      *              用户会在列表里看到两个长得一模一样的条目
@@ -152,7 +155,27 @@ public class InfrastructureSavedViewService {
      */
     public InfrastructureSavedViewVO save(String scope, String name,
                                           InfrastructureConnectionQuery query) {
-        String validScope = requireSupportedScope(scope);
+        String validScope = requireScopeIs(scope,
+                InfrastructureSavedViewCodec.SCOPE_CONNECTIONS);
+        return doSave(validScope, name, InfrastructureSavedViewCodec.encode(query));
+    }
+
+    /**
+     * 资源定位页的对应重载：同一套封顶/upsert/回读编排，只是筛选面与编码器换成
+     * {@link InfrastructureResourceQuery} / {@code encodeResource}。
+     *
+     * @param scope 必须是 {@link InfrastructureSavedViewCodec#SCOPE_RESOURCE_LOCATOR}
+     *              （域×类型一致性校验，理由同 {@link #save}）
+     */
+    public InfrastructureSavedViewVO saveResourceLocator(String scope, String name,
+                                                        InfrastructureResourceQuery query) {
+        String validScope = requireScopeIs(scope,
+                InfrastructureSavedViewCodec.SCOPE_RESOURCE_LOCATOR);
+        return doSave(validScope, name, InfrastructureSavedViewCodec.encodeResource(query));
+    }
+
+    /** 两个保存重载的共用编排：校验名/身份 → 封顶判定 → upsert → 回读拿 id。 */
+    private InfrastructureSavedViewVO doSave(String validScope, String name, String filterJson) {
         String validName = requireValidName(name);
         String userId = requireCurrentUserId();
 
@@ -169,7 +192,7 @@ public class InfrastructureSavedViewService {
         view.setUserId(userId);
         view.setScope(validScope);
         view.setName(validName);
-        view.setFilterJson(InfrastructureSavedViewCodec.encode(query));
+        view.setFilterJson(filterJson);
         savedViewMapper.upsert(view);
 
         // 再读一次只为拿 id：upsert 走 ON CONFLICT，命中冲突分支时 useGeneratedKeys
@@ -241,7 +264,12 @@ public class InfrastructureSavedViewService {
         return false;
     }
 
-    private static String urlFragmentOrNull(InfrastructureSavedView row) {        try {
+    private static String urlFragmentOrNull(InfrastructureSavedView row) {
+        try {
+            if (InfrastructureSavedViewCodec.SCOPE_RESOURCE_LOCATOR.equals(row.getScope())) {
+                return InfrastructureSavedViewCodec.resourceUrlFragment(
+                        InfrastructureSavedViewCodec.decodeResource(row.getFilterJson()));
+            }
             return InfrastructureSavedViewCodec.toUrlFragment(
                     InfrastructureSavedViewCodec.decode(row.getFilterJson()));
         } catch (RuntimeException ex) {
@@ -252,10 +280,10 @@ public class InfrastructureSavedViewService {
     }
 
     /**
-     * 页面域白名单校验。<b>不靠 V13 的 CHECK 兜</b>：撞上 CHECK 得到的是一个数据库层
-     * 异常（500 + 约束名），而这里给的是 400。更要紧的是语义——白名单的正本是
-     * {@link InfrastructureSavedViewCodec#supportedScopes()}（有编解码器的域），
-     * CHECK 只是它在 DDL 上的影子。
+     * 页面域白名单校验（读路径 {@link #list} 用）。<b>不靠 CHECK 兜</b>：撞上 CHECK
+     * 得到的是一个数据库层异常（500 + 约束名），而这里给的是 400。更要紧的是语义——
+     * 白名单的正本是 {@link InfrastructureSavedViewCodec#supportedScopes()}
+     * （有编解码器的域），CHECK 只是它在 DDL 上的影子。
      */
     private static String requireSupportedScope(String scope) {
         String trimmed = scope == null ? "" : scope.trim();
@@ -264,6 +292,20 @@ public class InfrastructureSavedViewService {
             throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.INVALID_REQUEST);
         }
         return trimmed;
+    }
+
+    /**
+     * 写路径的域×类型一致性校验：域必须在白名单内，<b>且</b>必须与本重载绑定的
+     * 查询类型一致。第二个页面域出现后，同一个 scope 白名单背后有了两套编解码器，
+     * 「连接查询对象存进资源域」写进去的行读回时按资源维度表解——维度名对不上，
+     * 静默丢失全部筛选。这里在写入前把错配挡成 400。
+     */
+    private static String requireScopeIs(String scope, String expectedScope) {
+        String validScope = requireSupportedScope(scope);
+        if (!expectedScope.equals(validScope)) {
+            throw new InfrastructureCatalogException(InfrastructureCatalogErrorCode.INVALID_REQUEST);
+        }
+        return validScope;
     }
 
     private static String requireValidName(String name) {

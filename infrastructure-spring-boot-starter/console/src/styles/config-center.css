@@ -401,10 +401,11 @@
 
 /* 并排对比：左右各自一列行号 + 内容 */
 .config-center-diff {
+  position: relative; /* 2026-11-22：左右列宽拖拽手柄（.cc-diff-split-handle）以本容器定位 */
   margin-top: 12px;
   border: 1px solid var(--qh-fill);
   border-radius: var(--infra-radius-lg);
-  overflow: hidden;
+  overflow: hidden; /* 分割比默认值声明点（var() 守卫要求，--cc-col-w-* 同判例）：两抽屉 inline 下发的拖拽值同元素更高会盖过，须与 diffSplit.ts 的 DIFF_SPLIT_DEFAULT 同步（1fr/1fr = 等宽） */ --cc-diff-left: 1fr; --cc-diff-right: 1fr;
 }
 
 /* 扁平语言 v2（2026-11-17）：对比表头是**表头**，保留唯一一条下缘线，但改用
@@ -428,10 +429,42 @@
 
 .config-center-diff-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+  /* 2026-11-22：左右内容格比例变量化（--cc-diff-left/--cc-diff-right 由两抽屉的
+     .config-center-diff 容器 inline 下发，键 infra.config.diffSplit.v1 记忆）；
+     行号槽 44px 固定不参与。未下发时回退 1fr/1fr（既有等宽行为不变）。 */
+  grid-template-columns: 44px minmax(0, var(--cc-diff-left, 1fr)) 44px minmax(0, var(--cc-diff-right, 1fr));
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-group);
   line-height: 1.6;
+}
+
+/* 2026-11-22 diff 左右列宽拖拽手柄：8px 热区竖条叠在左右内容格分界带上
+   （左 = 44px 行号槽 + 左格百分比；热区中心对齐分界线，-4px 居中修正）。
+   视觉是 2px 发丝线（hover/focus 提亮为 --qh-primary），禁花哨装饰；
+   ARIA role=separator + 键盘 ←→/Shift/Home 在 JSX 层（rail 手柄同模式）。 */
+.cc-diff-split-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 2;
+  touch-action: none; /* 拖拽中阻止触摸滚动抢事件（pointer events 配套） */
+}
+.cc-diff-split-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--qh-border-secondary);
+  opacity: 0.6;
+}
+.cc-diff-split-handle:hover::after,
+.cc-diff-split-handle:focus-visible::after {
+  background: var(--qh-primary);
+  opacity: 1;
 }
 
 .config-center-diff-num {
@@ -477,6 +510,11 @@
   .config-center-diff-row .config-center-diff-num:nth-child(3),
   .config-center-diff-row .config-center-diff-cell:last-child {
     grid-column: 2;
+  }
+
+  /* 行内降级后没有「左右并排」可言，分割手柄随之隐藏（display 与下方规则集同组维护） */
+  .cc-diff-split-handle {
+    display: none;
   }
 }
 

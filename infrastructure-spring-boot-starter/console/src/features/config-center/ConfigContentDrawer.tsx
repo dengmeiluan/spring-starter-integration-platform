@@ -35,6 +35,17 @@ import VirtualizedCodeLines, { type CodeScrollRequest } from './VirtualizedCodeL
 import { findHitLineNumbers } from './virtualizedLines';
 import { formatHistoryTimestamp } from './history';
 
+/*
+ * 2026-11-22 固定 maxHeight 补「展开」出口：校验问题面板 maxHeight 220（≈7 行）此前
+ * 只能内滚——问题多（几十条重复键/tab 缩进）时逐条跳行号要一直拖滚动条。收起 220 /
+ * 展开拉满抽屉内可视区（70vh，抽屉自身不是滚动容器，上限防把工具行挤出视口）。
+ * **偏好持久化**（'1'/'0' 载荷，对照 contentValidate 同款抽屉偏好语言，键已登记
+ * prefsKeys）：抽屉是反复进出的工作台，展开偏好跨会话成立。
+ */
+const ISSUES_EXPANDED_PREF_KEY = 'infra.config.contentIssuesExpanded.v1';
+const ISSUES_MAX_COLLAPSED = 220;
+const ISSUES_MAX_EXPANDED = '70vh';
+
 /**
  * 配置原文抽屉。
  *
@@ -95,7 +106,8 @@ export default function ConfigContentDrawer({
    * 页面以 seedDraft 喂编辑抽屉，天然复用 diff 预览+校验门+409+双红线四道闸。
    * 不传则历史面板不渲染回滚钮。
    */
-  onRollbackDraft?: (history: ConfigHistoryEntry, historyContent: ConfigContent) => void;
+  /** 2026-11-22 一键回滚：直调页面层 POST /rollback（单端点，不再经手历史原文）。 */
+  onRollbackDraft?: (history: ConfigHistoryEntry) => void | Promise<void>;
   /** 回滚权限门（infra:config:write，页面层判定）。 */
   canRollback?: boolean;
 }) {
@@ -160,6 +172,16 @@ export default function ConfigContentDrawer({
   const toggleValidate = React.useCallback(() => {
     setValidateOpen((current) => {
       persistValidatePref(!current);
+      return !current;
+    });
+  }, []);
+  /** 校验面板展开态（2026-11-22，见 ISSUES_EXPANDED_PREF_KEY 注释；惰性读一次）。 */
+  const [issuesExpanded, setIssuesExpanded] = useState(
+    () => localStorage.getItem(ISSUES_EXPANDED_PREF_KEY) === '1',
+  );
+  const toggleIssuesExpanded = React.useCallback(() => {
+    setIssuesExpanded((current) => {
+      localStorage.setItem(ISSUES_EXPANDED_PREF_KEY, !current ? '1' : '0');
       return !current;
     });
   }, []);
@@ -365,9 +387,11 @@ export default function ConfigContentDrawer({
     void loadHistoryContent(activeHistory);
   }, [activeHistory, loadHistoryContent]);
   /*
-   * 回滚到此版（2026-11-21 写侧闭环）：拉该版本原文（复用 history-content 通道，
-   * 脱敏/截断语义同链）后交给页面层喂编辑抽屉。脱敏历史版原样交给编辑抽屉——
-   * 那边对 masked 草稿有既有禁发兜底（掩码写回线上是写路径最危险的事故形态）。
+   * 回滚到此版（2026-11-22 一键回滚改接线）：直通页面层 POST /rollback 单端点——
+   * 不再拉 history-content（历史原文在服务端内部直达数据面，浏览器经手一次 512K
+   * 原文往返纯属浪费，还引入「脱敏原文经草稿写回」的风险面）。loading 态
+   * rollbackLoadingNid 覆盖请求全程（await 回调）；失败横幅由页面 rollbackToHistory
+   * 的 catch 分类呈现（notify 单源），抽屉不再重复报错。
    */
   const rollbackToHistory = React.useCallback(async (entry: ConfigHistoryEntry) => {
     if (!content || !onRollbackDraft) {
@@ -375,15 +399,7 @@ export default function ConfigContentDrawer({
     }
     setRollbackLoadingNid(entry.nid);
     try {
-      const historyContent = await getConfigHistoryContent({
-        nid: entry.nid,
-        namespaceId: content.namespaceId,
-        group: content.group,
-        dataId: content.dataId,
-      });
-      onRollbackDraft(entry, historyContent);
-    } catch {
-      notify('历史版原文拉取失败，回滚未开始——请重试', { tone: 'warning' });
+      await onRollbackDraft(entry);
     } finally {
       setRollbackLoadingNid(null);
     }
@@ -794,8 +810,23 @@ export default function ConfigContentDrawer({
                 <>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     共 {issues.length} 条，行号可点跳转——体检结论只读不阻断，改不改、怎么改由你定
+                    {' '}
+                    {/* 全高/收起（2026-11-22）：问题多时拉满抽屉内可视区，形态对照 xns 前缀族收起钮 */}
+                    <button
+                      type="button"
+                      data-testid="cc-issues-expand"
+                      aria-pressed={issuesExpanded}
+                      onClick={toggleIssuesExpanded}
+                      title={issuesExpanded ? '收起问题面板，回到首屏高度' : '展开问题面板至抽屉可视区高度'}
+                      style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}
+                    >
+                      {issuesExpanded ? '收起' : '全高'}
+                    </button>
                   </Typography.Text>
-                  <div style={{ marginTop: 6, maxHeight: 220, overflowY: 'auto' }}>
+                  <div
+                    style={{ marginTop: 6, maxHeight: issuesExpanded ? ISSUES_MAX_EXPANDED : ISSUES_MAX_COLLAPSED, overflowY: 'auto' }}
+                    data-testid="cc-issues-list"
+                  >
                     {issues.map((issue, index) => (
                       <div key={`${issue.line}-${index}`} style={{ display: 'flex', gap: 8, alignItems: 'baseline', padding: '2px 0' }}>
                         <SemanticTag tone={issue.level === 'error' ? 'error' : issue.level === 'warn' ? 'warning' : 'info'}>

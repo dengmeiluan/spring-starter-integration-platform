@@ -36,6 +36,13 @@ package io.github.dengmeiluan.infra.catalog;
  *       分开：敢开发布不等于敢开删除，删除不可逆、恢复只能靠 Nacos /history 回滚）。</li>
  *   <li>{@link #DELETE_REJECTED}：数据面拒删/删除失败——响应体 false、非 2xx、形态不对、
  *       或删后回读兜底发现内容仍在（没删掉却报成功是事故）。</li>
+ *   <li>{@link #ROLLBACK_CONFLICT}（2026-11-22 一键回滚）：回滚的乐观锁冲突——expectedMd5
+ *       与远端当前内容不符（想覆盖的基线已被别人改）。与 PUBLISH_CONFLICT 分码，判例同
+ *       DELETE_CONFLICT：审计流水 opType=ROLLBACK 配 PUBLISH 前缀的码会误导排障；语义同样
+ *       是「刷新后重试」。</li>
+ *   <li>{@link #PRODUCTION_ROLLBACK_FORBIDDEN}：生产命名空间默认拒回滚——与发布**同门开关**
+ *       {@code infrastructure.config-center.allow-publish-production}（回滚就是覆盖写，
+ *       风险同级，不另设第三开关）；分码只为报文文案与审计流水可区分「拒的是回滚」。</li>
  * </ul>
  */
 public enum InfrastructureConfigCenterErrorCode {
@@ -50,7 +57,9 @@ public enum InfrastructureConfigCenterErrorCode {
     PUBLISH_REJECTED("PUBLISH_REJECTED"),
     DELETE_CONFLICT("DELETE_CONFLICT"),
     PRODUCTION_DELETE_FORBIDDEN("PRODUCTION_DELETE_FORBIDDEN"),
-    DELETE_REJECTED("DELETE_REJECTED");
+    DELETE_REJECTED("DELETE_REJECTED"),
+    ROLLBACK_CONFLICT("ROLLBACK_CONFLICT"),
+    PRODUCTION_ROLLBACK_FORBIDDEN("PRODUCTION_ROLLBACK_FORBIDDEN");
 
     private final String code;
 

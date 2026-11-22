@@ -35,6 +35,12 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.config.envOverviewDrawer.width.v1', usedBy: 'ConfigEnvOverviewDrawer(useResizableDrawer)', purpose: '全环境总览抽屉宽度记忆' },
   // 2026-11-21 W-CFG：配置原文抽屉校验开关（行号槽标色 + 问题面板的体检态，默认关）
   { key: 'infra.config.contentValidate.v1', usedBy: 'ConfigContentDrawer(contentValidator)', purpose: '配置原文校验开关' },
+  // 2026-11-22 布局交互残余清零批：diff 左右列宽拖拽（ConfigDiffDrawer/ConfigEditDrawer
+  // 同构视图共用一键）+ 两处固定 maxHeight 的展开出口（抽屉是反复进出的工作台，偏好
+  // 跨会话成立；palette/克隆清单两处弹窗内展开是会话态 useState，不落盘、无键）。
+  { key: 'infra.config.diffSplit.v1', usedBy: 'ConfigDiffDrawer/ConfigEditDrawer(diffSplit)', purpose: 'diff 左右内容格分割比（20–80 百分比整数，双击复位 50）' },
+  { key: 'infra.config.editDiffExpanded.v1', usedBy: 'ConfigEditDrawer', purpose: '编辑抽屉对比预览展开态（1/0，收起 320/展开 960）' },
+  { key: 'infra.config.contentIssuesExpanded.v1', usedBy: 'ConfigContentDrawer', purpose: '原文抽屉校验问题面板展开态（1/0，收起 220/展开 70vh）' },
   { key: 'infra.config.railWidth.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏宽度记忆（160–520）' },
   { key: 'infra.config.railCollapsed.v1', usedBy: 'ConfigCenterPage', purpose: '分组栏收起状态' },
   // 2026-11-21 波7 K12：主列表列宽定轨拖拽记忆，数组逐列 96–480。
@@ -99,4 +105,11 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   // + 01 总览体检栏可收起——两把新键，形态分别对齐 W8 keyColWidths / railCollapsed。
   { key: 'infra.sources.dirColWidths.v1', usedBy: 'SourcesPage', purpose: '来源目录两长文本列（来源/匹配字段）列宽记忆（数组，逐列 96–420）' },
   { key: 'infra.mcp.overviewDoctorCollapsed.v1', usedBy: 'McpAccessPage', purpose: '01 总览连接体检栏收起状态' },
+  // 2026-11-22 跨页域布局残余清零：资源分布抽屉三处固定高列表（矩阵 460/同源组
+  // 380/孤儿 300）的「展开全部/收起」记忆（各自记键，诉求互不相关）
+  // + 平台链接分组折叠态持久化（此前是会话态，刷新即回全展开）。
+  { key: 'infra.locator.matrixExpanded.v1', usedBy: 'InstanceTypeMatrixDrawer(useListExpandedPreference)', purpose: '矩阵列表展开全部状态（默认收起内滚）' },
+  { key: 'infra.locator.auditGroupsExpanded.v1', usedBy: 'AdoptionAuditDrawer(useListExpandedPreference)', purpose: '跨源同源组列表展开全部状态（默认收起内滚）' },
+  { key: 'infra.locator.auditOrphansExpanded.v1', usedBy: 'AdoptionAuditDrawer(useListExpandedPreference)', purpose: '孤儿嫌疑列表展开全部状态（默认收起内滚）' },
+  { key: 'infra.platform-links.foldedGroups.v1', usedBy: 'PlatformLinksPage', purpose: '分组折叠状态（JSON 数组，默认空集=全展开）' },
 ];

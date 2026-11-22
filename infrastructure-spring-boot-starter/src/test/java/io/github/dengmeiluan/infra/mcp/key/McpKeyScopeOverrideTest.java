@@ -189,8 +189,40 @@ class McpKeyScopeOverrideTest {
         assertTrue(ex.getMessage().contains("tenant"), "报错回显未知键名：" + ex.getMessage());
         assertTrue(ex.getMessage().contains("productType")
                         && ex.getMessage().contains("environment")
-                        && ex.getMessage().contains("connectionId"),
-                "报错误写明合法三键：" + ex.getMessage());
+                        && ex.getMessage().contains("connectionId")
+                        && ex.getMessage().contains("tool")
+                        && ex.getMessage().contains("action"),
+                "报错误写明合法五键全集：" + ex.getMessage());
+    }
+
+    @Test
+    void issueAcceptsToolActionMatchKeysAndRejectsBlankOnes() {
+        // 2026-11-22：match 增 tool/action 调用上下文键——合法非空字符串即可
+        // （是否真实存在的工具是调用方语义，校验层不查工具表）
+        McpKeySpec spec = spec("tool-scoped");
+        Map<String, Object> entry = new LinkedHashMap<String, Object>();
+        Map<String, Object> match = new LinkedHashMap<String, Object>();
+        match.put("tool", " infra_connections ");
+        match.put("action", "get");
+        entry.put("match", match);
+        entry.put("fieldAllowlist", Arrays.asList("url"));
+        spec.setScopeOverrides(Arrays.asList(entry));
+        McpKeyService.Issued issued = service().issue(KeyFixtures.admin(), spec);
+        Map<?, ?> storedMatch = (Map<?, ?>) issued.getRecord().getScopeOverrides()
+                .get(0).get("match");
+        assertEquals("infra_connections", storedMatch.get("tool"), "tool 键 trim 后归一落库");
+        assertEquals("get", storedMatch.get("action"));
+        // 空白 tool 值 400（与既有三键同纪律：空白按缺省会让「以为圈了工具」落空）
+        McpKeySpec blank = spec("blank-tool");
+        Map<String, Object> blankEntry = new LinkedHashMap<String, Object>();
+        Map<String, Object> blankMatch = new LinkedHashMap<String, Object>();
+        blankMatch.put("tool", "  ");
+        blankEntry.put("match", blankMatch);
+        blank.setScopeOverrides(Arrays.asList(blankEntry));
+        McpKeyException ex = assertThrows(McpKeyException.class, () ->
+                service().issue(KeyFixtures.admin(), blank));
+        assertEquals(400, ex.getStatus().value());
+        assertTrue(ex.getMessage().contains("tool"), "空白 tool 值 400 并回显键名：" + ex.getMessage());
     }
 
     // ───────────── 原地改 / 清空 / 审计 ─────────────

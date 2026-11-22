@@ -9,6 +9,7 @@ import { readoutHint } from '../features/resource-locator/readoutHint';
 import { SOURCE_REVEAL_STEP, sourcePickerView } from '../features/resource-locator/sourcePicker';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
+import { useResourceSavedViews, type SavedViewsFeedback } from '../hooks/useResourceSavedViews';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, startTransition, useState } from 'react';
 import { mapMeasureRowKey } from '../utils/measureRowChildren';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
@@ -750,6 +751,33 @@ export default function ResourceLocatorPage() {
       pageSize: query.pageSize || DEFAULT_PAGE_SIZE,
     });
   }, [query.pageSize]);
+
+  /* 常用视图（SavedView 扩 resource-locator）：四段编排在 useResourceSavedViews
+     （与连接页 useConnectionSavedViews 同构，选型理由见该文件头注释）。本页只接两样：
+     ① replaceQuery——视图反解产物走本页筛选单一入口（setMatchMode 派生态同步 +
+     保留当前页长，applyQualifiedName 先例同款；URL 由 query→replaceState effect
+     自动跟进，与深链机制不打架——setQuery 之外没有任何第二条改 URL 的路）；
+     ② feedback——收口 notify（error 落 warning 档，tone 无 error，连接页 R36 先例）。 */
+  const applySavedViewQuery = useCallback((next: InfrastructureResourceQuery) => {
+    setMatchMode(next.matchMode || 'CONTAINS');
+    setQuery({ ...next, pageSize: query.pageSize || DEFAULT_PAGE_SIZE });
+  }, [query.pageSize]);
+  const savedViewFeedback = useMemo<SavedViewsFeedback>(() => ({
+    success: (text) => notify(text, { tone: 'success' }),
+    error: (text) => notify(text, { tone: 'warning' }),
+  }), []);
+  const {
+    savedViews,
+    savedViewName,
+    setSavedViewName,
+    savingView,
+    savedViewsLoading,
+    savedViewsFailed,
+    reloadSavedViews,
+    applySavedView,
+    removeSavedView,
+    confirmSaveView,
+  } = useResourceSavedViews({ query, replaceQuery: applySavedViewQuery, feedback: savedViewFeedback });
 
   // Plan2-C3：命令面板。⌘K/Ctrl+K 原生监听（iframe 内门户若抢走快捷键，
   // 工具栏按钮是常备入口）；与连接页同名状态，便于两页对读。
@@ -4586,6 +4614,95 @@ const readoutHints = {
           </Space>
         <span className="infra-toolbar-divider" aria-hidden="true" />
         <Space size={8}>
+          {/* 常用视图（SavedView 扩 resource-locator）：保存/加载/删除当前过滤组合。
+              交互范式与连接中心 ToolbarFilters 的 SavedView Dropdown 同构（IA 重排：
+              应用在前、删除管理收尾、下拉页脚命名保存；删除前 Modal.confirm 确认），
+              样式类 infra-saved-view-* 由 ConsoleApp 全局引入的 connections.css 提供；
+              未提取共用组件的选型见 hooks/useResourceSavedViews.ts 头注释。 */}
+          <Dropdown
+            trigger={['click']}
+            onOpenChange={(open: boolean) => {
+              if (open) {
+                reloadSavedViews();
+              }
+            }}
+            menu={{
+              items: [
+                ...savedViews.map((view) => ({
+                  key: `apply:${view.id}`,
+                  label: view.name,
+                })),
+                ...(savedViews.length ? [{ type: 'divider' as const }] : []),
+                ...(savedViews.length ? [{
+                  key: 'delete-group-label',
+                  type: 'group' as const,
+                  label: '管理视图',
+                  children: savedViews.map((view) => ({
+                    key: `delete:${view.id}`,
+                    label: `删除：${view.name}`,
+                    // 删除前确认（连接中心同款）：误删高价值排障组合不可恢复
+                    onClick: () => {
+                      Modal.confirm({
+                        title: '删除常用视图',
+                        content: `确定删除「${view.name}」？删除后无法从界面恢复。`,
+                        okText: '删除',
+                        okButtonProps: { danger: true },
+                        cancelText: '取消',
+                        onOk: () => removeSavedView(view),
+                      });
+                    },
+                  })),
+                }] : []),
+              ].filter(Boolean),
+              onClick: ({ key }: { key: string }) => {
+                const view = savedViews.find((item) => `apply:${item.id}` === key);
+                if (view) {
+                  applySavedView(view);
+                }
+              },
+            }}
+            dropdownRender={(menu) => (
+              <div className="infra-saved-view-menu">
+                {savedViewsLoading ? (
+                  <div className="infra-saved-view-menu-loading">
+                    <Spin size="small" />
+                    <Typography.Text type="secondary">视图列表加载中…</Typography.Text>
+                  </div>
+                ) : savedViewsFailed ? (
+                  <Typography.Text type="secondary" className="infra-saved-view-menu-hint">
+                    视图列表加载失败（接口暂不可用）——不是没有保存过，可关闭后重开重试
+                  </Typography.Text>
+                ) : !savedViews.length ? (
+                  <Typography.Text type="secondary" className="infra-saved-view-menu-hint">
+                    还没有保存过视图：设置筛选后在下方命名保存，下次一键恢复
+                  </Typography.Text>
+                ) : null}
+                {menu}
+                <div className="infra-saved-view-menu-foot">
+                  <Input
+                    size="small"
+                    aria-label="视图名称"
+                    placeholder="视图名称"
+                    value={savedViewName}
+                    maxLength={128}
+                    onChange={(event) => setSavedViewName(event.target.value)}
+                  />
+                  {/* 空名 disabled：静默 return 无回音（连接中心踩过的坑） */}
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={savingView}
+                    disabled={!String(savedViewName || '').trim()}
+                    onClick={confirmSaveView}
+                  >
+                    存为视图
+                  </Button>
+                </div>
+              </div>
+            )}
+          >
+            <Button size="small" aria-label="常用视图">常用视图</Button>
+          </Dropdown>
           {/* 213 批审计#14：与连接中心同款 kbd 键帽——全局能力同一视觉呈现；
               二百八十三批：文案与连接中心统一为「命令面板」（2.0.53 同一动作
               同一词纪律），kbd 角标两侧同款，aria 快捷键披露不丢 */}

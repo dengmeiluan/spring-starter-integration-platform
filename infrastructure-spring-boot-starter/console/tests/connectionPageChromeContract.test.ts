@@ -79,3 +79,15 @@ test('W20 每页一实心钮：快照横幅「刷新来源」为 primary，错�
     '快照横幅的「刷新来源」应是实心主操作（本横幅唯一动作位）',
   );
 });
+
+test('2026-11-22 布局残余清零：五条 slim 横幅主文本 span 挂原生 title（纯 CSS 截断点配对）', () => {
+  // polish.css 的 .infra-slim-alert .ant-alert-title 是 nowrap+ellipsis 纯 CSS 截断、
+  // 无原生提示——文案被截后无全文出口。R159-P1「纯 CSS 截断点配对 title」纪律：
+  // title 主文本包 span 挂原生 title（恒加，截断态悬停生效）。已有 Tooltip/Popover
+  // 交互出口的两条（处置建议/来源清单）同样补——它们给的是「下一步」，不是行文全文。
+  assert.match(source, /<span title="实时推送已断开，列表浏览不受影响，正在重连…">实时推送已断开/);
+  assert.match(source, /title=\{<span title=\{`来自资源：\$\{fromTarget\.label\}`\}>\{`来自资源：\$\{fromTarget\.label\}`\}<\/span>\}/);
+  assert.match(source, /title=\{`连接数据未加载\$\{listLoadErrorReason/);
+  assert.match(source, /<span title=\{snapshotBanner\.text\}>\{snapshotBanner\.text\}<\/span>/);
+  assert.match(source, /title=\{`需关注的来源 \$\{unavailableConfiguredSources\.length\.toLocaleString\(\)\} 个——点击查看清单与原因`\}/);
+});

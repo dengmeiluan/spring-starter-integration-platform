@@ -42,17 +42,24 @@ public class InfrastructureConfigPublishAuditService {
 
     /**
      * 审计操作类型（2026-11-21 波10 DELETE 链）：{@value OP_TYPE_PUBLISH}=发布、
-     * {@value OP_TYPE_DELETE}=删除。
+     * {@value OP_TYPE_DELETE}=删除、{@value OP_TYPE_ROLLBACK}=回滚（2026-11-22 一键回滚）。
      *
-     * <p><b>为什么二值而不是 CREATE/UPDATE/DELETE 三值</b>：发布链虽有 CREATE 哨兵
+     * <p><b>为什么没有 CREATE/UPDATE 细分</b>：发布链虽有 CREATE 哨兵
      * （{@code baseMd5=CREATE}），但那是**调用方声明**而非远端事实，且守卫失败路径
      * （public 红线 / 生产拒 / 参数缺失）发生在哨兵解析**之前**——强行三值会让
      * 「失败的 CREATE」「失败的 UPDATE」在这些节点不可判定，只能再引入第四个值。
      * 「首次 or 更新」要看数据面事实时，Nacos /history 的 opType（I/U/D）比 starter
      * 审计的调用方声明更可信。二值先落，列已就位，未来需要细分时 ALTER 补值即可。
+     *
+     * <p><b>ROLLBACK 扩值是安全扩枚举</b>（2026-11-22）：op_type 列 VARCHAR(16)、无
+     * CHECK 约束，读取面全部**透传/兜底**而没有枚举拒绝链——ROW_MAPPER 只对 NULL/空
+     * 兜底 PUBLISH，其余原样透传；REST 出参按行透传。回滚是「覆盖写」性质独立的第三种
+     * 写动作（内容源=数据面 history 而非调用方），混进 PUBLISH 聚合会让「谁把配置改回
+     * 旧版了」在流水里不可见，扩第三值。
      */
     public static final String OP_TYPE_PUBLISH = "PUBLISH";
     public static final String OP_TYPE_DELETE = "DELETE";
+    public static final String OP_TYPE_ROLLBACK = "ROLLBACK";
 
     private final InfrastructureAuditLogger auditLogger;
     /** console 操作人来源；缺失（宿主未提供且非独立模式）时 operator 记 null（诚实保留）。 */
@@ -123,14 +130,17 @@ public class InfrastructureConfigPublishAuditService {
     private void writeSpiAudit(String namespaceId, String group, String dataId,
                                boolean success, String errorMsg, String opType) {
         boolean delete = OP_TYPE_DELETE.equals(opType);
-        String resource = (delete ? "config-delete" : "config-publish") + " ns=" + clip(namespaceId, 64)
+        boolean rollback = OP_TYPE_ROLLBACK.equals(opType);
+        String resource = (rollback ? "config-rollback" : delete ? "config-delete" : "config-publish")
+                + " ns=" + clip(namespaceId, 64)
                 + " group=" + clip(group, 64)
                 + " dataId=" + digest(dataId);
         InfraAuditEvent.Builder event = InfraAuditEvent.builder()
                 .module("基础设施")
-                .action(delete ? "CONFIG_DELETE" : "CONFIG_PUBLISH")
+                .action(rollback ? "CONFIG_ROLLBACK" : delete ? "CONFIG_DELETE" : "CONFIG_PUBLISH")
                 .method("INTERNAL")
-                .url("/api/infrastructure/config-center/" + (delete ? "delete" : "publish"))
+                .url("/api/infrastructure/config-center/"
+                        + (rollback ? "rollback" : delete ? "delete" : "publish"))
                 .success(success)
                 .resource(resource);
         if (!success) {

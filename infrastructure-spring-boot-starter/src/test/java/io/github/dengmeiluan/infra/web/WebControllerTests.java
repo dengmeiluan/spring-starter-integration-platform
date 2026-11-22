@@ -7,6 +7,7 @@ import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.core.InfrastructureSavedViewCodec;
 import io.github.dengmeiluan.infra.core.InfrastructureSavedViewService;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureSavedView;
 import io.github.dengmeiluan.infra.mapper.InfrastructureSavedViewMapper;
 import io.github.dengmeiluan.infra.spi.InfraUser;
@@ -28,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.TreeSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -110,9 +112,12 @@ public final class WebControllerTests {
     static class InfrastructureSavedViewControllerTest {
 
         private static final String CONNECTIONS = InfrastructureSavedViewCodec.SCOPE_CONNECTIONS;
+        private static final String RESOURCE_LOCATOR =
+                InfrastructureSavedViewCodec.SCOPE_RESOURCE_LOCATOR;
 
-        /** 三个 handler 的方法名，用反射逐个核，不硬编码注解值。 */
-        private static final String[] HANDLERS = {"list", "save", "delete"};
+        /** 全部 handler 的方法名，用反射逐个核，不硬编码注解值。 */
+        private static final String[] HANDLERS =
+                {"list", "save", "saveResourceLocator", "delete"};
 
         private final FakeMapper mapper = new FakeMapper();
         private final MutableSecurityContext security = new MutableSecurityContext();
@@ -123,33 +128,63 @@ public final class WebControllerTests {
         // ------------------------------------------------------------ 权限坐标
 
         /**
-         * 🔴 <b>本任务最重要的一条守卫</b>：三个端点的权限串必须与
-         * {@code InfrastructureConnectionController.list} ——「视图被套用时真正取数的
-         * 那个端点」——<b>逐字相同</b>。
+         * 🔴 <b>本域最重要的一条守卫（按域分权版）</b>：两个保存端点的权限串必须与
+         * 「视图被套用时真正取数的那个端点」<b>逐字相同</b>——
+         * {@code save}（连接域）对 {@code InfrastructureConnectionController.list}，
+         * {@code saveResourceLocator}（资源域）对
+         * {@code InfrastructureResourceLocatorController.searchByPost}。
          *
-         * <p>为什么这条耦合是「权限被回收时会不会越权」的全部答案：今天连接列表
-         * <b>没有行级授权</b>（{@code InfrastructureConnectionService.list(query)} 的签名里
-         * 没有用户参数），所以「权限被回收」只有一种形态——丢掉
-         * {@code infra:connection:view}。两处一致，则「能存的人一定能看，
-         * 不能看的人一定存不了」；两处一旦漂移，立刻出现一类用户能枚举另一类东西
-         * （Task 7 记过的同款失效模式）。</p>
+         * <p>为什么这条耦合是「权限被回收时会不会越权」的全部答案：两个列表端点都
+         * 没有行级授权，「权限被回收」各只有一种形态——丢掉各自的 view 权限。
+         * 两处一致，则「能存的人一定能看，不能看的人一定存不了」在各自域内成立；
+         * 两处一旦漂移，立刻出现一类用户能枚举另一类东西（Task 7 记过的同款失效模式）。</p>
          *
-         * <p>权限串从连接控制器<b>反射读出来</b>而不是抄一个字面量：抄的话，
+         * <p>权限串从两个数据端点<b>反射读出来</b>而不是抄字面量：抄的话，
          * 那边改了这边照样绿。</p>
          */
         @Test
-        void everyEndpointRequiresExactlyTheAuthorityThatGuardsTheDataTheViewNarrows()
+        void everySaveEndpointRequiresExactlyTheAuthorityThatGuardsTheDataTheViewNarrows()
                 throws Exception {
-            String authorityGuardingTheData = preAuthorizeOf(
+            String connectionAuthority = preAuthorizeOf(
                     InfrastructureConnectionController.class.getMethod(
                             "list", InfrastructureConnectionQuery.class));
-            assertTrue(authorityGuardingTheData.contains("infra:connection:view"),
-                    "连接列表端点的权限串变了，本类的前提需要重新审：" + authorityGuardingTheData);
+            assertTrue(connectionAuthority.contains("infra:connection:view"),
+                    "连接列表端点的权限串变了，本类的前提需要重新审：" + connectionAuthority);
 
-            for (String handler : HANDLERS) {
-                assertEquals(authorityGuardingTheData, preAuthorizeOf(handlerNamed(handler)),
-                        handler + " 的权限串与「视图所收窄的那份数据」的权限串不再一致 —— "
-                                + "两处漂移就会出现一类用户能枚举另一类东西");
+            String resourceAuthority = preAuthorizeOf(
+                    InfrastructureResourceLocatorController.class.getMethod(
+                            "searchByPost", InfrastructureResourceQuery.class));
+            assertTrue(resourceAuthority.contains("infra:resource-locator:view"),
+                    "资源搜索端点的权限串变了，本类的前提需要重新审：" + resourceAuthority);
+
+            assertEquals(connectionAuthority, preAuthorizeOf(handlerNamed("save")),
+                    "save（连接域）的权限串与连接列表端点不再一致 —— "
+                            + "两处漂移就会出现一类用户能枚举另一类东西");
+            assertEquals(resourceAuthority, preAuthorizeOf(handlerNamed("saveResourceLocator")),
+                    "saveResourceLocator（资源域）的权限串与资源搜索端点不再一致 —— "
+                            + "两处漂移就会出现一类用户能枚举另一类东西");
+        }
+
+        /**
+         * 🔴 <b>list / delete 是两权之一的粗门禁</b>：视图行是当前用户自己的私有
+         * UI 状态（读写按 user_id 等值下推），列/删自己的视图不披露未授权数据；
+         * 真正的数据门禁在视图被套用时由各列表端点执行。粗门禁必须<b>恰好包含两个
+         * 域的数据权限</b>——少一个是把某个域的用户挡在门外（他连自己的视图都看不到），
+         * 多一个别的权限是无据放宽。
+         */
+        @Test
+        void listAndDeleteAreCoarseGatedOnEitherDomainViewAuthority() throws Exception {
+            String connectionAuthority = preAuthorizeOf(
+                    InfrastructureConnectionController.class.getMethod(
+                            "list", InfrastructureConnectionQuery.class));
+            String resourceAuthority = preAuthorizeOf(
+                    InfrastructureResourceLocatorController.class.getMethod(
+                            "searchByPost", InfrastructureResourceQuery.class));
+            for (String handler : new String[] {"list", "delete"}) {
+                String actual = preAuthorizeOf(handlerNamed(handler));
+                assertTrue(actual.contains(connectionAuthority)
+                                && actual.contains(resourceAuthority),
+                        handler + " 的粗门禁缺了某个域的数据权限：" + actual);
             }
         }
 
@@ -195,23 +230,37 @@ public final class WebControllerTests {
         }
 
         /**
-         * 🔴 <b>一个权限串够用，前提是今天只有一个页面域。</b>
+         * 🔴 <b>每个页面域都必须有分权的保存端点</b>（单域时代那条「一刀切单权限串
+         * 在第二个域出现时必须演进」的预言守卫，演进后的形态）。
          *
-         * <p>这条断言存在的唯一目的是<b>在前提消失时变红</b>：
-         * {@link InfrastructureSavedViewCodec#supportedScopes()} 一旦多出第二个域，
-         * 「一刀切的单个 @PreAuthorize」立刻变成错的——那时必须改成按 scope 下推
-         * （Task 8c 的形态：端点做「两权之一」的粗门禁，真正的裁剪按维度进 SQL）。</p>
-         *
-         * <p>写成注释是不够的，注释不会变红。</p>
+         * <p>遍历 {@link InfrastructureSavedViewCodec#supportedScopes()}：每多一个域，
+         * 就必须存在一个用「该域数据端点权限串」把门的保存 handler——否则那个域的
+         * 视图要么被无权者写入（数据端点权限串没对上），要么该域的合法用户存不了
+         * 自己的视图。当前两域的落位：connections→save、resource-locator→
+         * saveResourceLocator；第三个域出现时本条会红，提醒补端点。</p>
          */
         @Test
-        void aSingleAuthorityIsOnlyCorrectWhileThereIsExactlyOnePageDomain() {
-            assertEquals(1, InfrastructureSavedViewCodec.supportedScopes().size(),
-                    "编解码器多出了第二个页面域，而本控制器仍然用一刀切的单个 @PreAuthorize —— "
-                            + "现在必须改成按 scope 下推权限（Task 8c 的形态：端点做粗门禁，"
-                            + "真正的裁剪按维度进 SQL），否则有一类页面域的视图会被无权者读写");
-            assertEquals(CONNECTIONS,
-                    InfrastructureSavedViewCodec.supportedScopes().iterator().next());
+        void everyPageDomainHasASaveEndpointGuardedByItsOwnDataAuthority() throws Exception {
+            String connectionAuthority = preAuthorizeOf(
+                    InfrastructureConnectionController.class.getMethod(
+                            "list", InfrastructureConnectionQuery.class));
+            String resourceAuthority = preAuthorizeOf(
+                    InfrastructureResourceLocatorController.class.getMethod(
+                            "searchByPost", InfrastructureResourceQuery.class));
+
+            Set<String> guardedScopes = new HashSet<String>();
+            for (String handler : HANDLERS) {
+                String authority = preAuthorizeOf(handlerNamed(handler));
+                if (authority.equals(connectionAuthority)) {
+                    guardedScopes.add(CONNECTIONS);
+                } else if (authority.equals(resourceAuthority)) {
+                    guardedScopes.add(RESOURCE_LOCATOR);
+                }
+            }
+            assertEquals(new TreeSet<String>(InfrastructureSavedViewCodec.supportedScopes()),
+                    new TreeSet<String>(guardedScopes),
+                    "存在没有分权保存端点的页面域——该域的视图写路径没有被"
+                            + "「视图所收窄的那份数据」的权限串把门");
         }
 
         // ------------------------------------------------------------ 端点坐标
@@ -225,11 +274,12 @@ public final class WebControllerTests {
             assertEquals("/api/infrastructure/saved-views", mapping.value()[0]);
         }
 
-        /** 三个 HTTP 动词各就各位：列表 GET、保存 POST、删除 DELETE /{id}。 */
+        /** HTTP 动词各就各位：列表 GET、两个保存 POST（按 consumes 分域）、删除 DELETE /{id}。 */
         @Test
         void theHttpVerbsMatchWhatEachOperationActuallyDoes() throws Exception {
             assertNotNull(handlerNamed("list").getAnnotation(GetMapping.class));
             assertNotNull(handlerNamed("save").getAnnotation(PostMapping.class));
+            assertNotNull(handlerNamed("saveResourceLocator").getAnnotation(PostMapping.class));
             DeleteMapping delete = handlerNamed("delete").getAnnotation(DeleteMapping.class);
             assertNotNull(delete);
             assertEquals("/{id}", delete.value()[0]);
@@ -238,14 +288,14 @@ public final class WebControllerTests {
         /**
          * JSON 请求体必须被挡成 415，不能静默存下一个空视图。
          *
-         * <p>保存端点没有 {@code @RequestBody}，条件按请求参数绑定。若放任
+         * <p>连接域保存端点没有 {@code @RequestBody}，条件按请求参数绑定。若放任
          * {@code application/json} 进来，Spring MVC 不报错、整个忽略请求体——存下的是
          * 条件为空的视图，而那恰好是合法的「全部连接」视图，事后无从发现。
          * 这是最难排查的一类失效：调用成功、数据合法、内容是错的。</p>
          *
          * <p>断言否定式 {@code consumes}：而不是正向限定 form-urlencoded——无请求体的
          * POST 通常不带 {@code Content-Type}，正向限定会把「条件全走 query string」
-         * 这种完全正确的调用也挡成 415。</p>
+         * 这种完全正确的调用也挡掉。</p>
          */
         @Test
         void aJsonBodyIsRejectedRatherThanSilentlySavingAnEmptyView() throws Exception {
@@ -257,6 +307,32 @@ public final class WebControllerTests {
                     "必须是否定式排除 JSON；正向限定会把无 Content-Type 的 query-string 调用也挡掉");
         }
 
+        /**
+         * 资源域保存端点必须<b>正向</b>只认 JSON，且真的有 {@code @RequestBody}：
+         * 它与连接域端点同路径、仅凭 consumes 互补区分——正向限定一旦漂移成否定式，
+         * 两个同路径 POST 的路由会重叠（Spring 启动即 Ambiguous mapping）或 JSON 调用
+         * 撞进连接域分支被 415。
+         */
+        @Test
+        void theResourceSaveEndpointIsTheJsonShapedTwinOfTheConnectionsOne() throws Exception {
+            PostMapping resourceSave =
+                    handlerNamed("saveResourceLocator").getAnnotation(PostMapping.class);
+            assertNotNull(resourceSave);
+            assertEquals(1, resourceSave.consumes().length,
+                    "资源域保存端点必须正向声明 consumes，与连接域的 !json 分支互补");
+            assertEquals(MediaType.APPLICATION_JSON_VALUE, resourceSave.consumes()[0]);
+            boolean hasRequestBody = false;
+            for (Annotation annotation
+                    : handlerNamed("saveResourceLocator").getParameterAnnotations()[2]) {
+                if (annotation instanceof org.springframework.web.bind.annotation.RequestBody) {
+                    hasRequestBody = true;
+                }
+            }
+            assertTrue(hasRequestBody,
+                    "资源域保存端点的查询参数必须有 @RequestBody——缺了它 JSON 体被静默忽略，"
+                            + "存下空视图且事后无从发现（连接域 415 守卫的同款理由）");
+        }
+
         /** 视图里装的是环境、实例名这些坐标值本身，不进任何缓存。 */
         @Test
         void everyResponseIsMarkedNoStore() {
@@ -265,6 +341,8 @@ public final class WebControllerTests {
             for (ResponseEntity<?> response : Arrays.<ResponseEntity<?>>asList(
                     controller.list(CONNECTIONS),
                     controller.save("生产异常", CONNECTIONS, queryOf("prod")),
+                    controller.saveResourceLocator("漂移排障", RESOURCE_LOCATOR,
+                            resourceQueryOf("prod")),
                     controller.delete(1L))) {
                 assertEquals("no-store", response.getHeaders().getCacheControl(),
                         "响应没标 no-store —— 视图里装的是环境、实例名这些坐标值本身");
@@ -287,14 +365,24 @@ public final class WebControllerTests {
             assertEquals(InfrastructureSavedViewCodec.encode(queryOf("prod")),
                     saved.getData().getFilterJson());
 
-            Result<List<InfrastructureSavedViewVO>> listed = controller.list(CONNECTIONS).getBody();
+            Result<InfrastructureSavedViewVO> resourceSaved = controller
+                    .saveResourceLocator("漂移排障", RESOURCE_LOCATOR, resourceQueryOf("prod"))
+                    .getBody();
+            assertNotNull(resourceSaved);
+            assertEquals(RESOURCE_LOCATOR, resourceSaved.getData().getScope());
+            assertEquals(InfrastructureSavedViewCodec.encodeResource(resourceQueryOf("prod")),
+                    resourceSaved.getData().getFilterJson(),
+                    "资源域端点把资源查询交给了错误的编解码器");
+
+            Result<List<InfrastructureSavedViewVO>> listed =
+                    controller.list(RESOURCE_LOCATOR).getBody();
             assertNotNull(listed);
             assertEquals(1, listed.getData().size());
 
-            Result<Boolean> deleted = controller.delete(saved.getData().getId()).getBody();
+            Result<Boolean> deleted = controller.delete(resourceSaved.getData().getId()).getBody();
             assertNotNull(deleted);
             assertTrue(deleted.getData());
-            assertTrue(controller.list(CONNECTIONS).getBody().getData().isEmpty());
+            assertTrue(controller.list(RESOURCE_LOCATOR).getBody().getData().isEmpty());
         }
 
         /**
@@ -373,6 +461,12 @@ public final class WebControllerTests {
 
         private static InfrastructureConnectionQuery queryOf(String environment) {
             InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+            query.setEnvironments(Arrays.asList(environment));
+            return query;
+        }
+
+        private static InfrastructureResourceQuery resourceQueryOf(String environment) {
+            InfrastructureResourceQuery query = new InfrastructureResourceQuery();
             query.setEnvironments(Arrays.asList(environment));
             return query;
         }

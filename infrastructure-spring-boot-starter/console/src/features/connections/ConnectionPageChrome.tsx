@@ -150,7 +150,10 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
             showIcon
             closable
             onClose={() => dismissBanner('offline')}
-            title="实时推送已断开，列表浏览不受影响，正在重连…"
+            /* 横幅标题纯 CSS 截断（polish.css nowrap+ellipsis、无原生提示）——主文本包
+               span 挂原生 title，被截断后悬停可看全文（R159-P1「纯 CSS 截断点配对
+               title」纪律，本文件五条横幅同一口径） */
+            title={<span title="实时推送已断开，列表浏览不受影响，正在重连…">实时推送已断开，列表浏览不受影响，正在重连…</span>}
           />
         ) : null}
         {/* 跨页跳转来源条：来自资源定位页「查找连接」时标识来路，可一键返回。 */}
@@ -161,7 +164,7 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
             showIcon
             closable
             onClose={() => setFromBannerDismissed(true)}
-            title={`来自资源：${fromTarget.label}`}
+            title={<span title={`来自资源：${fromTarget.label}`}>{`来自资源：${fromTarget.label}`}</span>}
             action={(
               <Button size="small" onClick={() => navigate(fromTarget.path)}>
                 返回资源
@@ -180,7 +183,9 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
             onClose={() => dismissBanner('list-error')}
             title={(
               <Tooltip title="最新连接数据加载失败，当前统计不能代表实际资源数量。请先重新加载；若来源本身不可达，可直接刷新来源重新生成快照。">
-                <span>
+                <span
+                  title={`连接数据未加载${listLoadErrorReason ? `（${listLoadErrorReason}）` : ''}——统计不代表实际资源数量（悬停看处置建议）`}
+                >
                   连接数据未加载
                   {listLoadErrorReason ? `（${listLoadErrorReason}）` : ''}
                   ——统计不代表实际资源数量（悬停看处置建议）
@@ -221,7 +226,7 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
             showIcon
             closable
             onClose={() => dismissBanner('snapshot')}
-            title={snapshotBanner.text}
+            title={<span title={snapshotBanner.text}>{snapshotBanner.text}</span>}
             action={snapshotBanner.showRefreshEntry ? (
               /* W20 主操作 primary 补位（斥候G 双证审计 TOP5-2）：对齐 links
                  「+新增链接」/mcp「签发密钥」的每页一实心钮纪律。斥候锚点给的
@@ -276,7 +281,7 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
                   </ul>
                 )}
               >
-                <span>需关注的来源 {unavailableConfiguredSources.length.toLocaleString()} 个——点击查看清单与原因</span>
+                <span title={`需关注的来源 ${unavailableConfiguredSources.length.toLocaleString()} 个——点击查看清单与原因`}>需关注的来源 {unavailableConfiguredSources.length.toLocaleString()} 个——点击查看清单与原因</span>
               </Popover>
             )}
           />

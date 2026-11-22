@@ -6,7 +6,12 @@ import org.junit.platform.suite.api.Suite;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureMatchMode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureSavedView;
 import io.github.dengmeiluan.infra.mapper.InfrastructureSavedViewMapper;
 import io.github.dengmeiluan.infra.spi.InfraUser;
@@ -18,7 +23,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -71,6 +78,8 @@ public final class SavedViewTests {
     static class InfrastructureSavedViewServiceTest {
 
         private static final String CONNECTIONS = InfrastructureSavedViewCodec.SCOPE_CONNECTIONS;
+        private static final String RESOURCE_LOCATOR =
+                InfrastructureSavedViewCodec.SCOPE_RESOURCE_LOCATOR;
 
         private final FakeMapper mapper = new FakeMapper();
         private final MutableSecurityContext security = new MutableSecurityContext();
@@ -303,15 +312,79 @@ public final class SavedViewTests {
         /**
          * 白名单的正本是编解码器，不是本类里的硬编码：遍历
          * {@link InfrastructureSavedViewCodec#supportedScopes()} 逐个必须被放行。
-         * 将来加了资源页视图，这条会自动覆盖它。
+         * 两个域各配各的查询类型（域×类型一致性），按域分派调用。
          */
         @Test
         void everyScopeThatHasACodecIsAccepted() {
             login(7L);
             for (String scope : InfrastructureSavedViewCodec.supportedScopes()) {
-                assertNotNull(service.save(scope, "视图-" + scope, queryOf("prod")),
-                        "有编解码器的页面域被挡在门外：" + scope);
+                if (InfrastructureSavedViewCodec.SCOPE_RESOURCE_LOCATOR.equals(scope)) {
+                    assertNotNull(service.saveResourceLocator(
+                            scope, "视图-" + scope, resourceQueryOf("prod")),
+                            "有编解码器的页面域被挡在门外：" + scope);
+                } else {
+                    assertNotNull(service.save(scope, "视图-" + scope, queryOf("prod")),
+                            "有编解码器的页面域被挡在门外：" + scope);
+                }
             }
+        }
+
+        /**
+         * 🔴 域×类型一致性：连接查询对象存进资源域（或反向）必须被挡成 400。
+         * 第二个域出现后同一个白名单背后有两套编解码器，错配的行读回时按另一套
+         * 维度表解——维度名对不上，全部筛选静默丢失，「存了个视图打开什么也没有」。
+         */
+        @Test
+        void mismatchedQueryTypeAndScopeIsRejectedBeforeTouchingTheDatabase() {
+            login(7L);
+            assertEquals(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                    assertThrows(InfrastructureCatalogException.class, () -> service.save(
+                            InfrastructureSavedViewCodec.SCOPE_RESOURCE_LOCATOR,
+                            "错配", queryOf("prod"))).getErrorCode(),
+                    "连接查询对象存进了资源域");
+            assertEquals(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                    assertThrows(InfrastructureCatalogException.class, () -> service.saveResourceLocator(
+                            InfrastructureSavedViewCodec.SCOPE_CONNECTIONS,
+                            "错配", resourceQueryOf("prod"))).getErrorCode(),
+                    "资源查询对象存进了连接域");
+            assertTrue(mapper.rows.isEmpty(), "错配调用不该写进任何行");
+        }
+
+        /**
+         * 资源域视图走自己的编解码器与 URL 片段前缀：{@code #/resource-locator?}，
+         * 不是连接域写死的 {@code #/connections?}。前端按片段前缀分派给
+         * {@code parseLocatorQuery} 反解——前缀错了视图应用不出来。
+         */
+        @Test
+        void resourceLocatorViewsCarryTheirOwnFragmentPrefix() {
+            login(7L);
+            InfrastructureSavedViewVO saved = service.saveResourceLocator(
+                    InfrastructureSavedViewCodec.SCOPE_RESOURCE_LOCATOR,
+                    "漂移排障", resourceQueryOf("prod"));
+
+            assertEquals(InfrastructureSavedViewCodec.encodeResource(resourceQueryOf("prod")),
+                    saved.getFilterJson(), "资源域落库字节必须出自 encodeResource");
+            assertTrue(saved.getUrlFragment().startsWith("#/resource-locator?"),
+                    "资源域片段前缀错了：" + saved.getUrlFragment());
+            assertTrue(saved.getUrlFragment().contains("env=prod"),
+                    "片段参数名应与前端 parseLocatorQuery 的键约定一致："
+                            + saved.getUrlFragment());
+        }
+
+        /**
+         * 封顶是<b>每人每域</b>，不是每人总量：连接域存满 100 不该挡住资源域——
+         * 两个域是两份独立的筛选书签，互相挤占没有理由。
+         */
+        @Test
+        void capsAreCountedPerScopeNotAcrossScopes() {
+            login(7L);
+            for (int i = 0; i < InfrastructureSavedViewService.MAX_VIEWS_PER_SCOPE; i++) {
+                service.save(CONNECTIONS, "连接视图-" + i, queryOf("prod"));
+            }
+            assertNotNull(service.saveResourceLocator(
+                    InfrastructureSavedViewCodec.SCOPE_RESOURCE_LOCATOR,
+                    "第一个资源视图", resourceQueryOf("uat")),
+                    "连接域撞上封顶连资源域也存不进了——封顶口径从每域变成了每人");
         }
 
         /** 同名保存第二次覆盖条件，而不是追加一行。 */
@@ -437,6 +510,12 @@ public final class SavedViewTests {
 
         private static InfrastructureConnectionQuery queryOf(String environment) {
             InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+            query.setEnvironments(Arrays.asList(environment));
+            return query;
+        }
+
+        private static InfrastructureResourceQuery resourceQueryOf(String environment) {
+            InfrastructureResourceQuery query = new InfrastructureResourceQuery();
             query.setEnvironments(Arrays.asList(environment));
             return query;
         }
@@ -816,7 +895,306 @@ public final class SavedViewTests {
             }
         }
 
+        // ============================================================== 资源定位页域
+
+        /**
+         * 资源页域编解码契约（SavedView 扩 resource-locator）。与连接域同源的纪律：
+         * 稳定字节（同义输入逐字节相同）；不同的两处：<b>排序要编</b>（资源域无存量行，
+         * 且排序是跨页服务端语义，排障组合离开排序少一半信息——取舍差异见
+         * {@code encodeResource} 注释）与 <b>decode 严格校验</b>（未知键拒/超限拒/
+         * 非法值拒——第一天落库的字节全部出自 encodeResource，严校验不误伤存量）。
+         */
+        private InfrastructureResourceQuery resourceQuery() {
+            InfrastructureResourceQuery query = new InfrastructureResourceQuery();
+            query.setKeyword("订单库");
+            query.setMatchMode(InfrastructureMatchMode.PREFIX);
+            query.setParentPath("order_db");
+            query.setEnvironments(Arrays.asList("prod"));
+            query.setProductTypes(Arrays.asList(InfrastructureProductType.MYSQL));
+            query.setResourceTypes(Arrays.asList(InfrastructureResourceType.TABLE));
+            query.setStructureStatuses(Arrays.asList(InfrastructureStructureStatus.STRUCTURE_DRIFT));
+            query.setLocationHealth(Arrays.asList("DEGRADED", "BLOCKED"));
+            query.setSourceIds(Arrays.asList("source-mysql-1"));
+            query.setSortBy("lastSeenAt");
+            query.setSortOrder("desc");
+            return query;
+        }
+
+        /** 每个资源维度的「一个已知合法值」，超限行为守卫用它填满 max+1 个。 */
+        private static final Map<String, String> RESOURCE_LEGAL_SEED;
+        static {
+            Map<String, String> seed = new LinkedHashMap<String, String>();
+            seed.put("environments", "prod");
+            seed.put("productTypes", "MYSQL");
+            seed.put("resourceTypes", "TABLE");
+            seed.put("structureStatuses", "CONSISTENT");
+            seed.put("locationHealth", "HEALTHY");
+            seed.put("sourceIds", "src-1");
+            RESOURCE_LEGAL_SEED = Collections.unmodifiableMap(seed);
+        }
+
+        @Test
+        void resourceEncodingIsStableAndRoundTripsEveryFilter() {
+            String encoded = InfrastructureSavedViewCodec.encodeResource(resourceQuery());
+            assertEquals(encoded, InfrastructureSavedViewCodec.encodeResource(resourceQuery()),
+                    "同组条件两次编码字节不同——「同一视图存两次得到两条记录」回来了");
+
+            InfrastructureResourceQuery decoded =
+                    InfrastructureSavedViewCodec.decodeResource(encoded);
+            assertEquals("订单库", decoded.getKeyword());
+            assertEquals(InfrastructureMatchMode.PREFIX, decoded.getMatchMode());
+            assertEquals("order_db", decoded.getParentPath());
+            assertEquals(Arrays.asList("prod"), decoded.getEnvironments());
+            assertEquals(Arrays.asList(InfrastructureProductType.MYSQL), decoded.getProductTypes());
+            assertEquals(Arrays.asList(InfrastructureResourceType.TABLE), decoded.getResourceTypes());
+            assertEquals(Arrays.asList(InfrastructureStructureStatus.STRUCTURE_DRIFT),
+                    decoded.getStructureStatuses());
+            assertEquals(Arrays.asList("BLOCKED", "DEGRADED"), decoded.getLocationHealth(),
+                    "decode 后维度内应升序（稳定编码的另一半）");
+            assertEquals(Arrays.asList("source-mysql-1"), decoded.getSourceIds());
+            assertEquals("lastSeenAt", decoded.getSortBy());
+            assertEquals("desc", decoded.getSortOrder());
+        }
+
+        /** 同义输入编同字节：插入序乱/重复/空白项；CONTAINS 与无排序用 canonical 省略形态。 */
+        @Test
+        void resourceEncodingNormalizesSynonymsToIdenticalBytes() {
+            InfrastructureResourceQuery a = resourceQuery();
+            a.setLocationHealth(Arrays.asList("BLOCKED", "DEGRADED", "DEGRADED"));
+            InfrastructureResourceQuery b = resourceQuery();
+            b.setLocationHealth(Arrays.asList(" DEGRADED ", null, "BLOCKED", ""));
+
+            assertEquals(InfrastructureSavedViewCodec.encodeResource(a),
+                    InfrastructureSavedViewCodec.encodeResource(b),
+                    "去重/trim/排序后同义的输入编出了不同字节");
+
+            InfrastructureResourceQuery contains = new InfrastructureResourceQuery();
+            contains.setKeyword("订单库");
+            contains.setMatchMode(InfrastructureMatchMode.CONTAINS);
+            InfrastructureResourceQuery noMode = new InfrastructureResourceQuery();
+            noMode.setKeyword("订单库");
+            assertEquals(InfrastructureSavedViewCodec.encodeResource(contains),
+                    InfrastructureSavedViewCodec.encodeResource(noMode),
+                    "CONTAINS 是 canonical 默认，显式写与省略必须同字节");
+            assertTrue(!InfrastructureSavedViewCodec.encodeResource(contains).contains("matchMode"),
+                    "CONTAINS 不该被编进 payload");
+        }
+
+        /**
+         * 大小写<b>保留</b>：codec 不做大小写归一（连接域 healthStates 的同款纪律——
+         * 归一是 normalizer 的职责，codec 再插一手小写化会让「只看异常」的视图静默变空；
+         * 资源域 locationHealth 落库列同是大写四态）。{@code "degraded"} 与
+         * {@code "DEGRADED"} 在编码侧是两个值，值域校验发生在 decode（只认大写 canonical）。
+         */
+        @Test
+        void resourceEncodingPreservesCaseBecauseNormalizationIsTheNormalizersJob() {
+            InfrastructureResourceQuery lower = new InfrastructureResourceQuery();
+            lower.setLocationHealth(Arrays.asList("degraded"));
+            InfrastructureResourceQuery upper = new InfrastructureResourceQuery();
+            upper.setLocationHealth(Arrays.asList("DEGRADED"));
+
+            assertTrue(!InfrastructureSavedViewCodec.encodeResource(lower)
+                            .equals(InfrastructureSavedViewCodec.encodeResource(upper)),
+                    "编码侧不该归一大小写——大小写不同的输入是两个值");
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource(
+                            InfrastructureSavedViewCodec.encodeResource(lower)),
+                    "小写值能被 decode 回来——资源域 decode 只认大写 canonical 四态");
+        }
+
+        /** 分页与游标不编（资源域契约：同连接域）；排序<b>要</b>编（资源域差异）。 */
+        @Test
+        void resourceEncodingSkipsPagingButKeepsSort() {
+            InfrastructureResourceQuery query = resourceQuery();
+            query.setPageNum(7);
+            query.setPageSize(50);
+            query.setCursor("order_db.orders");
+
+            String encoded = InfrastructureSavedViewCodec.encodeResource(query);
+            for (String forbidden : new String[] {"pageNum", "pageSize", "cursor"}) {
+                assertTrue(!encoded.contains(forbidden), forbidden + " 不该进资源域视图：" + encoded);
+            }
+            assertTrue(encoded.contains("\"sortBy\"") && encoded.contains("\"sortOrder\""),
+                    "排序是资源域过滤面的一部分，必须编进 payload：" + encoded);
+
+            // 无 sortBy 时 sortOrder 整个省略——方向离开键无意义
+            InfrastructureResourceQuery unsorted = new InfrastructureResourceQuery();
+            unsorted.setSortOrder("desc");
+            assertEquals("{}", InfrastructureSavedViewCodec.encodeResource(unsorted),
+                    "只有方向没有键的排序不该编出任何字节");
+        }
+
+        @Test
+        void resourceDecodeRejectsUnknownKeys() {
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource("{\"regions\":[\"x\"]}"),
+                    "未知键（连接域维度混进资源域）被放过了");
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource("{\"cursor\":\"x\"}"),
+                    "分页游标不是筛选条件，不该能被 decode 回来");
+            assertTrue(InfrastructureSavedViewCodec.decodeResource("{}").getEnvironments().isEmpty(),
+                    "空对象应解出无条件查询");
+            assertTrue(InfrastructureSavedViewCodec.decodeResource("  ").getEnvironments().isEmpty(),
+                    "空白输入应解出无条件查询");
+        }
+
+        /** 超限拒：逐维度按 DTO 的 {@code @Size} 上限 +1 真撞，不靠反射读常量自说自话。 */
+        @Test
+        void resourceDecodeRejectsDimensionsBeyondTheDtoSizeCap() throws Exception {
+            for (Map.Entry<String, javax.validation.constraints.Size> entry
+                    : resourceSizeCaps().entrySet()) {
+                String dimension = entry.getKey();
+                int max = entry.getValue().max();
+                String legalSeed = RESOURCE_LEGAL_SEED.get(dimension);
+                assertNotNull(legalSeed, "新数组维度缺「已知合法值」种子，守卫需同步：" + dimension);
+                List<String> tooMany = new ArrayList<String>();
+                for (int i = 0; i <= max; i++) {
+                    tooMany.add(legalSeed + "-" + i);
+                }
+                assertThrows(IllegalArgumentException.class,
+                        () -> InfrastructureSavedViewCodec.decodeResource(
+                                String.format("{\"%s\":[%s]}", dimension,
+                                        quoted(tooMany))),
+                        "维度 " + dimension + " 超过 @Size(max=" + max + ") 没被拒");
+            }
+        }
+
+        @Test
+        void resourceDecodeRejectsIllegalValuesAndOverlongScalars() {
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource(
+                            "{\"locationHealth\":[\"healthy\"]}"),
+                    "位置健康四态只认大写 canonical（落库 health_state 同款），小写被放过");
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource(
+                            "{\"productTypes\":[\"NOT_A_PRODUCT\"]}"),
+                    "枚举外的产品类型被放过");
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource(
+                            "{\"sortBy\":\"noSuchColumn\"}"),
+                    "白名单外的排序键被放过（服务端 resourceOrderByOf 会静默忽略它，"
+                            + "但存量字节只能出自 encodeResource，出现即手改库）");
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource(
+                            "{\"sortOrder\":\"desc\"}"),
+                    "孤儿 sortOrder（没有 sortBy）被放过");
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource(
+                            "{\"keyword\":\"" + repeat('x', 129) + "\"}"),
+                    "超长关键词被放过（DTO @Size(128) 的 decode 镜像）");
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource(
+                            "{\"environments\":\"prod\"}"),
+                    "数组维度给了标量形态被放过");
+            assertThrows(IllegalArgumentException.class,
+                    () -> InfrastructureSavedViewCodec.decodeResource(
+                            "{\"sourceIds\":[\"bad id!\"]}"),
+                    "形状外的来源 id 被放过（与前端 parseLocatorQuery 的白名单同款约束）");
+        }
+
+        @Test
+        void resourceUrlFragmentMatchesTheFrontendParserConventions() {
+            String fragment = InfrastructureSavedViewCodec.resourceUrlFragment(resourceQuery());
+
+            assertTrue(fragment.startsWith("#/resource-locator?"), fragment);
+            // 参数名/值形态与前端 parseLocatorQuery 逐字对齐：env=prod（逗号连接多值）
+            assertTrue(fragment.contains("env=prod"), fragment);
+            assertTrue(fragment.contains("health=BLOCKED%2CDEGRADED"), fragment);
+            assertTrue(fragment.contains("q="), fragment);
+            assertTrue(fragment.contains("mode=PREFIX"), fragment);
+            assertTrue(fragment.contains("parent=order_db"), fragment);
+            assertTrue(fragment.contains("sort=lastSeenAt") && fragment.contains("dir=desc"),
+                    fragment);
+            // 反解走前端同一台解析器的对偶断言：fragment 再经 encodeResource 应同字节
+            InfrastructureResourceQuery canonical = resourceQuery();
+            assertEquals(InfrastructureSavedViewCodec.resourceUrlFragment(canonical),
+                    InfrastructureSavedViewCodec.resourceUrlFragment(
+                            InfrastructureSavedViewCodec.decodeResource(
+                                    InfrastructureSavedViewCodec.encodeResource(canonical))),
+                    "urlFragment 与 encode/decode 不共享 canonical 中间产物——两台编码器漂移了");
+        }
+
+        /**
+         * 机械守卫（资源域版）：{@link InfrastructureResourceQuery} 上的全部 {@code List}
+         * 字段必须被资源域编解码器逐个覆盖——漏一维 = 存下来的视图比用户看到的列表宽。
+         * 超限守卫（{@link #resourceDecodeRejectsDimensionsBeyondTheDtoSizeCap}）依赖
+         * 本条先把维度集合钉住。
+         */
+        @Test
+        void everyArrayDimensionOnTheResourceQueryIsCoveredByTheCodec() {
+            List<String> onQuery = new ArrayList<String>();
+            for (Field field : InfrastructureResourceQuery.class.getDeclaredFields()) {
+                if (field.isSynthetic() || Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                if (List.class.isAssignableFrom(field.getType())) {
+                    onQuery.add(field.getName());
+                }
+            }
+            assertEquals(new TreeSet<String>(onQuery),
+                    new TreeSet<String>(InfrastructureSavedViewCodec.resourceDimensionNames()),
+                    "资源页可筛维度与编解码器覆盖的维度不一致——差集里的维度存不进视图也读不回来");
+        }
+
+        /** 连接域不受资源域扩容的影响：维度表、编码字节、片段前缀各归各。 */
+        @Test
+        void theConnectionsDomainIsUntouchedByTheResourceDomain() {
+            assertEquals(2, InfrastructureSavedViewCodec.supportedScopes().size(),
+                    "白名单应恰为 connections + resource-locator："
+                            + InfrastructureSavedViewCodec.supportedScopes());
+            assertTrue(InfrastructureSavedViewCodec.resourceDimensionNames()
+                            .containsAll(Arrays.asList("locationHealth", "sourceIds")),
+                    "资源维度不在连接维度表里");
+            assertTrue(!InfrastructureSavedViewCodec.dimensionNames().contains("locationHealth"),
+                    "资源维度混进了连接维度表——连接域的存量字节语义被动了");
+            assertEquals("{\"environments\":[\"prod\"],\"keyword\":\"行情\",\"productTypes\":[\"MYSQL\"]}",
+                    InfrastructureSavedViewCodec.encode(query()),
+                    "连接域编码字节随扩域变了——存量行的「同一视图两条记录」失效模式");
+            assertTrue(InfrastructureSavedViewCodec.toUrlFragment(query())
+                            .startsWith("#/connections?"),
+                    "连接域片段前缀被动了");
+        }
+
         // ------------------------------------------------------------------ 工具
+
+        /** 资源 DTO 数组维度的 {@code @Size} 上限（反射读注解，不抄常量）。 */
+        private static Map<String, javax.validation.constraints.Size> resourceSizeCaps() {
+            Map<String, javax.validation.constraints.Size> caps =
+                    new LinkedHashMap<String, javax.validation.constraints.Size>();
+            for (Field field : InfrastructureResourceQuery.class.getDeclaredFields()) {
+                if (field.isSynthetic() || Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                if (List.class.isAssignableFrom(field.getType())) {
+                    javax.validation.constraints.Size size =
+                            field.getAnnotation(javax.validation.constraints.Size.class);
+                    assertNotNull(size, "资源数组维度缺 @Size：" + field.getName());
+                    caps.put(field.getName(), size);
+                }
+            }
+            return caps;
+        }
+
+        /** ["a","b"] 形态的 JSON 数组字面量（值不含引号/反斜杠，输入受控）。 */
+        private static String quoted(List<String> values) {
+            StringBuilder json = new StringBuilder();
+            for (String value : values) {
+                if (json.length() > 0) {
+                    json.append(',');
+                }
+                json.append('"').append(value).append('"');
+            }
+            return json.toString();
+        }
+
+        /** Java 8 无 {@code String.repeat}。 */
+        private static String repeat(char c, int times) {
+            StringBuilder sb = new StringBuilder(times);
+            for (int i = 0; i < times; i++) {
+                sb.append(c);
+            }
+            return sb.toString();
+        }
 
         /** 按出现顺序取出 JSON 顶层对象的键——只用于键序断言，输入是本类自己编出来的。 */
         private List<String> keysInOrder(String json) {

@@ -18,6 +18,22 @@ import SemanticTag from '../../components/SemanticTag';
 
 const navigateInConsole = navigateConsoleRoute();
 
+/*
+ * 2026-11-22 跨页域布局残余清零：连接表机器值等宽档——endpoint 摘要 / namespace /
+ * Data ID / 实例名这类「可逐字符核对的标识」（复制给同事/贴回终端）此前只靠灰阶
+ * secondary，与散文列（健康描述）无字体区分。判据是 components/ResourceDetailPanels.tsx
+ * 的 machineValueKeyOf（endpoint/uri/host/addr/节点/地址 形态键）在 connections 域的
+ * 同构实现：**本地纯函数 + 注释回链，不跨 features import**（resource-locator 域不该
+ * 被连接表反向耦合；原判据键名是 KV label，这里是列字段名，口径各自维护）。命中列的
+ * 值文本走 connections.css 的 .connection-cell-machine（--infra-font-mono +
+ * tabular-nums，.connection-name-primary 同款先例）；键名漂移时静默降级回正文字体
+ * （可读性不受损，仅少一档等宽——原判例同款降级哲学）。title 全文（R159-C4）保持不动。
+ */
+const MACHINE_VALUE_KEY_PATTERN = /endpoint|uri|url|host|addr(ess)?|port|node|instance|namespace|dataid|regionid|(^|[a-z])id($|[^a-z])|版本|地址|节点|接入点/i;
+function machineValueKeyOf(key: string): boolean {
+  return MACHINE_VALUE_KEY_PATTERN.test(key || '');
+}
+
 /**
  * 2026-11-20 W3 连接→配置文件打通（零成本高频动线）：连接 VO 已带 namespaceId /
  * group / dataId（api/infrastructure.ts），一键带坐标跳服务配置页原文。
@@ -313,14 +329,21 @@ export function buildConnectionColumnRenderers(
           && addressSummary !== MASKED_SECRET;
         return (
           <div className="connection-compact-cell connection-compact-cell-stacked">
-            <Typography.Text title={displayValue(record.instanceName || record.instanceId)} className="connection-cell-text">
+            <Typography.Text
+              title={displayValue(record.instanceName || record.instanceId)}
+              className={machineValueKeyOf('instanceName') ? 'connection-cell-text connection-cell-machine' : 'connection-cell-text'}
+            >
               <HighlightText
                 text={displayValue(record.instanceName || record.instanceId)}
                 keyword={keyword}
               />
             </Typography.Text>
             <div className="connection-address-line">
-              <Typography.Text type="secondary" title={addressSummary} className="connection-cell-text">
+              <Typography.Text
+                type="secondary"
+                title={addressSummary}
+                className={machineValueKeyOf('nacosServerAddress') ? 'connection-cell-text connection-cell-machine' : 'connection-cell-text'}
+              >
                 {addressSummary}
               </Typography.Text>
               {addressCopyable ? (
@@ -352,7 +375,10 @@ export function buildConnectionColumnRenderers(
         return (
           <div className="connection-compact-cell">
             <div className="connection-address-line">
-              <Typography.Text title={namespaceIdentity.primary} className="connection-cell-text">
+              <Typography.Text
+                title={namespaceIdentity.primary}
+                className={machineValueKeyOf('namespaceId') ? 'connection-cell-text connection-cell-machine' : 'connection-cell-text'}
+              >
                 {namespaceIdentity.primary}
               </Typography.Text>
               {nsCopyable ? (
@@ -373,7 +399,8 @@ export function buildConnectionColumnRenderers(
             {namespaceIdentity.secondary ? (
               <Typography.Text
                 type="secondary"
-                title={namespaceIdentity.secondary} className="connection-cell-text"
+                title={namespaceIdentity.secondary}
+                className={machineValueKeyOf('namespaceId') ? 'connection-cell-text connection-cell-machine' : 'connection-cell-text'}
               >
                 {namespaceIdentity.secondary}
               </Typography.Text>
@@ -391,7 +418,10 @@ export function buildConnectionColumnRenderers(
         return (
           <div className="connection-compact-cell">
             <div className="connection-address-line">
-              <Typography.Text title={rendered} className="connection-cell-text">
+              <Typography.Text
+                title={rendered}
+                className={machineValueKeyOf('dataId') ? 'connection-cell-text connection-cell-machine' : 'connection-cell-text'}
+              >
                 {rendered}
               </Typography.Text>
               {copyable ? (

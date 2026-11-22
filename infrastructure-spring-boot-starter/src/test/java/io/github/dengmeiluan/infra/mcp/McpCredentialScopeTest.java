@@ -142,7 +142,7 @@ class McpCredentialScopeTest {
     }
 
     @Test
-    void endpointAccountScopeKeepsSummariesButStripsRevealCopyAndDetail() {
+    void endpointAccountScopeKeepsSummariesButTrimsDetailToTierFamily() {
         mockListPage(Collections.singletonList(fullConnection()));
         Object result = invoker.invoke(scoped(McpCredentialScope.ENDPOINT_ACCOUNT),
                 "infra_connections", "list", args("pageSize", 20));
@@ -150,7 +150,11 @@ class McpCredentialScopeTest {
         assertEquals("mysql-qa.internal:3306", row.getEndpointSummary(),
                 "endpoint-account 档保留连接串摘要（用户点名诉求：最多查到连接串/账号）");
         assertEquals("app_rw", row.getPrincipalSummary(), "endpoint-account 档保留账号摘要");
-        assertTrue(row.getDetailFields().isEmpty(), "endpoint-account 档细节 Map 置空");
+        // 档内明细（2026-11-22）：detailFields 按档允许族（坐标∪账号）裁剪而非整档清空
+        // ——夹具 endpoint ∈ 坐标族（本波目录补收真实键）、username ∈ 账号族，均保留
+        assertEquals(new LinkedHashSet<String>(Arrays.asList("endpoint", "username")),
+                row.getDetailFields().keySet(),
+                "endpoint-account 档明细 = 原始 ∩ 档允许族");
         assertTrue(row.getAllowedRevealFields().isEmpty(), "endpoint-account 档揭示位清空（受限 key 不得揭示）");
         assertTrue(row.getAllowedCopyFormats().isEmpty(), "endpoint-account 档复制位清空");
         assertEquals("orders-db", row.getDisplayName(), "目录元信息任何档都不动");
@@ -166,7 +170,8 @@ class McpCredentialScopeTest {
         InfrastructureConnectionVO row = rowAt(result, 0);
         assertEquals("mysql-qa.internal:3306", row.getEndpointSummary(), "endpoint 档连接串保留");
         assertNull(row.getPrincipalSummary(), "endpoint 档账号摘要置 null");
-        assertTrue(row.getDetailFields().isEmpty(), "endpoint 档细节 Map 置空");
+        assertEquals(Collections.singleton("endpoint"), row.getDetailFields().keySet(),
+                "endpoint 档明细 = 原始 ∩ 坐标族（endpoint 真实键本波入目录）");
         assertTrue(row.getAllowedRevealFields().isEmpty(), "endpoint 档揭示位清空");
         assertTrue(row.getAllowedCopyFormats().isEmpty(), "endpoint 档复制位清空");
         assertEquals("endpoint", ((Map<String, Object>) result).get("credentialScope"));
@@ -232,7 +237,8 @@ class McpCredentialScopeTest {
         // 刷出来的新目录与 list 同源同裁：否则「刷新」就是绕过口径的后门
         assertEquals("mysql-qa.internal:3306", records.get(0).getEndpointSummary());
         assertNull(records.get(0).getPrincipalSummary());
-        assertTrue(records.get(0).getDetailFields().isEmpty());
+        assertEquals(Collections.singleton("endpoint"), records.get(0).getDetailFields().keySet(),
+                "endpoint 档明细 = 原始 ∩ 坐标族");
         assertTrue(records.get(0).getAllowedRevealFields().isEmpty());
         assertTrue(records.get(0).getAllowedCopyFormats().isEmpty());
     }

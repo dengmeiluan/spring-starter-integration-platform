@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.configcenter;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigRollbackRequest;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
@@ -193,4 +194,29 @@ public interface InfrastructureConfigCenterService {
      * @return {@link InfrastructureConfigDeleteResult}，deletedMd5 = 被删内容的 MD5
      */
     InfrastructureConfigDeleteResult deleteConfig(InfrastructureConfigDeleteRequest request);
+
+    /**
+     * 一键回滚（2026-11-22）：把历史版本 {@code nid} 的原文以 CAS 发布为当前内容。
+     *
+     * <p>守卫链完整镜像 {@link #publish}：public 两道红线（PUBLIC_WRITE_FORBIDDEN——回滚
+     * 就是写入，共享命名空间红线一体）→ requireVisibleNamespace → groupVisible → 生产拒
+     * 与发布<b>同门开关</b> {@code infrastructure.config-center.allow-publish-production}
+     * （默认拒，PRODUCTION_ROLLBACK_FORBIDDEN——回滚是覆盖写，风险同级，不另设第三开关）。
+     *
+     * <p>内容源 = {@code dataPlaneClient.getConfigHistoryContent(nid)} 的<b>未脱敏原文</b>：
+     * 刻意不走 {@link #getHistoryContent}（那条链对生产命名空间打码/截断——把 {@code ******}
+     * 发回数据面等于内容损坏）；原文绝不经手调用方往返。历史不可用抛
+     * {@code HISTORY_NOT_AVAILABLE}（与 {@link #listHistory} 同语义，REST→409）。
+     *
+     * <p>乐观锁与 publish 同构：重读远端当前原文 → MD5 与 {@code request.expectedMd5}
+     * （引号归一）比对，不等即 {@code ROLLBACK_CONFLICT}——回滚是覆盖写，绝不无锁盲滚
+     * 把别人的新版本盖掉（因此 expectedMd5 必填，没有 delete 的「可空=无锁」契约位）。
+     * 比对通过后以当前远端 MD5 作 casMd5 调 {@code publishConfig}（数据面侧最后一段锁）。
+     *
+     * <p>审计行 opType=ROLLBACK；成功行 reason_code 落 {@code ROLLBACK_FROM_nid_<nid>}
+     * 溯源码（审计表没有 nid 列，「回滚到哪一版」只能记在那里），原文绝不进账。
+     *
+     * @return {@link InfrastructureConfigRollbackResult}，md5 = 回滚后内容（历史原文）的 MD5
+     */
+    InfrastructureConfigRollbackResult rollback(InfrastructureConfigRollbackRequest request);
 }

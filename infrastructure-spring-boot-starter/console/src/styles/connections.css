@@ -1903,3 +1903,14 @@ html[data-theme='dark'] .infra-saved-view-menu {
 /* 214 批审计#8：页身份标题嵌 KPI 行首——KeepAlive 双页切换时连接页此前只能
    靠 KPI 数字「猜」自己在哪（资源中心有独立页头标题）。零高度成本（28px
    行预算内），mock 渲染确认后落地（mock-page-title.png）。 */
+
+/* 2026-11-22 跨页域布局残余清零：机器值等宽档——实例坐标（endpoint 摘要）/
+   Namespace / Data ID 这类可逐字符核对的标识走等宽 + tabular-nums
+   （.connection-name-primary 同款 --infra-font-mono 先例），与散文列（健康/
+   凭据描述）拉开字体区分；判据在 connectionColumnRenderers.tsx 的
+   machineValueKeyOf（同构判例：components/ResourceDetailPanels.tsx），键名
+   漂移时静默降级回正文字体。 */
+.connection-cell-machine {
+  font-family: var(--infra-font-mono);
+  font-variant-numeric: tabular-nums;
+}
