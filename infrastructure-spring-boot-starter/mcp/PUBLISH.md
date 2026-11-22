@@ -26,7 +26,9 @@
 
 ```bash
 cd mcp
-npm publish --access public   # 非 scope 包默认即 public，该 flag 无害、显式表意
+npm publish --access public --registry=https://registry.npmjs.org
+# 非 scope 包默认即 public，该 flag 无害、显式表意；本机 registry 若是 npmmirror
+# 镜像（publish 不走镜像），必须显式 --registry 指回 npmjs.org，否则 ENOAUTH/404 假象。
 ```
 
 ## 发布后验证（十分钟内做完）
