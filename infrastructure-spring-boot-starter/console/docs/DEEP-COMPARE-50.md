@@ -1533,4 +1533,15 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 - **R224 [兵蚁终审+Lead 清零]**:双路终审(Java clean 4483+前端 2471 时点)**无 P0 无 P1**——凭据/权限/ns/竞态四维扫描零发现(新 VO 结构性无凭据字段;related-resources 门禁比端点字面更严;ns 五旁路全收口各有测试;轮询/双选/摘要竞态全有清理);P2×2 Lead 清(verify-local-mcp 帧缺失「未收到帧」替代 undefined 输出/diffHistory 全限定名风格统一);verify-original-goal 窗口 5200→6600 八演同型(W-J3 三 action 描述段推出)。
 - **门禁终态**:后端 clean 全量 **4483/0 BUILD SUCCESS**(4415→+68)/前端全量 **2477 过+1skip 0 失败**(2409→+68)/tsc 0/lint 0/build 7.72s/交互探针 **18/18**/对齐 **0 超差**/mcp **44/44**。未 bump 未发版=**2.0.115 候令态**;npm publish 仍候令(用户令「发布 quotehub 之后…支持更多客户端」条件已满足,外部动作待显式确认)。
 - **backlog 记档(本轮斥候发现,按价值排队,判死清单不变)**:资源实例维筛选(矩阵点格 instances 键,后端 query 无该维——L1)/环境×产品交叉分布视图(A1)/自由标签 V22 表(M2,DDL-only 纯 CREATE 合规 V21 先例)/key 续期通道(过期即死 409 与注释「要续期」矛盾,S4#9)/preview 沙盘 tool:action 上下文+有效口径 verdicts(S4#7)/MCP 审计按 credentialScope 聚合(S4#13)/Sources 单源重扫手动钮(R185 刀10 禁 URL 深链,手动+guard 需重裁决)/alias+displayName 进 search_text(L3)/key 级 IP 白名单(需 trusted-proxy 语义先行,S4#6)。
+
+### 波14 发版执行章——2.0.115 上产线(2026-11-22 16:4x~17:0x,用户令「请直接发布」;波14 全量 2.0.114→2.0.115)
+
+**发版链**:
+- bump 五处(仓根 README/README_EN/QUICKSTART+starter pom/README)→**084583b3**。
+- **mvn clean deploy 在线全量 4483/0 一次成功**(自带 console 构建)→nexus thirdparty 上架;三向 md5 **b2a0ea00**(nexus 拉回≡本地 target≡本地仓 D:/mvn_repository)+BOOT-INF=0+波14 指纹全在 jar(InfrastructureConnectionRelationService/ConfigHistoryDiffVO/ConnectionRelatedResourceVO)。
+- **quotehub 隔离 clone 发版**:本地引用克隆 --no-hardlinks @a2153db(对方 lane 今晨 1.0.84 esquerystudio 线,无冲突)→clone 内 bump infra 2.0.100→2.0.115(**91d0417**,主树恒 2.0.100 判例延续)→拷 .env→`python -X utf8 scripts/release.py --project-root <clone> --mode deploy --target backend`→**发版完成 20261122165428**,Spring Boot 启动成功+验证完成。
+- ⭐坑:`py -X utf8` 启动器失效——py 默认指 3.13 但 **C:\Python313 已不存在(注册表残留)**,报「Unable to create process」乱码;PATH python=3.11.1(带 paramiko)直接 `python -X utf8` 一次过。波13 命令形态记录随迁。
+- **产线回归全过**:①字节四向链 PASS(产线主 jar 内嵌 infra 2.0.115 md5≡nexus≡本地,SSH paramiko+base64 远程通道,两层 zipfile 解包);②console 200(index.html);③MCP initialize 200(protocolVersion 2024-11-05);④**三新端点 related-resources/related-configs/diff-history 全 401**(路由在+鉴权把门=部署且被权限守卫);⑤版本回读 200(20261122.140550,backend-only 预期前端为对方 lane 全量版);⑥Flyway 无新迁移(V20 V21 已在 2.0.114 应用,本波零 DDL 干净启动)。
+- **npm publish 卡登录**:本机 ~/.npmrc 只有 npmmirror 镜像无 npmjs 凭据(whoami ENEEDAUTH);发布前检查全过(pack 白名单恰 5 件/registry 版本 1.0.0 未占用/非 private/mcp 44 绿)。**待用户跑 `npm login --registry=https://registry.npmjs.org` 完成浏览器认证后**,执行 `cd mcp && npm publish --access public --registry=https://registry.npmjs.org`(PUBLISH.md 手册)。
+- **提交链**:93aaf5d9(波14 功能 101 文件)→084583b3(bump)。
 - **遗留候令**:npm publish(PUBLISH.md 就绪)/PgIT 真库触发。
