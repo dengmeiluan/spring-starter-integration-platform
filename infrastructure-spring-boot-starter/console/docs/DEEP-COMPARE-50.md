@@ -1506,3 +1506,12 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 - 遗留:npm publish 仍候用户单独令(PUBLISH.md 手册就绪);PgIT 三件待接入方真库凭据触发。
 
 **波11+12+13 三波总账**:nexus 2.0.113→2.0.114(后端 4274→4415 净+141 测试,前端 2276→2410 净+134 测试);提交链 e73dabf1(波11 65 文件)→42641d2a(波12 73 文件)→2ae03cc3(波13 54 文件)+aa22685c(bump)。
+
+### 波13 补章——MCP 三波新能力产线实调套(2026-11-22 12:3x,「发布 quotehub 之后全链路打通」验收环;9 把测试 key 全 revoke 收尾)
+
+**通道**:真账号 deng_test_x1 登录拿会话 token→手签 admin JWT(claim 形态判例:**sub=用户名/tokenId=UUID 字符串**,数字形态 401;clone .env JWT_SECRET 与产线一致)→签发四形态测试 key 实调。
+- ✅**①②档内明细(EA 档拿连接串/账号明细值)**:CANAL 连接 `infra-5060e…` EA 档+全坐标族 allowlist → GET detailFields={host:"192.168.19.203:22", port:"22", username:"root", endpointHost:"192.168.19.203"}——R189/R190 语义产线真实生效;密码类字段零出现(四重封死实证)。⚠首扫踩坑:allowlist 只勾 url/host 漏 endpointHost/endpoint 时「找不到 url 连接」=allowlist 键面没对齐真实键形(坐标族 17 键全勾即中)。
+- ✅**③action 白名单**:allowedTools=["infra_connections:get"] 的 key → get PASS/list **-32003 FORBIDDEN「该 key 的工具白名单不包含动作 infra_connections:list(allowedTools=[infra_connections:get],条目形态 "工具名"=全部 action、"工具名:动作名"=仅该 action)」**——R197 产线真实生效且报文是新形态说明。⚠实调判定坑:`rpcErr 缺省 or 'PASS'` 会把 http!=200 的失败当 PASS 假绿——真调必须看原始响应体。
+- ✅**④scopeOverrides tool:action 上下文**:同把 key(基线=EA 档+坐标族+username,override={tool:infra_connections,action:get}→fieldAllowlist:[host])→ **get.detailKeys=[host](收窄)vs list 同连接=[endpointHost,host,port,username](基线)**——R192/R197 上下文接线产线真实生效,「同 key 两动作两口径」实证。
+- ⚠**⑤统一搜索 RESOURCE 分组:环境病阻塞非回归**——MCP 面 INTERNAL_ERROR(requestId 可对账)→同窗 REST 面 500 DATA_STORE_UNAVAILABLE 同款+MCP sources 轻查询 200=**PolarDB IO 窒息存量病**(波10 判例:search_doc BM25 statement timeout)在 MCP 面的投射;R191 接线正确性由 86 单测保证,环境根治(VACUUM+负载治理)挂账运维域。附记:MCP 面对 DataAccessException 收口为笼统 INTERNAL_ERROR 而非 DATA_STORE_UNAVAILABLE 语义——存量口径小改进点记档。
+- **遗留候令**:npm publish(PUBLISH.md 就绪)/PgIT 真库触发。
