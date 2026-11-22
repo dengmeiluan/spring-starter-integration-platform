@@ -39,7 +39,9 @@ import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow;
 import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionSourceRow;
 import io.github.dengmeiluan.infra.vo.InfrastructureInstanceTypeMatrixVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureMemberHistogramRow;
 import io.github.dengmeiluan.infra.vo.InfrastructureOrphanSuspectRow;
+import io.github.dengmeiluan.infra.vo.InfrastructureScanCountReconcileRow;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO;
@@ -1403,6 +1405,259 @@ class InfrastructureResourceLocatorServiceImplTest {
 
         assertTrue(thrown.getMessage().contains("statement timeout"),
                 "主查询 mapper 异常原样冒泡（500 语义），不降级不吞");
+    }
+
+    /**
+     * 波16 W-C2 catalog-stats 并行化（产线窒息实测首查 25s 病根）：主 GROUPING SETS
+     * 与五扩维原**串行**——各子查询撞 5s statement timeout 逐个叠加。并行后总耗时
+     * = max(子查询) 而非 sum：六个子查询各延时 500ms（串行基线 ≥3s、并发闸 4 两波
+     * ≈1s），断言 < 2s。同时钉住各维降级档：主聚合超时 → 主五维零值形态；扩维失败
+     * （member/provider）→ 该维 null；预算内成功的扩维（environment/adopted/
+     * reconcile）照常返回——与 W-C1 独立降级语义逐维一致。
+     */
+    @Test
+    void catalogStatsRunsSubQueriesInParallelSoTimeoutsDoNotStack() {
+        stubAuditScope();
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    Thread.sleep(500L);
+                    throw new RuntimeException(
+                            "canceling statement due to statement timeout");
+                });
+        when(groupMapper.selectEnvironmentGroupCounts(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    Thread.sleep(500L);
+                    return Collections.singletonList(facet("uat"));
+                });
+        when(groupMapper.selectMemberHistogram(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    Thread.sleep(500L);
+                    throw new RuntimeException("statement timeout");
+                });
+        when(groupMapper.selectProviderGroupCounts(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    Thread.sleep(500L);
+                    throw new RuntimeException("statement timeout");
+                });
+        when(catalogMapper.selectAdoptedGroupTotal(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    Thread.sleep(500L);
+                    return 3L;
+                });
+        InfrastructureScanCountReconcileRow reconcileRow =
+                new InfrastructureScanCountReconcileRow();
+        reconcileRow.setSourceKey(AUTHORIZED_SOURCE_KEYS.get(0));
+        reconcileRow.setScannedCount(4L);
+        reconcileRow.setCatalogActiveCount(4L);
+        when(scanStateMapper.selectCountReconciliation(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    Thread.sleep(500L);
+                    return Collections.singletonList(reconcileRow);
+                });
+
+        long startedAt = System.nanoTime();
+        InfrastructureCatalogStatsVO stats = service.catalogStats(BOTH);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - startedAt);
+
+        // 串行基线 6×500ms=3s；并发闸 4 → 两波 ≈1s；2s 阈值两侧各留 1s 余量
+        assertTrue(elapsedMillis < 2_000L,
+                "子查询并行后总耗时 = max 而非 sum（实测 " + elapsedMillis + "ms）");
+        // 降级档逐维钉住（W-C1 契约不因并行漂移）
+        assertEquals(0L, stats.getLogicalCount());
+        assertEquals(0L, stats.getPhysicalCount());
+        assertTrue(stats.getTypeCounts().isEmpty());
+        assertEquals(1, stats.getEnvironmentCounts().size());
+        assertEquals("uat", stats.getEnvironmentCounts().get(0).getValue());
+        assertNull(stats.getMemberHistogram(), "失败扩维维持 null 降级档");
+        assertNull(stats.getProviderCounts(), "失败扩维维持 null 降级档");
+        assertEquals(3L, stats.getAdoptedGroupTotal().longValue());
+        assertEquals(1, stats.getSourceReconcile().size());
+    }
+
+    /**
+     * 波16 W-C2 stats 并行总预算封顶：单个扩维拖过预算 → 该维按失败同款降级 null，
+     * 其余维度与主五维照常返回，响应不等满该子查询的完整 statement timeout
+     * （预算经同包字段注入缩短，生产默认 6s 实跑单测太慢）。
+     */
+    @Test
+    void catalogStatsBudgetDegradesLaggingSubQueryInsteadOfWaitingFullTimeout() {
+        stubAuditScope();
+        service.statsQueryBudgetMillis = 300L;
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(statsTotalRow(42L, 100L));
+        when(groupMapper.selectEnvironmentGroupCounts(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    Thread.sleep(1_500L);
+                    return Collections.singletonList(facet("uat"));
+                });
+        InfrastructureMemberHistogramRow bucket =
+                new InfrastructureMemberHistogramRow();
+        bucket.setBucket(1);
+        bucket.setGroupCount(2L);
+        bucket.setMemberSum(2L);
+        when(groupMapper.selectMemberHistogram(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(Collections.singletonList(bucket));
+
+        long startedAt = System.nanoTime();
+        InfrastructureCatalogStatsVO stats = service.catalogStats(BOTH);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - startedAt);
+
+        assertNull(stats.getEnvironmentCounts(), "拖过预算的子维按失败同款降级 null");
+        assertNotNull(stats.getMemberHistogram(), "预算内完成的子维照常返回");
+        assertEquals(6, stats.getMemberHistogram().size(), "直方图六桶恒定形状");
+        assertEquals(42L, stats.getLogicalCount());
+        assertTrue(elapsedMillis < 1_300L,
+                "不等满慢子查询（实测 " + elapsedMillis + "ms < 1500ms 慢查询时长）");
+    }
+
+    /**
+     * 波16 W-C2 search count 短预算（SET LOCAL 方案读码否决后的 Java 等价物，见
+     * search 内裁决注释）：count 慢于预算（默认 1.5s，这里注入 200ms）→ total 降级
+     * 下界估算 + totalReliable=false，主查询结果不受影响，响应不等 count 的完整
+     * statement timeout（产线 10.7s → max(page, ≤1.5s)）。
+     */
+    @Test
+    void searchCountBudgetDegradesSlowCountWithoutWaitingFullTimeout() {
+        InfrastructureResourceQuery query = query();
+        query.setKeyword("orders");
+        query.setPageNum(2);
+        query.setPageSize(5);
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        InfrastructureResourceCatalog catalogRow = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "orders", null,
+                "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), eq(5), eq(5), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(docOf(catalogRow.getResourceKey())));
+        when(catalogMapper.selectActivePositionsByIdentities(
+                eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(catalogRow));
+        service.searchCountBudgetMillis = 200L;
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyList(), anyList()))
+                .thenAnswer(invocation -> {
+                    Thread.sleep(1_200L);
+                    return 7L;
+                });
+
+        long startedAt = System.nanoTime();
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, BOTH);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - startedAt);
+
+        // 下界估算 = offset(2-1)*5 + 本页 1 行 = 6；count 预算耗尽如实标记不可靠
+        assertEquals(6L, result.getTotal());
+        assertFalse(result.isTotalReliable());
+        assertEquals(1, result.getRecords().size(), "主查询结果不受 count 预算耗尽影响");
+        assertTrue(elapsedMillis < 1_000L,
+                "count 预算耗尽即降级，不等慢 count（实测 " + elapsedMillis + "ms < 1200ms）");
+    }
+
+    /**
+     * 波16 W-C2 readRetry 不重发 statement timeout：PG 57014（query_canceled）与
+     * 连接死亡同被 Spring 映射为 DataAccessResourceFailureException（2.0.3 重试的
+     * 盲区）——同一慢语句立即重发必再撞同一超时（产线 count 5s+5s 双倍等待真因）。
+     * count 首次失败即冒泡降级（times(1)），下界估算语义不变；真连接故障（无 57014
+     * 标记）维持重试一次（由 searchRetriesOnceOnTransientConnectionFailure 钉住）。
+     */
+    @Test
+    void searchCountDoesNotRetryStatementTimeoutCancel() {
+        InfrastructureResourceQuery query = query();
+        query.setKeyword("orders");
+        query.setPageNum(2);
+        query.setPageSize(5);
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        InfrastructureResourceCatalog catalogRow = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "orders", null,
+                "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), eq(5), eq(5), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(docOf(catalogRow.getResourceKey())));
+        when(catalogMapper.selectActivePositionsByIdentities(
+                eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(catalogRow));
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyList(), anyList()))
+                .thenAnswer(invocation -> {
+                    throw new org.springframework.dao.DataAccessResourceFailureException(
+                            "canceling statement due to statement timeout",
+                            new java.sql.SQLException(
+                                    "canceling statement due to statement timeout",
+                                    "57014"));
+                });
+
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, BOTH);
+
+        assertEquals(6L, result.getTotal(), "下界估算 = offset(2-1)*5 + 本页 1 行");
+        assertFalse(result.isTotalReliable());
+        assertEquals(1, result.getRecords().size());
+        // 57014 = 服务端已按 statement_timeout 取消：不重发（重发必再撞同一超时）
+        verify(docMapper, times(1)).count(
+                eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList());
+    }
+
+    /**
+     * 波16 W-C2 共享池生命周期：shutdown()（@PreDestroy）后投影查询提交被拒 →
+     * 退回调用线程串行（等价并行前路径），不把「正在关闭」放大成新异常面（500）；
+     * 池全程构造期单例 + daemon + PreDestroy 统一 shutdownNow，无逐请求池创建泄漏。
+     */
+    @Test
+    void searchStillServesFromCallerThreadAfterExecutorShutdown() {
+        InfrastructureResourceQuery query = query();
+        query.setKeyword("orders");
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        InfrastructureResourceCatalog catalogRow = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "orders", null,
+                "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(docOf(catalogRow.getResourceKey())));
+        when(catalogMapper.selectActivePositionsByIdentities(
+                eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(catalogRow));
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyList(), anyList()))
+                .thenReturn(7L);
+
+        service.shutdown();
+
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, BOTH);
+
+        assertEquals(7L, result.getTotal());
+        assertTrue(result.isTotalReliable());
+        assertEquals(1, result.getRecords().size(), "池关闭后串行兜底仍正确装配");
     }
 
     private void stubAuditScope() {

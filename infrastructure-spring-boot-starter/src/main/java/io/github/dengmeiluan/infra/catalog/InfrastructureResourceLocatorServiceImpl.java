@@ -97,6 +97,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -140,8 +141,21 @@ public class InfrastructureResourceLocatorServiceImpl
     private static final int HARD_LIVE_WORKERS = 2;
     private static final long HARD_LIVE_SOURCE_TIMEOUT_MILLIS = 5_000L;
     private static final long HARD_LIVE_TOTAL_TIMEOUT_MILLIS = 30_000L;
-    /** 投影查询并行池大小（stats 5 聚合 + search 2 查询峰值并发；懒创建零闲置）。 */
+    /** 投影查询并行池大小（stats 主+五扩维 6 聚合 + search 2 查询峰值并发；懒创建零闲置）。 */
     private static final int PROJECTION_QUERY_POOL_SIZE = 8;
+    /** 波16 W-C2：stats 并行总预算——自提交起算的等待上限。各子查询 5s statement
+     *  timeout 并行后同时起表，预算 = 5s + 装配/网络余量；预算内未返回的子维按
+     *  W-C1 降级档收口（主五维零值形态 / 扩维 null），不等满、不 500。 */
+    private static final long STATS_QUERY_BUDGET_MILLIS = 6_000L;
+    /** 波16 W-C2：search count 短预算——count 是辅助查询（total 可降级下界估算），
+     *  不该陪主查询吃满 5s statement timeout。SET LOCAL 方案读码否决（见 search
+     *  内裁决注释），Java 侧提交时刻起算的预算等价实现。 */
+    private static final long SEARCH_COUNT_BUDGET_MILLIS = 1_500L;
+    /** 波16 W-C2：stats 子查询并发上限（保守档）。Hikari 池大小在服务层不可读
+     *  （只有 mapper 代理，无 DataSource 面），4 = 聚合面连接占用与「饿死主链」
+     *  （search count/page 2 连接 + 宿主常规查询）之间的保守取舍；单飞
+     *  （aggregateWithCache）已保证同键同时只有一次计算，全局占用有界。 */
+    private static final int STATS_QUERY_PARALLELISM = 4;
     private static final Pattern LOCATOR_CONNECTION_ID =
             Pattern.compile("^infra-[0-9a-f]{64}$");
     private static final Pattern LOCATOR_SOURCE_KEY =
@@ -178,10 +192,12 @@ public class InfrastructureResourceLocatorServiceImpl
     private final long liveSourceTimeoutMillis;
     private final long liveTotalTimeoutMillis;
     private final ThreadPoolExecutor liveSearchExecutor;
-    /** 投影查询并行执行器（2.0.0 性能终局）：search 的 count/selectPage 与 stats 的 5 个
-     * 聚合均为无依赖查询（各自独立连接，串行版即无共享快照）。与 liveSearchExecutor
-     * 隔离——live 源探测是长 IO，混池会互相饿死。MyBatis mapper 代理线程安全
-     * （SqlSessionTemplate 每次调用独立 session），allowed 为不可变列表只读共享。 */
+    /** 投影查询并行执行器（2.0.0 性能终局；波16 W-C2 stats 侧实际接线）：search 的
+     * count/selectPage 与 stats 的主 GROUPING SETS+五扩维均为无依赖查询（各自独立
+     * 连接，串行版即无共享快照）。与 liveSearchExecutor 隔离——live 源探测是长 IO，
+     * 混池会互相饿死。MyBatis mapper 代理线程安全（SqlSessionTemplate 每次调用独立
+     * session），allowed 为不可变列表只读共享。stats 子查询另经 statsQueryLimiter
+     * 并发闸（见 STATS_QUERY_PARALLELISM）封顶连接占用。 */
     private final ExecutorService projectionQueryExecutor;
     /** 聚合表 mapper：检索/stats 直查预聚合行（逻辑资源维度表已做好，不再依赖内存快照）。 */
     private InfrastructureResourceLogicalGroupMapper groupMapper;
@@ -820,13 +836,27 @@ public class InfrastructureResourceLocatorServiceImpl
         String userOrderBy = resourceOrderByOf(query.getSortBy(), query.getSortOrder());
         boolean keyset = normalized.cursor != null && !normalized.cursor.trim().isEmpty()
                 && userOrderBy == null;
-        CompletableFuture<Long> totalFuture = CompletableFuture.supplyAsync(
+        /* 波16 W-C2（产线 2.0.117 实测 search 10.7s 残留病根）：count 与 page 并行
+           自 2.0.0 已存在——10.7s 的真因是 count 撞 5s statement timeout（PG
+           SQLState 57014 经 Spring PostgreSQL sql-error-codes 落入
+           DataAccessResourceFailureCodes）被 readRetry 当「瞬时连接故障」原路重发，
+           同一慢语句立即重发必再撞同一超时，count 侧 5s+5s 双倍等待。双重收口：
+           ① readRetry 识别 57014 不再重发（见其裁决注释）；
+           ② count 加独立短预算（辅助查询不该陪主查询吃满 5s）。SET LOCAL
+              statement_timeout=1500 方案读码否决：mapper 查询走 SqlSessionTemplate
+              autocommit 单语句、无事务边界可控，SET LOCAL 无落点；裸 SET 会污染
+              Hikari 归还的池化连接（殃及后续无关语句）。Java 侧提交时刻起算的
+              预算等价：count 与 page 同时起表，total 最多等 1.5s，预算耗尽即按
+              W-C1 降级档收口（下界估算 + totalReliable=false），响应耗时 =
+              max(page, ≤1.5s count) ≤ 5s；后台未竟 count 由池线程自行收尾。 */
+        long countDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
+                searchCountBudgetMillis);
+        CompletableFuture<Long> totalFuture = submitProjectionQuery(
                 () -> readRetry(() -> docMapper.count(
                         runtime.origin(), routed.whereSql, effectiveSourceKeys,
-                        normalized.locationHealthStates)),
-                projectionQueryExecutor);
+                        normalized.locationHealthStates)));
         CompletableFuture<List<InfrastructureResourceSearchDoc>> pageFuture =
-                CompletableFuture.supplyAsync(() -> readRetry(() -> keyset
+                submitProjectionQuery(() -> readRetry(() -> keyset
                         ? docMapper.selectPageKeyset(
                                 runtime.origin(), routed.whereSql,
                                 normalized.cursor.trim(), normalized.pageSize,
@@ -836,8 +866,7 @@ public class InfrastructureResourceLocatorServiceImpl
                                 userOrderBy != null ? userOrderBy : routed.orderBySql,
                                 offsetOf(normalized.pageNum, normalized.pageSize),
                                 normalized.pageSize, effectiveSourceKeys,
-                                normalized.locationHealthStates)),
-                        projectionQueryExecutor);
+                                normalized.locationHealthStates)));
         /* 2026-11-22 波16 W-C1（产线实测 search 10.2s≈2×5s 双超时叠加）：join 顺序
            对调为 page→count——主查询超时仍走既有 500 语义（主数据不可降级），但
            **只等一次 5s**，不再先 join count 把响应拖到 count+page 双超时；count
@@ -852,7 +881,11 @@ public class InfrastructureResourceLocatorServiceImpl
         List<InfrastructureResourceSearchDoc> page = safeDocs(joinQuery(pageFuture));
         Long counted = null;
         try {
-            counted = joinQuery(totalFuture);
+            counted = joinWithinBudget(totalFuture, countDeadlineNanos);
+        } catch (TimeoutException countBudgetExpired) {
+            log.warn("[Infrastructure] search count 超出 {}ms 预算，total 降级为本页"
+                    + "下界估算（totalReliable=false，主查询结果不受影响）",
+                    Long.valueOf(searchCountBudgetMillis));
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] search count 查询失败，total 降级为本页下界"
                     + "估算（totalReliable=false，主查询结果不受影响）：{}",
@@ -1252,6 +1285,14 @@ public class InfrastructureResourceLocatorServiceImpl
     /** 单飞锁 guard（键与缓存键同串；条目数 = 权限档组合数，随 allowed 组合有界）。 */
     private final ConcurrentHashMap<String, Object> aggregateLockGuards =
             new ConcurrentHashMap<>();
+    /** 波16 W-C2：stats 子查询并发闸（permits = STATS_QUERY_PARALLELISM，池线程内
+     *  query 前 acquire）——封顶聚合面的瞬时连接占用，余量留给主链与宿主常规查询。 */
+    private final Semaphore statsQueryLimiter = new Semaphore(STATS_QUERY_PARALLELISM);
+    /** 波16 W-C2：并行预算毫秒数（生产恒默认值；非 final 是为同包测试注资缩短
+     *  预算避免单测实跑 6s——沿 AggregateEntry.cachedAt 非 final 测试注资判例）。 */
+    long statsQueryBudgetMillis = STATS_QUERY_BUDGET_MILLIS;
+    /** 同上：search count 预算（默认 1.5s；测试可缩短）。 */
+    long searchCountBudgetMillis = SEARCH_COUNT_BUDGET_MILLIS;
 
     /** 缓存条目：cachedAt 非 final——TTL 过期测试反射推进用（同包）。 */
     static final class AggregateEntry<T> {
@@ -1356,13 +1397,40 @@ public class InfrastructureResourceLocatorServiceImpl
            无权短路分支同构：Hero 显 0、列漏斗空，不炸）；五扩维 api 类型注释已带
            显式 `| null` 降级档，维持既有独立 null 降级。行集非空时的形状违约（缺
            总计行/维度列 null）仍是 internalError 防御路径——不降级不缓存。 */
+        /* 波16 W-C2（产线窒息实测首查 25s）：主 GROUPING SETS 与五扩维原为串行——
+           各子查询撞 5s statement timeout 逐个叠加成 25s（缓存命中 0.035s 已生效，
+           病在 miss 路径）。改并行：共享 projectionQueryExecutor 提交，并发闸
+           见 STATS_QUERY_PARALLELISM（连接占用封顶，余量留主链）；mapper 代理
+           线程安全（SqlSessionTemplate 每次调用独立 SqlSession/连接）。总耗时 =
+           max(子查询) 而非 sum，各 5s 超时同时起表、以并行总预算封顶（预算内未
+           返回的子维按 W-C1 降级档收口）。池拒绝（@PreDestroy 后）由提交包装
+           退回调用线程串行——等价并行前路径，不新增异常面。 */
+        long statsDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
+                statsQueryBudgetMillis);
+        CompletableFuture<List<InfrastructureCatalogStatsAggregateVO>> mainFuture =
+                submitStatsQuery(() -> docMapper.statsAggregate(origin, authzSourceKeys));
+        CompletableFuture<List<InfrastructureCatalogStatsVO.EnvironmentCount>> environmentFuture =
+                submitStatsQuery(() -> environmentCountsOrDegrade(origin, authzSourceKeys));
+        CompletableFuture<List<InfrastructureCatalogStatsVO.MemberBucket>> memberFuture =
+                submitStatsQuery(() -> memberHistogramOrDegrade(origin, authzSourceKeys));
+        CompletableFuture<List<InfrastructureCatalogStatsVO.ProviderCount>> providerFuture =
+                submitStatsQuery(() -> providerCountsOrDegrade(origin, authzSourceKeys));
+        CompletableFuture<Long> adoptedFuture =
+                submitStatsQuery(() -> adoptedGroupTotalOrDegrade(origin, authzSourceKeys));
+        CompletableFuture<List<InfrastructureCatalogStatsVO.SourceReconcile>> reconcileFuture =
+                submitStatsQuery(() -> sourceReconcileOrDegrade(origin, authzSourceKeys));
         List<InfrastructureCatalogStatsAggregateVO> rows;
         boolean mainDegraded = false;
         try {
-            rows = safeStatsRows(docMapper.statsAggregate(origin, authzSourceKeys));
+            rows = safeStatsRows(joinWithinBudget(mainFuture, statsDeadlineNanos));
         } catch (InfrastructureCatalogException defensive) {
             // 行集 null → internalError（形状违约）：维持 500 且不落缓存，不参与降级
             throw defensive;
+        } catch (TimeoutException budgetExpired) {
+            log.warn("[Infrastructure] catalog-stats 主聚合超出并行预算，本次主五维降级"
+                    + "零值形态（五扩维独立降级不受影响）");
+            rows = Collections.emptyList();
+            mainDegraded = true;
         } catch (RuntimeException ex) {
             log.warn("[Infrastructure] catalog-stats 主聚合失败，本次主五维降级零值形态"
                             + "（五扩维独立降级不受影响）：{}", ex.toString());
@@ -1448,23 +1516,22 @@ public class InfrastructureResourceLocatorServiceImpl
         result.setStructureCounts(Collections.unmodifiableList(structureCounts));
         result.setProductTypeCounts(Collections.unmodifiableList(productTypeCounts));
         result.setProductStructureCounts(Collections.unmodifiableList(productStructureCounts));
-        // 2026-11-21 波7 K4：两维扩维（逻辑组表路径，独立两条查询）。性能优先独立而非
-        // 并入 GROUPING SETS：这两维的数据源是逻辑组表（5 万行），与投影表（9 万行）
-        // 分属两表无法单查询；各自带超时降级 null（沿 facetOrDegrade/HISTORY/LISTENER
-        // 诚实降级判例——一个维度失败不该让整条 catalog-stats 500）。
-        result.setEnvironmentCounts(
-                environmentCountsOrDegrade(runtime.origin(), authzSourceKeys));
-        result.setMemberHistogram(
-                memberHistogramOrDegrade(runtime.origin(), authzSourceKeys));
-        // 2026-11-21 波8 B3：三读扩维（providerCounts / 多源组全量计数 / 扫描计数
-        // 对账三元组）。全部独立查询 + 失败该维降级 null（同上判例——观测读数
-        // 失败不该拖垮整条 stats 主干）。
-        result.setProviderCounts(
-                providerCountsOrDegrade(runtime.origin(), authzSourceKeys));
-        result.setAdoptedGroupTotal(
-                adoptedGroupTotalOrDegrade(runtime.origin(), authzSourceKeys));
-        result.setSourceReconcile(
-                sourceReconcileOrDegrade(runtime.origin(), authzSourceKeys));
+        // 2026-11-21 波7 K4 / 波8 B3：五扩维（environmentCounts / memberHistogram /
+        // providerCounts / 多源组全量计数 / 扫描计数对账三元组）——数据源为逻辑组表
+        // 与扫描态表，与投影表分属多表无法并入 GROUPING SETS；各自带超时降级 null
+        // （沿 facetOrDegrade 诚实降级判例——一个维度失败不该让整条 catalog-stats
+        // 500）。波16 W-C2：上方已并行提交，这里按并行总预算 join——超预算的子维按
+        // 该维失败同款降级 null（独立降级语义不变），不等满其 DB 侧超时。
+        result.setEnvironmentCounts(joinStatsExpansionOrDegrade(
+                "环境维", environmentFuture, statsDeadlineNanos));
+        result.setMemberHistogram(joinStatsExpansionOrDegrade(
+                "成员直方图", memberFuture, statsDeadlineNanos));
+        result.setProviderCounts(joinStatsExpansionOrDegrade(
+                "provider 维", providerFuture, statsDeadlineNanos));
+        result.setAdoptedGroupTotal(joinStatsExpansionOrDegrade(
+                "多源组全量计数", adoptedFuture, statsDeadlineNanos));
+        result.setSourceReconcile(joinStatsExpansionOrDegrade(
+                "扫描计数对账", reconcileFuture, statsDeadlineNanos));
         return result;
     }
 
@@ -4706,6 +4773,89 @@ public class InfrastructureResourceLocatorServiceImpl
     }
 
     /**
+     * 波16 W-C2：投影查询提交包装——池拒绝（{@code @PreDestroy shutdownNow} 后或
+     * 极端拒绝场景）退回调用线程串行执行，等价并行前的既有路径，不把「正在关闭」
+     * 放大成新的异常面（500）。共享池生命周期：构造期单例创建、daemon 线程、
+     * {@code @PreDestroy} 统一 shutdownNow（见 {@link #shutdown()}），无逐请求
+     * 池创建/线程泄漏。
+     */
+    private <T> CompletableFuture<T> submitProjectionQuery(
+            java.util.function.Supplier<T> query) {
+        try {
+            return CompletableFuture.supplyAsync(query, projectionQueryExecutor);
+        } catch (RejectedExecutionException poolUnavailable) {
+            return CompletableFuture.completedFuture(query.get());
+        }
+    }
+
+    /**
+     * 波16 W-C2：stats 子查询提交——在 {@link #submitProjectionQuery} 之上套并发闸
+     * （acquire 在池线程内、query 前）：Hikari 池大小在服务层不可读（只见 mapper
+     * 代理，无 DataSource 面），以保守并发档封顶聚合面的瞬时连接占用，余量留给
+     * 主链（search count/page）与宿主其它查询，避免小池宿主被聚合面饿死主链。
+     */
+    private <T> CompletableFuture<T> submitStatsQuery(
+            java.util.function.Supplier<T> query) {
+        return submitProjectionQuery(() -> {
+            try {
+                statsQueryLimiter.acquire();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new CompletionException(interrupted);
+            }
+            try {
+                return query.get();
+            } finally {
+                statsQueryLimiter.release();
+            }
+        });
+    }
+
+    /**
+     * 波16 W-C2：预算内 join——已完成零等待直取（复用 {@link #joinQuery} 解包语义）；
+     * 未完成最多等到 deadline（自提交起算的剩余预算，负余量立即超时）。预算耗尽抛
+     * {@link TimeoutException}，由调用方按各自降级档收口（count→下界估算、stats
+     * 子维→null/零值），不等满 DB 侧 statement_timeout；后台未竟任务由池线程自行
+     * 收尾，无 join 泄漏。
+     */
+    private static <T> T joinWithinBudget(
+            CompletableFuture<T> future, long deadlineNanos) throws TimeoutException {
+        if (future.isDone()) {
+            return joinQuery(future);
+        }
+        long remainingMillis = TimeUnit.NANOSECONDS.toMillis(
+                deadlineNanos - System.nanoTime());
+        if (remainingMillis < 1L) {
+            throw new TimeoutException();
+        }
+        try {
+            return future.get(remainingMillis, TimeUnit.MILLISECONDS);
+        } catch (ExecutionException execution) {
+            Throwable cause = execution.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            throw new CompletionException(cause);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CompletionException(interrupted);
+        }
+    }
+
+    /** 波16 W-C2：stats 扩维预算 join——超预算按该维失败同款降级 null（独立降级语义不变）。 */
+    private <T> T joinStatsExpansionOrDegrade(
+            String dimension, CompletableFuture<T> future, long deadlineNanos) {
+        try {
+            return joinWithinBudget(future, deadlineNanos);
+        } catch (TimeoutException budgetExpired) {
+            log.warn("[Infrastructure] catalog-stats {}子查询超出 {}ms 并行预算，本次"
+                            + "该维降级 null（其余维度不受影响）",
+                    dimension, Long.valueOf(statsQueryBudgetMillis));
+            return null;
+        }
+    }
+
+    /**
      * 读路径连接韧性（2.0.3）：共享 PG 存在服务端/中间盒杀长连接（实测 2026-08-20
      * 13:50 起 3-8 次/分钟 "I/O error while sending"——池内死连接首语句或长事务
      * 中途被杀，应用侧间歇 500；同代码此前 14 小时零错误、新建连接始终正常；
@@ -4714,13 +4864,39 @@ public class InfrastructureResourceLocatorServiceImpl
      * DataAccessResourceFailureException）原路重试一次即恢复；二次失败照常
      * 冒泡，不掩盖真实故障。suggest/options/stats 同暴露面，沿用本模式为
      * follow-up（search 是最热路径先行）。
+     *
+     * <p>波16 W-C2 补线：PG statement timeout（SQLState 57014 query_canceled）经
+     * Spring PostgreSQL sql-error-codes 同样映射为 DataAccessResourceFailureException，
+     * 被本重试当「瞬时连接故障」原路重发——同一慢语句立即重发必再撞同一超时（产线
+     * 2.0.117 实测 search count 5s+5s 双倍等待的真因）。57014 是服务端明确取消
+     * （语句太慢），不是连接死亡：不重发，原样冒泡交给各层降级档；真连接故障
+     * （I/O error，无 57014 标记）维持原路重试一次。</p>
      */
     private static <T> T readRetry(java.util.function.Supplier<T> read) {
         try {
             return read.get();
         } catch (org.springframework.dao.DataAccessResourceFailureException transientFailure) {
+            if (isStatementTimeoutCancel(transientFailure)) {
+                throw transientFailure;
+            }
             return read.get();
         }
+    }
+
+    /** 沿 cause 链判别 PG 服务端语句取消（SQLException SQLState 57014 = query_canceled）。 */
+    private static boolean isStatementTimeoutCancel(Throwable failure) {
+        Throwable cause = failure;
+        while (cause != null) {
+            if (cause instanceof java.sql.SQLException
+                    && "57014".equals(((java.sql.SQLException) cause).getSQLState())) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+            cause = cause.getCause();
+        }
+        return false;
     }
 
     private static final class ProjectionQueryThreadFactory implements ThreadFactory {
