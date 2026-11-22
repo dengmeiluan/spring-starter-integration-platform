@@ -1565,3 +1565,15 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 - **产线全细节核验全过**(verify-rel116.py,SSH paramiko+base64):①四向字节链 PASS(产线主 jar 内嵌 infra 2.0.116 md5≡nexus≡本地,两层 zipfile 解包);②**波15 前端四指纹逐字命中**——信号链 grid `repeat(auto-fit,minmax(150px,1fr))`×1(chip24×8/:last-of-type×1 同在 CSS 面)+发布流水 `min(1004px, 100vw)`×1(JS 面,JSX 内联字符串)——⭐判例:**指纹验证必须先分面:CSS 指纹在 CSS 资产,JSX 内联字符串指纹在 JS 资产,搜错面=假阴性**(首验 1004 在 CSS 搜 0 命中险误判);③console 200(index.html)+MCP initialize 200+diff-history 401 把门+版本回读 200(20261122.170620);④零 DDL 干净启动(V22 未动)。
 - 提交链:77b12d65(波15 功能)→c1b0481f(台账)→c51358c1(bump)。npm publish 仍候登录(未变)。
 - **遗留候令**:npm publish(PUBLISH.md 就绪)/PgIT 真库触发。
+
+### 波16 资源聚合面性能战役——窒息降级+并行化+超时预算(R232-R237,2026-11-22 22:3x~23:3x,用户实报「进入很多页面加载关联资源非常卡顿」+令「优化极致架构性能/发布验证」;84b0ecb0+5e63ad96→063c69f7+b9635189;两批发版 2.0.117/2.0.118)
+
+**量化先行(产线 admin JWT+19 端点×3 轮)**:res_search 10.2s+500/res_adoption 11.2s+500/res_stats 8.4s/res_matrix 2.4s,其余 15 端点全 <0.3s——病全在资源聚合面。**库侧诊断坐实(PG 直连降级序:内存视图先行)**:业务物化视图 REFRESH(fin MV 35 分钟/case MV 20 分钟+三 news MV 排队)把共享 PolarDB IO 打满——**连 pg_database_size() 元数据查询都被窒息杀掉**;infra catalog 的 autovacuum 正自动补 VACUUM(膨胀治理补课中)。波7 判例同构;MV 终止裁决无应答=不动业务侧等自然跑完。
+- **R232 aggregateWithCache 通用内核(W-C1)**:TTL 60s+ConcurrentHashMap+键=origin:stats:allowed.hashCode()(沿 optionFacets 权限档隔离判例)+per-key 单飞(锁内 double-check,8 线程并发 mapper 仅 1 次);catalog-stats/instance-type-matrix/adoption-audit 三端点命中 0 查询(audit 键含 offset 防串页)。
+- **R233 窒息降级不 500(波7 挂账「stats 聚合超时降级」兑现)**:stats 主五维零值形态(前端无 null 档,与无权短路先例同构)/五扩维 null 档;matrix 空矩阵+既有空态;audit 三查独立降级(组清单失败→truncated=false+nextOffset=null 不误导翻完);internalError 形状违约在 catch 前 rethrow 维持 500 不缓存。
+- **R234 search count 降级(W-C1 总裁决)**:join 对调 page→count;count 失败→total=offset+本页行数下界+totalReliable=false(既有契约,MCP 层已收口);**不给 0/null**——前端 total||0 无 null 档且 0 会误触「EXACT 空结果自动回退 CONTAINS」强回第 1 页。
+- **R235 stats 六子查并行化(W-C2)**:主 GROUPING SETS+五扩维并行(projectionQueryExecutor 8 线程+Semaphore 保守并发 4+STATS_QUERY_BUDGET 6s 预算 join 封顶+池拒绝退回调用线程串行兜底)——窒息下首查从 25s(串行叠超时)→max≤6s。
+- **R236 ⭐search 10.7s 真因=readRetry 把 PG 57014 当瞬时故障重发**:statement timeout(query_canceled)经 Spring 映射 DataAccessResourceFailureException 被 2.0.3 重试逻辑原路重发=count 5s+5s 双倍——沿 cause 链识别 SQLState 57014 不重发直接冒泡(真 I/O 故障无 57014 标记维持重试一次);count 独立 1.5s 预算 join(deadline 制;SET LOCAL 否决=autocommit 无事务边界+裸 SET 污染池化连接)。
+- **R237 测试**:W-C1 +10(缓存命中 0 查询/权限隔离/TTL/失败不缓存/三降级/单飞)/W-C2 +5 时序断言(并行 max 语义/预算降级/57014 不重发 times(1)/池关闭兜底);clean 全量 4483→**4498/0**。
+- **两批发版**:2.0.117(nexus 1d44687f,发版单 20261122230508——adoption/matrix 秒级+500 全消,残留 stats 首查 25s/search 10.7s 驱动二批)→2.0.118(nexus 5cca95b7,发版单 20261122232741)。**产线终验**:res_search **0.8s**(10.2s→)/res_stats **0.026s 命中+首查封顶 5.6s**/res_adoption **0.038s**/零 500;字节链 PASS×2;console/MCP 200。
+- **判例**:①Python 三引号嵌套三引号在内层 ''' 处截断外层字符串——后半段变本地顶层代码执行(本地 psycopg2 traceback 之谜);远程脚本全 base64 传输;②服务器 .env infra 键=**小写点分** infrastructure.datasource.url/username/password(非大写下划线);③远程 python3 无 psycopg2→本地直连 PolarDB 公网(波10 通道);④PG 窒息时诊断降级序=内存视图(pg_stat_activity)先行,磁盘统计殿后。
