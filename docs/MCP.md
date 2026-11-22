@@ -494,6 +494,39 @@ node mcp/verify-local-mcp.mjs --url http://127.0.0.1:5602/mcp --token <token>
 }
 ```
 
+### 6.0 npx 一键接入（npm 包形态，待发布后生效）
+
+> **状态（2026-11-22）**：npm 包 `infrastructure-console-mcp` 已做**发布就绪**（`private` 已摘、
+> `files` 白名单与冒烟回归齐备，见 `mcp/tests/packSmoke.test.mjs`），**当前尚未 `npm publish`、
+> 候令发布**——本节 `npx` 用法在发布前不可用（会 404），发布动作见 `mcp/PUBLISH.md`。
+
+发布后，客户端**免 clone 本仓**即可挂 stdio 桥——`npx -y` 会临时拉包并执行 `infra-mcp-stdio`
+bin（桥本体与仓内 `mcp/infra-mcp-stdio.mjs` 同一份字节，协议行为一致）：
+
+```json
+{
+  "mcpServers": {
+    "infrastructure-console": {
+      "command": "npx",
+      "args": ["-y", "infrastructure-console-mcp", "infra-mcp-stdio"],
+      "env": { "INFRA_MCP_URL": "http://127.0.0.1:5602/mcp", "INFRA_MCP_TOKEN": "<token>" }
+    }
+  }
+}
+```
+
+与上文「绝对路径桥」两形态对照（何时用哪个）：
+
+| 形态 | 配置 | 适合 | 代价 |
+|---|---|---|---|
+| **npx 桥** | `command:"npx"` + `args:["-y","infrastructure-console-mcp","infra-mcp-stdio"]` | 不想 clone 本仓的客户端用户、多机分发（配置可原样复制） | 首次启动要联网拉包（有全局 npx 缓存）；npx 会随 npm registry 解析版本，离线环境不可用 |
+| **绝对路径桥** | `command:"node"` + `args:["<绝对路径>/mcp/infra-mcp-stdio.mjs"]` | 本仓开发者、离线/内网机器、要跟仓内未发布改动 | 每台机器路径不同（CLI `install` 会取本机真实路径代填）；升级要 `git pull` |
+
+> 注意：zcode 配置**不展开模板变量、不解析 PATH 简名**（§6.1 判例）——npx 形态在 zcode 下
+> 同样受此约束，`command:"npx"` 是否能被 zcode 直接种类解析，发布后以实测为准；不行则退
+> 回绝对路径桥（`node <绝对路径>`）形态。CLI 侧 `node mcp/infra-mcp-cli.mjs install` 生成的
+> 片段仍是绝对路径形态（本机已 clone 场景的正确缺省）。
+
 ### 6.1 zcode（ZCode CLI）——必须走 stdio 桥
 
 > **判例（2026-11-20）**：ZCode 对 http transport 的响应做**严格校验**，本仓 JSON-RPC 响应

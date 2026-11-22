@@ -19,6 +19,9 @@ import ConfigPublishAuditPanel from './ConfigPublishAuditPanel';
 // 2026-11-20 C2：配置监听者（哪些实例订阅了这份配置、md5 是否已生效）——
 // 与历史面板同一内嵌范式（常驻钮 + 409 能力探测透明 + 防串台重置）。
 import ConfigListenersPanel from './ConfigListenersPanel';
+// 2026-11-22 配置→资源反查：「这份配置被哪些资源位置引用」——与历史/监听者/发布记录
+// 同一内嵌范式（常驻钮 + 权限/异常诚实降级 + 防串台重置），第四个互斥面板位。
+import ConfigReferencingResourcesPanel from './ConfigReferencingResourcesPanel';
 // 2026-11-20 C4：配置原文下载——文件名/扩展名拼装在纯函数里（有单测），
 // 下载复用 tableExport.downloadText（与列表导出 CSV 同一通道，零新实现）。
 import { contentDownloadFilename } from './contentExport';
@@ -83,6 +86,7 @@ export default function ConfigContentDrawer({
   adjacentHint,
   onRollbackDraft,
   canRollback,
+  activatePanel,
 }: {
   open: boolean;
   onClose: () => void;
@@ -110,6 +114,12 @@ export default function ConfigContentDrawer({
   onRollbackDraft?: (history: ConfigHistoryEntry) => void | Promise<void>;
   /** 回滚权限门（infra:config:write，页面层判定）。 */
   canRollback?: boolean;
+  /**
+   * 打开时激活的面板（2026-11-22 配置→资源反查）：'referencing-resources' 时本次
+   * 打开直接切到「引用资源」面板（行右键「查引用资源」的直达动线）；缺省/null 时
+   * 行为零变化（默认原文态）。只在本 effect 消费一次，用户此后可自由切换面板。
+   */
+  activatePanel?: 'referencing-resources' | null;
 }) {
   const [copying, setCopying] = useState(false);
   // 2026-11-18：配置原文内检索（key / 值都能搜），只显示命中行并高亮。
@@ -152,10 +162,12 @@ export default function ConfigContentDrawer({
    * 2026-11-20 C2：监听者面板开关（与历史列表同占原文渲染位——两面板互斥，
    * 开一个关另一个，切换见两个按钮的 onClick）。
    * 2026-11-21 写侧闭环：发布记录面板（ConfigPublishAuditPanel）接进同一渲染位
-   * （三面板互斥）。
+   * （三面板互斥）。2026-11-22 配置→资源反查：引用资源面板接进同一渲染位
+   * （四面板互斥）。
    */
   const [listenersOpen, setListenersOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [referencingOpen, setReferencingOpen] = useState(false);
   /** 回滚请求的取原文态（拉历史原文喂编辑抽屉的过渡态）。 */
   const [rollbackLoadingNid, setRollbackLoadingNid] = useState<string | null>(null);
   const [activeHistory, setActiveHistory] = useState<ConfigHistoryEntry | null>(null);
@@ -413,12 +425,27 @@ export default function ConfigContentDrawer({
     setHistoryListOpen(false);
     setListenersOpen(false);
     setAuditOpen(false);
+    setReferencingOpen(false);
     setActiveHistory(null);
     setHistoryContent(null);
     setHistoryContentFailed(false);
     setScrollRequest(null);
     setRollbackLoadingNid(null);
   }, [open, content?.namespaceId, content?.group, content?.dataId]);
+  /*
+   * 2026-11-22 行右键「查引用资源」的直达动线：activatePanel='referencing-resources'
+   * 时本次打开直接切到引用资源面板。声明在重置 effect 之后——同一轮渲染两个 effect
+   * 都跑（声明序执行），重置先收全部面板，这里再点亮相位；缺省 null 时本 effect
+   * 不动作，普通打开（行点击/上下条）行为零变化。
+   */
+  React.useEffect(() => {
+    if (open && activatePanel === 'referencing-resources') {
+      setReferencingOpen(true);
+      setHistoryListOpen(false);
+      setListenersOpen(false);
+      setAuditOpen(false);
+    }
+  }, [open, activatePanel]);
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
   // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
@@ -509,6 +536,7 @@ export default function ConfigContentDrawer({
               setHistoryListOpen((current) => !current);
               setListenersOpen(false);
               setAuditOpen(false);
+              setReferencingOpen(false);
             }}
             disabled={!content}
             aria-expanded={historyListOpen}
@@ -527,6 +555,7 @@ export default function ConfigContentDrawer({
               setListenersOpen((current) => !current);
               setHistoryListOpen(false);
               setAuditOpen(false);
+              setReferencingOpen(false);
             }}
             disabled={!content}
             aria-expanded={listenersOpen}
@@ -544,11 +573,30 @@ export default function ConfigContentDrawer({
               setAuditOpen((current) => !current);
               setHistoryListOpen(false);
               setListenersOpen(false);
+              setReferencingOpen(false);
             }}
             disabled={!content}
             aria-expanded={auditOpen}
           >
             {auditOpen ? '收起发布记录' : '发布记录'}
+          </Button>
+          {/*
+            引用资源入口（2026-11-22 配置→资源反查）：「这份配置被哪些资源位置引用」。
+            能力透明口径同历史/监听者——accessible=false（无资源读权限）时面板内嵌
+            诚实降级，不藏按钮；四面板互斥。
+          */}
+          <Button
+            size="small"
+            onClick={() => {
+              setReferencingOpen((current) => !current);
+              setHistoryListOpen(false);
+              setListenersOpen(false);
+              setAuditOpen(false);
+            }}
+            disabled={!content}
+            aria-expanded={referencingOpen}
+          >
+            {referencingOpen ? '收起引用资源' : '引用资源'}
           </Button>
           {onNavigateAdjacent && adjacentHint ? (
             <Space size={2}>
@@ -762,6 +810,12 @@ export default function ConfigContentDrawer({
             />
           ) : auditOpen ? (
             <ConfigPublishAuditPanel
+              namespaceId={displayed.namespaceId}
+              group={displayed.group}
+              dataId={displayed.dataId}
+            />
+          ) : referencingOpen ? (
+            <ConfigReferencingResourcesPanel
               namespaceId={displayed.namespaceId}
               group={displayed.group}
               dataId={displayed.dataId}

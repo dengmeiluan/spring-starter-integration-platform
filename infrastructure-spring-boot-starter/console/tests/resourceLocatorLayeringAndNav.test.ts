@@ -62,7 +62,11 @@ test('位置行声明配置：三坐标齐全才渲染「查看配置」，cc-* 
   assert.match(source, /const locationConfigProfileUrl = \(location: \{/);
   // 缺任一坐标返回 null，调用方不渲染入口（W3「缺字段不降级成灰项」同一判例）
   assert.match(source, /if \(!namespaceId \|\| !group \|\| !dataId\) \{/);
-  assert.match(source, /return connectionConfigProfileUrl\(\{ namespaceId, group, dataId \}\)/);
+  // 波12 from 往返环：资源侧入口标注来源（配置页消费端点亮「← 返回 资源中心」）
+  assert.match(
+    source,
+    /return connectionConfigProfileUrl\(\s*\{ namespaceId, group, dataId \},\s*\{ path: RESOURCE_LOCATOR_PATH, label: '资源中心' \},\s*\);/,
+  );
   assert.match(source, /\{locationConfigProfileUrl\(source\) \? \(/);
   assert.match(source, /navigate\(target\)/);
 });

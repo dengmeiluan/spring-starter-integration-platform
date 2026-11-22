@@ -895,6 +895,93 @@ public final class McpToolingTests {
             assertTrue(ex.getMessage().contains("nope"), "报文带回原 id（实际=" + ex.getMessage() + "）");
         }
 
+        // ── 2026-11-22 波11 R192：scopeOverride 的 tool/action 调用上下文接线（端到端）──
+        // full 档 key + override{match:{tool:"infra_connections", action?}, fieldAllowlist:[username]}：
+        // 带上下文的 applyTo 只在等值调用命中——get 收窄时 list/refresh 走基线，这正是
+        // 「invoker 传上下文」之前不可能发生的行为（旧出口传 null，带键条目永不命中）。
+
+        /** full 档 + 单条 tool/action 上下文 override（action=null = 仅 tool 键）。 */
+        private static McpPrincipal toolActionScopedKey(String action) {
+            Map<String, Object> match = new LinkedHashMap<String, Object>();
+            match.put("tool", "infra_connections");
+            if (action != null) {
+                match.put("action", action);
+            }
+            Map<String, Object> entry = new LinkedHashMap<String, Object>();
+            entry.put("match", match);
+            entry.put("fieldAllowlist", Arrays.asList("username"));
+            return new McpPrincipal("ta-key",
+                    new HashSet<String>(Arrays.asList(
+                            "infra:connection:view", "infra:connection:refresh")), true,
+                    McpPrincipal.SOURCE_KEY_STORE, Collections.<String>emptyList(), "key-ta",
+                    new McpCredentialPolicy(McpCredentialScope.FULL, null, null,
+                            Collections.singletonList(entry), 0L));
+        }
+
+        @Test
+        void toolActionScopeOverrideNarrowsOnlyTheMatchingGetCall() {
+            mockConnectionLookup(credentialConnection());
+            McpPrincipal scoped = toolActionScopedKey("get");
+
+            Object get = invoker.invoke(scoped, "infra_connections", "get",
+                    args("connectionId", "c-1"));
+            InfrastructureConnectionVO getRow =
+                    (InfrastructureConnectionVO) ((Map<?, ?>) get).get("connection");
+            assertEquals(Collections.singleton("username"), getRow.getDetailFields().keySet(),
+                    "get 命中 override：有效口径 = 基线(不限) ∩ [username]，endpoint 族被收掉");
+            assertNull(getRow.getEndpointSummary(),
+                    "endpoint 族 ∩ 有效口径为空 → 摘要归零（摘要与字段同口径）");
+            assertEquals("app_rw", getRow.getPrincipalSummary(),
+                    "username 属账号族 → 账号摘要保留");
+
+            Object list = invoker.invoke(scoped, "infra_connections", "list", args());
+            List<?> rows = (List<?>) ((Map<?, ?>) list).get("records");
+            InfrastructureConnectionVO listRow = (InfrastructureConnectionVO) rows.get(0);
+            assertEquals(2, listRow.getDetailFields().size(),
+                    "list 不命中 override（action=get 才收）→ 走基线口径（full 无限制）");
+            assertEquals("mysql-qa.internal:3306", listRow.getEndpointSummary(),
+                    "基线无收窄 → 摘要原样（同一把 key 两个动作两个口径，这正是接线要的语义）");
+        }
+
+        @Test
+        void toolActionScopeOverrideContextReachesTheRefreshEnvelopeChannel() {
+            InfrastructureConnectionListVO refreshed = new InfrastructureConnectionListVO(
+                    Collections.singletonList(credentialConnection()), null,
+                    Collections.<String>emptyList(), null, false, null, null, null,
+                    Collections.emptyList(), 1L, InfrastructureConnectionListVO.ConnectionFacets.empty());
+            when(connections.refresh(any())).thenReturn(refreshed);
+
+            Object result = invoker.invoke(toolActionScopedKey("refresh"),
+                    "infra_connections", "refresh",
+                    args("confirm", Boolean.TRUE, "environments", Arrays.asList("qa")));
+
+            InfrastructureConnectionListVO trimmed = (InfrastructureConnectionListVO) result;
+            InfrastructureConnectionVO row = trimmed.getRecords().get(0);
+            assertEquals(Collections.singleton("username"), row.getDetailFields().keySet(),
+                    "refresh 复用通道（信封逐行裁剪）必须把 tool/action 上下文传到最终 applyTo");
+            assertNull(row.getEndpointSummary(), "命中 override → endpoint 摘要按族归零");
+        }
+
+        @Test
+        void toolOnlyScopeOverrideNarrowsEveryActionOfThatTool() {
+            // match 只带 tool 键（无 action）：该工具所有动作的连接行出参都收窄
+            mockConnectionLookup(credentialConnection());
+            McpPrincipal scoped = toolActionScopedKey(null);
+
+            Object get = invoker.invoke(scoped, "infra_connections", "get",
+                    args("connectionId", "c-1"));
+            assertEquals(Collections.singleton("username"),
+                    ((InfrastructureConnectionVO) ((Map<?, ?>) get).get("connection"))
+                            .getDetailFields().keySet(),
+                    "get 命中（tool 等值、action 维度不参与）");
+
+            Object list = invoker.invoke(scoped, "infra_connections", "list", args());
+            List<?> rows = (List<?>) ((Map<?, ?>) list).get("records");
+            assertEquals(Collections.singleton("username"),
+                    ((InfrastructureConnectionVO) rows.get(0)).getDetailFields().keySet(),
+                    "list 同样命中（tool 键圈的是整个工具的出参口径）");
+        }
+
         @Test
         void resourcesGetRequiresResourceKey() {
             McpException ex = assertThrows(McpException.class, () ->

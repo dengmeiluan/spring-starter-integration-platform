@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.configcenter;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
@@ -11,6 +12,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO;
 
 import java.util.List;
 
@@ -219,4 +221,31 @@ public interface InfrastructureConfigCenterService {
      * @return {@link InfrastructureConfigRollbackResult}，md5 = 回滚后内容（历史原文）的 MD5
      */
     InfrastructureConfigRollbackResult rollback(InfrastructureConfigRollbackRequest request);
+
+    /**
+     * 配置→资源位置反查（2026-11-22）：「这份配置被哪些资源位置引用」——资源位置 VO
+     * 早有 →配置中心 的正向跳转，本方法补反向关联（事实源 infra_resource_catalog 的
+     * 位置行，dataId 精确匹配；不再只有前端 dataId 子串检索这一条近似路）。
+     *
+     * <p><b>双权与诚实降级</b>：端点层钉 {@code infra:config:view}；资源侧读权限复用
+     * 既有 {@link InfrastructureAccessScope} 判据链（不自造）——{@code viewAllowed=false}
+     * 或资源目录上下文未装配时返回 {@code accessible=false} 空列表（诚实降级，不伪造
+     * 「没有引用」）；查询异常 fail-closed 空列表 + errorCode（不 500）。
+     *
+     * <p><b>为什么是 default 方法</b>：反查的事实源是 catalog mapper（资源域依赖），
+     * 配置中心可单独开门（{@code infrastructure.config-center.enabled=true}）而资源
+     * 目录未装配——Default 实现在装配了目录上下文时覆写真行为，未装配（宿主替换实现、
+     * 既有测试替身）自动获得「不可达」降级，判例同 {@link #searchContent} 的 default 下沉。
+     *
+     * @param namespaceId 可空 = 任意命名空间
+     * @param group       可空 = 任意分组
+     * @param dataId      必填（精确匹配）；空串由端点层 400 兜住
+     * @param limit       上限（调用侧钳制，默认 20 上限 50）
+     * @param access      资源侧权限判据（REST 层自安全上下文构造）
+     */
+    default InfrastructureConfigReferencingResourcesVO listReferencingResources(
+            String namespaceId, String group, String dataId, int limit,
+            InfrastructureAccessScope access) {
+        return InfrastructureConfigReferencingResourcesVO.inaccessible();
+    }
 }

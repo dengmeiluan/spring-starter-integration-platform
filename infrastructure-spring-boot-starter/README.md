@@ -466,6 +466,10 @@ JSON-RPC 返回 `-32029` 且 HTTP 落 **429 + `Retry-After`**（`MCP_RATE_LIMITE
   `McpCallAuditStore` 两档（内存环形 5000 / 宿主主库 `infra_mcp_call`），保留期
   `audit-retention-days`（>=7），prune 每小时最多一次且**由请求顺带触发**（无后台线程）；
   写失败**不影响工具执行**。
+- **MCP 客户端接入**：本地 stdio 桥 + 安装 CLI 在仓内 `mcp/`（零依赖 Node ≥ 18）；
+  npm 包 `infrastructure-console-mcp` 已发布就绪、**候令 publish**——发布后客户端可
+  `npx -y infrastructure-console-mcp infra-mcp-stdio` 免 clone 挂桥，两形态对照与
+  配置示例见 [docs/MCP.md](../docs/MCP.md) §6.0。
 
 
 ### WebSocket `/ws/infrastructure`

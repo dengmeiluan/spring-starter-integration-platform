@@ -792,6 +792,8 @@ export interface InfrastructureResourceGroupVO {
   parentPaths: string[];
   catalogStatus: string;
   lastSeenAt: string | null;
+  /** 2026-11-22 V21 用户标注的负责人（search 列装配批量回填）；缺席 = null（未标注），展示层给 '—' 弱化占位。 */
+  ownerName?: string | null;
 }
 
 export interface InfrastructureResourceLocationVO {
@@ -895,6 +897,10 @@ export interface InfrastructureResourceDetailVO {
   locationHealth?: InfrastructureResourceLocationHealthVO[] | null;
   /** 两态语义（V14 resourceCount 同款契约）：null=反查不可得（不渲染连接区）；空数组=查过了、确实没有连接引用该资源。 */
   relatedConnections?: InfrastructureRelatedConnectionVO[] | null;
+  /** 2026-11-22 V21 用户标注：资源负责人（缺席 = null 未标注，不造默认）。 */
+  ownerName?: string | null;
+  /** 2026-11-22 V21 用户标注：备注（缺席 = null，语义同 ownerName）。 */
+  note?: string | null;
 }
 
 export interface InfrastructureTableColumnVO {
@@ -1045,26 +1051,69 @@ export interface CatalogStats {
 
 // 建议与统计都只是页面增强：调用方自行 catch 降级，不打全局错误提示。
 // signal 透传给 axios：SearchBox 的建议请求（buildSuggestionFetcher）连续输入时取消前序。
+// 2026-11-22 suggest 结构化收窄：可选 filters 把当前列表过滤态（environments/productTypes）
+// 带给建议请求——建议与所见列表同构；两维全空时不追加参数（与旧请求逐字一致，向后兼容）。
 export function suggestResources(
   keyword: string,
   limit = 8,
   signal?: AbortSignal,
+  filters?: { environments?: string[]; productTypes?: string[] },
 ) {
+  const params: Record<string, unknown> = { keyword, limit };
+  if (filters?.environments?.length) params.environments = filters.environments;
+  if (filters?.productTypes?.length) params.productTypes = filters.productTypes;
   return request.get<unknown, ResourceSuggestItem[]>(
     '/infrastructure/resource-locator/suggest',
-    { params: { keyword, limit }, signal, suppressGlobalError: true },
+    { params, signal, suppressGlobalError: true },
   );
 }
 
 /**
  * 共享 SearchBox 的建议适配层（Task 14）：limit 钉 8（后端 MAX_SUGGEST_LIMIT=20 内的
  * 安全载荷），abort signal 由组件内的 buildSuggestionFetcher 接管。
+ * filters 由资源页调用点注入（当前过滤态）；其它消费方不传 = 行为与旧版零差异。
  */
 export function fetchResourceSuggestions(
   keyword: string,
   signal: AbortSignal,
+  filters?: { environments?: string[]; productTypes?: string[] },
 ) {
-  return suggestResources(keyword, 8, signal);
+  return suggestResources(keyword, 8, signal, filters);
+}
+
+/* ══ 2026-11-22 V21：资源 owner/备注标注（GET/PUT note）══ */
+
+export interface InfrastructureResourceNoteVO {
+  resourceKey: string;
+  ownerName: string | null;
+  note: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+/** 读单条标注（view 权；未标注资源返回全 null 字段——「没标注」是合法态，不是 404）。 */
+export function getInfrastructureResourceNote(resourceKey: string) {
+  return request.get<unknown, InfrastructureResourceNoteVO>(
+    `/infrastructure/resource-locator/note`,
+    { params: { resourceKey }, suppressGlobalError: true },
+  );
+}
+
+/**
+ * 保存标注（PUT upsert 整行覆盖；owner/note 传 null = 清空）。
+ * 写权在后端（view + config 双权）；resourceKey 由 URL 指定，操作人由服务端从
+ * 安全上下文取——请求体只有内容两个字段。
+ */
+export function saveInfrastructureResourceNote(
+  resourceKey: string,
+  ownerName: string | null,
+  note: string | null,
+) {
+  return request.put<unknown, InfrastructureResourceNoteVO>(
+    `/infrastructure/resource-locator/note`,
+    { ownerName, note },
+    { params: { resourceKey }, suppressGlobalError: true },
+  );
 }
 
 export function getCatalogStats() {

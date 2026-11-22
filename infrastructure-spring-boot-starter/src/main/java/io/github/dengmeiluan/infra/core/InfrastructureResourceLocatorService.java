@@ -14,9 +14,11 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceOptionsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceNoteVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -38,8 +40,43 @@ public interface InfrastructureResourceLocatorService {
     PageResult<InfrastructureResourceGroupVO> search(
             InfrastructureResourceQuery query, InfrastructureAccessScope access);
 
+    /**
+     * 旧三参形态（无结构化收窄）：两过滤全缺 = 行为零变化（向后兼容，由实现类
+     * 转发到五参重载的空过滤分支）。既有调用方与契约测试钉住该语义。
+     */
+    default List<InfrastructureResourceSuggestVO> suggest(
+            String keyword, int limit, InfrastructureAccessScope access) {
+        return suggest(keyword, null, null, limit, access);
+    }
+
+    /**
+     * 2026-11-22 suggest 结构化收窄：建议与列表过滤态同构——可选
+     * environments/productTypes 与主搜过滤同一套校验（非法环境值 400；prod 门禁
+     * 与主搜同语义）并下推 BM25 查询 WHERE。两参全缺 = 行为零变化。
+     */
     List<InfrastructureResourceSuggestVO> suggest(
-            String keyword, int limit, InfrastructureAccessScope access);
+            String keyword,
+            List<String> environments,
+            List<InfrastructureProductType> productTypes,
+            int limit,
+            InfrastructureAccessScope access);
+
+    /**
+     * 2026-11-22 资源 owner/备注标签（V21）读：view 权 + 与 detail 同源的
+     * requirePersisted / 生产位置门禁。未标注资源返回 ownerName/note 为 null 的
+     * VO（不是 404）——「没标注」是合法业务态。
+     */
+    InfrastructureResourceNoteVO getNote(
+            String resourceKey, InfrastructureAccessScope access);
+
+    /**
+     * 2026-11-22 资源 owner/备注标签（V21）写：view + config 双权（与 verify /
+     * live-search 同族——备注是对目录展示面的补充配置）。operator 由实现层从
+     * 安全上下文取，绝不来自请求参数。owner/note 均可 null（清空标注）。
+     */
+    InfrastructureResourceNoteVO upsertNote(
+            String resourceKey, String ownerName, String note,
+            InfrastructureAccessScope access);
 
     InfrastructureCatalogStatsVO catalogStats(InfrastructureAccessScope access);
 

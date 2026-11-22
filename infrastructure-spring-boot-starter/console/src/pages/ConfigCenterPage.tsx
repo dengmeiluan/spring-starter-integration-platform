@@ -44,7 +44,7 @@ import { configHitPath } from '../features/config-center/hitPath';
 // 统一出口（CONNECTIONS_PATH 约定 + from 返回条 + postMessage 双轨），并补
 // 「在资源中心检索此 Data ID」反向动线（资源位置行→配置中心深链的对称刀）。
 import { useNavigate } from '../shell/reactRouterShim';
-import { buildMcpQueryUrl, goConnectionsFromConfigCenter, goResourceLocatorFromConfigCenter, postCrossModuleNavToHost } from './crossModuleNav';
+import { buildMcpQueryUrl, goConnectionsFromConfigCenter, goResourceLocatorFromConfigCenter, labelOfFrom, parseConfigCenterFrom, postCrossModuleNavToHost } from './crossModuleNav';
 // 主列表排序（2026-11-19）：循环/比较/aria-sort 都在纯函数里（有单测），页面只接线。
 import {
   applyListSort,
@@ -245,6 +245,16 @@ export default function ConfigCenterPage() {
   // 跨页跳转闭包（shim 工厂，0 参调用；闭包调用时才触碰 window/history）：
   // 行右键「在连接中心查此 Data ID」用（2026-11-20 W16）。
   const navigateConsoleRoute = useNavigate();
+  /*
+   * 2026-11-22 from 往返环消费端（配置页此前只作出站、不收入站返回条）：
+   * 挂载懒初始化读一次（ResourceLocatorPage navFrom 同款判例——from 是 UI 元信息，
+   * 只在渲染返回条与「返回来源页」时用，绝不进筛选状态）。from 刻意不进
+   * usePageUrlParamSync 认领集（CONFIG_CENTER_URL_KEYS 只认 cc-* 六键）：认领后
+   * 首轮回写即把 from 抹掉、回不去来源页（资源页头注释同一裁决）；cc-* 深链参数
+   * 与 from 同 URL 共存（writeConfigCenterUrlSearch 保留其它参数，from 不丢）。
+   */
+  const [navFrom] = useState(() => parseConfigCenterFrom(window.location.search));
+  const [fromBannerDismissed, setFromBannerDismissed] = useState(false);
   // 2026-11-21 K2F：写路径入口权限（行右键「编辑内容」的菜单项门）。
   const canWriteConfig = useAuthStore((state) => state.permissions.includes('infra:config:write'));
   /*
@@ -601,6 +611,12 @@ export default function ConfigCenterPage() {
   const [wrapLines, setWrapLines] = useState(true);
   // 抽屉当前正在看的那一条（失败后重试要重发同一个请求，不能靠 content——失败时它是 null）
   const [pendingEntry, setPendingEntry] = useState<ConfigEntry | null>(null);
+  /*
+   * 2026-11-22 配置→资源反查：行右键「查引用资源」要求「打开抽屉并直接激活引用面板」。
+   * openConfig（普通打开链）一律先清空请求；右键入口在 openConfig 之后再置位——
+   * 同一事件批处理里后写覆盖先写，抽屉 open 轮渲染即携带 activatePanel。
+   */
+  const [drawerPanelRequest, setDrawerPanelRequest] = useState<'referencing-resources' | null>(null);
 
   // ── 与环境对比 ──────────────────────────────────────────────────────────
   const [diffOpen, setDiffOpen] = useState(false);
@@ -1909,6 +1925,9 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
     // 记住「当前正在看哪一条」：失败后重试必须能重发同一个请求，
     // 而失败时 content 是 null——只靠 content 会让重试按钮变成死键。
     setPendingEntry(entry);
+    // 普通打开链清空面板直达请求（行点击/上下条/重试不激活引用面板——
+    // 右键入口在 openConfig 之后再置位，后写覆盖先写）。
+    setDrawerPanelRequest(null);
     /*
      * 2026-11-21 波9 W-F2b：⌘K 面板最近查看记账（dataId 级）——打开内容抽屉这个
      * 动作本身就是「最近查看」，打开即记（ResourceLocatorPage 行点击不记账、
@@ -2050,6 +2069,28 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
       <div className="infra-notice-strip">
         <SessionExpiredNotice />
       </div>
+
+      {/* ══ 2026-11-22 from 往返环消费端：跨模块跳入的返回条（资源页 infra-resource-from-banner
+          同款范式）。仅当 URL from 参数存在时渲染（挂载懒读一次）；标题走 labelOfFrom
+          单源映射（「来自连接中心」「来自资源中心」等已注册标题，未注册 path 回
+          「来自${label}」拼装）；可关闭（仅组件态，与连接/资源页 fromBannerDismissed
+          同款纪律）。cc-* 深链参数与 from 同 URL 共存——from 不进认领键集，页内回写
+          不抹它，深链进入即显示、点「返回来源页」navigate 回 from.path。 */}
+      {navFrom && !fromBannerDismissed ? (
+        <Alert
+          className="infra-slim-alert"
+          type="info"
+          showIcon
+          closable
+          onClose={() => setFromBannerDismissed(true)}
+          message={<span title={`← 返回 ${labelOfFrom(navFrom)}`}>{`← 返回 ${labelOfFrom(navFrom)}`}</span>}
+          action={(
+            <Button size="small" onClick={() => navigateConsoleRoute(navFrom.path)}>
+              返回来源页
+            </Button>
+          )}
+        />
+      ) : null}
 
       <div className="infra-readout-band config-center-readout">
         {/* 收起时只藏数字格，**保留右侧筛选/刷新**——把搜索框一起藏掉等于让人没法检索。 */}
@@ -3228,6 +3269,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                           { key: 'copy-link', label: '复制该配置链接' },
                           { key: 'find-connections', label: '在连接中心查此 Data ID' },
                           { key: 'find-resources', label: '在资源中心检索此 Data ID' },
+                          // 2026-11-22 配置→资源反查（结构化）：与「在资源中心检索」
+                          // （q=dataId 子串的近似路）不同，本项打开查看抽屉并直接激活
+                          // 「引用资源」面板——服务端按 dataId 精确匹配反查资源目录
+                          // 位置行（GET /referencing-resources），命中即真实引用事实。
+                          { key: 'find-referencing-resources', label: '查引用资源（哪些资源位置在用）' },
                           { key: 'env-overview', label: '全环境查此 Data ID', disabled: namespaces.length < 2 },
                           { key: 'query-mcp', label: '用 MCP 查询' },
                         ],
@@ -3264,6 +3310,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                             goConnectionsFromConfigCenter(entry.dataId, navigateConsoleRoute);
                           } else if (key === 'find-resources') {
                             goResourceLocatorFromConfigCenter(entry.dataId, navigateConsoleRoute);
+                          } else if (key === 'find-referencing-resources') {
+                            // 查引用资源：打开查看抽屉并直达「引用资源」面板（openConfig
+                            // 内部清空请求后这里再置位——同一批处理里后写覆盖先写）。
+                            openConfig(entry);
+                            setDrawerPanelRequest('referencing-resources');
                           } else if (key === 'query-mcp') {
                             /*
                              * 2026-11-21 R161 收口·R164 移交件：此前裸拼
@@ -3398,6 +3449,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
         // 见 rollbackToHistory 注释）；loading 态由抽屉 rollbackLoadingNid 承接（await 全程）
         onRollbackDraft={(history) => void rollbackToHistory(history)}
         canRollback={canWriteConfig}
+        // 2026-11-22 行右键「查引用资源」的直达请求（openConfig 已清空，仅右键链置位）
+        activatePanel={drawerPanelRequest}
       />
 
       {/* 2026-11-21 K2F：写路径编辑抽屉。打开时抽屉内部先拉原文+ETag（见其 open effect）；

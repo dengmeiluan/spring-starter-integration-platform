@@ -498,6 +498,25 @@
   transform: rotate(-90deg);
 }
 
+/* 2026-11-22 V21：「负责人 / 备注」分节的 inline 编辑小形态——两字段纵排
+   （字段标签次级色由 Typography type="secondary" 承担），动作行与失败提示
+   纵排收尾；间距与分节内容区同档（8px 档）。 */
+.infra-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+.infra-note-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.infra-note-editor-actions {
+  display: flex;
+  gap: 8px;
+}
+
 @media (max-width: 640px) {
   /* 搜索组定宽 380px 不收缩（polish.css 后导入同特异性），390 实测整框溢出面板
      ——窄档以页域前缀压过，改满行弹性 */

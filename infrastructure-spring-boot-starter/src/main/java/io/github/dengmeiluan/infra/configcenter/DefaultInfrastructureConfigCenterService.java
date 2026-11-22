@@ -1,7 +1,13 @@
 package io.github.dengmeiluan.infra.configcenter;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.catalog.InfrastructureAllowedLocation;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogAction;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSafeText;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.PageResult;
@@ -13,10 +19,12 @@ import io.github.dengmeiluan.infra.core.NacosDataPlaneClient;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigRollbackRequest;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
 import io.github.dengmeiluan.infra.model.MseNamespace;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
+import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.security.AliyunCredentialDomain;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
@@ -25,6 +33,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -90,6 +99,147 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
     private static final long GROUP_INDEX_TTL_MS = 60_000L;
     /** 索引构建时每命名空间最多翻多少页（×200）——防 total 异常时失控。 */
     private static final int GROUP_INDEX_MAX_PAGES = 40;
+
+    /*
+     * ── 配置→资源位置反查（2026-11-22）────────────────────────────────────────
+     *
+     * 事实源是资源目录（infra_resource_catalog 位置行），三个协作者（catalog mapper /
+     * 授权 policy / 运行时 origin）都属资源域。配置中心可以单独开门
+     * （infrastructure.config-center.enabled=true 而资源目录未装配），因此协作者经
+     * {@link #setCatalogLookup} 可选注入——任一缺席即整个上下文为 null，反查按
+     * 「不可达」诚实降级（accessible=false），不伪造空引用列表。
+     */
+    /** 反查协作者束（三件全到位才可查；volatile：装配期一次写入，查询路径只读）。 */
+    private static final class CatalogLookup {
+        final InfrastructureResourceCatalogMapper mapper;
+        final InfrastructureResourcePolicy policy;
+        final InfrastructureCatalogRuntime runtime;
+
+        CatalogLookup(InfrastructureResourceCatalogMapper mapper,
+                      InfrastructureResourcePolicy policy,
+                      InfrastructureCatalogRuntime runtime) {
+            this.mapper = mapper;
+            this.policy = policy;
+            this.runtime = runtime;
+        }
+    }
+
+    private volatile CatalogLookup catalogLookup;
+    /** 反查上限护栏：默认 20、上限 50（与 search-content 的 REST 侧同档）。 */
+    private static final int REFERENCING_DEFAULT_LIMIT = 20;
+    private static final int REFERENCING_MAX_LIMIT = 50;
+
+    /**
+     * 注入资源目录反查上下文（自动装配层调用，可缺省）。任一协作者缺席视为目录未装配
+     * ——半套装上下文比没有更危险（权限链缺一环就是旁路），整束降级为 null。
+     */
+    public void setCatalogLookup(InfrastructureResourceCatalogMapper catalogMapper,
+                                 InfrastructureResourcePolicy resourcePolicy,
+                                 InfrastructureCatalogRuntime catalogRuntime) {
+        this.catalogLookup = catalogMapper == null || resourcePolicy == null
+                || catalogRuntime == null
+                ? null
+                : new CatalogLookup(catalogMapper, resourcePolicy, catalogRuntime);
+    }
+
+    @Override
+    public InfrastructureConfigReferencingResourcesVO listReferencingResources(
+            String namespaceId, String group, String dataId, int limit,
+            InfrastructureAccessScope access) {
+        // 目录上下文未装配（配置中心单独开门 / 宿主替换实现）：不可达，不伪造
+        CatalogLookup lookup = catalogLookup;
+        if (lookup == null) {
+            return InfrastructureConfigReferencingResourcesVO.inaccessible();
+        }
+        /*
+         * 无资源读权限（infra:resource-locator:view 缺失）：空列表 + accessible=false
+         * 诚实降级而不是 403——配置查看权（infra:config:view）端点层已过，这里双权缺
+         * 资源侧时如实说「无资源读权限」，与「确实没有引用」（accessible=true 空列表）
+         * 必须可区分。
+         */
+        if (access == null || !access.isViewAllowed()) {
+            return InfrastructureConfigReferencingResourcesVO.inaccessible();
+        }
+        int size = limit <= 0 ? REFERENCING_DEFAULT_LIMIT
+                : Math.min(limit, REFERENCING_MAX_LIMIT);
+        String trimmedDataId = dataId == null ? "" : dataId.trim();
+        try {
+            /*
+             * 授权判据链复用（不自造）：policy.allowedCatalogScope(SEARCH, 全类型) 与
+             * locator 服务 options()/search() 同一条链——生产观测开关、provider/product
+             * 支持矩阵、位置白名单全部走原有裁决；再经 mapper 的授权来源键预解析
+             * （selectAuthorizedSourceKeys，V7 半连接判例）下推到反查 SQL。
+             */
+            java.util.List<InfrastructureAllowedLocation> allowed =
+                    lookup.policy.allowedCatalogScope(
+                            access, InfrastructureCatalogAction.SEARCH,
+                            java.util.EnumSet.allOf(InfrastructureResourceType.class));
+            java.util.List<String> authzSourceKeys = allowed.isEmpty()
+                    ? java.util.Collections.<String>emptyList()
+                    : lookup.mapper.selectAuthorizedSourceKeys(
+                            lookup.runtime.origin(), allowed);
+            if (authzSourceKeys == null) {
+                return InfrastructureConfigReferencingResourcesVO.failed(
+                        InfrastructureConfigReferencingResourcesVO.ERROR_LOOKUP_FAILED);
+            }
+            java.util.List<String> safeKeys = new java.util.ArrayList<String>(
+                    authzSourceKeys.size());
+            for (String key : authzSourceKeys) {
+                String trimmed = key == null ? null : key.trim();
+                if (trimmed != null && !trimmed.isEmpty()) {
+                    safeKeys.add(trimmed);
+                }
+            }
+            if (safeKeys.isEmpty()) {
+                // 有权限但授权来源集为空：accessible=true 空列表——确实没有可反查的来源
+                return new InfrastructureConfigReferencingResourcesVO(
+                        true, false, null,
+                        java.util.Collections
+                                .<InfrastructureConfigReferencingResourcesVO.Item>emptyList());
+            }
+            // 取 size+1 判 truncated（selectAdoptionGroups 同判例），超限截到 size
+            java.util.List<InfrastructureConfigReferencingResourcesVO.Item> rows =
+                    lookup.mapper.selectReferencingResources(
+                            lookup.runtime.origin(),
+                            trimToNull(namespaceId), trimToNull(group), trimmedDataId,
+                            java.util.Collections.unmodifiableList(safeKeys), size + 1);
+            if (rows == null) {
+                return InfrastructureConfigReferencingResourcesVO.failed(
+                        InfrastructureConfigReferencingResourcesVO.ERROR_LOOKUP_FAILED);
+            }
+            boolean truncated = rows.size() > size;
+            java.util.List<InfrastructureConfigReferencingResourcesVO.Item> resources =
+                    truncated
+                            ? rows.subList(0, size)
+                            : rows;
+            return new InfrastructureConfigReferencingResourcesVO(
+                    true, truncated, null,
+                    java.util.Collections.unmodifiableList(
+                            new java.util.ArrayList<>(resources)));
+        } catch (InfrastructureCatalogException ex) {
+            // 授权链/目录自身的裁决异常（如 CATALOG_NOT_READY）：目录侧不可达，不 500
+            log.warn("[ConfigCenter] 引用资源反查目录不可达 dataIdDigest={} code={}",
+                    Integer.toHexString(String.valueOf(trimmedDataId).hashCode()),
+                    ex.getErrorCode());
+            return InfrastructureConfigReferencingResourcesVO.inaccessible();
+        } catch (RuntimeException ex) {
+            // fail-closed：查询异常不 500——空列表 + 降级码，文案过脱敏（relatedConnections 判例）
+            log.warn("[ConfigCenter] 引用资源反查降级 ex={}: {}",
+                    ex.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            return InfrastructureConfigReferencingResourcesVO.failed(
+                    InfrastructureConfigReferencingResourcesVO.ERROR_LOOKUP_FAILED);
+        }
+    }
+
+    /** 空白串归 null（SQL <if> 按空串跳过过滤维）；非空白 trim 后返回。 */
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
 
     public DefaultInfrastructureConfigCenterService(
             InfrastructureConfigCenterProperties properties,

@@ -197,4 +197,24 @@ public interface InfrastructureResourceCatalogMapper {
     long selectAdoptedGroupTotal(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("authzSourceKeys") List<String> authzSourceKeys);
+
+    /**
+     * 配置→资源位置反查（2026-11-22）：按 dataId **精确匹配**反查活跃目录行——
+     * 「这份配置文件被哪些资源位置引用」。只读、授权下推同
+     * {@link #selectInstanceTypeMatrix}（source_key IN 半连接，authzSourceKeys
+     * 非空由调用侧保证——空授权语义是空集，不触 SQL）。
+     *
+     * <p>namespaceId / group 可空（= 不过滤该维）；limit 由调用侧传「上限+1」
+     * 用于 truncated 判定。locationHealth 不在目录行上（catalog 表无健康列），
+     * 由 SQL 按行 dataId 关联 PUBLISHED 快照记录最坏态派生（LATERAL，PG 方言——
+     * 底座强制 PG 判例）。
+     */
+    java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO.Item>
+            selectReferencingResources(
+                    @Param("origin") InfrastructureCatalogOrigin origin,
+                    @Param("namespaceId") String namespaceId,
+                    @Param("group") String group,
+                    @Param("dataId") String dataId,
+                    @Param("authzSourceKeys") List<String> authzSourceKeys,
+                    @Param("limit") int limit);
 }

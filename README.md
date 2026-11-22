@@ -31,7 +31,7 @@
 | **自定义接入** | 每来源一条声明式匹配规则（命中字段 / 关键字模式 / 命中条件），**约定优先** | 新增来源只写一个 Provider 加一个 Scanner；规则写错在**启动期** fail-fast 并列出可用值，不静默失效 |
 | **MCP 工具面** | `POST /mcp`（streamable-HTTP JSON-RPC）+ `GET /mcp` 发现；Bearer API-key（fail-closed）+ 按工具/动作权限 + 审计 | **生产写是硬不变量**：环境判定用 fail-closed 白名单（未知即生产），并有真实 HTTP 端到端证据 |
 | **宿主优先** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` 等 SPI，`@ConditionalOnMissingBean` 装配；缺 SPI 且未显式关闭则 fail-fast | 不是「换个 logo 的伪嵌入」，控制台共享宿主登录态、路由与权限 |
-| **可验证交付** | 后端 3600+ / console 2200+ 个测试（**下限写法**：加测试不会让文档过期，同时禁止虚报——下限高于实际即为虚报）；六页**真实渲染** 36 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
+| **可验证交付** | 后端 3600+ / console 2300+ 个测试（**下限写法**：加测试不会让文档过期，同时禁止虚报——下限高于实际即为虚报）；六页**真实渲染** 36 项断言（`npm run verify:pages-render`）；**守卫自证**（破坏它就红）；原始需求 17 项逐条核对 | 不只给截图，也给「**守卫不接受什么**」的证据 |
 
 ### 六个页面实际长什么样（合成数据，非示意图）
 

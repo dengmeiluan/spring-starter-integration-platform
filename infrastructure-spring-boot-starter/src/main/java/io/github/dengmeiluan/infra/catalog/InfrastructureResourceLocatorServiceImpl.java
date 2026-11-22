@@ -17,6 +17,8 @@ import io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceSearchDoc;
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSnapshotMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceNote;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceNoteMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceSearchDocMapper;
@@ -27,6 +29,8 @@ import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.provider.InfrastructureResourcePolicy;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProvider;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProviderRegistry;
+import io.github.dengmeiluan.infra.spi.InfraUser;
+import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsAggregateVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO;
@@ -51,6 +55,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceScanCoverageVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceScanStateVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceStructureVariantVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceNoteVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO;
@@ -186,6 +191,10 @@ public class InfrastructureResourceLocatorServiceImpl
     private InfrastructureConnectionSnapshotMapper snapshotMapper;
     /** 面板 provider 注册表（2026-09-04 元信息产品化）。未注入时 panelSupported 能力位降级 false、面板端点按不支持拒绝。 */
     private InfrastructureResourceDetailPanelProviderRegistry panelRegistry;
+    /** 资源标注 mapper（V21 owner/备注）。未注入时 detail/search 的 owner 随行降级 null、note 端点读降级空 VO（写拒绝）——同 snapshotMapper 降级先例。 */
+    private InfrastructureResourceNoteMapper noteMapper;
+    /** 宿主安全上下文（V21 note 的 updated_by 来源）。未注入时操作人降级 null（行仍写入）。 */
+    private InfrastructureSecurityContext securityContext;
 
     @Autowired
     public InfrastructureResourceLocatorServiceImpl(
@@ -296,6 +305,18 @@ public class InfrastructureResourceLocatorServiceImpl
     public void setPanelResourceRegistry(
             InfrastructureResourceDetailPanelProviderRegistry panelRegistry) {
         this.panelRegistry = panelRegistry;
+    }
+
+    /** 资源标注 mapper 注入（V21）：note 端点读写与 detail/search 的 owner/note 随行下发。 */
+    @Autowired
+    public void setNoteMapper(InfrastructureResourceNoteMapper noteMapper) {
+        this.noteMapper = noteMapper;
+    }
+
+    /** 宿主安全上下文注入（V21）：note 的 updated_by 唯一来源（PlatformLink 同款 SPI）。 */
+    @Autowired(required = false)
+    public void setSecurityContext(InfrastructureSecurityContext securityContext) {
+        this.securityContext = securityContext;
     }
 
     @PreDestroy
@@ -814,7 +835,62 @@ public class InfrastructureResourceLocatorServiceImpl
         List<InfrastructureResourceGroupVO> records = page.isEmpty()
                 ? Collections.<InfrastructureResourceGroupVO>emptyList()
                 : assembleGroupVOs(runtime.origin(), page, allowed, effectiveSourceKeys);
-        return new PageResult<>(total, Collections.unmodifiableList(records));
+        return new PageResult<>(total, Collections.unmodifiableList(
+                decorateOwnerNames(records)));
+    }
+
+    /**
+     * 2026-11-22 V21：search 出参的负责人回填——页内 resourceKey 一次 IN 批查
+     * note 表（主键探针，≤pageSize 行），@Value 不可变故走 withOwnerName 换副本。
+     * mapper 未装配 / 空页 / 页内无标注行 → 原样返回（ownerName=null，前端以
+     * 弱化占位渲染），不为查 note 增加任何失败面（查挂不拖垮列表）。
+     */
+    private List<InfrastructureResourceGroupVO> decorateOwnerNames(
+            List<InfrastructureResourceGroupVO> records) {
+        if (noteMapper == null || records.isEmpty()) {
+            return records;
+        }
+        List<String> keys = new ArrayList<>(records.size());
+        for (InfrastructureResourceGroupVO record : records) {
+            if (record != null && record.getResourceKey() != null
+                    && !keys.contains(record.getResourceKey())) {
+                keys.add(record.getResourceKey());
+            }
+        }
+        if (keys.isEmpty()) {
+            return records;
+        }
+        Map<String, String> owners = new LinkedHashMap<>();
+        try {
+            List<InfrastructureResourceNote> rows = noteMapper.getByKeys(keys);
+            if (rows != null) {
+                for (InfrastructureResourceNote row : rows) {
+                    if (row != null && row.getResourceKey() != null
+                            && row.getOwnerName() != null) {
+                        owners.put(row.getResourceKey(), row.getOwnerName());
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            // 降级不拖垮列表：负责人是增强列，查挂时该列集体缺席优于整个列表 500
+            log.warn("[Infrastructure] search 负责人回填降级（列表其余列不受影响）ex={}: {}",
+                    ex.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            return records;
+        }
+        if (owners.isEmpty()) {
+            return records;
+        }
+        List<InfrastructureResourceGroupVO> decorated =
+                new ArrayList<>(records.size());
+        boolean changed = false;
+        for (InfrastructureResourceGroupVO record : records) {
+            String owner = record == null ? null
+                    : owners.get(record.getResourceKey());
+            decorated.add(owner == null ? record : record.withOwnerName(owner));
+            changed |= owner != null;
+        }
+        return changed ? decorated : records;
     }
 
     /**
@@ -930,11 +1006,38 @@ public class InfrastructureResourceLocatorServiceImpl
      * 名称/类型/成员数（无位置字段），投影行直接产出无需回表；组级权限语义保留：
      * allowed 直传 mapper 以 EXISTS 半连接服务端下推（无权组不出现在建议里，
      * 防受限用户枚举目录）。
+     *
+     * <p>2026-11-22 结构化收窄：environments/productTypes 与主搜（normalizeQuery）
+     * <b>同一套校验</b>——非法环境值 400（requireEnvironments）、prod 门禁同语义
+     * （hasBoth / productionObservationEnabled，否则 403）、products 走枚举安全列表；
+     * 非空过滤下推 mapper WHERE（environments 数组 any() OR / product_type IN，
+     * 与 SearchQueryRouter.appendFilters 同款语义，但走 #{} 绑定而非白名单拼接——
+     * 值域已被上面三道校验收敛）。两参全缺 = 行为零变化（null 归空列表，XML if
+     * 省略过滤段），由 SearchFacetTests 契约钉住。</p>
      */
     @Override
     public List<InfrastructureResourceSuggestVO> suggest(
-            String keyword, int limit, InfrastructureAccessScope access) {
+            String keyword,
+            List<String> environments,
+            List<InfrastructureProductType> productTypes,
+            int limit,
+            InfrastructureAccessScope access) {
         requireView(access);
+        // 结构化收窄校验（与 normalizeQuery 同构，逐条同款）。null 归空列表：
+        // 主搜 Query DTO 的这两维恒非 null（默认空 ArrayList），suggest 的可选参数
+        // 缺省是 null——requireEnvironments/safeEnumList 对 null 按非法值拒绝（主搜
+        // 的口径），不归一会把「不传过滤」误判成 400。
+        List<String> normalizedEnvironments = requireEnvironments(
+                environments == null ? Collections.<String>emptyList() : environments);
+        if (normalizedEnvironments.contains("prod") && !hasBoth(access)
+                && !(access != null && access.isViewAllowed()
+                && policy.productionObservationEnabled())) {
+            throw scopeForbidden();
+        }
+        List<InfrastructureProductType> normalizedProducts = safeEnumList(
+                productTypes == null
+                        ? Collections.<InfrastructureProductType>emptyList()
+                        : productTypes);
         String normalized = keyword == null ? null : keyword.trim();
         if (normalized == null || normalized.isEmpty()) {
             return Collections.emptyList();
@@ -960,7 +1063,10 @@ public class InfrastructureResourceLocatorServiceImpl
             return Collections.emptyList();
         }
         List<InfrastructureResourceSearchDoc> docs = safeDocs(docMapper.suggest(
-                runtime.origin(), phrasePrefixTokens(normalized), boundedLimit,
+                runtime.origin(), phrasePrefixTokens(normalized),
+                normalizedEnvironments.isEmpty() ? null : normalizedEnvironments,
+                normalizedProducts.isEmpty() ? null : normalizedProducts,
+                boundedLimit,
                 authzSourceKeys));
         // 去重合并语义保留：不同 identity 的组可能共享同名 display_name（旧 SQL 按
         // logical_resource_name group by 的合并等价物），再截断 boundedLimit
@@ -980,6 +1086,106 @@ public class InfrastructureResourceLocatorServiceImpl
         List<InfrastructureResourceSuggestVO> result = new ArrayList<>(merged.values());
         return Collections.unmodifiableList(result.size() > boundedLimit
                 ? result.subList(0, boundedLimit) : result);
+    }
+
+    /**
+     * 2026-11-22 V21：读资源标注。门禁与 {@link #detail} 完全同构（view +
+     * requirePersisted + 生产位置门禁 + 位置授权非空），一条链上三道——比 detail
+     * 少一道都不行：少了位置授权，无权用户可凭 resourceKey 探测 prod 资源的存在
+     * 与标注内容。未标注资源返回全 null 字段 VO（不是 404）——「没标注」是合法态。
+     */
+    @Override
+    public InfrastructureResourceNoteVO getNote(
+            String resourceKey, InfrastructureAccessScope access) {
+        requireView(access);
+        InfrastructureResourceCatalog persisted =
+                requireNoteTarget(resourceKey, access);
+        InfrastructureResourceNote note = noteMapper == null
+                ? null : noteMapper.getByKey(persisted.getResourceKey());
+        return toNoteVO(note, persisted.getResourceKey());
+    }
+
+    /**
+     * 2026-11-22 V21：写资源标注。view + config 双权（requireActionAccess，与
+     * verify/live-search 同族）。owner/note 均可 null（清空标注，行保留——编辑痕迹
+     * 的抹除是删行语义，本模块不做）。updated_by 只来自安全上下文
+     * （{@link InfraUser#getUsername}），签名上没有口子让调用方自带操作人。
+     */
+    @Override
+    public InfrastructureResourceNoteVO upsertNote(
+            String resourceKey, String ownerName, String note,
+            InfrastructureAccessScope access) {
+        requireActionAccess(access);
+        InfrastructureResourceCatalog persisted =
+                requireNoteTarget(resourceKey, access);
+        if (noteMapper == null) {
+            // 未装配 = 写无处落（窄构造用例）；诚实 500 而不是静默丢写
+            throw internalError();
+        }
+        InfrastructureResourceNote row = new InfrastructureResourceNote();
+        row.setResourceKey(persisted.getResourceKey());
+        row.setOwnerName(noteText(ownerName, 128));
+        row.setNote(noteText(note, 1024));
+        row.setUpdatedBy(currentUsername());
+        noteMapper.upsert(row);
+        InfrastructureResourceNote persistedNote =
+                noteMapper.getByKey(persisted.getResourceKey());
+        return toNoteVO(persistedNote == null ? row : persistedNote,
+                persisted.getResourceKey());
+    }
+
+    /** note 目标的三道门禁（与 detail 同构）：key 形态 → 存在性/active → 生产+位置授权。 */
+    private InfrastructureResourceCatalog requireNoteTarget(
+            String resourceKey, InfrastructureAccessScope access) {
+        requireResourceKey(resourceKey);
+        InfrastructureResourceCatalog persisted = requirePersisted(resourceKey);
+        List<InfrastructureAllowedLocation> allowed = safeAllowedScope(
+                policy.allowedCatalogScope(
+                        access, InfrastructureCatalogAction.DETAIL,
+                        Collections.singleton(persisted.getResourceType())));
+        policy.requireProductionLocation(
+                persisted, InfrastructureCatalogAction.DETAIL, access);
+        if (authorizedGroupLocations(
+                persisted, allowed, InfrastructureCatalogAction.DETAIL,
+                access, true).isEmpty()) {
+            throw sourceDisabled();
+        }
+        return persisted;
+    }
+
+    /** 标注文本归一：trim、空串归 null（清空）、超长/含控制字符拒绝（400）。 */
+    private static String noteText(String value, int maxLength) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > maxLength
+                || InfrastructureSafeText.hasIsoControl(trimmed)) {
+            throw invalidRequest();
+        }
+        return trimmed;
+    }
+
+    /** 操作人唯一来源（PlatformLinkServiceImpl#currentUsername 同款）；降级 null 不阻断写入。 */
+    private String currentUsername() {
+        if (securityContext == null) {
+            return null;
+        }
+        InfraUser user = securityContext.currentUser();
+        return user == null ? null : user.getUsername();
+    }
+
+    private static InfrastructureResourceNoteVO toNoteVO(
+            InfrastructureResourceNote note, String resourceKey) {
+        return new InfrastructureResourceNoteVO(
+                resourceKey,
+                note == null ? null : note.getOwnerName(),
+                note == null ? null : note.getNote(),
+                note == null ? null : note.getUpdatedBy(),
+                instant(note == null ? null : note.getUpdatedAt()));
     }
 
     /**
@@ -1593,11 +1799,17 @@ public class InfrastructureResourceLocatorServiceImpl
                         state, sourceDisplayNames.get(state.getSourceKey())));
             }
         }
+        // 2026-11-22 V21：用户标注随行（缺席=null 不造默认）；mapper 未装配降级
+        // null——relatedConnections 同款降级语义，detail 其余字段不受影响。
+        InfrastructureResourceNote note = noteMapper == null
+                ? null : noteMapper.getByKey(persisted.getResourceKey());
         return new InfrastructureResourceDetailVO(
                 toGroup(locations), structureVariants(locations), locationVOs,
                 states, actionCapabilities(persisted, access),
                 locationHealth(locations),
-                relatedConnections(sourceKeys));
+                relatedConnections(sourceKeys),
+                note == null ? null : note.getOwnerName(),
+                note == null ? null : note.getNote());
     }
 
     /**

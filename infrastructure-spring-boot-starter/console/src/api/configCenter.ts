@@ -774,3 +774,73 @@ export async function searchContent(params: {
     durationMs: Number(data?.durationMs ?? 0),
   };
 }
+
+/*
+ * ── 引用资源反查（2026-11-22，后端 GET /referencing-resources 同波）──────────
+ *
+ * <p>REST 契约：GET /api/infrastructure/config-center/referencing-resources
+ * ?namespaceId&group&dataId&limit → {accessible, truncated, errorCode, resources}。
+ * <ul>
+ *   <li>dataId 必填（精确匹配）；namespaceId/group 可空=任意；limit 默认 20 上限 50
+ *      （服务端钳制）；</li>
+ *   <li>resources 每条 = {resourceKey, resourceName, resourceType, environment,
+ *      productType, logicalFamilyKey, locationHealth}——后两字段可空（null=该行没有，
+ *      不编造）；resourceName 是「在资源中心检索」的跳转锚；</li>
+ *   <li>accessible=false = 无资源读权限（infra:resource-locator:view 缺失）或宿主
+ *      未装配资源目录——与「没有引用」（accessible=true 空列表）必须可区分，面板
+ *      不得把前者渲染成空列表；</li>
+ *   <li>errorCode 非空 = 查询异常 fail-closed 降级（服务端不 500）——按错误态呈现，
+ *      不是「没有引用」的结论；</li>
+ *   <li>权限点 infra:config:view（端点层）+ 资源读权限双判（服务层 AccessScope）。
+ * </ul>
+ *
+ * <p>suppressGlobalError：失败/降级由面板内嵌呈现（历史/监听者端点同一裁决）。
+ */
+
+/** 一条被引用的资源位置行（契约字段；logicalFamilyKey/locationHealth 可空 = 没有该事实）。 */
+export interface ConfigReferencingResource {
+  resourceKey: string;
+  resourceName: string;
+  resourceType: string;
+  environment: string;
+  productType: string;
+  /** 可空：该资源不在任何分片/重组族（独立物理资源）。 */
+  logicalFamilyKey?: string | null;
+  /** 可空：该位置 dataId 上没有 PUBLISHED 快照记录（未做过连接验证）。 */
+  locationHealth?: string | null;
+}
+
+/** 反查结果（契约字段全量；三态语义——accessible / errorCode / 空 resources——见上方契约块）。 */
+export interface ConfigReferencingResourcesResult {
+  accessible: boolean;
+  truncated: boolean;
+  errorCode?: string | null;
+  resources: ConfigReferencingResource[];
+}
+
+export async function fetchConfigReferencingResources(params: {
+  namespaceId?: string;
+  group?: string;
+  dataId: string;
+  limit?: number;
+}): Promise<ConfigReferencingResourcesResult> {
+  const data = await request.get(`${BASE}/referencing-resources`, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+    params: {
+      ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),
+      ...(params.group ? { group: params.group } : {}),
+      dataId: params.dataId,
+      ...(params.limit ? { limit: params.limit } : {}),
+    },
+  }) as Partial<ConfigReferencingResourcesResult> | null;
+  // 逐字段归一（fetchPublishAudit 同款 null 容忍）：resources 判 Array.isArray 防
+  // 旧网关塌 null 渲染崩；accessible 缺省按 true（200 成功体本就带该字段，缺字段说明
+  // 是透传旧网关——错误态由 errorCode 单独表达，不误伤「没有引用」的空列表结论）。
+  return {
+    accessible: data?.accessible !== false,
+    truncated: data?.truncated === true,
+    errorCode: data?.errorCode ?? null,
+    resources: Array.isArray(data?.resources) ? data.resources : [],
+  };
+}

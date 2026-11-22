@@ -21,6 +21,10 @@ const read = (rel: string) => stripComments(
 const page = read('../src/pages/ConfigCenterPage.tsx');
 const api = read('../src/api/configCenter.ts');
 const editDrawer = read('../src/features/config-center/ConfigEditDrawer.tsx');
+// 2026-11-22 编辑器 overlay 语法高亮：排版属性（whiteSpace/overflowWrap 两态）移入
+// editorOverlay.ts 的 editorSharedGeometry（textarea 与 overlay pre 同源生成），折行
+// 断言的目标随迁——语义不变：开=pre-wrap、关=pre。
+const editorOverlay = read('../src/features/config-center/editorOverlay.ts');
 const prefsKeys = read('../src/features/prefsKeys.ts');
 
 /* ── ① 受控删除：api 契约 + 确认弹窗四要素 + 失败分类接线 ─────────────────── */
@@ -181,7 +185,10 @@ test('折行开关：localStorage 持久化（键登记 prefsKeys），开时 wr
   assert.match(editDrawer, /localStorage\.setItem\(EDIT_WRAP_PREF_KEY, next \? '1' : '0'\);/, '翻转必须写回（持久化）');
   // 开时 wrap=soft + pre-wrap；行号槽收起（textarea 折行下行号无法与视觉行对齐）
   assert.match(editDrawer, /wrap=\{wrapDraft \? 'soft' : 'off'\}/, 'wrap 属性必须随开关切 soft/off');
-  assert.match(editDrawer, /whiteSpace: wrapDraft \? 'pre-wrap' : 'pre'/, 'whiteSpace 必须随开关切 pre-wrap/pre');
+  // whiteSpace 两态随 2026-11-22 overlay 语法高亮移入共享几何（textarea 与 overlay
+  // 垫底层必须同一来源生成排版，手写字面量会漂移成错位）——断言目标随迁，语义不变
+  assert.match(editDrawer, /\.\.\.editorSharedGeometry\(wrapDraft\)/, 'textarea 排版必须经共享几何随开关切换（overlay 同源）');
+  assert.match(editorOverlay, /whiteSpace: wrap \? 'pre-wrap' : 'pre'/, 'whiteSpace 必须随开关切 pre-wrap/pre');
   assert.match(editDrawer, /\{wrapDraft \? null : \(\s*<pre\s*ref=\{gutterRef\}/, '折行时行号槽必须收起（错位比缺席更误导）');
   // 行高不变：lineHeight 恒钉 EDITOR_LINE_HEIGHT（不出现按 wrapDraft 切行高的形态）
   assert.doesNotMatch(editDrawer, /lineHeight: wrapDraft/, '折行不得改变行高（行高不变是任务口径）');

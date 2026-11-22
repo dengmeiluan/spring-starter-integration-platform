@@ -758,6 +758,21 @@ const keyStatus = (key: McpKeyRecord): { label: string; tone: 'success' | 'warni
   return { label: '启用', tone: 'success' };
 };
 
+/*
+ * 2026-11-22 action 级白名单条目的展示拆分：后端 allowedTools 条目支持
+ * 「infra_connections:get」形态（API 直签；面板勾选仍是工具级，不会产出这种条目）。
+ * 展示层把 wire 原值拆成「工具 · 动作」胶囊（title 仍挂 wire 原值——它是要粘回
+ * API 的值，不能只显示友好形态）。与后端 McpPrincipal.parseAllowedToolEntry
+ * 同一判据：取首个冒号切分。
+ */
+const splitAllowedToolEntry = (entry: string): { tool: string; action: string | null } => {
+  const separator = entry.indexOf(':');
+  if (separator < 0) {
+    return { tool: entry, action: null };
+  }
+  return { tool: entry.slice(0, separator), action: entry.slice(separator + 1) };
+};
+
 const AUDIT_ACTION_LABEL: Record<string, string> = {
   create: '签发',
   update: '修改',
@@ -5562,10 +5577,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   /* R62（2026-11-19 用户实报「名字看不全」）：原来 join(' · ') 把整个白名单
                      拼成一个 nowrap chip——工具一多就被挤窄看不全。改成逐工具一个 chip
                      （同上一行 permissions 与检查器按工具累计的形态），容器 mcp-key-scope
-                     本就 flex-wrap，可换行；每个 chip 带 title 悬停看全名。 */
-                  key.allowedTools.map((tool) => (
-                    <span className="mcp-flag" key={tool} title={tool}>{tool}</span>
-                  ))
+                     本就 flex-wrap，可换行；每个 chip 带 title 悬停看全名。
+                     2026-11-22：action 级条目（API 直签的 "tool:action"）拆成
+                     「工具 · 动作」两段展示（title 仍挂 wire 原值），不破坏纯工具条目的
+                     既有形态。 */
+                  key.allowedTools.map((entry) => {
+                    const { tool, action } = splitAllowedToolEntry(entry);
+                    return (
+                      <span className="mcp-flag" key={entry} title={entry}>
+                        {tool}
+                        {action ? <span className="mcp-muted">{` · ${action}`}</span> : null}
+                      </span>
+                    );
+                  })
                 ) : (
                   <span className="mcp-muted">全部工具（白名单为空）</span>
                 )}
@@ -5840,22 +5864,30 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       </div>
       <div className="mcp-scope-list">
         {(activeKey.allowedTools.length ? activeKey.allowedTools : tools.map((tool) => tool.name)).map((name) => {
-          const tool = tools.find((item) => item.name === name);
+          /* 2026-11-22：action 级条目（API 直签的 "tool:action"）按拆分后的工具名找
+             定义（否则 find 永远 miss、title 误报「没有它的定义」）；动作段展示成
+             「仅<action>」，纯工具条目保持原「名 · 计数 · 写N」形态。 */
+          const { tool: toolName, action } = splitAllowedToolEntry(name);
+          const tool = tools.find((item) => item.name === toolName);
           const writeCount = tool ? tool.actionPolicy.filter((p) => p.write).length : 0;
           return (
             <span
               className="mcp-flag"
               key={name}
               title={tool
-                ? `${name}：${tool.actionPolicy.length} 个动作${writeCount ? `，其中 ${writeCount} 个是写动作` : '，全部只读'}`
+                ? (action
+                  ? `${name}：action 级条目——仅放行 ${action}（其余动作按 -32003 拒绝），${tool.actionPolicy.length} 个动作里的 1 个`
+                  : `${name}：${tool.actionPolicy.length} 个动作${writeCount ? `，其中 ${writeCount} 个是写动作` : '，全部只读'}`)
                 : `${name}：当前工具面里没有它的定义`}
             >
               {/* 2026-11-20 名/计数拆节点：整串一个文本节点时「工具名」与「几个动作」
                   同色同重，扫一排 chip 分不清哪段是名字。名字走 chip 本色，计数降
                   tertiary（.mcp-muted），写计数单独一个节点——写是风险信号，不与只读计数混排。 */}
-              {name}
-              <span className="mcp-muted">{` · ${tool ? tool.actionPolicy.length : '—'}`}</span>
-              {writeCount ? <span className="mcp-muted">{` · 写${writeCount}`}</span> : null}
+              {toolName}
+              {action
+                ? <span className="mcp-muted">{` · 仅${action}`}</span>
+                : <span className="mcp-muted">{` · ${tool ? tool.actionPolicy.length : '—'}`}</span>}
+              {!action && writeCount ? <span className="mcp-muted">{` · 写${writeCount}`}</span> : null}
             </span>
           );
         })}

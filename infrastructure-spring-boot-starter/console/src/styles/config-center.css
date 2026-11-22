@@ -564,3 +564,27 @@
 .cc-groupdiff-dataid{font-family:var(--qh-mono);font-size:var(--infra-font-size-group);overflow-wrap:break-word}
 .cc-groupdiff-pairing{font-size:var(--infra-font-size-group);color:var(--qh-text-secondary);white-space:nowrap}
 .cc-groupdiff-verdict{display:inline-flex;align-items:center;gap:6px;font-size:var(--infra-font-size-group)}
+
+/* ── 编辑器 overlay 语法分色（2026-11-22，EditorHighlightOverlay + ConfigEditDrawer）───
+   textarea 文字透明（.cc-edit-area）+ caret 保留，背后同构 pre（.cc-edit-overlay）垫底分色；
+   颜色与查看器同源（同一批 CSS 变量），但任何规则不得改变字宽——font-weight/font-style
+   都不行（查看器同名类带字重因此单独建类），差 1px 就是错位灾难。选区/IME 恢复/问题行
+   背景档：::selection 给底+字色（mark 同令牌）、.is-composing 恢复不透明文字（拼音不叠影）、
+   is-error/is-warn 柔底与问题面板三色同源（行号槽标色照旧、不双标）。 */
+.cc-edit-area{color:transparent}
+.cc-edit-area.is-composing{color:var(--qh-text)}
+.cc-edit-area::selection{background:var(--qh-mark-bg);color:var(--qh-mark-text)}
+.cc-edit-overlay{color:var(--qh-text)}
+.cce-line{display:block}
+.cce-line.is-error{background:var(--qh-error-bg)}
+.cce-line.is-warn{background:var(--qh-warning-bg)}
+.cce-comment{color:var(--infra-text-tertiary)}
+.cce-key{color:var(--qh-text)}
+.cce-eq{color:var(--infra-text-tertiary)}
+.cce-val-string{color:var(--qh-primary)}
+.cce-val-boolean{color:var(--infra-code-type)}
+.cce-val-number{color:var(--infra-code-string)}
+.cce-json-identifier{color:var(--qh-info)}
+.cce-json-string{color:var(--qh-code-string)}
+.cce-json-number{color:var(--qh-warning)}
+.cce-json-keyword{color:var(--qh-primary)}

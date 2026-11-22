@@ -164,6 +164,17 @@ export function buildResourceColumns(
       // 此前资源表环境列无色 Tag，同一概念两页两套视觉
       render: (values: string[]) => <Space size={[4, 4]} wrap>{values.map((value) => <EnvTag key={value} environment={value} />)}</Space>,
     },
+    /* 2026-11-22 V21：负责人列（用户标注，search 出参 ownerName 随行回填）。空值
+       '—' 弱化（secondary 色）——「没标注」是合法态不是缺数据；有值正色可复制语义
+       不设（团队标注名非机器串，与「库/Schema」的正文形态一致）。窄档 compact 列集
+       不含（资源列装配层 COMPACT_KEYS 白名单控制）。 */
+    {
+      title: '负责人', dataIndex: 'ownerName', width: widthOf({ key: 'ownerName', width: 110 }, tablePrefs.widths),
+      onHeaderCell: () => resourceColumnResize('ownerName', widthOf({ key: 'ownerName', width: 110 }, tablePrefs.widths)),
+      render: (value: string | null | undefined) => value
+        ? <Typography.Text>{value}</Typography.Text>
+        : <Typography.Text type="secondary">—</Typography.Text>,
+    },
     // 2.0.53：当前页全空（如纯 ES 索引目录）时「库/Schema」零信息量，整列剔除省出
     // 170px 给被 fixed 操作列遮挡的「最近发现」。
     ...((records.some((r) => (r.parentPaths || []).some(Boolean))) ? [{

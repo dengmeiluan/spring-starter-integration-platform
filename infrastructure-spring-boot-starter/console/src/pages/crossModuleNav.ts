@@ -495,6 +495,55 @@ export function goResourceLocatorFromConfigCenter(
   navigate(url);
 }
 
+/*
+ * 2026-11-22 配置中心 from 往返环（消费端 + 构造端收口）：
+ * 资源→配置（ResourceLocatorPage 刀4 经 connectionConfigProfileUrl）与连接→配置
+ * （connectionColumnRenderers W3）此前都只带 cc-ns/cc-group/cc-kw、不带 from——
+ * 配置页作为跳转目标无返回条。本节补两件：
+ * ① parseConfigCenterFrom：配置页 URL 里 from 参数的解析（parseFromParam 全套安全
+ *    校验复用——坏 JSON / 非法 path 一律丢弃，cc-* 筛选深链参数互不受影响）；
+ * ② buildConfigCenterUrl：带 from 的配置中心深链唯一构造器（cc-* 三键 + from JSON），
+ *    生产方（connectionConfigProfileUrl 等）经它收口，参数名/编码口径不再各拼一份。
+ */
+
+/** 配置中心 URL 里 from 参数的解析（from 往返环消费端入口；安全校验同 parseFromParam）。 */
+export function parseConfigCenterFrom(search: string): ConnectionNavFrom | undefined {
+  return parseFromParam(new URLSearchParams(search).get('from'));
+}
+
+/**
+ * 构造带筛选与 from 返回条的配置中心深链：`/config-center?cc-ns=&cc-group=&cc-kw=&from=`。
+ * 坐标可空（空 = 不带该键，接收端 readConfigCenterUrlState 对缺省键保持现状）；
+ * from 过 normalizeFromTarget 安全校验后以裸 `from`（JSON）追加——与连接/资源中心的
+ * from 参数同名同形。from 是 UI 元信息，绝不会被 readConfigCenterUrlState 认进筛选态。
+ */
+export function buildConfigCenterUrl(input: {
+  namespaceId?: string | null;
+  group?: string | null;
+  keyword?: string | null;
+  from?: ConnectionNavFrom;
+}): string {
+  const params = new URLSearchParams();
+  const namespaceId = (input.namespaceId ?? '').trim();
+  if (namespaceId) {
+    params.set('cc-ns', namespaceId);
+  }
+  const group = (input.group ?? '').trim();
+  if (group) {
+    params.set('cc-group', group);
+  }
+  const keyword = (input.keyword ?? '').trim();
+  if (keyword) {
+    params.set('cc-kw', keyword);
+  }
+  const from = normalizeFromTarget(input.from);
+  if (from) {
+    params.set('from', JSON.stringify(from));
+  }
+  const query = params.toString();
+  return query ? `${CONFIG_CENTER_PATH}?${query}` : CONFIG_CENTER_PATH;
+}
+
 /**
  * 配置中心→连接中心（规范化收口）：配置行右键「在连接中心查此 Data ID」此前拼裸
  * `/connections?c-q=`——路径不经 CONNECTIONS_PATH 约定、不带 from 返回条、不走

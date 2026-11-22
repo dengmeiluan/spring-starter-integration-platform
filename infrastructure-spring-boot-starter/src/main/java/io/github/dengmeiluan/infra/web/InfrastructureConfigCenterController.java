@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.web;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
@@ -24,6 +25,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureErrorVO;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.CacheControl;
@@ -31,6 +33,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -40,6 +45,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -64,6 +70,12 @@ public class InfrastructureConfigCenterController {
     private static final String VIEW = "infra:config:view";
     /** 写权限点（2026-11-21 配置写路径）：与 VIEW 分权——能看配置 ≠ 能改配置。 */
     private static final String WRITE = "infra:config:write";
+    /**
+     * 资源侧读权限点（2026-11-22 配置→资源反查双判的资源侧）：与
+     * InfrastructureResourceLocatorController 的 VIEW 同串——「能看配置」不等于
+     * 「能看资源目录」，反查结果按资源读权限过滤，缺权时 accessible=false 诚实降级。
+     */
+    private static final String RESOURCE_VIEW = "infra:resource-locator:view";
 
     private final InfrastructureConfigCenterService service;
     private final InfrastructureAuditEnrichment auditEnrichment;
@@ -591,5 +603,89 @@ public class InfrastructureConfigCenterController {
                     .cacheControl(CacheControl.noStore())
                     .body(new Result<>(HttpStatus.CONFLICT.value(), data.getMessage(), data));
         }
+    }
+
+    /**
+     * 配置→资源位置反查（2026-11-22）：「这份配置被哪些资源位置引用」——资源位置 VO 的
+     * →配置跳转早已有，本端点补反向关联（事实源 infra_resource_catalog 位置行，
+     * dataId 精确匹配），替代前端此前唯一的 dataId 子串检索近似路。
+     *
+     * <p><b>双权</b>：端点钉 {@code infra:config:view}（本控制器读路径一致权限点）；
+     * 资源侧读权限经 {@link InfrastructureAccessScope} 交服务层裁决（复用既有判据链，
+     * 不自造）——缺资源读权限不 403，回 {@code accessible:false} 空列表诚实降级
+     * （「看不了资源目录」与「没有引用」必须可区分，前端两态分开渲染）。
+     *
+     * <p><b>坐标契约</b>：dataId 必填（缺/空白 400）；group 可空=任意分组；
+     * namespaceId 可空=任意命名空间。limit 默认 20、上限 50（超限收敛到上限，
+     * search-content 的 REST 侧同档判例）。
+     *
+     * <p><b>fail-closed</b>：查询异常不 500——空列表 + errorCode（VO 三态契约见
+     * {@link InfrastructureConfigReferencingResourcesVO}）。
+     *
+     * <p><b>审计纪律</b>：与 /config 同链——dataId 走摘要（digestKeyword），原文绝不进审计串。
+     */
+    @GetMapping("/referencing-resources")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<InfrastructureConfigReferencingResourcesVO>> referencingResources(
+            @RequestParam(required = false) String namespaceId,
+            @RequestParam(required = false) String group,
+            @RequestParam String dataId,
+            @RequestParam(defaultValue = "20") int limit,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "namespaceId", "group", "dataId", "limit");
+        if (isBlank(dataId)) {
+            // 与 @RequestParam 缺参同级的 400：空白 dataId 没有反查语义（不精确匹配任何坐标）
+            throw new BizException("dataId 必填（引用资源反查的精确匹配坐标）");
+        }
+        int size = limit <= 0 ? REFERENCING_DEFAULT_PAGE_SIZE
+                : Math.min(limit, REFERENCING_MAX_PAGE_SIZE);
+        String scope = ";namespace=" + safe(namespaceId)
+                + ";group=" + safe(group)
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(dataId);
+        auditEnrichment.setResource("action=CONFIG_REFERENCING_RESOURCES" + scope
+                + ";status=STARTED");
+        InfrastructureConfigReferencingResourcesVO result =
+                service.listReferencingResources(namespaceId, group, dataId, size,
+                        accessScope());
+        int count = result == null || result.getResources() == null
+                ? 0 : result.getResources().size();
+        auditEnrichment.setOutcomeCounts(count, count, 0, 0);
+        auditEnrichment.setResource("action=CONFIG_REFERENCING_RESOURCES" + scope
+                + ";resourceCount=" + count
+                + ";accessible=" + (result == null || result.isAccessible())
+                + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /** 反查 limit 护栏（默认 20、上限 50——与 search-content REST 侧同档）。 */
+    private static final int REFERENCING_DEFAULT_PAGE_SIZE = 20;
+    private static final int REFERENCING_MAX_PAGE_SIZE = 50;
+
+    /**
+     * 资源侧权限判据（InfrastructureResourceLocatorController.accessScope 同构）：
+     * 从安全上下文取权限串装 {@link InfrastructureAccessScope}——configAllowed 位
+     * 本端点用不到（反查是只读），一并装配保持判据对象与资源域同形。
+     */
+    private InfrastructureAccessScope accessScope() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        Collection<? extends GrantedAuthority> authorities = authentication == null
+                ? Collections.emptyList() : authentication.getAuthorities();
+        return new InfrastructureAccessScope(
+                containsAuthority(authorities, RESOURCE_VIEW),
+                containsAuthority(authorities, RESOURCE_CONFIG));
+    }
+
+    /** 资源侧写权限点（AccessScope 第二位装配用；反查只读，本端点不消费该位）。 */
+    private static final String RESOURCE_CONFIG = "infra:resource-locator:config";
+
+    private static boolean containsAuthority(
+            Collection<? extends GrantedAuthority> authorities, String expected) {
+        for (GrantedAuthority authority : authorities) {
+            if (authority != null && expected.equals(authority.getAuthority())) {
+                return true;
+            }
+        }
+        return false;
     }
 }

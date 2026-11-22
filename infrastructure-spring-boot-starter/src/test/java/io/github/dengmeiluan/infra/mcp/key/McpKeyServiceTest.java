@@ -511,4 +511,58 @@ class McpKeyServiceTest {
         properties.setAuditRetentionDays(1);
         assertEquals(7, properties.getAuditRetentionDays(), "最低 7 天：低于 7 夹到 7 而不是照配置丢审计");
     }
+
+    // ───────────── 2026-11-22：allowedTools 条目的 action 级形态校验 ─────────────
+    // 条目两种形态：「工具名」= 全部 action；「工具名:动作名」= 仅该 action。
+    // 拼错工具名/动作名必须当场 400——静默落一条永远命不中的条目，签发人会以为已经收窄。
+
+    private static McpKeySpec specWithTools(String name, String... allowedTools) {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName(name);
+        spec.setPermissions(Arrays.asList("infra:connection:view"));
+        spec.setAllowedTools(Arrays.asList(allowedTools));
+        return spec;
+    }
+
+    @Test
+    void issueAcceptsToolActionEntriesAndKeepsWireForm() {
+        McpKeyService.Issued issued = service.issue(KeyFixtures.operator(),
+                specWithTools("action-scoped", "infra_session", "infra_connections:get"));
+        assertEquals(Arrays.asList("infra_session", "infra_connections:get"),
+                issued.getRecord().getAllowedTools(),
+                "合法条目原样落库（wire 形态即存储形态，运行期解析单点在 McpPrincipal）");
+    }
+
+    @Test
+    void issueRejectsUnknownToolNameInActionEntry() {
+        McpKeyException ex = assertThrows(McpKeyException.class, () -> service.issue(
+                KeyFixtures.operator(), specWithTools("typo-tool", "infra_connection:get")));
+        assertEquals(400, ex.getStatus().value());
+        assertTrue(ex.getMessage().contains("infra_connection:get"), "报文回显拼错的条目：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("可用工具是"), "报文带可用工具全集：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("工具名:动作名"), "报文带合法形态说明：" + ex.getMessage());
+    }
+
+    @Test
+    void issueRejectsUnknownActionNameInActionEntry() {
+        McpKeyException ex = assertThrows(McpKeyException.class, () -> service.issue(
+                KeyFixtures.operator(), specWithTools("typo-action", "infra_connections:destory")));
+        assertEquals(400, ex.getStatus().value());
+        assertTrue(ex.getMessage().contains("destory"), "报文回显拼错的动作名：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("动作集"), "报文带该工具的合法动作集：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("refresh"), "合法动作集要真列出来（refresh 在 infra_connections 动作集里）："
+                + ex.getMessage());
+    }
+
+    @Test
+    void issueRejectsMalformedActionEntryShapes() {
+        // 冒号后为空 / 双冒号：都不是合法形态，400 而不是静默落成「永不命中的死条目」
+        for (String malformed : new String[] { "infra_connections:", "infra_connections:get:x" }) {
+            McpKeyException ex = assertThrows(McpKeyException.class, () -> service.issue(
+                    KeyFixtures.operator(), specWithTools("bad-" + malformed, malformed)));
+            assertEquals(400, ex.getStatus().value(), malformed + " 必须被拒");
+            assertTrue(ex.getMessage().contains("工具名:动作名"),
+                    "报文带合法形态说明：" + ex.getMessage());
+        }
+    }
 }

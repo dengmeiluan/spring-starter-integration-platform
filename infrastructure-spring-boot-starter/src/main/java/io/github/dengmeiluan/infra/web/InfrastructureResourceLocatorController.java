@@ -4,12 +4,14 @@ import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureResourceNoteSaveRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceRefreshRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
 import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO;
@@ -17,6 +19,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceDetailVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceNoteVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceOptionsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
@@ -31,6 +34,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -116,17 +120,69 @@ public class InfrastructureResourceLocatorController {
         return noStore(Result.ok(result));
     }
 
+    /**
+     * 2026-11-22 suggest 结构化收窄：可选 environments/productTypes——建议与列表
+     * 过滤态同构（前端把当前过滤传给建议请求）。校验语义与 /search 同款：非法环境
+     * 值 400（服务层 requireEnvironments）、prod 门禁同语义、productTypes 绑定枚举
+     * （非法值由 Spring 转换层 400，与 search GET 参数绑定一致）。两参全缺 = 行为
+     * 零变化（向后兼容）。
+     */
     @GetMapping("/suggest")
     @PreAuthorize("hasAuthority('infra:resource-locator:view')")
     public ResponseEntity<Result<List<InfrastructureResourceSuggestVO>>> suggest(
             @RequestParam String keyword,
             @RequestParam(defaultValue = "8") int limit,
+            @RequestParam(required = false) List<String> environments,
+            @RequestParam(required = false) List<InfrastructureProductType> productTypes,
             HttpServletRequest request) {
-        InfrastructureRequestFieldGuard.requireOnly(request, "keyword", "limit");
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "keyword", "limit", "environments", "productTypes");
         String digest = auditDigestService.digestKeyword(keyword);
-        auditEnrichment.setResource("action=SUGGEST;" + digest + ";status=STARTED");
-        List<InfrastructureResourceSuggestVO> result = service.suggest(keyword, limit, accessScope());
-        auditEnrichment.setResource("action=SUGGEST;" + digest + ";status=SUCCESS");
+        String scope = ";environments=" + safeEnvironments(environments)
+                + ";products=" + safeEnums(productTypes);
+        auditEnrichment.setResource("action=SUGGEST;" + digest + scope + ";status=STARTED");
+        List<InfrastructureResourceSuggestVO> result = service.suggest(
+                keyword, environments, productTypes, limit, accessScope());
+        auditEnrichment.setResource("action=SUGGEST;" + digest + scope + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 2026-11-22 V21：读资源 owner/备注标注。门禁与 detail 同族（view）；未标注资源
+     * 返回全 null 字段 VO（不是 404）。/note 精确路径优先于 /{resourceKey} 的
+     * path variable 匹配（Spring MVC 规则），两者共存无歧义。
+     */
+    @GetMapping("/note")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view')")
+    public ResponseEntity<Result<InfrastructureResourceNoteVO>> getNote(
+            @RequestParam String resourceKey,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request, "resourceKey");
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=NOTE_GET;" + digest + ";status=STARTED");
+        InfrastructureResourceNoteVO result = service.getNote(resourceKey, accessScope());
+        auditEnrichment.setResource("action=NOTE_GET;" + digest + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 2026-11-22 V21：写资源 owner/备注标注（upsert 整行覆盖；owner/note 均可空=
+     * 清空）。权限与 verify/live-search 同族（view + config 双权）——备注编辑是
+     * 对目录展示面的配置性写入。resourceKey 由 URL 指定（PUT 语义），内容走 body；
+     * 操作人（updated_by）由服务层从安全上下文取，端点签名上没有口子让调用方自带。
+     */
+    @PutMapping("/note")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:config')")
+    public ResponseEntity<Result<InfrastructureResourceNoteVO>> putNote(
+            @RequestParam String resourceKey,
+            @Valid @RequestBody InfrastructureResourceNoteSaveRequest body,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request, "resourceKey");
+        String digest = auditDigestService.digestKeyword(resourceKey);
+        auditEnrichment.setResource("action=NOTE_PUT;" + digest + ";status=STARTED");
+        InfrastructureResourceNoteVO result = service.upsertNote(
+                resourceKey, body.getOwnerName(), body.getNote(), accessScope());
+        auditEnrichment.setResource("action=NOTE_PUT;" + digest + ";status=SUCCESS");
         return noStore(Result.ok(result));
     }
 

@@ -28,6 +28,12 @@ public class InfrastructureResourceGroupVO {
     List<String> parentPaths;
     String catalogStatus;
     Instant lastSeenAt;
+    /**
+     * 2026-11-22 V21 用户侧标注的负责人（search 列装配阶段批量回填，@Value 不可变
+     * 故走 {@link #withOwnerName} 复制）。缺席 = null（未标注或 note mapper 未装配）；
+     * detail 出参不走本字段（那边的 owner/note 挂在 DetailVO 上，与 note 同读同值）。
+     */
+    String ownerName;
 
     public InfrastructureResourceGroupVO(
             String resourceKey,
@@ -66,6 +72,30 @@ public class InfrastructureResourceGroupVO {
             List<String> parentPaths,
             String catalogStatus,
             Instant lastSeenAt) {
+        this(resourceKey, resourceName, logicalResourceName, productType,
+                resourceType, environments, instanceCount, physicalResourceCount,
+                structureVariantCount, structureStatus, shardPatterns,
+                databaseCount, parentPaths, catalogStatus, lastSeenAt, null);
+    }
+
+    /** 2026-11-22 V21 全参形态：唯一给 ownerName 赋值的构造点（final 单次赋值纪律）。 */
+    InfrastructureResourceGroupVO(
+            String resourceKey,
+            String resourceName,
+            String logicalResourceName,
+            InfrastructureProductType productType,
+            InfrastructureResourceType resourceType,
+            List<String> environments,
+            int instanceCount,
+            int physicalResourceCount,
+            int structureVariantCount,
+            InfrastructureStructureStatus structureStatus,
+            List<InfrastructureShardPattern> shardPatterns,
+            int databaseCount,
+            List<String> parentPaths,
+            String catalogStatus,
+            Instant lastSeenAt,
+            String ownerName) {
         this.resourceKey = resourceKey;
         this.resourceName = resourceName;
         this.logicalResourceName = logicalResourceName;
@@ -84,6 +114,20 @@ public class InfrastructureResourceGroupVO {
                 parentPaths == null ? Collections.emptyList() : parentPaths));
         this.catalogStatus = catalogStatus;
         this.lastSeenAt = lastSeenAt;
+        this.ownerName = ownerName;
+    }
+
+    /**
+     * 2026-11-22 V21：owner 回填的复制形态——@Value 不可变，search 列装配在
+     * GroupVO 产出后按 note 表批量回填，用本方法换取带 owner 的副本（其余字段
+     * 原样共享，List 字段本就不可变）。
+     */
+    public InfrastructureResourceGroupVO withOwnerName(String ownerName) {
+        return new InfrastructureResourceGroupVO(
+                resourceKey, resourceName, logicalResourceName, productType,
+                resourceType, environments, instanceCount, physicalResourceCount,
+                structureVariantCount, structureStatus, shardPatterns,
+                databaseCount, parentPaths, catalogStatus, lastSeenAt, ownerName);
     }
 
     @Override

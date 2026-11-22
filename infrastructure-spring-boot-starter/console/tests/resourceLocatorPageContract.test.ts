@@ -1443,3 +1443,30 @@ test('K5 环境列漏斗升级随迁：environmentCounts 在场切全量口径�
   assert.match(source, /scope: 'catalog-stats' as const \}/);
   assert.match(source, /scope: 'current-page' as const \}/);
 });
+
+// ──── 2026-11-22 V21：资源 owner/备注 + suggest 结构化收窄（页面集成面） ────
+
+test('suggest requests carry the active list filters, absent filters stay byte-compatible', () => {
+  // 2026-11-22 suggest 结构化收窄：建议请求带上当前过滤态（与列表所见同构——
+  // 用户筛了 prod 不该在建议里看到 dev 的名字）；两维全空传 undefined（api 层
+  // 不追加参数，与旧请求逐字一致，向后兼容由 SearchBox 侧 ref 取最新 fetcher
+  // 的机制承接，防抖链不因过滤变化重置）。
+  const fetcher = source.match(/const fetchSuggestions = useCallback\(async \([\s\S]*?\n  \}, \[[^\]]*\]\);/);
+  assert.ok(fetcher, 'fetchSuggestions should exist');
+  assert.match(fetcher[0], /environments: query\.environments\?\.length \? query\.environments : undefined/);
+  assert.match(fetcher[0], /productTypes: query\.productTypes\?\.length \? query\.productTypes : undefined/);
+  assert.match(fetcher[0], /fetchResourceSuggestions\(keyword, signal, \{/);
+  // 依赖显式进 useCallback（漏依赖=过滤变了建议还按旧过滤收窄）
+  assert.match(fetcher[0], /\}, \[query\.environments, query\.productTypes\]\);/);
+});
+
+test('detail panels host the owner/note section with permission-gated inline editing (V21)', () => {
+  // 分节数据来自 detail VO（与 provider 实时分节解耦）；编辑入口由 config 写权
+  // 门控（后端 view+config 双权，前端只是不提供入口）；保存成功重拉 detail
+  // （owner/note 随 detail 重新下发，分节与主表「负责人」列同源同步）。
+  assert.match(source, /resourceNote=\{\{/);
+  assert.match(source, /ownerName: detail\.ownerName \?\? null/);
+  assert.match(source, /note: detail\.note \?\? null/);
+  assert.match(source, /canEditNote=\{hasConfigPermission\}/);
+  assert.match(source, /onNoteSaved=\{\(\) => \{ void loadDetail\(detail\.resource\.resourceKey\); \}\}/);
+});

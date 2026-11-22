@@ -11,6 +11,11 @@ import { shortMd5 } from './history';
 import SemanticTag from '../../components/SemanticTag';
 // 2026-11-21 W-F1：md5 自动比对（见 listenerMd5.ts——纯函数独立文件供 node:test 直测）。
 import { staleListenerIndexes } from './listenerMd5';
+// 2026-11-22 appName 可点：跳连接中心检索该应用名（crossModuleNav 统一出口——
+// c-q 子串 + from 返回条 + postMessage 双轨，与配置行右键「在连接中心查此 Data ID」
+// 同一条链）。useNavigate 经 reactRouterShim（闭包调用时才触碰 window/history）。
+import { goConnectionsFromConfigCenter } from '../../pages/crossModuleNav';
+import { useNavigate } from '../../shell/reactRouterShim';
 
 /*
  * 抽屉内嵌的配置监听者面板（2026-11-20 C2，照 ConfigHistoryPanel 范式）。
@@ -77,6 +82,8 @@ export default function ConfigListenersPanel({
   const etagEpochRef = React.useRef(0);
   /** 已渲染条数（reveal）：换配置/重试时随 load 重置回首屏步长。 */
   const [revealed, setRevealed] = React.useState(LISTENERS_REVEAL_STEP);
+  // 2026-11-22 appName 可点：跳连接中心的导航闭包（shim 工厂，0 参调用）
+  const navigateConsoleRoute = useNavigate();
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -210,9 +217,42 @@ export default function ConfigListenersPanel({
           >
             {listener.ip ?? '—'}
           </Typography.Text>
-          <Typography.Text style={{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'break-word' }} title={listener.appName ?? undefined}>
-            {listener.appName ?? '—'}
-          </Typography.Text>
+          {/*
+            2026-11-22 appName 可点（仅 appName，IP 不点）：应用名是跨模块检索锚——
+            「这个应用在连哪些数据源」是配置排障的下一步。点击走
+            goConnectionsFromConfigCenter（c-q=应用名子串 + from=服务配置返回条 +
+            postMessage 双轨，与配置行右键同一条出口）；空 appName 不可点（— 占位，
+            null=数据面没回填，没有可检索的锚点）。引用面板行可点同款内联样式
+            （零新 CSS：button 归零 + 下划线提示可点）。
+          */}
+          {listener.appName ? (
+            <button
+              type="button"
+              onClick={() => goConnectionsFromConfigCenter(listener.appName ?? '', navigateConsoleRoute)}
+              title={`在连接中心查此应用（c-q=${listener.appName}，带 from 返回条）`}
+              style={{
+                border: 0,
+                background: 'transparent',
+                padding: 0,
+                cursor: 'pointer',
+                textAlign: 'left',
+                flex: '1 1 auto',
+                minWidth: 0,
+                overflowWrap: 'break-word',
+                color: 'inherit',
+                font: 'inherit',
+                textDecoration: 'underline',
+                textDecorationColor: 'var(--qh-border-secondary)',
+                textUnderlineOffset: 2,
+              }}
+            >
+              {listener.appName ?? '—'}
+            </button>
+          ) : (
+            <Typography.Text style={{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'break-word' }}>
+              {listener.appName ?? '—'}
+            </Typography.Text>
+          )}
           {/*
             长文本字段（agent）截断显示 + title 全文；没回填就不渲染——
             「—」对长文本没有信息量，少一段比伪造一段诚实。

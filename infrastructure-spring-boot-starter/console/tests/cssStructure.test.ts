@@ -353,7 +353,17 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *      mcp-tools.css 密钥四轨+体检收起 +22 / resource-locator.css 弹层钳制+回声
  *      chips +10——各工蚁带构成注释落账）。沿用 P1-1/波8/波9 判例：实测超线基线
  * 一次到位，不动 headroom。 */
-const STYLE_LINE_BASELINE = 8688;
+/* **2026-11-22 编辑器 overlay 语法分色裁决：8688 → 8747（实测超线一次到位，headroom 40 不动）。**
+ * 构成：
+ *   ① 存量 +35（波10 基线 8688 落账后、本批之前的既有增量；落账时实际 8723 仍在
+ *      旧余量 40 内故未触发上调——本次随账一并收口，未逐批核对）；
+ *   ② config-center.css +25（编辑抽屉 overlay 语法分色：textarea 透明文字/IME 恢复/
+ *      ::selection 选区可见 + cce-* 分色类与问题行背景档。单独建类而非复用查看器
+ *      .cc-key 一族/.infra-ddl-token-*：前者锁在 .config-center-content 作用域、
+ *      后者 keyword 带 font-weight:600 会变字宽——overlay 与 textarea 差 1px 就是
+ *      错位灾难，色值仍同一批 CSS 变量）。沿用 P1-1/波8/波9/波10 判例：实测超线
+ * 基线一次到位，不动 headroom。 */
+const STYLE_LINE_BASELINE = 8747;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

@@ -18,6 +18,8 @@ import io.github.dengmeiluan.infra.entity.InfrastructureSourceRegistryRow;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceSearchDoc;
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSnapshotMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceNote;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceNoteMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceLogicalGroupMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceSearchDocMapper;
@@ -41,6 +43,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLiveSearchVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationHealthVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureResourceNoteVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceOptionsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceScanCoverageVO;
@@ -195,6 +198,10 @@ class InfrastructureResourceLocatorServiceImplTest {
     private InfrastructureAliyunConsoleLinkBuilder aliyunLinkBuilder;
     @Mock
     private InfrastructureSelfHostedConsoleLinkBuilder selfHostedLinkBuilder;
+    @Mock
+    private InfrastructureResourceNoteMapper noteMapper;
+    @Mock
+    private io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext securityContext;
 
     private InfrastructureModuleProperties properties;
     private InfrastructureCatalogRuntime runtime;
@@ -2057,6 +2064,231 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogAction.CONSOLE_LINK), anySet());
         verify(policy, never()).allowedCatalogScope(eq(VIEW),
                 eq(InfrastructureCatalogAction.VERIFY), anySet());
+    }
+
+    // ──── 2026-11-22 V21 资源 owner/备注标注 ────
+
+    @Test
+    void detailCarriesOwnerAndNoteWhenResourceIsAnnotated() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-a");
+        stubLocatorDetailChain(row, VIEW);
+        service.setNoteMapper(noteMapper);
+        InfrastructureResourceNote note = new InfrastructureResourceNote();
+        note.setResourceKey(row.getResourceKey());
+        note.setOwnerName("张三");
+        note.setNote("交易核心库");
+        when(noteMapper.getByKey(row.getResourceKey())).thenReturn(note);
+
+        InfrastructureResourceDetailVO detail = service.detail(row.getResourceKey(), VIEW);
+
+        assertEquals("张三", detail.getOwnerName());
+        assertEquals("交易核心库", detail.getNote());
+    }
+
+    @Test
+    void detailLeavesOwnerAndNoteNullWhenUnannotatedOrMapperMissing() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-a");
+        stubLocatorDetailChain(row, VIEW);
+        // 有 mapper、无标注行：缺席=null，不造默认
+        service.setNoteMapper(noteMapper);
+        when(noteMapper.getByKey(row.getResourceKey())).thenReturn(null);
+        InfrastructureResourceDetailVO unannotated =
+                service.detail(row.getResourceKey(), VIEW);
+        assertNull(unannotated.getOwnerName());
+        assertNull(unannotated.getNote());
+
+        // mapper 未装配（窄构造用例）：同 null 降级，detail 其余字段不受影响
+        service.setNoteMapper(null);
+        InfrastructureResourceDetailVO degraded =
+                service.detail(row.getResourceKey(), VIEW);
+        assertNull(degraded.getOwnerName());
+        assertNull(degraded.getNote());
+        assertEquals("db-a", degraded.getResource().getResourceName());
+    }
+
+    @Test
+    void getNoteReturnsBlankFieldsForUnannotatedResource() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-a");
+        stubNoteTargetChain(row, VIEW);
+        service.setNoteMapper(noteMapper);
+        when(noteMapper.getByKey(row.getResourceKey())).thenReturn(null);
+
+        InfrastructureResourceNoteVO vo = service.getNote(row.getResourceKey(), VIEW);
+
+        assertEquals(row.getResourceKey(), vo.getResourceKey());
+        assertNull(vo.getOwnerName(), "未标注不是 404，是全 null 字段的合法业务态");
+        assertNull(vo.getNote());
+        assertNull(vo.getUpdatedBy());
+        assertNull(vo.getUpdatedAt());
+    }
+
+    @Test
+    void getNoteIsRejectedWithoutViewScope() {
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> service.getNote(repeat('a', 64),
+                        new InfrastructureAccessScope(false, false)));
+        verifyNoInteractions(noteMapper);
+    }
+
+    @Test
+    void upsertNoteIsRejectedWithoutConfigScope() {
+        // 写权语义与 verify/live-search 同族：VIEW-only 越权写 → 403，不触 mapper
+        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                () -> service.upsertNote(repeat('a', 64), "张三", null, VIEW));
+        verifyNoInteractions(noteMapper);
+    }
+
+    @Test
+    void upsertNoteRoundTripsWithOperatorFromSecurityContext() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-a");
+        stubNoteTargetChain(row, BOTH);
+        service.setNoteMapper(noteMapper);
+        service.setSecurityContext(securityContext);
+        when(securityContext.currentUser()).thenReturn(
+                new io.github.dengmeiluan.infra.spi.InfraUser(7L, "op-zhang",
+                        java.util.Collections.singleton("infra:resource-locator:config")));
+        InfrastructureResourceNote saved = new InfrastructureResourceNote();
+        saved.setResourceKey(row.getResourceKey());
+        saved.setOwnerName("张三");
+        saved.setNote("交易核心库");
+        saved.setUpdatedBy("op-zhang");
+        saved.setUpdatedAt(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+        when(noteMapper.getByKey(row.getResourceKey())).thenReturn(saved);
+
+        InfrastructureResourceNoteVO vo = service.upsertNote(
+                row.getResourceKey(), " 张三 ", " 交易核心库 ", BOTH);
+
+        // 写入行：trim 归一 + 操作人只来自安全上下文（签名上无口子自带）
+        ArgumentCaptor<InfrastructureResourceNote> captured =
+                ArgumentCaptor.forClass(InfrastructureResourceNote.class);
+        verify(noteMapper).upsert(captured.capture());
+        assertEquals(row.getResourceKey(), captured.getValue().getResourceKey());
+        assertEquals("张三", captured.getValue().getOwnerName());
+        assertEquals("交易核心库", captured.getValue().getNote());
+        assertEquals("op-zhang", captured.getValue().getUpdatedBy());
+        // 出参：回读落库行
+        assertEquals("张三", vo.getOwnerName());
+        assertEquals("交易核心库", vo.getNote());
+        assertEquals("op-zhang", vo.getUpdatedBy());
+        assertEquals(NOW, vo.getUpdatedAt());
+    }
+
+    @Test
+    void upsertNoteRejectsUnknownResourceBeforeWriting() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-a");
+        when(catalogMapper.selectByResourceKey(
+                runtime.origin(), row.getResourceKey())).thenReturn(null);
+        service.setNoteMapper(noteMapper);
+
+        assertCode(InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND,
+                () -> service.upsertNote(row.getResourceKey(), "张三", null, BOTH));
+        verify(noteMapper, never()).upsert(any());
+    }
+
+    @Test
+    void upsertNoteRejectsOversizedOwnerText() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-a");
+        stubNoteTargetChain(row, BOTH);
+        service.setNoteMapper(noteMapper);
+
+        assertCode(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                () -> service.upsertNote(row.getResourceKey(),
+                        repeat('张', 129), null, BOTH));
+        verify(noteMapper, never()).upsert(any());
+    }
+
+    @Test
+    void searchDecoratesOwnerNamesFromOneBatchNoteLookup() {
+        InfrastructureResourceQuery query = query();
+        query.setKeyword("orders");
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "orders", null,
+                "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(docOf(row.getResourceKey())));
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
+                .thenReturn(1L);
+        when(catalogMapper.selectActivePositionsByIdentities(
+                eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(row));
+        service.setNoteMapper(noteMapper);
+        InfrastructureResourceNote note = new InfrastructureResourceNote();
+        note.setResourceKey(row.getResourceKey());
+        note.setOwnerName("张三");
+        when(noteMapper.getByKeys(anyList())).thenReturn(Collections.singletonList(note));
+
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, BOTH);
+
+        assertEquals(1, result.getRecords().size());
+        assertEquals("张三", result.getRecords().get(0).getOwnerName(),
+                "页内 resourceKey 批查 note 后应换带 owner 的副本");
+    }
+
+    @Test
+    void searchKeepsListingWhenNoteLookupFails() {
+        InfrastructureResourceQuery query = query();
+        query.setKeyword("orders");
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "orders", null,
+                "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(docOf(row.getResourceKey())));
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(), anyList(), anyList()))
+                .thenReturn(1L);
+        when(catalogMapper.selectActivePositionsByIdentities(
+                eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(row));
+        service.setNoteMapper(noteMapper);
+        when(noteMapper.getByKeys(anyList()))
+                .thenThrow(new RuntimeException("note table unavailable"));
+
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, BOTH);
+
+        // 负责人是增强列：查挂降级集体缺席，不拖垮列表本体
+        assertEquals(1, result.getRecords().size());
+        assertNull(result.getRecords().get(0).getOwnerName());
     }
 
     @Test
@@ -5679,6 +5911,19 @@ class InfrastructureResourceLocatorServiceImplTest {
         state.setSourceKey(row.getSourceKey());
         state.setStatus(InfrastructureScanStatus.SUCCESS);
         state.setLastAttemptAt(LocalDateTime.ofInstant(NOW, ZoneOffset.UTC));
+        stubNoteTargetChain(row, access);
+        when(scanStateMapper.selectBySourceKeys(
+                eq(runtime.origin()), anyList()))
+                .thenReturn(Collections.singletonList(state));
+    }
+
+    /**
+     * 2026-11-22 V21：note 目标链的薄 stub（stubLocatorDetailChain 去掉 scanState 段）
+     * ——getNote/upsertNote 的三道门禁不取扫描态，复用全量 stub 会触发
+     * UnnecessaryStubbingException（本套件 Mockito 严格模式）。
+     */
+    private void stubNoteTargetChain(
+            InfrastructureResourceCatalog row, InfrastructureAccessScope access) {
         when(catalogMapper.selectByResourceKey(
                 runtime.origin(), row.getResourceKey())).thenReturn(row);
         when(policy.allowedCatalogScope(eq(access),
@@ -5687,9 +5932,6 @@ class InfrastructureResourceLocatorServiceImplTest {
         when(catalogMapper.selectLogicalFamilyLocations(
                 runtime.origin(), row.getLogicalFamilyKey(), row.getResourceKey()))
                 .thenReturn(Collections.singletonList(row));
-        when(scanStateMapper.selectBySourceKeys(
-                eq(runtime.origin()), anyList()))
-                .thenReturn(Collections.singletonList(state));
     }
 
     private static void setComputedSourceKey(InfrastructureResourceCatalog row) {

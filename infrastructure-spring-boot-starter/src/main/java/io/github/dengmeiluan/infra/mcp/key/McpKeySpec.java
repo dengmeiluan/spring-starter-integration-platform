@@ -24,7 +24,12 @@ public class McpKeySpec {
     private String owner;
     /** VIEWER / OPERATOR / ADMIN；空 = 用签发人自己的档位。 */
     private String role;
-    /** 工具白名单；空 = 全部工具（向后兼容 yml key 的「无白名单」语义）。 */
+    /**
+     * 工具白名单；空 = 全部工具（向后兼容 yml key 的「无白名单」语义）。条目两种形态
+     * （2026-11-22，解析单点 {@link McpPrincipal#parseAllowedToolEntry}）：「工具名」
+     * = 该工具全部 action；「工具名:动作名」（如 infra_connections:get）= 仅该 action
+     * （签发链校验工具名/动作名真实性，非法 400）。
+     */
     private List<String> allowedTools;
     /** infra:* 权限串。 */
     private List<String> permissions;

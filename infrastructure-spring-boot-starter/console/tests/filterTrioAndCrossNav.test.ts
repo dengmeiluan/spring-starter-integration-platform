@@ -168,7 +168,7 @@ test('RefreshSourceDrawer 接 useResizableDrawer + 来源结果列表内滚', ()
   assert.match(locatorCss, /\.infra-refresh-outcomes \{[^}]*max-height: 240px;[^}]*overflow-y: auto;/);
 });
 
-// ── 5. 连接→配置文件（URL 形态 + 诚实降级 + 双入口） ─────────────
+// ── 5. 连接→配置文件（URL 形态 + 诚实降级 + 双入口 + from 返回条） ─────────────
 
 test('connectionConfigProfileUrl：cc-ns/cc-group/cc-kw 三键跳 /config-center，缺坐标返 null', () => {
   const fnStart = renderers.indexOf('export function connectionConfigProfileUrl');
@@ -179,9 +179,14 @@ test('connectionConfigProfileUrl：cc-ns/cc-group/cc-kw 三键跳 /config-center
   assert.match(fn, /'cc-group': group/);
   assert.match(fn, /'cc-kw': dataId/);
   assert.match(fn, /\/config-center\?\$\{params\.toString\(\)\}/);
-  // 行菜单与详情抽屉 footer 双入口共用同一助手；入口只在坐标齐全时渲染
+  // 行菜单与详情抽屉 footer 双入口共用同一助手；入口只在坐标齐全时渲染。
+  // 2026-11-22 from 返回条（契约升级）：行菜单跳转携带 from（连接侧来源）——
+  // 配置页消费端（parseConfigCenterFrom + 页头返回条）据此提供返回入口；
+  // from 为可选参数无默认（资源页委托不代填，填了就是错误来源标注）。
   assert.match(renderers, /key: 'view-config-profile'[\s\S]{0,200}?label: '查看配置文件'/);
-  assert.match(renderers, /\.\.\.\(connectionConfigProfileUrl\(record\) \? \[/, '行菜单项坐标不全时不渲染（不降级成灰项）');
+  assert.match(renderers, /\.\.\.\(connectionConfigProfileUrl\(record, CONNECTION_TO_CONFIG_FROM\) \? \[/, '行菜单项坐标不全时不渲染（不降级成灰项），且必须携带 from 返回条');
+  assert.match(renderers, /const CONNECTION_TO_CONFIG_FROM = \{ path: CONNECTIONS_PATH, label: '连接中心' \};/, 'from 来源常量必须走 CONNECTIONS_PATH（站内路径单一真相源）');
+  assert.match(fn, /params\.set\('from', JSON\.stringify\(\{ path: safeFromPath, label: safeFromLabel \}\)\);/, 'from 必须以 JSON 形态追加到 query（与跨模块 from 参数同名同形）');
   assert.match(detailDrawer, /import \{ connectionConfigProfileUrl \} from '\.\/connectionColumnRenderers'/);
   assert.match(detailDrawer, /\{connectionConfigProfileUrl\(selected\) \? \(/, 'footer 按钮坐标不全时不渲染');
   assert.match(detailDrawer, /查看配置文件/);

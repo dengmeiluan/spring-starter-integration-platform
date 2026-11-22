@@ -7,6 +7,9 @@ import PermissionButton from '../../components/PermissionButton';
 import EnvTag from '../../components/EnvTag';
 import HitSegments from '../../components/HitSegments';
 import { MASKED_SECRET } from '../../pages/secretVisibility';
+// 2026-11-22 from 返回条：CONNECTIONS_PATH 常量收口（ConnectionTableRegion 引
+// crossModuleNav 的同款分层先例——crossModuleNav 只 import api 类型，无环）。
+import { CONNECTIONS_PATH } from '../../pages/crossModuleNav';
 // 经 vite alias，'react-router' 即 shell/reactRouterShim——这里直取 shim 实现
 //（useNavigate 非 React hook、无内部状态），别名去 use* 前缀避开 hooks lint；
 // 0 参调用工厂取导航闭包（闭包在调用时才触碰 window/history，模块加载无副作用）。
@@ -17,6 +20,14 @@ import { copyLabel, credentialStatusTone, displayValue, productFamilyTone } from
 import SemanticTag from '../../components/SemanticTag';
 
 const navigateInConsole = navigateConsoleRoute();
+
+/*
+ * 2026-11-22 from 返回条（连接→配置生产方）：跳服务配置页时携带的来源元信息。
+ * path 走 crossModuleNav.CONNECTIONS_PATH 常量（站内路径单一真相源——字面量两处
+ * 漂移的教训见该文件 R161/R188 收口注释；ConnectionTableRegion 引 crossModuleNav
+ * 同款分层先例）。
+ */
+const CONNECTION_TO_CONFIG_FROM = { path: CONNECTIONS_PATH, label: '连接中心' };
 
 /*
  * 2026-11-22 跨页域布局残余清零：连接表机器值等宽档——endpoint 摘要 / namespace /
@@ -44,9 +55,18 @@ function machineValueKeyOf(key: string): boolean {
  *
  * VO 缺任一坐标字段时返回 null，调用方**不渲染入口**（诚实降级：坐标不全时给一个
  * 跳过去搜不出东西的按钮，不如不给）。行菜单与详情抽屉 footer 两入口共用。
+ *
+ * 2026-11-22 from 返回条（生产方补齐）：可选 `from` 参数以裸 `from`（JSON）追加——
+ * 配置页消费端（parseConfigCenterFrom + 页头返回条）据此提供「← 返回来源页」。
+ * **无默认值是有意的**：本函数被资源页（ResourceLocatorPage 刀4 经
+ * locationConfigProfileUrl 委托）复用——连接侧行菜单跳转传连接中心 from，资源页
+ * 委托不传（那里自己的 from 属资源页接线，本文件不代填，填了就是错误来源标注）。
+ * 值校验/编码与 crossModuleNav.buildConfigCenterUrl 同一套（normalizeFromTarget 在
+ * 构造端复用不可达——pages→features 反向 import 破坏分层，这里本地等价实现）。
  */
 export function connectionConfigProfileUrl(
   record: Pick<InfrastructureConnectionVO, 'namespaceId' | 'group' | 'dataId'>,
+  from?: { path: string; label: string },
 ): string | null {
   const { namespaceId, group, dataId } = record;
   if (!namespaceId || !group || !dataId) {
@@ -57,6 +77,13 @@ export function connectionConfigProfileUrl(
     'cc-group': group,
     'cc-kw': dataId,
   });
+  const safeFromPath = (from?.path ?? '').trim();
+  const safeFromLabel = (from?.label ?? '').trim();
+  // 与 normalizeFromTarget 同判据：站内绝对路径、非协议相对（//）、不含 #（双 hash 坏 URL）
+  if (safeFromLabel && safeFromPath.startsWith('/') && !safeFromPath.startsWith('//')
+    && !safeFromPath.includes('#')) {
+    params.set('from', JSON.stringify({ path: safeFromPath, label: safeFromLabel }));
+  }
   return `/config-center?${params.toString()}`;
 }
 
@@ -527,13 +554,15 @@ export function buildConnectionColumnRenderers(
                     label: '在资源中心查找',
                     onClick: () => openConnectionInResourceLocator(record),
                   },
-                  // W3 连接→配置文件：坐标齐全才渲染菜单项（缺字段不降级成灰项）
-                  ...(connectionConfigProfileUrl(record) ? [{
+                  // W3 连接→配置文件：坐标齐全才渲染菜单项（缺字段不降级成灰项）。
+                  // 2026-11-22 from 返回条：跳转带 from=连接中心——配置页页头渲染
+                  // 「← 返回 来源」条（parseConfigCenterFrom 消费端）。
+                  ...(connectionConfigProfileUrl(record, CONNECTION_TO_CONFIG_FROM) ? [{
                     key: 'view-config-profile',
                     icon: <FileTextOutlined />,
                     label: '查看配置文件',
                     onClick: () => {
-                      const target = connectionConfigProfileUrl(record);
+                      const target = connectionConfigProfileUrl(record, CONNECTION_TO_CONFIG_FROM);
                       if (target) {
                         navigateInConsole(target);
                       }

@@ -245,7 +245,13 @@
          prefixTokens 为调用侧切好的 token 数组（2.0.3：phrase_prefix 数组元素是单个
          token，整串含分隔符关键词不命中——见 Locator.phrasePrefixTokens），#{}
          绑定无 LIKE 转义面。无 active=true 过滤（与 DocActiveWhere
-         的差异）：投影行 active 由维护路径恒写 TRUE，BM25 建议无 active 语义。 -->
+         的差异）：投影行 active 由维护路径恒写 TRUE，BM25 建议无 active 语义。
+         2026-11-22 结构化收窄：environments/productTypes 可选过滤（null/空=省略本段，
+         SQL 与收窄前逐字一致——契约测试钉住零变化）。environments 是 TEXT[] 数组列，
+         过滤形态与主搜 SearchQueryRouter.anyEnvironments 同款（'v' = any(environments)
+         OR 语义，UI 环境多选）；productTypes 走 product_type IN。值域由服务层校验
+         收敛（环境四态白名单/产品枚举），全部 #{} 绑定无注入面。注意本查询无
+         GROUP BY，与 LocationHealthExists 的 42803 红线无关。 -->
     <select id="suggest" resultMap="SearchDocMap">
         select <include refid="BaseColumns"/>
         from infra_resource_search_doc
@@ -254,6 +260,19 @@
           <foreach collection="prefixTokens" item="prefixToken" open="ARRAY[" separator="," close="]">
               #{prefixToken}
           </foreach>)
+        <if test="environments != null and environments.size() > 0">
+            and (
+            <foreach collection="environments" item="environment" separator=" or ">
+                #{environment} = any(environments)
+            </foreach>
+            )
+        </if>
+        <if test="productTypes != null and productTypes.size() > 0">
+            and product_type in
+            <foreach collection="productTypes" item="productType" open="(" separator="," close=")">
+                #{productType}
+            </foreach>
+        </if>
         <include refid="TrustedLocationExists">
             <property name="doc" value="infra_resource_search_doc"/>
         </include>

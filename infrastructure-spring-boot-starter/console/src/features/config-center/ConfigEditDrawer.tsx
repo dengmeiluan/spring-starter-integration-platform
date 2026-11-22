@@ -24,6 +24,8 @@ import {
 } from './configPublishFlow';
 import { formatConfigContent, isFormatSupported } from './configFormat';
 import { validateConfigContent, type ContentIssueLevel } from './contentValidator';
+import EditorHighlightOverlay from './EditorHighlightOverlay';
+import { EDITOR_LINE_HEIGHT, EDITOR_OVERLAY_MAX_LINES, editorSharedGeometry } from './editorOverlay';
 import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
 import { InlineSearch } from '../../components/InlineSearch';
 import { notify } from '../../components/NoticeHost';
@@ -65,6 +67,11 @@ import { notify } from '../../components/NoticeHost';
  *   <li><b>编辑力</b>：Tab 插两空格（不逃焦点）、草稿检索（InlineSearch 命中跳转）、
  *       properties/json 格式化（yaml 如实标注不自动格式化）。</li>
  * </ul>
+ *
+ * <h3>2026-11-22 编辑器语法分色</h3>
+ * overlay 垫底层（EditorHighlightOverlay）：textarea 文字透明、背后同构 pre 分色，
+ * 分词器复用查看侧同一批纯函数（判据单源），行为仍是 textarea 原生；IME 合成期间
+ * 收起防拼音重影。几何对齐/降级阈值/滚动同步策略详见该文件头注释。
  */
 export interface ConfigEditTarget {
   namespaceId: string;
@@ -86,8 +93,10 @@ export interface ConfigEditTarget {
   namespaceIsProduction?: boolean;
 }
 
-/** 编辑器行高（px）：textarea 与行号槽共用同一值钉死对齐（不读 computedStyle） */
-const EDITOR_LINE_HEIGHT = 20;
+/*
+ * 编辑器行高（px）已上移至 EditorHighlightOverlay.tsx 并导出：textarea/行号槽/overlay
+ * 垫底层三层共用同一值钉死对齐（不读 computedStyle）。
+ */
 
 /** 新建模式的发布哨兵（与服务端 BASE_MD5_CREATE 同值；语义=跳过 CAS 直发新配置）。 */
 const BASE_MD5_CREATE = 'CREATE';
@@ -156,6 +165,13 @@ export default function ConfigEditDrawer({
    * prefsKeys），对照查看器 wrapLines 开关同款偏好语言。
    */
   const [wrapDraft, setWrapDraft] = useState(() => localStorage.getItem(EDIT_WRAP_PREF_KEY) === '1');
+  /**
+   * IME 合成中（2026-11-22 overlay 语法高亮）：合成期间 textarea 文字恢复不透明
+   * （cc-edit-area.is-composing）+ overlay 垫底层收起——中文是主用户，拼音草稿与
+   * 底层分色旧文叠加的「ghost 重影」是红线。compositionend 后 overlay 以**同一帧的
+   * 新草稿**重渲（React 同一次 commit 更新 draft 与 hidden），无中间态闪烁。
+   */
+  const [composing, setComposing] = useState(false);
   /** 对比预览展开态（2026-11-22，见 EDIT_DIFF_EXPANDED_PREF_KEY 注释；惰性读一次）。 */
   const [diffExpanded, setDiffExpanded] = useState(() => localStorage.getItem(EDIT_DIFF_EXPANDED_PREF_KEY) === '1');
   const toggleDiffExpanded = useCallback(() => {
@@ -325,6 +341,8 @@ export default function ConfigEditDrawer({
     return map;
   }, [issues]);
   const draftLines = useMemo(() => draft.split('\n'), [draft]);
+  /** 超大配置降级：行数超限时 overlay 关闭分色只留问题行背景（编辑手感优先，容器 title 说明）。 */
+  const overlayDegraded = draftLines.length > EDITOR_OVERLAY_MAX_LINES;
   const changed = remote ? contentChanged(draft, remote.content) : false;
   const diffLines = useMemo(
     () => (remote ? diffDraftAgainstRemote(remote.content, draft) : []),
@@ -841,16 +859,27 @@ export default function ConfigEditDrawer({
           </div>
 
           {/*
-            编辑器主体：自绘「行号槽 + 等宽 textarea」（不引重编辑器——写路径改的常是
-            几行键值，编辑器能力只需要等宽/行号/滚动同步三样）。行号槽复用查看器
-            renderLineNoSlot 的形态语言（问题行按最高级别标色）但独立实现：查看器的
-            行号渲染在 pre 原文里，这里是 textarea 旁的 gutter，滚动同步靠 onScroll。
+            编辑器主体（2026-11-22 起三层）：自绘「行号槽 + overlay 分色垫底层 + 等宽
+            textarea」（不引重编辑器——写路径改的常是几行键值，编辑器能力只需要等宽/
+            行号/语法分色/滚动同步）。行号槽复用查看器 renderLineNoSlot 的形态语言
+            （问题行按最高级别标色）但独立实现：查看器的行号渲染在 pre 原文里，这里是
+            textarea 旁的 gutter，滚动同步靠 onScroll。overlay 垫底层（EditorHighlightOverlay）
+            与 textarea 几何同构（editorSharedGeometry 同源生成两侧样式 + 滚动/滚动条宽
+            同步，详见该文件头注释）：textarea 文字透明、光标保留，行为仍是 textarea
+            原生——草稿/Tab/校验门/diff/导入/格式化全不动。IME 合成中（composing）
+            文字恢复不透明 + overlay 收起，拼音草稿不与分色旧文叠影。超大配置
+            （>EDITOR_OVERLAY_MAX_LINES 行）overlay 自动降级不分色（容器 title 说明）。
             折行态（wrapDraft）：textarea wrap="soft" + pre-wrap（行高不变——
-            EDITOR_LINE_HEIGHT 恒钉），行号槽收起（textarea 折行中行号无法与视觉行
-            逐行对齐，错位比缺席更误导；校验面板的行号跳转仍可用，滚动定位按逻辑行
-            估算，长行折叠处会有偏差——折行模式的已知取舍）。
+            EDITOR_LINE_HEIGHT 恒钉，overlay 同步切 pre-wrap），行号槽收起（textarea
+            折行中行号无法与视觉行逐行对齐，错位比缺席更误导；校验面板的行号跳转仍
+            可用，滚动定位按逻辑行估算，长行折叠处会有偏差——折行模式的已知取舍）。
           */}
-          <div style={{ display: 'flex', border: '1px solid var(--qh-border-secondary)', borderRadius: 'var(--infra-radius-md)', background: 'var(--qh-bg-code)' }}>
+          <div
+            style={{ display: 'flex', border: '1px solid var(--qh-border-secondary)', borderRadius: 'var(--infra-radius-md)', background: 'var(--qh-bg-code)' }}
+            title={overlayDegraded
+              ? `配置超过 ${EDITOR_OVERLAY_MAX_LINES} 行，已关闭语法分色（校验问题行底色与全部发布闸门不受影响）`
+              : undefined}
+          >
             {wrapDraft ? null : (
               <pre
                 ref={gutterRef}
@@ -860,21 +889,34 @@ export default function ConfigEditDrawer({
                 {draftLines.map((_, index) => renderGutterSlot(index + 1, lineTopIssue.get(index + 1), focusLine === index + 1))}
               </pre>
             )}
-            <textarea
-              ref={textareaRef}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={handleEditorKeyDown}
-              onScroll={(event) => {
-                if (gutterRef.current) {
-                  gutterRef.current.scrollTop = event.currentTarget.scrollTop;
-                }
-              }}
-              spellCheck={false}
-              wrap={wrapDraft ? 'soft' : 'off'}
-              aria-label={`${effectiveDataId || '新配置'} 草稿编辑区`}
-              style={{ flex: 1, minHeight: 320, border: 0, outline: 'none', resize: 'vertical', padding: '8px 12px', fontFamily: 'var(--qh-mono)', fontSize: 12, lineHeight: `${EDITOR_LINE_HEIGHT}px`, background: 'transparent', color: 'var(--qh-text)', whiteSpace: wrapDraft ? 'pre-wrap' : 'pre', overflowX: wrapDraft ? 'hidden' : 'auto', caretColor: 'var(--qh-primary)' }}
-            />
+            <div style={{ position: 'relative', flex: 1, minWidth: 0 }} data-testid="cc-edit-editor">
+              <EditorHighlightOverlay
+                draft={draft}
+                format={format}
+                lineIssues={lineTopIssue}
+                wrap={wrapDraft}
+                hidden={composing}
+                textareaRef={textareaRef}
+              />
+              <textarea
+                ref={textareaRef}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={handleEditorKeyDown}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={() => setComposing(false)}
+                onScroll={(event) => {
+                  if (gutterRef.current) {
+                    gutterRef.current.scrollTop = event.currentTarget.scrollTop;
+                  }
+                }}
+                spellCheck={false}
+                wrap={wrapDraft ? 'soft' : 'off'}
+                aria-label={`${effectiveDataId || '新配置'} 草稿编辑区`}
+                className={`cc-edit-area${composing ? ' is-composing' : ''}`}
+                style={{ ...editorSharedGeometry(wrapDraft), position: 'relative', display: 'block', width: '100%', minHeight: 320, outline: 'none', resize: 'vertical', background: 'transparent', overflowX: wrapDraft ? 'hidden' : 'auto', caretColor: 'var(--qh-primary)' }}
+              />
+            </div>
           </div>
 
           {/*

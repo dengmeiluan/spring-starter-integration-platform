@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.mapper;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.entity.InfrastructureResourceSearchDoc;
 import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsAggregateVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO;
@@ -97,9 +98,17 @@ public interface InfrastructureResourceSearchDocMapper {
      * <p>2.0.3：prefixTokens 为调用侧切好的 token 数组（phrase_prefix 数组元素
      * 是单个 token——整串含分隔符关键词不命中，见 Locator.phrasePrefixTokens）。</p>
      * <p>authzSourceKeys 同 selectPage 契约（null=全开不下推；空集合非法）。</p>
+     * <p>2026-11-22 结构化收窄：environments/productTypes 为可选过滤（null/空=省略
+     * 对应 WHERE 段，行为与旧签名零差异）。值域已在服务层校验收敛（环境四态白名单、
+     * 产品枚举），此处 #{} 绑定无注入面。environments 为投影表 TEXT[] 数组列，过滤
+     * 形态 = 主搜 SearchQueryRouter.anyEnvironments 同款（'v' = any(environments)
+     * OR 语义）；productTypes 走 product_type IN。</p>
      */
     List<InfrastructureResourceSearchDoc> suggest(@Param("origin") InfrastructureCatalogOrigin origin,
-            @Param("prefixTokens") List<String> prefixTokens, @Param("limit") int limit,
+            @Param("prefixTokens") List<String> prefixTokens,
+            @Param("environments") List<String> environments,
+            @Param("productTypes") List<InfrastructureProductType> productTypes,
+            @Param("limit") int limit,
             @Param("authzSourceKeys") List<String> authzSourceKeys);
 
     // ===================== Task 7：stats / options facets（投影唯一路径） =====================

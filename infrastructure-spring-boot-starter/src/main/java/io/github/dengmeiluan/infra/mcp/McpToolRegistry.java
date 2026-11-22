@@ -905,6 +905,12 @@ public class McpToolRegistry {
         // null=反查不可得（快照面未装配/降级），空数组=查过但无连接引用——两态语义不同。
         getProperties.put("relatedConnections", arrayOfOpaqueObjects("关联连接行",
                 "引用该资源的连接（id/name/provider；null=反查不可得，空数组=无引用）"));
+        // 2026-11-22 V21：用户标注（infra_resource_note）随 detail 下发；缺席=null 未标注。
+        // schema 顶层字段与 detail VO 字段同集（resourcesGetSchemaMatchesVoFieldsByReflection 钉住）。
+        getProperties.put("ownerName", property("string",
+                "用户标注的资源负责人（null=未标注——自由文本，非身份系统外键）"));
+        getProperties.put("note", property("string",
+                "用户备注（null=无备注；≤1024 自由文本）"));
         Map<String, Object> get = objectSchema(getProperties,
                 "action=get：按 resourceKey 单查的资源详情（与资源面 infra://resources/{resourceKey} 同一条 detail 链）");
         /*

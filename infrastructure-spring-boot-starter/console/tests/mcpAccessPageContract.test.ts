@@ -1931,10 +1931,13 @@ test('R62: 白名单逐工具一个 chip（可换行、带 title），不再 joi
   // 原来 join(' · ') 把整个白名单拼成一个 nowrap chip：工具一多名字被挤窄看不全。
   // 逐工具 chip 与上一行 permissions、检查器「按工具累计」同形态；容器 mcp-key-scope
   // 本就 flex-wrap，多 chip 自动换行——零 CSS 改动。
+  // 2026-11-22 波11 R192 同步：条目拆分（splitAllowedToolEntry）后 chip 改为
+  // 「工具名 + 可选动作段」两节点，key/title 仍逐条目一 chip 挂 wire 原值——
+  // R62 的实质（逐条目 chip、可换行、title 悬停看全名）不变。
   assert.match(
     page,
-    /key\.allowedTools\.map\(\(tool\) => \(\s*\n\s*<span className="mcp-flag" key=\{tool\} title=\{tool\}>\{tool\}<\/span>/,
-    '白名单不是逐工具 chip（或 chip 没带 title）',
+    /key\.allowedTools\.map\(\(entry\) => \{\s*\n\s*const \{ tool, action \} = splitAllowedToolEntry\(entry\);\s*\n\s*return \(\s*\n\s*<span className="mcp-flag" key=\{entry\} title=\{entry\}>/,
+    '白名单不是逐条目 chip（或 chip 没带 title）',
   );
   // 反向：整页不得再把 allowedTools 直接 join 成单串
   //（检查器「整组复制」是对三元结果 join('\n')，与展示无关，不受这条约束）
@@ -2658,4 +2661,23 @@ test('波8 M2：审计表 KEY 列 keyName 裸文本补 title 悬停全文', () =
   // keyName 是 KEY 列首行的裸文本（后接口径徽标与可点 keyId）——长名被 ellipsis
   // 截断时悬停看全文，与同列 keyId/time 的 title 先例同款。
   assert.match(page, /\{call\.keyName\s*\n\s*\? <span title=\{call\.keyName\}>\{call\.keyName\}<\/span>\s*\n\s*: '—'\}/, 'keyName 裸文本没有挂 title');
+});
+
+test('波11 R192：action 级白名单条目（tool:action）在台账卡与检查器按「工具 · 动作」胶囊展示', () => {
+  // 后端 allowedTools 支持 "infra_connections:get" 形态（API 直签；面板勾选仍是工具级，
+  // 不会产出这种条目）。展示层必须认得它，否则：卡片显示裸 wire 串、检查器按整串 find
+  // 定义永远 miss、title 误报「当前工具面里没有它的定义」。
+  // ① 拆分单点 + 判据与后端 McpPrincipal.parseAllowedToolEntry 同款（取首个冒号）。
+  assert.match(page, /const splitAllowedToolEntry = \(entry: string\): \{ tool: string; action: string \| null \} =>/, '缺展示拆分单点');
+  assert.match(page, /const separator = entry\.indexOf\(':'\);/, '拆分判据必须是首个冒号（与后端同判据，别处不得再写 indexOf）');
+  // ② 卡片 chip：key/title 挂 wire 原值（它是调用方要粘回 API 的值，不能只剩友好形态）。
+  assert.match(page, /key\.allowedTools\.map\(\(entry\) => \{\s*\n\s*const \{ tool, action \} = splitAllowedToolEntry\(entry\);/, '卡片白名单 chip 没走拆分');
+  assert.match(page, /<span className="mcp-flag" key=\{entry\} title=\{entry\}>/, '卡片 chip 的 key/title 没挂 wire 原值');
+  // ③ 检查器：按拆分后的工具名 find 定义；动作段标「仅<action>」；纯工具条目形态不变。
+  assert.match(page, /const \{ tool: toolName, action \} = splitAllowedToolEntry\(name\);/, '检查器没按条目拆分');
+  assert.match(page, /tools\.find\(\(item\) => item\.name === toolName\)/, '检查器没按拆分后的工具名找定义（action 条目会永远 miss）');
+  assert.match(page, /\{` · 仅\$\{action\}`\}/, 'action 段缺「仅<action>」胶囊');
+  assert.match(page, /\{` · \$\{tool \? tool\.actionPolicy\.length : '—'\}`\}/, '纯工具条目的动作计数形态被改（既有形态不破坏）');
+  // ④ 勾选交互保持工具级：勾选列表仍只出现工具名（不因展示支持 action 条目而产出新形态）
+  assert.match(page, /\? \[\.\.\.draft\.allowedTools, tool\.name\]/, '勾选仍必须按工具名整只加入');
 });

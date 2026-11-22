@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.dengmeiluan.infra.mapper.InfrastructureResourceNoteMapper">
+
+    <!-- 显式列映射：infrastructureSqlSessionFactory 未开启 mapUnderscoreToCamelCase，
+         resultType + select * 会让 snake_case 列静默落 null（包内先例 SavedViewMap）。 -->
+    <resultMap id="ResourceNoteMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureResourceNote">
+        <id column="resource_key" property="resourceKey"/>
+        <result column="owner_name" property="ownerName"/>
+        <result column="note" property="note"/>
+        <result column="updated_by" property="updatedBy"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        resource_key, owner_name, note, updated_by, updated_at
+    </sql>
+
+    <!-- 单条读：主键等值（detail 装配与 GET note 端点共用）。行不存在返回 null。 -->
+    <select id="getByKey" resultMap="ResourceNoteMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_note
+        where resource_key = #{resourceKey}
+    </select>
+
+    <!-- 批量读：search 列装配（一页 resourceKey 一次 IN 批查，防 N+1）。
+         主键 IN 探针；空集合由调用侧短路（MyBatis foreach 空集合产出非法 SQL）。 -->
+    <select id="getByKeys" resultMap="ResourceNoteMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_note
+        where resource_key in
+        <foreach collection="resourceKeys" item="resourceKey" open="(" separator="," close=")">
+            #{resourceKey}
+        </foreach>
+    </select>
+
+    <!-- 保存标注：ON CONFLICT (resource_key) 整行重写（owner/note/updated_by/
+         updated_at 一并覆盖——「当前提交的就是这份标注」）。
+         updated_at 显式写 CURRENT_TIMESTAMP(3)：PG 无 ON UPDATE 自动刷新（V21 文件头），
+         本表会真的 UPDATE 单行，不写就永远停在创建时刻（V13 同款注意点）。 -->
+    <insert id="upsert">
+        INSERT INTO infra_resource_note
+            (resource_key, owner_name, note, updated_by, updated_at)
+        VALUES (#{resourceKey}, #{ownerName}, #{note}, #{updatedBy}, CURRENT_TIMESTAMP(3))
+        ON CONFLICT (resource_key) DO UPDATE SET
+            owner_name = EXCLUDED.owner_name,
+            note = EXCLUDED.note,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = CURRENT_TIMESTAMP(3)
+    </insert>
+</mapper>

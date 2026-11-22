@@ -509,7 +509,10 @@ test('resource suggest and catalog stats wrap the locator endpoints', () => {
   assert.match(source, /interface CatalogStats[\s\S]*typeCounts: Array<\{ resourceType: string; logicalCount: number; physicalCount\?: number \}>/);
   assert.match(source, /function suggestResources/);
   assert.match(source, /\/infrastructure\/resource-locator\/suggest/);
-  assert.match(source, /params: \{ keyword, limit \}/);
+  // 2026-11-22 suggest 结构化收窄：params 改为条件构造（keyword/limit 恒在，
+  // environments/productTypes 仅在非空时追加——空过滤与旧请求逐字一致，向后兼容）。
+  assert.match(source, /const params: Record<string, unknown> = \{ keyword, limit \};/);
+  assert.match(source, /if \(filters\?\.environments\?\.length\) params\.environments = filters\.environments;/);
   assert.match(source, /function getCatalogStats/);
   assert.match(source, /\/infrastructure\/resource-locator\/catalog-stats/);
 });
@@ -517,13 +520,15 @@ test('resource suggest and catalog stats wrap the locator endpoints', () => {
 test('fetchResourceSuggestions passes an abort signal for the shared SearchBox (Task 14)', () => {
   // SearchBox 的建议请求自带 AbortController（buildSuggestionFetcher 取消前序）：
   // api 层必须把 signal 透传给 axios，limit 钉 8（后端 MAX_SUGGEST_LIMIT=20 内的安全载荷）。
+  // 2026-11-22 结构化收窄：第三参 filters 可选（资源页注入当前过滤态；其它消费方
+  // 不传 = 行为与旧版零差异），signal 仍必须透传。
   assert.match(
     source,
-    /export function fetchResourceSuggestions\(\s*keyword: string,\s*signal: AbortSignal,\s*\) \{[\s\S]*?suggestResources\(keyword, 8, signal\)/,
+    /export function fetchResourceSuggestions\(\s*keyword: string,\s*signal: AbortSignal,\s*filters\?: \{ environments\?: string\[\]; productTypes\?: string\[\] \},\s*\) \{[\s\S]*?suggestResources\(keyword, 8, signal, filters\)/,
   );
   assert.match(
     source,
-    /export function suggestResources\(\s*keyword: string,\s*limit = 8,\s*signal\?: AbortSignal,\s*\)/,
+    /export function suggestResources\(\s*keyword: string,\s*limit = 8,\s*signal\?: AbortSignal,\s*filters\?: \{ environments\?: string\[\]; productTypes\?: string\[\] \},\s*\)/,
   );
   assert.match(source, /signal,/);
 });

@@ -60,7 +60,9 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-21 波7 K4：矩阵/审计只读聚合
                 "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources",
                 // 2026-11-21 波8 B3：聚合观测 + catalog-stats 扩维（只读聚合）
-                "selectUnconfirmedShardCandidates", "selectAdoptedGroupTotal");
+                "selectUnconfirmedShardCandidates", "selectAdoptedGroupTotal",
+                // 2026-11-22 配置→资源反查（dataId 精确匹配，授权 source_key IN 下推，只读）
+                "selectReferencingResources");
         assertStatementIds(configuration, SCAN_STATE_NAMESPACE, "upsert", "selectBySourceKeys",
                 "selectBackoffBlockedSourceKeys", "aggregateStatusCounts",
                 "selectOrphanSuspects",
@@ -672,7 +674,9 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-21 波7 K4:实例×类型矩阵 + 跨源收养审计两步查询(只读聚合)
                 "selectInstanceTypeMatrix", "selectAdoptionGroups", "selectAdoptionSources",
                 // 2026-11-21 波8 B3:聚合观测 + catalog-stats 扩维(只读聚合)
-                "selectUnconfirmedShardCandidates", "selectAdoptedGroupTotal"));
+                "selectUnconfirmedShardCandidates", "selectAdoptedGroupTotal",
+                // 2026-11-22 配置→资源反查(dataId 精确匹配;授权下推;limit=上限+1 truncated 判定)
+                "selectReferencingResources"));
         assertEquals(expectedCatalogMethods,
                 Arrays.stream(catalogMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedParamNames = new LinkedHashMap<>();
@@ -722,6 +726,9 @@ class InfrastructureResourceMapperContractTest {
                 Arrays.asList("origin", "authzSourceKeys"));
         expectedParamNames.put("selectAdoptedGroupTotal",
                 Arrays.asList("origin", "authzSourceKeys"));
+        // 2026-11-22 配置→资源反查的参数名单(namespaceId/group 可空=不过滤该维)
+        expectedParamNames.put("selectReferencingResources", Arrays.asList(
+                "origin", "namespaceId", "group", "dataId", "authzSourceKeys", "limit"));
         for (Method method : catalogMapper.getDeclaredMethods()) {
             assertTrue(Modifier.isPublic(method.getModifiers()));
             assertEquals(expectedParamNames.get(method.getName()), paramNames(method));

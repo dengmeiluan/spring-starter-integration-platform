@@ -27,7 +27,12 @@ public final class McpPrincipal {
     private final Set<String> permissions;
     private final boolean allowWrite;
     private final String source;
-    /** 工具白名单；空 = 不限制（yml key 与「签发时未收窄」的 store key）。 */
+    /**
+     * 工具白名单；空 = 不限制（yml key 与「签发时未收窄」的 store key）。条目两种形态
+     * （2026-11-22，解析单点见 {@link #parseAllowedToolEntry}）：「infra_connections」
+     * = 该工具全部 action；「infra_connections:get」= 仅该 action（工具级仍可见，
+     * 动作级由 {@link #allowsAction} 派发门收窄）。
+     */
     private final List<String> allowedTools;
     /** store key 的主键；yml key 为 null。 */
     private final String keyId;
@@ -117,9 +122,75 @@ public final class McpPrincipal {
         return permissions.contains(permission);
     }
 
-    /** 工具白名单判定：空清单 = 全部工具（与 yml key 的「不设白名单」语义一致）。 */
+    /**
+     * 白名单条目解析（2026-11-22 action 级白名单，<b>单点</b>——所有消费方走这里，别处
+     * 不得再自写 indexOf(':')，两处解析迟早漂移）。条目两种形态：
+     * <ul>
+     *   <li>{@code infra_connections} = 该工具<b>全部</b> action；</li>
+     *   <li>{@code infra_connections:get} = 仅该 action。</li>
+     * </ul>
+     * 取首个冒号切分（工具名不含冒号，动作名带冒号的异形条目由签发链 400 拦下，这里只做
+     * 结构拆分）；条目本身可为既有纯工具形态（语义不变、大小写敏感）。冒号后为空串时
+     * fail-closed：空动作名永不等于真实 action，该条目只让工具在 tools/list 可见、
+     * 不放行任何动作。
+     *
+     * @return 长度 1（纯工具条目）或 2（tool:action 条目）的数组
+     */
+    public static String[] parseAllowedToolEntry(String entry) {
+        int separator = entry.indexOf(':');
+        if (separator < 0) {
+            return new String[] { entry };
+        }
+        return new String[] { entry.substring(0, separator), entry.substring(separator + 1) };
+    }
+
+    /**
+     * 工具白名单判定（工具门）：空清单 = 全部工具（与 yml key 的「不设白名单」语义一致）。
+     * 条目「tool」与「tool:action」都算该工具在白名单内——action 级收窄是
+     * {@link #allowsAction} 的事，工具门只回答「这个工具面不面给这把 key」
+     * （tools/list 可见性与本门同判例：列表层不展示调不动的工具，但 action 级条目
+     * 意味着该工具至少有一个动作可调，工具本身必须可见）。
+     */
     public boolean allowsTool(String tool) {
-        return allowedTools.isEmpty() || allowedTools.contains(tool);
+        if (allowedTools.isEmpty()) {
+            return true;
+        }
+        if (tool == null) {
+            return false;
+        }
+        for (String entry : allowedTools) {
+            if (tool.equals(parseAllowedToolEntry(entry)[0])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * action 级白名单判定（2026-11-22，派发门）：空清单 = 不限制；该工具存在
+     * <b>纯工具条目</b> → 全部 action 放行（既有语义不变）；只有 {@code tool:action}
+     * 条目 → 仅命中条目的 action 放行，非命中 action 由调用方按 -32003 拒绝。
+     * 工具本身不在白名单时返回 false（正常链路先过 {@link #allowsTool} 工具门，
+     * 这里的 false 只是双保险的又一层 fail-closed）。
+     */
+    public boolean allowsAction(String tool, String action) {
+        if (allowedTools.isEmpty()) {
+            return true;
+        }
+        boolean toolLevelEntry = false;
+        boolean actionMatched = false;
+        for (String entry : allowedTools) {
+            String[] parts = parseAllowedToolEntry(entry);
+            if (tool == null || !tool.equals(parts[0])) {
+                continue;
+            }
+            if (parts.length == 1) {
+                toolLevelEntry = true;
+            } else if (action != null && action.equals(parts[1])) {
+                actionMatched = true;
+            }
+        }
+        return toolLevelEntry || actionMatched;
     }
 
     public boolean isStoreKey() {

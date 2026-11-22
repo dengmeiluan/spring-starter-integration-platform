@@ -19,6 +19,10 @@ export const RESOURCE_DEFAULT_COLUMNS: ColumnDef[] = [
   { key: 'resourceType', title: '资源类型', width: 150, visible: true },
   { key: 'productType', title: '产品', width: 170, visible: true },
   { key: 'environments', title: '环境', width: 190, visible: true },
+  // 2026-11-22 V21：负责人列（用户标注，search 出参随行回填）。默认显示、可经列
+  // 偏好关闭（存量 hidden 里没有该键 → mergeTablePrefs 判定 visible，新列对老用户
+  // 默认点亮）；窄档 compact 列集不含（身份+状态四列优先）。
+  { key: 'ownerName', title: '负责人', width: 110, visible: true },
   { key: 'parentPaths', title: '库/Schema', width: 170, visible: true },
   { key: 'instanceCount', title: '实例数', width: 100, visible: true },
   { key: 'catalogStatus', title: '目录状态', width: 130, visible: true },

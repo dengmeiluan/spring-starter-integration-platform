@@ -648,4 +648,53 @@
             having count(distinct c.source_key) &gt; 1
         ) t
     </select>
+
+    <!-- 配置→资源位置反查（2026-11-22）：dataId 精确匹配反查活跃目录行。授权下推
+         同 selectInstanceTypeMatrix（source_key IN 半连接）；uk(catalog_origin,
+         resource_key) 唯一约束保证 resource_key 天然去重。locationHealth：catalog
+         行没有健康列，按行 dataId 关联 PUBLISHED 快照记录取最坏态（ORDER BY 严重度
+         + LIMIT 1，selectPublishedRecordsByDataIds 同判例——健康兄弟行不掩盖真故障）。
+         本查询所有行共享同一 dataId，health 是该配置连接的健康结论。namespaceId /
+         group 可空 = 不过滤该维；limit 由调用侧传「上限+1」做 truncated 判定。 -->
+    <select id="selectReferencingResources"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO$Item">
+        select c.resource_key as resourceKey,
+               c.resource_name as resourceName,
+               c.resource_type as resourceType,
+               c.environment as environment,
+               c.product_type as productType,
+               c.logical_family_key as logicalFamilyKey,
+               h.health_state as locationHealth
+        from infra_resource_catalog c
+        left join lateral (
+            select r.health_state
+            from infra_connection_snapshot_record r
+            inner join infra_connection_snapshot s on s.id = r.snapshot_id
+            where s.status = 'PUBLISHED'
+              and r.data_id = c.data_id
+            order by case r.health_state
+                         when 'BLOCKED' then 0
+                         when 'DEGRADED' then 1
+                         when 'UNKNOWN' then 2
+                         else 3
+                     end,
+                     r.data_id, r.connection_id
+            limit 1
+        ) h on true
+        where c.catalog_origin = #{origin}
+          and c.active = true
+          and c.data_id = #{dataId}
+          <if test="namespaceId != null and namespaceId != ''">
+          and c.namespace_id = #{namespaceId}
+          </if>
+          <if test="group != null and group != ''">
+          and c.config_group = #{group}
+          </if>
+          and c.source_key in
+        <foreach collection="authzSourceKeys" item="authzSourceKey" open="(" separator="," close=")">
+            #{authzSourceKey}
+        </foreach>
+        order by c.resource_name asc, c.resource_key asc
+        limit #{limit}
+    </select>
 </mapper>

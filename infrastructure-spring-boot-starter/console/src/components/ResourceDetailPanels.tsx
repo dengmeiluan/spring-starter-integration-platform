@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Spin, Table, Tooltip, Typography } from 'antd';
-import { DownOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Descriptions, Input, Spin, Table, Tooltip, Typography } from 'antd';
+import { DownOutlined, EditOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { ApiError } from '../api/request';
 import EmptyState from './EmptyState';
 import { InlineSearch } from './InlineSearch';
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
 import {
   getInfrastructureResourcePanels,
+  saveInfrastructureResourceNote,
   InfrastructureResourcePanelEntryState,
   InfrastructureResourcePanelSectionVO,
   InfrastructureResourcePanelVO,
@@ -47,6 +48,13 @@ interface ResourceDetailPanelsProps {
   /** 2026-09-06 第三十七轮：整份面板 JSON 复制回调（便捷性——面板数据可带走，
    *  与 onCopy 同为注入式：格式化与 toast 留页面层）。未注入则不渲染按钮。 */
   onCopyJson?: (json: string, label: string) => void;
+  /** 2026-11-22 V21：资源标注（负责人/备注）的当前值——页面从 detail VO 传入。
+   *  undefined = 页面未提供（旧调用方），分节不渲染；对象内字段 null = 未标注（合法态）。 */
+  resourceNote?: { ownerName: string | null; note: string | null };
+  /** 2026-11-22 V21：是否有 config 写权（PUT note 后端双权）；无权只读、不显编辑钮。 */
+  canEditNote?: boolean;
+  /** 2026-11-22 V21：保存成功回调（页面刷新 detail——owner/note 随 detail 重新下发）。 */
+  onNoteSaved?: () => void;
 }
 
 const TICK_MS = 1_000;
@@ -60,6 +68,18 @@ const TICK_MS = 1_000;
 const PANEL_SECTIONS_COLLAPSED_KEY = 'infra.locator.sectionsCollapsed.v1';
 
 const panelSectionStorageKey = (panelKind: string, sectionKey: string) => `${panelKind}:${sectionKey}`;
+
+/*
+ * 2026-11-22 V21：「负责人 / 备注」分节的折叠记忆键。provider 分节的键是
+ * `${panelKind}:${section.key}`（panelKind 由后端下发），本分节是 catalog 级用户
+ * 标注、不在 provider 契约里——用独立固定前缀 RESOURCE_NOTE，不与任何 provider
+ * kind 冲突（kind 枚举值由后端控制， RESOURCE_NOTE 不在其列）。
+ */
+const NOTE_SECTION_STORAGE_KEY = 'RESOURCE_NOTE:note';
+
+/** owner/note 列宽（与后端 V21 列宽逐字一致，输入层先挡一轮）。 */
+const NOTE_OWNER_MAX_LENGTH = 128;
+const NOTE_TEXT_MAX_LENGTH = 1024;
 
 function readCollapsedPanelSections(): Set<string> {
   try {
@@ -119,7 +139,7 @@ const PANEL_NAV_TARGETS: Record<string, Record<string, {
   // RABBITMQ_EXCHANGE 的 bindings 语义位（columnIndex 0 → QUEUE）即可点亮。
 };
 
-export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, onCopyJson }: ResourceDetailPanelsProps) {
+export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, onCopyJson, resourceNote, canEditNote, onNoteSaved }: ResourceDetailPanelsProps) {
   const [panels, setPanels] = useState<InfrastructureResourcePanelVO>();
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -262,6 +282,16 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
         ) : null}
       </div>
       {loading ? <div className="page-loading"><Spin /></div> : null}
+      {resourceNote ? (
+        <ResourceNoteSection
+          resourceKey={resourceKey}
+          note={resourceNote}
+          canEdit={!!canEditNote}
+          onSaved={onNoteSaved}
+          collapsed={collapsedSections.has(NOTE_SECTION_STORAGE_KEY)}
+          onToggleCollapsed={() => togglePanelSection(NOTE_SECTION_STORAGE_KEY)}
+        />
+      ) : null}
       {errorCode ? (
         <Alert
           showIcon
@@ -304,6 +334,177 @@ export function ResourceDetailPanels({ resourceKey, active, onCopy, onNavigate, 
         />
       )) : null}
     </div>
+  );
+}
+
+/*
+ * 2026-11-22 V21：「负责人 / 备注」分节——RESOURCE 行是 scanner 单向产出，这里给
+ * 用户「给这个 topic 标负责人 / 写备注」的落点（infra_resource_note，按 resource_key
+ * 一资源一行）。数据由页面从 detail VO 传入（与 provider 实时分节不同：catalog 级
+ * 标注随 detail 到达，panels 加载失败/为空都不影响本分节）；保存走 PUT note +
+ * onNoteSaved 通知页面刷新 detail。无 config 写权（canEdit=false）只读、不显编辑钮
+ * ——与后端 view+config 双权对齐，前端只是不提供入口，真正的门禁在服务端。
+ */
+function ResourceNoteSection({
+  resourceKey,
+  note,
+  canEdit,
+  onSaved,
+  collapsed,
+  onToggleCollapsed,
+}: {
+  resourceKey: string;
+  note: { ownerName: string | null; note: string | null };
+  canEdit: boolean;
+  onSaved?: () => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [ownerDraft, setOwnerDraft] = useState('');
+  const [noteDraft, setNoteDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  // 换资源即退出编辑态（防 A 资源草稿写进 B 资源的分节）
+  useEffect(() => {
+    setEditing(false);
+    setSaveFailed(false);
+  }, [resourceKey]);
+
+  const startEdit = () => {
+    setOwnerDraft(note.ownerName ?? '');
+    setNoteDraft(note.note ?? '');
+    setSaveFailed(false);
+    setEditing(true);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      // trim 后空串归 null（清空标注）；输入层 maxLength 已按后端列宽先挡一轮
+      await saveInfrastructureResourceNote(
+        resourceKey,
+        ownerDraft.trim() || null,
+        noteDraft.trim() || null,
+      );
+      setEditing(false);
+      onSaved?.();
+    } catch {
+      // 页面增强语义：失败内联提示 + 草稿保留（重试不必重敲），不冒充成功
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="infra-panel-section" data-testid="resource-note-section">
+      <details className="infra-panel-section-fold" open={!collapsed}>
+        <summary
+          className="infra-panel-section-head"
+          title={collapsed ? '展开「负责人 / 备注」' : '收起「负责人 / 备注」'}
+          aria-expanded={!collapsed}
+          onClick={(event) => {
+            event.preventDefault();
+            onToggleCollapsed();
+          }}
+        >
+          <span className="infra-panel-fold-title">
+            <DownOutlined className="infra-panel-fold-caret" aria-hidden="true" />
+            <Typography.Text strong>负责人 / 备注</Typography.Text>
+          </span>
+          <Typography.Text type="secondary" className="infra-panel-note">团队标注，随目录展示</Typography.Text>
+        </summary>
+        {editing ? (
+          <div className="infra-note-editor" data-testid="resource-note-editor">
+            <div className="infra-note-editor-field">
+              <Typography.Text type="secondary">负责人</Typography.Text>
+              <Input
+                aria-label="负责人"
+                data-testid="resource-note-owner-input"
+                value={ownerDraft}
+                maxLength={NOTE_OWNER_MAX_LENGTH}
+                placeholder="如：交易组-张三（≤128 字符）"
+                onChange={(event) => setOwnerDraft(event.target.value)}
+              />
+            </div>
+            <div className="infra-note-editor-field">
+              <Typography.Text type="secondary">备注</Typography.Text>
+              <Input.TextArea
+                aria-label="备注"
+                data-testid="resource-note-text-input"
+                value={noteDraft}
+                maxLength={NOTE_TEXT_MAX_LENGTH}
+                autoSize={{ minRows: 2, maxRows: 6 }}
+                placeholder="业务背景 / 注意事项（≤1024 字符）"
+                onChange={(event) => setNoteDraft(event.target.value)}
+              />
+            </div>
+            {saveFailed ? (
+              <Alert
+                showIcon
+                type="warning"
+                message="保存失败，可重试（草稿已保留）"
+              />
+            ) : null}
+            <div className="infra-note-editor-actions">
+              <Button
+                size="small"
+                type="primary"
+                loading={saving}
+                data-testid="resource-note-save"
+                onClick={() => { void save(); }}
+              >
+                保存
+              </Button>
+              <Button
+                size="small"
+                disabled={saving}
+                data-testid="resource-note-cancel"
+                onClick={() => { setEditing(false); setSaveFailed(false); }}
+              >
+                取消
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Descriptions
+            size="small"
+            column={1}
+            colon={false}
+            className="infra-panel-kv"
+            data-testid="resource-note-readonly"
+          >
+            <Descriptions.Item label="负责人">
+              {note.ownerName ? (
+                <Typography.Text>{note.ownerName}</Typography.Text>
+              ) : (
+                <Typography.Text type="secondary">—</Typography.Text>
+              )}
+            </Descriptions.Item>
+            <Descriptions.Item label="备注">
+              {note.note ? (
+                <Typography.Text style={{ whiteSpace: 'pre-wrap' }}>{note.note}</Typography.Text>
+              ) : (
+                <Typography.Text type="secondary">—</Typography.Text>
+              )}
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+        {!editing && canEdit ? (
+          <Button
+            size="small"
+            icon={<EditOutlined />}
+            data-testid="resource-note-edit"
+            onClick={startEdit}
+          >
+            编辑
+          </Button>
+        ) : null}
+      </details>
+    </section>
   );
 }
 

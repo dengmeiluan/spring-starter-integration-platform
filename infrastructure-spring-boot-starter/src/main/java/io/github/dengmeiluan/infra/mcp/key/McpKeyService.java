@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.mcp.key;
 
 import io.github.dengmeiluan.infra.mcp.McpProperties;
+import io.github.dengmeiluan.infra.mcp.McpPrincipal;
 import io.github.dengmeiluan.infra.mcp.McpToolDefinition;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
 import io.github.dengmeiluan.infra.mcp.audit.McpCallAudit;
@@ -1339,6 +1340,13 @@ public class McpKeyService {
         return permissions;
     }
 
+    /**
+     * 工具白名单条目校验（2026-11-22 起支持 action 级形态）：条目两种形态——
+     * {@code "工具名"} = 该工具全部 action；{@code "工具名:动作名"} = 仅该 action
+     * （解析单点在 {@link McpPrincipal#parseAllowedToolEntry}）。工具名必须在注册表
+     * 工具集、动作名必须在该工具定义的 actions 集合里，非法当场 400（报文带合法形态
+     * 说明）——静默落一条永远命不中的条目，签发人会以为已经收窄/放行。
+     */
     private List<String> normalizeAllowedTools(List<String> requested) {
         List<String> tools = McpKeySpec.normalize(requested);
         if (tools.isEmpty() || registry == null) {
@@ -1348,10 +1356,20 @@ public class McpKeyService {
         for (McpToolDefinition definition : registry.listDefinitions()) {
             available.add(definition.getName());
         }
-        for (String tool : tools) {
-            if (!available.contains(tool)) {
-                throw McpKeyException.invalidRequest("工具 \"" + tool + "\" 不在工具面里：可用工具是 "
-                        + available + "（留空 allowedTools = 全部工具）");
+        for (String entry : tools) {
+            String[] parts = McpPrincipal.parseAllowedToolEntry(entry);
+            McpToolDefinition definition = registry.find(parts[0]);
+            if (definition == null) {
+                throw McpKeyException.invalidRequest("工具白名单条目 \"" + entry
+                        + "\" 的工具名不在工具面里：可用工具是 " + available
+                        + "；条目形态是 \"工具名\"（= 该工具全部 action）或 \"工具名:动作名\""
+                        + "（= 仅该 action，如 infra_connections:get）；留空 allowedTools = 全部工具");
+            }
+            if (parts.length > 1 && !definition.getActions().contains(parts[1])) {
+                throw McpKeyException.invalidRequest("工具白名单条目 \"" + entry
+                        + "\" 的动作名不在 " + parts[0] + " 的动作集里：合法动作是 "
+                        + new ArrayList<String>(definition.getActions())
+                        + "；条目形态是 \"工具名\"（= 全部 action）或 \"工具名:动作名\"（= 仅该 action）");
             }
         }
         return tools;

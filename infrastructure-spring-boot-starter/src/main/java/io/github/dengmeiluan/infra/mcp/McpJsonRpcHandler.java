@@ -436,6 +436,20 @@ public class McpJsonRpcHandler {
             if (action == null || !definition.getActions().contains(action)) {
                 throw McpException.actionUnsupported(tool, action);
             }
+            /*
+             * 2026-11-22 action 级白名单（波11 R192 收口）：allowedTools 条目支持
+             * 「tool:action」形态（仅放行该 action）。放在 action 合法性校验之后——
+             * 动作名本身拼错是 -32602（参数问题），动作合法但不在白名单才是 -32003
+             * （授权问题），两个码两个事实。非命中 action 与工具门同码拒绝，报文带
+             * 工具:动作全集（allowedTools 原值）与合法形态说明，签发人据此加条目。
+             */
+            if (!principal.allowsAction(tool, action)) {
+                throw McpException.forbidden("该 key 的工具白名单不包含动作 " + tool + ":" + action
+                        + "（allowedTools=" + principal.getAllowedTools()
+                        + "，条目形态 \"工具名\" = 全部 action、\"工具名:动作名\" = 仅该 action）"
+                        + "：请让签发人 PUT /api/infrastructure/mcp/keys/" + principal.getKeyId()
+                        + " 把 " + tool + ":" + action + " 加进 allowedTools，或换一把具备该动作的 key");
+            }
             data = dispatcher.invoke(principal, tool, action, arguments);
         } catch (McpException ex) {
             accessService.audit(principal, tool, action, false, ex.getMessage());

@@ -263,6 +263,109 @@ class McpKeyAuthenticationTest {
                 "报文要说明白名单这件事");
     }
 
+    // ───────────── 2026-11-22：action 级白名单矩阵（tool:action 条目）─────────────
+    // 条目「工具名」= 该工具全部 action；「工具名:动作名」= 仅该 action。
+    // 矩阵：纯工具条目全放 / tool:action 条目只放命中 / 混合条目 / 纯工具条目主导 / 空清单全放。
+
+    private McpKeyService.Issued issueWithTools(String name, String... allowedTools) {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName(name);
+        spec.setPermissions(Arrays.asList("infra:connection:view"));
+        spec.setAllowedTools(Arrays.asList(allowedTools));
+        return keyService.issue(KeyFixtures.operator(), spec);
+    }
+
+    /** 断言 tools/call（tool,action）在当前白名单下放行（result 无 error）。 */
+    private void assertCallAdmitted(String bearer, String tool, String action) throws Exception {
+        MvcResult result = mvc().perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", bearer)
+                        .content(callBody(tool, action)))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertNull(body(result).get("error"), tool + ":" + action + " 应放行");
+    }
+
+    /** 断言 tools/call（tool,action）按 -32003 拒绝且报文带 allowedTools（工具:动作全集）。 */
+    private void assertCallDenied(String bearer, String tool, String action) throws Exception {
+        MvcResult result = mvc().perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", bearer)
+                        .content(callBody(tool, action)))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertEquals(-32003, body(result).path("error").path("code").asInt(),
+                tool + ":" + action + " 应按白名单拒绝（与工具门同码）");
+        assertTrue(body(result).path("error").path("message").asText().contains("allowedTools"),
+                "报文要带工具:动作全集（实际=" + body(result).path("error").path("message").asText() + "）");
+    }
+
+    @Test
+    void emptyWhitelistAdmitsEveryAction() throws Exception {
+        // 空 = 不限制（现状语义钉住：store key 未收窄时全工具全动作放行）
+        String bearer = "Bearer " + issueWithTools("unrestricted").getSecret();
+        assertCallAdmitted(bearer, "infra_connections", "list");
+        assertCallAdmitted(bearer, "infra_connections", "get");
+    }
+
+    @Test
+    void toolLevelEntryAdmitsAllActionsOfThatTool() throws Exception {
+        String bearer = "Bearer " + issueWithTools("conn-full", "infra_connections").getSecret();
+        assertCallAdmitted(bearer, "infra_connections", "list");
+        assertCallAdmitted(bearer, "infra_connections", "get");
+        assertCallAdmitted(bearer, "infra_connections", "verification-history");
+        assertCallDenied(bearer, "infra_resources", "search");
+    }
+
+    @Test
+    void toolActionEntryAdmitsOnlyMatchingActionAndToolStaysVisible() throws Exception {
+        // 「只给 get 不给 list」——工具级仍可见（tools/list 不收窄工具，动作在派发门收）
+        String bearer = "Bearer "
+                + issueWithTools("get-only", "infra_connections:get").getSecret();
+
+        MvcResult listed = mvc().perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", bearer)
+                        .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode tools = body(listed).path("result").path("tools");
+        assertEquals(1, tools.size(), "action 级条目意味着该工具至少有一个动作可调，工具必须可见");
+        assertEquals("infra_connections", tools.get(0).path("name").asText());
+
+        assertCallAdmitted(bearer, "infra_connections", "get");
+        assertCallDenied(bearer, "infra_connections", "list");
+        assertCallDenied(bearer, "infra_connections", "refresh");
+    }
+
+    @Test
+    void mixedActionEntriesAdmitEachMatchingAction() throws Exception {
+        // 同工具多条 tool:action 条目：各自动作各放行，未列动作拒绝
+        String bearer = "Bearer " + issueWithTools("get-and-history",
+                "infra_connections:get", "infra_connections:verification-history").getSecret();
+        assertCallAdmitted(bearer, "infra_connections", "get");
+        assertCallAdmitted(bearer, "infra_connections", "verification-history");
+        assertCallDenied(bearer, "infra_connections", "list");
+    }
+
+    @Test
+    void toolLevelEntryDominatesActionEntriesOfSameTool() throws Exception {
+        // 纯工具条目与 tool:action 条目并存：纯工具条目语义是「全部 action」，主导判定
+        String bearer = "Bearer " + issueWithTools("dominant",
+                "infra_connections", "infra_connections:get").getSecret();
+        assertCallAdmitted(bearer, "infra_connections", "list");
+        assertCallAdmitted(bearer, "infra_connections", "get");
+    }
+
+    @Test
+    void crossToolActionEntryDoesNotLeakToOtherTools() throws Exception {
+        // 大小写敏感 + 工具名必须精确：拼大小写不同的条目在签发链 400，运行期同样不放行
+        String bearer = "Bearer "
+                + issueWithTools("session-only-again", "infra_session:session").getSecret();
+        assertCallAdmitted(bearer, "infra_session", "session");
+        assertCallDenied(bearer, "infra_connections", "get");
+    }
+
     @Test
     void expiredKeyIsRejectedThroughTheJsonRpcSurface() throws Exception {
         McpKeySpec spec = new McpKeySpec();

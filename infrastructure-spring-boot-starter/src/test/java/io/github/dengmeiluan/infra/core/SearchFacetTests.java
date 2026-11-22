@@ -1954,7 +1954,7 @@ public final class SearchFacetTests {
             stubAllowedScope();
             when(docMapper.suggest(eq(InfrastructureCatalogOrigin.REAL),
                     eq(Collections.singletonList("orders")),
-                    eq(2), any()))
+                    isNull(), isNull(), eq(2), any()))
                     .thenReturn(Arrays.asList(
                             doc("orders", InfrastructureResourceType.TABLE, 5),
                             doc("orders_archive", InfrastructureResourceType.TABLE, 1)));
@@ -1977,14 +1977,14 @@ public final class SearchFacetTests {
             // 切成 token 数组下推（DB 实证 phrase_prefix(ARRAY['send','exchange',
             // 'bond','price','2021']) 命中两个分片族组）。
             stubAllowedScope();
-            when(docMapper.suggest(any(), anyList(), anyInt(), any()))
+            when(docMapper.suggest(any(), anyList(), any(), any(), anyInt(), any()))
                     .thenReturn(Collections.emptyList());
 
             service.suggest("send_exchange_bond_price_2021", 8, VIEW);
 
             verify(docMapper).suggest(eq(InfrastructureCatalogOrigin.REAL),
                     eq(Arrays.asList("send", "exchange", "bond", "price", "2021")),
-                    eq(8), eq(authorizedKeys()));
+                    isNull(), isNull(), eq(8), eq(authorizedKeys()));
         }
 
         @Test
@@ -1992,21 +1992,23 @@ public final class SearchFacetTests {
             // 旧 escapeLike 防线退役（Task 7）：参数绑定无转义面；2.0.3 起分隔符
             // （%/\/_ 等）按分词边界切掉——「10%_\x」→ token [10, x]
             stubAllowedScope();
-            when(docMapper.suggest(any(), anyList(), anyInt(), any()))
+            when(docMapper.suggest(any(), anyList(), any(), any(), anyInt(), any()))
                     .thenReturn(Collections.emptyList());
 
             service.suggest("10%_\\x", 4, VIEW);
 
             // eq() 匹配器不可与原始值混用（Mockito InvalidUseOfMatchers）；
-            // V7：第 4 参为 registry 解析出的授权 source_key 数组
+            // V7：第 6 参为 registry 解析出的授权 source_key 数组（2026-11-22：
+            // 第 3/4 参为结构化收窄过滤，无过滤时服务层归一为 null）
             verify(docMapper).suggest(eq(InfrastructureCatalogOrigin.REAL),
-                    eq(Arrays.asList("10", "x")), eq(4), eq(authorizedKeys()));
+                    eq(Arrays.asList("10", "x")), isNull(), isNull(),
+                    eq(4), eq(authorizedKeys()));
         }
 
         @Test
         void limitIsClampedBetweenOneAndTwenty() {
             stubAllowedScope();
-            when(docMapper.suggest(any(), anyList(), anyInt(), any()))
+            when(docMapper.suggest(any(), anyList(), any(), any(), anyInt(), any()))
                     .thenReturn(Collections.emptyList());
 
             service.suggest("orders", 0, VIEW);
@@ -2015,7 +2017,7 @@ public final class SearchFacetTests {
             ArgumentCaptor<Integer> limits = ArgumentCaptor.forClass(Integer.class);
             verify(docMapper, times(2)).suggest(
                     eq(InfrastructureCatalogOrigin.REAL), eq(Collections.singletonList("orders")),
-                    limits.capture(), any());
+                    isNull(), isNull(), limits.capture(), any());
             assertEquals(Arrays.asList(1, 20), limits.getAllValues());
         }
 
@@ -2025,7 +2027,7 @@ public final class SearchFacetTests {
             // 解析出的 source_key 数组下推 BM25 单查（EXISTS 半连接，防受限用户
             // 枚举无权组名）
             List<InfrastructureAllowedLocation> allowed = stubAllowedScope();
-            when(docMapper.suggest(any(), anyList(), anyInt(), any()))
+            when(docMapper.suggest(any(), anyList(), any(), any(), anyInt(), any()))
                     .thenReturn(Collections.emptyList());
 
             service.suggest("orders", 8, VIEW);
@@ -2034,7 +2036,7 @@ public final class SearchFacetTests {
                     eq(InfrastructureCatalogOrigin.REAL), eq(allowed));
             verify(docMapper).suggest(eq(InfrastructureCatalogOrigin.REAL),
                     eq(Collections.singletonList("orders")),
-                    eq(8), eq(authorizedKeys()));
+                    isNull(), isNull(), eq(8), eq(authorizedKeys()));
         }
 
         @Test
@@ -2048,7 +2050,7 @@ public final class SearchFacetTests {
 
             assertTrue(result.isEmpty());
             verifyNoInteractions(catalogMapper);
-            verify(docMapper, never()).suggest(any(), anyList(), anyInt(), any());
+            verify(docMapper, never()).suggest(any(), anyList(), any(), any(), anyInt(), any());
         }
 
         @Test
@@ -2060,7 +2062,7 @@ public final class SearchFacetTests {
             List<InfrastructureResourceSuggestVO> result = service.suggest("orders", 8, VIEW);
 
             assertTrue(result.isEmpty());
-            verify(docMapper, never()).suggest(any(), anyList(), anyInt(), any());
+            verify(docMapper, never()).suggest(any(), anyList(), any(), any(), anyInt(), any());
         }
 
         @Test
@@ -2068,7 +2070,7 @@ public final class SearchFacetTests {
             stubAllowedScope();
             when(docMapper.suggest(eq(InfrastructureCatalogOrigin.REAL),
                     eq(Collections.singletonList("orders")),
-                    eq(3), any()))
+                    isNull(), isNull(), eq(3), any()))
                     .thenReturn(Arrays.asList(
                             doc("orders", InfrastructureResourceType.TABLE, 9),
                             doc("orders", InfrastructureResourceType.TABLE, 4),
@@ -2091,7 +2093,7 @@ public final class SearchFacetTests {
             // displayName 缺失的投影行不产出空白建议（旧 mergeSuggestions 跳过 null
             // resourceName 的同语义），VO 三字段均非空保障前端渲染
             InfrastructureResourceSearchDoc blank = new InfrastructureResourceSearchDoc();
-            when(docMapper.suggest(any(), anyList(), anyInt(), any()))
+            when(docMapper.suggest(any(), anyList(), any(), any(), anyInt(), any()))
                     .thenReturn(Collections.singletonList(blank));
 
             List<InfrastructureResourceSuggestVO> result = service.suggest("orders", 3, VIEW);
@@ -2106,6 +2108,66 @@ public final class SearchFacetTests {
 
             verifyNoInteractions(catalogMapper, docMapper);
             verifyNoInteractions(policy);
+        }
+
+        // ──── 2026-11-22 suggest 结构化收窄 ────
+
+        @Test
+        void environmentsAndProductTypesArePushedDownIntoTheSuggestQuery() {
+            // 建议与列表过滤态同构：非空过滤原样下推 mapper（值域已被服务层校验收敛）
+            stubAllowedScope();
+            when(docMapper.suggest(any(), anyList(), any(), any(), anyInt(), any()))
+                    .thenReturn(Collections.emptyList());
+
+            service.suggest("orders", Arrays.asList("qa", "uat"),
+                    Arrays.asList(InfrastructureProductType.KAFKA), 8, VIEW);
+
+            verify(docMapper).suggest(eq(InfrastructureCatalogOrigin.REAL),
+                    eq(Collections.singletonList("orders")),
+                    eq(Arrays.asList("qa", "uat")),
+                    eq(Arrays.asList(InfrastructureProductType.KAFKA)),
+                    eq(8), eq(authorizedKeys()));
+        }
+
+        @Test
+        void emptyFilterListsBehaveExactlyLikeAbsentFilters() {
+            // 空列表 = 未传（归一 null，XML 省略过滤段）——前端「过滤态全空」时不得
+            // 因此改变建议结果集（与旧签名零差异）
+            stubAllowedScope();
+            when(docMapper.suggest(any(), anyList(), any(), any(), anyInt(), any()))
+                    .thenReturn(Collections.emptyList());
+
+            service.suggest("orders", Collections.<String>emptyList(),
+                    Collections.<InfrastructureProductType>emptyList(), 8, VIEW);
+
+            verify(docMapper).suggest(eq(InfrastructureCatalogOrigin.REAL),
+                    eq(Collections.singletonList("orders")),
+                    isNull(), isNull(), eq(8), eq(authorizedKeys()));
+        }
+
+        @Test
+        void invalidEnvironmentValueIsRejectedAsInvalidRequestBeforeQuerying() {
+            // 与主搜 requireEnvironments 同语义：非法环境值 400，不触 BM25 查询
+            InfrastructureCatalogException exception = assertThrows(
+                    InfrastructureCatalogException.class,
+                    () -> service.suggest("orders",
+                            Collections.singletonList("staging"), null, 8, VIEW));
+            assertEquals(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                    exception.getErrorCode());
+            verify(docMapper, never()).suggest(any(), anyList(), any(), any(), anyInt(), any());
+        }
+
+        @Test
+        void productionEnvironmentSuggestRequiresTheSameGateAsSearch() {
+            // prod 门禁与主搜 normalizeQuery 同语义：VIEW-only + 观察模式关 → 403
+            // （suggest 不做这道门 = 只读用户借建议端点探测 prod 资源名）
+            InfrastructureCatalogException exception = assertThrows(
+                    InfrastructureCatalogException.class,
+                    () -> service.suggest("orders",
+                            Collections.singletonList("prod"), null, 8, VIEW));
+            assertEquals(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
+                    exception.getErrorCode());
+            verify(docMapper, never()).suggest(any(), anyList(), any(), any(), anyInt(), any());
         }
 
         private List<InfrastructureAllowedLocation> stubAllowedScope() {

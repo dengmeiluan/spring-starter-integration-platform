@@ -320,8 +320,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // 生产写禁令（硬不变量）：environments 为空=全环境含生产，一律拒绝。
                 McpProductionGuard.requireNonProductionConnectionRefresh(query);
                 // refresh 返回的目录行与 list 同源：受限 key 刷完看到的行必须同款裁剪，
-                // 否则「刷新」就是绕过 list 口径的后门
-                return trimmedRefreshResult(principal, connectionService.refresh(query));
+                // 否则「刷新」就是绕过 list 口径的后门。2026-11-22 波11 R192：带本分支
+                // 字面量上下文（infra_connections/refresh）——scopeOverride 的 tool/action
+                // 键据此命中（如只对 refresh 收窄、或 refresh 走基线而 get 收窄）。
+                return trimmedRefreshResult(principal, connectionService.refresh(query),
+                        "infra_connections", "refresh");
             }
             /*
              * 2026-11-20：单连接单查（只读）。与资源面 infra://connections/{connectionId}
@@ -1670,7 +1673,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                     new EnvelopeSupplier<InfrastructureConnectionVO>() {
                         @Override
                         public Object envelope(List<InfrastructureConnectionVO> records, String nextCursor) {
-                            return connectionEnvelope(lastVo[0], records, nextCursor, credentialPolicy);
+                            return connectionEnvelope(lastVo[0], records, nextCursor,
+                                    credentialPolicy, "infra_connections", "list");
                         }
                     });
         }
@@ -1679,7 +1683,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                 new EnvelopeSupplier<InfrastructureConnectionVO>() {
                     @Override
                     public Object envelope(List<InfrastructureConnectionVO> records, String nextCursor) {
-                        return connectionEnvelope(lastVo[0], records, nextCursor, credentialPolicy);
+                        return connectionEnvelope(lastVo[0], records, nextCursor,
+                                credentialPolicy, "infra_connections", "list");
                     }
                 });
     }
@@ -1719,7 +1724,11 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
         McpCredentialPolicy policy = principal.getCredentialPolicy();
         Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("connection", policy.applyTo(matched));
+        // 2026-11-22 波11 R192：applyTo 带当前调用上下文（本分支字面量 get）——
+        // scopeOverride 的 match 带 tool/action 键时只在等值上下文命中（如
+        // {match:{tool:"infra_connections",action:"get"}, fieldAllowlist:[url]} 只收窄
+        // 单查这一次出参，同一行在 list/refresh 走基线口径）。
+        result.put("connection", policy.applyTo(matched, "infra_connections", "get"));
         result.put("credentialScope", policy.getCredentialScope().wireName());
         return result;
     }
@@ -1736,7 +1745,8 @@ public class McpToolInvoker implements McpToolDispatcher {
      * refresh 短路却回未收窄全量行，同一把 key 两条路两个口径。
      */
     private static InfrastructureConnectionListVO trimmedRefreshResult(
-            McpPrincipal principal, InfrastructureConnectionListVO refreshed) {
+            McpPrincipal principal, InfrastructureConnectionListVO refreshed,
+            String tool, String action) {
         if (refreshed == null) {
             return refreshed;
         }
@@ -1748,7 +1758,10 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
         List<InfrastructureConnectionVO> trimmed = new ArrayList<InfrastructureConnectionVO>();
         for (InfrastructureConnectionVO row : refreshed.getRecords()) {
-            trimmed.add(policy.applyTo(row));
+            // 2026-11-22 波11 R192：上下文透传到最终 applyTo（复用通道的信封逐行裁剪），
+            // refresh 分支的 tool/action 由调用点字面量传入——带 tool/action 键的
+            // override 在本通道同样按等值上下文命中，不因复用而丢上下文。
+            trimmed.add(policy.applyTo(row, tool, action));
         }
         return new InfrastructureConnectionListVO(trimmed, refreshed.getOptions(),
                 refreshed.getWarnings(), refreshed.getCacheExpiresAt(), refreshed.isFromCache(),
@@ -1986,10 +1999,15 @@ public class McpToolInvoker implements McpToolDispatcher {
     private static Map<String, Object> connectionEnvelope(InfrastructureConnectionListVO vo,
                                                           List<InfrastructureConnectionVO> records,
                                                           String nextCursor,
-                                                          McpCredentialPolicy credentialPolicy) {
+                                                          McpCredentialPolicy credentialPolicy,
+                                                          String tool, String action) {
         List<InfrastructureConnectionVO> trimmed = new ArrayList<InfrastructureConnectionVO>();
         for (InfrastructureConnectionVO row : records) {
-            trimmed.add(credentialPolicy.applyTo(row));
+            // 2026-11-22 波11 R192：applyTo 带当前调用上下文（本信封只服务 list 分支，
+            // tool/action 由 connectionsListResult 的两处调用点字面量传入）——带
+            // tool/action 键的 scopeOverride 只在等值上下文命中，list/get/refresh
+            // 各自独立判定，互不串口径。
+            trimmed.add(credentialPolicy.applyTo(row, tool, action));
         }
         Map<String, Object> envelope = new LinkedHashMap<String, Object>();
         envelope.put("records", trimmed);

@@ -24,6 +24,13 @@ public class InfrastructureResourceDetailVO {
      * 一视同仁地当「无」处理就是把「没查到」伪装成「没有」。</p>
      */
     List<InfrastructureRelatedConnectionVO> relatedConnections;
+    /**
+     * 2026-11-22 V21 用户侧标注：资源负责人。缺席 = null（未标注或 note mapper
+     * 未装配降级），不造默认——「—」占位是前端的展示决策，不是数据层的。
+     */
+    String ownerName;
+    /** 2026-11-22 V21 用户侧标注：备注。缺席 = null，语义同 {@link #ownerName}。 */
+    String note;
 
     public InfrastructureResourceDetailVO(
             InfrastructureResourceGroupVO resource,
@@ -69,6 +76,21 @@ public class InfrastructureResourceDetailVO {
             InfrastructureResourceActionCapabilitiesVO capabilities,
             List<InfrastructureResourceLocationHealthVO> locationHealth,
             List<InfrastructureRelatedConnectionVO> relatedConnections) {
+        this(resource, structureVariants, locations, scanStates, capabilities,
+                locationHealth, relatedConnections, null, null);
+    }
+
+    /** 2026-11-22 V21 全参形态：owner/note 缺席 = null（未标注），与既有七参链兼容。 */
+    public InfrastructureResourceDetailVO(
+            InfrastructureResourceGroupVO resource,
+            List<InfrastructureResourceStructureVariantVO> structureVariants,
+            List<InfrastructureResourceLocationVO> locations,
+            List<InfrastructureResourceScanStateVO> scanStates,
+            InfrastructureResourceActionCapabilitiesVO capabilities,
+            List<InfrastructureResourceLocationHealthVO> locationHealth,
+            List<InfrastructureRelatedConnectionVO> relatedConnections,
+            String ownerName,
+            String note) {
         this.resource = resource;
         this.structureVariants = immutableCopy(structureVariants);
         this.locations = immutableCopy(locations);
@@ -80,6 +102,8 @@ public class InfrastructureResourceDetailVO {
         // 没有），先判 null 再拷贝
         this.relatedConnections = relatedConnections == null
                 ? null : immutableCopy(relatedConnections);
+        this.ownerName = ownerName;
+        this.note = note;
     }
 
     private static <T> List<T> immutableCopy(List<T> values) {

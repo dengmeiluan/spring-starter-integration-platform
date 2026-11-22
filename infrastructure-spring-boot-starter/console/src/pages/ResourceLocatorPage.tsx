@@ -66,7 +66,7 @@ import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue }
 import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locationHealthLabel, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataLabel, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
 import { credentialFailureRows, scanCoverageBadge } from '../features/resource-locator/scanCoverageView';
-import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH, buildMcpQueryUrl, parseResourceLocatorFrom, labelOfFrom } from './crossModuleNav';
+import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH, buildMcpQueryUrl, parseResourceLocatorFrom, labelOfFrom, RESOURCE_LOCATOR_PATH } from './crossModuleNav';
 /* 2026-11-21 波8 B3 三件移交件的纯逻辑层：
  * ① 变体间结构 diff（structureDiff）：多变体双选对比的字段级差异行；
  * ② 分布/对账观测（resourceDistributionView 扩展）：分片模式分布条 + 扫描计数
@@ -187,7 +187,12 @@ const locationConfigProfileUrl = (location: {
   if (!namespaceId || !group || !dataId) {
     return null;
   }
-  return connectionConfigProfileUrl({ namespaceId, group, dataId });
+  // 波12 from 往返环补刀：资源侧入口标注来源（配置页消费端 parseConfigCenterFrom
+  // 点亮「← 返回 资源中心」条）；label 与 FROM_PATH_TITLES 注册名一致。
+  return connectionConfigProfileUrl(
+    { namespaceId, group, dataId },
+    { path: RESOURCE_LOCATOR_PATH, label: '资源中心' },
+  );
 };
 
 // displayValue / RESOURCE_COLUMN_SEARCH_TEXT / consolePageType / alertType 已下沉至
@@ -284,16 +289,23 @@ export default function ResourceLocatorPage() {
   // Escape 守卫全部内建；页面只保留两个接线：onDebouncedChange=applyKeyword（关键词变化
   // 必重置页码）与 fetchSuggestions（资源侧 /suggest 端点已上线，接真建议非降级空）。
   // 建议失败静默置空（下拉不出现），输入与搜索行为完全不受影响。
+  // 2026-11-22 suggest 结构化收窄：建议请求带上当前过滤态（environments/productTypes，
+  // 与列表所见同构——用户筛了 prod 就不该在建议里看到 dev 的名字）；两维全空不追加
+  // 参数（与旧请求逐字一致，向后兼容）。依赖进 useCallback：SearchBox 内部经 ref 取
+  // 最新 fetcher，防抖链不因依赖变化重置；其它页用 SearchBox 传自己的 fetcher，不受影响。
   const fetchSuggestions = useCallback(async (
     keyword: string,
     signal: AbortSignal,
   ): Promise<SuggestionItem[]> => {
     try {
-      return resourceSuggestionItems(await fetchResourceSuggestions(keyword, signal));
+      return resourceSuggestionItems(await fetchResourceSuggestions(keyword, signal, {
+        environments: query.environments?.length ? query.environments : undefined,
+        productTypes: query.productTypes?.length ? query.productTypes : undefined,
+      }));
     } catch {
       return [];
     }
-  }, []);
+  }, [query.environments, query.productTypes]);
   const [records, setRecords] = useState<InfrastructureResourceGroupVO[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -3605,6 +3617,9 @@ export default function ResourceLocatorPage() {
     }
     // 2026-09-04 元信息 tab：后端 panelSupported 能力位驱动显隐（同 definitionKind
     // 防死 Tab 纪律）；渲染器自管懒加载/TTL 自动刷新/手动刷新。
+    // 2026-11-22 V21：「负责人 / 备注」分节随渲染器展示（catalog 级用户标注，不依赖
+    // provider 分节数据）；有 config 写权才给编辑入口，保存后经 onNoteSaved 重拉
+    // detail（owner/note 随 detail 重新下发，分节与主表列同源同步）。
     if (detail.capabilities?.panelSupported) {
       tabs.push({
         key: 'panels',
@@ -3616,6 +3631,12 @@ export default function ResourceLocatorPage() {
             onNavigate={navigatePanelTarget}
             resourceKey={detail.resource.resourceKey}
             active={detailTabKey === 'panels'}
+            resourceNote={{
+              ownerName: detail.ownerName ?? null,
+              note: detail.note ?? null,
+            }}
+            canEditNote={hasConfigPermission}
+            onNoteSaved={() => { void loadDetail(detail.resource.resourceKey); }}
           />
         ),
       });
@@ -3627,7 +3648,8 @@ export default function ResourceLocatorPage() {
     databaseTables, databaseTablesError, databaseTablesLoading,
     defColWidths, defResizeProps, definitionErrorCode, definitionLoadedKey, definitionLoading, definitionText,
     definitionNeedle, definitionView,
-    detail, detailTabKey, diffVariantB, goConnections, idxScrollX, loadCompareMetadata, loadDatabaseTables,
+    detail, detailTabKey, diffVariantB, goConnections, hasConfigPermission, idxScrollX,
+    loadCompareMetadata, loadDatabaseTables, loadDetail,
     loadDefinition, loadTableMetadata,
     locationsExpanded, navigate, navigatePanelTarget, openConsole, openDetail,
     refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
