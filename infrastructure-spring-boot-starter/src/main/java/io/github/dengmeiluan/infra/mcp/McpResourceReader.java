@@ -117,12 +117,23 @@ public class McpResourceReader {
         if (principal == null || !principal.hasPermission(permission)) {
             throw McpException.forbidden("读取资源 " + path + " 需要权限 " + permission);
         }
+        // 2026-11-22 波14 W-J1：工具白名单同样辖 resources/read——「白名单只给
+        // infra_connections 的 key」不得经 infra://configs/* 读到配置面。资源与工具是
+        // 同一份数据的两个协议面，白名单按数据面判定而不是按调用动词（判例同
+        // McpPrincipal.allowsTool 的工具门：工具级条目可见即可读，动作级条目在
+        // 资源面按「至少有一个动作可调」放行——资源协议面没有 action 概念）。
+        String tool = toolForUri(path);
+        if (tool != null && !principal.allowsTool(tool)) {
+            throw McpException.forbidden("该 key 的工具白名单不包含 " + tool
+                    + "（资源 " + path + " 与工具面是同一份数据）：请让签发人把 " + tool
+                    + " 加进 allowedTools，或换一把具备该工具的 key");
+        }
 
         Object payload;
         if (McpResourceRegistry.CONNECTIONS.equals(path)) {
             payload = connections(principal, query(uri));
         } else if (McpResourceRegistry.PLATFORM_LINKS.equals(path)) {
-            payload = platformLinks();
+            payload = platformLinks(principal);
         } else if (McpResourceRegistry.RESOURCES.equals(path)) {
             payload = resourceSearch(query(uri));
         } else if (McpResourceRegistry.connectionId(path) != null) {
@@ -161,7 +172,7 @@ public class McpResourceReader {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         if (list != null && list.getRecords() != null) {
             for (InfrastructureConnectionVO record : list.getRecords()) {
-                rows.add(connectionRow(record, credentialPolicy(principal)));
+                rows.add(connectionRow(record, credentialPolicy(principal), "infra_connections"));
             }
         }
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
@@ -199,9 +210,19 @@ public class McpResourceReader {
         if (matched == null) {
             throw McpException.resourceNotFound(McpResourceRegistry.CONNECTIONS + "/" + connectionId);
         }
+        // 2026-11-22 波14 W-J1b：单连接 ns 镜像（判据唯一源 McpCredentialPolicy.namespaceAllowed，
+        // 与工具面连接目录 query.namespaces 下推同一列——ns 从快照行的 namespace 字段取）。
+        // 单连接是「下钻动作」（与工具面 get 同判例），圈了 namespaces 的 key 下钻圈外
+        // 连接必须挡住；拒绝形态与上方「连接不存在」同款 -32002——not-found 防枚举，
+        // 不泄露「存在但无权」（configContent 模板对不可见 ns 的翻译纪律同源）。
+        // namespace 为 null 的行（非 nacos 类连接）对圈了 ns 的 key 同样 not-found：
+        // namespaceAllowed 的 fail-closed 语义（不属于任何所列命名空间）。
+        if (!credentialPolicy(principal).namespaceAllowed(matched.getNamespace())) {
+            throw McpException.resourceNotFound(McpResourceRegistry.CONNECTIONS + "/" + connectionId);
+        }
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("center", "connections");
-        payload.put("item", connectionRow(matched, credentialPolicy(principal)));
+        payload.put("item", connectionRow(matched, credentialPolicy(principal), "infra_connections"));
         // 2026-11-20 G6：单连接资源同款口径回显（理由同 connections 列表资源）。
         payload.put("credentialScope", credentialPolicy(principal).getCredentialScope().wireName());
         return payload;
@@ -254,26 +275,32 @@ public class McpResourceReader {
         return payload;
     }
 
-    private Map<String, Object> platformLinks() {
+    private Map<String, Object> platformLinks(McpPrincipal principal) {
         if (platformLinkService == null) {
             throw McpException.forbidden("平台链接模块未装配：资源 " + McpResourceRegistry.PLATFORM_LINKS
                     + " 不可用");
         }
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         for (InfrastructurePlatformLinkVO link : platformLinkService.list()) {
+            // 2026-11-22 波14 W-J1：account 按调用方凭据口径裁剪——与工具面
+            // infra_platform_links 同一判定（McpToolInvoker.scopedPlatformLink，复用
+            // 同一实现防止两处口径漂移）：meta/endpoint 档 account 置 null，
+            // full/endpoint-account 保留（endpoint-account 正是「最多到账号」的口径
+            // 天花板）。只裁工具面不裁资源面，资源面就成了绕过口径的后门。
+            InfrastructurePlatformLinkVO scoped = McpToolInvoker.scopedPlatformLink(principal, link);
             Map<String, Object> row = new LinkedHashMap<String, Object>();
-            row.put("id", link.getId());
-            row.put("platformGroup", link.getPlatformGroup());
-            row.put("linkName", link.getLinkName());
-            row.put("environment", link.getEnvironment());
-            row.put("url", link.getUrl());
-            row.put("account", link.getAccount());
+            row.put("id", scoped.getId());
+            row.put("platformGroup", scoped.getPlatformGroup());
+            row.put("linkName", scoped.getLinkName());
+            row.put("environment", scoped.getEnvironment());
+            row.put("url", scoped.getUrl());
+            row.put("account", scoped.getAccount());
             // VO 结构上就没有 secret 字段（只有 hasSecret 布尔位），此处照抄该口径
-            row.put("hasSecret", Boolean.valueOf(link.isHasSecret()));
-            row.put("remark", link.getRemark());
-            row.put("sortNo", link.getSortNo());
-            row.put("updatedBy", link.getUpdatedBy());
-            row.put("updatedAt", link.getUpdatedAt() == null ? null : link.getUpdatedAt().toString());
+            row.put("hasSecret", Boolean.valueOf(scoped.isHasSecret()));
+            row.put("remark", scoped.getRemark());
+            row.put("sortNo", scoped.getSortNo());
+            row.put("updatedBy", scoped.getUpdatedBy());
+            row.put("updatedAt", scoped.getUpdatedAt() == null ? null : scoped.getUpdatedAt().toString());
             rows.add(row);
         }
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
@@ -311,6 +338,15 @@ public class McpResourceReader {
         String[] ref = McpResourceRegistry.configRef(path);
         String namespaceId = ref[0];
         String dataId = ref[1];
+        // 2026-11-22 波14 W-J1：per-key ns 作用域（判据唯一源 McpCredentialPolicy.namespaceAllowed，
+        // 与工具面 requireConfigNamespaceAllowed 同一条门）——资源面 configs 模板不判就是
+        // 绕过工具面命名空间圈的旁路：圈了 [qa] 的 key 按 infra://configs/prod/x 仍可读原文。
+        if (!credentialPolicy(principal).namespaceAllowed(namespaceId)) {
+            throw McpException.forbidden("key 未授权该命名空间（per-key namespaces 作用域）："
+                    + namespaceId + " 不在本 key 的命名空间清单内——资源面 configs 模板与工具面 "
+                    + "infra_config_center 同一条门；需要访问请让签发人把该命名空间加进 key 的 "
+                    + "namespaces，或换一把具备该作用域的 key");
+        }
         // {?group} 是 RFC 6570 查询参数形态：实例化后挂在 URI 查询串上（?group=xxx）
         String group = query(uri).get("group");
         InfrastructureConfigContentVO vo;
@@ -363,16 +399,24 @@ public class McpResourceReader {
      * 资源面不自拼第二套判定）；行组装读裁剪后副本的两摘要键。
      * detailFields 本就不在该白名单里，无需处理。
      *
-     * <p><b>ns 作用域边界（诚实说明）</b>：policy.namespaces 只约束连接/配置两面的
+     * <p><b>ns 作用域边界（诚实说明）</b>：policy.namespaces 约束连接/配置两面的
      * **下钻动作**（工具面 infra_config_center 按 namespaceId 分派前判定、连接目录
-     * query 下推）；资源面的连接列表/单连接是目录读取，不按 ns 过滤——与
-     * McpCredentialPolicy 类注释的「资源面数据模型无 ns 列，不适用」同一条诚实边界。
+     * query 下推）；资源面的镜像见 {@link #connection}——单连接下钻按快照行 namespace
+     * 判定（2026-11-22 波14 W-J1b），连接<b>列表</b>仍是目录读取不按 ns 过滤（行内
+     * 凭据坐标已按口径裁剪）。资源目录（infra://resources*）数据模型无 ns 列，
+     * 不适用——与 McpCredentialPolicy 类注释同一条诚实边界。
      */
     private Map<String, Object> connectionRow(InfrastructureConnectionVO record,
-                                              McpCredentialPolicy policy) {
+                                              McpCredentialPolicy policy, String tool) {
         // 先过 policy 裁剪（副本）：endpointSummary/principalSummary 在受限档或
         // allowlist 族归零时已是 null，行组装照抄即得——两摘要的可见性判定只有 policy 一处。
-        InfrastructureConnectionVO scoped = policy.applyTo(record);
+        // 2026-11-22 波14 W-J1：applyTo 带当前工具上下文（本资源面对应工具面
+        // infra_connections）——scopeOverride 的 match 带 tool 键时在资源面同样命中
+        // （与工具面 list/get 传字面量上下文同判例）。action 传 null：资源协议面没有
+        // action 概念，带 action 键的 override 条目在资源面永不命中（签发人圈定了
+        // 动作级范围，资源面读取不在圈内——fail-closed，与 ScopeOverride.matches 的
+        // 语义一致）。
+        InfrastructureConnectionVO scoped = policy.applyTo(record, tool, null);
         Map<String, Object> row = new LinkedHashMap<String, Object>();
         row.put("connectionId", scoped.getConnectionId());
         row.put("displayName", scoped.getDisplayName());
@@ -515,6 +559,37 @@ public class McpResourceReader {
     private static String stripQuery(String uri) {
         int index = uri.indexOf('?');
         return index < 0 ? uri : uri.substring(0, index);
+    }
+
+    /**
+     * 资源 path（去查询串）→ 对应工具面工具名（2026-11-22 波14 W-J1，纯函数可单测）。
+     *
+     * <p>两个用途共用一份映射：① {@link #read} 的 allowedTools 工具门（资源与工具是
+     * 同一份数据的两个协议面，白名单按数据面判定）；② 连接行的 scopeOverride
+     * 上下文（match 带 tool 键的 override 在资源面按同名工具命中）。覆盖
+     * {@link McpResourceRegistry#requiredPermission} 认得的全部 URI 形态
+     * （connections 列表/单条、resources 列表/单条、platform-links、configs 模板）；
+     * 其余返回 null（调用方按「非本映射管辖」处理，requiredPermission 已先行把住）。
+     */
+    static String toolForUri(String path) {
+        if (path == null) {
+            return null;
+        }
+        if (path.equals(McpResourceRegistry.CONNECTIONS)
+                || path.startsWith(McpResourceRegistry.CONNECTIONS + "/")) {
+            return "infra_connections";
+        }
+        if (path.equals(McpResourceRegistry.RESOURCES)
+                || path.startsWith(McpResourceRegistry.RESOURCES + "/")) {
+            return "infra_resources";
+        }
+        if (path.equals(McpResourceRegistry.PLATFORM_LINKS)) {
+            return "infra_platform_links";
+        }
+        if (path.startsWith(McpResourceRegistry.CONFIGS_PREFIX)) {
+            return "infra_config_center";
+        }
+        return null;
     }
 
     /** 解析 {@code ?a=1&b=2}（只取白名单里的键，其余忽略）。 */

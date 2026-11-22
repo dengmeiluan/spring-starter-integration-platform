@@ -112,4 +112,29 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.locator.auditGroupsExpanded.v1', usedBy: 'AdoptionAuditDrawer(useListExpandedPreference)', purpose: '跨源同源组列表展开全部状态（默认收起内滚）' },
   { key: 'infra.locator.auditOrphansExpanded.v1', usedBy: 'AdoptionAuditDrawer(useListExpandedPreference)', purpose: '孤儿嫌疑列表展开全部状态（默认收起内滚）' },
   { key: 'infra.platform-links.foldedGroups.v1', usedBy: 'PlatformLinksPage', purpose: '分组折叠状态（JSON 数组，默认空集=全展开）' },
+  // 2026-11-22 波14 W-A4：契约代码块高度出口（收起 300px 内滚 ↔ 展开视口相对档，
+  // '1'/'0' 载荷与 wrapLines 同款语言，默认收起不破坏既有首屏视觉）
+  { key: 'infra.sources.contractExpanded.v1', usedBy: 'SourcesPage', purpose: '契约代码块展开态（1/0，收起 300px/展开 min(70vh,100vh-128px)）' },
+  // 2026-11-22 波14 W-A2 固定 maxHeight 展开 outlet 姊妹漏修批：编辑抽屉校验门问题
+  // 列表（180→70vh）与批量导入弹窗清单预览（260→70vh）。导入弹窗本体即开即走
+  // （会话态），但清单展开是发布前逐行核对的工作偏好（50 份上限时长清单常态展开），
+  // 落盘跨会话成立——palette/克隆清单两处「一次性动作」弹窗的会话态展开不在此口径
+  // （判例见 diffSplit 批注释）。
+  { key: 'infra.config.editIssuesExpanded.v1', usedBy: 'ConfigEditDrawer', purpose: '编辑抽屉校验门问题列表展开态（1/0，收起 180/展开 70vh）' },
+  { key: 'infra.config.importPreviewExpanded.v1', usedBy: 'ConfigImportModal', purpose: '批量导入清单预览展开态（1/0，收起 260/展开 70vh）' },
+  // 2026-11-22 波14 W-A1：MCP 接入页信号链（页头下常驻五节点卡带）收起状态——
+  // 同页 KPI 读数带的 useChromeCollapse 范式（用户点名布局族：606px 宿主内高下
+  // 链带挤占高频工作台首屏；收起后原位留「展开信号链」文字钮，五节点零丢失）。
+  { key: 'infra.mcp.signalCollapsed.v1', usedBy: 'McpAccessPage(useChromeCollapse)', purpose: '信号链（五节点卡带）收起状态' },
+  // 2026-11-22 波14 W-A5（连接域两处固定高内滚列表的展开出口）：验证历史 280 /
+  // DDL 预览 420 各自记键——两个抽屉（详情·诊断 tab vs 导出预检）诉求互不相关，
+  // 同日资源分布抽屉三列表「各自记键」判例；hook 在 features/connections/
+  // expandedPreference.ts（键注入型 setItem，字面量扫描抓不到，人工对账）。
+  { key: 'infra.conn.verificationHistoryExpanded.v1', usedBy: 'ConnectionsPage(useExpandedPreference)', purpose: '验证历史列表展开态（默认收起内滚 280）' },
+  { key: 'infra.conn.ddlExpanded.v1', usedBy: 'ExportDrawer(useExpandedPreference)', purpose: '模板内容预览（DDL 块）展开态（默认收起内滚 420）' },
+  // 2026-11-22 波14 W-A7（资源中心域）：扫描态势失败优先排序 + 两处固定高列表展开出口
+  //（结构预览 300 / 刷新结果 240——useListExpandedPreference 键注入型，字面量在调用点）
+  { key: 'infra.scan.failedFirst.v1', usedBy: 'ScanTimeline', purpose: '扫描态势失败优先排序开关（默认目录序）' },
+  { key: 'infra.locator.structureExpanded.v1', usedBy: 'ResourceLocatorPage(useListExpandedPreference)', purpose: '字段结构预览展开全部状态（默认收起内滚 300）' },
+  { key: 'infra.locator.refreshOutcomesExpanded.v1', usedBy: 'RefreshSourceDrawer(useListExpandedPreference)', purpose: '刷新抽屉来源结果清单展开全部状态（默认收起内滚 240）' },
 ];

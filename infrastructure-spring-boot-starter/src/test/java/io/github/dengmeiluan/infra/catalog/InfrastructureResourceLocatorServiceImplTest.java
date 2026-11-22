@@ -2152,6 +2152,71 @@ class InfrastructureResourceLocatorServiceImplTest {
         assertEquals("db-a", degraded.getResource().getResourceName());
     }
 
+    /**
+     * 2026-11-22 波14 W-J4（M1 缺口）：组 VO 透出 firstSeenAt（catalog 行
+     * first_seen_at 的组聚合 = 组内 min）——「资源首次发现/资源年龄」此前无处可看。
+     * 同一组数据上同时锁两个方向：firstSeenAt 取 min、lastSeenAt 取 max，
+     * 合成「首次发现 ~ 最近活跃」时间窗。detail 的资源详情（resource 字段）同源透出。
+     */
+    @Test
+    void detailExposesFirstSeenAtAsEarliestAndLastSeenAtAsLatestOfGroup() {
+        InfrastructureResourceCatalog newer = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-a");
+        InfrastructureResourceCatalog older = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-b");
+        LocalDateTime olderFirst = LocalDateTime.of(2026, 9, 1, 0, 0);
+        LocalDateTime newerFirst = LocalDateTime.of(2026, 10, 1, 0, 0);
+        LocalDateTime olderLast = LocalDateTime.of(2026, 9, 2, 0, 0);
+        LocalDateTime newerLast = LocalDateTime.of(2026, 10, 2, 0, 0);
+        // 交叉赋值：两组时间的 min/max 落在不同行上，防止实现拿首行当聚合结果
+        older.setFirstSeenAt(olderFirst);
+        older.setLastSeenAt(olderLast);
+        newer.setFirstSeenAt(newerFirst);
+        newer.setLastSeenAt(newerLast);
+        // 自写 stub 链（不用 stubLocatorDetailChain——它默认单行位置，二次覆写同一
+        // stub 点会触发严格模式 unnecessary 误报）：两位置 + 每实例一条 allowed
+        // （matchesAllowed 按 instanceId 精确匹配，单条会滤掉另一行）。
+        when(catalogMapper.selectByResourceKey(
+                runtime.origin(), newer.getResourceKey())).thenReturn(newer);
+        when(policy.allowedCatalogScope(eq(VIEW),
+                eq(InfrastructureCatalogAction.DETAIL), anySet()))
+                .thenReturn(Arrays.asList(allowed(newer), allowed(older)));
+        when(catalogMapper.selectLogicalFamilyLocations(
+                runtime.origin(), newer.getLogicalFamilyKey(), newer.getResourceKey()))
+                .thenReturn(Arrays.asList(newer, older));
+        when(scanStateMapper.selectBySourceKeys(
+                eq(runtime.origin()), anyList())).thenReturn(Collections.emptyList());
+
+        InfrastructureResourceDetailVO detail = service.detail(newer.getResourceKey(), VIEW);
+
+        assertEquals(olderFirst.toInstant(ZoneOffset.UTC),
+                detail.getResource().getFirstSeenAt(), "首次发现=组内 min");
+        assertEquals(newerLast.toInstant(ZoneOffset.UTC),
+                detail.getResource().getLastSeenAt(), "最近活跃=组内 max");
+    }
+
+    /** 全组 first_seen_at 缺席（存量行无值）→ null，不造默认。 */
+    @Test
+    void detailLeavesFirstSeenAtNullWhenColumnAbsentOnEveryLocation() {
+        InfrastructureResourceCatalog row = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.RDS,
+                InfrastructureResourceType.INSTANCE, "db-a", null,
+                "rds-a", "instance-a");
+        stubLocatorDetailChain(row, VIEW);
+
+        InfrastructureResourceDetailVO detail = service.detail(row.getResourceKey(), VIEW);
+
+        assertNull(detail.getResource().getFirstSeenAt(),
+                "全组无 first_seen_at 时保持 null，不造默认");
+    }
+
     @Test
     void getNoteReturnsBlankFieldsForUnannotatedResource() {
         InfrastructureResourceCatalog row = row(
@@ -6144,6 +6209,74 @@ class InfrastructureResourceLocatorServiceImplTest {
         // 否则接入方会去改一个根本不存在的键。
         assertFalse(descriptor.isRuleDeclared(), "未声明规则时 ruleDeclared 必须为 false");
         assertTrue(descriptor.isMatchEnabled(), "默认参与检索");
+    }
+
+    /**
+     * 2026-11-22 波14 W-J4（S4 缺口）：/sources 出参携带扫描轮实况三字段——
+     * lastAttemptAt/durationMillis/resourceCount，命名与详情侧
+     * {@code InfrastructureResourceScanStateVO} 同名同义——控制台/agent 能答
+     * 「这个源上次什么时候试的 / 扫了多久 / 扫到几个」。
+     * 列缺席（存量 state 行三列 null）时出参保持 null：诚实降级，不造默认。
+     */
+    @Test
+    void sourcesCarryScanAttemptDurationAndResourceCount() {
+        String sourceKey = AUTHORIZED_SOURCE_KEYS.get(0);
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.NACOS, "qa",
+                InfrastructureProductType.MYSQL, "mysql-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.OPTIONS), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(catalogMapper.selectSourceRegistryRows(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(Collections.singletonList(
+                        registryRow(sourceKey, InfrastructureResourceType.DATABASE)));
+        InfrastructureResourceScanState state = new InfrastructureResourceScanState();
+        state.setSourceKey(sourceKey);
+        state.setStatus(InfrastructureScanStatus.SUCCESS);
+        // lastAttemptAt 与 lastSuccessAt 故意错开：失败轮也有尝试时间，两字段分工
+        state.setLastAttemptAt(LocalDateTime.of(2026, 11, 12, 9, 30));
+        state.setLastSuccessAt(LocalDateTime.of(2026, 11, 12, 9, 20));
+        state.setDurationMillis(1500L);
+        state.setResourceCount(7);
+        when(scanStateMapper.selectBySourceKeys(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(Collections.singletonList(state));
+
+        InfrastructureSourceDescriptorVO descriptor = service.sources(BOTH).get(0);
+
+        assertEquals("2026-11-12T09:30", descriptor.getLastAttemptAt());
+        assertEquals("2026-11-12T09:20", descriptor.getLastSuccessAt());
+        assertEquals(Long.valueOf(1500L), descriptor.getDurationMillis());
+        assertEquals(Integer.valueOf(7), descriptor.getResourceCount());
+    }
+
+    /** 扫描实况三字段在 state 行无值时出参 null——null=未记录，不与「扫了 0 个」混同。 */
+    @Test
+    void sourcesLeaveScanTimingFieldsNullWhenColumnsAbsent() {
+        String sourceKey = AUTHORIZED_SOURCE_KEYS.get(0);
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.NACOS, "qa",
+                InfrastructureProductType.MYSQL, "mysql-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.OPTIONS), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(catalogMapper.selectSourceRegistryRows(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(Collections.singletonList(
+                        registryRow(sourceKey, InfrastructureResourceType.DATABASE)));
+        InfrastructureResourceScanState state = new InfrastructureResourceScanState();
+        state.setSourceKey(sourceKey);
+        state.setStatus(InfrastructureScanStatus.SUCCESS);
+        when(scanStateMapper.selectBySourceKeys(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(Collections.singletonList(state));
+
+        InfrastructureSourceDescriptorVO descriptor = service.sources(BOTH).get(0);
+
+        assertNull(descriptor.getLastAttemptAt());
+        assertNull(descriptor.getDurationMillis());
+        assertNull(descriptor.getResourceCount());
     }
 
     /**

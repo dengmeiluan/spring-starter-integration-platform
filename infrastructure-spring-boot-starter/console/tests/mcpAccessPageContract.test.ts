@@ -1897,9 +1897,11 @@ test('R55: 长名下拉可检索（key 筛选 + 签发角色），短枚举下�
     '签发表单的角色下拉没有检索',
   );
   // 反向守卫「保持克制」：时间窗/状态/耗时这类四五项短枚举加检索只会多一个空输入框。
-  // 全页 showSearch 恰好 2 处——出现第 3 处就是把检索撒给了短枚举。
+  // 全页 showSearch 恰好 4 处（key 筛选/签发角色 + 覆盖条件工具全集/签发权限串全集——
+  // 2026-11-22 W-A1 两处点名补齐，两者都是不受本页控制的长名集合，非短枚举）。
+  // 出现第 5 处就是把检索撒给了短枚举。
   const searchable = (page.match(/showSearch/g) ?? []).length;
-  assert.strictEqual(searchable, 2, `全页 showSearch 应恰好 2 处（key 筛选/签发角色），实际 ${searchable} 处`);
+  assert.strictEqual(searchable, 4, `全页 showSearch 应恰好 4 处（key 筛选/签发角色/覆盖条件工具/权限串），实际 ${searchable} 处`);
 });
 
 test('R56: 被省略号截断的读数补 title——信号链节点/体检读数/最近调用工具名（2026-11-19）', () => {
@@ -2476,12 +2478,20 @@ test('审计 argsDigest 的参数链接按工具规则表收口：infra_connecti
   // 检索词作 c-q 子串由 buildConnectionUrlQuery 统一序列化，不许手拼 query
   assert.match(page, /buildConnectionUrlQuery\(\{ keyword, from: \{ path: '\/mcp', label: 'MCP 接入' \} \}\)/, '跳转 query 没有走 buildConnectionUrlQuery（from 缺 /mcp 来源条就断了）');
   assert.match(page, /postCrossModuleNavToHost\(url\);\s*\n\s*navigate\(url\);/, '缺 postMessage+navigate 双轨出口');
-  // 资源侧出口：q 裸参（parseLocatorQuery 认）+ RESOURCE_LOCATOR_PATH 常量（不手拼路径串）
-  assert.match(page, /`\$\{RESOURCE_LOCATOR_PATH\}\?q=\$\{encodeURIComponent\(keyword\)\}`/, '资源中心跳转没有走 q 裸参 + 路径常量');
-  // 配置侧出口（波8 M3）：CONFIG_CENTER_PATH 常量 + cc-kw=dataId + 坐标齐时拼 cc-ns/cc-group
-  assert.match(page, /cc-ns=\$\{encodeURIComponent\(ns\)\}/, '配置中心深链没拼 cc-ns');
-  assert.match(page, /cc-group=\$\{encodeURIComponent\(group\)\}/, '配置中心深链没拼 cc-group');
-  assert.match(page, /cc-kw=\$\{encodeURIComponent\(dataId\)\}/, '配置中心深链没走 cc-kw=dataId');
+  // 资源侧出口：q 裸参（parseLocatorQuery 认）+ RESOURCE_LOCATOR_PATH 常量（不手拼路径串）。
+  // 2026-11-22 W-A1 补 from=/mcp（资源页来源条回本页）：q/from 同走 URLSearchParams 序列化
+  // （与 buildResourceLocatorUrl 同构——该构造器未导出，手拼口径钉在这里），from 是
+  // 裸参 JSON、刻意不进资源页认领集（认领后首轮回写即抹掉，crossModuleNav 裁决）。
+  assert.match(page, /new URLSearchParams\(\{ q: keyword \}\)/, '资源中心跳转没有走 q 裸参（URLSearchParams 序列化）');
+  assert.match(page, /`\$\{RESOURCE_LOCATOR_PATH\}\?\$\{params\.toString\(\)\}`/, '资源中心跳转没有走路径常量拼接');
+  assert.match(page, /params\.set\('from', JSON\.stringify\(\{ path: '\/mcp', label: 'MCP 接入' \}\)\)/, '资源中心跳转缺 from=/mcp（来源条断链）');
+  // 配置侧出口（波8 M3）：cc-kw=dataId + 坐标齐时拼 cc-ns/cc-group。2026-11-22 W-A1
+  // 改经 buildConfigCenterUrl 收口（带 from 的配置深链唯一构造器，cc-* 三键 + from JSON
+  // 的拼装与编码由它统一，crossModuleNavA3 另钉）——本页不再手拼 cc-* 串。
+  assert.match(page, /buildConfigCenterUrl\(\{/, '配置中心深链没有走 buildConfigCenterUrl 收口');
+  assert.match(page, /keyword: dataId,/, '配置中心深链没走 cc-kw=dataId');
+  assert.match(page, /namespaceId: ns \?\? null,/, '配置中心深链没接 namespaceId 坐标');
+  assert.match(page, /from: \{ path: '\/mcp', label: 'MCP 接入' \},/, '配置中心深链缺 from=/mcp（来源条断链）');
   assert.match(page, /openConfigCenterFromAudit\(dataId, argLinks\?\.configNs, argLinks\?\.configGroup\)/, 'config 落点没接伴生坐标');
 });
 

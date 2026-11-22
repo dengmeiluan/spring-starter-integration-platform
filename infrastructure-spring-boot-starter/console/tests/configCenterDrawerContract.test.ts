@@ -22,6 +22,7 @@ const read = (rel: string) => stripComments(
 const contentDrawer = read('../src/features/config-center/ConfigContentDrawer.tsx');
 const diffDrawer = read('../src/features/config-center/ConfigDiffDrawer.tsx');
 const editDrawer = read('../src/features/config-center/ConfigEditDrawer.tsx');
+const importModal = read('../src/features/config-center/ConfigImportModal.tsx');
 const diffSplit = read('../src/features/config-center/diffSplit.ts');
 const prefsKeys = read('../src/features/prefsKeys.ts');
 const tokenizer = read('../src/features/config-center/configLineTokenize.ts');
@@ -155,4 +156,44 @@ test('契约⑨：两抽屉 maxHeight 展开切换——maxHeight 双档 + 偏�
   assert.match(contentDrawer, /localStorage\.setItem\(ISSUES_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化，contentValidate 同款）');
   assert.match(prefsKeys, /'infra\.config\.editDiffExpanded\.v1'/, 'editDiffExpanded 键必须登记 prefsKeys');
   assert.match(prefsKeys, /'infra\.config\.contentIssuesExpanded\.v1'/, 'contentIssuesExpanded 键必须登记 prefsKeys');
+});
+
+/*
+ * 契约⑩（2026-11-22 波14 W-A2·展开 outlet 姊妹漏修批）：契约⑨ 补了编辑抽屉
+ * diff-body 与原文抽屉问题面板，同批漏了两处同款固定 maxHeight——编辑抽屉校验门
+ * 问题列表 180（≈5 行，长配置一次校验几十条问题时只能拖内滚）与批量导入弹窗清单
+ * 预览 260（≈6 行，50 份上限的长清单核对 dataId/探测结论只能拖内滚）。锁同契约⑨
+ * 四件事：maxHeight 双档切换、展开钮锚 + aria-pressed、登记键读写 + '1'/'0' 写回、
+ * prefsKeys 登记。导入弹窗展开态是例外落盘口径（弹窗本体会话态，清单展开是发布前
+ * 逐行核对的工作偏好——prefsKeys 批注释已记录该裁决）。
+ */
+test('契约⑩：校验门问题列表与导入清单预览 maxHeight 展开切换（姊妹漏修）', () => {
+  // 编辑抽屉校验门问题列表：180 → 70vh（照 ISSUES_MAX_EXPANDED 同裁决）
+  assert.match(editDrawer, /maxHeight: editIssuesExpanded \? EDIT_ISSUES_MAX_EXPANDED : EDIT_ISSUES_MAX_COLLAPSED/, '校验门列表展开/收起必须切换 maxHeight（70vh/180）');
+  assert.match(editDrawer, /const EDIT_ISSUES_MAX_COLLAPSED = 180;/, '收起档必须保持 180（既有密度不变）');
+  assert.match(editDrawer, /data-testid="cc-edit-issues-expand"/, '校验门展开开关缺锚');
+  assert.match(editDrawer, /const EDIT_ISSUES_EXPANDED_PREF_KEY = 'infra\.config\.editIssuesExpanded\.v1';/, '展开键必须用登记键读写');
+  assert.match(editDrawer, /localStorage\.setItem\(EDIT_ISSUES_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化，editDiffExpanded 同款）');
+  assert.match(editDrawer, /aria-pressed=\{editIssuesExpanded\}/, '开关缺 aria-pressed');
+  // 批量导入弹窗清单预览：260 → 70vh
+  assert.match(importModal, /maxHeight: previewExpanded \? IMPORT_PREVIEW_MAX_EXPANDED : IMPORT_PREVIEW_MAX_COLLAPSED/, '导入清单展开/收起必须切换 maxHeight（70vh/260）');
+  assert.match(importModal, /const IMPORT_PREVIEW_MAX_COLLAPSED = 260;/, '收起档必须保持 260（既有密度不变）');
+  assert.match(importModal, /data-testid="cc-import-plan-expand"/, '导入清单展开开关缺锚');
+  assert.match(importModal, /const IMPORT_PREVIEW_EXPANDED_PREF_KEY = 'infra\.config\.importPreviewExpanded\.v1';/, '展开键必须用登记键读写');
+  assert.match(importModal, /localStorage\.setItem\(IMPORT_PREVIEW_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化）');
+  assert.match(importModal, /aria-pressed=\{previewExpanded\}/, '开关缺 aria-pressed');
+  assert.match(prefsKeys, /'infra\.config\.editIssuesExpanded\.v1'/, 'editIssuesExpanded 键必须登记 prefsKeys');
+  assert.match(prefsKeys, /'infra\.config\.importPreviewExpanded\.v1'/, 'importPreviewExpanded 键必须登记 prefsKeys');
+});
+
+/*
+ * 契约⑪（2026-11-22 波14 W-A2·窄屏分组树）：≤720 断点下树从侧栏变首屏内容，
+ * 200px 定值（≈5 组）对长分组清单是裁断性挤压——抬到 min(60vh, 480px)（视口六成
+ * 给树、480 上限防矮窗压死主列表）。锁死双轴形态：必须钳制（不许回定值）、
+ * 上限不许超 480（宿主 iframe 606px 内高形态下再高就把列表挤没了）。
+ */
+test('契约⑪：窄屏分组树高度是视口相对钳制档（min(60vh, 480px)），不是定值', () => {
+  const narrow = /@media \(max-width: 720px\)[\s\S]*?\.config-center-tree \{[\s\S]*?\}/.exec(contentCss)?.[0] ?? '';
+  assert.match(narrow, /max-height: min\(60vh, 480px\);/, '窄档树高必须是 min(60vh, 480px)（200px 定值对长分组清单只露约 5 组）');
+  assert.doesNotMatch(narrow, /max-height: 200px/, '窄档树高不得回定值（姊妹实现漏修形态）');
 });

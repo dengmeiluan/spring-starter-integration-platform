@@ -180,11 +180,28 @@ public class McpToolRegistry {
                         + "独立开关 allow-delete-production——与发布开关刻意分开：删除不可逆、"
                         + "恢复只能去数据面控制台捞 history）；public 命名空间无条件拒删"
                         + "（删除就是写入，红线一体）。审计 opType=DELETE 与发布分流。"
-                        + "其余十一个 action 只读。",
+                        + "2026-11-22 波14 起第三写动作 rollback-config 一键回滚：把历史版本"
+                        + " nid 的原文以 CAS 发布为当前内容——需 allow-write + "
+                        + "infra:config:write + confirm=true + namespaceId/dataId/nid/"
+                        + "expectedMd5（必填，取码通道=get-config 回执的 md5；回滚是覆盖写，"
+                        + "没有无锁形态）；守卫链全复用 REST /rollback（public 两道红线/"
+                        + "组白名单/生产开关与发布同门 allow-publish-production）；"
+                        + "ROLLBACK_CONFLICT=想覆盖的基线已被改，重取 md5 再试（-32603 带码）；"
+                        + "内容源在服务端直达数据面 history，不回显不往返；审计 opType=ROLLBACK。"
+                        + "同批两个只读 action：publish-audit 按坐标（namespaceId/group/dataId"
+                        + " 均可选）查发布审计流水（时间倒序，行含 atEpochMs/operator/success/"
+                        + "reasonCode/opType——PUBLISH/DELETE/ROLLBACK，contentMd5 只是摘要、"
+                        + "绝无原文；宿主无内置审计表时结构化 available:false，与「没有流水」"
+                        + "区分）；referencing-resources 反查「这份配置被哪些资源位置引用」"
+                        + "（dataId 精确匹配，limit 默认 20 上限 50；key 无资源读权限"
+                        + "infra:resource-locator:view 时 accessible=false 诚实降级——"
+                        + "「看不了资源目录」≠「没有引用」）。"
+                        + "其余十三个 action 只读。",
                 Arrays.asList("list-namespaces", "list-groups", "list-configs", "get-config",
                         "get-configs", "diff", "diff-group", "search-content",
                         "list-history", "get-history", "list-listeners", "publish-config",
-                        "delete-config"),
+                        "delete-config", "rollback-config", "publish-audit",
+                        "referencing-resources"),
                 false,
                 configCenterProperties(), configCenterOutputSchema());
         /*
@@ -458,16 +475,16 @@ public class McpToolRegistry {
     /** 服务配置中心各 action 的参数集。 */
     private static Map<String, Object> configCenterProperties() {
         Map<String, Object> properties = new LinkedHashMap<String, Object>();
-        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config / list-history / get-history / publish-config / delete-config 必填；search-content 可选=缺省搜全部可见命名空间）"));
-        properties.put("group", property("string", "分组名，可空表示不限（search-content 里是收窄扫描范围的过滤；list-history / get-history 里是定位配置的坐标之一）"));
-        properties.put("dataId", property("string", "Data ID（get-config / list-history / get-history / publish-config / delete-config 必填）"));
+        properties.put("namespaceId", property("string", "命名空间 ID（list-configs / get-config / list-history / get-history / publish-config / delete-config / rollback-config 必填；search-content / publish-audit / referencing-resources 可选=缺省不限命名空间）"));
+        properties.put("group", property("string", "分组名，可空表示不限（search-content / publish-audit / referencing-resources 里是收窄范围的过滤；list-history / get-history 里是定位配置的坐标之一）"));
+        properties.put("dataId", property("string", "Data ID（get-config / list-history / get-history / publish-config / delete-config / rollback-config / referencing-resources 必填；publish-audit 可选=精确过滤）"));
         // 2026-11-19 刀2：批量取原文（get-configs 必填，1~10 条，逐项隔离失败）。
         properties.put("dataIds", arrayOfStrings("Data ID 数组（get-configs 必填，1~10 条；逐项隔离失败，某条读不到只落该项 error）"));
         properties.put("keyword", property("string", "子串过滤：list-configs 过滤 Data ID，list-groups 过滤分组名；search-content 里匹配配置原文（大小写不敏感）"));
-        properties.put("pageNum", property("integer", "页码，默认 1（list-configs / list-history）"));
-        properties.put("pageSize", property("integer", "每页条数：list-configs 默认 50、上限 200；list-history 默认 10、上限 100；search-content 默认 20、上限 50（超限 -32602）"));
+        properties.put("pageNum", property("integer", "页码，默认 1（list-configs / list-history / publish-audit）"));
+        properties.put("pageSize", property("integer", "每页条数：list-configs 默认 50、上限 200；list-history 默认 10、上限 100；search-content 默认 20、上限 50；publish-audit 默认 10、上限 100（超限 -32602）"));
         // 2026-11-20：配置历史——nid 是历史版本记录的主键（list-history 的 records 里带回）。
-        properties.put("nid", integerProperty("历史版本记录 id（get-history 必填；来自 list-history 返回的 records[].nid）"));
+        properties.put("nid", integerProperty("历史版本记录 id（get-history / rollback-config 必填；来自 list-history 返回的 records[].nid——rollback-config 把该版本原文滚回当前）"));
         properties.put("leftNamespaceId", property("string", "对比左侧命名空间 ID（diff / diff-group 必填）"));
         properties.put("leftGroup", property("string", "对比左侧分组：diff 可空；diff-group 必填"));
         properties.put("leftDataId", property("string", "对比左侧 Data ID（diff 必填）"));
@@ -498,11 +515,16 @@ public class McpToolRegistry {
         // 2026-11-21 波10 DELETE 链：delete-config 的乐观锁码（与 baseMd5 同来源同算法，
         // 不同名——语义是「想删的这个版本的码」，不是「编辑基线的码」）。
         properties.put("expectedMd5", property("string",
-                "删除的乐观锁前置条件 MD5（仅 delete-config 必填——MCP 面刻意必传防误删）——"
-                + "想删的那个版本的内容 MD5，来自 get-config/get-configs 回执的 md5 字段；"
-                + "远端已被他人修改 → DELETE_CONFLICT，重取 md5 再试或放弃"));
+                "删除/回滚的乐观锁前置条件 MD5（delete-config 与 rollback-config 均必填——"
+                        + "MCP 面刻意必传防误删/防盲滚）——想删/想覆盖基线的那个版本的"
+                        + "当前内容 MD5，来自 get-config/get-configs 回执的 md5 字段；"
+                        + "远端已被他人修改 → DELETE_CONFLICT / ROLLBACK_CONFLICT，重取 md5 再试"));
         properties.put("confirm", booleanProperty(
-                "写动作显式确认（仅 publish-config / delete-config：必须 true）"));
+                "写动作显式确认（仅 publish-config / delete-config / rollback-config：必须 true）"));
+        // 2026-11-22 波14 W-J3：referencing-resources 的反查上限（默认 20、上限 50）。
+        properties.put("limit", integerProperty(
+                "referencing-resources 可选，默认 20、上限 50：引用资源反查的返回条数上限"
+                        + "（超限 -32602 而非收敛——收敛等于把模型要的页换成另一页）"));
         return properties;
     }
 
@@ -881,6 +903,14 @@ public class McpToolRegistry {
                 "退避到期时间 ISO-8601：什么时候重试（null=不在退避期或未填充，不是「马上重试」）"));
         sourceRow.put("consecutiveFailures", property("integer",
                 "连续失败次数（指数退避依据，成功复位 0）：区分瞬时抖动与持续故障；null=未记录"));
+        // 2026-11-22 波14 W-J4（S4 缺口）：扫描轮实况三件——回答「上次什么时候试的/
+        // 扫了多久/扫到几个」（scan_state 的 last_attempt_at/duration_millis/resource_count）。
+        sourceRow.put("lastAttemptAt", property("string",
+                "最近一次扫描尝试 ISO-8601（失败轮也有值；未扫描为 null）"));
+        sourceRow.put("durationMillis", property("integer",
+                "最近一轮扫描耗时毫秒；null=未记录"));
+        sourceRow.put("resourceCount", property("integer",
+                "最近一轮扫描上报的资源数；null=未记录（与 itemCount 同源但语义各自声明）"));
         sourceRow.put("ruleDeclared", booleanProperty("匹配规则是否来自宿主自定义（false=展示的是内置默认值）"));
         sourceRow.put("matchEnabled", booleanProperty("该来源是否参与检索（false=规则声明了但不生效）"));
         sourceRow.put("matchRuleKey", property("string", "自定义规则对应的 yml 键（可空）"));
@@ -1139,10 +1169,18 @@ public class McpToolRegistry {
                 "本 key 的凭据口径（full/endpoint-account/endpoint/meta）：受限档下连接面的"
                         + "endpointSummary/principalSummary 等为 null 是「无权看」不是「没有」，"
                         + "配置内容无论命名空间一律按生产纪律脱敏"));
+        // 2026-11-22 波14 W-J1：细粒度口径三计数（无=0）——agent 据此知道有字段白名单/
+        // 命名空间圈/覆盖条目在生效，清单本体走密钥台账 keys-get（session 是自检面不是管理面）。
+        properties.put("fieldAllowlistCount", integerProperty(
+                "字段白名单条目数（0=未启用字段级收窄）"));
+        properties.put("namespacesCount", integerProperty(
+                "命名空间作用域条目数（0=不限制，连接/配置两面下钻全放行）"));
+        properties.put("scopeOverrideCount", integerProperty(
+                "按连接/工具粒度的口径覆盖条目数（0=未启用；含已过期的条目不在此列——过期即不生效）"));
         return objectSchema(properties, "action=session：当前 key 的身份/权限/配额回显");
     }
 
-    /** 服务配置中心（十一个只读 + publish-config/delete-config 两个写，各一支）。 */
+    /** 服务配置中心（十三个只读 + publish-config/delete-config/rollback-config 三个写，各一支）。 */
     private static Map<String, Object> configCenterOutputSchema() {
         // list-namespaces
         Map<String, Object> namespaceRow = new LinkedHashMap<String, Object>();
@@ -1368,6 +1406,60 @@ public class McpToolRegistry {
                 "action=delete-config：删除回执（写：需 allow-write + infra:config:write + confirm=true"
                         + " + expectedMd5 必传；DELETE_CONFLICT=想删的版本已被改，重取 md5 再试或放弃；"
                         + "生产默认拒删由服务层承担，独立开关 allow-delete-production）");
+        // rollback-config（2026-11-22 波14 W-J3）：回滚回执——坐标 + 回滚源 nid + 回滚后内容
+        // md5（历史原文的 MD5，下一次编辑的 baseMd5）+ 服务端时刻。字段与
+        // InfrastructureConfigRollbackResult 同集；历史原文不回显（内容源在服务端直达数据面）。
+        Map<String, Object> rollbackProperties = new LinkedHashMap<String, Object>();
+        rollbackProperties.put("namespaceId", property("string", "回滚落地的命名空间 ID"));
+        rollbackProperties.put("group", property("string", "回滚落地的分组（请求缺省=public 分组）"));
+        rollbackProperties.put("dataId", property("string", "回滚落地的 Data ID"));
+        rollbackProperties.put("nid", integerProperty("回滚源历史版本 id（对账「这次滚回哪一版」；审计 reason_code 同步落 ROLLBACK_FROM_nid_<nid>）"));
+        rollbackProperties.put("md5", property("string",
+                "回滚后内容（历史原文）的 MD5（hex 小写）——下一次编辑的 baseMd5"));
+        rollbackProperties.put("rolledBackAtEpochMs", integerProperty("回滚落地时刻（epoch 毫秒，服务端时钟）"));
+        Map<String, Object> rollback = objectSchema(rollbackProperties,
+                "action=rollback-config：回滚回执（写：需 allow-write + infra:config:write + confirm=true"
+                        + " + nid/expectedMd5 必传；ROLLBACK_CONFLICT=想覆盖的基线已被改，重取 md5 再试；"
+                        + "生产默认拒滚由服务层承担，与发布同门开关 allow-publish-production；"
+                        + "先经 REST /diff-history 或 get-history 看清两版差异再滚）");
+        // publish-audit（2026-11-22 波14 W-J3）：发布审计流水（内置账 infra_config_publish_audit，
+        // 时间倒序；行结构照 REST /publish-audit 的响应契约逐字段同名同义）。
+        Map<String, Object> auditRow = new LinkedHashMap<String, Object>();
+        auditRow.put("atEpochMs", integerProperty("决策时刻（epoch 毫秒）"));
+        auditRow.put("namespaceId", property("string", "命名空间"));
+        auditRow.put("group", property("string", "分组"));
+        auditRow.put("dataId", property("string", "Data ID"));
+        auditRow.put("contentMd5", property("string", "内容 MD5 摘要（32 hex，成功行；审计表无原文列——绝无原文）"));
+        auditRow.put("operator", property("string", "操作人（可空——MCP 面调用无 HTTP 用户上下文时 null，诚实保留）"));
+        auditRow.put("success", booleanProperty("该次写决策是否成功"));
+        auditRow.put("reasonCode", property("string", "失败短码（如 PUBLISH_CONFLICT）或成功溯源码（如 ROLLBACK_FROM_nid_101 / PUBLISH_BETA）；可空"));
+        auditRow.put("opType", property("string", "操作类型：PUBLISH / DELETE / ROLLBACK（旧行兜底 PUBLISH）"));
+        Map<String, Object> auditProperties = new LinkedHashMap<String, Object>();
+        auditProperties.put("available", booleanProperty("是否有内置审计表（宿主无 DataSource 时 false——须如实转述「查不了」，不得当成「没有流水」）"));
+        auditProperties.put("records", arrayOfObjects(auditRow, "审计流水行",
+                "action=publish-audit：发布/删除/回滚决策流水（时间倒序，当前页）"));
+        auditProperties.put("pageNum", integerProperty("当前页码"));
+        auditProperties.put("pageSize", integerProperty("当前页大小（默认 10、上限 100；翻完的判据=本页条数 < pageSize）"));
+        Map<String, Object> audit = objectSchema(auditProperties,
+                "action=publish-audit：发布审计流水（只读；坐标三件可选过滤；contentMd5 只是摘要绝无原文）");
+        // referencing-resources（2026-11-22 波14 W-J3）：配置→资源位置反查（出参照 REST
+        // /referencing-resources 的 VO 三态契约：accessible/truncated/errorCode + 资源位置行）。
+        Map<String, Object> referencingRow = new LinkedHashMap<String, Object>();
+        referencingRow.put("resourceKey", property("string", "资源键（跳转锚）"));
+        referencingRow.put("resourceName", property("string", "资源名（名称检索锚）"));
+        referencingRow.put("resourceType", property("string", "资源类型"));
+        referencingRow.put("environment", property("string", "环境"));
+        referencingRow.put("productType", property("string", "产品类型"));
+        referencingRow.put("logicalFamilyKey", property("string", "分片/重组族键（可空：独立物理资源）"));
+        referencingRow.put("locationHealth", property("string", "该位置 dataId 的最坏连接健康态（可空：未做过连接验证）"));
+        Map<String, Object> referencingProperties = new LinkedHashMap<String, Object>();
+        referencingProperties.put("accessible", booleanProperty("资源读可达性（权限+目录装配齐备）——false=看不了资源目录（无 infra:resource-locator:view 或目录未装配），与「没有引用」（true 空列表）必须区分"));
+        referencingProperties.put("truncated", booleanProperty("命中超 limit 被截断（还有更多没列出）"));
+        referencingProperties.put("errorCode", property("string", "查询异常降级码（null=正常路径；非空时 resources 为空但这不代表没有引用）"));
+        referencingProperties.put("resources", arrayOfObjects(referencingRow, "引用资源位置行",
+                "action=referencing-resources：引用该配置的资源位置（dataId 精确匹配）"));
+        Map<String, Object> referencing = objectSchema(referencingProperties,
+                "action=referencing-resources：配置→资源位置反查（只读；dataId 必填精确匹配）");
         List<Map<String, Object>> variants = new ArrayList<Map<String, Object>>();
         variants.add(namespaces);
         variants.add(groups);
@@ -1382,7 +1474,10 @@ public class McpToolRegistry {
         variants.add(listeners);
         variants.add(publish);
         variants.add(delete);
-        return oneOfSchema(variants, "按 action 十三选一（十一个只读 + publish-config/delete-config 两个写）");
+        variants.add(rollback);
+        variants.add(audit);
+        variants.add(referencing);
+        return oneOfSchema(variants, "按 action 十六选一（十三个只读 + publish-config/delete-config/rollback-config 三个写）");
     }
 
     /**

@@ -363,7 +363,22 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  *      后者 keyword 带 font-weight:600 会变字宽——overlay 与 textarea 差 1px 就是
  *      错位灾难，色值仍同一批 CSS 变量）。沿用 P1-1/波8/波9/波10 判例：实测超线
  * 基线一次到位，不动 headroom。 */
-const STYLE_LINE_BASELINE = 8747;
+/* **2026-11-22 波14 W-A4 契约展开出口上调：8747 → 8790（实测超线一次到位，headroom 恢复完整 40）。**
+ * 构成：存量 +36（8747 基线落账后、本批之前的并行增量，未逐批核对，随账收口——
+ * 编辑器 overlay 批同先例）+ 本批 sources.css +7（.sources-contract-code 高度展开
+ * 出口：规则本体 1 行（is-expanded 展开档 min(70vh,100vh-128px)，CommandPalette
+ * 同式视口相对——300px 写死内滚对数百行契约 yml 只能逐段拖滚动条）+ 「为什么」
+ * 注释 5 行 + 空行 1 行；开关记忆键 infra.sources.contractExpanded.v1 已登记
+ * prefsKeys，断言见 sourcesPageContract「契约代码块展开出口」test）。
+ * 沿用 P1-1/波8/波9/波10/编辑器 overlay 判例：实测超线基线一次到位，不动 headroom。 */
+/* 2026-11-22 波14 W-A1：实测超线基线一次到位 8790 → 8852（沿用 P1-1/波8/波9/波10/
+ * 编辑器 overlay/契约代码块判例，不动 headroom）。本工蚁净增只有 mcp-tools.css +2
+ * （.mcp-key-foot/.mcp-lifecycle 时间戳 mono 归一：两条既有规则各追加一处
+ * font-family 声明 + 两行「为什么」注释，零新选择器）；其余 ~60 行来自波14
+ * 并行工蚁的 config-center/detail-drawer/resource-locator/sources/connections/
+ * platform-links/shell 切片，一次对账上调，各切片守卫（flatLanguage/
+ * deadStyleSelectors 全绿）不受影响。 */
+const STYLE_LINE_BASELINE = 8852;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

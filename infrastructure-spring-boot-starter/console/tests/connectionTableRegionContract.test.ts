@@ -84,16 +84,22 @@ test('R148 行右键菜单含「用 MCP 查询」对称入口：跳 /mcp?mcp-too
   // 2026-11-21 R161 B5 升级（断言随迁）：区域壳不再走页面侧无参 onOpenMcpQuery，
   // 改为自持 navigate + buildMcpQueryUrl('infra_connections', { connectionId }) 构造
   // mcp-args 预填深链（统一构造器，与 McpAccessPage consumeMcpDeepLink 三键同构），
-  // 跳转走 postCrossModuleNavToHost 双轨。ConnectionsPage 侧的 onOpenMcpQuery 传参
-  // 仍在（主文件文件锁，保留 prop 面防类型炸），但已不被消费。
+  // 跳转走 postCrossModuleNavToHost 双轨。
+  // 2026-11-22 波14 W-A5：页面侧 onOpenMcpQuery 死接线双侧删除（B5 遗留的保留
+  // prop 面不再需要——区域壳 props 与页面传参同步清理，断言改为「不得再出现」）。
   const page = stripComments(readFileSync(
     new URL('../src/pages/ConnectionsPage.tsx', import.meta.url),
     'utf8',
   ).replace(/\r\n/g, '\n'));
-  assert.match(
+  assert.doesNotMatch(
     page,
-    /onOpenMcpQuery=\{\(\) => navigate\('\/mcp\?mcp-tool=infra_connections'\)\}/,
-    '缺 onOpenMcpQuery 接线（或跳转形态漂移）——MCP 深链契约钉死 mcp-tool=infra_connections',
+    /onOpenMcpQuery/,
+    '页面侧 onOpenMcpQuery 死接线应已删（B5 起不被消费）',
+  );
+  assert.doesNotMatch(
+    source,
+    /onOpenMcpQuery/,
+    '区域壳 onOpenMcpQuery prop 应已删（无消费方）',
   );
   // 菜单项本体：label 带 title 说明（挂 span 上，TableCellMenuItem 无 title 位）+ 回调接线
   assert.match(

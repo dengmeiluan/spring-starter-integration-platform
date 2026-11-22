@@ -26,8 +26,11 @@ const navigateInConsole = navigateConsoleRoute();
  * path 走 crossModuleNav.CONNECTIONS_PATH 常量（站内路径单一真相源——字面量两处
  * 漂移的教训见该文件 R161/R188 收口注释；ConnectionTableRegion 引 crossModuleNav
  * 同款分层先例）。
+ * 2026-11-22 波14 W-A5 导出：DetailDrawer footer 与 ⌘K 面板 CONFIG 分支（经
+ * buildConfigCenterUrl）两个同页入口复用同一常量——「连接中心→配置」的 from
+ * 只此一份，入口再多也不漂移。
  */
-const CONNECTION_TO_CONFIG_FROM = { path: CONNECTIONS_PATH, label: '连接中心' };
+export const CONNECTION_TO_CONFIG_FROM = { path: CONNECTIONS_PATH, label: '连接中心' };
 
 /*
  * 2026-11-22 跨页域布局残余清零：连接表机器值等宽档——endpoint 摘要 / namespace /

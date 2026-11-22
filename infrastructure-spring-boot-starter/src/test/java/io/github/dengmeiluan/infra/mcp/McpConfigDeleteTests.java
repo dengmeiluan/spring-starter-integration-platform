@@ -280,12 +280,13 @@ public class McpConfigDeleteTests {
     public void registryActionsIncludeDeleteConfigAsTheThirteenthAction() {
         McpToolDefinition definition = new McpToolRegistry().find("infra_config_center");
         assertNotNull(definition);
-        assertEquals("actions 全集 = 十一个只读 + publish-config + delete-config（13 个）",
+        assertEquals("actions 全集 = 十三个只读 + publish-config/delete-config/rollback-config（16 个，2026-11-22 波14 补 rollback-config/publish-audit/referencing-resources）",
                 new LinkedHashSet<String>(Arrays.asList(
                         "list-namespaces", "list-groups", "list-configs", "get-config",
                         "get-configs", "diff", "diff-group", "search-content",
                         "list-history", "get-history", "list-listeners",
-                        "publish-config", "delete-config")),
+                        "publish-config", "delete-config", "rollback-config",
+                        "publish-audit", "referencing-resources")),
                 new LinkedHashSet<String>(definition.getActions()));
         assertFalse("delete-config 是写动作，readOnly 必须如实 false",
                 definition.isReadOnly());

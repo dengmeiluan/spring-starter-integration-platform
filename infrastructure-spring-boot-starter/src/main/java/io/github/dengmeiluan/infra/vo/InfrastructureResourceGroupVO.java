@@ -29,6 +29,13 @@ public class InfrastructureResourceGroupVO {
     String catalogStatus;
     Instant lastSeenAt;
     /**
+     * 2026-11-22 波14 W-J4（M1 缺口）：资源首次发现时间（catalog 行 first_seen_at 的
+     * 组聚合 = 组内最早一次，min）——回答「这个资源我们盯了多久」。null=列缺席/未记录
+     * （存量行无值或全组都无值），不造默认。lastSeenAt 取组内 max，两者合成
+     * 「首次发现 ~ 最近活跃」的时间窗。
+     */
+    Instant firstSeenAt;
+    /**
      * 2026-11-22 V21 用户侧标注的负责人（search 列装配阶段批量回填，@Value 不可变
      * 故走 {@link #withOwnerName} 复制）。缺席 = null（未标注或 note mapper 未装配）；
      * detail 出参不走本字段（那边的 owner/note 挂在 DetailVO 上，与 note 同读同值）。
@@ -78,7 +85,7 @@ public class InfrastructureResourceGroupVO {
                 databaseCount, parentPaths, catalogStatus, lastSeenAt, null);
     }
 
-    /** 2026-11-22 V21 全参形态：唯一给 ownerName 赋值的构造点（final 单次赋值纪律）。 */
+    /** 2026-11-22 V21 十七参形态：firstSeenAt 缺席 = null（2026-11-22 波14 W-J4 起不再是全参）。 */
     InfrastructureResourceGroupVO(
             String resourceKey,
             String resourceName,
@@ -95,6 +102,31 @@ public class InfrastructureResourceGroupVO {
             List<String> parentPaths,
             String catalogStatus,
             Instant lastSeenAt,
+            String ownerName) {
+        this(resourceKey, resourceName, logicalResourceName, productType,
+                resourceType, environments, instanceCount, physicalResourceCount,
+                structureVariantCount, structureStatus, shardPatterns,
+                databaseCount, parentPaths, catalogStatus, lastSeenAt, null, ownerName);
+    }
+
+    /** 2026-11-22 波14 W-J4 全参形态：唯一赋值点（final 单次赋值纪律）。 */
+    public InfrastructureResourceGroupVO(
+            String resourceKey,
+            String resourceName,
+            String logicalResourceName,
+            InfrastructureProductType productType,
+            InfrastructureResourceType resourceType,
+            List<String> environments,
+            int instanceCount,
+            int physicalResourceCount,
+            int structureVariantCount,
+            InfrastructureStructureStatus structureStatus,
+            List<InfrastructureShardPattern> shardPatterns,
+            int databaseCount,
+            List<String> parentPaths,
+            String catalogStatus,
+            Instant lastSeenAt,
+            Instant firstSeenAt,
             String ownerName) {
         this.resourceKey = resourceKey;
         this.resourceName = resourceName;
@@ -114,6 +146,7 @@ public class InfrastructureResourceGroupVO {
                 parentPaths == null ? Collections.emptyList() : parentPaths));
         this.catalogStatus = catalogStatus;
         this.lastSeenAt = lastSeenAt;
+        this.firstSeenAt = firstSeenAt;
         this.ownerName = ownerName;
     }
 
@@ -127,7 +160,8 @@ public class InfrastructureResourceGroupVO {
                 resourceKey, resourceName, logicalResourceName, productType,
                 resourceType, environments, instanceCount, physicalResourceCount,
                 structureVariantCount, structureStatus, shardPatterns,
-                databaseCount, parentPaths, catalogStatus, lastSeenAt, ownerName);
+                databaseCount, parentPaths, catalogStatus, lastSeenAt,
+                firstSeenAt, ownerName);
     }
 
     @Override

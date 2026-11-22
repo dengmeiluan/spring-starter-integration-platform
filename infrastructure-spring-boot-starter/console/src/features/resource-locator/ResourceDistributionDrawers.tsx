@@ -53,7 +53,7 @@ const navigateInConsole = navigateConsoleRoute();
  * （useChromeCollapse 同款容错口径）。切换钮形态对照 SourcesPage 读数带收起钮
  * （Button type="text" size="small" + aria-expanded + title）。
  */
-function useListExpandedPreference(storageKey: string) {
+export function useListExpandedPreference(storageKey: string) {
   const [expanded, setExpanded] = React.useState<boolean>(() => {
     try {
       return window.localStorage.getItem(storageKey) === '1';

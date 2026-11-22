@@ -4,6 +4,8 @@ import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshot;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSnapshotRecord;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSourceState;
 import io.github.dengmeiluan.infra.entity.InfrastructureRelatedConnectionProjection;
+import io.github.dengmeiluan.infra.entity.InfrastructureConnectionResourceLocationProjection;
+import io.github.dengmeiluan.infra.entity.InfrastructureConnectionConfigCoordinateProjection;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDateTime;
@@ -55,6 +57,28 @@ public interface InfrastructureConnectionSnapshotMapper {
      */
     List<InfrastructureRelatedConnectionProjection> selectPublishedConnectionsBySourceKeys(
             @Param("sourceKeys") List<String> sourceKeys);
+
+    /**
+     * 2026-11-22 波14 P0-1 连接→资源反查：PUBLISHED 快照内该连接（可能多行，
+     * 不假设单行）的 connection_source_key 集合 join 目录活跃位置行——
+     * {@code selectPublishedConnectionsBySourceKeys} 的对称逆向（同源坐标 join，
+     * source_key=dataId 域键）。displayName 从逻辑组表 COALESCE（无组行=null）；
+     * 同 resourceKey 多环境多行，聚合归服务层。读侧 join 目录/逻辑组两张表
+     * 不改其域逻辑（读 SQL 放连接域 mapper，判例同 catalog 侧反查连接表）。
+     */
+    List<InfrastructureConnectionResourceLocationProjection>
+            selectResourceLocationsByConnectionId(
+                    @Param("catalogOrigin") String catalogOrigin,
+                    @Param("connectionId") String connectionId);
+
+    /**
+     * 2026-11-22 波14 P0-2 连接→配置坐标反查：PUBLISHED 快照内该连接全部记录行
+     * 的来源配置坐标强类型列（namespace/group/dataId）——「这条连接的定义文件」。
+     * 坐标可能部分为 null（连接无配置坐标来源），由服务层过滤空 dataId 行。
+     */
+    List<InfrastructureConnectionConfigCoordinateProjection>
+            selectConfigCoordinatesByConnectionId(
+                    @Param("connectionId") String connectionId);
 
     int updatePublishedRecordVerification(
             @Param("record") InfrastructureConnectionSnapshotRecord record);

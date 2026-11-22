@@ -90,6 +90,58 @@ class McpRpcErrorChannelTest {
         assertTrue(message.contains("requestId"), "固定文案带 requestId 对账通道");
     }
 
+    /**
+     * 2026-11-22 波14 W-J1：DataAccessException 的稳定码分支（对照 REST 面
+     * InfrastructureExceptionHandler#handleDataAccess 的 DATA_STORE_UNAVAILABLE）。
+     * code 维持 -32603（JSON-RPC 无 503 家族），message 带固定码；异常原文
+     * （JDBC 报文含连接坐标/绑定参数）不得上 wire——判例同 R182 收口。
+     */
+    @Test
+    void dataAccessExceptionCarriesStableDataStoreUnavailableCode() {
+        Map<?, ?> response = (Map<?, ?>) handlerWithFailure(
+                new org.springframework.dao.DataAccessResourceFailureException(
+                        "jdbc:postgresql://secret-host:5432/app?user=root&password=Hunter2"))
+                .handle("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":"
+                                + "{\"name\":\"infra_platform_links\",\"arguments\":{\"action\":\"list\"}}}",
+                        AUTH);
+        Map<String, Object> error = errorOf(response);
+        assertEquals(-32603, error.get("code"), "JSON-RPC 没有 503 家族，码维持 -32603");
+        String message = String.valueOf(error.get("message"));
+        assertTrue(message.contains("DATA_STORE_UNAVAILABLE"),
+                "message 必须带 DATA_STORE_UNAVAILABLE 固定码（与笼统 INTERNAL_ERROR 可区分），实际="
+                        + message);
+        assertFalse(message.contains("secret-host"), "JDBC 连接坐标不得上 wire（实际=" + message + "）");
+        assertFalse(message.contains("Hunter2"), "绑定参数不得上 wire（实际=" + message + "）");
+    }
+
+    /** auth 链同样落稳定码分支：存储不可用不是认证失败，不得吞成 401 语义。 */
+    @Test
+    void dataAccessExceptionOnAuthChainIsNotSwallowedAsUnauthorized() {
+        McpProperties properties = new McpProperties();
+        properties.setKeys(Collections.<McpProperties.Key>emptyList());
+        McpAccessService access = new McpAccessService(properties, new NoOpInfrastructureAuditLogger()) {
+            @Override
+            public McpPrincipal authenticate(String authorizationHeader) {
+                throw new org.springframework.dao.DataAccessResourceFailureException(
+                        "Connection refused: key-store-db:5432");
+            }
+        };
+        McpJsonRpcHandler handler = new McpJsonRpcHandler(new McpToolRegistry(), access,
+                new McpToolDispatcher() {
+                    @Override
+                    public Object invoke(McpPrincipal principal, String tool, String action,
+                                         Map<String, Object> arguments) {
+                        return new java.util.HashMap<String, Object>();
+                    }
+                }, mapper);
+        Map<?, ?> response = (Map<?, ?>) handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/list\"}", AUTH);
+        Map<String, Object> error = errorOf(response);
+        assertEquals(-32603, error.get("code"),
+                "key 存储不可用 ≠ key 无效：码是 -32603（两码两事实），不得落 401/-32001");
+        assertTrue(String.valueOf(error.get("message")).contains("DATA_STORE_UNAVAILABLE"));
+    }
+
     // ───────────────────────── ② PARSE_ERROR 不回显原文 ─────────────────────────
 
     @Test

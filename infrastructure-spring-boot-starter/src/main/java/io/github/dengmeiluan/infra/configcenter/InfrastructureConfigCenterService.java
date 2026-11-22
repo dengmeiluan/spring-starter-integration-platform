@@ -1,12 +1,14 @@
 package io.github.dengmeiluan.infra.configcenter;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
+import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigRollbackRequest;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
@@ -14,6 +16,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -111,6 +114,128 @@ public interface InfrastructureConfigCenterService {
      */
     InfrastructureConfigHistoryContentVO getHistoryContent(
             String namespaceId, String group, String dataId, long nid);
+
+    /**
+     * 任意两个历史版本互 diff（2026-11-22 回滚安全链最后一块）：回滚前先看清
+     * 「滚回去会改什么」——from/to 两版都是 {@link #listHistory} 记录里的 nid；
+     * 任一侧可传哨兵 {@value #NID_CURRENT} 表示<b>当前版</b>（回滚安全链的主形态：
+     * diff(current, 目标 nid) = 这次回滚会改掉的全部内容）。
+     *
+     * <p><b>脱敏取舍（定案）</b>：两侧取数走 {@link #getHistoryContent}（历史版）与
+     * {@link #getConfig}（current 侧）的**同一条读链**——可见命名空间 / 组白名单 /
+     * 生产脱敏 / 超长截断全部同链复用、零旁路；比对发生在「两侧同链脱敏后的内容」上。
+     * 代价如实标注：两版都改过口令时 {@code ******} 对 {@code ******} 会被判 SAME，
+     * 真实差异被掩盖——{@code masked=true} 时 VO 的 {@code honestNote} 非空说明这条
+     * 边界，<b>不得伪造</b>成「没有差异」。历史不可用语义同 {@link #listHistory}
+     * （HISTORY_NOT_AVAILABLE 原样上抛）；非法 nid（非正整数且非哨兵）按参数错 400。
+     *
+     * <p><b>为什么是 default 方法</b>：取数原语就是本接口自身的
+     * {@code getHistoryContent / getConfig}，diff 引擎复用 {@link ConfigDiffEngine}
+     * （既有 diffConfig 的行级算法，同类同包）——编排没有第二个实现点，default 直接
+     * 落在接口上（判例同 {@link #searchContent}），Default 实现与测试替身自动获得
+     * 同一份行为。
+     *
+     * @param fromNid 数字串（{@link #listHistory} 的 nid）或 {@value #NID_CURRENT}
+     * @param toNid   同上；from 侧 = diff 的 left，to 侧 = right
+     */
+    default InfrastructureConfigHistoryDiffVO diffHistory(
+            String namespaceId, String group, String dataId, String fromNid, String toNid) {
+        String from = normalizeHistoryNid("fromNid", fromNid);
+        String to = normalizeHistoryNid("toNid", toNid);
+        String resolvedGroup = group == null || group.trim().isEmpty() ? null : group;
+        Side left = "current".equals(from)
+                ? Side.of(getConfig(namespaceId, resolvedGroup, dataId))
+                : Side.of(getHistoryContent(namespaceId, resolvedGroup, dataId, Long.parseLong(from)));
+        Side right = "current".equals(to)
+                ? Side.of(getConfig(namespaceId, resolvedGroup, dataId))
+                : Side.of(getHistoryContent(namespaceId, resolvedGroup, dataId, Long.parseLong(to)));
+
+        List<ConfigDiffEngine.DiffLine> raw = ConfigDiffEngine.diff(left.content, right.content);
+        ConfigDiffEngine.Summary summary = ConfigDiffEngine.summarize(raw);
+        List<InfrastructureConfigDiffVO.DiffLineVO> lines =
+                new ArrayList<InfrastructureConfigDiffVO.DiffLineVO>();
+        for (ConfigDiffEngine.DiffLine line : raw) {
+            lines.add(InfrastructureConfigDiffVO.DiffLineVO.builder()
+                    .kind(line.kind.name())
+                    .leftNumber(line.leftNumber)
+                    .rightNumber(line.rightNumber)
+                    .left(line.left)
+                    .right(line.right)
+                    .build());
+        }
+        boolean masked = left.masked || right.masked;
+        return InfrastructureConfigHistoryDiffVO.builder()
+                .namespaceId(left.namespaceId != null ? left.namespaceId : right.namespaceId)
+                .group(left.group != null ? left.group : right.group)
+                .dataId(dataId)
+                .fromNid(from)
+                .toNid(to)
+                .fromMd5(DefaultInfrastructureConfigCenterService.md5Hex(left.content))
+                .toMd5(DefaultInfrastructureConfigCenterService.md5Hex(right.content))
+                .fromSizeBytes(left.content.length())
+                .toSizeBytes(right.content.length())
+                .addedLines(summary.added)
+                .removedLines(summary.removed)
+                .changedLines(summary.changed)
+                .identical(summary.identical())
+                .truncated(left.truncated || right.truncated)
+                .masked(masked)
+                .honestNote(masked
+                        ? "生产命名空间已脱敏：密钥行两侧都可能是 ******，真实差异可能被掩盖"
+                                + "（如两版口令不同但都显示打码）；identical 与 md5 仅对打码后内容成立"
+                        : null)
+                .lines(lines)
+                .build();
+    }
+
+    /** {@code current} 哨兵（2026-11-22）：形态对齐写侧 {@code BASE_MD5_CREATE}——字面量、trim 后精确相等。 */
+    String NID_CURRENT = "current";
+
+    /** diffHistory 的一侧取数结果（current 侧与历史侧两个 VO 的公共投影）。 */
+    final class Side {
+        final String namespaceId;
+        final String group;
+        final String content;
+        final boolean truncated;
+        final boolean masked;
+
+        private Side(String namespaceId, String group, String content,
+                     boolean truncated, boolean masked) {
+            this.namespaceId = namespaceId;
+            this.group = group;
+            this.content = content;
+            this.truncated = truncated;
+            this.masked = masked;
+        }
+
+        static Side of(InfrastructureConfigContentVO vo) {
+            return new Side(vo.getNamespaceId(), vo.getGroup(), vo.getContent(),
+                    vo.isTruncated(), vo.isMasked());
+        }
+
+        static Side of(InfrastructureConfigHistoryContentVO vo) {
+            return new Side(vo.getNamespaceId(), vo.getGroup(), vo.getContent(),
+                    vo.isTruncated(), vo.isMasked());
+        }
+    }
+
+    /** nid 参数归一：trim；"current" 哨兵原样返回；否则必须是正整数（BizException=400）。 */
+    static String normalizeHistoryNid(String name, String nid) {
+        String trimmed = nid == null ? "" : nid.trim();
+        if ("current".equals(trimmed)) {
+            return trimmed;
+        }
+        long parsed;
+        try {
+            parsed = Long.parseLong(trimmed);
+        } catch (NumberFormatException ex) {
+            throw new BizException(name + " 非法：必须是正整数历史版本 id（来自 list-history 的 records[].nid）或 current（当前版）");
+        }
+        if (parsed <= 0) {
+            throw new BizException(name + " 非法：必须是正整数历史版本 id 或 current");
+        }
+        return trimmed;
+    }
 
     /**
      * 配置内容全文搜索（2026-11-20 REST 化下沉；语义自 MCP 实现逐字保留）：

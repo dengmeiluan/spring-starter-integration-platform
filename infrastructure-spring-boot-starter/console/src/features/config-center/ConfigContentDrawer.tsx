@@ -2,7 +2,7 @@ import { classifyConfigLine, configValueKind, jsonLineTokens } from './configLin
 import React, { useState } from 'react';
 import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
-import { getConfigHistoryContent, type ConfigContent, type ConfigHistoryEntry } from '../../api/configCenter';
+import { getConfigHistoryContent, fetchConfigHistoryDiff, type ConfigContent, type ConfigHistoryDiff, type ConfigHistoryEntry } from '../../api/configCenter';
 // 2026-11-19 R23b：复制反馈迁 notify 单源——antd message 在无 App 上下文时静默不显示（既知坑）；
 // 抽屉内的 failed/masked/truncated Alert 是常驻失败/告知态，由 Alert 承载、不走 toast，保持不动。
 import { notify } from '../../components/NoticeHost';
@@ -12,7 +12,8 @@ import SemanticTag from '../../components/SemanticTag';
 import { InlineSearch } from '../../components/InlineSearch';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 // 2026-11-20 W19：配置历史（抽屉内嵌面板 + 原文区切换历史版）与超大配置窗口化渲染。
-import ConfigHistoryPanel from './ConfigHistoryPanel';
+// 2026-11-22 波14 W-F10 S3 P0：ConfigHistoryDiffPair 是双选对比的上抛契约类型。
+import ConfigHistoryPanel, { type ConfigHistoryDiffPair } from './ConfigHistoryPanel';
 // 2026-11-21 写侧闭环：发布记录（starter 内置审计表的面板消费端，与历史/监听者
 // 同一内嵌范式——常驻钮 + 能力透明降级 + 防串台重置）。
 import ConfigPublishAuditPanel from './ConfigPublishAuditPanel';
@@ -189,6 +190,18 @@ export default function ConfigContentDrawer({
   const [historyContent, setHistoryContent] = useState<ConfigContent | null>(null);
   const [historyContentLoading, setHistoryContentLoading] = useState(false);
   const [historyContentFailed, setHistoryContentFailed] = useState(false);
+  /*
+   * 2026-11-22 波14 W-F10 S3 P0：历史双选 diff 的接收侧。面板凑齐 A/B 对（onDiffPair）
+   * 后这里调 /diff-history（current 哨兵合法），结果渲染进历史列表下方的既有 diff
+   * 行形态（config-center-diff-*，与跨环境对比/编辑预览同构）。historyDiffRetry 是
+   * 失败重试的触发 nonce（同 pair 重发）。selection 态在面板里——面板常驻挂载
+   * （diff 渲染在其下方而非替换），换勾选即时换结果，不用来回翻。
+   */
+  const [historyDiffPair, setHistoryDiffPair] = useState<ConfigHistoryDiffPair | null>(null);
+  const [historyDiff, setHistoryDiff] = useState<ConfigHistoryDiff | null>(null);
+  const [historyDiffLoading, setHistoryDiffLoading] = useState(false);
+  const [historyDiffFailed, setHistoryDiffFailed] = useState(false);
+  const [historyDiffRetry, setHistoryDiffRetry] = useState(0);
   /*
    * 2026-11-21 W-CFG：校验开关（配置原文体检）。与 wrapLines 不同，这是抽屉自己的
    * 偏好（换行开关归页面管），直接读写 localStorage（infra.config.contentValidate.v1，
@@ -533,6 +546,55 @@ export default function ConfigContentDrawer({
     void loadHistoryContent(activeHistory);
   }, [activeHistory, loadHistoryContent]);
   /*
+   * 双选 diff 的取数（2026-11-22 波14 W-F10）：pair 由面板上抛（useCallback 稳定 +
+   * nid 对去重——「显示更多」追加 entries 时标签重算会重抛同 pair，不重复发请求）。
+   * 坐标取当前配置 content（面板 coords 与之同值）；cancelled 旗防换 pair/换配置时
+   * 在途回包落盘到新一轮。
+   */
+  const handleHistoryDiffPair = React.useCallback((pair: ConfigHistoryDiffPair | null) => {
+    setHistoryDiffPair((prev) => {
+      if (prev && pair && prev.fromNid === pair.fromNid && prev.toNid === pair.toNid) {
+        return prev;
+      }
+      if (!prev && !pair) {
+        return prev;
+      }
+      return pair;
+    });
+  }, []);
+  React.useEffect(() => {
+    if (!content || !historyDiffPair) {
+      setHistoryDiff(null);
+      setHistoryDiffFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setHistoryDiffLoading(true);
+    setHistoryDiffFailed(false);
+    fetchConfigHistoryDiff({
+      namespaceId: content.namespaceId,
+      group: content.group,
+      dataId: content.dataId,
+      fromNid: historyDiffPair.fromNid,
+      toNid: historyDiffPair.toNid,
+    }).then((result) => {
+      if (!cancelled) {
+        setHistoryDiff(result);
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        setHistoryDiffFailed(true);
+      }
+    }).finally(() => {
+      if (!cancelled) {
+        setHistoryDiffLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [content, historyDiffPair, historyDiffRetry]);
+  /*
    * 回滚到此版（2026-11-22 一键回滚改接线）：直通页面层 POST /rollback 单端点——
    * 不再拉 history-content（历史原文在服务端内部直达数据面，浏览器经手一次 512K
    * 原文往返纯属浪费，还引入「脱敏原文经草稿写回」的风险面）。loading 态
@@ -581,6 +643,17 @@ export default function ConfigContentDrawer({
     setTreeHitIndex(0);
     setTreeFallbackNotice(false);
   }, [open, content?.namespaceId, content?.group, content?.dataId, activeHistory?.nid]);
+  /*
+   * 2026-11-22 波14 W-F10：双选 diff 态的防串台重置（判据同上批：关抽屉/换配置不重置，
+   * 上一条配置的对比结果会串台到下一条）。**独立 effect 不并进首个重置 effect**——
+   * 监听者契约⑥对那个 effect 体有 400 字符窗口断言（文件头注释判例），混入会把依赖行
+   * 挤出窗口假红；两 effect 状态不相交，拆开零行为差。
+   */
+  React.useEffect(() => {
+    setHistoryDiffPair(null);
+    setHistoryDiff(null);
+    setHistoryDiffFailed(false);
+  }, [open, content?.namespaceId, content?.group, content?.dataId]);
   /*
    * 2026-11-22 行右键「查引用资源」的直达动线：activatePanel='referencing-resources'
    * 时本次打开直接切到引用资源面板。声明在重置 effect 之后——同一轮渲染两个 effect
@@ -1022,18 +1095,96 @@ export default function ConfigContentDrawer({
             displayed 三段坐标与当前配置一致）。
           */}
           {historyListOpen ? (
-            <ConfigHistoryPanel
-              namespaceId={displayed.namespaceId}
-              group={displayed.group}
-              dataId={displayed.dataId}
-              activeNid={activeHistory?.nid ?? null}
-              onPick={(entry) => {
-                setActiveHistory(entry);
-                setHistoryListOpen(false);
-              }}
-              onRollback={onRollbackDraft ? (entry) => void rollbackToHistory(entry) : undefined}
-              canRollback={canRollback === true && rollbackLoadingNid === null}
-            />
+            <>
+              <ConfigHistoryPanel
+                namespaceId={displayed.namespaceId}
+                group={displayed.group}
+                dataId={displayed.dataId}
+                activeNid={activeHistory?.nid ?? null}
+                onPick={(entry) => {
+                  setActiveHistory(entry);
+                  setHistoryListOpen(false);
+                }}
+                onRollback={onRollbackDraft ? (entry) => void rollbackToHistory(entry) : undefined}
+                canRollback={canRollback === true && rollbackLoadingNid === null}
+                onDiffPair={handleHistoryDiffPair}
+              />
+              {/*
+                双选 diff 渲染位（2026-11-22 波14 W-F10 S3 P0）：渲染在历史列表下方而非
+                替换——面板常驻挂载，勾选态/翻页不丢，换一对即时换结果。行渲染复用
+                config-center-diff-* 既有形态（跨环境对比/编辑预览同构，零新 CSS）；
+                masked=true 时 honestNote 黄条**必须**展示（契约：密钥行两侧都可能是
+                ******，真实差异可能被掩盖——不伪造「没有差异」）。
+              */}
+              {historyDiffPair ? (
+                <div style={{ marginTop: 12 }} data-testid="cc-history-diff">
+                  {historyDiffLoading ? <Skeleton active title={false} paragraph={{ rows: 6 }} /> : null}
+                  {!historyDiffLoading && historyDiffFailed ? (
+                    <Alert
+                      type="error"
+                      showIcon
+                      message="版本对比未加载"
+                      description="请求失败或数据面超时——这不代表两版没有差异，请重试。"
+                      action={<Button size="small" onClick={() => setHistoryDiffRetry((nonce) => nonce + 1)}>重试</Button>}
+                    />
+                  ) : null}
+                  {!historyDiffLoading && !historyDiffFailed && historyDiff ? (
+                    <>
+                      {historyDiff.masked ? (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          style={{ marginBottom: 8 }}
+                          message="对比内容含脱敏，密钥行差异可能被掩盖"
+                          description={historyDiff.honestNote ?? '两侧取数走同一条脱敏读链：密钥类值两侧都可能是 ******，被判定一致不代表原文一致；identical/md5 仅对打码后内容成立。'}
+                        />
+                      ) : null}
+                      {historyDiff.truncated ? (
+                        <Alert
+                          type="warning"
+                          showIcon
+                          style={{ marginBottom: 8 }}
+                          message="任一侧原文被截断，下面的对比只覆盖已取到的部分"
+                        />
+                      ) : null}
+                      {historyDiff.identical ? (
+                        <Alert
+                          type="success"
+                          showIcon
+                          message="两版内容一致"
+                          description={`已逐行比对（A ${historyDiffPair.fromLabel} ↔ B ${historyDiffPair.toLabel}${historyDiff.masked ? '；比对口径为脱敏后内容' : ''}）。`}
+                        />
+                      ) : (
+                        <div className="config-center-diff">
+                          <div className="config-center-diff-head">
+                            <span title={`A 侧 nid ${historyDiffPair.fromNid} · md5 ${historyDiff.fromMd5 ?? '未知'}`}>
+                              A · {historyDiffPair.fromLabel}
+                            </span>
+                            <span>{`+${historyDiff.addedLines} / −${historyDiff.removedLines} / ~${historyDiff.changedLines}`}</span>
+                            <span title={`B 侧 nid ${historyDiffPair.toNid} · md5 ${historyDiff.toMd5 ?? '未知'}`}>
+                              B · {historyDiffPair.toLabel}
+                            </span>
+                          </div>
+                          <div className="config-center-diff-body">
+                            {historyDiff.lines.map((line, index) => (
+                              <div
+                                key={`${line.leftNumber}-${line.rightNumber}-${index}`}
+                                className={`config-center-diff-row is-${line.kind.toLowerCase()}`}
+                              >
+                                <span className="config-center-diff-num">{line.leftNumber || ''}</span>
+                                <span className="config-center-diff-cell">{line.left ?? ''}</span>
+                                <span className="config-center-diff-num">{line.rightNumber || ''}</span>
+                                <span className="config-center-diff-cell">{line.right ?? ''}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : listenersOpen ? (
             <ConfigListenersPanel
               namespaceId={displayed.namespaceId}

@@ -7,6 +7,7 @@ import io.github.dengmeiluan.infra.mcp.McpController;
 import io.github.dengmeiluan.infra.mcp.McpJsonRpcHandler;
 import io.github.dengmeiluan.infra.mcp.McpPrincipal;
 import io.github.dengmeiluan.infra.mcp.McpProperties;
+import io.github.dengmeiluan.infra.mcp.McpResourceRegistry;
 import io.github.dengmeiluan.infra.mcp.McpToolDispatcher;
 import io.github.dengmeiluan.infra.mcp.McpToolRegistry;
 import io.github.dengmeiluan.infra.spi.NoOpInfrastructureAuditLogger;
@@ -261,6 +262,76 @@ class McpKeyAuthenticationTest {
                 "执行层再校验一次（fail-closed 双保险）");
         assertTrue(body(denied).path("error").path("message").asText().contains("allowedTools"),
                 "报文要说明白名单这件事");
+    }
+
+    // ───────────── 2026-11-22 波14 W-J1b：资源协议面同受 allowedTools 收窄 ─────────────
+
+    /**
+     * resources/list 与 resources/templates/list 按 allowedTools 收窄：资源与工具是
+     * 同一份数据的两个协议面（resources/read 的工具门判例），列表层回全量会让客户端
+     * 看到读不动的资源然后逐个撞 -32003。两把 key 钉两个方向：
+     * <ul>
+     *   <li>只给 infra_session：没有任何资源 URI 映射到它 → 两个列表都为空数组
+     *       （协议合法形态，不是错误）；</li>
+     *   <li>只给 infra_connections：列表只剩 infra://connections、模板只剩单连接模板
+     *       （resources/platform-links/configs 模板全部不可见）。</li>
+     * </ul>
+     */
+    @Test
+    void allowedToolsWhitelistAlsoNarrowsResourcesListAndTemplatesList() throws Exception {
+        McpKeySpec sessionOnly = new McpKeySpec();
+        sessionOnly.setName("session-only-res");
+        sessionOnly.setPermissions(Arrays.asList("infra:connection:view"));
+        sessionOnly.setAllowedTools(Arrays.asList("infra_session"));
+        String emptyBearer = "Bearer "
+                + keyService.issue(KeyFixtures.operator(), sessionOnly).getSecret();
+
+        MvcResult emptyResources = mvc().perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", emptyBearer)
+                        .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/list\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertEquals(0, body(emptyResources).path("result").path("resources").size(),
+                "零条目返回空列表（协议合法），不是回全量");
+
+        MvcResult emptyTemplates = mvc().perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", emptyBearer)
+                        .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/templates/list\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertEquals(0, body(emptyTemplates).path("result").path("resourceTemplates").size(),
+                "零条目模板同理：空数组而非错误");
+
+        McpKeySpec connOnly = new McpKeySpec();
+        connOnly.setName("conn-only-res");
+        connOnly.setPermissions(Arrays.asList("infra:connection:view"));
+        connOnly.setAllowedTools(Arrays.asList("infra_connections"));
+        String connBearer = "Bearer "
+                + keyService.issue(KeyFixtures.operator(), connOnly).getSecret();
+
+        MvcResult resources = mvc().perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", connBearer)
+                        .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/list\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode rows = body(resources).path("result").path("resources");
+        assertEquals(1, rows.size(), "只留映射到 infra_connections 的资源（infra://connections）");
+        assertEquals("infra://connections", rows.get(0).path("uri").asText());
+
+        MvcResult templates = mvc().perform(post("/mcp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", connBearer)
+                        .content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/templates/list\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode templateRows = body(templates).path("result").path("resourceTemplates");
+        assertEquals(1, templateRows.size(),
+                "只留单连接模板（resources/resourceKey 与 configs 模板对应的工具都不在白名单）");
+        assertEquals(McpResourceRegistry.CONNECTION_TEMPLATE,
+                templateRows.get(0).path("uriTemplate").asText());
     }
 
     // ───────────── 2026-11-22：action 级白名单矩阵（tool:action 条目）─────────────

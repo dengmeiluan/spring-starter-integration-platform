@@ -170,3 +170,51 @@ test('W-F2b-11：palette 最近条目两族分流——配置项直达重开内�
   const jumpSlice = page.slice(jumpAt, jumpAt + 900);
   assert.match(jumpSlice, /item\.group === row\.group && !item\.dataId/, 'jumpToGroup 记账没有保留配置项');
 });
+
+// ── ⑧ ⌘K 面板页面动作化（2026-11-22 波14 W-A6·任务5，PageQuickPalette 动作项范式） ──
+
+/*
+ * 面板此前只有分组/最近配置——页面级动作（新建/导入/导出/切检索模式/切 xns）
+ * 键盘用户只能逐个找按钮。锁四件：动作五件全挂入且 run 接既有函数（不另起状态）、
+ * 写路径两件与页头按钮同门（canWriteConfig + public/生产红线，palette 无置灰概念、
+ * 缺席即置灰）、切模式互斥接线与页头 Select 原样复刻、回车/行数把动作段计入
+ * （paletteRowCount 空态与展开阈值不因动作段漂移）。
+ */
+test('W-A6-1：palette 页面动作五件——run 挂既有函数链，不另起第二套动作状态', () => {
+  const at = page.indexOf('const paletteActions = useMemo');
+  assert.ok(at > 0, '缺 paletteActions（页面动作段）');
+  const slice = page.slice(at, at + 2600);
+  assert.match(slice, /openCreateConfig\(\);/, '新建配置动作必须走 openCreateConfig（页头按钮同一函数）');
+  assert.match(slice, /setImportOpen\(true\);/, '批量导入动作必须开同一个 importOpen 弹窗');
+  assert.match(slice, /exportListCsv\(\);/, '导出动作必须走 exportListCsv（页头按钮同一函数）');
+  assert.match(slice, /setSearchMode\('content'\);/, '切内容检索动作必须 setSearchMode');
+  assert.match(slice, /setXnsMode\(true\);/, '切 xns 动作必须 setXnsMode');
+  // 动作执行后关面板收复原（jumpToGroup 同款三连）
+  assert.match(slice, /setPaletteOpen\(false\);\s*setPaletteExpanded\(false\);\s*setPaletteQuery\(''\);/, '动作执行后未收回复原');
+});
+
+test('W-A6-2：写路径动作与页头按钮同门——canWriteConfig + public/生产红线（缺席即置灰）', () => {
+  const at = page.indexOf('const paletteActions = useMemo');
+  const slice = page.slice(at, at + 1200);
+  assert.match(
+    slice,
+    /canWriteConfig && !activeNamespaceIsPublic && !activeNamespaceIsProduction \? \[/,
+    '新建/导入两动作必须与页头按钮同判据同门（红线不容两种入口强度）',
+  );
+});
+
+test('W-A6-3：互斥接线原样复刻——切内容检索清 xns、开 xns 回 coord（页头 Select/左栏开关同语义）', () => {
+  const at = page.indexOf("id: 'cc/toggle-content-search'");
+  const slice = page.slice(at, at + 1400);
+  assert.match(slice, /setSearchMode\('content'\);\s*setXnsMode\(false\);/, '切内容检索必须同时关 xns（两个「替代主列表」面板互斥）');
+  assert.match(slice, /setXnsMode\(true\);\s*setSearchMode\('coord'\);/, '开 xns 必须同时回坐标检索（互斥的另一侧）');
+});
+
+test('W-A6-4：动作段进结果区——回车首达动作、行数计入 paletteRowCount、空态条件含动作', () => {
+  assert.match(page, /if \(paletteActionMatches\[0\]\) \{\s*paletteActionMatches\[0\]\.run\(\);/, '回车必须先执行动作段第一个（渲染序最前）');
+  assert.match(page, /\(paletteQuery\.trim\(\) \? 0 : paletteRecent\.length\) \+ paletteActionMatches\.length \+ paletteMatchRows\.length/, 'paletteRowCount 必须计入动作段（展开阈值判据不漂移）');
+  assert.match(page, /paletteMatches\.length === 0 && paletteRecent\.length === 0 && paletteActionMatches\.length === 0/, '空态条件必须含动作段（动作在场不得显「没有匹配」）');
+  assert.match(page, /data-testid="cc-palette-action"/, '动作行缺测试锚');
+  // 动作匹配与分组行同一打分函数（面板手感一套，不另造评分）
+  assert.match(page, /paletteScore\(\[action\.label, action\.hint\], needle\)/, '动作匹配必须复用 paletteScore');
+});

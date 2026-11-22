@@ -1,6 +1,9 @@
 import React from 'react';
 import { Tooltip } from 'antd';
 import { scanStatusPresentation, type ScanStatusTone } from './scanTimelineView';
+// 2026-11-22 波14 W-F11 任务3：退避重试时刻的人话文案单一真相在 resourceLocatorView
+// （ResourceLocatorPage 扫描 tab 与本徽标同一函数，两套词迟早漂——同文件域内复用）。
+import { scanNextAttemptText } from './resourceLocatorView';
 
 /**
  * 扫描状态徽标（点 + 词面 + 失败细节悬停）——SourcesPage「扫描态势」区专用。
@@ -17,7 +20,12 @@ export function scanBadgeDotClass(tone: ScanStatusTone): string {
 }
 
 /** 失败细节的悬停正文：后端给多少说多少（无细节就不渲染 Tooltip——不编造）。 */
-function failureTooltipTitle(errorCode: string | null, errorSummary: string | null, consecutiveFailures: number | null): React.ReactNode {
+function failureTooltipTitle(
+  errorCode: string | null,
+  errorSummary: string | null,
+  consecutiveFailures: number | null,
+  nextAttemptAt: string | null,
+): React.ReactNode {
   const lines: React.ReactNode[] = [];
   if (errorSummary) {
     lines.push(<div key="summary">{errorSummary}</div>);
@@ -32,6 +40,13 @@ function failureTooltipTitle(errorCode: string | null, errorSummary: string | nu
       </div>,
     );
   }
+  // 2026-11-22 波14 W-F11 任务3：退避到期时刻（sources 端点波9 字段）——回答
+  // 「什么时候重试」。scanNextAttemptText 对无值/过期/非法串返回 null（不渲染），
+  // 近端「退避中，预计 N 分钟后」/远端「下次预计 HH:mm」与资源详情扫描 tab 同词。
+  const retryText = scanNextAttemptText(nextAttemptAt);
+  if (retryText) {
+    lines.push(<div key="retry">{retryText}</div>);
+  }
   return lines.length ? <>{lines}</> : null;
 }
 
@@ -42,6 +57,8 @@ export interface ScanStatusBadgeProps {
   errorCode?: string | null;
   errorSummary?: string | null;
   consecutiveFailures?: number | null;
+  /** 退避到期时间（sources 端点波9 字段；null=不在退避期，不出重试行）。 */
+  nextAttemptAt?: string | null;
   /** 纯点形态（读数带内不放词面）时置 false。 */
   withLabel?: boolean;
 }
@@ -51,11 +68,12 @@ export default function ScanStatusBadge({
   errorCode = null,
   errorSummary = null,
   consecutiveFailures = null,
+  nextAttemptAt = null,
   withLabel = true,
 }: ScanStatusBadgeProps) {
   const presentation = scanStatusPresentation(status);
   const detail = (status === 'FAILED' || status === 'PARTIAL')
-    ? failureTooltipTitle(errorCode, errorSummary, consecutiveFailures)
+    ? failureTooltipTitle(errorCode, errorSummary, consecutiveFailures, nextAttemptAt)
     : null;
   const body = (
     <>

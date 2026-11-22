@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Drawer, Input, Modal, Select, Skeleton, Space, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import {
+  fetchConfigReferencingResources,
   getConfigContent,
   isProductionPublishForbidden,
   isPublicWriteForbidden,
@@ -122,6 +123,18 @@ const EDIT_DIFF_EXPANDED_PREF_KEY = 'infra.config.editDiffExpanded.v1';
 const EDIT_DIFF_MAX_COLLAPSED = 320;
 const EDIT_DIFF_MAX_EXPANDED = 960;
 
+/*
+ * 2026-11-22 固定 maxHeight 补「展开」出口（姊妹漏修）：校验门问题列表 maxHeight 180
+ * （≈5 行）此前只能内滚——长配置一次校验出几十条问题（重复键/tab 缩进连环报）时逐条
+ * 跳行号要一直拖滚动条。收起 180（既有密度不变）/ 展开 70vh（照 ConfigContentDrawer
+ * ISSUES_MAX_EXPANDED 同裁决：抽屉自身不是滚动容器，70vh 上限防把发布按钮挤出视口）。
+ * **偏好持久化**（'1'/'0' 载荷，键已登记 prefsKeys，与 EDIT_DIFF_EXPANDED 同款抽屉
+ * 偏好语言）：抽屉是反复进出的工作台，展开偏好跨会话成立。
+ */
+const EDIT_ISSUES_EXPANDED_PREF_KEY = 'infra.config.editIssuesExpanded.v1';
+const EDIT_ISSUES_MAX_COLLAPSED = 180;
+const EDIT_ISSUES_MAX_EXPANDED = '70vh';
+
 export default function ConfigEditDrawer({
   open,
   onClose,
@@ -192,6 +205,14 @@ export default function ConfigEditDrawer({
       return !current;
     });
   }, []);
+  /** 校验门问题列表展开态（2026-11-22，见 EDIT_ISSUES_EXPANDED_PREF_KEY 注释；惰性读一次）。 */
+  const [editIssuesExpanded, setEditIssuesExpanded] = useState(() => localStorage.getItem(EDIT_ISSUES_EXPANDED_PREF_KEY) === '1');
+  const toggleEditIssuesExpanded = useCallback(() => {
+    setEditIssuesExpanded((current) => {
+      localStorage.setItem(EDIT_ISSUES_EXPANDED_PREF_KEY, !current ? '1' : '0');
+      return !current;
+    });
+  }, []);
   /*
    * 2026-11-22 diff 左右列宽拖拽：本抽屉的对比预览与 ConfigDiffDrawer 是同构视图
    * （同一 config-center-diff-row 四段），手柄/键盘/双击行为与那边逐字同款；
@@ -243,6 +264,21 @@ export default function ConfigEditDrawer({
   };
   /** 防串台 epoch（ConfigDiffDrawer ignoreEpochRef 同范式）：换目标/重取时作废在途回包。 */
   const fetchEpochRef = useRef(0);
+  /*
+   * 2026-11-22 波14 W-F10（S6 P0-3）：发布前置「引用资源健康摘要」的取数侧。
+   * 发布确认弹层打开时按**编辑坐标**（target 三段，非草稿态）调 referencing-resources
+   * （既有端点，ConfigReferencingResourcesPanel 已消费）——摘要行只提示不阻断：
+   * publishDisabled 判据不含它，发布红线仍由服务端守卫链裁决（前端摘要缺席/滞后
+   * 都不能变成放行或拦截）。无引用/无权/查询失败一律一行「无引用资源数据」——
+   * 三者在「发布前提示」这个语境下同后果（没有可提示的事实），不冒充健康也不冒充
+   * 无引用。refEpoch 防弹层开合竞态；nonce 供失败重试。
+   */
+  const refHealthEpochRef = useRef(0);
+  const [refHealth, setRefHealth] = useState<{
+    state: 'loading' | 'none' | 'ok';
+    total: number;
+    unhealthy: number;
+  } | null>(null);
 
   const createMode = target?.mode === 'create';
 
@@ -331,6 +367,43 @@ export default function ConfigEditDrawer({
     namespaceIsPublic: target.namespaceIsPublic === true,
     namespaceIsProduction: target.namespaceIsProduction === true,
   }) : null), [target]);
+
+  /*
+   * 引用资源健康摘要取数（2026-11-22 波14 W-F10 S3/P0-3）：确认弹层打开才拉
+   * （不预取——摘要是发布时刻的提示，不是编辑态的面板）。新建模式没有编辑坐标
+   * （dataId 表单未定）不拉。accessible=false / errorCode / 空列表 / 查询失败统一
+   * 降级为 none（一行「无引用资源数据」）。unhealthy 只数 BLOCKED/DEGRADED
+   * （UNKNOWN 是「没做过连接验证」的事实，不是异常结论——与健康即沉默同口径不吓人）。
+   */
+  useEffect(() => {
+    if (!confirmOpen || !target || createMode) {
+      return;
+    }
+    const epoch = refHealthEpochRef.current + 1;
+    refHealthEpochRef.current = epoch;
+    setRefHealth({ state: 'loading', total: 0, unhealthy: 0 });
+    fetchConfigReferencingResources({
+      namespaceId: target.namespaceId,
+      group: target.group,
+      dataId: target.dataId,
+    }).then((result) => {
+      if (refHealthEpochRef.current !== epoch) {
+        return;
+      }
+      if (!result.accessible || result.errorCode || !result.resources.length) {
+        setRefHealth({ state: 'none', total: 0, unhealthy: 0 });
+        return;
+      }
+      const unhealthy = result.resources.filter((row) => row.locationHealth === 'BLOCKED'
+        || row.locationHealth === 'DEGRADED').length;
+      setRefHealth({ state: 'ok', total: result.resources.length, unhealthy });
+    }).catch(() => {
+      if (refHealthEpochRef.current !== epoch) {
+        return;
+      }
+      setRefHealth({ state: 'none', total: 0, unhealthy: 0 });
+    });
+  }, [confirmOpen, target, createMode]);
 
   /* ── 派生态（全部 memo：textarea 每键重渲只算必须算的） ── */
 
@@ -1021,9 +1094,25 @@ export default function ConfigEditDrawer({
               {' · '}
               {errorCount > 0 ? '有错误时发布被拦（warn 不拦）' : '错误清零后可发布（warn 不拦）'}
               {' · '}行号可点跳转
+              {/* 全高/收起（2026-11-22）：问题多时拉满抽屉内可视区，形态照 ConfigContentDrawer 校验面板同款尾钮 */}
+              {issues.length > 0 ? (
+                <button
+                  type="button"
+                  data-testid="cc-edit-issues-expand"
+                  aria-pressed={editIssuesExpanded}
+                  onClick={toggleEditIssuesExpanded}
+                  title={editIssuesExpanded ? '收起问题列表，回到首屏高度' : '展开问题列表至抽屉可视区高度'}
+                  style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}
+                >
+                  {editIssuesExpanded ? '收起' : '全高'}
+                </button>
+              ) : null}
             </Typography.Text>
             {issues.length > 0 ? (
-              <div style={{ marginTop: 6, maxHeight: 180, overflowY: 'auto' }}>
+              <div
+                style={{ marginTop: 6, maxHeight: editIssuesExpanded ? EDIT_ISSUES_MAX_EXPANDED : EDIT_ISSUES_MAX_COLLAPSED, overflowY: 'auto' }}
+                data-testid="cc-edit-issues-list"
+              >
                 {issues.map((issue, index) => (
                   <div key={`${issue.line}-${index}`} style={{ display: 'flex', gap: 8, alignItems: 'baseline', padding: '2px 0' }}>
                     <span style={{ fontSize: 12, color: issueSlotColor(issue.level) }}>
@@ -1110,6 +1199,24 @@ export default function ConfigEditDrawer({
           <Typography.Text>
             分组 <Typography.Text code>{effectiveGroup || 'DEFAULT_GROUP'}</Typography.Text>
             ，变更 +{diffSummary.added} −{diffSummary.removed} ~{diffSummary.changed}。
+          </Typography.Text>
+          {/*
+            引用资源健康摘要（2026-11-22 波14 W-F10 S6 P0-3）：发布前的一眼提示——
+            「这份配置被哪些资源位置用着、其中几处连接异常」。仅提示不阻断（publishDisabled
+            不含它，红线走服务端守卫链）；无引用/无权/失败一行「无引用资源数据」。
+            有异常档走 type="warning"（黄条警示语义），无异常档 secondary 次要文案。
+          */}
+          <Typography.Text
+            type={refHealth?.state === 'ok' && refHealth.unhealthy > 0 ? 'warning' : 'secondary'}
+            style={{ fontSize: 12 }}
+            data-testid="cc-publish-ref-health"
+          >
+            {refHealth?.state === 'loading' ? '引用资源健康摘要加载中…'
+              : refHealth?.state === 'ok' && refHealth.unhealthy > 0
+                ? `引用资源 ${refHealth.total} 处，其中 ${refHealth.unhealthy} 处连接异常（BLOCKED/DEGRADED）——发布前请确认这些实例能拿到新配置；此处仅提示不阻断，红线仍由服务端守卫`
+                : refHealth?.state === 'ok'
+                  ? `引用资源 ${refHealth.total} 处，连接健康无异常——此处仅提示，发布红线仍由服务端守卫`
+                  : '无引用资源数据（无引用/无资源读权限）——不影响发布判据，红线仍由服务端守卫'}
           </Typography.Text>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {createMode

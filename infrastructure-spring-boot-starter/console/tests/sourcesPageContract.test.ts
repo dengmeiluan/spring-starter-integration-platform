@@ -328,3 +328,68 @@ test('W20 每页一实心钮 + code-chip 套用：重新读取为 primary，hex/
   assert.match(page, /<em className="infra-code-chip" title=\{item\.sourceId\}>/, '来源 hex 标识未挂 infra-code-chip');
   assert.match(page, /className="sources-row-fields infra-code-chip"/, '匹配字段列未挂 infra-code-chip');
 });
+
+test('契约代码块展开出口：is-expanded 视口相对上限 + 记忆键 infra.sources.contractExpanded.v1', () => {
+  // 2026-11-22 波14 W-A4：max-height 300 写死内滚对数百行契约 yml 只能逐段拖滚动条——
+  // 展开档上限必须是 min(70vh, calc(100vh-128px)) 视口相对形式（CommandPalette 面板
+  // 同式：100vh 减项兜壳头/页缘，防 sticky 侧栏顶出视口），写死第二个像素值即回潮；
+  // 收起档 300px 基线不动（默认视觉零漂移）。
+  const codeBlock = /\.sources-contract-code \{[\s\S]*?\n\}/.exec(css);
+  assert.ok(codeBlock, '缺 .sources-contract-code 基础规则块');
+  assert.match(codeBlock[0], /max-height:\s*300px/, '收起档 300px 基线被动——默认视觉必须零漂移');
+  assert.match(
+    css,
+    /\.sources-contract-code\.is-expanded \{ max-height: min\(70vh, calc\(100vh - 128px\)\); \}/,
+    '展开档上限必须是 min(70vh, calc(100vh - 128px)) 视口相对形式——写死第二个像素值即回潮',
+  );
+  // 两处代码块（契约骨架 + 规则 yml 草稿预览）同挂 modifier：同类名必须同行为，
+  // 只挂一处会让「展开」在草稿预览上静默失效
+  assert.equal(
+    (packed.match(/`sources-contract-code\$\{contractExpanded\?'is-expanded':''\}`/g) || []).length,
+    2,
+    '契约骨架与规则 yml 预览两处 pre 必须同挂 is-expanded 出口',
+  );
+  // 记忆键读写同键 + '1'/'0' 载荷 + 默认收起（显式 '1' 是唯一展开真相，与 wrapLines 同款）
+  assert.match(packed, /localStorage\.getItem\('infra\.sources\.contractExpanded\.v1'\)==='1'/, '缺展开记忆读取（默认必须收起）');
+  assert.match(packed, /localStorage\.setItem\('infra\.sources\.contractExpanded\.v1',next\?'1':'0'\)/, '缺展开记忆写回（或载荷不是 1/0）');
+  assert.match(packed, /aria-pressed=\{contractExpanded\}/, '展开开关缺 aria-pressed（读屏不知道它是开关）');
+});
+
+// ── 2026-11-22 波14 W-F11 任务1：目录行「扫描概况」格（sources 端点扫描三字段） ──
+
+test('W-F11 扫描概况格：最近尝试相对时间 + 耗时人话 + 失败重试单源文案，三段缺席不渲染', () => {
+  // 后端契约（InfrastructureSourceDescriptorVO 波14 W-J4）：lastAttemptAt/durationMillis/
+  // resourceCount 未扫描或列缺席=null。目录行第 7 轨收三段中的前两段 + 波9 的
+  // nextAttemptAt（失败退避重试）：
+  // - 最近尝试走 RelativeTime（相对主文案 + title 绝对，全站口径），不是裸 formatDateTime
+  assert.match(page, /<RelativeTime value=\{item\.lastAttemptAt\} \/>/, '最近尝试未走 RelativeTime（相对+悬停绝对）');
+  // - 耗时走 formatDuration（ms→人话，与扫描态势区/快照回看同源）
+  assert.match(page, /formatDuration\(item\.durationMillis\)/, '耗时未走 formatDuration 人话');
+  // - 失败重试走 scanNextAttemptText 单源（近端「退避中，预计 N 分钟后」/远端「下次预计
+  //   HH:mm」）——本页再拼一份重试文案就是两套词
+  assert.match(page, /scanNextAttemptText\(item\.nextAttemptAt\)/, '重试文案未走 scanNextAttemptText 单源');
+  // 诚实降级：三段各自由字段值门控（segments.push 都在 if 里），后端 null 时整段不渲染
+  assert.match(page, /const segments: Array<\{ key: string; node: React\.ReactNode \}> = \[\];/, '缺段数组（缺席渲染无法门控）');
+  assert.match(page, /if \(item\.lastAttemptAt\) \{/, '最近尝试段不受缺席门控');
+  assert.match(page, /if \(typeof item\.durationMillis === 'number'\) \{/, '耗时段不受缺席门控');
+  assert.match(page, /if \(retryText\) \{/, '重试段不受缺席门控');
+});
+
+test('W-F11 resourceCount 不进目录行：与「命中项」列（itemCount）同源，重叠只补缺的', () => {
+  // 后端 VO 注释明示 resourceCount 与 itemCount「当前同源，但语义各自声明」——
+  // 目录已有「命中项」计数列，再渲染一个同数是噪音。锁死负向：SourceScanCell 与
+  // 目录行渲染处不得出现 item.resourceCount（详情/态势区未来要用是它们的落点）。
+  assert.doesNotMatch(page, /item\.resourceCount/, '目录行渲染了 resourceCount——与命中项列同源重叠，按「只补缺的」裁决跳过');
+});
+
+test('W-F11 样式侧：扫描概况列轨道 + 格样式存在（grid 轨道加在第 7 轨）', () => {
+  // 表头与行同模板（两处同字面量）：56px … 56px 后追 minmax(150px,1.2fr)
+  const trackCount = (css.match(/grid-template-columns: 56px minmax\(var\(--sources-dir-col-2\), 1\.1fr\) minmax\(var\(--sources-dir-col-3\), 1\.5fr\) 88px 68px 56px minmax\(150px, 1\.2fr\);/g) || []).length;
+  assert.equal(trackCount, 2, '表头与行两处 grid 模板必须同加第 7 轨（少一处即错位）');
+  assert.match(css, /\.sources-row-scan \{/, '缺扫描概况格样式');
+  assert.match(css, /\.sources-scan-retry \{ color: var\(--qh-warning\); \}/, '重试段未用琥珀告警族（与常规读数区分）');
+  // 页面消费侧三个类都要真实出现（防死样式）：格子 + 分隔点 + 重试段
+  assert.match(page, /className="sources-row-scan"/, '格子类未消费');
+  assert.match(page, /className="sources-scan-sep"/, '分隔点类未消费');
+  assert.match(page, /className="sources-scan-retry"/, '重试段类未消费');
+});

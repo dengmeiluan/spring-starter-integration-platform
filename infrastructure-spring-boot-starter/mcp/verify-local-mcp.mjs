@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * 本地端到端自检（2026-11-21 波10 R188，零依赖）：install --write 落盘 → 读回校验 →
- * stdio 桥全链（initialize + tools/list 各一帧）→ 清理临时目录——一条命令回答
+ * stdio 桥全链（initialize + tools/list 握手两帧 + tools/call infra_session 数据面一帧，
+ * 2026-11-22 波14 W-A9 补数据面）→ 清理临时目录——一条命令回答
  * 「本机的 MCP 接入链路（CLI 写盘 + 桥 + 服务端）是不是真的通」。
  *
  * 隔离纪律：HOME/USERPROFILE/APPDATA 与 cwd 全部重定向到临时目录（波6 判例：zcode 等
@@ -45,7 +46,8 @@ function parseArgv(argv) {
 
 function usage() {
   return '用法：node mcp/verify-local-mcp.mjs [--url URL] [--token TOKEN] [--keep]\n'
-    + '  端到端自检：probe → install zcode --write（临时 HOME/cwd 隔离）→ 读回校验 → stdio 桥全链 → 清理\n'
+    + '  端到端自检：probe → install zcode --write（临时 HOME/cwd 隔离）→ 读回校验 → stdio 桥全链\n'
+    + '  （握手 initialize + tools/list，数据面 tools/call infra_session）→ 清理\n'
     + '  URL/token 缺省读 INFRA_MCP_URL / INFRA_MCP_TOKEN；无 token 诚实退出非零（不落盘占位符）';
 }
 
@@ -82,8 +84,11 @@ async function probeEndpoint(url) {
 }
 
 /**
- * 经 stdio 桥发 initialize + notifications/initialized + tools/list，返回两帧响应。
- * 桥逐行回写 JSON-RPC（infra-mcp-stdio.mjs 契约），按 id 配对；整体 15s 超时。
+ * 经 stdio 桥发 initialize + notifications/initialized + tools/list + tools/call
+ * （infra_session，无参最轻——「认证即得」不依赖业务权限），返回三帧响应。
+ * 桥逐行回写 JSON-RPC（infra-mcp-stdio.mjs 契约），按 id 配对；整体 15s 超时
+ * （桥自身对服务端挂起保留 60s 超时合成 -32603 的形态，本脚本的 15s 会先到——
+ * 超时路径把已收到的帧一并带回，握手/数据面各自如实判定，不因末帧无响应丢前两帧结论）。
  */
 function bridgeRoundTrip(url, token) {
   return new Promise((resolve) => {
@@ -95,6 +100,8 @@ function bridgeRoundTrip(url, token) {
     let buffer = '';
     let stderrTail = '';
     let settled = false;
+    let initFrame;
+    let toolsFrame;
     const finish = (value) => {
       if (settled) return;
       settled = true;
@@ -102,7 +109,7 @@ function bridgeRoundTrip(url, token) {
       child.kill();
       resolve(value);
     };
-    const timer = setTimeout(() => finish({ error: `15s 超时（stderr 尾部：${stderrTail.slice(-160) || '无'}）` }), 15000);
+    const timer = setTimeout(() => finish({ init: initFrame, tools: toolsFrame, error: `15s 超时（stderr 尾部：${stderrTail.slice(-160) || '无'}）` }), 15000);
     child.stderr.on('data', (chunk) => { stderrTail += chunk.toString('utf8'); });
     child.stdout.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
@@ -123,14 +130,15 @@ function bridgeRoundTrip(url, token) {
     const send = (payload) => child.stdin.write(`${JSON.stringify(payload)}\n`);
     const ask = (payload) => new Promise((res) => { pending.set(payload.id, res); send(payload); });
     (async () => {
-      const init = await ask({
+      initFrame = await ask({
         jsonrpc: '2.0', id: 1, method: 'initialize',
         params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'verify-local-mcp', version: '1.0.0' } },
       });
       send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-      const tools = await ask({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
-      finish({ init, tools });
-    })().catch((error) => finish({ error: error.message }));
+      toolsFrame = await ask({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+      const call = await ask({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'infra_session', arguments: { action: 'session' } } });
+      finish({ init: initFrame, tools: toolsFrame, call });
+    })().catch((error) => finish({ init: initFrame, tools: toolsFrame, error: error.message }));
   });
 }
 
@@ -210,17 +218,43 @@ try {
     step('读回校验配置', 'skip', 'install 未成功，无文件可校验');
   }
 
-  // ── 4. stdio 桥全链（依赖端点在线）──
+  // ── 4. stdio 桥全链（依赖端点在线）：握手（initialize + tools/list）与数据面（tools/call）──
   if (!probed.ok) {
-    step('stdio 桥全链', 'skip', '端点不可达，桥帧必得 -32603/BRIDGE_ERROR，跳过（启动服务后重跑补全）');
+    step('stdio 桥握手（initialize + tools/list）', 'skip', '端点不可达，桥帧必得 -32603/BRIDGE_ERROR，跳过（启动服务后重跑补全）');
+    step('stdio 桥数据面（tools/call infra_session）', 'skip', '端点不可达，跳过（启动服务后重跑补全）');
   } else {
     const round = await bridgeRoundTrip(args.url, args.token);
     const initOk = round.init && !round.init.error && round.init.result?.protocolVersion;
     const toolsOk = round.tools && !round.tools.error && Array.isArray(round.tools.result?.tools);
-    const detail = round.error
+    const frameText = (frame) => (frame === undefined || frame === null ? '未收到帧' : JSON.stringify(frame.error ?? frame));
+    const handshakeDetail = round.error && !round.init
       ? round.error
-      : `initialize ${initOk ? `ok（protocol ${round.init.result.protocolVersion}）` : JSON.stringify(round.init?.error ?? round.init)}；tools/list ${toolsOk ? `ok（${round.tools.result.tools.length} 个工具）` : JSON.stringify(round.tools?.error ?? round.tools)}`;
-    step('stdio 桥全链', initOk && toolsOk ? 'ok' : 'fail', detail);
+      : `initialize ${initOk ? `ok（protocol ${round.init.result.protocolVersion}）` : frameText(round.init)}；tools/list ${toolsOk ? `ok（${round.tools.result.tools.length} 个工具）` : frameText(round.tools)}`;
+    const handshakeOk = initOk && toolsOk;
+    step('stdio 桥握手（initialize + tools/list）', handshakeOk ? 'ok' : 'fail', handshakeDetail);
+
+    // 数据面一步（2026-11-22 波14 W-A9）：握手只证「协议 + 目录」可达，不证工具真执行——
+    // tools/call infra_session（无参最轻，「认证即得」不依赖业务权限）补上这一环。失败两分法：
+    //  ① 握手已通 + 服务端语义拒绝（JSON-RPC error 且非桥合成）＝口径正常——链路/鉴权/派发
+    //     都活着，只是该 key 对此调用被策略拒（如 allowedTools 白名单），不算链路断，
+    //     但也不算数据面验证通过（detail 如实写明）；
+    //  ② 桥合成 -32603（HTTP 失败 / BRIDGE_TIMEOUT(60s) / BRIDGE_ERROR）或末帧无响应
+    //     （15s 整体超时）＝链路断——握手之后的调用面中途断掉，记 FAIL。
+    const bridgeSynthesized = (error) => typeof error?.message === 'string' && (/^HTTP \d+/.test(error.message) || error.message.startsWith('BRIDGE_'));
+    const call = round.call;
+    if (!handshakeOk) {
+      step('stdio 桥数据面（tools/call infra_session）', 'skip', '握手未通过，数据面必同因失败（先修上一步）');
+    } else if (round.error) {
+      step('stdio 桥数据面（tools/call infra_session）', 'fail', `${round.error}——握手之后的调用帧无响应，链路断`);
+    } else if (call && !call.error) {
+      const note = call.result?.isError === true ? '（isError=true：链路通，工具执行本身报错，结果语义由调用方判读）' : '';
+      const blocks = Array.isArray(call.result?.content) ? call.result.content.length : '?';
+      step('stdio 桥数据面（tools/call infra_session）', 'ok', `ok（result 到手，content ${blocks} 块${note ? `）${note}` : ''}）——工具真执行，握手/目录/数据面全链通`);
+    } else if (call && call.error && !bridgeSynthesized(call.error)) {
+      step('stdio 桥数据面（tools/call infra_session）', 'ok', `服务端语义拒绝（code=${call.error.code}，${call.error.message}）——握手已通、链路与鉴权正常，拒绝是口径应答（如 key 白名单/权限），非链路断；数据面未验证通过，需带对应权限的 key 重跑`);
+    } else {
+      step('stdio 桥数据面（tools/call infra_session）', 'fail', `桥合成错误（code=${call?.error?.code}，${call?.error?.message}）——HTTP 层失败/超时，链路断`);
+    }
   }
 } finally {
   // ── 5. 清理临时目录 ──

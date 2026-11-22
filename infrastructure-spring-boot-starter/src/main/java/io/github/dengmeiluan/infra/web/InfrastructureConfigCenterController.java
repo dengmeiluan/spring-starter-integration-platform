@@ -23,6 +23,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigEntryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryContentVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryDiffVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO;
@@ -473,6 +474,50 @@ public class InfrastructureConfigCenterController {
         InfrastructureConfigHistoryContentVO result =
                 service.getHistoryContent(namespaceId, group, dataId, nid);
         auditEnrichment.setResource("action=CONFIG_HISTORY_CONTENT" + scope
+                + ";masked=" + (result != null && result.isMasked())
+                + ";status=SUCCESS");
+        return noStore(Result.ok(result));
+    }
+
+    /**
+     * 任意两个历史版本互 diff（2026-11-22 回滚安全链最后一块）：回滚前先看清
+     * 「滚回去会改什么」。from/to 都是 /history 记录里的 nid；任一侧可传
+     * {@code current} 表示当前版（diff(current, 目标 nid) = 回滚会改掉的内容）。
+     * 只读端点，权限点与其余读路径一致（{@code infra:config:view}）。
+     *
+     * <p>两侧取数走 getHistoryContent / getConfig 同一条读链（生产脱敏/超长截断），
+     * 脱敏对 diff 的污染由 VO 的 honestNote 如实说明（不伪造「没有差异」），
+     * 完整契约见 {@link InfrastructureConfigCenterService#diffHistory}。
+     *
+     * <p><b>审计纪律</b>：坐标走摘要（digestKeyword(dataId)）；fromNid/toNid 是
+     * 版本号（与 /history-content 的 nid 同判例，可进审计串）；diff 行文本与两侧
+     * 原文绝不进审计串。
+     */
+    @GetMapping("/diff-history")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<InfrastructureConfigHistoryDiffVO>> diffHistory(
+            @RequestParam String namespaceId,
+            @RequestParam(required = false) String group,
+            @RequestParam String dataId,
+            @RequestParam String fromNid,
+            @RequestParam String toNid,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request,
+                "namespaceId", "group", "dataId", "fromNid", "toNid");
+        if (isBlank(fromNid) || isBlank(toNid)) {
+            // 与 @RequestParam 缺参同级的 400：空白 nid 没有版本语义
+            throw new BizException("fromNid/toNid 必填（历史版本 nid 或 current=当前版）");
+        }
+        String scope = ";namespace=" + namespaceId
+                + ";group=" + safe(group)
+                + ";dataIdDigest=" + auditDigestService.digestKeyword(dataId)
+                + ";fromNid=" + safe(fromNid)
+                + ";toNid=" + safe(toNid);
+        auditEnrichment.setResource("action=CONFIG_DIFF_HISTORY" + scope + ";status=STARTED");
+        InfrastructureConfigHistoryDiffVO result =
+                service.diffHistory(namespaceId, group, dataId, fromNid, toNid);
+        auditEnrichment.setResource("action=CONFIG_DIFF_HISTORY" + scope
+                + ";identical=" + (result != null && result.isIdentical())
                 + ";masked=" + (result != null && result.isMasked())
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));

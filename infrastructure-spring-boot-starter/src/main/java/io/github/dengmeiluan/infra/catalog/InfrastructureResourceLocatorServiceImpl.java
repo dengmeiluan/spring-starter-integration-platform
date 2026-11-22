@@ -498,6 +498,14 @@ public class InfrastructureResourceLocatorServiceImpl
                 ? state.getNextAttemptAfter().toString() : null;
         Integer consecutiveFailures = state != null
                 ? state.getConsecutiveFailures() : null;
+        // 2026-11-22 波14 W-J4（S4 缺口）：扫描轮实况三字段并进出参（命名与详情侧
+        // InfrastructureResourceScanStateVO 同名同义），agent/控制台能答「上次什么时候
+        // 试的 / 扫了多久 / 扫到几个」。state 为 null（未扫描）时保持 null——
+        // null=未填充，不造默认（与上面三字段同口径）。
+        String lastAttemptAt = state != null && state.getLastAttemptAt() != null
+                ? state.getLastAttemptAt().toString() : null;
+        Long durationMillis = state != null ? state.getDurationMillis() : null;
+        Integer resourceCount = state != null ? state.getResourceCount() : null;
         return new io.github.dengmeiluan.infra.vo.InfrastructureSourceDescriptorVO(
                 sourceKey,
                 label,
@@ -515,7 +523,10 @@ public class InfrastructureResourceLocatorServiceImpl
                 matchRuleYaml(sourceKey, matchRule),
                 errorCode,
                 nextAttemptAt,
-                consecutiveFailures);
+                consecutiveFailures,
+                lastAttemptAt,
+                durationMillis,
+                resourceCount);
     }
 
     /** 来源展示名：产品 · 环境 · 注册别名（全部来自注册表行）；无行时退回来源键前缀。 */
@@ -3315,6 +3326,10 @@ public class InfrastructureResourceLocatorServiceImpl
         InfrastructureResourceCatalog first = locations.get(0);
         Set<String> environmentSet = new LinkedHashSet<>();
         Instant lastSeenAt = null;
+        // 2026-11-22 波14 W-J4（M1 缺口）：first_seen_at 组聚合取 min——「首次发现」
+        // 是组内任一位置最早入目录的时刻（与 lastSeenAt 取 max 同循环、反向比较）。
+        // 全组列缺席保持 null，不造默认。
+        Instant firstSeenAt = null;
         for (InfrastructureResourceCatalog location : locations) {
             if (!sameGroup(first, location)) {
                 throw internalError();
@@ -3323,6 +3338,11 @@ public class InfrastructureResourceLocatorServiceImpl
             Instant current = instant(location.getLastSeenAt());
             if (current != null && (lastSeenAt == null || current.isAfter(lastSeenAt))) {
                 lastSeenAt = current;
+            }
+            Instant firstSeen = instant(location.getFirstSeenAt());
+            if (firstSeen != null
+                    && (firstSeenAt == null || firstSeen.isBefore(firstSeenAt))) {
+                firstSeenAt = firstSeen;
             }
         }
         List<String> environments = new ArrayList<>(environmentSet);
@@ -3368,7 +3388,7 @@ public class InfrastructureResourceLocatorServiceImpl
                 first.getResourceType() == InfrastructureResourceType.TABLE
                         ? parentPathSummary(parentPaths)
                         : Collections.<String>emptyList(),
-                "ACTIVE", lastSeenAt);
+                "ACTIVE", lastSeenAt, firstSeenAt, null);
     }
 
     private InfrastructureResourceLocationVO toLocation(

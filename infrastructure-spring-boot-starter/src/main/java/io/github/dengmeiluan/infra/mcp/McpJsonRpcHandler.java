@@ -215,12 +215,12 @@ public class McpJsonRpcHandler {
             } else if ("resources/list".equals(method)) {
                 principal = accessService.authenticate(authorizationHeader);
                 Map<String, Object> result = new LinkedHashMap<String, Object>();
-                result.put("resources", McpResourceRegistry.list());
+                result.put("resources", visibleResources(principal));
                 response = success(id, result);
             } else if ("resources/templates/list".equals(method)) {
                 principal = accessService.authenticate(authorizationHeader);
                 Map<String, Object> result = new LinkedHashMap<String, Object>();
-                result.put("resourceTemplates", McpResourceRegistry.templates());
+                result.put("resourceTemplates", visibleTemplates(principal));
                 response = success(id, result);
             } else if ("resources/read".equals(method)) {
                 return resourceRead(id, params, authorizationHeader, context, startedAt, requestId);
@@ -263,6 +263,24 @@ public class McpJsonRpcHandler {
             audit(method, tool, false, false, startedAt, context, principal);
             if (auditRecorder != null) {
                 auditRecorder.logDenied(400, -32700, null, view(context), method, context.getHttp());
+            }
+            return withProtocolFields(response, context);
+        } catch (org.springframework.dao.DataAccessException ex) {
+            // 2026-11-22 波14 W-J1：数据存储不可用的稳定码分支（对照 REST 面
+            // InfrastructureExceptionHandler#handleDataAccess 的 DATA_STORE_UNAVAILABLE 同语义）。
+            // code 维持 -32603（JSON-RPC 没有 503 家族），但 message 带固定码——agent 与
+            // 排障从此能区分「数据面暂不可用（稍后重试/换来源）」与「服务端代码错误（上报）」，
+            // 不再一律落 INTERNAL_ERROR 笼统文案。auth 链（JdbcMcpKeyStore）抛
+            // DataAccessException 同落本分支：不得吞成 401——「key 无效」与「key 存储挂了」
+            // 是两个事实两个处置（换 key vs 等恢复）。message 不透异常原文（JDBC 报文
+            // 含连接坐标/绑定参数，判例同 R182 收口），完整栈在服务端日志。
+            LOG.error("[mcp-data-store-unavailable] requestId={} method={} tool={}",
+                    requestId, method, tool, ex);
+            response = failure(id, -32603, "INTERNAL_ERROR: DATA_STORE_UNAVAILABLE 数据存储不可用"
+                    + "（细节见服务端日志，凭 requestId 对账）：requestId=" + requestId);
+            audit(method, tool, false, false, startedAt, context, principal);
+            if (auditRecorder != null) {
+                auditRecorder.logDenied(500, -32603, null, view(context), method, context.getHttp());
             }
             return withProtocolFields(response, context);
         } catch (RuntimeException ex) {
@@ -515,6 +533,58 @@ public class McpJsonRpcHandler {
     }
 
     // ───────────────────────── resources / prompts ─────────────────────────
+
+    /**
+     * {@code resources/list} 按 allowedTools 收窄（2026-11-22 波14 W-J1b）。
+     *
+     * <p>资源与工具是同一份数据的两个协议面——{@code resources/read} 的工具门
+     * （{@link McpResourceReader#read}）已按白名单拒绝，但列表层若回全量
+     * {@link McpResourceRegistry#list()}，客户端仍会看到自己读不动的资源、
+     * 然后逐个撞 -32003。与 {@code tools/list} 的 {@link #visibleTools} 同一条
+     * 判例（「签发的范围 = 执行的边界」，列表层不展示调不动的条目）。
+     * 条目 → 工具的归属判定复用 {@link McpResourceReader#toolForUri}（唯一映射，
+     * 不在本类复制第二份）；白名单未圈（空清单 = 不限制）时全量返回；
+     * 全部圈外时返回空列表（协议合法形态，不是错误）。
+     */
+    private static List<Map<String, Object>> visibleResources(McpPrincipal principal) {
+        List<Map<String, Object>> visible = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : McpResourceRegistry.list()) {
+            if (resourceFaceVisible(principal, String.valueOf(row.get("uri")))) {
+                visible.add(row);
+            }
+        }
+        return visible;
+    }
+
+    /**
+     * {@code resources/templates/list} 同款收窄：模板的 URI scheme 决定归属工具——
+     * {@code toolForUri} 按前缀匹配，天然认得 RFC 6570 模板形态
+     * （{@code infra://connections/{connectionId}} → infra_connections、
+     * {@code infra://configs/{namespaceId}/{dataId}{?group}} → infra_config_center）。
+     */
+    private static List<Map<String, Object>> visibleTemplates(McpPrincipal principal) {
+        List<Map<String, Object>> visible = new ArrayList<Map<String, Object>>();
+        for (Map<String, Object> row : McpResourceRegistry.templates()) {
+            if (resourceFaceVisible(principal, String.valueOf(row.get("uriTemplate")))) {
+                visible.add(row);
+            }
+        }
+        return visible;
+    }
+
+    /**
+     * 单条资源/模板条目对当前 key 是否可见：白名单未圈 = 全可见；圈了则按
+     * {@code toolForUri} 的工具归属判定。映射缺席（null 工具）的条目不因白名单被
+     * 隐藏——与 {@code resources/read} 的工具门同判（{@code tool == null} 不拦），
+     * 两层对同一个 URI 的可见性必须同答案，否则列表藏了能读的、或列了读不动的。
+     */
+    private static boolean resourceFaceVisible(McpPrincipal principal, String uri) {
+        if (principal == null || principal.getAllowedTools().isEmpty()) {
+            return true;
+        }
+        String tool = McpResourceReader.toolForUri(uri);
+        return tool == null || principal.allowsTool(tool);
+    }
 
     private Map<String, Object> resourceRead(Object id, JsonNode params, String authorizationHeader,
                                              McpCallContext context, long startedAt, String requestId) {

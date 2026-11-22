@@ -355,7 +355,11 @@
     border-bottom: 0;
     padding-right: 0;
     padding-bottom: var(--infra-space-3);
-    max-height: 200px;
+    /* 窄档（≤720）树从侧栏变首屏内容：200px 定值只露约 5 组，长分组清单（几十组）
+       找组要一直拖内滚。抬到 min(60vh, 480px)——视口六成给树（多数分组一眼可及），
+       480 上限防矮窗（宿主 iframe 606px 内高形态）把下方主列表压到不可用；
+       超出部分仍内滚裁断，不挤布局。 */
+    max-height: min(60vh, 480px);
   }
 }
 

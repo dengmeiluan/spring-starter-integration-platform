@@ -49,6 +49,19 @@ import {
   type ImportFailureKind,
 } from './configImport';
 
+/*
+ * 2026-11-22 固定 maxHeight 补「展开」出口（姊妹漏修）：清单预览 maxHeight 260（≈6 行）
+ * 此前只能内滚——单轮上限 50 份的长清单逐行核对 dataId/探测结论要一直拖滚动条。
+ * 收起 260（既有密度不变）/ 展开 70vh（抽屉两处展开出口同裁决：弹层自身不滚动，
+ * 70vh 上限防把执行按钮挤出视口）。**偏好持久化**（'1'/'0' 载荷，键已登记 prefsKeys）：
+ * 弹窗本体是即开即走的会话态（克隆 Modal 同纪律），但清单展开是「发布前怎么核对」的
+ * 工作偏好——与 editDiffExpanded/contentIssuesExpanded 同一语言，跨会话成立；
+ * palette/克隆清单两处「一次性动作」弹窗的会话态展开不在此口径（见 prefsKeys 判例注释）。
+ */
+const IMPORT_PREVIEW_EXPANDED_PREF_KEY = 'infra.config.importPreviewExpanded.v1';
+const IMPORT_PREVIEW_MAX_COLLAPSED = 260;
+const IMPORT_PREVIEW_MAX_EXPANDED = '70vh';
+
 /** 清单的一行：本地文件 + 探测/执行状态。 */
 interface ImportRow {
   key: string;
@@ -103,6 +116,16 @@ export default function ConfigImportModal({
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
+  /** 清单预览展开态（2026-11-22，见 IMPORT_PREVIEW_EXPANDED_PREF_KEY 注释；惰性读一次，不随 open 重置——偏好跨会话）。 */
+  const [previewExpanded, setPreviewExpanded] = useState(
+    () => localStorage.getItem(IMPORT_PREVIEW_EXPANDED_PREF_KEY) === '1',
+  );
+  const togglePreviewExpanded = useCallback(() => {
+    setPreviewExpanded((current) => {
+      localStorage.setItem(IMPORT_PREVIEW_EXPANDED_PREF_KEY, !current ? '1' : '0');
+      return !current;
+    });
+  }, []);
 
   /*
    * 打开即重置（克隆 Modal 同款会话态纪律：即开即走，不跨会话残留）。
@@ -424,10 +447,26 @@ export default function ConfigImportModal({
           </Typography.Text>
         </label>
         {rows.length > 0 ? (
-          <div
-            style={{ maxHeight: 260, overflowY: 'auto', borderTop: '1px solid var(--qh-border-secondary)', paddingTop: 8 }}
-            data-testid="cc-import-plan"
-          >
+          <div style={{ borderTop: '1px solid var(--qh-border-secondary)', paddingTop: 8 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              共 {rows.length} 份，Data ID 可改（改后自动重探）
+              {' '}
+              {/* 全高/收起（2026-11-22）：长清单拉满弹窗内可视区，形态照 ConfigContentDrawer 校验面板同款尾钮 */}
+              <button
+                type="button"
+                data-testid="cc-import-plan-expand"
+                aria-pressed={previewExpanded}
+                onClick={togglePreviewExpanded}
+                title={previewExpanded ? '收起清单，回到首屏高度' : '展开清单至弹窗可视区高度'}
+                style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}
+              >
+                {previewExpanded ? '收起' : '全高'}
+              </button>
+            </Typography.Text>
+            <div
+              style={{ marginTop: 6, maxHeight: previewExpanded ? IMPORT_PREVIEW_MAX_EXPANDED : IMPORT_PREVIEW_MAX_COLLAPSED, overflowY: 'auto' }}
+              data-testid="cc-import-plan"
+            >
             {rows.map((row) => (
               <div
                 key={row.key}
@@ -486,6 +525,7 @@ export default function ConfigImportModal({
                 ) : null}
               </div>
             ))}
+            </div>
           </div>
         ) : (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>

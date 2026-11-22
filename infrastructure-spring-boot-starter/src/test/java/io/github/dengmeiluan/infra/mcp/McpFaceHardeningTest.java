@@ -612,6 +612,94 @@ class McpFaceHardeningTest {
     }
 
     /**
+     * 2026-11-22 波14 W-J1（②）：infra_connections.get 单查同样吃 ns 下推——单查缺
+     * 下推时，圈了 ns 的 key 按 connectionId 仍可单查圈外连接，get 就成了 list 口径
+     * 的旁路。断言与 list 同款：query.namespaces 被置为 policy 命名空间集（S2 判例）。
+     */
+    @Test
+    void connectionGetPushesNamespaceScopeIntoTheQuery() {
+        InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+        when(connections.list(any())).thenReturn(singleConnectionPage());
+        McpToolInvoker invoker = new McpToolInvoker(
+                mock(InfrastructurePlatformLinkService.class), connections,
+                mock(InfrastructureResourceLocatorService.class));
+
+        McpPrincipal scoped = policyPrincipal(
+                new McpCredentialPolicy(McpCredentialScope.FULL, null,
+                        new HashSet<String>(Arrays.asList("qa", "uat"))),
+                "infra:connection:view");
+        invoker.invoke(scoped, "infra_connections", "get", args("connectionId", "c-1"));
+
+        ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+        verify(connections).list(captor.capture());
+        assertEquals(Arrays.asList("qa", "uat"), captor.getValue().getNamespaces(),
+                "get 单查的 query 同样下推 per-key ns 作用域（与 list/refresh 同一条链）");
+    }
+
+    /**
+     * 2026-11-22 波14 W-J1（⑦）：infra_session 回显细粒度口径三计数——agent 自检
+     * 「这把 key 是否有字段白名单/命名空间圈/覆盖条目在生效」（清单本体走密钥台账）。
+     */
+    @Test
+    void sessionEchoesFineGrainedScopeCounts() {
+        Map<String, Object> match = new HashMap<String, Object>();
+        match.put("connectionId", "c-1");
+        Map<String, Object> override = new HashMap<String, Object>();
+        override.put("match", match);
+        override.put("fieldAllowlist", Arrays.asList("host"));
+        java.util.List<Map<String, Object>> overrides =
+                new java.util.ArrayList<Map<String, Object>>();
+        java.util.Collections.addAll(overrides, override);
+
+        McpPrincipal key = policyPrincipal(new McpCredentialPolicy(
+                McpCredentialScope.ENDPOINT_ACCOUNT,
+                new HashSet<String>(Arrays.asList("host", "url")),
+                new HashSet<String>(Collections.singletonList("qa")),
+                overrides, 0L), "infra:connection:view");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> session = (Map<String, Object>) configInvoker(
+                mock(InfrastructureConfigCenterService.class)).invoke(
+                key, "infra_session", "session", args());
+
+        assertEquals(Integer.valueOf(2), session.get("fieldAllowlistCount"));
+        assertEquals(Integer.valueOf(1), session.get("namespacesCount"));
+        assertEquals(Integer.valueOf(1), session.get("scopeOverrideCount"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> plain = (Map<String, Object>) configInvoker(
+                mock(InfrastructureConfigCenterService.class)).invoke(
+                policyPrincipal(McpCredentialPolicy.FULL_POLICY, "infra:connection:view"),
+                "infra_session", "session", args());
+        assertEquals(Integer.valueOf(0), plain.get("fieldAllowlistCount"), "无=0");
+        assertEquals(Integer.valueOf(0), plain.get("namespacesCount"), "无=0");
+        assertEquals(Integer.valueOf(0), plain.get("scopeOverrideCount"), "无=0");
+    }
+
+    /**
+     * 2026-11-22 波14 W-J1（⑧）：completionNamespaceIds 按 policy.namespaces 过滤
+     * ——「补全永不建议 invoker 会拒绝的参数」：圈了 [qa] 的 key 对 prod 的
+     * get-config 是 -32003，把它列进候选就是引导 agent 撞门。未圈作用域零变化。
+     */
+    @Test
+    void completionNamespaceIdsNeverSuggestsNamespacesTheKeyCannotReach() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        when(service.listNamespaces()).thenReturn(Arrays.asList(
+                InfrastructureConfigNamespaceVO.builder().namespaceId("qa").namespaceName("qa").build(),
+                InfrastructureConfigNamespaceVO.builder().namespaceId("prod").namespaceName("prod").build()));
+        McpToolInvoker invoker = configInvoker(service);
+
+        assertEquals(Collections.singletonList("qa"), invoker.completionNamespaceIds(
+                policyPrincipal(new McpCredentialPolicy(McpCredentialScope.FULL, null,
+                        new HashSet<String>(Collections.singletonList("qa"))), "infra:config:view")),
+                "圈外命名空间不进候选（补全≠越权入口）");
+
+        assertEquals(Arrays.asList("qa", "prod"), invoker.completionNamespaceIds(
+                policyPrincipal(McpCredentialPolicy.FULL_POLICY, "infra:config:view")),
+                "未圈作用域零变化：全量候选照给");
+    }
+
+    /**
      * FULL_POLICY（策略构造）零变化回归：get-config 出参原文原样、VO 同实例透传
      * （既有的 fullScopeKeepsNonProductionConfigVerbatim 是七参 scope 构造版，
      * 这里钉策略构造同样零变化——出口策略化不许改变 full 档行为）。

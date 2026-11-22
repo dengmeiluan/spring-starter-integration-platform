@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Radio, Typography } from 'antd';
 // 2026-11-21 P3 债清偿：三档宽度常量与档位解析抽到纯 .ts（copyDiagSize）——
 // node 原生 runner 也能静态 import 直测，不再依赖 vitest 分支逃生门。
@@ -26,18 +26,50 @@ interface ProbeStep {
  * bad=error / info·缺省=中性，色由 polish.css .infra-copy-diag-line[data-tone]
  * 单源定义）。行文本仍是 `${label}: ${value}` + 显式 \n 文本节点——原生选中
  * 复制的产物与原纯文本逐字一致（导出全文纯文本能力不变，取证人无感）。
+ *
+ * 2026-11-22 固定 maxHeight 补「展开」出口：报告区 260px（≈12 行）此前只能滚动
+ * ——插桩全文（环境 5 行 + 步骤 6~8 行，UserAgent 长值折行再占 1~2 视觉行）常态
+ * 压线或超出，诊断文本要完整审读的场景（截图取证前逐行核对）只能一直拖滚动条。
+ * 展开钮放 pre **外面**（pre 内塞按钮
+ * 会污染原生全选的纯文本产物，见上）。收起 260 / 展开 780（×3，弹窗场景防溢出，
+ * palette/克隆清单判例同款）；超阈值才渲染（环境信息区 5 行恒不出现，只有全文
+ * 回显区接 onToggle）。展开态是会话态 useState——弹窗内展开不落盘、无键
+ * （prefsKeys 既定纪律），关闭弹窗自动收复（克隆清单判例）。
  */
-function ProbeStepLines({ steps }: { steps: readonly ProbeStep[] }) {
+const COPY_DIAG_EXPAND_THRESHOLD = 12;
+
+function ProbeStepLines({
+  steps,
+  expanded = false,
+  onToggle,
+}: { steps: readonly ProbeStep[]; expanded?: boolean; onToggle?: () => void }) {
   return (
-    <pre className="infra-copy-diag-report" aria-label="复制诊断步骤">
-      {steps.map((step, index) => (
-        <span key={`${step.label}-${index}`} className="infra-copy-diag-line" data-tone={step.tone ?? 'info'}>
-          <span className="infra-copy-diag-key">{step.label}: </span>
-          <span className="infra-copy-diag-val">{step.value}</span>
-          {'\n'}
-        </span>
-      ))}
-    </pre>
+    <>
+      <pre
+        className={expanded ? 'infra-copy-diag-report infra-copy-diag-report-expanded' : 'infra-copy-diag-report'}
+        aria-label="复制诊断步骤"
+      >
+        {steps.map((step, index) => (
+          <span key={`${step.label}-${index}`} className="infra-copy-diag-line" data-tone={step.tone ?? 'info'}>
+            <span className="infra-copy-diag-key">{step.label}: </span>
+            <span className="infra-copy-diag-val">{step.value}</span>
+            {'\n'}
+          </span>
+        ))}
+      </pre>
+      {onToggle && steps.length > COPY_DIAG_EXPAND_THRESHOLD ? (
+        <button
+          type="button"
+          data-testid="copy-diag-report-expand"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          title={expanded ? '收起报告区，回到前几行' : `展开全部 ${steps.length} 行（当前区高度受限于 260px 内滚）`}
+          style={{ display: 'block', width: '100%', padding: '4px 0', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+        >
+          {expanded ? '收起 ‹' : `展开全部 ${steps.length} 行 ›`}
+        </button>
+      ) : null}
+    </>
   );
 }
 
@@ -119,6 +151,14 @@ export default function CopyDiagnosticsModal({ open, onClose }: { open: boolean;
     }
   };
 
+  // 报告区展开态（会话态，见 ProbeStepLines 注释）：关窗收复——克隆清单判例同款
+  const [reportExpanded, setReportExpanded] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setReportExpanded(false);
+    }
+  }, [open]);
+
   const run = async () => {
     setRunning(true);
     setRunSteps([]);
@@ -180,8 +220,13 @@ export default function CopyDiagnosticsModal({ open, onClose }: { open: boolean;
           <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
             插桩复制逐步状态
           </Typography.Paragraph>
-          {/* 与原 reportText 同口径：环境信息 + 插桩步骤全文回显（截图取证一屏全量） */}
-          <ProbeStepLines steps={[...envSteps, ...runSteps]} />
+          {/* 与原 reportText 同口径：环境信息 + 插桩步骤全文回显（截图取证一屏全量）；
+              超阈值才出现展开出口（环境信息区 5 行不接，恒收起） */}
+          <ProbeStepLines
+            steps={[...envSteps, ...runSteps]}
+            expanded={reportExpanded}
+            onToggle={() => setReportExpanded((prev) => !prev)}
+          />
         </>
       ) : null}
     </Modal>

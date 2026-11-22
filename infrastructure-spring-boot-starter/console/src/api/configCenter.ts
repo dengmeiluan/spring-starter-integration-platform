@@ -626,6 +626,95 @@ export async function getConfigHistoryContent(params: {
 }
 
 /*
+ * ── 历史版本互 diff（2026-11-22 波14 W-F10 S3 P0，后端 GET /diff-history 同波）──
+ *
+ * <p>REST 契约：GET /api/infrastructure/config-center/diff-history
+ * ?namespaceId&group&dataId&fromNid&toNid → InfrastructureConfigHistoryDiffVO。
+ * <ul>
+ *   <li>fromNid/toNid 各为 /history 记录的 nid 或 "current"（当前版哨兵）——
+ *       diff(current, 目标 nid) = 回滚会改掉的内容；</li>
+ *   <li>行级形态与 /diff 的 ConfigDiffLine 同构（kind/leftNumber/rightNumber/
+ *       left/right；from 侧=left，to 侧=right）；</li>
+ *   <li>两侧取数走 getHistoryContent / getConfig 同一条读链（生产脱敏/超长截断）：
+ *       masked=true 时 honestNote 非空**必须展示**——密钥行两侧都可能是 ******，
+ *       真实差异可能被掩盖，identical/md5 仅对打码后内容成立；truncated=true 时
+ *       对比只覆盖已取到的部分。</li>
+ * </ul>
+ *
+ * <p>suppressGlobalError：失败由抽屉内嵌呈现（failed 态 + 重试），与历史端点同裁决。
+ */
+
+/** 历史互 diff 的一行（与 /diff 的 ConfigDiffLine 同构；from 侧=left，to 侧=right）。 */
+export interface ConfigHistoryDiffLine {
+  kind: 'SAME' | 'ADDED' | 'REMOVED' | 'CHANGED';
+  leftNumber: number;
+  rightNumber: number;
+  left: string | null;
+  right: string | null;
+}
+
+/** 两个历史版本（任一侧可为 "current"）的对比结果（契约字段全量；归一防御见实现）。 */
+export interface ConfigHistoryDiff {
+  /** 比对 from 侧版本：数字串或 "current"（后端归一回显；缺省回落请求参数）。 */
+  fromNid: string;
+  toNid: string;
+  /** from/to 侧参与比对的出参内容（脱敏/截断后）的 md5；缺省 null 不编造。 */
+  fromMd5: string | null;
+  toMd5: string | null;
+  fromSizeBytes: number;
+  toSizeBytes: number;
+  addedLines: number;
+  removedLines: number;
+  changedLines: number;
+  /** 两版（比对口径的）内容完全一致；masked=true 时仅对打码后内容成立。 */
+  identical: boolean;
+  truncated: boolean;
+  masked: boolean;
+  /** 脱敏影响说明（masked=true 时非空，否则 null）——展示层必须原样呈现。 */
+  honestNote: string | null;
+  lines: ConfigHistoryDiffLine[];
+}
+
+export async function fetchConfigHistoryDiff(params: {
+  namespaceId: string;
+  group: string;
+  dataId: string;
+  /** /history 记录的 nid 或 "current" 哨兵。 */
+  fromNid: string;
+  toNid: string;
+}): Promise<ConfigHistoryDiff> {
+  const data = await request.get(`${BASE}/diff-history`, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+    params: {
+      namespaceId: params.namespaceId,
+      group: params.group,
+      dataId: params.dataId,
+      fromNid: params.fromNid,
+      toNid: params.toNid,
+    },
+  }) as Partial<ConfigHistoryDiff> | null;
+  // 逐字段归一（searchContent/fetchPublishAudit 同款 null 容忍）：lines 判 Array.isArray
+  // 防旧网关塌 null 渲染崩；布尔缺省 false；计数缺省 0；md5/honestNote 缺省 null 不编造。
+  return {
+    fromNid: data?.fromNid ?? params.fromNid,
+    toNid: data?.toNid ?? params.toNid,
+    fromMd5: data?.fromMd5 ?? null,
+    toMd5: data?.toMd5 ?? null,
+    fromSizeBytes: Number(data?.fromSizeBytes ?? 0),
+    toSizeBytes: Number(data?.toSizeBytes ?? 0),
+    addedLines: Number(data?.addedLines ?? 0),
+    removedLines: Number(data?.removedLines ?? 0),
+    changedLines: Number(data?.changedLines ?? 0),
+    identical: data?.identical === true,
+    truncated: data?.truncated === true,
+    masked: data?.masked === true,
+    honestNote: data?.honestNote ?? null,
+    lines: Array.isArray(data?.lines) ? data.lines : [],
+  };
+}
+
+/*
  * ── 配置监听者（2026-11-20 C2，后端契约已钉）──────────────────────────
  *
  * <p>REST 契约（W-CFG-BE 已落地，mvn 3916 绿）：
@@ -752,6 +841,12 @@ export async function searchContent(params: {
   keyword: string;
   namespaceId?: string;
   /**
+   * 分组过滤（2026-11-22 波14 W-A6·任务3）：REST 本就支持（Controller searchContent
+   * 的 @RequestParam group 可选，精确匹配——与列表通道同口径），前端此前没发。
+   * 空值不发（空串会变成「限定空分组」的假筛选，与 namespaceId 同纪律）。
+   */
+  group?: string;
+  /**
    * R151 in-flight 抑制：调用方（内容检索 effect）在词变/切命名空间时 abort 上一次
    * 未完成的扫描——cancelled 只丢响应，服务端 500 份重扫照跑；signal 传到 axios 层
    * 才能真正断开连接。与 60s timeout 共存（axios 原生两者互不吞，先到者先断）。
@@ -768,6 +863,7 @@ export async function searchContent(params: {
     params: {
       keyword: params.keyword,
       ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),
+      ...(params.group ? { group: params.group } : {}),
     },
   }) as Partial<ConfigContentSearchResult> | null;
   // 逐字段归一（null/缺字段/类型漂移不炸不伪造）：数组的 Array.isArray 检查防

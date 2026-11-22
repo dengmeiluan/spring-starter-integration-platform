@@ -714,13 +714,32 @@ export const connectionOverviewConclusion = (
   return parts.join('，') + '。';
 };
 
+/*
+ * 空态动作清单（2026-11-22 波14 W-A5 空态指路）：纯数据枚举，按钮渲染在
+ * ConnectionsTable 空态槽（跳转/任务回调由页面注入或组件自持导航）。
+ * - 'refresh-sources'：no-snapshot 空态——本页「刷新来源」动线（读码确认：资源页
+ *   RefreshSourceDrawer 由页内 state 开合、无 URL 深链入口，连接页自有
+ *   startLongJob('REFRESH') 才是可达动线，不跨页跳）。
+ * - 'open-sources'：快照在但零连接——「确认来源是否已配置」的落点是接入与规则页
+ *   （buildSourcesUrl 既有构造器）。
+ */
+export type ConnectionEmptyAction = 'refresh-sources' | 'open-sources';
+
+export interface ConnectionEmptyState {
+  title: string;
+  description: string;
+  canReset: boolean;
+  /** 空态补充动作（无动作/加载失败/筛选空态不带——筛选空态已有「清除全部筛选」主出口）。 */
+  actions?: ConnectionEmptyAction[];
+}
+
 export const connectionEmptyState = (input: {
   snapshotVersion: string;
   keyword: string;
   activeFilterCount: number;
   activeFilterLabels?: string[];
   listLoadFailed?: boolean;
-}) => {
+}): ConnectionEmptyState => {
   // E2: 加载失败时空态让位给错误位——不再同时讲「加载失败」与「尚未生成快照」两种叙事。
   if (input.listLoadFailed) {
     return {
@@ -734,6 +753,7 @@ export const connectionEmptyState = (input: {
       title: '尚未生成连接快照',
       description: '刷新来源后即可看到已发现的连接；刷新期间可以留在本页等待。',
       canReset: false,
+      actions: ['refresh-sources'],
     };
   }
   const conditions: string[] = [];
@@ -750,6 +770,7 @@ export const connectionEmptyState = (input: {
       title: '当前快照没有发现任何连接',
       description: '请确认来源是否已配置且可用，或刷新来源重新发现。',
       canReset: false,
+      actions: ['open-sources'],
     };
   }
   return {

@@ -11,7 +11,10 @@ import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureBatchExportService;
 import io.github.dengmeiluan.infra.core.InfrastructureSuggestFacade;
 import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureVerificationHistoryResultVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSecretVO;
@@ -44,18 +47,22 @@ public class InfrastructureConnectionController {
     private final InfrastructureRedisKeyProbeService redisKeyProbeService;
     private final InfrastructureSecurityContext securityContext;
     private final InfrastructureSuggestFacade suggestService;
+    /** 连接→资源/配置反查读侧（波14 P0-1/P0-2，同源坐标 join 判据）。 */
+    private final InfrastructureConnectionRelationService relationService;
 
     public InfrastructureConnectionController(
             InfrastructureConnectionService service,
             InfrastructureBatchExportService batchExportService,
             InfrastructureRedisKeyProbeService redisKeyProbeService,
             InfrastructureSecurityContext securityContext,
-            InfrastructureSuggestFacade suggestService) {
+            InfrastructureSuggestFacade suggestService,
+            InfrastructureConnectionRelationService relationService) {
         this.service = service;
         this.batchExportService = batchExportService;
         this.redisKeyProbeService = redisKeyProbeService;
         this.securityContext = securityContext;
         this.suggestService = suggestService;
+        this.relationService = relationService;
     }
 
     /**
@@ -104,6 +111,36 @@ public class InfrastructureConnectionController {
     public ResponseEntity<Result<InfrastructureVerificationHistoryResultVO>>
             verificationHistory(@PathVariable String connectionId) {
         return noStore(Result.ok(service.verificationHistory(connectionId)));
+    }
+
+    /**
+     * 2026-11-22 波14 P0-1 连接→资源反查：该连接同源坐标（source_key=dataId join，
+     * relatedConnections:1841 的对称逆向）下的活跃资源精简行 + 位置计数。
+     *
+     * <p><b>契约</b>：null=反查不可得（无资源域权限/查询异常，前端不渲染）；
+     * 空集=同源坐标下确实没有资源行；连接不存在→400「连接不存在或已过期」。
+     * 非内容级引用分析——业务配置内容里引用连接坐标的深度分析不在本端点语义内
+     * （判据与边界见 {@link InfrastructureConnectionRelationService}）。</p>
+     */
+    @GetMapping("/{connectionId}/related-resources")
+    @PreAuthorize("hasAuthority('infra:connection:view')")
+    public ResponseEntity<Result<List<InfrastructureConnectionRelatedResourceVO>>>
+            relatedResources(@PathVariable String connectionId) {
+        return noStore(Result.ok(relationService.relatedResources(connectionId)));
+    }
+
+    /**
+     * 2026-11-22 波14 P0-2 连接→配置坐标反查：「这条连接的定义/同源配置文件」
+     * （namespaceId/group/dataId，PUBLISHED 快照强类型列）。
+     *
+     * <p><b>契约</b>：null=反查不可得（查询异常）；空集=确实没有配置坐标来源
+     * （dataId 全空的连接）；连接不存在→400「连接不存在或已过期」。</p>
+     */
+    @GetMapping("/{connectionId}/related-configs")
+    @PreAuthorize("hasAuthority('infra:connection:view')")
+    public ResponseEntity<Result<List<InfrastructureConnectionRelatedConfigVO>>>
+            relatedConfigs(@PathVariable String connectionId) {
+        return noStore(Result.ok(relationService.relatedConfigs(connectionId)));
     }
 
     @PostMapping("/{connectionId}/secret/reveal")

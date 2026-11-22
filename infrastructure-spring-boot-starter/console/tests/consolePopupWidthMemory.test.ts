@@ -105,6 +105,35 @@ test('CopyDiagnosticsModal：档位切换写 localStorage、Modal 宽度消费�
   assert.ok(source.includes('100vw'), '窄视口钳制纪律应保持');
 });
 
+test('CopyDiagnosticsModal：报告区展开出口（260→780 会话态，钮在 pre 外，关窗收复，不新增持久键）', () => {
+  // 2026-11-22 固定 maxHeight 补展开出口（palette/克隆清单判例同构）——诊断文本
+  // 要完整审读的场景（截图取证前逐行核对），260px 内滚不够用。
+  const source = srcOf('../src/components/CopyDiagnosticsModal.tsx');
+  // 阈值常量：≤12 行 260px 装得下（12px 字号 ×1.6 行高），开关是噪点
+  assert.ok(source.includes('const COPY_DIAG_EXPAND_THRESHOLD = 12;'), '缺展开阈值常量');
+  // 展开类拼接（CSS 侧 .infra-copy-diag-report-expanded 定义上限）
+  assert.ok(
+    source.includes("'infra-copy-diag-report infra-copy-diag-report-expanded'"),
+    '展开态应追加 modifier 类',
+  );
+  // 钮在 pre 外（pre 内塞按钮会污染原生全选的纯文本产物）+ 无障碍态
+  const preStart = source.indexOf('<pre');
+  const preEnd = source.indexOf('</pre>');
+  const buttonAt = source.indexOf('data-testid="copy-diag-report-expand"');
+  assert.ok(preStart >= 0 && preEnd > preStart && buttonAt > preEnd, '展开钮应在 pre 外部');
+  assert.ok(source.includes('aria-expanded={expanded}'), '展开钮缺 aria-expanded');
+  // 关窗收复（克隆清单判例：展开态随弹窗重开复位）
+  assert.match(source, /if \(!open\) \{\s*setReportExpanded\(false\);/, '关窗应收复展开态');
+  // 会话态纪律：localStorage 炮位仍只有宽度档位一个（展开态不落盘、无新键）
+  const setItemCalls = source.match(/localStorage\.setItem\(/g) ?? [];
+  assert.equal(setItemCalls.length, 1, '展开态是会话态——localStorage 写入只应有宽度档位一处');
+  assert.ok(!PREF_KEYS.some((entry) => entry.key.startsWith('infra.app.copyDiagModal.expanded')), '展开态不应登记持久键');
+  // CSS 侧：展开上限 780（260×3）落在 shell.css 单一规则组
+  const shell = srcOf('../src/styles/shell.css');
+  assert.ok(shell.includes('.infra-copy-diag-report-expanded {'), 'shell.css 缺展开类规则');
+  assert.ok(shell.includes('max-height: 780px;'), '展开上限应为 260×3=780px');
+});
+
 test('RedisProbe tone：连通性结论按 outcome 裁定（成功绿/失败红）并透传 SemanticTag', () => {
   assert.equal(redisKeyProbePresentation({ outcome: 'FOUND' }).tone, 'success', '命中应为 success 绿');
   assert.equal(redisKeyProbePresentation({ outcome: 'UNREACHABLE' }).tone, 'error', '不可达应为 error 红');

@@ -232,6 +232,9 @@ public final class McpAdminOverview {
      * 2026-11-21 波10 加 delete-config（同工具的配置删除写动作，门禁同款 +
      * expectedMd5 必传）：漏标比 publish-config 更严重——删除不可逆，
      * 「能删生产配置的入口」被显示成只读是最危险的一种说谎。
+     * 2026-11-22 波14 加 rollback-config（同工具的配置回滚写动作，门禁同款 +
+     * nid/expectedMd5 必传——回滚是覆盖写）：漏标会让「能把历史版本滚回生产」的
+     * 入口被显示成只读（W-J1b 收口，判例同上）。
      */
     static boolean isWriteAction(String action) {
         return "refresh".equals(action)
@@ -242,6 +245,7 @@ public final class McpAdminOverview {
                 || "keys-rotate".equals(action)
                 || "keys-revoke".equals(action)
                 || "publish-config".equals(action)
-                || "delete-config".equals(action);
+                || "delete-config".equals(action)
+                || "rollback-config".equals(action);
     }
 }

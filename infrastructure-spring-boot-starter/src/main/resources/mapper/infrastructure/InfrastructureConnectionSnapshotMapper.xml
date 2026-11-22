@@ -61,6 +61,28 @@
         <result column="provider_type" property="providerType"/>
     </resultMap>
 
+    <!-- 2026-11-22 波14 P0-1 连接→资源反查位置投影（显式 resultMap，Task 3 C1 判例）。 -->
+    <resultMap id="ConnectionResourceLocationProjectionMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionResourceLocationProjection">
+        <result column="resource_key" property="resourceKey"/>
+        <result column="resource_name" property="resourceName"/>
+        <result column="logical_resource_name" property="logicalResourceName"/>
+        <result column="display_name" property="displayName"/>
+        <result column="product_type" property="productType"/>
+        <result column="environment" property="environment"/>
+    </resultMap>
+
+    <!-- 2026-11-22 波14 P0-2 连接→配置坐标反查投影（显式 resultMap，Task 3 C1 判例）。 -->
+    <resultMap id="ConnectionConfigCoordinateProjectionMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionConfigCoordinateProjection">
+        <result column="namespace_id" property="namespaceId"/>
+        <result column="namespace_name" property="namespaceName"/>
+        <result column="config_group" property="configGroup"/>
+        <result column="data_id" property="dataId"/>
+        <result column="config_format" property="configFormat"/>
+        <result column="environment" property="environment"/>
+    </resultMap>
+
     <resultMap id="SourceStateMap"
                type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionSourceState">
         <id column="id" property="id"/>
@@ -257,6 +279,54 @@
               #{sourceKey}
           </foreach>
         ORDER BY r.connection_id
+    </select>
+
+    <!-- 2026-11-22 波14 P0-1 连接→资源反查：selectPublishedConnectionsBySourceKeys 的
+         对称逆向——PUBLISHED 快照内该连接的 connection_source_key join 目录活跃位置行
+         （同源坐标 join，source_key=dataId 域键，判据同 relatedConnections:1841）。
+         读侧 join 目录/逻辑组两张表但不改其域逻辑（SQL 放连接域 mapper，与 catalog 侧
+         反查连接表互为镜像）。connection_source_key 为 null 的行（坐标异常 locator）
+         join 不命中，自然落空集——读侧安全降级，不产生错误行。
+         同 resourceKey 多环境多行，ORDER BY 保证聚合稳定（resourceKey 升序 + 环境升序）；
+         displayName 从逻辑组表 COALESCE（selectAdoptionGroups 同判例，无组行=null）。 -->
+    <select id="selectResourceLocationsByConnectionId"
+            resultMap="ConnectionResourceLocationProjectionMap">
+        SELECT c.resource_key AS resource_key,
+               c.resource_name AS resource_name,
+               c.logical_resource_name AS logical_resource_name,
+               COALESCE(g.logical_resource_name, g.resource_name) AS display_name,
+               c.product_type AS product_type,
+               c.environment AS environment
+        FROM infra_connection_snapshot_record r
+        INNER JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        INNER JOIN infra_resource_catalog c
+                ON c.catalog_origin = #{catalogOrigin}
+               AND c.source_key = r.connection_source_key
+               AND c.active = true
+        LEFT JOIN infra_resource_logical_group g
+               ON g.catalog_origin = c.catalog_origin
+              AND g.logical_identity = c.logical_identity
+        WHERE s.status = 'PUBLISHED'
+          AND r.connection_id = #{connectionId}
+        ORDER BY c.resource_key, c.environment
+    </select>
+
+    <!-- 2026-11-22 波14 P0-2 连接→配置坐标反查：该连接 PUBLISHED 快照记录行的来源
+         配置坐标强类型列（namespace/group/dataId）——「这条连接的定义文件」。不用
+         record_json 提升（->> 是 PG 方言，R168 双库盲区判例），全部走强类型列。 -->
+    <select id="selectConfigCoordinatesByConnectionId"
+            resultMap="ConnectionConfigCoordinateProjectionMap">
+        SELECT r.namespace_id AS namespace_id,
+               r.namespace_name AS namespace_name,
+               r.config_group AS config_group,
+               r.data_id AS data_id,
+               r.config_format AS config_format,
+               r.environment AS environment
+        FROM infra_connection_snapshot_record r
+        INNER JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        WHERE s.status = 'PUBLISHED'
+          AND r.connection_id = #{connectionId}
+        ORDER BY r.data_id, r.config_group, r.namespace_id
     </select>
 
     <!-- PG 方言（UPDATE ... FROM）：底座强制 PG（InfrastructureDataSourceConfig），

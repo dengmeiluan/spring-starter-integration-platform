@@ -108,10 +108,11 @@ test('C1-②：失败绝不落成「0 命中」——独立 failed 态 + 重试�
 test('R151：检索 effect 持 AbortController，cleanup abort 且 cancelled 双保险保留', () => {
   // 页面半：防抖只管「停手才发」，继续输入/切命名空间仍叠加 60s 档重扫——
   // effect cleanup 必须 abort 上一次在途请求（断连接），cancelled 继续守渲染层。
+  // 2026-11-22 波14 W-A6·任务3：调用形状加 group（分组过滤进同一 effect/同一 abort 纪程）。
   assert.match(page, /const controller = new AbortController\(\);/, 'effect 缺 AbortController');
   assert.match(
     page,
-    /searchContent\(\{ keyword: kw, namespaceId: activeNamespaceId \?\? undefined, signal: controller\.signal \}\)/,
+    /searchContent\(\{\s*keyword: kw,\s*namespaceId: activeNamespaceId \?\? undefined,\s*group: contentSearchGroup \?\? undefined,\s*signal: controller\.signal,\s*\}\)/,
     'searchContent 调用没传 controller.signal（abort 无从抵达 axios 层）',
   );
   assert.match(
@@ -119,6 +120,23 @@ test('R151：检索 effect 持 AbortController，cleanup abort 且 cancelled 双
     /return \(\) => \{\s*cancelled = true;\s*controller\.abort\(\);\s*\};/,
     'cleanup 必须 cancelled 与 abort 双置（渲染层/服务端压力层各自保留）',
   );
+});
+
+/*
+ * 任务3（2026-11-22 波14 W-A6）：searchContent 发 group——REST 已支持（Controller
+ * 的 group 可选参数），api 层透传 + 页面分组下拉（选项复用 groupSelectSource，
+ * ns 级坐标随切命名空间清空，不落 cc-group 深链——内容检索是会话性动作）。
+ */
+test('任务3：searchContent 透传 group——api 空值不发 + 页面分组下拉同源 groupSelectSource', () => {
+  assert.match(api, /group\?: string;/, 'searchContent 缺可选 group 参数');
+  assert.match(api, /params\.group \? \{ group: params\.group \} : \{\}/, 'group 必须空值不发（空串=限定空分组的假筛选）');
+  // 页面下拉：aria 锚 + 选项源与坐标模式分组下拉同一份事实源
+  assert.match(page, /aria-label="按分组缩小内容检索范围"/, '缺内容检索分组下拉');
+  assert.match(page, /options=\{groupSelectSource\.map/, '分组选项必须复用 groupSelectSource（不另造第二份分组事实源）');
+  // 切 ns 清分组（分组是 ns 级坐标，旧 ns 的组在新 ns 发出去必然空集）
+  assert.match(page, /useEffect\(\(\) => \{\s*setContentSearchGroup\(null\);\s*\}, \[activeNamespaceId\]\)/, '切命名空间必须清内容检索分组');
+  // 会话性动作不进深链（cc-group 是坐标检索的浏览位置语义）
+  assert.doesNotMatch(page, /cc-group[^']*contentSearchGroup/, '内容检索分组不得写进 cc-group 深链');
 });
 
 test('C1-②：点击命中走 openConfig 同链，坐标 ns 以命中行为准（跨命名空间）', () => {

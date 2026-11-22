@@ -30,6 +30,11 @@ import { useAuthStore } from '../store/auth';
 import { copyWithManualFallback } from '../utils/manualCopy';
 // 2026-11-19：读数带可收起——与连接页/服务配置页同一个 hook、各记各的偏好键。
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
+// 2026-11-22 波14 W-A6·任务6：空态「去连接中心看该环境」指路——复用卡片次级动作
+// 同一出口 goConnectionsFromPlatformLinks（URL 构造/from 返回条/postMessage 双轨
+// 全在 crossModuleNav 单源，本页不另拼一份裸 URL）。
+import { goConnectionsFromPlatformLinks } from './crossModuleNav';
+import { useNavigate } from '../shell/reactRouterShim';
 // B4：KeepAlive 二次进入的 ?q= 深链重读（另三页 usePageUrlParamSync 同款接线）
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalette';
@@ -333,6 +338,21 @@ export default function PlatformLinksPage() {
     setEditing(null);
     setModalOpen(true);
   }, []);
+  /*
+   * 空态指路出口（2026-11-22 波14 W-A6·任务6）：「按环境筛无果」最常见来路是
+   * R188 的连接中心 env 深链（该环境面板「打开平台链接页」）——回连接中心看同
+   * 环境的连接是对称动线。复用卡片次级动作同一出口 goConnectionsFromPlatformLinks
+   * （env 精确筛选 + from 返回条 + postMessage 双轨全在单源 helper 里）。仅
+   * envFilter 非空时给（纯关键词筛空时连接中心没有对应上下文，清筛选即是出路，
+   * 不给第二个钮凑数）。
+   */
+  const navigateConsoleRoute = useNavigate();
+  const goConnectionsForEnv = useCallback(() => {
+    if (!envFilter.trim()) {
+      return;
+    }
+    goConnectionsFromPlatformLinks(envFilter, navigateConsoleRoute);
+  }, [envFilter, navigateConsoleRoute]);
   const openEdit = (link: InfrastructurePlatformLinkVO) => {
     setEditing(link);
     setModalOpen(true);
@@ -553,7 +573,20 @@ export default function PlatformLinksPage() {
       )}
 
       {!loading && !loadError && links.length > 0 && groups.length === 0 && (keyword.trim() || envFilter) ? (
-        <EmptyState description={`没有匹配${[keyword.trim() ? `「${keyword.trim()}」` : '', envFilter ? `环境「${envFilter}」` : ''].filter(Boolean).join(' + ')}的平台链接，换个条件试试`} />
+        <EmptyState description={`没有匹配${[keyword.trim() ? `「${keyword.trim()}」` : '', envFilter ? `环境「${envFilter}」` : ''].filter(Boolean).join(' + ')}的平台链接`}
+          hint={envFilter
+            ? `该环境还没有登记平台链接——连接中心有同环境的连接与资源上下文`
+            : '清掉关键词即可回到全部分组'}
+        >
+          {/*
+            空态行动钮（2026-11-22 波14 W-A6·任务6）：清筛选（词+环境一键清，URL 参数
+            由回写 effect 同步抹掉）+ env 深链来路的对称指路（连接中心同环境）。
+          */}
+          <Button size="small" onClick={() => { setKeyword(''); setEnvFilter(''); }}>清筛选</Button>
+          {envFilter ? (
+            <Button size="small" onClick={goConnectionsForEnv}>去连接中心看「{envFilter}」环境</Button>
+          ) : null}
+        </EmptyState>
       ) : null}
 
       {!loadError && (keyword.trim() || envFilter) && groups.length > 0 ? (

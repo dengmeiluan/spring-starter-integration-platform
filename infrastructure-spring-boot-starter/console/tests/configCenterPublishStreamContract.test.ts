@@ -16,12 +16,17 @@ const read = (rel: string) => stripComments(
 );
 const drawer = read('../src/features/config-center/ConfigPublishStreamDrawer.tsx');
 
-test('契约①：跨配置全库流水——fetchPublishAudit 调用不传 dataId（任意坐标过滤由命名空间/组承担）', () => {
+test('契约①：跨配置全库流水——坐标三键全可选过滤（空值整个消失），分页参数必传', () => {
   const call = /fetchPublishAudit\(\{[\s\S]*?\}\);/.exec(drawer)?.[0] ?? '';
   assert.ok(call, '发布流水必须走既有 fetchPublishAudit（api 已暴露全参数，零追加）');
   assert.ok(call.includes('pageNum'), '分页参数必须传');
   assert.ok(call.includes('pageSize'), '分页参数必须传');
-  assert.ok(!call.includes('dataId'), '页面级流水不传 dataId——传了就退回单配置视角');
+  // 2026-11-22 波14 W-A6·任务1：dataId 过滤补位（REST 本就收、api 层已透传）——
+  // 空值仍必须从 params 里整个消失（空串=限定空坐标的假筛选，与 ns/group 同纪律）。
+  assert.match(call, /dataIdApplied\.trim\(\) \? \{ dataId: dataIdApplied\.trim\(\) \} : \{\}/,
+    'dataId 过滤必须空值不发');
+  // dataId 输入存在且是 draft/applied 两段式（回车应用，不逐键一请求——group 同款）
+  assert.match(drawer, /aria-label="按数据文件筛选发布流水"/, '缺 dataId 服务端过滤输入');
 });
 
 test('契约②：md5 只摘要不渲染原文——shortMd5 接线 + mono 令牌', () => {
@@ -66,11 +71,31 @@ test('契约⑦：防串台 epoch——筛选变更/重开作废在途回包', (
  * 三件事：归一走 auditOpType（api 层单源，旧行缺字段兜底 PUBLISH）、DELETE 警示档
  * （--qh-warning 琥珀——删除是不可逆动作，凭据=琥珀不用 error 红判例延伸）、
  * PUBLISH（含旧行兜底）中性次要文本勿特殊显示。
+ * 2026-11-22 波14 W-A6·任务2：ROLLBACK 第三档（一键回滚入审计后回滚行此前误显
+ * 「发布」；api 层 auditOpType 已放宽三值）——色彩照「灰度」徽标琥珀档
+ * （var(--qh-warning)），字重不加 600（删除专属强调档，回滚烈度低一档）。
  */
-test('契约⑧：opType 列——auditOpType 归一 + DELETE 警示档 + PUBLISH 勿特殊显示', () => {
+test('契约⑧：opType 列——auditOpType 归一 + DELETE/ROLLBACK 警示档 + PUBLISH 勿特殊显示', () => {
   assert.match(drawer, /const op = auditOpType\(record\);/, 'opType 归一必须走 api 层 auditOpType（旧行兜底 PUBLISH 的单源）');
-  assert.match(drawer, /color: 'var\(--qh-warning\)'/, 'DELETE 行必须警示档（--qh-warning 琥珀）');
-  // DELETE 是强调档（weight 600），PUBLISH 是 secondary——两档语义不得互换
-  assert.match(drawer, /\.\.\.\(op === 'DELETE' \? \{ color: 'var\(--qh-warning\)', fontWeight: 600 \} : null\)/, '警示档样式必须只作用于 DELETE 行');
-  assert.match(drawer, /type=\{op === 'DELETE' \? undefined : 'secondary'\}/, 'PUBLISH（含旧行兜底）必须中性 secondary，勿特殊显示');
+  assert.match(drawer, /color: 'var\(--qh-warning\)'/, 'DELETE/ROLLBACK 行必须警示档（--qh-warning 琥珀）');
+  // DELETE 是强调档（weight 600），PUBLISH 是 secondary——档位语义不得互换
+  assert.match(drawer, /\.\.\.\(op === 'DELETE' \? \{ color: 'var\(--qh-warning\)', fontWeight: 600 \}/, 'DELETE 警示档必须保留 600 强调');
+  assert.match(drawer, /: op === 'ROLLBACK' \? \{ color: 'var\(--qh-warning\)' \}/, 'ROLLBACK 第三档必须琥珀但不加 600（回滚可重做，烈度低一档）');
+  assert.match(drawer, /type=\{op === 'DELETE' \|\| op === 'ROLLBACK' \? undefined : 'secondary'\}/, '警示两档不得套 secondary；PUBLISH（含旧行兜底）必须中性 secondary');
+  assert.match(drawer, /\{op === 'DELETE' \? '删除' : op === 'ROLLBACK' \? '回滚' : '发布'\}/, '三档文案：删除/回滚/发布（ROLLBACK 不得误显「发布」）');
+});
+
+/*
+ * 契约⑨（2026-11-22 波14 W-A6·任务1）：流水行 dataId 可点——跳配置中心定位该配置。
+ * 四件事：buildConfigCenterUrl 单源构造器（cc-ns/cc-group/cc-kw 三键不另拼）、
+ * from=发布流水（返回条上下文）、postMessage 双轨（IAB 嵌入下 iframe shim 跳转
+ * query 会丢——goConnectionsFromConfigCenter 同款出口纪律）、无 dataId 行保持 '—'
+ * 不可点（null 坐标不编造跳转）。
+ */
+test('契约⑨：行 dataId 可点——buildConfigCenterUrl 单源 + from=发布流水 + 双轨出口', () => {
+  assert.match(drawer, /buildConfigCenterUrl\(\{/, 'dataId 跳转必须走 crossModuleNav 单源构造器（不另拼 cc-* 参数）');
+  assert.match(drawer, /from: \{ path: CONFIG_CENTER_PATH, label: '发布流水' \}/, 'from 必须带「发布流水」上下文（label 单源写死一处）');
+  assert.match(drawer, /postCrossModuleNavToHost\(url\);/, 'IAB 嵌入必须 postMessage 双轨（只 navigate 会丢 query）');
+  assert.match(drawer, /data-testid="cc-publish-stream-dataid"/, '缺 dataId 可点行测试锚');
+  assert.match(drawer, /\) : '—'\}/, '无 dataId 的行必须保持占位符不可点');
 });

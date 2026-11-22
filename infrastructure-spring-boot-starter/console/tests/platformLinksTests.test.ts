@@ -666,4 +666,31 @@ test('groupPlatformLinks returns an empty array for empty input', () => {
     assert.match(card, /const navigateInConsole = navigateConsoleRoute\(\);/, '缺 shim 导航闭包');
     assert.match(card, /看该环境的连接/);
   });
+
+  /*
+   * 空态行动钮（2026-11-22 波14 W-A6·任务6）：筛后空态此前只有一句「换个条件试试」
+   * ——六板块空态最弱（无出口无指路）。两件：清筛选钮（词+环境一键清，URL 参数由
+   * 回写 effect 同步抹掉）；env 深链来路的对称指路（回连接中心看同环境连接——
+   * 复用卡片次级动作同一 helper，不另拼 URL）。
+   */
+  test('筛后空态行动钮：清筛选（词+环境）+ env 来路对称指路（goConnectionsFromPlatformLinks 同链）', () => {
+    // 空态本体（有数据但筛完为空的分支）必须落在 EmptyState（行动钮位 children）。
+    // 本段自读页面源码（与 R44 段同风格）：本块没有上方的 page 快照变量。
+    const pageSrc = stripComments(readFileSync(
+      new URL('../src/pages/PlatformLinksPage.tsx', import.meta.url),
+      'utf8',
+    ));
+    const emptyAt = pageSrc.indexOf('没有匹配');
+    assert.ok(emptyAt > 0, '缺筛后空态');
+    const slice = pageSrc.slice(emptyAt - 400, emptyAt + 1600);
+    assert.match(slice, /<EmptyState/, '筛后空态必须走 EmptyState（hint/children 行动钮位）');
+    assert.match(slice, /setKeyword\(''\); setEnvFilter\(''\);/, '清筛选钮必须词+环境一键清（URL 参数随回写 effect 抹掉）');
+    // 指路钮只在 envFilter 在场时渲染（纯关键词筛空时连接中心无对应上下文）
+    assert.match(slice, /\{envFilter \? \(/, '环境指路钮必须以 envFilter 在场为前提');
+    // helper 接线在组件体（不在空态渲染窗口内），对全文断言
+    assert.match(pageSrc, /goConnectionsFromPlatformLinks\(envFilter, navigateConsoleRoute\)/, '指路必须复用卡片次级动作同一 helper（单源出口，不另拼 URL）');
+    assert.match(slice, /去连接中心看「\{envFilter\}」环境/, '指路钮文案必须带具体环境');
+    // 空态 hint 有指路文案（不是干巴巴一句「没有」）
+    assert.match(slice, /hint=\{envFilter/, '空态必须带 hint 指路段（env 在场时给上下文指路）');
+  });
 }

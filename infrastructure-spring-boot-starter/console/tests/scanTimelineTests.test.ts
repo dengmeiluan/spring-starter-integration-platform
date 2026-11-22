@@ -21,6 +21,7 @@ import {
   reduceScanSnapshotEvent,
   saveScanSnapshot,
   scanPostureRows,
+  scanPostureRowsOrdered,
   scanPostureSummary,
   scanSnapshotCounts,
   scanSnapshotStatusPresentation,
@@ -125,6 +126,7 @@ test('scanPostureRows：failureSources 按 locatorConnectionId join 到来源行
       sourceLabel: '甲源',
       status: 'FAILED',
       lastSuccessAt: '2026-11-20T10:00:00',
+      nextAttemptAt: null,
       errorCode: 'CREDENTIAL_REJECTED',
       errorSummary: '只读凭据被回收',
       consecutiveFailures: 4,
@@ -158,6 +160,29 @@ test('scanPostureSummary：四档计数，null/未知值归「尚未扫描」', 
     failed: 1,
     unscheduled: 1,
   });
+});
+
+// ── 2b. 失败优先排序（波14 W-A7 任务2） ───────────────────────────────────
+
+test('scanPostureRowsOrdered：失败优先 FAILED 提前、PARTIAL 次之，同档保序（稳定排序）', () => {
+  const rows = scanPostureRows([
+    descriptor({ sourceId: 's1', scanStatus: 'SUCCESS' }),
+    descriptor({ sourceId: 'f1', scanStatus: 'FAILED' }),
+    descriptor({ sourceId: 'p1', scanStatus: 'PARTIAL' }),
+    descriptor({ sourceId: 's2', scanStatus: 'SUCCESS' }),
+    descriptor({ sourceId: 'f2', scanStatus: 'FAILED' }),
+    descriptor({ sourceId: 'u1' }), // 未扫描
+  ], null);
+  const ordered = scanPostureRowsOrdered(rows, true);
+  // FAILED 最前、PARTIAL 次之；其余（SUCCESS/未扫描）保持目录相对顺序
+  assert.deepEqual(ordered.map((row) => row.sourceId), ['f1', 'f2', 'p1', 's1', 's2', 'u1']);
+  // 排序是拷贝：原数组不被原地改动（保序口径不被切换开关污染）
+  assert.deepEqual(rows.map((row) => row.sourceId), ['s1', 'f1', 'p1', 's2', 'f2', 'u1']);
+});
+
+test('scanPostureRowsOrdered：failedFirst=false 引用原样返回（memo 依赖不因关闭而失效）', () => {
+  const rows = scanPostureRows([descriptor({ sourceId: 'a' })], null);
+  assert.equal(scanPostureRowsOrdered(rows, false), rows);
 });
 
 test('hasScanSignal：null=未扫描是有效信号；字段全缺且无 coverage 才降级', () => {
@@ -348,18 +373,68 @@ test('ScanTimeline：上次成功走 RelativeTime（相对时间主文案），W
   assert.match(timelineSource, /formatDuration\(snapshot\.elapsedMs\)/, '耗时未走 formatDuration');
 });
 
-test('ScanTimeline 诚实降级：无扫描信号一句话说明，不摆空壳；不造倒计时', () => {
+test('ScanTimeline 诚实降级：无扫描信号一句话说明，不摆空壳；不造轮扫倒计时', () => {
   assert.match(
     timelineSource,
     /定时扫描状态未下发/,
     '缺「定时扫描状态未下发」诚实态文案（后端未装配 Scheduler/字段缺失时的降级面）',
   );
-  // 后端任何 VO 都没有「下次扫描/退避到期」字段：不得出现倒计时**计算**（说明
-  // 「为什么不显示倒计时」的文案是诚实的，不在禁止之列）
+  // 「下次扫描」的轮扫节奏时刻后端任何 VO 都不下发（scan_state 只有失败退避的
+  // next_attempt_after）：不得出现轮扫倒计时**计算**（2026-11-22 波14 起失败退避的
+  // 重试时刻是记录事实、随徽标悬停展示，不在「造倒计时」禁止之列——文案里说明
+  // 「为什么不显示轮扫倒计时」也是诚实的）
   assert.doesNotMatch(
     timelineSource,
     /距下次扫描还有|countdown|nextScanAt|backoffUntil/,
     '出现了倒计时计算——后端无该字段，属虚构',
   );
-  assert.match(timelineSource, /后端未下发下次扫描时间/, '缺「为什么不显示倒计时」的诚实说明');
+  assert.match(timelineSource, /不展示轮扫倒计时/, '缺「为什么不显示轮扫倒计时」的诚实说明');
+});
+
+// ── 6. 波14 W-A7：读数常新（双通道重拉）+ 失败优先 ─────────────────────────
+
+test('ScanTimeline 读数常新：60s 定时 + 刷新任务锚定/终态事件触发重拉 + 数据时刻标注', () => {
+  // 页面 KeepAlive 常驻，挂载拉一次 = 徽标陈旧数小时还像实时——双通道重拉是
+  // 本页诚实纪律的硬约束。定时通道：60s interval（与后端 options 服务端缓存同节拍）
+  assert.match(timelineSource, /setInterval\(fetchCoverage, 60_000\)/, '缺 60s 定时重拉通道');
+  assert.match(timelineSource, /clearInterval/, '定时器未随卸载清理');
+  // 事件通道：coverage 只在资源刷新任务推进中变化——锚定（jobId 变化）与落终态
+  // 两个时刻重拉，逐源事件不拉（308 源任务=308 次 GET 无意义）
+  assert.match(timelineSource, /snapshot\.jobId !== mark\.jobId \|\| \(terminal && !mark\.terminal\)/, '缺事件触发重拉判据（锚定/终态）');
+  // 数据时刻如实展示：头部「最后更新 HH:mm:ss」——读数是某个时刻的快照，不是实时流
+  assert.match(timelineSource, /最后更新 \{formatCoverageClock\(coverageUpdatedAt\)\}/, '缺「最后更新 {HH:mm:ss}」数据时刻标注');
+});
+
+test('ScanTimeline 失败优先：切换钮 + 计数徽标 + 偏好键 infra.scan.failedFirst.v1', () => {
+  assert.match(timelineSource, /scanPostureRowsOrdered\(scanPostureRows\(sources, coverage\), failedFirst\)/, '态势行未走失败优先排序投影');
+  assert.match(timelineSource, /aria-pressed=\{failedFirst\}/, '切换钮缺 aria-pressed（排序开关语义）');
+  assert.match(timelineSource, /失败优先/, '缺「失败优先」切换钮');
+  assert.match(timelineSource, /\{summary\.failed\.toLocaleString\(\)\} 失败/, '缺「N 失败」计数徽标（读数带同数）');
+  assert.match(timelineSource, /'infra\.scan\.failedFirst\.v1'/, '偏好键字面量缺失（prefsKeys 已登记，此处锁消费）');
+});
+
+// ── 7. 波14 W-F11 任务3：失败源退避重试时刻（sources 端点波9 nextAttemptAt） ─
+
+test('scanPostureRows：nextAttemptAt 从 sources 端点透传，undefined 归一 null', () => {
+  // 波9 起 sources VO 下发 next_attempt_after（退避到期）；coverage.failureSources
+  // 只有 errorCode 族——重试时刻与失败细节不同源，行模型两路合并、各自缺席不编造。
+  const rows = scanPostureRows([
+    descriptor({ sourceId: 'f1', scanStatus: 'FAILED', nextAttemptAt: '2026-11-22T10:30:00' }),
+    descriptor({ sourceId: 's1', scanStatus: 'SUCCESS' }), // 旧后端不下发该字段=undefined
+  ], null);
+  assert.equal(rows[0].nextAttemptAt, '2026-11-22T10:30:00');
+  assert.equal(rows[1].nextAttemptAt, null);
+});
+
+test('ScanStatusBadge 悬停补重试时刻：scanNextAttemptText 单源消费，无值不出行', () => {
+  assert.match(badgeSource, /import \{ scanNextAttemptText \} from '\.\/resourceLocatorView';/, '未复用 scanNextAttemptText（重试文案第二真相源风险——资源详情扫描 tab 同函数）');
+  assert.match(badgeSource, /scanNextAttemptText\(nextAttemptAt\)/, 'nextAttemptAt 未走人话文案');
+  // 无值（null/过期/非法串→null）不渲染行：文案函数返回 null 时整行不进悬停
+  assert.match(badgeSource, /if \(retryText\) \{/, '重试行不受 null 门控');
+  // props 面：nextAttemptAt 是可选细节，默认 null（缺省即不出行）
+  assert.match(badgeSource, /nextAttemptAt\?: string \| null;/);
+});
+
+test('ScanTimeline 接线：态势行把 nextAttemptAt 传给徽标（失败源悬停可见重试时刻）', () => {
+  assert.match(timelineSource, /nextAttemptAt=\{row\.nextAttemptAt\}/, '徽标未收到退避到期时间');
 });

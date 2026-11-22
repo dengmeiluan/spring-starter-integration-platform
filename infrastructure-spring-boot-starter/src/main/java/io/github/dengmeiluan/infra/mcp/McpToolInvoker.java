@@ -21,14 +21,18 @@ import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigDeleteResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigRollbackResult;
+import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchService;
+import io.github.dengmeiluan.infra.core.JdbcConfigPublishAuditStore;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureConsoleLinkRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigRollbackRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceLiveSearchRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
@@ -140,6 +144,15 @@ public class McpToolInvoker implements McpToolDispatcher {
      */
     private InfrastructureRedisKeyProbeService redisKeyProbeService;
     /**
+     * 2026-11-22 波14 W-J3：发布审计查询面（infra_config_center.publish-audit）。可为
+     * null（核心未装配时该 @Service 不存在——REST /publish-audit 同一依赖），null 时该
+     * action 结构化返回 available:false（与 REST「宿主无 DataSource 只有 SPI 账」同语义，
+     * 绝不报「工具没实现」也不伪造空流水）。判例同 {@link #redisKeyProbeService}：
+     * 构造链被自动配置钉死，为一个可缺依赖改装配签名会让所有自定义 dispatcher 的宿主
+     * 跟着改。
+     */
+    private InfrastructureConfigPublishAuditService publishAuditService;
+    /**
      * 2026-11-22 RESOURCE/SOURCE 行级判据三件套（统一搜索 MCP 面接线）：与 REST 面
      * {@code InfrastructureUnifiedSearchQueryService#resolveResourceAuthz} **同一判据链**
      * 的依赖——policy.allowedCatalogScope → catalogMapper.selectAuthorizedSourceKeys。
@@ -204,6 +217,13 @@ public class McpToolInvoker implements McpToolDispatcher {
     public void setRedisKeyProbeService(
             InfrastructureRedisKeyProbeService redisKeyProbeService) {
         this.redisKeyProbeService = redisKeyProbeService;
+    }
+
+    /** 发布审计查询面软注入（理由见字段注释——判例同 {@link #setRedisKeyProbeService}）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPublishAuditService(
+            InfrastructureConfigPublishAuditService publishAuditService) {
+        this.publishAuditService = publishAuditService;
     }
 
     /**
@@ -794,6 +814,55 @@ public class McpToolInvoker implements McpToolDispatcher {
                 receipt.put("deletedAtEpochMs", Long.valueOf(deleted.getDeletedAtEpochMs()));
                 return receipt;
             }
+            if ("rollback-config".equals(action)) {
+                /*
+                 * 2026-11-22 波14 W-J3：一键回滚（写动作，守卫链全复用 REST POST /rollback
+                 * 的服务层链——public 两道红线/组白名单/生产开关（与发布同门
+                 * allow-publish-production）都在 service.rollback 内承担，MCP 层不重复裁决
+                 * 也不放松任何一道）。门禁四道与 publish-config/delete-config 完全镜像：
+                 * allow-write（key 总闸）+ 双权（view 已由分支共性把住 + write）+ per-key ns
+                 * 作用域 + confirm=true（照 delete-config 形态——回滚是覆盖写，模型调用
+                 * 没有「看着原文点确认」的语境）。expectedMd5 **必填**（REST 面也必填——
+                 * 回滚没有「可空=无锁」契约位，绝不无锁盲滚盖掉别人的新版本）。
+                 * ROLLBACK_CONFLICT → -32603 如实带码（语义=重新 get-config 取新 md5 再试）。
+                 * 审计 opType=ROLLBACK 在服务层落账；本层 argsDigest 由 handler 统一留档
+                 * （expectedMd5 非敏感键名、不命中敏感片段表——MD5 摘要本身不含原文）。
+                 */
+                requireWrite(principal);
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                requirePermission(principal, CONFIG_CENTER_WRITE);
+                String namespaceId = requireText(args, "namespaceId");
+                String dataId = requireText(args, "dataId");
+                String expectedMd5 = requireText(args, "expectedMd5");
+                long nid = requireLong(args, "nid");
+                if (nid < 1) {
+                    throw McpException.invalidParams(
+                            "nid 必须是正整数历史版本 id（来自 list-history 返回的 records[].nid）");
+                }
+                requireConfigNamespaceAllowed(principal, namespaceId);
+                requireConfirm(args);
+                InfrastructureConfigRollbackRequest request = new InfrastructureConfigRollbackRequest();
+                request.setNamespaceId(namespaceId);
+                request.setGroup(str(args, "group"));
+                request.setDataId(dataId);
+                request.setNid(Long.valueOf(nid));
+                request.setExpectedMd5(expectedMd5);
+                InfrastructureConfigRollbackResult rolledBack;
+                try {
+                    rolledBack = configCenterService.rollback(request);
+                } catch (InfrastructureConfigCenterException ex) {
+                    throw rollbackFailureToRpc(ex);
+                }
+                // R143：全分支 Map。回执只回坐标 + 回滚源 nid + 回滚后内容 md5 + 服务端时刻。
+                Map<String, Object> receipt = new LinkedHashMap<String, Object>();
+                receipt.put("namespaceId", rolledBack.getNamespaceId());
+                receipt.put("group", rolledBack.getGroup());
+                receipt.put("dataId", rolledBack.getDataId());
+                receipt.put("nid", Long.valueOf(rolledBack.getNid()));
+                receipt.put("md5", rolledBack.getMd5());
+                receipt.put("rolledBackAtEpochMs", Long.valueOf(rolledBack.getRolledBackAtEpochMs()));
+                return receipt;
+            }
             if ("diff".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 String leftNamespaceId = str(args, "leftNamespaceId");
@@ -846,6 +915,14 @@ public class McpToolInvoker implements McpToolDispatcher {
             if ("list-listeners".equals(action)) {
                 requirePermission(principal, CONFIG_CENTER_VIEW);
                 return configCenterListeners(principal, args);
+            }
+            if ("publish-audit".equals(action)) {
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                return configCenterPublishAudit(principal, args);
+            }
+            if ("referencing-resources".equals(action)) {
+                requirePermission(principal, CONFIG_CENTER_VIEW);
+                return configCenterReferencingResources(principal, args);
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -1004,6 +1081,16 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // agent 不回显口径就无法区分「无权看」与「没有」；infra_session 是外部接入
                 // 自检的入口，口径必须在这里可查。
                 session.put("credentialScope", principal.getCredentialScope().wireName());
+                // 2026-11-22 波14 W-J1：细粒度口径摘要三键（整数计数，无=0）。只回**计数**
+                // 不回清单（清单本体与逐 key 口径走密钥台账 keys-get，session 是自检面不是
+                // 管理面）：agent 据此知道「这把 key 还有字段白名单/命名空间圈/覆盖条目在
+                // 生效」，再决定要不要找签发人查明细。
+                McpCredentialPolicy policy = principal.getCredentialPolicy();
+                session.put("fieldAllowlistCount", Integer.valueOf(policy.getFieldAllowlist() == null
+                        ? 0 : policy.getFieldAllowlist().size()));
+                session.put("namespacesCount", Integer.valueOf(policy.getNamespaces() == null
+                        ? 0 : policy.getNamespaces().size()));
+                session.put("scopeOverrideCount", Integer.valueOf(policy.getScopeOverrideCount()));
                 return session;
             }
             throw McpException.actionUnsupported(tool, action);
@@ -1712,6 +1799,10 @@ public class McpToolInvoker implements McpToolDispatcher {
         query.setKeyword(connectionId);
         query.setPageNum(1);
         query.setPageSize(McpResourceReader.LOOKUP_PAGE_SIZE);
+        // 2026-11-22 波14 W-J1：per-key ns 作用域下推（与 list/refresh 同一条链——
+        // applyConnectionNamespaceScope 的 S2 判例：下推不后滤）。单查缺这一步时，圈了 ns
+        // 的 key 按 connectionId 仍可单查圈外连接——get 就成了 list 口径的旁路（P0）。
+        applyConnectionNamespaceScope(principal, query);
         InfrastructureConnectionListVO page = connectionService.list(query);
         InfrastructureConnectionVO matched = null;
         if (page != null && page.getRecords() != null) {
@@ -2319,6 +2410,36 @@ public class McpToolInvoker implements McpToolDispatcher {
     }
 
     /**
+     * rollback-config 的服务层异常 → JSON-RPC 错误（2026-11-22 波14 W-J3，判例与
+     * {@link #publishFailureToRpc} / {@link #deleteFailureToRpc} 逐条镜像）：
+     * PUBLIC_WRITE_FORBIDDEN / PRODUCTION_ROLLBACK_FORBIDDEN（REST 403）是策略拒绝 →
+     * -32003 forbidden（对 agent 的含义=「换命名空间或走人工流程」，不是参数错）；
+     * ROLLBACK_CONFLICT（REST 409）是乐观锁冲突 → -32603 家族如实带码（语义=「重新
+     * get-config 取新 md5 再试」，可自愈重试，不是事故）；其余（HISTORY_NOT_AVAILABLE /
+     * DATA_PLANE_TIMEOUT 等）→ -32603 带域码名——回滚是写动作，历史能力缺失绝不能
+     * 结构化返回「成功形态」（那是 list-history 这类只读动作的判例）。
+     */
+    private static McpException rollbackFailureToRpc(InfrastructureConfigCenterException ex) {
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PUBLIC_WRITE_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode()
+                    + "（public 是共享命名空间，回滚就是覆盖写、严禁；无任何开关可放行——"
+                    + "请改在业务命名空间操作，或走数据面人工流程）");
+        }
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.PRODUCTION_ROLLBACK_FORBIDDEN) {
+            return McpException.forbidden(ex.getCode()
+                    + "（生产命名空间默认拒回滚；MCP 面与 REST /config-center/rollback 同一条"
+                    + "服务层链，与发布同门开关 infrastructure.config-center.allow-publish-production"
+                    + " 由宿主运维决策——回滚是覆盖写，风险同级，一体决策）");
+        }
+        if (ex.getErrorCode() == InfrastructureConfigCenterErrorCode.ROLLBACK_CONFLICT) {
+            return McpException.internal(ex.getCode()
+                    + "——想覆盖的基线已被他人修改，请重新 get-config 取新 md5 作 expectedMd5 再试"
+                    + "（不是事故，重试可自愈；绝不无锁盲滚盖掉别人的新版本）");
+        }
+        return McpException.internal("数据面错误 " + ex.getCode() + "：" + ex.getSafeMessage());
+    }
+
+    /**
      * get-config 出口补 md5（2026-11-21 配置写路径）：对<b>出参 content</b>（本 key 实际
      * 拿到的、已过截断与口径脱敏的内容）计算 MD5——与 REST GET /config 的 ETag 头同算法
      * 同值（UTF-8 字节的 MD5 hex 小写，算法副本见下 {@link #md5Hex}）。null VO 原样返回
@@ -2777,6 +2898,107 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
     }
 
+    /** publish-audit 分页护栏（与 REST /publish-audit、list-history 同档：默认 10、上限 100）。 */
+    private static final int AUDIT_DEFAULT_PAGE_SIZE = 10;
+    private static final int AUDIT_MAX_PAGE_SIZE = 100;
+    /** referencing-resources 的 limit 护栏（与 REST /referencing-resources 同档：默认 20、上限 50）。 */
+    private static final int REFERENCING_DEFAULT_LIMIT = 20;
+    private static final int REFERENCING_MAX_LIMIT = 50;
+
+    /**
+     * 发布审计流水查询（publish-audit，2026-11-22 波14 W-J3）：按坐标
+     * （namespaceId/group/dataId 均可选过滤）查 starter 内置审计表
+     * {@code infra_config_publish_audit}——「这份配置谁在什么时候发/删/滚过」，
+     * 复用 REST GET /config-center/publish-audit 的同一份
+     * {@link InfrastructureConfigPublishAuditService} 查询（坐标过滤、时间倒序、
+     * 只回 MD5 摘要——审计表就没有原文这一列）。
+     *
+     * <p><b>诚实降级</b>：查询面未装配（{@code setPublishAuditService} 没被注入）或
+     * 宿主无 DataSource（hasInternalStore=false）→ 结构化返回
+     * {@code {available:false}}（与 REST 的 available=false 同语义——「查不了」与
+     * 「没有流水」（available=true 空列表）必须可区分，绝不互相冒充）。
+     *
+     * <p>分页照 list-history 形态（pageNum/pageSize，超限 -32602 而非收敛——收敛等于
+     * 把模型要的页换成另一页）；审计表不回总数，翻页靠「本页条数 &lt; pageSize」判读完
+     * （REST 同口径）。per-key ns 作用域：显式收窄到某命名空间时判定（判例同
+     * search-content——缺省=全部命名空间的流水目录，不触配置内容面）。
+     */
+    private Object configCenterPublishAudit(McpPrincipal principal, Map<String, Object> args) {
+        String namespaceId = str(args, "namespaceId");
+        if (namespaceId != null && !namespaceId.isEmpty()) {
+            requireConfigNamespaceAllowed(principal, namespaceId);
+        }
+        int pageNum = integer(args, "pageNum", 1);
+        if (pageNum < 1) {
+            throw McpException.invalidParams("pageNum 必须 ≥ 1，实际收到 " + pageNum);
+        }
+        int pageSize = integer(args, "pageSize", AUDIT_DEFAULT_PAGE_SIZE);
+        if (pageSize < 1 || pageSize > AUDIT_MAX_PAGE_SIZE) {
+            throw McpException.invalidParams("pageSize 取值 1~" + AUDIT_MAX_PAGE_SIZE
+                    + "，实际收到 " + pageSize);
+        }
+        boolean available = publishAuditService != null && publishAuditService.hasInternalStore();
+        List<Map<String, Object>> records = new ArrayList<Map<String, Object>>();
+        if (available) {
+            for (JdbcConfigPublishAuditStore.PublishAuditRecord row : publishAuditService
+                    .listPublishAudit(namespaceId, str(args, "group"), str(args, "dataId"),
+                            pageSize, (pageNum - 1) * pageSize)) {
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("atEpochMs", Long.valueOf(row.getAtEpochMs()));
+                item.put("namespaceId", row.getNamespaceId());
+                item.put("group", row.getGroup());
+                item.put("dataId", row.getDataId());
+                item.put("contentMd5", row.getContentMd5());
+                item.put("operator", row.getOperator());
+                item.put("success", Boolean.valueOf(row.isSuccess()));
+                item.put("reasonCode", row.getReasonCode());
+                item.put("opType", row.getOpType());
+                records.add(item);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        // false（无内置表）与空列表（没发布过）必须可区分（REST 同判例）
+        result.put("available", Boolean.valueOf(available));
+        result.put("records", records);
+        result.put("pageNum", Integer.valueOf(pageNum));
+        result.put("pageSize", Integer.valueOf(pageSize));
+        return result;
+    }
+
+    /**
+     * 配置→资源位置反查（referencing-resources，2026-11-22 波14 W-J3）：「这份配置被
+     * 哪些资源位置引用」——复用 service 的 {@code listReferencingResources}（事实源
+     * infra_resource_catalog 位置行，dataId 精确匹配），出参照 REST
+     * GET /config-center/referencing-resources 的同一 VO（accessible/truncated/errorCode
+     * 三态 + 资源位置行）。
+     *
+     * <p><b>资源侧双权（REST accessScope 同构，不自造判据）</b>：端点权是
+     * {@code infra:config:view}；资源侧读权限由 key 是否持
+     * {@code infra:resource-locator:view} 决定——缺权时 VO {@code accessible=false}
+     * 空列表（诚实降级：「看不了资源目录」≠「没有引用」，两态必须可区分，绝不 403
+     * 掩盖、也绝不把降级伪装成空引用）。limit 超限 -32602（照 search-content 判例：
+     * 收敛等于把模型要的页换成另一页）。
+     */
+    private Object configCenterReferencingResources(McpPrincipal principal, Map<String, Object> args) {
+        String namespaceId = str(args, "namespaceId");
+        if (namespaceId != null && !namespaceId.isEmpty()) {
+            requireConfigNamespaceAllowed(principal, namespaceId);
+        }
+        String dataId = requireText(args, "dataId");
+        int limit = integer(args, "limit", REFERENCING_DEFAULT_LIMIT);
+        if (limit < 1 || limit > REFERENCING_MAX_LIMIT) {
+            throw McpException.invalidParams("limit 取值 1~" + REFERENCING_MAX_LIMIT
+                    + "，实际收到 " + limit);
+        }
+        // REST accessScope() 同构：第一位=资源侧读权限（反查可达性由它裁决），第二位=
+        // 资源侧写权限位（反查只读，本动作不消费该位，装配保持判据对象与资源域同形）
+        InfrastructureAccessScope access = new InfrastructureAccessScope(
+                principal.hasPermission(RESOURCE_VIEW),
+                principal.hasPermission(RESOURCE_CONFIG));
+        return configCenterService.listReferencingResources(
+                namespaceId, str(args, "group"), dataId, limit, access);
+    }
+
     /**
      * 配置域异常的兜底翻译（2026-11-21 波10 R182）：MCP 面只透 code+固定文案。
      *
@@ -2910,9 +3132,12 @@ public class McpToolInvoker implements McpToolDispatcher {
      * endpoint/meta 置 null；url 四档保留（类比 console-link 仅 view 可见：入口坐标
      * 不是凭据）；hasSecret 布尔位恒在（布尔非凭据，「有没有配密钥」是运维事实）。
      * full 档零变化：原样返回同一实例（默认档零复制，与 McpCredentialScope.applyTo 同取舍）。
-     * REST 面不裁（与连接面同判例：口径只作用于 MCP 出参）。</p>
+     * REST 面不裁（与连接面同判例：口径只作用于 MCP 出参）。
+     * 2026-11-22 波14 W-J1 起包私有：McpResourceReader 的 {@code infra://platform-links}
+     * 资源面复用同一实现（choke point——两处各写一份判定迟早漂移，判例同
+     * McpCredentialPolicy 类注释的「散着传必有出口漏拼」）。</p>
      */
-    private static InfrastructurePlatformLinkVO scopedPlatformLink(
+    static InfrastructurePlatformLinkVO scopedPlatformLink(
             McpPrincipal principal, InfrastructurePlatformLinkVO row) {
         if (row == null || principal.getCredentialPolicy().getCredentialScope().revealsPrincipal()) {
             return row;
@@ -3343,6 +3568,20 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 混进来说明调用端拼错了动作——fail-closed 拦下）。
         registerKnownArguments(known, "infra_config_center.delete-config",
                 "namespaceId", "group", "dataId", "expectedMd5", "confirm");
+        // 2026-11-22 波14 W-J3：一键回滚（写动作——坐标三件+回滚源 nid+乐观锁码+确认，
+        // 与 REST POST /config-center/rollback 的 body 字段同名同义；expectedMd5 与
+        // delete-config 同判例必传，content/baseMd5 一概不收：回滚没有「新内容」语义，
+        // 内容源在服务端内部直达数据面 history，混进来说明调用端拼错了动作——fail-closed 拦下）。
+        registerKnownArguments(known, "infra_config_center.rollback-config",
+                "namespaceId", "group", "dataId", "nid", "expectedMd5", "confirm");
+        // 2026-11-22 波14 W-J3：发布审计流水查询（只读；三个坐标参数全部可选过滤，
+        // 分页照 list-history 形态——confirm 不收：只读动作收 confirm 说明拼错了动作）。
+        registerKnownArguments(known, "infra_config_center.publish-audit",
+                "namespaceId", "group", "dataId", "pageNum", "pageSize");
+        // 2026-11-22 波14 W-J3：配置→资源位置反查（只读；dataId 必填=精确匹配坐标，
+        // namespaceId/group 可选收窄，limit 默认 20 上限 50——超限 -32602）。
+        registerKnownArguments(known, "infra_config_center.referencing-resources",
+                "namespaceId", "group", "dataId", "limit");
         registerKnownArguments(known, "infra_session.session");
         // 2026-11-19：search 补 offset（翻页：此前只有 limit≤20，模型拿到第一页就停）。
         registerKnownArguments(known, "infra_unified_search.search",
@@ -3519,11 +3758,16 @@ public class McpToolInvoker implements McpToolDispatcher {
      *
      * <p>为什么是实例方法且落在本类：只有 invoker 持有 {@code configCenterService}；
      * handler 通过它已持有的 dispatcher 字段 {@code instanceof} 回到这里——刻意**不**给
-     * {@code McpToolDispatcher} 加补全方法：那是宿主可实现的 SPI，为一个尽力而为的
+     * {@link McpToolDispatcher} 加补全方法：那是宿主可实现的 SPI，为一个尽力而为的
      * 补全面扩大 SPI 不值。未装配 configCenterService / dispatcher 不是本类（测试替身、
      * 宿主自定义派发）/ 缺 {@code infra:config:view} 权限，一律返回空——补全是尽力而为
      * 语义，如实为空好过报错（权限边界与 list-namespaces 同门：签发的范围=执行的边界）。
      * 数据面异常也吞成空：补全失败绝不能让 JSON-RPC 层报错。
+     *
+     * <p>2026-11-22 波14 W-J1：收尾按 key 的 policy.namespaces 过滤（判据唯一源
+     * {@link McpCredentialPolicy#namespaceAllowed}）——类注释的判例「补全永不建议一个
+     * invoker 会拒绝的参数」：圈了 ns 的 key 对 get-config 圈外 namespaceId 是 -32003，
+     * 把它列进候选就是引导 agent 撞门。
      */
     List<String> completionNamespaceIds(McpPrincipal principal) {
         if (configCenterService == null || principal == null
@@ -3535,7 +3779,9 @@ public class McpToolInvoker implements McpToolDispatcher {
             List<String> ids = new ArrayList<String>();
             if (namespaces != null) {
                 for (InfrastructureConfigNamespaceVO namespace : namespaces) {
-                    if (namespace != null && namespace.getNamespaceId() != null) {
+                    if (namespace != null && namespace.getNamespaceId() != null
+                            && principal.getCredentialPolicy()
+                                    .namespaceAllowed(namespace.getNamespaceId())) {
                         ids.add(namespace.getNamespaceId());
                     }
                 }

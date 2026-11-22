@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Skeleton, Space, Table, Typography } from 'antd';
+import { Button, Empty, Skeleton, Space, Table, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
-import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { ApiOutlined, ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import type { RowNavKey } from '../table-align/rowNav';
 import { findRowElement, targetRowIndex } from '../table-align/rowNav';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
@@ -10,7 +10,7 @@ import {
   connectionConnectivityLabel,
   connectionHealthReasonText,
 } from './connectionCapabilities';
-import { connectionProductLabel } from './connectionsView';
+import { connectionProductLabel, type ConnectionEmptyState } from './connectionsView';
 import { connectionHealthRowPresentation } from './connectionsView';
 import SemanticTag from '../../components/SemanticTag';
 import { VERIFICATION_FAILED_CONNECTIVITY_STATUSES, productFamilyTone } from './connectionPagePresentation';
@@ -20,6 +20,22 @@ import { hitRowDataAttr } from '../../hooks/useTableFind';
 import { calculateWindowSpacers, type WindowedRenderView } from '../windowedTable';
 import { mapMeasureRowKey } from '../../utils/measureRowChildren';
 import { shouldWindowTable } from './connectionWindowing';
+// 2026-11-22 波14 W-A5 空态指路：'open-sources' 动作是纯跳转，不注入回调——组件自持
+// 导航（connectionColumnRenderers 的模块级 navigateInConsole 同款先例：shim 的
+// useNavigate 非 React hook、0 参调用取导航闭包）+ postMessage 双轨（IAB 嵌入下
+// iframe shim 跳转 query 会丢，SOURCES_PATH 在 postCrossModuleNavToHost 白名单内）。
+import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim';
+import { buildSourcesUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
+
+const navigateInConsole = navigateConsoleRoute();
+
+/** 空态「去接入与规则确认来源」：空态手里没有具体 sourceId，buildSourcesUrl('') 降级
+ *  裸 SOURCES_PATH（跳来源目录自选），与 buildSourcesUrl 既有空值语义一致。 */
+function openSourcesPageFromEmptyState(): void {
+  const url = buildSourcesUrl('');
+  postCrossModuleNavToHost(url);
+  navigateInConsole(url);
+}
 
 /**
  * 连接表本体（坐标台 2026-11-13 自 4k 行页面下沉）。
@@ -65,7 +81,7 @@ export interface ConnectionsTableProps {
   listLoadFailed: boolean;
   loading: boolean;
   /** 空态引导（仅已加载且无失败时使用）。 */
-  emptyState: { title: string; description: string; canReset: boolean };
+  emptyState: ConnectionEmptyState;
   keyword: string | null;
   onReload: () => void;
   onResetFilters: () => void;
@@ -77,6 +93,13 @@ export interface ConnectionsTableProps {
   onCopyRowJson: (record: InfrastructureConnectionVO) => void;
   onClearSelection: () => void;
   selectionCount: number;
+  /* ── 2026-11-22 波14 W-A5 空态指路：no-snapshot 空态「刷新来源」出口（三件与
+     ConnectionHealthBand 同口径：无回调=隐藏（页面按权限门控传 undefined）、
+     disabled=会话断/通道断/任务中、hint=禁用原因说明）。'open-sources' 动作不走
+     注入——纯跳转由本组件自持导航（下方模块级 navigateInConsole）。 */
+  onRefreshSources?: () => void;
+  refreshSourcesDisabled?: boolean;
+  refreshSourcesHint?: string | null;
 }
 
 export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
@@ -288,9 +311,40 @@ export function ConnectionsTable(props: ConnectionsTableProps): ReactNode {
           </div>
         )}
       >
-        {emptyState.canReset
-          ? <Button icon={<ClearOutlined />} onClick={props.onResetFilters}>清除全部筛选</Button>
-          : null}
+        {emptyState.canReset ? (
+          <Button icon={<ClearOutlined />} onClick={props.onResetFilters}>清除全部筛选</Button>
+        ) : emptyState.actions?.length ? (
+          /* 2026-11-22 波14 W-A5 空态指路：文字说「刷新来源/确认来源配置」，但概览区收起时
+             页面上没有任何入口落在这个动作上——空态就地补钮（actions 纯数据来自
+             connectionsView.connectionEmptyState，渲染落点在此）。刷新钮的禁用原因走
+             Tooltip+guard span（disabled 按钮不派发鼠标事件，DetailDrawer 验证钮同款范式）。 */
+          <Space size={8} wrap>
+            {emptyState.actions.includes('refresh-sources') && props.onRefreshSources ? (
+              <Tooltip title={props.refreshSourcesHint || undefined} trigger={['hover', 'focus']}>
+                <span
+                  className="connection-quick-action-guard"
+                  tabIndex={props.refreshSourcesDisabled ? 0 : -1}
+                  aria-label={props.refreshSourcesDisabled
+                    ? `刷新来源不可用：${props.refreshSourcesHint ?? ''}`
+                    : undefined}
+                >
+                  <Button
+                    icon={<ReloadOutlined />}
+                    disabled={props.refreshSourcesDisabled}
+                    onClick={props.onRefreshSources}
+                  >
+                    刷新来源
+                  </Button>
+                </span>
+              </Tooltip>
+            ) : null}
+            {emptyState.actions.includes('open-sources') ? (
+              <Button icon={<ApiOutlined />} onClick={openSourcesPageFromEmptyState}>
+                去接入与规则确认来源
+              </Button>
+            ) : null}
+          </Space>
+        ) : null}
       </Empty>
     );
   })();

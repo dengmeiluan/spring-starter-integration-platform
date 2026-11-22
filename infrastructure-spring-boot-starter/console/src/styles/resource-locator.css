@@ -839,6 +839,15 @@
   font-size: var(--infra-font-size-muted);
 }
 
+/* 波14 W-A7 任务8：元数据值类型档——已知键按语义分色（判型单源
+   resourceLocatorView.metadataValueKind，键集来自 METADATA_LABELS 白名单，
+   零猜测；text 档无规则即裸文本）。数字=--infra-type-number+tabular-nums
+   （计数列内右对齐可扫读）、时间=--infra-type-datetime、标识=mono 等宽
+   （逐字符核对的机器串）。namespace/nacosCoordinate 走 <code>+复制档不在此列。 */
+.infra-metadata-value[data-kind='number'] { font-variant-numeric: tabular-nums; color: var(--infra-type-number); }
+.infra-metadata-value[data-kind='datetime'] { color: var(--infra-type-datetime); }
+.infra-metadata-value[data-kind='identifier'] { font-family: var(--qh-mono); }
+
 /* 1.0.10：所在库/同库表 chip 可点击直达——键盘用户同权：焦点环 + hover 同款反馈 */
 .infra-parent-db-link {
   cursor: pointer;
@@ -1222,4 +1231,15 @@
 .infra-resource-from-banner {
   flex: 0 0 auto;
   margin-bottom: 10px;
+}
+
+/* 波14 W-A7 任务7：RelativeTime（utils/RelativeTime.tsx）挂载的
+   .infra-relative-time 此前全仓 CSS 零定义（死类）——收编：等宽+表格数字
+   （相对时间词宽稳定，列内不跳动）+次级色（辅助读数不与主文案抢对比）。
+   消费点 4 处（资源列「最近发现」/详情「最近确认」×2/扫描态势「上次成功」）
+   自动跟随；悬停出绝对时间是组件内 Tooltip 行为，不在此处重复。 */
+.infra-relative-time {
+  font-family: var(--qh-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--qh-text-secondary);
 }

@@ -20,11 +20,28 @@ import { formatHistoryTimestamp, historyActorText, shortMd5 } from './history';
  * 对齐配置列表 / xns 面板的 reveal 范式（append 下一页），不做页码翻页——
  * 历史条目是「翻最近几次改动」，往下加载比跳页更贴近动线。
  *
+ * <h3>2026-11-22 波14 W-F10 S3 P0：双选版本对比</h3>
+ * 「点行=查看该版原文」的既有语义不破坏——对比是**独立**的第二动作：每行（含
+ * 顶部「当前版」哨兵行）带「对比」勾选钮，第一个勾选=A 基线侧、第二个=B 对比侧
+ * （两满后再勾=替换 B 侧，A 是既定基线）；凑齐一对经 onDiffPair 上抛给抽屉调
+ * /diff-history（current 哨兵行即「当前版」选项）。取消任一侧时上抛 null（抽屉
+ * 清空结果）。
+ *
  * <h3>零新 CSS</h3> 条目用原生 button + 内联样式（复用 --qh-* 令牌），
  * 样式预算零压力；md5 短码复用跨页原语 .infra-code-chip（既有 CSS，非新增）；
  * 列表滚动复用外层 <pre> 的 max-height。
  */
 const HISTORY_PAGE_SIZE = 10;
+/** diff-history 的当前版哨兵（后端契约：fromNid/toNid 可传 "current"）。 */
+const CURRENT_NID = 'current';
+
+/** 双选凑齐的一对版本（A=from 基线侧，B=to 对比侧；label 供 diff 头部标注）。 */
+export interface ConfigHistoryDiffPair {
+  fromNid: string;
+  toNid: string;
+  fromLabel: string;
+  toLabel: string;
+}
 
 export default function ConfigHistoryPanel({
   namespaceId,
@@ -34,6 +51,7 @@ export default function ConfigHistoryPanel({
   onPick,
   onRollback,
   canRollback,
+  onDiffPair,
 }: {
   namespaceId: string;
   group: string;
@@ -50,6 +68,11 @@ export default function ConfigHistoryPanel({
   onRollback?: (entry: ConfigHistoryEntry) => void;
   /** 回滚权限门（infra:config:write，页面层判定）；false 不渲染回滚钮。 */
   canRollback?: boolean;
+  /**
+   * 双选对比（2026-11-22 波14 W-F10）：凑齐 A/B 对时上抛（抽屉调 /diff-history）；
+   * 不足一对时上抛 null（抽屉清空结果）。不传则整组对比交互不渲染（单选语义零变化）。
+   */
+  onDiffPair?: (pair: ConfigHistoryDiffPair | null) => void;
 }): React.JSX.Element {
   const [entries, setEntries] = React.useState<ConfigHistoryEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -58,6 +81,12 @@ export default function ConfigHistoryPanel({
   const [unavailable, setUnavailable] = React.useState(false);
   const [page, setPage] = React.useState(0);
   const [totalPages, setTotalPages] = React.useState(1);
+  /*
+   * 双选对比态（2026-11-22 波14 W-F10）：值为 nid 或 CURRENT_NID 哨兵。
+   * 面板自有会话态——关抽屉随 destroyOnHidden 卸载重置，不落盘。
+   */
+  const [diffPickA, setDiffPickA] = React.useState<string | null>(null);
+  const [diffPickB, setDiffPickB] = React.useState<string | null>(null);
 
   const load = React.useCallback(async (pageNum: number, append: boolean) => {
     if (append) {
@@ -105,6 +134,89 @@ export default function ConfigHistoryPanel({
     void load(0, false);
   };
 
+  /* ── 双选对比（2026-11-22 波14 W-F10 S3 P0）────────────────────────── */
+
+  /** 勾选侧的展示标签：nid → 该版时间；current 哨兵 → 「当前版」。 */
+  const diffPickLabel = React.useCallback((nid: string): string => {
+    if (nid === CURRENT_NID) {
+      return '当前版';
+    }
+    const entry = entries.find((candidate) => candidate.nid === nid);
+    return entry ? formatHistoryTimestamp(entry.lastModifiedAt) : `nid ${nid}`;
+  }, [entries]);
+
+  /**
+   * 勾选/取消一个版本：已选中→取消；空位→按序占 A、B；两满→替换 B 侧
+   * （A 是既定基线，后勾的成为新对比侧——比「先清空再选」少一步且意图直读）。
+   */
+  const toggleDiffPick = (nid: string) => {
+    if (diffPickA === nid) {
+      setDiffPickA(null);
+      return;
+    }
+    if (diffPickB === nid) {
+      setDiffPickB(null);
+      return;
+    }
+    if (diffPickA === null) {
+      setDiffPickA(nid);
+      return;
+    }
+    if (diffPickB === null) {
+      setDiffPickB(nid);
+      return;
+    }
+    setDiffPickB(nid);
+  };
+
+  /** 凑齐一对才上抛；任一侧取消上抛 null（抽屉清结果）。onDiffPair 由抽屉 useCallback 稳定。 */
+  React.useEffect(() => {
+    if (!onDiffPair) {
+      return;
+    }
+    if (diffPickA && diffPickB && diffPickA !== diffPickB) {
+      onDiffPair({
+        fromNid: diffPickA,
+        toNid: diffPickB,
+        fromLabel: diffPickLabel(diffPickA),
+        toLabel: diffPickLabel(diffPickB),
+      });
+    } else {
+      onDiffPair(null);
+    }
+  }, [diffPickA, diffPickB, onDiffPair, diffPickLabel]);
+
+  /** 「对比」勾选钮（与「回滚到此版」同款次级动作形态；A/B 态直读）。 */
+  const diffToggleButton = (nid: string) => {
+    if (!onDiffPair) {
+      return null;
+    }
+    const picked = diffPickA === nid ? 'A' : diffPickB === nid ? 'B' : null;
+    return (
+      <button
+        type="button"
+        data-testid="cc-history-diff-pick"
+        aria-pressed={picked !== null}
+        onClick={() => toggleDiffPick(nid)}
+        title={picked
+          ? `已选为对比 ${picked} 侧（${diffPickLabel(nid)}），点击取消`
+          : '勾选参与版本对比：第一个勾选=A 基线侧，第二个=B 对比侧（可在顶部选「当前版」）'}
+        style={{
+          flex: '0 0 auto',
+          padding: '2px 8px',
+          background: 'transparent',
+          border: `1px solid ${picked ? 'var(--qh-primary)' : 'var(--qh-border-secondary)'}`,
+          borderRadius: 'var(--infra-radius-md)',
+          cursor: 'pointer',
+          fontSize: 12,
+          color: 'var(--qh-primary)',
+        }}
+      >
+        对比{picked ? ` ${picked}` : ''}
+      </button>
+    );
+  };
+
   if (loading) {
     return <Skeleton active title={false} paragraph={{ rows: 6 }} />;
   }
@@ -142,6 +254,23 @@ export default function ConfigHistoryPanel({
   const hasMore = page < totalPages - 1;
   return (
     <div aria-label="配置历史版本列表">
+      {onDiffPair ? (
+        <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}>
+          点行=查看该版原文；勾「对比」选两版（可含当前版）在下方出两版差异。
+        </Typography.Text>
+      ) : null}
+      {onDiffPair && entries.length ? (
+        /* 「当前版」哨兵行（diff 的 current 侧）：不可点开原文（就是脚下这份），只参与对比勾选。 */
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, borderTop: '1px solid var(--qh-border-secondary)' }}>
+          <Typography.Text type="secondary" style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            当前版
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12, flex: '1 1 auto' }}>
+            当前生效内容（diff 哨兵 current）
+          </Typography.Text>
+          {diffToggleButton(CURRENT_NID)}
+        </div>
+      ) : null}
       {entries.map((entry) => {
         const isActive = entry.nid === activeNid;
         /*
@@ -200,6 +329,7 @@ export default function ConfigHistoryPanel({
               ) : null}
               <span className="infra-code-chip" title={`内容 md5 ${entry.md5}`}>{shortMd5(entry.md5)}</span>
             </button>
+            {diffToggleButton(entry.nid)}
             {onRollback && canRollback ? (
               <button
                 type="button"

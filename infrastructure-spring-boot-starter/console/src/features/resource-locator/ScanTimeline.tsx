@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Typography } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import { RelativeTime } from '../../utils/RelativeTime';
 import { formatDateTime, formatDuration } from '../../utils/datetime';
@@ -27,12 +27,20 @@ import {
   loadScanSnapshot,
   reduceScanSnapshotEvent,
   scanPostureRows,
+  scanPostureRowsOrdered,
   scanPostureSummary,
   scanSnapshotCounts,
   scanSnapshotStatusPresentation,
   saveScanSnapshot,
 } from './scanTimelineView';
 import type { ScanRefreshSnapshot } from './scanTimelineView';
+
+/** 拉取时刻的墙上时钟（HH:mm:ss）——数据时刻标注，非扫描时刻（后端无该字段）。 */
+const formatCoverageClock = (epoch: number): string => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = new Date(epoch);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+};
 
 /**
  * 扫描态势区（SourcesPage，2026-11-21 斥候D TOP1）：定时扫描（后端 Scheduler
@@ -55,19 +63,52 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
   // 主读数不受影响（走 sources 本地聚合）。60s 服务端缓存，成本一次 GET。
   const [coverage, setCoverage] = useState<InfrastructureResourceScanCoverageVO | null>(null);
   const [snapshot, setSnapshot] = useState<ScanRefreshSnapshot | null>(() => loadScanSnapshot());
-
+  // 波14 W-A7 任务1：页面 KeepAlive 常驻，挂载只拉一次 = 徽标/读数陈旧数小时还像实时。
+  // 双通道重拉：60s 定时（与后端 options 服务端缓存同节拍，拉了就有新值）+ 事件触发
+  // （资源刷新任务的锚定/终态时刻，见下方 snapshot effect）。拉取时刻如实展示在
+  // 头部「最后更新 HH:mm:ss」——数据时刻与墙上时钟可对账，不冒充实时。
+  const [coverageUpdatedAt, setCoverageUpdatedAt] = useState<number | null>(null);
+  const aliveRef = useRef(true);
   useEffect(() => {
-    let cancelled = false;
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+  const fetchCoverage = useCallback(() => {
     getInfrastructureResourceOptions()
       .then((options) => {
-        if (!cancelled) setCoverage(options.scanCoverage ?? null);
+        if (!aliveRef.current) return;
+        setCoverage(options.scanCoverage ?? null);
+        setCoverageUpdatedAt(Date.now());
       })
       .catch(() => {
-        if (!cancelled) setCoverage(null);
+        if (!aliveRef.current) return;
+        setCoverage(null);
       });
-    return () => {
-      cancelled = true;
-    };
+  }, []);
+  useEffect(() => {
+    fetchCoverage();
+    const timer = window.setInterval(fetchCoverage, 60_000);
+    return () => { window.clearInterval(timer); };
+  }, [fetchCoverage]);
+
+  // 失败优先（任务2）：偏好键 infra.scan.failedFirst.v1（'1'/'0'，未设置=目录序）。
+  // 写入在 toggle updater 内（ResourceDistributionDrawers.useListExpandedPreference
+  // 同款形态：幂等、隐私模式静默降级为仅本次会话生效）。
+  const [failedFirst, setFailedFirst] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('infra.scan.failedFirst.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleFailedFirst = useCallback(() => {
+    setFailedFirst((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem('infra.scan.failedFirst.v1', next ? '1' : '0');
+      } catch { /* 隐私模式：偏好写不进只影响「记忆」，不影响本次切换 */ }
+      return next;
+    });
   }, []);
 
   // 快照归约：只认资源刷新任务（reduceScanSnapshotEvent 以 SCAN_SOURCE 逐源事件
@@ -85,13 +126,25 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
   }), []);
 
   const isFreshSnapshot = snapshot !== null && !isScanSnapshotTerminal(snapshot);
+  // 落盘 + 事件触发重拉（任务1 第二通道）：资源刷新任务的「新锚定」（jobId 变化）
+  // 与「落终态」是 coverage 唯一会变化的时刻——这两拍各重拉一次，逐源事件不拉
+  // （308 源任务=308 次 GET 无意义）。首拍（挂载读盘）跳过：挂载拉取已覆盖。
+  const jobMarkRef = useRef<{ jobId: string | null; terminal: boolean } | null>(null);
   useEffect(() => {
     if (snapshot && isScanSnapshotTerminal(snapshot)) {
       saveScanSnapshot(snapshot);
     }
-  }, [snapshot]);
+    const terminal = snapshot !== null && isScanSnapshotTerminal(snapshot);
+    const mark = jobMarkRef.current;
+    jobMarkRef.current = snapshot ? { jobId: snapshot.jobId, terminal } : mark;
+    if (!mark || !snapshot) return;
+    if (snapshot.jobId !== mark.jobId || (terminal && !mark.terminal)) {
+      fetchCoverage();
+    }
+  }, [snapshot, fetchCoverage]);
 
-  const rows = useMemo(() => scanPostureRows(sources, coverage), [sources, coverage]);
+  const rows = useMemo(() => scanPostureRowsOrdered(scanPostureRows(sources, coverage), failedFirst),
+    [sources, coverage, failedFirst]);
   const summary = useMemo(() => scanPostureSummary(rows), [rows]);
   const signal = hasScanSignal(sources, coverage);
   const snapshotCounts = snapshot ? scanSnapshotCounts(snapshot) : null;
@@ -102,8 +155,16 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
       <p style={{ margin: '0 0 8px', fontSize: 'var(--infra-font-size-group)', color: 'var(--qh-text-secondary)' }}>
         <strong style={{ fontWeight: 600 }}>扫描态势</strong>
         <span style={{ marginLeft: 8 }}>
-          定时扫描由后端调度（周期默认 5 分钟，宿主 yml 可配）；后端未下发下次扫描时间，故不展示倒计时
+          定时扫描由后端调度（周期默认 5 分钟，宿主 yml 可配）；正常轮扫的时刻后端未下发，不展示轮扫倒计时——失败源退避重试的时刻是记录事实，悬停徽标可见
         </span>
+        {coverageUpdatedAt !== null ? (
+          <span
+            style={{ marginLeft: 8, whiteSpace: 'nowrap' }}
+            title="本机最近一次向资源目录拉取扫描覆盖读数的时刻（每 60 秒自动刷新；刷新任务开始/完成时即时重拉）"
+          >
+            最后更新 {formatCoverageClock(coverageUpdatedAt)}
+          </span>
+        ) : null}
       </p>
 
       {!signal ? (
@@ -136,6 +197,26 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
             </span>
           </div>
 
+          {/* 失败优先切换（任务2）：目录序保序但 308+ 长列里失败源被淹没——排障入口
+              一键浮顶。计数徽标与读数带「扫描失败」格同数（summary.failed），
+              零失败时不出（无聚焦意义）。 */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 4px' }}>
+            {summary.failed > 0 ? (
+              <SemanticTag tone="error">{summary.failed.toLocaleString()} 失败</SemanticTag>
+            ) : null}
+            <Button
+              type="text"
+              size="small"
+              style={{ marginLeft: 'auto' }}
+              aria-pressed={failedFirst}
+              title={failedFirst
+                ? '恢复来源目录序（当前失败源置顶）'
+                : '失败与部分成功来源置顶，其余保持目录序（同档相对顺序不变）'}
+              onClick={toggleFailedFirst}
+            >
+              {failedFirst ? '恢复目录序' : '失败优先'}
+            </Button>
+          </div>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
             {rows.map((row) => (
               <li
@@ -153,6 +234,7 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
                   errorCode={row.errorCode}
                   errorSummary={row.errorSummary}
                   consecutiveFailures={row.consecutiveFailures}
+                  nextAttemptAt={row.nextAttemptAt}
                 />
                 <span
                   style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}

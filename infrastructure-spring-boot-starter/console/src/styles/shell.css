@@ -268,6 +268,11 @@
   word-break: break-all;
   user-select: text;
 }
+/* 2026-11-22 展开出口：诊断报告全文审读态上限 260×3（弹窗内 ×3 判例）——
+   会话态 className 切换，不落盘（详见 CopyDiagnosticsModal ProbeStepLines 注释） */
+.infra-copy-diag-report-expanded {
+  max-height: 780px;
+}
 
 /* KeepAlive 保活包装：可见时 display:contents 对布局透明（不打断 100vh 高度链），
    隐藏时强制 none——切 tab 保状态不闪屏（2026-09-02） */

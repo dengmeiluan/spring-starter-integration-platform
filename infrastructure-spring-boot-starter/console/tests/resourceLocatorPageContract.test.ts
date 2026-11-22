@@ -1470,3 +1470,73 @@ test('detail panels host the owner/note section with permission-gated inline edi
   assert.match(source, /canEditNote=\{hasConfigPermission\}/);
   assert.match(source, /onNoteSaved=\{\(\) => \{ void loadDetail\(detail\.resource\.resourceKey\); \}\}/);
 });
+
+// ── 波14 W-A7（资源中心域四小刀）源码契约 ──────────────────────────────────
+
+test('structure preview offers an expand outlet keyed to a persisted preference (W-A7 任务3)', () => {
+  // 几十列字段挤 300px 小窗滚——展开解除高度上限随抽屉整体滚；键沿分布抽屉
+  // useListExpandedPreference 族（infra.locator.structureExpanded.v1 已登记 prefsKeys）
+  assert.match(source, /useListExpandedPreference\('infra\.locator\.structureExpanded\.v1'\)/, '结构预览未接展开偏好键');
+  assert.match(source, /aria-expanded=\{structureExpanded\}/, '展开钮缺 aria-expanded');
+  // 展开态用内联 maxHeight:'none' 覆盖类里 300px（不动 CSS 基线的展开出口形态）
+  assert.match(source, /maxHeight: structureExpanded \? 'none' : undefined/, '展开态未解除 300px 高度上限');
+});
+
+test('variant B selector matches variant A search affordance (W-A7 任务5)', () => {
+  // A 侧（当前变体）有 showSearch（变体多时定位），B 侧（对比变体）此前没有——
+  // 两把选择器同一交互语言，不许一个能搜一个不能
+  const bSelector = source.match(/<Select[\s\S]{0,600}?aria-label="对比变体（B 侧）"[\s\S]{0,700}?\/>/);
+  assert.ok(bSelector, 'B 侧变体选择器不存在');
+  assert.match(bSelector[0], /showSearch/, 'B 侧缺 showSearch');
+  assert.match(bSelector[0], /optionFilterProp="label"/, 'B 侧缺 optionFilterProp="label"');
+});
+
+test('credential failure rows carry per-span titles with a composed fallback (W-A7 任务6)', () => {
+  // 三个截断 span 此前共享 li 的 retryHint 独占 title——悬停错位。现改为
+  // per-span title=自身全文 + li 空白位合成「reason——重试提示」
+  assert.match(source, /className="infra-credential-failure-reason" title=\{row\.reason\}/, 'reason span 缺自身全文 title');
+  assert.match(source, /className="infra-credential-failure-hint" title=\{row\.retryHint\}/, 'hint span 缺自身全文 title');
+  assert.match(source, /title=\{`\$\{row\.reason\}——\$\{row\.retryHint\}`\}/, 'li 缺合成兜底 title');
+});
+
+test('command palette exposes refresh-sources behind the refresh permission gate (W-A7 任务9)', () => {
+  // 空态命令面补「刷新来源」：与工具栏 PermissionButton 同一道 REFRESH_PERMISSION
+  // 闸（palette 命令是纯数据，门控在注入侧），无权限不注入死命令
+  assert.match(source, /const hasRefreshPermission = useAuthStore\(\(state\) => state\.hasPermission\(REFRESH_PERMISSION\)\)/, '缺刷新权限 selector');
+  assert.match(source, /hasRefreshPermission[\s\S]{0,200}?kind: 'rl-refresh-sources'/, '刷新命令未挂权限门控');
+  assert.match(source, /command\.kind === 'rl-refresh-sources'[\s\S]{0,120}?void startResourceRefresh\(\)/, '刷新命令未接 startResourceRefresh');
+});
+
+test('metadata values render typed via metadataValueKind with the coordinate copy tier intact (W-A7 任务8)', () => {
+  // 已知键按值语义分档（number/datetime/identifier），判型单源 resourceLocatorView；
+  // namespace/nacosCoordinate 仍是 <code>+一键复制档（machineCopy 先判），不进类型档
+  assert.match(source, /data-kind=\{metadataValueKind\(row\.key\)\}/, '元数据值未按类型档渲染');
+  assert.match(source, /row\.key === 'namespace'/, '坐标档判据未走原始 key');
+  assert.match(source, /row\.key === 'nacosCoordinate'/, '坐标档判据未走原始 key');
+});
+
+// ── 2026-11-22 波14 W-F11 任务2：资源详情「首次发现」与「最近发现」成对 ──
+
+test('detail firstSeenAt renders as RelativeTime next to lastSeenAt, absent fields drop the row (W-F11 任务2)', () => {
+  // 后端契约（InfrastructureResourceGroupVO 波14 W-J4）：firstSeenAt=组聚合 min，
+  // 旧后端缺席=undefined、存量组无值=null。两个语义都不渲染整行——RelativeTime 对
+  // 空值会落 '-' 占位，与「缺席不渲染」相反，所以条件必须在外层把关。
+  assert.match(
+    source,
+    /detail\.resource\.firstSeenAt \? \(/,
+    '首次发现行缺外层缺席门控（undefined/null 必须整行不渲染，不能落 RelativeTime 的 - 占位）',
+  );
+  assert.match(source, /<Descriptions\.Item label="首次发现">/, '缺「首次发现」行');
+  assert.match(
+    source,
+    /<RelativeTime value=\{detail\.resource\.firstSeenAt\} \/>/,
+    '首次发现未走 RelativeTime（相对主文案 + title 绝对）',
+  );
+  // 相邻成对：首次发现紧跟「最近发现」之后（同一 Descriptions 组内，两个时间
+  // 回答「何时第一次进目录 / 最近一轮何时确认还在」）
+  const pair = source.indexOf('<Descriptions.Item label="最近发现">');
+  const first = source.indexOf('<Descriptions.Item label="首次发现">');
+  assert.ok(pair >= 0 && first > pair, '「首次发现」不在「最近发现」之后（成对展示被打散）');
+  // 表格不加「首次发现」列（列已密，排序/紧凑键/列宽偏好面都要跟着动）
+  assert.doesNotMatch(cols, /firstSeenAt/, '资源表出现了 firstSeenAt 列——本批裁决不加列');
+});

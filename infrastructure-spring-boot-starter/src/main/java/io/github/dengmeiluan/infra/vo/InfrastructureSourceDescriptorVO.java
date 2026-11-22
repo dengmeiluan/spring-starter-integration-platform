@@ -52,6 +52,25 @@ public class InfrastructureSourceDescriptorVO {
      * null=未记录（未扫描或存量行无该列值）。
      */
     Integer consecutiveFailures;
+    /**
+     * 2026-11-22 波14 W-J4（S4 缺口）：最近一次扫描**尝试**时间（ISO-8601，扫描状态表
+     * 的 last_attempt_at）——与 {@link #lastSuccessAt} 分工：失败轮也有尝试时间。
+     * 命名与详情侧 {@code InfrastructureResourceScanStateVO#lastAttemptAt} 同名同义。
+     * null=未扫描（未记录，不造默认）。
+     */
+    String lastAttemptAt;
+    /**
+     * 2026-11-22 波14 W-J4（S4 缺口）：最近一轮扫描耗时毫秒（扫描状态表的
+     * duration_millis）。null=未记录（未扫描或存量行无该列值）。
+     */
+    Long durationMillis;
+    /**
+     * 2026-11-22 波14 W-J4（S4 缺口）：最近一轮扫描上报的资源数（扫描状态表的
+     * resource_count，命名与详情侧 {@code InfrastructureResourceScanStateVO#resourceCount}
+     * 一致）。与 {@link #itemCount} 当前同源，但语义各自声明——后者是「目录条目数」的
+     * 展示口径。null=未记录（未扫描），不造 0 假象。
+     */
+    Integer resourceCount;
 
     @Value
     public static class Rule {
@@ -120,11 +139,12 @@ public class InfrastructureSourceDescriptorVO {
     }
 
     /**
-     * 2026-11-21 波9 W-J2（P2）：全参构造——errorCode/nextAttemptAt/consecutiveFailures
+     * 2026-11-21 波9 W-J2（P2）：errorCode/nextAttemptAt/consecutiveFailures
      * 来自扫描状态表（scan_state 的 error_code/next_attempt_after/consecutive_failures），
-     * 让 sources 出参能答「这个源为什么 FAILED/什么时候重试」。三字段在服务侧填充点
-     * （InfrastructureResourceLocatorServiceImpl#sourceDescriptor）接线前，旧构造路径
-     * 出参为 null——null=未填充，不是「没有故障」。
+     * 让 sources 出参能答「这个源为什么 FAILED/什么时候重试」。
+     * 2026-11-22 波14 W-J4 起本形态不再是全参——lastAttemptAt/durationMillis/
+     * resourceCount 三字段由此后追加的二十参构造承载，本形态出参为 null
+     * （null=未填充，不是「没有记录」）。
      */
     public InfrastructureSourceDescriptorVO(
             String sourceId,
@@ -144,6 +164,39 @@ public class InfrastructureSourceDescriptorVO {
             String errorCode,
             String nextAttemptAt,
             Integer consecutiveFailures) {
+        this(sourceId, sourceLabel, priority, itemCount, keywordFields, keywordMode,
+                rules, contract, scanStatus, lastSuccessAt, ruleDeclared, matchEnabled,
+                matchRuleKey, matchRuleYaml, errorCode, nextAttemptAt,
+                consecutiveFailures, null, null, null);
+    }
+
+    /**
+     * 2026-11-22 波14 W-J4 全参构造——lastAttemptAt/durationMillis/resourceCount
+     * 来自扫描状态表（scan_state 的 last_attempt_at/duration_millis/resource_count），
+     * 让 sources 出参能答「这个源上次什么时候试的/扫了多久/扫到几个」。旧构造路径
+     * 三字段为 null——null=未填充，不是「没有记录」（与 errorCode 三字段同口径）。
+     */
+    public InfrastructureSourceDescriptorVO(
+            String sourceId,
+            String sourceLabel,
+            int priority,
+            long itemCount,
+            List<String> keywordFields,
+            String keywordMode,
+            List<Rule> rules,
+            String contract,
+            String scanStatus,
+            String lastSuccessAt,
+            boolean ruleDeclared,
+            boolean matchEnabled,
+            String matchRuleKey,
+            String matchRuleYaml,
+            String errorCode,
+            String nextAttemptAt,
+            Integer consecutiveFailures,
+            String lastAttemptAt,
+            Long durationMillis,
+            Integer resourceCount) {
         this.sourceId = sourceId;
         this.sourceLabel = sourceLabel;
         this.priority = priority;
@@ -161,6 +214,9 @@ public class InfrastructureSourceDescriptorVO {
         this.errorCode = errorCode;
         this.nextAttemptAt = nextAttemptAt;
         this.consecutiveFailures = consecutiveFailures;
+        this.lastAttemptAt = lastAttemptAt;
+        this.durationMillis = durationMillis;
+        this.resourceCount = resourceCount;
     }
 
     private static <T> List<T> immutableCopy(List<T> values) {

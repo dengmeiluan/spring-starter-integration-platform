@@ -805,6 +805,14 @@ export default function ConfigCenterPage() {
   const [cloneGroup, setCloneGroup] = useState<string | null>(null);
   const [cloneTargetNs, setCloneTargetNs] = useState<string | null>(null);
   const [clonePlan, setClonePlan] = useState<Array<Pick<ConfigEntry, 'dataId' | 'format'>> | null>(null);
+  /*
+   * 续克隆清单（2026-11-22 波14 W-A6·任务4，照 GroupDiffDrawer「继续对比」R150 范式）：
+   * 打开时拉到的组内全量清单**排序后整份存会话态**（与 buildGroupExportPlan 同一
+   * dataId 字典序）——clonePlan 只装当前窗口（前 30 或续窗后更多），「继续克隆」在
+   * 同一份清单上滑 offset 窗口追加，不重拉（序才不会错位，R150 同判例）。弹窗重开
+   * 即随 openCloneGroup 重拉重建。
+   */
+  const [cloneInventory, setCloneInventory] = useState<Array<Pick<ConfigEntry, 'dataId' | 'format'>> | null>(null);
   const [cloneListLoading, setCloneListLoading] = useState(false);
   const [cloneListFailed, setCloneListFailed] = useState(false);
   const [cloneRunning, setCloneRunning] = useState(false);
@@ -1038,17 +1046,48 @@ export default function ConfigCenterPage() {
     setClonePlanExpanded(false);
     setCloneProgress(null);
     setClonePlan(null);
+    setCloneInventory(null);
     setCloneListFailed(false);
     setCloneListLoading(true);
     try {
       const page = await listConfigEntries({ namespaceId: activeNamespaceId, group, pageNum: 1, pageSize: 200 });
-      setClonePlan(buildGroupExportPlan(page.records).items.map(({ dataId, format }) => ({ dataId, format })));
+      /*
+       * 2026-11-22 波14 W-A6·任务4：plan 之外整份排序清单也存下来（totalFiles 从 plan
+       * 拿真总数——截断文案/「继续克隆」按钮的剩余数都以真数计，不默默砍 30）。
+       * 排序与 buildGroupExportPlan 内部同一字典序，续窗 slice(offset) 才与首窗同序。
+       */
+      const plan = buildGroupExportPlan(page.records);
+      setCloneInventory([...page.records]
+        .sort((left, right) => left.dataId.localeCompare(right.dataId))
+        .map(({ dataId, format }) => ({ dataId, format })));
+      setClonePlan(plan.items.map(({ dataId, format }) => ({ dataId, format })));
     } catch {
       setCloneListFailed(true);
     } finally {
       setCloneListLoading(false);
     }
   }, [activeNamespaceId]);
+
+  /*
+   * 继续克隆（2026-11-22 波14 W-A6·任务4）：对清单尾部再开一个窗口追加进 clonePlan
+   * ——GroupDiffDrawer「继续对比剩余 N 份」同构（同一份清单滑 offset + 按 dataId
+   * 防御性去重：清单若在两次窗口间被并发发布改变，也不许同一文件出现两行）。
+   * offset 取 clonePlan.length：快照清单序稳定，正常路径下 plan 恰为清单前缀，
+   * slice 从未入计划的下一份开始；去重只兜底异常路径（最坏少追加几份，不重复发布）。
+   */
+  const continueCloneWindow = useCallback(() => {
+    if (!cloneInventory || !clonePlan || cloneRunning) {
+      return;
+    }
+    const seen = new Set(clonePlan.map((item) => item.dataId));
+    const windowItems = cloneInventory
+      .slice(clonePlan.length, clonePlan.length + GROUP_DIFF_MAX_FILES)
+      .filter((item) => !seen.has(item.dataId))
+      .map(({ dataId, format }) => ({ dataId, format }));
+    if (windowItems.length) {
+      setClonePlan([...clonePlan, ...windowItems]);
+    }
+  }, [cloneInventory, clonePlan, cloneRunning]);
 
   /*
    * 2026-11-21 波10 W-F3·整组克隆执行。每份文件三步（全部现场拉，绝不缓存）：
@@ -1168,6 +1207,16 @@ export default function ConfigCenterPage() {
   const [searchMode, setSearchMode] = useState<'coord' | 'content'>('coord');
   const [contentKeyword, setContentKeyword] = useState('');
   const [debouncedContentKeyword, setDebouncedContentKeyword] = useState('');
+  /*
+   * 内容检索的分组过滤（2026-11-22 波14 W-A6·任务3）：REST 已支持（api 层 group 已
+   * 透传），ns 级分组列表太大逐份扫描慢——限定单分组是「在 redis 组里找密码字段」
+   * 的主用例。null=全部分组。分组是 ns 级坐标：切 ns 时旧分组多半不存在，下方 effect
+   * 跟随 ns 清空（不留在新 ns 发一个必然空集的 group）。
+   */
+  const [contentSearchGroup, setContentSearchGroup] = useState<string | null>(null);
+  useEffect(() => {
+    setContentSearchGroup(null);
+  }, [activeNamespaceId]);
   const [contentResult, setContentResult] = useState<ConfigContentSearchResult | null>(null);
   const [contentSearching, setContentSearching] = useState(false);
   const [contentSearchFailed, setContentSearchFailed] = useState(false);
@@ -1188,11 +1237,17 @@ export default function ConfigCenterPage() {
     let cancelled = false;
     // R151 in-flight 抑制：300ms 防抖只管「停手才发」，继续输入/切命名空间仍会叠加
     // 多次 60s 档全量重扫。cancelled 只丢响应（渲染层），服务端扫描照跑；abort 传到
-    // axios 层断开连接（服务端压力层）——双保险，两层各自保留。
+    // axios 层断开连接（服务端压力层）——双保险，两层各自保留。group 变更同入依赖
+    //（换分组=换扫描范围，旧分组在途回包作废）。
     const controller = new AbortController();
     setContentSearching(true);
     setContentSearchFailed(false);
-    searchContent({ keyword: kw, namespaceId: activeNamespaceId ?? undefined, signal: controller.signal })
+    searchContent({
+      keyword: kw,
+      namespaceId: activeNamespaceId ?? undefined,
+      group: contentSearchGroup ?? undefined,
+      signal: controller.signal,
+    })
       .then((result) => {
         if (!cancelled) {
           setContentResult(result);
@@ -1214,7 +1269,7 @@ export default function ConfigCenterPage() {
       cancelled = true;
       controller.abort();
     };
-  }, [searchMode, debouncedContentKeyword, activeNamespaceId, contentSearchSeq]);
+  }, [searchMode, debouncedContentKeyword, activeNamespaceId, contentSearchGroup, contentSearchSeq]);
 
   useEffect(() => {
     if (!activeNamespaceId) {
@@ -1583,7 +1638,9 @@ export default function ConfigCenterPage() {
     : paletteMatches.filter((row) => !paletteRecent.some(
       (item) => item.namespaceId === row.namespaceId && item.group === row.group && !item.dataId,
     ))), [paletteMatches, paletteQuery, paletteRecent]);
-  const paletteRowCount = (paletteQuery.trim() ? 0 : paletteRecent.length) + paletteMatchRows.length;
+  /* paletteRowCount 与动作段（paletteActions）一起声明在 exportListCsv 之后——
+     动作依赖页面动作函数（新建/导入/导出），在那之前声明会踩 TDZ（本文件
+     useCallback 渲染期立即求值的既有纪律，openContentMatch 同注记）。 */
   const PALETTE_LIST_MAX_COLLAPSED = 320;
   const PALETTE_LIST_MAX_EXPANDED = 960;
   const PALETTE_EXPAND_THRESHOLD = 9;
@@ -1854,6 +1911,73 @@ export default function ConfigCenterPage() {
     );
     notify(`已导出 ${visibleEntries.length} 条`);
   }, [xnsMode, xnsExportRows, activeNamespaceId, visibleEntries]);
+
+  /*
+   * ⌘K 面板页面动作化（2026-11-22 波14 W-A6·任务5，照 PageQuickPalette 的 QuickAction
+   * 动作项范式——label+拼音 hint+run）：本页面板此前只有分组/最近配置，页面级动作
+   * （新建/导入/导出/切检索模式/切 xns）键盘用户要逐个找按钮。挂入动作五件，函数名
+   * 全部读码确认（openCreateConfig:463 / setImportOpen / exportListCsv /
+   * setSearchMode+setXnsMode 互斥对）；写路径两件与页头按钮同判据同门（canWriteConfig
+   * 无权限不渲染、public/生产红线不给——palette 无置灰概念，缺席即置灰，红线不容
+   * 两种入口强度）。切模式动作与页头 Select/左栏开关同语义：内容↔坐标与 xns 互斥
+   * 的接线原样复刻（2196/2396 两处 onChange 逻辑）。
+   */
+  const paletteActions = useMemo<Array<{ id: string; label: string; hint: string; run: () => void }>>(() => {
+    const closePalette = () => {
+      setPaletteOpen(false);
+      setPaletteExpanded(false);
+      setPaletteQuery('');
+    };
+    return [
+      ...(canWriteConfig && !activeNamespaceIsPublic && !activeNamespaceIsProduction ? [
+        { id: 'cc/create-config', label: '新建配置', hint: 'xj pz', run: () => { closePalette(); openCreateConfig(); } },
+        { id: 'cc/import', label: '批量导入配置文件', hint: 'pl dr', run: () => { closePalette(); setImportOpen(true); } },
+      ] : []),
+      { id: 'cc/export-csv', label: '导出当前列表 CSV', hint: 'dc csv', run: () => { closePalette(); exportListCsv(); } },
+      {
+        id: 'cc/toggle-content-search',
+        label: searchMode === 'content' ? '切回按坐标检索（Data ID）' : '切换为按内容检索配置',
+        hint: 'nr',
+        run: () => {
+          closePalette();
+          if (searchMode !== 'content') {
+            setSearchMode('content');
+            setXnsMode(false);
+          } else {
+            setSearchMode('coord');
+          }
+        },
+      },
+      {
+        id: 'cc/toggle-xns',
+        label: xnsMode ? '关闭全命名空间检索' : '开启全命名空间检索',
+        hint: 'xns',
+        run: () => {
+          closePalette();
+          if (!xnsMode) {
+            setXnsMode(true);
+            setSearchMode('coord');
+          } else {
+            setXnsMode(false);
+          }
+        },
+      },
+    ];
+  }, [canWriteConfig, activeNamespaceIsPublic, activeNamespaceIsProduction, searchMode, xnsMode, openCreateConfig, exportListCsv]);
+  /** 动作段匹配（paletteScore 与分组行同一打分函数）：空查询全量，有词按分过滤。 */
+  const paletteActionMatches = useMemo(() => {
+    const needle = paletteQuery.trim().toLowerCase();
+    if (!needle) {
+      return paletteActions;
+    }
+    return paletteActions
+      .map((action) => ({ action, score: paletteScore([action.label, action.hint], needle) }))
+      .filter((item) => item.score >= 0)
+      .sort((left, right) => right.score - left.score || left.action.label.localeCompare(right.action.label))
+      .map((item) => item.action);
+  }, [paletteActions, paletteQuery]);
+  /** 结果区总行数（展开阈值判据）：含动作段（空查询才渲染标签，行恒计入）。 */
+  const paletteRowCount = (paletteQuery.trim() ? 0 : paletteRecent.length) + paletteActionMatches.length + paletteMatchRows.length;
   /** 列头点击：无序→升→降→回默认序（循环逻辑在纯函数 nextListSort，有单测）。 */
   const toggleListSort = useCallback((field: ConfigCenterSortField) => {
     setListSort((current) => nextListSort(current, field));
@@ -2209,6 +2333,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             ]}
           />
           {searchMode === 'content' ? (
+            <>
             <Input
               allowClear
               prefix={<SearchOutlined />}
@@ -2221,6 +2346,30 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                  420 封顶——窄视口自动收缩换行，不再挤死并排的复制/刷新钮 */
               style={{ flex: '1 1 220px', minWidth: 220, maxWidth: 420 }}
             />
+            {/*
+              内容检索分组下拉（2026-11-22 波14 W-A6·任务3）：REST 已收 group（精确
+              匹配），逐份扫描限定单组是主用例。选项复用分组下拉同源 groupSelectSource
+              （本 ns 全量快照优先、回落 entries 聚合——两处下拉同一份事实源）；不写
+              cc-group（那是坐标检索的深链语义，内容检索仍是会话性动作，与
+              contentKeyword 同裁决）。判例三件套同克隆目标 ns Select。
+            */}
+            <Select
+              showSearch
+              optionFilterProp="label"
+              popupMatchSelectWidth={false}
+              style={{ width: 'min(176px, 32vw)' }}
+              aria-label="按分组缩小内容检索范围"
+              placeholder="全部分组"
+              value={contentSearchGroup ?? undefined}
+              onChange={(value: string | undefined) => setContentSearchGroup(value ?? null)}
+              allowClear
+              options={groupSelectSource.map(([group, count]) => ({
+                value: group,
+                label: `${group} (${count})`,
+                title: group,
+              }))}
+            />
+            </>
           ) : (
           <Input
             allowClear
@@ -2826,16 +2975,51 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             placeholder="输入分组名或命名空间，回车打开第一个结果"
             value={paletteQuery}
             onChange={(event) => setPaletteQuery(event.target.value)}
-            onPressEnter={() => { if (paletteMatches[0]) { jumpToGroup(paletteMatches[0]); } }}
+            /* 回车执行第一个结果：动作段在渲染序最前（PageQuickPalette 同构）——
+               有词时动作也被词筛过，未命中的分组查询回车仍跳分组。 */
+            onPressEnter={() => {
+              if (paletteActionMatches[0]) {
+                paletteActionMatches[0].run();
+              } else if (paletteMatches[0]) {
+                jumpToGroup(paletteMatches[0]);
+              }
+            }}
           />
           <div
             style={{ marginTop: 8, maxHeight: paletteExpanded ? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED, overflowY: 'auto' }}
             data-testid="cc-palette-results"
           >
             {paletteLoading ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : null}
-            {!paletteLoading && paletteMatches.length === 0 && paletteRecent.length === 0 ? (
+            {!paletteLoading && paletteMatches.length === 0 && paletteRecent.length === 0 && paletteActionMatches.length === 0 ? (
               /* CMP R4:空态必带下一步 hint(ES 法则 23),不是一句干巴巴的"没有" */
               <Typography.Text type="secondary">没有匹配的分组——换个更短的关键词试试</Typography.Text>
+            ) : null}
+            {/*
+              页面动作段（2026-11-22 波14 W-A6·任务5）：行形状与分组行同构
+              （config-center-row 两栏——PageQuickPalette 动作行同款），段标签只在
+              空查询时渲染（对照「最近使用」标签同款小字，有词时结果即结果不分段）。
+            */}
+            {!paletteLoading && paletteActionMatches.length > 0 ? (
+              <>
+                {!paletteQuery.trim() ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', padding: '2px 0' }}>
+                    页面动作
+                  </Typography.Text>
+                ) : null}
+                {paletteActionMatches.map((action) => (
+                  <button
+                    key={action.id}
+                    type="button"
+                    className="config-center-row"
+                    data-testid="cc-palette-action"
+                    title={action.label}
+                    onClick={() => action.run()}
+                  >
+                    <span className="config-center-row-dataid">{action.label}</span>
+                    <span className="config-center-row-group">{action.hint}</span>
+                  </button>
+                ))}
+              </>
             ) : null}
             {!paletteLoading && !paletteQuery.trim() && paletteRecent.length ? (
               <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', padding: '2px 0' }}>
@@ -3669,8 +3853,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               : cloneListFailed
                 ? '组内清单读取失败——关闭后重开重试（这不是「该组没有文件」）。'
                 : clonePlan
-                  ? `将逐份克隆 ${clonePlan.length} 个文件（按 Data ID 序，并发 ${GROUP_EXPORT_POOL_CONCURRENCY}）`
-                    + (clonePlan.length >= GROUP_DIFF_MAX_FILES ? `；单轮上限 ${GROUP_DIFF_MAX_FILES} 份（整组对比同纪律）` : '')
+                  ? `将逐份克隆 ${clonePlan.length}/${cloneInventory?.length ?? clonePlan.length} 个文件（按 Data ID 序，并发 ${GROUP_EXPORT_POOL_CONCURRENCY}）`
+                    + (cloneInventory && cloneInventory.length > clonePlan.length
+                      ? `；清单共 ${cloneInventory.length} 份，已选前 ${clonePlan.length} 份，剩余 ${cloneInventory.length - clonePlan.length} 份可点「继续克隆」`
+                      : clonePlan.length >= GROUP_DIFF_MAX_FILES ? `；单轮上限 ${GROUP_DIFF_MAX_FILES} 份（整组对比同纪律）` : '')
                     + '。每份以目标环境当前内容为乐观锁基准（目标没有则新建）；源内容被脱敏的文件会跳过并记入失败清单，绝不把掩码写进目标环境。'
                   : ''}
           </Typography.Text>
@@ -3701,6 +3887,24 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   style={{ display: 'block', width: '100%', padding: '4px 0', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
                 >
                   {clonePlanExpanded ? '收起 ‹' : `展开全部 ${clonePlan.length} 条 ›`}
+                </button>
+              ) : null}
+              {/*
+                继续克隆出口（2026-11-22 波14 W-A6·任务4）：截断不再是终点——30 之后
+                还有文件时给续窗入口（GroupDiffDrawer「继续对比剩余 N 份」同构：同一份
+                清单按 Data ID 序滑 offset 追加 + 去重）。剩余 0 份时按钮消失；克隆进行
+                中禁用（清单是本轮执行的宾语，跑动中改宾语会让进度 N/M 失义）。
+              */}
+              {cloneInventory && cloneInventory.length > clonePlan.length ? (
+                <button
+                  type="button"
+                  data-testid="cc-clone-continue"
+                  disabled={cloneRunning}
+                  onClick={continueCloneWindow}
+                  title={`把剩余 ${cloneInventory.length - clonePlan.length} 份中的下一批（≤${GROUP_DIFF_MAX_FILES} 份）加入克隆清单——同一清单按 Data ID 序续窗，不重拉、不与已选重复`}
+                  style={{ display: 'block', width: '100%', padding: '4px 0', background: 'transparent', border: 0, cursor: cloneRunning ? 'default' : 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)', opacity: cloneRunning ? 0.5 : 1 }}
+                >
+                  继续克隆剩余 {cloneInventory.length - clonePlan.length} 份（再追加 {Math.min(GROUP_DIFF_MAX_FILES, cloneInventory.length - clonePlan.length)} 份）›
                 </button>
               ) : null}
             </div>

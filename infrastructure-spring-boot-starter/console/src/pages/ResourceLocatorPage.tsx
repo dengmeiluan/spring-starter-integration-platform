@@ -63,7 +63,7 @@ import { RelativeTime } from '../utils/RelativeTime';
 import EnvTag from '../components/EnvTag';
 import { refreshInfrastructureResourceSingle } from '../api/infrastructure';
 import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue } from '../features/resource-locator/resourcePagePresentation';
-import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locationHealthLabel, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataLabel, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
+import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locationHealthLabel, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataValueKind, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
 import { credentialFailureRows, scanCoverageBadge } from '../features/resource-locator/scanCoverageView';
 import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH, buildMcpQueryUrl, parseResourceLocatorFrom, labelOfFrom, RESOURCE_LOCATOR_PATH } from './crossModuleNav';
@@ -95,7 +95,7 @@ import {
 } from '../features/resource-locator/columnFunnelView';
 import { InlineSearch } from '../components/InlineSearch';
 // 波7 K5（2026-11-21 聚合识别三件套）：规模分布横条 + 实例×类型矩阵/跨源审计两抽屉
-import { AdoptionAuditDrawer, InstanceTypeMatrixDrawer, MemberHistogramStrip } from '../features/resource-locator/ResourceDistributionDrawers';
+import { AdoptionAuditDrawer, InstanceTypeMatrixDrawer, MemberHistogramStrip, useListExpandedPreference } from '../features/resource-locator/ResourceDistributionDrawers';
 import { normalizeMemberHistogram } from '../features/resource-locator/resourceDistributionView';
 // 表结构表格视图的字段分层（主键 strong/类型 muted/数值 numeric——预览视图同款语言）
 import { panelCellStyle, panelCellTone } from '../features/resource-locator/panelCellTone';
@@ -256,6 +256,9 @@ export default function ResourceLocatorPage() {
   }, []);
 
   const hasConfigPermission = useAuthStore((state) => state.hasPermission(CONFIG_PERMISSION));
+  // 波14 任务9：命令面板「刷新来源」动作的权限门控——与工具栏 PermissionButton
+  // (REFRESH_PERMISSION) 同一道闸（palette 命令是纯数据，门控在注入侧做）
+  const hasRefreshPermission = useAuthStore((state) => state.hasPermission(REFRESH_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   const [options, setOptions] = useState<InfrastructureResourceOptionsVO>(EMPTY_OPTIONS);
   const [optionsLoaded, setOptionsLoaded] = useState(false);
@@ -970,6 +973,11 @@ export default function ResourceLocatorPage() {
     void loadTableMetadata(resourceKey, variantId);
   }, [loadTableMetadata]);
 
+  /* ══ 波14 W-A7 任务3：结构预览展开出口 ══
+   * 几十上百列字段挤在 300px 小窗内滚（.infra-structure-preview max-height），
+   * 展开解除高度限制随抽屉整体滚——ResourceDistributionDrawers 固定高列表
+   * 同款判例（useListExpandedPreference 记忆 + 展开钮挂视图切换行右缘）。 */
+  const { expanded: structureExpanded, toggle: toggleStructureExpanded } = useListExpandedPreference('infra.locator.structureExpanded.v1');
   /* ══ 2026-11-21 波8 B3（任务7 变体间结构 diff）：多变体双选对比 ══
    * A 侧=当前变体（selectedVariantId 驱动的 tableMetadata，零额外请求）；
    * B 侧=对比变体（compareMetadata 独立拉取，不与主 metadata 竞态——各自的
@@ -2423,6 +2431,18 @@ export default function ResourceLocatorPage() {
         <Descriptions size="small" column={2} colon={false} className="infra-detail-kv" title="状态与定位">
           <Descriptions.Item label="目录状态">{catalogStatusLabel(detail.resource.catalogStatus)}</Descriptions.Item>
           <Descriptions.Item label="最近发现">{formatDateTime(detail.resource.lastSeenAt)}</Descriptions.Item>
+          {/* 2026-11-22 波14 W-F11 任务2：首次发现（组聚合 min）与「最近发现」相邻成对——
+              两个时间回答不同问题（这资源何时第一次进目录 / 最近一轮何时确认还在）。
+              RelativeTime（相对主文案 + title 绝对）；旧后端缺席=undefined、存量组无值=null
+              都不渲染整行——RelativeTime 对空值会落 '-' 占位，与「缺席不渲染」契约相反，
+              故条件在外层把关（formatDateTime 的 null 同判例见「最近发现」——那边是存量
+              契约字段必有列，这边是新可缺省字段）。表格不加「首次发现」列：列已密，且
+              排序/紧凑键/列宽偏好面都要跟着动，详情里成对呈现已够用。 */}
+          {detail.resource.firstSeenAt ? (
+            <Descriptions.Item label="首次发现">
+              <RelativeTime value={detail.resource.firstSeenAt} />
+            </Descriptions.Item>
+          ) : null}
           {/* 1.0.19 权威定位（用户拍板：prd 定位唯一时优先以 prd 判断库表在哪里）；
               无 prod 位置诚实标注，绝不拿测试环境冒充 */}
           <Descriptions.Item label="主定位" span={2}>
@@ -2722,11 +2742,12 @@ export default function ResourceLocatorPage() {
                     {metadataRows.map((row) => {
                       // 元数据分层：命名空间/Nacos 坐标是可逐字符核对的机器值——<code> 等宽
                       // （.infrastructure-detail-list code 已有）+ 一键复制（对齐上方实例名/父级
-                      // 路径先例）；复制原始坐标值，不带合并行的全角括号注释；
-                      // 安全属性等人类可读值保持裸文本
-                      const machineCopy = row.label === metadataLabel('namespace')
+                      // 路径先例）；复制原始坐标值，不带合并行的全角括号注释。
+                      // 波14 任务8：其余已知键按 metadataValueKind 分档着色（数字/时间/标识），
+                      // 未知键 text 档裸文本——judgement 单源在 resourceLocatorView，渲染零猜测。
+                      const machineCopy = row.key === 'namespace'
                         ? location.namespace || location.namespaceId || ''
-                        : row.label === metadataLabel('nacosCoordinate')
+                        : row.key === 'nacosCoordinate'
                           ? [location.group, location.dataId].filter(Boolean).join(',')
                           : null;
                       return (
@@ -2742,7 +2763,11 @@ export default function ResourceLocatorPage() {
                                   onClick={() => void copySafeIdentifier(machineCopy, row.label)}
                                 />
                               </Space>
-                            ) : row.value}
+                            ) : (
+                              <span className="infra-metadata-value" data-kind={metadataValueKind(row.key)}>
+                                {row.value}
+                              </span>
+                            )}
                           </dd>
                         </div>
                       );
@@ -3047,6 +3072,8 @@ export default function ResourceLocatorPage() {
                   size="small"
                   style={{ minWidth: 200 }}
                   popupMatchSelectWidth={false}
+                  showSearch
+                  optionFilterProp="label"
                   value={diffVariantB}
                   aria-label="对比变体（B 侧）"
                   onChange={(value) => setDiffVariantB(value)}
@@ -3242,18 +3269,38 @@ export default function ResourceLocatorPage() {
               value={columnKeyword}
               onChange={(event) => setColumnKeyword(event.target.value)}
             />
-            <Segmented
-              size="small"
-              aria-label="结构视图切换"
-              value={structureView}
-              onChange={(value: string | number) => setStructureView(normalizeStructureView(String(value)))}
-              options={[
-                { label: '结构预览', value: 'preview' },
-                { label: '表格视图', value: 'table' },
-              ]}
-            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Segmented
+                size="small"
+                aria-label="结构视图切换"
+                value={structureView}
+                onChange={(value: string | number) => setStructureView(normalizeStructureView(String(value)))}
+                options={[
+                  { label: '结构预览', value: 'preview' },
+                  { label: '表格视图', value: 'table' },
+                ]}
+              />
+              {/* 波14 任务3：预览视图才有 300px 内滚上限——展开钮只在该视图出现
+                  （表格视图整表随抽屉滚，无展开语义）。形态沿分布抽屉判例。 */}
+              {structureView === 'preview' ? (
+                <Button
+                  type="text"
+                  size="small"
+                  style={{ marginLeft: 'auto' }}
+                  aria-expanded={structureExpanded}
+                  title={structureExpanded ? '收起字段清单，恢复 300px 内滚' : '展开全部字段：高度不设限，列表随抽屉整体滚动'}
+                  onClick={toggleStructureExpanded}
+                >
+                  {structureExpanded ? '收起' : '展开全部'}
+                </Button>
+              ) : null}
+            </div>
             {structureView === 'preview' ? (
-              <div className="infra-structure-preview" role="list">
+              <div
+                className="infra-structure-preview"
+                role="list"
+                style={{ maxHeight: structureExpanded ? 'none' : undefined }}
+              >
                 {structurePreviewItems(filteredColumns, tableMetadata?.indexes).map((item) => (
                   <div className="infra-structure-preview-row" role="listitem" key={item.key}>
                     <div className="infra-structure-preview-line">
@@ -3654,7 +3701,8 @@ export default function ResourceLocatorPage() {
     locationsExpanded, navigate, navigatePanelTarget, openConsole, openDetail,
     refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
     runRefresh, runRefreshSingle, runVerify, selectVariant, selectedResourceKey, selectedVariantId,
-    sessionExpired, showAllTablesOfDatabase, startResourceRefresh, structureDiffOpen, structureView, tableMetadata,
+    sessionExpired, showAllTablesOfDatabase, startResourceRefresh, structureDiffOpen, structureExpanded, structureView, tableMetadata,
+    toggleStructureExpanded,
     tableMetadataErrorCode, tableMetadataLoading,
   ]);
 
@@ -4935,14 +4983,17 @@ const readoutHints = {
           {credentialFailures.length > 0 ? (
             <ul className="infra-credential-failures" aria-label="凭据失败来源清单">
               {credentialFailures.map((row) => (
+                /* 波14 任务6：三个截断 span 此前共享错位的 li title（retryHint 独占）——
+                   改为 per-span title=自身全文（截断处悬停看全文），li 空白位兜底合成
+                   「失败原因+重试提示」完整信息（span 自带 title 时子级优先显示）。 */
                 <li
                   key={row.sourceLabel}
                   className={`infra-credential-failure${row.severity === 'persistent' ? ' is-persistent' : ''}`}
-                  title={row.retryHint}
+                  title={`${row.reason}——${row.retryHint}`}
                 >
-                  <span className="infra-credential-failure-source">{row.sourceLabel}</span>
-                  <span className="infra-credential-failure-reason">{row.reason}</span>
-                  <span className="infra-credential-failure-hint">{row.retryHint}</span>
+                  <span className="infra-credential-failure-source" title={row.sourceLabel}>{row.sourceLabel}</span>
+                  <span className="infra-credential-failure-reason" title={row.reason}>{row.reason}</span>
+                  <span className="infra-credential-failure-hint" title={row.retryHint}>{row.retryHint}</span>
                 </li>
               ))}
             </ul>
@@ -5523,6 +5574,13 @@ const readoutHints = {
           }
           if (command.kind === 'rl-auto-refresh-off') {
             setAutoRefreshSec(0);
+            return;
+          }
+          // 波14 任务9：刷新来源（服务级重动作）进空态命令面——无目录可搜时最该给
+          // 的下一步就是「把目录建起来」。与工具栏同一道 REFRESH_PERMISSION 闸
+          // （hasRefreshPermission，注入侧门控）+ 同一 startResourceRefresh 入口。
+          if (command.kind === 'rl-refresh-sources') {
+            void startResourceRefresh();
           }
         }}
         onOpenItem={(item) => {
@@ -5549,6 +5607,11 @@ const readoutHints = {
           { key: 'rl-export-md', label: '导出表数据 Markdown', kind: 'rl-export-md' },
           { key: 'rl-toggle-only-matches', label: searchOnlyMatches ? '显示全部行（关闭只看命中行）' : '只看命中行', kind: 'rl-toggle-only-matches' },
           { key: 'rl-auto-refresh-30', label: autoRefreshSec === 30 ? '关闭自动刷新（当前每 30 秒）' : '自动刷新：每 30 秒', kind: 'rl-auto-refresh-30' },
+          // 波14 任务9：REFRESH_PERMISSION 门控同款（无权限的账号不注入——面板里
+          // 出一个点了没反应的死命令比没有更糟；PaletteCommand 是纯数据无 permission 位）
+          ...(hasRefreshPermission
+            ? [{ key: 'rl-refresh-sources', label: `${INFRA_TERMS.refreshSources}（全量重扫，服务级动作）`, kind: 'rl-refresh-sources' }]
+            : []),
         ]}
       />
     </div>

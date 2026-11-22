@@ -132,3 +132,59 @@ test('R22 参数形态错误报用法而非静默忽略', () => {
   assert.throws(() => parseCallArgv(['call', 'u', 't', 'a', '--arg', 'k=1', '--arg', 'k=2']), /重复/, '重复键必须报错（静默覆盖是陷阱）');
   assert.throws(() => parseCallArgv(['call', 'u', 't', 'a', '--surface']), /未知选项/, 'call 不认的选项必须报错');
 });
+
+// ═══ 2026-11-22 波14 W-A9：客户端全链路文档+自检增强 对账 ═══
+// 三组守卫：① verify-local-mcp 的桥全链必须含数据面帧；② usage 与实际行为一致
+// （--surface 仅 install/config 消费，不宣称全局）；③ 包内 README 的家数/发布状态/
+// 服务器键名与 CLI 名册对账——README 会随 npm 包发出去，漂移直接误导接入方。
+
+const verify = read('../verify-local-mcp.mjs');
+const readme = read('../README.md');
+
+test('波14 verify-local-mcp 桥全链含数据面帧（tools/call infra_session）', () => {
+  // 握手（initialize + tools/list）只证「协议 + 目录」可达，不证工具真执行——
+  // 自检要回答「链路是不是真的通」，必须补一帧 tools/call（infra_session 无参最轻）。
+  assert.match(verify, /method: 'tools\/call'/, '桥全链缺 tools/call 数据面帧');
+  assert.match(verify, /name: 'infra_session'/, '数据面试跑应选 infra_session（认证即得，不依赖业务权限）');
+});
+
+test('波14 verify 数据面失败两分法：链路断记 FAIL，口径拒绝不粉饰成数据面通过', () => {
+  assert.match(verify, /BRIDGE_|HTTP \\d\+/, '必须识别桥合成错误形态（HTTP 失败 / 60s 超时 = 链路断）');
+  assert.match(verify, /服务端语义拒绝/, '服务端语义拒绝（握手通但调用拒）必须有独立结论分支——口径正常');
+  assert.match(verify, /数据面未验证通过/, '口径拒绝的 detail 必须写明「未验证通过」——记 ok 不等于宣称数据面已验');
+});
+
+test('波14 usage 不再把 --surface 宣称为全局选项（与实际行为对齐）', () => {
+  const usageBody = (cli.match(/function usage\(\) \{[\s\S]*?return ([\s\S]*?);\n\}/) ?? [])[1] ?? '';
+  assert.ok(usageBody.includes('用法'), '未解析到 usage 函数体——判据空转');
+  const firstLine = (usageBody.match(/'([^']*)'/) ?? [])[1] ?? '';
+  assert.ok(firstLine.startsWith('用法'), 'usage 第一段应是命令总览行——判据空转');
+  assert.doesNotMatch(firstLine, /--surface/, 'usage 全局位不得列 --surface：probe 静默忽略、call 报未知选项，宣称全局是误导');
+  assert.match(usageBody, /--surface compact\|full/, 'install/config 行应保留 --surface 的真实用法');
+  assert.match(usageBody, /仅 install\/config/, 'usage 应写明 --surface 的生效范围');
+  // 行为侧对账：probe 确实不消费命令行 --surface（回显服务卡的 card.data.surface 是另一回事）
+  const probeBody = (cli.match(/async function probe\(args\) \{([\s\S]*?)\n\}/) ?? [])[1] ?? '';
+  assert.ok(probeBody.includes('tools/list'), '未解析到 probe 函数体——判据空转');
+  assert.doesNotMatch(probeBody, /args\.surface/, 'probe 不消费 args.surface——若实现改为支持，usage 守卫须同步（反之亦然）');
+});
+
+test('波14 README 客户端家数与 CLI 名册实数对账（不写死，单一事实来源）', () => {
+  // 2026-11-20 纠偏判例（docs/MCP.md §8.1 ③）：家数写死会随矩阵增长漂移成假信息——
+  // 这里不钉数字，钉「README 说的数 == CLI 名册的数」。
+  const roster = [...cli.matchAll(/\{ id: '([a-z0-9-]+)',/g)].map((m) => m[1]);
+  assert.ok(roster.length >= 30, `只解析到 ${roster.length} 家名册——判据空转`);
+  const claimed = (readme.match(/(\d+) 家客户端/) ?? [])[1];
+  assert.ok(claimed, 'README 未写「N 家客户端」——应与 CLI 名册对账给出实数');
+  assert.equal(claimed, String(roster.length), `README 写 ${claimed} 家、CLI 名册 ${roster.length} 家——漂移`);
+});
+
+test('波14 README 的 npx 段标注发布状态（未发布不得呈现为可用）', () => {
+  assert.match(readme, /npx/, 'README 应保留 npx 用法示例');
+  assert.match(readme, /尚未 `npm publish`|待发布/, 'npx 用法在 npm 包发布前不可用（404）——README 必须标注发布状态，与 docs/MCP.md §6.0 同款纪律');
+});
+
+test('波14 README 示例服务器键名与 CLI 统一为 infrastructure', () => {
+  // CLI 名册所有片段的服务器键都是 infrastructure（mcpServers/servers/mcp.servers 下的叶子键，
+  // 多数派且全量一致）；README 示例出现别的键名会让照抄的用户与 CLI/页面形态分叉。
+  assert.doesNotMatch(readme, /"infrastructure-console"\s*:/, '示例的服务器键名不得用 infrastructure-console（包名是 infrastructure-console-mcp，键名与包名无关）');
+});

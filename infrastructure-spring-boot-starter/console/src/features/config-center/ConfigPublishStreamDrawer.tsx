@@ -2,6 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Drawer, Input, Select, Skeleton, Space, Typography } from 'antd';
 import { auditOpType, fetchPublishAudit, type ConfigPublishAuditRecord } from '../../api/configCenter';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
+// 行 dataId 可点（2026-11-22 波14 W-A6·任务1）：跳配置中心定位该配置——buildConfigCenterUrl
+// 单源构造器 + from 返回条；navigate 经 reactRouterShim（ConfigListenersPanel 同款先例，
+// pushState 后手动派发 hashchange，KeepAlive 下 ConfigCenterPage 的 usePageUrlParamSync
+// 会重读 cc-* 三键定位到该坐标）。
+import { useNavigate } from '../../shell/reactRouterShim';
+import { buildConfigCenterUrl, CONFIG_CENTER_PATH, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 import { softBreakPoints } from './softBreak';
 import { formatHistoryTimestamp, shortMd5 } from './history';
 import { isBetaAuditReason } from './configPublishFlow';
@@ -57,10 +63,14 @@ export default function ConfigPublishStreamDrawer({
   /** 翻页失败：保留已加载内容，按钮态如实提示（与首屏 failed 分开）。 */
   const [appendFailed, setAppendFailed] = useState(false);
 
-  // 服务端过滤项：命名空间（下拉即改即查）+ 组（回车/失焦提交，避免每键一请求）。
+  // 服务端过滤项：命名空间（下拉即改即查）+ 组 / Data ID（回车/失焦提交，避免每键一请求）。
+  // dataId 过滤（2026-11-22 波14 W-A6·任务1）：REST 契约本就收（头注释「后端只收
+  // namespaceId/group/dataId」），api 层 fetchPublishAudit 已透传——本波零 api 改动补 UI。
   const [nsFilter, setNsFilter] = useState<string | null>(null);
   const [groupDraft, setGroupDraft] = useState('');
   const [groupApplied, setGroupApplied] = useState('');
+  const [dataIdDraft, setDataIdDraft] = useState('');
+  const [dataIdApplied, setDataIdApplied] = useState('');
   // 操作人：本地过滤（后端无此参数，见头注释）。
   const [operatorFilter, setOperatorFilter] = useState('');
   /** 防串台 epoch：翻页在途时筛选变更/关闭作废慢回包（GroupDiffDrawer 同范式）。 */
@@ -83,6 +93,7 @@ export default function ConfigPublishStreamDrawer({
         // 不传的坐标必须从 params 里整个消失（api 层按空串跳过）——全库流水就是三者全空
         ...(nsFilter ? { namespaceId: nsFilter } : {}),
         ...(groupApplied.trim() ? { group: groupApplied.trim() } : {}),
+        ...(dataIdApplied.trim() ? { dataId: dataIdApplied.trim() } : {}),
         pageNum: page,
         pageSize: STREAM_PAGE_SIZE,
       });
@@ -113,7 +124,7 @@ export default function ConfigPublishStreamDrawer({
         setLoadingMore(false);
       }
     }
-  }, [nsFilter, groupApplied]);
+  }, [nsFilter, groupApplied, dataIdApplied]);
 
   // 打开重置会话态（上一轮筛选不带进下一轮）+ 首屏；筛选项变化即重查（回第一页）。
   useEffect(() => {
@@ -125,8 +136,8 @@ export default function ConfigPublishStreamDrawer({
     setPageNum(1);
     setLastBatchSize(0);
     void load(1, false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 打开动作与筛选项驱动重查；load 闭包已含 nsFilter/groupApplied
-  }, [open, nsFilter, groupApplied]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 打开动作与筛选项驱动重查；load 闭包已含 nsFilter/groupApplied/dataIdApplied
+  }, [open, nsFilter, groupApplied, dataIdApplied]);
 
   const nsNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -147,6 +158,25 @@ export default function ConfigPublishStreamDrawer({
   const hasMore = lastBatchSize === STREAM_PAGE_SIZE;
   const { drawerWidth, startDrawerResize, resetDrawerWidth } =
     useResizableDrawer('infra.config.drawerWidth.v1');
+  const navigateConsoleRoute = useNavigate();
+  /*
+   * 行 dataId → 配置中心定位（2026-11-22 波14 W-A6·任务1）：buildConfigCenterUrl
+   * 单源构造器（cc-ns/cc-group/cc-kw 三键 + from JSON），keyword=dataId（主搜框本就是
+   * dataId 检索）；from 固定「发布流水」（path=配置页——发布流水不是独立路由，返回条
+   * 落回本页）。双轨出口与 goConnectionsFromConfigCenter 同款：IAB 嵌入下 postMessage
+   * 先行，shim navigate 后行；关抽屉防跳转后流水还盖在目标视图上。
+   */
+  const openDataIdInConfigCenter = useCallback((record: ConfigPublishAuditRecord) => {
+    const url = buildConfigCenterUrl({
+      namespaceId: record.namespaceId,
+      group: record.group,
+      keyword: record.dataId,
+      from: { path: CONFIG_CENTER_PATH, label: '发布流水' },
+    });
+    postCrossModuleNavToHost(url);
+    navigateConsoleRoute(url);
+    onClose();
+  }, [navigateConsoleRoute, onClose]);
 
   return (
     <Drawer
@@ -210,6 +240,26 @@ export default function ConfigPublishStreamDrawer({
           onSearch={(value) => setGroupApplied(value)}
           allowClear
         />
+        {/*
+          dataId 服务端过滤（2026-11-22 波14 W-A6·任务1）：与组同款 draft/applied 两段式
+          （回车/失焦提交，避免每键一请求）；allowClear 清空同步应用的坑同上。
+        */}
+        <Input.Search
+          size="small"
+          style={{ width: 200 }}
+          aria-label="按数据文件筛选发布流水"
+          placeholder="按 Data ID 过滤（回车应用）"
+          value={dataIdDraft}
+          onChange={(event) => {
+            const value = event.target.value;
+            setDataIdDraft(value);
+            if (value === '' && dataIdApplied !== '') {
+              setDataIdApplied('');
+            }
+          }}
+          onSearch={(value) => setDataIdApplied(value)}
+          allowClear
+        />
         <Input.Search
           size="small"
           style={{ width: 180 }}
@@ -221,11 +271,11 @@ export default function ConfigPublishStreamDrawer({
         />
       </Space>
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
-        全库按时间倒序的最近发布（跨配置，不限定坐标）；命名空间/分组由服务端过滤，
+        全库按时间倒序的最近发布（跨配置，不限定坐标）；命名空间/分组/Data ID 由服务端过滤，
         {operatorKeyword
           ? `操作人为已加载 ${records.length} 条记录中的本地过滤`
           : '操作人过滤在已加载记录中进行（后端无此参数）'}
-        。每条只含内容 md5 摘要，无原文。
+        。每条只含内容 md5 摘要，无原文。点 Data ID 可在服务配置中定位该配置。
       </Typography.Paragraph>
 
       {loading ? (
@@ -250,7 +300,7 @@ export default function ConfigPublishStreamDrawer({
           type="info"
           showIcon
           message="暂无发布记录"
-          description={groupApplied || nsFilter
+          description={groupApplied || nsFilter || dataIdApplied
             ? '当前筛选条件下没有发布记录（内置审计表只记本 starter 写路径的决策）。'
             : '本控制台还没有任何发布记录（内置审计表只记本 starter 写路径的决策，存量配置不在此账内）。'}
         />
@@ -263,6 +313,11 @@ export default function ConfigPublishStreamDrawer({
              * 兜底。DELETE 用警示档（--qh-warning 琥珀）：删除是不可逆动作，凭据=琥珀
              * 不用 error 红的判例延伸（红是「失败」语义，删除是成功完成的动作只是
              * 性质重）；PUBLISH 含旧行兜底一律中性次要文本，勿特殊显示。
+             * 2026-11-22 波14 W-A6·任务2：ROLLBACK 第三档（api 层 auditOpType 已放宽
+             * 三值，一键回滚入审计后回滚行此前误显「发布」）。色彩照「灰度」徽标/
+             * DELETE 的琥珀档（var(--qh-warning)——回滚是「内容被整体换回旧版」的
+             * 需要人眼注意的动作，同警示语义族、不用失败红）；字重不加 600（那是
+             * 删除专属强调档，回滚可重做、烈度低一档）。
              */
             const op = auditOpType(record);
             return (
@@ -282,11 +337,20 @@ export default function ConfigPublishStreamDrawer({
                 {formatHistoryTimestamp(record.atEpochMs)}
               </Typography.Text>
               <Typography.Text
-                type={op === 'DELETE' ? undefined : 'secondary'}
-                style={{ whiteSpace: 'nowrap', ...(op === 'DELETE' ? { color: 'var(--qh-warning)', fontWeight: 600 } : null) }}
-                title={op === 'DELETE' ? '删除动作（该行是删除记录，md5 是删除前内容摘要）' : '发布动作'}
+                type={op === 'DELETE' || op === 'ROLLBACK' ? undefined : 'secondary'}
+                style={{
+                  whiteSpace: 'nowrap',
+                  ...(op === 'DELETE' ? { color: 'var(--qh-warning)', fontWeight: 600 }
+                    : op === 'ROLLBACK' ? { color: 'var(--qh-warning)' }
+                    : null),
+                }}
+                title={op === 'DELETE'
+                  ? '删除动作（该行是删除记录，md5 是删除前内容摘要）'
+                  : op === 'ROLLBACK'
+                    ? '回滚动作（历史版本一键回滚的受控发布，md5 是回滚后内容摘要）'
+                    : '发布动作'}
               >
-                {op === 'DELETE' ? '删除' : '发布'}
+                {op === 'DELETE' ? '删除' : op === 'ROLLBACK' ? '回滚' : '发布'}
               </Typography.Text>
               <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }} title={record.operator ?? '未记录操作人'}>
                 {record.operator ?? '—'}
@@ -297,12 +361,35 @@ export default function ConfigPublishStreamDrawer({
               <Typography.Text type="secondary" style={{ overflowWrap: 'break-word' }}>
                 {record.group ?? '—'}
               </Typography.Text>
+              {/*
+                dataId 可点（2026-11-22 波14 W-A6·任务1）：跳服务配置定位该配置（行坐标
+                预填 cc-ns/cc-group，keyword=dataId——主搜框本就是 dataId 检索，落点列表
+                即该文件；from=发布流水）。无 dataId 的行保持 '—' 不可点。样式内联：
+                主色文本 + 手型即示意可点，无 CSS 预算（零 CSS 行数）。
+              */}
               <Typography.Text style={{ overflowWrap: 'break-word' }}>
-                {record.dataId
-                  ? softBreakPoints(record.dataId).map((part, partIndex) => (
-                    <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
-                  ))
-                  : '—'}
+                {record.dataId ? (
+                  <button
+                    type="button"
+                    data-testid="cc-publish-stream-dataid"
+                    title={`在服务配置中定位 ${record.dataId}（按该行坐标过滤，返回条=发布流水）`}
+                    onClick={() => openDataIdInConfigCenter(record)}
+                    style={{
+                      border: 0,
+                      padding: 0,
+                      background: 'transparent',
+                      cursor: 'pointer',
+                      color: 'var(--qh-primary)',
+                      textAlign: 'left',
+                      fontFamily: 'inherit',
+                      fontVariantNumeric: 'inherit',
+                    }}
+                  >
+                    {softBreakPoints(record.dataId).map((part, partIndex) => (
+                      <React.Fragment key={`${part}-${partIndex}`}>{part}<wbr /></React.Fragment>
+                    ))}
+                  </button>
+                ) : '—'}
               </Typography.Text>
               {/* 凭据纪律：contentMd5 只摘要（shortMd5 截 8 位）绝不渲染原文——
                   审计契约里就没有原文这一列，本抽屉无从也无意显示它 */}
@@ -319,7 +406,7 @@ export default function ConfigPublishStreamDrawer({
                   color: record.success ? 'var(--qh-primary)' : 'var(--qh-error)',
                 }}
                 title={record.success
-                  ? `${op === 'DELETE' ? '删除' : '发布'}成功${isBetaAuditReason(record.reasonCode) ? '（灰度：只推送到指定 IP，正式内容未动）' : ''}`
+                  ? `${op === 'DELETE' ? '删除' : op === 'ROLLBACK' ? '回滚' : '发布'}成功${isBetaAuditReason(record.reasonCode) ? '（灰度：只推送到指定 IP，正式内容未动）' : ''}`
                   : `被拒：${record.reasonCode ?? '未知原因'}`}
               >
                 {record.success ? (

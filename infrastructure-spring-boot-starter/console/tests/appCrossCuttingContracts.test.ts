@@ -956,7 +956,9 @@ test('契约骨架可复制，规则以 KV 展开（约定是可读原文，不�
   assert.match(page, /void copy\(selected\.contract/);
   // 2026-11-19：pre 上加了折行开关的内联 style（默认不折，走 infra.sources.wrapLines.v1 记忆），
   // 断言从「整标签字面」放宽为「类名 + 内容仍成对出现」。
-  assert.match(page, /className="sources-contract-code"[\s\S]{0,220}?\{selected\.contract\}[\s\S]{0,40}?<\/pre>/);
+  // 2026-11-22 波14 W-A4：类名改模板串挂 is-expanded 展开档（infra.sources.contractExpanded.v1），
+  // 断言随之放宽到「模板基名 + 内容仍成对出现」。
+  assert.match(page, /className=\{`sources-contract-code\$\{contractExpanded \? ' is-expanded' : ''\}`\}[\s\S]{0,220}?\{selected\.contract\}[\s\S]{0,40}?<\/pre>/);
   assert.match(page, /whiteSpace: contractWrapped \? 'pre-wrap' : 'pre'/, '折行开关的切换语义丢了');
   assert.match(page, /sources-rule-field/);
   assert.match(page, /sources-rule-op/);

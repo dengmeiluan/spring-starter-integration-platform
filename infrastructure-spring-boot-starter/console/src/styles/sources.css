@@ -73,7 +73,7 @@
    上限 fr 保留弹性（与 MCP 密钥表 minmax(var, fr) 同形态）。 */
 .sources-directory-head {
   display: grid;
-  grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px;
+  grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px minmax(150px, 1.2fr);
   gap: 12px;
   padding: 6px 10px 8px;
   border-bottom: 1px solid var(--qh-border-secondary);
@@ -106,7 +106,7 @@
 .sources-row {
   position: relative;
   display: grid;
-  grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px;
+  grid-template-columns: 56px minmax(var(--sources-dir-col-2), 1.1fr) minmax(var(--sources-dir-col-3), 1.5fr) 88px 68px 56px minmax(150px, 1.2fr);
   gap: 12px;
   align-items: center;
   width: 100%;
@@ -238,6 +238,24 @@
   color: var(--qh-text);
 }
 
+/* 波14 W-F11 任务1：目录行「扫描概况」格（最近尝试相对时间 · 耗时 · 失败重试）。
+   三段缺席即整段不渲染（后端 null=未记录），全缺席时格子空着——不是 '—' 占位，
+   列头仍在（列是目录全局轨道，字段缺席是行级事实）。 */
+.sources-row-scan {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+}
+.sources-scan-sep { font-style: normal; color: var(--qh-text-tertiary); }
+/* 失败退避的重试时刻是行动信号（排障者要等它），用琥珀告警族与常规读数区分——
+   与 213 批「生产身份=琥珀」同一克制口径（不占 error 红）。 */
+.sources-scan-retry { color: var(--qh-warning); }
+
 .sources-directory-note {
   margin: 10px 0 0;
   font-size: var(--infra-font-size-tag);
@@ -300,6 +318,13 @@
   /* 2026-11-19：默认不折（开关走页内联 style + infra.sources.wrapLines.v1 记忆）——yml 层级靠缩进表达，折行会读散层级 */
   white-space: pre;
 }
+
+/* 2026-11-22 波14 W-A4：高度展开出口——300px 内滚是「扫读档」，契约 yml 常数百行，
+   通读时只能逐段拖滚动条。展开档上限改视口相对（min(70vh, 100vh-128px)，CommandPalette
+   面板同式：70vh 是常态上限，100vh 减项兜壳头/页缘，防 sticky 侧栏把底行顶出视口）。
+   展开仍保留内滚（overflow:auto 不动）；modifier 挂类上，规则 yml 预览（同类名）自动
+   跟随，内容短于上限时无视觉差。开关记忆 infra.sources.contractExpanded.v1（'1'/'0'）。 */
+.sources-contract-code.is-expanded { max-height: min(70vh, calc(100vh - 128px)); }
 
 /* 2026-11-20 契约/草稿 yml 着色：行分类复用 config-center 的 classifyConfigLine
    （跨 feature import，两页共用同一分词器）。键中性灰/分隔符与注释最弱/值主色——

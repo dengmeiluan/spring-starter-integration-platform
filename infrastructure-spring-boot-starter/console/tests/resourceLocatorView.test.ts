@@ -6,6 +6,7 @@ import {
   catalogOriginLabel,
   detailMetadataRows,
   metadataLabel,
+  metadataValueKind,
   jsonHighlightTokens,
   errorPresentation,
   refreshSourceKey,
@@ -185,8 +186,8 @@ test('never exposes Redis key or value-shaped metadata rows', () => {
     },
   });
 
-  // U1 语义更新：engineVersion 中文 label
-  assert.deepEqual(rows, [{ label: '引擎版本', value: '7.0' }]);
+  // U1 语义更新：engineVersion 中文 label；波14 任务8 起行模型携带原始 key（类型档判型用）
+  assert.deepEqual(rows, [{ key: 'engineVersion', label: '引擎版本', value: '7.0' }]);
 });
 
 test('renders database table metadata collected from system catalogs', () => {
@@ -216,6 +217,39 @@ test('metadata labels fall back to raw key for unmapped whitelist attributes', (
   // U1 回退路径：白名单内但暂无中文映射的 key 回退裸 key（不致空白）
   assert.equal(metadataLabel('estimatedRows'), '预估行数');
   assert.equal(metadataLabel('someFutureAttribute'), 'someFutureAttribute');
+});
+
+// ── 波14 W-A7 任务8：元数据值类型档 ────────────────────────────────────────
+
+test('metadataValueKind：已知键分档（数字/时间/标识），未分类与未知键一律 text（零猜测）', () => {
+  // 数字族：计数/规模（含经 formatByteSize 加工后的字节类，数值形态）
+  for (const key of ['estimatedRows', 'docsCount', 'partitionCount', 'storeSize', 'sizeBytes', 'keyCount']) {
+    assert.equal(metadataValueKind(key), 'number', `${key} 应判 number`);
+  }
+  // 时间族：createdAt（ISO 直出）与 creationDate（epoch-ms 已格式化）
+  assert.equal(metadataValueKind('createdAt'), 'datetime');
+  assert.equal(metadataValueKind('creationDate'), 'datetime');
+  // 标识族：ES 索引 UUID（逐字符核对的机器串）
+  assert.equal(metadataValueKind('uuid'), 'identifier');
+  // 未分类的已知键：人类可读文本，不猜型
+  for (const key of ['displayName', 'status', 'engine', 'tableComment', 'topicRole', 'health']) {
+    assert.equal(metadataValueKind(key), 'text', `${key} 应判 text`);
+  }
+  // 未知键（后端先上线新属性、旧包不认识）：text 档裸文本
+  assert.equal(metadataValueKind('someFutureAttribute'), 'text');
+  assert.equal(metadataValueKind('namespace'), 'text');
+  // namespace/nacosCoordinate 是坐标档（<code>+复制），不走本判型——键虽已知但
+  // 不得给出会误导渲染的档位之外的暗示：它们也确实落 text（渲染端先判坐标档）
+  assert.equal(metadataValueKind('nacosCoordinate'), 'text');
+});
+
+test('metadataValueKind 键集单源 METADATA_LABELS：分类表里的键全是已知键（中文 label 存在）', () => {
+  // 判型键必须全部来自 METADATA_LABELS 白名单——用「有中文映射」作单源锚：
+  // 若有人往分类表里塞了 METADATA_LABELS 外的键，此处抓不到（表未导出），
+  // 但未知键永远落 text 的行为断言（上例）保证了渲染侧零猜测兜底。
+  for (const key of ['estimatedRows', 'docsCount', 'createdAt', 'creationDate', 'uuid']) {
+    assert.notEqual(metadataLabel(key), key, `${key} 不在 METADATA_LABELS——分类表键集漂移`);
+  }
 });
 
 test('首轮扫描进行中时空态说出 x/y 来源实况', () => {

@@ -183,12 +183,14 @@ test('connectionConfigProfileUrl：cc-ns/cc-group/cc-kw 三键跳 /config-center
   // 2026-11-22 from 返回条（契约升级）：行菜单跳转携带 from（连接侧来源）——
   // 配置页消费端（parseConfigCenterFrom + 页头返回条）据此提供返回入口；
   // from 为可选参数无默认（资源页委托不代填，填了就是错误来源标注）。
+  // 2026-11-22 波14 W-A5：footer 双入口统一带 from（此前一有一无）；常量导出供
+  // DetailDrawer / ⌘K CONFIG 分支（ConnectionsPage 经 buildConfigCenterUrl）复用。
   assert.match(renderers, /key: 'view-config-profile'[\s\S]{0,200}?label: '查看配置文件'/);
   assert.match(renderers, /\.\.\.\(connectionConfigProfileUrl\(record, CONNECTION_TO_CONFIG_FROM\) \? \[/, '行菜单项坐标不全时不渲染（不降级成灰项），且必须携带 from 返回条');
-  assert.match(renderers, /const CONNECTION_TO_CONFIG_FROM = \{ path: CONNECTIONS_PATH, label: '连接中心' \};/, 'from 来源常量必须走 CONNECTIONS_PATH（站内路径单一真相源）');
+  assert.match(renderers, /export const CONNECTION_TO_CONFIG_FROM = \{ path: CONNECTIONS_PATH, label: '连接中心' \};/, 'from 来源常量必须导出且走 CONNECTIONS_PATH（站内路径单一真相源）');
   assert.match(fn, /params\.set\('from', JSON\.stringify\(\{ path: safeFromPath, label: safeFromLabel \}\)\);/, 'from 必须以 JSON 形态追加到 query（与跨模块 from 参数同名同形）');
-  assert.match(detailDrawer, /import \{ connectionConfigProfileUrl \} from '\.\/connectionColumnRenderers'/);
-  assert.match(detailDrawer, /\{connectionConfigProfileUrl\(selected\) \? \(/, 'footer 按钮坐标不全时不渲染');
+  assert.match(detailDrawer, /import \{ connectionConfigProfileUrl, CONNECTION_TO_CONFIG_FROM \} from '\.\/connectionColumnRenderers'/);
+  assert.match(detailDrawer, /\{connectionConfigProfileUrl\(selected, CONNECTION_TO_CONFIG_FROM\) \? \(/, 'footer 按钮坐标不全时不渲染，且必须携带 from（与行菜单同源常量）');
   assert.match(detailDrawer, /查看配置文件/);
 });
 

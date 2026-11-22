@@ -111,6 +111,9 @@ export const activeResourceFilterChips = (
 };
 
 export interface LocatorMetadataRow {
+  /** 原始属性键（波14 W-A7 任务8）：值类型档（metadataValueKind）按 key 判型，
+   *  渲染端此前只拿得到中文化 label，无法分类。 */
+  key: string;
   label: string;
   value: string;
 }
@@ -1165,11 +1168,11 @@ export function detailMetadataRows(location: LocatorLocationLike): LocatorMetada
     const namespaceId = location.namespaceId;
     const namespace = location.namespace;
     if (namespaceId && namespace && namespaceId !== namespace) {
-      addTyped(rows, metadataLabel('namespace'), `${namespace}（${namespaceId}）`);
+      addTyped(rows, 'namespace', `${namespace}（${namespaceId}）`);
     } else {
-      addTyped(rows, metadataLabel('namespace'), namespace || namespaceId);
+      addTyped(rows, 'namespace', namespace || namespaceId);
     }
-    addTyped(rows, metadataLabel('nacosCoordinate'),
+    addTyped(rows, 'nacosCoordinate',
       [location.group, location.dataId].filter(Boolean).join(','));
   }
 
@@ -1180,7 +1183,7 @@ export function detailMetadataRows(location: LocatorLocationLike): LocatorMetada
       return;
     }
     if (typeof value === 'string' && value) {
-      rows.push({ label: metadataLabel(key), value: metadataValueDisplay(key, value) });
+      rows.push({ key, label: metadataLabel(key), value: metadataValueDisplay(key, value) });
     }
   });
   return rows;
@@ -1796,9 +1799,9 @@ export const catalogRequeryAffordance = (
   };
 };
 
-function addTyped(rows: LocatorMetadataRow[], label: string, value?: string | null) {
+function addTyped(rows: LocatorMetadataRow[], key: string, value?: string | null) {
   if (value) {
-    rows.push({ label, value });
+    rows.push({ key, label: metadataLabel(key), value });
   }
 }
 
@@ -1835,6 +1838,33 @@ const METADATA_LABELS: Record<string, string> = {
 };
 
 export const metadataLabel = (key: string) => METADATA_LABELS[key] || key;
+
+// ── 元数据值类型档（波14 W-A7 任务8）────────────────────────────────────────
+// 渲染端按值语义分档着色：数字=--infra-type-number+tabular-nums（列内对齐）、
+// 时间=--infra-type-datetime、标识=mono。键集**单源 METADATA_LABELS**：只有已知键
+// 才入分类表（后端先上线新属性时旧包落 text 档不猜型）；未知键/未分类键一律 text。
+// namespace/nacosCoordinate 两行是坐标档（<code>+复制），不走本判型。
+export type MetadataValueKind = 'number' | 'datetime' | 'identifier' | 'text';
+
+const METADATA_VALUE_KINDS: Record<string, MetadataValueKind> = {
+  // 数字（计数/规模族；storeSize/sizeBytes 经 formatByteSize 后仍是数值形态）
+  memberCount: 'number', subscriptionCount: 'number',
+  partitionCount: 'number', replicaCount: 'number', queueNum: 'number',
+  primaryShards: 'number', replicaShards: 'number', indexCount: 'number',
+  generation: 'number', backingIndexCount: 'number',
+  estimatedRows: 'number', autoIncrement: 'number',
+  tableCount: 'number', rowCount: 'number', dimension: 'number',
+  docsCount: 'number', storeSize: 'number', sizeBytes: 'number',
+  keyCount: 'number', dbCount: 'number',
+  // 时间（createdAt ISO 直出；creationDate 后端 epoch-ms，metadataValueDisplay 已格式化）
+  createdAt: 'datetime', creationDate: 'datetime',
+  // 标识（ES 索引 UUID——逐字符核对的机器串）
+  uuid: 'identifier',
+};
+
+export function metadataValueKind(key: string): MetadataValueKind {
+  return METADATA_LABELS[key] ? METADATA_VALUE_KINDS[key] ?? 'text' : 'text';
+}
 
 
 // 2.0.18 产品化：默认 100 条/页。旧档位保留在 URL 白名单里（历史链接 size=20/50 不失效），

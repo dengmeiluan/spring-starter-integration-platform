@@ -242,6 +242,60 @@ class InfrastructureResourceMapperContractTest {
         assertFalse(scanStateXml.toLowerCase().contains("token"));
     }
 
+    /**
+     * 2026-11-22 波14 W-J4（S4/M1 缺口）：扫描实况与首次发现列必须真的进读模型。
+     *
+     * <p>/sources 出参的 lastAttemptAt/durationMillis/resourceCount 与组 VO 的
+     * firstSeenAt 都以「mapper 查出这些列」为前提——列一旦从查询里被悄悄删掉，
+     * VO 字段不会报错，只会静默变 null（诚实降级退化成「永远未记录」）。
+     * 所以这里锁两层：resultMap 映射 + 组装链实际使用的读取语句的列集。</p>
+     */
+    @Test
+    void scanTimingAndFirstSeenColumnsAreSelectedIntoTheReadModel() throws Exception {
+        Configuration configuration = parse(
+                "mapper/infrastructure/InfrastructureResourceCatalogMapper.xml",
+                "mapper/infrastructure/InfrastructureResourceScanStateMapper.xml");
+        String catalogXml = readResource(
+                "mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+
+        // scan_state：/sources 的读取语句 selectBySourceKeys 走 BaseColumns + 三列在内 + resultMap 映射
+        Map<String, String> scanStateByColumn = configuration
+                .getResultMap(SCAN_STATE_NAMESPACE + ".InfrastructureResourceScanStateMap")
+                .getResultMappings().stream()
+                .collect(Collectors.toMap(ResultMapping::getColumn, ResultMapping::getProperty));
+        assertEquals("lastAttemptAt", scanStateByColumn.get("last_attempt_at"));
+        assertEquals("durationMillis", scanStateByColumn.get("duration_millis"));
+        assertEquals("resourceCount", scanStateByColumn.get("resource_count"));
+        String scanStateXml = readResource(
+                "mapper/infrastructure/InfrastructureResourceScanStateMapper.xml");
+        String scanStateBaseColumns = between(scanStateXml,
+                "<sql id=\"BaseColumns\">", "</sql>");
+        for (String column : Arrays.asList(
+                "last_attempt_at", "duration_millis", "resource_count")) {
+            assertTrue(scanStateBaseColumns.contains(column), column);
+        }
+        assertTrue(statement(scanStateXml, "selectBySourceKeys")
+                .contains("<include refid=\"BaseColumns\"/>"),
+                "selectBySourceKeys 必须走 BaseColumns，否则三列断流");
+
+        // catalog：first_seen_at 映射 + BaseColumns 含列 + 组装链三读取语句都走 BaseColumns
+        Map<String, String> catalogByColumn = configuration
+                .getResultMap(CATALOG_NAMESPACE + ".InfrastructureResourceCatalogMap")
+                .getResultMappings().stream()
+                .collect(Collectors.toMap(ResultMapping::getColumn, ResultMapping::getProperty));
+        assertEquals("firstSeenAt", catalogByColumn.get("first_seen_at"));
+        assertTrue(between(catalogXml, "<sql id=\"BaseColumns\">", "</sql>")
+                .contains("first_seen_at"), "BaseColumns 必须 select first_seen_at");
+        for (String selectId : Arrays.asList(
+                // detail 路径（selectLogicalFamilyLocations）与 search 投影页装配两条路径
+                "selectLogicalFamilyLocations", "selectActiveByLogicalIdentities",
+                "selectActivePositionsByIdentities")) {
+            assertTrue(statement(catalogXml, selectId)
+                            .contains("<include refid=\"BaseColumns\"/>"),
+                    selectId + " 必须走 BaseColumns，否则 first_seen_at 断流");
+        }
+    }
+
     @Test
     void upsertDoesNotMutateStableCatalogIdentity() throws Exception {
         String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");

@@ -5,6 +5,7 @@ import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import { INFRA_TERMS } from '../../pages/infraTerms.ts';
 import { RESOURCE_SCAN_STAGES, resourceScanStageLabel, scanFailurePresentation, sourceOutcomeStatusText } from './resourceLocatorView.ts';
+import { useListExpandedPreference } from './ResourceDistributionDrawers.tsx';
 
 /**
  * Plan2-壳瘦身：刷新来源进度抽屉（2.0.36 起自弹窗降级），自 ResourceLocatorPage
@@ -32,6 +33,10 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
   } = props;
   // 2026-11-20 W3：抽屉宽度拖拽+记忆（连接/资源详情抽屉同款接线；键为 Lead 预登记）
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.refreshDrawer.width.v1');
+  // 波14 W-A7 任务4：来源结果清单展开出口——几十个来源逐行时 240px 小窗滚不完，
+  // 展开解除高度限制随抽屉整体滚（ResourceDistributionDrawers 三处固定高列表同款
+  // 判例：useListExpandedPreference 记忆 + Button type="text" size="small"）。
+  const { expanded: outcomesExpanded, toggle: toggleOutcomesExpanded } = useListExpandedPreference('infra.locator.refreshOutcomesExpanded.v1');
   return (
     <>
         {/* 2.0.36 交互产品化：从弹窗改右侧抽屉——点遮罩/ESC 即关，不再遮挡全表。
@@ -165,18 +170,36 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
                 耗时 {Math.round(progress.elapsedMs / 1000)}s
               </Typography.Text>
               {Object.values(progress.sourceOutcomes).length ? (
-                <div className="infra-refresh-outcomes">
-                  <Typography.Text strong>来源结果</Typography.Text>
-                  {Object.values(progress.sourceOutcomes).map((sourceOutcome: any) => (
-                    <div key={sourceOutcome.sourceKey}>
-                      <span>{sourceOutcome.sourceDisplayName || sourceOutcome.sourceKey}</span>
-                      <span> · {sourceOutcomeStatusText(sourceOutcome.status)}</span>
-                      {sourceOutcome.reasonCode ? (
-                        <span> · {scanFailurePresentation(sourceOutcome.reasonCode)?.label}</span>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
+                <>
+                  {/* 标题在滚动容器外（收起态固定可见）；展开钮与 ResourceDistribution
+                      Drawers 判例同形态（text/small/aria-expanded/title）。 */}
+                  <div className="infra-detail-section-heading">
+                    <Typography.Text strong>来源结果</Typography.Text>
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-expanded={outcomesExpanded}
+                      title={outcomesExpanded ? '收起来源结果清单，恢复 240px 内滚' : '展开全部来源结果：高度不设限，列表随抽屉整体滚动'}
+                      onClick={toggleOutcomesExpanded}
+                    >
+                      {outcomesExpanded ? '收起' : '展开全部'}
+                    </Button>
+                  </div>
+                  <div
+                    className="infra-refresh-outcomes"
+                    style={{ maxHeight: outcomesExpanded ? 'none' : undefined }}
+                  >
+                    {Object.values(progress.sourceOutcomes).map((sourceOutcome: any) => (
+                      <div key={sourceOutcome.sourceKey}>
+                        <span>{sourceOutcome.sourceDisplayName || sourceOutcome.sourceKey}</span>
+                        <span> · {sourceOutcomeStatusText(sourceOutcome.status)}</span>
+                        {sourceOutcome.reasonCode ? (
+                          <span> · {scanFailurePresentation(sourceOutcome.reasonCode)?.label}</span>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </>
               ) : null}
             </div>
           )}

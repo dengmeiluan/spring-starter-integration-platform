@@ -74,3 +74,49 @@ test('R38: 平台链接页补「重新读取」动作（既有 load 处理器）
   // 每页 2~4 条为宜：动作数锁上限，防止后续往里堆成杂货铺
   assert.equal((actions.match(/id: 'links\//g) || []).length <= 4, true, '动作超过 4 条——palette 该保持短清单');
 });
+
+// ── 2026-11-22 展开出口批（ConfigCenterPage ⌘K paletteExpanded 判例同构）：
+//    结果区 maxHeight 320 写死补「展开/收起」+ navActions 泛化为可选覆盖。 ──
+
+test('展开出口：收起 320/展开 960 会话态，超阈值渲染，选择后收复，不落盘无键', () => {
+  // 阈值/上限常量与判例同值（行高同为 config-center-row，9 行≈320px）
+  assert.match(palette, /const PALETTE_LIST_MAX_COLLAPSED = 320;/, '缺收起上限常量');
+  assert.match(palette, /const PALETTE_LIST_MAX_EXPANDED = 960;/, '缺展开上限常量（判例 ×3）');
+  assert.match(palette, /const PALETTE_EXPAND_THRESHOLD = 9;/, '缺展开阈值常量');
+  // maxHeight 三元消费（不是写死 320）
+  assert.match(
+    palette,
+    /maxHeight: expanded \? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED/,
+    '结果区 maxHeight 未按展开态切换',
+  );
+  // 超阈值才渲染 + 无障碍态
+  assert.match(palette, /matches\.length > PALETTE_EXPAND_THRESHOLD \?/, '展开钮应超阈值才渲染');
+  assert.match(palette, /data-testid="page-quick-palette-expand"/, '展开钮缺 testid');
+  assert.match(palette, /aria-expanded=\{expanded\}/, '展开钮缺 aria-expanded');
+  // 选择后自动收复（判例纪律：防下次打开残留满屏列表）——收复必须先于 action.run()
+  // （锚到 action.run() 而非 'return ('：useEffect 清理函数的 'return () =>' 会抢先命中）
+  const runActionAt = palette.indexOf('const runAction');
+  const runActionBody = palette.slice(runActionAt, palette.indexOf('action.run();', runActionAt));
+  assert.match(runActionBody, /setExpanded\(false\);/, '选择动作后未收复展开态');
+  // 会话态纪律：不写 localStorage（弹窗内展开不落盘、无键——prefsKeys 既定约定）
+  assert.ok(!palette.includes('localStorage'), '展开态是会话态，不应触碰 localStorage');
+});
+
+test('navActions 可选覆盖：默认=六页导航现状，三页接线零改动', () => {
+  const mcp = stripComments(readFileSync(
+    new URL('../src/pages/McpAccessPage.tsx', import.meta.url),
+    'utf8',
+  ));
+  // 可选 props：默认参数回退 NAV_ACTIONS，类型可选
+  assert.match(palette, /navActions = NAV_ACTIONS,/, 'navActions 缺默认回退（不传=现状）');
+  assert.match(palette, /navActions\?: QuickAction\[\]/, 'navActions 应为可选 prop');
+  // 动作合成吃 props 而非模块常量
+  assert.match(palette, /\[\.\.\.actions, \.\.\.navActions\]/, '动作合成应消费 navActions prop');
+  // 三页接线原样（只传 actions——默认回退保证行为不变）
+  for (const [name, page] of [['sources', sources], ['links', links], ['mcp', mcp]] as const) {
+    assert.ok(
+      page.includes('<PageQuickPalette actions={quickActions} />'),
+      `${name} 页接线被改动（本批 navActions 不接线，应保持只传 actions）`,
+    );
+  }
+});

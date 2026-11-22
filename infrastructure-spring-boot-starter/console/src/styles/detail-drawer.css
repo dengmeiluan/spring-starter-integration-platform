@@ -235,6 +235,15 @@
   font-family: var(--qh-mono);
 }
 
+/* 2026-11-22 波14 W-A5 detail 数字档：纯数字形态的值（端口/超时毫秒/TTL 秒这类量值，
+   renderSafeDetailValue 出口 Number.isFinite(Number(v)) 判定后挂本类）染数值分类色
+   ——与 .infra-type-tag[data-tone='number']（polish.css）同一 token，量值在 kv 里
+   有了第三档（键灰 / 值亮 / 数值青）。克制边界：坐标类已走 code 等宽档不重复挂色，
+   "true"/"false"/"-"等非数字串不染（判定在页面出口，宁可少标不可错标）。 */
+.connection-detail-copy .connection-detail-number {
+  color: var(--infra-type-number);
+}
+
 .infrastructure-drawer-content > .ant-tabs {
   min-width: 0;
 }
@@ -300,6 +309,15 @@
   max-height: 280px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* 2026-11-22 波14 W-A5：280px 写死的展开出口（页面「显示全部/展开」钮切换 is-expanded，
+   偏好键 infra.conn.verificationHistoryExpanded.v1 跨会话记忆）——展开后不限高、
+   内滚交给抽屉 body，长历史整段可扫读。 */
+.connection-verification-history-list.is-expanded {
+  max-height: none;
+  overflow-y: visible;
+  overscroll-behavior: auto;
 }
 
 .connection-verification-history-item {

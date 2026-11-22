@@ -182,4 +182,69 @@ class VoContractsTest {
                 vo.getRelatedConnections().add(
                         new InfrastructureRelatedConnectionVO("conn-3", "x", "ALIYUN")));
     }
+
+    // ── 2026-11-22 波14 W-J4：sources 扫描实况三字段 / 组 VO firstSeenAt 的构造契约 ──
+
+    @Test
+    void sourceDescriptorCarriesScanTimingOnlyThroughTheFullConstructor() {
+        // 二十参全参构造（服务侧 sourceDescriptor 接线点）：三字段原样透出
+        InfrastructureSourceDescriptorVO filled = new InfrastructureSourceDescriptorVO(
+                "src-a", "label", 10, 1L,
+                Collections.singletonList("resourceName"), "contains",
+                Collections.<InfrastructureSourceDescriptorVO.Rule>emptyList(),
+                "source: src-a", "SUCCESS", "2026-11-12T09:20",
+                false, true, null, null,
+                null, null, null,
+                "2026-11-12T09:30", 1500L, 7);
+        assertEquals("2026-11-12T09:30", filled.getLastAttemptAt());
+        assertEquals(Long.valueOf(1500L), filled.getDurationMillis());
+        assertEquals(Integer.valueOf(7), filled.getResourceCount());
+
+        // 十七参形态（波9 W-J2 全参）继续可用：三字段 null=未填充，不造默认
+        InfrastructureSourceDescriptorVO legacy = new InfrastructureSourceDescriptorVO(
+                "src-a", "label", 10, 1L,
+                Collections.singletonList("resourceName"), "contains",
+                Collections.<InfrastructureSourceDescriptorVO.Rule>emptyList(),
+                "source: src-a", "SUCCESS", "2026-11-12T09:20",
+                false, true, null, null,
+                null, null, null);
+        assertNull(legacy.getLastAttemptAt());
+        assertNull(legacy.getDurationMillis());
+        assertNull(legacy.getResourceCount());
+    }
+
+    @Test
+    void groupVoFirstSeenAtSurvivesOwnerCopyAndStaysNullOnLegacyConstructor() {
+        Instant firstSeen = Instant.parse("2026-09-01T00:00:00Z");
+        Instant lastSeen = Instant.parse("2026-10-02T00:00:00Z");
+        io.github.dengmeiluan.infra.catalog.InfrastructureProductType product =
+                io.github.dengmeiluan.infra.catalog.InfrastructureProductType.MYSQL;
+        io.github.dengmeiluan.infra.catalog.InfrastructureResourceType type =
+                io.github.dengmeiluan.infra.catalog.InfrastructureResourceType.DATABASE;
+        io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus status =
+                io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus.NOT_APPLICABLE;
+        io.github.dengmeiluan.infra.catalog.InfrastructureShardPattern pattern =
+                io.github.dengmeiluan.infra.catalog.InfrastructureShardPattern.PHYSICAL_ONLY;
+        InfrastructureResourceGroupVO vo = new InfrastructureResourceGroupVO(
+                "k1", "orders-db", "orders-db", product, type,
+                Collections.singletonList("uat"), 1, 1, 0, status,
+                Collections.singletonList(pattern),
+                0, Collections.emptyList(), "ACTIVE", lastSeen, firstSeen, null);
+        assertEquals(firstSeen, vo.getFirstSeenAt());
+        assertEquals(lastSeen, vo.getLastSeenAt());
+
+        // search 列装配的 owner 回填走复制构造：firstSeenAt 不得在复制中丢失
+        InfrastructureResourceGroupVO copied = vo.withOwnerName("张三");
+        assertEquals(firstSeen, copied.getFirstSeenAt(),
+                "withOwnerName 复制必须带上 firstSeenAt");
+        assertEquals("张三", copied.getOwnerName());
+
+        // 旧 16 参形态（无 firstSeenAt 位）继续可用：缺席=null，不造默认
+        InfrastructureResourceGroupVO legacy = new InfrastructureResourceGroupVO(
+                "k1", "orders-db", "orders-db", product, type,
+                Collections.singletonList("uat"), 1, 1, 0, status,
+                Collections.singletonList(pattern),
+                0, Collections.emptyList(), "ACTIVE", lastSeen, null);
+        assertNull(legacy.getFirstSeenAt());
+    }
 }

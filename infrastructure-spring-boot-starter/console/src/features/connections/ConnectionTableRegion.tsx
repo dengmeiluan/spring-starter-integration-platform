@@ -11,7 +11,7 @@ import { TableContextMenu } from '../../components/TableContextMenu';
 import { TableSearchBar } from '../../components/TableSearchBar';
 import { pageToParams } from '../../hooks/useServerPagination';
 import { useTableFind } from '../../hooks/useTableFind';
-import { connectionHealthRowPresentation, connectionProductLabel } from './connectionsView';
+import { connectionHealthRowPresentation, connectionProductLabel, type ConnectionEmptyState } from './connectionsView';
 // 2026-11-21 R161 B5 mcp-args 预填统一构造器：跨板块跳 MCP 接入页并预填工具+参数的
 // 深链此前只有 McpAccessPage 内部一处手拼（05 审计「带参重试」），各消费点自拼迟早
 // 编码口径漂移——收口为 crossModuleNav.buildMcpQueryUrl 唯一构造器（URL 形态与接收端
@@ -70,13 +70,9 @@ export interface ConnectionTableRegionProps {
   resolveRowIdentity: (record: InfrastructureConnectionVO) => { primary: string; secondary: string };
   copySafeDetailValue: (value: string, label: string) => Promise<void>;
   onOpenFromMenu: (record: InfrastructureConnectionVO) => void;
-  /**
-   * R148 连接→MCP 对称入口（历史形态：页面侧持 navigate 的无参跳转）。
-   * 2026-11-21 R161 B5 起**不再被消费**：本区域壳改为自持 navigate + buildMcpQueryUrl
-   * 构造带 connectionId 预填的深链（见 open-mcp 菜单项注释）。字段保留是因为传入方
-   * ConnectionsPage 主文件本轮文件锁死不可改——后续工蚁清理传参面时可一并删除。
-   */
-  onOpenMcpQuery: () => void;
+  /* R148 连接→MCP 对称入口的旧接线 onOpenMcpQuery 已删（2026-11-22 波14 W-A5 死接线
+     清理）：R161 B5 起区域壳自持 navigate + buildMcpQueryUrl 构造带 connectionId 预填
+     深链（见 open-mcp 菜单项注释），页面侧无参回调两侧均无消费。 */
 
   // ── 表格本体 ────────────────────────────────────────────────────────────
   columns: TableProps<InfrastructureConnectionVO>['columns'];
@@ -88,12 +84,18 @@ export interface ConnectionTableRegionProps {
   // 页面在「未搜索/无命中」时给的是 undefined（不是 null），两种空值都要能接
   hitCurrentRow: InfrastructureConnectionVO | null | undefined;
   sortLabel: string | null;
-  emptyState: { title: string; description: string; canReset: boolean };
+  emptyState: ConnectionEmptyState;
   keyword: string | null;
   selectionCount: number;
   onReload: () => void;
   onResetFilters: () => void;
   onSearchInResourceLocator: (keyword: string) => void;
+  /* ── 2026-11-22 波14 W-A5 空态指路：no-snapshot 空态「刷新来源」出口（页面注入，
+     undefined=无权限隐藏；disabled/hint 同 ConnectionHealthBand 口径）——经 ...table
+     rest 透传，下方 ConnectionsTable 显式转发。 */
+  onRefreshSources?: () => void;
+  refreshSourcesDisabled?: boolean;
+  refreshSourcesHint?: string | null;
   // order 的真实取值来自 antd sorter：只有三态，声明成 string 会让页面的窄类型回调接不上
   onSortChange: (columnKey: string | undefined, order: 'ascend' | 'descend' | undefined) => void;
   onOpenDetails: (record: InfrastructureConnectionVO) => void;
@@ -139,7 +141,6 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
     resolveRowIdentity,
     copySafeDetailValue,
     onOpenFromMenu,
-    // onOpenMcpQuery 不解构（B5 起不被消费，见 props 注释；解构不用会挂 lint）
     ...table
   } = props;
   // B5：区域壳自持 navigate（DetailDrawer / PlatformLinkCard 同款先例）——带参深链的
@@ -349,6 +350,9 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
           onReload={table.onReload}
           onResetFilters={table.onResetFilters}
           onSearchInResourceLocator={table.onSearchInResourceLocator}
+          onRefreshSources={table.onRefreshSources}
+          refreshSourcesDisabled={table.refreshSourcesDisabled}
+          refreshSourcesHint={table.refreshSourcesHint}
           onSortChange={table.onSortChange}
           onOpenDetails={table.onOpenDetails}
           onOpenDiagnostics={table.onOpenDiagnostics}

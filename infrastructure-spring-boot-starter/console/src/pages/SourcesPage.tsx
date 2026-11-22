@@ -17,6 +17,14 @@ import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import DraftBadge from '../components/DraftBadge';
 import { copyWithManualFallback } from '../utils/manualCopy';
+// 2026-11-22 波14 W-F11 任务1：来源行消费扫描三字段。相对时间走全站 RelativeTime
+// （相对主文案 + title 绝对）；耗时 formatDuration（ms→人话，与扫描态势区同源）；
+// 失败退避重试文案复用 resourceLocatorView.scanNextAttemptText——退避时刻的人话
+// 只有这一份实现（近端「退避中，预计 N 分钟后」/远端「下次预计 HH:mm」），本页
+// 再拼一份就是两套词（SourcesPage import config-center 分词器同款跨域先例）。
+import { RelativeTime } from '../utils/RelativeTime';
+import { formatDuration } from '../utils/datetime';
+import { scanNextAttemptText } from '../features/resource-locator/resourceLocatorView';
 // 2026-11-20 契约/草稿 yml 着色：复用 config-center 的行分类纯函数 classifyConfigLine
 // （其模块头注释已预留共享；跨 feature import 是刻意决策——为一个纯函数下沉共享层
 // 是过度抽象，两页共用同一分词器即无第二真相源，由 sourcesPageContract 守卫钉住）。
@@ -173,6 +181,44 @@ function priorityTone(priority: number) {
   if (priority <= 20) return 'p20';
   if (priority <= 30) return 'p30';
   return 'p40';
+}
+
+/**
+ * 2026-11-22 波14 W-F11 任务1：目录行「扫描概况」格——来源行消费 sources 端点
+ * 新透出的扫描三字段。三段各自缺席即整段不渲染（null=未扫描/未记录，诚实降级，
+ * 不留 '—' 占位误导），段间「·」分隔。
+ * - 最近尝试 lastAttemptAt：行内相对时间（RelativeTime，title 绝对时间内建）——
+ *   失败轮也有尝试时间，与行内已有的 lastSuccessAt（title 里）分工。
+ * - 耗时 durationMillis：formatDuration（ms→人话，1.2 s 形态）。
+ * - 失败重试 nextAttemptAt：scanNextAttemptText 人话（近端「退避中，预计 N 分钟后」/
+ *   远端「下次预计 HH:mm」）。nextAttemptAt 非 null 本身即「失败进退避」（成功复位），
+ *   数据驱动渲染，不再叠加 scanStatus 判断造第二份口径。
+ * resourceCount 刻意不渲染：与「命中项」列（itemCount）当前同源（后端 VO 注释明示
+ * 「与 itemCount 当前同源，但语义各自声明」），目录里再摆一个同数是噪音——按
+ * 「与现有计数列重叠则只补缺的」裁决跳过。
+ */
+function SourceScanCell({ item }: { item: ResourceSourceDescriptor }) {
+  const retryText = scanNextAttemptText(item.nextAttemptAt);
+  const segments: Array<{ key: string; node: React.ReactNode }> = [];
+  if (item.lastAttemptAt) {
+    segments.push({ key: 'attempt', node: <RelativeTime value={item.lastAttemptAt} /> });
+  }
+  if (typeof item.durationMillis === 'number') {
+    segments.push({ key: 'duration', node: formatDuration(item.durationMillis) });
+  }
+  if (retryText) {
+    segments.push({ key: 'retry', node: <span className="sources-scan-retry">{retryText}</span> });
+  }
+  return (
+    <span className="sources-row-scan">
+      {segments.map((segment, index) => (
+        <React.Fragment key={segment.key}>
+          {index > 0 ? <i className="sources-scan-sep" aria-hidden="true">·</i> : null}
+          {segment.node}
+        </React.Fragment>
+      ))}
+    </span>
+  );
 }
 
 /**
@@ -529,6 +575,27 @@ export default function SourcesPage() {
       const next = !current;
       try {
         window.localStorage.setItem('infra.sources.wrapLines.v1', next ? '1' : '0');
+      } catch { /* 隐私模式：只失去记忆 */ }
+      return next;
+    });
+  }, []);
+
+  // 2026-11-22 波14 W-A4：契约代码块高度出口——sources.css 的 max-height 300 是「扫读档」，
+  // 契约 yml 常数百行，通读时只能 300px 内滚逐段拖；展开档走 is-expanded 类（CSS 侧
+  // min(70vh) 视口相对上限，CommandPalette 同式）。'1'/'0' 记忆与 wrapLines 同款语言：
+  // 默认收起，不破坏既有首屏视觉。
+  const [contractExpanded, setContractExpanded] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('infra.sources.contractExpanded.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleContractExpand = useCallback(() => {
+    setContractExpanded((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem('infra.sources.contractExpanded.v1', next ? '1' : '0');
       } catch { /* 隐私模式：只失去记忆 */ }
       return next;
     });
@@ -931,6 +998,8 @@ export default function SourcesPage() {
               <span aria-hidden="true">关键字模式</span>
               <span className="is-num" aria-hidden="true">命中项</span>
               <span className="is-num" aria-hidden="true">规则</span>
+              {/* 波14 W-F11 任务1：扫描概况（最近尝试/耗时/失败重试），行内容缺席即空格不占位 */}
+              <span aria-hidden="true">扫描概况</span>
             </div>
             {ordered.slice(0, directoryLimit).map((item) => {
               const active = selected?.sourceId === item.sourceId;
@@ -1013,6 +1082,7 @@ export default function SourcesPage() {
                   <span className="sources-row-mode">{KEYWORD_MODE_LABEL[item.keywordMode]}</span>
                   <span className="sources-row-count is-num">{item.itemCount.toLocaleString()}</span>
                   <span className="sources-row-count is-num">{item.rules.length.toLocaleString()}</span>
+                  <SourceScanCell item={item} />
                 </button>
               );
             })}
@@ -1083,6 +1153,20 @@ export default function SourcesPage() {
                       补 title 全名——悬停即得完整来源名。 */}
                   <span className="sources-contract-title" title={selected.sourceLabel}>{selected.sourceLabel}</span>
                   <Space size={2}>
+                    {/* 2026-11-22 波14 W-A4：高度展开出口（契约 yml 常数百行，300px 内滚
+                        之外给整屏通读档）；展开上限走 CSS is-expanded（视口相对，不写死第二
+                        个像素值）。 */}
+                    <Button
+                      size="small"
+                      type="text"
+                      aria-pressed={contractExpanded}
+                      title={contractExpanded
+                        ? '收起代码块，回到 300px 内滚'
+                        : '展开代码块至视口高度（长契约通读用）'}
+                      onClick={toggleContractExpand}
+                    >
+                      {contractExpanded ? '收起' : '展开'}
+                    </Button>
                     {/* 2026-11-19：折行开关（默认不折，状态记忆）。折行表现走内联 style
                         切换 pre / pre-wrap（CSS 基线已改为 pre）——样式配额 0。 */}
                     <Button
@@ -1108,7 +1192,7 @@ export default function SourcesPage() {
                   </Space>
                 </div>
                 <pre
-                  className="sources-contract-code"
+                  className={`sources-contract-code${contractExpanded ? ' is-expanded' : ''}`}
                   style={{ whiteSpace: contractWrapped ? 'pre-wrap' : 'pre', wordBreak: contractWrapped ? 'break-word' : 'normal' }}
                 >
                   <ContractCodeLines code={selected.contract} />
@@ -1282,7 +1366,7 @@ export default function SourcesPage() {
                         <code>application.yml</code>，重启后生效。
                       </p>
                       <pre
-                        className="sources-contract-code"
+                        className={`sources-contract-code${contractExpanded ? ' is-expanded' : ''}`}
                         style={{ whiteSpace: contractWrapped ? 'pre-wrap' : 'pre', wordBreak: contractWrapped ? 'break-word' : 'normal' }}
                       >
                         {/* 2026-11-20：草稿 yml 与上方契约同一套 token 化着色（错误态

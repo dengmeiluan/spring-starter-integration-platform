@@ -31,7 +31,9 @@ import { useConnectionToolbarProps } from '../hooks/useConnectionToolbarProps';
 import { useConnectionSecretGate } from '../hooks/useConnectionSecretGate';
 import { useConnectionSnapshotExpiry } from '../hooks/useConnectionSnapshotExpiry';
 import { useConnectionSecretActions, type SecretActionsFactoryDependencies } from '../hooks/useConnectionSecretActions';
-import { buildConnectionColumnRenderers, type ConnectionColumnRenderers } from '../features/connections/connectionColumnRenderers';
+import { buildConnectionColumnRenderers, CONNECTION_TO_CONFIG_FROM, type ConnectionColumnRenderers } from '../features/connections/connectionColumnRenderers';
+// 2026-11-22 波14 W-A5：验证历史/DDL 预览两处固定高内滚列表的「展开」偏好 hook
+import { useExpandedPreference } from '../features/connections/expandedPreference';
 import { ConnectionPageChrome, ConnectionPageMasthead } from '../features/connections/ConnectionPageChrome';
 import { pageFromParams } from '../hooks/useServerPagination';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
@@ -59,7 +61,7 @@ import { DEFAULT_COLUMNS, applyPreset, mergeColumnPrefs, readPreset, visibleColu
 import type { Density, TablePrefs } from '../features/connections/connectionTablePrefs';
 import { applyColumnOrder } from '../features/tablePrefs';
 import { reorderArr } from '../utils/table-core/reorderArr';
-import { buildConnectionToResourceUrl, buildPlatformLinksUrl, parseConnectionUrlQuery, CONNECTION_URL_FIELDS, CONFIG_CENTER_PATH } from './crossModuleNav';
+import { buildConfigCenterUrl, buildConnectionToResourceUrl, buildPlatformLinksUrl, parseConnectionUrlQuery, postCrossModuleNavToHost, CONNECTION_URL_FIELDS } from './crossModuleNav';
 import { filterChipItemsOf, removeFilterChip, suggestMenuItems, toggleFilterChip, type FilterChipItem, type SuggestMenuItem, type FilterField } from '../features/connections/filterChipsView';
 import { ConnectionKpiRow } from '../features/connections/ConnectionKpiRow';
 import { ToolbarFilters } from '../features/connections/ToolbarFilters';
@@ -399,9 +401,12 @@ export default function ConnectionsPage() {
     useState<InfrastructureVerificationHistoryResultVO | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
-  // 验证记录默认只列前 10 条（长历史不再撑开数屏抽屉）；「显示全部」展开态，
-  // 换连接重新加载时复位（同 MCP 检查器 callsMiniExpanded 判例）。
-  const [historyExpanded, setHistoryExpanded] = useState(false);
+  // 验证记录默认只列前 10 条 + 列表 max-height 280 内滚（长历史不撑开数屏抽屉）；
+  // 「显示全部/展开」一并解除两条限制。2026-11-22 波14 W-A5：展开态落偏好键
+  // infra.conn.verificationHistoryExpanded.v1 跨会话记忆（此前会话态 useState，
+  // 重开抽屉即回内滚——抽屉是反复进出的工作台，展开偏好应沉淀）。
+  const { expanded: historyExpanded, toggle: toggleHistoryExpanded } =
+    useExpandedPreference('infra.conn.verificationHistoryExpanded.v1');
   const [fieldCopyOpen, setFieldCopyOpen] = useState(false);
   const [fieldCopyRecords, setFieldCopyRecords] = useState<InfrastructureConnectionVO[]>([]);
   const [fieldCopyFields, setFieldCopyFields] = useState<ConnectionCopyField[]>(
@@ -772,7 +777,9 @@ export default function ConnectionsPage() {
   const loadVerificationHistory = useCallback(async (connectionId: string) => {
     const requestId = ++historyRequestRef.current;
     setVerificationHistory(null);
-    setHistoryExpanded(false);
+    // historyExpanded 不随换连接复位（2026-11-22 波14 W-A5）：展开态已落偏好键，
+    // 是用户的工作习惯（同 diffSplit/editDiffExpanded 判例——偏好跨会话成立），
+    // 换连接重置会把「常开不限高」的用户每条连接都按一遍。
     setHistoryLoadFailed(false);
     setHistoryLoading(true);
     try {
@@ -1179,10 +1186,16 @@ export default function ConnectionsPage() {
     // 分支落到这里——cc-kw 深链跳服务配置页（接收端首挂载读 location.search 初始化
     // 检索词）。已核实 cc-mode 唯一合法值是 xns（跨命名空间档），「按内容检索」是
     // 配置中心页内会话态、刻意不上 URL（其页内注释明言内容模式不写 cc-kw/cc-mode）
-    // ——故只带 cc-kw 坐标检索，不带 cc-mode。跳转形态与 open-resources 同款
-    // （shim navigate 携 query，query 写真实 location.search 不经 hash）。
+    // ——故只带 cc-kw 坐标检索，不带 cc-mode。
+    // 2026-11-22 波14 W-A5 收口：此前手拼 `${CONFIG_CENTER_PATH}?cc-kw=…`——路径/
+    // 编码口径绕开 buildConfigCenterUrl 单源、无 from 返回条、不走 postMessage 双轨
+    // （IAB 嵌入下 iframe shim 跳转 query 会丢）。照行菜单版（connectionColumnRenderers
+    // 「查看配置文件」）同构：单源构造器 + from=连接中心（CONNECTION_TO_CONFIG_FROM
+    // 常量复用，同页两入口一来源）+ postCrossModuleNavToHost 双轨 + navigate 兜底。
     if (item.objectType === 'CONFIG') {
-      navigate(`${CONFIG_CENTER_PATH}?cc-kw=${encodeURIComponent(item.title.trim())}`);
+      const url = buildConfigCenterUrl({ keyword: item.title.trim(), from: CONNECTION_TO_CONFIG_FROM });
+      postCrossModuleNavToHost(url);
+      navigate(url);
     }
     // 2026-11-21 波9 W-F3 RESOURCE 死键修复：面板 RESOURCE 分组的二级动作
     // 「打开资源定位抽屉」（open-resource-detail）非深链键也不走 onOpenResources
@@ -2306,9 +2319,15 @@ export default function ConnectionsPage() {
     const normalized = value?.trim();
     const rendered = normalized || fallback;
     const copyable = Boolean(normalized) && normalized !== MASKED_SECRET;
+    // 2026-11-22 波14 W-A5 detail 数字档：非 mono（坐标已有 code 等宽档）且值为纯数字
+    // 形态（Number.isFinite(Number(v))）时染 var(--infra-type-number) 一档（detail-drawer.css
+    // .connection-detail-number）——端口/超时毫秒/TTL 秒这类「量值」与散文值拉开。
+    // 纯前端判定、宁可少标不可错标："true"/"false"（NaN）、"-"、掩码串、空串都不染；
+    // Number('')===0 已由 Boolean(normalized) 先挡（normalized 已 trim）。
+    const numericValue = !mono && Boolean(normalized) && Number.isFinite(Number(normalized));
     return (
       <div className="connection-detail-copy">
-        <Typography.Text>{mono ? <code>{rendered}</code> : rendered}</Typography.Text>
+        <Typography.Text className={numericValue ? 'connection-detail-number' : undefined}>{mono ? <code>{rendered}</code> : rendered}</Typography.Text>
         {copyable ? (
           <Tooltip title={`复制${label}`}>
             <Button
@@ -2965,7 +2984,9 @@ export default function ConnectionsPage() {
               )
             ) : null}
             {!historyLoading && verificationHistory?.records.length ? (
-              <div className="connection-verification-history-list">
+              <div
+                className={`connection-verification-history-list${historyExpanded ? ' is-expanded' : ''}`}
+              >
                 {(historyExpanded ? verificationHistory.records : verificationHistory.records.slice(0, 10)).map((record, index) => (
                   <article
                     className="connection-verification-history-item"
@@ -2997,18 +3018,23 @@ export default function ConnectionsPage() {
                     </dl>
                   </article>
                 ))}
-                {/* 数据已在手（records 全量加载），只列 10 条是排版决定——必须给
-                    「显示全部」的出口，否则读者会以为只有这 10 条（同 MCP callsMini
-                    判例；mcp-link-button 为全局切片类，样式零新增）。 */}
-                {verificationHistory.records.length > 10 ? (
-                  <button
-                    type="button"
-                    className="mcp-link-button"
-                    onClick={() => setHistoryExpanded((current) => !current)}
-                  >
-                    {historyExpanded ? '收起（只列前 10 条）' : `显示全部 ${verificationHistory.records.length} 条`}
-                  </button>
-                ) : null}
+                {/* 数据已在手（records 全量加载），只列 10 条 + max-height 280 内滚都是
+                    排版决定——必须给展开出口，否则读者会以为只有这 10 条/滚动区就是全部
+                    （同 MCP callsMini 判例；mcp-link-button 为全局切片类，样式零新增）。
+                    ≤10 条时计数出口没意义，但 280px 上限仍会裁掉约第 3 条以后的内容——
+                    出口保留，只换文案。展开态跨会话记忆（见 state 声明处注释）。 */}
+                <button
+                  type="button"
+                  className="mcp-link-button"
+                  aria-expanded={historyExpanded}
+                  onClick={toggleHistoryExpanded}
+                >
+                  {historyExpanded
+                    ? (verificationHistory.records.length > 10 ? '收起（只列前 10 条）' : '收起')
+                    : (verificationHistory.records.length > 10
+                      ? `显示全部 ${verificationHistory.records.length} 条`
+                      : '展开（不限高）')}
+                </button>
               </div>
             ) : null}
           </section>
@@ -3322,7 +3348,6 @@ export default function ConnectionsPage() {
         resolveRowIdentity={resolveRowIdentity}
         copySafeDetailValue={copySafeDetailValue}
         onOpenFromMenu={(record) => setSelected(record)}
-        onOpenMcpQuery={() => navigate('/mcp?mcp-tool=infra_connections')}
         columns={columnsKeyboard}
         dataSource={visibleSource}
         rowSelection={rowSelection}
@@ -3338,6 +3363,9 @@ export default function ConnectionsPage() {
         onReload={() => void loadConnections()}
         onResetFilters={resetFilters}
         onSearchInResourceLocator={(kw) => navigate(buildConnectionToResourceUrl({ keyword: kw }))}
+        onRefreshSources={canRefreshConnections ? () => void startLongJob('REFRESH') : undefined}
+        refreshSourcesDisabled={sessionExpired || !socketConnected || longJobActive}
+        refreshSourcesHint={connectionRefreshHint({ sessionExpired, socketConnected, longJobActive, snapshotExpired })}
         onSortChange={applyTableSort}
         onOpenDetails={openDetails}
         onOpenDiagnostics={openDiagnostics}

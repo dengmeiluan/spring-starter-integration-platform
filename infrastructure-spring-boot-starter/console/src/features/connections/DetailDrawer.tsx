@@ -1,13 +1,28 @@
-import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Space, Steps, Tooltip, Typography } from 'antd';
+import { Alert, Button, Collapse, ConfigProvider, Drawer, Popconfirm, Skeleton, Space, Steps, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { DownloadOutlined, FileTextOutlined, ReloadOutlined, SafetyCertificateOutlined, SearchOutlined } from '@ant-design/icons';
 import PermissionButton from '../../components/PermissionButton'; /* eslint-disable @typescript-eslint/no-explicit-any */
 import { INFRA_TERMS } from '../../pages/infraTerms';
 import { connectionAccessLabel, connectionConnectivityLabel, isProductionEnvironment, isRedisFamily, permissionProofBadge } from './connectionCapabilities';
 import { connectionPrimaryName, connectionProductLabel, connectionResourceCountLabel } from './connectionsView';
-import { connectionConfigProfileUrl } from './connectionColumnRenderers';
+import { connectionConfigProfileUrl, CONNECTION_TO_CONFIG_FROM } from './connectionColumnRenderers';
+// 2026-11-22 波14 W-F10（同源反查两节）：crossModuleNav 纯模块的出口/序列化件——
+// buildResourceLocatorUrl 未导出，这里按它的形态（serializeResourceQueryForNav +
+// from JSON + postMessage 双轨）同构拼装（goResourceLocatorFromConfigCenter 同款先例）。
+import {
+  buildConfigCenterUrl,
+  postCrossModuleNavToHost,
+  RESOURCE_LOCATOR_PATH,
+  serializeResourceQueryForNav,
+} from '../../pages/crossModuleNav';
+import {
+  fetchConnectionRelatedConfigs,
+  fetchConnectionRelatedResources,
+  type InfrastructureConnectionRelatedConfig,
+  type InfrastructureConnectionRelatedResource,
+} from '../../api/infrastructure';
 // useNavigate 非 React hook（shell/reactRouterShim 的纯工厂，0 参调用返回导航闭包）；
 // 别名去 use* 前缀避开 hooks lint。
 import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim';
@@ -178,13 +193,15 @@ export function DetailDrawer(props: DetailDrawerProps) {
                 {connectionResourceCountLabel(selected.resourceCount) ?? '查看资源'}
               </Button>
               {/* W3 连接→配置文件：坐标齐全才渲染（缺 namespaceId/group/dataId 不给假出口），
-                  与行菜单「查看配置文件」同一助手/同一 URL 形态 */}
-              {connectionConfigProfileUrl(selected) ? (
+                  与行菜单「查看配置文件」同一助手/同一 URL 形态。2026-11-22 波14 W-A5：
+                  from 补齐——行菜单版早已带 CONNECTION_TO_CONFIG_FROM，同页两入口一有一无，
+                  统一带 from（常量复用，配置页返回条两入口同闭）。 */}
+              {connectionConfigProfileUrl(selected, CONNECTION_TO_CONFIG_FROM) ? (
                 <Button
                   icon={<FileTextOutlined />}
                   title="在服务配置中打开该连接的配置原文"
                   onClick={() => {
-                    const target = connectionConfigProfileUrl(selected);
+                    const target = connectionConfigProfileUrl(selected, CONNECTION_TO_CONFIG_FROM);
                     if (target) {
                       navigateInConsole(target);
                     }
@@ -369,6 +386,15 @@ export function DetailDrawer(props: DetailDrawerProps) {
                       </Button>
                     </div>
                   ) },
+                  // 2026-11-22 波14 W-F10（S6 P0-1/P0-2）：同源反查两节——「这条连接的
+                  // 坐标在资源目录/快照里还连着谁」。key=connectionId：换连接整节重挂，
+                  // 拉取态/行集不串台；antd Collapse 懒渲染保证「展开才拉，开抽屉不预取」。
+                  { key: 'related-resources', label: (<span className="connection-drawer-fold-head">同源资源</span>), children: (
+                    <ConnectionRelatedSection key={selected.connectionId} kind="resources" connectionId={selected.connectionId} />
+                  ) },
+                  { key: 'related-configs', label: (<span className="connection-drawer-fold-head">同源配置</span>), children: (
+                    <ConnectionRelatedSection key={selected.connectionId} kind="configs" connectionId={selected.connectionId} />
+                  ) },
                 ];
                 // 记忆性审计#2：折叠区受控+跨开关保留（destroyOnHidden 卸载的是 body，
                 // 本 state 挂在组件顶层不受影响）——「客户端属性」等高频折叠区每次重开
@@ -384,5 +410,213 @@ export function DetailDrawer(props: DetailDrawerProps) {
           ) : null}
           </ConfigProvider>
         </Drawer>
+  );
+}
+
+/*
+ * ══ 2026-11-22 波14 W-F10：同源反查节（P0-1 资源 / P0-2 配置共用件）══════════
+ *
+ * <h3>三态诚实（照 ConfigReferencingResourcesPanel 范式）</h3>
+ * <ul>
+ *   <li>loading → Skeleton；</li>
+ *   <li>null → 「反查不可得」（无资源域权限/服务端 fail-closed 降级）——绝不渲染成
+ *       空列表（「看不了」被读成「没有」是误判源）；</li>
+ *   <li>failed（网络/5xx/400 连接不在快照）→ 错误态 + 重试；</li>
+ *   <li>空集 → 「同源坐标下确实没有」（真没有，与 null 分开呈现）。</li>
+ * </ul>
+ *
+ * <h3>懒加载与防串台</h3> antd Collapse 懒渲染——折叠区首次展开本节才挂载，挂载即拉
+ * （开抽屉不预取）；DetailDrawer 侧以 key=connectionId 挂载，换连接整节重挂不串台。
+ *
+ * <h3>行可点（深链出口）</h3>
+ * 资源行 → 资源中心 q=展示名近似检索（资源页无 resourceKey 深链参数，
+ * parseLocatorQuery 只认 q/env/product/type/source——buildResourceLocatorUrl 形态
+ * 同构拼装 + from=连接中心 + postMessage 双轨）；配置行 → buildConfigCenterUrl
+ * cc-ns/cc-group/cc-kw=dataId + from=连接中心（CONNECTION_TO_CONFIG_FROM 单源常量）。
+ */
+function ConnectionRelatedSection({ kind, connectionId }: {
+  kind: 'resources' | 'configs';
+  connectionId: string;
+}): React.JSX.Element {
+  const [resources, setResources] = useState<InfrastructureConnectionRelatedResource[] | null>(null);
+  const [configs, setConfigs] = useState<InfrastructureConnectionRelatedConfig[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    setUnavailable(false);
+    let result: InfrastructureConnectionRelatedResource[] | InfrastructureConnectionRelatedConfig[] | null;
+    try {
+      result = kind === 'resources'
+        ? await fetchConnectionRelatedResources(connectionId)
+        : await fetchConnectionRelatedConfigs(connectionId);
+    } catch {
+      // 网络/5xx/400（连接不在当前快照——轮转后旧 id 失效）都按 failed 态 + 重试；
+      // null 降级在 200 体内，走下面分支
+      setFailed(true);
+      return;
+    } finally {
+      setLoading(false);
+    }
+    if (result === null) {
+      setUnavailable(true);
+      return;
+    }
+    if (kind === 'resources') {
+      setResources(result as InfrastructureConnectionRelatedResource[]);
+    } else {
+      setConfigs(result as InfrastructureConnectionRelatedConfig[]);
+    }
+  }, [kind, connectionId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  /** 资源中心 q 近似深链（buildResourceLocatorUrl 形态：q 裸参 + from JSON + 双轨）。 */
+  const goResourceLocator = useCallback((row: InfrastructureConnectionRelatedResource) => {
+    const anchor = (row.displayName || row.logicalResourceName || row.resourceKey || '').trim();
+    const params = new URLSearchParams(serializeResourceQueryForNav(anchor ? { keyword: anchor } : {}));
+    params.set('from', JSON.stringify(CONNECTION_TO_CONFIG_FROM));
+    const url = `${RESOURCE_LOCATOR_PATH}?${params.toString()}`;
+    postCrossModuleNavToHost(url);
+    navigateInConsole(url);
+  }, []);
+
+  /** 配置中心深链（buildConfigCenterUrl 唯一构造器：cc-* 三键 + from + 双轨）。 */
+  const goConfigCenter = useCallback((row: InfrastructureConnectionRelatedConfig) => {
+    const url = buildConfigCenterUrl({
+      namespaceId: row.namespaceId,
+      group: row.group,
+      keyword: row.dataId,
+      from: CONNECTION_TO_CONFIG_FROM,
+    });
+    postCrossModuleNavToHost(url);
+    navigateInConsole(url);
+  }, []);
+
+  if (loading) {
+    return <Skeleton active title={false} paragraph={{ rows: 4 }} />;
+  }
+  if (unavailable) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        title={kind === 'resources' ? '同源资源反查不可得' : '同源配置反查不可得'}
+        description="服务端无法完成这次反查（无资源域权限，或查询被服务端降级）——这不是「没有」，连接详情其余部分不受影响。"
+      />
+    );
+  }
+  if (failed) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title={kind === 'resources' ? '同源资源未加载' : '同源配置未加载'}
+        description="请求失败，或该连接已不在当前快照（快照轮转后旧 id 失效——刷新来源后重试）。这不代表没有同源记录。"
+        action={<Button size="small" onClick={() => void load()}>重试</Button>}
+      />
+    );
+  }
+  const rowStyle: React.CSSProperties = {
+    display: 'flex',
+    width: '100%',
+    gap: 12,
+    padding: '7px 6px',
+    borderTop: '1px solid var(--qh-border-secondary)',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+  };
+  const anchorButtonStyle: React.CSSProperties = {
+    border: 0,
+    background: 'transparent',
+    padding: 0,
+    cursor: 'pointer',
+    textAlign: 'left',
+    flex: '1 1 auto',
+    minWidth: 0,
+    overflowWrap: 'break-word',
+    color: 'inherit',
+    font: 'inherit',
+    textDecoration: 'underline',
+    textDecorationColor: 'var(--qh-border-secondary)',
+    textUnderlineOffset: 2,
+  };
+  if (kind === 'resources') {
+    const rows = resources ?? [];
+    if (!rows.length) {
+      return (
+        <Alert
+          type="info"
+          showIcon
+          title="同源坐标下没有资源行"
+          description="资源目录的活跃位置行中没有以该连接 Data ID 为坐标的记录（同源坐标 join）。非连接类配置命不中属预期。"
+        />
+      );
+    }
+    return (
+      <div aria-label="同源资源列表">
+        <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}>
+          同源坐标反查（source_key=dataId join 目录活跃行），非内容级引用分析——共 {rows.length} 条。行可点，跳资源中心按名称检索。
+        </Typography.Text>
+        {rows.map((row) => (
+          <div key={row.resourceKey} style={rowStyle}>
+            <button
+              type="button"
+              onClick={() => goResourceLocator(row)}
+              title={`在资源中心检索 ${row.displayName || row.logicalResourceName || row.resourceKey}（resourceKey ${row.resourceKey}）`}
+              style={anchorButtonStyle}
+            >
+              {row.displayName || row.logicalResourceName || row.resourceKey}
+            </button>
+            <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>
+            {row.environments.length ? (
+              <SemanticTag tone="info" title={`environments ${row.environments.join(' / ')}`}>{row.environments.join(' / ')}</SemanticTag>
+            ) : null}
+            <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }} title="同 resourceKey 的活跃目录行数">
+              {row.locationCount} 处位置
+            </Typography.Text>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const rows = configs ?? [];
+  if (!rows.length) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        title="没有同源配置坐标"
+        description="快照里没有该连接的定义配置文件行（dataId 为空的非配置发现连接属预期）。"
+      />
+    );
+  }
+  return (
+    <div aria-label="同源配置列表">
+      <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}>
+        同源坐标反查——只回答「这条连接由哪份配置文件定义」，非内容级引用分析；共 {rows.length} 条。行可点，跳服务配置定位该文件。
+      </Typography.Text>
+      {rows.map((row) => (
+        <div key={`${row.namespaceId}|${row.group}|${row.dataId}|${row.environment ?? ''}`} style={rowStyle}>
+          <button
+            type="button"
+            onClick={() => goConfigCenter(row)}
+            title={`在服务配置中打开 ${row.dataId}（${row.namespaceId} / ${row.group}）`}
+            style={anchorButtonStyle}
+          >
+            {row.dataId}
+          </button>
+          <SemanticTag tone="neutral" title={`namespaceId ${row.namespaceId}`}>{row.namespaceName || row.namespaceId}</SemanticTag>
+          <SemanticTag tone="neutral" title={`group ${row.group}`}>{row.group}</SemanticTag>
+          {row.environment ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag> : null}
+          {row.configFormat ? <SemanticTag tone="neutral" title={`configFormat ${row.configFormat}`}>{row.configFormat}</SemanticTag> : null}
+        </div>
+      ))}
+    </div>
   );
 }

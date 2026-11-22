@@ -38,11 +38,31 @@ const NAV_ACTIONS: QuickAction[] = [
   { id: 'nav/mcp', label: '打开 MCP 接入', hint: 'mcp', run: () => { window.location.hash = '#/mcp'; } },
 ];
 
-export default function PageQuickPalette({ actions }: { actions: QuickAction[] }) {
+/*
+ * 2026-11-22 固定 maxHeight 补「展开」出口（ConfigCenterPage ⌘K 判例同构）：
+ * 结果区 maxHeight 320（≈9 行，行高与配置中心面板同为 config-center-row）此前
+ * 只能滚动——三页动作 + 六页导航合计超 9 条时，尾部只能靠滚动条猜。收起 320 /
+ * 展开 960（×3，弹窗场景防溢出）。展开态是**会话态**（useState 不落 localStorage
+ * ——prefsKeys 已定「弹窗内展开不落盘、无键」纪律，故本组件不登记偏好键）；
+ * 选择任意条目后自动收回复原，防下次打开残留满屏列表。阈值 9 与判例同值：
+ * ≤9 行 320px 装得下，开关是噪点。
+ */
+const PALETTE_LIST_MAX_COLLAPSED = 320;
+const PALETTE_LIST_MAX_EXPANDED = 960;
+const PALETTE_EXPAND_THRESHOLD = 9;
+
+export default function PageQuickPalette({
+  /* navActions（2026-11-22 泛化为可选覆盖）：默认不传=六页导航现状，三页接线零改动；
+   * 后续连接/资源页接线时按页面语境裁剪/扩充（本批只备接口，不接线）。 */
+  actions,
+  navActions = NAV_ACTIONS,
+}: { actions: QuickAction[]; navActions?: QuickAction[] }) {
   /* 宿主锚点:零占位 span,专供 KeepAlive 可见性反查(P1-2 守卫) */
   const hostRef = useRef<HTMLSpanElement | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  /* 展开态会话态（不落盘）：见 PALETTE_LIST_MAX_* 常量注释 */
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -65,7 +85,7 @@ export default function PageQuickPalette({ actions }: { actions: QuickAction[] }
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const all = useMemo(() => [...actions, ...NAV_ACTIONS], [actions]);
+  const all = useMemo(() => [...actions, ...navActions], [actions, navActions]);
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) {
@@ -82,6 +102,8 @@ export default function PageQuickPalette({ actions }: { actions: QuickAction[] }
   const runAction = useCallback((action: QuickAction) => {
     setOpen(false);
     setQuery('');
+    // 选择即收回复原（2026-11-22 展开出口纪律，见 expanded 注释）
+    setExpanded(false);
     action.run();
   }, []);
 
@@ -106,7 +128,7 @@ export default function PageQuickPalette({ actions }: { actions: QuickAction[] }
         onChange={(event) => setQuery(event.target.value)}
         onPressEnter={() => { if (matches[0]) { runAction(matches[0]); } }}
       />
-      <div style={{ marginTop: 8, maxHeight: 320, overflowY: 'auto' }}>
+      <div style={{ marginTop: 8, maxHeight: expanded ? PALETTE_LIST_MAX_EXPANDED : PALETTE_LIST_MAX_COLLAPSED, overflowY: 'auto' }}>
         {matches.length === 0 ? (
           <Typography.Text type="secondary">没有匹配的动作——换个更短的关键词试试</Typography.Text>
         ) : matches.map((action) => (
@@ -120,6 +142,20 @@ export default function PageQuickPalette({ actions }: { actions: QuickAction[] }
             {action.hint ? <span className="config-center-row-group" title={action.hint}>{action.hint}</span> : null}
           </button>
         ))}
+        {/* 展开/收起出口（2026-11-22）：超阈值才渲染，形态对照 ConfigCenterPage ⌘K
+            判例的展开钮（透明块钮、aria-expanded、行数与渲染严格同源=matches 本身） */}
+        {matches.length > PALETTE_EXPAND_THRESHOLD ? (
+          <button
+            type="button"
+            data-testid="page-quick-palette-expand"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            title={expanded ? '收起结果区，回到前几条' : `展开全部 ${matches.length} 条（当前区高度受限于弹窗内滚动）`}
+            style={{ display: 'block', width: '100%', padding: '4px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+          >
+            {expanded ? '收起 ‹' : `展开全部 ${matches.length} 条 ›`}
+          </button>
+        ) : null}
       </div>
     </Modal>
     </>

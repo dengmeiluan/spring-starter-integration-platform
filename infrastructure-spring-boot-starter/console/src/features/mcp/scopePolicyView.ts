@@ -211,10 +211,13 @@ const ACCOUNT_FIELDS = (SCOPE_FIELD_GROUPS.find((group) => group.key === 'accoun
   .map((item) => item.field);
 
 /**
- * 四档预设（2026-11-21 波8）。语义约束（斥候钉住，与后端 McpCredentialPolicy 的
- * 裁决一致）：非 full 档 fieldVisible 恒 false、allowlist 只能在 full 档内收窄——
- * 所以预设只有两种形态：**full + 收窄清单**（仅连接串 / 连接串+账号）与
- * **meta + 无清单**（完全脱敏）。「meta 档还想挑字段」是自相矛盾的组合，不提供。
+ * 四档预设（2026-11-21 波8）。语义口径随 R189 迁移（后端 McpCredentialPolicy）：
+ * 字段可见 = **档允许族 ∩ 有效 allowlist**（full=全部 / endpoint-account=坐标∪账号 /
+ * endpoint=坐标 / meta=空；allowlist 空=不额外收窄）——非 full 档不再无条件清空，
+ * 而是在本档允许族内被 allowlist 再收窄。预设因此仍只做两种形态的快捷组合：
+ * **full + 收窄清单**（仅连接串 / 连接串+账号）与 **meta + 无清单**（完全脱敏，
+ * meta 档允许族为空，「meta 档还想挑字段」依旧自相矛盾）；非 full 档的族内收窄
+ * 不设预设——选档与字段勾选本就是两个独立控件，组合交给字段级收窄面板。
  * 「全量」= full + 不限制（空勾选集），是既有默认态的显式化。
  */
 export const SCOPE_PRESETS: ScopePreset[] = [

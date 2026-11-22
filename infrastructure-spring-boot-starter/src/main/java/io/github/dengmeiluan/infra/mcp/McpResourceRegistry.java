@@ -87,7 +87,11 @@ public final class McpResourceRegistry {
                 "资源目录：库/表/Topic/索引等资源分组（BM25 检索分页）。只读。",
                 RESOURCE_VIEW));
         rows.add(resource(PLATFORM_LINKS, "infra-platform-links",
-                "平台链接：公司内部平台的跳转地址与账号（结构性防泄漏，不含任何秘钥字段）。只读。",
+                "平台链接：公司内部平台的跳转地址与账号（结构性防泄漏，不含任何秘钥字段）。只读。"
+                        + "受限凭据口径（credentialScope 为 meta/endpoint 档）的 key：account 为 null"
+                        + "是「本 key 无权看」不是「没有」（url 是入口坐标不是凭据，四档保留）；"
+                        + "endpoint-account/full 档保留 account（endpoint-account 正是"
+                        + "「最多到账号」的口径天花板）。",
                 RESOURCE_VIEW));
         return rows;
     }

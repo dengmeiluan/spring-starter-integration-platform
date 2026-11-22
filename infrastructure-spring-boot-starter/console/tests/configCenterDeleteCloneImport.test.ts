@@ -218,3 +218,34 @@ test('mock 删除：真删 CONFIG_ENTRIES 并回契约回执；删不到按 CONF
   assert.equal(deleteConfigEntryMock(ns, '__no_such_group__', survivor.dataId), null, '错的 group 不得删到别组条目');
   assert.equal(configEntriesMock(ns).length, beforeCross, '跨组尝试不得产生任何误删');
 });
+
+/* ── ⑥ 继续克隆出口（2026-11-22 波14 W-A6·任务4，GroupDiffDrawer「继续对比」R150 同构） ── */
+
+/*
+ * 截断不再是终点：buildGroupExportPlan 截前 30 后此前无续跑——大组（>30 份）永远
+ * 只能克隆前 30。三件钉死：排序快照整份存 cloneInventory（续窗不重拉、序不错位）、
+ * offset 窗口 + dataId 去重（同一文件不得两行/两次发布）、克隆进行中禁改清单
+ * （跑动中改宾语会让进度 N/M 失义）。
+ */
+test('继续克隆：排序快照整份存（cloneInventory）+ offset 续窗 + dataId 去重', () => {
+  // 快照与首窗同源：openCloneGroup 里 plan 与 inventory 同一次 listConfigEntries 产物，
+  // 排序与 buildGroupExportPlan 同一字典序（续窗 slice 才与首窗同序）
+  const openAt = page.indexOf('const openCloneGroup = useCallback');
+  const openSlice = page.slice(openAt, openAt + 2400);
+  assert.match(openSlice, /setCloneInventory\(\[\.\.\.page\.records\]/, '清单快照必须整份存（不只前 30）');
+  assert.match(openSlice, /left\.dataId\.localeCompare\(right\.dataId\)/, '快照排序必须与 buildGroupExportPlan 同一字典序');
+  // 续窗：offset 取 clonePlan.length、窗口 GROUP_DIFF_MAX_FILES、按 dataId 防御性去重
+  const contAt = page.indexOf('const continueCloneWindow = useCallback');
+  assert.ok(contAt > 0, '缺 continueCloneWindow（继续克隆出口）');
+  const contSlice = page.slice(contAt, contAt + 1200);
+  assert.match(contSlice, /\.slice\(clonePlan\.length, clonePlan\.length \+ GROUP_DIFF_MAX_FILES\)/, '续窗必须是 [offset, offset+30) 滑窗');
+  assert.match(contSlice, /!seen\.has\(item\.dataId\)/, '续窗必须按 dataId 去重（同一文件不得重复入单/重复发布）');
+  assert.match(contSlice, /cloneRunning/, '克隆进行中必须禁改清单');
+});
+
+test('继续克隆：出口按钮与截断文案——真总数 + 剩余可续（不默默砍 30）', () => {
+  assert.match(page, /data-testid="cc-clone-continue"/, '缺继续克隆按钮锚');
+  assert.match(page, /继续克隆剩余 \{cloneInventory\.length - clonePlan\.length\} 份/, '按钮必须给真实剩余数 N');
+  assert.match(page, /将逐份克隆 \$\{clonePlan\.length\}\/\$\{cloneInventory\?\.length/, '预览文案必须是 X/N（已选/总数）');
+  assert.match(page, /disabled=\{cloneRunning\}/, '按钮必须克隆中禁用');
+});

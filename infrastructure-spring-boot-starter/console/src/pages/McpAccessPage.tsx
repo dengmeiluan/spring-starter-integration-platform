@@ -21,8 +21,8 @@ import type { InputRef } from 'antd';
 // useNavigate + crossModuleNav 的 CONNECTIONS 白名单通道（Sources/平台链接同款双轨）。
 import { useNavigate } from 'react-router';
 import {
+  buildConfigCenterUrl,
   buildConnectionUrlQuery,
-  CONFIG_CENTER_PATH,
   CONNECTIONS_PATH,
   postCrossModuleNavToHost,
   RESOURCE_LOCATOR_PATH,
@@ -984,6 +984,14 @@ export default function McpAccessPage() {
   // 04 密钥工作台的读数带收起：与连接页/服务配置页同一实现，本页记自己的偏好键。
   const { collapsed: overviewCollapsed, toggle: toggleOverview } =
     useChromeCollapse('infra.mcp.overviewCollapsed.v1');
+  /*
+   * 2026-11-22 W-A1：信号链（页头下常驻五节点卡带）收起——同页 KPI 读数带的
+   * useChromeCollapse 范式（用户点名布局族：链带 ~72px 在 606px 宿主内高里挤占工作台
+   * 首屏，签发/台账是高频动线，链是「读一次就懂」的说明件）。收起后原位留「展开」
+   * 文字钮（同 railCollapsed 的展开钮形态），五节点与跳转能力零丢失；本页记自己的键。
+   */
+  const { collapsed: signalCollapsed, toggle: toggleSignal } =
+    useChromeCollapse('infra.mcp.signalCollapsed.v1');
 
   /*
    * 2026-11-19 刀1：04 密钥检查器可拖宽。用户实报「无法展开收起、拉伸等布局调整」——
@@ -1557,6 +1565,15 @@ export default function McpAccessPage() {
   useEffect(() => {
     setToolReveal(LIST_REVEAL_STEP);
   }, [toolKeyword, toolFilter, toolView]);
+  /*
+   * 2026-11-22 W-A1：02 资源面 / 提示词面两列 clamp 封顶内滚（.mcp-tool-list）的
+   * 「显示全部 / 收起」出口——同页 client-grid / calls-mini 的两态一键范式（非
+   * toolReveal 的 +30 步进：这两列是两行制读数行，步进会让内滚条反复变长难定位）。
+   * 会话态不落盘（弹层/抽屉外的页内排版决定，对齐 clientExpanded 判例，无新键）。
+   */
+  const SURFACE_REVEAL_STEP = 10;
+  const [resourcesExpanded, setResourcesExpanded] = useState(false);
+  const [promptsExpanded, setPromptsExpanded] = useState(false);
 
   // ── 客户端接入 ──────────────────────────────────────────────────────────
   const [clientKeyword, setClientKeyword] = useState('');
@@ -1621,6 +1638,18 @@ export default function McpAccessPage() {
     setKeyReveal(LIST_REVEAL_STEP);
   }, [keyKeyword, keyStatusFilter, keySort, nearLimitOnly]);
   const [formOpen, setFormOpen] = useState(false);
+  /*
+   * 签发表单的工具白名单（.mcp-check-grid，clamp 420/52vh/720 内滚）的「显示全部 /
+   * 收起」出口（2026-11-22 W-A1，同 resourcesExpanded/clientExpanded 两态范式）：
+   * 白名单几十项时「有没有漏勾某工具」答不上来——出口给全量视野，clamp 不动
+   * （client-grid 裁决：展开后内滚条自然变短）。会话态不落盘；表单开关（formOpen）
+   * 变化时回默认收起——下次签发不残留上次的展开量。
+   */
+  const ALLOWED_TOOLS_REVEAL_STEP = 12;
+  const [allowedToolsExpanded, setAllowedToolsExpanded] = useState(false);
+  useEffect(() => {
+    setAllowedToolsExpanded(false);
+  }, [formOpen]);
   const [editingId, setEditingId] = useState<string | null>(null);
   /** 以哪把 key 为模板打开的签发表单（空 = 不是模板签发）。 */
   const [templateFrom, setTemplateFrom] = useState('');
@@ -2535,6 +2564,14 @@ export default function McpAccessPage() {
       label: 'stdio',
       code: `INFRA_MCP_URL=${endpointUrl} INFRA_MCP_TOKEN=$INFRA_MCP_TOKEN node mcp/infra-mcp-stdio.mjs`,
     },
+    // 2026-11-22 W-A1：曝光端到端自检（mcp/verify-local-mcp.mjs，最强验证件原先只活在
+    // 脚本目录里）——一条命令覆盖 probe + 临时 HOME 隔离的 install 落盘读回 + stdio 桥
+    // 全链，比上面三条逐项拼装更接近「本机接入链路真的通」。--url/--token 形态与
+    // probe 同构（端点实值 + 环境变量 token），用户无需学第二套参数。
+    {
+      label: 'e2e',
+      code: `node mcp/verify-local-mcp.mjs --url ${endpointUrl} --token $INFRA_MCP_TOKEN`,
+    },
   ]), [endpointUrl]);
 
   // ─────────────────────────── 动作 ───────────────────────────────────────
@@ -3017,9 +3054,15 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
    * 哪个资源」的线索，原来只能手抄去资源中心重搜。检索词作 q 裸参透传（接收端
    * parseLocatorQuery 认 q，ResourceLocatorPage 挂载即消费）；出口与连接中心同一条
    * 双轨（RESOURCE_LOCATOR_PATH 也在 postCrossModuleNavToHost 白名单内）。
+   * 2026-11-22 W-A1 补 from=/mcp（连接侧早已带、这里漏了）：资源页来源条
+   * （parseResourceLocatorFrom 消费）可一键回本页。from 是裸参 JSON，与
+   * buildResourceLocatorUrl 同名同形——该构造器未导出，这里同构手拼；
+   * from 刻意不进资源页认领集（认领后首轮回写即抹掉，见 crossModuleNav 裁决）。
    */
   const openResourcesFromAudit = useCallback((keyword: string) => {
-    const url = `${RESOURCE_LOCATOR_PATH}?q=${encodeURIComponent(keyword)}`;
+    const params = new URLSearchParams({ q: keyword });
+    params.set('from', JSON.stringify({ path: '/mcp', label: 'MCP 接入' }));
+    const url = `${RESOURCE_LOCATOR_PATH}?${params.toString()}`;
     postCrossModuleNavToHost(url);
     navigate(url);
   }, [navigate]);
@@ -3033,12 +3076,16 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
    * CONFIG_CENTER_PATH 也在 postCrossModuleNavToHost 白名单内（双轨出口同上）。
    */
   const openConfigCenterFromAudit = useCallback((dataId: string, ns?: string, group?: string) => {
-    const search = [
-      ...(ns ? [`cc-ns=${encodeURIComponent(ns)}`] : []),
-      ...(group ? [`cc-group=${encodeURIComponent(group)}`] : []),
-      `cc-kw=${encodeURIComponent(dataId)}`,
-    ].join('&');
-    const url = `${CONFIG_CENTER_PATH}?${search}`;
+    // 2026-11-22 W-A1 补 from=/mcp 并经 buildConfigCenterUrl 收口（该构造器是带 from 的
+    // 配置中心深链唯一出口，此前本处手拼 cc-* 三键漏 from——配置页无返回条）；
+    // 空坐标降级不带键、空 dataId 不带 cc-kw，与收口前「空串也硬带」相比只是
+    // URL 更干净，接收端 readConfigCenterUrlState 对缺省键保持现状，行为等价。
+    const url = buildConfigCenterUrl({
+      namespaceId: ns ?? null,
+      group: group ?? null,
+      keyword: dataId,
+      from: { path: '/mcp', label: 'MCP 接入' },
+    });
     postCrossModuleNavToHost(url);
     navigate(url);
   }, [navigate]);
@@ -3852,7 +3899,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <section className="mcp-card" aria-label="30 秒验证命令">
           <div className="mcp-card-head">
             <span className="mcp-eyebrow">30 SECONDS</span>
-            <span className="mcp-card-title">三条命令验证端点</span>
+            <span className="mcp-card-title">四条命令验证端点</span>
           </div>
           <div className="mcp-command-list">
             {verifyCommands.map((command) => (
@@ -4291,7 +4338,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             // （实测 infra://connections 被切成「infra://connectio / ns」）。两行制里
             // URI 与权限同一行（一眼对上），描述独占一行（可读长度足够）。
             <div className="mcp-tool-list">
-              {resources.map((resource) => (
+              {(resourcesExpanded ? resources : resources.slice(0, SURFACE_REVEAL_STEP)).map((resource) => (
                 <div className="mcp-resource-row" key={resource.uri}>
                   {/* 高亮分层（2026-11-21 K7，用户原话「扁平化不代表所有信息没有高亮区分」）：
                       URI 是 nowrap+横向滚动的等宽长串（mcp-resource-row > .mcp-cell-mono），
@@ -4321,6 +4368,18 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               ))}
             </div>
           )}
+          {/* clamp 封顶内滚的渐进出口（2026-11-22 W-A1）：出口放滚动区**外**、列表之下，
+              常驻视野（同 client-grid 裁决：放进滚动区得先滚到底才看得见）。 */}
+          {resources.length > SURFACE_REVEAL_STEP ? (
+            <button
+              type="button"
+              className="mcp-link-button"
+              aria-expanded={resourcesExpanded}
+              onClick={() => setResourcesExpanded((current) => !current)}
+            >
+              {resourcesExpanded ? `收起（只列前 ${SURFACE_REVEAL_STEP} 条）` : `显示全部 ${resources.length} 条`}
+            </button>
+          ) : null}
           {resourceTemplates.length > 0 ? (
             resourceTemplates.length >= RESOURCE_TEMPLATE_COLLAPSE_THRESHOLD ? (
               /* 2026-11-21 W6 批2：≥3 个模板折叠为「N 个模板」摘要行（details/summary，
@@ -4382,7 +4441,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </p>
           ) : (
             <div className="mcp-tool-list">
-              {prompts.map((prompt) => (
+              {(promptsExpanded ? prompts : prompts.slice(0, SURFACE_REVEAL_STEP)).map((prompt) => (
                 <div className="mcp-prompt-row" key={prompt.name}>
                   <span className="mcp-tool-name">{prompt.name}</span>
                   <span className="mcp-tool-meta">只读</span>
@@ -4420,6 +4479,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               ))}
             </div>
           )}
+          {/* clamp 封顶内滚的渐进出口（2026-11-22 W-A1，同资源列表刀）：滚动区外常驻。 */}
+          {prompts.length > SURFACE_REVEAL_STEP ? (
+            <button
+              type="button"
+              className="mcp-link-button"
+              aria-expanded={promptsExpanded}
+              onClick={() => setPromptsExpanded((current) => !current)}
+            >
+              {promptsExpanded ? `收起（只列前 ${SURFACE_REVEAL_STEP} 条）` : `显示全部 ${prompts.length} 条`}
+            </button>
+          ) : null}
           <p className="mcp-note">
             提示词缺参数不会失败，只留 <code>{'{{arg}}'}</code> 占位符——与工具调用的根本差别：
             工具缺参数必须报错（错调用有副作用），提示词缺参数只是不具体。
@@ -4928,9 +4998,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             预设档位（2026-11-21 波8 任务2）：一排 mcp-link-button 快捷钮，点击同时落
             credentialScope 与 fieldAllowlist（等价于手动选档+逐组勾选的快捷方式）。
             激活态命中判定走 matchScopePreset（集合相等——用户手工勾到同集合也该亮，
-            预设不是「只能从预设来」）；语义约束（后端 McpCredentialPolicy 钉死）：
-            非 full 档 fieldVisible 恒 false、allowlist 只能在 full 档内收窄——预设
-            只有「full+收窄清单」与「meta+无清单」两种形态，「meta+挑字段」不存在。
+            预设不是「只能从预设来」）；语义口径随 R189 迁移（后端 McpCredentialPolicy）：
+            字段可见 = 档允许族 ∩ 有效 allowlist（非 full 档在族内收窄，不再无条件清空）
+            ——预设仍只有「full+收窄清单」与「meta+无清单」两种形态（meta 档允许族为空，
+            「meta+挑字段」不存在），非 full 档的族内收窄交给字段级收窄面板、不设预设。
           */}
           <div className="mcp-actions-row" role="group" aria-label="凭据口径预设">
             <span className="mcp-field-label">预设：</span>
@@ -5090,6 +5161,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                       aria-label={`覆盖条件值 ${index + 1}`}
                       value={item.matchValue || undefined}
                       allowClear
+                      showSearch
+                      optionFilterProp="label"
                       onChange={(value) => setDraft({
                         ...draft,
                         scopeOverrides: draft.scopeOverrides.map((entry, i) => (
@@ -5277,7 +5350,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       <div className="mcp-field-group">
         <span className="mcp-field-label">工具白名单（{draft.allowedTools.length}/{tools.length}）</span>
         <div className="mcp-check-grid">
-          {tools.map((tool) => (
+          {(allowedToolsExpanded ? tools : tools.slice(0, ALLOWED_TOOLS_REVEAL_STEP)).map((tool) => (
             <Checkbox
               key={tool.name}
               checked={draft.allowedTools.includes(tool.name)}
@@ -5294,6 +5367,19 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             </Checkbox>
           ))}
         </div>
+        {/* clamp 封顶内滚的渐进出口（2026-11-22 W-A1，同资源/提示词列表刀）：出口在
+            滚动区外常驻视野（放进 grid 会变成一枚 180px 的窄格，client-grid 同款裁决）；
+            clamp 保留不动——展开后内滚条自然变短，不承诺全屏铺开。 */}
+        {tools.length > ALLOWED_TOOLS_REVEAL_STEP ? (
+          <button
+            type="button"
+            className="mcp-link-button"
+            aria-expanded={allowedToolsExpanded}
+            onClick={() => setAllowedToolsExpanded((current) => !current)}
+          >
+            {allowedToolsExpanded ? `收起（只列前 ${ALLOWED_TOOLS_REVEAL_STEP} 项）` : `显示全部 ${tools.length} 项`}
+          </button>
+        ) : null}
       </div>
 
       <div className="mcp-field-group">
@@ -5307,9 +5393,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           size="small"
           aria-label="新密钥的权限串"
           value={draft.permissions}
+          showSearch
+          optionFilterProp="label"
           onChange={(value) => setDraft({ ...draft, permissions: value })}
           // 2026-11-20 用户实报「下拉看不全」收尾：权限串长（infra:connection:view 这类），
           // 下拉默认与触发器同宽必截断——option 挂 title 给全文，弹层宽度放开。
+          // 2026-11-22 W-A1 补 showSearch + optionFilterProp="label"：权限串几十条且
+          // 同前缀（infra: 前的噪声占大半），键入即滤比肉眼扫快——与覆盖条件工具下拉同刀。
           options={(overview?.summary.permissions ?? []).map((permission) => ({ value: permission, label: permission, title: permission }))}
           placeholder="infra:connection:view"
           popupMatchSelectWidth={false}
@@ -7070,25 +7160,39 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <SessionExpiredNotice />
       </div>
 
-      {/* 信号链：全页唯一的「图」。五个节点各自跳到负责它的工作台。 */}
-      <nav className="mcp-signal-chain" aria-label="接入信号链">
-        {signalNodes.map((node, index) => (
-          <React.Fragment key={node.key}>
-            {index > 0 ? <span className="mcp-signal-arrow" aria-hidden="true">→</span> : null}
-            <button
-              type="button"
-              className={`mcp-signal${activeTab === node.tab ? ' is-active' : ''}`}
-              onClick={() => setActiveTab(node.tab)}
-            >
-              <span className="mcp-eyebrow">{node.label}</span>
-              {/* R56（2026-11-19 用户实报「名字看不全」）：main/sub 都被 CSS 省略号截断
-                  （窄档 sub 甚至整行隐藏），悬停必须能看到全文——数据已在手，补 title 即可。 */}
-              <span className="mcp-signal-main" title={node.main}>{node.main}</span>
-              <span className="mcp-signal-sub" title={node.sub}>{node.sub}</span>
-            </button>
-          </React.Fragment>
-        ))}
-      </nav>
+      {/* 信号链：全页唯一的「图」。五个节点各自跳到负责它的工作台。
+          2026-11-22 W-A1 补收起（用户点名布局族）：收起态原位留「展开」文字钮——
+          链是说明件不是操作面，606px 宿主内高下五卡带挤占高频工作台的首屏；展开态
+          的收起钮放链尾（nav 是 flex 横排，按钮 flex:0 0 auto 自然贴在第五节点后）。 */}
+      {signalCollapsed ? (
+        /* 收起态的下距给 8px（链展开时是 16px）：单行文字钮不需要整条链的呼吸位，
+           但零下距会贴住 notice-strip（railCollapsed 展开钮同款内联定位判例）。 */
+        <Button type="text" size="small" style={{ alignSelf: 'flex-start', margin: '0 0 8px' }} onClick={toggleSignal} aria-expanded={false}>
+          展开信号链 ›
+        </Button>
+      ) : (
+        <nav className="mcp-signal-chain" aria-label="接入信号链">
+          {signalNodes.map((node, index) => (
+            <React.Fragment key={node.key}>
+              {index > 0 ? <span className="mcp-signal-arrow" aria-hidden="true">→</span> : null}
+              <button
+                type="button"
+                className={`mcp-signal${activeTab === node.tab ? ' is-active' : ''}`}
+                onClick={() => setActiveTab(node.tab)}
+              >
+                <span className="mcp-eyebrow">{node.label}</span>
+                {/* R56（2026-11-19 用户实报「名字看不全」）：main/sub 都被 CSS 省略号截断
+                    （窄档 sub 甚至整行隐藏），悬停必须能看到全文——数据已在手，补 title 即可。 */}
+                <span className="mcp-signal-main" title={node.main}>{node.main}</span>
+                <span className="mcp-signal-sub" title={node.sub}>{node.sub}</span>
+              </button>
+            </React.Fragment>
+          ))}
+          <Button size="small" onClick={toggleSignal} aria-expanded={true}>
+            收起信号链 ‹
+          </Button>
+        </nav>
+      )}
 
       {/*
         2026-11-19：列模板经 CSS 变量下发（--mcp-rail-cols）。不能直接内联
@@ -7127,6 +7231,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               className={`mcp-rail-item${activeTab === item.key ? ' is-active' : ''}`}
               // 读屏用全名：短名只解决窄档排版，不该改变用户听到的名字
               aria-label={`${item.no} ${item.label}`}
+              // 2026-11-22 W-A1：label/short 都是 ellipsis（mcp-rail-label 截断、≤900 换
+              // 短名再截），截断时悬停要能看到全名——title 挂在按钮上（口径同 mcp-client-chip
+              // 的 title=item.name，读屏已有 aria-label 不受影响）。
+              title={item.label}
               onClick={() => setActiveTab(item.key)}
             >
               <span className="mcp-rail-no">{item.no}</span>

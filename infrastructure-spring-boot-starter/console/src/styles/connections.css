@@ -849,6 +849,9 @@
   font-size: var(--infra-font-size-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* 2026-11-22 波14 W-A5：去重预览七格计数等宽对齐（同 .infra-panel-cell 判例）——
+     比例数字 1 比 4 窄，预检重跑/轮询时两位变三位会横向抖动 */
+  font-variant-numeric: tabular-nums;
 }
 
 .connection-preflight-counts > div {
@@ -874,6 +877,8 @@
   color: var(--qh-text);
   font-size: var(--infra-font-size-strong);
   line-height: 24px;
+  /* 2026-11-22 波14 W-A5：分类计数格同款 tabular-nums（与上面 dedup 七格同一判例） */
+  font-variant-numeric: tabular-nums;
 }
 
 .connection-provider-breakdown {

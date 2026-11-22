@@ -17,17 +17,18 @@ const source = stripComments(fs.readFileSync(
 // 刀1：位置卡元数据分层——命名空间/Nacos 坐标是机器值（<code> 等宽 + 一键复制），
 // 安全属性等人类可读值保持裸文本
 test('位置卡元数据：命名空间/Nacos 坐标机器值等宽呈现并复制原始坐标（不带合并行全角括号注释）', () => {
-  // 按 label 匹配且跟随 view 层 metadataLabel 文案（不硬编码中文，文案改版不静默失效）
-  assert.match(source, /machineCopy = row\.label === metadataLabel\('namespace'\)/);
-  assert.match(source, /: row\.label === metadataLabel\('nacosCoordinate'\)/);
+  // 波14 W-A7 任务8：判据从「中文化 label 匹配」改为原始 key（LocatorMetadataRow
+  // 新增 key 字段）——文案改版不再影响判定，且新键后端先上线时不会误入坐标档
+  assert.match(source, /machineCopy = row\.key === 'namespace'/);
+  assert.match(source, /: row\.key === 'nacosCoordinate'/);
   // Nacos 坐标复制原始两段拼接（与 detailMetadataRows 的显示值同一构造）
   assert.match(source, /\[location\.group, location\.dataId\]\.filter\(Boolean\)\.join\(','\)/);
   assert.match(source, /<code>\{row\.value\}<\/code>/);
   // 复制钮沿用同抽屉实例名/父级路径先例形态（CopyOutlined + copySafeIdentifier）
   assert.match(source, /aria-label=\{`复制\$\{row\.label\}`\}/);
   assert.match(source, /copySafeIdentifier\(machineCopy, row\.label\)/);
-  // 非机器值（安全属性）保持裸 dd 文本——分支兜底存在
-  assert.match(source, /: row\.value}/);
+  // 非机器值走类型档 span（metadataValueKind 判 number/datetime/identifier/text）
+  assert.match(source, /data-kind=\{metadataValueKind\(row\.key\)\}/);
 });
 
 // 刀2：资源抽屉「身份」kv 的资源名称与抽屉头部 .infra-resource-drawer-name 同一 mono 口径

@@ -582,6 +582,69 @@ export function getInfrastructureVerificationHistory(connectionId: string) {
   );
 }
 
+/*
+ * ══ 2026-11-22 波14 W-F10：连接的同源反查两件（P0-1 资源 / P0-2 配置）══
+ *
+ * <p>后端契约（InfrastructureConnectionController 同波落地）：
+ * <ul>
+ *   <li>GET /api/infrastructure/connections/{connectionId}/related-resources
+ *       → List&lt;InfrastructureConnectionRelatedResourceVO&gt;；</li>
+ *   <li>GET /api/infrastructure/connections/{connectionId}/related-configs
+ *       → List&lt;InfrastructureConnectionRelatedConfigVO&gt;；</li>
+ *   <li>两侧同款三态：null=反查不可得（无资源域权限/服务端 fail-closed 降级，不是
+ *       「没有」）；空集=同源坐标下确实没有；连接不在当前快照 → HTTP 400
+ *       「连接不存在或已过期」（按 failed 态 + 重试呈现）。</li>
+ * </ul>
+ *
+ * <p>语义边界（后端 VO 注释同步）：同源坐标反查（source_key=dataId join），非内容级
+ * 引用分析——消费端必须随数据展示这句口径，不得让用户把「坐标同源」读成「内容引用」。
+ *
+ * <p>suppressGlobalError：400/null 全是业务语义态，由详情抽屉内嵌面板呈现，不与全局
+ * toast 双报（referencing-resources 同裁决）。
+ */
+
+/** 连接的同源资源精简行（后端 VO 对齐；无凭据字段是契约——R184 红线）。 */
+export interface InfrastructureConnectionRelatedResource {
+  /** 资源唯一键（资源中心检索锚的候补，展示优先 displayName）。 */
+  resourceKey: string;
+  /** 逻辑资源名（目录行分片归组名；未归组=null，不造默认）。 */
+  logicalResourceName: string | null;
+  /** 展示名（COALESCE(logical_resource_name, resource_name)；无组行=null）。 */
+  displayName: string | null;
+  productType: string;
+  /** 命中位置的 environment 去重集合（保序）。 */
+  environments: string[];
+  /** 同 resourceKey 的活跃目录行数。 */
+  locationCount: number;
+}
+
+/** P0-1：该连接同源坐标下的活跃资源行（三态语义见上方契约块）。 */
+export function fetchConnectionRelatedResources(connectionId: string) {
+  return request.get<unknown, InfrastructureConnectionRelatedResource[] | null>(
+    `/infrastructure/connections/${encodeURIComponent(connectionId)}/related-resources`,
+    { suppressGlobalError: true },
+  );
+}
+
+/** 连接的同源配置坐标行（后端 VO 对齐；namespaceName/configFormat/environment 可空=没回填）。 */
+export interface InfrastructureConnectionRelatedConfig {
+  namespaceId: string;
+  namespaceName: string | null;
+  group: string;
+  /** = 同源坐标 join 的 dataId 侧（连接的定义配置文件）。 */
+  dataId: string;
+  configFormat: string | null;
+  environment: string | null;
+}
+
+/** P0-2：该连接的定义/同源配置文件坐标（三态语义见上方契约块）。 */
+export function fetchConnectionRelatedConfigs(connectionId: string) {
+  return request.get<unknown, InfrastructureConnectionRelatedConfig[] | null>(
+    `/infrastructure/connections/${encodeURIComponent(connectionId)}/related-configs`,
+    { suppressGlobalError: true },
+  );
+}
+
 // 与后端 RedisKeyProbeResultVO 对齐：单 key 精确探活（EXISTS/TYPE/TTL），服务端强制
 // dev/qa/uat 范围；响应不携带任何 Key 列表或值内容，前端同样不得展示 Key 内容。
 export type RedisKeyProbeOutcome =
@@ -792,6 +855,12 @@ export interface InfrastructureResourceGroupVO {
   parentPaths: string[];
   catalogStatus: string;
   lastSeenAt: string | null;
+  /**
+   * 2026-11-22 波14 W-J4：组聚合 min 的首次发现时间（Instant 序列化 ISO 串）。
+   * 旧后端缺席 = undefined；新后端存量组无值 = null——两者都如实降级（不渲染），
+   * 不造默认。search 行与 detail 的 resource 组都带。
+   */
+  firstSeenAt?: string | null;
   /** 2026-11-22 V21 用户标注的负责人（search 列装配批量回填）；缺席 = null（未标注），展示层给 '—' 弱化占位。 */
   ownerName?: string | null;
 }
@@ -1205,6 +1274,23 @@ export interface ResourceSourceDescriptor {
   scanStatus?: string | null;
   /** 最近一次成功扫描时间（ISO 本地时间串，展示用）。 */
   lastSuccessAt?: string | null;
+  /**
+   * 2026-11-21 波9 W-J2：退避到期时间（ISO-8601，scan_state.next_attempt_after）。
+   * null=不在退避期（正常调度节奏没有「下次预计」，不造倒计时假象）。
+   */
+  nextAttemptAt?: string | null;
+  /**
+   * 2026-11-22 波14 W-J4：最近一次扫描**尝试**时间（ISO-8601）——失败轮也有
+   * 尝试时间，与 lastSuccessAt 分工。null=未扫描（不造默认）。
+   */
+  lastAttemptAt?: string | null;
+  /** 2026-11-22 波14 W-J4：最近一轮扫描耗时毫秒。null=未记录（未扫描/存量行无值）。 */
+  durationMillis?: number | null;
+  /**
+   * 2026-11-22 波14 W-J4：最近一轮扫描上报的资源数。与 itemCount 当前同源但
+   * 语义各自声明（后者是「目录条目数」展示口径）。null=未记录，不造 0 假象。
+   */
+  resourceCount?: number | null;
   /**
    * 该来源是否**自定义了**匹配规则（yml `source-match-rules` 里有这一项）。
    * false = 展示的是内置默认值，页面上不得把它标成「已配置」。

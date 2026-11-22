@@ -297,6 +297,14 @@
   overflow-y: auto;
 }
 
+/* 2026-11-22 波14 W-A5：420px 写死的展开出口（ExportDrawer 模板内容预览切换
+   is-expanded，偏好键 infra.conn.ddlExpanded.v1）。可选修饰类：不挂则维持 420 内滚，
+   平台链接/资源页的 DDL 卡片等其它 .infra-ddl-text 消费点行为零变化。 */
+.infra-ddl-text.is-expanded {
+  max-height: none;
+  overflow-y: visible;
+}
+
 .infra-ddl-token-keyword { color: var(--qh-primary); font-weight: 600; }
 .infra-ddl-token-type { color: var(--qh-code-type); }
 .infra-ddl-token-string { color: var(--qh-code-string); }

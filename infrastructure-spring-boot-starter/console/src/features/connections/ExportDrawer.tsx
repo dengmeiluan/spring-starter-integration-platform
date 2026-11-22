@@ -20,6 +20,8 @@ import { connectionProductLabel } from './connectionsView.ts';
 import { connectionSourceCoordinate } from './connectionsView.ts';
 import { localDebugProviderStrategyDescription } from './connectionLocalDebugPlan.ts';
 import SemanticTag from '../../components/SemanticTag';
+// 2026-11-22 波14 W-A5：DDL 预览 420px 固定高的「展开」偏好 hook
+import { useExpandedPreference } from './expandedPreference.ts';
 
 /**
  * Plan2-E1：导出预检抽屉（自 1040px 巨弹窗降级而来的右侧抽屉），自 ConnectionsPage
@@ -91,6 +93,13 @@ export function ExportDrawer(props: ExportDrawerProps) {
     resetColumnWidth: resetPreColWidth,
     nudgeColumnWidth: nudgePreColWidth,
   } = useColumnWidths('infra.connections.exportPreflightColWidths.v1');
+  /* 2026-11-22 波14 W-A5：模板内容预览（.infra-ddl-text）max-height 420 内滚的展开
+   * 出口。键裁决——**独立键** infra.conn.ddlExpanded.v1，不与验证历史的
+   * infra.conn.verificationHistoryExpanded.v1 共用：两处在不同抽屉（导出预检 vs
+   * 详情·诊断 tab），诉求互不相关（想常开 DDL 预览的人不该被迫也常开历史内滚），
+   * 同 2026-11-22 资源分布抽屉三列表「各自记键」判例。 */
+  const { expanded: ddlExpanded, toggle: toggleDdlExpanded } =
+    useExpandedPreference('infra.conn.ddlExpanded.v1');
   const preColWidth = (key: keyof typeof PREFLIGHT_ITEM_COLUMN_BASE) =>
     widthOf({ key, width: PREFLIGHT_ITEM_COLUMN_BASE[key] }, preColWidths);
   /* R168 键盘可达性补齐：拖拽热区此前纯鼠标（onMouseDown）——照 PlatformLinksPage
@@ -384,11 +393,25 @@ export function ExportDrawer(props: ExportDrawerProps) {
               模板内容预览{previewState.loading ? '（加载中…）' : previewState.result?.renderable ? '' : '（当前不可预览）'}
             </Typography.Text>
             {previewState.result?.renderable ? (
-              <pre className="infra-ddl-text">
-                {jsonHighlightTokens(previewState.result.content || '').map((token, index) => (
-                  <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
-                ))}
-              </pre>
+              <>
+                <pre className={`infra-ddl-text${ddlExpanded ? ' is-expanded' : ''}`}>
+                  {jsonHighlightTokens(previewState.result.content || '').map((token, index) => (
+                    <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
+                  ))}
+                </pre>
+                {/* 420px 写死高度的展开出口（同页验证历史 max-height 280 同款双限：条数
+                    已全量在手、纯排版裁切必须给出口）。is-expanded 是连接域私有修饰类，
+                    其它 .infra-ddl-text 消费点（平台链接/资源页 DDL 卡片）不受影响；
+                    mcp-link-button 全局切片类零新增样式。 */}
+                <button
+                  type="button"
+                  className="mcp-link-button"
+                  aria-expanded={ddlExpanded}
+                  onClick={toggleDdlExpanded}
+                >
+                  {ddlExpanded ? '收起（内滚预览）' : '展开全文（不限高）'}
+                </button>
+              </>
             ) : previewState.result ? (
               <Typography.Text type="secondary">
                 不可预览：{previewState.result.blockReason === 'PREVIEW_REQUEST_FAILED' || previewState.result.blockReason === 'REQUEST_FAILED'

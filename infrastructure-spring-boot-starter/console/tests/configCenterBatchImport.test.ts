@@ -126,7 +126,9 @@ test('执行失败分类文案：五类各有可行动的人话（判别在组�
 /* ── ⑤ 源码契约：入口权限门与红线置灰（与「新建配置」同款） ────────────────── */
 
 test('入口：页头「批量导入」在 canWriteConfig 门内，红线置灰判据与「新建配置」同款', () => {
-  const at = page.indexOf('setImportOpen(true)');
+  // 2026-11-22 波14 W-A6·任务5：⌘K 面板动作段也引用 setImportOpen(true)（位置在页头
+  // 按钮之前）——定位必须锚页头按钮的 onClick 形态，不能裸 indexOf 调用串。
+  const at = page.indexOf('onClick={() => setImportOpen(true)}');
   assert.ok(at > 0, '页头缺「批量导入」入口');
   const slice = page.slice(Math.max(0, at - 700), at);
   assert.match(page.slice(at, at + 120), /批量导入/, '按钮文案必须是「批量导入」');

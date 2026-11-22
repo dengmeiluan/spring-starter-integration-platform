@@ -10,6 +10,8 @@ import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
+import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigContentVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
@@ -20,10 +22,12 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceGroupVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceLocationVO;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -397,6 +401,266 @@ class McpResourceReaderTest {
         assertEquals("application/json", McpResourceReader.configMimeType("JSON"));
         assertEquals("text/plain", McpResourceReader.configMimeType("UNKNOWN"),
                 "无扩展名的配置按纯文本——不猜一个客户端不会按它解析的类型");
+    }
+
+    // ───────── 2026-11-22 波14 W-J1：MCP 细粒度口径收口（资源面四旁路） ─────────
+
+    /** 档位策略 key（7 参 scope 构造：资源面测试只需档位时用）。 */
+    private static McpPrincipal scopedKey(McpCredentialScope scope, String... permissions) {
+        return new McpPrincipal("scoped-key", new HashSet<String>(Arrays.asList(permissions)),
+                false, McpPrincipal.SOURCE_CONFIG, Collections.<String>emptyList(), null, scope);
+    }
+
+    /** 整份策略 key（带 overrides/namespaces 的用例走这）。 */
+    private static McpPrincipal policyKey(McpCredentialPolicy policy, String... permissions) {
+        return new McpPrincipal("policy-key", new HashSet<String>(Arrays.asList(permissions)),
+                false, McpPrincipal.SOURCE_CONFIG, Collections.<String>emptyList(), null, policy);
+    }
+
+    /** 带工具白名单的 key。 */
+    private static McpPrincipal toolScopedKey(List<String> allowedTools, String... permissions) {
+        return new McpPrincipal("tool-key", new HashSet<String>(Arrays.asList(permissions)),
+                false, McpPrincipal.SOURCE_CONFIG, allowedTools, null);
+    }
+
+    private static Map<String, Object> overrideEntry(String tool, String action, String... fields) {
+        Map<String, Object> match = new LinkedHashMap<String, Object>();
+        if (tool != null) {
+            match.put("tool", tool);
+        }
+        if (action != null) {
+            match.put("action", action);
+        }
+        Map<String, Object> entry = new LinkedHashMap<String, Object>();
+        entry.put("match", match);
+        entry.put("fieldAllowlist", Arrays.asList(fields));
+        return entry;
+    }
+
+    /**
+     * ⑤（对应主改动第5件）URI→工具名映射纯函数：四类资源 URI 全部落到工具面的
+     * 同名工具，白名单门与 override 上下文共用这一份映射——多一份映射就是多一处
+     * 会漂移的口径。
+     */
+    @Test
+    void toolForUriMapsEveryResourcePathToItsToolFace() {
+        assertEquals("infra_connections",
+                McpResourceReader.toolForUri(McpResourceRegistry.CONNECTIONS));
+        assertEquals("infra_connections",
+                McpResourceReader.toolForUri(McpResourceRegistry.CONNECTIONS + "/infra-abc"));
+        assertEquals("infra_resources", McpResourceReader.toolForUri(McpResourceRegistry.RESOURCES));
+        assertEquals("infra_resources",
+                McpResourceReader.toolForUri(McpResourceRegistry.RESOURCES + "/rk-1"));
+        assertEquals("infra_platform_links",
+                McpResourceReader.toolForUri(McpResourceRegistry.PLATFORM_LINKS));
+        assertEquals("infra_config_center",
+                McpResourceReader.toolForUri(McpResourceRegistry.CONFIGS_PREFIX + "ns-qa/app.yaml"));
+        assertNull(McpResourceReader.toolForUri("infra://unknown"));
+        assertNull(McpResourceReader.toolForUri(null));
+    }
+
+    /**
+     * ⑤ allowedTools 辖 resources/read：白名单只给 infra_connections 的 key，经
+     * infra://configs/* 读配置面必须 -32003——资源与工具是同一份数据的两个协议面，
+     * 只拦 tools/call 不拦 resources/read 就是结构性盲区。
+     */
+    @Test
+    void resourceReadHonorsToolAllowlist() {
+        McpPrincipal key = toolScopedKey(Collections.singletonList("infra_connections"),
+                "infra:connection:view", "infra:config:view");
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class),
+                mock(InfrastructureConfigCenterService.class), JSON);
+
+        // 白名单内资源照常可读（连接列表，mock 返回 null → 空 payload，不报错即通过门）
+        reader.read(key, McpResourceRegistry.CONNECTIONS);
+
+        try {
+            reader.read(key, CONFIG_URI);
+            throw new AssertionError("白名单外的工具面对应资源必须拒绝");
+        } catch (McpException ex) {
+            assertEquals(-32003, ex.getCode());
+            assertTrue(ex.getMessage().contains("infra_config_center"),
+                    "报错必须点名被拒的工具面（对齐 tools/call 白名单拒绝文案），实际="
+                            + ex.getMessage());
+        }
+    }
+
+    /**
+     * ① resources/read 平台链接 account 裁剪：meta/endpoint 档 account 置 null、
+     * endpoint-account/full 保留——与工具面 infra_platform_links 的
+     * scopedPlatformLink 同一判定（「最多到账号」的口径天花板在资源面同样成立）。
+     */
+    @Test
+    void platformLinksAccountFollowsCredentialScopeOnResourceFace() {
+        InfrastructurePlatformLinkService service = mock(InfrastructurePlatformLinkService.class);
+        when(service.list()).thenReturn(Collections.singletonList(new InfrastructurePlatformLinkVO(
+                1L, "中间件", "Nacos 控制台", "qa", "http://nacos:8848", "admin",
+                true, "备注", Integer.valueOf(1), "alice", null)));
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class), service, JSON);
+
+        Map<?, ?> meta = firstPlatformLinkRow(reader,
+                scopedKey(McpCredentialScope.META, "infra:resource-locator:view"));
+        assertNull(meta.get("account"), "meta 档不得读到链接账号");
+        assertEquals("http://nacos:8848", meta.get("url"), "url 是入口坐标不是凭据，四档保留");
+
+        Map<?, ?> endpoint = firstPlatformLinkRow(reader,
+                scopedKey(McpCredentialScope.ENDPOINT, "infra:resource-locator:view"));
+        assertNull(endpoint.get("account"), "endpoint 档不得读到链接账号");
+
+        Map<?, ?> endpointAccount = firstPlatformLinkRow(reader,
+                scopedKey(McpCredentialScope.ENDPOINT_ACCOUNT, "infra:resource-locator:view"));
+        assertEquals("admin", endpointAccount.get("account"),
+                "endpoint-account 正是「最多到账号」的口径语义，account 保留");
+    }
+
+    private static Map<?, ?> firstPlatformLinkRow(McpResourceReader reader, McpPrincipal key) {
+        Map<String, Object> result = reader.read(key, McpResourceRegistry.PLATFORM_LINKS);
+        return (Map<?, ?>) ((List<?>) payload(result).get("items")).get(0);
+    }
+
+    /**
+     * ③ 资源面 configs 模板的 per-key ns 判定：圈了 [ns-qa] 的 key 读圈外命名空间
+     * 在分派前 -32003（不触数据面），与工具面 get-config 的
+     * requireConfigNamespaceAllowed 同一条门。
+     */
+    @Test
+    void configReadOutsideKeyNamespaceScopeIsForbiddenOnResourceFace() {
+        InfrastructureConfigCenterService service = mock(InfrastructureConfigCenterService.class);
+        McpPrincipal scoped = policyKey(new McpCredentialPolicy(McpCredentialScope.FULL, null,
+                new LinkedHashSet<String>(Collections.singletonList("ns-qa"))),
+                "infra:config:view");
+        McpResourceReader reader = new McpResourceReader(
+                mock(InfrastructureConnectionService.class),
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), service, JSON);
+
+        try {
+            reader.read(scoped, McpResourceRegistry.CONFIGS_PREFIX + "ns-prod/app.yaml");
+            throw new AssertionError("圈外命名空间必须在分派前拒绝");
+        } catch (McpException ex) {
+            assertEquals(-32003, ex.getCode());
+            assertTrue(ex.getMessage().contains("ns-prod"), "报错点名被拒命名空间");
+        }
+        org.mockito.Mockito.verify(service, org.mockito.Mockito.never())
+                .getConfig(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    /**
+     * ② 单连接 ns 镜像（2026-11-22 波14 W-J1b）：圈了 [ns-qa] 的 key 经
+     * infra://connections/{id} 下钻圈外命名空间的连接 → 与「连接不存在」同形态的
+     * -32002（not-found 防枚举，不泄露「存在但无权」）；圈内照常可读。ns 从快照行
+     * 的 namespace 字段取（与工具面连接目录 query.namespaces 下推同一列），
+     * 判据唯一源 McpCredentialPolicy.namespaceAllowed。
+     */
+    @Test
+    void singleConnectionOutsideKeyNamespaceScopeIsNotFound() {
+        InfrastructureConnectionService service = mock(InfrastructureConnectionService.class);
+        when(service.list(any())).thenReturn(new InfrastructureConnectionListVO(
+                Collections.singletonList(InfrastructureConnectionVO.builder()
+                        .connectionId("infra-nacos").displayName("nacos-prod")
+                        .environment("prod").productType("NACOS")
+                        .namespace("ns-prod").endpointSummary("10.0.0.2:8848")
+                        .principalSummary("nacos").build()), null,
+                Collections.<String>emptyList(), null, false, null, null, null,
+                Collections.emptyList(), 1L, InfrastructureConnectionListVO.ConnectionFacets.empty()));
+        McpResourceReader reader = new McpResourceReader(service,
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), JSON);
+
+        // 圈内：scoped=[ns-prod] 的 key 下钻 ns-prod 的连接照常可读
+        McpPrincipal inScope = policyKey(new McpCredentialPolicy(McpCredentialScope.FULL, null,
+                new LinkedHashSet<String>(Collections.singletonList("ns-prod"))),
+                "infra:connection:view");
+        Map<String, Object> hit = reader.read(inScope,
+                McpResourceRegistry.CONNECTIONS + "/infra-nacos");
+        assertEquals("infra-nacos", ((Map<?, ?>) payload(hit).get("item")).get("connectionId"));
+
+        // 圈外：scoped=[ns-qa] 的 key 下钻同一连接 → not-found（与「不存在」不可区分）
+        McpPrincipal outScope = policyKey(new McpCredentialPolicy(McpCredentialScope.FULL, null,
+                new LinkedHashSet<String>(Collections.singletonList("ns-qa"))),
+                "infra:connection:view");
+        try {
+            reader.read(outScope, McpResourceRegistry.CONNECTIONS + "/infra-nacos");
+            throw new AssertionError("圈外命名空间的单连接必须拒绝");
+        } catch (McpException ex) {
+            assertEquals(-32002, ex.getCode(),
+                    "与「连接不存在」同款 resourceNotFound——防枚举，不泄露存在性");
+        }
+    }
+
+    /**
+     * ③ PLATFORM_LINKS 条目描述随口径更新（2026-11-22 波14 W-J1b）：描述必须写明
+     * 「受限口径 account 为 null 是无权看不是没有」并如实反映三档行为（meta/endpoint
+     * 置 null、endpoint-account/full 保留）——描述是资源面的自说明契约，与
+     * platformLinks 实际走的 scopedPlatformLink 裁剪漂移就是误导。
+     */
+    @Test
+    void platformLinksEntryDescriptionExplainsAccountNullSemantics() {
+        for (Map<String, Object> row : McpResourceRegistry.list()) {
+            if (McpResourceRegistry.PLATFORM_LINKS.equals(row.get("uri"))) {
+                String description = String.valueOf(row.get("description"));
+                assertTrue(description.contains("account"), "描述必须点名 account 字段");
+                assertTrue(description.contains("无权看"),
+                        "必须写明 null 是「无权看」不是「没有」（G6 口径回显判例）");
+                assertTrue(description.contains("meta") && description.contains("endpoint"),
+                        "必须写明 meta/endpoint 档置 null");
+                assertTrue(description.contains("endpoint-account"),
+                        "必须写明 endpoint-account/full 档保留（三档行为如实）");
+                return;
+            }
+        }
+        throw new AssertionError("资源列表必须包含 infra://platform-links 条目");
+    }
+
+    /**
+     * ④ resources/read 的 override 上下文：match 带 tool 键（无 action 键）的 override
+     * 在资源面按同名工具命中（infra://connections → infra_connections）；带 action 键的
+     * 条目在资源面永不命中（资源协议面无 action 概念，action 传 null——签发人圈定了
+     * 动作级范围，资源面读取不在圈内，fail-closed）。
+     */
+    @Test
+    void connectionRowScopeOverrideCarriesToolContextOnResourceFace() {
+        InfrastructureConnectionService service = mock(InfrastructureConnectionService.class);
+        when(service.list(any())).thenReturn(singleRowPage());
+
+        List<Map<String, Object>> toolOnly = new ArrayList<Map<String, Object>>();
+        toolOnly.add(overrideEntry("infra_connections", null, "displayName"));
+        McpResourceReader reader = new McpResourceReader(service,
+                mock(InfrastructureResourceLocatorService.class),
+                mock(InfrastructurePlatformLinkService.class), JSON);
+
+        Map<?, ?> row = firstConnectionRow(reader, policyKey(
+                new McpCredentialPolicy(McpCredentialScope.FULL, null, null, toolOnly, 0L),
+                "infra:connection:view"));
+        assertNull(row.get("endpointSummary"),
+                "tool 键 override 在资源面命中：allowlist=[displayName] 与坐标族交集为空"
+                        + " → endpointSummary 归零（与工具面同一条 applyTo 链）");
+
+        List<Map<String, Object>> toolAndAction = new ArrayList<Map<String, Object>>();
+        toolAndAction.add(overrideEntry("infra_connections", "get", "displayName"));
+        Map<?, ?> actionScoped = firstConnectionRow(reader, policyKey(
+                new McpCredentialPolicy(McpCredentialScope.FULL, null, null, toolAndAction, 0L),
+                "infra:connection:view"));
+        assertEquals("10.0.0.1:6379", actionScoped.get("endpointSummary"),
+                "带 action 键的条目在资源面不命中（无 action 上下文），走基线口径");
+    }
+
+    private static InfrastructureConnectionListVO singleRowPage() {
+        return new InfrastructureConnectionListVO(
+                Collections.singletonList(connection("infra-abc", "qa")), null,
+                Collections.<String>emptyList(), null, false, null, null, null,
+                Collections.emptyList(), 1L, InfrastructureConnectionListVO.ConnectionFacets.empty());
+    }
+
+    private static Map<?, ?> firstConnectionRow(McpResourceReader reader, McpPrincipal key) {
+        Map<String, Object> result = reader.read(key, McpResourceRegistry.CONNECTIONS);
+        return (Map<?, ?>) ((List<?>) payload(result).get("items")).get(0);
     }
 
     @SuppressWarnings("unchecked")

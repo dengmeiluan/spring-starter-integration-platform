@@ -1424,11 +1424,15 @@ public final class McpToolingTests {
         // 不可用时间样结构化 available:false 而非报错）。
         // 2026-11-21：新增 publish-config（唯一写动作——乐观锁 md5 + 生产拒由服务层承担）。
         // 2026-11-21 波10：新增 delete-config（第二个写动作——删除链，门禁同款 + expectedMd5 必传）。
+        // 2026-11-22 波14：新增 rollback-config（第三个写动作——回滚链，守卫链镜像
+        // REST /rollback）+ publish-audit / referencing-resources（两个只读——发布审计
+        // 流水查询 / 配置→资源位置反查）。
             assertEquals(new LinkedHashSet<String>(
                             java.util.Arrays.asList("list-namespaces", "list-groups", "list-configs",
                                     "get-config", "get-configs", "diff", "diff-group", "search-content",
                                     "list-history", "get-history", "list-listeners", "publish-config",
-                                    "delete-config")),
+                                    "delete-config", "rollback-config", "publish-audit",
+                                    "referencing-resources")),
                     new LinkedHashSet<String>(definition.getActions()));
         }
 

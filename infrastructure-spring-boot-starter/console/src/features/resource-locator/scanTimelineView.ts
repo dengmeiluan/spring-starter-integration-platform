@@ -3,14 +3,18 @@
  * node test runner 下锁死，页面只做渲染（与 resourceLocatorView.ts 同款纪律）。
  *
  * <h3>数据面事实（2026-11-21 实读后端 VO，勿凭记忆扩）</h3>
- * - `GET /resource-locator/sources`（InfrastructureSourceDescriptorVO）逐源只有
- *   `scanStatus`（SUCCESS/PARTIAL/FAILED，未扫描 null）与 `lastSuccessAt`（ISO）。
+ * - `GET /resource-locator/sources`（InfrastructureSourceDescriptorVO）逐源有
+ *   `scanStatus`（SUCCESS/PARTIAL/FAILED，未扫描 null）与 `lastSuccessAt`（ISO）；
+ *   2026-11-21 波9 起另有 `nextAttemptAt`（退避到期，null=不在退避期——只在失败
+ *   退避时非 null，成功复位），2026-11-22 波14 W-J4 起再有 lastAttemptAt/
+ *   durationMillis/resourceCount（SourcesPage 目录行「扫描概况」格消费）。
  * - `GET /resource-locator/options`.scanCoverage（InfrastructureResourceScanCoverageVO，
  *   聚合失败/无可见来源时为 null）补失败细节：failureSources[{locatorConnectionId,
  *   status, errorCode, errorSummary, consecutiveFailures}]——locatorConnectionId 与
  *   sources.sourceId 同值域（scan_state 的来源键，VO 注释「扫描状态/审计/契约共用」）。
- * - **没有**「下次扫描/退避到期」时间字段：后端 scan_state 表有 next_attempt_after，
- *   但任何 VO 都不下发——前端不造倒计时（诚实；要展示须先扩后端契约）。
+ * - 「下次扫描」的**轮扫节奏时刻**任何 VO 都不下发（scan_state 只有失败退避的
+ *   next_attempt_after）——正常轮扫不造倒计时（诚实）；失败退避的重试时刻是
+ *   已记录的事实，波14 起随态势行展示（ScanStatusBadge 悬停）。
  */
 
 import type {
@@ -48,6 +52,12 @@ export interface ScanPostureRow {
   /** 原 scanStatus（null/undefined = 未扫描），徽标映射的原值。 */
   status: string | null;
   lastSuccessAt: string | null;
+  /**
+   * 退避到期时间（波9 起 sources 端点透传 scan_state.next_attempt_after）。
+   * 与 errorCode 族不同源——那三个来自 coverage.failureSources，这个来自 sources
+   * 本身。null=不在退避期（旧后端 undefined 归一），渲染侧非 null 才出重试文案。
+   */
+  nextAttemptAt: string | null;
   /** 失败细节来自 options.scanCoverage.failureSources（后端 sources 端点无此字段）。 */
   errorCode: string | null;
   errorSummary: string | null;
@@ -75,11 +85,33 @@ export function scanPostureRows(
       sourceLabel: item.sourceLabel,
       status: item.scanStatus ?? null,
       lastSuccessAt: item.lastSuccessAt ?? null,
+      nextAttemptAt: item.nextAttemptAt ?? null,
       errorCode: failure?.errorCode ?? null,
       errorSummary: failure?.errorSummary ?? null,
       consecutiveFailures: failure?.consecutiveFailures ?? null,
     };
   });
+}
+
+/**
+ * 失败优先排序（波14 W-A7 任务2）：目录序在 308+ 来源的长列里把失败源淹没——
+ * 排障入口要的是「一眼看到谁挂了」。FAILED 最前、PARTIAL（含失败项、已进指数
+ * 退避）次之，其余保持目录序（Array.prototype.sort 稳定排序，同档不换位）。
+ * failedFirst=false 原样返回（含引用不变——渲染 memo 依赖不因切换关闭而失效）。
+ */
+export function scanPostureRowsOrdered(
+  rows: readonly ScanPostureRow[],
+  failedFirst: boolean,
+): ScanPostureRow[] {
+  if (!failedFirst) {
+    return rows as ScanPostureRow[];
+  }
+  const rank = (row: ScanPostureRow): number => {
+    if (row.status === 'FAILED') return 0;
+    if (row.status === 'PARTIAL') return 1;
+    return 2;
+  };
+  return [...rows].sort((a, b) => rank(a) - rank(b));
 }
 
 export interface ScanPostureSummary {

@@ -628,8 +628,9 @@ async function callTool(argv) {
 }
 
 function usage() {
-  return '用法：infra-mcp <list|detect|probe|install|config|call> [--client ID] [--url URL] [--token TOKEN] [--surface compact|full] [--json]\n'
-    + '      infra-mcp install [client] [--write|--print]  # 默认/--print 只打印片段；--write 合并写入配置文件（先备份 .bak-<时间戳>，不整文件覆盖）\n'
+  return '用法：infra-mcp <list|detect|probe|install|config|call> [--client ID] [--url URL] [--token TOKEN] [--json]\n'
+    + '      infra-mcp install [client] [--write|--print] [--surface compact|full]  # 默认/--print 只打印片段；--write 合并写入配置文件（先备份 .bak-<时间戳>，不整文件覆盖）\n'
+    + '      # --surface 仅 install/config 消费（给 endpoint 加 ?surface=compact）；probe 不读该选项、call 独立解析报未知选项（2026-11-22 波14 对齐：usage 不再宣称全局）\n'
     + '      infra-mcp call <url> <tool> <action> [--arg k=v ...] [--token TOKEN] [--json]';
 }
 
