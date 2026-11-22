@@ -488,6 +488,13 @@ public class McpToolRegistry {
                 "乐观锁前置条件 MD5（仅 publish-config 必填）——来自 get-config/get-configs 回执的 "
                 + "md5 字段（REST 面等价物是 GET /config 的 ETag 头，同值）；"
                 + "远端已被他人修改 → PUBLISH_CONFLICT，重新取 md5 再试"));
+        // 2026-11-22 灰度发布（betaIps 全链）：可选灰度 IP 列表（与 REST POST /publish 的
+        // body 字段同名同义）。空=正式发布；守卫链对灰度同样生效（灰度也是写）。
+        properties.put("betaIps", property("string",
+                "灰度发布 IP 列表（仅 publish-config 可选）——逗号分隔的 IPv4 点分形态，"
+                        + "非空条目，上限 20 条；缺省=正式发布。灰度只对列表内 IP 的客户端生效，"
+                        + "正式内容不动；守卫（public 红线/生产开关）对灰度同样生效，"
+                        + "审计 reason_code 落 PUBLISH_BETA"));
         // 2026-11-21 波10 DELETE 链：delete-config 的乐观锁码（与 baseMd5 同来源同算法，
         // 不同名——语义是「想删的这个版本的码」，不是「编辑基线的码」）。
         properties.put("expectedMd5", property("string",

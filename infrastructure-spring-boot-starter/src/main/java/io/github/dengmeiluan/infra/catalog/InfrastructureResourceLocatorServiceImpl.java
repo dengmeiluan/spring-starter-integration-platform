@@ -1578,9 +1578,18 @@ public class InfrastructureResourceLocatorServiceImpl
      * 孤儿嫌疑单查询（扫描态异常判据写死在 mapper SQL 注释：FAILED / 连续失败≥3 /
      * last_attempt_at null 或落后 24h，且活跃资源&gt;0）。全部只挂 view 权限 +
      * authzSourceKeys 下推；displayName 逻辑组表有则带、无则 null（不冒充）。
+     *
+     * <p>2026-11-22 翻页补缺：offset 与 200 上限配合的真翻页——组清单
+     * LIMIT 上限+1 OFFSET offset；truncated 时 nextOffset=offset+200（前端
+     * 「加载更多」按 nextCursor/nextOffset 形态回传取下一页，keyset 判例的
+     * offset 同构）；排序双键（sourceCount desc + identity asc）稳定。</p>
      */
     @Override
-    public InfrastructureAdoptionAuditVO adoptionAudit(InfrastructureAccessScope access) {
+    public InfrastructureAdoptionAuditVO adoptionAudit(
+            int offset, InfrastructureAccessScope access) {
+        if (offset < 0) {
+            throw invalidRequest();
+        }
         requireView(access);
         List<InfrastructureAllowedLocation> allowed = safeAllowedScope(
                 policy.allowedCatalogScope(
@@ -1592,6 +1601,7 @@ public class InfrastructureResourceLocatorServiceImpl
             result.setAdoptedGroups(Collections.emptyList());
             result.setOrphanSuspects(Collections.emptyList());
             result.setTruncated(false);
+            result.setNextOffset(null);
             result.setCandidatesUnconfirmed(0L);
             result.setShardPatternCounts(Collections.emptyList());
             return result;
@@ -1602,6 +1612,7 @@ public class InfrastructureResourceLocatorServiceImpl
             result.setAdoptedGroups(Collections.emptyList());
             result.setOrphanSuspects(Collections.emptyList());
             result.setTruncated(false);
+            result.setNextOffset(null);
             result.setCandidatesUnconfirmed(0L);
             result.setShardPatternCounts(Collections.emptyList());
             return result;
@@ -1609,7 +1620,8 @@ public class InfrastructureResourceLocatorServiceImpl
         // 第一步：组清单取 上限+1——多出一行即 truncated（不装全量，前端按契约标注）
         List<InfrastructureAdoptionGroupRow> groupRows = readRetry(() ->
                 catalogMapper.selectAdoptionGroups(
-                        runtime.origin(), authzSourceKeys, ADOPTION_GROUP_LIMIT + 1));
+                        runtime.origin(), authzSourceKeys,
+                        ADOPTION_GROUP_LIMIT + 1, offset));
         if (groupRows == null) {
             throw internalError();
         }
@@ -1668,6 +1680,10 @@ public class InfrastructureResourceLocatorServiceImpl
         result.setOrphanSuspects(orphanSuspectsOf(
                 runtime.origin(), authzSourceKeys));
         result.setTruncated(truncated);
+        // 翻页补缺：截断时给下一页起点（=本页 offset+上限）；翻完=null（旧后端
+        // 契约兼容：truncated 仍独立存在，无 nextOffset 时前端走静态「已截断」标注）。
+        result.setNextOffset(truncated
+                ? Integer.valueOf(offset + ADOPTION_GROUP_LIMIT) : null);
         // 2026-11-21 波8 B3（聚合准确度观测）：未确认候选数 + 分片模式分布。
         // 两读数失败各自降级（null=观测缺席）——观测挂了不该让整条审计 500
         // （沿 catalog-stats 各维独立降级判例）。

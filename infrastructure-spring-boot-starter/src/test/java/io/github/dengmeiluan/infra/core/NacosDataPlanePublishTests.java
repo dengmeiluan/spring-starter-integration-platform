@@ -151,6 +151,173 @@ class NacosDataPlanePublishTests {
                 "异常串绝不携带发布内容（可能就是新口令本身）");
     }
 
+    /*
+     * ── 灰度（beta）发布（2026-11-22 betaIps 全链）───────────────────────────
+     * v1 源码实核（1.4.8/2.0.4 ConfigController）：betaIps 走 **HTTP 请求头**
+     * （request.getHeader("betaIps")），不是表单参数——写错通道会被数据面读成 null
+     * 静默退化成正式全量发布，这是灰度最怕的事故形态，两头都要锁死：
+     * 头在场 + 表单体里没有 betaIps 键。
+     */
+
+    @Test
+    void betaPublishSendsBetaIpsAsHeaderNotFormParam() {
+        RecordingConnectionFactory connections =
+                new RecordingConnectionFactory(new int[] {200}, new String[] {"true"});
+        DefaultInfrastructureNacosDataPlaneClient client = client(connections);
+
+        String response = client.publishConfig(
+                AliyunCredentialDomain.TEST, SERVER_ADDRESS, INSTANCE_ID, "qa",
+                "DEFAULT_GROUP", "app.properties", NEW_CONTENT, "properties", CAS_MD5,
+                " 10.0.0.1 , 10.0.0.2 ,10.0.0.1 ");
+
+        assertEquals("true", response);
+        assertEquals(1, connections.openCount);
+        assertEquals("10.0.0.1,10.0.0.2", connections.lastBetaIpsHeader,
+                "betaIps 必须走请求头（v1 服务端 getHeader 取值），且 trim+去重归一");
+        Map<String, String> form = form(new String(connections.lastPostBody, StandardCharsets.UTF_8));
+        assertTrue(form.get("betaIps") == null,
+                "表单体绝不能出现 betaIps 键——v1 不认表单形态，混进去只会制造「以为在灰度」的错觉");
+        assertEquals(CAS_MD5, form.get("casMd5"), "灰度与正式发布共用同一份 CAS 表单体");
+    }
+
+    @Test
+    void blankBetaIpsKeepsFormalShapeWithoutHeader() {
+        RecordingConnectionFactory connections =
+                new RecordingConnectionFactory(new int[] {200}, new String[] {"true"});
+        DefaultInfrastructureNacosDataPlaneClient client = client(connections);
+
+        client.publishConfig(
+                AliyunCredentialDomain.TEST, SERVER_ADDRESS, INSTANCE_ID, "qa",
+                "DEFAULT_GROUP", "app.properties", NEW_CONTENT, "properties", CAS_MD5, "   ");
+
+        assertEquals(1, connections.openCount);
+        assertTrue(connections.lastBetaIpsHeader == null,
+                "空白 betaIps = 正式发布（无 betaIps 头，既有语义零变化）");
+    }
+
+    @Test
+    void malformedBetaIpsIsRefusedBeforeTouchingTheNetwork() {
+        RecordingConnectionFactory connections =
+                new RecordingConnectionFactory(new int[] {200}, new String[] {"true"});
+        DefaultInfrastructureNacosDataPlaneClient client = client(connections);
+
+        for (String malformed : new String[]{"10.0.0.999", "10.0.0.a", "10.0.0.1,", "10.0.0"}) {
+            assertThrows(InfrastructureCatalogException.class,
+                    () -> client.publishConfig(
+                            AliyunCredentialDomain.TEST, SERVER_ADDRESS, INSTANCE_ID, "qa",
+                            "DEFAULT_GROUP", "app.properties", NEW_CONTENT, "properties",
+                            CAS_MD5, malformed),
+                    "客户端兜底校验必须拦下：" + malformed);
+        }
+        // 超上限（21 条）同判：fail-closed 拒发而不是静默截断
+        StringBuilder ips = new StringBuilder();
+        for (int i = 1; i <= 21; i++) {
+            ips.append(i > 1 ? "," : "").append("10.0.0.").append(i);
+        }
+        assertThrows(InfrastructureCatalogException.class,
+                () -> client.publishConfig(
+                        AliyunCredentialDomain.TEST, SERVER_ADDRESS, INSTANCE_ID, "qa",
+                        "DEFAULT_GROUP", "app.properties", NEW_CONTENT, "properties",
+                        CAS_MD5, ips.toString()));
+        assertEquals(0, connections.openCount, "形态非法零网络请求（纵深第二道）");
+    }
+
+    /** 接口 default 重载的 fail-closed 判例：未覆写 beta 形态的自替实现不得静默全量发。 */
+    @Test
+    void interfaceDefaultOverloadRefusesBetaWhenNotOverridden() {
+        NacosDataPlaneClient bare = new NacosDataPlaneClient() {
+            @Override
+            public java.util.List<io.github.dengmeiluan.infra.model.NacosConfigMetadata> listConfigs(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, int pageNum, int pageSize) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public String getConfigContent(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public java.util.List<io.github.dengmeiluan.infra.model.NacosConfigMetadata> browseConfigs(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataIdPattern,
+                    int pageNum, int pageSize) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ConfigPage browseConfigPage(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataIdPattern,
+                    int pageNum, int pageSize) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public String readConfig(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public String publishConfig(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataId,
+                    String content, String type, String casMd5) {
+                return "true";
+            }
+
+            @Override
+            public String deleteConfig(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public java.util.List<io.github.dengmeiluan.infra.model.NacosConfigHistoryItem> listConfigHistory(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataId, int pageNum, int pageSize) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ConfigHistoryPage listConfigHistoryPage(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataId, int pageNum, int pageSize) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public String getConfigHistoryContent(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataId, long nid) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public java.util.List<io.github.dengmeiluan.infra.model.NacosConfigListenerItem> listConfigListeners(
+                    AliyunCredentialDomain domain, String serverAddress, String instanceId,
+                    String namespaceId, String group, String dataId) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        // 空白 betaIps：default 委托 9 参旧签名（既有实现零破坏）
+        assertEquals("true", bare.publishConfig(
+                AliyunCredentialDomain.TEST, SERVER_ADDRESS, INSTANCE_ID, "qa",
+                "DEFAULT_GROUP", "app.properties", NEW_CONTENT, "properties", CAS_MD5, null));
+        // 非空 betaIps：default fail-closed 拒（绝不能丢掉 betaIps 退化成正式全量发）
+        assertThrows(InfrastructureConfigCenterException.class,
+                () -> bare.publishConfig(
+                        AliyunCredentialDomain.TEST, SERVER_ADDRESS, INSTANCE_ID, "qa",
+                        "DEFAULT_GROUP", "app.properties", NEW_CONTENT, "properties",
+                        CAS_MD5, "10.0.0.1"));
+    }
+
     // ── 替身（判例同 NacosDataPlaneListenerTests，自包含不共享）───────────────
 
     private static DefaultInfrastructureNacosDataPlaneClient client(
@@ -182,6 +349,7 @@ class NacosDataPlanePublishTests {
         private String lastMethod;
         private URL lastUrl;
         private String lastSpasSignature;
+        private String lastBetaIpsHeader;
         private byte[] lastPostBody;
 
         private RecordingConnectionFactory(int[] statusCodes, String[] bodies) {
@@ -202,6 +370,7 @@ class NacosDataPlanePublishTests {
                 public void run() {
                     lastMethod = connection.getRequestMethod();
                     lastSpasSignature = connection.getRequestProperty("Spas-Signature");
+                    lastBetaIpsHeader = connection.getRequestProperty("betaIps");
                     if (connection.capturedOutput != null) {
                         lastPostBody = connection.capturedOutput.toByteArray();
                     }

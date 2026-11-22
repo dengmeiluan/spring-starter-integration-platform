@@ -323,6 +323,31 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
             String content,
             String type,
             String casMd5) {
+        return publishConfig(domain, serverAddress, instanceId, namespaceId, group,
+                dataId, content, type, casMd5, null);
+    }
+
+    /*
+     * 灰度（beta）发布重载（2026-11-22 betaIps 全链）：表单体与正式发布同一份，唯一差别
+     * 是 betaIps 走 HTTP 请求头（v1 源码 request.getHeader("betaIps")，语义与生命周期见
+     * NacosDataPlaneClient#publishConfig(…,betaIps) 的契约注释——正式读不受影响、普通
+     * 发布不清 beta、casMd5 在 beta 分支的行为以数据面实测为准）。IP 形态在客户端再兜
+     * 一道（service 层已拦）：点分十进制 4 段每段 0-255、逗号分隔非空条目、上限 20，
+     * 不合形态 fail-closed 拒发（registrationInvalid→400 家族）而不是静默丢弃 betaIps
+     * 正式全量发。
+     */
+    @Override
+    public String publishConfig(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            String content,
+            String type,
+            String casMd5,
+            String betaIps) {
         validateExactCoordinates(domain, serverAddress, instanceId, namespaceId, group);
         if (!safeCoordinate(dataId)) {
             throw registrationInvalid();
@@ -331,13 +356,17 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
             // 无 casMd5 = 无锁覆盖写，本客户端不提供这个形态（调用方必须先取远端 MD5）
             throw registrationInvalid();
         }
+        String betaIpsHeader = null;
+        if (betaIps != null && !betaIps.trim().isEmpty()) {
+            betaIpsHeader = normalizeBetaIps(betaIps);
+        }
         String formBody = publishFormBody(dataId, group, namespaceId, content, type, casMd5);
         HttpURLConnection connection = null;
         int statusCode = -1;
         try {
             connection = openSignedPost(domain,
                     requestUrl(CONFIG_PATH, serverAddress),
-                    namespaceId, group, dataId, formBody);
+                    namespaceId, group, dataId, formBody, betaIpsHeader);
             statusCode = connection.getResponseCode();
             if (statusCode == HttpURLConnection.HTTP_BAD_REQUEST) {
                 // 400：该数据面不认识 casMd5 参数（老版本数据面）——能力缺失。
@@ -420,6 +449,50 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
     private static InfrastructureConfigCenterException publishConflict() {
         return new InfrastructureConfigCenterException(
                 InfrastructureConfigCenterErrorCode.PUBLISH_CONFLICT);
+    }
+
+    /** 灰度 IP 列表上限（v1 无协议上限；与 REST/MCP/前端同值钉死，防把整网列进来）。 */
+    static final int BETA_IPS_MAX = 20;
+
+    private static final Pattern IPV4_OCTET = Pattern.compile("^(0|[1-9][0-9]{0,2})$");
+
+    /**
+     * betaIps 归一 + 校验：逗号分隔、逐条 trim、非空、IPv4 点分十进制（4 段 0-255、
+     * 不许前导零形态如 010）、去重后上限 {@link #BETA_IPS_MAX}。不合形态一律按参数非法
+     * 拒发（SOURCE_REGISTRATION_INVALID，与 casMd5 空白同码同判据）——绝不静默丢弃
+     * betaIps 正式全量发。
+     *
+     * @return 归一后的头值（trim 后逗号连接）
+     */
+    static String normalizeBetaIps(String betaIps) {
+        String[] entries = betaIps.split(",", -1);
+        java.util.LinkedHashSet<String> normalized = new java.util.LinkedHashSet<String>();
+        for (String entry : entries) {
+            String ip = entry.trim();
+            if (ip.isEmpty() || !isIPv4(ip)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID);
+            }
+            normalized.add(ip);
+        }
+        if (normalized.isEmpty() || normalized.size() > BETA_IPS_MAX) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_REGISTRATION_INVALID);
+        }
+        return String.join(",", normalized);
+    }
+
+    private static boolean isIPv4(String value) {
+        String[] octets = value.split("\\.", -1);
+        if (octets.length != 4) {
+            return false;
+        }
+        for (String octet : octets) {
+            if (!IPV4_OCTET.matcher(octet).matches() || Integer.parseInt(octet) > 255) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static InfrastructureConfigCenterException publishRejected() {
@@ -817,6 +890,18 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
             AliyunCredentialDomain domain,
             URL url, String namespaceId, String group, String dataId, String formBody)
             throws Exception {
+        return openSignedPost(domain, url, namespaceId, group, dataId, formBody, null);
+    }
+
+    /**
+     * 同上，可带一个额外请求头（灰度发布专用：betaIps 头——v1 服务端按 header 取值，
+     * 不进签名链；betaIps 为 null 时行为与 5 参形态逐字节一致）。
+     */
+    private HttpURLConnection openSignedPost(
+            AliyunCredentialDomain domain,
+            URL url, String namespaceId, String group, String dataId, String formBody,
+            String betaIpsHeader)
+            throws Exception {
         HttpURLConnection connection = connectionFactory.open(url, Proxy.NO_PROXY);
         int timeoutMillis = timeoutMillis();
         connection.setConnectTimeout(timeoutMillis);
@@ -827,6 +912,11 @@ public class DefaultInfrastructureNacosDataPlaneClient implements NacosDataPlane
         connection.setRequestMethod("POST");
         connection.setRequestProperty("Accept", "application/json, text/plain");
         connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        if (betaIpsHeader != null) {
+            // 灰度发布：betaIps 走请求头（v1 ConfigController 用 getHeader 取，写错成表单
+            // 参数会被数据面读成 null 静默退化成正式全量发布——见本类 publishConfig 注释）
+            connection.setRequestProperty("betaIps", betaIpsHeader);
+        }
         applyAuthHeaders(domain, connection, namespaceId, group, dataId);
         try (java.io.OutputStream output = connection.getOutputStream()) {
             output.write(formBody.getBytes(StandardCharsets.UTF_8));

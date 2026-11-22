@@ -1,5 +1,7 @@
 package io.github.dengmeiluan.infra.core;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterErrorCode;
+import io.github.dengmeiluan.infra.catalog.InfrastructureConfigCenterException;
 import io.github.dengmeiluan.infra.model.NacosConfigMetadata;
 import io.github.dengmeiluan.infra.model.NacosConfigHistoryItem;
 import io.github.dengmeiluan.infra.model.NacosConfigListenerItem;
@@ -119,6 +121,71 @@ public interface NacosDataPlaneClient {
             String content,
             String type,
             String casMd5);
+
+    /**
+     * 灰度（beta）发布语义（2026-11-22 betaIps 全链）：{@link #publishConfig} 的灰度重载
+     * ——表单体与正式发布<b>完全同一份</b>（dataId/group/tenant/content/type/casMd5），
+     * 唯一差别是额外携带 <b>HTTP 请求头 {@code betaIps}</b>（逗号分隔的 IPv4 列表）。
+     *
+     * <p><b>传法依据（Nacos v1 源码实核，1.4.8 / 2.0.4 同款）</b>：v1
+     * {@code ConfigController#publishConfig} 用 {@code request.getHeader("betaIps")} 取值
+     * ——betaIps 是**请求头**不是表单参数（官方 OpenAPI 文档未收录它；官方控制台 bundle
+     * 实核同款：beta 发布时把 {@code betaIps} 塞进 headers）。写错成表单参数时数据面读到
+     * null，会**静默退化成正式全量发布**——那正是灰度最怕的事故形态，所以本重载对
+     * 非空白 betaIps 的实现必须走头通道。
+     *
+     * <p><b>beta 生命周期（v1 源码语义，实现所依赖）</b>：
+     * <ul>
+     *   <li>betaIps 头非空 → 走 {@code insertOrUpdateBeta}：内容落 beta 侧（upsert——再次
+     *       beta 发布会覆盖 beta 内容并更新 IP 列表），<b>正式内容不动</b>；tag 参数在该
+     *       分支被忽略（本客户端不发 tag，不受影响）；</li>
+     *   <li><b>正式读不受影响</b>：beta 存在时，普通 GET / 长轮询按<b>请求方 IP 是否在
+     *       betaIps 内</b>分流——在列表内的客户端读到 beta 内容（响应头 isBeta=true），
+     *       其余客户端（含本 starter 的服务端读 {@code readConfig}——出网 IP 不在灰度
+     *       列表内）读到的仍是<b>正式（旧）内容</b>。因此 service 层 CAS 前置（重读远端
+     *       原文与 baseMd5 比对）在 beta 发布下比对的是<b>正式内容</b>，语义不变；</li>
+     *   <li><b>普通发布不清除 beta</b>：不带 betaIps 头的发布只写正式内容，已存在的
+     *       beta 继续对灰度 IP 生效——「beta 转 正式」须先数据面 stopBeta
+     *       （{@code DELETE /nacos/v1/cs/configs?beta=true}）。这是 v1 协议事实，本链
+     *       不在 starter 内封装 stopBeta（能力探测与守卫语义另行立项），javadoc 如实
+     *       记录以防误判「发正式=灰度自动结束」；</li>
+     *   <li><b>casMd5 在 beta 分支的行为不确定</b>：v1 源码的 beta 分支早于 casMd5 参数
+     *       引入、两者无交叉用例；数据面若在 beta 分支忽略 casMd5，防覆盖语义由 service
+     *       层本地比对（对正式内容）继续承担；若数据面校验它，比对对象（正式 or beta
+     *       内容）亦无文档承诺。本链<b>不依赖</b>数据面侧 CAS 在 beta 下做任何事，
+     *       casMd5 照常携带（与正式发布同一份表单体），以数据面实测行为为准。</li>
+     * </ul>
+     *
+     * <p><b>betaIps 形态契约</b>：IPv4 点分十进制（4 段、每段 0-255、无前导空白），
+     * 逗号分隔、非空条目，上限 20 条（超限 fail-closed 拒发而不是静默截断）。实现侧
+     * 与 service 层双重校验（纵深：REST/MCP 入口先拦，数据面客户端兜底）。
+     *
+     * <p><b>default 方法的裁决</b>：betaIps 空白（null/全空白）→ 等价正式发布，直接委托
+     * 9 参旧签名（既有实现与测试替身零破坏）；非空白 → 默认实现 fail-closed 抛
+     * {@code PUBLISH_REJECTED}（本接口的 HTTP 形态只有 Default 实现知道——宿主自替实现
+     * 未覆写时<b>绝不</b>退化成「丢掉 betaIps 正式全量发」）。
+     *
+     * @param betaIps 灰度 IP 列表（逗号分隔）；null/空白 = 正式发布（委托 9 参形态）
+     */
+    default String publishConfig(
+            AliyunCredentialDomain domain,
+            String serverAddress,
+            String instanceId,
+            String namespaceId,
+            String group,
+            String dataId,
+            String content,
+            String type,
+            String casMd5,
+            String betaIps) {
+        if (betaIps == null || betaIps.trim().isEmpty()) {
+            return publishConfig(domain, serverAddress, instanceId, namespaceId, group,
+                    dataId, content, type, casMd5);
+        }
+        // fail-closed：要灰度却发了全量 = 事故方向（见 javadoc「default 方法的裁决」）
+        throw new InfrastructureConfigCenterException(
+                InfrastructureConfigCenterErrorCode.PUBLISH_REJECTED);
+    }
 
     /**
      * 配置删除语义（2026-11-21 波10 DELETE 链）：HTTP <b>DELETE</b> 打同一个

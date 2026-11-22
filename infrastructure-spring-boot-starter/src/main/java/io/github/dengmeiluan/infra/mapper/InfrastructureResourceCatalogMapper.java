@@ -164,11 +164,28 @@ public interface InfrastructureResourceCatalogMapper {
      * 聚合、HAVING count(distinct source_key)&gt;1（走 idx_infra_resource_logical_identity
      * 索引），LEFT JOIN 逻辑组表取 displayName（无行=null）。limit 由调用侧传
      * 「上限+1」用于 truncated 判定。
+     *
+     * <p>2026-11-22 翻页补缺：offset 与 200 上限配合的真翻页（截断时前端按
+     * nextOffset 取下一页）；排序双键（sourceCount desc + logical_identity asc）
+     * 天然稳定，offset 翻页在两次请求间数据漂移时可能重/漏一行，由前端按
+     * logicalKey 去重兜底（展示序归视图层）。</p>
      */
     java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow> selectAdoptionGroups(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("authzSourceKeys") List<String> authzSourceKeys,
-            @Param("limit") int limit);
+            @Param("limit") int limit,
+            @Param("offset") int offset);
+
+    /**
+     * 2026-11-22 RocketMQ INSTANCE 面板：同实例（product_type + instance_id）名下
+     * TOPIC / CONSUMER_GROUP 活跃行计数——面板专用只读聚合（零数据面端点，Milvus
+     * INSTANCE「既有通道聚合」同款判例；类型集合写死在 SQL 注释）。instance_id 由
+     * 落库时从 source 带入（INSTANCE 行 resourceName 即 instanceId）。
+     */
+    java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO> selectInstanceResourceCounts(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("productType") io.github.dengmeiluan.infra.catalog.InfrastructureProductType productType,
+            @Param("instanceId") String instanceId);
 
     /**
      * 2026-11-21 波7 K4：跨源组内单来源明细（adoption-audit 第二步）——仅对第一步

@@ -44,6 +44,42 @@ class InfrastructureSafeTextLogMaskTest {
                 InfrastructureSafeText.maskCredentialShaped("scan budget exceeded: 1000 items"));
     }
 
+    /**
+     * 2026-11-22 波10 R186（兵蚁「宽词误报」清尾）：{@code token} 是词表里最宽的词，
+     * 解析器/求值器的语法错误固定搭配（unexpected/unknown/unrecognized token）会被它
+     * 误吞——token 在这些搭配里指**语法符号**（'}'、SELECT），不是凭据；吞掉等于把
+     * 语法错误现场整条抹成 ***。豁免的是搭配点本身，同串真凭据仍吞（保守方向不变）。
+     */
+    @Test
+    void parserSyntaxErrorTokenPhrasesStayReadable() {
+        assertEquals("Unexpected token: '}' in expression",
+                InfrastructureSafeText.maskCredentialShaped("Unexpected token: '}' in expression"),
+                "表达式求值器报错里的 token 是语法符号——宽词误报的唯一实测形态，豁免");
+        assertEquals("Syntax error: unexpected token = abc at line 3",
+                InfrastructureSafeText.maskCredentialShaped("Syntax error: unexpected token = abc at line 3"));
+        assertEquals("Unrecognized token 'abc' 本就不命中（token 后无 :=），行为不变",
+                InfrastructureSafeText.maskCredentialShaped("Unrecognized token 'abc' 本就不命中（token 后无 :=），行为不变"));
+        assertEquals("***",
+                InfrastructureSafeText.maskCredentialShaped(
+                        "Unexpected token: '}' then password=hunter2"),
+                "豁免只剥搭配点：同串还有真凭据形态照样整值打码——宁可多吞不少吞");
+        assertEquals("***",
+                InfrastructureSafeText.maskCredentialShaped("Invalid token: eyJhbGciOiJIUzI1NiJ9"),
+                "无语法限定词前缀的 token: 是真凭据片段（JWT 等），照吞");
+    }
+
+    /** user 一词的同批语料验证：它没有语法搭配型误报，不需豁免（钉住不扩大豁免面）。 */
+    @Test
+    void userWordKeepsExistingJudgementWithoutExemption() {
+        assertEquals("user guide: see http://example.com",
+                InfrastructureSafeText.maskCredentialShaped("user guide: see http://example.com"),
+                "「user guide:」天然不命中（词后必须紧跟 :=，中间隔了别的词）");
+        assertEquals("***",
+                InfrastructureSafeText.maskCredentialShaped(
+                        "Cannot acquire connection: jdbc:mysql://h/db?user=root"),
+                "JDBC URL 的 user=root 是账号坐标（与 userName:nacos 同判例），照吞");
+    }
+
     @Test
     void nullAndEmptyPassThroughUntouched() {
         assertNull(InfrastructureSafeText.maskCredentialShaped(null), "null 安全");

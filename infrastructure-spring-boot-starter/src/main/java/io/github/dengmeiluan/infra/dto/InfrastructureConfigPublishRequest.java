@@ -30,4 +30,15 @@ public class InfrastructureConfigPublishRequest {
 
     /** 编辑器取码时的远端内容 MD5（必填；来自 GET /config 的 ETag 头）。 */
     private String baseMd5;
+
+    /**
+     * 灰度（beta）发布 IP 列表（可空；2026-11-22 betaIps 全链）：逗号分隔的 IPv4 点分
+     * 形态，非空条目，上限 20 条。空 = 正式发布（既有语义不变）。
+     *
+     * <p>beta 语义（Nacos v1 源码实核，见 NacosDataPlaneClient#publishConfig 契约注释）：
+     * 内容只对列表内 IP 的客户端生效，<b>正式内容不动</b>；本服务的 CAS 前置重读远端
+     * 读到的仍是正式内容（服务端出网 IP 不在灰度列表内），baseMd5 比对语义不变；普通
+     * 发布不会清除已有 beta。审计成功行 reason_code 落 PUBLISH_BETA 标记。
+     */
+    private String betaIps;
 }

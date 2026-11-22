@@ -10,6 +10,9 @@ import ConfigDiffDrawer from '../features/config-center/ConfigDiffDrawer';
 //（ConfigContentDrawer）保持不动——两者复用同一校验纯函数但消费语义相反
 //（那边只读不阻断、这边 error 拦发布），见 ConfigEditDrawer 头注释。
 import ConfigEditDrawer, { type ConfigEditTarget } from '../features/config-center/ConfigEditDrawer';
+// 2026-11-22 整组导入闭环：本地文件批量导入弹窗（克隆 Modal 同款受控形态）——判据在
+// 纯函数 configImport.ts，本页只接线入口与刷新回调。
+import ConfigImportModal from '../features/config-center/ConfigImportModal';
 // 内容检索结果面板（2026-11-20 C1）：「按内容」模式开启时替代主列表（与 xns 面板
 // 同一裁决——两个结果列表并排会让人分不清在看哪一份）。
 import ContentSearchPanel from '../features/config-center/ContentSearchPanel';
@@ -817,6 +820,11 @@ export default function ConfigCenterPage() {
   const CLONE_PLAN_EXPAND_THRESHOLD = 8;
   /** 克隆进度：N/M 成功 + 失败清单（dataId+原因）；null=未开始。 */
   const [cloneProgress, setCloneProgress] = useState<{ done: number; ok: number; failures: Array<{ dataId: string; reason: string }> } | null>(null);
+  /*
+   * 2026-11-22 整组导入闭环·批量导入弹窗开关。清单/探测/执行状态全在组件内
+   * （ConfigImportModal 自持会话态——弹窗即开即走），本页只持开关与刷新回调。
+   */
+  const [importOpen, setImportOpen] = useState(false);
   /**
    * 整组对比行内「查看」：合成最小 ConfigEntry 走**同一条 openDiff 链**——
    * 单文件明细复用既有 ConfigDiffDrawer（复用不重写），右侧命名空间沿用
@@ -2260,6 +2268,23 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               </Button>
             </Tooltip>
           ) : null}
+          {/*
+            2026-11-22 整组导入闭环·批量导入入口。红线置灰与「新建配置」同款判据同款
+            档位（public 无条件拒写 / 生产默认禁写——红线不容两种入口强度）；权限门也
+            同款（infra:config:write，无权限不渲染）。弹窗内目标 ns 可改选，但 public/
+            生产目标同样置灰（组件内 Select，克隆 Modal 同款）。
+          */}
+          {canWriteConfig ? (
+            <Tooltip title={activeNamespaceIsPublic
+              ? 'public 命名空间严格禁止写入——批量导入同样被服务端无条件拒绝'
+              : activeNamespaceIsProduction
+                ? '生产命名空间默认禁写（allow-publish-production 由宿主运维决策），导入入口默认关闭'
+                : '批量导入本地配置文件（清单预览 + 逐份受控发布，并发 ≤3）'}>
+              <Button disabled={activeNamespaceIsPublic || activeNamespaceIsProduction} onClick={() => setImportOpen(true)}>
+                批量导入
+              </Button>
+            </Tooltip>
+          ) : null}
           {/* 2026-11-21 波9 W-F2b：页面级「发布流水」入口（跨配置全库按时间倒序的
               最近发布，与单配置抽屉内嵌的发布审计互补）——次级按钮对齐「导出 CSV」
               档位；抽屉复用 W-F2a 组件（全库参数面/md5 只摘要/分页范式见其头注释）。 */}
@@ -3700,6 +3725,25 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           ) : null}
         </Space>
       </Modal>
+
+      {/*
+        2026-11-22 整组导入闭环·批量导入弹窗（克隆 Modal 同款受控形态）。目标 ns 预选
+        当前环境、group 预填当前分组（「导入到正在看的地方」是主用例，弹窗内均可改）；
+        发布成功后刷新列表与命名空间计数（条数变了）。
+      */}
+      <ConfigImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        namespaces={namespaces}
+        defaultNamespaceId={activeNamespaceId}
+        defaultGroup={activeGroup}
+        onPublished={() => {
+          loadNamespaces();
+          if (activeNamespaceId) {
+            loadEntries(activeNamespaceId, activeGroup, keyword);
+          }
+        }}
+      />
     </div>
   );
 }

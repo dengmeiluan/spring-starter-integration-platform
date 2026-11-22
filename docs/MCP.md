@@ -34,10 +34,26 @@ infrastructure:
         permissions:
           - infra:resource-locator:view    # 只读平台链接所需
         allow-write: false                 # 默认 false；写操作在后续切片按此闸门放行
+        # ── 凭据口径三件套（2026-11-22 起支持，均留空 = 不限制/存量零变化）──
+        credential-scope: endpoint-account # 四档：full（默认）/ endpoint-account / endpoint / meta
+        field-allowlist:                   # 字段级白名单，与面板签发 key 同一词汇表
+          - url                            #   （合法全集 = McpKeyFieldCatalog 三族；
+          - host                           #    密码类字段任何清单不可选）
+        namespaces:                        # 命名空间作用域（仅约束连接/配置两面）
+          - ns-order
 ```
 
 - `enabled=false`（默认）→ 端点完全不装配。
 - `keys` 为空 → 任何请求都 401（不因「没配 key」而放行）。
+- 三件套任一**非法**（未知 scope / 未知或密码类字段 / namespaces 空白项）→ 不炸启动：
+  WARN（带 key 名与原值）后**凭据口径整把回落 `meta` 档**（2026-11-22 裁决：配错给 full
+  是静默放大——运维以为配了「endpoint 档 + 只看 url」，实际握着全量凭据可见的 key 且
+  没人发现；给 meta 是显式收窄——连接面凭据坐标立刻消失，宿主第一次调用就会发现并顺着
+  WARN 来修。key 本身仍能认证进门，锁不死自己）。与 REST 签发链的「非法值 400 拒」
+  同一校验判据、不同处置：yml 是宿主自己的配置，炸启动等于把应急钥匙也锁在门外。
+  **例外（2026-11-22 终审 P2）**：`namespaces` 维度在回落档**保留合法子集**（空白项剔除
+  后照常收窄）——回落只该遮凭据，把「显式收窄」顺手放大成目录/坐标全量可见与收窄初衷
+  自相矛盾；仅当原配置非空而合法子集为空（全部项非法，无从保留）时才放开（null）并 WARN。
 
 ### 与其它 MCP 提供方共存（`path` 为什么可配置）
 
@@ -157,6 +173,11 @@ null/空白项跳过、trim+大写归一（四态是封闭枚举，归一后取�
 
 - 口径跟 key 走：签发/改口径见 §8.2（`credentialScope` 字段，非法值 400 拒）；
   存量 key（无该字段）一律按 `full` 解释，行为零变化。
+- yml bootstrap key 同款三件套（2026-11-22 起）：`credential-scope` +
+  `field-allowlist` + `namespaces`（示例见 §2），与 store key 走同一条
+  `McpCredentialPolicy` 装配链、同一份字段词汇表；非法值不炸启动——WARN 后凭据口径
+  整把回落 `meta` 档（`namespaces` 合法子集仍收窄；裁决理由见 §2 末条），与 REST
+  面板的 400 拒同一判据、不同处置。
 - `infra_connections.list` / `refresh` 响应信封带 `credentialScope` 回显本 key 口径；
   行内 null 是「本 key 无权看」，不是「该连接没有」——两个事实对下一步动作的指引不同。
 - 旁路同裁：`resources/read` 的 `infra://connections[/{id}]` 连接行同款裁剪（只裁工具面
@@ -562,6 +583,31 @@ bin（桥本体与仓内 `mcp/infra-mcp-stdio.mjs` 同一份字节，协议行�
 前导零串（如 `007`）保持字符串。JSON-RPC 错误（code/message）**如实透传**且退出码非零，
 参数形态错误（缺位置参数、`--arg` 缺 `=`、重复键、未知选项）报用法而非静默忽略；
 参数拼装逻辑在独立纯函数模块 `mcp/callArgs.mjs`（可被 `node --test` 直接单测）。
+
+### 6.2 仅支持 SSE 的老客户端（HTTP+SSE 双端点老形态）→ 走 stdio 桥
+
+部分老客户端只认 MCP **2024-11-05 时代的 HTTP+SSE 传输**（两个端点：`GET /sse` 挂长连接
+收事件、`POST /messages?sessionId=…` 发请求），不支持 2025-03-26 起的单端点
+streamable HTTP。本服务**只实现后者**（`POST /mcp` 一个端点、每请求完整 JSON-RPC
+响应），这类客户端直连表现为「SSE 端点 404 / 连不上」——不是配置错误，是传输形态
+不匹配。
+
+**正路是 stdio 桥**（`mcp/infra-mcp-stdio.mjs`）：桥对客户端说 **stdio**（几乎所有
+MCP 客户端都支持的最古老传输），对服务端说 **streamable HTTP**——老客户端只需要
+支持 stdio 就能接入。两种形态（与 §6.0 对照）：
+
+| 形态 | 配置 | 适合 |
+|---|---|---|
+| **npx 桥**（§6.0，npm 包发布后生效） | `command:"npx"` + `args:["-y","infrastructure-console-mcp","infra-mcp-stdio"]` | 不想 clone 本仓的客户端用户（首次启动需联网拉包） |
+| **绝对路径桥** | `command:"node"` + `args:["<绝对路径>/mcp/infra-mcp-stdio.mjs"]` | 本仓开发者、离线/内网机器（每台机器路径不同，CLI `install` 会代填） |
+
+> **为什么不在服务端开 SSE**（判例出处：`McpController` 类注释 P3 段，2026-11 设计
+> 取舍）：本端点是无状态的 request/response——没有任何服务端推送
+> （`resources/subscribe=false`，服务卡如实声明），开一条 SSE 通道只会让客户端以为
+> 「有事件会来」而一直挂着等。刻意不做的边界与 zcode http 直连判例（§6.1）同族：
+> 与其多承诺一个没有语义的传输形态，不如让 `transport` 如实报 `streamable-http`。
+> 老客户端的接入缺口由 stdio 桥补（桥就是为「传输形态对不上」存在的），而不是
+> 由服务端永久维护一条无人推流的 SSE 通道。
 
 ## 7. 安全姿态（默认 fail-closed）
 

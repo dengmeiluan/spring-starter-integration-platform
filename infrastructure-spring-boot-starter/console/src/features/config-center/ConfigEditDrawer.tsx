@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Input, Modal, Select, Skeleton, Space, Typography } from 'antd';
+import { Alert, Button, Checkbox, Drawer, Input, Modal, Select, Skeleton, Space, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import {
   getConfigContent,
@@ -10,6 +10,8 @@ import {
   type ConfigContent,
 } from '../../api/configCenter';
 import {
+  BETA_IPS_MAX,
+  betaGateBlocked,
   canEnterPublishConfirm,
   canPublish,
   contentChanged,
@@ -18,6 +20,7 @@ import {
   publishBlockNotice,
   resolvePublishStep,
   summarizeDraftDiff,
+  verdictBetaIps,
   writePrecheckNotice,
   type PublishBlockNotice,
   type RemoteSnapshot,
@@ -151,6 +154,15 @@ export default function ConfigEditDrawer({
   const [createDataId, setCreateDataId] = useState('');
   const [createGroup, setCreateGroup] = useState('DEFAULT_GROUP');
   const [createFormat, setCreateFormat] = useState('properties');
+  /**
+   * 灰度（beta）发布区（2026-11-22 betaIps 全链）：勾选态 + IP tags。默认收起
+   * （Checkbox 折叠——灰度是少数场景，别把它常驻在发布主视线里）；打开抽屉/换目标
+   * 整体重置。红线（public/生产）由 betaGateBlocked 判定置灰（同一判据函数，与服务端
+   * 守卫链一致——灰度也是写）。新建模式不支持灰度：beta 只落 beta 侧、正式侧仍不存在，
+   * 「灰度一份不存在的配置」语义不明（先正式建出来再灰度）。
+   */
+  const [betaEnabled, setBetaEnabled] = useState(false);
+  const [betaTags, setBetaTags] = useState<string[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLPreElement | null>(null);
   /**
@@ -293,6 +305,9 @@ export default function ConfigEditDrawer({
     setCreateDataId(target.dataId);
     setCreateGroup(target.group || 'DEFAULT_GROUP');
     setCreateFormat(target.format || 'properties');
+    // 灰度区随会话重置（上一轮的 IP 列表不带进下一份配置——灰度目标 IP 是逐配置决策）
+    setBetaEnabled(false);
+    setBetaTags([]);
     if (target.mode === 'create') {
       // 新建：远端快照 = 空内容 + CREATE 哨兵（diff 语义 = 全部新增行）。
       // 蓝本场景 seedDraft = 页面从源环境 fetch 的原文（绝不用显示层可能 masked 的
@@ -377,11 +392,22 @@ export default function ConfigEditDrawer({
     || target?.seedMasked === true;
   const gateBlocked = !canPublish(issues);
   const createIncomplete = createMode && (!effectiveDataId || !effectiveGroup);
+  // ── 灰度派生态（2026-11-22 betaIps 全链）────────────────────────────────
+  // 红线置灰判据单源在 configPublishFlow.betaGateBlocked（与服务端守卫同判据）；
+  // IP 列表裁决单源在 verdictBetaIps（trim/去重/IPv4/上限 20，有单测）。
+  const betaBlockedReason = betaGateBlocked({
+    namespaceIsPublic: target?.namespaceIsPublic === true,
+    namespaceIsProduction: target?.namespaceIsProduction === true,
+  }) ?? (createMode ? '新建模式不支持灰度——beta 只落灰度侧、正式侧仍不存在；先正式建出来再灰度' : null);
+  const betaVerdict = useMemo(() => verdictBetaIps(betaTags), [betaTags]);
+  /** 灰度生效态：勾选了且没被红线/形态拦住（发布按钮文案与 body 透传都看它）。 */
+  const betaActive = betaEnabled && betaBlockedReason === null;
+  const betaIncomplete = betaActive && !betaVerdict.ok;
   // 校验门 + 内容未变合并走 canEnterPublishConfirm（configPublishFlow 单测钉住的守卫，
   // 与确认弹层的语义同源——不会出现「按钮亮着、确认层又被拦」的两张皮）
   const gate = canEnterPublishConfirm({ contentChanged: changed, issues });
   const publishDisabled = publishing || remoteLoading || !remote || publishLockedByMeta
-    || !gate || createIncomplete;
+    || !gate || createIncomplete || betaIncomplete;
 
   /* ── 行跳转（校验面板点击 → textarea 定位选中该行） ── */
 
@@ -480,6 +506,12 @@ export default function ConfigEditDrawer({
     if (!target || !remote || !effectiveDataId) {
       return;
     }
+    // 灰度形态守卫的双保险：按钮已按 betaIncomplete 置灰，这里再拦一次（防确认弹层
+    // 打开期间 tags 被改坏的竞态）——绝不带着非法 betaIps 发请求。
+    if (betaActive && !betaVerdict.ok) {
+      setConfirmOpen(false);
+      return;
+    }
     setPublishing(true);
     try {
       const receipt = await publishConfig({
@@ -489,8 +521,11 @@ export default function ConfigEditDrawer({
         content: draft,
         // 新建模式发 CREATE 哨兵（服务端跳过 CAS 直发）；编辑模式发 ETag 乐观锁
         baseMd5: createMode ? BASE_MD5_CREATE : remote.etag,
+        // 灰度（beta）发布：verdictBetaIps 裁决后的合法 IP 列表（trim+去重）；正式发布
+        // 不携带该字段。服务端守卫链对灰度同样生效，审计 reason_code=PUBLISH_BETA。
+        ...(betaActive ? { betaIps: betaVerdict.valid.join(',') } : {}),
       });
-      notify(`已${createMode ? '新建' : '发布'} ${receipt.dataId}${receipt.md5 ? `（md5 ${receipt.md5}）` : ''}`);
+      notify(`已${createMode ? '新建' : betaActive ? '灰度发布' : '发布'} ${receipt.dataId}${receipt.md5 ? `（md5 ${receipt.md5}）` : ''}${betaActive ? `（灰度到 ${betaVerdict.valid.length} 个 IP，正式内容未动）` : ''}`);
       onPublished();
       onClose();
     } catch (error) {
@@ -511,7 +546,7 @@ export default function ConfigEditDrawer({
     } finally {
       setPublishing(false);
     }
-  }, [target, remote, draft, createMode, effectiveDataId, effectiveGroup, onPublished, onClose]);
+  }, [target, remote, draft, createMode, effectiveDataId, effectiveGroup, betaActive, betaVerdict, onPublished, onClose]);
 
   /** 409 冲突后的「重新拉取远端」：重取原文 + 新 ETag；草稿保留，重开对比让人再看一眼再发。 */
   const refetchRemoteKeepDraft = useCallback(() => {
@@ -585,14 +620,17 @@ export default function ConfigEditDrawer({
             type="primary"
             disabled={publishDisabled}
             title={
-              createIncomplete ? '补全新建坐标（Data ID / 分组）后可发布'
+              betaIncomplete ? `灰度发布不可用：${betaVerdict.reason ?? 'IP 列表未就绪'}`
+                : createIncomplete ? '补全新建坐标（Data ID / 分组）后可发布'
                 : gateBlocked ? '校验门：有 error 级问题，修完再发'
                   : publishLockedByMeta ? '原文被服务端脱敏/截断（或回滚草稿本身脱敏），禁止从这里发布（会把掩码/半截内容写回线上）'
-                    : !changed ? '内容未变化' : createMode ? '受控发布：CREATE 哨兵新建（远端已存在会 409 拒绝）' : '受控发布：确认后携带乐观锁 baseMd5 发布'
+                    : !changed ? '内容未变化' : createMode ? '受控发布：CREATE 哨兵新建（远端已存在会 409 拒绝）'
+                      : betaActive ? `受控灰度发布：仅推送到 ${betaVerdict.valid.length} 个指定 IP，正式内容不动（携带乐观锁 baseMd5）`
+                        : '受控发布：确认后携带乐观锁 baseMd5 发布'
             }
             onClick={() => setConfirmOpen(true)}
           >
-            发布…
+            {betaActive ? '灰度发布（仅指定实例）…' : '正式发布…'}
           </Button>
         </Space>
       )}
@@ -920,6 +958,56 @@ export default function ConfigEditDrawer({
           </div>
 
           {/*
+            灰度（beta）发布区（2026-11-22 betaIps 全链）：Checkbox 折叠——勾选后展开
+            IP tags 输入（逗号/回车成 tag，verdictBetaIps 实时裁决）。红线（public/
+            生产，判据 betaGateBlocked 与服务端守卫同源）与新建模式直接置灰勾选框
+            （title 说明原因，不许静默灰）；发布按钮文案/确认弹层按 betaActive 区分。
+          */}
+          <div style={{ marginTop: 12 }} data-testid="cc-beta-publish-section">
+            <Checkbox
+              checked={betaEnabled}
+              disabled={betaBlockedReason !== null}
+              onChange={(event) => setBetaEnabled(event.target.checked)}
+            >
+              <Typography.Text
+                type={betaBlockedReason ? 'danger' : 'secondary'}
+                style={{ fontSize: 12 }}
+              >
+                灰度发布（beta）
+              </Typography.Text>
+            </Checkbox>
+            {betaEnabled && betaBlockedReason ? (
+              <Typography.Text type="danger" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+                {betaBlockedReason}
+              </Typography.Text>
+            ) : null}
+            {betaEnabled && betaBlockedReason === null ? (
+              <div style={{ marginTop: 6 }}>
+                <Select
+                  mode="tags"
+                  size="small"
+                  style={{ width: 'min(480px, 100%)' }}
+                  aria-label="灰度发布目标 IP 列表"
+                  placeholder="输入实例 IP（IPv4 点分形态，逗号或回车添加），如 10.0.0.1"
+                  value={betaTags}
+                  tokenSeparators={[',', '，']}
+                  onChange={(values: string[]) => setBetaTags(values)}
+                  open={false}
+                  suffixIcon={null}
+                />
+                <Typography.Text
+                  type={betaVerdict.ok ? 'secondary' : 'warning'}
+                  style={{ fontSize: 12, display: 'block', marginTop: 4 }}
+                >
+                  {betaVerdict.ok
+                    ? `灰度到 ${betaVerdict.valid.length} 个 IP（上限 ${BETA_IPS_MAX}）——只有列表内实例收到本次内容，其余实例与正式内容保持不动`
+                    : betaVerdict.reason}
+                </Typography.Text>
+              </div>
+            ) : null}
+          </div>
+
+          {/*
             校验门面板（第三步）：全量问题 + 行号可点跳转。与查看器问题面板的差别
             在结论句：那边「只读不阻断」，这边明说「error 会拦住发布」——门禁语义。
           */}
@@ -1003,8 +1091,8 @@ export default function ConfigEditDrawer({
       */}
       <Modal
         open={confirmOpen}
-        title={`${createMode ? '新建' : '发布'} ${effectiveDataId} 到 ${target?.namespaceId ?? ''}？`}
-        okText="确认发布"
+        title={`${createMode ? '新建' : betaActive ? '灰度发布' : '发布'} ${effectiveDataId} 到 ${target?.namespaceId ?? ''}？`}
+        okText={betaActive ? '确认灰度发布' : '确认发布'}
         cancelText="取消"
         closable
         // 2026-11-21 W-F1：Modal 默认 520 在 <520px 视口横向溢出——min(520px,100vw)
@@ -1031,7 +1119,9 @@ export default function ConfigEditDrawer({
                 : '当前网关未返回 ETag，发布不带乐观锁。'}
           </Typography.Text>
           <Typography.Text type="warning" style={{ fontSize: 12 }}>
-            发布后立即对全部监听客户端生效——请再确认对比预览里的每一处变更都是有意的。
+            {betaActive
+              ? `灰度只推送到 ${betaVerdict.valid.length} 个指定 IP（${betaVerdict.valid.join('、')}），正式内容不动——请再确认对比预览里的每一处变更都是有意的。`
+              : '发布后立即对全部监听客户端生效——请再确认对比预览里的每一处变更都是有意的。'}
           </Typography.Text>
         </Space>
       </Modal>

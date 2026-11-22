@@ -1,6 +1,6 @@
 import { classifyConfigLine, configValueKind, jsonLineTokens } from './configLineTokenize';
 import React, { useState } from 'react';
-import { Alert, Button, Drawer, Skeleton, Space, Typography } from 'antd';
+import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import { getConfigHistoryContent, type ConfigContent, type ConfigHistoryEntry } from '../../api/configCenter';
 // 2026-11-19 R23b：复制反馈迁 notify 单源——antd message 在无 App 上下文时静默不显示（既知坑）；
@@ -37,6 +37,15 @@ import { downloadText } from '../table-align/tableExport';
 import VirtualizedCodeLines, { type CodeScrollRequest } from './VirtualizedCodeLines';
 import { findHitLineNumbers } from './virtualizedLines';
 import { formatHistoryTimestamp } from './history';
+// 2026-11-22 JSON 树视图（parse 层纯函数，node:test 直测）+ 注释分节导航（同款裁决）。
+import {
+  JSON_TREE_NODE_LIMIT,
+  collectContainerPaths,
+  findJsonTreeHits,
+  parseJsonTree,
+  type JsonTreeNode,
+} from './jsonTreeView';
+import { collectConfigSections } from './sectionNav';
 
 /*
  * 2026-11-22 固定 maxHeight 补「展开」出口：校验问题面板 maxHeight 220（≈7 行）此前
@@ -48,6 +57,12 @@ import { formatHistoryTimestamp } from './history';
 const ISSUES_EXPANDED_PREF_KEY = 'infra.config.contentIssuesExpanded.v1';
 const ISSUES_MAX_COLLAPSED = 220;
 const ISSUES_MAX_EXPANDED = '70vh';
+/*
+ * 2026-11-22 JSON 树视图的默认折叠档：深度 ≥2 的容器（object/array）初始收起。
+ * 5000 节点全展开一次铺开还是重（树节点比文本行 DOM 更重），顶层结构先给全景、
+ * 深层按需展开——「全部展开/收起」钮一键换档，用户手动折叠记忆在 Set 里（会话态）。
+ */
+const JSON_TREE_COLLAPSE_DEFAULT_DEPTH = 2;
 
 /**
  * 配置原文抽屉。
@@ -199,6 +214,19 @@ export default function ConfigContentDrawer({
   }, []);
   // 窗口化模式的检索跳转请求（seq 自增：同一行连按两次也要触发滚动）
   const [scrollRequest, setScrollRequest] = useState<CodeScrollRequest | null>(null);
+  /*
+   * 2026-11-22 JSON 树视图三态：视图模式（会话态，不落盘——树/文本是同一份数据的
+   * 两种呈现，不像软换行/校验那样有「工作偏好」可言）、折叠记忆（null=默认档，
+   * 即深度 ≥2 容器收起；用户一旦手动折叠/展开或点全部展开/收起，就固化成显式 Set）、
+   * 树态检索的当前命中序号（与文本态 hitIndex 分开维护：两态命中集口径不同——
+   * 文本态数 <mark>，树态数命中节点——共用会互相清零）。
+   */
+  const [viewMode, setViewMode] = useState<'text' | 'tree'>('text');
+  const [collapsedPaths, setCollapsedPaths] = useState<Set<string> | null>(null);
+  const [treeHitIndex, setTreeHitIndex] = useState(0);
+  /** 已在树态、内容却变成非法 JSON（切历史版/相邻配置）时降级回文本态的一次性提示。 */
+  const [treeFallbackNotice, setTreeFallbackNotice] = useState(false);
+  const treeRef = React.useRef<HTMLDivElement | null>(null);
   /** 历史版优先展示；非历史态与原 content 完全同引用，既有行为零变化。 */
   const displayed: ConfigContent | null = activeHistory ? historyContent : content;
   const displayedLoading = activeHistory ? historyContentLoading : loading;
@@ -250,6 +278,57 @@ export default function ConfigContentDrawer({
     () => (overLimit ? findHitLineNumbers(contentLines, needle) : []),
     [overLimit, contentLines, needle],
   );
+  /*
+   * 2026-11-22 JSON 树视图的派生层：parse 只对 format=json 的**所见内容**（displayed，
+   * 历史版优先）做——非 JSON / 空内容不 parse（null 即「树态不可用」，按钮随之消失或禁用）。
+   * 语法判定与 contentValidator.validateJson 同源（JSON.parse try/catch，见 jsonTreeView 头注释）。
+   */
+  const isJsonFormat = (displayed?.format ?? '').trim().toLowerCase() === 'json';
+  const jsonTree = React.useMemo(
+    () => (isJsonFormat && displayed?.content ? parseJsonTree(displayed.content) : null),
+    [isJsonFormat, displayed?.content],
+  );
+  const treeNodeOverLimit = (jsonTree?.nodeCount ?? 0) > JSON_TREE_NODE_LIMIT;
+  const treeAvailable = jsonTree?.ok === true && !treeNodeOverLimit && Boolean(jsonTree.root);
+  /** 全部容器 path（「全部收起」与默认折叠档的取材处）。 */
+  const allContainerPaths = React.useMemo(
+    () => (treeAvailable && jsonTree?.root ? collectContainerPaths(jsonTree.root) : []),
+    [treeAvailable, jsonTree],
+  );
+  const effectiveCollapsed = React.useMemo(() => {
+    if (collapsedPaths) {
+      return collapsedPaths;
+    }
+    // 默认档：深度 ≥2 的容器收起（depth=path 里 '.' 的个数——索引链纯数字+点，数点是安全的）
+    const collapsed = new Set<string>();
+    for (const p of allContainerPaths) {
+      if (p.split('.').length - 1 >= JSON_TREE_COLLAPSE_DEFAULT_DEPTH) {
+        collapsed.add(p);
+      }
+    }
+    return collapsed;
+  }, [collapsedPaths, allContainerPaths]);
+  /** 树态检索命中（节点级：键名/标量值含词）；与文本态 mark 计数口径不同（见 state 注释）。 */
+  const treeHits = React.useMemo(() => {
+    const lower = needle.trim().toLowerCase();
+    return treeAvailable && jsonTree?.root && lower ? findJsonTreeHits(jsonTree.root, lower) : [];
+  }, [treeAvailable, jsonTree, needle]);
+  const treeHitPaths = React.useMemo(() => new Set(treeHits.map((hit) => hit.path)), [treeHits]);
+  /*
+   * 2026-11-22 注释分节导航：连续注释行聚成节（properties/yaml 天然有 # 分节习惯；
+   * 合法 JSON 的行首不会是 #，sections 自然为空，不用按格式硬挡）。节 <2 不渲染导航
+   * ——一个节没有「导航」可言，空态零噪声。
+   */
+  const sections = React.useMemo(
+    () => (displayed?.content ? collectConfigSections(displayed.content) : []),
+    [displayed?.content],
+  );
+  const sectionNavVisible = sections.length >= 2
+    && !historyListOpen && !listenersOpen && !auditOpen && !referencingOpen;
+  /** 命中导航的显示口径：树态数命中节点、文本态数 <mark>/行号索引（两套计数见 treeHitIndex 注释）。 */
+  const treeMode = viewMode === 'tree' && treeAvailable;
+  const hitNavTotal = treeMode ? treeHits.length : hitTotal;
+  const hitNavIndex = treeMode ? treeHitIndex : hitIndex;
   /** 窗口化路径的单行渲染上下文（与 structured() 内部同参，两路径共用 renderConfigLine）。 */
   const lineCtx = React.useMemo(() => {
     const lowerNeedle = needle.trim().toLowerCase();
@@ -274,16 +353,55 @@ export default function ConfigContentDrawer({
     if (overLimit) {
       setHitTotal(hitLineNumbers.length);
       setHitIndex(0);
+      setTreeHitIndex(0);
       return;
     }
     const marks = contentRef.current ? contentRef.current.querySelectorAll('mark') : [];
     setHitTotal(marks.length);
     setHitIndex(0);
+    setTreeHitIndex(0);
     marks.forEach((mark) => {
       (mark as HTMLElement).style.outline = '';
     });
   }, [needle, displayed, overLimit, hitLineNumbers]);
   const goHit = (step: number) => {
+    /*
+     * 2026-11-22 树态检索命中：目标节点可能收起着（子树不在 DOM），先展开命中路径
+     * （折叠 Set 删掉祖先链），再 rAF 重试 scrollIntoView——展开后的重渲染是异步的，
+     * 与 jumpToIssueLine 的「清词后重试到行出现」同一手法（有限次数，安静放弃）。
+     * 命中行常亮柔底（is-hit），当前命中另加 outline（is-cur）——与文本态 mark
+     * outline 同一警示语言。
+     */
+    if (viewMode === 'tree' && treeAvailable) {
+      if (!treeHits.length) {
+        return;
+      }
+      const next = ((treeHitIndex + step) % treeHits.length + treeHits.length) % treeHits.length;
+      setTreeHitIndex(next);
+      const hit = treeHits[next];
+      setCollapsedPaths(() => {
+        const updated = new Set(effectiveCollapsed);
+        for (const ancestor of hit.ancestors) {
+          updated.delete(ancestor);
+        }
+        updated.delete(hit.path);
+        return updated;
+      });
+      let attempts = 0;
+      const tryScroll = () => {
+        const el = treeRef.current?.querySelector(`[data-cc-tree-path="${hit.path}"]`);
+        if (el) {
+          el.scrollIntoView({ block: 'center' });
+          return;
+        }
+        if (attempts < 10) {
+          attempts += 1;
+          window.requestAnimationFrame(tryScroll);
+        }
+      };
+      window.requestAnimationFrame(tryScroll);
+      return;
+    }
     /*
      * 2026-11-20 W19：窗口化模式的目标行可能尚未渲染（在窗口外），scrollIntoView
      * 够不着——改为发跳转请求：VirtualizedCodeLines 把目标行滚到视口中部，滚动事件
@@ -310,6 +428,22 @@ export default function ConfigContentDrawer({
     (marks[next] as HTMLElement).scrollIntoView({ block: 'center' });
     setHitIndex(next);
   };
+  /*
+   * 2026-11-22 树态单节点折叠切换。从「当前生效折叠集」（默认档 null 也在内）出发
+   * 改一个节点——第一次点击会把默认档固化成显式 Set，此后「全部展开/收起」与检索
+   * 展开都在同一份 Set 上叠改，不会出现「默认档每次重算把手动折叠弹回去」。
+   */
+  const toggleTreeNode = React.useCallback((path: string) => {
+    setCollapsedPaths(() => {
+      const updated = new Set(effectiveCollapsed);
+      if (updated.has(path)) {
+        updated.delete(path);
+      } else {
+        updated.add(path);
+      }
+      return updated;
+    });
+  }, [effectiveCollapsed]);
   /*
    * 2026-11-21 W-CFG：问题面板点击行号 → 定位该行。复用检索跳转机制：
    * 窗口化路径走 scrollRequest（目标行可能在渲染窗口外）；全量路径直接查行号槽
@@ -433,6 +567,21 @@ export default function ConfigContentDrawer({
     setRollbackLoadingNid(null);
   }, [open, content?.namespaceId, content?.group, content?.dataId]);
   /*
+   * 2026-11-22：树视图三态同口径重置（判据同上：关抽屉/换配置不重置，上一条配置的
+   * 树视图/折叠/命中会串台到下一条）。**独立 effect 而不并进上面那个**——监听者
+   * 契约（configCenterListeners 契约⑥）对上面 effect 体有 400 字符窗口断言，混入
+   * 会把依赖行挤出窗口假红；两个 effect 状态不相交，拆开零行为差。
+   * 依赖多 activeHistory?.nid（终审 P2）：同一条配置内**切历史版**时 displayed 内容
+   * 换了而坐标四段不变——折叠记忆（索引链 path 指向旧内容的节点）与树态降级提示
+   * 不重置就是旧版串台到新版；viewMode 一并回 text（树态是按内容 parse 的会话态）。
+   */
+  React.useEffect(() => {
+    setViewMode('text');
+    setCollapsedPaths(null);
+    setTreeHitIndex(0);
+    setTreeFallbackNotice(false);
+  }, [open, content?.namespaceId, content?.group, content?.dataId, activeHistory?.nid]);
+  /*
    * 2026-11-22 行右键「查引用资源」的直达动线：activatePanel='referencing-resources'
    * 时本次打开直接切到引用资源面板。声明在重置 effect 之后——同一轮渲染两个 effect
    * 都跑（声明序执行），重置先收全部面板，这里再点亮相位；缺省 null 时本 effect
@@ -446,6 +595,17 @@ export default function ConfigContentDrawer({
       setAuditOpen(false);
     }
   }, [open, activatePanel]);
+  /*
+   * 2026-11-22 非法 JSON 降级：已在树态、内容却变非法（切历史版/相邻配置是唯一路径
+   * ——进入树态本身要求 parse 成功），强制回文本态并留一条提示。没有这条 effect，
+   * 树态渲染位会拿到 ok=false 的 parse 结果，整个原文区静默空白。
+   */
+  React.useEffect(() => {
+    if (viewMode === 'tree' && jsonTree && !jsonTree.ok) {
+      setViewMode('text');
+      setTreeFallbackNotice(true);
+    }
+  }, [viewMode, jsonTree]);
   // 2026-11-18：抽屉宽度可拖拽并记忆（此前固定 860px，长值必须横向滚动才能看全）。
   // 复用连接中心同一 hook 与手柄类，存储键独立：配置中心与连接中心的宽度偏好互不干扰。
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
@@ -461,7 +621,9 @@ export default function ConfigContentDrawer({
       destroyOnHidden
       // 左缘拖拽手柄：与连接中心/资源中心同款（.infra-drawer-resize-handle 由 detail-drawer.css 提供）
       extra={(
-        <Space size={8}>
+        // 2026-11-22 加 wrap：工具行原有 10+ 件控件在默认 860px 抽屉里已贴满，本批再进
+        // 「树视图切换 + 分节导航」两件——不换行会把先到的钮挤出视口（读数带 W-F1 同判例）。
+        <Space size={8} wrap>
           <InlineSearch
             value={needle}
             onChange={setNeedle}
@@ -471,16 +633,17 @@ export default function ConfigContentDrawer({
             marginBottom={0}
             extra={(
               <Space size={2}>
-                {/* 命中计数 + 上/下一个：高亮一片不如「第 n/m 处」可跳（仅检索态） */}
+                {/* 命中计数 + 上/下一个：高亮一片不如「第 n/m 处」可跳（仅检索态）。 */}
+                {/* 2026-11-22 树态口径：数命中节点（文本态数 mark/行号索引），计数随视图切换。 */}
                 {needle.trim() ? (
                   <>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {hitTotal ? `${hitIndex + 1}/${hitTotal}` : '无命中'}
+                      {hitNavTotal ? `${hitNavIndex + 1}/${hitNavTotal}` : '无命中'}
                     </Typography.Text>
-                    <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(-1)} aria-label="上一个命中">
+                    <Button size="small" type="text" disabled={!hitNavTotal} onClick={() => goHit(-1)} aria-label="上一个命中">
                       ‹
                     </Button>
-                    <Button size="small" type="text" disabled={!hitTotal} onClick={() => goHit(1)} aria-label="下一个命中">
+                    <Button size="small" type="text" disabled={!hitNavTotal} onClick={() => goHit(1)} aria-label="下一个命中">
                       ›
                     </Button>
                   </>
@@ -503,9 +666,68 @@ export default function ConfigContentDrawer({
               </Space>
             )}
           />
+          {/*
+            2026-11-22 注释分节导航（properties/yaml）：头部下拉选节即跳（jumpToIssueLine
+            同款机制——窗口化走 scrollRequest、全量路径清词后查行号锚）。选侵入最小的
+            头部形态而非内容区左侧窄列：原文区宽度是长值可读性的本钱，不再切走。
+            value 恒 null（跳转器语义，非选择器）：跳完回 placeholder，同一节连选两次
+            都触发 onChange（antd Select 同值不重发）。
+          */}
+          {sectionNavVisible ? (
+            <Select
+              size="small"
+              value={null}
+              style={{ width: 200 }}
+              placeholder={`跳到注释节 · ${sections.length} 节`}
+              showSearch
+              optionFilterProp="label"
+              aria-label="按注释分节跳转"
+              data-testid="cc-section-nav"
+              options={sections.map((section) => ({
+                value: section.line,
+                label: `${section.title}（第 ${section.line} 行）`,
+              }))}
+              onChange={(line) => jumpToIssueLine(Number(line))}
+            />
+          ) : null}
           <Button size="small" onClick={onToggleWrap}>
             {wrapLines ? '关闭软换行' : '开启软换行'}
           </Button>
+          {/*
+            2026-11-22 JSON 树视图切换（对标 ES SettingsGrid 的层级可折叠观感）：
+            仅 format=json 渲染。禁用档两态——非法 JSON（开「校验」看语法错误行）/
+            节点数超 JSON_TREE_NODE_LIMIT（防一次铺开卡死），title 把原因说清。
+            切树态同时收起四个互斥面板（树与面板同占原文渲染位）。
+          */}
+          {isJsonFormat ? (
+            <Button
+              size="small"
+              data-testid="cc-json-view-toggle"
+              aria-pressed={viewMode === 'tree'}
+              disabled={viewMode !== 'tree' && !treeAvailable}
+              title={jsonTree?.ok === false
+                ? '原文不是合法 JSON，树视图不可用——可开「校验」查看 JSON 语法错误所在行'
+                : treeNodeOverLimit
+                  ? `JSON 节点数 ${jsonTree?.nodeCount ?? 0} 超过 ${JSON_TREE_NODE_LIMIT}，树视图已停用（防一次铺开卡死滚动）——请用文本视图 + 检索`
+                  : 'JSON 结构树：层级可折叠（默认展开前两层），检索命中按路径展开定位'}
+              onClick={() => {
+                if (viewMode === 'tree') {
+                  setViewMode('text');
+                  return;
+                }
+                if (!treeAvailable) {
+                  return;
+                }
+                setHistoryListOpen(false);
+                setListenersOpen(false);
+                setAuditOpen(false);
+                setReferencingOpen(false);
+                setViewMode('tree');
+              }}
+            >
+              {viewMode === 'tree' ? '文本视图' : '树视图'}
+            </Button>
+          ) : null}
           {/*
             2026-11-21 W-CFG：配置原文校验开关（与换行开关同位置同档）。开启后：
             行首出问题行标色的行号槽 + 底部全量问题面板 + 顶部「N 错误 · M 警告」徽标。
@@ -773,6 +995,16 @@ export default function ConfigContentDrawer({
                 + '阈值由宿主配置（默认 512K），所以这里不写死具体数字；完整内容请通过 MCP get-config 或数据面直接获取。'}
             />
           ) : null}
+          {/* 2026-11-22 树态降级提示：内容变成非法 JSON（切历史版/相邻配置）时强制回文本态的明示。 */}
+          {treeFallbackNotice ? (
+            <Alert
+              type="info"
+              showIcon
+              className="config-center-drawer-truncated"
+              message="已切回文本视图"
+              description="这份内容不是合法 JSON，无法渲染结构树——可开启「校验」查看 JSON 语法错误所在行。"
+            />
+          ) : null}
           {/*
             2026-11-18：配置原文此前整块丢进 <pre>，注释行（`# datasync`）与
             `key=value` 视觉完全同质——「扁平」被做成了「没有区分」。这里按行结构化：
@@ -820,6 +1052,39 @@ export default function ConfigContentDrawer({
               group={displayed.group}
               dataId={displayed.dataId}
             />
+          ) : treeMode && jsonTree?.root ? (
+            /*
+             * 2026-11-22 JSON 树视图渲染位（与 <pre> 文本态同位互斥）。复制/下载仍走
+             * displayed.content 原文——树是呈现不是数据，所见文本不必与树全等
+             * （树态没有行内 mark、也没有超长值折叠，检索命中改为节点级路径高亮）。
+             * 校验面板照常渲染在树之下（issues 属于 displayed，与渲染位无关）；
+             * 树态下行号跳转安静放弃（行号槽不在 DOM，jumpToIssueLine 既有降级口径）。
+             */
+            <>
+              <div className="cc-tree-tools" data-testid="cc-tree-tools">
+                <Button size="small" type="text" onClick={() => setCollapsedPaths(new Set())}>
+                  全部展开
+                </Button>
+                <Button
+                  size="small"
+                  type="text"
+                  onClick={() => setCollapsedPaths(new Set(allContainerPaths))}
+                >
+                  全部收起
+                </Button>
+                <Typography.Text type="secondary" style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                  {jsonTree.nodeCount} 节点 · 默认展开前两层
+                </Typography.Text>
+              </div>
+              <div className="cc-json-tree" ref={treeRef} data-testid="cc-json-tree">
+                {renderJsonTreeNode(jsonTree.root, {
+                  collapsed: effectiveCollapsed,
+                  hitPaths: treeHitPaths,
+                  currentPath: treeHits[treeHitIndex]?.path ?? '',
+                  onToggle: toggleTreeNode,
+                })}
+              </div>
+            </>
           ) : (
             <pre
               className={`config-center-content${wrapLines && !overLimit ? ' is-wrapped' : ''}`}
@@ -1015,8 +1280,14 @@ function renderConfigLine(line: string, key: string, ctx: LineRenderContext): Re
    */
   const token = classifyConfigLine(line);
   if (token.kind === 'comment') {
+    /*
+     * 2026-11-22 分节导航锚：注释行挂 data-cc-line（与校验行号槽同属性），头部
+     * 分节下拉点击后 jumpToIssueLine 靠 querySelector('[data-cc-line=n]') 直达本行。
+     * 非校验全量路径 key=过滤序号，但 jumpToIssueLine 先清检索词再跳（清词后序号
+     * 即原始行号），三条渲染路径（窗口化/校验全量/清词后全量）行号口径一致。
+     */
     return (
-      <span key={key} className={`cc-line is-comment${ctx.hitClass}`}>{lineNoSlot}{highlightText(line, ctx.lowerNeedle, key)}</span>
+      <span key={key} data-cc-line={lineNumber} className={`cc-line is-comment${ctx.hitClass}`}>{lineNoSlot}{highlightText(line, ctx.lowerNeedle, key)}</span>
     );
   }
   if (token.kind === 'kv') {
@@ -1135,6 +1406,85 @@ function renderJsonLine(line: string, needle: string, keyPrefix: string): React.
       ? <React.Fragment key={`${keyPrefix}-t${index}`}>{content}</React.Fragment>
       : <span key={`${keyPrefix}-t${index}`} className={`infra-ddl-token-${token.kind}`}>{content}</span>;
   });
+}
+
+/*
+ * 2026-11-22 JSON 树渲染层（parse 层在 jsonTreeView.ts）。递归 div 嵌套而非
+ * details/summary：受控折叠要和「全部展开/收起」+ 检索命中展开联动，details 的
+ * open 一旦受控，其「无 JS 也能折叠」的优势就没了——ResourceDetailPanels 的
+ * details 范式适合「整节折叠」，这里要的是逐节点受控。
+ * 值形态三态色与 renderConfigLine 的 configValueKind 分支**同源同色**（布尔
+ * var(--infra-code-type) / 数字 var(--infra-code-string) / 字符串走 .cc-tree-val
+ * 基色）；不直接调 configValueKind 是有意的：JSON.parse 给的是精确类型，形态判定
+ * 是为「无类型的文本值」设计的——JSON 字符串 "true" 过形态判定会被错染成布尔色
+ * （宁可少标不可错标）。null 单归三级色（它既不是布尔也不是串值）。
+ */
+interface JsonTreeRenderContext {
+  collapsed: ReadonlySet<string>;
+  hitPaths: ReadonlySet<string>;
+  /** 当前命中（goHit 树态分支滚动到的那个节点）的 path——挂 is-cur 外框，与文本态 mark outline 同语言。 */
+  currentPath: string;
+  onToggle: (path: string) => void;
+}
+
+function renderJsonTreeNode(
+  node: JsonTreeNode,
+  ctx: JsonTreeRenderContext,
+  parentIsArray = false,
+): React.ReactNode {
+  const isContainer = node.type === 'object' || node.type === 'array';
+  const collapsed = ctx.collapsed.has(node.path);
+  const isHit = ctx.hitPaths.has(node.path);
+  const openBrace = node.type === 'array' ? '[' : '{';
+  const closeBrace = node.type === 'array' ? ']' : '}';
+  const scalarColor = node.type === 'boolean'
+    ? 'var(--infra-code-type)'
+    : node.type === 'number' ? 'var(--infra-code-string)'
+      : node.type === 'null' ? 'var(--infra-text-tertiary)' : undefined;
+  return (
+    <div className="cc-tree-node" key={node.path || 'root'}>
+      <div
+        className={`cc-tree-row${isHit ? ' is-hit' : ''}${ctx.currentPath === node.path ? ' is-cur' : ''}`}
+        data-cc-tree-path={node.path}
+      >
+        {isContainer ? (
+          <button
+            type="button"
+            className="cc-tree-toggle"
+            aria-expanded={!collapsed}
+            aria-label={`${collapsed ? '展开' : '收起'} ${node.key}`}
+            onClick={() => ctx.onToggle(node.path)}
+          >
+            {collapsed ? '▸' : '▾'}
+          </button>
+        ) : (
+          <span className="cc-tree-spacer" aria-hidden="true" />
+        )}
+        {/* 数组子项不显示下标键（位置语义，显示 0:/1: 是噪音）；对象子项键: 值两段 */}
+        {node.depth > 0 && !parentIsArray ? (
+          <>
+            <span className="cc-tree-key">{node.key}</span>
+            {isContainer ? null : <span className="cc-tree-colon">: </span>}
+          </>
+        ) : null}
+        {isContainer ? (
+          collapsed ? (
+            <span className="cc-tree-summary">{`${openBrace}…${closeBrace} ${node.count} 项`}</span>
+          ) : (
+            <span className="cc-tree-brace">{openBrace}</span>
+          )
+        ) : (
+          <span className="cc-tree-val" style={scalarColor ? { color: scalarColor } : undefined}>{node.value}</span>
+        )}
+      </div>
+      {isContainer && !collapsed ? (
+        <div className="cc-tree-children">
+          {node.children.map((child) => renderJsonTreeNode(child, ctx, node.type === 'array'))}
+          <div className="cc-tree-row cc-tree-close">{closeBrace}</div>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 /** 把命中片段包进 <mark>；needle 为空时原样返回（不产生额外节点）。 */

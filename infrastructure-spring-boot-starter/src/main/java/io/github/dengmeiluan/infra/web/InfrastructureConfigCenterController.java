@@ -171,6 +171,9 @@ public class InfrastructureConfigCenterController {
      *
      * <p><b>body 守卫</b>：沿仓内 POST 先例（McpKeyAdminController 签发端点）——
      * {@code @RequestBody(required=false)} + 缺字段即 400，不引 @Valid 双轨。
+     * {@code betaIps} <b>可空</b>（2026-11-22 灰度发布）：空 = 正式发布；非空 = 灰度到
+     * 指定 IP 列表（逗号分隔 IPv4、上限 20，形态校验在 service 层 400——守卫链 public
+     * 红线/组白名单/生产开关对灰度同样生效，审计成功行 reason_code=PUBLISH_BETA）。
      *
      * <p><b>审计纪律</b>：坐标走摘要（digestKeyword(dataId)）；content 绝不进任何
      * 日志/审计串（含失败路径——错误文案由错误码映射给出，不回显请求）。

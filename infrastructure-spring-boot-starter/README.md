@@ -327,7 +327,7 @@ MCP 默认关闭（fail-closed）。P1 起 key 可以在面板里按登录人实
 | `infrastructure.mcp.path` | `/mcp` | JSON-RPC 端点路径（宿主同时引入别的 MCP starter 时必须改，否则 Spring MVC 报 Ambiguous mapping） |
 | `infrastructure.mcp.server-name` | `infrastructure-console` | 发现信息里的服务名 |
 | `infrastructure.mcp.server-version` | `2.0.5` | 发现信息里的版本 |
-| `infrastructure.mcp.keys[]` | `[]` | bootstrap key（`name` / `token` / `permissions[]` / `allow-write`）。**不受配额约束**，用于「升级那一刻还没有 store key」的过渡与应急 |
+| `infrastructure.mcp.keys[]` | `[]` | bootstrap key（`name` / `token` / `permissions[]` / `allow-write` + 凭据口径三件套 `credential-scope` / `field-allowlist[]` / `namespaces[]`，2026-11-22 起）。**不受配额约束**，用于「升级那一刻还没有 store key」的过渡与应急；三件套任一非法 → WARN 后整把回落 `meta` 最严档（不炸启动，裁决理由见 docs/MCP.md §2） |
 | `infrastructure.mcp.key-encryption-key` | 空 | key 明文回显用的主密钥（AES-256-GCM 派生源）。**留空 = 进程内随机 + WARN：重启后旧密文不可解**（取回返回 409 `MCP_KEY_SECRET_UNREADABLE`，只能轮换重签）。建议 `${INFRA_MCP_KEY_ENCRYPTION_KEY}` 注入 |
 | `infrastructure.mcp.audit-retention-days` | `30` | 调用审计保留天数，**最小 7**（低于 7 夹到 7 **并 WARN**——事故复盘期不够等于没留）。prune 每小时最多一次，由下一次请求顺带判定（**不起后台线程**，避免与宿主调度器抢配置） |
 | `infrastructure.mcp.max-keys-per-owner` | `10` | 每个 owner 的活跃 key 上限（不含已撤销/已过期），超限 429 `MCP_KEY_LIMIT` |
@@ -349,6 +349,12 @@ infrastructure:
         token: ${INFRA_MCP_BOOTSTRAP_TOKEN:}
         permissions: [infra:resource-locator:view]
         allow-write: false
+        # yml key 也支持凭据口径三件套（留空 = 不限制，break-glass 通常留空）：
+        #   credential-scope: full|endpoint-account|endpoint|meta   # 四档粗裁，默认 full
+        #   field-allowlist: [url, host, ...]      # 字段级白名单（词汇表同 McpKeyFieldCatalog）
+        #   namespaces: [ns-order]                 # 命名空间作用域（仅约束连接/配置两面）
+        # 任一非法不炸启动：WARN 后整把回落 meta 最严档（配错给 full 是静默放大），
+        # 详见 docs/MCP.md §2。
 ```
 
 **存储选档（启动日志可见）**：宿主主 `DataSource` 可用 → `jdbc`（表 `infra_mcp_key`，

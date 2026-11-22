@@ -90,9 +90,13 @@ public interface InfrastructureResourceLocatorService {
     /**
      * 2026-11-21 波7 K4：跨源收养审计——跨源组（同 logical_identity 多 source_key，
      * 上限 200+truncated）+ 孤儿嫌疑（扫描态异常且仍有活跃资源）。只挂 view 权限。
+     *
+     * <p>2026-11-22 翻页补缺：offset 与 200 上限配合的真翻页（首屏 offset=0；
+     * 截断时响应 nextOffset=offset+200，前端据此取下一页；truncated 仍按上限+1
+     * 判定，排序双键稳定）。负 offset → INVALID_REQUEST。</p>
      */
     io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO adoptionAudit(
-            InfrastructureAccessScope access);
+            int offset, InfrastructureAccessScope access);
 
     InfrastructureResourceDetailVO detail(
             String resourceKey, InfrastructureAccessScope access);

@@ -1166,6 +1166,12 @@ export interface AdoptionAuditVO {
   }>;
   /** 后端为保护载荷设的上限截断（true 时尾部必须标注「已截断」，不得装全量）。 */
   truncated: boolean;
+  /**
+   * 2026-11-22 翻页补缺：还有下一页时的下一页起点（=本页 offset+200）——
+   * 「加载更多」把它原样回传 offset 参数取下一页（keyset nextCursor 判例的
+   * offset 同构）。null/缺省=翻完或旧后端无翻页（truncated 静态标注兜底）。
+   */
+  nextOffset?: number | null;
   generatedAtEpochMs: number;
   /* 2026-11-21 波8 B3（聚合准确度观测）：未确认候选数 + 分片模式分布。
      null=该观测聚合失败（诚实降级不显示）；0=确实没有。 */
@@ -1173,10 +1179,11 @@ export interface AdoptionAuditVO {
   shardPatternCounts?: Array<{ shardPattern: string; groupCount: number }> | null;
 }
 
-export function getAdoptionAudit() {
+/** 首屏不传 offset（后端默认 0）；续页传上一响应的 nextOffset 原值。 */
+export function getAdoptionAudit(offset?: number) {
   return request.get<unknown, AdoptionAuditVO>(
     '/infrastructure/resource-locator/adoption-audit',
-    { suppressGlobalError: true },
+    { params: offset === undefined ? undefined : { offset }, suppressGlobalError: true },
   );
 }
 

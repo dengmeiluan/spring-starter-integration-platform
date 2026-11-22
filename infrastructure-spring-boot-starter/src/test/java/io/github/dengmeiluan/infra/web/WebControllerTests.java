@@ -1089,8 +1089,10 @@ public final class WebControllerTests {
 
             Method matrix = InfrastructureResourceLocatorController.class
                     .getDeclaredMethod("instanceTypeMatrix", HttpServletRequest.class);
+            // 2026-11-22 翻页补缺：adoption-audit 加 offset 入参（int 首参 + request）
             Method audit = InfrastructureResourceLocatorController.class
-                    .getDeclaredMethod("adoptionAudit", HttpServletRequest.class);
+                    .getDeclaredMethod("adoptionAudit",
+                            int.class, HttpServletRequest.class);
             for (Method method : Arrays.asList(matrix, audit)) {
                 assertNotNull(method.getAnnotation(GetMapping.class),
                         method.getName() + " 必须是 GET（只读分析端点）");
@@ -1128,15 +1130,21 @@ public final class WebControllerTests {
             vo.setOrphanSuspects(Collections.<InfrastructureAdoptionAuditVO.OrphanSuspect>emptyList());
             vo.setTruncated(false);
             vo.setGeneratedAtEpochMs(1L);
-            when(service.adoptionAudit(any())).thenReturn(vo);
+            when(service.adoptionAudit(
+                    org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(vo);
 
             ResponseEntity<Result<InfrastructureAdoptionAuditVO>> response =
-                    controller.adoptionAudit(request());
+                    controller.adoptionAudit(0, request());
 
             assertSame(vo, response.getBody().getData());
             assertEquals("no-store", response.getHeaders().getCacheControl());
             verify(enrichment, org.mockito.Mockito.atLeastOnce())
                     .setResource(org.mockito.ArgumentMatchers.contains("ADOPTION_AUDIT"));
+            // 2026-11-22 翻页补缺：offset 透传到服务层（审计链路带 offset 归因）
+            controller.adoptionAudit(200, request());
+            org.mockito.Mockito.verify(service).adoptionAudit(
+                    org.mockito.ArgumentMatchers.eq(200),
+                    org.mockito.ArgumentMatchers.any());
         }
 
         /**

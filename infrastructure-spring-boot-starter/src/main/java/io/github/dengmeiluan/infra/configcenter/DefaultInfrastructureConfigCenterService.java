@@ -1070,6 +1070,13 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                 || isBlank(request.getBaseMd5())) {
             throw new BizException("publish 请求缺少必填字段（namespaceId/dataId/content/baseMd5）");
         }
+        /*
+         * 灰度形态守卫（2026-11-22 betaIps 全链，在守卫链最前面——形态非法连 public 红线
+         * 审计都不该记）：可空 = 正式发布；非空必须「逗号分隔、逐条 trim 后非空、IPv4 点分
+         * 十进制（4 段 0-255、无前导零）、去重后 ≤20 条」。数据面客户端还有同规则的第二
+         * 道校验（纵深：绕过本层直调客户端的路径也拦得住），REST/MCP 入口在这里 400。
+         */
+        String betaIps = normalizeBetaIps(request.getBetaIps());
         NamespaceRef ref = requireVisibleNamespace(request.getNamespaceId());
         // public 红线第二道（显示名形态）：登记表里 namespaceName 叫 'public' 的同样拒
         if (isPublicNamespace(ref.namespaceId, ref.namespaceName)) {
@@ -1145,7 +1152,10 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
             String current;
             try {
                 // 重读远端原文（与 getConfig 同一浏览链）：CAS 前置条件必须建立在
-                // 「此刻的远端事实」上，不能信任编辑器取码时刻的快照
+                // 「此刻的远端事实」上，不能信任编辑器取码时刻的快照。灰度发布下同样成立：
+                // beta 存在时服务端读（readConfig 出网 IP 不在灰度列表内）读到的仍是
+                // **正式内容**（Nacos v1 按「请求方 IP ∈ betaIps」分流），baseMd5 比对
+                // 锁的始终是正式基线——beta 不引入第二套比对对象。
                 current = dataPlaneClient.readConfig(
                         ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
                         resolvedGroup, request.getDataId());
@@ -1172,11 +1182,22 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         }
         try {
             // casMd5 = 新建时「空内容 MD5」/ 编辑时「当前远端 MD5」：数据面侧的最后一段锁
-            // （本地比对与远端落库之间仍有竞态窗口）
-            dataPlaneClient.publishConfig(
-                    ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
-                    resolvedGroup, request.getDataId(), request.getContent(),
-                    publishTypeOf(request.getDataId()), casMd5);
+            // （本地比对与远端落库之间仍有竞态窗口）。灰度（betaIps 非空）时数据面走 beta
+            // 分支（v1 源码：betaIps 请求头非空 → insertOrUpdateBeta，正式内容不动；
+            // casMd5 在 beta 分支的行为无文档承诺，本链不依赖它——防覆盖由上方本地比对
+            // 对正式基线承担，以数据面实测为准）。正式发布维持 9 参旧签名调用（既有
+            // 调用/替身零变化；接口 default 重载只在灰度形态介入）。
+            if (betaIps == null) {
+                dataPlaneClient.publishConfig(
+                        ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                        resolvedGroup, request.getDataId(), request.getContent(),
+                        publishTypeOf(request.getDataId()), casMd5);
+            } else {
+                dataPlaneClient.publishConfig(
+                        ref.domain, ref.serverAddress, ref.instanceId, ref.namespaceId,
+                        resolvedGroup, request.getDataId(), request.getContent(),
+                        publishTypeOf(request.getDataId()), casMd5, betaIps);
+            }
         } catch (InfrastructureConfigCenterException ex) {
             auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(), false, ex.getCode());
             throw ex;
@@ -1194,9 +1215,89 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
         InfrastructureConfigPublishResult result = new InfrastructureConfigPublishResult(
                 ref.namespaceId, resolvedGroup, request.getDataId(),
                 publishedMd5, System.currentTimeMillis());
+        // 灰度成功行 reason_code 落 PUBLISH_BETA 标记（流水按它显示「灰度」徽标；正式成功
+        // 行仍为 null——成功行原本无 reasonCode，读取面透传不破坏旧行）。失败行维持失败
+        // 短码（PUBLISH_CONFLICT 等语义优先于灰度标记，「被拒」与「灰度」不该抢同一列）。
         auditPublish(ref.namespaceId, resolvedGroup, request.getDataId(),
-                publishedMd5, true, null);
+                publishedMd5, true, betaIps == null ? null : REASON_CODE_PUBLISH_BETA);
         return result;
+    }
+
+    /** 灰度发布成功行的审计标记（内置账 reason_code 列，宽 64 内）。 */
+    static final String REASON_CODE_PUBLISH_BETA = "PUBLISH_BETA";
+
+    /**
+     * 灰度 IP 列表上限（三处字面量互指：数据面客户端
+     * DefaultInfrastructureNacosDataPlaneClient#BETA_IPS_MAX 与前端
+     * console configPublishFlow.ts 的 BETA_IPS_MAX 同值钉死——跨语言无法共享常量，
+     * 注释互指；v1 协议无上限，护栏防把整网列进来）。
+     */
+    static final int BETA_IPS_MAX = 20;
+
+    /**
+     * betaIps 归一 + 校验（service 层第一道，400 口径）：可空 = 正式发布返回 null；
+     * 非空按「逗号分隔、逐条 trim 非空、IPv4 点分十进制（4 段 0-255、无前导零）、
+     * 去重后 ≤{@link #BETA_IPS_MAX} 条」裁决，不合形态 {@link BizException}
+     * （REST→400 / MCP→-32602 家族）。返回 trim 归一后的逗号连接串（去重保序）。
+     */
+    static String normalizeBetaIps(String betaIps) {
+        if (betaIps == null || betaIps.trim().isEmpty()) {
+            return null;
+        }
+        String[] entries = betaIps.split(",", -1);
+        java.util.LinkedHashSet<String> normalized = new java.util.LinkedHashSet<String>();
+        for (int index = 0; index < entries.length; index++) {
+            String ip = entries[index].trim();
+            if (ip.isEmpty() || !isIPv4(ip)) {
+                throw new BizException(
+                        "betaIps 非法（期望逗号分隔的 IPv4 列表，条目上限 "
+                                + BETA_IPS_MAX + "）：第 " + (index + 1) + " 项不是合法 IP");
+            }
+            normalized.add(ip);
+        }
+        if (normalized.size() > BETA_IPS_MAX) {
+            throw new BizException(
+                    "betaIps 超上限（" + normalized.size() + " > " + BETA_IPS_MAX + " 条）");
+        }
+        return String.join(",", normalized);
+    }
+
+    private static boolean isIPv4(String value) {
+        String[] octets = value.split("\\.", -1);
+        if (octets.length != 4) {
+            return false;
+        }
+        for (String octet : octets) {
+            if (octet.isEmpty() || octet.length() > 3 || !isAsciiDigits(octet)) {
+                return false;
+            }
+            if (octet.length() > 1 && octet.charAt(0) == '0') {
+                return false;
+            }
+            if (Integer.parseInt(octet) > 255) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * ASCII 0-9 判定（2026-11-22 终审 P2：三端口径统一）：此前用
+     * {@link Character#isDigit}，它接受 Unicode 数字（如阿拉伯-印度数字 '١'）且
+     * {@link Integer#parseInt} 同样认——「١٩٢.168.0.1」会被当成 192.168.0.1 放行。
+     * 与数据面客户端（{@code DefaultInfrastructureNacosDataPlaneClient} 的
+     * {@code IPV4_OCTET = "^(0|[1-9][0-9]{0,2})$"}）及前端
+     * {@code configPublishFlow.isValidIPv4} 的 ASCII 口径钉死一致（跨语言无法共享
+     * 判据代码，三处注释互指）。
+     */
+    private static boolean isAsciiDigits(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ── 配置回滚（2026-11-22 一键回滚；守卫链镜像 publish，内容源=历史原文）─────────

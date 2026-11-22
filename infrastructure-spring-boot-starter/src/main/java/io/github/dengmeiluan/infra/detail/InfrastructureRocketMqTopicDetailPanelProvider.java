@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.detail;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
@@ -9,13 +10,18 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.RocketMqTopicPanelProbe;
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper;
 import io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway;
 import io.github.dengmeiluan.infra.provider.model.CloudNamedResource;
+import io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -45,6 +51,12 @@ import java.util.Set;
  * {@code McpCredentialPolicy} 口径裁剪（对齐 McpToolInvoker 统一搜索投影处的同类注释），
  * 面板不经手那道裁剪；往本 provider 的面板 Entry 加 host/endpoint/账号/凭据类字段前
  * 必须同步评估 MCP 口径裁剪，否则面板就是绕过口径的旁路。
+ *
+ * <p>2026-11-22 INSTANCE 收编：实例概览面板（实例名/环境/来源 + topic/消费组目录
+ * 计数 + 扫描健康）全部来自既有表聚合（infra_resource_catalog 活跃行 COUNT +
+ * scan_state 最近态，catalog mapper 只读方法），**零数据面端点**——Milvus INSTANCE
+ * 「既有通道聚合」同款判例（该产品无 admin 通道的 SELF_HOSTED 来源也有目录行，
+ * 如实出目录面而非不支持）。</p>
  */
 @Component
 public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceDetailPanelProvider {
@@ -58,17 +70,27 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
     private final InfrastructureConnectionResolver resolver;
     private final RocketMqTopicPanelProbe probe;
     private final AliyunCloudInventoryGateway cloudGateway;
+    private final InfrastructureResourceCatalogMapper catalogMapper;
+    private final InfrastructureResourceScanStateMapper scanStateMapper;
+    private final InfrastructureCatalogRuntime runtime;
 
     public InfrastructureRocketMqTopicDetailPanelProvider(
             InfrastructureConnectionResolver resolver,
             RocketMqTopicPanelProbe probe,
-            AliyunCloudInventoryGateway cloudGateway) {
-        if (resolver == null || probe == null || cloudGateway == null) {
+            AliyunCloudInventoryGateway cloudGateway,
+            InfrastructureResourceCatalogMapper catalogMapper,
+            InfrastructureResourceScanStateMapper scanStateMapper,
+            InfrastructureCatalogRuntime runtime) {
+        if (resolver == null || probe == null || cloudGateway == null
+                || catalogMapper == null || scanStateMapper == null || runtime == null) {
             throw new IllegalArgumentException("RocketMQ panel provider dependencies are required");
         }
         this.resolver = resolver;
         this.probe = probe;
         this.cloudGateway = cloudGateway;
+        this.catalogMapper = catalogMapper;
+        this.scanStateMapper = scanStateMapper;
+        this.runtime = runtime;
     }
 
     @Override
@@ -80,6 +102,7 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
     public Set<InfrastructureResourceType> supportedResourceTypes(
             InfrastructureProductType productType) {
         return Collections.unmodifiableSet(EnumSet.of(
+                InfrastructureResourceType.INSTANCE,
                 InfrastructureResourceType.TOPIC,
                 InfrastructureResourceType.CONSUMER_GROUP));
     }
@@ -90,12 +113,17 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
         if (source == null || target == null) {
             throw new UnsupportedOperationException("RocketMQ panels require a target");
         }
+        // 2026-11-22 INSTANCE 收编：目录/扫描态聚合面，不分 provider 来源
+        // （SELF_HOSTED 无 admin 通道也有目录行——与 topic/group 的实时面分派不同）。
+        if (target.getResourceType() == InfrastructureResourceType.INSTANCE) {
+            return instancePanels(source, target);
+        }
         if (target.getResourceType() == InfrastructureResourceType.CONSUMER_GROUP) {
             return consumerGroupPanels(source, target);
         }
         if (target.getResourceType() != InfrastructureResourceType.TOPIC) {
             throw new UnsupportedOperationException(
-                    "RocketMQ panels support TOPIC and CONSUMER_GROUP only");
+                    "RocketMQ panels support INSTANCE, TOPIC and CONSUMER_GROUP only");
         }
         switch (source.getProviderType()) {
             case NACOS:
@@ -105,6 +133,158 @@ public class InfrastructureRocketMqTopicDetailPanelProvider implements ResourceD
             default:
                 throw new UnsupportedOperationException(
                         "RocketMQ panels require NACOS or ALIYUN source");
+        }
+    }
+
+    /**
+     * 2026-11-22 RocketMQ INSTANCE 面板：实例概览（KV 单节）——全部来自既有表聚合，
+     * 零数据面端点（Milvus INSTANCE「既有通道聚合」判例；RocketMQ 这里聚合的是目录
+     * 表而非 data plane）。逐字段来源：
+     * <ul>
+     *   <li>实例（=目录行 resourceName，即 instanceId）/ 实例名 / 环境 / 来源：
+     *       {@link InfrastructureSource}（verificationSource 从目录行重建，字段缺席
+     *       如实省略条目）；</li>
+     *   <li>Topic 数 / 消费组数：infra_resource_catalog 同 (origin, product, instance)
+     *       活跃行 COUNT（{@code selectInstanceResourceCounts} 只读聚合）；计数=0 出
+     *       WARN + hint（深扫未覆盖与确无在目录面不可分，不武断下结论）；</li>
+     *   <li>扫描健康：scan_state 该 sourceKey 最近态（SUCCESS/PARTIAL/FAILED →
+     *       OK/WARN/ERROR 色 + 最近尝试时间 + 连续失败计数）；无行=从未扫描 WARN。</li>
+     * </ul>
+     * 聚合查询失败 fail-closed 抛 SOURCE_PARTIAL（不编造目录面）；section note 声明
+     * 「非集群实时面」口径（字段口径=最近一次扫描的目录快照）。
+     */
+    private InfrastructureResourcePanelVO instancePanels(
+            InfrastructureSource source, InfrastructureVerificationTarget target) {
+        Map<String, Long> typeCounts = new LinkedHashMap<>();
+        try {
+            List<InfrastructureFacetCountVO> countRows = catalogMapper.selectInstanceResourceCounts(
+                    runtime.origin(), InfrastructureProductType.ROCKETMQ,
+                    source.getInstanceId());
+            if (countRows != null) {
+                for (InfrastructureFacetCountVO row : countRows) {
+                    if (row != null && row.getFacetValue() != null) {
+                        typeCounts.put(row.getFacetValue(), row.getFacetCount());
+                    }
+                }
+            }
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
+        List<InfrastructureResourcePanelVO.Entry> entries = new ArrayList<>();
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "实例", target.getResourceName(), "目录行实例标识（instanceId）",
+                InfrastructureResourcePanelVO.EntryState.NEUTRAL));
+        entry(entries, "实例名", source.getInstanceName());
+        entry(entries, "环境", source.getEnvironment());
+        entry(entries, "来源", providerText(source.getProviderType()));
+        // 查询成功无行=0（WARN，深扫未覆盖与确无不可分）；查询失败已在上方 fail-closed
+        countEntry(entries, "Topic 数", countOrZero(typeCounts, "TOPIC"));
+        countEntry(entries, "消费组数", countOrZero(typeCounts, "CONSUMER_GROUP"));
+        scanHealthEntries(entries, source.getSourceKey());
+        List<InfrastructureResourcePanelVO.Section> sections = new ArrayList<>();
+        sections.add(new InfrastructureResourcePanelVO.Section(
+                "overview", "实例概览（目录聚合）",
+                InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                entries, null, null, null,
+                "目录聚合面（最近一次扫描快照），非集群实时判定——topic/消费组计数取决于扫描覆盖"));
+        return new InfrastructureResourcePanelVO(
+                "ROCKETMQ_INSTANCE", System.currentTimeMillis(), TTL_SECONDS,
+                Collections.unmodifiableList(sections));
+    }
+
+    /** 目录无该类型行=0（与「查询失败」分开——后者 fail-closed 抛域码）。 */
+    private static Long countOrZero(Map<String, Long> counts, String type) {
+        Long value = counts.get(type);
+        return value == null ? Long.valueOf(0L) : value;
+    }
+
+    /** 目录计数条目：>0 中性 + 口径 hint；=0 WARN（深扫未覆盖与确无不可分）。 */
+    private static void countEntry(
+            List<InfrastructureResourcePanelVO.Entry> entries, String label, Long count) {
+        if (count == null) {
+            return;
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                label, PanelTextFormats.formatCount(String.valueOf(count)),
+                count > 0 ? "infra_resource_catalog 活跃行计数"
+                        : "目录暂无该类型活跃行（深扫未覆盖或确无）",
+                count > 0 ? InfrastructureResourcePanelVO.EntryState.NEUTRAL
+                        : InfrastructureResourcePanelVO.EntryState.WARN));
+    }
+
+    /** 扫描健康条目：scan_state 最近态；查询失败 fail-closed，无行=从未扫描 WARN。 */
+    private void scanHealthEntries(
+            List<InfrastructureResourcePanelVO.Entry> entries, String sourceKey) {
+        InfrastructureResourceScanState state = null;
+        try {
+            List<InfrastructureResourceScanState> states = sourceKey == null ? null
+                    : scanStateMapper.selectBySourceKeys(
+                            runtime.origin(), Collections.singletonList(sourceKey));
+            if (states != null && !states.isEmpty()) {
+                state = states.get(0);
+            }
+        } catch (RuntimeException exception) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_PARTIAL);
+        }
+        if (state == null) {
+            entries.add(new InfrastructureResourcePanelVO.Entry(
+                    "扫描健康", "从未扫描（scan_state 无该来源行）", null,
+                    InfrastructureResourcePanelVO.EntryState.WARN));
+            return;
+        }
+        StringBuilder value = new StringBuilder(scanStatusText(state.getStatus()));
+        if (state.getLastAttemptAt() != null) {
+            value.append("（最近尝试 ")
+                    .append(TIME_FORMAT.format(
+                            state.getLastAttemptAt().toInstant(ZoneOffset.UTC)));
+        }
+        if (state.getConsecutiveFailures() != null && state.getConsecutiveFailures() > 0) {
+            value.append(value.indexOf("（") >= 0 ? "，连续失败 " : "（连续失败 ")
+                    .append(state.getConsecutiveFailures()).append(" 次");
+        }
+        if (value.indexOf("（") >= 0) {
+            value.append("）");
+        }
+        entries.add(new InfrastructureResourcePanelVO.Entry(
+                "扫描健康", value.toString(), "scan_state 最近一次扫描态",
+                scanStatusState(state.getStatus())));
+    }
+
+    private static String scanStatusText(io.github.dengmeiluan.infra.catalog.InfrastructureScanStatus status) {
+        if (status == null) {
+            return "未知";
+        }
+        switch (status) {
+            case SUCCESS: return "正常";
+            case PARTIAL: return "部分成功";
+            case FAILED: return "失败";
+            default: return status.name();
+        }
+    }
+
+    private static InfrastructureResourcePanelVO.EntryState scanStatusState(
+            io.github.dengmeiluan.infra.catalog.InfrastructureScanStatus status) {
+        if (status == io.github.dengmeiluan.infra.catalog.InfrastructureScanStatus.SUCCESS) {
+            return InfrastructureResourcePanelVO.EntryState.OK;
+        }
+        if (status == io.github.dengmeiluan.infra.catalog.InfrastructureScanStatus.FAILED) {
+            return InfrastructureResourcePanelVO.EntryState.ERROR;
+        }
+        return InfrastructureResourcePanelVO.EntryState.WARN;
+    }
+
+    /** 来源展示：枚举名 + 中文注解（与前端 providerTypeLabel 口径对应，服务端格式化纪律）。 */
+    private static String providerText(InfrastructureProviderType providerType) {
+        if (providerType == null) {
+            return null;
+        }
+        switch (providerType) {
+            case ALIYUN: return "ALIYUN（云清单）";
+            case NACOS: return "NACOS（配置中心）";
+            case SELF_HOSTED: return "SELF_HOSTED（自建）";
+            default: return providerType.name();
         }
     }
 

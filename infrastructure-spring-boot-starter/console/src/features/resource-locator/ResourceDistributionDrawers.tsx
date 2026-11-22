@@ -31,13 +31,15 @@ import { useNavigate as navigateConsoleRoute } from '../../shell/reactRouterShim
 import {
   type MatrixCellTone,
   type MemberHistogramBucket,
+  accumulateAdoptionAudit,
   adoptionGroupViews,
   matrixCellTone,
   pivotInstanceTypeMatrix,
 } from './resourceDistributionView';
-import type {
-  AdoptionAuditVO,
-  InstanceTypeMatrixVO,
+import {
+  getAdoptionAudit,
+  type AdoptionAuditVO,
+  type InstanceTypeMatrixVO,
 } from '../../api/infrastructure';
 
 const navigateInConsole = navigateConsoleRoute();
@@ -291,7 +293,50 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.locator.auditDrawer.width.v1');
   const { expanded: groupsExpanded, toggle: toggleGroupsExpanded } = useListExpandedPreference('infra.locator.auditGroupsExpanded.v1');
   const { expanded: orphansExpanded, toggle: toggleOrphansExpanded } = useListExpandedPreference('infra.locator.auditOrphansExpanded.v1');
-  const groups = React.useMemo(() => adoptionGroupViews(audit?.adoptedGroups), [audit]);
+  /* 2026-11-22 翻页补缺：200 上限截断此前只有静态「已截断」标注——后端 adoption-audit
+     加 offset 真翻页后，这里持有「第一页（props）+ Drawer 内追加页」的累积态：
+     「加载更多」把 nextOffset 原样回传取下一页（SourcesPage 显示更多同款出口形态），
+     组按 logicalKey 去重（offset 翻页跨请求数据漂移的重行不二现）。页面层
+     （ResourceLocatorPage）禁改——追加页的取数收敛在 Drawer 内部，props 契约不变。 */
+  const [extraPages, setExtraPages] = React.useState<AdoptionAuditVO[]>([]);
+  const [loadingMore, setLoadingMore] = React.useState(false);
+  const [loadMoreError, setLoadMoreError] = React.useState(false);
+  /*
+   * 会话序号（2026-11-22 终审 P1）：首页（props.audit）每变一次 = 新会话。旧会话在途
+   * 的「加载更多」返回的追加页属于已被清空的旧账——.then 内比对序号，不一致则丢弃，
+   * 否则旧 nextOffset 取回的幽灵组会混进新首页的累积清单。
+   */
+  const auditSeqRef = React.useRef(0);
+  // 抽屉重开/首页重拉（props.audit 引用变化）时清空追加页与失败态（序号递增作废在途页）
+  React.useEffect(() => {
+    auditSeqRef.current += 1;
+    setExtraPages([]);
+    setLoadMoreError(false);
+  }, [audit]);
+  const accumulated = React.useMemo(
+    () => accumulateAdoptionAudit(audit, extraPages),
+    [audit, extraPages],
+  );
+  const nextOffset = accumulated.nextOffset;
+  const loadMore = React.useCallback(() => {
+    if (loadingMore || typeof nextOffset !== 'number') return;
+    const seq = auditSeqRef.current;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    getAdoptionAudit(nextOffset)
+      .then((page) => {
+        if (auditSeqRef.current !== seq) return;
+        setExtraPages((pages) => [...pages, page]);
+      })
+      .catch(() => { if (auditSeqRef.current === seq) setLoadMoreError(true); })
+      // finally 不比对：旧会话请求结束时必须释放 loadingMore 锁（比对丢弃会让新会话的
+      // 「加载更多」永久禁用）
+      .finally(() => { setLoadingMore(false); });
+  }, [loadingMore, nextOffset]);
+  const groups = React.useMemo(
+    () => adoptionGroupViews(accumulated.groups),
+    [accumulated],
+  );
   const orphans = audit?.orphanSuspects ?? [];
   return (
     <Drawer
@@ -457,11 +502,33 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
           ) : (
             <Typography.Text type="secondary">没有孤儿嫌疑——失联来源下没有仍活跃的资源</Typography.Text>
           )}
-          {/* truncated 诚实标注：后端截断的载荷不得冒充全量（契约⑧同款纪律） */}
-          {audit.truncated ? (
+          {/* truncated 诚实标注：后端截断的载荷不得冒充全量（契约⑧同款纪律）。
+              2026-11-22 翻页补缺：新后端带 nextOffset 时升级为「加载更多」（去服务端
+              取下一页）；旧后端截断但无 nextOffset 时保留静态「已截断」标注。 */}
+          {accumulated.truncatedWithoutPaging ? (
             <Typography.Text type="warning" style={{ fontSize: 12 }}>
               结果已截断：以上仅展示后端载荷上限内的条目，完整清单以来源侧为准
             </Typography.Text>
+          ) : null}
+          {typeof nextOffset === 'number' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <Button
+                size="small"
+                type="text"
+                style={{ alignSelf: 'flex-start' }}
+                loading={loadingMore}
+                aria-label="加载更多跨源同源组"
+                title={`已加载 ${groups.length.toLocaleString()} 组，去服务端取第 ${(nextOffset + 1).toLocaleString()} 组起的下一页`}
+                onClick={loadMore}
+              >
+                加载更多（已加载 {groups.length.toLocaleString()} 组，去服务端翻页）
+              </Button>
+              {loadMoreError ? (
+                <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                  加载下一页失败，可重试
+                </Typography.Text>
+              ) : null}
+            </div>
           ) : null}
           {audit.generatedAtEpochMs ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>

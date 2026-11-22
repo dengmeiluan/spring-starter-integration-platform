@@ -25,6 +25,7 @@ import { stripComments } from './helpers/sourceText.ts';
 register('./helpers/ts-extension-resolver.mjs', import.meta.url);
 const {
   MEMBER_HISTOGRAM_BUCKET_ORDER,
+  accumulateAdoptionAudit,
   adoptionAuditAbsent,
   adoptionGroupViews,
   instanceTypeMatrixAbsent,
@@ -225,6 +226,92 @@ test('adoptionAuditAbsent：null/undefined=缺席；空载荷不缺席（那是�
   assert.equal(adoptionAuditAbsent({ adoptedGroups: [], orphanSuspects: [], truncated: false, generatedAtEpochMs: 0 }), false);
 });
 
+/* ══ 2026-11-22 翻页补缺：跨源组「加载更多」累积视图 ══ */
+
+const auditPage = (
+  logicalKeys: string[],
+  truncated: boolean,
+  nextOffset?: number | null,
+) => ({
+  adoptedGroups: logicalKeys.map((logicalKey) => ({
+    logicalKey,
+    displayName: logicalKey,
+    sources: [
+      { sourceKey: 's1', providerType: 'NACOS', environment: 'uat', memberCount: 1, lastSeenAtEpochMs: 0 },
+      { sourceKey: 's2', providerType: 'ALIYUN', environment: 'uat', memberCount: 1, lastSeenAtEpochMs: 0 },
+    ],
+  })),
+  orphanSuspects: [],
+  truncated,
+  ...(nextOffset === undefined ? {} : { nextOffset }),
+  generatedAtEpochMs: 0,
+}) as unknown as import('../src/api/infrastructure.ts').AdoptionAuditVO;
+
+test('accumulateAdoptionAudit：首页截断带 nextOffset → 加载下一页后串接去重、翻完 nextOffset=null', () => {
+  // 第一页：200 上限截断，nextOffset=200
+  const first = auditPage(['k1', 'k2'], true, 200);
+  // 追加页：尾页（不截断、无 nextOffset）；k2 重现（offset 翻页数据漂移形态）
+  const tail = auditPage(['k2', 'k3'], false, null);
+  const accumulated = accumulateAdoptionAudit(first, [tail]);
+  assert.deepEqual(
+    accumulated.groups.map((group) => group.logicalKey),
+    ['k1', 'k2', 'k3'],
+    '跨页串接 + logicalKey 去重（重行不二现，先出现优先）',
+  );
+  assert.equal(accumulated.nextOffset, null, '最后一页翻完 → nextOffset=null（无更多）');
+  assert.equal(accumulated.truncatedWithoutPaging, false);
+});
+
+test('accumulateAdoptionAudit：首页截断未取续页 → nextOffset 透传（加载更多的取数起点）', () => {
+  const accumulated = accumulateAdoptionAudit(auditPage(['k1'], true, 200), []);
+  assert.equal(accumulated.nextOffset, 200);
+  assert.equal(accumulated.truncatedWithoutPaging, false, '有 nextOffset 就不是静态截断态');
+});
+
+test('accumulateAdoptionAudit：旧后端截断无 nextOffset → truncatedWithoutPaging（静态「已截断」标注兜底）', () => {
+  const legacy = accumulateAdoptionAudit(auditPage(['k1'], true), []);
+  assert.equal(legacy.nextOffset, null);
+  assert.equal(legacy.truncatedWithoutPaging, true);
+  // 全缺席（首页 null=请求失败）：空视图 + 翻页态 null（诚实降级）
+  const absent = accumulateAdoptionAudit(null, [null]);
+  assert.deepEqual(absent.groups, []);
+  assert.equal(absent.nextOffset, null);
+  assert.equal(absent.truncatedWithoutPaging, false);
+});
+
+test('翻页契约：api 带 offset 入参与 nextOffset 类型；抽屉「加载更多」接线（Drawer 内取数，页面层禁改）', () => {
+  // api：offset 入参（首屏 undefined 不带参）+ nextOffset 可缺省类型（旧后端兼容）
+  assert.match(apiSource, /export function getAdoptionAudit\(offset\?: number\)/);
+  assert.match(apiSource, /params: offset === undefined \? undefined : \{ offset \}/);
+  assert.match(apiSource, /nextOffset\?: number \| null/);
+  // 抽屉：nextOffset 存在才出按钮；取数把 nextOffset 原样回传（keyset nextCursor 同构）
+  assert.match(drawersTsx, /getAdoptionAudit\(nextOffset\)/);
+  assert.match(drawersTsx, /typeof nextOffset === 'number'/);
+  assert.match(drawersTsx, /aria-label="加载更多跨源同源组"/);
+  // 失败诚实：不吞错（可重试提示在场）
+  assert.match(drawersTsx, /加载下一页失败，可重试/);
+  // 首页重拉（props.audit 引用变化）清空追加页——不把上一轮会话的组错当本轮
+  assert.match(drawersTsx, /setExtraPages\(\[\]\);/);
+});
+
+test('翻页竞态守卫：会话序号作废在途追加页（旧 nextOffset 的幽灵组不落地新首页）', () => {
+  // 2026-11-22 终审 P1：清空 effect 与在途 loadMore 竞态——.then 仍把旧会话页追加进
+  // 已清空的 extraPages。守卫：effect 递增 auditSeqRef，loadMore 捕获发起时序号，
+  // 返回时比对不一致则丢弃。
+  assert.match(drawersTsx, /const auditSeqRef = React\.useRef\(0\);/, '缺会话序号 ref');
+  assert.match(drawersTsx, /auditSeqRef\.current \+= 1;/, '首页变化必须递增序号作废在途会话');
+  assert.match(drawersTsx, /const seq = auditSeqRef\.current;/, 'loadMore 必须捕获发起时会话序号');
+  const at = drawersTsx.indexOf('.then((page) => {');
+  assert.ok(at > 0, '缺追加页 .then');
+  const slice = drawersTsx.slice(at, at + 300);
+  assert.match(slice, /if \(auditSeqRef\.current !== seq\) return;/,
+    '旧会话的追加页必须丢弃（序号不一致）');
+  assert.match(slice, /setExtraPages\(\(pages\) => \[\.\.\.pages, page\]\);/,
+    '新会话页照常追加');
+  // 失败态只对当前会话生效；loadingMore 锁的释放不比对（否则新会话加载更多永久禁用）
+  assert.match(drawersTsx, /\.catch\(\(\) => \{ if \(auditSeqRef\.current === seq\) setLoadMoreError\(true\); \}\)/);
+});
+
 /* ═══ ⑦ 页面与组件接线契约锁（源码文本，stripComments 后） ═══ */
 
 test('契约①：环境列漏斗升级——environmentCounts 在场切 catalog-stats 全量口径，缺席/null 维持当前页聚合', () => {
@@ -289,8 +376,8 @@ test('契约⑤：抽屉形态——useResizableDrawer 既有形态 + truncated 
   assert.match(drawersTsx, /useResizableDrawer\('infra\.locator\.auditDrawer\.width\.v1'\)/);
   assert.match(drawersTsx, /infra-drawer-resize-handle/);
   assert.match(drawersTsx, /aria-label="拖拽调整抽屉宽度，双击恢复默认"/);
-  // truncated 不得装全量
-  assert.match(drawersTsx, /audit\.truncated \? \(/);
+  // truncated 不得装全量（2026-11-22 翻页补缺随迁：静态标注只在旧后端无 nextOffset 时出）
+  assert.match(drawersTsx, /accumulated\.truncatedWithoutPaging \? \(/);
   assert.match(drawersTsx, /结果已截断/);
   // 缺席诚实空态（旧后端无端点）
   assert.match(drawersTsx, /后端未提供实例×类型聚合/);

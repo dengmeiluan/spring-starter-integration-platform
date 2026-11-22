@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.mcp;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy;
 import io.github.dengmeiluan.infra.mcp.key.McpCredentialScope;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyException;
+import io.github.dengmeiluan.infra.mcp.key.McpKeyFieldCatalog;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyRecord;
 import io.github.dengmeiluan.infra.mcp.key.McpKeyService;
 import io.github.dengmeiluan.infra.spi.InfraAuditEvent;
@@ -14,6 +15,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * MCP 访问控制：API-key 认证（Bearer）+ 配额预占 + 审计。
@@ -188,33 +192,141 @@ public class McpAccessService {
                     && constantTimeEquals(token, key.getToken())) {
                 return new McpPrincipal(key.getName(), new HashSet<String>(key.getPermissions()),
                         key.isAllowWrite(), McpPrincipal.SOURCE_CONFIG,
-                        new ArrayList<String>(), null, configKeyScope(key));
+                        new ArrayList<String>(), null, configKeyPolicy(key));
             }
         }
         throw McpException.unauthorized();
     }
 
     /**
-     * yml key 的口径装配（2026-11-20 G2）：留空 = full（存量零变化）；
-     * 非空但未知 → WARN（带 key 名与原值）后回落 full。
+     * yml key 的凭据策略装配（2026-11-22 细粒度三件套）：credentialScope + fieldAllowlist
+     * + namespaces → {@link McpCredentialPolicy}，与 store key 的
+     * {@link McpCredentialPolicy#fromKey} 同一条装配链——出口接线（invoker 四出口/连接三点/
+     * ResourceReader）只看 policy 一个对象，yml/store 两侧零分叉。
      *
-     * <p>为什么 WARN 而不是拒绝进门：bootstrap key 的职责是「总有一把能进门的钥匙」
-     * （见 {@link McpProperties} keys 注释），配错口径把它变成 401 等于「换锁的时候把
-     * 自己锁在门外」。但静默回落也不行——以为配了 meta 的运维实际握着一把 full key，
-     * 那是口径错觉。所以：行为回落、日志喊话。
+     * <p>校验语义复用 {@code McpKeyService} 签发链的同一判据（词汇表唯一出处
+     * {@code McpKeyFieldCatalog}：字段 ∈ 合法全集且非密码类；namespaces 每项非空白），
+     * 但<b>处置方式不同</b>——REST 签发链对非法值 400（fail-closed 拒签发），
+     * yml 装配链 WARN 后回落（fail-open 警告）。取舍：宿主配置错误不该炸启动
+     * （bootstrap key 的职责是「总有一把能进门的钥匙」，见 {@link McpProperties} keys 注释，
+     * 配错口径把它变成 401 等于「换锁的时候把自己锁在门外」），但也不能静默放行。
+     *
+     * <p><b>回落目标是 meta 最严档</b>（2026-11-22 裁决，替代 2026-11-20 G2 的「未知
+     * scope 回落 full」）：细粒度配置写错了给 full 是<b>静默放大</b>——运维以为配了
+     * 「endpoint 档 + 只看 url」，实际握着一把全量凭据可见的 key，而且没有人会发现；
+     * 给 meta 是<b>显式收窄</b>——连接面上凭据坐标立刻全部消失，宿主第一次调用就会发现
+     * 「怎么什么都看不到了」，顺着 WARN 日志来修配置。错误配置的两种失败形态里，
+     * 「看得太少会立刻被发现」远比「看得太多没人知道」安全。key 本身仍能认证进门
+     * （认证与口径是两道门），锁不死自己。
+     *
+     * <p>回落是整把三件套一起落 meta（不是只丢弃非法的那一件）：三件语义是同一条
+     * 「能看到什么」判定链，丢件保留其余件会造出一件配错、其余件照常生效的混合态——
+     * 那比整体收窄更难推理（「为什么 url 看得见而 host 看不见」）。
+     *
+     * <p><b>例外（2026-11-22 终审 P2）：namespaces 维度在回落档保留合法子集</b>——
+     * 「整把」的论证只对「凭据口径」（scope + fieldAllowlist，回落=遮凭据）成立；
+     * 把 namespaces 也一并置 null 是把「显式收窄」顺手放大成全量可见（凭据遮了但
+     * 目录/坐标全量放开），与回落「显式收窄」的初衷自相矛盾。回落只该遮凭据，不该
+     * 放大可见范围：namespaces 剔除空白/非法项后的合法子集照常生效；仅当原配置非空
+     * 而合法子集为空（全部项非法，无从保留）时才置 null（维度放开）并 WARN 说明。
      */
-    private static McpCredentialScope configKeyScope(McpProperties.Key key) {
-        String raw = key.getCredentialScope();
-        McpCredentialScope parsed = McpCredentialScope.parseStrict(raw);
-        if (parsed != null) {
-            return parsed;
+    private static McpCredentialPolicy configKeyPolicy(McpProperties.Key key) {
+        McpCredentialScope scope = McpCredentialScope.parseStrict(key.getCredentialScope());
+        Set<String> allowlist = null;
+        boolean legal = true;
+        List<String> normalizedFields = normalizeTrimmed(key.getFieldAllowlist());
+        if (!normalizedFields.isEmpty()) {
+            for (String field : normalizedFields) {
+                if (McpKeyFieldCatalog.isSecretField(field)) {
+                    log.warn("[Infrastructure] yml key \"{}\" 的 fieldAllowlist 含密码类字段"
+                            + " \"{}\"：密码类字段任何口径都不可见（合法字段是 {}）"
+                            + "——该 key 凭据口径回落 meta 档（namespaces 合法子集仍收窄），请改正配置",
+                            key.getName(), field, McpKeyFieldCatalog.describeAllFields());
+                    legal = false;
+                    break;
+                }
+                if (!McpKeyFieldCatalog.isAllowableField(field)) {
+                    log.warn("[Infrastructure] yml key \"{}\" 的 fieldAllowlist 字段 \"{}\""
+                            + " 无法识别：合法字段是 {}（留空 = 不限制；密码类字段不可选）"
+                            + "——该 key 凭据口径回落 meta 档（namespaces 合法子集仍收窄），请改正配置",
+                            key.getName(), field, McpKeyFieldCatalog.describeAllFields());
+                    legal = false;
+                    break;
+                }
+            }
+            if (legal) {
+                allowlist = new LinkedHashSet<String>(normalizedFields);
+            }
         }
-        if (raw != null && !raw.trim().isEmpty()) {
+        Set<String> namespaces = null;
+        if (legal && key.getNamespaces() != null && !key.getNamespaces().isEmpty()) {
+            for (String item : key.getNamespaces()) {
+                if (item == null || item.trim().isEmpty()) {
+                    log.warn("[Infrastructure] yml key \"{}\" 的 namespaces 含空白项："
+                            + "每一项都必须是非空白的 namespaceId（留空清单 = 不限制）"
+                            + "——该 key 凭据口径回落 meta 档（namespaces 合法子集仍收窄），请改正配置",
+                            key.getName());
+                    legal = false;
+                    break;
+                }
+            }
+            if (legal) {
+                namespaces = new LinkedHashSet<String>(normalizeTrimmed(key.getNamespaces()));
+            }
+        }
+        if (scope == null && key.getCredentialScope() != null
+                && !key.getCredentialScope().trim().isEmpty()) {
             log.warn("[Infrastructure] yml key \"{}\" 的 credentialScope=\"{}\" 无法识别"
-                            + "（合法值：{}），回落 full——请改正配置；本次按最宽档放行",
-                    key.getName(), raw, McpCredentialScope.wireNames());
+                            + "（合法值：{}）——该 key 凭据口径回落 meta 档（namespaces"
+                            + " 合法子集仍收窄）（2026-11-22 裁决：配错给 full 是静默放大，"
+                            + "给 meta 是显式收窄），请改正配置",
+                    key.getName(), key.getCredentialScope(), McpCredentialScope.wireNames());
+            legal = false;
         }
-        return McpCredentialScope.FULL;
+        if (!legal) {
+            return new McpCredentialPolicy(McpCredentialScope.META, null, fallbackNamespaces(key));
+        }
+        return new McpCredentialPolicy(scope, allowlist, namespaces);
+    }
+
+    /**
+     * 回落档的 namespaces 收窄保留（2026-11-22 终审 P2）：取原配置剔除空白项后的
+     * 合法子集——回落 meta 只该遮凭据，不该把目录/坐标可见范围顺手放大到全量
+     * （「显式收窄」的配置在回落档仍然生效，见 {@link #configKeyPolicy} 例外说明）。
+     * 原配置为 null/空 = 本就不限制，维持 null；原配置非空而合法子集为空（全部项
+     * 非法，无从保留）才置 null（维度放开）并 WARN 说明。
+     */
+    private static Set<String> fallbackNamespaces(McpProperties.Key key) {
+        List<String> original = key.getNamespaces();
+        if (original == null || original.isEmpty()) {
+            return null;
+        }
+        List<String> pruned = normalizeTrimmed(original);
+        if (pruned.isEmpty()) {
+            log.warn("[Infrastructure] yml key \"{}\" 回落 meta 档时 namespaces 原配置非空"
+                    + " 但全部项为空白（无从保留合法子集）：命名空间维度只能放开（null），"
+                    + "请改正配置（每项须为非空白 namespaceId；留空清单 = 不限制）",
+                    key.getName());
+            return null;
+        }
+        return new LinkedHashSet<String>(pruned);
+    }
+
+    /**
+     * 清单归一（去空去重、trim、顺序保留）——与 {@code McpKeySpec.normalize} 同一语义。
+     * 不直接复用它是因为那是 key 包的 package-private 方法（key 域只读，不改可见性），
+     * 本地这六行是同一判据在装配侧的最小落地。
+     */
+    private static List<String> normalizeTrimmed(List<String> values) {
+        LinkedHashSet<String> distinct = new LinkedHashSet<String>();
+        if (values != null) {
+            for (String value : values) {
+                if (value != null && !value.trim().isEmpty()) {
+                    distinct.add(value.trim());
+                }
+            }
+        }
+        return new ArrayList<String>(distinct);
     }
 
     static boolean constantTimeEquals(String left, String right) {

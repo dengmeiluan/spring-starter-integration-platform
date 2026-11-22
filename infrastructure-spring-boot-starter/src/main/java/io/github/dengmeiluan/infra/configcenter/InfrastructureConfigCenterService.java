@@ -161,6 +161,15 @@ public interface InfrastructureConfigCenterService {
      * （没看到全文就不该能覆盖写），不是缺陷。
      *
      * @return {@link InfrastructureConfigPublishResult}，md5 = 发布后内容的 MD5（hex 小写）
+     *
+     * <p><b>灰度（beta）形态（2026-11-22 betaIps 全链）</b>：{@code request.betaIps} 可空 =
+     * 正式发布（既有语义零变化）；非空 = 灰度发布——内容只对列表内 IP 的客户端生效，
+     * <b>正式内容不动</b>（Nacos v1 betaIps 请求头语义，生命周期与 CAS 语义见
+     * {@code NacosDataPlaneClient#publishConfig(…, betaIps)} 契约注释：普通发布不清除
+     * beta；服务端读远端读到的仍是正式内容，baseMd5 比对锁正式基线）。守卫链对灰度
+     * **全量同样生效**（public 两道红线 / 组白名单 / 生产开关——灰度也是写）；形态非法
+     * （非 IPv4 点分 / 空条目 / 超上限 20）在守卫链最前 BizException 400。审计成功行
+     * reason_code 落 {@code PUBLISH_BETA} 标记（失败行维持失败短码）。
      */
     InfrastructureConfigPublishResult publish(InfrastructureConfigPublishRequest request);
 

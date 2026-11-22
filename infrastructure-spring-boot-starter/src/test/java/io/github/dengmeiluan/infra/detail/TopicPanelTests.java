@@ -3,17 +3,25 @@ package io.github.dengmeiluan.infra.detail;
 import org.junit.platform.suite.api.SelectClasses;
 import org.junit.platform.suite.api.Suite;
 
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogOrigin;
+import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.catalog.InfrastructureProductType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureProviderType;
 import io.github.dengmeiluan.infra.catalog.InfrastructureResourceType;
+import io.github.dengmeiluan.infra.catalog.InfrastructureScanStatus;
 import io.github.dengmeiluan.infra.catalog.InfrastructureSource;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerificationTarget;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionResolver;
 import io.github.dengmeiluan.infra.core.RocketMqTopicPanelProbe;
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper;
+import io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper;
 import io.github.dengmeiluan.infra.model.ResolvedInfrastructureConnection;
 import io.github.dengmeiluan.infra.model.SecretState;
 import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.provider.AliyunCloudInventoryGateway;
 import io.github.dengmeiluan.infra.provider.model.CloudNamedResource;
+import io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO;
 import org.junit.jupiter.api.Test;
 import java.util.Arrays;
@@ -23,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode;
@@ -32,7 +41,13 @@ import io.github.dengmeiluan.infra.core.KafkaCatalogDataPlane;
 import io.github.dengmeiluan.infra.core.KafkaConsumerGroupPanelSnapshot;
 import io.github.dengmeiluan.infra.core.KafkaTopicPanelSnapshot;
 import java.util.ArrayList;
+import java.time.LocalDateTime;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * TopicPanelTests 域套件容器：成员为原有测试类，原样收录为静态嵌套类。
@@ -86,8 +101,8 @@ public final class TopicPanelTests {
                     routeRows, config, groupRows, false, 1, false);
 
             InfrastructureResourcePanelVO panels =
-                    new InfrastructureRocketMqTopicDetailPanelProvider(
-                            resolver(), probe(data), cloudGateway())
+                    provider(probe(data), catalogMapper(Collections.emptyList()),
+                            scanStateMapper(null))
                             .buildPanels(source(), target());
             assertEquals("ROCKETMQ_TOPIC", panels.getPanelKind());
             assertEquals(3, panels.getSections().size());
@@ -114,8 +129,8 @@ public final class TopicPanelTests {
                             Collections.emptyList(), Collections.emptyMap(),
                             Collections.emptyList(), true, 60, false);
             InfrastructureResourcePanelVO.Section groups =
-                    new InfrastructureRocketMqTopicDetailPanelProvider(
-                            resolver(), probe(data), cloudGateway())
+                    provider(probe(data), catalogMapper(Collections.emptyList()),
+                            scanStateMapper(null))
                             .buildPanels(source(), target()).getSections().get(2);
             assertEquals("共 60 个消费组，仅展示前 50 个", groups.getNote());
         }
@@ -127,8 +142,8 @@ public final class TopicPanelTests {
                             Collections.emptyList(), Collections.emptyMap(),
                             Collections.emptyList(), false, 0, false);
             InfrastructureResourcePanelVO.Section groups =
-                    new InfrastructureRocketMqTopicDetailPanelProvider(
-                            resolver(), probe(data), cloudGateway())
+                    provider(probe(data), catalogMapper(Collections.emptyList()),
+                            scanStateMapper(null))
                             .buildPanels(source(), target()).getSections().get(2);
             assertEquals(0, groups.getRows().size());
             assertTrue(groups.getNote() != null
@@ -152,8 +167,9 @@ public final class TopicPanelTests {
                     .registrationAlias("rmq-cloud").instanceId("mq-1")
                     .safeAttributes(Collections.emptyMap())
                     .build();
-            InfrastructureResourcePanelVO panels = new InfrastructureRocketMqTopicDetailPanelProvider(
-                    resolver(), probeUnused, gateway).buildPanels(aliyunSource, target());
+            InfrastructureResourcePanelVO panels = provider(probeUnused, gateway,
+                    catalogMapper(Collections.emptyList()), scanStateMapper(null))
+                    .buildPanels(aliyunSource, target());
             assertEquals("ROCKETMQ_TOPIC_CLOUD", panels.getPanelKind());
             InfrastructureResourcePanelVO.Section topic = panels.getSections().get(0);
             assertTrue(topic.getEntries().stream().anyMatch(entry ->
@@ -173,10 +189,10 @@ public final class TopicPanelTests {
                     .safeAttributes(Collections.emptyMap())
                     .build();
             assertThrows(UnsupportedOperationException.class,
-                    () -> new InfrastructureRocketMqTopicDetailPanelProvider(
-                            resolver(), probe(new RocketMqTopicPanelProbe.TopicPanelData(
-                                    Collections.emptyList(), Collections.emptyMap(),
-                                    Collections.emptyList(), false, 0, false)), cloudGateway())
+                    () -> provider(probe(new RocketMqTopicPanelProbe.TopicPanelData(
+                            Collections.emptyList(), Collections.emptyMap(),
+                            Collections.emptyList(), false, 0, false)),
+                            catalogMapper(Collections.emptyList()), scanStateMapper(null))
                             .buildPanels(selfHosted, target()));
         }
 
@@ -198,8 +214,8 @@ public final class TopicPanelTests {
                             queueRows, connectionRows, 25.5, false, false, 3, false);
 
             InfrastructureResourcePanelVO panels =
-                    new InfrastructureRocketMqTopicDetailPanelProvider(
-                            resolver(), groupProbe(data), cloudGateway())
+                    provider(groupProbe(data), catalogMapper(Collections.emptyList()),
+                            scanStateMapper(null))
                             .buildPanels(source(), target(InfrastructureResourceType.CONSUMER_GROUP));
             assertEquals("ROCKETMQ_CONSUMER_GROUP", panels.getPanelKind());
             assertEquals(4, panels.getSections().size());
@@ -234,8 +250,8 @@ public final class TopicPanelTests {
                             Collections.emptyList(), Collections.emptyList(),
                             0, true, false, 0, false);
             InfrastructureResourcePanelVO panels =
-                    new InfrastructureRocketMqTopicDetailPanelProvider(
-                            resolver(), groupProbe(data), cloudGateway())
+                    provider(groupProbe(data), catalogMapper(Collections.emptyList()),
+                            scanStateMapper(null))
                             .buildPanels(source(), target(InfrastructureResourceType.CONSUMER_GROUP));
             Map<String, String> kv = new LinkedHashMap<>();
             panels.getSections().get(0).getEntries()
@@ -260,8 +276,8 @@ public final class TopicPanelTests {
                     .registrationAlias("rmq-cloud").instanceId("mq-1")
                     .safeAttributes(Collections.emptyMap())
                     .build();
-            InfrastructureResourcePanelVO panels = new InfrastructureRocketMqTopicDetailPanelProvider(
-                    resolver(), probeUnused, cloudGateway())
+            InfrastructureResourcePanelVO panels = provider(probeUnused,
+                    catalogMapper(Collections.emptyList()), scanStateMapper(null))
                     .buildPanels(aliyunSource, target(InfrastructureResourceType.CONSUMER_GROUP));
             assertEquals("ROCKETMQ_CONSUMER_GROUP", panels.getPanelKind());
             assertTrue(panels.getSections().get(0).getEntries().stream().anyMatch(
@@ -278,10 +294,10 @@ public final class TopicPanelTests {
                     .safeAttributes(Collections.emptyMap())
                     .build();
             assertThrows(UnsupportedOperationException.class,
-                    () -> new InfrastructureRocketMqTopicDetailPanelProvider(
-                            resolver(), groupProbe(new RocketMqTopicPanelProbe.GroupPanelData(
-                                    Collections.emptyList(), Collections.emptyList(),
-                                    0, false, false, 0, false)), cloudGateway())
+                    () -> provider(groupProbe(new RocketMqTopicPanelProbe.GroupPanelData(
+                            Collections.emptyList(), Collections.emptyList(),
+                            0, false, false, 0, false)),
+                            catalogMapper(Collections.emptyList()), scanStateMapper(null))
                             .buildPanels(selfHosted,
                                     target(InfrastructureResourceType.CONSUMER_GROUP)));
         }
@@ -293,6 +309,213 @@ public final class TopicPanelTests {
             assertEquals("只写", InfrastructureRocketMqTopicDetailPanelProvider.permText("2"));
             assertEquals("禁止读写", InfrastructureRocketMqTopicDetailPanelProvider.permText("0"));
             assertEquals(null, InfrastructureRocketMqTopicDetailPanelProvider.permText("x"));
+        }
+
+        /* 2026-11-22 INSTANCE 收编：provider 新增目录/扫描态聚合依赖（catalog 只读
+           COUNT + scan_state 最近态）。既有 topic/group 实时面用例不走这两条查询，
+           stub 成空集；接口方法多，mockito mock 而非匿名类。 */
+
+        private static InfrastructureRocketMqTopicDetailPanelProvider provider(
+                RocketMqTopicPanelProbe probe,
+                InfrastructureResourceCatalogMapper catalogMapper,
+                InfrastructureResourceScanStateMapper scanStateMapper) {
+            return provider(probe, cloudGateway(), catalogMapper, scanStateMapper);
+        }
+
+        private static InfrastructureRocketMqTopicDetailPanelProvider provider(
+                RocketMqTopicPanelProbe probe,
+                AliyunCloudInventoryGateway gateway,
+                InfrastructureResourceCatalogMapper catalogMapper,
+                InfrastructureResourceScanStateMapper scanStateMapper) {
+            org.springframework.core.env.Environment environment =
+                    mock(org.springframework.core.env.Environment.class);
+            when(environment.getActiveProfiles()).thenReturn(new String[0]);
+            return new InfrastructureRocketMqTopicDetailPanelProvider(
+                    resolver(), probe, gateway, catalogMapper, scanStateMapper,
+                    new InfrastructureCatalogRuntime(environment));
+        }
+
+        private static InfrastructureResourceCatalogMapper catalogMapper(
+                List<InfrastructureFacetCountVO> counts) {
+            InfrastructureResourceCatalogMapper mapper =
+                    mock(InfrastructureResourceCatalogMapper.class);
+            when(mapper.selectInstanceResourceCounts(
+                    any(InfrastructureCatalogOrigin.class),
+                    any(InfrastructureProductType.class), any())).thenReturn(counts);
+            return mapper;
+        }
+
+        private static InfrastructureResourceScanStateMapper scanStateMapper(
+                InfrastructureResourceScanState state) {
+            InfrastructureResourceScanStateMapper mapper =
+                    mock(InfrastructureResourceScanStateMapper.class);
+            when(mapper.selectBySourceKeys(any(), anyList())).thenReturn(
+                    state == null ? Collections.emptyList()
+                            : Collections.singletonList(state));
+            return mapper;
+        }
+
+        private static InfrastructureVerificationTarget instanceTarget() {
+            return InfrastructureVerificationTarget.builder()
+                    .resourceKey("k").productType(InfrastructureProductType.ROCKETMQ)
+                    .resourceType(InfrastructureResourceType.INSTANCE)
+                    .resourceName("rmq-cluster").parentPath(null).build();
+        }
+
+        private static InfrastructureSource instanceSource() {
+            return InfrastructureSource.builder()
+                    .sourceKey("source-key-rmq")
+                    .providerType(InfrastructureProviderType.NACOS)
+                    .environment("uat").regionId("cn-shanghai")
+                    .productType(InfrastructureProductType.ROCKETMQ)
+                    .registrationAlias("uat-rmq-nacos").instanceId("rmq-cluster")
+                    .instanceName("rmq-cluster")
+                    .safeAttributes(Collections.emptyMap())
+                    .build();
+        }
+
+        @Test
+        void instancePanelAggregatesCatalogCountsAndScanHealth() {
+            InfrastructureFacetCountVO topics = new InfrastructureFacetCountVO();
+            topics.setFacetValue("TOPIC");
+            topics.setFacetCount(1234L);
+            InfrastructureFacetCountVO groups = new InfrastructureFacetCountVO();
+            groups.setFacetValue("CONSUMER_GROUP");
+            groups.setFacetCount(3L);
+            InfrastructureResourceScanState state = new InfrastructureResourceScanState();
+            state.setStatus(InfrastructureScanStatus.SUCCESS);
+            state.setLastAttemptAt(LocalDateTime.of(2026, 11, 22, 8, 0, 0));
+            state.setConsecutiveFailures(0);
+            InfrastructureResourceCatalogMapper catalogMapper =
+                    mock(InfrastructureResourceCatalogMapper.class);
+            when(catalogMapper.selectInstanceResourceCounts(any(), any(), any()))
+                    .thenReturn(Arrays.asList(topics, groups));
+            InfrastructureResourceScanStateMapper scanStateMapper =
+                    mock(InfrastructureResourceScanStateMapper.class);
+            when(scanStateMapper.selectBySourceKeys(any(), anyList()))
+                    .thenReturn(Collections.singletonList(state));
+
+            InfrastructureResourcePanelVO panels = provider(
+                    probe(new RocketMqTopicPanelProbe.TopicPanelData(
+                            Collections.emptyList(), Collections.emptyMap(),
+                            Collections.emptyList(), false, 0, false)),
+                    catalogMapper, scanStateMapper)
+                    .buildPanels(instanceSource(), instanceTarget());
+
+            assertEquals("ROCKETMQ_INSTANCE", panels.getPanelKind());
+            assertEquals(1, panels.getSections().size());
+            InfrastructureResourcePanelVO.Section overview = panels.getSections().get(0);
+            assertEquals(InfrastructureResourcePanelVO.SectionType.KV_TABLE,
+                    overview.getType());
+            Map<String, String> kv = new LinkedHashMap<>();
+            Map<String, InfrastructureResourcePanelVO.EntryState> entryStates =
+                    new LinkedHashMap<>();
+            overview.getEntries().forEach(entry -> {
+                kv.put(entry.getLabel(), entry.getValue());
+                entryStates.put(entry.getLabel(), entry.getState());
+            });
+            assertEquals("rmq-cluster", kv.get("实例"));
+            assertEquals("rmq-cluster", kv.get("实例名"));
+            assertEquals("uat", kv.get("环境"));
+            assertEquals("NACOS（配置中心）", kv.get("来源"));
+            assertEquals("1,234", kv.get("Topic 数"));
+            assertEquals("3", kv.get("消费组数"));
+            assertEquals(InfrastructureResourcePanelVO.EntryState.NEUTRAL,
+                    entryStates.get("Topic 数"));
+            assertTrue(kv.get("扫描健康").startsWith("正常（最近尝试"),
+                    "扫描健康应带最近尝试时间，实际: " + kv.get("扫描健康"));
+            assertEquals(InfrastructureResourcePanelVO.EntryState.OK,
+                    entryStates.get("扫描健康"));
+            // section note 声明非集群实时判定（目录聚合口径）
+            assertTrue(overview.getNote().contains("非集群实时"));
+            // 聚合下推维度锁：origin=REAL + 产品 + 实例（provider 聚合的口径证据）
+            org.mockito.Mockito.verify(catalogMapper).selectInstanceResourceCounts(
+                    eq(InfrastructureCatalogOrigin.REAL),
+                    eq(InfrastructureProductType.ROCKETMQ), eq("rmq-cluster"));
+            org.mockito.Mockito.verify(scanStateMapper).selectBySourceKeys(
+                    eq(InfrastructureCatalogOrigin.REAL), eq(Collections
+                            .singletonList("source-key-rmq")));
+        }
+
+        @Test
+        void instancePanelOmitsAbsentFieldsAndFlagsZeroCountsHonestly() {
+            // 自建来源：instanceName/environment 缺席如实省略；目录计数 0 = WARN
+            // （深扫未覆盖与确无在目录面不可分）；scan_state 无行 = 从未扫描 WARN。
+            InfrastructureSource bare = InfrastructureSource.builder()
+                    .sourceKey("source-key-self")
+                    .providerType(InfrastructureProviderType.SELF_HOSTED)
+                    .productType(InfrastructureProductType.ROCKETMQ)
+                    .registrationAlias("rmq-self").instanceId("rmq-self")
+                    .clusterAlias("rmq-self")
+                    .safeAttributes(Collections.emptyMap())
+                    .build();
+            InfrastructureVerificationTarget bareTarget =
+                    InfrastructureVerificationTarget.builder()
+                            .resourceKey("k").productType(InfrastructureProductType.ROCKETMQ)
+                            .resourceType(InfrastructureResourceType.INSTANCE)
+                            .resourceName("rmq-self").parentPath(null).build();
+
+            InfrastructureResourcePanelVO panels = provider(
+                    probe(new RocketMqTopicPanelProbe.TopicPanelData(
+                            Collections.emptyList(), Collections.emptyMap(),
+                            Collections.emptyList(), false, 0, false)),
+                    catalogMapper(Collections.emptyList()), scanStateMapper(null))
+                    .buildPanels(bare, bareTarget);
+
+            assertEquals("ROCKETMQ_INSTANCE", panels.getPanelKind());
+            Map<String, String> kv = new LinkedHashMap<>();
+            Map<String, InfrastructureResourcePanelVO.EntryState> entryStates =
+                    new LinkedHashMap<>();
+            panels.getSections().get(0).getEntries().forEach(entry -> {
+                kv.put(entry.getLabel(), entry.getValue());
+                entryStates.put(entry.getLabel(), entry.getState());
+            });
+            // 字段缺席=如实省略（不编造占位值）
+            assertFalse(kv.containsKey("实例名"), "instanceName 缺席不得出条目");
+            assertFalse(kv.containsKey("环境"), "environment 缺席不得出条目");
+            assertEquals("SELF_HOSTED（自建）", kv.get("来源"));
+            // 计数 0：WARN + 如实 hint（不冒充「确无」）
+            assertEquals("0", kv.get("Topic 数"));
+            assertEquals(InfrastructureResourcePanelVO.EntryState.WARN,
+                    entryStates.get("Topic 数"));
+            assertEquals("0", kv.get("消费组数"));
+            assertEquals(InfrastructureResourcePanelVO.EntryState.WARN,
+                    entryStates.get("消费组数"));
+            // 从未扫描：WARN（占位行语义）
+            assertTrue(kv.get("扫描健康").contains("从未扫描"));
+            assertEquals(InfrastructureResourcePanelVO.EntryState.WARN,
+                    entryStates.get("扫描健康"));
+            // 自建来源 INSTANCE 不再 unsupported（目录聚合面与实时面分派不同）
+            assertTrue(panels.getSections().get(0).getNote().contains("非集群实时"));
+        }
+
+        @Test
+        void registrySupportsRocketMqInstanceTopicAndConsumerGroupOnly() {
+            InfrastructureRocketMqTopicDetailPanelProvider provider = provider(
+                    probe(new RocketMqTopicPanelProbe.TopicPanelData(
+                            Collections.emptyList(), Collections.emptyMap(),
+                            Collections.emptyList(), false, 0, false)),
+                    catalogMapper(Collections.emptyList()), scanStateMapper(null));
+            InfrastructureResourceDetailPanelProviderRegistry registry =
+                    new InfrastructureResourceDetailPanelProviderRegistry(
+                            Collections.singletonList(provider));
+            // product+type 双键：INSTANCE 收编后三类型齐，其余 fail-closed
+            assertTrue(registry.supports(
+                    InfrastructureProductType.ROCKETMQ,
+                    InfrastructureResourceType.INSTANCE));
+            assertTrue(registry.supports(
+                    InfrastructureProductType.ROCKETMQ,
+                    InfrastructureResourceType.TOPIC));
+            assertTrue(registry.supports(
+                    InfrastructureProductType.ROCKETMQ,
+                    InfrastructureResourceType.CONSUMER_GROUP));
+            assertFalse(registry.supports(
+                    InfrastructureProductType.ROCKETMQ,
+                    InfrastructureResourceType.TABLE));
+            assertFalse(registry.supports(
+                    InfrastructureProductType.REDIS,
+                    InfrastructureResourceType.INSTANCE));
+            assertFalse(registry.supports(null, null));
         }
 
         private static Map<String, String> queueRow(

@@ -557,7 +557,10 @@
     <!-- 跨源组第一步：组清单（limit 由服务层传 上限+1 用于 truncated 判定）。
          HAVING count(distinct source_key)>1 走 idx_infra_resource_logical_identity
          分组（(catalog_origin, active, logical_identity) 索引前缀）；displayName
-         由逻辑组表 LEFT JOIN 补（无行=null，维护链滞后时如实给 null）。 -->
+         由逻辑组表 LEFT JOIN 补（无行=null，维护链滞后时如实给 null）。
+         2026-11-22 翻页补缺：OFFSET offset 与 200 上限配合真翻页；排序双键
+         （sourceCount desc + logical_identity asc）稳定，offset 翻页跨请求数据
+         漂移的重/漏由前端按 logicalKey 去重兜底。 -->
     <select id="selectAdoptionGroups"
             resultType="io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow">
         select c.logical_identity as logicalIdentity,
@@ -575,7 +578,24 @@
         group by c.logical_identity
         having count(distinct c.source_key) &gt; 1
         order by count(distinct c.source_key) desc, c.logical_identity asc
-        limit #{limit}
+        limit #{limit} offset #{offset}
+    </select>
+
+    <!-- 2026-11-22 RocketMQ INSTANCE 面板：同实例名下资源类型计数聚合（只读）。
+         类型集合写死 TOPIC/CONSUMER_GROUP（面板专用——RocketMQ 深扫只有这两类
+         物理资源行，INSTANCE 行本身不计数）；走 (catalog_origin, product_type,
+         instance_id) 等值过滤 + active 位。 -->
+    <select id="selectInstanceResourceCounts"
+            resultType="io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO">
+        select resource_type as facetValue,
+               count(1) as facetCount
+        from infra_resource_catalog
+        where catalog_origin = #{origin}
+          and active = true
+          and product_type = #{productType}
+          and instance_id = #{instanceId}
+          and resource_type in ('TOPIC', 'CONSUMER_GROUP')
+        group by resource_type
     </select>
 
     <!-- 跨源组第二步：组内单来源明细（identities ≤ 上限+1 个，IN 列表有界）。

@@ -732,6 +732,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                 request.setDataId(dataId);
                 request.setContent(content);
                 request.setBaseMd5(baseMd5);
+                // 2026-11-22 灰度发布（betaIps 全链）：可选透传（缺省 null=正式发布）。
+                // 形态校验/守卫链/审计 BETA 标记全在 service 层（与 REST 同一条链，
+                // MCP 面不重复裁决——同门判例）；本层只保证「不认识的形态原样交给
+                // service 拒」，绝不在 MCP 层静默丢弃 betaIps（那会把灰度变成全量）。
+                request.setBetaIps(str(args, "betaIps"));
                 InfrastructureConfigPublishResult published;
                 try {
                     published = configCenterService.publish(request);
@@ -3329,8 +3334,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "namespaceId", "group", "dataId");
         // 2026-11-21 配置写路径：发布一份配置全文（坐标三件+全文+乐观锁码+确认，
         // group 可空=public 分组，与 REST POST /config-center/publish 的 body 字段同名同义）。
+        // 2026-11-22 betaIps 全链：可选灰度 IP 列表（逗号分隔 IPv4，缺省=正式发布）。
         registerKnownArguments(known, "infra_config_center.publish-config",
-                "namespaceId", "group", "dataId", "content", "baseMd5", "confirm");
+                "namespaceId", "group", "dataId", "content", "baseMd5", "betaIps", "confirm");
         // 2026-11-21 波10 DELETE 链：删除一份配置（坐标三件+乐观锁码+确认；expectedMd5
         // 在 MCP 面必传防误删——REST 面可空，见 invoker 分支注释；与 REST POST
         // /config-center/delete 的 body 字段同名同义。content 一概不收：删除没有内容语义，

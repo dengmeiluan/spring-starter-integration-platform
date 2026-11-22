@@ -4,6 +4,7 @@ import { auditOpType, fetchPublishAudit, type ConfigPublishAuditRecord } from '.
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import { softBreakPoints } from './softBreak';
 import { formatHistoryTimestamp, shortMd5 } from './history';
+import { isBetaAuditReason } from './configPublishFlow';
 
 /*
  * 页面级「发布流水」抽屉（2026-11-21 波9 W-F2a）：跨配置、全库按时间倒序的
@@ -317,9 +318,39 @@ export default function ConfigPublishStreamDrawer({
                   whiteSpace: 'nowrap',
                   color: record.success ? 'var(--qh-primary)' : 'var(--qh-error)',
                 }}
-                title={record.success ? `${op === 'DELETE' ? '删除' : '发布'}成功` : `被拒：${record.reasonCode ?? '未知原因'}`}
+                title={record.success
+                  ? `${op === 'DELETE' ? '删除' : '发布'}成功${isBetaAuditReason(record.reasonCode) ? '（灰度：只推送到指定 IP，正式内容未动）' : ''}`
+                  : `被拒：${record.reasonCode ?? '未知原因'}`}
               >
-                {record.success ? '成功' : `被拒 ${record.reasonCode ?? ''}`}
+                {record.success ? (
+                  <>
+                    成功
+                    {/*
+                      灰度徽标（2026-11-22 betaIps 全链）：成功行 reason_code 含 BETA
+                      （服务端灰度成功行落 PUBLISH_BETA）时显示。琥珀档 var(--qh-warning)
+                      ——判例同 DELETE 行的警示档（语义色：灰度是「只影响部分实例」的
+                      需要人眼注意的动作，不是失败红）。失败行 reason_code 是失败短码，
+                      不含 BETA（服务端设计：失败语义优先），无徽标。
+                    */}
+                    {isBetaAuditReason(record.reasonCode) ? (
+                      <span
+                        data-testid="cc-beta-badge"
+                        style={{
+                          marginLeft: 6,
+                          padding: '0 4px',
+                          border: '1px solid var(--qh-warning)',
+                          borderRadius: 'var(--infra-radius-sm)',
+                          color: 'var(--qh-warning)',
+                          fontSize: 11,
+                          lineHeight: '16px',
+                          display: 'inline-block',
+                        }}
+                      >
+                        灰度
+                      </span>
+                    ) : null}
+                  </>
+                ) : `被拒 ${record.reasonCode ?? ''}`}
               </Typography.Text>
             </div>
             );

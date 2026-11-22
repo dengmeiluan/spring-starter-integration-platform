@@ -178,10 +178,30 @@ public class McpProperties {
          *
          * <p>为什么 yml key 也要有：四档口径此前只随面板签发的 store key 走，yml bootstrap key
          * 一律 full——宿主用 bootstrap key 接外包/排障工单时没有第二层可收。
-         * 留空 = full（存量 key 行为零变化）；非空但未知由装配侧 WARN 后回落 full
-         * （判例见 {@code McpAccessService#principalFromConfig}），不阻断启动。
+         * 留空 = full（存量 key 行为零变化）；非空但未知（或 fieldAllowlist/namespaces
+         * 任一非法）由装配侧 WARN 后回落 <b>meta 最严档</b>（2026-11-22 细粒度三件套
+         * 引入后的统一裁决，理由见 {@code McpAccessService#configKeyPolicy} 的 javadoc），
+         * 不阻断启动。
          */
         private String credentialScope;
+        /**
+         * 字段级白名单（2026-11-22，与 store key 的 {@code McpKeySpec.fieldAllowlist} 同一
+         * 词汇表——{@link io.github.dengmeiluan.infra.mcp.key.McpKeyFieldCatalog} 是唯一真相）。
+         *
+         * <p>为什么 yml key 也要有：口径四档是粗裁，bootstrap key 接排障工单时
+         * 「endpoint-account 档只许看 url/host」这类字段级收窄此前只有面板签发的 store key
+         * 能配，yml 侧没有第二层。留空 = 不限制；配了未知字段/密码类字段不拒启动
+         * （REST 签发链是 400，yml 装配链是 WARN 后回落最严档——fail-open 警告 vs
+         * fail-closed 拒启的取舍见 {@code McpAccessService#configKeyPolicy} 的 javadoc）。
+         */
+        private List<String> fieldAllowlist = new ArrayList<>();
+        /**
+         * 命名空间作用域（2026-11-22，与 store key 同语义）：null/空 = 不限制；非空 =
+         * 该 key 只能触达所列 namespaceId（仅约束连接/配置两面）。含空白项按非法处理
+         * （WARN 后回落最严档，与 {@code McpKeyService#requireNamespaces} 的空白项拒绝
+         * 同一判据——「以为圈了 ns-a、实际圈了个空串」是作用域错觉）。
+         */
+        private List<String> namespaces = new ArrayList<>();
 
         public String getName() {
             return name;
@@ -221,6 +241,24 @@ public class McpProperties {
 
         public void setCredentialScope(String credentialScope) {
             this.credentialScope = credentialScope;
+        }
+
+        public List<String> getFieldAllowlist() {
+            return fieldAllowlist;
+        }
+
+        public void setFieldAllowlist(List<String> fieldAllowlist) {
+            this.fieldAllowlist = fieldAllowlist == null
+                    ? new ArrayList<String>() : fieldAllowlist;
+        }
+
+        public List<String> getNamespaces() {
+            return namespaces;
+        }
+
+        public void setNamespaces(List<String> namespaces) {
+            this.namespaces = namespaces == null
+                    ? new ArrayList<String>() : namespaces;
         }
     }
 }

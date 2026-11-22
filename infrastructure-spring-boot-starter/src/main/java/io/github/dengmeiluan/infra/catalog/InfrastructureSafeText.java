@@ -17,6 +17,17 @@ public final class InfrastructureSafeText {
             ".*[^\\s/:]+:[^\\s@]+@[^\\s]+.*");
     private static final Pattern CREDENTIAL_PATTERN = Pattern.compile(
             "(?i).*(?:^|[?&;\\s])(?:password|passwd|pwd|token|secret|credential|access[_-]?key|username|user)\\s*[:=].*");
+    /**
+     * 2026-11-22 波10 R186（兵蚁「宽词误报」清尾）：解析器语法错误的**固定搭配**——
+     * {@code unexpected token: '}'} / {@code unknown token 'SELECT'} 家族。token 在
+     * 这些搭配里指**语法符号**（表达式/SQL 求值器的高频报错文案），不是凭据；不豁免的
+     * 话整条文案被 {@code ***} 吞掉，语法错误现场（哪个符号、哪一行）一起丢失。
+     * 只豁免「限定词+token+[:=]」这个搭配点本身：同串若还有真凭据形态
+     * （如 {@code unexpected token: '}', password=x}），剥掉搭配后 CREDENTIAL_PATTERN
+     * 仍命中——宁可多吞不少吞的保守方向不变。
+     */
+    private static final Pattern PARSER_TOKEN_PHRASE = Pattern.compile(
+            "(?i)(?:unexpected|unknown|unrecognized)\\s+token\\s*[:=]");
     private static final Pattern CREDENTIAL_KEY_PATTERN = Pattern.compile(
             ".*(password|passwd|pwd|token|secret|credential|access[_-]?key|username|user).*");
 
@@ -35,9 +46,18 @@ public final class InfrastructureSafeText {
         return USERINFO_PATTERN.matcher(value).matches();
     }
 
-    /** 值是否呈凭据形态（{@code passwd=xxx} / {@code password: xxx} 等）——键名判定之外的双保险。 */
+    /**
+     * 值是否呈凭据形态（{@code passwd=xxx} / {@code password: xxx} 等）——键名判定之外的双保险。
+     *
+     * <p>2026-11-22 R186：先剥掉解析器语法错误搭配（{@link #PARSER_TOKEN_PHRASE}）再判
+     * ——token 一词在 {@code unexpected token:} 里是语法符号不是凭据（宽词误报的唯一
+     * 实测形态；{@code user} 一词经同批语料验证无误报——「user guide:」等形态因词后
+     * 必须紧跟 {@code :=} 天然不命中，JDBC {@code user=root} 是账号坐标、按判例该吞）。
+     */
     public static boolean isCredentialShaped(String value) {
-        return CREDENTIAL_PATTERN.matcher(value).matches();
+        String candidate = value == null ? ""
+                : PARSER_TOKEN_PHRASE.matcher(value).replaceAll(" ");
+        return CREDENTIAL_PATTERN.matcher(candidate).matches();
     }
 
     /**

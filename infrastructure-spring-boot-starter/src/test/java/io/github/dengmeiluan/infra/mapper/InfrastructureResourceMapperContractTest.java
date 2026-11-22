@@ -526,13 +526,15 @@ class InfrastructureResourceMapperContractTest {
         assertTrue(matrix.contains("source_key in ( ? , ? )"));
         assertFalse(matrix.contains("limit"), "矩阵格数有界（实例×类型），刻意不带 LIMIT");
 
-        // 跨源组第一步：HAVING > 1 + displayName LEFT JOIN + 上限绑定参数
+        // 跨源组第一步：HAVING > 1 + displayName LEFT JOIN + 上限/翻页绑定参数
         params.put("limit", 201);
+        params.put("offset", 0);
         String groups = render(catalogAndState, CATALOG_NAMESPACE
                 + ".selectAdoptionGroups", params).replaceAll("\\s+", " ");
         assertTrue(groups.contains("having count(distinct c.source_key) > 1"));
         assertTrue(groups.contains("left join infra_resource_logical_group g"));
-        assertTrue(groups.contains("limit ?"));
+        assertTrue(groups.contains("limit ? offset ?"),
+                "2026-11-22 翻页补缺：offset 必须绑定参数（与 200 上限配合真翻页）");
 
         // 跨源组第二步：identity IN 双列表
         params.put("identities", Arrays.asList(repeatHex(64), repeatHex(64)));
@@ -588,6 +590,23 @@ class InfrastructureResourceMapperContractTest {
                 + ".selectAdoptedGroupTotal", params).replaceAll("\\s+", " ");
         assertTrue(adoptedTotal.contains("having count(distinct c.source_key) > 1"));
         assertTrue(adoptedTotal.contains("source_key in ( ? , ? )"));
+
+        // 2026-11-22 RocketMQ INSTANCE 面板:同实例计数聚合——类型集合写死 + 绑定参数
+        Map<String, Object> instanceParams = new LinkedHashMap<>();
+        instanceParams.put("origin", InfrastructureCatalogOrigin.REAL);
+        instanceParams.put("productType",
+                io.github.dengmeiluan.infra.catalog.InfrastructureProductType.ROCKETMQ);
+        instanceParams.put("instanceId", "rmq-cluster");
+        String instanceCounts = render(catalogAndState, CATALOG_NAMESPACE
+                + ".selectInstanceResourceCounts", instanceParams)
+                .replaceAll("\\s+", " ");
+        assertTrue(instanceCounts.contains(
+                "resource_type in ('TOPIC', 'CONSUMER_GROUP')"));
+        assertTrue(instanceCounts.contains("product_type = ?"));
+        assertTrue(instanceCounts.contains("instance_id = ?"));
+        assertTrue(instanceCounts.contains("group by resource_type"));
+        assertFalse(instanceCounts.contains("${"),
+                "实例计数查询不得出现未绑定拼接");
 
         String reconcile = render(catalogAndState, SCAN_STATE_NAMESPACE
                 + ".selectCountReconciliation", params).replaceAll("\\s+", " ");
@@ -676,7 +695,9 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-21 波8 B3:聚合观测 + catalog-stats 扩维(只读聚合)
                 "selectUnconfirmedShardCandidates", "selectAdoptedGroupTotal",
                 // 2026-11-22 配置→资源反查(dataId 精确匹配;授权下推;limit=上限+1 truncated 判定)
-                "selectReferencingResources"));
+                "selectReferencingResources",
+                // 2026-11-22 RocketMQ INSTANCE 面板:同实例资源类型计数聚合(只读)
+                "selectInstanceResourceCounts"));
         assertEquals(expectedCatalogMethods,
                 Arrays.stream(catalogMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedParamNames = new LinkedHashMap<>();
@@ -718,7 +739,7 @@ class InfrastructureResourceMapperContractTest {
         expectedParamNames.put("selectInstanceTypeMatrix",
                 Arrays.asList("origin", "authzSourceKeys"));
         expectedParamNames.put("selectAdoptionGroups",
-                Arrays.asList("origin", "authzSourceKeys", "limit"));
+                Arrays.asList("origin", "authzSourceKeys", "limit", "offset"));
         expectedParamNames.put("selectAdoptionSources",
                 Arrays.asList("origin", "authzSourceKeys", "identities"));
         // 2026-11-21 波8 B3:聚合观测 + catalog-stats 扩维的参数名单
@@ -729,6 +750,9 @@ class InfrastructureResourceMapperContractTest {
         // 2026-11-22 配置→资源反查的参数名单(namespaceId/group 可空=不过滤该维)
         expectedParamNames.put("selectReferencingResources", Arrays.asList(
                 "origin", "namespaceId", "group", "dataId", "authzSourceKeys", "limit"));
+        // 2026-11-22 RocketMQ INSTANCE 面板:同实例计数聚合的参数名单
+        expectedParamNames.put("selectInstanceResourceCounts", Arrays.asList(
+                "origin", "productType", "instanceId"));
         for (Method method : catalogMapper.getDeclaredMethods()) {
             assertTrue(Modifier.isPublic(method.getModifiers()));
             assertEquals(expectedParamNames.get(method.getName()), paramNames(method));

@@ -588,3 +588,19 @@
 .cce-json-string{color:var(--qh-code-string)}
 .cce-json-number{color:var(--qh-warning)}
 .cce-json-keyword{color:var(--qh-primary)}
+/* ── 2026-11-22 JSON 树视图（查看抽屉，对标 ES SettingsGrid 层级折叠；紧凑写法守样式预算）──
+   容器与 .config-center-content 同底同高同字族（视觉上是同一块代码区的另一种呈现）；
+   缩进=每级 18px（折叠钮位宽）；命中柔底/当前命中外框与文本态 is-hit/mark 同令牌。 */
+.cc-json-tree{margin:12px 0 0;padding:12px;background:var(--qh-muted-bg);border-radius:var(--infra-radius-lg);font-family:var(--qh-mono);font-size:var(--infra-font-size-group);line-height:1.65;max-height:calc(100vh - 320px);overflow:auto}
+.cc-tree-tools{display:flex;align-items:center;gap:8px;margin-top:12px}
+.cc-tree-row{display:flex;align-items:baseline;gap:2px}
+.cc-tree-children{margin-left:18px}
+.cc-tree-toggle{border:0;background:transparent;cursor:pointer;color:var(--qh-text-secondary);padding:0 2px;width:16px;font-family:var(--qh-mono)}
+.cc-tree-spacer{display:inline-block;width:16px}
+.cc-tree-key{color:var(--qh-text)}
+.cc-tree-colon{color:var(--infra-text-tertiary)}
+.cc-tree-brace,.cc-tree-close{color:var(--qh-text-secondary)}
+.cc-tree-summary{color:var(--qh-text-tertiary);margin-left:6px;font-variant-numeric:tabular-nums}
+.cc-tree-val{color:var(--qh-primary);overflow-wrap:anywhere}
+.cc-tree-row.is-hit{background:var(--qh-warning-bg)}
+.cc-tree-row.is-cur{outline:2px solid var(--qh-warning)}

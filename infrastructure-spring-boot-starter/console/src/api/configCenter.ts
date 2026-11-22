@@ -235,6 +235,12 @@ export async function publishConfig(params: {
   content: string;
   /** GET /config 拿到的 ETag（内容 md5 hex）；null=旧网关无锁直发。 */
   baseMd5: string | null;
+  /**
+   * 灰度（beta）IP 列表（2026-11-22 betaIps 全链）：逗号分隔 IPv4（已过 verdictBetaIps
+   * 裁决）；缺省不携带 = 正式发布。服务端守卫链对灰度同样生效，成功审计行
+   * reason_code=PUBLISH_BETA（发布流水按它显示「灰度」徽标）。
+   */
+  betaIps?: string;
 }): Promise<ConfigPublishResult> {
   const data = await request.post<unknown, unknown>(`${BASE}/publish`, {
     namespaceId: params.namespaceId,
@@ -242,6 +248,7 @@ export async function publishConfig(params: {
     dataId: params.dataId,
     content: params.content,
     ...(params.baseMd5 ? { baseMd5: params.baseMd5 } : {}),
+    ...(params.betaIps ? { betaIps: params.betaIps } : {}),
   }, {
     timeout: 60_000,
     suppressGlobalError: true,

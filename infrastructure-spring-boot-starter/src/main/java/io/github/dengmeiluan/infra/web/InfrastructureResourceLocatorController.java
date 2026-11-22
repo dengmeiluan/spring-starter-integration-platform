@@ -220,19 +220,23 @@ public class InfrastructureResourceLocatorController {
     /**
      * 2026-11-21 波7 K4（跨源收养审计）：跨源组（同逻辑键多来源，上限 200+truncated）
      * + 孤儿嫌疑（扫描态异常且仍有活跃资源）。只挂 view + authzSourceKeys 下推。
+     * 2026-11-22 翻页补缺：offset 可选参数（默认 0）与 200 上限配合的真翻页——
+     * 截断时响应 nextOffset，前端「加载更多」原样回传取下一页。
      */
     @GetMapping("/adoption-audit")
     @PreAuthorize("hasAuthority('infra:resource-locator:view')")
     public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO>> adoptionAudit(
+            @RequestParam(required = false, defaultValue = "0") int offset,
             HttpServletRequest request) {
-        InfrastructureRequestFieldGuard.requireOnly(request);
-        auditEnrichment.setResource("action=ADOPTION_AUDIT;status=STARTED");
+        InfrastructureRequestFieldGuard.requireOnly(request, "offset");
+        auditEnrichment.setResource("action=ADOPTION_AUDIT;offset=" + offset
+                + ";status=STARTED");
         io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO result =
-                service.adoptionAudit(accessScope());
+                service.adoptionAudit(offset, accessScope());
         int groupCount = result == null || result.getAdoptedGroups() == null
                 ? 0 : result.getAdoptedGroups().size();
-        auditEnrichment.setResource("action=ADOPTION_AUDIT;adoptedGroups=" + groupCount
-                + ";status=SUCCESS");
+        auditEnrichment.setResource("action=ADOPTION_AUDIT;offset=" + offset
+                + ";adoptedGroups=" + groupCount + ";status=SUCCESS");
         return noStore(Result.ok(result));
     }
 

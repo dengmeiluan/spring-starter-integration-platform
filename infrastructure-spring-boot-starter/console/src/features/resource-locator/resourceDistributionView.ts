@@ -227,6 +227,52 @@ export function adoptionAuditAbsent(audit: AdoptionAuditVO | null | undefined): 
   return audit === null || audit === undefined;
 }
 
+/* ══ 2026-11-22 翻页补缺：跨源组「加载更多」的累积视图模型 ══ */
+
+/** 多页累积结果：groups=各页 adoptedGroups 串接去重；翻页态由最后一页说话。 */
+export interface AdoptionAuditAccumulated {
+  groups: AdoptionAuditVO['adoptedGroups'];
+  /** 后端还有下一页时的下一页起点（null=翻完或旧后端无翻页）。 */
+  nextOffset: number | null;
+  /** 旧后端截断但无 nextOffset（端点不支持翻页）——渲染层保留静态「已截断」标注。 */
+  truncatedWithoutPaging: boolean;
+}
+
+/**
+ * 第一页（props 注入）+ Drawer 内追加页合并：
+ * - groups 按 logicalKey 去重（先出现优先——offset 翻页跨请求数据漂移时重行
+ *   不二现；漏行是目录快照的固有口径，不冒充全量）；
+ * - 翻页态取**最后一个非空页**（首页截断 + 追加页翻完 = 翻完）；
+ * - 全部页缺席（null/undefined）→ 空视图 + nextOffset=null（诚实降级）。
+ */
+export function accumulateAdoptionAudit(
+  first: AdoptionAuditVO | null | undefined,
+  extraPages: Array<AdoptionAuditVO | null | undefined>,
+): AdoptionAuditAccumulated {
+  const pages = [first, ...extraPages].filter(
+    (page): page is AdoptionAuditVO => page !== null && page !== undefined,
+  );
+  const groups: AdoptionAuditVO['adoptedGroups'] = [];
+  const seenKeys = new Set<string>();
+  for (const page of pages) {
+    for (const group of page.adoptedGroups ?? []) {
+      const logicalKey = group?.logicalKey ?? '';
+      if (!logicalKey || seenKeys.has(logicalKey)) continue;
+      seenKeys.add(logicalKey);
+      groups.push(group);
+    }
+  }
+  const last = pages.length ? pages[pages.length - 1] : null;
+  const nextOffset = typeof last?.nextOffset === 'number' ? last.nextOffset : null;
+  return {
+    groups,
+    nextOffset,
+    truncatedWithoutPaging: last !== null
+      && Boolean(last.truncated)
+      && typeof last?.nextOffset !== 'number',
+  };
+}
+
 /* ══ 2026-11-21 波8 B3：聚合观测 + 对账 + 扩维的视图模型 ══ */
 
 /** 分片模式分布行（adoption-audit 观测；复用 memberHistogram 的横条渲染范式）。 */

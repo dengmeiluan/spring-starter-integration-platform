@@ -868,7 +868,7 @@ class InfrastructureResourceLocatorServiceImplTest {
         String identityB = repeat('d', 64);
         stubAuditScope();
         when(catalogMapper.selectAdoptionGroups(
-                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201)))
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201), eq(0)))
                 .thenReturn(Arrays.asList(
                         adoptionGroup(identityA, 2L, "orders"),
                         adoptionGroup(identityB, 2L, null)));
@@ -888,7 +888,7 @@ class InfrastructureResourceLocatorServiceImplTest {
                 .thenReturn(Collections.singletonList(
                         orphanRow(repeat('b', 64), "NACOS", "FAILED", seen, 42L)));
 
-        InfrastructureAdoptionAuditVO result = service.adoptionAudit(BOTH);
+        InfrastructureAdoptionAuditVO result = service.adoptionAudit(0, BOTH);
 
         assertFalse(result.isTruncated());
         assertEquals(2, result.getAdoptedGroups().size());
@@ -922,7 +922,7 @@ class InfrastructureResourceLocatorServiceImplTest {
             groupRows.add(adoptionGroup("identity-" + i, 2L, null));
         }
         when(catalogMapper.selectAdoptionGroups(
-                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201)))
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201), eq(0)))
                 .thenReturn(groupRows);
         when(catalogMapper.selectAdoptionSources(
                 eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), anyList()))
@@ -932,16 +932,54 @@ class InfrastructureResourceLocatorServiceImplTest {
                 any(LocalDateTime.class)))
                 .thenReturn(Collections.emptyList());
 
-        InfrastructureAdoptionAuditVO result = service.adoptionAudit(BOTH);
+        InfrastructureAdoptionAuditVO result = service.adoptionAudit(0, BOTH);
 
         assertTrue(result.isTruncated(), "第 201 行存在即截断（不装全量）");
         assertEquals(200, result.getAdoptedGroups().size());
+        assertEquals(Integer.valueOf(200), result.getNextOffset(),
+                "截断时 nextOffset=offset+200（前端「加载更多」回传取下一页）");
         // 第二步只对前 200 组取明细（IN 列表有界）
         ArgumentCaptor<List<String>> identities = ArgumentCaptor.forClass(List.class);
         verify(catalogMapper).selectAdoptionSources(
                 eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
                 identities.capture());
         assertEquals(200, identities.getValue().size());
+    }
+
+    /**
+     * 2026-11-22 翻页补缺：offset 与 200 上限配合的真翻页语义——首页截断给
+     * nextOffset=200；续页（offset=200）空结果=翻完（truncated=false、nextOffset
+     * 仍下推 OFFSET 200 到 SQL）；负 offset 在任何 mapper 交互前拒绝。
+     */
+    @Test
+    void adoptionAuditPagesByOffsetAndRejectsNegativeOffset() {
+        stubAuditScope();
+        when(catalogMapper.selectAdoptionGroups(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
+                eq(201), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(Collections.emptyList());
+        // 组清单恒空 → 第二步按源聚合不触（空 identities 跳过），无需 stub
+        when(scanStateMapper.selectOrphanSuspects(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
+                any(LocalDateTime.class)))
+                .thenReturn(Collections.emptyList());
+
+        // 首页不截断：nextOffset=null（翻完，无「加载更多」）
+        InfrastructureAdoptionAuditVO firstPage = service.adoptionAudit(0, BOTH);
+        assertFalse(firstPage.isTruncated());
+        assertNull(firstPage.getNextOffset());
+
+        // 续页 offset=200：OFFSET 下推到 SQL；空结果=翻完（尾页空、nextOffset=null）
+        InfrastructureAdoptionAuditVO tailPage = service.adoptionAudit(200, BOTH);
+        assertFalse(tailPage.isTruncated(), "尾页空结果不截断");
+        assertNull(tailPage.getNextOffset());
+        verify(catalogMapper).selectAdoptionGroups(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
+                eq(201), eq(200));
+
+        // 负 offset：任何 mapper 交互前拒绝（INVALID_REQUEST）
+        assertCode(InfrastructureCatalogErrorCode.INVALID_REQUEST,
+                () -> service.adoptionAudit(-1, BOTH));
     }
 
     /**
@@ -954,7 +992,7 @@ class InfrastructureResourceLocatorServiceImplTest {
     void adoptionAuditDeliversObservabilityCountsAndDegradesIndividually() {
         stubAuditScope();
         when(catalogMapper.selectAdoptionGroups(
-                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201)))
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201), eq(0)))
                 .thenReturn(Collections.emptyList());
         when(scanStateMapper.selectOrphanSuspects(
                 eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS),
@@ -973,7 +1011,7 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
                 .thenReturn(Arrays.asList(hash, none));
 
-        InfrastructureAdoptionAuditVO result = service.adoptionAudit(BOTH);
+        InfrastructureAdoptionAuditVO result = service.adoptionAudit(0, BOTH);
 
         assertEquals(Long.valueOf(17L), result.getCandidatesUnconfirmed());
         assertEquals(2, result.getShardPatternCounts().size());
@@ -991,7 +1029,7 @@ class InfrastructureResourceLocatorServiceImplTest {
                 .thenThrow(new RuntimeException("statement timeout"));
         when(groupMapper.selectShardPatternCounts(any(), anyList()))
                 .thenThrow(new RuntimeException("statement timeout"));
-        InfrastructureAdoptionAuditVO degraded = service.adoptionAudit(BOTH);
+        InfrastructureAdoptionAuditVO degraded = service.adoptionAudit(0, BOTH);
         assertNull(degraded.getCandidatesUnconfirmed(), "观测失败必须 null（非 0 冒充）");
         assertNull(degraded.getShardPatternCounts());
         assertTrue(degraded.getAdoptedGroups().isEmpty());
@@ -1002,7 +1040,7 @@ class InfrastructureResourceLocatorServiceImplTest {
         assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
                 () -> service.instanceTypeMatrix(CONFIG_ONLY));
         assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
-                () -> service.adoptionAudit(CONFIG_ONLY));
+                () -> service.adoptionAudit(0, CONFIG_ONLY));
 
         verifyNoInteractions(catalogMapper, scanStateMapper, groupMapper);
         verifyNoInteractions(policy);

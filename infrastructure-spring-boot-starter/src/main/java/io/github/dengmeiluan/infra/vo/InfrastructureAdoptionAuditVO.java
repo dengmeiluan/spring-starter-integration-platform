@@ -89,6 +89,12 @@ public class InfrastructureAdoptionAuditVO {
     private List<AdoptedGroup> adoptedGroups;
     private List<OrphanSuspect> orphanSuspects;
     private boolean truncated;
+    /**
+     * 2026-11-22 翻页补缺：还有下一页时给「下一页起始组序号」（=请求 offset+200，
+     * 与上限配合的真翻页——前端把该值原样回传 offset 参数取下一页）；null=翻完
+     * 或旧后端无翻页（此时 truncated=true 是静态「已截断」标注，不得装全量）。
+     */
+    private Integer nextOffset;
     private long generatedAtEpochMs;
     /**
      * 2026-11-21 波8 B3（聚合准确度观测）：findIsolatedShardPeers 的反向统计——
@@ -107,6 +113,8 @@ public class InfrastructureAdoptionAuditVO {
     public void setOrphanSuspects(List<OrphanSuspect> orphanSuspects) { this.orphanSuspects = orphanSuspects; }
     public boolean isTruncated() { return truncated; }
     public void setTruncated(boolean truncated) { this.truncated = truncated; }
+    public Integer getNextOffset() { return nextOffset; }
+    public void setNextOffset(Integer nextOffset) { this.nextOffset = nextOffset; }
     public long getGeneratedAtEpochMs() { return generatedAtEpochMs; }
     public void setGeneratedAtEpochMs(long generatedAtEpochMs) { this.generatedAtEpochMs = generatedAtEpochMs; }
     public Long getCandidatesUnconfirmed() { return candidatesUnconfirmed; }

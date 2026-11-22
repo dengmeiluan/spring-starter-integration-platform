@@ -226,6 +226,109 @@ export function normalizePublishReceipt(
   };
 }
 
+/* ── 灰度（beta）发布（2026-11-22 betaIps 全链）───────────────────────── */
+
+/** 灰度 IP 上限（与服务端 BETA_IPS_MAX 同值钉死；v1 协议无上限，护栏防整网灰度）。 */
+export const BETA_IPS_MAX = 20;
+
+/**
+ * 单个 IPv4 点分十进制判据（与服务端 normalizeBetaIps 同口径）：4 段、每段数字
+ * 0-255、不许前导零（010 非规范形态）。IPv6/CIDR 不收——v1 betaIps 的语义是
+ * 「客户端 IP 列表」，不是网段。
+ */
+export function isValidIPv4(value: string): boolean {
+  const parts = value.split('.');
+  if (parts.length !== 4) {
+    return false;
+  }
+  return parts.every((part) => {
+    if (!/^\d{1,3}$/.test(part)) {
+      return false;
+    }
+    if (part.length > 1 && part.startsWith('0')) {
+      return false;
+    }
+    return Number(part) <= 255;
+  });
+}
+
+/** 灰度 IP tags 的裁决结果：可发布形态、非法项、去重后的合法列表。 */
+export interface BetaIpsVerdict {
+  /** 全部合法、非空、去重后 ≤BETA_IPS_MAX——可以携带 betaIps 发布。 */
+  ok: boolean;
+  /** 非法条目（原样保留，界面标红用）。 */
+  invalid: string[];
+  /** 合法条目去重保序。 */
+  valid: string[];
+  /** ok=false 的人话原因（按钮 title 用；ok=true 时为 null）。 */
+  reason: string | null;
+}
+
+/**
+ * 灰度 IP 列表裁决（纯函数，抽屉的 tags 输入直接喂）：逐条 trim、空串剔除（输入法
+ * 残留）、合法 IPv4 收进 valid（去重保序）、非法收进 invalid。裁决口径与服务端
+ * normalizeBetaIps 一致（两端契约：服务端还会再拒一遍——纵深）。
+ */
+export function verdictBetaIps(tags: readonly string[]): BetaIpsVerdict {
+  const invalid: string[] = [];
+  const valid: string[] = [];
+  for (const raw of tags) {
+    const tag = raw.trim();
+    if (!tag) {
+      continue;
+    }
+    if (isValidIPv4(tag)) {
+      if (!valid.includes(tag)) {
+        valid.push(tag);
+      }
+    } else {
+      invalid.push(tag);
+    }
+  }
+  if (invalid.length > 0) {
+    return { ok: false, invalid, valid, reason: `存在 ${invalid.length} 个非法 IP（期望 IPv4 点分形态，如 10.0.0.1）` };
+  }
+  if (valid.length === 0) {
+    return { ok: false, invalid, valid, reason: '灰度发布至少需要一个目标 IP' };
+  }
+  if (valid.length > BETA_IPS_MAX) {
+    return { ok: false, invalid, valid, reason: `灰度 IP 超上限（${valid.length} > ${BETA_IPS_MAX}）` };
+  }
+  return { ok: true, invalid, valid, reason: null };
+}
+
+/**
+ * 灰度门禁（与服务端守卫链同一判据，只是前端提前置灰——「红线对灰度同样生效」的
+ * 前端面）：public 命名空间无条件拒（写红线，无开关）；生产命名空间默认拒
+ * （allow-publish-production 同一门开关对灰度一体）。返回 null = 可灰度。
+ *
+ * <p>注意口径：这是**灰度入口**的置灰判据（提前示警），正式发布按钮维持既有行为
+ * （服务端裁决 + precheck 示警）——灰度是新增能力，从第一天就按红线置灰；
+ * 正式路径的交互改动不在本刀范围。
+ */
+export function betaGateBlocked(opts: {
+  namespaceIsPublic?: boolean;
+  namespaceIsProduction?: boolean;
+}): string | null {
+  if (opts.namespaceIsPublic === true) {
+    return 'public 命名空间严格禁止写入——灰度同样是写，服务端无条件拒绝（无任何开关可放行）';
+  }
+  if (opts.namespaceIsProduction === true) {
+    return '生产命名空间默认禁止发布——灰度同样是写，与正式发布同一门开关（allow-publish-production）';
+  }
+  return null;
+}
+
+/**
+ * 审计 reason_code 是否灰度行：**精确等于** PUBLISH_BETA（与后端
+ * REASON_CODE_PUBLISH_BETA 标记字面量逐字约定，成功灰度行只落这一个值）。
+ * 此前用含式匹配（includes('BETA')）——未来新增含 BETA 字样的其它语义码
+ * （如 BETA_DISABLED 之类的失败/撤销短码）会误亮灰度徽标，精确匹配防未来误亮。
+ */
+export function isBetaAuditReason(reasonCode: string | null | undefined): boolean {
+  return reasonCode === 'PUBLISH_BETA';
+}
+
 /* ── 草稿 vs 远端的本地行级 diff ────────────────────────────────────── */
 
 /** 与视图层 diffView.DiffLineKind 同词表（EQUAL 而非后端的 SAME——diffLinesForView 按它筛）。 */
