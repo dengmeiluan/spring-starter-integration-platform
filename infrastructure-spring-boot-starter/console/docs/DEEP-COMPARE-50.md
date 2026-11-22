@@ -1486,3 +1486,23 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 - **R211 [兵蚁终审+修复工蚁七条清零]**:兵蚁无 P0;P1×3 全修=①导入探测竞态(闭包捕获 scope+落地比对,不等丢弃重探+scope 切换全部行重置 pending 与 dataId 分支同口径)②审计追加页幽灵组(会话序号)③深 JSON build 递归炸渲染;P2×3=IPv4 判据后端改 ASCII(**Character.isDigit 认 Unicode 数字,「١٩٢.168.0.1」被当 192 放行**——三处判据互指注释)/树态切历史版重置(补 activeHistory?.nid 依赖)/isBetaAuditReason 精确匹配(=== 'PUBLISH_BETA' 防未来误亮)。README 申报 2400+ 随迁。
 - **R212 [⭐判死清单=「不可优化」边界立法]**:以下项判「设计使然/挂账/宁少勿滥」,后续不得当「待优化」重提——①REDIS 库/键级资源=设计取舍(键空间不可枚举,单键探测 redis-key-probe 已覆盖);②结构指纹相似度聚类+库名环境前缀归并=设计使然(STRUCTURE_DRIFT 标记不归并;环境前缀剥离只存在于 diff 配对);③配置本地镜像缓存表=判死(数据面实时性是卖点,脱敏纪律评审成本>收益);④服务端内容闸(512K/脱敏嗅探/校验门仅 UI 面,REST/MCP 直发可绕)=既有缺口挂账(守卫链+CAS 拦坐标不拦内容;台账记录,后续若立项须含 MCP 面同闸);⑤stopBeta(beta 转正式)=Nacos 协议事实挂账(宿主数据面控制台操作,javadoc 在案);⑥alias_text 列检索路由未用=设计使然(别名已进 search_text);⑦扫描进度 REST=WS 已覆盖;⑧PgIT 三件=需接入方真库凭据显式触发;⑨客户端名册 34 家=宁少勿滥(官方文档亲核);⑩live-search prod 禁/refresh 权限收紧=宿主治理域红线;⑪Milvus rowCount 无上限/收养处置写动作=兵蚁记档维持。
 - **验证矩阵**:后端 clean 全量 **4414/4414 BUILD SUCCESS**(+38)→修复后再 clean 全量(见发版章);前端全量 **2410 条 2409 过+1 skip 0 失败**(+62)+typecheck 0+build 7.94s+**交互探针 18/18**+样式预算 8783≤8787。改动面 51+8 文件。
+
+### 波13 发版执行章——2.0.114 上产线(2026-11-22 11:5x~12:1x,用户令「全部推进到不可优化再发布」;三波全量 2.0.113→2.0.114)
+
+**「不可优化」判定成立**:兵蚁终审无 P0+P1×3/P2×3 全修清零(R211)+判死清单 11 项立法(R212)——设计使然/挂账/宁少勿滥三类边界正式记档,后续不得当「待优化」重提。
+
+**发版链**:
+- bump 2.0.114 五处(仓根 README/README_EN/QUICKSTART+starter pom/README;台账历史记载不动)→aa22685c;readmeNumbers 5/5+申报 2400+ 随迁。
+- **mvn clean deploy 在线全量 4415/0 一次成功**→nexus thirdparty 上架;三向 md5 **1acfce9f**(nexus 拉回=本地 target=本地仓)+BOOT-INF=0+波13 指纹全在 jar(betaIps 8 处全链/referencing-resources/adoptionAudit/V20 V21 note 类 7 件;MSYS strings 不存在判例→python zipfile 抽)。
+- **quotehub 发版通道已演进**:quotehub-ops/deploy2.py 退役→scripts/release.py(-DskipTests 构建+单次版本号同注前后端+ensure_releasable_branch 只查 behind 不查 ahead=clone 内 bump 合规+--target backend 局部发版能力在)。**主树 pom 停在 2.0.100=历次均 clone 内 bump 不动主树的延续**。
+- 隔离 clone(本地引用克隆零流量)@299fd16→bump infra 2.0.100→2.0.114(276f759)+拷 .env→`py -X utf8 release.py --project-root .. --mode deploy --target backend`→**发版完成 20261122120117**。
+- **产线 Flyway 19→20→21 干净应用 1.3s**(V20 saved_view CHECK 放宽+V21 resource_note 纯 CREATE,V19 判例安全形态;PostgreSQL 16.14 比 Flyway 支持版新的 WARN 无害)+Spring Boot 启动成功+release.py 验证完成。
+
+**产线回归矩阵(全过)**:
+- ✅字节四向闭合:产线主 jar 内嵌 infrastructure-spring-boot-starter-2.0.114.RELEASE.md5=**1acfce9f**≡nexus≡本地(SSH python zipfile 抽;三层引号转义被吃→**base64 通道**判例再演;set_missing_host_key_policy 拼写坑)
+- ✅console 200(带 index.html)+MCP 握手 2024-11-05(服务卡 6 工具协议面正常)
+- ✅三新端点产线存在性:referencing-resources/note/adoption-audit 全 401(路由在+鉴权把门,匿名拒=部署且被权限守卫)
+- ⚠版本回读=前端旧版 20261122.113334(backend-only 发版预期:对方 lane 今晨全量发的 1.0.83 前端;前后端版本不同=release.py 设计形态,前端升级提示按钮会亮)
+- 遗留:npm publish 仍候用户单独令(PUBLISH.md 手册就绪);PgIT 三件待接入方真库凭据触发。
+
+**波11+12+13 三波总账**:nexus 2.0.113→2.0.114(后端 4274→4415 净+141 测试,前端 2276→2410 净+134 测试);提交链 e73dabf1(波11 65 文件)→42641d2a(波12 73 文件)→2ae03cc3(波13 54 文件)+aa22685c(bump)。
