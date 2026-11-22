@@ -1557,4 +1557,11 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 - **R231 视觉核对闭环**:design-review 24 图零横向溢出+连接 KPI 带放大图 AI 复核(五卡 4 线/末卡无悬空线/间距均匀)+CDP 运行时实证(末卡 border-right:0/:has 命中/三钮 24 整);**首轮 AI 整页报「悬空竖线」经放大图+运行时复核推翻=误报(正常间距)——R91 判例再演:AI 审图结论当线索不当实据**。
 - **克制记档**:S2 斥候内联 style 逃逸清单(~90 处离标尺值)只收「同容器族内混用」5 组,散布族内自洽项不动(过度统一引回归);spacingScale 守卫只管 CSS 文件=内联生态按族收敛是长期债记档。
 - **门禁终态**:前端全量 **2493/0**(+16)·tsc0·lint0·build 6.12s·**audit-symmetry 0 超差**·**audit-alignment 0 超差**·探针 18/18。未 bump=随下波发版。
+
+### 波15 发版执行章——2.0.116 上产线(2026-11-22 20:5x~21:1x,用户令「直接发布 quotehub 验证全部细节」;bump c51358c1)
+
+- bump 五处→**mvn clean deploy 在线全量 4483/0 一次成功**→nexus 三向 md5 **8aebd5b7**(≡本地 target≡本地仓)+BOOT-INF=0。
+- quotehub 隔离 clone --no-hardlinks @5512ac4(对方 lane 1.0.85 esquerystudio 线,无冲突)bump 2.0.100→2.0.116+commit→拷 .env→`python -X utf8 scripts/release.py --mode deploy --target backend`→**发版完成 20261122210330**,Spring Boot 启动成功+验证完成。
+- **产线全细节核验全过**(verify-rel116.py,SSH paramiko+base64):①四向字节链 PASS(产线主 jar 内嵌 infra 2.0.116 md5≡nexus≡本地,两层 zipfile 解包);②**波15 前端四指纹逐字命中**——信号链 grid `repeat(auto-fit,minmax(150px,1fr))`×1(chip24×8/:last-of-type×1 同在 CSS 面)+发布流水 `min(1004px, 100vw)`×1(JS 面,JSX 内联字符串)——⭐判例:**指纹验证必须先分面:CSS 指纹在 CSS 资产,JSX 内联字符串指纹在 JS 资产,搜错面=假阴性**(首验 1004 在 CSS 搜 0 命中险误判);③console 200(index.html)+MCP initialize 200+diff-history 401 把门+版本回读 200(20261122.170620);④零 DDL 干净启动(V22 未动)。
+- 提交链:77b12d65(波15 功能)→c1b0481f(台账)→c51358c1(bump)。npm publish 仍候登录(未变)。
 - **遗留候令**:npm publish(PUBLISH.md 就绪)/PgIT 真库触发。
