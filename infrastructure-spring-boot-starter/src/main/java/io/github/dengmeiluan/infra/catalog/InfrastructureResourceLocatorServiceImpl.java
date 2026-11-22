@@ -838,16 +838,47 @@ public class InfrastructureResourceLocatorServiceImpl
                                 normalized.pageSize, effectiveSourceKeys,
                                 normalized.locationHealthStates)),
                         projectionQueryExecutor);
-        long total = joinQuery(totalFuture);
-        if (total < 0L || total > maxSearchGroups) {
-            throw invalidRequest();
-        }
+        /* 2026-11-22 波16 W-C1（产线实测 search 10.2s≈2×5s 双超时叠加）：join 顺序
+           对调为 page→count——主查询超时仍走既有 500 语义（主数据不可降级），但
+           **只等一次 5s**，不再先 join count 把响应拖到 count+page 双超时；count
+           独立 try-catch 降级：失败 → total 退化为主查询行数的下界估算
+           （offset+本页行数）+ totalReliable=false（PageResult 既有契约，MCP 工具层
+           McpToolInvoker 已按该标记收口「翻完」判定）。读码核对前端
+           （ResourceLocatorPage）：total 无 null 档且消费形态 `result.total || 0`——
+           给 0 会误触「EXACT 空结果自动回退 CONTAINS」分支并强制回第 1 页；下界
+           估算让分页器可用，「至少有这些」不冒充精确总数。估算不参与
+           maxSearchGroups 校验（该校验只约束真实 COUNT，估算由内部分页参数上界
+           封顶；keyset 场景 pageNum 是近似锚点）。 */
         List<InfrastructureResourceSearchDoc> page = safeDocs(joinQuery(pageFuture));
+        Long counted = null;
+        try {
+            counted = joinQuery(totalFuture);
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] search count 查询失败，total 降级为本页下界"
+                    + "估算（totalReliable=false，主查询结果不受影响）：{}",
+                    ex.toString());
+        }
+        long total;
+        boolean totalReliable;
+        if (counted != null) {
+            if (counted < 0L || counted > maxSearchGroups) {
+                throw invalidRequest();
+            }
+            total = counted;
+            totalReliable = true;
+        } else {
+            total = (long) offsetOf(normalized.pageNum, normalized.pageSize)
+                    + page.size();
+            totalReliable = false;
+        }
         List<InfrastructureResourceGroupVO> records = page.isEmpty()
                 ? Collections.<InfrastructureResourceGroupVO>emptyList()
                 : assembleGroupVOs(runtime.origin(), page, allowed, effectiveSourceKeys);
-        return new PageResult<>(total, Collections.unmodifiableList(
-                decorateOwnerNames(records)));
+        PageResult<InfrastructureResourceGroupVO> searchResult =
+                new PageResult<>(total, Collections.unmodifiableList(
+                        decorateOwnerNames(records)));
+        searchResult.setTotalReliable(totalReliable);
+        return searchResult;
     }
 
     /**
@@ -1199,6 +1230,71 @@ public class InfrastructureResourceLocatorServiceImpl
                 instant(note == null ? null : note.getUpdatedAt()));
     }
 
+    /* ══ 2026-11-22 波16 W-C1：聚合面（catalog-stats / instance-type-matrix /
+       adoption-audit）60s 缓存 + 单飞防击穿。产线实报「进入页面加载关联资源非常
+       卡顿」：实测 catalog-stats 8.4s / adoption-audit 11.2s+500 / matrix 2.4s——
+       根因是共享库 IO 窒息下聚合 SQL 撞 starter 5s statement timeout。沿 optionFacets
+       缓存判例（TTL 60s + ConcurrentHashMap + 键 = origin + allowed 内容标识——
+       权限档互不串扰，仅按 origin 缓存会把全开结果泄露给受限用户；投影表 5min
+       双写所以 60s 延迟可接受），miss 才查询。
+       单飞：超时场景下并发同键请求若各自 miss 会重复发起同样的 5s 聚合，把连接池
+       拖垮——per-key 锁（guard map + synchronized + double-check）让并发同键只
+       计算一次，等待者在锁内复查缓存直接拿结果。降级返回（子聚合缺席形态）同样
+       入缓存：窒息期反复重查只会加剧竞争（单飞只防并发不防串行），60s 窗口后
+       自动重试；loader 抛异常（防御路径）才不落缓存。 ══ */
+    private static final long AGGREGATE_CACHE_TTL_MILLIS = 60_000L;
+    private final ConcurrentHashMap<String, AggregateEntry<InfrastructureCatalogStatsVO>> catalogStatsCache =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AggregateEntry<InfrastructureInstanceTypeMatrixVO>> instanceTypeMatrixCache =
+            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AggregateEntry<InfrastructureAdoptionAuditVO>> adoptionAuditCache =
+            new ConcurrentHashMap<>();
+    /** 单飞锁 guard（键与缓存键同串；条目数 = 权限档组合数，随 allowed 组合有界）。 */
+    private final ConcurrentHashMap<String, Object> aggregateLockGuards =
+            new ConcurrentHashMap<>();
+
+    /** 缓存条目：cachedAt 非 final——TTL 过期测试反射推进用（同包）。 */
+    static final class AggregateEntry<T> {
+        long cachedAt;
+        final T value;
+
+        AggregateEntry(long cachedAt, T value) {
+            this.cachedAt = cachedAt;
+            this.value = value;
+        }
+    }
+
+    private static boolean aggregateEntryFresh(AggregateEntry<?> entry) {
+        return entry != null
+                && System.currentTimeMillis() - entry.cachedAt < AGGREGATE_CACHE_TTL_MILLIS;
+    }
+
+    /**
+     * 聚合面缓存内核：TTL 命中直返；miss 走 per-key 单飞（等待者锁内 double-check，
+     * 计算者完成后直接复用），loader 正常返回（含子聚合降级形态）才 put——异常
+     * 冒泡不落缓存，下次调用立即重试。缓存命中返回共享实例，调用方只读（controller
+     * 仅序列化；generatedAtEpochMs 停留在数据生成时刻是正确语义而非陈旧缺陷）。
+     */
+    private <T> T aggregateWithCache(
+            ConcurrentHashMap<String, AggregateEntry<T>> cache,
+            String cacheKey,
+            java.util.function.Supplier<T> loader) {
+        AggregateEntry<T> hit = cache.get(cacheKey);
+        if (aggregateEntryFresh(hit)) {
+            return hit.value;
+        }
+        Object guard = aggregateLockGuards.computeIfAbsent(cacheKey, key -> new Object());
+        synchronized (guard) {
+            hit = cache.get(cacheKey);
+            if (aggregateEntryFresh(hit)) {
+                return hit.value;
+            }
+            T computed = loader.get();
+            cache.put(cacheKey, new AggregateEntry<>(System.currentTimeMillis(), computed));
+            return computed;
+        }
+    }
+
     /**
      * Task 7：catalogStats 切投影表唯一路径（GROUPING SETS 单查询，2.0.0 性能终局）。
      * 旧 5 聚合并行版实测 DB 侧 worker 竞争 900ms（每查询各扫一次半连接）；单查询
@@ -1213,42 +1309,66 @@ public class InfrastructureResourceLocatorServiceImpl
                 policy.allowedCatalogScope(
                         access, InfrastructureCatalogAction.SEARCH,
                         EnumSet.allOf(InfrastructureResourceType.class)));
-        InfrastructureCatalogStatsVO result = new InfrastructureCatalogStatsVO();
         if (allowed.isEmpty()) {
             // 越权修复先例（Task 6）：无任何有权 location → 零计数（等价旧 TrustedLocationFilter
-            // 1=0 语义），不触投影查询
-            result.setLogicalCount(0L);
-            result.setPhysicalCount(0L);
-            result.setTypeCounts(Collections.emptyList());
-            result.setStructureCounts(Collections.emptyList());
-            result.setProductTypeCounts(Collections.emptyList());
-            result.setProductStructureCounts(Collections.emptyList());
-            result.setEnvironmentCounts(Collections.emptyList());
-            result.setMemberHistogram(emptyMemberHistogram());
-            result.setProviderCounts(Collections.emptyList());
-            result.setSourceReconcile(Collections.emptyList());
-            result.setAdoptedGroupTotal(0L);
-            return result;
+            // 1=0 语义），不触投影查询；恒定结果不占缓存
+            return zeroStats();
         }
-        List<String> authzSourceKeys =
-                resolveAuthorizedSourceKeys(runtime.origin(), allowed);
+        // 波16 W-C1：60s 缓存（键含权限档，沿 optionFacets 判例）+ 单飞防击穿；
+        // 授权 key 解析一并进 miss 分支——命中时全程 0 查询。
+        return aggregateWithCache(catalogStatsCache,
+                runtime.origin().name() + ":stats:" + allowed.hashCode(),
+                () -> computeCatalogStats(runtime.origin(), allowed));
+    }
+
+    /** 零值 stats（无权 location / 无授权源短路共用形状）：零计数 + 空列表，不触投影查询。 */
+    private static InfrastructureCatalogStatsVO zeroStats() {
+        InfrastructureCatalogStatsVO result = new InfrastructureCatalogStatsVO();
+        result.setLogicalCount(0L);
+        result.setPhysicalCount(0L);
+        result.setTypeCounts(Collections.emptyList());
+        result.setStructureCounts(Collections.emptyList());
+        result.setProductTypeCounts(Collections.emptyList());
+        result.setProductStructureCounts(Collections.emptyList());
+        result.setEnvironmentCounts(Collections.emptyList());
+        result.setMemberHistogram(emptyMemberHistogram());
+        result.setProviderCounts(Collections.emptyList());
+        result.setSourceReconcile(Collections.emptyList());
+        result.setAdoptedGroupTotal(0L);
+        return result;
+    }
+
+    private InfrastructureCatalogStatsVO computeCatalogStats(
+            InfrastructureCatalogOrigin origin, List<InfrastructureAllowedLocation> allowed) {
+        List<String> authzSourceKeys = resolveAuthorizedSourceKeys(origin, allowed);
         if (authzSourceKeys.isEmpty()) {
             // V7 解析空集 = 无授权源（fail-closed）：零计数，不触投影查询
-            result.setLogicalCount(0L);
-            result.setPhysicalCount(0L);
-            result.setTypeCounts(Collections.emptyList());
-            result.setStructureCounts(Collections.emptyList());
-            result.setProductTypeCounts(Collections.emptyList());
-            result.setProductStructureCounts(Collections.emptyList());
-            result.setEnvironmentCounts(Collections.emptyList());
-            result.setMemberHistogram(emptyMemberHistogram());
-            result.setProviderCounts(Collections.emptyList());
-            result.setSourceReconcile(Collections.emptyList());
-            result.setAdoptedGroupTotal(0L);
-            return result;
+            return zeroStats();
         }
-        List<InfrastructureCatalogStatsAggregateVO> rows = safeStatsRows(
-                docMapper.statsAggregate(runtime.origin(), authzSourceKeys));
+        InfrastructureCatalogStatsVO result = new InfrastructureCatalogStatsVO();
+        /* 波16 W-C1（兑现波7 挂账「stats 聚合超时降级 null 而非 500」）：主 GROUPING
+           SETS 聚合独立降级——产线实测 8.4s 撞 5s statement timeout 把整条
+           catalog-stats 炸成 500。核对前端降级档后定案（console/src/api/
+           infrastructure.ts CatalogStats + LocatorHero.tsx）：主五维（logicalCount/
+           physicalCount/typeCounts/structureCounts/productTypeCounts/
+           productStructureCounts）前端**无 null 档**（stats.logicalCount.toLocaleString()
+           与 typeCounts.map 直接消费，null 会 TypeError）——降级为**零值形态**（与上方
+           无权短路分支同构：Hero 显 0、列漏斗空，不炸）；五扩维 api 类型注释已带
+           显式 `| null` 降级档，维持既有独立 null 降级。行集非空时的形状违约（缺
+           总计行/维度列 null）仍是 internalError 防御路径——不降级不缓存。 */
+        List<InfrastructureCatalogStatsAggregateVO> rows;
+        boolean mainDegraded = false;
+        try {
+            rows = safeStatsRows(docMapper.statsAggregate(origin, authzSourceKeys));
+        } catch (InfrastructureCatalogException defensive) {
+            // 行集 null → internalError（形状违约）：维持 500 且不落缓存，不参与降级
+            throw defensive;
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] catalog-stats 主聚合失败，本次主五维降级零值形态"
+                            + "（五扩维独立降级不受影响）：{}", ex.toString());
+            rows = Collections.emptyList();
+            mainDegraded = true;
+        }
         long logicalCount = 0L;
         Long physicalCount = null;
         List<InfrastructureCatalogStatsVO.TypeCount> typeCounts = new ArrayList<>();
@@ -1298,7 +1418,12 @@ public class InfrastructureResourceLocatorServiceImpl
             }
         }
         if (physicalCount == null) {
-            throw internalError();
+            if (!mainDegraded) {
+                // 行集非空但总计行缺席 = mapper 契约违约（防御路径）：维持 500 且不落缓存
+                throw internalError();
+            }
+            // 主聚合降级（空行集）：零值形态收尾（logicalCount 已 0、四列表已空）
+            physicalCount = 0L;
         }
         // 展示顺序与旧 order by logicalCount desc 语义一致（GROUPING SETS 各分组集
         // 无法统一 SQL 排序，服务侧补排）
@@ -1546,24 +1671,51 @@ public class InfrastructureResourceLocatorServiceImpl
                 policy.allowedCatalogScope(
                         access, InfrastructureCatalogAction.SEARCH,
                         EnumSet.allOf(InfrastructureResourceType.class)));
+        if (allowed.isEmpty()) {
+            return emptyMatrix();
+        }
+        // 波16 W-C1：60s 缓存 + 单飞（键含权限档，沿 optionFacets 判例）；产线实测
+        // 2.4s 卡顿同源（共享库 IO 窒息撞 statement timeout）。
+        return aggregateWithCache(instanceTypeMatrixCache,
+                runtime.origin().name() + ":matrix:" + allowed.hashCode(),
+                () -> computeInstanceTypeMatrix(runtime.origin(), allowed));
+    }
+
+    /** 空矩阵（无权 location / 无授权源短路，与降级形态同构）：cells 空列表 + 零计数。 */
+    private static InfrastructureInstanceTypeMatrixVO emptyMatrix() {
         InfrastructureInstanceTypeMatrixVO result = new InfrastructureInstanceTypeMatrixVO();
         result.setGeneratedAtEpochMs(System.currentTimeMillis());
-        if (allowed.isEmpty()) {
-            result.setCells(Collections.emptyList());
-            result.setInstanceCount(0);
-            result.setTypeCount(0);
-            return result;
-        }
-        List<String> authzSourceKeys =
-                resolveAuthorizedSourceKeys(runtime.origin(), allowed);
+        result.setCells(Collections.emptyList());
+        result.setInstanceCount(0);
+        result.setTypeCount(0);
+        return result;
+    }
+
+    private InfrastructureInstanceTypeMatrixVO computeInstanceTypeMatrix(
+            InfrastructureCatalogOrigin origin, List<InfrastructureAllowedLocation> allowed) {
+        List<String> authzSourceKeys = resolveAuthorizedSourceKeys(origin, allowed);
         if (authzSourceKeys.isEmpty()) {
+            // V7 解析空集 = 无授权源（fail-closed）：空矩阵，不触事实表查询
+            return emptyMatrix();
+        }
+        InfrastructureInstanceTypeMatrixVO result = new InfrastructureInstanceTypeMatrixVO();
+        result.setGeneratedAtEpochMs(System.currentTimeMillis());
+        /* 波16 W-C1：矩阵查询独立降级——VO 无 available/errorCode 三态字段，降级
+           形态 = 空列表 + WARN（矩阵是概览面，降级不 500；前端 InstanceTypeMatrixDrawer
+           对空 cells 有既有空态「当前目录没有实例×类型的聚合数据」，不冒充数据）。
+           mapper 返回 null / 行形状违约维持 internalError 防御路径（不降级不缓存）。 */
+        List<InfrastructureInstanceTypeMatrixVO.Cell> cells;
+        try {
+            cells = readRetry(() ->
+                    catalogMapper.selectInstanceTypeMatrix(origin, authzSourceKeys));
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] instance-type-matrix 聚合失败，本次降级空矩阵"
+                            + "（概览面降级不 500）：{}", ex.toString());
             result.setCells(Collections.emptyList());
             result.setInstanceCount(0);
             result.setTypeCount(0);
             return result;
         }
-        List<InfrastructureInstanceTypeMatrixVO.Cell> cells = readRetry(() ->
-                catalogMapper.selectInstanceTypeMatrix(runtime.origin(), authzSourceKeys));
         if (cells == null) {
             throw internalError();
         }
@@ -1606,33 +1758,57 @@ public class InfrastructureResourceLocatorServiceImpl
                 policy.allowedCatalogScope(
                         access, InfrastructureCatalogAction.SEARCH,
                         EnumSet.allOf(InfrastructureResourceType.class)));
+        if (allowed.isEmpty()) {
+            return emptyAudit();
+        }
+        // 波16 W-C1：60s 缓存 + 单飞。键含 offset（翻页形态：不同页不同结果，
+        // 前端「加载更多」按 nextOffset 回传取页——同页窗内命中缓存，数据稳定）。
+        return aggregateWithCache(adoptionAuditCache,
+                runtime.origin().name() + ":audit:" + allowed.hashCode()
+                        + ':' + offset,
+                () -> computeAdoptionAudit(offset, runtime.origin(), allowed));
+    }
+
+    /** 空审计（无权 location / 无授权源短路共用形状）：两清单空 + 无翻页。 */
+    private static InfrastructureAdoptionAuditVO emptyAudit() {
         InfrastructureAdoptionAuditVO result = new InfrastructureAdoptionAuditVO();
         result.setGeneratedAtEpochMs(System.currentTimeMillis());
-        if (allowed.isEmpty()) {
-            result.setAdoptedGroups(Collections.emptyList());
-            result.setOrphanSuspects(Collections.emptyList());
-            result.setTruncated(false);
-            result.setNextOffset(null);
-            result.setCandidatesUnconfirmed(0L);
-            result.setShardPatternCounts(Collections.emptyList());
-            return result;
-        }
-        List<String> authzSourceKeys =
-                resolveAuthorizedSourceKeys(runtime.origin(), allowed);
+        result.setAdoptedGroups(Collections.emptyList());
+        result.setOrphanSuspects(Collections.emptyList());
+        result.setTruncated(false);
+        result.setNextOffset(null);
+        result.setCandidatesUnconfirmed(0L);
+        result.setShardPatternCounts(Collections.emptyList());
+        return result;
+    }
+
+    private InfrastructureAdoptionAuditVO computeAdoptionAudit(
+            int offset, InfrastructureCatalogOrigin origin,
+            List<InfrastructureAllowedLocation> allowed) {
+        List<String> authzSourceKeys = resolveAuthorizedSourceKeys(origin, allowed);
         if (authzSourceKeys.isEmpty()) {
-            result.setAdoptedGroups(Collections.emptyList());
-            result.setOrphanSuspects(Collections.emptyList());
-            result.setTruncated(false);
-            result.setNextOffset(null);
-            result.setCandidatesUnconfirmed(0L);
-            result.setShardPatternCounts(Collections.emptyList());
-            return result;
+            // V7 解析空集 = 无授权源（fail-closed）：空审计，不触事实表查询
+            return emptyAudit();
         }
+        InfrastructureAdoptionAuditVO result = new InfrastructureAdoptionAuditVO();
+        result.setGeneratedAtEpochMs(System.currentTimeMillis());
+        /* 波16 W-C1（产线实测 11.2s+500）：审计主体三查（组清单 / 组内按源聚合 /
+           孤儿嫌疑）各自独立降级——VO 无三态字段，降级形态 = 该清单空列表 +
+           WARN（前端 ResourceDistributionDrawers 对两清单均有 `?? []` 空态防护，
+           accumulated 模式空清单渲染既有空态，不冒充数据）；组清单失败时 truncated
+           置 false / nextOffset 置 null（无「截断」可言，不误导「已加载全量」）。
+           行形状违约维持 internalError 防御路径（不降级不缓存）。两观测读数沿
+           波8 B3 既有独立 null 降级。 */
         // 第一步：组清单取 上限+1——多出一行即 truncated（不装全量，前端按契约标注）
-        List<InfrastructureAdoptionGroupRow> groupRows = readRetry(() ->
-                catalogMapper.selectAdoptionGroups(
-                        runtime.origin(), authzSourceKeys,
-                        ADOPTION_GROUP_LIMIT + 1, offset));
+        List<InfrastructureAdoptionGroupRow> groupRows;
+        try {
+            groupRows = readRetry(() -> catalogMapper.selectAdoptionGroups(
+                    origin, authzSourceKeys, ADOPTION_GROUP_LIMIT + 1, offset));
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] adoption-audit 组清单查询失败，本次该清单降级"
+                    + "空列表（孤儿/观测不受影响）：{}", ex.toString());
+            groupRows = Collections.emptyList();
+        }
         if (groupRows == null) {
             throw internalError();
         }
@@ -1652,14 +1828,23 @@ public class InfrastructureResourceLocatorServiceImpl
             // 第二步：组内按 (identity, source_key) 聚合（IN 列表 ≤ 上限，有界）
             Map<String, List<InfrastructureAdoptionSourceRow>> sourcesByIdentity =
                     new LinkedHashMap<>();
-            for (InfrastructureAdoptionSourceRow row : readRetry(() ->
-                    catalogMapper.selectAdoptionSources(
-                            runtime.origin(), authzSourceKeys, identities))) {
-                if (row == null || row.getLogicalIdentity() == null) {
-                    throw internalError();
+            try {
+                for (InfrastructureAdoptionSourceRow row : readRetry(() ->
+                        catalogMapper.selectAdoptionSources(
+                                origin, authzSourceKeys, identities))) {
+                    if (row == null || row.getLogicalIdentity() == null) {
+                        throw internalError();
+                    }
+                    sourcesByIdentity.computeIfAbsent(
+                            row.getLogicalIdentity(), key -> new ArrayList<>()).add(row);
                 }
-                sourcesByIdentity.computeIfAbsent(
-                        row.getLogicalIdentity(), key -> new ArrayList<>()).add(row);
+            } catch (InfrastructureCatalogException defensive) {
+                // 行形状违约 → internalError：维持 500 且不落缓存，不参与降级
+                throw defensive;
+            } catch (RuntimeException ex) {
+                // 组键保留、明细缺席：组骨架仍在（sources 空列表），不冒充成员数
+                log.warn("[Infrastructure] adoption-audit 组内按源聚合失败，本次各组"
+                        + "sources 降级空列表（组骨架保留）：{}", ex.toString());
             }
             for (InfrastructureAdoptionGroupRow group : visibleGroups) {
                 InfrastructureAdoptionAuditVO.AdoptedGroup adopted =
@@ -1688,8 +1873,18 @@ public class InfrastructureResourceLocatorServiceImpl
             }
         }
         result.setAdoptedGroups(Collections.unmodifiableList(adoptedGroups));
-        result.setOrphanSuspects(orphanSuspectsOf(
-                runtime.origin(), authzSourceKeys));
+        List<InfrastructureAdoptionAuditVO.OrphanSuspect> orphans;
+        try {
+            orphans = orphanSuspectsOf(origin, authzSourceKeys);
+        } catch (InfrastructureCatalogException defensive) {
+            // 行形状违约 → internalError：维持 500 且不落缓存，不参与降级
+            throw defensive;
+        } catch (RuntimeException ex) {
+            log.warn("[Infrastructure] adoption-audit 孤儿嫌疑查询失败，本次该清单"
+                    + "降级空列表（组清单不受影响）：{}", ex.toString());
+            orphans = Collections.emptyList();
+        }
+        result.setOrphanSuspects(orphans);
         result.setTruncated(truncated);
         // 翻页补缺：截断时给下一页起点（=本页 offset+上限）；翻完=null（旧后端
         // 契约兼容：truncated 仍独立存在，无 nextOffset 时前端走静态「已截断」标注）。
@@ -1699,9 +1894,9 @@ public class InfrastructureResourceLocatorServiceImpl
         // 两读数失败各自降级（null=观测缺席）——观测挂了不该让整条审计 500
         // （沿 catalog-stats 各维独立降级判例）。
         result.setCandidatesUnconfirmed(candidatesUnconfirmedOrDegrade(
-                runtime.origin(), authzSourceKeys));
+                origin, authzSourceKeys));
         result.setShardPatternCounts(shardPatternCountsOrDegrade(
-                runtime.origin(), authzSourceKeys));
+                origin, authzSourceKeys));
         return result;
     }
 

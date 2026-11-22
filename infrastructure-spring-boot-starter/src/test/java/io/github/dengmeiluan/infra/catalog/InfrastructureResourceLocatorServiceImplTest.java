@@ -32,6 +32,8 @@ import io.github.dengmeiluan.infra.provider.InfrastructureSourceProviderRegistry
 import io.github.dengmeiluan.infra.scanner.InfrastructureScanProgress;
 import io.github.dengmeiluan.infra.scanner.InfrastructureResourceScanner;
 import io.github.dengmeiluan.infra.vo.InfrastructureConsoleLinkVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsAggregateVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionAuditVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureAdoptionGroupRow;
@@ -89,6 +91,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -989,7 +992,7 @@ class InfrastructureResourceLocatorServiceImplTest {
      * 授权下推同审计主体（authzSourceKeys IN）。
      */
     @Test
-    void adoptionAuditDeliversObservabilityCountsAndDegradesIndividually() {
+    void adoptionAuditDeliversObservabilityCountsAndDegradesIndividually() throws Exception {
         stubAuditScope();
         when(catalogMapper.selectAdoptionGroups(
                 eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS), eq(201), eq(0)))
@@ -1024,7 +1027,9 @@ class InfrastructureResourceLocatorServiceImplTest {
         verify(groupMapper).selectShardPatternCounts(
                 eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS));
 
-        // 诚实降级判例：观测查询失败 → 该读数 null，审计主体（组/孤儿清单）不受影响
+        // 诚实降级判例：观测查询失败 → 该读数 null，审计主体（组/孤儿清单）不受影响。
+        // 波16：adoption-audit 有 60s 缓存——先过期再重查（否则二次调用命中首次结果）
+        expireAggregateCache("adoptionAuditCache");
         when(catalogMapper.selectUnconfirmedShardCandidates(any(), anyList()))
                 .thenThrow(new RuntimeException("statement timeout"));
         when(groupMapper.selectShardPatternCounts(any(), anyList()))
@@ -1044,6 +1049,360 @@ class InfrastructureResourceLocatorServiceImplTest {
 
         verifyNoInteractions(catalogMapper, scanStateMapper, groupMapper);
         verifyNoInteractions(policy);
+    }
+
+    /* ══ 2026-11-22 波16 W-C1：聚合面 60s 缓存 + 子聚合独立降级 + 单飞防击穿 ══
+       产线实报「进入页面加载关联资源非常卡顿」（catalog-stats 8.4s / adoption-audit
+       11.2s+500 / matrix 2.4s，共享库 IO 窒息撞 5s statement timeout）。 */
+
+    /** 把聚合缓存全部条目标记过期（反射推进 TTL——同包可见 AggregateEntry.cachedAt）。 */
+    @SuppressWarnings("unchecked")
+    private void expireAggregateCache(String cacheField) throws Exception {
+        java.lang.reflect.Field field =
+                InfrastructureResourceLocatorServiceImpl.class.getDeclaredField(cacheField);
+        field.setAccessible(true);
+        ConcurrentHashMap<String, InfrastructureResourceLocatorServiceImpl.AggregateEntry<?>> cache =
+                (ConcurrentHashMap<String, InfrastructureResourceLocatorServiceImpl.AggregateEntry<?>>)
+                        field.get(service);
+        for (InfrastructureResourceLocatorServiceImpl.AggregateEntry<?> entry : cache.values()) {
+            entry.cachedAt = 0L;
+        }
+    }
+
+    /** 仅总计行的 stats 聚合结果（logical 组数 / memberSum 物理数）。 */
+    private static List<InfrastructureCatalogStatsAggregateVO> statsTotalRow(
+            long logicalCount, long memberSum) {
+        InfrastructureCatalogStatsAggregateVO total =
+                new InfrastructureCatalogStatsAggregateVO();
+        total.setLogicalCount(logicalCount);
+        total.setMemberSum(memberSum);
+        return Collections.singletonList(total);
+    }
+
+    @Test
+    void catalogStatsCachesWithinTtlAndIsolatesPermissionScopes() {
+        stubAuditScope();
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(statsTotalRow(42L, 100L));
+
+        InfrastructureCatalogStatsVO first = service.catalogStats(BOTH);
+        InfrastructureCatalogStatsVO second = service.catalogStats(BOTH);
+
+        assertEquals(42L, first.getLogicalCount());
+        assertEquals(100L, first.getPhysicalCount());
+        assertEquals(42L, second.getLogicalCount());
+        // TTL 窗内二次调用命中缓存：主聚合与授权 key 解析全程仅 miss 一次（0 查询命中）
+        verify(docMapper, times(1)).statsAggregate(any(), anyList());
+        verify(catalogMapper, times(1)).selectAuthorizedSourceKeys(any(), anyList());
+
+        // 权限档隔离（optionFacets 判例）：不同 allowed 内容 = 不同键，受限档 miss
+        // 重新查询，不串全开档缓存结果
+        InfrastructureAllowedLocation narrow = allowed(
+                InfrastructureProviderType.ALIYUN, "prod",
+                InfrastructureProductType.RDS, "rds-x", "instance-x");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(narrow));
+        when(catalogMapper.selectAuthorizedSourceKeys(
+                eq(InfrastructureCatalogOrigin.REAL), anyList()))
+                .thenReturn(Collections.singletonList(repeat('e', 64)));
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL),
+                eq(Collections.singletonList(repeat('e', 64)))))
+                .thenReturn(statsTotalRow(7L, 9L));
+
+        InfrastructureCatalogStatsVO narrowResult = service.catalogStats(BOTH);
+
+        assertEquals(7L, narrowResult.getLogicalCount(), "受限档不得拿到全开档缓存");
+        verify(docMapper, times(2)).statsAggregate(any(), anyList());
+    }
+
+    @Test
+    void aggregateCacheExpiresAfterTtlAndRequeries() throws Exception {
+        stubAuditScope();
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(statsTotalRow(42L, 100L));
+
+        service.catalogStats(BOTH);
+        expireAggregateCache("catalogStatsCache");
+        service.catalogStats(BOTH);
+
+        // TTL 过期 = miss：主聚合重新查询
+        verify(docMapper, times(2)).statsAggregate(any(), anyList());
+    }
+
+    /**
+     * 「失败不落」：loader 抛异常（形状违约 internalError 防御路径）不写缓存——
+     * 恢复后的下一次调用立即重查拿到新结果（若被缓存则会沿用异常前的旧形态）。
+     */
+    @Test
+    void aggregateFailuresAreNotCachedAndNextCallRetries() throws Exception {
+        stubAuditScope();
+        // catalog-stats：logicalCount null 的行 = 形状违约 → internalError 冒泡
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(Collections.singletonList(
+                        new InfrastructureCatalogStatsAggregateVO()));
+        assertCode(InfrastructureCatalogErrorCode.INTERNAL_ERROR,
+                () -> service.catalogStats(BOTH));
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(statsTotalRow(42L, 100L));
+        assertEquals(42L, service.catalogStats(BOTH).getLogicalCount(),
+                "异常未落缓存：恢复后重查拿到新结果");
+        verify(docMapper, times(2)).statsAggregate(any(), anyList());
+
+        // instance-type-matrix：mapper 返回 null = 形状违约 → internalError 不缓存
+        when(catalogMapper.selectInstanceTypeMatrix(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(null);
+        assertCode(InfrastructureCatalogErrorCode.INTERNAL_ERROR,
+                () -> service.instanceTypeMatrix(BOTH));
+        InfrastructureInstanceTypeMatrixVO.Cell cell = matrixCell("i", "n", "TOPIC", 1L);
+        when(catalogMapper.selectInstanceTypeMatrix(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenReturn(Collections.singletonList(cell));
+        assertEquals(1, service.instanceTypeMatrix(BOTH).getCells().size());
+        verify(catalogMapper, times(2)).selectInstanceTypeMatrix(any(), anyList());
+
+        // adoption-audit：组清单 mapper 返回 null = 形状违约 → internalError 不缓存
+        when(catalogMapper.selectAdoptionGroups(
+                any(), anyList(), anyInt(), anyInt()))
+                .thenReturn(null);
+        assertCode(InfrastructureCatalogErrorCode.INTERNAL_ERROR,
+                () -> service.adoptionAudit(0, BOTH));
+        when(catalogMapper.selectAdoptionGroups(
+                any(), anyList(), anyInt(), anyInt()))
+                .thenReturn(Collections.emptyList());
+        when(scanStateMapper.selectOrphanSuspects(
+                any(), anyList(), any(LocalDateTime.class)))
+                .thenReturn(Collections.emptyList());
+        assertTrue(service.adoptionAudit(0, BOTH).getAdoptedGroups().isEmpty());
+        verify(catalogMapper, times(2)).selectAdoptionGroups(any(), anyList(), anyInt(), anyInt());
+    }
+
+    /**
+     * 波7 挂账兑现（「stats 聚合超时降级而非 500」）：主 GROUPING SETS 撞 statement
+     * timeout → 主五维降级零值形态（前端主五维无 null 档，读码定案零值=无权短路
+     * 同构，Hero 显 0 不炸）；五扩维独立降级照常；降级形态也入缓存——窒息窗口内
+     * 二次调用不再打 DB（防串行重查击穿连接池）。
+     */
+    @Test
+    void catalogStatsDegradesMainAggregateToZeroShapeInsteadOf500() {
+        stubAuditScope();
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenThrow(new RuntimeException(
+                        "canceling statement due to statement timeout"));
+
+        InfrastructureCatalogStatsVO degraded = service.catalogStats(BOTH);
+
+        assertEquals(0L, degraded.getLogicalCount());
+        assertEquals(0L, degraded.getPhysicalCount());
+        assertTrue(degraded.getTypeCounts().isEmpty());
+        assertTrue(degraded.getStructureCounts().isEmpty());
+        assertTrue(degraded.getProductTypeCounts().isEmpty());
+        assertTrue(degraded.getProductStructureCounts().isEmpty());
+
+        // 降级形态入缓存：窗内二次调用 0 查询（statsAggregate 仅 miss 那一次）
+        InfrastructureCatalogStatsVO cached = service.catalogStats(BOTH);
+        assertEquals(0L, cached.getLogicalCount());
+        verify(docMapper, times(1)).statsAggregate(any(), anyList());
+    }
+
+    /**
+     * matrix 超时降级：VO 无三态字段 → 空列表 + WARN（概览面降级不 500，前端对空
+     * cells 有既有空态）；降级形态入缓存。
+     */
+    @Test
+    void instanceTypeMatrixDegradesToEmptyCellsOnTimeoutAndCachesDegradedShape() {
+        stubAuditScope();
+        when(catalogMapper.selectInstanceTypeMatrix(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenThrow(new RuntimeException(
+                        "canceling statement due to statement timeout"));
+
+        InfrastructureInstanceTypeMatrixVO degraded = service.instanceTypeMatrix(BOTH);
+
+        assertTrue(degraded.getCells().isEmpty());
+        assertEquals(0, degraded.getInstanceCount());
+        assertEquals(0, degraded.getTypeCount());
+        assertTrue(degraded.getGeneratedAtEpochMs() > 0L);
+
+        service.instanceTypeMatrix(BOTH);
+        verify(catalogMapper, times(1)).selectInstanceTypeMatrix(any(), anyList());
+    }
+
+    /**
+     * audit 主体三查独立降级：组清单失败 → 空清单 + truncated=false + nextOffset=null
+     * （无「截断」可言，不误导已加载全量），第二步组内聚合不触；孤儿失败 → 该清单
+     * 空列表（组清单照常）。
+     */
+    @Test
+    void adoptionAuditDegradesBodyQueriesOnTimeout() throws Exception {
+        stubAuditScope();
+        // 连续 stub 链（第 1 次组清单抛 / 第 2 次返回空；孤儿反之）——避免对已
+        // thenThrow 的 stub 重新 when()（注册调用会触发旧异常）
+        when(catalogMapper.selectAdoptionGroups(
+                any(), anyList(), anyInt(), anyInt()))
+                .thenThrow(new RuntimeException(
+                        "canceling statement due to statement timeout"))
+                .thenReturn(Collections.emptyList());
+        when(scanStateMapper.selectOrphanSuspects(
+                any(), anyList(), any(LocalDateTime.class)))
+                .thenReturn(Collections.emptyList())
+                .thenThrow(new RuntimeException("statement timeout"));
+
+        InfrastructureAdoptionAuditVO degraded = service.adoptionAudit(0, BOTH);
+
+        assertTrue(degraded.getAdoptedGroups().isEmpty());
+        assertFalse(degraded.isTruncated());
+        assertNull(degraded.getNextOffset());
+        assertTrue(degraded.getOrphanSuspects().isEmpty());
+        // 组清单失败 → 第二步组内按源聚合不触发
+        verify(catalogMapper, never()).selectAdoptionSources(any(), anyList(), anyList());
+
+        // 孤儿查询失败独立降级：组清单（这里为空）照常返回，端点不 500
+        expireAggregateCache("adoptionAuditCache");
+        InfrastructureAdoptionAuditVO orphanDegraded = service.adoptionAudit(0, BOTH);
+        assertTrue(orphanDegraded.getOrphanSuspects().isEmpty());
+        assertTrue(orphanDegraded.getAdoptedGroups().isEmpty());
+        assertFalse(orphanDegraded.isTruncated());
+    }
+
+    /** 缓存键含 offset：同 offset 二次命中，不同 offset（翻页）独立 miss。 */
+    @Test
+    void adoptionAuditCacheKeysIncludeOffsetForPaging() {
+        stubAuditScope();
+        when(catalogMapper.selectAdoptionGroups(
+                any(), anyList(), anyInt(), anyInt()))
+                .thenReturn(Collections.emptyList());
+        when(scanStateMapper.selectOrphanSuspects(
+                any(), anyList(), any(LocalDateTime.class)))
+                .thenReturn(Collections.emptyList());
+
+        service.adoptionAudit(0, BOTH);
+        service.adoptionAudit(0, BOTH);
+        service.adoptionAudit(200, BOTH);
+
+        verify(catalogMapper, times(1)).selectAdoptionGroups(
+                any(), anyList(), eq(201), eq(0));
+        verify(catalogMapper, times(1)).selectAdoptionGroups(
+                any(), anyList(), eq(201), eq(200));
+    }
+
+    /**
+     * 单飞防击穿：并发同键 miss 只计算一次（首个进聚合的线程持 per-key 锁，其余
+     * 等待者锁内 double-check 直接复用）——超时场景并发重复聚合会拖垮连接池。
+     */
+    @Test
+    void aggregateCacheSingleFliesConcurrentSameKeyMisses() throws Exception {
+        stubAuditScope();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger aggregateCalls = new AtomicInteger();
+        when(docMapper.statsAggregate(
+                eq(InfrastructureCatalogOrigin.REAL), eq(AUTHORIZED_SOURCE_KEYS)))
+                .thenAnswer(invocation -> {
+                    aggregateCalls.incrementAndGet();
+                    entered.countDown();
+                    release.await(10L, TimeUnit.SECONDS);
+                    return statsTotalRow(42L, 100L);
+                });
+
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<java.util.concurrent.Future<InfrastructureCatalogStatsVO>> futures =
+                    new ArrayList<>(threads);
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> service.catalogStats(BOTH)));
+            }
+            assertTrue(entered.await(10L, TimeUnit.SECONDS),
+                    "首个 miss 必须已进入聚合查询（制造竞争窗口）");
+            release.countDown();
+            for (java.util.concurrent.Future<InfrastructureCatalogStatsVO> future : futures) {
+                assertEquals(42L,
+                        future.get(10L, TimeUnit.SECONDS).getLogicalCount());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, aggregateCalls.get(),
+                "单飞：并发同键只计算一次，等待者复用而非重复聚合");
+    }
+
+    /**
+     * 波16 W-C1 search count 降级：count 撞 statement timeout → total 退化为本页
+     * 下界估算（offset+行数）+ totalReliable=false（PageResult 既有契约，MCP 层已
+     * 消费）；主查询结果照常返回（读码定案：前端 total 无 null 档且 `|| 0` 会把 0
+     * 误触 EXACT 回退，故用下界估算而非 0）。
+     */
+    @Test
+    void searchDegradesCountToEstimatedTotalWhenCountTimesOut() {
+        InfrastructureResourceQuery query = query();
+        query.setKeyword("orders");
+        query.setPageNum(2);
+        query.setPageSize(5);
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        InfrastructureResourceCatalog catalogRow = row(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ,
+                InfrastructureResourceType.TOPIC, "orders", null,
+                "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), eq(5), eq(5), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(docOf(catalogRow.getResourceKey())));
+        when(catalogMapper.selectActivePositionsByIdentities(
+                eq(InfrastructureCatalogOrigin.REAL), anyList(), anyList()))
+                .thenReturn(Collections.singletonList(catalogRow));
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyList(), anyList()))
+                .thenThrow(new RuntimeException(
+                        "canceling statement due to statement timeout"));
+
+        PageResult<InfrastructureResourceGroupVO> result = service.search(query, BOTH);
+
+        // 下界估算 = offset(2-1)*5 + 本页 1 行 = 6；精确计数缺席如实标记
+        assertEquals(6L, result.getTotal());
+        assertFalse(result.isTotalReliable());
+        assertEquals(1, result.getRecords().size(), "主查询结果不受 count 失败影响");
+    }
+
+    /**
+     * 主查询超时不可降级：mapper 异常原样冒泡（既有 500 语义）——count 正常返回
+     * 也不救；响应不再先等 count（join 顺序 page→count）。
+     */
+    @Test
+    void searchStillFailsWhenPageQueryTimesOut() {
+        InfrastructureResourceQuery query = query();
+        query.setKeyword("orders");
+        InfrastructureAllowedLocation allowed = allowed(
+                InfrastructureProviderType.ALIYUN, "uat",
+                InfrastructureProductType.ROCKETMQ, "rocket-a", "instance-a");
+        when(policy.allowedCatalogScope(eq(BOTH),
+                eq(InfrastructureCatalogAction.SEARCH), anySet()))
+                .thenReturn(Collections.singletonList(allowed));
+        when(docMapper.selectPage(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyString(), anyInt(), anyInt(), anyList(), anyList()))
+                .thenThrow(new RuntimeException(
+                        "canceling statement due to statement timeout"));
+        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+                anyList(), anyList()))
+                .thenReturn(7L);
+
+        RuntimeException thrown = assertThrows(RuntimeException.class,
+                () -> service.search(query, BOTH));
+
+        assertTrue(thrown.getMessage().contains("statement timeout"),
+                "主查询 mapper 异常原样冒泡（500 语义），不降级不吞");
     }
 
     private void stubAuditScope() {
