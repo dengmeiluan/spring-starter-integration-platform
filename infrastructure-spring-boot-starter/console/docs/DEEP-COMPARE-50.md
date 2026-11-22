@@ -1544,4 +1544,17 @@ Mapper 名+USING bm25 才锁定。修=REINDEX 20.6s→9887 命中/REST+suggest �
 - **产线回归全过**:①字节四向链 PASS(产线主 jar 内嵌 infra 2.0.115 md5≡nexus≡本地,SSH paramiko+base64 远程通道,两层 zipfile 解包);②console 200(index.html);③MCP initialize 200(protocolVersion 2024-11-05);④**三新端点 related-resources/related-configs/diff-history 全 401**(路由在+鉴权把门=部署且被权限守卫);⑤版本回读 200(20261122.140550,backend-only 预期前端为对方 lane 全量版);⑥Flyway 无新迁移(V20 V21 已在 2.0.114 应用,本波零 DDL 干净启动)。
 - **npm publish 卡登录**:本机 ~/.npmrc 只有 npmmirror 镜像无 npmjs 凭据(whoami ENEEDAUTH);发布前检查全过(pack 白名单恰 5 件/registry 版本 1.0.0 未占用/非 private/mcp 44 绿)。**待用户跑 `npm login --registry=https://registry.npmjs.org` 完成浏览器认证后**,执行 `cd mcp && npm publish --access public --registry=https://registry.npmjs.org`(PUBLISH.md 手册)。
 - **提交链**:93aaf5d9(波14 功能 101 文件)→084583b3(bump)。
+
+### 波15 视觉对称/平铺归零(R225-R231,2026-11-22,用户令「大量元素交互视觉不对齐对称/严重违反微信扁平化高级布局/很多列表或元素平铺后不对齐/解决所有隐藏 Bug」;提交 77b12d65,42文件+1168/-218)
+
+**战法**:新审计器 audit-symmetry.mjs(六新不变量,自起 preview+Chrome 全内置)首跑 46 项→几何甄别(2 假阳=注释在案设计性不对称,豁免清单+回链注释;R114「审计器判据自身也要被甄别」判例重演)→双斥候(波14 新 UI 形态矩阵+内联 style 逃逸清单)→5 工蚁并行→复测双归零。
+- **R225 审计器扩族**:⑦同类名兄弟 grid 模板逐字一致(表头/数据行分写两处模板失同步=列错位)⑧同类兄弟卡片等宽⑨主容器水平 padding 对称(豁免:row-wrap pr=10 列头对齐服务性补偿/health-band pl=24 发丝分隔缩进)⑩同容器控件高度同构(豁免:row-diff 行内轻钮 vs 主控件层级语言 18.2px 甄别合法)⑪垂直节奏段差⑫左右缘对齐。**脚本登记索引+可进 CI(退出码 1)**。
+- **R226 P0 sources 中档媒体查询第 7 轨**:波14 W-F11 加「扫描概况」列只改了基础模板两处,@media(max-width:1180px) 共用模板仍是 6 轨——**761-1180px 视口第 7 格掉隐式行=表头/行错位**(斥候情报修正:是 1180 非 900 查询)。修=补 minmax(0,1.2fr)(不隐藏:信息保留+结构防溢出,固定轨 268+gap 已占 340,弹性仍有 288)。⭐判例:grid 加列必须三查(基础模板表头/基础模板行/**全部媒体查询**),sourcesPageContract 补中档轨道断言。
+- **R227 P0 信号链平铺参差**:五节点卡带 flex+wrap(末行 grow 变宽=首末行参差,箭头独立项悬行尾)→grid repeat(auto-fit,minmax(150px,1fr)) 同页 mcp-check-grid 先例;**箭头收进节点卡右上角角标**(等宽轨道容不下独立项,破坏轨道数学);窄档 ≤760 grid-auto-flow:column+132px 定宽横滚保持;收起钮两分支对称化(text vs default 边框→双 text+镜像文案)。
+- **R228 展开钮形态归一**(斥候矩阵:5 套文案/3 套色彩/2 套 aria):ConfigEditDrawer 一抽屉两形态合一(范式 A 内联下划线);palette/克隆出口移出滚动容器(「出口必须常驻视野」判例)+「继续克隆」同判随迁;aria-pressed→aria-expanded 全域纠正(展开钮=expanded,折行/树视图等真 toggle 保留 pressed);connections 域 mcp-link-button(MCP 主色类跨域借用)退役换范式 B;文案收敛两族(标题行右「展开全部/收起」+列表尾「显示全部 N 条/收起」,括注进 title)。
+- **R229 节奏归标**:7px 6px 分节头族 **13 文件协同值 8px 8px**(六 Panel+DetailDrawer+config-center 域,族内自洽但离标尺——一次收口);哨兵行断裂修复(**实测 23px vs 条目行 37px→39/39**,补 padding+容器右内距,「对比」钮右缘 1872/1872 对齐,仓外镜像 11 变异全被新测试咬住);三种 chip 归一(gap4+1px8px+12px);组头等高 6.3px(row-diff align-self stretch 修复);资源页三带 gap 三档→'4px 8px' 同档;ScanTimeline 时戳复用 .infra-relative-time(mono)+左距 8 统一;SourceScanCell 字号 11→12 归档。
+- **R230 读数带 64 实效修正**:polish.css .infra-readout-cell/.connection-kpi-card padding-right 32+margin-right 32=64 实效与注释「格间距 32」不符+末格分隔线悬空——去 margin 保 padding(真 32)+末格 border 去除(:last-of-type/:has 锚);chip 行/健康带控件 24px 档(Tag 22→24/无 size 钮 32→24/**padding 8 不用 antd 原生 7=标尺守卫禁离标尺值,1px 差肉眼不辨**);发布流水抽屉 860→1004(8 轨列模板 978px 容纳,契约⑤随迁)。⚠config-center(.config-center-readout gap32)/MCP(.mcp-kpi-row gap24)读数带两律待下批统一记档。
+- **R231 视觉核对闭环**:design-review 24 图零横向溢出+连接 KPI 带放大图 AI 复核(五卡 4 线/末卡无悬空线/间距均匀)+CDP 运行时实证(末卡 border-right:0/:has 命中/三钮 24 整);**首轮 AI 整页报「悬空竖线」经放大图+运行时复核推翻=误报(正常间距)——R91 判例再演:AI 审图结论当线索不当实据**。
+- **克制记档**:S2 斥候内联 style 逃逸清单(~90 处离标尺值)只收「同容器族内混用」5 组,散布族内自洽项不动(过度统一引回归);spacingScale 守卫只管 CSS 文件=内联生态按族收敛是长期债记档。
+- **门禁终态**:前端全量 **2493/0**(+16)·tsc0·lint0·build 6.12s·**audit-symmetry 0 超差**·**audit-alignment 0 超差**·探针 18/18。未 bump=随下波发版。
 - **遗留候令**:npm publish(PUBLISH.md 就绪)/PgIT 真库触发。
