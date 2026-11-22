@@ -378,7 +378,14 @@ test('切片目录之外无孤儿样式文件、切片内不得再 @import', () 
  * 并行工蚁的 config-center/detail-drawer/resource-locator/sources/connections/
  * platform-links/shell 切片，一次对账上调，各切片守卫（flatLanguage/
  * deadStyleSelectors 全绿）不受影响。 */
-const STYLE_LINE_BASELINE = 8852;
+/* 2026-11-22 波15 W-B2：实测超线基线一次到位 8852 → 8932（沿用 W-A1 判例，不动
+ * headroom）。本工蚁净增 mcp-tools.css +11（信号链 flex→grid 等宽轨道根治平铺参差：
+ * 新规则只 1 条 .mcp-signal-row——收起钮退出 nav 的链尾行容器；其余 10 行全是
+ * 「裁决为什么」注释（箭头收进卡内右上角/窄档 132px 随迁列流），旧 flex 声明被
+ * grid 属性原位置换不增行）；并行工蚁合计 +51（connections +24 / polish +13 /
+ * sources +7 / config-center +7，git numstat 毛/净对），一次对账上调。契约断言在
+ * mcpAccessPageContract「信号链 grid 等宽轨道」test。 */
+const STYLE_LINE_BASELINE = 8932;
 const STYLE_LINE_HEADROOM = 40;
 
 test('样式总行数不增（基线 + 余量口径）', () => {

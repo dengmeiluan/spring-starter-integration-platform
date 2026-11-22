@@ -240,14 +240,16 @@
 
 /* 波14 W-F11 任务1：目录行「扫描概况」格（最近尝试相对时间 · 耗时 · 失败重试）。
    三段缺席即整段不渲染（后端 null=未记录），全缺席时格子空着——不是 '—' 占位，
-   列头仍在（列是目录全局轨道，字段缺席是行级事实）。 */
+   列头仍在（列是目录全局轨道，字段缺席是行级事实）。
+   2026-11-22 波15 W-B1：字号归 group 档——同排姊妹格 mode/count 均 group（12px），
+   本格原 tag（11px）行内低一档非对称；此格是常规读数不是徽标（tag 的语义位）。 */
 .sources-row-scan {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
   overflow: hidden;
-  font-size: var(--infra-font-size-tag);
+  font-size: var(--infra-font-size-group);
   color: var(--qh-text-secondary);
   white-space: nowrap;
 }
@@ -728,12 +730,17 @@
   .sources-guide {
     min-width: 0;
   }
-  /* 2026-11-18 实测（768 宽）：单列后可用宽度 635，而来源行六列栅格带 140/170 两个硬下限，
-     最小合计约 638 —— 差 3px 就整块溢出 23px。中段让它们可收缩；两行制仍只在 ≤760 生效，
-     768–900 保持表格式排布，不为一个 3px 的差把整档布局换掉。 */
+  /* 2026-11-18 实测（768 宽）：单列后可用宽度 635，而来源行栅格的列 2/3 带 140/170 两个
+     硬下限，最小合计约 638 —— 差 3px 就整块溢出 23px。中段让它们可收缩；两行制仍只在
+     ≤760 生效，768–900 保持表格式排布，不为一个 3px 的差把整档布局换掉。
+     2026-11-22 波15 W-B1：波14 加第 7 列「扫描概况」漏了本档——761–1180（表格式区间）
+     第 7 格掉隐式轨、表头/行错位（用户主诉「平铺后不对齐」）。裁决：补第 7 轨并收窄为
+     minmax(0, 1.2fr)（150px 下限归零，与列 2/3 在本档 minmax(var,…)→minmax(0,…) 同构），
+     不选隐藏——固定轨 268 + 6×12 gap ≈ 340，761px 最窄档弹性三轨仍有 ~288px，结构性
+     不溢出；内容超宽由 .sources-row-scan 自身 overflow:hidden 截断兜底，隐藏整列丢信息。 */
   .sources-row,
   .sources-directory-head {
-    grid-template-columns: 56px minmax(0, 1.1fr) minmax(0, 1.5fr) 88px 68px 56px;
+    grid-template-columns: 56px minmax(0, 1.1fr) minmax(0, 1.5fr) 88px 68px 56px minmax(0, 1.2fr);
   }
   .sources-main {
     display: contents;

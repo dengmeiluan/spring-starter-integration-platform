@@ -117,9 +117,10 @@ export default function ConfigReferencingResourcesPanel({
   }
   return (
     <div aria-label="引用资源列表">
+      {/* 波15 W-B5：头部口径句 '4px 6px' → '4px 8px'（DetailDrawer 同节协同值；左缘随行内距 8px 对齐） */}
       <Typography.Text
         type="secondary"
-        style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}
+        style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}
       >
         以该 Data ID 为坐标的活跃资源位置（资源目录事实表，dataId 精确匹配）——共 {resources.length} 条
         {truncated ? '，命中超上限被截断（默认 20 上限 50，收窄 group/namespace 可精确定位）' : ''}。
@@ -132,7 +133,8 @@ export default function ConfigReferencingResourcesPanel({
             display: 'flex',
             width: '100%',
             gap: 12,
-            padding: '7px 6px',
+            /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
+            padding: '8px 8px',
             borderTop: '1px solid var(--qh-border-secondary)',
             alignItems: 'baseline',
             justifyContent: 'space-between',

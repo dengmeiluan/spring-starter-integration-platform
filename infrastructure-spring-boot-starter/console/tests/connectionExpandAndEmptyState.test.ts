@@ -61,12 +61,16 @@ test('验证历史：页面消费偏好键 + is-expanded 类 + aria-expanded 出
     /className=\{`connection-verification-history-list\$\{historyExpanded \? ' is-expanded' : ''\}`\}/,
     '列表类名必须按展开态挂 is-expanded',
   );
-  // 出口钮常驻：≤10 条时 280 上限仍会裁掉约第 3 条起的内容——出口只换文案，不消失
-  const toggleBlock = page.slice(
-    page.indexOf("className=\"mcp-link-button\""),
-    page.indexOf("className=\"mcp-link-button\"") + 700,
-  );
+  // 出口钮常驻：≤10 条时 280 上限仍会裁掉约第 3 条起的内容——出口只换文案，不消失。
+  // 波15 W-B4 随迁：出口钮换范式 B（antd Button text/small，ResourceDistributionDrawers
+  // 矩阵行基准）——mcp-link-button 退役，锚点改按出口钮处理器定位。
+  const toggleAnchor = page.indexOf('onClick={toggleHistoryExpanded}');
+  const toggleBlock = page.slice(Math.max(0, toggleAnchor - 500), toggleAnchor + 500);
+  assert.ok(toggleAnchor >= 0, '找不到验证历史出口钮');
   assert.ok(toggleBlock.includes('aria-expanded={historyExpanded}'), '出口钮必须带 aria-expanded');
+  assert.match(toggleBlock, /type="text"/, '出口钮必须是 antd text Button（范式 B）');
+  assert.match(toggleBlock, /size="small"/, '出口钮必须 small 档（范式 B）');
+  assert.ok(!page.includes('mcp-link-button'), 'mcp-link-button（MCP 页主色跨域借用）必须退役');
   assert.match(page, /'展开（不限高）'/, '≤10 条时出口文案换成「展开（不限高）」而不是消失');
 });
 

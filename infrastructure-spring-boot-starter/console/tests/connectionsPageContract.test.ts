@@ -1144,7 +1144,9 @@ test('W20 code-chip 原语落 polish.css，两表名称列一处规则两页套�
   const kpi = /\.connection-kpi-card\s*\{([^}]*)\}/.exec(styles);
   assert.ok(kpi, '找不到 .connection-kpi-card 规则');
   assert.match(kpi[1], /padding:\s*12px 32px 12px 0/, 'KPI 卡横向格距必须对齐 readout-cell 的 32px 档（16px 是旧档）');
-  assert.match(kpi[1], /margin-right:\s*32px/, 'KPI 卡右距必须对齐 readout-cell 的 32px 档');
+  // 波15 W-B4 随迁（64 实效修正）：margin-right 32 退役——32 padding + 32 margin
+  // 实效 64px，与「格间距 32px」注释不符；格距由 padding-right 单独承担，实效 32。
+  assert.doesNotMatch(kpi[1], /margin-right:/, 'KPI 卡不得再有 margin-right——32+32=64 实效回潮');
 });
 
 test('connection table pushes sorting to the server across pages', () => {

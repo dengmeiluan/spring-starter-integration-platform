@@ -340,7 +340,12 @@
 
 .infra-connection-health-pending {
   appearance: none;
-  padding: 2px 4px;
+  /* 波15 W-B4：高度档归一 24px 小控件档（同带 resource-lookup/refresh 两钮同批对齐，
+     同容器可点元素高度差 ≤2px）——inline-flex 居中，高度由 min-height 承担 */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 6px;
   color: var(--qh-primary);
   font-size: var(--infra-font-size-group);
   background: transparent;
@@ -378,7 +383,11 @@
 
 .infra-connection-health-refresh {
   appearance: none;
-  padding: 2px 10px;
+  /* 波15 W-B4：高度档归一 24px 小控件档（同带 pending/resource-lookup 两钮同批对齐） */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 10px;
   color: var(--qh-text);
   font-size: var(--infra-font-size-group);
   background: var(--qh-card-bg);
@@ -1399,6 +1408,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
+  /* 波15 W-B4：chip 行高度档归一——antd Tag 基线 22px（line-height 20 + 边框 2）与
+     同行 small 控件 24px 混档；统一 24px 小控件档（inline-flex 居中，closable x
+     随之垂直居中），同容器可点元素高度差 ≤2px 的验收线 */
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+}
+/* 波15 W-B4：chip 行直接子按钮高度归一——CopyViewLinkButton 不带 size（默认
+   middle 32px），与同行 small 24px 混档差 8px；统一压 24 小控件档（已是 small
+   的命令面板/常用视图钮零变化）。横向内距取 8px 标尺档（antd small 原生 7px
+   离标尺，1px 差肉眼不可辨；间距标尺守卫禁 7）。双写 .ant-btn 提特异性压
+   antd v6 运行时注入（分段器横滚同判例）。 */
+.infra-filter-chip-row > .ant-btn.ant-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--infra-font-size-group);
 }
 .infra-filter-chip-add {
   flex: 0 1 260px;

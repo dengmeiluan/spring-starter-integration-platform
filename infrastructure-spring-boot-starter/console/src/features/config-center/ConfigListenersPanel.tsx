@@ -182,9 +182,10 @@ export default function ConfigListenersPanel({
   const visibleListeners = listeners.slice(0, revealed);
   return (
     <div aria-label="配置监听者列表">
+      {/* 波15 W-B5：头部口径句 '4px 6px' → '4px 8px'（DetailDrawer 同节协同值；左缘随行内距 8px 对齐） */}
       <Typography.Text
         type="secondary"
-        style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}
+        style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}
       >
         排障口径：实例 md5 与服务端不一致 = 该实例还没收到最新配置（未生效）——共 {listeners.length} 位订阅者。
         {serverMd5 ? (
@@ -204,7 +205,8 @@ export default function ConfigListenersPanel({
             display: 'flex',
             width: '100%',
             gap: 12,
-            padding: '7px 6px',
+            /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
+            padding: '8px 8px',
             borderTop: '1px solid var(--qh-border-secondary)',
             alignItems: 'baseline',
             justifyContent: 'space-between',
@@ -302,7 +304,8 @@ export default function ConfigListenersPanel({
           style={{
             display: 'block',
             width: '100%',
-            padding: '6px 6px',
+            /* 波15 W-B5：'6px 6px' → '8px 8px'（与行内距同族，历史面板「显示更多」同值） */
+            padding: '8px 8px',
             background: 'transparent',
             border: 0,
             borderTop: '1px solid var(--qh-border-secondary)',

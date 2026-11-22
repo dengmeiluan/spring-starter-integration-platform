@@ -352,7 +352,10 @@ test('契约代码块展开出口：is-expanded 视口相对上限 + 记忆键 i
   // 记忆键读写同键 + '1'/'0' 载荷 + 默认收起（显式 '1' 是唯一展开真相，与 wrapLines 同款）
   assert.match(packed, /localStorage\.getItem\('infra\.sources\.contractExpanded\.v1'\)==='1'/, '缺展开记忆读取（默认必须收起）');
   assert.match(packed, /localStorage\.setItem\('infra\.sources\.contractExpanded\.v1',next\?'1':'0'\)/, '缺展开记忆写回（或载荷不是 1/0）');
-  assert.match(packed, /aria-pressed=\{contractExpanded\}/, '展开开关缺 aria-pressed（读屏不知道它是开关）');
+  // 2026-11-22 波15 W-B1（断言随迁）：展开钮是 disclosure 不是二态开关——aria-expanded +
+  // 「展开全部/收起」对齐 ResourceDistributionDrawers 矩阵展开钮（范式 B）
+  assert.match(packed, /aria-expanded=\{contractExpanded\}/, '展开钮缺 aria-expanded（disclosure 语义，读屏才知道控制区开合）');
+  assert.match(packed, /\{contractExpanded\?'收起':'展开全部'\}/, '展开钮文案未对齐范式 B（展开全部/收起）');
 });
 
 // ── 2026-11-22 波14 W-F11 任务1：目录行「扫描概况」格（sources 端点扫描三字段） ──
@@ -386,8 +389,30 @@ test('W-F11 样式侧：扫描概况列轨道 + 格样式存在（grid 轨道加
   // 表头与行同模板（两处同字面量）：56px … 56px 后追 minmax(150px,1.2fr)
   const trackCount = (css.match(/grid-template-columns: 56px minmax\(var\(--sources-dir-col-2\), 1\.1fr\) minmax\(var\(--sources-dir-col-3\), 1\.5fr\) 88px 68px 56px minmax\(150px, 1\.2fr\);/g) || []).length;
   assert.equal(trackCount, 2, '表头与行两处 grid 模板必须同加第 7 轨（少一处即错位）');
+  // 2026-11-22 波15 W-B1：中档媒体查询（≤1180，表格式排布区间；≤760 才两行制）的
+  // row/head 共用模板必须同补第 7 轨——波14 漏改致 761–1180 视口扫描概况格掉隐式轨、
+  // 表头/行错位（用户主诉「平铺后不对齐」）。裁决：收窄为 minmax(0, 1.2fr)（下限归零，
+  // 与列 2/3 在该档的收窄语义同构），不隐藏整列。
+  assert.doesNotMatch(
+    css,
+    /grid-template-columns: 56px minmax\(0, 1\.1fr\) minmax\(0, 1\.5fr\) 88px 68px 56px;/,
+    '中档（≤1180）共用模板仍是 6 轨——表格式区间第 7 格掉隐式轨，表头/行错位',
+  );
+  assert.match(
+    css,
+    /minmax\(0, 1\.5fr\) 88px 68px 56px minmax\(0, 1\.2fr\);/,
+    '中档第 7 轨未按窄档语义收窄为 minmax(0, 1.2fr)（防 761px 档溢出）',
+  );
   assert.match(css, /\.sources-row-scan \{/, '缺扫描概况格样式');
   assert.match(css, /\.sources-scan-retry \{ color: var\(--qh-warning\); \}/, '重试段未用琥珀告警族（与常规读数区分）');
+  // 波15 W-B1：字号档与同排姊妹格对齐（mode/count 均 group=12px，原 tag=11px 行内低一档非对称）
+  const scanBlock = /\.sources-row-scan \{([^}]*)\}/.exec(css);
+  assert.ok(scanBlock, '缺 .sources-row-scan 规则块');
+  assert.match(
+    scanBlock[1],
+    /font-size: var\(--infra-font-size-group\)/,
+    '扫描概况格字号低于同排姊妹格（mode/count 均为 group 档）——同行字号非对称',
+  );
   // 页面消费侧三个类都要真实出现（防死样式）：格子 + 分隔点 + 重试段
   assert.match(page, /className="sources-row-scan"/, '格子类未消费');
   assert.match(page, /className="sources-scan-sep"/, '分隔点类未消费');

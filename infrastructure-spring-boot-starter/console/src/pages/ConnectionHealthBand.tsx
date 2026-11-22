@@ -117,8 +117,9 @@ export default function ConnectionHealthBand(props: ConnectionHealthBandProps) {
           {/*
             B6 健康态势出线：异常块旁「同环境资源检索」次级动作——失败连接的同环境
             资源（该环境的资源目录面）是排障时的下一个问题，原来要自己去资源中心重筛。
-            样式走内联（connections.css 本轮锁死；表内查找条 findBar 同款纪律），形态
-            与右侧「刷新来源」文字钮同族：透明底、主色 hover。
+            样式走内联（表内查找条 findBar 同款纪律），形态与右侧「刷新来源」文字钮同族：
+            透明底、主色 hover。波15 W-B4：高度对齐 24px 小控件档（min-height +
+            inline-flex 居中）——此前 20px 行高与同带另两个原生按钮（约 18px）混档。
           */}
           {failedEnvHints.length ? (
             <button
@@ -128,7 +129,8 @@ export default function ConnectionHealthBand(props: ConnectionHealthBandProps) {
               onClick={searchSameEnvResources}
               style={{
                 border: 'none', background: 'transparent', cursor: 'pointer',
-                font: 'inherit', fontSize: 12, lineHeight: '20px', padding: '0 4px',
+                font: 'inherit', fontSize: 12, padding: '0 6px',
+                display: 'inline-flex', alignItems: 'center', minHeight: 24,
                 borderRadius: 4, color: 'var(--qh-text-tertiary)', whiteSpace: 'nowrap',
               }}
             >

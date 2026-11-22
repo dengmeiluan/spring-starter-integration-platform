@@ -254,14 +254,25 @@ export default function ConfigHistoryPanel({
   const hasMore = page < totalPages - 1;
   return (
     <div aria-label="配置历史版本列表">
+      {/* 波15 W-B5：头部口径句 '4px 6px' → '4px 8px'（DetailDrawer 同节协同值；左缘随行内距 8px 对齐） */}
       {onDiffPair ? (
-        <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}>
+        <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
           点行=查看该版原文；勾「对比」选两版（可含当前版）在下方出两版差异。
         </Typography.Text>
       ) : null}
       {onDiffPair && entries.length ? (
         /* 「当前版」哨兵行（diff 的 current 侧）：不可点开原文（就是脚下这份），只参与对比勾选。 */
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, borderTop: '1px solid var(--qh-border-secondary)' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'baseline',
+            gap: 8,
+            /* 波15 W-B5：哨兵行补内距 8px 8px（标尺归一）。条目行的高由内层 button 的内距
+               撑，哨兵行没有内层 button——原先零内距，比条目行矮一格（节奏断裂）。 */
+            padding: '8px 8px',
+            borderTop: '1px solid var(--qh-border-secondary)',
+          }}
+        >
           <Typography.Text type="secondary" style={{ fontFamily: 'var(--qh-mono)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             当前版
           </Typography.Text>
@@ -287,7 +298,16 @@ export default function ConfigHistoryPanel({
         return (
           <div
             key={entry.nid}
-            style={{ display: 'flex', alignItems: 'baseline', gap: 8, borderTop: '1px solid var(--qh-border-secondary)' }}
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: 8,
+              /* 波15 W-B5：右内距 8 与哨兵行右内距同值——两行的「对比」钮右缘对齐（哨兵行
+                 自带 8px 右内距，条目行容器原先零内距会把动作钮顶到列表右缘，错开 8px）。
+                 纵向仍零内距：行高只由内层 button 撑（见下）。 */
+              paddingRight: 8,
+              borderTop: '1px solid var(--qh-border-secondary)',
+            }}
           >
             <button
               type="button"
@@ -299,7 +319,8 @@ export default function ConfigHistoryPanel({
                 flex: '1 1 auto',
                 minWidth: 0,
                 gap: 12,
-                padding: '7px 6px',
+                /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
+                padding: '8px 8px',
                 background: 'transparent',
                 border: 0,
                 cursor: 'pointer',
@@ -361,7 +382,8 @@ export default function ConfigHistoryPanel({
           style={{
             display: 'block',
             width: '100%',
-            padding: '6px 6px',
+            /* 波15 W-B5：'6px 6px' → '8px 8px'（与行内距同族，ConfigCenterPage 同值协同） */
+            padding: '8px 8px',
             background: 'transparent',
             border: 0,
             borderTop: '1px solid var(--qh-border-secondary)',

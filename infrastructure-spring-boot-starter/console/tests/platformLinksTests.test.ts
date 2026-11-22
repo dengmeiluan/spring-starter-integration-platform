@@ -243,7 +243,8 @@ test('readout band collapses and groups render in batches (2026-11-19 质量对�
   // 读数带收起：与连接页/服务配置页同一个 hook、自己的偏好键（各页独立记忆）。
   // 收起时数字格必须不渲染（不是视觉隐藏）——「收起」要真的让出高度。
   assert.match(page, /useChromeCollapse\('infra\.platform-links\.overviewCollapsed\.v1'\)/);
-  assert.match(page, /aria-expanded=\{overviewCollapsed \? 'false' : 'true'\}/);
+  // 波15 W-B4 随迁：收起钮统一裸 antd text Button 后 aria-expanded 取 boolean 写法
+  assert.match(page, /aria-expanded=\{!overviewCollapsed\}/);
   assert.match(page, /overviewCollapsed \? null : \(/);
   // 分组分批：每组默认 12 条，「显示更多」按批补齐；分组超过 4 个时每组给折叠头（默认展开）。
   assert.match(page, /const GROUP_BATCH_SIZE = 12;/);

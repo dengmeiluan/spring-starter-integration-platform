@@ -825,6 +825,7 @@ export default function ConfigEditDrawer({
           ) : null}
 
           {diffOpen ? (
+            <>
             <div
               className="config-center-diff"
               data-testid="cc-edit-diff"
@@ -888,20 +889,31 @@ export default function ConfigEditDrawer({
                   </div>
                 ))}
               </div>
-              {/* 展开/收起出口（2026-11-22）：形态对照 ConfigContentDrawer 校验面板同款尾钮 */}
-              {!diffSummary.identical ? (
+            </div>
+            {/*
+              展开/收起出口（2026-11-22；2026-11-22 波15 W-B3 形态归一）：与同抽屉校验门
+              cc-edit-issues-expand 统一为范式 A——差异摘要句 + 内联下划线小字钮（旧形态是
+              块级 100% 宽 + borderTop 的另一套展开钮语言，同抽屉两套并存已归一）。
+              出口在 maxHeight 内滚容器（diff-body）之外、常驻视野（McpAccessPage 同判例），
+              「展开对比/收起对比」专有名词保留。
+            */}
+            {!diffSummary.identical ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+                差异 +{diffSummary.added} −{diffSummary.removed} ~{diffSummary.changed}
+                {' '}
                 <button
                   type="button"
                   data-testid="cc-edit-diff-expand"
-                  aria-pressed={diffExpanded}
+                  aria-expanded={diffExpanded}
                   onClick={toggleDiffExpanded}
                   title={diffExpanded ? '收起对比预览，回到首屏高度' : '展开对比预览（约三倍高，抽屉内滚动）'}
-                  style={{ display: 'block', width: '100%', padding: '4px 10px', background: 'transparent', border: 0, borderTop: '1px solid var(--qh-border-secondary)', cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+                  style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}
                 >
-                  {diffExpanded ? '收起对比 ‹' : '展开对比（差异多时拉高看） ›'}
+                  {diffExpanded ? '收起对比 ‹' : '展开对比 ›'}
                 </button>
-              ) : null}
-            </div>
+              </Typography.Text>
+            ) : null}
+            </>
           ) : null}
 
           {/*
@@ -1055,7 +1067,7 @@ export default function ConfigEditDrawer({
               </Typography.Text>
             ) : null}
             {betaEnabled && betaBlockedReason === null ? (
-              <div style={{ marginTop: 6 }}>
+              <div style={{ marginTop: 8 }}>
                 <Select
                   mode="tags"
                   size="small"
@@ -1099,7 +1111,7 @@ export default function ConfigEditDrawer({
                 <button
                   type="button"
                   data-testid="cc-edit-issues-expand"
-                  aria-pressed={editIssuesExpanded}
+                  aria-expanded={editIssuesExpanded}
                   onClick={toggleEditIssuesExpanded}
                   title={editIssuesExpanded ? '收起问题列表，回到首屏高度' : '展开问题列表至抽屉可视区高度'}
                   style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}
@@ -1110,7 +1122,7 @@ export default function ConfigEditDrawer({
             </Typography.Text>
             {issues.length > 0 ? (
               <div
-                style={{ marginTop: 6, maxHeight: editIssuesExpanded ? EDIT_ISSUES_MAX_EXPANDED : EDIT_ISSUES_MAX_COLLAPSED, overflowY: 'auto' }}
+                style={{ marginTop: 8, maxHeight: editIssuesExpanded ? EDIT_ISSUES_MAX_EXPANDED : EDIT_ISSUES_MAX_COLLAPSED, overflowY: 'auto' }}
                 data-testid="cc-edit-issues-list"
               >
                 {issues.map((issue, index) => (
@@ -1134,7 +1146,7 @@ export default function ConfigEditDrawer({
                 ))}
               </div>
             ) : (
-              <div style={{ marginTop: 6 }}>
+              <div style={{ marginTop: 8 }}>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   体检完毕，没发现问题（重复键 / 缺分隔符 / tab 缩进 / JSON 语法这类常见坑都查过一遍）
                 </Typography.Text>

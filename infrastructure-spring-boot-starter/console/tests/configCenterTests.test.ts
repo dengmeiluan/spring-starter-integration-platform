@@ -267,6 +267,18 @@ test('对比抽屉的文案不按「左右」指代（窄屏折叠后没有左�
     );
   });
 
+  test('筛选/计数 chip 归一（2026-11-22 波15 W-B3）：三族统一 gap 4 + padding 1px 8px + fontSize 12', () => {
+    // 左栏前缀族 / xns 命名空间 / xns 组内前缀族三处语境同为筛选计数 chip，
+    // 此前 gap 4/6/6、chip padding '0 6px'/'2px 10px'/'1px 8px'、字号 11/继承/12 三套并存。
+    // 统一 chip 标准档（gap 4 + '1px 8px' + 12）；同流「…另有/收起」轻钮只归水平 8（'0 8px'）。
+    assert.match(page, /flexWrap: 'wrap', gap: 4, margin: '2px 0 4px'/, '左栏前缀族 chip 行 gap 必须 4');
+    assert.match(page, /flexWrap: 'wrap', gap: 4, margin: '6px 0'/, 'xns 命名空间 chip 行 gap 必须 4');
+    assert.match(page, /flexWrap: 'wrap', gap: 4, margin: '2px 0 6px'/, 'xns 组内前缀族 chip 行 gap 必须 4');
+    assert.match(page, /fontSize: 12, padding: '1px 8px', borderRadius: 999/, '筛选 chip 必须是标准档 fontSize 12 + 1px 8px');
+    assert.doesNotMatch(page, /fontSize: 11, padding: '0 6px'/, '左栏 chip 11px + 0 6px 旧档不得回潮');
+    assert.doesNotMatch(page, /'2px 10px'/, 'xns 命名空间 chip 2px 10px 旧档不得回潮');
+  });
+
   test('分组栏手柄键盘可调宽（ARIA window-splitter 规范）', () => {
     // 兵蚁审查遗留：role=separator 无 tabIndex/键盘操作=键盘用户无法调宽。
     // ←/→ ±8、Shift ±24、Home 复位默认，钳制与鼠标拖拽同界（160~520）。

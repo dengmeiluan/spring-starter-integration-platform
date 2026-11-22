@@ -1562,7 +1562,7 @@ test('cacheExpiresAt 必须在未来（否则快照被判过期，复制按钮�
 
   test('页头有「收起概览」按钮且带 aria-expanded', () => {
     assert.match(chrome, /data-infra-chrome-toggle/, '缺少 data-infra-chrome-toggle 钩子');
-    assert.match(chrome, /aria-expanded=\{chromeCollapsed/, '按钮必须用 aria-expanded 表达展开/收起');
+    assert.match(chrome, /aria-expanded=\{!?chromeCollapsed/, '按钮必须用 aria-expanded 表达展开/收起（波15 W-B4：裸 antd text Button 形态下取反写法也认）');
     assert.match(chrome, /收起概览|展开概览/, '按钮文案缺失（读屏与视觉都要能认出它是什么）');
   });
 

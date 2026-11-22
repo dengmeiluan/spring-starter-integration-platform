@@ -4273,10 +4273,13 @@ const readoutHints = {
           扫描计数对账摘要（各读数独立缺席即隐藏，契约⑧；与规模分布条同形态同位置，
           全部复用 infra-heading-coverage 轨道类 + 内联 token，零新增 CSS）══ */}
       {adoptedGroupTotal != null || providerCountRows || (sourceReconcileRows && sourceReconcileRows.length) ? (
+        /* 波15 W-B4：三带 gap 归一 8px（中间带 infra-reconcile-strip 紧凑档）——同视觉族
+           不该三档并存；项界靠「标签词 + 数字」自然断句，项内 gap 6 与族内 reconcile
+           胶囊行同层级，16 显散（读数是常驻概览不是稀疏表） */
         <div
           className="infra-member-histogram"
           aria-label="目录观测读数"
-          style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', padding: '2px 0 4px', fontSize: 12 }}
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 8px', padding: '2px 0 4px', fontSize: 12 }}
         >
           <Typography.Text type="secondary" style={{ alignSelf: 'center' }}>目录观测</Typography.Text>
           {adoptedGroupTotal != null ? (
@@ -4383,10 +4386,11 @@ const readoutHints = {
           抽屉后留驻 state；未打开过=没拉过数据，如实不显示）。分布条复用
           MemberHistogramStrip 的轨道形态（infra-heading-coverage 全局类）。══ */}
       {candidatesUnconfirmed != null || shardPatternBuckets ? (
+        /* 波15 W-B4：三带 gap 归一 8px——与目录观测/对账不一致带同视觉族同档（裁决见上带注释） */
         <div
           className="infra-member-histogram"
           aria-label="收养聚合观测"
-          style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', padding: '2px 0 4px', fontSize: 12 }}
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 8px', padding: '2px 0 4px', fontSize: 12 }}
         >
           <Typography.Text type="secondary" style={{ alignSelf: 'center' }}>收养观测</Typography.Text>
           {candidatesUnconfirmed != null ? (

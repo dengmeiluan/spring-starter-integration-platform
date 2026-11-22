@@ -88,7 +88,8 @@ export default function ConfigPublishAuditPanel({
   }
   return (
     <div aria-label="发布记录列表" data-testid="cc-publish-audit-panel">
-      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '4px 6px' }}>
+      {/* 波15 W-B5：头部口径句 '4px 6px' → '4px 8px'（DetailDrawer 同节协同值；左缘随行内距 8px 对齐） */}
+      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '4px 8px' }}>
         时间 / 操作人 / 结果 / 内容 md5（只含摘要，无原文）· 最近 {records.length} 条
       </Typography.Text>
       {records.map((record) => (
@@ -97,7 +98,8 @@ export default function ConfigPublishAuditPanel({
           style={{
             display: 'flex',
             gap: 12,
-            padding: '7px 6px',
+            /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
+            padding: '8px 8px',
             borderTop: '1px solid var(--qh-border-secondary)',
             alignItems: 'baseline',
             justifyContent: 'space-between',

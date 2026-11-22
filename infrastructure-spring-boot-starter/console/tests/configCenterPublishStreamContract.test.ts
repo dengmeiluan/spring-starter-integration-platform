@@ -50,10 +50,12 @@ test('契约④：四态齐备——首屏 Skeleton / failed+重试 / unavailabl
   assert.match(drawer, /message="暂无发布记录"/, '缺空态');
 });
 
-test('契约⑤：宽度记忆零新键——复用 infra.config.drawerWidth.v1 + 默认 min(860px, 100vw)', () => {
+test('契约⑤：宽度记忆零新键——复用 infra.config.drawerWidth.v1 + 默认 min(1004px, 100vw)', () => {
   assert.match(drawer, /useResizableDrawer\('infra\.config\.drawerWidth\.v1'\)/,
-    '必须复用 ConfigContentDrawer 宽度键（默认宽同为 860 的零新键判例，GroupDiffDrawer 同款）');
-  assert.match(drawer, /drawerWidth \?\? 'min\(860px, 100vw\)'/, '默认宽必须是 min(860px, 100vw)');
+    '必须复用 ConfigContentDrawer 宽度键（零新键判例，GroupDiffDrawer 同款）');
+  // 2026-11-22 波15：默认宽 860→1004——8 轨列模板最小宽合计 978px，860 下末两列
+  // （内容 md5/结果）恒落横滚=「平铺后不对齐」病族；1004 恰容纳（978+内边距）。
+  assert.match(drawer, /drawerWidth \?\? 'min\(1004px, 100vw\)'/, '默认宽必须是 min(1004px, 100vw)（列模板 978px 的容纳档）');
 });
 
 test('契约⑥：操作人筛选如实——本地过滤（后端无此参数）且 UI 明示口径', () => {

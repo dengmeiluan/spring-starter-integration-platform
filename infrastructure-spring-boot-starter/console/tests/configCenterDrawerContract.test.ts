@@ -27,6 +27,7 @@ const diffSplit = read('../src/features/config-center/diffSplit.ts');
 const prefsKeys = read('../src/features/prefsKeys.ts');
 const tokenizer = read('../src/features/config-center/configLineTokenize.ts');
 const contentCss = read('../src/styles/config-center.css');
+const centerPage = read('../src/pages/ConfigCenterPage.tsx');
 
 test('契约①：diff 单元格走 classifyConfigLine，并保留 cc-key/cc-val 语义类名', () => {
   assert.match(diffDrawer, /classifyConfigLine\(/, 'diff 抽屉必须复用同一分词器，不得另写行判断');
@@ -148,7 +149,7 @@ test('契约⑨：两抽屉 maxHeight 展开切换——maxHeight 双档 + 偏�
   assert.match(editDrawer, /data-testid="cc-edit-diff-expand"/, 'diff 展开开关缺锚');
   assert.match(editDrawer, /const EDIT_DIFF_EXPANDED_PREF_KEY = 'infra\.config\.editDiffExpanded\.v1';/, '展开键必须用登记键读写');
   assert.match(editDrawer, /localStorage\.setItem\(EDIT_DIFF_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化，editWrap 同款）');
-  assert.match(editDrawer, /aria-pressed=\{diffExpanded\}/, '开关缺 aria-pressed');
+  assert.match(editDrawer, /aria-expanded=\{diffExpanded\}/, '开关缺 aria-expanded');
   // 原文抽屉校验问题面板：220 → 70vh（拉满抽屉内可视区）
   assert.match(contentDrawer, /maxHeight: issuesExpanded \? ISSUES_MAX_EXPANDED : ISSUES_MAX_COLLAPSED/, '问题面板展开/收起必须切换 maxHeight（70vh/220）');
   assert.match(contentDrawer, /data-testid="cc-issues-expand"/, '问题面板展开开关缺锚');
@@ -163,7 +164,7 @@ test('契约⑨：两抽屉 maxHeight 展开切换——maxHeight 双档 + 偏�
  * diff-body 与原文抽屉问题面板，同批漏了两处同款固定 maxHeight——编辑抽屉校验门
  * 问题列表 180（≈5 行，长配置一次校验几十条问题时只能拖内滚）与批量导入弹窗清单
  * 预览 260（≈6 行，50 份上限的长清单核对 dataId/探测结论只能拖内滚）。锁同契约⑨
- * 四件事：maxHeight 双档切换、展开钮锚 + aria-pressed、登记键读写 + '1'/'0' 写回、
+ * 四件事：maxHeight 双档切换、展开钮锚 + aria-expanded、登记键读写 + '1'/'0' 写回、
  * prefsKeys 登记。导入弹窗展开态是例外落盘口径（弹窗本体会话态，清单展开是发布前
  * 逐行核对的工作偏好——prefsKeys 批注释已记录该裁决）。
  */
@@ -174,14 +175,14 @@ test('契约⑩：校验门问题列表与导入清单预览 maxHeight 展开切
   assert.match(editDrawer, /data-testid="cc-edit-issues-expand"/, '校验门展开开关缺锚');
   assert.match(editDrawer, /const EDIT_ISSUES_EXPANDED_PREF_KEY = 'infra\.config\.editIssuesExpanded\.v1';/, '展开键必须用登记键读写');
   assert.match(editDrawer, /localStorage\.setItem\(EDIT_ISSUES_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化，editDiffExpanded 同款）');
-  assert.match(editDrawer, /aria-pressed=\{editIssuesExpanded\}/, '开关缺 aria-pressed');
+  assert.match(editDrawer, /aria-expanded=\{editIssuesExpanded\}/, '开关缺 aria-expanded');
   // 批量导入弹窗清单预览：260 → 70vh
   assert.match(importModal, /maxHeight: previewExpanded \? IMPORT_PREVIEW_MAX_EXPANDED : IMPORT_PREVIEW_MAX_COLLAPSED/, '导入清单展开/收起必须切换 maxHeight（70vh/260）');
   assert.match(importModal, /const IMPORT_PREVIEW_MAX_COLLAPSED = 260;/, '收起档必须保持 260（既有密度不变）');
   assert.match(importModal, /data-testid="cc-import-plan-expand"/, '导入清单展开开关缺锚');
   assert.match(importModal, /const IMPORT_PREVIEW_EXPANDED_PREF_KEY = 'infra\.config\.importPreviewExpanded\.v1';/, '展开键必须用登记键读写');
   assert.match(importModal, /localStorage\.setItem\(IMPORT_PREVIEW_EXPANDED_PREF_KEY, !current \? '1' : '0'\);/, '翻转必须写回（持久化）');
-  assert.match(importModal, /aria-pressed=\{previewExpanded\}/, '开关缺 aria-pressed');
+  assert.match(importModal, /aria-expanded=\{previewExpanded\}/, '开关缺 aria-expanded');
   assert.match(prefsKeys, /'infra\.config\.editIssuesExpanded\.v1'/, 'editIssuesExpanded 键必须登记 prefsKeys');
   assert.match(prefsKeys, /'infra\.config\.importPreviewExpanded\.v1'/, 'importPreviewExpanded 键必须登记 prefsKeys');
 });
@@ -196,4 +197,52 @@ test('契约⑪：窄屏分组树高度是视口相对钳制档（min(60vh, 480p
   const narrow = /@media \(max-width: 720px\)[\s\S]*?\.config-center-tree \{[\s\S]*?\}/.exec(contentCss)?.[0] ?? '';
   assert.match(narrow, /max-height: min\(60vh, 480px\);/, '窄档树高必须是 min(60vh, 480px)（200px 定值对长分组清单只露约 5 组）');
   assert.doesNotMatch(narrow, /max-height: 200px/, '窄档树高不得回定值（姊妹实现漏修形态）');
+});
+
+/*
+ * 契约⑫（2026-11-22 波15 W-B3·展开钮 aria 归一）：配置中心域全部「展开/收起」出口钮
+ * 统一 aria-expanded。pressed 是「选中态」语义（aria-pressed=true 读作「当前按下/激活」），
+ * 展开钮表达的是「区域展开与否」——ARIA disclosure 模式用 expanded。四抽屉/弹窗展开钮
+ * 由契约⑨⑩ 逐处正面锁；这里补两件事：页面两弹窗展开钮（palette/克隆清单）同锁 +
+ * 六个展开态变量全量负面断言（不许再挂回 aria-pressed——含既有基准 cc-issues-expand）。
+ * 折行开关/树视图/体检开关等真 toggle（wrapDraft/viewMode/validateOpen）不在禁列。
+ */
+test('契约⑫：展开钮族全 aria-expanded（配置中心全域，含页面两弹窗），展开态变量不得回 aria-pressed', () => {
+  assert.match(centerPage, /data-testid="cc-palette-expand"[\s\S]{0,120}aria-expanded=\{paletteExpanded\}/, 'palette 展开钮缺 aria-expanded');
+  assert.match(centerPage, /data-testid="cc-clone-plan-expand"[\s\S]{0,120}aria-expanded=\{clonePlanExpanded\}/, '克隆清单展开钮缺 aria-expanded');
+  for (const [name, source] of [
+    ['编辑抽屉', editDrawer],
+    ['原文抽屉', contentDrawer],
+    ['导入弹窗', importModal],
+    ['页面', centerPage],
+  ] as const) {
+    assert.doesNotMatch(
+      source,
+      /aria-pressed=\{(?:diffExpanded|editIssuesExpanded|issuesExpanded|previewExpanded|paletteExpanded|clonePlanExpanded)\}/,
+      `${name}展开钮还在用 aria-pressed（pressed 是选中态语义，展开钮=expanded）`,
+    );
+  }
+});
+
+/*
+ * 契约⑬（2026-11-22 波15 W-B3·滚动区出口常驻视野）：palette 结果区与克隆清单的
+ * maxHeight 内滚容器，展开出口必须在容器**外**、列表之下——放进滚动区得先滚到底
+ * 才看得见（McpAccessPage 资源清单同判例）。锁法：展开钮锚与其滚动容器锚之间
+ * 必须先出现容器关闭（源码顺序=DOM 顺序），且 padding 归一 4px 0（两档 4px 6px
+ * vs 4px 0 已并档）。
+ */
+test('契约⑬：palette/克隆清单展开钮在滚动容器外常驻视野，padding 归一 4px 0', () => {
+  for (const [name, containerAnchor, buttonAnchor] of [
+    ['palette 结果区', 'data-testid="cc-palette-results"', 'data-testid="cc-palette-expand"'],
+    ['克隆清单', 'data-testid="cc-clone-plan"', 'data-testid="cc-clone-plan-expand"'],
+  ] as const) {
+    const containerAt = centerPage.indexOf(containerAnchor);
+    const buttonAt = centerPage.indexOf(buttonAnchor);
+    assert.ok(containerAt > 0 && buttonAt > 0, `${name}缺容器/展开钮锚`);
+    // 按钮在容器锚之后出现，且两者之间必有容器的 </div> 关闭（两容器当前均无嵌套
+    // div 子元素，首个 </div> 即容器自身关闭——按钮在滚动容器外）
+    const between = centerPage.slice(containerAt, buttonAt);
+    assert.match(between, /<\/div>/, `${name}展开钮仍在滚动容器内（出口必须常驻视野）`);
+  }
+  assert.doesNotMatch(centerPage, /padding: '4px 6px'/, '展开出口 padding 4px 6px 旧档不得回潮（已归一 4px 0）');
 });

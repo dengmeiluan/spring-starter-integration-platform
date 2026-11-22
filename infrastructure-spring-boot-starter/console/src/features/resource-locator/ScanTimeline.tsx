@@ -157,8 +157,11 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
         <span style={{ marginLeft: 8 }}>
           定时扫描由后端调度（周期默认 5 分钟，宿主 yml 可配）；正常轮扫的时刻后端未下发，不展示轮扫倒计时——失败源退避重试的时刻是记录事实，悬停徽标可见
         </span>
+        {/* 波15 W-B4：时戳挂 .infra-relative-time（同波 mono+tabular-nums 判例——
+            HH:mm:ss 数字宽度稳定，60s 刷新不横向抖动）；左距 8 与本节其余 marginLeft 同档 */}
         {coverageUpdatedAt !== null ? (
           <span
+            className="infra-relative-time"
             style={{ marginLeft: 8, whiteSpace: 'nowrap' }}
             title="本机最近一次向资源目录拉取扫描覆盖读数的时刻（每 60 秒自动刷新；刷新任务开始/完成时即时重拉）"
           >
@@ -270,7 +273,8 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
             >
               {isFreshSnapshot ? '本会话进行中' : `本地快照 · ${formatDateTime(snapshot.capturedAt)}`}
             </span>
-            <span style={{ marginLeft: 10, fontSize: 'var(--infra-font-size-tag)', color: 'var(--qh-text-secondary)' }}>
+            {/* 波15 W-B4：左距 10 → 8——与本节其余 marginLeft 档统一（4/8 纪律） */}
+            <span style={{ marginLeft: 8, fontSize: 'var(--infra-font-size-tag)', color: 'var(--qh-text-secondary)' }}>
               成功 {(snapshotCounts?.success ?? 0).toLocaleString()} · 失败 {(snapshotCounts?.failed ?? 0).toLocaleString()}
               {' · '}耗时 {formatDuration(snapshot.elapsedMs)}
             </span>

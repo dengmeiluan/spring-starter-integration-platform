@@ -403,6 +403,13 @@
   color: var(--qh-primary);
 }
 
+/* 2026-11-22 波15 W-B3（组头混档实测 6.3px）：组头行内折叠钮（JSX 侧 GROUP_HEAD_TOGGLE_STYLE
+   '8px 8px'）与右缘 row-diff 两钮此前高度差 6.3px——row-diff 的 align-self:center + 2px 垂直
+   padding 使其逃逸容器 stretch。组头语境覆盖为 stretch + 垂直 padding 8px（与折叠钮同值）拉齐
+   行高；行内（row-wrap）的 row-diff 不在作用域，保持行内轻钮档。row-wrap 内 dropdown vs
+   row-diff 的 18.2px 差是主控件 vs 行内轻钮的层级语言，保留不动（豁免记档）。 */
+.config-center-group-head .config-center-row-diff { align-self: stretch; padding: 8px 0; }
+
 /* 并排对比：左右各自一列行号 + 内容 */
 .config-center-diff {
   position: relative; /* 2026-11-22：左右列宽拖拽手柄（.cc-diff-split-handle）以本容器定位 */

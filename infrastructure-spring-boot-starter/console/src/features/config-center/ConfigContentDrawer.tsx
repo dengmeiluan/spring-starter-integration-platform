@@ -1285,7 +1285,7 @@ export default function ConfigContentDrawer({
                     <button
                       type="button"
                       data-testid="cc-issues-expand"
-                      aria-pressed={issuesExpanded}
+                      aria-expanded={issuesExpanded}
                       onClick={toggleIssuesExpanded}
                       title={issuesExpanded ? '收起问题面板，回到首屏高度' : '展开问题面板至抽屉可视区高度'}
                       style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}
@@ -1294,7 +1294,7 @@ export default function ConfigContentDrawer({
                     </button>
                   </Typography.Text>
                   <div
-                    style={{ marginTop: 6, maxHeight: issuesExpanded ? ISSUES_MAX_EXPANDED : ISSUES_MAX_COLLAPSED, overflowY: 'auto' }}
+                    style={{ marginTop: 8, maxHeight: issuesExpanded ? ISSUES_MAX_EXPANDED : ISSUES_MAX_COLLAPSED, overflowY: 'auto' }}
                     data-testid="cc-issues-list"
                   >
                     {issues.map((issue, index) => (

@@ -401,16 +401,20 @@ export function ExportDrawer(props: ExportDrawerProps) {
                 </pre>
                 {/* 420px 写死高度的展开出口（同页验证历史 max-height 280 同款双限：条数
                     已全量在手、纯排版裁切必须给出口）。is-expanded 是连接域私有修饰类，
-                    其它 .infra-ddl-text 消费点（平台链接/资源页 DDL 卡片）不受影响；
-                    mcp-link-button 全局切片类零新增样式。 */}
-                <button
-                  type="button"
-                  className="mcp-link-button"
+                    其它 .infra-ddl-text 消费点（平台链接/资源页 DDL 卡片）不受影响。
+                    波15 W-B4：出口钮换范式 B（ResourceDistributionDrawers 矩阵行基准，
+                    antd Button text/small + 双向 title）——mcp-link-button 是 MCP 页主色
+                    的跨域借用，退役；「（内滚预览）」括注进 title，文案归一
+                    「展开全文（不限高）/ 收起」。 */}
+                <Button
+                  type="text"
+                  size="small"
                   aria-expanded={ddlExpanded}
+                  title={ddlExpanded ? '收起，恢复 420px 内滚预览' : '展开全文，高度不限（随抽屉整体滚动）'}
                   onClick={toggleDdlExpanded}
                 >
-                  {ddlExpanded ? '收起（内滚预览）' : '展开全文（不限高）'}
-                </button>
+                  {ddlExpanded ? '收起' : '展开全文（不限高）'}
+                </Button>
               </>
             ) : previewState.result ? (
               <Typography.Text type="secondary">

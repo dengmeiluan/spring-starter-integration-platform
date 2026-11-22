@@ -117,6 +117,13 @@ export function DetailDrawer(props: DetailDrawerProps) {
   } = props;
   // 记忆性审计#2：折叠区展开态跨抽屉开合保留（组件不随 destroyOnHidden 卸载）
   const [drawerFoldKeys, setDrawerFoldKeys] = useState<string[]>([]);
+  // 波15 W-B4：同源反查两节的折叠头摘要计数——由 ConnectionRelatedSection 懒加载后
+  // 上报（antd Collapse 懒渲染：未展开过显示 '-'，不为摘要预取，「展开才拉」纪律不破）。
+  // 换连接整节重挂时子组件先上报 null 复位（key=connectionId）。
+  const [relatedCounts, setRelatedCounts] = useState<{ resources: number | null; configs: number | null }>({ resources: null, configs: null });
+  const reportRelatedCount = useCallback((kind: 'resources' | 'configs', count: number | null) => {
+    setRelatedCounts((current) => (current[kind] === count ? current : { ...current, [kind]: count }));
+  }, []);
   // 记忆性 #12（2026-09-06）：抽屉宽度拖拽+记忆（undefined=回默认，43 轮起 1080）
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.connections.drawerWidth.v1');
   return (
@@ -389,11 +396,14 @@ export function DetailDrawer(props: DetailDrawerProps) {
                   // 2026-11-22 波14 W-F10（S6 P0-1/P0-2）：同源反查两节——「这条连接的
                   // 坐标在资源目录/快照里还连着谁」。key=connectionId：换连接整节重挂，
                   // 拉取态/行集不串台；antd Collapse 懒渲染保证「展开才拉，开抽屉不预取」。
-                  { key: 'related-resources', label: (<span className="connection-drawer-fold-head">同源资源</span>), children: (
-                    <ConnectionRelatedSection key={selected.connectionId} kind="resources" connectionId={selected.connectionId} />
+                  // 波15 W-B4：两个新 fold 补 foldHint（照上方四 fold 的摘要范式）——
+                  // 同源资源=「N 处」/同源配置=「N 份」（量词随行语义），未展开过为 '-'
+                  //（懒加载没跑，'-' 是诚实占位不是 0；KPI F1 同判例）。
+                  { key: 'related-resources', label: (<span className="connection-drawer-fold-head">同源资源{foldHint(relatedCounts.resources == null ? '-' : `${relatedCounts.resources.toLocaleString()} 处`)}</span>), children: (
+                    <ConnectionRelatedSection key={selected.connectionId} kind="resources" connectionId={selected.connectionId} onCount={reportRelatedCount} />
                   ) },
-                  { key: 'related-configs', label: (<span className="connection-drawer-fold-head">同源配置</span>), children: (
-                    <ConnectionRelatedSection key={selected.connectionId} kind="configs" connectionId={selected.connectionId} />
+                  { key: 'related-configs', label: (<span className="connection-drawer-fold-head">同源配置{foldHint(relatedCounts.configs == null ? '-' : `${relatedCounts.configs.toLocaleString()} 份`)}</span>), children: (
+                    <ConnectionRelatedSection key={selected.connectionId} kind="configs" connectionId={selected.connectionId} onCount={reportRelatedCount} />
                   ) },
                 ];
                 // 记忆性审计#2：折叠区受控+跨开关保留（destroyOnHidden 卸载的是 body，
@@ -434,9 +444,11 @@ export function DetailDrawer(props: DetailDrawerProps) {
  * 同构拼装 + from=连接中心 + postMessage 双轨）；配置行 → buildConfigCenterUrl
  * cc-ns/cc-group/cc-kw=dataId + from=连接中心（CONNECTION_TO_CONFIG_FROM 单源常量）。
  */
-function ConnectionRelatedSection({ kind, connectionId }: {
+function ConnectionRelatedSection({ kind, connectionId, onCount }: {
   kind: 'resources' | 'configs';
   connectionId: string;
+  /** 波15 W-B4：加载成功后向折叠头上报计数（null=复位）；父层只存数字不发请求。 */
+  onCount?: (kind: 'resources' | 'configs', count: number | null) => void;
 }): React.JSX.Element {
   const [resources, setResources] = useState<InfrastructureConnectionRelatedResource[] | null>(null);
   const [configs, setConfigs] = useState<InfrastructureConnectionRelatedConfig[] | null>(null);
@@ -470,11 +482,17 @@ function ConnectionRelatedSection({ kind, connectionId }: {
     } else {
       setConfigs(result as InfrastructureConnectionRelatedConfig[]);
     }
-  }, [kind, connectionId]);
+    onCount?.(kind, result.length);
+  }, [kind, connectionId, onCount]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 换连接整节重挂（key=connectionId）：先复位父层折叠头计数，加载完成再报真数
+  useEffect(() => {
+    onCount?.(kind, null);
+  }, [kind, onCount]);
 
   /** 资源中心 q 近似深链（buildResourceLocatorUrl 形态：q 裸参 + from JSON + 双轨）。 */
   const goResourceLocator = useCallback((row: InfrastructureConnectionRelatedResource) => {
@@ -526,7 +544,8 @@ function ConnectionRelatedSection({ kind, connectionId }: {
     display: 'flex',
     width: '100%',
     gap: 12,
-    padding: '7px 6px',
+    /* 波15 W-B4：'7px 6px' → '8px 8px'（与配置域工蚁同节协同值，4/8 纪律） */
+    padding: '8px 8px',
     borderTop: '1px solid var(--qh-border-secondary)',
     alignItems: 'baseline',
     justifyContent: 'space-between',
@@ -560,7 +579,8 @@ function ConnectionRelatedSection({ kind, connectionId }: {
     }
     return (
       <div aria-label="同源资源列表">
-        <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}>
+        {/* 波15 W-B4：分节头 '4px 6px' → '4px 8px'（与配置域工蚁协同值） */}
+        <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
           同源坐标反查（source_key=dataId join 目录活跃行），非内容级引用分析——共 {rows.length} 条。行可点，跳资源中心按名称检索。
         </Typography.Text>
         {rows.map((row) => (
@@ -598,7 +618,8 @@ function ConnectionRelatedSection({ kind, connectionId }: {
   }
   return (
     <div aria-label="同源配置列表">
-      <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 6px', fontSize: 12 }}>
+      {/* 波15 W-B4：分节头 '4px 6px' → '4px 8px'（与配置域工蚁协同值） */}
+      <Typography.Text type="secondary" style={{ display: 'block', padding: '4px 8px', fontSize: 12 }}>
         同源坐标反查——只回答「这条连接由哪份配置文件定义」，非内容级引用分析；共 {rows.length} 条。行可点，跳服务配置定位该文件。
       </Typography.Text>
       {rows.map((row) => (

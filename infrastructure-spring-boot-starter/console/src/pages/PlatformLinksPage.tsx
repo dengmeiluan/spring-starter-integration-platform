@@ -16,7 +16,7 @@ import SessionExpiredNotice from '../components/SessionExpiredNotice';
 // 本身就是漂移源；文案逐字不变，error 档 notify 无对应落最近警示档 warning（R23a 同口径）。
 import { notify } from '../components/NoticeHost';
 import { SearchBox } from '../components/SearchBox';
-import { DownOutlined, PlusOutlined, ReloadOutlined, UpOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   copyPlatformLinkSecret,
   deletePlatformLink,
@@ -446,32 +446,21 @@ export default function PlatformLinksPage() {
             <Typography.Title level={1} className="page-masthead-title">平台链接</Typography.Title>
             {/* 2026-11-19：读数带收起开关——与连接页/服务配置页同一个 infra-chrome-toggle
                 形态（含 aria-expanded 与 localStorage 记忆，偏好键各自独立）。
-                视觉走内联 style（与 ConnectionPageMasthead 同款值），样式行数配额为 0。 */}
-            <button
-              type="button"
+                波15 W-B4：统一裸 antd text Button（Sources/资源页读数带收起钮目标形态，
+                ConnectionPageChrome 同批改）——原生 button + 内联视觉退役，箭头去掉
+                （资源页判例：带箭头会被读成「翻页」）。 */}
+            <Button
+              type="text"
+              size="small"
               className="infra-chrome-toggle"
               data-infra-chrome-toggle
-              aria-expanded={overviewCollapsed ? 'false' : 'true'}
+              aria-expanded={!overviewCollapsed}
               title={overviewCollapsed ? '展开读数带' : '收起读数带，给分组列表让出高度'}
               onClick={toggleOverview}
-              style={{
-                marginLeft: 'auto',
-                border: 'none',
-                background: 'transparent',
-                color: 'inherit',
-                cursor: 'pointer',
-                fontSize: 12,
-                padding: '2px 6px',
-                borderRadius: 4,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                opacity: 0.72,
-              }}
+              style={{ marginLeft: 'auto' }}
             >
               {overviewCollapsed ? '展开读数' : '收起读数'}
-              {overviewCollapsed ? <DownOutlined /> : <UpOutlined />}
-            </button>
+            </Button>
           </div>
           <Typography.Paragraph type="secondary" className="platform-links-subtitle page-masthead-subtitle">
             集中维护公司内部平台（hermes / loki / 代码扫描等）的跳转地址与凭据；凭据加密存储，显示与复制均留审计

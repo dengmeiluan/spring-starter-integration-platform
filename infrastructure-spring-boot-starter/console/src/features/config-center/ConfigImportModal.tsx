@@ -455,7 +455,7 @@ export default function ConfigImportModal({
               <button
                 type="button"
                 data-testid="cc-import-plan-expand"
-                aria-pressed={previewExpanded}
+                aria-expanded={previewExpanded}
                 onClick={togglePreviewExpanded}
                 title={previewExpanded ? '收起清单，回到首屏高度' : '展开清单至弹窗可视区高度'}
                 style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', fontSize: 12, color: 'var(--qh-text-secondary)', textDecoration: 'underline' }}
@@ -464,7 +464,7 @@ export default function ConfigImportModal({
               </button>
             </Typography.Text>
             <div
-              style={{ marginTop: 6, maxHeight: previewExpanded ? IMPORT_PREVIEW_MAX_EXPANDED : IMPORT_PREVIEW_MAX_COLLAPSED, overflowY: 'auto' }}
+              style={{ marginTop: 8, maxHeight: previewExpanded ? IMPORT_PREVIEW_MAX_EXPANDED : IMPORT_PREVIEW_MAX_COLLAPSED, overflowY: 'auto' }}
               data-testid="cc-import-plan"
             >
             {rows.map((row) => (

@@ -36,6 +36,12 @@ import { isBetaAuditReason } from './configPublishFlow';
  * 复用 infra.config.drawerWidth.v1（ConfigContentDrawer 的键，默认宽同为 860——
  * GroupDiffDrawer 已开「同默认宽视图复用键保证手感一致」判例；prefsKeys 注册表
  * 不动，本波零新 localStorage 键）。
+ *
+ * <h3>默认宽 860→1004（2026-11-22 波15 平铺对称批）</h3>
+ * 8 轨列模板最小宽合计 978px，860 默认宽下内容区仅约 812px——末两列（内容 md5/
+ * 结果）恒落横滚，属「平铺后不对齐」病族。默认宽抬到 min(1004px, 100vw) 恰容纳
+ * 列模板（978+16×2 内边距=1010≈1004 内尚余用户拖拽空间），记忆键已有宽度则不受
+ * 影响；复用键不变（手感一致性优先于本默认值）。
  */
 
 /** 单页条数：后端 AUDIT_MAX_PAGE_SIZE=100 的护栏内，取既有面板的 20 同档。 */
@@ -182,7 +188,7 @@ export default function ConfigPublishStreamDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      width={drawerWidth ?? 'min(860px, 100vw)'}
+      width={drawerWidth ?? 'min(1004px, 100vw)'}
       destroyOnHidden
       title="发布流水 · 全库"
       extra={(
@@ -327,7 +333,8 @@ export default function ConfigPublishStreamDrawer({
                 display: 'grid',
                 gridTemplateColumns: '150px 48px 110px minmax(120px, 1fr) minmax(120px, 1fr) minmax(160px, 1.4fr) 110px 90px',
                 gap: 10,
-                padding: '7px 6px',
+                /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
+                padding: '8px 8px',
                 borderTop: '1px solid var(--qh-border-secondary)',
                 alignItems: 'baseline',
                 fontSize: 12,
@@ -423,7 +430,8 @@ export default function ConfigPublishStreamDrawer({
                       <span
                         data-testid="cc-beta-badge"
                         style={{
-                          marginLeft: 6,
+                          /* 波15 W-B5：徽标左距 6 → 8（标尺归一；内距 '0 4px' 本在标尺上不动） */
+                          marginLeft: 8,
                           padding: '0 4px',
                           border: '1px solid var(--qh-warning)',
                           borderRadius: 'var(--infra-radius-sm)',
@@ -442,8 +450,10 @@ export default function ConfigPublishStreamDrawer({
             </div>
             );
           })}
+          {/* 波15 W-B5：两段脚注内距 '6px 0' → '8px 0'（标尺归一，纵向随行内距同档；
+              另一段是下方「没有更多了」）。 */}
           {operatorKeyword && visibleRecords.length === 0 ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '6px 0' }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '8px 0' }}>
               已加载的 {records.length} 条中没有操作人含「{operatorFilter.trim()}」的记录——
               本地过滤只覆盖已加载部分，可「加载更多」或放宽筛选。
             </Typography.Text>
@@ -457,7 +467,8 @@ export default function ConfigPublishStreamDrawer({
               style={{
                 display: 'block',
                 width: '100%',
-                padding: '6px 6px',
+                /* 波15 W-B5：'6px 6px' → '8px 8px'（与行内距同族，历史面板「显示更多」同值） */
+                padding: '8px 8px',
                 background: 'transparent',
                 border: 0,
                 borderTop: '1px solid var(--qh-border-secondary)',
@@ -472,7 +483,7 @@ export default function ConfigPublishStreamDrawer({
                 : `加载更多（已加载 ${records.length} 条，每页 ${STREAM_PAGE_SIZE} 条）`}
             </button>
           ) : (
-            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '6px 0' }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '8px 0' }}>
               没有更多了（末页不足 {STREAM_PAGE_SIZE} 条）。
             </Typography.Text>
           )}

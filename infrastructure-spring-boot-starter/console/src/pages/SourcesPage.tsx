@@ -1155,17 +1155,20 @@ export default function SourcesPage() {
                   <Space size={2}>
                     {/* 2026-11-22 波14 W-A4：高度展开出口（契约 yml 常数百行，300px 内滚
                         之外给整屏通读档）；展开上限走 CSS is-expanded（视口相对，不写死第二
-                        个像素值）。 */}
+                        个像素值）。
+                        2026-11-22 波15 W-B1：disclosure 语义归 B 族——aria-expanded + 「展开
+                        全部/收起」对齐 ResourceDistributionDrawers 矩阵展开钮（aria-pressed 是
+                        开关语义，隔壁折行开关那种二态偏好才用它）。 */}
                     <Button
                       size="small"
                       type="text"
-                      aria-pressed={contractExpanded}
+                      aria-expanded={contractExpanded}
                       title={contractExpanded
                         ? '收起代码块，回到 300px 内滚'
                         : '展开代码块至视口高度（长契约通读用）'}
                       onClick={toggleContractExpand}
                     >
-                      {contractExpanded ? '收起' : '展开'}
+                      {contractExpanded ? '收起' : '展开全部'}
                     </Button>
                     {/* 2026-11-19：折行开关（默认不折，状态记忆）。折行表现走内联 style
                         切换 pre / pre-wrap（CSS 基线已改为 pre）——样式配额 0。 */}

@@ -65,12 +65,14 @@ test('同源③：VO 可空字段 null 容忍（不造默认值）', () => {
 /* ══ ② 抽屉两节：三态诚实 + 懒加载防串台 ═══════════════════════════════ */
 
 test('抽屉①：「同源资源」「同源配置」两折叠区接进 folds（key=connectionId 防串台）', () => {
-  assert.match(drawer, /connection-drawer-fold-head">同源资源</, '缺「同源资源」折叠区头');
-  assert.match(drawer, /connection-drawer-fold-head">同源配置</, '缺「同源配置」折叠区头');
+  // 波15 W-B4 随迁：两折叠头补了 foldHint 摘要（N 处/N 份）、子节多传 onCount
+  // 上报钩子——断言按新形态锚定（摘要与上报的守卫见 visualUnificationWave15）。
+  assert.match(drawer, /connection-drawer-fold-head">同源资源\{foldHint\(relatedCounts\.resources/, '缺「同源资源」折叠区头（含 N 处摘要）');
+  assert.match(drawer, /connection-drawer-fold-head">同源配置\{foldHint\(relatedCounts\.configs/, '缺「同源配置」折叠区头（含 N 份摘要）');
   for (const kind of ['resources', 'configs']) {
     assert.match(
       drawer,
-      new RegExp(`<ConnectionRelatedSection key=\\{selected\\.connectionId\\} kind="${kind}" connectionId=\\{selected\\.connectionId\\} />`),
+      new RegExp(`<ConnectionRelatedSection key=\\{selected\\.connectionId\\} kind="${kind}" connectionId=\\{selected\\.connectionId\\} onCount=\\{reportRelatedCount\\} />`),
       `${kind} 节必须以 key=connectionId 挂载（换连接整节重挂，拉取态/行集不串台）`,
     );
   }

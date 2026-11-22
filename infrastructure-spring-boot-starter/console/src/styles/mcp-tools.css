@@ -46,9 +46,16 @@
    才有说服力，所以整页不再画第二张图（流程图/架构图会把这条链路的信号淹掉）。 */
 /* `flex: 0 0 auto` 是防压缩：页面是固定高度的 flex 列，默认 flex-shrink:1 会把信号链
    压成一条 11px 的缝（2026-11-18 在 390×844 实测到文字被裁）。凡是「内容高度固定、
-   语义不可压缩」的前置区块都应显式写 0 0 auto。 */
-.mcp-signal-chain { flex: 0 0 auto; display: flex; align-items: stretch; gap: 8px; margin: 0 0 16px; min-width: 0; flex-wrap: wrap; }
-.mcp-signal { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 0; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text); font: inherit; }
+   语义不可压缩」的前置区块都应显式写 0 0 auto——grid 化后该职责移交给 .mcp-signal-row。 */
+/* 2026-11-22 W-B2 平铺参差根治（用户主诉）：flex+wrap 下末行节点 grow 变宽——首行/末行
+   不同宽；箭头又是独立 flex 项，wrap 后悬在行尾。改 grid 等宽轨道（同页 .mcp-check-grid
+   判例）：repeat(auto-fit, minmax(150px, 1fr))，列数由容器宽决定，跨行也同宽。
+   箭头裁决：等宽轨道里没有它的独立位置，不做 grid 项——收进节点卡右上角（绝对定位
+   小图标，末节点不画），链序语义由 DOM 顺序 + 卡内角标共同承担；收起钮同样退出 nav
+   （等宽轨道不容第 6 项），由 .mcp-signal-row 行容器贴链尾。 */
+.mcp-signal-row { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin: 0 0 16px; min-width: 0; }
+.mcp-signal-chain { flex: 1 1 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; min-width: 0; }
+.mcp-signal { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 0; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text); font: inherit; }
 /* 选中/悬停只走一种语言：柔底 + 品牌色（F6 通道一） */
 .mcp-signal:hover, .mcp-signal.is-active { background: var(--qh-primary-bg); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-signal.is-active .mcp-signal-main { color: var(--qh-primary); }
@@ -57,7 +64,9 @@
    卡的浅底与圆角原样（muted-bg + lg，token 纪律不造 8px 裸值）。 */
 .mcp-signal-main { font-size: var(--infra-font-size-body); font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp-signal-sub { font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mcp-signal-arrow { align-self: center; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); }
+/* 箭头从「链的独立 flex 项」改为「卡内右上角小图标」（W-B2 裁决）：绝对定位不占轨道，
+   卡是等宽轨道的唯一 occupant；末节点不画由 JSX 条件承担。 */
+.mcp-signal-arrow { position: absolute; top: 8px; right: 8px; color: var(--qh-text-tertiary); font-size: var(--infra-font-size-tag); }
 
 /* ===== 工作台骨架：左编号竖排 tab + 右 stage =====
    行用 `minmax(0, 1fr)` 且 align-items: stretch：stage 必须被**约束**在剩余高度里，
@@ -582,9 +591,11 @@ button.mcp-kpi:focus-visible { outline: 2px solid var(--qh-primary); outline-off
   /* 信号链在窄档**保持横向**并自己横滚，不要改成纵向堆叠：
      页面已经是固定高度 + overflow:hidden，纵向堆叠会把 4–5 个节点撑满整屏，
      把下面的工作台整体挤出可视区（2026-11-18 在 390×844 实测到这一幕）。
-     链路的语义本来就是「一条链」，横向也更贴这个隐喻。 */
-  .mcp-signal-chain { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding-bottom: 2px; }
-  .mcp-signal { flex: 0 0 132px; padding: 8px; }
+     链路的语义本来就是「一条链」，横向也更贴这个隐喻。
+     定宽 132px 随迁 grid（W-B2）：列流单行（auto-flow: column + 定宽轨），
+     等宽与横向自滚两个行为都原样保留。 */
+  .mcp-signal-chain { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 132px; overflow-x: auto; gap: 6px; padding-bottom: 2px; }
+  .mcp-signal { padding: 8px; }
   .mcp-signal-arrow { display: none; }
   .mcp-signal-sub { display: none; }
   /* 2026-11-18 实测（390×844）：KPI 里的「最近调用」是完整时间戳（2026/11/18 21:39:06），

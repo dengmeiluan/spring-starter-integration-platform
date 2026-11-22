@@ -6088,6 +6088,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     <button
                       type="button"
                       className="mcp-link-button"
+                      aria-expanded={callsMiniExpanded}
                       onClick={() => setCallsMiniExpanded((current) => !current)}
                     >
                       {callsMiniExpanded ? '收起（只列前 10 条）' : `显示全部 ${calls.length} 条`}
@@ -7162,8 +7163,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
       {/* 信号链：全页唯一的「图」。五个节点各自跳到负责它的工作台。
           2026-11-22 W-A1 补收起（用户点名布局族）：收起态原位留「展开」文字钮——
-          链是说明件不是操作面，606px 宿主内高下五卡带挤占高频工作台的首屏；展开态
-          的收起钮放链尾（nav 是 flex 横排，按钮 flex:0 0 auto 自然贴在第五节点后）。 */}
+          链是说明件不是操作面，606px 宿主内高下五卡带挤占高频工作台的首屏。
+          2026-11-22 W-B2 grid 化 + 收起钮对称化：链改等宽轨道（裁决注释见 mcp-tools.css），
+          收起钮退出 nav、由 .mcp-signal-row 贴链尾；两分支同为 text 小钮——同一开关
+          不该有两种视觉权重。 */}
       {signalCollapsed ? (
         /* 收起态的下距给 8px（链展开时是 16px）：单行文字钮不需要整条链的呼吸位，
            但零下距会贴住 notice-strip（railCollapsed 展开钮同款内联定位判例）。 */
@@ -7171,27 +7174,30 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           展开信号链 ›
         </Button>
       ) : (
-        <nav className="mcp-signal-chain" aria-label="接入信号链">
-          {signalNodes.map((node, index) => (
-            <React.Fragment key={node.key}>
-              {index > 0 ? <span className="mcp-signal-arrow" aria-hidden="true">→</span> : null}
+        <div className="mcp-signal-row">
+          <nav className="mcp-signal-chain" aria-label="接入信号链">
+            {signalNodes.map((node, index) => (
               <button
+                key={node.key}
                 type="button"
                 className={`mcp-signal${activeTab === node.tab ? ' is-active' : ''}`}
                 onClick={() => setActiveTab(node.tab)}
               >
+                {/* 箭头收进卡内右上角（W-B2 裁决）：不做链的独立子项、末节点不画；
+                    aria-hidden 保持——装饰不进无障碍树。 */}
+                {index < signalNodes.length - 1 ? <span className="mcp-signal-arrow" aria-hidden="true">→</span> : null}
                 <span className="mcp-eyebrow">{node.label}</span>
                 {/* R56（2026-11-19 用户实报「名字看不全」）：main/sub 都被 CSS 省略号截断
                     （窄档 sub 甚至整行隐藏），悬停必须能看到全文——数据已在手，补 title 即可。 */}
                 <span className="mcp-signal-main" title={node.main}>{node.main}</span>
                 <span className="mcp-signal-sub" title={node.sub}>{node.sub}</span>
               </button>
-            </React.Fragment>
-          ))}
-          <Button size="small" onClick={toggleSignal} aria-expanded={true}>
+            ))}
+          </nav>
+          <Button type="text" size="small" onClick={toggleSignal} aria-expanded={true}>
             收起信号链 ‹
           </Button>
-        </nav>
+        </div>
       )}
 
       {/*

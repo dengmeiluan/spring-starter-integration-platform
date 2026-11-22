@@ -296,6 +296,22 @@ test('组头整组对比：走左栏右键菜单同一条 setGroupDiffGroup 链�
   assert.match(page, /整组对比…/, '组头缺「整组对比…」钮（文案对齐右键菜单 label）');
 });
 
+test('组头两钮等高（2026-11-22 波15 W-B3）：折叠钮 8px 8px，组头 row-diff stretch + 同垂直 padding', () => {
+  // 实测组头内折叠钮与 row-diff 两钮高度差 6.3px——row-diff 的 align-self:center +
+  // 2px 垂直 padding 使其逃逸容器 stretch。锁两件：折叠钮垂直 padding 8px（全仓协同值
+  // 8px 8px）、CSS 组头作用域把 row-diff 拉回 stretch 并同垂直 padding 8px。
+  // row-wrap 内 dropdown vs row-diff 的 18.2px 差是主控件 vs 行内轻钮的层级语言，不在等高口径。
+  assert.match(page, /const GROUP_HEAD_TOGGLE_STYLE: React\.CSSProperties = \{[\s\S]*?padding: '8px 8px',/, '组头折叠钮垂直/水平 padding 必须归标 8px 8px');
+  const css = readFileSync(
+    new URL('../src/styles/config-center.css', import.meta.url),
+    'utf8',
+  );
+  const rule = /\.config-center-group-head \.config-center-row-diff \{[^}]*\}/.exec(css)?.[0] ?? '';
+  assert.ok(rule, 'config-center.css 缺 .config-center-group-head .config-center-row-diff 等高规则');
+  assert.match(rule, /align-self:\s*stretch/, '组头 row-diff 必须 stretch 拉齐行高（逃逸 center 是 6.3px 差的根因）');
+  assert.match(rule, /padding:\s*8px 0/, '组头 row-diff 垂直 padding 必须与折叠钮同值 8px');
+});
+
 test('导出行集不变：组头行不进 CSV，reveal 截断也不进（entriesToCsv 仍吃未截断 visibleEntries）', () => {
   assert.match(
     page,

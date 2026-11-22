@@ -1233,6 +1233,58 @@ test('信号链五节点各自跳对工作台，箭头不许可点', () => {
   assert.ok(!/mcp-signal-arrow"[^>]*onClick/.test(page), '箭头被做成了可点元素');
 });
 
+test('信号链 grid 等宽轨道：平铺参差根治（W-B2）', () => {
+  // 2026-11-22 用户主诉「平铺参差」：flex+wrap 下末行节点 grow 变宽——首行/末行不同宽；
+  // 箭头又是独立 flex 项，wrap 后悬在行尾。根治 = grid 等宽轨道（同页 .mcp-check-grid
+  // 判例）：repeat(auto-fit, minmax(150px, 1fr))，列数由容器宽决定，跨行也同宽。
+  assert.match(css, /\.mcp-signal-chain \{[^}]*display: grid;/, '信号链应是 grid 容器');
+  assert.match(
+    css,
+    /\.mcp-signal-chain \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(150px, 1fr\)\);/,
+    '信号链缺等宽轨道模板 repeat(auto-fit, minmax(150px, 1fr))',
+  );
+  assert.doesNotMatch(css, /\.mcp-signal-chain \{[^}]*flex-wrap/, '信号链不应残留 flex-wrap（wrap + 末行 grow 是参差根源）');
+  assert.doesNotMatch(css, /\.mcp-signal \{[^}]*flex: 1 1 150px/, '节点卡不应再带 flex 弹性基数（宽度交给轨道）');
+  // 箭头裁决：不做链的独立 grid 项——收进卡内右上角（绝对定位角标），末节点不画。
+  // React.Fragment 随「箭头独立项」一起退役：链的子项只剩五枚节点卡。
+  assert.match(css, /\.mcp-signal \{[^}]*position: relative/, '节点卡缺定位锚（卡内箭头的绝对定位需要它）');
+  assert.match(css, /\.mcp-signal-arrow \{[^}]*position: absolute/, '箭头应是卡内绝对定位角标，不再是链的独立项');
+  assert.match(
+    page,
+    /index < signalNodes\.length - 1 \? <span className="mcp-signal-arrow" aria-hidden="true">→<\/span> : null/,
+    '箭头应随卡条件渲染（末节点不画），不再做链的独立子项',
+  );
+  // 窄档定宽 132px 随迁 grid 列流：横向单行自滚行为不变（不许纵向堆叠，判例见 CSS 同处注释）
+  assert.match(
+    css,
+    /\.mcp-signal-chain \{[^}]*grid-auto-flow: column; grid-auto-columns: 132px;/,
+    '窄档 132px 定宽应随迁 grid 列流（单行横滚行为不变）',
+  );
+});
+
+test('信号链收起钮两分支对称：同一开关同一视觉权重（W-B2）', () => {
+  // 2026-11-22 用户实报：收起态是 type="text" 小钮、展开态却是默认边框钮——同一开关
+  // 两种视觉权重。对称化：两分支都 text + small；文案互为镜像（展开信号链 › / 收起信号链 ‹）。
+  assert.match(
+    page,
+    /type="text" size="small"[^>]*onClick=\{toggleSignal\} aria-expanded=\{false\}/,
+    '收起态（展开钮）应保持 text 小钮',
+  );
+  assert.match(
+    page,
+    /type="text" size="small" onClick=\{toggleSignal\} aria-expanded=\{true\}/,
+    '展开态（收起钮）应与展开钮同为 text 小钮',
+  );
+  assert.ok(page.includes('展开信号链 ›'), '缺「展开信号链 ›」文案');
+  assert.ok(page.includes('收起信号链 ‹'), '缺「收起信号链 ‹」文案');
+  // 收起钮退出 nav（grid 等宽轨道不容第 6 项），由 .mcp-signal-row 行容器贴链尾
+  assert.match(
+    page,
+    /<\/nav>\s*<Button type="text" size="small" onClick=\{toggleSignal\} aria-expanded=\{true\}>/,
+    '收起钮应在 nav 之外、由链尾行容器承载',
+  );
+});
+
 test('密钥卡片的「审计」必须真的跳去 05，而不是留在 04', () => {
   // 2026-11-19 实测：它原来 `setActiveTab('keys')` + 把检查器切到「调用」页签——**留在 04**，
   // 而按钮写的是「审计」。用户要找的台账在 05。改成带 key 跳过去后，05 的筛选显示

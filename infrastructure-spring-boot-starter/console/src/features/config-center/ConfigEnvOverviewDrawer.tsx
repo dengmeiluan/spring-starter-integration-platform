@@ -189,7 +189,8 @@ export default function ConfigEnvOverviewDrawer({
                 style={{
                   display: 'flex',
                   gap: 12,
-                  padding: '7px 6px',
+                  /* 波15 W-B5 标尺归一：'7px 6px' → '8px 8px'（DetailDrawer 工蚁同节协同值，4/8 纪律） */
+                  padding: '8px 8px',
                   borderTop: '1px solid var(--qh-border-secondary)',
                   alignItems: 'baseline',
                   justifyContent: 'space-between',

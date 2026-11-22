@@ -142,6 +142,9 @@ export function ToolbarFilters(props: ToolbarFiltersProps) {
               {filterChips.length ? (
                 <AutoComplete
                   className="infra-filter-chip-add"
+                  /* 波15 W-B4：chip 行高度档归一——默认 middle(32px) 与同行 Tag/small
+                     控件(24px)混档，size="small" 走 antd 官方 24 档 */
+                  size="small"
                   aria-label="加条件"
                   value={suggestKeyword}
                   onChange={(value: any) => setSuggestKeyword(value)}

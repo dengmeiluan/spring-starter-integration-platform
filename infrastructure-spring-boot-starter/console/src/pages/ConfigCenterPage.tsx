@@ -214,7 +214,7 @@ const GROUP_HEAD_TOGGLE_STYLE: React.CSSProperties = {
   gap: 8,
   flex: '1 1 auto',
   minWidth: 0,
-  padding: '4px 6px',
+  padding: '8px 8px',
   background: 'transparent',
   border: 0,
   color: 'inherit',
@@ -2587,7 +2587,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     className="config-center-rail-prefix"
                     aria-pressed={railPrefix === null}
                     onClick={() => setRailPrefix(null)}
-                    style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === null ? 600 : 400, background: railPrefix === null ? 'var(--qh-primary-bg)' : 'transparent' }}
+                    style={{ fontSize: 12, padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === null ? 600 : 400, background: railPrefix === null ? 'var(--qh-primary-bg)' : 'transparent' }}
                   >
                     全部 {visibleGroups.length}
                   </button>
@@ -2599,7 +2599,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       aria-pressed={railPrefix === cluster.prefix}
                       title={`${cluster.prefix}：${cluster.rows.length} 个分组 / ${cluster.totalConfigs} 条配置`}
                       onClick={() => setRailPrefix(railPrefix === cluster.prefix ? null : cluster.prefix)}
-                      style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === cluster.prefix ? 600 : 400, background: railPrefix === cluster.prefix ? 'var(--qh-primary-bg)' : 'transparent' }}
+                      style={{ fontSize: 12, padding: '1px 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', fontWeight: railPrefix === cluster.prefix ? 600 : 400, background: railPrefix === cluster.prefix ? 'var(--qh-primary-bg)' : 'transparent' }}
                     >
                       {cluster.prefix} {cluster.rows.length}
                     </button>
@@ -2610,7 +2610,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       className="config-center-rail-prefix"
                       onClick={() => setRailPrefixExpanded(true)}
                       title={`展开其余 ${railPrefixClusters.length - 6} 个前缀族`}
-                      style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', color: 'var(--qh-text-secondary)' }}
+                      style={{ fontSize: 12, padding: '0 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', color: 'var(--qh-text-secondary)' }}
                     >
                       …另有 {railPrefixClusters.length - 6} 族
                     </button>
@@ -2621,7 +2621,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       className="config-center-rail-prefix"
                       onClick={() => setRailPrefixExpanded(false)}
                       title="收起前缀族，回到前 6 族"
-                      style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', color: 'var(--qh-text-secondary)' }}
+                      style={{ fontSize: 12, padding: '0 8px', borderRadius: 999, border: '1px solid transparent', cursor: 'pointer', color: 'var(--qh-text-secondary)' }}
                     >
                       收起 ‹
                     </button>
@@ -2670,7 +2670,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   type="button"
                   className="config-center-xns-more"
                   onClick={() => setRailReveal((current) => current + XNS_REVEAL_STEP)}
-                  style={{ display: 'block', width: '100%', padding: '6px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
+                  style={{ display: 'block', width: '100%', padding: '8px 8px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
                 >
                   显示更多分组（还有 {railGroups.length - railReveal} 个）
                 </button>
@@ -2736,14 +2736,15 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             </Typography.Text>
             {/* 2026-11-18：命名空间快捷筛选 chips（全部 + 每个命名空间的分组数），点击即只看该命名空间 */}
             {xnsNamespaceStats.length > 1 ? (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '6px 0' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '6px 0' }}>
                 <button
                   type="button"
                   className="config-center-xns-filter"
                   aria-pressed={xnsNamespaceFilter.length === 0}
                   onClick={() => setXnsNamespaceFilter([])}
                   style={{
-                    padding: '2px 10px',
+                    fontSize: 12,
+                    padding: '1px 8px',
                     borderRadius: 999,
                     border: '1px solid transparent',
                     cursor: 'pointer',
@@ -2766,7 +2767,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     ))}
                     title={`点击${xnsNamespaceFilter.includes(stat.namespaceId) ? '取消' : '加入'}筛选（可多选）`}
                     style={{
-                      padding: '2px 10px',
+                      fontSize: 12,
+                      padding: '1px 8px',
                       borderRadius: 999,
                       border: '1px solid transparent',
                       cursor: 'pointer',
@@ -2800,7 +2802,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     aria-expanded={!collapsed}
                     onClick={() => toggleNamespace(nsGroup.namespaceId)}
                     title={`${nsGroup.namespaceId}：${nsGroup.rows.length} 个分组 / ${nsGroup.totalConfigs} 条配置，点击${collapsed ? '展开' : '收起'}`}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 8, padding: '4px 6px', background: 'transparent', border: 0, cursor: 'pointer', fontWeight: 600, textAlign: 'left' }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', marginTop: 8, padding: '8px 8px', background: 'transparent', border: 0, cursor: 'pointer', fontWeight: 600, textAlign: 'left' }}
                   >
                     <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
                     {/* 2026-11-22 信息分层：组头 ns 名套环境语义色（生产=琥珀+600，EnvTag
@@ -2811,7 +2813,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                     </span>
                   </button>
                   {collapsed || prefixClusters.length < 2 ? null : (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '2px 0 6px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '2px 0 6px' }}>
                       <button
                         type="button"
                         className="config-center-xns-prefix"
@@ -2931,7 +2933,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                         type="button"
                         className="config-center-xns-more"
                         onClick={() => revealMore(nsGroup.namespaceId, revealed)}
-                        style={{ display: 'block', width: '100%', padding: '6px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
+                        style={{ display: 'block', width: '100%', padding: '8px 8px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
                       >
                         显示更多（还有 {rest} 个）
                       </button>
@@ -3096,20 +3098,23 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 </span>
               </button>
             ))}
-            {/* 展开/收起出口(2026-11-22):超阈值才渲染,形态对照 xns 前缀族「…另有 N 族」钮 */}
-            {!paletteLoading && paletteRowCount > PALETTE_EXPAND_THRESHOLD ? (
-              <button
-                type="button"
-                data-testid="cc-palette-expand"
-                aria-expanded={paletteExpanded}
-                onClick={() => setPaletteExpanded((prev) => !prev)}
-                title={paletteExpanded ? '收起结果区，回到前几条' : `展开全部 ${paletteRowCount} 条（当前区高度受限于弹窗内滚动）`}
-                style={{ display: 'block', width: '100%', padding: '4px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
-              >
-                {paletteExpanded ? '收起 ‹' : `展开全部 ${paletteRowCount} 条 ›`}
-              </button>
-            ) : null}
           </div>
+          {/* 展开/收起出口(2026-11-22;2026-11-22 波15 W-B3 移位):出口放滚动区
+              (上方 maxHeight+overflowY 容器)**外**、列表之下,常驻视野——放进滚动区得先
+              滚到底才看得见(McpAccessPage 资源清单同判例)。padding 两档(4px 6px vs
+              4px 0)归一 4px 0。 */}
+          {!paletteLoading && paletteRowCount > PALETTE_EXPAND_THRESHOLD ? (
+            <button
+              type="button"
+              data-testid="cc-palette-expand"
+              aria-expanded={paletteExpanded}
+              onClick={() => setPaletteExpanded((prev) => !prev)}
+              title={paletteExpanded ? '收起结果区，回到前几条' : `展开全部 ${paletteRowCount} 条（当前区高度受限于弹窗内滚动）`}
+              style={{ display: 'block', width: '100%', marginTop: 8, padding: '4px 0', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+            >
+              {paletteExpanded ? '收起 ‹' : `展开全部 ${paletteRowCount} 条 ›`}
+            </button>
+          ) : null}
         </Modal>
 
         {/*
@@ -3621,7 +3626,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               type="button"
               className="config-center-xns-more"
               onClick={() => setListReveal((current) => current + LIST_REVEAL_STEP)}
-              style={{ display: 'block', width: '100%', padding: '6px 6px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
+              style={{ display: 'block', width: '100%', padding: '8px 8px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
             >
               显示更多（还有 {revealPlan.hiddenCount} 条）
             </button>
@@ -3875,39 +3880,45 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                   {item.dataId}
                 </Typography.Text>
               ))}
-              {/* 展开/收起出口（2026-11-22）：超阈值才渲染，形态对照 xns 前缀族收起钮 */}
-              {clonePlan.length > CLONE_PLAN_EXPAND_THRESHOLD ? (
-                <button
-                  type="button"
-                  data-testid="cc-clone-plan-expand"
-                  aria-expanded={clonePlanExpanded}
-                  disabled={cloneRunning}
-                  onClick={() => setClonePlanExpanded((prev) => !prev)}
-                  title={clonePlanExpanded ? '收起清单，回到前几条' : `展开全部 ${clonePlan.length} 个文件`}
-                  style={{ display: 'block', width: '100%', padding: '4px 0', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
-                >
-                  {clonePlanExpanded ? '收起 ‹' : `展开全部 ${clonePlan.length} 条 ›`}
-                </button>
-              ) : null}
-              {/*
-                继续克隆出口（2026-11-22 波14 W-A6·任务4）：截断不再是终点——30 之后
-                还有文件时给续窗入口（GroupDiffDrawer「继续对比剩余 N 份」同构：同一份
-                清单按 Data ID 序滑 offset 追加 + 去重）。剩余 0 份时按钮消失；克隆进行
-                中禁用（清单是本轮执行的宾语，跑动中改宾语会让进度 N/M 失义）。
-              */}
-              {cloneInventory && cloneInventory.length > clonePlan.length ? (
-                <button
-                  type="button"
-                  data-testid="cc-clone-continue"
-                  disabled={cloneRunning}
-                  onClick={continueCloneWindow}
-                  title={`把剩余 ${cloneInventory.length - clonePlan.length} 份中的下一批（≤${GROUP_DIFF_MAX_FILES} 份）加入克隆清单——同一清单按 Data ID 序续窗，不重拉、不与已选重复`}
-                  style={{ display: 'block', width: '100%', padding: '4px 0', background: 'transparent', border: 0, cursor: cloneRunning ? 'default' : 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)', opacity: cloneRunning ? 0.5 : 1 }}
-                >
-                  继续克隆剩余 {cloneInventory.length - clonePlan.length} 份（再追加 {Math.min(GROUP_DIFF_MAX_FILES, cloneInventory.length - clonePlan.length)} 份）›
-                </button>
-              ) : null}
             </div>
+          ) : null}
+          {/*
+            展开/收起出口（2026-11-22；2026-11-22 波15 W-B3 移位）：出口放滚动区
+            （上方 maxHeight+overflowY 容器）**外**、清单之下，常驻视野——放进滚动区得
+            先滚到底才看得见（McpAccessPage 资源清单同判例）。「继续克隆」出口同判随迁
+            （同为出口、同受裁切之苦；两钮保持「展开在前、继续在后」的原阅读顺序，避免
+            被滚动边界切成倒序）。
+          */}
+          {clonePlan && clonePlan.length > CLONE_PLAN_EXPAND_THRESHOLD && !cloneListLoading ? (
+            <button
+              type="button"
+              data-testid="cc-clone-plan-expand"
+              aria-expanded={clonePlanExpanded}
+              disabled={cloneRunning}
+              onClick={() => setClonePlanExpanded((prev) => !prev)}
+              title={clonePlanExpanded ? '收起清单，回到前几条' : `展开全部 ${clonePlan.length} 个文件`}
+              style={{ display: 'block', width: '100%', marginTop: 8, padding: '4px 0', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)' }}
+            >
+              {clonePlanExpanded ? '收起 ‹' : `展开全部 ${clonePlan.length} 条 ›`}
+            </button>
+          ) : null}
+          {/*
+            继续克隆出口（2026-11-22 波14 W-A6·任务4）：截断不再是终点——30 之后
+            还有文件时给续窗入口（GroupDiffDrawer「继续对比剩余 N 份」同构：同一份
+            清单按 Data ID 序滑 offset 追加 + 去重）。剩余 0 份时按钮消失；克隆进行
+            中禁用（清单是本轮执行的宾语，跑动中改宾语会让进度 N/M 失义）。
+          */}
+          {cloneInventory && clonePlan && cloneInventory.length > clonePlan.length && !cloneListLoading ? (
+            <button
+              type="button"
+              data-testid="cc-clone-continue"
+              disabled={cloneRunning}
+              onClick={continueCloneWindow}
+              title={`把剩余 ${cloneInventory.length - clonePlan.length} 份中的下一批（≤${GROUP_DIFF_MAX_FILES} 份）加入克隆清单——同一清单按 Data ID 序续窗，不重拉、不与已选重复`}
+              style={{ display: 'block', width: '100%', padding: '4px 0', background: 'transparent', border: 0, cursor: cloneRunning ? 'default' : 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--qh-text-secondary)', opacity: cloneRunning ? 0.5 : 1 }}
+            >
+              继续克隆剩余 {cloneInventory.length - clonePlan.length} 份（再追加 {Math.min(GROUP_DIFF_MAX_FILES, cloneInventory.length - clonePlan.length)} 份）›
+            </button>
           ) : null}
           {cloneProgress ? (
             <div data-testid="cc-clone-progress" style={{ borderTop: '1px solid var(--qh-border-secondary)', paddingTop: 8 }}>

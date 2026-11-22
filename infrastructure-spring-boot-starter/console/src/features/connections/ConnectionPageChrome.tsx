@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Alert, Button, Popover, Progress, Space, Tooltip, Typography } from 'antd';
-import { DownOutlined, InfoCircleOutlined, ReloadOutlined, StopOutlined, UpOutlined } from '@ant-design/icons';
+import { InfoCircleOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import SessionExpiredNotice from '../../components/SessionExpiredNotice';
 import PermissionButton from '../../components/PermissionButton';
 import type { InfrastructureConnectionProgressState } from './connectionProgress';
@@ -451,32 +451,22 @@ export function ConnectionPageMasthead({
             /* 2026-11-16：宿主实况反馈「上半部分篇幅过大，却无法收起」——606px 的 iframe 里
                页头 54 + 横幅 30 + 读数带 98 + 分段/筛选 154 ≈ 336px，占掉一半以上视口，
                表格只剩 244px（约 3 行）。这里给一个显式开关：收起后让出约 98px 给表格，
-               状态持久化在 localStorage，默认展开（保持原视觉不变）。 */
-            <button
-              type="button"
+               状态持久化在 localStorage，默认展开（保持原视觉不变）。
+               波15 W-B4：收起钮统一裸 antd text Button（Sources/资源页读数带收起钮
+               目标形态）——原生 button + 15 行内联视觉退役；箭头图标一并去掉
+               （资源页 2026-11-18 判例：带箭头会被读成「翻页」）。 */
+            <Button
+              type="text"
+              size="small"
               className="infra-chrome-toggle"
               data-infra-chrome-toggle
-              aria-expanded={chromeCollapsed ? 'false' : 'true'}
+              aria-expanded={!chromeCollapsed}
               title={chromeCollapsed ? '展开概览（读数带 + 来源健康条）' : '收起概览，给表格让出高度'}
               onClick={onToggleChrome}
-              style={{
-                marginLeft: 'auto',
-                border: 'none',
-                background: 'transparent',
-                color: 'inherit',
-                cursor: 'pointer',
-                fontSize: 12,
-                padding: '2px 6px',
-                borderRadius: 4,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                opacity: 0.72,
-              }}
+              style={{ marginLeft: 'auto' }}
             >
               {chromeCollapsed ? '展开概览' : '收起概览'}
-              {chromeCollapsed ? <DownOutlined /> : <UpOutlined />}
-            </button>
+            </Button>
           ) : null}
         </div>
         <Typography.Text type="secondary" className="page-masthead-subtitle">

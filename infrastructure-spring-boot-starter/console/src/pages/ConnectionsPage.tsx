@@ -3020,21 +3020,30 @@ export default function ConnectionsPage() {
                 ))}
                 {/* 数据已在手（records 全量加载），只列 10 条 + max-height 280 内滚都是
                     排版决定——必须给展开出口，否则读者会以为只有这 10 条/滚动区就是全部
-                    （同 MCP callsMini 判例；mcp-link-button 为全局切片类，样式零新增）。
-                    ≤10 条时计数出口没意义，但 280px 上限仍会裁掉约第 3 条以后的内容——
-                    出口保留，只换文案。展开态跨会话记忆（见 state 声明处注释）。 */}
-                <button
-                  type="button"
-                  className="mcp-link-button"
+                    （同 MCP callsMini 判例）。≤10 条时计数出口没意义，但 280px 上限仍会
+                    裁掉约第 3 条以后的内容——出口保留，只换文案。展开态跨会话记忆
+                    （见 state 声明处注释）。
+                    波15 W-B4：出口钮换范式 B（ResourceDistributionDrawers 矩阵行基准）——
+                    antd Button text/small + 双向 title。mcp-link-button 是 MCP 页主色的
+                    跨域借用，退役；「收起（只列前 10 条）」的括注进 title，文案归一
+                    「显示全部 N 条 / 收起」「展开（不限高）/ 收起」。 */}
+                <Button
+                  type="text"
+                  size="small"
                   aria-expanded={historyExpanded}
+                  title={historyExpanded
+                    ? '收起，恢复只列前 10 条（280px 内滚）'
+                    : (verificationHistory.records.length > 10
+                      ? `展开全部 ${verificationHistory.records.length} 条记录，高度不限`
+                      : '展开，解除 280px 高度上限')}
                   onClick={toggleHistoryExpanded}
                 >
                   {historyExpanded
-                    ? (verificationHistory.records.length > 10 ? '收起（只列前 10 条）' : '收起')
+                    ? '收起'
                     : (verificationHistory.records.length > 10
                       ? `显示全部 ${verificationHistory.records.length} 条`
                       : '展开（不限高）')}
-                </button>
+                </Button>
               </div>
             ) : null}
           </section>

@@ -169,7 +169,10 @@
    旧版：数字 32px/600 + 10.5px 标签，格间 24px + 1px 发丝，padding 14px。
    问题：数字不够大、字重太重（600 的大数字是仪表盘套路）、格间距太紧、标签太小读不清。
    新版：40px/**300**（细体大数字才有「读数」的冷静感）、12px 标签、
-   格间距 32px、上下留白 20px——它是页面上唯一的大号元素，必须真的撑起来。 */
+   格间距 32px、上下留白 20px——它是页面上唯一的大号元素，必须真的撑起来。
+   波15 W-B4 修正：旧版 padding-right 32 **加** margin-right 32，格间实效 64px，
+   与本注释自称的「格间距 32px」不符——去 margin 保 padding，实效 32 与注释对齐；
+   末格分隔线悬空（后面是 note 出处位不是格子）一并修（见下条规则）。 */
 .infra-readout-cell {
   display: flex;
   flex-direction: column;
@@ -177,8 +180,12 @@
   gap: 8px;
   flex: 0 0 auto;
   padding: 16px 32px 16px 0;
-  margin-right: 32px;
   border-right: 1px solid var(--qh-border);
+}
+/* 末格不画右线：带尾是 note（出处位，mono 弱色），线只承担格与格的分隔。
+   cell 是 div、note 是 span——:last-of-type 精确命中最后一个 div 格。 */
+.infra-readout-cell:last-of-type {
+  border-right: 0;
 }
 .infra-readout-value {
   font-size: var(--infra-font-size-hero);
@@ -231,15 +238,21 @@
   gap: 0;
   min-width: 0;
   flex: 0 0 auto;
-  /* W20：横向格距 16px 档对齐 .infra-readout-cell 的 32px 档——同为读数带的
-     格间距必须同径，16px 是旧档残留；窄视口栅格有自己的节奏（见下方媒体查询）。 */
+  /* W20：横向格距对齐 .infra-readout-cell 的 32px 档——同为读数带的格间距必须同径。
+     波15 W-B4 修正：去 margin-right（32+32 实效 64 的同款漂移，与 infra-readout-cell
+     一并修），实效 32 与注释对齐；末卡右线悬空见下条规则。 */
   padding: 12px 32px 12px 0;
-  margin-right: 32px;
   border: 0;
   border-right: 1px solid var(--qh-border);
   border-radius: 0;
   background: transparent;
   cursor: default;
+}
+/* 末卡不画右线：kpi-row 的行尾还有 .connection-kpi-scope（范围 tag 槽），card 的
+   :last-of-type 够不到（scope 也是 div）——:has 相邻选择器锚「紧邻 scope 的卡」。
+   :has 需 Chrome 105+（仓内 1280 断点已用，同目标浏览器）。 */
+.connection-kpi-card:has(+ .connection-kpi-scope) {
+  border-right: 0;
 }
 
 .connection-kpi-value {
