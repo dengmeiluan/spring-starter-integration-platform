@@ -245,6 +245,9 @@ const RESOURCE_SEEDS = [
   ['quote_notify_fanout', 'RABBITMQ', 'TOPIC', 'NOT_APPLICABLE', ['qa'], 1, 3],
   ['quote_derivative_trade', 'MYSQL', 'TABLE', 'CONSISTENT', ['prd', 'uat', 'qa'], 3, 61],
   ['quote_bond_valuation', 'POLARDB_POSTGRESQL', 'TABLE', 'STRUCTURE_DRIFT', ['prd'], 1, 22],
+  // 2026-11-24：消费组行（追加在尾部，保持既有 res-00x 键不漂移）——否则「消费组」
+  // 在预览站没有任何一行，其详情/滞后能力不可复现。
+  ['quote_notify_group', 'ROCKETMQ', 'CONSUMER_GROUP', 'NOT_APPLICABLE', ['qa'], 1, 2],
 ];
 
 const resourceRow = ([name, product, type, structure, envs, instances, physical], index) => ({
@@ -275,7 +278,7 @@ export const RESOURCE_SEARCH_MOCK = {
 export const RESOURCE_OPTIONS_MOCK = {
   environments: ['prd', 'uat', 'qa'],
   productTypes: PRODUCTS,
-  resourceTypes: ['INSTANCE', 'DATABASE', 'TABLE', 'TOPIC', 'INDEX', 'COLLECTION'],
+  resourceTypes: ['INSTANCE', 'DATABASE', 'TABLE', 'TOPIC', 'CONSUMER_GROUP', 'INDEX', 'COLLECTION'],
   refreshSources: [
     { environment: 'qa', providerType: 'NACOS', productType: 'MYSQL', registrationAlias: 'nacos-qa', allowedResourceTypes: ['DATABASE', 'TABLE'] },
     { environment: 'uat', providerType: 'ALIYUN', productType: 'POLARDB_POSTGRESQL', registrationAlias: 'aliyun-uat', allowedResourceTypes: ['DATABASE', 'TABLE'] },
@@ -551,8 +554,12 @@ export function resourceDetailMock(resourceKey) {
       consoleLinkBlockReason: null,
       verifyAllowed: true,
       verifyBlockReason: null,
-      definitionKind: null,
-      panelSupported: false,
+      // 2026-11-24：此前恒 null/false，导致「定义」「实时面板」两类能力在预览站**整块不存在**，
+      // 用户要求「全部板块全部能力可复现点击」——按类型给出可点开的真实形态。
+      definitionKind: group.resourceType === 'TOPIC' ? 'TOPIC_CONFIG'
+        : group.resourceType === 'INDEX' ? 'INDEX_MAPPING'
+        : group.resourceType === 'CONSUMER_GROUP' ? 'CONSUMER_GROUP_DETAIL' : null,
+      panelSupported: true,
     },
     locationHealth: locations.map((location) => ({
       registrationAlias: location.registrationAlias,
@@ -1229,4 +1236,160 @@ export function scaleCalls(base, n) {
   });
   // 扩量后必然取满上限：truncated 为 true，界面据此说「可能还有更多」
   return { ...base, calls, count: total, limit: total, truncated: true };
+}
+
+/*
+ * ── 2026-11-24：能力可复现补全（每个可点开的抽屉/面板都要有真数据）──────
+ *
+ * 预览站此前对这些端点回 null，页面表现为「点了没反应 / 面板空白 / 文案带 undefined」：
+ * 关联资源、关联配置、只读验证历史、导出模板预览、Redis key 探针、索引/分区/消费组
+ * 定义、实时面板、实例×类型矩阵、收养审计、单条验证、控制台跳转、资源备注。
+ * 数据一律合成且标注，不含任何真实凭据。
+ */
+
+export function connectionVerificationHistoryMock() {
+  const base = Date.now();
+  return {
+    status: 'AVAILABLE',
+    reasonCode: null,
+    records: [0, 1, 2].map((i) => ({
+      connectivityStatus: 'REACHABLE',
+      reasonCode: null,
+      verifiedAt: new Date(base - i * 6 * 3600000).toISOString(),
+      latencyMs: 18 + i * 7,
+      sourceLabel: i === 0 ? 'QUICK_VERIFY' : 'SCHEDULED_VERIFY',
+    })),
+  };
+}
+
+export function connectionTemplatePreviewMock(connectionId, templateKey) {
+  const filename = `${connectionId}.${templateKey?.outputFormat === 'YAML' ? 'yaml' : 'properties'}`;
+  return {
+    renderable: true,
+    blockReason: null,
+    filename,
+    truncated: false,
+    content: `# ${filename}\n# 合成预览：占位值已脱敏，不含真实凭据\nspring.datasource.url=jdbc:mysql://mse-qa.example.com:3306/quote\nspring.datasource.username=quote_reader\nspring.datasource.password=******\n`
+      + `quote.cache.ttl-seconds=300\n`,
+  };
+}
+
+export function connectionRelatedResourcesMock(connectionId) {
+  const conn = ALL_CONNECTIONS.find((row) => row.connectionId === connectionId);
+  if (!conn) return null;
+  const sameProduct = ALL_RESOURCES.filter(
+    (row) => row.productType === conn.productType && row.environments.includes(conn.environment),
+  );
+  const picked = (sameProduct.length ? sameProduct : ALL_RESOURCES.filter(
+    (row) => row.environments.includes(conn.environment),
+  )).slice(0, 4);
+  return picked.map((row) => ({
+    resourceKey: row.resourceKey,
+    logicalResourceName: row.logicalResourceName,
+    displayName: row.resourceName,
+    productType: row.productType,
+    environments: row.environments,
+    locationCount: row.instanceCount,
+  }));
+}
+
+export function connectionRelatedConfigsMock(connectionId) {
+  const conn = ALL_CONNECTIONS.find((row) => row.connectionId === connectionId);
+  if (!conn) return null;
+  const ns = CONFIG_NAMESPACES_MOCK.find((row) => row.environment === conn.environment);
+  if (!ns) return [];
+  return configEntriesMock(ns.namespaceId).slice(0, 3).map((entry) => ({
+    namespaceId: ns.namespaceId,
+    namespaceName: ns.namespaceName,
+    group: entry.group,
+    dataId: entry.dataId,
+    configFormat: entry.format,
+    environment: ns.environment,
+  }));
+}
+
+/** 实时面板（`/{resourceKey}/detail-panels`）：三类 section 各一份，形状与 VO 一致。 */
+export function resourcePanelsMock(resourceKey) {
+  const resource = ALL_RESOURCES.find((row) => row.resourceKey === resourceKey);
+  const name = resource?.resourceName ?? resourceKey;
+  const env = resource?.environments?.[0] ?? 'qa';
+  return {
+    panelKind: 'LIVE_SNAPSHOT',
+    generatedAtEpochMs: Date.now(),
+    ttlSeconds: 60,
+    sections: [
+      {
+        key: 'overview',
+        title: '实时概览',
+        type: 'METRICS',
+        metrics: [
+          { label: '连接数', value: '18', unit: '个', hint: '当前活跃连接', state: 'OK' },
+          { label: 'QPS', value: '432', unit: '/s', hint: '近 1 分钟均值', state: 'OK' },
+          { label: '复制延迟', value: '0', unit: 'ms', hint: null, state: 'OK' },
+        ],
+        note: '合成数据 · 只读',
+      },
+      {
+        key: 'detail',
+        title: '关键指标',
+        type: 'KV_TABLE',
+        entries: [
+          { label: '实例版本', value: '8.0.32', hint: null, state: 'OK' },
+          { label: '字符集', value: 'utf8mb4', hint: null, state: 'OK' },
+          { label: '采集延迟', value: '2', hint: '秒', state: 'OK' },
+        ],
+      },
+      {
+        key: 'members',
+        title: '分片 / 成员',
+        type: 'CHILD_TABLE',
+        columns: ['成员', '环境', '状态', '延迟'],
+        rows: [
+          [`${name}-0`, env, '在线', '0ms'],
+          [`${name}-1`, 'uat', '在线', '2ms'],
+        ],
+        note: null,
+      },
+    ],
+  };
+}
+
+/** 定义区（topic-config / index-mapping / consumer-group-detail）：只回 definitionText。 */
+export function resourceDefinitionMock(resourceKey, kind) {
+  const resource = ALL_RESOURCES.find((row) => row.resourceKey === resourceKey);
+  const name = resource?.resourceName ?? resourceKey;
+  const texts = {
+    TOPIC_CONFIG: [
+      `topic: ${name}`,
+      'partitions: 6',
+      'replication-factor: 2',
+      'retention.ms: 259200000',
+      'cleanup.policy: delete',
+      'min.insync.replicas: 1',
+    ].join('\n'),
+    INDEX_MAPPING: JSON.stringify({
+      mappings: {
+        properties: {
+          symbol: { type: 'keyword' },
+          trade_time: { type: 'date' },
+          price: { type: 'scaled_float', scaling_factor: 100 },
+          quantity: { type: 'long' },
+        },
+      },
+      settings: { number_of_shards: 3, number_of_replicas: 1, refresh_interval: '1s' },
+    }, null, 2),
+    CONSUMER_GROUP_DETAIL: [
+      `group: ${name}`,
+      'state: STABLE',
+      'members: 4',
+      'partitions: 6',
+      'total-lag: 128',
+      '',
+      'partition  current-offset  log-end-offset  lag  owner',
+      '0          10240           10241           1    consumer-1',
+      '1          8920            9010            90   consumer-2',
+      '2          7710            7710            0    consumer-3',
+    ].join('\n'),
+  };
+  return { definitionText: texts[kind] ?? '' };
 }

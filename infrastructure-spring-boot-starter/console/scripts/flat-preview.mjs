@@ -65,7 +65,35 @@ import {
   MCP_KEYS_MOCK,
   MCP_CALLS_MOCK,
   scaleCalls,
+  connectionVerificationHistoryMock,
+  connectionTemplatePreviewMock,
+  connectionRelatedResourcesMock,
+  connectionRelatedConfigsMock,
+  resourcePanelsMock,
+  resourceDefinitionMock,
 } from './design-mock-data.mjs';
+
+/*
+ * 2026-11-24（用户要求「mock 页面全部板块全部能力可复现点击」）：
+ * 预览站的内存态。可变端点（发布/回滚/改链接/删收藏/备注/最近使用）必须真的改态，
+ * 否则「操作成功」但列表不动，教出错误预期（与波10 delete 同一判例）。
+ */
+const cloneRow = (row) => ({ ...row });
+let platformLinks = PLATFORM_LINK_MOCK.map(cloneRow);
+let savedViews = SAVED_VIEWS_MOCK.map(cloneRow);
+const recentObjects = RECENTS_MOCK.map(cloneRow);
+const resourceNotes = new Map();
+const configOverrides = new Map();
+const configPublishLog = [];
+const configKeyOf = (namespaceId, group, dataId) => `${namespaceId}|${group ?? ''}|${dataId}`;
+const fnvMd5 = (text) => {
+  let hash = 0;
+  for (const ch of String(text)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return hash.toString(16).padStart(8, '0').repeat(4);
+};
+// 演示用占位凭据：明显不是真值；expiresAt 必须是未来时间（揭示条按它倒计时）。
+const previewSecret = () => ({ value: 'demo-not-a-real-secret', expiresAt: new Date(Date.now() + 120000).toISOString() });
+const findConnection = (id) => (CONNECTION_MOCK.records || []).find((row) => row.connectionId === id);
 
 const ROOT = toPath(new URL('../../src/main/resources/static/infrastructure-console/', import.meta.url));const PORT = Number(process.env.FLAT_PREVIEW_PORT || process.argv[2] || 8899);
 const MIME = {
@@ -131,8 +159,251 @@ function fakeKeyRecord(spec) {
   };
 }
 /** 变更端点：按「方法 + 路径形状」分发；命中就返回 body，否则 null。 */
-function mutate(method, path, body) {
-  if (method !== 'POST' && method !== 'PUT') return null;
+function mutate(method, path, body, search) {
+  if (method !== 'POST' && method !== 'PUT' && method !== 'DELETE') return null;
+
+  /* ── 2026-11-24：资源中心写动作（预览里真生效，不是回 null 的死按钮）── */
+  if (method === 'POST' && path.endsWith('/resource-locator/refresh-single')) return 'SUCCESS';
+  if (method === 'POST' && path.endsWith('/resource-locator/console-link')) {
+    return { url: `https://console.example.com/#/resource/${encodeURIComponent(body?.resourceKey || 'res-001')}` };
+  }
+  if (method === 'POST' && path.endsWith('/resource-locator/verify')) {
+    const resourceKey = body?.resourceKey || 'res-001';
+    const detail = resourceDetailMock(resourceKey);
+    const total = Array.isArray(detail?.locations) ? detail.locations.length : 1;
+    const failed = total > 1 ? 1 : 0;
+    return {
+      resourceKey,
+      status: failed ? 'PARTIAL' : 'SUCCESS',
+      successCount: total - failed,
+      failedCount: failed,
+      timeoutCount: 0,
+      errorCode: null,
+      verifiedAt: new Date().toISOString(),
+    };
+  }
+  if (method === 'PUT' && path.endsWith('/resource-locator/note')) {
+    const resourceKey = search?.get('resourceKey') || body?.resourceKey || '';
+    if (!resourceKey) return { __status: 400, code: 'INVALID_REQUEST', message: '预览：缺少 resourceKey' };
+    const record = {
+      resourceKey,
+      ownerName: body?.ownerName ?? null,
+      note: body?.note ?? null,
+      updatedBy: '演示用户',
+      updatedAt: new Date().toISOString(),
+    };
+    resourceNotes.set(resourceKey, record);
+    return record;
+  }
+
+  /* ── 连接中心：Redis 探针 / 凭据揭示 / 模板预览 ── */
+  const redisProbe = path.match(/\/connections\/([^/]+)\/redis-key\/probe$/);
+  if (method === 'POST' && redisProbe) {
+    const connectionId = decodeURIComponent(redisProbe[1]);
+    const conn = findConnection(connectionId);
+    if (!conn) return { connectionId, key: body?.key || '', outcome: 'CONNECTION_NOT_FOUND', type: null, ttlSeconds: null, message: '预览：没有这条连接' };
+    if (conn.productType !== 'REDIS') return { connectionId, key: body?.key || '', outcome: 'POLICY_BLOCKED', type: null, ttlSeconds: null, message: '该连接不是 Redis，不能做 key 探针' };
+    return { connectionId, key: body?.key || '', outcome: 'FOUND', type: 'string', ttlSeconds: 1800, message: null };
+  }
+  const connSecret = path.match(/\/connections\/([^/]+)\/secret\/(reveal|copy)$/);
+  if (method === 'POST' && connSecret) {
+    const conn = findConnection(decodeURIComponent(connSecret[1]));
+    if (!conn) return { __status: 404, code: 'CONNECTION_NOT_FOUND', message: '预览：没有这条连接' };
+    return previewSecret();
+  }
+  if (method === 'POST' && path.endsWith('/connections/template-preview')) {
+    const connectionId = body?.connectionId || 'conn-001-qa2-rocketmq-csci';
+    if (findConnection(connectionId) && body?.snapshotVersion && body.snapshotVersion !== 'snapshot-live-1') {
+      // 版本漂移：与后端一致的「拒绝预览 + 原因」，预览站也能演示这条拒因文案
+      return { renderable: false, blockReason: '连接快照已变化，请刷新详情后重试', filename: null, content: null, truncated: false };
+    }
+    return connectionTemplatePreviewMock(connectionId, body?.templateKey);
+  }
+
+  /* ── 平台链接：新增 / 编辑 / 删除 / 批量删除 / 凭据暴露 ── */
+  if (method === 'POST' && path.endsWith('/platform-links/batch-delete')) {
+    const ids = Array.isArray(body?.ids) ? body.ids.map(Number) : [];
+    const results = ids.map((id) => {
+      const index = platformLinks.findIndex((row) => row.id === id);
+      if (index < 0) return { id, success: false, code: 'NOT_FOUND' };
+      platformLinks.splice(index, 1);
+      return { id, success: true, code: null };
+    });
+    return { total: ids.length, succeeded: results.filter((r) => r.success).length, failed: results.filter((r) => !r.success).length, results };
+  }
+  const linkSecret = path.match(/\/platform-links\/(\d+)\/secret\/(reveal|copy)$/);
+  if (method === 'POST' && linkSecret) {
+    const link = platformLinks.find((row) => row.id === Number(linkSecret[1]));
+    if (!link) return { __status: 404, code: 'PLATFORM_LINK_NOT_FOUND', message: '预览：没有这条链接' };
+    if (!link.hasSecret) return { __status: 403, code: 'SECRET_NOT_CONFIGURED', message: '预览：该入口没有登记凭据' };
+    return previewSecret();
+  }
+  const linkById = path.match(/\/platform-links\/(\d+)$/);
+  if (linkById) {
+    const index = platformLinks.findIndex((row) => row.id === Number(linkById[1]));
+    if (method === 'DELETE') {
+      if (index < 0) return { __status: 404, code: 'PLATFORM_LINK_NOT_FOUND', message: '预览：没有这条链接' };
+      platformLinks.splice(index, 1);
+      return true;
+    }
+    if (method === 'PUT') {
+      if (index < 0) return { __status: 404, code: 'PLATFORM_LINK_NOT_FOUND', message: '预览：没有这条链接' };
+      platformLinks[index] = {
+        ...platformLinks[index],
+        platformGroup: body?.platformGroup ?? platformLinks[index].platformGroup,
+        linkName: body?.linkName ?? platformLinks[index].linkName,
+        environment: body?.environment ?? platformLinks[index].environment,
+        url: body?.url ?? platformLinks[index].url,
+        account: body?.account ?? null,
+        hasSecret: body?.password ? true : platformLinks[index].hasSecret,
+        remark: body?.remark ?? null,
+        sortNo: Number(body?.sortNo ?? platformLinks[index].sortNo),
+        updatedBy: '演示用户',
+        updatedAt: new Date().toISOString(),
+      };
+      return platformLinks[index];
+    }
+  }
+  if (method === 'POST' && path.endsWith('/platform-links')) {
+    const nextId = Math.max(0, ...platformLinks.map((row) => Number(row.id) || 0)) + 1;
+    const row = {
+      id: nextId,
+      platformGroup: body?.platformGroup || '未分组',
+      linkName: body?.linkName || '新入口',
+      environment: body?.environment || 'test',
+      url: body?.url || '',
+      account: body?.account ?? null,
+      hasSecret: Boolean(body?.password),
+      remark: body?.remark ?? null,
+      sortNo: Number(body?.sortNo ?? nextId),
+      updatedBy: '演示用户',
+      updatedAt: new Date().toISOString(),
+    };
+    platformLinks.push(row);
+    return row;
+  }
+
+  /* ── 收藏视图：新增 / 改名 / 删除（此前 DELETE 落空，删完又出现）── */
+  const viewById = path.match(/\/saved-views\/(\d+)$/);
+  if (viewById) {
+    const index = savedViews.findIndex((row) => row.id === Number(viewById[1]));
+    if (method === 'DELETE') {
+      if (index < 0) return { __status: 404, code: 'SAVED_VIEW_NOT_FOUND', message: '预览：没有这个视图' };
+      savedViews.splice(index, 1);
+      return true;
+    }
+    if (method === 'PUT' && index >= 0) {
+      savedViews[index] = { ...savedViews[index], ...(body || {}) };
+      return savedViews[index];
+    }
+  }
+  if (method === 'POST' && path.endsWith('/saved-views')) {
+    const nextId = Math.max(0, ...savedViews.map((row) => Number(row.id) || 0)) + 1;
+    const row = {
+      id: nextId,
+      scope: body?.scope || 'connections',
+      name: body?.name || '新视图',
+      filterJson: body?.filterJson || '{}',
+      urlFragment: body?.urlFragment || '',
+    };
+    savedViews.push(row);
+    return row;
+  }
+
+  /* ── 最近使用：点了就进榜（此前回 null，榜单永不增长）── */
+  const recentHit = path.match(/\/recents\/([^/]+)\/([^/]+)$/);
+  if (method === 'POST' && recentHit) {
+    const objectType = decodeURIComponent(recentHit[1]);
+    const objectKey = decodeURIComponent(recentHit[2]);
+    const existing = recentObjects.find((row) => row.objectType === objectType && row.objectKey === objectKey);
+    if (existing) {
+      existing.lastUsedAt = new Date().toISOString();
+      existing.useCount = Number(existing.useCount || 0) + 1;
+    } else {
+      recentObjects.unshift({ objectType, objectKey, lastUsedAt: new Date().toISOString(), useCount: 1 });
+    }
+    return true;
+  }
+
+  if (method === 'POST' && path.endsWith('/infrastructure/config-center/batch-publish')) {
+    const items = Array.isArray(body?.items) ? body.items : [];
+    const results = items.map((item) => {
+      const environment = CONFIG_NAMESPACES_MOCK.find((ns) => ns.namespaceId === item?.namespaceId)?.environment;
+      if (!item?.namespaceId || !item?.dataId || environment === 'prd') {
+        return { namespaceId: item?.namespaceId ?? null, group: item?.group ?? null, dataId: item?.dataId ?? null, success: false, errorCode: environment === 'prd' ? 'PRODUCTION_PUBLISH_FORBIDDEN' : 'INVALID_REQUEST' };
+      }
+      const md5 = fnvMd5(item.content ?? '');
+      configOverrides.set(configKeyOf(item.namespaceId, item.group, item.dataId), item.content ?? '');
+      configPublishLog.unshift({
+        atEpochMs: Date.now(), namespaceId: item.namespaceId, group: item.group ?? null, dataId: item.dataId,
+        contentMd5: md5, operator: '演示用户', success: true, reasonCode: null, opType: 'PUBLISH',
+      });
+      return { namespaceId: item.namespaceId, group: item.group ?? null, dataId: item.dataId, success: true, errorCode: null };
+    });
+    return { total: results.length, succeeded: results.filter((r) => r.success).length, failed: results.filter((r) => !r.success).length, results };
+  }
+  // MCP 签发前的口径试算：合成样例 before/after + 字段裁决（面板据此逐字段展示「露/遮 + 原因」）
+  if (method === 'POST' && path.endsWith('/mcp/keys/scope-preview')) {
+    const allowlist = Array.isArray(body?.fieldAllowlist) ? body.fieldAllowlist : [];
+    const visible = (field) => allowlist.length === 0 || allowlist.includes(field);
+    return {
+      scopeOverrideCount: Array.isArray(body?.scopeOverrides) ? body.scopeOverrides.length : 0,
+      connectionBefore: [
+        { field: 'host', value: '10.20.1.10' },
+        { field: 'port', value: '3306' },
+        { field: 'username', value: 'quote_reader' },
+        { field: 'password', value: '******' },
+      ],
+      connectionAfter: [
+        { field: 'host', value: '10.20.1.10' },
+        { field: 'port', value: '3306' },
+        { field: 'username', value: 'quote_reader' },
+        { field: 'password', value: visible('password') ? '******' : null },
+      ].filter((row) => row.value !== null),
+      configBefore: 'spring.datasource.password=******\nserver.port=8080\n',
+      configAfter: visible('password') ? 'spring.datasource.password=******\n' : '',
+      fieldVerdicts: [
+        { field: 'host', visible: true, reason: '地址标识，排障必需' },
+        { field: 'port', visible: true, reason: '地址标识，排障必需' },
+        { field: 'username', visible: true, reason: '账号名不含机密' },
+        { field: 'password', visible: visible('password'), reason: visible('password') ? 'allowlist 显式放行（打码呈现）' : '凭据类字段默认遮蔽' },
+      ],
+      notes: ['合成样例：非真实连接', '命名空间收窄不适用于资源面'],
+    };
+  }
+  /* ── 服务配置：发布 / 回滚（内容真的变，再读得到新值）── */
+  if (method === 'POST' && path.endsWith('/infrastructure/config-center/publish')) {
+    const { namespaceId, group, dataId, content } = body || {};
+    if (!namespaceId || !dataId || typeof content !== 'string') {
+      return { __status: 400, code: 'INVALID_REQUEST', message: '预览：缺少坐标或内容' };
+    }
+    const environment = CONFIG_NAMESPACES_MOCK.find((ns) => ns.namespaceId === namespaceId)?.environment;
+    if (environment === 'prd') {
+      // 与宿主默认策略同语义：生产命名空间禁发（预览也能演示这条 403 文案）
+      return { __status: 403, code: 'PRODUCTION_PUBLISH_FORBIDDEN', message: '预览：生产命名空间默认禁发' };
+    }
+    const md5 = fnvMd5(content);
+    configOverrides.set(configKeyOf(namespaceId, group, dataId), content);
+    const entry = configEntriesMock(namespaceId).find((row) => row.dataId === dataId && row.group === (group ?? ''));
+    if (entry) entry.sizeBytes = Buffer.byteLength(content, 'utf8');
+    configPublishLog.unshift({
+      atEpochMs: Date.now(), namespaceId, group: group ?? null, dataId, contentMd5: md5,
+      operator: '演示用户', success: true, reasonCode: null, opType: 'PUBLISH',
+    });
+    return { namespaceId, group, dataId, md5, publishedAtEpochMs: Date.now() };
+  }
+  if (method === 'POST' && path.endsWith('/infrastructure/config-center/rollback')) {
+    const { namespaceId, group, dataId, nid } = body || {};
+    if (!namespaceId || !dataId) return { __status: 400, code: 'INVALID_REQUEST', message: '预览：缺少坐标' };
+    const content = `# ${dataId} @ ${namespaceId} / ${group ?? ''}\n# 已回滚到历史版本 nid=${nid}\nserver.port=8080\nquote.cache.ttl-seconds=120\n`;
+    const md5 = fnvMd5(content);
+    configOverrides.set(configKeyOf(namespaceId, group, dataId), content);
+    configPublishLog.unshift({
+      atEpochMs: Date.now(), namespaceId, group: group ?? null, dataId, contentMd5: md5,
+      operator: '演示用户', success: true, reasonCode: null, opType: 'ROLLBACK',
+    });
+    return { md5 };
+  }
   // 2026-11-24：生产导出 OAuth（预览固定 code/token）——让「一次点击」全链在预览可走通，
   // 且主导出端点仍按 token 判 403，门禁能证明流程真的经过授权。
   if (path.endsWith('/connections/dbx-config/authorize')) {
@@ -441,11 +712,13 @@ function api(path, search, requestBody) {
     };
   }
   if (path.endsWith('/infrastructure/config-center/config')) {
-    return configContentMock(
-      search.get('namespaceId') || 'ns-qa-0001',
-      search.get('group') || 'DEFAULT_GROUP',
-      search.get('dataId') || 'quote-trade-service.properties',
-    );
+    const namespaceId = search.get('namespaceId') || 'ns-qa-0001';
+    const group = search.get('group') || 'DEFAULT_GROUP';
+    const dataId = search.get('dataId') || 'quote-trade-service.properties';
+    const base = configContentMock(namespaceId, group, dataId);
+    // 发布/回滚真的改内容：再读必须看到新值，否则「发布成功」在预览里是假的
+    const override = configOverrides.get(configKeyOf(namespaceId, group, dataId));
+    return override ? { ...base, content: override, sizeBytes: Buffer.byteLength(override, 'utf8') } : base;
   }
   // 2026-11-20 配置历史（W18/W19 链路的预览面）：合成三条历史（递进时间戳+短 md5），
   // history-content 回当前 mock 原文（预览不等价真实历史，注释写明）。
@@ -652,15 +925,140 @@ function api(path, search, requestBody) {
   if (path.endsWith('/infrastructure/resource-locator/catalog-stats')) return RESOURCE_CATALOG_STATS_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/sources')) return RESOURCE_SOURCES_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/suggest')) return [];
+  // 单段聚合端点必须先于通用详情正则：旧实现把它们当 resourceKey 吞掉，
+  // 矩阵/审计/备注拿到的是「详情对象」，页面渲染出一片空/undefined。
+  if (path.endsWith('/resource-locator/instance-type-matrix')) {
+    const cells = [
+      { instanceId: 'inst-qa-mysql', instanceName: 'qa-mysql-01', resourceType: 'TABLE', count: 2 },
+      { instanceId: 'inst-qa-mysql', instanceName: 'qa-mysql-01', resourceType: 'DATABASE', count: 1 },
+      { instanceId: 'inst-prd-es', instanceName: 'prd-es-cluster', resourceType: 'INDEX', count: 2 },
+      { instanceId: 'inst-qa-mq', instanceName: 'qa-rocketmq-broker', resourceType: 'TOPIC', count: 2 },
+      { instanceId: 'inst-qa-mq', instanceName: 'qa-rocketmq-broker', resourceType: 'CONSUMER_GROUP', count: 1 },
+      { instanceId: 'inst-prd-redis', instanceName: 'prd-redis-session', resourceType: 'INSTANCE', count: 1 },
+    ];
+    return { cells, instanceCount: 4, typeCount: 5, generatedAtEpochMs: Date.now() };
+  }
+  if (path.endsWith('/resource-locator/adoption-audit')) {
+    return {
+      adoptedGroups: [
+        {
+          logicalKey: 'quote_trade_order',
+          displayName: 'quote_trade_order',
+          sources: [
+            { sourceKey: 'a'.repeat(64), providerType: 'ALIYUN', environment: 'prd', memberCount: 2, lastSeenAtEpochMs: Date.now() - 3600_000 },
+            { sourceKey: 'b'.repeat(64), providerType: 'NACOS', environment: 'qa', memberCount: 1, lastSeenAtEpochMs: Date.now() - 7200_000 },
+          ],
+        },
+        {
+          logicalKey: 'quote_csci_notify',
+          displayName: 'quote_csci_notify',
+          sources: [
+            { sourceKey: 'c'.repeat(64), providerType: 'SELF_HOSTED', environment: 'qa', memberCount: 2, lastSeenAtEpochMs: Date.now() - 5400_000 },
+          ],
+        },
+      ],
+      orphanSuspects: [
+        { sourceKey: 'd'.repeat(64), providerType: 'SELF_HOSTED', scanStatus: 'SUCCESS', activeResources: 2, lastScanAtEpochMs: Date.now() - 1800_000 },
+      ],
+      truncated: false,
+      generatedAtEpochMs: Date.now(),
+    };
+  }
+  if (path.endsWith('/resource-locator/note')) {
+    const resourceKey = search.get('resourceKey') || '';
+    return resourceNotes.get(resourceKey)
+      ?? { resourceKey, ownerName: null, note: null, updatedBy: null, updatedAt: null };
+  }
   // 资源详情：路径尾段即 resourceKey（抽屉点开才请求；响应与点击项一致）
   const meta = path.match(/\/infrastructure\/resource-locator\/([^/]+)\/table-metadata$/);
   if (meta) return tableMetadataMock(decodeURIComponent(meta[1]));
   const detail = path.match(/\/infrastructure\/resource-locator\/([^/]+)$/);
-  if (detail) return resourceDetailMock(decodeURIComponent(detail[1]));
-  if (path.endsWith('/infrastructure/platform-links')) return PLATFORM_LINK_MOCK;
-  if (path.endsWith('/infrastructure/recents')) return RECENTS_MOCK;
-  if (path.endsWith('/infrastructure/saved-views')) return SAVED_VIEWS_MOCK;
+  if (detail) {
+    const resourceKey = decodeURIComponent(detail[1]);
+    const row = resourceDetailMock(resourceKey);
+    const note = resourceNotes.get(resourceKey);
+    return note ? { ...row, ownerName: note.ownerName, note: note.note } : row;
+  }
+  if (path.endsWith('/infrastructure/platform-links')) return platformLinks;
+  if (path.endsWith('/infrastructure/recents')) return recentObjects;
+  if (path.endsWith('/infrastructure/saved-views')) {
+    const scope = search.get('scope');
+    return scope ? savedViews.filter((row) => row.scope === scope) : savedViews;
+  }
   if (path.endsWith('/infrastructure/search')) return UNIFIED_SEARCH_MOCK;
+
+  // ── 2026-11-24 能力补全：连接反查 / 验证历史 / 资源定义与面板 / 配置审计面 ──
+  const relatedResources = path.match(/\/connections\/([^/]+)\/related-resources$/);
+  if (relatedResources) return connectionRelatedResourcesMock(decodeURIComponent(relatedResources[1]));
+  const relatedConfigs = path.match(/\/connections\/([^/]+)\/related-configs$/);
+  if (relatedConfigs) return connectionRelatedConfigsMock(decodeURIComponent(relatedConfigs[1]));
+  if (/\/connections\/[^/]+\/verification-history$/.test(path)) return connectionVerificationHistoryMock();
+
+  // 两段式能力端点（定义 / 实时面板）
+  const panels = path.match(/\/resource-locator\/([^/]+)\/detail-panels$/);
+  if (panels) return resourcePanelsMock(decodeURIComponent(panels[1]));
+  const definitionKinds = { 'index-mapping': 'INDEX_MAPPING', 'topic-config': 'TOPIC_CONFIG', 'consumer-group-detail': 'CONSUMER_GROUP_DETAIL' };
+  for (const [suffix, kind] of Object.entries(definitionKinds)) {
+    const hit = path.match(new RegExp(`/resource-locator/([^/]+)/${suffix}$`));
+    if (hit) return resourceDefinitionMock(decodeURIComponent(hit[1]), kind);
+  }
+
+  // 服务配置审计面：发布流水 / 历史对比 / 监听者 / 引用反查
+  if (path.endsWith('/config-center/publish-audit')) {
+    const namespaceId = search.get('namespaceId') || undefined;
+    const dataId = search.get('dataId') || undefined;
+    const seeded = [
+      { atEpochMs: Date.now() - 86400_000, namespaceId: 'ns-qa-0001', group: 'DEFAULT_GROUP', dataId: 'quote-trade-service.properties', contentMd5: 'd41d8cd98f00b20e9800998ecf8427e', operator: '演示用户', success: true, reasonCode: null, opType: 'PUBLISH' },
+      { atEpochMs: Date.now() - 43200_000, namespaceId: 'ns-qa-0001', group: 'ORDER_GROUP', dataId: 'quote-gateway.properties', contentMd5: null, operator: '演示用户', success: false, reasonCode: 'PUBLISH_CONFLICT', opType: 'PUBLISH' },
+    ];
+    const rows = [...configPublishLog, ...seeded].filter((row) => (!namespaceId || row.namespaceId === namespaceId) && (!dataId || row.dataId === dataId));
+    return { available: true, records: rows, totalCount: rows.length };
+  }
+  if (path.endsWith('/config-center/diff-history')) {
+    return {
+      fromNid: search.get('fromNid') || '1025',
+      toNid: search.get('toNid') || '1024',
+      fromMd5: 'd41d8cd98f00b20e9800998ecf8427e',
+      toMd5: 'c4ca4238a0b923820dcc509a6f75849b',
+      fromSizeBytes: 210,
+      toSizeBytes: 226,
+      addedLines: 1,
+      removedLines: 0,
+      changedLines: 1,
+      identical: false,
+      truncated: false,
+      masked: true,
+      honestNote: '内容已脱敏：凭据类字段以 ****** 呈现',
+      lines: [
+        { kind: 'SAME', leftNumber: 1, rightNumber: 1, left: 'server.port=8080', right: 'server.port=8080' },
+        { kind: 'CHANGED', leftNumber: 2, rightNumber: 2, left: 'quote.cache.ttl-seconds=300', right: 'quote.cache.ttl-seconds=120' },
+        { kind: 'ADDED', leftNumber: null, rightNumber: 3, left: null, right: 'quote.risk.enabled=true' },
+      ],
+    };
+  }
+  if (path.endsWith('/config-center/listeners')) {
+    return {
+      available: true,
+      namespaceId: search.get('namespaceId') || 'ns-qa-0001',
+      group: search.get('group') || 'DEFAULT_GROUP',
+      dataId: search.get('dataId') || 'quote-trade-service.properties',
+      listeners: [
+        { ip: '10.20.1.11', appName: 'quote-trade-service', agent: 'nacos-client/2.2.3', md5: 'd41d8cd98f00b20e9800998ecf8427e', status: 'UP' },
+        { ip: '10.20.1.12', appName: 'quote-trade-service', agent: 'nacos-client/2.2.3', md5: 'c4ca4238a0b923820dcc509a6f75849b', status: 'STALE' },
+        { ip: '10.20.1.13', appName: 'quote-gateway', agent: 'nacos-client/2.2.1', md5: null, status: null },
+      ],
+    };
+  }
+  if (path.endsWith('/config-center/referencing-resources')) {
+    return {
+      accessible: true,
+      truncated: false,
+      resources: [
+        { resourceKey: 'res-001', resourceName: 'quote_trade_order', resourceType: 'DATABASE', environment: 'qa', productType: 'MYSQL', logicalFamilyKey: null, locationHealth: 'HEALTHY' },
+        { resourceKey: 'res-005', resourceName: 'quote_csci_notify', resourceType: 'TOPIC', environment: 'qa', productType: 'KAFKA', logicalFamilyKey: null, locationHealth: 'DEGRADED' },
+      ],
+    };
+  }
   return null;
 }
 
@@ -698,7 +1096,7 @@ http.createServer(async (req, res) => {
       const raw = Buffer.concat(chunks).toString('utf8');
       if (raw) { try { requestBody = JSON.parse(raw); } catch { requestBody = null; } }
     }
-    const mutated = mutate(req.method, path, requestBody);
+    const mutated = mutate(req.method, path, requestBody, search);
     if (mutated) {
       if (mutated.__status) {
         res.writeHead(mutated.__status, { 'content-type': 'application/json; charset=utf-8' });

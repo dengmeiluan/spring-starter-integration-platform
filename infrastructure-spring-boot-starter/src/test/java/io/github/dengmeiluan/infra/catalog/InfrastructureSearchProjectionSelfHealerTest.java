@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -101,7 +102,9 @@ class InfrastructureSearchProjectionSelfHealerTest {
                         System::currentTimeMillis);
 
         assertTrue(healer.probeAndHeal("test"));
-        verify(mapper).selectPage(org.mockito.ArgumentMatchers.any(),
+        // 至少一次而不是恰好一次：REINDEX 成功后还有一次自愈后复核读（reprobeReadWrite），
+        // 本夹具让 selectPage 恒抛损坏，复核必然再读一次——断言「用的是检索形态读」即可。
+        verify(mapper, atLeastOnce()).selectPage(org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
