@@ -36,6 +36,7 @@ const record = (name, ok, detail = '') => {
 };
 
 const rpc = async (method, params) => {
+  const started = Date.now();
   const res = await fetch(BASE, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
@@ -45,7 +46,7 @@ const rpc = async (method, params) => {
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch { /* 非 JSON 保留原文 */ }
-  return { status: res.status, text, json };
+  return { status: res.status, text, json, ms: Date.now() - started };
 };
 
 const callTool = async (name, args) => {
@@ -53,7 +54,13 @@ const callTool = async (name, args) => {
   const text = out.json?.result?.content?.find((c) => c.type === 'text')?.text ?? out.text;
   let payload = null;
   try { payload = JSON.parse(text); } catch { /* 保留原文 */ }
-  return { out, payload, text };
+  return { out, payload, text, ms: out.ms };
+};
+/** 2s 预算（与页面/ MCP 同口径）：每个调用单独记，最后汇总最大值。 */
+const latencies = [];
+const recordTimed = (name, ok, ms, detail = '') => {
+  latencies.push({ name, ms });
+  record(name, ok, `${detail}${detail ? ' · ' : ''}${ms}ms`);
 };
 
 console.log('=== quotehub 宿主 MCP 能力闭环 ===');
@@ -71,20 +78,20 @@ for (const expected of ['infra_connections', 'infra_resources', 'infra_config_ce
 
 // ② 身份与权限回显（确认这枚 key 的口径）
 const session = await callTool('infra_session', { action: 'session' });
-record('infra_session 回显身份', Boolean(session.payload), String(session.text).slice(0, 100));
+recordTimed('infra_session 回显身份（≤2s）', Boolean(session.payload) && session.ms <= 2000, session.ms, String(session.text).slice(0, 80));
 
 // ③ 连接中心（用户：「这个表在哪个实例，实例链接给我发下」的入口）
 const connections = await callTool('infra_connections', { action: 'list', pageSize: 5 });
 const connOk = Boolean(connections.payload) && !connections.out.json?.error;
-record('infra_connections.list 可读', connOk,
-  connOk ? `total=${connections.payload?.total ?? connections.payload?.count ?? '?'}` : String(connections.text).slice(0, 120));
+recordTimed('infra_connections.list 可读（≤2s）', connOk && connections.ms <= 2000, connections.ms,
+  connOk ? `total=${connections.payload?.total ?? connections.payload?.count ?? '?'}` : String(connections.text).slice(0, 100));
 
 // ④ 资源检索：用用户实报「搜不到」的那个词（多重 LIKE + 生产只读观测）
 const search = await callTool('infra_resources', { action: 'search', keyword: KEYWORD, pageSize: 5 });
 const searchOk = Boolean(search.payload) && !search.out.json?.error;
 const rows = search.payload?.records || search.payload?.items || [];
-record(`infra_resources.search("${KEYWORD}") 可读`, searchOk,
-  searchOk ? `命中 ${rows.length}（total=${search.payload?.total ?? '?'}）` : String(search.text).slice(0, 140));
+recordTimed(`infra_resources.search("${KEYWORD}") 可读（≤2s）`, searchOk && search.ms <= 2000, search.ms,
+  searchOk ? `命中 ${rows.length}（total=${search.payload?.total ?? '?'}）` : String(search.text).slice(0, 120));
 if (searchOk) {
   const sample = rows.slice(0, 3).map((r) => `${r.resourceType || r.type || '?'}:${r.resourceName || r.name || '?'}`);
   console.log(`    样例：${sample.length ? sample.join(' | ') : '（0 条——本次库内没有这个词，接口链路仍通）'}`);
@@ -93,18 +100,22 @@ if (searchOk) {
 // ⑤ 配置中心（用户：「生产/测试配置拉下来对键值」的入口）
 const cfg = await callTool('infra_config_center', { action: 'list-namespaces' });
 const cfgOk = Boolean(cfg.payload) && !cfg.out.json?.error;
-record('infra_config_center.list-namespaces 可读', cfgOk,
-  cfgOk ? '已返回命名空间清单' : String(cfg.text).slice(0, 120));
+recordTimed('infra_config_center.list-namespaces 可读（≤2s）', cfgOk && cfg.ms <= 2000, cfg.ms,
+  cfgOk ? '已返回命名空间清单' : String(cfg.text).slice(0, 100));
 
 // ⑥ 负控：生产写必须被拒（这枚 key 根本没 allow-write，更不该触到生产）
 const write = await callTool('infra_connections', { action: 'refresh', confirm: true });
 const writeBlocked = Boolean(write.out.json?.error);
-record('负控：写动作被拒（生产写底线）', writeBlocked,
-  String(write.out.json?.error?.message || write.text).slice(0, 140));
+recordTimed('负控：写动作被拒（生产写底线，≤2s）', writeBlocked && write.ms <= 2000, write.ms,
+  String(write.out.json?.error?.message || write.text).slice(0, 120));
 
 // ⑦ 取消/3 分钟硬顶的可声明性（协议层广告，不真等 3 分钟）
 const surface = await rpc('prompts/list', {});
 record('prompts/list 可读', surface.status === 200 && !surface.json?.error);
+
+const slowest = latencies.reduce((max, cur) => (cur.ms > max.ms ? cur : max), { name: '-', ms: 0 });
+record('所有 MCP 调用 ≤2000ms（2s 预算）', slowest.ms <= 2000,
+  `最慢 ${slowest.name}=${slowest.ms}ms / ${latencies.length} 次`);
 
 await sleep(50);
 const failed = results.filter((r) => !r.ok);

@@ -14,6 +14,15 @@
   空格 / `_` / `-` 一律作词分隔，每词子串 `ILIKE '%词%'` 并 AND；`-` 不再是 BM25 否定前缀
   （用户实报按 `-quickfix_datafeed_origin-bak` 搜出 0 行、资源却在库里）。`glob`/`regex`/`~` 三分支保留。
   排序随之落确定性 `display_name asc`。资源搜索框常驻提示「多词空格分隔，全部命中」。
+- **真实投影表实测（QA schema，只读）**：`infra_resource_search_doc` **47,999 行**；
+  双词 `quickfix`+`datafeed` 命中 **7 行**、**37ms**，四词 count **32ms**；`pg_trgm` 已装、
+  尚无 trgm 索引（当前规模顺序扫在 2s 内，百万级建议 DBA 预建 GIN）。
+  投影里确有 `TOPIC | kite_quickfix_datafeed_origin`（uat）——证明**资源已生成、旧语义搜不到**；
+  用户所指消费组尾部名在 QA 不存在，需生产只读观测 + 重扫后入目录。
+- **调度判据钉死**：`ScanPolicyTests` 新增 2 例——生产观测含 KAFKA → 请求 TOPIC+CONSUMER_GROUP；
+  观测白名单只列 MYSQL 时 KAFKA 不得进生产（负控）。
+- **MCP 2s 预算取证**：`verify-host-mcp-closure` 每次调用计时并断言 ≤2000ms（最慢连接列表
+  329 条=1200ms，资源检索 259ms），**13/13**。
 - **发布到 quotehub 并以其 MCP 验闭环**：宿主（commit 34a277a6 产物）产物指纹 11 标记全中、
   会话闸门 401/401；`verify-host-mcp-closure` **12/12**——tools/list 6 工具、会话回显、
   连接列表 total=329、资源检索链路可读、配置命名空间可读、写动作被拒（allow-write=false）、

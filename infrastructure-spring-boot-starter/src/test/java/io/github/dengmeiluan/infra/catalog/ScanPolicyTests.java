@@ -123,6 +123,48 @@ public final class ScanPolicyTests {
         }
 
         @Test
+        void productionObservationEnablesKafkaTopicAndConsumerGroupDeepScan() {
+            // 用户实报「Kafka topic/消费组在监控里活着，资源中心却没有」：生产观测开启且
+            // 产品白名单含 KAFKA 时，调度必须请求 TOPIC + CONSUMER_GROUP 深扫（只读枚举）。
+            properties.getResourceCatalog().setProductionObservationEnabled(true);
+            properties.getResourceCatalog().setProductionObservationProducts(
+                    Collections.singletonList("KAFKA"));
+
+            scheduler.scanConfiguredSources();
+
+            InfrastructureScanScope prodKafka = null;
+            for (InfrastructureScanScope scope : capturedScopes()) {
+                if ("prod".equals(scope.getEnvironment())
+                        && scope.getProductTypes().contains(InfrastructureProductType.KAFKA)) {
+                    prodKafka = scope;
+                    break;
+                }
+            }
+            assertNotNull(prodKafka, "生产 KAFKA 应在观测开启后被调度");
+            assertTrue(prodKafka.getRequestedResourceTypes()
+                    .contains(InfrastructureResourceType.TOPIC), "生产 KAFKA 应请求 TOPIC 深扫");
+            assertTrue(prodKafka.getRequestedResourceTypes()
+                    .contains(InfrastructureResourceType.CONSUMER_GROUP), "生产 KAFKA 应请求 CONSUMER_GROUP 深扫");
+        }
+
+        @Test
+        void kafkaStaysOutOfProductionWhenObservationListOnlyCoversMysql() {
+            // 负控：观测开着，但名单只列 MYSQL——KAFKA 不得混进生产扫描（白名单是收紧阀）
+            properties.getResourceCatalog().setProductionObservationEnabled(true);
+            properties.getResourceCatalog().setProductionObservationProducts(
+                    Collections.singletonList("MYSQL"));
+
+            scheduler.scanConfiguredSources();
+
+            for (InfrastructureScanScope scope : capturedScopes()) {
+                if ("prod".equals(scope.getEnvironment())) {
+                    assertFalse(scope.getProductTypes().contains(InfrastructureProductType.KAFKA),
+                            "KAFKA 不在观测白名单，不应进入生产扫描");
+                }
+            }
+        }
+
+        @Test
         void keepsProductionNacosSkippedForProductsOutsideObservationList() {
             properties.getResourceCatalog().setProductionObservationEnabled(true);
             properties.getResourceCatalog().setProductionObservationProducts(
