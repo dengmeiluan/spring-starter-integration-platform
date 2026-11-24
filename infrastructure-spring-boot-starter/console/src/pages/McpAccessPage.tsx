@@ -61,6 +61,7 @@ import {
   type McpScopePreview,
 } from '../api/mcp';
 import { ApiError } from '../api/request';
+import { authorizeDbxExport, exchangeDbxExportToken } from '../api/infrastructure';
 import DraftBadge from '../components/DraftBadge';
 // 2026-11-19 R33：本页 toast 反馈迁 notify 单源（ConsoleApp 全局挂载的 <NoticeHost />）。
 // 为什么迁：message.useMessage() 的 holder 渲染在页面里，与 NoticeHost 并存就是两条
@@ -146,6 +147,11 @@ import { typeTagProps } from '../features/shared/typeTone';
 const VIEW_PERMISSION = 'infra:mcp:overview';
 const ISSUE_PERMISSION = 'infra:mcp:key:issue';
 const REVOKE_PERMISSION = 'infra:mcp:key:revoke';
+/**
+ * 生产导出的超管权限（2026-11-24）：与后端 `ProductionExportProperties.PERMISSION` 同名同义。
+ * 页面只负责「有权限才显示入口」；真正的三层判定（权限/网段/签名）在服务端。
+ */
+const EXPORT_PROD_PERMISSION = 'infra:connection:export-production';
 /** 生产写口径：硬策略，不是配置项。页面上必须能看见（工具目录与接入总览各一处）。 */
 const PRODUCTION_WRITE_LABEL = '生产写禁止';
 
@@ -922,6 +928,7 @@ export default function McpAccessPage() {
   // 三枚分开（overview / issue / revoke / audit）：能看台账 ≠ 能签发 ≠ 能撤销。
   const canIssue = useAuthStore((state) => state.permissions.includes(ISSUE_PERMISSION));
   const canRevoke = useAuthStore((state) => state.permissions.includes(REVOKE_PERMISSION));
+  const canExportProd = useAuthStore((state) => state.permissions.includes(EXPORT_PROD_PERMISSION));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
   const permissionsFailed = useAuthStore((state) => state.permissionsFailed);
@@ -1618,6 +1625,13 @@ export default function McpAccessPage() {
    */
   const [copiedClientName, setCopiedClientName] = useState<string | null>(null);
   const [onboardingSecret, setOnboardingSecret] = useState<string>('');
+  /**
+   * MCP 生产导出令牌（2026-11-24）：控制台签发给 AI/机器的一次性 `exportToken`
+   * （audience=mcp，120s）。它不是 MCP key——只放宽 `dbx-config` 一个动作的生产行，
+   * 且用掉即失效；页面只显示这一次，别和 key 明文混为一谈。
+   */
+  const [mcpExportToken, setMcpExportToken] = useState<string>('');
+  const [issuingExportToken, setIssuingExportToken] = useState(false);
 
   // ── 密钥：筛选 + 表单 + Inspector ────────────────────────────────────────
   const [keyKeyword, setKeyKeyword] = useState('');
@@ -2920,6 +2934,28 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       });
     }
   }, [copyText, runRotate]);
+
+  /**
+   * 签发 MCP 生产导出令牌（2026-11-24）：OAuth 授权码两步换一次性 token。
+   *
+   * <p>为什么放在 MCP 面板：用户诉求「某台机器拿生产配置导入自己的 DBX」——AI 侧的
+   * 入口就在这把令牌上（`dbx-config` 的 `exportToken` 参数）。三层限制（超管权限 /
+   * 允许网段 / 可选 RSA 签名）由服务端判定；这里只把结果如实显示**一次**。
+   */
+  const issueMcpExportToken = useCallback(async () => {
+    setIssuingExportToken(true);
+    try {
+      const { code } = await authorizeDbxExport();
+      const { token, expiresInSeconds } = await exchangeDbxExportToken(code, 'mcp');
+      setMcpExportToken(token);
+      notify(`已签发 MCP 生产导出令牌（${expiresInSeconds}s 内一次性）；`
+        + '把它作为 dbx-config 的 exportToken 传入，用掉即失效', { tone: 'success' });
+    } catch (error) {
+      notify(errorText(error, '签发生产导出令牌失败（需要超管权限 + 允许网段）'), { tone: 'warning' });
+    } finally {
+      setIssuingExportToken(false);
+    }
+  }, [notify]);
 
   const runDoctor = useCallback(async () => {
     setDoctorRunning(true);
@@ -5549,7 +5585,31 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <span className="mcp-eyebrow">密钥台账</span>
         <span className="mcp-card-title">密钥台账</span>
         <span className="mcp-card-note">{filteredKeys.length}/{keys.length}</span>
+        {canExportProd ? (
+          <Button size="small" loading={issuingExportToken} onClick={() => void issueMcpExportToken()}>
+            生产导出令牌
+          </Button>
+        ) : null}
       </div>
+      {canExportProd && mcpExportToken ? (
+        <div className="mcp-detail-line">
+          <span className="mcp-detail-label">exportToken</span>
+          <code className="mcp-cell-mono">{mcpExportToken}</code>
+          <button
+            type="button"
+            className="mcp-link-button"
+            onClick={() => void copyText(mcpExportToken, 'MCP 生产导出令牌')}
+          >
+            复制
+          </button>
+        </div>
+      ) : null}
+      {canExportProd && mcpExportToken ? (
+        <p className="mcp-note mcp-note-tight">
+          120 秒内一次性、用掉即失效；只放宽 <code>dbx-config</code> 的生产行（导出仍只含坐标、
+          不含密码，生产行在 DBX 侧只读）。它<b>不是</b> MCP key——别和 key 明文混用。
+        </p>
+      ) : null}
       {/* 双视图切换（2026-11-19 密度刀）：对齐 02 工具目录「分组/细粒度」segmented 先例
           （card-head 之下、filter-row 之上的同一位置）。卡片是默认——信息全；表格给长台账
           纵向扫描。偏好记忆在 infra.mcp.keyView.v1（见 state 声明处的「键待注册」注释）。 */}

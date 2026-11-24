@@ -192,7 +192,21 @@ function mutate(method, path, body) {
 let currentHeaders = {};
 function api(path, search, requestBody) {
   const headers = currentHeaders;
-  if (path === '/quotehub/api/infrastructure/session') return SESSION_MOCK;
+  if (path === '/quotehub/api/infrastructure/session') {
+    /*
+     * 2026-11-24：负控开关——FLAT_PREVIEW_DENY_EXPORT_PROD=1 时从会话权限里**去掉**
+     * 生产导出权限。权限门控类门禁必须能构造「无权限」这一侧，否则只能验「有按钮」，
+     * 验不出「无权限仍显示」（那才是事故）。默认不设 = 行为不变。
+     */
+    if (process.env.FLAT_PREVIEW_DENY_EXPORT_PROD === '1') {
+      return {
+        ...SESSION_MOCK,
+        permissions: (SESSION_MOCK.permissions || [])
+          .filter((perm) => perm !== 'infra:connection:export-production'),
+      };
+    }
+    return SESSION_MOCK;
+  }
   // MCP 接入：总览 + 密钥台账 + 审计（页面按需拉 /keys 与 /keys/calls）
   if (path.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
   // 首次使用态（FLAT_PREVIEW_EMPTY_MCP=1）：台账与留档都为空。

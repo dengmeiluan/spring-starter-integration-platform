@@ -116,7 +116,8 @@ public class InfrastructureSearchProjectionSelfHealer {
             if (isStorageCorruption(pageFailure)) {
                 corruption = pageFailure;
             } else {
-                log.debug("[Infra] 检索投影分页探针失败（非存储损坏，不自愈）：{}",
+                log.warn("[Infra] 检索投影分页探针失败（非存储损坏，不自愈）type={} sqlState={}：{}",
+                        pageFailure.getClass().getSimpleName(), sqlStateOf(pageFailure),
                         safeMessage(pageFailure));
                 return false;
             }
@@ -129,13 +130,15 @@ public class InfrastructureSearchProjectionSelfHealer {
                 if (isStorageCorruption(countFailure)) {
                     corruption = countFailure;
                 } else {
-                    log.debug("[Infra] 检索投影计数探针失败（非存储损坏，不自愈）：{}",
+                    log.warn("[Infra] 检索投影计数探针失败（非存储损坏，不自愈）type={} sqlState={}：{}",
+                            countFailure.getClass().getSimpleName(), sqlStateOf(countFailure),
                             safeMessage(countFailure));
                     return false;
                 }
             }
         }
         if (corruption == null) {
+            log.info("[Infra] 检索投影探针通过（触发={}）", trigger);
             return false;
         }
         return heal(trigger, corruption);
@@ -198,6 +201,22 @@ public class InfrastructureSearchProjectionSelfHealer {
             cause = cause.getCause();
         }
         return false;
+    }
+
+    /** 沿 cause 链取第一个 SQLState（日志里定位「是哪种 SQL 错」的最短路径）。 */
+    private static String sqlStateOf(Throwable failure) {
+        Throwable cause = failure;
+        for (int guard = 0; cause != null && guard < 32; guard++) {
+            if (cause instanceof SQLException
+                    && ((SQLException) cause).getSQLState() != null) {
+                return ((SQLException) cause).getSQLState();
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+            cause = cause.getCause();
+        }
+        return "-";
     }
 
     private static String safeMessage(Throwable failure) {
