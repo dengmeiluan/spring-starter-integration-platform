@@ -1843,18 +1843,24 @@ html[data-theme='dark'] .infra-saved-view-menu {
    竖条 affordance）；热区判定与宽度写入在页面 onHeaderCell（startColumnResize）。
    二百四十六批：不得设 position:relative——会压过 antd 冻结列的 sticky 规则
    （冻结失效、横滚割裂）；.ant-table-cell 自带 relative 已可锚定手柄。 */
+/* 2026-11-24 用户实报「表格伸缩位置和方向反人类」：本表手柄热区只有 5px 宽、
+   靠透明描边暗示，与其余表（12–14px）不成一档——抓不准也看不出可拖。
+   统一为 14px 命中区 + 2px 常显中线（边框实现，零额外渐变），hover 转品牌色。
+   ⚠ 不要设 position:relative——会压过 antd 冻结列的 sticky。
+   判定阈值仍为右缘 8px，行为不变，只放大可抓面。 */
 .infrastructure-connections-page .ant-table-thead th[data-resizable]::after {
   content: '';
   position: absolute;
-  right: 0;
-  top: 20%;
-  height: 60%;
-  width: 5px;
+  right: -7px;
+  top: 0;
+  height: 100%;
+  width: 14px;
   cursor: col-resize;
-  border-right: 2px solid transparent;
+  border-left: 1px solid var(--qh-border-secondary);
+  background: transparent;
 }
 .infrastructure-connections-page .ant-table-thead th[data-resizable]:hover::after {
-  border-right-color: var(--qh-border);
+  background: var(--qh-border);
 }
 
 /* 第四十五轮（2026-09-07 可视化轴第四批）：KPI 卡内迷你占比条——与五卡同源

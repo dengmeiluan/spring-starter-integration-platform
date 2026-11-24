@@ -1615,3 +1615,22 @@ html[data-theme='dark'] .infra-empty-state-icon { background: radial-gradient(ci
 ) {
   scrollbar-gutter: stable;
 }
+
+/* 深色下抽屉「连接坐标」描述列表整块发白（2026-11-24 用户实拍，kafka_csci_conn 抽屉）：
+   与上方 Alert 同一根因——Descriptions 的 label/content 底色与输入框色都取宿主 antd
+   令牌，而生成表只覆盖带 `css-var-` 类的容器，宿主自有主题在暗色下可能仍是亮值。
+   按语义令牌显式兜底（不硬编码颜色）。 */
+html[data-theme='dark'] .infra-detail-kv .ant-descriptions-view,
+html[data-theme='dark'] .infra-detail-kv .ant-descriptions-view table,
+html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-label,
+html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-content {
+  background: transparent;
+}
+html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-label { color: var(--qh-text-tertiary); }
+html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-content { color: var(--qh-text); }
+html[data-theme='dark'] .infra-detail-kv .ant-input,
+html[data-theme='dark'] .infra-detail-kv .ant-input-affix-wrapper,
+html[data-theme='dark'] .infra-detail-kv .ant-select-selector {
+  background: var(--qh-muted-bg); border-color: var(--qh-border); color: var(--qh-text);
+}
+html[data-theme='dark'] .infra-detail-kv .ant-input::placeholder { color: var(--qh-text-tertiary); }

@@ -43,3 +43,54 @@ test('窗口同步 effect 仍在，且由 records.length 驱动', () => {
   assert.ok(page.indexOf('}, [records.length, measuredRowHeight]);', at) > 0,
     '同步 effect 的依赖必须含 records.length（数据到达时收敛）');
 });
+
+/*
+ * 2026-11-24 用户实报「表格的伸缩位置和方向反人类」：两块主表的拖拽手柄曾是
+ * 5px 透明描边（看不见、抓不准），与审计表/来源目录的 12–14px 手柄不成一档。
+ * 统一为「14px 命中区 + 1px 常显中线 + hover 底色」后，钉住这两条规则，
+ * 防止回退成细窄不可见手柄；并确认判定阈值仍是右缘 8px（行为不变）。
+ */
+{
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const stylesDir = path.resolve(import.meta.dirname, '../src/styles');
+  const connections = fs.readFileSync(path.join(stylesDir, 'connections.css'), 'utf8');
+  const locator = fs.readFileSync(path.join(stylesDir, 'resource-locator.css'), 'utf8');
+  const connectionsPage = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/pages/ConnectionsPage.tsx'), 'utf8');
+  const locatorPage = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/pages/ResourceLocatorPage.tsx'), 'utf8');
+
+  for (const [name, text] of [['连接表', connections], ['资源表', locator]]) {
+    const rule = text.match(
+      /th\[data-resizable\]::after\s*\{[^}]*\}/);
+    assert.ok(rule, `${name} 手柄规则缺失`);
+    assert.match(rule[0], /width:\s*14px/, `${name} 手柄命中区必须是 14px（不是 5px 看不见）`);
+    assert.match(rule[0], /right:\s*-7px/, `${name} 手柄必须横跨列右缘两侧`);
+    assert.match(rule[0], /border-left:\s*1px solid/, `${name} 手柄必须有常显中线`);
+  }
+  for (const [name, page] of [['连接表', connectionsPage], ['资源表', locatorPage]]) {
+    assert.match(page, /event\.clientX < rect\.right - 8/,
+      `${name} 的右缘判定阈值必须是 8px（与手柄几何配套）`);
+  }
+}
+
+/*
+ * 2026-11-24 用户实拍：暗色下抽屉「连接坐标」整块发白。根因是 Descriptions 的
+ * label/content/输入框底色取宿主 antd 令牌，而生成表只覆盖 `css-var-` 容器。
+ * 守卫：兜底必须按语义令牌给出，且不得新增硬编码色值。
+ */
+{
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const polish = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/styles/polish.css'), 'utf8');
+  const block = polish.slice(polish.indexOf('深色下抽屉「连接坐标」描述列表整块发白'));
+  assert.ok(block.includes("html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-label"),
+    '暗色兜底缺 label 规则');
+  assert.ok(block.includes("html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-content"),
+    '暗色兜底缺 content 规则');
+  assert.match(block, /background:\s*var\(--qh-muted-bg\)/,
+    '输入框兜底必须走语义令牌（--qh-muted-bg），不得硬编码色值');
+  assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b/, '暗色兜底不得硬编码十六进制色值');
+}

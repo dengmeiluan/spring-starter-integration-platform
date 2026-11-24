@@ -44,6 +44,14 @@ public final class McpPromptRegistry {
      * 串成一条可执行的只读链路，避免模型自己拼错工具或漏掉必须的第二次调用。
      */
     public static final String INSPECT_METADATA = "infra_inspect_data_metadata";
+    /**
+     * 「把（含生产的）连接导入我自己的 DBX」——2026-11-24 v3.30 生产导出授权落地后补的导引。
+     *
+     * <p>为什么必须单列：AI 看到「生产」二字会直接答「代码层硬禁」——那对**写**成立，
+     * 对**只读导出**不成立（本仓已判过同类「文档说谎」）。这里把三层限制与两条体验路径
+     * 写清楚，避免模型把「不能写」误推广成「拿不到坐标」。
+     */
+    public static final String EXPORT_TO_DBX = "infra_export_connections_to_dbx";
 
     private McpPromptRegistry() {
     }
@@ -91,6 +99,11 @@ public final class McpPromptRegistry {
                 argument("resource", "表名 / Topic 名 / Redis key / 资源名", true),
                 argument("productType", "产品类型枚举名（MYSQL / POSTGRESQL / KAFKA / REDIS），可缺省", false),
                 argument("environment", "只看某个环境，可缺省表示全环境", false)));
+        rows.add(prompt(EXPORT_TO_DBX,
+                "把连接（可含生产）导出成 DBX 可直导配置并保持生产只读："
+                        + "说明导出是**只读坐标**（不含密码），生产行需超管权限 + 允许网段"
+                        + "（机器调用再加 RSA 签名），以及 MCP 侧默认只出测试域、拿生产要一次性 exportToken。",
+                argument("scope", "all（含生产，需授权）或 non-production（仅测试域，默认可用）", false)));
         return rows;
     }
 
@@ -133,7 +146,10 @@ public final class McpPromptRegistry {
             String action = value(args, "action", "{{action}}");
             String target = value(args, "target", "{{target}}");
             description = "判断一次变更会不会碰生产";
-            text = "我要评估一个变更：" + tool + "." + action + "，目标「" + target + "」。请按顺序做："
+            text = "我要评估一个变更：" + tool + "." + action + "，目标「" + target + "」。"
+                    + "（先分清动作类型：若这是**只读导出**如 dbx-config，它不写任何状态、文件不含密码，"
+                    + "生产行会被标只读——那属于「可授权」而非「硬禁」，按 infra_export_connections_to_dbx 说明；"
+                    + "下面针对的是**写**动作。）请按顺序做："
                     + "①用只读工具查清目标对象**实际所在的环境**（连接目录 keyword 检索 / "
                     + "infra_resources 的 detail 看 locations；不要相信请求参数里自报的环境）；"
                     + "②如果任何一侧落在生产（prod/prd/production/pro 及其带序号/前缀的变体），"
@@ -189,6 +205,26 @@ public final class McpPromptRegistry {
                     + "因此生产连接同样可用（回执会注明「生产只读探测：不读取键值内容」）；"
                     + "只有环境空白/未知才返回 POLICY_BLOCKED（fail-closed），那是策略不是故障。" + nl
                     + "全程只读：不要调用 refresh / publish / delete / update 等写动作。";
+        } else if (EXPORT_TO_DBX.equals(name)) {
+            String scope = value(args, "scope", "all");
+            description = "把连接导出成 DBX 可直导配置（生产只读）";
+            String nl = System.lineSeparator();
+            text = "用户想把连接导入自己的 DBX（scope=" + scope + "）。先讲清三条边界，再给可执行路径：" + nl
+                    + "① **导出不是写操作**：文件里只有端点坐标与环境标签，**永远不含密码**；"
+                    + "生产行会被标成 read_only=true / is_production=true（DBX 侧任何写入都会被 "
+                    + "CONNECTION_READ_ONLY 拦住）。所以「生产写永不允许」与「导出生产坐标」并不冲突。" + nl
+                    + "② **生产行需要授权**（三层，缺一即 403 并说明缺哪层）："
+                    + "超管权限 infra:connection:export-production；来源 IP 落在服务端 allowed-cidrs；"
+                    + "机器调用还必须用本机私钥签名（公钥由服务端签发，私钥只回一次、不落服务端）。" + nl
+                    + "③ 两条路径：浏览器超管点一次「导出 → DBX 连接配置（全部连接）」，"
+                    + "控制台自动走 OAuth（authorize→token→重试）；"
+                    + "指定机器用 console/scripts/dbx-partner-pull.mjs 带私钥签名拉取后直接导入 DBX。" + nl
+                    + "④ MCP 侧（infra_connections action=dbx-config）默认**只导出测试域行**，"
+                    + "响应里 omittedProduction 如实计数并附可行动 note；要生产坐标须 key 含上述超管权限，"
+                    + "且宿主 allow-mcp-production-export=true **或**传入控制台签发的一次性 exportToken"
+                    + "（audience=mcp，120s）。" + nl
+                    + "⑤ 只需测试域时直接 scope=non-production，不需要任何授权。"
+                    + "全程只读：不要调用 refresh/publish/delete/update。";
         } else if (LOCATE_RESOURCE.equals(name)) {
             String resource = value(args, "resource", "{{resource}}");
             String productType = value(args, "productType", null);
@@ -228,7 +264,7 @@ public final class McpPromptRegistry {
     public static List<String> names() {
         return Collections.unmodifiableList(Arrays.asList(
                 WHERE_AVAILABLE, COMPARE_ENVIRONMENTS, PRODUCTION_RISK,
-                TROUBLESHOOT_CONNECTION, LOCATE_RESOURCE));
+                TROUBLESHOOT_CONNECTION, LOCATE_RESOURCE, EXPORT_TO_DBX));
     }
 
     private static String productTypeHint(String productType) {

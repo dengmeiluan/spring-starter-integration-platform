@@ -1090,18 +1090,22 @@
    页域前缀区分；virtual 虚拟滚动下表头仍是普通 colgroup，拖拽行为一致。
    二百四十六批：不得设 position:relative——会压过 antd 冻结列的 sticky 规则
    （表头冻结失效、横滚割裂）；.ant-table-cell 自带 relative 已可锚定手柄。 */
+/* 2026-11-24 用户实报「表格伸缩位置和方向反人类」：与连接表同修——5px 透明描边
+   改成 14px 命中区 + 1px 常显中线（边框实现，无空转渐变），hover 转品牌色。
+   判定阈值仍为右缘 8px，行为不变，只把可抓面与可见 affordance 对齐到其他表。 */
 .infrastructure-resource-locator .ant-table-thead th[data-resizable]::after {
   content: '';
   position: absolute;
-  right: 0;
-  top: 20%;
-  height: 60%;
-  width: 5px;
+  right: -7px;
+  top: 0;
+  height: 100%;
+  width: 14px;
   cursor: col-resize;
-  border-right: 2px solid transparent;
+  border-left: 1px solid var(--qh-border-secondary);
+  background: transparent;
 }
 .infrastructure-resource-locator .ant-table-thead th[data-resizable]:hover::after {
-  border-right-color: var(--qh-border);
+  background: var(--qh-border);
 }
 
 /* 第四十九轮（2026-09-07 可视化轴收官）：产品结构健康热力格——行=产品（总量

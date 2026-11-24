@@ -68,6 +68,43 @@ class McpPromptCapabilityParityTest {
                 "必须说明只有未知环境才 fail-closed");
     }
 
+    /**
+     * 生产导出授权（2026-11-24 v3.30）：提示词必须说「导出不是写、文件不含密码、生产行只读」，
+     * 且点明三层限制与 MCP 默认只出测试域。否则模型会把「不能写」误推广成「拿不到坐标」
+     * ——本仓已判过的「文档说谎」类（见类注释两条前例）。
+     */
+    @Test
+    void exportToDbxPromptMatchesAuthorizationModel() {
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("scope", "all");
+        Map<String, Object> result = McpPromptRegistry.get(
+                McpPromptRegistry.EXPORT_TO_DBX, args);
+        String text = String.valueOf(result == null ? null : result.get("messages"));
+        assertFalse(text.equals("null"), "提示词 get 必须返回 messages");
+        assertTrue(text.contains("不含密码"), "必须写明文件永不含密码");
+        assertTrue(text.contains("read_only"), "必须写明生产行标只读（DBX 侧写入被拦）");
+        assertTrue(text.contains("infra:connection:export-production"), "必须点名超管权限串");
+        assertTrue(text.contains("allowed-cidrs"), "必须点名来源网段限制");
+        assertTrue(text.contains("签名"), "必须点名机器签名这一层");
+        assertTrue(text.contains("exportToken"), "必须告诉模型 MCP 侧拿生产要一次性令牌");
+        assertTrue(text.contains("non-production"), "必须指出仅测试域的免授权路径");
+        assertFalse(text.contains("生产一律禁止") || text.contains("生产导出被代码硬禁"),
+                "不得把只读导出说成代码硬禁（那是写动作的语义）");
+    }
+
+    @Test
+    void productionRiskPromptDistinguishesExportFromWrite() {
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("tool", "infra_connections");
+        args.put("action", "dbx-config");
+        args.put("target", "订单库");
+        String text = String.valueOf(McpPromptRegistry.get(
+                McpPromptRegistry.PRODUCTION_RISK, args).get("messages"));
+        assertTrue(text.contains("infra_export_connections_to_dbx"),
+                "评估生产风险时必须把只读导出指向正确提示词，而不是一律硬禁");
+        assertTrue(text.contains("只读导出"), "必须显式区分只读导出与写动作");
+    }
+
     @Test
     void promptsAreParameterizedSoMissingArgsDoNotThrow() {
         // 空参数不得抛（提示词缺参只是「不具体」，与工具缺参必失败是两回事）
@@ -78,7 +115,8 @@ class McpPromptCapabilityParityTest {
                 McpPromptRegistry.COMPARE_ENVIRONMENTS,
                 McpPromptRegistry.PRODUCTION_RISK,
                 McpPromptRegistry.TROUBLESHOOT_CONNECTION,
-                McpPromptRegistry.LOCATE_RESOURCE}) {
+                McpPromptRegistry.LOCATE_RESOURCE,
+                McpPromptRegistry.EXPORT_TO_DBX}) {
             assertTrue(McpPromptRegistry.get(name, empty) != null, name + " 缺参时不应返回 null");
         }
     }
