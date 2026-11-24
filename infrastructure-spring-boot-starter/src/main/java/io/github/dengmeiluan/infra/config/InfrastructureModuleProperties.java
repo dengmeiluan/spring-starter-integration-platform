@@ -247,6 +247,12 @@ public class InfrastructureModuleProperties {
         private int scanBackoffMaxSeconds = 3600;
         /** V4 扫描治理：单来源扫描时长预算秒数，超出中断记 PARTIAL。 */
         private int scanSourceBudgetSeconds = 600;
+        /**
+         * 2026-11-24 检索投影存储损坏自愈（默认关）。@ConditionalOnProperty 读本键——
+         * 字段必须在此声明，否则绑定不到值、条件恒 false，自愈 bean 永不注册（线上实测
+         * 零日志的根因）。开启后探针仅命中 XX000 段文件/断言等存储损坏才 TRUNCATE+重灌。
+         */
+        private boolean selfHealSearchProjection = false;
         /** 2026-09-14 GC 治理：结构签名未变时跳过列/索引重枚举的 TTL 秒数；<=0 关闭跳过。 */
         private int scanStructureSkipTtlSeconds = 1800;
         /** 2026-09-24 stale 失活批：last_seen_at 早于 N 天的目录行由维护任务置

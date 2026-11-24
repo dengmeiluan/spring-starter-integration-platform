@@ -7,6 +7,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -126,6 +127,24 @@ class InfrastructureSearchProjectionSelfHealerTest {
         verify(mapper, never()).truncateProjection();
         verify(maintainer, never()).rebuildProjection(
                 org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void propertyFieldIsDeclaredOnResourceCatalog() throws Exception {
+        // 2026-11-24 线上实测负控：@ConditionalOnProperty 读的键若未在属性类声明，
+        // 绑定不到值 → 条件恒 false → 自愈 bean 永不注册（表现是零日志、检索继续 500）。
+        java.lang.reflect.Field field = io.github.dengmeiluan.infra.config
+                .InfrastructureModuleProperties.ResourceCatalog.class
+                .getDeclaredField("selfHealSearchProjection");
+        assertEquals(boolean.class, field.getType());
+        // 键名必须与 @ConditionalOnProperty 的字面量同源（kebab-case 属性名）。
+        String source = new String(
+                java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
+                        "src/main/java/io/github/dengmeiluan/infra/catalog/"
+                                + "InfrastructureSearchProjectionSelfHealer.java")),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(source.contains("name = \"self-heal-search-projection\""));
+        assertTrue(source.contains("prefix = \"infrastructure.resource-catalog\""));
     }
 
     @Test
