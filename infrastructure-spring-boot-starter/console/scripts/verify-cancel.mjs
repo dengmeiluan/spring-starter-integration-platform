@@ -16,12 +16,16 @@
  * 用法：node scripts/verify-cancel.mjs
  */
 import { spawn } from 'node:child_process';
+import { createServer, request as httpRequest } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const CDP = Number(process.env.CDP_PORT || 9333);
 const PORT = Number(process.env.PREVIEW_PORT || 8877);
+const UPSTREAM = PORT + 10;
 const APP = `http://127.0.0.1:${PORT}`;
 const SLOW_MS = 5000;
+/** DBX 导出慢读时长：够「发出 → 换页」这段操作，又不拖长门禁。 */
+const DBX_SLOW_MS = 5000;
 
 const results = [];
 const record = (name, ok, detail = '') => {
@@ -29,20 +33,73 @@ const record = (name, ok, detail = '') => {
   console.log(`${ok ? '  PASS' : '  FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
 };
 
-const preview = spawn(process.execPath, ['scripts/flat-preview.mjs', String(PORT)], {
+const preview = spawn(process.execPath, ['scripts/flat-preview.mjs', String(UPSTREAM)], {
   stdio: 'ignore',
   env: {
     ...process.env,
-    FLAT_PREVIEW_PORT: String(PORT),
+    FLAT_PREVIEW_PORT: String(UPSTREAM),
     FLAT_PREVIEW_SEARCH_SLOW_MS: String(SLOW_MS),
   },
 });
+
+/*
+ * 门禁内代理（不改进预览站：它可能正被并行会话编辑）：只把 GET /connections/dbx-config
+ * 延迟 5s，并统计「发出 / 客户端断连」。用来证明「换页即中断在飞读请求」是真的
+ * 断开连接，而不是只把 loading 收起来。
+ */
+let dbxStarted = 0;
+let dbxCanceled = 0;
+const forward = (req, res) => {
+  const upstreamReq = httpRequest({
+    host: '127.0.0.1', port: UPSTREAM, path: req.url, method: req.method, headers: req.headers,
+  }, (upstreamRes) => {
+    res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+    upstreamRes.pipe(res);
+  });
+  upstreamReq.on('error', () => {
+    try { res.writeHead(502); res.end(); } catch { /* 客户端已断 */ }
+  });
+  // 客户端断连必须传回上游，否则上游永远等不到 close（取消观测全成假阴性）
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      upstreamReq.destroy();
+    }
+  });
+  req.pipe(upstreamReq);
+};
+const proxy = createServer((req, res) => {
+  if (req.url?.startsWith('/__proxy/probe')) {
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ dbxStarted, dbxCanceled }));
+    return;
+  }
+  const pathname = new URL(req.url, 'http://x').pathname;
+  if (req.method === 'GET' && pathname.endsWith('/connections/dbx-config')) {
+    dbxStarted += 1;
+    let aborted = false;
+    const markAborted = () => {
+      if (!aborted) {
+        aborted = true;
+        dbxCanceled += 1;
+      }
+    };
+    res.on('close', () => {
+      if (!res.writableEnded) markAborted();
+    });
+    req.on('aborted', markAborted);
+    setTimeout(() => { if (!aborted) forward(req, res); }, DBX_SLOW_MS);
+    return;
+  }
+  forward(req, res);
+});
+await new Promise((resolve) => proxy.listen(PORT, '127.0.0.1', resolve));
 await sleep(2500);
 
 const probe = async () => {
   const body = await (await fetch(`${APP}/__preview/probe`)).json();
   return body?.data ?? {};
 };
+const proxyProbe = async () => (await (await fetch(`${APP}/__proxy/probe`)).json());
 
 // 自建独立 target：共享 9333 上可能有并行会话在导航同一个页面，复用会被带走
 const page = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: 'PUT' })).json();
@@ -198,6 +255,69 @@ try {
   record('第二次也能取消（canceled≥2，可重复）', Boolean(twice),
     `canceled=${twice?.contentSearchCanceled}`);
 
+  /*
+   * 换页中断（全局导航 AbortController，2026-11-24）：内容检索 effect 自己也会 abort，
+   * 证明不了全局机制——这里用**没有调用方 controller** 的 DBX 导出（慢读 5s）：
+   * 发出后切到资源页，服务端代理必须观测到连接关闭，且不得弹「操作未能完成」。
+   */
+  await evalJs("location.hash = '#/connections'");
+  const rowsReady = await poll(() => evalJs(
+    "document.querySelectorAll('.connection-table-region tbody tr.ant-table-row').length > 0",
+  ), 8000);
+  // 诊断两环：换页事件有没有到页面；axios 有没有真的 abort XHR
+  await evalJs(`(() => {
+    window.__cancelProbe = { hashChanges: 0, xhrAborts: 0, controllerAborts: 0 };
+    window.addEventListener('hashchange', () => { window.__cancelProbe.hashChanges += 1; });
+    const originalXhrAbort = XMLHttpRequest.prototype.abort;
+    XMLHttpRequest.prototype.abort = function patchedAbort(...args) {
+      window.__cancelProbe.xhrAborts += 1;
+      return originalXhrAbort.apply(this, args);
+    };
+    const originalControllerAbort = AbortController.prototype.abort;
+    AbortController.prototype.abort = function patchedControllerAbort(...args) {
+      window.__cancelProbe.controllerAborts += 1;
+      return originalControllerAbort.apply(this, args);
+    };
+    return true;
+  })()`);
+  const menu = await evalJs(`(async () => {
+    const btn = document.querySelector('button[aria-label="导出表格"]');
+    if (!btn) return 'no-btn';
+    btn.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const pops = [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden)')];
+    const pop = pops[pops.length - 1];
+    const item = pop && [...pop.querySelectorAll('.ant-dropdown-menu-item')]
+      .find((el) => /DBX 连接配置/.test(el.innerText || ''));
+    if (!item) return 'no-item';
+    item.click();
+    return 'ok';
+  })()`);
+  record('连接页可发起 DBX 导出（慢读）', Boolean(rowsReady) && menu === 'ok',
+    `rows=${Boolean(rowsReady)} menu=${menu}`);
+
+  const dbxBegan = await poll(async () => {
+    const p = await proxyProbe();
+    return Number(p.dbxStarted) >= 1 ? p : null;
+  }, 6000);
+  record('导出请求确已发出（dbxStarted≥1）', Boolean(dbxBegan), `dbxStarted=${dbxBegan?.dbxStarted}`);
+
+  await evalJs("location.hash = '#/resource-locator'");
+  await sleep(600);
+  const cancelProbe = await evalJs('window.__cancelProbe');
+  record('换页事件到达页面且 XHR 真的被 abort', cancelProbe?.hashChanges >= 1 && cancelProbe?.xhrAborts >= 1,
+    `hashChanges=${cancelProbe?.hashChanges} xhrAborts=${cancelProbe?.xhrAborts} controllerAborts=${cancelProbe?.controllerAborts}`);
+  const dbxAborted = await poll(async () => {
+    const p = await proxyProbe();
+    return Number(p.dbxCanceled) >= 1 ? p : null;
+  }, 5000);
+  record('换页即中断在飞读请求（dbxCanceled≥1，非手动取消）', Boolean(dbxAborted),
+    `dbxCanceled=${dbxAborted?.dbxCanceled}`);
+  const noFailToast = await evalJs(
+    "!((document.body.innerText || '').includes('操作未能完成'))",
+  );
+  record('换页中断不误报失败提示', noFailToast === true);
+
   const failed = results.filter((r) => !r.ok);
   console.log(`\n=== 汇总：${results.length - failed.length}/${results.length} 通过 ===`);
   if (failed.length) {
@@ -207,5 +327,6 @@ try {
 } finally {
   try { ws.close(); } catch { /* ignore */ }
   try { await fetch(`http://127.0.0.1:${CDP}/json/close/${page.id}`); } catch { /* ignore */ }
+  proxy.close();
   preview.kill();
 }

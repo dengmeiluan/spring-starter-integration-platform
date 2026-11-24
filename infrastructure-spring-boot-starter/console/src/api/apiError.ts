@@ -14,6 +14,8 @@ const UNSAFE_MESSAGE_PATTERN = /(?:pass(?:word|wd)?|secret|token|credential|acce
 export class ApiError extends Error {
   readonly domainCode?: string;
   readonly httpStatus?: number;
+  /** true = 由 AbortController 取消（用户/换页），不是失败：调用方据此静默让位。 */
+  cancelled = false;
 
   constructor(message: string, domainCode?: string, httpStatus?: number) {
     super(message);
@@ -30,6 +32,15 @@ export class ApiError extends Error {
       httpStatus: this.httpStatus,
     };
   }
+}
+
+/** 取消判定：request 实例折成带 cancelled 标记的 ApiError；裸 axios 保留 CanceledError 形状。 */
+export function isRequestCancelled(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.cancelled;
+  }
+  const shaped = error as { code?: unknown; name?: unknown } | null;
+  return shaped?.code === 'ERR_CANCELED' || shaped?.name === 'CanceledError';
 }
 
 export function shouldPresentRequestError(config?: RequestErrorPresentationConfig) {

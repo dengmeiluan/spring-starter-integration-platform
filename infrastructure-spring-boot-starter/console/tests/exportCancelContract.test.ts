@@ -19,9 +19,14 @@ test('导出 API 接受 AbortSignal 并透传给 axios', () => {
   assert.match(api,
     /downloadInfrastructureExport\([\s\S]{0,120}?exportRequest: InfrastructureExportRequest,[\s\S]{0,120}?signal\?: AbortSignal/,
     '导出必须接受可选 signal');
-  // 精确锚点：长任务预算之后紧跟 signal（[\s\S] 跨行，避免 s 标志与字面换行）
-  assert.match(api, /timeout: LONG_TASK_TIMEOUT_MS,[\s\S]{0,40}?signal,/,
+  // 精确锚点：长任务预算之后紧跟 signal（[\s\S] 跨行，避免 s 标志与字面换行）。
+  // 2026-11-24：调用方 signal 优先，否则回退当前导航信号——裸 axios 不走 request
+  // 实例的拦截器，不回退就收不到「换页即断」。
+  assert.match(api, /timeout: LONG_TASK_TIMEOUT_MS,[\s\S]{0,120}?signal: signal \?\? currentNavigationSignal\(\),/,
     'signal 必须真的传给 axios config（不传只是签名好看）');
+  // 两处裸 axios（导出 POST / DBX 导出 GET）都要回退，漏一处就是一条不可取消的请求
+  assert.equal((api.match(/signal: signal \?\? currentNavigationSignal\(\)/g) ?? []).length, 2,
+    '两处裸 axios 都必须回退导航信号');
 });
 
 test('页面持 AbortController 并暴露取消回调', () => {

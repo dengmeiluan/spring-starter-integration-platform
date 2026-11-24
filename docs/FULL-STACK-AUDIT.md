@@ -69,7 +69,8 @@
 | P1 | 环境限定只落存储与过滤，页面看不出这把 key 被限定在哪些环境 | `scopeNarrowingSummary` 增第四参 `environments`（三参调用原样兼容）；检查器概览、管理动作行、审计徽标三处可见。审计徽标由「已收窄」改为报清维度（字段/ns/环境） |
 | P1 | quotehub 嵌入只验了连接页——其余五页在 606px 宿主里的就绪/滚动/首件可见没有量化 | `verify:quotehub` 扩到六页（同源 iframe、SPA hash 换页、冷缓存）：每页三判——2s 就绪、壳内无页面级滚动、首件业务内容在 606 视口内；实测就绪 **0–494ms**、首件 top **127–299px**。截图落 `.design-review/quotehub-1440x606-{config-center,mcp}.png` |
 | P1（门禁可信度） | 七个浏览器门禁共用 CDP 9333 的**同一个页面**——并行会话导航或注入失败态脚本（`addScriptToEvaluateOnNewDocument` 劫持 fetch/XHR）会让页面整片不可用：实测 `verify:dbx` 5/6 假红、`verify:mcp-export-token` 5/6 假红，且其「无权限入口不渲染」负控在坏页面上**假通过** | 七个门禁（dbx / export-token / quotehub / load-budget / cls / prefs / jitter）改自建独立 target 并在收尾关闭；export-token 负控先验页面健康（`.page-panel` 在且无「操作权限加载失败/模拟后端不可用」）再判缺席；dbx 门禁表格 0 行时报 `SETUP`（退出码 2）而不是把红旗挂给功能 |
-| 验证 | 新门禁 `verify:cancel` **9/9**（预览把 `/config-center/search-content` 延迟 5s；断言取消按钮出现、started≥1、点击后落「已取消检索」、`/__preview/probe` 观测到 canceled≥1、不误报失败/不上屏结果、重新检索真的再发、可重复取消 ×2）。`verify:quotehub` **25/25**（连跑两轮）、`verify:dbx` **6/6**、`verify:mcp-export-token` **6/6**（负控真咬）、2s 预算 **29/29**、CLS 全绿、偏好 **22/22**、抖动全绿（均改隔离 target 后重跑）。契约测试 +2（面板/页面接线）、环境摘要单测 +1 | |
+| P1 | 「页面所有请求可取消」只落在一处手动按钮：换页/切走时详情读、导出等仍在后台跑 | request 实例给**未自带 signal 的 GET** 挂导航 signal，`hashchange/popstate` 轮换即 abort（写请求不自动掐，避免替用户吞写）；两处**裸 axios**（连接导出 POST / DBX 导出 GET）显式回退 `currentNavigationSignal()`；取消错误静默不弹 toast，并带 `cancelled` 标记（`isRequestCancelled` 兼容 CanceledError 形状）供调用方让位 |
+| 验证 | 新门禁 `verify:cancel` **14/14**：内容扫描取消 9 条 + 换页中断 5 条（门禁内代理把 DBX 导出延迟 5s：断言 XHR 真 abort、服务端观测连接关闭、不误报失败提示）。`verify:quotehub` **25/25**（连跑两轮）、`verify:dbx` **6/6**、`verify:mcp-export-token` **6/6**（负控真咬）、2s 预算 **29/29**、CLS 全绿、偏好 **22/22**、抖动全绿（均改隔离 target 后重跑）。契约 +3（面板/页面接线 ×2、导航中断 ×2 组） | |
 
 > 取消矩阵（全页面请求）：① 显式取消——内容全量扫描；② 被新请求取代即 abort——列表分页、搜索建议；
 > ③ 陈旧响应序号守卫——MCP 三个 loader、资源详情；④ 兜底——交互 15s / 长任务 180s 必断。
@@ -139,7 +140,7 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 | 门禁 | 结果 |
 |---|---|
 | 后端全量 | **4534 tests / 0 failures / 0 errors**（含三中心刷新穿透回归：协调器强制令牌、DB 扫描器绕过签名跳过、配置中心 `refresh=true` 穿透；以及批量写、strict body、统一搜索并发、命名空间条数批量端点） |
-| 前端全量 | **2527 tests / 0 failures**（1 skip；含收窄环境维度 +3、内容检索取消 +2） |
+| 前端全量 | **2531/2533 通过、1 失败、1 skip**——唯一红是 `scriptsIndexContracts`：并行会话未跟踪的 `.tmp-census-recon.mjs` 未进索引（工作区产物，不在提交树；clean clone 不出现）；其余含收窄环境维度 +3、内容检索取消 +2、换页中断契约 +3、导出取消契约更新 |
 | typecheck / lint | 0 新增错误 / 0 新增 lint |
 | 视觉质量 | **15/15**（亮色 960 / 深色 898 文本节点，对比度 0 不达标；768/1024/1280 无溢出；1600 无幽灵横滚） |
 | 错误态 | **10/10**（六页可行动、无卡骨架、亮暗对比度 0 不达标，191/187 节点） |
@@ -177,7 +178,7 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 | 指定机器拉取 | **7/7**（`verify:dbx-partner`，错机器/重放/超容差全拒，密码恒空） |
 | 原始目标核对 | **18/18**（含「生产写端到端证据 4 条路径 + 真 HTTP 6 用例」） |
 | 守卫会咬 | **3/3**（hooks / 包名开源化 / fat jar） |
-| 页面取消 | **9/9**（`verify:cancel`，服务端观测断连 ×2） |
+| 页面取消 | **14/14**（`verify:cancel`：内容扫描取消 ×2 + 换页中断慢导出——XHR 真 abort、服务端观测断连、不误报失败） |
 | quotehub 嵌入 | **25/25**（六页 × 606） |
 | 2 秒预算 | **29/29**；MCP 感知 首屏 586ms / 切换 8–78ms / 排序 25ms |
 | CLS / 抖动 / 版式 | CLS 全绿（唯一 0.021）；抖动全绿；密度 **6/6**；排版 **4/4**；读数 **3/3**；视觉质量 **15/15**；对齐 **0 项超差** |

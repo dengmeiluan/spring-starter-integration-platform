@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 // navigate('/infrastructure/...') 由 shim 落成壳 hash + 真实 search。
 import { useNavigate } from 'react-router';
 import { copyInfrastructureSecret, DbxExportDeniedError, downloadDbxConfig, downloadDbxConfigAuthorized, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
+import { isRequestCancelled } from '../api/apiError';
 import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
 import PermissionButton from '../components/PermissionButton';
 // 2026-11-19 R36：连接页反馈收口 notify 单源（NoticeHost）。为什么：antd useMessage
@@ -630,6 +631,10 @@ export default function ConnectionsPage() {
         { tone: 'success' },
       );
     } catch (error) {
+      // 换页/切走中断导出：不是失败，不弹「操作未能完成」（2026-11-24 全局导航取消）
+      if (isRequestCancelled(error)) {
+        return;
+      }
       if (error instanceof DbxExportDeniedError) {
         // 生产导出被拒：原因码来自服务端（未开启/缺超管/网段外/需签名）。
         // 给出两条可行动路径，而不是让用户对着「导出失败」猜。
@@ -645,7 +650,7 @@ export default function ConnectionsPage() {
       const presented = wsActionErrorPresentation(error instanceof Error ? error.message : '');
       notify(presented, { tone: 'warning' });
     }
-  }, [notify]);
+  }, []);
 
   const exportTable = useCallback((fmt: 'csv' | 'json' | 'md' | 'xlsx') => {
     const head = ['connectionId', ...searchCols];

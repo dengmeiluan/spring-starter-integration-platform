@@ -66,10 +66,34 @@ const request = axios.create({
   timeout: INTERACTIVE_TIMEOUT_MS,
 });
 
+/*
+ * 换页即中断在飞读请求（2026-11-24）：用户要求「页面所有请求都能取消」。
+ * 写请求不自动掐（结果不确定，不能替用户吞一次写）；读请求没有调用方 signal 时
+ * 挂到本导航周期上，hashchange/popstate 一换页就 abort——旧页面的数据不会回写，
+ * 长导出也不会在后台空耗连接。取消错误在拦截器里静默，不弹「已取消」。
+ */
+let navigationAbort = new AbortController();
+const rotateNavigationAbort = () => {
+  navigationAbort.abort();
+  navigationAbort = new AbortController();
+};
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', rotateNavigationAbort);
+  window.addEventListener('popstate', rotateNavigationAbort);
+}
+
+/** 裸 axios 调用（附件下载等绕开 request 实例的）也要吃到「换页即断」。 */
+export function currentNavigationSignal(): AbortSignal {
+  return navigationAbort.signal;
+}
+
 request.interceptors.request.use((config) => {
   const token = useAuthStore.getState().token;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  if (!config.signal && (config.method ?? 'get').toLowerCase() === 'get') {
+    config.signal = navigationAbort.signal;
   }
   return config;
 });
@@ -117,12 +141,17 @@ request.interceptors.response.use(
         },
         error.response?.status,
       );
+    if (cancelled) {
+      apiError.cancelled = true;
+    }
     if (error.response?.status === 401 && !error.config?.optionalAuthProbe) {
       // console 无独立登录页（嵌入门户或匿名直达）：置会话失效显式位，
       // 错误由各页面自行呈现，不做 quotehub 的 /login 跳转。
       useAuthStore.getState().markSessionExpired();
-    } else if (shouldPresentRequestError(error.config)) {
+    } else if (!cancelled && shouldPresentRequestError(error.config)) {
       // 2026-11-19 R23a：同上，网络层/HTTP 错误的全局兜底也迁 notify 单源。
+      // 取消是用户/导航的选择，不是错误——静默（2026-11-24：换页中断读请求后
+      // 每页都会弹一条「已取消」，比不取消更吵）。
       notify(apiError.message, { tone: 'warning' });
     }
     return Promise.reject(apiError);

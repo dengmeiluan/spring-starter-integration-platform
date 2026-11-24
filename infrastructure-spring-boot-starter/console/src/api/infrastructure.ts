@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/auth';
-import request, { resolveApiBaseUrl, LONG_TASK_TIMEOUT_MS } from './request';
+import request, { currentNavigationSignal, resolveApiBaseUrl, LONG_TASK_TIMEOUT_MS } from './request';
+import { isRequestCancelled } from './apiError';
 import { serializeInfrastructureQuery } from './infrastructureQuery';
 
 /**
@@ -724,12 +725,17 @@ export async function downloadInfrastructureExport(
     {
       responseType: 'blob',
       // 2026-11-23 v3.3：导出是显式长任务，60s 会静默掐断大批量导出（实测踩点）。
-      // 用与 MCP 面同口径的 180s 预算；调用方仍可传 signal 主动取消。
+      // 用与 MCP 面同口径的 180s 预算；调用方信号优先，否则跟随换页中断
+      // （裸 axios 不走 request 实例的拦截器，2026-11-24 实测漏挂）。
       timeout: LONG_TASK_TIMEOUT_MS,
-      signal,
+      signal: signal ?? currentNavigationSignal(),
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     },
   ).catch(async (error: unknown) => {
+    // 取消（换页/用户）不是导出失败：原样抛，调用方按取消静默处理
+    if (isRequestCancelled(error)) {
+      throw error;
+    }
     const payload = (error as { response?: { data?: unknown } }).response?.data;
     throw new InfrastructureExportError(
       await infrastructureExportFailureReason(payload),
@@ -856,7 +862,8 @@ export async function downloadDbxConfig(
       {
         responseType: 'blob',
         timeout: LONG_TASK_TIMEOUT_MS,
-        signal,
+        // 裸 axios：调用方信号优先，否则跟随换页中断（同 request 实例口径）
+        signal: signal ?? currentNavigationSignal(),
         headers,
         params: options.scope && options.scope !== 'all' ? { scope: options.scope } : undefined,
       },
