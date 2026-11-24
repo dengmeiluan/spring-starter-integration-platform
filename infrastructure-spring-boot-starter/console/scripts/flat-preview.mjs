@@ -502,6 +502,9 @@ let currentHeaders = {};
 /** 内容检索慢路径的观测计数（/__preview/probe 暴露给 verify-cancel 门禁）。 */
 let contentSearchStarted = 0;
 let contentSearchCanceled = 0;
+/** verify 慢路径计数（2026-11-25）：证明「取消校验」真断连，不只是换文案。 */
+let verifyStarted = 0;
+let verifyCanceled = 0;
 function api(path, search, requestBody) {
   const headers = currentHeaders;
   if (path === '/quotehub/api/infrastructure/session') {
@@ -1115,9 +1118,9 @@ function api(path, search, requestBody) {
 
 http.createServer(async (req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
-  // 门禁观测探针（非 API 面）：内容检索慢路径的发起/断连计数
+  // 门禁观测探针（非 API 面）：内容检索 / 资源校验慢路径的发起与断连计数
   if (path === '/__preview/probe') {
-    return json(res, { code: 200, data: { contentSearchStarted, contentSearchCanceled } });
+    return json(res, { code: 200, data: { contentSearchStarted, contentSearchCanceled, verifyStarted, verifyCanceled } });
   }
   if (path.startsWith('/quotehub/api/')) {
     // 失败态预览（FLAT_PREVIEW_FAIL=1）：让四页的加载失败面能被截图评审，
@@ -1148,6 +1151,29 @@ http.createServer(async (req, res) => {
       if (raw) { try { requestBody = JSON.parse(raw); } catch { requestBody = null; } }
     }
     const mutated = mutate(req.method, path, requestBody, search);
+    // 2026-11-25：verify 慢路径必须排在 mutate 之前——verify 是 POST，mutate 会直接
+    // 返回结果并 return，放在后面的慢分支永远走不到（实测 started 恒 0 的根因）。
+    const slowVerifyMs = Math.max(0, Number(process.env.FLAT_PREVIEW_VERIFY_SLOW_MS || 0));
+    if (slowVerifyMs > 0 && path.endsWith('/resource-locator/verify')) {
+      verifyStarted += 1;
+      let verifyAborted = false;
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          verifyAborted = true;
+          verifyCanceled += 1;
+        }
+      });
+      await new Promise((resolve) => setTimeout(resolve, slowVerifyMs));
+      if (verifyAborted) return undefined;
+      return json(res, {
+        code: 200,
+        data: {
+          resourceKey: requestBody?.resourceKey || 'res-001',
+          status: 'SUCCESS', successCount: 1, failedCount: 0, timeoutCount: 0,
+          errorCode: null, verifiedAt: new Date().toISOString(),
+        },
+      });
+    }
     if (mutated) {
       if (mutated.__status) {
         res.writeHead(mutated.__status, { 'content-type': 'application/json; charset=utf-8' });

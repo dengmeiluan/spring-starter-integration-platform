@@ -61,7 +61,8 @@
     "verify:host-testdata": "node scripts/verify-host-testdata.mjs",
     "verify:link-edit": "node scripts/verify-link-edit.mjs",
     "verify:narrow-table": "node scripts/verify-narrow-table.mjs",
-    "verify:error-state": "node scripts/verify-error-state.mjs"
+    "verify:error-state": "node scripts/verify-error-state.mjs",
+    "verify:verify-cancel": "node scripts/verify-verify-cancel.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

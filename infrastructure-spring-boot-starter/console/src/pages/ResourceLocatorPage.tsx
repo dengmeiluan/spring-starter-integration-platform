@@ -1,4 +1,4 @@
-import { ApiOutlined, AppstoreOutlined, AuditOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons';
+import { ApiOutlined, AppstoreOutlined, AuditOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined, StopOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popconfirm, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
@@ -22,6 +22,7 @@ import { EmptyState } from '../components/EmptyState';
 import { CopyViewLinkButton } from '../components/CopyViewLinkButton';
 import { normalizeStructureView, structurePreviewItems, type StructureViewMode } from './resourceStructurePreview.ts';
 import { ApiError } from '../api/request';
+import { isRequestCancelled } from '../api/apiError';
 import type { InfrastructureConnectionJobVO } from '../api/infrastructure';
 import { subscribeUserEvent, subscribeUserEventConnectionState, requestUserEvent } from '../socket/infraSocket';
 import { wsActionErrorPresentation } from '../features/connections/connectionCapabilities';
@@ -1305,26 +1306,41 @@ export default function ResourceLocatorPage() {
 
   // scope 入参化（D3 缺口收口）：默认只验资源本身；ALL_LOCATIONS 验该资源在
   // 全部授权位置的只读探针（多位置资源才有意义，按钮按 locations.length 门控）。
+  // 2026-11-25：校验会对每个授权位置真实连一次，ALL_LOCATIONS 下慢位置可达数十秒，
+  // 此前只能干等（与用户「页面请求都能取消」直接冲突）。现在给 AbortController：
+  // 校验中同一颗按钮切成「取消校验」，点了即断连并明说「已取消（服务端探针会自然结束）」。
+  const verifyAbortRef = useRef<AbortController | null>(null);
+  const cancelVerify = useCallback(() => {
+    verifyAbortRef.current?.abort();
+  }, []);
   const runVerify = useCallback(async (scope: 'RESOURCE_ONLY' | 'ALL_LOCATIONS' = 'RESOURCE_ONLY') => {
     if (!selectedResourceKey) {
       return;
     }
+    const controller = new AbortController();
+    verifyAbortRef.current = controller;
     setActionLoading('verify');
     try {
       const vo = await verifyInfrastructureResource({
         resourceKey: selectedResourceKey,
         scope,
-      });
+      }, { signal: controller.signal });
       const outcome = resourceVerifyOutcome(vo);
       // 验证结论的 tone 有四档，notify 无 error 档——落最近警示档 warning（R23a 同口径）
       notify(outcome.text, { tone: outcome.tone === 'error' ? 'warning' : outcome.tone });
       await loadDetail(selectedResourceKey);
     } catch (error) {
+      if (isRequestCancelled(error)) {
+        // 取消不是失败：不套错误文案，也不自动重拉详情（用户已明确不要这次结果）
+        notify('已取消校验（服务端只读探针会自行结束，不会改写任何数据）', { tone: 'info' });
+        return;
+      }
       notify(verifyErrorPresentation(
         error instanceof ApiError ? error.domainCode : undefined,
         error instanceof Error ? error.message : '',
       ).message, { tone: 'warning' });
     } finally {
+      verifyAbortRef.current = null;
       setActionLoading(undefined);
     }
   }, [loadDetail, selectedResourceKey]);
@@ -2531,22 +2547,34 @@ export default function ResourceLocatorPage() {
           </Button>
           {/* 缺陷 F：verify 不再随权限静默消失，后端能力位驱动禁用+解释。
               D3 缺口收口：多位置资源补「验证全部位置」入口（后端 ALL_LOCATIONS
-              一直支持，UI 此前从未暴露——同因合并进 verify loading 防重入） */}
-          <Button
-            size="small"
-            icon={<SafetyCertificateOutlined />}
-            loading={actionLoading === 'verify'}
-            disabled={actionAffordances.verify.disabled}
-            title={actionAffordances.verify.hint}
-            onClick={() => void runVerify()}
-          >
-            {INFRA_TERMS.verifyReadonly}
-          </Button>
-          {(detail.locations?.length || 0) > 1 ? (
+              一直支持，UI 此前从未暴露——同因合并进 verify loading 防重入）。
+              2026-11-25：校验中同一颗按钮切成「取消校验」（中间状态必须可见），
+              点了即 abort 在飞请求 —— 「页面请求都能取消」在 verify 上也成立。 */}
+          {actionLoading === 'verify' ? (
+            <Button
+              size="small"
+              danger
+              icon={<StopOutlined />}
+              onClick={cancelVerify}
+              title="中断本次校验（服务端只读探针会自行结束，不会改写任何数据）"
+            >
+              取消校验
+            </Button>
+          ) : (
             <Button
               size="small"
               icon={<SafetyCertificateOutlined />}
-              loading={actionLoading === 'verify'}
+              disabled={actionAffordances.verify.disabled}
+              title={actionAffordances.verify.hint}
+              onClick={() => void runVerify()}
+            >
+              {INFRA_TERMS.verifyReadonly}
+            </Button>
+          )}
+          {actionLoading !== 'verify' && (detail.locations?.length || 0) > 1 ? (
+            <Button
+              size="small"
+              icon={<SafetyCertificateOutlined />}
               disabled={actionAffordances.verify.disabled}
               title={actionAffordances.verify.hint || `对该资源在全部 ${detail.locations.length} 个授权位置发起只读验证`}
               onClick={() => void runVerify('ALL_LOCATIONS')}
@@ -3784,7 +3812,7 @@ export default function ResourceLocatorPage() {
     loadDefinition, loadTableMetadata,
     locationsExpanded, navigate, navigatePanelTarget, openConsole, openDetail,
     refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
-    runRefresh, runRefreshSingle, runVerify, selectVariant, selectedResourceKey, selectedVariantId,
+    cancelVerify, runRefresh, runRefreshSingle, runVerify, selectVariant, selectedResourceKey, selectedVariantId,
     sessionExpired, showAllTablesOfDatabase, startResourceRefresh, structureDiffOpen, structureExpanded, structureView, tableMetadata,
     toggleStructureExpanded,
     tableMetadataErrorCode, tableMetadataLoading,

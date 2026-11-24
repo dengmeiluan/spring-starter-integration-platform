@@ -1537,10 +1537,15 @@ export function getInfrastructureTableMetadata(
   );
 }
 
-export function verifyInfrastructureResource(params: InfrastructureResourceVerifyRequest) {
+/** 2026-11-25：收可选 signal——verify 会对资源所在全部授权位置逐个发起只读探针，
+ *  ALL_LOCATIONS 下慢位置可达数十秒；用户要求「页面请求都能取消」，调用方拿它断连。 */
+export function verifyInfrastructureResource(
+  params: InfrastructureResourceVerifyRequest,
+  options?: { signal?: AbortSignal },
+) {
   return request.post<unknown, InfrastructureResourceVerifyVO>(
     '/infrastructure/resource-locator/verify', params,
-    { suppressGlobalError: true },
+    { suppressGlobalError: true, ...(options?.signal ? { signal: options.signal } : {}) },
   );
 }
 
