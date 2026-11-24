@@ -1066,6 +1066,68 @@ record('服务配置', '监听者/引用资源/发布记录三面板可用',
   JSON.stringify({ listenersOpened, referencingOpened, publishLogOpened,
     listeners: String(listenersText).slice(0, 40), referencing: String(referencingText).slice(0, 40), publishLog: String(publishLogText).slice(0, 40) }));
 await dismiss();
+// 蓝本新建：行右键 →「以此为蓝本 → 其它环境新建」→ 选 ns-uat-0003 →
+// 抽屉以当前原文为草稿 → 正式发布（CREATE）→ uat 列表出现 → 受控删除清理
+const blueprintDataId = 'logback-spring.xml';
+const bpMenuOpened = await evalJs(`(() => {
+  const btn = [...document.querySelectorAll('button')].find((b) => (b.innerText || '').trim().startsWith(${JSON.stringify(blueprintDataId)}));
+  if (!btn) return false;
+  btn.scrollIntoView({ block: 'center' });
+  const r = btn.getBoundingClientRect();
+  btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 12, clientY: r.top + 8 }));
+  return true;
+})()`);
+await sleep(700);
+const bpHovered = await evalJs(`(() => {
+  const li = [...document.querySelectorAll('.ant-dropdown-menu-submenu')]
+    .find((n) => n.getClientRects().length && (n.innerText || '').includes('以此为蓝本'));
+  if (!li) return false;
+  // rc-menu 的子菜单由 pointerenter 驱动：只发 mouseenter 不会展开（实测）
+  const title = li.querySelector('.ant-dropdown-menu-submenu-title') || li;
+  try { title.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); } catch { /* ignore */ }
+  title.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+  title.dispatchEvent(new MouseEvent('pointerenter', { bubbles: false }));
+  title.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  title.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+  return true;
+})()`);
+await sleep(700);
+const bpTargetClicked = await evalJs(`(() => {
+  const menus = [...document.querySelectorAll('.ant-dropdown, .ant-dropdown-menu-submenu-popup')].filter((n) => n.getClientRects().length);
+  for (const menu of menus.reverse()) {
+    const item = [...menu.querySelectorAll('[role=menuitem], .ant-dropdown-menu-item')]
+      .find((n) => n.getClientRects().length && (n.innerText || '').includes('ns-uat-0003'));
+    if (item && !item.classList.contains('ant-dropdown-menu-item-disabled')) {
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return true;
+    }
+  }
+  return false;
+})()`);
+await sleep(1400);
+const bpDrawerText = await visibleText('.ant-drawer');
+const bpPublishClicked = await clickText('^正式发布…$', { scope: '.ant-drawer' });
+await sleep(900);
+const bpConfirmText = await visibleText('.ant-modal-confirm, .ant-modal');
+const bpConfirmed = await clickText('^确认发布$', { scope: '.ant-modal-confirm, .ant-modal' });
+let bpToast = '';
+for (let i = 0; i < 40; i += 1) {
+  bpToast = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ')`);
+  if (/已新建/.test(bpToast)) break;
+  await sleep(150);
+}
+await dismiss();
+const bpListedUat = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/configs?namespaceId=ns-uat-0003', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(blueprintDataId)}))`);
+const bpContent = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-uat-0003&group=DEFAULT_GROUP&dataId=${blueprintDataId}', { headers: { Authorization: 'Bearer preview-token' } }).then(async (r) => r.status === 200 && Boolean((await r.json())?.data?.content))`);
+const bpCleaned = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-uat-0003', group: 'DEFAULT_GROUP', dataId: ${JSON.stringify(blueprintDataId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
+record('服务配置', '蓝本新建→跨环境发布→uat 列表与原文可见→可清理',
+  bpMenuOpened && bpHovered && bpTargetClicked
+    && bpDrawerText.includes('新建配置 · ns-uat-0003')
+    && bpPublishClicked && /新建/.test(bpConfirmText) && bpConfirmed
+    && /已新建/.test(bpToast) && bpListedUat && bpContent && bpCleaned,
+  JSON.stringify({ bpMenuOpened, bpHovered, bpTargetClicked, drawer: String(bpDrawerText).slice(0, 40), bpPublishClicked, bpConfirmed, toast: bpToast.slice(0, 40), bpListedUat, bpContent, bpCleaned }));
+await dismiss();
+
 // 历史 → 回滚到此版 → 回读生效（mock 的列表补了 md5，否则预览里只会得到「无法安全回滚」）。
 // 用 risk-engine.properties 作靶子：它不被其它探针断言，回滚改写不会串红后面的原文检查。
 await clickText('^risk-engine\\.properties');
