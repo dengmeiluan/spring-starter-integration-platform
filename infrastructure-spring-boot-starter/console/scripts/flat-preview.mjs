@@ -190,6 +190,9 @@ function mutate(method, path, body) {
 
 /** API 路由表：按路径尾段匹配（顺序即优先级）。未命中返回 null（页面按可选降级处理）。 */
 let currentHeaders = {};
+/** 内容检索慢路径的观测计数（/__preview/probe 暴露给 verify-cancel 门禁）。 */
+let contentSearchStarted = 0;
+let contentSearchCanceled = 0;
 function api(path, search, requestBody) {
   const headers = currentHeaders;
   if (path === '/quotehub/api/infrastructure/session') {
@@ -419,6 +422,24 @@ function api(path, search, requestBody) {
       search.get('rightDataId') || null,
     );
   }
+  if (path.endsWith('/infrastructure/config-center/search-content')) {
+    // 内容检索（默认快路径；慢路径由 FLAT_PREVIEW_SEARCH_SLOW_MS 在 server 层拦截）
+    return {
+      keyword: search.get('keyword') || '',
+      scannedConfigs: 5,
+      matches: [{
+        namespaceId: search.get('namespaceId') || 'ns-qa-0001',
+        group: search.get('group') || 'DEFAULT_GROUP',
+        dataId: 'quote-trade-service.properties',
+        lineNumber: 3,
+        preview: 'redis.timeout=3000',
+        secretLine: false,
+      }],
+      truncated: false,
+      errors: [],
+      durationMs: 120,
+    };
+  }
   if (path.endsWith('/infrastructure/config-center/config')) {
     return configContentMock(
       search.get('namespaceId') || 'ns-qa-0001',
@@ -645,6 +666,10 @@ function api(path, search, requestBody) {
 
 http.createServer(async (req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
+  // 门禁观测探针（非 API 面）：内容检索慢路径的发起/断连计数
+  if (path === '/__preview/probe') {
+    return json(res, { code: 200, data: { contentSearchStarted, contentSearchCanceled } });
+  }
   if (path.startsWith('/quotehub/api/')) {
     // 失败态预览（FLAT_PREVIEW_FAIL=1）：让四页的加载失败面能被截图评审，
     // 而不是只在生产事故里第一次看见它。
@@ -693,6 +718,35 @@ http.createServer(async (req, res) => {
         && search.get('keyId') === slowKey) {
       const slowMs = Math.max(0, Number(process.env.FLAT_PREVIEW_CALLS_SLOW_MS || 1200));
       await new Promise((resolve) => setTimeout(resolve, slowMs));
+    }
+    /*
+     * 内容检索取消的可测量化（2026-11-24）：FLAT_PREVIEW_SEARCH_SLOW_MS>0 时该端点
+     * 延迟返回；期间客户端断连（「取消检索」按钮）记一次 canceled。verify-cancel
+     * 靠这两个数证明「连接真的断了」，而不是只把文案换成「已取消」。
+     */
+    const slowSearchMs = Math.max(0, Number(process.env.FLAT_PREVIEW_SEARCH_SLOW_MS || 0));
+    if (slowSearchMs > 0 && path.endsWith('/infrastructure/config-center/search-content')) {
+      contentSearchStarted += 1;
+      let aborted = false;
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          aborted = true;
+          contentSearchCanceled += 1;
+        }
+      });
+      await new Promise((resolve) => setTimeout(resolve, slowSearchMs));
+      if (aborted) return undefined;
+      return json(res, {
+        code: 200,
+        data: {
+          keyword: search.get('keyword') || '',
+          scannedConfigs: 5,
+          matches: [],
+          truncated: false,
+          errors: [],
+          durationMs: slowSearchMs,
+        },
+      });
     }
     const body = api(path, search, requestBody);
     // 2026-11-24：授权拒绝等需要真状态码（axios 只对 4xx 走 catch）——返回

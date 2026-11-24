@@ -1250,6 +1250,10 @@ export default function ConfigCenterPage() {
   const [contentResult, setContentResult] = useState<ConfigContentSearchResult | null>(null);
   const [contentSearching, setContentSearching] = useState(false);
   const [contentSearchFailed, setContentSearchFailed] = useState(false);
+  /** 用户主动掐断（≠失败）：面板据此给「已取消 + 重新检索」，不误报成扫描失败。 */
+  const [contentSearchCancelled, setContentSearchCancelled] = useState(false);
+  /** 在飞扫描的控制器：面板「取消检索」按它断连（120s 硬顶之外的即时出口）。 */
+  const contentSearchAbortRef = useRef<AbortController | null>(null);
   /** 重试信号（自增触发检索 effect 重跑——debounced 词没变时也要能重发）。 */
   const [contentSearchSeq, setContentSearchSeq] = useState(0);
   useEffect(() => {
@@ -1262,6 +1266,7 @@ export default function ConfigCenterPage() {
     if (searchMode !== 'content' || !kw) {
       setContentResult(null);
       setContentSearchFailed(false);
+      setContentSearchCancelled(false);
       return;
     }
     let cancelled = false;
@@ -1270,8 +1275,10 @@ export default function ConfigCenterPage() {
     // axios 层断开连接（服务端压力层）——双保险，两层各自保留。group 变更同入依赖
     //（换分组=换扫描范围，旧分组在途回包作废）。
     const controller = new AbortController();
+    contentSearchAbortRef.current = controller;
     setContentSearching(true);
     setContentSearchFailed(false);
+    setContentSearchCancelled(false);
     searchContent({
       keyword: kw,
       namespaceId: activeNamespaceId ?? undefined,
@@ -1285,12 +1292,20 @@ export default function ConfigCenterPage() {
       })
       .catch(() => {
         if (!cancelled) {
-          // 失败绝不落成「0 命中」——那是把「没搜成」画成「没有」
+          // 失败绝不落成「0 命中」——那是把「没搜成」画成「没有」；
+          // 但用户点「取消检索」断连不是失败，单独落「已取消」可重开。
           setContentResult(null);
-          setContentSearchFailed(true);
+          if (controller.signal.aborted) {
+            setContentSearchCancelled(true);
+          } else {
+            setContentSearchFailed(true);
+          }
         }
       })
       .finally(() => {
+        if (contentSearchAbortRef.current === controller) {
+          contentSearchAbortRef.current = null;
+        }
         if (!cancelled) {
           setContentSearching(false);
         }
@@ -1300,6 +1315,11 @@ export default function ConfigCenterPage() {
       controller.abort();
     };
   }, [searchMode, debouncedContentKeyword, activeNamespaceId, contentSearchGroup, contentSearchSeq]);
+
+  /** 用户主动取消内容检索：断连即有收益（渲染层不再等 60s），失败态由 abort 分支单独呈现。 */
+  const cancelContentSearch = useCallback(() => {
+    contentSearchAbortRef.current?.abort();
+  }, []);
 
   useEffect(() => {
     if (!activeNamespaceId) {
@@ -3017,9 +3037,11 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             keyword={debouncedContentKeyword.trim()}
             loading={contentSearching}
             failed={contentSearchFailed}
+            cancelled={contentSearchCancelled}
             result={contentResult}
             onOpenMatch={openContentMatch}
             onRetry={() => setContentSearchSeq((seq) => seq + 1)}
+            onCancel={cancelContentSearch}
           />
         ) : null}
 

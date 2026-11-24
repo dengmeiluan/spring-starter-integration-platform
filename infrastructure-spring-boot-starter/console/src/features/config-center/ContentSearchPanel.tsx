@@ -47,18 +47,23 @@ export default function ContentSearchPanel({
   keyword,
   loading,
   failed,
+  cancelled,
   result,
   onOpenMatch,
   onRetry,
+  onCancel,
 }: {
   /** 当前防抖后的检索词（preview 高亮按它分段）。 */
   keyword: string;
   loading: boolean;
   failed: boolean;
+  /** 用户主动掐断（区别于失败）：服务端可能仍在扫，但客户端已断开。 */
+  cancelled: boolean;
   result: ConfigContentSearchResult | null;
   /** 点击某条命中：打开该坐标的配置抽屉（由页面接线，含跨命名空间）。 */
   onOpenMatch: (match: ConfigContentMatch) => void;
   onRetry: () => void;
+  onCancel: () => void;
 }): React.JSX.Element {
   const [errorsExpanded, setErrorsExpanded] = useState(false);
 
@@ -66,7 +71,24 @@ export default function ContentSearchPanel({
     return (
       <section className="config-center-list" aria-label="配置内容检索结果">
         <Typography.Text type="secondary">正在扫描配置内容…（逐份读取原文，比列表检索慢）</Typography.Text>
+        {/* 全量扫描最长 60s：必须给「现在就停」的出口，而不是只能等或切走页面 */}
+        <div style={{ padding: '6px 0' }}>
+          <Button size="small" onClick={onCancel}>取消检索</Button>
+        </div>
         <Skeleton active title={false} paragraph={{ rows: 8 }} />
+      </section>
+    );
+  }
+  if (cancelled) {
+    return (
+      <section className="config-center-list" aria-label="配置内容检索结果">
+        <Alert
+          type="info"
+          showIcon
+          message="已取消检索"
+          description="连接已断开，本次结果不会上屏；服务端可能还会扫完手上的这一批。重新检索会从当前命名空间重扫。"
+          action={<Button size="small" icon={<ReloadOutlined />} onClick={onRetry}>重新检索</Button>}
+        />
       </section>
     );
   }

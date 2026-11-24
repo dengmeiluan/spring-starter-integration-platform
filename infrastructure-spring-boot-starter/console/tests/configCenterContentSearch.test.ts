@@ -101,7 +101,10 @@ test('C1-②：空关键词不发起检索；防抖 300ms 与坐标模式同节�
 });
 
 test('C1-②：失败绝不落成「0 命中」——独立 failed 态 + 重试信号', () => {
-  assert.match(page, /setContentResult\(null\);\s*setContentSearchFailed\(true\);/, '检索失败必须置 failed 态（落 0 命中=把「没搜成」画成「没有」）');
+  assert.match(page, /setContentResult\(null\);[\s\S]{0,320}setContentSearchFailed\(true\);/, '检索失败必须置 failed 态（落 0 命中=把「没搜成」画成「没有」）');
+  // 2026-11-24（并行会话·可取消检索）：用户主动 abort ≠ 失败——落 cancelled，
+  // 面板给「已取消 + 重新检索」；只有未 abort 的拒绝才进 failed。
+  assert.match(page, /controller\.signal\.aborted[\s\S]{0,120}setContentSearchCancelled\(true\)/);
   assert.match(page, /onRetry=\{\(\) => setContentSearchSeq\(\(seq\) => seq \+ 1\)\}/, '失败态必须带重试入口（seq 自增触发重跑——词没变也要能重发）');
 });
 
@@ -269,4 +272,28 @@ test('splitPreviewHits：空词/空文本原样单段；join 恒等于原串（�
       `「${text}」分段 join 后必须还原（复制预览仍是原串）`,
     );
   }
+});
+
+/* ── 2026-11-24：内容检索可取消（真门禁 verify:cancel 的静态半）────────── */
+
+test('可取消：面板扫描态有「取消检索」出口，取消态≠失败态且给「重新检索」', () => {
+  assert.match(panel, /onCancel: \(\) => void;/, '面板缺 onCancel 契约');
+  assert.match(panel, /<Button size="small" onClick=\{onCancel\}>取消检索<\/Button>/, '扫描态必须给「取消检索」按钮（60s 全量扫描不能只有骨架）');
+  assert.match(panel, /cancelled: boolean;/, '面板缺 cancelled 入参（取消要单独成态）');
+  assert.match(panel, /已取消检索/, '取消后必须明确说「已取消」，不能画成失败或结果');
+  assert.match(panel, /重新检索/, '取消态必须给重开入口（点了没反应=假取消）');
+  // 取消与失败是两条呈现：failed 分支仍在且排在 cancelled 之后各自成立
+  assert.match(panel, /内容检索未完成/, '失败态文案不得被取消改动吞掉');
+});
+
+test('可取消：页面持有在飞 controller，取消=abort，abort 落 cancelled 而非 failed', () => {
+  assert.match(page, /const contentSearchAbortRef = useRef<AbortController \| null>\(null\)/, '页面必须持有在飞扫描的 AbortController');
+  assert.match(page, /contentSearchAbortRef\.current = controller;/, '发起扫描时必须登记 controller');
+  assert.match(page, /const cancelContentSearch = useCallback\(\(\) => \{\s*contentSearchAbortRef\.current\?\.abort\(\);\s*\}, \[\]\);/, '取消必须真的 abort 连接');
+  // abort 与「换词/切 ns 的静默作废」是两条通道：前者落 UI，后者不落
+  assert.match(page, /if \(controller\.signal\.aborted\) \{\s*setContentSearchCancelled\(true\);\s*\} else \{\s*setContentSearchFailed\(true\);/, '取消不得误报为失败态');
+  assert.match(page, /cancelled=\{contentSearchCancelled\}/, '面板没有接到页面的取消态');
+  assert.match(page, /onCancel=\{cancelContentSearch\}/, '面板取消没有接到页面的 abort');
+  // 新一轮检索（含重试/换词）必须清掉上一次的取消态
+  assert.match(page, /setContentSearchCancelled\(false\);/, '新检索开始必须清除取消态');
 });

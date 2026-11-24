@@ -61,6 +61,18 @@
 
 
 
+## 1.5.1 本轮续修（2026-11-24 v3.35，页面长请求取消出口 + 环境维度可见）
+
+| 级别 | 问题 | 处置 |
+|---|---|---|
+| P1 | 内容全量扫描最长 60s，扫描态只有骨架——用户只能等或切走页面，「客户端可取消」在页面侧没有真出口 | 扫描态新增「取消检索」：`contentSearchAbortRef` 持有在飞 controller，点击即 `abort()` 断连；abort 与失败分两条呈现（「已取消检索」+「重新检索」，不误报成扫描失败）；新一轮检索（含重试/换词）清掉取消态。请求层既有预算不变：交互 15s / 长任务 180s（=3min，与 MCP 硬顶同值），不传 signal 也必断 |
+| P1 | 环境限定只落存储与过滤，页面看不出这把 key 被限定在哪些环境 | `scopeNarrowingSummary` 增第四参 `environments`（三参调用原样兼容）；检查器概览、管理动作行、审计徽标三处可见。审计徽标由「已收窄」改为报清维度（字段/ns/环境） |
+| 验证 | 新门禁 `verify:cancel` **9/9**（预览把 `/config-center/search-content` 延迟 5s；断言取消按钮出现、started≥1、点击后落「已取消检索」、`/__preview/probe` 观测到 canceled≥1、不误报失败/不上屏结果、重新检索真的再发、可重复取消 ×2）。契约测试 +2（面板/页面接线）、环境摘要单测 +1 | |
+
+> 取消矩阵（全页面请求）：① 显式取消——内容全量扫描；② 被新请求取代即 abort——列表分页、搜索建议；
+> ③ 陈旧响应序号守卫——MCP 三个 loader、资源详情；④ 兜底——交互 15s / 长任务 180s 必断。
+> 一键导出/批量写等长任务调用方可传 signal（`LONG_TASK_CONFIG`），页面未挂显式按钮（时长在预览均 <600ms）。
+
 ## 1.4 本轮续修（2026-11-24 v3.29，三中心刷新穿透）
 
 用户实报「连接中心/资源中心/配置中心一直无法刷新最新同步结果」。逐层核实：同步任务本身在跑，
@@ -125,7 +137,7 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 | 门禁 | 结果 |
 |---|---|
 | 后端全量 | **4534 tests / 0 failures / 0 errors**（含三中心刷新穿透回归：协调器强制令牌、DB 扫描器绕过签名跳过、配置中心 `refresh=true` 穿透；以及批量写、strict body、统一搜索并发、命名空间条数批量端点） |
-| 前端全量 | **2513 tests / 0 failures**（1 skip） |
+| 前端全量 | **2527 tests / 0 failures**（1 skip；含收窄环境维度 +3、内容检索取消 +2） |
 | typecheck / lint | 0 新增错误 / 0 新增 lint |
 | 视觉质量 | **15/15**（亮色 960 / 深色 898 文本节点，对比度 0 不达标；768/1024/1280 无溢出；1600 无幽灵横滚） |
 | 错误态 | **10/10**（六页可行动、无卡骨架、亮暗对比度 0 不达标，191/187 节点） |
@@ -138,6 +150,7 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 | 2 秒预算（preview） | **29/29 ≤2000ms**（六页 1440/390 首屏 + 9 类详情/对比/分布/审计抽屉 + MCP 五工作台/工具详情/签发表单 + 平台链接新增/编辑 + 行数一致性守卫） |
 | 布局偏移（CLS） | 加载期六页×两档 + **交互期五例×两档**（开抽屉×2/切页签/选工具/开合概览）全部 ≤0.1；唯一 0.022 在 1440 配置概览开合（预期内）；负控 0.006→0.363 |
 | 可设置持久化 | **22/22**（密度三档/列显隐/列宽真实拖拽/资源中心密度/两处折叠状态，均含刷新在+可逆；连跑两轮幂等） |
+| 页面请求取消 | **9/9**（`verify:cancel`：慢扫描点「取消检索」→ 服务端观测连接关闭 ×2、落「已取消检索」、不误报失败/不上屏结果、重新检索真再发） |
 | 能力可见 | **23/23**（工具名与生产写禁令可见、键盘焦点 6 停靠点均有视觉反馈） |
 | 守卫会咬 | **3/3**（hooks 二进制拦截、包名开源化、fat jar 检测，破坏后均变红；`verify-guards-bite`） |
 | 原始目标核对 | **18/18**（六个页面面、MCP 工具册与生产护栏、开源文档与 CI、目录坐标；`verify-original-goal`） |
@@ -167,7 +180,7 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 | 消费者多少、都在线吗 | 先 `get` 拿 resourceKey → `detail-panels` 的「关联消费组」段（消费组/状态/成员/堆积/本 Topic 提交分区，超上限截断说明）；单组明细 `consumer-group-detail` | `InfrastructureKafkaTopicDetailPanelProvider#groupSection`，MAX_GROUP_ROWS=50；parity 测试 |
 | redis-key 在生产是否存在 | `infra_connections.redis-key-probe`：只发 EXISTS/TYPE/TTL 三个 O(1) 只读命令，**绝不读键值、绝不 KEYS/SCAN**；生产连接同样可用（回执注明「生产只读探测」），未知环境 fail-closed POLICY_BLOCKED | `ReadOnlyProbeTests`；`isProbeAllowedEnvironment` |
 | nacos 生产 vs 测试配置差异、哪些键没对齐、键值是什么 | `infra_config_center`：`diff`（两侧环境）/ `diff-group`（严格同名 dataId 配对，both/leftOnly/rightOnly）/ `get-config`（原文） | parity 测试防提示词退化成「生产连接会 POLICY_BLOCKED」这类过期话术 |
-| 请求能取消吗？多久掐断？ | `notifications/cancelled` 真中断工作线程并移出在飞注册表；软预算 2s 后回 `ASYNC_ACCEPTED`+taskId；`tasks/get` 续传（RUNNING→SUCCEEDED 带回真实结果，未知 id 诚实 NOT_FOUND）；硬顶 `HARD_CEILING_MS=180000` | `McpCancellationTest` **8/8**（2026-11-24 复跑）；`McpProtocolSurfaceTest` **34/34** |
+| 请求能取消吗？多久掐断？ | MCP：`notifications/cancelled` 真中断工作线程并移出在飞注册表；软预算 2s 后回 `ASYNC_ACCEPTED`+taskId；`tasks/get` 续传（RUNNING→SUCCEEDED 带回真实结果，未知 id 诚实 NOT_FOUND）；硬顶 `HARD_CEILING_MS=180000`。页面：内容全量扫描有「取消检索」；请求层交互 15s / 长任务 180s（=3min）必断，列表/建议被新请求取代即 abort | `McpCancellationTest` **8/8**；`McpProtocolSurfaceTest` **34/34**；`verify:cancel` **9/9** |
 | stdio / 协议模式 / Windows EXE | `mcp/infra-mcp-stdio.mjs` 桥；HTTP streamable JSON-RPC；Node SEA 单文件 EXE（构建 + stdio 冒烟） | 预演 `mcp-exe` PASS；`mcp-parity` PASS |
 | 底线 | 生产写硬禁（`McpProductionGuard`，environments 留空=全环境也拒）；写动作需 allow-write+confirm；EXE/前端不含 token（占位符 `<YOUR_MCP_TOKEN>`） | `McpProductionBanBites`、能力可见门禁 23/23 |
 

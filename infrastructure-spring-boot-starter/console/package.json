@@ -54,6 +54,7 @@
     "verify:dbx-partner": "node scripts/verify-dbx-partner-pull.mjs",
     "verify:mcp-export-token": "node scripts/verify-mcp-export-token.mjs",
     "verify:stale-guard": "node scripts/verify-stale-response-guard.mjs",
+    "verify:cancel": "node scripts/verify-cancel.mjs",
     "dbx:pull": "node scripts/dbx-partner-pull.mjs"
   },
   "dependencies": {
