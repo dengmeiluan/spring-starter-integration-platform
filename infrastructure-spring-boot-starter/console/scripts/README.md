@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **66** 个脚本，其中 **0** 个缺头注释。
+共 **67** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -34,6 +34,7 @@
 | `probe-toolbar-overlap.mjs` | 波10 热修二批·诊断模式：页面渲染态+JS 错误+工具栏叠压几何一次量齐 | 自动起预览站 |
 | `run-tests.mjs` | console 测试运行器：把「会改写源码」的少数测试隔离出来串行跑，其余并行跑。 | — |
 | `typecheck-guard.mjs` | 类型检查守卫（增量式）：不允许新增类型错误。 | — |
+| `verify-breakpoints.mjs` | 断点矩阵：390 / 768 / 1024 / 1440 四档布局可达性（2026-11-25）。 | Chrome / 自动起预览站 |
 | `verify-cancel.mjs` | 页面请求可取消门禁（2026-11-24）。 | Chrome / 自动起预览站 |
 | `verify-capability-visible.mjs` | 能力可见性验证（2026-11-15） | Chrome |
 | `verify-clean-clone.mjs` | 干净 clone 可构建性验证（2026-11-14） | — |
