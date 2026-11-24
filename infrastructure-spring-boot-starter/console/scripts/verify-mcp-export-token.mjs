@@ -63,12 +63,13 @@ const evalJs = async (expression) => {
 
 try {
   // 会话注入：预览站按 SESSION_MOCK 回权限（含 export-production）
-  await send('Page.navigate', { url: `${APP}/index.html#/mcp` });
+  // 深链直达 04 密钥工作台（生产导出令牌在「密钥台账」卡里；默认台是 01 总览）
+  await send('Page.navigate', { url: `${APP}/index.html?mcp-tab=keys#/mcp` });
   await sleep(1500);
   await evalJs(
     "localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'preview-token'},version:0}))",
   );
-  await send('Page.navigate', { url: `${APP}/index.html?t=${Date.now()}#/mcp` });
+  await send('Page.navigate', { url: `${APP}/index.html?t=${Date.now()}&mcp-tab=keys#/mcp` });
   await sleep(4000);
 
   const hasButton = await evalJs(`(() => {
@@ -119,7 +120,7 @@ try {
   });
   try {
     await sleep(2500);
-    await send('Page.navigate', { url: `http://127.0.0.1:${deniedPort}/index.html?t=${Date.now()}#/mcp` });
+    await send('Page.navigate', { url: `http://127.0.0.1:${deniedPort}/index.html?t=${Date.now()}&mcp-tab=keys#/mcp` });
     await sleep(4000);
     const stillThere = await evalJs(`(() => [...document.querySelectorAll('button')]
       .some((b) => (b.innerText || '').trim() === '生产导出令牌'))()`);
