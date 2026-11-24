@@ -1002,15 +1002,37 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 | `GET /api/infrastructure/resource-locator/instance-type-matrix` | 实例×资源类型交叉计数（热力矩阵，2026-11-21 波7） | `infra:resource-locator:view`；返回 `cells`（稀疏三元组 `{instanceId,instanceName,resourceType,count}`，count=该实例该类型的活跃物理目录行数）+ `instanceCount`/`typeCount`（与 cells 同源去重）+ `generatedAtEpochMs`；行级授权经源注册表预解析 source_key 数组下推（V7 半连接，与检索同纪律）；旧后端缺席时前端按 404 诚实降级 |
 | `GET /api/infrastructure/resource-locator/adoption-audit` | 跨源收养审计（2026-11-21 波7） | `infra:resource-locator:view`；`adoptedGroups`（同 logical_identity 多 source_key 的组，按 sourceCount 降序，**上限 200、超出 `truncated=true` 不得装全量**；`displayName` 逻辑组表有则带、无则 null）+ `orphanSuspects`（扫描态异常且仍有活跃资源：FAILED / 连续失败≥3 / 24h 无尝试，判据写死在 mapper）+ `truncated` + `generatedAtEpochMs`；授权下推同上 |
 
-## 2 秒预算与 `TOOL_TIMEOUT`（2026-11-23）
+## 2 秒软预算、异步续传与取消（2026-11-24 契约）
 
-外部 AI 客户端把「长时间无响应」当作服务消失，会重试并放大数据面压力。因此 MCP 面统一执行
-**2 秒预算**：
+外部 AI 客户端把「长时间无响应」当作服务消失，会重试并放大数据面压力。MCP 面统一执行：
 
-- `tools/call` 与 `resources/read` 的数据面执行都移入受管 daemon 线程，`Future.get(2s)`；
-  超时返回 `-32603 TOOL_TIMEOUT`，报文明确说「请缩小 pageSize / 增加筛选条件 / 稍后重试」，
-  并注明服务端已取消本次执行。
-- `infra_config_center.search-content` 的总扫描预算从 20s 收到 **2s**；到点取消未完成
-  的 `getConfig`，如实返回 `scanLimited=true` 与 `TIMEOUT` 错误项，绝不假装扫全。
-- 写工具（publish/delete/rollback）不因超时自动重试；客户端应按错误码重新取 `md5` 后
-  再决定是否重发，避免重复写。
+- **2s 软预算**：`tools/call` 与 `resources/read` 的数据面执行移入受管 daemon 线程。
+  2s 内完成 → 正常返回；超过 → **`ASYNC_ACCEPTED` + `taskId`**（不阻塞客户端），后台继续。
+- **续传**：`tasks/get {taskId}` 轮询 `RUNNING / SUCCEEDED / FAILED / CANCELLED`；结果保留
+  **600s** 供取回；装配共享 `InfrastructureCache` 时支持「任务在 A、查询打到 B」的跨实例续传。
+- **3 分钟硬上限（180000ms）**：到点强制 `cancel(true)` 中断阻塞 IO，任务落 `CANCELLED`——
+  避免长期占用生产中间件连接。
+- **客户端取消**：任意时刻发 `notifications/cancelled {requestId: <原 JSON-RPC id>, reason}`，
+  服务端立即中断工作线程并把任务标 `CANCELLED`。命中/未命中如实记录（`hit=false` 不谎报）。
+  **2.0.129 修复**：此前在飞表用传输层 UUID 登记，客户端按协议发取消**永远 miss**；现已按
+  JSON-RPC id 登记（`tools/call` 与 `resources/read` 同判例）。
+- **写工具不自动重试**：publish/delete/rollback 超时或转异步后，先 `tasks/get` 拿结果，
+  再按错误码重新取 `md5` 决定是否重发，避免重复写。
+
+## 9. 发布后闭环验收（生产只读 key）
+
+控制台（MCP 接入 → 密钥）签发一把**只读 key**（`allow-write=false`，权限 `infra:*:view`），
+即可对已发布环境跑与本地一致的两条门禁：
+
+```bash
+cd infrastructure-spring-boot-starter/console
+# 能力闭环：服务卡/工具册/connections.list/资源检索/配置读取 2s 作答/DBX 载荷/资源定位与分类计数/-32602/写动作被拒
+node scripts/verify-host-mcp-closure.mjs \
+  --base https://quotehub.innodealing.com/quotehub/infra-mcp --token <只读key>
+# 取消契约：服务卡声明 notifications/cancelled + 180000ms + tasks/get；未知 taskId -32602；空取消 202
+node scripts/verify-host-mcp-cancel.mjs \
+  --base https://quotehub.innodealing.com/quotehub/infra-mcp --token <只读key>
+```
+
+两条脚本自身的慢探针依赖「不可达数据面 / 未启用来」，宿主侧如实 SKIP 环境边界项，不当失败。
+生产写面永远不由这两条脚本触发（`allow-write=false` 的负控就在闭环脚本里）。

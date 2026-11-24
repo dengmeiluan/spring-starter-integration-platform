@@ -25,7 +25,8 @@ const argOf = (name, fallback) => {
 };
 const PORT = argOf('port', '7788');
 const TOKEN = argOf('token', process.env.QUOTEHUB_MCP_TOKEN || '');
-const BASE = `http://127.0.0.1:${PORT}/quotehub/infra-mcp`;
+// --base 可直指已发布环境；生产请用控制台签发的只读 key。
+const BASE = argOf('base', `http://127.0.0.1:${PORT}/quotehub/infra-mcp`);
 if (!TOKEN) { console.error('需要 --token（宿主只读 MCP key）'); process.exit(2); }
 
 const results = [];

@@ -22,7 +22,9 @@ const argOf = (name, fallback) => {
 const PORT = argOf('port', '7788');
 const TOKEN = argOf('token', process.env.QUOTEHUB_MCP_TOKEN || '');
 const KEYWORD = argOf('keyword', 'quickfix_datafeed_origin-bak');
-const BASE = `http://127.0.0.1:${PORT}/quotehub/infra-mcp`;
+// --base 可直指已发布环境（如 https://quotehub.innodealing.com/quotehub/infra-mcp）；
+// 不传则回落到本机端口。生产请使用控制台签发的只读 key（allow-write=false）。
+const BASE = argOf('base', `http://127.0.0.1:${PORT}/quotehub/infra-mcp`);
 
 if (!TOKEN) {
   console.error('需要 --token（宿主 bootstrap MCP key）');
