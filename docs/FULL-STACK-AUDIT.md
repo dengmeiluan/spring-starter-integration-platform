@@ -12,7 +12,7 @@
 | P2 | `infra_resources.get` 查无此键返回 **-32603 BIZ_ERROR**，与工具描述/面板族五动作的 -32602 不一致 | get 分支接入 `catalogToRpc` 翻译层；宿主实测 `code=-32602` 且带「先 search 取正确 resourceKey」文案 |
 | P1 | Redis key 探针的环境门只看 Nacos 数据面登记元数据，宿主未启用实例时恒 `POLICY_BLOCKED`（用户问「这个 key 在哪个环境存在」不可答） | 回退 L1 快照 → 持久快照的连接行 environment，空白仍 fail-closed；单测钉住回退与 fail-closed 两侧 |
 | P1 | 冷启动首个 `/connections` 列表 2.08–2.6s（超 2s 预算，MCP 侧转异步续传） | 新增启动预热（ApplicationReadyEvent 守护线程跑一次 list，失败 debug）：宿主日志 `连接快照已预热 3673ms`，**首个 MCP list 197ms** |
-| P1 | 宿主 MCP 闭环门禁只覆盖「端点活着 + 只读护栏」 | 扩到用户问题清单：DBX 载荷（去重/无密码/生产省略计数）、-32602、资源来源、配置读取 2s 内明确作答（条目或 `DATA_PLANE_TIMEOUT` 结构化码）、Redis 探针（来源未注册时如实 SKIP）、ASYNC_ACCEPTED + tasks/get 续传；**17/17（SKIP 1）**，最慢同步调用 799ms 量级 |
+| P1 | 宿主 MCP 闭环门禁只覆盖「端点活着 + 只读护栏」 | 扩到用户问题清单：DBX 载荷（去重/无密码/生产省略计数）、-32602、资源来源、配置读取 2s 内明确作答（条目或 `DATA_PLANE_TIMEOUT` 结构化码）、资源定位（get.locations 带实例坐标，实测 19 个位置）、Redis 探针（来源未注册时如实 SKIP）、ASYNC_ACCEPTED + tasks/get 续传；**18/18（SKIP 1）**，最慢同步调用 799ms 量级 |
 | 验收 | 真实目录检索：宿主登记 QA/UAT 数据面定位后，`infra_resources.search("quickfix datafeed")` 经 quotehub MCP 命中 UAT `kite_quickfix_datafeed_origin`（TOPIC，225ms）——用户实报「资源在库里搜不到」链路已在真实目录验证通 | — |
 | 验收 | 后端全量 **4579/0**；前端全量 **2541/0（1 skip）**；单文件 EXE（85.4MB）对真实宿主 `initialize`+`tools/list` 冒烟通过（服务卡含 `hardCeilingMs=180000` / `resumeMethod=tasks/get`）；宿主 console 角标实物 `v2.0.128` | — |
 

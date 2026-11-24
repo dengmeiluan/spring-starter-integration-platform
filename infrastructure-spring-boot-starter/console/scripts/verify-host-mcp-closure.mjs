@@ -209,6 +209,28 @@ if (sourceCount === 0) {
   }
 }
 
+// ⑤.3.5 用户问题「这张表/Topic 在哪个实例」：真实检索 → get.locations 必须带实例坐标
+const foundRes = await callTool('infra_resources', {
+  action: 'search', keyword: 'quickfix datafeed', pageSize: 5,
+});
+const foundRows = foundRes.payload?.records || foundRes.payload?.items || [];
+if (foundRows.length === 0) {
+  skip('资源定位（在哪个实例）', '本宿主目录没有 "quickfix datafeed" 命中（环境数据不同，链路已由上面 search 判定）');
+} else {
+  const targetRes = foundRows[0];
+  const detailRes = await callTool('infra_resources', {
+    action: 'get', resourceKey: targetRes.resourceKey,
+  });
+  const locations = detailRes.payload?.locations || [];
+  const withCoords = locations.filter((l) => l.instanceId || l.instanceName || l.connectionId);
+  const sameType = detailRes.payload?.resource?.resourceType === targetRes.resourceType;
+  recordTimed('资源定位：get.locations 带实例坐标（≤2s）',
+    sameType && locations.length > 0 && withCoords.length > 0 && withinBudget(detailRes), detailRes.ms,
+    `type=${targetRes.resourceType} locations=${locations.length}`
+    + ` sample=${JSON.stringify(locations[0] || {}).slice(0, 100)}`,
+    detailRes);
+}
+
 // ⑤.4 资源不存在按参数问题报（工具契约 -32602，不是 BIZ_ERROR -32603）
 const badKey = await callTool('infra_resources', { action: 'get', resourceKey: 'closure-no-such-key' });
 record('-32602：resourceKey 不存在按参数问题报', badKey.out.json?.error?.code === -32602,

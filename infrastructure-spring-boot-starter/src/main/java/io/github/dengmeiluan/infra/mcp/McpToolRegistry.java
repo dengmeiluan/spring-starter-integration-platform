@@ -103,8 +103,12 @@ public class McpToolRegistry {
                         + "MCP 层 -32602 拒下、service 层 SCOPE_FORBIDDEN 兜底，两层都不放行生产；"
                         + "权限同 verify 的双权）、console-link（人类可点的资源控制台跳转链接，"
                         + "resourceKey+pageType 必填——pageType=INSTANCE/TOPIC/CONSUMER_GROUP/"
-                        + "INDEX/ALIAS/DATA_STREAM；零风险只读，权限仅 view）。三个动作都是"
-                        + "只读探针：不吃 allow-write、不收 confirm。",
+                        + "INDEX/ALIAS/DATA_STREAM；零风险只读，权限仅 view；"
+                        + "**仅 ALIYUN 资源目录与 SELF_HOSTED 集群有控制台模板**——Nacos 配置解析来的"
+                        + "资源没有直链（会如实报 CONSOLE_LINK_UNAVAILABLE / 范围码），"
+                        + "回答「在哪个实例」请用 get 返回的 locations[]"
+                        + "（instanceId/instanceName/namespaceId/group/dataId/connectionId））。"
+                        + "三个动作都是只读探针：不吃 allow-write、不收 confirm。",
                 Arrays.asList("search", "get", "refresh-single", "sources",
                         "table-metadata", "topic-config", "consumer-group-detail",
                         "index-mapping", "detail-panels",
