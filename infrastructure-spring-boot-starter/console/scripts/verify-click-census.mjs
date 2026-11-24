@@ -40,7 +40,8 @@ try {
   process.exit(1);
 }
 
-setTimeout(() => { console.log('  ✗ WATCHDOG'); process.exit(3); }, 240000);
+// 96→99 项后单轮已逼近旧的 240s：看门狗只兜「真挂死」，别让它先于正常收尾
+setTimeout(() => { console.log('  ✗ WATCHDOG'); process.exit(3); }, 330000);
 // 偏好（折叠/密度/宽度）持久化在 profile 里，跨轮会改变页面初始形态——每轮清空
 // 唯一 profile：并行/残留实例锁目录时 rmSync 会 EPERM；每轮换名即可保证干净
 const profileDir = process.cwd() + `/.tmp-chrome-clickcensus-${process.pid}`;
@@ -294,6 +295,25 @@ await probeLayer('连接中心', '^列设置', { name: '列设置弹层', must: 
 await dismiss();
 await probeLayer('连接中心', '^导出表格', { name: '导出菜单', layer: '.ant-dropdown' });
 await dismiss();
+// 导出不是装饰：点「导出 CSV」必须真发起一个 .csv 下载（钩住 anchor.download 核文件名）
+await evalJs(`(() => {
+  window.__censusAnchorClick = HTMLAnchorElement.prototype.click;
+  window.__censusDownload = null;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.download) { window.__censusDownload = this.download; return; }
+    return window.__censusAnchorClick.call(this);
+  };
+})()`);
+await clickText('^导出表格');
+await sleep(500);
+const connCsvClicked = await clickText('^导出 CSV$', { scope: '.ant-dropdown' });
+await sleep(700);
+const connDownloadName = await evalJs('window.__censusDownload');
+await evalJs('HTMLAnchorElement.prototype.click = window.__censusAnchorClick; window.__censusDownload = null;');
+record('连接中心', '导出 CSV 真产出文件',
+  connCsvClicked && typeof connDownloadName === 'string' && connDownloadName.endsWith('.csv'),
+  `file=${String(connDownloadName)}`);
+await dismiss();
 await probeLayer('连接中心', '^自动刷新', { name: '自动刷新菜单', layer: '.ant-dropdown', must: ['刷新'] });
 await dismiss();
 await probeLayer('连接中心', '^视图$|^常用视图', { name: '常用视图弹层' });
@@ -412,7 +432,12 @@ record('连接中心', '勾选后批量栏出现', checkedBox && batchHit, (batc
 // 批量栏主动作：预检并生成 —— 要么真开预检面板，要么按钮以可读原因禁用（不能是「点了没反应」）
 const preflightEnabled = JSON.parse(await evalJs(`JSON.stringify((() => {
   const b = [...document.querySelectorAll('button')].find((n) => n.getClientRects().length && (n.innerText || '').trim() === '预检并生成');
-  return b ? { disabled: Boolean(b.disabled), title: b.getAttribute('title') || '' } : null;
+  // 禁用原因挂在 guard span 的 aria-label（「预检并生成不可用：…」）——title 常为空
+  return b ? {
+    disabled: Boolean(b.disabled),
+    title: b.getAttribute('title') || '',
+    guard: b.closest('.connection-quick-action-guard')?.getAttribute('aria-label') || '',
+  } : null;
 })())`) || 'null');
 const preflightClicked = preflightEnabled && !preflightEnabled.disabled ? await clickText('^预检并生成$') : false;
 // 抽屉先以骨架打开、实时通道失败后才落结论；无通道时则**只弹一条如实拒绝**（抽屉不开）。
@@ -429,7 +454,7 @@ while (Date.now() < preflightUntil) {
 }
 record('连接中心', '批量预检并生成有出口（面板/禁用原因/如实拒绝）',
   (preflightClicked && /预检|导出|生成/.test(preflightText) && preflightText.length > 30)
-    || Boolean(preflightEnabled && preflightEnabled.disabled && preflightEnabled.title)
+    || Boolean(preflightEnabled && preflightEnabled.disabled && (preflightEnabled.title || preflightEnabled.guard))
     || (preflightClicked && /实时通道|WebSocket|通道|选择|预检|导出/.test(String(preflightToast))),
   `enabled=${JSON.stringify(preflightEnabled)} clicked=${preflightClicked} drawer=${String(preflightText).slice(0, 40)} toast=${String(preflightToast).slice(0, 60)}`);
 await dismiss();
@@ -1143,6 +1168,61 @@ const clientCopyExit = await evalJs(`(() => {
   return modal || toast;
 })()`);
 record('MCP 接入', '客户端配置复制有可见出口', clientCopy && clientCopyExit, '');
+await dismiss();
+
+// 调用审计：状态筛选真作用（触发器变 + 出现「清空筛选」），明细 CSV 真产出文件
+await clickText('^05');
+await sleep(1000);
+// antd Select 的触发器是 div[role=combobox]，clickText 的候选集里没有它——按 mousedown 打开
+const statusMenuOpened = await evalJs(`(() => {
+  const el = document.querySelector('[aria-label="按结果状态筛选调用留档"]');
+  if (!el || !el.getClientRects().length) return false;
+  const trigger = el.closest('.ant-select')?.querySelector('.ant-select-selector') || el;
+  trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(500);
+const failPicked = await evalJs(`(() => {
+  // antd 选项是 div[role=option]，不在 clickText 的候选元素集里——按选项节点直接点
+  const dd = [...document.querySelectorAll('.ant-select-dropdown')].filter((n) => n.getClientRects().length).pop();
+  if (!dd) return false;
+  const opt = [...dd.querySelectorAll('[role=option], .ant-select-item-option')]
+    .find((n) => n.getClientRects().length && (n.innerText || '').trim() === '失败');
+  if (!opt) return false;
+  opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  opt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(900);
+const statusAfter = JSON.parse(await evalJs(`JSON.stringify((() => ({
+  clearBtn: [...document.querySelectorAll('button')].some((n) => n.getClientRects().length && (n.innerText || '').trim() === '清空筛选'),
+  hasAllStatus: document.body.innerText.includes('全部状态'),
+}))())`) || '{}');
+const statusCleared = await clickText('^清空筛选$');
+await sleep(700);
+const statusRestored = await evalJs(`document.body.innerText.includes('全部状态')`);
+record('MCP 接入', '审计状态筛选可筛可清',
+  statusMenuOpened && failPicked && statusAfter.clearBtn === true && !statusAfter.hasAllStatus && statusCleared && statusRestored === true,
+  JSON.stringify({ statusMenuOpened, failPicked, ...statusAfter, statusCleared, statusRestored }));
+await evalJs(`(() => {
+  window.__censusAnchorClick = HTMLAnchorElement.prototype.click;
+  window.__censusDownload = null;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.download) { window.__censusDownload = this.download; return; }
+    return window.__censusAnchorClick.call(this);
+  };
+})()`);
+await clickText('^导出 CSV$');
+await sleep(500);
+const auditCsvClicked = await clickText('^导出明细 CSV$', { scope: '.ant-dropdown' });
+await sleep(1400);
+const auditDownloadName = await evalJs('window.__censusDownload');
+await evalJs('HTMLAnchorElement.prototype.click = window.__censusAnchorClick; window.__censusDownload = null;');
+record('MCP 接入', '审计导出 CSV 真产出文件',
+  auditCsvClicked && /^mcp-calls-.*\.csv$/.test(String(auditDownloadName)),
+  `file=${String(auditDownloadName)}`);
 await dismiss();
 
 /* ── 暗色扫面 ─────────────────────────────────────────────── */
