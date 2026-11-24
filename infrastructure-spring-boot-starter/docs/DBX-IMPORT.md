@@ -148,6 +148,21 @@ infrastructure:
 以及 KAFKA/ROCKETMQ 映射的 `mq`（带 `external_config.systemKind` + bootstrap/namesrv）。
 RabbitMQ（缺管理端口）、RDS/POLARDB（泛称无方言）如实进 `skipped[]`，不猜。
 
+### 多实例部署（授权状态必须共享）
+
+生产导出授权有**三份状态**，部署多实例时各有归属：
+
+| 状态 | 存放 | 多实例要求 |
+|---|---|---|
+| OAuth 授权码 / 令牌 | `InfrastructureCache` | 宿主接共享存储（Redis）。**不接则票据不跨实例**——负载均衡打到另一台会报「授权码无效」，这是部署前提不是缺陷 |
+| 签名 nonce 去重 | `InfrastructureCache` + 进程内表 | 同上；共享后「A 验过的 nonce，B 必须拒」 |
+| 伙伴公钥 | `partner-key-file`（本地文件） | **各实例挂同一份**；漏挂的实例对已登记 keyId fail-closed（签名无效） |
+
+`ProductionExportMultiInstanceTest`（4 例）把这三条钉住：A 签发的票据 B 能消费且仍一次性、
+跨实例重放被拒、B 未挂公钥文件时拒绝、以及**未接共享 cache 时票据不跨实例**的显式边界。
+签发密钥对（`POST /dbx-config/partners`）只写**本机**文件——多实例下需运维把该文件同步到其余实例
+（或改用共享挂载），否则会出现"在一台上签发、另一台不认"。
+
 ### MCP 侧
 
 `infra_connections.dbx-config` 默认只导出测试域行，`omittedProduction` 如实计数并附
