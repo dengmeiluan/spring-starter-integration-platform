@@ -25,7 +25,24 @@
 | 跳过 | `skipped[]` 逐条说明：RDS/POLARDB 泛称无方言、RabbitMQ 缺管理端口、端点不可见、未支持类型 |
 | 中间件 | KAFKA/ROCKETMQ → `db_type:"mq"` + `external_config{systemKind, extra{bootstrapServers|namesrvAddr}}`；REDIS/ELASTICSEARCH/NACOS/MILVUS 直映 |
 
-## 真机验证记录（2026-11-24，本机 Windows）
+## 真机复验（2026-11-24 二轮，DBX 0.6.73）
+
+官方 Release `dbx-web_0.6.73_x86_64-browser-static.zip` 下载后按官方 `.sha256` 校验一致
+（`bba1ad29…e127`），用**独立 `DBX_DATA_DIR`** 起 `dbx-web.exe`（`DBX_DISABLE_PASSWORD=1`），
+页面未受污染。用产品导出器生成样例后：
+
+| 检查 | 结果 |
+|---|---|
+| 导入 | DBX 0.6.73 的 save API 收 `{configs:[...]}`；`{format:"dbx-config", connections:[...]}` 由 DBX 前端 `im()` 原生识别（设置 → 导入连接直接可用） |
+| 列表读回 | 3 条原样；`[PROD/TEST]` 行 `read_only=true / is_production=true / production_badge_scope=connection`；TEST 的 Redis/Kafka **无**只读标记 |
+| 持久化 | `dbx.db → connections.config_json` 与上面逐字一致；`connection_secrets` **0 行**（密码为空字符串） |
+| DBX MCP（0.4.144, `DBX_WEB_URL` 模式） | `dbx_list_connections` 可见三条（名称/主机/库/note 一致） |
+| 只读生效 | 对 `[PROD/TEST] 订单库` 执行 `INSERT` → `CONNECTION_READ_ONLY ... SQL write blocked` |
+| 同层负控 | 同库型、仅去掉 `read_only` 的连接执行同一 INSERT → **不报只读**，走到连接层（MySQL 连接超时 500）——拦截确由导出的标记驱动 |
+
+> 所有验证只用测试/合成坐标（10.20.x.x 示例段），未触碰任何真实生产中间件。
+
+## 真机验证记录（2026-11-24 一轮，DBX 0.6.72）
 
 用**产品导出代码**（`InfrastructureDbxConfigExporter`）生成样例 →
 `dbx-web 0.6.72`（Release browser-static 包的 Windows 版，独立 `DBX_DATA_DIR`）→
