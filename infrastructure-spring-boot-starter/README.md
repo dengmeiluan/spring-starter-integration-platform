@@ -269,8 +269,8 @@ HTTP 请求拦截器（`console/src/api/request.ts`，加 `Authorization: Bearer
 | `infrastructure.resource-catalog.production-enabled` | `false` | 生产环境目录开关 |
 | `infrastructure.resource-catalog.production-products` | `[RDS, POLARDB]` | 生产开放产品白名单 |
 | `infrastructure.resource-catalog.production-deep-scan-products` | `[]` | 生产深扫描产品 |
-| `infrastructure.resource-catalog.production-observation-enabled` | `false` | 生产观察开关 |
-| `infrastructure.resource-catalog.production-observation-products` | `[]` | 生产观察产品 |
+| `infrastructure.resource-catalog.production-observation-enabled` | `false` | 生产只读观测开关（**starter 默认关**，公共库不替宿主决定扫客户生产；宿主如 quotehub 已开，只放行元数据读，生产写仍被独立护栏硬禁） |
+| `infrastructure.resource-catalog.production-observation-products` | `[]` | 生产只读观测产品白名单（如 `[KAFKA, ELASTICSEARCH, MYSQL, NACOS]`）；**空 = 一个都不观测**（fail-closed）。列了就启用该产品的深扫：topic/消费组/索引/表 |
 | `infrastructure.resource-catalog.aliyun-regions` | `[]` | 阿里云盘点 region 列表 |
 | `infrastructure.resource-catalog.aliyun-sources` | `{}` | 阿里云目录源登记 |
 | `infrastructure.resource-catalog.nacos-sources` | `{}` | Nacos 目录源登记 |
@@ -392,7 +392,7 @@ infrastructure:
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/options` | `infra:resource-locator:view` | 筛选项 |
-| GET | `/search` | view | 目录搜索（分页）；1.0.10 起支持 `parentPath` 精确过滤（「库包含表」场景，与内存引擎/SQL 双路径同语义） |
+| GET | `/search` | view | 目录搜索（分页）；1.0.10 起支持 `parentPath` 精确过滤（「库包含表」场景，与内存引擎/SQL 双路径同语义）；`keywordMode=contains`（默认）为**多重 LIKE**：空格/`_`/`-` 作词分隔，每个词子串 AND（`iss_rate` 命中 `iss_fee_rate`），`-` 不是否定；`glob`/`regex` 走 pg_search 通配/正则，`~` 前缀走 BM25 容错 |
 | GET | `/suggest` | view | 搜索建议 |
 | GET | `/catalog-stats` | view | 目录统计 |
 | GET | `/{resourceKey}` | view | 资源详情（capabilities 含动作能力位 + 1.0.7 起 definitionKind 定义能力位：TOPIC_CONFIG/INDEX_MAPPING/null，前端据此渲染定义 Tab） |

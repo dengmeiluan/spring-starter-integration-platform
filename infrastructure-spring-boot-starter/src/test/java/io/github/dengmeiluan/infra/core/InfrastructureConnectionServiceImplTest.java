@@ -2336,7 +2336,7 @@ class InfrastructureConnectionServiceImplTest {
      *     docOf 复刻 InfrastructureConnectionSnapshotStoreImpl.toConnDoc 的列口径
      *     （searchText 同 buildConnectionSearchText、提升列、detail_json=encodeRecord）；</li>
      * <li>检索端模拟 connectionWhere/orderByOf 白名单产物的 SQL 语义：
-     *     lower(col) in ('..') 八维等值 + search_text BM25 四分支（|||/&&&/@@@/fuzzy），
+     *     lower(col) in ('..') 八维等值 + search_text 三语义（多重 ILIKE / @@@ / fuzzy），
      *     分页 offset/limit 切片；</li>
      * <li>facets 五维 GROUP BY（null 跳过、按值排序——与 mapper XML 口径一致）。</li>
      * </ul>
@@ -2347,8 +2347,9 @@ class InfrastructureConnectionServiceImplTest {
                 Pattern.compile("lower\\((\\w+)\\) in \\(([^)]*)\\)");
         private static final Pattern KEYWORD_OR =
                 Pattern.compile("search_text \\|\\|\\| '([^']*)'(?:::pdb\\.fuzzy\\(1\\))?");
+        /** 2026-11-24：包含模式改多重 LIKE（每词子串 AND）；本镜像按同一语义匹配。 */
         private static final Pattern KEYWORD_AND =
-                Pattern.compile("search_text &&& '([^']*)'");
+                Pattern.compile("search_text ilike '%([^%]*)%'");
         private static final Pattern KEYWORD_REGEX =
                 Pattern.compile("search_text @@@ pdb\\.regex\\('([^']*)'\\)");
 
@@ -2605,7 +2606,7 @@ class InfrastructureConnectionServiceImplTest {
             return true;
         }
 
-        /** contains 近似 BM25（|||/fuzzy 单词 OR；&&& 词组 AND；@@@ 正则 find）。 */
+        /** contains 近似：2026-11-24 起为多重 LIKE（每词子串 AND）；||| 仅 fuzzy；@@@ 正则 find。 */
         private boolean matchesKeyword(
                 InfrastructureConnectionSearchDoc doc, String whereSql,
                 Pattern pattern, boolean allTerms) {
@@ -2629,7 +2630,11 @@ class InfrastructureConnectionServiceImplTest {
                         return true;
                     }
                 }
-                return allTerms;
+                if (!allTerms) {
+                    return false;
+                }
+                // allTerms：继续检查后续命中片段（多重 LIKE 是「每个词一片段」，
+                // 只查第一片会漏掉后面的词）
             }
             return true;
         }

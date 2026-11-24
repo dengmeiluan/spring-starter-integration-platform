@@ -1,5 +1,6 @@
 package io.github.dengmeiluan.infra.catalog;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -118,6 +119,22 @@ public final class SearchQueryRouter {
      * {@link #validateLiteral(String)} 白名单校验；column 由调用方硬编码列名
      * （资源侧/连接侧投影表均为 search_text），非用户输入。</p>
      * <p>返回片段以 "and " 开头；仅 "~"（前缀后为空容错词）返回 null 表示跳过。</p>
+     *
+     * <h3>包含模式 = 多重 LIKE（2026-11-24 用户令「关键词多重 like，像 SQL 编辑器补全」）</h3>
+     * <ul>
+     *   <li>空格 / {@code _} / {@code -} 都按**词分隔符**处理：{@code quickfix_datafeed}
+     *       与 {@code quickfix datafeed} 同义（中间件命名两种写法都常见）；</li>
+     *   <li>每个词做**子串**匹配并 AND：{@code iss_rate} 能命中 {@code iss_fee_rate}
+     *       （BM25 分词只认整 token，做不到这种片段补全）；</li>
+     *   <li>{@code -} 不再是 BM25 的否定前缀——用户实报按
+     *       {@code -quickfix_datafeed_origin-bak} 检索得 0 行、资源却在库里；</li>
+     *   <li>全部词均须命中同一行 {@code search_text}（该列是名称/别名/坐标的拼接，
+     *       等价「跨字段多重 LIKE」）；</li>
+     *   <li>不产生 {@code |||}/{@code &&&}/{@code @@@} 片段 → 排序落确定性的
+     *       {@code display_name asc}（相关性排序只留给 fuzzy/regex 两个显式分支）。</li>
+     * </ul>
+     * <p>性能：{@code ilike '%词%'} 走顺序扫；万行级实测在预算内，百万行级需 DBA 对
+     * {@code search_text} 预建 {@code pg_trgm} GIN 索引（与既有大表索引前置纪律一致）。</p>
      */
     public static String keywordWhereOn(String column, String keyword) {
         if (keyword.startsWith("~")) {
@@ -129,14 +146,23 @@ public final class SearchQueryRouter {
         if (keyword.contains("*") || keyword.contains("?")) {
             return "and " + column + " @@@ pdb.regex('" + toAnchoredRegex(keyword) + "')";
         }
-        // 74 轮（用户实测「polar_data 搜出 polar_trade」）：pdb 词法对含 _ 的词元按
-        // OR 拆分（polar_data → polar|data 宽匹配）。下划线是连接命名的核心分隔——
-        // 转空格走 &&& 多词 AND，精确多词检索不再误召回。通配/容错分支先行不受影响。
-        keyword = keyword.replace('_', ' ');
-        if (keyword.contains(" ")) {
-            return "and " + column + " &&& '" + keyword + "'";
+        List<String> words = new ArrayList<>();
+        for (String part : keyword.replace('_', ' ').replace('-', ' ').split("\\s+")) {
+            if (!part.isEmpty() && !"%".equals(part)) {
+                words.add(part);
+            }
         }
-        return "and " + column + " ||| '" + keyword + "'";
+        if (words.isEmpty()) {
+            return null;
+        }
+        StringBuilder clause = new StringBuilder("and (");
+        for (int i = 0; i < words.size(); i++) {
+            if (i > 0) {
+                clause.append(" and ");
+            }
+            clause.append(column).append(" ilike '%").append(words.get(i)).append("%'");
+        }
+        return clause.append(')').toString();
     }
 
     /**

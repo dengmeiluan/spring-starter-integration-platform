@@ -991,16 +991,16 @@ export const searchPlaceholder = (
   breakdown: Array<{ type: string; label: string; count: number }>,
 ): string => {
   if (!breakdown.length) {
-    return '搜索资源名称（按 / 聚焦）';
+    return '搜索资源名称（多词空格分隔，全部命中 · 按 / 聚焦）';
   }
   const searchable = breakdown
     .filter((item) => item.type !== 'INSTANCE')
     .slice(0, 3)
     .map((item) => item.label);
   if (searchable.length === 0) {
-    return '搜索实例名称（按 / 聚焦）';
+    return '搜索实例名称（多词空格分隔，全部命中 · 按 / 聚焦）';
   }
-  return `搜索${searchable.join('、')}名称（按 / 聚焦）`;
+  return `搜索${searchable.join('、')}名称（多词空格分隔，全部命中 · 按 / 聚焦）`;
 };
 
 export interface SearchIntent {

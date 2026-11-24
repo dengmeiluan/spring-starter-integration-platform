@@ -117,7 +117,7 @@ public final class ConnectionQueryTests {
             // 关键词路由（Router BM25 单点）+ environment 单数标量列 in 片段
             String where = where(
                     "bond", Arrays.asList("QA"), null, null, null, null, null, null, null);
-            assertTrue(where.contains("search_text ||| 'bond'"));
+            assertTrue(where.contains("search_text ilike '%bond%'"));
             assertTrue(where.contains("lower(environment) in ('qa')"));
         }
 

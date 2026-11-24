@@ -520,12 +520,14 @@ class InfrastructureResourceLocatorServiceImplTest {
         verify(docMapper).count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
                 eq(AUTHORIZED_SOURCE_KEYS), anyList());
         String where = whereSql.getValue();
-        assertTrue(where.contains("search_text ||| 'orders'"));
+        // 2026-11-24：包含模式改为多重 LIKE（多词 AND 子串匹配，`iss_rate` 能命中
+        // `iss_fee_rate`；`-` 不再是 BM25 否定前缀）。排序随之落确定性字典序。
+        assertTrue(where.contains("search_text ilike '%orders%'"));
         assertTrue(where.contains("structure_status in ('STRUCTURE_DRIFT')"));
         assertTrue(where.contains("('uat' = any(environments))"));
         assertTrue(where.contains("product_type in ('ROCKETMQ')"));
         assertTrue(where.contains("resource_type in ('TOPIC')"));
-        assertEquals("pdb.score(id) desc", orderBySql.getValue());
+        assertEquals("display_name asc, id asc", orderBySql.getValue());
         verify(providerRegistry, never()).all();
         verifyNoInteractions(scannerRegistry, coordinator,
                 aliyunLinkBuilder, selfHostedLinkBuilder);
@@ -559,7 +561,7 @@ class InfrastructureResourceLocatorServiceImplTest {
 
         String whereSql = captureSearchWhereSql(query);
 
-        assertTrue(whereSql.contains("and search_text ||| 'orders'"));
+        assertTrue(whereSql.contains("and (search_text ilike '%orders%')"));
     }
 
     @Test

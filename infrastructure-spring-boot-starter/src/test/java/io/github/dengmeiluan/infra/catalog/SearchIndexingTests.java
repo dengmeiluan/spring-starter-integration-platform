@@ -463,18 +463,40 @@ public final class SearchIndexingTests {
     static class SearchQueryRouterTest {
 
         @Test
-        void plainKeywordRoutesToBm25Or() {
+        void plainKeywordRoutesToMultiLike() {
+            // 2026-11-24 用户令「关键词多重 like」：包含模式 = 子串 ILIKE（不再是 BM25 token 匹配，
+            // iss_rate 要能命中 iss_fee_rate），排序落确定性字典序。
             SearchQueryRouter.Routed r = SearchQueryRouter.route(
                     SearchQueryRouter.keyword("bond"), null, null);
-            assertEquals("and search_text ||| 'bond'", r.whereSql);
-            assertEquals("pdb.score(id) desc", r.orderBySql);
+            assertEquals("and (search_text ilike '%bond%')", r.whereSql);
+            assertEquals("display_name asc, id asc", r.orderBySql);
         }
 
         @Test
-        void multiWordRoutesToBm25And() {
+        void multiWordRoutesToAndOfSubstringLikes() {
             SearchQueryRouter.Routed r = SearchQueryRouter.route(
                     SearchQueryRouter.keyword("bond user"), null, null);
-            assertEquals("and search_text &&& 'bond user'", r.whereSql);
+            assertEquals("and (search_text ilike '%bond%' and search_text ilike '%user%')", r.whereSql);
+        }
+
+        @Test
+        void hyphenAndUnderscoreAreWordSeparatorsNotBm25Negation() {
+            // 用户实报：按 -quickfix_datafeed_origin-bak 检索 0 行，资源却在库里
+            // （BM25 的 '-' 是否定前缀）。'-'/'_' 一律当分隔符 → 多词 AND 子串。
+            SearchQueryRouter.Routed r = SearchQueryRouter.route(
+                    SearchQueryRouter.keyword("-quickfix_datafeed_origin-bak"), null, null);
+            assertEquals("and (search_text ilike '%quickfix%' and search_text ilike '%datafeed%'"
+                    + " and search_text ilike '%origin%' and search_text ilike '%bak%')", r.whereSql);
+            assertFalse(r.whereSql.contains("|||"));
+            assertFalse(r.whereSql.contains("&&&"));
+        }
+
+        @Test
+        void partialWordMatchesLongerIdentifier() {
+            // iss_rate → iss_fee_rate（SQL 编辑器补全式片段命中）
+            SearchQueryRouter.Routed r = SearchQueryRouter.route(
+                    SearchQueryRouter.keyword("iss_rate"), null, null);
+            assertEquals("and (search_text ilike '%iss%' and search_text ilike '%rate%')", r.whereSql);
         }
 
         @Test
@@ -510,10 +532,10 @@ public final class SearchIndexingTests {
         }
 
         @Test
-        void containsModeRoutesToBm25() {
+        void containsModeRoutesToSubstringLike() {
             SearchQueryRouter.Routed r = SearchQueryRouter.route(
                     SearchQueryRouter.keyword("user"), SearchQueryRouter.Mode.CONTAINS, null);
-            assertEquals("and search_text ||| 'user'", r.whereSql);
+            assertEquals("and (search_text ilike '%user%')", r.whereSql);
         }
 
         @Test
@@ -598,7 +620,7 @@ public final class SearchIndexingTests {
                     Arrays.asList("MYSQL"), null, null, null, null);
             SearchQueryRouter.Routed r = SearchQueryRouter.route(
                     SearchQueryRouter.keyword("bond"), null, f);
-            assertEquals("and search_text ||| 'bond' and product_type in ('MYSQL')", r.whereSql);
+            assertEquals("and (search_text ilike '%bond%') and product_type in ('MYSQL')", r.whereSql);
         }
     }
 
@@ -668,12 +690,13 @@ public final class SearchIndexingTests {
                             "a3f5b7c9d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e",
                             "b7c9d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9"));
             SearchQueryRouter.Routed r = SearchQueryRouter.route("bond", null, f);
-            assertTrue(r.whereSql.contains("search_text ||| 'bond'"));
+            assertTrue(r.whereSql.contains("search_text ilike '%bond%'"));
             assertTrue(r.whereSql.contains("logical_identity in ("
                     + "'a3f5b7c9d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e',"
                     + "'b7c9d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9')"));
             assertTrue(r.whereSql.contains("('qa' = any(environments))"));
-            assertEquals("pdb.score(id) desc", r.orderBySql);
+            // 包含模式走多重 LIKE（无 |||/&&&/@@@ 片段）→ 确定性字典序
+            assertEquals("display_name asc, id asc", r.orderBySql);
         }
 
         @Test

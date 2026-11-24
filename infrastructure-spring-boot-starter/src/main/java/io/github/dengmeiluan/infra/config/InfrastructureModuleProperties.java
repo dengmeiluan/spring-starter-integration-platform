@@ -203,6 +203,21 @@ public class InfrastructureModuleProperties {
         private List<String> productionProducts =
                 Collections.unmodifiableList(new ArrayList<>(Arrays.asList("RDS", "POLARDB")));
         private List<String> productionDeepScanProducts = Collections.emptyList();
+        /**
+         * 生产只读观测开关。
+         *
+         * <p><b>starter 默认关闭</b>（公共库不该替宿主决定扫客户生产）；宿主需要「生产也能
+         * 定位资源」时显式开启，并把 products 列成只读产品白名单。它只控制**元数据枚举**
+         * 是否覆盖生产，与写能力解耦：生产写仍被 MCP 生产护栏 / 资源策略写分支 / 写凭证
+         * 不导出三道门挡死。</p>
+         *
+         * <p>开启后的影响：生产中间件会按 {@code scan-fixed-delay-millis} 周期性收到只读
+         * 枚举请求（listTopics/describeGroups/cat/indices/information_schema/nacos list），
+         * 深扫产物（topic/消费组/索引/表）会成倍增加投影行数。</p>
+         *
+         * <p>products <b>空 = 一个都不观测</b>（fail-closed）：开了总开关却忘配名单时宁可
+         * 不扫，也不静默扩大生产连接面。</p>
+         */
         private boolean productionObservationEnabled = false;
         private List<String> productionObservationProducts = Collections.emptyList();
         private List<String> aliyunRegions = Collections.emptyList();
