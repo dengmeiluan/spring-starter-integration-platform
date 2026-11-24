@@ -299,11 +299,16 @@ function mutate(method, path, body, search) {
   }
   if (method === 'POST' && path.endsWith('/saved-views')) {
     const nextId = Math.max(0, ...savedViews.map((row) => Number(row.id) || 0)) + 1;
+    // 两域的写形不同（与真实端点同形）：连接域 name 走 query、无 body；资源域
+    // name/scope 也走 query，body 是筛选 JSON。此前只读 body，资源域存下的视图
+    // 名字恒为「新视图」、scope 恒为 connections——保存成功却永远列不出来。
     const row = {
       id: nextId,
-      scope: body?.scope || 'connections',
-      name: body?.name || '新视图',
-      filterJson: body?.filterJson || '{}',
+      scope: search?.get('scope') || body?.scope || 'connections',
+      name: search?.get('name') || body?.name || '新视图',
+      filterJson: body && typeof body === 'object' && !body.filterJson
+        ? JSON.stringify(body)
+        : (body?.filterJson || '{}'),
       urlFragment: body?.urlFragment || '',
     };
     savedViews.push(row);

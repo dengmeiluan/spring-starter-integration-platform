@@ -511,6 +511,45 @@ await anchored('资源中心', '列设置', '^列设置', '.ant-popover');
 await anchored('资源中心', '导出', '^导出$', '.ant-dropdown');
 await columnToggleRoundTrip('资源中心');
 
+// 常用视图：命名保存 → 菜单真出现 → 删除确认 → 真消失（mock 落内存态，非假按钮）
+const viewMarker = `e2e-view-${Date.now().toString().slice(-6)}`;
+const viewMenuOpened = await clickText('^常用视图$');
+await sleep(700);
+const viewInputFocused = await evalJs(`(() => {
+  const inp = [...document.querySelectorAll('input[aria-label="视图名称"]')].find((n) => n.getClientRects().length);
+  if (!inp) return false;
+  inp.focus();
+  return true;
+})()`);
+await send('Input.insertText', { text: viewMarker });
+await sleep(300);
+const viewSaved = await clickText('^存为视图$');
+await sleep(1000);
+await dismiss();
+await clickText('^常用视图$');
+await sleep(900);
+const viewListed = await evalJs(`(() => {
+  const dd = [...document.querySelectorAll('.infra-saved-view-menu')].filter((n) => n.getClientRects().length).pop();
+  return Boolean(dd) && dd.innerText.includes(${JSON.stringify(viewMarker)});
+})()`);
+const viewDeleteClicked = await clickText(`^删除：${viewMarker}$`);
+await sleep(700);
+const viewConfirm = await visibleText('.ant-modal-confirm, .ant-modal');
+const viewDeleteConfirmed = await clickText('^删\\s*除$', { scope: '.ant-modal-confirm, .ant-modal' });
+await sleep(1000);
+await dismiss();
+await clickText('^常用视图$');
+await sleep(900);
+const viewGone = await evalJs(`(() => {
+  const dd = [...document.querySelectorAll('.infra-saved-view-menu')].filter((n) => n.getClientRects().length).pop();
+  return Boolean(dd) && !dd.innerText.includes(${JSON.stringify(viewMarker)});
+})()`);
+record('资源中心', '常用视图存→列出→删除确认→消失全链',
+  viewMenuOpened && viewInputFocused && viewSaved && viewListed
+    && viewDeleteClicked && /删除/.test(viewConfirm) && viewDeleteConfirmed && viewGone,
+  JSON.stringify({ viewMenuOpened, viewInputFocused, viewSaved, viewListed, viewDeleteClicked, viewDeleteConfirmed, viewGone }));
+await dismiss();
+
 // 列宽拖拽必须同时改变表头与表体
 const resDrag = await dragColumn('th[data-resizable]', 2, 60);
 await sleep(700);
