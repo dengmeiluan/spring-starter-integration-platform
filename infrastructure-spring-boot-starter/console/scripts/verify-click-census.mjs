@@ -1357,6 +1357,36 @@ await dismiss();
 await clickText('切换深色主题|切换浅色主题');
 await sleep(500);
 
+/* ── 窄档 390：工具栏横滑可达 + 弹层不出视口（用户「弹出位置/点不到」类）── */
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+await openRoute('connections', 'tbody tr.ant-table-row');
+const railReach = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const btn = [...document.querySelectorAll('button')].find((n) => n.getClientRects().length
+    && (((n.innerText || '').trim()) === '常用视图' || (n.getAttribute('aria-label') || '') === '常用视图'));
+  if (!btn) return { err: 'no-btn' };
+  const rail = btn.closest('.infra-filter-chip-row');
+  if (!rail) return { err: 'no-rail' };
+  const overflow = rail.scrollWidth > rail.clientWidth + 2;
+  rail.scrollLeft = rail.scrollWidth;
+  const r = btn.getBoundingClientRect();
+  return { overflow, right: Math.round(r.right), vw: innerWidth, scrollLeft: Math.round(rail.scrollLeft) };
+})())`) || '{}');
+record('窄档 390', '横滑条内操作钮可滑到视口内',
+  railReach.overflow === true && typeof railReach.right === 'number'
+    && railReach.right <= railReach.vw + 1 && railReach.scrollLeft > 0,
+  JSON.stringify(railReach));
+for (const [name, pattern] of [['更多筛选', '^更多筛选'], ['列设置', '^列设置']]) {
+  const trig = await clickAndRect(pattern);
+  await sleep(650);
+  const pop = await visibleRect('.ant-popover, .ant-dropdown');
+  const vw = Number(await evalJs('innerWidth'));
+  const vh = Number(await evalJs('innerHeight'));
+  const ok = Boolean(trig && pop) && pop.l >= 0 && pop.r <= vw + 1 && pop.t >= 0 && pop.b <= vh + 1;
+  record('窄档 390', `${name} 不出视口`, ok, JSON.stringify({ trig, pop, vw, vh }));
+  await dismiss();
+}
+await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
+
 /* ── 汇总 ─────────────────────────────────────────────────── */
 ws.close();
 if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore' });
