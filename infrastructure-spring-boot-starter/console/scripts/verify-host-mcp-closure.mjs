@@ -232,19 +232,40 @@ if (foundRows.length === 0) {
     + ` sample=${JSON.stringify(locations[0] || {}).slice(0, 100)}`,
     detailRes);
   // 可点「实例链接」：Nacos 资源在宿主配置 console-base-url 后返回本控制台详情深链
-  const link = await callTool('infra_resources', {
+  let link = await callTool('infra_resources', {
     action: 'console-link',
     resourceKey: targetRes.resourceKey,
     pageType: targetRes.resourceType === 'TOPIC' ? 'TOPIC' : 'INSTANCE',
   });
-  const linkUrl = link.payload?.url;
-  const linkErr = String(link.out.json?.error?.message || '');
+  let linkUrl = link.payload?.url;
+  let linkKey = targetRes.resourceKey;
+  let linkErr = String(link.out.json?.error?.message || '');
+  /*
+   * 目标资源来源未启用时（坐标仍可答，但建不了厂商直链），改试 Nacos 资源的**本控制台自链接**
+   * ——这是生产上「实例链接给我发下」的主路径（宿配 console-base-url 即可，不依赖数据面凭据）。
+   */
+  if (!linkUrl && /SOURCE_DISABLED/.test(linkErr)) {
+    const ns = await callTool('infra_resources', { action: 'search', keyword: 'nacos', pageSize: 8 });
+    const nacosRow = (ns.payload?.records || []).find(
+      (r) => r.productType === 'NACOS' || r.resourceType === 'CONFIG',
+    );
+    if (nacosRow) {
+      linkKey = nacosRow.resourceKey;
+      link = await callTool('infra_resources', {
+        action: 'console-link', resourceKey: nacosRow.resourceKey, pageType: 'INSTANCE',
+      });
+      linkUrl = link.payload?.url;
+      linkErr = String(link.out.json?.error?.message || '');
+    }
+  }
   if (linkUrl) {
     recordTimed('console-link 返回资源详情深链（含 resourceKey，≤2s）',
-      linkUrl.includes(targetRes.resourceKey) && withinBudget(link), link.ms,
+      linkUrl.includes(linkKey) && withinBudget(link), link.ms,
       linkUrl.slice(0, 120), link);
   } else if (/CONSOLE_LINK_UNAVAILABLE/.test(linkErr)) {
     skip('console-link 详情深链', '宿主未配置 infrastructure.console-base-url（Nacos 资源无直链）');
+  } else if (/SOURCE_DISABLED/.test(linkErr)) {
+    skip('console-link 详情深链', '目标资源来源未启用（坐标仍可答；直链需启用来源或存在 Nacos 资源自链接）');
   } else {
     record('console-link 返回资源详情深链', false, linkErr.slice(0, 120));
   }

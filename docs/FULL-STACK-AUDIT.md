@@ -34,6 +34,8 @@
 | 验收 | DBX 一键导入 + 生产导出安全链（用户三条底线） | UI 真点击 `verify:dbx` **6/6**（入口/下载载荷 dbx-config/生产 `read_only+is_production+徽标`/密码恒空 `save_password=false`/提示）；`verify:mcp-ban` **4/4**（生产写禁令负控咬合）；`verify:mcp-export-token` **6/6**（超管入口可见、一次性令牌、非 MCP key、无权限不渲染）；`verify:dbx-partner-pull` **7/7**（私钥签名落盘、错机器 `bad-signature`、nonce 重放 403、时窗外 403、仅测试域不含生产行） |
 | 验收 | 页面渲染完整性/多档尺寸可达性 | `verify:pages-render` **36/36**（六页 React 挂载、关键面板、有面积盒子、零运行时异常）；`verify:host-height` **240/240**（host 1440×606 / laptop 1280×720 / tablet **768×1024** / mobile **390×844**：页面级不滚、视口外可达、无横向裁切；有意横滚仅白名单内的 masthead/rail/code） |
 | 工具 | 生产闭环只能手抄 localhost 端口，发布后无法一键复跑 | 两个宿主门禁新增 `--base <完整 MCP URL>`（不传回落 localhost:port）；对 7792 `--base` 复跑 **20/20**；`docs/MCP.md` 新增 §9 生产只读 key 的闭环命令与「2s 软预算/ASYNC_ACCEPTED/tasks-get/180s/取消」新契约（替换过时的 TOOL_TIMEOUT 口径） |
+| 验收 | **生产实例 MCP 能力闭环**（临时只读 key + SSH 隧道） | **19/19（SKIP 1）**：tools/list 6；session 45ms；connections **329**/70ms；配置 qa **50 条**/71ms；sources=**308**/257ms；DBX **42 条**、跳过 18、生产省略 115/179ms；redis 探针 NOT_FOUND/101ms；locations；-32602；写动作 `FORBIDDEN allow-write=false`/39ms。`console-link` 因所选资源来源未启用如实 SKIP（也无 Nacos 资源可走自链接）。取消契约 **3/3**：服务卡 180s/tasks-get、未知 taskId -32602、空取消 202；慢探针环境不可达 SKIP |
+| 安全 | 临时验证 key 生命周期（生产不得留任何额外凭据） | 仅注入 `infra:connection/resource-locator/config:view` + `allow-write=false` 的 bootstrap key（SFTP 补丁 + sudo 原子替换，token 不回显、不入命令行）→ 重启 → 跑完闭环 → **移除 env 并重启**（新 PID 23:22:21）：env 计数 0、固定主密钥仍在；`initialize` 本为免鉴权握手（无 token 也 200），bogus/旧 key 在 `tools/list` 均 `UNAUTHORIZED`；本地临时 token 文件与 SSH 隧道已清理 |
 
 ## 1. 本轮已修复
 
