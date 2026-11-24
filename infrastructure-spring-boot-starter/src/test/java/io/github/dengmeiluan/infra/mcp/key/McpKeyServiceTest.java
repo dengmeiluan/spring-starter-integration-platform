@@ -46,6 +46,41 @@ class McpKeyServiceTest {
         assertNull(service.authenticate(""), "空明文不得命中");
     }
 
+    /**
+     * 一键环境标识（2026-11-24）：签发时圈环境 → 记录/面板回显 → 策略归一（小写）
+     * → 后续更新可清空。空白项必须 400（静默丢弃会造成「以为圈了 qa」的作用域错觉）。
+     */
+    @Test
+    void environmentsScopeIsNormalizedEchoedAndClearable() {
+        McpKeySpec spec = new McpKeySpec();
+        spec.setName("qa-agent");
+        spec.setPermissions(new ArrayList<String>(Arrays.asList("infra:connection:view")));
+        spec.setEnvironments(new ArrayList<String>(Arrays.asList(" QA ", "uat", "qa")));
+        McpKeyService.Issued issued = service.issue(KeyFixtures.operator(), spec);
+
+        assertEquals(Arrays.asList("qa", "uat"), issued.getRecord().getEnvironments(),
+                "空白归一 + 去重保序 + 小写");
+        Map<String, Object> view = issued.getRecord().redacted();
+        assertEquals(Arrays.asList("qa", "uat"), view.get("environments"),
+                "面板必须回显（否则用户不知道这把 key 圈了什么）");
+        assertEquals(new java.util.LinkedHashSet<String>(Arrays.asList("qa", "uat")),
+                McpCredentialPolicy.fromKey(issued.getRecord()).getEnvironments());
+
+        McpKeySpec update = new McpKeySpec();
+        update.setEnvironments(new ArrayList<String>());
+        McpKeyRecord afterClear = service.update(KeyFixtures.operator(),
+                issued.getRecord().getId(), update);
+        assertNull(afterClear.getEnvironments(), "空清单 = 清空作用域（回到不限制）");
+
+        McpKeySpec blank = new McpKeySpec();
+        blank.setName("bad");
+        blank.setPermissions(new ArrayList<String>(Arrays.asList("infra:connection:view")));
+        blank.setEnvironments(new ArrayList<String>(Arrays.asList("qa", "   ")));
+        assertThrows(McpKeyException.class,
+                () -> service.issue(KeyFixtures.operator(), blank),
+                "空白项必须 400，不得静默丢弃");
+    }
+
     @Test
     void rotateInvalidatesOldPlaintextAndKeepsPermissionsAndUsage() {
         McpKeyService.Issued issued = KeyFixtures.issueReadOnly(service, KeyFixtures.operator());
