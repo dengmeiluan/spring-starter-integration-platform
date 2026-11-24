@@ -753,7 +753,9 @@ test('states production scope as observation only, without any write entry', () 
   assert.match(PRODUCTION_OBSERVE_NOTICE, /只读观测/);
   assert.match(PRODUCTION_OBSERVE_NOTICE, /检索/);
   assert.match(PRODUCTION_OBSERVE_NOTICE, /查看表结构/);
-  assert.match(PRODUCTION_OBSERVE_NOTICE, /不提供刷新、实时搜索或任何写入入口/);
+  assert.match(PRODUCTION_OBSERVE_NOTICE, /不提供单资源刷新、实时搜索或任何写入入口/);
+  // 2026-11-24：生产观测「开了也要重扫」必须说在提示里，否则新主题/消费组搜不到会被当成没生成
+  assert.match(PRODUCTION_OBSERVE_NOTICE, /下一轮扫描/);
 });
 
 test('shows the production notice only while production is part of the filter', () => {

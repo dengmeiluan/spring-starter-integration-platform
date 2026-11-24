@@ -242,8 +242,9 @@ export const scopeLabel = (environment: string) => (
 );
 
 /** 生产环境在本模块的唯一定位：只观测，不写入，也不给写入入口。 */
-export const PRODUCTION_OBSERVE_NOTICE = '生产环境为只读观测：可检索、筛选并查看表结构，'
-  + '不提供刷新、实时搜索或任何写入入口。';
+export const PRODUCTION_OBSERVE_NOTICE = '生产环境为只读观测：可检索、筛选并查看表结构；'
+  + '新出现的表/Topic/消费组要等下一轮扫描（或点「刷新来源」）才入目录——'
+  + '「刚开观测、搜不到」时先刷新来源再判断。不提供单资源刷新、实时搜索或任何写入入口。';
 
 export const productionNoticeVisible = (environments: readonly string[]) => (
   environments.some((environment) => environment === 'prod')
