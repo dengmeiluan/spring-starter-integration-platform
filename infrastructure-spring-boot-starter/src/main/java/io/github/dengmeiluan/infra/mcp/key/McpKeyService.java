@@ -267,7 +267,7 @@ public class McpKeyService {
         // 先记账再落库：签发本身也要在 auditLog 里留下「谁发的」，一次写入写完
         // 2026-11-20 G4：create 条目带签出档——「什么时候发了一把什么口径的 key」是追问的起点
         appendAudit(record, "create", caller, now,
-                policySnapshot(credentialScope.wireName(), fieldAllowlist, namespaces,
+                policySnapshot(credentialScope.wireName(), fieldAllowlist, namespaces, environments,
                         scopeOverrides == null ? 0 : scopeOverrides.size()));
         store.create(record);
         audit(caller, "key.create", true, "id=" + record.getId() + " owner=" + owner);
@@ -289,6 +289,8 @@ public class McpKeyService {
         // 2026-11-21：字段白名单/命名空间的改前值同判例（快照先取，改后值落库前再拼）
         List<String> fieldsBefore = record.getFieldAllowlist() == null
                 ? null : new ArrayList<String>(record.getFieldAllowlist());
+        List<String> environmentsBefore = record.getEnvironments() == null
+                ? null : new ArrayList<String>(record.getEnvironments());
         List<String> namespacesBefore = record.getNamespaces() == null
                 ? null : new ArrayList<String>(record.getNamespaces());
         // 覆盖条目改前值同判例（快照先取；计数进 update 条目的「改前->改后」）
@@ -345,9 +347,10 @@ public class McpKeyService {
         }
 
         appendAudit(record, "update", caller, now,
-                policySnapshot(scopeBefore, fieldsBefore, namespacesBefore, overridesBefore) + "->"
+                policySnapshot(scopeBefore, fieldsBefore, namespacesBefore, environmentsBefore,
+                        overridesBefore) + "->"
                         + policySnapshot(McpCredentialScope.ofStored(record.getCredentialScope()).wireName(),
-                        record.getFieldAllowlist(), record.getNamespaces(),
+                        record.getFieldAllowlist(), record.getNamespaces(), record.getEnvironments(),
                         record.getScopeOverrides() == null ? 0 : record.getScopeOverrides().size()));
         store.update(record);
         audit(caller, "key.update", true, "id=" + record.getId());
@@ -373,7 +376,7 @@ public class McpKeyService {
         // 2026-11-20 G4：rotate 明记「口径保留」——轮换换凭据不换边界，留档要说得出来
         appendAudit(record, "rotate", caller, now,
                 policySnapshot(McpCredentialScope.ofStored(record.getCredentialScope()).wireName(),
-                        record.getFieldAllowlist(), record.getNamespaces(),
+                        record.getFieldAllowlist(), record.getNamespaces(), record.getEnvironments(),
                         record.getScopeOverrides() == null ? 0 : record.getScopeOverrides().size())
                         + "(轮换保留)");
         store.update(record);
@@ -1219,13 +1222,16 @@ public class McpKeyService {
      */
     private static String policySnapshot(String scopeWireName,
                                          List<String> fieldAllowlist, List<String> namespaces,
-                                         int scopeOverrideCount) {
+                                         List<String> environments, int scopeOverrideCount) {
         StringBuilder snapshot = new StringBuilder(scopeWireName);
         if (fieldAllowlist != null && !fieldAllowlist.isEmpty()) {
             snapshot.append(" fields=").append(fieldAllowlist);
         }
         if (namespaces != null && !namespaces.isEmpty()) {
             snapshot.append(" ns=").append(namespaces);
+        }
+        if (environments != null && !environments.isEmpty()) {
+            snapshot.append(" env=").append(environments);
         }
         if (scopeOverrideCount > 0) {
             snapshot.append(" overrides=").append(scopeOverrideCount);

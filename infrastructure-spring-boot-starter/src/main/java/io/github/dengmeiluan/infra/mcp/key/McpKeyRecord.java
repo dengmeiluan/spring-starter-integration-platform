@@ -195,6 +195,9 @@ public class McpKeyRecord {
                 ? new ArrayList<String>() : new ArrayList<String>(fieldAllowlist));
         view.put("namespaces", namespaces == null
                 ? new ArrayList<String>() : new ArrayList<String>(namespaces));
+        // 环境作用域（2026-11-24「一键环境标识」）：同白名单式回显（null → 空清单 = 不限制）
+        view.put("environments", environments == null
+                ? new ArrayList<String>() : new ArrayList<String>(environments));
         // 按连接粒度覆盖（2026-11-21 波8）：白名单式回显（null → 空清单 = 不启用，
         // 与 fieldAllowlist 的归一口径一致；条目 Map 浅拷贝——值是不可变标量/清单）
         view.put("scopeOverrides", copyOverrides());
