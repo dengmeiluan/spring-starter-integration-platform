@@ -28,6 +28,7 @@
 | 验收 | 修复后构建宿主闭环 | 新 jar 宿主 `verify-host-mcp-closure`：16/16（SKIP 3，均为本机无真实测试数据面/来源未注册）；最慢同步调用 703ms。干净测试面宿主（真实 QA/UAT MSE 登记）此前 20/20（SKIP 1），DBX 42/18/115、locations 19、partitionCount=1 |
 | 发布 | quotehub 生产上线（首发号 20261124.223817，密钥版 20261124.225307，`--mode deploy --target all`） | 远端本机复核：`/quotehub/api/app/version` = 20261124.225307；console 200；`/quotehub/infra-mcp` 200；jar 内含 `infrastructure-spring-boot-starter-2.0.129`；MCP 服务卡广播 `notifications/cancelled + hardCeilingMs=180000 + resumeMethod=tasks/get`，`productionWrite=BLOCKED_BY_POLICY`。发布脚本 Windows GBK 控制台遇 vite `✓` 崩（`'gbk' codec can't encode '\u2713'`），改 UTF-8 输出 |
 | 运维 | 生产未配 `infrastructure.mcp.key-encryption-key`：每次重启已签发 MCP key 密文不可解（22:39 重启日志实报 WARN） | quotehub yml 暴露 `QUOTEHUB_INFRA_MCP_KEY_ENCRYPTION_KEY`；生产 `.env`（root:0600）注入 64-hex 随机主密钥（经 SFTP 上传补丁 + sudo 原子替换，密钥不回显、不进命令行）；22:53 重启后日志**不再出现**该 WARN。此前随机密钥加密的旧 key 无法恢复，需重签 |
+| 运维 | 生产未配 `infrastructure.console-base-url`：Nacos 资源的 `console-link` 恒 `CONSOLE_LINK_UNAVAILABLE`（用户要「实例链接给我发下」不可答） | 生产 `.env` 注入 `QUOTEHUB_INFRA_CONSOLE_BASE_URL=https://quotehub.innodealing.com/quotehub/infrastructure-console`（只读链接基址，无凭据）并 `--mode restart`；重启后复核：版本 20261124.225307、console 200、infra-mcp 200、启动尾段 key-encryption 告警 0 条 |
 
 ## 1. 本轮已修复
 
