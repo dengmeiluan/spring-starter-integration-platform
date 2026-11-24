@@ -286,6 +286,27 @@ class McpResourceDetailPanelActionsTest {
         assertTrue(ex.getMessage().contains("UNSUPPORTED_RESOURCE_TYPE"));
     }
 
+    /**
+     * 来源未启用（环境边界）：保留域码，但必须给出可行动路径——「在哪个实例」仍答得了、
+     * 宿主侧该开哪个键。此前只有一句 The infrastructure source is disabled，agent 会
+     * 把它当成 resourceKey 错/资源不存在，用户问句（表结构/索引/消费者）直接走死。
+     */
+    @Test
+    void sourceDisabledKeepsDomainCodeAndGuidance() {
+        when(resources.tableMetadata(any(), eq("unfingerprinted"), any()))
+                .thenThrow(new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SOURCE_DISABLED));
+        McpException ex = assertThrows(McpException.class, () ->
+                invoker.invoke(principal(VIEW), "infra_resources", "table-metadata",
+                        args("resourceKey", "k1", "structureVariantId", "unfingerprinted")));
+        assertEquals(-32603, ex.getCode(), "数据面未启用是环境边界，不是参数问题");
+        assertTrue(ex.getMessage().contains("SOURCE_DISABLED"), "保留域码供日志对账");
+        assertTrue(ex.getMessage().contains("locations[]"),
+                "说清「在哪个实例」仍可从 get 的 locations[] 得到，别让 agent 误判资源不存在");
+        assertTrue(ex.getMessage().contains("nacos-sources"),
+                "给出宿主侧启用来源的具体配置键");
+    }
+
     /** 生产位置策略门（REST 403）→ -32003：与权限拒同一档，不是参数问题。 */
     @Test
     void scopeForbiddenMapsToForbidden() {

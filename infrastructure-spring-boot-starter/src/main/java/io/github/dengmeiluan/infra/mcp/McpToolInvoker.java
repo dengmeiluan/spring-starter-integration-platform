@@ -1794,6 +1794,19 @@ public class McpToolInvoker implements McpToolDispatcher {
             return McpException.forbidden("范围被拒（SCOPE_FORBIDDEN，resourceKey="
                     + resourceKey + "）：该资源所在位置超出本 key 的可见/生产策略范围");
         }
+        /*
+         * 2026-11-24：来源未启用是环境边界，不是参数错误也不是「资源不存在」。此前
+         * 只回域码 + 安全短语（The infrastructure source is disabled），agent 会误判
+         * 成 resourceKey 错了或资源没扫到。必须同时说清「哪些问题仍然答得了」和
+         * 「宿主侧怎么开」，否则 AI 问句（表结构/索引/消费者）在这个宿主上会走死。
+         */
+        if (code == InfrastructureCatalogErrorCode.SOURCE_DISABLED) {
+            return new McpException(-32603, "SOURCE_DISABLED：该资源所在来源当前未启用"
+                    + "（宿主未登记该来源凭据/数据面，或来源开关关闭）。这不是参数错误："
+                    + "resourceKey=\"" + resourceKey + "\" 仍可 get——locations[] 回答在哪实例，"
+                    + "consoleLink 回答去哪看；需要表结构/索引/消费者明细时，"
+                    + "让宿主启用对应来源（infrastructure.nacos-sources / credential-domains）后重试。");
+        }
         return McpException.internal("数据面错误 " + code.name() + "：" + code.getSafeMessage());
     }
 
