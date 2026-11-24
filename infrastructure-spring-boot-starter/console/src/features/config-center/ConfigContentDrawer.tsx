@@ -2,6 +2,7 @@ import { classifyConfigLine, configValueKind, jsonLineTokens } from './configLin
 import React, { useState } from 'react';
 import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import { isRequestCancelled } from '../../api/apiError';
 import { getConfigHistoryContent, fetchConfigHistoryDiff, type ConfigContent, type ConfigHistoryDiff, type ConfigHistoryEntry } from '../../api/configCenter';
 // 2026-11-19 R23b：复制反馈迁 notify 单源——antd message 在无 App 上下文时静默不显示（既知坑）；
 // 抽屉内的 failed/masked/truncated Alert 是常驻失败/告知态，由 Alert 承载、不走 toast，保持不动。
@@ -569,6 +570,9 @@ export default function ConfigContentDrawer({
       return;
     }
     let cancelled = false;
+    // 2026-11-25：不只丢响应，真断连——换版本/关抽屉时 abort 在飞请求，
+    // 否则长 diff 会在后台空耗连接（用户要求「页面请求都能取消」）。
+    const controller = new AbortController();
     setHistoryDiffLoading(true);
     setHistoryDiffFailed(false);
     fetchConfigHistoryDiff({
@@ -577,12 +581,14 @@ export default function ConfigContentDrawer({
       dataId: content.dataId,
       fromNid: historyDiffPair.fromNid,
       toNid: historyDiffPair.toNid,
+      signal: controller.signal,
     }).then((result) => {
       if (!cancelled) {
         setHistoryDiff(result);
       }
-    }).catch(() => {
-      if (!cancelled) {
+    }).catch((error) => {
+      // 取消不算失败：不落失败态，也不弹错误（换版本后新请求会接管面板）
+      if (!cancelled && !isRequestCancelled(error)) {
         setHistoryDiffFailed(true);
       }
     }).finally(() => {
@@ -592,6 +598,7 @@ export default function ConfigContentDrawer({
     });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [content, historyDiffPair, historyDiffRetry]);
   /*

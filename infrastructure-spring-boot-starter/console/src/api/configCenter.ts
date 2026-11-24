@@ -792,10 +792,14 @@ export async function fetchConfigHistoryDiff(params: {
   /** /history 记录的 nid 或 "current" 哨兵。 */
   fromNid: string;
   toNid: string;
+  /** 2026-11-25：两侧各拉一份原文再比，慢数据面可达数十秒。调用方换版本/关抽屉时
+   *  abort 才能真正断开连接（此前只有 cancelled 标志，请求仍在后台空耗）。 */
+  signal?: AbortSignal;
 }): Promise<ConfigHistoryDiff> {
   const data = await request.get(`${BASE}/diff-history`, {
     timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
+    ...(params.signal ? { signal: params.signal } : {}),
     params: {
       namespaceId: params.namespaceId,
       group: params.group,
