@@ -145,6 +145,23 @@ const snapshot = await evalJs(`(async () => {
     prodFlags: parsed && Array.isArray(parsed.connections)
       ? parsed.connections.filter((item) => item.read_only === true && item.is_production === true
         && item.production_badge_scope === 'connection').length : 0,
+    // 环境标识进名称：[PROD/TEST] / [TEST] / [未标环境] —— 用户要求「环境标识打通识别」
+    // 不用正则字面量：校验脚本里嵌套模板字符串会吃掉反斜杠（names 有前缀却判 false 的实测根因）
+    envLabeled: parsed && Array.isArray(parsed.connections) && parsed.connections.length > 0
+      ? parsed.connections.every((item) => {
+          const name = String(item.name || '');
+          return name.startsWith('[') && name.indexOf(']') > 1;
+        }) : false,
+    // 未标环境：按只读兜底，但**不冒充**生产（无 is_production / 徽标）
+    unlabeled: parsed && Array.isArray(parsed.connections)
+      ? parsed.connections.filter((item) => String(item.name || '').startsWith('[未标环境]'))
+        .map((item) => ({
+          name: item.name,
+          readOnly: item.read_only === true,
+          hasProduction: item.is_production === true,
+          hasBadge: item.production_badge_scope != null,
+        })) : [],
+    names: parsed && Array.isArray(parsed.connections) ? parsed.connections.map((i) => i.name) : null,
     status,
   };
 })()`);
@@ -157,6 +174,12 @@ record('生产连接带 read_only + is_production + 徽标', (snapshot?.prodFlag
   `prod 连接数=${snapshot?.prodFlags ?? 0}`);
 record('密码恒空且 save_password=false（全量）', snapshot?.allPasswordsEmpty === true,
   `size=${snapshot?.size}B`);
+record('环境标识进入连接名称（每行都带 [环境] 前缀）', snapshot?.envLabeled === true,
+  `connections=${snapshot?.connections} names=${JSON.stringify(snapshot?.names)}`);
+record('未标环境按只读兜底且不冒充生产',
+  Array.isArray(snapshot?.unlabeled) && snapshot.unlabeled.length >= 1
+    && snapshot.unlabeled.every((row) => row.readOnly && !row.hasProduction && !row.hasBadge),
+  JSON.stringify(snapshot?.unlabeled ?? []));
 record('成功提示说清「条数/跳过/导入位置/无密码」',
   /已导出 \d+ 条连接/.test(snapshot?.status || '')
     && /导入连接/.test(snapshot?.status || '')
@@ -167,7 +190,7 @@ ws.close();
 try { await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
 preview.kill('SIGKILL');
 await sleep(300);
-console.log(`\n=== 汇总：${6 - failures.length}/6 通过 ===`);
+console.log(`\n=== 汇总：${8 - failures.length}/8 通过 ===`);
 if (failures.length === 0) {
   console.log('DBX 一键导入配置：入口/下载/载荷/只读/无密码/提示 全部成立。');
 }

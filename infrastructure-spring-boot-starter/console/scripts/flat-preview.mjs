@@ -847,22 +847,35 @@ function api(path, search, requestBody) {
           host: '10.0.0.2', port: 6379, username: '', password: '', save_password: false,
           note: '预览数据（不含密码）',
         },
+        // 2026-11-25：补「未标环境」样本——真实导出器对未标环境按只读兜底但不冒充生产
+        // （read_only 出现、is_production / production_badge_scope 不出现）。
+        // 此前 mock 只有生产与测试两行，这条规则在交互层从未被断言过。
+        {
+          id: 'infra-dbx-demo-unlabeled', name: '[未标环境] demo-kafka', db_type: 'mq',
+          host: '10.0.0.3', port: 9092, username: '', password: '', save_password: false,
+          read_only: true, note: '未标环境按只读兜底（预览数据，不含密码）',
+        },
     ];
     const skipped = [
       { name: 'demo-rabbit', reason: 'RabbitMQ 控制台需要管理 API 端口（如 15672），连接目录未登记该坐标' },
     ];
-    const prodCount = allConnections.filter((row) => row.is_production).length;
+    // 2026-11-25 保真修正：真实控制器只导出 `isTestEnvironment` 的行，**未标环境不算测试域**
+    // （会被计入 omittedProduction 而不导出）。此前用 `!is_production` 过滤会把未标环境
+    // 当成测试域导出，与产品行为不一致。
+    const UNLABELED_ID = 'infra-dbx-demo-unlabeled';
+    const isTestRow = (row) => !row.is_production && row.id !== UNLABELED_ID;
+    const omittedCount = allConnections.filter((row) => !isTestRow(row)).length;
     const exportConnections = scope === 'non-production'
-      ? allConnections.filter((row) => !row.is_production)
+      ? allConnections.filter(isTestRow)
       : allConnections;
     const payload = {
       ...connectionEnvelope,
       connections: exportConnections,
       skipped,
       scope,
-      omittedProduction: scope === 'non-production' ? prodCount : 0,
+      omittedProduction: scope === 'non-production' ? omittedCount : 0,
       ...(scope === 'non-production'
-        ? { note: `本次导出仅含测试域连接：另有 ${prodCount} 条生产/未标环境连接未导出` }
+        ? { note: `本次导出仅含测试域连接：另有 ${omittedCount} 条生产/未标环境连接未导出` }
         : {}),
     };
     return { __file: JSON.stringify(payload, null, 2), __filename: 'dbx-connections.json' };
