@@ -84,6 +84,11 @@ const evalJs = async (expression) => (await send('Runtime.evaluate', {
 
 await send('Runtime.enable'); await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
+// 动效模式固定为 no-preference：本机/宿主开「减少动画」时，antd 6.5.4 的弹层
+// 对齐会永远停在初始隐藏位（inset -1000vh，实测 2×2 可复现），所有浮层都不可见。
+// 那是库级缺陷（待升 antd），不应让「位置正确性」这套断言随 OS 偏好时红时绿；
+// 浮层可见性在 reduce 下的专项验证另列，不与本普查混跑。
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'preview-token'},version:0}));
            if (!localStorage.getItem('infra-console-theme')) localStorage.setItem('infra-console-theme','light');`,
@@ -750,6 +755,43 @@ await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'k', code: 'KeyK', wi
 await sleep(900);
 const paletteText = await visibleText('.command-palette-drawer, [class*=palette]');
 record('资源中心', '命令面板可打开', paletteText.length > 20, paletteText.slice(0, 100));
+// 统一检索：输入关键词 → 连接/资源分组出现 → 选中第一条能落地（关面板+打开抽屉/改 hash）
+const paletteInputFocused = await evalJs(`(() => {
+  const i = [...document.querySelectorAll('input[aria-label="命令面板搜索"]')].find((n) => n.getClientRects().length);
+  if (!i) return false;
+  i.focus();
+  return true;
+})()`);
+await send('Input.insertText', { text: 'a' });
+let paletteResultText = '';
+for (let i = 0; i < 30; i += 1) {
+  paletteResultText = await evalJs(`(() => {
+    const panel = [...document.querySelectorAll('.command-palette-drawer')].filter((n) => n.getClientRects().length).pop();
+    return panel ? (panel.innerText || '').replace(/\s+/g, ' ').slice(0, 400) : '';
+  })()`);
+  if (/资源/.test(paletteResultText) && /quote_|rocketmq|mysql|redis/i.test(paletteResultText)) break;
+  await sleep(200);
+}
+const palettePicked = await evalJs(`(() => {
+  const panel = [...document.querySelectorAll('.command-palette-drawer')].filter((n) => n.getClientRects().length).pop();
+  if (!panel) return false;
+  // 资源页命令面板按设计只列「资源」组：按结果条目（quote_*）选第一条
+  const btn = [...panel.querySelectorAll('button')]
+    .find((b) => b.getClientRects().length && /quote_|rocketmq|mysql|redis/i.test(b.innerText || '') && (b.innerText || '').length < 200);
+  if (!btn) return false;
+  btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(1400);
+const paletteLanding = JSON.parse(await evalJs(`JSON.stringify({
+  paletteOpen: [...document.querySelectorAll('.command-palette-drawer')].some((n) => n.getClientRects().length),
+  drawer: [...document.querySelectorAll('.ant-drawer')].some((n) => n.getClientRects().length),
+  hash: location.hash + location.search,
+})`) || '{}');
+record('资源中心', '命令面板统一检索→选择落地',
+  paletteInputFocused && /资源/.test(paletteResultText) && /quote_|rocketmq|mysql|redis/i.test(paletteResultText) && palettePicked
+    && (paletteLanding.paletteOpen === false || paletteLanding.drawer === true || /c-q=|c-/.test(String(paletteLanding.hash))),
+  JSON.stringify({ paletteInputFocused, picked: palettePicked, results: paletteResultText.slice(0, 80), landing: paletteLanding }));
 await dismiss();
 
 // 列漏斗：点开 → 选一个值 → 筛选芯片出现 → 清除
