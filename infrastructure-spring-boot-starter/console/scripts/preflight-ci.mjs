@@ -82,6 +82,9 @@ console.log(NEWLINE + '=== mcp-exe ===');
   } else {
     run('mcp-exe', 'node build-exe.mjs --verify', process.execPath,
       ['build-exe.mjs', '--verify'], mcpDir);
+    // 2026-11-24：冒烟无服务端；这条对真实端点验穿透/Bearer/SSE/并发——用户真正的用法
+    run('mcp-exe', 'node --test tests/exeEndToEnd.test.mjs', process.execPath,
+      ['--test', 'tests/exeEndToEnd.test.mjs'], mcpDir);
   }
 }
 

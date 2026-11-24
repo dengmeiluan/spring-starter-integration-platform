@@ -120,6 +120,11 @@ jobs:
         # SEA 下 execPath 就是 EXE 自身，早期用 spawn(execPath) 会无限递归——脚本已改为
         # 构建期把桥转 CJS 主文件，并断言「无 import/export 残留」。
         run: node build-exe.mjs --verify
+      - name: EXE end-to-end against a real MCP endpoint
+        # 2026-11-24：--verify 的冒烟没有服务端，只能证明「桥把错误包成 JSON-RPC」。
+        # 这一步用构建产物对本地真实 streamable-HTTP 端点说协议：穿透/Bearer 注入/
+        # SSE 抽取/慢请求不堵 ping —— 用户真正要做的「双击 exe 就能连上」才被覆盖。
+        run: node --test tests/exeEndToEnd.test.mjs
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
