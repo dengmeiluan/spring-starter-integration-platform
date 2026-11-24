@@ -392,7 +392,7 @@ infrastructure:
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/options` | `infra:resource-locator:view` | 筛选项 |
-| GET | `/search` | view | 目录搜索（分页）；1.0.10 起支持 `parentPath` 精确过滤（「库包含表」场景，与内存引擎/SQL 双路径同语义）；`keywordMode=contains`（默认）为**多重 LIKE**：空格/`_`/`-` 作词分隔，每个词子串 AND（`iss_rate` 命中 `iss_fee_rate`），`-` 不是否定；`glob`/`regex` 走 pg_search 通配/正则，`~` 前缀走 BM25 容错 |
+| GET | `/search` | view | 目录搜索（分页）；1.0.10 起支持 `parentPath` 精确过滤（「库包含表」场景，与内存引擎/SQL 双路径同语义）；`keywordMode=contains`（默认）为**多重 LIKE**：空格/`_`/`-` 作词分隔，每个词子串 AND（`iss_rate` 命中 `iss_fee_rate`），`-` 不是否定；`glob`/`regex` 走 pg_search 通配/正则，`~` 前缀走 BM25 容错。**性能**：子串 `ILIKE` 为顺序扫，QA 4.8 万行实测 32–37ms；投影估算 ≥20 万行且 `search_text` 无 trgm GIN 时，启动期会打可执行 DDL 告警（`CREATE EXTENSION IF NOT EXISTS pg_trgm;` + `CREATE INDEX CONCURRENTLY … USING gin (search_text gin_trgm_ops);`，大表不在启动事务内建） |
 | GET | `/suggest` | view | 搜索建议 |
 | GET | `/catalog-stats` | view | 目录统计 |
 | GET | `/{resourceKey}` | view | 资源详情（capabilities 含动作能力位 + 1.0.7 起 definitionKind 定义能力位：TOPIC_CONFIG/INDEX_MAPPING/null，前端据此渲染定义 Tab） |

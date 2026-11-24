@@ -75,6 +75,17 @@ public class InfrastructureAutoConfiguration {
                 properties.getFlyway().isEnabled() || properties.getSchema().isAutoDdl());
     }
 
+    /** 多重 LIKE 的 trgm 索引建议（超 20 万行且缺索引才 WARN；失败不阻断启动）。 */
+    @Bean
+    @DependsOn("infrastructureSchemaMigrator")
+    public InfrastructureSearchLikeIndexAdvisor infrastructureSearchLikeIndexAdvisor(
+            org.springframework.beans.factory.BeanFactory beanFactory,
+            InfrastructureProperties properties) {
+        return new InfrastructureSearchLikeIndexAdvisor(
+                beanFactory.getBean("infrastructureDataSource", javax.sql.DataSource.class),
+                properties.getFlyway().isEnabled() || properties.getSchema().isAutoDdl());
+    }
+
     @Bean
     @ConditionalOnMissingBean
     public InfrastructureAuditLogger infrastructureAuditLogger() {

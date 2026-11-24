@@ -182,6 +182,7 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 | 关键词语义 | **多重 LIKE**：空格/`_`/`-` 分词，每词子串 AND（`iss_rate`→`iss_fee_rate`）；`-` 不再是否定前缀（用户实报 `-quickfix_datafeed_origin-bak` 0 命中） |
 | 生产只读观测 | starter 默认关（名单空=不观测，fail-closed）；quotehub 宿主默认开并列 13 个只读产品；生产写三道护栏不变 |
 | 宿主发布（quotehub） | 产物指纹 **11 标记全中**、会话闸门 **401/401**（commit 34a277a6）；`verify-host-mcp-closure` **13/13**（tools/list 6 工具/会话回显/连接 total=329/资源检索/配置命名空间/写拒绝/prompts + **所有调用 ≤2000ms**，最慢 1070ms）。注：最终复核时指纹门禁因并行会话 11:01:55 改 `connections.css` 晚于构建而红（源码比产物新），与本次产物无关 |
+| 检索规模护栏 | `InfrastructureSearchLikeIndexAdvisor`：≥20 万行且无 trgm GIN → 启动期可执行 DDL WARN（真机日志：估算 48000 行，顺序扫在 2s 内）；单测 1/1；宿主启动不受阻 |
 | 真实投影表（QA，只读） | `infra_resource_search_doc` **47,999 行**；`quickfix`+`datafeed` 命中 **7 行 / 37ms**，四词 count **32ms**；`pg_trgm` 已装、无 trgm 索引（百万级建议 GIN）。投影内确有 `TOPIC kite_quickfix_datafeed_origin`（uat）——资源已生成，旧 BM25 因 `-` 否定搜不到；用户所指消费组尾名在 QA 不存在，需生产观测+重扫 |
 | quotehub 嵌入 | **25/25**（六页 × 606） |
 | 2 秒预算 | **29/29**；MCP 感知 首屏 586ms / 切换 8–78ms / 排序 25ms |

@@ -14,6 +14,11 @@
   空格 / `_` / `-` 一律作词分隔，每词子串 `ILIKE '%词%'` 并 AND；`-` 不再是 BM25 否定前缀
   （用户实报按 `-quickfix_datafeed_origin-bak` 搜出 0 行、资源却在库里）。`glob`/`regex`/`~` 三分支保留。
   排序随之落确定性 `display_name asc`。资源搜索框常驻提示「多词空格分隔，全部命中」。
+- **多重 LIKE 的规模护栏**：新增 `InfrastructureSearchLikeIndexAdvisor`——启动期按
+  `pg_class.reltuples` 估算投影行数，≥20 万且 `search_text` 缺 trgm GIN 时打**可执行 DDL** WARN
+  （含 `CREATE EXTENSION pg_trgm` 与 `CREATE INDEX CONCURRENTLY ... gin_trgm_ops`），
+  大表不在启动事务内建；探针失败一律不阻断启动。真机日志实测：
+  `资源检索投影估算 48000 行（< 200000），多重 LIKE 顺序扫在 2s 预算内`。
 - **真实投影表实测（QA schema，只读）**：`infra_resource_search_doc` **47,999 行**；
   双词 `quickfix`+`datafeed` 命中 **7 行**、**37ms**，四词 count **32ms**；`pg_trgm` 已装、
   尚无 trgm 索引（当前规模顺序扫在 2s 内，百万级建议 DBA 预建 GIN）。
