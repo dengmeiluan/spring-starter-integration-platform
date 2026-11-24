@@ -682,7 +682,14 @@ function api(path, search, requestBody) {
   // 跨命名空间分组索引（xns 面板与 ⌘K 跳转面板消费；与 demo-backend 同款路由，2026-11-20 补齐）
   if (path.endsWith('/infrastructure/config-center/groups')) return configGroupsMock();
   if (path.endsWith('/infrastructure/config-center/configs')) {
-    const records = configEntriesMock(search.get('namespaceId') || 'ns-qa-0001');
+    const ns = search.get('namespaceId') || 'ns-qa-0001';
+    // 列表通道的 md5 是回滚/删除乐观锁的依据（页面取 contentEtag ?? entry.md5）。
+    // mock 不补这一列，「回滚到此版」在预览里只会得到「无法安全回滚」——能力点了也不成立。
+    const records = configEntriesMock(ns).map((row) => ({
+      ...row,
+      md5: fnvMd5(configOverrides.get(configKeyOf(ns, row.group, row.dataId))
+        ?? configContentMock(ns, row.group, row.dataId).content),
+    }));
     return { records, total: records.length };
   }
   if (path.endsWith('/infrastructure/config-center/diff')) {

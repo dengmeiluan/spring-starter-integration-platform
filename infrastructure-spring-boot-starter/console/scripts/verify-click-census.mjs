@@ -485,6 +485,32 @@ const resRowOpen = await timeToReady(
 const tabs = await evalJs(`[...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].map((t) => t.innerText.trim())`);
 record('资源中心', '消费组抽屉有四 tab', resRowOpen.clicked && Array.isArray(tabs) && tabs.includes('消费组详情'), JSON.stringify(tabs));
 record('资源中心', '资源抽屉 ≤2s 就绪', budgetOk(resRowOpen), `${resRowOpen.ms}ms`);
+
+// 「发现位置」置顶动作：打开控制台走安全链接（stub 弹窗对象捕获最终 URL），只读验证要有结论回执
+await evalJs(`(() => {
+  window.__censusConsole = null;
+  window.open = () => ({
+    opener: null,
+    close() {},
+    location: { replace(u) { window.__censusConsole = String(u); } },
+  });
+})()`);
+const consoleOpenClicked = await clickText('^打开控制台$', { scope: '.ant-drawer' });
+let censusConsoleUrl = null;
+for (let i = 0; i < 40 && !censusConsoleUrl; i += 1) {
+  censusConsoleUrl = await evalJs('window.__censusConsole');
+  if (!censusConsoleUrl) await sleep(50);
+}
+record('资源中心', '打开控制台落到安全链接',
+  consoleOpenClicked && typeof censusConsoleUrl === 'string' && censusConsoleUrl.startsWith('https://console.example.com/'),
+  `clicked=${!!consoleOpenClicked} url=${String(censusConsoleUrl).slice(0, 72)}`);
+await evalJs('delete window.open; window.__censusConsole = null;');
+const verifyResClicked = await clickText('^只读验证$', { scope: '.ant-drawer' });
+await sleep(1200);
+const verifyResToast = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ')`);
+record('资源中心', '只读验证有结论回执',
+  verifyResClicked && /只读验证|验证|不可达|通过|失败/.test(String(verifyResToast)),
+  String(verifyResToast).slice(0, 100));
 const defClicked = await evalJs(`(() => {
   const tab = [...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].find((t) => t.innerText.includes('消费组详情'));
   if (!tab) return false;
@@ -832,6 +858,21 @@ const auditTab = await clickText('发布流水|历史|监听|引用', { scope: '
 await sleep(1200);
 const auditPanelText = await visibleText('.ant-drawer-body');
 record('服务配置', '抽屉内审计/历史面板可用', auditTab && auditPanelText.length > 80, auditPanelText.slice(0, 120));
+await dismiss();
+// 历史 → 回滚到此版 → 回读生效（mock 的列表补了 md5，否则预览里只会得到「无法安全回滚」）
+await clickText('^quote-trade-service\\.properties');
+await sleep(1200);
+// antd 两字按钮自动插入空格（「历史」渲染成「历 史」）——别用逐字紧邻的锚点
+const histOpened = await clickText('^历\\s*史$', { scope: '.ant-drawer' });
+await sleep(1000);
+const histRows = Number(await evalJs(`[...document.querySelectorAll('.ant-drawer button')].filter((n) => n.getClientRects().length && (n.innerText || '').trim() === '回滚到此版').length`) || 0);
+const rbClicked = await clickText('^回滚到此版$', { scope: '.ant-drawer' });
+await sleep(1500);
+const rbToast = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ')`);
+const rbReadBack = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=DEFAULT_GROUP&dataId=quote-trade-service.properties', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('已回滚到历史版本'))`);
+record('服务配置', '历史→回滚→回读生效全链',
+  histOpened && histRows > 0 && rbClicked && /已回滚/.test(String(rbToast)) && rbReadBack,
+  JSON.stringify({ histOpened, histRows, rbClicked, toast: String(rbToast).slice(0, 60), rbReadBack }));
 await dismiss();
 await probeLayer('服务配置', '^发布流水', { name: '发布流水抽屉', minChars: 60, must: ['quote-trade-service.properties'] });
 await dismiss();
