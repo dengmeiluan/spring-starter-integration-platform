@@ -946,3 +946,19 @@ th[data-panel-resizable]:hover::after {
   }
 }
 
+
+/* 2026-11-24（用户生产截图）：宿主全局 `code` 样式（白底 + 黑色 dashed 边框）穿透进
+   抽屉，把坐标等宽值画成一块块白砖。本仓 code 的语义只有「等宽标识」，在抽屉/面板
+   作用域内强制裸字，不与宿主的代码高亮装饰共用；!important 是对宿主未知全局规则的
+   防御（宿主规则若带 !important 也只能用同等力度压回）。 */
+.infrastructure-detail-list code,
+.infrastructure-detail-grid code,
+.infra-detail-kv code,
+.infra-panel-kv code,
+.infra-panel-section code {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  color: inherit;
+  font-family: var(--qh-mono);
+}

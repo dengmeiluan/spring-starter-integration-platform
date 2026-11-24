@@ -49,3 +49,13 @@ test('点击普查入口存在且覆盖六页与关键断言', () => {
     assert.ok(census.includes(token), `点击普查缺覆盖：${token}`);
   }
 });
+
+test('宿主全局 code 装饰不得改造抽屉坐标（2026-11-24 生产截图）', () => {
+  const css = read('src/styles/detail-drawer.css');
+  const rule = /\.infrastructure-detail-list code,[\s\S]*?\{([\s\S]*?)\}/.exec(css);
+  assert.ok(rule, '缺抽屉 code 重置规则');
+  assert.match(rule![1], /background:\s*transparent\s*!important/);
+  assert.match(rule![1], /border:\s*0\s*!important/);
+  const census = read('scripts/verify-click-census.mjs');
+  assert.ok(census.includes('坐标 code 不被宿主 code 样式改造'), '点击普查缺宿主 code 回归项');
+});

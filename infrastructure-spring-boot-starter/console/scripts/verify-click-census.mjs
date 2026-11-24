@@ -16,10 +16,20 @@
  * 前置：`npm run build && FLAT_PREVIEW_PORT=8898 npm run preview`（本脚本自起 Chrome）。
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const PORT = Number(process.env.FLAT_PREVIEW_PORT || 8898);
-const DP = Number(process.env.CLICK_DEBUG_PORT || 9345);
+let DP = Number(process.env.CLICK_DEBUG_PORT || 9345);
+// 上次崩溃可能留下占着调试口的 headless：顺延端口，别连到旧实例
+for (let i = 0; i < 20; i += 1) {
+  try {
+    await fetch(`http://127.0.0.1:${DP}/json/version`);
+    DP += 1;
+  } catch {
+    break;
+  }
+}
 const FAIL_FAST = process.env.CLICK_FAIL_FAST === '1';
 
 try {
@@ -31,9 +41,13 @@ try {
 }
 
 setTimeout(() => { console.log('  ✗ WATCHDOG'); process.exit(3); }, 240000);
+// 偏好（折叠/密度/宽度）持久化在 profile 里，跨轮会改变页面初始形态——每轮清空
+// 唯一 profile：并行/残留实例锁目录时 rmSync 会 EPERM；每轮换名即可保证干净
+const profileDir = process.cwd() + `/.tmp-chrome-clickcensus-${process.pid}`;
+try { rmSync(profileDir, { recursive: true, force: true }); } catch { /* 忽略 */ }
 const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', [
   '--remote-debugging-port=' + DP, '--headless=new', '--no-first-run', '--no-sandbox',
-  '--user-data-dir=' + process.cwd() + '/.tmp-chrome-clickcensus', 'about:blank',
+  '--user-data-dir=' + profileDir, 'about:blank',
 ], { stdio: 'ignore' });
 let page = null;
 for (let i = 0; i < 40 && !page; i += 1) {
@@ -97,7 +111,10 @@ const dismiss = async () => {
 /** 按可见文本点击最内层可点元素；返回是否点到。 */
 const clickText = async (patternSource, { scope = 'body', flags = '' } = {}) => evalJs(`(() => {
   const re = new RegExp(${JSON.stringify(patternSource)}, ${JSON.stringify(flags)});
-  const root = document.querySelector(${JSON.stringify(scope)}) || document.body;
+  // antd 会保留已关闭的浮层节点：按选择器取「可见的那些」里的最后一个（最上层），
+  // 否则 querySelector 抓到隐藏旧层，内部元素全无命中（实测漏斗/抽屉局部范围假红）。
+  const roots = [...document.querySelectorAll(${JSON.stringify(scope)})].filter((n) => n.getClientRects().length);
+  const root = roots[roots.length - 1] || document.body;
   const candidates = [...root.querySelectorAll('button, [role=button], [role=menuitem], [role=tab], a, li')]
     .filter((el) => el.getClientRects().length && re.test(((el.innerText || '').trim() || el.getAttribute('aria-label') || '').trim()));
   // 取最内层（优先没有可点后代的）
@@ -143,6 +160,7 @@ const probeLayer = async (pageName, entryPattern, {
   return layerText;
 };
 
+await openRoute('connections', 'tbody tr.ant-table-row');
 /* ── 全局：左轨折叠 / 主题切换（用户最初两条报障的能力本身）────── */
 const spineBefore = await evalJs(`document.querySelector('.infra-spine')?.getBoundingClientRect().width || 0`);
 const spineToggle = await clickText('收起左侧导航|展开左侧导航');
@@ -165,7 +183,6 @@ if (themeDark === 'dark') await clickText('切换深色主题|切换浅色主题
 await sleep(400);
 
 /* ── 连接中心 ─────────────────────────────────────────────── */
-await openRoute('connections', 'tbody tr.ant-table-row');
 await probeLayer('连接中心', '^更多筛选', { name: '更多筛选弹层', must: ['Provider'] });
 await dismiss();
 await probeLayer('连接中心', '^列设置', { name: '列设置弹层', must: ['列'] });
@@ -187,6 +204,27 @@ await sleep(1200);
 const connDrawerText = await visibleText('.ant-drawer-body');
 record('连接中心', '行详情抽屉', connDrawerOpened && connDrawerText.includes('连接坐标') && connDrawerText.includes('验证历史'),
   connDrawerText.slice(0, 120));
+
+await clickText('连接坐标', { scope: '.ant-drawer' });
+await sleep(700);
+// 宿主全局 code 样式回归（生产截图：白底+黑 dashed 把坐标等宽值画成白砖）
+await evalJs(`(() => {
+  const st = document.createElement('style');
+  st.id = 'hostile-host-code';
+  st.textContent = 'code{background:#fff !important;border:1px dashed #000 !important;padding:2px 4px !important}';
+  document.head.appendChild(st);
+})()`);
+await sleep(200);
+const codeStyle = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const c = document.querySelector('.ant-drawer .infrastructure-detail-list code');
+  if (!c) return null;
+  const cs = getComputedStyle(c);
+  return { bg: cs.backgroundColor, border: cs.borderTopStyle, padding: cs.paddingLeft };
+})())`) || 'null');
+record('连接中心', '坐标 code 不被宿主 code 样式改造',
+  Boolean(codeStyle) && /rgba\(0, 0, 0, 0\)|transparent/.test(codeStyle.bg) && codeStyle.border === 'none',
+  JSON.stringify(codeStyle));
+await evalJs(`document.getElementById('hostile-host-code')?.remove()`);
 
 const foldOpened = await evalJs(`(() => {
   const head = [...document.querySelectorAll('.ant-drawer .connection-drawer-fold-head')].find((n) => n.innerText.includes('同源资源'));
@@ -210,6 +248,20 @@ const copyExit = await evalJs(`(() => {
 })()`);
 record('连接中心', '复制配置有可见出口', copyClicked && copyExit, '');
 await dismiss();
+
+// 勾选 → 批量栏（此前无人真点：批量导出/预检都挂在这条栏上）
+const checkedBox = await evalJs(`(() => {
+  const box = document.querySelector('tbody tr.ant-table-row .ant-checkbox-input');
+  if (!box) return false;
+  box.click();
+  return true;
+})()`);
+await sleep(700);
+const batchBody = await evalJs(`document.body.innerText`);
+const batchHit = /已选\s*1/.test(batchBody);
+record('连接中心', '勾选后批量栏出现', checkedBox && batchHit, (batchBody.split('已选')[1] || '').slice(0, 14));
+await evalJs(`document.querySelector('tbody tr.ant-table-row .ant-checkbox-input')?.click()`);
+await sleep(400);
 
 /* ── 资源中心 ─────────────────────────────────────────────── */
 await openRoute('resource-locator', 'tbody tr.ant-table-row');
@@ -281,6 +333,103 @@ const paletteText = await visibleText('.command-palette-drawer, [class*=palette]
 record('资源中心', '命令面板可打开', paletteText.length > 20, paletteText.slice(0, 100));
 await dismiss();
 
+// 列漏斗：点开 → 选一个值 → 筛选芯片出现 → 清除
+const funnelOpened = await clickText('资源类型 列筛选');
+await sleep(700);
+const funnelText = await visibleText('.ant-popover');
+const funnelPicked = await clickText('^Topic', { scope: '.ant-popover' });
+await sleep(800);
+const chipText = await visibleText('.infra-resource-active-filters');
+record('资源中心', '列漏斗取值落到筛选芯片', funnelOpened && funnelText.length > 0 && funnelPicked && /Topic/.test(chipText),
+  chipText.slice(0, 80));
+const clearedChips = await clickText('^清除全部筛选$');
+await sleep(700);
+record('资源中心', '清除全部筛选可复位', clearedChips && !(await evalJs(`!!document.querySelector('.infra-resource-active-filters')`)), '');
+
+// 备注：编辑 → 输入 → 保存 → 详情回读（PUT note 的 mock 要真落内存）
+await evalJs(`(() => {
+  const cell = [...document.querySelectorAll('tbody td')].find((td) => td.innerText.includes('quote_trade_order'));
+  (cell?.closest('tr') || cell)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+})()`);
+await sleep(1400);
+await clickText('^元信息$', { scope: '.ant-drawer' });
+await sleep(800);
+const noteEdit = await clickText('^编\\s*辑$', { scope: '.ant-drawer' });
+await sleep(600);
+const noteMarker = `巡检备注E2E-${Date.now().toString().slice(-6)}`;
+const noteFocused = await evalJs(`(() => {
+  const ta = document.querySelector('.ant-drawer textarea[data-testid="resource-note-text-input"], .ant-drawer textarea');
+  if (!ta) return false;
+  ta.focus();
+  return true;
+})()`);
+if (noteFocused) {
+  await send('Input.insertText', { text: noteMarker });
+}
+const noteFilled = noteFocused && (await evalJs(`(document.querySelector('.ant-drawer textarea')?.value || '').includes(${JSON.stringify(noteMarker)})`));
+await sleep(300);
+const noteSaved = await clickText('^保\\s*存$', { scope: '.ant-drawer' });
+await sleep(1500);
+// detail 重拉可能把活动 tab 复位——按真实用法回到「元信息」再读回显
+await clickText('^元信息$', { scope: '.ant-drawer' });
+await sleep(700);
+await evalJs(`(() => {
+  const summary = [...document.querySelectorAll('.ant-drawer summary')]
+    .find((n) => n.getAttribute('aria-expanded') === 'false' && (n.innerText || '').includes('负责人'));
+  summary?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+})()`);
+await sleep(400);
+// 命令面板也是 .ant-drawer-body 且可能留在 DOM 里——只能读「可见的最后一个」抽屉正文
+const noteShown = await evalJs(`(() => {
+  const bodies = [...document.querySelectorAll('.ant-drawer-body')].filter((n) => n.getClientRects().length);
+  return (bodies[bodies.length - 1]?.innerText || '').includes(${JSON.stringify(noteMarker)});
+})()`);
+const noteDebug = await evalJs(`(() => {
+  const bodies = [...document.querySelectorAll('.ant-drawer-body')].filter((n) => n.getClientRects().length);
+  const body = bodies[bodies.length - 1]?.innerText || '';
+  return JSON.stringify({
+    editorOpen: !!document.querySelector('[data-testid=resource-note-editor]'),
+    alert: document.querySelector('.ant-drawer .ant-alert')?.innerText || '',
+    bodyHasSection: body.includes('负责人 / 备注'),
+    bodyTail: body.replace(/\s+/g, ' ').slice(-160),
+  });
+})()`);
+record('资源中心', '备注编辑保存后回读', noteEdit && noteFilled && noteSaved && noteShown,
+  `edit=${!!noteEdit} fill=${!!noteFilled} save=${!!noteSaved} shown=${!!noteShown} dbg=${noteDebug}`);
+await dismiss();
+
+// 暗色资源抽屉：portal 令牌 + 结构表头/代码块
+await clickText('切换深色主题|切换浅色主题');
+await sleep(600);
+await evalJs(`(() => {
+  const cell = [...document.querySelectorAll('tbody td')].find((td) => td.innerText.includes('quote_trade_order'));
+  (cell?.closest('tr') || cell)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+})()`);
+await sleep(1400);
+const darkRes = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const root = document.querySelector('.ant-drawer');
+  const header = document.querySelector('.ant-drawer-header');
+  const body = document.querySelector('.ant-drawer-body');
+  const th = document.querySelector('.ant-drawer .ant-table-thead th');
+  const codeish = document.querySelector('.ant-drawer pre, .ant-drawer [class*=code]');
+  const lum = (c) => { const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/.exec(c || ''); return m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / 765 : null; };
+  return {
+    theme: document.documentElement.dataset.theme,
+    token: root ? getComputedStyle(root).getPropertyValue('--ant-color-bg-container').trim() : '',
+    headerLum: header ? lum(getComputedStyle(header).backgroundColor) : null,
+    bodyLum: body ? lum(getComputedStyle(body).backgroundColor) : null,
+    thLum: th ? lum(getComputedStyle(th).backgroundColor) : null,
+    codeLum: codeish ? lum(getComputedStyle(codeish).backgroundColor) : null,
+  };
+})())`) || '{}');
+const darkOk = darkRes.theme === 'dark' && Boolean(darkRes.token)
+  && (darkRes.headerLum ?? 1) < 0.4 && (darkRes.bodyLum ?? (darkRes.headerLum ?? 1)) < 0.5
+  && (darkRes.thLum ?? 0) < 0.6 && (darkRes.codeLum ?? 0) < 0.6;
+record('资源中心', '暗色资源抽屉表面是暗的', darkOk, JSON.stringify(darkRes).slice(0, 200));
+await dismiss();
+await clickText('切换深色主题|切换浅色主题');
+await sleep(500);
+
 /* ── 平台链接 ─────────────────────────────────────────────── */
 await openRoute('platform-links', 'button');
 await probeLayer('平台链接', '^新增链接', { name: '新增链接弹窗', must: ['条目名', '跳转地址'] });
@@ -308,6 +457,11 @@ const envResClicked = await clickText('^看该环境的资源$');
 await sleep(800);
 const envResHash = await evalJs('location.hash + location.search');
 record('平台链接', '看该环境的资源可跳转', envResClicked && /#\/resource-locator/.test(envResHash), envResHash.slice(0, 80));
+await openRoute('platform-links', 'button');
+const mcpQueryClicked = await clickText('^用 MCP 查询$');
+await sleep(900);
+const mcpQueryHash = await evalJs('location.hash + location.search');
+record('平台链接', '用 MCP 查询可跳转', mcpQueryClicked && /#\/mcp/.test(mcpQueryHash), mcpQueryHash.slice(0, 90));
 
 /* ── 接入与规则 ───────────────────────────────────────────── */
 await openRoute('sources', 'button');
@@ -333,6 +487,16 @@ const srcResClicked = await clickText('^查资源$');
 await sleep(800);
 const srcResHash = await evalJs('location.hash + location.search');
 record('接入与规则', '查资源可跳转', srcResClicked && /#\/resource-locator/.test(srcResHash), srcResHash.slice(0, 80));
+await openRoute('sources', 'button');
+const contractCopied = await clickText('^复制契约$');
+await sleep(900);
+const contractExit = await evalJs(`(() => {
+  const modal = [...document.querySelectorAll('.ant-modal, [role=dialog]')].some((n) => n.getClientRects().length);
+  const toast = [...document.querySelectorAll('[role=status]')].some((n) => (n.innerText || '').trim().length > 0);
+  return modal || toast;
+})()`);
+record('接入与规则', '复制契约有可见出口', contractCopied && contractExit, '');
+await dismiss();
 
 /* ── 服务配置 ─────────────────────────────────────────────── */
 await openRoute('config-center', 'button');
@@ -393,6 +557,26 @@ await probeLayer('服务配置', '^整组对比', { name: '整组对比抽屉', 
 await dismiss();
 await probeLayer('服务配置', '^环境矩阵', { name: '环境矩阵抽屉', minChars: 40 });
 await dismiss();
+const importClicked = await clickText('^批量导入$');
+await sleep(1400);
+const importText = await visibleText('.ant-modal, .ant-drawer');
+record('服务配置', '批量导入弹窗可打开', importClicked && /文件|导入/.test(importText) && importText.length > 30,
+  importText.slice(0, 120));
+await dismiss();
+const delMenuOpened = await evalJs(`(() => {
+  const btn = [...document.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('quote-gateway.properties'));
+  if (!btn) return false;
+  btn.scrollIntoView({ block: 'center' });
+  const r = btn.getBoundingClientRect();
+  btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 12, clientY: r.top + 8 }));
+  return true;
+})()`);
+await sleep(700);
+const delClicked = await clickText('删\\s*除', { scope: '.ant-dropdown, [role=menu], [class*=context-menu]' });
+await sleep(700);
+const delConfirm = await visibleText('.ant-popconfirm, .ant-modal-confirm, .ant-modal');
+record('服务配置', '行右键删除有确认步', delMenuOpened && delClicked && delConfirm.length > 0, delConfirm.slice(0, 80));
+await dismiss();
 // 暗色：portal 根必须拿到暗色 --ant-*（宿主深色下抽屉此前整块发白）
 await clickText('切换深色主题|切换浅色主题');
 await sleep(600);
@@ -435,6 +619,21 @@ for (const [label, token] of [['02', '工具目录'], ['03', '客户端接入'],
   const body = await visibleText('.infra-console-main, main, body');
   record('MCP 接入', `tab ${label} 可切到${token}`, clicked && body.includes(token), '');
 }
+// 撤销/轮换：只验到确认步（不真撤），确认层在即证明能力可复现
+await clickText('^04');
+await sleep(900);
+await clickText('cursor-readonly');
+await sleep(700);
+const revokeClicked = await clickText('^撤\\s*销$');
+await sleep(700);
+const revokeConfirm = await visibleText('.ant-modal-confirm, .ant-popconfirm, .ant-modal');
+record('MCP 接入', '撤销有确认步', revokeClicked && revokeConfirm.length > 0, revokeConfirm.slice(0, 80));
+await dismiss();
+const rotateClicked = await clickText('^轮\\s*换$');
+await sleep(700);
+const rotateConfirm = await visibleText('.ant-modal-confirm, .ant-popconfirm, .ant-modal');
+record('MCP 接入', '轮换有确认步', rotateClicked && rotateConfirm.length > 0, rotateConfirm.slice(0, 80));
+await dismiss();
 // 签发是**行内**卡片（section.mcp-form「签发新 key」），不是抽屉；先断言字段组，再收起。
 const issueClicked = await clickText('^签发密钥$');
 await sleep(1200);
