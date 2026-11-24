@@ -617,6 +617,87 @@ record('连接中心', '同源资源展开有行', foldOpen.clicked && !/同源�
 record('连接中心', '同源资源展开 ≤2s 就绪', budgetOk(foldOpen), `${foldOpen.ms}ms`);
 await dismiss();
 
+// 凭据揭示/受控复制（连接抽屉「客户端属性」折叠区）：非 prod 行才有
+// allowedRevealFields=['password']，且该区默认收起——逐行找一条可揭示的连接，
+// 打开抽屉后先展开「客户端属性」再验；演示站凭据值固定为 demo-not-a-real-secret。
+const revealBtnVisible = () => evalJs(`[...document.querySelectorAll('.ant-drawer button')]
+  .some((n) => n.getClientRects().length && (n.innerText || '').trim() === '显示密码')`);
+const expandClientFold = () => evalJs(`(() => {
+  const item = [...document.querySelectorAll('.ant-drawer .ant-collapse-item')]
+    .find((n) => (n.querySelector('.ant-collapse-header')?.innerText || '').trim().startsWith('客户端属性'));
+  const head = item?.querySelector('.ant-collapse-header');
+  if (!head || !head.getClientRects().length) return false;
+  head.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  head.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  head.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+let revealRowFound = false;
+for (let i = 0; i < 6 && !revealRowFound; i += 1) {
+  await dismiss();
+  const opened = await evalJs(`(() => {
+    const rows = [...document.querySelectorAll('tbody tr.ant-table-row')].filter((n) => n.getClientRects().length);
+    const row = rows[${i}];
+    if (!row) return false;
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
+  if (!opened) break;
+  await sleep(900);
+  if (await revealBtnVisible()) { revealRowFound = true; break; }
+  const folded = await expandClientFold();
+  await sleep(700);
+  revealRowFound = Boolean(folded && await revealBtnVisible());
+}
+let secretMasked = false;
+let secretRevealOk = false;
+let secretHideOk = false;
+if (revealRowFound) {
+  secretMasked = await evalJs(`(() => {
+    const bodies = [...document.querySelectorAll('.ant-drawer-body')].filter((n) => n.getClientRects().length);
+    const text = bodies[bodies.length - 1]?.innerText || '';
+    return !text.includes('demo-not-a-real-secret') && /[•·*]/.test(text);
+  })()`);
+  const revealClicked = await clickText('^显示密码$', { scope: '.ant-drawer' });
+  let plainShown = false;
+  for (let i = 0; i < 12; i += 1) {
+    plainShown = await evalJs(`(() => {
+      const bodies = [...document.querySelectorAll('.ant-drawer-body')].filter((n) => n.getClientRects().length);
+      return (bodies[bodies.length - 1]?.innerText || '').includes('demo-not-a-real-secret');
+    })()`);
+    if (plainShown) break;
+    await sleep(200);
+  }
+  secretRevealOk = Boolean(revealClicked && plainShown);
+  const hideClicked = await clickText('^立即隐藏$', { scope: '.ant-drawer' });
+  await sleep(500);
+  const gone = await evalJs(`!document.body.innerText.includes('demo-not-a-real-secret')`);
+  secretHideOk = Boolean(hideClicked && gone);
+}
+record('连接中心', '凭据揭示出演示值并可立即隐藏',
+  revealRowFound && secretMasked && secretRevealOk && secretHideOk,
+  JSON.stringify({ revealRowFound, secretMasked, secretRevealOk, secretHideOk }));
+
+// 受控复制：抽屉「受控复制」段的复制钮必须给可见出口（toast 或手工复制抽屉），不许静默
+const drawerCopyClicked = await evalJs(`(() => {
+  const sections = [...document.querySelectorAll('.ant-drawer .infrastructure-detail-section')];
+  const sec = sections.find((s) => (s.innerText || '').includes('受控复制'));
+  if (!sec) return false;
+  const btn = [...sec.querySelectorAll('button')].find((n) => n.getClientRects().length && !n.disabled);
+  if (!btn) return false;
+  btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(900);
+const drawerCopyExit = await evalJs(`(() => {
+  const toast = [...document.querySelectorAll('.ant-message-notice')].some((n) => n.getClientRects().length && /复制|手动/.test(n.innerText || ''));
+  const modal = [...document.querySelectorAll('.ant-modal')].some((n) => n.getClientRects().length);
+  const drawerText = [...document.querySelectorAll('.ant-drawer')].some((n) => n.getClientRects().length && /复制内容|手动复制/.test(n.innerText || ''));
+  return toast || modal || drawerText;
+})()`);
+record('连接中心', '受控复制有可见出口', drawerCopyClicked && drawerCopyExit, '');
+await dismiss();
+
 // 复制客户端配置：剪贴板不可用时应落手工复制出口（弹层含 textarea），而不是静默无操作
 const copyClicked = await clickText('^复制首选客户端配置$');
 await sleep(900);
