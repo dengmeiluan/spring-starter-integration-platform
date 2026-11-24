@@ -49,6 +49,15 @@
 | 验收 | **真机在飞取消**（生产，qa 测试命名空间，只读） | 正常 `search-content` 1957ms；同请求 300ms 时按原 JSON-RPC id 取消 → 通知 202、原请求 **383ms 中止**。临时 key 仅 view + allow-write=false，验后移除并重启（env 0），固定主密钥保留（1），启动尾段密钥告警 0 |
 | 发布 | quotehub 生产 **20261124.234333**（starter 2.0.130.RELEASE） | 远端复核：version=20261124.234333、console 200、infra-mcp 200；jar 内 starter console 资源含 **2.0.130.RELEASE**；quotehub dist 含「当前页面版本」徽标与构建号 20261124.234333 |
 
+## 0.3 2.0.131 已发布（2026-11-25 凌晨）
+
+| 级别 | 问题/验证（实测证据） | 处置与复核 |
+|---|---|---|
+| P1 | **微信/iOS 三处结构性抖动源**：viewport 缺 `viewport-fit=cover`（底部 safe-area 恒 0）；系统/微信字体放大会撑破紧凑布局；窄档输入 <16px 聚焦触发自动放大（「点一下整页抖一下」）；安卓点击灰闪 | index.html 加 `viewport-fit=cover`；`html` 锁 `text-size-adjust:100%`、`-webkit-tap-highlight-color:transparent`；≤640px 可编辑控件 16px。390 实测：viewport 含 cover、computed textAdjust=100%、tap=rgba(0,0,0,0)、scrollWidth=clientWidth=390；密度 6/6、四档可达 240/240 |
+| 清理 | lint 基线被并行提交打成 1>0 | `McpAccessPage` 移除模块级 `notify` 的多余依赖；lint 0/baseline 0，前端 2543/0 |
+| 发布 | quotehub 生产 **20261125.001124**（starter **2.0.131.RELEASE**） | 远端复核：version=20261125.001124；console 200 且 index.html 含 `viewport-fit=cover`；jar 内 starter 2.0.131、console 产物含 2.0.131.RELEASE；quotehub dist 构建号 20261125.001124；临时 key 仍为 0、密钥告警 0 |
+| 未决 | 系统「减少动画」下 antd 6.5.4 弹层停在视口外（并行会话已记录） | 本机用 CDP reduce 仿真未能定位到触发控件（连接页筛选非 antd Dropdown、主题入口已改版）；下一轮改用 MCP 页 antd Select/Dropdown 复现后再做 media-query 级 `motion:false` 修复 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
