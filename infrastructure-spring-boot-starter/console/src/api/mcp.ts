@@ -163,6 +163,11 @@ export interface McpKeyRecord {
    */
   namespaces?: string[] | null;
   /**
+   * 环境标识（2026-11-24「一键环境标识」）：null/空 = 不限制；非空 = 该 key 只能触达
+   * 所列环境（如 qa/uat），连接/配置/导出三面下推；生产环境**另需**超管权限（本字段只收不放）。
+   */
+  environments?: string[] | null;
+  /**
    * 按连接粒度的口径覆盖（2026-11-21 波8）：null/空 = 不启用；每条
    * {match:{productType|environment|connectionId}, fieldAllowlist?, expiresAt?}——
    * 命中行按「基线 ∩ 条目清单」更窄（只收不放）。条目明细编辑在
@@ -330,6 +335,8 @@ export interface McpKeySpecInput {
   fieldAllowlist?: string[];
   /** 命名空间限定（2026-11-21 K7）：null/空/缺省 = 不限制；仅约束连接与配置查询。 */
   namespaces?: string[];
+  /** 环境标识（2026-11-24）：缺省 = 不改；空数组 = 清空（回到不限制）。 */
+  environments?: string[];
   /**
    * 按连接覆盖（2026-11-21 波8）：缺省 = 不改（后端 null 语义）；**空数组 = 清空**
    * （编辑表单的清空路径，页面按 editingId 显式传——归一函数不带空数组）。

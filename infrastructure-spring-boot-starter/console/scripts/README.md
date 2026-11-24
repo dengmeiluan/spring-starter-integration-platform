@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **53** 个脚本，其中 **0** 个缺头注释。
+共 **55** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -16,6 +16,7 @@
 | `capture-mcp-viewport.mjs` | MCP 面走查取证：五个工作台各一张图 + 一份文字摘要（默认 390×844，可用 --width/--height 换档）。 | Chrome / 自动起预览站 |
 | `capture-rule-editor.mjs` | 一次性取证：先注入门户会话（persist key 与 quote-hub 共享），再抓「匹配规则」编辑态。 | — |
 | `console-changed.mjs` | 「这次要不要重建 console 产物？」——一句话回答。 | — |
+| `dbx-partner-pull.mjs` | 指定机器一键拉取 DBX 生产配置（2026-11-24，零依赖）。 | — |
 | `dead-modules-guard.mjs` | 「孤儿模块」守卫：找出没有任何文件 import 它的源码文件。 | — |
 | `demo-backend.mjs` | 在线演示站的合成数据层（2026-11-14） | — |
 | `design-mock-data.mjs` | 设计验收 mock 数据（三中心全量形状）。 | — |
@@ -37,6 +38,7 @@
 | `verify-clean-clone.mjs` | 干净 clone 可构建性验证（2026-11-14） | — |
 | `verify-cls.mjs` | 加载期布局偏移（CLS）门禁（2026-11-24 v3.20）。 | Chrome / 自动起预览站 |
 | `verify-dbx-export.mjs` | DBX 一键导入配置导出 · 真实交互门禁（2026-11-24 v3.28）。 | Chrome / 自动起预览站 |
+| `verify-dbx-partner-pull.mjs` | 指定机器一键拉取的自证门禁（2026-11-24，零依赖、不出网）。 | — |
 | `verify-demo-host.mjs` | 示例宿主端到端验证（2026-11-14） | — |
 | `verify-demo-site.mjs` | 演示站无后端渲染守卫（2026-11-14） | Chrome |
 | `verify-density.mjs` | 视觉密度审计（2026-11-15） | Chrome |

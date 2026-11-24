@@ -121,6 +121,7 @@ dist/
 
 ### 设计验收脚本临时启动的 Chrome 用户目录
 .tmp-chrome*
+.tmp-partner-pull/
 
 ### 排查/取证临时产物（.recon）：只在本地使用，不入库（docs/MCP.md 里说明它可复现、可复原）
 .recon/

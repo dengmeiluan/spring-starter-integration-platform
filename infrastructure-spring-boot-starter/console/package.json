@@ -50,7 +50,9 @@
     "verify:prefs": "node scripts/verify-prefs-persist.mjs",
     "verify:cls": "node scripts/verify-cls.mjs",
     "verify:cls-selftest": "node scripts/verify-cls.mjs --self-test",
-    "verify:dbx": "node scripts/verify-dbx-export.mjs"
+    "verify:dbx": "node scripts/verify-dbx-export.mjs",
+    "verify:dbx-partner": "node scripts/verify-dbx-partner-pull.mjs",
+    "dbx:pull": "node scripts/dbx-partner-pull.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

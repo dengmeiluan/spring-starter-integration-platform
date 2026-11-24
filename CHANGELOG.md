@@ -42,6 +42,43 @@ TRUNCATE 投影表（表与索引重绑新文件）并从逻辑组表全量重�
 **2513 / 0 失败**；类型检查 0 错。5 条旧契约按新裁决重写并写明理由（左轨类名模板、
 信号链开关同容器、三列表第二轨禁 auto、样式行数基线 10780→10880）。
 
+### 新增（v3.31 指定机器一键拉取生产配置 · 2026-11-24）
+
+用户诉求：「某台机器拿生产配置，导入它自己的 DBX，配好生产只读，限制人群、限制机器」。
+
+- **机器侧脚本** `console/scripts/dbx-partner-pull.mjs`（零依赖）：读本机私钥 → 按
+  `METHOD
+PATH?QUERY
+TIMESTAMP
+NONCE
+sha256(body)` 签名 → GET 导出 → 落盘；
+  403 报文原样带出（「缺哪一层」直接可读）。
+- **门禁** `npm run verify:dbx-partner` **7/7**（不出网，自起验签对端）：签名导出落盘、
+  生产只读三件套、文件无密码、**错机器拒**、**重放拒**、**时间戳超容差拒**、仅测试域省略数。
+- **真机闭环（DBX 0.6.73）**：门禁产物导入 DBX → 列表读回 `read_only/is_production/badge`、
+  密码空 → `dbx-mcp 0.4.144` 对该连接 INSERT → `CONNECTION_READ_ONLY` 拦截。
+- 签名串单一构造点（`canonicalString`），服务器侧 `ProductionExportPartnerKeyTest` 钉同一格式。
+
+### 新增（v3.31 MCP 密钥「一键环境标识」· 2026-11-24）
+
+用户点名：MCP 连接暴露要能一键标环境。落地为 API-key 的环境作用域——签发/编辑面板新增
+「环境标识」tags（留空 = 不限制，填 qa/uat 即生效）：
+
+- **模型/存储**：`McpKeyRecord.environments` + `McpKeySpec.environments`；JDBC 幂等补列
+  `environments TEXT`（判例同 namespaces/field_allowlist，旧表自动补，null 保持
+  「不限制」而非第二态）。
+- **校验**：空白项 400（静默丢弃会造成「以为圈了 qa」的作用域错觉）；去重保序 + 小写归一
+  （与 `EnvironmentDomains` 的大小写不敏感同向）。
+- **下推**：`McpToolInvoker` 新增 `applyConnectionEnvironmentScope`，与 namespaces 同判例
+  ——写进 `query.environments` 由服务端 WHERE 过滤，**下推不后滤**（total 同口径）；
+  调用方显式环境与 key 作用域求交，空交集如实下推空集。
+- **口径纪律**：该字段**只收窄可见面**。生产环境即使列入，写/生产导出仍另需超管权限；
+  面板文案如实写明「只收窄可见范围，放不开任何写能力」。
+- **回显与审计**：`redacted()` 回显 `environments`（否则用户不知道这把 key 圈了什么）；
+  create/update/rotate 审计快照带 `env=[..]`。
+- **测试**：`McpKeyServiceTest` 新增签发归一/回显/清空/空白 400 一例（36/36）；
+  前端契约 4 条（类型/表单/载荷三处齐、勾了不落空、编辑不丢作用域、文案不吹牛）。
+
 ### 新增（v3.30 生产导出授权：超管 + 同网段 + RSA + OAuth · 2026-11-24）
 
 用户点名：能拿到 DBX 生产导出配置的入口必须收紧。含生产行的导出现在要过三层，

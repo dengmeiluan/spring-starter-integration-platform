@@ -152,3 +152,42 @@ infrastructure:
 ```json
 {"tool": "infra_connections", "action": "dbx-config", "arguments": {"exportToken": "…"}}
 ```
+
+## 指定机器一键拉取（「某台机器拿生产配置，导入它自己的 DBX」）
+
+用户原话：「某类、某台机器支持获取生产秘钥，让他导入到这台服务器的 DBX 中，并且配好生产只读，
+限制人群，限制机器，减少秘钥扩散」。三层限制全部在**服务端**判定，机器侧只证明身份：
+
+| 限制 | 落点 | 运维动作 |
+|---|---|---|
+| 限制人群 | key 权限需含 `infra:connection:export-production` | 只授给超级管理员角色 |
+| 限制机器 | RSA 私钥签名，服务端只存公钥 | 本机 `POST /dbx-config/partners` 签发，私钥**只回一次**交给那台机器 |
+| 限制网络 | 来源 IP 必须在 `allowed-cidrs` | 配置成与运行服务器同网段 |
+
+机器侧（无依赖脚本 `console/scripts/dbx-partner-pull.mjs`）：
+
+```bash
+INFRA_EXPORT_URL=https://infra.example.com/api/infrastructure/connections/dbx-config \
+INFRA_EXPORT_KEY_ID=ci-worker-01 \
+INFRA_PRIVATE_KEY_FILE=/etc/infra/export.key \
+INFRA_ACCESS_TOKEN=<宿主登录态，可选> \
+node dbx-partner-pull.mjs --out dbx-connections.json
+```
+
+拿到文件后 DBX「设置 → 导入连接」即可；生产行自带 `read_only/is_production/badge`，
+DBX 侧任何写入都会被 `CONNECTION_READ_ONLY` 拦住。私钥**永不进入**导出文件与日志。
+
+签名串（两侧各有一条测试钉死，跨语言漂移会同时红）：
+
+```
+METHOD \n PATH?QUERY \n TIMESTAMP \n NONCE \n sha256Hex(body)
+```
+
+**门禁** `npm run verify:dbx-partner`（7/7，零依赖不出网）：正常签名导出落盘 /
+生产只读三件套 / 文件无密码 / **错机器被拒** / **重放被拒** / **时间戳超容差被拒** /
+仅测试域省略数如实。服务器侧 `ProductionExportPartnerKeyTest` 覆盖同一签名串。
+
+**本机真机闭环（DBX 0.6.73）**：门禁产物 `pulled.json` → `POST /api/connection/save`
+导入 → 列表读回 `read_only=true / is_production=true / badge=connection / password=""` →
+`dbx-mcp 0.4.144` 对该连接执行 INSERT → `CONNECTION_READ_ONLY ... SQL write blocked`。
+仅使用测试/合成坐标。

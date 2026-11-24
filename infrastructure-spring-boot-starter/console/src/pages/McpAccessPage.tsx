@@ -471,6 +471,11 @@ interface KeyDraft {
    */
   namespaces: string[];
   /**
+   * 环境标识（2026-11-24「一键环境标识」）：留空 = 不限制；非空 = 该 key 只能触达所列环境。
+   * 连接/配置/导出三面下推；生产环境另需超管权限（本字段只收不放）。
+   */
+  environments: string[];
+  /**
    * 按连接覆盖（2026-11-21 波8；2026-11-22 match 键扩五选一）：编辑器形状的条目列表。
    * 空数组 = 不启用；提交侧 scopeOverridesForSubmit（有效条目才进 wire 形状，
    * 编辑保存的清空由 submitDraft 按 editingId 显式传空数组）。
@@ -493,6 +498,7 @@ const EMPTY_DRAFT: KeyDraft = {
   // 默认收字段——字段目录是全量坐标+账号，默认勾上反而是默认放开）
   fieldAllowlist: [],
   namespaces: [],
+  environments: [],
   scopeOverrides: [],
   expiresInDays: 0,
 };
@@ -2660,6 +2666,7 @@ const openIssueFormFromTemplate = useCallback((key: McpKeyRecord) => {
     // 收窄配置同属「口径的一部分」：模板副本默认继承同等收窄（走归一收编大小写漂值）
     fieldAllowlist: normalizeFieldSelection(key.fieldAllowlist ?? []),
     namespaces: normalizeNamespaces(key.namespaces ?? []),
+    environments: normalizeNamespaces(key.environments ?? []),
     // 按连接覆盖同判例（2026-11-21 波8）：模板副本继承同等覆盖（容错归一，脏条目丢弃）
     scopeOverrides: normalizeScopeOverrides(key.scopeOverrides ?? []),
   });
@@ -2692,6 +2699,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     // 收窄两维同理预填现值（归一防脏值进 checkbox；空=不限制，勾选组全不勾）
     fieldAllowlist: normalizeFieldSelection(key.fieldAllowlist ?? []),
     namespaces: normalizeNamespaces(key.namespaces ?? []),
+    environments: normalizeNamespaces(key.environments ?? []),
     // 按连接覆盖（2026-11-21 波8）同理预填现值：wire 形容错归一为编辑器形状
     scopeOverrides: normalizeScopeOverrides(key.scopeOverrides ?? []),
   });
@@ -2717,6 +2725,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       const data = await scopePreview({
         credentialScope: draft.credentialScope,
         ...scopePayloadForSubmit(draft.fieldAllowlist, draft.namespaces),
+        ...(draft.environments.length ? { environments: draft.environments } : {}),
         ...scopeOverridesForSubmit(draft.scopeOverrides),
       });
       setScopePreviewData(data);
@@ -2727,7 +2736,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     } finally {
       setScopePreviewLoading(false);
     }
-  }, [draft.credentialScope, draft.fieldAllowlist, draft.namespaces, draft.scopeOverrides]);
+  }, [draft.credentialScope, draft.fieldAllowlist, draft.namespaces, draft.environments, draft.scopeOverrides]);
 
   /*
    * 2026-11-21 波8 任务3：临时口径快捷签发——一次点击同时落「窄口径 + 短命」：
@@ -2808,6 +2817,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       // 细粒度收窄两维（2026-11-21 K7）：归一后为空不带字段（=不限制，与后端 null
       // 语义对齐）；清除全部勾选后保存，请求不带 fieldAllowlist 即回到不限制
       ...scopePayloadForSubmit(draft.fieldAllowlist, draft.namespaces),
+      // 环境标识（2026-11-24「一键环境标识」）：留空不带（= 不限制）
+      ...(draft.environments.length ? { environments: draft.environments } : {}),
       // 按连接覆盖（2026-11-21 波8）：有效条目才带（空不带）。与上面两维的「空=不带」
       // 不同——后端对 scopeOverrides 是「不带=不改、空数组=清空」，**编辑保存**时
       // 条目被删光要显式传空数组，否则「删光再保存」变成「没改」（口径留在旧值）。
@@ -5031,6 +5042,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             ? `已勾 ${draft.fieldAllowlist.length} 项 · 只放行所列字段`
             : '未启用 · 默认不限制'}）
           {draft.namespaces.length ? ` · ns ${draft.namespaces.length} 个` : ''}
+          {draft.environments.length ? ` · 环境 ${draft.environments.join('/')}` : ''}
         </summary>
         <div className="mcp-details-body">
           <p className="mcp-note mcp-note-tight">
@@ -5124,6 +5136,24 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </div>
             );
           })}
+          <div className="mcp-field-group">
+            <span className="mcp-field-label">环境标识（{draft.environments.length} 个）</span>
+            {/* 一键环境标识（2026-11-24）：tags 开放词表（宿主自定义环境名），留空 = 不限制。
+                生产环境即使列入也仍需超管权限——这里只收窄可见面，绝不放大权限。 */}
+            <Select
+              mode="tags"
+              size="small"
+              aria-label="新密钥的环境标识限定"
+              value={draft.environments}
+              onChange={(value) => setDraft({ ...draft, environments: normalizeNamespaces(value) })}
+              placeholder="qa / uat"
+              popupMatchSelectWidth={false}
+            />
+            <p className="mcp-note mcp-note-tight">
+              留空 = 不限制；填 qa/uat 后该 key 的连接、配置与导出都只看得见这些环境。
+              生产环境另需超级管理员权限（本项只收窄可见范围，放不开任何写能力）。
+            </p>
+          </div>
           <div className="mcp-field-group">
             <span className="mcp-field-label">命名空间（{draft.namespaces.length} 个）</span>
             {/* mode=tags：ns 是开放词表（宿主自定义），不能给死 options；aria-label
