@@ -696,6 +696,19 @@ export function configEntriesMock(namespaceId) {
 }
 
 /**
+ * 新建配置的预览面（与 POST /config-center/publish 的 CREATE 哨兵同语义）：
+ * 真把条目加进内存列表，否则预览里「新建成功」后列表永远没有这份文件——
+ * 点了成功却查无此物，比按钮不可用更误导。
+ */
+export function addConfigEntryMock(namespaceId, row) {
+  const rows = CONFIG_ENTRIES[namespaceId];
+  if (!Array.isArray(rows) || !row?.dataId) return null;
+  if (rows.some((item) => item.dataId === row.dataId && item.group === (row.group ?? ''))) return null;
+  rows.push(row);
+  return row;
+}
+
+/**
  * 受控删除（2026-11-21 波10 W-F3，flat-preview 的 POST /config-center/delete 消费）：
  * 真删内存态并回后端契约回执（namespaceId/group/dataId/deletedMd5/deletedAtEpochMs）。
  * 删不到返回 null（调用方按 CONFIG_NOT_FOUND / 404 回）——与后端「该配置已不存在」

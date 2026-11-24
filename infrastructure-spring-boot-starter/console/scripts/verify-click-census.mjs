@@ -1008,6 +1008,46 @@ await sleep(700);
 const delConfirm = await visibleText('.ant-popconfirm, .ant-modal-confirm, .ant-modal');
 record('服务配置', '行右键删除有确认步', delMenuOpened && delClicked && delConfirm.length > 0, delConfirm.slice(0, 80));
 await dismiss();
+// 新建配置：页头入口 → 坐标+草稿 → 正式发布（CREATE 哨兵）→ 列表真出现 → 清理
+const createdId = `e2e-created-${Date.now().toString().slice(-6)}.properties`;
+const createOpened = await clickText('^新建配置$');
+await sleep(1200);
+const createIdFocused = await evalJs(`(() => {
+  const i = [...document.querySelectorAll('input[aria-label="新建配置的 Data ID"]')].find((n) => n.getClientRects().length);
+  if (!i) return false;
+  i.focus();
+  return true;
+})()`);
+await send('Input.insertText', { text: createdId });
+await sleep(300);
+const createBodyFocused = await evalJs(`(() => {
+  const ta = [...document.querySelectorAll('.ant-drawer textarea')].find((n) => n.getClientRects().length);
+  if (!ta) return false;
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  return true;
+})()`);
+await send('Input.insertText', { text: '# e2e create probe\ne2e.created=true' });
+await sleep(300);
+const createPublishClicked = await clickText('^正式发布…$', { scope: '.ant-drawer' });
+await sleep(900);
+const createConfirmText = await visibleText('.ant-modal-confirm, .ant-modal');
+const createConfirmed = await clickText('^确认发布$', { scope: '.ant-modal-confirm, .ant-modal' });
+await sleep(1800);
+const createToast = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ')`);
+await dismiss();
+const createdListed = await evalJs(`document.body.innerText.includes(${JSON.stringify(createdId)})`);
+const createdContent = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=DEFAULT_GROUP&dataId=${createdId}', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('e2e.created=true'))`);
+// 清理（mock 内存）：受控删除端点，列表接口不再有这份
+const createCleaned = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-qa-0001', group: 'DEFAULT_GROUP', dataId: ${JSON.stringify(createdId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
+const createGone = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/configs?namespaceId=ns-qa-0001', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => !JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(createdId)}))`);
+record('服务配置', '新建配置→发布→列表出现→可删除全链',
+  createOpened && createIdFocused && createBodyFocused && createPublishClicked
+    && /新建/.test(createConfirmText) && createConfirmed
+    && /已新建/.test(String(createToast)) && createdListed && createdContent
+    && createCleaned && createGone,
+  JSON.stringify({ createOpened, createIdFocused, createBodyFocused, createPublishClicked, createConfirmed, toast: String(createToast).slice(0, 40), createdListed, createdContent, createCleaned, createGone }));
+await dismiss();
 // 暗色：portal 根必须拿到暗色 --ant-*（宿主深色下抽屉此前整块发白）
 await clickText('切换深色主题|切换浅色主题');
 await sleep(600);

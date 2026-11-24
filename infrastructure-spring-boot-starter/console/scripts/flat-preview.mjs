@@ -57,6 +57,7 @@ import {
   SAVED_VIEWS_MOCK,
   CONFIG_NAMESPACES_MOCK,
   configEntriesMock,
+  addConfigEntryMock,
   configGroupsMock,
   configContentMock,
   configDiffMock,
@@ -388,12 +389,29 @@ function mutate(method, path, body, search) {
       return { __status: 403, code: 'PRODUCTION_PUBLISH_FORBIDDEN', message: '预览：生产命名空间默认禁发' };
     }
     const md5 = fnvMd5(content);
+    const createMode = body?.baseMd5 === 'CREATE';
+    const groupKey = group ?? '';
+    const existing = configEntriesMock(namespaceId).find((row) => row.dataId === dataId && row.group === groupKey);
+    if (createMode && existing) {
+      // 与真实端点同语义：CREATE 哨兵撞上同名配置 → 409，宁可拒绝也不静默覆盖
+      return { __status: 409, code: 'PUBLISH_CONFLICT', message: '预览：同名配置已存在（CREATE 哨兵被拒）' };
+    }
     configOverrides.set(configKeyOf(namespaceId, group, dataId), content);
-    const entry = configEntriesMock(namespaceId).find((row) => row.dataId === dataId && row.group === (group ?? ''));
-    if (entry) entry.sizeBytes = Buffer.byteLength(content, 'utf8');
+    if (existing) {
+      existing.sizeBytes = Buffer.byteLength(content, 'utf8');
+    } else if (createMode) {
+      // 新建要真出现在列表里：格式按扩展名推断（页面同口径），public 视分组留空
+      const format = /\.ya?ml$/i.test(dataId) ? 'YAML'
+        : /\.json$/i.test(dataId) ? 'JSON'
+          : /\.xml$/i.test(dataId) ? 'XML'
+            : /\.properties$/i.test(dataId) ? 'PROPERTIES' : 'TEXT';
+      addConfigEntryMock(namespaceId, {
+        dataId, group: groupKey, format, publicGroup: groupKey === '', sizeBytes: Buffer.byteLength(content, 'utf8'),
+      });
+    }
     configPublishLog.unshift({
       atEpochMs: Date.now(), namespaceId, group: group ?? null, dataId, contentMd5: md5,
-      operator: '演示用户', success: true, reasonCode: null, opType: 'PUBLISH',
+      operator: '演示用户', success: true, reasonCode: null, opType: createMode ? 'CREATE' : 'PUBLISH',
     });
     return { namespaceId, group, dataId, md5, publishedAtEpochMs: Date.now() };
   }
