@@ -30,6 +30,7 @@
 | 运维 | 生产未配 `infrastructure.mcp.key-encryption-key`：每次重启已签发 MCP key 密文不可解（22:39 重启日志实报 WARN） | quotehub yml 暴露 `QUOTEHUB_INFRA_MCP_KEY_ENCRYPTION_KEY`；生产 `.env`（root:0600）注入 64-hex 随机主密钥（经 SFTP 上传补丁 + sudo 原子替换，密钥不回显、不进命令行）；22:53 重启后日志**不再出现**该 WARN。此前随机密钥加密的旧 key 无法恢复，需重签 |
 | 运维 | 生产未配 `infrastructure.console-base-url`：Nacos 资源的 `console-link` 恒 `CONSOLE_LINK_UNAVAILABLE`（用户要「实例链接给我发下」不可答） | 生产 `.env` 注入 `QUOTEHUB_INFRA_CONSOLE_BASE_URL=https://quotehub.innodealing.com/quotehub/infrastructure-console`（只读链接基址，无凭据）并 `--mode restart`；重启后复核：版本 20261124.225307、console 200、infra-mcp 200、启动尾段 key-encryption 告警 0 条 |
 | 验收 | Windows 单文件 EXE（85.4MB `infra-mcp.exe`）只对 mock 端点验过，未对真实宿主验 | `mcp/tests` 20/20（含 EXE stdio→真实形态 HTTP：Authorization 注入、SSE 抽帧、并发不阻塞）；再对真实 2.0.129 宿主直连：`initialize` 得 `infrastructure-console 2.0.5`，`tools/list` 6 工具（connections/resources/platform_links/session/config_center/unified_search） |
+| 验收 | 页面请求「可取消」：内容全量扫描/DBX 慢读只能干等，切页后 XHR 仍跑 | `verify:cancel` **14/14**：扫描中「取消检索」→ 面板落「已取消检索」且服务端观测 `canceled=1`（真断连，不是换文案）、不误报失败/不上屏半截；可重复取消；DBX 慢读在换页时 `xhrAborts=1 controllerAborts=1 dbxCanceled=1`。`verify:stale-guard` **3/3**：慢请求 1502ms/快 2ms 竞态下最终不出现旧 key 行 |
 
 ## 1. 本轮已修复
 
