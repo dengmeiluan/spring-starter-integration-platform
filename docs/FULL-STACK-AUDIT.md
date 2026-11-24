@@ -56,7 +56,7 @@
 | P1 | **微信/iOS 三处结构性抖动源**：viewport 缺 `viewport-fit=cover`（底部 safe-area 恒 0）；系统/微信字体放大会撑破紧凑布局；窄档输入 <16px 聚焦触发自动放大（「点一下整页抖一下」）；安卓点击灰闪 | index.html 加 `viewport-fit=cover`；`html` 锁 `text-size-adjust:100%`、`-webkit-tap-highlight-color:transparent`；≤640px 可编辑控件 16px。390 实测：viewport 含 cover、computed textAdjust=100%、tap=rgba(0,0,0,0)、scrollWidth=clientWidth=390；密度 6/6、四档可达 240/240 |
 | 清理 | lint 基线被并行提交打成 1>0 | `McpAccessPage` 移除模块级 `notify` 的多余依赖；lint 0/baseline 0，前端 2543/0 |
 | 发布 | quotehub 生产 **20261125.001124**（starter **2.0.131.RELEASE**） | 远端复核：version=20261125.001124；console 200 且 index.html 含 `viewport-fit=cover`；jar 内 starter 2.0.131、console 产物含 2.0.131.RELEASE；quotehub dist 构建号 20261125.001124；临时 key 仍为 0、密钥告警 0 |
-| 未决 | 系统「减少动画」下 antd 6.5.4 弹层停在视口外（并行会话已记录） | 本机用 CDP reduce 仿真未能定位到触发控件（连接页筛选非 antd Dropdown、主题入口已改版）；下一轮改用 MCP 页 antd Select/Dropdown 复现后再做 media-query 级 `motion:false` 修复 |
+| 未决 | 系统「减少动画」下 antd 6.5.4 弹层停在视口外（并行会话已记录） | **→ 2.0.132 已定性并修复**（根因见 §0.5） |
 
 ## 0.4 2.0.131 生产实测复核（临时只读 key，验后即移除）
 
@@ -68,6 +68,17 @@
 | 消费者组真值 | `agent-recharge-group`（env qa,uat）detail：`state=Stable`、`memberCount=2`、`committedPartitions=1`、`lagTotal=0`、`lagMax=0` |
 | Topic 分区 | `kite_quickfix_datafeed_origin`（env uat）：locations=**19**、partitionCount=**1**、replicaCount=**3** |
 | 安全收尾 | 临时 key 行 `.env` 5→0（AFTER=0，env 共 142 行）→ 重启 → 旧 token 调 `tools/call` 回 **-32001 UNAUTHORIZED**；本地 token 文件、含密 `.env` 副本、SSH 隧道（127.0.0.1:17788）全部删除/关闭；生产可写能力全程未启用（key 仅 3 个 view 权限 + `allow-write=false`） |
+
+## 0.5 2.0.132 「减少动效」弹层可达性（2026-11-25）
+
+| 项 | 实测证据与处置 |
+|---|---|
+| 现象 | 系统开「减少动态效果」后 antd 弹层停视口外：`inset: -4850px auto auto -7640px`（与此前并行记录一致） |
+| 最小复现 | 空 antd 6.5.4 页（Select/Dropdown/Tooltip/Popover）在 reduce 下**正常**；仅注入 console 的全局 reduce 规则（`transition-duration:.01ms !important`）后复现，数值分毫不差 |
+| 根因 | 全局规则只给 duration、不给 transition-property，浏览器按默认 `all` 生效 → rc-trigger 的 onAlign 复位测距（left=0/top=0）成为过渡，读到旧坐标 → offset 反复累加（-7640 = 88 − 7728，-4850 = 124 − 4974），弹层飞出 |
+| 修法 | 弹层根（Select/Dropdown/Menu/Popover/Tooltip/Picker/Cascader/TreeSelect/Message/Notification）在 reduce 下恢复 `transition-property: opacity; transition-duration: .2s`——定位瞬时、入场纯淡入（正是减少动效期望），opacity 过渡同时保证 rc-motion 收到 transitionend |
+| 门禁 | 新增 `verify:reduce-motion` **9/9**：reduce 档弹层在视口内（rect=104,275 240×128，vp=764×485）、computed transition-property=opacity、可见、Esc 可关；常规档同位置；**负控**注入旧规则 → x=-7640，撤除 → x=104 |
+| 回归 | 前端 typecheck 0 / lint 0 / 单测 2543 过 0 挂；样式行预算按判例 10990→11001；`scripts/README` 重新生成（63 脚本） |
 
 ## 1. 本轮已修复
 

@@ -17,7 +17,7 @@
 | **真实宿主的 MCP 工具调用** | 2026-11-24 **已验**：向生产 `.env` 临时注入仅 view + `allow-write=false` 的 bootstrap key（验完即移除并重启），对生产实例跑通闭环 19/19、取消契约 3/3、测试数据面（表 7 列/4 索引/162688 行、qa↔uat 差异 1 行）。剩余边界：**慢调用 >2s 的 ASYNC_ACCEPTED 未在真机触发**（宿主所有测试数据面均 <200ms 或快速失败），异步/取消状态机由 `McpCancellationTest` 9/9 钉住 |
 | **深色主题下的全部新配色** | 配色守卫量的是 token 对比度，不是实际渲染 | 对比度守卫（`designTokenContracts`）按 token 计算，与主题无关；但**"哪种颜色在暗色下真的好看"没测过** |
 | **微信 WebView 真机** | 本机无微信客户端/安卓设备，且仓规验证只用测试环境；Chromium 移动仿真（390×844）与 host 240/240 可达性已过，但 X5/iOS WebView 的字体缩放、安全区、`visualViewport` 差异未实测 | 布局用 `100dvh/safe-area` 与 `-webkit-text-size-adjust` 的静态守卫；微信内仍需按同一组判据人工复验 |
-| **消费组真实样本（在线/滞后）** | 生产目录里的测试环境消费组所在来源未启用（`SOURCE_DISABLED`），无法拿到真实 `state/memberCount/lagTotal`；测试宿主同样缺可用的 Kafka 数据面 | 字段形状由 `formatConsumerGroupDetails` 白名单与单测钉住；取消门禁在生产能检索到测试 CG 但详情被来源门挡住，属配置事实 |
+| ~~**消费组真实样本（在线/滞后）**~~ → **已验（2.0.131 生产只读 key）** | —— | `agent-recharge-group`（env qa,uat）`consumer-group-detail` 真机返回 `state=Stable`、`memberCount=2`、`committedPartitions=1`、`lagTotal=0`、`lagMax=0`；字段白名单仍由 `formatConsumerGroupDetails` 单测钉住。剩余边界：**高 lag / 非 Stable 的异常样本**尚未遇到，生产命名空间消费组按底线不读 |
 | **生产命名空间配置内容 diff** | 按「验证只用测试环境」底线，只对 qa↔uat 跑了真实 diff（1 行差异）；生产命名空间原文未在验证中读取 | 同一 `diff` 动作/服务链已在测试命名空间真机通过（82ms）；生产读取仅受凭据/掩码策略约束 |
 | **真实 quotehub 宿主内的嵌入** | 本仓用同源 iframe 1440×606 模拟 AdminLayout 的真实内高（`verify:quotehub` 7/7：无页面滚动/首行可见/抽屉 ≤2s/开合不推表格/606↔720 往返零跳动），但真实宿主的 CSP、跨域策略、父窗滚动与外层 136px 上下预算未接入 | 覆盖了「iframe 内高 606 时控制台自身布局与交互」这一半；**发布后仍需在真实 quotehub 页面按同一组判据复验** |
 
@@ -28,7 +28,7 @@
 
 | 项 | 为什么没验 | 间接证据 |
 |---|---|---|
-| **portal 浮层的实际位置**（导出 CSV 下拉、Select 弹层） | headless + CDP 视口仿真下，程序化测量读到 `left = -10×视口宽`、尺寸 `0×0`，而截图里菜单根本没打开（§10.18） | 浮层由 antd 负责定位；**要判"跑出屏幕"必须用真实浏览器人工看** |
+| ~~**portal 浮层的实际位置**（导出 CSV 下拉、Select 弹层）~~ → **已定性并修复（2.0.132）** | 当时的 `left=-10×视口宽` 不是探针不可信，而是**真实缺陷**：系统「减少动态效果」下，全局 `transition-duration:0.01ms` 让 rc-align 的复位测距变成过渡，弹层停在 `inset:-4850/-7640`。只要用**真实鼠标事件**（mousedown/mouseup）打开并等 750ms，程序化测量就是可靠的 | 新增 `verify:reduce-motion`（9/9，含负控：注入旧规则后弹层 x=-7640，撤除恢复 x=104）；常规档弹层同在视口内。剩余边界：**"观感是否舒适"仍要人眼**，几何可达性已有门禁 |
 | **「下载配置」的文件是否真的落到用户磁盘** | 沙箱不允许 Chrome 往工作区写文件，headless 也默认丢弃下载 | **触发与内容都验过**：CDP `Browser.downloadWillBegin` 证明按钮真的发起了下载；拦截 `URL.createObjectURL` 拿到 219 字符的**合法 JSON**（顶层 `mcpServers`，`Authorization` 是占位符 `<YOUR_MCP_TOKEN>` 而不是明文）。只剩「文件落盘」这一步没在自动化里看到 |
 | **剪贴板写入是否真的成功** | headless 默认「文档未聚焦」，`navigator.clipboard.readText()` 会抛 `Document is not focused` | **已验**（做法：`Browser.grantPermissions` 给 `clipboardReadWrite` + `Emulation.setFocusEmulationEnabled`，再点按钮读回剪贴板）：内容是完整的 102 字符检测命令，token 是占位符 `<YOUR_MCP_TOKEN>`；复制成功时不弹兜底弹层，失败时才弹——两条路径都对 |
 

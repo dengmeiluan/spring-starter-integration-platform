@@ -1307,6 +1307,19 @@ html[data-theme='dark'] .ant-empty-image {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  /* 弹层根必须豁免上面这条（2026-11-25 复现定位）。只给 duration 不给
+     transition-property，浏览器按默认 all 生效——rc-trigger 的 onAlign 会
+     把弹层复位到 left=0/top=0 再量尺寸，0.01ms 也让这次复位成为过渡，
+     读到的仍是旧坐标，offset 反复累加后弹层停在 inset:-4850/-7640（实测）。
+     这里只留 opacity：定位属性瞬时生效，入场退化为纯淡入——正是
+     「减少动效」想要的；opacity 过渡也能让 rc-motion 收到 transitionend。 */
+  :where(.ant-select-dropdown, .ant-dropdown, .ant-dropdown-menu,
+         .ant-popover, .ant-tooltip, .ant-picker-dropdown, .ant-cascader-dropdown,
+         .ant-select-tree-dropdown, .ant-message-notice, .ant-notification-notice) {
+    transition-property: opacity !important;
+    transition-duration: 0.2s !important;
+  }
 }
 
 /* 环境徽标（v3，跨页唯一口径）：旧实现用 antd 预设色名 warning/processing，

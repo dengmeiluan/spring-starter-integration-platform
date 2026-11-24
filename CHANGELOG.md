@@ -8,6 +8,19 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 新增/修复（2.0.132 「减少动效」弹层可达性 · 2026-11-25）
+
+- **系统开启「减少动态效果」后 antd 弹层停在视口外**（inset:-4850/-7640）：全局
+  reduce 兜底只写 `transition-duration:0.01ms`，浏览器按默认 `transition-property:all`
+  生效，rc-trigger 的 onAlign 复位测距（left=0/top=0）也被当成过渡，读到旧坐标，
+  offset 反复累加后弹层飞出。修法：弹层根（Select/Dropdown/Popover/Tooltip/Picker/
+  Message 等）只保留 `opacity` 过渡——定位属性瞬时生效、入场退化为纯淡入（正是
+  「减少动效」期望），opacity 过渡也让 rc-motion 收到 transitionend。
+- 新增门禁 `verify:reduce-motion`（9/9）：MCP 页筛选 Select 在 reduce/常规两档弹层
+  均落在视口内、reduce 档 computed transition-property 必须为 opacity；**内置负控**
+  注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
+  safe-area 基线沿用 2.0.131。
+
 ### 新增/修复（2.0.131 微信/移动 WebView 基线 · 2026-11-24）
 
 - **微信/iOS 抖动三源收口**：`viewport` 补 `viewport-fit=cover`（此前底部导航的
