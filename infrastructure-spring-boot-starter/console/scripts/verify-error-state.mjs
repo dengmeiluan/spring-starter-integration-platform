@@ -34,14 +34,28 @@ try {
 
 const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', [
   '--remote-debugging-port=' + DEBUG_PORT, '--headless=new', '--no-first-run', '--no-sandbox',
-  '--user-data-dir=' + join(process.cwd(), '.tmp-chrome-errstate'), 'about:blank',
+  // user-data-dir 必须随调试口走：固定目录被上一个实例锁住时，Chrome 会静默退出
+  //（实测 FAIL_DEBUG_PORT=9445 时 9445 根本没被监听，六页全 0 字的第二处假红根因）。
+  '--user-data-dir=' + join(process.cwd(), `.tmp-chrome-errstate-${DEBUG_PORT}`), 'about:blank',
 ], { stdio: 'ignore' });
 await sleep(5000);
 
+// 2026-11-25 修复：此前拉页面清单硬编码 9333，而 Chrome 用 DEBUG_PORT 启动——设了
+// FAIL_DEBUG_PORT 时会连到**别人的旧页面**，六页全 0 字的假红就是这么来的。
+// 2026-11-25 修复 2：json/list 里有多个页面时不能取第一个（可能是别的会话的 target），
+// 必须挑**自己刚开的空白 target**，否则注入的失败层打不到被测页面上。
 let page = null;
 for (let i = 0; i < 20 && !page; i += 1) {
-  try { const t = await (await fetch('http://127.0.0.1:9333/json/list')).json(); page = t.find((x) => x.type === 'page'); } catch { /* wait */ }
+  try {
+    const t = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)).json();
+    const pages = t.filter((x) => x.type === 'page');
+    page = pages.find((x) => x.url === 'about:blank' || x.url === '') || pages[pages.length - 1];
+  } catch { /* wait */ }
   if (!page) await sleep(1000);
+}
+if (!page) {
+  console.error(`  ✗ 调试口 ${DEBUG_PORT} 上没有可用页面`);
+  process.exit(2);
 }
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener('open', r));
@@ -153,9 +167,11 @@ for (const theme of ['light', 'dark']) {
     await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?t=${Date.now()}#/${route}` });
     // 固定 4.6s 在冷缓存下会量到上一屏（实测 light 首屏把 config-center 当成 resource-locator）：
     // 改为等「错误面已出现」再判，超时也照常评估并如实报 0 横幅。
+    // 2026-11-25 修复 3：原判据「hash 已变 + 无骨架屏」在**尚未挂载**时也成立（hash 可能
+    // 还没变的瞬间读到 body=0 字，六页全 0 字的第三处假红根因）。必须要求真实内容在场。
     for (let i = 0; i < 48; i += 1) {
       const probe = await send('Runtime.evaluate', {
-        expression: `location.hash === '#/${route}' && !document.querySelector('.ant-skeleton') && !document.querySelector('.infra-resource-skeleton')`,
+        expression: `location.hash === '#/${route}' && !document.querySelector('.ant-skeleton') && !document.querySelector('.infra-resource-skeleton') && ((document.body && (document.body.innerText || '').trim().length) > 40)`,
         returnByValue: true,
       });
       if (probe.result?.result?.value) break;
