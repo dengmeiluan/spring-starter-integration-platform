@@ -460,6 +460,21 @@ record('连接中心', '批量预检并生成有出口（面板/禁用原因/如
 await dismiss();
 await evalJs(`document.querySelector('tbody tr.ant-table-row .ant-checkbox-input')?.click()`);
 await sleep(400);
+// 刷新来源：有实时通道→进度抽屉；无通道（预览）→如实提示。两者都算可复现。
+const connRefreshClicked = await clickText('^刷新来源$');
+let connRefreshExit = { drawer: false, toast: '' };
+for (let i = 0; i < 30; i += 1) {
+  connRefreshExit = await evalJs(`(() => {
+    const drawer = [...document.querySelectorAll('.ant-drawer')].some((n) => n.getClientRects().length && /来源|刷新/.test(n.innerText || ''));
+    const toast = [...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ');
+    return { drawer, toast: toast.slice(0, 80) };
+  })()`);
+  if (connRefreshExit.drawer || connRefreshExit.toast) break;
+  await sleep(150);
+}
+record('连接中心', '刷新来源动作有反馈', connRefreshClicked && (connRefreshExit.drawer || connRefreshExit.toast.length > 0),
+  connRefreshExit.drawer ? '进度抽屉' : connRefreshExit.toast);
+await dismiss();
 
 /* ── 资源中心 ─────────────────────────────────────────────── */
 await openRoute('resource-locator', 'tbody tr.ant-table-row');
@@ -1247,6 +1262,39 @@ const clientCopyExit = await evalJs(`(() => {
   return modal || toast;
 })()`);
 record('MCP 接入', '客户端配置复制有可见出口', clientCopy && clientCopyExit, '');
+// 下载配置要真产出 <client>-mcp.json（钩住 anchor.download 核文件名）
+await evalJs(`(() => {
+  window.__censusAnchorClick = HTMLAnchorElement.prototype.click;
+  window.__censusDownload = null;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.download) { window.__censusDownload = this.download; return; }
+    return window.__censusAnchorClick.call(this);
+  };
+})()`);
+// UI 添加型客户端（snippet=ui）没有「下载配置」——逐家试到某个有配置文件的形态
+let clientDownloadClicked = false;
+let clientDownloadName = null;
+for (let i = 0; i < 24 && !clientDownloadClicked; i += 1) {
+  const picked = await evalJs(`(() => {
+    const chips = [...document.querySelectorAll('.mcp-client-chip')]
+      .filter((n) => n.getClientRects().length && !/不是客户端/.test(n.innerText || ''));
+    const chip = chips[${i}];
+    if (!chip) return false;
+    chip.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
+  if (!picked) break;
+  await sleep(600);
+  clientDownloadClicked = await clickText('^下载配置$');
+  if (clientDownloadClicked) {
+    await sleep(600);
+    clientDownloadName = await evalJs('window.__censusDownload');
+  }
+}
+await evalJs('HTMLAnchorElement.prototype.click = window.__censusAnchorClick; window.__censusDownload = null;');
+record('MCP 接入', '下载客户端配置真产出文件',
+  clientDownloadClicked && /-mcp\.json$/.test(String(clientDownloadName)),
+  `clicked=${clientDownloadClicked} file=${String(clientDownloadName)}`);
 await dismiss();
 
 // 调用审计：状态筛选真作用（触发器变 + 出现「清空筛选」），明细 CSV 真产出文件
@@ -1302,6 +1350,15 @@ await evalJs('HTMLAnchorElement.prototype.click = window.__censusAnchorClick; wi
 record('MCP 接入', '审计导出 CSV 真产出文件',
   auditCsvClicked && /^mcp-calls-.*\.csv$/.test(String(auditDownloadName)),
   `file=${String(auditDownloadName)}`);
+await dismiss();
+const digestClicked = await clickText('^复制摘要$');
+await sleep(900);
+const digestExit = await evalJs(`(() => {
+  const modal = [...document.querySelectorAll('.ant-modal, [role=dialog]')].some((n) => n.getClientRects().length);
+  const toast = [...document.querySelectorAll('.ant-message-notice, [role=status]')].some((n) => (n.innerText || '').trim().length > 0);
+  return modal || toast;
+})()`);
+record('MCP 接入', '审计复制摘要有可见出口', digestClicked && digestExit, '');
 await dismiss();
 
 // 安全底线：生产命名空间的发布/回滚在预览里也与宿主同口径拒绝（403 + 结构化码），
