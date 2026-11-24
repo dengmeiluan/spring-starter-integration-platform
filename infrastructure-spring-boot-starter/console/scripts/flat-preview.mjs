@@ -418,6 +418,10 @@ function mutate(method, path, body, search) {
   if (method === 'POST' && path.endsWith('/infrastructure/config-center/rollback')) {
     const { namespaceId, group, dataId, nid } = body || {};
     if (!namespaceId || !dataId) return { __status: 400, code: 'INVALID_REQUEST', message: '预览：缺少坐标' };
+    // 与宿主默认策略同语义：生产命名空间默认禁回滚（预览也演示这条 403 文案）
+    if (CONFIG_NAMESPACES_MOCK.find((ns) => ns.namespaceId === namespaceId)?.environment === 'prd') {
+      return { __status: 403, code: 'PRODUCTION_ROLLBACK_FORBIDDEN', message: '预览：生产命名空间默认禁止回滚' };
+    }
     const content = `# ${dataId} @ ${namespaceId} / ${group ?? ''}\n# 已回滚到历史版本 nid=${nid}\nserver.port=8080\nquote.cache.ttl-seconds=120\n`;
     const md5 = fnvMd5(content);
     configOverrides.set(configKeyOf(namespaceId, group, dataId), content);

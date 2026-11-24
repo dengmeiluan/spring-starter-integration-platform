@@ -1304,6 +1304,20 @@ record('MCP 接入', '审计导出 CSV 真产出文件',
   `file=${String(auditDownloadName)}`);
 await dismiss();
 
+// 安全底线：生产命名空间的发布/回滚在预览里也与宿主同口径拒绝（403 + 结构化码），
+// 预览站不能把「生产可写」教成可点的假能力。
+const prdPublishProbe = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/publish', {
+  method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' },
+  body: JSON.stringify({ namespaceId: 'ns-prd-0002', group: 'DEFAULT_GROUP', dataId: 'quote-trade-service.properties', content: 'x=1', baseMd5: null }),
+}).then(async (r) => r.status + ':' + (await r.text()).includes('PRODUCTION_PUBLISH_FORBIDDEN'))`);
+const prdRollbackProbe = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/rollback', {
+  method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' },
+  body: JSON.stringify({ namespaceId: 'ns-prd-0002', group: 'DEFAULT_GROUP', dataId: 'quote-trade-service.properties', nid: 1024, expectedMd5: 'x' }),
+}).then(async (r) => r.status + ':' + (await r.text()).includes('PRODUCTION_ROLLBACK_FORBIDDEN'))`);
+record('安全底线', '生产命名空间发布/回滚均 403 拒绝',
+  prdPublishProbe === '403:true' && prdRollbackProbe === '403:true',
+  `publish=${prdPublishProbe} rollback=${prdRollbackProbe}`);
+
 /* ── 暗色扫面 ─────────────────────────────────────────────── */
 await clickText('切换深色主题|切换浅色主题');
 await sleep(700);
