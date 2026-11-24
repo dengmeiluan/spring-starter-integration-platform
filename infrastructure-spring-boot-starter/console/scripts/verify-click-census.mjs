@@ -389,6 +389,62 @@ await dismiss();
 await probeLayer('连接中心', '^视图$|^常用视图', { name: '常用视图弹层' });
 await dismiss();
 await savedViewRoundTrip('连接中心', 'e2e-cview');
+// 保存的视图必须真能恢复筛选：输入关键词 → 存 → 重置筛选 → 应用视图 → 关键词回来
+const applyViewName = `e2e-apply-${Date.now().toString().slice(-6)}`;
+const findSearchInput = `[...document.querySelectorAll('input')].find((n) => n.getClientRects().length && /搜索连接名/.test(n.getAttribute('placeholder') || ''))`;
+const searchFocused = await evalJs(`(() => { const i = ${findSearchInput}; if (!i) return false; i.focus(); return true; })()`);
+await send('Input.insertText', { text: 'rocketmq' });
+let searchTyped = '';
+for (let i = 0; i < 30; i += 1) {
+  searchTyped = await evalJs(`(() => { const i = ${findSearchInput}; return i ? i.value : ''; })()`);
+  if (/rocketmq/.test(searchTyped)) break;
+  await sleep(200);
+}
+await clickText('^常用视图$');
+await sleep(700);
+const applyNameFocused = await evalJs(`(() => {
+  const inp = [...document.querySelectorAll('input[aria-label="视图名称"]')].find((n) => n.getClientRects().length);
+  if (!inp) return false;
+  inp.focus();
+  return true;
+})()`);
+await send('Input.insertText', { text: applyViewName });
+await sleep(300);
+const applySaved = await clickText('^存为视图$');
+await sleep(1000);
+await dismiss();
+const resetFilters = await clickText('^清除全部筛选$');
+await sleep(1000);
+const clearedValue = await evalJs(`(() => { const i = ${findSearchInput}; return i ? i.value : 'missing'; })()`);
+await clickText('^常用视图$');
+await sleep(900);
+const applyClicked = await clickText(`^${applyViewName}$`);
+let restoredValue = '';
+for (let i = 0; i < 30; i += 1) {
+  restoredValue = await evalJs(`(() => { const i = ${findSearchInput}; return i ? i.value : ''; })()`);
+  if (/rocketmq/.test(restoredValue)) break;
+  await sleep(200);
+}
+await clickText('^常用视图$');
+await sleep(700);
+const applyDelClicked = await clickText(`^删除：${applyViewName}$`);
+await sleep(800);
+const applyDelConfirmed = await evalJs(`(() => {
+  const modal = [...document.querySelectorAll('.ant-modal-confirm, .ant-modal')].filter((n) => n.getClientRects().length).pop();
+  if (!modal) return false;
+  const norm = (b) => (b.innerText || '').split(' ').join('').trim();
+  const btn = [...modal.querySelectorAll('button')].find((b) => norm(b) === '删除');
+  if (!btn) return false;
+  btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(900);
+record('连接中心', '常用视图保存并恢复筛选（关键词往返）',
+  searchFocused && /rocketmq/.test(searchTyped) && applyNameFocused && applySaved
+    && resetFilters && !/rocketmq/.test(String(clearedValue))
+    && applyClicked && /rocketmq/.test(restoredValue) && applyDelClicked && applyDelConfirmed,
+  JSON.stringify({ searchFocused, typed: searchTyped, applyNameFocused, applySaved, resetFilters, clearedValue, applyClicked, restoredValue, applyDelClicked, applyDelConfirmed }));
+await dismiss();
 
 // 弹出位置：五类浮层都要贴住触发钮且不出视口（用户首条报障）
 await anchored('连接中心', '更多筛选', '^更多筛选', '.ant-popover');
@@ -501,6 +557,8 @@ const batchBody = await evalJs(`document.body.innerText`);
 const batchHit = /已选\s*1/.test(batchBody);
 record('连接中心', '勾选后批量栏出现', checkedBox && batchHit, (batchBody.split('已选')[1] || '').slice(0, 14));
 // 批量栏主动作：预检并生成 —— 要么真开预检面板，要么按钮以可读原因禁用（不能是「点了没反应」）
+// 前序探针可能留下手工复制弹层/提示：先收敛，避免把它的文案当作预检回执
+await dismiss();
 const preflightEnabled = JSON.parse(await evalJs(`JSON.stringify((() => {
   const b = [...document.querySelectorAll('button')].find((n) => n.getClientRects().length && (n.innerText || '').trim() === '预检并生成');
   // 禁用原因挂在 guard span 的 aria-label（「预检并生成不可用：…」）——title 常为空

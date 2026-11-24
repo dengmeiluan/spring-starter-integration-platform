@@ -303,14 +303,21 @@ function mutate(method, path, body, search) {
     // 两域的写形不同（与真实端点同形）：连接域 name 走 query、无 body；资源域
     // name/scope 也走 query，body 是筛选 JSON。此前只读 body，资源域存下的视图
     // 名字恒为「新视图」、scope 恒为 connections——保存成功却永远列不出来。
+    // 连接域：筛选走 query string（无 body）。要能「应用视图」就必须把 query 落进
+    // filterJson/urlFragment（apply 读的是 urlFragment，真实端点由服务端生成同形片段）。
+    const qs = new URLSearchParams(search || '');
+    qs.delete('name');
+    qs.delete('scope');
+    const qsObject = Object.fromEntries(qs);
     const row = {
       id: nextId,
       scope: search?.get('scope') || body?.scope || 'connections',
       name: search?.get('name') || body?.name || '新视图',
       filterJson: body && typeof body === 'object' && !body.filterJson
         ? JSON.stringify(body)
-        : (body?.filterJson || '{}'),
-      urlFragment: body?.urlFragment || '',
+        : (body?.filterJson || JSON.stringify(qsObject)),
+      urlFragment: body?.urlFragment
+        || (Object.keys(qsObject).length ? `#/connections?${qs.toString()}` : ''),
     };
     savedViews.push(row);
     return row;
