@@ -143,6 +143,7 @@ public class InfrastructureSearchProjectionSelfHealer {
         // 写路径探测（2026-11-24 线上实测）：读健康 ≠ 可写——BM25 索引页损坏只在
         // INSERT/UPDATE 时暴露（实测 upsert 报 assertion，读路径全绿）。写一条
         // 哨兵行再删除：幂等、只碰自造 identity、不改任何真实数据。
+        boolean writeProbeIncomplete = false;
         if (corruption == null) {
             try {
                 probeWritability(origin);
@@ -150,6 +151,10 @@ public class InfrastructureSearchProjectionSelfHealer {
                 if (isStorageCorruption(writeFailure)) {
                     corruption = writeFailure;
                 } else {
+                    // 约束/权限类失败不代表存储损坏，但也不能据此宣布「可写」——
+                    // 记一笔，探针结论只报读侧通过（线上踩过：23502 挡在索引写路径之前，
+                    // 日志却写「读写皆可」，把可写性的盲区盖住了）。
+                    writeProbeIncomplete = true;
                     log.warn("[Infra] 检索投影写入探针失败（非存储损坏，不自愈）type={} sqlState={}：{}",
                             writeFailure.getClass().getSimpleName(), sqlStateOf(writeFailure),
                             safeMessage(writeFailure));
@@ -157,7 +162,11 @@ public class InfrastructureSearchProjectionSelfHealer {
             }
         }
         if (corruption == null) {
-            log.info("[Infra] 检索投影探针通过（读写皆可，触发={}）", trigger);
+            if (writeProbeIncomplete) {
+                log.info("[Infra] 检索投影读探针通过；写探针未完成（原因见上条 WARN，触发={}）", trigger);
+            } else {
+                log.info("[Infra] 检索投影探针通过（读写皆可，触发={}）", trigger);
+            }
             return false;
         }
         return heal(trigger, corruption);
@@ -182,6 +191,9 @@ public class InfrastructureSearchProjectionSelfHealer {
         sentinel.setDisplayName(PROBE_IDENTITY);
         sentinel.setMemberCount(Integer.valueOf(0));
         sentinel.setInstanceCount(Integer.valueOf(0));
+        // 线上实测 23502：physical_shard_count 也是 NOT NULL，探针必须先填齐所有
+        // NOT NULL 列，否则约束错误会把「可写性探测」挡在 BM25 索引写路径之前。
+        sentinel.setPhysicalShardCount(Integer.valueOf(0));
         try {
             docMapper.upsertBatch(Collections.singletonList(sentinel));
         } finally {

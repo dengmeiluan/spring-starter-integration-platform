@@ -79,6 +79,18 @@ class InfrastructureSearchProjectionSelfHealerTest {
         verify(mapper, never()).truncateProjection();
         verify(maintainer, never()).rebuildProjection(
                 org.mockito.ArgumentMatchers.any());
+
+        // 线上 23502 教训：哨兵必须填齐全部 NOT NULL 列，否则写探针永远走不到 BM25 索引。
+        org.mockito.ArgumentCaptor<java.util.List<io.github.dengmeiluan.infra.entity.InfrastructureResourceSearchDoc>> captor =
+                org.mockito.ArgumentCaptor.forClass(java.util.List.class);
+        verify(mapper, atLeastOnce()).upsertBatch(captor.capture());
+        io.github.dengmeiluan.infra.entity.InfrastructureResourceSearchDoc sentinel =
+                captor.getValue().get(0);
+        assertTrue(sentinel.getPhysicalShardCount() != null && sentinel.getPhysicalShardCount() == 0,
+                "physical_shard_count 必须显式给 0（NOT NULL 列）");
+        assertTrue(sentinel.getMemberCount() != null && sentinel.getInstanceCount() != null
+                && sentinel.getStructureStatus() != null && sentinel.getEnvironments() != null
+                && Boolean.TRUE.equals(sentinel.getActive()));
     }
 
     @Test
