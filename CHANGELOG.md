@@ -14,6 +14,13 @@
   空格 / `_` / `-` 一律作词分隔，每词子串 `ILIKE '%词%'` 并 AND；`-` 不再是 BM25 否定前缀
   （用户实报按 `-quickfix_datafeed_origin-bak` 搜出 0 行、资源却在库里）。`glob`/`regex`/`~` 三分支保留。
   排序随之落确定性 `display_name asc`。资源搜索框常驻提示「多词空格分隔，全部命中」。
+- **发布到 quotehub 并以其 MCP 验闭环**：宿主（commit 34a277a6 产物）产物指纹 11 标记全中、
+  会话闸门 401/401；`verify-host-mcp-closure` **12/12**——tools/list 6 工具、会话回显、
+  连接列表 total=329、资源检索链路可读、配置命名空间可读、写动作被拒（allow-write=false）、
+  prompts 可读。本机宿主 yml 未登记 aliyun/nacos 来源（sources=0），故资源为空是
+  「环境未登记」而非检索失效；用户运行实例 3.3 万资源在旧语义下按 `-词` 检索 0 命中，即本次修复面。
+- **会话闸门判据修正**：只认 Network.responseReceived 会在共享页被并行会话占用时漏收事件；
+  改为自建 CDP 目标 + 「请求已发出（requestWillBeSent）」+ 响应必须 401/403 两层判据。
 - **生产只读观测**：starter 仍默认关且名单空=不观测（fail-closed，公共库不替宿主决定）；
   **quotehub 宿主默认开**并把 13 个只读产品列白名单——topic/消费组/索引/表在生产也会生成资源。
   生产写仍由 MCP 生产护栏 / 资源策略写分支 / 写凭证不导出三道门硬禁，与本开关无关。

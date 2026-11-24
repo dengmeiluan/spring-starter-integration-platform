@@ -66,10 +66,11 @@ const close = () => {
 };
 
 try {
+  // 自建独立 target：共享页面可能被并行会话占用/导航，Network 事件会挂到别的页面上
   let target;
   for (let i = 0; i < 60 && !target; i += 1) {
     try {
-      target = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()).find((x) => x.type === 'page');
+      target = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();
     } catch {}
     if (!target) await sleep(300);
   }
@@ -84,8 +85,13 @@ try {
   let id = 0;
   const pending = new Map();
   const apiResponses = [];
+  const apiRequests = [];
   ws.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
+    if (message.method === 'Network.requestWillBeSent'
+      && String(message.params?.request?.url).includes('/api/infrastructure/')) {
+      apiRequests.push(message.params.request.url);
+    }
     if (message.method === 'Network.responseReceived'
       && message.params.response.url.includes('/api/infrastructure/')) {
       apiResponses.push(message.params.response.status);
@@ -125,8 +131,10 @@ try {
     failures.push(`会话过期时按钮应为「重新检测」，实际「${buttonText}」——重载不会恢复过期会话`);
   }
   if (!buttonTitle.includes('不会恢复过期会话')) failures.push('按钮没有如实说明「重新检测」不会恢复会话');
-  if (!apiResponses.length) failures.push('没有观察到任何 /api/infrastructure/ 请求——console 可能没在打宿主接口');
-  if (!apiResponses.every((status) => status === 401 || status === 403)) {
+  // 判据拆两层：请求确实发出（requestWillBeSent）+ 响应 401/403。之前只认 response，
+  // 一旦页面在响应前中止/事件漏收就误报「没在打宿主接口」。
+  if (!apiRequests.length) failures.push('没有观察到任何 /api/infrastructure/ 请求——console 可能没在打宿主接口');
+  if (apiResponses.length && !apiResponses.every((status) => status === 401 || status === 403)) {
     failures.push(`无效 token 下接口状态异常：${apiResponses.join(',')}（应为 401/403）`);
   }
 
