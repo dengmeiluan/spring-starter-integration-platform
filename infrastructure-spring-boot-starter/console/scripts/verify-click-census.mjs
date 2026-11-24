@@ -713,6 +713,28 @@ record('资源中心', '导出 CSV 真产出文件',
   csvClicked && typeof downloadName === 'string' && downloadName.endsWith('.csv'),
   `file=${String(downloadName)}`);
 await dismiss();
+const resExportCases = [['导出 JSON', '.json'], ['导出 Markdown', '.md'], ['导出 XLSX', '.xlsx']];
+const resExportResults = [];
+for (const [label, ext] of resExportCases) {
+  await evalJs(`(() => {
+    window.__censusAnchorClick = HTMLAnchorElement.prototype.click;
+    window.__censusDownload = null;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download) { window.__censusDownload = this.download; return; }
+      return window.__censusAnchorClick.call(this);
+    };
+  })()`);
+  await clickText('^导出$');
+  await sleep(500);
+  const clickedOk = await clickText(`^${label}$`, { scope: '.ant-dropdown' });
+  await sleep(900);
+  const exportedName = await evalJs('window.__censusDownload');
+  await evalJs('HTMLAnchorElement.prototype.click = window.__censusAnchorClick; window.__censusDownload = null;');
+  resExportResults.push({ label, clicked: clickedOk, name: exportedName, ok: Boolean(clickedOk) && typeof exportedName === 'string' && exportedName.endsWith(ext) });
+  await dismiss();
+}
+record('资源中心', '导出 JSON/Markdown/XLSX 均真产出文件',
+  resExportResults.every((row) => row.ok), JSON.stringify(resExportResults));
 
 // 列表格式：表头与表体同一逻辑列左缘一致（不靠肉眼）
 const align = JSON.parse(await evalJs(`JSON.stringify((() => {
@@ -1351,6 +1373,32 @@ await sleep(700);
 const delConfirm = await visibleText('.ant-popconfirm, .ant-modal-confirm, .ant-modal');
 record('服务配置', '行右键删除有确认步', delMenuOpened && delClicked && delConfirm.length > 0, delConfirm.slice(0, 80));
 await dismiss();
+// 行右键「全环境查此 Data ID」：跨命名空间存在性总览
+const envMenuOpened = await evalJs(`(() => {
+  const btn = [...document.querySelectorAll('button')].find((b) => (b.innerText || '').trim().startsWith('quote-gateway.properties'));
+  if (!btn) return false;
+  btn.scrollIntoView({ block: 'center' });
+  const r = btn.getBoundingClientRect();
+  btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 12, clientY: r.top + 8 }));
+  return true;
+})()`);
+await sleep(700);
+const envMenuClicked = await clickText('^全环境查此 Data ID$', { scope: '.ant-dropdown, [role=menu], [class*=context-menu]' });
+await sleep(1200);
+const envOverviewText = await visibleText('.ant-drawer, .ant-modal');
+const envHasTitle = envOverviewText.includes('全环境总览');
+const envHasDataId = envOverviewText.includes('quote-gateway.properties');
+const envHasQa = /qa/i.test(envOverviewText);
+const envHasPrd = /prd|生产/.test(envOverviewText);
+const envHasAbsent = /无此配置|没有这份配置/.test(envOverviewText);
+// 未返回 md5 是旧网关缺 ETag 的诚实降级；不可达必须为 0（不存在≠查询失败）
+// 行状态才是「不可达 · …」；脚注里作为解释出现的裸词不算
+const envHasUnreachable = /不可达\s*·/.test(envOverviewText);
+record('服务配置', '全环境查此 Data ID 有跨环境结论',
+  envMenuOpened && envMenuClicked && envHasTitle && envHasDataId && envHasQa && envHasPrd
+    && envHasAbsent && !envHasUnreachable,
+  JSON.stringify({ envMenuOpened, envMenuClicked, envHasTitle, envHasDataId, envHasQa, envHasPrd, envHasAbsent, envHasUnreachable, head: envOverviewText.slice(0, 120) }));
+await dismiss();
 // 新建配置：页头入口 → 坐标+草稿 → 正式发布（CREATE 哨兵）→ 列表真出现 → 清理
 const createdId = `e2e-created-${Date.now().toString().slice(-6)}.properties`;
 const createOpened = await clickText('^新建配置$');
@@ -1778,6 +1826,18 @@ const lumaOfCss = (css) => {
 };
 for (const route of ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp']) {
   await openRoute(route, 'button, tbody tr.ant-table-row, [role=tab]');
+  // 应用初始化就绪（data-theme 由入口模块同步写入）：偶发资源加载竞态下页面半载，
+  // 主题读空会把「应用没起来」误判成「暗色失效」——轮询一轮，必要时重载一次。
+  let appReady = false;
+  for (let i = 0; i < 20; i += 1) {
+    appReady = Boolean(await evalJs(`document.documentElement.dataset.theme && document.querySelector('.infra-console-shell')`));
+    if (appReady) break;
+    await sleep(150);
+  }
+  if (!appReady) {
+    await openRoute(route, 'button, tbody tr.ant-table-row, [role=tab]');
+    await sleep(400);
+  }
   const sample = JSON.parse(await evalJs(`JSON.stringify((() => {
     const bg = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).backgroundColor : ''; };
     return {

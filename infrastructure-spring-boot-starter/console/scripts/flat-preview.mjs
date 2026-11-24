@@ -1197,8 +1197,15 @@ http.createServer(async (req, res) => {
     // 2026-11-24：授权拒绝等需要真状态码（axios 只对 4xx 走 catch）——返回
     // { __status, __envelope } 即按该状态码发信封；与后端 Result 形状一致。
     if (body && body.__status) {
+      // 与后端 Result 同形：{code,message,data:{errorCode}}——前端 ApiError 只从
+      // data.errorCode 取 domainCode；缺这一层时「不存在(404)」会被当成「不可达」。
+      const envelope = body.__envelope ?? {
+        code: body.__status,
+        message: body.message ?? '请求失败',
+        ...(typeof body.code === 'string' ? { data: { errorCode: body.code } } : {}),
+      };
       res.writeHead(body.__status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(JSON.stringify(body.__envelope ?? body));
+      res.end(JSON.stringify(envelope));
       return undefined;
     }
     // 2026-11-24：任意「裸文件」响应（如 DBX 配置导出）——与真端点同形：不包 data 信封，
