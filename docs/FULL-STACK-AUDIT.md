@@ -26,7 +26,8 @@
 | 验收 | quotehub 页面看不出「升级没升级」（版本面板只在有新版本时出现） | 管理台头部加常驻版本徽标（有升级面板时不重复）；生产构建实测 DOM `v<build-stamp>` 175×17 @ (887,21)，aria-label 正确，1.18s 出现；构建 `tsc -b && vite build` 通过 |
 | 验收 | 宿主取消/异步真机门禁 | `verify-host-mcp-cancel.mjs`：服务卡（notifications/cancelled + 180000ms + tasks/get）PASS、未知 taskId -32602 PASS、空请求号取消 202 PASS；慢探针在无内网数据面/无真实不可达中间件的宿主上如实 SKIP（异步/取消行为由上面的单测钉死） |
 | 验收 | 修复后构建宿主闭环 | 新 jar 宿主 `verify-host-mcp-closure`：16/16（SKIP 3，均为本机无真实测试数据面/来源未注册）；最慢同步调用 703ms。干净测试面宿主（真实 QA/UAT MSE 登记）此前 20/20（SKIP 1），DBX 42/18/115、locations 19、partitionCount=1 |
-| 发布 | quotehub 生产上线（发版号 **20261124.223817**，`--mode deploy --target all`） | 远端本机复核：`/quotehub/api/app/version` = 20261124.223817；console 200；`/quotehub/infra-mcp` 200；jar 内含 `infrastructure-spring-boot-starter-2.0.129`；MCP 服务卡广播 `notifications/cancelled + hardCeilingMs=180000 + resumeMethod=tasks/get`，`productionWrite=BLOCKED_BY_POLICY`。发布脚本 Windows GBK 控制台遇 vite `✓` 崩（`'gbk' codec can't encode '\u2713'`），用 `PYTHONIOENCODING=utf-8` 通过——已在 CHANGELOG 记入 |
+| 发布 | quotehub 生产上线（首发号 20261124.223817，密钥版 20261124.225307，`--mode deploy --target all`） | 远端本机复核：`/quotehub/api/app/version` = 20261124.225307；console 200；`/quotehub/infra-mcp` 200；jar 内含 `infrastructure-spring-boot-starter-2.0.129`；MCP 服务卡广播 `notifications/cancelled + hardCeilingMs=180000 + resumeMethod=tasks/get`，`productionWrite=BLOCKED_BY_POLICY`。发布脚本 Windows GBK 控制台遇 vite `✓` 崩（`'gbk' codec can't encode '\u2713'`），改 UTF-8 输出 |
+| 运维 | 生产未配 `infrastructure.mcp.key-encryption-key`：每次重启已签发 MCP key 密文不可解（22:39 重启日志实报 WARN） | quotehub yml 暴露 `QUOTEHUB_INFRA_MCP_KEY_ENCRYPTION_KEY`；生产 `.env`（root:0600）注入 64-hex 随机主密钥（经 SFTP 上传补丁 + sudo 原子替换，密钥不回显、不进命令行）；22:53 重启后日志**不再出现**该 WARN。此前随机密钥加密的旧 key 无法恢复，需重签 |
 
 ## 1. 本轮已修复
 
