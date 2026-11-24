@@ -41,6 +41,12 @@ test('点击普查入口存在且覆盖六页与关键断言', () => {
   assert.ok(existsSync('scripts/verify-click-census.mjs'));
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.scripts['verify:clicks'], 'node scripts/verify-click-census.mjs');
+  assert.equal(pkg.scripts['verify:link-edit'], 'node scripts/verify-link-edit.mjs');
+  assert.ok(existsSync('scripts/verify-link-edit.mjs'), '缺平台链接编辑验证脚本');
+  const linkEdit = read('scripts/verify-link-edit.mjs');
+  for (const token of ['编辑保存后列表显示新名称', '已有普查/编辑验证在跑']) {
+    assert.ok(linkEdit.includes(token), `平台链接编辑验证缺覆盖：${token}`);
+  }
   const census = read('scripts/verify-click-census.mjs');
   for (const token of [
     '连接中心', '资源中心', '平台链接', '接入与规则', '服务配置', 'MCP 接入',
