@@ -138,38 +138,199 @@ public final class InfrastructureDbxConfigExporter {
                 return Mapped.skip("未支持的产品类型：" + (product.isEmpty() ? "（空）" : product));
         }
         Map<String, String> fields = record.getDetailFields();
-        String host = trimToNull(fields == null ? null : fields.get("host"));
-        String portText = trimToNull(fields == null ? null : fields.get("port"));
-        if (host == null || portText == null) {
+        Endpoint endpoint = resolveEndpoint(product, fields);
+        if (endpoint == null) {
             return Mapped.skip("端点不可见或缺少 host/port（凭据口径受限时属正常）");
         }
-        int port;
-        try {
-            port = Integer.parseInt(portText);
-        } catch (NumberFormatException exception) {
-            return Mapped.skip("端口不是数字：" + portText);
-        }
-        String username = fields.get("username");
-        String database = trimToNull(fields.get("database"));
-        if (database == null) {
-            database = trimToNull(fields.get("serviceName"));
-        }
+        String username = firstNonBlank(fields,
+                "username", "rwUser", "roUser", "accessKey");
+        String database = firstNonBlank(fields, "database", "serviceName", "dbName");
         Map<String, Object> external = null;
         if ("mq".equals(dbType)) {
             external = new LinkedHashMap<>();
             external.put("systemKind", "KAFKA".equals(product) ? "kafka" : "rocketmq");
             external.put("adminUrl", "");
             external.put("auth", kindNone());
+            String servers = endpoint.serversText != null
+                    ? endpoint.serversText : endpoint.host + ':' + endpoint.port;
             Map<String, Object> extra = new LinkedHashMap<>();
             if ("KAFKA".equals(product)) {
-                extra.put("bootstrapServers", host + ":" + port);
+                extra.put("bootstrapServers", servers);
             } else {
                 extra.put("connectionMode", "remoting");
-                extra.put("namesrvAddr", host + ":" + port);
+                extra.put("namesrvAddr", servers);
             }
             external.put("extra", extra);
         }
-        return new Mapped(dbType, host, port, username == null ? "" : username, database, null, external);
+        return new Mapped(dbType, endpoint.host, endpoint.port,
+                username == null ? "" : username, database, null, external);
+    }
+
+    // ── 端点解析 ────────────────────────────────────────────────────────────
+
+    /**
+     * 真实连接的端点形态并不统一（2026-11-24 用宿主 329 条实测）：MySQL/PG 的
+     * {@code host} 常是 "host:port" 合一体且无 {@code port} 键、只读库只有
+     * {@code roHost}、Kafka 只有 {@code bootstrap.servers}、RocketMQ 只有
+     * {@code namesrvaddr}、ES 只有 {@code uris}、Redis 有的只有 {@code url}。
+     * 早期只认 host+port 两个键，实测 329 条里 146 条被误判「端点不可见」而跳过
+     * ——能力形同虚设。这里按「结构事实优先、产品默认端口兜底」逐级回退。
+     */
+    static final class Endpoint {
+        final String host;
+        final int port;
+        /** MQ 场景的完整服务器列表（bootstrap.servers / namesrvaddr 原值）。 */
+        final String serversText;
+
+        Endpoint(String host, int port, String serversText) {
+            this.host = host;
+            this.port = port;
+            this.serversText = serversText;
+        }
+    }
+
+    private static Endpoint resolveEndpoint(String product, Map<String, String> fields) {
+        if (fields == null || fields.isEmpty()) {
+            return null;
+        }
+        String port = trimToNull(fields.get("port"));
+        Endpoint fromHost = endpointFrom(firstNonBlank(fields, "host"), port, product);
+        if (fromHost != null) {
+            return fromHost;
+        }
+        Endpoint fromEndpointHost = endpointFrom(firstNonBlank(fields, "endpointHost"), port, product);
+        if (fromEndpointHost != null) {
+            return fromEndpointHost;
+        }
+        Endpoint fromRo = endpointFrom(firstNonBlank(fields, "roHost"), port, product);
+        if (fromRo != null) {
+            return fromRo;
+        }
+        // MQ：列表形（逗号分隔多 broker）——首条作坐标，整串原样进 external extra
+        String servers = firstNonBlank(fields, "bootstrap.servers", "bootstrapServers", "namesrvaddr", "namesrvAddr");
+        if (servers != null) {
+            Endpoint first = endpointFrom(firstServer(servers), port, product);
+            if (first != null) {
+                return new Endpoint(first.host, first.port, servers.trim());
+            }
+        }
+        String uris = firstNonBlank(fields, "uris", "url", "endpoint");
+        if (uris != null) {
+            Endpoint first = endpointFrom(firstServer(uris), port, product);
+            if (first != null) {
+                return new Endpoint(first.host, first.port, null);
+            }
+        }
+        return null;
+    }
+
+    /** 单端点解析：scheme://host:port / [v6]:port / host:port / host（补产品默认端口）。 */
+    private static Endpoint endpointFrom(String value, String explicitPort, String product) {
+        String text = trimToNull(value);
+        if (text == null) {
+            return null;
+        }
+        String scheme = null;
+        int schemeAt = text.indexOf("://");
+        if (schemeAt > 0) {
+            scheme = text.substring(0, schemeAt).toLowerCase(Locale.ROOT);
+            text = text.substring(schemeAt + 3);
+        }
+        // 去掉路径/查询（uri 形态）
+        int slash = text.indexOf('/');
+        if (slash >= 0) {
+            text = text.substring(0, slash);
+        }
+        String host = text;
+        Integer port = null;
+        if (text.startsWith("[")) {
+            int close = text.indexOf(']');
+            if (close > 0) {
+                host = text.substring(1, close);
+                if (close + 1 < text.length() && text.charAt(close + 1) == ':') {
+                    port = parseIntOrNull(text.substring(close + 2));
+                }
+            }
+        } else {
+            int colon = text.lastIndexOf(':');
+            if (colon > 0 && colon == text.indexOf(':')) {
+                Integer candidate = parseIntOrNull(text.substring(colon + 1));
+                if (candidate != null) {
+                    host = text.substring(0, colon);
+                    port = candidate;
+                }
+            }
+        }
+        host = trimToNull(host);
+        if (host == null) {
+            return null;
+        }
+        if (port == null) {
+            port = parseIntOrNull(explicitPort);
+        }
+        if (port == null) {
+            port = defaultPort(product, scheme);
+        }
+        if (port == null) {
+            return null;
+        }
+        return new Endpoint(host, port, null);
+    }
+
+    /** 未知产品返回 null（不拿猜测端口冒充端点）；已知产品按官方默认端口兜底。 */
+    private static Integer defaultPort(String product, String scheme) {
+        switch (product) {
+            case "MYSQL":
+            case "POLARDB_MYSQL":
+                return 3306;
+            case "POSTGRESQL":
+            case "POLARDB_POSTGRESQL":
+                return 5432;
+            case "REDIS":
+                return 6379;
+            case "ELASTICSEARCH":
+                return "https".equals(scheme) ? 9243 : 9200;
+            case "KAFKA":
+                return 9092;
+            case "ROCKETMQ":
+                return 9876;
+            case "NACOS":
+                return 8848;
+            case "MILVUS":
+                return 19530;
+            default:
+                return null;
+        }
+    }
+
+    private static String firstServer(String list) {
+        int comma = list.indexOf(',');
+        return comma >= 0 ? list.substring(0, comma).trim() : list.trim();
+    }
+
+    private static String firstNonBlank(Map<String, String> fields, String... keys) {
+        if (fields == null) {
+            return null;
+        }
+        for (String key : keys) {
+            String value = trimToNull(fields.get(key));
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static Integer parseIntOrNull(String text) {
+        String value = trimToNull(text);
+        if (value == null || !value.matches("\\d{1,5}")) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
     }
 
     private static Map<String, Object> kindNone() {

@@ -25,6 +25,25 @@
 | 跳过 | `skipped[]` 逐条说明：RDS/POLARDB 泛称无方言、RabbitMQ 缺管理端口、端点不可见、未支持类型 |
 | 中间件 | KAFKA/ROCKETMQ → `db_type:"mq"` + `external_config{systemKind, extra{bootstrapServers|namesrvAddr}}`；REDIS/ELASTICSEARCH/NACOS/MILVUS 直映 |
 
+### 端点解析（真实目录的形态，2026-11-24 三轮补强）
+
+真实连接目录的端点字段并不统一：**早期只认 `host`+`port` 两个键，宿主 329 条实测里
+146 条被误判「端点不可见」而跳过**（Kafka 只有 `bootstrap.servers`、RocketMQ 只有
+`namesrvaddr`、ES 只有 `uris`、MySQL/PG 的 `host` 常是 `host:port` 合一体且没有
+`port` 键、只读库只有 `roHost`）。现按下列顺序逐级回退，缺失时用产品默认端口兜底：
+
+| 顺序 | 字段 | 形态 | 说明 |
+|---|---|---|---|
+| 1 | `host`（+`port`） | `10.0.0.1:3307` / `10.0.0.1` | 合一体自动拆；无端口按产品默认 |
+| 2 | `endpointHost` | 同上 | 目录的行级端点摘要 |
+| 3 | `roHost` | 同上 | 只读端点（用户名回退 `roUser`） |
+| 4 | `bootstrap.servers` / `namesrvaddr` | `k1:9092,k2:9092` | 首条作坐标，**整串**进 mq `extra` |
+| 5 | `uris` / `url` / `endpoint` | `https://es:9243`、`redis://h:6380/0` | 解析 scheme/host/port，去路径 |
+
+默认端口：MySQL/PolarDB-MySQL 3306、PG/PolarDB-PG 5432、Redis 6379、ES 9200
+（https 9243）、Kafka 9092、RocketMQ 9876、Nacos 8848、Milvus 19530。
+未知产品**不猜端口**（照旧跳过并说明）。
+
 ## 真机复验（2026-11-24 二轮，DBX 0.6.73）
 
 官方 Release `dbx-web_0.6.73_x86_64-browser-static.zip` 下载后按官方 `.sha256` 校验一致

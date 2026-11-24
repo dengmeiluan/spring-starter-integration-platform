@@ -183,6 +183,78 @@ class InfrastructureDbxConfigExporterTest {
         assertEquals("10.0.0.3:9876", extra.get("namesrvAddr"));
     }
 
+    /**
+     * 真实目录的端点形态（2026-11-24 宿主 329 条实测）：早期只认 host+port 两个键，
+     * Kafka（只有 bootstrap.servers）、RocketMQ（只有 namesrvaddr）、ES（只有 uris）、
+     * MySQL/PG（host 是 "host:port" 合一体或无 port 键、只读库只有 roHost）全部被
+     * 误判「端点不可见」——实测 146 条被跳过。本测试把每种真实形态钉住。
+     */
+    @Test
+    void resolvesRealWorldEndpointShapes() {
+        Map<String, String> hostPortCombined = new LinkedHashMap<>();
+        hostPortCombined.put("host", "10.1.0.1:3307");
+        hostPortCombined.put("database", "order");
+        hostPortCombined.put("rwUser", "app");
+
+        Map<String, String> kafkaBootstrap = new LinkedHashMap<>();
+        kafkaBootstrap.put("bootstrap.servers", "k1:9092,k2:9092");
+
+        Map<String, String> rocketNamesrv = new LinkedHashMap<>();
+        rocketNamesrv.put("namesrvaddr", "10.1.0.3:9876");
+
+        Map<String, String> esUris = new LinkedHashMap<>();
+        esUris.put("uris", "https://10.1.0.4:9243");
+        esUris.put("username", "elastic");
+
+        Map<String, String> pgRoHost = new LinkedHashMap<>();
+        pgRoHost.put("roHost", "10.1.0.5");
+        pgRoHost.put("roUser", "reader");
+        pgRoHost.put("database", "biz");
+
+        Map<String, String> redisUrl = new LinkedHashMap<>();
+        redisUrl.put("url", "redis://10.1.0.6:6380/0");
+
+        InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
+                Arrays.asList(
+                        conn("h1", "合体端点", "MYSQL", "TEST", hostPortCombined),
+                        conn("k1", "事件总线", "KAFKA", "TEST", kafkaBootstrap),
+                        conn("r1", "消息", "ROCKETMQ", "TEST", rocketNamesrv),
+                        conn("e1", "检索", "ELASTICSEARCH", "TEST", esUris),
+                        conn("p1", "只读库", "POSTGRESQL", "TEST", pgRoHost),
+                        conn("d1", "缓存", "REDIS", "TEST", redisUrl)),
+                FIXED);
+
+        assertEquals(0, result.getSkipped().size(), String.valueOf(result.getSkipped()));
+        InfrastructureDbxConfigExporter.DbxConnection mysql = byName(result, "合体端点");
+        assertEquals("10.1.0.1", mysql.getHost());
+        assertEquals(3307, mysql.getPort());
+        assertEquals("app", mysql.getUsername());
+
+        InfrastructureDbxConfigExporter.DbxConnection kafka = byName(result, "事件总线");
+        assertEquals("mq", kafka.getDbType());
+        assertEquals("k1:9092,k2:9092",
+                ((Map<?, ?>) kafka.getExternalConfig().get("extra")).get("bootstrapServers"),
+                "多 broker 列表整串保留给 DBX");
+
+        InfrastructureDbxConfigExporter.DbxConnection rocket = byName(result, "消息");
+        assertEquals("10.1.0.3", rocket.getHost());
+        assertEquals(9876, rocket.getPort());
+
+        InfrastructureDbxConfigExporter.DbxConnection es = byName(result, "检索");
+        assertEquals("10.1.0.4", es.getHost());
+        assertEquals(9243, es.getPort());
+        assertEquals("elastic", es.getUsername());
+
+        InfrastructureDbxConfigExporter.DbxConnection pg = byName(result, "只读库");
+        assertEquals("10.1.0.5", pg.getHost());
+        assertEquals(5432, pg.getPort(), "无端口键时按产品默认端口兜底");
+        assertEquals("reader", pg.getUsername());
+
+        InfrastructureDbxConfigExporter.DbxConnection redis = byName(result, "缓存");
+        assertEquals("10.1.0.6", redis.getHost());
+        assertEquals(6380, redis.getPort());
+    }
+
     @Test
     void looksProductionCoversAliasesButNotTestEnvironments() {
         List<String> production = Arrays.asList("prod", "PROD", "prd", "intl-prd", "production", "live", "生产");
