@@ -135,6 +135,11 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
+> **2026-11-24 提示词 `infra_export_connections_to_dbx`**（第 7 条）：把「导出不是写、
+> 文件不含密码、生产行只读、三层授权（超管/网段/RSA）、MCP 默认只出测试域 + exportToken」
+> 写成可执行导引。`infra_production_change_risk` 会把它与写动作分流——避免模型把
+> 「生产不能写」误答成「拿不到生产坐标」。
+
 > **2026-11-24 一键环境标识**：API-key 可绑定环境作用域（签发面板「环境标识」tags，
 > 留空 = 不限制）。填 `qa`/`uat` 后该 key 的连接/配置/导出三面只看得见这些环境
 > （服务端 WHERE 下推，total 同口径）；生产环境另需超管权限——该字段只收窄，不放权。

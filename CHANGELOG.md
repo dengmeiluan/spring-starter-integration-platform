@@ -42,6 +42,21 @@ TRUNCATE 投影表（表与索引重绑新文件）并从逻辑组表全量重�
 **2513 / 0 失败**；类型检查 0 错。5 条旧契约按新裁决重写并写明理由（左轨类名模板、
 信号链开关同容器、三列表第二轨禁 auto、样式行数基线 10780→10880）。
 
+### 修复（v3.32 MCP 提示词补齐生产导出授权语义 · 2026-11-24）
+
+新能力上线后提示词仍是旧话术——AI 会把「生产写硬禁」误推广成「拿不到生产坐标」，
+这正是本仓已判过两次的「文档说谎」类缺陷（分区数走错端点 / 生产探活误称 BLOCKED）。
+
+- 新增提示词 `infra_export_connections_to_dbx`（`prompts/list` 6 → 7）：讲清导出**不是写**、
+  文件**永不含密码**、生产行标 `read_only`（DBX 写入被 `CONNECTION_READ_ONLY` 拦）、
+  三层限制（超管权限 / `allowed-cidrs` / RSA 签名）、两条路径（浏览器 OAuth 一次点击 /
+  机器 `dbx-partner-pull.mjs`）、MCP 侧默认只出测试域与 `exportToken` 用法、
+  `scope=non-production` 免授权。
+- `infra_production_change_risk` 前置分流：只读导出（如 `dbx-config`）指向上述提示词，
+  不再一律给「代码层硬禁」；写动作结论不变。
+- 测试：`McpPromptCapabilityParityTest` 新增 2 例（导出提示词的 6 条必说事实 + 生产风险分流），
+  `McpProtocolSurfaceTest` / `McpEndpointTests` 的条数断言 6 → 7 并写明演进原因。后端 4565/0。
+
 ### 新增（v3.31 指定机器一键拉取生产配置 · 2026-11-24）
 
 用户诉求：「某台机器拿生产配置，导入它自己的 DBX，配好生产只读，限制人群、限制机器」。
