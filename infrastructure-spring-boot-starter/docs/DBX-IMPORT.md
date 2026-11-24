@@ -141,6 +141,13 @@ infrastructure:
     allow-mcp-production-export: false                  # MCP 默认只出测试域
 ```
 
+### 中间件类型覆盖（真机 0.6.73 逐类导入验证）
+
+导出器会产出的 8 种 `db_type` 全部在隔离实例里导入并读回成功：
+`mysql` / `postgres` / `redis` / `elasticsearch` / `nacos` / `milvus`，
+以及 KAFKA/ROCKETMQ 映射的 `mq`（带 `external_config.systemKind` + bootstrap/namesrv）。
+RabbitMQ（缺管理端口）、RDS/POLARDB（泛称无方言）如实进 `skipped[]`，不猜。
+
 ### MCP 侧
 
 `infra_connections.dbx-config` 默认只导出测试域行，`omittedProduction` 如实计数并附
@@ -148,6 +155,11 @@ infrastructure:
 - key 权限含 `infra:connection:export-production`；
 - 且（宿主显式 `allow-mcp-production-export=true`，**或**控制台签发的
   `exportToken`（`audience=mcp`，120s 一次性）作为参数传入）。
+
+**令牌从哪来（控制台）**：MCP 面板 04「密钥台账」卡头 →「生产导出令牌」。仅当登录态含
+`infra:connection:export-production` 时渲染；点击走 OAuth 两步换取 `audience=mcp` 的一次性令牌
+（120s，用掉即失效），页面只显示这一次，并明说「它不是 MCP key、导出不含密码」。
+门禁 `npm run verify:mcp-export-token`（6/6，含**真负控**：去掉该权限后入口不渲染）。
 
 ```json
 {"tool": "infra_connections", "action": "dbx-config", "arguments": {"exportToken": "…"}}
