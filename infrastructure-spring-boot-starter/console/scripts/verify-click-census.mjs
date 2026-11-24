@@ -384,6 +384,30 @@ record('连接中心', '导出 CSV 真产出文件',
   connCsvClicked && typeof connDownloadName === 'string' && connDownloadName.endsWith('.csv'),
   `file=${String(connDownloadName)}`);
 await dismiss();
+// 其余三种格式同样要真产出文件（不同下载器：文本 blob / XLSX zip）
+const exportCases = [['导出 JSON', '.json'], ['导出 Markdown', '.md'], ['导出 XLSX', '.xlsx']];
+const exportResults = [];
+for (const [label, ext] of exportCases) {
+  await evalJs(`(() => {
+    window.__censusAnchorClick = HTMLAnchorElement.prototype.click;
+    window.__censusDownload = null;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download) { window.__censusDownload = this.download; return; }
+      return window.__censusAnchorClick.call(this);
+    };
+  })()`);
+  await clickText('^导出表格');
+  await sleep(500);
+  const clicked = await clickText(`^${label}$`, { scope: '.ant-dropdown' });
+  await sleep(900);
+  const name = await evalJs('window.__censusDownload');
+  await evalJs('HTMLAnchorElement.prototype.click = window.__censusAnchorClick; window.__censusDownload = null;');
+  exportResults.push({ label, clicked, name, ok: Boolean(clicked) && typeof name === 'string' && name.endsWith(ext) });
+  await dismiss();
+}
+record('连接中心', '导出 JSON/Markdown/XLSX 均真产出文件',
+  exportResults.every((row) => row.ok),
+  JSON.stringify(exportResults));
 await probeLayer('连接中心', '^自动刷新', { name: '自动刷新菜单', layer: '.ant-dropdown', must: ['刷新'] });
 await dismiss();
 await probeLayer('连接中心', '^视图$|^常用视图', { name: '常用视图弹层' });
@@ -444,6 +468,9 @@ record('连接中心', '常用视图保存并恢复筛选（关键词往返）',
     && resetFilters && !/rocketmq/.test(String(clearedValue))
     && applyClicked && /rocketmq/.test(restoredValue) && applyDelClicked && applyDelConfirmed,
   JSON.stringify({ searchFocused, typed: searchTyped, applyNameFocused, applySaved, resetFilters, clearedValue, applyClicked, restoredValue, applyDelClicked, applyDelConfirmed }));
+// 收尾：把恢复回来的关键词清掉，后面「行高/批量」都要看全量行
+await clickText('^清除全部筛选$');
+await sleep(900);
 await dismiss();
 
 // 弹出位置：五类浮层都要贴住触发钮且不出视口（用户首条报障）
@@ -568,18 +595,25 @@ const preflightEnabled = JSON.parse(await evalJs(`JSON.stringify((() => {
     guard: b.closest('.connection-quick-action-guard')?.getAttribute('aria-label') || '',
   } : null;
 })())`) || 'null');
-const preflightClicked = preflightEnabled && !preflightEnabled.disabled ? await clickText('^预检并生成$') : false;
-// 抽屉先以骨架打开、实时通道失败后才落结论；无通道时则**只弹一条如实拒绝**（抽屉不开）。
-// 两者都可能：轮询期间把 toast 也逐轮捕获，别等 6s 后 message 已自动消失再读。
+let preflightClicked = false;
 let preflightText = '';
 let preflightToast = '';
-const preflightUntil = Date.now() + 6000;
-while (Date.now() < preflightUntil) {
-  preflightText = await visibleText('.ant-drawer, .ant-modal');
-  const toastNow = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((x) => (x.innerText || '').trim()).filter(Boolean).join(' ')`);
-  if (toastNow) preflightToast = toastNow;
+// 抽屉先以骨架打开、失败后才落结论；无通道时只弹一条如实拒绝。
+// 偶发点击被同帧重渲染吞掉（批量栏状态刷新）：一次重试 + 逐轮捕获 toast。
+for (let attempt = 0; attempt < 2; attempt += 1) {
+  if (preflightEnabled && !preflightEnabled.disabled) {
+    const clickedNow = await clickText('^预检并生成$');
+    preflightClicked = preflightClicked || Boolean(clickedNow);
+  }
+  const until = Date.now() + 5000;
+  while (Date.now() < until) {
+    preflightText = await visibleText('.ant-drawer, .ant-modal');
+    const toastNow = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((x) => (x.innerText || '').trim()).filter(Boolean).join(' ')`);
+    if (toastNow) preflightToast = toastNow;
+    if ((/预检/.test(preflightText) && preflightText.length > 40) || preflightToast) break;
+    await sleep(150);
+  }
   if ((/预检/.test(preflightText) && preflightText.length > 40) || preflightToast) break;
-  await sleep(150);
 }
 record('连接中心', '批量预检并生成有出口（面板/禁用原因/如实拒绝）',
   (preflightClicked && /预检|导出|生成/.test(preflightText) && preflightText.length > 30)
