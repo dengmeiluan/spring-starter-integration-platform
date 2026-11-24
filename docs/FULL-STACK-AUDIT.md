@@ -31,6 +31,7 @@
 | 运维 | 生产未配 `infrastructure.console-base-url`：Nacos 资源的 `console-link` 恒 `CONSOLE_LINK_UNAVAILABLE`（用户要「实例链接给我发下」不可答） | 生产 `.env` 注入 `QUOTEHUB_INFRA_CONSOLE_BASE_URL=https://quotehub.innodealing.com/quotehub/infrastructure-console`（只读链接基址，无凭据）并 `--mode restart`；重启后复核：版本 20261124.225307、console 200、infra-mcp 200、启动尾段 key-encryption 告警 0 条 |
 | 验收 | Windows 单文件 EXE（85.4MB `infra-mcp.exe`）只对 mock 端点验过，未对真实宿主验 | `mcp/tests` 20/20（含 EXE stdio→真实形态 HTTP：Authorization 注入、SSE 抽帧、并发不阻塞）；再对真实 2.0.129 宿主直连：`initialize` 得 `infrastructure-console 2.0.5`，`tools/list` 6 工具（connections/resources/platform_links/session/config_center/unified_search） |
 | 验收 | 页面请求「可取消」：内容全量扫描/DBX 慢读只能干等，切页后 XHR 仍跑 | `verify:cancel` **14/14**：扫描中「取消检索」→ 面板落「已取消检索」且服务端观测 `canceled=1`（真断连，不是换文案）、不误报失败/不上屏半截；可重复取消；DBX 慢读在换页时 `xhrAborts=1 controllerAborts=1 dbxCanceled=1`。`verify:stale-guard` **3/3**：慢请求 1502ms/快 2ms 竞态下最终不出现旧 key 行 |
+| 验收 | DBX 一键导入 + 生产导出安全链（用户三条底线） | UI 真点击 `verify:dbx` **6/6**（入口/下载载荷 dbx-config/生产 `read_only+is_production+徽标`/密码恒空 `save_password=false`/提示）；`verify:mcp-ban` **4/4**（生产写禁令负控咬合）；`verify:mcp-export-token` **6/6**（超管入口可见、一次性令牌、非 MCP key、无权限不渲染）；`verify:dbx-partner-pull` **7/7**（私钥签名落盘、错机器 `bad-signature`、nonce 重放 403、时窗外 403、仅测试域不含生产行） |
 
 ## 1. 本轮已修复
 
