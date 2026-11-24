@@ -8,6 +8,25 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 新增/修复（2.0.129 MCP 取消契约 + 可行动错误 + 前端体验证据 · 2026-11-24）
+
+- **【P0】异步受理后客户端取消永远 miss**：`notifications/cancelled.params.requestId` 按协议是
+  原请求的 **JSON-RPC id**，但服务端在飞表用传输层 UUID 登记——真机日志
+  `[mcp-cancelled] requestId=… hit=false inFlight=1`，任务照跑。现改为按 JSON-RPC id 登记
+  （`tools/call` 与 `resources/read` 同判例）；取消同时把任务状态落 `CANCELLED`（终态不可被
+  后到的成功/失败覆盖）；任务完成即释放在飞登记（异步任务不再把取消表变垃圾场）。
+  `McpCancellationTest` 9/9，MCP 包 32 类 465/0。
+- **数据面来源未启用改为可行动错误**：此前只回 `SOURCE_DISABLED: The infrastructure source is
+  disabled`，agent 会误判 resourceKey 错/资源不存在。现在保留域码，同时说明 `locations[]` /
+  `consoleLink` 仍能回答「在哪个实例/去哪看」，并点名宿主侧
+  `infrastructure.nacos-sources / credential-domains`。
+- **quotehub 头部常驻当前版本**：此前版本面板只在有新版本时出现，用户看不出「升没升」。
+  管理台头部现常驻 `v<构建号>` 徽标（有升级面板时不重复），title 说明构建号来源。
+- **体验门禁（本机实测）**：抖动 `verify:jitter` 全绿（390 静置零位移；1440→390→1440
+  往返表格起点漂移 **0px**；概览开合可逆 **0px**）；`verify:load-budget` **29/29 ≤2s**
+  （六页首屏 282–471ms，关键交互 1–204ms）；`verify:quotehub-embed` **26/26**（606 宿主内
+  各页 389–495ms 就绪、无页面级滚动、宿主 606↔720 往返 tableTop 235→235→235）。
+
 ### 新增/修复（2.0.128 DBX 导出端点形态补强 + MCP 错误码/探针闭环 · 2026-11-24）
 
 - **DBX 一键导入：端点解析按真实目录形态回退**。此前只认 `host`+`port` 两个键，

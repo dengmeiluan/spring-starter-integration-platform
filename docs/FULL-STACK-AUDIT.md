@@ -17,7 +17,7 @@
 | 验收 | 真实目录检索：宿主登记 QA/UAT 数据面定位后，`infra_resources.search("quickfix datafeed")` 经 quotehub MCP 命中 UAT `kite_quickfix_datafeed_origin`（TOPIC，225ms）——用户实报「资源在库里搜不到」链路已在真实目录验证通；`get` 返回 **19 个位置**（instanceId/instanceName/namespaceId/group/dataId），`locations[].safeAttributes` 带 partitionCount=1 / replicaCount=3 | — |
 | 验收 | 后端全量 **4579/0**；前端全量 **2541/0（1 skip）**；单文件 EXE（85.4MB）对真实宿主 `initialize`+`tools/list` 冒烟通过（服务卡含 `hardCeilingMs=180000` / `resumeMethod=tasks/get`）；宿主 console 角标实物 `v2.0.128` | — |
 
-## 0.1 2.0.129 进行中（2026-11-24 晚）
+## 0.1 2.0.129 已发布（2026-11-24 晚）
 
 | 级别 | 问题（实测证据） | 处置与复核 |
 |---|---|---|
@@ -26,6 +26,7 @@
 | 验收 | quotehub 页面看不出「升级没升级」（版本面板只在有新版本时出现） | 管理台头部加常驻版本徽标（有升级面板时不重复）；生产构建实测 DOM `v<build-stamp>` 175×17 @ (887,21)，aria-label 正确，1.18s 出现；构建 `tsc -b && vite build` 通过 |
 | 验收 | 宿主取消/异步真机门禁 | `verify-host-mcp-cancel.mjs`：服务卡（notifications/cancelled + 180000ms + tasks/get）PASS、未知 taskId -32602 PASS、空请求号取消 202 PASS；慢探针在无内网数据面/无真实不可达中间件的宿主上如实 SKIP（异步/取消行为由上面的单测钉死） |
 | 验收 | 修复后构建宿主闭环 | 新 jar 宿主 `verify-host-mcp-closure`：16/16（SKIP 3，均为本机无真实测试数据面/来源未注册）；最慢同步调用 703ms。干净测试面宿主（真实 QA/UAT MSE 登记）此前 20/20（SKIP 1），DBX 42/18/115、locations 19、partitionCount=1 |
+| 发布 | quotehub 生产上线（发版号 **20261124.223817**，`--mode deploy --target all`） | 远端本机复核：`/quotehub/api/app/version` = 20261124.223817；console 200；`/quotehub/infra-mcp` 200；jar 内含 `infrastructure-spring-boot-starter-2.0.129`；MCP 服务卡广播 `notifications/cancelled + hardCeilingMs=180000 + resumeMethod=tasks/get`，`productionWrite=BLOCKED_BY_POLICY`。发布脚本 Windows GBK 控制台遇 vite `✓` 崩（`'gbk' codec can't encode '\u2713'`），用 `PYTHONIOENCODING=utf-8` 通过——已在 CHANGELOG 记入 |
 
 ## 1. 本轮已修复
 
