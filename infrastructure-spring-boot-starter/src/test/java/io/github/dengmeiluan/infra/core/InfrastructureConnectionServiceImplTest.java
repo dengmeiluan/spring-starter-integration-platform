@@ -1574,6 +1574,43 @@ class InfrastructureConnectionServiceImplTest {
     }
 
     /**
+     * 2026-11-24 多实例实测：连接投影按 snapshot_version 过滤；另一个实例发布新快照并
+     * 重写投影后，本实例 L1 仍持旧版本 → 旧版本查投影恒 0 行（连接中心「空了」，直到
+     * L1 过期 5 分钟才自愈）。空结果 + 持久快照版本不同 = 立即重载并按新版本重查。
+     */
+    @Test
+    void listReloadsNewerPublishedSnapshotWhenProjectionVersionIsStale() {
+        InfrastructureConnectionSnapshotStore store =
+                mock(InfrastructureConnectionSnapshotStore.class);
+        when(store.loadPublished(any(Instant.class)))
+                .thenReturn(Optional.of(publishedSnapshot(
+                                "old-id", "snapshot-published-1", NOW.plusSeconds(60))),
+                        Optional.of(publishedSnapshot(
+                                "new-id", "snapshot-published-2", NOW.plusSeconds(60))));
+        InfrastructureConnectionSnapshotCache cache = new InfrastructureConnectionSnapshotCache();
+        MutableClock clock = new MutableClock(NOW);
+        StaleVersionDocMapper docMapper = new StaleVersionDocMapper(
+                new MirroringDocMapper(cache, CODEC, clock), "snapshot-published-1");
+        InfrastructureModuleProperties properties = new InfrastructureModuleProperties();
+        properties.setEnabled(true);
+        properties.setCacheSeconds(60);
+        properties.setRevealSeconds(30);
+        InfrastructureConnectionPolicy policy = new InfrastructureConnectionPolicy(properties);
+        InfrastructureConnectionServiceImpl service = new InfrastructureConnectionServiceImpl(
+                discoveryForbiddenResolver(), cache, properties, policy, clock,
+                new InfrastructureSourceMetadataEnricher(properties),
+                new InfrastructureConnectionCapabilityClassifier(),
+                mock(InfrastructureVerificationAuditService.class), store,
+                null, null, null, docMapper, CODEC, null);
+
+        InfrastructureConnectionListVO result = service.list(new InfrastructureConnectionQuery());
+
+        assertEquals("snapshot-published-2", result.getSnapshotVersion());
+        assertEquals("new-id", result.getRecords().get(0).getConnectionId());
+        verify(store, times(2)).loadPublished(any(Instant.class));
+    }
+
+    /**
      * 🔴 <b>端到端：「只看异常」真的在 SQL 里过滤，健康五字段真的到达列表 records。</b>
      *
      * <p>这条用例走的是完整链路，中间没有替换任何一段口径：
@@ -2341,6 +2378,94 @@ class InfrastructureConnectionServiceImplTest {
      * <li>facets 五维 GROUP BY（null 跳过、按值排序——与 mapper XML 口径一致）。</li>
      * </ul>
      */
+    /**
+     * 模拟「另一实例已按新快照重写投影」：指定旧版本的投影行整段消失（真实库里
+     * rewriteConnectionSearchDocs 按 origin 清旧再插新），其余版本仍走真实镜像。
+     */
+    static final class StaleVersionDocMapper
+            implements io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSearchDocMapper {
+
+        private final MirroringDocMapper delegate;
+        private final String staleVersion;
+
+        StaleVersionDocMapper(MirroringDocMapper delegate, String staleVersion) {
+            this.delegate = delegate;
+            this.staleVersion = staleVersion;
+        }
+
+        @Override
+        public int upsertBatch(List<io.github.dengmeiluan.infra.entity.InfrastructureConnectionSearchDoc> docs) {
+            return delegate.upsertBatch(docs);
+        }
+
+        @Override
+        public io.github.dengmeiluan.infra.vo.InfrastructureConnectionScopeSummaryVO
+                selectScopeSummary(String origin, String snapshotVersion, String whereSql) {
+            return delegate.selectScopeSummary(origin, snapshotVersion, whereSql);
+        }
+
+        @Override
+        public int deleteByOrigin(String origin) {
+            return delegate.deleteByOrigin(origin);
+        }
+
+        @Override
+        public List<io.github.dengmeiluan.infra.entity.InfrastructureConnectionSearchDoc> selectPage(
+                String origin, String snapshotVersion, String whereSql, String orderBySql,
+                int offset, int pageSize) {
+            return staleVersion.equals(snapshotVersion)
+                    ? Collections.emptyList()
+                    : delegate.selectPage(origin, snapshotVersion, whereSql, orderBySql, offset, pageSize);
+        }
+
+        @Override
+        public long count(String origin, String snapshotVersion, String whereSql) {
+            return staleVersion.equals(snapshotVersion) ? 0L
+                    : delegate.count(origin, snapshotVersion, whereSql);
+        }
+
+        @Override
+        public List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO>
+                environmentFacets(String origin, String snapshotVersion) {
+            return delegate.environmentFacets(origin, snapshotVersion);
+        }
+
+        @Override
+        public List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO>
+                productTypeFacets(String origin, String snapshotVersion) {
+            return delegate.productTypeFacets(origin, snapshotVersion);
+        }
+
+        @Override
+        public List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO>
+                parseStatusFacets(String origin, String snapshotVersion) {
+            return delegate.parseStatusFacets(origin, snapshotVersion);
+        }
+
+        @Override
+        public List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO>
+                credentialStatusFacets(String origin, String snapshotVersion) {
+            return delegate.credentialStatusFacets(origin, snapshotVersion);
+        }
+
+        @Override
+        public List<io.github.dengmeiluan.infra.vo.InfrastructureFacetCountVO>
+                architectureFacets(String origin, String snapshotVersion) {
+            return delegate.architectureFacets(origin, snapshotVersion);
+        }
+
+        @Override
+        public int updateVerificationColumns(
+                String origin, String connectionId, String snapshotVersion,
+                String connectivityStatus, Long latencyMs, LocalDateTime lastVerifiedAt,
+                String healthState, String healthReasonCode, String healthReasonText,
+                String healthNextAction) {
+            return delegate.updateVerificationColumns(origin, connectionId, snapshotVersion,
+                    connectivityStatus, latencyMs, lastVerifiedAt, healthState,
+                    healthReasonCode, healthReasonText, healthNextAction);
+        }
+    }
+
     static final class MirroringDocMapper implements InfrastructureConnectionSearchDocMapper {
 
         private static final Pattern IN_FILTER =
@@ -2724,19 +2849,24 @@ class InfrastructureConnectionServiceImplTest {
 
     private InfrastructureConnectionSnapshotCache.CachedSnapshot publishedSnapshot(
             String connectionId, Instant expiresAt) {
+        return publishedSnapshot(connectionId, "snapshot-published-1", expiresAt);
+    }
+
+    private InfrastructureConnectionSnapshotCache.CachedSnapshot publishedSnapshot(
+            String connectionId, String snapshotVersion, Instant expiresAt) {
         InfrastructureConnectionVO record = InfrastructureConnectionVO.builder()
                 .connectionId(connectionId)
                 .productType("MYSQL")
                 .category("DATABASE")
                 .secretState(SecretState.AVAILABLE)
                 .parseStatus("SUCCESS")
-                .snapshotVersion("snapshot-published-1")
+                .snapshotVersion(snapshotVersion)
                 .stale(false)
                 .allowedActions(Collections.singletonList("VERIFY_CONNECTION"))
                 .build();
         InfrastructureConnectionListVO list = new InfrastructureConnectionListVO(
                 Collections.singletonList(record), null, Collections.emptyList(),
-                expiresAt, false, "snapshot-published-1", NOW, NOW,
+                expiresAt, false, snapshotVersion, NOW, NOW,
                 Collections.emptyList());
         return new InfrastructureConnectionSnapshotCache.CachedSnapshot(
                 list, Collections.singletonMap(connectionId, mysqlSource(connectionId)),

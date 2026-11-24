@@ -261,7 +261,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                     .map(snapshot -> cachedView(snapshot.getList()))
                     .orElseGet(() -> snapshotFromFactsOrDiscovery(
                             snapshotQuery, key, cacheSeconds));
-            return pageFromProjection(fullSnapshot, effectiveQuery);
+            return pageFromProjection(fullSnapshot, effectiveQuery, key);
         });
     }
 
@@ -284,7 +284,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         // discover 在 coordinated 内发布新快照（发布事务同步重写投影），随后投影分页
         // 读取（同锁原子，防发布后投影被并发旧 flight 视角污染/清除）。
         return coordinated(key, () -> pageFromProjection(
-                discover(snapshotQuery, key, cacheSeconds, progressObserver), effectiveQuery));
+                discover(snapshotQuery, key, cacheSeconds, progressObserver), effectiveQuery, key));
     }
 
     /**
@@ -296,7 +296,8 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
      */
     private InfrastructureConnectionListVO pageFromProjection(
             InfrastructureConnectionListVO fullSnapshot,
-            InfrastructureConnectionQuery query) {
+            InfrastructureConnectionQuery query,
+            DiscoveryKey key) {
         InfrastructureConnectionSearchDocMapper docMapper = requireConnDocMapper();
         String where = connectionWhere(query);
         String orderBy = orderByOf(query.getSortBy(), query.getSortOrder());
@@ -308,6 +309,31 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         List<InfrastructureConnectionSearchDoc> page = docMapper.selectPage(
                 InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
                 snapshotVersion, where, orderBy, offset, query.getPageSize());
+        /*
+         * 2026-11-24 多实例实测：投影行按 snapshot_version 过滤，而 L1 快照可能落后于
+         * **另一个实例**刚发布的版本（共享库/并行宿主）——旧版本号查投影恒 0 行，
+         * 用户看到「连接中心空了」，直到 L1 过期（5 分钟）才自愈。空结果且持久快照
+         * 版本不同 → 立即从已发布快照重载一次并按新版本重查（一次 header 读，
+         * 只发生在版本失配这一异常态）。
+         */
+        if (total == 0 && page.isEmpty()) {
+            java.util.Optional<CachedSnapshot> published =
+                    safeLoadPublished(expiresAt(cacheSeconds()));
+            if (published.isPresent()
+                    && !java.util.Objects.equals(
+                    published.get().getList().getSnapshotVersion(), snapshotVersion)) {
+                cache.put(key, published.get());
+                fullSnapshot = cachedView(published.get().getList());
+                snapshotVersion = fullSnapshot.getSnapshotVersion();
+                total = docMapper.count(
+                        InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
+                        snapshotVersion, where);
+                page = docMapper.selectPage(
+                        InfrastructureConnectionSnapshotStoreImpl.CONNECTION_CATALOG_ORIGIN,
+                        snapshotVersion, where, orderBy, offset, query.getPageSize());
+                log.info("CONN_PROJECTION_VERSION_RELOADED version={}", snapshotVersion);
+            }
+        }
         List<InfrastructureConnectionVO> records = page.stream()
                 .map(this::toConnectionVO)
                 .collect(java.util.stream.Collectors.toList());

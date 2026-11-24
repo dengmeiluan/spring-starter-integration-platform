@@ -229,6 +229,20 @@ if (foundRows.length === 0) {
     `type=${targetRes.resourceType} locations=${locations.length}`
     + ` sample=${JSON.stringify(locations[0] || {}).slice(0, 100)}`,
     detailRes);
+  if (targetRes.resourceType === 'TOPIC') {
+    const withPartitions = locations.filter(
+      (l) => l.safeAttributes && l.safeAttributes.partitionCount != null,
+    );
+    if (withPartitions.length === 0) {
+      skip('Topic 分区数可答', '该 Topic 位置未带 partitionCount（扫描元数据缺失，需重扫补齐）');
+    } else {
+      recordTimed('Topic 分区数从 locations.safeAttributes 读出（≤2s）',
+        withPartitions.length > 0 && withinBudget(detailRes), detailRes.ms,
+        `partitionCount=${withPartitions[0].safeAttributes.partitionCount}`
+        + ` replicaCount=${withPartitions[0].safeAttributes.replicaCount ?? '—'}`,
+        detailRes);
+    }
+  }
 }
 
 // ⑤.4 资源不存在按参数问题报（工具契约 -32602，不是 BIZ_ERROR -32603）

@@ -39,8 +39,20 @@
 - **宿主 MCP 能力闭环门禁扩到用户问题清单**（`verify-host-mcp-closure`）：
   新增 DBX 载荷（42 条/无密码/生产省略计数）、`resourceKey` 不存在 = -32602、
   资源来源 200、同步调用 ≤2s（最慢 1265ms）、异步续传单列；宿主实测
-  **18/18 通过（SKIP 1）**——SKIP 为「该来源未在宿主 nacos-sources 注册」的 Redis
+  **19/19 通过（SKIP 1）**——SKIP 为「该来源未在宿主 nacos-sources 注册」的 Redis
   单键探活（解析门 fail-closed，属宿主登记配置不是能力缺失）。
+- **多实例投影版本漂移自愈（连接中心「空了」的根因）**：连接投影按 `snapshot_version`
+  过滤；另一实例发布新快照并重写投影后，本实例 L1 仍持旧版本 → 旧版本查投影恒 0 行
+  （实测 QA 库已发布 329 行、本机列表 0，直到 L1 过期 5 分钟才自愈）。`list` 在
+  「空结果 + 持久快照版本不同」时立即从已发布快照重载并按新版本重查（一次 header 读，
+  仅异常态）；新增单测 `listReloadsNewerPublishedSnapshotWhenProjectionVersionIsStale`
+  （服务类 **88/88**）。
+- **资源位置/分区真机可答**：`infra_resources.get` 返回 UAT TOPIC 的 **19 个位置**
+  （environment/instanceId/instanceName/namespaceId/group/dataId/connectionId），
+  `locations[].safeAttributes` 带 `partitionCount=1`、`replicaCount=3`——「在哪、分区几个」
+  无需连实时中间件即可回答；门禁新增两条断言后 **19/19（SKIP 1）**，最慢 591ms。
+- **INSPECT_METADATA 提示词纠偏**：「在哪个实例」改用 `locations[]`；写明 console-link
+  仅 ALIYUN 资源目录 / SELF_HOSTED 集群有直链，Nacos 解析资源没有直链。
 - **版本**：`2.0.128.RELEASE`（quotehub 宿主依赖同步；README/QUICKSTART 同步）。
 
 ### 新增/修复（v3.36 关键词多重 LIKE + 生产只读观测在宿主开启 · 2026-11-24）

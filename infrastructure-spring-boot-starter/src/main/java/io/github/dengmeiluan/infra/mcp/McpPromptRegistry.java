@@ -189,8 +189,12 @@ public final class McpPromptRegistry {
                     + "information_schema.TABLE_ROWS / PG pg_class.reltuples）的**采样估算**，"
                     + "回答必须说「约 N 行」并注明口径；estimatedRows 为 null 时答「统计不可得」，"
                     + "**绝不能说 0 行**；" + nl
-                    + "④ 若要「实例链接」：用 infra_resources.get 返回的 relatedConnections[].id，"
-                    + "调 infra_connections（action=get，connectionId=该 id）取 endpointSummary"
+                    + "④ 「在哪个实例」直接读 get 的 **locations[]**（environment / instanceId / "
+                    + "instanceName / registrationAlias / namespaceId / group / dataId）逐条回答；"
+                    + "需要可点链接时：ALIYUN 资源目录与 SELF_HOSTED 集群才有 console-link 直链，"
+                    + "Nacos 配置解析来的资源**没有直链**（返回 CONSOLE_LINK_UNAVAILABLE/范围码，"
+                    + "不要解读成「无权」），改用 relatedConnections[].id 调 "
+                    + "infra_connections（action=get）取 endpointSummary"
                     + "（受限 key 可能为 null，null=本 key 无权看，不是「没有」）；" + nl
                     + "⑤ 若是 TOPIC：**分区数/副本数读 infra_resources（action=get）返回的 "
                     + "locations[].safeAttributes.partitionCount / replicaCount**（目录扫描时"
