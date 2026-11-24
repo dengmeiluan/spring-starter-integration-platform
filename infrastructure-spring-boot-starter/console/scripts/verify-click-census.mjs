@@ -338,6 +338,13 @@ const openRoute = async (route, readySelector) => {
     await sleep(250);
   }
   await sleep(500);
+  // 应用壳没起来 = 预览站被重启/静态包被替换（并行发版常见）——直接作废本轮，
+  // 否则后面每个断言都会报「空页面」把环境问题伪装成产品缺陷。
+  const alive = await evalJs(`Boolean(document.querySelector('.infra-console-shell') && document.documentElement.dataset.theme)`);
+  if (!alive) {
+    console.error(`  ✗ 预览应用未就绪（#/${route}）——预览服务/静态包可能在运行中被替换，本轮作废，请重跑`);
+    process.exit(5);
+  }
 };
 
 /** 通用：点入口 → 期望出现某层 → 断言正文。 */
@@ -948,7 +955,7 @@ let paletteResultText = '';
 for (let i = 0; i < 30; i += 1) {
   paletteResultText = await evalJs(`(() => {
     const panel = [...document.querySelectorAll('.command-palette-drawer')].filter((n) => n.getClientRects().length).pop();
-    return panel ? (panel.innerText || '').replace(/\s+/g, ' ').slice(0, 400) : '';
+    return panel ? (panel.innerText || '').replace(/\\s+/g, ' ').slice(0, 400) : '';
   })()`);
   if (/资源/.test(paletteResultText) && /quote_|rocketmq|mysql|redis/i.test(paletteResultText)) break;
   await sleep(200);
@@ -1033,7 +1040,7 @@ const noteDebug = await evalJs(`(() => {
     editorOpen: !!document.querySelector('[data-testid=resource-note-editor]'),
     alert: document.querySelector('.ant-drawer .ant-alert')?.innerText || '',
     bodyHasSection: body.includes('负责人 / 备注'),
-    bodyTail: body.replace(/\s+/g, ' ').slice(-160),
+    bodyTail: body.replace(/\\s+/g, ' ').slice(-160),
   });
 })()`);
 record('资源中心', '备注编辑保存后回读', noteEdit && noteFilled && noteSaved && noteShown,
@@ -1821,6 +1828,76 @@ const digestExit = await evalJs(`(() => {
   return modal || toast;
 })()`);
 record('MCP 接入', '审计复制摘要有可见出口', digestClicked && digestExit, '');
+await dismiss();
+// 审计其余三维筛选：key / 时间窗 / 耗时（状态之外）逐项切换后清空复位
+const pickAuditOption = async (ariaLabel, optionPattern) => {
+  const opened = await evalJs(`(() => {
+    const el = [...document.querySelectorAll('[aria-label]')]
+      .find((n) => n.getAttribute('aria-label') === ${JSON.stringify(ariaLabel)} && n.getClientRects().length);
+    if (!el) return false;
+    const trigger = el.closest('.ant-select')?.querySelector('.ant-select-selector') || el;
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    return true;
+  })()`);
+  await sleep(450);
+  const picked = await evalJs(`(() => {
+    const re = new RegExp(${JSON.stringify(optionPattern)});
+    const dd = [...document.querySelectorAll('.ant-select-dropdown')].filter((n) => n.getClientRects().length).pop();
+    if (!dd) return false;
+    const opt = [...dd.querySelectorAll('[role=option], .ant-select-item-option')]
+      .find((n) => n.getClientRects().length && re.test((n.innerText || '').trim()));
+    if (!opt) return false;
+    opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    opt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
+  await sleep(700);
+  return opened && picked;
+};
+const auditTriggerText = (ariaLabel) => evalJs(`(() => {
+  const el = [...document.querySelectorAll('[aria-label]')]
+    .find((n) => n.getAttribute('aria-label') === ${JSON.stringify(ariaLabel)} && n.getClientRects().length);
+  const root = el?.closest('.ant-select');
+  return root ? (root.innerText || '').replace(/\\s+/g, ' ').trim() : '';
+})()`);
+const auditKeyPicked = await pickAuditOption('按密钥筛选调用留档', 'cursor-readonly');
+const auditKeyText = await auditTriggerText('按密钥筛选调用留档');
+const auditWindowPicked = await pickAuditOption('按时间窗筛选调用留档', '近 24 小时');
+const auditWindowText = await auditTriggerText('按时间窗筛选调用留档');
+const auditMsPicked = await pickAuditOption('按耗时筛选调用留档', '≥500ms');
+const auditMsText = await auditTriggerText('按耗时筛选调用留档');
+// 清空筛选必须复位 key 收窄/时间窗/耗时（源码修复：handler 同时复位 selectedKeyId/callSort）
+const auditClearPre = JSON.parse(await evalJs(`(() => {
+  const btns = [...document.querySelectorAll('button, .mcp-link-button')]
+    .filter((n) => n.getClientRects().length && (n.innerText || '').trim() === '清空筛选');
+  const el = btns[0];
+  if (el) el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return JSON.stringify({
+    found: !!el, count: btns.length, cls: el ? el.className : '',
+    emptyState: el ? !!el.closest('.mcp-filter-row, [class*=empty]') : false,
+    draft: sessionStorage.getItem('infra.draft.v1:mcp.calls.filters'),
+  });
+})()`));
+const auditCleared = auditClearPre.found;
+const auditSample = async () => [
+  await auditTriggerText('按密钥筛选调用留档'),
+  await auditTriggerText('按时间窗筛选调用留档'),
+  await auditTriggerText('按耗时筛选调用留档'),
+].join('|');
+await sleep(150);
+const auditKeyAt150 = await auditTriggerText('按密钥筛选调用留档');
+await sleep(450);
+const auditKeyAt600 = await auditTriggerText('按密钥筛选调用留档');
+await sleep(600);
+const auditResetText = await auditSample();
+const auditDraftAfter = String(await evalJs(`sessionStorage.getItem('infra.draft.v1:mcp.calls.filters') || 'null'`));
+record('MCP 接入', '审计 key/时间窗/耗时筛选可切换（清空复位 key/时间/耗时）',
+  auditKeyPicked && /cursor-readonly/.test(auditKeyText)
+    && auditWindowPicked && /近 24 小时/.test(auditWindowText)
+    && auditMsPicked && /≥500ms/.test(auditMsText)
+    && auditCleared && /全部 key/.test(auditResetText)
+    && /全部时间/.test(auditResetText) && /全部耗时/.test(auditResetText),
+  JSON.stringify({ auditKeyPicked, keyText: auditKeyText, auditWindowPicked, windowText: auditWindowText, auditMsPicked, msText: auditMsText, auditCleared, auditResetText, clear: auditClearPre, keyAt150: auditKeyAt150, keyAt600: auditKeyAt600, draftAfter: auditDraftAfter }));
 await dismiss();
 
 // 安全底线：生产命名空间的发布/回滚在预览里也与宿主同口径拒绝（403 + 结构化码），

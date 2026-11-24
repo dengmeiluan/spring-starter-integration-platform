@@ -1818,9 +1818,12 @@ export default function McpAccessPage() {
       setLimits(envelope.limits);
       setAvailableTools(envelope.availableTools);
       setAuditRetentionDays(envelope.auditRetentionDays);
+      // 只在**选中的 key 已不在台账**时复位；无选中（全部 key）必须保持——若在这里
+      // 回落到 keys[0]，每次台账刷新都会把审计页的「全部 key」静默收窄成第一把 key，
+      // 清空筛选后 100ms 内又被拉回去（2026-11-25 实测，草稿也被改写）。
       setSelectedKeyId((current) => (current && envelope.keys.some((k) => k.id === current)
         ? current
-        : envelope.keys[0]?.id ?? null));
+        : null));
     } catch (error) {
       if (seq !== keysSeqRef.current) return;
       setKeys([]);
@@ -1836,7 +1839,10 @@ export default function McpAccessPage() {
 
   // 2026-11-19 R52：自「渲染：05 调用审计」段上移——exportCalls 的依赖数组同步
   // 读它，定义在后段会 TDZ（tsc TS2448 拦截）；纯派生表达式，上移无副作用。
-  const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all' || callMinMs > 0;
+  // 按 key 收窄也是「筛选」：漏了它，只按 key 过滤时连「清空筛选」入口都没有，
+  // 用户被卡在一把 key 的留档里还以为看的是全量。
+  const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all'
+    || callMinMs > 0 || Boolean(selectedKeyId);
 
   const loadCalls = useCallback(async (keyId?: string) => {
     const seq = ++callsSeqRef.current;
@@ -6853,7 +6859,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             {callFilterActive ? (
               <Button
                 size="small"
-                onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallMinMs(0); setCallPage(0); }}
+                onClick={() => {
+                  setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallMinMs(0); setCallPage(0);
+                  setCallSort(null);
+                  // 按 key 收窄也是筛选：此前只复位四格下拉，key 过滤残留且按钮因
+                  // selectedKeyId 计入 active 而持续可见，用户以为清空了其实还在看一把 key。
+                  if (selectedKeyId) { setSelectedKeyId(null); void loadCalls(undefined); }
+                }}
               >
                 清空筛选
               </Button>
@@ -6927,7 +6939,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <button
               type="button"
               className="mcp-link-button"
-              onClick={() => { setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallPage(0); }}
+              onClick={() => {
+                setCallKeyword(''); setCallWindow('all'); setCallStatus('all'); setCallMinMs(0); setCallPage(0);
+                setCallSort(null);
+                if (selectedKeyId) { setSelectedKeyId(null); void loadCalls(undefined); }
+              }}
             >
               清空筛选
             </button>

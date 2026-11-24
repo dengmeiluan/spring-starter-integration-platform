@@ -96,7 +96,11 @@ const fnvMd5 = (text) => {
 const previewSecret = () => ({ value: 'demo-not-a-real-secret', expiresAt: new Date(Date.now() + 120000).toISOString() });
 const findConnection = (id) => (CONNECTION_MOCK.records || []).find((row) => row.connectionId === id);
 
-const ROOT = toPath(new URL('../../src/main/resources/static/infrastructure-console/', import.meta.url));const PORT = Number(process.env.FLAT_PREVIEW_PORT || process.argv[2] || 8899);
+// 可用 FLAT_PREVIEW_ROOT 指向另一份构建产物（临时验证不覆盖发布静态包）
+const ROOT = process.env.FLAT_PREVIEW_ROOT
+  ? normalize(process.env.FLAT_PREVIEW_ROOT)
+  : toPath(new URL('../../src/main/resources/static/infrastructure-console/', import.meta.url));
+const PORT = Number(process.env.FLAT_PREVIEW_PORT || process.argv[2] || 8899);
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2',

@@ -66,6 +66,17 @@ test('宿主全局 code 装饰不得改造抽屉坐标（2026-11-24 生产截图
   assert.ok(census.includes('坐标 code 不被宿主 code 样式改造'), '点击普查缺宿主 code 回归项');
 });
 
+test('台账刷新不得把「全部 key」静默收窄成第一把 key（2026-11-25 清空又弹回实测）', () => {
+  const page = read('src/pages/McpAccessPage.tsx');
+  // 旧写法：current 无效时回落到 keys[0]——任何一次 loadKeys 完成都会把
+  // 「全部 key」拉成某把 key，清空筛选后 12ms 草稿就被改写。
+  assert.ok(!/envelope\.keys\[0\]\?\.id \?\? null/.test(page),
+    'loadKeys 又回落到 keys[0]：全部 key 状态会被台账刷新静默覆盖');
+  assert.match(page,
+    /current && envelope\.keys\.some\(\(k\) => k\.id === current\)\s*\? current\s*: null\)/,
+    '选中 key 失效时应复位为全部 key（null），不得自动选别的 key');
+});
+
 test('MCP 工具 mock 必须带 inputSchema（否则「参数定义」表整块不渲染）', () => {
   const mock = read('scripts/design-mock-data.mjs');
   const toolsBlock = /tools:\s*\[([\s\S]*?)\]\s*,\s*\n\s*\/\/ 资源面/.exec(mock);
@@ -80,7 +91,7 @@ test('MCP 工具 mock 必须带 inputSchema（否则「参数定义」表整块�
     '列设置显隐真作用于表头', '≤2s 就绪',
     '打开控制台落到安全链接', '只读验证有结论回执', '历史→回滚→回读生效全链',
     '批量预检并生成有出口', '导出 CSV 真产出文件', '客户端矩阵可展开可切换且片段随选',
-    '审计状态筛选可筛可清', '审计导出 CSV 真产出文件', '常用视图存→列出→删除确认→消失全链',
+    '审计状态筛选可筛可清', '审计 key/时间窗/耗时筛选可切换（清空复位 key/时间/耗时）', '审计导出 CSV 真产出文件', '常用视图存→列出→删除确认→消失全链',
     '新建配置→发布→列表出现→可删除全链', '生产命名空间发布/回滚均 403 拒绝', '窄档 390',
     '下载客户端配置真产出文件', '审计复制摘要有可见出口', '批量导入→新建→成功→列表与原文可见→可清理',
     '监听者/引用资源/发布记录三面板可用', '蓝本新建→跨环境发布→uat 列表与原文可见→可清理',
