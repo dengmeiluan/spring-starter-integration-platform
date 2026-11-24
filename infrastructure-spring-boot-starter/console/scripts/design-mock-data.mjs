@@ -883,6 +883,19 @@ export const MCP_OVERVIEW_MOCK = {
   tools: [
     {
       name: 'infra_connections',
+      // 2026-11-24：tools/list 的 inputSchema（真实 MCP 端点必下发）——演示站此前缺它，
+      // 「参数定义」小表整块不渲染，用户无法在预览里审视这张表的排版。
+      inputSchema: {
+        type: 'object',
+        required: ['action'],
+        properties: {
+          action: { type: 'string', description: '动作：list（列表）/ refresh（重扫来源）' },
+          keyword: { type: 'string', description: '连接名 / Data ID / 实例 / Namespace 的关键词' },
+          environments: { type: 'array', description: '环境过滤：prd / uat / qa' },
+          page: { type: 'integer', description: '页码，从 1 开始' },
+          size: { type: 'integer', description: '每页行数（上限 200）' },
+        },
+      },
       readOnly: false,
       actions: ['list', 'refresh'],
       actionPolicy: [
@@ -892,6 +905,16 @@ export const MCP_OVERVIEW_MOCK = {
     },
     {
       name: 'infra_resources',
+      inputSchema: {
+        type: 'object',
+        required: ['action', 'keyword'],
+        properties: {
+          action: { type: 'string', description: '动作：search / refresh-single' },
+          keyword: { type: 'string', description: '资源名关键词（BM25；包含匹配多重 LIKE）' },
+          resourceType: { type: 'string', description: '资源类型：TABLE / TOPIC / INDEX …' },
+          resourceKey: { type: 'string', description: '单资源重扫时的资源键' },
+        },
+      },
       readOnly: false,
       actions: ['search', 'refresh-single'],
       actionPolicy: [
@@ -901,6 +924,16 @@ export const MCP_OVERVIEW_MOCK = {
     },
     {
       name: 'infra_platform_links',
+      inputSchema: {
+        type: 'object',
+        required: ['action'],
+        properties: {
+          action: { type: 'string', description: '动作：list / create / update / delete' },
+          id: { type: 'integer', description: '链接 id（update/delete 必填）' },
+          linkName: { type: 'string', description: '条目名' },
+          environment: { type: 'string', description: '环境：production / uat / test' },
+        },
+      },
       readOnly: false,
       actions: ['list', 'create', 'update', 'delete'],
       actionPolicy: [
@@ -912,6 +945,16 @@ export const MCP_OVERVIEW_MOCK = {
     },
     {
       name: 'infra_config_center',
+      inputSchema: {
+        type: 'object',
+        required: ['action', 'dataId'],
+        properties: {
+          action: { type: 'string', description: '动作：list-namespaces / list-configs / get-config / diff' },
+          dataId: { type: 'string', description: '配置 Data ID' },
+          namespaceId: { type: 'string', description: '命名空间 id' },
+          group: { type: 'string', description: '分组' },
+        },
+      },
       readOnly: true,
       actions: ['list-namespaces', 'list-configs', 'get-config', 'diff'],
       actionPolicy: [
@@ -923,6 +966,13 @@ export const MCP_OVERVIEW_MOCK = {
     },
     {
       name: 'infra_session',
+      inputSchema: {
+        type: 'object',
+        required: [],
+        properties: {
+          action: { type: 'string', description: '固定为 session' },
+        },
+      },
       readOnly: true,
       actions: ['session'],
       actionPolicy: [

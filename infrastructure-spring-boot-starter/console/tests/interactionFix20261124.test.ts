@@ -59,3 +59,17 @@ test('宿主全局 code 装饰不得改造抽屉坐标（2026-11-24 生产截图
   const census = read('scripts/verify-click-census.mjs');
   assert.ok(census.includes('坐标 code 不被宿主 code 样式改造'), '点击普查缺宿主 code 回归项');
 });
+
+test('MCP 工具 mock 必须带 inputSchema（否则「参数定义」表整块不渲染）', () => {
+  const mock = read('scripts/design-mock-data.mjs');
+  const toolsBlock = /tools:\s*\[([\s\S]*?)\]\s*,\s*\n\s*\/\/ 资源面/.exec(mock);
+  assert.ok(toolsBlock, '找不到 MCP tools mock 段');
+  const toolCount = (toolsBlock![1].match(/name:\s*'[^']+'/g) || []).length;
+  const schemaCount = (toolsBlock![1].match(/inputSchema:\s*\{/g) || []).length;
+  assert.ok(toolCount >= 5, `工具数异常：${toolCount}`);
+  assert.equal(schemaCount, toolCount, `inputSchema 数量 ${schemaCount} ≠ 工具数 ${toolCount}`);
+  const census = read('scripts/verify-click-census.mjs');
+  for (const token of ['参数表跨行列对齐', '暗色扫面', '展开收起按钮两态不偏移']) {
+    assert.ok(census.includes(token), `点击普查缺覆盖：${token}`);
+  }
+});

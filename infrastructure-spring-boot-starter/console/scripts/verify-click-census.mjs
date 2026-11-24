@@ -76,7 +76,7 @@ await send('Runtime.enable'); await send('Page.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'preview-token'},version:0}));
-           localStorage.setItem('infra-console-theme','light');`,
+           if (!localStorage.getItem('infra-console-theme')) localStorage.setItem('infra-console-theme','light');`,
 });
 
 const results = [];
@@ -729,6 +729,27 @@ await sleep(500);
 
 /* ── MCP 接入 ─────────────────────────────────────────────── */
 await openRoute('mcp', '[role=tab]');
+// 展开/收起按钮两态同坐标（用户报障「展开收起按钮会偏移」）
+const toggleRectOf = async (patternSource) => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const re = new RegExp(${JSON.stringify(patternSource)});
+  const els = [...document.querySelectorAll('button')]
+    .filter((n) => n.getClientRects().length && re.test(((n.innerText || '').trim() || n.getAttribute('aria-label') || '').trim()));
+  const t = els[0];
+  if (!t) return null;
+  const r = t.getBoundingClientRect();
+  return { l: Math.round(r.left), t: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+})())`) || 'null');
+const mcpToggleBefore = await toggleRectOf('信号链');
+const mcpToggleClicked = await clickText('展开信号链|收起信号链');
+await sleep(700);
+const mcpToggleAfter = await toggleRectOf('信号链');
+record('MCP 接入', '展开收起按钮两态不偏移',
+  Boolean(mcpToggleClicked && mcpToggleBefore && mcpToggleAfter)
+    && Math.abs(mcpToggleAfter.l - mcpToggleBefore.l) <= 2
+    && Math.abs(mcpToggleAfter.t - mcpToggleBefore.t) <= 2,
+  JSON.stringify({ before: mcpToggleBefore, after: mcpToggleAfter }));
+await clickText('展开信号链|收起信号链');
+await sleep(500);
 for (const [label, token] of [['02', '工具目录'], ['03', '客户端接入'], ['04', '密钥'], ['05', '调用审计']]) {
   const clicked = await clickText(`^${label}`);
   await sleep(1200);
@@ -771,6 +792,62 @@ await sleep(1500);
 const selfCheckText = await visibleText('.mcp-verdict, .ant-drawer, .ant-modal, [class*=protocol]');
 record('MCP 接入', '协议自检有结果', selfCheckClicked && selfCheckText.length > 20, selfCheckText.slice(0, 140));
 await dismiss();
+
+// 参数表跨行列对齐（用户：「类列表格式都不对齐」）
+await clickText('^02');
+await sleep(1000);
+await clickText('infra_connections');
+await sleep(900);
+const paramAlign = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const rows = [...document.querySelectorAll('.mcp-table-params .mcp-table-row:not(.is-head)')]
+    .filter((n) => n.getClientRects().length).slice(0, 4);
+  const xs = rows.map((row) => [...row.querySelectorAll('[data-label]')]
+    .slice(0, 2)
+    .map((c) => Math.round(c.getBoundingClientRect().left)));
+  return { xs };
+})())`) || '{}');
+const paramAligned = Array.isArray(paramAlign.xs) && paramAlign.xs.length >= 2
+  && paramAlign.xs.every((pair) => pair.length === 2 && pair[0] === paramAlign.xs[0][0] && pair[1] === paramAlign.xs[0][1]);
+record('MCP 接入', '参数表跨行列对齐', paramAligned, JSON.stringify(paramAlign));
+
+/* ── 暗色扫面 ─────────────────────────────────────────────── */
+await clickText('切换深色主题|切换浅色主题');
+await sleep(700);
+const lumaOfCss = (css) => {
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css || '');
+  return m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / 765 : null;
+};
+for (const route of ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp']) {
+  await openRoute(route, 'button, tbody tr.ant-table-row, [role=tab]');
+  const sample = JSON.parse(await evalJs(`JSON.stringify((() => {
+    const bg = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).backgroundColor : ''; };
+    return {
+      theme: document.documentElement.dataset.theme || '',
+      shell: bg('.infra-console-shell'),
+      body: getComputedStyle(document.body).backgroundColor,
+      th: bg('.ant-table-thead th'),
+    };
+  })())`) || '{}');
+  const shellLum = lumaOfCss(sample.shell) ?? lumaOfCss(sample.body) ?? 1;
+  const thLum = lumaOfCss(sample.th);
+  record('暗色扫面', `${route} 暗色生效且表头不刺眼`,
+    sample.theme === 'dark' && shellLum < 0.3 && (thLum === null || thLum < 0.45),
+    JSON.stringify(sample));
+}
+// 暗色下拉（portal 令牌，不依赖外壳容器）
+await openRoute('resource-locator', 'tbody tr.ant-table-row');
+await clickText('^导出$');
+await sleep(700);
+const darkMenu = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const menus = [...document.querySelectorAll('.ant-dropdown-menu')].filter((n) => n.getClientRects().length);
+  const el = menus[menus.length - 1];
+  return { bg: el ? getComputedStyle(el).backgroundColor : '' };
+})())`) || '{}');
+const menuLum = lumaOfCss(darkMenu.bg);
+record('暗色扫面', '暗色下拉菜单是暗的', menuLum !== null && menuLum < 0.45, JSON.stringify(darkMenu));
+await dismiss();
+await clickText('切换深色主题|切换浅色主题');
+await sleep(500);
 
 /* ── 汇总 ─────────────────────────────────────────────────── */
 ws.close();
