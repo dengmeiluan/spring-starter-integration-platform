@@ -61,8 +61,8 @@ try {
   process.exit(2);
 }
 
-const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
-const page = targets.find((item) => item.type === 'page');
+// 自建独立 target：抖动采样必须独占视口，否则并行会话的导航会混进几何序列
+const page = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();
 if (!page) throw new Error('CDP 上没有可用页面：请带 --remote-debugging-port 启动 Chrome');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
@@ -313,4 +313,5 @@ console.log(failures.length === 0
   ? `全部通过（${QUICK ? 'quick' : 'full'}）：静态稳定 / 尺寸往返 / 交互不推挤`
   : `FAIL ${failures.length} 项：\n  - ${failures.join('\n  - ')}`);
 ws.close();
+try { await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
 process.exit(failures.length === 0 ? 0 : 1);

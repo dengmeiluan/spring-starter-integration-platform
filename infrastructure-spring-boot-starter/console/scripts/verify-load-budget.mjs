@@ -37,8 +37,9 @@ const READY_SIGNALS = {
   mcp: `document.querySelectorAll('.mcp-kpi-row, .mcp-card, .mcp-stage-body').length > 0`,
 };
 
-const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
-const page = targets.find((t) => t.type === 'page');
+// 自建独立 target（2026-11-24）：共享页面可能被别的会话导航或注入失败态脚本，
+// 会让本门禁凭空变慢/变空——量的是本页，就该独占本页。
+const page = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();
 if (!page) throw new Error('CDP 上没有可用页面');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let seq = 0;
@@ -308,6 +309,7 @@ console.log('\n=== 关键交互 ===');
 }
 
 ws.close();
+try { await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
 const failed = results.filter((r) => !r.ok);
 console.log(`\n=== 汇总：${results.length - failed.length}/${results.length} ≤ ${BUDGET_MS}ms ===`);
 if (failed.length) {

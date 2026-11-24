@@ -33,8 +33,9 @@ const preview = spawn(process.execPath, ['scripts/flat-preview.mjs', String(PORT
 });
 await sleep(2500);
 
-const targets = await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json();
-const page = targets.find((t) => t.type === 'page');
+// 自建独立 target：共享页面可能被并行会话注入失败态脚本，页面会整片不可用，
+// 那样正向全红、负控却「碰巧」通过（2026-11-24 实测）。
+const page = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: 'PUT' })).json();
 if (!page) {
   console.error('GATE: SETUP — CDP 上没有可用页面（Chrome 需 --remote-debugging-port=9333）');
   preview.kill();
@@ -71,6 +72,19 @@ try {
   );
   await send('Page.navigate', { url: `${APP}/index.html?t=${Date.now()}&mcp-tab=keys#/mcp` });
   await sleep(4000);
+
+  // 页面健康门：MCP 页没渲染或被失败态注入时，后面的「入口不可见」都是环境假象
+  const health = await evalJs(`(() => {
+    const text = document.body.innerText || '';
+    return {
+      panel: Boolean(document.querySelector('.page-panel')),
+      permError: text.includes('操作权限加载失败') || text.includes('模拟后端不可用'),
+    };
+  })()`);
+  if (!health?.panel || health?.permError) {
+    // throw 而不是 process.exit：让外层 finally 关掉预览站，避免孤儿进程占端口
+    throw new Error('GATE: SETUP — MCP 页未健康渲染（代理/注入/预览站异常），不据此判定权限门控');
+  }
 
   const hasButton = await evalJs(`(() => {
     const btn = [...document.querySelectorAll('button')]
@@ -122,9 +136,20 @@ try {
     await sleep(2500);
     await send('Page.navigate', { url: `http://127.0.0.1:${deniedPort}/index.html?t=${Date.now()}&mcp-tab=keys#/mcp` });
     await sleep(4000);
-    const stillThere = await evalJs(`(() => [...document.querySelectorAll('button')]
-      .some((b) => (b.innerText || '').trim() === '生产导出令牌'))()`);
-    record('无该权限时入口不渲染（真负控）', stillThere === false, `present=${stillThere}`);
+    // 负控也要页面健康：坏页面上「按钮不存在」是假阴性，必须排除
+    const deniedHealth = await evalJs(`(() => {
+      const text = document.body.innerText || '';
+      return {
+        panel: Boolean(document.querySelector('.page-panel')),
+        permError: text.includes('操作权限加载失败') || text.includes('模拟后端不可用'),
+      };
+    })()`);
+    const stillThere = deniedHealth?.panel && !deniedHealth?.permError
+      ? await evalJs(`(() => [...document.querySelectorAll('button')]
+        .some((b) => (b.innerText || '').trim() === '生产导出令牌'))()`)
+      : 'unhealthy';
+    record('无该权限时入口不渲染（真负控）', stillThere === false,
+      `present=${stillThere}${stillThere === 'unhealthy' ? '（页面不健康，负控无效）' : ''}`);
   } finally {
     deniedPreview.kill();
   }
@@ -137,5 +162,6 @@ try {
   }
 } finally {
   try { ws.close(); } catch { /* ignore */ }
+  try { await fetch(`http://127.0.0.1:${CDP}/json/close/${page.id}`); } catch { /* ignore */ }
   preview.kill();
 }

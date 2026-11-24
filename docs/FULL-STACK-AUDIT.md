@@ -68,7 +68,8 @@
 | P1 | 内容全量扫描最长 60s，扫描态只有骨架——用户只能等或切走页面，「客户端可取消」在页面侧没有真出口 | 扫描态新增「取消检索」：`contentSearchAbortRef` 持有在飞 controller，点击即 `abort()` 断连；abort 与失败分两条呈现（「已取消检索」+「重新检索」，不误报成扫描失败）；新一轮检索（含重试/换词）清掉取消态。请求层既有预算不变：交互 15s / 长任务 180s（=3min，与 MCP 硬顶同值），不传 signal 也必断 |
 | P1 | 环境限定只落存储与过滤，页面看不出这把 key 被限定在哪些环境 | `scopeNarrowingSummary` 增第四参 `environments`（三参调用原样兼容）；检查器概览、管理动作行、审计徽标三处可见。审计徽标由「已收窄」改为报清维度（字段/ns/环境） |
 | P1 | quotehub 嵌入只验了连接页——其余五页在 606px 宿主里的就绪/滚动/首件可见没有量化 | `verify:quotehub` 扩到六页（同源 iframe、SPA hash 换页、冷缓存）：每页三判——2s 就绪、壳内无页面级滚动、首件业务内容在 606 视口内；实测就绪 **0–494ms**、首件 top **127–299px**。截图落 `.design-review/quotehub-1440x606-{config-center,mcp}.png` |
-| 验证 | 新门禁 `verify:cancel` **9/9**（预览把 `/config-center/search-content` 延迟 5s；断言取消按钮出现、started≥1、点击后落「已取消检索」、`/__preview/probe` 观测到 canceled≥1、不误报失败/不上屏结果、重新检索真的再发、可重复取消 ×2）。`verify:quotehub` **25/25**（连跑两轮）。契约测试 +2（面板/页面接线）、环境摘要单测 +1 | |
+| P1（门禁可信度） | 七个浏览器门禁共用 CDP 9333 的**同一个页面**——并行会话导航或注入失败态脚本（`addScriptToEvaluateOnNewDocument` 劫持 fetch/XHR）会让页面整片不可用：实测 `verify:dbx` 5/6 假红、`verify:mcp-export-token` 5/6 假红，且其「无权限入口不渲染」负控在坏页面上**假通过** | 七个门禁（dbx / export-token / quotehub / load-budget / cls / prefs / jitter）改自建独立 target 并在收尾关闭；export-token 负控先验页面健康（`.page-panel` 在且无「操作权限加载失败/模拟后端不可用」）再判缺席；dbx 门禁表格 0 行时报 `SETUP`（退出码 2）而不是把红旗挂给功能 |
+| 验证 | 新门禁 `verify:cancel` **9/9**（预览把 `/config-center/search-content` 延迟 5s；断言取消按钮出现、started≥1、点击后落「已取消检索」、`/__preview/probe` 观测到 canceled≥1、不误报失败/不上屏结果、重新检索真的再发、可重复取消 ×2）。`verify:quotehub` **25/25**（连跑两轮）、`verify:dbx` **6/6**、`verify:mcp-export-token` **6/6**（负控真咬）、2s 预算 **29/29**、CLS 全绿、偏好 **22/22**、抖动全绿（均改隔离 target 后重跑）。契约测试 +2（面板/页面接线）、环境摘要单测 +1 | |
 
 > 取消矩阵（全页面请求）：① 显式取消——内容全量扫描；② 被新请求取代即 abort——列表分页、搜索建议；
 > ③ 陈旧响应序号守卫——MCP 三个 loader、资源详情；④ 兜底——交互 15s / 长任务 180s 必断。

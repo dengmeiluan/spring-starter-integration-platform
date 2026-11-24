@@ -37,8 +37,8 @@ const APP_URL = `http://${CDP_HOST}:${PREVIEW_PORT}/index.html`;
 const ROUTES = ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp'];
 const SIZES = [{ w: 1440, h: 900, name: '1440' }, { w: 390, h: 844, name: '390' }];
 
-const targets = await (await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/list`)).json();
-const page = targets.find((t) => t.type === 'page');
+// 自建独立 target：共享页面被并行会话导航/注入时，CLS 会量到别人的页面（假红/假绿）
+const page = await (await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();
 if (!page) {
   console.error('GATE: SETUP — CDP 上没有可用页面（Chrome 需 --remote-debugging-port=9333）');
   process.exit(2);
@@ -332,6 +332,7 @@ console.log(failures.length === 0
   : `FAIL ${failures.length} 项：\n  - ${failures.join('\n  - ')}`);
 
 ws.close();
+try { await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
 preview.kill('SIGKILL');
 await sleep(300);
 process.exitCode = failures.length === 0 ? 0 : 1;

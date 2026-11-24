@@ -28,8 +28,9 @@ const APP_URL = `http://${CDP_HOST}:${PREVIEW_PORT}/index.html`;
 const preview = spawn(process.execPath, ['scripts/flat-preview.mjs', String(PREVIEW_PORT)], { stdio: 'ignore' });
 await sleep(4500);
 
-const targets = await (await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/list`)).json();
-const page = targets.find((t) => t.type === 'page');
+// 自建独立 target：共享页面可能被并行会话的失败态注入劫持 fetch/XHR，
+// 那样会得到「下载没发生」的假红（2026-11-24 实测 5/6 假红）。
+const page = await (await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();
 if (!page) {
   console.error('GATE: SETUP — CDP 上没有可用页面（Chrome 需 --remote-debugging-port=9333）');
   preview.kill('SIGKILL');
@@ -75,6 +76,14 @@ for (let i = 0; i < 80; i += 1) {
   await sleep(200);
 }
 await sleep(600);
+// 页面健康门：连表格都没出来说明是环境问题（代理/注入/服务器未起），
+// 不是导出缺陷——报 SETUP 而不是把红旗挂在功能上。
+if (!await evalJs("document.querySelectorAll('.connection-table-region tbody tr.ant-table-row').length > 0")) {
+  console.error('GATE: SETUP — 连接页没有渲染任何行（预览站未起或被注入劫持）');
+  ws.close();
+  preview.kill('SIGKILL');
+  process.exit(2);
+}
 
 const failures = [];
 const record = (name, ok, detail = '') => {
@@ -155,6 +164,7 @@ record('成功提示说清「条数/跳过/导入位置/无密码」',
   (snapshot?.status || '（无提示）').slice(0, 120));
 
 ws.close();
+try { await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
 preview.kill('SIGKILL');
 await sleep(300);
 console.log(`\n=== 汇总：${6 - failures.length}/6 通过 ===`);

@@ -32,9 +32,8 @@ const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 const APP_URL = process.env.APP_URL || 'http://127.0.0.1:8899/index.html';
 
-const targets = await (await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/list`)).json();
-const page = targets.find((t) => t.type === 'page' && (t.url || '').includes('8899'))
-  || targets.find((t) => t.type === 'page');
+// 自建独立 target：偏好持久化要控 localStorage 与页面状态，共享页会被别的会话改写
+const page = await (await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();
 if (!page) {
   console.error('GATE: SETUP — CDP 上没有可用页面（Chrome 需 --remote-debugging-port=9333）');
   process.exit(2);
@@ -516,4 +515,5 @@ console.log(failures.length === 0
   ? '可设置持久化：密度/列显隐/列宽/资源中心密度 + 两处折叠状态，均刷新在且可逆'
   : `FAIL ${failures.length} 项：\n  - ${failures.join('\n  - ')}`);
 ws.close();
+try { await fetch(`http://${CDP_HOST}:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
 process.exit(failures.length === 0 ? 0 : 1);
