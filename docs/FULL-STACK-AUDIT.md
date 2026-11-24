@@ -29,6 +29,7 @@
 | 发布 | quotehub 生产上线（首发号 20261124.223817，密钥版 20261124.225307，`--mode deploy --target all`） | 远端本机复核：`/quotehub/api/app/version` = 20261124.225307；console 200；`/quotehub/infra-mcp` 200；jar 内含 `infrastructure-spring-boot-starter-2.0.129`；MCP 服务卡广播 `notifications/cancelled + hardCeilingMs=180000 + resumeMethod=tasks/get`，`productionWrite=BLOCKED_BY_POLICY`。发布脚本 Windows GBK 控制台遇 vite `✓` 崩（`'gbk' codec can't encode '\u2713'`），改 UTF-8 输出 |
 | 运维 | 生产未配 `infrastructure.mcp.key-encryption-key`：每次重启已签发 MCP key 密文不可解（22:39 重启日志实报 WARN） | quotehub yml 暴露 `QUOTEHUB_INFRA_MCP_KEY_ENCRYPTION_KEY`；生产 `.env`（root:0600）注入 64-hex 随机主密钥（经 SFTP 上传补丁 + sudo 原子替换，密钥不回显、不进命令行）；22:53 重启后日志**不再出现**该 WARN。此前随机密钥加密的旧 key 无法恢复，需重签 |
 | 运维 | 生产未配 `infrastructure.console-base-url`：Nacos 资源的 `console-link` 恒 `CONSOLE_LINK_UNAVAILABLE`（用户要「实例链接给我发下」不可答） | 生产 `.env` 注入 `QUOTEHUB_INFRA_CONSOLE_BASE_URL=https://quotehub.innodealing.com/quotehub/infrastructure-console`（只读链接基址，无凭据）并 `--mode restart`；重启后复核：版本 20261124.225307、console 200、infra-mcp 200、启动尾段 key-encryption 告警 0 条 |
+| 验收 | Windows 单文件 EXE（85.4MB `infra-mcp.exe`）只对 mock 端点验过，未对真实宿主验 | `mcp/tests` 20/20（含 EXE stdio→真实形态 HTTP：Authorization 注入、SSE 抽帧、并发不阻塞）；再对真实 2.0.129 宿主直连：`initialize` 得 `infrastructure-console 2.0.5`，`tools/list` 6 工具（connections/resources/platform_links/session/config_center/unified_search） |
 
 ## 1. 本轮已修复
 
