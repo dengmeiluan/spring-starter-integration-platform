@@ -1047,6 +1047,25 @@ await sleep(1200);
 const auditPanelText = await visibleText('.ant-drawer-body');
 record('服务配置', '抽屉内审计/历史面板可用', auditTab && auditPanelText.length > 80, auditPanelText.slice(0, 120));
 await dismiss();
+// 三个内嵌只读面板逐个真点：监听者 / 引用资源 / 发布记录（mock 各有对应端点）
+await clickText('^quote-trade-service\.properties');
+await sleep(1200);
+const listenersOpened = await clickText('^监听者$', { scope: '.ant-drawer' });
+await sleep(900);
+const listenersText = await visibleText('.ant-drawer-body');
+const referencingOpened = await clickText('^引用资源$', { scope: '.ant-drawer' });
+await sleep(900);
+const referencingText = await visibleText('.ant-drawer-body');
+const publishLogOpened = await clickText('^发布记录$', { scope: '.ant-drawer' });
+await sleep(900);
+const publishLogText = await visibleText('.ant-drawer-body');
+record('服务配置', '监听者/引用资源/发布记录三面板可用',
+  listenersOpened && /10\.20\.1\.|agent|md5/i.test(listenersText)
+    && referencingOpened && referencingText.length > 20
+    && publishLogOpened && publishLogText.length > 20,
+  JSON.stringify({ listenersOpened, referencingOpened, publishLogOpened,
+    listeners: String(listenersText).slice(0, 40), referencing: String(referencingText).slice(0, 40), publishLog: String(publishLogText).slice(0, 40) }));
+await dismiss();
 // 历史 → 回滚到此版 → 回读生效（mock 的列表补了 md5，否则预览里只会得到「无法安全回滚」）。
 // 用 risk-engine.properties 作靶子：它不被其它探针断言，回滚改写不会串红后面的原文检查。
 await clickText('^risk-engine\\.properties');
