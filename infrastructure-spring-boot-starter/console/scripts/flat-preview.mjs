@@ -377,6 +377,10 @@ function api(path, search, requestBody) {
   if (path.endsWith('/infrastructure/mcp/keys')) return { ...MCP_KEYS_MOCK, keys: keysState().map(normalizeKey) };
   // 服务配置中心：命名空间 / 列表 / 原文（与连接中心是两个入口，前缀不同）
   if (path.endsWith('/infrastructure/config-center/namespaces')) return CONFIG_NAMESPACES_MOCK;
+  // 2026-11-23 v3.2：命名空间条数批量端点（一次 HTTP 取代 N 次 pageSize=1）。
+  if (path.endsWith('/infrastructure/config-center/namespace-counts')) {
+    return Object.fromEntries(CONFIG_NAMESPACES_MOCK.map((ns) => [ns.namespaceId, ns.configCount]));
+  }
   // 跨命名空间分组索引（xns 面板与 ⌘K 跳转面板消费；与 demo-backend 同款路由，2026-11-20 补齐）
   if (path.endsWith('/infrastructure/config-center/groups')) return configGroupsMock();
   if (path.endsWith('/infrastructure/config-center/configs')) {
@@ -422,6 +426,31 @@ function api(path, search, requestBody) {
   }
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (path.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
+  if (path.endsWith('/infrastructure/connections/dbx-config')) {
+    // 2026-11-24 DBX 一键导入配置：形状与服务端 `InfrastructureDbxConfigExporter` 一致
+    // （format/connections/skipped；生产=read_only+is_production+徽标；密码恒空）。
+    const payload = {
+      format: 'dbx-config',
+      generatedAt: new Date().toISOString(),
+      connections: [
+        {
+          id: 'infra-dbx-demo-prod', name: '[PROD/TEST] demo-mysql', db_type: 'mysql',
+          host: '10.0.0.1', port: 3306, username: 'demo', database: 'demo',
+          password: '', save_password: false, read_only: true, is_production: true,
+          production_badge_scope: 'connection', note: '预览数据（不含密码）',
+        },
+        {
+          id: 'infra-dbx-demo-test', name: '[TEST] demo-redis', db_type: 'redis',
+          host: '10.0.0.2', port: 6379, username: '', password: '', save_password: false,
+          note: '预览数据（不含密码）',
+        },
+      ],
+      skipped: [
+        { name: 'demo-rabbit', reason: 'RabbitMQ 控制台需要管理 API 端口（如 15672），连接目录未登记该坐标' },
+      ],
+    };
+    return { __file: JSON.stringify(payload, null, 2), __filename: 'dbx-connections.json' };
+  }
   if (path.endsWith('/infrastructure/connections')) {
     // 连接检索走 **POST + body**（只在 URL 上找 keyword 会永远返回全量，2026-11-19 踩过）。
     // 这里的筛选字段与 `InfrastructureConnectionQuery` 一一对应；记录上没有该字段时**跳过**
@@ -586,6 +615,17 @@ http.createServer(async (req, res) => {
       return json(res, { code: 200, data: mutated });
     }
     const body = api(path, search, requestBody);
+    // 2026-11-24：任意「裸文件」响应（如 DBX 配置导出）——与真端点同形：不包 data 信封，
+    // 带 attachment 文件名。返回 { __file, __filename } 即走此分支。
+    if (body && body.__file) {
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-disposition': `attachment; filename="${body.__filename || 'download.json'}"`,
+        'cache-control': 'no-store',
+      });
+      res.end(body.__file);
+      return undefined;
+    }
     // CSV 导出走原文（不是 JSON 包一层）：与后端端点同形，前端拿到的就是文件内容
     if (body && body.__csv) {
       res.writeHead(200, {

@@ -8,12 +8,15 @@ import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.PageResult;
 import io.github.dengmeiluan.infra.common.Result;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
+import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigBatchResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigCenterService;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigDeleteResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigListenersVO;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResult;
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigRollbackResult;
 import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigBatchDeleteRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureConfigBatchPublishRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigPublishRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureConfigRollbackRequest;
@@ -28,6 +31,8 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigHistoryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigNamespaceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureErrorVO;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -40,6 +45,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -51,6 +57,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 服务配置中心端点。
@@ -77,6 +84,10 @@ public class InfrastructureConfigCenterController {
      * 「能看资源目录」，反查结果按资源读权限过滤，缺权时 accessible=false 诚实降级。
      */
     private static final String RESOURCE_VIEW = "infra:resource-locator:view";
+    /** 批量写单次条目上限：每条是一次数据面往返 + 一次审计，20 条是 2s 体验预算内的上限。 */
+    private static final int BATCH_MAX_ITEMS = 20;
+    /** 稳定读 ETag 指纹用（2026-11-23 v3.2：namespaces / namespace-counts 30s 私有缓存）。 */
+    private static final ObjectMapper CACHE_MAPPER = new ObjectMapper().findAndRegisterModules();
 
     private final InfrastructureConfigCenterService service;
     private final InfrastructureAuditEnrichment auditEnrichment;
@@ -110,6 +121,20 @@ public class InfrastructureConfigCenterController {
         auditEnrichment.setResource("action=CONFIG_NAMESPACES;namespaceCount=" + count
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));
+    }
+
+    /**
+     * 可见命名空间的配置条数（2026-11-23 v3.2）：一次批量取 total，替代前端逐空间
+     * 发 {@code /configs?pageSize=1} 的 N 次往返。不可得项为 -1（未知，不是 0）。
+     */
+    @GetMapping("/namespace-counts")
+    @PreAuthorize("hasAuthority('infra:config:view')")
+    public ResponseEntity<Result<Map<String, Integer>>> namespaceCounts(
+            @RequestParam(name = "refresh", defaultValue = "false") boolean refresh,
+            HttpServletRequest request) {
+        // refresh=true 供页面「刷新」按钮穿透 60s 条数缓存（2026-11-24 实报修复）。
+        InfrastructureRequestFieldGuard.requireOnly(request, "refresh");
+        return noStore(Result.ok(service.configCounts(refresh)));
     }
 
     @GetMapping("/configs")
@@ -234,6 +259,108 @@ public class InfrastructureConfigCenterController {
         auditEnrichment.setResource("action=CONFIG_DELETE" + scope
                 + ";status=SUCCESS");
         return noStore(Result.ok(result));
+    }
+
+    /**
+     * 批量删除（2026-11-23）：逐条复用单条 DELETE 的 CAS 与守卫链，部分成功逐条对账。
+     *
+     * <p>与单条端点同一双权（view AND write）。body 级错误（空 items / 超上限）400；
+     * 条目级错误（缺字段 / 命名空间不可见 / 冲突）落 {@code results[i].code}，
+     * 不连坐其余条目。单次上限 {@value #BATCH_MAX_ITEMS} 条，按 2s 体验预算反推。</p>
+     */
+    @PostMapping("/batch-delete")
+    @PreAuthorize("hasAuthority('infra:config:view') and hasAuthority('" + WRITE + "')")
+    public ResponseEntity<Result<InfrastructureConfigBatchResult>> batchDelete(
+            @RequestBody(required = false) InfrastructureConfigBatchDeleteRequest body,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        List<InfrastructureConfigDeleteRequest> items = body == null ? null : body.getItems();
+        if (items == null || items.isEmpty()) {
+            throw new BizException("batch-delete 请求缺少 items（至少 1 条）");
+        }
+        if (items.size() > BATCH_MAX_ITEMS) {
+            throw new BizException("batch-delete 单次最多 " + BATCH_MAX_ITEMS + " 条");
+        }
+        auditEnrichment.setResource("action=CONFIG_BATCH_DELETE;count=" + items.size() + ";status=STARTED");
+        List<InfrastructureConfigBatchResult.Item> results =
+                new ArrayList<InfrastructureConfigBatchResult.Item>(items.size());
+        int succeeded = 0;
+        for (InfrastructureConfigDeleteRequest item : items) {
+            String namespaceId = item == null ? null : item.getNamespaceId();
+            String group = item == null ? null : item.getGroup();
+            String dataId = item == null ? null : item.getDataId();
+            if (item == null || isBlank(namespaceId) || isBlank(dataId)) {
+                results.add(InfrastructureConfigBatchResult.Item.failed(
+                        namespaceId, group, dataId, "INVALID_REQUEST", "INVALID_REQUEST"));
+                continue;
+            }
+            try {
+                service.deleteConfig(item);
+                results.add(InfrastructureConfigBatchResult.Item.ok(namespaceId, group, dataId));
+                succeeded++;
+            } catch (InfrastructureConfigCenterException ex) {
+                results.add(InfrastructureConfigBatchResult.Item.failed(
+                        namespaceId, group, dataId, ex.getCode(), ex.getSafeMessage()));
+            } catch (RuntimeException ex) {
+                results.add(InfrastructureConfigBatchResult.Item.failed(
+                        namespaceId, group, dataId, "INTERNAL", "INTERNAL"));
+            }
+        }
+        int failed = items.size() - succeeded;
+        auditEnrichment.setOutcomeCounts(items.size(), succeeded, failed, 0);
+        auditEnrichment.setResource("action=CONFIG_BATCH_DELETE;count=" + items.size()
+                + ";succeeded=" + succeeded + ";failed=" + failed + ";status=SUCCESS");
+        return noStore(Result.ok(InfrastructureConfigBatchResult.of(items.size(), succeeded, results)));
+    }
+
+    /**
+     * 批量发布（2026-11-23）：逐条复用单条 PUBLISH 的 baseMd5 CAS、betaIps 与守卫链。
+     * 部分成功逐条对账；body 级错误 400，条目级错误落 results[i].code。
+     */
+    @PostMapping("/batch-publish")
+    @PreAuthorize("hasAuthority('infra:config:view') and hasAuthority('" + WRITE + "')")
+    public ResponseEntity<Result<InfrastructureConfigBatchResult>> batchPublish(
+            @RequestBody(required = false) InfrastructureConfigBatchPublishRequest body,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        List<InfrastructureConfigPublishRequest> items = body == null ? null : body.getItems();
+        if (items == null || items.isEmpty()) {
+            throw new BizException("batch-publish 请求缺少 items（至少 1 条）");
+        }
+        if (items.size() > BATCH_MAX_ITEMS) {
+            throw new BizException("batch-publish 单次最多 " + BATCH_MAX_ITEMS + " 条");
+        }
+        auditEnrichment.setResource("action=CONFIG_BATCH_PUBLISH;count=" + items.size() + ";status=STARTED");
+        List<InfrastructureConfigBatchResult.Item> results =
+                new ArrayList<InfrastructureConfigBatchResult.Item>(items.size());
+        int succeeded = 0;
+        for (InfrastructureConfigPublishRequest item : items) {
+            String namespaceId = item == null ? null : item.getNamespaceId();
+            String group = item == null ? null : item.getGroup();
+            String dataId = item == null ? null : item.getDataId();
+            if (item == null || isBlank(namespaceId) || isBlank(dataId)
+                    || item.getContent() == null || isBlank(item.getBaseMd5())) {
+                results.add(InfrastructureConfigBatchResult.Item.failed(
+                        namespaceId, group, dataId, "INVALID_REQUEST", "INVALID_REQUEST"));
+                continue;
+            }
+            try {
+                service.publish(item);
+                results.add(InfrastructureConfigBatchResult.Item.ok(namespaceId, group, dataId));
+                succeeded++;
+            } catch (InfrastructureConfigCenterException ex) {
+                results.add(InfrastructureConfigBatchResult.Item.failed(
+                        namespaceId, group, dataId, ex.getCode(), ex.getSafeMessage()));
+            } catch (RuntimeException ex) {
+                results.add(InfrastructureConfigBatchResult.Item.failed(
+                        namespaceId, group, dataId, "INTERNAL", "INTERNAL"));
+            }
+        }
+        int failed = items.size() - succeeded;
+        auditEnrichment.setOutcomeCounts(items.size(), succeeded, failed, 0);
+        auditEnrichment.setResource("action=CONFIG_BATCH_PUBLISH;count=" + items.size()
+                + ";succeeded=" + succeeded + ";failed=" + failed + ";status=SUCCESS");
+        return noStore(Result.ok(InfrastructureConfigBatchResult.of(items.size(), succeeded, results)));
     }
 
     /**
@@ -406,6 +533,25 @@ public class InfrastructureConfigCenterController {
     }
 
     /**
+     * 稳定读（namespaces / namespace-counts）下发 ETag + 30s 私有缓存（2026-11-23 v3.2）。
+     * 配置中心页每次进入都要读这两个端点；服务端条数缓存已有 60s，客户端再缓存 30s
+     * 能让重进直接 304，不必重拉命名空间全表。序列化失败保守回退 noStore。
+     */
+    private <T> ResponseEntity<Result<T>> cacheable(T data, String ifNoneMatch) {
+        String etag;
+        try {
+            etag = "\"" + md5Hex(CACHE_MAPPER.writeValueAsString(data)) + "\"";
+        } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException ex) {
+            return noStore(Result.ok(data));
+        }
+        CacheControl cache = CacheControl.maxAge(30, TimeUnit.SECONDS).cachePrivate();
+        if (etag.equals(ifNoneMatch)) {
+            return ResponseEntity.status(304).cacheControl(cache).eTag(etag).build();
+        }
+        return ResponseEntity.ok().cacheControl(cache).eTag(etag).body(Result.ok(data));
+    }
+
+    /**
      * 跨命名空间的分组索引（服务端缓存 60s）。
      *
      * <p>前端据此做「跨命名空间按 group 检索」，不必再把各命名空间的配置全量拉到浏览器里过滤。
@@ -415,9 +561,11 @@ public class InfrastructureConfigCenterController {
     @PreAuthorize("hasAuthority('infra:config:view')")
     public ResponseEntity<Result<List<InfrastructureConfigGroupVO>>> groups(
             @RequestParam(required = false) String keyword,
+            @RequestParam(name = "refresh", defaultValue = "false") boolean refresh,
             HttpServletRequest request) {
-        InfrastructureRequestFieldGuard.requireOnly(request, "keyword");
-        return noStore(Result.ok(service.listGroups(keyword)));
+        // refresh=true 供页面「刷新」按钮强制重建索引（2026-11-24 实报修复）。
+        InfrastructureRequestFieldGuard.requireOnly(request, "keyword", "refresh");
+        return noStore(Result.ok(service.listGroups(keyword, refresh)));
     }
 
     /**

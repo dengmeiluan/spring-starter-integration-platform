@@ -41,7 +41,9 @@
     "probe": "node infra-mcp-cli.mjs probe",
     "install-config": "node infra-mcp-cli.mjs install",
     "config": "node infra-mcp-cli.mjs config",
-    "test": "node --test"
+    "test": "node --test",
+    "build:exe": "node build-exe.mjs",
+    "verify:exe": "node build-exe.mjs --verify"
   },
   "engines": {
     "node": ">=18"

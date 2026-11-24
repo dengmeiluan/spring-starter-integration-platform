@@ -135,7 +135,7 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 
 | 工具 | 动作 | 所需权限 | 返回 |
 |---|---|---|---|
-| `infra_connections` | `list`（只读）/ `get`（只读）/ `verification-history`（只读）/ `redis-key-probe`（只读，2026-11-21 起接入）/ `refresh`（写） | list：`infra:connection:view`；get：`infra:connection:view` + `connectionId`（必填）；verification-history：`infra:connection:view` + `connectionId`（必填）；redis-key-probe：`infra:connection:view` + `connectionId` + `key`（两参必填）；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果（2026-11-19 起 list 响应带 `nextCursor` 游标，见下方条目；2026-11-20 起 list/refresh 响应带 `credentialScope` 回显本 key 的凭据口径、行内凭据坐标按口径裁剪，见下方「凭据口径」条目）；get（2026-11-20 起接入）按 `connectionId` 单查，返回 `connection` 行 + `credentialScope` 回显——行内凭据坐标与 list **同款口径裁剪**（单查绕过口径即后门），不存在 → `-32602`；verification-history 返回该连接的校验轨迹（records[connectivityStatus/reasonCode/verifiedAt/latencyMs/sourceLabel]，2026-11-20 起接入，与 REST 同源）；redis-key-probe 单 key 精确探活（EXISTS/TYPE/TTL，与 REST redis-key/probe 同一条 service 链；dev/qa/uat 限定由 service 承担——prod 环境 outcome=POLICY_BLOCKED 如实返回，探针服务未装配 → `-32003` 明说）；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
+| `infra_connections` | `list`（只读）/ `get`（只读）/ `verification-history`（只读）/ `redis-key-probe`（只读，2026-11-21 起接入）/ `dbx-config`（只读，2026-11-24 起接入）/ `refresh`（写） | list：`infra:connection:view`；get：`infra:connection:view` + `connectionId`（必填）；verification-history：`infra:connection:view` + `connectionId`（必填）；redis-key-probe：`infra:connection:view` + `connectionId` + `key`（两参必填）；refresh：`allow-write: true` + `infra:connection:view` + `infra:connection:refresh` + `confirm: true` | 连接目录分页结果（2026-11-19 起 list 响应带 `nextCursor` 游标，见下方条目；2026-11-20 起 list/refresh 响应带 `credentialScope` 回显本 key 的凭据口径、行内凭据坐标按口径裁剪，见下方「凭据口径」条目）；get（2026-11-20 起接入）按 `connectionId` 单查，返回 `connection` 行 + `credentialScope` 回显——行内凭据坐标与 list **同款口径裁剪**（单查绕过口径即后门），不存在 → `-32602`；verification-history 返回该连接的校验轨迹（records[connectivityStatus/reasonCode/verifiedAt/latencyMs/sourceLabel]，2026-11-20 起接入，与 REST 同源）；redis-key-probe 单 key 精确探活（EXISTS/TYPE/TTL，与 REST redis-key/probe 同一条 service 链；**只读、不读键值内容**，因此生产环境同样可用——回执 message 注明「生产只读探测：不读取键值内容」；环境空白/未知仍 fail-closed 返回 outcome=POLICY_BLOCKED，探针服务未装配 → `-32003` 明说）；dbx-config 导出当前 key 可见的全部连接为 DBX 原生可直导载荷（`{format:"dbx-config"}`：按库型+host+port+database 去重、环境标签进名称、显式生产连接带 `read_only+is_production`、未标环境按只读兜底、**永不含密码**；端点不可见/泛称产品/RabbitMQ 缺管理端口进 `skipped` 并说明理由）——同一导出器与 REST `GET /connections/dbx-config` 同源；refresh 触发全量发现+快照轮转（重动作，生产仅授超级管理员） |
 | `infra_resources` | `search`（只读）/ `get`（只读）/ `sources`（只读）/ `verify` `live-search` `console-link`（只读，2026-11-21 起接入）/ `table-metadata` `topic-config` `consumer-group-detail` `index-mapping` `detail-panels`（只读，2026-11-21 起接入）/ `refresh-single`（写） | search：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `resourceKey`（必填）；sources：`infra:resource-locator:view`（可选 `sourceId` 精确过滤）；verify：`infra:resource-locator:view` + `infra:resource-locator:config` + `resourceKey` + `scope`（RESOURCE_ONLY/ALL_LOCATIONS）；live-search：`infra:resource-locator:view` + `infra:resource-locator:config` + `keyword` + `environment`（dev/qa/uat）；console-link：`infra:resource-locator:view` + `resourceKey` + `pageType`（INSTANCE/TOPIC/CONSUMER_GROUP/INDEX/ALIAS/DATA_STREAM）；table-metadata：`infra:resource-locator:view` + `resourceKey` + `structureVariantId`（两参必填）；topic-config / consumer-group-detail / index-mapping / detail-panels：`infra:resource-locator:view` + `resourceKey`（必填）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` + `resourceKey` | 资源目录 BM25 检索分页（2026-11-19 起支持 `sortBy`/`sortOrder` 排序与 `nextCursor` 游标续页，白名单与游标语义见下方条目）；get（2026-11-20 起接入）按 `resourceKey` 单查详情——`resource` 分组行 + `locations` 所在位置 + `structureVariants`/`scanStates`/`capabilities`/`locationHealth`，与资源面 `infra://resources/{resourceKey}` 同一条 `detail` 链，查不到 → `-32602`；sources 返回接入源描述符数组（rules/keywordFields/scanStatus 等 17 字段——2026-11-21 起扩 errorCode/nextAttemptAt/consecutiveFailures 三字段，能答「这个源为什么 FAILED/什么时候重试」，解释「资源为何命中/来自哪个源」，2026-11-20 起接入）；verify 资源存活只读探针（与 REST POST /resource-locator/verify 同链）；live-search 绕过目录扫描延迟的实时探测（与 REST 同链，**非 prod 双层守卫**：MCP 层 prod → `-32602`，service 层兜底）；console-link 返回人类可点的资源控制台链接（`{url}` 单键回执，与 REST 同链）；refresh-single 触发单资源刷新（access scope 由 key 权限派生）；资源详情面板族五个只读 action（2026-11-21 起接入，均与 REST `GET /resource-locator/{resourceKey}/…` 同一条 service 链）：table-metadata 返回表结构元数据（columns 列定义/indexes 索引/ddl 完整建表原文/ddlSections PG 附加段，仅 TABLE 资源）；topic-config 返回 TOPIC 配置定义（白名单 KV 文本，仅 TOPIC）；consumer-group-detail 返回消费组快照（state/成员/lag，仅 CONSUMER_GROUP）；index-mapping 返回 ES 索引 mapping（JSON 原文，仅 INDEX）；detail-panels 返回实时元信息面板（sections 三型 kv-table/child-table/metrics）。resourceKey 不存在或资源类型不符 → `-32602`（类型前置校验语义与 REST 400/404 对齐，报文点明各动作的开放类型） |
 | `infra_platform_links` | `list`（只读）/ `get`（只读）/ `create` `update` `delete`（写） | list：`infra:resource-locator:view`；get：`infra:resource-locator:view` + `id`（必填）；写：`allow-write: true` + `infra:resource-locator:config` + `confirm: true` | 平台链接过滤分页列表（`records`/`total`/`totalReliable`，参数见下方条目）；get（2026-11-20 起接入）按 `id` 单查，返回行字段同 list——**秘钥面纪律不变**：凭据只有 `hasSecret` 位，明文任何路径取不到，不存在 → `-32602`；写操作回写记录；**秘钥明文不返回**（secret-reveal 仍不进工具面） |
 | `infra_session` | `session` | —（认证即得） | 当前 key 的 name / permissions / allowWrite |
@@ -448,6 +448,30 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 `infra_troubleshoot_connection`（连接排障：目录检索定位 → 读 `healthState` 四态与 `verifiedAt`
 → 区分「没纳管 / 配置坏了 / 连通性问题」）、
 `infra_locate_resource`（跨环境定位资源：BM25 检索 → 按环境汇总 `locations` → 与连接目录交叉确认纳管状态）。
+
+2026-11-23 v3.4–v3.5 **取消 / 硬超时 / 异步续传**（服务卡 `capabilities.cancellation` 如实声明）：
+
+- `notifications/cancelled`（params.requestId）→ 立即 `Future.cancel(true)`，真停数据面工作；
+  未命中如实回报（日志 `[mcp-cancelled] hit=false`）。
+- 软预算 **2s** 超时不再一刀切失败，改回 `ASYNC_ACCEPTED` + `taskId`；
+  用 **`tasks/get`**（params.taskId）续传：`RUNNING`（带 retryAfterMs）/ `SUCCEEDED`（带 result，
+  取走即删，保留 10 分钟）/ `FAILED`·`CANCELLED`（可行动错误码）。未知或过期 taskId 回
+  `NOT_FOUND` 错误，**不伪装 RUNNING**。
+- 硬上限 **3 分钟（180000ms）**：后台任务到点强制中断并标 CANCELLED，避免长时间占用生产中间件连接。
+- **跨实例续传**（v3.5）：任务快照写入 `InfrastructureCache` 共享 KV（键 `mcp:task:<id>`，
+  TTL 10 分钟），多实例部署下「任务在 A、`tasks/get` 打到 B」也能取回。为此 SPI 增加
+  **非破坏读** `get(key)`（default 方法，既有实现零改动）——轮询必须反复读，用
+  `getAndDelete` 会让第二次轮询直接 NOT_FOUND（任务「凭空消失」）。未装配共享存储时
+  退回进程内语义，跨实例查询如实 NOT_FOUND。
+- stdio 桥同步支持：并发转发（不排队堵 `ping`/`tools/list`）、桥超时 195s（≥服务端硬上限）、
+  取消时先中断桥自身 HTTP 再转发通知。
+
+2026-11-23 v3.3 增补第六条**数据面元数据侦察**：
+`infra_inspect_data_metadata`（表在哪个实例 / 预估数据量 / 表结构 / 索引 / Topic 分区与消费者在线与 lag /
+Redis key 是否存在与类型），把用户真实会问的一串问题串成可执行只读链路，并在提示词里钉死两条纪律：
+① `estimatedRows` 是 statistics 目录（MySQL `information_schema.TABLE_ROWS` / PG `pg_class.reltuples`）
+的**采样估算**，回答必须说「约 N 行」，为 null 时答「统计不可得」而非 0 行；
+② Redis 只回 `EXISTS/TYPE/TTL`，**不回键值内容**；生产连接返回 `POLICY_BLOCKED` 是策略而非故障。
 缺参数不报错，留 `{{arg}}` 占位符让模型自己追问——提示词与工具调用的根本差别：
 工具缺参数必须失败（错调用有副作用），提示词缺参数只是不具体。
 
@@ -463,6 +487,39 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 返回空候选数组而非报错——补全是尽力而为语义。
 
 ## 6. 客户端接入（复制即用）
+
+### 6.0a 本地单文件 EXE（免 Node，与 DBX 的 `dbx-mcp.exe` 同形态）
+
+机器上没有 Node、也不方便装运行时时的正路：**一个可执行文件**，stdio 直连。
+
+```bash
+cd infrastructure-spring-boot-starter/mcp
+npm install --no-save postject     # 仅构建期（Node SEA 官方注入工具），不进运行时依赖
+npm run verify:exe                 # 构建 + 真起一次 stdio initialize 自证（失败即报错）
+# → build/infra-mcp.exe（Windows；macOS/Linux 为 build/infra-mcp，CI 三平台各出一份）
+```
+
+客户端配置（**凭据不进二进制**，全部由 env 注入）：
+
+```json
+{
+  "mcpServers": {
+    "infrastructure": {
+      "command": "C:\path\to\infra-mcp.exe",
+      "env": { "INFRA_MCP_URL": "http://127.0.0.1:5602/mcp", "INFRA_MCP_TOKEN": "<token>" }
+    }
+  }
+}
+```
+
+- **为什么不用 pkg / nexe**：pkg 已停维护（内置 Node 停在 18）；nexe 需联网下载预编译二进制，
+  内网易失败。Node 官方 SEA 用「当前 node + postject 写 PE 段」，产物与运行时同版本。
+- **两个已固化的坑**：`--experimental-sea-config` 产出的是 **blob**（不是可执行文件，
+  正确流程 = blob → 拷贝 node 基底 → postject 注入）；SEA 里 `process.execPath` **就是 EXE 自己**，
+  用 `spawn(process.execPath)` 会无限递归——构建期把桥转成 CJS 主文件并断言无 import/export 残留。
+- **产物不入库**：85MB 二进制已在 `.gitignore`；由 CI `mcp-exe` 作业（windows/ubuntu/macos）
+  构建并上传 artifact，本地预演脚本同段可跑。
+
 
 ```bash
 # 1) 打印主流客户端配置片段
@@ -935,3 +992,16 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 | `POST /api/infrastructure/config-center/delete` | 删除一份配置（2026-11-21 波10 写路径，与 /publish 对称） | **双权**同 publish；**乐观锁**：`expectedMd5` 可空（空=无锁删除，MCP 面刻意必传），非空且与远端不符（引号形态归一比对）→ `DELETE_CONFLICT` 409；public 无条件拒删 `PUBLIC_WRITE_FORBIDDEN` 403（红线一体：删除就是写入）；**生产默认拒删**：`PRODUCTION_DELETE_FORBIDDEN` 403（独立开关 `infrastructure.config-center.allow-delete-production`，刻意不复用发布开关）；Nacos v1 DELETE 无 casMd5——服务层「重读→比对→删→删后回读 404」闭合，TOCTOU 并发窗口 javadoc 诚实标注（fail-closed 不假成功）；回执 `deletedMd5`（被删内容摘要，恢复取码用）；审计落档 opType=DELETE 可区分发布流水 |
 | `GET /api/infrastructure/resource-locator/instance-type-matrix` | 实例×资源类型交叉计数（热力矩阵，2026-11-21 波7） | `infra:resource-locator:view`；返回 `cells`（稀疏三元组 `{instanceId,instanceName,resourceType,count}`，count=该实例该类型的活跃物理目录行数）+ `instanceCount`/`typeCount`（与 cells 同源去重）+ `generatedAtEpochMs`；行级授权经源注册表预解析 source_key 数组下推（V7 半连接，与检索同纪律）；旧后端缺席时前端按 404 诚实降级 |
 | `GET /api/infrastructure/resource-locator/adoption-audit` | 跨源收养审计（2026-11-21 波7） | `infra:resource-locator:view`；`adoptedGroups`（同 logical_identity 多 source_key 的组，按 sourceCount 降序，**上限 200、超出 `truncated=true` 不得装全量**；`displayName` 逻辑组表有则带、无则 null）+ `orphanSuspects`（扫描态异常且仍有活跃资源：FAILED / 连续失败≥3 / 24h 无尝试，判据写死在 mapper）+ `truncated` + `generatedAtEpochMs`；授权下推同上 |
+
+## 2 秒预算与 `TOOL_TIMEOUT`（2026-11-23）
+
+外部 AI 客户端把「长时间无响应」当作服务消失，会重试并放大数据面压力。因此 MCP 面统一执行
+**2 秒预算**：
+
+- `tools/call` 与 `resources/read` 的数据面执行都移入受管 daemon 线程，`Future.get(2s)`；
+  超时返回 `-32603 TOOL_TIMEOUT`，报文明确说「请缩小 pageSize / 增加筛选条件 / 稍后重试」，
+  并注明服务端已取消本次执行。
+- `infra_config_center.search-content` 的总扫描预算从 20s 收到 **2s**；到点取消未完成
+  的 `getConfig`，如实返回 `scanLimited=true` 与 `TIMEOUT` 错误项，绝不假装扫全。
+- 写工具（publish/delete/rollback）不因超时自动重试；客户端应按错误码重新取 `md5` 后
+  再决定是否重发，避免重复写。

@@ -26,6 +26,13 @@ public class RedisInfrastructureCache implements InfrastructureCache {
     }
 
     @Override
+    public String get(String key) {
+        // 非破坏读：Redis GET 本身不删；TTL 由 SETEX 保证（到期自动消失）
+        Object value = redisTemplate.opsForValue().get(key);
+        return value instanceof String ? (String) value : null;
+    }
+
+    @Override
     public String getAndDelete(String key) {
         Object value = redisTemplate.opsForValue().get(key);
         if (value != null) {

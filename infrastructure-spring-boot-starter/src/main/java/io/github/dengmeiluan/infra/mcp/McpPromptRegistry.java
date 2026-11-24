@@ -38,6 +38,12 @@ public final class McpPromptRegistry {
     public static final String TROUBLESHOOT_CONNECTION = "infra_troubleshoot_connection";
     /** 「跨环境找一个资源」（2026-11-19 P1）。 */
     public static final String LOCATE_RESOURCE = "infra_locate_resource";
+    /**
+     * 「数据面元数据侦察」（2026-11-23 v3.3）：把用户真实会问的一串问题
+     * （表在哪个实例 / 预估行数 / 表结构 / 索引 / Topic 分区与消费者在线 / Redis key 存在与类型）
+     * 串成一条可执行的只读链路，避免模型自己拼错工具或漏掉必须的第二次调用。
+     */
+    public static final String INSPECT_METADATA = "infra_inspect_data_metadata";
 
     private McpPromptRegistry() {
     }
@@ -77,6 +83,13 @@ public final class McpPromptRegistry {
                         + "位置，再与连接目录交叉确认各环境是否已纳管连接。只读，不含生产写。",
                 argument("resource", "资源名 / 表名 / Topic 名 / 关键词", true),
                 argument("productType", "产品类型枚举名（如 MYSQL / KAFKA），可缺省", false),
+                argument("environment", "只看某个环境，可缺省表示全环境", false)));
+        rows.add(prompt(INSPECT_METADATA,
+                "数据面元数据侦察（只读）：定位一个库表/Topic/Redis key 的实例归属、"
+                        + "数据量估算、结构与索引、Topic 分区与消费者在线、key 是否存在与类型。"
+                        + "生产只读观测放行，生产写全部硬禁。",
+                argument("resource", "表名 / Topic 名 / Redis key / 资源名", true),
+                argument("productType", "产品类型枚举名（MYSQL / POSTGRESQL / KAFKA / REDIS），可缺省", false),
                 argument("environment", "只看某个环境，可缺省表示全环境", false)));
         return rows;
     }
@@ -144,6 +157,38 @@ public final class McpPromptRegistry {
                     + "并注明每条结论来自哪次工具调用。只做只读排查：refresh 是写动作"
                     + "（需 allow-write + infra:connection:refresh + confirm=true），"
                     + "且生产环境的刷新被本服务代码硬禁——排障阶段不要尝试任何写调用。";
+        } else if (INSPECT_METADATA.equals(name)) {
+            String resource = value(args, "resource", "{{resource}}");
+            String productType = value(args, "productType", "（不限产品类型）");
+            String environment = value(args, "environment", null);
+            description = "数据面元数据侦察（只读）";
+            String nl = System.lineSeparator();
+            text = "请按下面的顺序用 MCP 只读工具回答，**不要跳过中间步骤，也不要编造手上没有的信息**：" + nl
+                    + "① infra_resources（action=search，keyword=「" + resource + "」"
+                    + (environment == null ? "" : "，environment=" + environment) + "）"
+                    + "先定位资源与它所在的 environment/instance；" + nl
+                    + "② infra_resources（action=get，resourceKey=上一步的 resourceKey）拿 locations 与 structureVariants；" + nl
+                    + "③ 若是 TABLE：infra_resources（action=table-metadata，structureVariantId=结构变体 id）"
+                    + "读列/索引/DDL，并读 estimatedRows——它是 statistics 目录（MySQL "
+                    + "information_schema.TABLE_ROWS / PG pg_class.reltuples）的**采样估算**，"
+                    + "回答必须说「约 N 行」并注明口径；estimatedRows 为 null 时答「统计不可得」，"
+                    + "**绝不能说 0 行**；" + nl
+                    + "④ 若要「实例链接」：用 infra_resources.get 返回的 relatedConnections[].id，"
+                    + "调 infra_connections（action=get，connectionId=该 id）取 endpointSummary"
+                    + "（受限 key 可能为 null，null=本 key 无权看，不是「没有」）；" + nl
+                    + "⑤ 若是 TOPIC：**分区数/副本数读 infra_resources（action=get）返回的 "
+                    + "locations[].safeAttributes.partitionCount / replicaCount**（目录扫描时"
+                    + "写入，不要指望 topic-config）；保留期/压缩等配置用 "
+                    + "infra_resources（action=topic-config）；**该 topic 的全部关联消费组**"
+                    + "（含各组状态/成员数/堆积）用 infra_resources（action=detail-panels，"
+                    + "resourceKey=本 topic）里的「关联消费组」段——最多列 50 组，超限会附截断说明，"
+                    + "「没命中」不等于「没有」；单组的分区级明细再走 "
+                    + "infra_resources（action=consumer-group-detail，resourceKey=消费组资源键）；" + nl
+                    + "⑥ 若是 REDIS：infra_connections（action=redis-key-probe，connectionId+key）"
+                    + "只发 EXISTS/TYPE/TTL 三个 O(1) 只读命令——**只回存在性/类型/TTL，不回键值内容**；"
+                    + "因此生产连接同样可用（回执会注明「生产只读探测：不读取键值内容」）；"
+                    + "只有环境空白/未知才返回 POLICY_BLOCKED（fail-closed），那是策略不是故障。" + nl
+                    + "全程只读：不要调用 refresh / publish / delete / update 等写动作。";
         } else if (LOCATE_RESOURCE.equals(name)) {
             String resource = value(args, "resource", "{{resource}}");
             String productType = value(args, "productType", null);

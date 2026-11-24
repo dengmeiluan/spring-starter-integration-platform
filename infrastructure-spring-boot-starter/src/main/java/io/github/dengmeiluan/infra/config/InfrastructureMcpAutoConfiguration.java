@@ -233,10 +233,12 @@ public class InfrastructureMcpAutoConfiguration {
                                                ObjectMapper objectMapper,
                                                McpProperties properties,
                                                ObjectProvider<McpCallAuditRecorder> auditRecorderProvider,
-                                               ObjectProvider<McpResourceReader> resourceReaderProvider) {
+                                               ObjectProvider<McpResourceReader> resourceReaderProvider,
+                                               ObjectProvider<io.github.dengmeiluan.infra.spi.InfrastructureCache> cacheProvider) {
+        // 2026-11-23 v3.5：传共享缓存 → 异步续传任务可跨实例取回（多实例部署的关键）。
         return new McpJsonRpcHandler(registry, accessService, dispatcher, objectMapper,
                 auditRecorderProvider.getIfAvailable(), resourceReaderProvider.getIfAvailable(),
-                properties, properties.getPath());
+                properties, properties.getPath(), cacheProvider.getIfAvailable());
     }
 
     /**

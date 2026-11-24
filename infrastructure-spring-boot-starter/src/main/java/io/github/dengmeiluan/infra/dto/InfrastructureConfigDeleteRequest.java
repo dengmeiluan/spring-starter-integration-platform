@@ -15,7 +15,7 @@ import lombok.Data;
  * service 实现的 javadoc。
  */
 @Data
-public class InfrastructureConfigDeleteRequest {
+public class InfrastructureConfigDeleteRequest extends StrictJsonBody {
 
     /** 目标命名空间（必填；public 命名空间无条件拒删——共享命名空间红线）。 */
     private String namespaceId;

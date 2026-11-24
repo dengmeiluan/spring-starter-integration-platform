@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Input, Select, Skeleton, Space, Tooltip, Typography, Modal, type MenuProps } from 'antd';
 import { ClearOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { deleteConfig, diffConfig, getConfigContent, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, publishConfig, rollbackConfig, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigNamespace } from '../api/configCenter';
+import { deleteConfig, diffConfig, getConfigContent, isConfigNotFound, isDeleteConflict, isHistoryNotAvailable, isProductionDeleteForbidden, isProductionRollbackForbidden, isPublicWriteForbidden, isPublishConflict, isRollbackConflict, listConfigEntries, listConfigGroups, listConfigNamespaces, listConfigNamespaceCounts, publishConfig, rollbackConfig, searchContent, type ConfigContent, type ConfigContentMatch, type ConfigContentSearchResult, type ConfigDiff, type ConfigEntry, type ConfigGroupRef, type ConfigHistoryEntry, type ConfigNamespace } from '../api/configCenter';
 // 2026-11-21 写侧闭环：最近变更列的相对时间与 md5 短码（history.ts 纯函数，有单测）。
 import { formatRelativeTime, shortMd5 } from '../features/config-center/history';
 import ConfigContentDrawer from '../features/config-center/ConfigContentDrawer';
@@ -874,15 +874,19 @@ export default function ConfigCenterPage() {
     loadNamespaces();
   }, [loadNamespaces]);
 
-  // 条数补齐：只针对后端没给条数的（configCount < 0），并行发、谁先回来谁先填。
+  // 条数补齐：只针对后端没给条数的（configCount < 0）。
+  // 2026-11-23 v3.2：先打批量端点 `/namespace-counts`（服务端 4 路并发 + 800ms 预算，
+  // 一次 HTTP 取代 N 次 `/configs?pageSize=1`）；旧后端 404 或批量项仍为 -1 时，
+  // 才逐空间回退到原补齐链——升级先后顺序不阻断页面。
   //
   // 2026-11-18 修正一处**自己引入的重复请求**：初版把 `namespaceCounts` 也放进依赖，
   // 而「缺失」只排除「已返回」的，**进行中的仍算缺失**——于是 5 个命名空间会发出
   // 5+4+3+2+1 = 15 次请求（生产实测确实是 15 次 configs 调用）。
   // 现在用 ref 记「已发起过」的 id：一个命名空间只发一次，依赖里也去掉 counts。
   const requestedCountsRef = useRef<Set<string>>(new Set());
+  const batchCountsRequestedRef = useRef(false);
   useEffect(() => {
-    const missing = namespaces
+    let missing = namespaces
       .filter((item) => item.configCount < 0)
       .map((item) => item.namespaceId)
       .filter((id) => !requestedCountsRef.current.has(id));
@@ -890,7 +894,7 @@ export default function ConfigCenterPage() {
       return;
     }
     let cancelled = false;
-    missing.forEach((namespaceId) => {
+    const fillOne = (namespaceId: string) => {
       requestedCountsRef.current.add(namespaceId);
       listConfigEntries({ namespaceId, pageNum: 1, pageSize: 1 })
         .then((page) => {
@@ -906,7 +910,33 @@ export default function ConfigCenterPage() {
           // 也不该伪造成 0 条（0 会被读成「该空间没有配置」）。
           // 失败也**不重试**（id 已在 ref 里）：计数是增强信息，不值得为它反复打接口。
         });
-    });
+    };
+    const fill = async () => {
+      if (!batchCountsRequestedRef.current) {
+        batchCountsRequestedRef.current = true;
+        const batch = await listConfigNamespaceCounts().catch(() => null);
+        if (cancelled) {
+          return;
+        }
+        if (batch) {
+          const known = missing.filter((id) => typeof batch[id] === 'number' && batch[id] >= 0);
+          if (known.length) {
+            setNamespaceCounts((prev) => {
+              const next = { ...prev };
+              known.forEach((id) => {
+                if (next[id] === undefined) {
+                  next[id] = batch[id];
+                }
+              });
+              return next;
+            });
+          }
+          missing = missing.filter((id) => !(id in batch) || batch[id] < 0);
+        }
+      }
+      missing.forEach(fillOne);
+    };
+    void fill();
     return () => {
       cancelled = true;
     };
@@ -1456,6 +1486,10 @@ export default function ConfigCenterPage() {
   const [xnsIndex, setXnsIndex] = useState<ConfigGroupRef[]>([]);
   /** 索引生成至今的毫秒数：索引非实时，界面必须如实说明「有多新」。 */
   const [xnsStaleMs, setXnsStaleMs] = useState(0);
+  /** 「刷新」按钮触发的索引重载令牌：变化即重拉索引（2026-11-24）。 */
+  const [xnsReloadToken, setXnsReloadToken] = useState(0);
+  /** 下一次索引请求是否穿透服务端 60s 缓存（由刷新按钮置位，一次性消费）。 */
+  const groupsForceOnceRef = useRef(false);
 
   useEffect(() => {
     if (!xnsMode) {
@@ -1464,7 +1498,9 @@ export default function ConfigCenterPage() {
     let cancelled = false;
     setXnsLoading(true);
     setXnsFailed(false);
-    listConfigGroups()
+    const forceRefresh = groupsForceOnceRef.current;
+    groupsForceOnceRef.current = false;
+    listConfigGroups(undefined, forceRefresh ? { refresh: true } : undefined)
       .then((rows) => {
         if (cancelled) {
           return;
@@ -1485,7 +1521,7 @@ export default function ConfigCenterPage() {
     return () => {
       cancelled = true;
     };
-  }, [xnsMode]);
+  }, [xnsMode, xnsReloadToken]);
 
   /**
    * 2026-11-18：不再硬截断 300 条——服务端索引一次给 741 个分组，截断会让第 301 名之后
@@ -2174,9 +2210,32 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
   }, [sortedEntries, pendingEntry, openConfig]);
 
   const refreshAll = () => {
+    // 2026-11-24 实报修复：条数与分组索引都有服务端 60s 缓存，刷新按钮此前
+    // 没有任何穿透手段——按了等于没按。这里让计数与索引都走 refresh=true，
+    // 同时重置补齐链的「已发起」记录，让缺失项按新数据重新取。
+    requestedCountsRef.current = new Set();
+    setNamespaceCounts({});
     loadNamespaces();
     if (activeNamespaceId) {
       loadEntries(activeNamespaceId, activeGroup, keyword);
+    }
+    listConfigNamespaceCounts({ refresh: true })
+      .then((batch) => {
+        const fresh: Record<string, number> = {};
+        Object.keys(batch).forEach((id) => {
+          const value = batch[id];
+          if (typeof value === 'number' && value >= 0) {
+            fresh[id] = value;
+          }
+        });
+        setNamespaceCounts(fresh);
+      })
+      .catch(() => {
+        // 计数是增强信息：刷新失败就保持「未知」，不打扰主列表。
+      });
+    if (xnsMode) {
+      groupsForceOnceRef.current = true;
+      setXnsReloadToken((token) => token + 1);
     }
   };
 
@@ -2188,7 +2247,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
           收起状态写自己的偏好键（infra.config.overviewCollapsed.v1）。 */}
       <ConnectionPageMasthead
         title="服务配置"
-        subtitle="按命名空间浏览 Nacos 配置文件本身——不解析、不过滤，服务端有什么就看什么"
+        subtitle="按命名空间浏览 Nacos 配置原文，不解析不过滤"
         policyTooltip="配置原文视图：只读、不解析、不过滤；生产命名空间的账号/密钥类值按凭据纪律打码"
         policyLabel="配置原文 · 只读"
         policyAriaLabel="服务配置中心口径说明"

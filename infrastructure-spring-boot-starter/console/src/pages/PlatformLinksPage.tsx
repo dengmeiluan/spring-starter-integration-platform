@@ -463,7 +463,7 @@ export default function PlatformLinksPage() {
             </Button>
           </div>
           <Typography.Paragraph type="secondary" className="platform-links-subtitle page-masthead-subtitle">
-            集中维护公司内部平台（hermes / loki / 代码扫描等）的跳转地址与凭据；凭据加密存储，显示与复制均留审计
+            内部平台跳转地址与凭据；显示与复制均留审计
           </Typography.Paragraph>
         </div>
         <Space wrap className="page-masthead-aside">
@@ -483,9 +483,15 @@ export default function PlatformLinksPage() {
             </Tag>
           ) : null}
           <PermissionButton
-            permission={CONFIG_PERMISSION} type="primary" icon={<PlusOutlined />} onClick={openCreate}
+            permission={CONFIG_PERMISSION}
+            type="primary"
+            icon={<PlusOutlined />}
+            className="platform-links-add"
+            aria-label="新增链接"
+            title="新增链接"
+            onClick={openCreate}
           >
-            新增链接
+            <span className="platform-links-add-label">新增链接</span>
           </PermissionButton>
         </Space>
       </div>

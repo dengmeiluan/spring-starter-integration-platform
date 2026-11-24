@@ -171,8 +171,11 @@ test('预览站的 mock 必须能收到 POST 请求体（否则搜索整条失�
   const preview = readFileSync(new URL('../scripts/flat-preview.mjs', import.meta.url), 'utf8');
   assert.match(preview, /function api\(path, search, requestBody\)/, 'api() 没有接收请求体');
   assert.match(preview, /const body = api\(path, search, requestBody\)/, '分发处没有把请求体传进去');
-  // 两个检索端点都必须用 requestBody 里的 keyword
-  for (const endpoint of ["/infrastructure/connections", "/infrastructure/resource-locator/search"]) {
+  // 两个检索端点都必须用 requestBody 里的 keyword。
+  // 2026-11-24：锚点钉**精确分支符号**而不是路径前缀——新增 `/connections/dbx-config`
+  // 分支后，`indexOf('/infrastructure/connections')` 会先命中它，切片里没有 requestBody，
+  // 造成与事实无关的假红（旧写法把「谁先出现」当成了「哪条分支」）。
+  for (const endpoint of ["path.endsWith('/infrastructure/connections')", "path.endsWith('/infrastructure/resource-locator/search')"]) {
     const index = preview.indexOf(endpoint);
     assert.ok(index > 0, `mock 里找不到 ${endpoint} 分支`);
     const branch = preview.slice(index, index + 700);

@@ -31,6 +31,9 @@ import './styles/sources.css';
 import './styles/config-center.css';
 import './styles/mcp-tools.css';
 import './styles/polish.css';
+// 2026-11-23 微信级扁平 v3：在既有切片之后覆盖结构（侧栏/页头/指标胶囊/工具栏/表格/
+// 抽屉/移动端底栏）。必须排在 polish.css 之后、antd 暗色覆盖表之前。
+import './styles/wechat-flat.css';
 // 68 轮：antd 暗色变量静态覆盖表（生成物，勿手改——console/scripts/gen-dark-vars.mjs 再生成）。
 // 主题切换 = 翻 data-theme 属性，级联翻转 --qh-*（应用令牌）与 --ant-*（antd 令牌），
 // React 全树不重渲。必须在 polish.css 之后导入（覆盖表是最高特异性的终态）。
@@ -77,12 +80,12 @@ const ROUTES: Record<string, React.ReactNode> = {
 };
 
 const NAV_ITEMS = [
-  { hash: '#/connections', label: '连接中心', icon: <ApiOutlined /> },
-  { hash: '#/resource-locator', label: '资源中心', icon: <DatabaseOutlined /> },
-  { hash: '#/platform-links', label: '平台链接', icon: <LinkOutlined /> },
-  { hash: '#/sources', label: '接入与规则', icon: <DeploymentUnitOutlined /> },
-  { hash: '#/config-center', label: '服务配置', icon: <FileTextOutlined /> },
-  { hash: '#/mcp', label: 'MCP 接入', icon: <ApiOutlined /> },
+  { hash: '#/connections', label: '连接中心', short: '连接', icon: <ApiOutlined /> },
+  { hash: '#/resource-locator', label: '资源中心', short: '资源', icon: <DatabaseOutlined /> },
+  { hash: '#/platform-links', label: '平台链接', short: '链接', icon: <LinkOutlined /> },
+  { hash: '#/sources', label: '接入与规则', short: '规则', icon: <DeploymentUnitOutlined /> },
+  { hash: '#/config-center', label: '服务配置', short: '配置', icon: <FileTextOutlined /> },
+  { hash: '#/mcp', label: 'MCP 接入', short: 'MCP', icon: <ApiOutlined /> },
 ];
 
 const THEME_KEY = 'infra-console-theme';
@@ -213,7 +216,10 @@ export default function ConsoleApp() {
         <aside className="infra-spine" aria-label="主导航">
           <span className="infra-spine-brand" title="基础设施控制台">
             <span className="infra-spine-mark" aria-hidden="true" />
-            <span className="infra-spine-wordmark" aria-hidden="true">Infra</span>
+            <span className="infra-spine-brand-text">
+              <span className="infra-spine-wordmark" aria-hidden="true">Infra</span>
+              <span className="infra-spine-subtitle" aria-hidden="true">基础设施控制台</span>
+            </span>
           </span>
           <nav className="infra-spine-nav">
             {NAV_ITEMS.map((item) => (
@@ -314,6 +320,21 @@ export default function ConsoleApp() {
             })}
           </main>
         </div>
+        {/* 微信式移动端底栏（≤640 显示）：桌面左轨在手机上不可用，
+            六页导航必须以拇指可达的底部标签形式保留——隐藏导航等于删功能。 */}
+        <nav className="infra-tabbar" aria-label="移动端主导航">
+          {NAV_ITEMS.map((item) => (
+            <a
+              key={item.hash}
+              href={item.hash}
+              aria-current={hash === item.hash ? 'page' : undefined}
+              className={hash === item.hash ? 'infra-tabbar-item active' : 'infra-tabbar-item'}
+            >
+              <span className="infra-tabbar-icon" aria-hidden="true">{item.icon}</span>
+              <span className="infra-tabbar-label">{item.short}</span>
+            </a>
+          ))}
+        </nav>
         {/* 手动复制兜底（全站唯一实例）：自动复制被浏览器拒绝时的统一补救面 */}
         <ManualCopyDrawer />
         {/* 键盘速查（全站唯一实例，? 键/头部 ? 钮唤起） */}

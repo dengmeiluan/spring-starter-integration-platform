@@ -314,6 +314,7 @@ const EVERGREEN = new Set([
   'QUICKSTART.md',
   'SPI-CONTRACT.md',
   'MCP.md',
+  'FULL-STACK-AUDIT.md',
 ]);
 
 const mdFiles = (dir) => readdirSync(dir).filter((f) => f.endsWith('.md') && statSync(join(dir, f)).isFile());

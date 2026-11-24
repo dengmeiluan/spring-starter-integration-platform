@@ -17,21 +17,16 @@ import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const ROOT = 'dist/demo';
-const PORT = 8878;
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
-const srv = createServer((req, res) => {
-  const p = new URL(req.url, 'http://x').pathname;
-  if (p.startsWith('/quotehub/api/')) { res.writeHead(404); res.end(); return; }
-  let f = normalize(join(ROOT, p === '/' ? '/index.html' : p));
-  if (!existsSync(f) || statSync(f).isDirectory()) f = join(ROOT, 'index.html');
-  res.writeHead(200, { 'content-type': MIME[extname(f)] || 'application/octet-stream' });
-  res.end(readFileSync(f));
-});
-await new Promise((r) => srv.listen(PORT, r));
-
-if (!existsSync(join(ROOT, 'index.html'))) {
-  console.error('  ✗ dist/demo 不存在，先跑 build-demo-site.mjs');
+// 2026-11-23：错误态审计改用 FLAT_PREVIEW_FAIL=1 的真实预览站（8898），
+// 与正常态审计同源。旧实现服务 dist/demo 再包一层 XHR：演示站的合成后端一旦
+// 安装时序偏差，页面本身就是空壳，错误态断言会把「演示站坏了」当成「产品没指引」。
+// 前置：npm run build && FLAT_PREVIEW_FAIL=1 FLAT_PREVIEW_PORT=8898 npm run preview
+const PORT = Number(process.env.FAIL_PREVIEW_PORT || 8898);
+try {
+  const probe = await fetch(`http://127.0.0.1:${PORT}/index.html`);
+  if (!probe.ok) throw new Error(`HTTP ${probe.status}`);
+} catch {
+  console.error(`  ✗ 失败态预览站未启动（http://127.0.0.1:${PORT}/index.html）`);
   process.exit(1);
 }
 
@@ -200,7 +195,6 @@ for (const theme of ['light', 'dark']) {
 }
 
 ws.close();
-srv.close();
 chrome.kill('SIGKILL');
 
 const failed = results.filter((r) => !r.ok);

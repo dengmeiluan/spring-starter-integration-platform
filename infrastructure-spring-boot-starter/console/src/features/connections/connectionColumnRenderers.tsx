@@ -332,15 +332,17 @@ export function buildConnectionColumnRenderers(
       title: '凭据',
       render: (_, record) => {
         const presentation = connectionCredentialPresentation(record);
+        // 2026-11-23 密度收口：说明句「默认脱敏，点击后短时显示并记录审计」过去每行
+        // 都占第二行，把 52px 行撑到 74px。行为解释改走悬停 Tooltip（同一句话），
+        // 行内只留状态标签——表格是扫描面，不是说明书。
         return (
-          <div className="connection-compact-cell connection-compact-cell-stacked">
-            <SemanticTag tone={credentialStatusTone(presentation.status)}>
-              <HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} />
-            </SemanticTag>
-            <Typography.Text type="secondary" title={presentation.description} className="connection-cell-text">
-              {presentation.description}
-            </Typography.Text>
-          </div>
+          <Tooltip title={presentation.description}>
+            <span className="connection-credential-tag">
+              <SemanticTag tone={credentialStatusTone(presentation.status)}>
+                <HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} />
+              </SemanticTag>
+            </span>
+          </Tooltip>
         );
       },
     },

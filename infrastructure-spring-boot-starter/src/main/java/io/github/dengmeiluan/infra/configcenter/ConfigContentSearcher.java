@@ -11,6 +11,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 配置内容全文搜索的唯一实现（2026-11-20：从 MCP invoker 下沉到服务层，REST 与 MCP 共用）。
@@ -53,6 +58,21 @@ public final class ConfigContentSearcher {
     public static final int SCAN_LIMIT = 500;
     /** 命中片段的行内前后字符数（字符而非字节：中文配置不被劈成乱码）。 */
     static final int SNIPPET_CHARS = 40;
+    /** 内容扫描并发度：逐份 getConfig 是 HTTP 往返，4 路足以把 500 份从分钟级压到秒级。 */
+    static final int SCAN_CONCURRENCY = 4;
+    /**
+     * 单次搜索的总预算：2026-11-23 用户硬指标「MCP 一个接口 2 秒内必须友好返回」——
+     * 到点取消未完成任务并如实标 scanLimited/TIMEOUT，绝不无限占线程。
+     */
+    static final long SCAN_BUDGET_MS = 2_000L;
+
+    /** Daemon 线程池：进程退出不被扫描线程拖住；池大小固定，避免每次调用建池。 */
+    private static final ExecutorService SCAN_POOL = Executors.newFixedThreadPool(
+            SCAN_CONCURRENCY, (runnable) -> {
+                Thread thread = new Thread(runnable, "infra-config-content-scan");
+                thread.setDaemon(true);
+                return thread;
+            });
 
     /**
      * 疑似密钥行判定（刻意从简）：取行内第一个 = 或 : 之前的文本作 key 名（无分隔符的
@@ -109,47 +129,90 @@ public final class ConfigContentSearcher {
         }
 
         long startedAt = System.currentTimeMillis();
-        int scanned = 0;
         boolean scanLimited = false;
         List<ConfigContentSearchResult.Match> matches =
                 new ArrayList<ConfigContentSearchResult.Match>();
         List<ConfigContentSearchResult.SearchError> errors =
                 new ArrayList<ConfigContentSearchResult.SearchError>();
+        List<Callable<ScanOutcome>> tasks = new ArrayList<Callable<ScanOutcome>>();
+        List<InfrastructureConfigEntryVO> taskEntries = new ArrayList<InfrastructureConfigEntryVO>();
         for (String ns : namespaces) {
             for (InfrastructureConfigEntryVO entry : catalogOf(service, ns, group)) {
-                if (scanned >= SCAN_LIMIT) {
+                if (tasks.size() >= SCAN_LIMIT) {
                     // 候选超出扫描上限：只扫前 500 份，剩余的如实标注（scanLimited）引导收窄
                     scanLimited = true;
                     break;
                 }
-                scanned++;
-                InfrastructureConfigContentVO vo;
-                try {
-                    vo = service.getConfig(ns, entry.getGroup(), entry.getDataId());
-                } catch (InfrastructureConfigCenterException ex) {
-                    // 单份失败不连坐：404/超时/白名单拒只落 errors 短码，其余照扫
-                    errors.add(new ConfigContentSearchResult.SearchError(
-                            entry.getDataId(), ex.getCode()));
-                    continue;
-                } catch (RuntimeException ex) {
-                    // 兜底短码与 get-configs 逐项隔离同款：如实标 INTERNAL，
-                    // 提示是服务端问题而非配置不存在
-                    errors.add(new ConfigContentSearchResult.SearchError(
-                            entry.getDataId(), "INTERNAL"));
-                    continue;
-                }
-                ConfigContentSearchResult.Match match =
-                        matchOf(ns, entry, vo, needle, loweredNeedle);
-                if (match != null) {
-                    matches.add(match);
-                }
+                final String taskNamespace = ns;
+                taskEntries.add(entry);
+                tasks.add(() -> fetchAndMatch(service, taskNamespace, entry, needle, loweredNeedle));
             }
             if (scanLimited) {
                 break;
             }
         }
-        return new ConfigContentSearchResult(scanned, matches, scanLimited, errors,
+        // 2026-11-23 全栈审计 P1：逐份串行 getConfig 会持线程数分钟（500 份 × 每份一次
+        // 数据面往返）。改为固定 4 路并发 + 20s 总预算；invokeAll 保序，命中/错误仍按
+        // 扫描序落盘，语义与串行版逐字一致。超预算的份如实记 TIMEOUT 并标 scanLimited。
+        List<Future<ScanOutcome>> futures;
+        try {
+            futures = SCAN_POOL.invokeAll(tasks, SCAN_BUDGET_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("配置内容检索被中断", ex);
+        }
+        for (int i = 0; i < futures.size(); i++) {
+            Future<ScanOutcome> future = futures.get(i);
+            InfrastructureConfigEntryVO entry = taskEntries.get(i);
+            if (future.isCancelled()) {
+                errors.add(new ConfigContentSearchResult.SearchError(entry.getDataId(), "TIMEOUT"));
+                scanLimited = true;
+                continue;
+            }
+            ScanOutcome outcome;
+            try {
+                outcome = future.get();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("配置内容检索被中断", ex);
+            } catch (java.util.concurrent.ExecutionException ex) {
+                errors.add(new ConfigContentSearchResult.SearchError(entry.getDataId(), "INTERNAL"));
+                continue;
+            }
+            if (outcome.errorCode != null) {
+                errors.add(new ConfigContentSearchResult.SearchError(entry.getDataId(), outcome.errorCode));
+            } else if (outcome.match != null) {
+                matches.add(outcome.match);
+            }
+        }
+        return new ConfigContentSearchResult(tasks.size(), matches, scanLimited, errors,
                 System.currentTimeMillis() - startedAt);
+    }
+
+    /** 单份配置的扫描结果：命中或错误二选一（成功但未命中两者皆 null）。 */
+    private static final class ScanOutcome {
+        private final ConfigContentSearchResult.Match match;
+        private final String errorCode;
+
+        private ScanOutcome(ConfigContentSearchResult.Match match, String errorCode) {
+            this.match = match;
+            this.errorCode = errorCode;
+        }
+    }
+
+    /** 并发扫描的单份任务：取原文 + 匹配；单份失败只回短码，不连坐其余。 */
+    private static ScanOutcome fetchAndMatch(
+            InfrastructureConfigCenterService service, String namespaceId,
+            InfrastructureConfigEntryVO entry, String needle, String loweredNeedle) {
+        InfrastructureConfigContentVO vo;
+        try {
+            vo = service.getConfig(namespaceId, entry.getGroup(), entry.getDataId());
+        } catch (InfrastructureConfigCenterException ex) {
+            return new ScanOutcome(null, ex.getCode());
+        } catch (RuntimeException ex) {
+            return new ScanOutcome(null, "INTERNAL");
+        }
+        return new ScanOutcome(matchOf(namespaceId, entry, vo, needle, loweredNeedle), null);
     }
 
     /**

@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **46** 个脚本，其中 **0** 个缺头注释。
+共 **53** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -22,6 +22,7 @@
 | `flat-preview.mjs` | 扁平化像素验收预览器（零依赖）。 | — |
 | `gen-dark-vars.mjs` | 68 轮主题架构：抓取亮→暗切换的全部 CSS 自定义属性 diff，生成静态暗色覆盖表 | — |
 | `lint-guard.mjs` | ESLint 增量守卫：不允许新增 lint 问题。 | — |
+| `predicates.mjs` | 门禁判据（纯函数，可单测自证）。 | — |
 | `preflight-ci.mjs` | CI 本地预演（2026-11-14） | Chrome |
 | `probe-a11y.mjs` | 无障碍普查：六个页面 + MCP 五个工作台，逐项查读屏真正拿到的信息。 | Chrome / 自动起预览站 |
 | `probe-interactions.mjs` | 操作审计探针（2026-11-19）——静态截图审不出交互，这里真点击/输入/键盘。 | Chrome |
@@ -34,6 +35,8 @@
 | `typecheck-guard.mjs` | 类型检查守卫（增量式）：不允许新增类型错误。 | — |
 | `verify-capability-visible.mjs` | 能力可见性验证（2026-11-15） | Chrome |
 | `verify-clean-clone.mjs` | 干净 clone 可构建性验证（2026-11-14） | — |
+| `verify-cls.mjs` | 加载期布局偏移（CLS）门禁（2026-11-24 v3.20）。 | Chrome / 自动起预览站 |
+| `verify-dbx-export.mjs` | DBX 一键导入配置导出 · 真实交互门禁（2026-11-24 v3.28）。 | Chrome / 自动起预览站 |
 | `verify-demo-host.mjs` | 示例宿主端到端验证（2026-11-14） | — |
 | `verify-demo-site.mjs` | 演示站无后端渲染守卫（2026-11-14） | Chrome |
 | `verify-density.mjs` | 视觉密度审计（2026-11-15） | Chrome |
@@ -45,12 +48,16 @@
 | `verify-host-height.mjs` | 宿主内高可达性核查（零依赖，CDP 驱动）。 | Chrome |
 | `verify-host-session-gate.mjs` | 宿主会话闸门的端到端校验：故意用无效 token，验证「错误路径是否诚实」。 | Chrome / 宿主在跑 |
 | `verify-host.mjs` | 宿主真机复验一条命令：产物指纹 + 会话闸门。 | 宿主在跑 |
+| `verify-jitter-stability.mjs` | 全站抖动稳定性门禁（2026-11-23 v3.3）。 | Chrome |
+| `verify-load-budget.mjs` | 2 秒体验预算（2026-11-23 用户硬指标）： | Chrome |
 | `verify-original-goal.mjs` | 目标自检：逐条核验原始需求的证据（只读，不改任何文件）。 | — |
 | `verify-pages-render.mjs` | 页面真能渲染守卫（2026-11-14） | Chrome / 自动起预览站 |
+| `verify-prefs-persist.mjs` | 「可设置」持久化门禁（2026-11-24 v3.17）。 | Chrome |
+| `verify-quotehub-embed.mjs` | quotehub 嵌入体验验收（2026-11-23 v3.2）。 | Chrome |
 | `verify-reachability-bite.mjs` | 可达性守卫的破坏自检：guardsBite.test.ts 只能跑 node 测试文件， | — |
 | `verify-reachability.mjs` | 可达性检查的自包含入口：自己起预览站 + 自己起 headless Chrome，跑完再收拾干净。 | Chrome / 自动起预览站 |
 | `verify-readme-runnable.mjs` | README 可执行性验证（2026-11-14） | — |
-| `verify-readout-consistency.mjs` | 读数带一致性验证（2026-11-15） | Chrome |
+| `verify-readout-consistency.mjs` | 读数面一致性验证（2026-11-15 初版；2026-11-24 按现行 IA 重定口径） | Chrome |
 | `verify-typography.mjs` | 字体家族与数字对齐审计（2026-11-15） | Chrome |
 | `verify-visual-quality.mjs` | 视觉质量全量审计（2026-11-15） | Chrome |
 

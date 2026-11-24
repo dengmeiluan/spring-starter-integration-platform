@@ -8,6 +8,7 @@
 //   backend       → console 产物 + mvn test
 //   console       → node --test tests/*.test.ts + npm run build
 //   mcp-parity    → node --test tests/toolContract.test.mjs
+//   mcp-exe       → mcp/build-exe.mjs --verify（单文件 EXE 构建 + stdio 冒烟）
 //   jar-contract  → 无 BOOT-INF + 关键类/资源在包内
 //   verify-hooks  → 无禁止入库的二进制/凭据文件
 //
@@ -18,6 +19,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+// 用字符常量拼接换行（工具链会把反斜杠n折成真换行，已踩多次）
+const NEWLINE = String.fromCharCode(10);
 const CONSOLE = join(HERE, '..');
 const STARTER = join(CONSOLE, '..');
 const REPO = join(STARTER, '..');
@@ -65,6 +68,23 @@ console.log('\n=== mcp-parity ===');
 run('mcp-parity', 'node --test tests/toolContract.test.mjs', process.execPath,
   ['--test', 'tests/toolContract.test.mjs'], join(STARTER, 'mcp'));
 
+// ── mcp-exe：单文件 EXE 构建 + stdio 冒烟（2026-11-23 v3.4）────────────────
+// 与 ci.yml 的 mcp-exe 作业同一条命令。CI 在 windows/ubuntu/macos 三平台各跑一次；
+// 本地预演跑当前平台。缺 postject 时 **显式跳过并说明**——静默通过等于没有把关
+// （脚本本身也会给出精确安装命令）。
+console.log(NEWLINE + '=== mcp-exe ===');
+{
+  const mcpDir = join(STARTER, 'mcp');
+  const hasPostject = existsSync(join(mcpDir, 'node_modules', 'postject'))
+    || existsSync(join(mcpDir, 'node_modules', '.package-lock.json'));
+  if (!hasPostject) {
+    console.log('SKIP  mcp-exe：未安装 postject（npm install --no-save postject 后可跑）');
+  } else {
+    run('mcp-exe', 'node build-exe.mjs --verify', process.execPath,
+      ['build-exe.mjs', '--verify'], mcpDir);
+  }
+}
+
 // ── reachability：四档 × 六页（含 MCP 五个工作台）× 五项 ────────────────────
 // 与 ci.yml 的 reachability 作业同一条命令。它**自带**起预览与 headless Chrome
 // （verify-reachability.mjs），所以不依赖外部已开的 CDP 端口。
@@ -91,6 +111,73 @@ console.log('\n=== pages-render（需 Chrome --remote-debugging-port=9333）==='
     });
     record('pages-render', '六页真实渲染（36 项断言）', outcome.status === 0,
       outcome.status === 0 ? '' : (outcome.stdout || '').slice(-400));
+    /*
+     * 2026-11-24 v3.19：把两条「存在但不在流程里」的浏览器门禁接进预演。
+     *   · verify:density —— 版面密度（判「压过头没有」）：自己起服务、服务 dist/demo；
+     *   · verify:prefs   —— 可设置持久化（密度/列显隐/列宽拖拽/资源中心）：需要预览站在 8899。
+     * 两者都不进 GitHub CI（公共 runner 无常驻 Chrome）；Chrome 不可用时上面已统一 SKIP。
+     */
+    // 加载期布局偏移（CLS）：用户实报「闪动」的量化面。脚本自起预览（8871），不依赖 8899。
+    const clsOutcome = spawnSync(process.execPath, ['scripts/verify-cls.mjs'], {
+      cwd: CONSOLE, stdio: 'pipe', encoding: 'utf8',
+    });
+    record('cls', '加载期六页 + 交互期五例 CLS ≤ 0.1（两档）', clsOutcome.status === 0,
+      clsOutcome.status === 0 ? '' : (clsOutcome.stdout || '').slice(-300));
+
+    const densityOutcome = spawnSync(process.execPath, ['scripts/verify-density.mjs'], {
+      cwd: CONSOLE, stdio: 'pipe', encoding: 'utf8',
+    });
+    record('density', '六页版面密度（6 项判据）', densityOutcome.status === 0,
+      densityOutcome.status === 0 ? '' : (densityOutcome.stdout || '').slice(-300));
+
+    // 2026-11-24：两条「存在但长期没跑」的版式门禁接进预演。两者都服务 dist/demo，
+    // 与 capability 同前提：改产品后先 npm run build && node scripts/build-demo-site.mjs。
+    const typoOutcome = spawnSync(process.execPath, ['scripts/verify-typography.mjs'], {
+      cwd: CONSOLE, stdio: 'pipe', encoding: 'utf8',
+    });
+    record('typography', '数字全 tabular + 散文不用等宽', typoOutcome.status === 0,
+      typoOutcome.status === 0 ? '' : (typoOutcome.stdout || '').slice(-300));
+
+    const readoutOutcome = spawnSync(process.execPath, ['scripts/verify-readout-consistency.mjs'], {
+      cwd: CONSOLE, stdio: 'pipe', encoding: 'utf8',
+    });
+    record('readout', '六页统计面齐全 + band 族一致 + 全 tabular', readoutOutcome.status === 0,
+      readoutOutcome.status === 0 ? '' : (readoutOutcome.stdout || '').slice(-300));
+
+    // DBX 一键导入配置导出：真点击 + Blob 内容（入口/载荷/生产只读/无密码/提示）。自起 8874 预览。
+    const dbxOutcome = spawnSync(process.execPath, ['scripts/verify-dbx-export.mjs'], {
+      cwd: CONSOLE, stdio: 'pipe', encoding: 'utf8',
+    });
+    record('dbx-export', 'DBX 一键导入配置（入口/下载/载荷/只读/无密码/提示）', dbxOutcome.status === 0,
+      dbxOutcome.status === 0 ? '' : (dbxOutcome.stdout || '').slice(-300));
+
+    let previewReady = false;
+    try {
+      const previewRes = await fetch('http://127.0.0.1:8899/index.html',
+        { signal: AbortSignal.timeout(2000) });
+      previewReady = previewRes.ok;
+    } catch {
+      previewReady = false;
+    }
+    if (previewReady) {
+      const prefsOutcome = spawnSync(process.execPath, ['scripts/verify-prefs-persist.mjs'], {
+        cwd: CONSOLE, stdio: 'pipe', encoding: 'utf8',
+      });
+      // 条数不写死（会随门禁扩展漂移）：以门禁自身汇总为准，这里只记「过没过」
+      record('prefs', '可设置持久化（密度/列显隐/列宽/资源中心）', prefsOutcome.status === 0,
+        prefsOutcome.status === 0 ? '' : (prefsOutcome.stdout || '').slice(-300));
+
+      // 视觉质量：亮/暗对比度 + 1024/1280 溢出 + 1600 幽灵横滚。同吃 8899 预览。
+      const visualOutcome = spawnSync(process.execPath, ['scripts/verify-visual-quality.mjs'], {
+        cwd: CONSOLE, stdio: 'pipe', encoding: 'utf8',
+      });
+      record('visual-quality', '亮/暗对比度 + 1024/1280 溢出 + 1600 幽灵横滚', visualOutcome.status === 0,
+        visualOutcome.status === 0 ? '' : (visualOutcome.stdout || '').slice(-300));
+    } else {
+      // 明确跳过并给出命令——静默通过等于没有把关
+      console.log('  SKIP  [prefs] 预览未在 8899 运行——先 npm run build && npm run preview');
+      console.log('  SKIP  [visual-quality] 同 prefs：需要 8899 预览');
+    }
   } else {
     console.log('  SKIP  [pages-render] Chrome 未在 9333 端口监听——请先启动：');
     console.log('        chrome --remote-debugging-port=9333 --headless=new --user-data-dir=<临时目录>');

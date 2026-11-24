@@ -1365,7 +1365,10 @@ test('health band failure state speaks honestly instead of claiming in-flight lo
 test('L4: 首屏加载完成前不播报快照/空态结论（listLoadedOnce 门控）', () => {
   // 快照 banner 与 DEGRADED 明细：加载完成前不出现
   // 2026-09-04 横幅可关闭轮：追加 dismissedBanners 门控（关闭=本会话接受现状）
-  assert.match(combinedSource, /\{listLoadedOnce && snapshotBanner\.kind !== 'PUBLISHED' && !dismissedBanners\.has\('snapshot'\) \? \(/);
+  // 2026-11-23 v3.2：概览展开时健康带已承担 DEGRADED 的失败事实 + 刷新入口，
+  // 横幅由 hideDegradedBanner 抑制；概览收起（手机/606）时横幅仍是唯一入口。
+  assert.match(combinedSource, /\{listLoadedOnce && snapshotBanner\.kind !== 'PUBLISHED'\s*&& !\(hideDegradedBanner && snapshotBanner\.kind === 'DEGRADED'\)\s*&& !dismissedBanners\.has\('snapshot'\) \? \(/);
+  assert.match(source, /hideDegradedBanner=\{!chromeCollapsed\}/);
   assert.match(combinedSource, /\{listLoadedOnce && snapshotBanner\.kind === 'DEGRADED'[\s\S]{0,60}?unavailableConfiguredSources\.length[\s\S]{0,40}?!dismissedBanners\.has\('source-detail'\) \? \(/);
   // freshness 门控（2.0.28 移入健康带 snapshotDetail）：加载完成前不播报快照时间
   assert.match(combinedSource, /snapshotDetail=\{listLoadedOnce \? connectionSnapshotFreshnessText\(\{/);
@@ -1391,6 +1394,16 @@ test('D3: WS 动作失败统一走 wsActionErrorPresentation，不直出原始 e
     2,
     '页面侧应剩 2 处（取消任务 / 探活）；第 3 处在 useConnectionLongJob',
   );
+});
+
+test('DBX 一键导入配置入口在「导出」菜单里，且走独立的 blob 下载（全部连接）', () => {
+  // 2026-11-24：入口挂在既有导出下拉，不新增工具条高度；文案明说「全部连接」，
+  // 因为导出的是去重后的全量目录而不是当前筛选页。
+  assert.match(listControlsSource, /DBX 连接配置（全部连接）/);
+  assert.match(combinedSource, /downloadDbxConfig\(\)/);
+  assert.match(combinedSource, /已导出 \$\{result\.exported\} 条连接/);
+  // 下载撤销必须延后：1s 撤销在慢内核/无头下会取消仍在写盘的下载（CDP 实测 canceled）
+  assert.doesNotMatch(combinedSource, /revokeObjectURL\(url\), 1000\)/);
 });
 
 test('D4/G2: COMPLETED/PARTIAL/FAILED/CANCELLED 四个终态全部重拉快照', () => {

@@ -33,6 +33,10 @@ public class InfrastructureRedisKeyProbeService {
     private final RedisKeyInspector inspector;
     private final Clock clock;
 
+    /** 生产只读探针的口径说明（回执可见；值永不读取）。 */
+    private static final String PRODUCTION_READ_ONLY_NOTE =
+            "生产只读探测：仅 EXISTS/TYPE/TTL，不读取键值内容";
+
     public InfrastructureRedisKeyProbeService(
             InfrastructureConnectionSnapshotCache cache,
             InfrastructureConnectionSnapshotStore snapshotStore,
@@ -83,12 +87,22 @@ public class InfrastructureRedisKeyProbeService {
         SourceLocator source = located.get();
         InfrastructureSourceMetadata metadata = metadataEnricher.enrich(source);
         if (metadata.getReasonCode() != null
-                || !isTestEnvironment(metadata.getEnvironment())) {
+                || !isProbeAllowedEnvironment(metadata.getEnvironment())) {
             return result(connectionId, key, RedisKeyProbeOutcome.POLICY_BLOCKED,
                     null, null, "Redis key probe is blocked by the configured scope");
         }
-        return resolver.withResolvedConnection(source, resolved ->
+        boolean production = isProductionEnvironment(metadata.getEnvironment());
+        RedisKeyProbeResult probed = resolver.withResolvedConnection(source, resolved ->
                 probeResolved(connectionId, key, resolved));
+        if (!production || probed == null) {
+            return probed;
+        }
+        // 2026-11-24：生产环境放行**只读**探针（用户实问「这个 redis-key 在生产是否存在」）。
+        // 底线不变：Inspector 契约只发 EXISTS/TYPE/TTL，**从不读值**（接口 javadoc +
+        // 守卫测试双钉）。回执把口径写明，避免调用方误以为拿到了生产数据内容。
+        return new RedisKeyProbeResult(probed.getConnectionId(), probed.getKey(),
+                probed.getOutcome(), probed.getType(), probed.getTtlSeconds(),
+                appendNote(probed.getMessage(), PRODUCTION_READ_ONLY_NOTE));
     }
 
     private RedisKeyProbeResult probeResolved(
@@ -169,12 +183,38 @@ public class InfrastructureRedisKeyProbeService {
         }
     }
 
-    private static boolean isTestEnvironment(String value) {
+    /**
+     * 允许探针的环境（2026-11-24 扩到生产）。
+     *
+     * <p>为什么生产也放行：探针是**只读元数据**（EXISTS/TYPE/TTL），不写、不读值——
+     * 用户实问「这个 key 在生产是否存在」，把生产一刀切 BLOCKED 是把只读需求当写风险处理。
+     * 未知/空白环境仍然 fail-closed（宁可拒，也不猜）。
+     */
+    private static boolean isProbeAllowedEnvironment(String value) {
         if (!hasText(value)) {
             return false;
         }
         String normalized = value.trim().toUpperCase(Locale.ROOT);
-        return "DEV".equals(normalized) || "QA".equals(normalized) || "UAT".equals(normalized);
+        return "DEV".equals(normalized) || "QA".equals(normalized) || "UAT".equals(normalized)
+                || "PROD".equals(normalized) || "PRD".equals(normalized)
+                || "PRODUCTION".equals(normalized) || "STAGING".equals(normalized);
+    }
+
+    /** 生产判定（与 {@code McpProductionGuard} 的别名集合同口径）。 */
+    private static boolean isProductionEnvironment(String value) {
+        if (!hasText(value)) {
+            return false;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        return "PROD".equals(normalized) || "PRD".equals(normalized)
+                || "PRODUCTION".equals(normalized);
+    }
+
+    private static String appendNote(String message, String note) {
+        if (!hasText(message)) {
+            return note;
+        }
+        return message.endsWith(note) ? message : message + "；" + note;
     }
 
     private static boolean hasText(String value) {

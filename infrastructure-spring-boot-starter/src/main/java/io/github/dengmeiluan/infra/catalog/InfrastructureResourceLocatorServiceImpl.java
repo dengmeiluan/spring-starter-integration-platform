@@ -1282,6 +1282,24 @@ public class InfrastructureResourceLocatorServiceImpl
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AggregateEntry<InfrastructureAdoptionAuditVO>> adoptionAuditCache =
             new ConcurrentHashMap<>();
+
+    /**
+     * 手动刷新前后清空一切派生聚合（2026-11-24，「刷新不出最新结果」修复）。
+     * 这些 60s 缓存是给「重复进入页面」省重算的，与「用户明确按了刷新」的语义相反；
+     * 不清就会出现「列表新了、KPI/分布/审计还是旧值」的半新半旧页面。
+     */
+    private void invalidateAggregateCaches() {
+        optionFacetsCache.clear();
+        catalogStatsCache.clear();
+        instanceTypeMatrixCache.clear();
+        adoptionAuditCache.clear();
+    }
+
+    /** 调度器路径（/refresh-all）的显式失效入口：见接口说明。 */
+    @Override
+    public void invalidateAggregates() {
+        invalidateAggregateCaches();
+    }
     /** 单飞锁 guard（键与缓存键同串；条目数 = 权限档组合数，随 allowed 组合有界）。 */
     private final ConcurrentHashMap<String, Object> aggregateLockGuards =
             new ConcurrentHashMap<>();
@@ -2720,15 +2738,35 @@ public class InfrastructureResourceLocatorServiceImpl
         runtime.requireRealProviderAction();
         InfrastructureResourceCatalog persisted = requirePersisted(resourceKey);
         InfrastructureSource source = verificationSource(persisted);
-        InfrastructureScanBatch batch = coordinator.scanAndReconcileSingle(
-                source,
-                java.util.Collections.singleton(persisted.getResourceType()),
-                persisted.getResourceName());
-        return batch == null ? null : batch.getStatus().name();
+        invalidateAggregateCaches();
+        try {
+            InfrastructureScanBatch batch = coordinator.scanAndReconcileSingle(
+                    source,
+                    java.util.Collections.singleton(persisted.getResourceType()),
+                    persisted.getResourceName());
+            return batch == null ? null : batch.getStatus().name();
+        } finally {
+            invalidateAggregateCaches();
+        }
     }
 
     @Override
     public InfrastructureResourceRefreshVO refresh(
+            InfrastructureResourceRefreshRequest request,
+            InfrastructureAccessScope access,
+            Consumer<InfrastructureResourceRefreshProgress> progressObserver,
+            BooleanSupplier cancellationRequested) {
+        // 2026-11-24：刷新前后都清聚合缓存——刷新是「现在就要新数据」的动作，
+        // 60s 的 stats/facets/矩阵/审计缓存不能把用户按下的刷新静默挡回去。
+        invalidateAggregateCaches();
+        try {
+            return refreshInternal(request, access, progressObserver, cancellationRequested);
+        } finally {
+            invalidateAggregateCaches();
+        }
+    }
+
+    private InfrastructureResourceRefreshVO refreshInternal(
             InfrastructureResourceRefreshRequest request,
             InfrastructureAccessScope access,
             Consumer<InfrastructureResourceRefreshProgress> progressObserver,
@@ -2803,6 +2841,8 @@ public class InfrastructureResourceLocatorServiceImpl
                     "SCAN_SOURCE", "RUNNING", index, sourceCount,
                     source.getSourceKey(), sourceDisplayName, null,
                     index + "/" + sourceCount + " sources processed"));
+            // 2026-11-24：手动刷新标记——下一次该源扫描穿透批次复用/扫描器跳过缓存。
+            coordinator.markManualRefresh(source);
             InfrastructureScanBatch batch = coordinator.scanAndReconcile(
                     source, normalized.resourceTypes,
                     scanProgress -> observer.accept(
@@ -3008,6 +3048,8 @@ public class InfrastructureResourceLocatorServiceImpl
                     completedSources + "/" + total + " sources processed"));
             InfrastructureScanBatch batch;
             try {
+                // 2026-11-24：手动刷新标记——下一次该源扫描穿透批次复用/扫描器跳过缓存。
+                coordinator.markManualRefresh(source);
                 batch = coordinator.scanAndReconcile(
                         source, resourceTypes,
                         scanProgress -> observer.accept(

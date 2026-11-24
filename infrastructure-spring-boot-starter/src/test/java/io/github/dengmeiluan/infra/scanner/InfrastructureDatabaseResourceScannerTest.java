@@ -187,12 +187,19 @@ class InfrastructureDatabaseResourceScannerTest {
         PreparedStatement viewColumns = mock(PreparedStatement.class);
         PreparedStatement indexes = mock(PreparedStatement.class);
         PreparedStatement comment = mock(PreparedStatement.class);
+        // v3.3 行数估算：statistics 目录一条 SELECT（与业务表 COUNT 无关）
+        PreparedStatement rowEstimate = mock(PreparedStatement.class);
         when(connection.prepareStatement(InfrastructureDatabaseResourceScanner.MYSQL_TABLE_COLUMNS_SQL))
                 .thenReturn(columns);
         when(connection.prepareStatement(InfrastructureDatabaseResourceScanner.MYSQL_TABLE_INDEXES_SQL))
                 .thenReturn(indexes);
         when(connection.prepareStatement(InfrastructureDatabaseResourceScanner.MYSQL_TABLE_COMMENT_SQL))
                 .thenReturn(comment);
+        when(connection.prepareStatement(InfrastructureDatabaseResourceScanner.MYSQL_TABLE_ROW_ESTIMATE_SQL))
+                .thenReturn(rowEstimate);
+        // 先把 ResultSet 建出来再 stub（嵌套 stubbing 会触发 Mockito UnfinishedStubbing）
+        ResultSet estimateRows = rows(new String[][]{{"48213", null}});
+        when(rowEstimate.executeQuery()).thenReturn(estimateRows);
         ResultSet commentRows = rows(new String[][]{
                 {"  \u8ba2\u5355\u4e3b\u8868\n"}
         });
@@ -242,6 +249,57 @@ class InfrastructureDatabaseResourceScannerTest {
         assertNull(metadata.getColumns().get(2).getComment());
         verify(comment).setString(1, "app");
         verify(comment).setString(2, "orders_00");
+        // v3.3：数据量估算必须来自 statistics 目录并原样透出（用户问「预估数据量多少」）
+        assertEquals(Long.valueOf(48213L), metadata.getEstimatedRows());
+        assertEquals("information_schema.tables.TABLE_ROWS", metadata.getEstimatedRowsSource());
+        verify(rowEstimate).setString(1, "app");
+        verify(rowEstimate).setString(2, "orders_00");
+    }
+
+    @Test
+    void tableMetadataRowEstimateStaysNullWhenStatisticsUnavailable() throws Exception {
+        // 负控：统计不可得（无权限/视图/未 ANALYZE）必须留白 null，**不得伪填 0**——
+        // 把未知当 0 会让 agent 回答「这张表是空的」，比不回答更坏。
+        RecordingResolver resolver = new RecordingResolver();
+        Connection connection = mock(Connection.class);
+        PreparedStatement columns = mock(PreparedStatement.class);
+        PreparedStatement indexes = mock(PreparedStatement.class);
+        PreparedStatement comment = mock(PreparedStatement.class);
+        PreparedStatement rowEstimate = mock(PreparedStatement.class);
+        when(connection.prepareStatement(InfrastructureDatabaseResourceScanner.MYSQL_TABLE_COLUMNS_SQL))
+                .thenReturn(columns);
+        when(connection.prepareStatement(InfrastructureDatabaseResourceScanner.MYSQL_TABLE_INDEXES_SQL))
+                .thenReturn(indexes);
+        when(connection.prepareStatement(InfrastructureDatabaseResourceScanner.MYSQL_TABLE_COMMENT_SQL))
+                .thenReturn(comment);
+        when(connection.prepareStatement(InfrastructureDatabaseResourceScanner.MYSQL_TABLE_ROW_ESTIMATE_SQL))
+                .thenReturn(rowEstimate);
+        ResultSet commentRows = rows(new String[][]{{null}});
+        ResultSet columnRows = rows(new String[][]{
+                {"1", "id", "bigint", null, "19", "0", "NO", "auto_increment", "", null, "NULL"}
+        });
+        ResultSet indexRows = rows(new String[][]{{"PRIMARY", "0", "1", "id", null}});
+        when(comment.executeQuery()).thenReturn(commentRows);
+        when(columns.executeQuery()).thenReturn(columnRows);
+        when(indexes.executeQuery()).thenReturn(indexRows);
+        when(rowEstimate.executeQuery()).thenThrow(new java.sql.SQLException("denied"));
+        resolver.resolved = resolved(mysqlSource(), "jdbc:mysql://db.test/app", "reader", "secret");
+        InfrastructureDatabaseResourceScanner scanner = scanner(
+                resolver, mock(AliyunCloudInventoryGateway.class), new NoopVerifier(), connection);
+        InfrastructureVerificationTarget target = InfrastructureVerificationTarget.builder()
+                .resourceKey(String.join("", Collections.nCopies(64, "a")))
+                .productType(InfrastructureProductType.MYSQL)
+                .resourceType(InfrastructureResourceType.TABLE)
+                .resourceName("orders_00")
+                .parentPath("app")
+                .build();
+
+        InfrastructureTableMetadataVO metadata = scanner.tableMetadata(mysqlSource(), target);
+
+        assertNull(metadata.getEstimatedRows(), "统计不可得必须 null，不得伪填 0");
+        assertNull(metadata.getEstimatedRowsSource());
+        assertEquals("id", metadata.getColumns().get(0).getName(),
+                "行数估算失败不得连坐列/索引/DDL 主链");
     }
 
     @Test
@@ -2357,6 +2415,54 @@ class InfrastructureDatabaseResourceScannerTest {
                                 && "SKIPPED".equals(event.getStatus())),
                 "第二轮必须报告 READ_STRUCTURE:SKIPPED");
         assertEquals(2, sink.collected.size(), () -> "collected=" + sink.collected);
+    }
+
+    @Test
+    void manualRefreshBypassesStructureSkipCache() throws Exception {
+        // 2026-11-24「刷新不出最新结果」：手动刷新（4 参 scan，bypassReuseCaches=true）
+        // 即使结构签名未变也必须重枚举列/索引——否则新建索引等结构细节最多等 TTL
+        // （默认 1800s），用户按了刷新却看不到变化。自动扫描仍走 3 参继续跳过。
+        RecordingResolver resolver = new RecordingResolver();
+        Connection connection = mock(Connection.class);
+        Statement tables = mock(Statement.class);
+        Statement meta = mock(Statement.class);
+        Statement columns = mock(Statement.class);
+        Statement indexes = mock(Statement.class);
+        when(connection.createStatement()).thenReturn(tables, meta, columns, indexes,
+                tables, meta, columns, indexes);
+        ResultSet tablesRound1 = rows(new String[][]{{"app", "orders"}, {"app", "users"}});
+        ResultSet tablesRound2 = rows(new String[][]{{"app", "orders"}, {"app", "users"}});
+        ResultSet metaRound1 = metaRows();
+        ResultSet metaRound2 = metaRowsRound2();
+        ResultSet columnRound1 = columnRows();
+        ResultSet columnRound2 = columnRows();
+        ResultSet indexRound1 = indexRows();
+        ResultSet indexRound2 = indexRows();
+        when(tables.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_TABLES_SQL))
+                .thenReturn(tablesRound1, tablesRound2);
+        when(meta.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_TABLES_META_SQL))
+                .thenReturn(metaRound1, metaRound2);
+        when(columns.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_COLUMNS_SQL))
+                .thenReturn(columnRound1, columnRound2);
+        when(indexes.executeQuery(InfrastructureDatabaseResourceScanner.MYSQL_INDEXES_SQL))
+                .thenReturn(indexRound1, indexRound2);
+        resolver.resolved = resolved(
+                mysqlSource(), "jdbc:mysql://db.test/app", "reader", "secret");
+        InfrastructureDatabaseResourceScanner scanner = scanner(
+                resolver, mock(AliyunCloudInventoryGateway.class),
+                new NoopVerifier(), connection, new CountingSnapshotSink(),
+                new MutableClock(), 1800);
+
+        scanner.scan(mysqlSource(), Collections.singleton(InfrastructureResourceType.TABLE));
+        InfrastructureScanBatch forced = scanner.scan(
+                mysqlSource(), Collections.singleton(InfrastructureResourceType.TABLE),
+                ignored -> { }, true);
+
+        assertEquals(InfrastructureScanStatus.SUCCESS, forced.getStatus());
+        verify(columns, times(2)).executeQuery(
+                InfrastructureDatabaseResourceScanner.MYSQL_COLUMNS_SQL);
+        verify(indexes, times(2)).executeQuery(
+                InfrastructureDatabaseResourceScanner.MYSQL_INDEXES_SQL);
     }
 
     @Test

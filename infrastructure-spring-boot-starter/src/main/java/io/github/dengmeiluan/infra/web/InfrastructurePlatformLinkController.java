@@ -1,9 +1,12 @@
 package io.github.dengmeiluan.infra.web;
 
+import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.common.Result;
+import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkBatchDeleteRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructurePlatformLinkSaveRequest;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
+import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkBatchDeleteVO;
 import io.github.dengmeiluan.infra.vo.InfrastructurePlatformLinkVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSecretVO;
 import org.springframework.http.CacheControl;
@@ -20,11 +23,15 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.validation.Valid;
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/infrastructure/platform-links")
 public class InfrastructurePlatformLinkController {
+
+    /** 批量删除单次上限：每条一次审计/逻辑删除，20 条按 2s 体验预算封顶。 */
+    private static final int BATCH_MAX_ITEMS = 20;
 
     private final InfrastructurePlatformLinkService service;
     private final InfrastructureAuditEnrichment auditEnrichment;
@@ -80,6 +87,50 @@ public class InfrastructurePlatformLinkController {
         auditEnrichment.setResource(
                 "action=PLATFORM_LINK_DELETE;id=" + id + ";status=SUCCESS");
         return noStore(Result.ok(null));
+    }
+
+    /**
+     * 批量删除平台链接（2026-11-23）：逐条逻辑删除与留痕，部分成功逐条返回。
+     * body 级错误（空 ids / 超上限）400；条目级失败落 results[i].code。
+     */
+    @PostMapping("/batch-delete")
+    @PreAuthorize("hasAuthority('infra:resource-locator:config')")
+    public ResponseEntity<Result<InfrastructurePlatformLinkBatchDeleteVO>> batchDelete(
+            @RequestBody(required = false) InfrastructurePlatformLinkBatchDeleteRequest body,
+            HttpServletRequest request) {
+        InfrastructureRequestFieldGuard.requireOnly(request);
+        List<Long> ids = body == null ? null : body.getIds();
+        if (ids == null || ids.isEmpty()) {
+            throw new BizException("batch-delete 请求缺少 ids（至少 1 个）");
+        }
+        if (ids.size() > BATCH_MAX_ITEMS) {
+            throw new BizException("batch-delete 单次最多 " + BATCH_MAX_ITEMS + " 个");
+        }
+        auditEnrichment.setResource("action=PLATFORM_LINK_BATCH_DELETE;count=" + ids.size() + ";status=STARTED");
+        List<InfrastructurePlatformLinkBatchDeleteVO.Item> results =
+                new ArrayList<InfrastructurePlatformLinkBatchDeleteVO.Item>(ids.size());
+        int succeeded = 0;
+        for (Long id : ids) {
+            if (id == null) {
+                results.add(InfrastructurePlatformLinkBatchDeleteVO.Item.failed(null, "INVALID_REQUEST"));
+                continue;
+            }
+            try {
+                service.delete(id);
+                results.add(InfrastructurePlatformLinkBatchDeleteVO.Item.ok(id));
+                succeeded++;
+            } catch (BizException ex) {
+                results.add(InfrastructurePlatformLinkBatchDeleteVO.Item.failed(id, ex.getMessage()));
+            } catch (RuntimeException ex) {
+                results.add(InfrastructurePlatformLinkBatchDeleteVO.Item.failed(id, "INTERNAL"));
+            }
+        }
+        int failed = ids.size() - succeeded;
+        auditEnrichment.setOutcomeCounts(ids.size(), succeeded, failed, 0);
+        auditEnrichment.setResource("action=PLATFORM_LINK_BATCH_DELETE;count=" + ids.size()
+                + ";succeeded=" + succeeded + ";failed=" + failed + ";status=SUCCESS");
+        return noStore(Result.ok(
+                InfrastructurePlatformLinkBatchDeleteVO.of(ids.size(), succeeded, results)));
     }
 
     @PostMapping("/{id}/secret/reveal")

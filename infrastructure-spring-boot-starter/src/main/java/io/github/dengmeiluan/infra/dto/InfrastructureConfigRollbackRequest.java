@@ -18,7 +18,7 @@ import lombok.Data;
  * 不同：无锁删除尚可用「删后回读」兜底发现，无锁回滚的覆盖写没有任何事后校验手段。
  */
 @Data
-public class InfrastructureConfigRollbackRequest {
+public class InfrastructureConfigRollbackRequest extends StrictJsonBody {
 
     /** 目标命名空间（必填；public 命名空间无条件拒——共享命名空间红线，回滚就是写入）。 */
     private String namespaceId;

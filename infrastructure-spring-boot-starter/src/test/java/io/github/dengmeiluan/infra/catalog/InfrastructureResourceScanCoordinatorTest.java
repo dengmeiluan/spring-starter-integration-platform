@@ -263,6 +263,55 @@ class InfrastructureResourceScanCoordinatorTest {
         assertEquals(3, reconcileCalls.get());
     }
 
+    /**
+     * 2026-11-24「刷新不出最新同步结果」回归：手动刷新必须绕过批次复用，
+     * 而调度路径必须继续复用（省成本是有意的，不能被一并废掉）。
+     */
+    @Test
+    void forcedScanBypassesBatchReuseWhileSchedulerKeepsReusing() {
+        RecordingScanner scanner = new RecordingScanner(
+                Collections.singleton(InfrastructureProductType.REDIS));
+        InfrastructureResourceCatalogService catalog =
+                mock(InfrastructureResourceCatalogService.class);
+        // 必须显式给复用 TTL：5 参构造的 batchReuseTtl=0（复用关闭），
+        // 这里要验证的恰是「复用开启时手动刷新仍能穿透」。
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.AbortPolicy());
+        InfrastructureResourceScanCoordinator coordinator =
+                new InfrastructureResourceScanCoordinator(
+                        new InfrastructureResourceScannerRegistry(
+                                Collections.singletonList(scanner)),
+                        catalog, executor, CLOCK, 1_000L, null, null, 1_800L);
+        coordinators.add(coordinator);
+        Set<InfrastructureResourceType> requested =
+                Collections.singleton(InfrastructureResourceType.INSTANCE);
+        InfrastructureSource source = source(InfrastructureProviderType.ALIYUN,
+                InfrastructureProductType.REDIS, "force-refresh");
+
+        assertEquals(InfrastructureScanStatus.SUCCESS,
+                coordinator.scanAndReconcile(source, requested).getStatus());
+        assertEquals(1, scanner.scanCalls.get());
+
+        // 复用窗口内：调度扫描直接拿上轮批次，不重扫。
+        assertEquals(InfrastructureScanStatus.SUCCESS,
+                coordinator.scanAndReconcile(source, requested).getStatus());
+        assertEquals(1, scanner.scanCalls.get(),
+                "调度路径在复用窗口内应复用上轮批次");
+
+        // 手动刷新：一次性令牌让下一次扫描穿透复用，必须真重扫。
+        coordinator.markManualRefresh(source);
+        assertEquals(InfrastructureScanStatus.SUCCESS,
+                coordinator.scanAndReconcile(source, requested).getStatus());
+        assertEquals(2, scanner.scanCalls.get(),
+                "手动刷新必须穿透批次复用");
+
+        // 强制扫描写回的新鲜批次继续供调度复用。
+        assertEquals(InfrastructureScanStatus.SUCCESS,
+                coordinator.scanAndReconcile(source, requested).getStatus());
+        assertEquals(2, scanner.scanCalls.get());
+    }
+
     @Test
     void timeoutProducesFailedSourceTimeoutAndReconcilesTerminalBatch() throws Exception {
         CountDownLatch entered = new CountDownLatch(1);

@@ -39,6 +39,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /** Closed, read-only Elasticsearch scanner with NACOS data-plane deep scan. */
 @Component
@@ -71,6 +72,8 @@ public class InfrastructureElasticsearchResourceScanner implements Infrastructur
      */
     private final ConcurrentHashMap<String, CachedEsScan> esScanCache =
             new ConcurrentHashMap<>();
+    /** 手动刷新穿透标记：ThreadLocal 防并发扫描的源互相串扰（scan 全程同线程）。 */
+    private final ThreadLocal<Boolean> forceRescan = new ThreadLocal<>();
 
     public InfrastructureElasticsearchResourceScanner(
             AliyunCloudInventoryGateway cloudGateway,
@@ -122,6 +125,29 @@ public class InfrastructureElasticsearchResourceScanner implements Infrastructur
     @Override
     public Set<InfrastructureProductType> productTypes() {
         return Collections.singleton(InfrastructureProductType.ELASTICSEARCH);
+    }
+
+    /**
+     * 2026-11-24 手动刷新：本轮跳过 ES 清单签名复用，全量详列。
+     * 自动扫描仍走 2 参版本继续复用（大集群详列曾打满 30s 协调器超时）。
+     */
+    @Override
+    public InfrastructureScanBatch scan(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requestedResourceTypes,
+            Consumer<InfrastructureScanProgress> progressObserver,
+            boolean bypassReuseCaches) {
+        if (!bypassReuseCaches) {
+            return scan(source, requestedResourceTypes);
+        }
+        forceRescan.set(Boolean.TRUE);
+        try {
+            log.info("[ES-DEEP-SCAN] manual refresh bypasses signature-skip sourceKey={}",
+                    source == null ? "null" : source.getSourceKey());
+            return scan(source, requestedResourceTypes);
+        } finally {
+            forceRescan.remove();
+        }
     }
 
     @Override
@@ -270,7 +296,8 @@ public class InfrastructureElasticsearchResourceScanner implements Infrastructur
                                     .getOperationTimeoutSeconds();
                             // 轻量探针：名称版清单（窄 _cat 调用）拼签名，与上一轮一致
                             // 且 TTL 内 → 复用上一轮资源，跳过详列枚举（GC 治理）。
-                            CachedEsScan cached = esScanCache.get(source.getSourceKey());
+                            CachedEsScan cached = Boolean.TRUE.equals(forceRescan.get())
+                                    ? null : esScanCache.get(source.getSourceKey());
                             if (cached != null && withinEsSkipTtl(cached)) {
                                 String probeSig = esProbeSignature(baseUri, username,
                                         password, timeout, deep);

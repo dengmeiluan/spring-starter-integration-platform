@@ -46,11 +46,18 @@ public class McpToolRegistry {
                         + "redis-key-probe（只读）对 REDIS 连接做单 key 探活：EXISTS/TYPE/TTL 三个"
                         + "O(1) 只读命令（connectionId+key 必填，与 REST "
                         + "/{connectionId}/redis-key/probe 同一条链）；只发单键命令、"
-                        + "绝不发 KEYS/SCAN 等枚举命令；仅限测试环境连接（dev/qa/uat）——"
-                        + "生产连接如实返回 outcome=POLICY_BLOCKED，不是报错。"
+                        + "绝不发 KEYS/SCAN 等枚举命令，**也绝不读取键值内容**——"
+                        + "所以生产连接同样可用（只读元数据不触碰「生产可写永不允许」的底线），"
+                        + "回执 message 会注明「生产只读探测：不读取键值内容」；"
+                        + "环境空白/未知仍 fail-closed 返回 outcome=POLICY_BLOCKED。"
                         + "outcome 七态：FOUND/NOT_FOUND/AUTH_FAILED/PERMISSION_LIMITED/"
-                        + "UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND。",
-                Arrays.asList("list", "get", "refresh", "verification-history", "redis-key-probe"), false,
+                        + "UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND。"
+                        + "dbx-config（只读）把当前 key 可见的全部连接导出成 DBX 原生可直导的"
+                        + " {format:\"dbx-config\"} 载荷：按 库型+host+port+database 去重、环境标签进名称、"
+                        + "显式生产连接带 read_only+is_production、未标环境按只读兜底；"
+                        + "**文件永不含密码**；端点不可见/泛称产品/RabbitMQ 缺管理端口进 skipped 并说明。",
+                Arrays.asList("list", "get", "refresh", "verification-history", "redis-key-probe",
+                        "dbx-config"), false,
                 connectionProperties(), connectionOutputSchema());
         register("infra_resources",
                 "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 按资源键单查详情"
@@ -73,8 +80,12 @@ public class McpToolRegistry {
                         + "返回 {items,count} 信封）。"
                         + "2026-11-21 起资源详情面板族五个懒加载面全部暴露（只读，均与 REST "
                         + "/resource-locator/{resourceKey}/… 同一条 service 链，权限同 search/get 的 "
-                        + "infra:resource-locator:view）：table-metadata（TABLE 的列/索引/DDL，"
-                        + "structureVariantId 必填＝get 返回的 structureVariants[].structureVariantId，"
+                        + "infra:resource-locator:view）：table-metadata（TABLE 的列/索引/DDL + "
+                        + "estimatedRows 数据量**估算**（statistics 目录口径：MySQL "
+                        + "information_schema.TABLE_ROWS / PG pg_class.reltuples；**不是 COUNT(*)**，"
+                        + "回答时说「约」；null=统计不可得，不是 0）+ estimatedRowsSource + "
+                        + "statisticsUpdatedAt（PG 上次 ANALYZE/VACUUM）——用户问「这个表预估数据量多少」"
+                        + "直接用它；structureVariantId 必填＝get 返回的 structureVariants[].structureVariantId，"
                         + "占位值 unfingerprinted）、topic-config（TOPIC 配置定义 KV 文本）、"
                         + "consumer-group-detail（CONSUMER_GROUP 的 state/成员/lag 快照）、"
                         + "index-mapping（ES INDEX 的 mapping JSON 原文）、detail-panels（每产品"
@@ -998,6 +1009,15 @@ public class McpToolRegistry {
         tableProperties.put("ddlSections", arrayOfObjects(ddlSectionRow, "附加定义段",
                 "PG 附加定义段（触发器/规则/RLS；非 PG 或无则为 null）"));
         tableProperties.put("ddlTruncated", booleanProperty("DDL 超 512KB 截断标记"));
+        // v3.3：数据量估算三件（用户问「这个表预估数据量多少」）。宁可缺字段也不能
+        // 让 schema 与 VO 脱节——本仓用反射对账两者字段集，加字段必须两处同步。
+        tableProperties.put("estimatedRows", property("integer",
+                "数据量**估算**（statistics 目录口径：MySQL information_schema.TABLE_ROWS / "
+                        + "PG pg_class.reltuples；不是 COUNT(*) 精确值；可空=统计不可得，不是 0）"));
+        tableProperties.put("estimatedRowsSource", property("string",
+                "估算口径名（如 information_schema.tables.TABLE_ROWS；可空）"));
+        tableProperties.put("statisticsUpdatedAt", property("string",
+                "PG 上次 ANALYZE/VACUUM 时刻 ISO-8601（MySQL/未统计为 null）"));
         Map<String, Object> tableMetadata = objectSchema(tableProperties,
                 "action=table-metadata：表结构元数据（列/索引/DDL，与 REST "
                         + "/{resourceKey}/table-metadata 同源；structureVariantId 必填）");

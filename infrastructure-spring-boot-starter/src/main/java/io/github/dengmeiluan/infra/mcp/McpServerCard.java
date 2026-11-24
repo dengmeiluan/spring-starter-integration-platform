@@ -95,6 +95,17 @@ public final class McpServerCard {
         // 2026-11-19 R20：logging/setLevel 已实现（级别存储 + 四级枚举校验），如实声明。
         // 形状是空对象：与 completion 同款——没有可开关的子能力就不编字段。
         capabilities.put("logging", new LinkedHashMap<String, Object>());
+        // 2026-11-23 v3.3：**取消能力必须显式声明**——客户端按服务卡判断「这个服务能不能
+        // 取消在飞请求」。此前实现了 notifications/cancelled 却没声明，客户端会认为不可取消，
+        // 于是永远不会发取消通知，机制等于不存在。同时声明 3 分钟硬上限，让客户端知道
+        // 「无需自己设超时，服务端会掐断」，避免双重重试打爆生产中间件。
+        Map<String, Object> cancellation = new LinkedHashMap<String, Object>();
+        cancellation.put("notification", "notifications/cancelled");
+        cancellation.put("hardCeilingMs", McpProtocol.HARD_CEILING_MS);
+        // 续传查询方法名也声明出来：客户端不必猜「拿到 taskId 之后该调什么」。
+        cancellation.put("resumeMethod", "tasks/get");
+        cancellation.put("resultTtlMs", McpTaskStore.RESULT_TTL_MS);
+        capabilities.put("cancellation", cancellation);
         return capabilities;
     }
 

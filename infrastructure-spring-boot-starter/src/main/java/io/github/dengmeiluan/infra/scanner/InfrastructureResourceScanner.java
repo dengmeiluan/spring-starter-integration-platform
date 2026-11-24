@@ -38,6 +38,21 @@ public interface InfrastructureResourceScanner {
         return scan(source, requestedResourceTypes);
     }
 
+    /**
+     * 手动刷新入口（2026-11-24）：{@code bypassReuseCaches=true} 时跳过本扫描器
+     * 「签名未变则复用上一轮」的内部缓存，全量重枚举。调度/自动扫描走原 3 参
+     * {@link #scan(InfrastructureSource, Set, Consumer)}（继续复用），只有用户点
+     * 「刷新」时必须穿透——否则新建的表/索引会被结构签名跳过 TTL（默认 1800s）
+     * 挡在上次结果里，表现为「点了刷新还是旧数据」。无内部缓存的扫描器保持默认委托。
+     */
+    default InfrastructureScanBatch scan(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requestedResourceTypes,
+            Consumer<InfrastructureScanProgress> progressObserver,
+            boolean bypassReuseCaches) {
+        return scan(source, requestedResourceTypes, progressObserver);
+    }
+
     InfrastructureVerificationResult verify(
             InfrastructureSource source,
             InfrastructureVerificationTarget target,

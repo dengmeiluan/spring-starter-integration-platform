@@ -499,7 +499,12 @@ export default function SourcesPage() {
    * 本页键盘语言的既有档）；变量挂 .sources-directory 容器，行/表头模板继承取值。
    * 数组序 = 拖轨序：[来源, 匹配字段]，默认 [140, 170] 即原 minmax 下限（零漂移）。
    */
-  const DIR_COL_DEFAULT_WIDTHS = [140, 170];
+  /* 2026-11-23 v3.3：匹配字段列默认 170→132。实测 1440 下目录列只有 759px，
+     七列按 56+140+170+88+68+56+150 加 6×12 间距 = 850 → 常驻横向滚动条（截图
+     底部灰条）。132 使轨道 786→ 与容器 759 仍差 27，故同时把 gap 收到 8px
+     （-24）与表头/行内衬压到 6px（-8），三者合计落到容器内。用户拖宽列宽后
+     仍由 .sources-directory 的 overflow-x:auto 兜底，拖拽契约不变。 */
+  const DIR_COL_DEFAULT_WIDTHS = [140, 132];
   const DIR_COL_MIN_WIDTH = 96;
   const DIR_COL_MAX_WIDTH = 420;
   const [dirColWidths, setDirColWidths] = useState<number[]>(() => {
@@ -880,9 +885,20 @@ export default function SourcesPage() {
                 约定优先
               </Typography.Text>
             </Tooltip>
+            {/* 2026-11-23 密度收口：与资源中心同款，概览开合收进身份条，不再独占一行。 */}
+            <Button
+              type="text"
+              size="small"
+              className="infra-chrome-toggle"
+              onClick={toggleOverview}
+              aria-expanded={!overviewCollapsed}
+              title={overviewCollapsed ? '展开概览（来源与规则读数带）' : '收起概览，给来源目录让出高度'}
+            >
+              {overviewCollapsed ? '展开概览' : '收起概览'}
+            </Button>
           </div>
           <Typography.Text type="secondary" className="page-masthead-subtitle">
-            每个来源声明自己的匹配字段、关键字模式与命中条件；新增来源只写一个 Provider 与一个 Scanner
+            来源声明匹配字段与命中条件，新增只写 Provider 与 Scanner
           </Typography.Text>
         </div>
         <div className="page-masthead-aside">
@@ -900,15 +916,6 @@ export default function SourcesPage() {
         </div>
       </header>
 
-      {/* 2026-11-21 波7 K5：收起开关与资源中心同款（纯文字按钮 + title 提示，
-          infra-readout-collapse 容器类复用，零新增 CSS） */}
-      <div className="infra-readout-collapse">
-        <Button type="text" size="small" onClick={toggleOverview} aria-expanded={!overviewCollapsed}
-          title={overviewCollapsed ? '展开概览（来源与规则读数带）' : '收起概览，给来源目录让出高度'}
-          aria-label={overviewCollapsed ? '展开概览' : '收起概览'}>
-          {overviewCollapsed ? '展开概览' : '收起概览'}
-        </Button>
-      </div>
       {overviewCollapsed ? null : (
       <section className="infra-readout-band" aria-label="来源与规则读数">
         <div className="infra-readout-cell">

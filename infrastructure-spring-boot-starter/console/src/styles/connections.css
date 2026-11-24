@@ -693,6 +693,37 @@
   margin-left: auto;
 }
 
+/* 2026-11-23 密度收口：动作组改图标钮后统一 32px 方档；自动刷新开时只加一枚
+   tabular 秒数徽标，不再用「自动刷新 · 30s」整段文字把查询行挤到第二行。 */
+.connection-controls-cluster {
+  align-items: center;
+  min-width: 0;
+}
+/* 凭据状态：单行标签（说明句走 Tooltip）。inline-flex 让 td 不再被第二行撑高。 */
+.connection-credential-tag {
+  display: inline-flex;
+  align-items: center;
+}
+
+.connection-controls-cluster .ant-btn {
+  min-width: 32px;
+  padding: 0 8px;
+  /* 文字标签保留在 DOM/无障碍名里（按钮名可读），视觉只出图标——窄档横排五钮。 */
+  font-size: 0 !important;
+}
+.connection-controls-cluster .ant-btn .anticon {
+  font-size: var(--infra-font-size-body) !important;
+}
+.connection-controls-cluster .ant-btn.is-active {
+  color: var(--qh-primary);
+  background: var(--qh-primary-bg);
+}
+.connection-controls-badge {
+  margin-left: 2px;
+  font-size: var(--infra-font-size-tag);
+  font-variant-numeric: tabular-nums;
+}
+
 .connection-batch-bar {
   display: flex;
   flex: 0 0 auto;

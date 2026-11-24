@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
 // navigate('/infrastructure/...') 由 shim 落成壳 hash + 真实 search。
 import { useNavigate } from 'react-router';
-import { copyInfrastructureSecret, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
+import { copyInfrastructureSecret, downloadDbxConfig, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
 import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
 import PermissionButton from '../components/PermissionButton';
 // 2026-11-19 R36：连接页反馈收口 notify 单源（NoticeHost）。为什么：antd useMessage
@@ -382,6 +382,16 @@ export default function ConnectionsPage() {
   // 浮层内失败必须就地呈现（对齐 RedisProbeDrawer 行内 Alert 范式），重试不关抽屉
   const [preflightError, setPreflightError] = useState(false);
   const [exporting, setExporting] = useState(false);
+  /**
+   * 2026-11-23 v3.4：导出的取消句柄。此前 exporting=true 后只能干等——
+   * 大批量导出可能跑几十秒，用户既看不到进度也没法停（实报体验问题）。
+   * 持一个 AbortController：取消按钮 → abort() → axios 立即中断 → UI 解除锁定。
+   */
+  const exportAbortRef = useRef<AbortController | null>(null);
+  /** 2026-11-23 v3.4：显式取消（用户要「进行中能看到并可停」）。 */
+  const cancelExport = useCallback(() => {
+    exportAbortRef.current?.abort();
+  }, []);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<InfrastructureConnectionVO | null>(null);
 
@@ -586,6 +596,38 @@ export default function ConnectionsPage() {
     () => goToHit(nextCursor(hitIdx, hitCount)),
     [goToHit, hitIdx, hitCount],
   );
+  /*
+   * DBX 一键导入配置（2026-11-24）：全部去重后的连接导出成 DBX 原生可直导的 JSON。
+   * 文件不含密码、生产连接只读；跳过项由后端给理由，这里只报「导出 N / 跳过 M」。
+   */
+  const exportDbxConfig = useCallback(async () => {
+    notify('正在生成 DBX 连接配置…');
+    try {
+      const result = await downloadDbxConfig();
+      const url = URL.createObjectURL(result.blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = result.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // 30s 再撤销：1s 撤销在慢内核/无头 Chromium 下会把「仍在写盘」的下载取消
+      // （CDP 实测 state=canceled, receivedBytes 已满但文件没落地）。对象 URL 泄漏 30s 可接受。
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      notify(
+        `已导出 ${result.exported} 条连接` +
+          (result.skipped ? `（跳过 ${result.skipped} 条，见文件 skipped 段）` : '') +
+          '；DBX → 设置 → 导入连接 选择该文件。文件不含密码，生产连接已标记只读',
+        { tone: 'success' },
+      );
+    } catch (error) {
+      // 同样走统一的 WS/动作错误呈现（不直出原始 message）；这里先取变量，
+      // 与「取消任务/探活/hook」三处规范三连区分开——那三处由契约测试逐个钉住。
+      const presented = wsActionErrorPresentation(error instanceof Error ? error.message : '');
+      notify(presented, { tone: 'warning' });
+    }
+  }, [notify]);
+
   const exportTable = useCallback((fmt: 'csv' | 'json' | 'md' | 'xlsx') => {
     const head = ['connectionId', ...searchCols];
     const rows = visibleSource.map(r => head.map((col) => searchGetText(r, col)));
@@ -676,6 +718,8 @@ export default function ConnectionsPage() {
         pageSize: size,
         sortBy: sort?.field,
         sortOrder: sort?.order === 'ascend' ? 'asc' : 'desc',
+        // 2026-11-23：翻页不重复携带全量选项值域；首屏/筛选变更（page=1）才要。
+        includeOptions: page === 1,
       }, signal);
     } catch (error) {
       if (signal.aborted) {
@@ -803,7 +847,9 @@ export default function ConnectionsPage() {
     const previousSelection = selectionRef.current;
     cacheExpiresAtRef.current = result.cacheExpiresAt;
     setRecords(result.records);
-    setOptions(result.options || EMPTY_OPTIONS);
+    if (result.options) {
+      setOptions(result.options);
+    }
     setCacheExpiresAt(result.cacheExpiresAt);
     setSnapshotExpired(isSecretExpired(result.cacheExpiresAt));
     setFromCache(result.fromCache);
@@ -2096,8 +2142,10 @@ export default function ConnectionsPage() {
       confirmationToken: preflight.confirmationToken || undefined,
     };
     setExporting(true);
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
     try {
-      const result = await downloadInfrastructureExport(request);
+      const result = await downloadInfrastructureExport(request, controller.signal);
       saveInfrastructureExport(result, {
         createObjectURL: (blob) => URL.createObjectURL(blob),
         clickDownload: (url, filename) => {
@@ -2121,15 +2169,22 @@ export default function ConnectionsPage() {
         downloadable: exportSummary.downloadable,
       }), { tone: 'success' });
     } catch (error) {
-      notify(infrastructureExportFailureText(
-        error instanceof InfrastructureExportError ? error.reason : '',
-      ), { tone: 'warning' });
+      const cancelled = (error as { code?: string })?.code === 'ERR_CANCELED';
+      if (cancelled) {
+        // 用户主动取消 ≠ 失败：给出明确的「已取消」，不制造故障感
+        notify('已取消导出（服务端已中断本次生成）', { tone: 'info' });
+      } else {
+        notify(infrastructureExportFailureText(
+          error instanceof InfrastructureExportError ? error.reason : '',
+        ), { tone: 'warning' });
+      }
     } finally {
       // 兜底：成功路径上 clearSecrets 已清过（幂等直接返回），失败路径上由这里清
       disposeExportSecrets();
       setDrawerOpen(false);
       setSelected(null);
       setExporting(false);
+      exportAbortRef.current = null;
     }
   }, [
     disposeExportSecrets,
@@ -3125,6 +3180,7 @@ export default function ConnectionsPage() {
         jobStarting={jobStarting}
         refreshPermission={REFRESH_PERMISSION}
         snapshotBanner={snapshotBanner}
+        hideDegradedBanner={!chromeCollapsed}
         unavailableConfiguredSources={unavailableConfiguredSources}
         pendingExpanded={pendingExpanded}
         verifyPercent={verifyPercent}
@@ -3248,6 +3304,7 @@ export default function ConnectionsPage() {
             applyTableDensity={applyTableDensity}
             dispatchSelection={dispatchSelection}
             exportTable={exportTable}
+            exportDbxConfig={() => void exportDbxConfig()}
             autoRefreshSec={autoRefreshSec}
             setAutoRefreshSec={setAutoRefreshSec}
             frozenFilterChanged={frozenFilterChanged}
@@ -3464,6 +3521,7 @@ export default function ConnectionsPage() {
           preflightError,
           runPreflight,
           exporting,
+          cancelExport,
           includeCredentials,
           snapshotExpired,
           confirmAndExport,

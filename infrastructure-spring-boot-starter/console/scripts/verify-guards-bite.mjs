@@ -14,7 +14,7 @@
 //
 // 用法：node scripts/verify-guards-bite.mjs [--only=mcp|package|jar]
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -94,7 +94,10 @@ if (!only || only === 'package') {
       // 包名检查由 console 的 verify-original-goal 承担；这里直接查源码
       const goalScript = join(STARTER, 'console', 'scripts', 'verify-original-goal.mjs');
       try {
-        execFileSync(process.execPath, [goalScript], { cwd: STARTER, encoding: 'utf8', timeout: 120_000 });
+        // cwd 必须是**仓根**：goalScript 内部再拼 'infrastructure-spring-boot-starter/pom.xml'。
+        // 传 STARTER 会让它 ENOENT 崩掉——崩溃也被记成「变红」，等于守卫空转还自证成功
+        // （2026-11-24 实测日志里抓到 ENOENT 栈后修正）。
+        execFileSync(process.execPath, [goalScript], { cwd: join(STARTER, '..'), encoding: 'utf8', timeout: 120_000 });
         return { failed: false };
       } catch {
         return { failed: true };
@@ -125,9 +128,15 @@ if (!only || only === 'jar') {
       } catch {
         return { failed: true }; // 打包失败也算「检查生效」
       }
-      // 用 jar tf 数 BOOT-INF
+      // 用 jar tf 数 BOOT-INF。**不写死版本**：版本每轮发版都在动（实测 2.0.100 → 2.0.118
+      // 时这里仍指旧文件名，jar tf 直接失败、被 catch 成 «检查仍绿» —— 把守卫空转与
+      // 「文件找不到」混成同一个假红）。按 target 里的主产物解析。
       try {
-        const out = execFileSync('jar', ['tf', 'target/infrastructure-spring-boot-starter-2.0.100.RELEASE.jar'], {
+        const jars = readdirSync(join(STARTER, 'target'))
+          .filter((f) => f.startsWith('infrastructure-spring-boot-starter-') && f.endsWith('.jar'))
+          .filter((f) => !/-(sources|javadoc)\.jar$/.test(f) && !f.startsWith('original-'));
+        if (!jars.length) throw new Error('target 下没有主 jar');
+        const out = execFileSync('jar', ['tf', 'target/' + jars[0]], {
           cwd: STARTER, encoding: 'utf8', shell: true, timeout: 120_000, maxBuffer: 64 * 1024 * 1024,
         });
         const bootInf = out.split('\n').filter((l) => l.includes('BOOT-INF/')).length;

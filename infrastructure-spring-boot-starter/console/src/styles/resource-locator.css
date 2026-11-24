@@ -601,6 +601,17 @@
   scrollbar-gutter: stable;
 }
 
+/* v3.3 实拍：表头末尾一列 15px 空表头（antd 在 scroll.x + 竖向滚动时插入的
+   `.ant-table-cell-scrollbar` 占位格）。本表已有 scrollbar-gutter 恒定占位，
+   两者叠加=无名空列推挤「最近发现」。退出渲染并归零列宽（表头/表体不错位）。 */
+.infra-resource-table .ant-table-thead > tr > th.ant-table-cell-scrollbar {
+  display: none;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
 .infrastructure-resource-locator
   .infra-resource-table.ant-table-wrapper
   .ant-table-thead > tr > th.ant-table-cell[class*='ant-table-cell-fix-'],
@@ -891,7 +902,10 @@
   color: var(--qh-primary);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 640px) {
+  /* 2026-11-23 v3.7：竖排只在手机档生效。此前写 900 —— 768 实测页头 52→105
+     （副标/统计条被推到第二行）、工具栏 96→136，与 v3.2「页头固定单行 52px」
+     直接冲突。641–900 由 wechat-flat 的 aside 横滑承担，不靠换行把页面推高。 */
   .infra-page-heading {
     align-items: flex-start;
     flex-direction: column;

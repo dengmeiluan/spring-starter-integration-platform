@@ -1,0 +1,1520 @@
+/* ============================================================================
+   微信级扁平 v3（WeChat Flat）—— 2026-11-23
+   ----------------------------------------------------------------------------
+   坐标台把「量级」做对了，但结构仍是仪表盘：88px 竖轨、40px 细体读数、密集
+   描边控件、桌面表格硬塞进 390px。本层在既有切片之后覆盖结构，不重写数据流。
+
+   纪律：只作用于 body .infra-console-shell；投影只出现在浮层；圆角/字号/间距
+   全部吃令牌；触屏反馈统一 160ms scale(.97)；≤640 使用底部标签栏与自然高度页面。
+   ========================================================================== */
+
+/* 2026-11-23：整页横向裁切兜底（Hallmark 底线：overflow-x: clip，不用 hidden——
+   hidden 会建立滚动容器、破坏 sticky；clip 不建滚动容器）。内部横滑轨各自 overflow-x:auto。 */
+html,
+body {
+  overflow-x: clip;
+}
+
+/* ── 壳层：微信式侧栏 + 纸面 ─────────────────────────────────────────────── */
+body .infra-console-shell {
+  background: var(--qh-shell-bg);
+  color: var(--qh-text);
+  font-family: var(--infra-font-sans);
+}
+body .infra-console-shell .infra-console-main {
+  background: var(--qh-panel-bg);
+}
+body .infra-console-shell .infra-spine {
+  flex: 0 0 208px;
+  width: 208px;
+  padding: 8px 10px 12px;
+  background: var(--qh-sidebar-bg);
+  border-right: 1px solid var(--qh-border);
+  align-items: stretch;
+}
+body .infra-console-shell .infra-spine-brand {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 10px 16px;
+}
+body .infra-console-shell .infra-spine-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-brand);
+}
+body .infra-console-shell .infra-spine-mark::after {
+  inset: 8px 7px;
+  border-radius: var(--infra-radius-sm);
+}
+body .infra-console-shell .infra-spine-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+body .infra-console-shell .infra-spine-wordmark {
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--qh-text);
+}
+body .infra-console-shell .infra-spine-subtitle {
+  font-size: var(--infra-font-size-tag);
+  font-weight: 400;
+  color: var(--qh-text-tertiary);
+}
+body .infra-console-shell .infra-spine-nav {
+  gap: 2px;
+  padding: 8px 0 0;
+}
+body .infra-console-shell .infra-spine-item {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 10px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: var(--infra-radius-lg);
+  color: var(--qh-nav-text);
+  transition: background-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+body .infra-console-shell .infra-spine-item:hover {
+  background: var(--qh-fill);
+  color: var(--qh-nav-text-hover);
+}
+body .infra-console-shell .infra-spine-item.active {
+  background: var(--qh-primary-bg);
+  color: var(--qh-primary);
+  font-weight: 600;
+}
+body .infra-console-shell .infra-spine-item.active .infra-spine-icon {
+  color: var(--qh-brand);
+}
+body .infra-console-shell .infra-spine-item.active::before {
+  left: 0;
+  width: 2px;
+  height: 16px;
+}
+body .infra-console-shell .infra-spine-icon {
+  font-size: var(--infra-font-size-display);
+  width: 20px;
+  justify-content: center;
+}
+body .infra-console-shell .infra-spine-label {
+  font-size: var(--infra-font-size-body);
+  font-weight: inherit;
+  letter-spacing: 0;
+}
+body .infra-console-shell .infra-spine-foot {
+  margin-left: 0;
+  margin-right: 0;
+  padding: 12px 4px 0;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 8px;
+  border-top: 1px solid var(--qh-border);
+}
+body .infra-console-shell .infra-spine-help.ant-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--infra-radius-lg);
+  color: var(--qh-text-secondary);
+}
+body .infra-console-shell .infra-spine-theme {
+  padding: 0;
+}
+
+/* ── 页面纸面与页头 ─────────────────────────────────────────────────────── */
+body .infra-console-shell .page-panel {
+  padding: 0 24px 16px;
+  background: var(--qh-shell-bg);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* 2026-11-23 密度收口：页头原为「标题行 + 副题」两行（73-79px，1024 副题换行还会
+   跳 6px）。身份区固定为单行 52px：标题、口径、副题同一基线，副题超宽截断而不是
+   换行——页头是身份条，不是说明文。 */
+body .infra-console-shell .page-masthead {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  align-items: center;
+  margin: 0 -24px 8px;
+  padding: 8px 24px;
+  min-height: 52px;
+  background: var(--qh-header-bg);
+  border-bottom: 1px solid var(--qh-border);
+  gap: 8px 16px;
+  flex-wrap: nowrap;
+}
+body .infra-console-shell .page-masthead-main {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+body .infra-console-shell .page-masthead-title-row {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+body .infra-console-shell .page-masthead-title,
+body .infra-console-shell .page-masthead-title.ant-typography,
+body .infra-console-shell .page-masthead-title.ant-typography.ant-typography {
+  font-size: var(--infra-font-size-display) !important;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: 0;
+  color: var(--qh-text);
+}
+body .infra-console-shell .page-masthead-subtitle {
+  font-size: var(--infra-font-size-muted);
+  line-height: 18px;
+  color: var(--qh-text-secondary);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body .infra-console-shell .page-masthead-aside {
+  flex: 0 0 auto;
+  gap: 8px;
+  padding-bottom: 0;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+/* 1000-1100：副题让位给右侧动作/统计（MCP 端点胶囊 + 两钮在此带最宽），
+   否则页头会被挤成两行——固定高度比多一句说明重要。 */
+@media (max-width: 1240px) {
+  body .infra-console-shell .page-masthead-subtitle {
+    display: none;
+  }
+}
+body .infra-console-shell .infra-heading-info {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+
+/* ── 读数带 / KPI：仪表盘大数字 → 微信式指标胶囊 ─────────────────────────── */
+body .infra-console-shell .infra-readout-band {
+  margin: 0 0 12px;
+  gap: 8px;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+body .infra-console-shell .infra-readout-cell {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-panel-bg);
+}
+body .infra-console-shell .infra-readout-value {
+  font-size: var(--infra-font-size-display);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0;
+  color: var(--qh-text);
+}
+body .infra-console-shell .infra-readout-label {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
+}
+body .infra-console-shell .infra-readout-note {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+body .infra-console-shell .config-center-readout {
+  display: flex;
+  flex-direction: row;
+  /* 2026-11-23 v3.3 实拍修复：本行此前 nowrap + overflow-x:auto，但动作组自身
+     `flex: 0 0 auto; flex-wrap: nowrap` 不可收缩——1440 实测行右缘 1825px（视口
+     1440），搜索/模式/复制/新建四组控件整段被裁出屏幕不可点。行内滚动只应发生在
+     窄档；宽档必须换行（喂养 W-F1 的 flex-wrap 兜底）。 */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  min-width: 0;
+}
+body .infra-console-shell .config-center-readout > * {
+  min-width: 0;
+}
+body .infra-console-shell .config-center-readout-cell {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-panel-bg);
+}
+body .infra-console-shell .config-center-readout-value {
+  font-size: var(--infra-font-size-display);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+body .infra-console-shell .config-center-readout-label {
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .config-center-readout-actions {
+  /* 2026-11-23 v3.3：可收缩 + 允许换行——`flex: 0 0 auto` 让动作组按 max-content
+     占满整行并将右缘推出视口（实拍 1825/1440）。min-width:0 是 flex 项能被压缩的
+     前提；换行由 W-F1 的 flex-wrap 承担，窄档才走整行横滚。 */
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  margin-left: auto;
+  min-width: 0;
+}
+body .infra-console-shell .mcp-kpi-row {
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+body .infra-console-shell .mcp-kpi {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-panel-bg);
+}
+body .infra-console-shell .mcp-kpi-value {
+  font-size: var(--infra-font-size-display);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+body .infra-console-shell .mcp-kpi-label {
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .connection-kpi-row {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+body .infra-console-shell .connection-kpi-row::-webkit-scrollbar {
+  display: none;
+}
+body .infra-console-shell .connection-kpi-card {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--qh-border);
+  border-right: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-panel-bg);
+  cursor: default;
+}
+body .infra-console-shell .connection-kpi-card:hover {
+  background: var(--qh-card-bg-hover);
+}
+body .infra-console-shell .connection-kpi-value {
+  font-size: var(--infra-font-size-strong) !important;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0;
+  color: var(--qh-text);
+}
+body .infra-console-shell .connection-kpi-label {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
+  white-space: nowrap;
+}
+body .infra-console-shell .connection-kpi-share {
+  height: 2px;
+  margin-top: 2px;
+  border-radius: var(--infra-radius-pill);
+  background: var(--qh-fill);
+}
+body .infra-console-shell .connection-kpi-card.is-warning .connection-kpi-value {
+  color: var(--qh-warning);
+}
+body .infra-console-shell .connection-kpi-scope {
+  margin-left: 0;
+  align-self: center;
+}
+body .infra-console-shell .connection-kpi-scope .ant-tag {
+  margin: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--infra-radius-pill);
+  background: var(--qh-fill);
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .infra-connection-health-band {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0 0 4px;
+  margin-left: 0;
+  padding: 4px 0;
+  padding-left: 0;
+  border: 0;
+  border-left: 0;
+  max-width: 100%;
+}
+body .infra-console-shell .infra-connection-health-band > * {
+  min-width: 0;
+}
+body .infra-console-shell .infra-connection-health-snapshot {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
+}
+body .infra-console-shell .infra-health-meter-bar {
+  width: 72px;
+  height: 4px;
+  border-radius: var(--infra-radius-pill);
+}
+body .infra-console-shell .infra-connection-health-pending,
+body .infra-console-shell .infra-connection-health-failed,
+body .infra-console-shell .infra-connection-health-refresh {
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .infra-connection-health-refresh.ant-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--infra-radius-pill);
+  background: var(--qh-fill);
+  border: 0;
+  box-shadow: none;
+}
+
+/* ── 工具栏：填充式搜索 + 横滚筛选 + 微信分段 ───────────────────────────── */
+body .infra-console-shell .infra-filter-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+body .infra-console-shell .infra-filter-chip-row > .infra-readout-band {
+  flex: 1 0 100%;
+  margin-bottom: 0;
+}
+body .infra-console-shell .infra-filter-chip-row .ant-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--infra-radius-pill);
+  background: var(--qh-fill);
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .infra-filter-chip-row .ant-tag .ant-tag-close-icon {
+  color: var(--qh-text-tertiary);
+}
+body .infra-console-shell .infra-filter-chip-add {
+  width: 96px;
+}
+body .infra-console-shell .infra-filter-chip-add .ant-select-selector,
+body .infra-console-shell .infra-filter-chip-add .ant-select-content {
+  border: 0 !important;
+  background: var(--qh-fill) !important;
+  border-radius: var(--infra-radius-pill) !important;
+  box-shadow: none !important;
+  height: 28px !important;
+}
+body .infra-console-shell .infra-filter-chip-add .ant-input {
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .infra-filter-chip-row .ant-segmented {
+  background: var(--qh-fill);
+  border-radius: var(--infra-radius-pill);
+  padding: 2px;
+}
+body .infra-console-shell .infra-filter-chip-row .ant-segmented-item {
+  border-radius: var(--infra-radius-pill);
+  color: var(--qh-text-secondary);
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .infra-filter-chip-row .ant-segmented-item-selected {
+  background: var(--qh-panel-bg);
+  color: var(--qh-primary);
+  box-shadow: none;
+}
+body .infra-console-shell .infra-connection-filter-row {
+  gap: 8px;
+  margin-bottom: 4px;
+}
+body .infra-console-shell .infra-connection-filter-row .ant-select,
+body .infra-console-shell .infra-resource-filters .ant-select {
+  min-width: 112px;
+}
+body .infra-console-shell .infra-connection-filter-row .ant-select-selector,
+body .infra-console-shell .infra-resource-filters .ant-select-selector,
+body .infra-console-shell .infra-connection-filter-row .ant-select-content,
+body .infra-console-shell .infra-resource-filters .ant-select-content {
+  border: 1px solid var(--qh-border) !important;
+  background: var(--qh-panel-bg) !important;
+  border-radius: var(--infra-radius-lg) !important;
+  box-shadow: none !important;
+}
+body .infra-console-shell .infra-connection-filter-row .ant-select:hover .ant-select-selector,
+body .infra-console-shell .infra-resource-filters .ant-select:hover .ant-select-selector,
+body .infra-console-shell .infra-connection-filter-row .ant-select:hover .ant-select-content,
+body .infra-console-shell .infra-resource-filters .ant-select:hover .ant-select-content {
+  background: var(--qh-fill) !important;
+}
+body .infra-console-shell .infra-search-box {
+  flex: 1 1 240px;
+  max-width: 360px;
+  min-width: 0;
+}
+body .infra-console-shell .infra-search-box .ant-input-affix-wrapper,
+body .infra-console-shell .infra-search-box .ant-input,
+body .infra-console-shell .infra-search-box .ant-select-selector,
+body .infra-console-shell .infra-search-box .ant-select-content {
+  border: 1px solid var(--qh-border) !important;
+  background: var(--qh-panel-bg) !important;
+  border-radius: var(--infra-radius-lg) !important;
+  box-shadow: none !important;
+}
+body .infra-console-shell .infra-search-box .ant-input-affix-wrapper:focus-within,
+body .infra-console-shell .infra-search-box .ant-select-focused .ant-select-selector,
+body .infra-console-shell .infra-search-box .ant-select-focused .ant-select-content {
+  background: var(--qh-panel-bg) !important;
+  box-shadow: 0 0 0 3px var(--qh-primary-bg) !important;
+}
+body .infra-console-shell .connection-list-controls {
+  gap: 8px;
+  margin: 0 0 4px;
+}
+body .infra-console-shell .connection-list-controls .ant-btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--qh-text-secondary);
+  box-shadow: none;
+}
+body .infra-console-shell .connection-list-controls .ant-btn:hover {
+  background: var(--qh-fill);
+  color: var(--qh-text);
+}
+body .infra-console-shell .connection-list-controls .ant-segmented {
+  background: var(--qh-fill);
+  border-radius: var(--infra-radius-pill);
+  padding: 2px;
+}
+body .infra-console-shell .connection-list-controls .ant-segmented-item {
+  border-radius: var(--infra-radius-pill);
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .connection-list-controls .ant-segmented-item-selected {
+  background: var(--qh-panel-bg);
+  color: var(--qh-primary);
+  box-shadow: none;
+}
+
+/* ── 控件：微信式 40px、填充底、按压反馈 ───────────────────────────────── */
+body .infra-console-shell .ant-btn {
+  border-radius: var(--infra-radius-lg);
+  font-size: var(--infra-font-size-body);
+  transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback),
+    background-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    border-color var(--infra-duration-feedback) var(--infra-ease-feedback),
+    color var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+body .infra-console-shell .ant-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+body .infra-console-shell .ant-btn-default {
+  background: var(--qh-panel-bg);
+  border-color: var(--qh-border);
+  color: var(--qh-text);
+  box-shadow: none;
+}
+body .infra-console-shell .ant-btn-default:hover {
+  background: var(--qh-card-bg-hover) !important;
+  border-color: transparent !important;
+  color: var(--qh-text) !important;
+}
+body .infra-console-shell .ant-btn-primary {
+  background: var(--qh-primary);
+  color: #ffffff;
+  box-shadow: none;
+}
+body .infra-console-shell .ant-btn-primary:hover {
+  background: var(--qh-primary) !important;
+  opacity: 0.92;
+}
+body .infra-console-shell .ant-btn-text {
+  color: var(--qh-text-secondary);
+}
+body .infra-console-shell .ant-btn-text:hover {
+  background: var(--qh-fill) !important;
+  color: var(--qh-text) !important;
+}
+body .infra-console-shell .ant-btn-link {
+  color: var(--qh-primary);
+}
+body .infra-console-shell .ant-input,
+body .infra-console-shell .ant-input-affix-wrapper,
+body .infra-console-shell .ant-select-selector,
+body .infra-console-shell .ant-picker {
+  border-radius: var(--infra-radius-lg);
+  font-size: var(--infra-font-size-body);
+}
+body .infra-console-shell .ant-input:focus,
+body .infra-console-shell .ant-input-affix-wrapper-focused,
+body .infra-console-shell .ant-select-focused .ant-select-selector {
+  border-color: var(--qh-primary);
+  box-shadow: 0 0 0 3px var(--qh-primary-bg);
+}
+body .infra-console-shell .ant-input::placeholder,
+body .infra-console-shell .ant-select-selection-placeholder {
+  color: var(--qh-text-tertiary);
+}
+body .infra-console-shell .ant-tag {
+  border: 0;
+  border-radius: var(--infra-radius-md);
+  font-size: var(--infra-font-size-tag);
+}
+body .infra-console-shell .ant-checkbox-checked .ant-checkbox-inner,
+body .infra-console-shell .ant-radio-checked .ant-radio-inner {
+  background: var(--qh-primary);
+  border-color: var(--qh-primary);
+}
+
+/* ── 表格：微信式列表（发丝分隔、52/40 行高、白纸面）──────────────────── */
+body .infra-console-shell .connection-table-region,
+body .infra-console-shell .infra-resource-table-wrap,
+body .infra-console-shell .config-center-body,
+body .infra-console-shell .sources-body,
+body .infra-console-shell .mcp-workbench,
+body .infra-console-shell .platform-links-groups {
+  background: var(--qh-panel-bg);
+  border: 0;
+  border-radius: var(--infra-radius-lg);
+  overflow: hidden;
+}
+body .infra-console-shell .config-center-rail-prefix {
+  background: transparent;
+  border: 0;
+  color: var(--qh-text-secondary);
+}
+body .infra-console-shell .config-center-rail-prefix[aria-pressed='true'] {
+  color: var(--qh-primary);
+}
+body .infra-console-shell .connection-table-region .ant-table-content > table {
+  min-width: 0 !important;
+  width: 100% !important;
+}
+body .infra-console-shell .mcp-tool-name {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+body .infra-console-shell .ant-table {
+  background: transparent;
+  font-size: var(--infra-font-size-body);
+}
+body .infra-console-shell .ant-table-thead > tr > th {
+  height: 40px;
+  padding: 8px 16px;
+  background: var(--qh-muted-bg) !important;
+  border-bottom: 1px solid var(--qh-border) !important;
+  color: var(--qh-text-tertiary);
+  font-size: var(--infra-font-size-group);
+  font-weight: 500;
+}
+body .infra-console-shell .ant-table-thead > tr > th.ant-table-column-sort {
+  background: var(--qh-primary-bg) !important;
+  color: var(--qh-primary);
+}
+body .infra-console-shell .ant-table-tbody > tr > td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--qh-border);
+  background: transparent;
+  color: var(--qh-text);
+  font-size: var(--infra-font-size-body);
+}
+body .infra-console-shell .ant-table-tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+body .infra-console-shell .ant-table-tbody > tr:hover > td {
+  background: var(--qh-row-hover-bg) !important;
+}
+body .infra-console-shell .connection-density-compact .ant-table-tbody > tr > td {
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+}
+body .infra-console-shell .connection-density-standard .ant-table-tbody > tr > td {
+  padding-top: 12px !important;
+  padding-bottom: 12px !important;
+}
+body .infra-console-shell .connection-density-loose .ant-table-tbody > tr > td {
+  padding-top: 16px !important;
+  padding-bottom: 16px !important;
+}
+body .infra-console-shell .ant-table-tbody > tr > td .ant-typography,
+body .infra-console-shell .ant-table-tbody > tr > td .ant-typography-secondary {
+  font-size: var(--infra-font-size-muted);
+}
+body .infra-console-shell .ant-table-pagination,
+body .infra-console-shell .connection-table-pager,
+body .infra-console-shell .mcp-pager {
+  padding: 8px 0;
+  margin: 0 !important;
+  border-top: 0;
+  background: transparent;
+}
+body .infra-console-shell .ant-pagination-item {
+  border-radius: var(--infra-radius-lg);
+  border: 0;
+  background: transparent;
+}
+body .infra-console-shell .ant-pagination-item-active {
+  background: var(--qh-primary-bg);
+  border: 0;
+}
+body .infra-console-shell .ant-pagination-item-active a {
+  color: var(--qh-primary);
+}
+body .infra-console-shell .connection-compact-cell {
+  gap: 2px;
+}
+body .infra-console-shell .connection-compact-cell > :first-child {
+  font-size: var(--infra-font-size-body);
+  font-weight: 500;
+  color: var(--qh-text);
+}
+body .infra-console-shell .connection-compact-cell > :nth-child(2) {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+body .infra-console-shell .connection-quick-actions {
+  gap: 8px;
+}
+body .infra-console-shell .connection-quick-actions .ant-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--infra-radius-pill);
+  background: var(--qh-primary-bg);
+  color: var(--qh-primary);
+  border: 0;
+  font-size: var(--infra-font-size-tag);
+}
+
+/* ── 抽屉 / 弹窗 / 通知 ─────────────────────────────────────────────────── */
+body .infra-console-shell .ant-drawer-content {
+  border-radius: var(--infra-radius-lg) 0 0 var(--infra-radius-lg);
+  background: var(--qh-panel-bg);
+}
+body .infra-console-shell .ant-drawer-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--qh-border);
+}
+body .infra-console-shell .ant-drawer-title {
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+  color: var(--qh-text);
+}
+body .infra-console-shell .ant-drawer-footer {
+  padding: 12px 24px;
+  border-top: 1px solid var(--qh-border);
+  background: var(--qh-panel-bg);
+}
+body .infra-console-shell .ant-modal .ant-modal-content {
+  padding: 24px;
+  border-radius: var(--infra-radius-lg);
+  box-shadow: var(--infra-shadow-overlay);
+}
+body .infra-console-shell .ant-modal .ant-modal-title {
+  font-size: var(--infra-font-size-strong);
+  font-weight: 600;
+}
+body .infra-console-shell .ant-modal-mask,
+body .infra-console-shell .ant-drawer-mask {
+  background: rgba(0, 0, 0, 0.35);
+}
+body .infra-console-shell .ant-dropdown-menu,
+body .infra-console-shell .ant-select-dropdown,
+body .infra-console-shell .ant-popover-inner {
+  border-radius: var(--infra-radius-lg);
+  box-shadow: var(--infra-shadow-overlay);
+  padding: 4px;
+}
+body .infra-console-shell .ant-dropdown-menu-item,
+body .infra-console-shell .ant-select-item {
+  border-radius: var(--infra-radius-lg);
+  font-size: var(--infra-font-size-body);
+}
+body .infra-console-shell .ant-select-item-option-selected {
+  background: var(--qh-primary-bg) !important;
+  color: var(--qh-primary);
+}
+body .infra-console-shell .ant-result {
+  padding: 24px 16px;
+}
+body .infra-console-shell .ant-result-title {
+  font-size: var(--infra-font-size-strong);
+}
+
+/* 页面切换：160ms 淡入，不做位移 */
+body .infra-console-shell .infra-keepalive-page:not([hidden]) > .page-panel {
+  animation: infra-wechat-page-in var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+@keyframes infra-wechat-page-in {
+  from { opacity: 0.6; }
+  to { opacity: 1; }
+}
+
+/* ── 移动端底部标签栏（≤640） ───────────────────────────────────────────── */
+body .infra-console-shell .infra-tabbar {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  height: calc(56px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--qh-header-bg);
+  border-top: 1px solid var(--qh-border);
+}
+body .infra-console-shell .infra-tabbar-item {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  color: var(--qh-text-tertiary);
+  text-decoration: none;
+}
+body .infra-console-shell .infra-tabbar-item.active {
+  color: var(--qh-primary);
+}
+body .infra-console-shell .infra-tabbar-item.active .infra-tabbar-icon {
+  color: var(--qh-brand);
+}
+body .infra-console-shell .infra-tabbar-icon {
+  font-size: var(--infra-font-size-display);
+  line-height: 1;
+}
+body .infra-console-shell .infra-tabbar-label {
+  font-size: var(--infra-font-size-tag);
+  font-weight: 500;
+  line-height: 14px;
+}
+
+/* ── 中等视口：侧栏收成图标轨 ───────────────────────────────────────────── */
+@media (max-width: 900px) {
+  body .infra-console-shell .platform-links-group-handle {
+    display: none;
+  }
+}
+
+@media (max-width: 1100px) and (min-width: 641px) {
+  body .infra-console-shell .infra-spine {
+    flex-basis: 72px;
+    width: 72px;
+    padding: 8px 6px 12px;
+  }
+  body .infra-console-shell .infra-spine-brand {
+    justify-content: center;
+    padding: 8px 0 16px;
+  }
+  body .infra-console-shell .infra-spine-brand-text {
+    display: none;
+  }
+  body .infra-console-shell .infra-spine-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    height: 52px;
+    padding: 0;
+  }
+  body .infra-console-shell .infra-spine-item.active::before {
+    left: -4px;
+  }
+  body .infra-console-shell .infra-spine-label {
+    font-size: var(--infra-font-size-tag);
+  }
+  body .infra-console-shell .infra-spine-foot {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 0 0;
+  }
+  body .infra-console-shell .page-panel {
+    padding: 0 16px 16px;
+  }
+  body .infra-console-shell .page-masthead {
+    margin: 0 -16px 16px;
+    padding: 16px 16px 12px;
+  }
+  /* 2026-11-23 v3.2（768 实测）：MCP 页头右簇 652px + 标题 140px > 696px，
+     main 被压成 0 宽、标题叠出容器。标题保底自身宽，右簇可收缩横滑——
+     身份条仍是一行，不靠换行把页面推高。 */
+  body .infra-console-shell .page-masthead-main {
+    flex: 0 0 auto;
+  }
+  /* 2026-11-23 v3.7（768 实测）：identity 右簇必须**单行横滑**。两个坑都要堵：
+     ① 只给容器 overflow-x 不够——内容 white-space: normal 会先换行，横滑永不触发；
+     ② 只加 white-space: nowrap 也不够——aside 基础规则是 flex-wrap: wrap
+        （polish.css），flex 子项照样折行（实测页头 105→91 仍非单行）。
+     两者齐备后 aside 18px、页头 91→58（单行）。 */
+  /* 2026-11-23 v3.7（768 实测，三案对比后定稿）：全局规则（L185）是
+     `flex-wrap: nowrap` + `flex: 0 0 auto`，aside 内容在 768 溢出到 1072（容器右 737）。
+     试过三个方案并逐个实拍：
+       ① 硬裁（无 overflow）——「搜索引」半截，最差；
+       ② 横滑 + 隐滚动条——桌面没有触摸手势，仍像被裁；
+       ③ **折行（本方案）**——信息完整、不裁不淡，代价是页头 58→91。
+     只读元信息的完整性优先于这 33px：宁可多一行，也不给半截词。
+     另：`resource-locator.css` 的竖排断点已从 ≤900 收到 ≤640，页头不再
+     main/aside 上下堆叠（768 实测 105→91）。 */
+  body .infra-console-shell .page-masthead-aside {
+    flex: 0 1 auto;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  /* 2026-11-24 v3.15（768 实测）：分类 chips 行四个子项（segmented 457 + 复制 110 +
+     命令面板 66 + 常用视图 66）装不进 649，折成 2 行（62px）。segmented 本身就是
+     **可横滑**控件（connections.css 已给 overflow-x:auto + 细滚动条 + group nowrap，
+     全宽度区间都这么用），所以只收紧它的 basis：360+110+66+66+24=626 ≤ 649，
+     行高 62→32；chips 仍靠可见的细滚动条取到，不是隐藏控件。 */
+  body .infra-console-shell .infra-filter-chip-row .ant-segmented {
+    flex: 0 1 360px;
+    min-width: 0;
+  }
+  /* 2026-11-24 v3.16（768 实测）：MCP 页头端点胶囊把 aside 挤成 2 行（68px，
+     而桌面档是 18px 单行）。该端点在同一页另有**两处**可达：①「4 种接入面」表的
+     「入口」列；②「四条命令」卡的 curl。平板档隐藏页头这枚胶囊不丢信息，
+     页头回到单行。 */
+  body .infra-console-shell .mcp-endpoint-chip {
+    display: none;
+  }
+  /* 2026-11-24 撤回「6px 发丝滚动条」：配上 --qh-border 的 thumb 在 36px 行里
+     几乎看不见，末尾 chip 被截半却没有任何「还有更多」的提示——可发现性比省 4px 重要。
+     保留 connections.css 的 `scrollbar-width: thin`（可见、可拖），行高 40px。 */
+}
+
+/* ── 手机：底栏 + 横向滚动指标/筛选 + 自然高度页面 ───────────────────────── */
+@media (max-width: 640px) {
+  body .infra-console-shell {
+    height: 100dvh;
+    flex-direction: row;
+  }
+  body .infra-console-shell .infra-spine {
+    display: none;
+  }
+  body .infra-console-shell .infra-console-main {
+    height: 100dvh;
+    width: 100%;
+  }
+  body .infra-console-shell .infra-console-body {
+    overflow-y: auto !important;
+    padding-bottom: calc(56px + env(safe-area-inset-bottom));
+  }
+  body .infra-console-shell .infra-tabbar {
+    display: flex;
+    align-items: stretch;
+  }
+  body .infra-console-shell .page-panel {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow: visible !important;
+    padding: 0 12px 16px;
+    background: var(--qh-shell-bg);
+  }
+  body .infra-console-shell .page-masthead {
+    position: sticky;
+    top: 0;
+    margin: 0 -12px 8px;
+    padding: 8px 12px;
+    min-height: 0;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    background: var(--qh-header-bg);
+  }
+  body .infra-console-shell .page-masthead-main {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  /* 窄档动作/统计独占下一行：和标题同挤一行会把「目录口径」裁成「目录…」。
+     2026-11-23 v3.2：一行内横滑（签发/客户端/端点/自检或页面动作），
+     不再 wrap 成两行白送 40px。 */
+  body .infra-console-shell .page-masthead-aside {
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  body .infra-console-shell .page-masthead-aside::-webkit-scrollbar {
+    display: none;
+  }
+  body .infra-console-shell .page-masthead-aside > * {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .page-masthead-title,
+  body .infra-console-shell .page-masthead-title.ant-typography,
+  body .infra-console-shell .page-masthead-title.ant-typography.ant-typography {
+    line-height: 26px;
+  }
+  body .infra-console-shell .page-masthead-subtitle {
+    display: none;
+  }
+  body .infra-console-shell .infra-filter-chip-row {
+    flex-wrap: nowrap;
+    align-items: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 8px;
+  }
+  body .infra-console-shell .infra-filter-chip-row::-webkit-scrollbar {
+    display: none;
+  }
+  body .infra-console-shell .infra-filter-chip-row > * {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .infra-filter-chip-row > .ant-btn {
+    height: 40px;
+  }
+  body .infra-console-shell .connection-kpi-row,
+  body .infra-console-shell .infra-readout-band,
+  body .infra-console-shell .infra-connection-health-band,
+  body .infra-console-shell .infra-connection-filter-row,
+  body .infra-console-shell .infra-connection-controls-row,
+  body .infra-console-shell .connection-list-controls {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 8px;
+  }
+  body .infra-console-shell .infra-connection-filter-row > *,
+  body .infra-console-shell .infra-connection-controls-row > *,
+  body .infra-console-shell .connection-list-controls > * {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .infra-filter-chip-row > .infra-readout-band {
+    flex: 0 0 auto;
+  }
+  /* 2026-11-23 v3.2：通用手机带规则给了 .infra-readout-band `flex: 1 0 100%`，
+     服务配置页的读数带是页面 flex 列的直接子项，于是被拉满剩余高度——390 实测
+     一页只剩「三个选择器 + 真空 297px」再出现列表。这里把配置页读数带改回
+     内容高度，剩余空间交给列表。 */
+  body .infra-console-shell .config-center-readout {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .connection-kpi-card {
+    min-width: 104px;
+    background: var(--qh-panel-bg);
+    border: 1px solid var(--qh-border);
+  }
+  body .infra-console-shell .infra-readout-cell {
+    border: 1px solid var(--qh-border);
+    padding: 8px 12px;
+  }
+  body .infra-console-shell .infra-resource-toolbar,
+  body .infra-console-shell .infra-toolbar-row,
+  body .infra-console-shell .config-center-readout-actions,
+  body .infra-console-shell .mcp-signal-chain {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 8px;
+  }
+  body .infra-console-shell .infra-toolbar-row > *,
+  body .infra-console-shell .infra-resource-toolbar > *,
+  body .infra-console-shell .config-center-readout-actions > * {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .mcp-signal {
+    flex: 0 0 160px;
+  }
+  body .infra-console-shell .infra-connection-health-band {
+    padding: 4px 0;
+    align-items: center;
+  }
+  body .infra-console-shell .infra-connection-health-band > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  body .infra-console-shell .infra-search-box {
+    flex: 0 0 220px;
+    max-width: 220px;
+  }
+  body .infra-console-shell .connection-table-region,
+  body .infra-console-shell .infra-resource-table-wrap,
+  body .infra-console-shell .config-center-body,
+  body .infra-console-shell .sources-body,
+  body .infra-console-shell .mcp-workbench,
+  body .infra-console-shell .platform-links-groups {
+    min-height: 0 !important;
+    overflow: visible !important;
+    border-radius: var(--infra-radius-lg);
+  }
+  body .infra-console-shell .ant-table-content,
+  body .infra-console-shell .ant-table-body {
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+    max-height: none !important;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-content > table {
+    min-width: 1080px !important;
+  }
+  body .infra-console-shell .ant-table-thead > tr > th {
+    position: sticky;
+    top: 0;
+  }
+  body .infra-console-shell .connection-table-region .ant-table,
+  body .infra-console-shell .connection-table-region .ant-table-container,
+  body .infra-console-shell .connection-table-region .ant-table-content,
+  body .infra-console-shell .connection-table-region table {
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  body .infra-console-shell .connection-table-region colgroup {
+    display: none;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table,
+  body .infra-console-shell .infra-resource-table .ant-table-container,
+  body .infra-console-shell .infra-resource-table .ant-table-content,
+  body .infra-console-shell .infra-resource-table .ant-table-body,
+  body .infra-console-shell .infra-resource-table table {
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  body .infra-console-shell .infra-resource-table colgroup,
+  body .infra-console-shell .infra-resource-table .ant-table-thead {
+    display: none;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-tbody {
+    display: block !important;
+    width: 100% !important;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-tbody > tr {
+    display: block !important;
+    position: relative;
+    margin: 0 0 8px;
+    padding: 4px 12px;
+    background: var(--qh-panel-bg);
+    border: 1px solid var(--qh-border);
+    border-radius: var(--infra-radius-lg);
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-tbody > tr > td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: auto;
+    padding: 6px 0;
+    border: 0;
+    white-space: normal;
+    text-align: right;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-tbody > tr > td::before {
+    content: attr(data-label);
+    flex: 0 0 72px;
+    color: var(--qh-text-tertiary);
+    font-size: var(--infra-font-size-tag);
+    text-align: left;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-tbody > tr > td[data-label='资源名称'] {
+    display: block;
+    padding: 4px 0 8px;
+    text-align: left;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-tbody > tr > td[data-label='资源名称']::before,
+  body .infra-console-shell .infra-resource-table .ant-table-tbody > tr > td[data-label='操作']::before {
+    display: none;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-tbody > tr > td[data-label]:empty {
+    display: none;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-tbody > tr > td[data-label='操作'] {
+    display: block;
+    padding-top: 8px;
+    border-top: 1px solid var(--qh-border);
+    text-align: right;
+  }
+  body .infra-console-shell .infra-resource-table .ant-table-cell-fix-start,
+  body .infra-console-shell .infra-resource-table .ant-table-cell-fix-end,
+  body .infra-console-shell .infra-resource-table .ant-table-cell-fix-left,
+  body .infra-console-shell .infra-resource-table .ant-table-cell-fix-right {
+    position: static !important;
+    inset: auto !important;
+  }
+  body .infra-console-shell .infra-resource-table .infra-resource-name-cell {
+    width: 100%;
+  }
+  body .infra-console-shell .infra-resource-table .infra-resource-name-line .ant-typography {
+    font-size: var(--infra-font-size-strong);
+  }
+  body .infra-console-shell .infra-resource-table .infra-resource-name-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-thead {
+    display: none;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody {
+    display: block !important;
+    width: 100% !important;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr {
+    display: block !important;
+    width: auto !important;
+    position: relative;
+    margin: 0 0 8px;
+    padding: 4px 12px;
+    background: var(--qh-panel-bg);
+    border: 1px solid var(--qh-border);
+    border-radius: var(--infra-radius-lg);
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: auto;
+    padding: 6px 0 !important;
+    border: 0;
+    white-space: normal;
+    text-align: right;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-row-expand-icon-cell {
+    display: none !important;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td::before {
+    content: attr(data-label);
+    flex: 0 0 72px;
+    color: var(--qh-text-tertiary);
+    font-size: var(--infra-font-size-tag);
+    text-align: left;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td[data-label='连接名'] {
+    display: block;
+    padding: 4px 0 8px !important;
+    padding-left: 24px !important;
+    text-align: left;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td[data-label='连接名']::before {
+    display: none;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td[data-label]:empty {
+    display: none;
+  }
+  body .infra-console-shell .connection-table-region .connection-name-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+  }
+  body .infra-console-shell .connection-table-region .connection-name-primary {
+    font-size: var(--infra-font-size-strong);
+    font-weight: 600;
+  }
+  body .infra-console-shell .connection-table-region .connection-name-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  body .infra-console-shell .connection-table-region .connection-name-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  body .infra-console-shell .connection-table-region .connection-name-region {
+    font-size: var(--infra-font-size-tag);
+    color: var(--qh-text-tertiary);
+  }
+  body .infra-console-shell .connection-table-region .connection-name-hover-actions {
+    display: none;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td[data-label='操作'] {
+    display: block;
+    padding-top: 8px !important;
+    border-top: 1px solid var(--qh-border);
+    text-align: right;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td[data-label='操作']::before {
+    display: none;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td.ant-table-selection-column {
+    position: absolute !important;
+    top: 8px;
+    left: 8px;
+    width: auto !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-tbody > tr > td.ant-table-selection-column::before {
+    display: none;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-cell-fix-start,
+  body .infra-console-shell .connection-table-region .ant-table-cell-fix-end,
+  body .infra-console-shell .connection-table-region .ant-table-cell-fix-left,
+  body .infra-console-shell .connection-table-region .ant-table-cell-fix-right {
+    position: static !important;
+    inset: auto !important;
+  }
+
+  body .infra-console-shell .ant-table-tbody > tr > td .ant-typography {
+    white-space: normal;
+  }
+  body .infra-console-shell .ant-drawer-content-wrapper {
+    width: 100vw !important;
+    max-width: 100vw !important;
+  }
+  body .infra-console-shell .ant-drawer-content {
+    border-radius: 0;
+  }
+  body .infra-console-shell .ant-modal {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px);
+    margin: 12px auto;
+  }
+  body .infra-console-shell .ant-modal .ant-modal-content {
+    padding: 16px;
+  }
+  body .infra-console-shell .config-center-body,
+  body .infra-console-shell .mcp-workbench,
+  body .infra-console-shell .sources-body,
+  body .infra-console-shell .platform-links-groups {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  body .infra-console-shell .config-center-groups {
+    max-height: none !important;
+  }
+}
+
+/* 2026-11-23 手机工具条：输入与筛选不再塞进横向滚动条（390 实测：搜索框只露
+   220px、产品筛选被裁半颗、用户要横拉才知道后面还有控件）。表单控件换行展示，
+   横向滚动只留给纯读数胶囊（KPI/来源徽标）——滚动的是数字，不是可操作控件。 */
+@media (max-width: 640px) {
+  /* 6 列网格：搜索占 4 列与第一个筛选同排，后两个筛选与「更多筛选」同排，
+     动作组独占末排——390 实测 3 排装下全部控件（原横滑 1 排但后两个筛选被裁）。 */
+  body .infra-console-shell .infra-connection-filter-row {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    /* 6 列 × span2 的三颗筛选：3×112 + 2×8 = 352 > 351，第三颗被迫换行成
+       第三排（390 实测 160px）。gap 收到 6px 后恰好一行放下，少一整排 42px。 */
+    gap: 6px;
+    overflow-x: visible;
+  }
+  body .infra-console-shell .infra-connection-filter-row .infra-search-box {
+    grid-column: span 4;
+    max-width: none;
+  }
+  body .infra-console-shell .infra-connection-filter-row > .ant-select {
+    grid-column: span 2;
+    min-width: 0;
+    width: 100%;
+  }
+  body .infra-console-shell .infra-connection-filter-row > .ant-btn {
+    grid-column: span 2;
+    width: 100%;
+  }
+  body .infra-console-shell .infra-connection-controls-row {
+    grid-column: 1 / -1;
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+  body .infra-console-shell .connection-list-controls {
+    justify-content: flex-end;
+  }
+  /* 触屏 40px 档：图标钮 32px 只适合鼠标，手机一排五钮必须回到 token 控件高。 */
+  body .infra-console-shell .connection-controls-cluster .ant-btn {
+    min-width: 40px;
+    height: 40px;
+  }
+  body .infra-console-shell .infra-resource-toolbar .infra-toolbar-row {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    row-gap: 8px;
+  }
+  body .infra-console-shell .infra-resource-filters {
+    flex: 1 1 100%;
+    max-width: none;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  /* 2026-11-23 v3.2（手机密度）：搜索行必须是一条 40px——
+     匹配模式 88px + 搜索自适应 + 复制链接收成 40px 图标钮；「更多筛选」单独一行。
+     页域前缀比 resource-locator.css 的窄档 `flex-wrap: wrap` + 搜索框 100% 更具体，
+     否则搜索框会独占一行（390 实测查询区 142px）。 */
+  body .infra-console-shell .infra-resource-filters .infra-locator-search {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+    flex-wrap: nowrap;
+  }
+  body .infra-console-shell .infra-resource-filters > .ant-btn {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .infra-resource-filters .infra-locator-search .infra-search-box {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+  body .infra-console-shell .infra-resource-filters .infra-locator-search .infra-search-box-input {
+    min-width: 0;
+  }
+  body .infra-console-shell .infra-resource-filters .infra-locator-search > .ant-select {
+    flex: 0 0 88px;
+    width: 88px;
+    min-width: 88px;
+  }
+  body .infra-console-shell .infra-copy-view-link.ant-btn {
+    width: 40px;
+    min-width: 40px;
+    padding: 0;
+    font-size: 0;
+  }
+  body .infra-console-shell .infra-copy-view-link.ant-btn .anticon {
+    font-size: var(--infra-font-size-strong);
+  }
+  /* 2026-11-23 v3.2（手机密度）：动作组此前按 3 行换行（390 实测 132px）。
+     动作不是表单控件——收成一条横滑胶囊轨（40px），任何动作都不隐藏，
+     右缘渐隐告诉手指还有后续；表单输入仍保持换行，不塞进横滚。 */
+  body .infra-console-shell .infra-resource-toolbar .infra-toolbar-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+  }
+  body .infra-console-shell .infra-resource-toolbar .infra-toolbar-actions::-webkit-scrollbar {
+    display: none;
+  }
+  body .infra-console-shell .infra-resource-toolbar .infra-toolbar-actions .infra-view-controls {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  body .infra-console-shell .infra-resource-toolbar .infra-toolbar-actions .ant-space,
+  body .infra-console-shell .infra-resource-toolbar .infra-toolbar-actions .ant-space-item {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  /* 资源页头部统计 chips：≤640 直接退场。覆盖度微条仍在身份条，明细在它的
+     Tooltip 里（标签/值完整）；手机首屏优先给列表，不把五类来源计数铺成两行。
+     2026-11-23 v3.2：此前是「一行横滑」，390 实测仍占 56px 且右侧被裁。 */
+  body .infra-console-shell .infra-heading-chip-row {
+    display: none;
+  }
+  /* MCP 窄档：工作台导航从 3 行按钮墙收成一条 44px 横滑 tab 轨（编号+名称），
+     徽标计数退场；舞台说明句隐藏（标题已自解释），首屏让给工作台内容。 */
+  body .infra-console-shell .mcp-rail {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  body .infra-console-shell .mcp-rail::-webkit-scrollbar {
+    display: none;
+  }
+  body .infra-console-shell .mcp-rail > * {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .mcp-rail-item {
+    flex: 0 0 auto;
+    min-width: 92px;
+    padding: 6px 10px;
+  }
+  body .infra-console-shell .mcp-rail-badge {
+    display: none;
+  }
+  body .infra-console-shell .mcp-stage-desc {
+    display: none;
+  }
+}
+
+/* 宽屏连接表：列宽和（1158）< 容器（1169），但 antd 滚动容器的 scrollWidth 仍
+   多 4px（冻结列阴影/取整），底部横条永远可见。≥1400 隐藏滚动条——内容确实
+   装得下；1280/1024 仍保留横滚条作为窄档入口。 */
+@media (min-width: 1400px) {
+  body .infra-console-shell .connection-table-region .ant-table-content {
+    scrollbar-width: none;
+  }
+  body .infra-console-shell .connection-table-region .ant-table-content::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* 读数胶囊横滑时的右缘渐隐：只在真的装不下的档位（≤560）出现，告诉手指
+   「后面还有」；640 档 KPI 已能一行放下，渐隐会误伤最后一颗。 */
+@media (max-width: 560px) {
+  body .infra-console-shell .connection-kpi-row,
+  body .infra-console-shell .infra-readout-band,
+  body .infra-console-shell .mcp-kpi-row {
+    scroll-snap-type: x proximity;
+    scroll-padding-right: 16px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+  }
+  body .infra-console-shell .connection-kpi-card,
+  body .infra-console-shell .infra-readout-cell,
+  body .infra-console-shell .mcp-kpi {
+    scroll-snap-align: start;
+  }
+}
+
+/* 减弱动效：只保留透明度变化，去掉位移/缩放 */
+@media (prefers-reduced-motion: reduce) {
+  body .infra-console-shell .ant-btn:not(:disabled):active {
+    transform: none;
+  }
+  body .infra-console-shell .infra-keepalive-page:not([hidden]) > .page-panel {
+    animation: none;
+  }
+}

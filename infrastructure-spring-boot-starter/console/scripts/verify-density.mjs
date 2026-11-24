@@ -13,7 +13,7 @@
 // 判定阈值（不追求完美，只要不再「挤」）：
 //   中位数 ≥ 4px；过密占比 ≤ 55%（表格行内的紧凑是合理的，所以不设更严）
 //
-// 用法：node scripts/verify-density.mjs
+// 用法：npm run verify:density（等同 node scripts/verify-density.mjs）
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -79,18 +79,52 @@ await send('Page.addScriptToEvaluateOnNewDocument', {
 const METRICS = `(() => {
   const panel = document.querySelector('.page-panel');
   if (!panel) return { error: 'no-panel' };
+  // 2026-11-23：密度分两层量——
+  //   版面节奏：页面块与块之间（排除表格/控件内部），中位数 ≥4px；
+  //   行内双行文字：表格单元内 name+meta 是数据密度区，只要求 ≥2px 且不重叠。
+  // 原先把表格 100 行的内部 2px 行距混进版面中位数，会把「数据密集」误判成
+  // 「版面挤」，导致为了让指标好看而把行撑高——与用户「文案少占高度」相反。
   const gaps = [];
+  const denseGaps = [];
   let tight = 0;
   panel.querySelectorAll('*').forEach((parent) => {
-    const kids = [...parent.children].filter((k) => k.getClientRects().length);
+    const kids = [...parent.children].filter((k) => {
+      const r = k.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const cls = String(parent.className || '');
+    let inDense = false;
+    let node = parent;
+    while (node && node !== panel) {
+      const ncls = String(node.className || '');
+      if (node.tagName === 'TABLE' || node.tagName === 'BUTTON'
+        || ncls.indexOf('ant-table') >= 0 || ncls.indexOf('ant-btn') >= 0
+        || ncls.indexOf('ant-select') >= 0 || ncls.indexOf('ant-segmented') >= 0
+        || ncls.indexOf('ant-dropdown') >= 0 || ncls.indexOf('ant-popover') >= 0) {
+        inDense = true;
+        break;
+      }
+      node = node.parentElement;
+    }
+    // 表格行/容器不是「文字行距」：只量同一列内上下堆叠的文本兄弟。
+    if (inDense && (parent.tagName === 'TBODY' || parent.tagName === 'TR' || parent.tagName === 'TABLE'
+      || cls.indexOf('ant-table-tbody') >= 0 || cls.indexOf('ant-table-row') >= 0
+      || cls.indexOf('ant-table-container') >= 0 || cls.indexOf('ant-table-content') >= 0)) return;
     for (let i = 1; i < kids.length; i += 1) {
       const a = kids[i - 1].getBoundingClientRect();
       const b = kids[i].getBoundingClientRect();
+      // 同一行（左右并排）的兄弟量的是水平间距，不能记成 0 垂直间距。
+      if (Math.abs(b.top - a.top) < 2) continue;
+      if (b.top < a.bottom - 1) continue;
       const gap = b.top - a.bottom;
-      if (gap >= 0 && gap < 100) { gaps.push(gap); if (gap < 4) tight += 1; }
+      if (gap < 0 || gap >= 100) continue;
+      if (inDense) { denseGaps.push(gap); continue; }
+      gaps.push(gap);
+      if (gap < 4) tight += 1;
     }
   });
   gaps.sort((a, b) => a - b);
+  denseGaps.sort((a, b) => a - b);
 
   // 行宽：超过 90 字符/行的文本块（中文按字号 1.0 系数估算）
   const wide = [];
@@ -113,6 +147,9 @@ const METRICS = `(() => {
     gapP25: gaps.length ? +gaps[Math.floor(gaps.length * 0.25)].toFixed(1) : null,
     tightCount: tight,
     tightPct: gaps.length ? +((tight / gaps.length) * 100).toFixed(1) : null,
+    denseTotal: denseGaps.length,
+    denseMedian: denseGaps.length ? +denseGaps[Math.floor(denseGaps.length / 2)].toFixed(1) : null,
+    denseZero: denseGaps.filter((gap) => gap < 2).length,
     wideCount: wide.length,
     wideSamples: wide.slice(0, 3),
   };
@@ -126,15 +163,19 @@ const record = (name, ok, detail = '') => {
 };
 
 console.log('=== 视觉密度（相邻元素间距 + 行宽）===\n');
-console.log('  页面               间距中位数  P25   过密(<4px)  宽行(>90字符)');
+console.log('  页面               版面中位数  P25   过密(<4px)  表格内中位  宽行(>90字符)');
 const rows = [];
 for (const route of ROUTES) {
   await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?t=${Date.now()}#/${route}` });
   await sleep(3000);
   const res = await send('Runtime.evaluate', { expression: `JSON.stringify(${METRICS})`, returnByValue: true });
+  if (res.result?.exceptionDetails) {
+    const ex = res.result.exceptionDetails;
+    console.log('  审计表达式异常：', ex.text, ex.exception?.description || ex.exception?.value || '');
+  }
   const d = JSON.parse(res.result?.result?.value || '{}');
   rows.push({ route, ...d });
-  console.log(`  ${route.padEnd(18)} ${String(d.gapMedian).padStart(9)}  ${String(d.gapP25).padStart(5)}  ${String(d.tightPct).padStart(8)}%  ${String(d.wideCount).padStart(11)}`);
+  console.log(`  ${route.padEnd(18)} ${String(d.gapMedian).padStart(9)}  ${String(d.gapP25).padStart(5)}  ${String(d.tightPct).padStart(8)}%  ${String(d.denseMedian).padStart(9)}  ${String(d.wideCount).padStart(11)}`);
   if (d.wideSamples?.length) {
     d.wideSamples.forEach((w) => console.log(`        ⚠ ${w.chars} 字符/行  [${w.cls}]`));
   }
@@ -150,8 +191,15 @@ record('六页间距中位数均 ≥ 4px', squashed.length === 0,
   squashed.map((r) => `${r.route}(${r.gapMedian}px)`).join(', '));
 
 const tooDense = rows.filter((r) => r.tightPct !== null && r.tightPct > 55);
-record('过密占比均 ≤ 55%', tooDense.length === 0,
+record('版面过密占比均 ≤ 55%', tooDense.length === 0,
   tooDense.map((r) => `${r.route}(${r.tightPct}%)`).join(', '));
+
+// 表格/控件内部是数据密度区：只防重叠，不要求 4px 版面呼吸（否则为了指标把行撑高）。
+const denseSquashed = rows.filter((r) => r.denseMedian !== null && r.denseMedian < 2);
+record('表格/控件行内文字间距中位数 ≥ 2px（不贴字）', denseSquashed.length === 0,
+  denseSquashed.map((r) => `${r.route}(${r.denseMedian}px)`).join(', '));
+const denseOverlap = rows.reduce((n, r) => n + (r.denseZero || 0), 0);
+record('表格/控件行内无 <2px 的贴字间距', denseOverlap === 0, `贴字间距 ${denseOverlap} 处`);
 
 // 行宽：超过 90 字符/行的文本块必须为 0。
 // 中文比拉丁文耐受更宽，但超过 ~80 字符后换行会找不到下一行开头——

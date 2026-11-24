@@ -99,10 +99,20 @@ public final class ReadOnlyProbeTests {
             assertEquals(1, inspector.calls);
         }
 
+        /**
+         * 2026-11-24 裁决变更：生产**放行只读探针**。
+         *
+         * <p>用户实问「这个 redis-key 在生产是否存在」。探针契约只发 EXISTS/TYPE/TTL、
+         * 从不读值（{@link RedisKeyInspector} javadoc + 守卫测试双钉），属于只读元数据，
+         * 不触碰「生产可写永不允许 / 生产可写凭证永不暴露」的底线。旧测试断言
+         * 「生产必 BLOCKED 且零网络调用」已按新裁决改写——**不是删断言，是换断言**：
+         * 仍钉死「不读值」这件事（回执只能有 type/ttl，不能有 value 字段）。
+         */
         @Test
-        void blocksProductionBeforeNetworkBoundary() {
+        void allowsProductionReadOnlyAndNeverReadsValue() {
             RecordingInspector inspector = new RecordingInspector(
-                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.FOUND).build());
+                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.FOUND)
+                            .type("string").ttlSeconds(120L).build());
             InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
                     cache(Optional.of(locator())), snapshotStore(Optional.empty()),
                     resolver(connection("production-secret")),
@@ -110,7 +120,28 @@ public final class ReadOnlyProbeTests {
 
             RedisKeyProbeResult result = service.probe("connection-redis", "order:123");
 
-            assertEquals(RedisKeyProbeOutcome.POLICY_BLOCKED, result.getOutcome());
+            assertEquals(RedisKeyProbeOutcome.FOUND, result.getOutcome());
+            assertEquals(1, inspector.calls, "生产只读探针必须真的走到网络边界");
+            assertEquals("string", result.getType());
+            assertEquals(Long.valueOf(120L), result.getTtlSeconds());
+            // 回执必须自述口径，避免调用方误以为拿到了生产数据内容
+            assertTrue(result.getMessage() != null && result.getMessage().contains("不读取键值内容"),
+                    "生产回执必须写明「不读取键值内容」，实际：" + result.getMessage());
+        }
+
+        @Test
+        void unknownEnvironmentStillFailsClosed() {
+            RecordingInspector inspector = new RecordingInspector(
+                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.FOUND).build());
+            InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                    cache(Optional.of(locator())), snapshotStore(Optional.empty()),
+                    resolver(connection("test-secret")),
+                    metadata(""), properties(), inspector);
+
+            RedisKeyProbeResult result = service.probe("connection-redis", "order:123");
+
+            assertEquals(RedisKeyProbeOutcome.POLICY_BLOCKED, result.getOutcome(),
+                    "环境空白/未知必须 fail-closed——宁可拒，也不猜");
             assertEquals(0, inspector.calls);
         }
 

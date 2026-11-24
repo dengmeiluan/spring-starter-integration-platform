@@ -63,7 +63,7 @@ import { RelativeTime } from '../utils/RelativeTime';
 import EnvTag from '../components/EnvTag';
 import { refreshInfrastructureResourceSingle } from '../api/infrastructure';
 import { RESOURCE_COLUMN_SEARCH_TEXT, alertType, consolePageType, displayValue } from '../features/resource-locator/resourcePagePresentation';
-import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locationHealthLabel, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataValueKind, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
+import { MATCH_MODE_OPTIONS, STRUCTURE_FILTER_OPTIONS, LOCATION_HEALTH_FILTER_OPTIONS, locationHealthLabel, activeMatchDisplay, activeResourceFilterChips, familyFilterChips, familyFilterChipsFromStats, driftCountFromStats, catalogOriginLabel, catalogStatusLabel, catalogRefreshAffordance, catalogRequeryAffordance, detailMetadataRows, disabledActionSummary, groupLocationsByPosition, metadataValueKind, primaryPositionSummary, dedupeDatabaseTables, errorPresentation, openSafeConsoleLink, productTypeLabel, providerTypeLabel, resourceDisplayName, resourceTypeBreakdown, searchPlaceholder, structureDriftPresentation, structureVariantCountLabel, structureVariantSummary, shouldShowVariantSelector, structureVariantOptionLabel, resourceOverview, scopeLabel, productionNoticeVisible, PRODUCTION_OBSERVE_NOTICE, scanFailurePresentation, scanStatusPresentation, shardPatternLabel, shardPatternSummary, resourceTypeOptions, resourceTypeLabel, resourceTypeTone, resourceLocationSummary, parseLocatorQuery, serializeLocatorQuery, persistLocatorPageSize, readPersistedLocatorPageSize, hasExplicitPageSize, DEFAULT_PAGE_SIZE, locatorReturnPath, resourceVerifyOutcome, emptyResultGuidance, emptyCatalogGuidance, resourceSuggestionItems, consoleLinkErrorPresentation, resourceActionAffordances, calculateLocatorTableScrollHeight, verifyErrorPresentation, sqlHighlightTokens, jsonHighlightTokens, detectSearchIntent, keysetCursorFor, advanceKeysetAnchor, scanNextAttemptText, tableRowEstimateText, type KeysetCursorState } from '../features/resource-locator/resourceLocatorView';
 import { decorateLocationHealth } from '../features/resource-locator/locationHealthView';
 import { credentialFailureRows, scanCoverageBadge } from '../features/resource-locator/scanCoverageView';
 import { buildResourceToConnectionUrl, buildConnectionUrlQuery, postCrossModuleNavToHost, CONNECTIONS_PATH, buildMcpQueryUrl, parseResourceLocatorFrom, labelOfFrom, RESOURCE_LOCATOR_PATH } from './crossModuleNav';
@@ -311,6 +311,9 @@ export default function ResourceLocatorPage() {
   }, [query.environments, query.productTypes]);
   const [records, setRecords] = useState<InfrastructureResourceGroupVO[]>([]);
   const [total, setTotal] = useState(0);
+  // 2026-11-23 全栈审计：count 超预算时后端返回 total=下界估算并置 totalReliable=false。
+  // 前端此前把估算当精确总数，分页器敢「跳末页」。这里保留标记并在总数旁如实标注。
+  const [totalReliable, setTotalReliable] = useState(true);
   const [loading, setLoading] = useState(false);
   /* 2026-11-21 波8 B3（任务1 keyset 分页）：翻页游标锚（上一成功页的页码+末条
    * 显示名）。内存态（useRef 不进渲染），cursor 不进 URL——跳页/改排序/改筛选的
@@ -439,7 +442,15 @@ export default function ResourceLocatorPage() {
   // 第六十八轮·第二批（2026-09-08 卡顿根治）：资源主表窗口化渲染——与连接中心同款
   // （原生滚动 + 窗口切片 + 占位行），替换 rc-virtual-list（其每滚轮事件全量重渲
   // Body，6×CPU 实测 p95 180ms）。主题切换（纯 CSS 变量翻转）成本 ∝ DOM 节点数。
-  const [renderWindow, setRenderWindow] = useState<WindowedRenderView>({ start: 0, count: 0 });
+  /*
+   * 2026-11-24 实测缺陷：首窗曾是 {0,0}，等「滚动/尺寸」同步 effect 回填。但同步 effect
+   * 依赖 `records.length` 触发一次 `requestAnimationFrame`；一旦那一次 rAF 被清理、
+   * 或 scroller 在那一刻查不到，窗口就**永久停在 0 行**——表现为「页脚 1-15/15 条，
+   * 表体却是空态」（实测复现，滚一下也不恢复：没有行就没有滚动事件再触发同步）。
+   * 首窗给一个**保守上限**（50 行，半页）而不是 0：先渲染出来，同步逻辑随后照常收敛。
+   */
+  const [renderWindow, setRenderWindow] = useState<WindowedRenderView>(
+    { start: 0, count: 50 });
   const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   const [tableContentWidth, setTableContentWidth] = useState(0);
   // 表体滚动高度由视口实测驱动（初值仅撑到 useLayoutEffect 首跑前的第一帧）
@@ -537,6 +548,7 @@ export default function ResourceLocatorPage() {
         }
         setRecords(result.records || []);
         setTotal(result.total || 0);
+        setTotalReliable(result.totalReliable !== false);
         // keyset 锚推进：本页末条显示名成为下一页游标（resourceDisplayName 与
         // 投影 display_name 同口径）；空页/末条无名不立锚（下一页回 offset）
         const pageRecords = result.records || [];
@@ -3106,6 +3118,27 @@ export default function ResourceLocatorPage() {
           <Typography.Text strong>字段结构</Typography.Text>
           <Typography.Text type="secondary">
             {columns.length.toLocaleString()} 个字段 · {(tableMetadata?.indexes?.length || 0).toLocaleString()} 个索引
+            {/* 2026-11-23 v3.3：数据量估算（用户问「这个表预估数据量多少」）。
+                口径来自统计目录（MySQL information_schema.TABLE_ROWS / PG
+                pg_class.reltuples），**不是 COUNT(*) 精确值**——所以文案必须是「约」，
+                并且 tooltip 交代口径与统计时间；null = 统计不可得（权限/未 ANALYZE），
+                显示「量不可得」而不是 0，避免把未知读成空表。 */}
+            {' · '}
+            {tableMetadata?.estimatedRows !== undefined && tableMetadata?.estimatedRows !== null ? (
+              <Tooltip
+                title={`统计口径：${tableMetadata.estimatedRowsSource || '统计目录'}`
+                  + (tableMetadata.statisticsUpdatedAt
+                    ? `（上次统计 ${new Date(tableMetadata.statisticsUpdatedAt).toLocaleString()}）`
+                    : '')
+                  + '。这是采样估算，不是 COUNT(*) 精确行数。'}
+              >
+                <span>{tableRowEstimateText(tableMetadata.estimatedRows)}</span>
+              </Tooltip>
+            ) : (
+              <Tooltip title="统计目录未返回行数（权限不足/视图/尚未 ANALYZE）——不是 0 行">
+                <span>{tableRowEstimateText(null)}</span>
+              </Tooltip>
+            )}
           </Typography.Text>
         </div>
         {tableMetadataLoading ? <div className="page-loading"><Spin /></div> : null}
@@ -3926,9 +3959,21 @@ const readoutHints = {
                 <InfoCircleOutlined /> 目录口径
               </Typography.Text>
             </Tooltip>
+            {/* 2026-11-23 密度收口：概览开合从独占 30px 的一行收进身份条。
+                概览是页面的次级信息，控制它的开关不该比读数本身更占高度。 */}
+            <Button
+              type="text"
+              size="small"
+              className="infra-chrome-toggle"
+              onClick={toggleReadout}
+              aria-expanded={!readoutCollapsed}
+              title={readoutCollapsed ? '展开概览（目录读数带）' : '收起概览，给表格让出高度'}
+            >
+              {readoutCollapsed ? '展开概览' : '收起概览'}
+            </Button>
           </div>
           <Typography.Text type="secondary" className="page-masthead-subtitle">
-            跨来源检索库、表、Topic 与索引，并查看实时元信息
+            跨来源检索库表与索引，查看实时元信息
           </Typography.Text>
           {/* 仅统计失败：给一条就地重试；若列表也失败（整段服务不可用），
               这条不再复述同一根因——横幅已经说了整件事，页头只留身份。 */}
@@ -4123,19 +4168,6 @@ const readoutHints = {
           左 = 四格读数（逻辑资源 / 物理成员 / 来源 / 结构漂移），右 = 目录更新时间。
           失败/未就绪时读数是「—」不是 0：0 是一个结论（这里没有资源），「—」才是实情
           （没拿到/还没扫）。假零比空白更危险——它看起来像数据。 */}
-      {/*
-        2026-11-18 统一口径：连接中心与配置中心都用共享组件 `ConnectionPageMasthead` 的
-        「收起概览 / 展开概览」，本页却写成了「收起读数带 ‹」并自带箭头——同一个动作三种叫法。
-        这里统一为同一文案与同一形态（纯文字 + title 提示），箭头去掉：三页里只有这里带箭头，
-        视觉上会让人以为是"翻页"而不是"收起"。
-      */}
-      <div className="infra-readout-collapse">
-        <Button type="text" size="small" onClick={toggleReadout} aria-expanded={!readoutCollapsed}
-          title={readoutCollapsed ? '展开概览（目录读数带）' : '收起概览，给表格让出高度'}
-          aria-label={readoutCollapsed ? '展开概览' : '收起概览'}>
-          {readoutCollapsed ? '展开概览' : '收起概览'}
-        </Button>
-      </div>
       {/*
         2026-11-19：断网实测（刷新时请求失败）此页**没有任何提示**——顶部继续显示上一次的
         统计与列表，用户点了「刷新」看不出发生了什么。配置中心与连接中心都有
@@ -5264,7 +5296,7 @@ const readoutHints = {
             pageSize={query.pageSize || DEFAULT_PAGE_SIZE}
             showSizeChanger
             pageSizeOptions={[100, 200, 500, 1000]}
-            showTotal={(total, range) => `${range[0]}-${range[1]} / ${total.toLocaleString()} 条`}
+            showTotal={(total, range) => `${range[0]}-${range[1]} / ${total.toLocaleString()} 条${totalReliable ? '' : '（估算，可能还有更多）'}`}
             showLessItems
             // 审计#2：万级目录下跳页靠连点不可接受（同连接页）
             showQuickJumper

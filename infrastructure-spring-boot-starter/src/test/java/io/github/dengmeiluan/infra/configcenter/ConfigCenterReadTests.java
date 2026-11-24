@@ -410,6 +410,47 @@ public final class ConfigCenterReadTests {
         }
 
         @Test
+        void configCountsFillRealTotalsAndKeepUnknownAsMinusOne() {
+            props.setEnabled(true);
+            props.setScope(InfrastructureConfigCenterProperties.ConfigCenterScope.REGISTERED);
+            props.setNamespaces(Arrays.asList(ns("n-qa", "qa", "qa"), ns("n-prd", "prd", "prd")));
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-qa"), anyString(), isNull(), anyInt(), anyInt()))
+                    .thenReturn(page(Collections.<NacosConfigMetadata>emptyList(), 23));
+            when(client.browseConfigPage(any(), anyString(), anyString(), eq("n-prd"), anyString(), isNull(), anyInt(), anyInt()))
+                    .thenReturn(page(Collections.<NacosConfigMetadata>emptyList(), -1));
+
+            java.util.Map<String, Integer> counts = service.configCounts();
+
+            assertEquals(Integer.valueOf(23), counts.get("n-qa"));
+            // 数据面没给总数时保持 -1（未知），绝不伪造成 0 条。
+            assertEquals(Integer.valueOf(-1), counts.get("n-prd"));
+        }
+
+        @Test
+        void refreshFlagBypassesCountCacheWhileNormalReadReusesIt() {
+            // 2026-11-24「配置中心刷新不出最新结果」回归：条数有 60s 缓存，
+            // 页面刷新按钮走 refresh=true 必须穿透；普通读继续吃缓存。
+            props.setEnabled(true);
+            props.setScope(InfrastructureConfigCenterProperties.ConfigCenterScope.REGISTERED);
+            props.setNamespaces(Collections.singletonList(ns("n-qa", "qa", "qa")));
+            when(client.browseConfigPage(any(), anyString(), anyString(),
+                    eq("n-qa"), anyString(), isNull(), anyInt(), anyInt()))
+                    .thenReturn(page(Collections.<NacosConfigMetadata>emptyList(), 23),
+                            page(Collections.<NacosConfigMetadata>emptyList(), 24));
+
+            assertEquals(Integer.valueOf(23), service.configCounts().get("n-qa"));
+            assertEquals(Integer.valueOf(23), service.configCounts().get("n-qa"));
+            org.mockito.Mockito.verify(client, org.mockito.Mockito.times(1))
+                    .browseConfigPage(any(), anyString(), anyString(),
+                            eq("n-qa"), anyString(), isNull(), anyInt(), anyInt());
+
+            assertEquals(Integer.valueOf(24), service.configCounts(true).get("n-qa"));
+            org.mockito.Mockito.verify(client, org.mockito.Mockito.times(2))
+                    .browseConfigPage(any(), anyString(), anyString(),
+                            eq("n-qa"), anyString(), isNull(), anyInt(), anyInt());
+        }
+
+        @Test
         void unregisteredNamespaceIdIsRejectedWithNamespaceNotVisible() {
             props.setEnabled(true);
             props.setScope(InfrastructureConfigCenterProperties.ConfigCenterScope.REGISTERED);
@@ -440,6 +481,22 @@ public final class ConfigCenterReadTests {
             namespace.setNamespaceName(name);
             namespace.setEnvironment(environment);
             return namespace;
+        }
+
+        /** 测试替身：把「条目列表」包成一页（totalCount 由调用方给，模拟数据面 total）。 */
+        private static NacosDataPlaneClient.ConfigPage page(
+                final List<NacosConfigMetadata> items, final long totalCount) {
+            return new NacosDataPlaneClient.ConfigPage() {
+                @Override
+                public List<NacosConfigMetadata> getItems() {
+                    return items;
+                }
+
+                @Override
+                public long getTotalCount() {
+                    return totalCount;
+                }
+            };
         }
 
         private static Map<String, InfrastructureModuleProperties.NacosDataPlaneInstance> singleInstance(

@@ -60,6 +60,12 @@ export interface ConnectionPageChromeProps {
     text: string;
     showRefreshEntry?: boolean;
   };
+  /**
+   * 2026-11-23 v3.2：概览展开时健康带就在下方，同样的失败事实 + 同样的「刷新来源」
+   * 按钮会在一屏内出现两次。此时由页面传 true 抑制 DEGRADED 横幅；概览收起
+   * （手机/606 宿主）时传 false，横幅就是唯一的失败说明与动作入口。
+   */
+  hideDegradedBanner?: boolean;
   unavailableConfiguredSources: Array<{
     sourceKey: string;
     sourceDisplayName?: string | null;
@@ -114,6 +120,7 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
     jobStarting,
     refreshPermission,
     snapshotBanner,
+    hideDegradedBanner,
     unavailableConfiguredSources,
     pendingExpanded,
     verifyPercent,
@@ -219,7 +226,9 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
           />
         ) : null}
 
-        {listLoadedOnce && snapshotBanner.kind !== 'PUBLISHED' && !dismissedBanners.has('snapshot') ? (
+        {listLoadedOnce && snapshotBanner.kind !== 'PUBLISHED'
+          && !(hideDegradedBanner && snapshotBanner.kind === 'DEGRADED')
+          && !dismissedBanners.has('snapshot') ? (
           <Alert
             className="connection-snapshot-banner infra-slim-alert"
             type={snapshotBanner.tone}

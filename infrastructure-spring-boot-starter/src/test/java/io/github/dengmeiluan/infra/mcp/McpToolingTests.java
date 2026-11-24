@@ -133,6 +133,47 @@ public final class McpToolingTests {
         }
 
         @Test
+        void connectionsDbxConfigExportsDedupedReadOnlyWithoutPassword() {
+            Map<String, String> prodFields = new java.util.LinkedHashMap<String, String>();
+            prodFields.put("host", "10.20.30.40");
+            prodFields.put("port", "3306");
+            prodFields.put("database", "order_db");
+            prodFields.put("username", "order_app");
+            Map<String, String> testFields = new java.util.LinkedHashMap<String, String>(prodFields);
+            InfrastructureConnectionVO prod = InfrastructureConnectionVO.builder()
+                    .connectionId("c-prod").displayName("订单库").productType("MYSQL")
+                    .environment("prod").detailFields(prodFields).build();
+            InfrastructureConnectionVO test = InfrastructureConnectionVO.builder()
+                    .connectionId("c-test").displayName("订单库").productType("POLARDB_MYSQL")
+                    .environment("TEST").detailFields(testFields).build();
+            // ListVO 是 @Value final 类，Mockito 不能 mock——用真实构造器（total 缺省=records.size）。
+            InfrastructureConnectionListVO page = new InfrastructureConnectionListVO(
+                    Arrays.asList(prod, test), null, null, null, false);
+            when(connections.list(any())).thenReturn(page);
+
+            Object result = invoker.invoke(principal("infra:connection:view"),
+                    "infra_connections", "dbx-config", args());
+            assertTrue(result instanceof io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.ExportResult);
+            io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.ExportResult export =
+                    (io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.ExportResult) result;
+            assertEquals(1, export.getConnections().size(), "同一物理端点跨环境必须合并");
+            io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.DbxConnection merged =
+                    export.getConnections().get(0);
+            assertEquals("mysql", merged.getDbType());
+            assertEquals(Boolean.TRUE, merged.getReadOnly());
+            assertEquals(Boolean.TRUE, merged.getIsProduction());
+            assertEquals("", merged.getPassword(), "文件永不含密码");
+            assertTrue(merged.getName().contains("[PROD/TEST]"), merged.getName());
+        }
+
+        @Test
+        void connectionsDbxConfigRequiresConnectionView() {
+            assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"),
+                            "infra_connections", "dbx-config", args()));
+        }
+
+        @Test
         void resourcesSearchBuildsScopeFromKeyPermissions() {
             when(resources.search(any(), any())).thenReturn(null);
             invoker.invoke(principal("infra:resource-locator:view", "infra:resource-locator:config"),
@@ -3172,12 +3213,14 @@ public final class McpToolingTests {
          * 的单查）随迁入列；2026-11-21 起资源详情面板族五支（table-metadata/topic-config/
          * consumer-group-detail/index-mapping/detail-panels）随迁入列；
          * 2026-11-21 波9 起只读探针族四支（infra_resources 的 verify/live-search/console-link
-         * + infra_connections 的 redis-key-probe）随迁入列。
+         * + infra_connections 的 redis-key-probe）随迁入列；
+         * 2026-11-24 起 DTX 导出 infra_connections.dbx-config 随迁入列。
          */
         @Test
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "list", "get", "refresh", "verification-history", "redis-key-probe")),
+                            "list", "get", "refresh", "verification-history", "redis-key-probe",
+                            "dbx-config")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "search", "get", "refresh-single", "sources",

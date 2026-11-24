@@ -18,6 +18,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureConfigReferencingResourcesVO
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 服务配置中心：按 命名空间 → 分组 → Data ID 浏览配置文件并读取原文。
@@ -34,6 +35,27 @@ public interface InfrastructureConfigCenterService {
 
     /** 可见命名空间列表；响应带 scope 标记（REGISTERED / ALL）。 */
     List<InfrastructureConfigNamespaceVO> listNamespaces();
+
+    /**
+     * 可见命名空间的配置条数（2026-11-23 v3.2）。
+     *
+     * <p>为什么要批量端点：前端此前为每个 {@code configCount < 0} 的命名空间各发一次
+     * {@code /configs?pageSize=1}（N 个命名空间 = N 个 HTTP + N 次数据面往返）。本方法
+     * 在服务端用固定 4 路并发取每空间的真实 total，**总预算 800ms**；超时/失败项如实
+     * 回 {@code -1}（未知，不是 0）。成功结果缓存 60s，避免翻页/重进页面重复打数据面。
+     *
+     * @return namespaceId → 可见配置条数；不可得为 -1
+     */
+    Map<String, Integer> configCounts();
+
+    /**
+     * 带缓存口径的条数读取（2026-11-24）：{@code bypassCache=true} 跳过 60s 结果缓存，
+     * 供页面「刷新」按钮使用——刷新必须能看到数据面此刻的真实条数，而不是最多 60s
+     * 前的缓存。默认实现忽略该参数，保持旧实现兼容。
+     */
+    default Map<String, Integer> configCounts(boolean bypassCache) {
+        return configCounts();
+    }
 
     /**
      * 某命名空间下的配置文件分页。
@@ -93,6 +115,14 @@ public interface InfrastructureConfigCenterService {
      * @param keyword 可空；为空返回全部分组
      */
     List<InfrastructureConfigGroupVO> listGroups(String keyword);
+
+    /**
+     * 带缓存口径的分组索引读取（2026-11-24）：{@code bypassCache=true} 强制重建索引，
+     * 供页面「刷新」按钮使用。默认实现忽略该参数，保持旧实现兼容。
+     */
+    default List<InfrastructureConfigGroupVO> listGroups(String keyword, boolean bypassCache) {
+        return listGroups(keyword);
+    }
 
     /**
      * 某份配置的变更历史（版本记录列表，不含原文）。

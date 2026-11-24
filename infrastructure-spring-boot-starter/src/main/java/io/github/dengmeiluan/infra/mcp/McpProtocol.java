@@ -43,6 +43,15 @@ public final class McpProtocol {
     /** 服务卡/资源的缓存提示：客户端可缓存，但没有长到「改了看不见」。 */
     public static final long TTL_MS = 60_000L;
 
+    /**
+     * 2026-11-23 v3.3：单次 MCP 请求硬上限 **3 分钟**（用户明令）。
+     *
+     * <p>超软预算（2s）转异步续传后，后台工作最多再跑这么久就必须被强制取消并中断，
+     * 避免长时间占用生产中间件连接。声明在服务卡 {@code capabilities.cancellation}，
+     * 让客户端知道无需自行设超时/重试（双重重试会叠加压垮数据面）。
+     */
+    public static final long HARD_CEILING_MS = 180_000L;
+
     /** 缓存范围：{@code private}——同一 URL 对不同 key 看到的面不同（工具白名单会收窄）。 */
     public static final String CACHE_SCOPE = "private";
 

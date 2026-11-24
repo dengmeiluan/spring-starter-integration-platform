@@ -7,7 +7,7 @@ import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.Size;
 
 @Data
-public class InfrastructurePlatformLinkSaveRequest {
+public class InfrastructurePlatformLinkSaveRequest extends StrictJsonBody {
 
     @NotBlank
     @Size(max = 64)

@@ -14,7 +14,7 @@ import lombok.Data;
  * 刷新后重试），绝不无锁覆盖。
  */
 @Data
-public class InfrastructureConfigPublishRequest {
+public class InfrastructureConfigPublishRequest extends StrictJsonBody {
 
     /** 目标命名空间（必填）。 */
     private String namespaceId;

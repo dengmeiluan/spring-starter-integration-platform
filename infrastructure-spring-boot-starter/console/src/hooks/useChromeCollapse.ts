@@ -29,8 +29,14 @@ const DEFAULT_KEY = PREF_KEYS.find((entry) => entry.key === 'infra.conn.overview
  *
  * <p>偏好优先：只要用户点过开关（localStorage 有值），一律以用户的选择为准——
  * 自动默认只用于「从没表达过偏好」的人，绝不能覆盖已经表达过的偏好。
+ *
+ * <p>2026-11-23 v3.2：**窄屏同样按短视口处理**。手机 390×844 的物理高度不小，
+ * 但横向只有 390px，读数带一横滑就是 60px 真实占高（用户实报「手机上半部分
+ * 全是文案和指标，列表要滑半屏才出现」）。判据用宽度 ≤640 或高度 <720——
+ * 两者任一命中即为「首屏没余量」，默认收起只影响从未表达偏好的用户。
  */
 export const SHORT_VIEWPORT_COLLAPSE_BELOW = 720;
+export const NARROW_VIEWPORT_COLLAPSE_BELOW = 640;
 
 const readInitial = (key: string): boolean => {
   try {
@@ -43,7 +49,9 @@ const readInitial = (key: string): boolean => {
   }
   try {
     const height = window.innerHeight;
-    return height > 0 && height < SHORT_VIEWPORT_COLLAPSE_BELOW;
+    const width = window.innerWidth;
+    return (height > 0 && height < SHORT_VIEWPORT_COLLAPSE_BELOW)
+      || (width > 0 && width <= NARROW_VIEWPORT_COLLAPSE_BELOW);
   } catch {
     return false;
   }

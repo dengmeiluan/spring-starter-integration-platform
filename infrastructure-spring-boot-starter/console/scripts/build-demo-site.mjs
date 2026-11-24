@@ -68,10 +68,15 @@ const injection = `
     }
   </style>
   <script>${demoScript}</script>
-  <script>document.addEventListener('DOMContentLoaded', function () {
+  <script>
+    // 2026-11-23 全栈审计：安装必须**同步**发生在入口 module script 之前。
+    // module script 在 DOMContentLoaded 之前执行；此前把它包在 DOMContentLoaded 里，
+    // 控制台的 session/connections 请求全部先打到静态服务器 404，演示站只剩空壳
+    // （实测根节点 innerHTML=0）。横幅仍等 DOM 就绪再插。
     if (window.__InfraDemo && window.__InfraDemo.installDemoBackend) {
       window.__InfraDemo.installDemoBackend();
     }
+    document.addEventListener('DOMContentLoaded', function () {
     var bar = document.createElement('div');
     bar.id = 'infra-demo-banner';
     bar.innerHTML = '<span>演示数据：本页不连接任何后端，全部内容为合成数据。</span>';

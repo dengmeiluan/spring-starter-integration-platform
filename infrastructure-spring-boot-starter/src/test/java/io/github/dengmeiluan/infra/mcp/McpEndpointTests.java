@@ -322,7 +322,8 @@ public final class McpEndpointTests {
                     "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"prompts/list\"}", AUTH);
             Map<String, Object> result = (Map<String, Object>) response.get("result");
             List<?> prompts = (List<?>) result.get("prompts");
-            assertEquals(5, prompts.size(), "P1 后提示词共 5 条");
+            // v3.3：5 → 6（新增 infra_inspect_data_metadata：数据面元数据侦察链路）
+            assertEquals(6, prompts.size(), "提示词共 6 条（P1 两条 + v3.3 元数据侦察一条）");
             List<String> names = new ArrayList<String>();
             for (Object prompt : prompts) {
                 names.add(String.valueOf(((Map<?, ?>) prompt).get("name")));

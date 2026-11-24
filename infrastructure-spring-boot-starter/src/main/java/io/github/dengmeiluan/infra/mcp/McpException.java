@@ -42,6 +42,48 @@ public class McpException extends RuntimeException {
         return new McpException(-32601, "TOOL_NOT_FOUND: " + tool);
     }
 
+    /**
+     * 2026-11-23：MCP 工具调用 2 秒预算。超时返回明确的可行动错误，而不是让客户端
+     * 无限等——外部 AI 客户端把「无响应」当作服务消失，会重试并放大数据面压力。
+     */
+    public static McpException toolTimeout(String tool, String action) {
+        return timeout(tool + ":" + action);
+    }
+
+    /** 通用 2 秒预算超时（resources/read 等非 tools/call 面同用）。 */
+    public static McpException timeout(String label) {
+        return new McpException(-32603,
+                "TOOL_TIMEOUT: " + label
+                        + " 超过 2 秒预算；请缩小 pageSize/增加筛选条件，或稍后重试（服务端已取消本次执行）");
+    }
+
+    /**
+     * 客户端取消（2026-11-23 v3.3）：{@code notifications/cancelled} 命中在飞请求后，
+     * 工作线程被中断并以本错误结束——调用方看到的终态是「已取消」，不是「服务端故障」。
+     */
+    public static McpException cancelled(String label) {
+        return new McpException(-32800,
+                "REQUEST_CANCELLED: " + label
+                        + " 已被客户端取消（notifications/cancelled），服务端已中断本次执行"
+                        + "——不再占用数据面连接；需要结果请重新发起");
+    }
+
+    /**
+     * 软预算超时转异步续传（2026-11-23 v3.3）。
+     *
+     * <p>为什么不是直接失败：真实的大表统计 / 全分区扫描 > 2s 是常态，一刀切 timeout
+     * 会让 agent 得不到任何结果，也会让服务端白跑一遍。这里返回**可续传的 taskId**，
+     * 后台工作继续，最长 {@code hardCeilingMs} 后被强制掐断（防影响生产中间件）。
+     */
+    public static McpException asyncAccepted(String label, String requestId, long hardCeilingMs) {
+        return new McpException(-32004,
+                "ASYNC_ACCEPTED: " + label + " 超过 2 秒软预算，已转为异步执行"
+                        + "（taskId=" + (requestId == null ? "unknown" : requestId) + "）。"
+                        + "可用 notifications/cancelled(requestId) 随时取消；"
+                        + "服务端最长执行 " + (hardCeilingMs / 1000L) + " 秒后强制中断，"
+                        + "不会无限占用生产连接。");
+    }
+
     public static McpException actionUnsupported(String tool, String action) {
         return new McpException(-32602, "ACTION_UNSUPPORTED: " + tool + "." + action);
     }

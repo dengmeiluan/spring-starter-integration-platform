@@ -1,0 +1,171 @@
+# 全栈链路审计 · 2026-11-23
+
+> 范围：`infrastructure-spring-boot-starter`（Spring Boot 2.7 / JDK 8）与
+> `console`（React 19 + antd 6）。目标是微信级扁平 v3 的视觉/交互重构 +
+> 后端能力与性能补齐。本文件只记**代码核实过**的问题与处置状态。
+
+## 1. 本轮已修复
+
+| 级别 | 问题 | 处置 |
+|---|---|---|
+| P0 | `BizException` 返回 HTTP 200 + 信封 400，axios `.catch` 不触发（导出过期快照曾把 JSON 当 zip 保存） | `InfrastructureExceptionHandler` 改回真实 `400`；响应体形状不变，前端信封解析零改动；`WebControllerTests` 补状态码断言 |
+| P1 | 配置内容检索逐份串行 `getConfig`，单请求可持线程数分钟 | `ConfigContentSearcher` 改固定 4 路并发 + 20s 总预算；`invokeAll` 保序，命中/错误仍按扫描序；超预算记 `TIMEOUT` 且 `scanLimited=true` |
+| P1 | `refresh-all` 每次 POST 裸 `new Thread`，并发点击叠跑全量重扫 | 控制器加 `AtomicBoolean` 单飞：运行中返回 `409 REFRESH_ALL_ALREADY_RUNNING`；worker 设 daemon + `finally` 释放 |
+| P1 | 连接列表翻页重复携带全量 `options` 值域 | 查询新增 `includeOptions`（默认 true）；前端仅 `page=1` 请求选项，翻页沿用旧值，服务端回 `null` |
+| P2 | 最近使用端点无权限注解，且直接回实体（含 `id/userId`） | 补 `@PreAuthorize`（connection/resource 任一 view）；新增 `InfrastructureUserRecentVO`，`lastUsedAt` 固定 ISO 字符串 |
+| P2 | 资源检索 count 超预算时 `totalReliable=false` 被前端丢弃 | `InfrastructureResourceSearch` 类型补标记；总数旁显示「估算，可能还有更多」 |
+| P2 | 离线 demo 站合成后端安装晚于入口 module script，六页空壳 | `build-demo-site` 改为同步安装；**并补 `getAllResponseHeaders()` 的 content-type**（axios 1.x 只读这个，缺了会把信封当非 JSON）→ `verify:demo` **6/6**；视觉/错误态审计改用真实 preview（8899/8898） |
+| P1 | MCP 工具调用/资源读无 2s 预算，慢数据面会让外部客户端无限等 | `McpJsonRpcHandler` 的 `tools/call` 与 `resources/read` 均移入受管 daemon 线程，`Future.get(2s)`；超时返回 `TOOL_TIMEOUT` 可行动错误；`ConfigContentSearcher` 总预算 20s→2s |
+| P2 | JSON body 未知字段被 Spring 默认静默忽略 | 新增 `StrictJsonBody`（`@JsonAnySetter` 命中未知键即抛错）；配置 publish/delete/rollback 与平台链接 save 四个写 DTO 继承；`StrictWriteBodyTests` 四类 body 全断言拒绝 |
+| P1 | 页面/详情交互无 2s 量化门禁 | 新增 `verify:load-budget`：六页 × 1440/390 冷缓存首屏 + 连接/资源/配置详情抽屉 + MCP 工作台切换 + 筛选下拉，**19/19 ≤2s**（实测 9–596ms） |
+| P2 | 稳定读端点 `noStore`，无 ETag/304 | `/resource-locator/options`、`/catalog-stats` 下发 ETag + `Cache-Control: private, max-age=30`；`If-None-Match` 命中回 304；`InfrastructureResourceNoteEndpointTests` 补契约测试 |
+| P1 | 页头/元标识占高：页头 73–79px，概览收起独占 30px，接入与规则扫描态势 227px | 页头固定单行 52px（≤1240 隐藏副题）；概览开合收进身份条；扫描态势改 36px 态势条 + 明细 Popover。1440 实测表格/主体起点：连接 377→300、资源 294→241、接入与规则 433→177、MCP 121→60、服务配置 166→141 |
+| P1 | 390 手机工具栏把输入/筛选塞进横向滚动条，产品筛选被裁半颗 | ≤640 六列网格：搜索占 4 列，三个筛选与「更多筛选」分两排，动作组独占末排；连接筛选行 `scrollWidth == clientWidth`（0 溢出）；图标钮回 40px 触屏档 |
+| P1 | 平台链接卡 150–194px/张，URL/动作/凭据/备注各占一行 | 行卡压缩：URL 单行 ellipsis、环境入口收成「连接/资源」图标钮、账号密码同行、无凭据不再占行、更新人/动作同行。实测 150→118、194→114、110→80 |
+| P2 | 资源主表「负责人」列默认 15 行全为「—」 | 主表删除该列；负责人/备注仍在详情抽屉的分节中查看与编辑 |
+| P2 | 资源主表「目录状态」在数据面回未收录枚举（如 `OK`）时整列 15 行都是「未知状态（OK）」 | 仅当本页至少一行命中已收录生命周期（ACTIVE/PENDING/RETIRED）才渲染该列；未映射枚举不再占一整列，1440 表格宽度随之回到可视区，「最近发现」不再被横滚遮挡 |
+| P2 | 连接表「凭据」列每行第二行小字「默认脱敏，点击后短时显示并记录审计」 | 说明句收进状态标签 Tooltip，行内只留「可显示/复制」标签；表格恢复扫描面 |
+| P1 | 配置/平台链接缺少批量写端点 | 新增 `POST /config-center/batch-delete`、`/batch-publish`（逐条复用单条 CAS/守卫，单次≤20，逐条结果）与 `POST /platform-links/batch-delete`（逻辑删除逐条留痕）；四类写 body 未知字段 fail-closed 测试补齐 |
+| P1 | 统一搜索 CONFIG 活桥每次调用逐命名空间串行 `listConfigs` | 可见命名空间 15s 短缓存 + 4 路并发 `listConfigs`，共享 800ms 总预算；超预算按序返回已聚合部分，单命名空间失败不连坐 |
+| P1 | 2s 门禁只覆盖 3 个抽屉 + 1 个工作台 | `verify:load-budget` 扩到 **29 项**：六页 × 1440/390 首屏 + 连接详情/资源详情/配置原文/配置环境对比/资源分布/资源孤儿审计/MCP 五工作台/MCP 工具详情/MCP 签发表单/平台链接新增与编辑弹窗 + 「有 N 条却渲染 0 行」一致性与假空态守卫；29/29 ≤2s |
+
+## 1.2 本轮续修（2026-11-24 v3.21 / v3.22，交互期 CLS + 可设置闭环）
+
+| 级别 | 问题 | 处置 |
+|---|---|---|
+| P1 | 「点页签抖一下」只有加载期 CLS 门禁，交互期无量化 | `verify:cls` 增加交互期五例 × 两档（开连接/资源详情抽屉、切 MCP 工具目录、开合配置概览），动作前等三次采样静默再清零、动作后等目标出现 + 静置 600ms 读值，超线打印来源元素 |
+| P1 | MCP 切页签实测 CLS **0.142**（来源 `DIV.mcp-surface-split` / `P.mcp-note`） | 探针打标证实根因是 `{stage}` 同位置换树、React 按位置复用顶层 div（`mcp-kpi-row→mcp-split`、`mcp-split→mcp-surface-split`）；改 `key={activeTab}` 强制重建 → **0.000**。顺带修 `.mcp-stage` 滚动残留：换台回顶 |
+| P2 | `widths` 列宽拖拽与资源中心密度两条持久化链零断言 | `verify:prefs` 扩到 **22 条**：CDP 真实鼠标拖表头右缘 8px 热区（108→228→刷新仍 228→恢复 108）、资源中心自有存储键 `locator.tablePrefs.v1`（78→70→刷新 70→回 78）、两处折叠状态（读数带 3→0→刷新 0→回 3；信号链 true→false→刷新仍收起→恢复） |
+
+## 1.3 本轮续修（2026-11-24 v3.23–v3.25，可折叠闭环 + 版式门禁校准）
+
+| 级别 | 问题 | 处置 |
+|---|---|---|
+| P2 | 「可折叠」只验渲染，没验刷新恢复 | `verify:prefs` 补两处折叠链路：平台链接读数带 3→0（stored=1）→刷新仍 0→展开回 3（stored=0）；MCP 信号链 true→false→刷新仍收起→恢复。门禁合计 **22 条**，连跑两轮幂等 |
+| P2 | 工具目录换选工具（右栏整块换内容）无抖动断言 | `verify:cls` 第五例：深链 `?mcp-tab=tools` 直达，点非选中行，等工具详情标题后测位移；两档均 **0.000**。深链参数必须进真实 search（`#/mcp?...` 会让壳层回退连接页，已注释） |
+| P2 | `verify-typography` / `verify-readout-consistency` 长期红灯且未接入任何流程 | 先分清「值变了 vs 设计坏了」：两条门禁的前提已被扁平化（读数带 600/display）、连接页紧凑 KPI（16/600）、MCP 舞台 KPI 改掉。重定口径后 typography **4/4**（数字 tabular 97%，散文等宽 0）、readout **3/3**（六页统计面齐全，band 四页 20/600/24 一致，全 tabular），并接入预演 |
+
+## 1.1 本轮续修（2026-11-23 v3.2，手机密度 + quotehub 宿主）
+
+| 级别 | 问题 | 处置 |
+|---|---|---|
+| P1 | 390 手机首屏被说明/指标占满：连接表体起点 447px、资源 473px、MCP 465px | 窄屏（≤640）默认收起概览；资源页搜索行压成单行、动作组 132→40px 横滑轨、来源统计 chips 退场；MCP 工作台导航 3 行按钮墙→44px tab 轨；连接页筛选 gap 8→6 让第三颗筛选不再换行、分段+动作并一条 40px 轨。**实测：连接 293 / 资源 235 / MCP 204** |
+| P1 | 1440 桌面首屏同样偏高（连接 300 / 资源 243），KPI 胶囊两行占高 | KPI 改「值+标签同基线」单行胶囊，概览展开时抑制重复 DEGRADED 横幅（**连接 235 / 资源 218**）；连接表列宽收口后 1440 横滚 18→0 |
+| P1 | 概览展开时 DEGRADED 横幅与健康带在同一屏重复同一事实 + 两个「刷新来源」 | 页面按概览开合传 `hideDegradedBanner`：展开时由健康带承担；收起（手机/606）时横幅是唯一入口 |
+| P2 | 资源表「库/Schema」判据只看 parentPaths 有没有元素，合成数据里整列 15 行都是「-」 | 判据收紧为 `databaseColumnText()` 有值（本页至少一行读得出库名）才渲染 |
+| P2 | MCP 面板仍残留英文大写眉标（SURFACES/CONTRACT/DOCTOR/30 SECONDS/LIST/…共 25 处） | 全部改中文正文标签（接入面/协议基线/连接体检/30 秒/清单…），与 Hallmark 第 9 条一致 |
+| P1 | 服务配置 390 把「目录树 + 主列表」上下堆叠：树 480px、列表被推到 600px 以下；行内 dataId 被格式簇挤成 0 宽逐字竖排，单行 495px | ≤720 树退场（顶部三选择器接管过滤）；行改 flex 换行卡片；组头两入口收成「整组对比」。**实测行高 53px、dataId 宽 247px、表体起点 107px**；新增运行时探针（19/19） |
+| P1 | 交互取证脚本受窗口默认宽影响：≤1024 时三枚调宽手柄被 CSS 隐藏，4 条结果假红 | 探针自钉 1440×900；**18/18 通过**（rail 176→168、检查器 320→328、审计列 120→136 且 CSS 变量同步）+ 新增 390 配置行探针 → **19/19** |
+| P1 | 服务配置页为补齐命名空间条数，前端对每个 `configCount<0` 的空间各发一次 `/configs?pageSize=1`（N 个 HTTP + N 次数据面往返） | 新增 `GET /config-center/namespace-counts`：服务端固定 4 路并发取真实 total、总预算 800ms、成功缓存 60s，不可得项如实 -1；前端先打批量端点，旧后端 404 时回退原补齐链。后端 **4507 tests / 0 failures** 含新单测 |
+| P1 | quotehub 嵌入没有独立验收：常规 1440×900 截图证明不了 606px 内高 | 新增 `verify:quotehub`：同源 iframe 1440×606 跑无页面滚动/首行可见/抽屉 ≤2s/开合不推表格/606↔720 往返零跳动，**7/7** |
+
+
+
+## 1.4 本轮续修（2026-11-24 v3.29，三中心刷新穿透）
+
+用户实报「连接中心/资源中心/配置中心一直无法刷新最新同步结果」。逐层核实：同步任务本身在跑，
+是**刷新动作被三层缓存静默挡回**（全部为 v3.x 性能优化引入、缺失效联动）：
+
+| 级别 | 问题 | 处置 |
+|---|---|---|
+| P0 | 资源中心手动刷新走协调器普通扫描：30min「批次复用」TTL 内直接返回上轮 SUCCESS 批次，**整次刷新零重扫** | 新增 `markManualRefresh` 一次性令牌（按 sourceKey 计数消费），手动刷新下轮扫描穿透复用；调度节拍保持复用。`refresh-single` 恒标记；`/refresh-all` 改走 `scanConfiguredSourcesForced()`（原实现走调度器普通扫描，按了等于没按） |
+| P0 | DB/ES 扫描器「结构签名未变则跳过」（默认 1800s）在手动刷新时同样拦截，新建表/索引看不到 | 扫描器接口新增 4 参 `scan(..., bypassReuseCaches)`；DB/ES 用 ThreadLocal 标记本轮跳过签名复用、全量重枚举（并发源互不串扰）；自动扫描仍走 3 参继续复用 |
+| P0 | 资源聚合（stats/facets/实例矩阵/采纳审计）60s 缓存不随刷新失效 → 列表更新、KPI 仍旧 | `refresh` / `refresh-single` 前后清空全部派生聚合；`/refresh-all` 由控制器在任务前后显式 `invalidateAggregates()` |
+| P1 | 配置中心条数与分组索引各 60s 缓存，刷新按钮无任何穿透手段 | `namespace-counts` 与 `groups` 支持 `?refresh=true`；页面刷新重置计数补齐链、按 refresh=true 重取计数与跨命名空间索引（一次性消费，之后恢复缓存） |
+| — | 连接中心连接刷新本身走实时发现（无缓存）；其归属资源计数随资源中心「真重扫」恢复更新 | 无需额外改动 |
+| 验证 | 新增 `forcedScanBypassesBatchReuseWhileSchedulerKeepsReusing`（协调器，显式 1800s 复用窗口）、`manualRefreshBypassesStructureSkipCache`（DB 扫描器，签名未变也重枚举列/索引）、`refreshFlagBypassesCountCacheWhileNormalReadReusesIt`（配置中心，普通读吃缓存 / refresh=true 穿透）；定向回归：定位服务 188 / 协调器 39 / DB 扫描器 85 / 配置中心读 16 全绿 | |
+
+
+| 优先级 | 问题 | 建议 |
+|---|---|---|
+| P3（探针易踩坑） | `npm run verify:capability` 服务的是 **`dist/demo` 独立构建**，只跑 `npm run build` 不更新它 → 会验证到旧产物并报假红（本轮实测：「MCP 页列出工具名」在 demo 重建后即通过） | 跑该探针前先 `npm run build && node scripts/build-demo-site.mjs`。已在脚本注释与本表登记；未纳入 CI（它自起 Chrome + 服务器，公共 runner 无 Chrome） |
+| —（复核纠正） | ~~topic → 全部消费组未暴露~~ **此判断有误，已纠正**：能力早已存在——`infra_resources.detail-panels`（只需 resourceKey）返回的 **「关联消费组」段**就是该 topic 的全部关联组，列含 `消费组/状态/成员/堆积/本 Topic 提交分区`，并带「超上限截断」与「无关联组」两种如实说明（`InfrastructureKafkaTopicDetailPanelProvider#groupSection`，`MAX_GROUP_ROWS` 上限）。数据面 `describeTopicPanel` 在单个 Admin 会话内聚合（活跃分配或本 topic 提交记录命中）。**正确用法**：先 `get` 拿 resourceKey → `detail-panels`；单组明细再走 `consumer-group-detail` |
+
+
+| 优先级 | 问题 | 建议 |
+|---|---|---|
+| P2 | 读端点普遍 `noStore`，只有 `GET /config` 有 ETag | ✅ 已对 `catalog-stats`/`options` 落地 ETag + 30s 私有缓存；其余稳定读可按同模板扩展 |
+| P2 | `listNamespaces.configCount` 恒 `-1`、`listConfigs.sizeBytes` 恒 `null` | `configCount` 前端已有「并行补齐」通道（`ConfigCenterPage` 仅对 `<0` 的命名空间并行拉 count）；`sizeBytes` 列表态 null 是数据面未回字段，详情抽屉仍显示原文字符数——保留 null 的诚实语义，不伪填 0 |
+| P2 | 平台链接读写复用 `resource-locator` 权限点 | **裁决：复用是有意的**——平台链接是资源定位域的子域，新增独立权限会让既有宿主升级后全部 403；已在本文记录，不在本轮破坏兼容 |
+| P2 | 批量写端点目前只有 REST/前端 API 封装，MCP 工具册未暴露 | 现有 MCP 单条 config 工具继续保留；如要让模型批量写，应作为独立高危工具并复用同一守卫链（需宿主显式授权） |
+| —（复核纠正） | ~~`secret/copy` 与 `secret/reveal` 同实现，语义名不副实~~ **此判断有误，已纠正**：controller 的 `@PreAuthorize` 相同不代表实现相同——`reveal` 走 `secretAccessPolicy.requireRevealAllowed(resolved, field)` + `resolved.reveal(field)`；`copy` 走 `requireCopyAllowed(resolved, format)` 且产出按目标格式裁剪的值（`InfrastructureConnectionServiceImpl#reveal/#copy`）。两者权限策略与产物各自独立，无需删除 | 复查时看 service 帧，不看 controller 注解 |
+
+## 3. 验证证据（本机实测）
+
+| 门禁 | 结果 |
+|---|---|
+| 后端全量 | **4534 tests / 0 failures / 0 errors**（含三中心刷新穿透回归：协调器强制令牌、DB 扫描器绕过签名跳过、配置中心 `refresh=true` 穿透；以及批量写、strict body、统一搜索并发、命名空间条数批量端点） |
+| 前端全量 | **2513 tests / 0 failures**（1 skip） |
+| typecheck / lint | 0 新增错误 / 0 新增 lint |
+| 视觉质量 | **15/15**（亮色 960 / 深色 898 文本节点，对比度 0 不达标；768/1024/1280 无溢出；1600 无幽灵横滚） |
+| 错误态 | **10/10**（六页可行动、无卡骨架、亮暗对比度 0 不达标，191/187 节点） |
+| 视觉密度 | **6/6**（版面中位数 ≥4px、过密 ≤55%、表格行内 ≥2px 不贴字、无 >90 字符/行） |
+| 可达性 | **240/240**（host 1440×606 / laptop 1280×720 / tablet 768×1024 / mobile 390×844） |
+| 对齐 | **0 项超差**（六页 × 六不变量） |
+| 交互 | **19/19**；自建交互探针 1440/390 打开筛选/抽屉/密度切换 **0 次非预期位移** |
+| 六页渲染 | **36/36** |
+| 抖动 | 1920/1440/390 三档 rAF 采样全稳定；1440↔390 尺寸阶梯无几何振荡；页头固定 52px（原 1024 档 79px 换行跳变已消除） |
+| 2 秒预算（preview） | **29/29 ≤2000ms**（六页 1440/390 首屏 + 9 类详情/对比/分布/审计抽屉 + MCP 五工作台/工具详情/签发表单 + 平台链接新增/编辑 + 行数一致性守卫） |
+| 布局偏移（CLS） | 加载期六页×两档 + **交互期五例×两档**（开抽屉×2/切页签/选工具/开合概览）全部 ≤0.1；唯一 0.022 在 1440 配置概览开合（预期内）；负控 0.006→0.363 |
+| 可设置持久化 | **22/22**（密度三档/列显隐/列宽真实拖拽/资源中心密度/两处折叠状态，均含刷新在+可逆；连跑两轮幂等） |
+| 能力可见 | **23/23**（工具名与生产写禁令可见、键盘焦点 6 停靠点均有视觉反馈） |
+| 守卫会咬 | **3/3**（hooks 二进制拦截、包名开源化、fat jar 检测，破坏后均变红；`verify-guards-bite`） |
+| 原始目标核对 | **18/18**（六个页面面、MCP 工具册与生产护栏、开源文档与 CI、目录坐标；`verify-original-goal`） |
+| 整合预演 | **20/20 EXIT=0**（hooks/console/mcp-parity/mcp-exe/reachability/pages-render/cls/density/typography/readout/dbx-export/prefs/visual-quality/jar-contract×3/demo-host×3/backend） |
+| 版式门禁（校准后） | typography **4/4**：数字 tabular 63/65=97%、等宽占比 19.4%（≤25%）、散文等宽 0；readout **3/3**：六页统计面齐全、band 族四页 20px/600/24px 一致、读数全 tabular |
+| 视觉质量 | **15/15**：亮/暗六页对比度 0 不达标；1024/1280 无页面横溢、读数带不竖排；1600 无幽灵横滚（已接预演） |
+| 失败态 | **10/10**：六页接口 500 全部给重试入口、不卡骨架、亮/暗对比度 0 不达标（亮 189 / 暗 185 节点；需 8898 失败态预览） |
+| MCP 感知速度（`probe:mcp-perf`） | 首屏 **559ms**；切五个工作台 **9–78ms**；审计排序 **12ms**——均在 2s 内 |
+| quotehub 嵌入（1440×606 iframe） | **7/7**：iframe 宽高/无页面级滚动/首行可见/抽屉 ≤2s/抽屉不推表格/606↔720 往返零跳动（`npm run verify:quotehub`） |
+| 手机密度（390×844） | 表体起点 **连接 293 / 资源 235 / MCP 204**（v3.1 为 447/473/465）；连接筛选 `scrollWidth==clientWidth`、资源 0 横向溢出 |
+| 桌面密度（1440×900） | 表体起点 **连接 235 / 资源 218**（v3.1 为 300/243）；连接表 1440 横滚 **18→0** |
+| 2 秒预算（真实 demo-host） | 页面壳 load **62–140ms**（8080 jar + H2）；`tools/list` **31ms** / `tools/call` **9ms**；H2 空库，数据面满量延迟仍需宿主真库复测 |
+| 离线 demo | **6/6**，0 次出网 |
+| 设计取证 | 36 张 screenshot + `manifest.json`；本轮另存 `current2` 12 张收口截图 |
+
+## 3.1 用户问题 → 能力与证据（2026-11-24 复核）
+
+> 用户原话点名的六类提问，逐条对应到**已注册的 MCP 动作**与**测试/实测证据**。
+> 描述文本的单一出处是 `McpToolRegistry`（带「回答时说约」「null=无权看不是没有」等口径）。
+
+| 用户会问 | 能力（工具.动作） | 证据 |
+|---|---|---|
+| 这个表在哪个实例？实例链接发下 | `infra_resources.get` 返回 `locations`（实例坐标）；`infra_resources.console-link`（pageType=INSTANCE）给可点跳转链接 | `McpResourceDetailPanelActionsTest`；locate-resource 提示词按此链路写 |
+| 预估数据量多少 | `infra_resources.table-metadata` → `estimatedRows` + `estimatedRowsSource` + `statisticsUpdatedAt`；口径是 statistics 目录（MySQL TABLE_ROWS / PG reltuples），**不是 COUNT(*)**，回答要说「约」 | 端到端实测 48213 行（information_schema.tables.TABLE_ROWS）；null→「行数不可得」不伪 0 |
+| 表结构、索引都有哪些 | 同上 `table-metadata`（列/索引/DDL） | 实测 8 列 2 索引 |
+| 这个 topic 分区几个 | `infra_resources.topic-config`；`detail-panels` 的 `safeAttributes.partitionCount` | prompt parity 测试钉住「分区数走 get.safeAttributes」 |
+| 消费者多少、都在线吗 | 先 `get` 拿 resourceKey → `detail-panels` 的「关联消费组」段（消费组/状态/成员/堆积/本 Topic 提交分区，超上限截断说明）；单组明细 `consumer-group-detail` | `InfrastructureKafkaTopicDetailPanelProvider#groupSection`，MAX_GROUP_ROWS=50；parity 测试 |
+| redis-key 在生产是否存在 | `infra_connections.redis-key-probe`：只发 EXISTS/TYPE/TTL 三个 O(1) 只读命令，**绝不读键值、绝不 KEYS/SCAN**；生产连接同样可用（回执注明「生产只读探测」），未知环境 fail-closed POLICY_BLOCKED | `ReadOnlyProbeTests`；`isProbeAllowedEnvironment` |
+| nacos 生产 vs 测试配置差异、哪些键没对齐、键值是什么 | `infra_config_center`：`diff`（两侧环境）/ `diff-group`（严格同名 dataId 配对，both/leftOnly/rightOnly）/ `get-config`（原文） | parity 测试防提示词退化成「生产连接会 POLICY_BLOCKED」这类过期话术 |
+| 请求能取消吗？多久掐断？ | `notifications/cancelled` 真中断工作线程并移出在飞注册表；软预算 2s 后回 `ASYNC_ACCEPTED`+taskId；`tasks/get` 续传（RUNNING→SUCCEEDED 带回真实结果，未知 id 诚实 NOT_FOUND）；硬顶 `HARD_CEILING_MS=180000` | `McpCancellationTest` **8/8**（2026-11-24 复跑）；`McpProtocolSurfaceTest` **34/34** |
+| stdio / 协议模式 / Windows EXE | `mcp/infra-mcp-stdio.mjs` 桥；HTTP streamable JSON-RPC；Node SEA 单文件 EXE（构建 + stdio 冒烟） | 预演 `mcp-exe` PASS；`mcp-parity` PASS |
+| 底线 | 生产写硬禁（`McpProductionGuard`，environments 留空=全环境也拒）；写动作需 allow-write+confirm；EXE/前端不含 token（占位符 `<YOUR_MCP_TOKEN>`） | `McpProductionBanBites`、能力可见门禁 23/23 |
+
+## 4. 设计方法：skills 集成落点（2026-11-23）
+
+本轮按 Operate 模式（排障工程师的工作台）执行，逐条落到可验证的改动：
+
+| Skill | 采用的原则 | 落点 |
+|---|---|---|
+| impeccable | Operate：可扫读、一致性、原生预期优先；克制即高级 | 页头单行 52px、目录行卡、MCP 眉标去装饰化 |
+| emil-design-eng | 只动 `transform/opacity`；UI 动效 160–250ms；键盘动作不加动画；按压 scale；`prefers-reduced-motion` 兜底 | 既有 tokens 已按 160/240ms；本轮新增/调整均为 `gap/padding` 布局值，未新增位移动画；`html/body overflow-x: clip` 不建滚动容器 |
+| hallmark | 颜色/字体走 token；禁 `transition: all` / 动画宽高；`focus-visible`；标签用正文句式而非大写眉标；`overflow-x: clip` | 全仓 grep 无 `transition: all`；MCP 英文大写眉标改 tag 档正文；全局横向裁切兜底 |
+| stageshow | 真实字符串只留在故事焦点，其余用留白；不堆满每一行 | 扫描态势 227→36px；平台链接卡去「无凭据」整行；MCP 工作台保留焦点卡 |
+| dimensional-drawing | 量真实组件而不是目测；变量化/公式化 | 表体起点、页头高度、卡片高度、文本节点数均用 CDP/Playwright 实测并写入本文与 DESIGN-SYSTEM |
+| brand-identity | 颜色/对比度必须实测，判断标注为判断 | 亮/暗 1001/939 文本节点，对比度 0 不达标；行动绿分两档的可访问性理由保留 |
+| multi-agent-workflow | 任务拆分、独立工作并行、结果汇总 | 后端 `listConfigs` 4 路并发 + daemon 池；验证门禁按页面/交互独立跑后汇总 |
+
+**v3.2 追加落点**：design-taste-frontend 的「一屏一个判断、控件退后」落到手机首屏
+（表体起点 447→293/473→235/465→204）；impeccable 的 Operate 原则落到「动作轨/空列
+退场/重复横幅抑制」；emil-design-eng 的「只动 transform/opacity、按压 160ms」未新增
+位移动画，quotehub 抽屉开合几何位移 ≤1px；hallmark 的「无大写眉标/无 transition: all」
+落到 MCP 25 处英文标签中文正文化与全局 grep；dimensional-drawing 的「量真实组件」
+落到本文全部表体起点/文本节点数；stageshow 的「焦点之外留白」落到来源 chips 手机退场；
+brand-identity 的「对比度实测」落到 960/898 节点 0 不达标。
+
+## 5. 已知未验证
+
+- 真机 iOS/Android 触摸手势（滑动返回、长按菜单）——只有 390 视口 + CDP 探针，没有真机。
+- 微信内置浏览器（X5/WKWebView）的字体、安全区与手势——当前只覆盖 Chrome/Edge。
+- 2 秒门禁是**本机 preview/合成数据**实测；生产真实后端需在宿主环境复测（尤其大目录首查与跨公网 MCP）。
+- 批量写端点已由 REST/前端 API 封装覆盖，但尚未接入 MCP 工具册（见 §2 最后两项）。

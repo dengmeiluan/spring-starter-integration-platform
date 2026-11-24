@@ -4,51 +4,53 @@
 
 :root {
   /* 色板 · 亮 */
-  --infra-primary: #0b6b5f;
-  --infra-info: #0b6b5f;
-  --infra-sidebar-bg: #fbfcfc;
+  --infra-primary: #0b7a3b;
+  --infra-brand: #07c160;
+  --infra-info: #0b7a3b;
+  --infra-link: #576b95;
+  --infra-sidebar-bg: #fafafa;
   --infra-header-bg: #ffffff;
-  --infra-shell-bg: #f0f2f1;
+  --infra-shell-bg: #f5f5f5;
   --infra-panel-bg: #ffffff;
   --infra-table-fixed-bg: #ffffff;
-  --infra-border: #e3e8e7;
-  --infra-text: #0d1517;
-  --infra-muted-bg: #f6f8f7;
-  --infra-row-hover-bg: #f2f6f5;
-  --infra-row-stripe-bg: #fafbfa;
-  --infra-warning: #8a5a00;
-  --infra-warning-bg: #fdf4e3;
-  --infra-warning-border: rgba(138, 90, 0, 0.28);
-  --infra-nav-text: #52605f;
-  --infra-nav-text-hover: #0d1517;
-  --infra-nav-text-active: #0b6b5f;
-  --infra-text-secondary: #4d5a5a;
-  --infra-text-tertiary: #647274;
-  --infra-border-secondary: #cfd8d6;
+  --infra-border: #ededed;
+  --infra-text: #191919;
+  --infra-muted-bg: #fafafa;
+  --infra-row-hover-bg: #f5f5f5;
+  --infra-row-stripe-bg: #fcfcfc;
+  --infra-warning: #9a6200;
+  --infra-warning-bg: #fff6e5;
+  --infra-warning-border: rgba(154, 98, 0, 0.28);
+  --infra-nav-text: #5f6368;
+  --infra-nav-text-hover: #191919;
+  --infra-nav-text-active: #0b7a3b;
+  --infra-text-secondary: #5f6368;
+  --infra-text-tertiary: #6b7078;
+  --infra-border-secondary: #e0e0e0;
   --infra-card-bg: #ffffff;
-  --infra-card-bg-hover: #f4f7f6;
+  --infra-card-bg-hover: #f7f7f7;
   --infra-bg-container: #ffffff;
-  --infra-fill: rgba(13, 21, 23, 0.045);
-  --infra-fill-secondary: rgba(13, 21, 23, 0.075);
-  --infra-fill-quaternary: rgba(13, 21, 23, 0.025);
-  --infra-bg-code: #f4f7f6;
-  --infra-primary-bg: #e7f2ee;
-  --infra-success-bg: #eef7f2;
-  --infra-error-bg: #fdf0ef;
-  --infra-code-type: #0b6b5f;
-  --infra-code-string: #8a5a00;
-  --infra-success: #177a4b;
-  --infra-error: #a92c22;
+  --infra-fill: rgba(25, 25, 25, 0.045);
+  --infra-fill-secondary: rgba(25, 25, 25, 0.075);
+  --infra-fill-quaternary: rgba(25, 25, 25, 0.025);
+  --infra-bg-code: #f7f7f7;
+  --infra-primary-bg: #e8f7ee;
+  --infra-success-bg: #e8f7ee;
+  --infra-error-bg: #fdecea;
+  --infra-code-type: #0b7a3b;
+  --infra-code-string: #9a6200;
+  --infra-success: #0b7a3b;
+  --infra-error: #c0392b;
   --infra-mark-bg: #f6dfa5;
-  --infra-mark-text: #0d1517;
+  --infra-mark-text: #191919;
   --infra-cyan: #0f6177;
   --infra-cyan-bg: #e8f2f6;
   --infra-violet: #5c3da6;
   --infra-violet-bg: #eeeaf8;
   --infra-purple: #8f2d72;
   --infra-purple-bg: #f8edf4;
-  --infra-type-string: #8a5a00;
-  --infra-type-string-bg: #fdf4e3;
+  --infra-type-string: #9a6200;
+  --infra-type-string-bg: #fff6e5;
   --infra-type-number: #0f6177;
   --infra-type-number-bg: #e8f2f6;
   --infra-type-datetime: #5c3da6;
@@ -56,12 +58,12 @@
   --infra-type-boolean: #8f2d72;
   --infra-type-boolean-bg: #f8edf4;
 
-  /* 字阶 4 级（设计文档 §5） */
-  --infra-font-size-hero: 40px;
-  --infra-font-weight-hero: 300;
-  --infra-font-size-display: 24px;
+  /* 字阶 7 级 */
+  --infra-font-size-hero: 30px;
+  --infra-font-weight-hero: 600;
+  --infra-font-size-display: 20px;
   --infra-font-weight-display: 600;
-  --infra-font-size-strong: 15px;
+  --infra-font-size-strong: 16px;
   --infra-font-weight-strong: 600;
   --infra-font-size-body: 14px;
   --infra-font-weight-body: 400;
@@ -72,7 +74,7 @@
   --infra-font-size-tag: 11px;
   --infra-font-weight-tag: 500;
 
-  /* 间距 6 档（设计文档 §5） */
+  /* 间距 7 档 */
   --infra-space-1: 4px;
   --infra-space-2: 8px;
   --infra-space-3: 12px;
@@ -81,34 +83,34 @@
   --infra-space-6: 32px;
   --infra-space-7: 40px;
 
-  /* 动效（设计文档 §5；highlight 未给时长，刻意不下发） */
-  --infra-ease-feedback: cubic-bezier(0.2, 0, 0, 1);
-  --infra-duration-feedback: 120ms;
-  --infra-ease-panel: cubic-bezier(0.2, 0, 0, 1);
-  --infra-duration-panel: 180ms;
-  --infra-ease-highlight: cubic-bezier(0.2, 0, 0, 1);
+  /* 动效 */
+  --infra-ease-feedback: cubic-bezier(0.32, 0.72, 0, 1);
+  --infra-duration-feedback: 160ms;
+  --infra-ease-panel: cubic-bezier(0.32, 0.72, 0, 1);
+  --infra-duration-panel: 240ms;
+  --infra-ease-highlight: cubic-bezier(0.32, 0.72, 0, 1);
 
-  /* 密度双档（设计文档 §4） */
-  --infra-row-height-standard: 44px;
-  --infra-row-height-compact: 34px;
+  /* 密度双档 */
+  --infra-row-height-standard: 52px;
+  --infra-row-height-compact: 40px;
 
-  /* Radius 1/1: none / sm / md / lg / pill / circle */
+  /* Radius 6 档 */
   --infra-radius-none: 0;
   --infra-radius-sm: 2px;
   --infra-radius-md: 4px;
-  --infra-radius-lg: 6px;
+  --infra-radius-lg: 8px;
   --infra-radius-pill: 999px;
   --infra-radius-circle: 50%;
 
-  /* Shadow 1/1: none / overlay / drawer (nothing else gets elevation) */
+  /* Shadow 3 档（投影只归浮层） */
   --infra-shadow-none: none;
-  --infra-shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --infra-shadow-drawer: 0 3px 8px rgba(0, 0, 0, 0.15);
+  --infra-shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --infra-shadow-drawer: 0 3px 12px rgba(0, 0, 0, 0.10);
 
-  /* 等宽字体：所有机器可读字段（设计文档 §5） */
+  /* 等宽字体 */
   --infra-font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "SF Mono", Menlo, ui-monospace, monospace;
-  /* 正文字体族：系统字体 fallback 链（不引 webfont，见 INFRA_FONT_SANS） */
-  --infra-font-sans: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  /* 正文字体族 */
+  --infra-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
 }
 
 :root[data-theme='light'] {
@@ -117,67 +119,68 @@
 
 :root[data-theme='dark'] {
   /* 色板 · 暗 */
-  --infra-primary: #5ec8b4;
-  --infra-info: #5ec8b4;
-  --infra-sidebar-bg: #0f1517;
-  --infra-header-bg: #121a1c;
-  --infra-shell-bg: #0a0f10;
-  --infra-panel-bg: #121a1c;
-  --infra-table-fixed-bg: #121a1c;
-  --infra-border: #1f2a2c;
-  --infra-text: #e6efec;
-  --infra-muted-bg: #172123;
-  --infra-row-hover-bg: #1c2729;
-  --infra-row-stripe-bg: #161f21;
-  --infra-warning: #d9a949;
-  --infra-warning-bg: rgba(217, 169, 73, 0.12);
-  --infra-warning-border: rgba(217, 169, 73, 0.5);
-  --infra-nav-text: #a8b8b6;
-  --infra-nav-text-hover: #e6efec;
-  --infra-nav-text-active: #5ec8b4;
-  --infra-text-secondary: #a8b8b6;
-  --infra-text-tertiary: #7d8f8e;
-  --infra-border-secondary: #2a3739;
-  --infra-card-bg: #121a1c;
-  --infra-card-bg-hover: #172123;
-  --infra-bg-container: #121a1c;
-  --infra-fill: rgba(230, 239, 236, 0.05);
-  --infra-fill-secondary: rgba(230, 239, 236, 0.08);
-  --infra-fill-quaternary: rgba(230, 239, 236, 0.035);
-  --infra-bg-code: #172123;
-  --infra-primary-bg: rgba(94, 200, 180, 0.13);
-  --infra-success-bg: rgba(79, 192, 123, 0.14);
-  --infra-error-bg: rgba(229, 120, 120, 0.14);
-  --infra-code-type: #6fd6bf;
-  --infra-code-string: #d9a949;
-  --infra-success: #4fc07b;
-  --infra-error: #ef6b6e;
+  --infra-primary: #4cd07d;
+  --infra-brand: #07c160;
+  --infra-info: #4cd07d;
+  --infra-link: #8fa8dd;
+  --infra-sidebar-bg: #161616;
+  --infra-header-bg: #191919;
+  --infra-shell-bg: #111111;
+  --infra-panel-bg: #191919;
+  --infra-table-fixed-bg: #191919;
+  --infra-border: #2c2c2c;
+  --infra-text: #ededed;
+  --infra-muted-bg: #222222;
+  --infra-row-hover-bg: #232323;
+  --infra-row-stripe-bg: #1d1d1d;
+  --infra-warning: #e0a040;
+  --infra-warning-bg: rgba(224, 160, 64, 0.14);
+  --infra-warning-border: rgba(224, 160, 64, 0.5);
+  --infra-nav-text: #a8a8a8;
+  --infra-nav-text-hover: #ededed;
+  --infra-nav-text-active: #4cd07d;
+  --infra-text-secondary: #b7b7b7;
+  --infra-text-tertiary: #949494;
+  --infra-border-secondary: #383838;
+  --infra-card-bg: #191919;
+  --infra-card-bg-hover: #232323;
+  --infra-bg-container: #191919;
+  --infra-fill: rgba(237, 237, 237, 0.05);
+  --infra-fill-secondary: rgba(237, 237, 237, 0.08);
+  --infra-fill-quaternary: rgba(237, 237, 237, 0.035);
+  --infra-bg-code: #222222;
+  --infra-primary-bg: rgba(76, 208, 125, 0.15);
+  --infra-success-bg: rgba(76, 208, 125, 0.15);
+  --infra-error-bg: rgba(242, 109, 109, 0.15);
+  --infra-code-type: #7ee2a8;
+  --infra-code-string: #e0a040;
+  --infra-success: #4cd07d;
+  --infra-error: #f26d6d;
   --infra-mark-bg: #d9a949;
-  --infra-mark-text: #0d1517;
-  --infra-cyan: #62c3dd;
+  --infra-mark-text: #191919;
+  --infra-cyan: #7fd0e6;
   --infra-cyan-bg: rgba(98, 195, 221, 0.14);
-  --infra-violet: #a99bef;
+  --infra-violet: #c3b8ff;
   --infra-violet-bg: rgba(169, 155, 239, 0.14);
-  --infra-purple: #dd85c0;
+  --infra-purple: #f0a6d6;
   --infra-purple-bg: rgba(221, 133, 192, 0.14);
-  --infra-type-string: #d9a949;
-  --infra-type-string-bg: rgba(217, 169, 73, 0.12);
-  --infra-type-number: #62c3dd;
+  --infra-type-string: #e0a040;
+  --infra-type-string-bg: rgba(224, 160, 64, 0.14);
+  --infra-type-number: #7fd0e6;
   --infra-type-number-bg: rgba(98, 195, 221, 0.14);
-  --infra-type-datetime: #a99bef;
+  --infra-type-datetime: #c3b8ff;
   --infra-type-datetime-bg: rgba(169, 155, 239, 0.14);
-  --infra-type-boolean: #dd85c0;
+  --infra-type-boolean: #f0a6d6;
   --infra-type-boolean-bg: rgba(221, 133, 192, 0.14);
-  /* 原生滚动条/原生控件随主题：antd darkAlgorithm 管不到浏览器原生层 */
   color-scheme: dark;
 }
 
-/* --qh-* 兼容别名：infrastructure.css 里 200 多个引用点一处不动，只把值的来源换成语义层。
-   别名只声明一次——暗色由上面的 :root[data-theme='dark'] 覆盖 --infra-*，
-   --qh-* 作为 var() 引用随之解析到暗色值，因此不需要第二份别名块。 */
+/* --qh-* 兼容别名：只声明一次，暗色由 data-theme 覆盖 --infra-* 后自动解析。 */
 :root {
   --qh-primary: var(--infra-primary);
+  --qh-brand: var(--infra-brand);
   --qh-info: var(--infra-info);
+  --qh-link: var(--infra-link);
   --qh-sidebar-bg: var(--infra-sidebar-bg);
   --qh-header-bg: var(--infra-header-bg);
   --qh-shell-bg: var(--infra-shell-bg);

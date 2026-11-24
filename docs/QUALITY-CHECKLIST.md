@@ -35,6 +35,15 @@
 | 表格区域布局约束（不写 `scroll.y` 等） | flex 链，分页器不被挤 | `console/tests/connectionTableRegionContract.test.ts` |
 | 每条守卫都要"能咬" | 删掉被守护物必须变红 | `console/tests/guardsBite.test.ts` |
 | MCP 生产写硬禁 | 生产写动作被拒 | `console/tests/mcpProductionBanBites.test.ts` |
+| 布局偏移（CLS） | 加载期六页×两档 + 交互期五例×两档（开抽屉×2/切页签/选工具/开合），CLS ≤ 0.1；负控自证会咬（0.006→0.363） | `console/scripts/verify-cls.mjs` |
+| 几何不抖动 | 静态稳定 / 尺寸往返 / 交互不推挤，三类零容忍 | `console/scripts/verify-jitter-stability.mjs` |
+| 页面与交互 ≤ 2s | 29 项（含各页详情与下一步交互）全部 ≤ 2000ms | `console/scripts/verify-load-budget.mjs` |
+| 「可设置」改了真生效且刷新还在 | 22 条：密度三档 / 列显隐 / 列宽真实拖拽 / 资源中心密度 / 两处折叠状态，含可逆 | `console/scripts/verify-prefs-persist.mjs` |
+| 不挤（密度审计） | 间距中位数 ≥ 4px、过密占比 ≤ 55% | `console/scripts/verify-density.mjs` |
+| 关键能力可见 | 工具名/生产写禁令在页面上可见，键盘焦点有视觉反馈 | `console/scripts/verify-capability-visible.mjs` |
+| DBX 一键导入配置 | 「导出」菜单入口、真下载、`dbx-config` 载荷、生产只读、密码恒空、成功提示文案 | `console/scripts/verify-dbx-export.mjs` |
+| 对比度与断点溢出 | 亮/暗六页 AA 0 不达标；1024/1280 无页面横溢、读数带不竖排；1600 无幽灵横滚 | `console/scripts/verify-visual-quality.mjs` |
+| 失败态可行动 | 六页接口 500 时给重试入口、不卡骨架、亮暗对比度 0 不达标（需 8898 失败态预览） | `console/scripts/verify-error-state.mjs` |
 
 ## D. 文档与契约一致性
 

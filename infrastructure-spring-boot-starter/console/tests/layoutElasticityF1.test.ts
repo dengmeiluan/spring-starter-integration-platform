@@ -53,7 +53,15 @@ test('刀2：结构对比 diff 表四列接 defResizeProps（键 diff|* 与 widt
 });
 
 test('刀3：来源目录死轨道变量化——容器默认值 + 表头柄 + 整组持久化 + 表头不藏柄', () => {
-  assert.match(sources, /const DIR_COL_DEFAULT_WIDTHS = \[140, 170\];/, '默认列宽数组缺失（140/170 即原 minmax 下限，零漂移）');
+  // 2026-11-23 v3.3：匹配字段列默认 170→132——1440 的 759px 目录列装不下
+  // 56+140+170+88+68+56+150 的超额轨道，底部露出常驻横滚条。来源列仍 140（契约下限）。
+  assert.match(sources, /const DIR_COL_DEFAULT_WIDTHS = \[140, 132\];/, '默认列宽数组缺失（来源 140 / 匹配字段 132）');
+  // 默认值必须落在钳制区间内（防有人把某一列默认写成 0 或超上限）
+  const defaultMatch = sources.match(/const DIR_COL_DEFAULT_WIDTHS = \[([\d,\s]+)\];/);
+  assert.ok(defaultMatch, '默认列宽数组格式不可解析');
+  for (const px of defaultMatch[1].split(',').map((n) => Number(n.trim()))) {
+    assert.ok(px >= 96 && px <= 420, `默认列宽 ${px} 超出 [96,420] 钳制区间`);
+  }
   assert.match(sources, /JSON\.parse\(window\.localStorage\.getItem\('infra\.sources\.dirColWidths\.v1'\)/, '列宽数组没有按 JSON 读回');
   assert.match(sources, /localStorage\.setItem\('infra\.sources\.dirColWidths\.v1'/, '列宽没有整组写 localStorage');
   assert.match(sources, /dirColHandle\(0, '来源'\)/, '来源列（列2）没有挂柄');

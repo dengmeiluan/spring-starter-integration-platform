@@ -43,6 +43,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 服务配置中心默认实现。
@@ -99,6 +107,27 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
     private static final long GROUP_INDEX_TTL_MS = 60_000L;
     /** 索引构建时每命名空间最多翻多少页（×200）——防 total 异常时失控。 */
     private static final int GROUP_INDEX_MAX_PAGES = 40;
+
+    /*
+     * ── 命名空间配置条数（2026-11-23 v3.2）──────────────────────────────────
+     * 前端此前为每个 configCount<0 的空间各发一次 /configs?pageSize=1（N 个 HTTP +
+     * N 次数据面往返）。这里改服务端一次并发取 total：固定 4 路、总预算 800ms，
+     * 超时/失败项如实 -1（未知，不是 0），成功结果缓存 60s。线程为 daemon——
+     * 宿主停机不因计数任务挂住。
+     */
+    private static final ExecutorService CONFIG_COUNT_POOL = Executors.newFixedThreadPool(4, new ThreadFactory() {
+        private int index = 0;
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, "infra-config-count-" + (++index));
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
+    private static final long CONFIG_COUNT_BUDGET_MS = 800L;
+    private static final long CONFIG_COUNT_TTL_MS = 60_000L;
+    private volatile Map<String, Integer> configCountCache;
+    private volatile long configCountCachedAt;
 
     /*
      * ── 配置→资源位置反查（2026-11-22）────────────────────────────────────────
@@ -279,6 +308,85 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
                     .build());
         }
         return new ArrayList<InfrastructureConfigNamespaceVO>(visible.values());
+    }
+
+    @Override
+    public Map<String, Integer> configCounts() {
+        return configCounts(false);
+    }
+
+    /**
+     * {@code bypassCache=true}（页面「刷新」）：跳过 60s 缓存重取真实条数。
+     * 2026-11-24 用户实报「配置中心一直无法刷新最新同步结果」——条数/分组索引
+     * 都有 60s 缓存，而刷新按钮此前没有任何穿透手段，按了等于没按。
+     */
+    @Override
+    public Map<String, Integer> configCounts(boolean bypassCache) {
+        Map<String, Integer> cached = bypassCache ? null : configCountCache;
+        long now = System.currentTimeMillis();
+        if (cached != null && now - configCountCachedAt <= CONFIG_COUNT_TTL_MS) {
+            return new LinkedHashMap<String, Integer>(cached);
+        }
+        List<NamespaceRef> refs = resolveVisibleNamespaces();
+        List<Callable<Integer>> tasks = new ArrayList<Callable<Integer>>(refs.size());
+        for (final NamespaceRef ref : refs) {
+            tasks.add(new Callable<Integer>() {
+                @Override
+                public Integer call() {
+                    try {
+                        PageFetch page = fetchPage(ref, null, null, 1, 1);
+                        if (page == null || page.totalCount < 0) {
+                            return Integer.valueOf(-1);
+                        }
+                        return Integer.valueOf((int) Math.min(Integer.MAX_VALUE, page.totalCount));
+                    } catch (RuntimeException ex) {
+                        // 计数是增强信息：单个空间失败不连坐，也不把「没拿到」写成 0。
+                        log.debug("[config-count] namespace={} 计数不可得: {}", ref.namespaceId, ex.toString());
+                        return Integer.valueOf(-1);
+                    }
+                }
+            });
+        }
+        Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+        try {
+            List<Future<Integer>> futures = CONFIG_COUNT_POOL.invokeAll(
+                    tasks, CONFIG_COUNT_BUDGET_MS, TimeUnit.MILLISECONDS);
+            for (int i = 0; i < refs.size(); i++) {
+                int value = -1;
+                try {
+                    Future<Integer> future = futures.get(i);
+                    if (future != null && !future.isCancelled()) {
+                        Integer fetched = future.get();
+                        value = fetched == null ? -1 : fetched.intValue();
+                    }
+                } catch (CancellationException ex) {
+                    value = -1;
+                } catch (ExecutionException ex) {
+                    value = -1;
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    value = -1;
+                }
+                counts.put(refs.get(i).namespaceId, Integer.valueOf(value));
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            for (NamespaceRef ref : refs) {
+                counts.put(ref.namespaceId, Integer.valueOf(-1));
+            }
+        }
+        boolean anyKnown = false;
+        for (Integer value : counts.values()) {
+            if (value != null && value.intValue() >= 0) {
+                anyKnown = true;
+                break;
+            }
+        }
+        if (anyKnown) {
+            configCountCache = counts;
+            configCountCachedAt = System.currentTimeMillis();
+        }
+        return counts;
     }
 
     @Override
@@ -824,9 +932,16 @@ public class DefaultInfrastructureConfigCenterService implements InfrastructureC
 
     @Override
     public java.util.List<InfrastructureConfigGroupVO> listGroups(String keyword) {
+        return listGroups(keyword, false);
+    }
+
+    /** {@code bypassCache=true}（页面「刷新」）：强制重建分组索引，不吃 60s 缓存。 */
+    @Override
+    public java.util.List<InfrastructureConfigGroupVO> listGroups(
+            String keyword, boolean bypassCache) {
         long now = System.currentTimeMillis();
         java.util.List<InfrastructureConfigGroupVO> index = groupIndexCache;
-        if (index == null || now - groupIndexCachedAt > GROUP_INDEX_TTL_MS) {
+        if (bypassCache || index == null || now - groupIndexCachedAt > GROUP_INDEX_TTL_MS) {
             index = buildGroupIndex();
             groupIndexCache = index;
             groupIndexCachedAt = System.currentTimeMillis();

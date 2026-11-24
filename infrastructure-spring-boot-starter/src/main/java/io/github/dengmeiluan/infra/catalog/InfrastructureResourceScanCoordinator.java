@@ -149,14 +149,55 @@ public class InfrastructureResourceScanCoordinator {
     }
 
     /**
+     * 标记「该源的下一次扫描是用户手动刷新」（2026-11-24）。
+     *
+     * <p>「点了刷新还是旧数据」的两层根因：协调器批次复用会在 TTL（默认 1800s）内
+     * 直接返回上轮 SUCCESS 而不重扫；DB/ES 扫描器的签名跳过又会在 TTL 内连结构
+     * 重枚举都省掉。缓存是给调度省成本的，不是给用户手动动作挡路的。</p>
+     *
+     * <p>为什么是令牌而不是新方法/新参数：协调器在单测里是 Mockito 替代物，
+     * 新增扫描入口会让所有既有桩静默落空；void 标记对 mock 透明，真实实现下
+     * 令牌按 sourceKey 一次性消费，与执行线程无关（扫描在协调器工作线程）。</p>
+     */
+    public void markManualRefresh(InfrastructureSource source) {
+        if (source == null || source.getSourceKey() == null) {
+            return;
+        }
+        forcedRefreshTokens.merge(source.getSourceKey(), 1, Integer::sum);
+    }
+
+    private boolean consumeForcedRefresh(String sourceKey) {
+        if (sourceKey == null) {
+            return false;
+        }
+        boolean[] consumed = new boolean[1];
+        forcedRefreshTokens.compute(sourceKey, (key, count) -> {
+            if (count == null || count <= 0) {
+                return null;
+            }
+            consumed[0] = true;
+            return count > 1 ? count - 1 : null;
+        });
+        return consumed[0];
+    }
+
+    /** 手动刷新的「下一扫强制穿透」令牌（按 sourceKey 计数，消费即减）。 */
+    private final ConcurrentHashMap<String, Integer> forcedRefreshTokens =
+            new ConcurrentHashMap<>();
+
+    /**
      * 2026-09-01 单资源刷新：全源拉取后按资源名过滤，只 reconcile 目标行——
      * 「资源本身单刷新」的轻量通道（拉取一次 _cat/系统目录，落库只动该行），
      * 避免全局重扫牵一发动全身。name 为 null 等价于全量 reconcile。
+     *
+     * <p>2026-11-24：本入口只来自用户手动动作（无调度调用方）——先打强制刷新令牌，
+     * 否则「刷新这一行」在最坏情况下会拿回上轮批次、什么都没重扫。</p>
      */
     public InfrastructureScanBatch scanAndReconcileSingle(
             InfrastructureSource source,
             Set<InfrastructureResourceType> requestedResourceTypes,
             String resourceNameFilter) {
+        markManualRefresh(source);
         InfrastructureScanBatch batch = scanAndReconcile(source, requestedResourceTypes);
         if (resourceNameFilter == null || batch == null
                 || batch.getStatus() != InfrastructureScanStatus.SUCCESS) {
@@ -200,7 +241,10 @@ public class InfrastructureResourceScanCoordinator {
         // 2026-09-15 GC 治理·统一批次复用：TTL 内上轮 SUCCESS → 直接返回缓存批次，
         // 跳过 scanner.scan（连接+枚举+关闭）与 reconcile（同数据重写无意义），
         // catalog 保留上轮数据（正确：数据未变）。全扫描器统一生效。
-        CachedScanBatch cachedBatch = reuseCacheGet(source);
+        // 2026-11-24：用户手动刷新（一次性令牌）不读复用——点刷新必须真重扫。
+        boolean bypassReuseCaches = consumeForcedRefresh(
+                source == null ? null : source.getSourceKey());
+        CachedScanBatch cachedBatch = bypassReuseCaches ? null : reuseCacheGet(source);
         if (cachedBatch != null) {
             log.info("[SCAN-REUSE] hit sourceKey={} resources={} ageSeconds={} ttlSeconds={}",
                     source.getSourceKey(), cachedBatch.batch.getResources().size(),
@@ -214,7 +258,8 @@ public class InfrastructureResourceScanCoordinator {
         OperationState operation = new OperationState();
         try {
             InfrastructureScanBatch batch = executeScan(
-                    source, requested, attemptedAt, token, operation, observer);
+                    source, requested, attemptedAt, token, operation, observer,
+                    bypassReuseCaches);
             int resourceCount = batch.getResources().size();
             observer.accept(new InfrastructureScanProgress(
                     "RECONCILE_CATALOG", "RUNNING", 0, resourceCount));
@@ -347,7 +392,8 @@ public class InfrastructureResourceScanCoordinator {
             Instant attemptedAt,
             Object token,
             OperationState operation,
-            Consumer<InfrastructureScanProgress> progressObserver) {
+            Consumer<InfrastructureScanProgress> progressObserver,
+            boolean bypassReuseCaches) {
         Future<InfrastructureScanBatch> future;
         try {
             future = executor.submit(() -> {
@@ -366,7 +412,8 @@ public class InfrastructureResourceScanCoordinator {
                         return InfrastructureScanBatch.failed(
                                 InfrastructureCatalogErrorCode.INVALID_REQUEST, attemptedAt);
                     }
-                    return scanner.scan(source, effective, progressObserver);
+                    return scanner.scan(source, effective, progressObserver,
+                            bypassReuseCaches);
                 } finally {
                     workerFinished(source.getSourceKey(), token, operation);
                 }

@@ -1,6 +1,6 @@
-import { Button, Checkbox, Dropdown, Input, Modal, Popover, Segmented, Space, Typography } from 'antd';
+import { Button, Checkbox, Dropdown, Input, Modal, Popover, Space, Tooltip, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { ClearOutlined, ClockCircleOutlined, DeleteOutlined, DownloadOutlined, LayoutOutlined, SettingOutlined } from '@ant-design/icons';
+import { ClearOutlined, ClockCircleOutlined, ColumnHeightOutlined, DeleteOutlined, DownloadOutlined, LayoutOutlined, SettingOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import { DENSITIES, deletePreset, loadPresets, savePreset, type PresetCatalog } from './connectionTablePrefs.ts';
 import type { Density } from './connectionTablePrefs';
@@ -36,6 +36,8 @@ export interface ConnectionListControlsProps {
   visibleColumnKeys: any;
   /* 二百四十四批：表格域动作 */
   exportTable: (fmt: 'csv' | 'json' | 'md' | 'xlsx') => void;
+  /* 2026-11-24：DBX 一键导入配置（全部去重连接；生产只读；文件不含密码）。 */
+  exportDbxConfig: () => void;
   autoRefreshSec: number;
   setAutoRefreshSec: (sec: number) => void;
 }
@@ -46,6 +48,7 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
     applyTableDensity,
     dispatchSelection,
     exportTable,
+    exportDbxConfig,
     autoRefreshSec,
     setAutoRefreshSec,
     frozenFilterChanged,
@@ -122,17 +125,26 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
               </Button>
             ) : null}
           </Space>
-          <Space size={8} wrap>
+          <Space size={6} wrap className="connection-controls-cluster">
             {/* 二百七十八批（两板块统一设计）：控件行升默认 32px 档——与资源中心
                 控件行同构（此前 size="small" 24px 造成跨页控件高度梯度）；弹层内
-                重置类次级钮保留 small（按钮档位纪律：工具栏=默认/弹层次级=small） */}
-            {/* W3 规格D6：密度切换（紧凑 36px / 标准 48px 行高，CSS 类驱动）与列设置。 */}
-            <Segmented
-              aria-label="表格密度"
-              value={tablePrefs.density}
-              onChange={(value) => applyTableDensity(value as Density)}
-              options={DENSITIES.map((density) => ({ label: density.label, value: density.key }))}
-            />
+                重置类次级钮保留 small（按钮档位纪律：工具栏=默认/弹层次级=small）。
+                2026-11-23 密度收口：五个文字钮占 ~500px，把查询行挤成第二行。
+                密度/列/布局/导出/自动刷新改图标钮 + Tooltip（动作不变），
+                控件组宽度降到 ~200px，1440/1280 查询与动作回到同一行。 */}
+            <Tooltip title={`表格密度：${DENSITIES.find((item) => item.key === tablePrefs.density)?.label ?? '标准'}`}>
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: DENSITIES.map((density) => ({ key: density.key, label: density.label })),
+                  selectable: true,
+                  selectedKeys: [tablePrefs.density],
+                  onClick: (info) => applyTableDensity(info.key as Density),
+                }}
+              >
+                <Button icon={<ColumnHeightOutlined />} aria-label="表格密度" />
+              </Dropdown>
+            </Tooltip>
             <Popover
               trigger="click"
               placement="bottomRight"
@@ -160,7 +172,9 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
                 </div>
               )}
             >
-              <Button icon={<SettingOutlined />}>列设置</Button>
+              <Tooltip title="列设置">
+                <Button icon={<SettingOutlined />} aria-label="列设置" />
+              </Tooltip>
             </Popover>
             {/* 2026-11-19 CMP R6-UI：「视图」聚合菜单（列布局 preset，救急出口）。
                 打开时重读名册——另一个页签/手改 storage 后不渲染陈旧列表；
@@ -183,20 +197,36 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
                 },
               }}
             >
-              <Button icon={<LayoutOutlined />}>视图</Button>
+              <Tooltip title="列布局视图">
+                <Button icon={<LayoutOutlined />}>视图</Button>
+              </Tooltip>
             </Dropdown>
             {/* 二百四十四批：表格域动作入列（与资源中心工具行同构）——导出族下拉
                 （所见即所导：可见列 × 当前过滤集）+ 自动刷新档位（0=关不默认开）。 */}
             <Dropdown
               trigger={['click']}
-              menu={{ items: [
-                { key: 'csv', label: '导出 CSV' },
-                { key: 'json', label: '导出 JSON' },
-                { key: 'md', label: '导出 Markdown' },
-                { key: 'xlsx', label: '导出 XLSX' },
-              ], onClick: (info) => exportTable(info.key as 'csv' | 'json' | 'md' | 'xlsx') }}
+              menu={{
+                items: [
+                  { key: 'csv', label: '导出 CSV' },
+                  { key: 'json', label: '导出 JSON' },
+                  { key: 'md', label: '导出 Markdown' },
+                  { key: 'xlsx', label: '导出 XLSX' },
+                  { type: 'divider' },
+                  // 全部去重连接 → DBX 原生可直导；不是当前筛选页、不含密码
+                  { key: 'dbx-config', label: 'DBX 连接配置（全部连接）' },
+                ],
+                onClick: (info) => {
+                  if (info.key === 'dbx-config') {
+                    exportDbxConfig();
+                    return;
+                  }
+                  exportTable(info.key as 'csv' | 'json' | 'md' | 'xlsx');
+                },
+              }}
             >
-              <Button icon={<DownloadOutlined />}>导出</Button>
+              <Tooltip title="导出表格">
+                <Button icon={<DownloadOutlined />} aria-label="导出表格" />
+              </Tooltip>
             </Dropdown>
             <Dropdown
               trigger={['click']}
@@ -208,9 +238,15 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
               ], selectable: true, selectedKeys: [String(autoRefreshSec)],
                 onClick: (info) => setAutoRefreshSec(Number(info.key)) }}
             >
-              <Button icon={<ClockCircleOutlined />} title="自动刷新：按档位静默重拉当前列表">
-                自动刷新{autoRefreshSec ? ` · ${autoRefreshSec}s` : ''}
-              </Button>
+              <Tooltip title={`自动刷新：${autoRefreshSec ? `每 ${autoRefreshSec} 秒` : '已关闭'}`}>
+                <Button
+                  icon={<ClockCircleOutlined />}
+                  aria-label={`自动刷新${autoRefreshSec ? `：每 ${autoRefreshSec} 秒` : ''}`}
+                  className={autoRefreshSec ? 'is-active' : undefined}
+                >
+                  {autoRefreshSec ? <span className="connection-controls-badge">{autoRefreshSec}s</span> : null}
+                </Button>
+              </Tooltip>
             </Dropdown>
             {/* 2.0.28：常规计数三处已有（KPI tooltip/分段器/底部分页器），此处只保留
                 条件性的冻结态提示——常驻"共 N 条 · 第 x/y 页"是重复信息占地。 */}

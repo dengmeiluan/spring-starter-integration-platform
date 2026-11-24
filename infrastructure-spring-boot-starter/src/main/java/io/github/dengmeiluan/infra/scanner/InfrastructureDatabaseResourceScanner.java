@@ -245,6 +245,27 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
                     + "AND table_schema NOT IN "
                     + "('information_schema','mysql','performance_schema','sys') "
                     + "ORDER BY ordinal_position";
+    /**
+     * v3.3 数据量估算（MySQL/MariaDB）：statistics 目录一条 SELECT。
+     * TABLE_ROWS 是 InnoDB 的采样估算，**不是 COUNT(*)**；视图/权限不足时不可得。
+     */
+    public static final String MYSQL_TABLE_ROW_ESTIMATE_SQL =
+            "SELECT t.table_rows, NULL FROM information_schema.tables t "
+                    + "WHERE t.table_schema = ? AND t.table_name = ? "
+                    + "AND t.table_type = 'BASE TABLE'";
+
+    /**
+     * v3.3 数据量估算（PostgreSQL）：pg_class.reltuples（ANALYZE/VACUUM 后统计）
+     * + 最近统计时间。同样**不是 COUNT(*)**。
+     */
+    public static final String POSTGRES_TABLE_ROW_ESTIMATE_SQL =
+            "SELECT c.reltuples::bigint AS estimated_rows, "
+                    + "GREATEST(s.last_analyze, s.last_vacuum, s.last_autovacuum) AS stats_at "
+                    + "FROM pg_catalog.pg_class c "
+                    + "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                    + "LEFT JOIN pg_catalog.pg_stat_user_tables s ON s.relid = c.oid "
+                    + "WHERE n.nspname = ? AND c.relname = ?";
+
     public static final String MYSQL_TABLE_INDEXES_SQL =
             "SELECT index_name, non_unique, seq_in_index, column_name, sub_part "
                     + "FROM information_schema.statistics "
@@ -400,6 +421,8 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
     /** 源级结构签名缓存：key=sourceKey\u0000productType，value=最近一次全量扫描的签名+表级指纹 sha。 */
     private final ConcurrentHashMap<String, CachedStructureScan> structureScanCache =
             new ConcurrentHashMap<>();
+    /** 手动刷新穿透标记：ThreadLocal 防并发扫描的源互相串扰（scan 全程同线程）。 */
+    private final ThreadLocal<Boolean> forceRescan = new ThreadLocal<>();
     /** 结构签名持久化仓（可空）：重启/发版后从 PG 恢复缓存，首轮即跳过全量枚举。 */
     private final StructureSignatureStore structureSignatureStore;
     /** 缓存条目上限：源数突变时整体清空退回一轮全量，不做精细淘汰（安全优先）。 */
@@ -551,6 +574,29 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
             InfrastructureSource source,
             Set<InfrastructureResourceType> requestedResourceTypes) {
         return scan(source, requestedResourceTypes, ignored -> { });
+    }
+
+    /**
+     * 2026-11-24 手动刷新：本轮跳过结构签名复用（内存与持久化仓同失效），
+     * 全量重枚举列/索引。自动扫描仍走 3 参版本继续复用。
+     */
+    @Override
+    public InfrastructureScanBatch scan(
+            InfrastructureSource source,
+            Set<InfrastructureResourceType> requestedResourceTypes,
+            Consumer<InfrastructureScanProgress> progressObserver,
+            boolean bypassReuseCaches) {
+        if (!bypassReuseCaches) {
+            return scan(source, requestedResourceTypes, progressObserver);
+        }
+        forceRescan.set(Boolean.TRUE);
+        try {
+            log.info("[DEEP-SCAN] manual refresh bypasses structure-skip sourceKey={}",
+                    source == null ? "null" : source.getSourceKey());
+            return scan(source, requestedResourceTypes, progressObserver);
+        } finally {
+            forceRescan.remove();
+        }
     }
 
     @Override
@@ -1900,12 +1946,70 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         DdlFetch ddlFetch = postgres
                 ? readPostgresDdl(target, connection, tableComment)
                 : readMysqlDdl(target, connection);
+        // v3.3：数据量估算——只读统计目录一条 SELECT，绝不对业务表 COUNT(*)。
+        RowEstimate estimate = readRowEstimate(target, connection, postgres);
         return new InfrastructureTableMetadataVO(
                 target.getResourceName(), source.getEnvironment(),
                 source.getProviderType(), source.getInstanceId(),
                 source.getInstanceName(), target.getParentPath(), clock.instant(),
                 tableComment, columnVOs, indexVOs,
-                ddlFetch.text, ddlFetch.sections, ddlFetch.truncated);
+                ddlFetch.text, ddlFetch.sections, ddlFetch.truncated,
+                estimate.rows, estimate.source, estimate.statisticsUpdatedAt);
+    }
+
+    /** 行数估算（统计目录口径）；任何一步不可得都返回全 null——不伪填 0。 */
+    private static final class RowEstimate {
+        final Long rows;
+        final String source;
+        final java.time.Instant statisticsUpdatedAt;
+
+        private RowEstimate(Long rows, String source, java.time.Instant statisticsUpdatedAt) {
+            this.rows = rows;
+            this.source = source;
+            this.statisticsUpdatedAt = statisticsUpdatedAt;
+        }
+    }
+
+    /**
+     * 2026-11-23 v3.3：表数据量**估算**（用户问「这个表预估数据量多少」）。
+     *
+     * <p>口径与纪律：
+     * <ul>
+     *   <li>MySQL/MariaDB：{@code information_schema.tables.TABLE_ROWS}（InnoDB 采样估算）；</li>
+     *   <li>PostgreSQL：{@code pg_class.reltuples} + {@code pg_stat_user_tables.last_analyze/last_vacuum}；</li>
+     *   <li>只发统计目录 SELECT（元数据表，秒级）；**不对业务表发 COUNT(*)** ——
+     *       大表 COUNT 在生产会打爆 IO 与连接池，这是硬纪律。</li>
+     *   <li>权限不足/视图/统计缺失 → 返回 null（诚实留白），不吞异常成 0。</li>
+     * </ul>
+     */
+    private RowEstimate readRowEstimate(
+            InfrastructureVerificationTarget target, Connection connection, boolean postgres) {
+        String sql = postgres ? POSTGRES_TABLE_ROW_ESTIMATE_SQL : MYSQL_TABLE_ROW_ESTIMATE_SQL;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            bindTable(statement, target);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) {
+                    return new RowEstimate(null, null, null);
+                }
+                // 用 getString + optionalLong（与本类列属性读取同款），不用 getLong：
+                // 驱动在某些统计列上返回科学计数/空串，getLong 会静默给 0（把未知当空表）。
+                Long value = optionalLong(rows.getString(1));
+                if (value == null || value < 0) {
+                    return new RowEstimate(null, null, null);
+                }
+                java.time.Instant statsAt = null;
+                if (postgres) {
+                    java.sql.Timestamp timestamp = rows.getTimestamp(2);
+                    statsAt = timestamp == null ? null : timestamp.toInstant();
+                }
+                return new RowEstimate(value,
+                        postgres ? "pg_class.reltuples" : "information_schema.tables.TABLE_ROWS",
+                        statsAt);
+            }
+        } catch (SQLException | RuntimeException ignored) {
+            // 统计不可得是常态（权限/视图/未 ANALYZE）：留白不断链。
+            return new RowEstimate(null, null, null);
+        }
     }
 
     /** Day 4:PG 视图/物化视图列结构快照——非视图(查询空行)返回 null 由调用方回退主表路径。 */
@@ -2308,6 +2412,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         StructureProbe probe = readPostgresTableMeta(source, connection, tables);
         String structureSig = probe == null ? null : probe.signatureSha;
         CachedStructureScan cached = structureSig == null
+                || Boolean.TRUE.equals(forceRescan.get())
                 ? null : cachedStructureScan(source);
         if (cached != null && withinSkipTtl(source, cached)
                 && cached.signatureSha.equals(structureSig)) {
@@ -2452,6 +2557,7 @@ public class InfrastructureDatabaseResourceScanner implements InfrastructureReso
         StructureProbe probe = readMysqlTableMeta(source, connection, tables);
         String structureSig = probe == null ? null : probe.signatureSha;
         CachedStructureScan cached = structureSig == null
+                || Boolean.TRUE.equals(forceRescan.get())
                 ? null : cachedStructureScan(source);
         if (cached != null && withinSkipTtl(source, cached)
                 && cached.signatureSha.equals(structureSig)) {

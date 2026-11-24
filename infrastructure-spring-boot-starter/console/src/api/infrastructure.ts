@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { useAuthStore } from '../store/auth';
-import request, { resolveApiBaseUrl } from './request';
+import request, { resolveApiBaseUrl, LONG_TASK_TIMEOUT_MS } from './request';
 import { serializeInfrastructureQuery } from './infrastructureQuery';
 
 /**
@@ -189,7 +189,8 @@ export interface ConnectionFacets {
 
 export interface InfrastructureConnectionListVO {
   records: InfrastructureConnectionVO[];
-  options: InfrastructureConnectionOptionsVO;
+  /** 翻页请求可不重复下发；前端沿用首次加载的选项值域。 */
+  options?: InfrastructureConnectionOptionsVO;
   warnings: string[];
   cacheExpiresAt: string;
   fromCache: boolean;
@@ -534,6 +535,8 @@ export interface InfrastructureConnectionPageQuery extends InfrastructureConnect
   sortBy?: string;
   /** asc/desc（后端归一，非 desc 收敛 asc）。 */
   sortOrder?: 'asc' | 'desc';
+  /** 2026-11-23：翻页不重复下发选项值域（服务端 options 回 null，前端沿用旧值）。 */
+  includeOptions?: boolean;
 }
 
 /**
@@ -710,6 +713,9 @@ async function infrastructureExportFailureReason(payload: unknown) {
 
 export async function downloadInfrastructureExport(
   exportRequest: InfrastructureExportRequest,
+  // 2026-11-23 v3.4：导出是唯一可能跑几十秒的页面请求，必须可取消。
+  // 调用方传 AbortController.signal：用户点「取消」或切走页面即中断。
+  signal?: AbortSignal,
 ): Promise<InfrastructureExportDownload> {
   const token = useAuthStore.getState().token;
   const response = await axios.post<Blob>(
@@ -717,7 +723,10 @@ export async function downloadInfrastructureExport(
     exportRequest,
     {
       responseType: 'blob',
-      timeout: 60000,
+      // 2026-11-23 v3.3：导出是显式长任务，60s 会静默掐断大批量导出（实测踩点）。
+      // 用与 MCP 面同口径的 180s 预算；调用方仍可传 signal 主动取消。
+      timeout: LONG_TASK_TIMEOUT_MS,
+      signal,
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     },
   ).catch(async (error: unknown) => {
@@ -736,6 +745,50 @@ export async function downloadInfrastructureExport(
     blob: response.data,
     auditReceiptId: safeHeader(response.headers['x-infrastructure-audit-receipt']),
     filename: safeExportFilename(response.headers['content-disposition']),
+  };
+}
+
+export interface DbxConfigDownload {
+  blob: Blob;
+  filename: string;
+  exported: number;
+  skipped: number;
+}
+
+/**
+ * DBX 一键导入配置导出（2026-11-24）。
+ *
+ * <p>产物是 DBX 原生 {@code {format:"dbx-config", connections:[…]}} 载荷：连接中心**全量去重后**
+ * 的连接，环境标签在名称里，生产连接带 read_only/is_production，文件**不含密码**。
+ * 权限沿用连接列表的 view；导出的是全部连接，不是当前筛选页。
+ */
+export async function downloadDbxConfig(signal?: AbortSignal): Promise<DbxConfigDownload> {
+  const token = useAuthStore.getState().token;
+  const response = await axios.get<Blob>(
+    `${resolveApiBaseUrl()}/infrastructure/connections/dbx-config`,
+    {
+      responseType: 'blob',
+      timeout: LONG_TASK_TIMEOUT_MS,
+      signal,
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    },
+  );
+  const text = await response.data.text();
+  let parsed: { format?: unknown; connections?: unknown; skipped?: unknown };
+  try {
+    parsed = JSON.parse(text) as typeof parsed;
+  } catch {
+    // 网关 HTML/错误页伪装 200：如实失败，不生成一个「看起来能导」的假文件
+    throw new Error('DBX 配置不是合法 JSON（可能被网关拦截）');
+  }
+  if (parsed.format !== 'dbx-config' || !Array.isArray(parsed.connections)) {
+    throw new Error('端点没有返回 dbx-config 载荷');
+  }
+  return {
+    blob: new Blob([text], { type: 'application/json' }),
+    filename: safeExportFilename(response.headers['content-disposition']) || 'dbx-connections.json',
+    exported: parsed.connections.length,
+    skipped: Array.isArray(parsed.skipped) ? parsed.skipped.length : 0,
   };
 }
 
@@ -1010,6 +1063,16 @@ export interface InfrastructureTableMetadataVO {
   ddlSections?: { name: string; text: string }[] | null;
   /** 1.0.5：DDL 超 512KB 被截断 */
   ddlTruncated?: boolean;
+  /**
+   * 2026-11-23 v3.3：数据量**估算**（不是 COUNT(*)）。
+   * MySQL = information_schema.TABLE_ROWS；PG = pg_class.reltuples。
+   * null/undefined = 统计不可得（权限不足/视图/未 ANALYZE），**不是 0**。
+   */
+  estimatedRows?: number | null;
+  /** 估算口径（如 information_schema.tables.TABLE_ROWS）；null 时无估算。 */
+  estimatedRowsSource?: string | null;
+  /** PG：上次 ANALYZE/VACUUM 时间。 */
+  statisticsUpdatedAt?: string | null;
 }
 
 /** 1.0.5：资源定义文本（KAFKA TOPIC 配置 / ES INDEX mapping）。 */
@@ -1066,7 +1129,7 @@ export function getInfrastructureResourceOptions() {
 
 export function searchInfrastructureResources(params: InfrastructureResourceQuery) {
   // 2026-09-04 URL 过长治理：查询走 POST body（POST 双轨端点，语义与 GET 一致）
-  return request.post<unknown, { total: number; records: InfrastructureResourceGroupVO[] }>(
+  return request.post<unknown, { total: number; totalReliable?: boolean; records: InfrastructureResourceGroupVO[] }>(
     '/infrastructure/resource-locator/search',
     params,
     { suppressGlobalError: true },
@@ -1442,6 +1505,30 @@ export function deletePlatformLink(id: number) {
     `/infrastructure/platform-links/${encodeURIComponent(id)}`,
     { suppressGlobalError: true },
   );
+}
+
+/** 平台链接批量删除结果（2026-11-23）：逐条对账，HTTP 200 不代表全部成功。 */
+export interface PlatformLinkBatchDeleteResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: Array<{ id: number | null; success: boolean; code: string | null }>;
+}
+
+export async function batchDeletePlatformLinks(ids: number[]): Promise<PlatformLinkBatchDeleteResult> {
+  const data = await request.post<unknown, Partial<PlatformLinkBatchDeleteResult>>(
+    '/infrastructure/platform-links/batch-delete',
+    { ids },
+    { suppressGlobalError: true },
+  );
+  const results = Array.isArray(data?.results) ? data!.results : [];
+  const succeeded = Number(data?.succeeded ?? results.filter((item) => item.success).length);
+  return {
+    total: Number(data?.total ?? results.length),
+    succeeded,
+    failed: Number(data?.failed ?? Math.max(0, results.length - succeeded)),
+    results,
+  };
 }
 
 export function revealPlatformLinkSecret(id: number) {

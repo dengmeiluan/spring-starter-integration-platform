@@ -291,6 +291,31 @@ const KNOWN_SCROLLERS = new Set([
   // 说明白名单条目必须靠「删掉试一次」来复核，光看注释和凭印象的量测都不够
   // （我第一次的探测脚本走错了路由，得到「从未触发」的错误结论）。
   'infra-resource-table-wrap',
+  // 2026-11-23 微信级扁平 v3：指标/筛选/工具栏在手机与窄档改为**横向滚动带**
+  // （微信小程序的横滑筛选语义：不把 7 个控件折成 5 行，也不缩成不可读的一列）。
+  // 这些带子的一屏只露出一部分，但每一项都可滑到，是设计选择而非内容撑破。
+  'infra-readout-band',
+  'connection-kpi-row',
+  'infra-connection-health-band',
+  'infra-connection-filter-row',
+  'infra-filter-chip-row',
+  'infra-toolbar-row',
+  'config-center-readout',
+  'mcp-kpi-row',
+  // 2026-11-23 v3.2：三处「本身就是一条轨」的控件——
+  // ①组件工作台导航：手机从 3 行按钮墙改一条 44px tab 轨；
+  // ②页头右簇动作：手机/平板从 wrap 两行改一条横滑动作带；
+  // ③连接页分段+动作：与类型分段同轨，避免独占第二行。
+  // 三处都保证「每一项都可滑到」且无横向裁切（本脚本另一条断言仍在守）。
+  'mcp-rail',
+  'page-masthead-aside',
+  // 来源目录 7 轨与契约代码块：数据网格/等宽命令，窄档保留横滚比压成竖排可读
+  'sources-directory',
+  'sources-contract-code',
+  // MCP 工具列/客户端网格：左轨 + 内容在 1280 档仍按最小宽度排，横滚是兜底
+  'mcp-tool-list',
+  'mcp-client-grid',
+  'mcp-table-actions',
   // 代码/命令块：长命令行本来就该横滚——它是等宽文本，折行会破坏可复制性
   'code.mcp-command-code',
   'pre.mcp-code-block',

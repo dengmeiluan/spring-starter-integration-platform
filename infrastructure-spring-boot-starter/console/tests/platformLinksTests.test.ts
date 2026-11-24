@@ -396,9 +396,12 @@ test('shell localizes antd components to zh-CN (1.0.10)', () => {
 });
 
 test('platform link cards clamp long url and remark to keep grid rows even (1.0.10)', () => {
-  // 长 URL 单行 + 备注两行 clamp（均带 tooltip 给全）——长文案卡不再撑高整行
+  // 长 URL 单行 + 备注单行 clamp（均带 tooltip 给全）——长文案卡不再撑高整行。
+  // 2026-11-23 v3.3：备注 rows:2 → 单行——rows:2 让备注长度直接决定卡高（同页实测
+  // 82/122/148/156/188 五档参差），单行 + tooltip 才能让卡片高度只随信息轨数量变化。
   assert.match(card, /platform-link-url" ellipsis=\{\{ tooltip: link\.url \}\}/);
-  assert.match(card, /ellipsis=\{\{ rows: 2, tooltip: link\.remark \}\}/);
+  assert.match(card, /className="platform-link-remark-text"[\s\S]{0,80}ellipsis=\{\{ tooltip: link\.remark \}\}/,
+    '备注必须单行 ellipsis + tooltip（rows:2 会按文案长度撑高卡片）');
 });
 
 test('Plan2-D3 平台链接对齐：共享卡片 primitive、令牌化、并入命令面板', () => {

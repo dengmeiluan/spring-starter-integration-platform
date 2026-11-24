@@ -21,34 +21,34 @@ test('亮色板 = 坐标台 v3 取值（中性底盘 / 纸面 / 下沉带 / 左�
   // 2026-11-14 v3：三层表面的取值中性化。旧值带明显绿味（#e9edeb / #f4f7f6 / #f7f9f8），
   // 大面积铺开时整页「发脏」——客户反馈「缺乏质感」。改法是**去掉绿味、只保留明度差**：
   // 层级由明度差表达（#f0f2f1 → #ffffff → #f6f8f7），不再由色相暗示。
-  assert.equal(light['shell-bg'], '#f0f2f1', '底盘 canvas 应为中性浅灰 #f0f2f1');
+  assert.equal(light['shell-bg'], '#f5f5f5', '底盘 canvas 应为微信浅灰 #f5f5f5');
   assert.equal(light['panel-bg'], '#ffffff', '纸面 surface 应为纯白');
   assert.equal(light['card-bg'], '#ffffff', '卡片与纸面同色（层级靠发丝与下沉带）');
-  assert.equal(light['muted-bg'], '#f6f8f7', '下沉带 sunken 应为 #f6f8f7');
-  assert.equal(light['sidebar-bg'], '#fbfcfc', '左轨比纸面低一档、比底盘亮一档');
-  assert.equal(light['border'], '#e3e8e7', '发丝刻度应为 #e3e8e7');
-  assert.equal(light['border-secondary'], '#cfd8d6', '次级结构线应为 #cfd8d6');
-  assert.equal(light['text'], '#0d1517', 'ink 主文本应为 #0d1517');
-  assert.equal(light['text-secondary'], '#4d5a5a', 'ink-2 应为 #4d5a5a');
+  assert.equal(light['muted-bg'], '#fafafa', '下沉带 sunken 应为 #fafafa');
+  assert.equal(light['sidebar-bg'], '#fafafa', '左轨使用微信浅灰导航面 #fafafa');
+  assert.equal(light['border'], '#ededed', '发丝应为微信分隔线 #ededed');
+  assert.equal(light['border-secondary'], '#e0e0e0', '次级结构线应为 #e0e0e0');
+  assert.equal(light['text'], '#191919', 'ink 主文本应为 #191919');
+  assert.equal(light['text-secondary'], '#5f6368', 'ink-2 应为 #5f6368');
   // 2026-11-14 可访问性修正：#78868a 对白底仅 3.77:1，低于 WCAG AA 小字要求的 4.5:1。
   // text-tertiary 是读数标签/表头/说明文字的主力色，实测全站 170 处文字不达标多由此色造成。
   // #647274 保留原青灰色相，对比度 5.00:1；与 text-secondary(7.18:1) 的明度差仍足够分层。
-  assert.equal(light['text-tertiary'], '#647274', 'ink-3 应为 #647274（对比度 5.00:1）');
-  assert.equal(light['primary'], '#0b6b5f', '信号色应为墨绿松石 #0b6b5f');
-  assert.equal(light['primary-bg'], '#e7f2ee', '选中软底应为 #e7f2ee');
-  assert.equal(light['success'], '#177a4b', '成功绿应为 #177a4b');
-  assert.equal(light['error'], '#a92c22', '失败砖红应为 #a92c22');
-  assert.equal(light['warning'], '#8a5a00', '待处理琥珀应为 #8a5a00');
+  assert.equal(light['text-tertiary'], '#6b7078', 'ink-3 应为 #6b7078（对比度 ≥4.5:1）');
+  assert.equal(light['primary'], '#0b7a3b', '行动绿应为 #0b7a3b（微信绿的可访问文字档）');
+  assert.equal(light['primary-bg'], '#e8f7ee', '选中软底应为 #e8f7ee');
+  assert.equal(light['success'], '#0b7a3b', '成功绿应为 #0b7a3b');
+  assert.equal(light['error'], '#c0392b', '失败红应为 #c0392b');
+  assert.equal(light['warning'], '#9a6200', '待处理琥珀应为 #9a6200');
 });
 
 test('暗色板 = 坐标台取值（近黑底盘 / 更暗左轨 / 亮松石）', () => {
-  assert.equal(dark['shell-bg'], '#0a0f10', '暗底盘应为 #0a0f10');
-  assert.equal(dark['panel-bg'], '#121a1c', '暗纸面应为 #121a1c');
-  assert.equal(dark['sidebar-bg'], '#0f1517', '暗左轨比暗纸面更暗（身份层在数据面之下）');
-  assert.equal(dark['muted-bg'], '#172123', '暗下沉带应为 #172123');
-  assert.equal(dark['border'], '#1f2a2c', '暗发丝应为 #1f2a2c');
-  assert.equal(dark['text'], '#e6efec', '暗 ink 应为 #e6efec');
-  assert.equal(dark['primary'], '#5ec8b4', '暗信号色应为 #5ec8b4（对比度）');
+  assert.equal(dark['shell-bg'], '#111111', '暗底盘应为微信深色 #111111');
+  assert.equal(dark['panel-bg'], '#191919', '暗纸面应为 #191919');
+  assert.equal(dark['sidebar-bg'], '#161616', '暗左轨应为 #161616');
+  assert.equal(dark['muted-bg'], '#222222', '暗下沉带应为 #222222');
+  assert.equal(dark['border'], '#2c2c2c', '暗发丝应为 #2c2c2c');
+  assert.equal(dark['text'], '#ededed', '暗 ink 应为 #ededed');
+  assert.equal(dark['primary'], '#4cd07d', '暗行动绿应为 #4cd07d（对比度）');
 });
 
 test('三层表面必须可分：canvas / surface / sunken 两两不同色（深度不靠投影）', () => {
@@ -62,7 +62,7 @@ test('三层表面必须可分：canvas / surface / sunken 两两不同色（深
   }
 });
 
-test('量级成立：读数 40px 明显大于标题 24px、正文 14px', () => {
+test('量级成立：读数 30px 明显大于标题 20px、正文 14px', () => {
   // 2026-11-14 v3：整条字阶上调。原因是客户反馈「不够大气」，
   // 诊断发现旧值 32/24/13.5/13/12/10.5 的问题不是字小，而是**字与字之间没有差**：
   // 正文 13、次要 12、字段标签 10.5，三级几乎同高，读起来像密集报表而非产品。
@@ -70,16 +70,16 @@ test('量级成立：读数 40px 明显大于标题 24px、正文 14px', () => {
   // 正文 13→14（当代管理界面的舒适下限）；字段标签 10.5→12（10.5 是报表语言）。
   const scale = INFRA_DESIGN_TOKENS.type;
   const size = (tier: keyof typeof scale) => Number.parseFloat(scale[tier].size);
-  assert.equal(scale.hero.size, '40px', '读数带应为 40px');
-  assert.equal(scale.display.size, '24px', '页面标题应为 24px');
+  assert.equal(scale.hero.size, '30px', '读数带应为 30px');
+  assert.equal(scale.display.size, '20px', '页面标题应为 20px');
   assert.equal(scale.body.size, '14px', '正文 14px');
   assert.equal(scale.group.size, '12px', '字段标签 12px');
   assert.equal(scale.tag.size, '11px', '徽标 11px（全站 9/10/10.5/11/11.5 五档归一到此）');
-  assert.ok(size('hero') >= size('display') * 1.5, '读数与标题的量级差不足 1.5×——仪表感不成立');
-  assert.ok(size('display') >= size('body') * 1.5, '标题与正文的量级差不足 1.5×');
+  assert.ok(size('hero') >= size('display') * 1.3, '读数与标题的量级差不足 1.3×——数据与标题需要可辨的层级');
+  assert.ok(size('display') >= size('body') * 1.3, '标题与正文的量级差不足 1.3×');
   // 字重纪律：读数用细体（300），其余不超过 600。
   // 粗体大数字是仪表盘套路；细体 40px 才是「读数」的冷静感。
-  assert.equal(scale.hero.weight, '300', '读数必须细体——粗体大数字是仪表盘套路');
+  assert.equal(scale.hero.weight, '600', '读数用 600——微信式数据字重，不再用 300 细体');
   assert.ok(
     Number(scale.title?.weight ?? scale.display.weight) <= 600,
     '标题字重不得超过 600——700 会显得廉价',
@@ -105,7 +105,7 @@ test('坐标台后不再有玻璃渐变、旧紫、旧系统蓝、二轮青墨�
   assert.doesNotMatch(darkValues, /#a78bfa/i, '旧暗色紫 #a78bfa 残留');
   assert.doesNotMatch(lightValues, /#1a63d8/i, '首轮系统蓝 #1a63d8 残留');
   assert.doesNotMatch(darkValues, /#6da8ff/i, '首轮暗色蓝 #6da8ff 残留');
-  assert.doesNotMatch(lightValues, /#0d5f63/i, '二轮青墨 #0d5f63 残留（应已压深为 #0b6b5f）');
+  assert.doesNotMatch(lightValues, /#0b6b5f/i, '坐标台墨绿 #0b6b5f 残留（v3 已切到行动绿 #0b7a3b）');
 });
 
 test('结构契约：左轨 + 读数带 + 目录行三件套必须在（壳层/共享切片/页面）', () => {

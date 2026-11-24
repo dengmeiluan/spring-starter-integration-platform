@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Typography } from 'antd';
+import { Button, Popover, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import { RelativeTime } from '../../utils/RelativeTime';
 import { formatDateTime, formatDuration } from '../../utils/datetime';
@@ -150,26 +150,12 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
   const snapshotCounts = snapshot ? scanSnapshotCounts(snapshot) : null;
   const snapshotTag = snapshot ? scanSnapshotStatusPresentation(snapshot.status) : null;
 
-  return (
-    <section className="sources-posture" aria-label="扫描态势" style={{ margin: '0 0 24px' }}>
-      <p style={{ margin: '0 0 8px', fontSize: 'var(--infra-font-size-group)', color: 'var(--qh-text-secondary)' }}>
-        <strong style={{ fontWeight: 600 }}>扫描态势</strong>
-        <span style={{ marginLeft: 8 }}>
-          定时扫描由后端调度（周期默认 5 分钟，宿主 yml 可配）；正常轮扫的时刻后端未下发，不展示轮扫倒计时——失败源退避重试的时刻是记录事实，悬停徽标可见
-        </span>
-        {/* 波15 W-B4：时戳挂 .infra-relative-time（同波 mono+tabular-nums 判例——
-            HH:mm:ss 数字宽度稳定，60s 刷新不横向抖动）；左距 8 与本节其余 marginLeft 同档 */}
-        {coverageUpdatedAt !== null ? (
-          <span
-            className="infra-relative-time"
-            style={{ marginLeft: 8, whiteSpace: 'nowrap' }}
-            title="本机最近一次向资源目录拉取扫描覆盖读数的时刻（每 60 秒自动刷新；刷新任务开始/完成时即时重拉）"
-          >
-            最后更新 {formatCoverageClock(coverageUpdatedAt)}
-          </span>
-        ) : null}
+  const detail = (
+    <div className="sources-posture-detail">
+      <p className="sources-posture-detail-note">
+        定时扫描由后端调度（周期默认 5 分钟，宿主 yml 可配）；正常轮扫的时刻后端未下发，
+        不展示轮扫倒计时——失败源退避重试的时刻是记录事实，悬停徽标可见。
       </p>
-
       {!signal ? (
         /* 诚实态：sources 未下发任何扫描字段且 coverage 缺失 = 后端未装配定时扫描
            （resource-catalog 未启用）或版本较旧。显示一句话，不摆空壳。 */
@@ -178,7 +164,7 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
         </Typography.Text>
       ) : (
         <>
-          <div className="infra-readout-band" aria-label="扫描覆盖读数" style={{ margin: '0 0 8px' }}>
+          <div className="infra-readout-band" aria-label="扫描覆盖读数">
             <div className="infra-readout-cell">
               <span className="infra-readout-value">{summary.success.toLocaleString()}</span>
               <span className="infra-readout-label">扫描成功</span>
@@ -203,7 +189,7 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
           {/* 失败优先切换（任务2）：目录序保序但 308+ 长列里失败源被淹没——排障入口
               一键浮顶。计数徽标与读数带「扫描失败」格同数（summary.failed），
               零失败时不出（无聚焦意义）。 */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 4px' }}>
+          <div className="sources-posture-detail-tools">
             {summary.failed > 0 ? (
               <SemanticTag tone="error">{summary.failed.toLocaleString()} 失败</SemanticTag>
             ) : null}
@@ -220,18 +206,9 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
               {failedFirst ? '恢复目录序' : '失败优先'}
             </Button>
           </div>
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
+          <ul className="sources-posture-source-list">
             {rows.map((row) => (
-              <li
-                key={row.sourceId}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  fontSize: 'var(--infra-font-size-tag)',
-                  minWidth: 0,
-                }}
-              >
+              <li key={row.sourceId}>
                 <ScanStatusBadge
                   status={row.status}
                   errorCode={row.errorCode}
@@ -239,13 +216,10 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
                   consecutiveFailures={row.consecutiveFailures}
                   nextAttemptAt={row.nextAttemptAt}
                 />
-                <span
-                  style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                  title={row.sourceId}
-                >
+                <span className="sources-posture-source-name" title={row.sourceId}>
                   {row.sourceLabel}
                 </span>
-                <span style={{ marginLeft: 'auto', color: 'var(--qh-text-tertiary)', whiteSpace: 'nowrap' }}>
+                <span className="sources-posture-source-time">
                   {row.lastSuccessAt ? (
                     <>上次成功 <RelativeTime value={row.lastSuccessAt} /></>
                   ) : (
@@ -260,29 +234,26 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
 
       {/* 最近一次手动刷新：抽屉即焚的补救面。快照只在本浏览器、只存最近一次，
           口径必须带「本地快照 · 时间」——它不是服务端事实，是这台机器看到的最后一次。 */}
-      <div style={{ borderTop: '1px solid var(--qh-border)', marginTop: 12, paddingTop: 10 }}>
-        <span style={{ fontSize: 'var(--infra-font-size-group)', color: 'var(--qh-text-secondary)', marginRight: 8 }}>
-          最近一次手动刷新
-        </span>
+      <div className="sources-posture-snapshot">
+        <span className="sources-posture-snapshot-label">最近一次手动刷新</span>
         {snapshot && snapshotTag ? (
           <>
             <SemanticTag tone={snapshotTag.tone}>{snapshotTag.label}</SemanticTag>
             <span
-              style={{ marginLeft: 8, fontSize: 'var(--infra-font-size-tag)', color: 'var(--qh-text-tertiary)' }}
+              className="sources-posture-snapshot-meta"
               title={isFreshSnapshot ? undefined : formatDateTime(snapshot.capturedAt)}
             >
               {isFreshSnapshot ? '本会话进行中' : `本地快照 · ${formatDateTime(snapshot.capturedAt)}`}
             </span>
-            {/* 波15 W-B4：左距 10 → 8——与本节其余 marginLeft 档统一（4/8 纪律） */}
-            <span style={{ marginLeft: 8, fontSize: 'var(--infra-font-size-tag)', color: 'var(--qh-text-secondary)' }}>
+            <span className="sources-posture-snapshot-meta">
               成功 {(snapshotCounts?.success ?? 0).toLocaleString()} · 失败 {(snapshotCounts?.failed ?? 0).toLocaleString()}
               {' · '}耗时 {formatDuration(snapshot.elapsedMs)}
             </span>
-            <div style={{ marginTop: 4, fontSize: 'var(--infra-font-size-tag)', color: 'var(--qh-text-tertiary)' }}>
+            <div className="sources-posture-snapshot-stage">
               {isFreshSnapshot ? `当前阶段：${resourceScanStageLabel(snapshot.stage)}` : `终态阶段：${resourceScanStageLabel(snapshot.stage)}`}
             </div>
             {snapshot.sourceOutcomes.length ? (
-              <div style={{ marginTop: 4, display: 'grid', gap: 2 }}>
+              <div className="sources-posture-outcomes">
                 {snapshot.sourceOutcomes.map((outcome) => {
                   /* R160 P0 逐源状态色：此前「来源名·状态·原因」全灰，成功失败靠
                      逐字读词。与上方 ScanStatusBadge 同语言——infra-dot 圆点族
@@ -298,7 +269,7 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
                   return (
                     <div
                       key={outcome.sourceKey}
-                      style={{ fontSize: 'var(--infra-font-size-tag)', color: 'var(--qh-text-secondary)' }}
+                      className="sources-posture-outcome"
                       title={failure ? `${failure.label}——${failure.hint}` : undefined}
                     >
                       <i className={dotClass} aria-hidden="true" />
@@ -312,10 +283,58 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
             ) : null}
           </>
         ) : (
-          <Typography.Text type="secondary" style={{ fontSize: 'var(--infra-font-size-tag)' }}>
+          <Typography.Text type="secondary" className="sources-posture-empty-snapshot">
             本浏览器尚无手动刷新快照——在资源中心发起「刷新来源」并完成后，此处可回看最近一次的阶段、逐源结果与耗时。
           </Typography.Text>
         )}
+      </div>
+    </div>
+  );
+
+  return (
+    <section className="sources-posture" aria-label="扫描态势">
+      <div className="sources-posture-bar">
+        <strong className="sources-posture-title">扫描态势</strong>
+        {!signal ? (
+          <span className="sources-posture-note">
+            定时扫描状态未下发：该后端可能未启用资源目录定时扫描，或版本较旧——来源目录与检索不受影响。
+          </span>
+        ) : (
+          <>
+            <span className="sources-posture-counts">
+              <span className="is-ok"><i className="infra-dot infra-dot-ok" aria-hidden="true" />成功 {summary.success.toLocaleString()}</span>
+              <span className={summary.partial > 0 ? 'is-warn' : ''}>部分 {summary.partial.toLocaleString()}</span>
+              <span className={summary.failed > 0 ? 'is-err' : ''}>失败 {summary.failed.toLocaleString()}</span>
+              <span>未扫 {summary.unscheduled.toLocaleString()}</span>
+              <span className="sources-posture-note">共 {summary.total.toLocaleString()} 个来源</span>
+            </span>
+            {summary.failed > 0 ? (
+              <SemanticTag tone="error">{summary.failed.toLocaleString()} 失败</SemanticTag>
+            ) : null}
+            {snapshot && snapshotTag ? (
+              <SemanticTag tone={snapshotTag.tone}>{snapshotTag.label}</SemanticTag>
+            ) : null}
+          </>
+        )}
+        {coverageUpdatedAt !== null ? (
+          <span className="sources-posture-updated">
+            <span
+              className="infra-relative-time"
+              title="本机最近一次向资源目录拉取扫描覆盖读数的时刻（每 60 秒自动刷新；刷新任务开始/完成时即时重拉）"
+            >
+              最后更新 {formatCoverageClock(coverageUpdatedAt)}
+            </span>
+          </span>
+        ) : null}
+        <Popover
+          trigger="click"
+          placement="bottomRight"
+          title="扫描明细"
+          content={detail}
+          overlayClassName="sources-posture-popover"
+        >
+          <Button type="text" size="small" className="sources-posture-more">明细</Button>
+        </Popover>
       </div>
     </section>
   );

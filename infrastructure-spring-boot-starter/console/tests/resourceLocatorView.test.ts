@@ -10,6 +10,7 @@ import {
   jsonHighlightTokens,
   errorPresentation,
   refreshSourceKey,
+  tableRowEstimateText,
   resourceFamilyPresentation,
   resourceDisplayName,
   resourceOverview,
@@ -1659,4 +1660,14 @@ test('resourceTypeTone 已知类型按三族恒定映射，未知回 neutral 且
   for (const tone of new Set(Object.values(expected))) {
     assert.ok(!semanticTones.has(tone), `资源类型分类色落进了语义状态档 ${tone}——两条通道必须正交`);
   }
+});
+
+test('tableRowEstimateText：估算值必须说「约」，null 必须说「不可得」而不是 0 行', () => {
+  // 估算口径来自 statistics 目录（TABLE_ROWS / reltuples），不是 COUNT(*)
+  assert.equal(tableRowEstimateText(48213), '约 48,213 行');
+  assert.equal(tableRowEstimateText(0), '约 0 行');
+  // 统计不可得 ≠ 空表：写成 0 行会让用户误判表是空的
+  assert.equal(tableRowEstimateText(null), '行数不可得');
+  assert.equal(tableRowEstimateText(undefined), '行数不可得');
+  assert.equal(tableRowEstimateText(Number.NaN), '行数不可得');
 });

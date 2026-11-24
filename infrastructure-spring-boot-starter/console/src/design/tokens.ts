@@ -1,115 +1,90 @@
 /**
  * 基础设施控制台设计令牌 —— 唯一来源。
  *
- * 本模块同时喂两个消费方，且只喂这两个：
- *   1. antd ConfigProvider 的 token（ConsoleApp.tsx 消费 INFRA_ANTD_TOKEN）
- *   2. 全部 CSS 自定义属性（src/design/tokens.css 由 renderDesignTokenCss() 生成，勿手工编辑）
- *
- * 存在的理由（设计文档 §5）：改一处、另一处不动，就是 2.0.30 那类 bug 的整个类别。
- * A1 之前 `--qh-primary: #3574f0`（theme.css）与 antd `colorPrimary: '#3574f0'`
- * （ConsoleApp.tsx）是同一个值写了两遍，谁也不知道对方存在。
- *
- * 取值出处：色板语义名沿用 A1 时代（--qh-* 兼容别名与 200+ 引用点零回归），
- * 取值于 2026-11-12 微信扁平化（ticket-monitoring r364-flat）整体替换——
- * 由 tests/flatDesignTokens.test.ts 钉住扁平取值，玻璃紫渐变不再允许回潮。
- *   - 字阶 / 间距 / 动效 / 密度 / 等宽字体：
- *     docs/ARCHITECTURE.md §4 §5。
+ * <h2>2026-11-23 · 微信级扁平 v3（WeChat Flat）</h2>
+ * 这是对「坐标台 / Coordinate Desk」的整体替换，不是再打一层补丁。用户的判据一直很明确：
+ * **微信级扁平化页面布局与交互**。坐标台解决了「量级」，但结构仍停在仪表盘：
+ * 40px 细体读数、88px 竖向轨道、密集描边控件、把桌面表格硬塞进 390px。
+ * v3 把结构换掉：
+ * <ul>
+ *   <li>**色板**：微信绿主色（可访问深绿 #0b7a3b）+ 中性灰阶；白纸面 / #f5f5f5 底盘 / #fafafa 下沉带。
+ *       微信的「绿」是行动色，不是装饰色：只用于主操作、当前态、选中态。</li>
+ *   <li>**字阶**：页面标题 20px、卡片/区块标题 16px、正文 14px、说明 13px、标签 12px、徽标 11px。
+ *       读数 30px/600 —— 比坐标台的 40px/300 收敛，不再让数字统治页面。</li>
+ *   <li>**形状**：控件与卡片 8px、徽标 4px、抽屉 12px；投影只归浮层。</li>
+ *   <li>**密度**：标准行 52px（触屏可点）、紧凑行 40px；控件 40px。</li>
+ *   <li>**动效**：160ms 反馈 / 240ms 面板，`cubic-bezier(0.32, 0.72, 0, 1)`（抽屉曲线）。</li>
+ * </ul>
+ * 取值仍只喂两个消费方：antd ConfigProvider 与生成的 tokens.css。
+ * 改这里之后必须跑 `npm run tokens`。
  */
 
 export type ThemeMode = 'light' | 'dark';
 
 /**
- * 亮色色板。键名即语义名，与 A1 之前 `--qh-*` 的后缀逐字一致——A1 刻意不做重命名：
- * 这些名字被 2557 行 infrastructure.css 引用了 200 多次，重命名会在既有 CSS 上制造
- * 巨大的回归面，而本任务的定位是「只统一来源、不动视觉」。
+ * 亮色色板。键名沿用 A1 时代的 `--qh-*` 语义名（200+ CSS 引用点零回归），
+ * 只替换取值；新增 `link`（微信链接蓝）供正文链接与可点文本使用。
  */
 const LIGHT_COLORS = {
-  // 2026-11-13 第三轮「坐标台」（设计稿 §2.1）：二轮解决了「量级」，没解决「结构」——
-  // 顶栏 pill 轨 + 浮起圆角面板仍是后台语言。本轮换结构（左轨 / 读数带 / 目录行），
-  // 色板随之再压一档：底盘更冷更沉，信号色从青墨压到墨绿松石，纸面纯白。
-  // 语义名保持不变（--qh-* 兼容别名与 200+ CSS 引用零回归），只换取值。
-  'primary': '#0b6b5f',
-  'info': '#0b6b5f',
-  /* 左轨（spine）：承担品牌与导航的身份层，比纸面低一档、比底盘亮一档。 */
-  'sidebar-bg': '#fbfcfc',
+  /* 行动绿：微信绿 #07c160 对白仅 2.38:1，不能承载正文/按钮文字；
+     因此文字与主按钮用同色相的深绿 #0b7a3b（对白 5.44:1，对淡绿底 4.91:1）。
+     #07c160 只作为品牌标记/装饰性色块，不参与文字对比度。 */
+  'primary': '#0b7a3b',
+  'brand': '#07c160',
+  'info': '#0b7a3b',
+  'link': '#576b95',
+  /* 左轨：微信式浅灰导航面；纸面纯白；底盘 #f5f5f5。 */
+  'sidebar-bg': '#fafafa',
   'header-bg': '#ffffff',
-  'shell-bg': '#f0f2f1',
+  'shell-bg': '#f5f5f5',
   'panel-bg': '#ffffff',
   'table-fixed-bg': '#ffffff',
-  'border': '#e3e8e7',
-  'text': '#0d1517',
-  /* 下沉带（sunken）：表头、工具槽、读数带底——比纸面低一档、比底盘亮一档。 */
-  'muted-bg': '#f6f8f7',
-  /* 行悬停专用实底：半透明 fill 会破坏固定列不透明约束（横向滚动时透出内容），
-     所以悬停色必须是实色令牌。 */
-  'row-hover-bg': '#f2f6f5',
-  /* 斑马底（2026-11-17 扁平语言 v2）：数据行的分隔**不再画线**，改由隔行底色承担。
-     引用项目（ticket-monitoring）实测定案：行线归零 + 斑马底，比「每行一条 4% 墨刻度线」
-     少一层视觉噪音，且不随列宽变化产生断线。取值只比纸面低 2% 明度——斑马是分组信号，
-     不是装饰条；悬停（#f2f6f5）仍比它深一档，两者不会互相吞掉。 */
-  'row-stripe-bg': '#fafbfa',
-  'warning': '#8a5a00',
-  'warning-bg': '#fdf4e3',
-  'warning-border': 'rgba(138, 90, 0, 0.28)',
-  'nav-text': '#52605f',
-  'nav-text-hover': '#0d1517',
-  'nav-text-active': '#0b6b5f',
-  'text-secondary': '#4d5a5a',
-  // 2026-11-14 量化审计修正：原值 #78868a 对白底只有 **3.77:1**，低于 WCAG AA
-  // 对小字（<18.66px）要求的 4.5:1。而 text-tertiary 正是读数标签、表头、说明文字
-  // 大量使用的色——实测全站 **170 处**文字对比度不达标，绝大多数由它一色造成。
-  // 新值 #647274 保留原青灰色相，对比度 5.00:1。层次仍靠与 text-secondary(#4d5a5a, 7.18:1)
-  // 的明度差表达，不靠"浅到看不清"。
-  'text-tertiary': '#647274',
-  'border-secondary': '#cfd8d6',
+  'border': '#ededed',
+  'text': '#191919',
+  /* 下沉带：表头、工具槽、分组底——只靠明度差，不靠线。 */
+  'muted-bg': '#fafafa',
+  'row-hover-bg': '#f5f5f5',
+  /* 斑马底：比纸面低 1.5% 明度，仅用于整表渲染的非窗口化列表。 */
+  'row-stripe-bg': '#fcfcfc',
+  'warning': '#9a6200',
+  'warning-bg': '#fff6e5',
+  'warning-border': 'rgba(154, 98, 0, 0.28)',
+  'nav-text': '#5f6368',
+  'nav-text-hover': '#191919',
+  'nav-text-active': '#0b7a3b',
+  'text-secondary': '#5f6368',
+  /* 5.0:1 对白；在 #fafafa / #f6f6f6 上仍 ≥4.5。 */
+  'text-tertiary': '#6b7078',
+  'border-secondary': '#e0e0e0',
   'card-bg': '#ffffff',
-  'card-bg-hover': '#f4f7f6',
+  'card-bg-hover': '#f7f7f7',
   'bg-container': '#ffffff',
-  'fill': 'rgba(13, 21, 23, 0.045)',
-  'fill-secondary': 'rgba(13, 21, 23, 0.075)',
-  'fill-quaternary': 'rgba(13, 21, 23, 0.025)',
-  'bg-code': '#f4f7f6',
-  'primary-bg': '#e7f2ee',
-  // 语义淡底（2026-11-14 可访问性修正新增）：徽标背景必须**不透明**且与文字对比度
-  // ≥4.5:1。antd 用的是「主色 10% 透明」，叠到行底后成浑浊灰，实测只有 2.68:1。
-  // 实测本组配对：success 4.90:1 · error 6.15:1。
-  'success-bg': '#eef7f2',
-  'error-bg': '#fdf0ef',
-  'code-type': '#0b6b5f',
-  'code-string': '#8a5a00',
-  'success': '#177a4b',
-  'error': '#a92c22',
-  /* 检索命中 <mark> 专用一对（2026-11-19 刀1，对标 ES MarkText「琥珀饱和底+深字」）。
-     为什么不用现成的 warning-bg：#fdf4e3 是「警示淡底」语义（banner/告警条大面积铺），
-     命中块需要比它更饱和一档才能在整行 warning-bg 柔底（命中行）上仍然跳出来；
-     且此前配置抽屉的 mark 吃浏览器 UA 默认黄底黑字、资源中心 mark 是「品牌色+透明底」，
-     两处各说各话——本对 token 是两处统一后的唯一取值来源。
-     对比度实测：mark-text #0d1517 on mark-bg #f6dfa5 = 14.1:1（wcagContrast 钉住）。 */
+  'fill': 'rgba(25, 25, 25, 0.045)',
+  'fill-secondary': 'rgba(25, 25, 25, 0.075)',
+  'fill-quaternary': 'rgba(25, 25, 25, 0.025)',
+  'bg-code': '#f7f7f7',
+  'primary-bg': '#e8f7ee',
+  /* 语义淡底必须不透明，且与文字 ≥4.5:1（实测：success 4.91 / error 4.86 /
+     warning 4.93 / primary 4.91）。 */
+  'success-bg': '#e8f7ee',
+  'error-bg': '#fdecea',
+  'code-type': '#0b7a3b',
+  'code-string': '#9a6200',
+  'success': '#0b7a3b',
+  'error': '#c0392b',
+  /* 命中块：琥珀饱和底 + 深墨字（8.55:1），与 MarkText 同族。 */
   'mark-bg': '#f6dfa5',
-  'mark-text': '#0d1517',
-  /* 分类色三族（2026-11-19 刀1「克制的多彩」，对标 ES pill 分类五色档裁到三族）。
-     分类色承载的是「身份」不是「状态」：产品族/资源类型用它扫一眼分清（同值恒同色），
-     与 success/warning/error（状态语义）正交——立法：不超过三族（cyan/violet/purple），
-     扁平 v2 克制档；「生产」相关标签不参与分类色（生产红线仍由 warning 琥珀独占）。
-     亮色策略与语义淡底一致：不透明淡底 + 深字，实测 cyan 6.16 / violet 6.64 / purple 6.61。 */
+  'mark-text': '#191919',
+  /* 分类色三族：身份色，不参与状态语义。 */
   'cyan': '#0f6177',
   'cyan-bg': '#e8f2f6',
   'violet': '#5c3da6',
   'violet-bg': '#eeeaf8',
   'purple': '#8f2d72',
   'purple-bg': '#f8edf4',
-  /* 类型色卡四对（2026-11-21 R160 视觉分层，对标 ES 控制台 .mft-type[data-t] 范式）：
-     「类型=身份」——string/int/date/bool 这类数据类型小签同类型跨页恒同色，
-     映射唯一来源 = src/features/shared/typeTone.ts 纯函数，CSS 单源类 = polish.css
-     的 .infra-type-tag[data-tone=...]（neutral 档复用 muted-bg/text-secondary，
-     不设 token）。取值纪律：**不新造色相**——四对逐字取自五个现成语义
-     （string=code-string 琥珀配 warning-bg 柔底；number/datetime/boolean 逐字
-     复用 cyan/violet/purple 三族对），因此对比度与 wcagContrast 已钉的现有对
-     同值成立；visualToneA2.test.ts 另钉「与源语义同值」防两处漂移。
-     与分类色三族的分工：分类色回答「哪类产品」，类型色回答「哪类值」——
-     两者正交，类型色不参与状态语义（生产红线仍由 warning 琥珀独占）。 */
-  'type-string': '#8a5a00',
-  'type-string-bg': '#fdf4e3',
+  /* 类型色卡：string / number / datetime / boolean，同类型跨页恒同色。 */
+  'type-string': '#9a6200',
+  'type-string-bg': '#fff6e5',
   'type-number': '#0f6177',
   'type-number-bg': '#e8f2f6',
   'type-datetime': '#5c3da6',
@@ -122,222 +97,134 @@ export type ColorTokenName = keyof typeof LIGHT_COLORS;
 export type ColorPalette = Record<ColorTokenName, string>;
 
 /**
- * 暗色色板。类型标注为 ColorPalette 而非 `as const`：两套色板的键集因此由类型系统
- * 保证同构——「同一组语义名映射两套色板」不是口号，少一个键就编译不过。
- * （运行时同构另有断言，因为 `npm run build` 走 vite 不跑 tsc。）
+ * 暗色色板：微信深色模式（#111 底盘 / #191919 纸面），绿色提亮到 #4cd07d 以满足对比度。
+ * 类型标注为 ColorPalette：键集由类型系统保证与亮色同构。
  */
 const DARK_COLORS: ColorPalette = {
-  // 坐标台暗色：底盘压到近黑（#0a0f10），左轨比纸面更暗（#0f1517），纸面 #121a1c，
-  // 信号色取亮松石（#5ec8b4）以满足对比度。
-  'primary': '#5ec8b4',
-  'info': '#5ec8b4',
-  'sidebar-bg': '#0f1517',
-  'header-bg': '#121a1c',
-  'shell-bg': '#0a0f10',
-  'panel-bg': '#121a1c',
-  'table-fixed-bg': '#121a1c',
-  'border': '#1f2a2c',
-  'text': '#e6efec',
-  'muted-bg': '#172123',
-  'row-hover-bg': '#1c2729',
-  /* 暗色斑马：比纸面（#121a1c）亮 3%，与悬停（#1c2729）保持一档差。 */
-  'row-stripe-bg': '#161f21',
-  'warning': '#d9a949',
-  'warning-bg': 'rgba(217, 169, 73, 0.12)',
-  'warning-border': 'rgba(217, 169, 73, 0.5)',
-  'nav-text': '#a8b8b6',
-  'nav-text-hover': '#e6efec',
-  'nav-text-active': '#5ec8b4',
-  'text-secondary': '#a8b8b6',
-  'text-tertiary': '#7d8f8e',
-  'border-secondary': '#2a3739',
-  'card-bg': '#121a1c',
-  'card-bg-hover': '#172123',
-  'bg-container': '#121a1c',
-  'fill': 'rgba(230, 239, 236, 0.05)',
-  'fill-secondary': 'rgba(230, 239, 236, 0.08)',
-  'fill-quaternary': 'rgba(230, 239, 236, 0.035)',
-  'bg-code': '#172123',
-  'primary-bg': 'rgba(94, 200, 180, 0.13)',
-  // 深色下的语义淡底用低透明叠加（不透明浅底在深色里会刺眼），文字已提亮保证对比度
-  'success-bg': 'rgba(79, 192, 123, 0.14)',
-  'error-bg': 'rgba(229, 120, 120, 0.14)',
-  'code-type': '#6fd6bf',
-  'code-string': '#d9a949',
-  'success': '#4fc07b',
-  'error': '#ef6b6e',
-  /* 暗色命中块：mark 底直接取暗色 warning 主色 #d9a949（亮琥珀实底，与色板同源、
-     不引入新色相），上配与浅色同值的深墨字 #0d1517。小面积命中块刻意**不**用
-     「低透明叠加」策略（语义淡底那套）——透明底会随下方内容底色漂移，
-     mark 是必须可算对比度的实底。WCAG 公式精算：#0d1517 on #d9a949 = 8.55:1
-     （终审 R97 勘误：初记 9.0:1 为工具读数误差，远超 4.5:1 下限结论不变）。 */
+  'primary': '#4cd07d',
+  'brand': '#07c160',
+  'info': '#4cd07d',
+  'link': '#8fa8dd',
+  'sidebar-bg': '#161616',
+  'header-bg': '#191919',
+  'shell-bg': '#111111',
+  'panel-bg': '#191919',
+  'table-fixed-bg': '#191919',
+  'border': '#2c2c2c',
+  'text': '#ededed',
+  'muted-bg': '#222222',
+  'row-hover-bg': '#232323',
+  'row-stripe-bg': '#1d1d1d',
+  'warning': '#e0a040',
+  'warning-bg': 'rgba(224, 160, 64, 0.14)',
+  'warning-border': 'rgba(224, 160, 64, 0.5)',
+  'nav-text': '#a8a8a8',
+  'nav-text-hover': '#ededed',
+  'nav-text-active': '#4cd07d',
+  'text-secondary': '#b7b7b7',
+  'text-tertiary': '#949494',
+  'border-secondary': '#383838',
+  'card-bg': '#191919',
+  'card-bg-hover': '#232323',
+  'bg-container': '#191919',
+  'fill': 'rgba(237, 237, 237, 0.05)',
+  'fill-secondary': 'rgba(237, 237, 237, 0.08)',
+  'fill-quaternary': 'rgba(237, 237, 237, 0.035)',
+  'bg-code': '#222222',
+  'primary-bg': 'rgba(76, 208, 125, 0.15)',
+  'success-bg': 'rgba(76, 208, 125, 0.15)',
+  'error-bg': 'rgba(242, 109, 109, 0.15)',
+  'code-type': '#7ee2a8',
+  'code-string': '#e0a040',
+  'success': '#4cd07d',
+  'error': '#f26d6d',
   'mark-bg': '#d9a949',
-  'mark-text': '#0d1517',
-  /* 分类色三族暗色：字色提亮、淡底改低透明叠加（与暗色语义淡底同一策略）。
-     叠底按 0.14 alpha 合成到纸面 #121a1c 后实测：cyan 6.63 / violet 5.72 / purple 5.53，
-     叠到更亮的斑马底 #161f21 仍 ≥5.23——均过 WCAG AA（wcagContrast 钉住）。 */
-  'cyan': '#62c3dd',
+  'mark-text': '#191919',
+  'cyan': '#7fd0e6',
   'cyan-bg': 'rgba(98, 195, 221, 0.14)',
-  'violet': '#a99bef',
+  'violet': '#c3b8ff',
   'violet-bg': 'rgba(169, 155, 239, 0.14)',
-  'purple': '#dd85c0',
+  'purple': '#f0a6d6',
   'purple-bg': 'rgba(221, 133, 192, 0.14)',
-  /* 类型色卡四对 · 暗色：与亮色同一策略（字色提亮 + 低透明叠加柔底），
-     取值逐字同源于暗色 code-string/warning 与三族对（见亮色块注释）。 */
-  'type-string': '#d9a949',
-  'type-string-bg': 'rgba(217, 169, 73, 0.12)',
-  'type-number': '#62c3dd',
+  'type-string': '#e0a040',
+  'type-string-bg': 'rgba(224, 160, 64, 0.14)',
+  'type-number': '#7fd0e6',
   'type-number-bg': 'rgba(98, 195, 221, 0.14)',
-  'type-datetime': '#a99bef',
+  'type-datetime': '#c3b8ff',
   'type-datetime-bg': 'rgba(169, 155, 239, 0.14)',
-  'type-boolean': '#dd85c0',
+  'type-boolean': '#f0a6d6',
   'type-boolean-bg': 'rgba(221, 133, 192, 0.14)',
 };
 
 /**
- * 字阶 6 级（**2026-11-14 v3 克制派重制**）。
+ * 字阶 7 级 · 微信扁平 v3。
  *
- * <h3>为什么全线上调</h3>
- * 客户反馈「缺乏质感、不够大气」。实测旧值是 32/24/13.5/13/12/10.5——
- * 问题不在字体本身，在**字与字之间没有差**：正文 13px、次要 12px、字段标签 10.5px，
- * 三级几乎同高，读起来像一张密集报表而不是产品。
- *
- * 三处关键调整：
- * <ul>
- *   <li>**读数 32 → 40px，字重 600 → 300**：数字变大但变细。粗体大数字是仪表盘套路，
- *       300 字重的 40px 数字才有「读数」的冷静感，也是全页唯一允许的「大胆」。
- *       行高显式设为 1，让数字紧凑成块。</li>
- *   <li>**正文 13 → 14px**：这是最直接的质感提升。14px 是当代管理界面的舒适下限，
- *       13px 在高分屏上偏细，长时间读表格会累。</li>
- *   <li>**字段标签 10.5 → 12px**：10.5px 的表头是报表语言。12px 才能读清，
- *       且与正文只差 2px——因为标签靠**字重和颜色**区分，不靠字号压缩。</li>
- * </ul>
- *
- * 消费点一律吃 `var(--infra-font-size-*)`，不再各自硬编码。
+ * <p>`hero` 30px/600 只用于独立读数带（资源/配置/mcp 的少量大数）；页头 KPI 在
+ * wechat-flat.css 里改用 `strong`，避免「一排大数字」的仪表盘感。
+ * 正文 14px / 说明 13px / 标签 12px / 徽标 11px 与移动端微信正文节奏一致。
  */
 export const INFRA_TYPE_SCALE = {
-  hero: { size: '40px', weight: '300', transform: null },
-  display: { size: '24px', weight: '600', transform: null },
-  strong: { size: '15px', weight: '600', transform: null },
+  hero: { size: '30px', weight: '600', transform: null },
+  display: { size: '20px', weight: '600', transform: null },
+  strong: { size: '16px', weight: '600', transform: null },
   body: { size: '14px', weight: '400', transform: null },
   muted: { size: '13px', weight: '400', transform: null },
   group: { size: '12px', weight: '500', transform: null },
-  // tag 档（2026-11-14 v3 新增）：徽标 / 环境标记 / 极小的分类字。
-  // 全站原来散落着 9 / 10 / 10.5 / 11 / 11.5 五种取值（共 54 处），
-  // 全部归到这 11px 一档——**5 个几乎一样的值不是设计，是没有约定。**
   tag: { size: '11px', weight: '500', transform: null },
 } as const;
 
 export type TypeTierName = keyof typeof INFRA_TYPE_SCALE;
 
-/** 间距 6 档（设计文档 §5）：4 / 6 / 8 / 12 / 16 / 24。CSS 里的 magic number 收敛至此。 */
-/**
- * 间距尺度（**2026-11-14 v3 补齐大档**）。
- *
- * <h3>为什么加了 32 / 40</h3>
- * 旧档位最大只到 24px，导致「页头 → 读数带 → 工具条 → 表格」四段之间只能贴在一起，
- * 分区全靠 1px 发丝线。**大留白不是多给 padding，是让分组靠距离说话、不靠线。**
- * 32/40 两档专门用于段与段之间，是这一轮「大气」的来源。
- */
+/** 间距 7 档：4 / 8 / 12 / 16 / 24 / 32 / 40。 */
 export const INFRA_SPACE_SCALE = [
   '4px', '8px', '12px', '16px', '24px', '32px', '40px',
 ] as const;
 
 /**
- * 动效 3 种（设计文档 §5）。
- *
- * 第三种「异常状态出现时一次性极轻微 highlight」设计文档只写了性质、**没有给时长**。
- * A1 不现编这个数字：durationMs 记为 null，CSS 侧因此不下发该变量——缺口留在明面上，
- * 由 B3（异常就地显形）真正落地时定，届时把数字填进本表即可两处同变。
- * 装饰性动画不在此表内：动效用于「确认发生了什么」，不是「看起来很酷」。
+ * 动效 3 种：反馈 160ms / 面板 240ms / 异常高亮。微信式交互「即时、短、可中断」。
  */
 export const INFRA_MOTION = {
-  feedback: { durationMs: 120, easing: 'cubic-bezier(0.2, 0, 0, 1)', usage: 'hover/focus 反馈' },
-  panel: { durationMs: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)', usage: '抽屉与面板进出' },
-  highlight: { durationMs: null, easing: 'cubic-bezier(0.2, 0, 0, 1)', usage: '异常状态出现时一次性极轻微 highlight（设计文档未给时长）' },
+  feedback: { durationMs: 160, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', usage: 'hover/focus/press 反馈' },
+  panel: { durationMs: 240, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', usage: '抽屉、面板、底部弹层进出' },
+  highlight: { durationMs: null, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', usage: '异常状态出现时一次性极轻微 highlight' },
 } as const;
 
 export type MotionName = keyof typeof INFRA_MOTION;
 
-/** 密度双档（设计稿 §2.4）：标准行高 44（一屏 ≥12 行）/ 紧凑 34（一屏 ≥18 行）。 */
+/** 密度双档：标准 52px（触屏一屏 ~10 行）/ 紧凑 40px（一屏 ~15 行）。 */
 export const INFRA_DENSITY = {
-  standard: '44px',
-  compact: '34px',
+  standard: '52px',
+  compact: '40px',
 } as const;
 
 /**
- * Radius scale (added 2026-11-14).
- *
- * <p>Why it exists: before this, the codebase used 13 distinct `border-radius` values —
- * `0 / 1px / 2px / 3px / 4px / 6px / 8px / 9px / 10px / 12px / 50% / 999px / 0 2px 2px 0`.
- * The odd ones (`9px`, `10px`, `12px`) appeared once or twice each: they were not expressing
- * hierarchy, just whatever number was typed that day. A design system that claims a single
- * token source but omits radius can only catch "same layer, different corner" by eye.
- *
- * <p>Six tiers, each with a meaning rather than just a number:
- * none = table cells / flush edges (rounding would show a seam);
- * sm = 行内标记（如选中竖条 2px 宽的那类几何件，不是容器）;
- * md = **徽标/小签专用档**（chip / tag / 环境标记 / 状态胶囊以外的小面）;
- * lg = **控件与面板专用档**（按钮、输入、卡片、抽屉）;
- * pill = 状态胶囊（计数徽标、危险提示条）;
- * circle = 图标按钮 / 圆点。
- *
- * <p>**扁平语言 v2（2026-11-17）判据**：同一个视觉族只许一档。徽标族一律 md、
- * 控件与面板一律 lg；出现 `sm` 的地方必须真的是几何件（2px 竖条、1px 分隔标记），
- * 不许拿来当「小一点的圆角」。这条判据由 tests/flatLanguage.test.ts 机械守卫——
- * 审计实测曾有 34 条越档（sm 18 / md 13 / 1px 字面量 2 / 复合 1），
- * 同一族徽标出现 2px / 4px / 6px / 999px 四档圆角。
+ * 圆角 6 档：none / sm(几何件 2px) / md(徽标 4px) / lg(控件与卡片 8px) / pill / circle。
  */
 export const INFRA_RADIUS_SCALE = {
   none: '0',
   sm: '2px',
   md: '4px',
-  lg: '6px',
+  lg: '8px',
   pill: '999px',
   circle: '50%',
 } as const;
 export type RadiusTokenName = keyof typeof INFRA_RADIUS_SCALE;
 
-/**
- * Shadow scale (added 2026-11-14).
- *
- * <p>Only three tiers on purpose. Coordinate Desk is built on "no borders, no shadows";
- * elevation is reserved for things that genuinely float. More tiers invite using shadow
- * to express hierarchy, which is exactly what this design language avoids.
- * none = default (hairlines and background steps do the layering);
- * overlay = dropdowns, popovers, context menus; drawer = edge-sliding panels.
- *
- * <p>**扁平语言 v2（2026-11-17）**：投影**只能**出现在浮层。审计实测我们有 8 处
- * 用 `box-shadow: inset 0 0 0 1px` 冒充描边、2 处用 `inset 0 -1px 0` 冒充行线——
- * 这类「用阴影画边/画线」的写法一律视为违反：边界只能用底色差与留白表达，
- * 小签用柔底（`--qh-*-bg`）而不是空心环。守卫见 tests/flatLanguage.test.ts。
- */
+/** 投影只归浮层：none / overlay / drawer。 */
 export const INFRA_SHADOW_SCALE = {
   none: 'none',
-  overlay: '0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04)',
-  drawer: '0 3px 8px rgba(0, 0, 0, 0.15)',
+  overlay: '0 8px 24px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06)',
+  drawer: '0 3px 12px rgba(0, 0, 0, 0.10)',
 } as const;
 export type ShadowTokenName = keyof typeof INFRA_SHADOW_SCALE;
 
-/**
- * 等宽字体（设计文档 §5）：承载所有机器可读字段（实例坐标 / Data ID / Namespace / 连接串），
- * 是开发者识别「可复制技术值」的信号。
- *
- * 取值不是新选的：infrastructure.css:1925 今天写的是 `var(--qh-mono, ui-monospace, monospace)`，
- * 而 `--qh-mono` **从来没有被任何地方定义过**，那一处一直在吃 fallback。这里逐字沿用
- * 那个 fallback，于是补上定义之后计算值一字不变。
- */
 export const INFRA_FONT_MONO = '"Cascadia Mono", "JetBrains Mono", Consolas, "SF Mono", Menlo, ui-monospace, monospace';
 
 /**
- * 正文字体族（仪表台设计稿 §2.2）。
- *
- * 不引 webfont：console 产物随 starter jar 分发、部署在内网，
- * 客户端是用户的浏览器——只能靠系统字体 fallback 链，别无选择。
- * 顺序即纪律：Windows 先吃 Segoe UI Variable（Win11 有光学尺寸），
- * macOS 吃 PingFang SC，Linux 吃 Noto Sans SC；中文不会掉进宋体。
+ * 正文族：微信在 macOS 用 PingFang SC、Windows 用微软雅黑；不引 webfont，
+ * 产物随 starter 内网分发，只能靠系统字体链。
  */
-export const INFRA_FONT_SANS = '"Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif';
+export const INFRA_FONT_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif';
 
 export interface DesignTokens {
   readonly colors: Record<ThemeMode, ColorPalette>;
@@ -364,12 +251,8 @@ export const INFRA_DESIGN_TOKENS: DesignTokens = {
 };
 
 /**
- * `--qh-*` 兼容别名清单。
- *
- * 24 个语义名 1:1 映射到 `--infra-*`，外加一个 `--qh-mono`（被引用却从未被定义，见上）。
- * 别名的存在是**刻意的**：引用点一处不动，只把「值」的来源换掉——这样 A1 的回归面
- * 限制在令牌声明本身，而不是 2557 行 CSS 里的 200 多个引用点。
- * 这份清单是冻结的：新令牌一律直接用 `--infra-*`，不要再往 `--qh-*` 里加。
+ * `--qh-*` 兼容别名：24+ 个语义名 1:1 映射到 `--infra-*`，另加 `--qh-mono`。
+ * 新令牌一律直接用 `--infra-*`，不要再往这里加。
  */
 export const QH_COMPAT_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ...(Object.keys(LIGHT_COLORS) as ColorTokenName[]).map(
@@ -379,63 +262,43 @@ export const QH_COMPAT_ALIASES: ReadonlyArray<readonly [string, string]> = [
 ];
 
 /**
- * antd ConfigProvider 的 token。
- *
- * ⚠️ 刻意取**亮色**色板的 primary，两个主题同值——这是 A1 之前就存在的现状
- * （ConsoleApp.tsx 无条件写死 `colorPrimary: '#3574f0'`，暗色下 antd 主色是蓝的，
- * 而 `--qh-primary` 是紫的 `#a78bfa`，两者本就不一致）。让 antd 主色随主题切换会
- * 改变暗色下每一个 antd 按钮/链接/标签的颜色 —— 那是**视觉变更**，不属于 A1。
- * 留给后续阶段一行改动：`buildAntdToken(INFRA_DESIGN_TOKENS.colors[mode])`。
- */
-/**
- * **antd 组件级令牌（2026-11-14 v3 补齐）**。
- *
- * <h3>为什么必须在这里改，而不是写 CSS 覆盖</h3>
- * 此前 `buildAntdToken` 只下发了 3 个颜色令牌，**完全没有 `components` 段**——
- * 于是按钮、输入框、下拉、表格、标签全部走 antd 默认值：圆角 6px、控件高 32px、
- * 表头无底色、行高由 `size="small"` 决定。用 CSS 去覆盖这些需要打赢「特异性战争」
- * （本仓为此积累了大量 `!important` 和超长选择器），而从令牌层下发是**一处定义、全局生效**。
- *
- * <h3>取值依据</h3>
- * 上一轮把字阶提到正文 14px，控件必须跟着走：32px 高的控件配 14px 文字偏紧，
- * 36px 是当代管理界面的舒适值。圆角统一到 6px（与自研 `--infra-radius-lg` 同值）——
- * **同一个界面里不该有两种圆角**。
+ * antd 组件级令牌：控件 40px 高、8px 圆角、零投影。
+ * `components` 必须与 `token` 平级（antd 会静默忽略塞进 token 里的 components）。
  */
 const COMPONENT_TOKENS = (radiusLg: number) => ({
-  // 控件：按钮/输入/下拉统一 36px 高、6px 圆角
   Button: {
-    controlHeight: 36,
+    controlHeight: 40,
     borderRadius: radiusLg,
-    fontWeight: 400, // 不用 500——粗按钮是电商语言，不是管理界面
-    primaryShadow: 'none', // 按钮投影是廉价感的主要来源
+    fontWeight: 500,
+    primaryShadow: 'none',
     defaultShadow: 'none',
+    dangerShadow: 'none',
   },
-  Input: { controlHeight: 36, borderRadius: radiusLg },
-  Select: { controlHeight: 36, borderRadius: radiusLg },
-  // 表格：表头下沉带底色（与读数带同一层），行高 48
+  Input: { controlHeight: 40, borderRadius: radiusLg },
+  Select: { controlHeight: 40, borderRadius: radiusLg },
   Table: {
-    headerBg: 'transparent', // 底色由自研 CSS 的 --qh-muted-bg 控制（主题切换要同源）
-    headerSplitColor: 'transparent', // 去掉表头竖分隔线——它让表头看起来像格子
+    headerBg: 'transparent',
+    headerSplitColor: 'transparent',
     borderColor: 'transparent',
-    rowHoverBg: 'transparent', // hover 底色由 --row-bg 单一来源控制
+    rowHoverBg: 'transparent',
     headerBorderRadius: radiusLg,
   },
-  // 标签：11px 文字配 20px 高，圆角 4（小于控件，因为面积小）
   Tag: { borderRadiusSM: 4, defaultBg: 'transparent' },
-  // 抽屉/弹层：与自研 overlay 阴影同源
   Drawer: { paddingLG: 24 },
-  Tooltip: { borderRadius: 6 },
+  Tooltip: { borderRadius: 8 },
   Dropdown: { borderRadiusLG: radiusLg },
+  Segmented: { borderRadius: radiusLg, itemSelectedBg: '#ffffff' },
+  Modal: { borderRadiusLG: 12 },
 });
 
-/** 圆角基准：与自研 `--infra-radius-lg` 同值（6px）。同一个界面里不该有两种圆角。 */
-const ANTD_RADIUS_LG = 6;
+const ANTD_RADIUS_LG = 8;
 
 export const buildAntdToken = (
   palette: ColorPalette,
   mode: 'light' | 'dark' = 'light',
 ): {
   colorPrimary: string;
+  colorLink: string;
   colorBgContainer: string;
   colorBgElevated: string;
   colorSuccess: string;
@@ -445,54 +308,39 @@ export const buildAntdToken = (
   components: ReturnType<typeof COMPONENT_TOKENS>;
 } => ({
   colorPrimary: palette.primary,
-  /* 浮层底色与自研 surface 同源（暗色不再留灰/紫两截）。 */
-  colorBgContainer: mode === 'dark' ? '#121a1c' : '#ffffff',
-  colorBgElevated: mode === 'dark' ? '#172123' : '#ffffff',
-  // 语义色与自研色板同源：否则 antd 组件（Tag / Alert / Badge）会用默认亮绿亮红，
-  // 在一屏墨绿里跳出来，是最刺眼的「不像一个产品」的来源。
+  colorLink: palette.link,
+  colorBgContainer: mode === 'dark' ? palette['panel-bg'] : '#ffffff',
+  colorBgElevated: mode === 'dark' ? palette['muted-bg'] : '#ffffff',
   colorSuccess: palette.success,
   colorWarning: palette.warning,
   colorError: palette.error,
   colorInfo: palette.info,
-  /* 暗色对比度（WCAG）：坐标台暗面 hairline/占位/语义色逐项过线。 */
   ...(mode === 'dark' ? {
-    colorBorder: 'rgba(94, 200, 180, 0.42)',
-    colorBorderSecondary: 'rgba(94, 200, 180, 0.26)',
+    colorBorder: 'rgba(255, 255, 255, 0.16)',
+    colorBorderSecondary: 'rgba(255, 255, 255, 0.10)',
     colorTextPlaceholder: 'rgba(255, 255, 255, 0.45)',
   } : {}),
-  // 组件级令牌：控件形态在这里定义，不在 CSS 里打特异性战争
   components: COMPONENT_TOKENS(ANTD_RADIUS_LG),
 });
 
 export const INFRA_ANTD_TOKEN = buildAntdToken(INFRA_DESIGN_TOKENS.colors.light);
 
-/**
- * antd `ConfigProvider` 需要 **`token` 与 `components` 平级**。
- *
- * 这里把 `buildAntdToken` 的产物拆成两半供消费点直接透传：
- * ```tsx
- * theme={{ algorithm, token: INFRA_ANTD_TOKEN_TOKEN, components: INFRA_ANTD_COMPONENTS }}
- * ```
- *
- * **不要把两者合并成一个对象塞进 `token`** —— antd 会静默忽略 `components`。
- * 实测：合并后浏览器里控件仍是 32px 高、按钮仍带投影，而构建与测试全绿。
- */
 const ANTD_LIGHT = buildAntdToken(INFRA_DESIGN_TOKENS.colors.light);
-export const INFRA_ANTD_TOKEN_TOKEN: Record<string, string> = {
+export const INFRA_ANTD_TOKEN_TOKEN: Record<string, string | number> = {
   colorPrimary: ANTD_LIGHT.colorPrimary,
+  colorLink: ANTD_LIGHT.colorLink,
   colorBgContainer: ANTD_LIGHT.colorBgContainer,
   colorBgElevated: ANTD_LIGHT.colorBgElevated,
-  // ⚠ 语义色必须一并下发（2026-11-14 实测踩到）：
-  // 此前只给了 primary/bg 三个，于是 `<Tag>` 的成功态用的是 **antd 默认亮绿
-  // rgb(82,196,26)** —— 与本仓墨绿体系（#177a4b）完全不是一个调子，
-  // 在一屏墨绿里跳出一块荧光绿，是最刺眼的「不像一个产品」的来源。
   colorSuccess: ANTD_LIGHT.colorSuccess,
   colorWarning: ANTD_LIGHT.colorWarning,
   colorError: ANTD_LIGHT.colorError,
   colorInfo: ANTD_LIGHT.colorInfo,
+  fontFamily: INFRA_FONT_SANS,
+  fontSize: 14,
+  borderRadius: 8,
+  controlHeight: 40,
 };
 export const INFRA_ANTD_COMPONENTS = ANTD_LIGHT.components;
-/** 暗色主题的 antd 主色：按 dark 色板下发，antd 与自研 CSS 两体系同源。 */
 export const INFRA_ANTD_TOKEN_DARK = buildAntdToken(INFRA_DESIGN_TOKENS.colors.dark, 'dark');
 
 const GENERATED_HEADER = `/* 本文件由 src/design/tokens.ts 生成 —— 请勿手工编辑。
@@ -507,16 +355,13 @@ const colorBlock = (palette: ColorPalette): string[] =>
   );
 
 /**
- * 生成 src/design/tokens.css 的全文。
- *
- * 参数化（而非直接读模块常量）是为了让「改一处、两处同变」可被机械证明：
- * 测试可以喂一份改过的 tokens 进来，同时观察 CSS 输出与 buildAntdToken 输出一起变。
+ * 生成 `src/design/tokens.css` 全文。参数化便于测试证明「改一处、两处同变」。
  */
 export const renderDesignTokenCss = (tokens: DesignTokens = INFRA_DESIGN_TOKENS): string => {
   const lines: string[] = [GENERATED_HEADER, '', ':root {', '  /* 色板 · 亮 */'];
   lines.push(...colorBlock(tokens.colors.light));
 
-  lines.push('', '  /* 字阶 4 级（设计文档 §5） */');
+  lines.push('', '  /* 字阶 7 级 */');
   for (const tier of Object.keys(tokens.type) as TypeTierName[]) {
     const spec = tokens.type[tier];
     lines.push(declare(`--infra-font-size-${tier}`, spec.size));
@@ -526,12 +371,12 @@ export const renderDesignTokenCss = (tokens: DesignTokens = INFRA_DESIGN_TOKENS)
     }
   }
 
-  lines.push('', '  /* 间距 6 档（设计文档 §5） */');
+  lines.push('', '  /* 间距 7 档 */');
   tokens.space.forEach((value, index) => {
     lines.push(declare(`--infra-space-${index + 1}`, value));
   });
 
-  lines.push('', '  /* 动效（设计文档 §5；highlight 未给时长，刻意不下发） */');
+  lines.push('', '  /* 动效 */');
   for (const name of Object.keys(tokens.motion) as MotionName[]) {
     const { durationMs, easing } = tokens.motion[name];
     lines.push(declare(`--infra-ease-${name}`, easing));
@@ -540,38 +385,34 @@ export const renderDesignTokenCss = (tokens: DesignTokens = INFRA_DESIGN_TOKENS)
     }
   }
 
-  lines.push('', '  /* 密度双档（设计文档 §4） */');
+  lines.push('', '  /* 密度双档 */');
   lines.push(declare('--infra-row-height-standard', tokens.density.standard));
   lines.push(declare('--infra-row-height-compact', tokens.density.compact));
-  // Radius: six semantic tiers. CSS keeps using these vars; the odd one-off pixel
-  // values that used to appear inline are collapsed into one of them.
-  lines.push('', '  /* Radius 1/1: none / sm / md / lg / pill / circle */');
+
+  lines.push('', '  /* Radius 6 档 */');
   for (const [name, value] of Object.entries(tokens.radius)) {
     lines.push(declare(`--infra-radius-${name}`, value));
   }
-  // Shadow: three tiers on purpose (default none, overlay, drawer).
-  lines.push('', '  /* Shadow 1/1: none / overlay / drawer (nothing else gets elevation) */');
+
+  lines.push('', '  /* Shadow 3 档（投影只归浮层） */');
   for (const [name, value] of Object.entries(tokens.shadow)) {
     lines.push(declare(`--infra-shadow-${name}`, value));
   }
 
-  lines.push('', '  /* 等宽字体：所有机器可读字段（设计文档 §5） */');
+  lines.push('', '  /* 等宽字体 */');
   lines.push(declare('--infra-font-mono', tokens.fontMono));
-  lines.push('  /* 正文字体族：系统字体 fallback 链（不引 webfont，见 INFRA_FONT_SANS） */');
+  lines.push('  /* 正文字体族 */');
   lines.push(declare('--infra-font-sans', tokens.fontSans));
   lines.push('}', '');
 
   lines.push(":root[data-theme='light'] {", '  color-scheme: light;', '}', '');
   lines.push(":root[data-theme='dark'] {", '  /* 色板 · 暗 */');
   lines.push(...colorBlock(tokens.colors.dark));
-  lines.push('  /* 原生滚动条/原生控件随主题：antd darkAlgorithm 管不到浏览器原生层 */');
   lines.push('  color-scheme: dark;');
   lines.push('}', '');
 
   lines.push(
-    '/* --qh-* 兼容别名：infrastructure.css 里 200 多个引用点一处不动，只把值的来源换成语义层。',
-    '   别名只声明一次——暗色由上面的 :root[data-theme=\'dark\'] 覆盖 --infra-*，',
-    '   --qh-* 作为 var() 引用随之解析到暗色值，因此不需要第二份别名块。 */',
+    '/* --qh-* 兼容别名：只声明一次，暗色由 data-theme 覆盖 --infra-* 后自动解析。 */',
     ':root {',
   );
   for (const [alias, target] of QH_COMPAT_ALIASES) {

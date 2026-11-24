@@ -36,6 +36,7 @@ const CSS_FILES = [
   'platform-links.css',
   'config-center.css',
   'mcp-tools.css',
+  'wechat-flat.css',
 ];
 
 const style = (name: string) =>

@@ -602,6 +602,9 @@ export function tableMetadataMock(resourceKey) {
       { name: 'PRIMARY', primary: true, unique: true, columns: ['id'], prefixLengths: [null] },
       { name: 'idx_symbol_time', primary: false, unique: false, columns: ['symbol', 'trade_time'], prefixLengths: [null, null] },
     ],
+    // v3.3：数据量估算样例（合成数据；真实后端来自 statistics 目录而非 COUNT(*)）
+    estimatedRows: 48213,
+    estimatedRowsSource: 'information_schema.tables.TABLE_ROWS',
     ddl,
     ddlSections: null,
     ddlTruncated: false,

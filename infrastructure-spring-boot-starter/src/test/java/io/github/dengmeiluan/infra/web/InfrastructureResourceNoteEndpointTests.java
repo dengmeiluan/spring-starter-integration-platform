@@ -9,6 +9,9 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceNoteSaveRequest;
 import io.github.dengmeiluan.infra.spi.InfrastructureAuditEnrichment;
+import io.github.dengmeiluan.infra.vo.InfrastructureCatalogStatsVO;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceNoteVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
 import org.junit.jupiter.api.Test;
@@ -37,6 +40,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -257,5 +261,20 @@ public class InfrastructureResourceNoteEndpointTests {
                 InfrastructureResourceLocatorController.class.getAnnotation(RequestMapping.class);
         assertNotNull(mapping);
         assertEquals("/api/infrastructure/resource-locator", mapping.value()[0]);
+    }
+
+    @Test
+    public void catalogStatsSendsEtagAndHonorsIfNoneMatch() {
+        when(service.catalogStats(any())).thenReturn(new InfrastructureCatalogStatsVO());
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        ResponseEntity<?> first = controller.catalogStats(request, null);
+        assertEquals(200, first.getStatusCodeValue());
+        String etag = first.getHeaders().getETag();
+        assertTrue(etag != null && etag.startsWith("\""), "catalog-stats 未下发 ETag");
+        assertTrue(String.valueOf(first.getHeaders().getCacheControl()).contains("max-age=30"),
+                "catalog-stats 未下发 30s 私有缓存：" + first.getHeaders().getCacheControl());
+
+        ResponseEntity<?> second = controller.catalogStats(request, etag);
+        assertEquals(304, second.getStatusCodeValue(), "If-None-Match 命中时未回 304");
     }
 }

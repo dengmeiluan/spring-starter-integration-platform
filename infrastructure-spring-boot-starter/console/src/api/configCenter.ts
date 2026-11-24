@@ -107,6 +107,21 @@ export async function listConfigNamespaces(): Promise<ConfigNamespace[]> {
   return data ?? [];
 }
 
+/**
+ * 可见命名空间的配置条数（2026-11-23 v3.2）：服务端 4 路并发 + 800ms 预算，
+ * 一次返回 namespaceId → count；不可得项为 -1（未知，不是 0）。
+ * 旧后端没有该端点时调用方可回退到逐空间 pageSize=1 的补齐链。
+ */
+export async function listConfigNamespaceCounts(
+  options?: { refresh?: boolean },
+): Promise<Record<string, number>> {
+  // refresh=true 穿透服务端 60s 条数缓存（页面「刷新」按钮专用）。
+  const data = await request.get<unknown, Record<string, number>>(`${BASE}/namespace-counts`, {
+    params: options?.refresh ? { refresh: true } : {},
+  });
+  return data ?? {};
+}
+
 export async function listConfigEntries(params: {
   namespaceId: string;
   group?: string;
@@ -139,9 +154,16 @@ export async function listConfigEntries(params: {
  *
  * <p>语义边界：只匹配 **group 名**（不含 dataId）。要连 dataId 一起搜，仍需走配置列表接口。
  */
-export async function listConfigGroups(keyword?: string): Promise<ConfigGroupRef[]> {
+export async function listConfigGroups(
+  keyword?: string,
+  options?: { refresh?: boolean },
+): Promise<ConfigGroupRef[]> {
   const data = await request.get<unknown, ConfigGroupRef[]>(`${BASE}/groups`, {
-    params: keyword && keyword.trim() ? { keyword: keyword.trim() } : {},
+    params: {
+      ...(keyword && keyword.trim() ? { keyword: keyword.trim() } : {}),
+      // refresh=true 强制服务端重建索引（页面「刷新」按钮专用，穿透 60s 缓存）。
+      ...(options?.refresh ? { refresh: true } : {}),
+    },
     timeout: 60_000,
   });
   return data ?? [];
@@ -343,6 +365,94 @@ export async function deleteConfig(params: {
     dataId: data?.dataId ?? params.dataId,
     deletedMd5: data?.deletedMd5 ?? null,
     deletedAtEpochMs: Number(data?.deletedAtEpochMs ?? 0),
+  };
+}
+
+/**
+ * 批量写结果（2026-11-23）：HTTP 200 不代表全部成功，必须逐条对账。
+ * 后端上限 20 条/次，逐条复用单条 CAS 与守卫链。
+ */
+export interface ConfigBatchItemResult {
+  namespaceId: string | null;
+  group: string | null;
+  dataId: string | null;
+  success: boolean;
+  code: string | null;
+  message: string | null;
+}
+
+export interface ConfigBatchResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: ConfigBatchItemResult[];
+}
+
+export async function batchDeleteConfigs(
+  items: Array<{
+    namespaceId: string;
+    group?: string;
+    dataId: string;
+    expectedMd5?: string | null;
+  }>,
+): Promise<ConfigBatchResult> {
+  const data = await request.post<unknown, unknown>(`${BASE}/batch-delete`, {
+    items: items.map((item) => ({
+      namespaceId: item.namespaceId,
+      ...(item.group ? { group: item.group } : {}),
+      dataId: item.dataId,
+      ...(item.expectedMd5 ? { expectedMd5: item.expectedMd5 } : {}),
+    })),
+  }, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+  }) as Partial<ConfigBatchResult> | null;
+  return normalizeConfigBatchResult(data);
+}
+
+export async function batchPublishConfigs(
+  items: Array<{
+    namespaceId: string;
+    group?: string;
+    dataId: string;
+    content: string;
+    baseMd5: string;
+    betaIps?: string;
+  }>,
+): Promise<ConfigBatchResult> {
+  const data = await request.post<unknown, unknown>(`${BASE}/batch-publish`, {
+    items: items.map((item) => ({
+      namespaceId: item.namespaceId,
+      ...(item.group ? { group: item.group } : {}),
+      dataId: item.dataId,
+      content: item.content,
+      baseMd5: item.baseMd5,
+      ...(item.betaIps ? { betaIps: item.betaIps } : {}),
+    })),
+  }, {
+    timeout: 60_000,
+    suppressGlobalError: true,
+  }) as Partial<ConfigBatchResult> | null;
+  return normalizeConfigBatchResult(data);
+}
+
+function normalizeConfigBatchResult(data: Partial<ConfigBatchResult> | null): ConfigBatchResult {
+  const results = Array.isArray(data?.results)
+    ? data!.results.map((item) => ({
+      namespaceId: item?.namespaceId ?? null,
+      group: item?.group ?? null,
+      dataId: item?.dataId ?? null,
+      success: Boolean(item?.success),
+      code: item?.code ?? null,
+      message: item?.message ?? null,
+    }))
+    : [];
+  const succeeded = Number(data?.succeeded ?? results.filter((item) => item.success).length);
+  return {
+    total: Number(data?.total ?? results.length),
+    succeeded,
+    failed: Number(data?.failed ?? Math.max(0, results.length - succeeded)),
+    results,
   };
 }
 

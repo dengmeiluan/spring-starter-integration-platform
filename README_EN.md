@@ -30,34 +30,31 @@ the same build output plus an in-browser synthetic data layer; **no backend**, a
 | **Custom sources** | One declarative match rule per source (fields / keyword mode / conditions), **convention over configuration** | A new source needs one Provider and one Scanner; a bad rule **fails fast at startup** and lists the valid values instead of silently doing nothing |
 | **MCP surface** | `POST /mcp` (streamable-HTTP JSON-RPC) + `GET /mcp` discovery; Bearer API-key (fail-closed) + per-tool/action permissions + audit | **The production-write ban is a hard invariant**: environment classification uses a fail-closed allow-list (unknown counts as production), with real-HTTP end-to-end evidence |
 | **Host-first** | `InfrastructureSecurityContext` / `AuditLogger` / `Cache` SPIs with `@ConditionalOnMissingBean`; missing SPI without explicit opt-out fails fast | Not a logo swap: the console shares the host's login, routing, and permissions |
-| **Verifiable delivery** | 3600+ backend tests / 2400+ console contract tests (**floor notation**: the doc cannot go stale as tests are added, and over-claiming is still rejected — a floor above the real number is a false claim); **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
+| **Verifiable delivery** | 3600+ backend tests / 2500+ console contract tests (**floor notation**: the doc cannot go stale as tests are added, and over-claiming is still rejected — a floor above the real number is a false claim); **guards proven to bite**; 17 original requirements checked item by item | Screenshots are not the evidence — what the guards *reject* is |
 
-## 🧭 Console design: Coordinate Desk
+## 🧭 Console design: WeChat-grade flat v3
 
 The product's material is **coordinates and provenance**: a Nacos Data ID, an instance address, a table name —
 which source it came from, which snapshot saw it, whether it has been verified.
-So the UI is organised as a *catalogue + readout*, not a dashboard.
+Since 2026-11-23 the UI follows a **WeChat-grade flat** language: white surface + light-grey canvas + action green +
+rounded cards + list cells, not a dashboard template.
 
 | Layer | Rule |
 |---|---|
-| Shell | A 76px left spine carries identity and navigation; the horizontal top bar is gone — vertical space goes to data |
-| Masthead | 24px title plus one subtitle line; counts move into the readout band, provenance sits right-aligned in muted monospace |
-| Readout band | The only large element on the page: 32px tabular figures, 1px hairlines between cells, no borders, no shadows; only the cell that **needs a human** gets colour |
-| List | Catalogue rows: 10.5px label-plate headers, 1px rule under each row, no zebra striping; row actions appear on hover; categories are text, badges are reserved for state |
+| Shell | A 208px light-grey sidebar (72px icon rail at ≤1100; bottom tab bar at ≤640) carries identity and navigation |
+| Masthead | Sticky white header: 20px title + 13px subtitle; actions on the right; metrics never live here |
+| Metrics | White bordered pills: 16px/600 value + 11px label; horizontal scroll on phones, no two-column grid |
+| Toolbar | Filled search, borderless selects, WeChat segmented control (grey track + white thumb + green text) |
+| Lists | White surface + hairline row separators + 40px header + 52/40px rows; at ≤640 each row becomes a card list (name as header, label/value rows) |
 | Dark mode | Same tokens flipped (`data-theme`); overlays, forms, and headers all use semantic tokens, zero hard-coded colours |
 
-Offline preview (real build output + synthetic data, no backend):
+Design is **verified, not eyeballed**: 6 surfaces × 3 viewports × light/dark = 36 shots; any horizontal
+overflow exits non-zero. Contrast 15/15, reachability 240/240, alignment 0 outliers, interactions 18/18,
+and resize jitter is stable.
 
 ```bash
 cd infrastructure-spring-boot-starter/console
 npm run build && npm run preview      # http://127.0.0.1:8899/index.html#/connections
-```
-
-Design is **verified, not eyeballed**: 6 surfaces × 3 viewports × light/dark = 36 shots; any horizontal
-overflow exits non-zero, so it can gate CI.
-
-```bash
-cd infrastructure-spring-boot-starter/console
 APP_URL=http://127.0.0.1:8899/index.html npm run design-review
 npm run design-review:sheet           # one contact sheet + per-shot geometry assertions
 ```
@@ -182,7 +179,7 @@ cd console && npm test    # console contracts (1200, Node >= 22.6)
 cd ../mcp && node --test tests/toolContract.test.mjs   # MCP tool parity
 ```
 
-**Run the CI preflight before pushing** — it executes all seven `ci.yml` jobs locally.
+**Run the CI preflight before pushing** — it executes all eight `ci.yml` jobs locally.
 CI runs on Ubuntu while development here happens on Windows, so "passes locally" is not
 "passes in CI":
 

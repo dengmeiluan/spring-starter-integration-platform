@@ -25,8 +25,11 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.DigestUtils;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -37,6 +40,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -46,18 +50,24 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @RestController
 @RequestMapping("/api/infrastructure/resource-locator")
 public class InfrastructureResourceLocatorController {
 
     private static final String VIEW = "infra:resource-locator:view";
+    /** ETag 指纹用；Vo 里有 Instant，findAndRegisterModules 兼容 JavaTime。 */
+    private static final ObjectMapper CACHE_MAPPER = new ObjectMapper().findAndRegisterModules();
     private static final String CONFIG = "infra:resource-locator:config";
 
     private final InfrastructureResourceLocatorService service;
     private final InfrastructureAuditDigestService auditDigestService;
     private final InfrastructureResourceScanScheduler scanScheduler;
     private final InfrastructureAuditEnrichment auditEnrichment;
+    /** 2026-11-23：全量重扫单飞位——并发点击只允许一个扫描在跑。 */
+    private final AtomicBoolean refreshAllInFlight = new AtomicBoolean(false);
 
     public InfrastructureResourceLocatorController(
             InfrastructureResourceLocatorService service,
@@ -73,12 +83,13 @@ public class InfrastructureResourceLocatorController {
     @GetMapping("/options")
     @PreAuthorize("hasAuthority('infra:resource-locator:view')")
     public ResponseEntity<Result<InfrastructureResourceOptionsVO>> options(
-            HttpServletRequest request) {
+            HttpServletRequest request,
+            @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
         InfrastructureRequestFieldGuard.requireOnly(request);
         auditEnrichment.setResource("action=OPTIONS;status=STARTED");
         InfrastructureResourceOptionsVO result = service.options(accessScope());
         auditEnrichment.setResource("action=OPTIONS;status=SUCCESS");
-        return noStore(Result.ok(result));
+        return cacheable(result, ifNoneMatch);
     }
 
     @GetMapping("/search")
@@ -189,12 +200,13 @@ public class InfrastructureResourceLocatorController {
     @GetMapping("/catalog-stats")
     @PreAuthorize("hasAuthority('infra:resource-locator:view')")
     public ResponseEntity<Result<InfrastructureCatalogStatsVO>> catalogStats(
-            HttpServletRequest request) {
+            HttpServletRequest request,
+            @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
         InfrastructureRequestFieldGuard.requireOnly(request);
         auditEnrichment.setResource("action=CATALOG_STATS;status=STARTED");
         InfrastructureCatalogStatsVO result = service.catalogStats(accessScope());
         auditEnrichment.setResource("action=CATALOG_STATS;status=SUCCESS");
-        return noStore(Result.ok(result));
+        return cacheable(result, ifNoneMatch);
     }
 
     /**
@@ -431,14 +443,30 @@ public class InfrastructureResourceLocatorController {
     @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:refresh')")
     public ResponseEntity<Result<Void>> refreshAll() {
         auditEnrichment.setResource("action=REFRESH_ALL;status=STARTED");
-        // 异步执行避免长时间阻塞 HTTP 请求
-        new Thread(() -> {
+        // 2026-11-23 全栈审计：原实现每次 POST 裸 new Thread，并发点击会叠跑全量重扫
+        // （59k 行级），线程膨胀且把数据面打窒息。改为单飞：运行中返回 409，
+        // 线程设 daemon（进程退出不被重扫拖住），finally 释放位。
+        if (!refreshAllInFlight.compareAndSet(false, true)) {
+            auditEnrichment.setResource("action=REFRESH_ALL;status=ALREADY_RUNNING");
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Result.<Void>fail(HttpStatus.CONFLICT.value(), "REFRESH_ALL_ALREADY_RUNNING"));
+        }
+        Thread worker = new Thread(() -> {
+            // 2026-11-24：刷新全部来源必须真重扫 + 真失效。此前走的是调度器普通扫描，
+            // 30 分钟批次复用会直接返回上轮 SUCCESS 批次、聚合还吃满 60s 缓存——
+            // 用户按「刷新」等于什么都没发生，这就是「一直无法刷新最新同步结果」的主根因。
+            service.invalidateAggregates();
             try {
-                scanScheduler.scanConfiguredSources();
+                scanScheduler.scanConfiguredSourcesForced();
             } catch (RuntimeException e) {
                 // 调度器内部已记录日志
+            } finally {
+                service.invalidateAggregates();
+                refreshAllInFlight.set(false);
             }
-        }, "infrastructure-refresh-all").start();
+        }, "infrastructure-refresh-all");
+        worker.setDaemon(true);
+        worker.start();
         auditEnrichment.setOutcomeCounts(1, 1, 0, 0);
         auditEnrichment.setResource("action=REFRESH_ALL;status=SUBMITTED");
         return noStore(Result.ok(null));
@@ -501,6 +529,25 @@ public class InfrastructureResourceLocatorController {
             names.add(value == null ? "INVALID" : value.name());
         }
         return String.join(",", names);
+    }
+
+    /**
+     * 2026-11-23 全栈审计：稳定读（options / catalog-stats）下发 ETag + 30s 私有缓存。
+     * 服务端已有 60s 聚合缓存，客户端再缓存 30s 能让二次进入直接 304/命中，不再重拉
+     * 整个目录统计。序列化失败保守回退 noStore——绝不让 ETag 生成失败影响主功能。
+     */
+    private <T> ResponseEntity<Result<T>> cacheable(T data, String ifNoneMatch) {
+        String etag;
+        try {
+            etag = "\"" + DigestUtils.md5DigestAsHex(CACHE_MAPPER.writeValueAsBytes(data)) + "\"";
+        } catch (RuntimeException | java.io.IOException ex) {
+            return noStore(Result.ok(data));
+        }
+        CacheControl cache = CacheControl.maxAge(30, TimeUnit.SECONDS).cachePrivate();
+        if (etag.equals(ifNoneMatch)) {
+            return ResponseEntity.status(304).cacheControl(cache).eTag(etag).build();
+        }
+        return ResponseEntity.ok().cacheControl(cache).eTag(etag).body(Result.ok(data));
     }
 
     private <T> ResponseEntity<Result<T>> noStore(Result<T> body) {

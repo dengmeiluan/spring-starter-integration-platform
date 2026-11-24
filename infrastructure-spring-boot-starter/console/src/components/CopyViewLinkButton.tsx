@@ -38,7 +38,13 @@ export function CopyViewLinkButton({ label = '复制视图链接', url }: CopyVi
   };
 
   return (
-    <Button icon={<LinkOutlined />} onClick={copy} title="复制当前视图链接（含筛选条件）">
+    <Button
+      className="infra-copy-view-link"
+      icon={<LinkOutlined />}
+      onClick={copy}
+      title="复制当前视图链接（含筛选条件）"
+      aria-label={label}
+    >
       {label}
     </Button>
   );

@@ -563,7 +563,7 @@ test('自检当前必须是零失败（承诺仍然成立）', () => {
     const failed = text.split('\n').filter((line) => line.startsWith('[FAIL]')).join('\n');
     assert.fail(`原始需求自检出现失败项：\n${failed || text.slice(-400)}`);
   }
-  assert.match(output, /合计 17 项，失败 0 项/);
+  assert.match(output, /合计 18 项，失败 0 项/);
 });
 }
 

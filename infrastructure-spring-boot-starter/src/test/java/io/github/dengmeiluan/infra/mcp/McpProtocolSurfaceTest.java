@@ -295,13 +295,26 @@ class McpProtocolSurfaceTest {
         assertNotNull(capabilities.get("completion"));
         // 2026-11-19 R20：logging/setLevel 已实现，capabilities 必须如实声明（只列真实现了的能力）
         assertNotNull(capabilities.get("logging"));
+        // 2026-11-23 v3.3：取消能力必须声明——实现了 notifications/cancelled 却不声明，
+        // 客户端会认为「不可取消」，永远不会发取消通知，机制等于不存在（真机踩过）。
+        Map<String, Object> cancellation = (Map<String, Object>) capabilities.get("cancellation");
+        assertNotNull(cancellation, "capabilities.cancellation 缺失：客户端无法得知可取消");
+        assertEquals("notifications/cancelled", cancellation.get("notification"));
+        // 硬上限必须正好 3 分钟（用户明令）；改小会误杀真实长任务，改大会占用生产连接。
+        // 按数值比较（JSON 序列化后可能是 Integer 或 Long，钉类型会把契约钉死在不该钉的地方）
+        assertEquals(180_000L, ((Number) cancellation.get("hardCeilingMs")).longValue());
+        assertEquals(McpProtocol.HARD_CEILING_MS, ((Number) cancellation.get("hardCeilingMs")).longValue());
+        // 2026-11-23 v3.4：续传入口必须声明——否则客户端拿到 taskId 不知道调什么
+        assertEquals("tasks/get", cancellation.get("resumeMethod"));
+        assertEquals(McpTaskStore.RESULT_TTL_MS, ((Number) cancellation.get("resultTtlMs")).longValue());
 
         assertTrue(((List<?>) card.get("tools")).size() >= 5, "工具面必须如实列出当前工具");
         assertEquals(3, ((List<?>) card.get("resources")).size());
         // 刀2（2026-11-19）：配置原文模板入模板面后 2 → 3
         assertEquals(3, ((List<?>) card.get("resourceTemplates")).size());
         // 2026-11-19 P1：提示词 3 → 5（补连接排障/资源定位两条）
-        assertEquals(5, ((List<?>) card.get("prompts")).size());
+        // 2026-11-23 v3.3：5 → 6（补数据面元数据侦察 infra_inspect_data_metadata）
+        assertEquals(6, ((List<?>) card.get("prompts")).size());
         assertFalse(((List<?>) card.get("recommendedTools")).isEmpty());
     }
 
@@ -761,7 +774,8 @@ class McpProtocolSurfaceTest {
         Map<String, Object> result = (Map<String, Object>) rawPrompts.get("result");
         List<?> prompts = (List<?>) result.get("prompts");
         // 2026-11-19 P1：3 → 5（新增 infra_troubleshoot_connection / infra_locate_resource）
-        assertEquals(5, prompts.size());
+        // 2026-11-23 v3.3：5 → 6（新增 infra_inspect_data_metadata 元数据侦察）
+        assertEquals(6, prompts.size());
         for (Object prompt : prompts) {
             assertFalse(((List<?>) ((Map<?, ?>) prompt).get("arguments")).isEmpty(),
                     "提示词必须参数化，否则它只是一个固定文案");

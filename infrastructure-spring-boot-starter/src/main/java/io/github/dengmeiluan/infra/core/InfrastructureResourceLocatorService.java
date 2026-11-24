@@ -147,4 +147,12 @@ public interface InfrastructureResourceLocatorService {
 
     InfrastructureConsoleLinkVO consoleLink(
             InfrastructureConsoleLinkRequest request, InfrastructureAccessScope access);
+
+    /**
+     * 清空派生聚合缓存（stats/facets/矩阵/审计，60s TTL，2026-11-24）。
+     * 调度器路径（{@code /refresh-all}）不经过 {@link #refresh} 的包装，
+     * 由控制器在任务前后显式触发，避免刷新完成后 KPI/分布仍是旧值。
+     */
+    default void invalidateAggregates() {
+    }
 }

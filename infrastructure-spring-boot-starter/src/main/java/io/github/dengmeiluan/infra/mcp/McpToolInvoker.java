@@ -24,6 +24,7 @@ import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigPublishResul
 import io.github.dengmeiluan.infra.configcenter.InfrastructureConfigRollbackResult;
 import io.github.dengmeiluan.infra.core.InfrastructureConfigPublishAuditService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
+import io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter;
 import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.core.InfrastructureUnifiedSearchQueryService;
@@ -327,7 +328,13 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // 刷完的数据从头翻才有意义，游标续页反而误导）。
                 // 2026-11-20：信封内逐行按调用方 key 的 credentialScope 裁剪凭据坐标
                 //（四档见 McpCredentialScope）——裁的是「凭据坐标」，目录可见性不动。
-                return connectionsListResult(principal, args);
+                // v3.3：域异常翻译出可行动错误（此前落 handler 兜底只剩 INTERNAL_ERROR）。
+                return translateCatalogException(null, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return connectionsListResult(principal, args);
+                    }
+                });
             }
             if ("refresh".equals(action)) {
                 requireWrite(principal);
@@ -398,13 +405,49 @@ public class McpToolInvoker implements McpToolDispatcher {
                 final String key = requireText(args, "key");
                 return redisKeyProbeService.probe(connectionId, key).toVO();
             }
+            /*
+             * 2026-11-24：DBX 一键导入配置（只读）。与 REST GET /connections/dbx-config
+             * 同一条导出器（去重+环境标签+生产只读三件套；文件永不含密码）。
+             * 行必须过与 list 相同的 credentialPolicy.applyTo 裁剪——受限 key 拿到的
+             * 导出里，端点不可见的连接会进 skipped 并说明，不是「没有」。
+             */
+            if ("dbx-config".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+                applyConnectionNamespaceScope(principal, query);
+                query.setPageSize(100);
+                java.util.List<InfrastructureConnectionVO> all = new ArrayList<InfrastructureConnectionVO>();
+                long total = 0;
+                for (int page = 1; page <= 50; page++) {
+                    query.setPageNum(page);
+                    InfrastructureConnectionListVO voPage = connectionService.list(query);
+                    if (voPage == null || voPage.getRecords() == null || voPage.getRecords().isEmpty()) {
+                        break;
+                    }
+                    for (InfrastructureConnectionVO row : voPage.getRecords()) {
+                        all.add(principal.getCredentialPolicy().applyTo(row, tool, action));
+                    }
+                    total = Math.max(total, voPage.getTotal());
+                    if (all.size() >= total) {
+                        break;
+                    }
+                }
+                return InfrastructureDbxConfigExporter.export(all, null);
+            }
             throw McpException.actionUnsupported(tool, action);
         }
         if ("infra_resources".equals(tool)) {
             if ("search".equals(action)) {
                 requirePermission(principal, RESOURCE_VIEW);
                 // 2026-11-19 刀1：同 connections.list，PageResult + nextCursor 信封。
-                return resourcesSearchResult(principal, args);
+                // v3.3：域异常必须翻成可行动错误——此前未捕获会落到 handler 的
+                // catch(RuntimeException)，agent 只看到无信息的 INTERNAL_ERROR。
+                return translateCatalogException(null, new java.util.function.Supplier<Object>() {
+                    @Override
+                    public Object get() {
+                        return resourcesSearchResult(principal, args);
+                    }
+                });
             }
             if ("refresh-single".equals(action)) {
                 requireWrite(principal);
@@ -1635,9 +1678,21 @@ public class McpToolInvoker implements McpToolDispatcher {
     private static McpException catalogToRpc(InfrastructureCatalogException ex, String resourceKey) {
         InfrastructureCatalogErrorCode code = ex.getErrorCode();
         if (code == InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND) {
+            if (resourceKey == null) {
+                return McpException.invalidParams("检索无此资源（RESOURCE_NOT_FOUND）："
+                        + "换关键词，或先用 infra_resources.sources 确认来源已登记");
+            }
             return McpException.invalidParams("resourceKey=\"" + resourceKey
                     + "\" 不存在（已删除、尚未扫描，或 resourceKey 拼写有误）；"
                     + "可先用 infra_resources.search 按 keyword 检索拿到正确的 resourceKey");
+        }
+        // v3.3：底座未就绪（空库/迁移未跑/投影表缺失）必须可行动——不是「内部错误」。
+        // 此前该码落到 handler 兜底，agent 只能看到 INTERNAL_ERROR，无法判断该等还是该改。
+        if (code == InfrastructureCatalogErrorCode.CATALOG_NOT_READY) {
+            return new McpException(-32603, "CATALOG_NOT_READY：资源目录尚未就绪"
+                    + "（宿主的 infra 迁移/投影表还没建好，或数据面暂不可用）。"
+                    + "这是「环境未完成初始化」而不是参数错误：稍后重试，"
+                    + "或让宿主确认 infra flyway 迁移已执行。");
         }
         if (code == InfrastructureCatalogErrorCode.INVALID_REQUEST) {
             return McpException.invalidParams("INVALID_REQUEST：resourceKey=\"" + resourceKey
@@ -3489,6 +3544,8 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 的路径参数+body 同名同义。confirm 不收：只读动作收 confirm 说明拼错了动作）。
         registerKnownArguments(known, "infra_connections.redis-key-probe",
                 "connectionId", "key");
+        // 2026-11-24：DBX 一键导入配置（只读；无入参——导出的是当前 key 可见的全部连接）。
+        registerKnownArguments(known, "infra_connections.dbx-config");
         // 2026-11-19：search 补 sortBy/sortOrder（REST 侧 resourceOrderByOf 早有同款排序，
         // 白名单三份分家见 RESOURCE_SORT_BY_VALUES）。refresh-single 刻意不加——它是
         // 单资源重写动作，排序无意义，传了会被本表拦下（fail-closed）。

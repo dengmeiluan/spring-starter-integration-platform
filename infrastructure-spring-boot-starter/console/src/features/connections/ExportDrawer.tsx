@@ -39,6 +39,8 @@ export interface ExportDrawerProps {
   /** 失败重试入口：不关抽屉原地重跑 */
   runPreflight?: () => void;
   exporting: boolean;
+  /** 2026-11-23 v3.4：导出进行中可取消（不再只能干等）。 */
+  cancelExport: () => void;
   /** 2026-09-02：预览用所选模板键（首键；空=不提供预览入口） */
   selectedTemplateKey?: InfrastructureTemplateKey | null;
   includeCredentials: boolean;
@@ -69,7 +71,7 @@ const PREFLIGHT_ITEM_COLUMN_BASE: Record<string, number> = {
 
 export function ExportDrawer(props: ExportDrawerProps) {
   const {
-    preflightOpen, setPreflightOpen, preflight, setPreflight, preflightError, runPreflight, exporting,
+    preflightOpen, setPreflightOpen, preflight, setPreflight, preflightError, runPreflight, exporting, cancelExport,
     includeCredentials, snapshotExpired,
     confirmAndExport, preflightSummary, preflightReasons, preflightProviderBreakdown,
     preflightProviderExclusionGuidance, selectedTemplateTargets,
@@ -163,9 +165,15 @@ export function ExportDrawer(props: ExportDrawerProps) {
         <Button onClick={() => { setPreflightOpen(false); setPreflight(null); }} disabled={exporting}>
           返回调整
         </Button>
+        {exporting ? (
+          // 进行中：主位换成「取消导出」——用户必须能看见进度并可停下，
+          // 而不是对着一个转圈按钮无从下手（v3.4）。
+          <Button danger onClick={cancelExport}>
+            取消导出
+          </Button>
+        ) : (
         <Button
           type="primary"
-          loading={exporting}
           disabled={!preflight
             || snapshotExpired
             || preflight.status !== 'READY'
@@ -176,6 +184,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
         >
           {preflight?.productionConfirmationRequired ? '进入生产只读确认' : '生成调试包'}
         </Button>
+        )}
       </DrawerFooter>
     )}
     onClose={() => {

@@ -13,24 +13,18 @@ import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const ROOT = 'dist/demo';
-const PORT = 8879;
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
-
-if (!existsSync(join(ROOT, 'index.html'))) {
-  console.error(`  ✗ 找不到 ${ROOT}/index.html —— 先跑 npm run build && node scripts/build-demo-site.mjs`);
+// 2026-11-23 全栈审计：视觉审计改用 flat-preview（真实控制台 + 合成数据 API），
+// 与 design-review 同一目标。不再用 dist/demo：静态演示站的合成后端安装时序
+// 一旦偏差，六页会停在空壳，审计会把「演示站坏了」误报成「设计坏了」。
+// 前置：`npm run build && npm run preview`（8899）。
+const PORT = Number(process.env.VISUAL_PORT || 8899);
+try {
+  const probe = await fetch(`http://127.0.0.1:${PORT}/index.html`);
+  if (!probe.ok) throw new Error(`HTTP ${probe.status}`);
+} catch {
+  console.error(`  ✗ 预览站未启动（http://127.0.0.1:${PORT}/index.html）——先跑 npm run preview`);
   process.exit(1);
 }
-
-const srv = createServer((req, res) => {
-  const p = new URL(req.url, 'http://x').pathname;
-  if (p.startsWith('/quotehub/api/')) { res.writeHead(404); res.end(); return; }
-  let f = normalize(join(ROOT, p === '/' ? '/index.html' : p));
-  if (!existsSync(f) || statSync(f).isDirectory()) f = join(ROOT, 'index.html');
-  res.writeHead(200, { 'content-type': MIME[extname(f)] || 'application/octet-stream' });
-  res.end(readFileSync(f));
-});
-await new Promise((r) => srv.listen(PORT, r));
 
 // 复用已有的 Chrome（若有），否则自起一个
 let chrome = null;
@@ -50,7 +44,6 @@ try {
 }
 if (!browserWsUrl) {
   console.error('  ✗ Chrome CDP 不可用（9333）');
-  srv.close();
   process.exit(1);
 }
 
@@ -103,7 +96,7 @@ const CONTRAST = `(() => {
     const bg = composeBg(el, base); const r = ratio(fg, bg);
     const size = parseFloat(cs.fontSize); const bold = parseInt(cs.fontWeight, 10) >= 600;
     const need = (size >= 24 || (bold && size >= 18.66)) ? 3 : 4.5;
-    if (r < need) fails.push({ text: el.textContent.trim().slice(0, 16), ratio: +r.toFixed(2), fg: cs.color });
+    if (r < need) fails.push({ text: el.textContent.trim().slice(0, 24), ratio: +r.toFixed(2), fg: cs.color, tag: el.tagName, cls: String(el.className).slice(0, 80), parent: String(el.parentElement?.className || '').slice(0, 80) });
   });
   return { checked, fails };
 })()`;
@@ -113,11 +106,23 @@ const NARROW = `(() => {
   const docOverflow = document.documentElement.scrollWidth - vw;
   const band = document.querySelector('.infra-readout-band');
   const bandH = band ? Math.round(band.getBoundingClientRect().height) : null;
-  // 排除表格容器内的元素（表格允许横滚，其内部超出是正常行为）
+  // 排除「已经在可横滚容器里」的元素：表格与 2026-11-23 的指标/筛选横滚带
+  // 都是**用户可达**的（能滑动看到），不是被裁掉的内容。判据看祖先的 computed
+  // overflow-x 且确实有可滚宽度——只写 overflow:hidden 的容器不算。
+  const inScrollable = (el) => {
+    let p = el.parentElement;
+    while (p) {
+      const cs = getComputedStyle(p);
+      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && p.scrollWidth > p.clientWidth) return true;
+      p = p.parentElement;
+    }
+    return false;
+  };
   let clipped = 0;
   document.querySelectorAll('*').forEach((el) => {
     if (!el.getClientRects().length) return;
     if (el.closest('.ant-table-content, .ant-table-body, .ant-table-wrapper')) return;
+    if (inScrollable(el)) return;
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.right > vw + 4) clipped += 1;
   });
@@ -150,7 +155,7 @@ for (const route of ROUTES) {
   const d = JSON.parse(res.result?.result?.value || '{}');
   lightChecked += d.checked || 0;
   lightFails += d.fails?.length || 0;
-  if (d.fails?.length) d.fails.slice(0, 3).forEach((f) => console.log(`        "${f.text}" ${f.ratio}:1 ${f.fg}`));
+  if (d.fails?.length) d.fails.slice(0, 8).forEach((f) => console.log(`        "${f.text}" ${f.ratio}:1 ${f.fg} <${f.tag} class=${f.cls} parent=${f.parent}>`));
 }
 record('亮色对比度全部达标', lightFails === 0, `检查 ${lightChecked} 个文本节点，不达标 ${lightFails} 处`);
 record('亮色审计脚本确实在跑', lightChecked > 300, `样本量 ${lightChecked}（<300 说明脚本可能静默失败）`);
@@ -182,7 +187,7 @@ for (const route of ROUTES) {
   const d = JSON.parse(res.result?.result?.value || '{}');
   darkChecked += d.checked || 0;
   darkFails += d.fails?.length || 0;
-  if (d.fails?.length) d.fails.slice(0, 3).forEach((f) => console.log(`        "${f.text}" ${f.ratio}:1 ${f.fg}`));
+  if (d.fails?.length) d.fails.slice(0, 8).forEach((f) => console.log(`        "${f.text}" ${f.ratio}:1 ${f.fg} <${f.tag} class=${f.cls} parent=${f.parent}>`));
 }
 record('深色主题确实生效（属性为 dark）', darkThemeMismatch === 0, `${darkThemeMismatch} 页未切到深色`);
 record('深色对比度全部达标', darkFails === 0, `检查 ${darkChecked} 个文本节点，不达标 ${darkFails} 处`);
@@ -246,12 +251,13 @@ for (const route of ROUTES) {
   });
   const d = JSON.parse(res.result?.result?.value || '{}');
   if (typeof d.gap !== 'number') ghostOverflow.push(`${route}(探针失败)`);
-  else if (d.gap > 2) ghostOverflow.push(`${route}(溢出 ${d.gap}px)`);
+  // 2026-11-23：headless Chrome 的 overlay 竖向滚动条宽 4px，会稳定计入
+  // scrollWidth−clientWidth；它不是内容横向裁切。容差 4px，超过才是真幽灵溢出。
+  else if (d.gap > 4) ghostOverflow.push(`${route}(溢出 ${d.gap}px)`);
 }
 record('六页表格无幽灵横向溢出（1600px 溢出为 0）', ghostOverflow.length === 0, ghostOverflow.join(', '));
 
 ws.close();
-srv.close();
 if (chrome) chrome.kill('SIGKILL');
 
 const failed = results.filter((r) => !r.ok);

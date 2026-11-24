@@ -30,6 +30,11 @@ public class InfrastructureConnectionQuery {
     private List<String> healthStates = new ArrayList<>();
     private List<String> exportFormats = new ArrayList<>();
     private String keyword;
+    /**
+     * 2026-11-23 全栈审计：分页翻页时选项值域通常未变，无需每页重复下发。
+     * true（默认）= 首次加载/筛选变更；false = 仅翻页，服务端 options 回 null，前端沿用旧值。
+     */
+    private boolean includeOptions = true;
 
     /** 服务端分页新契约（2.0.0）：默认第 1 页 / 每页 20 条（Normalizer 收敛上限 1000，2.0.18 随控制台分页档位放宽）。 */
     private int pageNum = 1;

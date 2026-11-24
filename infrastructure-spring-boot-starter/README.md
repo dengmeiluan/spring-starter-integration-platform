@@ -403,7 +403,8 @@ infrastructure:
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/namespaces` | `infra:config:view` | 可见命名空间（每条带 `scope=REGISTERED\|ALL`、`configCount`） |
+| GET | `/namespaces` | `infra:config:view` | 可见命名空间（每条带 `scope=REGISTERED\|ALL`、`configCount`；计数不可得为 -1，不是 0） |
+| GET | `/namespace-counts` | view | 一次返回 `namespaceId → configCount`（服务端 4 路并发 + 800ms 总预算 + 60s 缓存，2026-11-23 v3.2）。不可得项 -1；前端用它取代逐空间 `pageSize=1` 的 N 次往返 |
 | GET | `/configs?namespaceId&group&keyword&pageNum&pageSize` | view | Data ID 列表（分页；`pageSize` 上限 200） |
 | GET | `/config?namespaceId&group&dataId` | view | 单份配置原文（超阈值 `truncated=true`） |
 | GET | `/diff?leftNamespaceId&leftGroup&leftDataId&rightNamespaceId&rightGroup&rightDataId` | view | 跨环境对比；`rightDataId` 可空＝自动配对（同名 → 去环境前后缀）。**`paired=false` 表示没配上对，不是「无差异」** |

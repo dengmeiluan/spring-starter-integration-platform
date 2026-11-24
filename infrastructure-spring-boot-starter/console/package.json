@@ -42,7 +42,15 @@
     "probe:mcp-buttons": "node scripts/probe-mcp-buttons.mjs",
     "probe:mcp-perf": "node scripts/probe-mcp-perf.mjs",
     "probe:mcp-consistency": "node scripts/probe-mcp-consistency.mjs",
-    "probe:a11y": "node scripts/probe-a11y.mjs"
+    "probe:a11y": "node scripts/probe-a11y.mjs",
+    "verify:load-budget": "node scripts/verify-load-budget.mjs",
+    "verify:quotehub": "node scripts/verify-quotehub-embed.mjs",
+    "verify:jitter": "node scripts/verify-jitter-stability.mjs",
+    "verify:density": "node scripts/verify-density.mjs",
+    "verify:prefs": "node scripts/verify-prefs-persist.mjs",
+    "verify:cls": "node scripts/verify-cls.mjs",
+    "verify:cls-selftest": "node scripts/verify-cls.mjs --self-test",
+    "verify:dbx": "node scripts/verify-dbx-export.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

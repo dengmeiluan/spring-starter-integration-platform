@@ -25,6 +25,9 @@ const IGNORED = {
   // 2026-11-21 波8 B3：keyset 游标是深页性能优化（真实 PG 投影表的 OFFSET 线性退化），
   // 预览站内存数据集没有深页可优化——mock 走 offset 语义即与无 cursor 等价
   cursor: 'keyset 游标只影响取数方式（display_name > cursor），不影响返回哪些行的口径；预览站数据集小，offset 即等价',
+  // 2026-11-23：翻页减载开关——mock 数据集很小，始终返回完整 options 即为忠实替身；
+  // 真实服务端在 false 时回 null，前端沿用旧值，不影响任何行的筛选口径。
+  includeOptions: '翻页减载开关，不影响返回行口径；预览站始终返回完整 options',
 };
 
 /** 从 TS 接口体里取字段名（`  name?: T;` 这种）。接口可能带 `extends`，所以要找到名字后的第一个 `{`。 */

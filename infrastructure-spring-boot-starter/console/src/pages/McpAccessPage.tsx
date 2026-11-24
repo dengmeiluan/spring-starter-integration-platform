@@ -201,16 +201,18 @@ const WORKBENCHES: Workbench[] = [
     label: '接入总览',
     // rail 在窄档用正式短名：让浏览器省略会得到「01 接…」——那不是信息，是噪声
     railLabel: '接入',
-    eyebrow: 'CONNECT',
+    eyebrow: '接入',
     title: '连接 MCP',
-    desc: '确认端点、传输方式与鉴权；同一套工具在服务端 HTTP、stdio 桥和本地 CLI 三种形态下运行',
+    // 2026-11-24 v3.16：768 实测这句枚举四种形态时折成 2 行（37px）——而下面「4 种接入面」
+    // 表格已逐行列出每种形态的入口/身份/边界，描述里再枚举一遍纯属重复占高。
+    desc: '确认端点、传输方式与鉴权；四种接入形态共用同一套工具与权限',
   },
   {
     key: 'tools',
     no: '02',
     label: '工具目录',
     railLabel: '工具',
-    eyebrow: 'TOOL REGISTRY',
+    eyebrow: '工具目录',
     title: '工具目录',
     desc: '客户端只看到 5 个 action 型工具；写动作的生效策略恒为「生产写禁止」',
   },
@@ -219,7 +221,7 @@ const WORKBENCHES: Workbench[] = [
     no: '03',
     label: '客户端接入',
     railLabel: '客户端',
-    eyebrow: 'ONBOARDING',
+    eyebrow: '客户端接入',
     title: '客户端接入',
     desc: '选一个 Agent，复制官方配置或检测命令；配置路径与片段类型都是它自己的规矩',
   },
@@ -228,7 +230,7 @@ const WORKBENCHES: Workbench[] = [
     no: '04',
     label: '密钥',
     railLabel: '密钥',
-    eyebrow: 'CREDENTIALS',
+    eyebrow: '密钥',
     title: '密钥',
     desc: '按登录人、角色、连接与工具白名单签发；明文只在签发/轮换时显示一次',
   },
@@ -237,7 +239,7 @@ const WORKBENCHES: Workbench[] = [
     no: '05',
     label: '调用审计',
     railLabel: '审计',
-    eyebrow: 'CALL LEDGER',
+    eyebrow: '调用审计',
     title: '调用审计',
     desc: '每次调用留档方法、工具、IP、UA、HTTP 与 requestId——一条调用一条记录',
   },
@@ -276,6 +278,17 @@ interface ClientProfile {
 }
 
 const CLIENTS: ClientProfile[] = [
+  /*
+   * 2026-11-23 v3.6：本地**单文件 EXE** 接法（与 DBX 的 dbx-mcp.exe 同形态）。
+   *
+   * <p>为什么单列一条：其余 33 家全是「远程 HTTP」或「node + stdio 桥」，都要求
+   * 客户端机器装了 Node 或能连内网端点；EXE 是**双击即用、无运行时依赖**的那条路
+   * （用户实拍 DBX 配置页指的就是这种形态）。产物由 `mcp/build-exe.mjs` 用 Node 官方
+   * SEA 构建，CI 三平台产出 artifact。
+   *
+   * <p>凭据纪律不变：EXE 内**不含**任何 token，URL/token 全部由客户端 env 注入——
+   * 与「生产可写凭证永不暴露」同一条底线。
+   */
   { id: 'generic-http', name: '通用 HTTP', kind: '通用远程 MCP', configPath: '（任意支持 streamable HTTP 的客户端）', snippet: 'json', note: '只有 mcpServers + Authorization: Bearer 两个约定，别的都靠客户端自己' },
   { id: 'claude-code', name: 'Claude Code', kind: 'CLI 可写入', configPath: '项目 .mcp.json 或 ~/.claude.json', snippet: 'command', note: 'claude mcp add --transport http 一条命令写进项目配置' },
   // 与 claude-code 是两个产品：桌面版只认 mcpServers，且改完必须**完全退出**再启动。
@@ -2999,6 +3012,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   }, []);
 
   useEffect(() => {
+    // 换台从顶部开始：.mcp-stage 是滚动容器、不随 keyed 子树重建；不清会让新台
+    // 停在旧台的位置（明细滚到底再切「工具目录」，新台直接半截起头）。
+    if (stageRef.current) {
+      stageRef.current.scrollTop = 0;
+    }
     if (!pendingStageFocus.current) {
       return;
     }
@@ -3560,6 +3578,18 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         ledger: '按本机调用记账；无浏览器 origin',
         fit: '排障与非交互脚本',
       },
+      {
+        // 2026-11-23 v3.6：第四种接入形态——**免运行时的单文件 EXE**（与 DBX 的
+        // dbx-mcp.exe 同形态）。单列它的理由：其余三种都要求机器上有 Node 或能连
+        // 内网端点；EXE 是唯一「双击即用、无依赖」的路径，而用户实拍给的就是这种。
+        // 它是**形态**不是客户端，所以进这张表而不是 33 家客户端矩阵（矩阵上限守的是
+        // 「每家都核实过 configPath 的真客户端」，混进来就是凑数）。
+        name: '本地单文件 EXE',
+        entry: 'infra-mcp.exe（构建产物，stdio）',
+        identity: 'INFRA_MCP_URL + INFRA_MCP_TOKEN（env 注入）',
+        ledger: '同 stdio 桥：桥不落账，服务端按 HTTP 调用记',
+        fit: '机器上没有 Node、也不方便装：双击即用的本地 stdio 服务',
+      },
     ];
     return (
       <div className="mcp-stage-body">
@@ -3595,10 +3625,10 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         >
           <section className="mcp-card" aria-label="三接入面矩阵">
             <div className="mcp-card-head">
-              <span className="mcp-eyebrow">SURFACES</span>
-              <span className="mcp-card-title">三种接入面，一套权限</span>
+              <span className="mcp-eyebrow">接入面</span>
+              <span className="mcp-card-title">{surfaces.length} 种接入面，一套权限</span>
               <span className="mcp-card-note">
-                CONTRACT {overview?.protocolVersion ?? '—'}
+                协议基线 {overview?.protocolVersion ?? '—'}
               </span>
             </div>
             <div className="mcp-table" role="table" aria-label="三接入面矩阵">
@@ -3619,10 +3649,23 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 </div>
               ))}
             </div>
+            {/*
+              2026-11-24：首屏必须能看见**工具名**（用户要的是「能力列表」，
+              而原来名字只在「工具目录」第二页——总览读完仍不知道能调什么）。
+              这里用一行紧凑串补齐，复用 .mcp-note 样式，不新增 CSS 类。
+            */}
+            {tools.length > 0 ? (
+              <p className="mcp-note">
+                <span className="mcp-eyebrow">工具</span>
+                {' '}
+                {tools.map((tool) => tool.name).join(' · ')}
+                {' '}（共 {tools.length} 组 / {filteredActionCount || tools.reduce((sum, tool) => sum + tool.actionPolicy.length, 0)} 动作）
+              </p>
+            ) : null}
             {/* 生产写禁令在总览里必须可见：读者先知道边界，再去签发 */}
             <p className="mcp-note">
               <span className="mcp-flag is-blocked">{PRODUCTION_WRITE_LABEL}</span>
-              {' '}是硬策略，不是配置项：三种接入面共用同一条拦截链，
+              {' '}是硬策略，不是配置项：所有接入面共用同一条拦截链，
               任何 <code>prod</code> / <code>prd</code> / <code>intl-prd</code> 别名一律拦下，
               连接刷新的 <code>environments</code> 留空（＝全环境）同样拒绝。
             </p>
@@ -3674,7 +3717,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ) : (
           <aside className="mcp-card" aria-label="连接体检">
             <div className="mcp-card-head">
-              <span className="mcp-eyebrow">DOCTOR</span>
+              <span className="mcp-eyebrow">连接体检</span>
               <span className="mcp-card-title">连接体检</span>
               {/* 「3/4」单独摆着没人知道是谁的 3/4——补单位与口径。 */}
               <span
@@ -3898,7 +3941,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
         <section className="mcp-card" aria-label="30 秒验证命令">
           <div className="mcp-card-head">
-            <span className="mcp-eyebrow">30 SECONDS</span>
+            <span className="mcp-eyebrow">30 秒</span>
             <span className="mcp-card-title">四条命令验证端点</span>
           </div>
           <div className="mcp-command-list">
@@ -3952,7 +3995,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       >
         <section className="mcp-card" aria-label="工具清单">
           <div className="mcp-card-head">
-            <span className="mcp-eyebrow">LIST</span>
+            <span className="mcp-eyebrow">清单</span>
             <span className="mcp-card-title">
               {/* 2026-11-19 实测：筛「conn」后列表只剩 1 组，标题仍写「5 组 · 13 动作」——
                   数字没说自己算的是哪一段。现在有筛选时明写「筛选后 N 组 · M 动作，共 X 组」。 */}
@@ -4086,7 +4129,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           {activeTool ? (
             <>
               <div className="mcp-card-head">
-                <span className="mcp-eyebrow">SELECTED TOOL</span>
+                <span className="mcp-eyebrow">当前工具</span>
                 <span className="mcp-card-title">{activeTool.name}</span>
                 {activeTool.readOnly
                   ? <span className="mcp-flag">只读工具</span>
@@ -4220,7 +4263,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               {inputSchemaProps.length > 0 ? (
                 <>
                   <div className="mcp-card-head mcp-card-head-sub">
-                    <span className="mcp-eyebrow">INPUT SCHEMA</span>
+                    <span className="mcp-eyebrow">入参结构</span>
                     <span className="mcp-card-title">参数定义（{inputSchemaProps.length}）</span>
                     <span className="mcp-card-note">来自 tools/list 的 inputSchema</span>
                   </div>
@@ -4273,7 +4316,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                 </>
               ) : null}
               <div className="mcp-card-head mcp-card-head-sub">
-                <span className="mcp-eyebrow">SAMPLE CALL</span>
+                <span className="mcp-eyebrow">调用示例</span>
                 <span className="mcp-card-title">一次真实调用的形状</span>
                 <button
                   type="button"
@@ -4323,7 +4366,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       >
         <section className="mcp-card" aria-label="资源与提示词">
           <div className="mcp-card-head">
-            <span className="mcp-eyebrow">RESOURCES</span>
+            <span className="mcp-eyebrow">资源</span>
             <span className="mcp-card-title">资源（{resources.length}）</span>
             <span className="mcp-card-note">{resourceTemplates.length} 个模板</span>
           </div>
@@ -4418,7 +4461,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
         <section className="mcp-card" aria-label="提示词面">
           <div className="mcp-card-head">
-            <span className="mcp-eyebrow">PROMPTS</span>
+            <span className="mcp-eyebrow">提示词</span>
             <span className="mcp-card-title">提示词（{prompts.length}）</span>
             {prompts.length > 0 ? (
               <button
@@ -4549,7 +4592,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       >
         <aside className="mcp-card" aria-label="客户端矩阵">
           <div className="mcp-card-head">
-            <span className="mcp-eyebrow">CLIENTS</span>
+            <span className="mcp-eyebrow">客户端</span>
             <span className="mcp-card-title">客户端矩阵</span>
             <span className="mcp-card-note">{filteredClients.filter((c) => c.snippet !== 'none').length}/{CLIENT_COUNT}</span>
           </div>
@@ -4634,7 +4677,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
         <section className="mcp-card" aria-label="客户端详情">
           <div className="mcp-card-head">
-            <span className="mcp-eyebrow">SELECTED CLIENT</span>
+            <span className="mcp-eyebrow">当前客户端</span>
             <span className="mcp-card-title">{client.name}</span>
             <span className="mcp-flag">{client.kind}</span>
           </div>
@@ -4766,7 +4809,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           </div>
 
           <div className="mcp-card-head mcp-card-head-sub">
-            <span className="mcp-eyebrow">TROUBLESHOOT</span>
+            <span className="mcp-eyebrow">排查</span>
             <span className="mcp-card-title">客户端连不上？先核对三件事</span>
             <button type="button" className="mcp-link-button" onClick={() => void copyText(endpointUrl, '完整端点')}>
               复制完整端点
@@ -4782,7 +4825,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           </div>
 
           <div className="mcp-boundary">
-            <span className="mcp-eyebrow">BOUNDARY</span>
+            <span className="mcp-eyebrow">边界</span>
             <p>
               <strong>MCP Server 不是客户端。</strong>
               本控制台提供 <code>/mcp</code>，它不消费自己的工具面——所以这里没有「把控制台配进控制台」
@@ -4800,7 +4843,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   const usageBars = (
     <div className="mcp-usage" aria-label="近 7 天用量">
       <div className="mcp-card-head">
-        <span className="mcp-eyebrow">7 DAYS</span>
+        <span className="mcp-eyebrow">近 7 天</span>
         <span className="mcp-card-title">近 7 天用量</span>
         <span className="mcp-card-note">
           {usageTotal > 0 ? `合计 ${usageTotal} 次 · UTC 日 · 当前筛选 ${filteredKeys.length} 把 key` : '暂无留档'}
@@ -4835,7 +4878,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       onKeyDown={keyFormKeyDown}
     >
       <div className="mcp-card-head">
-        <span className="mcp-eyebrow">{editingId ? 'EDIT KEY' : 'ISSUE KEY'}</span>
+        <span className="mcp-eyebrow">{editingId ? '编辑密钥' : '签发密钥'}</span>
         <span className="mcp-card-title">{editingId ? `编辑「${draft.name}」` : '签发新 key'}</span>
         {!editingId && templateFrom ? (
           // 打开就是填好的，得说清「按哪把填的」——否则用户会以为面板记错了
@@ -5473,7 +5516,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   const ledger = (
     <section className="mcp-card mcp-ledger" aria-label="密钥台账">
       <div className="mcp-card-head">
-        <span className="mcp-eyebrow">LEDGER</span>
+        <span className="mcp-eyebrow">密钥台账</span>
         <span className="mcp-card-title">密钥台账</span>
         <span className="mcp-card-note">{filteredKeys.length}/{keys.length}</span>
       </div>
@@ -5841,7 +5884,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
   const inspector = (
     <aside className="mcp-card mcp-inspector" aria-label="密钥检查器">
       <div className="mcp-card-head">
-        <span className="mcp-eyebrow">KEY INSPECTOR</span>
+        <span className="mcp-eyebrow">密钥检查器</span>
         <span className="mcp-card-title">{activeKey?.name || '未选择密钥'}</span>
         {activeKey ? <span className="mcp-card-note">{activeKey.owner} · {activeKey.role} · {activeKey.prefix}</span> : null}
       </div>
@@ -6160,7 +6203,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
       {overview?.permissionMatrix?.length ? (
         <section className="mcp-card" aria-label="能力与权限">
           <div className="mcp-card-head">
-            <span className="mcp-eyebrow">CAPABILITIES</span>
+            <span className="mcp-eyebrow">能力</span>
             <span className="mcp-card-title">能力与权限</span>
             <span className="mcp-card-note">
               {overview.permissionMatrix.filter((row) => row.granted).length}/{overview.permissionMatrix.length} 已授
@@ -7145,6 +7188,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             （轻量化，悬停仍有反馈）；端点复制框不动——它是信息件不是动作。
             降档不影响可达性：客户端接入只是切到本页 03 工作台，协议自检在本页跑体检。
           */}
+          {/* 2026-11-23 密度收口：信号链收起态原先在页头下独占 30px 一行。
+              它是页级说明件的开关，挂进身份条右簇；展开后仍由链尾「收起」承担。 */}
+          {signalCollapsed ? (
+            <Button type="text" size="small" onClick={toggleSignal} aria-expanded={false}>
+              展开信号链 ›
+            </Button>
+          ) : null}
           <Button type="text" size="small" onClick={() => setActiveTab('clients')}>客户端接入</Button>
           <Tooltip title={`点击复制完整端点：${endpointUrl}`}>
             <button type="button" className="mcp-endpoint-chip" onClick={() => void copyText(endpointUrl, '端点')}>
@@ -7167,13 +7217,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           2026-11-22 W-B2 grid 化 + 收起钮对称化：链改等宽轨道（裁决注释见 mcp-tools.css），
           收起钮退出 nav、由 .mcp-signal-row 贴链尾；两分支同为 text 小钮——同一开关
           不该有两种视觉权重。 */}
-      {signalCollapsed ? (
-        /* 收起态的下距给 8px（链展开时是 16px）：单行文字钮不需要整条链的呼吸位，
-           但零下距会贴住 notice-strip（railCollapsed 展开钮同款内联定位判例）。 */
-        <Button type="text" size="small" style={{ alignSelf: 'flex-start', margin: '0 0 8px' }} onClick={toggleSignal} aria-expanded={false}>
-          展开信号链 ›
-        </Button>
-      ) : (
+      {signalCollapsed ? null : (
         <div className="mcp-signal-row">
           <nav className="mcp-signal-chain" aria-label="接入信号链">
             {signalNodes.map((node, index) => (
@@ -7317,7 +7361,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <Typography.Title level={2} className="mcp-stage-title">{current.title}</Typography.Title>
             <span className="mcp-stage-desc">{current.desc}</span>
           </div>
-          {stage}
+          {/* key=activeTab：换台必须**重建**舞台子树。不 key 时 React 按位置复用
+              顶层 div（实测 kid0 mcp-kpi-row→mcp-split、kid1 mcp-split→mcp-surface-split），
+              被复用的节点换了坐标，浏览器按 layout-shift 记账（CLS 0.142）——用户看到的
+              虽是一次瞬换，但这就是「点页签页面抖一下」的来源，且复用会把上一台的
+              滚动/焦点残留带进新台。keyed Fragment 让每次换台都是全新节点。 */}
+          <React.Fragment key={activeTab}>{stage}</React.Fragment>
         </section>
       </div>
 
@@ -7345,7 +7394,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         {secretModal ? (
           <div className="mcp-secret-modal">
             <div className="mcp-card-head">
-              <span className="mcp-eyebrow">ONE-TIME SECRET · {secretModal.key.role}</span>
+              <span className="mcp-eyebrow">一次性密钥 · {secretModal.key.role}</span>
               <span className="mcp-card-title">{secretModal.rotated ? '密钥已轮换' : '密钥已生成'}</span>
             </div>
             <p className="mcp-secret-lead">

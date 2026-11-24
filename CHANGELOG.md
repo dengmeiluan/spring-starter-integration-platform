@@ -8,6 +8,480 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 修复（v3.29 三中心「刷新不出最新同步结果」· 2026-11-24）
+
+用户实报：连接中心 / 资源中心 / 配置中心的刷新动作拿不到最新同步结果。逐层核实后
+不是「同步没跑」，而是**刷新动作被三层缓存静默挡回**，按中心分别修复：
+
+- **资源中心（主根因）**：手动刷新此前走协调器普通扫描，30 分钟「批次复用」TTL 内
+  直接返回上轮 SUCCESS 批次、根本不重扫；DB/ES 扫描器的结构签名跳过（默认 1800s）
+  再省掉一轮重枚举；KPI/分布/矩阵/审计聚合还有 60s 缓存不随刷新失效。
+  现在：`markManualRefresh` 一次性令牌 → 下一次该源扫描穿透批次复用与扫描器跳过缓存
+  （按 sourceKey 消费，与执行线程无关；调度节拍继续复用，省成本不受影响）；
+  `refresh` / `refresh-single` / `refresh-all` 前后清空全部派生聚合。
+  `refresh-all` 改走 `scanConfiguredSourcesForced()`（此前是调度器普通扫描，等于什么都没做）。
+- **配置中心**：条数与分组索引都有服务端 60s 缓存，刷新按钮此前无穿透手段。
+  `GET /config-center/namespace-counts?refresh=true` 与 `GET /config-center/groups?refresh=true`
+  跳过缓存；页面「刷新」同时重置计数补齐链并按新数据重取（含跨命名空间分组索引）。
+- **连接中心**：连接刷新本身走实时发现（无缓存），但其关联资源计数依赖扫描落库——
+  随资源中心「真重扫」一并恢复更新。
+- **测试**：新增 `forcedScanBypassesBatchReuseWhileSchedulerKeepsReusing`
+  （显式 1800s 复用窗口下，调度扫描仍复用、手动令牌必须重扫且写回新鲜批次）、
+  `manualRefreshBypassesStructureSkipCache`（DB 扫描器签名未变也必须重枚举列/索引）、
+  `refreshFlagBypassesCountCacheWhileNormalReadReusesIt`（配置中心普通读吃缓存、
+  refresh=true 穿透）。定向回归：定位服务 188 / 协调器 39 / DB 扫描器 85 / 配置中心读 16 全绿。
+
+
+### 新增（v3.27 DBX 一键导入配置导出 · 2026-11-24）
+
+- **连接中心 → 「导出」下拉 → DBX 连接配置（全部连接）**：生成 DBX 原生可直导的
+  `{format:"dbx-config"}` 文件（`GET /api/infrastructure/connections/dbx-config`，
+  `infra:connection:view`、attachment、noStore）。
+- **MCP 侧同能力（只读）**：`infra_connections` 新增 `dbx-config` 动作（与 REST 同一导出器；
+  行按当前 key 的 credentialPolicy 同款裁剪；invoker 单测 2 例：合并/只读/无密码 + 缺权限拒绝）。
+- **语义**：按 `db_type+host+port+database` 去重并合并环境标签（`[PROD/TEST] 名称`）；
+  显式生产标签 → `read_only + is_production + production_badge_scope`；未标环境按只读兜底
+  但不冒充生产；TEST/staging 不误标；**密码恒空 + save_password:false**；
+  RDS/POLARDB 泛称、RabbitMQ 缺管理端口、端点不可见等进 `skipped[]` 并说明理由；
+  KAFKA/ROCKETMQ 走 DBX `mq + external_config`。
+- **真机验证（本机）**：用产品导出代码生成样例 → `dbx-web 0.6.72` 导入 → 列表/DB 存储
+  读回 read_only/is_production/badge、secrets 0 行 → `@dbx-app/mcp-server 0.4.145`
+  （web 模式）`dbx_list_connections` 可见、对只读连接 INSERT 被 `CONNECTION_READ_ONLY`
+  拦截；同层负控（同库型仅去掉 read_only）不报只读而走连接层——证明拦截由导出标记驱动。
+  记录见 `infrastructure-spring-boot-starter/docs/DBX-IMPORT.md`。
+- **测试**：`InfrastructureDbxConfigExporterTest` 7/7；demo-host 冒烟新增导出端点检查
+  （H2 空目录无来源快照时如实 SKIP，不冒充 PASS）。
+
+### 改进（v3.28 DBX 导出真交互门禁 + 下载撤销修正 · 2026-11-24）
+
+- **`verify:dbx` 新门禁（6 条，真实点击）**：连接页 →「导出」菜单含 DBX 入口 → 点击 →
+  `createObjectURL` 收到 Blob → 载荷 `format=dbx-config`/connections/skipped →
+  生产连接 `read_only+is_production+徽标` → 全量密码空且 `save_password=false` →
+  成功提示含「条数/跳过/导入位置/无密码」。已接进预演（自起 8874 预览）。
+- **下载撤销延后到 30s**：CDP 实测 1s 撤销会把「仍在写盘」的下载取消
+  （`downloadProgress state=canceled`，receivedBytes 已满但文件未落地）；慢内核/无头同样受益。
+- **flat-preview 支持裸文件响应**（`{__file,__filename}`）：与真端点同形，不包 `data` 信封；
+  另补 `dbx-config` mock（生产只读 + 空密码 + 1 条跳过）。
+- **顺手修两处门禁腐化**：① `docsGuardListContracts` 的 mock 锚点从路径前缀改为
+  **精确分支符号**（新增 `/connections/dbx-config` 分支后旧锚点会先命中它→假红）；
+  ② 导出 catch 统一走 `wsActionErrorPresentation`（不直出原始 message），并新增
+  「DBX 入口在导出菜单里」的契约测试。
+
+### 改进（v3.26 视觉质量与失败态复跑 · 2026-11-24）
+
+- **`verify-visual-quality` 复跑 15/15**：亮/暗六页对比度 0 不达标；1024/1280 无页面横溢、
+  读数带不竖排；1600 六页无幽灵横滚。已接进预演（吃 8899 预览，缺预览时显式 SKIP）。
+- **`verify-error-state` 复跑 10/10**：六页接口 500 时全部给出重试入口、无卡骨架，
+  亮/暗错误态对比度 0 不达标（亮 189 / 暗 185 节点）。它需要 `FLAT_PREVIEW_FAIL=1`
+  的 8898 失败态预览，保留手动并在质量清单与脚本索引写明命令。
+
+### 改进（v3.25 两条长期空转的版式门禁重定口径并接进预演 · 2026-11-24）
+
+- **先分清「值变了」还是「设计坏了」**：`verify-typography` / `verify-readout-consistency`
+  自 2026-11-15 起没进过 CI 与预演，保持红灯——但它们量的前提已被两轮设计演进改掉：
+  扁平化把读数带全局改成 600/display；连接页换成自己的紧凑 KPI 行（16/600）；
+  MCP 页统计面是**舞台内** KPI（`.mcp-kpi-value`），不是页级读数带。
+- **typography 修正误报**：等宽元素不再计入 tabular 分母（等宽天然定宽，实测 11 条
+  红灯全是 `.mcp-rail-no`/`.mcp-step-no`/`<code>` 这类 mono 编号与代码样本）→ 由 82% 升至 **97%**；
+  等宽占比上限 15%→25%（排障控制台里端点/命令/ID 是内容），并新增**零容忍**判据
+  「散文块不得用等宽」（mcp-note/舞台说明/页头副标题/平台链接副标题，实测 **0** 违规）。
+  读数带尾注 `.infra-readout-note` 是设计内的 mono 出处注，不列入散文。
+- **readout 重定判据**：六页统计面各取自己的组件类；**band 族四页（资源/平台链接/来源/配置）
+  同字号字重行高必须一致**（实测均 20px/600/24px）；六页读数数字全 tabular（6/6）。
+- **接进预演**：`preflight-ci.mjs` 的 Chrome 段新增 typography / readout 两步，
+  改产品后与 capability 同前提（先重建 dist/demo）。
+- **实测**：typography 4/4、readout 3/3；预演步数 16→18。
+
+### 改进（v3.24 交互期 CLS 增加「选中另一个工具」· 2026-11-24）
+
+- **工具目录里换选工具**（右栏 inspector 整块换内容）是高频下一步交互，此前只在加载期
+  与「切页签」样例里覆盖。`verify:cls` 增加第五例：深链 `?mcp-tab=tools` 直达工具目录，
+  点一条非当前选中的 `.mcp-tool-row`，等工具详情标题出现后量位移。
+- **深链形态踩坑记录**：`#/mcp?mcp-tab=tools` 不是合法路由键（壳层会回退连接页），
+  参数必须在真实 search（`index.html?mcp-tab=tools#/mcp`）——门禁已按后者拼 URL 并注释。
+- **实测**：1440 与 390 两档 **均为 0.000**；交互期合计五例 × 两档全绿。
+
+### 改进（v3.23 `verify:prefs` 补两处折叠状态闭环 · 2026-11-24）
+
+- **「可折叠」也有刷新闭环了**：平台链接读数带（`infra.platform-links.overviewCollapsed.v1`）
+  与 MCP 信号链（`infra.mcp.signalCollapsed.v1`）此前只验加载期渲染，没断言
+  「点了真收起 → 刷新仍收起 → 可展开回原样」。两处共用 `useChromeCollapse`（存 '1'/'0'），
+  默认态还会随视口（<720 高或 ≤640 宽）自动收起且**不落盘**——门禁每段先删键再取基线。
+- **实测**：读数格 3→0（stored=1）→ 刷新仍 0 → 展开回 3（stored=0）；信号链
+  true→false（stored=1）→ 刷新仍收起 → 展开恢复。`verify:prefs` 合计 **22 条**，连跑两轮幂等。
+
+### 改进（v3.22 `verify:prefs` 补上列宽拖拽闭环 · 2026-11-24）
+
+- **`widths` 载荷此前零断言**：列显隐与密度都有「刷新还在」的门禁，唯独列宽——
+  注册表默认宽与用户拖宽在刷新后肉眼难分，失效只表现为「每次都要重拖一遍」。
+- **第 ⑤ 组四条**：用 CDP `Input.dispatchMouseEvent` 走**真实**鼠标事件拖表头右缘
+  8px 热区（JS 合成 mousedown 不算数）→ 宽度真变（108→228）、`widths` 落盘
+  （{"provider":228}）、刷新仍 228、「恢复默认列宽」还原 108 且载荷清空。
+- **第 ⑥ 组四条（资源中心）**：它有自己的存储键（`infra.locator.tablePrefs.v1`）与
+  自己的虚拟滚动实现（`renderWindow` 消费 density），与连接页两条消费链互不覆盖。
+  实测选「紧凑」行高 78→70、写自己的键、刷新仍 70、切回「标准」回 78。
+- **`verify:prefs` 合计 16 条**（密度 5 + 列显隐 3 + 列宽 4 + 资源中心 4），全绿。
+
+### 修复（v3.21 交互期 CLS + MCP 换台抖动根因 · 2026-11-24）
+
+- **`verify:cls` 从「加载期」扩到「交互期」**：开连接详情抽屉 / 开资源详情抽屉 /
+  切 MCP 页签 / 开合配置概览四类动作，动作前先等连续 3 次采样（≈900ms）计数不变
+  再清零，动作后等目标出现 + 静置 600ms 读累计值；超线时打印来源元素
+  （tag + class），直接定位是哪块在跳。
+- **抓到一个真 bug**：MCP 切「工具目录」报 **CLS 0.142**，来源
+  `DIV.mcp-surface-split / P.mcp-note`。注入标记探针证实根因是 `{stage}` 在同一
+  位置换树时，React 按位置**复用**了顶层 div（kid0 `mcp-kpi-row→mcp-split`、
+  kid1 `mcp-split→mcp-surface-split`）——复用节点换坐标就是用户看到的「点页签
+  抖一下」，还会把上一台的焦点/滚动残留带进新台。
+- **修法**：舞台子树改为 `key={activeTab}` 强制重建；同一门禁复测
+  **0.142 → 0.000**。门禁保持合成 click（不引入 `hadRecentInput` 豁免窗），
+  继续能抓「复用位移」这类换台抖动。
+- **顺带修掉换台残留**：`.mcp-stage` 是滚动容器、不随子树重建——明细滚到底再切
+  「工具目录」会半截起头。换台现在回顶；门禁先滚到底再切页签，1440 实测有 58px
+  行程（断言非空转），390 不可滚记 SKIP。
+- **实测（两档 1440/390 都测——用户投诉的就是「不同尺寸下交互闪动」）**：连接 0.000 /
+  资源 0.000 / MCP 0.000 / 配置概览 0.021（仅 1440，开合本身推一次，属预期且 <0.1；
+  390 为 0.000）。负控 `verify:cls-selftest` 仍咬：0.006 → **0.363**。
+- **整合预演 16/16 全绿（EXIT=0）**：verify-hooks / console / mcp-parity / mcp-exe /
+  reachability / pages-render / cls / density / prefs / jar-contract×3 / demo-host×3 / backend；
+  单测 2512（2511 过 / 1 跳过 / 0 失败），typecheck / lint / 死模块守卫零新增，
+  原始需求自检 17/17。
+
+### 改进（v3.20 新增加载期 CLS 门禁 · 2026-11-24）
+
+- **「闪动」终于有了量纲**：`verify:jitter` 只测静置后的几何稳定，看不见「骨架 → 真内容」
+  那一下上移。新增 `verify:cls`：六页 × 两档（1440/390）冷缓存导航，等首屏就绪再静置 1.2s，
+  统计 `layout-shift` 累计值（排除 `hadRecentInput`）。
+- **实测**：十二个组合全部 **0.000–0.006**（唯一 0.006 在连接页 KPI 卡），阈值 0.1
+  ——说明页面加载期没有可见跳动。
+- **负控自证**：`verify:cls-selftest` 注入 600px 外边距，CLS **0.006 → 0.363**
+  （证明采集管线与阈值真的会咬）。首版用「prepend 300px div」只换来 +0.052——
+  被面板 `overflow:hidden` 与内滚吸收，已改为外边距并记录原因。
+- **接进预演**：`preflight-ci.mjs` 的 Chrome 段现跑 cls / density / prefs 三条；
+  整合预演 **EXIT=0 全绿**。脚本索引 52 个（0 缺头注释）。
+- **验收**：单测 2511/0。
+
+### 修复（v3.19 示例宿主冒烟「全过却崩退」+ 预演接入两条浏览器门禁 · 2026-11-24）
+
+- **`verify-demo-host` 假红根治**：断言 **7/7 全过**，进程却在退出瞬间崩在
+  `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), src\winsync.c`
+  ——`SIGKILL` 子进程后**立即** `process.exit()`，撞上 Windows 上 libuv 的句柄关闭竞态，
+  退出码变 1，预演把它记成「示例宿主不可用」。现改为：等子进程真退出 → 销毁三条管道
+  → `process.exitCode` 让事件循环自然收尾。实跑 **EXIT=0 / 7/7**。
+- **预演接入两条「存在但不在流程里」的门禁**：`preflight-ci.mjs` 的 Chrome 段现在同时跑
+  `verify:density`（6 项）与 `verify:prefs`（8 项）；预览未起时**显式 SKIP 并给出命令**，
+  不静默通过。整合预演 **EXIT=0 全绿**（verify-hooks / console / mcp-parity / mcp-exe /
+  reachability / pages-render / density / prefs / jar-contract×3 / demo-host×3）。
+- **验收**：单测 2511/0；预演全绿。
+
+### 改进（v3.18 列显示/隐藏也纳入持久化门禁 · 2026-11-24）
+
+- **`verify:prefs` 从 5 条扩到 8 条**：除密度三档/改了变/刷新在/可切回之外，新增
+  **列设置**（可展示/隐藏）的同级判据——判据不是「弹层能打开」，而是：
+  1. 勾选「架构」后表头真的多出该列（实测 **7→8 列**）；
+  2. **刷新后「架构」列仍在**（列偏好真持久化）；
+  3. 取消勾选后表头**逐列回到原样**（可逆，不是单向锁死）。
+- **幂等复跑两次均 8/8**：门禁开场先清 `*tablePrefs*` 键再取基线（上一版曾因前次
+  运行留下的 compact 造成假红）。
+- **验收**：`verify:prefs` 8/8 ×2；单测 2511/0。
+
+### 改进（v3.17 「可设置」持久化门禁 + 密度门禁接入口 · 2026-11-24）
+
+- **新增 `verify:prefs`（5 条断言）**：用户要求「可设置」，而此前没有任何断言覆盖
+  「改了刷新还在」。实测链路：密度下拉三档齐全（紧凑/标准/宽松）→ 选「紧凑」
+  行高 **74→66** 且写入 `infra.conn.tablePrefs.v2`（density=compact）→
+  **刷新后仍是 66 + compact** → 可切回「标准」并回到 74（不是单向锁死）。
+- **门禁自查纠了一个假红**：首版直接取基线，而**上一次跑门禁把 compact 留在了
+  localStorage**，于是「改了就变」永远为假。现在开场先清 `*tablePrefs*` 键再取基线，
+  已连跑两次确认幂等。
+- **`verify:density` 接上 npm 入口**：该脚本早已存在但**没有 npm 脚本**（等于没人会跑）。
+  接上后实跑 **6/6**——顺带证明本轮系列压缩（chips/动作区/描述句）**没有把页面压挤**：
+  六页版面中位数均 ≥4px、过密占比均 ≤55%、行内贴字间距 0 处。
+- **验收**：单测 2511/0；`verify:prefs` 5/5（幂等复跑 5/5）；`verify:density` 6/6；
+  脚本索引已同步（51 个脚本，0 缺头注释）。
+
+### 改进（v3.16 MCP 接入页平板档页头/stage 头收口 · 2026-11-24）
+
+- **768 实测两处占高**：
+  1. 页头 **77px**——端点胶囊（`mcp-endpoint-chip`）把动作簇挤成 2 行（68px，
+     桌面档是 18px 单行）；
+  2. stage 头 **88px**——描述句枚举「服务端 HTTP / stdio 桥 / 本地 CLI / 单文件 EXE
+     四种形态」在 768 折成 2 行（37px），而下方「4 种接入面」表格已逐行列出每种形态。
+- **处置**：① 平板档隐藏页头端点胶囊——该端点在同页另有**两处**可达（「4 种接入面」
+  表的「入口」列 + 「四条命令」卡的 curl），不丢信息；② 描述改为
+  「确认端点、传输方式与鉴权；四种接入形态共用同一套工具与权限」。
+- **实测**：页头 **77→52**、stage 头 **88→70**、stage 正文起点 **299→255**（省 44px）；
+  768 实拍确认页头单行、描述单行、4 种接入面与工具名行完整无裁切。
+- **验收**：单测 2511/0；2s 预算 29/29；抖动全通过；对齐 0 超差。
+
+### 改进（v3.15 连接页平板档分类行 2→1 行 · 2026-11-24）
+
+- **768 实测**：分类行四个子项（chips 组 457 + 复制视图链接 110 + 命令面板 66 +
+  常用视图 66）装不进 649，折成 2 行（62px）。chips 本身就是**可横滑 segmented**
+  （`connections.css` 已给 `overflow-x:auto` + `scrollbar-width:thin` + group nowrap，
+  全宽度区间都这么用），故只收紧其 basis 到 360px：四个子项回到一行，
+  **62→40px**，连接页内容起点 **274→252**。
+- **一次撤回（判例）**：中途把滚动条改成 6px 发丝档，766 实拍发现 thumb 颜色太淡
+  **几乎不可见**，而末尾 chip 正好被截半——「看不见的滚动条 + 半截词」比省 4px 更糟。
+  已回退到可见、可拖的 thin 滚动条。
+- **验收**：单测 2511/0；2s 预算 29/29；抖动全通过；对齐 0 超差；可达性 240/240。
+
+### 改进（v3.14 数据量估算文案成契约 · 2026-11-24）
+
+- **`estimatedRows` 端到端实链验证**：对 TABLE 资源走完
+  `资源详情 → structureVariantId → table-metadata`，确认
+  `estimatedRows=48213`、`estimatedRowsSource=information_schema.tables.TABLE_ROWS`、
+  8 列 / 2 索引——新字段真的从后端流到了出参。
+- **文案抽成纯函数 `tableRowEstimateText`**：原来「约 N 行 / 行数不可得」是内联 JSX，
+  口径（**必须说「约」**、null **不得写成 0 行**）只能靠肉眼守。抽成纯函数 + 5 条断言
+  （48213→「约 48,213 行」、0→「约 0 行」、null/undefined/NaN→「行数不可得」）。
+- **两处「本可以做但不该做」的取舍已记录**：把「行数 vs 总数」断言推广到
+  配置中心/平台链接/来源时发现这三页**没有声明总数字**（配置按组过滤、平台链接用
+  胶囊计数、来源无「N 条」），硬接会把合法态判红——故只覆盖有分页器的两页，
+  其余交由 `verify:pages-render` 的节点断言。
+- **验收**：单测 **2511 / 0**；2s 预算 29/29；抖动全通过；对齐 0 超差。
+
+### 改进（v3.13 假空态守卫常驻 + 判据自证 · 2026-11-24）
+
+- **`verify:load-budget` 新增「有数据就必须有行」断言（27→29 项）**：此前该门禁的
+  就绪判据把 `.ant-empty` 也算「就绪」，分不清「真的没数据」与「有数据但表体空」——
+  v3.12 修的那个空表缺陷正是因此长期全绿。现在对资源中心与连接中心比对
+  「分页器声明的总数」与「实际渲染行数」，`总数>0 且 行数=0` 直接判失败。
+- **判据抽成纯函数并自证**（`scripts/predicates.mjs` + 4 条单测）：第一版把 `total`
+  恒读成 null（模板字面量把 `\s` 吃成 `s`），守卫**形同虚设**；负控时把首窗改回 0
+  也未复现（该缺陷是竞态）。所以改为判据级自证：喂「15 条 0 行」必须判假。
+- **三处取数坑已固化**：① 外层模板字面量里的正则转义会被吞 → 改纯字符扫描；
+  ② 分页文案尾部还有「100 条/页」→ 取**第一处**「N 条」而非最后一处（实测 15 被读成 100）；
+  ③ 连接页必须用 `.connection-table-pager` 而不是整个表格区域（正文里也含「…条」，
+  实测读成 8848）。
+- **验收**：单测 **2510 / 0**；2s 预算 **29/29**；抖动全通过；对齐 0 超差；可达性 240/240。
+
+### 修复（v3.12 资源表「有 15 条却显示空表」· 2026-11-24）
+
+- **实测缺陷（严重）**：资源中心页脚显示「1-15 / 15 条」「15 行 · Σ 27 …」，**表体却是空态**
+  「目录中没有匹配当前条件的逻辑资源」，且滚一下也不恢复。抓包确认接口返回 `records:15`，
+  即数据没问题、渲染为空。
+- **根因（窗口化死锁）**：窗口化渲染的初始窗口是 `{ start: 0, count: 0 }`，靠一条
+  「`records.length` 变化 → rAF → 重新计算窗口」的 effect 回填。那次 rAF 一旦被清理
+  （`measuredRowHeight` 变化会先 cleanup）或此刻查不到滚动容器，窗口就**永久停在 0 行**；
+  而没有行就没有滚动事件，同步永远不再触发——自锁。
+- **处置**：首窗改为保守上限 **50 行**（半页），先渲染出来、再由同步逻辑照常收敛。
+  实测同一采样点 **0 行 → 15 行**，截图确认 15 行完整渲染。
+- **新增守卫 `resourceTableWindowContract`（2 条）**：① 首窗 count 必须 > 0 且 ≥20
+  （为 0 即空表死锁）；② 窗口同步 effect 仍在、仍查 `.infra-resource-table .ant-table-body`、
+  仍以 `records.length` 为依赖（否则窗口永不收敛）。
+- **顺带纠正**：中英 README 的 console 测试下限 `2400+ → 2500+`（实测 2506，下限过低会被
+  读者低估覆盖面，守卫同批抓到）。
+- **验收**：单测 **2506 / 0**；抖动全通过；对齐 0 超差；可达性 240/240；能力可见性 23/23；
+  2s 预算 27/27。
+
+### 改进（v3.11 服务配置平板档动作区 3→2 行 · 2026-11-24）
+
+- **768 实测：读数带动作区三行，第三行只有一颗「刷新」**（82px）——白占 48px，
+  内容被推到 228px 才开局。根因是贪心换行：第二行（搜索 288 + 复制 138 + 新建 88 +
+  导入 111）已 625px，再加刷新 82 溢出 649。
+- **处置（不隐藏、不裁切任何可操作控件）**：641–1100 下搜索框收窄到 180px
+  （内联 min/max 用 `!important` 覆盖，与仓内密度档同判例）、按钮左右内衬 15→8px、
+  行距 8→6px。实测第二行 ≈567px，**刷新归位**。
+- **实测收益**：读数带 **136→86**、内容起点 **228→167**（省 61px）、控件行数 **3→2**、
+  页面级横向溢出 0；768 实拍确认 5 件控件全部完整可见。
+- **验收**：单测 2504/0；2s 27/27；抖动全通过；对齐 0 超差；可达性 240/240；
+  能力可见性 23/23。
+
+### 改进（v3.10 MCP 首屏工具名 + 能力探针判据纠错 · 2026-11-24）
+
+- **MCP 总览首屏列出工具名**：此前工具名只在「工具目录」第二页，读完总览仍不知道能调什么。
+  现在接入面卡片尾用一行紧凑串列出 `infra_connections · infra_resources · infra_config_center …`
+  与「共 N 组 / M 动作」，复用既有 `.mcp-note` 样式，零新增 CSS。
+- **能力可见性探针三处纠错**（`verify:capability`，23/23）：
+  1. **复制反馈读不到**：产品早已把全局提示迁到自研 `NoticeHost`（`role="status"`），
+     探针仍只查 `.ant-message*` → 把「有反馈」误判成「无反馈」。现已合并读取；
+  2. **「调整规则」判据与设计矛盾**：规则是「某来源的规则」，按钮只在**选中来源后**渲染，
+     而探针在未选中时就断言「能看见」。现移到选中来源之后断言（检查点未放松）；
+  3. **探针服务的是 `dist/demo` 独立构建**，只跑 `npm run build` 不更新它，会验证到旧产物。
+     已在脚本注释与审计文档写明：先 `npm run build && node scripts/build-demo-site.mjs`。
+- 相关门禁实测：`verify:capability` **23/23**、`verify:host-height` **240/240**、
+  2s **27/27**、抖动全通过、对齐 0 超差、单测 **2504 / 0**、typecheck/dead-modules/lint 均 0 新增。
+
+### 改进（v3.9 生产只读探针 + 提示词纠正 · 2026-11-24）
+
+- **Redis key 探针放行生产（只读）**：用户实问「这个 redis-key 在生产是否存在」。探针契约
+  本就只发 `EXISTS/TYPE/TTL`、**从不读取键值**（接口 javadoc + 守卫测试双钉），把生产一刀切
+  `POLICY_BLOCKED` 是把只读需求当写风险处理。现允许 DEV/QA/UAT/**PROD/PRD/PRODUCTION**/STAGING，
+  回执 `message` 自述「生产只读探测：不读取键值内容」；**环境空白/未知仍 fail-closed**。
+  底线不变：不写、不读值、不回凭证。
+- **提示词纠正（原本会误导模型）**：`infra_inspect_data_metadata` 曾写「TOPIC 的分区数用
+  topic-config」——实际分区数/副本数在 `infra_resources.get` 的
+  `locations[].safeAttributes.partitionCount|replicaCount`，`topic-config` 只有保留期/压缩等。
+  已改正，并写明 `consumer-group-detail` 是**按消费组**查、不是按 topic 列全部组。
+- **复核纠错（我上一版判断错了）**：曾把「topic → 全部消费组」记为未做缺口。实际上
+  `infra_resources.detail-panels` 返回的**「关联消费组」段**就是该 topic 的全部关联组
+  （列含 消费组/状态/成员/堆积/本 Topic 提交分区，超 50 组带截断说明），数据面
+  `describeTopicPanel` 在单个 Admin 会话内聚合。已在 `docs/FULL-STACK-AUDIT.md §2`
+  更正该条，并把正确路径写进 `infra_inspect_data_metadata` 提示词（先 `get` 拿 resourceKey
+  → `detail-panels`；单组明细再 `consumer-group-detail`）。
+- **验收**：后端 **4518 tests / 0 failures**（含探针用例改写为「生产放行 + 仍不读值」与
+  「未知环境 fail-closed」两条负控）。
+
+### 改进（v3.8 平板档页头/工具栏占高 · 2026-11-23）
+
+- **平板档（641–1100）页头不再竖排堆叠**：`resource-locator.css` 曾在 ≤900 把页头
+  `flex-direction: column`，与「页头固定单行」冲突——768 实测页头 **105px**、
+  工具栏 **136px**，表格到 272px 才开局。断点收到 ≤640 后，768 实测页头 **105→91**、
+  资源页内容起点 **272→257**。
+- **aside 三案对比后选「折行」**：全局规则是 `flex-wrap: nowrap`，768 实测内容右溢到
+  1072（容器右 737）。① 硬裁 →「搜索引」半截（最差）；② 横滑+隐滚动条 → 桌面无
+  触摸手势、仍像被裁；③ **折行** → 信息完整、不裁不淡（采用，代价页头 +33px）。
+  只读元信息的完整性优先于这 33px。
+- **撤回一个「省高但更糟」的方案（判例入档）**：曾把动作行改单行横滑轨 + 右缘渐隐
+  省 40px，768 实拍「命令面板」被淡成「命令面」——桌面没有触摸横滑手势，渐隐对它
+  不是「还有更多」而是**半截词**。可操作控件一律折行不裁切（用户历史投诉
+  「筛选被裁半颗」）。
+- **新增守卫 `tabletChromeBandContract`（3 条）**：页头竖排只许 ≤640、平板档 aside
+  必须有 overflow 兜底、平板档不许把动作行改成横滑轨。
+- **验收**：前端 **2504 通过 / 0 失败**（含新增 3 条守卫）；
+  对齐 0 超差、2s 27/27、quotehub 7/7、抖动全通过；1024/900/768 三档 × 六页
+  **页面级横向溢出 0**。
+
+### 改进（v3.7 本地 EXE 接入形态入面板 · 2026-11-23）
+
+- **MCP 面板新增第 4 种接入形态「本地单文件 EXE」**：接入总览表从「三种接入面」变
+  「4 种接入面」，标题与栏首导读同步改为四种。**它不进 33 家客户端矩阵**——矩阵上限
+  守的是「每家都核实过 configPath 的真客户端」（34 家会被守卫判成凑数），EXE 是**形态**
+  不是客户端，这个边界已在代码注释与守卫口径里写明。
+- **docs/MCP.md 增 §6.0a**：构建命令（`npm install --no-save postject` + `npm run verify:exe`）、
+  客户端 `mcpServers` 片段、**凭据不进二进制**（URL/token 由 env 注入）、以及两个已固化的
+  构建坑（output 是 blob；SEA 里 execPath 即 EXE 会递归）。
+- **修正 npm 发布面泄漏**：`build-exe.mjs` / `sea-config.json` 曾在 `files` 白名单里，
+  它们是**构建期工具**（依赖 postject），不该随 npm 包发布——已撤出，包只含 4 个运行时文件。
+  EXE 产物由 CI `mcp-exe` 作业产出 artifact，不走 npm。
+- **验收**：mcp 包 **44/44**；前端 **2501 通过 / 0 失败**；真实截图确认「本地单文件 EXE」
+  行已渲染（入口 `infra-mcp.exe（构建产物，stdio）`）。
+
+### 改进（v3.6 跨实例续传 · 2026-11-23）
+
+- **异步续传支持跨实例**：任务快照写入 `InfrastructureCache` 共享 KV（键 `mcp:task:<id>`，
+  TTL 10 分钟），多实例部署下「任务在 A、`tasks/get` 打到 B」也能取回。此前是进程内
+  Map，跨实例只能 NOT_FOUND——这是上一轮明确留下的唯一未决项，现已闭环。
+- **SPI 新增非破坏读 `InfrastructureCache#get`**（default 方法，宿主既有实现零改动）：
+  轮询必须反复读同一任务，用 `getAndDelete` 会让第二次轮询直接 NOT_FOUND（任务「凭空消失」）。
+  InMemory（惰性过期不删）与 Redis（GET + SETEX TTL）均已实现。
+- **诚实边界**：未装配共享存储时退回进程内语义，跨实例查询如实 NOT_FOUND；
+  共享存储抖动不阻断主流程（`publish` 失败仅退化为单实例可见）。
+- **验收**：新增跨实例用例（A 建任务 → B 共享缓存读到 `RUNNING`+`retryAfterMs` →
+  完成后 `SUCCEEDED`；**负控**：不共享 cache 的实例必须 NOT_FOUND；**连续两次轮询仍
+  RUNNING** 证明非破坏读生效）。后端 **4517 tests / 0 failures**；真实服务实测
+  `cancellation={notification, hardCeilingMs:180000, resumeMethod:"tasks/get", resultTtlMs:600000}`，
+  `infra_resources.search` 40.7ms / `infra_connections.list` 53.9ms 均在 2s 内且错误可行动。
+
+### 改进（v3.5 异步续传闭环/CI EXE/页面取消 · 2026-11-23）
+
+- **异步续传闭环（补上 v3.4 的半成品）**：`ASYNC_ACCEPTED` 此前只回 taskId、没有查询入口，
+  taskId 是死胡同。新增 `tasks/get`：RUNNING 回 `retryAfterMs`（继续轮询）、SUCCEEDED
+  取走真实结果（取走即删，结果保留 10 分钟）、FAILED/CANCELLED 回可行动错误码；
+  未知/过期 taskId **如实 NOT_FOUND**，不伪装 RUNNING（否则客户端永远轮询）。服务卡
+  `capabilities.cancellation` 补 `resumeMethod=tasks/get` + `resultTtlMs`。3 分钟硬断时任务
+  同步标 CANCELLED，客户端能看到「为什么没了」。
+- **Windows EXE 进 CI（三平台）**：新增 `mcp-exe` 作业（windows/ubuntu/macos 各构建一次
+  `build-exe.mjs --verify`，**真起一次 stdio initialize**，失败即作业失败），产物作为
+  artifact 下载、不入库（85MB 二进制已在 .gitignore）。本地预演脚本同步加该段，
+  缺 postject 时**显式 SKIP 并说明**（不静默通过）。
+- **页面导出可取消**：`downloadInfrastructureExport` 接受 `AbortSignal`；页面持
+  `AbortController`，导出中抽屉主位换成「取消导出」（用户能看见进行中并可停），
+  取消文案与「导出失败」分开（`ERR_CANCELED`）。此前只能干等。
+- **维护性**：新增守卫 `exportCancelContract`（4 条）与 `requestBudgetContract`（4 条），
+  防预算/取消能力被静默改回；`docs`/`README` 的 job 计数随 CI 从 7 同步为 8（中英一致）。
+
+### 改进（v3.4 取消/硬超时/EXE/抖动门禁 · 2026-11-23）
+
+- **MCP 请求可取消 + 3 分钟硬断**：实现 `notifications/cancelled`（按 requestId 命中在飞请求
+  → `Future.cancel(true)` 真停数据面工作）；软预算 2s 超时不再一刀切失败，改**异步续传回执**
+  （`ASYNC_ACCEPTED` + taskId），后台最多再跑 **180s** 由看门狗强制中断；服务卡显式声明
+  `capabilities.cancellation = { notification, hardCeilingMs: 180000 }`——不声明的话客户端
+  会认为不可取消，机制等于不存在。
+- **stdio 桥三处修正**：并发转发（旧实现逐行排队，长任务堵死 `ping`/`tools/list`）；
+  超时 60s → 195s（必须 ≥ 服务端硬上限，否则桥先掐断而服务端还在跑）；
+  取消时先中断桥自身在飞 HTTP 再转发通知。
+- **Windows 单文件 EXE（与 DBX `dbx-mcp.exe` 同形态）**：`npm run build:exe` 用 Node 官方 SEA
+  产出 **85.4MB PE32+ x64**，`npm run verify:exe` 真起一次 stdio initialize 自证；凭据不进二进制
+  （URL/token 由客户端 env 注入）。构建脚本固化两个踩过的坑（blob vs 产物、SEA 里 execPath
+  就是 EXE 会递归）。
+- **页面请求同口径预算**：交互读 15s / 长任务 180s 双常量；导出从写死 60s（会静默掐断大批量
+  导出）改为长任务预算；超时/取消/网络异常三态文案分开（`ECONNABORTED` / `ERR_CANCELED`）。
+- **抖动门禁 `verify:jitter`（新增，六页 × 四尺寸）**：静态帧间零位移、1440→390→1440 往返
+  表格起点零漂移（实测 6/6 drift=0）、概览开合**几何单调变化 + 可逆**（实测 drift=0、
+  reversals=0）。门禁自身修了两次假判：环境挂了必须报 `GATE: SETUP` 而不是产品抖动；
+  锚点必须取「内容容器」而不是常驻页头（否则量到恒 0 的假稳定）。
+
+### 改进（v3.3 实测收口 · 2026-11-23）
+
+- **配置中心读数带溢出根治**：1440 实测动作组右缘 **1825px**（视口 1440），搜索/模式/
+  复制/新建整组被裁出屏幕不可点。动作组改可收缩 + 换行（W-F1 兜底），实测右缘 **1401px**。
+- **资源表幽灵空表头退场**：antd 在 `scroll.x` + 竖向滚动时插入的 15px 无文字
+  `.ant-table-cell-scrollbar` 占位格（与本表 `scrollbar-gutter` 叠加）隐藏并归零列宽，
+  表头与表体不再错位。
+- **「库/Schema」零信息列门槛 2→3**：实拍 15 行里只有 1 行有库名时该列仍占 150px，
+  与用户「多了一列毫无意义字段」同源判据；≥3 行才渲染。
+- **平台链接行卡等高**：同页卡高曾 82/122/148/156/188 五档参差（备注 rows:2 按文案长度
+  撑高 + 地址行 6 件在 373px 折 3 行）。备注改单行 ellipsis、次级动作收进悬停组、
+  页脚压单行——实测 52/78/100/134，只随信息轨数量变化。
+- **来源目录横滚条消除**：1440 目录列 759px 装不下 850 轨道；第三列 170→132 + 列间距
+  12→8，实测 `scrollWidth 810→759`（=容器宽），契约代码块滚动条改发丝细仅悬停显现。
+- **表数据量估算（MCP + 页面）**：`table-metadata` 新增 `estimatedRows` /
+  `estimatedRowsSource` / `statisticsUpdatedAt`——来自 **statistics 目录**
+  （MySQL `information_schema.TABLE_ROWS` / PG `pg_class.reltuples`），
+  **不发 `COUNT(*)`**（大表会打爆生产）；null=统计不可得**不是 0**，详情抽屉显示
+  「约 N 行」并交代口径。
+- **新 MCP 提示词 `infra_inspect_data_metadata`**：把用户真实会问的一串问题
+  （表在哪个实例 / 预估数据量 / 结构 / 索引 / Topic 分区与消费者在线 / Redis key 存在与类型）
+  串成可执行只读链路，钉死三条纪律：估算必须说「约」、Redis 只回 EXISTS/TYPE/TTL 不回键值、
+  生产连接 `POLICY_BLOCKED` 是策略不是故障。
+- **MCP 错误可行动化（真机判例）**：`infra_resources.search` / `infra_connections.list`
+  的域异常此前落通用兜底，agent 只看到「服务端内部错误」。现分别翻成
+  `CATALOG_NOT_READY`（迁移/投影表未就绪）与 `DATA_STORE_UNAVAILABLE`（快照写入失败），
+  带处置建议；实测 **144.7ms / 71.2ms**，均远低于 2s。
+- **demo-host 版本漂移修正**：依赖曾钉 `2.0.100.RELEASE`，本地验收跑的是旧 jar
+  （新提示词不生效）。已随源码对齐 `2.0.118.RELEASE`——真机验收必须打当前源码。
+
+### 改进（微信级扁平 v3 · 2026-11-23）
+
+- **整站壳层换成微信级扁平**：208px 浅灰侧栏 / 粘性页头 / 行动绿 / 8px 圆角 /
+  灰底盘 + 白纸面；六页读数统一为指标胶囊，不再用 40px 细体大数字统治页面。
+- **手机不再是压扁的桌面**：≤640 用底部标签栏，指标/筛选/工具栏改横向滚动带，
+  连接与资源表格变成卡片列表（名称是卡头，其余 label/value）；页头动作保留文字。
+- **表格/抽屉/弹层统一**：40px 表头、52/40 行高、发丝行线；抽屉 8px 圆角 + 发丝头脚；
+  按钮/标签/搜索/分段全部走微信形态；按压 0.97、160ms 反馈。
+- **后端全栈审计修复**：业务错改回真实 HTTP 400（不再 200 + 信封 400）；最近使用补
+  权限注解并改出参 VO；配置内容检索 4 路并发 + 20s 预算；全量重扫单飞（运行中 409）；
+  资源估算总数 `totalReliable=false` 如实标注「可能还有更多」。
+- **2 秒体验预算**：`verify:load-budget` 覆盖六页 × 1440/390 冷缓存首屏 + 连接/资源/配置详情抽屉 + MCP 工作台切换 + 筛选下拉，**19/19 ≤2s**（实测 9–596ms）；MCP 工具执行与配置内容检索均加 2s 预算/可行动超时错误。
+- **离线 demo 站修复**：合成 XHR 补 `getAllResponseHeaders()` 的 content-type（axios 1.x 只读这个），`verify:demo` 从 0/6 → **6/6**，0 次出网。
+- **稳定读 ETag/304**：`resource-locator/options` 与 `catalog-stats` 下发 ETag + 30s 私有缓存，`If-None-Match` 命中回 304，二次进入不再重拉整目录统计。
+- **写 body 未知字段 fail-closed**：四个写 DTO 继承 `StrictJsonBody`，拼错字段不再被静默忽略；MCP `resources/read` 也纳入 2s 预算。
+- **验收**：对比度 15/15、错误态 10/10、可达性 240/240、对齐 0 超差、交互 18/18、六页渲染 36/36、尺寸抖动全稳定、故障矩阵 16/16、demo 6/6；前端 2494 测试 / 后端 4500 测试全绿。
+
+### 改进（微信级扁平 v3.2 · 2026-11-23）
+
+- **手机首屏真正还给列表**：窄屏默认收起概览；资源页搜索行压成单行、动作组从 3 行
+  132px 收成一条 40px 横滑轨、来源统计 chips 退场；MCP 工作台导航 3 行按钮墙→44px
+  tab 轨；连接页筛选网格 gap 收口让第三颗筛选不再换行。390 实测表体起点：连接
+  447→293、资源 473→235、MCP 465→204。
+- **桌面更紧凑**：KPI 胶囊改「值+标签同基线」单行；概览展开时抑制与健康带重复的
+  DEGRADED 横幅；资源「库/Schema」列仅当本页 ≥2 行有库名才渲染（空列不再占 150px）。
+  1440 表体起点：连接 300→235、资源 243→218。
+- **服务配置手机端不再「目录树 + 列表」上下堆叠**：≤720 左侧树退场（顶部命名空间/
+  分组/排序三选择器接管过滤），行改 flex 换行卡片——390 实测 dataId 从 0 宽竖排、
+  行高 495px 修到 **247px 宽 / 53px 高**，表体起点 96px。组头两钮收成「整组对比」单入口。
+- **quotehub 宿主体验有独立门禁**：`npm run verify:quotehub` 在真实 1440×606 iframe
+  内跑 7 条——无页面级滚动、首行可见、详情抽屉 ≤2s、抽屉完整可见、开合不推表格、
+  606↔720 往返零跳动。
+- **后端条数批量端点**：`GET /config-center/namespace-counts` 服务端 4 路并发 +
+  800ms 总预算 + 60s 缓存，一次取代前端 N 个命名空间的 `pageSize=1` 往返；不可得
+  项仍回 -1（未知，不是 0）。
+- **MCP 面板文案去英文大写眉标**：SURFACES/DOCTOR/30 SECONDS 等 25 处改中文正文标签。
+- **验收**：前端 2494 测试 / 后端 4507 测试全绿；2 秒预算 27/27；MCP 感知首屏
+  559ms；可达性 240/240；视觉 15/15、密度 6/6、对齐 0 超差、交互 19/19。
+
 ### 修复
 
 - **导出漏行**：面板支持「加载更多」（每页 500，上限 2000），而导出不传 `limit`，

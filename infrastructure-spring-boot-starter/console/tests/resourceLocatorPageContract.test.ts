@@ -625,7 +625,7 @@ test('窄档列折叠：≤640 只留身份与状态四列，操作列不再右�
   // 390 实测：7 列 1140px 在 390 里只剩名称半截 + 固定操作列，中间全要横滚。
   assert.match(cols, /const COMPACT_KEYS = new Set\(\['resourceName', 'environments', 'catalogStatus', 'lastSeenAt'\]\)/);
   assert.match(cols, /compact = false/);
-  assert.match(cols, /const columns = compact\s*\n?\s*\? base\.filter/);
+  assert.match(cols, /let columns = compact\s*\n?\s*\? base\.filter/);
   // 操作列不再 fixed:right——固定 110px 在 390 下吃掉近三分之一视口
   assert.doesNotMatch(cols, /title: '操作', key: 'actions', width: \d+, fixed: 'right'/);
   assert.match(cols, /title: '操作', key: 'actions', width: 96,/);

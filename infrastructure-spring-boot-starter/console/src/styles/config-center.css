@@ -322,7 +322,25 @@
   }
 
   .config-center-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    /* 2026-11-23 v3.2：≤1024 原「1fr + auto」两轨装三件（dataId / 格式簇 / 最近变更），
+       auto 轨被格式簇 206px 独占后 dataId 被压成 0 宽——390 实测 dataId 逐字竖排、
+       行高 495px。改 flex 换行：dataId 独占首行，格式簇与最近变更在第二行。 */
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+  }
+
+  .config-center-row-dataid {
+    flex: 1 1 100%;
+  }
+
+  .config-center-row .ant-space {
+    flex: 0 1 auto;
+  }
+
+  .config-center-row > .ant-typography:last-child {
+    flex: 0 0 auto;
   }
 
   .config-center-row-group {
@@ -332,6 +350,29 @@
   /* 窄视口行结构降轨（分组列隐藏），四轨列头不再对应行结构，整行隐藏 */
   .config-center-list-head {
     display: none;
+  }
+}
+
+/* ── 平板档（641–1100）：读数带动作区从 3 行压回 2 行 ────────────────────────
+   2026-11-24 768 实测：动作区三行，第三行只有一颗「刷新」（82px）——白占 48px，
+   表格被推到 228px 才开局。根因是贪心换行：第二行（搜索 288 + 复制 138 + 新建 88
+   + 导入 111）已 625px，再加刷新 82 就溢出 649。
+   处置：① 搜索框在平板档收窄（内联 min/max 用 !important 覆盖——仓内密度档同判例）；
+   ② 按钮左右内衬 15→8px、行距 8→6px。改后第二行 ≈567px，刷新归位，动作区 3→2 行。
+   可操作控件一个都不隐藏、不裁切（历史投诉过「被裁半颗」）。 */
+@media (max-width: 1100px) and (min-width: 641px) {
+  .config-center-readout-actions {
+    gap: 6px;
+  }
+
+  .config-center-readout-actions .ant-btn {
+    padding-inline: 8px;
+  }
+
+  .config-center-readout-actions .ant-input-affix-wrapper {
+    flex: 0 1 180px !important;
+    min-width: 150px !important;
+    max-width: 200px !important;
   }
 }
 
@@ -346,20 +387,47 @@
     width: 100%;
   }
 
+  .config-center-tree {
+    /* 2026-11-23 v3.2：≤720 树不再是「首屏内容」——它与主列表上下堆叠会把列表推到
+       600px 以下（390 实测树 480px + 主列表 9000px，首屏只剩目录）。顶部
+       命名空间/分组/排序三选择器已承担同一过滤面，树整体退场，列表全宽。 */
+    display: none;
+  }
+
+  .cc-rail-handle {
+    display: none;
+  }
+
   .config-center-body {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .config-center-tree {
-    border-right: 0;
-    border-bottom: 0;
+  /* 组头在 390 内只剩 336：折叠钮需要给「DEFAULT_GROUP + 5 条」留 240+，
+     两个降组入口让位——保留「整组对比…」，环境矩阵在窄档收起（矩阵需要宽表，
+     手机上本来就读不全）；组头保持一行。 */
+  .config-center-group-head {
+    /* 尾轨 84→76：组头一行容得下「DEFAULT_GROUP + 5 条 + 整组对比」。 */
+    --cc-col-w-4: 76px;
+    gap: 8px;
     padding-right: 0;
-    padding-bottom: var(--infra-space-3);
-    /* 窄档（≤720）树从侧栏变首屏内容：200px 定值只露约 5 组，长分组清单（几十组）
-       找组要一直拖内滚。抬到 min(60vh, 480px)——视口六成给树（多数分组一眼可及），
-       480 上限防矮窗（宿主 iframe 606px 内高形态）把下方主列表压到不可用；
-       超出部分仍内滚裁断，不挤布局。 */
-    max-height: min(60vh, 480px);
+  }
+
+  .config-center-group-head-toggle {
+    padding: 8px 4px;
+  }
+
+  /* 窄档两个降组入口只保留「整组对比…」；环境矩阵需要宽表，手机上读不全。
+     用结构选择器避开 K12 对 .config-center-row-diff 首条规则的解析。 */
+  .config-center-group-head > button:last-child {
+    display: none;
+  }
+
+  /* 行容器 218 宽时「格式簇 206 + 最近变更 12 + gap」挤不下，最近变更被顶到
+     第三行（每行白多 19px）。尾轨 84→72、gap 12→8 后三件同排，行高 89→70。 */
+  .config-center-row-wrap {
+    --cc-col-w-4: 72px;
+    gap: 8px;
+    padding-right: 0;
   }
 }
 

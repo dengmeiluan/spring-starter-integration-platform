@@ -2413,3 +2413,20 @@ export function sqlHighlightTokens(sql: string): SqlHighlightToken[] {
   flush();
   return tokens;
 }
+
+/**
+ * 表数据量估算的**展示文案**（2026-11-24）。
+ *
+ * <p>为什么单独抽出来：这段文案的每一个字都是口径的一部分——
+ * <ul>
+ *   <li>必须带「约」：`estimatedRows` 来自 statistics 目录（MySQL TABLE_ROWS /
+ *       PG reltuples）的采样估算，**不是 COUNT(*) 精确值**；</li>
+ *   <li>null 必须显示「行数不可得」：把「统计不可得」写成 0 行，用户会以为表是空的。</li>
+ * </ul>
+ * 内联在 JSX 里时这两条只能靠肉眼守，抽成纯函数后可被单测钉住。
+ */
+export const tableRowEstimateText = (estimatedRows: number | null | undefined): string => (
+  typeof estimatedRows === 'number' && Number.isFinite(estimatedRows)
+    ? `约 ${estimatedRows.toLocaleString()} 行`
+    : '行数不可得'
+);

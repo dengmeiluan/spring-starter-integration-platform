@@ -16,6 +16,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -57,6 +63,33 @@ import org.slf4j.LoggerFactory;
  * McpPromptRegistry 自注的遗留），规范本身没有「缺 resultType=还要等」的语义。
  */
 public class McpJsonRpcHandler {
+
+    /** 2026-11-23：外部 AI 客户端体验软预算——2s 内必须给出**首个回应**。 */
+    private static final long TOOL_BUDGET_MS = 2_000L;
+    /**
+     * 2026-11-23 v3.3：硬上限 3 分钟——用户明令「请求超过 3 分钟一次，自动掐断，
+     * 避免对生产中间件等产生影响」。软预算(2s)超时后请求转异步续传（返回 taskId），
+     * 后台工作最多再跑 {@code HARD_CEILING_MS} 就必须被强制取消并中断。
+     */
+    private static final long HARD_CEILING_MS = McpProtocol.HARD_CEILING_MS;
+    /** 在飞请求注册表：让 {@code notifications/cancelled} 真能叫停数据面工作。 */
+    private final McpInFlightRegistry inFlight = new McpInFlightRegistry();
+    /**
+     * 异步续传任务表：软预算超时后把工作转后台，结果落这里供 {@code tasks/get} 取走。
+     * 没有它，{@code ASYNC_ACCEPTED} 里的 taskId 是死胡同（客户端拿不回结果）。
+     */
+    private final McpTaskStore tasks;
+
+    /** 测试探针：硬上限必须可被断言（暴露为只读，不开放修改）。 */
+    static long hardCeilingMsForTest() {
+        return HARD_CEILING_MS;
+    }
+    private static final ExecutorService TOOL_EXECUTOR = Executors.newCachedThreadPool((runnable) -> {
+        Thread thread = new Thread(runnable, "infra-mcp-tool");
+        thread.setDaemon(true);
+        return thread;
+    });
+
 
     /** 实现基线（协议身份仍以 {@link McpProtocol#BASELINE} 为唯一真相）。 */
     public static final String PROTOCOL_VERSION = McpProtocol.BASELINE;
@@ -106,6 +139,21 @@ public class McpJsonRpcHandler {
                              McpToolDispatcher dispatcher, ObjectMapper objectMapper,
                              McpCallAuditRecorder auditRecorder, McpResourceReader resourceReader,
                              McpProperties properties, String endpointPath) {
+        this(registry, accessService, dispatcher, objectMapper, auditRecorder, resourceReader,
+                properties, endpointPath, null);
+    }
+
+    /**
+     * 全参构造（2026-11-23 v3.5）：{@code cache} 非空时把异步续传任务写共享 KV，
+     * 多实例部署也能「任务在 A、tasks/get 打到 B」——这是跨实例续传的唯一通路。
+     * 传 null 时退化为进程内（单实例/未装配），行为与 v3.4 完全一致。
+     */
+    public McpJsonRpcHandler(McpToolRegistry registry, McpAccessService accessService,
+                             McpToolDispatcher dispatcher, ObjectMapper objectMapper,
+                             McpCallAuditRecorder auditRecorder, McpResourceReader resourceReader,
+                             McpProperties properties, String endpointPath,
+                             io.github.dengmeiluan.infra.spi.InfrastructureCache cache) {
+        this.tasks = new McpTaskStore(cache);
         this.registry = registry;
         this.accessService = accessService;
         this.dispatcher = dispatcher;
@@ -192,6 +240,15 @@ public class McpJsonRpcHandler {
 
             if (method.startsWith("notifications/")) {
                 // 通知没有 id、没有响应体，但它照样是一次调用：留档（不计费）
+                if ("notifications/cancelled".equals(method)) {
+                    // 2026-11-23 v3.3：MCP 标准取消。params.requestId 指回原请求 id。
+                    String cancelledId = notificationRequestId(params);
+                    boolean hit = inFlight.cancel(cancelledId);
+                    LOG.info("[mcp-cancelled] requestId={} hit={} reason={} inFlight={}",
+                            cancelledId, hit, notificationReason(params), inFlight.inFlightCount());
+                    audit(method, null, true, false, startedAt, context, null);
+                    return null;
+                }
                 audit(method, null, true, false, startedAt, context, null);
                 return null;
             }
@@ -224,6 +281,36 @@ public class McpJsonRpcHandler {
                 response = success(id, result);
             } else if ("resources/read".equals(method)) {
                 return resourceRead(id, params, authorizationHeader, context, startedAt, requestId);
+            } else if ("tasks/get".equals(method)) {
+                // 2026-11-23 v3.4：软预算超时转异步后的**续传查询入口**。
+                // 此前 ASYNC_ACCEPTED 回了 taskId 却没有查询方法——taskId 是死胡同。
+                // 权限与签发它的调用面同档：必须带有效 key（认证在下面统一做）。
+                principal = accessService.authenticate(authorizationHeader);
+                String taskId = params == null ? null : text(params, "taskId");
+                if (taskId == null || taskId.isEmpty()) {
+                    throw McpException.invalidParams("taskId 必填（来自 ASYNC_ACCEPTED 回执）");
+                }
+                McpTaskStore.Task task = tasks.take(taskId);
+                if (task == null) {
+                    // 如实区分：不存在/已过期/已被取走 都是 NOT_FOUND，不是 RUNNING
+                    throw McpException.invalidParams("taskId=\"" + taskId
+                            + "\" 不存在或已过期（结果保留 " + (McpTaskStore.RESULT_TTL_MS / 1000L)
+                            + " 秒，取走即删）；请重新发起原请求");
+                }
+                if (task.status == McpTaskStore.Status.RUNNING) {
+                    // 仍在跑：回 202 语义的「还在进行」，客户端应继续轮询（不要当失败）
+                    Map<String, Object> pending = task.snapshot();
+                    pending.put("retryAfterMs", Long.valueOf(500L));
+                    response = success(id, pending);
+                } else if (task.status == McpTaskStore.Status.SUCCEEDED) {
+                    Map<String, Object> done = task.snapshot();
+                    done.put("result", task.result);
+                    response = success(id, done);
+                } else {
+                    // FAILED / CANCELLED：用可行动错误码回，客户端能区分「重试」与「别再试」
+                    throw new McpException(task.errorCode == 0 ? -32603 : task.errorCode,
+                            task.errorMessage == null ? "任务失败" : task.errorMessage);
+                }
             } else if ("prompts/list".equals(method)) {
                 principal = accessService.authenticate(authorizationHeader);
                 Map<String, Object> result = new LinkedHashMap<String, Object>();
@@ -283,6 +370,26 @@ public class McpJsonRpcHandler {
                 auditRecorder.logDenied(500, -32603, null, view(context), method, context.getHttp());
             }
             return withProtocolFields(response, context);
+        } catch (io.github.dengmeiluan.infra.common.BizException ex) {
+            // 2026-11-23 v3.3：业务域异常（如 INFRA 快照发布失败）此前落通用兜底，
+            // agent 只看到「服务端内部错误」无从行动。按**已知域文案白名单**翻出
+            // 固定可行动文案——只映射经过审计的常量，不透异常原文（可能带坐标）。
+            LOG.error("[mcp-biz-error] requestId={} method={} tool={}",
+                    requestId, method, tool, ex);
+            String biz = ex.getMessage() == null ? "" : ex.getMessage();
+            String actionable = biz.contains("基础设施快照发布失败")
+                    ? "DATA_STORE_UNAVAILABLE 连接目录快照写入失败"
+                        + "（宿主 infra 数据面不可写/表缺失）。这是环境侧问题不是参数错误："
+                        + "确认 infra flyway 迁移已执行、数据源可用后重试；"
+                        + "REST /api/infrastructure/connections 同源，可用于交叉验证。"
+                    : "BIZ_ERROR: " + safeBizLabel(biz)
+                        + "（细节见服务端日志，凭 requestId 对账）";
+            response = failure(id, -32603, actionable + "：requestId=" + requestId);
+            audit(method, tool, false, false, startedAt, context, principal);
+            if (auditRecorder != null) {
+                auditRecorder.logDenied(500, -32603, null, view(context), method, context.getHttp());
+            }
+            return withProtocolFields(response, context);
         } catch (RuntimeException ex) {
             // 2026-11-21 波10 R182：固定文案 + requestId 对账通道——任意 RuntimeException 的
             // message（可能带数据面坐标/凭据线索，如 Nacos SDK 报文）不再透给调用方；
@@ -306,6 +413,21 @@ public class McpJsonRpcHandler {
                     view(context), System.currentTimeMillis() - startedAt);
         }
         return withProtocolFields(response, context);
+    }
+
+    /**
+     * v3.3：把业务异常文案变成**可安全外显**的短标签。
+     *
+     * <p>只保留前 40 字符并折叠换行——业务常量本身是中文短语（非 JDBC 报文），
+     * 但仍按 fail-safe 截断，避免将来有人把坐标拼进 message 时整段外泄。
+     */
+    private static String safeBizLabel(String message) {
+        if (message == null || message.trim().isEmpty()) {
+            return "业务处理失败";
+        }
+        // 用字符常量折叠换行，避免源码里出现真实换行（会截断字符串字面量）
+        String flat = message.replace((char) 10, (char) 32).replace((char) 13, (char) 32).trim();
+        return flat.length() <= 40 ? flat : flat.substring(0, 40) + "…";
     }
 
     // ───────────────────────── 2025-03-26：JSON-RPC 批量 ─────────────────────────
@@ -468,7 +590,10 @@ public class McpJsonRpcHandler {
                         + "：请让签发人 PUT /api/infrastructure/mcp/keys/" + principal.getKeyId()
                         + " 把 " + tool + ":" + action + " 加进 allowedTools，或换一把具备该动作的 key");
             }
-            data = dispatcher.invoke(principal, tool, action, arguments);
+            // 2026-11-23：工具执行移入 2s 预算的受管线程。超时立即返回可行动错误
+            // （TOOL_TIMEOUT），客户端不会无限等待；daemon 线程不拖住进程。
+            data = withBudget(tool + ":" + action,
+                    () -> dispatcher.invoke(principal, tool, action, arguments), requestId);
         } catch (McpException ex) {
             accessService.audit(principal, tool, action, false, ex.getMessage());
             accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
@@ -586,6 +711,126 @@ public class McpJsonRpcHandler {
         return tool == null || principal.allowsTool(tool);
     }
 
+    /**
+     * 2 秒预算的受管执行：MCP 面所有可能触达数据面的调用统一走这里。
+     * 超时/中断立即取消 Future 并抛可行动 McpException；底层调用被中断后
+     * 可能仍占线程，但 daemon + 固定池保证不会无限堆积。
+     */
+    /**
+     * 两段式预算执行（2026-11-23 v3.3，用户明令）。
+     *
+     * <ol>
+     *   <li><b>软预算 {@link #TOOL_BUDGET_MS}</b>：2s 内返回结果或「已转异步」回执。
+     *       未超时不阻塞调用方；</li>
+     *   <li><b>硬上限 {@link #HARD_CEILING_MS}</b>：软预算超时后不再掐死（会误杀真实长任务，
+     *       也让调用方拿不到任何线索），而是**转异步续传**——后台继续跑，同时挂一个
+     *       3 分钟截止计时器，到点强制 cancel(true) 并中断阻塞 IO，避免长时间占用
+     *       生产中间件连接。回执带 taskId 供客户端轮询。</li>
+     *   <li><b>客户端取消</b>：任何时刻收到 {@code notifications/cancelled} 都立即
+     *       cancel(true)（见 {@link McpInFlightRegistry}）。</li>
+     * </ol>
+     */
+    private <T> T withBudget(String label, java.util.concurrent.Callable<T> task) {
+        return withBudget(label, task, null);
+    }
+
+    private <T> T withBudget(String label, java.util.concurrent.Callable<T> task,
+                             String requestId) {
+        McpInFlightRegistry.Entry entry = inFlight.register(requestId);
+        // 任务先建好（状态 RUNNING）：只有软预算超时时才对外暴露 taskId，
+        // 未超时的正常请求结束时把它标成 SUCCEEDED 但不外传（内部对象，零成本）。
+        final McpTaskStore.Task asyncTask = tasks.create(label);
+        Future<T> future = TOOL_EXECUTOR.submit(() -> {
+            if (entry.isCancelled() || Thread.currentThread().isInterrupted()) {
+                throw McpException.cancelled(label);
+            }
+            try {
+                T value = task.call();
+                tasks.succeed(asyncTask, value);
+                return value;
+            } catch (RuntimeException failure) {
+                tasks.fail(asyncTask, -32603, safeBizLabel(failure.getMessage()));
+                throw failure;
+            }
+        });
+        entry.attach(future);
+        try {
+            T value = future.get(TOOL_BUDGET_MS, TimeUnit.MILLISECONDS);
+            inFlight.release(entry);
+            return value;
+        } catch (TimeoutException softBudgetExceeded) {
+            // 软预算超时：工作继续，回执带 taskId；客户端用 tasks/get 取结果或 cancel 取消。
+            armHardCeiling(label, entry, future, asyncTask);
+            throw McpException.asyncAccepted(label, asyncTask.taskId, HARD_CEILING_MS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            entry.markCancelled();
+            tasks.cancel(asyncTask, "服务端处理被中断");
+            inFlight.release(entry);
+            throw McpException.cancelled(label);
+        } catch (ExecutionException execution) {
+            inFlight.release(entry);
+            Throwable cause = execution.getCause();
+            if (cause instanceof McpException && entry.isCancelled()) {
+                tasks.cancel(asyncTask, "客户端已取消");
+                throw McpException.cancelled(label);
+            }
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+            throw new RuntimeException(cause);
+        }
+    }
+
+    /** 挂 3 分钟硬截止：到点强制取消并中断，确保不会无限占用生产连接。 */
+    private <T> void armHardCeiling(String label, McpInFlightRegistry.Entry entry, Future<T> future,
+                                     McpTaskStore.Task asyncTask) {
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(HARD_CEILING_MS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (!future.isDone()) {
+                LOG.warn("[mcp-hard-ceiling] label={} requestId={} 超过 {}ms 仍未完成，强制取消并中断",
+                        label, entry.requestId(), HARD_CEILING_MS);
+                entry.markCancelled();
+                future.cancel(true);
+                tasks.cancel(asyncTask, "超过 " + (HARD_CEILING_MS / 1000L)
+                        + " 秒硬上限，服务端已强制中断（避免长时间占用生产中间件连接）");
+            }
+            inFlight.release(entry);
+        }, "infra-mcp-ceiling");
+        watchdog.setDaemon(true);
+        watchdog.start();
+    }
+
+    /** 从 notifications/cancelled 的 params 里取被取消的 requestId（JSON-RPC 允许数字或字符串）。 */
+    /** 从 params 取字符串字段（缺省/非文本 → null）。 */
+    private static String text(JsonNode params, String field) {
+        if (params == null || !params.hasNonNull(field) || !params.get(field).isTextual()) {
+            return null;
+        }
+        return params.get(field).asText();
+    }
+
+    private static String notificationRequestId(JsonNode params) {
+        if (params == null || !params.hasNonNull("requestId")) {
+            return null;
+        }
+        JsonNode idNode = params.get("requestId");
+        return idNode.isTextual() ? idNode.asText() : idNode.toString();
+    }
+
+    private static String notificationReason(JsonNode params) {
+        if (params == null || !params.hasNonNull("reason")) {
+            return null;
+        }
+        String reason = params.get("reason").asText();
+        return reason == null ? null : reason.replace((char) 10, (char) 32);
+    }
+
     private Map<String, Object> resourceRead(Object id, JsonNode params, String authorizationHeader,
                                              McpCallContext context, long startedAt, String requestId) {
         // resources/read 与 tools/call 同为计费口径（§8.2）：先预占配额，再读。
@@ -601,7 +846,7 @@ public class McpJsonRpcHandler {
         long readStartedAt = System.currentTimeMillis();
         Map<String, Object> result;
         try {
-            result = resourceReader.read(principal, uri);
+            result = withBudget("resources/read " + uri, () -> resourceReader.read(principal, uri), requestId);
         } catch (McpException ex) {
             accessService.recordCall(principal, "resources/read", false,
                     System.currentTimeMillis() - readStartedAt);

@@ -1068,7 +1068,8 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         }
         Instant expiresAt = expiresAt(cacheSeconds);
         InfrastructureConnectionListVO result = new InfrastructureConnectionListVO(
-                records, options(candidates), new ArrayList<>(warnings), expiresAt, false,
+                records, query.isIncludeOptions() ? options(candidates) : null,
+                new ArrayList<>(warnings), expiresAt, false,
                 snapshotVersion, refreshTime, refreshTime,
                 sourceStatuses(candidateLocators, sourceMetadata, previousRecords,
                         failedConnectionIds, staleConnectionIds, refreshTime,

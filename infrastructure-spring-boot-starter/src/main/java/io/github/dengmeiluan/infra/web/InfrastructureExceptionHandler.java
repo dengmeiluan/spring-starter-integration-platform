@@ -169,10 +169,15 @@ public class InfrastructureExceptionHandler {
     }
 
     @ExceptionHandler(BizException.class)
-    public Result<Void> handleBizException(BizException ex) {
-        // BizException 无独立错误码字段，message 即其错误码形态（如 PERMISSION_DENIED）
+    public ResponseEntity<Result<Void>> handleBizException(BizException ex) {
+        // BizException 无独立错误码字段，message 即其错误码形态（如 PERMISSION_DENIED）。
+        // 2026-11-23（全栈审计 P0）：此前返回 HTTP 200 + 信封 code=400，axios 的
+        // .catch 不触发，调用方只能靠信封判错——导出过期快照曾因此把 53 字节 JSON
+        // 当 zip 保存。业务错必须用真实 4xx 状态码，与 CatalogException /
+        // ConfigCenterException 分支对齐；响应体形状不变，前端既有信封解析零改动。
         auditEnrichment.setErrorCode(ex.getMessage());
-        return Result.fail(400, ex.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(Result.fail(HttpStatus.BAD_REQUEST.value(), ex.getMessage()));
     }
 
     /*

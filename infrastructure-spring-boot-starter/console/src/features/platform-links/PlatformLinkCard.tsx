@@ -3,6 +3,7 @@ import { Button, Popconfirm, Space, Tag, Typography } from 'antd';
 import {
   ApiOutlined,
   CopyOutlined,
+  DatabaseOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
   LinkOutlined,
@@ -42,8 +43,6 @@ const ENV_TONE_CLASS: Record<PlatformLinkEnvironmentTone, string> = {
   uat: 'platform-link-env--uat',
   neutral: 'platform-link-env--neutral',
 };
-
-const NO_CREDENTIAL_TEXT = '无独立凭据（如 SSO 域账号登录）';
 
 export interface RevealedSecret {
   value: string;
@@ -106,23 +105,25 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
   const updatedAtTitle = formatPlatformLinkUpdatedAt(link.updatedAt);
 
   const credentialNode = (() => {
+    // 2026-11-23 密度收口：无凭据不再单独占一行说明（目录里每張卡都多一行「无独立
+    // 凭据」= 把缺省当信息）；账号与密码合并成同一行，凭据卡从 4 行降到 3 行。
     if (!link.account && !link.hasSecret) {
-      return <div className="platform-link-field">{NO_CREDENTIAL_TEXT}</div>;
+      return null;
     }
     return (
-      <>
+      <div className="platform-link-field platform-link-credential-row">
         {link.account && (
-          <div className="platform-link-field">
+          <span className="platform-link-account">
             账号：<Typography.Text code>{link.account}</Typography.Text>
             <Button
               size="small" type="text" icon={<CopyOutlined />}
               aria-label="复制账号"
               onClick={() => props.onCopyText(link.account || '', '账号')}
             />
-          </div>
+          </span>
         )}
         {link.hasSecret && (
-          <div className="platform-link-field">
+          <span className="platform-link-secret">
             密码：
             {props.secret ? (
               <Space size={8} wrap className="platform-link-secret-row">
@@ -154,9 +155,9 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
                 </Button>
               </Space>
             )}
-          </div>
+          </span>
         )}
-      </>
+      </div>
     );
   })();
 
@@ -232,52 +233,61 @@ export function PlatformLinkCard(props: PlatformLinkCardProps) {
           >
             打开
           </Button>
-          {/* 2026-11-20 平台链接→连接中心：此前卡片唯一跳转是 window.open 外链，
-              「这个环境还有哪些连接」要自己去连接中心重筛。次级动作用卡片自带的
-              environment 上下文（env 档类同款取值）带 env 裸参跳连接中心，双轨
-              （postMessage + shim navigate）出口在 crossModuleNav.goConnectionsFromPlatformLinks。
-              无环境的链接不渲染入口——「看该环境的连接」没有环境就没有谓词。 */}
-          {link.environment ? (
+          {/* 2026-11-23 v3.3：三个次级动作收进悬停动作组（.platform-link-secondary-actions）。
+              实测 373px 主列里「地址 + 打开 + 连接 + 资源 + 复制」把 .platform-link-field
+              折成 3 行（字段 66px、整卡 170px）；地址是坐标必须单行。这些动作与
+              footer 的编辑/删除同属「管理动作」，同一条悬停纪律（hover / focus-within /
+              触屏常显），能力未减、只是不常驻抢行宽。 */}
+          <span className="platform-link-secondary-actions">
+            {/* 2026-11-20 平台链接→连接中心：次级动作用卡片自带的 environment 上下文
+                （env 档类同款取值）带 env 裸参跳连接中心，双轨（postMessage + shim
+                navigate）出口在 crossModuleNav.goConnectionsFromPlatformLinks。
+                无环境的链接不渲染入口——「看该环境的连接」没有环境就没有谓词。 */}
+            {link.environment ? (
+              <Button
+                size="small" type="text"
+                icon={<ApiOutlined />}
+                title={`在连接中心筛选 ${connectionEnvironmentLabel(link.environment)} 环境的连接`}
+                aria-label="看该环境的连接"
+                onClick={() => goConnectionsFromPlatformLinks(link.environment, navigateInConsole)}
+              />
+            ) : null}
+            {/* 2026-11-21 波10 R188 板块打通·平台链接→资源中心（跨板块第三口）：env 归一
+                （prd/production→prod）与筛选推导复用 resourceQueryFromConnection 既有口径，
+                双轨出口在 crossModuleNav.goResourceLocatorFromPlatformLinks（from 返回条
+                成环——资源中心来源条 B3 已接线）。无环境的链接不渲染（同「看该环境的连接」判据）。 */}
+            {link.environment ? (
+              <Button
+                size="small" type="text"
+                icon={<DatabaseOutlined />}
+                title={`在资源中心筛选 ${connectionEnvironmentLabel(link.environment)} 环境的资源`}
+                aria-label="看该环境的资源"
+                onClick={() => goResourceLocatorFromPlatformLinks(link.environment, navigateInConsole)}
+              />
+            ) : null}
             <Button
-              size="small" type="link"
-              title={`在连接中心筛选 ${connectionEnvironmentLabel(link.environment)} 环境的连接`}
-              onClick={() => goConnectionsFromPlatformLinks(link.environment, navigateInConsole)}
-            >
-              看该环境的连接
-            </Button>
-          ) : null}
-          {/* 2026-11-21 波10 R188 板块打通·平台链接→资源中心（跨板块第三口）：该环境
-              有哪些资源此前要自己去资源中心重筛。env 归一（prd/production→prod）与
-              筛选推导复用 resourceQueryFromConnection 既有口径，双轨出口在
-              crossModuleNav.goResourceLocatorFromPlatformLinks（from 返回条成环——资源
-              中心来源条 B3 已接线）。无环境的链接不渲染（同「看该环境的连接」判据：
-              没有环境就没有谓词）；与「看该环境的连接」同为 type="link" 次级动作，
-              不平铺成主按钮。 */}
-          {link.environment ? (
-            <Button
-              size="small" type="link"
-              title={`在资源中心筛选 ${connectionEnvironmentLabel(link.environment)} 环境的资源`}
-              onClick={() => goResourceLocatorFromPlatformLinks(link.environment, navigateInConsole)}
-            >
-              看该环境的资源
-            </Button>
-          ) : null}
-          <Button
-            size="small" type="text" icon={<CopyOutlined />}
-            aria-label="复制链接"
-            onClick={() => props.onCopyText(link.url, '链接')}
-          />
+              size="small" type="text" icon={<CopyOutlined />}
+              aria-label="复制链接"
+              title="复制链接地址"
+              onClick={() => props.onCopyText(link.url, '链接')}
+            />
+          </span>
         </div>
         {credentialNode}
+        {/* 2026-11-23 v3.3 密度收口（实拍同页五档卡高 82/122/148/156/188）：
+            备注原为 rows:2 —— 每条备注长度不同就把行卡拉成两种高度，同页卡片
+            参差不齐，扫描节奏被打断。目录行卡的备注是「提示」不是正文：收到单行
+            ellipsis，全文走 tooltip（悬停即得）。这样每张卡的高度只由「身份/地址/
+            凭据」三条固定轨决定，同页等高。 */}
         {link.remark && (
           <div className="platform-link-field platform-link-remark">
-            <Typography.Paragraph
+            <Typography.Text
               type="secondary"
               className="platform-link-remark-text"
-              ellipsis={{ rows: 2, tooltip: link.remark }}
+              ellipsis={{ tooltip: link.remark }}
             >
               备注：{link.remark}
-            </Typography.Paragraph>
+            </Typography.Text>
           </div>
         )}
       </div>

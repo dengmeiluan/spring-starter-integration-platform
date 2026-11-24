@@ -147,7 +147,10 @@ const MEASURE = `(() => {
   // ⑥ 区块标题左缘：按 x 聚簇（8px 内算同列），同簇的标题左缘必须一致——
   //    首跑把左右两栏的标题互比（631px 差）是判据错误：不同栏不同 x 是布局，
   //    同栏起笔不齐才是失对齐。
-  const heads = [...document.querySelectorAll('h2, h3, .mcp-eyebrow, .cc-head-title')].filter(vis);
+  // 2026-11-23：信号链的 eyebrow 是 5 个等宽格子的列标签（x 由列位置决定），
+  // 不属于「同栏小节标题」；把它算进来会把列标签与 stage 标题误聚成 3.3px 假超差。
+  const heads = [...document.querySelectorAll('h2, h3, .mcp-eyebrow, .cc-head-title')]
+    .filter((el) => vis(el) && !el.closest('.mcp-signal-row, .mcp-signal-chain'));
   const xs = heads.map((el) => rect(el).x);
   const clusters = [];
   for (const x of xs.slice().sort((a, b) => a - b)) {

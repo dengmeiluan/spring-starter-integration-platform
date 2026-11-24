@@ -122,8 +122,8 @@
 .platform-link-card .ant-card-body {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 10px 12px;
+  gap: 6px 12px;
+  padding: 8px 12px 6px;
   border-bottom: 0;
 }
 .platform-link-main {
@@ -133,10 +133,10 @@
   flex-direction: column;
   gap: 4px;
 }
-/* 身份列顶部对齐：行是三行内容（地址/凭据/备注）时，名称贴着第一行，
+/* 身份列顶部对齐：行是两到三行内容（地址/凭据/备注）时，名称贴着第一行，
    垂直居中会让左列「浮」在两行之间，扫读时找不到锚点。 */
 .platform-link-card .infra-card-head {
-  flex: 0 0 200px;
+  flex: 0 0 180px;
   min-width: 0;
   align-self: flex-start;
 }
@@ -144,14 +144,28 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  /* 2026-11-23 v3.3：地址行固定单行——373px 主列里「地址+打开+连接+资源+复制」
+     曾折成 3 行（字段 66px、整卡 170px）。次级动作已收进悬停组，链接文本可收缩
+     走 ellipsis。⚠ nowrap 只能作用于**地址行**：凭据行同样挂 .platform-link-field，
+     一刀切会把「账号/密码」压成竖排（实拍回归）→ 见 .platform-link-credential-row。 */
+  flex-wrap: nowrap;
+  min-height: 30px;
   font-size: var(--infra-font-size-muted);
   color: var(--qh-text-secondary);
 }
+.platform-link-field > .ant-btn {
+  flex: 0 0 auto;
+}
 .platform-link-url {
-  word-break: break-all;
+  /* 2026-11-23 密度收口：地址是单行坐标，超长走 ellipsis + tooltip（Typography
+     已带 tooltip），不再 break-all 折成两三行把整张卡撑高。 */
+  word-break: normal;
+  white-space: nowrap;
   flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-group);
   color: var(--qh-text);
@@ -160,6 +174,30 @@
   background: var(--qh-bg-code);
   padding: 1px 6px;
   border-radius: var(--infra-radius-md);
+}
+/* 账号与密码同一行：凭据是同一类信息，拆两行只是把卡片撑高。
+   2026-11-23 v3.2：1280 实测凭证行 244 > 主列 237（7px 横向裁切），
+   行内 gap 12→8、字段内 gap 4→2 后收回容器内。 */
+.platform-link-credential-row {
+  gap: 2px 8px;
+  min-height: 20px;
+  row-gap: 4px;
+  /* 凭据行必须可换行：账号+密码+两个按钮在窄档放不下时换行，而不是把
+     「账号」压成两字竖排（2026-11-23 实拍回归）。 */
+  flex-wrap: wrap;
+}
+.platform-link-account,
+.platform-link-secret {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+/* 1280 实测：密码字段 + 显示/复制两钮的 min-content 仍比主列宽 6px。
+   密码字段允许内部换行（按钮掉到第二行）比横向裁掉「复制」更符合操作优先级。 */
+.platform-link-secret {
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 
 /* 2.0.53：截断收缩链路——长条目名单行 ellipsis、256 字符密码软断行，都不再撑破
@@ -210,6 +248,10 @@
 /* 1.0.10：卡片内容 clamp——URL 单行/备注两行，同行卡片不再被长内容撑出大留白 */
 .platform-link-remark-text {
   margin-bottom: 0;
+  display: block;
+  max-width: 100%;
+  font-size: var(--infra-font-size-tag);
+  line-height: 18px;
 }
 
 /* 坐标台：编辑/删除是「管理动作」，不是目录内容——行悬停或键盘进入时才出现；
@@ -225,17 +267,22 @@
 @media (hover: none) {
   .platform-link-footer > .ant-space { opacity: 1; }
 }
-/* 动作列：更新人/时间在上、动作在下，右对齐——行尾是一个安静的纵向簇，
-   不再是一条横贯底的 footer 带。 */
+/* 动作列：2026-11-23 密度收口——更新人/时间与动作同一行，更新人最长 150px
+   单行截断（绝对时间仍在 title）。原先「时间一行 + 动作一行」让每张卡至少高 53px，
+   动作还是 hover 才出现的；目录条目不该为隐藏动作预留一整行高度。 */
 .platform-link-footer {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 4px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
   flex: 0 0 auto;
+  max-width: 380px;
 }
 .platform-link-footer > .ant-typography {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--infra-font-size-group);
   color: var(--qh-text-tertiary);
   white-space: nowrap;
@@ -260,12 +307,35 @@
      flex-wrap 已经开着但子项自己有 min-content，折不开 —— 直接换轴最省事。 */
   .platform-links-header { min-width: 0; flex-direction: column; align-items: flex-start; gap: 8px; }
   .platform-links-header > * { min-width: 0; max-width: 100%; }
+  /* 2026-11-23 手机页头：搜索与「新增链接」同一行，新增收成 + 图标钮
+     （文字进 aria-label/title），不再让动作独占一行。 */
+  body .infra-console-shell .platform-links-header .page-masthead-aside {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .platform-links-search {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  body .infra-console-shell .platform-links-add.ant-btn {
+    flex: 0 0 40px;
+    width: 40px;
+    padding: 0;
+  }
+  .platform-links-add-label {
+    display: none;
+  }
+  body .infra-console-shell .platform-links-add.ant-btn .anticon {
+    font-size: var(--infra-font-size-body);
+  }
   .platform-link-group { min-width: 0; }
   .platform-link-card,
   .platform-link-card .ant-card-body,
   .platform-link-main,
   .platform-link-footer { min-width: 0; }
-  .platform-link-footer { flex-wrap: wrap; row-gap: 6px; }
+  .platform-link-footer { flex-wrap: wrap; row-gap: 6px; max-width: 100%; }
+  .platform-link-footer > .ant-typography { max-width: none; }
   .platform-link-footer .ant-space { flex-wrap: wrap; }
   /* 页头右侧动作组是 antd Space（默认 nowrap）：它是页头的直接子项，
      自身 257 宽却要 280 的内容 —— 这就是那条 20px 基线的来源。 */
@@ -362,4 +432,21 @@
 .platform-link-env--neutral.ant-tag {
   color: var(--qh-text-secondary);
   background: var(--qh-muted-bg);
+}
+/* v3.3 地址行单行：次级动作（连接/资源/复制）改悬停组，与 footer 管理动作同档 */
+.platform-link-field .platform-link-secondary-actions {
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.platform-link-card:hover .platform-link-secondary-actions,
+.platform-link-card:focus-within .platform-link-secondary-actions,
+.platform-link-field:hover .platform-link-secondary-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .platform-link-field .platform-link-secondary-actions { opacity: 1; }
 }

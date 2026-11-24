@@ -41,6 +41,13 @@ const send = (method, params = {}) => new Promise((resolve) => {
 // 没有这步页面停在登录门,所有业务选择器都查不到(第一版全红的原因)。
 await send('Runtime.enable');
 await send('Page.enable');
+// 2026-11-23：探针自己钉 1440×900。此前依赖启动 Chrome 时的窗口宽（README 写 1600），
+// 但 `--headless=new` 下实际 innerWidth 可能只有 764——≤1024 时 rail/检查器/审计列三枚
+// 调宽手柄被 CSS display:none，`aria-valuenow` 仍读得到旧值、按方向键却无效，
+// 四条结果会假红（Home 复位后值没变 / NO_HANDLE）。操作审计必须自带视口前提。
+await send('Emulation.setDeviceMetricsOverride', {
+  width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
+});
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `
     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'render-check'},version:0}));
@@ -286,6 +293,30 @@ const sortHeads = await evalJs(`[...document.querySelectorAll('.config-center-li
 record('config-center', '排序表头 aria-sort 三态在场',
   Array.isArray(sortHeads) && sortHeads.length >= 3 && sortHeads.every(v => ['ascending', 'descending', 'none'].includes(v)),
   JSON.stringify(sortHeads));
+
+// 17. 2026-11-23 v3.2 手机配置行：390 实测曾被压成「dataId 0 宽、每行 495px 竖排」。
+//     真机态判据：行高 <100、dataId 宽 >120、左树退场（顶部三选择器接管过滤）。
+await send('Emulation.setDeviceMetricsOverride', {
+  width: 390, height: 844, deviceScaleFactor: 1, mobile: false,
+});
+await goto('#/config-center');
+await sleep(1200);
+const mCfg = await evalJs(`(() => {
+  const row = document.querySelector('.config-center-row');
+  const id = document.querySelector('.config-center-row-dataid');
+  const tree = document.querySelector('.config-center-tree');
+  const body = document.querySelector('.config-center-body');
+  return JSON.stringify({
+    rowH: row ? Math.round(row.getBoundingClientRect().height) : null,
+    idW: id ? Math.round(id.getBoundingClientRect().width) : null,
+    bodyTop: body ? Math.round(body.getBoundingClientRect().top) : null,
+    treeVisible: tree ? tree.offsetParent !== null : false,
+  });
+})()`);
+const m = JSON.parse(mCfg);
+record('config-center', '390 配置行不竖排（行高<100 / dataId>120 / 树退场 / 表体<200）',
+  m.rowH !== null && m.rowH < 100 && m.idW > 120 && !m.treeVisible
+    && m.bodyTop !== null && m.bodyTop < 200, mCfg);
 
 // 汇总
 const failed = results.filter((r) => !r.ok);

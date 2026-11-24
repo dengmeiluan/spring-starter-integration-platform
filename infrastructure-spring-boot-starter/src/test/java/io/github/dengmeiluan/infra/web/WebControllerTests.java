@@ -572,10 +572,14 @@ public final class WebControllerTests {
 
         @Test
         void bizExceptionFeedsItsMessageAsErrorCode() {
-            Result<Void> result =
+            // 2026-11-23 P0：业务错必须回真实 HTTP 400，而不是 200 + 信封 400。
+            // 响应体形状不变；这里同时钉状态码与信封，防只改一半。
+            ResponseEntity<Result<Void>> response =
                     handler.handleBizException(new BizException("PERMISSION_DENIED"));
+            Result<Void> result = response.getBody();
 
             verify(enrichment).setErrorCode("PERMISSION_DENIED");
+            assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
             assertEquals(400, result.getCode());
             assertEquals("PERMISSION_DENIED", result.getMessage());
         }

@@ -57,6 +57,20 @@ public class InfrastructureResourceScanScheduler {
             initialDelayString =
             "${infrastructure.resource-catalog.scan-initial-delay-millis:0}")
     public void scanConfiguredSources() {
+        runConfiguredSources(false);
+    }
+
+    /**
+     * 手动「刷新全部来源」入口（2026-11-24）：绕过协调器批次复用与扫描器签名跳过。
+     * 调度节拍继续走 {@link #scanConfiguredSources()}（复用是有意的省成本）；
+     * 但用户按下刷新时，30 分钟批次复用会让整次刷新直接返回上轮批次、什么都没重扫——
+     * 这正是「刷新一直无法得到最新同步结果」的主路径根因。
+     */
+    public void scanConfiguredSourcesForced() {
+        runConfiguredSources(true);
+    }
+
+    private void runConfiguredSources(boolean bypassReuseCaches) {
         if (runtime.origin() != InfrastructureCatalogOrigin.REAL) {
             return;
         }
@@ -89,7 +103,8 @@ public class InfrastructureResourceScanScheduler {
                         .regionIds(configuredRegions(catalog))
                         .registrationAliases(Collections.emptySet())
                         .build();
-                scanProviders(catalog, scope, productType, requested, backoffBlocked);
+                scanProviders(catalog, scope, productType, requested, backoffBlocked,
+                        bypassReuseCaches);
             }
         }
     }
@@ -99,7 +114,8 @@ public class InfrastructureResourceScanScheduler {
             InfrastructureScanScope scope,
             InfrastructureProductType productType,
             Set<InfrastructureResourceType> requested,
-            Set<String> backoffBlocked) {
+            Set<String> backoffBlocked,
+            boolean bypassReuseCaches) {
         for (InfrastructureSourceProvider provider : providerRegistry.all()) {
             InfrastructureProviderType providerType;
             try {
@@ -136,6 +152,9 @@ public class InfrastructureResourceScanScheduler {
                     continue;
                 }
                 try {
+                    if (bypassReuseCaches) {
+                        coordinator.markManualRefresh(source);
+                    }
                     coordinator.scanAndReconcile(source, requested);
                 } catch (RuntimeException exception) {
                     logScanFailure(scope, providerType, productType, errorCode(exception));

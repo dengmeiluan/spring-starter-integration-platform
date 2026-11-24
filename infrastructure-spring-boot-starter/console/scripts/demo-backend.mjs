@@ -206,6 +206,17 @@ export function installDemoBackend() {
       }
       return super.getResponseHeader(name);
     }
+
+    // 2026-11-23 全栈审计：axios 1.x 的 xhr adapter 用 getAllResponseHeaders()
+    // 组装 headers，只覆写 getResponseHeader 不够——content-type 缺席时响应拦截器
+    // 会把 `{code,data}` 信封当非 JSON 原样返回，页面拿到 result.records=undefined
+    // 直接崩（连接页）或权限为空（session）。两处必须同时给。
+    getAllResponseHeaders() {
+      if (this.__demoIntercepted !== undefined) {
+        return 'content-type: application/json; charset=utf-8\r\n';
+      }
+      return super.getAllResponseHeaders();
+    }
   }
   window.XMLHttpRequest = DemoXhr;
 

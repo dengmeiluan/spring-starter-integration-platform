@@ -8,11 +8,13 @@ import io.github.dengmeiluan.infra.dto.InfrastructureSecretRevealRequest;
 import io.github.dengmeiluan.infra.spi.InfraUser;
 import io.github.dengmeiluan.infra.spi.InfrastructureSecurityContext;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
+import io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter;
 import io.github.dengmeiluan.infra.core.InfrastructureBatchExportService;
 import io.github.dengmeiluan.infra.core.InfrastructureSuggestFacade;
 import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureSuggestVO;
@@ -21,7 +23,10 @@ import io.github.dengmeiluan.infra.vo.InfrastructureSecretVO;
 import io.github.dengmeiluan.infra.vo.RedisKeyProbeRequestVO;
 import io.github.dengmeiluan.infra.vo.RedisKeyProbeResultVO;
 import org.springframework.http.CacheControl;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -36,6 +41,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.validation.Valid;
 import javax.servlet.http.HttpServletResponse;
+import java.util.ArrayList;
 import java.util.List;
 
 @RestController
@@ -43,6 +49,7 @@ import java.util.List;
 public class InfrastructureConnectionController {
 
     private final InfrastructureConnectionService service;
+    private final ObjectMapper objectMapper;
     private final InfrastructureBatchExportService batchExportService;
     private final InfrastructureRedisKeyProbeService redisKeyProbeService;
     private final InfrastructureSecurityContext securityContext;
@@ -52,12 +59,14 @@ public class InfrastructureConnectionController {
 
     public InfrastructureConnectionController(
             InfrastructureConnectionService service,
+            ObjectMapper objectMapper,
             InfrastructureBatchExportService batchExportService,
             InfrastructureRedisKeyProbeService redisKeyProbeService,
             InfrastructureSecurityContext securityContext,
             InfrastructureSuggestFacade suggestService,
             InfrastructureConnectionRelationService relationService) {
         this.service = service;
+        this.objectMapper = objectMapper;
         this.batchExportService = batchExportService;
         this.redisKeyProbeService = redisKeyProbeService;
         this.securityContext = securityContext;
@@ -95,6 +104,44 @@ public class InfrastructureConnectionController {
     public ResponseEntity<Result<InfrastructureConnectionListVO>> listByPost(
             @RequestBody InfrastructureConnectionQuery query) {
         return noStore(Result.ok(service.list(query)));
+    }
+
+    /**
+     * 一键导出 DBX 可直导的连接配置（2026-11-24）。
+     *
+     * <p>产物是 DBX 原生 {@code {format:"dbx-config"}} 载荷：连接中心去重后的物理连接 +
+     * 环境标签进了名称；显式生产环境打 read_only/is_production 三件套；未标环境按只读兜底
+     * 但不冒充生产。<b>文件永不含密码</b>（password 恒空、save_password=false）。
+     * 端点不可见/泛称产品（RDS/POLARDB）/RabbitMQ 缺管理端口等一律进 skipped 并说明理由。
+     *
+     * <p>只读导出：不写任何状态、不触发刷新，权限沿用 {@code infra:connection:view}。
+     */
+    @GetMapping("/dbx-config")
+    @PreAuthorize("hasAuthority('infra:connection:view')")
+    public ResponseEntity<byte[]> dbxConfig() throws Exception {
+        List<InfrastructureConnectionVO> all = new ArrayList<>();
+        long total = 0;
+        for (int pageNum = 1; pageNum <= 50; pageNum++) {
+            InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+            query.setPageNum(pageNum);
+            query.setPageSize(200);
+            InfrastructureConnectionListVO page = service.list(query);
+            if (page == null || page.getRecords() == null || page.getRecords().isEmpty()) {
+                break;
+            }
+            all.addAll(page.getRecords());
+            total = Math.max(total, page.getTotal());
+            if (all.size() >= total) {
+                break;
+            }
+        }
+        byte[] body = objectMapper.writeValueAsBytes(
+                InfrastructureDbxConfigExporter.export(all, null));
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"dbx-connections.json\"")
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(body);
     }
 
     @PostMapping("/refresh")

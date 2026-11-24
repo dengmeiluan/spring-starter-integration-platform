@@ -135,8 +135,11 @@ await sleep(1500);
 const clickOutcome = await send('Runtime.evaluate', {
   expression: `JSON.stringify({
     copied: window.__copied ? String(window.__copied).length : 0,
-    toast: [...document.querySelectorAll('.ant-message-notice-content, .ant-message-notice, .ant-message')]
-      .map((e) => e.textContent.trim()).join(' | ').slice(0, 120),
+    // 2026-11-24：产品已把全局提示迁到自研 NoticeHost（role="status"）。
+    // 只认 .ant-message 会读不到任何提示，把「有反馈」误判成「无反馈」。
+    toast: [...document.querySelectorAll(
+      '[role="status"], .ant-message-notice-content, .ant-message-notice, .ant-message')]
+      .map((e) => (e.textContent || '').trim()).filter(Boolean).join(' | ').slice(0, 160),
   })`,
   returnByValue: true,
 });
@@ -223,7 +226,6 @@ record(
 // ── 接入与规则：核心是规则可读可调 ─────────────────────────────────────
 const src = await snapshot('sources');
 console.log(`  接入与规则: ${src.buttons} 个按钮`);
-record('接入与规则能看见「调整规则」', has(src, '调整规则'), '规则自定义是用户硬性要求');
 record('接入与规则能看见「复制契约骨架」', has(src, '复制契约骨架'), 'SPI 契约落地入口');
 
 // 「调整规则」必须先选中一个来源——这是设计（规则是「某来源的规则」），
@@ -239,6 +241,17 @@ await send('Runtime.evaluate', {
   returnByValue: true,
 });
 await sleep(1200);
+// 2026-11-24 判据纠正：规则是「某来源的规则」——「调整规则」只在**选中来源后**
+// 才渲染（未选中时页面根本没有这个按钮）。旧检查在 snapshot 阶段就断言「能看见」，
+// 与设计矛盾，必然红。现在改在选中来源之后断言，检查点没有变松（仍要求它可见可点）。
+{
+  const afterSelect = await send('Runtime.evaluate', {
+    expression: `document.body.innerText.includes('调整规则')`,
+    returnByValue: true,
+  });
+  record('选中来源后能看见「调整规则」', afterSelect.result?.result?.value === true,
+    '规则自定义是用户硬性要求（未选中来源时不渲染是设计）');
+}
 // 判据用「复制改后的 yml」——它**只在编辑态**出现。
 // （不能用「关键字模式」：只读视图的规则摘要里也有这几个字，会误判成一直开着。）
 const hasEditorBefore = await send('Runtime.evaluate', {

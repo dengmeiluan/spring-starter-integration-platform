@@ -33,11 +33,15 @@ export type { ColumnDef, Density, TablePrefs };
 export const DEFAULT_COLUMNS: ColumnDef[] = [
   // 坐标台（2026-11-13）：身份先行——连接名是行的主角，本就在左侧冻结列，
   // 顺序上也要排第一。Provider/产品退到身份之后，读一行先读「这是什么」再读「它从哪来」。
-  { key: 'name', title: '连接名', width: 252, visible: true, fixed: 'left' },
-  { key: 'provider', title: '提供方', width: 130, visible: true },
-  { key: 'product', title: '产品', width: 116, visible: true },
+  // 2026-11-23 v3.2：252→248——1440 实测整表剩 4px 横滚（底部横条永远可见）；
+  // 名称列吃 4px 差值是零信息损失（长名本来就有 tooltip）。
+  { key: 'name', title: '连接名', width: 248, visible: true, fixed: 'left' },
+  { key: 'provider', title: '提供方', width: 108, visible: true },
+  { key: 'product', title: '产品', width: 100, visible: true },
   { key: 'instance', title: '实例坐标', width: 164, visible: true },
-  { key: 'health', title: '健康', width: 200, visible: true },
+  // 2026-11-23 v3.2：健康列是「异常才说话」的例外列（健康行恒空），200px 是空列宽；
+  // 1440 实测整表恒溢出 18px、底部出现横滚条。收到 180 后 0 溢出。
+  { key: 'health', title: '健康', width: 180, visible: true },
   { key: 'credential', title: '凭据', width: 150, visible: true },
   { key: 'architecture', title: '架构', width: 100, visible: false },
   { key: 'actions', title: '操作', width: 64, visible: true },

@@ -34,6 +34,20 @@ public class InMemoryInfrastructureCache implements InfrastructureCache {
     }
 
     @Override
+    public String get(String key) {
+        // 非破坏读：只判过期不删除（续传轮询需要反复读同一任务）
+        Entry entry = store.get(key);
+        if (entry == null) {
+            return null;
+        }
+        if (System.currentTimeMillis() >= entry.expireAtMillis) {
+            store.remove(key, entry);
+            return null;
+        }
+        return entry.value;
+    }
+
+    @Override
     public String getAndDelete(String key) {
         // 原子 remove 保证「读即删」语义；取出后惰性判过期，过期视同不存在
         Entry entry = store.remove(key);

@@ -4,6 +4,7 @@
  * 页面用 useMemo 包裹以保持原记忆语义——列定义与文案逐字沿用原内联实现。
  */
 import type { TableProps } from 'antd';
+import type { TdHTMLAttributes } from 'react';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import ColumnTitle from '../../components/ColumnTitle';
 import { computeLastColumnFill } from '../windowedTable';
@@ -76,6 +77,9 @@ export function buildConnectionColumns(
     // 用的纯文案，真正渲染列头的是这里）；无 hint 的列零噪音。
     title: <ColumnTitle title={def.title} hint={CONNECTION_COLUMN_HINTS[def.key]} />,
     key: def.key,
+    // 微信级扁平 v3（2026-11-23）：给每个单元格挂中文列名，≤640 时 CSS 把它
+    // 变成卡片行的左侧标签。桌面端该属性无视觉影响，仅作为移动语义来源。
+    onCell: () => ({ 'data-label': def.title } as unknown as TdHTMLAttributes<HTMLTableCellElement>),
     // 列宽拖拽记忆（2026-09-06）：用户拖拽值优先于注册表默认值；窄档名称列收窄，
     // 与注入的勾选/展开列（92px）合计不超 310 内容宽，身份列才完整可见。
     width: compact && def.key === 'name' ? Math.min(widthOf(def, tablePrefs.widths), 210) : widthOf(def, tablePrefs.widths),

@@ -72,7 +72,7 @@ test('文档声称的字阶级数必须与实现一致', () => {
   );
 });
 
-test('文档里的读数规格必须与令牌一致（40px / 300 字重）', () => {
+test('文档里的读数规格必须与令牌一致（30px / 600 字重）', () => {
   const m = /hero:\s*\{\s*size:\s*'(\d+px)',\s*weight:\s*'(\d+)'/.exec(tokens);
   assert.ok(m, '找不到 hero 档定义');
   assert.ok(doc.includes(m[1]), `文档没写读数尺寸 ${m[1]}`);
@@ -86,7 +86,8 @@ test('文档必须列出验证覆盖情况与未验证项（不许假装全做�
   assert.match(doc, /##\s*\d*\.?\s*验证覆盖情况/, 'DESIGN-SYSTEM.md 缺少「验证覆盖情况」章节');
   assert.match(doc, /###\s*未验证/, '缺少「未验证」子节——那是可信度的一部分');
   // 已实测的项目必须写清数量（防「测过了」这种空话）
-  assert.match(doc, /681 个文本节点/, '文档没有写清对比度实测覆盖了多少文本节点');
+  // 2026-11-23 v3.2：密度收口后文本样本 960（原 1142）——空列/重复横幅不再参与计数。
+  assert.match(doc, /960 个文本节点/, '文档没有写清对比度实测覆盖了多少文本节点');
   // 「未验证」清单不许为空：必须至少诚实列出一项尚未覆盖的场景。
   // （错误态已在 2026-11-15 验证，所以这里不再要求写「错误态未验证」；
   //   改为要求「仍未验证」章节下确实有内容，防它被清空成一句空话。）
@@ -240,10 +241,10 @@ test('设计文档 §5 的基础层数值逐条落地——现编会红', () => 
   assert.equal(
     Object.keys(INFRA_TYPE_SCALE).length,
     7,
-    '字阶不是 7 级（v3：读数 40 / 标题 24 / 主标识 15 / 正文 14 / 次要 13 / 标签 12 / 徽标 11）',
+    '字阶不是 7 级（v3：读数 30 / 标题 20 / 主标识 16 / 正文 14 / 次要 13 / 标签 12 / 徽标 11）',
   );
-  assert.equal(INFRA_TYPE_SCALE.hero.size, '40px');
-  assert.equal(INFRA_TYPE_SCALE.hero.weight, '300', '读数必须细体');
+  assert.equal(INFRA_TYPE_SCALE.hero.size, '30px');
+  assert.equal(INFRA_TYPE_SCALE.hero.weight, '600', '读数用 600——微信式数据字重');
   assert.equal(INFRA_TYPE_SCALE.body.size, '14px');
   assert.equal(INFRA_TYPE_SCALE.group.size, '12px');
   assert.equal(INFRA_TYPE_SCALE.tag.size, '11px');
@@ -256,7 +257,7 @@ test('设计文档 §5 的基础层数值逐条落地——现编会红', () => 
   );
   // 动效 3 种：120ms 反馈 · 180ms 进出 · 一次性 highlight
   assert.equal(Object.keys(INFRA_MOTION).length, 3, '动效不是 3 种');
-  // 密度双档：舒适 56 / 紧凑 36
+  // 密度双档：标准 52 / 紧凑 40
   assert.equal(Object.keys(INFRA_DENSITY).length, 2, '密度不是双档');
 });
 }
@@ -322,13 +323,13 @@ test('ConfigProvider 的 theme 同时传 token 与 components（平级，不是�
 });
 
 test('关键组件的令牌必须覆盖「默认值难看」的那几项', () => {
-  // 按钮：去投影（廉价感主要来源）+ 36px 高
-  assert.match(tokens, /Button:\s*\{[\s\S]{0,300}?controlHeight:\s*36/, '按钮未统一到 36px 高');
+  // 按钮：去投影（廉价感主要来源）+ 40px 高
+  assert.match(tokens, /Button:\s*\{[\s\S]{0,300}?controlHeight:\s*40/, '按钮未统一到 40px 高');
   assert.match(tokens, /primaryShadow:\s*'none'/, '主按钮仍有投影——那是廉价感的主要来源');
   assert.match(tokens, /defaultShadow:\s*'none'/, '默认按钮仍有投影');
   // 输入 / 下拉：与按钮同高
-  assert.match(tokens, /Input:\s*\{[^}]*controlHeight:\s*36/, '输入框未与按钮同高');
-  assert.match(tokens, /Select:\s*\{[^}]*controlHeight:\s*36/, '下拉未与按钮同高');
+  assert.match(tokens, /Input:\s*\{[^}]*controlHeight:\s*40/, '输入框未与按钮同高');
+  assert.match(tokens, /Select:\s*\{[^}]*controlHeight:\s*40/, '下拉未与按钮同高');
   // 表格：去掉表头竖分隔线（它让表头看起来像格子）
   assert.match(
     tokens,
@@ -340,11 +341,11 @@ test('关键组件的令牌必须覆盖「默认值难看」的那几项', () =>
 });
 
 test('圆角只有一个来源：antd 令牌与自研 CSS 同值', () => {
-  // ANTD_RADIUS_LG 必须等于 6（与 --infra-radius-lg 相同）
+  // ANTD_RADIUS_LG 必须等于 8（与 --infra-radius-lg 相同）
   assert.match(
     tokens,
-    /const ANTD_RADIUS_LG = 6;/,
-    'antd 圆角基准必须与自研 --infra-radius-lg（6px）同值——同一界面不该有两种圆角',
+    /const ANTD_RADIUS_LG = 8;/,
+    'antd 圆角基准必须与自研 --infra-radius-lg（8px）同值——同一界面不该有两种圆角',
   );
 });
 }

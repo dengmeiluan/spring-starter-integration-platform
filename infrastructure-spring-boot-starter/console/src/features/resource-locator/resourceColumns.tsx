@@ -6,7 +6,7 @@
 import { CopyOutlined } from '@ant-design/icons';
 import { Button, Space, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
-import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { MouseEvent as ReactMouseEvent, TdHTMLAttributes } from 'react';
 import SemanticTag from '../../components/SemanticTag';
 import type {
   InfrastructureResourceGroupVO,
@@ -90,6 +90,13 @@ export function buildResourceColumns(
     compact = false,
   } = deps;
 
+  // 2026-11-23 v3.2：本页「库/Schema」是否值得占一列，看的是**这一页有多少行
+  // 真读得出库名**。此前「任一 parentPaths 非空」的判据会被一条隐藏行满足，
+  // 15 行里 14 行「-」仍占 150px——正是用户实报的「毫无意义的一列」。
+  // 少于 **3** 行有值即整列退场（单行例外仍在详情抽屉/资源身份副行可查）。
+  // v3.3：门槛 2 → 3——实拍 15 行里仅 1 行有库名时该列仍占 150px，与用户
+  // 「多了一列毫无意义字段」判据同源；≥3 行才说明本页真有跨库信息量。
+  const databaseColumnRowCount = records.filter((r) => Boolean(databaseColumnText(r))).length;
   const base: NonNullable<TableProps<InfrastructureResourceGroupVO>['columns']> = [
     {
       title: '资源名称', dataIndex: 'resourceName', width: widthOf({ key: 'resourceName', width: 220 }, tablePrefs.widths), fixed: 'left', ellipsis: true,
@@ -164,20 +171,14 @@ export function buildResourceColumns(
       // 此前资源表环境列无色 Tag，同一概念两页两套视觉
       render: (values: string[]) => <Space size={[4, 4]} wrap>{values.map((value) => <EnvTag key={value} environment={value} />)}</Space>,
     },
-    /* 2026-11-22 V21：负责人列（用户标注，search 出参 ownerName 随行回填）。空值
-       '—' 弱化（secondary 色）——「没标注」是合法态不是缺数据；有值正色可复制语义
-       不设（团队标注名非机器串，与「库/Schema」的正文形态一致）。窄档 compact 列集
-       不含（资源列装配层 COMPACT_KEYS 白名单控制）。 */
-    {
-      title: '负责人', dataIndex: 'ownerName', width: widthOf({ key: 'ownerName', width: 110 }, tablePrefs.widths),
-      onHeaderCell: () => resourceColumnResize('ownerName', widthOf({ key: 'ownerName', width: 110 }, tablePrefs.widths)),
-      render: (value: string | null | undefined) => value
-        ? <Typography.Text>{value}</Typography.Text>
-        : <Typography.Text type="secondary">—</Typography.Text>,
-    },
+    // 2026-11-23 用户裁决：负责人是「用户标注」而非目录固有字段，默认目录 15 行全为
+    // 「—」——主表不再给它一列（详情抽屉的「负责人 / 备注」分节仍可查看与编辑）。
     // 2.0.53：当前页全空（如纯 ES 索引目录）时「库/Schema」零信息量，整列剔除省出
     // 170px 给被 fixed 操作列遮挡的「最近发现」。
-    ...((records.some((r) => (r.parentPaths || []).some(Boolean))) ? [{
+    // 2026-11-23 v3.2：判据从「有没有一行 parentPaths 非空」收紧为「本页至少两行
+    // 读得出库名」——预发合成数据里只有一条隐藏行有值，整列 15 行都是「-」，
+    // 正是用户实报的「毫无意义的一列」；同名表跨库三行的核心场景不受影响。
+    ...((databaseColumnRowCount >= 3) ? [{
       // 1.0.17：「库/Schema」独立列——同名表跨库多行必须可区分（v5 三行同名实测痛点），
       // 截断不再藏住区分信息；多库 tooltip 展示全量归属
       title: '库/Schema', dataIndex: 'parentPaths', width: widthOf({ key: 'parentPaths', width: 150 }, tablePrefs.widths),
@@ -219,13 +220,19 @@ export function buildResourceColumns(
       sortDirections: ['descend', 'ascend'] as ('descend' | 'ascend')[],
       sortOrder: query.sortBy === 'memberCount' ? (query.sortOrder === 'desc' ? 'descend' : 'ascend') : null,
       onHeaderCell: () => resourceColumnResize('physicalResourceCount', widthOf({ key: 'physicalResourceCount', width: 90 }, tablePrefs.widths)), render: (value: number) => value.toLocaleString() },
-    { title: <ColumnTitle title="目录状态" hint="资源在目录中的生命周期：目录已发现（扫描入册）/待发现/已退场" />, dataIndex: 'catalogStatus', width: widthOf({ key: 'catalogStatus', width: 110 }, tablePrefs.widths),
+    // 2026-11-23 用户裁决：目录状态在数据面回的是未收录枚举（如 'OK'）时整列 15 行
+    // 都是「未知状态（OK）」——与「负责人」同类的零信息列。仅当本页至少一行命中
+    // 已收录生命周期（ACTIVE/PENDING/PENDING_DISCOVERY/RETIRED）时渲染；
+    // 无条件保留代码（catalogStatusPresentation 仍服务详情与未来数据面）。
+    ...((records.some((r) => ['ACTIVE', 'PENDING_DISCOVERY', 'PENDING', 'RETIRED']
+      .includes(String(r.catalogStatus)))) ? [{
+      title: <ColumnTitle title="目录状态" hint="资源在目录中的生命周期：目录已发现（扫描入册）/待发现/已退场" />, dataIndex: 'catalogStatus', width: widthOf({ key: 'catalogStatus', width: 110 }, tablePrefs.widths),
       onHeaderCell: () => resourceColumnResize('catalogStatus', widthOf({ key: 'catalogStatus', width: 110 }, tablePrefs.widths)),
       render: (value: string | null) => {
         const presentation = catalogStatusPresentation(value);
         const tag = <SemanticTag tone={presentation.tone === 'default' ? 'neutral' : presentation.tone as 'success' | 'warning' | 'error' | 'info'} title={presentation.hint}><HitSegments text={presentation.label} kw={searchAppliedKw} active={searchActive} /></SemanticTag>;
         return presentation.hint ? <Tooltip title={presentation.hint}>{tag}</Tooltip> : tag;
-      } },
+      } }] : []),
     {
       title: <ColumnTitle title="结构状态" hint="物理表结构与已采集指纹的比对结果：无需比对（非表类）/一致/结构漂移（字段或索引发生变化）/未指纹" />, dataIndex: 'structureStatus', width: widthOf({ key: 'structureStatus', width: 110 }, tablePrefs.widths),
       onHeaderCell: () => resourceColumnResize('structureStatus', widthOf({ key: 'structureStatus', width: 110 }, tablePrefs.widths)),
@@ -286,7 +293,7 @@ export function buildResourceColumns(
   // 窄档折叠（坐标台 2026-11-13）：只留身份与状态四列，其余进抽屉——
   // 「一屏能读完四行」比「七列全在但每列都被裁」有用得多。
   const COMPACT_KEYS = new Set(['resourceName', 'environments', 'catalogStatus', 'lastSeenAt']);
-  const columns = compact
+  let columns = compact
     ? base.filter((column) => COMPACT_KEYS.has(
       String((column as { dataIndex?: string; key?: string }).dataIndex
         ?? (column as { key?: string }).key ?? ''),
@@ -301,17 +308,57 @@ export function buildResourceColumns(
   if (columns.length >= 2 && tableContentWidth > 0) {
     // scroll.y 恒定 → 垂直滚动条恒占 ~16px；填充必须扣掉它，否则列宽和=容器宽时
     // 表体多出滚动条宽度，横向滚动条出现且固定操作列右缘被裁（1440 实测）。
-    const fill = computeLastColumnFill(
-      Math.max(0, tableContentWidth - 16),
-      columns.map((column) => Number(column.width) || 0),
-    );
-    const fillTargetIndex = columns.findIndex(
-      (column) => (column as { dataIndex?: string }).dataIndex === 'resourceName',
-    );
-    if (fill > 0 && fillTargetIndex >= 0) {
-      const target = columns[fillTargetIndex];
-      columns[fillTargetIndex] = { ...target, width: Number(target.width) + fill };
+    const available = Math.max(0, tableContentWidth - 16);
+    const widths = columns.map((column) => Number(column.width) || 0);
+    const sum = widths.reduce((total, width) => total + width, 0);
+    // 2026-11-23：只在宽屏（≥1280 容器）做等比收缩——1440 档宁可横滚，
+    // 也不要把资源名压到 13 个字符；1600 档才能在不牺牲可读性的前提下收进一屏。
+    if (sum > available && sum > 0 && tableContentWidth >= 1280) {
+      // 2026-11-23 微信级扁平 v3：208px 侧栏让内容区变窄，旧的「只扩不缩」在
+      // 1600 宽下让 12 列资源表溢出 204px（幽灵横滚）。宽屏可容纳时按比例收缩，
+      // 下限 72px；窄屏仍交给抽屉/横滚，不在这里压成不可读。
+      const scale = available / sum;
+      columns = columns.map((column) => {
+        const width = Number(column.width) || 0;
+        return width > 0
+          ? { ...column, width: Math.max(72, Math.floor(width * scale)) }
+          : column;
+      });
+    } else {
+      const fill = computeLastColumnFill(available, widths);
+      const fillTargetIndex = columns.findIndex(
+        (column) => (column as { dataIndex?: string }).dataIndex === 'resourceName',
+      );
+      if (fill > 0 && fillTargetIndex >= 0) {
+        const target = columns[fillTargetIndex];
+        columns[fillTargetIndex] = { ...target, width: Number(target.width) + fill };
+      }
     }
   }
-  return columns;
+  // 微信级扁平 v3（2026-11-23）：给每个单元格挂中文列名，≤640 时 CSS 把表格行
+  // 变成卡片（label/value 两列），桌面端无视觉影响。
+  const MOBILE_LABELS: Record<string, string> = {
+    resourceName: '资源名称',
+    resourceType: '资源类型',
+    productType: '产品',
+    environments: '环境',
+    parentPaths: '库/Schema',
+    instanceCount: '实例数',
+    physicalResourceCount: '成员数',
+    catalogStatus: '目录状态',
+    structureStatus: '结构状态',
+    lastSeenAt: '最近发现',
+    actions: '操作',
+  };
+  return columns.map((column) => {
+    const key = String(
+      (column as { dataIndex?: string; key?: string }).dataIndex
+        ?? (column as { key?: string }).key
+        ?? '',
+    );
+    return {
+      ...column,
+      onCell: () => ({ 'data-label': MOBILE_LABELS[key] ?? key } as unknown as TdHTMLAttributes<HTMLTableCellElement>),
+    };
+  });
 }

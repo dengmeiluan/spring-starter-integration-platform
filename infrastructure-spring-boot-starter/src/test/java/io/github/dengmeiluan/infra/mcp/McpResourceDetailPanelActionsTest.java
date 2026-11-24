@@ -72,6 +72,27 @@ class McpResourceDetailPanelActionsTest {
     // ── table-metadata（structureVariantId 必填是其独有参数面） ──
 
     @Test
+    void catalogNotReadyBecomesActionableErrorInsteadOfGenericInternal() {
+        // 2026-11-23 v3.3 真机判例：H2/空库（投影表缺失、迁移未跑）时 service 抛
+        // InfrastructureCatalogException(CATALOG_NOT_READY)。修复前它落到 handler 的
+        // catch(RuntimeException)，agent 只看到「服务端内部错误 + requestId」——无法判断
+        // 该等还是该改参数。修复后必须是可行动文案：域名 + 「尚未就绪」+ 处置。
+        when(resources.tableMetadata(eq("k1"), eq("unfingerprinted"), any()))
+                .thenThrow(new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.CATALOG_NOT_READY));
+
+        McpException ex = assertThrows(McpException.class, () ->
+                invoker.invoke(principal(VIEW), "infra_resources", "table-metadata",
+                        args("resourceKey", "k1", "structureVariantId", "unfingerprinted")));
+
+        assertTrue(ex.getMessage().contains("CATALOG_NOT_READY"),
+                "必须带域码名，agent 才能归类为「环境未就绪」而不是参数错误");
+        assertTrue(ex.getMessage().contains("尚未就绪"), "必须说明是底座未就绪");
+        assertFalse(ex.getMessage().contains("INTERNAL_ERROR"),
+                "不得再落回无信息的 INTERNAL_ERROR 兜底");
+    }
+
+    @Test
     void tableMetadataInvokesServiceWithBothRequiredArgs() {
         InfrastructureTableMetadataVO vo = tableMetadata();
         when(resources.tableMetadata(eq("k1"), eq("abc123def456"), any()))

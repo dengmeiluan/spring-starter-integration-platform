@@ -43,9 +43,27 @@ export function resolveApiBaseUrl(): string {
   return `${origin}${resolveContextPath()}/api`;
 }
 
+/**
+ * 请求预算分三层（2026-11-23 v3.3，与 MCP 面同口径）：
+ * <ol>
+ *   <li><b>交互读 15s</b>：列表/详情等交互面，超过即在 UI 上给明确失败（用户不会等更久）；</li>
+ *   <li><b>长任务 180s</b>：导出、批量、全量重扫等显式长任务——用 {@link LONG_TASK_CONFIG}
+ *       覆盖。此前导出写死 60s：大批量导出会被**静默掐断**，用户看到「导出失败」却不知
+ *       是超时（真实踩点）。</li>
+ *   <li><b>全部可取消</b>：长任务调用方传 {@code signal}（AbortController），页面切走/用户
+ *       点取消即中断；不传也不会无限挂——到 180s 必断。</li>
+ * </ol>
+ * 与 MCP 面的 3 分钟硬上限同值，避免「页面还在转圈、MCP 已掐断」两套真相。
+ */
+export const INTERACTIVE_TIMEOUT_MS = 15_000;
+export const LONG_TASK_TIMEOUT_MS = 180_000;
+
+/** 长任务请求配置：180s 预算（配合调用方 signal 使用）。 */
+export const LONG_TASK_CONFIG = { timeout: LONG_TASK_TIMEOUT_MS } as const;
+
 const request = axios.create({
   baseURL: resolveApiBaseUrl(),
-  timeout: 15000,
+  timeout: INTERACTIVE_TIMEOUT_MS,
 });
 
 request.interceptors.request.use((config) => {
@@ -85,10 +103,18 @@ request.interceptors.response.use(
     return result.data;
   },
   (error) => {
+    // 超时必须与「网络异常」区分：ECONNABORTED 是 axios 的超时码。用户看到「操作超时」
+    // 才知道该缩范围/稍后重试，而不是去查网络。
+    const timedOut = error?.code === 'ECONNABORTED';
+    const cancelled = error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError';
     const apiError = error instanceof ApiError
       ? error
       : toApiError(
-        error.response?.data || { message: error.message || '网络异常' },
+        error.response?.data || {
+          message: cancelled ? '已取消'
+            : timedOut ? '操作超时（服务端仍在处理，可稍后重试或缩小范围）'
+              : (error.message || '网络异常'),
+        },
         error.response?.status,
       );
     if (error.response?.status === 401 && !error.config?.optionalAuthProbe) {

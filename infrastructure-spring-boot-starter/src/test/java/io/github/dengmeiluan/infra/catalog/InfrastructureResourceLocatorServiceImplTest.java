@@ -1396,7 +1396,10 @@ class InfrastructureResourceLocatorServiceImplTest {
                 anyString(), anyInt(), anyInt(), anyList(), anyList()))
                 .thenThrow(new RuntimeException(
                         "canceling statement due to statement timeout"));
-        when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
+        // 2026-11-23：page→count join 顺序下主查询先抛，count 分支不会被执行；
+        // 这里的 count 桩是「count 正常也救不了」的对照条件，用 lenient 标注可达性，
+        // 避免 Mockito 把它判成 unnecessary stubbing（不是删掉语义）。
+        lenient().when(docMapper.count(eq(InfrastructureCatalogOrigin.REAL), anyString(),
                 anyList(), anyList()))
                 .thenReturn(7L);
 

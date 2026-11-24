@@ -107,6 +107,8 @@ export interface ConnectionDrawerHostProps {
     preflightError: boolean;
     runPreflight: () => void;
     exporting: boolean;
+    /** 2026-11-23 v3.4：导出进行中可取消。 */
+    cancelExport: () => void;
     includeCredentials: boolean;
     /** 未指定时为空（页面 state 是可选值）。 */
     snapshotExpired: boolean;
@@ -194,6 +196,7 @@ export function ConnectionDrawerHost(props: ConnectionDrawerHostProps): ReactNod
         preflightError={exportPanel.preflightError}
         runPreflight={exportPanel.runPreflight}
         exporting={exportPanel.exporting}
+        cancelExport={exportPanel.cancelExport}
         includeCredentials={exportPanel.includeCredentials}
         snapshotExpired={exportPanel.snapshotExpired}
         confirmAndExport={exportPanel.confirmAndExport}

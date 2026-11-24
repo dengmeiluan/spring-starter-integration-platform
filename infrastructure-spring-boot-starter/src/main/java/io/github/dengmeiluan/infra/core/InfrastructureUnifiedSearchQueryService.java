@@ -35,6 +35,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
@@ -95,6 +100,20 @@ public class InfrastructureUnifiedSearchQueryService {
 
     /** 活桥总预算（毫秒）：跨命名空间遍历的软时限，见 {@link #searchConfigObjects} 的成本模型。 */
     private static final long CONFIG_BRIDGE_BUDGET_MS = 800L;
+    /** 可见命名空间短缓存：命令面板逐键触发，15s 内复用上一次 listNamespaces 结果。 */
+    private static final long NAMESPACE_CACHE_MS = 15_000L;
+    /** 命名空间并发度：并发 listConfigs，让预算覆盖更多命名空间而不是耗在串行队列上。 */
+    private static final int CONFIG_BRIDGE_CONCURRENCY = 4;
+    /** Daemon 池：命令面板的候选项检索不许拖住进程退出。 */
+    private static final ExecutorService CONFIG_BRIDGE_POOL = Executors.newFixedThreadPool(
+            CONFIG_BRIDGE_CONCURRENCY, (runnable) -> {
+                Thread thread = new Thread(runnable, "infra-unified-search-config");
+                thread.setDaemon(true);
+                return thread;
+            });
+    /** listNamespaces 短缓存（仅缓存非 null 结果；null 表示本次数据面不可用，不缓存故障）。 */
+    private volatile List<InfrastructureConfigNamespaceVO> cachedNamespaces;
+    private volatile long cachedNamespacesAt;
 
     /**
      * RESOURCE/SOURCE 行级判据的三件套（2026-11-21 波8 R166 B4，可缺注入——判据链
@@ -282,66 +301,117 @@ public class InfrastructureUnifiedSearchQueryService {
         }
         int clamped = InfrastructureUnifiedSearchService.clampLimit(limit);
 
-        List<InfrastructureConfigNamespaceVO> namespaces;
+        List<InfrastructureConfigNamespaceVO> namespaces = visibleNamespaces();
+        if (namespaces == null || namespaces.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<InfrastructureConfigNamespaceVO> valid = new ArrayList<InfrastructureConfigNamespaceVO>();
+        for (InfrastructureConfigNamespaceVO namespace : namespaces) {
+            if (namespace != null && namespace.getNamespaceId() != null
+                    && !namespace.getNamespaceId().trim().isEmpty()) {
+                valid.add(namespace);
+            }
+        }
+        if (valid.isEmpty()) {
+            return Collections.emptyList();
+        }
+        // 并发 + 总预算：每个 namespace 一次 listConfigs；串行遍历会把预算耗在队列上，
+        // 后面的命名空间永远轮不到。invokeAll 按提交序返回 Future，结果仍按命名空间序聚合。
+        List<Callable<List<InfrastructureUnifiedSearchVO>>> tasks =
+                new ArrayList<Callable<List<InfrastructureUnifiedSearchVO>>>(valid.size());
+        for (InfrastructureConfigNamespaceVO namespace : valid) {
+            tasks.add(() -> configHitsOf(namespace, normalized, clamped));
+        }
+        List<Future<List<InfrastructureUnifiedSearchVO>>> futures;
         try {
-            namespaces = configCenterService.listNamespaces();
+            futures = CONFIG_BRIDGE_POOL.invokeAll(tasks, CONFIG_BRIDGE_BUDGET_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return Collections.emptyList();
+        }
+        List<InfrastructureUnifiedSearchVO> hits = new ArrayList<InfrastructureUnifiedSearchVO>();
+        for (int i = 0; i < futures.size() && hits.size() < clamped; i++) {
+            Future<List<InfrastructureUnifiedSearchVO>> future = futures.get(i);
+            if (future.isCancelled()) {
+                // 预算耗尽：返回已聚合部分（见 javadoc 的成本模型——迟到比部分结果更差）
+                log.warn("[UnifiedSearch] 配置活桥预算 {}ms 耗尽，已聚合 {} 条，剩余 {} 个命名空间跳过",
+                        CONFIG_BRIDGE_BUDGET_MS, hits.size(), futures.size() - i);
+                break;
+            }
+            try {
+                for (InfrastructureUnifiedSearchVO hit : future.get()) {
+                    if (hits.size() >= clamped) {
+                        break;
+                    }
+                    hits.add(hit);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (java.util.concurrent.ExecutionException ex) {
+                // configHitsOf 内部已按命名空间降级；这里兜底任何意外，不连坐其他分组。
+                log.warn("[UnifiedSearch] 配置活桥命名空间任务失败 ex={}: {}",
+                        ex.getClass().getName(), ex.getMessage());
+            }
+        }
+        return Collections.unmodifiableList(hits);
+    }
+
+    /** 可见命名空间：15s 内复用缓存（命令面板逐键触发，不每键重拉一次目录）。 */
+    private List<InfrastructureConfigNamespaceVO> visibleNamespaces() {
+        long now = System.currentTimeMillis();
+        List<InfrastructureConfigNamespaceVO> cached = cachedNamespaces;
+        if (cached != null && now - cachedNamespacesAt < NAMESPACE_CACHE_MS) {
+            return cached;
+        }
+        List<InfrastructureConfigNamespaceVO> fresh;
+        try {
+            fresh = configCenterService.listNamespaces();
         } catch (RuntimeException ex) {
             // 可见集都拿不到=配置面整体不可用：CONFIG 组缺席，不炸 doc 侧结果
             log.warn("[UnifiedSearch] 配置活桥解析可见命名空间失败 ex={}: {}",
                     ex.getClass().getName(), ex.getMessage());
+            return null;
+        }
+        if (fresh != null) {
+            cachedNamespaces = Collections.unmodifiableList(
+                    new ArrayList<InfrastructureConfigNamespaceVO>(fresh));
+            cachedNamespacesAt = now;
+        }
+        return fresh;
+    }
+
+    /** 单命名空间候选：listConfigs 第 1 页（group=null 由服务侧白名单把关），失败只空该 ns。 */
+    private List<InfrastructureUnifiedSearchVO> configHitsOf(
+            InfrastructureConfigNamespaceVO namespace, String keyword, int limit) {
+        PageResult<InfrastructureConfigEntryVO> page;
+        try {
+            page = configCenterService.listConfigs(
+                    namespace.getNamespaceId(), null, keyword, 1, limit);
+        } catch (RuntimeException ex) {
+            log.warn("[UnifiedSearch] 配置活桥 namespace={} 检索失败 ex={}: {}",
+                    namespace.getNamespaceId(), ex.getClass().getName(), ex.getMessage());
             return Collections.emptyList();
         }
-        long deadline = System.currentTimeMillis() + CONFIG_BRIDGE_BUDGET_MS;
-        List<InfrastructureUnifiedSearchVO> hits = new ArrayList<InfrastructureUnifiedSearchVO>();
-        if (namespaces == null) {
+        List<InfrastructureConfigEntryVO> records = page == null ? null : page.getRecords();
+        if (records == null) {
             return Collections.emptyList();
         }
-        for (InfrastructureConfigNamespaceVO namespace : namespaces) {
-            if (hits.size() >= clamped) {
-                break;
-            }
-            if (namespace == null || namespace.getNamespaceId() == null
-                    || namespace.getNamespaceId().trim().isEmpty()) {
+        List<InfrastructureUnifiedSearchVO> hits =
+                new ArrayList<InfrastructureUnifiedSearchVO>(records.size());
+        for (InfrastructureConfigEntryVO entry : records) {
+            if (entry == null || entry.getDataId() == null || entry.getDataId().isEmpty()) {
                 continue;
             }
-            if (System.currentTimeMillis() > deadline) {
-                // 预算耗尽：返回已聚合部分（见 javadoc 的成本模型——迟到比部分结果更差）
-                log.warn("[UnifiedSearch] 配置活桥预算 {}ms 耗尽，已聚合 {} 条，剩余命名空间跳过",
-                        CONFIG_BRIDGE_BUDGET_MS, hits.size());
-                break;
-            }
-            PageResult<InfrastructureConfigEntryVO> page;
-            try {
-                // group=null=全分组（group 白名单由服务侧逐条把关）；keyword 下推数据面
-                page = configCenterService.listConfigs(
-                        namespace.getNamespaceId(), null, normalized, 1, clamped);
-            } catch (RuntimeException ex) {
-                // 单命名空间失败跳过不连坐（判例见 javadoc 的诚实降级段）
-                log.warn("[UnifiedSearch] 配置活桥 namespace={} 检索失败 ex={}: {}",
-                        namespace.getNamespaceId(), ex.getClass().getName(), ex.getMessage());
-                continue;
-            }
-            List<InfrastructureConfigEntryVO> records = page == null ? null : page.getRecords();
-            if (records == null) {
-                continue;
-            }
-            for (InfrastructureConfigEntryVO entry : records) {
-                if (hits.size() >= clamped) {
-                    break;
-                }
-                if (entry == null || entry.getDataId() == null || entry.getDataId().isEmpty()) {
-                    continue;
-                }
-                String group = entry.getGroup() == null ? "" : entry.getGroup();
-                InfrastructureUnifiedSearchVO vo = new InfrastructureUnifiedSearchVO();
-                vo.setObjectType("CONFIG");
-                vo.setTitle(entry.getDataId());
-                vo.setSubtitle(namespace.getNamespaceId() + "/" + group);
-                vo.setObjectKey(namespace.getNamespaceId() + "|" + group + "|" + entry.getDataId());
-                hits.add(vo);
-            }
+            String group = entry.getGroup() == null ? "" : entry.getGroup();
+            InfrastructureUnifiedSearchVO vo = new InfrastructureUnifiedSearchVO();
+            vo.setObjectType("CONFIG");
+            vo.setTitle(entry.getDataId());
+            vo.setSubtitle(namespace.getNamespaceId() + "/" + group);
+            vo.setObjectKey(namespace.getNamespaceId() + "|" + group + "|" + entry.getDataId());
+            hits.add(vo);
         }
-        return Collections.unmodifiableList(hits);
+        return hits;
     }
 
     /**

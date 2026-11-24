@@ -46,6 +46,14 @@ legacy.length === 0
   ? ok('包名开源化', '源码中无残留 com.innodealing（更正说明句已豁免）')
   : fail('包名开源化', legacy.slice(0, 5).join(' | '));
 
+// 1b) 发布坐标自身也不得是内部组织坐标。2026-11-24 bite 实测：把 pom groupId 改回
+//     com.innodealing 后本脚本仍绿——因为 pom 不在 srcDirs 遍历范围里。补扫发布坐标。
+const publishPom = readFileSync(join(ROOT, 'infrastructure-spring-boot-starter/pom.xml'), 'utf8');
+const offendingGroup = (/<groupId>\s*(com\.innodealing[^<]*)<\/groupId>/.exec(publishPom) || [])[1];
+offendingGroup
+  ? fail('发布坐标开源化', `pom 实际 groupId=${offendingGroup}`)
+  : ok('发布坐标开源化', `groupId 非内部组织坐标（实测 ${((/<groupId>\s*([^<]+)<\/groupId>/.exec(publishPom) || [])[1] || '未声明')}）`);
+
 // 2) 父 POM 为公共中央仓库坐标，且无私有 <repositories>
 const pom = readFileSync(join(ROOT, 'infrastructure-spring-boot-starter/pom.xml'), 'utf8');
 pom.includes('<groupId>org.springframework.boot</groupId>')

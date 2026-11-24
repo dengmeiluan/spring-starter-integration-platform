@@ -92,6 +92,42 @@ jobs:
           path: infrastructure-spring-boot-starter/src/main/resources/static/infrastructure-console
           retention-days: 1
 
+  mcp-exe:
+    name: MCP single-file EXE (${{ matrix.os }})
+    # 2026-11-23 v3.4：Windows/macOS/Linux 单文件可执行（与 DBX dbx-mcp.exe 同形态）。
+    # 产物**不入库**（85MB 二进制），由 CI 构建 + 下载；构建脚本自带 stdio 冒烟，
+    # 冒烟失败即作业失败——不做「构建过了但跑不起来」的假绿。
+    needs: mcp-parity
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: infrastructure-spring-boot-starter/mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install postject (build-time only)
+        # 只做 PE/Mach-O 段注入，不进运行时依赖。刻意显式安装而非脚本自动联网：
+        # 内网/离线构建应由维护者决定，脚本自身只负责检测并给出精确命令。
+        run: npm install --no-save postject
+      - name: Build + stdio smoke
+        # --verify 会真起一次 EXE 并说 initialize（0.1s 内必须回 JSON-RPC）。
+        # SEA 下 execPath 就是 EXE 自身，早期用 spawn(execPath) 会无限递归——脚本已改为
+        # 构建期把桥转 CJS 主文件，并断言「无 import/export 残留」。
+        run: node build-exe.mjs --verify
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: infra-mcp-exe-${{ matrix.os }}
+          path: infrastructure-spring-boot-starter/mcp/build/infra-mcp*
+          retention-days: 7
+          if-no-files-found: error
+
   mcp-parity:
     name: MCP tool-contract parity
     runs-on: ubuntu-latest

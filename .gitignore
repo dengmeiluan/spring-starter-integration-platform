@@ -124,3 +124,6 @@ dist/
 
 ### 排查/取证临时产物（.recon）：只在本地使用，不入库（docs/MCP.md 里说明它可复现、可复原）
 .recon/
+
+# MCP 单文件 EXE 构建产物（85MB 二进制，不入库；用 mcp/build-exe.mjs 可复现构建）
+infrastructure-spring-boot-starter/mcp/build/

@@ -92,8 +92,8 @@ if (!started) {
   process.exit(1);
 }
 
-// ── 4) 三端点冒烟 ─────────────────────────────────────────────────────────
-console.log('\n=== 4) 三端点冒烟 ===');
+// ── 4) 端点冒烟 ─────────────────────────────────────────────────────────
+console.log('\n=== 4) 端点冒烟 ===');
 const ENDPOINTS = [
   ['控制台静态页', `/infrastructure-console/index.html`],
   ['infrastructure API', `/api/infrastructure/session`],
@@ -108,11 +108,61 @@ for (const [label, path] of ENDPOINTS) {
   }
 }
 
+// 2026-11-24：DBX 一键导入配置端点（真 Spring 上下文 + H2 空目录也要能给出合法空载荷）。
+try {
+  const res = await fetch(`http://127.0.0.1:${PORT}/api/infrastructure/connections/dbx-config`, {
+    signal: AbortSignal.timeout(10_000),
+  });
+  const disposition = res.headers.get('content-disposition') || '';
+  const body = await res.json().catch(() => null);
+  const connections = Array.isArray(body?.connections) ? body.connections : null;
+  const noPassword = (connections ?? []).every((item) => item.password === '');
+  // 示例宿主是 H2 空库、无接入来源：/connections 列表本身即 400「快照发布失败」，
+  // 导出端点继承同一前置。这里如实 SKIP（不是 PASS）——载荷形状由
+  // InfrastructureDbxConfigExporterTest 7 条单测 + 真 DBX Web/MCP 导入实测覆盖。
+  if (res.status === 400 && /快照发布失败/.test(String(body?.message || ''))) {
+    console.log('  SKIP  [demo-host] DBX 配置导出端点 — 空目录无来源快照（列表端点同因 400）');
+  } else {
+    record('DBX 配置导出端点（dbx-config + 附件名 + 无密码）',
+      res.status === 200
+        && body?.format === 'dbx-config'
+        && connections !== null
+        && Array.isArray(body?.skipped)
+        && /dbx-connections\.json/.test(disposition)
+        && noPassword,
+      `HTTP ${res.status} format=${body?.format} connections=${connections?.length ?? '?'} skipped=${body?.skipped?.length ?? '?'}`);
+  }
+} catch (error) {
+  record('DBX 配置导出端点（dbx-config + 附件名 + 无密码）', false, error.message);
+}
+
 // ── 收尾 ──────────────────────────────────────────────────────────────────
 if (keep) {
   console.log(`\n  进程保留在 PID ${server.pid}（--keep）`);
 } else {
+  /*
+   * 2026-11-24 修：SIGKILL 后**立即** process.exit() 会在 Windows 上撞 libuv 断言
+   * （`!(handle->flags & UV_HANDLE_CLOSING), src\win\async.c`）——断言其实 7/7 全过，
+   * 进程却在退出瞬间崩掉、退出码变 1，预演把它记成「示例宿主不可用」的假红。
+   * 正确做法：等子进程真的退出、销毁管道，再用 exitCode 让事件循环自然收尾。
+   */
   server.kill('SIGKILL');
+  await new Promise((resolve) => {
+    if (server.exitCode !== null || server.signalCode !== null) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(resolve, 5000);
+    server.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  for (const stream of [server.stdin, server.stdout, server.stderr]) {
+    if (stream && typeof stream.destroy === 'function') {
+      stream.destroy();
+    }
+  }
 }
 
 const failed = results.filter((r) => !r.ok);
@@ -125,4 +175,5 @@ console.log(
     ? '✓ 接入方照着 README 做能跑起来'
     : '✗ 示例宿主不可用——它是新用户的第一站，不能坏'}`,
 );
-process.exit(failed.length ? 1 : 0);
+// 不硬退：句柄可能仍在关闭途中，硬退会重现上面那条 libuv 断言。
+process.exitCode = failed.length ? 1 : 0;

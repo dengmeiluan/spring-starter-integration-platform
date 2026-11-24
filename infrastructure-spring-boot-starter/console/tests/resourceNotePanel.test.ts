@@ -4,10 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './helpers/sourceText.ts';
-import {
-  RESOURCE_DEFAULT_COLUMNS,
-  mergeResourceTablePrefs,
-} from '../src/features/resource-locator/resourceTablePrefs.ts';
+import { RESOURCE_DEFAULT_COLUMNS } from '../src/features/resource-locator/resourceTablePrefs.ts';
 
 /**
  * 2026-11-22 V21：资源 owner/备注标注（infra_resource_note）前端契约。
@@ -117,31 +114,16 @@ test('note section is data-driven from props, not fetched inside the renderer', 
 
 // ---------------------------------------------------------------- 列体系
 
-test('owner column defaults visible, hides via column prefs, placeholders em-dash', () => {
-  // 默认显示：注册表 visible=true；列偏好可关（hidden 收录后 mergeTablePrefs 置
-  // 不可见）；存量用户 hidden 里无该键 → 默认点亮（新列对老用户不静默隐藏）。
-  const def = RESOURCE_DEFAULT_COLUMNS.find((column) => column.key === 'ownerName');
-  assert.ok(def, 'ownerName 应登记在 RESOURCE_DEFAULT_COLUMNS（否则列偏好关不掉）');
-  assert.equal(def.visible, true, '负责人列默认显示');
-  assert.equal(def.title, '负责人');
-
-  const hidden = mergeResourceTablePrefs(JSON.stringify({ hidden: ['ownerName'] }));
+test('owner is annotation detail, not a main-table column (2026-11-23 user decision)', () => {
+  // 用户实报：主表多出一列「负责人」，目录 15 行全是「—」。负责人是用户标注，
+  // 不是目录固有字段——主表不再给列；详情抽屉「负责人 / 备注」分节仍可查看与编辑。
   assert.equal(
-    hidden.columns.find((column) => column.key === 'ownerName')?.visible,
+    RESOURCE_DEFAULT_COLUMNS.some((column) => column.key === 'ownerName'),
     false,
-    '列偏好应能关掉负责人列',
+    '主表列注册表不得再有 ownerName',
   );
-  const legacy = mergeResourceTablePrefs(JSON.stringify({ hidden: ['structureStatus'] }));
-  assert.equal(
-    legacy.columns.find((column) => column.key === 'ownerName')?.visible,
-    true,
-    '存量偏好（无该键）下负责人列必须默认点亮',
-  );
-
-  // 列装配：空值 '—' 弱化（secondary）；有值正色（团队标注名非机器串，与
-  // 「库/Schema」正文形态一致，不进等宽/复制语义）。
-  const ownerColumn = columnsSource.match(/\{\s*title: '负责人'[\s\S]*?\n    \},/);
-  assert.ok(ownerColumn, 'resourceColumns 应装配负责人列');
-  assert.match(ownerColumn[0], /dataIndex: 'ownerName'/);
-  assert.match(ownerColumn[0], /<Typography\.Text type="secondary">—<\/Typography\.Text>/);
+  assert.doesNotMatch(columnsSource, /title: '负责人'/, 'resourceColumns 不得再装配负责人列');
+  // 详情分节仍在（标注的查看/编辑入口没有被一起删掉）。
+  assert.match(noteSectionSource(), /负责人 \/ 备注/);
+  assert.match(noteSectionSource(), /note\.ownerName \? \(/);
 });

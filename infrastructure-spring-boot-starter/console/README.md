@@ -1,7 +1,7 @@
 # infrastructure-console（内嵌控制台）
 
-> 设计语言、令牌与验收纪律见仓根 README「控制台设计（Coordinate Desk）」与
-> [设计系统](../../docs/DESIGN-SYSTEM.md)（坐标台一节）。
+> 设计语言、令牌与验收纪律见仓根 README「控制台设计（微信级扁平 v3）」与
+> [设计系统](../../docs/DESIGN-SYSTEM.md)。
 > 多源接入契约见 [docs/SPI-CONTRACT.md](../../docs/SPI-CONTRACT.md)。
 
 四面：连接中心（`#/connections`）、资源中心（`#/resource-locator`）、
@@ -53,6 +53,12 @@ npm run design-review:sheet
 #   前置同上（preview 8899 + Chrome 9333）
 APP_URL=http://127.0.0.1:8899/index.html npm run verify:host-height
 
+# quotehub 嵌入体验（2026-11-23 v3.2）：同源 iframe 1440×606 跑 7 条——
+#   无页面级滚动 / 首行可见 / 详情抽屉 ≤2s / 抽屉完整可见 / 开合不推表格 /
+#   606↔720 往返零跳动；顺带把首屏截图写到 .design-review/quotehub-1440x606.png。
+#   前置同上（preview 8899 + Chrome 9333）
+npm run verify:quotehub
+
 # 交互态取证：「接入与规则」页的匹配规则编辑面（会点开「调整规则」再截图）
 #   与上面同款前置：预览 8899 + Chrome 9333
 npm run design-review:rule-editor
@@ -71,12 +77,13 @@ localStorage.setItem('quote-hub-admin-auth',
 
 | 契约 | 守卫 |
 |---|---|
-| 令牌取值与量级（hero 32 / display 24 / group 10.5px、冷底盘、墨绿松石） | `tests/coordinateDeskTokens.test.ts` |
+| 令牌取值与量级（hero 30 / display 20 / group 12px、微信绿、灰底盘） | `tests/coordinateDeskTokens.test.ts` |
 | CSS 单一导入序、无重复选择器、行数预算、零硬编码色 | `tests/cssStructure.test.ts` |
 | 页面结构（左轨 / 页头 / 读数带 / 目录行 / 抽屉身份块 / 权限四态） | `tests/*PageContract.test.ts` |
 | 真实几何（读数带高度、行高、读数行数、无横滚） | `npm run design-review` → `.design-review/manifest.json` |
 | 演示数据的时间口径（`MIN/HOUR/DAY` 是**分钟**；禁止 `NOW_MS ± N * DAY` 毫秒算术；近 7 天日键必须真的分布在多天） | `tests/appCrossCuttingContracts.test.ts` |
 | 可达性（host 1440×606 与 mobile 390×844 下，每页都不许出现「超出视口且无滚动祖先」的内容） | `npm run verify:host-height` |
+| quotehub 嵌入（同源 iframe 1440×606：无页面滚动/首行可见/抽屉 ≤2s/开合不推表格/606↔720 零跳动） | `npm run verify:quotehub` |
 | 源码文本断言前先剥注释（`tests/helpers/sourceText.ts` 的 `stripComments`；不剥会把「解释为什么改掉它」的注释当成违规，也可能被注释喂成假绿） | `tests/sourceTextHelper.test.ts` |
 
 **演示数据的时间纪律**（2026-11-18 实际缺陷）：MCP 那批 mock 曾把分钟常量当毫秒减，
