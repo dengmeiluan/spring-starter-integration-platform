@@ -749,9 +749,15 @@ function api(path, search, requestBody) {
     const namespaceId = search.get('namespaceId') || 'ns-qa-0001';
     const group = search.get('group') || 'DEFAULT_GROUP';
     const dataId = search.get('dataId') || 'quote-trade-service.properties';
+    const override = configOverrides.get(configKeyOf(namespaceId, group, dataId));
+    const known = configEntriesMock(namespaceId).some((row) => row.dataId === dataId && row.group === (group ?? ''));
+    if (!known && override === undefined) {
+      // 与真实端点同语义：未知坐标 404。批量导入/蓝本新建的「已存在？新建」判定
+      // 都走这一端点——恒返回 200 合成原文会让导入永远被判成「已存在 → 跳过」。
+      return { __status: 404, code: 'CONFIG_NOT_FOUND', message: '预览：没有这份配置' };
+    }
     const base = configContentMock(namespaceId, group, dataId);
     // 发布/回滚真的改内容：再读必须看到新值，否则「发布成功」在预览里是假的
-    const override = configOverrides.get(configKeyOf(namespaceId, group, dataId));
     return override ? { ...base, content: override, sizeBytes: Buffer.byteLength(override, 'utf8') } : base;
   }
   // 2026-11-20 配置历史（W18/W19 链路的预览面）：合成三条历史（递进时间戳+短 md5），

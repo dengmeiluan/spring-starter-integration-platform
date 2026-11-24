@@ -1129,6 +1129,72 @@ record('服务配置', '新建配置→发布→列表出现→可删除全链',
     && createCleaned && createGone,
   JSON.stringify({ createOpened, createIdFocused, createBodyFocused, createPublishClicked, createConfirmed, toast: String(createToast).slice(0, 40), createdListed, createdContent, createCleaned, createGone }));
 await dismiss();
+// 批量导入：真选文件 → 探针判「新建」→ 开始导入 → 成功回执 → 列表/原文 → 清理
+const importFile = `e2e-import-${Date.now().toString().slice(-6)}.properties`;
+// 弹窗「文件名去扩展名预填 Data ID」：实际发布坐标无扩展名
+const importId = importFile.replace(/\.[^./]+$/, '');
+const importOpened = await clickText('^批量导入$');
+await sleep(900);
+const importNsTrigger = await evalJs(`(() => {
+  const el = document.querySelector('[aria-label="选择批量导入的目标命名空间"]');
+  if (!el || !el.getClientRects().length) return false;
+  const trigger = el.closest('.ant-select')?.querySelector('.ant-select-selector') || el;
+  trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  return true;
+})()`);
+await sleep(500);
+const importNsPicked = await evalJs(`(() => {
+  const dd = [...document.querySelectorAll('.ant-select-dropdown')].filter((n) => n.getClientRects().length).pop();
+  if (!dd) return false;
+  const opt = [...dd.querySelectorAll('[role=option], .ant-select-item-option')]
+    .find((n) => n.getClientRects().length && (n.innerText || '').includes('ns-qa-0001'));
+  if (!opt) return false;
+  opt.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  opt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(400);
+const importGroupFilled = await evalJs(`(() => {
+  const i = document.querySelector('input[aria-label="批量导入的目标分组（可选覆写）"]');
+  if (!i) return false;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(i, 'DEFAULT_GROUP');
+  i.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+})()`);
+const importFilePicked = await evalJs(`(() => {
+  const input = document.querySelector('input[aria-label="选择要导入的配置文件（可多选）"]');
+  if (!input) return false;
+  const dt = new DataTransfer();
+  dt.items.add(new File(['e2e.imported=true'], ${JSON.stringify(importFile)}, { type: 'text/plain' }));
+  input.files = dt.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+})()`);
+let importPlan = '';
+for (let i = 0; i < 30; i += 1) {
+  importPlan = await visibleText('[data-testid="cc-import-plan"]');
+  if (/新建|已存在|探测失败/.test(importPlan)) break;
+  await sleep(200);
+}
+const importStarted = await clickText('^开始导入$', { scope: '.ant-modal' });
+let importToast = '';
+for (let i = 0; i < 80; i += 1) {
+  importToast = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ')`);
+  if (/批量导入完成/.test(importToast)) break;
+  await sleep(200);
+}
+await dismiss();
+const importListed = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/configs?namespaceId=ns-qa-0001', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => JSON.stringify(j?.data?.records || []).includes(${JSON.stringify(importId)}))`);
+const importContent = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=DEFAULT_GROUP&dataId=${importId}', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('e2e.imported=true'))`);
+const importCleaned = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/delete', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: 'Bearer preview-token' }, body: JSON.stringify({ namespaceId: 'ns-qa-0001', group: 'DEFAULT_GROUP', dataId: ${JSON.stringify(importId)} }) }).then((r) => r.json()).then((j) => j?.code === 200)`);
+record('服务配置', '批量导入→新建→成功→列表与原文可见→可清理',
+  importOpened && importNsTrigger && importNsPicked && importGroupFilled && importFilePicked
+    && /新建/.test(importPlan) && importStarted && /成功 1/.test(importToast)
+    && importListed && importContent && importCleaned,
+  JSON.stringify({ importOpened, importNsTrigger, importNsPicked, importGroupFilled, importFilePicked, plan: importPlan.slice(0, 60), importStarted, toast: importToast.slice(0, 60), importListed, importContent, importCleaned }));
+await dismiss();
+
 // 暗色：portal 根必须拿到暗色 --ant-*（宿主深色下抽屉此前整块发白）
 await clickText('切换深色主题|切换浅色主题');
 await sleep(600);
