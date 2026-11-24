@@ -119,6 +119,37 @@ public final class McpToolingTests {
                             "infra_connections", "list", args()));
         }
 
+        /**
+         * 一键环境标识（2026-11-24）的下推证据：key 圈了 qa 后，list/refresh/get/dbx-config
+         * 四条连接面查询都必须把环境写进 query（服务端 WHERE 过滤）——只在 record 上存字段
+         * 而不下推，等于「勾了不生效」。同时调用方显式环境与作用域求交（只收不放）。
+         */
+        @Test
+        void connectionsQueriesCarryKeyEnvironmentScope() {
+            io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy policy =
+                    new io.github.dengmeiluan.infra.mcp.key.McpCredentialPolicy(
+                            io.github.dengmeiluan.infra.mcp.key.McpCredentialScope.FULL,
+                            null, null,
+                            new java.util.LinkedHashSet<String>(Arrays.asList("qa")),
+                            null, 0L);
+            McpPrincipal scoped = new McpPrincipal("key",
+                    new HashSet<String>(Arrays.asList("infra:connection:view")), false,
+                    McpPrincipal.SOURCE_CONFIG, Collections.<String>emptyList(), "k1", policy);
+
+            when(connections.list(any())).thenReturn(null);
+            invoker.invoke(scoped, "infra_connections", "list", args());
+            ArgumentCaptor<InfrastructureConnectionQuery> captor =
+                    ArgumentCaptor.forClass(InfrastructureConnectionQuery.class);
+            verify(connections).list(captor.capture());
+            assertEquals(Collections.singletonList("qa"), captor.getValue().getEnvironments());
+
+            // 调用方显式 prod：与作用域 qa 求交为空 → 如实下推空集（一页翻不到，不是忽略作用域）
+            invoker.invoke(scoped, "infra_connections", "list",
+                    args("environments", Arrays.asList("prod")));
+            verify(connections, org.mockito.Mockito.times(2)).list(captor.capture());
+            assertEquals(Collections.emptyList(), captor.getValue().getEnvironments());
+        }
+
         @Test
         void connectionsListMapsKeywordAndPaging() {
             when(connections.list(any())).thenReturn(null);
