@@ -185,6 +185,60 @@ const dragColumn = async (selector, index, dx) => JSON.parse(await evalJs(`JSON.
   return { before: Math.round(r.width) };
 })())`) || 'null');
 
+/** 下一步加载预算：点一下 → 轮询就绪 → 毫秒。`-1` = 未点到/超时。目标 ≤2000ms。 */
+const timeToReady = async (clickExpr, readyExpr, limit = 4000) => {
+  const clicked = await evalJs(clickExpr);
+  if (!clicked) return { clicked: false, ms: -1 };
+  const t0 = Date.now();
+  for (;;) {
+    if (await evalJs(readyExpr)) return { clicked: true, ms: Date.now() - t0 };
+    if (Date.now() - t0 > limit) return { clicked: true, ms: -1 };
+    await sleep(50);
+  }
+};
+const budgetOk = (t) => t.clicked && t.ms >= 0 && t.ms <= 2000;
+
+/** 列设置显隐：勾掉一个可隐藏列 → 表头真消失；再勾回 → 真回来。 */
+const columnToggleRoundTrip = async (pageName) => {
+  const headerText = () => evalJs(
+    `[...document.querySelectorAll('.ant-table-thead th')].filter((n) => n.getClientRects().length).map((n) => (n.innerText || '').trim()).join('|')`,
+  );
+  const before = await headerText();
+  await clickText('^列设置');
+  await sleep(500);
+  const picked = JSON.parse(await evalJs(`JSON.stringify((() => {
+    // 只挑「当前已勾选（在表头里可见）」的列：选项表含默认隐藏列，
+    // 勾未选项等于「显示」，量不出隐藏是否正确。
+    const wraps = [...document.querySelectorAll('.connection-column-settings .ant-checkbox-wrapper')]
+      .filter((n) => n.getClientRects().length && !n.classList.contains('ant-checkbox-wrapper-disabled')
+        && ((n.innerText || '').trim()).length > 0 && n.querySelector('input')?.checked);
+    const w = wraps[wraps.length - 1];
+    if (!w) return null;
+    const label = (w.innerText || '').trim();
+    w.querySelector('input')?.click();
+    return { label };
+  })())`) || 'null');
+  await dismiss();
+  await sleep(700);
+  const afterHide = await headerText();
+  await clickText('^列设置');
+  await sleep(500);
+  const restoredClick = Boolean(picked) && Boolean(await evalJs(`(() => {
+    const w = [...document.querySelectorAll('.connection-column-settings .ant-checkbox-wrapper')]
+      .find((n) => n.getClientRects().length && (n.innerText || '').trim() === ${JSON.stringify(picked?.label ?? '')});
+    if (!w) return false;
+    w.querySelector('input')?.click();
+    return true;
+  })()`));
+  await dismiss();
+  await sleep(700);
+  const afterRestore = await headerText();
+  const label = picked?.label ?? '__';
+  record(pageName, '列设置显隐真作用于表头',
+    Boolean(picked) && before.includes(label) && !afterHide.includes(label) && restoredClick && afterRestore.includes(label),
+    JSON.stringify({ picked, hidden: !afterHide.includes(label), restored: afterRestore.includes(label) }));
+};
+
 const openRoute = async (route, readySelector) => {
   await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?t=${Date.now()}#/${route}` });
   for (let i = 0; i < 48; i += 1) {
@@ -250,6 +304,8 @@ await anchored('连接中心', '更多筛选', '^更多筛选', '.ant-popover');
 await anchored('连接中心', '列设置', '^列设置', '.ant-popover');
 await anchored('连接中心', '导出表格', '^导出表格', '.ant-dropdown');
 await anchored('连接中心', '自动刷新', '^自动刷新', '.ant-dropdown');
+// 列勾选不是装饰：关掉一列要真从表头消失，勾回要真回来
+await columnToggleRoundTrip('连接中心');
 
 // 列宽拖拽必须同时改变表头与表体（用户：「伸缩效果不作用列表」）
 const connDrag = await dragColumn('th[data-resizable]', 2, 60);
@@ -271,16 +327,23 @@ record('连接中心', '列宽拖拽作用于表头与表体',
 await dragColumn('th[data-resizable]', 2, -60);
 await sleep(400);
 
-const connDrawerOpened = await evalJs(`(() => {
-  const row = document.querySelector('tbody tr.ant-table-row');
-  if (!row) return false;
-  row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  return true;
-})()`);
-await sleep(1200);
+const connDrawerOpen = await timeToReady(
+  `(() => {
+    const row = document.querySelector('tbody tr.ant-table-row');
+    if (!row) return false;
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`,
+  `(() => {
+    const bodies = [...document.querySelectorAll('.ant-drawer-body')].filter((n) => n.getClientRects().length);
+    const text = bodies[bodies.length - 1]?.innerText || '';
+    return text.includes('连接坐标') && text.includes('验证历史');
+  })()`,
+);
 const connDrawerText = await visibleText('.ant-drawer-body');
-record('连接中心', '行详情抽屉', connDrawerOpened && connDrawerText.includes('连接坐标') && connDrawerText.includes('验证历史'),
+record('连接中心', '行详情抽屉', connDrawerOpen.clicked && connDrawerText.includes('连接坐标') && connDrawerText.includes('验证历史'),
   connDrawerText.slice(0, 120));
+record('连接中心', '行详情抽屉 ≤2s 就绪', budgetOk(connDrawerOpen), `${connDrawerOpen.ms}ms`);
 
 await clickText('连接坐标', { scope: '.ant-drawer' });
 await sleep(700);
@@ -303,16 +366,25 @@ record('连接中心', '坐标 code 不被宿主 code 样式改造',
   JSON.stringify(codeStyle));
 await evalJs(`document.getElementById('hostile-host-code')?.remove()`);
 
-const foldOpened = await evalJs(`(() => {
-  const head = [...document.querySelectorAll('.ant-drawer .connection-drawer-fold-head')].find((n) => n.innerText.includes('同源资源'));
-  if (!head) return false;
-  head.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  return true;
-})()`);
-await sleep(2200);
+const foldOpen = await timeToReady(
+  `(() => {
+    const head = [...document.querySelectorAll('.ant-drawer .connection-drawer-fold-head')].find((n) => n.innerText.includes('同源资源'));
+    if (!head) return false;
+    head.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`,
+  `(() => {
+    const text = document.body.innerText || '';
+    const i = text.indexOf('同源资源');
+    const seg = i >= 0 ? text.slice(i, i + 240) : '';
+    return i >= 0 && !/同源资源\\s*-\\s*同源配置/.test(seg) && /处位置|条/.test(seg);
+  })()`,
+);
+await sleep(200);
 const relatedText = await visibleText('.ant-drawer-body');
-record('连接中心', '同源资源展开有行', foldOpened && !/同源资源\s*-\s*同源配置/.test(relatedText) && /处位置|条/.test(relatedText),
+record('连接中心', '同源资源展开有行', foldOpen.clicked && !/同源资源\s*-\s*同源配置/.test(relatedText) && /处位置|条/.test(relatedText),
   relatedText.slice(relatedText.indexOf('同源资源'), relatedText.indexOf('同源资源') + 120));
+record('连接中心', '同源资源展开 ≤2s 就绪', budgetOk(foldOpen), `${foldOpen.ms}ms`);
 await dismiss();
 
 // 复制客户端配置：剪贴板不可用时应落手工复制出口（弹层含 textarea），而不是静默无操作
@@ -369,6 +441,7 @@ record('资源中心', '表头与表体列对齐',
 await anchored('资源中心', '更多筛选', '^更多筛选', '.ant-popover');
 await anchored('资源中心', '列设置', '^列设置', '.ant-popover');
 await anchored('资源中心', '导出', '^导出$', '.ant-dropdown');
+await columnToggleRoundTrip('资源中心');
 
 // 列宽拖拽必须同时改变表头与表体
 const resDrag = await dragColumn('th[data-resizable]', 2, 60);
@@ -395,16 +468,23 @@ const auditText = await probeLayer('资源中心', '^跨源与孤儿$', { name: 
 record('资源中心', '跨源与孤儿有收养组', /quote_trade_order|quote_csci_notify/.test(auditText), auditText.slice(0, 120));
 await dismiss();
 
-const resRowOpened = await evalJs(`(() => {
-  // 消费组行：扫描状态页带「重扫此源」（Topic 行没有该按钮，用它验证单条重扫会被误判）
-  const cell = [...document.querySelectorAll('tbody td')].find((td) => td.innerText.includes('quote_notify_group'));
-  if (!cell) return false;
-  (cell.closest('tr') || cell).dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  return true;
-})()`);
-await sleep(1500);
+const resRowOpen = await timeToReady(
+  `(() => {
+    // 消费组行：扫描状态页带「重扫此源」（Topic 行没有该按钮，用它验证单条重扫会被误判）
+    const cell = [...document.querySelectorAll('tbody td')].find((td) => td.innerText.includes('quote_notify_group'));
+    if (!cell) return false;
+    (cell.closest('tr') || cell).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`,
+  `(() => {
+    const tabs = [...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].filter((n) => n.getClientRects().length);
+    const bodies = [...document.querySelectorAll('.ant-drawer-body')].filter((n) => n.getClientRects().length);
+    return tabs.length >= 3 && (bodies[bodies.length - 1]?.innerText || '').length > 80;
+  })()`,
+);
 const tabs = await evalJs(`[...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].map((t) => t.innerText.trim())`);
-record('资源中心', '消费组抽屉有四 tab', resRowOpened && Array.isArray(tabs) && tabs.includes('消费组详情'), JSON.stringify(tabs));
+record('资源中心', '消费组抽屉有四 tab', resRowOpen.clicked && Array.isArray(tabs) && tabs.includes('消费组详情'), JSON.stringify(tabs));
+record('资源中心', '资源抽屉 ≤2s 就绪', budgetOk(resRowOpen), `${resRowOpen.ms}ms`);
 const defClicked = await evalJs(`(() => {
   const tab = [...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].find((t) => t.innerText.includes('消费组详情'));
   if (!tab) return false;
@@ -414,15 +494,22 @@ const defClicked = await evalJs(`(() => {
 await sleep(1000);
 const defText = await visibleText('.ant-drawer-body');
 record('资源中心', '消费组详情有滞后表', defClicked && defText.includes('total-lag'), defText.slice(0, 120));
-const metaClicked = await evalJs(`(() => {
-  const tab = [...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].find((t) => t.innerText.includes('元信息'));
-  if (!tab) return false;
-  tab.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  return true;
-})()`);
-await sleep(1000);
+const metaOpen = await timeToReady(
+  `(() => {
+    const tab = [...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].find((t) => t.innerText.includes('元信息'));
+    if (!tab) return false;
+    tab.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`,
+  `(() => {
+    const bodies = [...document.querySelectorAll('.ant-drawer-body')].filter((n) => n.getClientRects().length);
+    const text = bodies[bodies.length - 1]?.innerText || '';
+    return text.includes('实时概览') && text.includes('QPS');
+  })()`,
+);
 const panelText = await visibleText('.ant-drawer-body');
-record('资源中心', '实时面板有指标', metaClicked && panelText.includes('实时概览') && panelText.includes('QPS'), panelText.slice(0, 120));
+record('资源中心', '实时面板有指标', metaOpen.clicked && panelText.includes('实时概览') && panelText.includes('QPS'), panelText.slice(0, 120));
+record('资源中心', '实时面板 ≤2s 就绪', budgetOk(metaOpen), `${metaOpen.ms}ms`);
 const scanTab = await clickText('^扫描状态$', { scope: '.ant-drawer' });
 await sleep(800);
 const rescanClicked = await clickText('^重扫此源$', { scope: '.ant-drawer' });
@@ -664,11 +751,19 @@ await dismiss();
 
 /* ── 服务配置 ─────────────────────────────────────────────── */
 await openRoute('config-center', 'button');
+const contentStarted = Date.now();
 const contentOpened = await clickText('^quote-trade-service\\.properties');
-await sleep(1600);
-const contentText = await visibleText('.ant-drawer-body');
+let contentMs = -1;
+let contentText = '';
+for (;;) {
+  contentText = await visibleText('.ant-drawer-body');
+  if (contentText.includes('设计评审用的合成内容')) { contentMs = Date.now() - contentStarted; break; }
+  if (Date.now() - contentStarted > 4000) break;
+  await sleep(50);
+}
 record('服务配置', '原文抽屉有内容', contentOpened && contentText.includes('设计评审用的合成内容'),
   contentText.slice(0, 140));
+record('服务配置', '原文抽屉 ≤2s 就绪', contentOpened && contentMs >= 0 && contentMs <= 2000, `${contentMs}ms`);
 // 头部几何：extra 工具行必须在标题行下方，且不超出抽屉右缘（用户截图：按钮压住 Data ID）
 const headerGeom = await evalJs(`JSON.stringify((() => {
   const content = document.querySelector('.config-content-drawer');
