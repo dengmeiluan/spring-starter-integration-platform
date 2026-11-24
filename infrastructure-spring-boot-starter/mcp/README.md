@@ -96,3 +96,21 @@ npx -y infrastructure-console-mcp infra-mcp probe         # initialize + tools/l
 ## License
 
 Apache-2.0（与仓库根 LICENSE 一致）
+
+## Windows 单文件 EXE（与 DBX 的 `dbx-mcp.exe` 同形态）
+
+`npm run build:exe` 产出 `build/infra-mcp.exe`（Node SEA，免装 Node）；客户端配置只需：
+
+```json
+{"mcpServers":{"dbx":{"command":"C:\path\infra-mcp.exe","env":{
+  "INFRA_MCP_URL":"https://infra.example.com/mcp","INFRA_MCP_TOKEN":"<YOUR_MCP_TOKEN>"}}}}
+```
+
+凭据**不进二进制**，全部由客户端 env 注入。
+
+验证分两层（都必须绿）：
+
+- `npm run verify:exe` —— 构建 + 冒烟（只证明协议面能回错误）；
+- `npm test` 里的 `exeEndToEnd.test.mjs` —— **对真实 streamable-HTTP 端点**说协议：
+  initialize/tools/list 穿透、每请求带 `Authorization: Bearer`、服务端回 SSE 时抽最后一条
+  `data:`、以及慢请求在飞时 `ping` 不被排队堵塞。
