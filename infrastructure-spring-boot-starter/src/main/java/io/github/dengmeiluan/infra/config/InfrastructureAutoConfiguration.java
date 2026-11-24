@@ -42,7 +42,8 @@ import org.springframework.data.redis.core.RedisTemplate;
 @AutoConfigureAfter(name = {
         "org.mybatis.spring.boot.autoconfigure.MybatisAutoConfiguration",
         "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration"})
-@EnableConfigurationProperties(InfrastructureProperties.class)
+@EnableConfigurationProperties({InfrastructureProperties.class,
+        io.github.dengmeiluan.infra.export.ProductionExportProperties.class})
 @ComponentScan("io.github.dengmeiluan.infra")
 @Import({InfrastructureMyBatisConfig.class, InfrastructureSchemaConfig.class})
 public class InfrastructureAutoConfiguration {
@@ -97,6 +98,31 @@ public class InfrastructureAutoConfiguration {
     public InfrastructureCache infrastructureCache() {
         log.info("[Infrastructure] cache=in-memory（未检测到宿主 RedisTemplate 或自定义 InfrastructureCache）");
         return new InMemoryInfrastructureCache();
+    }
+
+    /**
+     * 生产导出守卫（2026-11-24，用户点名「超管 + 同网段 + RSA」）：
+     * 配置默认全关——不配 = 生产导出一律拒绝，测试域导出不受影响。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.github.dengmeiluan.infra.export.ProductionExportGuard infrastructureProductionExportGuard(
+            io.github.dengmeiluan.infra.export.ProductionExportProperties properties,
+            InfrastructureCache cache,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        return new io.github.dengmeiluan.infra.export.ProductionExportGuard(properties, cache, objectMapper);
+    }
+
+    /** OAuth 授权码/令牌（60s code → 120s 一次性 token，绑定用户 + IP）。 */
+    @Bean
+    @ConditionalOnMissingBean
+    public io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService
+    infrastructureConnectionExportAuthorizationService(
+            io.github.dengmeiluan.infra.export.ProductionExportGuard guard,
+            InfrastructureCache cache,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        return new io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService(
+                guard, cache, objectMapper);
     }
 
     /**

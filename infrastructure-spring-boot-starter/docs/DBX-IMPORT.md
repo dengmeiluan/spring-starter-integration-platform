@@ -61,3 +61,77 @@
 - 导出的是**全部去重连接**，不是当前筛选页——提示文案已写明。
 - 端点不可见（凭据口径受限）的连接会进 `skipped[]`，不猜端点。
 - 该能力是**只读导出**：不写任何状态、不触发刷新；权限沿用 `infra:connection:view`。
+
+## 生产导出授权（2026-11-24 用户点名：超管 + 同网段 + RSA + OAuth）
+
+导出文件里有生产端点坐标，所以**含生产行的导出**必须过三层；测试域行（dev/qa/uat）
+不受影响，随时可用。
+
+| 层 | 规则 | 失败时 |
+|---|---|---|
+| 权限 | 宿主必须把 `infra:connection:export-production` 授给超级管理员 | 403 `PRODUCTION_EXPORT_FORBIDDEN_PERMISSION` |
+| 网段 | 来源 IP 必须落在 `allowed-cidrs`（空 = 全拒，fail-closed） | 403 `PRODUCTION_EXPORT_FORBIDDEN_IP` |
+| 机器身份 | `require-signature=true` 时机器调用方必须 RSA 签名；浏览器超管走 OAuth 票据 | 403 `PRODUCTION_EXPORT_SIGNATURE_REQUIRED/INVALID` |
+
+### OAuth（浏览器体验）
+
+控制台点一次「DBX 连接配置（全部连接）」即可，用户看不到额外步骤：
+
+1. `GET /dbx-config` 先试全量；
+2. 403 且原因码 `EXPORT_TICKET_REQUIRED` → `POST /dbx-config/authorize`（超管 + 网段判定）
+   拿 `code`（60s、一次性）；
+3. `POST /dbx-config/token` 用 `code` 换 `token`（120s、一次性、绑定用户 + IP）；
+4. 带 `X-Infra-Export-Token` 重试导出；token 用掉即失效。
+
+`GET /dbx-config/authorization` 返回逐条要求（enabled / permissionGranted / ipAllowed /
+requireSignature / trustedKeyCount），控制台据此给出「缺哪一层」的人话。
+**仅测试环境**入口走 `?scope=non-production`，不需要授权；载荷里
+`scope=non-production` + `omittedProduction=N` 如实写明省略了多少条。
+
+### RSA（机器调用方）
+
+方向不可反：**调用方持私钥、本机存公钥**。本机为指定服务器签发密钥对：
+
+```http
+POST /api/infrastructure/connections/dbx-config/partners
+{"name": "ci-worker-01"}
+```
+
+需 `allow-partner-key-generation=true` 且过前两层守卫。响应里的 `privateKeyPem`
+**只出现这一次**，装到对方服务器；本机只把公钥写进
+`~/.infra/connection-export/trusted-keys.json`（或 `partner-key-file` 指定）。
+对方请求签名串：
+
+```
+METHOD \n PATH?QUERY \n TIMESTAMP \n NONCE \n sha256Hex(body)
+```
+
+算法 `SHA256withRSA`，头为 `X-Infra-Export-Key/Timestamp/Nonce/Signature`；
+时间戳超容差（默认 300s）或 nonce 复用一律拒绝。
+
+### 配置示例
+
+```yaml
+infrastructure:
+  connection-export:
+    enabled: true
+    allowed-cidrs: ["10.20.0.0/16", "172.18.0.0/16"]   # 与运行服务器同网段
+    trust-forwarded-for: false                          # 仅在可信反代之后才开
+    require-signature: false                            # true = 机器调用必须签名
+    trusted-keys:                                       # keyId → Base64(DER)/PEM 公钥
+      ci-worker-01: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A..."
+    allow-partner-key-generation: false                 # 生成密钥对需显式开启
+    allow-mcp-production-export: false                  # MCP 默认只出测试域
+```
+
+### MCP 侧
+
+`infra_connections.dbx-config` 默认只导出测试域行，`omittedProduction` 如实计数并附
+可行动 `note`。要生产坐标必须同时具备：
+- key 权限含 `infra:connection:export-production`；
+- 且（宿主显式 `allow-mcp-production-export=true`，**或**控制台签发的
+  `exportToken`（`audience=mcp`，120s 一次性）作为参数传入）。
+
+```json
+{"tool": "infra_connections", "action": "dbx-config", "arguments": {"exportToken": "…"}}
+```

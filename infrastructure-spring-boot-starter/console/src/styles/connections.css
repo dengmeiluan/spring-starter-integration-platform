@@ -1088,11 +1088,16 @@
 }
 
 .infra-location-source-row {
-  display: flex;
+  /* 2026-11-24 用户实报「类列表格式不对齐」：原 flex + space-between 把 4 个
+     可变宽子项摊满整行——复制钮/查看配置/查找连接 三列起位随行内容漂移。
+     改为固定四轨（dataId 弹性 + 三枚动作定宽），跨行动作列同一竖线。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px 96px 96px;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
+.infra-location-source-row > .infra-location-source-slot { justify-self: end; }
+.infra-location-source-row > .infra-location-source-slot .ant-btn { padding-inline: 4px; }
 
 .infra-location-source-dataid {
   font-size: var(--infra-font-size-group);

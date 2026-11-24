@@ -1265,23 +1265,33 @@ test('信号链 grid 等宽轨道：平铺参差根治（W-B2）', () => {
 test('信号链收起钮两分支对称：同一开关同一视觉权重（W-B2）', () => {
   // 2026-11-22 用户实报：收起态是 type="text" 小钮、展开态却是默认边框钮——同一开关
   // 两种视觉权重。对称化：两分支都 text + small；文案互为镜像（展开信号链 › / 收起信号链 ‹）。
+  // 2026-11-24 用户再报「展开收起按钮会偏移、与客户端接入重叠」：两态曾分居页头右簇
+  // 与链尾两处。现在常驻同一行容器 .mcp-signal-row，开关钉同一右缘（收起态行高收窄），
+  // 文案由 signalCollapsed 三元切换、aria-expanded 取反——一个开关一个位置。
   assert.match(
     page,
-    /type="text" size="small"[^>]*onClick=\{toggleSignal\} aria-expanded=\{false\}/,
-    '收起态（展开钮）应保持 text 小钮',
+    /className=\{`mcp-signal-row\$\{signalCollapsed \? ' is-collapsed' : ''\}`\}/,
+    '两态必须共用同一行容器（位置不漂移的前提）',
   );
   assert.match(
     page,
-    /type="text" size="small" onClick=\{toggleSignal\} aria-expanded=\{true\}/,
-    '展开态（收起钮）应与展开钮同为 text 小钮',
+    /<Button type="text" size="small" onClick=\{toggleSignal\} aria-expanded=\{!signalCollapsed\}>/,
+    '开关须为 text 小钮，且两态共用 aria-expanded',
   );
-  assert.ok(page.includes('展开信号链 ›'), '缺「展开信号链 ›」文案');
-  assert.ok(page.includes('收起信号链 ‹'), '缺「收起信号链 ‹」文案');
-  // 收起钮退出 nav（grid 等宽轨道不容第 6 项），由 .mcp-signal-row 行容器贴链尾
   assert.match(
     page,
-    /<\/nav>\s*<Button type="text" size="small" onClick=\{toggleSignal\} aria-expanded=\{true\}>/,
-    '收起钮应在 nav 之外、由链尾行容器承载',
+    /signalCollapsed \? '展开信号链 ›' : '收起信号链 ‹'/,
+    '同一按钮的文案必须互为镜像',
+  );
+  assert.match(
+    page,
+    /<\/nav>\s*\)\}\s*<Button type="text" size="small" onClick=\{toggleSignal\}/,
+    '开关应在 nav 之外、由行容器统一承载',
+  );
+  assert.doesNotMatch(
+    page,
+    /page-masthead-aside[\s\S]{0,600}toggleSignal/,
+    '开关不得再放页头右簇（与客户端接入抢位的漂移根因）',
   );
 });
 
@@ -2703,8 +2713,11 @@ test('波8 M1：02 工具详情两张三列表列宽可拖——容器变量 + �
   // CSS：两张表各配三列变量（默认 = 原 minmax 最小宽），形态同刀2 审计列
   assert.match(css, /\.mcp-table-actions \{\s*\n\s*--mcp-actions-col-1: 120px; --mcp-actions-col-2: 80px; --mcp-actions-col-3: 120px;/, '动作策略表缺列宽变量');
   assert.match(css, /\.mcp-table-params \{\s*\n\s*--mcp-params-col-1: 120px; --mcp-params-col-2: 80px; --mcp-params-col-3: 120px;/, '参数定义表缺列宽变量');
-  assert.match(css, /\.mcp-table-actions \.mcp-table-row-3 \{ grid-template-columns: minmax\(var\(--mcp-actions-col-1\), 1fr\)/, '动作策略表列模板没吃变量');
-  assert.match(css, /\.mcp-table-params \.mcp-table-row-3 \{ grid-template-columns: minmax\(var\(--mcp-params-col-1\), 1fr\)/, '参数定义表列模板没吃变量');
+  assert.match(css, /\.mcp-table-actions \.mcp-table-row-3 \{ grid-template-columns: var\(--mcp-actions-col-1\) var\(--mcp-actions-col-2\) minmax\(var\(--mcp-actions-col-3\), 1fr\); \}/, '动作策略表列模板没吃变量（前后轨定宽）');
+  assert.match(css, /\.mcp-table-params \.mcp-table-row-3 \{ grid-template-columns: var\(--mcp-params-col-1\) var\(--mcp-params-col-2\) minmax\(var\(--mcp-params-col-3\), 1fr\); \}/, '参数定义表列模板没吃变量（前后轨定宽）');
+  // 2026-11-24：第二轨不得再是 auto——每行独立 grid 时 auto 按行内内容定宽，
+  // 「类型」列宽逐行不同、说明列起位漂移（用户实报「类列表格式不对齐」）。
+  assert.doesNotMatch(css, /minmax\(var\(--mcp-(?:actions|params)-col-2\), auto\)/, '第二轨为 auto（跨行错位根因）');
   // 表头柄的定位锚（columnheader 补 relative——同 .mcp-audit-grid 判例）
   assert.match(css, /\.mcp-table-actions \.mcp-table-row-3\.is-head > \[role='columnheader'\],\s*\n\.mcp-table-params \.mcp-table-row-3\.is-head > \[role='columnheader'\] \{ position: relative; \}/, '两张表的表头缺定位锚');
   // 页面：容器挂变量（inline style 盖过类规则，拖拽值才生效）+ 表头三格右缘柄

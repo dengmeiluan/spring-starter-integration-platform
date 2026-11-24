@@ -207,11 +207,12 @@ const CASES = [
   },
   {
     // 第 94 轮：文档把权限串说成 8 个，宿主照此接入 → 漏授 3 枚 → 死页。
-    // 2026-11-21 K2F：权限串 11→12（新增 infra:config:write，配置中心写路径），
+    // 2026-11-21 K2F：权限串 11→12（新增 infra:config:write，配置中心写路径）；2026-11-24 12→13（生产导出），
     // 破坏点跟着挪——找不到破坏点时这条元守卫会直接失败（不许静默通过）。
     name: '权限串数量说小了会被抓到',
     file: join(REPO_ROOT, 'infrastructure-spring-boot-starter/README.md'),
-    find: '**12 个**权限串',
+    // 2026-11-24：13 = 新增 infra:connection:export-production（生产导出超管权限）。
+    find: '**13 个**权限串',
     replace: '**8 个**权限串',
     guard: 'tests/permissionDocsDrift.test.ts',
   },

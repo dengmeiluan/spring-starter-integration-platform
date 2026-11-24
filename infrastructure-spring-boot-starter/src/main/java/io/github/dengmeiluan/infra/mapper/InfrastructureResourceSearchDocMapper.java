@@ -37,6 +37,15 @@ public interface InfrastructureResourceSearchDocMapper {
     int deleteByOrigin(@Param("origin") InfrastructureCatalogOrigin origin);
 
     /**
+     * 损坏自愈专用（2026-11-24）：TRUNCATE 让表与全部索引重绑新的物理文件，
+     * 抹掉数据文件段截断/索引页损坏（PG XX000「could not open file … previous
+     * segment」「assertion left == right」）。本表是派生投影，事实来源为
+     * infra_resource_logical_group，清空后由 rebuildProjection 全量重灌。
+     */
+    @org.apache.ibatis.annotations.Update("TRUNCATE TABLE infra_resource_search_doc")
+    int truncateProjection();
+
+    /**
      * 按 identity 清投影（reconcile 空组删除分支对齐——组没了投影必须同步没）。
      * <p>非空契约：identities 必须非空——空集合会生成 in () 的非法 SQL，
      * 由调用侧（InfraSearchDocMaintainer）过滤脏值并保证非空。</p>

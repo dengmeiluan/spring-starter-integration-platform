@@ -7,7 +7,7 @@ import ConnectionsPage from './pages/ConnectionsPage';
 import ManualCopyDrawer from './components/ManualCopyDrawer';
 import HotkeyPanel from './components/HotkeyPanel';
 import NoticeHost from './components/NoticeHost';
-import { ApiOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, QuestionOutlined } from '@ant-design/icons';
+import { ApiOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, MenuFoldOutlined, MenuUnfoldOutlined, QuestionOutlined } from '@ant-design/icons';
 const ResourceLocatorPage = React.lazy(() => import('./pages/ResourceLocatorPage'));
 const PlatformLinksPage = React.lazy(() => import('./pages/PlatformLinksPage'));
 const ConfigCenterPage = React.lazy(() => import('./pages/ConfigCenterPage'));
@@ -89,6 +89,9 @@ const NAV_ITEMS = [
 ];
 
 const THEME_KEY = 'infra-console-theme';
+/* 2026-11-24 用户实报「左边栏无法折叠」：接入侧栏两档（208 完整 / 58 图标），
+   偏好跨会话记忆（与主题键同族，登记在 prefsKeys）。 */
+const SPINE_COLLAPSED_KEY = 'infra.spine.collapsed.v1';
 
 // 第六十八轮（2026-09-08 卡顿根治）：主题切换架构改为「纯 CSS 级联翻转」——
 // ConfigProvider 主题恒定（亮色，模块级常量保证 context 值稳定 → antd 组件
@@ -113,6 +116,24 @@ export default function ConsoleApp() {
     return Object.prototype.hasOwnProperty.call(ROUTES, value) ? value : '#/connections';
   };
   const [hash, setHash] = useState(currentHash);
+  const [spineCollapsed, setSpineCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SPINE_COLLAPSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSpine = () => {
+    setSpineCollapsed((collapsed) => {
+      const next = !collapsed;
+      try {
+        window.localStorage.setItem(SPINE_COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        /* 隐私模式：仅会话态 */
+      }
+      return next;
+    });
+  };
   // KeepAlive 已访问集合：首访加入并保持挂载（切 tab 不再卸载重挂）
   const [visitedHashes, setVisitedHashes] = useState(
     () => new Set([currentHash()]),
@@ -213,7 +234,7 @@ export default function ConsoleApp() {
         {/* 坐标台壳层（2026-11-13 第三轮）：横向顶栏退役，改为 76px 左轨（spine）——
             身份与导航离开数据面的上方，把整条视口高度让给读数带与目录。
             左轨三段：品牌刻度标 │ 导航（图标 + 标签）│ 底部主题与键盘速查。 */}
-        <aside className="infra-spine" aria-label="主导航">
+        <aside className={`infra-spine${spineCollapsed ? ' is-collapsed' : ''}`} aria-label="主导航">
           <span className="infra-spine-brand" title="基础设施控制台">
             <span className="infra-spine-mark" aria-hidden="true" />
             <span className="infra-spine-brand-text">
@@ -242,6 +263,7 @@ export default function ConsoleApp() {
                 className={hash === item.hash
                   ? 'infra-spine-item active'
                   : 'infra-spine-item'}
+                title={spineCollapsed ? item.label : undefined}
               >
                 <span className="infra-spine-icon" aria-hidden="true">{item.icon}</span>
                 <span className="infra-spine-label">{item.label}</span>
@@ -249,6 +271,17 @@ export default function ConsoleApp() {
             ))}
           </nav>
           <div className="infra-spine-foot">
+            {/* 2026-11-24：左轨折叠开关（用户实报「左边栏无法折叠」）。展开态收在
+                底簇；收起后仅图标+title，内容区收回 150px。偏好跨会话记忆。 */}
+            <Button
+              size="small"
+              type="text"
+              className="infra-spine-collapse"
+              aria-label={spineCollapsed ? '展开左侧导航' : '收起左侧导航'}
+              title={spineCollapsed ? '展开左侧导航' : '收起左侧导航'}
+              icon={spineCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              onClick={toggleSpine}
+            />
             {/* 二百四十四批：? 速查入口可视化（纯键盘快捷键不可发现的补救面） */}
             <Button
               size="small"

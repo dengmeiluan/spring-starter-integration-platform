@@ -1711,20 +1711,40 @@ export default function ResourceLocatorPage() {
     event.stopPropagation();
     const startX = event.clientX;
     const table = th.closest('.ant-table');
-    const ths = table ? Array.from(table.querySelectorAll<HTMLElement>('thead th')) : [];
-    const cols = table ? Array.from(table.querySelectorAll<HTMLElement>('colgroup > col')) : [];
-    const col = cols[ths.indexOf(th)];
+    // 2026-11-24 用户实报「伸缩效果不作用列表」：该表是「表头表 + 表体表」双 table，
+    // 各有一份 colgroup——只改 th 所在那份时表体完全不跟（实测 th 410 / td 318）。
+    // 取该 .ant-table 下所有 table 的 colgroup，按 th.cellIndex 同列一起改，拖拽全程同步；
+    // 表头表末尾的滚动条占位列在表体没有对应列，index 越界自然跳过。
+    const colCells = (): Array<HTMLTableColElement | undefined> => {
+      const own = th.closest('table');
+      const others = table
+        ? Array.from(table.querySelectorAll<HTMLTableElement>('table'))
+        : [];
+      const tables = (own ? [own, ...others] : others).filter(
+        (candidate, index, list) => list.indexOf(candidate) === index,
+      );
+      return tables.map((candidate) => candidate
+        .querySelectorAll<HTMLTableColElement>('colgroup > col')[th.cellIndex]);
+    };
     const onMouseMove = (move: MouseEvent) => {
       const next = Math.min(1200, Math.max(40, baseWidth + move.clientX - startX));
-      if (col) {
-        col.style.width = `${next}px`;
-      }
+      colCells().forEach((col) => {
+        if (col) {
+          col.style.width = `${next}px`;
+        }
+      });
     };
     const onMouseUp = (up: MouseEvent) => {
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      // 清掉拖拽期内联宽，交回受控 state（否则越界钳制/复位会被内联值压住）。
+      colCells().forEach((col) => {
+        if (col) {
+          col.style.width = '';
+        }
+      });
       applyColumnWidth(key, baseWidth + up.clientX - startX);
     };
     document.addEventListener('mousemove', onMouseMove);
@@ -2799,36 +2819,42 @@ export default function ResourceLocatorPage() {
                           {source.dataId || '（坐标隐藏）'}
                         </Typography.Text>
                         {/* 213 批审计#12：DBA 转「实例+库+表+dataId」场景 dataId 一键复制 */}
-                        {source.dataId ? (
-                          <Button
-                            size="small" type="text" icon={<CopyOutlined />}
-                            aria-label={`复制 dataId ${source.dataId}`}
-                            onClick={() => void copySafeIdentifier(source.dataId || '', 'dataId')}
-                          />
-                        ) : null}
+                        <span className="infra-location-source-slot">
+                          {source.dataId ? (
+                            <Button
+                              size="small" type="text" icon={<CopyOutlined />}
+                              aria-label={`复制 dataId ${source.dataId}`}
+                              onClick={() => void copySafeIdentifier(source.dataId || '', 'dataId')}
+                            />
+                          ) : null}
+                        </span>
                         {/* 刀4（2026-11-20）：坐标齐全才渲染入口（W3 判例：缺字段不降级成灰项）；
                             onClick 内重算一次与 W3 行菜单同形态 */}
-                        {locationConfigProfileUrl(source) ? (
+                        <span className="infra-location-source-slot">
+                          {locationConfigProfileUrl(source) ? (
+                            <Button
+                              type="link"
+                              size="small"
+                              onClick={() => {
+                                const target = locationConfigProfileUrl(source);
+                                if (target) {
+                                  navigate(target);
+                                }
+                              }}
+                            >
+                              查看配置
+                            </Button>
+                          ) : null}
+                        </span>
+                        <span className="infra-location-source-slot">
                           <Button
                             type="link"
                             size="small"
-                            onClick={() => {
-                              const target = locationConfigProfileUrl(source);
-                              if (target) {
-                                navigate(target);
-                              }
-                            }}
+                            onClick={() => goConnections(buildResourceToConnectionUrl(source))}
                           >
-                            查看配置
+                            查找连接
                           </Button>
-                        ) : null}
-                        <Button
-                          type="link"
-                          size="small"
-                          onClick={() => goConnections(buildResourceToConnectionUrl(source))}
-                        >
-                          查找连接
-                        </Button>
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -3337,11 +3363,16 @@ export default function ResourceLocatorPage() {
                 {structurePreviewItems(filteredColumns, tableMetadata?.indexes).map((item) => (
                   <div className="infra-structure-preview-row" role="listitem" key={item.key}>
                     <div className="infra-structure-preview-line">
-                      <Typography.Text code>{item.name}</Typography.Text>
-                      {item.badges.map((badge) => (
-                        <Tag key={badge} bordered={false} className={badge === '主键' ? 'infra-tag-key' : 'infra-tag-neutral'}>{badge}</Tag>
-                      ))}
-                      {!item.nullable ? <SemanticTag tone="neutral">非空</SemanticTag> : null}
+                      <Typography.Text code title={item.name}>{item.name}</Typography.Text>
+                      {/* 2026-11-24 用户实报「类列表格式不对齐」：徽标/类型/复制钮
+                          原为 inline flex + 弹性 spacer——类型起位随每行徽标宽度漂移。
+                          改为固定四轨网格（名称/徽标/类型/复制），跨行同列同起位。 */}
+                      <span className="infra-structure-preview-badges">
+                        {item.badges.map((badge) => (
+                          <Tag key={badge} bordered={false} className={badge === '主键' ? 'infra-tag-key' : 'infra-tag-neutral'}>{badge}</Tag>
+                        ))}
+                        {!item.nullable ? <SemanticTag tone="neutral">非空</SemanticTag> : null}
+                      </span>
                       {/* 波8 B3（任务8 类型色卡，A2 移交）：类型本体走 typeTagProps 单源
                           档位（varchar/string 族蓝、数值族绿、时间族紫、布尔族橙——跨页
                           恒同色），词面原样渲染；纯函数映射不动词面。 */}
@@ -3351,7 +3382,6 @@ export default function ResourceLocatorPage() {
                       >
                         <span {...typeTagProps(item.typeText)}>{item.typeText || '-'}</span>
                       </Typography.Text>
-                      <span style={{ flex: 1 }} />
                       <Tooltip title="复制字段名">
                         <Button
                           size="small"

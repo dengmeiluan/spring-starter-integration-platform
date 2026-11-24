@@ -13,6 +13,8 @@ import io.github.dengmeiluan.infra.core.InfrastructureBatchExportService;
 import io.github.dengmeiluan.infra.core.InfrastructureSuggestFacade;
 import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService;
+import io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService;
+import io.github.dengmeiluan.infra.export.ProductionExportGuard;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO;
@@ -35,6 +37,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,6 +46,7 @@ import javax.validation.Valid;
 import javax.servlet.http.HttpServletResponse;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/infrastructure/connections")
@@ -56,6 +60,9 @@ public class InfrastructureConnectionController {
     private final InfrastructureSuggestFacade suggestService;
     /** 连接→资源/配置反查读侧（波14 P0-1/P0-2，同源坐标 join 判据）。 */
     private final InfrastructureConnectionRelationService relationService;
+    /** 生产导出守卫与 OAuth 票据（2026-11-24）：软注入，核心未装配时按「未开启」处理。 */
+    private ProductionExportGuard exportGuard;
+    private ConnectionExportAuthorizationService exportAuthorizationService;
 
     public InfrastructureConnectionController(
             InfrastructureConnectionService service,
@@ -72,6 +79,14 @@ public class InfrastructureConnectionController {
         this.securityContext = securityContext;
         this.suggestService = suggestService;
         this.relationService = relationService;
+    }
+
+    /** 软注入（判例同 MCP invoker）：单元测试手工构造控制器时不装配 → 生产行按未开启拒绝。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProductionExportGateway(ProductionExportGuard exportGuard,
+                                           ConnectionExportAuthorizationService exportAuthorizationService) {
+        this.exportGuard = exportGuard;
+        this.exportAuthorizationService = exportAuthorizationService;
     }
 
     /**
@@ -114,11 +129,23 @@ public class InfrastructureConnectionController {
      * 但不冒充生产。<b>文件永不含密码</b>（password 恒空、save_password=false）。
      * 端点不可见/泛称产品（RDS/POLARDB）/RabbitMQ 缺管理端口等一律进 skipped 并说明理由。
      *
-     * <p>只读导出：不写任何状态、不触发刷新，权限沿用 {@code infra:connection:view}。
+     * <h3>生产行授权（2026-11-24 用户点名）</h3>
+     * 载荷含生产/未标环境行时，必须二选一：
+     * <ul>
+     *   <li>控制台 OAuth 票据（{@code X-Infra-Export-Token}，超管 + 允许网段换取的
+     *       一次性 120s token）；</li>
+     *   <li>机器 RSA 签名（{@code X-Infra-Export-*} 头，公钥由
+     *       {@code POST /dbx-config/partners} 签发）。</li>
+     * </ul>
+     * 两者都没有 → 403 并列出缺哪一层；{@code ?scope=non-production} 始终可用，
+     * 只导出测试域行，被省略的生产行数写在 {@code omittedProduction}。
      */
     @GetMapping("/dbx-config")
     @PreAuthorize("hasAuthority('infra:connection:view')")
-    public ResponseEntity<byte[]> dbxConfig() throws Exception {
+    public ResponseEntity<?> dbxConfig(
+            @RequestParam(value = "scope", required = false, defaultValue = "all") String scope,
+            @RequestHeader(value = "X-Infra-Export-Token", required = false) String exportToken,
+            javax.servlet.http.HttpServletRequest request) throws Exception {
         List<InfrastructureConnectionVO> all = new ArrayList<>();
         long total = 0;
         for (int pageNum = 1; pageNum <= 50; pageNum++) {
@@ -135,10 +162,131 @@ public class InfrastructureConnectionController {
                 break;
             }
         }
-        byte[] body = objectMapper.writeValueAsBytes(
-                InfrastructureDbxConfigExporter.export(all, null));
+        boolean nonProductionOnly = "non-production".equalsIgnoreCase(scope);
+        List<InfrastructureConnectionVO> exportRows = new ArrayList<>();
+        int omittedProduction = 0;
+        for (InfrastructureConnectionVO row : all) {
+            if (io.github.dengmeiluan.infra.core.EnvironmentDomains.isTestEnvironment(row.getEnvironment())) {
+                exportRows.add(row);
+            } else {
+                omittedProduction++;
+            }
+        }
+        String payloadScope = nonProductionOnly ? "non-production" : "all";
+        if (!nonProductionOnly && omittedProduction > 0) {
+            InfraUser user = securityContext.currentUser();
+            java.util.Set<String> permissions = user == null
+                    ? java.util.Collections.<String>emptySet() : user.getPermissions();
+            String clientIp = exportClientIp(request);
+            String reason = null;
+            boolean allowed = false;
+            if (exportAuthorizationService != null && exportGuard != null) {
+                // 先重验「当下仍具备条件」：票据是 120s 的，配置翻转（关闭/移出网段/撤权）
+                // 必须立刻生效，不能因为手里有旧票据就继续导出。
+                ProductionExportGuard.Decision current = exportGuard.evaluate(permissions, clientIp);
+                if (!current.allowed) {
+                    return productionExportDenied(current.reason,
+                            exportGuard.requirements(permissions, clientIp));
+                }
+                if (exportToken != null && !exportToken.trim().isEmpty()
+                        && exportAuthorizationService.consumeRestTicket(exportToken,
+                        user == null ? null : user.getUsername(), clientIp)) {
+                    allowed = true;
+                } else if (hasSignatureHeaders(request)) {
+                    ProductionExportGuard.Decision decision = exportGuard.evaluateSigned(
+                            permissions, clientIp, headerMap(request), "GET",
+                            pathAndQuery(request), new byte[0]);
+                    allowed = decision.allowed;
+                    reason = decision.reason;
+                } else {
+                    ProductionExportGuard.Decision decision = exportGuard.evaluate(permissions, clientIp);
+                    reason = decision.allowed ? "EXPORT_TICKET_REQUIRED" : decision.reason;
+                    if ("EXPORT_TICKET_REQUIRED".equals(reason)) {
+                        Map<String, Object> requirements = exportGuard.requirements(permissions, clientIp);
+                        requirements.put("ticketProvided", false);
+                        return productionExportDenied(reason, requirements);
+                    }
+                }
+            } else {
+                reason = ProductionExportGuard.REASON_DISABLED;
+            }
+            if (!allowed) {
+                return productionExportDenied(reason,
+                        exportGuard == null ? java.util.Collections.<String, Object>emptyMap()
+                                : exportGuard.requirements(permissions, clientIp));
+            }
+            exportRows = all;
+            omittedProduction = 0;
+        } else if (!nonProductionOnly) {
+            exportRows = all;
+        }
+        String note = omittedProduction > 0
+                ? "本次导出仅含测试域连接：另有 " + omittedProduction
+                + " 条生产/未标环境连接未导出（需要时由超级管理员授权生产导出）"
+                : null;
+        Map<String, Object> payload = io.github.dengmeiluan.infra.export.DbxExportPayloads.payload(
+                InfrastructureDbxConfigExporter.export(exportRows, null),
+                payloadScope, omittedProduction, note);
+        byte[] body = objectMapper.writeValueAsBytes(payload);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"dbx-connections.json\"")
+                .header("X-Infra-Export-Scope", payloadScope)
+                .header("X-Infra-Export-Omitted-Production", String.valueOf(omittedProduction))
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(body);
+    }
+
+    /** 默认直连地址；只有宿主显式 trust-forwarded-for=true 才采信 XFF 首跳（防伪造）。 */
+    private String exportClientIp(javax.servlet.http.HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        if (exportGuard != null && exportGuard.getProperties().isTrustForwardedFor()) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.trim().isEmpty()) {
+                return forwarded.split(",")[0].trim();
+            }
+        }
+        return request.getRemoteAddr();
+    }
+
+    private boolean hasSignatureHeaders(javax.servlet.http.HttpServletRequest request) {
+        return request != null && request.getHeader(ProductionExportGuard.HEADER_SIGNATURE) != null;
+    }
+
+    private Map<String, String> headerMap(javax.servlet.http.HttpServletRequest request) {
+        Map<String, String> headers = new java.util.LinkedHashMap<>();
+        if (request == null) {
+            return headers;
+        }
+        for (String name : new String[]{ProductionExportGuard.HEADER_KEY,
+                ProductionExportGuard.HEADER_TIMESTAMP, ProductionExportGuard.HEADER_NONCE,
+                ProductionExportGuard.HEADER_SIGNATURE}) {
+            String value = request.getHeader(name);
+            if (value != null) {
+                headers.put(name, value);
+            }
+        }
+        return headers;
+    }
+
+    private String pathAndQuery(javax.servlet.http.HttpServletRequest request) {
+        if (request == null) {
+            return "/";
+        }
+        String query = request.getQueryString();
+        return request.getRequestURI() + (query == null || query.isEmpty() ? "" : "?" + query);
+    }
+
+    private ResponseEntity<Map<String, Object>> productionExportDenied(
+            String reason, Map<String, Object> requirements) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("code", reason == null ? ProductionExportGuard.REASON_DISABLED : reason);
+        body.put("message", "生产导出需要授权：超级管理员权限 + 允许网段 + OAuth 票据或机器 RSA 签名；"
+                + "也可用 scope=non-production 仅导出测试域连接");
+        body.put("requirements", requirements);
+        return ResponseEntity.status(403)
                 .contentType(MediaType.APPLICATION_JSON)
                 .cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(body);

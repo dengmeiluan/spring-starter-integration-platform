@@ -133,6 +133,14 @@ function fakeKeyRecord(spec) {
 /** 变更端点：按「方法 + 路径形状」分发；命中就返回 body，否则 null。 */
 function mutate(method, path, body) {
   if (method !== 'POST' && method !== 'PUT') return null;
+  // 2026-11-24：生产导出 OAuth（预览固定 code/token）——让「一次点击」全链在预览可走通，
+  // 且主导出端点仍按 token 判 403，门禁能证明流程真的经过授权。
+  if (path.endsWith('/connections/dbx-config/authorize')) {
+    return { code: 'preview-code', tokenType: 'Bearer', expiresInSeconds: 60 };
+  }
+  if (path.endsWith('/connections/dbx-config/token')) {
+    return { token: 'preview-export-token', tokenType: 'Bearer', expiresInSeconds: 120, audience: 'rest' };
+  }
   const keys = keysState();
   const rotate = path.match(/\/mcp\/keys\/([^/]+)\/rotate$/);
   const revoke = path.match(/\/mcp\/keys\/([^/]+)\/revoke$/);
@@ -181,7 +189,9 @@ function mutate(method, path, body) {
 }
 
 /** API 路由表：按路径尾段匹配（顺序即优先级）。未命中返回 null（页面按可选降级处理）。 */
+let currentHeaders = {};
 function api(path, search, requestBody) {
+  const headers = currentHeaders;
   if (path === '/quotehub/api/infrastructure/session') return SESSION_MOCK;
   // MCP 接入：总览 + 密钥台账 + 审计（页面按需拉 /keys 与 /keys/calls）
   if (path.endsWith('/infrastructure/mcp/overview')) return MCP_OVERVIEW_MOCK;
@@ -426,13 +436,44 @@ function api(path, search, requestBody) {
   }
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
   if (path.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
+  if (path.endsWith('/infrastructure/connections/dbx-config/authorization')) {
+    // 与后端 GET /dbx-config/authorization 同形；预览按「已具备全部条件」演示 OAuth 全链
+    return {
+      allowed: true,
+      reason: 'OK',
+      productionExport: {
+        enabled: true, permission: 'infra:connection:export-production', permissionGranted: true,
+        ipAllowed: true, allowedCidrCount: 1, requireSignature: false, trustedKeyCount: 0,
+        ticketTtlSeconds: 120, allowMcpProductionExport: false,
+      },
+    };
+  }
   if (path.endsWith('/infrastructure/connections/dbx-config')) {
     // 2026-11-24 DBX 一键导入配置：形状与服务端 `InfrastructureDbxConfigExporter` 一致
     // （format/connections/skipped；生产=read_only+is_production+徽标；密码恒空）。
-    const payload = {
-      format: 'dbx-config',
-      generatedAt: new Date().toISOString(),
-      connections: [
+    // 生产行授权：scope=all 需 OAuth token（预览固定值）；non-production 随时可用。
+    const scope = search.get('scope') === 'non-production' ? 'non-production' : 'all';
+    const exportToken = headers['x-infra-export-token'];
+    if (scope === 'all' && exportToken !== 'preview-export-token') {
+      return {
+        __status: 403,
+        __envelope: {
+          code: 403,
+          message: '生产导出需要授权：超级管理员权限 + 允许网段 + OAuth 票据或机器 RSA 签名',
+          data: {
+            code: 'EXPORT_TICKET_REQUIRED',
+            requirements: {
+              enabled: true, permission: 'infra:connection:export-production',
+              permissionGranted: true, ipAllowed: true, allowedCidrCount: 1,
+              requireSignature: false, trustedKeyCount: 0, ticketTtlSeconds: 120,
+              allowMcpProductionExport: false,
+            },
+          },
+        },
+      };
+    }
+    const connectionEnvelope = { format: 'dbx-config', generatedAt: new Date().toISOString() };
+    const allConnections = [
         {
           id: 'infra-dbx-demo-prod', name: '[PROD/TEST] demo-mysql', db_type: 'mysql',
           host: '10.0.0.1', port: 3306, username: 'demo', database: 'demo',
@@ -444,10 +485,23 @@ function api(path, search, requestBody) {
           host: '10.0.0.2', port: 6379, username: '', password: '', save_password: false,
           note: '预览数据（不含密码）',
         },
-      ],
-      skipped: [
-        { name: 'demo-rabbit', reason: 'RabbitMQ 控制台需要管理 API 端口（如 15672），连接目录未登记该坐标' },
-      ],
+    ];
+    const skipped = [
+      { name: 'demo-rabbit', reason: 'RabbitMQ 控制台需要管理 API 端口（如 15672），连接目录未登记该坐标' },
+    ];
+    const prodCount = allConnections.filter((row) => row.is_production).length;
+    const exportConnections = scope === 'non-production'
+      ? allConnections.filter((row) => !row.is_production)
+      : allConnections;
+    const payload = {
+      ...connectionEnvelope,
+      connections: exportConnections,
+      skipped,
+      scope,
+      omittedProduction: scope === 'non-production' ? prodCount : 0,
+      ...(scope === 'non-production'
+        ? { note: `本次导出仅含测试域连接：另有 ${prodCount} 条生产/未标环境连接未导出` }
+        : {}),
     };
     return { __file: JSON.stringify(payload, null, 2), __filename: 'dbx-connections.json' };
   }
@@ -614,7 +668,15 @@ http.createServer(async (req, res) => {
       }
       return json(res, { code: 200, data: mutated });
     }
+    currentHeaders = req.headers || {};
     const body = api(path, search, requestBody);
+    // 2026-11-24：授权拒绝等需要真状态码（axios 只对 4xx 走 catch）——返回
+    // { __status, __envelope } 即按该状态码发信封；与后端 Result 形状一致。
+    if (body && body.__status) {
+      res.writeHead(body.__status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(body.__envelope ?? body));
+      return undefined;
+    }
     // 2026-11-24：任意「裸文件」响应（如 DBX 配置导出）——与真端点同形：不包 data 信封，
     // 带 attachment 文件名。返回 { __file, __filename } 即走此分支。
     if (body && body.__file) {

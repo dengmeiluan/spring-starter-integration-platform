@@ -12,6 +12,7 @@ export interface PrefKeyEntry {
 
 export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra-console-theme', usedBy: 'ConsoleApp', purpose: '主题（dark/light）' },
+  { key: 'infra.spine.collapsed.v1', usedBy: 'ConsoleApp', purpose: '左侧导航轨折叠状态（完整 208 / 图标 58）' },
   { key: 'infra.locator.tablePrefs.v1', usedBy: 'ResourceLocatorPage', purpose: '列显隐/密度/列宽/列序/冻结' },
   { key: 'infra.locator.pageSize.v1', usedBy: 'resourceLocatorView', purpose: '资源页页长记忆' },
   { key: 'infra.locator.overviewCollapsed.v1', usedBy: 'ResourceLocatorPage', purpose: '读数带（四格+更新时间）收起状态' },

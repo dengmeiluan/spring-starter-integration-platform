@@ -37,7 +37,7 @@ export interface ConnectionListControlsProps {
   /* 二百四十四批：表格域动作 */
   exportTable: (fmt: 'csv' | 'json' | 'md' | 'xlsx') => void;
   /* 2026-11-24：DBX 一键导入配置（全部去重连接；生产只读；文件不含密码）。 */
-  exportDbxConfig: () => void;
+  exportDbxConfig: (scope?: 'all' | 'non-production') => void;
   autoRefreshSec: number;
   setAutoRefreshSec: (sec: number) => void;
 }
@@ -212,12 +212,18 @@ export function ConnectionListControls(props: ConnectionListControlsProps) {
                   { key: 'md', label: '导出 Markdown' },
                   { key: 'xlsx', label: '导出 XLSX' },
                   { type: 'divider' },
-                  // 全部去重连接 → DBX 原生可直导；不是当前筛选页、不含密码
+                  // 全部去重连接 → DBX 原生可直导；不是当前筛选页、不含密码。
+                  // 生产行需超管授权（OAuth 自动完成）；仅测试环境是显式降级入口。
                   { key: 'dbx-config', label: 'DBX 连接配置（全部连接）' },
+                  { key: 'dbx-config-test', label: 'DBX 连接配置（仅测试环境）' },
                 ],
                 onClick: (info) => {
                   if (info.key === 'dbx-config') {
                     exportDbxConfig();
+                    return;
+                  }
+                  if (info.key === 'dbx-config-test') {
+                    exportDbxConfig('non-production');
                     return;
                   }
                   exportTable(info.key as 'csv' | 'json' | 'md' | 'xlsx');

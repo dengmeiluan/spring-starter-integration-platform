@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
 // navigate('/infrastructure/...') 由 shim 落成壳 hash + 真实 search。
 import { useNavigate } from 'react-router';
-import { copyInfrastructureSecret, downloadDbxConfig, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
+import { copyInfrastructureSecret, DbxExportDeniedError, downloadDbxConfig, downloadDbxConfigAuthorized, downloadInfrastructureExport, fetchConnectionsPage, recordRecentObject, searchInfrastructure, suggestConnectionFacets, getInfrastructureVerificationHistory, InfrastructureExportError, probeRedisKey, revealInfrastructureSecret, type InfrastructureSuggestVO } from '../api/infrastructure';
 import type { ConnectionFacets, InfrastructureConnectionListVO, InfrastructureConnectionJobVO, InfrastructureConnectionOptionsVO, InfrastructureConnectionQuery, InfrastructureConnectionSourceStatusVO, InfrastructureConnectionVO, InfrastructureVerificationHistoryResultVO, InfrastructureExportDeduplicationMode, InfrastructureExportPreflightVO, InfrastructureExportRequest, InfrastructureProviderSelectionMode, InfrastructureTemplateKey, RedisKeyProbeResult } from '../api/infrastructure';
 import PermissionButton from '../components/PermissionButton';
 // 2026-11-19 R36：连接页反馈收口 notify 单源（NoticeHost）。为什么：antd useMessage
@@ -600,10 +600,16 @@ export default function ConnectionsPage() {
    * DBX 一键导入配置（2026-11-24）：全部去重后的连接导出成 DBX 原生可直导的 JSON。
    * 文件不含密码、生产连接只读；跳过项由后端给理由，这里只报「导出 N / 跳过 M」。
    */
-  const exportDbxConfig = useCallback(async () => {
-    notify('正在生成 DBX 连接配置…');
+  const exportDbxConfig = useCallback(async (scope: 'all' | 'non-production' = 'all') => {
+    notify(scope === 'all'
+      ? '正在生成 DBX 连接配置（生产行需超管授权，OAuth 自动完成）…'
+      : '正在生成 DBX 连接配置（仅测试环境）…');
     try {
-      const result = await downloadDbxConfig();
+      // 全量优先：被要求生产授权时自动走 OAuth（authorize → token → 重试），
+      // 用户视角仍是一次点击；仅测试域是显式降级入口，不混淆两种产物。
+      const result = scope === 'all'
+        ? await downloadDbxConfigAuthorized()
+        : await downloadDbxConfig(undefined, { scope: 'non-production' });
       const url = URL.createObjectURL(result.blob);
       const link = document.createElement('a');
       link.href = url;
@@ -614,13 +620,26 @@ export default function ConnectionsPage() {
       // 30s 再撤销：1s 撤销在慢内核/无头 Chromium 下会把「仍在写盘」的下载取消
       // （CDP 实测 state=canceled, receivedBytes 已满但文件没落地）。对象 URL 泄漏 30s 可接受。
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      const scopeNote = result.scope === 'non-production'
+        ? `（仅测试域；省略 ${result.omittedProduction} 条生产/未标环境连接）`
+        : '';
       notify(
-        `已导出 ${result.exported} 条连接` +
+        `已导出 ${result.exported} 条连接${scopeNote}` +
           (result.skipped ? `（跳过 ${result.skipped} 条，见文件 skipped 段）` : '') +
           '；DBX → 设置 → 导入连接 选择该文件。文件不含密码，生产连接已标记只读',
         { tone: 'success' },
       );
     } catch (error) {
+      if (error instanceof DbxExportDeniedError) {
+        // 生产导出被拒：原因码来自服务端（未开启/缺超管/网段外/需签名）。
+        // 给出两条可行动路径，而不是让用户对着「导出失败」猜。
+        notify(
+          `${error.message}。可让超级管理员在与服务器同网段的环境完成授权后重试，`
+            + '或选择「DBX 连接配置（仅测试环境）」。',
+          { tone: 'warning' },
+        );
+        return;
+      }
       // 同样走统一的 WS/动作错误呈现（不直出原始 message）；这里先取变量，
       // 与「取消任务/探活/hook」三处规范三连区分开——那三处由契约测试逐个钉住。
       const presented = wsActionErrorPresentation(error instanceof Error ? error.message : '');
@@ -1376,21 +1395,38 @@ export default function ConnectionsPage() {
     event.stopPropagation();
     const startX = event.clientX;
     const table = th.closest('.ant-table');
-    // colgroup col 与 thead th 按序一一对应（rc-table 布局保证）——取本列 col 直改宽度
-    const ths = table ? Array.from(table.querySelectorAll<HTMLElement>('thead th')) : [];
-    const cols = table ? Array.from(table.querySelectorAll<HTMLElement>('colgroup > col')) : [];
-    const col = cols[ths.indexOf(th)];
+    // 2026-11-24：与资源主表同修——取该 .ant-table 下所有 table 的 colgroup
+    // 按 cellIndex 同列一起改（分体表/测量行下只改一份会让表体不跟）；
+    // 松手清内联宽交回受控 state。
+    const colCells = (): Array<HTMLTableColElement | undefined> => {
+      const own = th.closest('table');
+      const others = table
+        ? Array.from(table.querySelectorAll<HTMLTableElement>('table'))
+        : [];
+      const tables = (own ? [own, ...others] : others).filter(
+        (candidate, index, list) => list.indexOf(candidate) === index,
+      );
+      return tables.map((candidate) => candidate
+        .querySelectorAll<HTMLTableColElement>('colgroup > col')[th.cellIndex]);
+    };
     const onMouseMove = (move: MouseEvent) => {
       const next = Math.min(1200, Math.max(40, baseWidth + move.clientX - startX));
-      if (col) {
-        col.style.width = `${next}px`;
-      }
+      colCells().forEach((col) => {
+        if (col) {
+          col.style.width = `${next}px`;
+        }
+      });
     };
     const onMouseUp = (up: MouseEvent) => {
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      colCells().forEach((col) => {
+        if (col) {
+          col.style.width = '';
+        }
+      });
       applyColumnWidth(key, baseWidth + up.clientX - startX);
     };
     document.addEventListener('mousemove', onMouseMove);

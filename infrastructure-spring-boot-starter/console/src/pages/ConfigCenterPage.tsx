@@ -2322,9 +2322,12 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             filterOption={(input, option) =>
               String(option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())}
             popupMatchSelectWidth={false}
-            // 2026-11-21 波10 发版前置热修（大屏抖动实报）：弹层钉触发器父级，
-            // 防视口边界自动翻转在临界带横跳（2.0.104 SearchBox maxHeight 同族防御）
-            getPopupContainer={(trigger) => trigger.parentElement}
+            /*
+             * 2026-11-24 用户实报「弹出位置不跟原始框位置」：原实现把弹层钉在
+             * trigger.parentElement，但父容器不是定位元素——offsetParent 落到页面根，
+             * 弹层跑到页头左上角盖住读数带（实测弹层 x=22 vs 触发器 x=440）。
+             * 改回 antd 默认（document.body + 视口坐标）：弹层恒贴触发器下方。
+             */
             style={{ width: 'min(200px, 34vw)' }}
             options={namespaces.map((item) => ({
               value: item.namespaceId,
@@ -2358,8 +2361,8 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
               // 宽度 min()：读数带 actions 无换行预算（样式文件不在本次范围），窄 iframe 里
               // 与 300px 主搜框并排时收缩避让，桌面仍是稳定 200px
               popupMatchSelectWidth={false}
-              // 同上：大屏抖动热修——弹层钉父级防翻转横跳
-              getPopupContainer={(trigger) => trigger.parentElement}
+              // 2026-11-24：同命名空间选择器——去掉 trigger.parentElement 钉父级，
+              // 否则弹层相对错误的 offsetParent 定位（用户实报「弹层不跟框」）。
               style={{ width: 'min(200px, 34vw)' }}
               options={[
                 { value: GROUP_ALL_VALUE, label: `全部分组（${groupSelectSource.length}）` },
@@ -3625,7 +3628,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                         （configCenterTests.test.ts）锁 public/非 public 逐字同款，这里只调
                         位置与权重，css 里 .config-center-row 几何（列轨）一行未动。
                       */}
-                      <Space size={6} style={{ justifySelf: 'end' }}>
+                      <span className="config-center-row-format">
                         {/* 2026-11-21 R164 移交件：format 胶囊补 title——行徽标区
                             .config-center-row .ant-space 是 overflow:hidden + nowrap
                             （config-center.css），窄列下胶囊可被截断；且与右侧 md5
@@ -3643,7 +3646,7 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                             {entry.sizeBytes} 字符
                           </Typography.Text>
                         ) : null}
-                      </Space>
+                      </span>
                       {/*
                         2026-11-21 写侧闭环·最近变更列（第四轨）：相对时间 + md5 短码 chip。
                         数据面没回 mtime/md5 时显示「—」并说明（null 是「没给」，不是 0）。

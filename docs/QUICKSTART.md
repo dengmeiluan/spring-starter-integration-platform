@@ -27,7 +27,7 @@
 <dependency>
     <groupId>io.github.dengmeiluan</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.119.RELEASE</version>
+    <version>2.0.120.RELEASE</version>
 </dependency>
 ```
 
@@ -102,7 +102,7 @@ http.authorizeRequests()
 // 主配置类加 @EnableWebSocket
 ```
 
-权限串要落进宿主角色（**12 个，一个都不能漏**——漏授不会报错，只是对应页面变成「无权限」死页；
+权限串要落进宿主角色（**13 个，一个都不能漏**——漏授不会报错，只是对应页面变成「无权限」死页；
 完整清单见 `infrastructure-spring-boot-starter/README.md` 的权限串表）：
 
 ```

@@ -54,6 +54,12 @@
    小图标，末节点不画），链序语义由 DOM 顺序 + 卡内角标共同承担；收起钮同样退出 nav
    （等宽轨道不容第 6 项），由 .mcp-signal-row 行容器贴链尾。 */
 .mcp-signal-row { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin: 0 0 16px; min-width: 0; }
+/* 2026-11-24：收起态保留同一行容器，开关钉同一右缘（两态同坐标）——不再跳进
+   页头右簇，也不再与「客户端接入」抢位。行高收窄到操作钮高。 */
+.mcp-signal-row.is-collapsed { justify-content: flex-end; margin-bottom: 12px; min-height: 30px; }
+/* 开关 y 也钉住：展开/收起两态都从行顶起排（此前展开态居中在 65px 行里，
+   收起态在 30px 行里，同一个钮纵向跳 18px——用户实报「位置漂移」）。 */
+.mcp-signal-row > button.ant-btn { align-self: flex-start; }
 .mcp-signal-chain { flex: 1 1 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; min-width: 0; }
 .mcp-signal { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 0; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text); font: inherit; }
 /* 选中/悬停只走一种语言：柔底 + 品牌色（F6 通道一） */
@@ -235,12 +241,31 @@
   --mcp-actions-col-1: 120px; --mcp-actions-col-2: 80px; --mcp-actions-col-3: 120px;
   overflow-x: auto;
 }
-.mcp-table-actions .mcp-table-row-3 { grid-template-columns: minmax(var(--mcp-actions-col-1), 1fr) minmax(var(--mcp-actions-col-2), auto) minmax(var(--mcp-actions-col-3), auto); }
+/* 2026-11-24 用户实报「类列表格式不对齐」：两张三列表原模板是
+   minmax(var,auto)——每个行是独立 grid，auto 轨按**行内内容**定宽，
+   于是「类型」列宽逐行不同、说明列起位漂移（实测 string 行与 array 行错位）。
+   改为前两轨定宽 + 末轨吃弹性：所有行列起点由同一组变量决定，跨行同列同起位；
+   拖拽改的仍是这些变量（表头柄不变）。 */
+.mcp-table-actions .mcp-table-row-3 { grid-template-columns: var(--mcp-actions-col-1) var(--mcp-actions-col-2) minmax(var(--mcp-actions-col-3), 1fr); }
 .mcp-table-params {
   --mcp-params-col-1: 120px; --mcp-params-col-2: 80px; --mcp-params-col-3: 120px;
   overflow-x: auto;
 }
-.mcp-table-params .mcp-table-row-3 { grid-template-columns: minmax(var(--mcp-params-col-1), 1fr) minmax(var(--mcp-params-col-2), auto) minmax(var(--mcp-params-col-3), auto); }
+.mcp-table-params .mcp-table-row-3 { grid-template-columns: var(--mcp-params-col-1) var(--mcp-params-col-2) minmax(var(--mcp-params-col-3), 1fr); }
+/* 参数列内部两槽：名称（可截断，title 给全文）+ 必填/可选签——签恒在同一行尾，
+   不随名称长度换行（此前 locationHealth 的 可选 签被挤到第二行）。 */
+.mcp-table-params .mcp-table-row > [data-label='参数'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.mcp-table-params .mcp-param-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .mcp-table-actions .mcp-table-row-3.is-head > [role='columnheader'],
 .mcp-table-params .mcp-table-row-3.is-head > [role='columnheader'] { position: relative; }
 .mcp-table-row.is-head { font-weight: 600; color: var(--qh-text-tertiary); padding-bottom: 6px; }

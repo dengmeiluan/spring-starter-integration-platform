@@ -753,6 +753,82 @@ export interface DbxConfigDownload {
   filename: string;
   exported: number;
   skipped: number;
+  /** all = 含生产行（须授权）；non-production = 只含测试域（省略行数如实回传）。 */
+  scope: 'all' | 'non-production';
+  omittedProduction: number;
+}
+
+/** 生产导出授权状态（GET /dbx-config/authorization 的载荷）。 */
+export interface DbxExportRequirements {
+  enabled: boolean;
+  permission: string;
+  permissionGranted: boolean;
+  ipAllowed: boolean;
+  allowedCidrCount: number;
+  requireSignature: boolean;
+  trustedKeyCount: number;
+  ticketTtlSeconds: number;
+  allowMcpProductionExport: boolean;
+}
+
+export interface DbxExportAuthorizationStatus {
+  allowed: boolean;
+  reason: string;
+  productionExport: DbxExportRequirements;
+}
+
+/** 生产导出被拒（403）：带原因码与逐条要求，UI 据此给出可行动下一步。 */
+export class DbxExportDeniedError extends Error {
+  readonly code: string;
+  readonly requirements?: DbxExportRequirements;
+
+  constructor(message: string, code: string, requirements?: DbxExportRequirements) {
+    super(message);
+    this.name = 'DbxExportDeniedError';
+    this.code = code;
+    this.requirements = requirements;
+  }
+}
+
+async function dbxErrorFrom(error: unknown): Promise<DbxExportDeniedError | null> {
+  const response = (error as { response?: { data?: unknown } })?.response;
+  if (!response) return null;
+  let data: unknown = response.data;
+  if (data instanceof Blob) {
+    try {
+      data = JSON.parse(await data.text());
+    } catch {
+      return null;
+    }
+  }
+  const envelope = data as { data?: unknown; message?: unknown } | null;
+  const inner = (envelope?.data ?? envelope) as
+    { code?: unknown; message?: unknown; requirements?: unknown } | null;
+  const code = inner?.code === undefined ? '' : String(inner.code);
+  if (!code) return null;
+  const message = typeof inner?.message === 'string' ? inner.message
+    : typeof envelope?.message === 'string' ? envelope.message : 'DBX 导出被拒绝';
+  return new DbxExportDeniedError(
+    message, code, inner?.requirements as DbxExportRequirements | undefined,
+  );
+}
+
+/** 生产导出授权状态：缺什么一眼看清（超管权限 / 网段 / 签名）。 */
+export function fetchDbxExportAuthorization(): Promise<DbxExportAuthorizationStatus> {
+  return request.get('/infrastructure/connections/dbx-config/authorization');
+}
+
+/** OAuth 授权码（超管 + 允许网段才签发；60s 一次性）。 */
+export function authorizeDbxExport(): Promise<{ code: string; expiresInSeconds: number }> {
+  return request.post('/infrastructure/connections/dbx-config/authorize', {});
+}
+
+/** 授权码换导出令牌（120s 一次性，绑定用户 + IP）。 */
+export function exchangeDbxExportToken(
+  code: string,
+  audience: 'rest' | 'mcp' = 'rest',
+): Promise<{ token: string; expiresInSeconds: number; audience: string }> {
+  return request.post('/infrastructure/connections/dbx-config/token', { code, audience });
 }
 
 /**
@@ -761,35 +837,97 @@ export interface DbxConfigDownload {
  * <p>产物是 DBX 原生 {@code {format:"dbx-config", connections:[…]}} 载荷：连接中心**全量去重后**
  * 的连接，环境标签在名称里，生产连接带 read_only/is_production，文件**不含密码**。
  * 权限沿用连接列表的 view；导出的是全部连接，不是当前筛选页。
+ *
+ * <p>2026-11-24 起生产行需授权：带 {@code exportToken} 才导出全部；{@code scope=non-production}
+ * 始终可用（只导出测试域行，省略条数在 {@code omittedProduction}）。被拒时抛
+ * {@link DbxExportDeniedError}（含原因码与逐条要求）。
  */
-export async function downloadDbxConfig(signal?: AbortSignal): Promise<DbxConfigDownload> {
+export async function downloadDbxConfig(
+  signal?: AbortSignal,
+  options: { exportToken?: string; scope?: 'all' | 'non-production' } = {},
+): Promise<DbxConfigDownload> {
   const token = useAuthStore.getState().token;
-  const response = await axios.get<Blob>(
-    `${resolveApiBaseUrl()}/infrastructure/connections/dbx-config`,
-    {
-      responseType: 'blob',
-      timeout: LONG_TASK_TIMEOUT_MS,
-      signal,
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    },
-  );
-  const text = await response.data.text();
-  let parsed: { format?: unknown; connections?: unknown; skipped?: unknown };
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (options.exportToken) headers['X-Infra-Export-Token'] = options.exportToken;
   try {
-    parsed = JSON.parse(text) as typeof parsed;
-  } catch {
-    // 网关 HTML/错误页伪装 200：如实失败，不生成一个「看起来能导」的假文件
-    throw new Error('DBX 配置不是合法 JSON（可能被网关拦截）');
+    const response = await axios.get<Blob>(
+      `${resolveApiBaseUrl()}/infrastructure/connections/dbx-config`,
+      {
+        responseType: 'blob',
+        timeout: LONG_TASK_TIMEOUT_MS,
+        signal,
+        headers,
+        params: options.scope && options.scope !== 'all' ? { scope: options.scope } : undefined,
+      },
+    );
+    const text = await response.data.text();
+    let parsed: {
+      format?: unknown; connections?: unknown; skipped?: unknown;
+      scope?: unknown; omittedProduction?: unknown;
+    };
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      // 网关 HTML/错误页伪装 200：如实失败，不生成一个「看起来能导」的假文件
+      throw new Error('DBX 配置不是合法 JSON（可能被网关拦截）');
+    }
+    if (parsed.format !== 'dbx-config' || !Array.isArray(parsed.connections)) {
+      throw new Error('端点没有返回 dbx-config 载荷');
+    }
+    return {
+      blob: new Blob([text], { type: 'application/json' }),
+      filename: safeExportFilename(response.headers['content-disposition']) || 'dbx-connections.json',
+      exported: parsed.connections.length,
+      skipped: Array.isArray(parsed.skipped) ? parsed.skipped.length : 0,
+      scope: parsed.scope === 'non-production' ? 'non-production' : 'all',
+      omittedProduction: typeof parsed.omittedProduction === 'number' ? parsed.omittedProduction : 0,
+    };
+  } catch (error) {
+    const denied = await dbxErrorFrom(error);
+    throw denied ?? error;
   }
-  if (parsed.format !== 'dbx-config' || !Array.isArray(parsed.connections)) {
-    throw new Error('端点没有返回 dbx-config 载荷');
+}
+
+/**
+ * 带 OAuth 授权的完整导出：先试全量；被要求票据时自动走 authorize → token → 重试。
+ *
+ * <p>为什么把三步收进一个函数：OAuth 的意义是把「授权、时效、绑定、一次性」做实，
+ * 不是让用户多点两次。用户视角仍是一次点击；服务端每一步都留痕（code 60s、
+ * token 120s、绑用户 + IP、单次消费）。
+ *
+ * <p>签名要求（SIGNATURE_REQUIRED）不自动处理——签名私钥不在浏览器里，
+ * 这种情况如实抛给调用方，提示由指定服务器签署或改用「仅测试环境」导出。
+ */
+export async function downloadDbxConfigAuthorized(signal?: AbortSignal): Promise<DbxConfigDownload> {
+  try {
+    return await downloadDbxConfig();
+  } catch (error) {
+    if (!(error instanceof DbxExportDeniedError)) throw error;
+    if (error.code !== 'EXPORT_TICKET_REQUIRED' && error.code !== 'EXPORT_CODE_INVALID') {
+      throw error;
+    }
+    // 先查「缺哪一层」：缺权限/网段外时直接给具体原因，不去空跑一次 authorize。
+    const status = await fetchDbxExportAuthorization().catch(() => null);
+    if (status && !status.allowed) {
+      throw new DbxExportDeniedError(
+        dbxRequirementMessage(status), status.reason, status.productionExport,
+      );
+    }
+    const { code } = await authorizeDbxExport();
+    const { token } = await exchangeDbxExportToken(code);
+    return downloadDbxConfig(signal, { exportToken: token });
   }
-  return {
-    blob: new Blob([text], { type: 'application/json' }),
-    filename: safeExportFilename(response.headers['content-disposition']) || 'dbx-connections.json',
-    exported: parsed.connections.length,
-    skipped: Array.isArray(parsed.skipped) ? parsed.skipped.length : 0,
-  };
+}
+
+/** 把「缺哪一层」翻成人话（与后端原因码一一对应，不新增第四套说法）。 */
+function dbxRequirementMessage(status: DbxExportAuthorizationStatus): string {
+  const req = status.productionExport;
+  if (!req.enabled) return '宿主未开启生产导出（infrastructure.connection-export.enabled=false）';
+  if (!req.permissionGranted) return `缺少超级管理员权限 ${req.permission}`;
+  if (!req.ipAllowed) return `来源 IP 不在允许网段（已配置 ${req.allowedCidrCount} 个网段）`;
+  if (req.requireSignature) return '该环境要求机器签名：请用登记的私钥签名，或让超管在允许网段导出';
+  return '生产导出被拒绝（原因码 ' + status.reason + '）';
 }
 
 function safeHeader(value: unknown) {

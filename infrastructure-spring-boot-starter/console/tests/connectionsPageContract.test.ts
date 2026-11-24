@@ -1400,7 +1400,10 @@ test('DBX 一键导入配置入口在「导出」菜单里，且走独立的 blo
   // 2026-11-24：入口挂在既有导出下拉，不新增工具条高度；文案明说「全部连接」，
   // 因为导出的是去重后的全量目录而不是当前筛选页。
   assert.match(listControlsSource, /DBX 连接配置（全部连接）/);
-  assert.match(combinedSource, /downloadDbxConfig\(\)/);
+  // 2026-11-24 生产行授权：全量走 OAuth 自动授权链；仅测试环境是显式降级入口。
+  assert.match(listControlsSource, /DBX 连接配置（仅测试环境）/);
+  assert.match(combinedSource, /downloadDbxConfigAuthorized\(\)/);
+  assert.match(combinedSource, /downloadDbxConfig\(undefined, \{ scope: 'non-production' \}\)/);
   assert.match(combinedSource, /已导出 \$\{result\.exported\} 条连接/);
   // 下载撤销必须延后：1s 撤销在慢内核/无头下会取消仍在写盘的下载（CDP 实测 canceled）
   assert.doesNotMatch(combinedSource, /revokeObjectURL\(url\), 1000\)/);

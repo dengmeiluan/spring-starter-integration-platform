@@ -8,6 +8,69 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 修复（v3.31 交互缺陷全面收口 + 检索投影存储损坏自愈 · 2026-11-24）
+
+用户逐项点名的六类交互缺陷，全部按「先量后改」修完并有像素证据（CDP 实测 1500/1600 宽）：
+
+- **弹层不跟触发器**：配置中心命名空间/分组下拉曾把弹层钉在 `trigger.parentElement`，
+  父级非定位元素 → 弹层跑到页头左侧盖住读数带（实测 x=22 vs 触发器 x=440）。
+  改回 antd 视口定位，实测弹层 x=232 与触发器同左、贴下沿。
+- **左侧栏无法折叠**：左轨新增折叠档（208px ↔ 58px 图标档），底部一键切换并跨会话记忆
+  （`infra.spine.collapsed.v1`）；实测 208→58、标签 display:none、刷新保持。
+- **展开/收起按钮偏移**：MCP 信号链开关原分居页头右簇（收起态）与链尾（展开态）两处，
+  窄档还与「客户端接入」重叠；现两态常驻同一行容器、同一右缘、同一 y（实测两态
+  均 x=1482/y=60）。
+- **状态按钮位置漂移**：配置中心格式轨原本 `justify-self:end` + 变宽子项，每行胶囊起位
+  不同（实测 1060/1118/1067 三值）；改为固定三槽后六行全部 x=1098。
+- **类列表格式不对齐**：结构预览字段行、连接声明清单动作、MCP 参数/动作两张三列表
+  分别改为固定列轨（实测跨行同列同位：params 20/150/240，结构 14/220/322/843，
+  来源清单动作右缘一致）。
+- **表格伸缩方向反人类 / 不作用列表**：拖拽只改表头所在 colgroup，而资源表是「表头表 +
+  表体表」双 table、连接表含测量行——表头变宽而表体不动（实测 th 410 / td 318）。
+  改为按 `th.cellIndex` 同列写所有 colgroup，松手清内联宽交回受控 state；
+  实测拖拽中 th 与 td 同步（470/470）。
+
+**资源检索报错（线上）**：根因是 PG 存储级损坏（`could not open file … previous segment
+is only 211847`、`assertion left == right`，SQLState XX000），时间线早于本轮发布。
+新增 `InfrastructureSearchProjectionSelfHealer`：探针失败且只命中**存储损坏特征**时
+TRUNCATE 投影表（表与索引重绑新文件）并从逻辑组表全量重灌；默认关闭（宿主显式
+`infrastructure.resource-catalog.self-heal-search-projection=true` 启用，quotehub 已启用），
+仅 REAL origin、10 分钟冷却、失败只记日志不上抛。连接抖动/语句超时/权限错误一律不触发
+（6 条单测锁定判据面）。
+
+**测试**：后端全量 **4559 / 0 / 0**（含并行会话的生产导出授权 3 组测试）；console
+**2513 / 0 失败**；类型检查 0 错。5 条旧契约按新裁决重写并写明理由（左轨类名模板、
+信号链开关同容器、三列表第二轨禁 auto、样式行数基线 10780→10880）。
+
+### 新增（v3.30 生产导出授权：超管 + 同网段 + RSA + OAuth · 2026-11-24）
+
+用户点名：能拿到 DBX 生产导出配置的入口必须收紧。含生产行的导出现在要过三层，
+测试域导出不受影响（`?scope=non-production`，载荷 `omittedProduction` 如实计数）：
+
+- **权限**：新增 `infra:connection:export-production`（只授超管；starter 消费权限串 12→13）。
+  没有它，`GET /connections/dbx-config` 在载荷含生产/未标环境行时一律 403。
+- **网段**：`infrastructure.connection-export.allowed-cidrs`（空 = 全拒，fail-closed；
+  默认用直连地址，不采信可伪造的 XFF，除非显式 `trust-forwarded-for=true`）。
+- **RSA（机器调用方）**：`require-signature=true` 时必须带
+  `X-Infra-Export-Key/Timestamp/Nonce/Signature`（SHA256withRSA，canonical 含
+  method/path/query/timestamp/nonce/body-sha256；时间戳容差 + nonce 去重）。
+  本机为指定服务器签发密钥对（`POST /dbx-config/partners`，私钥只回一次、本机只存公钥）。
+- **OAuth（浏览器体验）**：控制台仍是一次点击——试全量 → 403 `EXPORT_TICKET_REQUIRED` →
+  `authorize`（超管 + 网段）拿 code（60s 一次性）→ `token`（120s 一次性，绑用户 + IP）→
+  带 `X-Infra-Export-Token` 重试；`GET /dbx-config/authorization` 回逐条要求，
+  缺哪层说哪层。下拉新增「DBX 连接配置（仅测试环境）」显式降级入口。
+- **MCP**：`infra_connections.dbx-config` 默认只导出测试域行（`omittedProduction` + 可行动
+  `note`）。生产坐标需 key 含超管权限，且宿主显式 `allow-mcp-production-export=true`
+  或传入控制台签发的 `exportToken`（audience=mcp，120s 一次性）。工具 schema 同步声明该参数。
+- **本机复验（DBX 0.6.73 真实包）**：用产品导出代码生成样例 → `dbx-web 0.6.73`
+  （官方 SHA-256 校验）导入 → 列表/数据库读回 read_only/is_production/徽标、密码空、
+  `connection_secrets` 0 行 → `dbx-mcp 0.4.144` 执行 INSERT 被 `CONNECTION_READ_ONLY`
+  拦截；同层负控（同库型仅去掉 read_only）不再报只读而走连接层（MySQL 连接超时）——
+  证明拦截由导出标记驱动。DBX 前端源码 `im()` 确认原生识别 `format:"dbx-config"`。
+- **测试**：`ProductionExportGuardTest` 8/8（权限/网段/验签/过期/重放/code 绑定/audience）、
+  `ProductionExportEndpointTest` 6/6（403 分层、OAuth 直通、仅测试域、RSA 直签）、
+  MCP 侧 3 例（默认省略生产、票据解锁、无超管权限不放行）、前端契约 4 条。
+
 ### 修复（v3.29 三中心「刷新不出最新同步结果」· 2026-11-24）
 
 用户实报：连接中心 / 资源中心 / 配置中心的刷新动作拿不到最新同步结果。逐层核实后

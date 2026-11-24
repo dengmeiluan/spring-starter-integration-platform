@@ -1518,3 +1518,48 @@ body .infra-console-shell .infra-tabbar-label {
     animation: none;
   }
 }
+
+/* 2026-11-24 左侧导航轨折叠（用户实报「左边栏无法折叠」）。
+   展开 208px → 收起 58px 图标档；选择器带 body/.infra-console-shell 前缀，
+   特异性高于本文件原有的 208px 覆盖，保证折叠规则真正生效。 */
+body .infra-console-shell .infra-spine.is-collapsed {
+  flex: 0 0 58px;
+  width: 58px;
+  padding: 8px 6px 12px;
+}
+body .infra-console-shell .infra-spine.is-collapsed .infra-spine-brand {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0 12px;
+}
+body .infra-console-shell .infra-spine.is-collapsed .infra-spine-brand-text {
+  display: none;
+}
+body .infra-console-shell .infra-spine.is-collapsed .infra-spine-nav {
+  padding: 8px 0 0;
+}
+body .infra-console-shell .infra-spine.is-collapsed .infra-spine-item {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  height: 46px;
+  padding: 0 6px;
+}
+body .infra-console-shell .infra-spine.is-collapsed .infra-spine-label {
+  display: none;
+}
+body .infra-console-shell .infra-spine.is-collapsed .infra-spine-item.active::before {
+  left: -2px;
+}
+body .infra-console-shell .infra-spine.is-collapsed .infra-spine-foot {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 8px 0 0;
+}
+body .infra-console-shell .infra-spine-collapse.ant-btn {
+  color: var(--qh-text-tertiary);
+}

@@ -1003,11 +1003,28 @@
   background: var(--qh-row-hover-bg);
 }
 .infra-structure-preview-line {
-  display: flex;
+  display: grid;
+  /* 2026-11-24：固定四轨（名称/徽标/类型/复制）——跨行同列同起位；
+     原 flex + spacer 让类型列随徽标宽度漂移（用户实报「类列表不对齐」）。 */
+  grid-template-columns: minmax(96px, 200px) minmax(72px, 96px) minmax(0, 1fr) 28px;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
+.infra-structure-preview-line .ant-typography {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.infra-structure-preview-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.infra-structure-preview-badges .ant-tag { margin-inline-end: 0; }
 .infra-structure-preview-type {
   font-family: var(--qh-mono);
   font-size: var(--infra-font-size-tag);

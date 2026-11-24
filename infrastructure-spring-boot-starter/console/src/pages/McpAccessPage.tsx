@@ -4294,7 +4294,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                     {inputSchemaProps.map((prop) => (
                       <div className="mcp-table-row mcp-table-row-3" role="row" key={prop.name}>
                         <span role="cell" data-label="参数" className="mcp-cell-mono">
-                          {prop.name}{' '}
+                          <span className="mcp-param-name" title={prop.name}>{prop.name}</span>
                           <SemanticTag
                             tone={prop.required ? 'warning' : 'neutral'}
                             title={prop.required
@@ -7188,13 +7188,12 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             （轻量化，悬停仍有反馈）；端点复制框不动——它是信息件不是动作。
             降档不影响可达性：客户端接入只是切到本页 03 工作台，协议自检在本页跑体检。
           */}
-          {/* 2026-11-23 密度收口：信号链收起态原先在页头下独占 30px 一行。
-              它是页级说明件的开关，挂进身份条右簇；展开后仍由链尾「收起」承担。 */}
-          {signalCollapsed ? (
-            <Button type="text" size="small" onClick={toggleSignal} aria-expanded={false}>
-              展开信号链 ›
-            </Button>
-          ) : null}
+          {/*
+            2026-11-24 用户实报「展开收起按钮会偏移/与客户端接入重叠」：收起态曾把
+            「展开信号链」塞进身份条右簇，展开态又在链尾——同一开关两处位置，
+            窄档还会压到「客户端接入」。现在两态都留在 .mcp-signal-row 同一条行容器、
+            同一右对齐位（收起态行高收窄），开关坐标恒稳。
+          */}
           <Button type="text" size="small" onClick={() => setActiveTab('clients')}>客户端接入</Button>
           <Tooltip title={`点击复制完整端点：${endpointUrl}`}>
             <button type="button" className="mcp-endpoint-chip" onClick={() => void copyText(endpointUrl, '端点')}>
@@ -7211,14 +7210,14 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
         <SessionExpiredNotice />
       </div>
 
-      {/* 信号链：全页唯一的「图」。五个节点各自跳到负责它的工作台。
-          2026-11-22 W-A1 补收起（用户点名布局族）：收起态原位留「展开」文字钮——
-          链是说明件不是操作面，606px 宿主内高下五卡带挤占高频工作台的首屏。
-          2026-11-22 W-B2 grid 化 + 收起钮对称化：链改等宽轨道（裁决注释见 mcp-tools.css），
-          收起钮退出 nav、由 .mcp-signal-row 贴链尾；两分支同为 text 小钮——同一开关
-          不该有两种视觉权重。 */}
-      {signalCollapsed ? null : (
-        <div className="mcp-signal-row">
+      {/*
+        信号链：全页唯一的「图」。五个节点各自跳到负责它的工作台。
+        2026-11-22 W-A1 补收起（用户点名布局族）。
+        2026-11-24：两态同容器（见上方身份条注释）——收起不再删除整行，
+        只删链本体并把开关钉在同一右缘，位置不漂移。
+      */}
+      <div className={`mcp-signal-row${signalCollapsed ? ' is-collapsed' : ''}`}>
+        {signalCollapsed ? null : (
           <nav className="mcp-signal-chain" aria-label="接入信号链">
             {signalNodes.map((node, index) => (
               <button
@@ -7238,11 +7237,11 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </button>
             ))}
           </nav>
-          <Button type="text" size="small" onClick={toggleSignal} aria-expanded={true}>
-            收起信号链 ‹
-          </Button>
-        </div>
-      )}
+        )}
+        <Button type="text" size="small" onClick={toggleSignal} aria-expanded={!signalCollapsed}>
+          {signalCollapsed ? '展开信号链 ›' : '收起信号链 ‹'}
+        </Button>
+      </div>
 
       {/*
         2026-11-19：列模板经 CSS 变量下发（--mcp-rail-cols）。不能直接内联

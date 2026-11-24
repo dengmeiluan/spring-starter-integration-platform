@@ -166,6 +166,10 @@ public class McpToolInvoker implements McpToolDispatcher {
     private InfrastructureResourcePolicy resourcePolicy;
     private InfrastructureResourceCatalogMapper resourceCatalogMapper;
     private InfrastructureCatalogRuntime catalogRuntime;
+    /** 生产导出 OAuth 票据（2026-11-24 软注入；核心未装配时 MCP 生产导出保持关闭）。 */
+    private io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService exportAuthorizationService;
+    /** 生产导出配置（软注入，同上）：allow-mcp-production-export 由宿主显式打开。 */
+    private io.github.dengmeiluan.infra.export.ProductionExportProperties productionExportProperties;
 
     /**
      * source_key 形状（与 {@code InfrastructureResourceLocatorServiceImpl#LOCATOR_SOURCE_KEY}、
@@ -242,6 +246,14 @@ public class McpToolInvoker implements McpToolDispatcher {
         this.resourcePolicy = resourcePolicy;
         this.resourceCatalogMapper = resourceCatalogMapper;
         this.catalogRuntime = catalogRuntime;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProductionExportGateway(
+            io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService exportAuthorizationService,
+            io.github.dengmeiluan.infra.export.ProductionExportProperties productionExportProperties) {
+        this.exportAuthorizationService = exportAuthorizationService;
+        this.productionExportProperties = productionExportProperties;
     }
 
     @Override
@@ -432,7 +444,42 @@ public class McpToolInvoker implements McpToolDispatcher {
                         break;
                     }
                 }
-                return InfrastructureDbxConfigExporter.export(all, null);
+                /*
+                 * 2026-11-24 生产行授权（用户点名）：默认只出测试域行，并在载荷里写明
+                 * 省略了多少生产/未标环境行。要生产坐标必须二选一并同时持有超管权限：
+                 *   ① 宿主显式 allow-mcp-production-export=true；
+                 *   ② 控制台签发的一次性 exportToken（audience=mcp，120s）。
+                 * 两条都不是「加个参数就放行」——默认行为永远是安全的那一边。
+                 */
+                java.util.List<InfrastructureConnectionVO> testOnly = new ArrayList<InfrastructureConnectionVO>();
+                int omittedProduction = 0;
+                for (InfrastructureConnectionVO row : all) {
+                    if (io.github.dengmeiluan.infra.core.EnvironmentDomains.isTestEnvironment(row.getEnvironment())) {
+                        testOnly.add(row);
+                    } else {
+                        omittedProduction++;
+                    }
+                }
+                boolean superAdmin = principal.hasPermission(
+                        io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION);
+                boolean allowProduction = omittedProduction == 0;
+                if (!allowProduction && superAdmin) {
+                    boolean contractEnabled = productionExportProperties != null
+                            && productionExportProperties.isAllowMcpProductionExport();
+                    boolean ticketAccepted = exportAuthorizationService != null
+                            && exportAuthorizationService.consumeMachineTicket(str(args, "exportToken"));
+                    allowProduction = contractEnabled || ticketAccepted;
+                }
+                java.util.List<InfrastructureConnectionVO> exportRows = allowProduction ? all : testOnly;
+                String note = allowProduction ? null
+                        : "本次导出仅含测试域连接：另有 " + omittedProduction
+                        + " 条生产/未标环境连接未导出。需要生产坐标：由超级管理员在控制台签发一次性导出令牌"
+                        + "（audience=mcp，120s）后作为 exportToken 传入，或宿主开启 allow-mcp-production-export"
+                        + " 并授予 " + io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION + "。";
+                return io.github.dengmeiluan.infra.export.DbxExportPayloads.payload(
+                        InfrastructureDbxConfigExporter.export(exportRows, null),
+                        allowProduction ? "all" : "non-production",
+                        allowProduction ? 0 : omittedProduction, note);
             }
             throw McpException.actionUnsupported(tool, action);
         }
@@ -3544,8 +3591,10 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 的路径参数+body 同名同义。confirm 不收：只读动作收 confirm 说明拼错了动作）。
         registerKnownArguments(known, "infra_connections.redis-key-probe",
                 "connectionId", "key");
-        // 2026-11-24：DBX 一键导入配置（只读；无入参——导出的是当前 key 可见的全部连接）。
-        registerKnownArguments(known, "infra_connections.dbx-config");
+        // 2026-11-24：DBX 一键导入配置（只读）。默认只导出测试域行；
+        // exportToken 是控制台签发的 MCP 一次性授权令牌（audience=mcp，120s）。
+        registerKnownArguments(known, "infra_connections.dbx-config",
+                "exportToken");
         // 2026-11-19：search 补 sortBy/sortOrder（REST 侧 resourceOrderByOf 早有同款排序，
         // 白名单三份分家见 RESOURCE_SORT_BY_VALUES）。refresh-single 刻意不加——它是
         // 单资源重写动作，排序无意义，传了会被本表拦下（fail-closed）。

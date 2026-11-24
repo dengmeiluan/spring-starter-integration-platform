@@ -52,10 +52,12 @@ public class McpToolRegistry {
                         + "环境空白/未知仍 fail-closed 返回 outcome=POLICY_BLOCKED。"
                         + "outcome 七态：FOUND/NOT_FOUND/AUTH_FAILED/PERMISSION_LIMITED/"
                         + "UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND。"
-                        + "dbx-config（只读）把当前 key 可见的全部连接导出成 DBX 原生可直导的"
+                        + "dbx-config（只读）把当前 key 可见的连接导出成 DBX 原生可直导的"
                         + " {format:\"dbx-config\"} 载荷：按 库型+host+port+database 去重、环境标签进名称、"
                         + "显式生产连接带 read_only+is_production、未标环境按只读兜底；"
-                        + "**文件永不含密码**；端点不可见/泛称产品/RabbitMQ 缺管理端口进 skipped 并说明。",
+                        + "**文件永不含密码**；端点不可见/泛称产品/RabbitMQ 缺管理端口进 skipped 并说明。"
+                        + "生产行默认不导出（omittedProduction 如实计数）：需要时由超级管理员在控制台签发"
+                        + "一次性 exportToken（audience=mcp，120s），或宿主显式 allow-mcp-production-export。",
                 Arrays.asList("list", "get", "refresh", "verification-history", "redis-key-probe",
                         "dbx-config"), false,
                 connectionProperties(), connectionOutputSchema());
@@ -628,6 +630,11 @@ public class McpToolRegistry {
         properties.put("key", property("string",
                 "要探活的 Redis key（仅 redis-key-probe 必填，≤512 字符）：EXISTS/TYPE/TTL 单键只读探活，"
                         + "绝不发 KEYS/SCAN 等枚举命令"));
+        // 2026-11-24：dbx-config 的生产行授权令牌（控制台签发，audience=mcp，120s 一次性）。
+        // 不带它时只导出测试域行，载荷里 omittedProduction 如实写明省略了多少生产行。
+        properties.put("exportToken", property("string",
+                "生产导出授权令牌（仅 dbx-config）：超级管理员在控制台签发的一次性 token（120s），"
+                        + "不带则只导出测试域连接"));
         return properties;
     }
 

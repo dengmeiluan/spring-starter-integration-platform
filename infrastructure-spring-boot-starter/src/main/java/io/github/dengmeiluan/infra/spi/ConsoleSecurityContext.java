@@ -34,6 +34,8 @@ public class ConsoleSecurityContext implements InfrastructureSecurityContext {
                     "infra:connection:view",
                     "infra:connection:config",
                     "infra:connection:refresh",
+                    // 2026-11-24：生产导出（DBX 全量/生产行）——超管专属，独立模式一并授予
+                    "infra:connection:export-production",
                     "infra:resource-locator:view",
                     "infra:resource-locator:config",
                     "infra:resource-locator:refresh",

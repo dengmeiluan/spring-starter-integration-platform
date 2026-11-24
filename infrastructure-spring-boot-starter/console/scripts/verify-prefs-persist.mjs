@@ -422,8 +422,14 @@ async function closePopover() {
     cells: document.querySelectorAll('.infra-readout-cell').length,
     stored: localStorage.getItem('infra.platform-links.overviewCollapsed.v1'),
   })`);
+  /*
+   * 2026-11-24 口径修正：信号链改成「两态同容器」（.mcp-signal-row 恒在，收起只删
+   * .mcp-signal-chain 本体），目的是让开关坐标不漂移。原判据量的是外层行容器，
+   * 在新结构下恒为 true —— 会变成「永远收起不了」的假红。现在量链本体：
+   * 收起 = 链带走且键='1'，展开 = 链带回来且键='0'，断言的意图（可折叠 + 可逆 + 落盘）不变。
+   */
   const signalState = () => evalJs(`({
-    row: Boolean(document.querySelector('.mcp-signal-row')),
+    row: Boolean(document.querySelector('.mcp-signal-chain')),
     stored: localStorage.getItem('infra.mcp.signalCollapsed.v1'),
   })`);
 

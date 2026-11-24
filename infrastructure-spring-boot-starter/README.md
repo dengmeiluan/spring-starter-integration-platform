@@ -27,7 +27,7 @@
 基础设施**连接中心 + 资源目录**一体化 starter：多 provider 连接探活 / 连接诊断 / 任务进度推送，
 以及基础设施资源的登记 / 扫描 / 目录定位。内嵌独立构建的 React console，构建产物随 jar 分发。
 
-- 坐标：`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.119.RELEASE`
+- 坐标：`io.github.dengmeiluan.infra:infrastructure-spring-boot-starter:2.0.120.RELEASE`
 - 编译基线：Java 8，parent `org.springframework.boot:spring-boot-starter-parent:2.7.18`（Maven Central，公共可构建）
 - AI 接入指南：[AGENTS.md](AGENTS.md)
 
@@ -91,7 +91,7 @@
 <dependency>
     <groupId>io.github.dengmeiluan.infra</groupId>
     <artifactId>infrastructure-spring-boot-starter</artifactId>
-    <version>2.0.119.RELEASE</version>
+    <version>2.0.120.RELEASE</version>
 </dependency>
 ```
 
@@ -158,7 +158,7 @@ public class HostInfrastructureSecurityContext implements InfrastructureSecurity
 ```
 
 `InfraUser(Long id, String username, Set<String> permissions)`：permissions 为宿主权限串全集。
-starter 一共消费 **12 个**权限串，宿主需将它们全部纳入角色授权体系——
+starter 一共消费 **13 个**权限串，宿主需将它们全部纳入角色授权体系——
 漏授不会报错，只会让对应页面/动作变成「无权限」死页（2026-11-16 实测：漏授
 `infra:mcp:overview` 时 MCP 工具面只剩一行红字提示）：
 
@@ -167,6 +167,7 @@ starter 一共消费 **12 个**权限串，宿主需将它们全部纳入角色�
 | `infra:connection:view` | 连接中心只读（列表 / 历史 / Redis 探活 / WS REFRESH、CANCEL_JOB） |
 | `infra:connection:config` | 连接中心写（秘钥 reveal/copy、导出、WS VERIFY、EXPORT_PREFLIGHT） |
 | `infra:connection:refresh` | 连接刷新（触发全量刷新 / 单连接刷新、MCP `infra_connections` 的 `refresh`） |
+| `infra:connection:export-production` | **2026-11-24 新增**：DBX 生产导出（含生产行的全量导出 / 控制台 OAuth 授权与票据换取）。只授超级管理员——没有它，`scope=all` 只会在无生产行时放行；`scope=non-production` 不受影响 |
 | `infra:resource-locator:view` | 资源中心只读（搜索 / 详情 / 元数据 / 跳转链接） |
 | `infra:resource-locator:config` | 资源中心写（verify / live-search / refresh / refresh-all、WS RESOURCE_REFRESH） |
 | `infra:resource-locator:refresh` | 资源刷新（WS `RESOURCE_REFRESH` 的刷新动作） |
@@ -323,6 +324,13 @@ MCP 默认关闭（fail-closed）。P1 起 key 可以在面板里按登录人实
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
+| `infrastructure.connection-export.enabled` | `false` | **2026-11-24**：生产导出总开关。false = 含生产行的 DBX 导出一律 403（测试域导出不限），fail-closed |
+| `infrastructure.connection-export.allowed-cidrs` | `[]` | 生产导出允许来源网段（IPv4/IPv6 CIDR 或精确 IP）；空 = 全拒。应与运行服务器同网段 |
+| `infrastructure.connection-export.trust-forwarded-for` | `false` | 是否采信 `X-Forwarded-For` 首跳；仅可信反代之后才开（默认直连地址） |
+| `infrastructure.connection-export.require-signature` | `false` | 机器调用方必须 RSA 签名（SHA256withRSA，`X-Infra-Export-*` 头）；浏览器 OAuth 票据路径不受影响 |
+| `infrastructure.connection-export.trusted-keys` | `{}` | keyId → Base64(DER)/PEM 公钥；配合 `POST /connections/dbx-config/partners` 签发的密钥使用 |
+| `infrastructure.connection-export.allow-partner-key-generation` | `false` | 是否允许超管为指定服务器签发 RSA 密钥对（私钥只回一次，本机只存公钥） |
+| `infrastructure.connection-export.allow-mcp-production-export` | `false` | MCP `dbx-config` 是否允许超管 key 直接导出生产行；默认只出测试域（`omittedProduction` 如实计数） |
 | `infrastructure.mcp.enabled` | `false` | 总开关；关闭时端点、密钥面板、存储组件全部不装配 |
 | `infrastructure.mcp.path` | `/mcp` | JSON-RPC 端点路径（宿主同时引入别的 MCP starter 时必须改，否则 Spring MVC 报 Ambiguous mapping） |
 | `infrastructure.mcp.server-name` | `infrastructure-console` | 发现信息里的服务名 |

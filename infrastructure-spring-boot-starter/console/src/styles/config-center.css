@@ -200,6 +200,19 @@
   color: var(--qh-text);
 }
 .config-center-row .ant-space { overflow: hidden; white-space: nowrap; }
+/* 2026-11-24 用户实报「类列表格式不对齐 / 状态按钮位置漂移」：格式轨此前用
+   Space justifySelf:end + 可变宽度子项（size 出现与否），整组右对齐导致每行
+   胶囊起始 x 漂移（实测 1060/1118/1067 三值）。改为固定子轨左对齐：
+   格式胶囊 / public 签 / 字符数 三列恒定起位，与列头「格式」同一条左基准。 */
+.config-center-row-format {
+  display: grid;
+  grid-template-columns: minmax(0, 76px) minmax(0, 72px) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 8px;
+}
+.config-center-row-format > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 2026-11-19 刀4 核实注明（AI 视觉审记「public 徽标两形态并存」的结论）：同屏的
    「绿徽标」与「灰徽标」不是同一语义的两种渲染，而是 publicGroup 布尔**正反两态**——
    true → SemanticTag neutral「public」（灰）、false → SemanticTag info「非 public」

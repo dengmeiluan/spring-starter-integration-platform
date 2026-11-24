@@ -90,6 +90,29 @@
 | P2 | 批量写端点目前只有 REST/前端 API 封装，MCP 工具册未暴露 | 现有 MCP 单条 config 工具继续保留；如要让模型批量写，应作为独立高危工具并复用同一守卫链（需宿主显式授权） |
 | —（复核纠正） | ~~`secret/copy` 与 `secret/reveal` 同实现，语义名不副实~~ **此判断有误，已纠正**：controller 的 `@PreAuthorize` 相同不代表实现相同——`reveal` 走 `secretAccessPolicy.requireRevealAllowed(resolved, field)` + `resolved.reveal(field)`；`copy` 走 `requireCopyAllowed(resolved, format)` 且产出按目标格式裁剪的值（`InfrastructureConnectionServiceImpl#reveal/#copy`）。两者权限策略与产物各自独立，无需删除 | 复查时看 service 帧，不看 controller 注解 |
 
+## 1.5 本轮续修（2026-11-24 v3.30，生产导出授权：超管 + 网段 + RSA + OAuth）
+
+用户新增安全要求：能拿到 DBX **生产**导出配置的入口必须收紧。落地为三层 + 两条体验路径：
+
+| 级别 | 问题 | 处置 |
+|---|---|---|
+| P0 | `GET /connections/dbx-config` 只需 `infra:connection:view`，任何能看连接的人都能把生产端点坐标带走 | 含生产/未标环境行时要求 `infra:connection:export-production`（超管）；默认 `enabled=false`，fail-closed。`?scope=non-production` 只导出 dev/qa/uat，`omittedProduction` 如实计数 |
+| P0 | 「同网段」没有可执行判据 | `allowed-cidrs`（IPv4/IPv6 CIDR/精确 IP）；默认用直连地址，`trust-forwarded-for` 显式开启才采信 XFF；空表 = 全拒 |
+| P1 | 机器调用方身份只有 token，没有加密学证明 | RSA：`SHA256withRSA` 对 `METHOD
+PATH?QUERY
+TIMESTAMP
+NONCE
+sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内双闸）；公钥来自 `trusted-keys` 或 `POST /dbx-config/partners` 签发的文件（私钥只回一次，本机只存公钥——方向不可反） |
+| P1 | 浏览器体验不能要求手工签名 | OAuth 授权码语义：`authorize`（60s code）→ `token`（120s、一次性、绑用户 + IP）→ 带 `X-Infra-Export-Token` 导出；`authorization` 端点回逐条要求，缺哪层说哪层；控制台仍一次点击。下拉新增「仅测试环境」显式降级入口 |
+| P1 | MCP 侧没有 IP/签名载体，却可能把生产坐标送给 AI | `dbx-config` 默认只出测试域行 + `omittedProduction` + 可行动 note；生产坐标需 key 含超管权限，且宿主 `allow-mcp-production-export=true` 或传入控制台签发的 `exportToken`（audience=mcp，120s 一次性）；schema 同步声明参数 |
+| —(真机) | 上一轮 DBX 验证是 0.6.72；0.6.73 的导入 API 变成 `{configs:[...]}` | 用官方 Release `dbx-web_0.6.73_x86_64-browser-static.zip`（SHA-256 与官方 `.sha256` 逐字一致）隔离数据目录重启复验：导入 3 条 → 列表/`dbx.db` 读回 read_only/is_production/徽标、密码空、`connection_secrets` **0 行** → `dbx-mcp 0.4.144` INSERT 被 `CONNECTION_READ_ONLY` 拦截；同层负控（同库型去掉 read_only）不再报只读而走连接层（MySQL 超时），证明拦截由导出标记驱动。DBX 前端 `im()` 原生识别 `format:"dbx-config"`，文件可直接走「设置 → 导入连接」 |
+
+### 验证（v3.30）
+
+- 后端：新增 8 守卫 + 6 端点 + 3 MCP 测试全绿；全量 4550 tests / 0 failures（含 bean 命名契约）。
+- 前端：新增授权契约 4 条；`verify:dbx` 6/6（点击 → 403 → authorize → token → 重试 → 下载；成功提示含「生产行需超管授权」）。
+- 权限文档漂移门禁：真实权限串集合 13（新增 export-production），README / AGENTS / QUICKSTART / 根 README 同步；`ConsoleSecurityContext` 同步授予。
+
 ## 3. 验证证据（本机实测）
 
 | 门禁 | 结果 |

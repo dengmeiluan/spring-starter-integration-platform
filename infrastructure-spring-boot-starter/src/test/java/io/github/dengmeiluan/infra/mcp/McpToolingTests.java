@@ -133,7 +133,7 @@ public final class McpToolingTests {
         }
 
         @Test
-        void connectionsDbxConfigExportsDedupedReadOnlyWithoutPassword() {
+        void connectionsDbxConfigExportsOnlyTestRowsByDefault() {
             Map<String, String> prodFields = new java.util.LinkedHashMap<String, String>();
             prodFields.put("host", "10.20.30.40");
             prodFields.put("port", "3306");
@@ -145,7 +145,7 @@ public final class McpToolingTests {
                     .environment("prod").detailFields(prodFields).build();
             InfrastructureConnectionVO test = InfrastructureConnectionVO.builder()
                     .connectionId("c-test").displayName("订单库").productType("POLARDB_MYSQL")
-                    .environment("TEST").detailFields(testFields).build();
+                    .environment("qa").detailFields(testFields).build();
             // ListVO 是 @Value final 类，Mockito 不能 mock——用真实构造器（total 缺省=records.size）。
             InfrastructureConnectionListVO page = new InfrastructureConnectionListVO(
                     Arrays.asList(prod, test), null, null, null, false);
@@ -153,17 +153,82 @@ public final class McpToolingTests {
 
             Object result = invoker.invoke(principal("infra:connection:view"),
                     "infra_connections", "dbx-config", args());
-            assertTrue(result instanceof io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.ExportResult);
-            io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.ExportResult export =
-                    (io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.ExportResult) result;
-            assertEquals(1, export.getConnections().size(), "同一物理端点跨环境必须合并");
+            assertTrue(result instanceof java.util.Map, "2026-11-24 起返回带 scope/omittedProduction 的载荷");
+            java.util.Map<?, ?> payload = (java.util.Map<?, ?>) result;
+            assertEquals("dbx-config", payload.get("format"));
+            assertEquals("non-production", payload.get("scope"));
+            assertEquals(1, payload.get("omittedProduction"), "生产行默认不导出且如实计数");
+            assertTrue(String.valueOf(payload.get("note")).contains("测试域"));
+            java.util.List<?> connections = (java.util.List<?>) payload.get("connections");
+            assertEquals(1, connections.size(), "只剩 TEST 行（prod 被省略，不合并进来）");
+            io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.DbxConnection kept =
+                    (io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.DbxConnection)
+                            connections.get(0);
+            assertTrue(kept.getName().contains("[QA]"), kept.getName());
+            assertTrue(kept.getReadOnly() == null || !kept.getReadOnly(),
+                    "测试域行不得被打上只读（null=未标，false=显式可写）");
+            assertEquals("", kept.getPassword(), "文件永不含密码");
+        }
+
+        @Test
+        void connectionsDbxConfigTicketUnlocksProductionRows() {
+            Map<String, String> fields = new java.util.LinkedHashMap<String, String>();
+            fields.put("host", "10.20.30.40");
+            fields.put("port", "3306");
+            fields.put("database", "order_db");
+            InfrastructureConnectionVO prod = InfrastructureConnectionVO.builder()
+                    .connectionId("c-prod").displayName("订单库").productType("MYSQL")
+                    .environment("prod").detailFields(fields).build();
+            InfrastructureConnectionVO test = InfrastructureConnectionVO.builder()
+                    .connectionId("c-test").displayName("订单库").productType("POLARDB_MYSQL")
+                    .environment("qa").detailFields(fields).build();
+            when(connections.list(any())).thenReturn(new InfrastructureConnectionListVO(
+                    Arrays.asList(prod, test), null, null, null, false));
+
+            io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService authorization =
+                    org.mockito.Mockito.mock(
+                            io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService.class);
+            when(authorization.consumeMachineTicket("ticket-1")).thenReturn(true);
+            invoker.setProductionExportGateway(authorization,
+                    new io.github.dengmeiluan.infra.export.ProductionExportProperties());
+
+            Object result = invoker.invoke(
+                    principal("infra:connection:view",
+                            io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION),
+                    "infra_connections", "dbx-config", args("exportToken", "ticket-1"));
+            java.util.Map<?, ?> payload = (java.util.Map<?, ?>) result;
+            assertEquals("all", payload.get("scope"));
+            assertEquals(0, payload.get("omittedProduction"));
+            java.util.List<?> connections = (java.util.List<?>) payload.get("connections");
+            assertEquals(1, connections.size(), "同一物理端点跨环境必须合并");
             io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.DbxConnection merged =
-                    export.getConnections().get(0);
-            assertEquals("mysql", merged.getDbType());
+                    (io.github.dengmeiluan.infra.core.InfrastructureDbxConfigExporter.DbxConnection)
+                            connections.get(0);
             assertEquals(Boolean.TRUE, merged.getReadOnly());
             assertEquals(Boolean.TRUE, merged.getIsProduction());
-            assertEquals("", merged.getPassword(), "文件永不含密码");
-            assertTrue(merged.getName().contains("[PROD/TEST]"), merged.getName());
+            assertTrue(merged.getName().contains("[PROD/QA]"), merged.getName());
+        }
+
+        @Test
+        void connectionsDbxConfigProductionWithoutPermissionStaysTestOnly() {
+            InfrastructureConnectionVO prod = InfrastructureConnectionVO.builder()
+                    .connectionId("c-prod").displayName("订单库").productType("MYSQL")
+                    .environment("prod").detailFields(new java.util.LinkedHashMap<String, String>())
+                    .build();
+            when(connections.list(any())).thenReturn(new InfrastructureConnectionListVO(
+                    Collections.singletonList(prod), null, null, null, false));
+            io.github.dengmeiluan.infra.export.ProductionExportProperties properties =
+                    new io.github.dengmeiluan.infra.export.ProductionExportProperties();
+            properties.setAllowMcpProductionExport(true);
+            invoker.setProductionExportGateway(
+                    org.mockito.Mockito.mock(
+                            io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService.class),
+                    properties);
+            // 只有 view，没有 export-production：宿主开关不足以放行
+            java.util.Map<?, ?> payload = (java.util.Map<?, ?>) invoker.invoke(
+                    principal("infra:connection:view"), "infra_connections", "dbx-config", args());
+            assertEquals("non-production", payload.get("scope"));
+            assertEquals(1, payload.get("omittedProduction"));
         }
 
         @Test

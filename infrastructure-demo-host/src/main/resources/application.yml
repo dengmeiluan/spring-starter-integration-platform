@@ -17,6 +17,11 @@ infrastructure:
     username: sa
     password: ""
     driver-class-name: org.h2.Driver
+  # 2026-11-24：生产导出授权示例。示例库只有测试域数据，显式打开并限定本机网段，
+  # 让「一键 DBX 导出」在 demo 里能走完整 OAuth 链路（真实宿主按需收紧）。
+  connection-export:
+    enabled: true
+    allowed-cidrs: ["127.0.0.1/32", "::1/128"]
   mcp:
     enabled: true
     keys:

@@ -114,7 +114,9 @@ test('结构契约：左轨 + 读数带 + 目录行三件套必须在（壳层/�
   const polish = source('styles/polish.css');
   const connectionsCss = source('styles/connections.css');
   // 1) 壳层：横向顶栏退役，左轨承担身份与导航
-  assert.match(app, /className="infra-spine"/, '左轨未挂载');
+  // 2026-11-24：左轨补折叠档（用户实报「左边栏无法折叠」）——类名变为模板串
+  // `infra-spine${spineCollapsed ? ' is-collapsed' : ''}`，仍须保持 infra-spine 基座。
+  assert.match(app, /className=\{`infra-spine\$\{spineCollapsed \? ' is-collapsed' : ''\}`\}/, '左轨未挂载（含折叠态）');
   assert.match(app, /infra-spine-nav/, '左轨导航未挂载');
   assert.doesNotMatch(app, /infra-console-header/, '横向顶栏回潮——左轨是这一轮的结构决定');
   assert.match(shell, /\.infra-spine \{/, '左轨样式缺失');
