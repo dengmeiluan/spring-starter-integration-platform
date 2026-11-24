@@ -254,6 +254,56 @@ class McpCancellationTest {
         assertTrue(done.contains("SUCCEEDED"), "A 完成后 B 必须看到 SUCCEEDED");
     }
 
+    /**
+     * 在飞取消的回执必须是 REQUEST_CANCELLED（-32800），不能落成 INTERNAL_ERROR。
+     * 生产实测：search-content 扫描进行中按协议取消 → 请求 383ms 中止（正常要 1957ms），
+     * 但旧实现只把「McpException 且已取消」翻成 cancelled；工作线程被 interrupt 后抛的
+     * RuntimeException 落到了兜底 INTERNAL_ERROR，运维会误判成服务端故障。
+     */
+    @Test
+    void inFlightCancelReturnsRequestCancelledNotInternalError() throws Exception {
+        McpProperties properties = new McpProperties();
+        McpProperties.Key key = new McpProperties.Key();
+        key.setName("tester");
+        key.setToken("s3cret");
+        key.setPermissions(java.util.Collections.singletonList("infra:resource-locator:view"));
+        properties.setKeys(java.util.Collections.singletonList(key));
+        McpAccessService access = new McpAccessService(properties, new NoOpInfrastructureAuditLogger());
+        McpToolDispatcher slow = new McpToolDispatcher() {
+            @Override
+            public Object invoke(McpPrincipal principal, String tool, String action,
+                                 java.util.Map<String, Object> arguments) {
+                try {
+                    Thread.sleep(10_000L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("slow-interrupted");
+                }
+                return java.util.Collections.singletonMap("ok", Boolean.TRUE);
+            }
+        };
+        McpJsonRpcHandler handler = new McpJsonRpcHandler(
+                new McpToolRegistry(), access, slow, new ObjectMapper());
+        java.util.concurrent.atomic.AtomicReference<Object> response =
+                new java.util.concurrent.atomic.AtomicReference<Object>();
+        Thread caller = new Thread(() -> response.set(handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"id\":\"x-cancel\",\"method\":\"tools/call\",\"params\":{"
+                        + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
+                        + "\"keyword\":\"x\"}}}",
+                "Bearer s3cret")));
+        caller.start();
+        Thread.sleep(250L);
+        Object cancel = handler.handle(
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                        + "\"params\":{\"requestId\":\"x-cancel\",\"reason\":\"user aborted\"}}",
+                "Bearer s3cret");
+        assertNull(cancel, "取消通知不得产生响应体");
+        caller.join(3_000L);
+        String text = String.valueOf(response.get());
+        assertTrue(text.contains("REQUEST_CANCELLED"), "取消回执必须是 REQUEST_CANCELLED，实际：" + text);
+        assertFalse(text.contains("INTERNAL_ERROR"), "取消不得伪装成服务端内部错误：" + text);
+    }
+
     private static String tasksGet(String taskId) {
         return "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tasks/get\","
                 + "\"params\":{\"taskId\":\"" + taskId + "\"}}";

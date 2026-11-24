@@ -784,10 +784,19 @@ public class McpJsonRpcHandler {
             tasks.cancel(asyncTask, "服务端处理被中断");
             inFlight.release(entry);
             throw McpException.cancelled(label);
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            // 客户端取消会 future.cancel(true)：get() 直接抛 CancellationException。
+            // 不接这一支就落 handler 兜底 INTERNAL_ERROR——生产实测取消回执变成
+            // 「服务端内部错误」，运维/agent 会误判为服务端故障。
+            inFlight.release(entry);
+            tasks.cancel(asyncTask, "客户端已取消");
+            throw McpException.cancelled(label);
         } catch (ExecutionException execution) {
             inFlight.release(entry);
             Throwable cause = execution.getCause();
-            if (cause instanceof McpException && entry.isCancelled()) {
+            // 取消命中时，工作线程抛什么（InterruptedException 包装、库里自造
+            // IllegalStateException…）都归「已取消」——是我们主动中断它，不是内部错误。
+            if (entry.isCancelled() || cause instanceof java.util.concurrent.CancellationException) {
                 tasks.cancel(asyncTask, "客户端已取消");
                 throw McpException.cancelled(label);
             }

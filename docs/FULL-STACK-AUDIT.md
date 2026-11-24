@@ -41,6 +41,14 @@
 | 验收 | 表结构/索引/预估行数、qa↔uat 配置差异（仅测试环境） | 新增 `verify:host-testdata` 对已发布宿主实测：TABLE columns=**7** indexes=**4** estimatedRows=**162688**（information_schema.TABLE_ROWS，186ms）；diff `ta-hermes-data-coordinator-svc.properties` qa↔uat `identical=false +0/-0/~1` 82ms；消费组因目录内无测试环境样本如实 SKIP；两轮临时只读 key 均已回收（env 0、cipher 告警 0、console/MCP 200、版本 20261124.225307） |
 | 安全 | 临时验证 key 生命周期（生产不得留任何额外凭据） | 仅注入 `infra:connection/resource-locator/config:view` + `allow-write=false` 的 bootstrap key（SFTP 补丁 + sudo 原子替换，token 不回显、不入命令行）→ 重启 → 跑完闭环 → **移除 env 并重启**（新 PID 23:22:21）：env 计数 0、固定主密钥仍在；`initialize` 本为免鉴权握手（无 token 也 200），bogus/旧 key 在 `tools/list` 均 `UNAUTHORIZED`；本地临时 token 文件与 SSH 隧道已清理 |
 
+## 0.2 2.0.130 已发布（2026-11-24 深夜）
+
+| 级别 | 问题/验证（实测证据） | 处置与复核 |
+|---|---|---|
+| P1 | **在飞取消回执落成 INTERNAL_ERROR**：生产真机对 1957ms 的 qa 内容扫描发出 `notifications/cancelled`，请求 383ms 即中止（取消确实生效），但回执是「服务端内部错误」——旧实现只在工作线程抛 `McpException` 时翻译 cancelled；interrupt 包装的 `IllegalStateException` 与 `future.get()` 的 `CancellationException` 都落到兜底 | 取消命中时任何底层异常统一映射 `-32800 REQUEST_CANCELLED`；新增单测 `inFlightCancelReturnsRequestCancelledNotInternalError`，`McpCancellationTest` 10/10；后端全量 **4585/0** |
+| 验收 | **真机在飞取消**（生产，qa 测试命名空间，只读） | 正常 `search-content` 1957ms；同请求 300ms 时按原 JSON-RPC id 取消 → 通知 202、原请求 **383ms 中止**。临时 key 仅 view + allow-write=false，验后移除并重启（env 0），固定主密钥保留（1），启动尾段密钥告警 0 |
+| 发布 | quotehub 生产 **20261124.234333**（starter 2.0.130.RELEASE） | 远端复核：version=20261124.234333、console 200、infra-mcp 200；jar 内 starter console 资源含 **2.0.130.RELEASE**；quotehub dist 含「当前页面版本」徽标与构建号 20261124.234333 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |

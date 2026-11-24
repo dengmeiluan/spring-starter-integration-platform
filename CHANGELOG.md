@@ -8,6 +8,19 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 新增/修复（2.0.130 取消回执语义 + 生产真机闭环 · 2026-11-24）
+
+- **在飞取消的回执改为 `REQUEST_CANCELLED`**：生产实测内容扫描（1957ms）进行中按协议取消，
+  请求 383ms 即中止（取消真的生效），但回执落成 `INTERNAL_ERROR 服务端内部错误`——旧实现只把
+  「工作线程抛 McpException 且已取消」翻成 cancelled。现改为：取消命中时任何底层异常
+  （InterruptedException 包装、库内 IllegalStateException）以及 `future.get()` 的
+  `CancellationException` 都统一映射 `-32800 REQUEST_CANCELLED`。单测 10/10。
+- **生产实例真机闭环（临时只读 key，验完即回收）**：闭环 19/19（连接 329、配置 qa 50 条 71ms、
+  来源 308、DBX 42 条、redis 探针、写动作 FORBIDDEN）；取消契约 3/3；测试数据面
+  （表 7 列/4 索引/162688 行、qa↔uat 差异 1 行）；在飞取消真机中止 383ms。
+- **`verify:host-testdata`**：新增门禁，只选 `environments ⊆ dev/qa/uat` 的资源验证
+  表结构/索引/预估行数、消费组、qa↔uat 差异；数据面边界如实 SKIP。
+
 ### 新增/修复（2.0.129 MCP 取消契约 + 可行动错误 + 前端体验证据 · 2026-11-24）
 
 - **【P0】异步受理后客户端取消永远 miss**：`notifications/cancelled.params.requestId` 按协议是
