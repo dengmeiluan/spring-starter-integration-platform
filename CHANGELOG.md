@@ -8,6 +8,33 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 新增/修复（2.0.128 DBX 导出端点形态补强 + MCP 错误码/探针闭环 · 2026-11-24）
+
+- **DBX 一键导入：端点解析按真实目录形态回退**。此前只认 `host`+`port` 两个键，
+  真实 329 条连接里 **146 条**被误判「端点不可见」跳过（Kafka 只有 `bootstrap.servers`、
+  RocketMQ 只有 `namesrvaddr`、ES 只有 `uris`、MySQL/PG 的 `host` 是 `host:port` 合一体
+  或只有 `roHost`）。现按 `host`(+port) → `endpointHost` → `roHost` → `bootstrap.servers`/
+  `namesrvaddr` → `uris`/`url`/`endpoint` 逐级回退，缺端口按产品默认端口兜底；
+  MQ 的完整 broker 列表整串进 `external_config.extra`。**同一宿主实测：导出 11 → 42 条**
+  （mysql 11 / postgres 6 / redis 9 / mq 11 / elasticsearch 3 / milvus 2），
+  跳过 164 → 18（只剩 CANAL/DINGTALK/KETTLEPACK/ORACLE/OSS/SQLSERVER/RabbitMQ 等真不支持的），
+  生产行仍按无票据省略（`omittedProduction=115`），文件无任何密码。
+- **MCP `infra_resources.get` 错误码对齐契约**：service 对「查无此键」是抛
+  `RESOURCE_NOT_FOUND` 域异常，get 分支此前直通调用 → 落兜底 **-32603 BIZ_ERROR**，
+  与工具描述（-32602）和面板族五个动作不一致。现接入同一 `catalogToRpc` 翻译层：
+  404 → **-32602**（带「先 search 取正确 resourceKey」的可行动文案），403 → -32003。
+- **Redis key 探针的环境门补强**：此前只看 Nacos 数据面登记元数据——宿主未启用
+  `nacos-data-plane-instances` 时恒 `POLICY_BLOCKED`，用户问「这个 redis-key 在哪个环境存在」
+  能力形同虚设。现回退顺序：登记元数据 → L1 可发布快照的连接行 environment →
+  持久快照同字段 → 都没有才 fail-closed；空白/未知环境仍拒绝。只读契约不变
+  （EXISTS/TYPE/TTL，绝不读值）。
+- **宿主 MCP 能力闭环门禁扩到用户问题清单**（`verify-host-mcp-closure`）：
+  新增 DBX 载荷（42 条/无密码/生产省略计数）、`resourceKey` 不存在 = -32602、
+  资源来源与 Redis 探针在「宿主未注册数据面」时如实 **SKIP**（配置事实，不是能力缺失）；
+  支持 `ASYNC_ACCEPTED` + `tasks/get` 续传语义。**实测 15/15 通过（SKIP 2）**，
+  最慢一次 580ms。宿主已发布 2.0.128（console 角标实物 = `v2.0.128`）。
+- **版本**：`2.0.128.RELEASE`（quotehub 宿主依赖同步）。
+
 ### 新增/修复（v3.36 关键词多重 LIKE + 生产只读观测在宿主开启 · 2026-11-24）
 
 - **资源/连接检索：包含模式 = 多重 LIKE**（用户令「像 SQL 编辑器补全，iss_rate 要能搜到 iss_fee_rate」）。
