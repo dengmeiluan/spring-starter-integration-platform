@@ -127,12 +127,12 @@ body .infra-console-shell .infra-spine-help.ant-btn {
 body .infra-console-shell .infra-spine-theme {
   padding: 0;
 }
-/* 版本徽标（2026-11-24）：贴右缘、11px 三级灰、数字等宽；收起档 58px 放不下 → 隐藏
-   （完整版本与构建时刻在 title 里，展开档可见）。 */
+/* 版本徽标（2026-11-24）：贴右缘、tag 档字阶、三级灰、数字等宽；收起档 58px 放不下
+   → 隐藏（完整版本与构建时刻在 title 里，展开档可见）。 */
 body .infra-console-shell .infra-spine-version {
   margin-left: auto;
   padding-right: 2px;
-  font-size: 11px;
+  font-size: var(--infra-font-size-tag);
   line-height: 16px;
   color: var(--qh-text-tertiary);
   font-variant-numeric: tabular-nums;

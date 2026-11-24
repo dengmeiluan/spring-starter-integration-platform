@@ -1,0 +1,51 @@
+/**
+ * 2026-11-24 用户截图两条：配置抽屉工具行压住 Data ID（遮挡）+ 宿主深色下抽屉整块发白。
+ * 同时把「演示站全部能力可点击」的三枚权限串与点击普查入口钉住，防回归。
+ */
+import { strict as assert } from 'node:assert';
+import { existsSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const read = (path: string) => readFileSync(path, 'utf8');
+
+test('配置原文抽屉：工具行换到标题下一行，且不溢出抽屉', () => {
+  const drawer = read('src/features/config-center/ConfigContentDrawer.tsx');
+  assert.match(drawer, /className="config-content-drawer"/);
+  const css = read('src/styles/config-center.css');
+  const header = /\.config-content-drawer \.ant-drawer-header \{([\s\S]*?)\}/.exec(css);
+  assert.ok(header, '缺 .config-content-drawer .ant-drawer-header 规则');
+  assert.match(header![1], /flex-wrap:\s*wrap/, '头部必须允许换行');
+  const extra = /\.config-content-drawer \.ant-drawer-extra \{([\s\S]*?)\}/.exec(css);
+  assert.ok(extra, '缺 .config-content-drawer .ant-drawer-extra 规则');
+  assert.match(extra![1], /flex:\s*1 1 100%/, 'extra 必须独占一行');
+  assert.match(css, /\.config-content-drawer \.ant-drawer-title \{[\s\S]*?text-overflow:\s*ellipsis/);
+});
+
+test('暗色令牌覆盖 portal 根：Drawer/Modal/Dropdown 不再落在浅色令牌里', () => {
+  const css = read('src/styles/antd-dark-vars.css');
+  const selector = /html\[data-theme='dark'\] \[class\*='css-var-'\]([\s\S]*?)\{/.exec(css);
+  assert.ok(selector, '找不到暗色变量规则');
+  for (const root of ['.ant-drawer', '.ant-modal-root', '.ant-popover', '.ant-dropdown', '.ant-select-dropdown']) {
+    assert.ok(selector![1].includes(root), `portal 根缺 ${root}`);
+  }
+});
+
+test('演示 session 覆盖「编辑内容 / 刷新来源 / 管理全部 key」三枚权限', () => {
+  const mock = read('scripts/design-mock-data.mjs');
+  for (const perm of ['infra:config:write', 'infra:resource-locator:refresh', 'infra:mcp:key:manage-all']) {
+    assert.ok(mock.includes(`'${perm}'`), `SESSION_MOCK 缺 ${perm}——对应能力在预览站整块不渲染`);
+  }
+});
+
+test('点击普查入口存在且覆盖六页与关键断言', () => {
+  assert.ok(existsSync('scripts/verify-click-census.mjs'));
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.scripts['verify:clicks'], 'node scripts/verify-click-census.mjs');
+  const census = read('scripts/verify-click-census.mjs');
+  for (const token of [
+    '连接中心', '资源中心', '平台链接', '接入与规则', '服务配置', 'MCP 接入',
+    '头部工具行不叠标题、不出界', '暗色抽屉表面是暗的（portal 令牌生效）', '刷新来源动作有反馈',
+  ]) {
+    assert.ok(census.includes(token), `点击普查缺覆盖：${token}`);
+  }
+});

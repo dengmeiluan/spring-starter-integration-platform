@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **58** 个脚本，其中 **0** 个缺头注释。
+共 **59** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -37,6 +37,7 @@
 | `verify-cancel.mjs` | 页面请求可取消门禁（2026-11-24）。 | Chrome / 自动起预览站 |
 | `verify-capability-visible.mjs` | 能力可见性验证（2026-11-15） | Chrome |
 | `verify-clean-clone.mjs` | 干净 clone 可构建性验证（2026-11-14） | — |
+| `verify-click-census.mjs` | 能力点击普查（2026-11-24，用户要求「mock 页面全部板块全部能力可复现点击」）。 | Chrome |
 | `verify-cls.mjs` | 加载期布局偏移（CLS）门禁（2026-11-24 v3.20）。 | Chrome / 自动起预览站 |
 | `verify-dbx-export.mjs` | DBX 一键导入配置导出 · 真实交互门禁（2026-11-24 v3.28）。 | Chrome / 自动起预览站 |
 | `verify-dbx-partner-pull.mjs` | 指定机器一键拉取的自证门禁（2026-11-24，零依赖、不出网）。 | — |

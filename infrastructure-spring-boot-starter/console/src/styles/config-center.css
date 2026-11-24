@@ -696,3 +696,28 @@
 .cc-tree-val{color:var(--qh-primary);overflow-wrap:anywhere}
 .cc-tree-row.is-hit{background:var(--qh-warning-bg)}
 .cc-tree-row.is-cur{outline:2px solid var(--qh-warning)}
+
+/* 2026-11-24（用户截图：按钮盖住 Data ID）：extra 工具行内在宽度实测 1037px，
+   在默认 860px 抽屉里既溢出右缘 177px、又压到标题上。头部改成「标题一行、
+   工具一行」，工具行自身 wrap（Space wrap 已开）——任何抽屉宽度都不再叠字。 */
+.config-content-drawer .ant-drawer-header {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  align-items: flex-start;
+}
+.config-content-drawer .ant-drawer-header-title {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.config-content-drawer .ant-drawer-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.config-content-drawer .ant-drawer-extra {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.config-content-drawer .ant-drawer-extra > .ant-space {
+  width: 100%;
+}

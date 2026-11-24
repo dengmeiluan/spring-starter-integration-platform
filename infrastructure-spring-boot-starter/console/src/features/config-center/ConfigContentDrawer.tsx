@@ -684,6 +684,7 @@ export default function ConfigContentDrawer({
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
   return (
     <Drawer
+      className="config-content-drawer"
       open={open}
       onClose={onClose}
       // 2026-11-21 W-F1：默认宽加 100vw 钳制——窄视口/宿主 606px iframe 里裸 860 直接

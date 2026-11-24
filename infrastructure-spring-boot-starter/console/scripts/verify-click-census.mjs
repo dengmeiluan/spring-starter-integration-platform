@@ -1,0 +1,470 @@
+#!/usr/bin/env node
+/**
+ * **能力点击普查**（2026-11-24，用户要求「mock 页面全部板块全部能力可复现点击」）。
+ *
+ * 与其它门禁的分工：
+ *   - `verify:pages-render`：页面能渲染；
+ *   - `verify-error-state`：失败态有出口；
+ *   - 本脚本：**逐个能力入口真点**——弹层/抽屉/菜单要真的打开且有内容，
+ *     不是「按钮存在」就算数。mock 少一个端点，这里就会看到空面板。
+ *
+ * 纪律：
+ *   - 破坏性动作（删除/撤销/发布）只验到「确认步」，随后取消，不落库；
+ *   - 断言看「可观察结果」：弹层可见 + 正文字数 + 关键文案/行数；
+ *   - 每步失败输出一条诊断（层数/正文前 120 字），便于定位是 UI 还是 mock。
+ *
+ * 前置：`npm run build && FLAT_PREVIEW_PORT=8898 npm run preview`（本脚本自起 Chrome）。
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const PORT = Number(process.env.FLAT_PREVIEW_PORT || 8898);
+const DP = Number(process.env.CLICK_DEBUG_PORT || 9345);
+const FAIL_FAST = process.env.CLICK_FAIL_FAST === '1';
+
+try {
+  const probe = await fetch(`http://127.0.0.1:${PORT}/index.html`);
+  if (!probe.ok) throw new Error(String(probe.status));
+} catch {
+  console.error(`  ✗ 预览站未启动（http://127.0.0.1:${PORT}/index.html）`);
+  process.exit(1);
+}
+
+setTimeout(() => { console.log('  ✗ WATCHDOG'); process.exit(3); }, 240000);
+const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', [
+  '--remote-debugging-port=' + DP, '--headless=new', '--no-first-run', '--no-sandbox',
+  '--user-data-dir=' + process.cwd() + '/.tmp-chrome-clickcensus', 'about:blank',
+], { stdio: 'ignore' });
+let page = null;
+for (let i = 0; i < 40 && !page; i += 1) {
+  try {
+    const targets = await (await fetch(`http://127.0.0.1:${DP}/json/list`)).json();
+    page = targets.find((t) => t.type === 'page');
+  } catch { /* wait */ }
+  if (!page) await sleep(500);
+}
+if (!page) { console.error('  ✗ Chrome 未就绪'); process.exit(2); }
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', reject); });
+let seq = 0; const pending = new Map();
+ws.addEventListener('message', (event) => {
+  const m = JSON.parse(event.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+});
+const send = (method, params = {}) => new Promise((resolve) => {
+  const id = ++seq; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params }));
+});
+const evalJs = async (expression) => (await send('Runtime.evaluate', {
+  expression, returnByValue: true, awaitPromise: true,
+})).result?.result?.value;
+
+await send('Runtime.enable'); await send('Page.enable');
+await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
+await send('Page.addScriptToEvaluateOnNewDocument', {
+  source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'preview-token'},version:0}));
+           localStorage.setItem('infra-console-theme','light');`,
+});
+
+const results = [];
+const record = (pageName, name, ok, detail = '') => {
+  results.push({ pageName, name, ok, detail });
+  console.log(`  ${ok ? 'PASS' : 'FAIL'}  [${pageName}] ${name}${detail ? ` — ${detail}` : ''}`);
+  if (!ok && FAIL_FAST) throw new Error(`${pageName}/${name}: ${detail}`);
+};
+
+/** 关闭任意浮层（抽屉/弹窗/下拉/气泡）。 */
+const dismiss = async () => {
+  // 先点最上层遮罩（antd Drawer/Modal 的 maskClosable）；命令面板这类无关闭钮的层靠它
+  await evalJs(`(() => {
+    const masks = [...document.querySelectorAll('.ant-drawer-mask, .ant-modal-mask')].filter((n) => n.getClientRects().length);
+    const top = masks[masks.length - 1];
+    if (top) top.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  })()`);
+  await sleep(250);
+  await evalJs(`(() => {
+    for (const sel of ['.ant-drawer-close', '.ant-modal-close', '.ant-popconfirm-buttons button:not(.ant-btn-primary)']) {
+      const el = [...document.querySelectorAll(sel)].find((n) => n.getClientRects().length);
+      if (el) { el.click(); return; }
+    }
+  })()`);
+  await sleep(250);
+  await evalJs(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }))`);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await sleep(350);
+};
+
+/** 按可见文本点击最内层可点元素；返回是否点到。 */
+const clickText = async (patternSource, { scope = 'body', flags = '' } = {}) => evalJs(`(() => {
+  const re = new RegExp(${JSON.stringify(patternSource)}, ${JSON.stringify(flags)});
+  const root = document.querySelector(${JSON.stringify(scope)}) || document.body;
+  const candidates = [...root.querySelectorAll('button, [role=button], [role=menuitem], [role=tab], a, li')]
+    .filter((el) => el.getClientRects().length && re.test(((el.innerText || '').trim() || el.getAttribute('aria-label') || '').trim()));
+  // 取最内层（优先没有可点后代的）
+  const inner = candidates.filter((el) => !candidates.some((other) => other !== el && el.contains(other)));
+  const target = inner[0] || candidates[0];
+  if (!target) return false;
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+
+/** 侦察：某选择器的可见数量 / 首个可见元素正文。 */
+const visibleCount = async (selector) => Number(await evalJs(
+  `[...document.querySelectorAll(${JSON.stringify(selector)})].filter((n) => n.getClientRects().length).length`,
+) || 0);
+const visibleText = async (selector) => String(await evalJs(`(() => {
+  const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((n) => n.getClientRects().length);
+  return el ? (el.innerText || '').replace(/\\s+/g, ' ') : '';
+})()`) || '');
+
+const openRoute = async (route, readySelector) => {
+  await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?t=${Date.now()}#/${route}` });
+  for (let i = 0; i < 48; i += 1) {
+    const ready = await evalJs(`location.hash === '#/${route}' && !document.querySelector('.ant-skeleton, .infra-resource-skeleton') && document.querySelectorAll(${JSON.stringify(readySelector)}).length > 0`);
+    if (ready) break;
+    await sleep(250);
+  }
+  await sleep(500);
+};
+
+/** 通用：点入口 → 期望出现某层 → 断言正文。 */
+const probeLayer = async (pageName, entryPattern, {
+  layer = '.ant-drawer, .ant-modal, .ant-popover, .ant-dropdown, .ant-popconfirm',
+  name = entryPattern, minChars = 20, must = [], scope = 'body', wait = 900,
+} = {}) => {
+  const clicked = await clickText(entryPattern, { scope });
+  await sleep(wait);
+  const layerText = await visibleText(layer);
+  const opened = layerText.length > 0;
+  const missing = must.filter((token) => !layerText.includes(token));
+  record(pageName, name,
+    clicked && opened && layerText.length >= minChars && missing.length === 0,
+    !clicked ? '入口未找到' : !opened ? '未弹出' : missing.length ? `缺文案:${missing.join('|')}（正文 ${layerText.slice(0, 100)}）` : '');
+  return layerText;
+};
+
+/* ── 全局：左轨折叠 / 主题切换（用户最初两条报障的能力本身）────── */
+const spineBefore = await evalJs(`document.querySelector('.infra-spine')?.getBoundingClientRect().width || 0`);
+const spineToggle = await clickText('收起左侧导航|展开左侧导航');
+await sleep(500);
+const spineAfter = await evalJs(`document.querySelector('.infra-spine')?.getBoundingClientRect().width || 0`);
+record('全局', '左轨可折叠且宽度真变', spineToggle && Math.abs(spineAfter - spineBefore) > 80,
+  `${spineBefore} → ${spineAfter}`);
+await clickText('收起左侧导航|展开左侧导航');
+await sleep(400);
+const themeClicked = await clickText('切换深色主题|切换浅色主题');
+await sleep(700);
+let themeDark = await evalJs(`document.documentElement.dataset.theme || document.documentElement.getAttribute('data-theme')`);
+if (themeDark !== 'dark') {
+  await clickText('切换深色主题|切换浅色主题');
+  await sleep(700);
+  themeDark = await evalJs(`document.documentElement.dataset.theme || document.documentElement.getAttribute('data-theme')`);
+}
+record('全局', '主题切换生效', themeClicked && themeDark === 'dark', String(themeDark));
+if (themeDark === 'dark') await clickText('切换深色主题|切换浅色主题');
+await sleep(400);
+
+/* ── 连接中心 ─────────────────────────────────────────────── */
+await openRoute('connections', 'tbody tr.ant-table-row');
+await probeLayer('连接中心', '^更多筛选', { name: '更多筛选弹层', must: ['Provider'] });
+await dismiss();
+await probeLayer('连接中心', '^列设置', { name: '列设置弹层', must: ['列'] });
+await dismiss();
+await probeLayer('连接中心', '^导出表格', { name: '导出菜单', layer: '.ant-dropdown' });
+await dismiss();
+await probeLayer('连接中心', '^自动刷新', { name: '自动刷新菜单', layer: '.ant-dropdown', must: ['刷新'] });
+await dismiss();
+await probeLayer('连接中心', '^视图$|^常用视图', { name: '常用视图弹层' });
+await dismiss();
+
+const connDrawerOpened = await evalJs(`(() => {
+  const row = document.querySelector('tbody tr.ant-table-row');
+  if (!row) return false;
+  row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(1200);
+const connDrawerText = await visibleText('.ant-drawer-body');
+record('连接中心', '行详情抽屉', connDrawerOpened && connDrawerText.includes('连接坐标') && connDrawerText.includes('验证历史'),
+  connDrawerText.slice(0, 120));
+
+const foldOpened = await evalJs(`(() => {
+  const head = [...document.querySelectorAll('.ant-drawer .connection-drawer-fold-head')].find((n) => n.innerText.includes('同源资源'));
+  if (!head) return false;
+  head.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(2200);
+const relatedText = await visibleText('.ant-drawer-body');
+record('连接中心', '同源资源展开有行', foldOpened && !/同源资源\s*-\s*同源配置/.test(relatedText) && /处位置|条/.test(relatedText),
+  relatedText.slice(relatedText.indexOf('同源资源'), relatedText.indexOf('同源资源') + 120));
+await dismiss();
+
+// 复制客户端配置：剪贴板不可用时应落手工复制出口（弹层含 textarea），而不是静默无操作
+const copyClicked = await clickText('^复制首选客户端配置$');
+await sleep(900);
+const copyExit = await evalJs(`(() => {
+  const modal = [...document.querySelectorAll('.ant-modal, [role=dialog]')].some((n) => n.getClientRects().length);
+  const toast = [...document.querySelectorAll('.ant-message-notice, [class*=notice]')].some((n) => n.getClientRects().length);
+  return modal || toast;
+})()`);
+record('连接中心', '复制配置有可见出口', copyClicked && copyExit, '');
+await dismiss();
+
+/* ── 资源中心 ─────────────────────────────────────────────── */
+await openRoute('resource-locator', 'tbody tr.ant-table-row');
+await probeLayer('资源中心', '^更多筛选', { name: '更多筛选弹层' });
+await dismiss();
+await probeLayer('资源中心', '^列设置', { name: '列设置弹层' });
+await dismiss();
+await probeLayer('资源中心', '^导出$', { name: '导出菜单', layer: '.ant-dropdown' });
+await dismiss();
+await probeLayer('资源中心', '^分布$', { name: '分布抽屉', minChars: 60 });
+await dismiss();
+const auditText = await probeLayer('资源中心', '^跨源与孤儿$', { name: '跨源与孤儿抽屉', minChars: 60 });
+record('资源中心', '跨源与孤儿有收养组', /quote_trade_order|quote_csci_notify/.test(auditText), auditText.slice(0, 120));
+await dismiss();
+
+const resRowOpened = await evalJs(`(() => {
+  // 消费组行：扫描状态页带「重扫此源」（Topic 行没有该按钮，用它验证单条重扫会被误判）
+  const cell = [...document.querySelectorAll('tbody td')].find((td) => td.innerText.includes('quote_notify_group'));
+  if (!cell) return false;
+  (cell.closest('tr') || cell).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(1500);
+const tabs = await evalJs(`[...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].map((t) => t.innerText.trim())`);
+record('资源中心', '消费组抽屉有四 tab', resRowOpened && Array.isArray(tabs) && tabs.includes('消费组详情'), JSON.stringify(tabs));
+const defClicked = await evalJs(`(() => {
+  const tab = [...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].find((t) => t.innerText.includes('消费组详情'));
+  if (!tab) return false;
+  tab.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(1000);
+const defText = await visibleText('.ant-drawer-body');
+record('资源中心', '消费组详情有滞后表', defClicked && defText.includes('total-lag'), defText.slice(0, 120));
+const metaClicked = await evalJs(`(() => {
+  const tab = [...document.querySelectorAll('.ant-drawer .ant-tabs-tab')].find((t) => t.innerText.includes('元信息'));
+  if (!tab) return false;
+  tab.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(1000);
+const panelText = await visibleText('.ant-drawer-body');
+record('资源中心', '实时面板有指标', metaClicked && panelText.includes('实时概览') && panelText.includes('QPS'), panelText.slice(0, 120));
+const scanTab = await clickText('^扫描状态$', { scope: '.ant-drawer' });
+await sleep(800);
+const rescanClicked = await clickText('^重扫此源$', { scope: '.ant-drawer' });
+await sleep(1500);
+const rescanToast = await evalJs(`document.body.innerText.includes('扫描完成') || document.body.innerText.includes('已刷新') || document.body.innerText.includes('成功')`);
+record('资源中心', '单条重扫有回执', scanTab && rescanClicked && rescanToast,
+  `tab=${!!scanTab} btn=${!!rescanClicked} toast=${!!rescanToast} body=${(await evalJs(`document.querySelector('.ant-drawer-body')?.innerText || ''`)).replace(/\s+/g, ' ').slice(0, 80)}`);
+await dismiss();
+// 刷新来源（此前缺 resource-locator:refresh 权限，按钮在预览站整块不渲染）。
+// 它是 WS 动作：有实时通道→进度抽屉；无通道（预览）→一条如实的失败提示。两者都算可复现。
+const refreshClicked = await clickText('^刷新来源$');
+await sleep(1400);
+const refreshExit = await evalJs(`(() => {
+  const drawer = [...document.querySelectorAll('.ant-drawer')].some((n) => n.getClientRects().length && /来源|刷新/.test(n.innerText || ''));
+  const toast = [...document.querySelectorAll('[role=status]')].map((n) => (n.innerText || '').trim()).join(' ');
+  return { drawer, toast: toast.replace(/\s+/g, ' ').slice(0, 80) };
+})()`);
+record('资源中心', '刷新来源动作有反馈', refreshClicked && (refreshExit.drawer || refreshExit.toast.length > 0),
+  refreshExit.drawer ? '进度抽屉' : refreshExit.toast);
+await dismiss();
+// 命令面板放最后：它是个无关闭钮的 Drawer，放过早会盖住后续抽屉读数
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'k', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: 2 });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'k', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers: 2 });
+await sleep(900);
+const paletteText = await visibleText('.command-palette-drawer, [class*=palette]');
+record('资源中心', '命令面板可打开', paletteText.length > 20, paletteText.slice(0, 100));
+await dismiss();
+
+/* ── 平台链接 ─────────────────────────────────────────────── */
+await openRoute('platform-links', 'button');
+await probeLayer('平台链接', '^新增链接', { name: '新增链接弹窗', must: ['条目名', '跳转地址'] });
+await dismiss();
+await probeLayer('平台链接', '^编\\s*辑$', { name: '编辑链接弹窗', must: ['编辑平台链接', '条目名'] });
+await dismiss();
+const showClicked = await clickText('^显示$');
+await sleep(900);
+const linksText = await evalJs(`(document.body.innerText || '').replace(/\\s+/g, ' ')`);
+record('平台链接', '凭据揭示显示演示值', showClicked && linksText.includes('demo-not-a-real-secret'), '');
+const hideClicked = await clickText('^立即隐藏$');
+await sleep(400);
+record('平台链接', '立即隐藏可还原', hideClicked && !(await evalJs(`document.body.innerText.includes('demo-not-a-real-secret')`)), '');
+const deleteClicked = await clickText('^删\\s*除$');
+await sleep(600);
+const confirmText = await visibleText('.ant-popconfirm');
+record('平台链接', '删除有确认步', deleteClicked && confirmText.length > 0, confirmText.slice(0, 80));
+await dismiss();
+const envConnClicked = await clickText('^看该环境的连接$');
+await sleep(800);
+const envConnHash = await evalJs('location.hash + location.search');
+record('平台链接', '看该环境的连接可跳转', envConnClicked && /#\/connections/.test(envConnHash), envConnHash.slice(0, 80));
+await openRoute('platform-links', 'button');
+const envResClicked = await clickText('^看该环境的资源$');
+await sleep(800);
+const envResHash = await evalJs('location.hash + location.search');
+record('平台链接', '看该环境的资源可跳转', envResClicked && /#\/resource-locator/.test(envResHash), envResHash.slice(0, 80));
+
+/* ── 接入与规则 ───────────────────────────────────────────── */
+await openRoute('sources', 'button');
+// 规则编辑器是**行内**面板（.sources-rule-editor），不是浮层：按正文增长与「重置」判。
+const ruleBefore = await visibleText('.sources-rule-editor');
+let ruleClicked = true;
+if (!ruleBefore.includes('重置')) {
+  ruleClicked = await clickText('^调整规则');
+  await sleep(900);
+}
+const ruleAfter = await visibleText('.sources-rule-editor');
+record('接入与规则', '规则编辑器可展开', ruleClicked && ruleAfter.includes('重置') && ruleAfter.includes('命中字段'),
+  `before=${ruleBefore.length} after=${ruleAfter.length}`);
+await dismiss();
+await probeLayer('接入与规则', '^明细$|^展开全部$', { name: '明细展开', minChars: 10 });
+await dismiss();
+const srcConnClicked = await clickText('^查连接$');
+await sleep(800);
+const srcConnHash = await evalJs('location.hash + location.search');
+record('接入与规则', '查连接可跳转', srcConnClicked && /#\/connections/.test(srcConnHash), srcConnHash.slice(0, 80));
+await openRoute('sources', 'button');
+const srcResClicked = await clickText('^查资源$');
+await sleep(800);
+const srcResHash = await evalJs('location.hash + location.search');
+record('接入与规则', '查资源可跳转', srcResClicked && /#\/resource-locator/.test(srcResHash), srcResHash.slice(0, 80));
+
+/* ── 服务配置 ─────────────────────────────────────────────── */
+await openRoute('config-center', 'button');
+const contentOpened = await clickText('^quote-trade-service\\.properties');
+await sleep(1600);
+const contentText = await visibleText('.ant-drawer-body');
+record('服务配置', '原文抽屉有内容', contentOpened && contentText.includes('设计评审用的合成内容'),
+  contentText.slice(0, 140));
+// 头部几何：extra 工具行必须在标题行下方，且不超出抽屉右缘（用户截图：按钮压住 Data ID）
+const headerGeom = await evalJs(`JSON.stringify((() => {
+  const content = document.querySelector('.config-content-drawer');
+  const header = document.querySelector('.config-content-drawer .ant-drawer-header');
+  const title = document.querySelector('.config-content-drawer .ant-drawer-title');
+  const extra = document.querySelector('.config-content-drawer .ant-drawer-extra');
+  if (!content || !header || !title || !extra) return null;
+  const r = (n) => n.getBoundingClientRect();
+  return {
+    drawerRight: Math.round(r(content).right),
+    extraRight: Math.round(r(extra).right),
+    titleBottom: Math.round(r(title).bottom),
+    extraTop: Math.round(r(extra).top),
+    overlap: r(title).right > r(extra).left + 1 && r(title).bottom > r(extra).top + 1,
+  };
+})())`);
+const geom = JSON.parse(headerGeom || 'null');
+record('服务配置', '头部工具行不叠标题、不出界', Boolean(geom) && !geom.overlap
+  && geom.extraTop >= geom.titleBottom - 2 && geom.extraRight <= geom.drawerRight + 1,
+  JSON.stringify(geom));
+await dismiss();
+
+// 写侧入口是**行右键「编辑内容」**（按钮不常驻，权限门在菜单项）；用 ORDER_GROUP 的非 public 文件验证
+const menuOpened = await evalJs(`(() => {
+  const btn = [...document.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('quote-gateway.properties'));
+  if (!btn) return false;
+  btn.scrollIntoView({ block: 'center' });
+  const r = btn.getBoundingClientRect();
+  btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 12, clientY: r.top + 8 }));
+  return true;
+})()`);
+await sleep(700);
+const menuText = await visibleText('.ant-dropdown, [role=menu], [class*=context-menu]');
+const editClicked = await clickText('编辑内容', { scope: '.ant-dropdown, [role=menu], [class*=context-menu]' });
+await sleep(1600);
+const editText = await visibleText('.ant-drawer, .ant-modal');
+record('服务配置', '配置编辑入口可打开', menuOpened && menuText.includes('编辑内容') && editClicked
+  && /发布|保存/.test(editText) && editText.length > 60, editText.slice(0, 120));
+await dismiss();
+await clickText('^quote-trade-service\.properties');
+await sleep(1500);
+const auditTab = await clickText('发布流水|历史|监听|引用', { scope: '.ant-drawer' });
+await sleep(1200);
+const auditPanelText = await visibleText('.ant-drawer-body');
+record('服务配置', '抽屉内审计/历史面板可用', auditTab && auditPanelText.length > 80, auditPanelText.slice(0, 120));
+await dismiss();
+await probeLayer('服务配置', '^发布流水', { name: '发布流水抽屉', minChars: 60, must: ['quote-trade-service.properties'] });
+await dismiss();
+await probeLayer('服务配置', '^整组对比', { name: '整组对比抽屉', minChars: 40 });
+await dismiss();
+await probeLayer('服务配置', '^环境矩阵', { name: '环境矩阵抽屉', minChars: 40 });
+await dismiss();
+// 暗色：portal 根必须拿到暗色 --ant-*（宿主深色下抽屉此前整块发白）
+await clickText('切换深色主题|切换浅色主题');
+await sleep(600);
+await clickText('^quote-gateway\.properties');
+await sleep(1500);
+const darkDrawerRaw = await evalJs(`JSON.stringify((() => {
+  const root = document.querySelector('.ant-drawer');
+  const header = document.querySelector('.ant-drawer-header');
+  const body = document.querySelector('.ant-drawer-body');
+  const code = document.querySelector('.ant-drawer pre, .ant-drawer [class*=code]');
+  return {
+    theme: document.documentElement.dataset.theme || document.documentElement.getAttribute('data-theme'),
+    hasRoot: Boolean(root),
+    token: root ? getComputedStyle(root).getPropertyValue('--ant-color-bg-container').trim() : '',
+    bg: header ? getComputedStyle(header).backgroundColor : '',
+    bodyBg: body ? getComputedStyle(body).backgroundColor : '',
+    codeBg: code ? getComputedStyle(code).backgroundColor : '',
+  };
+})())`);
+const darkDrawer = JSON.parse(darkDrawerRaw || 'null') || { theme: 'missing', token: '', bg: '' };
+const luma = (css) => {
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css || '');
+  return m ? (Number(m[1]) + Number(m[2]) + Number(m[3])) / 765 : null;
+};
+darkDrawer.headerLum = luma(darkDrawer.bg);
+darkDrawer.bodyLum = luma(darkDrawer.bodyBg);
+record('服务配置', '暗色抽屉表面是暗的（portal 令牌生效）',
+  darkDrawer.theme === 'dark' && Boolean(darkDrawer.token) && (darkDrawer.headerLum ?? 1) < 0.4
+    && (darkDrawer.bodyLum ?? (darkDrawer.headerLum ?? 1)) < 0.5,
+  JSON.stringify(darkDrawer).slice(0, 200));
+await dismiss();
+await clickText('切换深色主题|切换浅色主题');
+await sleep(500);
+
+/* ── MCP 接入 ─────────────────────────────────────────────── */
+await openRoute('mcp', '[role=tab]');
+for (const [label, token] of [['02', '工具目录'], ['03', '客户端接入'], ['04', '密钥'], ['05', '调用审计']]) {
+  const clicked = await clickText(`^${label}`);
+  await sleep(1200);
+  const body = await visibleText('.infra-console-main, main, body');
+  record('MCP 接入', `tab ${label} 可切到${token}`, clicked && body.includes(token), '');
+}
+// 签发是**行内**卡片（section.mcp-form「签发新 key」），不是抽屉；先断言字段组，再收起。
+const issueClicked = await clickText('^签发密钥$');
+await sleep(1200);
+const issueText = await visibleText('section.mcp-form');
+record('MCP 接入', '签发密钥面板可打开', issueClicked && issueText.includes('签发新 key') && issueText.includes('名称') && issueText.includes('工具白名单'),
+  issueText.slice(0, 140));
+await clickText('^收起$', { scope: 'section.mcp-form' });
+await sleep(400);
+// 体检结论落在行内 .mcp-verdict（role=status）；从总览 tab 起跑（换 tab 后按钮不在原位）。
+await openRoute('mcp', '[role=tab]');
+await clickText('^01');
+await sleep(900);
+const doctorClicked = await clickText('^运行体检$');
+await sleep(2000);
+const doctorText = await visibleText('.mcp-verdict');
+record('MCP 接入', '运行体检有结论', doctorClicked && doctorText.length > 20, doctorText.slice(0, 140));
+const selfCheckClicked = await clickText('^协议自检$');
+await sleep(1500);
+const selfCheckText = await visibleText('.mcp-verdict, .ant-drawer, .ant-modal, [class*=protocol]');
+record('MCP 接入', '协议自检有结果', selfCheckClicked && selfCheckText.length > 20, selfCheckText.slice(0, 140));
+await dismiss();
+
+/* ── 汇总 ─────────────────────────────────────────────────── */
+ws.close();
+if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore' });
+else chrome.kill('SIGKILL');
+const failed = results.filter((r) => !r.ok);
+console.log(`\n=== 点击普查：${results.length - failed.length}/${results.length} 通过 ===`);
+if (failed.length) {
+  failed.forEach((r) => console.log(`  失败：${r.pageName} / ${r.name} — ${r.detail || ''}`));
+  process.exit(1);
+}
+process.exit(0);

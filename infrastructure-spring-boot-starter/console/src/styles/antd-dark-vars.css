@@ -1,7 +1,19 @@
 /* 第六十八轮：antd 暗色变量静态覆盖表——由 perf/gen-dark-vars.mjs 对真实亮→暗
    切换 diff 生成（379 项）。ConfigProvider 主题恒定后，主题切换
    仅翻 data-theme 属性（纯 CSS 级联，React 零参与）。令牌变化时需重新生成。 */
-html[data-theme='dark'] [class*='css-var-'] {
+/* 2026-11-24：antd 的 Drawer/Modal/Dropdown 是 React portal 到 body 的，落在
+   `.css-var-*` 容器**外面**——宿主深色主题下这些面拿不到暗色 --ant-*，整块发白
+   （用户截图：配置原文/资源详情抽屉）。把同一套暗色令牌挂到 portal 根上。 */
+html[data-theme='dark'] [class*='css-var-'],
+html[data-theme='dark'] .ant-drawer,
+html[data-theme='dark'] .ant-modal-root,
+html[data-theme='dark'] .ant-popover,
+html[data-theme='dark'] .ant-dropdown,
+html[data-theme='dark'] .ant-select-dropdown,
+html[data-theme='dark'] .ant-picker-dropdown,
+html[data-theme='dark'] .ant-tooltip,
+html[data-theme='dark'] .ant-message,
+html[data-theme='dark'] .ant-notification {
   --ant-blue-1: #111a2c;
   --ant-blue-10: #b7dcfa;
   --ant-blue-2: #112545;

@@ -73,7 +73,21 @@ const request = axios.create({
  * 长导出也不会在后台空耗连接。取消错误在拦截器里静默，不弹「已取消」。
  */
 let navigationAbort = new AbortController();
+/**
+ * 只有**真正换页**才轮换。
+ *
+ * <p>踩过的坑（2026-11-24 宿主会话闸门实测）：首屏加载时壳会把 hash 从空补成
+ * `#\/connections` 之类，`hashchange` 照样触发——若无脑轮换，首屏自己的 session/
+ * 列表请求立刻被掐掉，页面落到「会话或权限状态不可用」，看起来像鉴权坏了。
+ * 判据：记录上一次导航键（pathname + search + hash），键真的变了才轮换。
+ */
+let navigationKey = typeof window === 'undefined' ? '' : window.location.pathname + window.location.search + window.location.hash;
 const rotateNavigationAbort = () => {
+  const nextKey = window.location.pathname + window.location.search + window.location.hash;
+  if (nextKey === navigationKey) {
+    return;
+  }
+  navigationKey = nextKey;
   navigationAbort.abort();
   navigationAbort = new AbortController();
 };
