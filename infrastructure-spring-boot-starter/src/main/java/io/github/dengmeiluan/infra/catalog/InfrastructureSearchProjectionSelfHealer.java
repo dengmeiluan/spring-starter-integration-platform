@@ -10,7 +10,10 @@ import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceSearchDoc;
+
 import java.sql.SQLException;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -137,11 +140,57 @@ public class InfrastructureSearchProjectionSelfHealer {
                 }
             }
         }
+        // 写路径探测（2026-11-24 线上实测）：读健康 ≠ 可写——BM25 索引页损坏只在
+        // INSERT/UPDATE 时暴露（实测 upsert 报 assertion，读路径全绿）。写一条
+        // 哨兵行再删除：幂等、只碰自造 identity、不改任何真实数据。
         if (corruption == null) {
-            log.info("[Infra] 检索投影探针通过（触发={}）", trigger);
+            try {
+                probeWritability(origin);
+            } catch (RuntimeException writeFailure) {
+                if (isStorageCorruption(writeFailure)) {
+                    corruption = writeFailure;
+                } else {
+                    log.warn("[Infra] 检索投影写入探针失败（非存储损坏，不自愈）type={} sqlState={}：{}",
+                            writeFailure.getClass().getSimpleName(), sqlStateOf(writeFailure),
+                            safeMessage(writeFailure));
+                }
+            }
+        }
+        if (corruption == null) {
+            log.info("[Infra] 检索投影探针通过（读写皆可，触发={}）", trigger);
             return false;
         }
         return heal(trigger, corruption);
+    }
+
+    /** 哨兵 identity：只由本探针使用，扫描/对账永不产出该值。 */
+    static final String PROBE_IDENTITY = "__infra-projection-write-probe__";
+
+    private void probeWritability(InfrastructureCatalogOrigin origin) {
+        InfrastructureResourceSearchDoc sentinel = new InfrastructureResourceSearchDoc();
+        sentinel.setCatalogOrigin(origin);
+        sentinel.setLogicalIdentity(PROBE_IDENTITY);
+        sentinel.setSearchText(PROBE_IDENTITY);
+        sentinel.setNameExact(PROBE_IDENTITY);
+        sentinel.setAliasText(PROBE_IDENTITY);
+        sentinel.setProductType(InfrastructureProductType.MYSQL);
+        sentinel.setResourceType(InfrastructureResourceType.INSTANCE);
+        sentinel.setEnvironments(new String[0]);
+        sentinel.setActive(Boolean.TRUE);
+        sentinel.setDisplayName(PROBE_IDENTITY);
+        sentinel.setMemberCount(Integer.valueOf(0));
+        sentinel.setInstanceCount(Integer.valueOf(0));
+        try {
+            docMapper.upsertBatch(Collections.singletonList(sentinel));
+        } finally {
+            try {
+                docMapper.deleteByIdentities(origin,
+                        Collections.singletonList(PROBE_IDENTITY));
+            } catch (RuntimeException cleanupFailure) {
+                log.debug("[Infra] 写探针哨兵清理失败（下轮探针会覆盖）：{}",
+                        safeMessage(cleanupFailure));
+            }
+        }
     }
 
     private boolean heal(String trigger, RuntimeException probeFailure) {

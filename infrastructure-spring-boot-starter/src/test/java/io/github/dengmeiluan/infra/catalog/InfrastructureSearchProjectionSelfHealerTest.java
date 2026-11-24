@@ -206,6 +206,63 @@ class InfrastructureSearchProjectionSelfHealerTest {
     }
 
     @Test
+    void writeProbeCatchesCorruptionThatReadsMiss() {
+        // 2026-11-24 线上实测：读全绿、写(upsert)才报 assertion——只读探针会永远漏判。
+        InfrastructureResourceSearchDocMapper mapper =
+                mock(InfrastructureResourceSearchDocMapper.class);
+        InfraSearchDocMaintainer maintainer = mock(InfraSearchDocMaintainer.class);
+        InfrastructureCatalogRuntime runtime = mock(InfrastructureCatalogRuntime.class);
+        when(runtime.origin()).thenReturn(InfrastructureCatalogOrigin.REAL);
+        when(mapper.selectPage(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.Collections.emptyList());
+        when(mapper.count(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(0L);
+        org.mockito.Mockito.doThrow(
+                new DataAccessResourceFailureException("### Error updating database.",
+                        sql("assertion `left == right` failed", "XX000")))
+                .when(mapper).upsertBatch(org.mockito.ArgumentMatchers.anyList());
+        InfrastructureSearchProjectionSelfHealer healer =
+                new InfrastructureSearchProjectionSelfHealer(mapper, maintainer, runtime,
+                        System::currentTimeMillis);
+
+        assertTrue(healer.probeAndHeal("test"),
+                "写探针必须能发现只读看不见的损坏");
+        verify(mapper).truncateProjection();
+        verify(maintainer).rebuildProjection(InfrastructureCatalogOrigin.REAL);
+    }
+
+    @Test
+    void writeProbeCleansUpSentinelAndIsNotCorruptionWhenHealthy() {
+        InfrastructureResourceSearchDocMapper mapper =
+                mock(InfrastructureResourceSearchDocMapper.class);
+        InfraSearchDocMaintainer maintainer = mock(InfraSearchDocMaintainer.class);
+        InfrastructureCatalogRuntime runtime = mock(InfrastructureCatalogRuntime.class);
+        when(runtime.origin()).thenReturn(InfrastructureCatalogOrigin.REAL);
+        when(mapper.selectPage(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.Collections.emptyList());
+        when(mapper.count(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(0L);
+        InfrastructureSearchProjectionSelfHealer healer =
+                new InfrastructureSearchProjectionSelfHealer(mapper, maintainer, runtime,
+                        System::currentTimeMillis);
+
+        assertFalse(healer.probeAndHeal("test"));
+        // 哨兵必须被删掉（不得在投影表里留痕）
+        verify(mapper).deleteByIdentities(InfrastructureCatalogOrigin.REAL,
+                java.util.Collections.singletonList(
+                        InfrastructureSearchProjectionSelfHealer.PROBE_IDENTITY));
+        verify(mapper, never()).truncateProjection();
+    }
+
+    @Test
     void nonRealOriginIsNeverTouched() {
         InfrastructureResourceSearchDocMapper mapper =
                 mock(InfrastructureResourceSearchDocMapper.class);
