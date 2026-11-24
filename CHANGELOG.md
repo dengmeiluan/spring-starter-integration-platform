@@ -8,6 +8,16 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 新增/修复（2.0.131 微信/移动 WebView 基线 · 2026-11-24）
+
+- **微信/iOS 抖动三源收口**：`viewport` 补 `viewport-fit=cover`（此前底部导航的
+  `env(safe-area-inset-bottom)` 恒 0）；`html` 锁 `-webkit-text-size-adjust:100%`
+  （微信字体放大不再撑破紧凑布局）；窄档可编辑控件 16px（<16px 聚焦会触发 iOS/微信
+  自动放大=「点一下整页抖一下」）；去 `-webkit-tap-highlight-color`（安卓点击灰闪）。
+  390 实测：viewport 含 cover、text-size-adjust=100%、tap 透明、scrollWidth=clientWidth=390；
+  密度 6/6、四档可达 240/240。
+- **lint 基线回归 0**：`McpAccessPage` 多余依赖 `notify`（模块级稳定引用）移除。
+
 ### 新增/修复（2.0.130 取消回执语义 + 生产真机闭环 · 2026-11-24）
 
 - **在飞取消的回执改为 `REQUEST_CANCELLED`**：生产实测内容扫描（1957ms）进行中按协议取消，

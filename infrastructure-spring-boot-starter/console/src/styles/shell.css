@@ -1,3 +1,14 @@
+/* 微信/移动 WebView 基线（2026-11-24）：
+   ① viewport-fit=cover（index.html）后 env(safe-area-inset-*) 才非零，底部导航的
+      safe-area padding 才真正生效；
+   ② iOS/微信的「字体放大」会整体放大 text-size，紧凑控制台会被撑破——锁 100%；
+   ③ 安卓 WebView 点击灰色高亮在开合/抽屉上表现为「闪一下」，统一去掉。 */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* 壳层 —— 坐标台（2026-11-14 v3）：横向顶栏退役，88px 左轨承担身份与导航。
    左轨 = 品牌刻度标 / 三项导航（图标 + 10.5px 标签）/ 底部速查与主题。
    垂直空间全部让给数据面：这是「仪器」与「后台」在壳层的分界。 */

@@ -1578,3 +1578,13 @@ body .infra-console-shell .infra-spine.is-collapsed .infra-spine-foot {
 body .infra-console-shell .infra-spine-collapse.ant-btn {
   color: var(--qh-text-tertiary);
 }
+
+/* 2026-11-24 微信/iOS：可编辑控件字号 <16px 时，聚焦会触发页面自动放大（表现为
+   「点一下搜索整页抖一下」）。窄档统一 16px；宽度/高度/间距不变，视觉密度靠布局而非字号。 */
+@media (max-width: 640px) {
+  body .infra-console-shell input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  body .infra-console-shell textarea,
+  body .infra-console-shell select {
+    font-size: 16px;
+  }
+}

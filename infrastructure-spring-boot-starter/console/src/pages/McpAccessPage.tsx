@@ -2983,7 +2983,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
     } finally {
       setIssuingExportToken(false);
     }
-  }, [notify]);
+  }, []);
 
   const runDoctor = useCallback(async () => {
     setDoctorRunning(true);

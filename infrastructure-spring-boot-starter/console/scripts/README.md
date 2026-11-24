@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **61** 个脚本，其中 **0** 个缺头注释。
+共 **62** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -53,6 +53,7 @@
 | `verify-host-mcp-cancel.mjs` | 宿主 MCP「可取消 + 异步续传」真机验收（2026-11-24）。 | 宿主在跑 |
 | `verify-host-mcp-closure.mjs` | 宿主（quotehub）内「基础设施 MCP 能力闭环」验收（2026-11-24）。 | 宿主在跑 |
 | `verify-host-session-gate.mjs` | 宿主会话闸门的端到端校验：故意用无效 token，验证「错误路径是否诚实」。 | Chrome / 宿主在跑 |
+| `verify-host-testdata.mjs` | 宿主 MCP「测试数据面能力」真机门禁（2026-11-24）。 | 宿主在跑 |
 | `verify-host.mjs` | 宿主真机复验一条命令：产物指纹 + 会话闸门。 | 宿主在跑 |
 | `verify-jitter-stability.mjs` | 全站抖动稳定性门禁（2026-11-23 v3.3）。 | Chrome |
 | `verify-load-budget.mjs` | 2 秒体验预算（2026-11-23 用户硬指标）： | Chrome |
