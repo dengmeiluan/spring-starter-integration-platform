@@ -61,6 +61,11 @@ try {
   for (let i = 0; i < 60 && !target; i += 1) {
     try {
       target = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()).find((x) => x.type === 'page');
+      // Chrome 158 headless 启动后可以**没有任何 page target**（/json/list = []），
+      // 只等列表会一直空转；主动开一个关于空白的页。
+      if (!target) {
+        target = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();
+      }
     } catch { /* 还没起来 */ }
     if (!target) await sleep(300);
   }
