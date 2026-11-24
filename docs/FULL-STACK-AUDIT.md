@@ -82,6 +82,7 @@
 | 发布 | quotehub 生产 **20261125004927**（starter **2.0.132.RELEASE**） | 远端复核：`/quotehub/api/app/version`=20261125004927；已服务 `assets/index-CrWXR7K7.js` 含 `2.0.132.RELEASE`；已服务 `assets/index-QEYomCUY.css` 含 `:where(.ant-select-dropdown,…){transition-property:opacity!important;transition-duration:.2s!important}`；本机 4585/0、jar 无 BOOT-INF |
 | 全量门禁 | 2.0.132 构建后逐条复跑 | **load-budget 29/29 ≤2s**、**clicks 119/119**、prefs/cls/jitter 全通过、density 6/6、pages-render 36/36、capability 23/23、dbx 6/6、mcp-export-token 6/6、stale-guard 3/3、cancel 14/14、**demo 6/6 且真实出网 0**、reduce-motion 9/9、stdio 桥 45/45、EXE 85.4MB 冒烟通过 |
 | 假红归因 | 首轮 clicks 8 项暗色失败 | 并行会话的普查进程共用预览 mock 互删内存态（门禁自身有互斥锁，本会话被挡后误判）。串行复跑 **119/119**，隔离探针实测主题切换 light→dark 正常 —— 记为并发污染而非缺陷 |
+| 390 窄档专项 | 新增 `verify:narrow-table` **8/8** | 连接表 390 真实形态是**卡片式行**（thead 全 0 高、前两列 0 宽折叠），据此判定：整页横向溢出 0、所有可见单元格右缘 ≤ 视口（maxRight=321 / vw=390）、点首行打开抽屉 rect 0,86→390,731 全宽在视口、抽屉内 7 个可点控件（按钮 + 折叠头 `div[role=button]`）**全部命中测试落在自身**。判据先经两次修正后再断言（首版取 0 宽表头 → 假红；次版按「最右 td」在卡片模式下取错块 → 改为卡片模式专用判据） |
 
 ## 1. 本轮已修复
 

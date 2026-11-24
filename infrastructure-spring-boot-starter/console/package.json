@@ -59,7 +59,8 @@
     "dbx:pull": "node scripts/dbx-partner-pull.mjs",
     "verify:clicks": "node scripts/verify-click-census.mjs",
     "verify:host-testdata": "node scripts/verify-host-testdata.mjs",
-    "verify:link-edit": "node scripts/verify-link-edit.mjs"
+    "verify:link-edit": "node scripts/verify-link-edit.mjs",
+    "verify:narrow-table": "node scripts/verify-narrow-table.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",
