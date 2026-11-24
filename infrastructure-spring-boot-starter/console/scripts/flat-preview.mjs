@@ -683,6 +683,17 @@ http.createServer(async (req, res) => {
       return json(res, { code: 200, data: mutated });
     }
     currentHeaders = req.headers || {};
+    /*
+     * 陈旧响应竞态的可测量化（2026-11-24）：FLAT_PREVIEW_CALLS_SLOW_KEY=<keyId> 时，
+     * 只让**该 key 的** /keys/calls 变慢（默认 1200ms）。用于真门禁复现
+     * 「先点 A（慢）再点 B（快）→ 晚到的 A 覆盖 B」这类串号缺陷；默认不设 = 零延迟。
+     */
+    const slowKey = process.env.FLAT_PREVIEW_CALLS_SLOW_KEY;
+    if (slowKey && path.endsWith('/infrastructure/mcp/keys/calls')
+        && search.get('keyId') === slowKey) {
+      const slowMs = Math.max(0, Number(process.env.FLAT_PREVIEW_CALLS_SLOW_MS || 1200));
+      await new Promise((resolve) => setTimeout(resolve, slowMs));
+    }
     const body = api(path, search, requestBody);
     // 2026-11-24：授权拒绝等需要真状态码（axios 只对 4xx 走 catch）——返回
     // { __status, __envelope } 即按该状态码发信封；与后端 Result 形状一致。

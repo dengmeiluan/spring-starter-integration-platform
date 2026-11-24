@@ -1768,31 +1768,51 @@ export default function McpAccessPage() {
 
   // ─────────────────────────── 数据加载 ───────────────────────────────────
 
+  /*
+   * 陈旧响应守卫（2026-11-24）：**页面所有请求都要能被后来的请求顶替**。
+   *
+   * <p>为什么必须有：审计页在两个 key 之间快速切换时，先发的那次更慢——
+   * 晚到的旧响应会把**新 key 的调用记录**覆盖成**旧 key 的**。数据会「串号」，
+   * 而且看起来完全正常（有行、有数据、不报错），是比白屏更难发现的一类缺陷。
+   * 做法：每次请求领一个单调序号，落地前比对；不等于当前序号就整段丢弃（含 loading 位）。
+   */
+  const overviewSeqRef = useRef(0);
+  const keysSeqRef = useRef(0);
+  const callsSeqRef = useRef(0);
+
   const loadOverview = useCallback(async () => {
+    const seq = ++overviewSeqRef.current;
     setOverviewLoading(true);
     setOverviewFailed(null);
     setOverviewDenied(false);
     setOverviewDisabled(false);
     try {
-      setOverview(await getMcpOverview());
+      const next = await getMcpOverview();
+      if (seq !== overviewSeqRef.current) return;
+      setOverview(next);
     } catch (error) {
+      if (seq !== overviewSeqRef.current) return;
       // 失败绝不落成空面板：空面板会被读成「没有工具 / 没有 key」
       setOverview(null);
       setOverviewFailed(errorText(error, '接口未返回可解析的 MCP 配置'));
       setOverviewDenied(isPermissionDenied(error));
       setOverviewDisabled(isFeatureDisabled(error));
     } finally {
-      setOverviewLoading(false);
+      if (seq === overviewSeqRef.current) {
+        setOverviewLoading(false);
+      }
     }
   }, []);
 
   const loadKeys = useCallback(async () => {
+    const seq = ++keysSeqRef.current;
     setKeysLoading(true);
     setKeysFailed(null);
     setKeysDenied(false);
     setKeysDisabled(false);
     try {
       const envelope = await listMcpKeys();
+      if (seq !== keysSeqRef.current) return;
       setKeys(envelope.keys);
       setCaller(envelope.caller);
       setLimits(envelope.limits);
@@ -1802,12 +1822,15 @@ export default function McpAccessPage() {
         ? current
         : envelope.keys[0]?.id ?? null));
     } catch (error) {
+      if (seq !== keysSeqRef.current) return;
       setKeys([]);
       setKeysFailed(errorText(error, '密钥台账未加载'));
       setKeysDenied(isPermissionDenied(error));
       setKeysDisabled(isFeatureDisabled(error));
     } finally {
-      setKeysLoading(false);
+      if (seq === keysSeqRef.current) {
+        setKeysLoading(false);
+      }
     }
   }, []);
 
@@ -1816,6 +1839,7 @@ export default function McpAccessPage() {
   const callFilterActive = callKeyword.trim() !== '' || callWindow !== 'all' || callStatus !== 'all' || callMinMs > 0;
 
   const loadCalls = useCallback(async (keyId?: string) => {
+    const seq = ++callsSeqRef.current;
     setCallsLoading(true);
     setCallsFailed(null);
     setCallsDenied(false);
@@ -1830,6 +1854,7 @@ export default function McpAccessPage() {
         ...(callStatus !== 'all' ? { status: callStatus } : {}),
         ...(callMinMs > 0 ? { minMs: callMinMs } : {}),
       });
+      if (seq !== callsSeqRef.current) return;
       setCalls(envelope.calls);
       setCallsScanned(envelope.scanned ?? envelope.calls.length);
       setCallsSource(envelope.source);
@@ -1846,12 +1871,15 @@ export default function McpAccessPage() {
       // 「已加载」只表示**真的取到了**；失败由 callsFailed / callsLoading 表达。
       setCallsLoaded(true);
     } catch (error) {
+      if (seq !== callsSeqRef.current) return;
       setCalls([]);
       setCallsFailed(errorText(error, '调用留档未加载'));
       setCallsDenied(isPermissionDenied(error));
       setCallsDisabled(isFeatureDisabled(error));
     } finally {
-      setCallsLoading(false);
+      if (seq === callsSeqRef.current) {
+        setCallsLoading(false);
+      }
     }
   }, [callKeyword, callWindow, callStatus, callMinMs]);
 
