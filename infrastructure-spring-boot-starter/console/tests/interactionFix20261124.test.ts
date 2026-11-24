@@ -69,7 +69,8 @@ test('MCP 工具 mock 必须带 inputSchema（否则「参数定义」表整块�
   assert.ok(toolCount >= 5, `工具数异常：${toolCount}`);
   assert.equal(schemaCount, toolCount, `inputSchema 数量 ${schemaCount} ≠ 工具数 ${toolCount}`);
   const census = read('scripts/verify-click-census.mjs');
-  for (const token of ['参数表跨行列对齐', '暗色扫面', '展开收起按钮两态不偏移']) {
+  for (const token of ['参数表跨行列对齐', '暗色扫面', '展开收起按钮两态不偏移',
+    '编辑→正式发布→回读生效全链', '签发→明文→台账→撤销全链', '新增→保存→出现→删除→消失全链']) {
     assert.ok(census.includes(token), `点击普查缺覆盖：${token}`);
   }
 });

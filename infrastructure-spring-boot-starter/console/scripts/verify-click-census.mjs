@@ -88,24 +88,26 @@ const record = (pageName, name, ok, detail = '') => {
 
 /** 关闭任意浮层（抽屉/弹窗/下拉/气泡）。 */
 const dismiss = async () => {
-  // 先点最上层遮罩（antd Drawer/Modal 的 maskClosable）；命令面板这类无关闭钮的层靠它
-  await evalJs(`(() => {
-    const masks = [...document.querySelectorAll('.ant-drawer-mask, .ant-modal-mask')].filter((n) => n.getClientRects().length);
-    const top = masks[masks.length - 1];
-    if (top) top.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  })()`);
-  await sleep(250);
-  await evalJs(`(() => {
-    for (const sel of ['.ant-drawer-close', '.ant-modal-close', '.ant-popconfirm-buttons button:not(.ant-btn-primary)']) {
-      const el = [...document.querySelectorAll(sel)].find((n) => n.getClientRects().length);
-      if (el) { el.click(); return; }
-    }
-  })()`);
-  await sleep(250);
-  await evalJs(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }))`);
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-  await sleep(350);
+  // 多轮收敛：抽屉/弹窗点遮罩+关闭钮；popover/dropdown/select 只有在**外部 mousedown**
+  // 时才关闭（Esc 不会送给它们）——不补这一下，浮层会跨探针累积，后面量到的「弹层
+  // 位置」可能还是上一条探针的（实测：更多筛选的锚点读数落在列设置弹层上）。
+  for (let round = 0; round < 3; round += 1) {
+    await evalJs(`(() => {
+      const masks = [...document.querySelectorAll('.ant-drawer-mask, .ant-modal-mask')].filter((n) => n.getClientRects().length);
+      const top = masks[masks.length - 1];
+      if (top) top.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      for (const sel of ['.ant-drawer-close', '.ant-modal-close', '.ant-popconfirm-buttons button:not(.ant-btn-primary)']) {
+        const el = [...document.querySelectorAll(sel)].find((n) => n.getClientRects().length);
+        if (el) { el.click(); return; }
+      }
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 }));
+      document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 2, clientY: 2 }));
+      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 2, clientY: 2 }));
+    })()`);
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(300);
+  }
 };
 
 /** 按可见文本点击最内层可点元素；返回是否点到。 */
@@ -552,6 +554,52 @@ await probeLayer('平台链接', '^新增链接', { name: '新增链接弹窗', 
 await dismiss();
 await probeLayer('平台链接', '^编\\s*辑$', { name: '编辑链接弹窗', must: ['编辑平台链接', '条目名'] });
 await dismiss();
+
+// 平台链接写路径全链：新增 → 保存 → 列表出现 → 删除 → 列表消失（mock 真改内存态）
+const fillLabeled = async (labelText, value) => {
+  const focused = await evalJs(`(() => {
+    const labels = [...document.querySelectorAll('.ant-modal label, .ant-drawer label')].filter((n) => n.getClientRects().length);
+    const label = labels.find((n) => (n.innerText || '').trim().startsWith(${JSON.stringify(labelText)}));
+    if (!label) return false;
+    const input = label.querySelector('input, textarea') || (label.htmlFor ? document.getElementById(label.htmlFor) : null);
+    if (!input) return false;
+    input.focus();
+    return true;
+  })()`);
+  if (focused) await send('Input.insertText', { text: value });
+  return focused;
+};
+const newLinkName = `e2e-link-${Date.now().toString().slice(-6)}`;
+await clickText('^新增链接$');
+await sleep(900);
+const newGroupOk = await fillLabeled('平台分组', 'e2e组');
+const newNameOk = await fillLabeled('条目名', newLinkName);
+const newUrlOk = await fillLabeled('跳转地址', 'https://e2e.example.com/x');
+await sleep(200);
+const newSaveClicked = await clickText('^创\\s*建$', { scope: '.ant-drawer' });
+await sleep(1600);
+const linkListText = () => evalJs(`[...document.querySelectorAll('.platform-link-group')].map((n) => n.innerText || '').join(' ')`);
+const newListed = (await linkListText()).includes(newLinkName);
+const newDeleteOpened = await evalJs(`(() => {
+  const name = ${JSON.stringify(newLinkName)};
+  const container = [...document.querySelectorAll('div, section')].find((n) => n.getClientRects().length
+    && (n.innerText || '').includes(name) && (n.innerText || '').includes('删 除') && (n.innerText || '').length < 420);
+  if (!container) return false;
+  const btn = [...container.querySelectorAll('button')].find((b) => (b.innerText || '').trim() === '删 除');
+  if (!btn) return false;
+  btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(700);
+const newDelConfirm = await visibleText('.ant-popconfirm, .ant-modal-confirm, .ant-modal');
+const newDelOk = await clickText('^删\\s*除$', { scope: '.ant-popconfirm, .ant-modal-confirm, .ant-modal' });
+await sleep(1600);
+// 删除成功的 toast 文案含条目名（已删除「…」），不能用 body 判定；只看列表区
+const newGone = !(await linkListText()).includes(newLinkName);
+record('平台链接', '新增→保存→出现→删除→消失全链',
+  newGroupOk && newNameOk && newUrlOk && newSaveClicked && newListed && newDeleteOpened && newDelConfirm.length > 0 && newDelOk && newGone,
+  JSON.stringify({ newGroupOk, newNameOk, newUrlOk, newSaveClicked, newListed, newDeleteOpened, newDelOk, newGone }));
+await dismiss();
 const showClicked = await clickText('^显示$');
 await sleep(900);
 const linksText = await evalJs(`(document.body.innerText || '').replace(/\\s+/g, ' ')`);
@@ -659,6 +707,29 @@ await sleep(1600);
 const editText = await visibleText('.ant-drawer, .ant-modal');
 record('服务配置', '配置编辑入口可打开', menuOpened && menuText.includes('编辑内容') && editClicked
   && /发布|保存/.test(editText) && editText.length > 60, editText.slice(0, 120));
+
+// 写路径全链：追加一行 → 正式发布 → 二次确认 → 回读生效（mock 真落内容）
+const pubMarker = `# e2e-publish-${Date.now().toString().slice(-6)}`;
+const pubFocused = await evalJs(`(() => {
+  const ta = document.querySelector('.ant-drawer textarea');
+  if (!ta) return false;
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  return true;
+})()`);
+if (pubFocused) await send('Input.insertText', { text: '\n' + pubMarker + '\n' });
+await sleep(300);
+const pubFilled = await evalJs(`(document.querySelector('.ant-drawer textarea')?.value || '').includes(${JSON.stringify(pubMarker)})`);
+const pubClicked = await clickText('^正式发布', { scope: '.ant-drawer' });
+await sleep(1000);
+const pubConfirmText = await visibleText('.ant-modal-confirm, .ant-modal');
+const pubConfirmClicked = await clickText('^确认发布$', { scope: '.ant-modal-confirm, .ant-modal' });
+await sleep(1800);
+const pubNoticed = await evalJs(`[...document.querySelectorAll('[role=status], .ant-message')].some((n) => (n.innerText || '').includes('已发布'))`);
+const pubReadBack = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=ORDER_GROUP&dataId=quote-gateway.properties', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes(${JSON.stringify(pubMarker)}))`);
+record('服务配置', '编辑→正式发布→回读生效全链',
+  pubFocused && pubFilled && pubClicked && pubConfirmText.includes('发布') && pubConfirmClicked && pubReadBack,
+  JSON.stringify({ pubFocused, pubFilled, pubClicked, pubConfirmClicked, pubNoticed, pubReadBack }));
 await dismiss();
 await clickText('^quote-trade-service\.properties');
 await sleep(1500);
@@ -771,6 +842,50 @@ await sleep(700);
 const rotateConfirm = await visibleText('.ant-modal-confirm, .ant-popconfirm, .ant-modal');
 record('MCP 接入', '轮换有确认步', rotateClicked && rotateConfirm.length > 0, rotateConfirm.slice(0, 80));
 await dismiss();
+
+// 完整生命周期：签发 → 一次性明文 → 台账新行 → 撤销 → 行内「已撤销」
+const keyName = `e2e-key-${Date.now().toString().slice(-6)}`;
+await clickText('^签发密钥$');
+await sleep(900);
+const nameFocused = await evalJs(`(() => {
+  const input = document.querySelector('section.mcp-form input[placeholder*="名称"]');
+  if (!input) return false;
+  input.focus();
+  return true;
+})()`);
+if (nameFocused) await send('Input.insertText', { text: keyName });
+await sleep(300);
+const createClicked = await clickText('^创建 key$', { scope: 'section.mcp-form' });
+await sleep(1800);
+const secretText = await visibleText('.ant-modal, .ant-drawer');
+const issuedOk = createClicked && secretText.includes(keyName) && /只显示这一次|一次性密钥/.test(secretText);
+await evalJs(`document.querySelector('.ant-modal-close')?.click()`);
+await sleep(900);
+const listedOk = await evalJs(`document.body.innerText.includes(${JSON.stringify(keyName)})`);
+const keySelected = await evalJs(`(() => {
+  const el = [...document.querySelectorAll('button, [role=button], li, div')]
+    .filter((n) => n.getClientRects().length && (n.innerText || '').includes(${JSON.stringify(keyName)}) && (n.innerText || '').length < 160)
+    .pop();
+  if (!el) return false;
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(800);
+const revokeNewClicked = await clickText('^撤\\s*销$');
+await sleep(700);
+const revokeNewOk = await clickText('^撤\\s*销$', { scope: '.ant-modal-confirm, .ant-modal' });
+await sleep(1500);
+const revokedOk = await evalJs(`(() => {
+  const name = ${JSON.stringify(keyName)};
+  return [...document.querySelectorAll('div, li')].some((n) => {
+    if (!n.getClientRects().length) return false;
+    const text = n.innerText || '';
+    return text.includes(name) && text.includes('已撤销') && text.length < 260;
+  });
+})()`);
+record('MCP 接入', '签发→明文→台账→撤销全链',
+  issuedOk && listedOk && keySelected && revokeNewClicked && revokeNewOk && revokedOk,
+  JSON.stringify({ nameFocused, createClicked, issuedOk, listedOk, keySelected, revokeNewClicked, revokeNewOk, revokedOk }));
 // 签发是**行内**卡片（section.mcp-form「签发新 key」），不是抽屉；先断言字段组，再收起。
 const issueClicked = await clickText('^签发密钥$');
 await sleep(1200);
