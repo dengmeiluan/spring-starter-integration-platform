@@ -113,6 +113,13 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - 前端：新增授权契约 4 条；`verify:dbx` 6/6（点击 → 403 → authorize → token → 重试 → 下载；成功提示含「生产行需超管授权」）。
 - 权限文档漂移门禁：真实权限串集合 13（新增 export-production），README / AGENTS / QUICKSTART / 根 README 同步；`ConsoleSecurityContext` 同步授予。
 
+## 2.1 已知限制（本轮复核确认，未在代码层解决）
+
+| 级别 | 限制 | 说明 |
+|---|---|---|
+| P2 | **连接行环境标签不可人工修正** | 环境的唯一来源是来源登记（`InfrastructureSourceRegistryRow.environment`，由宿主 yml/注册链写入）。产品内没有「改这一行连接的环境」入口；标错只能改来源后重扫。DBX 导出/MCP key 作用域都按这个值判定，所以标错会连带只读标记与可见范围 |
+| P2 | MCP 页三 loader 的陈旧响应已守卫；**连接详情抽屉靠 `key=connectionId` 整节重挂**兜底 | 重挂语义下旧响应落进已卸载实例（React 无害 no-op），不是串号；资源详情则用 `detailRequestRef` 序号守卫。两条路径各自成立，不再补统一抽象 |
+
 ## 3. 验证证据（本机实测）
 
 | 门禁 | 结果 |
