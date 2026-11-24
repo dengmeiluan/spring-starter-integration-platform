@@ -40,8 +40,17 @@ try {
   process.exit(1);
 }
 
-// 96→99 项后单轮已逼近旧的 240s：看门狗只兜「真挂死」，别让它先于正常收尾
-setTimeout(() => { console.log('  ✗ WATCHDOG'); process.exit(3); }, 330000);
+// 用例数持续增长（105+/双页视图生命周期）：看门狗只兜「真挂死」，别先于正常收尾
+setTimeout(() => {
+  console.log('  ✗ WATCHDOG');
+  // 自己启动的 headless 必须带走：否则残留实例占调试口/CPU，下一次跑会卡在 CDP
+  try {
+    if (typeof chrome !== 'undefined' && chrome.pid) {
+      spawnSync('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore' });
+    }
+  } catch { /* ignore */ }
+  process.exit(3);
+}, 480000);
 // 偏好（折叠/密度/宽度）持久化在 profile 里，跨轮会改变页面初始形态——每轮清空
 // 唯一 profile：并行/残留实例锁目录时 rmSync 会 EPERM；每轮换名即可保证干净
 const profileDir = process.cwd() + `/.tmp-chrome-clickcensus-${process.pid}`;
@@ -240,6 +249,62 @@ const columnToggleRoundTrip = async (pageName) => {
     JSON.stringify({ picked, hidden: !afterHide.includes(label), restored: afterRestore.includes(label) }));
 };
 
+
+/** 常用视图全链：命名保存 → 菜单出现 → 删除确认 → 消失（两页同构，mock 真落内存态）。 */
+const savedViewRoundTrip = async (pageName, markerPrefix) => {
+  const marker = `${markerPrefix}-${Date.now().toString().slice(-6)}`;
+  const opened = await clickText('^常用视图$');
+  await sleep(700);
+  const focused = await evalJs(`(() => {
+    const inp = [...document.querySelectorAll('input[aria-label="视图名称"]')].find((n) => n.getClientRects().length);
+    if (!inp) return false;
+    inp.focus();
+    return true;
+  })()`);
+  await send('Input.insertText', { text: marker });
+  await sleep(300);
+  const saved = await clickText('^存为视图$');
+  await sleep(1000);
+  await dismiss();
+  await clickText('^常用视图$');
+  await sleep(900);
+  const listed = await evalJs(`(() => {
+    const dd = [...document.querySelectorAll('.infra-saved-view-menu')].filter((n) => n.getClientRects().length).pop();
+    return Boolean(dd) && dd.innerText.includes(${JSON.stringify(marker)});
+  })()`);
+  const delClicked = await clickText(`^删除：${marker}$`);
+  await sleep(900);
+  const confirm = await visibleText('.ant-modal-confirm, .ant-modal');
+  // 确认层可能还在入场动画：直接在层内找主按钮文案「删除」点，不依赖全局文本命中
+  let confirmed = await evalJs(`(() => {
+    const modal = [...document.querySelectorAll('.ant-modal-confirm, .ant-modal')]
+      .filter((n) => n.getClientRects().length).pop();
+    if (!modal) return false;
+    const norm = (b) => (b.innerText || '').split(' ').join('').trim();
+    const btns = [...modal.querySelectorAll('button')];
+    const btn = btns.find((b) => norm(b) === '删除')
+      || modal.querySelector('.ant-modal-confirm-btns .ant-btn-dangerous, .ant-modal-confirm-btns .ant-btn-primary')
+      || btns[btns.length - 1];
+    if (!btn) return false;
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  })()`);
+  if (!confirmed) confirmed = await clickText('^删.除$', { scope: '.ant-modal-confirm, .ant-modal' });
+  await sleep(1200);
+  await dismiss();
+  await clickText('^常用视图$');
+  await sleep(900);
+  const gone = await evalJs(`(() => {
+    const dd = [...document.querySelectorAll('.infra-saved-view-menu')].filter((n) => n.getClientRects().length).pop();
+    return Boolean(dd) && !dd.innerText.includes(${JSON.stringify(marker)});
+  })()`);
+  record(pageName, '常用视图存→列出→删除确认→消失全链',
+    opened && focused && saved && listed && delClicked && /删除/.test(confirm) && confirmed && gone,
+    JSON.stringify({ opened, focused, saved, listed, delClicked, confirmed, gone,
+      confirm: String(confirm).slice(0, 40) }));
+  await dismiss();
+};
+
 const openRoute = async (route, readySelector) => {
   await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?t=${Date.now()}#/${route}` });
   for (let i = 0; i < 48; i += 1) {
@@ -318,6 +383,7 @@ await probeLayer('连接中心', '^自动刷新', { name: '自动刷新菜单', 
 await dismiss();
 await probeLayer('连接中心', '^视图$|^常用视图', { name: '常用视图弹层' });
 await dismiss();
+await savedViewRoundTrip('连接中心', 'e2e-cview');
 
 // 弹出位置：五类浮层都要贴住触发钮且不出视口（用户首条报障）
 await anchored('连接中心', '更多筛选', '^更多筛选', '.ant-popover');
