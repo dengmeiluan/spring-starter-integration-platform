@@ -18,7 +18,7 @@
 |---|---|
 | 去重 | 按 `db_type + host + port + database` 合并同一物理连接的多个环境行 |
 | 环境标识 | 名称前缀合并全部环境标签（如 `[PROD/TEST] 订单库`）；未标环境为 `[未标环境]` |
-| 生产只读 | 显式生产标签（prod/prd/intl-prd/live/生产）→ `read_only:true` + `is_production:true` + `production_badge_scope:"connection"`；DBX 侧写入即被 `CONNECTION_READ_ONLY` 拦截 |
+| 生产只读 | 显式生产标签（prod/prd/intl-prd/live/生产）→ `read_only:true` + `is_production:true` + `production_badge_scope:"connection"`；**执行层**能否拦截取决于 DBX 版本（0.6.73 验到 `CONNECTION_READ_ONLY`；0.6.72-beta 的 `/api/query/execute` 不读该位，见下节），不把 DBX 当唯一保障 |
 | 未标环境 | 按**只读兜底**（`read_only:true`）但**不冒充**生产（`is_production` 不出现），note 说明 |
 | 测试/预发 | `TEST`/`staging` 等**不会**被误标只读 |
 | 凭证 | `password` 恒空、`save_password:false`；username 属连接坐标（连接中心本就可见） |
@@ -60,6 +60,21 @@
 | 同层负控 | 同库型、仅去掉 `read_only` 的连接执行同一 INSERT → **不报只读**，走到连接层（MySQL 连接超时 500）——拦截确由导出的标记驱动 |
 
 > 所有验证只用测试/合成坐标（10.20.x.x 示例段），未触碰任何真实生产中间件。
+
+## 真机复核（2026-11-25，本机 DBX 0.6.72-beta.20261119.2）
+
+用同一份产品导出样例（`{format:"dbx-config", connections:[...]}`）在**隔离 `DBX_DATA_DIR`**
+起本机 `dbx-web`（免密 `DBX_DISABLE_PASSWORD=1`，端口 4326）复跑：
+
+| 检查 | 结果 |
+|---|---|
+| 导入 | `POST /api/connection/save` **200**，`{configs:[...], removedIds:[]}` 直接接受 |
+| 列表读回 | 3 条原样；`[PROD/TEST] 订单库` 带回 `read_only=true / is_production=true / production_badge_scope="connection"`，`password=""`、`hasSecret=false`；两条 TEST 连接**无**只读/生产标记 |
+| 执行层只读拦截 | **本版本未复现**：对只读连接 `POST /api/query/execute` 的 INSERT 与「删掉 read_only 的同型克隆」返回**同一条** `DBX-LEGACY-0001 / MySQL connection timed out`。即 0.6.72 的这个端点不读 `read_only`（0.6.73 记录的 `CONNECTION_READ_ONLY` 由其新执行链产生） |
+
+**因此第二条防线必须在我们这侧**：导出只给**坐标**（不含密码），生产行恒带 `read_only+is_production`；
+凡走 `exportToken`/RSA 签名的生产导出，使用方必须同时具备 DBX 侧只读设置与本仓审计留痕——
+不把「DBX 会拦」当成唯一保障。复验 0.6.73 时请用其官方包，并记录 `GET /api/version` 的返回值。
 
 ## 真机验证记录（2026-11-24 一轮，DBX 0.6.72）
 
