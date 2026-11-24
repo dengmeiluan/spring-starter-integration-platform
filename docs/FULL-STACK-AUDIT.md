@@ -58,6 +58,17 @@
 | 发布 | quotehub 生产 **20261125.001124**（starter **2.0.131.RELEASE**） | 远端复核：version=20261125.001124；console 200 且 index.html 含 `viewport-fit=cover`；jar 内 starter 2.0.131、console 产物含 2.0.131.RELEASE；quotehub dist 构建号 20261125.001124；临时 key 仍为 0、密钥告警 0 |
 | 未决 | 系统「减少动画」下 antd 6.5.4 弹层停在视口外（并行会话已记录） | 本机用 CDP reduce 仿真未能定位到触发控件（连接页筛选非 antd Dropdown、主题入口已改版）；下一轮改用 MCP 页 antd Select/Dropdown 复现后再做 media-query 级 `motion:false` 修复 |
 
+## 0.4 2.0.131 生产实测复核（临时只读 key，验后即移除）
+
+| 项 | 实测证据 |
+|---|---|
+| 能力闭环 | `verify:host-mcp-closure --base <prod>`：**19/19 通过（SKIP 1）**；CONSUMER_GROUP locations 1 个/95ms；同步最慢 157ms（SKIP 为 console-link 目标资源来源未启用，已按设计 SKIP 而非失败） |
+| 取消/续传 | `verify:host-mcp-cancel --base <prod>`：**3/3 通过（SKIP 3）**——服务卡声明 `notifications/cancelled`/180000ms/`tasks/get`；未知 taskId → -32602；空请求号取消 202；生产无可达慢调用，①②③ 如实 SKIP（慢路径本机 383ms 已验） |
+| 测试环境元数据 | `verify:host-testdata --base <prod>`：**2/2 通过（SKIP 1）**——表结构 columns=7、indexes=4、estimatedRows=162688（250ms）；qa↔uat 对比 `…data-coordinator-svc.properties` identical=false，+0/−0/~1 行（102ms）；consumer 样本关键词首次未命中 → SKIP |
+| 消费者组真值 | `agent-recharge-group`（env qa,uat）detail：`state=Stable`、`memberCount=2`、`committedPartitions=1`、`lagTotal=0`、`lagMax=0` |
+| Topic 分区 | `kite_quickfix_datafeed_origin`（env uat）：locations=**19**、partitionCount=**1**、replicaCount=**3** |
+| 安全收尾 | 临时 key 行 `.env` 5→0（AFTER=0，env 共 142 行）→ 重启 → 旧 token 调 `tools/call` 回 **-32001 UNAUTHORIZED**；本地 token 文件、含密 `.env` 副本、SSH 隧道（127.0.0.1:17788）全部删除/关闭；生产可写能力全程未启用（key 仅 3 个 view 权限 + `allow-write=false`） |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
