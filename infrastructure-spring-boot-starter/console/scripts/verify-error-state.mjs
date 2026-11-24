@@ -11,7 +11,7 @@
 //
 // 2026-11-15 扩展：亮暗双主题都测，并在错误态下也检查对比度
 // （错误态的告警底色与正常态不同，对比度可能跌破 AA）。
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
@@ -22,6 +22,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 // 安装时序偏差，页面本身就是空壳，错误态断言会把「演示站坏了」当成「产品没指引」。
 // 前置：npm run build && FLAT_PREVIEW_FAIL=1 FLAT_PREVIEW_PORT=8898 npm run preview
 const PORT = Number(process.env.FAIL_PREVIEW_PORT || 8898);
+// 并行会话/上次崩溃可能占着 9333：端口可覆盖，别抢别人的调试实例。
+const DEBUG_PORT = Number(process.env.FAIL_DEBUG_PORT || 9333);
 try {
   const probe = await fetch(`http://127.0.0.1:${PORT}/index.html`);
   if (!probe.ok) throw new Error(`HTTP ${probe.status}`);
@@ -31,7 +33,7 @@ try {
 }
 
 const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', [
-  '--remote-debugging-port=9333', '--headless=new', '--no-first-run', '--no-sandbox',
+  '--remote-debugging-port=' + DEBUG_PORT, '--headless=new', '--no-first-run', '--no-sandbox',
   '--user-data-dir=' + join(process.cwd(), '.tmp-chrome-errstate'), 'about:blank',
 ], { stdio: 'ignore' });
 await sleep(5000);
@@ -145,10 +147,20 @@ for (const theme of ['light', 'dark']) {
   let stuckPages = 0;
   let contrastChecked = 0;
   let contrastFails = 0;
+  let locatorBannerOverload = 0;
 
   for (const route of ROUTES) {
     await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?t=${Date.now()}#/${route}` });
-    await sleep(4600);
+    // 固定 4.6s 在冷缓存下会量到上一屏（实测 light 首屏把 config-center 当成 resource-locator）：
+    // 改为等「错误面已出现」再判，超时也照常评估并如实报 0 横幅。
+    for (let i = 0; i < 48; i += 1) {
+      const probe = await send('Runtime.evaluate', {
+        expression: `location.hash === '#/${route}' && !document.querySelector('.ant-skeleton') && !document.querySelector('.infra-resource-skeleton')`,
+        returnByValue: true,
+      });
+      if (probe.result?.result?.value) break;
+      await sleep(250);
+    }
 
     const themeNow = await send('Runtime.evaluate', {
       expression: `document.documentElement.dataset.theme || document.documentElement.getAttribute('data-theme')`,
@@ -165,6 +177,8 @@ for (const theme of ['light', 'dark']) {
           skeleton: !!document.querySelector('.ant-skeleton'),
           actionable: /重试|重新加载|刷新|再试|重新进入/.test(txt),
           stuck: !!document.querySelector('.ant-skeleton') && txt.length < 60,
+          alerts: document.querySelectorAll('.infra-notice-strip .ant-alert').length,
+          staleHint: !!document.querySelector('.infra-resource-stale-hint'),
         };
       })())`,
       returnByValue: true,
@@ -178,7 +192,9 @@ for (const theme of ['light', 'dark']) {
     contrastChecked += cd.checked || 0;
     contrastFails += cd.fails?.length || 0;
 
-    console.log(`  ${route.padEnd(18)} 文字 ${String(d.chars).padStart(4)} 字  可行动:${d.actionable ? 'Y' : 'n'}  卡骨架:${d.stuck ? 'Y' : 'n'}  对比度不达标:${cd.fails?.length || 0}`);
+    console.log(`  ${route.padEnd(18)} 文字 ${String(d.chars).padStart(4)} 字  可行动:${d.actionable ? 'Y' : 'n'}  卡骨架:${d.stuck ? 'Y' : 'n'}  横幅:${d.alerts}  对比度不达标:${cd.fails?.length || 0}`);
+    // UAT「一个失败、一条出口」：资源中心在同一次故障下只许一条错条，过期提示不得叠出。
+    if (route === 'resource-locator' && (d.alerts > 1 || d.staleHint)) locatorBannerOverload += 1;
     if (cd.fails?.length) cd.fails.slice(0, 2).forEach((f) => console.log(`        "${f.text}" ${f.ratio}:1 ${f.fg}`));
 
     const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -188,6 +204,7 @@ for (const theme of ['light', 'dark']) {
   record(`${theme} 主题确实生效`, themeMismatch === 0, `${themeMismatch} 页未切到 ${theme}`);
   record(`${theme} 无页面卡在骨架屏`, stuckPages === 0, `${stuckPages} 页卡住`);
   record(`${theme} 全部给出可行动指引`, noAction === 0, `${noAction} 页没有重试入口`);
+  record(`${theme} 资源中心失败态只有一条横幅`, locatorBannerOverload === 0, `${locatorBannerOverload} 页横幅过载`);
   record(`${theme} 错误态对比度达标`, contrastFails === 0, `检查 ${contrastChecked} 节点，不达标 ${contrastFails} 处`);
   // 下限取 150 而非 300：错误态页面元素本就比正常态少（告警卡替代了整张表格），
   // 实测六页合计 279 个文本节点。用 300 会让「脚本在跑」这条误报。
@@ -195,7 +212,10 @@ for (const theme of ['light', 'dark']) {
 }
 
 ws.close();
-chrome.kill('SIGKILL');
+// chrome.kill 只杀父进程，渲染进程/浏览器进程会活着继续占调试口——下次 run 会连到
+// 上一个已死的空白 tab（实测整轮全 0 字）。Windows 用 /T 连树一起收。
+if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore' });
+else chrome.kill('SIGKILL');
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n=== 汇总：${results.length - failed.length}/${results.length} 通过 ===`);

@@ -46,6 +46,15 @@ public interface InfrastructureResourceSearchDocMapper {
     int truncateProjection();
 
     /**
+     * 索引型损坏就地修复（2026-11-24）：pg_search 的 BM25 索引在 INSERT 时报
+     * {@code assertion left == right failed}（Rust assert_eq! 格式）而表数据可读——
+     * 这是索引页损坏，REINDEX 是正确解药：重建索引、数据不动、成本远低于重灌。
+     */
+    @org.apache.ibatis.annotations.Update(
+            "REINDEX TABLE infra_resource_search_doc")
+    int reindexProjection();
+
+    /**
      * 按 identity 清投影（reconcile 空组删除分支对齐——组没了投影必须同步没）。
      * <p>非空契约：identities 必须非空——空集合会生成 in () 的非法 SQL，
      * 由调用侧（InfraSearchDocMaintainer）过滤脏值并保证非空。</p>

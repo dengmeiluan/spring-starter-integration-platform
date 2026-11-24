@@ -1381,6 +1381,13 @@ export default function ResourceLocatorPage() {
   // 消费 refreshAffordance——声明必须先于它，否则 const TDZ 在点开抽屉时
   // ReferenceError → React 18 卸载整树白屏（2026-08-31 IAB 实测抓到的 P0）。
   const listError = listErrorCode ? errorPresentation(listErrorCode) : null;
+  // UAT「一个失败、一条出口」：同一次失败只在插槽留一条 kind-aware 错误条（重试/前往连接中心
+  // 都在它上面）。选项失败与「结果过期」都是这次失败的衍生症状，不再各自再顶一条全宽横幅。
+  const listErrorBanner = listError
+    && !sessionExpired
+    && !(longJobActive && listError.kind === 'not-ready')
+    && !dismissedBanners.has('list-error')
+    ? listError : null;
   const refreshAffordance = optionsLoaded
     ? catalogRefreshAffordance({
       sourceCount: hasConfigPermission ? options.refreshSources.length : null,
@@ -4198,26 +4205,9 @@ const readoutHints = {
           左 = 四格读数（逻辑资源 / 物理成员 / 来源 / 结构漂移），右 = 目录更新时间。
           失败/未就绪时读数是「—」不是 0：0 是一个结论（这里没有资源），「—」才是实情
           （没拿到/还没扫）。假零比空白更危险——它看起来像数据。 */}
-      {/*
-        2026-11-19：断网实测（刷新时请求失败）此页**没有任何提示**——顶部继续显示上一次的
-        统计与列表，用户点了「刷新」看不出发生了什么。配置中心与连接中心都有
-        「原因 + 重新加载」，这里对齐：失败必须说出来，并给出口。
-        注意：横幅在读数带**之前**、且与折叠三元同级（放在三元里会破坏单元素结构）。
-      */}
-      {listError ? (
-        <Alert
-          type="error"
-          showIcon
-          style={{ marginBottom: 8 }}
-          title="资源列表加载失败"
-          description="请求失败或网络异常——下方统计与列表可能不是最新数据。"
-          action={(
-            <Button size="small" onClick={() => void loadResources(query)}>
-              重新加载
-            </Button>
-          )}
-        />
-      ) : null}
+      {/* 2026-11-19：断网实测（刷新时请求失败）此页**没有任何提示**——顶部继续显示上一次的
+          统计与列表，用户点了「刷新」看不出发生了什么。出口是下方插槽里那条 kind-aware
+          错误条（原因 + 重试/前往连接中心）；此处不再叠第二条同义横幅。 */}
       {readoutCollapsed ? null : (
         <>
         <section className="infra-readout-band" aria-label="目录读数">
@@ -4933,21 +4923,21 @@ const readoutHints = {
       {/* 2.0.25：会话过期是根因时抑制衍生错误（列表/选项失败都是它的症状）；
           2.0.51：刷新任务在途时抑制 not-ready 闪现——目录重转期间的瞬时缺口
           是刷新自身的副作用，任务完成后自然恢复，不必惊动用户。 */}
-      {!sessionExpired && listError && !(longJobActive && listError.kind === 'not-ready') && !dismissedBanners.has('list-error') ? (
+      {listErrorBanner ? (
         <Alert
           className="infra-resource-alert infra-slim-alert"
           showIcon
           closable
           onClose={() => dismissBanner('list-error')}
-          type={alertType(listError.kind)}
+          type={alertType(listErrorBanner.kind)}
           title={(
-            <Tooltip title={listError.description || listError.message}>
-              <span>{listError.message}</span>
+            <Tooltip title={listErrorBanner.description || listErrorBanner.message}>
+              <span>{listErrorBanner.message}</span>
             </Tooltip>
           )}
           action={(
             <Space size={4}>
-              {listError.kind !== 'forbidden' ? (
+              {listErrorBanner.kind !== 'forbidden' ? (
                 <Button
                   type="link"
                   size="small"
@@ -4958,7 +4948,7 @@ const readoutHints = {
                   重试
                 </Button>
               ) : null}
-              {listError.kind === 'not-ready' ? (
+              {listErrorBanner.kind === 'not-ready' ? (
                 <Button
                   type="link"
                   size="small"
@@ -4973,7 +4963,11 @@ const readoutHints = {
         />
       ) : null}
 
-      {!sessionExpired && optionsLoadFailed && !dismissedBanners.has('options-error') ? (
+      {/* 目录本身失败时不再顶「选项失败但目录不受影响」——两句话互相打脸，且同一次故障
+          已经由上面那条错误条代表。选项独立失败（目录正常）时才出现。
+          首载在途也不出现：选项先失败、列表后落定的那段窗口里，「目录不受影响」还没被证实，
+          先说等于误导（实测失败态截图先弹出这句、1 秒后又被错条顶掉）。 */}
+      {!listErrorBanner && !(loading && !records.length) && !sessionExpired && optionsLoadFailed && !dismissedBanners.has('options-error') ? (
         <Alert
           className="infra-resource-alert infra-slim-alert"
           showIcon
@@ -5113,31 +5107,30 @@ const readoutHints = {
         ) : null}
         {/* 2026-11-19 CMP R13（ES 法则 24）：改了关键词/筛选但检索失败不清场——
             旧结果冒充当前条件的答案是排障误导源，显式标旧 + 一键按当前输入重查。
-            样式全内联（黄色系 --qh-warning 令牌），不新增 css（预算余量紧张）。 */}
-        {resultStale ? (
+            2026-11-24（UAT 横幅过载）：目录失败时这条已被上面的错误条代表，不再叠；
+            单独出现时也收成一行文字提示，不再是整条黄底横幅。 */}
+        {!listErrorBanner && resultStale ? (
           <div
+            className="infra-resource-stale-hint"
             role="status"
             aria-label="检索结果已过期提示"
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 8,
               flexWrap: 'wrap',
-              padding: '4px 12px',
-              marginBottom: 8,
-              borderRadius: 'var(--infra-radius-md)',
-              border: '1px solid var(--qh-warning)',
-              background: 'var(--qh-warning-bg)',
-              color: 'var(--qh-warning)',
+              gap: 6,
+              padding: '0 2px',
+              marginBottom: 6,
               fontSize: 'var(--infra-font-size-group)',
+              color: 'var(--qh-text-tertiary)',
             }}
           >
-            <WarningOutlined />
-            <span>结果对应上一次检索条件，不是当前输入——重新检索</span>
+            <WarningOutlined style={{ color: 'var(--qh-warning)' }} />
+            <span>结果对应上一次检索条件，不是当前输入</span>
             <Button
-              size="small"
               type="link"
-              style={{ color: 'var(--qh-warning)', padding: 0, height: 'auto' }}
+              size="small"
+              style={{ padding: 0, height: 'auto', fontSize: 'inherit' }}
               onClick={() => void loadResources(query)}
             >
               用当前条件检索

@@ -199,7 +199,7 @@ test('resource locator uses current Ant Design alert and modal APIs', () => {
 
 test('catalog-not-ready state avoids false zero metrics and unsafe refresh actions', () => {
   // 2.0.27：说明详情从 description 降级进 Tooltip（单行横幅纪律），全文仍可达
-  assert.match(source, /Tooltip title=\{listError\.description \|\| listError\.message\}/);
+  assert.match(source, /Tooltip title=\{listErrorBanner\.description \|\| listErrorBanner\.message\}/);
   // 摘要行统计 2026-09-03 已并入标题行并删除独立统计行——目录升级中的
   // 加载失败不再存在伪 0 指标面（原 records.length > 0 && !listError 门面随行删除）
   assert.doesNotMatch(source, /records\.length > 0 && !listError/);
@@ -224,7 +224,7 @@ test('catalog-not-ready alert links users to the still-available connection cent
   // 跨模块筛选全部丢失，此契约锁住不再回退。
   assert.match(source, /const navigate = useNavigate\(\)/);
   assert.doesNotMatch(source, /useHashNavigate/);
-  assert.match(source, /\{listError\.kind === 'not-ready' \? \(/);
+  assert.match(source, /\{listErrorBanner\.kind === 'not-ready' \? \(/);
   assert.match(source, /navigate\(CONNECTION_CENTER_PATH\)/);
   assert.match(source, />\s*前往连接中心\s*<\/Button>/);
 });
@@ -735,7 +735,7 @@ test('options failure alert retries loadOptions', () => {
 // 2.0.27 横幅纪律：页面级常驻错误提示一律单行细条（infra-slim-alert），
 // 说明详情收进 Tooltip——与连接中心同一纪律（两页统一，用户实测反馈）。
 test('locator page standing error banners are single-line slim bars', () => {
-  assert.match(source, /infra-resource-alert infra-slim-alert[\s\S]*alertType\(listError\.kind\)/);
+  assert.match(source, /infra-resource-alert infra-slim-alert[\s\S]*alertType\(listErrorBanner\.kind\)/);
   assert.match(source, /infra-slim-alert[\s\S]{0,400}筛选选项加载失败/);
 });
 
@@ -1215,6 +1215,19 @@ test('notice banners render inside a height-reserved strip (2.0.51)', () => {
   assert.match(source, /longJobActive && listError\.kind === 'not-ready'/);
 });
 
+test('UAT 一个失败一条出口：同一次检索失败只顶一条横幅', () => {
+  // 2026-11-24 用户截图：一次失败同时出现「资源列表加载失败」页级 Alert、
+  // 「请求失败」错条、「结果过期」黄条——三条全宽横幅叠在表格上方。
+  // 收敛口径：页级重复 Alert 删除，出口只留插槽内 kind-aware 错条。
+  assert.doesNotMatch(source, /title="资源列表加载失败"/);
+  assert.match(source, /const listErrorBanner = listError\s*\n\s*&& !sessionExpired/);
+  // 选项失败条：目录也失败时不再出现（文案「目录查询不受影响」会与错条打脸）
+  assert.match(source, /\{!listErrorBanner && !\(loading && !records\.length\) && !sessionExpired && optionsLoadFailed/);
+  // 结果过期提示：失败时被错条代表；单独出现时是一行字幕，不是黄底横幅
+  assert.match(source, /\{!listErrorBanner && resultStale \? \(/);
+  assert.match(source, /className="infra-resource-stale-hint"/);
+});
+
 test('第三十三轮：资源页列宽拖拽上量——onHeaderCell 接线+widths 持久化+页域 CSS', () => {
   // 与连接中心同构：列装配 widthOf 覆写 + onHeaderCell 工厂 + widths 进载荷
   assert.match(source, /const resourceColumnResize = useCallback\(/);
@@ -1381,12 +1394,14 @@ test('R13 页面接线：stale 提示条在表格上方，黄色警示令牌 + �
   // 判定接线：当前 query 对照成功快照；在途（loading）不提示——结果马上要换，闪现是噪音。
   assert.match(source, /!loading && isResultStale\(lastExecutedQuery, query, records\.length > 0\)/);
   // 提示条文本在场：明说「结果对应上一次检索条件」，不给旧数据冒充当前答案的机会。
-  assert.match(source, /结果对应上一次检索条件，不是当前输入——重新检索/);
+  assert.match(source, /结果对应上一次检索条件，不是当前输入/);
   // 一键按钮走既有检索路径（loadResources(query)，与失败横幅「重试」同款），不是新通道。
   assert.match(source, /<Button[^>]*onClick=\{\(\) => void loadResources\(query\)\}[^>]*>\s*用当前条件检索\s*<\/Button>/);
-  // 黄色系警示令牌（边/底/字）全内联，不新增 css——预算余量紧张。
-  assert.match(source, /border: '1px solid var\(--qh-warning\)'/);
-  assert.match(source, /background: 'var\(--qh-warning-bg\)'/);
+  // 2026-11-24（UAT 横幅过载）：目录失败时该条被错误条代表，不再叠加；
+  // 单独出现时收成一行字幕（class 标记 + 警示色只给图标），不再是整条黄底横幅。
+  assert.match(source, /\{!listErrorBanner && resultStale \? \(/);
+  assert.match(source, /className="infra-resource-stale-hint"/);
+  assert.doesNotMatch(source, /border: '1px solid var\(--qh-warning\)'/);
 });
 
 test('资源类型/产品列走分类档 tone（2026-11-19 刀1）：resourceTypeTone 本域、productFamilyTone 跨页同源', () => {

@@ -176,6 +176,8 @@ public class InfrastructureSearchProjectionSelfHealer {
         sentinel.setProductType(InfrastructureProductType.MYSQL);
         sentinel.setResourceType(InfrastructureResourceType.INSTANCE);
         sentinel.setEnvironments(new String[0]);
+        // NOT NULL 列必须给值，否则探针先撞 23502 而到不了 BM25 索引写路径（实测教训）。
+        sentinel.setStructureStatus(InfrastructureStructureStatus.NOT_APPLICABLE);
         sentinel.setActive(Boolean.TRUE);
         sentinel.setDisplayName(PROBE_IDENTITY);
         sentinel.setMemberCount(Integer.valueOf(0));
@@ -193,6 +195,33 @@ public class InfrastructureSearchProjectionSelfHealer {
         }
     }
 
+    /**
+     * 索引型损坏的就地修复：REINDEX 重建全部索引，表数据不动。
+     * 失败（数据文件级损坏时 REINDEX 也会报错）返回 false，由调用方退到重灌。
+     */
+    private boolean tryReindex() {
+        try {
+            docMapper.reindexProjection();
+            return true;
+        } catch (RuntimeException reindexFailure) {
+            log.warn("[Infra] 检索投影 REINDEX 失败（将退回 TRUNCATE+重灌）：{}",
+                    safeMessage(reindexFailure));
+            return false;
+        }
+    }
+
+    /** 自愈后复核：读 + 写哨兵都必须通，才算真的修好（否则退下一级手段）。 */
+    private boolean reprobeReadWrite() {
+        try {
+            docMapper.selectPage(runtime.origin(), "", "display_name asc", 0, 1, null, null);
+            probeWritability(runtime.origin());
+            return true;
+        } catch (RuntimeException reprobeFailure) {
+            log.warn("[Infra] 自愈后复核未通过（继续下一级）：{}", safeMessage(reprobeFailure));
+            return false;
+        }
+    }
+
     private boolean heal(String trigger, RuntimeException probeFailure) {
         long now = clockMillis.getAsLong();
         long last = lastHealAt.get();
@@ -204,9 +233,19 @@ public class InfrastructureSearchProjectionSelfHealer {
         if (!lastHealAt.compareAndSet(last, now)) {
             return false;
         }
-        log.warn("[Infra] 检索投影存储损坏（{}）：{} —— 开始 TRUNCATE+重灌自愈",
+        log.warn("[Infra] 检索投影存储损坏（{}）：{} —— 开始自愈",
                 trigger, safeMessage(probeFailure));
         try {
+            // 两级：先 REINDEX（索引页损坏的正确解药，成本低、数据不动）；若损坏在
+            // 数据文件（段截断），REINDEX 会失败，再退到 TRUNCATE + 从事实表重灌。
+            // 判据来源：pg_search 的 BM25 索引插入时报 `assertion left == right failed`
+            // 是 Rust assert_eq! 格式——表数据可读、索引页坏，即索引型损坏。
+            if (tryReindex()) {
+                if (reprobeReadWrite()) {
+                    log.info("[Infra] 检索投影自愈完成（REINDEX），触发={}", trigger);
+                    return true;
+                }
+            }
             docMapper.truncateProjection();
             maintainer.rebuildProjection(runtime.origin());
             log.info("[Infra] 检索投影自愈完成（TRUNCATE + 从逻辑组表全量重灌），触发={}",
