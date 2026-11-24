@@ -62,7 +62,14 @@ class InfrastructureSearchProjectionSelfHealerTest {
         InfraSearchDocMaintainer maintainer = mock(InfraSearchDocMaintainer.class);
         InfrastructureCatalogRuntime runtime = mock(InfrastructureCatalogRuntime.class);
         when(runtime.origin()).thenReturn(InfrastructureCatalogOrigin.REAL);
-        when(mapper.countByOrigin(InfrastructureCatalogOrigin.REAL)).thenReturn(7L);
+        when(mapper.selectPage(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.Collections.emptyList());
+        when(mapper.count(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(7L);
         InfrastructureSearchProjectionSelfHealer healer =
                 new InfrastructureSearchProjectionSelfHealer(mapper, maintainer, runtime,
                         System::currentTimeMillis);
@@ -74,16 +81,54 @@ class InfrastructureSearchProjectionSelfHealerTest {
     }
 
     @Test
+    void probeUsesRetrievalShapedReadsNotJustOriginCount() {
+        // 2026-11-24 线上实测教训：初版只跑 countByOrigin（另一条索引仍绿）→ 自愈永不触发。
+        // 探针必须打到检索同形态的 selectPage/count。
+        InfrastructureResourceSearchDocMapper mapper =
+                mock(InfrastructureResourceSearchDocMapper.class);
+        InfraSearchDocMaintainer maintainer = mock(InfraSearchDocMaintainer.class);
+        InfrastructureCatalogRuntime runtime = mock(InfrastructureCatalogRuntime.class);
+        when(runtime.origin()).thenReturn(InfrastructureCatalogOrigin.REAL);
+        when(mapper.selectPage(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new DataAccessResourceFailureException("### Error querying database.",
+                        sql("could not open file \"base/17574/265646514.1\": previous segment"
+                                + " is only 211847", "XX000")));
+        InfrastructureSearchProjectionSelfHealer healer =
+                new InfrastructureSearchProjectionSelfHealer(mapper, maintainer, runtime,
+                        System::currentTimeMillis);
+
+        assertTrue(healer.probeAndHeal("test"));
+        verify(mapper).selectPage(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(mapper).truncateProjection();
+        verify(maintainer).rebuildProjection(InfrastructureCatalogOrigin.REAL);
+        // 探针不得再依赖「另一条索引」的 countByOrigin（线上它仍返回 → 自愈永不触发）。
+        verify(mapper, never()).countByOrigin(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void corruptProjectionIsTruncatedAndRebuiltOncePerCooldown() {
         InfrastructureResourceSearchDocMapper mapper =
                 mock(InfrastructureResourceSearchDocMapper.class);
         InfraSearchDocMaintainer maintainer = mock(InfraSearchDocMaintainer.class);
         InfrastructureCatalogRuntime runtime = mock(InfrastructureCatalogRuntime.class);
         when(runtime.origin()).thenReturn(InfrastructureCatalogOrigin.REAL);
-        when(mapper.countByOrigin(InfrastructureCatalogOrigin.REAL)).thenThrow(
+        org.mockito.Mockito.doThrow(
                 new DataAccessResourceFailureException("### Error querying database.",
                         sql("could not open file \"base/17574/265646514.1\": previous segment"
-                                + " is only 211847", "XX000")));
+                                + " is only 211847", "XX000")))
+                .when(mapper).selectPage(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any());
         AtomicLong clock = new AtomicLong(1_000_000L);
         InfrastructureSearchProjectionSelfHealer healer =
                 new InfrastructureSearchProjectionSelfHealer(mapper, maintainer, runtime,
@@ -103,7 +148,13 @@ class InfrastructureSearchProjectionSelfHealerTest {
         org.mockito.Mockito.doThrow(
                 new DataAccessResourceFailureException("### Error querying database.",
                         sql("assertion `left == right` failed", "XX000")))
-                .when(mapper).countByOrigin(InfrastructureCatalogOrigin.REAL);
+                .when(mapper).selectPage(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any());
         assertTrue(healer.probeAndHeal("test-3"));
         verify(mapper, times(2)).truncateProjection();
         verify(maintainer, times(2)).rebuildProjection(InfrastructureCatalogOrigin.REAL);
@@ -116,9 +167,16 @@ class InfrastructureSearchProjectionSelfHealerTest {
         InfraSearchDocMaintainer maintainer = mock(InfraSearchDocMaintainer.class);
         InfrastructureCatalogRuntime runtime = mock(InfrastructureCatalogRuntime.class);
         when(runtime.origin()).thenReturn(InfrastructureCatalogOrigin.REAL);
-        when(mapper.countByOrigin(InfrastructureCatalogOrigin.REAL)).thenThrow(
+        org.mockito.Mockito.doThrow(
                 new DataAccessResourceFailureException("I/O error while sending",
-                        new java.net.SocketException("broken pipe")));
+                        new java.net.SocketException("broken pipe")))
+                .when(mapper).selectPage(org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any());
         InfrastructureSearchProjectionSelfHealer healer =
                 new InfrastructureSearchProjectionSelfHealer(mapper, maintainer, runtime,
                         System::currentTimeMillis);
@@ -159,6 +217,9 @@ class InfrastructureSearchProjectionSelfHealerTest {
                         System::currentTimeMillis);
 
         assertFalse(healer.probeAndHeal("test"));
-        verify(mapper, never()).countByOrigin(org.mockito.ArgumentMatchers.any());
+        verify(mapper, never()).selectPage(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 }

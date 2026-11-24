@@ -70,6 +70,14 @@ public class McpKeyRecord {
      * （存量 key 不改写落库值）。密码类字段进不了条目清单（签发链 400，红线不动）。
      */
     private List<Map<String, Object>> scopeOverrides;
+    /**
+     * 环境作用域（2026-11-24 用户点名「一键支持环境标识」）：null/空 = 不限制；
+     * 非空 = key 只能触达所列环境（大小写不敏感整串相等，与 {@code EnvironmentDomains}
+     * 同语义）。连接/配置/导出三面下推过滤；生产环境即使列入也仍需超管权限才能触达
+     * 生产写/生产导出（本字段只收窄可见面，绝不放大权限）。
+     * 存量 key 为 null → 不限制，零行为变化。
+     */
+    private List<String> environments;
 
     private int requestsPerMinute = 60;
     private long dailyQuota = 5000L;
@@ -373,6 +381,14 @@ public class McpKeyRecord {
 
     public List<String> getNamespaces() {
         return namespaces;
+    }
+
+    public List<String> getEnvironments() {
+        return environments;
+    }
+
+    public void setEnvironments(List<String> environments) {
+        this.environments = environments;
     }
 
     public void setNamespaces(List<String> namespaces) {

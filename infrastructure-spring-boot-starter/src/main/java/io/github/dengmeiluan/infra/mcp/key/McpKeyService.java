@@ -220,6 +220,8 @@ public class McpKeyService {
         // 非法字段（未知键/密码类）必须 400 而不是静默落库成「部分生效」。
         List<String> fieldAllowlist = requireFieldAllowlist(request.getFieldAllowlist());
         List<String> namespaces = requireNamespaces(request.getNamespaces());
+        // 2026-11-24：环境作用域（「一键环境标识」）——校验先于落库，空白项 400。
+        List<String> environments = requireEnvironments(request.getEnvironments());
         // 2026-11-21 波8：按连接粒度覆盖，同判例——校验先于配额/落库（非法形状当场 400）
         List<Map<String, Object>> scopeOverrides = requireScopeOverrides(request.getScopeOverrides());
 
@@ -253,6 +255,7 @@ public class McpKeyService {
         record.setCredentialScope(credentialScope.wireName());
         record.setFieldAllowlist(fieldAllowlist);
         record.setNamespaces(namespaces);
+        record.setEnvironments(environments);
         record.setScopeOverrides(scopeOverrides);
         record.setRequestsPerMinute(rpm);
         record.setDailyQuota(daily);
@@ -317,6 +320,9 @@ public class McpKeyService {
         }
         if (request.getNamespaces() != null) {
             record.setNamespaces(requireNamespaces(request.getNamespaces()));
+        }
+        if (request.getEnvironments() != null) {
+            record.setEnvironments(requireEnvironments(request.getEnvironments()));
         }
         // 2026-11-21 波8：覆盖条目同款「null = 不改」；传空清单 = 清空（回到无覆盖基线）
         if (request.getScopeOverrides() != null) {
@@ -1163,6 +1169,30 @@ public class McpKeyService {
      *
      * @return 归一后的清单；归一后为空 → null（不限制）
      */
+    /**
+     * 环境作用域校验（2026-11-24）：null/空 = 不限制；非空时每项必须非空白。
+     * 小写归一（与 EnvironmentDomains 的大小写不敏感同向）；去重保序。
+     *
+     * @return 归一后的清单；归一后为空 → null（不限制）
+     */
+    private static List<String> requireEnvironments(List<String> requested) {
+        if (requested == null) {
+            return null;
+        }
+        List<String> normalized = new ArrayList<String>();
+        for (String item : requested) {
+            if (item == null || item.trim().isEmpty()) {
+                throw McpKeyException.invalidRequest("environments 含空白项：每一项都必须是"
+                        + "非空白环境名（留空清单 = 不限制）");
+            }
+            String trimmed = item.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!normalized.contains(trimmed)) {
+                normalized.add(trimmed);
+            }
+        }
+        return normalized.isEmpty() ? null : normalized;
+    }
+
     private static List<String> requireNamespaces(List<String> requested) {
         if (requested == null) {
             return null;

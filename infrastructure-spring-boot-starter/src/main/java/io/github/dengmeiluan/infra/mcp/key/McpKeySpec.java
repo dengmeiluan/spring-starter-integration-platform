@@ -63,6 +63,11 @@ public class McpKeySpec {
      * 或仅在 get 动作里收窄）。
      */
     private List<Map<String, Object>> scopeOverrides;
+    /**
+     * 环境作用域（2026-11-24，可空）：null/空 = 不限制；非空 = key 只能触达所列环境
+     * （如 qa/uat）。连接/配置/导出三面下推；生产环境需另持超管权限。
+     */
+    private List<String> environments;
     private Integer requestsPerMinute;
     private Long dailyQuota;
     private Long monthlyQuota;
@@ -107,6 +112,14 @@ public class McpKeySpec {
 
     public void setPermissions(List<String> permissions) {
         this.permissions = permissions;
+    }
+
+    public List<String> getEnvironments() {
+        return environments;
+    }
+
+    public void setEnvironments(List<String> environments) {
+        this.environments = environments;
     }
 
     public String getCredentialScope() {

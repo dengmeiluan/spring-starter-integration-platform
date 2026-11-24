@@ -95,7 +95,11 @@ public class InfrastructureSearchProjectionSelfHealer {
     }
 
     /**
-     * 探针：一次轻量计数读。成功即健康；仅当失败特征是存储损坏才自愈。
+     * 探针：与真实检索**同形态**的两条读——分页读 + 计数读。
+     *
+     * <p>2026-11-24 线上实测教训：初版只跑 {@code countByOrigin}（按 origin 的简单计数，
+     * 走另一条索引），它在损坏表上仍能返回 → 探针恒绿、自愈永不触发，而用户检索
+     * （selectPage/count 带 Router 谓词与 BM25 排序）照旧 500。探针必须覆盖故障面本身。</p>
      *
      * @return true = 本次执行了重建
      */
@@ -103,17 +107,38 @@ public class InfrastructureSearchProjectionSelfHealer {
         if (runtime.origin() != InfrastructureCatalogOrigin.REAL) {
             return false;
         }
+        InfrastructureCatalogOrigin origin = runtime.origin();
+        RuntimeException corruption = null;
+        // 分页读：与检索主路径同表同列（含 display_name 排序、content 列投影）。
         try {
-            docMapper.countByOrigin(runtime.origin());
-            return false;
-        } catch (RuntimeException probeFailure) {
-            if (!isStorageCorruption(probeFailure)) {
-                log.debug("[Infra] 检索投影探针失败（非存储损坏，不自愈）：{}",
-                        safeMessage(probeFailure));
+            docMapper.selectPage(origin, "", "display_name asc", 0, 1, null, null);
+        } catch (RuntimeException pageFailure) {
+            if (isStorageCorruption(pageFailure)) {
+                corruption = pageFailure;
+            } else {
+                log.debug("[Infra] 检索投影分页探针失败（非存储损坏，不自愈）：{}",
+                        safeMessage(pageFailure));
                 return false;
             }
-            return heal(trigger, probeFailure);
         }
+        // 计数读：覆盖另一条索引/BM25 路径（线上该路径报段文件损坏）。
+        if (corruption == null) {
+            try {
+                docMapper.count(origin, "", null, null);
+            } catch (RuntimeException countFailure) {
+                if (isStorageCorruption(countFailure)) {
+                    corruption = countFailure;
+                } else {
+                    log.debug("[Infra] 检索投影计数探针失败（非存储损坏，不自愈）：{}",
+                            safeMessage(countFailure));
+                    return false;
+                }
+            }
+        }
+        if (corruption == null) {
+            return false;
+        }
+        return heal(trigger, corruption);
     }
 
     private boolean heal(String trigger, RuntimeException probeFailure) {

@@ -69,6 +69,11 @@ public final class McpCredentialPolicy {
     /** null = 不限制。 */
     private final Set<String> namespaces;
     /**
+     * 环境作用域（2026-11-24）：null = 不限制；非空（小写归一）= 只能触达所列环境。
+     * 与 namespaces 同判例：下推到查询 WHERE，不在拿到结果后滤行（total 必须同口径）。
+     */
+    private final Set<String> environments;
+    /**
      * 已解析的按连接粒度覆盖条目（2026-11-21 波8）：不可变副本，空清单归一为 null
      * （与 allowlist 的「不限制」表示同判例）。解析（match 键/时间戳）在构造期完成，
      * applyTo 热路径只做等值比较——签发链已 400 掉非法形状，这里的解析只做防御性容忍
@@ -142,10 +147,34 @@ public final class McpCredentialPolicy {
     public McpCredentialPolicy(McpCredentialScope credentialScope,
                                Set<String> fieldAllowlist, Set<String> namespaces,
                                List<Map<String, Object>> scopeOverrides, long now) {
+        this(credentialScope, fieldAllowlist, namespaces, null, scopeOverrides, now);
+    }
+
+    /**
+     * 全参构造（2026-11-24 加环境作用域）：{@code environments} 与 namespaces 同判例，
+     * 小写归一；null/空 = 不限制。
+     */
+    public McpCredentialPolicy(McpCredentialScope credentialScope,
+                               Set<String> fieldAllowlist, Set<String> namespaces,
+                               Set<String> environments,
+                               List<Map<String, Object>> scopeOverrides, long now) {
         this.credentialScope = credentialScope == null ? McpCredentialScope.FULL : credentialScope;
         this.fieldAllowlist = normalize(fieldAllowlist);
         this.namespaces = normalize(namespaces);
+        this.environments = normalize(environments, true);
         this.scopeOverrides = parseOverrides(scopeOverrides, now);
+    }
+
+    private static Set<String> normalize(Set<String> values, boolean lowerCase) {
+        Set<String> normalized = normalize(values);
+        if (normalized == null || !lowerCase) {
+            return normalized;
+        }
+        Set<String> lowered = new LinkedHashSet<String>();
+        for (String value : normalized) {
+            lowered.add(value.toLowerCase(java.util.Locale.ROOT));
+        }
+        return java.util.Collections.unmodifiableSet(lowered);
     }
 
     /** null/空集 → null（不限制）；非空 → 不可变副本。 */
@@ -248,6 +277,7 @@ public final class McpCredentialPolicy {
                         : new LinkedHashSet<String>(record.getFieldAllowlist()),
                 record.getNamespaces() == null ? null
                         : new LinkedHashSet<String>(record.getNamespaces()),
+                normalizeEnvironments(record.getEnvironments()),
                 record.getScopeOverrides(), now);
     }
 
@@ -264,6 +294,25 @@ public final class McpCredentialPolicy {
     /** 命名空间作用域（null = 不限制；不可变）。 */
     public Set<String> getNamespaces() {
         return namespaces;
+    }
+
+    /** 环境作用域（null = 不限制；不可变；小写归一）。 */
+    public Set<String> getEnvironments() {
+        return environments;
+    }
+
+    static Set<String> normalizeEnvironments(List<String> requested) {
+        if (requested == null || requested.isEmpty()) {
+            return null;
+        }
+        Set<String> normalized = new LinkedHashSet<String>();
+        for (String item : requested) {
+            if (item == null || item.trim().isEmpty()) {
+                continue;
+            }
+            normalized.add(item.trim().toLowerCase(java.util.Locale.ROOT));
+        }
+        return normalized.isEmpty() ? null : java.util.Collections.unmodifiableSet(normalized);
     }
 
     /** 已解析的按连接粒度覆盖条目数（0 = 未启用；面板摘要/试算回显用）。 */

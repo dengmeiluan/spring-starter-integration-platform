@@ -1666,21 +1666,48 @@ public class McpToolInvoker implements McpToolDispatcher {
     private static void applyConnectionNamespaceScope(
             McpPrincipal principal, InfrastructureConnectionQuery query) {
         Set<String> allowed = principal.getCredentialPolicy().getNamespaces();
+        if (allowed != null && !allowed.isEmpty()) {
+            List<String> requested = query.getNamespaces();
+            List<String> effective = new ArrayList<String>();
+            if (requested == null || requested.isEmpty()) {
+                effective.addAll(allowed);
+            } else {
+                for (String namespace : requested) {
+                    if (allowed.contains(namespace)) {
+                        effective.add(namespace);
+                    }
+                }
+            }
+            query.setNamespaces(effective);
+        }
+        applyConnectionEnvironmentScope(principal, query);
+    }
+
+    /**
+     * 连接目录的 per-key **环境**作用域下推（2026-11-24「一键环境标识」）：
+     * key 圈了 environments 时写进 query.environments（服务端 WHERE 过滤）。
+     * 与 ns 同判例——**下推不后滤**（total 必须同口径）；调用方显式环境与 policy 求交，
+     * 空交集如实下推空集（一页翻不到，而不是忽略作用域返回全部）。
+     */
+    private static void applyConnectionEnvironmentScope(
+            McpPrincipal principal, InfrastructureConnectionQuery query) {
+        Set<String> allowed = principal.getCredentialPolicy().getEnvironments();
         if (allowed == null || allowed.isEmpty()) {
             return;
         }
-        List<String> requested = query.getNamespaces();
+        List<String> requested = query.getEnvironments();
         List<String> effective = new ArrayList<String>();
         if (requested == null || requested.isEmpty()) {
             effective.addAll(allowed);
         } else {
-            for (String namespace : requested) {
-                if (allowed.contains(namespace)) {
-                    effective.add(namespace);
+            for (String environment : requested) {
+                if (environment != null
+                        && allowed.contains(environment.trim().toLowerCase(java.util.Locale.ROOT))) {
+                    effective.add(environment);
                 }
             }
         }
-        query.setNamespaces(effective);
+        query.setEnvironments(effective);
     }
 
     /**
