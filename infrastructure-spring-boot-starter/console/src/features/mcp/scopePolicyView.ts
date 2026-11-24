@@ -522,15 +522,26 @@ export function scopeNarrowingSummary(
   fieldAllowlist: unknown,
   namespaces: unknown,
   scopeOverrideCount?: number,
+  environments?: unknown,
 ): string[] {
   const fields = normalizeFieldSelection(fieldAllowlist);
   const ns = normalizeNamespaces(namespaces);
+  const envs = normalizeNamespaces(environments);
   const lines: string[] = [];
   if (fields.length) {
     lines.push(`字段级收窄 ${fields.length} 项（${fields.join('、')}）`);
   }
   if (ns.length) {
     lines.push(`命名空间限定 ${ns.length} 个（${ns.join('、')}）——仅约束连接与配置查询`);
+  }
+  /*
+   * 环境限定（2026-11-24「一键环境标识」）必须出现在事实清单里：只收窄可见面，
+   * 但「这把 key 只看得见 qa」是签发人/审计人最需要一眼看到的一条——漏了它就只剩
+   * 一句含糊的「已收窄」，排查时无法区分是收字段还是收环境。
+   * 参数排在覆盖计数之后是**追加式**：既有三参调用（含测试）语义不变。
+   */
+  if (envs.length) {
+    lines.push(`环境限定 ${envs.length} 个（${envs.join('、')}）——连接/配置/导出三面生效`);
   }
   if (typeof scopeOverrideCount === 'number' && scopeOverrideCount > 0) {
     lines.push(`按连接覆盖 ${scopeOverrideCount} 条（命中行再收窄，只收不放）`);

@@ -6077,6 +6077,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   activeKey.fieldAllowlist,
                   activeKey.namespaces,
                   (activeKey.scopeOverrides ?? []).length,
+                  activeKey.environments,
                 ).map((line) => (
                   <span key={line}>{line}</span>
                 ))}
@@ -6285,9 +6286,17 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   {typeof entry.credentialScope === 'string' && entry.credentialScope
                     ? credentialScopeFlag(entry.credentialScope)
                     : null}
-                  {scopeNarrowingSummary(entry.fieldAllowlist, entry.namespaces).length ? (
-                    <span className="mcp-muted" title={scopeNarrowingSummary(entry.fieldAllowlist, entry.namespaces).join('\n')}>
-                      {scopeNarrowingSummary(entry.fieldAllowlist, entry.namespaces).length === 2 ? '字段+ns 收窄' : '已收窄'}
+                  {scopeNarrowingSummary(entry.fieldAllowlist, entry.namespaces, undefined, entry.environments).length ? (
+                    <span
+                      className="mcp-muted"
+                      title={scopeNarrowingSummary(entry.fieldAllowlist, entry.namespaces, undefined, entry.environments).join('\n')}
+                    >
+                      {/* 只报「已收窄」会掩盖收的是哪一维；环境限定单列一个词，便于扫读 */}
+                      {[
+                        scopeNarrowingSummary(entry.fieldAllowlist, undefined).length ? '字段' : null,
+                        scopeNarrowingSummary(undefined, entry.namespaces).length ? 'ns' : null,
+                        scopeNarrowingSummary(undefined, undefined, undefined, entry.environments).length ? '环境' : null,
+                      ].filter(Boolean).join('+') + ' 收窄'}
                     </span>
                   ) : null}
                   <span className="mcp-muted">{formatEpoch(Number(entry.at) || null)}</span>

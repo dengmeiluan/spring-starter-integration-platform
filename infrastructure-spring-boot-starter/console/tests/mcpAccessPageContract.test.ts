@@ -2596,11 +2596,26 @@ test('凭据细粒度收窄：签发表单三件套 + 试算面板 + 四处接�
 test('细粒度收窄回显：inspector 概览/管理动作/审计行三处补缺（2026-11-21 K7）', () => {
   // 后端已存（key VO 回显 + auditLog 条目 + 调用留档行 credentialScope），前端缺的是渲染。
   // ① 检查器概览「事实清单」：收窄摘要（有才渲染，空=一行不出）；
-  //   2026-11-21 波8 随迁：摘要第三参带覆盖条目计数（scopeNarrowingSummary 三参形态）
-  assert.match(page, /scopeNarrowingSummary\(\s*activeKey\.fieldAllowlist,\s*activeKey\.namespaces,\s*\(activeKey\.scopeOverrides \?\? \[\]\)\.length,\s*\)/, '检查器概览缺收窄摘要行');
+  //   2026-11-21 波8 随迁：摘要第三参带覆盖条目计数（scopeNarrowingSummary 三参形态）；
+  //   2026-11-24 波9：第四参带 key 的环境限定（一键环境标识必须在概览可见）
+  assert.match(
+    page,
+    /scopeNarrowingSummary\(\s*activeKey\.fieldAllowlist,\s*activeKey\.namespaces,\s*\(activeKey\.scopeOverrides \?\? \[\]\)\.length,\s*activeKey\.environments,\s*\)/,
+    '检查器概览缺收窄摘要行（或漏了环境维度）',
+  );
   // ② 管理动作页签：entry.credentialScope 徽标（复用 credentialScopeFlag）+ 收窄摘要
   assert.match(page, /credentialScopeFlag\(entry\.credentialScope\)/, '管理动作行没有渲染当时的凭据口径');
-  assert.match(page, /scopeNarrowingSummary\(entry\.fieldAllowlist, entry\.namespaces\)/, '管理动作行没有渲染收窄摘要');
+  assert.match(
+    page,
+    /scopeNarrowingSummary\(entry\.fieldAllowlist, entry\.namespaces, undefined, entry\.environments\)/,
+    '管理动作行没有渲染收窄摘要（或漏了环境维度）',
+  );
+  // 审计徽标要报清收的是哪几维（字段/ns/环境），不能一句含糊的「已收窄」
+  assert.match(
+    page,
+    /scopeNarrowingSummary\(undefined, undefined, undefined, entry\.environments\)\.length \? '环境' : null/,
+    '审计行徽标没有单列环境维度',
+  );
   // ③ 调用留档行（McpCallRow.credentialScope）：徽标挂 KEY 列（口径属于那把 key，不新增第十列）
   assert.match(api, /credentialScope\?: string;\n\}/, 'McpCallRow 缺 credentialScope 字段');
   assert.match(page, /credentialScopeFlag\(call\.credentialScope\)/, '调用留档行没有挂口径徽标');

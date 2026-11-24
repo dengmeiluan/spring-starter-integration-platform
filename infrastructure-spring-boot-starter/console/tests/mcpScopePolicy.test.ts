@@ -309,6 +309,23 @@ test('match 键目录五键（2026-11-22 扩 tool/action）：连接面三键 + 
   assert.equal(scopeOverrideMatchSummary('environment', '  '), '环境=待填');
 });
 
+test('回显摘要第四维：环境限定行（波9 一键环境标识）', () => {
+  // 未填/空数组不渲染（默认态不挂牌）
+  assert.deepEqual(scopeNarrowingSummary(null, null, undefined, []), []);
+  assert.deepEqual(scopeNarrowingSummary(null, null, undefined, ['  ']), []);
+  // 有环境追加一行，并写明「三面生效」——key 的环境限定不只管连接列表
+  assert.deepEqual(scopeNarrowingSummary(null, null, undefined, ['qa', 'uat']), [
+    '环境限定 2 个（qa、uat）——连接/配置/导出三面生效',
+  ]);
+  // 四维共存顺序：字段 → ns → 环境 → 覆盖计数
+  assert.deepEqual(scopeNarrowingSummary(['url'], ['prod'], 2, ['qa']), [
+    '字段级收窄 1 项（url）',
+    '命名空间限定 1 个（prod）——仅约束连接与配置查询',
+    '环境限定 1 个（qa）——连接/配置/导出三面生效',
+    '按连接覆盖 2 条（命中行再收窄，只收不放）',
+  ]);
+});
+
 test('回显摘要第三维：按连接覆盖计数行（波8）', () => {
   // 计数 0 / undefined 不渲染（默认态不挂牌，判例同口径徽标）
   assert.deepEqual(scopeNarrowingSummary(['url'], [], 0), ['字段级收窄 1 项（url）']);
