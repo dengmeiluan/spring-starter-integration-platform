@@ -259,6 +259,71 @@ class McpCancellationTest {
                 + "\"params\":{\"taskId\":\"" + taskId + "\"}}";
     }
 
+    /**
+     * 异步受理之后客户端仍能叫停：ASYNC_ACCEPTED 只是把等待挪到后台，
+     * 用**原 tools/call 的 requestId** 发 notifications/cancelled 必须真正中断工作线程，
+     * 且 tasks/get 必须看到 CANCELLED——否则「超 2s 转异步」就等于把生产压测放了羊。
+     */
+    @Test
+    void cancelledNotificationStopsAsyncTaskAndTasksGetShowsCancelled() throws Exception {
+        McpProperties properties = new McpProperties();
+        McpProperties.Key key = new McpProperties.Key();
+        key.setName("tester");
+        key.setToken("s3cret");
+        key.setPermissions(java.util.Collections.singletonList("infra:resource-locator:view"));
+        properties.setKeys(java.util.Collections.singletonList(key));
+        McpAccessService access = new McpAccessService(properties, new NoOpInfrastructureAuditLogger());
+        final AtomicBoolean interrupted = new AtomicBoolean(false);
+        final CountDownLatch started = new CountDownLatch(1);
+        McpToolDispatcher slow = new McpToolDispatcher() {
+            @Override
+            public Object invoke(McpPrincipal principal, String tool, String action,
+                                 java.util.Map<String, Object> arguments) {
+                started.countDown();
+                try {
+                    Thread.sleep(10_000L);
+                } catch (InterruptedException ex) {
+                    interrupted.set(true);
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("interrupted");
+                }
+                java.util.Map<String, Object> payload = new java.util.LinkedHashMap<String, Object>();
+                payload.put("ok", Boolean.TRUE);
+                return payload;
+            }
+        };
+        McpJsonRpcHandler handler = new McpJsonRpcHandler(
+                new McpToolRegistry(), access, slow, new ObjectMapper());
+
+        String call = "{\"jsonrpc\":\"2.0\",\"id\":\"cancel-me\",\"method\":\"tools/call\",\"params\":{"
+                + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
+                + "\"keyword\":\"x\",\"pageSize\":1}}}";
+        String accepted = String.valueOf(handler.handle(call, "Bearer s3cret"));
+        java.util.regex.Matcher matcher =
+                java.util.regex.Pattern.compile("taskId=(task-[a-f0-9]+)").matcher(accepted);
+        assertTrue(matcher.find(), "超过 2s 必须先回异步回执");
+        String taskId = matcher.group(1);
+        assertTrue(started.await(2, TimeUnit.SECONDS), "后台任务应已开始执行");
+
+        Object cancel = handler.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\","
+                + "\"params\":{\"requestId\":\"cancel-me\",\"reason\":\"用户切走页面\"}}",
+                "Bearer s3cret");
+        assertNull(cancel, "取消通知不得产生响应体");
+
+        String status = "";
+        for (int i = 0; i < 30; i += 1) {
+            status = String.valueOf(handler.handle(tasksGet(taskId), "Bearer s3cret"));
+            if (status.contains("CANCELLED") || status.contains("取消")) {
+                break;
+            }
+            Thread.sleep(100L);
+        }
+        assertTrue(status.contains("CANCELLED") || status.contains("取消"),
+                "取消后 tasks/get 必须给出已取消，实际：" + status);
+        assertTrue(interrupted.get(),
+                "取消必须真正中断工作线程——否则异步化等于绕过取消，继续压生产中间件");
+    }
+
     private static McpToolDispatcher slowDispatcher(long delayMs) {
         return new McpToolDispatcher() {
             @Override

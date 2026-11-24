@@ -33,6 +33,8 @@ final class McpInFlightRegistry {
         private final String requestId;
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private volatile Future<?> future;
+        /** 取消时的旁路钩子（把异步任务表同步标成 CANCELLED，而不是只断线程）。 */
+        private volatile Runnable cancelHook;
 
         private Entry(String requestId) {
             this.requestId = requestId;
@@ -54,11 +56,22 @@ final class McpInFlightRegistry {
             }
         }
 
+        void onCancel(Runnable hook) {
+            this.cancelHook = hook;
+            // 取消可能早于钩子挂上：补触发一次，否则任务状态永远停在 RUNNING。
+            if (cancelled.get() && hook != null) {
+                hook.run();
+            }
+        }
+
         void markCancelled() {
-            cancelled.set(true);
+            boolean first = cancelled.compareAndSet(false, true);
             Future<?> current = future;
             if (current != null) {
                 current.cancel(true);
+            }
+            if (first && cancelHook != null) {
+                cancelHook.run();
             }
         }
     }

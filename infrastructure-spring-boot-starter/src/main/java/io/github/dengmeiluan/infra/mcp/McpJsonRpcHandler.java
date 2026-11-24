@@ -592,8 +592,16 @@ public class McpJsonRpcHandler {
             }
             // 2026-11-23：工具执行移入 2s 预算的受管线程。超时立即返回可行动错误
             // （TOOL_TIMEOUT），客户端不会无限等待；daemon 线程不拖住进程。
+            /*
+             * 2026-11-24 修复：在飞登记的键必须是**JSON-RPC id**——MCP 的
+             * notifications/cancelled.params.requestId 指回的原请求 id 是它，不是
+             * 传输层的 context UUID。此前用 context.ensureRequestId() 登记，客户端按
+             * 协议发取消永远 miss（实测 hit=false, inFlight=1），异步任务照跑——等于
+             * 「转异步」绕过了取消。id 缺席（理论上的通知式调用）才回落 context id。
+             */
+            String cancelRequestId = id == null ? requestId : String.valueOf(id);
             data = withBudget(tool + ":" + action,
-                    () -> dispatcher.invoke(principal, tool, action, arguments), requestId);
+                    () -> dispatcher.invoke(principal, tool, action, arguments), cancelRequestId);
         } catch (McpException ex) {
             accessService.audit(principal, tool, action, false, ex.getMessage());
             accessService.recordCall(principal, tool, false, System.currentTimeMillis() - invokeStartedAt);
@@ -740,17 +748,25 @@ public class McpJsonRpcHandler {
         // 任务先建好（状态 RUNNING）：只有软预算超时时才对外暴露 taskId，
         // 未超时的正常请求结束时把它标成 SUCCEEDED 但不外传（内部对象，零成本）。
         final McpTaskStore.Task asyncTask = tasks.create(label);
+        // 客户端取消不只是断线程：任务状态也要落 CANCELLED，否则 tasks/get 一直 RUNNING。
+        entry.onCancel(() -> tasks.cancel(asyncTask, "客户端已取消"));
         Future<T> future = TOOL_EXECUTOR.submit(() -> {
-            if (entry.isCancelled() || Thread.currentThread().isInterrupted()) {
-                throw McpException.cancelled(label);
-            }
             try {
-                T value = task.call();
-                tasks.succeed(asyncTask, value);
-                return value;
-            } catch (RuntimeException failure) {
-                tasks.fail(asyncTask, -32603, safeBizLabel(failure.getMessage()));
-                throw failure;
+                if (entry.isCancelled() || Thread.currentThread().isInterrupted()) {
+                    throw McpException.cancelled(label);
+                }
+                try {
+                    T value = task.call();
+                    tasks.succeed(asyncTask, value);
+                    return value;
+                } catch (RuntimeException failure) {
+                    tasks.fail(asyncTask, -32603, safeBizLabel(failure.getMessage()));
+                    throw failure;
+                }
+            } finally {
+                // 软预算超时后 withBudget 已退出，在飞条目只能由工作线程收尾——
+                // 漏了这句，每个异步任务都会在注册表里永久留一条（取消表变垃圾场）。
+                inFlight.release(entry);
             }
         });
         entry.attach(future);
@@ -846,7 +862,10 @@ public class McpJsonRpcHandler {
         long readStartedAt = System.currentTimeMillis();
         Map<String, Object> result;
         try {
-            result = withBudget("resources/read " + uri, () -> resourceReader.read(principal, uri), requestId);
+            // 取消键同 tools/call：协议层 requestId = JSON-RPC id，不是传输层 UUID。
+            String cancelRequestId = id == null ? requestId : String.valueOf(id);
+            result = withBudget("resources/read " + uri, () -> resourceReader.read(principal, uri),
+                    cancelRequestId);
         } catch (McpException ex) {
             accessService.recordCall(principal, "resources/read", false,
                     System.currentTimeMillis() - readStartedAt);

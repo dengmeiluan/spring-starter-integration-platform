@@ -196,7 +196,7 @@ final class McpTaskStore {
     }
 
     void succeed(Task task, Object value) {
-        if (task == null) {
+        if (task == null || task.status != Status.RUNNING) {
             return;
         }
         task.result = value;
@@ -206,7 +206,7 @@ final class McpTaskStore {
     }
 
     void fail(Task task, int code, String message) {
-        if (task == null) {
+        if (task == null || task.status != Status.RUNNING) {
             return;
         }
         task.errorCode = code;
@@ -217,7 +217,7 @@ final class McpTaskStore {
     }
 
     void cancel(Task task, String message) {
-        if (task == null) {
+        if (task == null || task.status != Status.RUNNING) {
             return;
         }
         task.errorCode = -32800;
