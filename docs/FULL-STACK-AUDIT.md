@@ -80,6 +80,8 @@
 | 门禁 | 新增 `verify:reduce-motion` **9/9**：reduce 档弹层在视口内（rect=104,275 240×128，vp=764×485）、computed transition-property=opacity、可见、Esc 可关；常规档同位置；**负控**注入旧规则 → x=-7640，撤除 → x=104 |
 | 回归 | 前端 typecheck 0 / lint 0 / 单测 2543 过 0 挂；样式行预算按判例 10990→11001；`scripts/README` 重新生成（63 脚本） |
 | 发布 | quotehub 生产 **20261125004927**（starter **2.0.132.RELEASE**） | 远端复核：`/quotehub/api/app/version`=20261125004927；已服务 `assets/index-CrWXR7K7.js` 含 `2.0.132.RELEASE`；已服务 `assets/index-QEYomCUY.css` 含 `:where(.ant-select-dropdown,…){transition-property:opacity!important;transition-duration:.2s!important}`；本机 4585/0、jar 无 BOOT-INF |
+| 全量门禁 | 2.0.132 构建后逐条复跑 | **load-budget 29/29 ≤2s**、**clicks 119/119**、prefs/cls/jitter 全通过、density 6/6、pages-render 36/36、capability 23/23、dbx 6/6、mcp-export-token 6/6、stale-guard 3/3、cancel 14/14、**demo 6/6 且真实出网 0**、reduce-motion 9/9、stdio 桥 45/45、EXE 85.4MB 冒烟通过 |
+| 假红归因 | 首轮 clicks 8 项暗色失败 | 并行会话的普查进程共用预览 mock 互删内存态（门禁自身有互斥锁，本会话被挡后误判）。串行复跑 **119/119**，隔离探针实测主题切换 light→dark 正常 —— 记为并发污染而非缺陷 |
 
 ## 1. 本轮已修复
 
