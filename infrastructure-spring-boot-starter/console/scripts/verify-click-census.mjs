@@ -134,6 +134,55 @@ const visibleText = async (selector) => String(await evalJs(`(() => {
   return el ? (el.innerText || '').replace(/\\s+/g, ' ') : '';
 })()`) || '');
 
+/** 点触发器并回传其矩形；与 visibleRect/anchored 一起验证「弹层贴住触发钮」。 */
+const clickAndRect = async (patternSource, { scope = 'body' } = {}) => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const re = new RegExp(${JSON.stringify(patternSource)});
+  const roots = [...document.querySelectorAll(${JSON.stringify(scope)})].filter((n) => n.getClientRects().length);
+  const root = roots[roots.length - 1] || document.body;
+  const els = [...root.querySelectorAll('button, [role=button]')]
+    .filter((n) => n.getClientRects().length && re.test(((n.innerText || '').trim() || n.getAttribute('aria-label') || '').trim()));
+  const t = els[0];
+  if (!t) return null;
+  const r = t.getBoundingClientRect();
+  t.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) };
+})())`) || 'null');
+
+const visibleRect = async (selector) => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const els = [...document.querySelectorAll(${JSON.stringify(selector)})].filter((n) => n.getClientRects().length);
+  const el = els[els.length - 1];
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) };
+})())`) || 'null');
+
+const anchored = async (pageName, name, pattern, layer) => {
+  const trig = await clickAndRect(pattern);
+  await sleep(650);
+  const pop = await visibleRect(layer);
+  const vw = Number(await evalJs('innerWidth'));
+  const ok = Boolean(trig && pop)
+    && (Math.abs(pop.l - trig.l) <= 24 || Math.abs(pop.r - trig.r) <= 24)
+    && pop.l >= 0 && pop.r <= vw;
+  record(pageName, `${name} 弹出贴住触发钮`, ok, JSON.stringify({ trig, pop, vw }));
+  await dismiss();
+};
+
+/** 在 th 右缘 8px 热区起拖，断言表头与表体同宽变化（伸缩必须作用到列表）。 */
+const dragColumn = async (selector, index, dx) => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const ths = [...document.querySelectorAll(${JSON.stringify(selector)})].filter((n) => n.getClientRects().length);
+  const th = ths[${index}];
+  if (!th) return { err: 'no-th' };
+  const r = th.getBoundingClientRect();
+  const x = r.right - 3;
+  const y = r.top + r.height / 2;
+  const fire = (type, el, cx) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: cx, clientY: y, view: window }));
+  fire('mousedown', th, x);
+  fire('mousemove', document, x + ${dx});
+  fire('mouseup', document, x + ${dx});
+  return { before: Math.round(r.width) };
+})())`) || 'null');
+
 const openRoute = async (route, readySelector) => {
   await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html?t=${Date.now()}#/${route}` });
   for (let i = 0; i < 48; i += 1) {
@@ -193,6 +242,32 @@ await probeLayer('连接中心', '^自动刷新', { name: '自动刷新菜单', 
 await dismiss();
 await probeLayer('连接中心', '^视图$|^常用视图', { name: '常用视图弹层' });
 await dismiss();
+
+// 弹出位置：五类浮层都要贴住触发钮且不出视口（用户首条报障）
+await anchored('连接中心', '更多筛选', '^更多筛选', '.ant-popover');
+await anchored('连接中心', '列设置', '^列设置', '.ant-popover');
+await anchored('连接中心', '导出表格', '^导出表格', '.ant-dropdown');
+await anchored('连接中心', '自动刷新', '^自动刷新', '.ant-dropdown');
+
+// 列宽拖拽必须同时改变表头与表体（用户：「伸缩效果不作用列表」）
+const connDrag = await dragColumn('th[data-resizable]', 2, 60);
+await sleep(700);
+const connWidths = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const ths = [...document.querySelectorAll('th[data-resizable]')].filter((n) => n.getClientRects().length);
+  const th = ths[2];
+  if (!th) return null;
+  const idx = th.cellIndex;
+  const td = [...document.querySelectorAll('tbody tr.ant-table-row')].slice(0, 3)
+    .map((tr) => Math.round(tr.querySelectorAll('td')[idx]?.getBoundingClientRect().width || 0));
+  return { th: Math.round(th.getBoundingClientRect().width), td };
+})())`) || 'null');
+record('连接中心', '列宽拖拽作用于表头与表体',
+  Boolean(connDrag && !connDrag.err && connWidths)
+    && Math.abs(connWidths.th - (connDrag.before + 60)) <= 4
+    && connWidths.td.length > 0 && connWidths.td.every((w) => Math.abs(w - connWidths.th) <= 2),
+  JSON.stringify({ connDrag, connWidths }));
+await dragColumn('th[data-resizable]', 2, -60);
+await sleep(400);
 
 const connDrawerOpened = await evalJs(`(() => {
   const row = document.querySelector('tbody tr.ant-table-row');
@@ -271,6 +346,47 @@ await probeLayer('资源中心', '^列设置', { name: '列设置弹层' });
 await dismiss();
 await probeLayer('资源中心', '^导出$', { name: '导出菜单', layer: '.ant-dropdown' });
 await dismiss();
+
+// 列表格式：表头与表体同一逻辑列左缘一致（不靠肉眼）
+const align = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const ths = [...document.querySelectorAll('.ant-table-thead th')].filter((n) => n.getClientRects().length);
+  const idx = Math.min(3, ths.length - 1);
+  const hx = ths[idx] ? Math.round(ths[idx].getBoundingClientRect().left) : null;
+  const xs = [...document.querySelectorAll('tbody tr.ant-table-row')].slice(0, 4).map((tr) => {
+    const td = tr.querySelectorAll('td')[idx];
+    return td ? Math.round(td.getBoundingClientRect().left) : null;
+  });
+  return { idx, hx, xs };
+})())`) || '{}');
+record('资源中心', '表头与表体列对齐',
+  align.hx !== null && Array.isArray(align.xs) && align.xs.length > 0
+    && align.xs.every((x) => x !== null && Math.abs(x - align.hx) <= 1),
+  JSON.stringify(align));
+
+// 弹出位置：三类浮层贴住触发钮
+await anchored('资源中心', '更多筛选', '^更多筛选', '.ant-popover');
+await anchored('资源中心', '列设置', '^列设置', '.ant-popover');
+await anchored('资源中心', '导出', '^导出$', '.ant-dropdown');
+
+// 列宽拖拽必须同时改变表头与表体
+const resDrag = await dragColumn('th[data-resizable]', 2, 60);
+await sleep(700);
+const resWidths = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const ths = [...document.querySelectorAll('th[data-resizable]')].filter((n) => n.getClientRects().length);
+  const th = ths[2];
+  if (!th) return null;
+  const idx = th.cellIndex;
+  const td = [...document.querySelectorAll('tbody tr.ant-table-row')].slice(0, 3)
+    .map((tr) => Math.round(tr.querySelectorAll('td')[idx]?.getBoundingClientRect().width || 0));
+  return { th: Math.round(th.getBoundingClientRect().width), td };
+})())`) || 'null');
+record('资源中心', '列宽拖拽作用于表头与表体',
+  Boolean(resDrag && !resDrag.err && resWidths)
+    && Math.abs(resWidths.th - (resDrag.before + 60)) <= 4
+    && resWidths.td.length > 0 && resWidths.td.every((w) => Math.abs(w - resWidths.th) <= 2),
+  JSON.stringify({ resDrag, resWidths }));
+await dragColumn('th[data-resizable]', 2, -60);
+await sleep(400);
 await probeLayer('资源中心', '^分布$', { name: '分布抽屉', minChars: 60 });
 await dismiss();
 const auditText = await probeLayer('资源中心', '^跨源与孤儿$', { name: '跨源与孤儿抽屉', minChars: 60 });
