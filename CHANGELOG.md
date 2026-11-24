@@ -28,12 +28,20 @@
   能力形同虚设。现回退顺序：登记元数据 → L1 可发布快照的连接行 environment →
   持久快照同字段 → 都没有才 fail-closed；空白/未知环境仍拒绝。只读契约不变
   （EXISTS/TYPE/TTL，绝不读值）。
+- **连接快照启动预热**：冷启动后第一次 `/connections` 列表实测 2.08–2.6s（DB 快照装载 +
+  来源状态），超出 2s 预算；新增 `InfrastructureConnectionStartupWarmup` 在
+  `ApplicationReadyEvent` 后守护线程预热一次（失败只记 debug）。宿主实测预热日志
+  `连接快照已预热 3673ms`，**首个 MCP list 调用 197ms**（此前 2.6s→异步续传）。
+- **宿主真实数据面复核**：宿主登记 QA/UAT 两个数据面定位 + `regions=cn-shanghai` 后，
+  `infra_resources.search("quickfix datafeed")` 经 quotehub MCP 命中 UAT
+  `kite_quickfix_datafeed_origin`（TOPIC，225ms）——用户实报「资源在库里搜不到」的
+  链路已在真实目录上验证通。
 - **宿主 MCP 能力闭环门禁扩到用户问题清单**（`verify-host-mcp-closure`）：
   新增 DBX 载荷（42 条/无密码/生产省略计数）、`resourceKey` 不存在 = -32602、
-  资源来源与 Redis 探针在「宿主未注册数据面」时如实 **SKIP**（配置事实，不是能力缺失）；
-  支持 `ASYNC_ACCEPTED` + `tasks/get` 续传语义。**实测 15/15 通过（SKIP 2）**，
-  最慢一次 580ms。宿主已发布 2.0.128（console 角标实物 = `v2.0.128`）。
-- **版本**：`2.0.128.RELEASE`（quotehub 宿主依赖同步）。
+  资源来源 200、同步调用 ≤2s（最慢 1265ms）、异步续传单列；宿主实测
+  **16/16 通过（SKIP 1）**——SKIP 为「该来源未在宿主 nacos-sources 注册」的 Redis
+  单键探活（解析门 fail-closed，属宿主登记配置不是能力缺失）。
+- **版本**：`2.0.128.RELEASE`（quotehub 宿主依赖同步；README/QUICKSTART 同步）。
 
 ### 新增/修复（v3.36 关键词多重 LIKE + 生产只读观测在宿主开启 · 2026-11-24）
 
