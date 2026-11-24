@@ -481,6 +481,35 @@ await anchored('连接中心', '自动刷新', '^自动刷新', '.ant-dropdown')
 // 列勾选不是装饰：关掉一列要真从表头消失，勾回要真回来
 await columnToggleRoundTrip('连接中心');
 
+// 概览开合按钮两态同坐标（用户：「展开收起按钮会偏移」）
+const overviewState = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const b = [...document.querySelectorAll('button')]
+    .find((n) => n.getClientRects().length && /^(展开|收起)概览$/.test((n.innerText || '').trim()));
+  if (!b) return null;
+  const r = b.getBoundingClientRect();
+  return { label: (b.innerText || '').trim(), rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] };
+})())`) || 'null');
+const clickOverview = async (state) => {
+  if (!state) return;
+  const cx = state.rect[0] + Math.round(state.rect[2] / 2);
+  const cy = state.rect[1] + Math.round(state.rect[3] / 2);
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 });
+};
+const overviewBefore = await overviewState();
+await clickOverview(overviewBefore);
+await sleep(700);
+const overviewAfter = await overviewState();
+const overviewToggled = Boolean(overviewBefore && overviewAfter) && overviewAfter.label !== overviewBefore.label;
+// 恢复初始态（不把折叠记忆留给后面的探针）
+await clickOverview(overviewAfter);
+await sleep(500);
+record('连接中心', '概览开合按钮两态不偏移',
+  Boolean(overviewBefore && overviewAfter) && overviewToggled
+    && Math.abs(overviewAfter.rect[0] - overviewBefore.rect[0]) <= 2
+    && Math.abs(overviewAfter.rect[1] - overviewBefore.rect[1]) <= 2,
+  JSON.stringify({ before: overviewBefore, after: overviewAfter }));
+
 // 列宽拖拽必须同时改变表头与表体（用户：「伸缩效果不作用列表」）
 const connDrag = await dragColumn('th[data-resizable]', 2, 60);
 await sleep(700);
@@ -583,6 +612,24 @@ await sleep(700);
 const batchBody = await evalJs(`document.body.innerText`);
 const batchHit = /已选\s*1/.test(batchBody);
 record('连接中心', '勾选后批量栏出现', checkedBox && batchHit, (batchBody.split('已选')[1] || '').slice(0, 14));
+// 选中数 1→2 时批量栏主按钮不得横移/竖跳（「状态按钮位置漂移」）
+const preflightBtnRect = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const b = [...document.querySelectorAll('button')].find((n) => n.getClientRects().length && (n.innerText || '').trim() === '预检并生成');
+  if (!b) return null;
+  const r = b.getBoundingClientRect();
+  return [Math.round(r.left), Math.round(r.top)];
+})())`) || 'null');
+const preflightRect1 = await preflightBtnRect();
+await evalJs(`(() => { const boxes = document.querySelectorAll('tbody tr.ant-table-row .ant-checkbox-input'); if (boxes.length > 1) boxes[1].click(); return true; })()`);
+await sleep(700);
+const preflightRect2 = await preflightBtnRect();
+record('连接中心', '批量栏主按钮选中数变化不漂移',
+  Boolean(preflightRect1 && preflightRect2)
+    && Math.abs(preflightRect2[0] - preflightRect1[0]) <= 2
+    && Math.abs(preflightRect2[1] - preflightRect1[1]) <= 2,
+  JSON.stringify({ one: preflightRect1, two: preflightRect2 }));
+await evalJs(`(() => { const boxes = document.querySelectorAll('tbody tr.ant-table-row .ant-checkbox-input'); if (boxes.length > 1) boxes[1].click(); return true; })()`);
+await sleep(400);
 // 批量栏主动作：预检并生成 —— 要么真开预检面板，要么按钮以可读原因禁用（不能是「点了没反应」）
 // 前序探针可能留下手工复制弹层/提示：先收敛，避免把它的文案当作预检回执
 await dismiss();
