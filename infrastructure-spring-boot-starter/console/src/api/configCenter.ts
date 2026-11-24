@@ -1,5 +1,5 @@
 import { ApiError, shouldPresentRequestError, toApiError } from './apiError';
-import request from './request';
+import request, { LONG_TASK_TIMEOUT_MS } from './request';
 import { notify } from '../components/NoticeHost';
 import type { ApiResult } from '../types';
 // 发布回执归一纯函数（K2F 写路径）：该模块是纯函数层（无 React/antd 依赖），
@@ -164,7 +164,7 @@ export async function listConfigGroups(
       // refresh=true 强制服务端重建索引（页面「刷新」按钮专用，穿透 60s 缓存）。
       ...(options?.refresh ? { refresh: true } : {}),
     },
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
   });
   return data ?? [];
 }
@@ -207,7 +207,7 @@ export async function getConfigContent(params: {
   //（与拦截器同判：JSON 信封 code!==200 → toApiError reject；HTTP 层错误仍走
   // 拦截器 error handler 的 401/notify 链，rawResponse 只让过 success 分支）。
   const response = await request.get(`${BASE}/config`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     rawResponse: true,
     suppressGlobalError: params.suppressGlobalError,
     params: {
@@ -272,7 +272,7 @@ export async function publishConfig(params: {
     ...(params.baseMd5 ? { baseMd5: params.baseMd5 } : {}),
     ...(params.betaIps ? { betaIps: params.betaIps } : {}),
   }, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
   });
   // 归一收口在纯函数 configPublishFlow（有单测）——api 层不复制第二套 null 容忍；
@@ -354,7 +354,7 @@ export async function deleteConfig(params: {
     dataId: params.dataId,
     ...(params.expectedMd5 ? { expectedMd5: params.expectedMd5 } : {}),
   }, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
   }) as Partial<ConfigDeleteResult> | null;
   // 逐字段归一（normalizePublishReceipt 同款 null 容忍精神，删除回执字段少直接内联）：
@@ -404,7 +404,7 @@ export async function batchDeleteConfigs(
       ...(item.expectedMd5 ? { expectedMd5: item.expectedMd5 } : {}),
     })),
   }, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
   }) as Partial<ConfigBatchResult> | null;
   return normalizeConfigBatchResult(data);
@@ -430,7 +430,7 @@ export async function batchPublishConfigs(
       ...(item.betaIps ? { betaIps: item.betaIps } : {}),
     })),
   }, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
   }) as Partial<ConfigBatchResult> | null;
   return normalizeConfigBatchResult(data);
@@ -526,7 +526,7 @@ export async function rollbackConfig(request: {
     nid: Number(request.nid),
     expectedMd5: request.expectedMd5,
   }, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
   }) as Partial<{ md5: string }> | null;
   // md5 缺省容忍 = 服务端没回（不编造）：空串由调用方按「未知」降级
@@ -558,7 +558,7 @@ export async function diffConfig(params: {
   rightDataId?: string;
 }): Promise<ConfigDiff> {
   return await request.get(`${BASE}/diff`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     params: {
       leftNamespaceId: params.leftNamespaceId,
       leftGroup: params.leftGroup,
@@ -631,7 +631,7 @@ export async function fetchPublishAudit(params: {
   // suppressGlobalError：失败由面板内嵌呈现（failed 态 + 重试），不与全局 toast 双报
   // （历史/监听者端点同一裁决）。
   const data = await request.get(`${BASE}/publish-audit`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
     params: {
       ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),
@@ -699,7 +699,7 @@ export async function listConfigHistory(params: {
   pageSize: number;
 }): Promise<ConfigHistoryPage> {
   const data = await request.get(`${BASE}/history`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
     params: {
       namespaceId: params.namespaceId,
@@ -724,7 +724,7 @@ export async function getConfigHistoryContent(params: {
   dataId: string;
 }): Promise<ConfigContent> {
   return await request.get(`${BASE}/history-content`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
     params: {
       nid: params.nid,
@@ -794,7 +794,7 @@ export async function fetchConfigHistoryDiff(params: {
   toNid: string;
 }): Promise<ConfigHistoryDiff> {
   const data = await request.get(`${BASE}/diff-history`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
     params: {
       namespaceId: params.namespaceId,
@@ -866,7 +866,7 @@ export async function fetchConfigListeners(params: {
   // suppressGlobalError：409 是能力探测不是故障，与历史端点同一裁决——
   // 由抽屉内嵌面板降级呈现，不与全局 toast 双报。
   const data = await request.get(`${BASE}/listeners`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
     params: {
       namespaceId: params.namespaceId,
@@ -967,7 +967,7 @@ export async function searchContent(params: {
   // suppressGlobalError：失败由结果面板内嵌呈现（failed 态 + 重试），
   // 不与全局 toast 双报——与历史端点同一裁决。
   const data = await request.get(`${BASE}/search-content`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
     signal: params.signal,
     params: {
@@ -1038,7 +1038,7 @@ export async function fetchConfigReferencingResources(params: {
   limit?: number;
 }): Promise<ConfigReferencingResourcesResult> {
   const data = await request.get(`${BASE}/referencing-resources`, {
-    timeout: 60_000,
+    timeout: LONG_TASK_TIMEOUT_MS,
     suppressGlobalError: true,
     params: {
       ...(params.namespaceId ? { namespaceId: params.namespaceId } : {}),

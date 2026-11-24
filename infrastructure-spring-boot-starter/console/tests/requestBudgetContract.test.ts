@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { stripComments } from './helpers/sourceText.ts';
 
@@ -37,6 +37,38 @@ test('导出用长任务预算（60s 会静默掐断大批量导出）', () => {
     '导出必须用 LONG_TASK_TIMEOUT_MS');
   assert.doesNotMatch(infraSource, /timeout:\s*60000\b/,
     '不得再写 60000（历史踩点：大批量导出被静默掐断）');
+});
+
+/*
+ * 2026-11-25：上一条只扫了 infrastructure.ts，于是配置中心 15 处 `timeout: 60_000`
+ * 长期没人管——批量发布/删除/回滚/内容检索/历史 diff 都是真长任务，60s 一到就
+ * 「失败」而没有「超时」语义。这里把范围扩到整个 src/，任何裸数字超时都当回潮。
+ */
+test('全 src 不得再裸写数字超时（预算必须单源）', () => {
+  const offenders: string[] = [];
+  const walk = (dir: URL) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const child = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name === 'tests') continue;
+        walk(child);
+        continue;
+      }
+      if (!/\.(ts|tsx)$/.test(entry.name) || entry.name.endsWith('.d.ts')) continue;
+      if (entry.name.startsWith('request.')) continue; // 常量定义处
+      const source = stripComments(readFileSync(child, 'utf8'));
+      const hit = /timeout:\s*\d[\d_]*/.exec(source);
+      if (hit) offenders.push(`${entry.name}: ${hit[0]}`);
+    }
+  };
+  walk(new URL('../src/', import.meta.url));
+  assert.deepEqual(offenders, [], `裸数字超时必须换成 INTERACTIVE_TIMEOUT_MS / LONG_TASK_TIMEOUT_MS：${offenders}`);
+});
+
+test('配置中心长任务（批量/检索/历史/引用）吃长任务预算', () => {
+  const configCenterSource = stripComments(readFileSync(new URL('../src/api/configCenter.ts', import.meta.url), 'utf8'));
+  assert.match(configCenterSource, /LONG_TASK_TIMEOUT_MS/, 'configCenter 必须引用长任务预算常量');
+  assert.doesNotMatch(configCenterSource, /timeout:\s*60_000/, '不得再写 60_000');
 });
 
 test('超时必须与「已取消」「网络异常」区分（用户要知道该等还是该改）', () => {

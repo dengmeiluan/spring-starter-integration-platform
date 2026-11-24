@@ -55,14 +55,16 @@ test('C1-①：契约类型字段齐备（secretLine 密钥行语义写进类型
   assert.match(api, /preview: string;/, 'ConfigContentMatch 必须有 preview');
 });
 
-test('R151：searchContent 收可选 signal 且透传 axios 层，与 60s timeout 共存', () => {
+test('R151：searchContent 收可选 signal 且透传 axios 层，与长任务预算共存', () => {
   // in-flight 抑制的服务端半：cancelled 只丢响应，500 份重扫照跑；
   // signal 传进 request.get 的 config 才能真正断开连接（axios 原生 timeout/signal 互不吞）。
   assert.match(api, /signal\?: AbortSignal;/, 'searchContent 缺可选 signal 参数（调用方无从 abort）');
+  // 2026-11-25：断言从「钉死 60_000」改为「必须用长任务预算常量」——
+  // 守的是「放宽超时」这个意图，不是某个具体毫秒数（数字会随预算口径漂）。
   assert.match(
     api,
-    /timeout: 60_000,\s*\n\s*suppressGlobalError: true,\s*\n\s*signal: params\.signal,/,
-    'signal 没有透传进 axios config（或透传时挤掉了 timeout/suppressGlobalError 既有配置）',
+    /timeout: LONG_TASK_TIMEOUT_MS,\s*\n\s*suppressGlobalError: true,\s*\n\s*signal: params\.signal,/,
+    'signal 没有透传进 axios config（或透传时挤掉了长任务预算/suppressGlobalError 既有配置）',
   );
 });
 

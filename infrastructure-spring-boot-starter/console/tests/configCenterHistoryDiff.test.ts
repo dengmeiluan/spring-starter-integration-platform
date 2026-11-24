@@ -36,7 +36,8 @@ test('diff①：fetchConfigHistoryDiff 落在钉死的 URL 上，五参数逐字
     assert.ok(body.includes(`params.${param}`) || body.includes(`${param}: params.${param}`), `参数 ${param} 没有逐字段映射（apiParamMappingContracts 同款事故）`);
   }
   assert.ok(body.includes('suppressGlobalError: true'), '失败由抽屉内嵌呈现，不与全局 toast 双报（历史端点同裁决）');
-  assert.ok(body.includes('timeout: 60_000'), '两侧各拉一份原文再比，必须放宽超时（getConfigContent 同档）');
+  // 2026-11-25：守「放宽超时」意图，用长任务预算常量断言，不钉死毫秒数。
+  assert.ok(body.includes('timeout: LONG_TASK_TIMEOUT_MS'), '两侧各拉一份原文再比，必须用长任务预算（getConfigContent 同档）');
 });
 
 test('diff②：响应逐字段归一——lines 判 Array.isArray、布尔缺省 false、nid 回落请求参数', () => {

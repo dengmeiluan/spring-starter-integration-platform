@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import { Alert, Button, Drawer, Select, Skeleton, Space, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
-import request from '../../api/request';
+import request, { LONG_TASK_TIMEOUT_MS } from '../../api/request';
 import type { ConfigDiff } from '../../api/configCenter';
 import { diffLinesForView } from './diffView';
 import { classifyConfigLine, configValueKind } from './configLineTokenize';
@@ -92,7 +92,7 @@ export default function ConfigDiffDrawer({
     //（与 api/configCenter.listConfigNamespaces 同款写法；本抽屉不复用 diffConfig
     // 是因为该口径的两个开关参数只在抽屉会话态存在，不进共享 API 签名）。
     request.get<unknown, ConfigDiff>('/infrastructure/config-center/diff', {
-      timeout: 60_000,
+      timeout: LONG_TASK_TIMEOUT_MS,
       params: {
         leftNamespaceId: diff.leftNamespaceId,
         leftGroup: diff.leftGroup,
