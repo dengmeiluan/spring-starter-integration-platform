@@ -40,8 +40,10 @@ document.getElementById('frame').src = '/index.html#/connections';
 
 writeFileSync(HARNESS_PATH, harness, 'utf8');
 
-const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
-const page = list.find((t) => t.type === 'page');
+// 自建独立 target：共享 9333 的既有页面可能被并行会话注入失败态脚本
+// （Page.addScriptToEvaluateOnNewDocument 会持续劫持 fetch/XHR，2026-11-24 实测
+// 内嵌页面全变「模拟后端不可用」）。独立 target 才能量到真实数据面。
+const page = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?about:blank`, { method: 'PUT' })).json();
 if (!page) throw new Error('CDP 上没有可用页面：请带 --remote-debugging-port 启动 Chrome');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
@@ -174,8 +176,77 @@ record('宿主 606↔720 往返无跳动/滚动残留', mid.scrollY === 0 && bac
   && back.doc.sh <= back.doc.ch + 1 && Math.abs(back.tableTop - initial.tableTop) <= 1,
   `606→720→606 tableTop ${initial.tableTop}→${mid.tableTop}→${back.tableTop}, scrollY=${mid.scrollY}/${back.scrollY}`);
 
+/*
+ * 六页 × 606 宿主（2026-11-24 v3.36）：连接页以外的五页此前没有嵌入验收——
+ * 「主页好看」不等于「嵌进 quotehub 606px 也好用」。逐页真加载（iframe 内换 hash +
+ * 冷缓存），判三件：① 2s 内就绪（不算空态/骨架）；② 壳内无页面级滚动；③ 首件
+ * 业务内容在 606 视口内可见。截图落 .design-review 作为像素证据。
+ */
+// ready 里的选择器必须限定在 iframe 文档内（d.querySelectorAll）——用外层 document
+// 会让每页都「永远未就绪」的假红（2026-11-24 首跑踩到）。
+const EMBED_ROUTES = [
+  { route: 'connections', ready: `d.querySelectorAll('.connection-table-region tbody tr.ant-table-row').length > 0`, first: `.connection-table-region tbody tr.ant-table-row` },
+  { route: 'resource-locator', ready: `d.querySelectorAll('.infra-resource-table tbody tr.ant-table-row').length > 0`, first: `.infra-resource-table tbody tr.ant-table-row` },
+  { route: 'platform-links', ready: `d.querySelectorAll('.platform-link-card').length > 0`, first: `.platform-link-card` },
+  { route: 'sources', ready: `d.querySelectorAll('.sources-row-ident, .sources-rule-list li, .sources-spi').length > 0`, first: `.sources-row-ident, .sources-rule-list li, .sources-spi` },
+  { route: 'config-center', ready: `d.querySelectorAll('.config-center-row, .config-center-row-wrap').length > 0`, first: `.config-center-row, .config-center-row-wrap` },
+  { route: 'mcp', ready: `d.querySelectorAll('.mcp-kpi-row, .mcp-card, .mcp-stage-body').length > 0`, first: `.mcp-kpi-row, .mcp-card, .mcp-stage-body` },
+];
+for (const { route, ready, first } of EMBED_ROUTES) {
+  const started = Date.now();
+  // 走 SPA hash 切换（quotehub 内真实换页方式）。整页重载会先出现空白/旧文档，
+  // 既测不到「切换体验」，又会让就绪判据量到上一个页面（2026-11-24 首跑踩到）。
+  await evalJs(`(() => {
+    const w = document.getElementById('frame').contentWindow;
+    if (w.location.hash !== '#/${route}') w.location.hash = '#/${route}';
+    return true;
+  })()`);
+  const elapsed = await waitFor(`(() => {
+    try {
+      const d = document.getElementById('frame').contentDocument;
+      if (!d || !d.querySelector('.page-panel')) return false;
+      if (d.querySelector('.ant-skeleton')) return false;
+      return !!(${ready});
+    } catch (e) { return false; }
+  })()`, 5000);
+  const diag = elapsed === null ? await evalJs(`(() => {
+    try {
+      const d = document.getElementById('frame').contentDocument;
+      return ((d && d.body ? d.body.innerText : '') || '').replace(/\\s+/g, ' ').slice(0, 160);
+    } catch (e) { return 'diag-error'; }
+  })()`) : '';
+  record(`${route} 在 606 宿主内 2s 就绪`, elapsed !== null && elapsed <= BUDGET_MS,
+    elapsed === null ? `未就绪 — ${diag}` : `${elapsed}ms（wall ${Date.now() - started}ms）`);
+  const rawGeo = await evalJs(`(() => {
+    try {
+      const f = document.getElementById('frame'); const w = f.contentWindow; const d = f.contentDocument;
+      if (!d) return JSON.stringify({ missing: true });
+      const el = d.querySelector(${JSON.stringify(first)});
+      return JSON.stringify({
+        inner: { w: w.innerWidth, h: w.innerHeight },
+        scrollY: w.scrollY,
+        sh: d.documentElement.scrollHeight,
+        ch: d.documentElement.clientHeight,
+        firstTop: el ? Math.round(el.getBoundingClientRect().top) : null,
+      });
+    } catch (e) { return JSON.stringify({ missing: true }); }
+  })()`);
+  const geo = typeof rawGeo === 'string' ? JSON.parse(rawGeo) : { missing: true };
+  record(`${route} 壳内无页面级滚动`, geo.scrollY === 0 && geo.sh <= geo.ch + 1,
+    `scrollY=${geo.scrollY} sh=${geo.sh} ch=${geo.ch}`);
+  record(`${route} 首件内容在 606 内可见`, geo.firstTop !== null && geo.firstTop < HOST_H - 40,
+    `firstTop=${geo.firstTop}`);
+  if (route === 'config-center' || route === 'mcp') {
+    const shot2 = await send('Page.captureScreenshot', { format: 'png' });
+    if (shot2.result?.data) {
+      writeFileSync(`.design-review/quotehub-1440x606-${route}.png`, Buffer.from(shot2.result.data, 'base64'));
+    }
+  }
+}
+
 const failures = results.filter((r) => !r.ok);
 console.log(`\n=== 汇总：${results.length - failures.length}/${results.length} 通过 ===`);
 ws.close();
+try { await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
 rmSync(HARNESS_PATH, { force: true });
 process.exit(failures.length ? 1 : 0);
