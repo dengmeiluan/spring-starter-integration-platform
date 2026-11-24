@@ -56,7 +56,8 @@
     "verify:stale-guard": "node scripts/verify-stale-response-guard.mjs",
     "verify:cancel": "node scripts/verify-cancel.mjs",
     "dbx:pull": "node scripts/dbx-partner-pull.mjs",
-    "verify:clicks": "node scripts/verify-click-census.mjs"
+    "verify:clicks": "node scripts/verify-click-census.mjs",
+    "verify:host-testdata": "node scripts/verify-host-testdata.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.0.0",

@@ -1036,3 +1036,11 @@ node scripts/verify-host-mcp-cancel.mjs \
 
 两条脚本自身的慢探针依赖「不可达数据面 / 未启用来」，宿主侧如实 SKIP 环境边界项，不当失败。
 生产写面永远不由这两条脚本触发（`allow-write=false` 的负控就在闭环脚本里）。
+
+测试数据面能力（表结构/索引/预估行数、消费组在线与滞后、qa↔uat 配置差异）可再加一条——
+它强制只挑 `environments ⊆ dev/qa/uat` 的资源，数据面不可达/无测试样本时如实 SKIP：
+
+```bash
+node scripts/verify-host-testdata.mjs   --base https://quotehub.innodealing.com/quotehub/infra-mcp --token <只读key>
+```
+
