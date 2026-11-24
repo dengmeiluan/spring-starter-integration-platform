@@ -1044,3 +1044,32 @@ node scripts/verify-host-mcp-cancel.mjs \
 node scripts/verify-host-testdata.mjs   --base https://quotehub.innodealing.com/quotehub/infra-mcp --token <只读key>
 ```
 
+## 10. 用户问题 → 动作速查（AI 排障口径，2026-11-25）
+
+外部 agent 拿到工具册后最容易走错的两步：把「在哪个实例」答成连接名（宿主的连接是
+**逻辑坐标**，实例在 `locations[]` 里）、把「消费者有多少」当成没有对应工具。下表每行
+都是**一次调用即可回答**，不需要 agent 自己拼多路。
+
+| 用户原话（典型） | 动作 | 返回里直接读 |
+|---|---|---|
+| 这个表/这个 topic 在哪个实例？实例链接发我 | `infra_resources.get`（`resourceKey`） | `locations[]`（instanceId/instanceName/namespaceId/group/dataId/connectionId/环境）+ `structureVariants[]`；要人可点的控制台链接再调 `infra_resources.console-link`（`pageType` 按资源类型） |
+| 这个表预估数据量多少？ | `infra_resources.table-metadata`（`resourceKey`+`structureVariantId`） | `estimatedRows`（null=统计不可得，**不是 0**）+ `estimatedRowsSource` + `statisticsUpdatedAt` |
+| 表结构是什么？索引都有哪些？ | 同上 | `columns[]`（名/类型/可空/默认/注释）+ `indexes[]`（名/唯一性/列序）+ `ddl`/`ddlSections` |
+| 这个 topic 有几个分区？副本几个？ | `infra_resources.detail-panels`（TOPIC）**或** `get` 的 `locations[].safeAttributes` | 面板 `overview`/`partitions` 段（`partitionCount`/`replicaCount`/ISR/双端位点）；`safeAttributes` 是目录侧快照，面板是实时面——两者不一致时以面板为准并说明 |
+| 这个 topic 的消费者有多少？都正常吗？ | `infra_resources.detail-panels`（TOPIC） | `sections[groups]`（列：消费组/状态/成员/堆积/本 Topic 提交分区）；`note` 会注明「消费组超过 N 个只核对前 N 个」——别把它答成「只有这么多」 |
+| 这个消费组在线吗？滞后多少？ | `infra_resources.consumer-group-detail`（`resourceKey`=消费组） | `state`（Stable/Empty/Dead…）、`memberCount`、`lagTotal`、`lagMax`、`members`、`committedPartitions`；也可用 `detail-panels`（CONSUMER_GROUP）拿分区级表 |
+| 这个 redis-key 在生产是否存在？ | `infra_connections.redis-key-probe`（`connectionId`+`key`） | `outcome`（FOUND/NOT_FOUND/AUTH_FAILED/PERMISSION_LIMITED/UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND）+ `type` + `ttlSeconds`；**只探存在性与类型，不读值**，故生产只读 key 同样可用；`POLICY_BLOCKED` 是策略拒绝（环境空白/未知 fail-closed），与 `NOT_FOUND` 是两件事 |
+| 这个 nacos 配置在生产/测试各是什么？键值哪不对齐？ | `infra_config_center.diff`（`leftNamespaceId`+`leftDataId`+`rightNamespaceId`，`rightDataId` 可空=自动配对） | `paired`（**false 表示没配上对，不能当成「两边一样」**）、`identical`、`addedLines`/`removedLines`/`changedLines`、`truncated`；要原文用 `get-config`（超阈值 `truncated=true`，生产内容按口径脱敏 `masked=true`） |
+| 整个命名空间的配置差在哪？ | `infra_config_center.diff-group`（`leftGroup`+`rightGroup`） | 三组清单 `both`/`leftOnly`/`rightOnly`+ 真值计数；各组前 30 条、超出 `truncated=true`；双侧同名的**不自动逐份 diff**（用 `get-configs`+`diff` 逐份） |
+| 哪些配置引用了这个实例/库？ | `infra_config_center.referencing-resources`（`dataId`） | 引用列表；key 无资源读权时 `accessible=false` 诚实降级（「看不了」≠「没有引用」） |
+| 改了配置哪些实例还没收到？ | `infra_config_center.list-listeners` | `ip`/`appName`/`agent`/`md5`/`status`；**客户端 md5≠服务端 md5 = 还没收到最新配置**；数据面不支持时 `{available:false, code:"LISTENER_NOT_AVAILABLE"}` |
+| 这个资源还活着吗？ | `infra_resources.verify`（`resourceKey`+`scope`） | `status`/`success`/`failed`/`timeout` 计数 + `errorCode`；`ALL_LOCATIONS` 逐位置探，超 2s 自动转 `ASYNC_ACCEPTED`+`taskId` |
+| 把所有连接给 DBX 导入（测试环境） | `infra_connections.dbx-config` | `{format:"dbx-config", connections[], skipped[]}`；按库型+host+port+database 去重、环境标签进名称、**永不含密码**；生产行默认不出现（`omittedProduction` 如实计数），要生产坐标须显式授权——授权后的生产行带 `read_only` + `is_production`（DBX 侧写入被拦） |
+
+两条纪律（答用户话时必须带上）：
+
+1. **`null` ≠ 0 ≠ 空**。`estimatedRows=null` 是「统计不可得」；`locations=[]` 是「本 key 看不见
+   这些位置」；`sections` 缺席是「该产品不支持这个面板」。把它们答成 0/没有会让排障跑错方向。
+2. **超 2s 不是失败**。收到 `ASYNC_ACCEPTED` 就拿 `taskId` 去 `tasks/get` 轮询（最长 3 分钟），
+   期间可以响应客户端取消；不要把 taskId 丢掉重新发一次（慢数据面上重发会放大压力）。
+
