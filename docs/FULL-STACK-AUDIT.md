@@ -79,6 +79,7 @@
 | 修法 | 弹层根（Select/Dropdown/Menu/Popover/Tooltip/Picker/Cascader/TreeSelect/Message/Notification）在 reduce 下恢复 `transition-property: opacity; transition-duration: .2s`——定位瞬时、入场纯淡入（正是减少动效期望），opacity 过渡同时保证 rc-motion 收到 transitionend |
 | 门禁 | 新增 `verify:reduce-motion` **9/9**：reduce 档弹层在视口内（rect=104,275 240×128，vp=764×485）、computed transition-property=opacity、可见、Esc 可关；常规档同位置；**负控**注入旧规则 → x=-7640，撤除 → x=104 |
 | 回归 | 前端 typecheck 0 / lint 0 / 单测 2543 过 0 挂；样式行预算按判例 10990→11001；`scripts/README` 重新生成（63 脚本） |
+| 发布 | quotehub 生产 **20261125004927**（starter **2.0.132.RELEASE**） | 远端复核：`/quotehub/api/app/version`=20261125004927；已服务 `assets/index-CrWXR7K7.js` 含 `2.0.132.RELEASE`；已服务 `assets/index-QEYomCUY.css` 含 `:where(.ant-select-dropdown,…){transition-property:opacity!important;transition-duration:.2s!important}`；本机 4585/0、jar 无 BOOT-INF |
 
 ## 1. 本轮已修复
 
