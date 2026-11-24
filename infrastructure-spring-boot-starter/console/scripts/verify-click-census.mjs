@@ -409,6 +409,30 @@ await sleep(700);
 const batchBody = await evalJs(`document.body.innerText`);
 const batchHit = /已选\s*1/.test(batchBody);
 record('连接中心', '勾选后批量栏出现', checkedBox && batchHit, (batchBody.split('已选')[1] || '').slice(0, 14));
+// 批量栏主动作：预检并生成 —— 要么真开预检面板，要么按钮以可读原因禁用（不能是「点了没反应」）
+const preflightEnabled = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const b = [...document.querySelectorAll('button')].find((n) => n.getClientRects().length && (n.innerText || '').trim() === '预检并生成');
+  return b ? { disabled: Boolean(b.disabled), title: b.getAttribute('title') || '' } : null;
+})())`) || 'null');
+const preflightClicked = preflightEnabled && !preflightEnabled.disabled ? await clickText('^预检并生成$') : false;
+// 抽屉先以骨架打开、实时通道失败后才落结论；无通道时则**只弹一条如实拒绝**（抽屉不开）。
+// 两者都可能：轮询期间把 toast 也逐轮捕获，别等 6s 后 message 已自动消失再读。
+let preflightText = '';
+let preflightToast = '';
+const preflightUntil = Date.now() + 6000;
+while (Date.now() < preflightUntil) {
+  preflightText = await visibleText('.ant-drawer, .ant-modal');
+  const toastNow = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((x) => (x.innerText || '').trim()).filter(Boolean).join(' ')`);
+  if (toastNow) preflightToast = toastNow;
+  if ((/预检/.test(preflightText) && preflightText.length > 40) || preflightToast) break;
+  await sleep(150);
+}
+record('连接中心', '批量预检并生成有出口（面板/禁用原因/如实拒绝）',
+  (preflightClicked && /预检|导出|生成/.test(preflightText) && preflightText.length > 30)
+    || Boolean(preflightEnabled && preflightEnabled.disabled && preflightEnabled.title)
+    || (preflightClicked && /实时通道|WebSocket|通道|选择|预检|导出/.test(String(preflightToast))),
+  `enabled=${JSON.stringify(preflightEnabled)} clicked=${preflightClicked} drawer=${String(preflightText).slice(0, 40)} toast=${String(preflightToast).slice(0, 60)}`);
+await dismiss();
 await evalJs(`document.querySelector('tbody tr.ant-table-row .ant-checkbox-input')?.click()`);
 await sleep(400);
 
@@ -419,6 +443,25 @@ await dismiss();
 await probeLayer('资源中心', '^列设置', { name: '列设置弹层' });
 await dismiss();
 await probeLayer('资源中心', '^导出$', { name: '导出菜单', layer: '.ant-dropdown' });
+await dismiss();
+// 导出不是装饰：点「导出 CSV」必须真的发起一个 .csv 下载
+await evalJs(`(() => {
+  window.__censusAnchorClick = HTMLAnchorElement.prototype.click;
+  window.__censusDownload = null;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.download) { window.__censusDownload = this.download; return; }
+    return window.__censusAnchorClick.call(this);
+  };
+})()`);
+await clickText('^导出$');
+await sleep(500);
+const csvClicked = await clickText('^导出 CSV$', { scope: '.ant-dropdown' });
+await sleep(700);
+const downloadName = await evalJs('window.__censusDownload');
+await evalJs('HTMLAnchorElement.prototype.click = window.__censusAnchorClick; window.__censusDownload = null;');
+record('资源中心', '导出 CSV 真产出文件',
+  csvClicked && typeof downloadName === 'string' && downloadName.endsWith('.csv'),
+  `file=${String(downloadName)}`);
 await dismiss();
 
 // 列表格式：表头与表体同一逻辑列左缘一致（不靠肉眼）
@@ -859,8 +902,9 @@ await sleep(1200);
 const auditPanelText = await visibleText('.ant-drawer-body');
 record('服务配置', '抽屉内审计/历史面板可用', auditTab && auditPanelText.length > 80, auditPanelText.slice(0, 120));
 await dismiss();
-// 历史 → 回滚到此版 → 回读生效（mock 的列表补了 md5，否则预览里只会得到「无法安全回滚」）
-await clickText('^quote-trade-service\\.properties');
+// 历史 → 回滚到此版 → 回读生效（mock 的列表补了 md5，否则预览里只会得到「无法安全回滚」）。
+// 用 risk-engine.properties 作靶子：它不被其它探针断言，回滚改写不会串红后面的原文检查。
+await clickText('^risk-engine\\.properties');
 await sleep(1200);
 // antd 两字按钮自动插入空格（「历史」渲染成「历 史」）——别用逐字紧邻的锚点
 const histOpened = await clickText('^历\\s*史$', { scope: '.ant-drawer' });
@@ -869,7 +913,7 @@ const histRows = Number(await evalJs(`[...document.querySelectorAll('.ant-drawer
 const rbClicked = await clickText('^回滚到此版$', { scope: '.ant-drawer' });
 await sleep(1500);
 const rbToast = await evalJs(`[...document.querySelectorAll('.ant-message-notice, [role=status]')].map((n) => (n.innerText || '').trim()).filter(Boolean).join(' ')`);
-const rbReadBack = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=DEFAULT_GROUP&dataId=quote-trade-service.properties', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('已回滚到历史版本'))`);
+const rbReadBack = await evalJs(`fetch('/quotehub/api/infrastructure/config-center/config?namespaceId=ns-qa-0001&group=ORDER_GROUP&dataId=risk-engine.properties', { headers: { Authorization: 'Bearer preview-token' } }).then((r) => r.json()).then((j) => String(j?.data?.content || '').includes('已回滚到历史版本'))`);
 record('服务配置', '历史→回滚→回读生效全链',
   histOpened && histRows > 0 && rbClicked && /已回滚/.test(String(rbToast)) && rbReadBack,
   JSON.stringify({ histOpened, histRows, rbClicked, toast: String(rbToast).slice(0, 60), rbReadBack }));
@@ -1060,6 +1104,46 @@ const paramAlign = JSON.parse(await evalJs(`JSON.stringify((() => {
 const paramAligned = Array.isArray(paramAlign.xs) && paramAlign.xs.length >= 2
   && paramAlign.xs.every((pair) => pair.length === 2 && pair[0] === paramAlign.xs[0][0] && pair[1] === paramAlign.xs[0][1]);
 record('MCP 接入', '参数表跨行列对齐', paramAligned, JSON.stringify(paramAlign));
+
+// 客户端矩阵：渐进截断可展开，chip 可切换，右侧配置片段随所选客户端变（不是一张静态图）
+await clickText('^03');
+await sleep(1100);
+const clientsExpanded = await clickText('^显示全部');
+await sleep(600);
+const chipPick = JSON.parse(await evalJs(`JSON.stringify((() => {
+  // 末尾那张是「MCP Server 不是客户端」边界说明卡（snippet:none）——选它量不出配置切换
+  const chips = [...document.querySelectorAll('.mcp-client-chip')]
+    .filter((n) => n.getClientRects().length && !/不是客户端/.test(n.innerText || ''));
+  const names = new Set(chips.map((n) => (n.querySelector('.mcp-client-name')?.innerText || '').trim()).filter(Boolean));
+  const activeName = (document.querySelector('.mcp-client-chip.is-active .mcp-client-name')?.innerText || '').trim();
+  const chip = chips.find((n) => (n.querySelector('.mcp-client-name')?.innerText || '').trim() !== activeName) || chips[0];
+  if (!chip) return null;
+  const name = (chip.querySelector('.mcp-client-name')?.innerText || '').trim();
+  chip.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return { name, unique: names.size, activeBefore: activeName };
+})())`) || 'null');
+await sleep(900);
+const chipState = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const active = [...document.querySelectorAll('.mcp-client-chip.is-active')].filter((n) => n.getClientRects().length);
+  const body = [...document.querySelectorAll('main, .infra-console-main')].filter((n) => n.getClientRects().length).pop()?.innerText || '';
+  return {
+    active: active.map((n) => (n.querySelector('.mcp-client-name')?.innerText || '').trim()),
+    snippet: /INFRA_MCP_URL|mcpServers|mcp_servers|\\[mcp/.test(body),
+  };
+})())`) || '{}');
+record('MCP 接入', '客户端矩阵可展开可切换且片段随选',
+  clientsExpanded && Boolean(chipPick) && Number(chipPick.unique) >= 12
+    && (chipState.active || []).includes(chipPick.name) && chipState.snippet === true,
+  JSON.stringify({ expanded: clientsExpanded, pick: chipPick?.name, unique: chipPick?.unique, before: chipPick?.activeBefore, active: chipState.active, snippet: chipState.snippet }));
+const clientCopy = await clickText('^复制配置$');
+await sleep(900);
+const clientCopyExit = await evalJs(`(() => {
+  const modal = [...document.querySelectorAll('.ant-modal, [role=dialog]')].some((n) => n.getClientRects().length);
+  const toast = [...document.querySelectorAll('.ant-message-notice, [role=status]')].some((n) => (n.innerText || '').trim().length > 0);
+  return modal || toast;
+})()`);
+record('MCP 接入', '客户端配置复制有可见出口', clientCopy && clientCopyExit, '');
+await dismiss();
 
 /* ── 暗色扫面 ─────────────────────────────────────────────── */
 await clickText('切换深色主题|切换浅色主题');
