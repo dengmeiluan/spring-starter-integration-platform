@@ -129,6 +129,18 @@ record('iframe 内宽高 = quotehub 真实 1440×606', initial.inner.w === HOST_
 record('壳内无页面级滚动', initial.scrollY === 0 && initial.doc.sh <= initial.doc.ch + 1, `scrollY=${initial.scrollY} sh=${initial.doc.sh} ch=${initial.doc.ch}`);
 record('首屏表格首行在 606px 内可见', initial.rowTop !== null && initial.rowTop < HOST_H - 40, `tableTop=${initial.tableTop} rowTop=${initial.rowTop} rows=${initial.rowCount}`);
 
+// 版本徽标（2026-11-24 用户令）：嵌在宿主里也要能一眼看出跑的是哪一版
+const versionBadge = await evalJs(`(() => {
+  const d = document.getElementById('frame').contentDocument;
+  const el = d && d.querySelector('.infra-spine-version');
+  return el ? { text: (el.textContent || '').trim(), title: el.getAttribute('title') || '' } : null;
+})()`);
+record('版本徽标可见（vX.Y.Z，title 带完整版本 + 构建时刻）',
+  /^v\d+\.\d+\.\d+$/.test(versionBadge?.text || '')
+    && /\.RELEASE/.test(versionBadge?.title || '')
+    && /构建于/.test(versionBadge?.title || ''),
+  JSON.stringify(versionBadge));
+
 // 行 → 详情抽屉：2s 预算 + 几何不位移
 const beforeTop = initial.tableTop;
 const clicked = await evalJs(`(() => {

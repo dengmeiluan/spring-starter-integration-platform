@@ -1,9 +1,23 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+/*
+ * 版本徽标（2026-11-24 用户令「quotehub 页面没显示当前版本，不知道升级没」）：
+ * 构建期从 starter 的 pom 读 project version（发布件的真相），连同构建时刻注入。
+ * 不用 console/package.json 的 version——两套版本号会漂。
+ */
+const pomXml = readFileSync(fileURLToPath(new URL('../pom.xml', import.meta.url)), 'utf8');
+const projectVersion = /<artifactId>infrastructure-spring-boot-starter<\/artifactId>\s*<version>([^<]+)<\/version>/
+  .exec(pomXml)?.[1] ?? 'dev';
+
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __INFRA_VERSION__: JSON.stringify(projectVersion),
+    __INFRA_BUILT_AT__: JSON.stringify(new Date().toISOString()),
+  },
   base: './',
   resolve: {
     alias: [

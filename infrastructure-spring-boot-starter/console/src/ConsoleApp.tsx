@@ -8,6 +8,7 @@ import ManualCopyDrawer from './components/ManualCopyDrawer';
 import HotkeyPanel from './components/HotkeyPanel';
 import NoticeHost from './components/NoticeHost';
 import { ApiOutlined, DatabaseOutlined, DeploymentUnitOutlined, FileTextOutlined, LinkOutlined, MenuFoldOutlined, MenuUnfoldOutlined, QuestionOutlined } from '@ant-design/icons';
+import { CONSOLE_BUILT_AT, CONSOLE_VERSION, CONSOLE_VERSION_SHORT } from './lib/buildInfo';
 const ResourceLocatorPage = React.lazy(() => import('./pages/ResourceLocatorPage'));
 const PlatformLinksPage = React.lazy(() => import('./pages/PlatformLinksPage'));
 const ConfigCenterPage = React.lazy(() => import('./pages/ConfigCenterPage'));
@@ -312,6 +313,13 @@ export default function ConsoleApp() {
                 }}
                 aria-label="切换深色主题"
               />
+            </span>
+            {/* 版本徽标（2026-11-24 用户令）：短版本一眼可见，完整版本 + 构建时刻进 title */}
+            <span
+              className="infra-spine-version"
+              title={`基础设施控制台 v${CONSOLE_VERSION}${CONSOLE_BUILT_AT ? ` · 构建于 ${CONSOLE_BUILT_AT}` : ''}`}
+            >
+              v{CONSOLE_VERSION_SHORT}
             </span>
           </div>
         </aside>

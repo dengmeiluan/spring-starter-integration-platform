@@ -10,6 +10,10 @@
 
 ### 新增/修复（v3.35 页面长请求取消出口 + 环境维度可见 · 2026-11-24）
 
+- **页面显示当前版本**（用户：「quotehub 页面没显示当前版本，不知道升级没」）：左轨底新增
+  `v2.0.125` 徽标，版本来自 **starter pom 构建期注入**（不是 console/package.json，避免两套
+  版本漂移），完整版本 + 构建时刻在 title；收起档（58px）自动隐藏。`verify:quotehub` 增断言
+  （626 宿主内徽标 `vX.Y.Z` 且 title 含 `.RELEASE` 与「构建于」）→ **26/26**。
 - **换页即中断在飞读请求**：request 实例给未自带 signal 的 GET 挂导航信号，`hashchange/popstate`
   换页即 abort（写请求不自动掐）；两处裸 axios（连接导出 POST、DBX 导出 GET）显式回退同一信号；
   取消错误改为**静默**不弹「已取消」，并带 `cancelled` 标记供调用方让位。真机门禁 `verify:cancel`
