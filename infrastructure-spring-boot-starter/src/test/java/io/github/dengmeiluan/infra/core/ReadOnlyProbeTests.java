@@ -145,6 +145,31 @@ public final class ReadOnlyProbeTests {
             assertEquals(0, inspector.calls);
         }
 
+        /**
+         * 2026-11-24 宿主实测：Nacos 数据面登记元数据缺席（宿主没启用
+         * nacos-data-plane-instances，或连接非 Nacos 解析而来）时，探针此前一律
+         * POLICY_BLOCKED。回退用可发布快照里连接行的 environment（连接中心展示、
+         * DBX 生产只读标记共用的同一事实）——仍禁止「空白环境猜测」。
+         */
+        @Test
+        void fallsBackToConnectionRowEnvironmentWhenMetadataUnresolved() {
+            RecordingInspector inspector = new RecordingInspector(
+                    RedisKeyInspection.outcome(RedisKeyProbeOutcome.NOT_FOUND).build());
+            InfrastructureConnectionSnapshotCache cache = cache(Optional.of(locator()));
+            when(cache.findConnectionEnvironment(any(), any())).thenReturn(Optional.of("qa"));
+            InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(
+                    cache, snapshotStore(Optional.empty()),
+                    resolver(connection("test-secret")),
+                    new InfrastructureSourceMetadataEnricher(new InfrastructureModuleProperties()),
+                    properties(), inspector);
+
+            RedisKeyProbeResult result = service.probe("connection-redis", "order:123");
+
+            assertEquals(RedisKeyProbeOutcome.NOT_FOUND, result.getOutcome(),
+                    "登记元数据缺席时回退连接行环境（QA），不得一律 POLICY_BLOCKED");
+            assertEquals(1, inspector.calls);
+        }
+
         @Test
         void unknownConnectionIdFailsClosed() {
             InfrastructureRedisKeyProbeService service = new InfrastructureRedisKeyProbeService(

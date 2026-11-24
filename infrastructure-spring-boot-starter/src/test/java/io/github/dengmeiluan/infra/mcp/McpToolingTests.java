@@ -315,6 +315,24 @@ public final class McpToolingTests {
             verify(resources, never()).search(any(), any());
         }
 
+        /**
+         * 2026-11-24 真实宿主实测：service 对「查无此键」是抛 RESOURCE_NOT_FOUND 域异常，
+         * get 分支此前直通调用 → 落到 handler 兜底成 -32603 BIZ_ERROR，与工具描述
+         * （不存在按 -32602 报）和面板族五个动作的翻译口径不一致。
+         */
+        @Test
+        void resourceGetMapsNotFoundToInvalidParams() {
+            when(resources.detail(org.mockito.ArgumentMatchers.eq("missing-key"), any()))
+                    .thenThrow(new io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException(
+                            io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode.RESOURCE_NOT_FOUND));
+            McpException ex = assertThrows(McpException.class, () ->
+                    invoker.invoke(principal("infra:resource-locator:view"), "infra_resources", "get",
+                            args("resourceKey", "missing-key")));
+            assertEquals(-32602, ex.getCode(),
+                    "查无此键必须按参数问题报（不是 BIZ_ERROR -32603）");
+            assertTrue(ex.getMessage().contains("missing-key"), ex.getMessage());
+        }
+
         @Test
         void resourceRefreshSingleRejectsWithoutAllowWrite() {
             assertThrows(McpException.class, () ->

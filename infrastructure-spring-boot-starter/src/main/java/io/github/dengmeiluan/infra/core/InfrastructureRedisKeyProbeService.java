@@ -86,12 +86,28 @@ public class InfrastructureRedisKeyProbeService {
         }
         SourceLocator source = located.get();
         InfrastructureSourceMetadata metadata = metadataEnricher.enrich(source);
-        if (metadata.getReasonCode() != null
-                || !isProbeAllowedEnvironment(metadata.getEnvironment())) {
+        /*
+         * 2026-11-24 宿主实测补强：环境门此前**只看** Nacos 数据面登记元数据。
+         * 宿主未启用 nacos-data-plane-instances（或连接不是 Nacos 配置解析而来）时
+         * 元数据恒不可得 → 探针一律 POLICY_BLOCKED，用户问「这个 key 在哪个环境存在」
+         * 能力形同虚设。回退顺序：登记元数据 → 可发布快照里的连接行 environment
+         * （连接中心展示与 DBX 生产只读标记共用的同一个事实）→ 都没有才 fail-closed。
+         */
+        String environment = metadata.getEnvironment();
+        if (!isProbeAllowedEnvironment(environment)) {
+            environment = cache.findConnectionEnvironment(connectionId, clock.instant())
+                    .orElse(null);
+        }
+        if (!isProbeAllowedEnvironment(environment)) {
+            // 冷启动（L1 尚未被 list 预热）时从持久快照恢复同一事实——探针不应要求
+            // 「先 list 一次才能问 key」。
+            environment = publishedEnvironment(connectionId);
+        }
+        if (!isProbeAllowedEnvironment(environment)) {
             return result(connectionId, key, RedisKeyProbeOutcome.POLICY_BLOCKED,
                     null, null, "Redis key probe is blocked by the configured scope");
         }
-        boolean production = isProductionEnvironment(metadata.getEnvironment());
+        boolean production = isProductionEnvironment(environment);
         RedisKeyProbeResult probed = resolver.withResolvedConnection(source, resolved ->
                 probeResolved(connectionId, key, resolved));
         if (!production || probed == null) {
@@ -147,6 +163,30 @@ public class InfrastructureRedisKeyProbeService {
         return result(connectionId, key, inspection.getOutcome(),
                 inspection.getType(), inspection.getTtlSeconds(),
                 inspection.getMessage());
+    }
+
+    /** 持久快照里的连接行环境（冷启动回退；任何读失败都按「不可得」处理）。 */
+    private String publishedEnvironment(String connectionId) {
+        try {
+            Optional<InfrastructureConnectionSnapshotCache.CachedSnapshot> snapshot =
+                    snapshotStore.loadPublished(clock.instant());
+            if (!snapshot.isPresent() || snapshot.get().getList() == null
+                    || snapshot.get().getList().getRecords() == null) {
+                return null;
+            }
+            for (io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO record
+                    : snapshot.get().getList().getRecords()) {
+                if (record != null && connectionId.equals(record.getConnectionId())) {
+                    String environment = record.getEnvironment();
+                    if (environment != null && !environment.trim().isEmpty()) {
+                        return environment.trim();
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 快照损坏/不可达 → 环境不可得，保持 fail-closed
+        }
+        return null;
     }
 
     private Optional<SourceLocator> resolveLocator(String connectionId) {

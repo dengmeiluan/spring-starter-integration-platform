@@ -34,6 +34,11 @@ const record = (name, ok, detail = '') => {
   results.push({ name, ok });
   console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
 };
+/** 宿主配置导致的数据面缺席（不是能力缺失，也不是通过）——如实 SKIP。 */
+const skip = (name, detail = '') => {
+  results.push({ name, ok: null });
+  console.log(`  SKIP  ${name}${detail ? ` — ${detail}` : ''}`);
+};
 
 const rpc = async (method, params) => {
   const started = Date.now();
@@ -51,10 +56,30 @@ const rpc = async (method, params) => {
 
 const callTool = async (name, args) => {
   const out = await rpc('tools/call', { name, arguments: args });
+  // 2026-11-24：2s 软预算转异步（ASYNC_ACCEPTED + taskId）——首响应必须 ≤2s，
+  // 真正的结果用 tasks/get 续传取（RUNNING 继续轮询、SUCCEEDED 取 result）。
+  const message = out.json?.error?.message || '';
+  if (/ASYNC_ACCEPTED/.test(message)) {
+    const taskId = /taskId=([A-Za-z0-9-]+)/.exec(message)?.[1];
+    for (let i = 0; taskId && i < 40; i += 1) {
+      const poll = await rpc('tasks/get', { taskId });
+      const status = poll.json?.result?.status;
+      if (status === 'RUNNING') { await sleep(500); continue; }
+      if (status === 'SUCCEEDED') {
+        const result = poll.json.result.result;
+        const text = result?.content?.find((c) => c.type === 'text')?.text ?? JSON.stringify(result);
+        let payload = null;
+        try { payload = JSON.parse(text); } catch { /* 保留原文 */ }
+        return { out: poll, payload, text, ms: out.ms, resumed: true };
+      }
+      return { out: poll, payload: null, text: JSON.stringify(poll.json), ms: out.ms, resumed: true };
+    }
+    return { out, payload: null, text: message, ms: out.ms, resumed: true };
+  }
   const text = out.json?.result?.content?.find((c) => c.type === 'text')?.text ?? out.text;
   let payload = null;
   try { payload = JSON.parse(text); } catch { /* 保留原文 */ }
-  return { out, payload, text, ms: out.ms };
+  return { out, payload, text, ms: out.ms, resumed: false };
 };
 /** 2s 预算（与页面/ MCP 同口径）：每个调用单独记，最后汇总最大值。 */
 const latencies = [];
@@ -103,6 +128,62 @@ const cfgOk = Boolean(cfg.payload) && !cfg.out.json?.error;
 recordTimed('infra_config_center.list-namespaces 可读（≤2s）', cfgOk && cfg.ms <= 2000, cfg.ms,
   cfgOk ? '已返回命名空间清单' : String(cfg.text).slice(0, 100));
 
+// ⑤.1 资源来源：0 来源 = 宿主配置未注册数据面（配置事实，不是能力缺失）——如实 SKIP
+const sources = await callTool('infra_resources', { action: 'sources' });
+const sourceCount = sources.payload?.count ?? (sources.payload?.items || []).length;
+if (sourceCount === 0) {
+  skip('资源检索域非空', '宿主未注册数据面来源（aliyun/nacos/self-hosted 全空）——检索域为空是配置事实');
+} else {
+  recordTimed('资源来源声明可读（≤2s）', sourceCount > 0 && sources.ms <= 2000, sources.ms,
+    `sources=${sourceCount}`);
+}
+
+// ⑤.2 DBX 一键导入载荷（去重连接 / 文件无密码 / 生产省略计数）
+const dbx = await callTool('infra_connections', { action: 'dbx-config' });
+const dbxConns = dbx.payload?.connections || [];
+const dbxNoSecret = dbxConns.every((c) => (c.password ?? '') === ''
+  && c.save_password !== true && !c.secret && !c.passwd);
+const dbxOk = Boolean(dbx.payload) && dbx.payload.format === 'dbx-config'
+  && dbxConns.length > 0 && dbxNoSecret
+  && typeof dbx.payload.omittedProduction === 'number';
+recordTimed('DBX 一键导入载荷（去重连接/无密码/生产省略计数，≤2s）', dbxOk && dbx.ms <= 2000, dbx.ms,
+  `connections=${dbxConns.length} skipped=${(dbx.payload?.skipped || []).length}`
+  + ` omittedProduction=${dbx.payload?.omittedProduction}`
+  + (dbx.resumed ? '（ASYNC_ACCEPTED 已续传）' : ''));
+
+// ⑤.3 Redis 单键探活（用户：「这个 redis-key 在生产是否存在」；只读 EXISTS/TYPE/TTL）
+let redisRow = null;
+for (let pageNum = 1; pageNum <= 2 && !redisRow; pageNum += 1) {
+  const page = await callTool('infra_connections', { action: 'list', pageSize: 200, pageNum });
+  const list = page.payload?.records || page.payload?.items || [];
+  redisRow = list.find((r) => r.productType === 'REDIS'
+    && /qa|uat|dev/i.test(String(r.environment || ''))) || null;
+}
+if (sourceCount === 0) {
+  // 连接解析门（TrustedLocation 白名单）由已注册数据面派生——宿主一个都没注册时，
+  // 任何探针都会被解析门拒绝；这是与资源检索域同一原因，如实 SKIP 而不是记失败。
+  skip('redis-key-probe 可回答', '宿主未注册数据面来源——连接解析门为空（与资源检索域同因）');
+} else if (!redisRow) {
+  skip('redis-key-probe 可回答', '本宿主没有测试环境 Redis 连接（只用测试连接验证的底线）');
+} else {
+  const probe = await callTool('infra_connections', {
+    action: 'redis-key-probe', connectionId: redisRow.connectionId,
+    key: 'infra-closure-nonexistent-key',
+  });
+  const outcome = probe.payload?.outcome;
+  const acceptable = ['FOUND', 'NOT_FOUND', 'UNREACHABLE', 'AUTH_FAILED', 'PERMISSION_LIMITED']
+    .includes(outcome);
+  recordTimed('redis-key-probe 只读单键探活（不得 POLICY_BLOCKED；≤2s 或异步续传）',
+    acceptable && (probe.ms <= 2000 || probe.resumed), probe.ms,
+    `outcome=${outcome}${probe.resumed ? '（ASYNC_ACCEPTED 已续传）' : ''}`
+    + ` · ${String(probe.payload?.message || '').slice(0, 60)}`);
+}
+
+// ⑤.4 资源不存在按参数问题报（工具契约 -32602，不是 BIZ_ERROR -32603）
+const badKey = await callTool('infra_resources', { action: 'get', resourceKey: 'closure-no-such-key' });
+record('-32602：resourceKey 不存在按参数问题报', badKey.out.json?.error?.code === -32602,
+  `code=${badKey.out.json?.error?.code}`);
+
 // ⑥ 负控：生产写必须被拒（这枚 key 根本没 allow-write，更不该触到生产）
 const write = await callTool('infra_connections', { action: 'refresh', confirm: true });
 const writeBlocked = Boolean(write.out.json?.error);
@@ -118,8 +199,13 @@ record('所有 MCP 调用 ≤2000ms（2s 预算）', slowest.ms <= 2000,
   `最慢 ${slowest.name}=${slowest.ms}ms / ${latencies.length} 次`);
 
 await sleep(50);
-const failed = results.filter((r) => !r.ok);
-console.log(`\n=== 汇总：${results.length - failed.length}/${results.length} 通过 ===`);
+const failed = results.filter((r) => r.ok === false);
+const skipped = results.filter((r) => r.ok === null);
+const passed = results.filter((r) => r.ok === true);
+console.log(`\n=== 汇总：${passed.length}/${results.length - skipped.length} 通过（SKIP ${skipped.length}） ===`);
+if (skipped.length) {
+  skipped.forEach((r) => console.log(`  ~ ${r.name}`));
+}
 if (failed.length) {
   failed.forEach((r) => console.log(`  - ${r.name}`));
   process.exitCode = 1;

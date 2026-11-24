@@ -2,6 +2,7 @@ package io.github.dengmeiluan.infra.core;
 
 import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,6 +63,40 @@ public class InfrastructureConnectionSnapshotCache {
         snapshots.entrySet().removeIf(entry -> !Objects.equals(
                 generation, entry.getValue().getList().getSnapshotVersion()));
         snapshots.put(key, copy);
+    }
+
+    /**
+     * 连接行自身的环境标签（2026-11-24 Redis key 探针补强）：探针的环境门此前只看
+     * Nacos 数据面登记元数据——宿主未启用 nacos-data-plane-instances（或该连接不是
+     * 由 Nacos 配置解析而来）时元数据恒不可得，探针一律 POLICY_BLOCKED。可发布快照
+     * 里的 environment 是连接中心展示、DBX 生产只读标记共用的同一个事实，作为
+     * 元数据缺席时的**回退**（元数据可用时仍以元数据为准）。
+     */
+    Optional<String> findConnectionEnvironment(String connectionId, Instant now) {
+        if (connectionId == null || connectionId.trim().isEmpty()) {
+            return Optional.empty();
+        }
+        for (Map.Entry<DiscoveryKey, CachedSnapshot> entry : snapshots.entrySet()) {
+            CachedSnapshot snapshot = entry.getValue();
+            if (!snapshot.getExpiresAt().isAfter(now)) {
+                snapshots.remove(entry.getKey(), snapshot);
+                continue;
+            }
+            InfrastructureConnectionListVO list = snapshot.getList();
+            if (list == null || list.getRecords() == null) {
+                continue;
+            }
+            for (InfrastructureConnectionVO record : list.getRecords()) {
+                if (record == null || !connectionId.equals(record.getConnectionId())) {
+                    continue;
+                }
+                String environment = record.getEnvironment();
+                if (environment != null && !environment.trim().isEmpty()) {
+                    return Optional.of(environment.trim());
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     Optional<SourceLocator> findLocator(String connectionId, Instant now) {

@@ -548,8 +548,18 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (resourceKey == null || resourceKey.isEmpty()) {
                     throw McpException.invalidParams("resourceKey 必填");
                 }
-                InfrastructureResourceDetailVO detail =
-                        resourceLocatorService.detail(resourceKey, resourceScope(principal));
+                // 2026-11-24：service 对「查无此键」是**抛域异常**而不是返回 null——此前
+                // 这里直通调用，RESOURCE_NOT_FOUND 落到 handler 兜底成 -32603 BIZ_ERROR，
+                // 与工具描述（-32602）和面板族五个动作的口径不一致（真实宿主实测）。
+                // 接同一翻译层：404→-32602，403→-32003，底座未就绪→-32603 带可行动文案。
+                InfrastructureResourceDetailVO detail = (InfrastructureResourceDetailVO)
+                        translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
+                            @Override
+                            public Object get() {
+                                return resourceLocatorService.detail(
+                                        resourceKey, resourceScope(principal));
+                            }
+                        });
                 if (detail == null || detail.getResource() == null) {
                     throw McpException.invalidParams("resourceKey=\"" + resourceKey
                             + "\" 不存在（已删除、尚未扫描，或 resourceKey 拼写有误）；"
