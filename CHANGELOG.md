@@ -39,7 +39,7 @@
 - **宿主 MCP 能力闭环门禁扩到用户问题清单**（`verify-host-mcp-closure`）：
   新增 DBX 载荷（42 条/无密码/生产省略计数）、`resourceKey` 不存在 = -32602、
   资源来源 200、同步调用 ≤2s（最慢 1265ms）、异步续传单列；宿主实测
-  **16/16 通过（SKIP 1）**——SKIP 为「该来源未在宿主 nacos-sources 注册」的 Redis
+  **17/17 通过（SKIP 1）**——SKIP 为「该来源未在宿主 nacos-sources 注册」的 Redis
   单键探活（解析门 fail-closed，属宿主登记配置不是能力缺失）。
 - **版本**：`2.0.128.RELEASE`（quotehub 宿主依赖同步；README/QUICKSTART 同步）。
 

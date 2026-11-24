@@ -137,6 +137,20 @@ const cfgOk = Boolean(cfg.payload) && !cfg.out.json?.error;
 recordTimed('infra_config_center.list-namespaces 可读（≤2s）', cfgOk && withinBudget(cfg), cfg.ms,
   cfgOk ? '已返回命名空间清单' : String(cfg.text).slice(0, 100), cfg);
 
+// ⑤.0 配置读取：≤2s 内必须以「真实条目」或「结构化数据面码」作答——不许挂起。
+// 本机到 MSE 数据面不可达时 DATA_PLANE_TIMEOUT 是边界事实（用户生产宿主在内网可读）；
+// 但换成任意未知错误就是真失败。
+const cfgList = await callTool('infra_config_center', { action: 'list-configs', namespaceId: 'qa' });
+const cfgListText = String(cfgList.out.json?.error?.message || '');
+const cfgListItems = cfgList.payload?.items || cfgList.payload?.records || [];
+const cfgStructured = /DATA_PLANE_TIMEOUT|NAMESPACE_NOT|SOURCE_NOT|NOT_CONFIGURED/.test(cfgListText);
+recordTimed('配置读取 2s 内明确作答（条目或结构化数据面码，不许挂起）',
+  (cfgListItems.length > 0 || cfgStructured) && withinBudget(cfgList), cfgList.ms,
+  cfgListItems.length > 0
+    ? `configs=${cfgListItems.length}`
+    : `结构化码：${cfgListText.replace(/^INTERNAL_ERROR:\s*/, '').slice(0, 60)}`,
+  cfgList);
+
 // ⑤.1 资源来源：0 来源 = 宿主配置未注册数据面（配置事实，不是能力缺失）——如实 SKIP
 const sources = await callTool('infra_resources', { action: 'sources' });
 const sourceCount = sources.payload?.count ?? (sources.payload?.items || []).length;
