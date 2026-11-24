@@ -1585,6 +1585,6 @@ body .infra-console-shell .infra-spine-collapse.ant-btn {
   body .infra-console-shell input:not([type='checkbox']):not([type='radio']):not([type='range']),
   body .infra-console-shell textarea,
   body .infra-console-shell select {
-    font-size: 16px;
+    font-size: var(--infra-font-size-strong);
   }
 }
