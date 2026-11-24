@@ -16,7 +16,7 @@
  * 前置：`npm run build && FLAT_PREVIEW_PORT=8898 npm run preview`（本脚本自起 Chrome）。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { rmSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const PORT = Number(process.env.FLAT_PREVIEW_PORT || 8898);
@@ -41,6 +41,26 @@ try {
 }
 
 // 用例数持续增长（105+/双页视图生命周期）：看门狗只兜「真挂死」，别先于正常收尾
+/* 互斥锁：普查会「真删/真改」同一份预览 mock 内存态，两个实例并发会互删数据，
+   把对方大面积打成假红（实测并行会话同跑 verify:clicks 时 86/119）。 */
+const LOCK_FILE = `${process.cwd()}/.tmp-click-census.lock`;
+try {
+  const holder = Number(String(readFileSync(LOCK_FILE, 'utf8')).trim());
+  if (holder && holder !== process.pid) {
+    try {
+      process.kill(holder, 0);
+      console.error(`  ✗ 已有普查在跑（pid ${holder}）——并发共用预览 mock 会互相删数据，稍后重试`);
+      process.exit(4);
+    } catch { /* 持有者已死，接管 */ }
+  }
+} catch { /* 无锁 */ }
+writeFileSync(LOCK_FILE, String(process.pid));
+process.on('exit', () => {
+  try {
+    if (Number(String(readFileSync(LOCK_FILE, 'utf8')).trim()) === process.pid) unlinkSync(LOCK_FILE);
+  } catch { /* ignore */ }
+});
+
 setTimeout(() => {
   console.log('  ✗ WATCHDOG');
   // 自己启动的 headless 必须带走：否则残留实例占调试口/CPU，下一次跑会卡在 CDP
