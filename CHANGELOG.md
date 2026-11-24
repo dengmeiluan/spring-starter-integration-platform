@@ -39,7 +39,7 @@
 - **宿主 MCP 能力闭环门禁扩到用户问题清单**（`verify-host-mcp-closure`）：
   新增 DBX 载荷（42 条/无密码/生产省略计数）、`resourceKey` 不存在 = -32602、
   资源来源 200、同步调用 ≤2s（最慢 1265ms）、异步续传单列；宿主实测
-  **19/19 通过（SKIP 1）**——SKIP 为「该来源未在宿主 nacos-sources 注册」的 Redis
+  **20/20 通过（SKIP 1）**——SKIP 为「该来源未在宿主 nacos-sources 注册」的 Redis
   单键探活（解析门 fail-closed，属宿主登记配置不是能力缺失）。
 - **多实例投影版本漂移自愈（连接中心「空了」的根因）**：连接投影按 `snapshot_version`
   过滤；另一实例发布新快照并重写投影后，本实例 L1 仍持旧版本 → 旧版本查投影恒 0 行
@@ -53,6 +53,12 @@
   无需连实时中间件即可回答；门禁新增两条断言后 **19/19（SKIP 1）**，最慢 591ms。
 - **INSPECT_METADATA 提示词纠偏**：「在哪个实例」改用 `locations[]`；写明 console-link
   仅 ALIYUN 资源目录 / SELF_HOSTED 集群有直链，Nacos 解析资源没有直链。
+- **「实例链接」全链打通（Nacos 资源无厂商模板的老大难）**：`console-link` 在宿主配置
+  `infrastructure.console-base-url` 时返回**本控制台资源详情深链**
+  （…/index.html#/resource-locator?resourceKey=…）；前端 ResourceLocatorPage 新增
+  `?resourceKey=` 深链（URL 噪音白名单，非法不打开）。同时把服务层 `consoleLink` 的权限
+  从「view+config」纠正为契约声明的**仅 view**（真机 view-only key 此前恒 SCOPE_FORBIDDEN）。
+  真机深链 **466ms** 打开抽屉、**723ms** 出详情，非法键不打开；宿主闭环 **20/20（SKIP 1）**。
 - **版本**：`2.0.128.RELEASE`（quotehub 宿主依赖同步；README/QUICKSTART 同步）。
 
 ### 新增/修复（v3.36 关键词多重 LIKE + 生产只读观测在宿主开启 · 2026-11-24）

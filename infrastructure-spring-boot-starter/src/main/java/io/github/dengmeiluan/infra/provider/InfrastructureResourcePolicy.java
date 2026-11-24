@@ -227,6 +227,11 @@ public class InfrastructureResourcePolicy {
         }
     }
 
+    /** 宿主控制台基地址（Nacos 解析资源的详情自链接用；空=不提供链接）。 */
+    public String consoleBaseUrl() {
+        return properties == null ? "" : properties.getConsoleBaseUrl();
+    }
+
     public List<InfrastructureAllowedLocation> registeredLocations() {
         requireCatalogEnabled();
         Map<String, InfrastructureAllowedLocation> result = new LinkedHashMap<>();

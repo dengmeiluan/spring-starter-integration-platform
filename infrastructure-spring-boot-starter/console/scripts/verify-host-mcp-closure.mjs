@@ -229,6 +229,23 @@ if (foundRows.length === 0) {
     `type=${targetRes.resourceType} locations=${locations.length}`
     + ` sample=${JSON.stringify(locations[0] || {}).slice(0, 100)}`,
     detailRes);
+  // 可点「实例链接」：Nacos 资源在宿主配置 console-base-url 后返回本控制台详情深链
+  const link = await callTool('infra_resources', {
+    action: 'console-link',
+    resourceKey: targetRes.resourceKey,
+    pageType: targetRes.resourceType === 'TOPIC' ? 'TOPIC' : 'INSTANCE',
+  });
+  const linkUrl = link.payload?.url;
+  const linkErr = String(link.out.json?.error?.message || '');
+  if (linkUrl) {
+    recordTimed('console-link 返回资源详情深链（含 resourceKey，≤2s）',
+      linkUrl.includes(targetRes.resourceKey) && withinBudget(link), link.ms,
+      linkUrl.slice(0, 120), link);
+  } else if (/CONSOLE_LINK_UNAVAILABLE/.test(linkErr)) {
+    skip('console-link 详情深链', '宿主未配置 infrastructure.console-base-url（Nacos 资源无直链）');
+  } else {
+    record('console-link 返回资源详情深链', false, linkErr.slice(0, 120));
+  }
   if (targetRes.resourceType === 'TOPIC') {
     const withPartitions = locations.filter(
       (l) => l.safeAttributes && l.safeAttributes.partitionCount != null,

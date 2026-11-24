@@ -34,6 +34,13 @@ public class InfrastructureModuleProperties {
     private List<String> namespaces = new ArrayList<>(Arrays.asList("dev", "qa", "uat"));
     private List<String> groups = new ArrayList<>(Arrays.asList("public"));
     private int cacheSeconds = 300;
+    /**
+     * 控制台基地址（2026-11-24）：Nacos 配置解析来的资源没有云厂商控制台模板，
+     * console-link 用它拼**本控制台**的资源详情深链
+     * （{base}/index.html#/resource-locator?resourceKey=…）。空=不提供链接（默认，
+     * fail-closed）；宿主按自己的部署域名填 https 基址。
+     */
+    private String consoleBaseUrl = "";
     private int revealSeconds = 30;
     private int pageSize = 100;
     private int requestTimeoutSeconds = 10;

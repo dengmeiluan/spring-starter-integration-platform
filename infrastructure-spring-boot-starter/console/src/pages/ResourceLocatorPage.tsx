@@ -599,6 +599,20 @@ export default function ResourceLocatorPage() {
     }
   }, []);
 
+  // 2026-11-24 深链：?resourceKey=<键> 直接打开该资源详情（MCP console-link 与外部
+  // 分享共用）。只读坐标，不带凭据；键形白名单只挡路径分隔/尖括号等 URL 噪音
+  // （真实键=64 位十六进制，mock/未来键形也放行，服务端自行校验），非法时忽略。
+  // 读一次即弃——后续 URL 回写按既有 `from` 先例不认领此键。
+  useEffect(() => {
+    const key = new URLSearchParams(window.location.search).get('resourceKey');
+    if (!key || !/^[A-Za-z0-9._:-]{1,128}$/.test(key)) {
+      return;
+    }
+    setSelectedResourceKey(key);
+    setDrawerOpen(true);
+    void loadDetail(key);
+  }, [loadDetail]);
+
   useEffect(() => {
     void loadOptions();
   }, [loadOptions]);

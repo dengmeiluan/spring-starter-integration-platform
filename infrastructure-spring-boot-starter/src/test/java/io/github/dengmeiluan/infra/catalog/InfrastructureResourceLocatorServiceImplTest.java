@@ -447,8 +447,8 @@ class InfrastructureResourceLocatorServiceImplTest {
                 () -> service.liveSearch(liveRequest, VIEW));
         assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
                 () -> service.refresh(refreshRequest, VIEW));
-        assertCode(InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN,
-                () -> service.consoleLink(linkRequest, VIEW));
+        // console-link 是「入口坐标」不是数据面：契约（MCP 描述 / REST @PreAuthorize）
+        // 都是仅 view——见 consoleLinkIsAvailableWithViewOnlyAccess。
         verifyNoInteractions(catalogMapper, scanStateMapper, policy,
                 providerRegistry, scannerRegistry, coordinator,
                 catalogService, aliyunLinkBuilder, selfHostedLinkBuilder);
@@ -5002,14 +5002,68 @@ class InfrastructureResourceLocatorServiceImplTest {
                 eq(Collections.singleton(InfrastructureResourceType.TABLE))))
                 .thenReturn(Collections.singletonList(allowed(row)));
 
+        // 2026-11-24：Nacos 解析资源在「宿主未配置 console-base-url」时无可点直链，
+        // 分支在 requireProductionLocation 之前直接作答——范围已由 allowedCatalogScope
+        // + matchesAllowed 两层收紧（越界/生产观测只读资源到不了这里）。
         assertCode(InfrastructureCatalogErrorCode.CONSOLE_LINK_UNAVAILABLE,
                 () -> service.consoleLink(request, BOTH));
 
-        verify(policy).requireProductionLocation(
+        verify(policy, never()).requireProductionLocation(
                 row, InfrastructureCatalogAction.CONSOLE_LINK, BOTH);
         verifyNoInteractions(aliyunLinkBuilder, selfHostedLinkBuilder,
                 providerRegistry, provider, secondaryProvider, coordinator,
                 scanStateMapper, scannerRegistry, catalogService);
+    }
+
+    /**
+     * 2026-11-24 用户实问「实例链接给我发下」：Nacos 解析资源没有云厂商模板，
+     * 宿主配置 console-base-url 后返回**本控制台**资源详情深链（前端已支持
+     * ?resourceKey= 深链）；链接只含资源键，无凭据。
+     */
+    @Test
+    void consoleLinkBuildsSelfLinkForNacosResourcesWhenConsoleBaseUrlConfigured() {
+        InfrastructureResourceCatalog row = nacosTableRow();
+        InfrastructureConsoleLinkRequest request = linkRequest();
+        request.setPageType(InfrastructureConsolePageType.INSTANCE);
+        when(catalogMapper.selectByResourceKey(
+                InfrastructureCatalogOrigin.REAL, row.getResourceKey()))
+                .thenReturn(row);
+        when(policy.allowedCatalogScope(
+                eq(BOTH), eq(InfrastructureCatalogAction.CONSOLE_LINK),
+                eq(Collections.singleton(InfrastructureResourceType.TABLE))))
+                .thenReturn(Collections.singletonList(allowed(row)));
+        when(policy.consoleBaseUrl()).thenReturn("https://console.example/infra/");
+
+        InfrastructureConsoleLinkVO result = service.consoleLink(request, BOTH);
+
+        assertEquals("https://console.example/infra/index.html#/resource-locator?resourceKey="
+                + row.getResourceKey(), result.getUrl());
+        verifyNoInteractions(aliyunLinkBuilder, selfHostedLinkBuilder);
+    }
+
+    /**
+     * 2026-11-24 契约对齐：console-link 是入口坐标不是数据面——MCP 工具描述与
+     * REST @PreAuthorize 都是「仅 view」。服务层此前要求 view+config，真机
+     * view-only key 恒 SCOPE_FORBIDDEN（与文档矛盾）。生产/越界约束仍由
+     * allowedCatalogScope + matchesAllowed + policy 收紧。
+     */
+    @Test
+    void consoleLinkIsAvailableWithViewOnlyAccess() {
+        InfrastructureResourceCatalog row = nacosTableRow();
+        InfrastructureConsoleLinkRequest request = linkRequest();
+        request.setPageType(InfrastructureConsolePageType.INSTANCE);
+        when(catalogMapper.selectByResourceKey(
+                InfrastructureCatalogOrigin.REAL, row.getResourceKey()))
+                .thenReturn(row);
+        when(policy.allowedCatalogScope(
+                eq(VIEW), eq(InfrastructureCatalogAction.CONSOLE_LINK),
+                eq(Collections.singleton(InfrastructureResourceType.TABLE))))
+                .thenReturn(Collections.singletonList(allowed(row)));
+        when(policy.consoleBaseUrl()).thenReturn("https://console.example/infra");
+
+        InfrastructureConsoleLinkVO result = service.consoleLink(request, VIEW);
+
+        assertTrue(result.getUrl().contains(row.getResourceKey()));
     }
     @ParameterizedTest(name = "requested {0} canonicalizes to {2}")
     @MethodSource("refreshCanonicalizationCases")

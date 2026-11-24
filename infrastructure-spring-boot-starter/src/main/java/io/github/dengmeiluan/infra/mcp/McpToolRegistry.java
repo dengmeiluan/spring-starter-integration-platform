@@ -104,9 +104,10 @@ public class McpToolRegistry {
                         + "权限同 verify 的双权）、console-link（人类可点的资源控制台跳转链接，"
                         + "resourceKey+pageType 必填——pageType=INSTANCE/TOPIC/CONSUMER_GROUP/"
                         + "INDEX/ALIAS/DATA_STREAM；零风险只读，权限仅 view；"
-                        + "**仅 ALIYUN 资源目录与 SELF_HOSTED 集群有控制台模板**——Nacos 配置解析来的"
-                        + "资源没有直链（会如实报 CONSOLE_LINK_UNAVAILABLE / 范围码），"
-                        + "回答「在哪个实例」请用 get 返回的 locations[]"
+                        + "ALIYUN 资源目录与 SELF_HOSTED 集群返回**厂商控制台直链**；"
+                        + "Nacos 配置解析来的资源在宿主配置 infrastructure.console-base-url 时返回"
+                        + "**本控制台资源详情深链**（…?resourceKey=…），未配置则如实报 "
+                        + "CONSOLE_LINK_UNAVAILABLE——回答「在哪个实例」请用 get 返回的 locations[]"
                         + "（instanceId/instanceName/namespaceId/group/dataId/connectionId））。"
                         + "三个动作都是只读探针：不吃 allow-write、不收 confirm。",
                 Arrays.asList("search", "get", "refresh-single", "sources",

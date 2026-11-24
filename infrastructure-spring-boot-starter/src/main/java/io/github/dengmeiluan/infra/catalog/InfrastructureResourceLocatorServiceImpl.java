@@ -3126,7 +3126,11 @@ public class InfrastructureResourceLocatorServiceImpl
     @Override
     public InfrastructureConsoleLinkVO consoleLink(
             InfrastructureConsoleLinkRequest request, InfrastructureAccessScope access) {
-        requireActionAccess(access);
+        // 2026-11-24 契约对齐：MCP 工具描述与 REST @PreAuthorize 都是「仅 view」，
+        // 服务层此前用 requireActionAccess（view+config）把只读入口抬成双权——
+        // 真机 view-only key 的 console-link 恒 SCOPE_FORBIDDEN。链接不含数据，
+        // 生产/越界约束仍由 allowedCatalogScope + matchesAllowed + policy 收紧。
+        requireView(access);
         runtime.requireRealProviderAction();
         if (request == null || request.getPageType() == null) {
             throw invalidRequest();
@@ -3141,6 +3145,21 @@ public class InfrastructureResourceLocatorServiceImpl
                         access, InfrastructureCatalogAction.CONSOLE_LINK, requested));
         if (!matchesAllowed(persisted, allowed)) {
             throw sourceDisabled();
+        }
+        /*
+         * 2026-11-24：Nacos 配置解析来的资源没有云厂商控制台模板——宿主配置了
+         * infrastructure.console-base-url 时返回**本控制台**的资源详情深链
+         * （前端 ResourceLocatorPage 已支持 ?resourceKey= 深链），未配置则维持
+         * CONSOLE_LINK_UNAVAILABLE。范围已在 allowedCatalogScope + matchesAllowed
+         * 两层收紧（生产观测只读/越界资源到不了这里）；链接只含资源键（哈希身份），
+         * 不含任何凭据。
+         */
+        if (persisted.getProviderType() == InfrastructureProviderType.NACOS) {
+            java.net.URI selfLink = consoleResourceLink(persisted.getResourceKey());
+            if (selfLink == null) {
+                throw consoleLinkUnavailable();
+            }
+            return new InfrastructureConsoleLinkVO(selfLink.toASCIIString());
         }
         policy.requireProductionLocation(
                 persisted, InfrastructureCatalogAction.CONSOLE_LINK, access);
@@ -5008,6 +5027,40 @@ public class InfrastructureResourceLocatorServiceImpl
     private static InfrastructureCatalogException consoleLinkUnavailable() {
         return new InfrastructureCatalogException(
                 InfrastructureCatalogErrorCode.CONSOLE_LINK_UNAVAILABLE);
+    }
+
+    /**
+     * Nacos 解析资源的**本控制台详情深链**（宿主配置 console-base-url 时）。
+     * 基址只接受 http/https 绝对地址且不得带 userInfo/query/fragment（防止把
+     * javascript:/带凭据 URL 拼进回执）；资源键在 requireResourceKey 已按 64 位
+     * 十六进制校验，无二次编码面。
+     */
+    private java.net.URI consoleResourceLink(String resourceKey) {
+        String base = policy.consoleBaseUrl();
+        if (base == null) {
+            return null;
+        }
+        String trimmed = base.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        try {
+            java.net.URI parsed = java.net.URI.create(trimmed);
+            String scheme = parsed.getScheme();
+            if (scheme == null
+                    || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    || parsed.getHost() == null || parsed.getUserInfo() != null
+                    || parsed.getQuery() != null || parsed.getFragment() != null) {
+                return null;
+            }
+            return java.net.URI.create(trimmed
+                    + "/index.html#/resource-locator?resourceKey=" + resourceKey);
+        } catch (RuntimeException invalidBaseUrl) {
+            return null;
+        }
     }
 
     private static final class LiveDiscoveryFuture {
