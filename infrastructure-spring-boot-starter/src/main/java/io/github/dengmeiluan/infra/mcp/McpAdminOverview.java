@@ -86,7 +86,9 @@ public final class McpAdminOverview {
                 ? "/mcp" : endpointPath.trim());
         overview.put("protocolVersion", McpJsonRpcHandler.PROTOCOL_VERSION);
         overview.put("serverName", properties == null ? null : properties.getServerName());
-        overview.put("serverVersion", properties == null ? null : properties.getServerVersion());
+        // 与 GET /mcp 的服务卡同源（2026-11-25）：面板显示的版本必须是真的实现版本，
+        // 否则会与卡片各报一套（此前两处都写死 2.0.5）。
+        overview.put("serverVersion", McpServerCard.effectiveVersion(properties));
         // 2026-11-20 G5：透出**解析后的生效**默认口径（wire 名，恒非 null）——签发面板
         // 要能展示「新 key 的缺省档」，回答的是「实际会签出什么」而不是「yml 写了什么」，
         // 所以未配置/配错都解析为 full（与签发链 McpKeyService#defaultCredentialScope 同判）。

@@ -17,7 +17,10 @@ public class McpProperties {
 
     private String serverName = "infrastructure-console";
 
-    private String serverVersion = "2.0.5";
+    /**
+     * 留空 = 报 jar 清单里的真实实现版本（2026-11-25：此前写死 2.0.5，升版后服务卡还在骗外部 Agent）。
+     */
+    private String serverVersion;
 
     /**
      * MCP 端点的 HTTP 路径（默认 {@code /mcp}）。

@@ -114,9 +114,28 @@ public final class McpServerCard {
         Map<String, Object> serverInfo = new LinkedHashMap<String, Object>();
         serverInfo.put("name", properties == null || properties.getServerName() == null
                 ? "infrastructure-console" : properties.getServerName());
-        serverInfo.put("version", properties == null || properties.getServerVersion() == null
-                ? "2.0.5" : properties.getServerVersion());
+        serverInfo.put("version", effectiveVersion(properties));
         return serverInfo;
+    }
+
+    /**
+     * 报**真实实现版本**，而不是手写常量。
+     *
+     * <p>此前兜底写死 {@code 2.0.5}、属性默认值也是 {@code 2.0.5}：升到 2.0.138 后
+     * 服务卡仍广播 2.0.5（2026-11-25 生产 GET /infra-mcp 实测）。外部 Agent 靠这个字段
+     * 判断「对方有什么能力」，版本撒谎比不报更糟——它会让模型按旧能力清单去规划。
+     *
+     * <p>优先级：宿主显式配置 &gt; jar 清单的 Implementation-Version（开发期无清单时为
+     * {@code dev}）。宿主配置始终最高，因为多 starter 共存时它可能想报自己的产品版本。
+     */
+    static String effectiveVersion(McpProperties properties) {
+        if (properties != null && properties.getServerVersion() != null
+                && !properties.getServerVersion().trim().isEmpty()) {
+            return properties.getServerVersion().trim();
+        }
+        Package pkg = McpServerCard.class.getPackage();
+        String impl = pkg == null ? null : pkg.getImplementationVersion();
+        return impl == null || impl.trim().isEmpty() ? "dev" : impl.trim();
     }
 
     /**

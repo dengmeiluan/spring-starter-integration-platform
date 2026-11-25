@@ -285,6 +285,12 @@ class McpProtocolSurfaceTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> serverInfo = (Map<String, Object>) card.get("serverInfo");
         assertEquals("infrastructure-console", serverInfo.get("name"));
+        // 版本必须是**真实实现版本**，不许是写死的常量：2026-11-25 生产实测服务卡
+        // 报 2.0.5 而 starter 已是 2.0.138——外部 Agent 会按旧能力清单规划。
+        Object version = serverInfo.get("version");
+        assertEquals(McpServerCard.effectiveVersion(properties), version,
+                "服务卡版本必须与 effectiveVersion 同源，实际=" + version);
+        assertFalse("2.0.5".equals(version), "写死版本禁止回归");
 
         @SuppressWarnings("unchecked")
         Map<String, Object> capabilities = (Map<String, Object>) card.get("capabilities");
