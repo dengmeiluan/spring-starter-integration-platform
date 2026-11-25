@@ -467,6 +467,15 @@ public class InfrastructureResourceCatalogServiceImpl
      */
     private void confirmCrossSourceFamilies(
             InfrastructureSource source, List<InfrastructureResourceCatalog> incoming) {
+        /*
+         * 2026-11-26（2.0.173）：同一次 reconcile 内按「产品+父路径+逻辑族名」缓存收养证据。
+         * 此前每张孤悬分表都跑一次 130 万行 count(*)，一天几十个分片族 × 上百张表 →
+         * 数千次重 COUNT，负载期 statement timeout、整批 reconcile 失败。同一逻辑族的
+         * 判定结果完全相同，缓存后每族最多一次 tier-a 计数 + 一次 tier-b 前缀查询。
+         */
+        java.util.Map<String, Integer> siblingCounts = new java.util.HashMap<String, Integer>();
+        java.util.Map<String, List<String>> peerCache =
+                new java.util.HashMap<String, List<String>>();
         for (InfrastructureResourceCatalog row : incoming) {
             if (row.getResourceType() != InfrastructureResourceType.TABLE
                     || row.getShardPattern() != InfrastructureShardPattern.PHYSICAL_ONLY
@@ -479,14 +488,26 @@ public class InfrastructureResourceCatalogServiceImpl
                 continue;
             }
             String tier = null;
-            if (catalogMapper.countConfirmedShardSiblings(
-                    runtime.origin(), source.getSourceKey(), row.getProductType(),
-                    row.getParentPath(), match.getLogicalName()) > 0) {
+            String familyKey = String.valueOf(row.getProductType()) + ' '
+                    + String.valueOf(row.getParentPath()) + ' ' + match.getLogicalName();
+            Integer siblingCount = siblingCounts.get(familyKey);
+            if (siblingCount == null) {
+                siblingCount = Integer.valueOf(catalogMapper.countConfirmedShardSiblings(
+                        runtime.origin(), source.getSourceKey(), row.getProductType(),
+                        row.getParentPath(), match.getLogicalName()));
+                siblingCounts.put(familyKey, siblingCount);
+            }
+            if (siblingCount.intValue() > 0) {
                 tier = "a";
             } else {
-                List<String> peers = catalogMapper.findIsolatedShardPeers(
-                        runtime.origin(), source.getSourceKey(), row.getProductType(),
-                        row.getParentPath(), likePrefix(match.getLogicalName()));
+                List<String> peers = peerCache.get(familyKey);
+                if (peers == null) {
+                    peers = catalogMapper.findIsolatedShardPeers(
+                            runtime.origin(), source.getSourceKey(), row.getProductType(),
+                            row.getParentPath(), likePrefix(match.getLogicalName()));
+                    peerCache.put(familyKey, peers == null
+                            ? Collections.<String>emptyList() : peers);
+                }
                 for (String peer : peers) {
                     LogicalTableNameClassifier.Match peerMatch = safeClassify(peer);
                     if (peerMatch != null && peerMatch.isCandidate()

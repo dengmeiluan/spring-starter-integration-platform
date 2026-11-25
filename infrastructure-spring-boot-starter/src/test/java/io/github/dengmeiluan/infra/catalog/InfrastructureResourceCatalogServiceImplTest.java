@@ -997,6 +997,56 @@ class InfrastructureResourceCatalogServiceImplTest {
                 any(), anyString(), any(), any(), anyString());
     }
 
+    /**
+     * 2.0.173：同一逻辑族的多张孤悬分表只跑一次 tier-a 计数——此前每张表一次 130 万行 count(*)，
+     * 数千次重 COUNT 在负载期 timeout。缓存后证据按族复用，收养结果不变。
+     */
+    @Test
+    void crossSourceAdoptionCountsOncePerLogicalFamily() {
+        ScannedInfrastructureResource first = ScannedInfrastructureResource.builder()
+                .resourceType(InfrastructureResourceType.TABLE)
+                .resourceName("sec_indicator_supplement_1")
+                .parentPath("trade")
+                .safeAttributes(Collections.emptyMap())
+                .build();
+        ScannedInfrastructureResource second = ScannedInfrastructureResource.builder()
+                .resourceType(InfrastructureResourceType.TABLE)
+                .resourceName("sec_indicator_supplement_2")
+                .parentPath("trade")
+                .safeAttributes(Collections.emptyMap())
+                .build();
+        when(keyFactory.resourceKey(source, first)).thenReturn("resource-supplement-1");
+        when(keyFactory.resourceKey(source, second)).thenReturn("resource-supplement-2");
+        lenient().when(keyFactory.logicalFamilyKey(
+                source.getProductType(), InfrastructureResourceType.TABLE,
+                "trade", "sec_indicator_supplement_1")).thenReturn(repeat('e', 64));
+        lenient().when(keyFactory.logicalFamilyKey(
+                source.getProductType(), InfrastructureResourceType.TABLE,
+                "trade", "sec_indicator_supplement_2")).thenReturn(repeat('e', 64));
+        lenient().when(keyFactory.logicalFamilyKey(
+                source.getProductType(), InfrastructureResourceType.TABLE,
+                "trade", "sec_indicator_supplement")).thenReturn(repeat('d', 64));
+        when(catalogMapper.countConfirmedShardSiblings(
+                InfrastructureCatalogOrigin.REAL, source.getSourceKey(),
+                source.getProductType(), "trade", "sec_indicator_supplement"))
+                .thenReturn(1);
+
+        service.reconcile(source, InfrastructureScanBatch.partial(
+                Arrays.asList(first, second),
+                InfrastructureCatalogErrorCode.SOURCE_PARTIAL, ATTEMPTED_AT, 25L));
+
+        ArgumentCaptor<List<InfrastructureResourceCatalog>> rows =
+                ArgumentCaptor.forClass(List.class);
+        verify(catalogMapper).upsertBatch(rows.capture());
+        assertEquals(2, rows.getValue().size());
+        for (InfrastructureResourceCatalog row : rows.getValue()) {
+            assertEquals("sec_indicator_supplement", row.getLogicalResourceName());
+        }
+        verify(catalogMapper, times(1)).countConfirmedShardSiblings(
+                eq(InfrastructureCatalogOrigin.REAL), eq(source.getSourceKey()),
+                eq(source.getProductType()), eq("trade"), eq("sec_indicator_supplement"));
+    }
+
     @Test
     void crossSourceAdoptionFallsBackToIsolatedPeerWithSameShape() {
         // 审计缺口② tier b：tier a 无已确认兄弟，但 B 源同样孤悬的 _2 同形态同伴 → 收养。
