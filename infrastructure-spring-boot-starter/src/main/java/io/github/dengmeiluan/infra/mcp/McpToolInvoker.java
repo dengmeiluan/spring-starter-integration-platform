@@ -124,6 +124,12 @@ public class McpToolInvoker implements McpToolDispatcher {
      * VERIFY_NOT_AVAILABLE，而不是假装「校验通过/不可达」。
      */
     private io.github.dengmeiluan.infra.core.InfrastructureConnectionCoordinator connectionCoordinator;
+    /**
+     * 连接→资源计数（2026-11-25，census 清册）。软注入：未装配时清册照常返回连接与
+     * 目录状态，但 resourceCount 全为 null 且 resourceAccessible=false——「不知道」，
+     * 不是「0 项」。
+     */
+    private io.github.dengmeiluan.infra.core.InfrastructureConnectionResourceCountService resourceCountService;
     private final InfrastructureConfigCenterService configCenterService;
     /**
      * 2026-11-19 P0：统一搜索数据面（infra_unified_search）。可为 null（宿主未装配
@@ -280,6 +286,13 @@ public class McpToolInvoker implements McpToolDispatcher {
     public void setRelationService(
             io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService relationService) {
         this.relationService = relationService;
+    }
+
+    /** 软注入（判例同上）：未装配时 census 的 resourceCount 全为 null。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setResourceCountService(
+            io.github.dengmeiluan.infra.core.InfrastructureConnectionResourceCountService resourceCountService) {
+        this.resourceCountService = resourceCountService;
     }
 
     @Override
@@ -556,16 +569,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 InfrastructureConnectionVO row = findConnectionRow(principal, connectionId);
                 String connectivity = row.getConnectivityStatus();
                 boolean verified = row.getLastVerifiedAt() != null;
-                Boolean reachable = null;
-                if (verified && connectivity != null) {
-                    String normalized = connectivity.trim().toUpperCase(java.util.Locale.ROOT);
-                    if ("AVAILABLE".equals(normalized) || "REACHABLE".equals(normalized)) {
-                        reachable = Boolean.TRUE;
-                    } else if ("UNREACHABLE".equals(normalized) || "FAILED".equals(normalized)
-                            || "BLOCKED".equals(normalized)) {
-                        reachable = Boolean.FALSE;
-                    }
-                }
+                Boolean reachable = reachableOf(row);
                 payload.put("connectivityStatus", connectivity);
                 payload.put("lastVerifiedAt", row.getLastVerifiedAt());
                 payload.put("healthState", row.getHealthState());
@@ -577,6 +581,15 @@ public class McpToolInvoker implements McpToolDispatcher {
                 payload.put("resourcesComplete", Boolean.valueOf(relatedResources != null && !resourcesTruncated));
                 payload.put("configsComplete", Boolean.valueOf(relatedConfigs != null));
                 return payload;
+            }
+            /*
+             * 连接×资源清册（2026-11-25，只读）：一次调用回答「每条连接生成了多少资源、
+             * 目录健康与最近校验如何」，取代逐条 related 的 N 次往返。计数走物化表
+             * 按页批量取（一次 in(...)），行数与汇总都有界。
+             */
+            if ("census".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                return connectionCensus(principal, args);
             }
             if ("refresh".equals(action)) {
                 requireWrite(principal);
@@ -2078,6 +2091,186 @@ public class McpToolInvoker implements McpToolDispatcher {
      * （资源侧带关键词时是 BM25 打分序，VO 里取不出可比较的键），只能 page 模式
      * 尽力防重——取舍与已知边界见 {@link McpListCursor} 类注释。</p>
      */
+    /**
+     * infra_connections.census（2026-11-25）：连接 × 资源生成 × 目录状态清册。
+     *
+     * <p>逐条 {@code related} 是 N 次往返（329 连接 ≈ 329 次调用），清册按页 200 条
+     * 批量取物化计数（一次 {@code in (...)}），一次调用给出有界行集 + 按环境/产品汇总
+     * ——用户要的「逐连接核对资源是否正常生成」由它原样回答。</p>
+     *
+     * <p>三态不合并：{@code resourceStatus}=GENERATED（count>0）/ ZERO（count==0）/
+     * UNKNOWN（无资源读权、计数服务未装配、或该源尚未入物化表）。{@code reachable}
+     * 只在真校验过时有值，与 related 同判例（healthState 是目录健康，不是可达性）。
+     * 行只含元数据，不含任何凭据字段——census 不需要过 applyTo。</p>
+     */
+    private Object connectionCensus(McpPrincipal principal, Map<String, Object> args) {
+        int max = Math.min(Math.max(integer(args, "maxConnections", 500), 1), 2000);
+        boolean maySeeResources = principal.hasPermission(RESOURCE_VIEW) && resourceCountService != null;
+        InfrastructureConnectionQuery query = connectionQuery(args);
+        applyConnectionNamespaceScope(principal, query);
+        query.setPageSize(200);
+
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        Map<String, Map<String, Integer>> byEnvironment = new LinkedHashMap<String, Map<String, Integer>>();
+        Map<String, Integer> byProductType = new LinkedHashMap<String, Integer>();
+        List<String> zeroResourceIds = new ArrayList<String>();
+        List<String> unknownResourceIds = new ArrayList<String>();
+        long total = 0L;
+        String snapshotVersion = null;
+        int scanned = 0;
+        int withResources = 0;
+        int zeroResources = 0;
+        int unknownResources = 0;
+        long resourceRows = 0L;
+        int reachable = 0;
+        int unreachable = 0;
+        int neverVerified = 0;
+
+        for (int pageNum = 1; scanned < max; pageNum += 1) {
+            query.setPageNum(pageNum);
+            InfrastructureConnectionListVO page = connectionService.list(query);
+            if (page == null || page.getRecords() == null || page.getRecords().isEmpty()) {
+                break;
+            }
+            if (snapshotVersion == null) {
+                snapshotVersion = page.getSnapshotVersion();
+            }
+            total = page.getTotal();
+            List<InfrastructureConnectionVO> records = page.getRecords();
+            List<String> ids = new ArrayList<String>(records.size());
+            for (InfrastructureConnectionVO record : records) {
+                ids.add(record.getConnectionId());
+            }
+            Map<String, Long> counts = maySeeResources
+                    ? resourceCountService.countsByConnectionId(snapshotVersion, ids, true)
+                    : Collections.<String, Long>emptyMap();
+            for (InfrastructureConnectionVO record : records) {
+                if (scanned >= max) {
+                    break;
+                }
+                scanned += 1;
+                Long count = counts.get(record.getConnectionId());
+                String status = count == null ? "UNKNOWN"
+                        : (count.longValue() > 0L ? "GENERATED" : "ZERO");
+                if (count == null) {
+                    unknownResources += 1;
+                    unknownResourceIds.add(record.getConnectionId());
+                } else if (count.longValue() > 0L) {
+                    withResources += 1;
+                    resourceRows += count.longValue();
+                } else {
+                    zeroResources += 1;
+                    zeroResourceIds.add(record.getConnectionId());
+                }
+                Boolean reach = reachableOf(record);
+                if (record.getLastVerifiedAt() == null) {
+                    neverVerified += 1;
+                } else if (Boolean.TRUE.equals(reach)) {
+                    reachable += 1;
+                } else if (Boolean.FALSE.equals(reach)) {
+                    unreachable += 1;
+                } else {
+                    neverVerified += 1;
+                }
+                String environment = record.getEnvironment() == null ? "unknown" : record.getEnvironment();
+                Map<String, Integer> envStats = byEnvironment.get(environment);
+                if (envStats == null) {
+                    envStats = new LinkedHashMap<String, Integer>();
+                    envStats.put("connections", Integer.valueOf(0));
+                    envStats.put("withResources", Integer.valueOf(0));
+                    envStats.put("zeroResources", Integer.valueOf(0));
+                    envStats.put("unknownResources", Integer.valueOf(0));
+                    byEnvironment.put(environment, envStats);
+                }
+                bump(envStats, "connections");
+                bump(envStats, count == null ? "unknownResources"
+                        : (count.longValue() > 0L ? "withResources" : "zeroResources"));
+                String product = record.getProductType() == null ? "unknown" : record.getProductType();
+                Integer productSeen = byProductType.get(product);
+                byProductType.put(product, Integer.valueOf(productSeen == null ? 1 : productSeen.intValue() + 1));
+
+                Map<String, Object> row = new LinkedHashMap<String, Object>();
+                row.put("connectionId", record.getConnectionId());
+                row.put("name", record.getDisplayName());
+                row.put("productType", record.getProductType());
+                row.put("environment", record.getEnvironment());
+                row.put("namespace", firstNonBlank(record.getNamespaceId(), record.getNamespaceName()));
+                row.put("healthState", record.getHealthState());
+                row.put("connectivityStatus", record.getConnectivityStatus());
+                row.put("lastVerifiedAt", record.getLastVerifiedAt());
+                row.put("reachable", reach);
+                row.put("resourceCount", count);
+                row.put("resourceStatus", status);
+                rows.add(row);
+            }
+            if (records.size() < 200) {
+                break;
+            }
+        }
+
+        Map<String, Object> summary = new LinkedHashMap<String, Object>();
+        summary.put("totalConnections", Long.valueOf(total));
+        summary.put("scanned", Integer.valueOf(scanned));
+        summary.put("truncated", Boolean.valueOf(total > scanned));
+        summary.put("maxConnections", Integer.valueOf(max));
+        summary.put("resourceAccessible", Boolean.valueOf(maySeeResources));
+        summary.put("withResources", Integer.valueOf(withResources));
+        summary.put("zeroResources", Integer.valueOf(zeroResources));
+        summary.put("unknownResources", Integer.valueOf(unknownResources));
+        summary.put("resourceRows", Long.valueOf(resourceRows));
+        summary.put("reachable", Integer.valueOf(reachable));
+        summary.put("unreachable", Integer.valueOf(unreachable));
+        summary.put("neverVerified", Integer.valueOf(neverVerified));
+        summary.put("byEnvironment", byEnvironment);
+        summary.put("byProductType", byProductType);
+
+        Map<String, Object> payload = new LinkedHashMap<String, Object>();
+        payload.put("summary", summary);
+        payload.put("rows", rows);
+        payload.put("zeroResourceConnectionIds", zeroResourceIds);
+        payload.put("unknownResourceConnectionIds", unknownResourceIds);
+        payload.put("snapshotVersion", snapshotVersion);
+        payload.put("note", maySeeResources
+                ? "resourceCount=null 即 UNKNOWN（该源尚未入物化计数表），不是 0；"
+                        + "reachable 仅在真实校验过时有值（verify 只对测试域连接开放），"
+                        + "healthState 是目录健康，不代表连接可达"
+                : "本 key 无 infra:resource-locator:view：resourceCount 全为 null（看不见 ≠ 没有）；"
+                        + "连接与目录状态照常返回。reachable 语义同上");
+        return payload;
+    }
+
+    /** 计数累加（census 的 byEnvironment/分档汇总用；键必须已初始化）。 */
+    private static void bump(Map<String, Integer> stats, String key) {
+        Integer current = stats.get(key);
+        stats.put(key, Integer.valueOf(current == null ? 1 : current.intValue() + 1));
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        if (first != null && !first.trim().isEmpty()) {
+            return first;
+        }
+        return second == null || second.trim().isEmpty() ? null : second;
+    }
+
+    /**
+     * 可达性三态（related / census 共用，2026-11-25）：true/false 只在最近一次连通
+     * 校验有结论时成立；从未校验=null（不是「不可达」）。语义锚点见 related 分支注释。
+     */
+    private static Boolean reachableOf(InfrastructureConnectionVO row) {
+        if (row.getLastVerifiedAt() == null || row.getConnectivityStatus() == null) {
+            return null;
+        }
+        String normalized = row.getConnectivityStatus().trim().toUpperCase(java.util.Locale.ROOT);
+        if ("AVAILABLE".equals(normalized) || "REACHABLE".equals(normalized)) {
+            return Boolean.TRUE;
+        }
+        if ("UNREACHABLE".equals(normalized) || "FAILED".equals(normalized)
+                || "BLOCKED".equals(normalized)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
     private Object connectionsListResult(McpPrincipal principal, Map<String, Object> args) {
         McpListCursor.Decoded cursor = McpListCursor.take(args, "infra_connections");
         // 2026-11-21 策略化：整份 policy（口径+allowlist+ns）下传信封——applyTo 在 policy
@@ -3875,6 +4068,10 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-25：实例聚合（只读）。参数只有五个；分页用 pageNum/pageSize（无游标）。
         registerKnownArguments(known, "infra_connections.instances",
                 "keyword", "pageNum", "pageSize", "environments", "productTypes");
+        // 2026-11-25：连接×资源清册（只读）。参数只收过滤与上限；分页/排序由清册内部控制
+        // （一次要把全量扫完才有汇总，调用方传 pageNum 会与「截断」语义打架）。
+        registerKnownArguments(known, "infra_connections.census",
+                "keyword", "environments", "productTypes", "healthState", "maxConnections");
         registerKnownArguments(known, "infra_connections.refresh",
                 "confirm", "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
                 "environments", "productTypes");

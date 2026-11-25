@@ -103,7 +103,22 @@ public class InfrastructureConnectionResourceCountService {
      */
     public Map<String, Long> countsByConnectionId(String snapshotVersion,
                                                   Collection<String> connectionIds) {
-        if (!callerMaySeeResourceCardinality()) {
+        return countsByConnectionId(snapshotVersion, connectionIds,
+                callerMaySeeResourceCardinality());
+    }
+
+    /**
+     * 带显式可见性的重载（MCP 清册，2026-11-25）。
+     *
+     * <p>MCP 调用没有宿主会话（{@code securityContext.currentUser()} 恒 null），走无参
+     * 重载会 fail-closed 成空 map——清册会把「本 key 无权看」静默写成「没有资源」。
+     * 调用方已按 key 的 {@code infra:resource-locator:view} 显式判过时传 true；
+     * 无权仍传 false，语义与无参重载完全一致（空 map 即「不知道」）。</p>
+     */
+    public Map<String, Long> countsByConnectionId(String snapshotVersion,
+                                                  Collection<String> connectionIds,
+                                                  boolean allowed) {
+        if (!allowed) {
             return Collections.emptyMap();
         }
         if (snapshotVersion == null || snapshotVersion.trim().isEmpty()) {

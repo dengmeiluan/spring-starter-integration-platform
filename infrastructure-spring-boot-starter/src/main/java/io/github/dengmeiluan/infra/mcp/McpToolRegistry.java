@@ -52,14 +52,19 @@ public class McpToolRegistry {
                         + "环境空白/未知仍 fail-closed 返回 outcome=POLICY_BLOCKED。"
                         + "outcome 七态：FOUND/NOT_FOUND/AUTH_FAILED/PERMISSION_LIMITED/"
                         + "UNREACHABLE/POLICY_BLOCKED/CONNECTION_NOT_FOUND。"
+                        + "census（只读）连接×资源清册：一次调用列出每条连接的 resourceCount +"
+                        + " resourceStatus（GENERATED/ZERO/UNKNOWN）+ healthState + reachable，"
+                        + "并按环境/产品汇总——取代逐条 related 的 N 次往返；"
+                        + "resourceCount=null 即 UNKNOWN（无资源读权/未入物化表），不是 0。"
+                        + "maxConnections 默认 500、最大 2000，超限时 summary.truncated=true。"
                         + "dbx-config（只读）把当前 key 可见的连接导出成 DBX 原生可直导的"
                         + " {format:\"dbx-config\"} 载荷：按 库型+host+port+database 去重、环境标签进名称、"
                         + "显式生产连接带 read_only+is_production、未标环境按只读兜底；"
                         + "**文件永不含密码**；端点不可见/泛称产品/RabbitMQ 缺管理端口进 skipped 并说明。"
                         + "生产行默认不导出（omittedProduction 如实计数）：需要时由超级管理员在控制台签发"
                         + "一次性 exportToken（audience=mcp，120s），或宿主显式 allow-mcp-production-export。",
-                Arrays.asList("list", "instances", "get", "related", "verify", "refresh", "verification-history", "redis-key-probe",
-                        "dbx-config"), false,
+                Arrays.asList("list", "instances", "get", "related", "verify", "census", "refresh",
+                        "verification-history", "redis-key-probe", "dbx-config"), false,
                 connectionProperties(), connectionOutputSchema());
         register("infra_resources",
                 "资源中心：资源目录（库/表/Topic/索引等）BM25 检索/筛选（search，只读）+ 按资源键单查详情"
@@ -634,6 +639,9 @@ public class McpToolRegistry {
         // 2026-11-25：related 回包上限（不设上限时单条大库连接可回 273MB + 远超 2s）
         properties.put("limit", property("integer",
                 "related 回包资源行上限，默认 200、最大 500（超限截断并回 resourcesTruncated=true）"));
+        // 2026-11-25：census 行数上限（默认 500，最大 2000；超限 summary.truncated=true）。
+        properties.put("maxConnections", property("integer",
+                "census 扫描的连接条数上限，默认 500、最大 2000（超限时 summary.truncated=true）"));
         // 2026-11-21 波9：redis-key-probe 的单 key 探活参数（与 REST body 的 key 同名同义；
         // 只读命令 EXISTS/TYPE/TTL，测试环境限定由 service 承担——prod 连接返回 POLICY_BLOCKED）。
         properties.put("key", property("string",

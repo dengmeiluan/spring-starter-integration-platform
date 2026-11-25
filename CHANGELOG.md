@@ -8,6 +8,24 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 新增（2.0.148 MCP 连接×资源清册 `census` · 2026-11-25）
+
+- **「逐连接核对资源是否正常生成」变成一次调用**：新增只读动作
+  `infra_connections.census`（可选 `environments`/`productTypes`/`keyword`/`healthState`/
+  `maxConnections`，默认 500、上限 2000）。按页批量取物化计数（一次 `in (...)`），
+  回 `summary`（totalConnections/scanned/truncated/withResources/zeroResources/
+  unknownResources/resourceRows/reachable/unreachable/neverVerified/byEnvironment/
+  byProductType）+ `rows[]`（connectionId/name/productType/environment/namespace/
+  healthState/connectivityStatus/lastVerifiedAt/reachable/resourceCount/resourceStatus）
+  + `zeroResourceConnectionIds`/`unknownResourceConnectionIds`——取代逐条 `related` 的 N 次往返。
+- **三态不合并**：`resourceStatus` = GENERATED（count>0）/ ZERO（count==0）/
+  UNKNOWN（无 `infra:resource-locator:view`、计数服务未装配、或该源尚未入物化表；
+  `resourceCount=null`）。把 UNKNOWN 折成 0 会让清册谎报「这条连接没有资源」。
+  `reachable` 只在真实校验过时有值（`verify` 只对测试域连接开放），`healthState`
+  仍是目录健康、不代表可达。
+- 权限：`infra:connection:view`；per-key namespaces/environments 作用域照旧下推
+  （清册永远不会越过 key 的可见范围）。接口契约见 `docs/MCP.md` §10。
+
 ### 新增/修复（2.0.132 「减少动效」弹层可达性 · 2026-11-25）
 
 - **系统开启「减少动态效果」后 antd 弹层停在视口外**（inset:-4850/-7640）：全局

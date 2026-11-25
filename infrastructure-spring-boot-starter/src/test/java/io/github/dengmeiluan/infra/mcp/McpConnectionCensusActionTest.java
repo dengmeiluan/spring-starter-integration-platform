@@ -1,0 +1,213 @@
+package io.github.dengmeiluan.infra.mcp;
+
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionResourceCountService;
+import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
+import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
+import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 连接×资源清册（{@code infra_connections.census}，2026-11-25）。
+ *
+ * <p>这条动作是「逐连接核对资源是否正常生成」的可复现入口。三态必须分开：
+ * GENERATED / ZERO / UNKNOWN（无资源读权 / 未入物化表 / 计数服务未装配）——
+ * 把 UNKNOWN 折成 0 会让清册谎报「这条连接没有资源」。</p>
+ */
+class McpConnectionCensusActionTest {
+
+    private final InfrastructurePlatformLinkService platform = mock(InfrastructurePlatformLinkService.class);
+    private final InfrastructureConnectionService connections = mock(InfrastructureConnectionService.class);
+    private final InfrastructureResourceLocatorService resources = mock(InfrastructureResourceLocatorService.class);
+    private final InfrastructureConnectionResourceCountService counts =
+            mock(InfrastructureConnectionResourceCountService.class);
+
+    private McpToolInvoker invoker() {
+        McpToolInvoker invoker = new McpToolInvoker(platform, connections, resources);
+        invoker.setResourceCountService(counts);
+        return invoker;
+    }
+
+    private void stubRows(InfrastructureConnectionVO... rows) {
+        when(connections.list(any())).thenReturn(new InfrastructureConnectionListVO(
+                Arrays.asList(rows), null, Collections.<String>emptyList(), null, true));
+    }
+
+    private static InfrastructureConnectionVO row(String id, String env, String product,
+                                                  String connectivity, Instant verifiedAt) {
+        return InfrastructureConnectionVO.builder()
+                .connectionId(id)
+                .displayName("conn-" + id)
+                .environment(env)
+                .productType(product)
+                .namespaceId("ns-" + env)
+                .healthState("HEALTHY")
+                .connectivityStatus(connectivity)
+                .lastVerifiedAt(verifiedAt)
+                .build();
+    }
+
+    @Test
+    void keyWithoutResourceViewGetsUnknownNotZero() {
+        stubRows(row("c1", "qa", "MYSQL", "NOT_VERIFIED", null),
+                row("c2", "qa", "MYSQL", "NOT_VERIFIED", null));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) invoker()
+                .invoke(principal("infra:connection:view"), "infra_connections", "census", args());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) payload.get("summary");
+        assertEquals(Boolean.FALSE, summary.get("resourceAccessible"));
+        assertEquals(2, summary.get("unknownResources"));
+        assertEquals(0, summary.get("zeroResources"));
+        assertTrue(String.valueOf(payload.get("note")).contains("看不见"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) payload.get("rows");
+        assertNull(rows.get(0).get("resourceCount"), "看不见 ≠ 0：不能兜 0");
+        assertEquals("UNKNOWN", rows.get(0).get("resourceStatus"));
+        verify(counts, never()).countsByConnectionId(anyString(), anyCollection(), eq(true));
+    }
+
+    @Test
+    void countsReachabilityAndAggregatesAreReportedPerRow() {
+        Instant verifiedAt = Instant.parse("2026-11-25T09:00:00Z");
+        stubRows(row("c1", "qa", "MYSQL", "AVAILABLE", verifiedAt),
+                row("c2", "qa", "MYSQL", "NOT_VERIFIED", null),
+                row("c3", "uat", "REDIS", "NOT_VERIFIED", null));
+        Map<String, Long> countsById = new HashMap<String, Long>();
+        countsById.put("c1", 5L);
+        countsById.put("c2", 0L);
+        when(counts.countsByConnectionId(any(), anyCollection(), eq(true))).thenReturn(countsById);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) invoker()
+                .invoke(principal("infra:connection:view", "infra:resource-locator:view"),
+                        "infra_connections", "census", args());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) payload.get("summary");
+        assertEquals(Boolean.TRUE, summary.get("resourceAccessible"));
+        assertEquals(1, summary.get("withResources"));
+        assertEquals(1, summary.get("zeroResources"));
+        assertEquals(1, summary.get("unknownResources"));
+        assertEquals(5L, summary.get("resourceRows"));
+        assertEquals(1, summary.get("reachable"));
+        assertEquals(2, summary.get("neverVerified"));
+        assertEquals(0, summary.get("unreachable"));
+        // 3 行全部扫完（scanned 每行递增，不是按页）
+        assertEquals(3, summary.get("scanned"));
+        assertEquals(Boolean.FALSE, summary.get("truncated"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) payload.get("rows");
+        assertEquals(3, rows.size());
+        assertEquals("GENERATED", rows.get(0).get("resourceStatus"));
+        assertEquals(5L, rows.get(0).get("resourceCount"));
+        assertEquals(Boolean.TRUE, rows.get(0).get("reachable"));
+        assertEquals("ZERO", rows.get(1).get("resourceStatus"));
+        assertEquals("UNKNOWN", rows.get(2).get("resourceStatus"));
+        assertNull(rows.get(1).get("reachable"), "从未校验 = null，不是 false");
+
+        @SuppressWarnings("unchecked")
+        Map<String, Map<String, Integer>> byEnv =
+                (Map<String, Map<String, Integer>>) summary.get("byEnvironment");
+        assertEquals(2, byEnv.get("qa").get("connections"));
+        assertEquals(1, byEnv.get("qa").get("withResources"));
+        assertEquals(1, byEnv.get("qa").get("zeroResources"));
+        assertEquals(0, byEnv.get("qa").get("unknownResources"));
+        assertEquals(1, byEnv.get("uat").get("connections"));
+        assertEquals(1, byEnv.get("uat").get("unknownResources"));
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> byProduct = (Map<String, Integer>) summary.get("byProductType");
+        assertEquals(2, byProduct.get("MYSQL"));
+
+        @SuppressWarnings("unchecked")
+        List<String> zeroIds = (List<String>) payload.get("zeroResourceConnectionIds");
+        assertEquals(Collections.singletonList("c2"), zeroIds);
+        @SuppressWarnings("unchecked")
+        List<String> unknownIds = (List<String>) payload.get("unknownResourceConnectionIds");
+        assertEquals(Collections.singletonList("c3"), unknownIds);
+    }
+
+    @Test
+    void maxConnectionsCapsRowsAndMarksTruncated() {
+        stubRows(row("c1", "qa", "MYSQL", "NOT_VERIFIED", null),
+                row("c2", "qa", "MYSQL", "NOT_VERIFIED", null),
+                row("c3", "qa", "MYSQL", "NOT_VERIFIED", null));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) invoker()
+                .invoke(principal("infra:connection:view"), "infra_connections", "census",
+                        args("maxConnections", 2));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) payload.get("summary");
+        assertEquals(2, summary.get("scanned"));
+        assertEquals(Boolean.TRUE, summary.get("truncated"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) payload.get("rows");
+        assertEquals(2, rows.size());
+    }
+
+    @Test
+    void unassembledCountServiceIsUnknownNotZero() {
+        stubRows(row("c1", "qa", "MYSQL", "NOT_VERIFIED", null));
+        McpToolInvoker withoutCounts = new McpToolInvoker(platform, connections, resources);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) withoutCounts
+                .invoke(principal("infra:connection:view", "infra:resource-locator:view"),
+                        "infra_connections", "census", args());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) payload.get("summary");
+        assertEquals(Boolean.FALSE, summary.get("resourceAccessible"));
+        assertEquals(1, summary.get("unknownResources"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) payload.get("rows");
+        assertNull(rows.get(0).get("resourceCount"));
+    }
+
+    @Test
+    void unknownArgumentIsRejected() {
+        McpException ex = assertThrows(McpException.class, () ->
+                invoker().invoke(principal("infra:connection:view"), "infra_connections", "census",
+                        args("pageSize", 10)));
+        assertEquals(-32602, ex.getCode());
+    }
+
+    private static McpPrincipal principal(String... permissions) {
+        return new McpPrincipal("key", new HashSet<String>(Arrays.asList(permissions)), false);
+    }
+
+    private static Map<String, Object> args(Object... keyValues) {
+        Map<String, Object> map = new HashMap<String, Object>();
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            map.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+        }
+        return map;
+    }
+}
