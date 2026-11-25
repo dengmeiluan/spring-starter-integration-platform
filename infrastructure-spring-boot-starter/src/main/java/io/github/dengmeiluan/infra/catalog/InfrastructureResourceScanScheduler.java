@@ -361,6 +361,7 @@ public class InfrastructureResourceScanScheduler {
                             coordinator.markManualRefresh(task.source);
                         }
                         coordinator.scanAndReconcile(task.source, task.requested);
+                        pauseAfterReconcile();
                     } catch (RuntimeException exception) {
                         logScanFailure(task.scope, task.providerType, task.productType,
                                 errorCode(exception));
@@ -428,6 +429,20 @@ public class InfrastructureResourceScanScheduler {
                 }
                 pending.add(new PendingScan(source, requested, scope, providerType, productType));
             }
+        }
+    }
+
+    /** 2.0.182：写脉冲摊平——reconcile 后短停，给交互读留 IO（0=关闭，宿主按需开启）。 */
+    private void pauseAfterReconcile() {
+        int pauseMillis = properties.getResourceCatalog() == null
+                ? 0 : Math.max(0, properties.getResourceCatalog().getReconcilePauseMillis());
+        if (pauseMillis <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(pauseMillis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 

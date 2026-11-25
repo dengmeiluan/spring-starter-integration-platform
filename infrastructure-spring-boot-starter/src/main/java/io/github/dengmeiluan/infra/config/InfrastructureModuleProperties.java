@@ -284,6 +284,11 @@ public class InfrastructureModuleProperties {
          */
         private int adoptionMaxBatch = 5000;
         /**
+         * 2026-11-26：每次 reconcile 后的强制停顿毫秒（默认 0）。宿主若发现扫描写窗口把
+         * 交互读拖到语句超时，可设 1500–3000 把写脉冲摊平；扫描变慢，但读有 IO 余量。
+         */
+        private int reconcilePauseMillis = 0;
+        /**
          * 2026-11-25：全局 reconcile（目录写库）并发闸门，默认 2。
          * 扫描器读中间件可由 max-concurrent-sources 并行，但落库是重写/大事务；
          * 调度派发（4 路）与周期陈旧刷新（1 路）叠加时会把宿主 PG 压到连扫描自身都

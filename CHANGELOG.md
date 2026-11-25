@@ -3,6 +3,13 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.182 扫描写脉冲摊平 · 2026-11-26）
+
+- 宿主共享 PG 在 4 万行 upsert 的窗口内，`resources.search` / `connections.list` 被拖到语句超时
+  （闭包门禁 2027–2073ms 转异步后仍失败）。
+- 新增 `reconcile-pause-millis`（默认 0，宿主设 2000）：每次 reconcile 后短停，给交互读留 IO；
+  宿主 yml 同时把 reconcile 并发显式钉为 2（`scan-max-concurrent-reconciles`）。
+
 ### 修复（2.0.181 摘要回填失败可重试 · 2026-11-26）
 
 - 2.0.180 的摘要回填在负载期点查超时一次后，被标记「已加载」→ 整个进程不再重试，重启首轮优化失效。
