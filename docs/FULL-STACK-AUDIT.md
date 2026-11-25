@@ -232,6 +232,16 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 修法 | 新增 `scripts/mcp-production-ban.mjs`：Node 里设 `process.env` 再 `spawnSync`，两平台一致；package.json 指向它。 |
 | 验证 | `npm run verify:mcp-ban` → **4/4**，含「拆掉护栏 → E2E 必须变红」的真 mvn 负控（36s）、生产写/空环境/未知环境三条路径。脚本索引重建 74 个（0 缺头注释）。 |
 
+## 0.16 第十二批：Windows EXE 退出崩溃 + 端到端桥接实测（2.0.141，2026-11-25）
+
+| 项 | 内容 |
+|---|---|
+| 用户问题 | 「本地 stdio 桥模式、MCP 协议模式，Windows 是否能够支持 exe 模式，类似 DBX」——此前只验过「EXE 能启动、能按协议回错误」，没验「它作为标准 MCP stdio 客户端能不能完整工作并干净退出」。 |
+| 发现的缺陷 | 用本地 mock MCP HTTP 服务（bearer 校验 + initialize/tools/list 应答）驱动生产构建的 EXE：两条响应都正确回写 stdout，但进程退出时崩 **`Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, line 76`**。根因：客户端关 stdin → 桥 `process.exit(0)` 与 undici keep-alive 套接字的 libuv 收尾撞车。用户视角是「一闪而过的崩溃弹窗」而不是正常结束。 |
+| 修法 | ① 桥的 HTTP 请求加 `connection: close`（stdio 桥是一问一答的低频调用，复用收益远小于风险）；② 退出改为「`process.exitCode=0` + 销毁 stdin + 让事件循环自然排空」，再用 1.5s **unref** 定时器兜底——正常路径不硬 exit，异常路径也不会挂死。 |
+| 验证（端到端，非只看启动） | 重建 EXE（85.4 MB）后同一路径：`initialize` → `{"serverInfo":{"name":"mock-infra","version":"9.9.9"}}`、`tools/list` → 工具表，**exit=0、无断言**；node 运行时同路径同样干净退出；桥测试 **45/45**。 |
+| 发布 | 2.0.141 从 clean worktree 构建（BOOT-INF=0），quotehub 生产 **`20261125160850`**，服务卡 `serverInfo.version = 2.0.141.RELEASE`（§0.12 的诚实化让这一步可直接当发布证据：版本只从 jar 清单来）。 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
