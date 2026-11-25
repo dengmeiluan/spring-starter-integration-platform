@@ -115,6 +115,15 @@
         order by source_key asc
     </select>
 
+    <!-- 全量扫描状态行（2026-11-25 2.0.159）：陈旧来源刷新选源。
+         行数与来源数同阶（数百行），一次取回内存判新旧，不按来源逐个点查。 -->
+    <select id="selectAllByOrigin" resultMap="InfrastructureResourceScanStateMap">
+        select <include refid="BaseColumns"/>
+        from infra_resource_scan_state
+        where catalog_origin = #{origin}
+        order by source_key asc
+    </select>
+
     <!-- 失败来源行（连续失败降序封顶 20）——凭据失败清单；空授权集 fail-closed 1=0 -->
     <select id="selectFailureRowsBySourceKeys" resultMap="InfrastructureResourceScanStateMap">
         select <include refid="BaseColumns"/>

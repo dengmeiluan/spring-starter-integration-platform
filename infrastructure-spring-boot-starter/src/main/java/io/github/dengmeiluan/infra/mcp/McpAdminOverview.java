@@ -241,6 +241,9 @@ public final class McpAdminOverview {
     static boolean isWriteAction(String action) {
         return "refresh".equals(action)
                 || "refresh-single".equals(action)
+                // 2.0.159：refresh-stale 会重扫测试域中间件——即便 dryRun 只读，
+                // 归类按「能触发数据面动作的入口」从严（漏标比宽标危险）。
+                || "refresh-stale".equals(action)
                 || "create".equals(action)
                 || "update".equals(action)
                 || "delete".equals(action)

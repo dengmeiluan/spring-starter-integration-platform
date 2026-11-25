@@ -820,7 +820,9 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-21 波7 K4:孤儿嫌疑查询(adoption-audit 扫描态侧)
                 "selectOrphanSuspects",
                 // 2026-11-21 波8 B3:扫描计数一致性对账(catalog-stats 附)
-                "selectCountReconciliation"));
+                "selectCountReconciliation",
+                // 2.0.161:陈旧来源选源(全量状态行,refresh-stale 用)
+                "selectAllByOrigin"));
         assertEquals(expectedScanMethods,
                 Arrays.stream(scanMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedScanParams = new LinkedHashMap<>();
@@ -839,6 +841,8 @@ class InfrastructureResourceMapperContractTest {
                 Arrays.asList("catalogOrigin", "sourceKey", "signature", "signatureMillis"));
         expectedScanParams.put("selectStructureSignature",
                 Arrays.asList("catalogOrigin", "sourceKey"));
+        // 2.0.161:refresh-stale 选源(单参数 origin,数百行量级一次取回)
+        expectedScanParams.put("selectAllByOrigin", Collections.singletonList("origin"));
         for (Method method : scanMapper.getDeclaredMethods()) {
             assertEquals(expectedScanParams.get(method.getName()), paramNames(method));
         }

@@ -307,6 +307,18 @@ public class McpToolInvoker implements McpToolDispatcher {
         this.scanFreshnessService = scanFreshnessService;
     }
 
+    /**
+     * 扫描调度器（2026-11-25 refresh-stale 选源执行）。软注入：未装配时动作明确拒绝，
+     * 不假装「没有陈旧来源」。只用于测试域来源的限量重扫。
+     */
+    private io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler scanScheduler;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setScanScheduler(
+            io.github.dengmeiluan.infra.catalog.InfrastructureResourceScanScheduler scanScheduler) {
+        this.scanScheduler = scanScheduler;
+    }
+
     @Override
     public Object invoke(McpPrincipal principal, String tool, String action, Map<String, Object> arguments) {
         Map<String, Object> args = arguments == null ? new LinkedHashMap<String, Object>() : arguments;
@@ -772,6 +784,53 @@ public class McpToolInvoker implements McpToolDispatcher {
                 receipt.put("message", resourceLocatorService.refreshSingleResource(
                         resourceKey, resourceScope(principal)));
                 return receipt;
+            }
+            /*
+             * 陈旧来源定向刷新（2026-11-25，2.0.159）。回答「哪些连接/来源的元数据旧了、
+             * 只刷那些、别全量重扫」：按扫描状态判新旧（无状态行 = 从未扫描也算旧），
+             * 最旧优先限量重扫，退避中的失败源跳过。dryRun=true 只给计划不扫中间件。
+             *
+             * 生产写禁令（硬不变量）：environments 只允许 dev/qa/uat——prod 或未知环境
+             * 在 MCP 层先拒（-32003，报文点明允许集），scheduler 侧再兜一道；生产元数据
+             * 由只读观测节奏负责，绝不从这里触发任何生产数据面动作。
+             */
+            if ("refresh-stale".equals(action)) {
+                boolean dryRun = bool(args, "dryRun", false);
+                if (dryRun) {
+                    requirePermission(principal, RESOURCE_VIEW);
+                    requirePermission(principal, RESOURCE_CONFIG);
+                } else {
+                    requireWrite(principal);
+                    requirePermission(principal, RESOURCE_CONFIG);
+                    requireConfirm(args);
+                }
+                Set<String> environments = new LinkedHashSet<String>(strings(args, "environments"));
+                for (String environment : environments) {
+                    if (!io.github.dengmeiluan.infra.core.EnvironmentDomains
+                            .isTestEnvironment(environment)) {
+                        throw McpException.forbidden("生产写禁令：refresh-stale 只接受 dev/qa/uat，"
+                                + "收到 environment=\"" + environment + "\"。生产元数据由只读观测"
+                                + "节奏负责，本动作不会对生产数据面发起任何操作。");
+                    }
+                }
+                if (scanScheduler == null) {
+                    throw new McpException(-32003, "扫描调度器未装配（refresh-stale 不可用）："
+                            + "这是宿主装配问题，不是「没有陈旧来源」；请宿主确认 resource-catalog"
+                            + " 已启用并重启。");
+                }
+                final Set<String> onlySourceKeys =
+                        new LinkedHashSet<String>(strings(args, "sourceIds"));
+                final int olderThanSeconds = integer(args, "olderThanSeconds", 1800);
+                final int maxSources = integer(args, "maxSources", 5);
+                final boolean planOnly = dryRun;
+                try {
+                    return scanScheduler.refreshStaleSources(environments.isEmpty() ? null
+                                    : environments,
+                            olderThanSeconds, maxSources,
+                            onlySourceKeys.isEmpty() ? null : onlySourceKeys, planOnly);
+                } catch (InfrastructureCatalogException ex) {
+                    throw catalogToRpc(ex, null);
+                }
             }
             /*
              * 2026-11-20：来源声明（只读）。与 REST GET /resource-locator/sources 同一条链
@@ -4385,6 +4444,10 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "sortBy", "sortOrder", "cursor", "locationHealth");
         registerKnownArguments(known, "infra_resources.refresh-single",
                 "confirm", "resourceKey");
+        // 2.0.159：陈旧来源定向刷新（测试域限定；dryRun 只给计划不扫）。
+        registerKnownArguments(known, "infra_resources.refresh-stale",
+                "confirm", "environments", "olderThanSeconds", "maxSources",
+                "sourceIds", "dryRun");
         // 2026-11-20：来源声明（只读；sourceId 是 MCP 侧补的精确过滤）。
         registerKnownArguments(known, "infra_resources.sources",
                 "sourceId");

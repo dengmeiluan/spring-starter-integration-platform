@@ -8,6 +8,7 @@ import io.github.dengmeiluan.infra.dto.InfrastructureResourceNoteSaveRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceRefreshRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureResourceVerifyRequest;
+import io.github.dengmeiluan.infra.dto.InfrastructureStaleRefreshRequest;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAccessScope;
 import io.github.dengmeiluan.infra.catalog.InfrastructureAuditDigestService;
@@ -24,6 +25,7 @@ import io.github.dengmeiluan.infra.vo.InfrastructureResourceOptionsVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceRefreshVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceSuggestVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureResourceVerifyVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureStaleRefreshVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureTableMetadataVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.CacheControl;
@@ -68,6 +70,7 @@ public class InfrastructureResourceLocatorController {
     private final InfrastructureAuditEnrichment auditEnrichment;
     /** 2026-11-23：全量重扫单飞位——并发点击只允许一个扫描在跑。 */
     private final AtomicBoolean refreshAllInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean refreshStaleInFlight = new AtomicBoolean(false);
 
     public InfrastructureResourceLocatorController(
             InfrastructureResourceLocatorService service,
@@ -470,6 +473,39 @@ public class InfrastructureResourceLocatorController {
         auditEnrichment.setOutcomeCounts(1, 1, 0, 0);
         auditEnrichment.setResource("action=REFRESH_ALL;status=SUBMITTED");
         return noStore(Result.ok(null));
+    }
+
+    /**
+     * 陈旧来源定向刷新（2026-11-25，2.0.159）：只刷元数据过窗口/从未成功的来源，
+     * 最旧优先限量，退避中的失败源跳过——不打全量重扫，也不逐条盲刷。
+     * 生产写禁令：environments 只允许 dev/qa/uat（scheduler 侧拒绝 prod/未知）。
+     * 单飞：重叠调用返回 409，避免同一批来源被重复打到中间件上。
+     */
+    @PostMapping("/refresh-stale")
+    @PreAuthorize("hasAuthority('infra:resource-locator:view') and hasAuthority('infra:resource-locator:refresh')")
+    public ResponseEntity<Result<InfrastructureStaleRefreshVO>> refreshStale(
+            @Valid @RequestBody InfrastructureStaleRefreshRequest request) {
+        if (!refreshStaleInFlight.compareAndSet(false, true)) {
+            auditEnrichment.setResource("action=REFRESH_STALE;status=ALREADY_RUNNING");
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Result.<InfrastructureStaleRefreshVO>fail(
+                            HttpStatus.CONFLICT.value(), "REFRESH_STALE_ALREADY_RUNNING"));
+        }
+        auditEnrichment.setResource("action=REFRESH_STALE;status=STARTED");
+        service.invalidateAggregates();
+        try {
+            InfrastructureStaleRefreshVO result = scanScheduler.refreshStaleSources(
+                    request.getEnvironments(), request.getOlderThanSeconds(),
+                    request.getMaxSources(), request.getSourceIds(), request.isDryRun());
+            auditEnrichment.setOutcomeCounts(result.getSelected(), result.getRefreshed(),
+                    result.getFailed(), 0);
+            auditEnrichment.setResource("action=REFRESH_STALE;dryRun=" + result.isDryRun()
+                    + ";status=COMPLETED");
+            return noStore(Result.ok(result));
+        } finally {
+            service.invalidateAggregates();
+            refreshStaleInFlight.set(false);
+        }
     }
 
     @PostMapping("/console-link")

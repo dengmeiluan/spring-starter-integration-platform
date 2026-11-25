@@ -16,6 +16,15 @@ public interface InfrastructureResourceScanStateMapper {
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("sourceKeys") List<String> sourceKeys);
 
+    /**
+     * 全量扫描状态行（2026-11-25 2.0.159，陈旧来源刷新选源用）。
+     *
+     * <p>行数与来源数同阶（生产 329 连接量级 ≈ 数百行），一次取回在内存里判新旧，
+     * 避免按发现来源逐个点查。只读目录表，不触达任何中间件。</p>
+     */
+    List<InfrastructureResourceScanState> selectAllByOrigin(
+            @Param("origin") InfrastructureCatalogOrigin origin);
+
     /** T14：退避中（next_attempt_after 未到）的来源键——调度器跳过。 */
     List<String> selectBackoffBlockedSourceKeys(
             @Param("origin") InfrastructureCatalogOrigin origin,

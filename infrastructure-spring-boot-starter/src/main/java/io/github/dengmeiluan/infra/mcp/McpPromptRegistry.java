@@ -112,6 +112,8 @@ public final class McpPromptRegistry {
                         + "的存在位、summary.composition 给齐全/缺失统计，行内 scan 给最近一次扫描事实"
                         + "（fresh/stale/neverScanned、lastSuccessAt、nextAttemptAfter），"
                         + "回答「哪些连接没生成资源、哪些元数据不全、哪些元数据旧了」并按环境/产品汇总。"
+                        + "看到旧了要更新时用 infra_resources.refresh-stale（先 dryRun 看计划，再 confirm 执行；"
+                        + "只接受 dev/qa/uat，最旧优先限量重扫，退避中的失败源跳过）——不要为此全量重扫。"
                         + "生产只读观测；生产写全部硬禁。",
                 argument("environment", "只看某个环境（如 qa / uat），可缺省表示作用域内全部", false),
                 argument("productType", "产品类型枚举名（如 MYSQL / ROCKETMQ），可缺省", false),

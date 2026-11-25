@@ -3,6 +3,19 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 增强（2.0.161 陈旧来源定向刷新 · 2026-11-25）
+
+- MCP `infra_resources.refresh-stale`（写；`dryRun=true` 只读计划）：按扫描状态只刷**元数据陈旧**的来源，
+  最旧优先限量（`olderThanSeconds` 默认 1800、`maxSources` 默认 5/上限 20），退避中的失败源跳过。
+  回执 `candidates/selected/refreshed/partial/failed/skippedFresh/skippedBackoff/truncated` + 逐行
+  `outcome`——回答「哪条旧了、这次刷了哪些、结果如何」。**生产写禁令**：`environments` 只允许
+  dev/qa/uat（prod/未知 → `-32003`；scheduler 侧 `SCOPE_FORBIDDEN` 兜底），生产元数据由只读观测负责。
+- REST 同链 `POST /api/infrastructure/resource-locator/refresh-stale`（view+refresh 双权；单飞，重叠返回 409）。
+- 选源自证 `InfrastructureStaleSourcePlanner`（纯函数）：无状态行=从未扫描、`lastSuccessAt` 空=从未成功、
+  退避未到期跳过且单独计数、最旧优先截断；scheduler 与 MCP 门禁测试共 14 例。
+- 动机（2.0.158 生产实测）：census `stale=308 / neverScanned=21 / oldest≈92.8 天`——「最新」断点在
+  刷新节奏，不在读取；本动作让「看见旧了 → 只刷旧的」闭环，替代无差别全量重扫。
+
 ### 修复（2.0.160 新鲜度时区偏移 · 2026-11-25）
 
 - **刚刷完仍显示 8 小时前**：`infra_resource_scan_state` 的 TIMESTAMP 列按 **UTC wall-clock**

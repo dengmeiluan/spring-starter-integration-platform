@@ -1,8 +1,10 @@
 package io.github.dengmeiluan.infra.catalog;
 
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProvider;
 import io.github.dengmeiluan.infra.provider.InfrastructureSourceProviderRegistry;
+import io.github.dengmeiluan.infra.vo.InfrastructureStaleRefreshVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.DependsOn;
@@ -14,8 +16,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 @Component
@@ -68,6 +73,186 @@ public class InfrastructureResourceScanScheduler {
      */
     public void scanConfiguredSourcesForced() {
         runConfiguredSources(true);
+    }
+
+    /**
+     * 定向刷新**陈旧来源**（2026-11-25，2.0.159）。
+     *
+     * <p>回答「怎么在不打窒息中间件的前提下拿到最新元数据」：不是无差别全量重扫，
+     * 也不是逐条盲刷——先按扫描状态判新旧（无状态行=从未扫描也算旧），
+     * 按「最旧优先」限量重扫，退避中的失败源直接跳过（不白打）。
+     * 与 {@code census.scan} 同一套状态表口径，看见旧的和刷新的动作对得上。</p>
+     *
+     * <p><b>生产写禁令（硬不变量）</b>：{@code environments} 只允许 dev/qa/uat；
+     * prod 或未知环境 → {@link InfrastructureCatalogErrorCode#SCOPE_FORBIDDEN}，
+     * 生产元数据由只读观测节奏负责，不从这里触发任何数据面动作。</p>
+     *
+     * <p>{@code dryRun=true}：只给计划、不扫中间件（判定与真实执行同源）。</p>
+     */
+    public InfrastructureStaleRefreshVO refreshStaleSources(
+            Set<String> requestedEnvironments,
+            int olderThanSeconds,
+            int maxSources,
+            Set<String> onlySourceKeys,
+            boolean dryRun) {
+        runtime.requireRealProviderAction();
+        InfrastructureModuleProperties.ResourceCatalog catalog = properties.getResourceCatalog();
+        if (catalog == null || !catalog.isEnabled()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.SOURCE_DISABLED);
+        }
+        List<String> environments = sanitizeTestEnvironments(requestedEnvironments);
+        int windowSeconds = Math.min(Math.max(olderThanSeconds, 60), 86_400);
+        int sourceCap = Math.min(Math.max(maxSources, 1), 20);
+        Map<String, InfrastructureResourceScanState> states = loadScanStates();
+        List<InfrastructureSource> discovered = discover(catalog, environments);
+        InfrastructureStaleSourcePlanner.Plan plan = InfrastructureStaleSourcePlanner.plan(
+                discovered, states, java.time.LocalDateTime.now(),
+                windowSeconds, sourceCap, onlySourceKeys);
+        int refreshed = 0;
+        int partial = 0;
+        int failed = 0;
+        List<InfrastructureStaleRefreshVO.Row> rows = new ArrayList<>();
+        for (InfrastructureStaleSourcePlanner.Candidate candidate : plan.getSelected()) {
+            InfrastructureSource source = candidate.getSource();
+            String outcome = dryRun ? "PLANNED" : scanStaleSource(catalog, source);
+            if (InfrastructureScanStatus.SUCCESS.name().equals(outcome)) {
+                refreshed += 1;
+            } else if (InfrastructureScanStatus.PARTIAL.name().equals(outcome)) {
+                partial += 1;
+            } else if (InfrastructureScanStatus.FAILED.name().equals(outcome)) {
+                failed += 1;
+            }
+            rows.add(new InfrastructureStaleRefreshVO.Row(
+                    source.getSourceKey(), source.getEnvironment(),
+                    source.getProductType() == null ? null : source.getProductType().name(),
+                    candidate.getAgeSeconds(), candidate.isNeverScanned(), outcome));
+        }
+        return new InfrastructureStaleRefreshVO(windowSeconds, environments, dryRun,
+                plan.getCandidateCount(), plan.getSelected().size(), plan.isTruncated(),
+                refreshed, partial, failed, plan.getSkippedFresh(), plan.getSkippedBackoff(),
+                rows);
+    }
+
+    private String scanStaleSource(
+            InfrastructureModuleProperties.ResourceCatalog catalog, InfrastructureSource source) {
+        try {
+            coordinator.markManualRefresh(source);
+            InfrastructureScanBatch batch = coordinator.scanAndReconcile(source,
+                    scheduledResourceTypes(catalog, source.getProductType(),
+                            source.getEnvironment()));
+            InfrastructureScanStatus status = batch == null ? null : batch.getStatus();
+            return status == null
+                    ? InfrastructureScanStatus.FAILED.name() : status.name();
+        } catch (RuntimeException exception) {
+            log.warn("Infrastructure stale source scan failed environment={} product={} "
+                            + "sourceKey={} errorCode={}",
+                    source.getEnvironment(), source.getProductType(), source.getSourceKey(),
+                    errorCode(exception));
+            return InfrastructureScanStatus.FAILED.name();
+        }
+    }
+
+    /** 测试域限定：prod 与任何未知环境一律拒绝（生产写禁令）。 */
+    private static List<String> sanitizeTestEnvironments(Set<String> requested) {
+        List<String> environments = new ArrayList<>();
+        if (requested == null || requested.isEmpty()) {
+            environments.addAll(NON_PRODUCTION_ENVIRONMENTS);
+            return environments;
+        }
+        for (String raw : requested) {
+            if (raw == null || raw.trim().isEmpty()) {
+                continue;
+            }
+            String environment = raw.trim().toLowerCase(Locale.ROOT);
+            if (!NON_PRODUCTION_ENVIRONMENTS.contains(environment)) {
+                throw new InfrastructureCatalogException(
+                        InfrastructureCatalogErrorCode.SCOPE_FORBIDDEN);
+            }
+            if (!environments.contains(environment)) {
+                environments.add(environment);
+            }
+        }
+        if (environments.isEmpty()) {
+            throw new InfrastructureCatalogException(
+                    InfrastructureCatalogErrorCode.INVALID_REQUEST);
+        }
+        return environments;
+    }
+
+    private Map<String, InfrastructureResourceScanState> loadScanStates() {
+        List<InfrastructureResourceScanState> rows =
+                scanStateMapper.selectAllByOrigin(runtime.origin());
+        Map<String, InfrastructureResourceScanState> states =
+                new LinkedHashMap<String, InfrastructureResourceScanState>();
+        if (rows != null) {
+            for (InfrastructureResourceScanState row : rows) {
+                if (row != null && row.getSourceKey() != null) {
+                    states.put(row.getSourceKey(), row);
+                }
+            }
+        }
+        return states;
+    }
+
+    /**
+     * 与调度同一套发现规则（环境×产品×provider，含生产观潮护栏——本方法本就只收测试域），
+     * 但**不做退避跳过**：候选/跳过的口径交给选源器计数，回执才能如实报「跳过了几个退避源」。
+     */
+    private List<InfrastructureSource> discover(
+            InfrastructureModuleProperties.ResourceCatalog catalog, List<String> environments) {
+        List<InfrastructureSource> sources = new ArrayList<>();
+        for (String environment : environments) {
+            for (InfrastructureProductType productType : InfrastructureProductType.values()) {
+                if (productionProductDisabled(catalog, environment, productType)) {
+                    continue;
+                }
+                Set<InfrastructureResourceType> requested =
+                        scheduledResourceTypes(catalog, productType, environment);
+                InfrastructureScanScope scope = InfrastructureScanScope.builder()
+                        .environment(environment)
+                        .providerTypes(Collections.emptySet())
+                        .productTypes(Collections.singleton(productType))
+                        .requestedResourceTypes(requested)
+                        .regionIds(configuredRegions(catalog))
+                        .registrationAliases(Collections.emptySet())
+                        .build();
+                for (InfrastructureSourceProvider provider : providerRegistry.all()) {
+                    InfrastructureProviderType providerType;
+                    try {
+                        providerType = provider.providerType();
+                    } catch (RuntimeException exception) {
+                        logProviderTypeFailure(scope, productType, errorCode(exception));
+                        continue;
+                    }
+                    if (providerType == null) {
+                        continue;
+                    }
+                    if ("prod".equals(environment)
+                            && providerType == InfrastructureProviderType.NACOS
+                            && !productionObservationAllowed(catalog, productType)) {
+                        continue;
+                    }
+                    InfrastructureSourceDiscovery discovery;
+                    try {
+                        discovery = provider.discoverSources(scope);
+                    } catch (RuntimeException exception) {
+                        logDiscoveryFailure(scope, providerType, productType, errorCode(exception));
+                        continue;
+                    }
+                    if (discovery == null) {
+                        continue;
+                    }
+                    logDiscoveryStatus(scope, providerType, productType, discovery);
+                    for (InfrastructureSource source : discovery.getSources()) {
+                        if (safeSource(source, scope, providerType, productType)) {
+                            sources.add(source);
+                        }
+                    }
+                }
+            }
+        }
+        return sources;
     }
 
     private void runConfiguredSources(boolean bypassReuseCaches) {

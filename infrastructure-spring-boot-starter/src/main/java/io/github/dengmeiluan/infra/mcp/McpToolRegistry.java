@@ -81,6 +81,14 @@ public class McpToolRegistry {
                         + "（refresh-single，写：需 allow-write + infra:resource-locator:config + confirm=true + resourceKey，"
                         + "受理回执包 {message}——2026-11-21 起结构化返回一律对象）。"
                         + "refresh-single 按资源**实际所在位置**判定：任一位置在生产即拒绝，查不到位置也拒绝。"
+                        + "2026-11-25 起新增 refresh-stale（写；dryRun=true 时只读计划）：按扫描状态只刷"
+                        + "**元数据陈旧**的来源——无状态行=从未扫描也算旧，最旧优先限量重扫"
+                        + "（olderThanSeconds 默认 1800、maxSources 默认 5/上限 20），"
+                        + "退避中的失败源跳过（skippedBackoff）；回执给 candidates/selected/refreshed/"
+                        + "partial/failed/skippedFresh/skippedBackoff 与逐行 outcome——"
+                        + "「哪条旧了、这次刷了哪些、结果如何」一次答全。"
+                        + "**生产写禁令**：environments 只允许 dev/qa/uat（prod/未知 → -32003）；"
+                        + "生产元数据由只读观测节奏负责，本动作绝不对生产数据面发起操作。"
                         + "2026-11-19 起 search 支持游标续页：响应带 nextCursor（null=翻完），"
                         + "原值回传 cursor 参数取下一页（与 pageNum 互斥）——带 sortBy 时是真键分页"
                         + "（抗数据漂移，推荐），默认序（BM25 打分序）下只是尽力防重。"
@@ -122,7 +130,7 @@ public class McpToolRegistry {
                         + "CONSOLE_LINK_UNAVAILABLE——回答「在哪个实例」请用 get 返回的 locations[]"
                         + "（instanceId/instanceName/namespaceId/group/dataId/connectionId））。"
                         + "三个动作都是只读探针：不吃 allow-write、不收 confirm。",
-                Arrays.asList("search", "get", "refresh-single", "sources",
+                Arrays.asList("search", "get", "refresh-single", "refresh-stale", "sources",
                         "table-metadata", "topic-config", "consumer-group-detail",
                         "index-mapping", "detail-panels",
                         "verify", "live-search", "console-link"), false,
@@ -693,7 +701,18 @@ public class McpToolRegistry {
                 "续页游标＝上一响应 nextCursor 的原值（与 pageNum 互斥；带 sortBy 用游标是真键分页，默认序只是尽力防重）"));
         // 2026-11-20 契约补齐：confirm/resourceKey（refresh-single）与 sourceId（sources）
         // 此前只在 KNOWN_ARGUMENTS 白名单里，inputSchema 未声明（四同步的 schema 半边）。
-        properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh-single：必须 true）"));
+        properties.put("confirm", booleanProperty("写动作显式确认（refresh-single / refresh-stale 必须 true）"));
+        // 2.0.159：refresh-stale 参数（与 REST POST /resource-locator/refresh-stale 同义）。
+        properties.put("olderThanSeconds", property("integer",
+                "陈旧阈值秒数（仅 refresh-stale；默认 1800，范围 60–86400）："
+                        + "lastSuccessAt 早于 now-该值（或从未成功/从未扫描）才入选"));
+        properties.put("maxSources", property("integer",
+                "本次最多重扫来源数（仅 refresh-stale；默认 5，上限 20）：按最旧优先截断，"
+                        + "回执 truncated 标记是否还有剩余"));
+        properties.put("sourceIds", arrayOfStrings(
+                "来源键白名单（仅 refresh-stale）：只在这些 sourceId 里选陈旧源；缺省=授权来源全集"));
+        properties.put("dryRun", booleanProperty(
+                "只给计划不执行（仅 refresh-stale）：true 时只读（不进写闸门），返回将入选的来源与年龄"));
         properties.put("resourceKey", property("string",
                 "资源键（get / refresh-single / table-metadata / topic-config / "
                         + "consumer-group-detail / index-mapping / detail-panels 必填）"));
