@@ -250,7 +250,7 @@ html {
 .infra-manual-copy-text:focus-visible {
   outline: none;
   border-color: var(--qh-primary);
-  box-shadow: 0 0 0 3px var(--qh-primary-bg);
+  box-shadow: 0 0 0 1px var(--qh-primary);
 }
 .infra-manual-copy-meta {
   margin-top: var(--infra-space-4) !important;

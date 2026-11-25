@@ -507,7 +507,7 @@ body .infra-console-shell .infra-resource-filters .ant-select:hover .ant-select-
 }
 body .infra-console-shell .infra-search-box {
   flex: 1 1 240px;
-  max-width: 360px;
+  max-width: 400px;
   min-width: 0;
 }
 body .infra-console-shell .infra-search-box .ant-input-affix-wrapper {
@@ -515,6 +515,10 @@ body .infra-console-shell .infra-search-box .ant-input-affix-wrapper {
   background: var(--qh-panel-bg) !important;
   border-radius: var(--infra-radius-lg) !important;
   box-shadow: none !important;
+}
+/* 窄档截断也要「像故意」：搜索框内的占位提示用省略号收尾，不切半个字。 */
+body .infra-console-shell .infra-search-box input {
+  text-overflow: ellipsis;
 }
 /* 2026-11-25 用户「套壳/线太多」：搜索控件是 content > affix > input 三层，
    只在最外层画一条边；内层全部透明，避免三层同框。 */
@@ -525,15 +529,42 @@ body .infra-console-shell .infra-search-box .ant-select-content {
   background: transparent !important;
   box-shadow: none !important;
 }
-/* 任意 affix 外壳里的内层 input 都不再画第二条边（全局同类问题） */
-body .infra-console-shell .ant-input-affix-wrapper > .ant-input {
+/* 任意 affix 外壳里的内层 input 都不再画第二条边（全局同类问题；抽屉也在内） */
+body .ant-input-affix-wrapper > .ant-input {
   border: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
 }
+/* 2026-11-26 用户圈红「搜索框还是两层」：3px 实色淡晕叠在 1px 边上就是第二个圆角框
+   （且搜索框挂载即聚焦，首屏一直显示）。改「边转主色 + 1px 同色外环」= 一条 2px 环。
+   antd 6 的 Select/Picker 边框在组件根（无 .ant-select-selector），搜索框根是 AutoComplete
+   （内层 affix 才是真边框），用 :has 排除避免同位置画两环。不挂 .infra-console-shell：
+   抽屉/弹窗 portal 到 body，挂壳会让抽屉输入框既没环也没 outline（门禁实测抓到）；
+   本控制台在同源 iframe 内运行，body 级规则不会外溢到宿主。 */
+body :is(
+  .ant-input-affix-wrapper,
+  .ant-select:not(:has(.ant-input-affix-wrapper)),
+  .ant-picker,
+  .ant-input-number
+):not([class*='-status-error']):not([class*='-status-warning']):is(:focus, :focus-within) {
+  border-color: var(--qh-primary) !important;
+  box-shadow: 0 0 0 1px var(--qh-primary) !important;
+}
+/* 焦点环立即出现：聚焦瞬间过渡归零（失焦仍 160ms 淡出），Tab 看到的就是最终态。 */
+body :is(.ant-input-affix-wrapper, .ant-select, .ant-picker, .ant-input-number, .ant-input):is(:focus, :focus-within) {
+  transition-duration: 0s !important;
+}
+/* antd 的聚焦/悬停淡晕一律撤掉——它和上一条的环叠加就是第二层框。 */
+body :is(.ant-select, .ant-picker, .ant-input-number) {
+  box-shadow: none !important;
+}
+/* 裸 textarea / input（不在 affix 外壳里的）同样一条环；外壳内层 input 不能自己画边。 */
+body .ant-input:not(.ant-input-affix-wrapper .ant-input):not([class*='-status-error']):not([class*='-status-warning']):is(:focus, :focus-within) {
+  border-color: var(--qh-primary) !important;
+  box-shadow: 0 0 0 1px var(--qh-primary) !important;
+}
 body .infra-console-shell .infra-search-box .ant-input-affix-wrapper:focus-within {
   background: var(--qh-panel-bg) !important;
-  box-shadow: 0 0 0 3px var(--qh-primary-bg) !important;
 }
 body .infra-console-shell .connection-list-controls {
   gap: 8px;
@@ -615,12 +646,7 @@ body .infra-console-shell .ant-picker {
   border-radius: var(--infra-radius-lg);
   font-size: var(--infra-font-size-body);
 }
-body .infra-console-shell .ant-input:focus,
-body .infra-console-shell .ant-input-affix-wrapper-focused,
-body .infra-console-shell .ant-select-focused .ant-select-selector {
-  border-color: var(--qh-primary);
-  box-shadow: 0 0 0 3px var(--qh-primary-bg);
-}
+body ::selection { background: var(--qh-mark-bg); color: var(--qh-mark-text); }
 body .infra-console-shell .ant-input::placeholder,
 body .infra-console-shell .ant-select-selection-placeholder {
   color: var(--qh-text-tertiary);
@@ -684,6 +710,17 @@ body .infra-console-shell .ant-table-thead > tr > th {
 body .infra-console-shell .ant-table-thead > tr > th.ant-table-column-sort {
   background: var(--qh-primary-bg) !important;
   color: var(--qh-primary);
+}
+/* antd 默认在表头每列右缘画 1px 竖线（::before），整张表成了网格——列分隔交给内衬。 */
+body .infra-console-shell .ant-table-thead > tr > th::before {
+  display: none !important;
+}
+/* 产品列固定 100px，长品名（PolarDB PostgreSQL）此前被硬裁半个字——只这一格收省略号
+   （整表 tag 不收：200% 缩放下的窄列不能被静默切掉）。 */
+body .infra-console-shell .connection-table-region td .infra-semantic-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 body .infra-console-shell .ant-table-tbody > tr > td {
   padding: 12px 16px;

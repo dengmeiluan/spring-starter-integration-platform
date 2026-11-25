@@ -29,7 +29,7 @@
 .platform-links-search .ant-select-focused .ant-select-selector,
 .platform-links-search .ant-select-open .ant-select-selector {
   background: var(--qh-card-bg) !important;
-  box-shadow: 0 0 0 3px var(--qh-primary-bg) !important;
+  box-shadow: 0 0 0 1px var(--qh-primary) !important;
 }
 /* 页头副描述 12px muted（对齐资源侧页头口径） */
 .platform-links-subtitle {

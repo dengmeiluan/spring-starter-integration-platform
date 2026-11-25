@@ -370,7 +370,9 @@ const focusStart = async () => { await evalJs(`document.body.focus(); if (docume
 const focusStep = async () => {
   await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
-  await sleep(90);
+  // 120ms：聚焦瞬间过渡时长已归零（CSS 见 wechat-flat 焦点环块），一步之内即最终态；
+  // 留 120ms 是给 rc-motion/下一帧的余量。此前 90ms 读到 0.47px 半程值是过渡未归零所致。
+  await sleep(120);
   return JSON.parse(await evalJs(`JSON.stringify((() => {
     const parse = (css) => {
       if (!css) return null;
@@ -412,6 +414,16 @@ const focusStep = async () => {
         const thickness = lens.length >= 4 ? Math.max(Math.abs(lens[3]), Math.abs(lens[2])) : Math.abs(lens[2] || 0);
         if (sc && sc.a >= 0.2 && thickness >= 1.5) {
           ring = { color: sc, width: thickness, via: /inset/.test(shadow) ? 'inner-ring' : 'box-shadow', host: h.className };
+          break;
+        }
+        // 2026-11-26：控件焦点环改成「1px 边 + 1px 同色外环」合成一条 2px 边
+        // （3px 实色淡晕会叠出第二个圆角框，已退役）。同色才算同一条边。
+        // spread 取 0.9 下限：过渡收尾 / 亚像素会读到 0.99px，按设计值 1px 算。
+        const bc = parse(cs.borderTopColor);
+        const bw = parseFloat(cs.borderTopWidth) || 0;
+        const same = sc && bc && Math.abs(sc.r - bc.r) < 0.02 && Math.abs(sc.g - bc.g) < 0.02 && Math.abs(sc.b - bc.b) < 0.02;
+        if (sc && sc.a >= 0.2 && thickness >= 0.9 && bw >= 1 && same) {
+          ring = { color: sc, width: bw + thickness, via: 'border+ring', host: h.className };
           break;
         }
       }
@@ -569,6 +581,8 @@ const focusSweep = async (steps = 26) => {
     probed += 1;
     if (r.issue === 'no-focus-ring') { if (!r.disabled) bad.push(r); continue; }
     if (r.got + 0.01 < 3) bad.push({ ...r, issue: 'low-contrast-ring' });
+    // 名字里写了 ≥2px 就要真的判——此前只判对比度，细环照样过（2026-11-26 补）。
+    else if (r.width + 0.01 < 2) bad.push({ ...r, issue: 'thin-ring' });
   }
   return { probed, bad };
 };

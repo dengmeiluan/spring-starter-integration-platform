@@ -100,14 +100,16 @@ test('F1 小签/行不许用 inset 阴影画边或画线', () => {
 });
 
 // ── F2 投影只归浮层 ────────────────────────────────────────────────
-/** 允许的 `box-shadow` 值只有：none、浮层令牌、容器焦点软环。 */
+/** 允许的 `box-shadow` 值只有：none、浮层令牌、控件焦点环。 */
 export const nonTokenShadows = (css: string): string[] => {
   const out: string[] = [];
   for (const m of stripComments(css).matchAll(/box-shadow:\s*([^;]+);/g)) {
     const value = m[1].trim();
     if (/^none(\s*!important)?$/.test(value)) continue;
     if (value.includes('var(--infra-shadow-overlay)') || value.includes('var(--infra-shadow-drawer)')) continue;
-    if (value.includes('0 0 0 3px var(--qh-primary-bg)')) continue; // 容器焦点软环
+    // 控件焦点环：1px 同色外环与 1px 边合成一条 2px 边（2026-11-26 起取代 3px 软晕——
+    // 软晕在浅底上叠出第二个圆角框，用户圈红过）。
+    if (value.includes('0 0 0 1px var(--qh-primary)')) continue;
     if (value === 'inset 0 0 0 2px var(--qh-primary)') continue;     // 元素焦点环
     // 行首状态色带（异常行 3px 红 / 待验证 3px 琥珀）：这是**状态**通道，不是边界——
     // 它随行身份变化、只在异常行出现，删掉等于删掉「这行有问题」的唯一非文字信号。
@@ -117,13 +119,14 @@ export const nonTokenShadows = (css: string): string[] => {
   return out;
 };
 
-test('F2 投影只允许出现在浮层（或容器焦点软环）', () => {
+test('F2 投影只允许出现在浮层（或控件焦点环）', () => {
   const offenders = allStyles().flatMap(([name, css]) =>
     nonTokenShadows(css).map((value) => `${name}: ${value}`),
   );
   assert.deepEqual(offenders, [], '出现了装饰性投影（投影是浮层的专属语言）');
   assert.equal(nonTokenShadows('a { box-shadow: 0 6px 24px rgba(0,0,0,.18); }').length, 1);
-  assert.equal(nonTokenShadows('a { box-shadow: 0 0 0 3px var(--qh-primary-bg); }').length, 0);
+  assert.equal(nonTokenShadows('a { box-shadow: 0 0 0 1px var(--qh-primary); }').length, 0);
+  assert.equal(nonTokenShadows('a { box-shadow: 0 0 0 3px var(--qh-primary-bg); }').length, 1, '3px 聚焦软晕已退役，重新出现必须红');
 });
 
 // ── F3 行线归零，分隔交给斑马底 ──────────────────────────────────────

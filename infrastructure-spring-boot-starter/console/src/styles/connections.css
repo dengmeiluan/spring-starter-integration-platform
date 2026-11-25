@@ -1968,7 +1968,8 @@ html[data-theme='dark'] .infra-saved-view-menu {
 .infra-distribution-bar-total {
   color: var(--qh-text);
   font-size: var(--infra-font-size-group);
-  font-weight: 650;
+  /* 650 不在系统字重档内（中文栈没有，浏览器按 700 落）——标题族统一 600。 */
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 

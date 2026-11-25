@@ -666,7 +666,7 @@ html[data-theme='dark'] .infra-session-expired-notice .ant-alert-close-icon {
 .infrastructure-summary h4.ant-typography,
 .platform-links-header h4.ant-typography {
   font-size: var(--infra-font-size-display);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 /* 2.0.53：提示位可聚焦后给可见焦点环（th 内 outline 不被裁剪，offset 内收防溢出表头）。
@@ -1116,7 +1116,8 @@ html[data-theme='dark'] .ant-empty-image {
 .ant-select-focused .ant-select-selector {
   background: var(--qh-card-bg);
   border-color: var(--qh-primary);
-  box-shadow: 0 0 0 3px var(--qh-primary-bg);
+  /* 2026-11-26：3px 实色淡晕 + 1px 边 = 两个圆角框；1px 同色外环与边合成一条 2px 边。 */
+  box-shadow: 0 0 0 1px var(--qh-primary);
 }
 
 /* ===== 微信扁平：提示条软化（去边框、软底、9px 圆角）===== */
@@ -1332,8 +1333,10 @@ body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-
      这里用 body 前缀把特异性抬到组件之上，只给 outline 不给布局，零回归。
    ② 状态点：状态点旁边必须有文字（同宿主内的文本 ≥2 字）；点本身加 1px 描边，
      保证在任意底色上都能看出「这里有个点」而不只靠填充色（色盲可辨）。      */
-body :is(button, a, [role='button'], [role='tab'], [role='menuitem'], input, textarea, select,
-         .ant-select-selector, .ant-checkbox-input, .ant-radio-input, .ant-switch,
+body :is(button, a, [role='button'], [role='tab'], [role='menuitem'],
+         input:not(.ant-input):not(.ant-select-input):not(.ant-picker input),
+         textarea:not(.ant-input), select,
+         .ant-checkbox-input, .ant-radio-input, .ant-switch,
          .ant-pagination-item, .ant-segmented-item, .ant-slider-handle, [tabindex]:not([tabindex='-1'])):focus-visible {
   outline: 2px solid var(--qh-primary);
   outline-offset: 2px;

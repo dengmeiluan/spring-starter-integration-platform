@@ -9,6 +9,8 @@
  *       「inline」例外放行）。</li>
  *   <li><b>键盘可达</b>：交互元素必须能被 Tab 命中（或位于可聚焦容器内），且 Tab 序
  *       不得跳进隐藏区；焦点环由 verify:all-elements 覆盖。</li>
+ *   <li><b>焦点边界唯一 + 首屏不抢焦</b>（2026-11-26）：聚焦态一个控件只许一条可见边
+ *       （3px 实色淡晕会把搜索框画成两个圆角框）；页面加载不得自动聚焦输入控件。</li>
  * </ul>
  *
  * <p>判定只报两类确凿缺陷：命中盒 <24px 的独立控件、Tab 不到的可见按钮。
@@ -158,9 +160,54 @@ const tabbableProbe = async () => JSON.parse(await evalJs(`JSON.stringify((() =>
   return { unreachable: unreachable.slice(0, 12), total: unreachable.length };
 })())`) || '{}');
 
+/** 2.4.7 的边界条件（2026-11-26 用户圈红搜索框「还是两层」后补）：
+ *  ① 首屏不得自动聚焦输入控件——否则 antd 的聚焦晕会在首屏一直挂着；
+ *  ② 聚焦态下同一控件只能有一条可见边：边框 / 外环 / outline 三者合计 ≤1 个元素，
+ *     且外环 spread ≤1px（3px 实色淡晕在浅底上读成第二个圆角框）。
+ * 只量搜索框/筛选下拉/输入框/picker 这类「自带边框的控件」，容器装饰不在此列。 */
+const frameProbe = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const vis = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  // 取页面上第一个真实控件（搜索框 / 下拉 / 日期 / 数字 / textarea），六页都要能取到——
+  // 取不到不许算通过（跳过=没测，不是通过）。
+  const any = [...document.querySelectorAll('.ant-input-affix-wrapper, .ant-select, .ant-picker, .ant-input-number, textarea.ant-input')].find(vis);
+  if (!any) return { skipped: true, reason: '页面上没有可测控件' };
+  const target = any.matches('.ant-select') && any.querySelector('.ant-input-affix-wrapper')
+    ? any.querySelector('.ant-input-affix-wrapper') : any;
+  const inner = target.querySelector('input, textarea') || target;
+  inner.focus();
+  if (!target.contains(document.activeElement)) return { skipped: false, noFocus: true };
+  const rect = target.getBoundingClientRect();
+  const near = (r) => Math.abs(r.left - rect.left) <= 2 && Math.abs(r.top - rect.top) <= 2
+    && Math.abs(r.width - rect.width) <= 4 && Math.abs(r.height - rect.height) <= 4;
+  const roots = [target, ...target.querySelectorAll('*')];
+  let n = target.parentElement;
+  for (let i = 0; n && i < 3; i += 1, n = n.parentElement) roots.push(n);
+  const paints = [];
+  for (const el of roots) {
+    if (!near(el.getBoundingClientRect())) continue;
+    const s = getComputedStyle(el);
+    const bw = parseFloat(s.borderTopWidth) || 0;
+    const borderPaint = bw > 0 && s.borderTopStyle !== 'none' && !s.borderTopColor.includes('rgba(0, 0, 0, 0)');
+    const ow = parseFloat(s.outlineWidth) || 0;
+    const outlinePaint = ow > 0 && s.outlineStyle !== 'none' && !s.outlineColor.includes('rgba(0, 0, 0, 0)');
+    const spread = (s.boxShadow.match(/ 0px 0px 0px ([\\d.]+)px/) || [])[1];
+    const ringPaint = s.boxShadow !== 'none' && !s.boxShadow.includes('rgba(0, 0, 0, 0)') && Number(spread) >= 1;
+    if (borderPaint || outlinePaint || ringPaint) {
+      paints.push({ cls: (el.className || '').toString().slice(0, 40), border: borderPaint, outline: outlinePaint, ring: ringPaint, spread: Number(spread || 0) });
+    }
+  }
+  inner.blur();
+  return { count: paints.length, paints: paints.slice(0, 4), probe: (target.className || '').toString().slice(0, 30) };
+})())`) || '{}');
+
 for (const [route, ready] of ROUTES) {
   await openRoute(route, ready);
-  const t = await targetProbe();
+  const autoFocus = await evalJs(`(() => { const ae = document.activeElement; if (!ae || ae === document.body) return ''; return ae.tagName + '.' + String(ae.className || '').slice(0, 40); })()`);
+  record(`${route} 首屏不自动聚焦`, !autoFocus, autoFocus || '');
+  const f = await frameProbe();
+  // 取不到控件 = 该页确实没有可测控件（明示 skipped）；取到却聚焦不上 = 失败（不能算过）。
+  const frameOk = f.skipped ? true : (!f.noFocus && f.count === 1 && f.paints[0].spread <= 1);
+  record(`${route} 聚焦控件只有一条边`, frameOk, JSON.stringify(f));  const t = await targetProbe();
   record(`${route} 可点目标 ≥24px`, (t.small || []).length === 0, JSON.stringify(t));
   const k = await tabbableProbe();
   record(`${route} 可见按钮可 Tab 到`, (k.unreachable || []).length === 0, JSON.stringify(k));

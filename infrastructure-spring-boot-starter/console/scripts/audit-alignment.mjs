@@ -171,7 +171,10 @@ const MEASURE = `(() => {
   // 不属于「同栏小节标题」；把它算进来会把列标签与 stage 标题误聚成 3.3px 假超差。
   // 2026-11-25：页头标题自 v3.17 起是 Typography.Title level={1}（.page-masthead-title，h1），
   // 旧选择器只找 h2/h3，全页 0 命中 → 六不变量在空集上恒 PASS（已由 requirePopulation 抓到）。
-  const heads = [...document.querySelectorAll('h1, h2, h3, .mcp-eyebrow, .cc-head-title, .page-masthead-title, .mcp-card-title, .infra-health-grid-title, .infra-locator-hero-title, .config-center-groups-title, .mcp-card-head')]
+  // 2026-11-26：.mcp-card-title 是 eyebrow 的**行内续写**（title x = eyebrow x + eyebrow 宽 + 8px），
+  // 不同卡片 eyebrow 字数不同 → title 起笔天然差几个 px，不是同栏失对齐（实测 488/492 假超差）。
+  // 对齐锚点取 eyebrow / card-head 本身；行内 title 不参与聚簇。
+  const heads = [...document.querySelectorAll('h1, h2, h3, .mcp-eyebrow, .cc-head-title, .page-masthead-title, .infra-health-grid-title, .infra-locator-hero-title, .config-center-groups-title, .mcp-card-head')]
     .filter((el) => vis(el) && !el.closest('.mcp-signal-row, .mcp-signal-chain'));
   const xs = heads.map((el) => rect(el).x);
   const clusters = [];

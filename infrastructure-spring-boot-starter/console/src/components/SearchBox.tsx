@@ -171,10 +171,11 @@ export function SearchBox({
     }
   }, [clearSuggestions, keywordInput]);
 
-  // 挂载自动聚焦：URL 预填关键词时选中全文，便于直接输入改词（与 searchFocus 的既有承诺一致）
+  // 挂载自动聚焦：URL 预填关键词时选中全文，便于直接输入改词（与 searchFocus 的既有承诺一致）。
+  // 无预填不聚焦——否则每个页面首屏都停在该框上，「已选中」的焦点态会被误读成常态。
   useEffect(() => {
     const input = inputRef.current?.input ?? null;
-    if (!input) {
+    if (!input || !value.trim()) {
       return;
     }
     input.focus();
