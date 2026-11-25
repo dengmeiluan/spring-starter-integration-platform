@@ -17,6 +17,7 @@
         <result column="search_text" property="searchText"/>
         <result column="name_exact" property="nameExact"/>
         <result column="display_name" property="displayName"/>
+        <result column="namespace" property="namespace"/>
         <result column="environment" property="environment"/>
         <result column="provider_type" property="providerType"/>
         <result column="product_type" property="productType"/>
@@ -44,7 +45,7 @@
 
     <sql id="BaseColumns">
         id, catalog_origin, connection_id, snapshot_version, search_text, name_exact,
-        display_name, environment, provider_type, product_type, category, parse_status,
+        display_name, namespace, environment, provider_type, product_type, category, parse_status,
         connectivity_status, credential_status, architecture, last_verified_at, latency_ms,
         detail_json, health_state, health_reason_code, health_reason_text, health_next_action,
         stale, access_mode, permission_proof_status, allowed_actions_csv, has_copyable, has_revealable,
@@ -54,7 +55,7 @@
     <insert id="upsertBatch">
         INSERT INTO infra_connection_search_doc
             (catalog_origin, connection_id, snapshot_version, search_text, name_exact, display_name,
-             environment, provider_type, product_type, category, parse_status, connectivity_status,
+             namespace, environment, provider_type, product_type, category, parse_status, connectivity_status,
              credential_status, architecture, last_verified_at, latency_ms, detail_json,
              health_state, health_reason_code, health_reason_text, health_next_action,
              stale, access_mode, permission_proof_status, allowed_actions_csv,
@@ -62,7 +63,7 @@
         VALUES
         <foreach collection="docs" item="d" separator=",">
             (#{d.catalogOrigin}, #{d.connectionId}, #{d.snapshotVersion}, #{d.searchText},
-             #{d.nameExact}, #{d.displayName}, #{d.environment}, #{d.providerType},
+             #{d.nameExact}, #{d.displayName}, #{d.namespace}, #{d.environment}, #{d.providerType},
              #{d.productType}, #{d.category}, #{d.parseStatus}, #{d.connectivityStatus},
              #{d.credentialStatus}, #{d.architecture}, #{d.lastVerifiedAt}, #{d.latencyMs},
              #{d.detailJson}::jsonb,
@@ -73,6 +74,7 @@
         ON CONFLICT (catalog_origin, connection_id) DO UPDATE SET
             snapshot_version = EXCLUDED.snapshot_version, search_text = EXCLUDED.search_text,
             name_exact = EXCLUDED.name_exact, display_name = EXCLUDED.display_name,
+            namespace = EXCLUDED.namespace,
             environment = EXCLUDED.environment, provider_type = EXCLUDED.provider_type,
             product_type = EXCLUDED.product_type, category = EXCLUDED.category,
             parse_status = EXCLUDED.parse_status, connectivity_status = EXCLUDED.connectivity_status,

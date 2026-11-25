@@ -485,6 +485,10 @@ public class InfrastructureConnectionSnapshotStoreImpl
         doc.setSearchText(buildConnectionSearchText(row.getConnectionId(), record));
         doc.setNameExact(row.getConnectionId());
         doc.setDisplayName(row.getConnectionId());
+        // 与 V21 回填同口径：namespaceId 优先（key 作用域绑定的是它），lower 归一。
+        String ns = row.getNamespaceId() != null && !row.getNamespaceId().trim().isEmpty()
+                ? row.getNamespaceId() : row.getNamespaceName();
+        doc.setNamespace(ns == null ? null : ns.trim().toLowerCase(java.util.Locale.ROOT));
         doc.setEnvironment(row.getEnvironment());
         doc.setProviderType(row.getProviderType());
         doc.setProductType(row.getProductType());

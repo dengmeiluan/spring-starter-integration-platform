@@ -629,7 +629,11 @@ public class McpToolRegistry {
         // inputSchema 没有声明——schema 是调用方填参的第一现场，缺声明的参数
         // 只能靠猜（四同步的 schema 半边）。
         properties.put("confirm", booleanProperty("写动作显式确认（仅 refresh：必须 true）"));
-        properties.put("connectionId", property("string", "连接 id（get / verification-history / redis-key-probe 必填）"));
+        properties.put("connectionId", property("string",
+                "连接 id（get / related / verification-history / redis-key-probe 必填）"));
+        // 2026-11-25：related 回包上限（不设上限时单条大库连接可回 273MB + 远超 2s）
+        properties.put("limit", property("integer",
+                "related 回包资源行上限，默认 200、最大 500（超限截断并回 resourcesTruncated=true）"));
         // 2026-11-21 波9：redis-key-probe 的单 key 探活参数（与 REST body 的 key 同名同义；
         // 只读命令 EXISTS/TYPE/TTL，测试环境限定由 service 承担——prod 连接返回 POLICY_BLOCKED）。
         properties.put("key", property("string",

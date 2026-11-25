@@ -21,6 +21,20 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.144 per-key 命名空间作用域真正下推 + related 回包有界 · 2026-11-25）
+
+- **`infra_connections.list` 旁路 per-key 命名空间作用域（P0）**：投影表
+  `infra_connection_search_doc` 没有 namespace 列 → 分页 SQL 无法下推，
+  `applyConnectionNamespaceScope` 写进 query 后被静默忽略。生产实测：key 圈定
+  qa/uat/intl-qa/qa-spider 后 list 仍返全量 329（生产行 35、production=115）。
+  修法：V21 迁移补列（lower(coalesce(namespace_id, namespace_name)) + 表达式索引 +
+  存量回填）、投影 upsert 写入、`PUSHED_DOWN_FILTER_COLUMNS` 接管 namespaces；
+  同时把它从「不支持下推」清单移除（两条守卫测试会校验两清单不相交、索引与谓词同形）。
+- **`related` 回包无上限（P1）**：214 条连接合计 273MB、单条大库连接数千资源。
+  新增 `limit`（默认 200/上限 500）+ `resourcesTotal` + `resourcesTruncated`，
+  inputSchema 同步声明（四同步契约）。
+- Java 4607/0。
+
 ### 新增/修复（2.0.143 `related` 资源反查判权修正 · 2026-11-25）
 
 - **`infra_connections.related` 的资源反查在生产恒为空**：服务内部用

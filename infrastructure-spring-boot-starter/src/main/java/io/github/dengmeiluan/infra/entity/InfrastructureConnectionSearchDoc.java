@@ -25,6 +25,12 @@ public class InfrastructureConnectionSearchDoc {
     private String nameExact;
     /** V5 初始化取 r.connection_id（payload displayName 可空，NOT NULL 列不可依赖）。 */
     private String displayName;
+    /**
+     * 命名空间（V21，2026-11-25）：lower(coalesce(namespace_id, namespace_name))。
+     * 存在理由只有一个——per-key 命名空间作用域必须能下推到分页 SQL；此前该维度
+     * 在投影里缺席，作用域被 list 静默旁路（生产实测 329 全量照返）。
+     */
+    private String namespace;
     private String environment;
     private String providerType;
     private String productType;

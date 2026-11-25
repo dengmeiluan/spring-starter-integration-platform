@@ -540,6 +540,9 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
 
     static {
         Map<String, String> columns = new LinkedHashMap<>();
+        // V21（2026-11-25）：namespace 进投影后，命名空间作用域/筛选才真正可下推——
+        // 在此之前这一维在分页链路上是「写了但没人读」，per-key 作用域被 list 旁路。
+        columns.put("namespaces", "namespace");
         columns.put("environments", "environment");
         columns.put("productTypes", "product_type");
         columns.put("categories", "category");
@@ -571,7 +574,9 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
      * 就是「静默忽略会伪装成已按条件过滤」，而它恰好漏掉了那一维。</p>
      */
     static final List<String> UNSUPPORTED_FILTER_DIMENSIONS = Collections.unmodifiableList(
-            Arrays.asList("regions", "instances", "namespaces", "groups",
+            // 2026-11-25 V21：namespaces 已进投影列并下推，移出「不支持」清单
+            // （守卫会同时校验两清单不相交）。
+            Arrays.asList("regions", "instances", "groups",
                     "accessModes", "exportFormats"));
 
     /**

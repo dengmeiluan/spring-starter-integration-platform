@@ -458,11 +458,26 @@ public class McpToolInvoker implements McpToolDispatcher {
                         throw McpException.invalidParams("connectionId 不存在或已过期：" + connectionId);
                     }
                 }
-                payload.put("resources", relatedResources);
+                // 回包必须有界（2026-11-25 实测）：不设上限时 214 条连接合计 273MB，
+                // 单条大库连接数千资源——桥/客户端会被单次响应打爆，且远超 2s 软预算。
+                // 默认 200、上限 500；总数与截断位如实回传，调用方据此翻页/收敛。
+                int limit = Math.min(Math.max(integer(args, "limit", 200), 1), 500);
+                int resourceTotal = relatedResources == null ? -1 : relatedResources.size();
+                boolean resourcesTruncated = resourceTotal > limit;
+                java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO> page =
+                        relatedResources == null ? null
+                                : (resourcesTruncated
+                                        ? new ArrayList<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO>(
+                                                relatedResources.subList(0, limit))
+                                        : relatedResources);
+                payload.put("resources", page);
                 payload.put("configs", relatedConfigs);
-                payload.put("resourceCount", Integer.valueOf(relatedResources == null ? -1 : relatedResources.size()));
+                payload.put("resourceCount", Integer.valueOf(page == null ? -1 : page.size()));
+                payload.put("resourcesTotal", Integer.valueOf(resourceTotal));
+                payload.put("resourcesTruncated", Boolean.valueOf(resourcesTruncated));
+                payload.put("limit", Integer.valueOf(limit));
                 payload.put("configCount", Integer.valueOf(relatedConfigs == null ? -1 : relatedConfigs.size()));
-                payload.put("resourcesComplete", Boolean.valueOf(relatedResources != null));
+                payload.put("resourcesComplete", Boolean.valueOf(relatedResources != null && !resourcesTruncated));
                 payload.put("configsComplete", Boolean.valueOf(relatedConfigs != null));
                 return payload;
             }
@@ -3760,7 +3775,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "connectionId");
         // 2026-11-25：连接→资源/配置反查（只读）。用户问「这条连接生成了哪些资源」。
         registerKnownArguments(known, "infra_connections.related",
-                "connectionId");
+                "connectionId", "limit");
         // 2026-11-21 波9：Redis 单 key 探活（只读；与 REST /{connectionId}/redis-key/probe
         // 的路径参数+body 同名同义。confirm 不收：只读动作收 confirm 说明拼错了动作）。
         registerKnownArguments(known, "infra_connections.redis-key-probe",

@@ -1165,7 +1165,9 @@ public final class ConnectionQueryTests {
             InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
             List<String> single = Collections.singletonList(
                     "healthStates".equals(dimension) ? "BLOCKED" : "probe-value");
-            if ("environments".equals(dimension)) {
+            if ("namespaces".equals(dimension)) {
+                query.setNamespaces(single);
+            } else if ("environments".equals(dimension)) {
                 query.setEnvironments(single);
             } else if ("productTypes".equals(dimension)) {
                 query.setProductTypes(single);
