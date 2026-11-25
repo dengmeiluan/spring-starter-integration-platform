@@ -2191,12 +2191,37 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 缓存只按「key 身份 + 作用域 + 参数」分桶，绝不跨 key 共享；15s 内重复调用直接复用，
      * 回包 `cache={hit,ageMs,ttlSeconds}` 如实标注——新鲜度结论的最长滞后就是这 15s。
      */
-    private static final long CENSUS_CACHE_TTL_MS = 15_000L;
+    /** 可被单测调小的 TTL/旧值窗口（生产值 15s / 300s）。 */
+    static volatile long censusCacheTtlMs = 15_000L;
+    /**
+     * 2.0.176：过期旧值可继续服务的最长时间——扫描全量重写窗口内首次 census 仍可能 >2s；
+     * 过期后先毫秒返回旧值并后台单飞刷新（cache.stale=true、ageMs 如实），
+     * 把「任何时刻 ≤2s」建立在「最多 5 分钟旧」的显式代价上。
+     */
+    static volatile long censusCacheStaleMs = 300_000L;
     private static final int CENSUS_CACHE_MAX = 128;
     private final java.util.concurrent.ConcurrentHashMap<String, CachedCensus> censusCache =
             new java.util.concurrent.ConcurrentHashMap<String, CachedCensus>();
     private final java.util.concurrent.ConcurrentHashMap<String, Object> censusLocks =
             new java.util.concurrent.ConcurrentHashMap<String, Object>();
+    /** 后台刷新（单线程、daemon）：过期旧值返回后由它补新，避免请求线程被重算拖住。 */
+    private final java.util.concurrent.ExecutorService censusRefresher =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable runnable) {
+                    Thread thread = new Thread(runnable, "infra-census-refresh");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+    private final java.util.Set<String> censusRefreshing =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+
+    @javax.annotation.PreDestroy
+    void shutdownCensusRefresher() {
+        censusRefresher.shutdownNow();
+    }
 
     private static final class CachedCensus {
         final Map<String, Object> payload;
@@ -2220,7 +2245,12 @@ public class McpToolInvoker implements McpToolDispatcher {
         long now = System.currentTimeMillis();
         CachedCensus cached = censusCache.get(key);
         if (cached != null && cached.expiresAt > now) {
-            return withCensusCacheMeta(cached.payload, true, now - cached.createdAt);
+            return withCensusCacheMeta(cached.payload, true, false, now - cached.createdAt);
+        }
+        if (cached != null && (now - cached.createdAt) <= censusCacheStaleMs) {
+            // 2.0.176：过期但仍在旧值窗口 → 立刻回旧值（不阻塞请求），后台单飞补新。
+            scheduleCensusRefresh(key, principal, args);
+            return withCensusCacheMeta(cached.payload, true, true, now - cached.createdAt);
         }
         Object lock = censusLocks.computeIfAbsent(key, ignored -> new Object());
         try {
@@ -2228,7 +2258,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 now = System.currentTimeMillis();
                 cached = censusCache.get(key);
                 if (cached != null && cached.expiresAt > now) {
-                    return withCensusCacheMeta(cached.payload, true, now - cached.createdAt);
+                    return withCensusCacheMeta(cached.payload, true, false, now - cached.createdAt);
                 }
                 @SuppressWarnings("unchecked")
                 Map<String, Object> payload = (Map<String, Object>) connectionCensus(principal, args);
@@ -2240,8 +2270,8 @@ public class McpToolInvoker implements McpToolDispatcher {
                         }
                     }
                 }
-                censusCache.put(key, new CachedCensus(payload, created, created + CENSUS_CACHE_TTL_MS));
-                return withCensusCacheMeta(payload, false, 0L);
+                censusCache.put(key, new CachedCensus(payload, created, created + censusCacheTtlMs));
+                return withCensusCacheMeta(payload, false, false, 0L);
             }
         } finally {
             censusLocks.remove(key, lock);
@@ -2282,14 +2312,50 @@ public class McpToolInvoker implements McpToolDispatcher {
         return copy.toString();
     }
 
-    private static Object withCensusCacheMeta(Map<String, Object> payload, boolean hit, long ageMs) {
+    /**
+     * 后台刷新：同一 key 只在途一次。计算失败保留旧值——下一次过期窗口继续提供旧值并重试，
+     * 不把「刷新失败」变成「接口失败」。
+     */
+    private void scheduleCensusRefresh(final String key, final McpPrincipal principal,
+                                       final Map<String, Object> args) {
+        if (!censusRefreshing.add(key)) {
+            return;
+        }
+        censusRefresher.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Object refreshed = connectionCensus(principal, args);
+                    if (refreshed instanceof Map) {
+                        long created = System.currentTimeMillis();
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> payload = (Map<String, Object>) refreshed;
+                        censusCache.put(key, new CachedCensus(payload, created,
+                                created + censusCacheTtlMs));
+                    }
+                } catch (RuntimeException failure) {
+                    org.slf4j.LoggerFactory.getLogger(McpToolInvoker.class).warn(
+                            "census 后台刷新失败（保留旧值）key={} msg={}", key,
+                            io.github.dengmeiluan.infra.catalog.InfrastructureSafeText
+                                    .maskCredentialShaped(failure.getMessage()));
+                } finally {
+                    censusRefreshing.remove(key);
+                }
+            }
+        });
+    }
+
+    private static Object withCensusCacheMeta(Map<String, Object> payload, boolean hit,
+                                              boolean stale, long ageMs) {
         // 必须复制外壳：缓存里的是「无 cache 元信息」的原件，命中/未命中都返回独立副本——
         // 直接改共享 payload 会让先返回的调用方在第二次调用后看到 hit=true（单测已钉）。
         Map<String, Object> copy = new LinkedHashMap<String, Object>(payload);
         Map<String, Object> meta = new LinkedHashMap<String, Object>();
         meta.put("hit", Boolean.valueOf(hit));
+        meta.put("stale", Boolean.valueOf(stale));
         meta.put("ageMs", Long.valueOf(ageMs));
-        meta.put("ttlSeconds", Long.valueOf(CENSUS_CACHE_TTL_MS / 1000L));
+        meta.put("ttlSeconds", Long.valueOf(censusCacheTtlMs / 1000L));
+        meta.put("staleMaxSeconds", Long.valueOf(censusCacheStaleMs / 1000L));
         copy.put("cache", meta);
         return copy;
     }

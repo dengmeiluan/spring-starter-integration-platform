@@ -343,6 +343,43 @@ class McpConnectionCensusActionTest {
         assertEquals(Boolean.FALSE, otherMeta.get("hit"));
     }
 
+    /**
+     * 2.0.176：过期旧值先毫秒返回（cache.stale=true），后台补新——
+     * 扫描全量重写窗口内 census 不得再被拖过 2s。
+     */
+    @Test
+    void expiredCacheServesStaleWhileRefreshing() throws Exception {
+        stubRows(row("c1", "qa", "MYSQL", "NOT_VERIFIED", null));
+        when(counts.countsByConnectionId(any(), anyCollection(), eq(true)))
+                .thenReturn(Collections.<String, Long>emptyMap());
+        McpToolInvoker invoker = invoker();
+        long oldTtl = McpToolInvoker.censusCacheTtlMs;
+        long oldStale = McpToolInvoker.censusCacheStaleMs;
+        McpToolInvoker.censusCacheTtlMs = 0L;
+        McpToolInvoker.censusCacheStaleMs = 60_000L;
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> first = (Map<String, Object>) invoker.invoke(
+                    principal("infra:connection:view", "infra:resource-locator:view"),
+                    "infra_connections", "census", args());
+            @SuppressWarnings("unchecked")
+            Map<String, Object> second = (Map<String, Object>) invoker.invoke(
+                    principal("infra:connection:view", "infra:resource-locator:view"),
+                    "infra_connections", "census", args());
+            @SuppressWarnings("unchecked")
+            Map<String, Object> firstMeta = (Map<String, Object>) first.get("cache");
+            assertEquals(Boolean.FALSE, firstMeta.get("stale"), "首算不是旧值");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> secondMeta = (Map<String, Object>) second.get("cache");
+            assertEquals(Boolean.TRUE, secondMeta.get("hit"));
+            assertEquals(Boolean.TRUE, secondMeta.get("stale"), "TTL=0 时过期旧值必须先回");
+            assertEquals(60L, secondMeta.get("staleMaxSeconds"));
+        } finally {
+            McpToolInvoker.censusCacheTtlMs = oldTtl;
+            McpToolInvoker.censusCacheStaleMs = oldStale;
+        }
+    }
+
     @Test
     void unknownArgumentIsRejected() {
         McpException ex = assertThrows(McpException.class, () ->

@@ -295,7 +295,9 @@ public class InfrastructureResourceScanCoordinator {
                     source, requested, attemptedAt, token, operation, observer,
                     bypassReuseCaches);
             int resourceCount = batch.getResources().size();
-            if (!bypassReuseCaches && skippedByDigest(source, batch)) {
+            // 2.0.177：摘要跳过对「手动/陈旧刷新」同样生效——它们只绕过**批次复用**（必须真读中间件），
+            // 不应绕过「目录没变就不重写」。否则每轮 20 个测试源仍在整批 upsert，宿主 PG 持续被打爆。
+            if (skippedByDigest(source, batch)) {
                 observer.accept(new InfrastructureScanProgress(
                         "RECONCILE_CATALOG", "SKIPPED_UNCHANGED", resourceCount, resourceCount));
                 touchScanSuccessWithoutRewrite(source, batch, attemptedAt);
