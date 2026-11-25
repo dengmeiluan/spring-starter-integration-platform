@@ -128,7 +128,8 @@ public final class McpPromptRegistry {
                 argument("scope", "all（含生产，需授权）或 non-production（仅测试域，默认可用）", false)));
         rows.add(prompt(METADATA_FRESHNESS,
                 "元数据新鲜度诊断与只刷旧源（只读诊断 + 测试域定向重扫）：先用 census 看"
-                        + "fresh/stale/neverScanned/failing 与最老年龄，再用 refresh-stale 的 dryRun 拿计划，"
+                        + "fresh/stale/neverScanned/failing（partial/failed 分列；fresh 含最近成功的 PARTIAL，"
+                        + "freshBasis 标明依据）与最老年龄，再用 refresh-stale 的 dryRun 拿计划，"
                         + "确认后只刷最旧的一小批；生产只读观测、生产写硬禁。",
                 argument("environment", "只看某个环境（如 qa / uat），可缺省表示作用域内全部", false),
                 argument("olderThanSeconds", "陈旧窗口秒数（默认 1800，范围 60–86400）", false)));

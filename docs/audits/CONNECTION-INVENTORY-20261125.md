@@ -133,6 +133,14 @@ mindmap
 - 压力上界：每轮派发并发 ≤4、单源扫描超时 30s；稳态每 5min 只真扫「TTL 到期」的来源
   （约 1/5～1/6），不会每轮全量重打中间件。
 
+### PARTIAL 口径修正（2.0.167/168，2026-11-26）
+
+写入侧只在 SUCCESS 更新 `last_success_at`；读取侧若也要求它非空，**PARTIAL（部分成功）永远显旧**——
+生产 10 条 fail 里多数是 PARTIAL。修正：`fresh` = SUCCESS **或 PARTIAL** 且年龄 ≤ 窗口，
+`scan.freshBasis` 标明依据；`summary.freshness` 增加 `partial`/`failed` 分列，`failing` 仍为和。
+实测（CARD 2.0.168）：prod **fresh 102/115**（partial 6 / failed 4 / never 7；
+freshBasis SUCCESS 104 / PARTIAL 4），控制台陈旧读数同步对齐（成功优先、否则最近尝试）。
+
 **2.0.165 终态（2026-11-26 00:21，CARD `2.0.165.RELEASE`）**：prod **98/115 fresh**
 （fail 10 / never 7，min age 121s）、qa **93/108**、uat **78/106**；宿主闭环 19/19（SKIP 1）。
 结论：生产 30 分钟内刷新**可行且已达成**——可刷的 98 条在约 2 分钟内刷新完；
