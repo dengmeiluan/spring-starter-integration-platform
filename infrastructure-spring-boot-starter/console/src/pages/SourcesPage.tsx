@@ -1000,8 +1000,8 @@ export default function SourcesPage() {
               <span aria-hidden="true">优先级</span>
               {/* 终审 P1：柄移出 aria-hidden 格子——可聚焦元素做 hidden 容器的子节点
                   是可达性禁区（焦点能落、播报恒静默）；纯文本标签与柄分家成兄弟节点。 */}
-              <span aria-hidden="true">来源</span>{dirColHandle(0, '来源')}
-              <span aria-hidden="true">匹配字段</span>{dirColHandle(1, '匹配字段')}
+              <span className="sources-head-cell"><span aria-hidden="true">来源</span>{dirColHandle(0, '来源')}</span>
+              <span className="sources-head-cell"><span aria-hidden="true">匹配字段</span>{dirColHandle(1, '匹配字段')}</span>
               <span aria-hidden="true">关键字模式</span>
               <span className="is-num" aria-hidden="true">命中项</span>
               <span className="is-num" aria-hidden="true">规则</span>

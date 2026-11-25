@@ -155,6 +155,23 @@ for (const size of SIZES) {
     }
   }
 
+  // 2026-11-26：来源目录是自定义 grid 表（无 antd table）。表头与首行必须共用同一组轨道，
+  // 且表头只能占一行——柄若回到流内会多占两格，把标签挤到第二行、整体右移（实测踩过）。
+  if (route === 'sources') {
+    const grid = await evalJs(`(() => {
+      const head = document.querySelector('.sources-directory-head');
+      const row = document.querySelector('.sources-row');
+      if (!head || !row) return null;
+      const lefts = (el) => [...el.children].map((c) => Math.round(c.getBoundingClientRect().left));
+      const hl = lefts(head);
+      const rl = lefts(row);
+      const worst = hl.length === rl.length ? Math.max(...hl.map((x, i) => Math.abs(x - rl[i]))) : 999;
+      return { headCells: hl.length, rowCells: rl.length, worst, headH: Math.round(head.getBoundingClientRect().height) };
+    })()`);
+    // ≤760 表头整体隐藏（两行制卡片），无「同网格」可判；隐藏态 headH=0 直接放行。
+    record(`${tag} 目录表头与行同网格（≤1px，表头单行）`,
+      Boolean(grid) && (grid.headH === 0 || (grid.worst <= 1 && grid.headH <= 40)), JSON.stringify(grid));
+  }
   if (base?.hasTable) {
     /*
      * 判据分两种形态，不能一把尺子量：
