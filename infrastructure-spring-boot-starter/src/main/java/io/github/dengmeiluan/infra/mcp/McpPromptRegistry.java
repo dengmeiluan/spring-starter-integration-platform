@@ -107,7 +107,10 @@ public final class McpPromptRegistry {
                 argument("environment", "只看某个环境，可缺省表示全环境", false)));
         rows.add(prompt(CONNECTION_INVENTORY,
                 "连接资源清册（只读）：一次调用列出每条连接的资源生成情况（有/零/未入表）"
-                        + "与目录健康、最近校验可达性，并按环境/产品汇总，回答「哪些连接没生成资源」。"
+                        + "与目录健康、最近校验可达性，行内 metadataGroups 报七组元数据"
+                        + "（identity/coordinates/environment/endpoint/health/credential/resource）"
+                        + "的存在位、summary.composition 给齐全/缺失统计，回答「哪些连接没生成资源、"
+                        + "哪些连接元数据不全」，并按环境/产品汇总。"
                         + "生产只读观测；生产写全部硬禁。",
                 argument("environment", "只看某个环境（如 qa / uat），可缺省表示作用域内全部", false),
                 argument("productType", "产品类型枚举名（如 MYSQL / ROCKETMQ），可缺省", false),

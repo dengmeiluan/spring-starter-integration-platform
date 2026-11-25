@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 增强（2.0.157 census 逐连接元数据组成 · 2026-11-25）
+
+- `infra_connections.census` 行内新增 `metadataGroups`（identity/coordinates/environment/endpoint/
+  health/credential/resource 七组**存在位**，只有布尔、不含任何值）与 `metadataGroupCount`；
+  `summary.composition` 汇总 `full7` / `partial` / `missingByGroup`——回答「这条连接的元数据齐不齐」
+  不必再逐条 `get`。口径与清册 Excel 七组一致；无资源读权时 resource 组为 false（与 resourceCount=null 同判例）。
+- 提示词 `infra_connection_resource_inventory` 与工具描述同步：清册同时报「资源生成 + 元数据组成」。
+- 新增 `metadataGroupsReportCompositionWithoutValues`（full 七组齐全 / sparse 全缺 / 汇总计数）。
+
+
 ### 增强（2.0.156 生产配置读取的「限制人群」+ 生产 vs 测试 diff · 2026-11-25）
 
 - **生产命名空间标签与环境名不同名**：`prd` / `intl-prd` 映射不到 `prod` 环境，圈了 prod 的 key

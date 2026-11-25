@@ -211,6 +211,83 @@ class McpConnectionCensusActionTest {
         assertEquals(-32602, ex.getCode());
     }
 
+    /**
+     * 2.0.157：逐连接元数据七组存在位 + summary.composition。
+     *
+     * <p>只报「有没有」，不报值：full 行七组齐全；sparse 行只有连接 id + 产品 + 环境 + 计数，
+     * groups 全 false 除 resource。summary 汇总 full7/partial 与逐组缺失计数。</p>
+     */
+    @Test
+    void metadataGroupsReportCompositionWithoutValues() {
+        InfrastructureConnectionVO full = InfrastructureConnectionVO.builder()
+                .connectionId("full")
+                .displayName("full")
+                .productType("MYSQL")
+                .instanceId("i1")
+                .instanceName("n1")
+                .environment("qa")
+                .providerType("ALIYUN")
+                .regionId("cn-shanghai")
+                .namespaceId("qa")
+                .group("public")
+                .dataId("app.properties")
+                .configFormat("properties")
+                .endpointSummary("10.0.0.1:3306")
+                .healthState("HEALTHY")
+                .connectivityStatus("NOT_VERIFIED")
+                .secretState(io.github.dengmeiluan.infra.model.SecretState.AVAILABLE)
+                .build();
+        InfrastructureConnectionVO sparse = InfrastructureConnectionVO.builder()
+                .connectionId("sparse")
+                .displayName("sparse")
+                .productType("OSS")
+                .environment("prod")
+                .build();
+        stubRows(full, sparse);
+        Map<String, Long> countsById = new HashMap<String, Long>();
+        countsById.put("full", 3L);
+        countsById.put("sparse", 0L);
+        when(counts.countsByConnectionId(any(), anyCollection(), eq(true))).thenReturn(countsById);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) invoker()
+                .invoke(principal("infra:connection:view", "infra:resource-locator:view"),
+                        "infra_connections", "census", args());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) payload.get("rows");
+        @SuppressWarnings("unchecked")
+        Map<String, Boolean> fullGroups = (Map<String, Boolean>) rows.get(0).get("metadataGroups");
+        assertEquals(7, fullGroups.size());
+        for (Map.Entry<String, Boolean> entry : fullGroups.entrySet()) {
+            assertEquals(Boolean.TRUE, entry.getValue(), "full 行应齐全：" + entry.getKey());
+        }
+        assertEquals(7, rows.get(0).get("metadataGroupCount"));
+        @SuppressWarnings("unchecked")
+        Map<String, Boolean> sparseGroups = (Map<String, Boolean>) rows.get(1).get("metadataGroups");
+        assertEquals(Boolean.FALSE, sparseGroups.get("identity"));
+        assertEquals(Boolean.FALSE, sparseGroups.get("coordinates"));
+        assertEquals(Boolean.FALSE, sparseGroups.get("environment"));
+        assertEquals(Boolean.FALSE, sparseGroups.get("endpoint"));
+        assertEquals(Boolean.FALSE, sparseGroups.get("health"));
+        assertEquals(Boolean.FALSE, sparseGroups.get("credential"));
+        assertEquals(Boolean.TRUE, sparseGroups.get("resource"), "计数可得（0）也算反查组存在");
+        assertEquals(1, rows.get(1).get("metadataGroupCount"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) payload.get("summary");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> composition = (Map<String, Object>) summary.get("composition");
+        assertEquals(1, composition.get("full7"));
+        assertEquals(1, composition.get("partial"));
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> missing = (Map<String, Integer>) composition.get("missingByGroup");
+        assertEquals(1, missing.get("identity"));
+        assertEquals(1, missing.get("endpoint"));
+        assertEquals(1, missing.get("credential"));
+        assertNull(missing.get("resource"), "资源反查两组都可得到 → 不应出现缺失计数");
+    }
+
     private static McpPrincipal principal(String... permissions) {
         return new McpPrincipal("key", new HashSet<String>(Arrays.asList(permissions)), false);
     }

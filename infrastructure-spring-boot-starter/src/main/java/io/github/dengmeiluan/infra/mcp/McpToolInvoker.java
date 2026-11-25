@@ -2142,6 +2142,9 @@ public class McpToolInvoker implements McpToolDispatcher {
         int reachable = 0;
         int unreachable = 0;
         int neverVerified = 0;
+        int compositionFull = 0;
+        int compositionPartial = 0;
+        Map<String, Integer> compositionMissingByGroup = new LinkedHashMap<String, Integer>();
 
         for (int pageNum = 1; scanned < max; pageNum += 1) {
             query.setPageNum(pageNum);
@@ -2224,6 +2227,31 @@ public class McpToolInvoker implements McpToolDispatcher {
                 row.put("reachable", reach);
                 row.put("resourceCount", count);
                 row.put("resourceStatus", status);
+                /*
+                 * 2.0.157：逐连接「元数据组成」七个组的存在位（只有布尔，不含任何值）——
+                 * 回答「这条连接的元数据到底齐不齐」。口径与清册 Excel 的七组一致：
+                 * 身份/配置坐标/环境来源/端点/健康验证/凭据态/资源反查。端点/凭据只报
+                 * 「有没有」，值仍不出回包（census 原判例：行只含元数据，不过 applyTo）。
+                 */
+                Map<String, Boolean> groups = connectionMetadataGroups(record, count);
+                int groupCount = 0;
+                for (Boolean present : groups.values()) {
+                    if (Boolean.TRUE.equals(present)) {
+                        groupCount += 1;
+                    }
+                }
+                row.put("metadataGroups", groups);
+                row.put("metadataGroupCount", Integer.valueOf(groupCount));
+                if (groupCount == 7) {
+                    compositionFull += 1;
+                } else {
+                    compositionPartial += 1;
+                }
+                for (Map.Entry<String, Boolean> entry : groups.entrySet()) {
+                    if (!Boolean.TRUE.equals(entry.getValue())) {
+                        bump(compositionMissingByGroup, entry.getKey());
+                    }
+                }
                 rows.add(row);
             }
             if (records.size() < 200) {
@@ -2247,6 +2275,13 @@ public class McpToolInvoker implements McpToolDispatcher {
         summary.put("byEnvironment", byEnvironment);
         summary.put("byProductType", byProductType);
         summary.put("unknownByProduct", unknownByProduct);
+        Map<String, Object> composition = new LinkedHashMap<String, Object>();
+        composition.put("full7", Integer.valueOf(compositionFull));
+        composition.put("partial", Integer.valueOf(compositionPartial));
+        composition.put("missingByGroup", compositionMissingByGroup);
+        composition.put("groups", Arrays.asList("identity", "coordinates", "environment",
+                "endpoint", "health", "credential", "resource"));
+        summary.put("composition", composition);
 
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("summary", summary);
@@ -2257,9 +2292,11 @@ public class McpToolInvoker implements McpToolDispatcher {
         payload.put("note", maySeeResources
                 ? "resourceCount=null 即 UNKNOWN（该源尚未入物化计数表），不是 0；"
                         + "reachable 仅在真实校验过时有值（verify 只对测试域连接开放），"
-                        + "healthState 是目录健康，不代表连接可达"
+                        + "healthState 是目录健康，不代表连接可达；"
+                        + "metadataGroups 只报七组元数据的存在位（identity/coordinates/environment/"
+                        + "endpoint/health/credential/resource，不含任何值）"
                 : "本 key 无 infra:resource-locator:view：resourceCount 全为 null（看不见 ≠ 没有）；"
-                        + "连接与目录状态照常返回。reachable 语义同上");
+                        + "连接与目录状态照常返回。reachable 语义同上；metadataGroups.resource 亦为 false");
         return payload;
     }
 
@@ -2267,6 +2304,42 @@ public class McpToolInvoker implements McpToolDispatcher {
     private static void bump(Map<String, Integer> stats, String key) {
         Integer current = stats.get(key);
         stats.put(key, Integer.valueOf(current == null ? 1 : current.intValue() + 1));
+    }
+
+    /**
+     * 逐连接元数据七组的存在位（2.0.157，census 用）——只有布尔，不含任何值。
+     *
+     * <p>口径与清册 Excel 一致：身份（id+产品+实例）/ 配置坐标（ns+group+dataId+format）/
+     * 环境来源（env+provider+region 或实例名）/ 端点（摘要或 detailFields 非空）/ 健康
+     * （healthState+connectivityStatus）/ 凭据态（secretState 非空）/ 资源反查（count 可得）。
+     * 端点与凭据只报「有没有」：值仍不出回包（凭据口径裁剪的前提不因本方法变化）。</p>
+     */
+    private static Map<String, Boolean> connectionMetadataGroups(
+            InfrastructureConnectionVO record, Long resourceCount) {
+        Map<String, Boolean> groups = new LinkedHashMap<String, Boolean>();
+        boolean identity = notBlank(record.getConnectionId()) && notBlank(record.getProductType())
+                && (notBlank(record.getInstanceId()) || notBlank(record.getInstanceName()));
+        boolean coordinates = (notBlank(record.getNamespaceId()) || notBlank(record.getNamespaceName()))
+                && notBlank(record.getGroup()) && notBlank(record.getDataId())
+                && notBlank(record.getConfigFormat());
+        boolean environment = notBlank(record.getEnvironment()) && notBlank(record.getProviderType())
+                && (notBlank(record.getRegionId()) || notBlank(record.getInstanceName()));
+        boolean endpoint = notBlank(record.getEndpointSummary())
+                || (record.getDetailFields() != null && !record.getDetailFields().isEmpty());
+        boolean health = notBlank(record.getHealthState()) && notBlank(record.getConnectivityStatus());
+        boolean credential = record.getSecretState() != null;
+        groups.put("identity", Boolean.valueOf(identity));
+        groups.put("coordinates", Boolean.valueOf(coordinates));
+        groups.put("environment", Boolean.valueOf(environment));
+        groups.put("endpoint", Boolean.valueOf(endpoint));
+        groups.put("health", Boolean.valueOf(health));
+        groups.put("credential", Boolean.valueOf(credential));
+        groups.put("resource", Boolean.valueOf(resourceCount != null));
+        return groups;
+    }
+
+    private static boolean notBlank(String value) {
+        return value != null && !value.trim().isEmpty();
     }
 
     private static String firstNonBlank(String first, String second) {
