@@ -1,8 +1,7 @@
--- 2026-11-26（2.0.173/174）：跨源收养查询的索引——最终未建，保留空迁移占位。
+-- 2026-11-26（2.0.173）：跨源收养查询索引——改为应用就绪后异步在线构建。
 --
--- 历史：2.0.172 在此直接 CREATE INDEX（1.3M 行）→ 宿主 PG 会话 statement_timeout 取消构建，
--- Flyway 迁移失败、实例启动失败（已回滚 2.0.171 恢复）。2.0.173 改为应用就绪后
--- CREATE INDEX CONCURRENTLY 异步构建，但宿主网络对长连接 ~60s 断连，构建同样失败
--- （INDEX-INIT 60070ms I/O error）。结论：该实例上 >60s 的 DDL 不可行。
--- 2.0.174 改走查询侧优化：reconcile 内跨源收养证据按「产品+父路径+逻辑族名」缓存，
--- 每族最多一次计数/前缀探测（不再每表一次百万行 COUNT）。版本号保留，不复用。
+-- 历史：2.0.172 曾在此直接 CREATE INDEX（1.3M 行）；宿主 PG 会话 statement_timeout
+-- 取消构建导致 Flyway 迁移失败、实例启动失败（已回滚 2.0.171 恢复）。
+-- 现在由 InfrastructureCatalogIndexInitializer 在 ApplicationReadyEvent 后以
+-- CREATE INDEX CONCURRENTLY 幂等构建（失败只告警、下次启动重试，不拦启动）。
+-- 本迁移保留为空占位：已分配的版本号不复用，也不再把重 DDL 放进启动链。
