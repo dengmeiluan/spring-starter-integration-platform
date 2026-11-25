@@ -91,6 +91,25 @@ test('暗色面扫描门禁存在且覆盖页面/抽屉/弹层/检查器（2026-
   }
 });
 
+test('全元素审计门禁存在且覆盖非文本/焦点/对齐（2026-11-25「所有元素都是范围内」）', () => {
+  assert.ok(existsSync('scripts/verify-all-elements.mjs'), '缺全元素审计脚本');
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.scripts['verify:all-elements'], 'node scripts/verify-all-elements.mjs');
+  const gate = read('scripts/verify-all-elements.mjs');
+  for (const token of [
+    '文本完整性（禁用≥3 / 占位与输入值≥4.5）', '控件边界与状态 ≥3:1', '图标与图表 ≥3:1',
+    '焦点指示 ≥3:1 且 ≥2px（真实 Tab 路径）', '状态点均有文字冗余',
+    '几何对齐（控件中心/chip 高/行尾簇/列左缘）', '同源资源/配置 标签列逐行对齐（≤2px）',
+    '发丝线普查',
+  ]) {
+    assert.ok(gate.includes(token), `全元素审计缺覆盖：${token}`);
+  }
+  // 探针自身的两个假红教训必须留在代码里（否则下一个人会重蹈）：
+  // ① 程序化 focus 不触发 :focus-visible → 必须走真实 Tab；② 半透明边界色要先合成
+  assert.ok(gate.includes('真实键盘路径'), '焦点审计没写明必须走真实键盘路径');
+  assert.ok(gate.includes('要先与外侧背景合成'), '半透明边界色没写明要先合成再量');
+});
+
 test('MCP 工具 mock 必须带 inputSchema（否则「参数定义」表整块不渲染）', () => {
   const mock = read('scripts/design-mock-data.mjs');
   const toolsBlock = /tools:\s*\[([\s\S]*?)\]\s*,\s*\n\s*\/\/ 资源面/.exec(mock);
