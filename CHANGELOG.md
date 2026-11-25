@@ -21,6 +21,15 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.135 实例聚合接入 MCP · 2026-11-25）
+
+- **`infra_connections.instances`**（只读）：与页面同一能力——按 (productType, instanceId)
+  去重成实例，每个实例带该下全部配置条目；关键字/产品/环境筛选与分页；回包同时给
+  `total`（实例组数）与 `totalConnections`（配置条目数）。per-key 命名空间/环境作用域
+  走**下推**（两个数都是作用域内口径），每行仍过 `credentialPolicy.applyTo`——
+  换视图不放宽凭据坐标。未标 instanceId 的行各自成组并标 `unassigned`。
+- 契约测试 `McpConnectionInstancesActionTest` 钉住动作登记；既有「精确动作集」契约同步。
+
 ### 新增/修复（2.0.134 连接中心「实例聚合」视图 · 2026-11-25）
 
 - **连接中心新增「实例聚合」视图**（页内分段切换，非新顶级页）：按

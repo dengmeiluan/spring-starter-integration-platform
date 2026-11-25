@@ -16,6 +16,16 @@ public interface InfrastructureConnectionService {
     /** 实例视图（2026-11-25）：同一份快照按 (productType, instanceId) 去重分组。 */
     InfrastructureConnectionInstanceListVO listInstances(InfrastructureConnectionInstanceQuery query);
 
+    /**
+     * 同 {@link #listInstances(InfrastructureConnectionInstanceQuery)}，但允许调用方
+     * 追加**服务端下推**的命名空间/环境作用域（MCP per-key 作用域：下推不后滤）。
+     * 追加的清单与 query 自身条件取交集，绝不放宽。
+     */
+    InfrastructureConnectionInstanceListVO listInstances(
+            InfrastructureConnectionInstanceQuery query,
+            java.util.List<String> scopeNamespaces,
+            java.util.List<String> scopeEnvironments);
+
     InfrastructureConnectionListVO refresh(InfrastructureConnectionQuery query);
 
     InfrastructureVerificationHistoryResultVO verificationHistory(String connectionId);

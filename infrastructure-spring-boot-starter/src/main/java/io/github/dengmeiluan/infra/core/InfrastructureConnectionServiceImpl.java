@@ -286,8 +286,68 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
                     .map(snapshot -> cachedView(snapshot.getList()))
                     .orElseGet(() -> snapshotFromFactsOrDiscovery(
                             snapshotQuery, key, cacheSeconds));
-            return InfrastructureConnectionInstanceGrouper.group(fullSnapshot, effective);
+            return InfrastructureConnectionInstanceGrouper.group(
+                    fullSnapshot, effective);
         });
+    }
+
+    @Override
+    public InfrastructureConnectionInstanceListVO listInstances(
+            InfrastructureConnectionInstanceQuery query,
+            java.util.List<String> scopeNamespaces,
+            java.util.List<String> scopeEnvironments) {
+        policy.requireEnabled();
+        InfrastructureConnectionInstanceQuery effective = normalizeInstanceQuery(query);
+        InfrastructureConnectionQuery snapshotQuery = new InfrastructureConnectionQuery();
+        DiscoveryKey key = key(snapshotQuery);
+        long cacheSeconds = cacheSeconds();
+        return coordinated(key, () -> {
+            InfrastructureConnectionListVO fullSnapshot = cache.get(key, clock.instant())
+                    .map(snapshot -> cachedView(snapshot.getList()))
+                    .orElseGet(() -> snapshotFromFactsOrDiscovery(
+                            snapshotQuery, key, cacheSeconds));
+            InfrastructureConnectionListVO scoped = scopeForInstances(
+                    fullSnapshot, scopeNamespaces, scopeEnvironments);
+            return InfrastructureConnectionInstanceGrouper.group(scoped, effective);
+        });
+    }
+
+    /**
+     * per-key 作用域对实例视图的下推（2026-11-25）：快照行按命名空间/环境过滤。
+     * 与 list 的 SQL 下推同口径（先过滤再计数）——实例组数与配置条目数都必须是
+     * 作用域内的数字，否则受限 key 会看到「N 个实例」却只翻得出 M 个。
+     */
+    private InfrastructureConnectionListVO scopeForInstances(
+            InfrastructureConnectionListVO full,
+            java.util.List<String> scopeNamespaces,
+            java.util.List<String> scopeEnvironments) {
+        boolean nsScoped = scopeNamespaces != null && !scopeNamespaces.isEmpty();
+        boolean envScoped = scopeEnvironments != null && !scopeEnvironments.isEmpty();
+        if (full == null || full.getRecords() == null || (!nsScoped && !envScoped)) {
+            return full;
+        }
+        java.util.Set<String> ns = nsScoped
+                ? new java.util.HashSet<String>(scopeNamespaces) : null;
+        java.util.Set<String> env = envScoped
+                ? new java.util.HashSet<String>(scopeEnvironments) : null;
+        java.util.List<InfrastructureConnectionVO> kept =
+                new java.util.ArrayList<InfrastructureConnectionVO>();
+        for (InfrastructureConnectionVO row : full.getRecords()) {
+            if (row == null) {
+                continue;
+            }
+            if (ns != null && !ns.contains(row.getNamespace())) {
+                continue;
+            }
+            if (env != null && !env.contains(row.getEnvironment())) {
+                continue;
+            }
+            kept.add(row);
+        }
+        return new InfrastructureConnectionListVO(kept, full.getOptions(), full.getWarnings(),
+                full.getCacheExpiresAt(), full.isFromCache(), full.getSnapshotVersion(),
+                full.getLastAttemptAt(), full.getLastSuccessfulRefreshAt(),
+                full.getSourceStatuses(), kept.size(), full.getFacets(), full.getScopeSummary());
     }
 
     private InfrastructureConnectionInstanceQuery normalizeInstanceQuery(

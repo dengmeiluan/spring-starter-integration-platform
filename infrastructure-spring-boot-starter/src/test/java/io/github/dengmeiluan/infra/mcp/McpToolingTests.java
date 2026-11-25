@@ -3328,13 +3328,15 @@ public final class McpToolingTests {
          * consumer-group-detail/index-mapping/detail-panels）随迁入列；
          * 2026-11-21 波9 起只读探针族四支（infra_resources 的 verify/live-search/console-link
          * + infra_connections 的 redis-key-probe）随迁入列；
-         * 2026-11-24 起 DTX 导出 infra_connections.dbx-config 随迁入列。
+         * 2026-11-24 起 DTX 导出 infra_connections.dbx-config 随迁入列；
+         * 2026-11-25 起连接中心实例聚合 infra_connections.instances（只读）随迁入列——
+         * 页面「连接 / 实例聚合」与 Agent 同一能力的入口，缺登记 agent 只会收到 -32602。
          */
         @Test
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "list", "get", "refresh", "verification-history", "redis-key-probe",
-                            "dbx-config")),
+                            "list", "instances", "get", "refresh", "verification-history",
+                            "redis-key-probe", "dbx-config")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
                             "search", "get", "refresh-single", "sources",

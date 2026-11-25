@@ -348,6 +348,66 @@ public class McpToolInvoker implements McpToolDispatcher {
                     }
                 });
             }
+            /*
+             * 实例视图（2026-11-25，只读）：与 infra_connections.list 同一份快照，按
+             * (productType, instanceId) 去重成物理实例，行内带该实例下全部配置条目。
+             * per-key 命名空间/环境作用域走**下推**（实例组数与条目数都是作用域内口径）；
+             * 每行仍过 credentialPolicy.applyTo（带本动作字面量上下文）——凭据坐标不因
+             * 换个视图就放宽。未标注 instanceId 的行各自成组并标 unassigned（不造假实例）。
+             */
+            if ("instances".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                io.github.dengmeiluan.infra.dto.InfrastructureConnectionInstanceQuery iq =
+                        new io.github.dengmeiluan.infra.dto.InfrastructureConnectionInstanceQuery();
+                String ikw = str(args, "keyword");
+                if (ikw != null) {
+                    iq.setKeyword(ikw);
+                }
+                iq.setPageNum(integer(args, "pageNum", 1));
+                iq.setPageSize(integer(args, "pageSize", Math.min(integer(args, "pageSize", 20), 100)));
+                iq.setEnvironments(strings(args, "environments"));
+                iq.setProductTypes(strings(args, "productTypes"));
+                java.util.Set<String> allowNs = principal.getCredentialPolicy().getNamespaces();
+                java.util.Set<String> allowEnv = principal.getCredentialPolicy().getEnvironments();
+                io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceListVO result =
+                        connectionService.listInstances(iq,
+                                allowNs == null ? null : new ArrayList<String>(allowNs),
+                                allowEnv == null ? null : new ArrayList<String>(allowEnv));
+                if (result != null && result.getInstances() != null) {
+                    java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO> scopedInstances =
+                            new ArrayList<io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO>();
+                    for (io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO group : result.getInstances()) {
+                        java.util.List<InfrastructureConnectionVO> scopedRows = new ArrayList<InfrastructureConnectionVO>();
+                        for (InfrastructureConnectionVO row : group.getRecords()) {
+                            scopedRows.add(principal.getCredentialPolicy().applyTo(
+                                    row, "infra_connections", "instances"));
+                        }
+                        scopedInstances.add(io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceVO.builder()
+                                .instanceKey(group.getInstanceKey())
+                                .instanceId(group.getInstanceId())
+                                .productType(group.getProductType())
+                                .instanceName(group.getInstanceName())
+                                .endpointSummary(group.getEndpointSummary())
+                                .environments(group.getEnvironments())
+                                .connectionCount(group.getConnectionCount())
+                                .healthyCount(group.getHealthyCount())
+                                .unassigned(group.isUnassigned())
+                                .records(scopedRows)
+                                .build());
+                    }
+                    java.util.Map<String, Object> payload = new java.util.LinkedHashMap<String, Object>();
+                    payload.put("instances", scopedInstances);
+                    payload.put("total", result.getTotal());
+                    payload.put("totalConnections", result.getTotalConnections());
+                    payload.put("snapshotVersion", result.getSnapshotVersion());
+                    payload.put("fromCache", result.isFromCache());
+                    payload.put("cacheExpiresAt", result.getCacheExpiresAt());
+                    payload.put("warnings", result.getWarnings());
+                    payload.put("credentialScope", principal.getCredentialScope().wireName());
+                    return payload;
+                }
+                return result;
+            }
             if ("refresh".equals(action)) {
                 requireWrite(principal);
                 requirePermission(principal, CONNECTION_VIEW);
