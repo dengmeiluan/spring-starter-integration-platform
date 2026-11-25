@@ -1,0 +1,109 @@
+# 全栈完成度审计（2026-11-25）
+
+> 面向用户目标的**逐条**对账。每条只认可复跑的产物/门禁/生产实测；未闭合项在 §6 单列，
+> 不以「已实现」冒充「已验收」。
+>
+> 生产基线：**2.0.154.RELEASE**，部署批次 `20261125200829`（serverInfo 同版本）；
+> 后端全量 **4627 / 0**（`mvn -o test`）；前端门禁均在 clean worktree（HEAD `8fff41d5`）构建后单跑。
+
+## 1. 前端：扁平 / 紧凑 / 对齐 / 2 秒 / 不抖
+
+| 要求 | 证据（门禁 · 实测） |
+|---|---|
+| 所有页面与下一步交互 ≤2s | `verify-load-budget` **33/33**（六页 1440/390 + 17 个交互；最慢「资源行→详情抽屉」209ms；实例展开 5ms、表结构 Tab 14ms） |
+| 详情/抽屉 ≤2s | 同上 + `verify-quotehub-embed` **31/31**（606 宿主：六页 424–586ms 就绪；实例切换 66ms / 展开 7ms / 子行抽屉 20ms） |
+| 不同尺寸不抖/不闪 | `verify-jitter` 全过（尺寸往返 drift=0、开合 reversals=0）；`verify-cls` 加载/交互期全 ≤0.1；`verify-breakpoints` **111/111**（390/768/1024/1440 × 六页） |
+| 布局对齐 | `verify-all-elements` **40/40**（同源资源/配置列逐行 worst=0px、控件中心/chip 高/行尾簇/列左缘）；`audit-alignment`（脚本内计数，作为巡检） |
+| 缩减上半部说明高度 | 页头预算 64px，实测 **47–52px**（111 项断点门禁内逐档断言） |
+| 「负责人」列 | 资源主表已移除（`resourceColumns.tsx` 2026-11-23 裁决，注释在案）；详情抽屉仍可查看/编辑（功能保留，不占表宽） |
+| 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（密度/列显隐/列宽/两处折叠，刷新在且可逆）；`verify-narrow-table` 8/8（390 卡片格、抽屉、控件可命中） |
+| 真实交互 | `verify-clicks` **124/124**（含暗色六页、暗色抽屉无白底、reduce-motion 弹层在视口、390 横滑轨/更多筛选/列设置） |
+| 深色与 WCAG | `verify-theme-contrast` **68/68**（34 面 × 亮暗）；`verify-dark-surfaces` **47/47**；`verify-keyboard-targets` **24/24**（首屏不抢焦、聚焦单边、≥24px、可 Tab）；`verify-reflow-zoom` **12/12**（320 重排 + 200% 缩放） |
+| 页面请求可取消 | `verify-cancel` **14/14**（服务端观测连接断开 canceled≥1、换页真 abort、不误报失败）；实现：`console/src/api/request.ts` 的 navigation-abort + `readOnlyPost` |
+
+## 2. 后端：四中心与数据面
+
+| 要求 | 证据 |
+|---|---|
+| 连接中心 | 目录 329（qa108/uat106/prod115）；`census` 214 行作用域内 **293ms**；实例聚合 32 组；`related` p50 76ms/p95 279ms/max 813ms |
+| 资源中心 | 投影 48,074 组（qa 关键词样本 total=48,074）；`table-metadata` columns=10/indexes=1/estimatedRows=10（`information_schema.TABLE_ROWS`，null=不可得）；`sources` 308 条 |
+| 配置中心 | 生产可用：`list-namespaces` 38ms、`list-configs(qa)` 50 条 56ms；`diff(qa↔uat)` **159ms**（paired=true/changed=1） |
+| 平台链接 / MCP 平台 | 六页门禁与宿主闭环覆盖；MCP 工具册/提示词/资源/模板/服务卡均有契约测试 |
+| 生产只读底线 | 写动作在 MCP 层被拒（宿主闭环负控 32ms `FORBIDDEN: 写操作未授权`）；`dbx-config` 永不含密码；生产内容读取受 §3 作用域与授权约束 |
+
+## 3. MCP：问题→能力、取消/续传、桥模式
+
+| 用户问题 | 能力（生产实测） |
+|---|---|
+| 表在哪个实例 / 实例链接 | `infra_resources.get` locations=15（213ms）；`console-link` 可点 URL；连接实例坐标见 `census` 行内 `instanceId/instanceName` |
+| 预估数据量 / 表结构 / 索引 | `table-metadata` 245–314ms（columns/indexes/DDL/estimatedRows + 来源） |
+| topic 分区 / 消费者在线 | `get.locations[].safeAttributes.partitionCount`；`detail-panels`「关联消费组」（50 组上限并标注截断） |
+| redis-key 在生产是否存在 | `redis-key-probe` 仅 EXISTS/TYPE/TTL（生产可用、不读值；`NOT_FOUND` 248ms） |
+| nacos 生产 vs 测试 diff / 哪些键值没对齐 | 测试域：`diff(qa↔uat)` paired=true/changedLines=1；**生产配置内容被作用域挡住（-32003）** |
+| 全量资源清册 | `infra_connections.census`：scanned 214、withResources 200、UNKNOWN 14（`unknownByProduct` 精确列出 6 个无扫描器产品）、reachable 170、neverVerified 13、331/293ms |
+| 逐条下钻 | `related`（limit≤500 + resourcesTotal/resourcesTruncated）；`verify` 只对测试域 |
+| 所有请求可取消 | `notifications/cancelled(requestId)` → `tasks/get result.status=CANCELLED`（**2757ms** 全链路）；无参旧实现曾回错误码，已修（2.0.152） |
+| 异步续传而非阻塞 | 超 2s 回 `-32004` 且 `error.data={asyncAccepted,taskId,resumeMethod:"tasks/get",hardCeilingMs:180000}`（2.0.151）；3 分钟硬顶由服务卡声明 |
+| 作用域硬边界 | 连接/配置/导出三面：显式越界 → `-32602`（连接/导出）；配置命名空间 → `-32003`（2.0.154 补洞） |
+| 能力导引（AI-Agent） | prompts **8 条**，新增 `infra_connection_resource_inventory`（census、三态、UNKNOWN≠0、劝退 N 次 related） |
+| 本地 stdio 桥 | `mcp/infra-mcp-stdio.mjs` + `verify:exe` 冒烟 |
+| Windows EXE（类似 DBX） | SEA 产物 **85.4MB**；经 SSH 隧道直连生产：initialize **83ms**、tools/list 含 census、census **153ms**、越界 `-32602` 原样透传 |
+| MCP 协议模式 | streamable-http `/infra-mcp`，协议版本回显/回落、`tasks/get`、取消通知均有契约测试 |
+
+## 4. DBX：环境标识 / 一键导入 / 生产只读 / 三层授权
+
+| 要求 | 证据 |
+|---|---|
+| 环境标识打通 | key 签发可绑 `environments`；连接/导出按服务端 WHERE 下推（scoped key total=214，prod 不可见）；配置面 2.0.154 补齐命名空间映射 |
+| 一键去重导入 | `dbx-config` 按库型+host+port+database 去重（生产载荷 connections=30/skipped=62）；UI 门禁 8/8（真下载 Blob、`format:"dbx-config"`、提示含条数/跳过/导入位置） |
+| 生产只读 | 生产行 `read_only+is_production+production_badge_scope=connection`；未标环境按只读兜底不冒充生产；**文件永不含密码、save_password=false** |
+| DBX 侧执行拦截 | 0.6.73 实测 `CONNECTION_READ_ONLY` 拦写；0.6.72 同型克隆负控证明「拦截由导出标记驱动」；当前安装为 0.6.74（更新器目录） |
+| 超管 + 同网段 + RSA + OAuth | RSA 7/7（错机器/重放/超时全 403；仅测试域导出）；OAuth 令牌 6/6（超管可见、一次性、无权限不渲染）；同网段由 `allowed-cidrs` 守卫（403 分支在测） |
+| 本机验证（仅测试连接） | 真机两轮：0.6.72 / 0.6.73（列表读回标记、只读拦截与负控）；本轮 `dbx-mcp.exe 0.4.145` 只读列出本机连接（未改动用户数据） |
+
+## 5. 交付物
+
+| 交付物 | 位置 |
+|---|---|
+| Excel（5 表 + census 复现页） | `D:/idea_project/connection-inventory/连接资源清册_全环境_20261125.xlsx`、`…_20261125.xlsx` |
+| 思维导图（Mermaid + 文本树 + MCP 契约） | `docs/CONNECTION-INVENTORY-20261125.md` |
+| 能力契约 | `docs/MCP.md`（§4 工具面、§10 问题速查、异步/取消、作用域） |
+| 审计流水 | `docs/FULL-STACK-AUDIT.md`（§0.11–§0.2x，含每轮生产实测数字） |
+
+## 6. 未闭合 / 受限项（不冒充完成）
+
+1. **180s 硬顶未端到端跑到**：只读动作里没有能稳定跑满 3 分钟的操作；当前证据=常量单测
+   （`hardCeilingIsThreeMinutes`）+ 服务卡声明 + 取消链路实测。要真跑需一个人工慢探针（会占用生产
+   数据面 3 分钟），未擅自执行。
+2. **生产 11 条零资源未探测**（含 `es_innodealing/es_intl/es_onshore`、`rocketmq_intl`）：按用户底线
+   未对生产做资源反查；需显式授权后补。
+3. **25 条端点不可达待网络侧确认**：白名单/端口/服务方，本仓无法单方面判定。
+4. **页面取消在真实宿主下未单独跑**：UI 取消门禁用 mock 后端；真实宿主写路径未做「页面点击→宿主断连」
+   取证（MCP 侧同链路已生产实测）。
+5. **并行会话前端改动**（`wechat-flat.css` 等未提交）未纳入本轮验收；已提交的 `97b513b0` 已全绿验收。
+6. **`console-link` 在「目标来源未启用」时 SKIP**：环境事实（该源未开），不是能力缺失；坐标仍可答。
+
+## 7. 复核命令（可直接重跑）
+
+```bash
+# 后端
+cd infrastructure-spring-boot-starter && mvn -o test
+# 前端（先 npm run build；部分门禁自起预览/Chrome）
+cd console && npm run build
+node scripts/verify-load-budget.mjs      # 需 FLAT_PREVIEW_PORT 预览
+node scripts/verify-jitter-stability.mjs
+node scripts/verify-breakpoints.mjs
+node scripts/verify-all-elements.mjs
+node scripts/verify-keyboard-targets.mjs
+node scripts/verify-reflow-zoom.mjs
+node scripts/verify-theme-contrast.mjs
+node scripts/verify-dark-surfaces.mjs
+node scripts/verify-click-census.mjs
+node scripts/verify-prefs-persist.mjs
+node scripts/verify-cancel.mjs
+node scripts/verify-dbx-export.mjs
+node scripts/verify-dbx-partner-pull.mjs
+node scripts/verify-mcp-export-token.mjs
+# 宿主闭环（需只读 key）
+node scripts/verify-host-mcp-closure.mjs --base <host>/quotehub/infra-mcp --token <key>
+```
