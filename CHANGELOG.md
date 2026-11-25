@@ -8,6 +8,15 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 修复（2.0.152 取消终态回 status=CANCELLED · 2026-11-25）
+
+- 生产实测：`notifications/cancelled` 命中后，`tasks/get` 回 **`-32800 客户端已取消` 错误**——
+  轮询方按文档读 `status` 会把它当失败并可能重试设置。现在终态回
+  `result.status=CANCELLED`（`finishedAt`/`error` 如实带），`FAILED` 仍走错误码。
+  单测改为结构化断言：必须拿到 `result.status=CANCELLED` 且响应里不得出现 `REQUEST_CANCELLED`。
+- 与 2.0.151 合并成完整链路：`ASYNC_ACCEPTED(error.data.taskId)` → `notifications/cancelled` →
+  `tasks/get(status=CANCELLED)`；硬上限 180000ms 不变。
+
 ### 增强（2.0.151 异步回执结构化 taskId · 2026-11-25）
 
 - **`ASYNC_ACCEPTED` 的 `taskId` 只活在中文文案里**：客户端要续传只能正则抠串，文案一改就断。

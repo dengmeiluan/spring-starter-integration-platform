@@ -371,16 +371,30 @@ class McpCancellationTest {
                 "Bearer s3cret");
         assertNull(cancel, "取消通知不得产生响应体");
 
-        String status = "";
+        // 终态必须是 **status=CANCELLED 的成功回执**（2026-11-25 修正）：用错误码回
+        // 会让轮询方把它当失败并重试设置；实测生产曾回 -32800。
+        java.util.Map<?, ?> cancelledRow = null;
+        String rawStatus = "";
         for (int i = 0; i < 30; i += 1) {
-            status = String.valueOf(handler.handle(tasksGet(taskId), "Bearer s3cret"));
-            if (status.contains("CANCELLED") || status.contains("取消")) {
-                break;
+            Object resp = handler.handle(tasksGet(taskId), "Bearer s3cret");
+            rawStatus = String.valueOf(resp);
+            if (resp instanceof java.util.Map) {
+                java.util.Map<?, ?> map = (java.util.Map<?, ?>) resp;
+                Object result = map.get("result");
+                if (result instanceof java.util.Map) {
+                    java.util.Map<?, ?> row = (java.util.Map<?, ?>) result;
+                    if ("CANCELLED".equals(row.get("status"))) {
+                        cancelledRow = row;
+                        break;
+                    }
+                }
             }
             Thread.sleep(100L);
         }
-        assertTrue(status.contains("CANCELLED") || status.contains("取消"),
-                "取消后 tasks/get 必须给出已取消，实际：" + status);
+        assertTrue(cancelledRow != null,
+                "取消后 tasks/get 必须是 result.status=CANCELLED（不是 error），实际：" + rawStatus);
+        assertTrue(rawStatus.indexOf("REQUEST_CANCELLED") < 0,
+                "tasks/get 不得把终态折成错误回执：" + rawStatus);
         assertTrue(interrupted.get(),
                 "取消必须真正中断工作线程——否则异步化等于绕过取消，继续压生产中间件");
     }

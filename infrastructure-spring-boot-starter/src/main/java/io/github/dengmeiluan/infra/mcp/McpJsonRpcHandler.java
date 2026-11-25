@@ -306,8 +306,15 @@ public class McpJsonRpcHandler {
                     Map<String, Object> done = task.snapshot();
                     done.put("result", task.result);
                     response = success(id, done);
+                } else if (task.status == McpTaskStore.Status.CANCELLED) {
+                    /*
+                     * 终态取消回 status=CANCELLED（2026-11-25 修正）：文档契约与轮询方
+                     * 都按 status 枚举处置终态；此前用 -32800 错误回，客户端会把它当「失败」
+                     * 并可能重试设置（生产实测已见该错误回执）。原请求侧仍走 REQUEST_CANCELLED。
+                     */
+                    response = success(id, task.snapshot());
                 } else {
-                    // FAILED / CANCELLED：用可行动错误码回，客户端能区分「重试」与「别再试」
+                    // FAILED：用可行动错误码回，客户端能区分「重试」与「别再试」
                     throw new McpException(task.errorCode == 0 ? -32603 : task.errorCode,
                             task.errorMessage == null ? "任务失败" : task.errorMessage);
                 }

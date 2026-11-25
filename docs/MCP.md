@@ -1007,7 +1007,7 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 外部 AI 客户端把「长时间无响应」当作服务消失，会重试并放大数据面压力。MCP 面统一执行：
 
 - **2s 软预算**：`tools/call` 与 `resources/read` 的数据面执行移入受管 daemon 线程。
-  2s 内完成 → 正常返回；超过 → **`ASYNC_ACCEPTED` + `taskId`**（不阻塞客户端），后台继续。回执为 `-32004`，`error.data.taskId` 是机读字段（`resumeMethod=tasks/get`、`hardCeilingMs=180000`）。
+  2s 内完成 → 正常返回；超过 → **`ASYNC_ACCEPTED` + `taskId`**（不阻塞客户端），后台继续。取消命中后 **`tasks/get` 回 `result.status=CANCELLED` 的成功回执**（2026-11-25 修正：此前回 `-32800` 错误，轮询方会当失败并重试设置）。回执为 `-32004`，`error.data.taskId` 是机读字段（`resumeMethod=tasks/get`、`hardCeilingMs=180000`）。
 - **续传**：`tasks/get {taskId}` 轮询 `RUNNING / SUCCEEDED / FAILED / CANCELLED`；结果保留
   **600s** 供取回；装配共享 `InfrastructureCache` 时支持「任务在 A、查询打到 B」的跨实例续传。
 - **3 分钟硬上限（180000ms）**：到点强制 `cancel(true)` 中断阻塞 IO，任务落 `CANCELLED`——
