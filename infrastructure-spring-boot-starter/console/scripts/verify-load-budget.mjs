@@ -80,6 +80,16 @@ const record = (name, elapsed, extra = '') => {
   if (!ok) failures.push(name);
 };
 
+/**
+ * 数据面不适用（例如本页没有 TABLE 资源 → 没有「表结构」Tab）。
+ * 必须如实 SKIP 而不是记 FAIL：把「没有可测对象」当失败会让门禁长期红，
+ * 把「没测」当 PASS 则是假绿——两者都坏。
+ */
+const skip = (name, reason) => {
+  results.push({ name, elapsed: null, ok: null, extra: reason });
+  console.log(`  SKIP  ${name} — ${reason}`);
+};
+
 const waitFor = async (expression, deadlineMs = BUDGET_MS + 1000) => {
   const start = Date.now();
   while (Date.now() - start < deadlineMs) {
@@ -353,10 +363,65 @@ console.log('\n=== 关键交互 ===');
   await sleep(300);
 }
 
+/*
+ * 资源详情抽屉内的「表结构」Tab（2026-11-25）：用户问「表结构是什么、索引有哪些」，
+ * 抽屉打开只是第一步，切到表结构才是真正取数。该 Tab 是**懒加载**——
+ * 不点它，接口从不发出，2s 门禁也就从没量过它。
+ */
+{
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send('Page.navigate', { url: `${BASE}?budget=${Date.now()}#/resource-locator` });
+  await waitFor(`document.querySelectorAll('.infra-resource-table tbody tr.ant-table-row').length > 0`);
+  // 只挑 TABLE 资源：非表资源没有这个 Tab（挑错类型会量到一个不存在的按钮 → 假红）。
+  // 界面把 TABLE 渲染成中文「表」（resourceTypeLabel，2026-11-25 实测），
+  // 找英文 'TABLE' 会永远落空并静默退回首行（首行可能不是表）——判据必须按渲染值。
+  const opened = await evalJs(`(() => {
+    const rows = [...document.querySelectorAll('.infra-resource-table tbody tr.ant-table-row')];
+    const table = rows.find((r) => (r.innerText || '').includes('表')) || rows[0];
+    if (!table) return false;
+    const td = [...table.querySelectorAll('td')].find((c) => c.getBoundingClientRect().width > 20);
+    if (!td) return false;
+    td.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    return true;
+  })()`);
+  await waitFor(`!!document.querySelector('.ant-drawer-open')`);
+  // 抽屉元素出现 ≠ 详情已到：Tabs 由 detail 异步返回后才渲染（实测 <1.5s）。
+  // 不等它就会出现「tab 还没长出来 → 误判本页无 TABLE → SKIP 掩盖真回归」。
+  await waitFor(`document.querySelectorAll('.ant-drawer-open .ant-tabs-tab').length > 0`, 8000);
+  const hasStructureTab = await evalJs(`[...document.querySelectorAll('.ant-drawer-open .ant-tabs-tab')]
+    .some((el) => (el.textContent || '').split(' ').join('').includes('表结构'))`);
+  if (!hasStructureTab) {
+    skip('资源详情 → 表结构 Tab', '本页无 TABLE 资源，该 Tab 不适用');
+  } else {
+    const started = Date.now();
+    // 用页面内 click 而不是 CDP 坐标点击：抽屉滑入动画期间 tab 的 rect 还在视口右侧，
+    // 按 rect 点会落空（2026-11-25 实测「未就绪」，而手工 JS click 后数据 1.5s 内就有）。
+    // 本条量的是**切 Tab 后的取数耗时**，不是指针命中。
+    await evalJs(`(() => {
+      const t = [...document.querySelectorAll('.ant-drawer-open .ant-tabs-tab')]
+        .find((el) => (el.textContent || '').split(' ').join('').includes('表结构'));
+      if (t) t.click();
+      return Boolean(t);
+    })()`);
+    const elapsed = await waitFor(`(() => {
+      const d = document.querySelector('.ant-drawer-open');
+      if (!d) return false;
+      if (d.querySelector('.ant-spin-spinning')) return false;
+      const text = (d.innerText || '');
+      return text.includes('字段') || text.includes('索引') || text.includes('列名');
+    })()`);
+    record('资源详情 → 表结构 Tab', elapsed);
+  }
+  await evalJs(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+  await sleep(300);
+}
+
 ws.close();
 try { await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
-const failed = results.filter((r) => !r.ok);
-console.log(`\n=== 汇总：${results.length - failed.length}/${results.length} ≤ ${BUDGET_MS}ms ===`);
+const failed = results.filter((r) => r.ok === false);
+const skipped = results.filter((r) => r.ok === null);
+const measured = results.length - skipped.length;
+console.log(`\n=== 汇总：${measured - failed.length}/${measured} ≤ ${BUDGET_MS}ms${skipped.length ? `（SKIP ${skipped.length}：${skipped.map((s) => s.name).join('/')}）` : ''} ===`);
 if (failed.length) {
   failed.forEach((r) => console.log(`  超预算：${r.name} — ${r.elapsed ?? '未就绪'}ms`));
   process.exit(1);
