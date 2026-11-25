@@ -258,7 +258,8 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 安全边界 | 全程只读：两把临时 key 均 `allow-write=false` + `credentialScope=endpoint`；未调用任何写动作、未取凭据明文；验后 key 行归 0（`.env` 142 行）、旧 token 回 `-32001`、隧道关闭。 |
 | 交付物 | Excel：`D:/idea_project/connection-inventory/连接资源清册_全环境_20261125.xlsx`（概览与分布 / 连接清单 329 行 / 资源生成明细 329 行 / 资源 0 条复核 25 行）。思维导图：[`docs/CONNECTION-INVENTORY-20261125.md`](./CONNECTION-INVENTORY-20261125.md)（Mermaid + 纯文本树）。 |
 | 可达性口径（2.0.146 已澄清） | 清册 329/329 `lastVerifiedAt` 为空 → `connectivityStatus` 全 `NOT_VERIFIED` 是**真实状态**（从未执行连通校验），不是投影故障；`healthState` 是目录健康（解析/凭据/证明派生），不等于可达。MCP `related` 回包新增 `connectivityStatus`/`lastVerifiedAt`/`healthState`/`reachable`（未校验=null，不是 false）/`reachabilityNote`，清册 Excel 增「可达性」列 + 概览警示条。要真实可达性须先在控制台执行一次校验。 |
-| 仍开放 | ①「连接校验」目前只在页面（WS 作业）触发，MCP 未暴露——Agent 还不能自己触发并等结果；②25 条零资源连接的来源扫描覆盖（需按 `sourceStatuses` 逐源核对）。 |
+| 可达性真值（2.0.147 已补齐） | MCP 新增只读动作 `infra_connections.verify(connectionId)`：连接+读元数据、不写中间件，结论回写记录表与投影；权限同页面（view AND config）；**生产/未知环境 fail-closed**。生产实测：qa ELASTICSEARCH `es_excel_conn` → `REACHABLE`（probe 17ms / wall 124ms），随后 `related` 的 `lastVerifiedAt=2026-11-25T09:37:10Z`、`reachable=true`，`list` 的 `connectivityStatus=REACHABLE`；prod 连接 → `-32602 生产连接不执行连通性校验`；不存在 id → `-32602`。超 2s 由既有 ASYNC_ACCEPTED+tasks/get 续传。 |
+| 仍开放 | ①清册 329 条中仅 **1 条**已校验（verify 需逐条调用；全量校验属批量作业，可按需在页面跑）；②25 条零资源连接的来源扫描覆盖（需按 `sourceStatuses` 逐源核对）。 |
 
 ## 1. 本轮已修复
 

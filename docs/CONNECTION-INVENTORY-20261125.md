@@ -67,7 +67,10 @@ mindmap
 - `reachable=true/false` 只在确实校验过时才有意义；从未校验时是 `null`（不是「不可达」）。
 - MCP 侧已把这三个事实分开：`infra_connections.related` 回包带
   `connectivityStatus` / `lastVerifiedAt` / `healthState` / `reachable` / `reachabilityNote`。
-- 要得到真实可达性：在控制台对连接执行「校验」，产生 `lastVerifiedAt` 后重跑本清册。
+- 要得到真实可达性：在控制台对连接执行「校验」，或由 Agent 调
+  `infra_connections.verify`（只读探针，**生产连接会被拒绝**）；产生 `lastVerifiedAt` 后重跑本清册。
+- **2026-11-25 已实测一条**：qa `ELASTICSEARCH es_excel_conn` → `REACHABLE`（探针 17ms），
+  之后 `lastVerifiedAt=2026-11-25T09:37:10Z`、`reachable=true`。其余 328 条仍未校验。
 
 ## 纯文本版
 ```
