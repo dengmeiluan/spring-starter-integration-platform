@@ -278,6 +278,12 @@ public class InfrastructureModuleProperties {
         /** 2026-09-14 GC 治理：结构签名未变时跳过列/索引重枚举的 TTL 秒数；<=0 关闭跳过。 */
         private int scanStructureSkipTtlSeconds = 1800;
         /**
+         * 2026-11-25：跨源收养的批量阈值，默认 5000。单源资源数超过该值时跳过收养校正——
+         * 4 万表库一轮要按族跑数百次百万行 COUNT（load 期 statement timeout、整批 reconcile 失败），
+         * 收养只是兜底校正，不值得让大库拖垮整库；小/中源照常。
+         */
+        private int adoptionMaxBatch = 5000;
+        /**
          * 2026-11-25：全局 reconcile（目录写库）并发闸门，默认 2。
          * 扫描器读中间件可由 max-concurrent-sources 并行，但落库是重写/大事务；
          * 调度派发（4 路）与周期陈旧刷新（1 路）叠加时会把宿主 PG 压到连扫描自身都

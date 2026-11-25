@@ -41,6 +41,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -1045,6 +1046,42 @@ class InfrastructureResourceCatalogServiceImplTest {
         verify(catalogMapper, times(1)).countConfirmedShardSiblings(
                 eq(InfrastructureCatalogOrigin.REAL), eq(source.getSourceKey()),
                 eq(source.getProductType()), eq("trade"), eq("sec_indicator_supplement"));
+    }
+
+    /**
+     * 2.0.178：单源资源数超过 adoption-max-batch（默认 5000）时跳过跨源收养——
+     * 4 万表库一轮按族数百次百万行 COUNT 会 statement timeout、整批 reconcile 失败；
+     * 收养只是兜底校正，大库直接跳过，upsert 照常。
+     */
+    @Test
+    void largeBatchSkipsCrossSourceAdoption() {
+        List<ScannedInfrastructureResource> tables = new ArrayList<>();
+        for (int index = 0; index <= 5_000; index++) {
+            tables.add(ScannedInfrastructureResource.builder()
+                    .resourceType(InfrastructureResourceType.TABLE)
+                    .resourceName("trade_queue_" + index)
+                    .parentPath("trade")
+                    .safeAttributes(Collections.emptyMap())
+                    .build());
+        }
+        when(keyFactory.resourceKey(any(), any())).thenAnswer(inv -> {
+            ScannedInfrastructureResource resource = inv.getArgument(1);
+            return "rk-" + resource.getResourceName();
+        });
+        lenient().when(keyFactory.logicalFamilyKey(any(), any(), any(), any()))
+                .thenReturn(repeat('a', 64));
+        when(catalogMapper.selectActiveKeysBySourceKey(
+                InfrastructureCatalogOrigin.REAL, source.getSourceKey()))
+                .thenReturn(Collections.emptyList());
+
+        service.reconcile(source, InfrastructureScanBatch.success(
+                tables, ATTEMPTED_AT, 900L));
+
+        verify(catalogMapper, never()).countConfirmedShardSiblings(
+                any(), anyString(), any(), any(), anyString());
+        verify(catalogMapper, never()).findIsolatedShardPeers(
+                any(), anyString(), any(), any(), anyString());
+        verify(catalogMapper, atLeastOnce()).upsertBatch(anyList());
     }
 
     @Test

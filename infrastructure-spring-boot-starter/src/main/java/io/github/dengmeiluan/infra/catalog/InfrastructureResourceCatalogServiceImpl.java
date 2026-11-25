@@ -57,6 +57,8 @@ public class InfrastructureResourceCatalogServiceImpl
     private final InfrastructureLogicalGroupMaintenanceService logicalGroupMaintenance;
     /** T14 退避封顶秒数（默认 3600；properties 可空——旧构造兜底）。 */
     private final int scanBackoffMaxSeconds;
+    /** 跨源收养批量阈值（默认 5000，2.0.178）：超过则跳过收养，避免大库拖垮整库。 */
+    private final int adoptionMaxBatch;
     /** 跨源收养（2026-09-23）：孤行表名形态判定的纯内存实例。 */
     private final LogicalTableNameClassifier tableClassifier =
             new LogicalTableNameClassifier();
@@ -129,6 +131,9 @@ public class InfrastructureResourceCatalogServiceImpl
         this.scanBackoffMaxSeconds = properties != null
                 && properties.getResourceCatalog() != null
                 ? properties.getResourceCatalog().getScanBackoffMaxSeconds() : 3_600;
+        this.adoptionMaxBatch = properties != null
+                && properties.getResourceCatalog() != null
+                ? Math.max(0, properties.getResourceCatalog().getAdoptionMaxBatch()) : 5_000;
     }
 
     @Override
@@ -148,13 +153,20 @@ public class InfrastructureResourceCatalogServiceImpl
                 source, batch.getResources(), attemptedAt);
         // 2026-09-23 跨源收养：紧随 toEntities（校验边界之后）且先于首写——失败=零写交互
         // 契约不变；FAILED 批在方法开头已 return，不会走到。
-        confirmCrossSourceFamilies(source, incoming);
+        // 2026-11-26（2.0.178）：statement_timeout 豁免提前到收养之前（校验已完成，拒批路径
+        // 仍零写交互）；大库（>adoption-max-batch，默认 5000）跳过收养——4 万表库一轮按族
+        // 数百次百万行 COUNT 会 timeout、整批 reconcile 失败，收养只是兜底校正。
         if (!incoming.isEmpty()) {
-            // 2026-09-01：事务级豁免连接级 5s statement_timeout——ES 源 388 行 × 六键 JSON 的
-            // multi-row upsert 实测被 5s 掐掉整事务回滚（INDEX 新键落不了库的根因）。
-            // 放在首写前一句：SET LOCAL 事务级，位置只要先于 upsert 即可；早放会在
-            // 校验失败路径触碰 mapper，破坏「拒批=零写交互」契约测试。
             catalogMapper.setReconcileStatementTimeout(300_000);
+        }
+        if (incoming.size() <= adoptionMaxBatch) {
+            confirmCrossSourceFamilies(source, incoming);
+        } else {
+            org.slf4j.LoggerFactory.getLogger(InfrastructureResourceCatalogServiceImpl.class)
+                    .info("[CROSS-SOURCE-ADOPT] skipped sourceKey={} resources={} threshold={}",
+                            source.getSourceKey(), incoming.size(), adoptionMaxBatch);
+        }
+        if (!incoming.isEmpty()) {
             // 1.0.17：分批落库——单源大批次 multi-row INSERT 在 PG 侧报文过大被掐
             // （An I/O error occurred while sending to the backend 实测）；同事务分批语义不变
             for (int from = 0; from < incoming.size(); from += UPSERT_BATCH_SIZE) {
