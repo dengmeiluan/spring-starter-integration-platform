@@ -71,3 +71,55 @@ test('主文字在任何面上都远高于 AA（不靠"差不多"过关）', () 
     assert.ok(contrast(primary, surface) >= 7, `主文字在 ${surface} 上不足 7:1`);
   }
 });
+
+/**
+ * 语义色 × 底纹的 AA 矩阵（2026-11-25，用户令「务必保证主题色完全符合人类视觉」）。
+ * 与渲染级 verify:theme-contrast 互补：这里钉**调色板本身**——亮/暗两套里
+ * 每个语义前景搭配自己的语义底纹（暗色底纹是半透明，按面板底合成）都必须 ≥4.5。
+ * 类型色卡已由 designTokenContracts 钉「与源语义逐字同值」，这里再钉源语义本身可读。
+ */
+test('语义色 × 底纹：亮暗两套全部 ≥4.5（半透明底按面板合成）', () => {
+  type RGBA = { r: number; g: number; b: number; a: number };
+  const parseColor = (css: string): RGBA => {
+    let m = /^#([0-9a-f]{6})$/i.exec(css.trim());
+    if (m) {
+      const v = parseInt(m[1], 16);
+      return { r: (v >> 16) & 255, g: (v >> 8) & 255, b: v & 255, a: 1 };
+    }
+    m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(css.trim());
+    if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) };
+    throw new Error(`无法解析色值：${css}`);
+  };
+  const over = (top: RGBA, bottom: RGBA): RGBA => ({
+    r: top.r * top.a + bottom.r * (1 - top.a),
+    g: top.g * top.a + bottom.g * (1 - top.a),
+    b: top.b * top.a + bottom.b * (1 - top.a),
+    a: 1,
+  });
+  const linear = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const luma = (c: RGBA) => 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+  const ratio = (a: RGBA, b: RGBA) => {
+    const la = luma(a);
+    const lb = luma(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const pairs: Array<[string, string]> = [
+    ['primary', 'primary-bg'], ['success', 'success-bg'], ['warning', 'warning-bg'],
+    ['error', 'error-bg'], ['code-string', 'bg-code'], ['code-type', 'bg-code'],
+    ['link', 'panel-bg'], ['cyan', 'cyan-bg'], ['violet', 'violet-bg'], ['purple', 'purple-bg'],
+  ];
+  for (const mode of ['light', 'dark'] as const) {
+    const palette = INFRA_DESIGN_TOKENS.colors[mode] as unknown as Record<string, string>;
+    const base = parseColor(palette['panel-bg']);
+    for (const [fgKey, bgKey] of pairs) {
+      if (!palette[fgKey] || !palette[bgKey]) continue;
+      const bgRaw = parseColor(palette[bgKey]);
+      const bg = bgRaw.a < 1 ? over(bgRaw, base) : bgRaw;
+      const got = ratio(parseColor(palette[fgKey]), bg);
+      assert.ok(got >= 4.5, `${mode}: ${fgKey} 在 ${bgKey} 上只有 ${got.toFixed(2)}:1——语义色需 ≥4.5`);
+    }
+  }
+});
