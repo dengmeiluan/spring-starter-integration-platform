@@ -3,9 +3,9 @@
 > 面向用户目标的**逐条**对账。每条只认可复跑的产物/门禁/生产实测；未闭合项在 §6 单列，
 > 不以「已实现」冒充「已验收」。
 >
-> 生产基线：**2.0.163.RELEASE**，部署批次 `20261125231336`（serverInfo 同版本）；
-> 后端全量 **4653 / 0**（`mvn -o test`，发布前）；console 契约 **2551 / 0（1 skip）**；
-> 2.0.163 只新增 ScanTimeline「刷新陈旧」入口（预览站同构建真点 1440/390），其余视觉门禁沿用 `3a81ad61` 复跑。
+> 生产基线：**2.0.165.RELEASE**（serverInfo 实测；quotehub `/api/app/version`=`20261125.231336`，restart 路径不换版本号）；
+> 后端全量 **4653 / 0**（2.0.163 发布前；2.0.165 的并行扫描改动另见其提交）；console 契约 **2552 / 0（1 skip）**；
+> 前端门禁在 2.0.163 构建复跑（2s 33/33、断点 192/192、点击 124/124、窄档 8/8、抖动全过）；2.0.165 增量仅陈旧读数与并行扫描。
 
 ## 1. 前端：扁平 / 紧凑 / 对齐 / 2 秒 / 不抖
 
@@ -17,7 +17,7 @@
 | 布局对齐 | `verify-all-elements` **40/40**（当前 HEAD 复跑：亮/暗 × 390/1440 × 六页；发丝线/焦点/图标/状态点/几何对齐、同源列 worst=0px）；`audit-alignment`（脚本内计数，作为巡检） |
 | 缩减上半部说明高度 | 页头预算 64px，实测 **47–52px**（111 项断点门禁内逐档断言） |
 | 「负责人」列 | 资源主表已移除（`resourceColumns.tsx` 2026-11-23 裁决，注释在案）；详情抽屉仍可查看/编辑（功能保留，不占表宽） |
-| 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（当前 HEAD 复跑：密度/列显隐/列宽/资源中心密度 + 两处折叠，刷新在且可逆）；`verify-narrow-table` **8/8**（390 卡片格、抽屉、控件可命中）；2.0.163 扫描态势「刷新陈旧」入口：按 `infra:resource-locator:refresh` 装配、二次确认、按钮 loading、完成后 toast 报数并重读目录（1440/390 真浏览器：入口在视口、无横向溢出） |
+| 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（当前 HEAD 复跑：密度/列显隐/列宽/资源中心密度 + 两处折叠，刷新在且可逆）；`verify-narrow-table` **8/8**（390 卡片格、抽屉、控件可命中）；2.0.163 扫描态势「刷新陈旧」入口：按 `infra:resource-locator:refresh` 装配、二次确认、按钮 loading、完成后 toast 报数并重读目录（1440/390 真浏览器：入口在视口、无横向溢出）；2.0.165 补「陈旧 N」读数（30min 窗口、与刷新同口径；生产 chunk 三串文案已验） |
 | 真实交互 | `verify-clicks` **124/124**（含暗色六页、暗色抽屉无白底、reduce-motion 弹层在视口、390 横滑轨/更多筛选/列设置）。**2.0.163 当前构建复跑**：load-budget 33/33、breakpoints 192/192、clicks 124/124、narrow-table 8/8、jitter 全过 |
 | 深色与 WCAG | `verify-theme-contrast` **68/68**（34 面 × 亮暗，当前 HEAD 复跑）；`verify-dark-surfaces` **47/47**；`verify-keyboard-targets` **24/24**（首屏不抢焦、聚焦单边、≥24px、可 Tab）；`verify-reflow-zoom` **12/12**（320 重排 + 200% 缩放） |
 | 页面请求可取消 | `verify-cancel` **14/14**（服务端观测连接断开 canceled≥1、换页真 abort、不误报失败）；实现：`console/src/api/request.ts` 的 navigation-abort + `readOnlyPost` |
