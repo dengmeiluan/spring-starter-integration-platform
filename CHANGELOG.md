@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### 增强（2.0.156 生产配置读取的「限制人群」+ 生产 vs 测试 diff · 2026-11-25）
+
+- **生产命名空间标签与环境名不同名**：`prd` / `intl-prd` 映射不到 `prod` 环境，圈了 prod 的 key
+  也读不到生产配置，生产 vs 测试的键值对齐分析做不了。
+- 新规则（**显式 prod 环境 + 超管权限**，缺一仍 `-32003`）：key 圈了 `prod` 且持
+  `infra:connection:export-production`（与生产导出同一权限串）时，允许 `list-configs` /
+  `get-config` / `diff` 访问生产命名空间；显式 `namespaces` 授权路径不变。
+- **值不外泄**：生产内容仍走服务层 `maskProductionSecrets`（默认 true）与 key 档位打码——
+  密钥/账号/URL 值一律 `******`，键名与结构保留，正对「看哪些键值没对齐」。
+- 新增 3 例作用域测试（prod+超管放行 prd/intl-prd、prod 无超管拒、测试域 key + 超管仍拒）。
+
+
 > 只列**使用者能感知**的改动。判据与守卫的内部收敛（10 条设计判据、7 条纪律、
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。

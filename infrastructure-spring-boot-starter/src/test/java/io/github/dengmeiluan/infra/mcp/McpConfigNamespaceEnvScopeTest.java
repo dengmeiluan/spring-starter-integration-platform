@@ -112,4 +112,51 @@ class McpConfigNamespaceEnvScopeTest {
         invoker().invoke(scoped(null, null), "infra_config_center", "list-configs", listConfigs("prd"));
         verify(config).listConfigs(org.mockito.ArgumentMatchers.eq("prd"), any(), any(), anyInt(), anyInt());
     }
+
+    /*
+     * 2.0.156：生产命名空间标签（prd / intl-prd）与环境名 prod 不同名，圈了 prod 的 key
+     * 仍读不到生产配置。生产读取按「限制人群」放行：显式 prod 环境 **且** 持超管权限
+     * （infra:connection:export-production，与生产导出同一权限串）——缺一仍 -32003。
+     */
+    private static McpPrincipal scopedWithPermissions(
+            Set<String> envs, Set<String> namespaces, String... extraPermissions) {
+        McpCredentialPolicy policy = new McpCredentialPolicy(
+                McpCredentialScope.FULL, null, namespaces, envs, null, 0L);
+        Set<String> permissions = new HashSet<String>(Arrays.asList("infra:config:view"));
+        permissions.addAll(Arrays.asList(extraPermissions));
+        return new McpPrincipal("scoped-key", permissions, false,
+                "managed", Collections.<String>emptyList(), "k-1", policy);
+    }
+
+    @Test
+    void prodScopedSuperAdminKeyReadsProductionNamespace() {
+        when(config.listConfigs(anyString(), any(), any(), anyInt(), anyInt())).thenReturn(null);
+        Set<String> envs = new HashSet<String>(Arrays.asList("qa", "prod"));
+        invoker().invoke(scopedWithPermissions(envs, null, "infra:connection:export-production"),
+                "infra_config_center", "list-configs", listConfigs("prd"));
+        verify(config).listConfigs(org.mockito.ArgumentMatchers.eq("prd"), any(), any(), anyInt(), anyInt());
+        // 分词别名：intl-prd 同属生产标签
+        invoker().invoke(scopedWithPermissions(envs, null, "infra:connection:export-production"),
+                "infra_config_center", "list-configs", listConfigs("intl-prd"));
+        verify(config).listConfigs(org.mockito.ArgumentMatchers.eq("intl-prd"), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void prodScopedKeyWithoutSuperAdminIsForbidden() {
+        McpException ex = assertThrows(McpException.class, () -> invoker().invoke(
+                scopedWithPermissions(new HashSet<String>(Arrays.asList("qa", "prod")), null),
+                "infra_config_center", "list-configs", listConfigs("prd")));
+        assertEquals(-32003, ex.getCode());
+        verify(config, never()).listConfigs(anyString(), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void testDomainKeyCannotReadProductionEvenWithSuperAdmin() {
+        McpException ex = assertThrows(McpException.class, () -> invoker().invoke(
+                scopedWithPermissions(new HashSet<String>(Arrays.asList("qa", "uat")), null,
+                        "infra:connection:export-production"),
+                "infra_config_center", "list-configs", listConfigs("prd")));
+        assertEquals(-32003, ex.getCode());
+        verify(config, never()).listConfigs(anyString(), any(), any(), anyInt(), anyInt());
+    }
 }

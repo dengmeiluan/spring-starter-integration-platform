@@ -2968,10 +2968,52 @@ public class McpToolInvoker implements McpToolDispatcher {
         if ((policy.getNamespaces() == null || policy.getNamespaces().isEmpty())
                 && envs != null && !envs.isEmpty() && namespaceId != null
                 && !namespaceMatchesEnvironments(namespaceId, envs)) {
-            throw McpException.forbidden("key 的环境作用域不含命名空间 \"" + namespaceId
-                    + "\"（允许环境=" + envs + "）：生产/未映射命名空间需显式 namespaces，"
-                    + "且生产内容读取还需超管权限——不是参数错误，是作用域边界");
+            /*
+             * 2.0.156：生产命名空间（prd / intl-prd …）的标签与环境名（prod）不同名，
+             * 映射规则天然挡死「圈了 prod 也读不到生产配置」。生产读取按用户口径要
+             * 「限制人群」：只有 key 显式圈了 prod 环境 **且** 持超管权限
+             * （infra:connection:export-production，与生产导出同一权限串）才放行；
+             * 出参仍走服务层生产脱敏（maskProductionSecrets 默认 true：密钥/账号/URL
+             * 按 key 档位打码），生产可写凭证明文永不出现在任何回包。
+             */
+            if (!prodNamespaceAllowedForSuperAdmin(principal, namespaceId, envs)) {
+                throw McpException.forbidden("key 的环境作用域不含命名空间 \"" + namespaceId
+                        + "\"（允许环境=" + envs + "）：生产/未映射命名空间需显式 namespaces，"
+                        + "或圈 prod 环境并持超管权限 "
+                        + io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION
+                        + "——不是参数错误，是作用域边界");
+            }
         }
+    }
+
+    /** 生产命名空间标签：按 [-_] 分词后含 prd/prod 段（prd、intl-prd、prd-xxx…）。 */
+    static boolean isProductionNamespaceLabel(String namespaceId) {
+        if (namespaceId == null) {
+            return false;
+        }
+        for (String token : namespaceId.trim().toLowerCase(java.util.Locale.ROOT).split("[-_]")) {
+            if ("prd".equals(token) || "prod".equals(token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 生产配置读取的「限制人群」：显式 prod 环境 + 超管权限，两者缺一不可。 */
+    private static boolean prodNamespaceAllowedForSuperAdmin(
+            McpPrincipal principal, String namespaceId, java.util.Set<String> envs) {
+        if (!isProductionNamespaceLabel(namespaceId)) {
+            return false;
+        }
+        boolean prodEnv = false;
+        for (String env : envs) {
+            if (env != null && "prod".equalsIgnoreCase(env.trim())) {
+                prodEnv = true;
+                break;
+            }
+        }
+        return prodEnv && principal.hasPermission(
+                io.github.dengmeiluan.infra.export.ProductionExportProperties.PERMISSION);
     }
 
     /** 命名空间 → 环境映射（只用于「没显式圈 namespaces」时的 fail-closed 兜底）。 */
