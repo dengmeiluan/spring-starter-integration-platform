@@ -100,14 +100,21 @@ test('全元素审计门禁存在且覆盖非文本/焦点/对齐（2026-11-25�
     '文本完整性（禁用≥3 / 占位与输入值≥4.5）', '控件边界与状态 ≥3:1', '图标与图表 ≥3:1',
     '焦点指示 ≥3:1 且 ≥2px（真实 Tab 路径）', '状态点均有文字冗余',
     '几何对齐（控件中心/chip 高/行尾簇/列左缘）', '同源资源/配置 标签列逐行对齐（≤2px）',
-    '发丝线普查',
+    '发丝线普查', 'sparkline 描边/填充 ≥3:1（元信息面板）', '资源-元信息面板 sparkline 已渲染',
   ]) {
     assert.ok(gate.includes(token), `全元素审计缺覆盖：${token}`);
   }
-  // 探针自身的两个假红教训必须留在代码里（否则下一个人会重蹈）：
+  // 探针自身的假红教训必须留在代码里（否则下一个人会重蹈）：
   // ① 程序化 focus 不触发 :focus-visible → 必须走真实 Tab；② 半透明边界色要先合成
   assert.ok(gate.includes('真实键盘路径'), '焦点审计没写明必须走真实键盘路径');
   assert.ok(gate.includes('要先与外侧背景合成'), '半透明边界色没写明要先合成再量');
+  // ③ 390 窄档必须单独扫（宽档见不到的列折叠/横滑轨元素）；
+  // ④ antd measure-row 与「部分行隐藏的列」不能参与列对齐比较；
+  // ⑤ 图表只量真实图元（<svg> 容器的默认 fill:black 不画像素）。
+  assert.ok(gate.includes("runTheme('dark', 390)") && gate.includes("runTheme('light', 390)"), '缺 390 窄档扫描');
+  assert.ok(gate.includes('ant-table-measure-row'), '列对齐没排除 antd 隐藏测量行');
+  assert.ok(gate.includes('所有行都可见'), '列对齐没排除「部分行隐藏」的列');
+  assert.ok(gate.includes('svg polygon, svg polyline, svg path'), '图表判据没限定真实绘制图元');
 });
 
 test('MCP 工具 mock 必须带 inputSchema（否则「参数定义」表整块不渲染）', () => {
