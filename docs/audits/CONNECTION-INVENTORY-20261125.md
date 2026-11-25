@@ -133,6 +133,18 @@ mindmap
 - 压力上界：每轮派发并发 ≤4、单源扫描超时 30s；稳态每 5min 只真扫「TTL 到期」的来源
   （约 1/5～1/6），不会每轮全量重打中间件。
 
+### 稳态实测与剩余边界（2.0.169/170，2026-11-26 01:05–01:09）
+
+prod 每 2 分钟采样：**fresh=104/115 恒定**，refreshable（SUCCESS/PARTIAL）**104/104**，
+`maxRefreshableAge` 1202s → 159s → 279s（均 < 1800s，30 分钟上界成立）；remaining = failed 4 + never 7。
+
+- **4 条 FAILED 根因（只读端点 TCP 探测）**：`es_innodealing_conn` 172.16.1.1:9200 **CLOSED**、
+  `es_intl_conn` 172.16.1.1:9300 **CLOSED**、`es_onshore_conn` 172.16.50.57:9200 **CLOSED**、
+  `rocketmq_intl_conn` 9876 **OPEN** 但 NameServer 扫描 30s 超时——网络/服务侧或 ACL，任何刷新节奏都改变不了。
+- **7 条 never**：无扫描器产品（CANAL/DINGTALK/KETTLEPACK/ORACLE/OSS/SQLSERVER 类），属产品覆盖缺口。
+- **census 扫描并发期偶发 >2s**：00:59–01:03 三次 `-32004`；2.0.170 加 15s 短缓存（单飞、按 key 身份+作用域+参数分桶，
+  刷新后失效，cache.hit/ageMs 如实回显）。单次仍超软预算时按既有契约转异步（taskId + tasks/get），不是挂起。
+
 ### PARTIAL 口径修正（2.0.167/168，2026-11-26）
 
 写入侧只在 SUCCESS 更新 `last_success_at`；读取侧若也要求它非空，**PARTIAL（部分成功）永远显旧**——
