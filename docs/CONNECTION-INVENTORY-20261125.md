@@ -58,19 +58,16 @@ mindmap
       qa KETTLEPACK kettlepack_onshore_con
 ```
 
-## ⚠ 可达性口径（必读）
+## ⚠ 可达性与零资源结论（2026-11-25 批量实测）
 
-本清册 **329/329** 连接的 `lastVerifiedAt` 均为空——**从未执行过连通性校验**，因此
-`connectivityStatus` 全为 `NOT_VERIFIED`。表里的「健康态」是**目录健康**
-（由解析状态/凭据状态/权限证明派生），**不等于「连接可达」**。
+**可达性（测试域 214 条全部跑过只读校验）**：可达 **170** ／ 不可达 **31** ／ 无只读校验器 **10**
+（CANAL/DINGTALK/KETTLEPACK/ORACLE/OSS/SQLSERVER）／ 认证失败 1 ／ 权限受限 2。
+生产 115 条按底线**拒绝校验**，保持「未校验」。健康态是目录派生值，**不等于可达**。
 
-- `reachable=true/false` 只在确实校验过时才有意义；从未校验时是 `null`（不是「不可达」）。
-- MCP 侧已把这三个事实分开：`infra_connections.related` 回包带
-  `connectivityStatus` / `lastVerifiedAt` / `healthState` / `reachable` / `reachabilityNote`。
-- 要得到真实可达性：在控制台对连接执行「校验」，或由 Agent 调
-  `infra_connections.verify`（只读探针，**生产连接会被拒绝**）；产生 `lastVerifiedAt` 后重跑本清册。
-- **2026-11-25 已实测一条**：qa `ELASTICSEARCH es_excel_conn` → `REACHABLE`（探针 17ms），
-  之后 `lastVerifiedAt=2026-11-25T09:37:10Z`、`reachable=true`。其余 328 条仍未校验。
+**零资源结论（25 条）**：全部集中在**没有资源扫描器/资源模型**的产品
+（CANAL 3 / DINGTALK 3 / KETTLEPACK 3 / ORACLE 3 / OSS 6 / SQLSERVER 3），
+再加上 3 条 ES + 1 条 ROCKETMQ 需单独复核（同产品其他连接有资源）。
+其中 **ORACLE / SQLSERVER 是数据库产品却没有登记扫描来源——属真实覆盖缺口，值得补源**。
 
 ## 纯文本版
 ```
