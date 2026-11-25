@@ -311,6 +311,48 @@ console.log('\n=== 关键交互 ===');
   record('平台链接 → 编辑弹窗', elapsed);
 }
 
+/*
+ * 实例聚合视图（2026-11-25）：用户要求「每个可下一步操作的页面交互 ≤2s」。
+ * 这三步都是这个视图里的高频下一步，缺一条就只是「页面能打开」而非「能用」。
+ */
+{
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send('Page.navigate', { url: `${BASE}?budget=${Date.now()}#/connections` });
+  await waitFor(`!!document.querySelector('.connection-view-switch')`);
+  const started = Date.now();
+  await evalJs(`(() => {
+    const label = [...document.querySelectorAll('.connection-view-switch .ant-segmented-item-label')]
+      .find((el) => (el.textContent || '').split(' ').join('').includes('实例聚合'));
+    if (!label) return false;
+    label.click();
+    return true;
+  })()`);
+  let elapsed = await waitFor(`(() => {
+    const cards = document.querySelectorAll('.connection-instance-card');
+    if (cards.length === 0) return false;
+    const body = (cards[0].innerText || '').trim();
+    return body.length > 10 && !document.querySelector('.connection-instances-bar .ant-spin-spinning');
+  })()`);
+  record('连接中心 → 实例聚合视图', elapsed);
+
+  const expandStart = Date.now();
+  await evalJs(`document.querySelector('.connection-instance-head')?.click()`);
+  elapsed = await waitFor(`document.querySelectorAll('.connection-instance-child').length > 0`);
+  record('实例卡 → 展开附属配置', elapsed);
+
+  await evalJs(`(() => {
+    const btn = [...document.querySelectorAll('.connection-instance-child-actions button')]
+      .find((b) => (b.textContent || '').split(' ').join('').includes('详情'));
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`);
+  elapsed = await waitFor(`(() => { const d=document.querySelector('.ant-drawer-open'); return !!d && (d.innerText||'').trim().length > 80 && !d.querySelector('.ant-spin-spinning'); })()`);
+  record('实例子行 → 详情抽屉', elapsed);
+  await evalJs(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+  await sleep(300);
+}
+
 ws.close();
 try { await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${page.id}`); } catch { /* ignore */ }
 const failed = results.filter((r) => !r.ok);
