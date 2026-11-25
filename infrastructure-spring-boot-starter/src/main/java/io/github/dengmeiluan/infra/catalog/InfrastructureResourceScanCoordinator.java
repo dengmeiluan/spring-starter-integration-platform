@@ -68,8 +68,8 @@ public class InfrastructureResourceScanCoordinator {
         this(scannerRegistry, catalogService, createExecutor(workerCount(properties)),
                 clock, timeoutMillis(properties), runtime, resourceCountMaintainer,
                 properties.getResourceCatalog() == null
-                        ? 1800 : properties.getResourceCatalog()
-                                .getScanStructureSkipTtlSeconds());
+                        ? 1800 : effectiveBatchReuseTtlSeconds(
+                                properties.getResourceCatalog()));
     }
 
     InfrastructureResourceScanCoordinator(
@@ -675,6 +675,17 @@ public class InfrastructureResourceScanCoordinator {
             throw new IllegalArgumentException("Infrastructure properties are required");
         }
         return Math.max(1, properties.getResourceCatalog().getMaxConcurrentSources());
+    }
+
+    /**
+     * 批次复用 TTL：scan-batch-reuse-ttl-seconds &gt; 0 时以它为准（新鲜度上界开关），
+     * 否则沿用 scan-structure-skip-ttl-seconds（历史行为）。
+     */
+    private static long effectiveBatchReuseTtlSeconds(
+            InfrastructureModuleProperties.ResourceCatalog catalog) {
+        return catalog.getScanBatchReuseTtlSeconds() > 0
+                ? catalog.getScanBatchReuseTtlSeconds()
+                : catalog.getScanStructureSkipTtlSeconds();
     }
 
     private static long timeoutMillis(InfrastructureModuleProperties properties) {

@@ -37,6 +37,12 @@ public class InfrastructureResourceScanScheduler {
     private final InfrastructureCatalogRuntime runtime;
     /** T14：退避中来源的跳过判定（scan_state 读侧）。 */
     private final io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper scanStateMapper;
+    /**
+     * 2026-11-25：有界并行派发。串行扫全量时生产要等 qa/uat 的全部来源跑完（实测 10 分钟仍停在 qa），
+     * 无法在 30 分钟内覆盖生产。这里用与 max-concurrent-sources 同大小的池并行派发——
+     * 峰值并发仍受该配置约束（不新增对中间件的压力），只是不再排队串行。
+     */
+    private final java.util.concurrent.ExecutorService scanDispatcher;
 
     public InfrastructureResourceScanScheduler(
             InfrastructureModuleProperties properties,
@@ -53,6 +59,26 @@ public class InfrastructureResourceScanScheduler {
         this.coordinator = coordinator;
         this.runtime = runtime;
         this.scanStateMapper = scanStateMapper;
+        int parallelism = Math.max(1, properties.getResourceCatalog() == null
+                ? 4 : properties.getResourceCatalog().getMaxConcurrentSources());
+        this.scanDispatcher = java.util.concurrent.Executors.newFixedThreadPool(
+                parallelism, new java.util.concurrent.ThreadFactory() {
+                    private final java.util.concurrent.atomic.AtomicInteger seq =
+                            new java.util.concurrent.atomic.AtomicInteger();
+
+                    @Override
+                    public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable,
+                                "infrastructure-scan-dispatch-" + seq.incrementAndGet());
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                });
+    }
+
+    @javax.annotation.PreDestroy
+    void shutdownDispatcher() {
+        scanDispatcher.shutdownNow();
     }
 
     // 1.0.8：initialDelay 可配（默认 0 保持产线启动即扫）——本地/调试栈可调大跳过首轮，
@@ -263,16 +289,19 @@ public class InfrastructureResourceScanScheduler {
         if (catalog == null || !catalog.isEnabled()) {
             return;
         }
-        List<String> environments = new ArrayList<>(NON_PRODUCTION_ENVIRONMENTS);
-        // Read-only observation is a second, independent reason to walk production.
+        // 2026-11-25：生产排最前——用户要求生产元数据 30 分钟内刷新；每轮先派发生产来源，
+        // 再跑测试域。生产仍是只读观测（写底线不变）。
+        List<String> environments = new ArrayList<>();
         if (catalog.isProductionEnabled() || catalog.isProductionObservationEnabled()) {
             environments.add("prod");
         }
+        environments.addAll(NON_PRODUCTION_ENVIRONMENTS);
         // T14：退避中来源一次查出，全轮共享跳过（避免每源一次点查）
         List<String> blockedKeys = scanStateMapper.selectBackoffBlockedSourceKeys(
                 runtime.origin(), java.time.LocalDateTime.now());
         Set<String> backoffBlocked = blockedKeys == null
                 ? Collections.emptySet() : new HashSet<>(blockedKeys);
+        java.util.List<PendingScan> pending = new ArrayList<>();
         for (String environment : environments) {
             for (InfrastructureProductType productType : InfrastructureProductType.values()) {
                 if (productionProductDisabled(catalog, environment, productType)) {
@@ -288,19 +317,80 @@ public class InfrastructureResourceScanScheduler {
                         .regionIds(configuredRegions(catalog))
                         .registrationAliases(Collections.emptySet())
                         .build();
-                scanProviders(catalog, scope, productType, requested, backoffBlocked,
-                        bypassReuseCaches);
+                collectProviders(catalog, scope, productType, requested, backoffBlocked,
+                        pending);
+            }
+        }
+        dispatchScans(pending, bypassReuseCaches);
+    }
+
+    /** 一轮待扫来源（发现阶段已过滤退避/非法源）。 */
+    private static final class PendingScan {
+        final InfrastructureSource source;
+        final Set<InfrastructureResourceType> requested;
+        final InfrastructureScanScope scope;
+        final InfrastructureProviderType providerType;
+        final InfrastructureProductType productType;
+
+        PendingScan(InfrastructureSource source, Set<InfrastructureResourceType> requested,
+                    InfrastructureScanScope scope, InfrastructureProviderType providerType,
+                    InfrastructureProductType productType) {
+            this.source = source;
+            this.requested = requested;
+            this.scope = scope;
+            this.providerType = providerType;
+            this.productType = productType;
+        }
+    }
+
+    /**
+     * 有界并行执行本轮待扫来源：峰值并发 = max-concurrent-sources（默认 4），
+     * 与协调器工作池同大——并行不放大对中间件的压力，只消除「生产排在测试域后面」的串行等待。
+     */
+    private void dispatchScans(java.util.List<PendingScan> pending, boolean bypassReuseCaches) {
+        if (pending.isEmpty()) {
+            return;
+        }
+        java.util.List<java.util.concurrent.Future<?>> futures = new ArrayList<>(pending.size());
+        for (final PendingScan task : pending) {
+            futures.add(scanDispatcher.submit(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (bypassReuseCaches) {
+                            coordinator.markManualRefresh(task.source);
+                        }
+                        coordinator.scanAndReconcile(task.source, task.requested);
+                    } catch (RuntimeException exception) {
+                        logScanFailure(task.scope, task.providerType, task.productType,
+                                errorCode(exception));
+                    }
+                }
+            }));
+        }
+        for (java.util.concurrent.Future<?> future : futures) {
+            try {
+                future.get();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (java.util.concurrent.ExecutionException execution) {
+                Throwable cause = execution.getCause() == null
+                        ? new RuntimeException(execution) : execution.getCause();
+                log.warn("Infrastructure scan dispatcher failure errorCode={}",
+                        errorCode(cause instanceof RuntimeException
+                                ? (RuntimeException) cause : new RuntimeException(cause)));
             }
         }
     }
 
-    private void scanProviders(
+    private void collectProviders(
             InfrastructureModuleProperties.ResourceCatalog catalog,
             InfrastructureScanScope scope,
             InfrastructureProductType productType,
             Set<InfrastructureResourceType> requested,
             Set<String> backoffBlocked,
-            boolean bypassReuseCaches) {
+            List<PendingScan> pending) {
         for (InfrastructureSourceProvider provider : providerRegistry.all()) {
             InfrastructureProviderType providerType;
             try {
@@ -336,15 +426,7 @@ public class InfrastructureResourceScanScheduler {
                 if (!safeSource(source, scope, providerType, productType)) {
                     continue;
                 }
-                try {
-                    if (bypassReuseCaches) {
-                        coordinator.markManualRefresh(source);
-                    }
-                    coordinator.scanAndReconcile(source, requested);
-                } catch (RuntimeException exception) {
-                    logScanFailure(scope, providerType, productType, errorCode(exception));
-                    // A failed source must not prevent the remaining configured sources.
-                }
+                pending.add(new PendingScan(source, requested, scope, providerType, productType));
             }
         }
     }

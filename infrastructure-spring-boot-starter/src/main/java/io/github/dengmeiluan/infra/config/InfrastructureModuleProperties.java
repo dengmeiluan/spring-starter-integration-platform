@@ -277,6 +277,14 @@ public class InfrastructureModuleProperties {
         private boolean selfHealSearchProjection = false;
         /** 2026-09-14 GC 治理：结构签名未变时跳过列/索引重枚举的 TTL 秒数；<=0 关闭跳过。 */
         private int scanStructureSkipTtlSeconds = 1800;
+        /**
+         * 2026-11-25：批次复用 TTL 秒数（每源「多久最多真扫一次」）。>0 覆盖默认值，
+         * &lt;=0 沿用 {@link #scanStructureSkipTtlSeconds}（历史行为）。
+         * 关键：这是「元数据新鲜度上界」的唯一开关——设为 1800 即保证同一来源
+         * （含生产只读观测）最迟 30 分钟内真扫一次；结构枚举仍按
+         * scan-structure-skip-ttl-seconds（默认/宿主 7200）跳过，不会因此加重列/索引重读。
+         */
+        private int scanBatchReuseTtlSeconds = -1;
         /** 2026-11-25：周期「陈旧来源定向刷新」开关（默认关，宿主显式开启）。 */
         private boolean staleRefreshEnabled = false;
         /** 周期陈旧刷新的间隔毫秒（fixedDelay；默认 10 分钟）。 */

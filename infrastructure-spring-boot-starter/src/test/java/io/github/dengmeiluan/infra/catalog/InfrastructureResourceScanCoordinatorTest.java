@@ -1142,10 +1142,22 @@ class InfrastructureResourceScanCoordinatorTest {
 
         InfrastructureResourceScanCoordinator coordinator = mock(
                 InfrastructureResourceScanCoordinator.class);
-        when(coordinator.scanAndReconcile(any(), any()))
-                .thenThrow(new IllegalStateException(
-                        "synthetic raw coordinator endpoint password"))
-                .thenReturn(successBatch());
+        // 2026-11-25 并行派发：不能再用「第一次抛、第二次成功」的调用顺序桩——
+        // 两个来源并发执行，顺序不稳定。改为按 sourceKey 决定：a 失败、b 成功。
+        when(coordinator.scanAndReconcile(any(), any())).thenAnswer(
+                new org.mockito.stubbing.Answer<InfrastructureScanBatch>() {
+                    @Override
+                    public InfrastructureScanBatch answer(org.mockito.invocation.InvocationOnMock inv)
+                            throws Throwable {
+                        InfrastructureSource source = inv.getArgument(0);
+                        if (source != null && source.getSourceKey() != null
+                                && source.getSourceKey().endsWith("-a")) {
+                            throw new IllegalStateException(
+                                    "synthetic raw coordinator endpoint password");
+                        }
+                        return successBatch();
+                    }
+                });
         InfrastructureResourceScanScheduler scheduler = scheduler(properties,
                 Arrays.asList(typeFailureProvider, failingProvider, sourceProvider), coordinator);
         typeFailureProvider.providerTypeFailure = new IllegalStateException(
@@ -1165,10 +1177,14 @@ class InfrastructureResourceScanCoordinatorTest {
         ArgumentCaptor<InfrastructureSource> sourceCaptor =
                 ArgumentCaptor.forClass(InfrastructureSource.class);
         verify(coordinator, times(2)).scanAndReconcile(sourceCaptor.capture(), any());
-        assertEquals(Arrays.asList("sensitive-source-key-a", "sensitive-source-key-b"),
-                sourceCaptor.getAllValues().stream()
+        // 并行派发后调用顺序不定；本用例断言的是「两个来源都被扫到」，
+        // 顺序敏感会把正确实现判红（实测 a/b 反序）。
+        java.util.List<String> scannedKeys = new ArrayList<>(sourceCaptor.getAllValues().stream()
                 .map(InfrastructureSource::getSourceKey)
                 .collect(java.util.stream.Collectors.toList()));
+        java.util.Collections.sort(scannedKeys);
+        assertEquals(Arrays.asList("sensitive-source-key-a", "sensitive-source-key-b"),
+                scannedKeys);
         assertTrue(messages.contains("Infrastructure provider type lookup failed "
                 + "environment=dev product=MYSQL status=FAILED errorCode=INTERNAL_ERROR"));
         assertTrue(messages.contains("Infrastructure source discovery failed "

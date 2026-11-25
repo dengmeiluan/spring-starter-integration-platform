@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 增强（2.0.165 全量扫描有界并行 + 生产优先 · 2026-11-25）
+
+- **串行瓶颈**：调度按 dev→qa→uat→prod 顺序同步扫，实测 10 分钟仍停在 qa（qa 的 4 万表库单源耗时长），
+  生产 `min scanAge≈5208s` 完全没轮到——「生产 30 分钟刷新」不可能。
+- 改为**有界并行派发**：`infra-scan-dispatch-*` 池大小 = `max-concurrent-sources`（默认 4），
+  与协调器工作池同大，峰值并发不增（不放大中间件压力），只消除排队等待；**生产环境排最前**。
+- **批次复用 TTL 独立**：新增 `scan-batch-reuse-ttl-seconds`（≤0 沿用结构跳过 TTL，历史行为）。
+  设为 1800 即「同一来源（含生产只读观测）最迟 30 分钟真扫一次」；结构枚举仍由
+  `scan-structure-skip-ttl-seconds`（宿主 7200）跳过——新鲜度上界与列/索引重读解耦。
+- 测试修正：`schedulerLogsSanitizedRuntimeFailuresAndContinuesLaterWork` 原按「第 1 次抛、第 2 次成功」
+  的调用顺序桩与 a/b 顺序断言，并行下不稳定；改为按 sourceKey 桩 + 顺序无关断言（断言意图不变）。
+
 ### 增强（2.0.162 周期陈旧元数据刷新 · 2026-11-25）
 
 - 新增 `InfrastructureStaleRefreshSchedule`：按 `stale-refresh-fixed-delay-millis`（默认 10min）
