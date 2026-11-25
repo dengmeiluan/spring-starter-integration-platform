@@ -488,8 +488,8 @@ public class InfrastructureResourceCatalogServiceImpl
                 continue;
             }
             String tier = null;
-            String familyKey = String.valueOf(row.getProductType()) + ' '
-                    + String.valueOf(row.getParentPath()) + ' ' + match.getLogicalName();
+            String familyKey = String.valueOf(row.getProductType()) + (char) 0
+                    + String.valueOf(row.getParentPath()) + (char) 0 + match.getLogicalName();
             Integer siblingCount = siblingCounts.get(familyKey);
             if (siblingCount == null) {
                 siblingCount = Integer.valueOf(catalogMapper.countConfirmedShardSiblings(
