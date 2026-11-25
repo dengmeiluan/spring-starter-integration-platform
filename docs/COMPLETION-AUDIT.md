@@ -66,7 +66,7 @@
 | 交付物 | 位置 |
 |---|---|
 | Excel（9 表：逐连接元数据组成/资源生成核对/元数据组成汇总 + 原 5 表 + census 复现页） | `D:/idea_project/connection-inventory/连接资源清册_全环境_20261125.xlsx`、`…_20261125.xlsx` |
-| 思维导图（Mermaid + 文本树 + MCP 契约） | `docs/CONNECTION-INVENTORY-20261125.md` |
+| 思维导图（Mermaid + 文本树 + MCP 契约） | `docs/audits/CONNECTION-INVENTORY-20261125.md` |
 | 能力契约 | `docs/MCP.md`（§4 工具面、§10 问题速查、异步/取消、作用域） |
 | 审计流水 | `docs/FULL-STACK-AUDIT.md`（§0.11–§0.2x，含每轮生产实测数字） |
 

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Popover, Typography } from 'antd';
+import { Button, Popconfirm, Popover, Typography } from 'antd';
 import SemanticTag from '../../components/SemanticTag';
+import { notify } from '../../components/NoticeHost';
 import { RelativeTime } from '../../utils/RelativeTime';
 import { formatDateTime, formatDuration } from '../../utils/datetime';
 import {
   getInfrastructureResourceOptions,
+  refreshStaleSources,
 } from '../../api/infrastructure';
 import type {
   InfrastructureResourceScanCoverageVO,
@@ -57,7 +59,13 @@ const formatCoverageClock = (epoch: number): string => {
  * 本会话从未打开过本页（懒加载分块未拉）时发生的刷新不会被记录，快照区显示
  * 诚实空态而非假装全知。
  */
-export default function ScanTimeline({ sources }: { sources: ResourceSourceDescriptor[] }) {
+export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: {
+  sources: ResourceSourceDescriptor[];
+  /** 只在 key 持 `infra:resource-locator:refresh` 时露出「刷新陈旧」入口。 */
+  canRefresh?: boolean;
+  /** 刷新成功后通知宿主页重读来源目录（徽标/概况随之更新）。 */
+  onSourcesChanged?: () => void;
+}) {
   // 失败细节来自 options 端点的 scanCoverage（sources 端点无 errorCode——后端 VO 实读）。
   // 聚合查询失败/无可见来源/单源部署时后端下发 null：降级为「悬停细节缺失」，
   // 主读数不受影响（走 sources 本地聚合）。60s 服务端缓存，成本一次 GET。
@@ -90,6 +98,42 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
     const timer = window.setInterval(fetchCoverage, 60_000);
     return () => { window.clearInterval(timer); };
   }, [fetchCoverage]);
+
+  /*
+   * 2026-11-25（2.0.161）「刷新陈旧」：定时轮扫关闭或节奏拉长时，元数据会整体变旧
+   * （生产实测 oldest ≈92 天）。全量重扫是无差别压力，逐条盲刷答不了「哪条旧」——
+   * 让用户在这里按「超过 30 分钟未成功 / 从未成功」选最旧的一小批重扫。
+   * 生产来源永不被触发（服务端 MCP/REST 两层只接受 dev/qa/uat）；单飞，重叠 409。
+   * 进行中必须可见（按钮 loading），完成后重读来源目录与覆盖读数，不留下「点没点动」的疑问。
+   */
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshStale = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const result = await refreshStaleSources();
+      const parts = [
+        result.selected === 0
+          ? '没有超过 30 分钟未成功的测试域来源'
+          : `已重扫 ${result.selected} 个来源：成功 ${result.refreshed} · 部分 ${result.partial} · 失败 ${result.failed}`,
+      ];
+      if (result.skippedBackoff > 0) {
+        parts.push(`退避中跳过 ${result.skippedBackoff} 个`);
+      }
+      if (result.truncated) {
+        parts.push('还有更多陈旧来源，可再次刷新');
+      }
+      notify(parts.join('；'), { tone: result.failed > 0 ? 'warning' : 'success' });
+      if (result.selected > 0) {
+        onSourcesChanged?.();
+        fetchCoverage();
+      }
+    } catch (error) {
+      notify(`刷新陈旧来源失败：${error instanceof Error ? error.message : '请稍后重试'}`,
+        { tone: 'warning' });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [fetchCoverage, onSourcesChanged]);
 
   // 失败优先（任务2）：偏好键 infra.scan.failedFirst.v1（'1'/'0'，未设置=目录序）。
   // 写入在 toggle updater 内（ResourceDistributionDrawers.useListExpandedPreference
@@ -325,6 +369,17 @@ export default function ScanTimeline({ sources }: { sources: ResourceSourceDescr
               最后更新 {formatCoverageClock(coverageUpdatedAt)}
             </span>
           </span>
+        ) : null}
+        {canRefresh ? (
+          <Popconfirm
+            title="刷新陈旧来源"
+            description="只重扫元数据超过 30 分钟未成功的测试域来源（最旧优先，最多 5 个）；生产来源不会被触发。"
+            okText="开始刷新"
+            cancelText="取消"
+            onConfirm={() => { void refreshStale(); }}
+          >
+            <Button type="text" size="small" loading={refreshing}>刷新陈旧</Button>
+          </Popconfirm>
         ) : null}
         <Popover
           trigger="click"

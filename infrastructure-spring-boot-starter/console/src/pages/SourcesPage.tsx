@@ -389,6 +389,8 @@ function SourcesRuleList({ rules, sourceId, onLookup, onLookupResources }: {
 export default function SourcesPage() {
   const navigate = useNavigate();
   const canView = useAuthStore((state) => state.hasPermission(VIEW_PERMISSION));
+  // 2026-11-25：扫描态势「刷新陈旧」是测试域重扫动作，只对持 refresh 权限的会话露出。
+  const canRefresh = useAuthStore((state) => state.hasPermission('infra:resource-locator:refresh'));
   const sessionExpired = useAuthStore((state) => state.sessionExpired);
   // 权限三态（同平台链接页）：未加载不报「无权限」，加载失败报「状态不可用」
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
@@ -943,7 +945,13 @@ export default function SourcesPage() {
       {/* 2026-11-21 扫描态势区：定时轮扫从黑箱到可见（逐源徽标/覆盖读数/手动刷新
           本地快照回看）。单源降级态（无来源目录）不渲染——那里整页是接入指引，
           态势没有可依附的来源面。 */}
-      {ordered.length ? <ScanTimeline sources={ordered} /> : null}
+      {ordered.length ? (
+        <ScanTimeline
+          sources={ordered}
+          canRefresh={canRefresh}
+          onSourcesChanged={() => { void load(); }}
+        />
+      ) : null}
 
       {loading && !ordered.length ? (
         <div className="sources-skeleton">

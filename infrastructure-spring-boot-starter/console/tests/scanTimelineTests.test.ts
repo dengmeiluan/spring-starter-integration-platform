@@ -345,8 +345,14 @@ test('SourcesPage 接线：态势区挂载在有来源目录的门内', () => {
   );
   assert.match(
     sourcesPageSource,
-    /ordered\.length \? <ScanTimeline sources=\{ordered\} \/> : null/,
+    /ordered\.length \? \(\s*<ScanTimeline[\s\S]*?sources=\{ordered\}[\s\S]*?\/>\s*\) : null/,
     '态势区未挂载，或不在「有来源目录」门内（单源降级态不渲染态势）',
+  );
+  // 2026-11-25（2.0.161）：刷新陈旧是测试域重扫动作——入口只在持 refresh 权限的会话露出。
+  assert.match(
+    sourcesPageSource,
+    /canRefresh=\{canRefresh\}/,
+    '刷新陈旧入口必须按 infra:resource-locator:refresh 权限装配（不能对无权重放）',
   );
 });
 

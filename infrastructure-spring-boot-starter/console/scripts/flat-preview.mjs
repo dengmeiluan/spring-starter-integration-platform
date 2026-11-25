@@ -179,6 +179,42 @@ function mutate(method, path, body, search) {
 
   /* ── 2026-11-24：资源中心写动作（预览里真生效，不是回 null 的死按钮）── */
   if (method === 'POST' && path.endsWith('/resource-locator/refresh-single')) return 'SUCCESS';
+  /* 2026-11-25（2.0.161）刷新陈旧来源：预览站在示例来源上给出同名回执（不改服务端事实）。
+     只挑示例里最旧的两条、环境取规则里的测试域值——绝不冒充触发过生产来源。 */
+  if (method === 'POST' && path.endsWith('/resource-locator/refresh-stale')) {
+    const cap = Math.max(1, Math.min(Number(body?.maxSources) || 5, 2));
+    const picked = (RESOURCE_SOURCES_MOCK?.sources || [])
+      .slice()
+      .sort((a, b) => String(a.lastSuccessAt || '').localeCompare(String(b.lastSuccessAt || '')))
+      .slice(0, cap);
+    const testEnv = (source) => {
+      const rule = (source.rules || []).find((entry) => entry.field === 'environment');
+      const values = Array.isArray(rule?.value) ? rule.value : [rule?.value];
+      return values.find((value) => value === 'qa' || value === 'uat' || value === 'dev') || 'qa';
+    };
+    const rows = picked.map((source) => ({
+      sourceKey: source.sourceId,
+      environment: testEnv(source),
+      productType: null,
+      ageSeconds: null,
+      neverScanned: false,
+      outcome: body?.dryRun ? 'PLANNED' : 'SUCCESS',
+    }));
+    return {
+      windowSeconds: Number(body?.olderThanSeconds) || 1800,
+      environments: ['dev', 'qa', 'uat'],
+      dryRun: Boolean(body?.dryRun),
+      candidates: rows.length,
+      selected: rows.length,
+      truncated: false,
+      refreshed: body?.dryRun ? 0 : rows.length,
+      partial: 0,
+      failed: 0,
+      skippedFresh: Math.max(0, (RESOURCE_SOURCES_MOCK?.sources || []).length - rows.length),
+      skippedBackoff: 0,
+      rows,
+    };
+  }
   if (method === 'POST' && path.endsWith('/resource-locator/console-link')) {
     return { url: `https://console.example.com/#/resource/${encodeURIComponent(body?.resourceKey || 'res-001')}` };
   }

@@ -1620,6 +1620,48 @@ export function refreshInfrastructureResourceSingle(resourceKey: string) {
   );
 }
 
+/**
+ * 2026-11-25（2.0.161）：陈旧来源定向刷新。
+ *
+ * <p>只重扫**元数据过窗口 / 从未成功**的测试域来源，最旧优先限量——不是全量重扫，
+ * 也不是逐条盲刷；退避中的失败源由服务端跳过。生产来源永不被触发
+ * （MCP/REST 两层都只接受 dev/qa/uat）。</p>
+ */
+export interface InfrastructureStaleRefreshResult {
+  windowSeconds: number;
+  environments: string[];
+  dryRun: boolean;
+  candidates: number;
+  selected: number;
+  truncated: boolean;
+  refreshed: number;
+  partial: number;
+  failed: number;
+  skippedFresh: number;
+  skippedBackoff: number;
+  rows: Array<{
+    sourceKey: string;
+    environment: string | null;
+    productType: string | null;
+    ageSeconds: number | null;
+    neverScanned: boolean;
+    outcome: string;
+  }>;
+}
+
+export function refreshStaleSources(
+  params: { olderThanSeconds?: number; maxSources?: number } = {},
+) {
+  return request.post<unknown, InfrastructureStaleRefreshResult>(
+    '/infrastructure/resource-locator/refresh-stale',
+    {
+      olderThanSeconds: params.olderThanSeconds ?? 1800,
+      maxSources: params.maxSources ?? 5,
+    },
+    { suppressGlobalError: true, timeout: LONG_TASK_TIMEOUT_MS },
+  );
+}
+
 export function getInfrastructureConsumerGroupDetail(resourceKey: string) {
   return request.get<unknown, InfrastructureResourceDefinitionVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/consumer-group-detail`,
