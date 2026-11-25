@@ -21,6 +21,13 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.137 数组筛选兼容 · 2026-11-25）
+
+- **2.0.136 的 REST 白名单会误拒前端自己的数组筛选**：axios 1.x 默认把数组序列化为
+  `productTypes[]=A&productTypes[]=B`，Spring `@RequestParam Map` 保留方括号键名
+  （MockMvc 实测确认值仍能绑进 DTO）。白名单现同时接受 `productTypes[]`/`environments[]`，
+  并加真实 MVC 绑定测试钉住「方括号形式必须 200 且值真的进 DTO」。
+
 ### 新增/修复（2.0.136 实例筛选参数 fail-closed · 2026-11-25）
 
 - **REST `GET /connections/instances` 的未知 query 参数此前被静默忽略**：`@JsonAnySetter`

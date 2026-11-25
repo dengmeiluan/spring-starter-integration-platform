@@ -146,12 +146,20 @@ public class InfrastructureConnectionController {
     private static final java.util.Set<String> INSTANCE_QUERY_PARAMS = new java.util.HashSet<String>(
             java.util.Arrays.asList("productTypes", "environments", "keyword", "pageNum", "pageSize"));
 
+    /**
+     * 数组参数的两种合法写法都要放行：axios 1.x 默认序列化成 {@code productTypes[]=A}，
+     * 此时 Spring 的 {@code @RequestParam Map} 会把键名保留为 {@code "productTypes[]"}。
+     * 只认裸名会把**前端自己的筛选请求**判成非法参数（2026-11-25 用 axios.getUri 实测）。
+     */
+    private static final java.util.Set<String> INSTANCE_ARRAY_PARAMS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("productTypes[]", "environments[]"));
+
     private static void rejectUnknownInstanceParams(Map<String, String> allParams) {
         if (allParams == null) {
             return;
         }
         for (String name : allParams.keySet()) {
-            if (!INSTANCE_QUERY_PARAMS.contains(name)) {
+            if (!INSTANCE_QUERY_PARAMS.contains(name) && !INSTANCE_ARRAY_PARAMS.contains(name)) {
                 // 走既有 INVALID_REQUEST 域码（400 + errorCode），与绑定异常同一出口；
                 // 不直接抛 IllegalArgumentException（无 handler → 500）。
                 throw new io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException(
