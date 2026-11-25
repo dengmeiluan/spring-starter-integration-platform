@@ -2128,6 +2128,28 @@ html[data-theme='dark'] .infra-saved-view-menu {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* 实例动作行：默认只占 22px（卡片主行已 40px），不把实例列表撑高。
+   桌面悬停/聚焦才显；触屏（≤640）恒显——没有 hover 的设备不能藏动作。 */
+.connection-instance-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: -4px 8px 2px 0;
+  min-height: 22px;
+}
+.connection-instance-actions .ant-btn {
+  height: 22px;
+  padding: 0 4px;
+  font-size: var(--infra-font-size-tag);
+  opacity: 0;
+  transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.connection-instance-card:hover .connection-instance-actions .ant-btn,
+.connection-instance-actions .ant-btn:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .connection-instance-actions .ant-btn { opacity: 1; }
+}
 .connection-instance-children {
   list-style: none;
   margin: 0;

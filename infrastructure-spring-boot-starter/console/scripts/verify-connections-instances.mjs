@@ -53,6 +53,16 @@ for (let i = 0; i < 30; i += 1) { await sleep(200); cards = Number(await ev(`doc
 rec('实例卡片渲染', cards > 0, `cards=${cards}`);
 rec('汇总两个粒度都显示', await ev(`(() => { const t = document.querySelector('.connection-instances-summary')?.textContent || ''; return t.includes('个实例') && t.includes('条连接配置'); })()`));
 rec('首卡计数可见', await ev(`(() => (document.querySelector('.connection-instance-count')?.textContent || '').includes('条配置'))()`));
+// 用户高频诉求「实例链接发我」：实例卡必须能一键复制坐标（走 manualCopy 兜底链）。
+// 悬停才显的按钮用 JS click 触发——测的是动作可用性，不是 hover 样式。
+const copyBtn = await ev(`(() => { const b = [...document.querySelectorAll('.connection-instance-actions button')].find((x) => (x.textContent || '').split(' ').join('').includes('复制坐标')); if (!b) return null; const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+rec('实例卡有「复制坐标」动作', Boolean(copyBtn));
+await ev(`(() => { const b = [...document.querySelectorAll('.connection-instance-actions button')].find((x) => (x.textContent || '').split(' ').join('').includes('复制坐标')); if (b) b.click(); return true; })()`);
+await sleep(500);
+const copyFeedback = await ev(`(() => { const t = document.body.innerText || ''; return t.includes('实例坐标') || Boolean(document.querySelector('.manual-copy-drawer, .ant-drawer-open')); })()`);
+rec('复制坐标有可见回执（toast 或手动复制窗）', copyFeedback);
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+await sleep(300);
 
 const head = await ev(`(() => { const el = document.querySelector('.connection-instance-head'); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.x + 40), y: Math.round(r.y + r.height / 2) }; })()`);
 await clickAt(head);

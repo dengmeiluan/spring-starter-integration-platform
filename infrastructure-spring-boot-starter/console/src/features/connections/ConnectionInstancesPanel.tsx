@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Pagination, Select, Tag, Tooltip, Typography } from 'antd';
-import { DownOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CopyOutlined, DownOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import SearchBox from '../../components/SearchBox';
 import {
@@ -11,6 +11,8 @@ import {
   type InfrastructureConnectionVO,
 } from '../../api/infrastructure';
 import { isRequestCancelled } from '../../api/apiError';
+import { notify } from '../../components/NoticeHost';
+import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
 import { buildConfigCenterUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 import { CONNECTION_TO_CONFIG_FROM } from './connectionColumnRenderers';
 
@@ -90,6 +92,26 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
       }
       return next;
     });
+  }, []);
+
+  /**
+   * 「实例链接发我」是用户最常问的一句——实例卡必须能一键复制坐标。
+   * 走全站 manualCopy 兜底链（HTTP 非安全上下文嵌 iframe 下 navigator.clipboard
+   * 不存在，裸 writeText 是静默无操作）。
+   */
+  const copyInstanceCoordinate = useCallback(async (instance: InfrastructureConnectionInstanceVO) => {
+    const parts = [instance.instanceName, instance.instanceId, instance.endpointSummary]
+      .map((v) => (v ?? '').trim())
+      .filter(Boolean);
+    const value = parts.join(' · ');
+    if (!value) {
+      notify('该实例暂无可复制的坐标', { tone: 'warning' });
+      return;
+    }
+    const outcome = await copyWithManualFallback(value, '实例坐标');
+    if (outcome !== 'manual') {
+      notify(copiedToastText('实例坐标', value, outcome), { tone: 'success' });
+    }
   }, []);
 
   const openConfigCenter = useCallback((record: InfrastructureConnectionVO) => {
@@ -223,6 +245,7 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
             onToggle={() => toggleGroup(instance.instanceKey)}
             onOpenConnection={onOpenConnection}
             onOpenConfigCenter={openConfigCenter}
+            onCopyCoordinate={copyInstanceCoordinate}
           />
         ))}
       </ul>
@@ -253,12 +276,14 @@ function InstanceCard({
   onToggle,
   onOpenConnection,
   onOpenConfigCenter,
+  onCopyCoordinate,
 }: {
   instance: InfrastructureConnectionInstanceVO;
   expanded: boolean;
   onToggle: () => void;
   onOpenConnection: (record: InfrastructureConnectionVO) => void;
   onOpenConfigCenter: (record: InfrastructureConnectionVO) => void;
+  onCopyCoordinate: (instance: InfrastructureConnectionInstanceVO) => void;
 }) {
   return (
     <li className={`connection-instance-card${instance.unassigned ? ' is-unassigned' : ''}`}>
@@ -287,6 +312,13 @@ function InstanceCard({
           {instance.healthyCount > 0 ? ` · ${instance.healthyCount} 健康` : ''}
         </span>
       </button>
+      <div className="connection-instance-actions">
+        <Tooltip title="复制实例坐标（名称 · 实例 ID · 端点）">
+          <Button type="link" size="small" icon={<CopyOutlined />} onClick={() => onCopyCoordinate(instance)}>
+            复制坐标
+          </Button>
+        </Tooltip>
+      </div>
       {expanded ? (
         <ul className="connection-instance-children">
           {instance.records.map((record) => (
