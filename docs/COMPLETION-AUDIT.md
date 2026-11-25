@@ -12,13 +12,13 @@
 |---|---|
 | 所有页面与下一步交互 ≤2s | `verify-load-budget` **33/33**（六页 1440/390 + 17 个交互；最慢「资源行→详情抽屉」209ms；实例展开 5ms、表结构 Tab 14ms） |
 | 详情/抽屉 ≤2s | 同上 + `verify-quotehub-embed` **31/31**（606 宿主：六页 424–586ms 就绪；实例切换 66ms / 展开 7ms / 子行抽屉 20ms）。**2.0.157 后当前 HEAD 复跑 31/31**：606 首卡/展开 13ms/抽屉 31ms/展开不跳页（cardTop 238→238） |
-| 不同尺寸不抖/不闪 | `verify-jitter` 全过（尺寸往返 drift=0、开合 reversals=0）；`verify-cls` 加载/交互期全 ≤0.1；`verify-breakpoints` **186/186**（390/768/1024/1440/1920/2560 × 六页；1024+ 档「整表横向溢出 ≤16px」，凭据/操作列回到视口） |
-| 布局对齐 | `verify-all-elements` **40/40**（同源资源/配置列逐行 worst=0px、控件中心/chip 高/行尾簇/列左缘）；`audit-alignment`（脚本内计数，作为巡检） |
+| 不同尺寸不抖/不闪 | `verify-jitter` 全过（尺寸往返 drift=0、开合 reversals=0）；`verify-cls` 加载/交互期全 ≤0.1；`verify-breakpoints` **181/181**（当前 HEAD 复跑；390/768/1024/1440/1920/2560 × 六页；1024+ 档「整表横向溢出 ≤16px」，凭据/操作列回到视口） |
+| 布局对齐 | `verify-all-elements` **40/40**（当前 HEAD 复跑：亮/暗 × 390/1440 × 六页；发丝线/焦点/图标/状态点/几何对齐、同源列 worst=0px）；`audit-alignment`（脚本内计数，作为巡检） |
 | 缩减上半部说明高度 | 页头预算 64px，实测 **47–52px**（111 项断点门禁内逐档断言） |
 | 「负责人」列 | 资源主表已移除（`resourceColumns.tsx` 2026-11-23 裁决，注释在案）；详情抽屉仍可查看/编辑（功能保留，不占表宽） |
-| 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（密度/列显隐/列宽/两处折叠，刷新在且可逆）；`verify-narrow-table` 8/8（390 卡片格、抽屉、控件可命中） |
+| 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（当前 HEAD 复跑：密度/列显隐/列宽/资源中心密度 + 两处折叠，刷新在且可逆）；`verify-narrow-table` **8/8**（390 卡片格、抽屉、控件可命中） |
 | 真实交互 | `verify-clicks` **124/124**（含暗色六页、暗色抽屉无白底、reduce-motion 弹层在视口、390 横滑轨/更多筛选/列设置）。**当前 HEAD（含 cca24901）clean worktree 复跑**：load-budget 33/33（全部 ≤2s）、breakpoints 181/181、clicks 124/124 |
-| 深色与 WCAG | `verify-theme-contrast` **68/68**（34 面 × 亮暗）；`verify-dark-surfaces` **47/47**；`verify-keyboard-targets` **24/24**（首屏不抢焦、聚焦单边、≥24px、可 Tab）；`verify-reflow-zoom` **12/12**（320 重排 + 200% 缩放） |
+| 深色与 WCAG | `verify-theme-contrast` **68/68**（34 面 × 亮暗，当前 HEAD 复跑）；`verify-dark-surfaces` **47/47**；`verify-keyboard-targets` **24/24**（首屏不抢焦、聚焦单边、≥24px、可 Tab）；`verify-reflow-zoom` **12/12**（320 重排 + 200% 缩放） |
 | 页面请求可取消 | `verify-cancel` **14/14**（服务端观测连接断开 canceled≥1、换页真 abort、不误报失败）；实现：`console/src/api/request.ts` 的 navigation-abort + `readOnlyPost` |
 
 ## 2. 后端：四中心与数据面
@@ -85,7 +85,8 @@
    **在服务端观测连接关闭**（canceled≥1）证明，不是只收起 loading；取消实现走统一 `request.ts`
    （navigation-abort + readOnlyPost），与后端类型无关。未做的是「真实宿主日志侧再观测一次」——
    属证据冗余，不改变能力结论（MCP 侧同链路已生产实测 CANCELLED）。
-5. **并行会话前端改动**（`wechat-flat.css` 等未提交）未纳入本轮验收；已提交的 `97b513b0` 已全绿验收。
+5. **并行会话在途前端改动**：已提交的 `cca24901`（机器标识语义断行）已纳入本轮全量复跑（全绿）；
+   尚未提交的在途改动（`SourcesPage.tsx` / `sources.css` / 断点脚本）不在本轮验收范围。
 6. **`console-link` 在「目标来源未启用」时 SKIP**：环境事实（该源未开），不是能力缺失；坐标仍可答。
 7. **宿主取消门禁 `verify-host-mcp-cancel` 未在生产跑**：其慢探针②对资源做 `ALL_LOCATIONS` 探活，
    会触及资源的生产位置——违反「验证只用测试环境连接」。替代做法：对**单条 qa 连接**执行 `verify`
