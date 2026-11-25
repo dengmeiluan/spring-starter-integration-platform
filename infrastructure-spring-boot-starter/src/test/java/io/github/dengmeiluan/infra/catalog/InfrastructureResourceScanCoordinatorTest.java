@@ -1549,6 +1549,55 @@ class InfrastructureResourceScanCoordinatorTest {
         verify(scanStateMapper, times(1)).upsert(any());
     }
 
+    /**
+     * 2.0.180：摘要持久化——重启后首轮（内存摘要为空）从 scan_state 回填，
+     * 相同即跳过整批重写。否则每次重启都要把 4 万表库整批 upsert 一遍。
+     */
+    @Test
+    void persistedDigestSkipsRewriteAfterRestart() {
+        ScannedInfrastructureResource resource = ScannedInfrastructureResource.builder()
+                .resourceType(InfrastructureResourceType.INSTANCE)
+                .resourceName("redis-cluster-1")
+                .parentPath("")
+                .safeAttributes(Collections.singletonMap("engine", "InnoDB"))
+                .build();
+        InfrastructureScanBatch batch = InfrastructureScanBatch.success(
+                Collections.singletonList(resource), NOW, 12L);
+        RecordingScanner scanner = new RecordingScanner(
+                Collections.singleton(InfrastructureProductType.REDIS));
+        scanner.scanBehavior = (src, requested) -> batch;
+        InfrastructureResourceCatalogService catalog =
+                mock(InfrastructureResourceCatalogService.class);
+        io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper scanStateMapper =
+                mock(io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper.class);
+        io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState state =
+                new io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState();
+        state.setReconcileDigest(InfrastructureResourceScanCoordinator.digestOf(
+                Collections.singletonList(resource)));
+        when(scanStateMapper.selectBySourceKeys(any(), any()))
+                .thenReturn(Collections.singletonList(state));
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, 0L,
+                java.util.concurrent.TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.AbortPolicy());
+        InfrastructureResourceScanCoordinator coordinator =
+                new InfrastructureResourceScanCoordinator(
+                        new InfrastructureResourceScannerRegistry(
+                                Collections.singletonList(scanner)),
+                        catalog, executor, CLOCK, 1_000L, null, null, 0L);
+        coordinator.setScanStateMapper(scanStateMapper);
+        InfrastructureSource source = source(InfrastructureProviderType.ALIYUN,
+                InfrastructureProductType.REDIS, "restart-digest");
+        try {
+            assertEquals(InfrastructureScanStatus.SUCCESS,
+                    coordinator.scanAndReconcile(source,
+                            Collections.singleton(InfrastructureResourceType.INSTANCE)).getStatus());
+        } finally {
+            coordinator.shutdown();
+        }
+        verify(catalog, never()).reconcile(any(), any());
+        verify(scanStateMapper).upsert(any());
+    }
+
     /** 可推进的测试时钟：驱动复用缓存 TTL 过期。 */
     private static final class MutableClock extends Clock {
         private Instant now;

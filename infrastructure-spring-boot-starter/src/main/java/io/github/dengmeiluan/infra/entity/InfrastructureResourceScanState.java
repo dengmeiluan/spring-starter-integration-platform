@@ -37,6 +37,9 @@ public class InfrastructureResourceScanState {
     private String structureSignature;
     /** 结构签名对应的全量扫描完成时刻（epoch millis，UTC；null=未采集）。 */
     private Long structureSignatureMillis;
+
+    /** 2.0.180：最近一次 reconcile 的资源内容摘要（SHA-256）；相同则跳过整批重写。 */
+    private String reconcileDigest;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }

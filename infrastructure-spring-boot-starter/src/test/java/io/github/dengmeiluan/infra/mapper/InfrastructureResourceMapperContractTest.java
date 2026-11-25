@@ -64,7 +64,7 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-22 配置→资源反查（dataId 精确匹配，授权 source_key IN 下推，只读）
                 "selectReferencingResources");
         assertStatementIds(configuration, SCAN_STATE_NAMESPACE, "upsert", "selectBySourceKeys",
-                "selectBackoffBlockedSourceKeys", "aggregateStatusCounts",
+                "selectBackoffBlockedSourceKeys", "aggregateStatusCounts", "updateReconcileDigest",
                 "selectOrphanSuspects",
                 // 2026-11-21 波8 B3：扫描计数一致性对账
                 "selectCountReconciliation");
@@ -822,11 +822,14 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-21 波8 B3:扫描计数一致性对账(catalog-stats 附)
                 "selectCountReconciliation",
                 // 2.0.161:陈旧来源选源(全量状态行,refresh-stale 用)
-                "selectAllByOrigin"));
+                "selectAllByOrigin",
+                // 2.0.180:目录摘要持久化
+                "updateReconcileDigest"));
         assertEquals(expectedScanMethods,
                 Arrays.stream(scanMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedScanParams = new LinkedHashMap<>();
         expectedScanParams.put("upsert", Collections.singletonList("state"));
+        expectedScanParams.put("updateReconcileDigest", Arrays.asList("origin", "sourceKey", "digest"));
         expectedScanParams.put("selectBySourceKeys", Arrays.asList("origin", "sourceKeys"));
         expectedScanParams.put("selectBackoffBlockedSourceKeys", Arrays.asList("origin", "now"));
         expectedScanParams.put("aggregateStatusCounts", Arrays.asList("origin", "sourceKeys"));

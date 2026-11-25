@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.180 目录摘要持久化 · 2026-11-26）
+
+- **每次重启首轮必整批重写**：内容摘要只在内存，重启后 4 万表库全部 upsert 一遍，
+  宿主 PG 被压到 `connections.list` / `resources.search` 都 statement timeout（闭包门禁实测 2038ms）。
+- V24 给 `infra_resource_scan_state` 加 `reconcile_digest`（秒级 ALTER）：reconcile 成功后落摘要，
+  下一轮/重启首轮从状态表回填，相同即跳过整批重写；`updateReconcileDigest` 失败只告警。
+- 新增单测：重启后（内存空、状态表有摘要）首轮直接跳过 reconcile、upsert 照常。
+
 ### 性能（2.0.179 dbx-config 分页减半 · 2026-11-26）
 
 - 目录 329 行时 `dbx-config` 走 100/页 × 4 次库查询，负载期在 2s 边界被转异步（闭包门禁 2024ms）。

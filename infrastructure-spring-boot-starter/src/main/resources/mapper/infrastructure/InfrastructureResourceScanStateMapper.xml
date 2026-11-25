@@ -23,6 +23,7 @@
         <result column="next_attempt_after" property="nextAttemptAfter"/>
         <result column="structure_signature" property="structureSignature"/>
         <result column="structure_signature_millis" property="structureSignatureMillis"/>
+        <result column="reconcile_digest" property="reconcileDigest"/>
         <result column="create_time" property="createTime"/>
         <result column="update_time" property="updateTime"/>
     </resultMap>
@@ -31,7 +32,7 @@
         id, catalog_origin, source_key, locator_connection_id, locator_source_key,
         locator_config_format, locator_category, status, error_code, error_summary,
         last_attempt_at, last_success_at, duration_millis, resource_count,
-        consecutive_failures, next_attempt_after,
+        consecutive_failures, next_attempt_after, reconcile_digest,
         create_time, update_time
     </sql>
 
@@ -40,7 +41,7 @@
             (catalog_origin, source_key, locator_connection_id, locator_source_key,
              locator_config_format, locator_category, status, error_code, error_summary,
              last_attempt_at, last_success_at, duration_millis, resource_count,
-             consecutive_failures, next_attempt_after,
+             consecutive_failures, next_attempt_after, reconcile_digest,
              create_time, update_time)
         VALUES
             (#{state.catalogOrigin}, #{state.sourceKey},
@@ -49,7 +50,7 @@
              #{state.status}, #{state.errorCode}, #{state.errorSummary},
              #{state.lastAttemptAt}, #{state.lastSuccessAt}, #{state.durationMillis},
              #{state.resourceCount}, #{state.consecutiveFailures}, #{state.nextAttemptAfter},
-             #{state.createTime}, #{state.updateTime})
+             #{state.reconcileDigest}, #{state.createTime}, #{state.updateTime})
         ON CONFLICT (catalog_origin, source_key) DO UPDATE SET
             locator_connection_id = COALESCE(EXCLUDED.locator_connection_id, infra_resource_scan_state.locator_connection_id),
             locator_source_key = COALESCE(EXCLUDED.locator_source_key, infra_resource_scan_state.locator_source_key),
@@ -64,8 +65,17 @@
             resource_count = EXCLUDED.resource_count,
             consecutive_failures = EXCLUDED.consecutive_failures,
             next_attempt_after = EXCLUDED.next_attempt_after,
+            reconcile_digest = COALESCE(EXCLUDED.reconcile_digest, infra_resource_scan_state.reconcile_digest),
             update_time = EXCLUDED.update_time
     </insert>
+
+    <!-- 2.0.180：只更新内容摘要（行必存在——扫描成功后状态已写入）。 -->
+    <update id="updateReconcileDigest">
+        UPDATE infra_resource_scan_state
+        SET reconcile_digest = #{digest}, update_time = CURRENT_TIMESTAMP
+        WHERE catalog_origin = #{origin}
+          AND source_key = #{sourceKey}
+    </update>
 
     <select id="selectBackoffBlockedSourceKeys" resultType="string">
         select source_key

@@ -70,6 +70,9 @@ public class InfrastructureResourceScanCoordinator {
      * 时不启用跳过（行为与历史一致）。
      */
     private final ConcurrentHashMap<String, String> reconcileDigests = new ConcurrentHashMap<String, String>();
+    /** 已尝试从库里回填过摘要的 source（避免每次扫描一次点查）。 */
+    private final java.util.Set<String> digestLoaded =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
     private io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper scanStateMapper;
 
     @Autowired
@@ -450,7 +453,7 @@ public class InfrastructureResourceScanCoordinator {
             return false;
         }
         String digest = digestOf(batch.getResources());
-        String previous = reconcileDigests.get(digestKey(source));
+        String previous = previousDigest(source);
         return previous != null && previous.equals(digest);
     }
 
@@ -485,13 +488,59 @@ public class InfrastructureResourceScanCoordinator {
         }
     }
 
+    /**
+     * 摘要来源：内存命中 → 已标记加载 → 都没有则从 scan_state 回填（2.0.180 持久化，
+     * 重启后首轮即可跳过未变目录——此前重启必然整批重写 4 万行）。
+     */
+    private String previousDigest(InfrastructureSource source) {
+        String key = digestKey(source);
+        String cached = reconcileDigests.get(key);
+        if (cached != null || digestLoaded.contains(key) || scanStateMapper == null) {
+            return cached;
+        }
+        try {
+            java.util.List<io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState> states =
+                    scanStateMapper.selectBySourceKeys(
+                            runtime == null ? InfrastructureCatalogOrigin.REAL : runtime.origin(),
+                            java.util.Collections.singletonList(source.getSourceKey()));
+            if (states != null) {
+                for (io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState state : states) {
+                    if (state != null && state.getReconcileDigest() != null
+                            && !state.getReconcileDigest().trim().isEmpty()) {
+                        reconcileDigests.put(key, state.getReconcileDigest());
+                        break;
+                    }
+                }
+            }
+        } catch (RuntimeException failure) {
+            log.warn("[SCAN-UNCHANGED] digest load failed sourceKey={} msg={}",
+                    source.getSourceKey(), InfrastructureSafeText.maskCredentialShaped(
+                            failure.getMessage()));
+        }
+        digestLoaded.add(key);
+        return reconcileDigests.get(key);
+    }
+
     /** reconcile 成功落库后才记录摘要——失败时不能记，否则下一轮会误跳过重写。 */
     private void rememberDigest(InfrastructureSource source, InfrastructureScanBatch batch) {
         if (scanStateMapper == null || source == null || batch == null
                 || batch.getResources() == null || batch.getResources().isEmpty()) {
             return;
         }
-        reconcileDigests.put(digestKey(source), digestOf(batch.getResources()));
+        String digest = digestOf(batch.getResources());
+        String key = digestKey(source);
+        reconcileDigests.put(key, digest);
+        digestLoaded.add(key);
+        try {
+            scanStateMapper.updateReconcileDigest(
+                    runtime == null ? InfrastructureCatalogOrigin.REAL : runtime.origin(),
+                    source.getSourceKey(), digest);
+        } catch (RuntimeException failure) {
+            // 摘要持久化失败只影响「下次重启首轮」的优化，不影响本轮正确性。
+            log.warn("[SCAN-UNCHANGED] digest persist failed sourceKey={} msg={}",
+                    source.getSourceKey(), InfrastructureSafeText.maskCredentialShaped(
+                            failure.getMessage()));
+        }
     }
 
     private static String digestKey(InfrastructureSource source) {
@@ -519,6 +568,7 @@ public class InfrastructureResourceScanCoordinator {
             state.setResourceCount(batch.getResources().size());
             state.setConsecutiveFailures(0);
             state.setNextAttemptAfter(null);
+            state.setReconcileDigest(digestOf(batch.getResources()));
             state.setCreateTime(time);
             state.setUpdateTime(time);
             scanStateMapper.upsert(state);

@@ -26,6 +26,11 @@ public interface InfrastructureResourceScanStateMapper {
             @Param("origin") InfrastructureCatalogOrigin origin);
 
     /** T14：退避中（next_attempt_after 未到）的来源键——调度器跳过。 */
+    /** 2.0.180：只更新内容摘要（扫描成功后调用；行不存在则无行可更，返 0）。 */
+    int updateReconcileDigest(@Param("origin") InfrastructureCatalogOrigin origin,
+                              @Param("sourceKey") String sourceKey,
+                              @Param("digest") String digest);
+
     List<String> selectBackoffBlockedSourceKeys(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("now") java.time.LocalDateTime now);
