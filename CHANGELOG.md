@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.160 新鲜度时区偏移 · 2026-11-25）
+
+- **刚刷完仍显示 8 小时前**：`infra_resource_scan_state` 的 TIMESTAMP 列按 **UTC wall-clock**
+  写入（`ofInstant(instant, ZoneOffset.UTC)`），新鲜度读取却按系统时区换算——宿主为 Asia/Shanghai
+  时整体 +8h，`scanAgeSeconds`/`fresh` 全失真（生产实测：refresh-single 后 695ms 回 SUCCESS，
+  年龄仍 28,800s）。改为同口径 UTC 换算；生产复验后刚刷新的连接年龄应回到秒级、`fresh=true`。
+- 单测时间样本改按 UTC 构造，钉住「UTC 存/UTC 读」同口径。
+
 
 ### 增强（2.0.158 连接元数据新鲜度与中间件压力可视化 · 2026-11-25）
 

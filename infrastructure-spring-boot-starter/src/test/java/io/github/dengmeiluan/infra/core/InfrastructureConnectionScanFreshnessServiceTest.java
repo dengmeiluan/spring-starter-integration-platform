@@ -8,6 +8,7 @@ import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSnapshotMapper
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
@@ -76,7 +77,7 @@ class InfrastructureConnectionScanFreshnessServiceTest {
 
     @Test
     void mapsStatusAgesAndNextAttempt() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         when(mapper.selectScanFreshnessByConnectionIds(anyString(), anyString(), any()))
                 .thenReturn(Collections.singletonList(projection("c1", InfrastructureScanStatus.SUCCESS,
                         now.minusSeconds(180), now.minusSeconds(120), now.plusSeconds(60),
@@ -98,7 +99,7 @@ class InfrastructureConnectionScanFreshnessServiceTest {
 
     @Test
     void neverSucceededFallsBackToAttemptAgeAndNullSuccess() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         when(mapper.selectScanFreshnessByConnectionIds(anyString(), anyString(), any()))
                 .thenReturn(Collections.singletonList(projection("c2", InfrastructureScanStatus.FAILED,
                         now.minusSeconds(600), null, null,

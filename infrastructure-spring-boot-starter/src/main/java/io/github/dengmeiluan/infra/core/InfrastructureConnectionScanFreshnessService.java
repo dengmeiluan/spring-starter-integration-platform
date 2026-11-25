@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -126,8 +126,14 @@ public class InfrastructureConnectionScanFreshnessService {
         return result;
     }
 
+    /**
+     * 扫描状态表的 TIMESTAMP 列存的是 <b>UTC wall-clock</b>
+     * （写入侧 {@code InfrastructureResourceCatalogServiceImpl#toLocalDateTime} 用
+     * {@link ZoneOffset#UTC} 转换），读取必须同口径换算。用系统时区会整体偏移服务器时区
+     * （本宿主实测 +8h：刚刷完仍显示 8 小时前），年龄与 fresh 判定全部失真。
+     */
     private static Instant toInstant(LocalDateTime time) {
-        return time == null ? null : time.atZone(ZoneId.systemDefault()).toInstant();
+        return time == null ? null : time.atZone(ZoneOffset.UTC).toInstant();
     }
 
     /** 剔除 null / 空白并保序去重（同计数服务的清洗判例）。 */
