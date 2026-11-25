@@ -696,10 +696,12 @@ public class McpToolInvoker implements McpToolDispatcher {
                 requirePermission(principal, CONNECTION_VIEW);
                 InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
                 applyConnectionNamespaceScope(principal, query);
-                query.setPageSize(100);
+                // 2.0.179：页大小 200（目录 329 行 → 2 页）——负载期 dbx-config 曾在 2s 边界
+                // 被转异步（闭包门禁实测 2024ms），减半数据库往返。
+                query.setPageSize(200);
                 java.util.List<InfrastructureConnectionVO> all = new ArrayList<InfrastructureConnectionVO>();
                 long total = 0;
-                for (int page = 1; page <= 50; page++) {
+                for (int page = 1; page <= 25; page++) {
                     query.setPageNum(page);
                     InfrastructureConnectionListVO voPage = connectionService.list(query);
                     if (voPage == null || voPage.getRecords() == null || voPage.getRecords().isEmpty()) {
