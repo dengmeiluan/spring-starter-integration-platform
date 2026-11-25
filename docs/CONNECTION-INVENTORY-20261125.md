@@ -88,7 +88,7 @@ mindmap
 | census 全环境 | `scanned=329`（qa 108 / uat 106 / prod 115）、`withResources=304`、`ZERO=4`、`UNKNOWN=21`、`resourceRows=1,303,870` |
 | 与「反查无行 25」对账 | **25 = 21 UNKNOWN（无扫描器）+ 4 ZERO（计数表明确为 0）**，两条口径闭合 |
 | 可达性 | `reachable=170` / `unreachable=31` / `neverVerified=128`（128 含全部 115 条生产：底线只读目录、不做连通校验） |
-| 七组元数据组成 | **308/329 七组齐全**；21 条缺失仅落在「端点、资源反查」——即无扫描器产品，**身份/配置坐标/环境来源/健康验证/凭据态 0 缺失** |
+| 七组元数据组成 | **308/329 七组齐全**；21 条缺失落在「资源反查」（无扫描器产品），其中 6 条还缺端点；**身份/配置坐标/环境来源/健康验证/凭据态 0 缺失**（2.0.157 起同口径可由 `census` 行内 `metadataGroups` + `summary.composition` 直接回答，生产实测 325ms） |
 | 产物 | Excel 新增「逐连接元数据组成」「资源生成核对」「元数据组成汇总」三张表；原始快照 `D:/idea_project/connection-inventory/inventory_raw_20261125.json` |
 
 产物对照：`D:/idea_project/connection-inventory/连接资源清册_全环境_20261125.xlsx`

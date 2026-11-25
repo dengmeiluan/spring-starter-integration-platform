@@ -3,8 +3,8 @@
 > 面向用户目标的**逐条**对账。每条只认可复跑的产物/门禁/生产实测；未闭合项在 §6 单列，
 > 不以「已实现」冒充「已验收」。
 >
-> 生产基线：**2.0.156.RELEASE**，部署批次 `20261125212835`（serverInfo 同版本）；
-> 后端全量 **4631 / 0**（`mvn -o test`）；前端门禁均在 clean worktree（HEAD `8fff41d5`）构建后单跑。
+> 生产基线：**2.0.157.RELEASE**，部署批次 `20261125214657`（serverInfo 同版本）；
+> 后端全量 **4632 / 0**（`mvn -o test`）；前端门禁均在 clean worktree（HEAD `8fff41d5`）构建后单跑。
 
 ## 1. 前端：扁平 / 紧凑 / 对齐 / 2 秒 / 不抖
 
@@ -40,7 +40,7 @@
 | topic 分区 / 消费者在线 | `get.locations[].safeAttributes.partitionCount`；`detail-panels`「关联消费组」（50 组上限并标注截断） |
 | redis-key 在生产是否存在 | `redis-key-probe` 仅 EXISTS/TYPE/TTL（生产可用、不读值；`NOT_FOUND` 248ms） |
 | nacos 生产 vs 测试 diff / 哪些键值没对齐 | 测试域：`diff(qa↔uat)` paired=true/changedLines=1。**生产（2.0.156）**：key 显式圈 `prod` + 超管权限后 `list-configs(prd)=50 行 211ms`；`diff(qa↔prd)` `redis_price_conn.properties` → paired=true / added=3 / changed=1 / maskedLines=1 / **secretLeaks=0**（密钥值 `******`）；无超管 → `-32003`，测试域 key → `-32003` |
-| 全量资源清册 | `infra_connections.census` 全环境（2.0.155，含生产目录只读）：scanned 329、withResources 304、ZERO 4、UNKNOWN 21（`unknownByProduct` 6 个无扫描器产品）、resourceRows 1,303,870、399ms；与「反查无行 25」对账闭合 = 21 UNKNOWN + 4 ZERO。**可达 170 条全部 GENERATED**（100%）；不可达 31 = 27 GENERATED + 4 UNKNOWN；未校验 128 = 107 + 17 + 4 ZERO（生产只读目录、不探测中间件） |
+| 全量资源清册 | `infra_connections.census` 全环境（2.0.155，含生产目录只读）：scanned 329、withResources 304、ZERO 4、UNKNOWN 21（`unknownByProduct` 6 个无扫描器产品）、resourceRows 1,303,870、399ms；与「反查无行 25」对账闭合 = 21 UNKNOWN + 4 ZERO。**可达 170 条全部 GENERATED**（100%）；不可达 31 = 27 GENERATED + 4 UNKNOWN；未校验 128 = 107 + 17 + 4 ZERO（生产只读目录、不探测中间件）。**2.0.157**：行内 `metadataGroups` 七组存在位 + `summary.composition`（生产实测 325ms：full7=308 / partial=21 / missing={resource:21, endpoint:6}，所有行组数 5–7） |
 | 逐条下钻 | `related`（limit≤500 + resourcesTotal/resourcesTruncated）；`verify` 只对测试域 |
 | 所有请求可取消 | `notifications/cancelled(requestId)` → `tasks/get result.status=CANCELLED`（**2757ms** 全链路）；无参旧实现曾回错误码，已修（2.0.152） |
 | 异步续传而非阻塞 | 超 2s 回 `-32004` 且 `error.data={asyncAccepted,taskId,resumeMethod:"tasks/get",hardCeilingMs:180000}`（2.0.151）；3 分钟硬顶由服务卡声明 |
