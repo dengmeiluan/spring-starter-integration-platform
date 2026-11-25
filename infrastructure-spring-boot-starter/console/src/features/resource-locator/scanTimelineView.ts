@@ -120,16 +120,40 @@ export interface ScanPostureSummary {
   partial: number;
   failed: number;
   unscheduled: number;
+  /**
+   * 「陈旧」：有 `lastSuccessAt` 且距今超过窗口（默认 30min，与 refresh-stale 的
+   * `olderThanSeconds` 默认值同口径）。从未成功 / 从未扫描**不计入这里**——它们已在
+   * `failed` / `unscheduled` 里，重复计数会让读数互相矛盾。
+   */
+  stale: number;
 }
 
-/** 按行聚合四档（口径与 scanCoverageView 的五档统计同枚举，分母为目录来源数）。 */
-export function scanPostureSummary(rows: readonly ScanPostureRow[]): ScanPostureSummary {
-  const summary: ScanPostureSummary = { total: rows.length, success: 0, partial: 0, failed: 0, unscheduled: 0 };
+/**
+ * 按行聚合四档（口径与 scanCoverageView 的五档统计同枚举，分母为目录来源数）。
+ *
+ * @param now 判定基准（毫秒）；默认取当前时刻，测试传固定值以钉住窗口语义。
+ * @param staleWindowSeconds 陈旧窗口秒数（默认 1800，与「刷新陈旧」默认一致）。
+ */
+export function scanPostureSummary(
+  rows: readonly ScanPostureRow[],
+  now: number = Date.now(),
+  staleWindowSeconds = 1800,
+): ScanPostureSummary {
+  const summary: ScanPostureSummary = {
+    total: rows.length, success: 0, partial: 0, failed: 0, unscheduled: 0, stale: 0,
+  };
+  const staleBefore = now - staleWindowSeconds * 1000;
   for (const row of rows) {
     if (row.status === 'SUCCESS') summary.success += 1;
     else if (row.status === 'PARTIAL') summary.partial += 1;
     else if (row.status === 'FAILED') summary.failed += 1;
     else summary.unscheduled += 1;
+    if (row.lastSuccessAt) {
+      const successAt = Date.parse(row.lastSuccessAt);
+      if (Number.isFinite(successAt) && successAt < staleBefore) {
+        summary.stale += 1;
+      }
+    }
   }
   return summary;
 }

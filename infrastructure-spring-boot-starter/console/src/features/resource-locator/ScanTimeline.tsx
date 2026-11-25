@@ -189,7 +189,12 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
 
   const rows = useMemo(() => scanPostureRowsOrdered(scanPostureRows(sources, coverage), failedFirst),
     [sources, coverage, failedFirst]);
-  const summary = useMemo(() => scanPostureSummary(rows), [rows]);
+  // 陈旧计数随覆盖读数一起刷新（60s 一拍）：只把「有成功时刻但已过 30min」的算旧，
+  // 从未成功/从未扫描留在失败/未扫档——两处说同一件事会互相打脸。
+  const summary = useMemo(
+    () => scanPostureSummary(rows, coverageUpdatedAt ?? Date.now()),
+    [rows, coverageUpdatedAt],
+  );
   const signal = hasScanSignal(sources, coverage);
   const snapshotCounts = snapshot ? scanSnapshotCounts(snapshot) : null;
   const snapshotTag = snapshot ? scanSnapshotStatusPresentation(snapshot.status) : null;
@@ -229,6 +234,12 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
               共 {summary.total.toLocaleString()} 个来源
             </span>
           </div>
+          {summary.stale > 0 ? (
+            <Typography.Text type="warning" className="sources-posture-stale-note">
+              其中 {summary.stale.toLocaleString()} 个来源最近一次成功已超过 30 分钟；
+              「刷新陈旧」只重扫这些（最旧优先、单次最多 5 个，退避中的失败源跳过）。
+            </Typography.Text>
+          ) : null}
 
           {/* 失败优先切换（任务2）：目录序保序但 308+ 长列里失败源被淹没——排障入口
               一键浮顶。计数徽标与读数带「扫描失败」格同数（summary.failed），
@@ -350,6 +361,11 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
               <span className={summary.partial > 0 ? 'is-warn' : ''}>部分 {summary.partial.toLocaleString()}</span>
               <span className={summary.failed > 0 ? 'is-err' : ''}>失败 {summary.failed.toLocaleString()}</span>
               <span>未扫 {summary.unscheduled.toLocaleString()}</span>
+              {summary.stale > 0 ? (
+                <span className="is-warn" title="最近一次成功已超过 30 分钟的来源；「刷新陈旧」只刷这些（最旧优先、限量）">
+                  陈旧 {summary.stale.toLocaleString()}
+                </span>
+              ) : null}
               <span className="sources-posture-note">共 {summary.total.toLocaleString()} 个来源</span>
             </span>
             {summary.failed > 0 ? (
