@@ -13,8 +13,8 @@ import { INFRA_DESIGN_TOKENS } from '../src/design/tokens.ts';
  *
  * 这里把边界写成断言，两个方向都钉住：
  *   ① 标准面上，次级/三级文字都必须 ≥ 4.5:1；
- *   ② 在更深的底纹上，三级文字**会掉到 4.5 以下**（这是已知限制，不是 bug），
- *      所以那种底上的小字必须用次级文字色——断言 ② 就是为了让这条规则无法被忘记。
+ *   ② 2026-11-25 对比度审计后：三级文字已压深到 #62676e，**在最深登记底纹上
+ *      也必须 ≥4.5**——原先「深底掉档」的已知边界被消除，断言 ② 反向钉住不回退。
  */
 
 const WHITE = '#ffffff';
@@ -57,9 +57,9 @@ test('标准面上：次级与三级文字都达到 WCAG AA 4.5:1', () => {
   }
 });
 
-test('更深底纹上：三级文字会掉到 4.5 以下——这是已知边界，不是 bug', () => {
+test('更深底纹上：三级文字也必须 ≥4.5（2026-11-25 消除已知边界）', () => {
   const tertiary = contrast(token('text-tertiary'), DARK_TINT);
-  assert.ok(tertiary < 4.5, `若三级文字在深纹底上已达 ${tertiary.toFixed(2)}:1，请更新本条边界说明`);
+  assert.ok(tertiary >= 4.5, `三级文字在深纹底上只有 ${tertiary.toFixed(2)}:1——压深令牌或改底纹`);
   // 同样的底纹上，次级文字必须仍然达标——这就是「深底小字用次级色」的判据来源
   const secondary = contrast(token('text-secondary'), DARK_TINT);
   assert.ok(secondary >= 4.5, `次级文字在深纹底上只有 ${secondary.toFixed(2)}:1`);

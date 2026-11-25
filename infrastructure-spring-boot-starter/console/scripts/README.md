@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **68** 个脚本，其中 **0** 个缺头注释。
+共 **69** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -72,6 +72,7 @@
 | `verify-readout-consistency.mjs` | 读数面一致性验证（2026-11-15 初版；2026-11-24 按现行 IA 重定口径） | Chrome |
 | `verify-reduce-motion.mjs` | 「减少动效」弹层可达性门禁（2026-11-25）。 | Chrome / 自动起预览站 |
 | `verify-stale-response-guard.mjs` | 审计页陈旧响应串号门禁（2026-11-24）。 | Chrome / 自动起预览站 |
+| `verify-theme-contrast.mjs` | 主题对比度审计（2026-11-25，用户令「务必保证主题色完全符合人类视觉」）。 | Chrome |
 | `verify-typography.mjs` | 字体家族与数字对齐审计（2026-11-15） | Chrome |
 | `verify-verify-cancel.mjs` | 资源校验（verify）可取消门禁（2026-11-25）。 | Chrome / 自动起预览站 |
 | `verify-visual-quality.mjs` | 视觉质量全量审计（2026-11-15） | Chrome |

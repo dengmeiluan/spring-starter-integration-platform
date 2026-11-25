@@ -18,6 +18,8 @@
  *
  * <p>只读：只打开抽屉/表单/弹层，不提交、不删除、不发布（mock 数据不落任何写）。
  * 前置：`npm run build` + `FLAT_PREVIEW_PORT=8898 npm run preview`。
+ * 失败态页面为可选增强：另起一个 `FLAT_PREVIEW_FAIL=1` 预览站，用
+ * `DARK_SURFACE_FAIL_PORT=8897` 传入端口即可追加六页「错误面」扫描。
  * 独立 Chrome + 独立 profile；与点击普查共用预览站但不改数据，故不加互斥锁。
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -473,6 +475,38 @@ record('MCP-审计行可展开', auditRowClicked, '');
 if (auditRowClicked) {
   await sleep(900);
   await checkSurface('MCP-审计行展开（排障包）');
+}
+
+/* ── 可选：失败态页面（另起 FLAT_PREVIEW_FAIL=1 预览，端口经 DARK_SURFACE_FAIL_PORT 传入） ── */
+const FAIL_PORT = Number(process.env.DARK_SURFACE_FAIL_PORT || 0);
+if (FAIL_PORT) {
+  await send('Page.navigate', { url: `http://127.0.0.1:${FAIL_PORT}/index.html#/connections` });
+  let failBooted = false;
+  for (let i = 0; i < 50; i += 1) {
+    if (await evalJs(`Boolean(document.querySelector('.infra-console-shell') && document.documentElement.dataset.theme === 'dark')`)) {
+      failBooted = true;
+      break;
+    }
+    await sleep(300);
+  }
+  if (!failBooted) {
+    console.error('  ✗ 失败态预览未就绪/非暗色——本轮作废');
+    process.exit(5);
+  }
+  for (const route of ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp']) {
+    await evalJs(`location.hash = '#/${route}'`);
+    await sleep(1300);
+    const hasFailureFace = await evalJs(`(() => {
+      const alert = [...document.querySelectorAll('.ant-alert, .ant-result, [class*="empty"]')]
+        .some((n) => n.getClientRects().length);
+      const text = document.body.innerText || '';
+      return alert || /失败|重试|未加载|不可达|读取失败/.test(text);
+    })()`);
+    const s = await sweep();
+    const clean = hasFailureFace && s.theme === 'dark'
+      && s.whites.length === 0 && s.darkText.length === 0 && s.brightBorders.length === 0;
+    record(`失败态-${route} 暗色错误面可读且无白砖`, clean, JSON.stringify({ hasFailureFace, ...s }));
+  }
 }
 
 /* ── 汇总 ─────────────────────────────────────────────────── */

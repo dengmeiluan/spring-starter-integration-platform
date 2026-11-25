@@ -53,8 +53,9 @@ const LIGHT_COLORS = {
   'nav-text-hover': '#191919',
   'nav-text-active': '#0b7a3b',
   'text-secondary': '#5f6368',
-  /* 5.0:1 对白；在 #fafafa / #f6f6f6 上仍 ≥4.5。 */
-  'text-tertiary': '#6b7078',
+  /* 2026-11-25 对比度审计：#6b7078 在实际面板底（#f0f2f4）实测 4.46 < AA 4.5，
+     压深到 #62676e（对白 5.7:1、对面板底 ≥4.9），13px 说明文字达标。 */
+  'text-tertiary': '#62676e',
   'border-secondary': '#e0e0e0',
   'card-bg': '#ffffff',
   'card-bg-hover': '#f7f7f7',
@@ -69,9 +70,13 @@ const LIGHT_COLORS = {
   'success-bg': '#e8f7ee',
   'error-bg': '#fdecea',
   'code-type': '#0b7a3b',
-  'code-string': '#9a6200',
+  /* 2026-11-25 对比度审计：配置对比抽屉里数值落在琥珀高亮底上实测 4.23 < AA，
+     压深到 #7a4d00（白底 6.9:1、琥珀底 ≥5.2）。只动代码/对比值，不动 warning 语义色。 */
+  'code-string': '#7a4d00',
   'success': '#0b7a3b',
-  'error': '#c0392b',
+  /* 2026-11-25 对比度审计：#c0392b 在 10% 红底芯片上实测 4.32 < AA 4.5，
+     压深到 #a93226（红底芯片 ≥5.5、白底 ≥6.4）。 */
+  'error': '#a93226',
   /* 命中块：琥珀饱和底 + 深墨字（8.55:1），与 MarkText 同族。 */
   'mark-bg': '#f6dfa5',
   'mark-text': '#191919',
@@ -83,7 +88,7 @@ const LIGHT_COLORS = {
   'purple': '#8f2d72',
   'purple-bg': '#f8edf4',
   /* 类型色卡：string / number / datetime / boolean，同类型跨页恒同色。 */
-  'type-string': '#9a6200',
+  'type-string': '#7a4d00',
   'type-string-bg': '#fff6e5',
   'type-number': '#0f6177',
   'type-number-bg': '#e8f2f6',
@@ -122,7 +127,9 @@ const DARK_COLORS: ColorPalette = {
   'nav-text-hover': '#ededed',
   'nav-text-active': '#4cd07d',
   'text-secondary': '#b7b7b7',
-  'text-tertiary': '#949494',
+  /* 2026-11-25 对比度审计：#949494 在 #191919 实测 5.87、但在 #222 卡片/半透明白
+     叠加层上跌到 4.14 < AA；提到 #a8a8a8（暗卡片 ≥5.2）。 */
+  'text-tertiary': '#a8a8a8',
   'border-secondary': '#383838',
   'card-bg': '#191919',
   'card-bg-hover': '#232323',
@@ -137,7 +144,9 @@ const DARK_COLORS: ColorPalette = {
   'code-type': '#7ee2a8',
   'code-string': '#e0a040',
   'success': '#4cd07d',
-  'error': '#f26d6d',
+  /* 2026-11-25 对比度审计：#f26d6d 在 15% 红底标签上实测 4.37 < AA，提亮到
+     #f78a8a（红底标签 ≥6.0、暗底 ≥8.4），色相与语义不变。 */
+  'error': '#f78a8a',
   'mark-bg': '#d9a949',
   'mark-text': '#191919',
   'cyan': '#7fd0e6',

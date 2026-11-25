@@ -25,7 +25,7 @@
   --infra-nav-text-hover: #191919;
   --infra-nav-text-active: #0b7a3b;
   --infra-text-secondary: #5f6368;
-  --infra-text-tertiary: #6b7078;
+  --infra-text-tertiary: #62676e;
   --infra-border-secondary: #e0e0e0;
   --infra-card-bg: #ffffff;
   --infra-card-bg-hover: #f7f7f7;
@@ -38,9 +38,9 @@
   --infra-success-bg: #e8f7ee;
   --infra-error-bg: #fdecea;
   --infra-code-type: #0b7a3b;
-  --infra-code-string: #9a6200;
+  --infra-code-string: #7a4d00;
   --infra-success: #0b7a3b;
-  --infra-error: #c0392b;
+  --infra-error: #a93226;
   --infra-mark-bg: #f6dfa5;
   --infra-mark-text: #191919;
   --infra-cyan: #0f6177;
@@ -49,7 +49,7 @@
   --infra-violet-bg: #eeeaf8;
   --infra-purple: #8f2d72;
   --infra-purple-bg: #f8edf4;
-  --infra-type-string: #9a6200;
+  --infra-type-string: #7a4d00;
   --infra-type-string-bg: #fff6e5;
   --infra-type-number: #0f6177;
   --infra-type-number-bg: #e8f2f6;
@@ -140,7 +140,7 @@
   --infra-nav-text-hover: #ededed;
   --infra-nav-text-active: #4cd07d;
   --infra-text-secondary: #b7b7b7;
-  --infra-text-tertiary: #949494;
+  --infra-text-tertiary: #a8a8a8;
   --infra-border-secondary: #383838;
   --infra-card-bg: #191919;
   --infra-card-bg-hover: #232323;
@@ -155,7 +155,7 @@
   --infra-code-type: #7ee2a8;
   --infra-code-string: #e0a040;
   --infra-success: #4cd07d;
-  --infra-error: #f26d6d;
+  --infra-error: #f78a8a;
   --infra-mark-bg: #d9a949;
   --infra-mark-text: #191919;
   --infra-cyan: #7fd0e6;

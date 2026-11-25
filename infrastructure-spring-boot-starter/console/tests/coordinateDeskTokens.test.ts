@@ -32,12 +32,14 @@ test('亮色板 = 坐标台 v3 取值（中性底盘 / 纸面 / 下沉带 / 左�
   assert.equal(light['text-secondary'], '#5f6368', 'ink-2 应为 #5f6368');
   // 2026-11-14 可访问性修正：#78868a 对白底仅 3.77:1，低于 WCAG AA 小字要求的 4.5:1。
   // text-tertiary 是读数标签/表头/说明文字的主力色，实测全站 170 处文字不达标多由此色造成。
-  // #647274 保留原青灰色相，对比度 5.00:1；与 text-secondary(7.18:1) 的明度差仍足够分层。
-  assert.equal(light['text-tertiary'], '#6b7078', 'ink-3 应为 #6b7078（对比度 ≥4.5:1）');
+  // 2026-11-25 对比度审计：#6b7078 在真实面板底（#f0f2f4）实测 4.46，压深到 #62676e
+  // （白底 5.7:1、面板底 ≥4.9）；仍是同一青灰色相，与 text-secondary 的层次不变。
+  assert.equal(light['text-tertiary'], '#62676e', 'ink-3 应为 #62676e（所有登记面 ≥4.5:1）');
   assert.equal(light['primary'], '#0b7a3b', '行动绿应为 #0b7a3b（微信绿的可访问文字档）');
   assert.equal(light['primary-bg'], '#e8f7ee', '选中软底应为 #e8f7ee');
   assert.equal(light['success'], '#0b7a3b', '成功绿应为 #0b7a3b');
-  assert.equal(light['error'], '#c0392b', '失败红应为 #c0392b');
+  // 2026-11-25：10% 红底芯片上 #c0392b 实测 4.32，压深到 #a93226（芯片 ≥5.5、白底 ≥6.4）。
+  assert.equal(light['error'], '#a93226', '失败红应为 #a93226（红底芯片也达 AA）');
   assert.equal(light['warning'], '#9a6200', '待处理琥珀应为 #9a6200');
 });
 

@@ -95,6 +95,16 @@ const fnvMd5 = (text) => {
 // 演示用占位凭据：明显不是真值；expiresAt 必须是未来时间（揭示条按它倒计时）。
 const previewSecret = () => ({ value: 'demo-not-a-real-secret', expiresAt: new Date(Date.now() + 120000).toISOString() });
 const findConnection = (id) => (CONNECTION_MOCK.records || []).find((row) => row.connectionId === id);
+/* 快照新鲜期按请求下发（2026-11-25）：cacheExpiresAt 原先在模块加载时固定 +30 分钟，
+   预览站挂机超过半小时后揭示/复制按钮按设计禁用，长跑门禁会把它误判成产品缺陷
+   （点击普查「凭据揭示」「受控复制」实测踩中）。需要演示「快照已过期」时置
+   FLAT_PREVIEW_STALE=1，强制返回过去时刻。 */
+const freshSnapshot = (mock) => ({
+  ...mock,
+  cacheExpiresAt: process.env.FLAT_PREVIEW_STALE === '1'
+    ? '2020-01-01T00:00:00.000Z'
+    : new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+});
 
 // 可用 FLAT_PREVIEW_ROOT 指向另一份构建产物（临时验证不覆盖发布静态包）
 const ROOT = process.env.FLAT_PREVIEW_ROOT
@@ -797,7 +807,7 @@ function api(path, search, requestBody) {
     );
   }
   if (path.endsWith('/infrastructure/connections/suggest-facets')) return CONNECTION_SUGGEST_FACETS;
-  if (path.endsWith('/infrastructure/connections/refresh')) return CONNECTION_MOCK;
+  if (path.endsWith('/infrastructure/connections/refresh')) return freshSnapshot(CONNECTION_MOCK);
   if (path.endsWith('/infrastructure/connections/dbx-config/authorization')) {
     // 与后端 GET /dbx-config/authorization 同形；预览按「已具备全部条件」演示 OAuth 全链
     return {
@@ -919,7 +929,7 @@ function api(path, search, requestBody) {
     }
     // total 与 records 必须自洽：mock 原来写死 total=22 而 records 只有 12 条，
     // 页面据此显示「共 22 条」，看的人没法判断是分页还是数据对不上。
-    return { ...CONNECTION_MOCK, records: hit, total: hit.length };
+    return freshSnapshot({ ...CONNECTION_MOCK, records: hit, total: hit.length });
   }
   if (path.endsWith('/infrastructure/resource-locator/options')) return RESOURCE_OPTIONS_MOCK;
   if (path.endsWith('/infrastructure/resource-locator/search')) {
