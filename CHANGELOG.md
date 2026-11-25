@@ -21,6 +21,17 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.146 可达性语义单列 · 2026-11-25）
+
+- **「目录健康」被误读成「连接可达」**：生产实测 329/329 `lastVerifiedAt` 为空
+  （从未跑过连通校验），`connectivityStatus` 全 `NOT_VERIFIED`，但 `healthState`
+  有 HEALTHY——两个字段答的不是同一个问题（后者是解析/凭据/证明的派生值）。
+  `infra_connections.related` 回包新增 `connectivityStatus` / `lastVerifiedAt` /
+  `healthState` / `reachable`（只在确实校验过时才是 true/false，从未校验=null）/
+  `reachabilityNote`，让 Agent 不再把健康当可达。
+- `get` 与 `related` 共用「按 id 取行」助手（同一 ns 作用域下推判例，避免两处漂移）。
+- Java 4607/0。
+
 ### 新增/修复（2.0.145 迁移撞号修复 · 2026-11-25）
 
 - **生产启动失败（P0，已恢复）**：2.0.144 的迁移被命名为 `V21__connection_search_doc_namespace.sql`，

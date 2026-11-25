@@ -4,8 +4,10 @@ import io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionService;
 import io.github.dengmeiluan.infra.core.InfrastructureResourceLocatorService;
 import io.github.dengmeiluan.infra.platform.InfrastructurePlatformLinkService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -24,6 +26,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
 
 /**
  * 连接→资源/配置反查动作（{@code infra_connections.related}，2026-11-25）。
@@ -46,6 +49,19 @@ class McpConnectionRelatedActionTest {
         return invoker;
     }
 
+
+    /** related/get 共用「按 id 取行」：mock 里必须给一行，否则 -32602（连接不存在）。 */
+    private void stubRow(String connectionId, String connectivityStatus, java.time.Instant lastVerifiedAt) {
+        InfrastructureConnectionVO row = InfrastructureConnectionVO.builder()
+                .connectionId(connectionId)
+                .connectivityStatus(connectivityStatus)
+                .lastVerifiedAt(lastVerifiedAt)
+                .healthState("HEALTHY")
+                .build();
+        when(connections.list(any())).thenReturn(new InfrastructureConnectionListVO(
+                Arrays.asList(row), null, Collections.<String>emptyList(), null, true));
+    }
+
     @Test
     void missingConnectionIdIsAnInvalidParameter() {
         McpException ex = assertThrows(McpException.class, () ->
@@ -57,6 +73,7 @@ class McpConnectionRelatedActionTest {
 
     @Test
     void keyWithoutResourceViewReportsInaccessibleInsteadOfZeroResources() {
+        stubRow("c1", "NOT_VERIFIED", null);
         InfrastructureConnectionRelationService relation = mock(InfrastructureConnectionRelationService.class);
         when(relation.relatedConfigs("c1")).thenReturn(Collections.singletonList(
                 new InfrastructureConnectionRelatedConfigVO("qa", "qa", "DEFAULT_GROUP", "app.properties",
@@ -75,6 +92,7 @@ class McpConnectionRelatedActionTest {
 
     @Test
     void unassembledRelationIsHonestNotZero() {
+        stubRow("c1", "NOT_VERIFIED", null);
         @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) invoker(null)
                 .invoke(principal("infra:connection:view", "infra:resource-locator:view"),
@@ -86,6 +104,7 @@ class McpConnectionRelatedActionTest {
 
     @Test
     void happyPathReturnsBothDirections() {
+        stubRow("c1", "NOT_VERIFIED", null);
         InfrastructureConnectionRelationService relation = mock(InfrastructureConnectionRelationService.class);
         List<InfrastructureConnectionRelatedResourceVO> res = Arrays.asList(
                 new InfrastructureConnectionRelatedResourceVO("rk1", "quote_core", "quote_trade_order",
@@ -106,6 +125,9 @@ class McpConnectionRelatedActionTest {
         assertEquals(0, payload.get("configCount"));
         assertEquals(Boolean.TRUE, payload.get("resourcesComplete"));
         verify(relation).relatedResources("c1", true);
+        // 从未校验过 → reachable=null（不是 false），并带可行动说明
+        assertEquals(null, payload.get("reachable"));
+        assertTrue(String.valueOf(payload.get("reachabilityNote")).contains("从未执行"));
         assertEquals(Boolean.TRUE, payload.get("configsComplete"));
     }
 

@@ -477,6 +477,34 @@ public class McpToolInvoker implements McpToolDispatcher {
                 payload.put("resourcesTruncated", Boolean.valueOf(resourcesTruncated));
                 payload.put("limit", Integer.valueOf(limit));
                 payload.put("configCount", Integer.valueOf(relatedConfigs == null ? -1 : relatedConfigs.size()));
+                /*
+                 * 可达性语义单列（2026-11-25）：connectivityStatus 是**最近一次连通校验**
+                 * 的结果，healthState 是目录健康（解析/凭据/证明的派生值）——两者答的不是
+                 * 同一个问题。生产实测 329/329 lastVerifiedAt 为空（从未跑过校验）却有人把
+                 * healthState=HEALTHY 读成「连接可达」。这里把三个事实分开给：
+                 * reachable=true/false 只在确实校验过时才有值，null=从未校验（不是不可达）。
+                 */
+                InfrastructureConnectionVO row = findConnectionRow(principal, connectionId);
+                String connectivity = row.getConnectivityStatus();
+                boolean verified = row.getLastVerifiedAt() != null;
+                Boolean reachable = null;
+                if (verified && connectivity != null) {
+                    String normalized = connectivity.trim().toUpperCase(java.util.Locale.ROOT);
+                    if ("AVAILABLE".equals(normalized) || "REACHABLE".equals(normalized)) {
+                        reachable = Boolean.TRUE;
+                    } else if ("UNREACHABLE".equals(normalized) || "FAILED".equals(normalized)
+                            || "BLOCKED".equals(normalized)) {
+                        reachable = Boolean.FALSE;
+                    }
+                }
+                payload.put("connectivityStatus", connectivity);
+                payload.put("lastVerifiedAt", row.getLastVerifiedAt());
+                payload.put("healthState", row.getHealthState());
+                payload.put("reachable", reachable);
+                payload.put("reachabilityNote", verified
+                        ? "reachable 来自最近一次连通校验（lastVerifiedAt）"
+                        : "从未执行连通性校验：connectivityStatus=NOT_VERIFIED、reachable=null；"
+                                + "healthState 是目录健康（解析/凭据/证明派生），不代表连接可达");
                 payload.put("resourcesComplete", Boolean.valueOf(relatedResources != null && !resourcesTruncated));
                 payload.put("configsComplete", Boolean.valueOf(relatedConfigs != null));
                 return payload;
@@ -2079,30 +2107,33 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 受限档行内 endpointSummary/principalSummary 的 null 是「本 key 无权看」，
      * 不是「该连接没有」，不回显口径调用方无从分辨这两个事实。
      */
-    private Map<String, Object> connectionGetResult(McpPrincipal principal, String connectionId) {
+    /**
+     * 按 connectionId 取单行（get / related 共用）：keyword 检索一页再逐行比对。
+     *
+     * <p>per-key ns 作用域**下推**（S2 判例）：单查缺这一步时，圈了 ns 的 key 按
+     * connectionId 仍可单查圈外连接——get/related 就成了 list 口径的旁路（P0）。</p>
+     */
+    private InfrastructureConnectionVO findConnectionRow(McpPrincipal principal, String connectionId) {
         InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
         query.setKeyword(connectionId);
         query.setPageNum(1);
         query.setPageSize(McpResourceReader.LOOKUP_PAGE_SIZE);
-        // 2026-11-22 波14 W-J1：per-key ns 作用域下推（与 list/refresh 同一条链——
-        // applyConnectionNamespaceScope 的 S2 判例：下推不后滤）。单查缺这一步时，圈了 ns
-        // 的 key 按 connectionId 仍可单查圈外连接——get 就成了 list 口径的旁路（P0）。
         applyConnectionNamespaceScope(principal, query);
         InfrastructureConnectionListVO page = connectionService.list(query);
-        InfrastructureConnectionVO matched = null;
         if (page != null && page.getRecords() != null) {
             for (InfrastructureConnectionVO record : page.getRecords()) {
                 if (connectionId.equals(record.getConnectionId())) {
-                    matched = record;
-                    break;
+                    return record;
                 }
             }
         }
-        if (matched == null) {
-            throw McpException.invalidParams("connectionId=\"" + connectionId
-                    + "\" 不存在（已下线、尚未发现，或 connectionId 拼写有误）；"
-                    + "可先用 infra_connections.list 按 keyword 检索拿到正确的 connectionId");
-        }
+        throw McpException.invalidParams("connectionId=\"" + connectionId
+                + "\" 不存在（已下线、尚未发现，或 connectionId 拼写有误）；"
+                + "可先用 infra_connections.list 按 keyword 检索拿到正确的 connectionId");
+    }
+
+    private Map<String, Object> connectionGetResult(McpPrincipal principal, String connectionId) {
+        InfrastructureConnectionVO matched = findConnectionRow(principal, connectionId);
         McpCredentialPolicy policy = principal.getCredentialPolicy();
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         // 2026-11-22 波11 R192：applyTo 带当前调用上下文（本分支字面量 get）——
