@@ -513,9 +513,11 @@ public class InfrastructureResourceScanCoordinator {
                 }
             }
         } catch (RuntimeException failure) {
-            log.warn("[SCAN-UNCHANGED] digest load failed sourceKey={} msg={}",
-                    source.getSourceKey(), InfrastructureSafeText.maskCredentialShaped(
-                            failure.getMessage()));
+            // 不标记 loaded：负载期这次点查超时，下一轮扫描再试——标记了就会「一次失败、整进程放弃」。
+            log.warn("[SCAN-UNCHANGED] digest load failed sourceKey={} type={} msg={}",
+                    source.getSourceKey(), failure.getClass().getSimpleName(),
+                    InfrastructureSafeText.maskCredentialShaped(failure.getMessage()));
+            return null;
         }
         digestLoaded.add(key);
         return reconcileDigests.get(key);
