@@ -133,6 +133,11 @@ mindmap
 - 压力上界：每轮派发并发 ≤4、单源扫描超时 30s；稳态每 5min 只真扫「TTL 到期」的来源
   （约 1/5～1/6），不会每轮全量重打中间件。
 
+**2.0.165 终态（2026-11-26 00:21，CARD `2.0.165.RELEASE`）**：prod **98/115 fresh**
+（fail 10 / never 7，min age 121s）、qa **93/108**、uat **78/106**；宿主闭环 19/19（SKIP 1）。
+结论：生产 30 分钟内刷新**可行且已达成**——可刷的 98 条在约 2 分钟内刷新完；
+另 17 条（10 条连接失败 + 7 条无扫描器）是数据面事实，任何刷新节奏都改变不了。
+
 **定向刷新证真（仅测试域，2026-11-25）**：一条 QA Elasticsearch 连接 `lastSuccessAt`
 停在 **2026-11-12（13 天前，FAILED）** → `POST /resource-locator/{resourceKey}/refresh-single`
 **158ms** → 扫描 `SUCCESS`、`lastSuccessAt=now`、`scanAgeSeconds=0`、`fresh=true`（窗口 30s）。
