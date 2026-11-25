@@ -40,8 +40,8 @@
   --infra-error-bg: #fdecea;
   --infra-code-type: #0b7a3b;
   --infra-code-string: #7a4d00;
-  --infra-success: #0b7a3b;
-  --infra-error: #a93226;
+  --infra-success: #0a6e60;
+  --infra-error: #9c2b3f;
   --infra-mark-bg: #f6dfa5;
   --infra-mark-text: #191919;
   --infra-cyan: #0f6177;
@@ -156,8 +156,8 @@
   --infra-error-bg: rgba(242, 109, 109, 0.15);
   --infra-code-type: #7ee2a8;
   --infra-code-string: #e0a040;
-  --infra-success: #4cd07d;
-  --infra-error: #f78a8a;
+  --infra-success: #3fd6c0;
+  --infra-error: #ff7a7a;
   --infra-mark-bg: #d9a949;
   --infra-mark-text: #191919;
   --infra-cyan: #7fd0e6;

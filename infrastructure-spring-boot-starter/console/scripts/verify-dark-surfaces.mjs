@@ -297,6 +297,14 @@ await dismiss();
 
 /* ── 来源：明细 / 调整规则 ─────────────────────────────────── */
 await openRoute('sources', 'tbody tr.ant-table-row');
+// 「明细 / 调整规则」挂在「已选来源」的动作行上（未选中不渲染）——先点一行，
+// 这也是真实用户路径：先选来源，动作才出现。
+await evalJs(`(() => {
+  const row = [...document.querySelectorAll('.sources-row')].find((n) => n.getClientRects().length);
+  if (row) row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return Boolean(row);
+})()`);
+await sleep(900);
 for (const label of ['^明细$', '^调整规则$']) {
   const clicked = await clickText(label);
   if (!clicked) {

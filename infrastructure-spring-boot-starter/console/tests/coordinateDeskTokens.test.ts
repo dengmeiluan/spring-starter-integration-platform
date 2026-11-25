@@ -37,9 +37,11 @@ test('亮色板 = 坐标台 v3 取值（中性底盘 / 纸面 / 下沉带 / 左�
   assert.equal(light['text-tertiary'], '#62676e', 'ink-3 应为 #62676e（所有登记面 ≥4.5:1）');
   assert.equal(light['primary'], '#0b7a3b', '行动绿应为 #0b7a3b（微信绿的可访问文字档）');
   assert.equal(light['primary-bg'], '#e8f7ee', '选中软底应为 #e8f7ee');
-  assert.equal(light['success'], '#0b7a3b', '成功绿应为 #0b7a3b');
-  // 2026-11-25：10% 红底芯片上 #c0392b 实测 4.32，压深到 #a93226（芯片 ≥5.5、白底 ≥6.4）。
-  assert.equal(light['error'], '#a93226', '失败红应为 #a93226（红底芯片也达 AA）');
+  // 2026-11-25 色盲审计：success 改青绿 #0a6e60——原 #0b7a3b 与 error 在 deutan 下 ΔE 仅 3.5。
+  assert.equal(light['success'], '#0a6e60', '成功青绿应为 #0a6e60（与 error 色盲可辨）');
+  // 2026-11-25：10% 红底芯片上 #c0392b 实测 4.32 → 压深；同日色盲审计再把色相拉到
+  // 深红 #9c2b3f（白底 7.42，与青绿 success 的 deutan ΔE 9.9）。
+  assert.equal(light['error'], '#9c2b3f', '失败红应为 #9c2b3f（AA + 色盲可辨）');
   assert.equal(light['warning'], '#9a6200', '待处理琥珀应为 #9a6200');
 });
 

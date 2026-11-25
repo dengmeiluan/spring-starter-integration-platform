@@ -58,7 +58,7 @@
 
 ### 语义色
 
-`success #0b7a3b` · `warning #9a6200` · `error #a93226` · `primary #0b7a3b`（2026-11-25 对比度审计：error 压深以满足红底芯片 AA；三级文字 #62676e、代码字符串 #7a4d00）。
+`success #0a6e60` · `warning #9a6200` · `error #9c2b3f` · `primary #0b7a3b`（2026-11-25 对比度与色盲审计：error 压深以满足红底芯片 AA；success 改青绿、error 改深红，使两者在 protan/deutan 下 ΔE ≥9.9 仍可分辨；三级文字 #62676e、代码字符串 #7a4d00）。
 每色配一个**不透明**淡底（`success-bg` / `warning-bg` / `error-bg` / `primary-bg`）。
 
 ### 形状与密度

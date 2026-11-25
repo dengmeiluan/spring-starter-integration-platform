@@ -123,3 +123,62 @@ test('语义色 × 底纹：亮暗两套全部 ≥4.5（半透明底按面板合
     }
   }
 });
+
+/**
+ * 色盲可辨（2026-11-25，WCAG 1.4.1 颜色不作唯一信息载体）。
+ *
+ * <p>状态语义（success / warning / error）在概览色块、状态点、徽标底色上只靠颜色传达。
+ * 文字标签同时存在（那是 1.4.1 的豁免路径），但若三种色在红绿色盲下不可分，
+ * 用户扫一眼「一片同色」仍读不出哪块是失败——这是实打实的信息损失。
+ *
+ * <p>判据：用 Brettel 近似在 LMS 空间模拟 protan / deutan，转到 Lab 求 ΔE；
+ * 三对语义色在两模拟下都必须 ≥9（JND 约 2.3，工程上 9 才「一眼分得开」）。
+ * 现存基线：亮色 9.9、暗色 16.8。
+ */
+test('状态三色在 protan/deutan 下仍可分（ΔE ≥9）', () => {
+  type RGB = [number, number, number];
+  const parse = (css: string): RGB => {
+    const m = /^#([0-9a-f]{6})$/i.exec(css.trim());
+    assert.ok(m, `色值不是 6 位 hex：${css}`);
+    const v = parseInt(m[1], 16);
+    return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+  };
+  const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const lab = ([r0, g0, b0]: RGB) => {
+    const r = lin(r0); const g = lin(g0); const b = lin(b0);
+    const X = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+    const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const Z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+    const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    return [116 * f(Y) - 16, 500 * (f(X) - f(Y)), 200 * (f(Y) - f(Z))];
+  };
+  const simulate = ([r0, g0, b0]: RGB, kind: 'protan' | 'deutan'): RGB => {
+    const r = lin(r0); const g = lin(g0); const b = lin(b0);
+    const L = 17.8824 * r + 43.5161 * g + 4.11935 * b;
+    const M = 3.45565 * r + 27.1554 * g + 3.86714 * b;
+    const S = 0.0299566 * r + 0.184309 * g + 1.46709 * b;
+    const L2 = kind === 'protan' ? 2.02344 * M - 2.52581 * S : L;
+    const M2 = kind === 'deutan' ? 0.494207 * L + 1.24827 * S : M;
+    const clip = (v: number) => Math.max(0, Math.min(1, v));
+    return [
+      clip(0.0809444479 * L2 - 0.130504409 * M2 + 0.116721066 * S),
+      clip(-0.0102485335 * L2 + 0.0540193266 * M2 - 0.113614708 * S),
+      clip(-0.000365296938 * L2 - 0.00412161469 * M2 + 0.693511405 * S),
+    ];
+  };
+  const deltaE = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+  for (const mode of ['light', 'dark'] as const) {
+    const palette = INFRA_DESIGN_TOKENS.colors[mode] as unknown as Record<string, string>;
+    const roles = ['success', 'warning', 'error'] as const;
+    for (const kind of ['protan', 'deutan'] as const) {
+      const sims = roles.map((role) => lab(simulate(parse(palette[role]), kind)));
+      for (let i = 0; i < roles.length; i += 1) {
+        for (let j = i + 1; j < roles.length; j += 1) {
+          const d = deltaE(sims[i], sims[j]);
+          assert.ok(d >= 9, `${mode}/${kind}: ${roles[i]} vs ${roles[j]} ΔE 仅 ${d.toFixed(1)}——红绿色盲下不可分，需换色相`);
+        }
+      }
+    }
+  }
+});
