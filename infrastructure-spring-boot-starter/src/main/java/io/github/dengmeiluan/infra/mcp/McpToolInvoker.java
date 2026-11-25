@@ -613,7 +613,7 @@ public class McpToolInvoker implements McpToolDispatcher {
              */
             if ("census".equals(action)) {
                 requirePermission(principal, CONNECTION_VIEW);
-                return connectionCensus(principal, args);
+                return connectionCensusCached(principal, args);
             }
             if ("refresh".equals(action)) {
                 requireWrite(principal);
@@ -629,8 +629,10 @@ public class McpToolInvoker implements McpToolDispatcher {
                 // 否则「刷新」就是绕过 list 口径的后门。2026-11-22 波11 R192：带本分支
                 // 字面量上下文（infra_connections/refresh）——scopeOverride 的 tool/action
                 // 键据此命中（如只对 refresh 收窄、或 refresh 走基线而 get 收窄）。
-                return trimmedRefreshResult(principal, connectionService.refresh(query),
+                Object refreshed = trimmedRefreshResult(principal, connectionService.refresh(query),
                         "infra_connections", "refresh");
+                invalidateCensusCache();
+                return refreshed;
             }
             /*
              * 2026-11-20：单连接单查（只读）。与资源面 infra://connections/{connectionId}
@@ -783,6 +785,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 Map<String, Object> receipt = new LinkedHashMap<String, Object>();
                 receipt.put("message", resourceLocatorService.refreshSingleResource(
                         resourceKey, resourceScope(principal)));
+                invalidateCensusCache();
                 return receipt;
             }
             /*
@@ -824,10 +827,14 @@ public class McpToolInvoker implements McpToolDispatcher {
                 final int maxSources = integer(args, "maxSources", 5);
                 final boolean planOnly = dryRun;
                 try {
-                    return scanScheduler.refreshStaleSources(environments.isEmpty() ? null
-                                    : environments,
+                    Object refreshed = scanScheduler.refreshStaleSources(
+                            environments.isEmpty() ? null : environments,
                             olderThanSeconds, maxSources,
                             onlySourceKeys.isEmpty() ? null : onlySourceKeys, planOnly);
+                    if (!planOnly) {
+                        invalidateCensusCache();
+                    }
+                    return refreshed;
                 } catch (InfrastructureCatalogException ex) {
                     throw catalogToRpc(ex, null);
                 }
@@ -2178,6 +2185,115 @@ public class McpToolInvoker implements McpToolDispatcher {
      * （资源侧带关键词时是 BM25 打分序，VO 里取不出可比较的键），只能 page 模式
      * 尽力防重——取舍与已知边界见 {@link McpListCursor} 类注释。</p>
      */
+    /**
+     * census 短 TTL 缓存（2026-11-26，2.0.170）：扫描并发时 reconcile 会占用 PG 连接，
+     * 期间重复 census 容易越过 2s 软预算转异步（稳态探针实测 00:53/00:55 两次 -32004）。
+     * 缓存只按「key 身份 + 作用域 + 参数」分桶，绝不跨 key 共享；15s 内重复调用直接复用，
+     * 回包 `cache={hit,ageMs,ttlSeconds}` 如实标注——新鲜度结论的最长滞后就是这 15s。
+     */
+    private static final long CENSUS_CACHE_TTL_MS = 15_000L;
+    private static final int CENSUS_CACHE_MAX = 128;
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedCensus> censusCache =
+            new java.util.concurrent.ConcurrentHashMap<String, CachedCensus>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Object> censusLocks =
+            new java.util.concurrent.ConcurrentHashMap<String, Object>();
+
+    private static final class CachedCensus {
+        final Map<String, Object> payload;
+        final long createdAt;
+        final long expiresAt;
+
+        CachedCensus(Map<String, Object> payload, long createdAt, long expiresAt) {
+            this.payload = payload;
+            this.createdAt = createdAt;
+            this.expiresAt = expiresAt;
+        }
+    }
+
+    /** 任何真实刷新之后立刻失效 census 缓存——15s 窗口不该把「刚刷完」挡在门外。 */
+    private void invalidateCensusCache() {
+        censusCache.clear();
+    }
+
+    private Object connectionCensusCached(McpPrincipal principal, Map<String, Object> args) {
+        final String key = censusCacheKey(principal, args);
+        long now = System.currentTimeMillis();
+        CachedCensus cached = censusCache.get(key);
+        if (cached != null && cached.expiresAt > now) {
+            return withCensusCacheMeta(cached.payload, true, now - cached.createdAt);
+        }
+        Object lock = censusLocks.computeIfAbsent(key, ignored -> new Object());
+        try {
+            synchronized (lock) {
+                now = System.currentTimeMillis();
+                cached = censusCache.get(key);
+                if (cached != null && cached.expiresAt > now) {
+                    return withCensusCacheMeta(cached.payload, true, now - cached.createdAt);
+                }
+                @SuppressWarnings("unchecked")
+                Map<String, Object> payload = (Map<String, Object>) connectionCensus(principal, args);
+                long created = System.currentTimeMillis();
+                if (censusCache.size() >= CENSUS_CACHE_MAX) {
+                    for (Map.Entry<String, CachedCensus> entry : censusCache.entrySet()) {
+                        if (entry.getValue().expiresAt <= created) {
+                            censusCache.remove(entry.getKey(), entry.getValue());
+                        }
+                    }
+                }
+                censusCache.put(key, new CachedCensus(payload, created, created + CENSUS_CACHE_TTL_MS));
+                return withCensusCacheMeta(payload, false, 0L);
+            }
+        } finally {
+            censusLocks.remove(key, lock);
+        }
+    }
+
+    /** key 身份 + 生效权限 + 作用域 + 影响取数的全部参数；列表参数排序后入键。 */
+    private static String censusCacheKey(McpPrincipal principal, Map<String, Object> args) {
+        StringBuilder builder = new StringBuilder(192);
+        builder.append(principal.getKeyId() == null
+                ? "n:" + principal.getName() : "k:" + principal.getKeyId());
+        java.util.List<String> permissions = new ArrayList<String>(principal.getPermissions());
+        java.util.Collections.sort(permissions);
+        builder.append("|p:").append(permissions);
+        McpCredentialPolicy policy = principal.getCredentialPolicy();
+        builder.append("|e:").append(sorted(policy == null ? null : policy.getEnvironments()));
+        builder.append("|n:").append(sorted(policy == null ? null : policy.getNamespaces()));
+        String[] keys = {"keyword", "environments", "productTypes", "healthState",
+                "maxConnections", "freshnessWindowSeconds"};
+        for (String argKey : keys) {
+            Object value = args.get(argKey);
+            builder.append('|').append(argKey).append('=')
+                    .append(value instanceof java.util.Collection
+                            ? sorted((java.util.Collection<?>) value) : String.valueOf(value));
+        }
+        return builder.toString();
+    }
+
+    private static String sorted(java.util.Collection<?> values) {
+        if (values == null || values.isEmpty()) {
+            return "[]";
+        }
+        java.util.List<String> copy = new ArrayList<String>(values.size());
+        for (Object value : values) {
+            copy.add(String.valueOf(value));
+        }
+        java.util.Collections.sort(copy);
+        return copy.toString();
+    }
+
+    private static Object withCensusCacheMeta(Map<String, Object> payload, boolean hit, long ageMs) {
+        // 必须复制外壳：缓存里的是「无 cache 元信息」的原件，命中/未命中都返回独立副本——
+        // 直接改共享 payload 会让先返回的调用方在第二次调用后看到 hit=true（单测已钉）。
+        Map<String, Object> copy = new LinkedHashMap<String, Object>(payload);
+        Map<String, Object> meta = new LinkedHashMap<String, Object>();
+        meta.put("hit", Boolean.valueOf(hit));
+        meta.put("ageMs", Long.valueOf(ageMs));
+        meta.put("ttlSeconds", Long.valueOf(CENSUS_CACHE_TTL_MS / 1000L));
+        copy.put("cache", meta);
+        return copy;
+    }
+
     /**
      * infra_connections.census（2026-11-25）：连接 × 资源生成 × 目录状态清册。
      *

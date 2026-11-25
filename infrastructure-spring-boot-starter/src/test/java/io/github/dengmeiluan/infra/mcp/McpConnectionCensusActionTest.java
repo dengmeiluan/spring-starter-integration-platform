@@ -304,6 +304,45 @@ class McpConnectionCensusActionTest {
         assertEquals(0, freshnessSummary.get("stale"));
     }
 
+    /**
+     * 2.0.170：15s 短缓存——扫描并发期重复 census 容易超 2s；
+     * 同 key/作用域/参数的重复调用命中缓存并如实回显 cache 元信息。
+     */
+    @Test
+    void repeatedCensusHitsShortLivedCache() {
+        stubRows(row("c1", "qa", "MYSQL", "NOT_VERIFIED", null));
+        when(counts.countsByConnectionId(any(), anyCollection(), eq(true)))
+                .thenReturn(Collections.<String, Long>emptyMap());
+        McpToolInvoker invoker = invoker();
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> first = (Map<String, Object>) invoker.invoke(
+                principal("infra:connection:view", "infra:resource-locator:view"),
+                "infra_connections", "census", args());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> second = (Map<String, Object>) invoker.invoke(
+                principal("infra:connection:view", "infra:resource-locator:view"),
+                "infra_connections", "census", args());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> firstMeta = (Map<String, Object>) first.get("cache");
+        assertEquals(Boolean.FALSE, firstMeta.get("hit"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> secondMeta = (Map<String, Object>) second.get("cache");
+        assertEquals(Boolean.TRUE, secondMeta.get("hit"), "15s 内重复调用应命中");
+        assertTrue(((Long) secondMeta.get("ageMs")).longValue() >= 0L);
+        assertEquals(15L, secondMeta.get("ttlSeconds"));
+
+        // 参数不同 → 不同缓存桶，必须真算
+        @SuppressWarnings("unchecked")
+        Map<String, Object> other = (Map<String, Object>) invoker.invoke(
+                principal("infra:connection:view", "infra:resource-locator:view"),
+                "infra_connections", "census", args("maxConnections", 3));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> otherMeta = (Map<String, Object>) other.get("cache");
+        assertEquals(Boolean.FALSE, otherMeta.get("hit"));
+    }
+
     @Test
     void unknownArgumentIsRejected() {
         McpException ex = assertThrows(McpException.class, () ->
