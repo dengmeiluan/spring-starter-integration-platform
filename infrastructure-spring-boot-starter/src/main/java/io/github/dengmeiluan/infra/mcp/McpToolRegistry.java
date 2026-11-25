@@ -57,6 +57,10 @@ public class McpToolRegistry {
                         + "行内 metadataGroups 给七组元数据存在位（identity/coordinates/environment/"
                         + "endpoint/health/credential/resource，只报有没有、不含值），"
                         + "summary.composition 汇总 full7/partial/missingByGroup；"
+                        + "行内 scan 给最近一次扫描事实（scanStatus/lastSuccessAt/scanAgeSeconds/"
+                        + "nextAttemptAfter/structureAgeSeconds；只读目录、不触达中间件），"
+                        + "summary.freshness 给 fresh/stale/neverScanned/failing 计数"
+                        + "（freshnessWindowSeconds 默认 1800）；"
                         + "并按环境/产品汇总——取代逐条 related 的 N 次往返；"
                         + "resourceCount=null 即 UNKNOWN（无资源读权/未入物化表），不是 0。"
                         + "maxConnections 默认 500、最大 2000，超限时 summary.truncated=true。"
@@ -645,6 +649,9 @@ public class McpToolRegistry {
         // 2026-11-25：census 行数上限（默认 500，最大 2000；超限 summary.truncated=true）。
         properties.put("maxConnections", property("integer",
                 "census 扫描的连接条数上限，默认 500、最大 2000（超限时 summary.truncated=true）"));
+        // 2026-11-25 2.0.158：census 新鲜度窗口（行内 scan.fresh 的判定阈值）。
+        properties.put("freshnessWindowSeconds", property("integer",
+                "census 元数据新鲜度窗口秒数：scan.fresh = 最近成功且年龄 ≤ 该值（默认 1800，范围 60–86400）"));
         // 2026-11-21 波9：redis-key-probe 的单 key 探活参数（与 REST body 的 key 同名同义；
         // 只读命令 EXISTS/TYPE/TTL，测试环境限定由 service 承担——prod 连接返回 POLICY_BLOCKED）。
         properties.put("key", property("string",

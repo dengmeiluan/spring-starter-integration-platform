@@ -84,6 +84,23 @@ public interface InfrastructureConnectionSnapshotMapper {
             @Param("record") InfrastructureConnectionSnapshotRecord record);
 
     /**
+     * 连接元数据新鲜度（2026-11-25，census 第二层，只读目录、不触达中间件）。
+     *
+     * <p>按已发布快照代际把 connectionId 映射到 {@code infra_resource_scan_state}：
+     * {@code connection_source_key = source_key} 是 V14 计数同域键，快照记录行必有；
+     * 不用 {@code locator_connection_id}（可空，老状态行会漏）。
+     * 无扫描状态行的连接不出现在结果里——调用侧据此标 NEVER_SCANNED，
+     * 不是「刚扫过」。</p>
+     *
+     * <p><b>非空契约</b>：{@code connectionIds} 必须非空（{@code in ()} 非法 SQL）。</p>
+     */
+    List<io.github.dengmeiluan.infra.entity.InfrastructureConnectionScanFreshnessProjection>
+            selectScanFreshnessByConnectionIds(
+                    @Param("catalogOrigin") String catalogOrigin,
+                    @Param("snapshotVersion") String snapshotVersion,
+                    @Param("connectionIds") List<String> connectionIds);
+
+    /**
      * publish 切换时把上一 published 快照的验证结论继承到新快照的 staged 行
      * （仅旧行 last_verified_at 非空时）。
      */

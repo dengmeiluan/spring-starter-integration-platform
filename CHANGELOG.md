@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+### 增强（2.0.158 连接元数据新鲜度与中间件压力可视化 · 2026-11-25）
+
+- `infra_connections.census` 行内新增 `scan`：最近一次扫描事实（`scanStatus`/`lastSuccessAt`/
+  `scanAgeSeconds`/`nextAttemptAfter`/`durationMillis`/`consecutiveFailures`/`errorCode`/
+  `structureInspectedAt`/`structureAgeSeconds`），并给出 `fresh`（最近成功且年龄 ≤
+  `freshnessWindowSeconds`，默认 1800、可传 60–86400）与 `neverScanned`（无状态行 ≠ 刚扫过）。
+- `summary.freshness` 汇总 `fresh/stale/neverScanned/failing/oldestScanAgeSeconds/maxScanDurationMillis`；
+  无资源读权的 key 回 `{available:false, note}`，不把「看不见」写成「从未扫描」。
+- **零新增中间件压力**：新鲜度只读 `infra_resource_scan_state`（一条按快照代际 + 连接批量 join 的 SQL），
+  不触达任何数据面；用途是「先看见哪条连接元数据旧了，再按需单刷」——按需刷新只扫旧源，替代无差别全量重扫。
+- 新增 `InfrastructureConnectionScanFreshnessServiceTest`（6 例：无权/缺代际不查库、状态映射、
+  从未成功按 attempt 算年龄、失败降级为空、空 id 清洗）与 census 新鲜度汇总断言。
+
+
 ### 增强（2.0.157 census 逐连接元数据组成 · 2026-11-25）
 
 - `infra_connections.census` 行内新增 `metadataGroups`（identity/coordinates/environment/endpoint/

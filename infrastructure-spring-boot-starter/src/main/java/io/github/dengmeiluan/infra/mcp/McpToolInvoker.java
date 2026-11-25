@@ -295,6 +295,18 @@ public class McpToolInvoker implements McpToolDispatcher {
         this.resourceCountService = resourceCountService;
     }
 
+    /**
+     * 连接元数据新鲜度（2026-11-25 census 第二层）。软注入：未装配时行内 scan 缺席
+     * （= 不知道），清册其余字段照常。只读目录，不触达中间件。
+     */
+    private io.github.dengmeiluan.infra.core.InfrastructureConnectionScanFreshnessService scanFreshnessService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setScanFreshnessService(
+            io.github.dengmeiluan.infra.core.InfrastructureConnectionScanFreshnessService scanFreshnessService) {
+        this.scanFreshnessService = scanFreshnessService;
+    }
+
     @Override
     public Object invoke(McpPrincipal principal, String tool, String action, Map<String, Object> arguments) {
         Map<String, Object> args = arguments == null ? new LinkedHashMap<String, Object>() : arguments;
@@ -2121,7 +2133,10 @@ public class McpToolInvoker implements McpToolDispatcher {
      */
     private Object connectionCensus(McpPrincipal principal, Map<String, Object> args) {
         int max = Math.min(Math.max(integer(args, "maxConnections", 500), 1), 2000);
+        int freshnessWindowSeconds = Math.min(
+                Math.max(integer(args, "freshnessWindowSeconds", 1800), 60), 86_400);
         boolean maySeeResources = principal.hasPermission(RESOURCE_VIEW) && resourceCountService != null;
+        boolean maySeeFreshness = principal.hasPermission(RESOURCE_VIEW) && scanFreshnessService != null;
         InfrastructureConnectionQuery query = connectionQuery(args);
         applyConnectionNamespaceScope(principal, query);
         query.setPageSize(200);
@@ -2145,6 +2160,13 @@ public class McpToolInvoker implements McpToolDispatcher {
         int compositionFull = 0;
         int compositionPartial = 0;
         Map<String, Integer> compositionMissingByGroup = new LinkedHashMap<String, Integer>();
+        int freshScans = 0;
+        int staleScans = 0;
+        int neverScannedScans = 0;
+        int failingScans = 0;
+        long oldestScanAgeSeconds = -1L;
+        long maxScanDurationMillis = -1L;
+        boolean freshnessUnavailable = false;
 
         for (int pageNum = 1; scanned < max; pageNum += 1) {
             query.setPageNum(pageNum);
@@ -2164,6 +2186,18 @@ public class McpToolInvoker implements McpToolDispatcher {
             Map<String, Long> counts = maySeeResources
                     ? resourceCountService.countsByConnectionId(snapshotVersion, ids, true)
                     : Collections.<String, Long>emptyMap();
+            Map<String, Map<String, Object>> scanFreshness =
+                    Collections.<String, Map<String, Object>>emptyMap();
+            if (maySeeFreshness) {
+                Map<String, Map<String, Object>> fetched =
+                        scanFreshnessService.freshnessByConnectionId(snapshotVersion, ids, true);
+                if (fetched == null) {
+                    // null = 查询不可用（缺代际/失败）：整页不标 neverScanned，如实报不可得。
+                    freshnessUnavailable = true;
+                } else {
+                    scanFreshness = fetched;
+                }
+            }
             for (InfrastructureConnectionVO record : records) {
                 if (scanned >= max) {
                     break;
@@ -2242,6 +2276,56 @@ public class McpToolInvoker implements McpToolDispatcher {
                 }
                 row.put("metadataGroups", groups);
                 row.put("metadataGroupCount", Integer.valueOf(groupCount));
+                /*
+                 * 2.0.158：最近一次扫描事实（读目录，不触达中间件）。fresh = 最近成功且
+                 * 年龄 ≤ freshnessWindowSeconds；NEVER_SCANNED 不等于「刚扫过」。
+                 */
+                if (maySeeFreshness && !freshnessUnavailable) {
+                    Map<String, Object> scan = scanFreshness.get(record.getConnectionId());
+                    if (scan == null) {
+                        scan = new LinkedHashMap<String, Object>();
+                        scan.put("scanStatus", null);
+                        scan.put("lastAttemptAt", null);
+                        scan.put("lastSuccessAt", null);
+                        scan.put("scanAgeSeconds", null);
+                        scan.put("nextAttemptAfter", null);
+                        scan.put("retryDueInSeconds", null);
+                        scan.put("durationMillis", null);
+                        scan.put("consecutiveFailures", null);
+                        scan.put("errorCode", null);
+                        scan.put("structureInspectedAt", null);
+                        scan.put("structureAgeSeconds", null);
+                        scan.put("neverScanned", Boolean.TRUE);
+                        scan.put("fresh", Boolean.FALSE);
+                        neverScannedScans += 1;
+                    } else {
+                        scan.put("neverScanned", Boolean.FALSE);
+                        Object age = scan.get("scanAgeSeconds");
+                        boolean fresh = scan.get("lastSuccessAt") != null
+                                && age instanceof Long
+                                && ((Long) age).longValue() <= freshnessWindowSeconds;
+                        scan.put("fresh", Boolean.valueOf(fresh));
+                        if (fresh) {
+                            freshScans += 1;
+                        } else {
+                            staleScans += 1;
+                        }
+                        if ("FAILED".equals(scan.get("scanStatus"))
+                                || "PARTIAL".equals(scan.get("scanStatus"))) {
+                            failingScans += 1;
+                        }
+                        if (age instanceof Long
+                                && (((Long) age).longValue() > oldestScanAgeSeconds)) {
+                            oldestScanAgeSeconds = ((Long) age).longValue();
+                        }
+                        Object duration = scan.get("durationMillis");
+                        if (duration instanceof Long
+                                && ((Long) duration).longValue() > maxScanDurationMillis) {
+                            maxScanDurationMillis = ((Long) duration).longValue();
+                        }
+                    }
+                    row.put("scan", scan);
+                }
                 if (groupCount == 7) {
                     compositionFull += 1;
                 } else {
@@ -2282,6 +2366,26 @@ public class McpToolInvoker implements McpToolDispatcher {
         composition.put("groups", Arrays.asList("identity", "coordinates", "environment",
                 "endpoint", "health", "credential", "resource"));
         summary.put("composition", composition);
+        if (maySeeFreshness && !freshnessUnavailable) {
+            Map<String, Object> freshness = new LinkedHashMap<String, Object>();
+            freshness.put("windowSeconds", Integer.valueOf(freshnessWindowSeconds));
+            freshness.put("fresh", Integer.valueOf(freshScans));
+            freshness.put("stale", Integer.valueOf(staleScans));
+            freshness.put("neverScanned", Integer.valueOf(neverScannedScans));
+            freshness.put("failing", Integer.valueOf(failingScans));
+            freshness.put("oldestScanAgeSeconds", oldestScanAgeSeconds < 0L
+                    ? null : Long.valueOf(oldestScanAgeSeconds));
+            freshness.put("maxScanDurationMillis", maxScanDurationMillis < 0L
+                    ? null : Long.valueOf(maxScanDurationMillis));
+            summary.put("freshness", freshness);
+        } else {
+            Map<String, Object> freshness = new LinkedHashMap<String, Object>();
+            freshness.put("available", Boolean.FALSE);
+            freshness.put("note", maySeeFreshness
+                    ? "扫描新鲜度查询不可用（缺快照代际或查询失败）——不可见 ≠ 从未扫描"
+                    : "本 key 无 infra:resource-locator:view：扫描新鲜度不可见（不是「从未扫描」）");
+            summary.put("freshness", freshness);
+        }
 
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("summary", summary);
@@ -2294,7 +2398,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                         + "reachable 仅在真实校验过时有值（verify 只对测试域连接开放），"
                         + "healthState 是目录健康，不代表连接可达；"
                         + "metadataGroups 只报七组元数据的存在位（identity/coordinates/environment/"
-                        + "endpoint/health/credential/resource，不含任何值）"
+                        + "endpoint/health/credential/resource，不含任何值）；"
+                        + "scan 为最近一次扫描事实（读目录、不触达中间件）：fresh=最近成功且年龄 ≤ "
+                        + "freshnessWindowSeconds，neverScanned 与「刚扫过」是两件事"
                 : "本 key 无 infra:resource-locator:view：resourceCount 全为 null（看不见 ≠ 没有）；"
                         + "连接与目录状态照常返回。reachable 语义同上；metadataGroups.resource 亦为 false");
         return payload;
@@ -4245,7 +4351,8 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-25：连接×资源清册（只读）。参数只收过滤与上限；分页/排序由清册内部控制
         // （一次要把全量扫完才有汇总，调用方传 pageNum 会与「截断」语义打架）。
         registerKnownArguments(known, "infra_connections.census",
-                "keyword", "environments", "productTypes", "healthState", "maxConnections");
+                "keyword", "environments", "productTypes", "healthState", "maxConnections",
+                "freshnessWindowSeconds");
         registerKnownArguments(known, "infra_connections.refresh",
                 "confirm", "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
                 "environments", "productTypes");

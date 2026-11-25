@@ -431,4 +431,43 @@
         where snapshot_id in
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </delete>
+
+    <!-- 连接元数据新鲜度（2026-11-25 census）：按已发布代际 join 扫描状态。
+         只读两张目录表，不触达任何中间件——清册展示新鲜度不产生数据面压力。
+         join 键用 connection_source_key（V14 计数同域键，记录行必有）；
+         locator_connection_id 可空（老状态行），不用它。 -->
+    <resultMap id="ScanFreshnessMap"
+               type="io.github.dengmeiluan.infra.entity.InfrastructureConnectionScanFreshnessProjection">
+        <result column="connection_id" property="connectionId"/>
+        <result column="scan_status" property="scanStatus"/>
+        <result column="last_attempt_at" property="lastAttemptAt"/>
+        <result column="last_success_at" property="lastSuccessAt"/>
+        <result column="next_attempt_after" property="nextAttemptAfter"/>
+        <result column="duration_millis" property="durationMillis"/>
+        <result column="consecutive_failures" property="consecutiveFailures"/>
+        <result column="error_code" property="errorCode"/>
+        <result column="structure_signature_millis" property="structureSignatureMillis"/>
+    </resultMap>
+
+    <select id="selectScanFreshnessByConnectionIds" resultMap="ScanFreshnessMap">
+        SELECT r.connection_id AS connection_id,
+               st.status AS scan_status,
+               st.last_attempt_at AS last_attempt_at,
+               st.last_success_at AS last_success_at,
+               st.next_attempt_after AS next_attempt_after,
+               st.duration_millis AS duration_millis,
+               st.consecutive_failures AS consecutive_failures,
+               st.error_code AS error_code,
+               st.structure_signature_millis AS structure_signature_millis
+        FROM infra_connection_snapshot_record r
+        JOIN infra_connection_snapshot s ON s.id = r.snapshot_id
+        JOIN infra_resource_scan_state st
+          ON st.catalog_origin = #{catalogOrigin}
+         AND st.source_key = r.connection_source_key
+        WHERE s.snapshot_version = #{snapshotVersion}
+          AND r.connection_id IN
+        <foreach collection="connectionIds" item="connectionId" open="(" separator="," close=")">
+            #{connectionId}
+        </foreach>
+    </select>
 </mapper>

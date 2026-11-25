@@ -203,6 +203,62 @@ class McpConnectionCensusActionTest {
         assertNull(rows.get(0).get("resourceCount"));
     }
 
+    /**
+     * 2.0.158：行内 scan 给最近一次扫描事实 + summary.freshness 计数。
+     *
+     * <p>口径：有状态且最近成功、年龄 ≤ 窗口 = fresh；无状态行 = neverScanned（不是刚扫过）；
+     * 计数与清册其余字段并存。窗口默认 1800s，60s 前扫过 → fresh。</p>
+     */
+    @Test
+    void censusExposesScanFreshnessAndFreshWindow() {
+        stubRows(row("c1", "qa", "MYSQL", "AVAILABLE", Instant.parse("2026-11-25T09:00:00Z")),
+                row("c2", "qa", "MYSQL", "NOT_VERIFIED", null));
+        Map<String, Long> countsById = new HashMap<String, Long>();
+        countsById.put("c1", 5L);
+        countsById.put("c2", 0L);
+        when(counts.countsByConnectionId(any(), anyCollection(), eq(true))).thenReturn(countsById);
+        io.github.dengmeiluan.infra.core.InfrastructureConnectionScanFreshnessService freshness =
+                mock(io.github.dengmeiluan.infra.core.InfrastructureConnectionScanFreshnessService.class);
+        Map<String, Object> freshRow = new HashMap<String, Object>();
+        freshRow.put("scanStatus", "SUCCESS");
+        freshRow.put("lastSuccessAt", Instant.now().minusSeconds(60));
+        freshRow.put("scanAgeSeconds", Long.valueOf(60L));
+        freshRow.put("durationMillis", Long.valueOf(900L));
+        Map<String, Map<String, Object>> byId = new HashMap<String, Map<String, Object>>();
+        byId.put("c1", freshRow);
+        when(freshness.freshnessByConnectionId(any(), anyCollection(), eq(true))).thenReturn(byId);
+        McpToolInvoker invoker = invoker();
+        invoker.setScanFreshnessService(freshness);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) invoker.invoke(
+                principal("infra:connection:view", "infra:resource-locator:view"),
+                "infra_connections", "census", args());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) payload.get("rows");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> scan1 = (Map<String, Object>) rows.get(0).get("scan");
+        assertEquals(Boolean.TRUE, scan1.get("fresh"));
+        assertEquals(Boolean.FALSE, scan1.get("neverScanned"));
+        assertEquals("SUCCESS", scan1.get("scanStatus"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> scan2 = (Map<String, Object>) rows.get(1).get("scan");
+        assertEquals(Boolean.TRUE, scan2.get("neverScanned"), "无状态行 = 从未扫描");
+        assertEquals(Boolean.FALSE, scan2.get("fresh"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) payload.get("summary");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> freshnessSummary = (Map<String, Object>) summary.get("freshness");
+        assertEquals(1800, freshnessSummary.get("windowSeconds"));
+        assertEquals(1, freshnessSummary.get("fresh"));
+        assertEquals(0, freshnessSummary.get("stale"));
+        assertEquals(1, freshnessSummary.get("neverScanned"));
+        assertEquals(0, freshnessSummary.get("failing"));
+        assertEquals(60L, freshnessSummary.get("oldestScanAgeSeconds"));
+    }
+
     @Test
     void unknownArgumentIsRejected() {
         McpException ex = assertThrows(McpException.class, () ->
