@@ -101,10 +101,20 @@ mindmap
 
 | 口径 | 结果 |
 |---|---|
-| 扫描 | `scanned=329`，`rowsWithScan=329`，census 1096ms（含计数+组成+新鲜度三层） |
-| 新鲜度（窗口 1800s） | **fresh=0 / stale=308 / neverScanned=21 / failing=44** |
-| 最旧 | `oldestScanAgeSeconds=8,022,114`（≈92.8 天）；样本 `es7_intl_conn` 年龄 ≈ 8.4h |
+| 扫描 | `scanned=329`，`rowsWithScan=329`，census 510ms（含计数+组成+新鲜度三层） |
+| 新鲜度（窗口 1800s） | **fresh=97 / stale=211 / neverScanned=21 / failing=41**（2.0.160 UTC 修正后） |
+| 最旧 | `oldestScanAgeSeconds=7,994,078`（≈92.5 天）；样本 `es7_intl_conn` 年龄 ≈ 35min（与 14:13 那次扫描一致） |
 | 含义 | 宿主 `infrastructure.resource-catalog.enabled` 默认 **false**——周期扫描不跑，元数据只随历史手动刷新更新 |
+
+**2.0.160 时区修正（关键）**：`infra_resource_scan_state` 的 TIMESTAMP 按 UTC wall-clock 写入，
+读取若按系统时区（Asia/Shanghai）会整体 **+8h**——2.0.158 首版实测「刚刷完仍 8 小时前」即此因；
+同口径 UTC 换算后年龄回到真实值（样本 35min 与扫描时刻吻合）。
+
+**定向刷新证真（仅测试域，2026-11-25）**：一条 QA Elasticsearch 连接 `lastSuccessAt`
+停在 **2026-11-12（13 天前，FAILED）** → `POST /resource-locator/{resourceKey}/refresh-single`
+**158ms** → 扫描 `SUCCESS`、`lastSuccessAt=now`、`scanAgeSeconds=0`、`fresh=true`（窗口 30s）。
+证明闭环：**先看见旧（census.scan）→ 只刷旧的那一个源（不扫全量）→ 立刻变新可验证**，
+对中间件的压力限于单源一次只读枚举。
 
 结论：**「最新最全」的断点不在读取（读取已 ≤1.1s），在刷新节奏**。可行动路径：
 ① 打开宿主目录扫描并设置新鲜度目标；② 用「最旧优先、单轮限量」的陈旧重扫把有限预算花在旧源上；
