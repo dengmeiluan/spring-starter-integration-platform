@@ -56,6 +56,12 @@ public class InfrastructureResourceScanCoordinator {
             new ConcurrentHashMap<>();
     private final long batchReuseTtlSeconds;
     private static final int BATCH_REUSE_CACHE_MAX = 256;
+    /**
+     * 2026-11-25：reconcile 写库全局闸门（读可并行、写有上限）。扫描器执行在协调器池里，
+     * 但 reconcile 在**调用线程**——调度派发 4 路 + 周期陈旧刷新 1 路可同时写，实测把宿主 PG
+     * 压到扫描自身 DataAccessResourceFailure、census 越过 2s。默认 2 路。
+     */
+    private final java.util.concurrent.Semaphore reconcilePermits;
 
     @Autowired
     public InfrastructureResourceScanCoordinator(
@@ -69,7 +75,22 @@ public class InfrastructureResourceScanCoordinator {
                 clock, timeoutMillis(properties), runtime, resourceCountMaintainer,
                 properties.getResourceCatalog() == null
                         ? 1800 : effectiveBatchReuseTtlSeconds(
-                                properties.getResourceCatalog()));
+                                properties.getResourceCatalog()),
+                reconcileConcurrency(properties));
+    }
+
+    /** 历史 8 参构造（测试/宿主直建）：reconcile 闸门取默认 2。 */
+    InfrastructureResourceScanCoordinator(
+            InfrastructureResourceScannerRegistry scannerRegistry,
+            InfrastructureResourceCatalogService catalogService,
+            ThreadPoolExecutor executor,
+            Clock clock,
+            long timeoutMillis,
+            InfrastructureCatalogRuntime runtime,
+            InfraConnectionResourceCountMaintainer resourceCountMaintainer,
+            long batchReuseTtlSeconds) {
+        this(scannerRegistry, catalogService, executor, clock, timeoutMillis,
+                runtime, resourceCountMaintainer, batchReuseTtlSeconds, 2);
     }
 
     InfrastructureResourceScanCoordinator(
@@ -80,7 +101,8 @@ public class InfrastructureResourceScanCoordinator {
             long timeoutMillis,
             InfrastructureCatalogRuntime runtime,
             InfraConnectionResourceCountMaintainer resourceCountMaintainer,
-            long batchReuseTtlSeconds) {
+            long batchReuseTtlSeconds,
+            int reconcileConcurrency) {
         if (scannerRegistry == null || catalogService == null || executor == null || clock == null) {
             throw new IllegalArgumentException("Infrastructure scan dependencies are required");
         }
@@ -95,6 +117,8 @@ public class InfrastructureResourceScanCoordinator {
         this.runtime = runtime;
         this.resourceCountMaintainer = resourceCountMaintainer;
         this.batchReuseTtlSeconds = batchReuseTtlSeconds;
+        this.reconcilePermits = new java.util.concurrent.Semaphore(
+                Math.max(1, reconcileConcurrency));
     }
 
     /**
@@ -140,6 +164,7 @@ public class InfrastructureResourceScanCoordinator {
         this.runtime = runtime;
         this.resourceCountMaintainer = resourceCountMaintainer;
         this.batchReuseTtlSeconds = 0;
+        this.reconcilePermits = new java.util.concurrent.Semaphore(2);
     }
 
     public InfrastructureScanBatch scanAndReconcile(
@@ -263,7 +288,17 @@ public class InfrastructureResourceScanCoordinator {
             int resourceCount = batch.getResources().size();
             observer.accept(new InfrastructureScanProgress(
                     "RECONCILE_CATALOG", "RUNNING", 0, resourceCount));
-            catalogService.reconcile(source, batch);
+            boolean interruptedWhileWaiting = acquireReconcilePermit();
+            try {
+                catalogService.reconcile(source, batch);
+            } finally {
+                reconcilePermits.release();
+                if (interruptedWhileWaiting) {
+                    // 闸门等待期间的 interrupt 不吞掉：落库完成后恢复中断标记，
+                    // 调用方（含既有「迟到 worker 复用 token」用例）语义不变。
+                    Thread.currentThread().interrupt();
+                }
+            }
             observer.accept(new InfrastructureScanProgress(
                     "RECONCILE_CATALOG", "COMPLETED",
                     resourceCount, resourceCount));
@@ -379,6 +414,19 @@ public class InfrastructureResourceScanCoordinator {
                     InfrastructureCatalogErrorCode.SOURCE_DISABLED, attemptedAt);
         }
         return executeVerification(source, target, scope, attemptedAt);
+    }
+
+    /** @return 等待期间是否被中断（调用方在落库后恢复中断标记）。 */
+    private boolean acquireReconcilePermit() {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                reconcilePermits.acquire();
+                return interrupted;
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+            }
+        }
     }
 
     @PreDestroy
@@ -686,6 +734,11 @@ public class InfrastructureResourceScanCoordinator {
         return catalog.getScanBatchReuseTtlSeconds() > 0
                 ? catalog.getScanBatchReuseTtlSeconds()
                 : catalog.getScanStructureSkipTtlSeconds();
+    }
+
+    private static int reconcileConcurrency(InfrastructureModuleProperties properties) {
+        return properties.getResourceCatalog() == null
+                ? 2 : Math.max(1, properties.getResourceCatalog().getScanMaxConcurrentReconciles());
     }
 
     private static long timeoutMillis(InfrastructureModuleProperties properties) {

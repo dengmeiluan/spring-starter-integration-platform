@@ -278,6 +278,13 @@ public class InfrastructureModuleProperties {
         /** 2026-09-14 GC 治理：结构签名未变时跳过列/索引重枚举的 TTL 秒数；<=0 关闭跳过。 */
         private int scanStructureSkipTtlSeconds = 1800;
         /**
+         * 2026-11-25：全局 reconcile（目录写库）并发闸门，默认 2。
+         * 扫描器读中间件可由 max-concurrent-sources 并行，但落库是重写/大事务；
+         * 调度派发（4 路）与周期陈旧刷新（1 路）叠加时会把宿主 PG 压到连扫描自身都
+         * DataAccessResourceFailure、census 越过 2s。默认 2：读可并行、写有上限。
+         */
+        private int scanMaxConcurrentReconciles = 2;
+        /**
          * 2026-11-25：批次复用 TTL 秒数（每源「多久最多真扫一次」）。>0 覆盖默认值，
          * &lt;=0 沿用 {@link #scanStructureSkipTtlSeconds}（历史行为）。
          * 关键：这是「元数据新鲜度上界」的唯一开关——设为 1800 即保证同一来源

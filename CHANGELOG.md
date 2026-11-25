@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.171 reconcile 写库全局闸门 · 2026-11-26）
+
+- **扫描自身把宿主 PG 压爆**：扫描器执行在协调器池里，但 `reconcile` 落库在**调用线程**——调度派发
+  4 路 + 周期陈旧刷新 1 路可同时写目录，实测出现 `DataAccessResourceFailureException`、census 连续越过 2s。
+- 新增全局 `Semaphore` 闸门（`scan-max-concurrent-reconciles` 默认 2）：读中间件可并行，写目录有上限；
+  等待期间的 interrupt 不吞（落库后恢复标记，既有迟到 worker/token 语义不变）。
+- 目标：扫描并发期 census 回到 2s 内；写库压力不再叠加。
+
 ### 性能（2.0.170 census 短缓存 · 2026-11-26）
 
 - **扫描并发期 census 偶发 >2s 转异步**：稳态探针实测 00:53/00:55 两次 `-32004`——reconcile 大目录时
