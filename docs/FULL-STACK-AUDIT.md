@@ -172,6 +172,17 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 安全收尾 | 临时 key 仅 3 个 view 权限 + `allow-write=false` + `credentialScope=endpoint` + 命名空间圈定测试域；验证完从 `/opt/app/quotehub/.env` 移除（`INFRASTRUCTURE_MCP_KEYS_0_*` 计数归 0）、重启使旧 token 失效（旧 token 回 `-32001 UNAUTHORIZED`）、本地 token 文件与 SSH 隧道一并删除（17788 已 closed）。生产可写能力全程未启用 |
 | 门禁健壮性（同批修复的假红源） | ① **持久化偏好跨轮污染**：`infra.connections.viewMode.v1` 让 9 个以「连接表格行」为起点的门禁在上一轮切过实例视图后整片落空（load-budget 25/29、quotehub 26/31）。修法是每个门禁在起始注入列表档，不是放宽断言。修复后 load-budget **29/29**、clicks **124/124**、narrow-table **8/8**、instances **11/11**、CLS 全绿、jitter 全绿、host-height **240/240**。② **抽屉动画第 0 帧**：breakpoints 首轮把 `l=390/768/1024 == vw` 判成「抽屉出视口」——那正是滑入动画起点；改为「几何连续两次相同」再量，连跑两轮 **111/111** |
 
+## 0.11 第七批：参数契约 fail-closed 三轮（2.0.136 / 2.0.137，2026-11-25）
+
+用户底线是「能力要真」，这批是审计中**自己找到并修掉**的三处「看起来能用、其实在骗调用方」的缺陷。
+
+| 级别 | 缺陷（怎么发现的） | 处置与证据 |
+|---|---|---|
+| P1 | REST `GET /connections/instances` 的未知 query 参数被静默忽略。生产实测 `?bogusField=1` 返回 200 + 全量。根因：`@JsonAnySetter` 只作用于 JSON body，GET query 由 Spring 绑定、**根本不过 Jackson**——原先那条 DTO 单测只测了反序列化，是「测副本」 | 控制器加端点层白名单：未知键 → 400 + `INVALID_REQUEST`。新增 `ConnectionInstancesEndpointTest` 走 **MockMvc 真实绑定**（含 400 路径），不是 DTO 副本测试 |
+| P1 | MCP `infra_connections.instances` 拼错参数名同样被静默忽略（统一白名单里根本没登记这个新动作）；`pageSize` 显式 500 时 `Math.min` 只包了默认值、未收敛 | 补进 `KNOWN_ARGUMENTS`（与 list 同一 fail-fast 判例）；`Math.min(integer(...), 100)` 覆盖显式值。生产 2.0.137 实测：`bogus` → **-32602** 且报文列出五个合法参数 |
+| P1（自引入回归） | 2.0.136 的白名单只认裸名，而 **axios 1.x 默认把数组序列化成 `productTypes[]=A`**（用 `axios.getUri` 实测），Spring Map 保留方括号键名 → 会误拒前端自己的筛选请求 | 白名单同时接受 `productTypes[]`/`environments[]`；MockMvc 实测确认方括号形式**值仍能绑进 DTO**（不是「放行了但筛选静默失效」）。2.0.137 修复 |
+| 验收 | 三轮均从 clean worktree 构建（`ssip-rel-136`/`ssip-rel-137`，BOOT-INF=0）；Java 全量 **4603/0**；生产 2.0.137 = `20261125122635`，MCP `instances` 实测 32 组/214 条、keyword=`mse-5ac47200` → 16 组、`credentialScope=endpoint` | 临时只读 key（3×view + allow-write=false + endpoint 口径 + 测试命名空间）验后移除（`.env` 计数 0）、旧 token 回 `-32001`、隧道关闭 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
