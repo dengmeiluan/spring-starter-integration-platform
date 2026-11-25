@@ -70,7 +70,7 @@ class McpConnectionRelatedActionTest {
         assertNull(payload.get("resources"), "看不见 ≠ 没有：不能返回空清单");
         assertEquals(-1, payload.get("resourceCount"), "-1 = 不可得，不是 0");
         assertEquals(1, payload.get("configCount"));
-        verify(relation, never()).relatedResources(anyString());
+        verify(relation, never()).relatedResources(anyString(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test
@@ -92,7 +92,9 @@ class McpConnectionRelatedActionTest {
                         "MYSQL", Collections.singletonList("qa"), 2),
                 new InfrastructureConnectionRelatedResourceVO("rk2", null, "quote_audit",
                         "MYSQL", Arrays.asList("qa", "uat"), 3));
-        when(relation.relatedResources("c1")).thenReturn(res);
+        // 单参重载在生产恒 null（宿主会话为空），必须证明 MCP 走的是两参重载
+        when(relation.relatedResources("c1")).thenReturn(null);
+        when(relation.relatedResources("c1", true)).thenReturn(res);
         when(relation.relatedConfigs("c1")).thenReturn(Collections.<InfrastructureConnectionRelatedConfigVO>emptyList());
 
         @SuppressWarnings("unchecked")
@@ -103,6 +105,7 @@ class McpConnectionRelatedActionTest {
         assertEquals(2, payload.get("resourceCount"));
         assertEquals(0, payload.get("configCount"));
         assertEquals(Boolean.TRUE, payload.get("resourcesComplete"));
+        verify(relation).relatedResources("c1", true);
         assertEquals(Boolean.TRUE, payload.get("configsComplete"));
     }
 

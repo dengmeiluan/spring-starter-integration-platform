@@ -21,6 +21,16 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.143 `related` 资源反查判权修正 · 2026-11-25）
+
+- **`infra_connections.related` 的资源反查在生产恒为空**：服务内部用
+  `securityContext.currentUser()` 判「有没有资源读权限」，而 MCP 请求没有 HTTP 会话，
+  `currentUser()` 恒 null → 214 条测试连接全部 `resourceCount=-1`（实测）。
+  新增重载 `relatedResources(connectionId, allowResourceDetails)`：判权交给调用方；
+  MCP 走 principal 权限（同一口径），REST 侧仍走无参重载，行为不变。
+- 契约测试改为**证明走两参重载**（单参返 null、两参返数据），防止回退。
+- Java 4607/0。
+
 ### 新增/修复（2.0.142 MCP 连接→资源反查 `related` · 2026-11-25）
 
 - **页面有「同源资源」而 MCP 没有**：`GET /connections/{id}/related-resources` 早就存在，

@@ -98,8 +98,22 @@ public class InfrastructureConnectionRelationService {
      * @return null=反查不可得（无资源域权限 / 查询异常）；空集=同源坐标下没有活跃资源行
      */
     public List<InfrastructureConnectionRelatedResourceVO> relatedResources(String connectionId) {
+        return relatedResources(connectionId, callerMaySeeResourceDetails());
+    }
+
+    /**
+     * 反查重载（2026-11-25，MCP 面）：判定权交给调用方。
+     *
+     * <p>为什么不能只用 {@link #relatedResources(String)}：那条链用
+     * {@code securityContext.currentUser()} 判「有没有资源读权限」——MCP 请求没有
+     * HTTP 会话，currentUser() 恒 null，于是**每个连接都返回 null**（生产实测 214/214
+     * resourceCount=-1）。MCP 的身份是 API-key（principal 已带 permissions），
+     * 由 invoker 判完再传进来才是同一口径；REST 侧仍走无参重载，行为不变。</p>
+     */
+    public List<InfrastructureConnectionRelatedResourceVO> relatedResources(
+            String connectionId, boolean allowResourceDetails) {
         requirePublishedConnection(connectionId);
-        if (!callerMaySeeResourceDetails()) {
+        if (!allowResourceDetails) {
             return null;
         }
         try {

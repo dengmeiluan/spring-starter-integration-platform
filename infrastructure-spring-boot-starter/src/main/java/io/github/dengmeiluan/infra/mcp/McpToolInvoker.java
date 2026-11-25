@@ -447,7 +447,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 } else {
                     try {
                         if (maySeeResources) {
-                            relatedResources = relationService.relatedResources(connectionId);
+                            // 传 allowResourceDetails=true：不走宿主会话判权（MCP 无会话，
+                            // 无参重载在生产恒 null，214/214 resourceCount=-1 实测）。
+                            relatedResources = relationService.relatedResources(connectionId, true);
                         }
                         relatedConfigs = relationService.relatedConfigs(connectionId);
                         payload.put("relationAvailable", Boolean.TRUE);
