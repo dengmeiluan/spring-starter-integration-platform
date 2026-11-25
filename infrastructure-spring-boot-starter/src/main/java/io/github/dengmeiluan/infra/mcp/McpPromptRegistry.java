@@ -52,6 +52,12 @@ public final class McpPromptRegistry {
      * 写清楚，避免模型把「不能写」误推广成「拿不到坐标」。
      */
     public static final String EXPORT_TO_DBX = "infra_export_connections_to_dbx";
+    /**
+     * 「全量连接资源清册」（2026-11-25）：用户要「逐连接核对资源是否正常生成」，
+     * 清册已是只读动作 census；这条提示词把「怎么读三态/汇总/零资源」讲清楚，
+     * 避免模型把 UNKNOWN 读成 0，或去逐条 related 打 N 次往返。
+     */
+    public static final String CONNECTION_INVENTORY = "infra_connection_resource_inventory";
 
     private McpPromptRegistry() {
     }
@@ -99,6 +105,13 @@ public final class McpPromptRegistry {
                 argument("resource", "表名 / Topic 名 / Redis key / 资源名", true),
                 argument("productType", "产品类型枚举名（MYSQL / POSTGRESQL / KAFKA / REDIS），可缺省", false),
                 argument("environment", "只看某个环境，可缺省表示全环境", false)));
+        rows.add(prompt(CONNECTION_INVENTORY,
+                "连接资源清册（只读）：一次调用列出每条连接的资源生成情况（有/零/未入表）"
+                        + "与目录健康、最近校验可达性，并按环境/产品汇总，回答「哪些连接没生成资源」。"
+                        + "生产只读观测；生产写全部硬禁。",
+                argument("environment", "只看某个环境（如 qa / uat），可缺省表示作用域内全部", false),
+                argument("productType", "产品类型枚举名（如 MYSQL / ROCKETMQ），可缺省", false),
+                argument("maxConnections", "扫描上限（默认 500、上限 2000）", false)));
         rows.add(prompt(EXPORT_TO_DBX,
                 "把连接（可含生产）导出成 DBX 可直导配置并保持生产只读："
                         + "说明导出是**只读坐标**（不含密码），生产行需超管权限 + 允许网段"
@@ -210,6 +223,27 @@ public final class McpPromptRegistry {
                     + "因此生产连接同样可用（回执会注明「生产只读探测：不读取键值内容」）；"
                     + "只有环境空白/未知才返回 POLICY_BLOCKED（fail-closed），那是策略不是故障。" + nl
                     + "全程只读：不要调用 refresh / publish / delete / update 等写动作。";
+        } else if (CONNECTION_INVENTORY.equals(name)) {
+            String environment = value(args, "environment", null);
+            String productType = value(args, "productType", null);
+            String maxConnections = value(args, "maxConnections", "500");
+            description = "连接资源清册（只读）";
+            String nl = System.lineSeparator();
+            text = "要回答「每条连接是否正常生成了资源 / 哪些连接没生成资源」。"
+                    + "用 infra_connections（action=census，maxConnections=" + maxConnections
+                    + (environment == null ? "" : "，environments=[\"" + environment + "\"]")
+                    + (productType == null ? "" : "，productTypes=[\"" + productType + "\"]")
+                    + "）一次取全，**不要**逐条 related（N 条连接 = N 次往返）。" + nl
+                    + "读法：① summary.withResources / zeroResources / unknownResources 三态分开报；"
+                    + "② resourceStatus=GENERATED(count>0) / ZERO(count==0) / UNKNOWN(计数未入物化表，"
+                    + "resourceCount=null)——**UNKNOWN 不是 0**，要说明「该产品无扫描器/尚未入表」；"
+                    + "unknownByProduct 直接给分布；③ reachable 只在 lastVerifiedAt 存在时有值，"
+                    + "null=从未校验（不是不可达）；healthState 是目录健康，不是可达；" + nl
+                    + "④ 想追单条：related（connectionId，limit≤500）看具体资源与配置；"
+                    + "测试域连接要可达真值可 verify（只读探针，生产 fail-closed）；"
+                    + "⑤ 作用域是硬边界：显式环境/命名空间超出本 key 授予范围会回 -32602（报允许集），"
+                    + "不会降级为不过滤；⑥ 超过 2s 会转 ASYNC_ACCEPTED（error.data.taskId）并可取消。" + nl
+                    + "全程只读：不要调用 refresh/publish/delete/update。";
         } else if (EXPORT_TO_DBX.equals(name)) {
             String scope = value(args, "scope", "all");
             description = "把连接导出成 DBX 可直导配置（生产只读）";
@@ -269,7 +303,8 @@ public final class McpPromptRegistry {
     public static List<String> names() {
         return Collections.unmodifiableList(Arrays.asList(
                 WHERE_AVAILABLE, COMPARE_ENVIRONMENTS, PRODUCTION_RISK,
-                TROUBLESHOOT_CONNECTION, LOCATE_RESOURCE, EXPORT_TO_DBX));
+                TROUBLESHOOT_CONNECTION, LOCATE_RESOURCE,
+                INSPECT_METADATA, EXPORT_TO_DBX, CONNECTION_INVENTORY));
     }
 
     private static String productTypeHint(String productType) {

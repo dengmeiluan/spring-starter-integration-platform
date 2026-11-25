@@ -105,6 +105,25 @@ class McpPromptCapabilityParityTest {
         assertTrue(text.contains("只读导出"), "必须显式区分只读导出与写动作");
     }
 
+    /**
+     * 清册导引（2026-11-25）：必须指向 census 与三态语义，并明说「不要逐条 related」。
+     * 这是用户「逐连接核对资源是否正常生成」那条诉求的唯一操作手册。
+     */
+    @Test
+    void inventoryPromptPointsToCensusAndThreeStates() {
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("environment", "qa");
+        Map<String, Object> result = McpPromptRegistry.get(
+                McpPromptRegistry.CONNECTION_INVENTORY, args);
+        String text = String.valueOf(result == null ? null : result.get("messages"));
+        assertTrue(text.contains("census"), "必须指向 infra_connections.census");
+        assertTrue(text.contains("environments=[\"qa\"]"), "显式环境必须透传到参数示例");
+        assertTrue(text.contains("UNKNOWN") && text.contains("不是 0"), "必须钉住 UNKNOWN≠0");
+        assertTrue(text.contains("unknownByProduct"), "必须点名 unknownByProduct 分布");
+        assertTrue(text.contains("不要") && text.contains("related"), "必须劝阻逐条 related");
+        assertTrue(text.contains("reachable"), "必须交代可达三态");
+    }
+
     @Test
     void promptsAreParameterizedSoMissingArgsDoNotThrow() {
         // 空参数不得抛（提示词缺参只是「不具体」，与工具缺参必失败是两回事）
@@ -116,7 +135,8 @@ class McpPromptCapabilityParityTest {
                 McpPromptRegistry.PRODUCTION_RISK,
                 McpPromptRegistry.TROUBLESHOOT_CONNECTION,
                 McpPromptRegistry.LOCATE_RESOURCE,
-                McpPromptRegistry.EXPORT_TO_DBX}) {
+                McpPromptRegistry.EXPORT_TO_DBX,
+                McpPromptRegistry.CONNECTION_INVENTORY}) {
             assertTrue(McpPromptRegistry.get(name, empty) != null, name + " 缺参时不应返回 null");
         }
     }

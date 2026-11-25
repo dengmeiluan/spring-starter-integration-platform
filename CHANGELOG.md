@@ -8,6 +8,14 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 增强（2.0.153 MCP 清册导引提示词 · 2026-11-25）
+
+- 新增第 8 条提示词 `infra_connection_resource_inventory`：把「逐连接核对资源是否正常生成」
+  写成可执行导引——一次 `census` 取全（**不要**逐条 related），三态 GENERATED/ZERO/UNKNOWN
+  分开报（UNKNOWN≠0，`unknownByProduct` 给分布），`reachable` 只在真校验过时有值；
+  作用域越界 `-32602`，超 2s 转 `ASYNC_ACCEPTED` 且可取消。
+- 服务卡 `prompts` 计数 7→8；新增 parity 断言（环境透传、UNKNOWN≠0、劝阻 related）。
+
 ### 修复（2.0.152 取消终态回 status=CANCELLED · 2026-11-25）
 
 - 生产实测：`notifications/cancelled` 命中后，`tasks/get` 回 **`-32800 客户端已取消` 错误**——

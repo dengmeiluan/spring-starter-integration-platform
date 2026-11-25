@@ -324,7 +324,7 @@ public final class McpEndpointTests {
             List<?> prompts = (List<?>) result.get("prompts");
             // v3.3：5 → 6（新增 infra_inspect_data_metadata：数据面元数据侦察链路）
             // v3.30：6 → 7（新增 infra_export_connections_to_dbx：生产导出导引）
-            assertEquals(7, prompts.size(),
+            assertEquals(8, prompts.size(),
                     "提示词共 7 条（P1 两条 + v3.3 元数据侦察 + v3.30 生产导出导引）");
             List<String> names = new ArrayList<String>();
             for (Object prompt : prompts) {

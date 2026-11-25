@@ -321,7 +321,8 @@ class McpProtocolSurfaceTest {
         // 2026-11-19 P1：提示词 3 → 5（补连接排障/资源定位两条）
         // 2026-11-23 v3.3：5 → 6（补数据面元数据侦察 infra_inspect_data_metadata）
         // 2026-11-24 v3.30：6 → 7（补生产导出导引 infra_export_connections_to_dbx）
-        assertEquals(7, ((List<?>) card.get("prompts")).size());
+        // 2026-11-25：7 → 8（补连接资源清册导引 infra_connection_resource_inventory）
+        assertEquals(8, ((List<?>) card.get("prompts")).size());
         assertFalse(((List<?>) card.get("recommendedTools")).isEmpty());
     }
 
@@ -783,7 +784,7 @@ class McpProtocolSurfaceTest {
         // 2026-11-19 P1：3 → 5（新增 infra_troubleshoot_connection / infra_locate_resource）
         // 2026-11-23 v3.3：5 → 6（新增 infra_inspect_data_metadata 元数据侦察）
         // 2026-11-24 v3.30：6 → 7（新增 infra_export_connections_to_dbx 生产导出导引）
-        assertEquals(7, prompts.size());
+        assertEquals(8, prompts.size());
         for (Object prompt : prompts) {
             assertFalse(((List<?>) ((Map<?, ?>) prompt).get("arguments")).isEmpty(),
                     "提示词必须参数化，否则它只是一个固定文案");
