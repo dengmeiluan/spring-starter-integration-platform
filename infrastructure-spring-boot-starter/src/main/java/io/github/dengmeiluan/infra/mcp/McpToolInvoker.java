@@ -2951,11 +2951,46 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 本方法只做 MCP 错误翻译，绝不复制第二套集合判定。
      */
     private static void requireConfigNamespaceAllowed(McpPrincipal principal, String namespaceId) {
-        if (!principal.getCredentialPolicy().namespaceAllowed(namespaceId)) {
+        McpCredentialPolicy policy = principal.getCredentialPolicy();
+        if (!policy.namespaceAllowed(namespaceId)) {
             throw McpException.forbidden("key 未授权该命名空间（per-key namespaces 作用域）："
                     + namespaceId + " 不在本 key 的命名空间清单内——连接/配置两面的下钻被拒；"
                     + "需要访问请让签发人把该命名空间加进 key 的 namespaces，或换一把具备该作用域的 key");
         }
+        /*
+         * 2026-11-25 生产实测补洞：只圈了 environments 的 key 此前仍能读 prd 命名空间配置
+         * （namespaces=null 被当成「不限制」）。「一键环境标识」在配置面同样是硬边界：
+         * 没显式圈 namespaces 时，命名空间必须能映射到某个允许环境（id 等于 env，或以
+         * env- / env_ 开头）。生产命名空间（prd/intl-prd…）因此自然被挡住，fail-closed。
+         * 需要自定义命名空间（如 spider）请显式签发 namespaces。
+         */
+        java.util.Set<String> envs = policy.getEnvironments();
+        if ((policy.getNamespaces() == null || policy.getNamespaces().isEmpty())
+                && envs != null && !envs.isEmpty() && namespaceId != null
+                && !namespaceMatchesEnvironments(namespaceId, envs)) {
+            throw McpException.forbidden("key 的环境作用域不含命名空间 \"" + namespaceId
+                    + "\"（允许环境=" + envs + "）：生产/未映射命名空间需显式 namespaces，"
+                    + "且生产内容读取还需超管权限——不是参数错误，是作用域边界");
+        }
+    }
+
+    /** 命名空间 → 环境映射（只用于「没显式圈 namespaces」时的 fail-closed 兜底）。 */
+    private static boolean namespaceMatchesEnvironments(String namespaceId, java.util.Set<String> envs) {
+        String id = namespaceId.trim().toLowerCase(java.util.Locale.ROOT);
+        for (String env : envs) {
+            if (env == null) {
+                continue;
+            }
+            String normalized = env.trim().toLowerCase(java.util.Locale.ROOT);
+            if (normalized.isEmpty()) {
+                continue;
+            }
+            if (id.equals(normalized) || id.startsWith(normalized + "-")
+                    || id.startsWith(normalized + "_")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

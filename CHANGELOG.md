@@ -8,6 +8,16 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 安全修复（2.0.154 配置面环境作用域补洞 · 2026-11-25）
+
+- **生产实测**：只圈 `environments=[qa,uat]`、未圈 namespaces 的 key，`list-configs(prd)`
+  仍能读生产命名空间（`namespaces=null` 被当成「不限制」）——「一键环境标识」宣称
+  连接/配置/导出三面下推，配置面漏了。
+- 修法：**未显式圈 namespaces 时，命名空间必须能映射到允许环境**（id == env，或
+  `env-` / `env_` 前缀），否则 `-32003` fail-closed；显式 `namespaces` 仍优先（签发人明确授权）。
+  生产命名空间（prd/intl-prd）因此自然被挡住；自定义命名空间（如 spider）需显式签发。
+- 新增 `McpConfigNamespaceEnvScopeTest`（5 例：prd 拒 / 自身环境放行 / 前缀映射 / 显式覆盖 / 无作用域不回归）。
+
 ### 增强（2.0.153 MCP 清册导引提示词 · 2026-11-25）
 
 - 新增第 8 条提示词 `infra_connection_resource_inventory`：把「逐连接核对资源是否正常生成」
