@@ -483,6 +483,28 @@ const alignmentScan = async () => JSON.parse(await evalJs(`JSON.stringify((() =>
     }
   }
 
+  // C2. 行簇右缘（2026-11-25 用户截图族）：连接表末列动作簇 / 平台卡 footer 动作簇 /
+  //     MCP 密钥卡动作簇 / 来源行尾簇——同族行的右缘必须一致。只比「结构同构」的行。
+  const clusterProbes = [
+    ['连接表末列动作簇', 'tbody tr.ant-table-row', 'td:last-child button, td:last-child .ant-btn'],
+    ['平台卡 footer 动作簇', '.platform-link-card', '.platform-link-footer button'],
+    ['MCP 密钥卡动作簇', '.mcp-key-card', '.mcp-key-actions button'],
+    ['来源行尾簇', '.sources-row', null],
+  ];
+  for (const [label, rowSel, actSel] of clusterProbes) {
+    const rows = [...document.querySelectorAll(rowSel)].filter(vis);
+    if (rows.length < 2) continue;
+    const rights = [];
+    for (const row of rows.slice(0, 10)) {
+      const hit = actSel ? [...row.querySelectorAll(actSel)].filter(vis) : [...row.children].filter(vis);
+      if (!hit.length) continue;
+      rights.push(Math.round(Math.max(...hit.map((h) => rect(h).right))));
+    }
+    if (rights.length < 2) continue;
+    const spread = Math.max(...rights) - Math.min(...rights);
+    if (spread > 2) issues.trailingEdges.push({ list: label, spread: Math.round(spread * 10) / 10, rows: rights.length });
+  }
+
   // D. 表格列左缘：同一表体每列首格左缘在行间差 ≤1
   for (const body of document.querySelectorAll('tbody')) {
     if (!vis(body)) continue;
@@ -626,7 +648,8 @@ const runTheme = async (theme) => {
   await openRoute('mcp', '[role=tab]');
   await clickText('^签发密钥$'); await sleep(900); await visit('MCP签发表单');
   await clickText('^收起表单$'); await sleep(500);
-  await clickText('^04'); await sleep(900); await clickText('^cursor-readonly'); await sleep(800); await visit('MCP检查器');
+  await clickText('^04'); await sleep(1100); await clickText('^cursor-readonly'); await sleep(800); await visit('MCP检查器');
+  await sleep(200);
   await clickText('^05'); await sleep(900);
   await evalJs(`(() => { const row = [...document.querySelectorAll('.mcp-table-audit .mcp-table-row:not(.is-head)')].find((n) => n.getClientRects().length); if (row) row.dispatchEvent(new MouseEvent('click', { bubbles: true })); return true; })()`);
   await sleep(800);
