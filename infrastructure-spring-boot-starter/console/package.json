@@ -62,6 +62,7 @@
     "verify:theme-contrast": "node scripts/verify-theme-contrast.mjs",
     "verify:all-elements": "node scripts/verify-all-elements.mjs",
     "verify:reflow-zoom": "node scripts/verify-reflow-zoom.mjs",
+    "verify:keyboard-targets": "node scripts/verify-keyboard-targets.mjs",
     "verify:host-testdata": "node scripts/verify-host-testdata.mjs",
     "verify:link-edit": "node scripts/verify-link-edit.mjs",
     "verify:narrow-table": "node scripts/verify-narrow-table.mjs",

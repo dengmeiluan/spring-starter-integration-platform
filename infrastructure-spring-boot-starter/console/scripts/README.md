@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **72** 个脚本，其中 **0** 个缺头注释。
+共 **73** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -60,6 +60,7 @@
 | `verify-host-testdata.mjs` | 宿主 MCP「测试数据面能力」真机门禁（2026-11-24）。 | 宿主在跑 |
 | `verify-host.mjs` | 宿主真机复验一条命令：产物指纹 + 会话闸门。 | 宿主在跑 |
 | `verify-jitter-stability.mjs` | 全站抖动稳定性门禁（2026-11-23 v3.3）。 | Chrome |
+| `verify-keyboard-targets.mjs` | 键盘与目标尺寸审计（2026-11-25，WCAG 2.1.1 / 2.4.3 / 2.4.7 / 2.5.8）。 | Chrome |
 | `verify-link-edit.mjs` | 平台链接「编辑保存」全链（2026-11-25，用户要求「全部板块全部能力可复现点击」）。 | Chrome |
 | `verify-load-budget.mjs` | 2 秒体验预算（2026-11-23 用户硬指标）： | Chrome |
 | `verify-mcp-export-token.mjs` | MCP 面板「生产导出令牌」真交互门禁（2026-11-24）。 | Chrome / 自动起预览站 |

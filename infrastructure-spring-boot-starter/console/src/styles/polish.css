@@ -1135,6 +1135,32 @@ html[data-theme='dark'] .ant-empty-image {
   border-radius: var(--infra-radius-lg);
   box-shadow: none;
 }
+/* WCAG 2.5.8 目标尺寸（2026-11-25「所有元素都是范围内」）：视觉尺寸保持扁平紧凑，
+   命中盒用伪元素扩到 ≥24×24（AA 允许，且不改变排版）。
+   覆盖实测不足的三族：链接钮 12.6px、筛选 chip 17.8px、20px 的勾选/开关/展开钮。 */
+body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
+  .infra-resource-summary-chip, .ant-checkbox, .ant-radio, .ant-switch-small,
+  .ant-table-row-expand-icon, .mcp-sort-button,
+  .config-center-row-diff, .ant-table-column-sorters, .ant-table-column-has-sorters,
+  .config-center-list-head > button, .config-center-list-head [aria-sort],
+  .ant-tag[role='button'], .ant-tag[tabindex]) {
+  position: relative;
+}
+body .infra-console-shell :is(.mcp-link-button, .sources-lookup, .config-center-rail-prefix,
+  .infra-resource-summary-chip, .ant-checkbox, .ant-radio, .ant-switch-small,
+  .ant-table-row-expand-icon, .mcp-sort-button,
+  .config-center-row-diff, .ant-table-column-sorters, .ant-table-column-has-sorters,
+  .config-center-list-head > button, .config-center-list-head [aria-sort],
+  .ant-tag[role='button'], .ant-tag[tabindex])::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+}
+
 /* 320px 重排（WCAG 1.4.10，2026-11-25）：横幅标题是长句，单行 nowrap 会把整块
    顶出视口 7px。允许换行，容器已由 .ant-alert-content 提供 min-width:0。 */
 .ant-alert .ant-alert-title,
