@@ -2129,6 +2129,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
         Map<String, Map<String, Integer>> byEnvironment = new LinkedHashMap<String, Map<String, Integer>>();
         Map<String, Integer> byProductType = new LinkedHashMap<String, Integer>();
+        Map<String, Integer> unknownByProduct = new LinkedHashMap<String, Integer>();
         List<String> zeroResourceIds = new ArrayList<String>();
         List<String> unknownResourceIds = new ArrayList<String>();
         long total = 0L;
@@ -2166,11 +2167,15 @@ public class McpToolInvoker implements McpToolDispatcher {
                 }
                 scanned += 1;
                 Long count = counts.get(record.getConnectionId());
+                String product = record.getProductType() == null ? "unknown" : record.getProductType();
                 String status = count == null ? "UNKNOWN"
                         : (count.longValue() > 0L ? "GENERATED" : "ZERO");
                 if (count == null) {
                     unknownResources += 1;
                     unknownResourceIds.add(record.getConnectionId());
+                    // 「未入物化表」按产品聚合：生产实测 14 条全是无扫描器产品（CANAL/DINGTALK/
+                    // KETTLEPACK/ORACLE/OSS/SQLSERVER）——给调用方一眼看出是「模型缺失」而非漏扫。
+                    bump(unknownByProduct, product);
                 } else if (count.longValue() > 0L) {
                     withResources += 1;
                     resourceRows += count.longValue();
@@ -2201,7 +2206,6 @@ public class McpToolInvoker implements McpToolDispatcher {
                 bump(envStats, "connections");
                 bump(envStats, count == null ? "unknownResources"
                         : (count.longValue() > 0L ? "withResources" : "zeroResources"));
-                String product = record.getProductType() == null ? "unknown" : record.getProductType();
                 Integer productSeen = byProductType.get(product);
                 byProductType.put(product, Integer.valueOf(productSeen == null ? 1 : productSeen.intValue() + 1));
 
@@ -2209,6 +2213,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 row.put("connectionId", record.getConnectionId());
                 row.put("name", record.getDisplayName());
                 row.put("productType", record.getProductType());
+                // 实例坐标是「这条连接属于哪个实例」的答案（非凭据字段，不过 applyTo）
+                row.put("instanceId", record.getInstanceId());
+                row.put("instanceName", record.getInstanceName());
                 row.put("environment", record.getEnvironment());
                 row.put("namespace", firstNonBlank(record.getNamespaceId(), record.getNamespaceName()));
                 row.put("healthState", record.getHealthState());
@@ -2239,6 +2246,7 @@ public class McpToolInvoker implements McpToolDispatcher {
         summary.put("neverVerified", Integer.valueOf(neverVerified));
         summary.put("byEnvironment", byEnvironment);
         summary.put("byProductType", byProductType);
+        summary.put("unknownByProduct", unknownByProduct);
 
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         payload.put("summary", summary);

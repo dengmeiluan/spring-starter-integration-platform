@@ -60,6 +60,8 @@ class McpConnectionCensusActionTest {
         return InfrastructureConnectionVO.builder()
                 .connectionId(id)
                 .displayName("conn-" + id)
+                .instanceId("inst-" + id)
+                .instanceName("instance-" + id)
                 .environment(env)
                 .productType(product)
                 .namespaceId("ns-" + env)
@@ -88,6 +90,10 @@ class McpConnectionCensusActionTest {
         List<Map<String, Object>> rows = (List<Map<String, Object>>) payload.get("rows");
         assertNull(rows.get(0).get("resourceCount"), "看不见 ≠ 0：不能兜 0");
         assertEquals("UNKNOWN", rows.get(0).get("resourceStatus"));
+        assertEquals("instance-c1", rows.get(0).get("instanceName"));
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> unknownByProduct = (Map<String, Integer>) summary.get("unknownByProduct");
+        assertEquals(2, unknownByProduct.get("MYSQL"));
         verify(counts, never()).countsByConnectionId(anyString(), anyCollection(), eq(true));
     }
 
@@ -130,6 +136,12 @@ class McpConnectionCensusActionTest {
         assertEquals("ZERO", rows.get(1).get("resourceStatus"));
         assertEquals("UNKNOWN", rows.get(2).get("resourceStatus"));
         assertNull(rows.get(1).get("reachable"), "从未校验 = null，不是 false");
+        assertEquals("instance-c1", rows.get(0).get("instanceName"));
+        assertEquals("inst-c2", rows.get(1).get("instanceId"));
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> unknownByProduct = (Map<String, Integer>) summary.get("unknownByProduct");
+        assertEquals(1, unknownByProduct.get("REDIS"), "未入表按产品聚合，实际=" + unknownByProduct);
+        assertNull(unknownByProduct.get("MYSQL"), "已入表的连接不得计入 unknownByProduct");
 
         @SuppressWarnings("unchecked")
         Map<String, Map<String, Integer>> byEnv =

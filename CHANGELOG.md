@@ -8,6 +8,12 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 增强（2.0.150 census 实例坐标与未入表产品分布 · 2026-11-25）
+
+- `census` 行内补 `instanceId`/`instanceName`（非凭据字段）：问「这条连接在哪个实例」不必再下钻。
+- `summary.unknownByProduct`：把「计数未入物化表」的连接按产品聚合——生产实测 14 条全落在
+  CANAL/DINGTALK/KETTLEPACK/ORACLE/OSS/SQLSERVER（无扫描器产品），一眼区分「模型缺失」与「漏扫」。
+
 ### 安全修复（2.0.149 per-key 环境作用域空交集泄露 · 2026-11-25）
 
 - **P0：圈了环境的 key 可以被一个参数绕开**。生产实测：作用域 qa/uat 的只读 key 调
