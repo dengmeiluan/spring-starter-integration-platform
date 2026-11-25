@@ -555,8 +555,52 @@ export function fetchConnectionsPage(
   });
 }
 
-export function refreshInfrastructureConnections(params: InfrastructureConnectionQuery) {
-  return request.post<unknown, InfrastructureConnectionListVO>(
+/** 实例视图一行（2026-11-25）：按产品+实例去重，records 是该实例下的配置条目。 */
+export interface InfrastructureConnectionInstanceVO {
+  instanceKey: string;
+  instanceId?: string | null;
+  productType?: string | null;
+  instanceName: string;
+  endpointSummary?: string | null;
+  environments: string[];
+  connectionCount: number;
+  healthyCount: number;
+  /** 来源没给 instanceId 的行单独成组并标记——绝不把互不相干的条目折进假实例。 */
+  unassigned: boolean;
+  records: InfrastructureConnectionVO[];
+}
+
+export interface InfrastructureConnectionInstanceListVO {
+  instances: InfrastructureConnectionInstanceVO[];
+  /** 分页前的实例组数（与 totalConnections 是两个粒度）。 */
+  total: number;
+  totalConnections: number;
+  snapshotVersion?: string | null;
+  fromCache: boolean;
+  cacheExpiresAt?: string | null;
+  warnings: string[];
+  sourceStatuses: InfrastructureConnectionSourceStatusVO[];
+}
+
+export interface InfrastructureConnectionInstanceQuery {
+  keyword?: string;
+  productTypes?: string[];
+  environments?: string[];
+  pageNum?: number;
+  pageSize?: number;
+}
+
+export function fetchConnectionInstances(
+  query: InfrastructureConnectionInstanceQuery,
+  signal: AbortSignal,
+) {
+  return request.get<unknown, InfrastructureConnectionInstanceListVO>(
+    '/infrastructure/connections/instances',
+    { params: query, signal, suppressGlobalError: true },
+  );
+}
+
+export function refreshInfrastructureConnections(params: InfrastructureConnectionQuery) {  return request.post<unknown, InfrastructureConnectionListVO>(
     '/infrastructure/connections/refresh',
     params,
     { suppressGlobalError: true },

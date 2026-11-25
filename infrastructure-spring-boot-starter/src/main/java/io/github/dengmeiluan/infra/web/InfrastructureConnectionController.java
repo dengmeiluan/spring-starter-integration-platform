@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.web;
 
 import io.github.dengmeiluan.infra.common.Result;
+import io.github.dengmeiluan.infra.dto.InfrastructureConnectionInstanceQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureExportRequest;
 import io.github.dengmeiluan.infra.dto.InfrastructureSecretCopyRequest;
@@ -15,6 +16,7 @@ import io.github.dengmeiluan.infra.core.InfrastructureRedisKeyProbeService;
 import io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService;
 import io.github.dengmeiluan.infra.export.ConnectionExportAuthorizationService;
 import io.github.dengmeiluan.infra.export.ProductionExportGuard;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO;
@@ -119,6 +121,21 @@ public class InfrastructureConnectionController {
     public ResponseEntity<Result<InfrastructureConnectionListVO>> listByPost(
             @RequestBody InfrastructureConnectionQuery query) {
         return noStore(Result.ok(service.list(query)));
+    }
+
+    /**
+     * 实例视图（2026-11-25）：按 (productType, instanceId) 去重后的物理实例列表，
+     * 每个实例带其下全部连接配置条目（records）。
+     *
+     * <p>与 {@code GET /connections} 的关系：同一份快照、同一 view 权限，只换分组口径。
+     * 未标注 instanceId 的行不合并——每行独立成组并标 {@code unassigned=true}，
+     * 宁可见到多行「（未标注实例）」，也不把互不相干的条目折进一个假实例。</p>
+     */
+    @GetMapping("/instances")
+    @PreAuthorize("hasAuthority('infra:connection:view')")
+    public ResponseEntity<Result<InfrastructureConnectionInstanceListVO>> instances(
+            InfrastructureConnectionInstanceQuery query) {
+        return noStore(Result.ok(service.listInstances(query)));
     }
 
     /**

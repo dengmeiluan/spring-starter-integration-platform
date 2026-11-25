@@ -3,6 +3,7 @@ package io.github.dengmeiluan.infra.core;
 import io.github.dengmeiluan.infra.catalog.SearchQueryRouter;
 import io.github.dengmeiluan.infra.common.BizException;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
+import io.github.dengmeiluan.infra.dto.InfrastructureConnectionInstanceQuery;
 import io.github.dengmeiluan.infra.dto.InfrastructureConnectionQuery;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionSearchDoc;
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSearchDocMapper;
@@ -18,6 +19,7 @@ import io.github.dengmeiluan.infra.parser.ConnectionDisplayName;
 import io.github.dengmeiluan.infra.parser.InfrastructureConnectionParseException;
 import io.github.dengmeiluan.infra.model.SourceLocator;
 import io.github.dengmeiluan.infra.security.InfrastructurePermissionProofService;
+import io.github.dengmeiluan.infra.vo.InfrastructureConnectionInstanceListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionScopeSummaryVO;
 import io.github.dengmeiluan.infra.vo.InfrastructureConnectionListVO.ConnectionFacets;
@@ -265,11 +267,46 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         });
     }
 
+    /**
+     * 实例视图（2026-11-25）：与 list() 共用同一份 L1 快照与 coordinated 锁，
+     * 只在返回前换一种分组口径——不另起一次 discovery，也不会看到半新半旧的快照。
+     * 投影分页表没有 instance_id 列，分组在内存做（见 Grouper 类注释）。
+     */
+    @Override
+    public InfrastructureConnectionInstanceListVO listInstances(
+            InfrastructureConnectionInstanceQuery query) {
+        policy.requireEnabled();
+        InfrastructureConnectionInstanceQuery effective =
+                normalizeInstanceQuery(query);
+        InfrastructureConnectionQuery snapshotQuery = new InfrastructureConnectionQuery();
+        DiscoveryKey key = key(snapshotQuery);
+        long cacheSeconds = cacheSeconds();
+        return coordinated(key, () -> {
+            InfrastructureConnectionListVO fullSnapshot = cache.get(key, clock.instant())
+                    .map(snapshot -> cachedView(snapshot.getList()))
+                    .orElseGet(() -> snapshotFromFactsOrDiscovery(
+                            snapshotQuery, key, cacheSeconds));
+            return InfrastructureConnectionInstanceGrouper.group(fullSnapshot, effective);
+        });
+    }
+
+    private InfrastructureConnectionInstanceQuery normalizeInstanceQuery(
+            InfrastructureConnectionInstanceQuery query) {
+        InfrastructureConnectionInstanceQuery effective =
+                query == null ? new InfrastructureConnectionInstanceQuery() : query;
+        if (effective.getPageNum() < 1) {
+            effective.setPageNum(1);
+        }
+        if (effective.getPageSize() < 1) {
+            effective.setPageSize(20);
+        }
+        return effective;
+    }
+
     @Override
     public InfrastructureConnectionListVO refresh(InfrastructureConnectionQuery query) {
         return refresh(query, ignored -> { });
     }
-
     @Override
     public InfrastructureConnectionListVO refresh(
             InfrastructureConnectionQuery query,

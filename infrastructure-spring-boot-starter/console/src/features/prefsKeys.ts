@@ -21,6 +21,7 @@ export const PREF_KEYS: readonly PrefKeyEntry[] = [
   { key: 'infra.connections.drawerWidth.v1', usedBy: 'ConnectionsPage(useResizableDrawer)', purpose: '详情抽屉宽度记忆' },
   { key: 'infra.conn.tablePrefs.v2', usedBy: 'ConnectionsPage', purpose: '列显隐/密度/列宽/列序/冻结' },
   { key: 'infra.conn.pageSize.v1', usedBy: 'ConnectionsPage', purpose: '页长记忆' },
+  { key: 'infra.connections.viewMode.v1', usedBy: 'ConnectionsPage(useConnectionViewSwitch)', purpose: '连接中心视图（连接条目 / 实例聚合）' },
   { key: 'infra.conn.overviewCollapsed.v1', usedBy: 'ConnectionsPage', purpose: '概览区（读数带+健康条）收起状态' },
   { key: 'infra.config.overviewCollapsed.v1', usedBy: 'ConfigCenterPage', purpose: '服务配置页读数带收起状态' },
   { key: 'infra.config.view.v1', usedBy: 'ConfigCenterPage', purpose: '浏览位置记忆（命名空间 + 分组）' },

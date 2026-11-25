@@ -890,6 +890,67 @@ function api(path, search, requestBody) {
     };
     return { __file: JSON.stringify(payload, null, 2), __filename: 'dbx-connections.json' };
   }
+  if (path.endsWith('/infrastructure/connections/instances')) {
+    // 实例视图（2026-11-25）：与后端 Grouper 同口径——(productType, instanceId) 去重；
+    // 没有 instanceId 的行各自成组并标 unassigned（绝不折进假实例）。
+    const rows = CONNECTION_MOCK.records || [];
+    const q = requestBody && typeof requestBody === 'object' ? requestBody : {};
+    const arr = (value) => (Array.isArray(value) ? value : []);
+    const kw = String(q.keyword ?? search.get('keyword') ?? '').trim().toLowerCase();
+    const products = arr(q.productTypes);
+    const envs = arr(q.environments);
+    const groups = new Map();
+    for (const row of rows) {
+      if (products.length && !products.includes(row.productType)) continue;
+      if (envs.length && !envs.includes(row.environment)) continue;
+      const iid = String(row.instanceId ?? '').trim();
+      const key = iid ? `${row.productType ?? ''} ${iid}` : ` row ${row.connectionId}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          instanceKey: key,
+          instanceId: iid || null,
+          productType: row.productType ?? null,
+          instanceName: iid ? (row.instanceName || iid) : `${row.displayName || '未命名连接'}（未标注实例）`,
+          endpointSummary: row.endpointSummary ?? null,
+          environments: [],
+          connectionCount: 0,
+          healthyCount: 0,
+          unassigned: !iid,
+          records: [],
+        });
+      }
+      const g = groups.get(key);
+      if (row.environment && !g.environments.includes(row.environment)) g.environments.push(row.environment);
+      if (!g.endpointSummary && row.endpointSummary) g.endpointSummary = row.endpointSummary;
+      if (row.healthState === 'HEALTHY') g.healthyCount += 1;
+      g.connectionCount += 1;
+      g.records.push(row);
+    }
+    let list = [...groups.values()].sort((a, b) => {
+      if (a.unassigned !== b.unassigned) return a.unassigned ? 1 : -1;
+      return String(a.productType || '').localeCompare(String(b.productType || ''))
+        || String(a.instanceName).localeCompare(String(b.instanceName));
+    });
+    if (kw) {
+      list = list.filter((g) => [g.instanceId, g.instanceName, g.productType, g.endpointSummary]
+        .concat(g.records.flatMap((r) => [r.displayName, r.dataId, r.namespace, r.group, r.connectionId, r.endpointSummary]))
+        .some((value) => String(value == null ? '' : value).toLowerCase().includes(kw)));
+    }
+    const pageNum = Math.max(1, Number(q.pageNum ?? search.get('pageNum') ?? 1) || 1);
+    const pageSize = Math.max(1, Math.min(100, Number(q.pageSize ?? search.get('pageSize') ?? 20) || 20));
+    const totalConnections = list.reduce((n, g) => n + g.connectionCount, 0);
+    const pageRows = list.slice((pageNum - 1) * pageSize, pageNum * pageSize);
+    return {
+      instances: pageRows,
+      total: list.length,
+      totalConnections,
+      snapshotVersion: CONNECTION_MOCK.snapshotVersion || 'mock',
+      fromCache: true,
+      cacheExpiresAt: CONNECTION_MOCK.cacheExpiresAt || null,
+      warnings: [],
+      sourceStatuses: CONNECTION_MOCK.sourceStatuses || [],
+    };
+  }
   if (path.endsWith('/infrastructure/connections')) {
     // 连接检索走 **POST + body**（只在 URL 上找 keyword 会永远返回全量，2026-11-19 踩过）。
     // 这里的筛选字段与 `InfrastructureConnectionQuery` 一一对应；记录上没有该字段时**跳过**

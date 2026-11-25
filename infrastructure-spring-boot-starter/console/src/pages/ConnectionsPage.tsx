@@ -26,6 +26,8 @@ import { useSessionDismissedBanners } from '../hooks/useSessionDismissedBanners'
 import { useConnectionSavedViews, type SavedViewsFeedback } from '../hooks/useConnectionSavedViews';
 import { useConnectionLongJob, type LongJobSink } from '../hooks/useConnectionLongJob';
 import { ConnectionTableRegion } from '../features/connections/ConnectionTableRegion';
+import { ConnectionInstancesPanel } from '../features/connections/ConnectionInstancesPanel';
+import { ConnectionViewSwitch, useConnectionViewSwitch } from '../features/connections/connectionViewSwitch';
 import { ConnectionCommandPalette } from '../features/connections/ConnectionCommandPalette';
 import { ConnectionDrawerHost } from '../features/connections/ConnectionDrawerHost';
 import { useConnectionToolbarProps } from '../hooks/useConnectionToolbarProps';
@@ -300,6 +302,13 @@ export default function ConnectionsPage() {
     'infra.connections.dismissedBanners.v1');
   // records 现在是服务端当前页（服务端分页契约 2.0.0），不再持有全量集合。
   const [records, setRecords] = useState<InfrastructureConnectionVO[]>([]);
+  // 2026-11-25：连接 / 实例两种粒度同页共存（切换与持久化下沉到 connectionViewSwitch）。
+  const [connectionView, changeConnectionView] = useConnectionViewSwitch();
+  useEffect(() => {
+    if (connectionView === 'instances') {
+      dispatchSelection({ type: 'CLEAR' });
+    }
+  }, [connectionView]);
   // 行高校准：窗口算术用实测首行高（双行内容列决定，产线实测 87px），未测前用密度档位兜底。
   const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   // 服务端 facets：环境/产品/解析/凭据/架构五维全量口径计数（不受当前筛选影响）。
@@ -3301,6 +3310,8 @@ export default function ConnectionsPage() {
         policyTooltip="连接配置目录：来自已登记来源的快照解析；验证与刷新均为只读操作，生产凭据永不展示、复制或导出"
         chromeCollapsed={chromeCollapsed} onToggleChrome={toggleChrome}
       />
+      <ConnectionViewSwitch value={connectionView} onChange={changeConnectionView} />
+      {connectionView === 'list' ? (
       <ToolbarFilters
         {...toolbarProps}
         leadingSlot={chromeCollapsed ? null : (
@@ -3361,11 +3372,12 @@ export default function ConnectionsPage() {
           />
         )}
       />
+      ) : null}
       {/* 2026-11-18 修复生产白屏：批量条的 onInvalidate 原写 `resetPreflight`，但页面里
           根本没有这个标识符——**勾选任意一行**（selectionCount 变真、批量条开始渲染）就会
           求值它 → Uncaught ReferenceError → 整页白屏（生产实测：勾选前 bodyLen 3545、勾选后 0）。
           onInvalidate 的语义是「导出格式/凭据等任一改动都要让预检失效」，对应动作即清空预检结果。 */}
-      {selectionCount ? (
+      {selectionCount && connectionView === 'list' ? (
         <ConnectionBatchBar
           selection={selection}
           selectionCount={selectionCount}
@@ -3429,6 +3441,7 @@ export default function ConnectionsPage() {
         />
       ) : null}
 
+      {connectionView === 'list' ? (
       <ConnectionTableRegion
         regionRef={tableRegionRef}
         loading={loading}
@@ -3493,6 +3506,12 @@ export default function ConnectionsPage() {
           void loadConnections(queryRef.current, page, pageSize);
         }}
       />
+      ) : (
+        <ConnectionInstancesPanel
+          options={options}
+          onOpenConnection={openDetails}
+        />
+      )}
 
       <ConnectionDrawerHost
         detail={{

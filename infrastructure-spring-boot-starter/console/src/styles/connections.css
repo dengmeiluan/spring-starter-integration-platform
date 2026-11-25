@@ -1986,3 +1986,242 @@ html[data-theme='dark'] .infra-saved-view-menu {
   font-family: var(--infra-font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+/* ── 连接实例视图（2026-11-25）──────────────────────────────────────────────
+   身份条下的「连接 / 实例」切换 + 去重实例卡片。零新增垂直留白纪律：
+   切换条 30px 与工具栏同基线；卡片一行一实例，展开才出现孩子行。 */
+.connection-view-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  min-height: 32px;
+}
+.connection-view-switch .connection-view-switch-note {
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.connection-instances-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.connection-instances-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px;
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-panel-bg);
+}
+.connection-instances-summary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.connection-instances-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+.connection-instances-search {
+  flex: 0 1 260px;
+  min-width: 160px;
+}
+.connection-instances-select {
+  min-width: 110px;
+  max-width: 200px;
+}
+.connection-instances-error,
+.connection-instances-empty {
+  border-radius: var(--infra-radius-lg);
+}
+.connection-instances-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed var(--qh-border);
+}
+.connection-instance-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.connection-instance-card {
+  border: 1px solid var(--qh-border);
+  border-radius: var(--infra-radius-lg);
+  background: var(--qh-card-bg);
+  overflow: hidden;
+}
+.connection-instance-card.is-unassigned {
+  border-style: dashed;
+}
+.connection-instance-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.connection-instance-head:hover {
+  background: var(--qh-fill-secondary);
+}
+.connection-instance-chevron {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+  transition: transform var(--infra-duration-feedback) var(--infra-ease-feedback);
+}
+.connection-instance-chevron.is-open {
+  transform: rotate(180deg);
+}
+.connection-instance-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--qh-text);
+}
+.connection-instance-endpoint {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--qh-mono);
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-secondary);
+}
+.connection-instance-envs {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.connection-instance-count {
+  flex: 0 0 auto;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.connection-instance-children {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px 8px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.connection-instance-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--qh-border);
+  min-width: 0;
+}
+.connection-instance-child-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.connection-instance-child-name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--qh-text);
+}
+.connection-instance-child-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--infra-font-size-tag);
+  color: var(--qh-text-tertiary);
+}
+.connection-instance-child-tags {
+  display: inline-flex;
+  gap: 4px;
+}
+.connection-instance-child-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.connection-instances-pager {
+  align-self: flex-end;
+}
+
+@media (max-width: 900px) {
+  .connection-instances-filters {
+    margin-left: 0;
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .connection-instances-filters > * {
+    flex: 0 0 auto;
+  }
+  .connection-instances-search {
+    flex: 1 1 200px;
+  }
+}
+@media (max-width: 640px) {
+  .connection-view-switch-note {
+    display: none;
+  }
+  .connection-instance-head {
+    flex-wrap: wrap;
+    min-height: 44px;
+    gap: 4px 8px;
+  }
+  .connection-instance-endpoint {
+    flex: 1 1 100%;
+    order: 5;
+  }
+  .connection-instance-count {
+    order: 6;
+  }
+  .connection-instance-children {
+    padding-left: 10px;
+  }
+  .connection-instance-child {
+    flex-wrap: wrap;
+  }
+  .connection-instance-child-main {
+    flex: 1 1 100%;
+  }
+  .connection-instance-child-actions {
+    margin-left: auto;
+  }
+}

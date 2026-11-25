@@ -147,6 +147,19 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 版本」常驻徽标。MCP 端点仍统一鉴权（无 key 的 `POST /quotehub/infra-mcp` 回 401
 信封）；数据面闭环沿用 §0.4 的 2.0.131 生产只读 key 实测（后端代码本批未改动）。
 
+## 0.9 第五批：连接中心「实例聚合」视图（2.0.134，2026-11-25）
+
+用户点名：「基于连接中心的连接做去重列表，跟配置文件打通，看这个连接下所有附属的
+连接配置，并支持检索」——决策是**页内聚合而非新顶级页**（连接中心的心智就是找连接；
+新页会让同一数据两个入口、导航更重；且 `instance_id` 在快照与资源目录中已是一等概念）。
+
+| 层 | 落点与证据 |
+|---|---|
+| 后端 | `GET /connections/instances`（view 权限）与列表共用同一 L1 快照 + coordinated 锁；纯分组器 `InfrastructureConnectionInstanceGrouper`：有 instanceId → `(productType, instanceId)` 合并；无 instanceId → 每行独立成组并标 `unassigned` +「（未标注实例）」后缀（**不折进假实例**）；关键字覆盖实例名/端点/dataId/命名空间/连接 id；分页前给两个总数（实例组数 / 配置条目数）。门禁单测 7/7（分组、未标注、跨产品同 id 不合并、关键字、筛选、分页、未知字段拒绝） |
+| 前端 | 「连接条目 / 实例聚合」分段（偏好 `infra.connections.viewMode.v1`，切换清空批量选择）；实例卡一行一实例（产品/名称/端点/环境/「N 条配置 · X 健康」），展开为该实例全部配置条目（dataId/命名空间/分组/环境/健康），子行可直接开详情抽屉或跳配置中心（`buildConfigCenterUrl` + 宿主 postMessage 双轨）；产品/环境多选、检索、分页、空态清除筛选 |
+| 门禁 | 新增 `verify:instances` **11/11**（真实鼠标：切视图、卡片、两粒度汇总、展开、子行详情开抽屉、空态与恢复、390 无横向溢出）；回归 `verify:breakpoints` 111/111、`verify:narrow-table` 8/8、`verify:clicks` 124/124、`verify:jitter` 全过、`verify:load-budget` 29/29 ≤2s、前端单测 2548/0、Java 4596/0 |
+| 判据自证 | 探针两处自证：① CDP 表达式返回 DOM 节点时 `returnByValue` 无值→判据恒假，必须在页面内 `Boolean(...)`；② antd 会给中文两字间自动插空格（按钮文本是「详 情」），按 `includes('详情')` 会假红 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
