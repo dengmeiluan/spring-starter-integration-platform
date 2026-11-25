@@ -28,7 +28,7 @@
 | 连接中心 | 目录 329（qa108/uat106/prod115）；`census` 214 行作用域内 **293ms**；实例聚合 32 组；`related` p50 76ms/p95 279ms/max 813ms |
 | 资源中心 | 投影 48,074 组（qa 关键词样本 total=48,074）；`table-metadata` columns=10/indexes=1/estimatedRows=10（`information_schema.TABLE_ROWS`，null=不可得）；`sources` 308 条 |
 | 配置中心 | 生产可用：`list-namespaces` 38ms、`list-configs(qa)` 50 条 56ms；`diff(qa↔uat)` **159ms**（paired=true/changed=1） |
-| 平台链接 / MCP 平台 | 六页门禁与宿主闭环覆盖；MCP 工具册/提示词/资源/模板/服务卡均有契约测试。2.0.156 部署后生产复跑 `verify-host-mcp-closure` **19/19（SKIP 1，环境事实）**，最慢 125ms |
+| 平台链接 / MCP 平台 | 六页门禁与宿主闭环覆盖；MCP 工具册/提示词/资源/模板/服务卡均有契约测试。2.0.157 部署后生产复跑 `verify-host-mcp-closure` **19/19（SKIP 1，环境事实）**（2.0.156 时同为 19/19，最慢 125ms） |
 | 生产只读底线 | 写动作在 MCP 层被拒（宿主闭环负控 32ms `FORBIDDEN: 写操作未授权`）；`dbx-config` 永不含密码；生产内容读取受 §3 作用域与授权约束 |
 
 ## 3. MCP：问题→能力、取消/续传、桥模式
@@ -81,8 +81,10 @@
    `es_onshore`、`rocketmq_intl`）/ UNKNOWN 7（无扫描器产品）。ZERO 4 是否真的无资源取决于来源
    扫描覆盖，属数据面事实，非 MCP 缺口。
 3. **25 条端点不可达待网络侧确认**：白名单/端口/服务方，本仓无法单方面判定。
-4. **页面取消在真实宿主下未单独跑**：UI 取消门禁用 mock 后端；真实宿主写路径未做「页面点击→宿主断连」
-   取证（MCP 侧同链路已生产实测）。
+4. **页面取消：传输层已证真断，宿主侧未单独取证**：`verify-cancel` 的「真断了」由门禁内代理
+   **在服务端观测连接关闭**（canceled≥1）证明，不是只收起 loading；取消实现走统一 `request.ts`
+   （navigation-abort + readOnlyPost），与后端类型无关。未做的是「真实宿主日志侧再观测一次」——
+   属证据冗余，不改变能力结论（MCP 侧同链路已生产实测 CANCELLED）。
 5. **并行会话前端改动**（`wechat-flat.css` 等未提交）未纳入本轮验收；已提交的 `97b513b0` 已全绿验收。
 6. **`console-link` 在「目标来源未启用」时 SKIP**：环境事实（该源未开），不是能力缺失；坐标仍可答。
 7. **宿主取消门禁 `verify-host-mcp-cancel` 未在生产跑**：其慢探针②对资源做 `ALL_LOCATIONS` 探活，
