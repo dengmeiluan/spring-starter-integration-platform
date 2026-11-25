@@ -21,6 +21,18 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.147 MCP 单连接只读校验 `verify` · 2026-11-25）
+
+- **Agent 拿不到「连接可达」真值**：校验此前只在页面（WS 作业）触发。新增
+  `infra_connections.verify`（`connectionId`）：连接 + 读元数据、**不写任何中间件**，
+  结论回写记录表与投影——之后 `list/get/related` 的 `connectivityStatus` /
+  `lastVerifiedAt` 才有真值。权限同页面（`infra:connection:view` AND `infra:connection:config`）。
+- **生产/未知环境 fail-closed**：用户口径「验证只能拿测试环境连接」；未知环境名按生产
+  处理（与生产写护栏同判例）。回执 `connectivityStatus`/`reachable`/`reasonCode`/
+  `latencyMs`/`verifiedAt`。
+- 超 2s 由既有软预算转 `ASYNC_ACCEPTED` + `tasks/get` 续传（不需要新机制）。
+- 契约 5/5（生产拒绝/未知环境按生产/缺权限/未装配诚实报/正常探活）；Java 4612/0。
+
 ### 新增/修复（2.0.146 可达性语义单列 · 2026-11-25）
 
 - **「目录健康」被误读成「连接可达」**：生产实测 329/329 `lastVerifiedAt` 为空

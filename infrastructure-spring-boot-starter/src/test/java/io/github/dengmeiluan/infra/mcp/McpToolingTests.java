@@ -3333,11 +3333,13 @@ public final class McpToolingTests {
          * 页面「连接 / 实例聚合」与 Agent 同一能力的入口，缺登记 agent 只会收到 -32602。
          * 同日 connection→资源/配置反查 infra_connections.related（只读）入列——
          * 「这条连接生成了哪些资源」是逐连接核对的口径来源。
+         * 同日单连接只读校验 infra_connections.verify（只读，生产 fail-closed）入列——
+         * Agent 要拿「可达性」真值，只能走它（目录健康不是可达）。
          */
         @Test
         void newReadOnlyActionsAreRegisteredOnTheirTools() {
             assertEquals(new LinkedHashSet<String>(Arrays.asList(
-                            "list", "instances", "get", "related", "refresh", "verification-history",
+                            "list", "instances", "get", "related", "verify", "refresh", "verification-history",
                             "redis-key-probe", "dbx-config")),
                     registry.find("infra_connections").getActions());
             assertEquals(new LinkedHashSet<String>(Arrays.asList(

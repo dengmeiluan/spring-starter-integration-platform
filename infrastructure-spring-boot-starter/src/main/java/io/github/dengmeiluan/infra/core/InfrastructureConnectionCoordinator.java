@@ -190,6 +190,56 @@ public class InfrastructureConnectionCoordinator {
         return jobs.requireOwned(accepted.getJobId(), ownerUserId);
     }
 
+    /**
+     * 单连接**同步**只读校验（2026-11-25，MCP {@code infra_connections.verify}）。
+     *
+     * <p>为什么不是复用 {@link #startVerification} 的作业链：那是 WS 的「批量 + 进度推送 +
+     * 可取消」，依赖 ownerUserId 与作业表；MCP 侧已有的软预算是「2s 内同步作答，超时由
+     * handler 转 ASYNC_ACCEPTED + tasks/get 续传」，单连接走同步更简单，也不需要伪造作业。
+     * 结论仍经 {@code snapshotCache.updateVerification} 回写记录表与投影——与页面校验同源。</p>
+     *
+     * <p>生产/未知环境由调用方（MCP invoker）先行拒绝；本方法只负责「解析→探针→回写」，
+     * 探针本身是只读的（连接 + 读元数据，不写任何中间件）。</p>
+     */
+    public ConnectionVerificationResult verifySingle(
+            String requestId, String connectionId, String snapshotVersion) {
+        requireVerificationDependencies();
+        if (snapshotVersion == null || snapshotVersion.trim().isEmpty()) {
+            throw new BizException("SNAPSHOT_CHANGED");
+        }
+        InfrastructureBatchSelectionRequest selection = new InfrastructureBatchSelectionRequest();
+        selection.setSelectionMode(InfrastructureBatchSelectionRequest.SelectionMode.EXPLICIT_IDS);
+        selection.setConnectionIds(Collections.singletonList(connectionId));
+        selection.setSnapshotVersion(snapshotVersion);
+        ResolvedSelection resolved = selectionResolver.resolve(selection);
+        if (resolved.isSnapshotChanged()) {
+            throw new BizException("SNAPSHOT_CHANGED");
+        }
+        ResolvedSelection eligible = verificationEligibleSelection(resolved);
+        SourceLocator locator = eligible.getLocators().get(connectionId);
+        if (eligible.getRecords().isEmpty() || locator == null) {
+            throw new BizException("VERIFICATION_SELECTION_NOT_ELIGIBLE");
+        }
+        ConnectionVerificationContext context = new ConnectionVerificationContext(
+                requestId, "mcp-verify-" + connectionId,
+                clock.instant().plusSeconds(operationTimeoutSeconds()),
+                () -> false, clock);
+        ConnectionVerificationResult result;
+        try {
+            result = connectionResolver.withResolvedConnection(locator,
+                    resolvedConnection -> verificationRegistry.verify(resolvedConnection, context));
+        } catch (RuntimeException exception) {
+            result = safeFailure(context, "NOT_VERIFIED", "VERIFICATION_EXECUTION_FAILED",
+                    "Read-only verification could not complete");
+        }
+        if (result == null) {
+            result = safeFailure(context, "NOT_VERIFIED", "VERIFICATION_EXECUTION_FAILED",
+                    "Read-only verification returned no result");
+        }
+        snapshotCache.updateVerification(snapshotVersion, connectionId, result, clock.instant());
+        return result;
+    }
+
     private ResolvedSelection verificationEligibleSelection(ResolvedSelection selection) {
         List<InfrastructureConnectionVO> records = new ArrayList<>();
         Map<String, SourceLocator> locators = new LinkedHashMap<>();

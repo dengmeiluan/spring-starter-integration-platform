@@ -58,7 +58,7 @@ public class McpToolRegistry {
                         + "**文件永不含密码**；端点不可见/泛称产品/RabbitMQ 缺管理端口进 skipped 并说明。"
                         + "生产行默认不导出（omittedProduction 如实计数）：需要时由超级管理员在控制台签发"
                         + "一次性 exportToken（audience=mcp，120s），或宿主显式 allow-mcp-production-export。",
-                Arrays.asList("list", "instances", "get", "related", "refresh", "verification-history", "redis-key-probe",
+                Arrays.asList("list", "instances", "get", "related", "verify", "refresh", "verification-history", "redis-key-probe",
                         "dbx-config"), false,
                 connectionProperties(), connectionOutputSchema());
         register("infra_resources",

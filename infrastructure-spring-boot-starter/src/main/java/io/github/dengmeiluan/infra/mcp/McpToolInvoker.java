@@ -103,6 +103,8 @@ public class McpToolInvoker implements McpToolDispatcher {
 
     static final String CONNECTION_VIEW = "infra:connection:view";
     static final String CONNECTION_REFRESH = "infra:connection:refresh";
+    /** 连接校验（只读探针）的权限：与页面 WS VERIFY 的 requireConfig 同源。 */
+    static final String CONNECTION_CONFIG = "infra:connection:config";
     static final String RESOURCE_VIEW = "infra:resource-locator:view";
     static final String RESOURCE_CONFIG = "infra:resource-locator:config";
     static final String CONFIG_CENTER_VIEW = "infra:config:view";
@@ -117,6 +119,11 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 返回 ACCESSIBLE=false，而不是「0 条」——「查不了」和「真的没有」是两件事。
      */
     private io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService relationService;
+    /**
+     * 单连接只读校验（2026-11-25，MCP verify）。软注入：未装配时该动作明确报
+     * VERIFY_NOT_AVAILABLE，而不是假装「校验通过/不可达」。
+     */
+    private io.github.dengmeiluan.infra.core.InfrastructureConnectionCoordinator connectionCoordinator;
     private final InfrastructureConfigCenterService configCenterService;
     /**
      * 2026-11-19 P0：统一搜索数据面（infra_unified_search）。可为 null（宿主未装配
@@ -259,6 +266,13 @@ public class McpToolInvoker implements McpToolDispatcher {
             io.github.dengmeiluan.infra.export.ProductionExportProperties productionExportProperties) {
         this.exportAuthorizationService = exportAuthorizationService;
         this.productionExportProperties = productionExportProperties;
+    }
+
+    /** 软注入（判例同 related）：单测手工构造 invoker 时不装配 → verify 动作诚实降级。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setConnectionCoordinator(
+            io.github.dengmeiluan.infra.core.InfrastructureConnectionCoordinator connectionCoordinator) {
+        this.connectionCoordinator = connectionCoordinator;
     }
 
     /** 软注入（判例同控制器）：单测手工构造 invoker 时不装配 → related 动作诚实降级。 */
@@ -421,6 +435,61 @@ public class McpToolInvoker implements McpToolDispatcher {
                     return payload;
                 }
                 return result;
+            }
+            /*
+             * 单连接只读校验（2026-11-25）：连接 + 读元数据，不写任何中间件，结论回写
+             * 记录表与投影（与页面「校验」同源）。**生产/未知环境 fail-closed**：用户口径
+             * 「验证只能拿测试环境连接」，未知环境名按生产处理（与生产写护栏同判例）。
+             */
+            if ("verify".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                requirePermission(principal, CONNECTION_CONFIG);
+                if (connectionCoordinator == null) {
+                    throw McpException.invalidParams("VERIFY_NOT_AVAILABLE：宿主未装配连接校验能力");
+                }
+                String connectionId = str(args, "connectionId");
+                if (connectionId == null || connectionId.trim().isEmpty()) {
+                    throw McpException.invalidParams("参数 \"connectionId\" 必填（来自 list/get 回执）");
+                }
+                InfrastructureConnectionListVO page = findConnectionPage(principal, connectionId);
+                InfrastructureConnectionVO row = null;
+                for (InfrastructureConnectionVO record : page.getRecords()) {
+                    if (connectionId.equals(record.getConnectionId())) {
+                        row = record;
+                        break;
+                    }
+                }
+                if (row == null) {
+                    throw McpException.invalidParams("connectionId 不存在");
+                }
+                if (McpProductionGuard.isProduction(row.getEnvironment())) {
+                    throw McpException.invalidParams(
+                            "生产连接不执行连通性校验（环境=" + row.getEnvironment()
+                                    + "）：验证只允许测试域连接。生产可达性请用只读目录信息判断");
+                }
+                io.github.dengmeiluan.infra.core.ConnectionVerificationResult result;
+                try {
+                    result = connectionCoordinator.verifySingle(
+                            "mcp-" + connectionId, connectionId, page.getSnapshotVersion());
+                } catch (io.github.dengmeiluan.infra.common.BizException biz) {
+                    throw McpException.invalidParams("VERIFY_REJECTED: " + biz.getMessage());
+                }
+                java.util.Map<String, Object> payload = new java.util.LinkedHashMap<String, Object>();
+                payload.put("connectionId", connectionId);
+                payload.put("environment", row.getEnvironment());
+                payload.put("connectivityStatus", result.getConnectivityStatus());
+                payload.put("reasonCode", result.getReasonCode());
+                payload.put("message", result.getMessage());
+                payload.put("latencyMs", Long.valueOf(result.getLatencyMs()));
+                payload.put("verifiedAt", result.getVerifiedAt());
+                String status = result.getConnectivityStatus() == null
+                        ? "" : result.getConnectivityStatus().trim().toUpperCase(java.util.Locale.ROOT);
+                payload.put("reachable",
+                        "AVAILABLE".equals(status) || "REACHABLE".equals(status) ? Boolean.TRUE
+                                : ("UNREACHABLE".equals(status) || "FAILED".equals(status)
+                                        || "BLOCKED".equals(status) ? Boolean.FALSE : null));
+                payload.put("note", "只读校验：仅连接并读取元数据，不写任何中间件；结论已回写目录");
+                return payload;
             }
             /*
              * 连接→资源/配置反查（2026-11-25，只读）：回答「这条连接到底生成了哪些资源、
@@ -2113,7 +2182,8 @@ public class McpToolInvoker implements McpToolDispatcher {
      * <p>per-key ns 作用域**下推**（S2 判例）：单查缺这一步时，圈了 ns 的 key 按
      * connectionId 仍可单查圈外连接——get/related 就成了 list 口径的旁路（P0）。</p>
      */
-    private InfrastructureConnectionVO findConnectionRow(McpPrincipal principal, String connectionId) {
+    private InfrastructureConnectionListVO findConnectionPage(
+            McpPrincipal principal, String connectionId) {
         InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
         query.setKeyword(connectionId);
         query.setPageNum(1);
@@ -2123,13 +2193,23 @@ public class McpToolInvoker implements McpToolDispatcher {
         if (page != null && page.getRecords() != null) {
             for (InfrastructureConnectionVO record : page.getRecords()) {
                 if (connectionId.equals(record.getConnectionId())) {
-                    return record;
+                    return page;
                 }
             }
         }
         throw McpException.invalidParams("connectionId=\"" + connectionId
                 + "\" 不存在（已下线、尚未发现，或 connectionId 拼写有误）；"
                 + "可先用 infra_connections.list 按 keyword 检索拿到正确的 connectionId");
+    }
+
+    private InfrastructureConnectionVO findConnectionRow(McpPrincipal principal, String connectionId) {
+        InfrastructureConnectionListVO page = findConnectionPage(principal, connectionId);
+        for (InfrastructureConnectionVO record : page.getRecords()) {
+            if (connectionId.equals(record.getConnectionId())) {
+                return record;
+            }
+        }
+        throw McpException.invalidParams("connectionId 不存在");
     }
 
     private Map<String, Object> connectionGetResult(McpPrincipal principal, String connectionId) {
@@ -3807,6 +3887,9 @@ public class McpToolInvoker implements McpToolDispatcher {
         // 2026-11-25：连接→资源/配置反查（只读）。用户问「这条连接生成了哪些资源」。
         registerKnownArguments(known, "infra_connections.related",
                 "connectionId", "limit");
+        // 2026-11-25：单连接只读校验（生产 fail-closed）。
+        registerKnownArguments(known, "infra_connections.verify",
+                "connectionId");
         // 2026-11-21 波9：Redis 单 key 探活（只读；与 REST /{connectionId}/redis-key/probe
         // 的路径参数+body 同名同义。confirm 不收：只读动作收 confirm 说明拼错了动作）。
         registerKnownArguments(known, "infra_connections.redis-key-probe",
