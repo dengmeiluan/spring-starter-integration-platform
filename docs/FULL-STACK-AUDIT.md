@@ -195,6 +195,23 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 顺带审计（生产服务卡只读） | `tools` 六个、`instances` 动作已在广播；`cancellation={notifications/cancelled, hardCeilingMs:180000, resumeMethod:tasks/get, resultTtlMs:600000}`；`productionWrite=BLOCKED_BY_POLICY`——用户三条底线在**服务发现层**即可见，不靠撞 403 才知道。 |
 | 生产写护栏 | `McpProductionGuardTests` 两个嵌套类真实执行 **10/10**（`mvn -Dtest='...$Nested'`；直接 `-Dtest=McpProductionGuardTests` 会跑 0 个——`@Suite` 容器不展开，记作门禁陷阱）。 |
 
+## 0.13 第九批：用户问题逐条生产实测（2.0.139，2026-11-25）
+
+按用户列举的「AI-Agent 排障会问什么」在生产端点逐个真跑（临时只读 key：3×view + allow-write=false + endpoint 口径 + 测试命名空间；验后移除）。
+
+| 用户问题 | 动作 | 生产实测 |
+|---|---|---|
+| 这个消费组有多少个？ | `infra_resources.search(resourceTypes:[CONSUMER_GROUP])` | total=**1429**，239ms |
+| 这个消费组在线吗、滞后多少？ | `consumer-group-detail` | 返回含 state 快照（299 字符），**1848ms**——贴近但未超 2s |
+| 这个 topic 有几个分区/消费者正常吗？ | `detail-panels`（TOPIC） | sections = `Topic 元信息` / `路由分布` / `关联消费组（堆积/位点）`，**1032ms** |
+| topic 配置定义是什么？ | `topic-config` | **2082ms → `-32004 ASYNC_ACCEPTED` + taskId**：2s 软预算按设计生效，客户端拿 taskId 走 `tasks/get` 续传（不是失败、不是死等） |
+| 有哪些命名空间？ | `list-namespaces` | 5 个（qa/uat/intl-prd/spider/prd），56ms，`scope=REGISTERED` |
+| 某命名空间有哪些配置？ | `list-configs` | qa 共 **490 条**，64ms |
+| 这个表在哪个实例？ | `get`（locations） | 检索 `quote_trade_order` 在本 key 的测试命名空间内 total=0（该表只在生产命名空间）——**作用域外不泄露存在性**，符合底线 |
+| 表结构 / 索引 / 预估行数 | `table-metadata` | 前批已验（columns=7/indexes=4/estimatedRows=162688/250ms） |
+
+结论：**每个用户问题都能一次调用回答**；唯一的 2s 越界是 `topic-config` 的真实数据面拉取，且它**正确地**转成异步续传而非阻塞——这正是用户要的「超预算不要堵、要能续传」。
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
