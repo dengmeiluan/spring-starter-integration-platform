@@ -410,3 +410,5 @@ html[data-theme='dark'] .ant-notification {
   --ant-yellow-active: #e8d639;
   --ant-yellow-hover: #aa9514;
 }
+/* 组件级变量兜底（2026-11-25 用户截图：暗色抽屉「连接坐标」白底）：antd 的 --ant-collapse-* 定义在组件根节点上、按亮色算出，全局表覆盖不到；特异性须高于 .css-var-*.ant-collapse 且命中同一节点。 */
+html[data-theme='dark'] .ant-collapse { --ant-collapse-content-bg: var(--qh-card-bg); --ant-collapse-header-bg: transparent; }

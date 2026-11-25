@@ -2043,6 +2043,69 @@ const darkMenu = JSON.parse(await evalJs(`JSON.stringify((() => {
 const menuLum = lumaOfCss(darkMenu.bg);
 record('暗色扫面', '暗色下拉菜单是暗的', menuLum !== null && menuLum < 0.45, JSON.stringify(darkMenu));
 await dismiss();
+
+// 暗色抽屉内部（2026-11-25 用户截图：连接坐标整块白底 + 深色虚线）。根因是 antd
+// 组件级变量（--ant-collapse-content-bg）定义在组件根节点上，全局暗色变量表没覆盖，
+// 深色下仍是亮色初值。抽屉是 portal，页面级暗色扫面扫不到，这里单独验抽屉内部：
+// 任一可见元素背景亮度 > 0.85 且不透明度 ≥ 0.5 即判白砖（半透明白填充不会误报）。
+await openRoute('connections', 'tbody tr.ant-table-row');
+await evalJs(`(() => {
+  const row = [...document.querySelectorAll('tbody tr.ant-table-row')].find((n) => n.getClientRects().length);
+  if (row) row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+await sleep(1200);
+await evalJs(`[...document.querySelectorAll('.ant-drawer .ant-collapse-header')]
+  .filter((n) => n.getClientRects().length)
+  .forEach((n) => n.dispatchEvent(new MouseEvent('click', { bubbles: true })))`);
+await sleep(900);
+const darkDrawerSurface = JSON.parse(await evalJs(`JSON.stringify((() => {
+  const drawers = [...document.querySelectorAll('.ant-drawer')].filter((n) => n.getClientRects().length && n.querySelector('.ant-drawer-body'));
+  const drawer = drawers[drawers.length - 1];
+  if (!drawer) return { err: 'no-drawer' };
+  const parse = (css) => {
+    const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/.exec(css || '');
+    if (!m) return null;
+    return { lum: (Number(m[1]) + Number(m[2]) + Number(m[3])) / 765, alpha: m[4] === undefined ? 1 : Number(m[4]) };
+  };
+  const whites = new Map();
+  for (const el of drawer.querySelectorAll('*')) {
+    const c = parse(getComputedStyle(el).backgroundColor);
+    if (!c || c.alpha < 0.5 || c.lum <= 0.85) continue;
+    const key = el.tagName + '.' + String(el.className || '').split(' ').slice(0, 2).join('.');
+    whites.set(key, (whites.get(key) || 0) + 1);
+  }
+  const panel = [...drawer.querySelectorAll('.ant-collapse-panel')].find((n) => n.getClientRects().length);
+  return {
+    theme: document.documentElement.dataset.theme,
+    whites: [...whites.entries()].map(([sel, count]) => ({ sel, count })),
+    panelBg: panel ? getComputedStyle(panel).backgroundColor : '',
+    foldCount: drawer.querySelectorAll('.ant-collapse-item').length,
+  };
+})())`) || '{}');
+record('暗色扫面', '暗色抽屉内无白底面板（组件级变量）',
+  darkDrawerSurface.theme === 'dark' && darkDrawerSurface.foldCount > 0
+    && Array.isArray(darkDrawerSurface.whites) && darkDrawerSurface.whites.length === 0
+    && lumaOfCss(darkDrawerSurface.panelBg) !== null && lumaOfCss(darkDrawerSurface.panelBg) < 0.25,
+  JSON.stringify(darkDrawerSurface));
+await dismiss();
+
+// 系统「减少动态效果」下弹层仍可定位（rc-trigger + 全站 0.01ms 过渡曾让弹层停在
+// -10000px；polish.css 的弹层根豁免要一直有效，升级 antd 后尤其要复验）。
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+await sleep(400);
+const reduceTrig = await clickAndRect('^更多筛选');
+await sleep(700);
+const reducePop = await visibleRect('.ant-popover');
+const vwR = Number(await evalJs('innerWidth'));
+const vhR = Number(await evalJs('innerHeight'));
+record('暗色扫面', 'reduce-motion 下弹层仍在视口内',
+  Boolean(reduceTrig && reducePop) && reducePop.l >= 0 && reducePop.t >= 0
+    && reducePop.r <= vwR + 1 && reducePop.b <= vhR + 1
+    && (reducePop.r - reducePop.l) > 40 && (reducePop.b - reducePop.t) > 20,
+  JSON.stringify({ trig: reduceTrig, pop: reducePop, vw: vwR, vh: vhR }));
+await dismiss();
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 await clickText('切换深色主题|切换浅色主题');
 await sleep(500);
 
