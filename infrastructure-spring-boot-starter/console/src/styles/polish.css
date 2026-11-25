@@ -1142,6 +1142,14 @@ body :is(.mcp-kpi-row, .mcp-filter-row, .infra-filter-chip-row, .infra-heading-c
   outline: 2px solid var(--qh-primary);
   outline-offset: -2px;
 }
+/* 其余可聚焦的非按钮元素（2026-11-25 逐页焦点扫描）：<summary> 折叠头 tabIndex=0、
+   可横滚的 <pre>/<code> 被浏览器纳入 Tab 序列，但都没有焦点环。 */
+/* <summary> 的 tabIndex=0 是隐式的、没有 [tabindex] 属性——按类精确匹配。 */
+body :is(summary.sources-guide-title, .mcp-details-summary, pre.sources-contract-code, code.mcp-command-code):focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+  border-radius: var(--infra-radius-sm);
+}
 
 /* WCAG 2.5.8 目标尺寸（2026-11-25「所有元素都是范围内」）：视觉尺寸保持扁平紧凑，
    命中盒用伪元素扩到 ≥24×24（AA 允许，且不改变排版）。

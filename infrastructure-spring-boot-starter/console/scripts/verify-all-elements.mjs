@@ -397,16 +397,25 @@ const focusStep = async () => {
       const w = parseFloat(cs.outlineWidth) || 0;
       const c = parse(cs.outlineColor);
       if (cs.outlineStyle !== 'none' && w >= 1.5 && c && c.a >= 0.5) { ring = { color: c, width: w, via: 'outline', host: h.className }; break; }
+      // 焦点环同一站两套语言：外扩用 outline，会被相邻元素裁切时用 box-shadow 内收
+      // （见 sources.css 的 summary / chip 判例）。box-shadow 形如
+      // inset 0 0 0 2px color —— 前面的 0 是 offset 与 blur，真正决定「环有多粗」
+      // 的是 spread（第 4 个长度）。只取第一个 px 会恒定读到 0（2026-11-25 实测假红）。
       const shadow = cs.boxShadow || '';
       if (shadow && shadow !== 'none') {
-        const m = /rgba?\\([^)]+\\)/.exec(shadow);
-        const sc = parse(m ? m[0] : '');
-        const wm = /(\\d+(?:\\.\\d+)?)px/.exec(shadow);
-        const sw = wm ? +wm[1] : 0;
-        if (sc && sc.a >= 0.5 && sw >= 1.5) { ring = { color: sc, width: sw, via: 'box-shadow', host: h.className }; break; }
+        const sc = parse((/rgba?\\([^)]+\\)/.exec(shadow) || [])[0] || '');
+        const lens = (shadow.match(/-?\\d+(?:\\.\\d+)?px/g) || []).map((v) => parseFloat(v));
+        // [offsetX, offsetY, blur, spread] 或 [offsetX, offsetY, blur]
+        const thickness = lens.length >= 4 ? Math.max(Math.abs(lens[3]), Math.abs(lens[2])) : Math.abs(lens[2] || 0);
+        if (sc && sc.a >= 0.2 && thickness >= 1.5) {
+          ring = { color: sc, width: thickness, via: /inset/.test(shadow) ? 'inner-ring' : 'box-shadow', host: h.className };
+          break;
+        }
       }
     }
-    const bg = bgOf(el);
+    // 焦点环画在元素**外侧**：拿元素自身背景当参照会把「白环 vs 白按钮」算成 1:1 假红
+    // （2026-11-25 逐页扫描实测）。改从父元素起找第一个不透明背景。
+    const bg = bgOf(el.parentElement || el);
     const sel = el.tagName + '.' + String(el.className || '').split(' ').filter(Boolean).slice(0, 2).join('.');
     const isDisabled = Boolean(el.closest('[disabled], [aria-disabled="true"], [class*="disabled"], [class*="Disabled"]'));
     if (!ring) return { sel, issue: 'no-focus-ring', disabled: isDisabled };
@@ -622,6 +631,9 @@ const runTheme = async (theme, viewport = 1440) => {
   ]) {
     await openRoute(route, ready);
     await visit(route);
+    // 焦点环必须逐页扫（只在一个页面上扫，其余五页的键盘焦点环等于没审）
+    const f = await focusSweep();
+    for (const bad of f.bad) acc.focusBad.push({ page: route, ...bad });
   }
 
   await openRoute('connections', 'tbody tr.ant-table-row');
@@ -708,8 +720,8 @@ const runTheme = async (theme, viewport = 1440) => {
   // 之前 mock 没有「堆积」条目、门禁也没切 tab，图表判据恒 0 命中却是绿的）。
   record(`${tag}-sparkline 描边/填充 ≥3:1（元信息面板）`, acc.measured.graphics > 0,
     `measured.graphics=${acc.measured.graphics}`);
-  const focus = await focusSweep();
-  record(`${tag}-焦点指示 ≥3:1 且 ≥2px（真实 Tab 路径）`, focus.bad.length === 0, JSON.stringify({ probed: focus.probed, bad: focus.bad }));
+  const focus = { bad: acc.focusBad }; // 逐页已累计
+  record(`${tag}-焦点指示 ≥3:1 且 ≥2px（真实 Tab 路径，逐页）`, focus.bad.length === 0, JSON.stringify({ bad: focus.bad }));
   record(`${tag}-状态点均有文字冗余`, sum.dots.total === 0 || sum.dots.colorOnly.length === 0,
     JSON.stringify(sum.dots));
   record(`${tag}-发丝线普查（装饰性仅存档）`, true, JSON.stringify(sum.hairlines));

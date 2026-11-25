@@ -98,7 +98,7 @@ test('全元素审计门禁存在且覆盖非文本/焦点/对齐（2026-11-25�
   const gate = read('scripts/verify-all-elements.mjs');
   for (const token of [
     '文本完整性（禁用≥3 / 占位与输入值≥4.5）', '控件边界与状态 ≥3:1', '图标与图表 ≥3:1',
-    '焦点指示 ≥3:1 且 ≥2px（真实 Tab 路径）', '状态点均有文字冗余',
+    '焦点指示 ≥3:1 且 ≥2px（真实 Tab 路径，逐页）', '状态点均有文字冗余',
     '几何对齐（控件中心/chip 高/行尾簇/列左缘）', '同源资源/配置 标签列逐行对齐（≤2px）',
     '发丝线普查', 'sparkline 描边/填充 ≥3:1（元信息面板）', '资源-元信息面板 sparkline 已渲染',
   ]) {
@@ -115,6 +115,11 @@ test('全元素审计门禁存在且覆盖非文本/焦点/对齐（2026-11-25�
   assert.ok(gate.includes('ant-table-measure-row'), '列对齐没排除 antd 隐藏测量行');
   assert.ok(gate.includes('所有行都可见'), '列对齐没排除「部分行隐藏」的列');
   assert.ok(gate.includes('svg polygon, svg polyline, svg path'), '图表判据没限定真实绘制图元');
+  // ⑥ 焦点环有「外扩 outline / 内收 box-shadow」两套语言，必须都认（只认 outline 会把
+  //    summary/chip 的内收环判成无环）；⑦ 背景参照要取**外侧**（元素自身底色会把
+  //    白环 vs 白底算成 1:1）。
+  assert.ok(gate.includes('inner-ring'), '焦点判据没认内收 box-shadow 环');
+  assert.ok(gate.includes('元素**外侧**'), '焦点判据没取外侧背景作参照');
 });
 
 test('MCP 工具 mock 必须带 inputSchema（否则「参数定义」表整块不渲染）', () => {
