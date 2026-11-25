@@ -73,16 +73,11 @@ test('读数带格间距实效 32：无 margin 叠加（64 实效回潮守卫）
   assert.ok(!/margin-right/.test(cell), '读数格又有 margin-right——32 padding + 32 margin 的 64 实效回潮');
   const card = /\.connection-kpi-card \{[^}]*\}/.exec(polishCss)?.[0] ?? '';
   assert.ok(!/margin-right/.test(card), 'KPI 卡又有 margin-right——64 实效回潮');
-  assert.match(
-    polishCss,
-    /\.infra-readout-cell:last-of-type \{[^}]*border-right: 0;/,
-    '末格悬空分隔线未去除（带尾是 note 出处位不是格子）',
-  );
-  assert.match(
-    polishCss,
-    /\.connection-kpi-card:has\(\+ \.connection-kpi-scope\) \{[^}]*border-right: 0;/,
-    '末卡悬空分隔线未去除（行尾是 scope tag 槽，:last-of-type 够不到）',
-  );
+  // 2026-11-25 用户「套壳层级和线太多」：读数带的竖分隔线整体退役——靠 32px 格距
+  // 与留白分组，不再画线（原来只修「末格悬空线」，现在连正线也不需要了）。
+  assert.ok(!/border-right/.test(cell), '读数格又画了右分隔线——扁平读数带按留白分组');
+  assert.ok(!/border-right/.test(card), 'KPI 卡又画了右分隔线——扁平读数带按留白分组');
+  assert.ok(!/connection-kpi-card:has/.test(polishCss), '末卡去线的 :has 补丁已无对象（分隔线已整体退役）');
 });
 
 // ── 4. ScanTimeline 时戳 mono + 左距档 ────────────────────────────────────

@@ -9,7 +9,8 @@
  *   <li>文本完整性：disabled 文字 ≥3:1（禁用也要读得出「是什么」）、placeholder 与
  *       输入框 value ≥4.5:1；</li>
  *   <li>控件边界与状态：input/textarea/select/checkbox/radio/switch/pagination/
- *       segmented/default-button 的边框或填充与其外侧背景 ≥3:1（WCAG 1.4.11）；</li>
+ *       segmented 的边框或填充与其外侧背景 ≥3:1（WCAG 1.4.11；带文字的按钮
+ *       不靠边框识别，不在此列）；</li>
  *   <li>图标与图表：仅图标按钮的图标、排序箭头、状态点、sparkline 描边/填充 ≥3:1；</li>
  *   <li>焦点指示：代表性控件 focus 后的 outline/box-shadow ≥3:1 且 ≥2px；</li>
  *   <li>发丝线普查：所有 1px 边框逐条量对比度并存档（信息性控件已在 ② 要求 3:1；
@@ -253,7 +254,9 @@ const elementScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
     }
 
     // ── 2) 控件边界与状态：边框或填充 vs 外侧背景 ≥3 ─────────────────────
-    const isControl = el.matches('input:not([type=hidden]), textarea, .ant-select-selector, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-checkbox-inner, .ant-radio-inner, .ant-switch, .ant-pagination-item, .ant-segmented-item, .ant-btn-default')
+    // 带文字/图标的按钮不靠边框识别（1.4.11 只约束「识别组件所必需」的视觉信息）；
+    // 空态无可读文字的输入/下拉/勾选/开关/分页/分段才要求边界 ≥3:1。
+    const isControl = el.matches('input:not([type=hidden]), textarea, .ant-select-selector, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-checkbox-inner, .ant-radio-inner, .ant-switch, .ant-pagination-item, .ant-segmented-item')
       && !(el.matches('input.ant-input, .ant-input') && el.closest('.ant-input-affix-wrapper'));
     if (isControl && !isDisabled(el)) {
       const outside = effectiveBg(el, false);

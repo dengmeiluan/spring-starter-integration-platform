@@ -180,12 +180,6 @@
   gap: 8px;
   flex: 0 0 auto;
   padding: 16px 32px 16px 0;
-  border-right: 1px solid var(--qh-border);
-}
-/* 末格不画右线：带尾是 note（出处位，mono 弱色），线只承担格与格的分隔。
-   cell 是 div、note 是 span——:last-of-type 精确命中最后一个 div 格。 */
-.infra-readout-cell:last-of-type {
-  border-right: 0;
 }
 .infra-readout-value {
   font-size: var(--infra-font-size-hero);
@@ -243,7 +237,6 @@
      一并修），实效 32 与注释对齐；末卡右线悬空见下条规则。 */
   padding: 12px 32px 12px 0;
   border: 0;
-  border-right: 1px solid var(--qh-border);
   border-radius: 0;
   background: transparent;
   cursor: default;
@@ -251,9 +244,6 @@
 /* 末卡不画右线：kpi-row 的行尾还有 .connection-kpi-scope（范围 tag 槽），card 的
    :last-of-type 够不到（scope 也是 div）——:has 相邻选择器锚「紧邻 scope 的卡」。
    :has 需 Chrome 105+（仓内 1280 断点已用，同目标浏览器）。 */
-.connection-kpi-card:has(+ .connection-kpi-scope) {
-  border-right: 0;
-}
 
 .connection-kpi-value {
   font-size: var(--infra-font-size-hero) !important;
@@ -958,7 +948,7 @@ html[data-theme='dark'] .ant-popover-inner {
 .ant-btn-default:not(:disabled) {
   background: var(--qh-panel-bg);
   color: var(--qh-text);
-  border-color: var(--qh-control-border);
+  border-color: transparent;
 }
 .ant-btn-default:not(:disabled):hover {
   background: var(--qh-primary-bg);

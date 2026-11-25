@@ -233,7 +233,7 @@ body .infra-console-shell .infra-readout-cell {
   align-items: baseline;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
   background: var(--qh-panel-bg);
 }
@@ -276,7 +276,7 @@ body .infra-console-shell .config-center-readout-cell {
   align-items: baseline;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
   background: var(--qh-panel-bg);
 }
@@ -312,7 +312,7 @@ body .infra-console-shell .mcp-kpi {
   align-items: baseline;
   gap: 6px;
   padding: 4px 10px;
-  border: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
   background: var(--qh-panel-bg);
 }
@@ -345,8 +345,7 @@ body .infra-console-shell .connection-kpi-card {
   gap: 6px;
   min-width: 0;
   padding: 4px 10px;
-  border: 1px solid var(--qh-border);
-  border-right: 1px solid var(--qh-border);
+  border: 0;
   border-radius: var(--infra-radius-lg);
   background: var(--qh-panel-bg);
   cursor: default;
@@ -494,9 +493,7 @@ body .infra-console-shell .infra-resource-filters .ant-select {
   min-width: 112px;
 }
 body .infra-console-shell .infra-connection-filter-row .ant-select-selector,
-body .infra-console-shell .infra-resource-filters .ant-select-selector,
-body .infra-console-shell .infra-connection-filter-row .ant-select-content,
-body .infra-console-shell .infra-resource-filters .ant-select-content {
+body .infra-console-shell .infra-resource-filters .ant-select-selector {
   border: 1px solid var(--qh-control-border) !important;
   background: var(--qh-panel-bg) !important;
   border-radius: var(--infra-radius-lg) !important;
@@ -513,18 +510,28 @@ body .infra-console-shell .infra-search-box {
   max-width: 360px;
   min-width: 0;
 }
-body .infra-console-shell .infra-search-box .ant-input-affix-wrapper,
-body .infra-console-shell .infra-search-box .ant-input,
-body .infra-console-shell .infra-search-box .ant-select-selector,
-body .infra-console-shell .infra-search-box .ant-select-content {
+body .infra-console-shell .infra-search-box .ant-input-affix-wrapper {
   border: 1px solid var(--qh-control-border) !important;
   background: var(--qh-panel-bg) !important;
   border-radius: var(--infra-radius-lg) !important;
   box-shadow: none !important;
 }
-body .infra-console-shell .infra-search-box .ant-input-affix-wrapper:focus-within,
-body .infra-console-shell .infra-search-box .ant-select-focused .ant-select-selector,
-body .infra-console-shell .infra-search-box .ant-select-focused .ant-select-content {
+/* 2026-11-25 用户「套壳/线太多」：搜索控件是 content > affix > input 三层，
+   只在最外层画一条边；内层全部透明，避免三层同框。 */
+body .infra-console-shell .infra-search-box .ant-input,
+body .infra-console-shell .infra-search-box .ant-select-selector,
+body .infra-console-shell .infra-search-box .ant-select-content {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+/* 任意 affix 外壳里的内层 input 都不再画第二条边（全局同类问题） */
+body .infra-console-shell .ant-input-affix-wrapper > .ant-input {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+body .infra-console-shell .infra-search-box .ant-input-affix-wrapper:focus-within {
   background: var(--qh-panel-bg) !important;
   box-shadow: 0 0 0 3px var(--qh-primary-bg) !important;
 }
@@ -569,9 +576,11 @@ body .infra-console-shell .ant-btn {
 body .infra-console-shell .ant-btn:not(:disabled):active {
   transform: scale(0.97);
 }
+/* 2026-11-25 用户「线太多」：默认按钮带文字/图标，识别不依赖边框——回到扁平无框；
+   3:1 边界只留给输入/下拉等空态无可读文字的控件。 */
 body .infra-console-shell .ant-btn-default {
   background: var(--qh-panel-bg);
-  border-color: var(--qh-control-border);
+  border-color: transparent;
   color: var(--qh-text);
   box-shadow: none;
 }
@@ -1062,10 +1071,9 @@ body .infra-console-shell .infra-tabbar-label {
   body .infra-console-shell .connection-kpi-card {
     min-width: 104px;
     background: var(--qh-panel-bg);
-    border: 1px solid var(--qh-border);
+    border: 0;
   }
   body .infra-console-shell .infra-readout-cell {
-    border: 1px solid var(--qh-border);
     padding: 8px 12px;
   }
   body .infra-console-shell .infra-resource-toolbar,
@@ -1591,4 +1599,4 @@ body .infra-console-shell .infra-spine-collapse.ant-btn {
 }
 
 /* 全元素收口（2026-11-25）：控件边界统一 ≥3:1，压过上面各页的高特异性扁平规则 */
-body .infra-console-shell :is(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-select-selector, .ant-btn-default:not(:disabled), .ant-checkbox-inner, .ant-radio-inner, .ant-pagination-item) { border-color: var(--qh-control-border); }
+body .infra-console-shell :is(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-select-selector, .ant-checkbox-inner, .ant-radio-inner, .ant-pagination-item) { border-color: var(--qh-control-border); }
