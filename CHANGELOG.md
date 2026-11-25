@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.172 跨源收养索引 · 2026-11-26）
+
+- 扫描 reconcile 的跨源收养对每个孤悬分表发一次 130 万行 `count(*)`，无匹配索引——负载期实测
+  `statement timeout`（`DataAccessResourceFailureException`，整批 reconcile 失败）。
+- V23 迁移新增两条部分索引：`(catalog_origin, product_type, logical_resource_name, parent_path)`
+  （tier-a 等值计数）与 `(catalog_origin, product_type, resource_name text_pattern_ops)`
+  （tier-b 前缀探测），谓词与查询逐字对齐。
+
 ### 性能（2.0.171 reconcile 写库全局闸门 · 2026-11-26）
 
 - **扫描自身把宿主 PG 压爆**：扫描器执行在协调器池里，但 `reconcile` 落库在**调用线程**——调度派发
