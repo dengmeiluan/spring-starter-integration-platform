@@ -110,6 +110,29 @@ mindmap
 读取若按系统时区（Asia/Shanghai）会整体 **+8h**——2.0.158 首版实测「刚刷完仍 8 小时前」即此因；
 同口径 UTC 换算后年龄回到真实值（样本 35min 与扫描时刻吻合）。
 
+### 生产 30 分钟刷新可行性（2.0.165 实测，2026-11-25/26）
+
+**结论：可以，且余量很大——生产 115 条里可刷的 98 条实测约 2 分钟刷新完；稳态上界 30 分钟。**
+
+做法（2.0.165）：把「串行按 dev→qa→uat→prod 排队」改为**生产优先 + 有界并行**（派发池 =
+`max-concurrent-sources`，默认 4，与协调器工作池同大——峰值并发不增，只消除排队）；批次复用 TTL
+独立为 `scan-batch-reuse-ttl-seconds=1500`（25min 到期 + ≤5min 节拍 = **稳态上界 30min**），
+结构枚举仍按 7200s 跳过，不加重列/索引重读。
+
+实测时间线（只读 key，census 每 2min 采样）：
+
+| 时刻 | prod fresh | prod stale | never | failing | min age |
+|---|---|---|---|---|---|
+| 23:52:17（首轮刚起） | 0 | 108 | 7 | 10 | 5892s |
+| 23:54:18（+2min） | **98** | **10** | 7 | 10 | **0s** |
+| 00:02:20（重启后首轮，00:00:40 起扫） | **98** | 10 | 7 | 10 | **1s** |
+
+- 98/115 = 生产可扫描连接全部在 **2 分钟内**刷新；`stale=10` 与 `failing=10` 是同一批失败源
+  （连接不通/凭据能力缺失），刷新动作改变不了它们；`never=7` 是无扫描器产品（CANAL/DINGTALK/
+  KETTLEPACK/ORACLE/OSS/SQLSERVER 类）——**这是数据面事实，不是刷新节奏问题**。
+- 压力上界：每轮派发并发 ≤4、单源扫描超时 30s；稳态每 5min 只真扫「TTL 到期」的来源
+  （约 1/5～1/6），不会每轮全量重打中间件。
+
 **定向刷新证真（仅测试域，2026-11-25）**：一条 QA Elasticsearch 连接 `lastSuccessAt`
 停在 **2026-11-12（13 天前，FAILED）** → `POST /resource-locator/{resourceKey}/refresh-single`
 **158ms** → 扫描 `SUCCESS`、`lastSuccessAt=now`、`scanAgeSeconds=0`、`fresh=true`（窗口 30s）。
