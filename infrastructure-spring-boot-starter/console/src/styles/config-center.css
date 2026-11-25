@@ -206,7 +206,9 @@
    格式胶囊 / public 签 / 字符数 三列恒定起位，与列头「格式」同一条左基准。 */
 .config-center-row-format {
   display: grid;
-  grid-template-columns: minmax(0, 76px) minmax(0, 72px) minmax(0, 1fr);
+  /* 第三列（字符数）必须有下限：1fr 在 720px/200% 缩放下会被压到 0，整段文字消失
+     ——WCAG 1.4.4 判例（2026-11-25）。76+72+64+gaps 仍放得下。 */
+  grid-template-columns: minmax(0, 76px) minmax(0, 72px) minmax(64px, 1fr);
   align-items: center;
   gap: 6px;
   min-width: 0;

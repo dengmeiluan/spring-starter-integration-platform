@@ -1135,6 +1135,10 @@ html[data-theme='dark'] .ant-empty-image {
   border-radius: var(--infra-radius-lg);
   box-shadow: none;
 }
+/* 320px 重排（WCAG 1.4.10，2026-11-25）：横幅标题是长句，单行 nowrap 会把整块
+   顶出视口 7px。允许换行，容器已由 .ant-alert-content 提供 min-width:0。 */
+.ant-alert .ant-alert-title,
+.ant-alert .ant-alert-description { overflow-wrap: anywhere; white-space: normal; }
 .ant-alert-warning { background: var(--qh-warning-bg); }
 .ant-alert-info { background: var(--qh-primary-bg); }
 .ant-alert-error { background: color-mix(in srgb, var(--qh-error) 10%, transparent); }
