@@ -208,6 +208,9 @@ const elementScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
   const controlIssues = new Map();
   const iconIssues = new Map();
   const graphicIssues = new Map();
+  // 图表描边/填充的「量到的数量」——0 说明选择器没命中也算通过，是假绿
+  let graphicsMeasured = 0;
+  let iconsMeasured = 0;
   const hairlines = { total: 0, decorative: 0, minDecorative: 9, minDecorativeSel: '', examples: [] };
   const dots = { total: 0, colorOnly: [] };
 
@@ -284,6 +287,7 @@ const elementScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
       const outside = effectiveBg(el, true);
       const fg = parse(cs.color);
       if (fg && fg.a >= 0.05) {
+        iconsMeasured += 1;
         const got = ratio(over(fg, outside), outside);
         if (got + 0.01 < 3) push(iconIssues, label(el) + '|icon', { sel: label(el), color: cs.color, got: Math.round(got * 100) / 100, need: 3, aria: el.getAttribute('aria-label') });
       }
@@ -295,7 +299,11 @@ const elementScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
         if (got + 0.01 < 3) push(iconIssues, label(el) + '|sorter', { sel: label(el), color: cs.color, got: Math.round(got * 100) / 100, need: 3 });
       }
     }
-    if (el.matches('svg, svg *') && el.closest('[class*="sparkline"], [class*="spark-line"], [class*="chart"], [class*="trend"]')) {
+    // 只量**实际绘制**的图元：<svg> 容器自身的默认 fill:black 不画任何像素（2026-11-25 实测），
+    // 把它算进去会报「黑线 1.19:1」的假红，掩盖真正的描边/填充。
+    if (el.matches('svg polygon, svg polyline, svg path, svg circle, svg rect, svg line, svg ellipse')
+      && el.closest('[class*="sparkline"], [class*="spark-line"], [class*="chart"], [class*="trend"]')) {
+      graphicsMeasured += 1;
       const stroke = parse(cs.stroke);
       const fill = parse(cs.fill);
       const paint = (stroke && stroke.a >= 0.2) ? stroke : ((fill && fill.a >= 0.2) ? fill : null);
@@ -343,6 +351,7 @@ const elementScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
     controlIssues: [...controlIssues.values()].slice(0, 14),
     iconIssues: [...iconIssues.values()].slice(0, 10),
     graphicIssues: [...graphicIssues.values()].slice(0, 10),
+    measured: { graphics: graphicsMeasured, icons: iconsMeasured },
     hairlines,
     dots,
   };
@@ -547,6 +556,8 @@ const mergeIssues = (acc, scan) => {
   acc.hairlines.decorative += scan.hairlines?.decorative || 0;
   acc.hairlines.min = Math.min(acc.hairlines.min, scan.hairlines?.minDecorative ?? 9);
   acc.hairlines.examples.push(...(scan.hairlines?.examples || []));
+  acc.measured.icons += scan.measured?.icons || 0;
+  acc.measured.graphics += scan.measured?.graphics || 0;
   acc.dots.total += scan.dots?.total || 0;
   acc.dots.colorOnly.push(...(scan.dots?.colorOnly || []));
   acc.focusBad.push(...(scan.focus?.bad || []));
@@ -574,7 +585,7 @@ const scanSurface = async () => {
 };
 
 const runTheme = async (theme) => {
-  const acc = { textIssues: [], controlIssues: [], iconIssues: [], graphicIssues: [], focusBad: [], hairlines: { total: 0, decorative: 0, min: 9, examples: [] }, dots: { total: 0, colorOnly: [] }, align: { controlCenters: [], chipHeights: [], trailingEdges: [], columnLefts: [] } };
+  const acc = { textIssues: [], controlIssues: [], iconIssues: [], graphicIssues: [], focusBad: [], hairlines: { total: 0, decorative: 0, min: 9, examples: [] }, dots: { total: 0, colorOnly: [] }, align: { controlCenters: [], chipHeights: [], trailingEdges: [], columnLefts: [] }, measured: { icons: 0, graphics: 0 } };
   const visit = async (surface) => {
     const s = await scanSurface();
     mergeIssues(acc, s);
@@ -636,6 +647,23 @@ const runTheme = async (theme) => {
   await openFirstRow();
   await sleep(1100);
   await visit('资源详情抽屉');
+  // sparkline 只在「元信息」tab 且已积累 ≥2 次采样后才渲染（单次加载量不到，
+  // 2026-11-25 实测）。这里走真实补测路径：切 tab → 刷新一次 → 再量图表。
+  const panelsTabHit = await clickText('^元信息$', { scope: '.ant-drawer' });
+  if (panelsTabHit) {
+    await sleep(1600);
+    const refreshed = await evalJs(`(() => {
+      const btn = [...document.querySelectorAll('.ant-drawer button')]
+        .find((n) => n.getClientRects().length && (n.innerText || '').trim() === '刷新');
+      if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return Boolean(btn);
+    })()`);
+    await sleep(2200);
+    await visit('资源-元信息面板（含 sparkline）');
+    record('资源-元信息面板 sparkline 已渲染', refreshed === true && (await evalJs(`document.querySelectorAll('.infra-panel-sparkline svg *').length`)) > 0, '');
+  } else {
+    record('资源-元信息面板 可打开', false, '入口未找到');
+  }
   await dismiss();
 
   await openRoute('platform-links', '.platform-link-group, .platform-link-card, .ant-table-row');
@@ -659,8 +687,13 @@ const runTheme = async (theme) => {
   const tag = theme === 'dark' ? '暗' : '亮';
   record(`${tag}-文本完整性（禁用≥3 / 占位与输入值≥4.5）`, sum.textIssues.length === 0, JSON.stringify(sum.textIssues));
   record(`${tag}-控件边界与状态 ≥3:1`, sum.controlIssues.length === 0, JSON.stringify(sum.controlIssues));
-  record(`${tag}-图标与图表 ≥3:1`, sum.iconIssues.length === 0 && sum.graphicIssues.length === 0,
-    JSON.stringify({ icons: sum.iconIssues, graphics: sum.graphicIssues }));
+  record(`${tag}-图标与图表 ≥3:1`, sum.iconIssues.length === 0 && sum.graphicIssues.length === 0
+    && acc.measured.icons > 0,
+    JSON.stringify({ icons: sum.iconIssues, graphics: sum.graphicIssues, measured: acc.measured }));
+  // sparkline 走「元信息 tab + 刷新一次」补测路径后必须真的量到（2026-11-25：
+  // 之前 mock 没有「堆积」条目、门禁也没切 tab，图表判据恒 0 命中却是绿的）。
+  record(`${tag}-sparkline 描边/填充 ≥3:1（元信息面板）`, acc.measured.graphics > 0,
+    `measured.graphics=${acc.measured.graphics}`);
   const focus = await focusSweep();
   record(`${tag}-焦点指示 ≥3:1 且 ≥2px（真实 Tab 路径）`, focus.bad.length === 0, JSON.stringify({ probed: focus.probed, bad: focus.bad }));
   record(`${tag}-状态点均有文字冗余`, sum.dots.total === 0 || sum.dots.colorOnly.length === 0,

@@ -1378,6 +1378,15 @@ export function connectionRelatedConfigsMock(connectionId) {
 }
 
 /** 实时面板（`/{resourceKey}/detail-panels`）：三类 section 各一份，形状与 VO 一致。 */
+/* 堆积量的确定性波动（2026-11-25）：按 3 秒一格的请求时刻取正弦偏移，使连续刷新
+   得到**不同**样本（sparkline 才画得出趋势）；同一时刻重复请求结果一致，便于断言。 */
+function mockLagSample(kind) {
+  const bucket = Math.floor(Date.now() / 3000);
+  const base = kind === 'consumer' ? 120 : 48;
+  const swing = kind === 'consumer' ? 60 : 24;
+  return base + Math.round(swing * Math.abs(Math.sin(bucket / 3)));
+}
+
 export function resourcePanelsMock(resourceKey) {
   const resource = ALL_RESOURCES.find((row) => row.resourceKey === resourceKey);
   const name = resource?.resourceName ?? resourceKey;
@@ -1406,6 +1415,13 @@ export function resourcePanelsMock(resourceKey) {
           { label: '实例版本', value: '8.0.32', hint: null, state: 'OK' },
           { label: '字符集', value: 'utf8mb4', hint: null, state: 'OK' },
           { label: '采集延迟', value: '2', hint: '秒', state: 'OK' },
+          /* 2026-11-25 演示保真缺口：堆积条目（label 含「堆积」的 KV）此前一条都没有，
+             于是面板 sparkline 在演示站**永不渲染**——该能力既无法被审视，也无法被
+             门禁量到（verify:all-elements 的图表判据恒为 0 命中）。
+             取值按请求时间做小幅波动：sparkline 需要 ≥2 次采样才画线，固定值虽然
+             也能画出，但「趋势」图必须真的有趋势才看得出它画得对不对。 */
+          { label: '消费堆积', value: String(mockLagSample('consumer')), hint: '近 5 分钟累计未确认消息', state: 'OK' },
+          { label: '索引堆积', value: String(mockLagSample('index')), hint: '待刷新文档数', state: 'OK' },
         ],
       },
       {
