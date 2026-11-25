@@ -17,6 +17,7 @@ import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.config.SaslConfigs;
 import org.apache.kafka.common.errors.AuthenticationException;
 import org.apache.kafka.common.errors.AuthorizationException;
+import org.apache.kafka.common.KafkaFuture;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -401,18 +402,25 @@ public class InfrastructureKafkaAdminReadOnlyProbe implements InfrastructureKafk
             return KafkaConsumerGroupPanelSnapshot.empty();
         }
         try (Admin admin = Admin.create(config)) {
+            /*
+             * 2026-11-25：两次往返**并行**发起。生产实测串行时「这个消费组在线吗/滞后多少」
+             * 要 1848ms（贴 2s 软预算）：describeConsumerGroups 与 listConsumerGroupOffsets
+             * 各自 RTT 叠加，而它们互不依赖（都只要 groupId）。并行后是 max(两次) 而非 sum。
+             * 失败仍各自隔离成 null——一个查不到不该连坐另一个。
+             */
+            KafkaFuture<Map<String, ConsumerGroupDescription>> describeFuture =
+                    admin.describeConsumerGroups(Collections.singleton(groupId)).all();
+            KafkaFuture<Map<TopicPartition, OffsetAndMetadata>> offsetsFuture =
+                    admin.listConsumerGroupOffsets(groupId).partitionsToOffsetAndMetadata();
             ConsumerGroupDescription description = null;
             try {
-                description = admin.describeConsumerGroups(Collections.singleton(groupId))
-                        .all().get(operationTimeoutSeconds, TimeUnit.SECONDS).get(groupId);
+                description = describeFuture.get(operationTimeoutSeconds, TimeUnit.SECONDS).get(groupId);
             } catch (Exception describeFailure) {
                 description = null;
             }
             Map<TopicPartition, OffsetAndMetadata> committed = null;
             try {
-                committed = admin.listConsumerGroupOffsets(groupId)
-                        .partitionsToOffsetAndMetadata()
-                        .get(operationTimeoutSeconds, TimeUnit.SECONDS);
+                committed = offsetsFuture.get(operationTimeoutSeconds, TimeUnit.SECONDS);
             } catch (Exception offsetsFailure) {
                 committed = null;
             }
