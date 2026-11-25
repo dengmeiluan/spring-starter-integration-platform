@@ -21,6 +21,19 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.136 实例筛选参数 fail-closed · 2026-11-25）
+
+- **REST `GET /connections/instances` 的未知 query 参数此前被静默忽略**：`@JsonAnySetter`
+  只作用于 JSON body，GET 的 query 由 Spring `@RequestParam Map` 绑定、根本不过 Jackson。
+  生产实测 `bogusField=1` 仍返回 200 + 全量数据——拼错的筛选会让调用方把全量当「筛选后」。
+  现返回 400 + `INVALID_REQUEST`，并在报文里点出非法参数名。
+- **MCP `infra_connections.instances` 参数名拼错此前也被静默忽略**：补进统一
+  `KNOWN_ARGUMENTS` 白名单（与 list 同一条 fail-fast 判例），错误报文列出五个合法参数。
+- **MCP `instances` 显式 `pageSize>100` 未收敛**（`Math.min` 只包了默认值）：现无论
+  显式还是缺省都钳到 100，避免「传 500 只回 100 条」的静默偏差。
+- 新增真实端点测试 `ConnectionInstancesEndpointTest`（不是 DTO 反序列化副本测试）与
+  MCP 契约三例；Java 4601/0。
+
 ### 新增/修复（2.0.135 实例聚合接入 MCP · 2026-11-25）
 
 - **`infra_connections.instances`**（只读）：与页面同一能力——按 (productType, instanceId)

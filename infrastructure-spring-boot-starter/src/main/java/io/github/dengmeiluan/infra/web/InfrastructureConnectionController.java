@@ -134,8 +134,30 @@ public class InfrastructureConnectionController {
     @GetMapping("/instances")
     @PreAuthorize("hasAuthority('infra:connection:view')")
     public ResponseEntity<Result<InfrastructureConnectionInstanceListVO>> instances(
-            InfrastructureConnectionInstanceQuery query) {
+            InfrastructureConnectionInstanceQuery query,
+            @RequestParam Map<String, String> allParams) {
+        // @JsonAnySetter 只作用于 JSON body；GET query 的未知参数根本不过 Jackson，
+        // 会被 Spring 静默忽略（2026-11-25 生产实测：bogusField=1 仍返回 200 + 全量数据）。
+        // 拼错/以为存在但未实现的筛选若被静默忽略，调用方会拿全量当「筛选后」——必须报错。
+        rejectUnknownInstanceParams(allParams);
         return noStore(Result.ok(service.listInstances(query)));
+    }
+
+    private static final java.util.Set<String> INSTANCE_QUERY_PARAMS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("productTypes", "environments", "keyword", "pageNum", "pageSize"));
+
+    private static void rejectUnknownInstanceParams(Map<String, String> allParams) {
+        if (allParams == null) {
+            return;
+        }
+        for (String name : allParams.keySet()) {
+            if (!INSTANCE_QUERY_PARAMS.contains(name)) {
+                // 走既有 INVALID_REQUEST 域码（400 + errorCode），与绑定异常同一出口；
+                // 不直接抛 IllegalArgumentException（无 handler → 500）。
+                throw new io.github.dengmeiluan.infra.catalog.InfrastructureCatalogException(
+                        io.github.dengmeiluan.infra.catalog.InfrastructureCatalogErrorCode.INVALID_REQUEST);
+            }
+        }
     }
 
     /**

@@ -363,8 +363,10 @@ public class McpToolInvoker implements McpToolDispatcher {
                 if (ikw != null) {
                     iq.setKeyword(ikw);
                 }
+                // 上限必须在「显式传值」时也生效：pageSize 500 直接下传会被 service 按 200
+                // 钳，调用方看到 pageSize=500 却只回 200 条——同一类静默偏差。
                 iq.setPageNum(integer(args, "pageNum", 1));
-                iq.setPageSize(integer(args, "pageSize", Math.min(integer(args, "pageSize", 20), 100)));
+                iq.setPageSize(Math.min(integer(args, "pageSize", 100), 100));
                 iq.setEnvironments(strings(args, "environments"));
                 iq.setProductTypes(strings(args, "productTypes"));
                 java.util.Set<String> allowNs = principal.getCredentialPolicy().getNamespaces();
@@ -3688,6 +3690,9 @@ public class McpToolInvoker implements McpToolDispatcher {
         registerKnownArguments(known, "infra_connections.list",
                 "keyword", "pageNum", "pageSize", "sortBy", "sortOrder", "healthState",
                 "environments", "productTypes", "cursor");
+        // 2026-11-25：实例聚合（只读）。参数只有五个；分页用 pageNum/pageSize（无游标）。
+        registerKnownArguments(known, "infra_connections.instances",
+                "keyword", "pageNum", "pageSize", "environments", "productTypes");
         registerKnownArguments(known, "infra_connections.refresh",
                 "confirm", "keyword", "pageNum", "pageSize", "sortBy", "sortOrder",
                 "environments", "productTypes");
