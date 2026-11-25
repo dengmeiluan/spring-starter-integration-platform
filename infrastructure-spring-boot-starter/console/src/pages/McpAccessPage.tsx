@@ -161,6 +161,20 @@ const PRODUCTION_WRITE_LABEL = '生产写禁止';
  * <p>服务端给的是 token（`persistent` / `key-recent-calls` / 其它未标注值），直接印在页面上
  * 读者只看到个英文单词，而**它决定了能不能翻到更早的留档**——这是要能看懂的。
  */
+/**
+ * 机器标识的断行点（2026-11-26）：接入面矩阵的入口/身份列只有 ~120px，
+ * `overflow-wrap: anywhere` 会把 `INFRA_MCP_TOKEN` 断成 `TOKE/N`、URL 断在随机字符。
+ * 在 `/ _ :` 之后补 <wbr>（不含 `.`——IP/域名的点断开会更难读），浏览器优先在这些
+ * 语义边界换行；仍放不下才回落到 anywhere。
+ */
+const withBreakHints = (text: string): React.ReactNode[] => {
+  const parts = text.split(/([/_:])/).filter(Boolean);
+  return parts.map((part, index) => (
+    /^[/_:]$/.test(part)
+      ? <React.Fragment key={index}>{part}<wbr /></React.Fragment>
+      : <React.Fragment key={index}>{part}</React.Fragment>
+  ));
+};
 const describeCallsSource = (source: string): { label: string; hint: string } => {
   if (source === 'persistent') {
     return {
@@ -3723,8 +3737,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               {surfaces.map((surface) => (
                 <div className="mcp-table-row" role="row" key={surface.name}>
                   <span className="mcp-cell-strong" role="cell">{surface.name}</span>
-                  <span className="mcp-cell-mono" role="cell">{surface.entry}</span>
-                  <span role="cell">{surface.identity}</span>
+                  <span className="mcp-cell-mono" role="cell">{withBreakHints(surface.entry)}</span>
+                  <span role="cell">{withBreakHints(surface.identity)}</span>
                   <span role="cell">{surface.ledger}</span>
                   <span role="cell">{surface.fit}</span>
                 </div>
