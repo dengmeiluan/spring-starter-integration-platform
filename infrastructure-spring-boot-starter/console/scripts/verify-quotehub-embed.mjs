@@ -35,6 +35,9 @@ const harness = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><
 <script>
 localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'quotehub-embed' }, version: 0 }));
 localStorage.setItem('infra-console-theme', 'light');
+// 门禁要求可重复跑：连接视图偏好是持久化的（2026-11-25 实例聚合引入），
+// 不重置时上一轮切到 instances 会让本轮「列表首行」断言落空——假红。
+localStorage.setItem('infra.connections.viewMode.v1', 'list');
 document.getElementById('frame').src = '/index.html#/connections';
 </script></body></html>`;
 
@@ -255,6 +258,96 @@ for (const { route, ready, first } of EMBED_ROUTES) {
     }
   }
 }
+
+/*
+ * 连接中心「实例聚合」视图在 606 宿主内（2026-11-25）：
+ * 该视图默认不露出（连接条目是默认档），切视图 → 展开实例 → 子行开抽屉
+ * 全程都要满足 2s 与「不推走列表」。只量「切换后卡片在」不够——展开/
+ * 开抽屉才是这个视图的高频下一步。
+ */
+await evalJs(`(() => {
+  const w = document.getElementById('frame').contentWindow;
+  if (w.location.hash !== '#/connections') w.location.hash = '#/connections';
+  return true;
+})()`);
+await waitFor(`(() => {
+  try {
+    const d = document.getElementById('frame').contentDocument;
+    return !!(d && d.querySelector('.connection-view-switch'));
+  } catch (e) { return false; }
+})()`, 6000);
+const switched = await evalJs(`(() => {
+  const d = document.getElementById('frame').contentDocument;
+  // antd Segmented 的点击面在 .ant-segmented-item-label（2026-11-25 判例：
+  // 直接点 .ant-segmented-item 外壳在部分版本不触发 onChange）。
+  const label = [...d.querySelectorAll('.connection-view-switch .ant-segmented-item-label')]
+    .find((el) => (el.textContent || '').split(' ').join('').includes('实例聚合'));
+  if (!label) return false;
+  label.click();
+  return true;
+})()`);
+const instReady = switched ? await waitFor(`(() => {
+  try {
+    const d = document.getElementById('frame').contentDocument;
+    const cards = d.querySelectorAll('.connection-instance-card');
+    if (cards.length === 0) return false;
+    const body = (cards[0].innerText || '').trim();
+    return body.length > 10 && !d.querySelector('.connection-instances-bar .ant-spin-spinning');
+  } catch (e) { return false; }
+})()`) : null;
+record('实例聚合视图切换（≤2s）', instReady !== null && instReady <= BUDGET_MS, instReady === null ? '未就绪' : `${instReady}ms`);
+const instGeo = JSON.parse(await evalJs(`(() => {
+  const f = document.getElementById('frame'); const d = f.contentDocument;
+  const first = d.querySelector('.connection-instance-card');
+  const bar = d.querySelector('.connection-instances-bar');
+  return JSON.stringify({
+    cards: d.querySelectorAll('.connection-instance-card').length,
+    barTop: bar ? Math.round(bar.getBoundingClientRect().top) : null,
+    cardTop: first ? Math.round(first.getBoundingClientRect().top) : null,
+    scrollY: f.contentWindow.scrollY,
+    sh: d.documentElement.scrollHeight, ch: d.documentElement.clientHeight,
+  });
+})()`));
+record('实例首卡在 606 内可见', instGeo.cardTop !== null && instGeo.cardTop < HOST_H - 40, `barTop=${instGeo.barTop} cardTop=${instGeo.cardTop} cards=${instGeo.cards}`);
+// 展开首个实例：子行必须出现且列表不被推走（展开是行内展开，不是换页）
+const expandStart = Date.now();
+const expanded = await evalJs(`(() => {
+  const d = document.getElementById('frame').contentDocument;
+  const head = d.querySelector('.connection-instance-head');
+  if (!head) return false;
+  head.click();
+  return true;
+})()`);
+const childReady = expanded ? await waitFor(`(() => {
+  try { return document.getElementById('frame').contentDocument.querySelectorAll('.connection-instance-child').length > 0; } catch (e) { return false; }
+})()`) : null;
+record('实例展开显示附属连接配置（≤2s）', childReady !== null && childReady <= BUDGET_MS, childReady === null ? '无子行' : `${childReady}ms`);
+const childGeo = JSON.parse(await evalJs(`(() => {
+  const f = document.getElementById('frame'); const d = f.contentDocument;
+  const first = d.querySelector('.connection-instance-card');
+  const rows = [...d.querySelectorAll('.connection-instance-child')].map((r) => Math.round(r.getBoundingClientRect().top));
+  return JSON.stringify({ cardTop: first ? Math.round(first.getBoundingClientRect().top) : null, firstChildTop: rows[0] ?? null, scrollY: f.contentWindow.scrollY });
+})()`));
+record('展开后实例卡位置稳定（不跳页）', childGeo.cardTop !== null && Math.abs(childGeo.cardTop - instGeo.cardTop) <= 2 && childGeo.scrollY === 0,
+  `cardTop ${instGeo.cardTop}→${childGeo.cardTop} firstChildTop=${childGeo.firstChildTop}`);
+
+// 子行「详情」→ 抽屉：这是实例视图里最常见的下一步；按钮文本经 antd 处理后可能是「详 情」。
+const childDrawerClick = await evalJs(`(() => {
+  const d = document.getElementById('frame').contentDocument;
+  const btn = [...d.querySelectorAll('.connection-instance-child-actions button')]
+    .find((b) => (b.textContent || '').split(' ').join('').includes('详情'));
+  if (!btn) return false;
+  btn.click();
+  return true;
+})()`);
+const childDrawerMs = childDrawerClick ? await waitFor(`(() => {
+  const d = document.getElementById('frame').contentDocument;
+  const drawer = d.querySelector('.ant-drawer-open');
+  return !!drawer && (drawer.innerText || '').trim().length > 80 && !drawer.querySelector('.ant-spin-spinning');
+})()`) : null;
+record('实例子行 → 详情抽屉（≤2s）', childDrawerMs !== null && childDrawerMs <= BUDGET_MS, childDrawerMs === null ? '未就绪' : `${childDrawerMs}ms`);
+await evalJs(`document.getElementById('frame').contentWindow.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+await sleep(400);
 
 const failures = results.filter((r) => !r.ok);
 console.log(`\n=== 汇总：${results.length - failures.length}/${results.length} 通过 ===`);

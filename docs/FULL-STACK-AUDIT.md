@@ -160,6 +160,17 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 门禁 | 新增 `verify:instances` **11/11**（真实鼠标：切视图、卡片、两粒度汇总、展开、子行详情开抽屉、空态与恢复、390 无横向溢出）；回归 `verify:breakpoints` 111/111、`verify:narrow-table` 8/8、`verify:clicks` 124/124、`verify:jitter` 全过、`verify:load-budget` 29/29 ≤2s、前端单测 2548/0、Java 4596/0 |
 | 判据自证 | 探针两处自证：① CDP 表达式返回 DOM 节点时 `returnByValue` 无值→判据恒假，必须在页面内 `Boolean(...)`；② antd 会给中文两字间自动插空格（按钮文本是「详 情」），按 `includes('详情')` 会假红 |
 
+## 0.10 第六批：实例聚合的宿主嵌入 + 生产 MCP 实测（2.0.135，2026-11-25）
+
+| 项 | 实测证据 |
+|---|---|
+| 生产产物 | 远端 `/opt/app/quotehub/quote-hub-admin-0.0.1-SNAPSHOT.jar`（188871624B，11-25 10:47）内嵌 `infrastructure-spring-boot-starter-2.0.135.RELEASE.jar`（3011819B）；从 jar 解出的 console 里 `index-BCgV1Onj.js` 含 `2.0.135.RELEASE` 且含 `connection-instance-card` 与「实例聚合」文案，`index-CNGcY4L8.css` 含 `connection-instance-card`——实例视图确实在生产包里，不是「只有后端上了」。`POST /quotehub/infra-mcp` 无 key 时仍 401 |
+| 生产 MCP 闭环（临时只读 key，验后移除） | `verify:host-mcp-closure --base` **19/19（SKIP 1）**：tools/list 6、session 94ms、connections `total=329`/85ms、configs=50/68ms、sources=308/181ms、DBX 30 条+跳过 62+生产省略 115/195ms、redis 探针 NOT_FOUND/148ms、locations 1 个/86ms、-32602、写动作 `FORBIDDEN allow-write=false`/80ms；10 次同步最慢 195ms。SKIP 为 console-link 目标来源未启用（数据面缺席，非能力缺失） |
+| 生产 `infra_connections.instances`（2.0.135 新动作） | 同一 key 实测：**total=32 个实例 / totalConnections=214 条配置**、首页 5 组、`fromCache=true`、**67ms**；信封键 `instances/total/totalConnections/snapshotVersion/fromCache/cacheExpiresAt/warnings/credentialScope`；首组 `CANAL/mse-5ac47200/qa2-config-nacos` records[0] 带 connectionId/instanceId/namespace/group/dataId/displayName 等 12 键；**ENVS 仅 [qa,uat]**（key 的 namespaces 作用域 qa/uat/intl-qa/qa-spider 已下推，生产行不可见）；`environments:["prod"]` → `instances=[] total=0`（作用域外不泄露存在性）；`credentialScope=endpoint` |
+| 宿主嵌入（606px） | `verify:quotehub` 从 25 项扩到 **31/31**，新增 6 条实例视图链路：视图切换 66ms、首卡 cardTop=208 在 606 内、展开附属配置 1ms、实例卡位置 208→208 不跳页、子行「详情」→ 抽屉 19ms；连跑两轮 **31/31**（幂等） |
+| 判据自证 | 第二次跑曾红 5 条：真实原因是上一轮把视图偏好持久化成 instances，列表首行断言落空。修法不是放宽断言，而是 harness 中显式 `localStorage.setItem('infra.connections.viewMode.v1','list')` 归零起始档——门禁必须可重复跑。另一处：antd Segmented 要点 `.ant-segmented-item-label`，点外层 `.ant-segmented-item` 在 6.7.2 不触发 onChange |
+| 安全收尾 | 临时 key 仅 3 个 view 权限 + `allow-write=false` + `credentialScope=endpoint` + 命名空间圈定测试域；验证完从 `/opt/app/quotehub/.env` 移除（`INFRASTRUCTURE_MCP_KEYS_0_*` 计数归 0）、重启使旧 token 失效、本地 token 文件与 SSH 隧道一并删除。生产可写能力全程未启用 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
