@@ -28,7 +28,7 @@
     "verify:reachability": "node scripts/verify-reachability.mjs",
     "build:demo": "node scripts/build-demo-site.mjs",
     "verify:demo": "node scripts/verify-demo-site.mjs",
-    "verify:mcp-ban": "MCP_GUARD_BITE=1 node --test tests/mcpProductionBanBites.test.ts",
+    "verify:mcp-ban": "node scripts/mcp-production-ban.mjs",
     "verify:capability": "node scripts/verify-capability-visible.mjs",
     "verify:host-session-gate": "node scripts/verify-host-session-gate.mjs",
     "verify:host": "node scripts/verify-host.mjs",

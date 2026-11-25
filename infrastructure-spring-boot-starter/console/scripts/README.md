@@ -3,7 +3,7 @@
 > 由 `node scripts/build-scripts-index.mjs` 生成；`tests/scriptsIndexContracts.test.ts` 会比对
 > 本文件与目录是否一致——**加了脚本没重跑就会红**。说明取自各脚本自己的头注释。
 
-共 **73** 个脚本，其中 **0** 个缺头注释。
+共 **74** 个脚本，其中 **0** 个缺头注释。
 
 | 脚本 | 它回答什么问题 | 前置 |
 |---|---|---|
@@ -23,6 +23,7 @@
 | `flat-preview.mjs` | 扁平化像素验收预览器（零依赖）。 | — |
 | `gen-dark-vars.mjs` | 68 轮主题架构：抓取亮→暗切换的全部 CSS 自定义属性 diff，生成静态暗色覆盖表 | — |
 | `lint-guard.mjs` | ESLint 增量守卫：不允许新增 lint 问题。 | — |
+| `mcp-production-ban.mjs` | 生产写禁令对抗测试的跨平台入口（2026-11-25）。 | — |
 | `predicates.mjs` | 门禁判据（纯函数，可单测自证）。 | — |
 | `preflight-ci.mjs` | CI 本地预演（2026-11-14） | Chrome |
 | `probe-a11y.mjs` | 无障碍普查：六个页面 + MCP 五个工作台，逐项查读屏真正拿到的信息。 | Chrome / 自动起预览站 |
