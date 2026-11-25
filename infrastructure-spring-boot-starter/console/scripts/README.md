@@ -36,7 +36,7 @@
 | `run-tests.mjs` | console 测试运行器：把「会改写源码」的少数测试隔离出来串行跑，其余并行跑。 | — |
 | `typecheck-guard.mjs` | 类型检查守卫（增量式）：不允许新增类型错误。 | — |
 | `verify-all-elements.mjs` | 全元素视觉审计（2026-11-25，用户令「所有元素都是范围内」）。 | Chrome |
-| `verify-breakpoints.mjs` | 断点矩阵：390 / 768 / 1024 / 1440 四档布局可达性（2026-11-25）。 | Chrome / 自动起预览站 |
+| `verify-breakpoints.mjs` | 断点矩阵：390 / 768 / 1024 / 1440 / 1920 / 2560 六档布局可达性（2026-11-25/26）。 | Chrome / 自动起预览站 |
 | `verify-cancel.mjs` | 页面请求可取消门禁（2026-11-24）。 | Chrome / 自动起预览站 |
 | `verify-capability-visible.mjs` | 能力可见性验证（2026-11-15） | Chrome |
 | `verify-clean-clone.mjs` | 干净 clone 可构建性验证（2026-11-14） | — |

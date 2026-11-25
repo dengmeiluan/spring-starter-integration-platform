@@ -722,6 +722,16 @@ body .infra-console-shell .connection-table-region td .infra-semantic-tag {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 超宽屏列宽再分配（2026-11-26 用户在 2K/4K 实拍）：内容区铺满后，antd 把容器的
+   多余宽度**全部塞给第一个内容列**（2560 下连接名 1431px、资源名 1332px），
+   行里出现千像素空洞。给该列一个约 1/3 的上限，余量由浏览器按原宽比例分给其余列
+   ——整表等比放大，而不是一列独吞。阈值取 1680（1440/1600 档原样不动）。 */
+@media (min-width: 1680px) {
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(3),
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(1) {
+    width: 34% !important;
+  }
+}
 body .infra-console-shell .ant-table-tbody > tr > td {
   padding: 12px 16px;
   border-bottom: 1px solid var(--qh-border);

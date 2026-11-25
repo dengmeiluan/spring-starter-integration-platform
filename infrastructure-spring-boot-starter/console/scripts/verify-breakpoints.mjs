@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 断点矩阵：390 / 768 / 1024 / 1440 四档布局可达性（2026-11-25）。
+ * 断点矩阵：390 / 768 / 1024 / 1440 / 1920 / 2560 六档布局可达性（2026-11-25/26）。
  *
  * <h3>为什么需要</h3>
  * 用户反复投诉「页面在不同尺寸下交互事件页面抖动和闪动」。已有覆盖是 1440（桌面）与
@@ -14,7 +14,8 @@
  *   <li>表格不越界：无横向溢出，或滚动到底后**所有可见单元格右缘 ≤ 视口**；</li>
  *   <li>点首行打开抽屉，抽屉矩形四边在视口内；</li>
  *   <li>抽屉内可点控件 ≥3，且**全部命中测试落在自身**（中间档最易被侧栏/浮层遮挡）；</li>
- *   <li>页头高度预算：≤ {@link HEADER_BUDGET}px（用户要求「缩减上半部分描述信息高度」）。</li>
+ *   <li>页头高度预算：≤ {@link HEADER_BUDGET}px（用户要求「缩减上半部分描述信息高度」）；</li>
+ *   <li>超宽屏（≥1920）：内容区铺满视口、表格最大列 ≤45%（2026-11-26 用户实拍两侧空白）。</li>
  * </ol>
  *
  * 前置：npm run build；Chrome --remote-debugging-port=9333。
@@ -34,7 +35,12 @@ const SIZES = [
   { w: 768, h: 1024, name: '768' },
   { w: 1024, h: 768, name: '1024' },
   { w: 1440, h: 900, name: '1440' },
+  // 2026-11-26 用户 2K/4K 主屏实拍「两侧大片空白」：内容区必须铺满，且表格不能把
+  // 多余宽度全塞给第一个内容列（2560 下曾出现 1431px 的连接名列）。
+  { w: 1920, h: 1080, name: '1920' },
+  { w: 2560, h: 1440, name: '2560' },
 ];
+const FILL_MIN = 1680;
 /** 页头预算：单行页头实测 52px；留 12px 余量（含分隔线/安全区），超了就是又加回了说明带。 */
 const HEADER_BUDGET = 64;
 
@@ -83,7 +89,7 @@ await send('Page.navigate', { url: `${BASE}?bp=0#/connections` });
 await sleep(1200);
 await evalJs(`localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'bp-check' }, version: 0 }))`);
 
-console.log('=== 断点矩阵：六页 × 390/768/1024/1440 ===');
+console.log('=== 断点矩阵：六页 × 390/768/1024/1440/1920/2560 ===');
 
 for (const route of ROUTES) {
 for (const size of SIZES) {
@@ -108,17 +114,38 @@ for (const size of SIZES) {
     const header = document.querySelector('.page-masthead');
     const headerRect = header ? header.getBoundingClientRect() : null;
     const box = document.querySelector('.ant-table-content, .ant-table-body');
+    const panel = document.querySelector('.page-panel');
+    const panelRect = panel ? panel.getBoundingClientRect() : null;
+    const ths = [...document.querySelectorAll('thead th')]
+      .filter((th) => th.getClientRects().length)
+      .map((th) => th.getBoundingClientRect().width);
+    const thTotal = ths.reduce((a, b) => a + b, 0);
     return {
       docOverflow: doc.scrollWidth - doc.clientWidth,
       headerH: headerRect ? Math.round(headerRect.height) : null,
       hasTable: Boolean(box),
       vw: window.innerWidth,
+      panelRight: panelRect ? Math.round(panelRect.right) : null,
+      panelLeft: panelRect ? Math.round(panelRect.left) : null,
+      maxColShare: thTotal > 0 ? Math.round((Math.max(...ths) / thTotal) * 100) : null,
     };
   })()`);
   record(`${tag} 整页无横向溢出`, Boolean(base) && base.docOverflow <= 1, `docOverflow=${base?.docOverflow}`);
   record(`${tag} 页头高度 ≤ ${HEADER_BUDGET}px`,
     base?.headerH !== null && base?.headerH !== undefined && base.headerH <= HEADER_BUDGET,
     `headerH=${base?.headerH ?? 'n/a'}`);
+  if (size.w >= FILL_MIN) {
+    // 内容区右缘要贴到视口（只留 .page-panel 的 24px 内衬）；左侧从侧栏后开始。
+    record(`${tag} 内容区铺满（无左右空白带）`,
+      base?.panelRight !== null && base.panelRight >= base.vw - 32,
+      `panelRight=${base?.panelRight} vw=${base?.vw}`);
+    if (base?.hasTable) {
+      // 列宽不得超过表宽 45%（antd 会把多余宽度全给第一个内容列）。
+      record(`${tag} 表格列不独吞（最大列 ≤45%）`,
+        base?.maxColShare !== null && base.maxColShare <= 45,
+        `maxColShare=${base?.maxColShare}%`);
+    }
+  }
 
   if (base?.hasTable) {
     /*
@@ -220,6 +247,21 @@ for (const size of SIZES) {
     const controls = await evalJs(`(() => {
       const root = document.querySelector('.ant-drawer-body');
       if (!root) return [];
+      // 被滚动容器裁掉一半的控件不算「可见」：抽屉 body 是 overflow:auto，1024×768/1920×1080
+      // 这类高度下最后一个按钮会跨过 body 下缘被裁成半截（实测 1920×1080 的「查找连接」）。
+      // 这不是遮挡缺陷，是滚动区的正常截断；把它排除，才只抓「完整可见却点不到」。
+      const clippedByScroll = (el, r) => {
+        let n = el.parentElement;
+        while (n && n !== document.body) {
+          const s = getComputedStyle(n);
+          if (/(auto|scroll|hidden)/.test(s.overflowY) || /(auto|scroll|hidden)/.test(s.overflowX)) {
+            const b = n.getBoundingClientRect();
+            if (r.bottom > b.bottom + 0.5 || r.top < b.top - 0.5 || r.right > b.right + 0.5 || r.left < b.left - 0.5) return true;
+          }
+          n = n.parentElement;
+        }
+        return false;
+      };
       return [...root.querySelectorAll('button, [role=button], .ant-collapse-header')]
         .filter((b) => b.getClientRects().length && ((b.innerText || '').trim().length > 0))
         .map((b) => {
@@ -227,7 +269,8 @@ for (const size of SIZES) {
           // 只把**完整在视口内**的控件纳入「必须点得到」：抽屉可滚动，底部控件本就
           // 需滚动才可见；只露出一角的按钮取证点会落到视口外（实测 y=764/768 假红）。
           const fullyVisible = r.top >= -1 && r.bottom <= innerHeight + 1
-            && r.left >= -1 && r.right <= innerWidth + 1;
+            && r.left >= -1 && r.right <= innerWidth + 1
+            && !clippedByScroll(b, r);
           const hit = fullyVisible ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
           return {
             text: (b.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 12),
