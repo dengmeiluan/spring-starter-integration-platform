@@ -208,13 +208,17 @@
   display: grid;
   /* 第三列（字符数）必须有下限：1fr 在 720px/200% 缩放下会被压到 0，整段文字消失
      ——WCAG 1.4.4 判例（2026-11-25）。76+72+64+gaps 仍放得下。 */
-  grid-template-columns: minmax(0, 76px) minmax(0, 72px) minmax(64px, 1fr);
+  /* 2026-11-26：76px 轨装不下 11px 等宽的 PROPERTIES（实测 94px），「PRO…」是硬裁。
+     列表端点恒不返回 sizeBytes（生产同形），把省下的宽度给格式胶囊与 public 签。 */
+  grid-template-columns: minmax(0, 96px) minmax(0, 64px) minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   padding-left: 8px;
 }
 .config-center-row-format > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 胶囊按内容宽（grid 项默认 stretch 会把 YML 也撑成 96px 大长条）。 */
+.config-center-row-format > .infra-code-chip { justify-self: start; width: max-content; max-width: 100%; }
 /* 2026-11-19 刀4 核实注明（AI 视觉审记「public 徽标两形态并存」的结论）：同屏的
    「绿徽标」与「灰徽标」不是同一语义的两种渲染，而是 publicGroup 布尔**正反两态**——
    true → SemanticTag neutral「public」（灰）、false → SemanticTag info「非 public」

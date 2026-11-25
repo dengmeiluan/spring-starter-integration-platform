@@ -639,55 +639,58 @@ export const CONFIG_NAMESPACES_MOCK = [
   { namespaceId: 'ns-uat-0003', namespaceName: 'uat', environment: 'uat', configCount: 3, scope: 'REGISTERED' },
 ];
 
+// 2026-11-26：列表端点恒返回 sizeBytes=null（DefaultInfrastructureConfigCenterService:421，
+// 只有读单份原文才填长度）。mock 此前给列表塞字节数 → 演示里「2480 字符」常驻，
+// 把格式胶囊挤成「PRO…」，而生产根本不会有这段。置 null，与接口形状一致。
 const CONFIG_ENTRIES = {
   'ns-qa-0001': [
     // DEFAULT_GROUP 大组（5 条）：组头折叠最需要在预览里能试——大组收起一行、
     // 展开五行，行为差异一眼可辨。
-    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2480 },
-    { dataId: 'quote-trade-service.yml', group: 'DEFAULT_GROUP', format: 'YML', publicGroup: true, sizeBytes: 3120 },
-    { dataId: 'logback-spring.xml', group: 'DEFAULT_GROUP', format: 'XML', publicGroup: true, sizeBytes: 1650 },
+    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: null },
+    { dataId: 'quote-trade-service.yml', group: 'DEFAULT_GROUP', format: 'YML', publicGroup: true, sizeBytes: null },
+    { dataId: 'logback-spring.xml', group: 'DEFAULT_GROUP', format: 'XML', publicGroup: true, sizeBytes: null },
     // 这一条在 uat 里没有对应文件——用来给「未配对」状态取证
-    { dataId: 'unpaired-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 420 },
-    { dataId: 'quote-market-data.json', group: 'DEFAULT_GROUP', format: 'JSON', publicGroup: true, sizeBytes: 730 },
-    { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1890 },
-    { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 4530 },
-    { dataId: 'clearing-settlement.properties', group: 'CLEARING_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 2210 },
-    { dataId: 'clearing-margin-rules.yml', group: 'CLEARING_GROUP', format: 'YML', publicGroup: false, sizeBytes: 1580 },
+    { dataId: 'unpaired-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: null },
+    { dataId: 'quote-market-data.json', group: 'DEFAULT_GROUP', format: 'JSON', publicGroup: true, sizeBytes: null },
+    { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'clearing-settlement.properties', group: 'CLEARING_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'clearing-margin-rules.yml', group: 'CLEARING_GROUP', format: 'YML', publicGroup: false, sizeBytes: null },
     // 单条组（DB/MONITOR/SMS）：组头「N 条」徽标与折叠钮在 1 条组上的形态
-    { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 980 },
-    { dataId: 'prometheus-metrics.properties', group: 'MONITOR_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 640 },
-    { dataId: 'sms-notify-template.properties', group: 'SMS_CHANNEL_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 510 },
-    { dataId: 'kafka-consumer-quote.properties', group: 'KAFKA_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1240 },
-    { dataId: 'kafka-producer-alert.properties', group: 'KAFKA_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 880 },
-    { dataId: 'redis-quote-cache.properties', group: 'REDIS_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 760 },
-    { dataId: 'redis-session-store.yml', group: 'REDIS_GROUP', format: 'YML', publicGroup: false, sizeBytes: 940 },
-    { dataId: 'dws-market-indicator-daily.yaml', group: 'dws-market-indicator', format: 'YAML', publicGroup: false, sizeBytes: 3100 },
-    { dataId: 'dws-market-indicator-minute.yaml', group: 'dws-market-indicator', format: 'YAML', publicGroup: false, sizeBytes: 2680 },
-    { dataId: 'dws-market-indicator-meta.properties', group: 'dws-market-indicator', format: 'PROPERTIES', publicGroup: false, sizeBytes: 460 },
+    { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'prometheus-metrics.properties', group: 'MONITOR_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'sms-notify-template.properties', group: 'SMS_CHANNEL_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'kafka-consumer-quote.properties', group: 'KAFKA_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'kafka-producer-alert.properties', group: 'KAFKA_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'redis-quote-cache.properties', group: 'REDIS_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'redis-session-store.yml', group: 'REDIS_GROUP', format: 'YML', publicGroup: false, sizeBytes: null },
+    { dataId: 'dws-market-indicator-daily.yaml', group: 'dws-market-indicator', format: 'YAML', publicGroup: false, sizeBytes: null },
+    { dataId: 'dws-market-indicator-minute.yaml', group: 'dws-market-indicator', format: 'YAML', publicGroup: false, sizeBytes: null },
+    { dataId: 'dws-market-indicator-meta.properties', group: 'dws-market-indicator', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
     // 长组名（R104 用户实报的病类）：真实环境 227 组里 20-30 字符组名常态存在，
     // mock 只有短组名时分组列的断行/对齐病**永远不会在预览里暴露**
     // （2026-11-19 用户截图热修的教训）。从此每轮 design-review/probe/audit
     // 都带着长组名跑——2026-11-20 起长名组有两族（各 1-2 条），组头上的
     // 软断行（SoftBreakText）也有了取证对象。
-    { dataId: 'hermes-data-coordinator.properties', group: 'ta-hermes-data-coordinator-svc', format: 'PROPERTIES', publicGroup: false, sizeBytes: 3340 },
-    { dataId: 'risk-control-rules.properties', group: 'ta-quote-risk-control-service', format: 'PROPERTIES', publicGroup: false, sizeBytes: 2410 },
-    { dataId: 'risk-control-thresholds.yml', group: 'ta-quote-risk-control-service', format: 'YML', publicGroup: false, sizeBytes: 1120 },
-    { dataId: 'onshore-commodity-futures-gateway.yml', group: 'onshore-commodity-futures', format: 'YML', publicGroup: false, sizeBytes: 2870 },
+    { dataId: 'hermes-data-coordinator.properties', group: 'ta-hermes-data-coordinator-svc', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'risk-control-rules.properties', group: 'ta-quote-risk-control-service', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'risk-control-thresholds.yml', group: 'ta-quote-risk-control-service', format: 'YML', publicGroup: false, sizeBytes: null },
+    { dataId: 'onshore-commodity-futures-gateway.yml', group: 'onshore-commodity-futures', format: 'YML', publicGroup: false, sizeBytes: null },
   ],
   'ns-prd-0002': [
-    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2510 },
-    { dataId: 'logback-spring.xml', group: 'DEFAULT_GROUP', format: 'XML', publicGroup: true, sizeBytes: 1680 },
-    { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1920 },
-    { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 4600 },
-    { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 1010 },
-    { dataId: 'redis-quote-cache.properties', group: 'REDIS_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: 790 },
-    { dataId: 'hermes-data-coordinator.properties', group: 'ta-hermes-data-coordinator-svc', format: 'PROPERTIES', publicGroup: false, sizeBytes: 3390 },
+    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: null },
+    { dataId: 'logback-spring.xml', group: 'DEFAULT_GROUP', format: 'XML', publicGroup: true, sizeBytes: null },
+    { dataId: 'quote-gateway.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'risk-engine.properties', group: 'ORDER_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'datasource-mysql.properties', group: 'DB_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'redis-quote-cache.properties', group: 'REDIS_GROUP', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
+    { dataId: 'hermes-data-coordinator.properties', group: 'ta-hermes-data-coordinator-svc', format: 'PROPERTIES', publicGroup: false, sizeBytes: null },
   ],
   'ns-uat-0003': [
     // uat 保持「只有 public 分组」（DEFAULT_GROUP）：这是它作为命名空间形态样本的设定
-    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 2100 },
-    { dataId: 'feature-flags.json', group: 'DEFAULT_GROUP', format: 'JSON', publicGroup: true, sizeBytes: 620 },
-    { dataId: 'monitoring-agent.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: 380 },
+    { dataId: 'quote-trade-service.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: null },
+    { dataId: 'feature-flags.json', group: 'DEFAULT_GROUP', format: 'JSON', publicGroup: true, sizeBytes: null },
+    { dataId: 'monitoring-agent.properties', group: 'DEFAULT_GROUP', format: 'PROPERTIES', publicGroup: true, sizeBytes: null },
   ],
 };
 
