@@ -1912,9 +1912,10 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 连接目录的 per-key ns 作用域下推（2026-11-21）：policy 圈了 namespaces 时把它写进
      * query.namespaces（服务端 WHERE 过滤）。**下推不后滤**（S2 判例）：拿到结果再在
      * invoker 层滤行，total（服务端 count）仍是未过滤口径——「命中 100 条、看到 3 条」
-     * 的谎报比空结果更误导翻页。调用方显式 namespaces（MCP 面当前未开放该参数，防御
-     * 未来开放）与 policy 求交——空交集时如实下推空集（一页翻不到，不是忽略作用域
-     * 返回全部）。policy 未圈（null）零变化。
+     * 的谎报比空结果更误导翻页。调用方显式 namespaces 与 policy 求交；**空交集报
+     * -32602 而不是下推空集**（2026-11-25 实测修正）：服务端把空列表当「不过滤」，
+     * 下推空集等于把圈外的行全部放出来（同一判例在环境作用域上实测过 214→329）。
+     * policy 未圈（null）零变化。
      */
     private static void applyConnectionNamespaceScope(
             McpPrincipal principal, InfrastructureConnectionQuery query) {
@@ -1930,6 +1931,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                         effective.add(namespace);
                     }
                 }
+                if (effective.isEmpty()) {
+                    throw McpException.invalidParams("namespaces 超出本 key 的命名空间作用域：请求="
+                            + requested + "，允许=" + new ArrayList<String>(allowed)
+                            + "（作用域是硬边界，不会降级为不过滤）");
+                }
             }
             query.setNamespaces(effective);
         }
@@ -1939,8 +1945,13 @@ public class McpToolInvoker implements McpToolDispatcher {
     /**
      * 连接目录的 per-key **环境**作用域下推（2026-11-24「一键环境标识」）：
      * key 圈了 environments 时写进 query.environments（服务端 WHERE 过滤）。
-     * 与 ns 同判例——**下推不后滤**（total 必须同口径）；调用方显式环境与 policy 求交，
-     * 空交集如实下推空集（一页翻不到，而不是忽略作用域返回全部）。
+     * 与 ns 同判例——**下推不后滤**（total 必须同口径）；调用方显式环境与 policy 求交。
+     *
+     * <p><b>空交集报 -32602，不下推空集</b>（2026-11-25 生产实测修正）：服务端
+     * {@code matches()} 对空列表的语义是「不过滤」——早前注释写的「空集一页翻不到」
+     * 与实现相反。实测：qa/uat 作用域 key 传 {@code environments:["prod"]} 时，
+     * census 回了 **329 行（含生产）**而不是 0 行。作用域是硬边界：请求超出范围时
+     * 直接拒绝，并回允许集，让模型一轮自我纠正。</p>
      */
     private static void applyConnectionEnvironmentScope(
             McpPrincipal principal, InfrastructureConnectionQuery query) {
@@ -1958,6 +1969,11 @@ public class McpToolInvoker implements McpToolDispatcher {
                         && allowed.contains(environment.trim().toLowerCase(java.util.Locale.ROOT))) {
                     effective.add(environment);
                 }
+            }
+            if (effective.isEmpty()) {
+                throw McpException.invalidParams("environments 超出本 key 的环境作用域：请求="
+                        + requested + "，允许=" + new ArrayList<String>(allowed)
+                        + "（环境作用域是硬边界，不会降级为不过滤；生产是否可见由签发 key 时决定）");
             }
         }
         query.setEnvironments(effective);

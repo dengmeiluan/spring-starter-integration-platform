@@ -143,11 +143,16 @@ public final class McpToolingTests {
             verify(connections).list(captor.capture());
             assertEquals(Collections.singletonList("qa"), captor.getValue().getEnvironments());
 
-            // 调用方显式 prod：与作用域 qa 求交为空 → 如实下推空集（一页翻不到，不是忽略作用域）
-            invoker.invoke(scoped, "infra_connections", "list",
-                    args("environments", Arrays.asList("prod")));
-            verify(connections, org.mockito.Mockito.times(2)).list(captor.capture());
-            assertEquals(Collections.emptyList(), captor.getValue().getEnvironments());
+            // 调用方显式 prod：与作用域 qa 求交为空 → 2026-11-25 起报 -32602（硬边界）。
+            // 旧断言「如实下推空集」与实现相反：服务端把空列表当「不过滤」，生产实测
+            // 圈了 qa/uat 的 key 传 prod 拿回了 329 行（含生产）。拒绝必须发生在取数前。
+            McpException scope = assertThrows(McpException.class, () ->
+                    invoker.invoke(scoped, "infra_connections", "list",
+                            args("environments", Arrays.asList("prod"))));
+            assertEquals(-32602, scope.getCode());
+            assertTrue(String.valueOf(scope.getMessage()).contains("允许=[qa]"),
+                    "必须回允许集，实际=" + scope.getMessage());
+            verify(connections, org.mockito.Mockito.times(1)).list(any());
         }
 
         @Test
