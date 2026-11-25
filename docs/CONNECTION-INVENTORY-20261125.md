@@ -58,6 +58,17 @@ mindmap
       qa KETTLEPACK kettlepack_onshore_con
 ```
 
+## ⚠ 可达性口径（必读）
+
+本清册 **329/329** 连接的 `lastVerifiedAt` 均为空——**从未执行过连通性校验**，因此
+`connectivityStatus` 全为 `NOT_VERIFIED`。表里的「健康态」是**目录健康**
+（由解析状态/凭据状态/权限证明派生），**不等于「连接可达」**。
+
+- `reachable=true/false` 只在确实校验过时才有意义；从未校验时是 `null`（不是「不可达」）。
+- MCP 侧已把这三个事实分开：`infra_connections.related` 回包带
+  `connectivityStatus` / `lastVerifiedAt` / `healthState` / `reachable` / `reachabilityNote`。
+- 要得到真实可达性：在控制台对连接执行「校验」，产生 `lastVerifiedAt` 后重跑本清册。
+
 ## 纯文本版
 ```
 连接资源清册 2026-11-25（全环境只读）

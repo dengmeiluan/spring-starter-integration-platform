@@ -257,7 +257,8 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 清册结果（全环境只读，2026-11-25） | 目录 **329**：qa 108（有资源 101 / 零 7，资源行 942,979）、uat 106（99 / 7，255,354）、prod 115（104 / 11，105,418）。合计 **有资源 304 / 零 25 / 不可得 0 / 资源行 1,303,751**。`related` 延迟 p50 **76ms** / p95 **279ms** / max **813ms**（limit=200，全部 <2s）。 |
 | 安全边界 | 全程只读：两把临时 key 均 `allow-write=false` + `credentialScope=endpoint`；未调用任何写动作、未取凭据明文；验后 key 行归 0（`.env` 142 行）、旧 token 回 `-32001`、隧道关闭。 |
 | 交付物 | Excel：`D:/idea_project/connection-inventory/连接资源清册_全环境_20261125.xlsx`（概览与分布 / 连接清单 329 行 / 资源生成明细 329 行 / 资源 0 条复核 25 行）。思维导图：[`docs/CONNECTION-INVENTORY-20261125.md`](./CONNECTION-INVENTORY-20261125.md)（Mermaid + 纯文本树）。 |
-| 仍开放（P1） | 清册里 `connectivityStatus` 329/329 全 `NOT_VERIFIED`，而 `healthState` 有 HEALTHY——两字段口径不一致，需确认投影 connectivity 是否长期不刷新。 |
+| 可达性口径（2.0.146 已澄清） | 清册 329/329 `lastVerifiedAt` 为空 → `connectivityStatus` 全 `NOT_VERIFIED` 是**真实状态**（从未执行连通校验），不是投影故障；`healthState` 是目录健康（解析/凭据/证明派生），不等于可达。MCP `related` 回包新增 `connectivityStatus`/`lastVerifiedAt`/`healthState`/`reachable`（未校验=null，不是 false）/`reachabilityNote`，清册 Excel 增「可达性」列 + 概览警示条。要真实可达性须先在控制台执行一次校验。 |
+| 仍开放 | ①「连接校验」目前只在页面（WS 作业）触发，MCP 未暴露——Agent 还不能自己触发并等结果；②25 条零资源连接的来源扫描覆盖（需按 `sourceStatuses` 逐源核对）。 |
 
 ## 1. 本轮已修复
 
