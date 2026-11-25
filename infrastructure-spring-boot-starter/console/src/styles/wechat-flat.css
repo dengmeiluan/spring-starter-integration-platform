@@ -715,9 +715,9 @@ body .infra-console-shell .ant-table-thead > tr > th.ant-table-column-sort {
 body .infra-console-shell .ant-table-thead > tr > th::before {
   display: none !important;
 }
-/* 产品列固定 100px，长品名（PolarDB PostgreSQL）此前被硬裁半个字——只这一格收省略号
-   （整表 tag 不收：200% 缩放下的窄列不能被静默切掉）。 */
-body .infra-console-shell .connection-table-region td .infra-semantic-tag {
+/* 产品列固定 100px，长品名（PolarDB PostgreSQL）在窄列被硬裁半个字——表格单元内收
+   省略号（tag 自带 title，截断有全文兜底；整表 tag 不收：200% 缩放窄列不能被静默切掉）。 */
+body .infra-console-shell :is(.connection-table-region, .infra-resource-table) td .infra-semantic-tag {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -731,6 +731,34 @@ body .infra-console-shell .connection-table-region td .infra-semantic-tag {
   body .infra-console-shell .infra-resource-table colgroup > col:nth-child(1) {
     width: 34% !important;
   }
+}
+/* 中小屏收列（2026-11-26 用户令「继续升级」）：1024 档连接表 1110 / 资源表 1146，
+   可视区只有 890——凭据/操作被推到视口外。列宽是表格模型给的定值，只能按列压：
+   641–1439 用一套紧凑宽（总和 882/874），配合 table 100% 由浏览器补差；1440 是
+   设计基准档，原值不动。数字与 connectionTablePrefs/resourceColumns 默认值同源，
+   改那边记得同步这里（verify-breakpoints 在 1024 档断言零横向溢出兜底）。 */
+@media (min-width: 641px) and (max-width: 1439px) {
+  body .infra-console-shell :is(.connection-table-region, .infra-resource-table) table {
+    width: 100% !important;
+  }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(1) { width: 44px !important; }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(2) { width: 40px !important; }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(3) { width: 190px !important; }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(4) { width: 96px !important; }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(5) { width: 84px !important; }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(6) { width: 128px !important; }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(7) { width: 136px !important; }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(8) { width: 112px !important; }
+  body .infra-console-shell .connection-table-region colgroup > col:nth-child(9) { width: 52px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(1) { width: 170px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(2) { width: 92px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(3) { width: 96px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(4) { width: 92px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(5) { width: 72px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(6) { width: 68px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(7) { width: 92px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(8) { width: 96px !important; }
+  body .infra-console-shell .infra-resource-table colgroup > col:nth-child(9) { width: 72px !important; }
 }
 body .infra-console-shell .ant-table-tbody > tr > td {
   padding: 12px 16px;

@@ -124,6 +124,7 @@ for (const size of SIZES) {
       docOverflow: doc.scrollWidth - doc.clientWidth,
       headerH: headerRect ? Math.round(headerRect.height) : null,
       hasTable: Boolean(box),
+      tableOverflow: box ? box.scrollWidth - box.clientWidth : null,
       vw: window.innerWidth,
       panelRight: panelRect ? Math.round(panelRect.right) : null,
       panelLeft: panelRect ? Math.round(panelRect.left) : null,
@@ -134,6 +135,13 @@ for (const size of SIZES) {
   record(`${tag} 页头高度 ≤ ${HEADER_BUDGET}px`,
     base?.headerH !== null && base?.headerH !== undefined && base.headerH <= HEADER_BUDGET,
     `headerH=${base?.headerH ?? 'n/a'}`);
+  if (size.w >= 1024 && base?.hasTable) {
+    // 2026-11-26：1024 起表格必须整表可见（641–1439 收列后实测 0–5px，只剩滚动条槽）。
+    // 768 档仍允许横滚（可视区 632 装不下九列），由下面的「滚动到底可达」判据兜底。
+    record(`${tag} 表格整表可见（横向溢出 ≤16px）`,
+      base.tableOverflow !== null && base.tableOverflow <= 16,
+      `tableOverflow=${base?.tableOverflow}`);
+  }
   if (size.w >= FILL_MIN) {
     // 内容区右缘要贴到视口（只留 .page-panel 的 24px 内衬）；左侧从侧栏后开始。
     record(`${tag} 内容区铺满（无左右空白带）`,
