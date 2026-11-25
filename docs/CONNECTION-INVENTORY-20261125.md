@@ -81,6 +81,42 @@ mindmap
 | 凭据被拒（认证失败） | 1 | ES uat：核对账号/密钥有效性 |
 | 该产品无校验器 | 1 | CANAL 报 UNREACHABLE 但健康码是 `VERIFICATION_NOT_APPLICABLE`——该状态不是可达真值 |
 
+## MCP 复现与取消契约（2.0.152，可重跑）
+
+清册不再只靠脚本产出：连接×资源清册已是只读动作 `infra_connections.census`。
+下面四条即可复现本页所有数字（只读 key，建议 `environments=["qa","uat"]`）。
+
+```text
+POST /quotehub/infra-mcp        Authorization: Bearer <只读key>
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"infra_connections",
+ "arguments":{"action":"census","maxConnections":500}}}
+→ summary{totalConnections,scanned,truncated,withResources,zeroResources,unknownResources,
+          resourceRows,reachable,unreachable,neverVerified,byEnvironment,byProductType,unknownByProduct}
+  rows[]{connectionId,name,instanceId,instanceName,productType,environment,namespace,
+         healthState,connectivityStatus,lastVerifiedAt,reachable,resourceCount,resourceStatus}
+  zeroResourceConnectionIds[] / unknownResourceConnectionIds[]
+
+{"...":"infra_connections","arguments":{"action":"related","connectionId":"<id>","limit":200}}
+{"...":"infra_connections","arguments":{"action":"verify","connectionId":"<测试域id>"}}   # 生产 fail-closed
+{"...":"infra_resources","arguments":{"action":"table-metadata","resourceKey":"<key>",
+ "structureVariantId":"<id>"}}   # columns/indexes/ddl/estimatedRows（statistics 口径）
+```
+
+**2.0.150 生产实测**（scoped key，qa/uat）：`census` **293ms**，`scanned=214`，
+**214/214 行带 `instanceId`/`instanceName`**，`unknown=14` 且
+`unknownByProduct={CANAL:2, DINGTALK:2, KETTLEPACK:2, ORACLE:2, OSS:4, SQLSERVER:2}`
+——与「零资源 25（测试域 14 无扫描器 + 生产 11 未探测）」口径一致：
+**计数表没有行 ≠ 资源数为 0**（`resourceStatus=UNKNOWN`）。
+
+**取消 / 异步续传（2.0.151/152，已生产验收）**
+- 超 2s：`-32004` + **`error.data={asyncAccepted:true, taskId, resumeMethod:"tasks/get", hardCeilingMs:180000}`**；
+- 随时：`notifications/cancelled{requestId:<原 JSON-RPC id>}`；
+- 终态：`tasks/get` 回 **`result.status=CANCELLED`**（不是错误码）；
+- 生产实测：`verify` 转异步 → 取消 → `status=CANCELLED`（finishedAt 2.4s），全程 **2757ms**。
+- 读接口延迟普查：10 个接口全部 **<2s**（census 138ms、related 105ms、search 648ms、sources 357–1041ms）。
+
+**边界**：生产可写永禁、生产可写凭证永不暴露；校验只对测试域；作用域外参数直接 `-32602`（不降级为不过滤）。
+
 ## 纯文本版
 ```
 连接资源清册 2026-11-25（全环境只读）
@@ -97,6 +133,10 @@ mindmap
 │   ├─ 健康验证：healthState / healthReasonCode / lastVerifiedAt / latencyMs / stale
 │   ├─ 凭据态（只有状态位）：secretState / allowedRevealFields / allowedCopyFormats
 │   └─ 资源反查：resources[] + configs[]；resourcesTotal 为真值，resourceCount 为本页返回
+├─ MCP 契约（2.0.152）
+│   ├─ 清册：infra_connections.census（214/214 带 instanceId/instanceName；unknownByProduct 区分无扫描器）
+│   ├─ 取消：notifications/cancelled(requestId) → tasks/get 回 result.status=CANCELLED
+│   └─ 续传：-32004 error.data.taskId / resumeMethod=tasks/get / hardCeilingMs=180000
 ├─ 资源最多 TOP8
 │   ├─ qa MYSQL · mysql_third_conn → 40473
 │   ├─ qa POLARDB_MYSQL · polar_general_conn → 40468
