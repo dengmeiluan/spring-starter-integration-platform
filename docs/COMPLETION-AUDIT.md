@@ -3,8 +3,9 @@
 > 面向用户目标的**逐条**对账。每条只认可复跑的产物/门禁/生产实测；未闭合项在 §6 单列，
 > 不以「已实现」冒充「已验收」。
 >
-> 生产基线：**2.0.157.RELEASE**，部署批次 `20261125214657`（serverInfo 同版本）；
-> 后端全量 **4632 / 0**（`mvn -o test`）；前端门禁均在 clean worktree（HEAD `8fff41d5`）构建后单跑。
+> 生产基线：**2.0.163.RELEASE**，部署批次 `20261125231336`（serverInfo 同版本）；
+> 后端全量 **4653 / 0**（`mvn -o test`，发布前）；console 契约 **2551 / 0（1 skip）**；
+> 2.0.163 只新增 ScanTimeline「刷新陈旧」入口（预览站同构建真点 1440/390），其余视觉门禁沿用 `3a81ad61` 复跑。
 
 ## 1. 前端：扁平 / 紧凑 / 对齐 / 2 秒 / 不抖
 
@@ -16,7 +17,7 @@
 | 布局对齐 | `verify-all-elements` **40/40**（当前 HEAD 复跑：亮/暗 × 390/1440 × 六页；发丝线/焦点/图标/状态点/几何对齐、同源列 worst=0px）；`audit-alignment`（脚本内计数，作为巡检） |
 | 缩减上半部说明高度 | 页头预算 64px，实测 **47–52px**（111 项断点门禁内逐档断言） |
 | 「负责人」列 | 资源主表已移除（`resourceColumns.tsx` 2026-11-23 裁决，注释在案）；详情抽屉仍可查看/编辑（功能保留，不占表宽） |
-| 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（当前 HEAD 复跑：密度/列显隐/列宽/资源中心密度 + 两处折叠，刷新在且可逆）；`verify-narrow-table` **8/8**（390 卡片格、抽屉、控件可命中） |
+| 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（当前 HEAD 复跑：密度/列显隐/列宽/资源中心密度 + 两处折叠，刷新在且可逆）；`verify-narrow-table` **8/8**（390 卡片格、抽屉、控件可命中）；2.0.163 扫描态势「刷新陈旧」入口：按 `infra:resource-locator:refresh` 装配、二次确认、按钮 loading、完成后 toast 报数并重读目录（1440/390 真浏览器：入口在视口、无横向溢出） |
 | 真实交互 | `verify-clicks` **124/124**（含暗色六页、暗色抽屉无白底、reduce-motion 弹层在视口、390 横滑轨/更多筛选/列设置）。**当前 HEAD（含 cca24901）clean worktree 复跑**：load-budget 33/33（全部 ≤2s）、breakpoints 181/181、clicks 124/124 |
 | 深色与 WCAG | `verify-theme-contrast` **68/68**（34 面 × 亮暗，当前 HEAD 复跑）；`verify-dark-surfaces` **47/47**；`verify-keyboard-targets` **24/24**（首屏不抢焦、聚焦单边、≥24px、可 Tab）；`verify-reflow-zoom` **12/12**（320 重排 + 200% 缩放） |
 | 页面请求可取消 | `verify-cancel` **14/14**（服务端观测连接断开 canceled≥1、换页真 abort、不误报失败）；实现：`console/src/api/request.ts` 的 navigation-abort + `readOnlyPost` |
@@ -26,7 +27,7 @@
 | 要求 | 证据 |
 |---|---|
 | 连接中心 | 目录 329（qa108/uat106/prod115）；`census` 214 行作用域内 **293ms**；实例聚合 32 组；`related` p50 76ms/p95 279ms/max 813ms |
-| 资源中心 | 投影 48,074 组（qa 关键词样本 total=48,074）；`table-metadata` columns=10/indexes=1/estimatedRows=10（`information_schema.TABLE_ROWS`，null=不可得）；`sources` 308 条 |
+| 资源中心 | 投影 48,074 组（qa 关键词样本 total=48,074）；`table-metadata` columns=10/indexes=1/estimatedRows=10（`information_schema.TABLE_ROWS`，null=不可得）；`sources` 308 条。**元数据新鲜度（2.0.158–2.0.163）**：census 行内 `scan` 给 fresh/stale/neverScanned 与年龄；宿主开启目录扫描 + 每日全量兜底 + 周期只刷旧源（测试域）；2.0.163 部署后服务卡含 `refresh-stale`（生产 serverInfo 2.0.163.RELEASE）；生产首轮周期任务 `refreshed=2/partial=2/failed=1`（测试域），生产不在候选 |
 | 配置中心 | 生产可用：`list-namespaces` 38ms、`list-configs(qa)` 50 条 56ms；`diff(qa↔uat)` **159ms**（paired=true/changed=1） |
 | 平台链接 / MCP 平台 | 六页门禁与宿主闭环覆盖；MCP 工具册/提示词/资源/模板/服务卡均有契约测试。2.0.157 部署后生产复跑 `verify-host-mcp-closure` **19/19（SKIP 1，环境事实）**（2.0.156 时同为 19/19，最慢 125ms） |
 | 生产只读底线 | 写动作在 MCP 层被拒（宿主闭环负控 32ms `FORBIDDEN: 写操作未授权`）；`dbx-config` 永不含密码；生产内容读取受 §3 作用域与授权约束 |
@@ -42,6 +43,7 @@
 | nacos 生产 vs 测试 diff / 哪些键值没对齐 | 测试域：`diff(qa↔uat)` paired=true/changedLines=1。**生产（2.0.156）**：key 显式圈 `prod` + 超管权限后 `list-configs(prd)=50 行 211ms`；`diff(qa↔prd)` `redis_price_conn.properties` → paired=true / added=3 / changed=1 / maskedLines=1 / **secretLeaks=0**（密钥值 `******`）；无超管 → `-32003`，测试域 key → `-32003` |
 | 全量资源清册 | `infra_connections.census` 全环境（2.0.155，含生产目录只读）：scanned 329、withResources 304、ZERO 4、UNKNOWN 21（`unknownByProduct` 6 个无扫描器产品）、resourceRows 1,303,870、399ms；与「反查无行 25」对账闭合 = 21 UNKNOWN + 4 ZERO。**可达 170 条全部 GENERATED**（100%）；不可达 31 = 27 GENERATED + 4 UNKNOWN；未校验 128 = 107 + 17 + 4 ZERO（生产只读目录、不探测中间件）。**2.0.157**：行内 `metadataGroups` 七组存在位 + `summary.composition`（生产实测 325ms：full7=308 / partial=21 / missing={resource:21, endpoint:6}，所有行组数 5–7） |
 | 逐条下钻 | `related`（limit≤500 + resourcesTotal/resourcesTruncated）；`verify` 只对测试域 |
+| 元数据旧了、只想刷旧的 | `infra_resources.refresh-stale`（写；`dryRun` 只读计划）+ REST `POST /resource-locator/refresh-stale` 同链：按 `scan_state` 判旧（无状态行=从未扫描、`lastSuccessAt` 空=从未成功）、最旧优先限量（默认 5/上限 20）、退避中的失败源跳过；回执 `candidates/selected/refreshed/partial/failed/skippedFresh/skippedBackoff/truncated` + 逐行 `outcome`；`environments` 只允许 dev/qa/uat（prod/未知 → `-32003`，scheduler `SCOPE_FORBIDDEN` 双兜底）。生产实测（2.0.163）：服务卡动作列表含 `refresh-stale`；周期任务首轮 `refreshed=2/partial=2/failed=1`（测试域），生产不在候选 |
 | 所有请求可取消 | `notifications/cancelled(requestId)` → `tasks/get result.status=CANCELLED`（**2757ms** 全链路）；无参旧实现曾回错误码，已修（2.0.152） |
 | 异步续传而非阻塞 | 超 2s 回 `-32004` 且 `error.data={asyncAccepted,taskId,resumeMethod:"tasks/get",hardCeilingMs:180000}`（2.0.151）；3 分钟硬顶由服务卡声明 |
 | 作用域硬边界 | 连接/配置/导出三面：显式越界 → `-32602`（连接/导出）；配置命名空间 → `-32003`（2.0.154 补洞） |
@@ -91,6 +93,11 @@
 7. **宿主取消门禁 `verify-host-mcp-cancel` 未在生产跑**：其慢探针②对资源做 `ALL_LOCATIONS` 探活，
    会触及资源的生产位置——违反「验证只用测试环境连接」。替代做法：对**单条 qa 连接**执行 `verify`
    完成取消链路实测（见 §3，2757ms / `status=CANCELLED`）。该门禁可在纯测试宿主上跑。
+8. **生产控制台的「刷新陈旧」真点未执行**：本机没有留存生产登录态（`tmp-prod-token.txt` 不存在），
+   无法在授权会话内点击。已验的一半：部署产物 `SourcesPage-D6e7CGt6.js`（200 / 30,814B）含入口与
+   确认/回执三段文案、console 徽标 **v2.0.163**、MCP 服务卡动作含 `refresh-stale`；
+   交互另一半在预览站以**同一构建**真点（POST 200 → toast「已重扫 2 个来源：成功 2 · 部分 0 · 失败 0」，
+   1440/390 入口在视口且无横向溢出）。未验的只是「生产会话里再点一次」，能力路径与权限装配同源。
 
 ## 7. 复核命令（可直接重跑）
 

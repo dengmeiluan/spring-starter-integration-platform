@@ -20,7 +20,7 @@
 | **微信 WebView 真机** | 本机无微信客户端/安卓设备，且仓规验证只用测试环境；Chromium 移动仿真（390×844）与 host 240/240 可达性已过，但 X5/iOS WebView 的字体缩放、安全区、`visualViewport` 差异未实测 | 布局用 `100dvh/safe-area` 与 `-webkit-text-size-adjust` 的静态守卫；微信内仍需按同一组判据人工复验 |
 | ~~**消费组真实样本（在线/滞后）**~~ → **已验（2.0.131 生产只读 key）** | —— | `agent-recharge-group`（env qa,uat）`consumer-group-detail` 真机返回 `state=Stable`、`memberCount=2`、`committedPartitions=1`、`lagTotal=0`、`lagMax=0`；字段白名单仍由 `formatConsumerGroupDetails` 单测钉住。剩余边界：**高 lag / 非 Stable 的异常样本**尚未遇到，生产命名空间消费组按底线不读 |
 | **生产命名空间配置内容 diff** | 按「验证只用测试环境」底线，只对 qa↔uat 跑了真实 diff（1 行差异）；生产命名空间原文未在验证中读取 | 同一 `diff` 动作/服务链已在测试命名空间真机通过（82ms）；生产读取仅受凭据/掩码策略约束 |
-| **真实 quotehub 宿主内的嵌入** | 本仓用同源 iframe 1440×606 模拟 AdminLayout 的真实内高（`verify:quotehub` 7/7：无页面滚动/首行可见/抽屉 ≤2s/开合不推表格/606↔720 往返零跳动），但真实宿主的 CSP、跨域策略、父窗滚动与外层 136px 上下预算未接入 | 覆盖了「iframe 内高 606 时控制台自身布局与交互」这一半；**发布后仍需在真实 quotehub 页面按同一组判据复验** |
+| **真实 quotehub 宿主内的嵌入** | 本仓用同源 iframe 1440×606 模拟 AdminLayout 的真实内高（`verify:quotehub` 7/7：无页面滚动/首行可见/抽屉 ≤2s/开合不推表格/606↔720 往返零跳动），但真实宿主的 CSP、跨域策略、父窗滚动与外层 136px 上下预算未接入 | 覆盖了「iframe 内高 606 时控制台自身布局与交互」这一半；**发布后仍需在真实 quotehub 页面按同一组判据复验**。2.0.163 生产验收做到了：徽标 v2.0.163、MCP serverInfo 2.0.163.RELEASE、服务卡含 `refresh-stale`、部署 chunk 含入口文案；**没有**在真实会话里点一次「刷新陈旧」（本机无留存生产登录态），交互在预览站同构建验证 |
 
 ## 二、浏览器环境限制，探针不可信
 
