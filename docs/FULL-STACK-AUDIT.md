@@ -131,6 +131,22 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 抽屉控件 7/7 命中）；单测 2546/0（样式基线按判例 11049 = 实测−40，理由在
 `cssStructure.test.ts`）。
 
+判据自证二：reachability（240 项）首轮在平板档红了「页头 chips 内层横滚」——
+该门禁的可滚白名单不含身份条内层。修法不是加白名单，而是**把统计 chips 移进
+读数带**（`.infra-readout-band` 本就是白名单内的可滚统计带），身份条只留标题 +
+覆盖度 + 动作；移后 reachability 240/240。另一条 `mcp-table-params` 在 HEAD
+（a7080651，无本批改动）上复现，属 antd 6.7.2 批既有行为——按 audit 表判例补白
+名单（CSS 本就声明「前两轨定宽 + 末轨弹性」且 overflow-x:auto）。
+
+**发布与生产复核（2.0.133，20261125.093841）**：quotehub 生产
+`build.appVersion=20261125.093841`；宿主 jar 内嵌 `infrastructure-spring-boot-starter
+-2.0.133.RELEASE`（2992163B，BOOT-INF=0 库 jar）；console CSS `index-Cl8fJavW.css`
+含新页头规则 `padding:10px 16px 8px`；`ResourceLocatorPage-DGZ4pvg8.js` 中
+`infra-readout-band`(124873) < `infra-heading-chip-row`(127625) < `infra-readout-note`
+(130725)——chips 已在读数带内，且「取消校验」仍在；quotehub 入口分块含「当前页面
+版本」常驻徽标。MCP 端点仍统一鉴权（无 key 的 `POST /quotehub/infra-mcp` 回 401
+信封）；数据面闭环沿用 §0.4 的 2.0.131 生产只读 key 实测（后端代码本批未改动）。
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
