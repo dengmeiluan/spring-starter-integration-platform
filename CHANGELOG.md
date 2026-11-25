@@ -3,11 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
-### 性能（2.0.172 跨源收养索引 · 2026-11-26）
+### 性能（2.0.173 跨源收养索引 · 2026-11-26）
 
 - 扫描 reconcile 的跨源收养对每个孤悬分表发一次 130 万行 `count(*)`，无匹配索引——负载期实测
   `statement timeout`（`DataAccessResourceFailureException`，整批 reconcile 失败）。
-- V23 迁移新增两条部分索引：`(catalog_origin, product_type, logical_resource_name, parent_path)`
+- **事故与修复**：2.0.172 首发时宿主 PG 的会话 `statement_timeout` 把 1.3M 行索引构建取消 →
+  Flyway 迁移失败、实例启动失败；立即回滚 2.0.171 恢复（部署 `20261126015756`，Flyway 事务回滚无残留）。
+  2.0.173 把索引构建**移出启动链**：V23 改为空占位，新 `InfrastructureCatalogIndexInitializer`
+  在应用就绪后异步执行 `CREATE INDEX CONCURRENTLY`（放宽本会话超时、失败只告警、下次启动幂等重试）——
+  性能优化不再有资格拦启动。
+- 两条部分索引：`(catalog_origin, product_type, logical_resource_name, parent_path)`
   （tier-a 等值计数）与 `(catalog_origin, product_type, resource_name text_pattern_ops)`
   （tier-b 前缀探测），谓词与查询逐字对齐。
 

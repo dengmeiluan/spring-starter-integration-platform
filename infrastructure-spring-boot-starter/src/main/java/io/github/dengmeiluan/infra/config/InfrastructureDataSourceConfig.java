@@ -36,6 +36,18 @@ public class InfrastructureDataSourceConfig {
     /** 连接快照发布事务模板 bean 名（发布链路编程式事务显式绑定，见 bean 注释）。 */
     public static final String TRANSACTION_TEMPLATE_BEAN = "infrastructureTransactionTemplate";
 
+    /**
+     * 2026-11-26（2.0.173）：目录跨源收养索引的在线初始化——重 DDL 不进 Flyway 启动链
+     *（2.0.172 曾因索引构建超 statement_timeout 直接启动失败）。失败只告警、下次启动重试。
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public InfrastructureCatalogIndexInitializer infrastructureCatalogIndexInitializer(
+            BeanFactory beanFactory) {
+        return new InfrastructureCatalogIndexInitializer(
+                beanFactory.getBean(DATASOURCE_BEAN, DataSource.class));
+    }
+
     @Bean(DATASOURCE_BEAN)
     @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(name = DATASOURCE_BEAN)
     public DataSource infrastructureDataSource(InfrastructureProperties properties) {
