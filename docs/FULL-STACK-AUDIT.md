@@ -185,6 +185,16 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 生产 2s 实测（2.0.137） | 生产真实目录（32 组/214 条）MCP `instances`：首查 **219ms**（含连接建立）、热查 **84ms**、`environments:[qa]` **73ms**（16 组/108 条）、`keyword=nacos` **79ms**、第 2 页 **62ms**——全部远低于 2s；`fromCache=true`。页面侧同链路在本机 preview 实测 85ms/5ms/17ms（`verify:load-budget` 32/32） |
 | 生产页面可达性 | 生产 console 直接打开（未登录）：标题正常、显示 `v2.0.137`、「实例聚合」分段与说明在位、**零 console 错误**、零失败请求——证明生产包不是白屏，且实例视图入口真的可见 |
 
+## 0.12 第八批：MCP 服务卡版本诚实化（2.0.139，2026-11-25）
+
+| 项 | 缺陷与证据 |
+|---|---|
+| P1 | 生产 `GET /quotehub/infra-mcp` 实测 `serverInfo.version = 2.0.5`，而 starter 已是 2.0.138——版本在 `McpProperties` 默认值与 `McpServerCard` 兜底两处写死。外部 Agent 靠该字段判断能力面，**版本撒谎比不报更糟**（模型会按旧能力清单规划）。 |
+| 修法 | `McpServerCard.effectiveVersion()`：宿主显式配置 > jar 清单 `Implementation-Version` > `dev`；`McpAdminOverview` 的 `serverVersion` 同源，不再各报一套。 |
+| 验证 | 契约测试 `McpProtocolSurfaceTest`（34/34）钉住「版本 == effectiveVersion 且不得回到写死常量」；Java 4603/0；发布 2.0.139 = `20261125152713` 后生产服务卡回读 `2.0.139.RELEASE`。 |
+| 顺带审计（生产服务卡只读） | `tools` 六个、`instances` 动作已在广播；`cancellation={notifications/cancelled, hardCeilingMs:180000, resumeMethod:tasks/get, resultTtlMs:600000}`；`productionWrite=BLOCKED_BY_POLICY`——用户三条底线在**服务发现层**即可见，不靠撞 403 才知道。 |
+| 生产写护栏 | `McpProductionGuardTests` 两个嵌套类真实执行 **10/10**（`mvn -Dtest='...$Nested'`；直接 `-Dtest=McpProductionGuardTests` 会跑 0 个——`@Suite` 容器不展开，记作门禁陷阱）。 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
