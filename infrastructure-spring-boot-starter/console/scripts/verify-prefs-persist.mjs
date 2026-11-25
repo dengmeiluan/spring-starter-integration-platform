@@ -67,7 +67,9 @@ await send('Network.enable');
 await send('Network.setCacheDisabled', { cacheDisabled: true });
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'prefs-gate'},version:0}));
-           localStorage.setItem('infra-console-theme', 'light');`,
+           localStorage.setItem('infra-console-theme', 'light');
+           // 连接视图偏好持久化（2026-11-25 实例聚合）：列宽/表头用例依赖列表档，固定起始档。
+           localStorage.setItem('infra.connections.viewMode.v1', 'list');`,
 });
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 

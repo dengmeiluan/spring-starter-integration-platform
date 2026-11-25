@@ -98,6 +98,8 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, dev
 await send('Page.navigate', { url: `${APP}?vc=1#/resource-locator` });
 await sleep(1200);
 await evalJs(`localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'verify-cancel' }, version: 0 }))`);
+// 连接视图偏好持久化（2026-11-25 实例聚合）：固定列表档，避免沿用上轮实例视图。
+await evalJs(`localStorage.setItem('infra.connections.viewMode.v1','list')`);
 await send('Page.navigate', { url: `${APP}?vc=2#/resource-locator` });
 
 console.log('=== 资源校验可取消（verify） ===');

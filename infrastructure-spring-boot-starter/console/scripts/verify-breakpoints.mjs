@@ -184,15 +184,29 @@ for (const size of SIZES) {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await send('Input.dispatchMouseEvent', { type, x: cell.x, y: cell.y, button: 'left', clickCount: 1 });
     }
-    for (let i = 0; i < 25; i += 1) {
-      await sleep(200);
-      drawer = await evalJs(`(() => {
+    // 必须等滑入动画结束再量：`.ant-drawer-body` 出现宽度 >50 的第一帧是动画起点，
+    // 此时左缘还在视口右侧一整屏（实测 l=390/768/1024 = vw，被误报成「抽屉出视口」）。
+    // 判据用「几何连续两次相同」——固定 sleep 会随机器快慢时红时绿。
+    let previous = null;
+    let stable = 0;
+    for (let i = 0; i < 40; i += 1) {
+      await sleep(120);
+      const current = await evalJs(`(() => {
         const el = document.querySelector('.ant-drawer-body');
         if (!el) return null;
         const r = el.getBoundingClientRect();
         return r.width > 50 ? { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), vw: innerWidth, vh: innerHeight } : null;
       })()`);
-      if (drawer) break;
+      if (!current) { previous = null; stable = 0; continue; }
+      const key = `${current.l},${current.t},${current.r},${current.b}`;
+      if (key === previous) {
+        stable += 1;
+        if (stable >= 2) { drawer = current; break; }
+      } else {
+        stable = 0;
+        previous = key;
+      }
+      drawer = current;
     }
   }
   if (rows > 0) {

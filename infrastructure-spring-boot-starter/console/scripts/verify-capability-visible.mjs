@@ -64,6 +64,8 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, de
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'x'},version:0}));
            localStorage.setItem('infra-console-theme', 'light');
+           // 连接视图偏好持久化（2026-11-25 实例聚合）：固定列表档。
+           localStorage.setItem('infra.connections.viewMode.v1','list');
            // 剪贴板打桩：headless 下 navigator.clipboard 可能不可用，
            // 打桩后能验证「点了复制 → 内容真的进了剪贴板」这条链路。
            window.__copied = null;

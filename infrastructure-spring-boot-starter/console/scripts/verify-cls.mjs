@@ -80,6 +80,9 @@ await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `
     localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'cls-check'},version:0}));
     localStorage.setItem('infra-console-theme', 'light');
+    // 连接视图偏好持久化（2026-11-25 实例聚合）：固定从列表档开跑，否则 CLS 用例的
+    // 「连接行」选择器会落在实例视图上，整条用例变成假红。
+    localStorage.setItem('infra.connections.viewMode.v1', 'list');
     window.__cls = { total: 0, max: 0, maxSrc: '', count: 0 };
     try {
       new PerformanceObserver((list) => {

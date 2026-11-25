@@ -142,6 +142,9 @@ try {
   await evalJs(
     "localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'preview-token'},version:0}))",
   );
+  // 连接视图偏好持久化（2026-11-25 实例聚合）：本门禁以「连接表格行」为起点，
+  // 固定从列表档开跑，避免沿用上一轮的实例视图。
+  await evalJs("localStorage.setItem('infra.connections.viewMode.v1','list')");
   await send('Page.navigate', { url: `${APP}/index.html?cancel=${Date.now()}#/config-center` });
   await sleep(3500);
 

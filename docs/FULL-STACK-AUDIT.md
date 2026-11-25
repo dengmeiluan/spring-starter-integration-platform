@@ -169,7 +169,8 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 生产 `infra_connections.instances`（2.0.135 新动作） | 同一 key 实测：**total=32 个实例 / totalConnections=214 条配置**、首页 5 组、`fromCache=true`、**67ms**；信封键 `instances/total/totalConnections/snapshotVersion/fromCache/cacheExpiresAt/warnings/credentialScope`；首组 `CANAL/mse-5ac47200/qa2-config-nacos` records[0] 带 connectionId/instanceId/namespace/group/dataId/displayName 等 12 键；**ENVS 仅 [qa,uat]**（key 的 namespaces 作用域 qa/uat/intl-qa/qa-spider 已下推，生产行不可见）；`environments:["prod"]` → `instances=[] total=0`（作用域外不泄露存在性）；`credentialScope=endpoint` |
 | 宿主嵌入（606px） | `verify:quotehub` 从 25 项扩到 **31/31**，新增 6 条实例视图链路：视图切换 66ms、首卡 cardTop=208 在 606 内、展开附属配置 1ms、实例卡位置 208→208 不跳页、子行「详情」→ 抽屉 19ms；连跑两轮 **31/31**（幂等） |
 | 判据自证 | 第二次跑曾红 5 条：真实原因是上一轮把视图偏好持久化成 instances，列表首行断言落空。修法不是放宽断言，而是 harness 中显式 `localStorage.setItem('infra.connections.viewMode.v1','list')` 归零起始档——门禁必须可重复跑。另一处：antd Segmented 要点 `.ant-segmented-item-label`，点外层 `.ant-segmented-item` 在 6.7.2 不触发 onChange |
-| 安全收尾 | 临时 key 仅 3 个 view 权限 + `allow-write=false` + `credentialScope=endpoint` + 命名空间圈定测试域；验证完从 `/opt/app/quotehub/.env` 移除（`INFRASTRUCTURE_MCP_KEYS_0_*` 计数归 0）、重启使旧 token 失效、本地 token 文件与 SSH 隧道一并删除。生产可写能力全程未启用 |
+| 安全收尾 | 临时 key 仅 3 个 view 权限 + `allow-write=false` + `credentialScope=endpoint` + 命名空间圈定测试域；验证完从 `/opt/app/quotehub/.env` 移除（`INFRASTRUCTURE_MCP_KEYS_0_*` 计数归 0）、重启使旧 token 失效（旧 token 回 `-32001 UNAUTHORIZED`）、本地 token 文件与 SSH 隧道一并删除（17788 已 closed）。生产可写能力全程未启用 |
+| 门禁健壮性（同批修复的假红源） | ① **持久化偏好跨轮污染**：`infra.connections.viewMode.v1` 让 9 个以「连接表格行」为起点的门禁在上一轮切过实例视图后整片落空（load-budget 25/29、quotehub 26/31）。修法是每个门禁在起始注入列表档，不是放宽断言。修复后 load-budget **29/29**、clicks **124/124**、narrow-table **8/8**、instances **11/11**、CLS 全绿、jitter 全绿、host-height **240/240**。② **抽屉动画第 0 帧**：breakpoints 首轮把 `l=390/768/1024 == vw` 判成「抽屉出视口」——那正是滑入动画起点；改为「几何连续两次相同」再量，连跑两轮 **111/111** |
 
 ## 1. 本轮已修复
 

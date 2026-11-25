@@ -73,6 +73,8 @@ await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, devi
 await send('Page.navigate', { url: `${BASE}?nt=1#/connections` });
 await sleep(1200);
 await evalJs(`localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'narrow-check' }, version: 0 }))`);
+// 连接视图偏好持久化（2026-11-25 实例聚合）：本门禁按连接表格行定位，固定列表档开跑。
+await evalJs(`localStorage.setItem('infra.connections.viewMode.v1','list')`);
 await send('Page.navigate', { url: `${BASE}?nt=2#/connections` });
 
 let rows = 0;

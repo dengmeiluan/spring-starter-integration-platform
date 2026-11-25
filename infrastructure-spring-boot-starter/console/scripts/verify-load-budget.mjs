@@ -65,7 +65,10 @@ await send('Runtime.enable');
 await send('Page.enable');
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'load-budget'},version:0}));
-           localStorage.setItem('infra-console-theme', 'light');`,
+           localStorage.setItem('infra-console-theme', 'light');
+           // 连接视图偏好是持久化的（2026-11-25 实例聚合）：不清会让「连接列表首屏/首行」类
+           // 断言在上一轮切过实例视图后整片落空——门禁必须从固定起始档开跑。
+           localStorage.setItem('infra.connections.viewMode.v1', 'list');`,
 });
 
 const failures = [];
