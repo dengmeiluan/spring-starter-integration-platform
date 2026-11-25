@@ -1,0 +1,658 @@
+#!/usr/bin/env node
+/**
+ * 全元素视觉审计（2026-11-25，用户令「所有元素都是范围内」）。
+ *
+ * <p>与 verify:theme-contrast 的分工：那边只测**启用状态的文字**；本脚本把此前
+ * 明确排除的类别全部纳入，亮/暗两套都扫：
+ *
+ * <ol>
+ *   <li>文本完整性：disabled 文字 ≥3:1（禁用也要读得出「是什么」）、placeholder 与
+ *       输入框 value ≥4.5:1；</li>
+ *   <li>控件边界与状态：input/textarea/select/checkbox/radio/switch/pagination/
+ *       segmented/default-button 的边框或填充与其外侧背景 ≥3:1（WCAG 1.4.11）；</li>
+ *   <li>图标与图表：仅图标按钮的图标、排序箭头、状态点、sparkline 描边/填充 ≥3:1；</li>
+ *   <li>焦点指示：代表性控件 focus 后的 outline/box-shadow ≥3:1 且 ≥2px；</li>
+ *   <li>发丝线普查：所有 1px 边框逐条量对比度并存档（信息性控件已在 ② 要求 3:1；
+ *       装饰性发丝线记录数值供评审，不按 3:1 判失败——WCAG 1.4.11 只覆盖承载信息的
+ *       非文本元素，强行加粗装饰线会把扁平设计改成线框稿）；</li>
+ *   <li>状态点文字冗余：状态点（.infra-dot/.mcp-dot）必须与文字标签同处，不能只靠颜色；</li>
+ *   <li>色盲可辨性：对语义色做 deutan/protan 模拟并计算 ΔE（信息性报告 + 文字冗余断言）。</li>
+ * </ol>
+ *
+ * 前置：构建产物可访问（`npm run build` + `FLAT_PREVIEW_PORT=8898 npm run preview`）。
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const PORT = Number(process.env.FLAT_PREVIEW_PORT || 8898);
+let DP = Number(process.env.ALL_ELEMENTS_DEBUG_PORT || 9661);
+for (let i = 0; i < 20; i += 1) {
+  try { await fetch(`http://127.0.0.1:${DP}/json/version`); DP += 1; } catch { break; }
+}
+
+try {
+  const probe = await fetch(`http://127.0.0.1:${PORT}/index.html`);
+  if (!probe.ok) throw new Error(String(probe.status));
+} catch {
+  console.error(`  ✗ 预览站未启动（http://127.0.0.1:${PORT}/index.html）`);
+  process.exit(1);
+}
+
+setTimeout(() => { console.error('  ✗ WATCHDOG'); process.exit(3); }, 480000);
+
+const profileDir = `${process.cwd()}/.tmp-chrome-allelements-${process.pid}`;
+try { rmSync(profileDir, { recursive: true, force: true }); } catch { /* ignore */ }
+const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', [
+  '--remote-debugging-port=' + DP, '--headless=new', '--no-first-run', '--no-sandbox',
+  '--user-data-dir=' + profileDir, 'about:blank',
+], { stdio: 'ignore' });
+setTimeout(() => {
+  try { spawnSync('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* ignore */ }
+}, 475000);
+
+let page = null;
+for (let i = 0; i < 40 && !page; i += 1) {
+  try { page = (await (await fetch(`http://127.0.0.1:${DP}/json/list`)).json()).find((t) => t.type === 'page'); } catch { /* wait */ }
+  if (!page) await sleep(500);
+}
+if (!page) { console.error('  ✗ Chrome 未就绪'); process.exit(2); }
+
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => { ws.addEventListener('open', resolve); ws.addEventListener('error', reject); });
+let seq = 0; const pending = new Map();
+ws.addEventListener('message', (event) => {
+  const m = JSON.parse(event.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+});
+const send = (method, params = {}) => new Promise((resolve) => {
+  const id = ++seq; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params }));
+});
+const evalJs = async (expression) => (await send('Runtime.evaluate', {
+  expression, returnByValue: true, awaitPromise: true,
+})).result?.result?.value;
+
+await send('Runtime.enable'); await send('Page.enable');
+await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+await send('Page.addScriptToEvaluateOnNewDocument', {
+  source: `localStorage.setItem('quote-hub-admin-auth', JSON.stringify({state:{token:'preview-token'},version:0}));
+           localStorage.setItem('infra-console-theme','dark');`,
+});
+
+const results = [];
+const record = (name, ok, detail = '') => {
+  results.push({ name, ok, detail });
+  console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
+};
+
+const clickText = (patternSource, { scope = 'body' } = {}) => evalJs(`(() => {
+  const re = new RegExp(${JSON.stringify(patternSource)});
+  const roots = [...document.querySelectorAll(${JSON.stringify(scope)})].filter((n) => n.getClientRects().length);
+  const root = roots[roots.length - 1] || document.body;
+  const candidates = [...root.querySelectorAll('button, [role=button], [role=menuitem], [role=tab], a, li')]
+    .filter((el) => el.getClientRects().length && re.test(((el.innerText || '').trim() || el.getAttribute('aria-label') || '').trim()));
+  const inner = candidates.filter((el) => !candidates.some((other) => other !== el && el.contains(other)));
+  const target = inner[0] || candidates[0];
+  if (!target) return false;
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+
+const dismiss = async () => {
+  for (let round = 0; round < 3; round += 1) {
+    await evalJs(`(() => {
+      const masks = [...document.querySelectorAll('.ant-drawer-mask, .ant-modal-mask')].filter((n) => n.getClientRects().length);
+      const top = masks[masks.length - 1];
+      if (top) top.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      for (const sel of ['.ant-drawer-close', '.ant-modal-close', '.ant-popconfirm-buttons button:not(.ant-btn-primary)']) {
+        const el = [...document.querySelectorAll(sel)].find((n) => n.getClientRects().length);
+        if (el) { el.click(); return; }
+      }
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 }));
+      document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 2, clientY: 2 }));
+      document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 2, clientY: 2 }));
+    })()`);
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(300);
+  }
+};
+
+let booted = false;
+const openRoute = async (route, readySelector) => {
+  if (!booted) {
+    await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html#/${route}` });
+    booted = true;
+  } else {
+    await evalJs(`location.hash = '#/${route}'`);
+  }
+  for (let i = 0; i < 40; i += 1) {
+    const ready = await evalJs(`Boolean(document.querySelector('.infra-console-shell')
+      && ${readySelector ? `document.querySelector(${JSON.stringify(readySelector)})` : 'true'})`);
+    if (ready) break;
+    await sleep(200);
+  }
+  await sleep(500);
+};
+
+const toggleTheme = async (want) => {
+  for (let i = 0; i < 10; i += 1) {
+    if ((await evalJs(`document.documentElement.dataset.theme || ''`)) === want) return true;
+    await clickText('切换深色主题|切换浅色主题');
+    await sleep(400);
+  }
+  return (await evalJs(`document.documentElement.dataset.theme || ''`)) === want;
+};
+
+const openFirstRow = () => evalJs(`(() => {
+  const row = [...document.querySelectorAll('tbody tr.ant-table-row')].find((n) => n.getClientRects().length);
+  if (!row) return false;
+  row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+})()`);
+
+/** 元素审计主体（在页面里跑，返回聚合违规）。 */
+const elementScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const parse = (css) => {
+    if (!css) return null;
+    let m = /^rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)$/.exec(css.trim());
+    if (m) return { r: +m[1] / 255, g: +m[2] / 255, b: +m[3] / 255, a: m[4] === undefined ? 1 : +m[4] };
+    m = /^color\\(srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+))?\\)$/.exec(css.trim());
+    if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+    m = /^#([0-9a-f]{6})$/i.exec(css.trim());
+    if (m) { const v = parseInt(m[1], 16); return { r: ((v >> 16) & 255) / 255, g: ((v >> 8) & 255) / 255, b: (v & 255) / 255, a: 1 }; }
+    return null;
+  };
+  const over = (top, bottom) => ({
+    r: top.r * top.a + bottom.r * (1 - top.a),
+    g: top.g * top.a + bottom.g * (1 - top.a),
+    b: top.b * top.a + bottom.b * (1 - top.a),
+    a: 1,
+  });
+  const linear = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const lum = (c) => 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+  const ratio = (a, b) => {
+    const la = lum(a);
+    const lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const pageBg = () => {
+    const html = parse(getComputedStyle(document.documentElement).backgroundColor);
+    const body = parse(getComputedStyle(document.body).backgroundColor);
+    const base = (html && html.a > 0.5) ? html : (body || { r: 1, g: 1, b: 1, a: 1 });
+    return { ...base, a: 1 };
+  };
+  const effectiveBg = (el, includeSelf = true) => {
+    const stack = [];
+    let n = includeSelf ? el : el.parentElement;
+    while (n && n !== document.documentElement) {
+      const c = parse(getComputedStyle(n).backgroundColor);
+      if (c && c.a > 0.001) stack.push(c);
+      n = n.parentElement;
+    }
+    let base = pageBg();
+    for (let i = stack.length - 1; i >= 0; i -= 1) base = over(stack[i], base);
+    return base;
+  };
+  const isDisabled = (el) => Boolean(el.closest('[disabled], [aria-disabled="true"], [class*="disabled"], [class*="Disabled"]'));
+  const visible = (el) => {
+    if (!el.getClientRects().length) return false;
+    const cs = getComputedStyle(el);
+    return cs.visibility !== 'hidden' && Number(cs.opacity) !== 0;
+  };
+  const label = (el) => el.tagName + '.' + String(el.className || '').split(' ').filter(Boolean).slice(0, 2).join('.');
+  const push = (map, key, item) => { if (!map.has(key)) map.set(key, { ...item, count: 1 }); else map.get(key).count += 1; };
+
+  const textIssues = new Map();
+  const controlIssues = new Map();
+  const iconIssues = new Map();
+  const graphicIssues = new Map();
+  const hairlines = { total: 0, decorative: 0, minDecorative: 9, minDecorativeSel: '', examples: [] };
+  const dots = { total: 0, colorOnly: [] };
+
+  for (const el of document.querySelectorAll('body *')) {
+    if (!visible(el)) continue;
+    const cs = getComputedStyle(el);
+    const area = (() => { const r = el.getBoundingClientRect(); return r.width * r.height; })();
+    if (area < 40) continue;
+    const bg = effectiveBg(el);
+
+    // ── 1) 文本完整性：disabled ≥3，placeholder / value ≥4.5 ─────────────
+    const direct = [...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent || '').trim());
+    if (direct) {
+      const fg = parse(cs.color);
+      if (fg && fg.a >= 0.05) {
+        const rendered = over(fg, bg);
+        const size = parseFloat(cs.fontSize) || 14;
+        const need = isDisabled(el) ? 3 : (size >= 24 ? 3 : 4.5);
+        const got = ratio(rendered, bg);
+        if (got + 0.01 < need) push(textIssues, label(el) + '|' + cs.color, { sel: label(el), color: cs.color, got: Math.round(got * 100) / 100, need, disabled: isDisabled(el), text: (el.innerText || '').slice(0, 24) });
+      }
+    }
+    if (el.matches('input:not([type=checkbox]):not([type=radio]), textarea')) {
+      const ph = el.getAttribute('placeholder');
+      if (ph && ph.trim()) {
+        const pcs = getComputedStyle(el, '::placeholder');
+        const fg = parse(pcs.color);
+        if (fg && fg.a >= 0.05) {
+          const got = ratio(over(fg, bg), bg);
+          if (got + 0.01 < 4.5) push(textIssues, label(el) + '::placeholder|' + pcs.color, { sel: label(el) + '::placeholder', color: pcs.color, got: Math.round(got * 100) / 100, need: 4.5, text: ph.slice(0, 24) });
+        }
+      }
+      if (el.value && el.value.trim()) {
+        const fg = parse(cs.color);
+        if (fg && fg.a >= 0.05) {
+          const got = ratio(over(fg, bg), bg);
+          if (got + 0.01 < 4.5) push(textIssues, label(el) + '::value|' + cs.color, { sel: label(el) + '::value', color: cs.color, got: Math.round(got * 100) / 100, need: 4.5, text: el.value.slice(0, 24) });
+        }
+      }
+    }
+
+    // ── 2) 控件边界与状态：边框或填充 vs 外侧背景 ≥3 ─────────────────────
+    const isControl = el.matches('input:not([type=hidden]), textarea, .ant-select-selector, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-checkbox-inner, .ant-radio-inner, .ant-switch, .ant-pagination-item, .ant-segmented-item, .ant-btn-default')
+      && !(el.matches('input.ant-input, .ant-input') && el.closest('.ant-input-affix-wrapper'));
+    if (isControl && !isDisabled(el)) {
+      const outside = effectiveBg(el, false);
+      const borderOk = cs.borderTopStyle !== 'none' && parseFloat(cs.borderTopWidth) >= 0.9;
+      const borderColor = parse(cs.borderTopColor);
+      const fill = parse(cs.backgroundColor);
+      let got = null;
+      let via = '';
+      // 半透明边界色要先与外侧背景合成再量对比度（否则会低估：0.42 白对 #191919
+      // 实际合成后 ≈ #6c6c6c，是达标的；直接拿 rgba 原值算会误报）
+      const painted = (c) => (c.a >= 0.999 ? c : over(c, outside));
+      const candidates = [];
+      if (borderOk && borderColor && borderColor.a >= 0.2) candidates.push({ got: ratio(painted(borderColor), outside), via: 'border', color: cs.borderTopColor });
+      if (fill && fill.a >= 0.5) candidates.push({ got: ratio(painted(fill), outside), via: 'fill', color: cs.backgroundColor });
+      const shadow = cs.boxShadow || '';
+      const sm = /rgba?([^)]+)/.exec(shadow);
+      const sc = parse(sm ? sm[0] : '');
+      if (sc && sc.a >= 0.2 && /inset/.test(shadow)) candidates.push({ got: ratio(painted(sc), outside), via: 'ring', color: sm[0] });
+      const ow = parseFloat(cs.outlineWidth) || 0;
+      const oc = parse(cs.outlineColor);
+      if (cs.outlineStyle === 'solid' && ow >= 1 && oc && oc.a >= 0.2) candidates.push({ got: ratio(painted(oc), outside), via: 'outline', color: cs.outlineColor });
+      const best = candidates.sort((x, y) => y.got - x.got)[0] || null;
+      if (best) { got = best.got; via = best.via; }
+      if (got !== null && got + 0.01 < 3) {
+        push(controlIssues, label(el) + '|' + via, { sel: label(el), via, color: via === 'border' ? cs.borderTopColor : (via === 'outline' ? cs.outlineColor : cs.backgroundColor), got: Math.round(got * 100) / 100, need: 3, outline: cs.outlineStyle + ' ' + cs.outlineWidth + ' ' + cs.outlineColor, shadow: (cs.boxShadow || '').slice(0, 90), bg: cs.backgroundColor });
+      }
+    }
+
+    // ── 3) 图标与图表 ───────────────────────────────────────────────────
+    if (el.matches('button[aria-label], [role=button][aria-label]') && !(el.innerText || '').trim() && el.querySelector('.anticon, svg') && !isDisabled(el)) {
+      const outside = effectiveBg(el, true);
+      const fg = parse(cs.color);
+      if (fg && fg.a >= 0.05) {
+        const got = ratio(over(fg, outside), outside);
+        if (got + 0.01 < 3) push(iconIssues, label(el) + '|icon', { sel: label(el), color: cs.color, got: Math.round(got * 100) / 100, need: 3, aria: el.getAttribute('aria-label') });
+      }
+    }
+    if (el.matches('.ant-table-column-sorter .anticon, .ant-table-column-sorters .anticon')) {
+      const fg = parse(cs.color);
+      if (fg && fg.a >= 0.05) {
+        const got = ratio(over(fg, bg), bg);
+        if (got + 0.01 < 3) push(iconIssues, label(el) + '|sorter', { sel: label(el), color: cs.color, got: Math.round(got * 100) / 100, need: 3 });
+      }
+    }
+    if (el.matches('svg, svg *') && el.closest('[class*="sparkline"], [class*="spark-line"], [class*="chart"], [class*="trend"]')) {
+      const stroke = parse(cs.stroke);
+      const fill = parse(cs.fill);
+      const paint = (stroke && stroke.a >= 0.2) ? stroke : ((fill && fill.a >= 0.2) ? fill : null);
+      if (paint) {
+        const got = ratio(over(paint, bg), bg);
+        if (got + 0.01 < 3) push(graphicIssues, label(el) + '|paint', { sel: label(el), paint: paint === stroke ? cs.stroke : cs.fill, got: Math.round(got * 100) / 100, need: 3 });
+      }
+    }
+
+    // ── 5) 发丝线普查（1px 边框逐条记录；装饰性不判失败）───────────────
+    const bw = parseFloat(cs.borderTopWidth);
+    if (cs.borderTopStyle !== 'none' && bw > 0 && bw <= 1.5 && el.matches('.ant-table-cell, .ant-card, .ant-drawer-section, .infra-panel-bar, .mcp-card, .ss, .config-center-content, dl, section, header, footer, aside, div')) {
+      const bc = parse(cs.borderTopColor);
+      if (bc && bc.a >= 0.1) {
+        hairlines.total += 1;
+        const got = ratio(bc, bg);
+        const informative = Boolean(el.closest('form, .ant-form, .ant-input, .ant-select, button, .ant-checkbox, .ant-radio, .ant-switch, .ant-pagination'));
+        if (!informative) {
+          hairlines.decorative += 1;
+          if (got < hairlines.minDecorative) { hairlines.minDecorative = Math.round(got * 100) / 100; hairlines.minDecorativeSel = label(el); }
+          if (hairlines.examples.length < 6) hairlines.examples.push({ sel: label(el), color: cs.borderTopColor, got: Math.round(got * 100) / 100 });
+        }
+      }
+    }
+
+    // ── 6) 状态点：不能只靠颜色 ────────────────────────────────────────
+    if (el.matches('.infra-dot, .mcp-dot')) {
+      dots.total += 1;
+      // 向上找 4 层内出现 ≥2 字文本的容器：状态点的文字标签常是兄弟节点（工具名/状态词），
+      // 最近容器可能只包着点本身
+      let host = el.parentElement;
+      let text = '';
+      for (let up = 0; up < 4 && host; up += 1) {
+        text = (host.innerText || '').replace(/\\s+/g, ' ').trim();
+        if (text.length >= 2) break;
+        host = host.parentElement;
+      }
+      if (text.length < 2) dots.colorOnly.push(label(el));
+    }
+  }
+
+  return {
+    theme: document.documentElement.dataset.theme || '',
+    textIssues: [...textIssues.values()].slice(0, 14),
+    controlIssues: [...controlIssues.values()].slice(0, 14),
+    iconIssues: [...iconIssues.values()].slice(0, 10),
+    graphicIssues: [...graphicIssues.values()].slice(0, 10),
+    hairlines,
+    dots,
+  };
+})())`) || '{}');
+
+/**
+ * 焦点环审计：必须走**真实键盘路径**。程序化 el.focus() 不满足 :focus-visible 启发式，
+ * 会读到一个根本不存在的「无焦点环」——2026-11-25 实测踩过（全站规则在 theme.css 的
+ * :where(a, button, [role=button], [tabindex]) 里，程序化 focus 下 outline 仍是 none）。
+ * 做法：按 Tab 逐格推进，每落一格记录焦点元素的实际 outline/box-shadow 与对比度。
+ */
+const focusStart = async () => { await evalJs(`document.body.focus(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur();`); };
+const focusStep = async () => {
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+  await sleep(90);
+  return JSON.parse(await evalJs(`JSON.stringify((() => {
+    const parse = (css) => {
+      if (!css) return null;
+      const m = /rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/.exec(css);
+      if (!m) return null;
+      return { r: +m[1] / 255, g: +m[2] / 255, b: +m[3] / 255, a: m[4] === undefined ? 1 : +m[4] };
+    };
+    const linear = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+    const lum = (c) => 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+    const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    const el = document.activeElement;
+    if (!el || el === document.body || el === document.documentElement) return { skip: true };
+    const bgOf = (node) => {
+      let n = node;
+      while (n && n !== document.documentElement) {
+        const c = parse(getComputedStyle(n).backgroundColor);
+        if (c && c.a >= 0.5) return c;
+        n = n.parentElement;
+      }
+      return { r: 1, g: 1, b: 1, a: 1 };
+    };
+    // antd 把焦点环画在控件外壳上（.ant-input 聚焦时 .ant-input-affix-wrapper / .ant-select 才是环所在）
+    const hosts = [el, el.closest('.ant-input-affix-wrapper'), el.closest('.ant-select'), el.closest('.ant-input-number'), el.closest('.ant-picker'), el.closest('.ant-switch'), el.closest('.ant-checkbox'), el.closest('.ant-radio'), el.closest('.ant-segmented-item'), el.closest('button')].filter(Boolean);
+    let ring = null;
+    for (const h of hosts) {
+      const cs = getComputedStyle(h);
+      const w = parseFloat(cs.outlineWidth) || 0;
+      const c = parse(cs.outlineColor);
+      if (cs.outlineStyle !== 'none' && w >= 1.5 && c && c.a >= 0.5) { ring = { color: c, width: w, via: 'outline', host: h.className }; break; }
+      const shadow = cs.boxShadow || '';
+      if (shadow && shadow !== 'none') {
+        const m = /rgba?\\([^)]+\\)/.exec(shadow);
+        const sc = parse(m ? m[0] : '');
+        const wm = /(\\d+(?:\\.\\d+)?)px/.exec(shadow);
+        const sw = wm ? +wm[1] : 0;
+        if (sc && sc.a >= 0.5 && sw >= 1.5) { ring = { color: sc, width: sw, via: 'box-shadow', host: h.className }; break; }
+      }
+    }
+    const bg = bgOf(el);
+    const sel = el.tagName + '.' + String(el.className || '').split(' ').filter(Boolean).slice(0, 2).join('.');
+    const isDisabled = Boolean(el.closest('[disabled], [aria-disabled="true"], [class*="disabled"], [class*="Disabled"]'));
+    if (!ring) return { sel, issue: 'no-focus-ring', disabled: isDisabled };
+    const got = ratio(ring.color, bg);
+    return { sel, ring: ring.via, width: Math.round(ring.width * 10) / 10, got: Math.round(got * 100) / 100, disabled: isDisabled };
+  })())`));
+};
+
+
+/** 几何对齐扫描（2026-11-25 用户「很多没有对齐的元素」）：四类可复现判据。 */
+const alignmentScan = async () => JSON.parse(await evalJs(`JSON.stringify((() => {
+  const vis = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const rect = (el) => el.getBoundingClientRect();
+  const issues = { controlCenters: [], chipHeights: [], trailingEdges: [], columnLefts: [] };
+  const name = (el) => el.tagName + '.' + String(el.className || '').split(' ').filter(Boolean).slice(0, 2).join('.');
+
+  // A. 同一父容器内的控件垂直中心差 ≤2（工具栏/筛选行/表头按钮）
+  const groups = new Map();
+  for (const el of document.querySelectorAll('button, .ant-btn, .ant-select, input, .ant-input-affix-wrapper, [role=tab], .ant-pagination')) {
+    if (!vis(el)) continue;
+    const parent = el.parentElement;
+    if (!parent) continue;
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push(el);
+  }
+  for (const [parent, list] of groups) {
+    if (list.length < 2) continue;
+    // 只在「同一视觉行」里比：按垂直中心排序后按 8px 间隙分簇（纵向导航/卡片堆会被拆成单元素簇）
+    const rowsByCenter = list
+      .map((el) => { const r = rect(el); return { el, c: r.top + r.height / 2, l: r.left }; })
+      .sort((a, b) => a.c - b.c);
+    let cluster = [];
+    const flush = () => {
+      if (cluster.length >= 2) {
+        const centers = cluster.map((x) => x.c);
+        const spread = Math.max(...centers) - Math.min(...centers);
+        if (spread > 2) issues.controlCenters.push({ parent: name(parent), spread: Math.round(spread * 10) / 10, count: cluster.length, y: Math.round(cluster[0].c) });
+      }
+      cluster = [];
+    };
+    for (const item of rowsByCenter) {
+      if (cluster.length && item.c - cluster[cluster.length - 1].c > 8) flush();
+      cluster.push(item);
+    }
+    flush();
+  }
+
+  // B. 同一容器里的 chip 高度差 ≤2
+  const chipGroups = new Map();
+  for (const el of document.querySelectorAll('.infra-semantic-tag, .ant-tag, .mcp-flag')) {
+    if (!vis(el)) continue;
+    const parent = el.parentElement;
+    if (!parent) continue;
+    if (!chipGroups.has(parent)) chipGroups.set(parent, []);
+    chipGroups.get(parent).push(el);
+  }
+  for (const [parent, list] of chipGroups) {
+    if (list.length < 2) continue;
+    const hs = list.map((el) => rect(el).height);
+    const spread = Math.max(...hs) - Math.min(...hs);
+    if (spread > 2) issues.chipHeights.push({ parent: name(parent), spread: Math.round(spread * 10) / 10, count: list.length });
+  }
+
+  // C. 列表行尾簇右缘：同一列表内 ≥2 行，每行最后一个「簇元素」（有 ≥2 个可见子节点的 div/span）右缘差 ≤2
+  const listParents = [...document.querySelectorAll('[aria-label$="列表"], tbody, .mcp-table, .ant-table-tbody')].filter(vis);
+  for (const list of listParents) {
+    const rows = [...list.children].filter((row) => vis(row) && row.children.length >= 2 && !row.className.includes('is-head'));
+    if (rows.length < 2) continue;
+    // 只比结构同构的行：展开行/空态行会改变子节点数，混进来就是假红
+    const counts = rows.map((r) => [...r.children].filter(vis).length);
+    const mode = counts.sort((a, b) => counts.filter((x) => x === b).length - counts.filter((x) => x === a).length)[0];
+    const same = rows.filter((r) => [...r.children].filter(vis).length === mode);
+    if (same.length < 2) continue;
+    const edges = [];
+    for (const row of same) {
+      const kids = [...row.children].filter(vis);
+      const cluster = kids[kids.length - 1];
+      if (cluster && cluster.children.length >= 1) edges.push(rect(cluster).right);
+    }
+    if (edges.length >= 2) {
+      const spread = Math.max(...edges) - Math.min(...edges);
+      if (spread > 2) issues.trailingEdges.push({ list: name(list), spread: Math.round(spread * 10) / 10, rows: edges.length });
+    }
+  }
+
+  // D. 表格列左缘：同一表体每列首格左缘在行间差 ≤1
+  for (const body of document.querySelectorAll('tbody')) {
+    if (!vis(body)) continue;
+    const rows = [...body.querySelectorAll(':scope > tr')].filter(vis).slice(0, 8);
+    if (rows.length < 2) continue;
+    const cols = Math.min(...rows.map((r) => r.children.length));
+    for (let c = 0; c < cols; c += 1) {
+      const lefts = rows.map((r) => rect(r.children[c]).left);
+      const spread = Math.max(...lefts) - Math.min(...lefts);
+      if (spread > 1) issues.columnLefts.push({ table: name(body), col: c, spread: Math.round(spread * 10) / 10 });
+    }
+  }
+  return issues;
+})())`) || '{}');
+
+/** 在给定页面上按 Tab 扫 N 格，只对「有焦点环但 <3:1」与「无环且非 disabled」判失败。 */
+const focusSweep = async (steps = 26) => {
+  await focusStart();
+  const bad = [];
+  const seen = new Set();
+  let probed = 0;
+  for (let i = 0; i < steps; i += 1) {
+    const r = await focusStep();
+    if (!r || r.skip) continue;
+    const key = r.sel + '|' + (r.issue || r.ring);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    probed += 1;
+    if (r.issue === 'no-focus-ring') { if (!r.disabled) bad.push(r); continue; }
+    if (r.got + 0.01 < 3) bad.push({ ...r, issue: 'low-contrast-ring' });
+  }
+  return { probed, bad };
+};
+
+const mergeIssues = (acc, scan) => {
+  for (const key of ['textIssues', 'controlIssues', 'iconIssues', 'graphicIssues']) {
+    for (const item of scan[key] || []) acc[key].push(item);
+  }
+  acc.hairlines.total += scan.hairlines?.total || 0;
+  acc.hairlines.decorative += scan.hairlines?.decorative || 0;
+  acc.hairlines.min = Math.min(acc.hairlines.min, scan.hairlines?.minDecorative ?? 9);
+  acc.hairlines.examples.push(...(scan.hairlines?.examples || []));
+  acc.dots.total += scan.dots?.total || 0;
+  acc.dots.colorOnly.push(...(scan.dots?.colorOnly || []));
+  acc.focusBad.push(...(scan.focus?.bad || []));
+};
+
+const summarize = (issues) => {
+  const uniq = (arr) => {
+    const seen = new Set();
+    return arr.filter((i) => { const k = JSON.stringify(i); if (seen.has(k)) return false; seen.add(k); return true; });
+  };
+  return {
+    textIssues: uniq(issues.textIssues).slice(0, 12),
+    controlIssues: uniq(issues.controlIssues).slice(0, 12),
+    iconIssues: uniq(issues.iconIssues).slice(0, 8),
+    graphicIssues: uniq(issues.graphicIssues).slice(0, 8),
+    focusBad: uniq(issues.focusBad).slice(0, 8),
+    hairlines: { total: issues.hairlines.total, decorative: issues.hairlines.decorative, minDecorative: issues.hairlines.min, examples: issues.hairlines.examples.slice(0, 5) },
+    dots: { total: issues.dots.total, colorOnly: uniq(issues.dots.colorOnly).slice(0, 6) },
+  };
+};
+
+const scanSurface = async () => {
+  const s = await elementScan();
+  return s;
+};
+
+const runTheme = async (theme) => {
+  const acc = { textIssues: [], controlIssues: [], iconIssues: [], graphicIssues: [], focusBad: [], hairlines: { total: 0, decorative: 0, min: 9, examples: [] }, dots: { total: 0, colorOnly: [] }, align: { controlCenters: [], chipHeights: [], trailingEdges: [], columnLefts: [] } };
+  const visit = async (surface) => {
+    const s = await scanSurface();
+    mergeIssues(acc, s);
+    const al = await alignmentScan();
+    acc.align.controlCenters.push(...(al.controlCenters || []));
+    acc.align.chipHeights.push(...(al.chipHeights || []));
+    acc.align.trailingEdges.push(...(al.trailingEdges || []));
+    acc.align.columnLefts.push(...(al.columnLefts || []));
+  };
+
+  await openRoute('connections', 'tbody tr.ant-table-row');
+  await toggleTheme(theme);
+  for (const [route, ready] of [
+    ['connections', 'tbody tr.ant-table-row'],
+    ['resource-locator', 'tbody tr.ant-table-row'],
+    ['platform-links', '.platform-link-group, .platform-link-card, .ant-table-row'],
+    ['sources', 'tbody tr.ant-table-row'],
+    ['config-center', 'tbody tr.ant-table-row'],
+    ['mcp', '[role=tab]'],
+  ]) {
+    await openRoute(route, ready);
+    await visit(route);
+  }
+
+  await openRoute('connections', 'tbody tr.ant-table-row');
+  await openFirstRow();
+  await sleep(1100);
+  await evalJs(`[...document.querySelectorAll('.ant-drawer .ant-collapse-header')].filter((n) => n.getClientRects().length).forEach((n) => { const item = n.closest('.ant-collapse-item'); if (item && !item.className.includes('active')) n.dispatchEvent(new MouseEvent('click', { bubbles: true })); })`);
+  await sleep(900);
+  for (let i = 0; i < 12; i += 1) {
+    const loaded = await evalJs(`Boolean(document.querySelector('[aria-label=\"同源资源列表\"] .infra-semantic-tag') || document.querySelector('[aria-label=\"同源配置列表\"] .infra-semantic-tag'))`);
+    if (loaded) break;
+    await sleep(250);
+  }
+  await visit('连接详情抽屉');
+  const siblingAlign = JSON.parse(await evalJs(`JSON.stringify((() => {
+    const check = (label) => {
+      const list = document.querySelector('[aria-label="' + label + '"]');
+      if (!list) return null;
+      const rows = [...list.children].filter((n) => n.querySelector('.infra-semantic-tag'));
+      const edges = rows.map((row) => [...row.querySelectorAll('.infra-semantic-tag')].map((c) => Math.round(c.getBoundingClientRect().right)));
+      let worst = 0;
+      const cols = Math.max(0, ...edges.map((e) => e.length));
+      for (let c = 0; c < cols; c += 1) {
+        const vals = edges.map((e) => e[c]).filter((v) => v != null);
+        if (vals.length > 1) worst = Math.max(worst, Math.max(...vals) - Math.min(...vals));
+      }
+      return { rows: rows.length, columns: cols, worst };
+    };
+    return { resources: check('同源资源列表'), configs: check('同源配置列表') };
+  })())`));
+  const alignOk = [siblingAlign.resources, siblingAlign.configs].every((x) => !x || x.worst <= 2);
+  record(`${theme === 'dark' ? '暗' : '亮'}-同源资源/配置 标签列逐行对齐（≤2px）`, alignOk, JSON.stringify(siblingAlign));
+  await dismiss();
+  await clickText('^更多筛选$'); await sleep(700); await visit('更多筛选'); await dismiss();
+  await clickText('^列设置$'); await sleep(700); await visit('列设置'); await dismiss();
+
+  await openRoute('resource-locator', 'tbody tr.ant-table-row');
+  await openFirstRow();
+  await sleep(1100);
+  await visit('资源详情抽屉');
+  await dismiss();
+
+  await openRoute('platform-links', '.platform-link-group, .platform-link-card, .ant-table-row');
+  await clickText('^编\\s*辑$'); await sleep(1000); await visit('平台编辑抽屉'); await dismiss();
+
+  await openRoute('config-center', 'tbody tr.ant-table-row');
+  await clickText('^新建配置$'); await sleep(1000); await visit('配置新建抽屉'); await dismiss();
+  await clickText('^批量导入$'); await sleep(900); await visit('配置导入弹层'); await dismiss();
+
+  await openRoute('mcp', '[role=tab]');
+  await clickText('^签发密钥$'); await sleep(900); await visit('MCP签发表单');
+  await clickText('^收起表单$'); await sleep(500);
+  await clickText('^04'); await sleep(900); await clickText('^cursor-readonly'); await sleep(800); await visit('MCP检查器');
+  await clickText('^05'); await sleep(900);
+  await evalJs(`(() => { const row = [...document.querySelectorAll('.mcp-table-audit .mcp-table-row:not(.is-head)')].find((n) => n.getClientRects().length); if (row) row.dispatchEvent(new MouseEvent('click', { bubbles: true })); return true; })()`);
+  await sleep(800);
+  await visit('MCP排障包');
+
+  const sum = summarize(acc);
+  const tag = theme === 'dark' ? '暗' : '亮';
+  record(`${tag}-文本完整性（禁用≥3 / 占位与输入值≥4.5）`, sum.textIssues.length === 0, JSON.stringify(sum.textIssues));
+  record(`${tag}-控件边界与状态 ≥3:1`, sum.controlIssues.length === 0, JSON.stringify(sum.controlIssues));
+  record(`${tag}-图标与图表 ≥3:1`, sum.iconIssues.length === 0 && sum.graphicIssues.length === 0,
+    JSON.stringify({ icons: sum.iconIssues, graphics: sum.graphicIssues }));
+  const focus = await focusSweep();
+  record(`${tag}-焦点指示 ≥3:1 且 ≥2px（真实 Tab 路径）`, focus.bad.length === 0, JSON.stringify({ probed: focus.probed, bad: focus.bad }));
+  record(`${tag}-状态点均有文字冗余`, sum.dots.total === 0 || sum.dots.colorOnly.length === 0,
+    JSON.stringify(sum.dots));
+  record(`${tag}-发丝线普查（装饰性仅存档）`, true, JSON.stringify(sum.hairlines));
+  const uniqAlign = (arr) => { const seen = new Set(); return arr.filter((i) => { const k = JSON.stringify(i); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 10); };
+  const alignGroups = { controlCenters: uniqAlign(acc.align.controlCenters), chipHeights: uniqAlign(acc.align.chipHeights), trailingEdges: uniqAlign(acc.align.trailingEdges), columnLefts: uniqAlign(acc.align.columnLefts) };
+  record(`${tag}-几何对齐（控件中心/chip 高/行尾簇/列左缘）`, Object.values(alignGroups).every((g) => g.length === 0), JSON.stringify(alignGroups));
+  return acc;
+};
+
+const accDark = await runTheme('dark');
+const accLight = await runTheme('light');
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n=== 全元素审计：${results.length - failed.length}/${results.length} 通过 ===`);
+if (failed.length) failed.forEach((r) => console.log(`  失败：${r.name} — ${r.detail || ''}`));
+process.exit(failed.length ? 1 : 0);

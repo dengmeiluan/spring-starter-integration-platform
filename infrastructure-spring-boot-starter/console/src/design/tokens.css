@@ -14,6 +14,7 @@
   --infra-panel-bg: #ffffff;
   --infra-table-fixed-bg: #ffffff;
   --infra-border: #ededed;
+  --infra-control-border: #7d838b;
   --infra-text: #191919;
   --infra-muted-bg: #fafafa;
   --infra-row-hover-bg: #f5f5f5;
@@ -129,6 +130,7 @@
   --infra-panel-bg: #191919;
   --infra-table-fixed-bg: #191919;
   --infra-border: #2c2c2c;
+  --infra-control-border: rgba(255, 255, 255, 0.42);
   --infra-text: #ededed;
   --infra-muted-bg: #222222;
   --infra-row-hover-bg: #232323;
@@ -187,6 +189,7 @@
   --qh-panel-bg: var(--infra-panel-bg);
   --qh-table-fixed-bg: var(--infra-table-fixed-bg);
   --qh-border: var(--infra-border);
+  --qh-control-border: var(--infra-control-border);
   --qh-text: var(--infra-text);
   --qh-muted-bg: var(--infra-muted-bg);
   --qh-row-hover-bg: var(--infra-row-hover-bg);

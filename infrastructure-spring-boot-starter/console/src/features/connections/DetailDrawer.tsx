@@ -565,6 +565,19 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
     textDecorationColor: 'var(--qh-border-secondary)',
     textUnderlineOffset: 2,
   };
+  /* 2026-11-25 用户截图（暗色抽屉「同源资源/同源配置」）：右侧标签簇是自由 flex，
+     逐行按内容宽度排——同列标签在行间左右游移。改成固定列宽的右对齐网格：
+     列宽只给「列」不给内容，标签右缘在任意两行之间对齐；缺列的行用空 span 占位，
+     不挤动后续列。 */
+  const tagGridStyle = (kind: 'resources' | 'configs'): React.CSSProperties => ({
+    display: 'grid',
+    gridTemplateColumns: kind === 'resources' ? '78px 96px 92px' : '96px 132px 56px 96px',
+    columnGap: 8,
+    alignItems: 'baseline',
+    justifyItems: 'end',
+    flex: '0 0 auto',
+  });
+  const gridCellStyle: React.CSSProperties = { minWidth: 0, maxWidth: '100%', overflow: 'hidden', display: 'flex', justifyContent: 'flex-end' };
   if (kind === 'resources') {
     const rows = resources ?? [];
     if (!rows.length) {
@@ -593,13 +606,19 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
             >
               {row.displayName || row.logicalResourceName || row.resourceKey}
             </button>
-            <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>
-            {row.environments.length ? (
-              <SemanticTag tone="info" title={`environments ${row.environments.join(' / ')}`}>{row.environments.join(' / ')}</SemanticTag>
-            ) : null}
-            <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }} title="同 resourceKey 的活跃目录行数">
-              {row.locationCount} 处位置
-            </Typography.Text>
+            <div style={tagGridStyle('resources')}>
+              <span style={gridCellStyle}>
+                <SemanticTag tone="neutral" title={`productType ${row.productType}`}>{row.productType}</SemanticTag>
+              </span>
+              <span style={gridCellStyle}>
+                {row.environments.length ? (
+                  <SemanticTag tone="info" title={`environments ${row.environments.join(' / ')}`}>{row.environments.join(' / ')}</SemanticTag>
+                ) : null}
+              </span>
+              <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }} title="同 resourceKey 的活跃目录行数">
+                {row.locationCount} 处位置
+              </Typography.Text>
+            </div>
           </div>
         ))}
       </div>
@@ -632,10 +651,20 @@ function ConnectionRelatedSection({ kind, connectionId, onCount }: {
           >
             {row.dataId}
           </button>
-          <SemanticTag tone="neutral" title={`namespaceId ${row.namespaceId}`}>{row.namespaceName || row.namespaceId}</SemanticTag>
-          <SemanticTag tone="neutral" title={`group ${row.group}`}>{row.group}</SemanticTag>
-          {row.environment ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag> : null}
-          {row.configFormat ? <SemanticTag tone="neutral" title={`configFormat ${row.configFormat}`}>{row.configFormat}</SemanticTag> : null}
+          <div style={tagGridStyle('configs')}>
+            <span style={gridCellStyle}>
+              <SemanticTag tone="neutral" title={`namespaceId ${row.namespaceId}`}>{row.namespaceName || row.namespaceId}</SemanticTag>
+            </span>
+            <span style={gridCellStyle}>
+              <SemanticTag tone="neutral" title={`group ${row.group}`}>{row.group}</SemanticTag>
+            </span>
+            <span style={gridCellStyle}>
+              {row.environment ? <SemanticTag tone="info" title={`environment ${row.environment}`}>{row.environment}</SemanticTag> : null}
+            </span>
+            <span style={gridCellStyle}>
+              {row.configFormat ? <SemanticTag tone="neutral" title={`configFormat ${row.configFormat}`}>{row.configFormat}</SemanticTag> : null}
+            </span>
+          </div>
         </div>
       ))}
     </div>

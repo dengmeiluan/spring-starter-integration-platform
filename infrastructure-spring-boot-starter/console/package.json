@@ -60,6 +60,7 @@
     "verify:clicks": "node scripts/verify-click-census.mjs",
     "verify:dark-surfaces": "node scripts/verify-dark-surfaces.mjs",
     "verify:theme-contrast": "node scripts/verify-theme-contrast.mjs",
+    "verify:all-elements": "node scripts/verify-all-elements.mjs",
     "verify:host-testdata": "node scripts/verify-host-testdata.mjs",
     "verify:link-edit": "node scripts/verify-link-edit.mjs",
     "verify:narrow-table": "node scripts/verify-narrow-table.mjs",

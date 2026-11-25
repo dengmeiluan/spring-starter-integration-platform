@@ -903,7 +903,7 @@ html[data-theme='dark'] .ant-input,
 html[data-theme='dark'] .ant-input-affix-wrapper,
 html[data-theme='dark'] .ant-select .ant-select-selector {
   background: var(--qh-muted-bg);
-  border-color: var(--qh-border);
+  border-color: var(--qh-control-border);
   color: var(--qh-text);
 }
 /* 暗色主色：antd 主色令牌仍是旧紫（主按钮/开关/链接可见为紫）；以自研品牌蓝令牌直管可见主色面。 */
@@ -958,7 +958,7 @@ html[data-theme='dark'] .ant-popover-inner {
 .ant-btn-default:not(:disabled) {
   background: var(--qh-panel-bg);
   color: var(--qh-text);
-  border-color: var(--qh-border);
+  border-color: var(--qh-control-border);
 }
 .ant-btn-default:not(:disabled):hover {
   background: var(--qh-primary-bg);
@@ -1108,7 +1108,8 @@ html[data-theme='dark'] .ant-empty-image {
 .ant-picker,
 .ant-select .ant-select-selector {
   background: var(--qh-muted-bg);
-  border-color: transparent;
+  /* 控件边界是承载「这里有输入」的信息性非文本（1.4.11 → ≥3:1）；软底本身对白仅 1.04 */
+  border-color: var(--qh-control-border);
   box-shadow: none;
   border-radius: var(--infra-radius-lg);
 }
@@ -1116,7 +1117,7 @@ html[data-theme='dark'] .ant-empty-image {
 .ant-input-affix-wrapper:hover,
 .ant-picker:hover,
 .ant-select:not(.ant-select-disabled):hover .ant-select-selector {
-  border-color: var(--qh-border);
+  border-color: var(--qh-control-border);
 }
 .ant-input:focus,
 .ant-input-focused,
@@ -1288,6 +1289,32 @@ html[data-theme='dark'] .ant-empty-image {
   border: 0;
   border-radius: var(--infra-radius-md);
 }
+
+/* ══ 全元素非文本对比度收口（2026-11-25，用户令「所有元素都是范围内」）════════
+   ① 焦点环：theme.css 的 :where(...) 兜底被 antd 6 的 `.ant-btn` 等组件规则
+     （outline:none，特异性更高）压掉——键盘用户整页只有少数自定义控件看得到焦点。
+     这里用 body 前缀把特异性抬到组件之上，只给 outline 不给布局，零回归。
+   ② 状态点：状态点旁边必须有文字（同宿主内的文本 ≥2 字）；点本身加 1px 描边，
+     保证在任意底色上都能看出「这里有个点」而不只靠填充色（色盲可辨）。      */
+body :is(button, a, [role='button'], [role='tab'], [role='menuitem'], input, textarea, select,
+         .ant-select-selector, .ant-checkbox-input, .ant-radio-input, .ant-switch,
+         .ant-pagination-item, .ant-segmented-item, .ant-slider-handle, [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: 2px;
+}
+.infra-dot,
+.mcp-dot {
+  border: 1px solid var(--qh-border-secondary);
+}
+body .ant-checkbox-inner, body .ant-radio-inner { border-color: var(--qh-control-border); }
+body .infra-console-shell .ant-btn-primary:disabled, body .infra-console-shell .ant-btn-primary.ant-btn-disabled { --ant-button-solid-text-color: var(--qh-text-tertiary); background: var(--qh-fill-secondary); border-color: var(--qh-control-border); color: var(--qh-text-tertiary); }
+/* 选中态的非文本边界：分页当前页/分段选中块靠软色底（1.0–1.1:1）无法辨识，补 3:1 边界 */
+/* 特异性须高于 antd 的 :where(.css-x).ant-pagination .ant-pagination-item{outline:0}（0,2,0）与本站扁平规则 .ant-pagination-item{border:0}——故用 shell 作用域（0,2,1）并置于其后 */
+body .infra-console-shell .ant-pagination-item-active,
+body .infra-console-shell .ant-segmented-item-selected,
+body .infra-console-shell .ant-segmented-thumb { outline: 1px solid var(--qh-control-border); outline-offset: -1px; }
+/* 表头排序箭头用 tertiary（原 0.294 透明度仅 2.1–2.7:1） */
+html body .ant-table-column-sorter .anticon { color: var(--qh-text-tertiary); }
 
 /* ══ 减少动效的全局兜底（2026-11-14 v3）══════════════════════════════════
    全站有 34 处 transition / 12 处 animation，但有 reduced-motion 保护块的只有 5 处
@@ -1644,6 +1671,6 @@ html[data-theme='dark'] .infra-detail-kv .ant-descriptions-item-content { color:
 html[data-theme='dark'] .infra-detail-kv .ant-input,
 html[data-theme='dark'] .infra-detail-kv .ant-input-affix-wrapper,
 html[data-theme='dark'] .infra-detail-kv .ant-select-selector {
-  background: var(--qh-muted-bg); border-color: var(--qh-border); color: var(--qh-text);
+  background: var(--qh-muted-bg); border-color: var(--qh-control-border); color: var(--qh-text);
 }
 html[data-theme='dark'] .infra-detail-kv .ant-input::placeholder { color: var(--qh-text-tertiary); }

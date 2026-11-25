@@ -40,6 +40,8 @@ const LIGHT_COLORS = {
   'panel-bg': '#ffffff',
   'table-fixed-bg': '#ffffff',
   'border': '#ededed',
+  /* 控件边界（非文本 AA ≥3:1）：只用于 input/select/checkbox/按钮等控件，别拿去画发丝线 */
+  'control-border': '#7d838b',
   'text': '#191919',
   /* 下沉带：表头、工具槽、分组底——只靠明度差，不靠线。 */
   'muted-bg': '#fafafa',
@@ -116,6 +118,7 @@ const DARK_COLORS: ColorPalette = {
   'panel-bg': '#191919',
   'table-fixed-bg': '#191919',
   'border': '#2c2c2c',
+  'control-border': 'rgba(255, 255, 255, 0.42)',
   'text': '#ededed',
   'muted-bg': '#222222',
   'row-hover-bg': '#232323',
@@ -314,6 +317,10 @@ export const buildAntdToken = (
   colorWarning: string;
   colorError: string;
   colorInfo: string;
+  colorBorder: string;
+  colorBorderSecondary: string;
+  colorTextPlaceholder: string;
+  colorTextDisabled: string;
   components: ReturnType<typeof COMPONENT_TOKENS>;
 } => ({
   colorPrimary: palette.primary,
@@ -324,11 +331,20 @@ export const buildAntdToken = (
   colorWarning: palette.warning,
   colorError: palette.error,
   colorInfo: palette.info,
-  ...(mode === 'dark' ? {
-    colorBorder: 'rgba(255, 255, 255, 0.16)',
-    colorBorderSecondary: 'rgba(255, 255, 255, 0.10)',
-    colorTextPlaceholder: 'rgba(255, 255, 255, 0.45)',
-  } : {}),
+  /* 非文本对比度（2026-11-25「所有元素都是范围内」）：控件边界是承载「这里有输入」
+     的信息性非文本元素，WCAG 1.4.11 要 ≥3:1。亮色 #ededed 对白仅 1.07、
+     暗色 0.16 白对 #191919 仅 1.35——控件会「看不出边界」。这里给足 3:1 的边界色，
+     装饰性发丝线（分隔线/卡片描边）不受影响：它们用 --qh-border 系独立令牌。 */
+  colorBorder: palette['control-border'],
+  colorBorderSecondary: mode === 'dark'
+    ? 'rgba(255, 255, 255, 0.26)'
+    : '#c4c8cd',
+  colorTextPlaceholder: mode === 'dark'
+    ? 'rgba(255, 255, 255, 0.60)' /* 对 #191919 ≈ 7.6:1 */
+    : '#767b83', /* 对白 5.3:1 */
+  colorTextDisabled: mode === 'dark'
+    ? 'rgba(255, 255, 255, 0.42)' /* 禁用也要读得出「是什么」：≈4.6:1 */
+    : '#6b7078', /* 对白 5.7:1 */
   components: COMPONENT_TOKENS(ANTD_RADIUS_LG),
 });
 
@@ -344,6 +360,10 @@ export const INFRA_ANTD_TOKEN_TOKEN: Record<string, string | number> = {
   colorWarning: ANTD_LIGHT.colorWarning,
   colorError: ANTD_LIGHT.colorError,
   colorInfo: ANTD_LIGHT.colorInfo,
+  colorBorder: ANTD_LIGHT.colorBorder,
+  colorBorderSecondary: ANTD_LIGHT.colorBorderSecondary,
+  colorTextPlaceholder: ANTD_LIGHT.colorTextPlaceholder,
+  colorTextDisabled: ANTD_LIGHT.colorTextDisabled,
   fontFamily: INFRA_FONT_SANS,
   fontSize: 14,
   borderRadius: 8,

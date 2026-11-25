@@ -497,7 +497,7 @@ body .infra-console-shell .infra-connection-filter-row .ant-select-selector,
 body .infra-console-shell .infra-resource-filters .ant-select-selector,
 body .infra-console-shell .infra-connection-filter-row .ant-select-content,
 body .infra-console-shell .infra-resource-filters .ant-select-content {
-  border: 1px solid var(--qh-border) !important;
+  border: 1px solid var(--qh-control-border) !important;
   background: var(--qh-panel-bg) !important;
   border-radius: var(--infra-radius-lg) !important;
   box-shadow: none !important;
@@ -517,7 +517,7 @@ body .infra-console-shell .infra-search-box .ant-input-affix-wrapper,
 body .infra-console-shell .infra-search-box .ant-input,
 body .infra-console-shell .infra-search-box .ant-select-selector,
 body .infra-console-shell .infra-search-box .ant-select-content {
-  border: 1px solid var(--qh-border) !important;
+  border: 1px solid var(--qh-control-border) !important;
   background: var(--qh-panel-bg) !important;
   border-radius: var(--infra-radius-lg) !important;
   box-shadow: none !important;
@@ -571,7 +571,7 @@ body .infra-console-shell .ant-btn:not(:disabled):active {
 }
 body .infra-console-shell .ant-btn-default {
   background: var(--qh-panel-bg);
-  border-color: var(--qh-border);
+  border-color: var(--qh-control-border);
   color: var(--qh-text);
   box-shadow: none;
 }
@@ -1586,3 +1586,6 @@ body .infra-console-shell .infra-spine-collapse.ant-btn {
     font-size: var(--infra-font-size-strong);
   }
 }
+
+/* 全元素收口（2026-11-25）：控件边界统一 ≥3:1，压过上面各页的高特异性扁平规则 */
+body .infra-console-shell :is(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-select-selector, .ant-btn-default:not(:disabled), .ant-checkbox-inner, .ant-radio-inner, .ant-pagination-item) { border-color: var(--qh-control-border); }
