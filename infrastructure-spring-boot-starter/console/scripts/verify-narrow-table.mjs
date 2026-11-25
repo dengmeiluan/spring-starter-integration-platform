@@ -174,9 +174,13 @@ if (!firstRow) {
     await send('Input.dispatchMouseEvent', { type, x: firstRow.x, y: firstRow.y, button: 'left', clickCount: 1 });
   }
   let drawer = null;
-  for (let i = 0; i < 25; i += 1) {
-    await sleep(200);
-    drawer = await evalJs(`(() => {
+  // 等滑入动画结束再量（2026-11-25 修）：`.ant-drawer-content` 宽度 >50 的第一帧是动画起点
+  // （390 实测 l=107/r=497，被误报「出视口」；同判例见 verify-breakpoints 的「几何两次相同」）。
+  let previous = null;
+  let stable = 0;
+  for (let i = 0; i < 40; i += 1) {
+    await sleep(120);
+    const current = await evalJs(`(() => {
       const el = document.querySelector('.ant-drawer-content, .ant-drawer-body');
       if (!el) return null;
       const r = el.getBoundingClientRect();
@@ -184,7 +188,16 @@ if (!firstRow) {
       return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom),
         vw: innerWidth, vh: innerHeight };
     })()`);
-    if (drawer) break;
+    if (!current) { previous = null; stable = 0; continue; }
+    const key = `${current.l},${current.t},${current.r},${current.b}`;
+    if (key === previous) {
+      stable += 1;
+      if (stable >= 2) { drawer = current; break; }
+    } else {
+      stable = 0;
+      previous = key;
+    }
+    drawer = current;
   }
   record('390 点首行打开详情抽屉', Boolean(drawer),
     drawer ? `rect=${drawer.l},${drawer.t}→${drawer.r},${drawer.b}` : '抽屉未出现');
@@ -213,9 +226,13 @@ if (!firstRow) {
     })()`);
     const list = Array.isArray(buttons) ? buttons : [];
     record('抽屉内可点控件（按钮+折叠头）≥3', list.length >= 3, `count=${list.length} ${JSON.stringify(list.slice(0, 3))}`);
-    const bad = list.filter((b) => !b.inViewport || !b.hitSelf);
-    record('抽屉内可点控件全部在视口内且可命中', list.length > 0 && bad.length === 0,
-      bad.length ? JSON.stringify(bad.slice(0, 3)) : `${list.length}/${list.length}`);
+    // 只把**完整在视口内**的控件纳入「必须点得到」：抽屉可滚动，折叠头常在首屏之下
+    // （390 实测 3 个 inViewport=false 的折叠头，取证点落在滚动区外——与 breakpoints 同判例）。
+    const visibleList = list.filter((b) => b.inViewport);
+    const bad = visibleList.filter((b) => !b.hitSelf);
+    record('抽屉视口内控件全部可命中', visibleList.length >= 3 && bad.length === 0,
+      bad.length ? JSON.stringify(bad.slice(0, 3))
+        : `${visibleList.length}/${visibleList.length}（共 ${list.length}，滚动区外不计）`);
   }
 }
 
