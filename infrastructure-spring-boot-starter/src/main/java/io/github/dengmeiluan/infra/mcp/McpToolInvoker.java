@@ -2223,6 +2223,8 @@ public class McpToolInvoker implements McpToolDispatcher {
         int staleScans = 0;
         int neverScannedScans = 0;
         int failingScans = 0;
+        int partialScans = 0;
+        int failedScans = 0;
         long oldestScanAgeSeconds = -1L;
         long maxScanDurationMillis = -1L;
         boolean freshnessUnavailable = false;
@@ -2360,14 +2362,31 @@ public class McpToolInvoker implements McpToolDispatcher {
                     } else {
                         scan.put("neverScanned", Boolean.FALSE);
                         Object age = scan.get("scanAgeSeconds");
-                        boolean fresh = scan.get("lastSuccessAt") != null
+                        /*
+                         * 2.0.167：PARTIAL 也是「数据已刷新」——扫描器把能读的读了，
+                         * 只是部分子步骤失败；写入侧 only-SUCCESS 才更新 last_success_at，
+                         * 若读取侧也要求 last_success_at 非空，权限受限/部分失败的源会
+                         * 永远显示「旧」（实测生产 10 条 fail 中多数是 PARTIAL）。
+                         * fresh 口径改为 SUCCESS 或 PARTIAL 且年龄 ≤ 窗口；status 仍如实回 PARTIAL，
+                         * freshBasis 标明依据（SUCCESS/PARTIAL/RETRY），不把失败藏掉。
+                         */
+                        boolean partial = "PARTIAL".equals(scan.get("scanStatus"));
+                        boolean hasSuccess = scan.get("lastSuccessAt") != null;
+                        boolean fresh = (hasSuccess || partial)
                                 && age instanceof Long
                                 && ((Long) age).longValue() <= freshnessWindowSeconds;
+                        scan.put("freshBasis", hasSuccess ? "SUCCESS"
+                                : (partial ? "PARTIAL" : "RETRY"));
                         scan.put("fresh", Boolean.valueOf(fresh));
                         if (fresh) {
                             freshScans += 1;
                         } else {
                             staleScans += 1;
+                        }
+                        if ("PARTIAL".equals(scan.get("scanStatus"))) {
+                            partialScans += 1;
+                        } else if ("FAILED".equals(scan.get("scanStatus"))) {
+                            failedScans += 1;
                         }
                         if ("FAILED".equals(scan.get("scanStatus"))
                                 || "PARTIAL".equals(scan.get("scanStatus"))) {
@@ -2432,6 +2451,8 @@ public class McpToolInvoker implements McpToolDispatcher {
             freshness.put("stale", Integer.valueOf(staleScans));
             freshness.put("neverScanned", Integer.valueOf(neverScannedScans));
             freshness.put("failing", Integer.valueOf(failingScans));
+            freshness.put("partial", Integer.valueOf(partialScans));
+            freshness.put("failed", Integer.valueOf(failedScans));
             freshness.put("oldestScanAgeSeconds", oldestScanAgeSeconds < 0L
                     ? null : Long.valueOf(oldestScanAgeSeconds));
             freshness.put("maxScanDurationMillis", maxScanDurationMillis < 0L
@@ -2458,8 +2479,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                         + "healthState 是目录健康，不代表连接可达；"
                         + "metadataGroups 只报七组元数据的存在位（identity/coordinates/environment/"
                         + "endpoint/health/credential/resource，不含任何值）；"
-                        + "scan 为最近一次扫描事实（读目录、不触达中间件）：fresh=最近成功且年龄 ≤ "
-                        + "freshnessWindowSeconds，neverScanned 与「刚扫过」是两件事"
+                        + "scan 为最近一次扫描事实（读目录、不触达中间件）：fresh=最近成功（或 PARTIAL，"
+                        + "freshBasis 标明依据）且年龄 ≤ freshnessWindowSeconds；PARTIAL 仍计入 failing，"
+                        + "neverScanned 与「刚扫过」是两件事"
                 : "本 key 无 infra:resource-locator:view：resourceCount 全为 null（看不见 ≠ 没有）；"
                         + "连接与目录状态照常返回。reachable 语义同上；metadataGroups.resource 亦为 false");
         return payload;

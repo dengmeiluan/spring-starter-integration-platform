@@ -259,6 +259,51 @@ class McpConnectionCensusActionTest {
         assertEquals(60L, freshnessSummary.get("oldestScanAgeSeconds"));
     }
 
+    /**
+     * 2.0.167：PARTIAL 也算「数据已刷新」——写入侧只有 SUCCESS 更新 last_success_at，
+     * 读取侧若也要求它非空，权限受限/部分失败的源会永远显示旧。status 仍如实回 PARTIAL。
+     */
+    @Test
+    void partialScanCountsAsFreshButStaysVisibleAsPartial() {
+        stubRows(row("c1", "qa", "MYSQL", "NOT_VERIFIED", null));
+        Map<String, Long> countsById = new HashMap<String, Long>();
+        countsById.put("c1", 0L);
+        when(counts.countsByConnectionId(any(), anyCollection(), eq(true))).thenReturn(countsById);
+        io.github.dengmeiluan.infra.core.InfrastructureConnectionScanFreshnessService freshness =
+                mock(io.github.dengmeiluan.infra.core.InfrastructureConnectionScanFreshnessService.class);
+        Map<String, Object> partialRow = new HashMap<String, Object>();
+        partialRow.put("scanStatus", "PARTIAL");
+        partialRow.put("lastSuccessAt", null);
+        partialRow.put("scanAgeSeconds", Long.valueOf(60L));
+        Map<String, Map<String, Object>> byId = new HashMap<String, Map<String, Object>>();
+        byId.put("c1", partialRow);
+        when(freshness.freshnessByConnectionId(any(), anyCollection(), eq(true))).thenReturn(byId);
+        McpToolInvoker invoker = invoker();
+        invoker.setScanFreshnessService(freshness);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) invoker.invoke(
+                principal("infra:connection:view", "infra:resource-locator:view"),
+                "infra_connections", "census", args());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) payload.get("rows");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> scan = (Map<String, Object>) rows.get(0).get("scan");
+        assertEquals(Boolean.TRUE, scan.get("fresh"));
+        assertEquals("PARTIAL", scan.get("freshBasis"));
+        assertEquals("PARTIAL", scan.get("scanStatus"), "失败面仍如实可见");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) payload.get("summary");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> freshnessSummary = (Map<String, Object>) summary.get("freshness");
+        assertEquals(1, freshnessSummary.get("fresh"));
+        assertEquals(1, freshnessSummary.get("failing"), "PARTIAL 仍计入 failing，不被新鲜掩盖");
+        assertEquals(1, freshnessSummary.get("partial"), "PARTIAL 单列计数");
+        assertEquals(0, freshnessSummary.get("failed"));
+        assertEquals(0, freshnessSummary.get("stale"));
+    }
+
     @Test
     void unknownArgumentIsRejected() {
         McpException ex = assertThrows(McpException.class, () ->

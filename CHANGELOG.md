@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.167 PARTIAL 新鲜度口径 · 2026-11-26）
+
+- **PARTIAL 扫描实际刷新了数据，却被判「旧」**：写入侧只有 SUCCESS 更新 `last_success_at`，
+  读取侧又要求它非空才算 fresh——权限受限/部分失败的源永远显示旧（生产 10 条 fail 中多数是 PARTIAL）。
+- fresh 口径改为 **SUCCESS 或 PARTIAL 且年龄 ≤ 窗口**；新增 `scan.freshBasis`（SUCCESS/PARTIAL/RETRY）
+  标明依据。`scanStatus` 仍如实回 PARTIAL；`summary.freshness` 新增**分列计数** `partial`/`failed`
+  （`failing` 仍为二者之和，兼容旧客户端）——新鲜不以掩盖失败为代价。
+- 新增单测：PARTIAL 无 lastSuccessAt、年龄 60s → fresh=true、freshBasis=PARTIAL、partial=1/failing=1。
+
 ### 增强（2.0.166 元数据新鲜度导引提示词 · 2026-11-26）
 
 - 新增提示词 `infra_metadata_freshness`（第 9 条）：把「哪些连接元数据旧了 / 怎么只刷旧的」
