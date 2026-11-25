@@ -171,12 +171,15 @@ test('scanPostureSummary：陈旧按「成功优先、否则最近尝试」算�
     descriptor({ sourceId: 'fresh-success', scanStatus: 'SUCCESS', lastSuccessAt: '2026-11-25T11:45:00Z' }),
     descriptor({ sourceId: 'partial-old', scanStatus: 'PARTIAL', lastAttemptAt: '2026-11-25T11:00:00Z' }),
     descriptor({ sourceId: 'partial-fresh', scanStatus: 'PARTIAL', lastAttemptAt: '2026-11-25T11:55:00Z' }),
+    // 2.0.169：PARTIAL 参考时刻必须优先最近尝试——旧 last_success_at 不得把它判旧
+    descriptor({ sourceId: 'partial-oldsuccess-recentattempt', scanStatus: 'PARTIAL',
+      lastSuccessAt: '2026-11-25T10:00:00Z', lastAttemptAt: '2026-11-25T11:58:00Z' }),
     descriptor({ sourceId: 'failed-unknown', scanStatus: 'FAILED' }),
     descriptor({ sourceId: 'unscanned' }),
   ], null);
   const summary = scanPostureSummary(rows, now, 1800);
-  assert.equal(summary.stale, 2, '60min 成功 + 60min 部分尝试=陈旧；15min/5min 不算；无时刻不计');
-  assert.equal(summary.partial, 2);
+  assert.equal(summary.stale, 2, '60min 成功 + 60min 部分尝试=陈旧；PARTIAL 有近期尝试不算（即使旧成功）；无时刻不计');
+  assert.equal(summary.partial, 3);
   assert.equal(summary.failed, 1);
   assert.equal(summary.unscheduled, 1);
   assert.equal(scanPostureSummary(rows, now, 7200).stale, 0, '窗口放大到 2h 后同一批不再算旧');

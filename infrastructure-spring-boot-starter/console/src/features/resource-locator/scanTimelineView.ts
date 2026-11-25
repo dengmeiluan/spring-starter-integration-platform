@@ -155,14 +155,17 @@ export function scanPostureSummary(
     else if (row.status === 'PARTIAL') summary.partial += 1;
     else if (row.status === 'FAILED') summary.failed += 1;
     else summary.unscheduled += 1;
-    if (row.lastSuccessAt) {
-      const successAt = Date.parse(row.lastSuccessAt);
-      if (Number.isFinite(successAt) && successAt < staleBefore) {
-        summary.stale += 1;
-      }
-    } else if (row.lastAttemptAt) {
-      const attemptAt = Date.parse(row.lastAttemptAt);
-      if (Number.isFinite(attemptAt) && attemptAt < staleBefore) {
+    /*
+     * 参考时刻必须镜像后端谓词（2.0.169）：PARTIAL 的 fresh 按**最近尝试**算
+     * （写入侧只在 SUCCESS 更新 last_success_at，长期 PARTIAL 的源可能停在几个月前）；
+     * 其余状态成功优先、否则最近尝试。FAILED 不因尝试而变新——失败尝试不代表数据刷新。
+     */
+    const reference = row.status === 'PARTIAL' && row.lastAttemptAt
+      ? row.lastAttemptAt
+      : (row.lastSuccessAt ?? row.lastAttemptAt);
+    if (reference) {
+      const referenceAt = Date.parse(reference);
+      if (Number.isFinite(referenceAt) && referenceAt < staleBefore) {
         summary.stale += 1;
       }
     }
