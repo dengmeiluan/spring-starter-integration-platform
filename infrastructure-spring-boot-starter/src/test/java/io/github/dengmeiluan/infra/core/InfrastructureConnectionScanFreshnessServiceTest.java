@@ -116,6 +116,26 @@ class InfrastructureConnectionScanFreshnessServiceTest {
         assertNull(row.get("structureAgeSeconds"));
     }
 
+    /**
+     * 2.0.169：PARTIAL 的年龄按最近尝试算——否则长期 PARTIAL 源会显示成几个月前，
+     * 即便它刚刚被尝试过（生产 mysql_sell_conn / polar_coze_conn 实测）。
+     */
+    @Test
+    void partialUsesLastAttemptNotStaleSuccess() {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        when(mapper.selectScanFreshnessByConnectionIds(anyString(), anyString(), any()))
+                .thenReturn(Collections.singletonList(projection("c3", InfrastructureScanStatus.PARTIAL,
+                        now.minusSeconds(90), now.minusSeconds(7_900_000L), null,
+                        Long.valueOf(800L), Integer.valueOf(5), "SOURCE_UNREACHABLE", null)));
+
+        Map<String, Object> row = service().freshnessByConnectionId(
+                "snap-1", Arrays.asList("c3"), true).get("c3");
+
+        long age = ((Long) row.get("scanAgeSeconds")).longValue();
+        assertTrue(age >= 89 && age <= 92, "PARTIAL 年龄应按最近尝试（90s），实际=" + age);
+        assertEquals("PARTIAL", row.get("scanStatus"));
+    }
+
     @Test
     void mapperFailureDegradesToUnknown() {
         when(mapper.selectScanFreshnessByConnectionIds(anyString(), anyString(), any()))

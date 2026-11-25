@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.169 PARTIAL 年龄参照点 · 2026-11-26）
+
+- **长期 PARTIAL 的源显示「92 天前」**：写入侧只在 SUCCESS 更新 last_success_at，PARTIAL 的年龄若仍以
+  last_success_at 为参照，会把「刚刚尝试过」显示成几个月前（生产实测 `mysql_sell_conn` /
+  `polar_coze_conn`：lastAttempt 就在几分钟前，lastSuccessAt 停在 9 月）。
+- 修正：PARTIAL 的 `scanAgeSeconds`/`fresh` 以**最近尝试**为参照（FAILED 仍按上次成功/首次尝试）；
+  与控制台陈旧读数同一谓词（`scanTimelineView` 已按此实现）。
+- 新增单测：PARTIAL + 旧 lastSuccessAt + 新 lastAttemptAt → 年龄≈90s 而非 90 天。
+
 ### 修复（2.0.168 控制台陈旧口径对齐 census · 2026-11-26）
 
 - 前端「陈旧 N」参考时刻改为 `lastSuccessAt ?? lastAttemptAt`，覆盖 SUCCESS/PARTIAL/FAILED；无时刻（年龄未知）与未扫描不计——与 2.0.167 的 `fresh=(成功||PARTIAL) 且年龄≤窗口` 同一参考时刻，解决「部分/权限受限源永远显旧」。明细与悬停文案同步改为「最近一次成功（或部分/失败的最后尝试）」。

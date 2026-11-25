@@ -1,6 +1,7 @@
 package io.github.dengmeiluan.infra.core;
 
 import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
+import io.github.dengmeiluan.infra.catalog.InfrastructureScanStatus;
 import io.github.dengmeiluan.infra.entity.InfrastructureConnectionScanFreshnessProjection;
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSnapshotMapper;
 import org.slf4j.Logger;
@@ -96,7 +97,17 @@ public class InfrastructureConnectionScanFreshnessService {
             }
             Instant lastAttemptAt = toInstant(row.getLastAttemptAt());
             Instant lastSuccessAt = toInstant(row.getLastSuccessAt());
-            Instant reference = lastSuccessAt != null ? lastSuccessAt : lastAttemptAt;
+            /*
+             * 2.0.169：PARTIAL 的「新鲜度参照点」必须是**最近尝试**，不是 last_success_at。
+             * 写入侧只在 SUCCESS 更新 last_success_at；一个长期 PARTIAL（权限受限/部分不可达）的源
+             * 每次都在尝试、数据部分刷新，但 last_success_at 可能停在几个月前——按它算年龄会把
+             * 「刚刚尝试过」显示成「92 天前」（生产实测 mysql_sell_conn / polar_coze_conn）。
+             * FAILED 不走这条：失败尝试不代表数据刷新，仍按上次成功（或首次尝试）算。
+             */
+            Instant reference = row.getScanStatus() == InfrastructureScanStatus.PARTIAL
+                    && lastAttemptAt != null
+                    ? lastAttemptAt
+                    : (lastSuccessAt != null ? lastSuccessAt : lastAttemptAt);
             Long scanAgeSeconds = reference == null
                     ? null : Long.valueOf(Math.max(0L, Duration.between(reference, now).getSeconds()));
             Instant nextAttemptAfter = toInstant(row.getNextAttemptAfter());
