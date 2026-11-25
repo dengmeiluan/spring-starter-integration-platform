@@ -64,10 +64,22 @@ mindmap
 （CANAL/DINGTALK/KETTLEPACK/ORACLE/OSS/SQLSERVER）／ 认证失败 1 ／ 权限受限 2。
 生产 115 条按底线**拒绝校验**，保持「未校验」。健康态是目录派生值，**不等于可达**。
 
-**零资源结论（25 条）**：全部集中在**没有资源扫描器/资源模型**的产品
-（CANAL 3 / DINGTALK 3 / KETTLEPACK 3 / ORACLE 3 / OSS 6 / SQLSERVER 3），
-再加上 3 条 ES + 1 条 ROCKETMQ 需单独复核（同产品其他连接有资源）。
-其中 **ORACLE / SQLSERVER 是数据库产品却没有登记扫描来源——属真实覆盖缺口，值得补源**。
+**零资源结论（25 条）**：
+- **测试域 14 条全部**属于没有资源扫描器/资源模型的产品（CANAL 2 / DINGTALK 2 / KETTLEPACK 2 / ORACLE 2 / OSS 4 / SQLSERVER 2）
+  —— 连接能解析，但没有可发现的资源类型，不是漏扫。
+- **生产 11 条未探测**（含 `es_innodealing/es_intl/es_onshore` 与 `rocketmq_intl`）：
+  按底线本次没对生产做资源反查；需获授权后再核。
+- **ORACLE / SQLSERVER 是数据库却没有登记扫描来源——真实覆盖缺口，值得补源。**
+
+**不可达 31 条归因**（测试域只读校验结果）：
+
+| 归因 | 条数 | 说明 / 建议 |
+|---|---|---|
+| 目标端点不可达 | 25 | ROCKETMQ 15、MYSQL 4、MILVUS 2、REDIS 2、KETTLEPACK/ORACLE/SQLSERVER 各 1：核网络/白名单/端口/服务 |
+| 来源缺可用凭据能力 | 4 | KAFKA 3 + ES 1（`CREDENTIAL_CAPABILITY_NOT_AVAILABLE`）：来源要补 SASL/账号凭据（测试域） |
+| 权限受限 | 2 | POLARDB_POSTGRESQL（qa/uat）：只读账号缺元数据读权限，补最小只读权限 |
+| 凭据被拒（认证失败） | 1 | ES uat：核对账号/密钥有效性 |
+| 该产品无校验器 | 1 | CANAL 报 UNREACHABLE 但健康码是 `VERIFICATION_NOT_APPLICABLE`——该状态不是可达真值 |
 
 ## 纯文本版
 ```

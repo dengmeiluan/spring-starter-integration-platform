@@ -260,8 +260,9 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 可达性口径（2.0.146 已澄清） | 清册 329/329 `lastVerifiedAt` 为空 → `connectivityStatus` 全 `NOT_VERIFIED` 是**真实状态**（从未执行连通校验），不是投影故障；`healthState` 是目录健康（解析/凭据/证明派生），不等于可达。MCP `related` 回包新增 `connectivityStatus`/`lastVerifiedAt`/`healthState`/`reachable`（未校验=null，不是 false）/`reachabilityNote`，清册 Excel 增「可达性」列 + 概览警示条。要真实可达性须先在控制台执行一次校验。 |
 | 可达性真值（2.0.147 已补齐） | MCP 新增只读动作 `infra_connections.verify(connectionId)`：连接+读元数据、不写中间件，结论回写记录表与投影；权限同页面（view AND config）；**生产/未知环境 fail-closed**。生产实测：qa ELASTICSEARCH `es_excel_conn` → `REACHABLE`（probe 17ms / wall 124ms），随后 `related` 的 `lastVerifiedAt=2026-11-25T09:37:10Z`、`reachable=true`，`list` 的 `connectivityStatus=REACHABLE`；prod 连接 → `-32602 生产连接不执行连通性校验`；不存在 id → `-32602`。超 2s 由既有 ASYNC_ACCEPTED+tasks/get 续传。 |
 | 批量校验（2026-11-25 实测） | 测试域 **214 条全部**跑过 `verify`：**可达 170 / 不可达 31 / 无只读校验器 10**（CANAL/DINGTALK/KETTLEPACK/ORACLE/OSS/SQLSERVER）/ 认证失败 1 / 权限受限 2。27 条超 2s 转 `ASYNC_ACCEPTED`，`tasks/get` 续传后全部落终态（复列时已带 `lastVerifiedAt`）。生产 115 条按底线拒绝校验。 |
-| 零资源诊断（25 条） | 全部落在**无资源扫描器/资源模型**的产品：CANAL 3 / DINGTALK 3 / KETTLEPACK 3 / ORACLE 3 / OSS 6 / SQLSERVER 3，另有 ES 3 + ROCKETMQ 1 需复核（同产品其他连接有资源）。**ORACLE / SQLSERVER 是数据库却没有登记扫描来源——真实覆盖缺口**。 |
-| 仍开放 | ES×3 / ROCKETMQ×1 的零资源复核（位置坐标/权限/扫描覆盖）。 |
+| 零资源诊断（25 条） | **测试域 14 条全部**是「无资源扫描器/资源模型」产品（CANAL 2/DINGTALK 2/KETTLEPACK 2/ORACLE 2/OSS 4/SQLSERVER 2）——连接能解析、无可发现资源类型，不是漏扫；**生产 11 条本次未探测**（含 ES×3、ROCKETMQ×1），需授权后复核。**ORACLE / SQLSERVER 是数据库却无扫描来源——真实覆盖缺口**。 |
+| 不可达 31 条归因 | 端点不可达 25（ROCKETMQ 15/MYSQL 4/MILVUS 2/REDIS 2/其他 3）；来源缺凭据 4（KAFKA 3+ES 1，`CREDENTIAL_CAPABILITY_NOT_AVAILABLE`）；权限受限 2（PolarDB PG 只读账号缺元数据读权）；认证失败 1（ES uat）；无校验器 1（CANAL 的 `VERIFICATION_NOT_APPLICABLE` 不是可达真值）。Excel 新增「不可达归因」表，逐条给建议动作。 |
+| 仍开放 | ①生产 11 条零资源需授权后复核（本次按底线未探测）；②25 条端点不可达需网络侧确认（白名单/端口/服务）。 |
 
 ## 1. 本轮已修复
 
