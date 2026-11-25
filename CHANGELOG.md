@@ -21,6 +21,18 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.142 MCP 连接→资源反查 `related` · 2026-11-25）
+
+- **页面有「同源资源」而 MCP 没有**：`GET /connections/{id}/related-resources` 早就存在，
+  但 Agent 侧无法回答「这条连接到底生成了哪些资源、由哪份配置定义」。新增只读动作
+  `infra_connections.related`（`connectionId`），回 `resources[]`（resourceKey/逻辑名/
+  产品/环境/位置数）+ `configs[]`（namespaceId/group/dataId/格式/环境）。
+- **两种「不可得」不折成 0 条**：key 无资源读权限 → `resourceAccessible=false` 且
+  `resourceCount=-1`；反查服务未装配 → `relationAvailable=false` + `note`。
+  「看不见」和「真的没有」必须分开，否则排障会被引到错误方向。
+- 契约：`McpConnectionRelatedActionTest` 4/4（缺 connectionId、无资源权、未装配、正常）；
+  精确动作集与 docs 速查表同步（两处声明同改，此前只改一处导致契约红）。
+
 ### 新增/修复（2.0.141 stdio 桥/EXE 退出崩溃 · 2026-11-25）
 
 - **Windows EXE 模式退出即崩溃**：MCP 客户端关 stdin 后，桥调 `process.exit(0)`，

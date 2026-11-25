@@ -112,6 +112,11 @@ public class McpToolInvoker implements McpToolDispatcher {
     private final InfrastructurePlatformLinkService platformLinkService;
     private final InfrastructureConnectionService connectionService;
     private final InfrastructureResourceLocatorService resourceLocatorService;
+    /**
+     * 连接→资源/配置反查（2026-11-25，只读）。软注入：宿主/单测未装配时该动作明确
+     * 返回 ACCESSIBLE=false，而不是「0 条」——「查不了」和「真的没有」是两件事。
+     */
+    private io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService relationService;
     private final InfrastructureConfigCenterService configCenterService;
     /**
      * 2026-11-19 P0：统一搜索数据面（infra_unified_search）。可为 null（宿主未装配
@@ -254,6 +259,13 @@ public class McpToolInvoker implements McpToolDispatcher {
             io.github.dengmeiluan.infra.export.ProductionExportProperties productionExportProperties) {
         this.exportAuthorizationService = exportAuthorizationService;
         this.productionExportProperties = productionExportProperties;
+    }
+
+    /** 软注入（判例同控制器）：单测手工构造 invoker 时不装配 → related 动作诚实降级。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRelationService(
+            io.github.dengmeiluan.infra.core.InfrastructureConnectionRelationService relationService) {
+        this.relationService = relationService;
     }
 
     @Override
@@ -409,6 +421,48 @@ public class McpToolInvoker implements McpToolDispatcher {
                     return payload;
                 }
                 return result;
+            }
+            /*
+             * 连接→资源/配置反查（2026-11-25，只读）：回答「这条连接到底生成了哪些资源、
+             * 由哪份配置定义」——用户要的「逐连接核对资源是否正常生成」就靠它。
+             * 两个反查各有一处「不可得」语义，绝不能折成 0 条：
+             *   - key 没有资源读权限 → resourceAccessible=false（看不见 ≠ 没有）
+             *   - 查询异常 → resources/configs 为 null 且对应 *Available=false
+             */
+            if ("related".equals(action)) {
+                requirePermission(principal, CONNECTION_VIEW);
+                String connectionId = str(args, "connectionId");
+                if (connectionId == null || connectionId.trim().isEmpty()) {
+                    throw McpException.invalidParams("参数 \"connectionId\" 必填（来自 list/get 回执）");
+                }
+                java.util.Map<String, Object> payload = new java.util.LinkedHashMap<String, Object>();
+                payload.put("connectionId", connectionId);
+                boolean maySeeResources = principal.hasPermission(RESOURCE_VIEW);
+                payload.put("resourceAccessible", Boolean.valueOf(maySeeResources));
+                java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedResourceVO> relatedResources = null;
+                java.util.List<io.github.dengmeiluan.infra.vo.InfrastructureConnectionRelatedConfigVO> relatedConfigs = null;
+                if (relationService == null) {
+                    payload.put("relationAvailable", Boolean.FALSE);
+                    payload.put("note", "连接→资源反查未装配（宿主未提供 relationService）：不是「没有资源」");
+                } else {
+                    try {
+                        if (maySeeResources) {
+                            relatedResources = relationService.relatedResources(connectionId);
+                        }
+                        relatedConfigs = relationService.relatedConfigs(connectionId);
+                        payload.put("relationAvailable", Boolean.TRUE);
+                    } catch (io.github.dengmeiluan.infra.common.BizException biz) {
+                        // 连接不存在（requirePublishedConnection）：按参数问题报，与 get 同判例。
+                        throw McpException.invalidParams("connectionId 不存在或已过期：" + connectionId);
+                    }
+                }
+                payload.put("resources", relatedResources);
+                payload.put("configs", relatedConfigs);
+                payload.put("resourceCount", Integer.valueOf(relatedResources == null ? -1 : relatedResources.size()));
+                payload.put("configCount", Integer.valueOf(relatedConfigs == null ? -1 : relatedConfigs.size()));
+                payload.put("resourcesComplete", Boolean.valueOf(relatedResources != null));
+                payload.put("configsComplete", Boolean.valueOf(relatedConfigs != null));
+                return payload;
             }
             if ("refresh".equals(action)) {
                 requireWrite(principal);
@@ -3701,6 +3755,9 @@ public class McpToolInvoker implements McpToolDispatcher {
                 "connectionId");
         // 2026-11-20：单连接单查（只读；只收 connectionId，其余同上不收）。
         registerKnownArguments(known, "infra_connections.get",
+                "connectionId");
+        // 2026-11-25：连接→资源/配置反查（只读）。用户问「这条连接生成了哪些资源」。
+        registerKnownArguments(known, "infra_connections.related",
                 "connectionId");
         // 2026-11-21 波9：Redis 单 key 探活（只读；与 REST /{connectionId}/redis-key/probe
         // 的路径参数+body 同名同义。confirm 不收：只读动作收 confirm 说明拼错了动作）。
