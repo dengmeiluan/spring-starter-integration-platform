@@ -242,6 +242,20 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 验证（端到端，非只看启动） | 重建 EXE（85.4 MB）后同一路径：`initialize` → `{"serverInfo":{"name":"mock-infra","version":"9.9.9"}}`、`tools/list` → 工具表，**exit=0、无断言**；node 运行时同路径同样干净退出；桥测试 **45/45**。 |
 | 发布 | 2.0.141 从 clean worktree 构建（BOOT-INF=0），quotehub 生产 **`20261125160850`**，服务卡 `serverInfo.version = 2.0.141.RELEASE`（§0.12 的诚实化让这一步可直接当发布证据：版本只从 jar 清单来）。 |
 
+## 0.17 第十三批：逐连接资源生成清册 + `related` 动作（2.0.142/2.0.143，2026-11-25）
+
+用户要「每个可达连接都验证资源正常生成，罗列清单 + 每连接的元数据组成，输出 Excel/思维导图」。
+
+| 项 | 内容 |
+|---|---|
+| 新增能力 | `infra_connections.related`（2.0.142，只读）：页面早有「同源资源」而 MCP 没有 → 现回 `resources[]`（resourceKey/逻辑名/产品/环境/位置数）+ `configs[]`（namespaceId/group/dataId/格式/环境）；「看不见」（`resourceAccessible=false`）与「未装配」（`relationAvailable=false`）都不折成 0 条。 |
+| 修掉的缺陷 | 2.0.143：服务内用 `securityContext.currentUser()` 判权，**MCP 无会话 → currentUser() 恒 null → 214/214 resourceCount=-1**（生产实测）。加两参重载把判权交调用方，MCP 走 principal 权限；REST 行为不变。契约测试改为「单参返 null、两参返数据」防回退。 |
+| 清册结果（生产实测，只对测试域连接做反查） | 目录 **329** 条；纳入验证 **214**（qa/uat…）；未纳入 115（生产/未标，按底线不探测）。**有资源 200 / 零资源 14 / 不可得 0**；资源行合计 **1,198,353**；健康态 HEALTHY 72 / BLOCKED 47 / UNKNOWN 210（214 条测试行内）。`related` 延迟 p50 **80ms**、p95 5.9s（大连接走 `ASYNC_ACCEPTED`→`tasks/get` 续传，计入轮询）。 |
+| 交付物 | Excel：`D:/idea_project/connection-inventory/连接资源清册_20261125.xlsx`（四个表：概览与分布 / 连接清单 214 行 / 资源生成明细 214 行 / 资源 0 条复核 14 行）。思维导图：[`docs/CONNECTION-INVENTORY-20261125.md`](./CONNECTION-INVENTORY-20261125.md)（Mermaid mindmap + 纯文本树，双份）。 |
+| **P0（待修，下一批）** | **`infra_connections.list` 旁路 per-key 命名空间作用域**：把只读 key 圈定 qa/uat/intl-qa/qa-spider 后，`list` 仍返回全量 329（生产行 35 条、`scopeSummary.production=115`）。根因：投影表 `infra_connection_search_doc` **没有 namespace 列**（只在 search_text 里），分页 SQL 无法下推，`applyConnectionNamespaceScope` 写进 query 后被忽略（`instances`/`related` 用服务端作用域参数，所以没漏）。修法：加 namespace 列 + V7 迁移回填 + upsert/查询同步。 |
+| **P1（待修）** | `related` 回包**无上限**：214 条连接合计 273MB 原始 JSON（单条大库连接数千资源）。需加 `limit`（默认 200）+ `resourcesTotal` + `truncated`，避免大连接把桥/客户端内存打爆。 |
+| **P1（待查）** | 清册里 `connectivityStatus` 214/214 全 `NOT_VERIFIED`，而 `healthState` 有 HEALTHY 72——两个字段口径不一致（健康派生列 vs 连通态列），需确认投影里 connectivity 是否长期不刷新。 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
