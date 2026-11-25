@@ -62,6 +62,15 @@ public class InfrastructureResourceScanCoordinator {
      * 压到扫描自身 DataAccessResourceFailure、census 越过 2s。默认 2 路。
      */
     private final java.util.concurrent.Semaphore reconcilePermits;
+    /**
+     * 2026-11-26（2.0.174）：上一轮 reconcile 的内容摘要（sourceKey → sha256）。
+     * 目录未变化时整批 upsert/失活标记是纯浪费——40k 表库每 25 分钟重写一遍，
+     * 把宿主 PG 压到连 scan_state 小查询都 statement timeout。摘要相同则跳过 reconcile，
+     * 只轻量更新 scan_state 成功时间（新鲜度照常推进）。mapper 软注入：测试/旧构造为 null
+     * 时不启用跳过（行为与历史一致）。
+     */
+    private final ConcurrentHashMap<String, String> reconcileDigests = new ConcurrentHashMap<String, String>();
+    private io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper scanStateMapper;
 
     @Autowired
     public InfrastructureResourceScanCoordinator(
@@ -286,11 +295,19 @@ public class InfrastructureResourceScanCoordinator {
                     source, requested, attemptedAt, token, operation, observer,
                     bypassReuseCaches);
             int resourceCount = batch.getResources().size();
+            if (!bypassReuseCaches && skippedByDigest(source, batch)) {
+                observer.accept(new InfrastructureScanProgress(
+                        "RECONCILE_CATALOG", "SKIPPED_UNCHANGED", resourceCount, resourceCount));
+                touchScanSuccessWithoutRewrite(source, batch, attemptedAt);
+                cacheBatchReuse(source, batch);
+                return batch;
+            }
             observer.accept(new InfrastructureScanProgress(
                     "RECONCILE_CATALOG", "RUNNING", 0, resourceCount));
             boolean interruptedWhileWaiting = acquireReconcilePermit();
             try {
                 catalogService.reconcile(source, batch);
+                rememberDigest(source, batch);
             } finally {
                 reconcilePermits.release();
                 if (interruptedWhileWaiting) {
@@ -325,7 +342,7 @@ public class InfrastructureResourceScanCoordinator {
 
     /** 统一批次复用的缓存 key。 */
     private static String reuseKey(InfrastructureSource source) {
-        return source.getSourceKey() + '\u0000' + source.getProductType().name();
+        return source.getSourceKey() + (char) 0 + source.getProductType().name();
     }
 
     private CachedScanBatch reuseCacheGet(InfrastructureSource source) {
@@ -416,6 +433,103 @@ public class InfrastructureResourceScanCoordinator {
         return executeVerification(source, target, scope, attemptedAt);
     }
 
+    /**
+     * 目录内容摘要未变 → 跳过 reconcile（只更新扫描状态）。仅对「有资源且 SUCCESS/PARTIAL」
+     * 的批次生效：空批次可能是源故障，必须走 reconcile 让失活标记落地。
+     */
+    private boolean skippedByDigest(InfrastructureSource source, InfrastructureScanBatch batch) {
+        if (scanStateMapper == null || source == null || source.getSourceKey() == null
+                || batch == null || batch.getResources() == null
+                || batch.getResources().isEmpty()) {
+            return false;
+        }
+        if (batch.getStatus() != InfrastructureScanStatus.SUCCESS
+                && batch.getStatus() != InfrastructureScanStatus.PARTIAL) {
+            return false;
+        }
+        String digest = digestOf(batch.getResources());
+        String previous = reconcileDigests.get(digestKey(source));
+        return previous != null && previous.equals(digest);
+    }
+
+    /** 稳定摘要：资源类型/名/逻辑名/分片形态/父路径/结构签名/安全属性（键排序）。 */
+    static String digestOf(java.util.List<ScannedInfrastructureResource> resources) {
+        StringBuilder builder = new StringBuilder(resources.size() * 96);
+        for (ScannedInfrastructureResource resource : resources) {
+            if (resource == null) {
+                continue;
+            }
+            builder.append(resource.getResourceType()).append('|')
+                    .append(resource.getResourceName()).append('|')
+                    .append(resource.getLogicalResourceName()).append('|')
+                    .append(resource.getShardPattern()).append('|')
+                    .append(resource.getParentPath()).append('|')
+                    .append(resource.getStructureFingerprint()).append('|')
+                    .append(resource.getSafeAttributes() == null ? "{}"
+                            : new java.util.TreeMap<String, String>(
+                                    resource.getSafeAttributes()).toString())
+                    .append((char) 10);
+        }
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] bytes = digest.digest(builder.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(bytes.length * 2);
+            for (byte value : bytes) {
+                hex.append(String.format("%02x", value));
+            }
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            return Integer.toHexString(builder.toString().hashCode());
+        }
+    }
+
+    /** reconcile 成功落库后才记录摘要——失败时不能记，否则下一轮会误跳过重写。 */
+    private void rememberDigest(InfrastructureSource source, InfrastructureScanBatch batch) {
+        if (scanStateMapper == null || source == null || batch == null
+                || batch.getResources() == null || batch.getResources().isEmpty()) {
+            return;
+        }
+        reconcileDigests.put(digestKey(source), digestOf(batch.getResources()));
+    }
+
+    private static String digestKey(InfrastructureSource source) {
+        return source.getSourceKey() + (char) 0 + source.getProductType();
+    }
+
+    /** 跳过整批重写时只推进扫描状态（成功时间/耗时/资源数/清零退避）。 */
+    private void touchScanSuccessWithoutRewrite(
+            InfrastructureSource source, InfrastructureScanBatch batch, Instant attemptedAt) {
+        try {
+            java.time.LocalDateTime time = java.time.LocalDateTime.ofInstant(
+                    attemptedAt, java.time.ZoneOffset.UTC);
+            io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState state =
+                    new io.github.dengmeiluan.infra.entity.InfrastructureResourceScanState();
+            state.setCatalogOrigin(runtime == null
+                    ? InfrastructureCatalogOrigin.REAL : runtime.origin());
+            state.setSourceKey(source.getSourceKey());
+            state.setStatus(batch.getStatus());
+            state.setErrorCode(batch.getErrorCode());
+            state.setErrorSummary(null);
+            state.setLastAttemptAt(time);
+            state.setLastSuccessAt(batch.getStatus() == InfrastructureScanStatus.SUCCESS
+                    ? time : null);
+            state.setDurationMillis(batch.getDurationMillis());
+            state.setResourceCount(batch.getResources().size());
+            state.setConsecutiveFailures(0);
+            state.setNextAttemptAfter(null);
+            state.setCreateTime(time);
+            state.setUpdateTime(time);
+            scanStateMapper.upsert(state);
+            log.info("[SCAN-UNCHANGED] skip reconcile sourceKey={} resources={} status={}",
+                    source.getSourceKey(), batch.getResources().size(), batch.getStatus());
+        } catch (RuntimeException failure) {
+            // 轻量状态更新失败不应该把本轮扫描判红；下一轮会重试（摘要已缓存，仍会跳过重写）。
+            log.warn("[SCAN-UNCHANGED] state touch failed sourceKey={} msg={}",
+                    source.getSourceKey(), InfrastructureSafeText.maskCredentialShaped(
+                            failure.getMessage()));
+        }
+    }
+
     /** @return 等待期间是否被中断（调用方在落库后恢复中断标记）。 */
     private boolean acquireReconcilePermit() {
         boolean interrupted = false;
@@ -427,6 +541,12 @@ public class InfrastructureResourceScanCoordinator {
                 interrupted = true;
             }
         }
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setScanStateMapper(
+            io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper scanStateMapper) {
+        this.scanStateMapper = scanStateMapper;
     }
 
     @PreDestroy
