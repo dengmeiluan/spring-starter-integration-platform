@@ -52,6 +52,8 @@ export interface ScanPostureRow {
   /** 原 scanStatus（null/undefined = 未扫描），徽标映射的原值。 */
   status: string | null;
   lastSuccessAt: string | null;
+  /** 最近一次尝试（2.0.167）：PARTIAL/FAILED 没有成功时刻时，陈旧年龄按它算——与 census 同口径。 */
+  lastAttemptAt: string | null;
   /**
    * 退避到期时间（波9 起 sources 端点透传 scan_state.next_attempt_after）。
    * 与 errorCode 族不同源——那三个来自 coverage.failureSources，这个来自 sources
@@ -85,6 +87,7 @@ export function scanPostureRows(
       sourceLabel: item.sourceLabel,
       status: item.scanStatus ?? null,
       lastSuccessAt: item.lastSuccessAt ?? null,
+      lastAttemptAt: item.lastAttemptAt ?? null,
       nextAttemptAt: item.nextAttemptAt ?? null,
       errorCode: failure?.errorCode ?? null,
       errorSummary: failure?.errorSummary ?? null,
@@ -121,9 +124,13 @@ export interface ScanPostureSummary {
   failed: number;
   unscheduled: number;
   /**
-   * 「陈旧」：有 `lastSuccessAt` 且距今超过窗口（默认 30min，与 refresh-stale 的
-   * `olderThanSeconds` 默认值同口径）。从未成功 / 从未扫描**不计入这里**——它们已在
-   * `failed` / `unscheduled` 里，重复计数会让读数互相矛盾。
+   * 「陈旧」：最近一次**数据新鲜**的时刻（成功优先，PARTIAL/FAILED 退到最近尝试）
+   * 距今超过窗口（默认 30min，与 refresh-stale 默认同口径）。没有成功也没有尝试的
+   * 来源不计（年龄未知），未扫描本来就在 `unscheduled` 档——不重复计数。
+   *
+   * 2026-11-26（对齐 2.0.167）：PARTIAL 的数据其实已刷新，只是子步骤部分失败；
+   * 只认 `lastSuccessAt` 会让权限受限/部分失败的源永远显示「旧」。与 census 的
+   * `fresh = (成功 || PARTIAL) 且年龄 ≤ 窗口` 保持同一参考时刻。
    */
   stale: number;
 }
@@ -151,6 +158,11 @@ export function scanPostureSummary(
     if (row.lastSuccessAt) {
       const successAt = Date.parse(row.lastSuccessAt);
       if (Number.isFinite(successAt) && successAt < staleBefore) {
+        summary.stale += 1;
+      }
+    } else if (row.lastAttemptAt) {
+      const attemptAt = Date.parse(row.lastAttemptAt);
+      if (Number.isFinite(attemptAt) && attemptAt < staleBefore) {
         summary.stale += 1;
       }
     }

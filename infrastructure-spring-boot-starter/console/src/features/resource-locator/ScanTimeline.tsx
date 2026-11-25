@@ -236,7 +236,7 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
           </div>
           {summary.stale > 0 ? (
             <Typography.Text type="warning" className="sources-posture-stale-note">
-              其中 {summary.stale.toLocaleString()} 个来源最近一次成功已超过 30 分钟；
+              其中 {summary.stale.toLocaleString()} 个来源最近一次成功（或部分/失败的最后尝试）已超过 30 分钟；
               「刷新陈旧」只重扫这些（最旧优先、单次最多 5 个，退避中的失败源跳过）。
             </Typography.Text>
           ) : null}
@@ -362,7 +362,7 @@ export default function ScanTimeline({ sources, canRefresh, onSourcesChanged }: 
               <span className={summary.failed > 0 ? 'is-err' : ''}>失败 {summary.failed.toLocaleString()}</span>
               <span>未扫 {summary.unscheduled.toLocaleString()}</span>
               {summary.stale > 0 ? (
-                <span className="is-warn" title="最近一次成功已超过 30 分钟的来源；「刷新陈旧」只刷这些（最旧优先、限量）">
+                <span className="is-warn" title="最近一次成功（或部分/失败的最后尝试）已超过 30 分钟；「刷新陈旧」只刷这些（最旧优先、限量）">
                   陈旧 {summary.stale.toLocaleString()}
                 </span>
               ) : null}

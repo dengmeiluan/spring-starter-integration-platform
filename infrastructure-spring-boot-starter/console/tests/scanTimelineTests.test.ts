@@ -126,6 +126,7 @@ test('scanPostureRows：failureSources 按 locatorConnectionId join 到来源行
       sourceLabel: '甲源',
       status: 'FAILED',
       lastSuccessAt: '2026-11-20T10:00:00',
+      lastAttemptAt: null,
       nextAttemptAt: null,
       errorCode: 'CREDENTIAL_REJECTED',
       errorSummary: '只读凭据被回收',
@@ -163,19 +164,22 @@ test('scanPostureSummary：四档计数，null/未知值归「尚未扫描」', 
   });
 });
 
-test('scanPostureSummary：陈旧只数「有成功时刻且超过窗口」，未成功/未扫不重复计数', () => {
+test('scanPostureSummary：陈旧按「成功优先、否则最近尝试」算窗口；未扫/无时刻不计', () => {
   const now = Date.parse('2026-11-25T12:00:00Z');
   const rows = scanPostureRows([
-    descriptor({ sourceId: 'old', scanStatus: 'SUCCESS', lastSuccessAt: '2026-11-25T11:00:00Z' }),
-    descriptor({ sourceId: 'fresh', scanStatus: 'SUCCESS', lastSuccessAt: '2026-11-25T11:45:00Z' }),
-    descriptor({ sourceId: 'never', scanStatus: 'FAILED' }),
+    descriptor({ sourceId: 'old-success', scanStatus: 'SUCCESS', lastSuccessAt: '2026-11-25T11:00:00Z' }),
+    descriptor({ sourceId: 'fresh-success', scanStatus: 'SUCCESS', lastSuccessAt: '2026-11-25T11:45:00Z' }),
+    descriptor({ sourceId: 'partial-old', scanStatus: 'PARTIAL', lastAttemptAt: '2026-11-25T11:00:00Z' }),
+    descriptor({ sourceId: 'partial-fresh', scanStatus: 'PARTIAL', lastAttemptAt: '2026-11-25T11:55:00Z' }),
+    descriptor({ sourceId: 'failed-unknown', scanStatus: 'FAILED' }),
     descriptor({ sourceId: 'unscanned' }),
   ], null);
   const summary = scanPostureSummary(rows, now, 1800);
-  assert.equal(summary.stale, 1, '60 分钟前成功=陈旧；15 分钟前不算；从未成功不重复计数');
+  assert.equal(summary.stale, 2, '60min 成功 + 60min 部分尝试=陈旧；15min/5min 不算；无时刻不计');
+  assert.equal(summary.partial, 2);
   assert.equal(summary.failed, 1);
   assert.equal(summary.unscheduled, 1);
-  assert.equal(scanPostureSummary(rows, now, 7200).stale, 0, '窗口放大到 2h 后同一行不再算旧');
+  assert.equal(scanPostureSummary(rows, now, 7200).stale, 0, '窗口放大到 2h 后同一批不再算旧');
 });
 
 // ── 2b. 失败优先排序（波14 W-A7 任务2） ───────────────────────────────────
