@@ -91,6 +91,26 @@ mindmap
 | 七组元数据组成 | **308/329 七组齐全**；21 条缺失落在「资源反查」（无扫描器产品），其中 6 条还缺端点；**身份/配置坐标/环境来源/健康验证/凭据态 0 缺失**（2.0.157 起同口径可由 `census` 行内 `metadataGroups` + `summary.composition` 直接回答，生产实测 325ms） |
 | 产物 | Excel 新增「逐连接元数据组成」「资源生成核对」「元数据组成汇总」三张表；原始快照 `D:/idea_project/connection-inventory/inventory_raw_20261125.json` |
 
+## 元数据新鲜度（2.0.158 生产实测，2026-11-25）
+
+`infra_connections.census` 自 2.0.158 起行内返回 `scan`（最近一次扫描事实）与
+`summary.freshness`（fresh/stale/neverScanned/failing/oldestScanAgeSeconds/maxScanDurationMillis），
+**只读目录表、不触达任何中间件**——看新鲜度本身不产生数据面压力。
+
+生产实测（只读 key，qa+uat+prod，用后吊销）：
+
+| 口径 | 结果 |
+|---|---|
+| 扫描 | `scanned=329`，`rowsWithScan=329`，census 1096ms（含计数+组成+新鲜度三层） |
+| 新鲜度（窗口 1800s） | **fresh=0 / stale=308 / neverScanned=21 / failing=44** |
+| 最旧 | `oldestScanAgeSeconds=8,022,114`（≈92.8 天）；样本 `es7_intl_conn` 年龄 ≈ 8.4h |
+| 含义 | 宿主 `infrastructure.resource-catalog.enabled` 默认 **false**——周期扫描不跑，元数据只随历史手动刷新更新 |
+
+结论：**「最新最全」的断点不在读取（读取已 ≤1.1s），在刷新节奏**。可行动路径：
+① 打开宿主目录扫描并设置新鲜度目标；② 用「最旧优先、单轮限量」的陈旧重扫把有限预算花在旧源上；
+③ 用 `census.scan` 的 fresh/stale/never 分布验证「哪些连接旧了、刷完有没有变新」。
+生产写底线不变：扫描只读元数据、不写中间件；生产可写能力/凭证仍永不暴露。
+
 产物对照：`D:/idea_project/connection-inventory/连接资源清册_全环境_20261125.xlsx`
 （逐连接行含七组勾选、资源数、生成状态、可达/连通/健康/最近校验）。
 
