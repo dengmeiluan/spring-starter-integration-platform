@@ -8,6 +8,14 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 修复（2.0.155 硬顶取消归属 + 机制自证 · 2026-11-25）
+
+- **硬顶取消被误记为客户端取消**：`armHardCeiling` 先 `entry.markCancelled()` 触发 onCancel 把任务写成
+  「客户端已取消」，随后按硬顶原因的 `tasks.cancel` 对已终态任务成 no-op——审计与 `tasks/get.error`
+  把服务端 3 分钟强制中断误归因给客户端。改为**先按硬顶原因落终态**，再标记条目/中断线程。
+- **3 分钟语义此前只有常量断言**：新增单测缝 `useHardCeilingForTest(ms)`，用 300ms 硬顶跑通
+  「到点强制取消 + 真中断工作线程 + error 注明 `ms 硬上限`」；生产常量仍 `180000ms` 不变。
+
 ### 安全修复（2.0.154 配置面环境作用域补洞 · 2026-11-25）
 
 - **生产实测**：只圈 `environments=[qa,uat]`、未圈 namespaces 的 key，`list-configs(prd)`

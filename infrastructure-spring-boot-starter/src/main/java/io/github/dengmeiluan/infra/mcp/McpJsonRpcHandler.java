@@ -72,6 +72,12 @@ public class McpJsonRpcHandler {
      * 后台工作最多再跑 {@code HARD_CEILING_MS} 就必须被强制取消并中断。
      */
     private static final long HARD_CEILING_MS = McpProtocol.HARD_CEILING_MS;
+    /**
+     * 实际生效的硬顶（2026-11-25）：默认就是协议常量 180s；仅单测用
+     * {@link #useHardCeilingForTest(long)} 缩短到毫秒级，验证「到点强制取消并中断」
+     * 这条分支真的可达——否则 3 分钟语义只有常量断言，机制本身从未被执行。
+     */
+    private volatile long hardCeilingMs = HARD_CEILING_MS;
     /** 在飞请求注册表：让 {@code notifications/cancelled} 真能叫停数据面工作。 */
     private final McpInFlightRegistry inFlight = new McpInFlightRegistry();
     /**
@@ -83,6 +89,12 @@ public class McpJsonRpcHandler {
     /** 测试探针：硬上限必须可被断言（暴露为只读，不开放修改）。 */
     static long hardCeilingMsForTest() {
         return HARD_CEILING_MS;
+    }
+
+    /** 单测专用：缩短硬顶以执行「到点强制取消」分支；生产路径不调用。 */
+    McpJsonRpcHandler useHardCeilingForTest(long millis) {
+        this.hardCeilingMs = millis;
+        return this;
     }
     private static final ExecutorService TOOL_EXECUTOR = Executors.newCachedThreadPool((runnable) -> {
         Thread thread = new Thread(runnable, "infra-mcp-tool");
@@ -819,18 +831,24 @@ public class McpJsonRpcHandler {
                                      McpTaskStore.Task asyncTask) {
         Thread watchdog = new Thread(() -> {
             try {
-                Thread.sleep(HARD_CEILING_MS);
+                Thread.sleep(hardCeilingMs);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
                 return;
             }
             if (!future.isDone()) {
                 LOG.warn("[mcp-hard-ceiling] label={} requestId={} 超过 {}ms 仍未完成，强制取消并中断",
-                        label, entry.requestId(), HARD_CEILING_MS);
+                        label, entry.requestId(), hardCeilingMs);
+                /*
+                 * 顺序有语义（2026-11-25 修正）：markCancelled() 会触发 onCancel 把任务
+                 * 先写成「客户端已取消」。硬顶是**服务端强制中断**，审计与 tasks/get 的
+                 * error 必须如实归属；先按硬顶原因落终态，再标记条目（此时 onCancel
+                 * 对已终态任务是 no-op），最后真正中断线程。
+                 */
+                tasks.cancel(asyncTask, "超过 " + hardCeilingMs + "ms 硬上限，服务端已强制中断"
+                        + "（避免长时间占用生产中间件连接）");
                 entry.markCancelled();
                 future.cancel(true);
-                tasks.cancel(asyncTask, "超过 " + (HARD_CEILING_MS / 1000L)
-                        + " 秒硬上限，服务端已强制中断（避免长时间占用生产中间件连接）");
             }
             inFlight.release(entry);
         }, "infra-mcp-ceiling");

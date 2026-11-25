@@ -315,6 +315,70 @@ class McpCancellationTest {
         assertFalse(text.contains("INTERNAL_ERROR"), "取消不得伪装成服务端内部错误：" + text);
     }
 
+    /**
+     * 硬顶机制本身必须被执行到（2026-11-25）：生产常量 180s 由 {@link #hardCeilingIsThreeMinutes}
+     * 钉死；这里用单测缝把硬顶缩到 300ms，证明「到点强制取消 + 中断工作线程」这条分支真的可达
+     * ——否则 3 分钟语义只有一句常量断言，机制从未被跑过。
+     */
+    @Test
+    void hardCeilingForceCancelsAndInterruptsWorker() throws Exception {
+        McpProperties properties = new McpProperties();
+        McpProperties.Key key = new McpProperties.Key();
+        key.setName("tester");
+        key.setToken("s3cret");
+        key.setPermissions(java.util.Collections.singletonList("infra:resource-locator:view"));
+        properties.setKeys(java.util.Collections.singletonList(key));
+        McpAccessService access = new McpAccessService(properties, new NoOpInfrastructureAuditLogger());
+
+        final java.util.concurrent.atomic.AtomicBoolean interrupted =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        McpToolDispatcher slow = new McpToolDispatcher() {
+            @Override
+            public Object invoke(McpPrincipal principal, String tool, String action,
+                                 java.util.Map<String, Object> arguments) {
+                try {
+                    Thread.sleep(10_000L);
+                } catch (InterruptedException stop) {
+                    interrupted.set(true);
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("interrupted");
+                }
+                return java.util.Collections.emptyMap();
+            }
+        };
+        McpJsonRpcHandler handler = new McpJsonRpcHandler(
+                new McpToolRegistry(), access, slow, new ObjectMapper()).useHardCeilingForTest(300L);
+
+        String call = "{\"jsonrpc\":\"2.0\",\"id\":55,\"method\":\"tools/call\",\"params\":{"
+                + "\"name\":\"infra_resources\",\"arguments\":{\"action\":\"search\","
+                + "\"keyword\":\"x\",\"pageSize\":1}}}";
+        Object first = handler.handle(call, "Bearer s3cret");
+        java.util.Map<?, ?> error = (java.util.Map<?, ?>) ((java.util.Map<?, ?>) first).get("error");
+        java.util.Map<?, ?> data = (java.util.Map<?, ?>) error.get("data");
+        String taskId = (String) data.get("taskId");
+        assertTrue(taskId != null && taskId.startsWith("task-"), "必须先转异步拿到 taskId：" + first);
+
+        String status = "";
+        String detail = "";
+        for (int i = 0; i < 40; i += 1) {
+            Object poll = handler.handle(tasksGet(taskId), "Bearer s3cret");
+            if (poll instanceof java.util.Map) {
+                Object result = ((java.util.Map<?, ?>) poll).get("result");
+                if (result instanceof java.util.Map) {
+                    status = String.valueOf(((java.util.Map<?, ?>) result).get("status"));
+                    detail = String.valueOf(((java.util.Map<?, ?>) result).get("error"));
+                    if ("CANCELLED".equals(status)) {
+                        break;
+                    }
+                }
+            }
+            Thread.sleep(100L);
+        }
+        assertEquals("CANCELLED", status, "硬顶到点必须把任务落成 CANCELLED：" + detail);
+        assertTrue(detail.contains("ms 硬上限"), "取消原因必须写明硬顶：实际=" + detail);
+        assertTrue(interrupted.get(), "硬顶必须真中断工作线程——否则仍在占用生产连接");
+    }
+
     private static String tasksGet(String taskId) {
         return "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tasks/get\","
                 + "\"params\":{\"taskId\":\"" + taskId + "\"}}";
