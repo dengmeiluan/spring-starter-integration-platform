@@ -12,7 +12,7 @@
 | 要求 | 证据（门禁 · 实测） |
 |---|---|
 | 所有页面与下一步交互 ≤2s | `verify-load-budget` **33/33**（六页 1440/390 + 17 个交互；最慢「资源行→详情抽屉」207ms；实例展开 0ms、表结构 Tab 6ms）。**2.0.163 当前构建复跑 33/33**：sources 1440 415ms / 390 416ms（首屏六页 222–551ms） |
-| 详情/抽屉 ≤2s | 同上 + `verify-quotehub-embed` **31/31**（606 宿主：六页 424–586ms 就绪；实例切换 66ms / 展开 7ms / 子行抽屉 20ms）。**2.0.157 后当前 HEAD 复跑 31/31**：606 首卡/展开 13ms/抽屉 31ms/展开不跳页（cardTop 238→238） |
+| 详情/抽屉 ≤2s | 同上 + `verify-quotehub-embed` **31/31**。**2.0.166 构建复跑 31/31**：徽标 v2.0.166；六页就绪 366–471ms（sources 366ms、首件 firstTop=171）；壳内零页面滚动（sh=606/ch=606）；抽屉 13–19ms 且不推表格（222→222）；606↔720 往返 tableTop 222→222→222 |
 | 不同尺寸不抖/不闪 | `verify-jitter` 全过（尺寸往返 drift=0、开合 reversals=0；**2.0.163 当前构建复跑全过**：六页往返 drift=0，概览开合 reversals=0）；`verify-cls` 加载/交互期全 ≤0.1；`verify-breakpoints` **192/192**（2.0.163 当前构建复跑；390/768/1024/1440/1920/2560 × 六页；1024+ 档「整表横向溢出 ≤16px」，凭据/操作列回到视口；页头 47–52px） |
 | 布局对齐 | `verify-all-elements` **40/40**（当前 HEAD 复跑：亮/暗 × 390/1440 × 六页；发丝线/焦点/图标/状态点/几何对齐、同源列 worst=0px）；`audit-alignment`（脚本内计数，作为巡检） |
 | 缩减上半部说明高度 | 页头预算 64px，实测 **47–52px**（111 项断点门禁内逐档断言） |
@@ -20,6 +20,7 @@
 | 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（当前 HEAD 复跑：密度/列显隐/列宽/资源中心密度 + 两处折叠，刷新在且可逆）；`verify-narrow-table` **8/8**（390 卡片格、抽屉、控件可命中）；2.0.163 扫描态势「刷新陈旧」入口：按 `infra:resource-locator:refresh` 装配、二次确认、按钮 loading、完成后 toast 报数并重读目录（1440/390 真浏览器：入口在视口、无横向溢出）；2.0.165 补「陈旧 N」读数（30min 窗口、与刷新同口径；生产 chunk 三串文案已验） |
 | 真实交互 | `verify-clicks` **124/124**（含暗色六页、暗色抽屉无白底、reduce-motion 弹层在视口、390 横滑轨/更多筛选/列设置）。**2.0.163 当前构建复跑**：load-budget 33/33、breakpoints 192/192、clicks 124/124、narrow-table 8/8、jitter 全过 |
 | 深色与 WCAG | `verify-theme-contrast` **68/68**（34 面 × 亮暗，当前 HEAD 复跑）；`verify-dark-surfaces` **47/47**；`verify-keyboard-targets` **24/24**（首屏不抢焦、聚焦单边、≥24px、可 Tab）；`verify-reflow-zoom` **12/12**（320 重排 + 200% 缩放） |
+| MCP 端点延迟（匿名面） | 生产 2.0.166 实测 3 次：`initialize` 47/13/14ms（首含 TLS）、服务卡 15/2/1ms——远低于 2s；请求超 2s 仍按 `ASYNC_ACCEPTED`+tasks/get 续传 |
 | 页面请求可取消 | `verify-cancel` **14/14**（服务端观测连接断开 canceled≥1、换页真 abort、不误报失败）；实现：`console/src/api/request.ts` 的 navigation-abort + `readOnlyPost` |
 
 ## 2. 后端：四中心与数据面
