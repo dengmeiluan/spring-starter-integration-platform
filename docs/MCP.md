@@ -462,7 +462,7 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
 
 - `notifications/cancelled`（params.requestId）→ 立即 `Future.cancel(true)`，真停数据面工作；
   未命中如实回报（日志 `[mcp-cancelled] hit=false`）。
-- 软预算 **2s** 超时不再一刀切失败，改回 `ASYNC_ACCEPTED` + `taskId`；
+- 软预算 **2s** 超时不再一刀切失败，改回 `ASYNC_ACCEPTED` + `taskId`；**2026-11-25 起**该回执是 `error.code=-32004` 且带结构化 `error.data={asyncAccepted:true, taskId, resumeMethod:"tasks/get", hardCeilingMs}`——客户端读 `data.taskId` 续传，不要去正则抠中文 message（实测确有客户端这么做，文案一改就断）；
   用 **`tasks/get`**（params.taskId）续传：`RUNNING`（带 retryAfterMs）/ `SUCCEEDED`（带 result，
   取走即删，保留 10 分钟）/ `FAILED`·`CANCELLED`（可行动错误码）。未知或过期 taskId 回
   `NOT_FOUND` 错误，**不伪装 RUNNING**。
@@ -1007,7 +1007,7 @@ P2（审计与可观测性）与 P3（协议面补齐）已实现，行为见 §
 外部 AI 客户端把「长时间无响应」当作服务消失，会重试并放大数据面压力。MCP 面统一执行：
 
 - **2s 软预算**：`tools/call` 与 `resources/read` 的数据面执行移入受管 daemon 线程。
-  2s 内完成 → 正常返回；超过 → **`ASYNC_ACCEPTED` + `taskId`**（不阻塞客户端），后台继续。
+  2s 内完成 → 正常返回；超过 → **`ASYNC_ACCEPTED` + `taskId`**（不阻塞客户端），后台继续。回执为 `-32004`，`error.data.taskId` 是机读字段（`resumeMethod=tasks/get`、`hardCeilingMs=180000`）。
 - **续传**：`tasks/get {taskId}` 轮询 `RUNNING / SUCCEEDED / FAILED / CANCELLED`；结果保留
   **600s** 供取回；装配共享 `InfrastructureCache` 时支持「任务在 A、查询打到 B」的跨实例续传。
 - **3 分钟硬上限（180000ms）**：到点强制 `cancel(true)` 中断阻塞 IO，任务落 `CANCELLED`——

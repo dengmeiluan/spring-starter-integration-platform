@@ -120,6 +120,11 @@ class McpCancellationTest {
         assertTrue(ex.getMessage().contains("ASYNC_ACCEPTED"));
         assertTrue(ex.getMessage().contains("req-9"), "必须回传 taskId 供客户端续传");
         assertTrue(ex.getMessage().contains("180"), "必须交代硬上限秒数");
+        // 结构化补充（2026-11-25）：机读字段进 error.data，别让客户端正则抠中文
+        assertEquals(Boolean.TRUE, ex.getData().get("asyncAccepted"));
+        assertEquals("req-9", ex.getData().get("taskId"));
+        assertEquals("tasks/get", ex.getData().get("resumeMethod"));
+        assertEquals(180_000L, ex.getData().get("hardCeilingMs"));
         // 负控：不能还是旧的「服务端已取消本次执行」一刀切文案
         assertFalse(ex.getMessage().contains("服务端已取消本次执行"));
     }
@@ -168,6 +173,12 @@ class McpCancellationTest {
                 java.util.regex.Pattern.compile("taskId=(task-[a-f0-9]+)").matcher(text);
         assertTrue(matcher.find(), "回执必须带 taskId 供续传");
         String taskId = matcher.group(1);
+        // 结构化：error.data.taskId 必须与文案里的 taskId 一致（客户端据此续传，不解析中文）
+        java.util.Map<?, ?> error = (java.util.Map<?, ?>) ((java.util.Map<?, ?>) raw).get("error");
+        java.util.Map<?, ?> errorData = (java.util.Map<?, ?>) error.get("data");
+        assertEquals(taskId, errorData.get("taskId"), "error.data.taskId 缺失或与文案不一致：" + text);
+        assertEquals("tasks/get", errorData.get("resumeMethod"));
+        assertEquals(Boolean.TRUE, errorData.get("asyncAccepted"));
 
         // ② 立刻查：仍在跑（RUNNING），客户端应继续轮询而不是当失败
         Object pending = handler.handle("{\"jsonrpc\":\"2.0\",\"id\":78,\"method\":\"tasks/get\","

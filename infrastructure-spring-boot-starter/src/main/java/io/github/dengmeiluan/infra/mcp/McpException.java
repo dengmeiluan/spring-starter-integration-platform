@@ -1,17 +1,34 @@
 package io.github.dengmeiluan.infra.mcp;
 
+import java.util.Map;
+
 /** MCP/JSON-RPC 错误：携带协议错误码（-32xxx 语义见构造工厂）。 */
 public class McpException extends RuntimeException {
 
     private final int code;
+    /**
+     * 结构化补充（2026-11-25）：JSON-RPC 规范允许 error.data。给客户端**机读**字段，
+     * 不再要求从中文 message 里正则抠 taskId（实测确有客户端这么做，且解析一改就断）。
+     */
+    private final Map<String, Object> data;
 
     public McpException(int code, String message) {
+        this(code, message, null);
+    }
+
+    public McpException(int code, String message, Map<String, Object> data) {
         super(message);
         this.code = code;
+        this.data = data;
     }
 
     public int getCode() {
         return code;
+    }
+
+    /** null = 无结构化补充（绝大多数错误）；非空对象原样进 error.data。 */
+    public Map<String, Object> getData() {
+        return data;
     }
 
     public static McpException unauthorized() {
@@ -76,12 +93,17 @@ public class McpException extends RuntimeException {
      * 后台工作继续，最长 {@code hardCeilingMs} 后被强制掐断（防影响生产中间件）。
      */
     public static McpException asyncAccepted(String label, String requestId, long hardCeilingMs) {
+        java.util.LinkedHashMap<String, Object> data = new java.util.LinkedHashMap<String, Object>();
+        data.put("asyncAccepted", Boolean.TRUE);
+        data.put("taskId", requestId);
+        data.put("resumeMethod", "tasks/get");
+        data.put("hardCeilingMs", Long.valueOf(hardCeilingMs));
         return new McpException(-32004,
                 "ASYNC_ACCEPTED: " + label + " 超过 2 秒软预算，已转为异步执行"
                         + "（taskId=" + (requestId == null ? "unknown" : requestId) + "）。"
                         + "可用 notifications/cancelled(requestId) 随时取消；"
                         + "服务端最长执行 " + (hardCeilingMs / 1000L) + " 秒后强制中断，"
-                        + "不会无限占用生产连接。");
+                        + "不会无限占用生产连接。", data);
     }
 
     public static McpException actionUnsupported(String tool, String action) {

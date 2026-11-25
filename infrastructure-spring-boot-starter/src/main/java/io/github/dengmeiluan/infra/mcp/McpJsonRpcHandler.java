@@ -1363,10 +1363,16 @@ public class McpJsonRpcHandler {
         Map<String, Object> error = new LinkedHashMap<String, Object>();
         error.put("code", ex.getCode());
         error.put("message", ex.getMessage());
+        Map<String, Object> data = ex.getData() == null ? null
+                : new LinkedHashMap<String, Object>(ex.getData());
         if (ex.getCode() == McpException.RATE_LIMITED_CODE) {
-            Map<String, Object> data = new LinkedHashMap<String, Object>();
+            if (data == null) {
+                data = new LinkedHashMap<String, Object>();
+            }
             data.put("quotaCode", ex.getQuotaCode());
             data.put("retryAfter", ex.getRetryAfterSeconds());
+        }
+        if (data != null && !data.isEmpty()) {
             error.put("data", data);
         }
         Map<String, Object> response = new LinkedHashMap<String, Object>();

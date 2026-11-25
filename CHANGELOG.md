@@ -8,6 +8,15 @@
 > 元守卫、破坏自检、真机校验脚本）不占这里，见 `docs/DESIGN-SYSTEM.md` §11 与
 > `CONTRIBUTING.md` §8/§10。
 
+### 增强（2.0.151 异步回执结构化 taskId · 2026-11-25）
+
+- **`ASYNC_ACCEPTED` 的 `taskId` 只活在中文文案里**：客户端要续传只能正则抠串，文案一改就断。
+  现在 `error.data = {asyncAccepted:true, taskId, resumeMethod:"tasks/get", hardCeilingMs}`，
+  message 仍保留人话；`McpException` 新增可选 `data`（Ripple 仅限本回执，其它错误不新增字段）。
+- 单测钉住三条：`data.asyncAccepted/taskId/resumeMethod/hardCeilingMs` 齐全；端到端
+  `ASYNC_ACCEPTED → tasks/get` 的 `data.taskId` 与文案一致；取消仍走
+  `notifications/cancelled(requestId)`，硬上限 180000ms 不变。
+
 ### 增强（2.0.150 census 实例坐标与未入表产品分布 · 2026-11-25）
 
 - `census` 行内补 `instanceId`/`instanceName`（非凭据字段）：问「这条连接在哪个实例」不必再下钻。
