@@ -509,6 +509,7 @@ export function listInfrastructureConnections(params: InfrastructureConnectionQu
   // 2026-09-04 URL 过长治理：查询走 POST body（筛选维度×值集合增长不再受 URL 长度限制）
   return request.post<unknown, InfrastructureConnectionListVO>('/infrastructure/connections', params, {
     suppressGlobalError: true,
+    readOnlyPost: true,
   });
 }
 
@@ -552,6 +553,7 @@ export function fetchConnectionsPage(
   return request.post<unknown, InfrastructureConnectionListVO>('/infrastructure/connections', query, {
     signal,
     suppressGlobalError: true,
+    readOnlyPost: true,
   });
 }
 
@@ -1321,7 +1323,7 @@ export function searchInfrastructureResources(params: InfrastructureResourceQuer
   return request.post<unknown, { total: number; totalReliable?: boolean; records: InfrastructureResourceGroupVO[] }>(
     '/infrastructure/resource-locator/search',
     params,
-    { suppressGlobalError: true },
+    { suppressGlobalError: true, readOnlyPost: true },
   );
 }
 

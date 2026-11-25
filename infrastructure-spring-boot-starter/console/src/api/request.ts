@@ -17,6 +17,12 @@ declare module 'axios' {
      * 由调用方本地完成（见 api/configCenter.getConfigContent）。
      */
     rawResponse?: boolean;
+    /**
+     * 2026-11-25：POST 形态的**只读**查询（列表/检索因筛选维度超 URL 长度改用 body）。
+     * 置 true 表示「按读请求对待」，未显式给 signal 时挂到导航中断——换页即断。
+     * 写请求绝不可置此标记（写的结果不确定，不能替用户吞掉）。
+     */
+    readOnlyPost?: boolean;
   }
 }
 
@@ -106,7 +112,14 @@ request.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
-  if (!config.signal && (config.method ?? 'get').toLowerCase() === 'get') {
+  // 读查询有 GET 与 POST 双轨：`/connections` 与 `/resource-locator/search` 因筛选
+  // 维度×值集合会超 URL 长度而改用 POST body，语义仍是**纯读**。只给 GET 挂导航
+  // 中断会让这两条最重的列表查询在换页后继续跑（用户要求「页面所有请求都能取消」）。
+  // 用显式 `readOnlyPost: true` opt-in，避免把写请求也挂上「换页即断」——写的结果
+  // 不确定，不能替用户吞掉。
+  const method = (config.method ?? 'get').toLowerCase();
+  const cancelableRead = method === 'get' || (config as { readOnlyPost?: boolean }).readOnlyPost === true;
+  if (!config.signal && cancelableRead) {
     config.signal = navigationAbort.signal;
   }
   return config;

@@ -27,9 +27,26 @@ test('导航中断：只挂 GET、调用方 signal 优先、hashchange/popstate 
   assert.match(requestSource, /window\.addEventListener\('popstate', rotateNavigationAbort\);/, 'popstate 未接线');
   assert.match(
     requestSource,
-    /if \(!config\.signal && \(config\.method \?\? 'get'\)\.toLowerCase\(\) === 'get'\) \{\s*\n\s*config\.signal = navigationAbort\.signal;/,
-    '只有没传 signal 的 GET 才挂导航信号（写请求不得被自动掐）',
+    /const cancelableRead = method === 'get' \|\| \(config as \{ readOnlyPost\?: boolean \}\)\.readOnlyPost === true;/,
+    '可取消读 = GET 或显式 readOnlyPost',
   );
+  assert.match(
+    requestSource,
+    /if \(!config\.signal && cancelableRead\) \{\s*\n\s*config\.signal = navigationAbort\.signal;/,
+    '只有没传 signal 的可取消读才挂导航信号（写请求不得被自动掐）',
+  );
+});
+
+test('POST 读查询必须显式 opt-in（列表/检索因 URL 长度走 body，语义仍是读）', () => {
+  const infraApi = read('../src/api/infrastructure.ts');
+  // 不用 `<[^>]*>` 匹配泛型：`request.post<unknown, { total: number; ... }>` 里有 `>`，
+  // 正则会在泛型中途截断（2026-11-25 实测只数到 2/3）。只钉两件：条数 + 各自靠近对应端点。
+  const marked = (infraApi.match(/readOnlyPost: true/g) ?? []).length;
+  assert.equal(marked, 3, `应有三处 POST 读查询标记 readOnlyPost，实际 ${marked} 处`);
+  const nearConnections = /'\/infrastructure\/connections'[\s\S]{0,200}?readOnlyPost: true/;
+  const nearSearch = /'\/infrastructure\/resource-locator\/search'[\s\S]{0,200}?readOnlyPost: true/;
+  assert.match(infraApi, nearConnections, '连接列表 POST 读未标记 readOnlyPost');
+  assert.match(infraApi, nearSearch, '资源检索 POST 读未标记 readOnlyPost');
 });
 
 test('取消静默：取消不弹 toast，但仍 reject 且带 cancelled 标记', () => {
