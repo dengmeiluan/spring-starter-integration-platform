@@ -12,10 +12,17 @@
 - **默认关闭**（`stale-refresh-enabled=false`）；目录总闸 `resource-catalog.enabled=false` 时静默。
   调度器侧 `refresh-stale` 仍只接受 dev/qa/uat（prod/未知 fail-closed），生产写底线不变。
 - 新增 `InfrastructureStaleRefreshScheduleTest`（4 例：默认关、总闸关、按配置窗口/上限执行、单轮失败不停摆）。
+
+### 增强（2.0.163 控制台「刷新陈旧」入口 · 2026-11-25）
+
 - 控制台「扫描态势」新增「刷新陈旧」入口（持 `infra:resource-locator:refresh` 才露出）：
   二次确认后调用 `POST /resource-locator/refresh-stale`，按钮进行中 loading，完成后 toast 报
-  「已重扫 N · 成功/部分/失败」并按需重读来源目录；预览站同步了同一回执替身（示例数据上 2 条）。
+  「已重扫 N · 成功/部分/失败」并按需重读来源目录；预览站同步了同一回执替身（示例数据最旧 2 条，
+  只取示例里的测试域环境值，绝不冒充触发生产来源）。
   真实浏览器验收：1440/390 入口均在视口内、无横向溢出；点击 → 确认 → 200 → 提示文案齐全。
+- 文档守卫归位：`scanTimeline` 源码断言改为多行 JSX + `canRefresh` 权限装配；docs 顶层文档
+  11→10（清册快照迁入 `docs/audits/`，两处链接同改）；`docs/MCP.md` 动作列去 backticks
+  误判（`rows`/`environments` 是字段不是 action）。
 
 ### 增强（2.0.161 陈旧来源定向刷新 · 2026-11-25）
 
