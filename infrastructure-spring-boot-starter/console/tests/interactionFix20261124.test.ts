@@ -77,6 +77,20 @@ test('台账刷新不得把「全部 key」静默收窄成第一把 key（2026-1
     '选中 key 失效时应复位为全部 key（null），不得自动选别的 key');
 });
 
+test('暗色面扫描门禁存在且覆盖页面/抽屉/弹层/检查器（2026-11-25 全面扫描）', () => {
+  assert.ok(existsSync('scripts/verify-dark-surfaces.mjs'), '缺暗色面扫描脚本');
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.scripts['verify:dark-surfaces'], 'node scripts/verify-dark-surfaces.mjs');
+  const gate = read('scripts/verify-dark-surfaces.mjs');
+  for (const token of [
+    '暗色面无白底/不可读字/荧光边', '连接详情抽屉（全部折叠区展开）', '资源详情抽屉',
+    '平台链接-编辑抽屉', '服务配置-批量导入弹层', '资源-命令面板', 'MCP-审计行展开（排障包）',
+    'MCP-检查器-', '^记录$', '平台链接-凭据揭示态',
+  ]) {
+    assert.ok(gate.includes(token), `暗色面扫描缺覆盖：${token}`);
+  }
+});
+
 test('MCP 工具 mock 必须带 inputSchema（否则「参数定义」表整块不渲染）', () => {
   const mock = read('scripts/design-mock-data.mjs');
   const toolsBlock = /tools:\s*\[([\s\S]*?)\]\s*,\s*\n\s*\/\/ 资源面/.exec(mock);
