@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 增强（2.0.162 周期陈旧元数据刷新 · 2026-11-25）
+
+- 新增 `InfrastructureStaleRefreshSchedule`：按 `stale-refresh-fixed-delay-millis`（默认 10min）
+  周期执行「只刷旧源」——`stale-refresh-older-than-seconds`（默认 1800）判旧、
+  `stale-refresh-max-sources`（默认 5，上限 20）限量、最旧优先；退避中的失败源跳过。
+  单轮压力上界 = 每节拍最多 N 个来源各一次只读枚举，来源最迟在「来源数/N × 节拍」内刷新一轮。
+- **默认关闭**（`stale-refresh-enabled=false`）；目录总闸 `resource-catalog.enabled=false` 时静默。
+  调度器侧 `refresh-stale` 仍只接受 dev/qa/uat（prod/未知 fail-closed），生产写底线不变。
+- 新增 `InfrastructureStaleRefreshScheduleTest`（4 例：默认关、总闸关、按配置窗口/上限执行、单轮失败不停摆）。
+
 ### 增强（2.0.161 陈旧来源定向刷新 · 2026-11-25）
 
 - MCP `infra_resources.refresh-stale`（写；`dryRun=true` 只读计划）：按扫描状态只刷**元数据陈旧**的来源，

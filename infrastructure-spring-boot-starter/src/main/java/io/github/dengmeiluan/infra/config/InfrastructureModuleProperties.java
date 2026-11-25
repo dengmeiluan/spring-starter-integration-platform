@@ -277,6 +277,16 @@ public class InfrastructureModuleProperties {
         private boolean selfHealSearchProjection = false;
         /** 2026-09-14 GC 治理：结构签名未变时跳过列/索引重枚举的 TTL 秒数；<=0 关闭跳过。 */
         private int scanStructureSkipTtlSeconds = 1800;
+        /** 2026-11-25：周期「陈旧来源定向刷新」开关（默认关，宿主显式开启）。 */
+        private boolean staleRefreshEnabled = false;
+        /** 周期陈旧刷新的间隔毫秒（fixedDelay；默认 10 分钟）。 */
+        private long staleRefreshFixedDelayMillis = 600_000L;
+        /** 周期陈旧刷新首轮延迟毫秒（默认 2 分钟，避开启动高峰）。 */
+        private long staleRefreshInitialDelayMillis = 120_000L;
+        /** 周期陈旧刷新判定窗口秒数（默认 1800，范围 60–86400）。 */
+        private int staleRefreshOlderThanSeconds = 1800;
+        /** 周期陈旧刷新单轮最多来源数（默认 5，范围 1–20）。 */
+        private int staleRefreshMaxSources = 5;
         /** 2026-09-24 stale 失活批：last_seen_at 早于 N 天的目录行由维护任务置
          *  active=false（源整体下线后无人触发连续缺失失活的机制洞）。<=0 关闭。
          *  失活可自愈：源回归后重扫 upsert ON CONFLICT 刷回 active=true。 */
