@@ -3,6 +3,11 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.168 控制台陈旧口径对齐 census · 2026-11-26）
+
+- 前端「陈旧 N」参考时刻改为 `lastSuccessAt ?? lastAttemptAt`，覆盖 SUCCESS/PARTIAL/FAILED；无时刻（年龄未知）与未扫描不计——与 2.0.167 的 `fresh=(成功||PARTIAL) 且年龄≤窗口` 同一参考时刻，解决「部分/权限受限源永远显旧」。明细与悬停文案同步改为「最近一次成功（或部分/失败的最后尝试）」。
+- 单测钉住：60min 成功、60min 部分尝试=陈旧；15min/5min 不算；无时刻不计；窗口放大不再旧；行模型补 `lastAttemptAt`。console 2552/0、typecheck 0、build 通过；预览 1440/390 `陈旧 2` 可见且零横向溢出。
+
 ### 修复（2.0.167 PARTIAL 新鲜度口径 · 2026-11-26）
 
 - **PARTIAL 扫描实际刷新了数据，却被判「旧」**：写入侧只有 SUCCESS 更新 `last_success_at`，
