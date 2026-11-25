@@ -185,6 +185,12 @@
      天然基线偏移 2px——align-self:center 拉回与 stats 同中线） */
   align-self: center;
 }
+/* 2026-11-25：chips 移入读数带后，是带内的一个不可缩 flex 项——带自身可滚
+   （白名单），chips 不被压缩也不制造第二层滚动。 */
+.infrastructure-resource-locator .infra-readout-band > .infra-heading-chip-row {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
 /* 审计#3：无漂移平文此前无任何 CSS 定义——裸 span 与相邻 chip 字号/颜色/
    数字变体全不一致（12px secondary + tabular-nums 与 heading-stats 同源） */
 .infrastructure-resource-locator .infra-heading-drift-plain {

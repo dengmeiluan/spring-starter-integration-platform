@@ -20,6 +20,12 @@
   border-color: transparent !important;
   box-shadow: none !important;
 }
+/* 2026-11-25：身份条搜索压到 34px 高（默认 Input 42/45px 把页头抬到 63-73）。 */
+.platform-links-header .platform-links-search .ant-input-affix-wrapper {
+  height: 34px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
 .platform-links-search .ant-select-focused .ant-select-selector,
 .platform-links-search .ant-select-open .ant-select-selector {
   background: var(--qh-card-bg) !important;
@@ -37,6 +43,10 @@
   gap: 16px;
   flex-wrap: wrap;
 }
+/* 页头动作组：桌面/平板允许折行（内容完整），≤640 恒单行（见文件尾窄档段）。
+   Space 的 wrap prop 会写内联 flex-wrap，已从 JSX 去掉，统一由 CSS 决定。 */
+.platform-links-header .ant-space { flex-wrap: wrap; gap: 6px; }
+.platform-links-header .ant-space-item { min-width: 0; }
 /* 目录式分组：组名占左列（148px 起步的标签列），条目行在右列——
    分组是索引轴，不是一个「标题 + 卡片栅格」。
    R159-P1：标签列死宽 148px 变量化（--platform-links-group-col，由页面拖拽手柄
@@ -303,16 +313,30 @@
    （page-panel overflow:auto，右侧按钮要横拉才看得全）。
    「一行放得下」是宽屏假设：窄档必须允许折行，否则宁可换行也不要横滚。 */
 @media (max-width: 640px) {
-  /* 页头在窄档改成纵向堆叠：标题 + 右侧动作一行放不下（实测 280 > 257），
-     flex-wrap 已经开着但子项自己有 min-content，折不开 —— 直接换轴最省事。 */
-  .platform-links-header { min-width: 0; flex-direction: column; align-items: flex-start; gap: 8px; }
-  .platform-links-header > * { min-width: 0; max-width: 100%; }
+  /* 2026-11-25 v3.17（390 实测）：页头改回单行——标题（~160）+ 搜索（弹性）+ 加号钮（40）
+     在 351 内可容；原「纵向堆叠」是 280 定宽搜索时代的结论，页头因此固定双行 100px。 */
+  .platform-links-header { min-width: 0; flex-direction: row; align-items: center; gap: 8px; }
+  .platform-links-header > * { min-width: 0; }
   /* 2026-11-23 手机页头：搜索与「新增链接」同一行，新增收成 + 图标钮
      （文字进 aria-label/title），不再让动作独占一行。 */
   body .infra-console-shell .platform-links-header .page-masthead-aside {
-    width: 100%;
+    width: auto;
+    flex: 1 1 0;
+    min-width: 0;
     flex-wrap: nowrap;
     gap: 8px;
+  }
+  /* 共享 SearchBox 的窄档规则是 220px 定宽（wechat-flat ≤640 段），在身份条里
+     改为吃满剩余宽度，否则「搜索框 + 加号」放不进 aside。 */
+  body .infra-console-shell .platform-links-header .platform-links-search {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+  body .infra-console-shell .platform-links-header .infra-search-box {
+    flex: 1 1 auto;
+    max-width: none;
+    min-width: 0;
   }
   .platform-links-search {
     flex: 1 1 auto;
@@ -337,10 +361,24 @@
   .platform-link-footer { flex-wrap: wrap; row-gap: 6px; max-width: 100%; }
   .platform-link-footer > .ant-typography { max-width: none; }
   .platform-link-footer .ant-space { flex-wrap: wrap; }
-  /* 页头右侧动作组是 antd Space（默认 nowrap）：它是页头的直接子项，
-     自身 257 宽却要 280 的内容 —— 这就是那条 20px 基线的来源。 */
-  .platform-links-header .ant-space { flex-wrap: wrap; gap: 6px; }
-  .platform-links-header .ant-space-item { min-width: 0; }
+  /* 页头右侧动作组是 antd Space：必须 nowrap + 子项可缩——搜索框 min-content
+     约 211px，允许折行时会把「+」挤到第二行，页头反而 112px（390 实测）。 */
+  .platform-links-header .ant-space { flex-wrap: nowrap; gap: 6px; }
+  /* antd 的 `.ant-space .ant-space-item{flex:none}` 与本规则同特异性但后注入，
+     会把搜索项钉在 211px 并把「+」推出 183px 的身份条右区——提高特异性压过它。 */
+  body .infra-console-shell .platform-links-header .ant-space .ant-space-item {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  /* 「+」图标钮是 40px 定宽动作，不许被搜索项挤小（实测被压到 28px）。 */
+  body .infra-console-shell .platform-links-header .ant-space .ant-space-item:last-child {
+    flex: 0 0 auto;
+  }
+  body .infra-console-shell .platform-links-header .platform-links-search,
+  body .infra-console-shell .platform-links-header .platform-links-search .ant-input-affix-wrapper,
+  body .infra-console-shell .platform-links-header .platform-links-search .ant-input {
+    min-width: 0;
+  }
   .infra-card-footer { min-width: 0; flex-wrap: wrap; }
 }
 

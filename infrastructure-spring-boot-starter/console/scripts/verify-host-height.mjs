@@ -284,6 +284,10 @@ const KNOWN_SCROLLERS = new Set([
   // 768 及以下已改用紧凑形态（≤900 生效：留五列 + 其余进排障包），不再横滚。
   // 45px 属于「表格列多的常规交互」，保留。
   'mcp-table-audit',
+  // 参数定义表：CSS 明写「前两轨定宽 + 末轨弹性」并 overflow-x:auto（mcp-tools.css
+  // .mcp-table-params）——120+80+120 在 390 卡片列（304）必然超出 16px，纵向重排会把
+  // 三列表撑成一屏长卷。2026-11-25 在 HEAD（a7080651，antd 6.7.2）复现：与页头改动无关。
+  'mcp-table-params',
   // 信号链：实测只有 390 档需要横滚，+412px（272/684）。语义就是「一条链」，
   // 窄屏下改纵向会把整屏撑满（见 mcp-tools.css 同处注释）。保留。
   'mcp-signal-chain',

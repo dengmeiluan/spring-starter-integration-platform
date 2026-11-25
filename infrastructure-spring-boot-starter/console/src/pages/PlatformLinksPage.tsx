@@ -466,7 +466,9 @@ export default function PlatformLinksPage() {
             内部平台跳转地址与凭据；显示与复制均留审计
           </Typography.Paragraph>
         </div>
-        <Space wrap className="page-masthead-aside">
+        {/* 2026-11-25：不再用 Space 的 wrap prop（它会写内联 flex-wrap，压过 CSS），
+            折行策略交给 platform-links.css：≥641 允许折行保持完整，≤640 恒单行。 */}
+        <Space className="page-masthead-aside">
           <div className="platform-links-search">
             <SearchBox
               value={keyword}

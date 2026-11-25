@@ -28,6 +28,7 @@ const CDP_HOST = process.env.CDP_HOST || '127.0.0.1';
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 const PREVIEW_PORT = Number(process.env.PREVIEW_PORT || 8892);
 const BASE = `http://${CDP_HOST}:${PREVIEW_PORT}/index.html`;
+const ROUTES = ['connections', 'resource-locator', 'platform-links', 'sources', 'config-center', 'mcp'];
 const SIZES = [
   { w: 390, h: 844, name: '390' },
   { w: 768, h: 1024, name: '768' },
@@ -82,11 +83,13 @@ await send('Page.navigate', { url: `${BASE}?bp=0#/connections` });
 await sleep(1200);
 await evalJs(`localStorage.setItem('quote-hub-admin-auth', JSON.stringify({ state: { token: 'bp-check' }, version: 0 }))`);
 
-console.log('=== 断点矩阵：连接页表格 / 抽屉 / 页头 ===');
+console.log('=== 断点矩阵：六页 × 390/768/1024/1440 ===');
 
+for (const route of ROUTES) {
 for (const size of SIZES) {
+  const tag = `${route}@${size.name}`;
   await send('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: `${BASE}?bp=${size.name}-${Date.now()}#/connections` });
+  await send('Page.navigate', { url: `${BASE}?bp=${route}-${size.name}-${Date.now()}#/${route}` });
 
   let rows = 0;
   for (let i = 0; i < 40; i += 1) {
@@ -94,11 +97,15 @@ for (const size of SIZES) {
     rows = Number(await evalJs(`document.querySelectorAll('tbody tr.ant-table-row').length`) || 0);
     if (rows > 0) break;
   }
-  record(`${size.name} 渲染出行`, rows > 0, `rows=${rows}`);
+  const contentLen = Number(await evalJs(`((document.querySelector('.infra-console-body') || document.body).innerText || '').trim().length`) || 0);
+  const hasTableBox = Boolean(await evalJs(`!!document.querySelector('.ant-table-content, .ant-table-body')`));
+  record(`${tag} 页面渲染内容`, contentLen > 40, `len=${contentLen} rows=${rows} table=${hasTableBox}`);
 
   const base = await evalJs(`(() => {
     const doc = document.documentElement;
-    const header = document.querySelector('.admin-header, .infra-console-header, header');
+    // 壳层页头真实类名是 .page-masthead；不要用裸 header（会命中页面卡片的 header，
+    // 实测 67/89/79px 全是错对象——记忆里的「Unscoped element selectors leak」）
+    const header = document.querySelector('.page-masthead');
     const headerRect = header ? header.getBoundingClientRect() : null;
     const box = document.querySelector('.ant-table-content, .ant-table-body');
     return {
@@ -108,8 +115,8 @@ for (const size of SIZES) {
       vw: window.innerWidth,
     };
   })()`);
-  record(`${size.name} 整页无横向溢出`, Boolean(base) && base.docOverflow <= 1, `docOverflow=${base?.docOverflow}`);
-  record(`${size.name} 页头高度 ≤ ${HEADER_BUDGET}px`,
+  record(`${tag} 整页无横向溢出`, Boolean(base) && base.docOverflow <= 1, `docOverflow=${base?.docOverflow}`);
+  record(`${tag} 页头高度 ≤ ${HEADER_BUDGET}px`,
     base?.headerH !== null && base?.headerH !== undefined && base.headerH <= HEADER_BUDGET,
     `headerH=${base?.headerH ?? 'n/a'}`);
 
@@ -146,18 +153,18 @@ for (const size of SIZES) {
       await evalJs(`(() => { const b = document.querySelector('.ant-table-content, .ant-table-body'); b.scrollLeft = b.scrollWidth; return true; })()`);
       await sleep(300);
       const atEnd = await measure();
-      record(`${size.name} 横向溢出时滚到末尾无右越界`,
+      record(`${tag} 横向溢出时滚到末尾无右越界`,
         Boolean(atEnd) && atEnd.rightOutside === 0,
         atEnd ? `右越界 ${atEnd.rightOutside}/${atEnd.total} maxRight=${atEnd.maxRight} vw=${atEnd.vw} scrollMax=${scrollInfo.scrollMax}` : '无单元格');
       await evalJs(`(() => { const b = document.querySelector('.ant-table-content, .ant-table-body'); b.scrollLeft = 0; return true; })()`);
       await sleep(300);
       const atStart = await measure();
-      record(`${size.name} 负控：滚回起点无左越界`,
+      record(`${tag} 负控：滚回起点无左越界`,
         Boolean(atStart) && atStart.leftOutside === 0,
         atStart ? `左越界 ${atStart.leftOutside}/${atStart.total} minLeft=${atStart.minLeft}` : '无单元格');
     } else {
       const plain = await measure();
-      record(`${size.name} 无横向溢出时单元格完整在视口内`,
+      record(`${tag} 无横向溢出时单元格完整在视口内`,
         Boolean(plain) && plain.rightOutside === 0 && plain.leftOutside === 0,
         plain ? `右越界 ${plain.rightOutside} 左越界 ${plain.leftOutside}/${plain.total}` : '无单元格');
     }
@@ -188,9 +195,11 @@ for (const size of SIZES) {
       if (drawer) break;
     }
   }
-  record(`${size.name} 点首行打开抽屉`, Boolean(drawer), drawer ? `rect=${drawer.l},${drawer.t}→${drawer.r},${drawer.b}` : '未打开');
+  if (rows > 0) {
+    record(`${tag} 点首行打开抽屉`, Boolean(drawer), drawer ? `rect=${drawer.l},${drawer.t}→${drawer.r},${drawer.b}` : '未打开');
+  }
   if (drawer) {
-    record(`${size.name} 抽屉四边在视口内`,
+    record(`${tag} 抽屉四边在视口内`,
       drawer.l >= -1 && drawer.t >= -1 && drawer.r <= drawer.vw + 1 && drawer.b <= drawer.vh + 1,
       `l=${drawer.l} t=${drawer.t} r=${drawer.r} b=${drawer.b} vp=${drawer.vw}x${drawer.vh}`);
 
@@ -201,21 +210,27 @@ for (const size of SIZES) {
         .filter((b) => b.getClientRects().length && ((b.innerText || '').trim().length > 0))
         .map((b) => {
           const r = b.getBoundingClientRect();
-          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          // 只把**完整在视口内**的控件纳入「必须点得到」：抽屉可滚动，底部控件本就
+          // 需滚动才可见；只露出一角的按钮取证点会落到视口外（实测 y=764/768 假红）。
+          const fullyVisible = r.top >= -1 && r.bottom <= innerHeight + 1
+            && r.left >= -1 && r.right <= innerWidth + 1;
+          const hit = fullyVisible ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
           return {
             text: (b.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 12),
+            fullyVisible,
             hitSelf: Boolean(hit) && (hit === b || b.contains(hit)),
-            inViewport: r.left >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
           };
         });
     })()`);
     const list = Array.isArray(controls) ? controls : [];
-    const bad = list.filter((c) => !c.hitSelf || !c.inViewport);
-    record(`${size.name} 抽屉控件 ≥3 且全部可命中`, list.length >= 3 && bad.length === 0,
-      bad.length ? JSON.stringify(bad.slice(0, 3)) : `${list.length}/${list.length}`);
+    const visibleList = list.filter((c) => c.fullyVisible);
+    const bad = visibleList.filter((c) => !c.hitSelf);
+    record(`${tag} 抽屉视口内控件 ≥3 且全部可命中`, visibleList.length >= 3 && bad.length === 0,
+      bad.length ? JSON.stringify(bad.slice(0, 3)) : `${visibleList.length}/${visibleList.length}（共 ${list.length}，滚动区外不计）`);
     await evalJs(`(() => { const btn = document.querySelector('.ant-drawer-close'); if (btn) btn.click(); return true; })()`);
     await sleep(400);
   }
+}
 }
 
 const failed = results.filter((r) => !r.ok);

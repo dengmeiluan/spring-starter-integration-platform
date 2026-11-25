@@ -4097,8 +4097,126 @@ const readoutHints = {
               </span>
             </Tooltip>
           ) : null}
-          {/* 2026-09-03 统计行并入标题行：家族筛选 chips 右置（与 stats 同簇）——
-              独立统计行删除，表格区再 +30px；窄屏 flex-wrap 自动换行降级 */}
+        </div>
+      </header>
+
+      {/* 坐标台（2026-11-13）：读数带——与连接中心同一条横向带、同一套量级。
+          左 = 四格读数（逻辑资源 / 物理成员 / 来源 / 结构漂移），右 = 目录更新时间。
+          失败/未就绪时读数是「—」不是 0：0 是一个结论（这里没有资源），「—」才是实情
+          （没拿到/还没扫）。假零比空白更危险——它看起来像数据。 */}
+      {/* 2026-11-19：断网实测（刷新时请求失败）此页**没有任何提示**——顶部继续显示上一次的
+          统计与列表，用户点了「刷新」看不出发生了什么。出口是下方插槽里那条 kind-aware
+          错误条（原因 + 重试/前往连接中心）；此处不再叠第二条同义横幅。 */}
+      {readoutCollapsed ? null : (
+        <>
+        <section className="infra-readout-band" aria-label="目录读数">
+        <div className="infra-readout-cell" title={readoutHints.logical ?? undefined}>
+          <span className="infra-readout-value">{readoutValue(total)}</span>
+          <span className="infra-readout-label">逻辑资源</span>
+        </div>
+        <div className="infra-readout-cell" title={readoutHints.physical ?? undefined}>
+          <span className="infra-readout-value">{readoutValue(physicalTotal)}</span>
+          <span className="infra-readout-label">本页物理成员</span>
+        </div>
+        {/*
+          2026-11-18：后端 `catalog-stats` 没有 sourceCounts 这一维，这里改用**已有的**来源声明接口
+          （`/resource-locator/sources`，页面本来就加载到 `sourceDescriptors`），它带
+          `sourceLabel` 与 `itemCount`——比硬凑一个后端新维度更省、也更准。
+          没有来源声明时显示「—」并说明原因，绝不给假零。
+        */}
+        {sourceDescriptors.length > 0 ? (
+          <Popover
+            trigger="click"
+            placement="bottomLeft"
+            title={`按来源筛选（共 ${sourceDescriptors.length} 个）`}
+            content={(
+              /*
+               * 2026-11-18：实测这里有 308 个来源，此前一次性铺进弹层——
+               * 既滚不到底也没有检索，"信息多到无法用"正是用户最初的抱怨形态。
+               * 现在：顶部可筛 + 默认只列 12 条 + 显示更多（分批 20）。
+               */
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 320 }}>
+                <Input
+                  allowClear
+                  size="small"
+                  placeholder="按来源名 / 环境 / 区域搜索"
+                  value={sourceFilter}
+                  onChange={(event) => { setSourceFilter(event.target.value); setSourceReveal(SOURCE_REVEAL_STEP); }}
+                />
+                <Space direction="vertical" size={2}>
+                  {sourceListForPopover.visible.map((source) => (
+                    <Button
+                      key={source.sourceId}
+                      type="text"
+                      size="small"
+                      block
+                      style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}
+                      onClick={() => updateFilter('sourceIds', [source.sourceId])}
+                    >
+                      <span>{source.sourceLabel}</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>{source.itemCount.toLocaleString()}</span>
+                    </Button>
+                  ))}
+                </Space>
+                {sourceListForPopover.remaining > 0 ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => setSourceReveal((prev) => prev + SOURCE_REVEAL_STEP)}
+                  >
+                    显示更多（还有 {sourceListForPopover.remaining} 个）
+                  </Button>
+                ) : null}
+                {sourceListForPopover.total === 0 ? (
+                  <Typography.Text type="secondary">没有匹配的来源</Typography.Text>
+                ) : null}
+              </div>
+            )}
+          >
+            <div
+              className="infra-readout-cell infra-readout-cell--action"
+              role="button"
+              tabIndex={0}
+              aria-label={`共 ${sourceDescriptors.length} 个来源，点击查看各来源的资源数`}
+              title="点击查看各来源的资源数，并可一键按来源筛选"
+            >
+              <span className="infra-readout-value">{sourceDescriptors.length.toLocaleString()}</span>
+              <span className="infra-readout-label">来源</span>
+            </div>
+          </Popover>
+        ) : (
+          <div className="infra-readout-cell" title={readoutHints.source ?? '来源不可用'}>
+            <span className="infra-readout-value">—</span>
+            <span className="infra-readout-label">来源</span>
+          </div>
+        )}
+        {/*
+          2026-11-18：「结构漂移 N」此前是纯数字——读得到、动不了（用户想看是哪 N 个必须自己去下方筛选器里选）。
+          这里把它变成可点：与摘要行的漂移 chip 同一个动作（toggle STRUCTURE_DRIFT 筛选），
+          并有 aria-pressed 与选中态样式，点了再点即取消。
+          用 div+role=button 而非 <button>：沿用 .infra-readout-cell 既有样式，不加一条 CSS。
+        */}
+        <div
+          className={`infra-readout-cell infra-readout-cell--action${hasDrift && !readoutUnknown ? ' is-warn' : ''}${driftChipActive ? ' is-active' : ''}`}
+          role="button"
+          tabIndex={0}
+          aria-pressed={driftChipActive}
+          aria-label={`只看结构漂移的资源（${driftCount} 个）`}
+          title={readoutUnknown ? (readoutHints.drift ?? "结构漂移不可用") : "点击只看结构漂移的资源；再点取消"}
+          onClick={() => updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT'])}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT']);
+            }
+          }}
+        >
+          <span className="infra-readout-value">{readoutValue(driftCount)}</span>
+          <span className="infra-readout-label">结构漂移</span>
+        </div>
+          {/* 2026-11-25：chips 从身份条移入读数带——身份条只留标题/覆盖度/动作；
+              读数带本就是白名单内的可滚统计带，chips 是筛选动作，与读数同簇更合理。
+              平板档不再出现「页头内层横滚」（reachability 判据：溢出应就地解决） */}
           <span className="infra-heading-chip-row">
             {(catalogStats?.sourceCounts?.length || 0) > 1 ? (
               <Popover
@@ -4240,123 +4358,6 @@ const readoutHints = {
               </Popover>
             ) : null}
           </span>
-        </div>
-      </header>
-
-      {/* 坐标台（2026-11-13）：读数带——与连接中心同一条横向带、同一套量级。
-          左 = 四格读数（逻辑资源 / 物理成员 / 来源 / 结构漂移），右 = 目录更新时间。
-          失败/未就绪时读数是「—」不是 0：0 是一个结论（这里没有资源），「—」才是实情
-          （没拿到/还没扫）。假零比空白更危险——它看起来像数据。 */}
-      {/* 2026-11-19：断网实测（刷新时请求失败）此页**没有任何提示**——顶部继续显示上一次的
-          统计与列表，用户点了「刷新」看不出发生了什么。出口是下方插槽里那条 kind-aware
-          错误条（原因 + 重试/前往连接中心）；此处不再叠第二条同义横幅。 */}
-      {readoutCollapsed ? null : (
-        <>
-        <section className="infra-readout-band" aria-label="目录读数">
-        <div className="infra-readout-cell" title={readoutHints.logical ?? undefined}>
-          <span className="infra-readout-value">{readoutValue(total)}</span>
-          <span className="infra-readout-label">逻辑资源</span>
-        </div>
-        <div className="infra-readout-cell" title={readoutHints.physical ?? undefined}>
-          <span className="infra-readout-value">{readoutValue(physicalTotal)}</span>
-          <span className="infra-readout-label">本页物理成员</span>
-        </div>
-        {/*
-          2026-11-18：后端 `catalog-stats` 没有 sourceCounts 这一维，这里改用**已有的**来源声明接口
-          （`/resource-locator/sources`，页面本来就加载到 `sourceDescriptors`），它带
-          `sourceLabel` 与 `itemCount`——比硬凑一个后端新维度更省、也更准。
-          没有来源声明时显示「—」并说明原因，绝不给假零。
-        */}
-        {sourceDescriptors.length > 0 ? (
-          <Popover
-            trigger="click"
-            placement="bottomLeft"
-            title={`按来源筛选（共 ${sourceDescriptors.length} 个）`}
-            content={(
-              /*
-               * 2026-11-18：实测这里有 308 个来源，此前一次性铺进弹层——
-               * 既滚不到底也没有检索，"信息多到无法用"正是用户最初的抱怨形态。
-               * 现在：顶部可筛 + 默认只列 12 条 + 显示更多（分批 20）。
-               */
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 320 }}>
-                <Input
-                  allowClear
-                  size="small"
-                  placeholder="按来源名 / 环境 / 区域搜索"
-                  value={sourceFilter}
-                  onChange={(event) => { setSourceFilter(event.target.value); setSourceReveal(SOURCE_REVEAL_STEP); }}
-                />
-                <Space direction="vertical" size={2}>
-                  {sourceListForPopover.visible.map((source) => (
-                    <Button
-                      key={source.sourceId}
-                      type="text"
-                      size="small"
-                      block
-                      style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}
-                      onClick={() => updateFilter('sourceIds', [source.sourceId])}
-                    >
-                      <span>{source.sourceLabel}</span>
-                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>{source.itemCount.toLocaleString()}</span>
-                    </Button>
-                  ))}
-                </Space>
-                {sourceListForPopover.remaining > 0 ? (
-                  <Button
-                    type="link"
-                    size="small"
-                    onClick={() => setSourceReveal((prev) => prev + SOURCE_REVEAL_STEP)}
-                  >
-                    显示更多（还有 {sourceListForPopover.remaining} 个）
-                  </Button>
-                ) : null}
-                {sourceListForPopover.total === 0 ? (
-                  <Typography.Text type="secondary">没有匹配的来源</Typography.Text>
-                ) : null}
-              </div>
-            )}
-          >
-            <div
-              className="infra-readout-cell infra-readout-cell--action"
-              role="button"
-              tabIndex={0}
-              aria-label={`共 ${sourceDescriptors.length} 个来源，点击查看各来源的资源数`}
-              title="点击查看各来源的资源数，并可一键按来源筛选"
-            >
-              <span className="infra-readout-value">{sourceDescriptors.length.toLocaleString()}</span>
-              <span className="infra-readout-label">来源</span>
-            </div>
-          </Popover>
-        ) : (
-          <div className="infra-readout-cell" title={readoutHints.source ?? '来源不可用'}>
-            <span className="infra-readout-value">—</span>
-            <span className="infra-readout-label">来源</span>
-          </div>
-        )}
-        {/*
-          2026-11-18：「结构漂移 N」此前是纯数字——读得到、动不了（用户想看是哪 N 个必须自己去下方筛选器里选）。
-          这里把它变成可点：与摘要行的漂移 chip 同一个动作（toggle STRUCTURE_DRIFT 筛选），
-          并有 aria-pressed 与选中态样式，点了再点即取消。
-          用 div+role=button 而非 <button>：沿用 .infra-readout-cell 既有样式，不加一条 CSS。
-        */}
-        <div
-          className={`infra-readout-cell infra-readout-cell--action${hasDrift && !readoutUnknown ? ' is-warn' : ''}${driftChipActive ? ' is-active' : ''}`}
-          role="button"
-          tabIndex={0}
-          aria-pressed={driftChipActive}
-          aria-label={`只看结构漂移的资源（${driftCount} 个）`}
-          title={readoutUnknown ? (readoutHints.drift ?? "结构漂移不可用") : "点击只看结构漂移的资源；再点取消"}
-          onClick={() => updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT'])}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              updateFilter('structureStatuses', driftChipActive ? [] : ['STRUCTURE_DRIFT']);
-            }
-          }}
-        >
-          <span className="infra-readout-value">{readoutValue(driftCount)}</span>
-          <span className="infra-readout-label">结构漂移</span>
-        </div>
         <span className="infra-readout-note">{catalogUpdatedAtShort}</span>
       </section>
       {/* 波7 K5：规模分布横条（memberHistogram）——缺席时整区隐藏而非「后端未提供」

@@ -896,9 +896,11 @@ body .infra-console-shell .infra-tabbar-label {
   body .infra-console-shell .page-panel {
     padding: 0 16px 16px;
   }
+  /* 2026-11-25 v3.17（768/1024 实测）：页头上下内边距 16/12 比桌面档（8/8）多出
+     10px，身份条不装说明文——收到 10/8，页头净高回到 ~49px。 */
   body .infra-console-shell .page-masthead {
-    margin: 0 -16px 16px;
-    padding: 16px 16px 12px;
+    margin: 0 -16px 8px;
+    padding: 10px 16px 8px;
   }
   /* 2026-11-23 v3.2（768 实测）：MCP 页头右簇 652px + 标题 140px > 696px，
      main 被压成 0 宽、标题叠出容器。标题保底自身宽，右簇可收缩横滑——
@@ -906,24 +908,15 @@ body .infra-console-shell .infra-tabbar-label {
   body .infra-console-shell .page-masthead-main {
     flex: 0 0 auto;
   }
-  /* 2026-11-23 v3.7（768 实测）：identity 右簇必须**单行横滑**。两个坑都要堵：
-     ① 只给容器 overflow-x 不够——内容 white-space: normal 会先换行，横滑永不触发；
-     ② 只加 white-space: nowrap 也不够——aside 基础规则是 flex-wrap: wrap
-        （polish.css），flex 子项照样折行（实测页头 105→91 仍非单行）。
-     两者齐备后 aside 18px、页头 91→58（单行）。 */
-  /* 2026-11-23 v3.7（768 实测，三案对比后定稿）：全局规则（L185）是
-     `flex-wrap: nowrap` + `flex: 0 0 auto`，aside 内容在 768 溢出到 1072（容器右 737）。
-     试过三个方案并逐个实拍：
-       ① 硬裁（无 overflow）——「搜索引」半截，最差；
-       ② 横滑 + 隐滚动条——桌面没有触摸手势，仍像被裁；
-       ③ **折行（本方案）**——信息完整、不裁不淡，代价是页头 58→91。
-     只读元信息的完整性优先于这 33px：宁可多一行，也不给半截词。
-     另：`resource-locator.css` 的竖排断点已从 ≤900 收到 ≤640，页头不再
-     main/aside 上下堆叠（768 实测 105→91）。 */
+  /* 2026-11-25 v3.17（768/1024 实测）：v3.7「折行不裁词」让页头 89px，与「上半部分
+     元信息不占高」相抵。身份条只留标题 + 覆盖度 + 动作；统计 chips 已移入读数带
+     （白名单可滚带），页头恒单行。aside 带 overflow 兜底，641px 极端档不硬裁。 */
   body .infra-console-shell .page-masthead-aside {
     flex: 0 1 auto;
     min-width: 0;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
   }
   /* 2026-11-24 v3.15（768 实测）：分类 chips 行四个子项（segmented 457 + 复制 110 +
      命令面板 66 + 常用视图 66）装不进 649，折成 2 行（62px）。segmented 本身就是
@@ -981,22 +974,27 @@ body .infra-console-shell .infra-tabbar-label {
     padding: 8px 12px;
     min-height: 0;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 6px 8px;
+    /* v3.17：身份条恒单行。main 保底自身宽（标题不缩），aside 吃剩余宽度内横滑；
+       以前 flex-wrap:wrap 让动作簇落到第二行，每页白送 26-47px。 */
+    flex-wrap: nowrap;
+    gap: 8px;
     background: var(--qh-header-bg);
   }
+  /* 2026-11-25 v3.17（390 实测）：v3.2 让 main 占满整行、aside 落到第二行——所有页
+     页头固定两行（67-100px）。改为**单行**：标题不收缩，动作簇吃剩余宽度并横滑
+     （390 是触屏）；平台链接的搜索框在 platform-links.css ≤640 段同步改弹性。 */
   body .infra-console-shell .page-masthead-main {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-    flex: 1 1 100%;
-    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
   }
-  /* 窄档动作/统计独占下一行：和标题同挤一行会把「目录口径」裁成「目录…」。
-     2026-11-23 v3.2：一行内横滑（签发/客户端/端点/自检或页面动作），
-     不再 wrap 成两行白送 40px。 */
   body .infra-console-shell .page-masthead-aside {
-    width: 100%;
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: 8px;
