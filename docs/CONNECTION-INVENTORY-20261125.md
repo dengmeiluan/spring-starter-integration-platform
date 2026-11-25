@@ -13,10 +13,15 @@ mindmap
       prod 连接 115（有资源 104 / 零 11）
     资源生成
       有资源 304
-      零资源 25(需复核扫描覆盖)
+      零资源 25 = UNKNOWN 21(无扫描器) + ZERO 4(计数为0)
       反查不可得 0
-      资源行合计 1303751
+      资源行合计 1303870
       related p50/p95/max 76/279/813ms
+      census 全环境 329 行 399ms
+    元数据组成 七组
+      七组齐全 308/329
+      缺失只在端点/资源反查 21(无扫描器产品)
+      身份/坐标/环境/健康/凭据 0 缺失
     按产品
       REDIS 72
       KAFKA 66
@@ -67,9 +72,27 @@ mindmap
 **零资源结论（25 条）**：
 - **测试域 14 条全部**属于没有资源扫描器/资源模型的产品（CANAL 2 / DINGTALK 2 / KETTLEPACK 2 / ORACLE 2 / OSS 4 / SQLSERVER 2）
   —— 连接能解析，但没有可发现的资源类型，不是漏扫。
-- **生产 11 条未探测**（含 `es_innodealing/es_intl/es_onshore` 与 `rocketmq_intl`）：
-  按底线本次没对生产做资源反查；需获授权后再核。
+- **生产 11 条**：2026-11-25 2.0.155 起已按**目录只读**（物化计数表，不探测生产中间件）扫描；
+  其中 **7 条无扫描器**（CANAL/DINGTALK/KETTLEPACK/ORACLE/OSS×2/SQLSERVER 各 1）、
+  **4 条计数表明确为 0**（`es_innodealing`、`es_intl`、`es_onshore`、`rocketmq_intl`）——这 4 条需核实来源扫描覆盖。
 - **ORACLE / SQLSERVER 是数据库却没有登记扫描来源——真实覆盖缺口，值得补源。**
+
+## 逐连接元数据组成与资源生成（2026-11-25 · 2.0.155 全环境目录只读）
+
+本次用只读 key（VIEWER / allow-write=false / `credentialScope=endpoint` / 环境 qa+uat+prod）一次拉齐
+`infra_connections.list`（329 行 / 1.3s，48 字段）与 `infra_connections.census`（329 行 / 399ms）：
+**生产行只读目录表，不探测生产中间件**；key 用后已吊销，快照不含任何凭据明文。
+
+| 口径 | 结果 |
+|---|---|
+| census 全环境 | `scanned=329`（qa 108 / uat 106 / prod 115）、`withResources=304`、`ZERO=4`、`UNKNOWN=21`、`resourceRows=1,303,870` |
+| 与「反查无行 25」对账 | **25 = 21 UNKNOWN（无扫描器）+ 4 ZERO（计数表明确为 0）**，两条口径闭合 |
+| 可达性 | `reachable=170` / `unreachable=31` / `neverVerified=128`（128 含全部 115 条生产：底线只读目录、不做连通校验） |
+| 七组元数据组成 | **308/329 七组齐全**；21 条缺失仅落在「端点、资源反查」——即无扫描器产品，**身份/配置坐标/环境来源/健康验证/凭据态 0 缺失** |
+| 产物 | Excel 新增「逐连接元数据组成」「资源生成核对」「元数据组成汇总」三张表；原始快照 `D:/idea_project/connection-inventory/inventory_raw_20261125.json` |
+
+产物对照：`D:/idea_project/connection-inventory/连接资源清册_全环境_20261125.xlsx`
+（逐连接行含七组勾选、资源数、生成状态、可达/连通/健康/最近校验）。
 
 **不可达 31 条归因**（测试域只读校验结果）：
 
