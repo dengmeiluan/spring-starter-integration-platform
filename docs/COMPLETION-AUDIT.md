@@ -17,7 +17,7 @@
 | 缩减上半部说明高度 | 页头预算 64px，实测 **47–52px**（111 项断点门禁内逐档断言） |
 | 「负责人」列 | 资源主表已移除（`resourceColumns.tsx` 2026-11-23 裁决，注释在案）；详情抽屉仍可查看/编辑（功能保留，不占表宽） |
 | 可展示/隐藏/伸缩/折叠/设置 | `verify-prefs` 全过（密度/列显隐/列宽/两处折叠，刷新在且可逆）；`verify-narrow-table` 8/8（390 卡片格、抽屉、控件可命中） |
-| 真实交互 | `verify-clicks` **124/124**（含暗色六页、暗色抽屉无白底、reduce-motion 弹层在视口、390 横滑轨/更多筛选/列设置） |
+| 真实交互 | `verify-clicks` **124/124**（含暗色六页、暗色抽屉无白底、reduce-motion 弹层在视口、390 横滑轨/更多筛选/列设置）。**当前 HEAD（含 cca24901）clean worktree 复跑**：load-budget 33/33（全部 ≤2s）、breakpoints 181/181、clicks 124/124 |
 | 深色与 WCAG | `verify-theme-contrast` **68/68**（34 面 × 亮暗）；`verify-dark-surfaces` **47/47**；`verify-keyboard-targets` **24/24**（首屏不抢焦、聚焦单边、≥24px、可 Tab）；`verify-reflow-zoom` **12/12**（320 重排 + 200% 缩放） |
 | 页面请求可取消 | `verify-cancel` **14/14**（服务端观测连接断开 canceled≥1、换页真 abort、不误报失败）；实现：`console/src/api/request.ts` 的 navigation-abort + `readOnlyPost` |
 
@@ -28,7 +28,7 @@
 | 连接中心 | 目录 329（qa108/uat106/prod115）；`census` 214 行作用域内 **293ms**；实例聚合 32 组；`related` p50 76ms/p95 279ms/max 813ms |
 | 资源中心 | 投影 48,074 组（qa 关键词样本 total=48,074）；`table-metadata` columns=10/indexes=1/estimatedRows=10（`information_schema.TABLE_ROWS`，null=不可得）；`sources` 308 条 |
 | 配置中心 | 生产可用：`list-namespaces` 38ms、`list-configs(qa)` 50 条 56ms；`diff(qa↔uat)` **159ms**（paired=true/changed=1） |
-| 平台链接 / MCP 平台 | 六页门禁与宿主闭环覆盖；MCP 工具册/提示词/资源/模板/服务卡均有契约测试 |
+| 平台链接 / MCP 平台 | 六页门禁与宿主闭环覆盖；MCP 工具册/提示词/资源/模板/服务卡均有契约测试。2.0.156 部署后生产复跑 `verify-host-mcp-closure` **19/19（SKIP 1，环境事实）**，最慢 125ms |
 | 生产只读底线 | 写动作在 MCP 层被拒（宿主闭环负控 32ms `FORBIDDEN: 写操作未授权`）；`dbx-config` 永不含密码；生产内容读取受 §3 作用域与授权约束 |
 
 ## 3. MCP：问题→能力、取消/续传、桥模式
