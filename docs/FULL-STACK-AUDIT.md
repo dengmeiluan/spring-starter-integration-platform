@@ -223,6 +223,15 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | 为什么没继续做连接复用 | 进程内长驻 Admin 客户端要处理「凭据轮换/集群切换/连接泄漏」三类生命周期问题，属于有风险的架构改动；而当前行为**已符合用户要的兜底形态**——超 2s 转 `ASYNC_ACCEPTED + taskId`，客户端走 `tasks/get` 续传，不阻塞、可取消、180s 硬上限。把「偶发 2.1s 转异步」当故障、用连接池去赌，收益不如风险。若后续要压到稳定 <1s，正确做法是**按连接维度的 Admin 客户端池 + 显式失效钩子**，需单独一轮设计与压测。 |
 | 回归 | 服务卡版本仍 `2.0.140.RELEASE`（§0.12 的诚实化在链上）；临时只读 key 验后移除（`.env` 142 行、key 行 0）、旧 token 回 `-32001`、隧道关闭。 |
 
+## 0.15 第十一批：门禁在 Windows 上静默空转（2026-11-25）
+
+| 项 | 内容 |
+|---|---|
+| 缺陷 | `npm run verify:mcp-ban` 的 script 是 `"MCP_GUARD_BITE=1 node --test tests/mcpProductionBanBites.test.ts"`——`KEY=value cmd` 是 **POSIX 语法**，Windows `cmd.exe` 报 `'MCP_GUARD_BITE' 不是内部或外部命令`。该门禁是**生产写禁令**的对抗测试（拆掉护栏必须变红），在本机主力平台从来没执行过。 |
+| 为什么危险 | 门禁红是噪音，门禁**跑不起来**是假绿——它静默地什么都没验，而人看到「命令存在」会以为覆盖了。 |
+| 修法 | 新增 `scripts/mcp-production-ban.mjs`：Node 里设 `process.env` 再 `spawnSync`，两平台一致；package.json 指向它。 |
+| 验证 | `npm run verify:mcp-ban` → **4/4**，含「拆掉护栏 → E2E 必须变红」的真 mvn 负控（36s）、生产写/空环境/未知环境三条路径。脚本索引重建 74 个（0 缺头注释）。 |
+
 ## 1. 本轮已修复
 
 | 级别 | 问题 | 处置 |
