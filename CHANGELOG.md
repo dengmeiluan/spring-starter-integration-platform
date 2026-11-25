@@ -21,6 +21,18 @@
   注入旧规则后弹层必须越界（实测 x=-7640），撤除后恢复 x=104。390 输入聚焦防抖与
   safe-area 基线沿用 2.0.131。
 
+### 新增/修复（2.0.141 stdio 桥/EXE 退出崩溃 · 2026-11-25）
+
+- **Windows EXE 模式退出即崩溃**：MCP 客户端关 stdin 后，桥调 `process.exit(0)`，
+  与 undici keep-alive 套接字的收尾撞车，触发 libuv 断言
+  `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c, line 76`。
+  用户看到的是一闪而过的崩溃而不是「正常结束」。修法两条：① 桥的 HTTP 请求改
+  `connection: close`（stdio 桥调用频率低，复用收益远小于风险）；
+  ② 退出改为「事件循环自然排空 + 1.5s unref 兜底」而不是硬 `process.exit`。
+- 端到端实测（不是只看启动）：本地 mock MCP HTTP 服务 + 生产构建的 EXE，
+  `initialize` / `tools/list` 都正确回写 stdout，**退出码 0、无断言**；
+  node 运行时同路径同样干净退出。桥测试 45/45。
+
 ### 新增/修复（2.0.140 消费组面板两查并行 · 2026-11-25）
 
 - **「这个消费组在线吗、滞后多少」生产实测 1848ms**，贴住 2s 软预算：根因是

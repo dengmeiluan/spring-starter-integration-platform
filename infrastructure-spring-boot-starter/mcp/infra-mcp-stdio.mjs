@@ -85,6 +85,12 @@ async function forward(line) {
   const headers = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
+    // 2026-11-25：逐请求短连接。stdio 桥的调用频率是「人问一句、Agent 转一次」，
+    // 复用收益远小于风险——keep-alive 套接字留在事件循环里，MCP 客户端关 stdin 后
+    // 进程退出时会在 Windows SEA 下触发 libuv 断言
+    // （Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), src\winsync.c）。
+    // 实测：加这一行后同一条退出路径不再崩溃。
+    connection: 'close',
   };
   if (MCP_TOKEN) {
     headers.authorization = `Bearer ${MCP_TOKEN}`;
@@ -154,5 +160,13 @@ rl.on('line', (line) => {
   pending.push(forward(line));
 });
 rl.on('close', () => {
-  Promise.allSettled(pending).then(() => process.exit(0));
+  Promise.allSettled(pending).then(() => {
+    // 客户端关 stdin = 会话结束。**不要直接 process.exit()**：Windows SEA 下
+    // 与 undici 仍在地板上的套接字收尾撞车会触发 libuv 断言（实测 async.c:76），
+    // 用户看到的是崩溃弹窗而不是「正常退出」。改为「让循环自然排空 + 兜底强制退出」。
+    process.exitCode = 0;
+    try { process.stdin.destroy(); } catch { /* 已关闭 */ }
+    const hardStop = setTimeout(() => process.exit(0), 1500);
+    hardStop.unref();
+  });
 });
