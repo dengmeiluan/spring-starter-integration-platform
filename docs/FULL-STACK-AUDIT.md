@@ -182,6 +182,8 @@ resource-locator/platform-links/sources/config-center/mcp）× 4 档 = 111 条�
 | P1 | MCP `infra_connections.instances` 拼错参数名同样被静默忽略（统一白名单里根本没登记这个新动作）；`pageSize` 显式 500 时 `Math.min` 只包了默认值、未收敛 | 补进 `KNOWN_ARGUMENTS`（与 list 同一 fail-fast 判例）；`Math.min(integer(...), 100)` 覆盖显式值。生产 2.0.137 实测：`bogus` → **-32602** 且报文列出五个合法参数 |
 | P1（自引入回归） | 2.0.136 的白名单只认裸名，而 **axios 1.x 默认把数组序列化成 `productTypes[]=A`**（用 `axios.getUri` 实测），Spring Map 保留方括号键名 → 会误拒前端自己的筛选请求 | 白名单同时接受 `productTypes[]`/`environments[]`；MockMvc 实测确认方括号形式**值仍能绑进 DTO**（不是「放行了但筛选静默失效」）。2.0.137 修复 |
 | 验收 | 三轮均从 clean worktree 构建（`ssip-rel-136`/`ssip-rel-137`，BOOT-INF=0）；Java 全量 **4603/0**；生产 2.0.137 = `20261125122635`，MCP `instances` 实测 32 组/214 条、keyword=`mse-5ac47200` → 16 组、`credentialScope=endpoint` | 临时只读 key（3×view + allow-write=false + endpoint 口径 + 测试命名空间）验后移除（`.env` 计数 0）、旧 token 回 `-32001`、隧道关闭 |
+| 生产 2s 实测（2.0.137） | 生产真实目录（32 组/214 条）MCP `instances`：首查 **219ms**（含连接建立）、热查 **84ms**、`environments:[qa]` **73ms**（16 组/108 条）、`keyword=nacos` **79ms**、第 2 页 **62ms**——全部远低于 2s；`fromCache=true`。页面侧同链路在本机 preview 实测 85ms/5ms/17ms（`verify:load-budget` 32/32） |
+| 生产页面可达性 | 生产 console 直接打开（未登录）：标题正常、显示 `v2.0.137`、「实例聚合」分段与说明在位、**零 console 错误**、零失败请求——证明生产包不是白屏，且实例视图入口真的可见 |
 
 ## 1. 本轮已修复
 
