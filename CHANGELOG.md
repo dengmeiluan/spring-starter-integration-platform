@@ -3,6 +3,17 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 增强（2.0.166 元数据新鲜度导引提示词 · 2026-11-26）
+
+- 新增提示词 `infra_metadata_freshness`（第 9 条）：把「哪些连接元数据旧了 / 怎么只刷旧的」
+  串成一条可执行手册——① `census` 读 `summary.freshness`（fresh/stale/neverScanned/failing/
+  oldestScanAgeSeconds）与行内 `scan`；② `refresh-stale` 先 `dryRun=true` 拿计划（只读、不吃 allow-write）；
+  ③ 用户确认后 `confirm=true` 执行并重跑 census 报增量；④ 明写 prod/未知 → `-32003`、
+  单轮限量/退避跳过、`ASYNC_ACCEPTED` + 可取消 + 3 分钟硬顶；⑤ 能区分「数据旧」与「扫描没开」
+  （`resource-catalog.enabled` / `stale-refresh-*` / `scan-batch-reuse-ttl-seconds`）。
+- 新增守卫测试 `freshnessPromptChainsCensusPlanExecuteAndBansProduction`（8 个断言，含 neverScanned≠刚扫过）；
+  `promptsAreParameterizedSoMissingArgsDoNotThrow` 纳入新提示词。
+
 ### 增强（2.0.165 全量扫描有界并行 + 生产优先 · 2026-11-25）
 
 - **串行瓶颈**：调度按 dev→qa→uat→prod 顺序同步扫，实测 10 分钟仍停在 qa（qa 的 4 万表库单源耗时长），

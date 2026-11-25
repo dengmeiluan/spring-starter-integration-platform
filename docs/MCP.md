@@ -145,6 +145,14 @@ to {GET [/mcp]}: There is already 'mcpController' bean method ... mapped.
 > GENERATED/ZERO/UNKNOWN 分开报（UNKNOWN≠0，`unknownByProduct` 给分布），`reachable`
 > 只在真校验过时有值；作用域越界回 `-32602`，超 2s 转 `ASYNC_ACCEPTED` 且可取消。
 
+> **2026-11-26 提示词 `infra_metadata_freshness`**（第 9 条）：把「哪些连接元数据旧了 /
+> 怎么只刷旧的」串成手册——① `census` 读 `summary.freshness`（fresh/stale/neverScanned/failing/
+> oldestScanAgeSeconds，neverScanned≠刚扫过）；② `refresh-stale` 必须**先 `dryRun=true` 拿计划**
+> （只读、不吃 allow-write）；③ 用户确认后 `confirm=true` 执行并**重跑 census 报 fresh 增量**；
+> ④ prod/未知 → `-32003`、单轮限量/退避跳过、`ASYNC_ACCEPTED` + 可取消 + 3 分钟硬顶；
+> ⑤ 能区分「数据旧」与「扫描没开」（`resource-catalog.enabled` / `stale-refresh-*` /
+> `scan-batch-reuse-ttl-seconds`）。
+
 > **2026-11-24 一键环境标识**：API-key 可绑定环境作用域（签发面板「环境标识」tags，
 > 留空 = 不限制）。填 `qa`/`uat` 后该 key 的连接/配置/导出三面只看得见这些环境
 > （服务端 WHERE 下推，total 同口径）；生产环境另需超管权限——该字段只收窄，不放权。

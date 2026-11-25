@@ -124,6 +124,33 @@ class McpPromptCapabilityParityTest {
         assertTrue(text.contains("reachable"), "必须交代可达三态");
     }
 
+    /**
+     * 新鲜度导引（2.0.166）：必须先看 census.freshness 再 refresh-stale.dryRun，最后才 confirm，
+     * 且钉住 neverScanned≠刚扫过、生产硬禁、异步可取消。
+     */
+    @Test
+    void freshnessPromptChainsCensusPlanExecuteAndBansProduction() {
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("environment", "qa");
+        args.put("olderThanSeconds", "3600");
+        String text = String.valueOf(McpPromptRegistry.get(
+                McpPromptRegistry.METADATA_FRESHNESS, args).get("messages"));
+        assertTrue(text.contains("census") && text.contains("summary.freshness"),
+                "必须先看 census 的 freshness 汇总");
+        assertTrue(text.contains("dryRun=true"), "必须先 dryRun 拿计划再执行");
+        assertTrue(text.contains("confirm=true"), "执行必须 confirm=true");
+        assertTrue(text.contains("environments=[\"qa\"]") && text.contains("3600"),
+                "环境与窗口参数必须透传");
+        assertTrue(text.contains("neverScanned") && text.contains("刚扫过"),
+                "必须钉住 neverScanned≠刚扫过");
+        assertTrue(text.contains("-32003") && text.contains("prod"),
+                "必须写明 prod 拒绝码");
+        assertTrue(text.contains("ASYNC_ACCEPTED") && text.contains("cancelled"),
+                "必须交代 >2s 异步与可取消");
+        assertTrue(text.contains("stale-refresh-enabled") && text.contains("resource-catalog.enabled"),
+                "必须能区分「数据旧」与「扫描没开」");
+    }
+
     @Test
     void promptsAreParameterizedSoMissingArgsDoNotThrow() {
         // 空参数不得抛（提示词缺参只是「不具体」，与工具缺参必失败是两回事）
@@ -136,7 +163,8 @@ class McpPromptCapabilityParityTest {
                 McpPromptRegistry.TROUBLESHOOT_CONNECTION,
                 McpPromptRegistry.LOCATE_RESOURCE,
                 McpPromptRegistry.EXPORT_TO_DBX,
-                McpPromptRegistry.CONNECTION_INVENTORY}) {
+                McpPromptRegistry.CONNECTION_INVENTORY,
+                McpPromptRegistry.METADATA_FRESHNESS}) {
             assertTrue(McpPromptRegistry.get(name, empty) != null, name + " 缺参时不应返回 null");
         }
     }

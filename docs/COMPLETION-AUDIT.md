@@ -47,7 +47,7 @@
 | 所有请求可取消 | `notifications/cancelled(requestId)` → `tasks/get result.status=CANCELLED`（**2757ms** 全链路）；无参旧实现曾回错误码，已修（2.0.152） |
 | 异步续传而非阻塞 | 超 2s 回 `-32004` 且 `error.data={asyncAccepted,taskId,resumeMethod:"tasks/get",hardCeilingMs:180000}`（2.0.151）；3 分钟硬顶由服务卡声明 |
 | 作用域硬边界 | 连接/配置/导出三面：显式越界 → `-32602`（连接/导出）；配置命名空间 → `-32003`（2.0.154 补洞） |
-| 能力导引（AI-Agent） | prompts **8 条**，新增 `infra_connection_resource_inventory`（census、三态、UNKNOWN≠0、劝退 N 次 related） |
+| 能力导引（AI-Agent） | prompts **9 条**：第 8 条 `infra_connection_resource_inventory`（census、三态、UNKNOWN≠0、劝退 N 次 related）；第 9 条 `infra_metadata_freshness`（census.freshness → refresh-stale dryRun → confirm → 重跑 census；prod `-32003`、异步可取消；守卫 8 断言） |
 | 本地 stdio 桥 | `mcp/infra-mcp-stdio.mjs` + `verify:exe` 冒烟 |
 | Windows EXE（类似 DBX） | SEA 产物 **85.4MB**；经 SSH 隧道直连生产：initialize **83ms**、tools/list 含 census、census **153ms**、越界 `-32602` 原样透传 |
 | MCP 协议模式 | streamable-http `/infra-mcp`，协议版本回显/回落、`tasks/get`、取消通知均有契约测试 |

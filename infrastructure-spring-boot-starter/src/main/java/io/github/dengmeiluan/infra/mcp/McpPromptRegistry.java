@@ -59,6 +59,9 @@ public final class McpPromptRegistry {
      */
     public static final String CONNECTION_INVENTORY = "infra_connection_resource_inventory";
 
+    /** 2026-11-25（2.0.166）：元数据新鲜度诊断与只刷旧源。 */
+    public static final String METADATA_FRESHNESS = "infra_metadata_freshness";
+
     private McpPromptRegistry() {
     }
 
@@ -123,6 +126,12 @@ public final class McpPromptRegistry {
                         + "说明导出是**只读坐标**（不含密码），生产行需超管权限 + 允许网段"
                         + "（机器调用再加 RSA 签名），以及 MCP 侧默认只出测试域、拿生产要一次性 exportToken。",
                 argument("scope", "all（含生产，需授权）或 non-production（仅测试域，默认可用）", false)));
+        rows.add(prompt(METADATA_FRESHNESS,
+                "元数据新鲜度诊断与只刷旧源（只读诊断 + 测试域定向重扫）：先用 census 看"
+                        + "fresh/stale/neverScanned/failing 与最老年龄，再用 refresh-stale 的 dryRun 拿计划，"
+                        + "确认后只刷最旧的一小批；生产只读观测、生产写硬禁。",
+                argument("environment", "只看某个环境（如 qa / uat），可缺省表示作用域内全部", false),
+                argument("olderThanSeconds", "陈旧窗口秒数（默认 1800，范围 60–86400）", false)));
         return rows;
     }
 
@@ -287,6 +296,37 @@ public final class McpPromptRegistry {
                     + "说明该环境尚未纳管连接，不是资源不存在；④输出「环境 → 资源坐标 → "
                     + "是否已纳管连接」的汇总，并注明每条结论来自哪次工具调用。"
                     + "只做只读检索：不要调用任何写动作（生产写被本服务代码硬禁）。";
+        } else if (METADATA_FRESHNESS.equals(name)) {
+            String environment = value(args, "environment", null);
+            String olderThanSeconds = value(args, "olderThanSeconds", "1800");
+            description = "元数据新鲜度诊断与只刷旧源";
+            String nl = System.lineSeparator();
+            text = "要回答「哪些连接的元数据旧了 / 怎么只刷旧的」"
+                    + (environment == null ? "（作用域内全部环境）" : "（只看 environment=" + environment + "）")
+                    + "。按顺序做，结论必须来自工具回包：" + nl
+                    + "① infra_connections（action=census，maxConnections=500"
+                    + (environment == null ? "" : "，environments=[\"" + environment + "\"]")
+                    + "）读 summary.freshness：fresh / stale / neverScanned / failing / "
+                    + "oldestScanAgeSeconds / windowSeconds；行内 scan 给 scanStatus、lastSuccessAt、"
+                    + "scanAgeSeconds、nextAttemptAfter、structureAgeSeconds、fresh、neverScanned。"
+                    + "**neverScanned ≠ 刚扫过**；failing = FAILED/PARTIAL；"
+                    + "无资源读权时 freshness.available=false——看不见 ≠ 从未扫描。" + nl
+                    + "② 有 stale / neverScanned 时，先拿计划：infra_resources（action=refresh-stale，"
+                    + "environments=[dev/qa/uat 的子集]，olderThanSeconds=" + olderThanSeconds
+                    + "，dryRun=true）——dryRun 只读、不吃 allow-write；"
+                    + "读 candidates / selected / truncated 与 rows[].outcome=PLANNED。" + nl
+                    + "③ 用户确认后再执行：infra_resources（action=refresh-stale，同参数，"
+                    + "confirm=true，且 key 必须 allow-write 并含 infra:resource-locator:config）；"
+                    + "回执 refreshed / partial / failed / skippedFresh / skippedBackoff / truncated + 逐行 outcome；"
+                    + "完成后重跑 ① 展示 fresh 的增量，别只报「已刷新」。" + nl
+                    + "④ 边界：environments 含 prod/未知 → -32003（生产写硬禁，scheduler 侧再兜一道）；"
+                    + "生产元数据只由「只读观测」节奏更新；单轮限量（默认 5、上限 20）、退避中的失败源跳过；"
+                    + "请求 >2s 会转 ASYNC_ACCEPTED（error.data.taskId），可 notifications/cancelled 取消，"
+                    + "3 分钟硬顶。" + nl
+                    + "⑤ 节奏解释（宿主可配）：resource-catalog.enabled 是目录扫描总闸；"
+                    + "stale-refresh-enabled/fixed-delay/older-than/max-sources 控制「周期只刷旧源」；"
+                    + "scan-batch-reuse-ttl-seconds 决定同一来源最迟多久真扫一次。"
+                    + "回答时区分「数据旧」与「扫描没开」——后者看 census 里 lastSuccessAt 长期不动 + 所有行都 stale。";
         } else {
             return null;
         }
@@ -310,7 +350,8 @@ public final class McpPromptRegistry {
         return Collections.unmodifiableList(Arrays.asList(
                 WHERE_AVAILABLE, COMPARE_ENVIRONMENTS, PRODUCTION_RISK,
                 TROUBLESHOOT_CONNECTION, LOCATE_RESOURCE,
-                INSPECT_METADATA, EXPORT_TO_DBX, CONNECTION_INVENTORY));
+                INSPECT_METADATA, EXPORT_TO_DBX, CONNECTION_INVENTORY,
+                METADATA_FRESHNESS));
     }
 
     private static String productTypeHint(String productType) {
