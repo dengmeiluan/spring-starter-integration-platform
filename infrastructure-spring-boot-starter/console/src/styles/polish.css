@@ -1135,6 +1135,14 @@ html[data-theme='dark'] .ant-empty-image {
   border-radius: var(--infra-radius-lg);
   box-shadow: none;
 }
+/* 可横滚容器的键盘焦点（2026-11-25 实测）：Chromium 把 overflow-x:auto 的容器纳入 Tab 序列
+   （tabIndex 仍报 -1），默认只画 1px auto outline。这里给显式 2px 环，与全站焦点语言一致。 */
+body :is(.mcp-kpi-row, .mcp-filter-row, .infra-filter-chip-row, .infra-heading-chip-row,
+  .infra-connection-filter-overflow, .infra-readout-band, .connection-table-region):focus-visible {
+  outline: 2px solid var(--qh-primary);
+  outline-offset: -2px;
+}
+
 /* WCAG 2.5.8 目标尺寸（2026-11-25「所有元素都是范围内」）：视觉尺寸保持扁平紧凑，
    命中盒用伪元素扩到 ≥24×24（AA 允许，且不改变排版）。
    覆盖实测不足的三族：链接钮 12.6px、筛选 chip 17.8px、20px 的勾选/开关/展开钮。 */

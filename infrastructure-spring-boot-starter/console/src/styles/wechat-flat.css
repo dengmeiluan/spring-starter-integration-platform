@@ -1424,9 +1424,12 @@ body .infra-console-shell .infra-tabbar-label {
     width: 88px;
     min-width: 88px;
   }
-  body .infra-console-shell .infra-copy-view-link.ant-btn {
+  /* 2026-11-25 窄档对齐（390 实测）：搜索行里 Select 47px / SearchBox 45px，
+     本按钮 40px 同顶不同心（差 4px）。高度跟搜索框对齐，宽度保持 40。 */
+  body .infra-console-shell .infra-locator-search .infra-copy-view-link.ant-btn {
     width: 40px;
     min-width: 40px;
+    height: 45px;
     padding: 0;
     font-size: 0;
   }

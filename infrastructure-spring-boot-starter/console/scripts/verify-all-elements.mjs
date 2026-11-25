@@ -517,11 +517,24 @@ const alignmentScan = async () => JSON.parse(await evalJs(`JSON.stringify((() =>
   // D. 表格列左缘：同一表体每列首格左缘在行间差 ≤1
   for (const body of document.querySelectorAll('tbody')) {
     if (!vis(body)) continue;
-    const rows = [...body.querySelectorAll(':scope > tr')].filter(vis).slice(0, 8);
+    // antd 的 measure-row 是隐藏测量行（高 10px、不画内容、无 class 语义），
+    // 把它当数据行会让列左缘出现 25px 假差（2026-11-25 390 实测）。
+    const rows = [...body.querySelectorAll(':scope > tr')]
+      .filter((tr) => vis(tr) && !tr.className.toString().includes('ant-table-measure-row'))
+      .slice(0, 8);
     if (rows.length < 2) continue;
     const cols = Math.min(...rows.map((r) => r.children.length));
     for (let c = 0; c < cols; c += 1) {
-      const lefts = rows.map((r) => rect(r.children[c]).left);
+      // 只比「所有行都可见」的列：390 档正常行会隐藏若干列（宽 0），而异常行在
+      // 「状态」列里展开失败横幅变可见——拿隐藏列的 left=0 与可见列的 left=25
+      // 相比是假差（2026-11-25 实测，真因是响应式列显隐，不是失对齐）。
+      const cells = rows.map((r) => r.children[c]);
+      const measurable = cells.every((cell) => {
+        const r = rect(cell);
+        return r.width > 1 && r.height > 1;
+      });
+      if (!measurable) continue;
+      const lefts = cells.map((cell) => rect(cell).left);
       const spread = Math.max(...lefts) - Math.min(...lefts);
       if (spread > 1) issues.columnLefts.push({ table: name(body), col: c, spread: Math.round(spread * 10) / 10 });
     }
@@ -584,7 +597,8 @@ const scanSurface = async () => {
   return s;
 };
 
-const runTheme = async (theme) => {
+const runTheme = async (theme, viewport = 1440) => {
+  await send('Emulation.setDeviceMetricsOverride', { width: viewport, height: viewport <= 480 ? 844 : 900, deviceScaleFactor: 1, mobile: false });
   const acc = { textIssues: [], controlIssues: [], iconIssues: [], graphicIssues: [], focusBad: [], hairlines: { total: 0, decorative: 0, min: 9, examples: [] }, dots: { total: 0, colorOnly: [] }, align: { controlCenters: [], chipHeights: [], trailingEdges: [], columnLefts: [] }, measured: { icons: 0, graphics: 0 } };
   const visit = async (surface) => {
     const s = await scanSurface();
@@ -684,7 +698,7 @@ const runTheme = async (theme) => {
   await visit('MCP排障包');
 
   const sum = summarize(acc);
-  const tag = theme === 'dark' ? '暗' : '亮';
+  const tag = (theme === 'dark' ? '暗' : '亮') + (viewport <= 480 ? '-390' : '');
   record(`${tag}-文本完整性（禁用≥3 / 占位与输入值≥4.5）`, sum.textIssues.length === 0, JSON.stringify(sum.textIssues));
   record(`${tag}-控件边界与状态 ≥3:1`, sum.controlIssues.length === 0, JSON.stringify(sum.controlIssues));
   record(`${tag}-图标与图表 ≥3:1`, sum.iconIssues.length === 0 && sum.graphicIssues.length === 0
@@ -707,6 +721,9 @@ const runTheme = async (theme) => {
 
 const accDark = await runTheme('dark');
 const accLight = await runTheme('light');
+// 窄档（390）：列会被折叠/横滑轨化，渲染出与宽档不同的元素集合——单独扫一轮
+await runTheme('dark', 390);
+await runTheme('light', 390);
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n=== 全元素审计：${results.length - failed.length}/${results.length} 通过 ===`);
