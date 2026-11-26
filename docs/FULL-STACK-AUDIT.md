@@ -1080,6 +1080,11 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - **验证**：console **2593/0**、tsc 0、lint 0；门禁 keyboard 24/24、clicks 124/124、
   jitter 全过。
 
+- **键盘调宽统一 handleResizeKeydown（2.0.244）**：11 处各写「Home 复位 / ←→ ±step /
+  Shift 加速 / 双向钳制」收进一份工具（步长 8/24 与 16/48 两档、方向 leftDelta ±1、
+  边界经 options）。真键盘验收：轨道 **240→248(→)→272(Shift→)→240(Home)**；
+  列宽 ArrowRight +8。console 2595/0。
+
 
 
 
