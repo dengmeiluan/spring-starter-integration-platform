@@ -703,3 +703,26 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - 结论：至此「同一服务 HTTP 快、MCP 慢」的谜团归结为**锁排队**而非工具层开销；
   「全表读都慢」归结为**投影表死页**而非引擎停摆（引擎停摆是 10:20–11:15 之间的
   另一个独立事件，外部会话卡 `PolarVfsFileOpen` 37 分钟）。
+
+### 6.8 2026-11-26 11:48–12:00：能力闭环抽样（quotehub 2.0.192，qa/uat 只读 key）
+
+闭环成立（实测，验后撤销 key）：
+
+- **redis-key 探针**：`infra_connections.redis-key-probe` 205ms →
+  `{"outcome":"NOT_FOUND","type":null,"ttlSeconds":null}`（qa 连接；生产按红线拒绝）。
+- **配置中心**：`list-namespaces` 153ms（qa/uat 两命名空间）；`list-configs(qa)` 167ms
+  （491 条）；`diff` qa↔uat **165ms**，`paired=true / pairingRule=MANUAL`，返回左
+  命名空间、左环境、左/右 group 与 dataId——「生产/测试同配置差异」一问可答。
+- **连接面**：`infra_connections.list(qa)` 成功（total=108，2s 软预算内转异步后任务完成）。
+
+仍未闭环（存储面所致，不是能力缺失）：
+
+- `infra_resources.search` / `infra_connections.related` 的分页/关联查询在
+  `infra_resource_catalog`（1.4M 行 / 1.5GB）堆页上等待 `IO/PolarVfsFileOpen`，
+  撞 5s statement timeout（DATA_STORE_UNAVAILABLE）。同刻集群上有外部会话
+  卡 2320s（`matrix_curve_pair_spread` SLRURead）与 6049s（`WITH param …`），
+  它们的冷页读取把存储带宽吃干。
+- 已就位的一处结构优化：为鉴权 EXISTS 半连接建覆盖索引
+  `idx_infra_catalog_authz_cover (catalog_origin, active, logical_identity, source_key)`
+  （2.3s 建完）；同形状聚合查询从 5s 超时降到 **10ms**。分页查询仍要回堆取展示列，
+  在存储冷读未恢复前仍会超时——这不是索引能解决的层次。
