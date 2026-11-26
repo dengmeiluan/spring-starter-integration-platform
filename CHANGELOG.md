@@ -3,6 +3,15 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 文档（2.0.249 MCP detail-panels 描述对齐 15s 复用 · 2026-11-27）
+
+- 工具描述 `detail-panels（每产品实时元信息面板 sections）` 与 2.0.247 的 15s 服务端
+  复用不一致——对 agent 是「每次实时」的假承诺。改为「近实时——服务端对同一资源
+  15 秒内复用上次真实读取以护住中间件；页端按回执 ttlSeconds(60) 刷新」。
+- 口径修正（文档）：生产 **Redis key 探针可用**（只读 EXISTS/TYPE/TTL、不读键值；
+  prod 作用域 key 实测 224ms NOT_FOUND + 回执「生产只读探测」）。原文「生产探针按
+  红线拒绝」不准确——`-32003` 只发生在 key 的 environments 不含 prod 时；只有生产
+  **配置内容**读取按红线 fail-closed。
 ### 体验（2.0.249 分页摘要口径统一 · 2026-11-27）
 
 - 三处分页摘要统一「共 N 条/个 · 第 x/y 页 · 每页 M」；契约钉完整口径；

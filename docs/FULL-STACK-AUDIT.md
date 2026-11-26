@@ -1145,6 +1145,13 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   载荷 `sections` 完整（概览 9 条 entries：分区数 1 / 副本 3 / 保留 3 天 / 最大消息 8 MiB）。
 - **MCP 能力闭环复跑**：宿主 **19/19（SKIP 1）**，最慢同步调用 164ms；写动作负控
   `FORBIDDEN allow-write=false`；撤销后旧 token → `-32001 UNAUTHORIZED`。
+- **生产 Redis key 探针实证（口径修正）**：此前文档写「生产探针按红线拒绝」不准确——
+  代码层 `isProbeAllowedEnvironment` 允许生产，只发 EXISTS/TYPE/TTL 三个 O(1) 只读命令、
+  绝不读键值。本轮以 **prod 作用域只读 key**（environments=[prod]、credentialScope=meta、
+  permissions 仅 connection:view）实测：prod REDIS 连接 **224ms → NOT_FOUND**，回执
+  `message="生产只读探测：仅 EXISTS/TYPE/TTL，不读取键值内容"`。`-32003` 只发生在 key 的
+  environments 不含 prod 时（key 作用域，不是产品禁令）。仅生产**配置内容**读取
+  （nacos config 原文）按红线 fail-closed。
 - **运维脚注（实测踩坑）**：应用重启后 7788 只监听 tcp6（`:::7788`），SSH 隧道
   `direct-tcpip` 目标必须用 `::1` 而非 `127.0.0.1`（后者 `Connection refused`，
   表现为 `Secsh channel open FAILED` + 客户端 `RemoteDisconnected`）。
@@ -1616,7 +1623,7 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 | 表：在哪个实例/链接/行数/结构/索引 | ✅ | `search(TABLE) 76ms → get 112ms（locations 带实例）→ table-metadata 193ms（15 列/3 索引/估 1556 行）`（§6.24） |
 | Topic 分区数 | ✅ | KAFKA `topic-config 870ms`；ROCKETMQ `detail-panels 520ms`（队列数 1024）（§6.25） |
 | 消费组数量/在线/滞后 | ✅ | CG 检索 61–70ms 首行即 CONSUMER_GROUP（2102 组）→ `consumer-group-detail 176–214ms`（Stable/memberCount/lag 0）（§6.24） |
-| Redis key 是否存在（生产） | ✅* | qa 探针 `EXISTS/TYPE/TTL` 67–70ms NOT_FOUND；**生产 key 探针按红线拒绝**（-32003），只保留生产元数据观测 |
+| Redis key 是否存在（生产） | ✅ | qa 探针 `EXISTS/TYPE/TTL` 67–70ms NOT_FOUND；**生产探针可用**（prod 作用域只读 key 实测 **224ms** NOT_FOUND，回执「生产只读探测：仅 EXISTS/TYPE/TTL，不读取键值内容」）——只读 O(1) 命令不触碰「生产可写永不允许」；`-32003` 只发生在 key 的 environments 不含 prod 时 |
 | Nacos 生产 vs 测试 diff / 键值对齐 | ✅* | qa↔uat `diff 42ms paired=true` 逐行 SAME/CHANGED（§6.24）；**prod 命名空间默认 -32003 并给授权路径**，圈 prod 需显式 `infra:connection:export-production` |
 | 所有请求可取消 | ✅ | UI `verify:cancel 14/14`（内容扫描 9 + 换页中断 5，XHR 真 abort）；MCP `notifications/cancelled → CANCELLED`（§6.18） |
 | >3 分钟自动掐断 + 异步续传 | ✅ | `-32004 ASYNC_ACCEPTED + taskId + hardCeilingMs=180000`；`tasks/get` RUNNING→FAILED/SOURCE_PARTIAL 终态、无 SQL（§6.24）；取消真中断工作线程（2.0.234 修守卫抖动） |
