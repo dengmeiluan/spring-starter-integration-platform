@@ -288,6 +288,8 @@ HTTP 请求拦截器（`console/src/api/request.ts`，加 `Authorization: Bearer
 | `infrastructure.resource-catalog.memory-search-max-groups` | `200000` | 内存快照行数上限：超出拒载（防逻辑组暴涨压堆；快照仅维护链与批量选择使用，检索已走投影表） |
 | `infrastructure.resource-catalog.scan-backoff-max-seconds` | `3600` | 扫描失败指数退避封顶秒数（5min 起 2 的幂至此封顶；成功即归零） |
 | `infrastructure.resource-catalog.scan-source-budget-seconds` | `600` | 单来源扫描时长预算：超出中断记 PARTIAL（已收资源保留入库） |
+| `infrastructure.resource-catalog.source-retire-enabled` | `true` | 登记对账总开关：每轮发现成功后退役「本轮未发现」的孤儿登记/状态行（源键随 Nacos 变更后不再永久展示为 FAILED）；发现失败/部分/空集时一律不动 |
+| `infrastructure.resource-catalog.source-retire-after-seconds` | `21600` | 孤儿登记行年龄阈值（秒，范围 600–604800）；`update_time` 未过龄的行不会被退役，防止瞬时发现抖动误删 |
 | `infrastructure.platform-link.secret-key` | 空 | 平台链接凭据 AES-GCM 密钥材料；未配置时涉密写/reveal 诚实报 `PLATFORM_LINK_SECRET_NOT_CONFIGURED`（`@ToString.Exclude` 不回显） |
 | `infrastructure.platform-link.reveal-seconds` | `30` | 平台链接密码 reveal 有效秒数 |
 

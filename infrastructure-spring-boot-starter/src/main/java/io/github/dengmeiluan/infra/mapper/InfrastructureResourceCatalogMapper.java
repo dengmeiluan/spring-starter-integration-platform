@@ -47,6 +47,36 @@ public interface InfrastructureResourceCatalogMapper {
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("sourceKeys") List<String> sourceKeys);
 
+    /**
+     * 登记对账（2026-11-26，2.0.229）：退役某作用域内**本轮未发现**的孤儿注册行。
+     *
+     * <p>孤儿行的成因：Nacos/来源坐标变更后 source_key 变了，旧登记行没有任何删除路径，
+     * `/sources` 会把它们当活源展示为永久 FAILED。删除条件三重：作用域
+     * (origin, environment, provider_type, product_type) 精确匹配、update_time 早于
+     * staleBefore（年龄阈值过滤瞬时发现抖动）、source_key 不在本轮发现集内。
+     * 调用侧保证 discoveredKeys 非空——空发现集宁可不动（发现侧故障时 fail-safe）。</p>
+     *
+     * <p>只删本库登记行，不触达任何中间件；源回归后重扫 upsert 会自动重新登记。</p>
+     */
+    List<String> selectSourceRegistryOrphanKeys(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("environment") String environment,
+            @Param("providerType") String providerType,
+            @Param("productType") String productType,
+            @Param("discoveredKeys") List<String> discoveredKeys,
+            @Param("staleBefore") LocalDateTime staleBefore);
+
+    /**
+     * 登记对账（2026-11-26，2.0.229）第二步：按第一步给出的键删除登记行。
+     *
+     * <p>再次校验 {@code update_time < staleBefore}：两步之间若有并发扫描刚 upsert 了
+     * 同行，刷新后的行不会被误删（select 只用于挑键，删除以年龄为最终判据）。</p>
+     */
+    int deleteSourceRegistryRows(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKeys") List<String> sourceKeys,
+            @Param("staleBefore") LocalDateTime staleBefore);
+
     /** T13 reconcile 内存预算：存量比对只取关键列投影（不读 safe_attributes JSON 进堆）。 */
     List<io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalogKeyProjection>
             selectActiveKeysBySourceKey(

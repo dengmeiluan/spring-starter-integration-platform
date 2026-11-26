@@ -319,6 +319,18 @@ public class InfrastructureModuleProperties {
         private int staleRowDeactivationDays = 14;
         /** stale 失活批调度间隔毫秒（fixedDelay；首轮由 initial-delay 常量错开启动扫描）。 */
         private int staleDeactivationFixedDelayMillis = 21_600_000;
+        /**
+         * 2026-11-26（登记对账）：一轮发现成功后，退役「本轮未发现」的孤儿登记行
+         * （scan_state + source_registry）。孤儿行此前只增不减——源键随 Nacos 更新
+         * 变化后页面永远展示 FAILED，且强扫也恢复不了（本轮根本没被尝试）。
+         *
+         * <p>护栏（缺一不删）：作用域发现状态必须 SUCCESS 且发现集非空、登记行
+         * update_time 早于 {@link #sourceRetireAfterSeconds}、且该 source_key 名下
+         * 已无任何注册行。/sources 只读本库，不触达任何中间件，生产写底线不受影响。</p>
+         */
+        private boolean sourceRetireEnabled = true;
+        /** 孤儿登记行年龄阈值秒数（默认 6 小时 ≈ 72 个调度轮次；范围 600–604800）。 */
+        private int sourceRetireAfterSeconds = 21_600;
 
         public void setProductionProducts(List<String> productionProducts) {
             this.productionProducts = immutableList(productionProducts);

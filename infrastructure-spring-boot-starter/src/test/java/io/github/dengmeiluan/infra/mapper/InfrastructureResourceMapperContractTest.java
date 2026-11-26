@@ -66,6 +66,8 @@ class InfrastructureResourceMapperContractTest {
         assertStatementIds(configuration, SCAN_STATE_NAMESPACE, "upsert", "selectBySourceKeys",
                 "selectBackoffBlockedSourceKeys", "aggregateStatusCounts", "updateReconcileDigest",
                 "selectOrphanSuspects",
+                // 2.0.229 登记对账：注册行退役后清理孤儿扫描状态行
+                "deleteScanStatesWithoutRegistry",
                 // 2026-11-21 波8 B3：扫描计数一致性对账
                 "selectCountReconciliation");
     }
@@ -764,7 +766,9 @@ class InfrastructureResourceMapperContractTest {
                 // 2026-11-22 配置→资源反查(dataId 精确匹配;授权下推;limit=上限+1 truncated 判定)
                 "selectReferencingResources",
                 // 2026-11-22 RocketMQ INSTANCE 面板:同实例资源类型计数聚合(只读)
-                "selectInstanceResourceCounts"));
+                "selectInstanceResourceCounts",
+                // 2.0.229 登记对账:孤儿注册行挑选 + 按键退役(唯一 prune 路径)
+                "selectSourceRegistryOrphanKeys", "deleteSourceRegistryRows"));
         assertEquals(expectedCatalogMethods,
                 Arrays.stream(catalogMapper.getDeclaredMethods()).map(Method::getName).collect(Collectors.toSet()));
         Map<String, List<String>> expectedParamNames = new LinkedHashMap<>();
@@ -820,6 +824,12 @@ class InfrastructureResourceMapperContractTest {
         // 2026-11-22 RocketMQ INSTANCE 面板:同实例计数聚合的参数名单
         expectedParamNames.put("selectInstanceResourceCounts", Arrays.asList(
                 "origin", "productType", "instanceId"));
+        // 2.0.229 登记对账:孤儿注册行挑选 + 按键退役
+        expectedParamNames.put("selectSourceRegistryOrphanKeys", Arrays.asList(
+                "origin", "environment", "providerType", "productType",
+                "discoveredKeys", "staleBefore"));
+        expectedParamNames.put("deleteSourceRegistryRows", Arrays.asList(
+                "origin", "sourceKeys", "staleBefore"));
         for (Method method : catalogMapper.getDeclaredMethods()) {
             assertTrue(Modifier.isPublic(method.getModifiers()));
             assertEquals(expectedParamNames.get(method.getName()), paramNames(method));
@@ -836,6 +846,8 @@ class InfrastructureResourceMapperContractTest {
                 "selectCountReconciliation",
                 // 2.0.161:陈旧来源选源(全量状态行,refresh-stale 用)
                 "selectAllByOrigin",
+                // 2.0.229 登记对账:注册行退役后清理孤儿状态行
+                "deleteScanStatesWithoutRegistry",
                 // 2.0.180:目录摘要持久化
                 "updateReconcileDigest"));
         assertEquals(expectedScanMethods,
@@ -859,6 +871,9 @@ class InfrastructureResourceMapperContractTest {
                 Arrays.asList("catalogOrigin", "sourceKey"));
         // 2.0.161:refresh-stale 选源(单参数 origin,数百行量级一次取回)
         expectedScanParams.put("selectAllByOrigin", Collections.singletonList("origin"));
+        // 2.0.229 登记对账:孤儿状态行按键退役
+        expectedScanParams.put("deleteScanStatesWithoutRegistry",
+                Arrays.asList("origin", "sourceKeys", "staleBefore"));
         for (Method method : scanMapper.getDeclaredMethods()) {
             assertEquals(expectedScanParams.get(method.getName()), paramNames(method));
         }

@@ -3,6 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.229 源登记对账：孤儿登记/状态行不再永久 FAILED · 2026-11-26）
+
+- §6.22 定位的真缺口：来源键随 Nacos 配置更新变化后，旧 `source_key` 的
+  `infra_resource_source_registry` / `infra_resource_scan_state` 行**没有任何删除路径**，
+  `/sources` 把它们当活源展示为永久 FAILED，主动强扫也恢复不了（本轮根本没被尝试）。
+- 每轮调度在**发现完成后**做一次登记对账：对「发现状态 SUCCESS 且发现集非空」的作用域
+  (environment × provider_type × product_type)，退役本轮未发现、且 `update_time`
+  早于阈值的登记行（`DELETE ... RETURNING source_key`），状态行只跟随被退役的键删除
+  （并要求其同样过龄且已无任何注册行残留）。四重护栏：部分/失败/空发现集一律不动；
+  `source-retire-enabled=false` 可整体关闭。纯本库维护，不触达任何中间件；
+  源回归后重扫 upsert 自动重新登记（可自愈）。
+- 新增配置：`infrastructure.resource-catalog.source-retire-enabled`（默认 true）、
+  `source-retire-after-seconds`（默认 21600 ≈ 6h，范围 600–604800）。
+- 测试：`ScanPolicyTests` 新增 4 例（成功作用域退役+状态跟随、PARTIAL 不退役、
+  空发现集 fail-safe、开关关闭）→ **23/0**。
 ### 修复（2.0.228 轮次预算耗尽不再伪装源超时 · 2026-11-26）
 
 - 强制全量观测复跑（22:15）：5 条存量 FAILED 全部脱离（ES 三条由死链扫描给出真实可达性、

@@ -255,4 +255,22 @@
         group by s.source_key, s.resource_count
         order by s.source_key asc
     </select>
+
+    <!-- 2.0.229 登记对账：注册行已被本轮退役后，删除随之失去事实依托的扫描状态行。
+         双护栏：update_time 早于 staleBefore（刚被扫过的来源即使资源为 0 也不删——
+         注册行只在有资源写出时刷新，状态行才是「最近真的扫过」的信号）；
+         NOT EXISTS 注册行（同一 source_key 若仍在其它作用域存活则不删）。 -->
+    <delete id="deleteScanStatesWithoutRegistry">
+        delete from infra_resource_scan_state s
+        where s.catalog_origin = #{origin}
+          and s.update_time &lt; #{staleBefore}
+          and s.source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+          and not exists (
+              select 1 from infra_resource_source_registry r
+              where r.catalog_origin = s.catalog_origin
+                and r.source_key = s.source_key)
+    </delete>
 </mapper>

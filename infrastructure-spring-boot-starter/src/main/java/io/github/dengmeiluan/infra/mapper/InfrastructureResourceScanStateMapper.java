@@ -34,6 +34,19 @@ public interface InfrastructureResourceScanStateMapper {
     List<String> selectBackoffBlockedSourceKeys(
             @Param("origin") InfrastructureCatalogOrigin origin,
             @Param("now") java.time.LocalDateTime now);
+
+    /**
+     * 登记对账（2026-11-26，2.0.229）：删除已无注册行的孤儿扫描状态行。
+     *
+     * <p>只在「注册行已被本轮退役」之后调用（sourceKeys = 刚删掉注册行的键集合），
+     * 并且要求状态行 update_time 早于 staleBefore——仍在其它作用域存活、或刚被扫过的
+     * 来源（哪怕资源数为 0）不会被误删。NOT EXISTS 让扫描状态跟随注册事实，而不是
+     * 自己成为第二份「永远 FAILED」的真相。</p>
+     */
+    int deleteScanStatesWithoutRegistry(
+            @Param("origin") InfrastructureCatalogOrigin origin,
+            @Param("sourceKeys") List<String> sourceKeys,
+            @Param("staleBefore") java.time.LocalDateTime staleBefore);
     /**
      * 按授权后的来源集聚合扫描状态计数。
      * <p>

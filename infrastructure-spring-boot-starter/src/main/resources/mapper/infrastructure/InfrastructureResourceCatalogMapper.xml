@@ -288,6 +288,38 @@
         order by source_key asc, resource_type asc
     </select>
 
+    <!-- 2.0.229 登记对账：退役作用域内本轮未发现的孤儿注册行。
+         四重闸门：作用域精确匹配、update_time < staleBefore（年龄阈值）、
+         source_key NOT IN 本轮发现集（调用侧保证非空）、只删本库登记行。
+         源回归后重扫 upsert ON CONFLICT 会重新登记，删除可自愈。 -->
+    <!-- 2.0.229 登记对账第一步：选出作用域内本轮未发现且过龄的孤儿 source_key（去重）。
+         四重闸门：作用域精确匹配、update_time < staleBefore（年龄阈值）、
+         source_key NOT IN 本轮发现集（调用侧保证非空）、catalog_origin 常量绑定。 -->
+    <select id="selectSourceRegistryOrphanKeys" resultType="string">
+        select distinct source_key from infra_resource_source_registry
+        where catalog_origin = #{origin}
+          and environment = #{environment}
+          and provider_type = #{providerType}
+          and product_type = #{productType}
+          and update_time &lt; #{staleBefore}
+          and source_key not in
+        <foreach collection="discoveredKeys" item="discoveredKey" open="(" separator="," close=")">
+            #{discoveredKey}
+        </foreach>
+    </select>
+
+    <!-- 2.0.229 登记对账第二步：按键删除，删除时再校验年龄（并发刚 upsert 的行不误删）。
+         源回归后重扫 upsert ON CONFLICT 会重新登记，删除可自愈。 -->
+    <delete id="deleteSourceRegistryRows">
+        delete from infra_resource_source_registry
+        where catalog_origin = #{origin}
+          and update_time &lt; #{staleBefore}
+          and source_key in
+        <foreach collection="sourceKeys" item="sourceKey" open="(" separator="," close=")">
+            #{sourceKey}
+        </foreach>
+    </delete>
+
     <select id="selectActiveKeysBySourceKey" resultType="io.github.dengmeiluan.infra.entity.InfrastructureResourceCatalogKeyProjection">
         select resource_key AS resourceKey, logical_family_key AS logicalFamilyKey
         from infra_resource_catalog

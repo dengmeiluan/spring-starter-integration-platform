@@ -53,6 +53,7 @@ public final class ScanPolicyTests {
         private InfrastructureSourceProvider nacosProvider;
         private InfrastructureResourceScanCoordinator coordinator;
         private io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper scanStateMapper;
+        private io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper catalogMapper;
         private InfrastructureResourceScanScheduler scheduler;
 
         @BeforeEach
@@ -66,6 +67,7 @@ public final class ScanPolicyTests {
                             Collections.emptyList(), Instant.parse("2026-07-31T00:00:00Z")));
             coordinator = mock(InfrastructureResourceScanCoordinator.class);
             scanStateMapper = mock(io.github.dengmeiluan.infra.mapper.InfrastructureResourceScanStateMapper.class);
+            catalogMapper = mock(io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper.class);
             scheduler = new InfrastructureResourceScanScheduler(
                     properties,
                     new InfrastructureSourceProviderRegistry(
@@ -73,6 +75,7 @@ public final class ScanPolicyTests {
                     coordinator,
                     new InfrastructureCatalogRuntime(new MockEnvironment()),
                     scanStateMapper);
+            scheduler.setCatalogMapper(catalogMapper);
         }
 
         @Test
@@ -89,6 +92,103 @@ public final class ScanPolicyTests {
             assertEquals(
                     "${infrastructure.resource-catalog.scan-initial-delay-millis:0}",
                     scheduled.initialDelayString());
+        }
+
+        @Test
+        void retiresOrphanRegistryRowsWhenScopeDiscoverySucceeds() {
+            // 2026-11-26（2.0.229）：发现成功且非空的 qa×MYSQL 作用域 → 退役该作用域内
+            // 本轮未发现的孤儿登记行，并让扫描状态行跟随退役（RETURNING 回读键集合）。
+            when(nacosProvider.discoverSources(any())).thenAnswer(invocation -> {
+                InfrastructureScanScope scope = invocation.getArgument(0);
+                if ("qa".equals(scope.getEnvironment())
+                        && scope.getProductTypes().contains(InfrastructureProductType.MYSQL)) {
+                    return InfrastructureSourceDiscovery.success(
+                            Collections.singletonList(schedulerSource(scope, "live-key")),
+                            Instant.parse("2026-07-31T00:00:00Z"));
+                }
+                return InfrastructureSourceDiscovery.success(
+                        Collections.emptyList(), Instant.parse("2026-07-31T00:00:00Z"));
+            });
+            when(catalogMapper.selectSourceRegistryOrphanKeys(
+                    any(), any(), any(), any(), any(), any()))
+                    .thenReturn(Collections.singletonList("orphan-key"));
+            when(catalogMapper.deleteSourceRegistryRows(any(), any(), any())).thenReturn(2);
+            when(scanStateMapper.deleteScanStatesWithoutRegistry(any(), any(), any()))
+                    .thenReturn(2);
+
+            scheduler.scanConfiguredSources();
+
+            ArgumentCaptor<List<String>> discovered = ArgumentCaptor.forClass(List.class);
+            verify(catalogMapper).selectSourceRegistryOrphanKeys(
+                    any(), org.mockito.ArgumentMatchers.eq("qa"),
+                    org.mockito.ArgumentMatchers.eq("NACOS"),
+                    org.mockito.ArgumentMatchers.eq("MYSQL"),
+                    discovered.capture(), any());
+            assertEquals(Collections.singletonList("live-key"), discovered.getValue());
+            ArgumentCaptor<List<String>> retired = ArgumentCaptor.forClass(List.class);
+            verify(scanStateMapper).deleteScanStatesWithoutRegistry(
+                    any(), retired.capture(), any());
+            assertEquals(Collections.singletonList("orphan-key"), retired.getValue());
+        }
+
+        @Test
+        void keepsIncompleteDiscoveryScopesOutOfRetirement() {
+            // 发现失败/部分成功时不得退役——PARTIAL 里缺失的那部分源可能只是本轮没读到。
+            when(nacosProvider.discoverSources(any())).thenReturn(
+                    InfrastructureSourceDiscovery.partial(
+                            Collections.singletonList(InfrastructureSource.builder()
+                                    .sourceKey("partial-key")
+                                    .providerType(InfrastructureProviderType.NACOS)
+                                    .environment("qa")
+                                    .productType(InfrastructureProductType.MYSQL)
+                                    .build()),
+                            InfrastructureCatalogErrorCode.SOURCE_PARTIAL,
+                            Instant.parse("2026-07-31T00:00:00Z")));
+
+            scheduler.scanConfiguredSources();
+
+            verify(catalogMapper, never()).selectSourceRegistryOrphanKeys(
+                    any(), any(), any(), any(), any(), any());
+        }
+
+        @Test
+        void neverRetiresWhenDiscoveryIsEmpty() {
+            // 空发现集 fail-safe：来源侧全空（Nacos 瞬时读空/配置误删）时宁可不删。
+            scheduler.scanConfiguredSources();
+
+            verify(catalogMapper, never()).selectSourceRegistryOrphanKeys(
+                    any(), any(), any(), any(), any(), any());
+        }
+
+        @Test
+        void retirementHonoursDisableSwitch() {
+            properties.getResourceCatalog().setSourceRetireEnabled(false);
+            when(nacosProvider.discoverSources(any())).thenAnswer(invocation -> {
+                InfrastructureScanScope scope = invocation.getArgument(0);
+                if ("qa".equals(scope.getEnvironment())
+                        && scope.getProductTypes().contains(InfrastructureProductType.MYSQL)) {
+                    return InfrastructureSourceDiscovery.success(
+                            Collections.singletonList(schedulerSource(scope, "live-key")),
+                            Instant.parse("2026-07-31T00:00:00Z"));
+                }
+                return InfrastructureSourceDiscovery.success(
+                        Collections.emptyList(), Instant.parse("2026-07-31T00:00:00Z"));
+            });
+
+            scheduler.scanConfiguredSources();
+
+            verify(catalogMapper, never()).selectSourceRegistryOrphanKeys(
+                    any(), any(), any(), any(), any(), any());
+        }
+
+        private static InfrastructureSource schedulerSource(
+                InfrastructureScanScope scope, String sourceKey) {
+            return InfrastructureSource.builder()
+                    .sourceKey(sourceKey)
+                    .providerType(InfrastructureProviderType.NACOS)
+                    .environment(scope.getEnvironment())
+                    .productType(scope.getProductTypes().iterator().next())
+                    .build();
         }
 
         @Test

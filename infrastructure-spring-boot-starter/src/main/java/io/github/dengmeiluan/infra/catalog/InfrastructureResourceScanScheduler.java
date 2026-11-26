@@ -43,6 +43,12 @@ public class InfrastructureResourceScanScheduler {
      * 峰值并发仍受该配置约束（不新增对中间件的压力），只是不再排队串行。
      */
     private final java.util.concurrent.ExecutorService scanDispatcher;
+    /**
+     * 2026-11-26（2.0.229 登记对账）：孤儿登记/状态行退役需要目录 mapper。
+     * 与 {@link InfrastructureResourceScanCoordinator#setScanStateMapper} 同款可选注入——
+     * 未注入（单测只覆盖派发路径）时退役整体跳过，不影响扫描主链路。
+     */
+    private io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper catalogMapper;
 
     public InfrastructureResourceScanScheduler(
             InfrastructureModuleProperties properties,
@@ -79,6 +85,12 @@ public class InfrastructureResourceScanScheduler {
     @javax.annotation.PreDestroy
     void shutdownDispatcher() {
         scanDispatcher.shutdownNow();
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCatalogMapper(
+            io.github.dengmeiluan.infra.mapper.InfrastructureResourceCatalogMapper catalogMapper) {
+        this.catalogMapper = catalogMapper;
     }
 
     // 1.0.8：initialDelay 可配（默认 0 保持产线启动即扫）——本地/调试栈可调大跳过首轮，
@@ -302,6 +314,7 @@ public class InfrastructureResourceScanScheduler {
         Set<String> backoffBlocked = blockedKeys == null
                 ? Collections.emptySet() : new HashSet<>(blockedKeys);
         java.util.List<PendingScan> pending = new ArrayList<>();
+        RegistryRound round = new RegistryRound();
         for (String environment : environments) {
             for (InfrastructureProductType productType : InfrastructureProductType.values()) {
                 if (productionProductDisabled(catalog, environment, productType)) {
@@ -318,10 +331,11 @@ public class InfrastructureResourceScanScheduler {
                         .registrationAliases(Collections.emptySet())
                         .build();
                 collectProviders(catalog, scope, productType, requested, backoffBlocked,
-                        pending);
+                        pending, round);
             }
         }
         dispatchScans(pending, bypassReuseCaches);
+        retireOrphanRegistrations(round);
     }
 
     /** 一轮待扫来源（发现阶段已过滤退避/非法源）。 */
@@ -391,7 +405,8 @@ public class InfrastructureResourceScanScheduler {
             InfrastructureProductType productType,
             Set<InfrastructureResourceType> requested,
             Set<String> backoffBlocked,
-            List<PendingScan> pending) {
+            List<PendingScan> pending,
+            RegistryRound round) {
         for (InfrastructureSourceProvider provider : providerRegistry.all()) {
             InfrastructureProviderType providerType;
             try {
@@ -419,6 +434,7 @@ public class InfrastructureResourceScanScheduler {
                 continue;
             }
             logDiscoveryStatus(scope, providerType, productType, discovery);
+            round.record(scope.getEnvironment(), providerType, productType, discovery);
             for (InfrastructureSource source : discovery.getSources()) {
                 if (backoffBlocked.contains(source.getSourceKey())) {
                     // T14：退避未到期，本轮跳过（失败来源不再每轮白打）
@@ -429,6 +445,110 @@ public class InfrastructureResourceScanScheduler {
                 }
                 pending.add(new PendingScan(source, requested, scope, providerType, productType));
             }
+        }
+    }
+
+    /**
+     * 登记对账（2.0.229）：退役「本轮发现集之外」的孤儿登记行与扫描状态行。
+     *
+     * <p>背景（2026-11-26 生产实测）：来源键随 Nacos 配置更新变化后，旧 source_key 的
+     * 注册行/状态行没有任何删除路径，`/sources` 把它们当活源展示为永久 FAILED，
+     * 主动强扫也恢复不了（本轮根本没被尝试）。这里补上唯一的 prune 路径。</p>
+     *
+     * <p>护栏（缺一不删）：①只在发现状态 SUCCESS 且发现集非空的作用域内退役
+     * （发现侧故障/全空时 fail-safe）；②登记行 update_time 早于年龄阈值（默认 6h）；
+     * ③source_key 不在全轮发现集内；④状态行还要满足「无任何注册行残留」与
+     * 「update_time 同样过龄」——刚扫过但零资源的来源不会被误删。</p>
+     *
+     * <p>纯本库维护：不触达任何中间件，不改变生产写底线；源回归后重扫 upsert
+     * 自动重新登记（可自愈）。</p>
+     */
+    void retireOrphanRegistrations(RegistryRound round) {
+        InfrastructureModuleProperties.ResourceCatalog catalog = properties.getResourceCatalog();
+        if (catalogMapper == null || round == null || round.completeScopes.isEmpty()
+                || round.discoveredKeys.isEmpty()) {
+            return;
+        }
+        if (!catalog.isSourceRetireEnabled()) {
+            return;
+        }
+        int ageSeconds = Math.min(Math.max(catalog.getSourceRetireAfterSeconds(), 600), 604_800);
+        java.time.LocalDateTime staleBefore = java.time.LocalDateTime.now().minusSeconds(ageSeconds);
+        List<String> discovered = new ArrayList<>(round.discoveredKeys);
+        Set<String> retiredKeys = new LinkedHashSet<>();
+        int registryRows = 0;
+        for (CompleteScope scope : round.completeScopes) {
+            try {
+                List<String> orphans = catalogMapper.selectSourceRegistryOrphanKeys(
+                        runtime.origin(), scope.environment, scope.providerType,
+                        scope.productType, discovered, staleBefore);
+                if (orphans == null || orphans.isEmpty()) {
+                    continue;
+                }
+                registryRows += catalogMapper.deleteSourceRegistryRows(
+                        runtime.origin(), orphans, staleBefore);
+                retiredKeys.addAll(orphans);
+            } catch (RuntimeException exception) {
+                log.warn("Infrastructure orphan registry retirement failed environment={} "
+                                + "provider={} product={} errorCode={}",
+                        scope.environment, scope.providerType, scope.productType,
+                        errorCode(exception));
+            }
+        }
+        int stateRows = 0;
+        if (!retiredKeys.isEmpty()) {
+            try {
+                stateRows = scanStateMapper.deleteScanStatesWithoutRegistry(
+                        runtime.origin(), new ArrayList<>(retiredKeys), staleBefore);
+            } catch (RuntimeException exception) {
+                log.warn("Infrastructure orphan scan-state retirement failed errorCode={}",
+                        errorCode(exception));
+            }
+        }
+        if (registryRows > 0 || stateRows > 0) {
+            log.info("[REGISTRY-RETIRE] registryRows={} scanStates={} scopes={} staleBefore={}",
+                    registryRows, stateRows, round.completeScopes.size(), staleBefore);
+        }
+    }
+
+    /** 一轮发现的登记对账输入：全轮发现键集 + 可退役的完整作用域。 */
+    static final class RegistryRound {
+        final Set<String> discoveredKeys = new LinkedHashSet<String>();
+        final List<CompleteScope> completeScopes = new ArrayList<CompleteScope>();
+
+        void record(String environment, InfrastructureProviderType providerType,
+                    InfrastructureProductType productType,
+                    InfrastructureSourceDiscovery discovery) {
+            if (discovery == null) {
+                return;
+            }
+            Set<String> scopeKeys = new LinkedHashSet<String>();
+            if (discovery.getSources() != null) {
+                for (InfrastructureSource source : discovery.getSources()) {
+                    if (source != null && source.getSourceKey() != null
+                            && !source.getSourceKey().trim().isEmpty()) {
+                        scopeKeys.add(source.getSourceKey());
+                    }
+                }
+            }
+            discoveredKeys.addAll(scopeKeys);
+            if (discovery.getStatus() == InfrastructureScanStatus.SUCCESS && !scopeKeys.isEmpty()) {
+                completeScopes.add(new CompleteScope(
+                        environment, providerType.name(), productType.name()));
+            }
+        }
+    }
+
+    /** 一轮内「发现成功且非空」的作用域——孤儿退役只在这些作用域内生效。 */
+    static final class CompleteScope {
+        final String environment;
+        final String providerType;
+        final String productType;
+
+        CompleteScope(String environment, String providerType, String productType) {
+            this.environment = environment;
+            this.providerType = providerType;
+            this.productType = productType;
         }
     }
 
