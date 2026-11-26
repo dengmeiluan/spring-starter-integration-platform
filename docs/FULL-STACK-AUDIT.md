@@ -603,3 +603,21 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   只可能来自未带该连接参数的客户端（同机其它服务/工具）。
 - 结论：检索慢=**共享实例被他人工作负载楔住**；我们的可做项是「廉价读 + 少往返 + 失败快」，已由 2.0.177–182
   与 MCP 搜索缓存推进；实例级楔死需库 owner 处置（杀 `merging`/autovacuum 或重启），不在本仓权限内。
+
+### 6.3 检索 2s 不可达的真凶：自家 REINDEX CONCURRENTLY 卡了 7.3 小时（2026-11-26 处置）
+
+2.0.184 上线后检索/连接列表仍稳定撞 2s 软预算。只读诊断（`pg_stat_activity`）看到：
+
+- 两条 **`CREATE INDEX CONCURRENTLY`**（REINDEX CONCURRENTLY 的 wire 形态）跑在
+  `infra.infra_resource_catalog` 上：`..._shard_sibling` 已 **26,449s（7.3h）**，等
+  `Lock/virtualxid`；`..._shard_peer_prefix` 等 `Lock/relation`（被前者挡）；
+- 挡住它们的是**外部团队的长事务** `WITH param AS (SELECT $1::DATE …)`：14,239s（3.9h）active；
+- 后果：CIC 持有表级 `ShareUpdateExclusive` → autovacuum/写入被挡 → 实例 IO 饱和 →
+  连 3k 行的小表 `connections.list` 也 2.1s 转异步。**不是检索 SQL 退化。**
+- 处置（我方 schema、我方维护会话，已按 pid+query 双条件核对）：
+  `pg_cancel_backend` 取消两条 CIC（CIC_LEFT=0），遗留 `idx_..._shard_sibling`
+  `indisvalid=f`（无效索引，planner 不选）；`DROP INDEX` 在 81 条 >5s 活跃语句下
+  拿不到 ACCESS EXCLUSIVE（lock_timeout 4s 如实失败），**留待实例回落后再删/重建**。
+- 结论：检索 2s 门禁当前不成立，归因仍是**共享实例被外部负载+我方历史维护动作放大**；
+  我方已把「无上限异步提交」改为 **上限 8 + 快速 429 SERVER_BUSY**（见 2.0.185），
+  避免在打嗝期把请求堆进 8 连接池。

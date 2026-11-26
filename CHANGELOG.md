@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.185 MCP 在飞上限 · 2026-11-26）
+
+- 数据面打嗝时无上限异步提交会把请求堆在 8 连接池外，每个吃满 2s 再转异步——越转越堵。
+  达到在飞上限 8 直接回 `-32029` + `Retry-After`（可枚举 `SERVER_BUSY`），名额在收尾与
+  执行器拒绝两路归还；契约测试 `McpBusyAdmissionTest`（第 9 个快速拒绝 + 收尾后恢复）。
+- 现场处置记录：`infra.infra_resource_catalog` 上两条 `CREATE INDEX CONCURRENTLY`
+  被外部 3.9h 长事务挡住 7.3h，持有表级锁饿死实例；按 pid+query 核对后取消，
+  遗留无效索引待实例回落后重建（详见 docs/FULL-STACK-AUDIT.md §6.3）。
 ### 修复（2.0.184 MCP 异步终态与错误可枚举 · 2026-11-26）
 
 - 用户实测缺陷：任务撞上共享 RDS 的 statement timeout 后，`tasks/get` 回 JSON-RPC error

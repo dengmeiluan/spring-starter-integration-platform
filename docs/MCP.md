@@ -493,6 +493,10 @@ remoteIp / ua / http / origin / transport / keyId / keyName`。
   + `result.retryAfterMs=5000`）；数据面失败文案**不含 SQL/驱动原文**。未知或过期 taskId 回
   `NOT_FOUND` 错误，**不伪装 RUNNING**。
 - 硬上限 **3 分钟（180000ms）**：后台任务到点强制中断并标 CANCELLED，避免长时间占用生产中间件连接。
+- **在飞上限 8（2026-11-26）**：数据面打嗝时无上限异步提交会让请求排在连接池外等连接，
+  每个都吃满 2s 再转异步（越转越堵）。达到上限即回 **`-32029` + `Retry-After`**，
+  `error.data` 带 `SERVER_BUSY` 语义：客户端等 5s 重发同一请求，不要改参数重试；
+  名额在任务收尾/执行器拒绝两路都归还。
 - **跨实例续传**（v3.5）：任务快照写入 `InfrastructureCache` 共享 KV（键 `mcp:task:<id>`，
   TTL 10 分钟），多实例部署下「任务在 A、`tasks/get` 打到 B」也能取回。为此 SPI 增加
   **非破坏读** `get(key)`（default 方法，既有实现零改动）——轮询必须反复读，用
