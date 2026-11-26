@@ -128,3 +128,24 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
 - 仍未闭合：外部 `announcement_chunk` 的 LWLock/Lock 楔死（>11.7h）未解除，冻结窗口内
   MCP/页面按 2s 软预算转异步、列表走最后成功快照兜底；健康窗口仍为
   search ≤220ms / census 101–234ms。
+
+## 10. search 专属瓶颈：positions 装配查询（2.0.196，2026-11-26 12:2x）
+
+- 线程级取证（`infra-mcp-tool` 线 + 全线程时间窗）：一次 `users` 检索里
+  - `selectAuthorizedSourceKeys`（308 keys）**31ms**；
+  - `selectPage` **14ms**（18 行）；
+  - 但 `selectActivePositionsByIdentities`（DISTINCT ON 10 列 + `logical_identity IN 18`
+    + `source_key IN 308`）在同一线程上 **>4s**，把 count 也拖过 1.5s 预算——
+    这正是「页 SQL 很快、MCP 检索却恒 2.1s」的最后一环。
+- 根因：catalog 重建后未 `ANALYZE`（统计缺失期，且 ANALYZE 本身在停摆窗口挂住），
+  规划器把 300+ 个 `source_key` 当成扫描入口并叠加 10 列 DISTINCT 排序。
+- 修复（2.0.196）：SQL 改「子查询 **OFFSET 0** 隔断扁平化 → 先按
+  `(origin, active, logical_identity)` 索引取 18 个 identity 的成员 → 外层再按
+  授权 `source_key IN` 过滤」，权限语义不变。生产 `EXPLAIN (ANALYZE)` 实测：
+  `Index Scan using idx_infra_resource_logical_identity` + Subquery Scan 过滤，
+  **0.18ms**；locator 测试 190/190、全量 4,687/0。
+- 端到端复测（12:37，实例仍被邻居 `WITH param` 2.3h / LWLock 干扰）：
+  `census` **313ms / 214 行**；search 仍出现 57014→`-32603`/async——属实例停摆，
+  非本查询（计划 0.18ms 已证）。停摆解除后需补一次端到端三关键词复测。
+- 现场自省：本轮多起「1 行查询 26s」也来自**自己**遗留的长查询会话（客户端超时断开、
+  服务端继续跑）——探针超时后必须按 pid 取消，已取消 1 条 28 分钟的孤儿 count。
