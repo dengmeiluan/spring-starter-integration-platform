@@ -640,3 +640,38 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   或由该团队自行结束，随后再删/重建遗留的无效索引 `idx_infra_resource_catalog_shard_sibling`。
 - 我方已就位的能力：2.0.186 的**双池隔离**（交互读不被维护语句挤占）+ **在飞上限 8 /
   快速 429 SERVER_BUSY** + 控制台首屏 2.6s 上限——实例恢复后即可直接复跑 2s 门禁。
+
+### 6.5 2026-11-26 10:20–11:00：PK 丢失事故修复 + 数据面停摆兜底（应用侧）
+
+**事故 A：`infra.infra_resource_catalog` 丢失主键约束（已修）**
+
+- 现象：`quotehub-error.log` 12 分钟内 1260 条
+  `ERROR: cannot update table "infra_resource_catalog" because it does not have a
+  replica identity and publishes updates`，来自
+  `InfrastructureResourceCatalogServiceImpl.reconcile`（每次 reconcile 必失败并重试）。
+- 根因：并行会话的重建（18GB → 1.3GB）只建了**同名唯一索引**
+  `infra_resource_catalog_pkey`，没有 PRIMARY KEY 约束；而库里存在
+  `dbz_publication FOR ALL TABLES`（`wal_level=logical`，Debezium），
+  无 replica identity 的表不允许 UPDATE/DELETE。
+- 处置：`ALTER TABLE infra.infra_resource_catalog ADD CONSTRAINT
+  infra_resource_catalog_pkey PRIMARY KEY USING INDEX infra_resource_catalog_pkey;`
+  （id 列已 NOT NULL、索引唯一有效，**未重建索引、未改数据**）；`pg_constraint`
+  复核 `contype=p`。其余 20 张 infra 表 relreplident 均为 `d` 且有有效主键，不受影响。
+
+**事故 B：共享 PolarDB 存储层 IO 停摆（外部，未处置）**
+
+- 11:00 直连 JDBC 实测：`select 1` 毫秒返回；`select count(1) from
+  infra.infra_connection_search_doc`（**329 行**）8s 超时。
+- `pg_stat_activity` 并发快照：外部 JDBC 会话 **2,213s** 卡 `IO/PolarVfsFileOpen`；
+  另有查询卡 `LWLock/pg_logindex_bloom` 464s、`SELECT * FROM yield_spread…`
+  卡 `IPC/BufferIO` 516s、`IO/SLRURead` 305s——分布在三张不同表上，
+  是**集群级存储读停摆**，不是本仓 SQL。PolarDB 侧共有 6 个复制槽
+  `retained≈342GB`，属于库 owner 的处置面（建议核查槽滞后与存储层限流）。
+- 我方应对（2.0.188 未发布内容，见 CHANGELOG[Unreleased]）：连接列表在数据访问
+  故障时改读「最后一次成功发布」的快照并在进程内按同口径筛选分页，`warnings`
+  显式声明降级；不可忠实过滤的维度（credentialStatuses）宁可失败也不伪装。
+  预期效果：同样停摆条件下 list 从「2.1s 转异步后 FAILED」变为「毫秒级返回
+  明确标注的快照页」。
+- 现场另一证据：应用在 10:17/10:29/10:35 三次重启（并行会话部署 2.0.187），
+  每次冷启动的预热/重建又在停摆的库上叠一层扫描——这也是把「首调 2.08–2.6s」
+  放大成「稳定转异步」的放大器之一；预热本身只跑一次（守护线程），不循环。

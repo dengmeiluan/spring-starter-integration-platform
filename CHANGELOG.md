@@ -3,6 +3,24 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（数据面停摆兜底：连接列表按最后成功快照内存分页 · 2026-11-26）
+
+- 生产实测：QA PolarDB 存储层 IO 停摆（外部会话 37 分钟卡 `PolarVfsFileOpen`、另有
+  `pg_logindex_bloom` / `SLRURead` 长时间等待）时，`select count(1)` 在 **329 行**的
+  `infra_connection_search_doc` 上连续 8s 超时——连接列表/资源检索一起退化为
+  `DATA_STORE_UNAVAILABLE`，而进程内明明有几分钟前的完整快照。
+- 快照缓存新增同代际「最后一次成功发布」副本（跨 TTL 保留），装配层**仅在异常链确实是
+  数据访问故障**时改读它：投影读失败 → 复用 `matches(query, VO)` 全维度筛选 + 同口径
+  排序切片，`warnings` 显式声明「检索投影暂不可用，本次为内存快照」。
+- 宁可失败也不伪装：`credentialStatuses` 在连接 VO 上无对应字段、内存无法忠实过滤，
+  该维度非空时放弃兜底原样上抛；SPI 缺失/配置错误等非数据访问异常同样不兜。
+- 顺带修复本仓迁移遗留（现场处置）：并行会话重建后的 `infra.infra_resource_catalog`
+  只有同名唯一索引、**没有 PRIMARY KEY 约束**，在 `dbz_publication (FOR ALL TABLES)`
+  下每次 reconcile `UPDATE` 都被拒（`cannot update table … does not have a replica
+  identity`，错误日志 1260 条/12 分钟）；已 `ADD CONSTRAINT … PRIMARY KEY USING INDEX`
+  恢复（catalog 表 1.4M 行 / 1.3GB，索引已唯一有效，未重建）。
+- 契约测试 4 例：故障注入下降级返回 + 降级声明、0 命中仍带声明、不可忠实过滤维度
+  原样上抛、分类器只认数据访问故障；缓存兜底副本跨 TTL 保留。全量 4681/0。
 ### 修复（2.0.186 MCP 在飞上限 + 交互/维护双池隔离 · 2026-11-26）
 
 - 交互读与后台维护分池（并行会话）：HTTP 线程走独立 read 池（连接超时 1.5s 快速失败），
