@@ -3,7 +3,7 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
-### 文档（2.0.250 MCP detail-panels 描述对齐 15s 复用 · 2026-11-27）
+### 文档（2.0.251 MCP detail-panels 描述对齐 15s 复用 · 2026-11-27）
 
 - 工具描述 `detail-panels（每产品实时元信息面板 sections）` 与 2.0.247 的 15s 服务端
   复用不一致——对 agent 是「每次实时」的假承诺。改为「近实时——服务端对同一资源
@@ -12,6 +12,9 @@
   prod 作用域 key 实测 224ms NOT_FOUND + 回执「生产只读探测」）。原文「生产探针按
   红线拒绝」不准确——`-32003` 只发生在 key 的 environments 不含 prod 时；只有生产
   **配置内容**读取按红线 fail-closed。
+- 复用窗口加**硬上界 60s**（= provider 下发的 ttlSeconds）：宿主把
+  `detail-panel-cache-seconds` 配超时钳制而非静默越界（配错不该让宿主起不来，
+  也不该让「近实时」承诺被缓存吃掉）。测试 6/6。
 ### 体验（2.0.249 分页摘要口径统一 · 2026-11-27）
 
 - 三处分页摘要统一「共 N 条/个 · 第 x/y 页 · 每页 M」；契约钉完整口径；

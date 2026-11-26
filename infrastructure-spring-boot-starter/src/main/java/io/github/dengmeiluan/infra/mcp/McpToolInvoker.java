@@ -250,8 +250,12 @@ public class McpToolInvoker implements McpToolDispatcher {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setModuleProperties(InfrastructureModuleProperties properties) {
         if (properties != null && properties.getResourceCatalog() != null) {
-            detailPanelCacheTtlMs =
-                    Math.max(0, properties.getResourceCatalog().getDetailPanelCacheSeconds()) * 1000L;
+            // 上界 = provider 下发的 ttlSeconds(60s)：复用窗口必须**短于**前端刷新周期，
+            // 否则「真实时」的承诺被服务端缓存吃掉。配超了下界钳制而不是报错——
+            // 属性配错不该让宿主起不来，但也不该让它静默越界。
+            int seconds = properties.getResourceCatalog().getDetailPanelCacheSeconds();
+            detailPanelCacheTtlMs = Math.min(DETAIL_PANEL_CACHE_MAX_SECONDS,
+                    Math.max(0, seconds)) * 1000L;
         }
     }
 
@@ -2223,6 +2227,8 @@ public class McpToolInvoker implements McpToolDispatcher {
     static volatile long censusCacheStaleMs = 300_000L;
     /** detail-panels 复用窗口（生产 15s；0 = 关闭缓存，每次实时读中间件）。可被单测调小。 */
     static volatile long detailPanelCacheTtlMs = 15_000L;
+    /** 复用窗口硬上界 = provider 下发的 ttlSeconds（60s）：必须短于前端刷新周期。 */
+    static final int DETAIL_PANEL_CACHE_MAX_SECONDS = 60;
     private static final int CENSUS_CACHE_MAX = 128;
     private final java.util.concurrent.ConcurrentHashMap<String, CachedCensus> censusCache =
             new java.util.concurrent.ConcurrentHashMap<String, CachedCensus>();

@@ -114,6 +114,21 @@ class McpDetailPanelCacheTest {
         verify(resources, times(2)).detailPanels(anyString(), any());
     }
 
+    @Test
+    void propertyAboveCeilingIsClampedToRefreshCycle() {
+        // 复用窗口必须短于 provider 下发的 ttlSeconds(60s)，否则「近实时」承诺被缓存吃掉。
+        // 配超了钳制（而不是让宿主起不来，也不是静默越界）。
+        io.github.dengmeiluan.infra.config.InfrastructureModuleProperties properties =
+                new io.github.dengmeiluan.infra.config.InfrastructureModuleProperties();
+        properties.getResourceCatalog().setDetailPanelCacheSeconds(9999);
+
+        McpToolInvoker invoker = new McpToolInvoker(platform, connections, resources);
+        invoker.setModuleProperties(properties);
+
+        assertEquals(60_000L, McpToolInvoker.detailPanelCacheTtlMs);
+        assertEquals(60, McpToolInvoker.DETAIL_PANEL_CACHE_MAX_SECONDS);
+    }
+
     // ───────────────────────── 夹具 ─────────────────────────
 
     private McpToolInvoker invokerReturning(InfrastructureResourcePanelVO payload) {
