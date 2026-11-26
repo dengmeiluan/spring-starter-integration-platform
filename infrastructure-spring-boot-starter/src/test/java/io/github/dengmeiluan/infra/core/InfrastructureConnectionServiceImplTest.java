@@ -3228,6 +3228,73 @@ class InfrastructureConnectionServiceImplTest {
                 "两处都没有时不得凭空返回 null 伪装「不存在」");
     }
 
+    // ---------------------------------------------------------------
+    // 2026-11-26 生产缺陷回归（IllegalMonitorStateException）：读路径抢锁超时后
+    // 曾无条件 unlock 未持有的锁 —— 刷新窗口内的并发读（MCP/页面）被翻成
+    // 「INTERNAL_ERROR：服务端内部错误」，而不是按设计走降级视图。
+    // ---------------------------------------------------------------
+
+    @Test
+    void readThatLosesReadLockRaceFallsBackInsteadOfUnlockingUnownedLock() throws Exception {
+        Fixture fixture = fixture(false);
+        fixture.service.list(new InfrastructureConnectionQuery());
+
+        InfrastructureConnectionQuery empty = new InfrastructureConnectionQuery();
+        InfrastructureConnectionSnapshotCache.DiscoveryKey key =
+                new InfrastructureConnectionSnapshotCache.DiscoveryKey(
+                        empty.getRegions(), empty.getInstances(), empty.getNamespaces(),
+                        empty.getGroups(), empty.getCategories(), empty.getProductTypes(),
+                        empty.getEnvironments(), empty.getProviderTypes(),
+                        empty.getArchitectureTypes(), empty.getAccessModes(),
+                        empty.getParseStatuses(), empty.getConnectivityStatuses(),
+                        empty.getExportFormats(), empty.getKeyword());
+
+        Field locksField = InfrastructureConnectionServiceImpl.class.getDeclaredField("keyLocks");
+        locksField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<Object, Object> locks = (Map<Object, Object>) locksField.get(fixture.service);
+
+        Class<?> lockRefClass = Class.forName(
+                "io.github.dengmeiluan.infra.core.InfrastructureConnectionServiceImpl$LockRef");
+        java.lang.reflect.Constructor<?> ctor = lockRefClass.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Object ref = ctor.newInstance();
+        locks.put(key, ref);
+        Field lockField = lockRefClass.getDeclaredField("lock");
+        lockField.setAccessible(true);
+        java.util.concurrent.locks.ReentrantLock lock =
+                (java.util.concurrent.locks.ReentrantLock) lockField.get(ref);
+
+        // 另一线程持锁超过 800ms 抢锁窗口：读路径必须降级，不得 unlock 别人的锁。
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            lock.lock();
+            held.countDown();
+            try {
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                lock.unlock();
+            }
+        });
+        holder.setDaemon(true);
+        holder.start();
+        assertTrue(held.await(2, java.util.concurrent.TimeUnit.SECONDS), "持锁线程未就绪");
+        try {
+            InfrastructureConnectionListVO degraded =
+                    fixture.service.list(new InfrastructureConnectionQuery());
+            assertEquals(1, degraded.getRecords().size());
+            assertTrue(degraded.getWarnings().stream().anyMatch(
+                            w -> w.contains("检索投影暂不可用")),
+                    "抢锁失败必须按降级视图应答：" + degraded.getWarnings());
+        } finally {
+            release.countDown();
+            holder.join(3000);
+        }
+    }
+
     @Test
     void storeFailureClassifierDistinguishesDataAccessFromRealFaults() {
         assertTrue(InfrastructureConnectionServiceImpl.isStoreFailure(

@@ -775,3 +775,48 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   - **持有 `infra:connection:export-production`（超管标记）但不给 ticket** → 仍 rows=0、omitted=115；
   - **给一个假 ticket** → 仍 rows=0（ticket 校验失败不放行）。
   → 「超管 ≠ 放行；必须宿主开关或一次性票据」在生产上成立，且全程 0 凭据。
+
+### 6.12 2026-11-26 14:0x–14:5x：生产导出**正控**全链路（OAuth 双 audience + RSA 机器签名）+ 锁缺陷修复
+
+**打开闸门（最小配置，可回滚）**
+- 生产 `.env` 先备份（`.env.bak-20261126-dbxexport`），追加三行：
+  `INFRASTRUCTURE_CONNECTION_EXPORT_ENABLED=true`、
+  `..._ALLOWED_CIDRS=172.16.100.0/24`（仅服务器所在网段）、
+  `..._ALLOW_PARTNER_KEY_GENERATION=true`（仅用于签发 devbox 密钥，签发完成后已改回 `false` 并重启生效）。
+  `require-signature` 保持 `false`（OAuth 是主体验；RSA「带了就验」，带错不降级）；MCP 侧
+  `allow-mcp-production-export` 保持 `false`（生产坐标只走一次性票据）。
+- 授权落库：`sys_menu` 新增 `infra:connection:export-production`（id=13076，type=2 按钮、
+  visible=0），**只授给 `role_key=admin`**（误授的 larksute/dmq 两角色已即时收回）。
+  生效验证：REST `GET /dbx-config/authorization` 由 `permissionGranted=false` 变 `true`（无需重启）。
+- 网段闸门实测：同一台机器从 **LAN IP 172.16.100.248** 访问 → `allowed=true`；
+  从 **127.0.0.1** 访问 → `PRODUCTION_EXPORT_FORBIDDEN_IP`（fail-closed）。
+
+**OAuth 正控（audience=mcp 与 audience=rest 各一轮，同 IP 同用户）**
+- mcp：`authorize`→code（60s）→`token`（120s）→ MCP `infra_connections.dbx-config {exportToken}`：
+  **2094ms / rows=70 / 生产行 41 / scope=all / omitted=0 / 密码 0**；生产行样例带
+  `read_only=true / is_production=true / production_badge_scope=connection`，名称 `[PROD] …`。
+  同一 token **重放**：160ms → rows=30、`scope=non-production`、`omitted=115`（一次性消费成立）。
+- rest：同流程换 `audience=rest` → `GET /dbx-config?scope=all` + `X-Infra-Export-Token`：
+  **HTTP 200 / X-Infra-Export-Scope: all / Omitted-Production: 0 / rows=104（生产 63）/ 密码 0**；
+  同一 token 重放 → **403 `EXPORT_TICKET_REQUIRED`**。
+
+**RSA 机器签名（用户点名的「只允许指定机器」）**
+- 控制台 `POST /dbx-config/partners {name:devbox}` 一次性返回私钥（指纹 `04f367579956522b`），
+  私钥落 `~/.infra/dbx-export/devbox-private-key.pem`（仅本机），本机只登记公钥（`trustedKeyCount=1`）。
+- 签名串 `GET\n/quotehub/api/…?scope=all\n<ts>\n<nonce>\nsha256(body)`（SHA256withRSA）→
+  **HTTP 200、scope=all**；**同 nonce 重放 → 403 `PRODUCTION_EXPORT_SIGNATURE_INVALID`**。
+- 用毕即关：`ALLOW_PARTNER_KEY_GENERATION=false` 重启后 `POST /partners` →
+  403 `PARTNER_KEY_GENERATION_DISABLED`（开关生效负控）。
+
+**热态耗时（2s 预算）**
+- MCP `dbx-config` 测试域：冷启首调 2131ms（外部存储抖动期，触发 2s 软预算转异步）、
+  随后 **151/152ms**；带票据全量 **157ms**；RSA 签名 REST 全量 **42ms**。
+
+**顺带抓到的生产缺陷（已修复待发版）**
+- 现象：刷新窗口内并发读偶发 `INTERNAL_ERROR：服务端内部错误`（`requestId=bc3bbe14…`），
+  服务端栈：`IllegalMonitorStateException → releaseRef:354 → coordinatedRead:312 → list:262`。
+- 根因：`coordinatedRead` 抢锁 800ms 超时后调用 `releaseRef`，而 `releaseRef` 无条件
+  `unlock()`——超时线程从未持锁，`unlock` 抛 IMSE，把**设计好的降级路径**变成 500。
+- 修复：拆出 `dropRef`（只归还引用、不碰锁）；超时/中断路径走 `dropRef`，重新排队才
+  `acquireRef+lock()`。回归测试 `readThatLosesReadLockRaceFallsBackInsteadOfUnlockingUnownedLock`
+  先在 HEAD 上复现同款 IMSE（红），修复后单类 **96/0** 全绿；全量待发版批次出具。

@@ -309,7 +309,11 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
             Thread.currentThread().interrupt();
         }
         if (!locked) {
-            releaseRef(key, ref);
+            // 2026-11-26 生产缺陷修复：抢锁超时的线程并未持有锁，unlock 会抛
+            // IllegalMonitorStateException，把降级路径变成 INTERNAL_ERROR。
+            // 这里只归还引用计数；degraded 兜不住才重新排队（重新 acquire 拿到的
+            // 一定是当前在册的 LockRef，与移除竞态不相交）。
+            dropRef(key, ref);
             T fallback = degraded.get();
             if (fallback != null) {
                 return fallback;
@@ -349,15 +353,21 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         });
     }
 
+    /** 仅持锁线程可调用（unlock + 归还引用）。未持锁的路径用 {@link #dropRef}。 */
     private void releaseRef(DiscoveryKey key, LockRef ref) {
         try {
             ref.lock.unlock();
         } finally {
-            keyLocks.compute(key, (ignored, current) -> {
-                int remaining = ref.references.decrementAndGet();
-                return current == ref && remaining == 0 ? null : current;
-            });
+            dropRef(key, ref);
         }
+    }
+
+    /** 归还引用（不碰锁）：抢锁失败 / 未获取到锁的线程只能走这里。 */
+    private void dropRef(DiscoveryKey key, LockRef ref) {
+        keyLocks.compute(key, (ignored, current) -> {
+            int remaining = ref.references.decrementAndGet();
+            return current == ref && remaining == 0 ? null : current;
+        });
     }
 
     /**

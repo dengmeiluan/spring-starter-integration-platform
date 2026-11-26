@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.206 读路径抢锁超时不再 unlock 未持有的锁 · 2026-11-26）
+
+- 生产实测（MCP `dbx-config`/页面 list 并发刷新窗口）：偶发
+  `INTERNAL_ERROR：服务端内部错误`，服务端栈为
+  `IllegalMonitorStateException → releaseRef → coordinatedRead → list`。
+  根因：`coordinatedRead` 抢锁 800ms 超时（或中断）后调用 `releaseRef`，而
+  `releaseRef` 无条件 `unlock()`——超时线程从未持有锁，unlock 抛 IMSE，
+  把本应「降级视图应答」的路径变成 500。
+- 修复：新增 `dropRef`（只归还引用计数、不碰锁）；超时/中断路径走 `dropRef`，
+  仅当 degraded 兜不住、重新 `acquireRef + lock()` 成功后才进入持锁区间。
+- 回归测试 `readThatLosesReadLockRaceFallsBackInsteadOfUnlockingUnownedLock`：
+  先在 HEAD 上复现生产同款 IMSE（红），修复后单类 96/0；全量随发版批次出具。
 ### 性能（2.0.194/2.0.195 保留清理重排 · 2026-11-26）
 
 - 每小时保留清理首跑（12:05）实测：record 旧快照删除 **54,943 行**一次落地，但同一轮
