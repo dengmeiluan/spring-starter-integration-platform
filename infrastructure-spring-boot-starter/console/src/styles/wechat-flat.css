@@ -1684,3 +1684,9 @@ body .infra-console-shell .console-pager .ant-pagination { flex-wrap: wrap; row-
 body .infra-console-shell .console-sort-caret { display: inline-flex; flex-direction: column; line-height: 0; margin-left: 4px; transform: translateY(1px) scale(0.8); }
 body .infra-console-shell .console-sort-caret .anticon { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); opacity: 0.45; }
 body .infra-console-shell .console-sort-caret .anticon.is-active { color: var(--qh-primary); opacity: 1; }
+/* 2026-11-26 行悬停统一：antd 表格亮色此前 rowHoverBg=transparent（无悬停），
+   而自定义行（配置/来源）用 --qh-row-hover-bg——同类数据两套反馈。亮色把 antd 行
+   悬停对齐到同一令牌（暗色已有 #262537eb 专用值，保持不动）；审计网格行同样补齐。 */
+html:not([data-theme='dark']) body .infra-console-shell [class*='css-var-'] { --ant-table-row-hover-bg: var(--qh-row-hover-bg); --ant-table-row-selected-bg: var(--qh-primary-bg); --ant-table-row-selected-hover-bg: var(--qh-primary-bg); }
+body .infra-console-shell .mcp-table-row:not(.is-head):not(.is-picked) { transition: background-color 0.15s ease; }
+body .infra-console-shell .mcp-table-row:not(.is-head):not(.is-picked):hover { background: var(--qh-row-hover-bg); }

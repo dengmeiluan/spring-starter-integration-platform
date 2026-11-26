@@ -64,3 +64,13 @@ test('列表页必须使用共享分页条/排序语义（不再各自实现）'
     }
   }
 });
+
+test('行悬停统一：antd 表格与自定义行同一令牌（亮色不再无反馈）', () => {
+  const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.url), 'utf8');
+  assert.ok(
+    /html:not\(\[data-theme='dark'\]\) body \.infra-console-shell \[class\*='css-var-'\] \{ --ant-table-row-hover-bg: var\(--qh-row-hover-bg\)/.test(css),
+    'antd 表格亮色悬停未对齐 --qh-row-hover-bg（同类数据两种反馈）',
+  );
+  assert.match(css, /\.mcp-table-row:not\(\.is-head\):not\(\.is-picked\):hover \{ background: var\(--qh-row-hover-bg\); \}/,
+    '审计网格行缺悬停反馈');
+});
