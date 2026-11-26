@@ -1066,6 +1066,20 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   `ant-modal-container` 与 `ant-modal-root .ant-modal-mask`）；2.0.241 线上
   `20261127.030904-2033100`（starter 2.0.241）。
 
+**组件大一统续轮 VII（2.0.242/243 · 2026-11-27 03:3x）**
+
+- **表头列宽手柄 ColumnResizeHandle**：四处 10 属性同构 `<span>`（配置中心
+  cc-col-handle / MCP 审计 ×2 / 密钥台账 / 来源目录）→ 一份组件：ARIA 值域
+  （separator/valuemin/max/now/tabIndex）与两档文案（常规 / ←→·Shift 键盘提示）
+  单源；几何类宿主传入。真交互：拖拽 160→198px、双击复位、聚焦 ArrowRight +8。
+- **拖拽机制 beginDragResize**：4 处列宽 + 7 处导航栏/分栏（CC rail、MCP
+  rail/inspector/tools/三 split）+ 来源契约栏共 **12 处**手写
+  `mousedown→mousemove→mouseup` 收口；补上自定义族缺失的拖拽期光标
+  （列宽 col-resize / 分栏 ew-resize）与禁选。真交互：轨道拖拽 240→300px、
+  拖拽期 cursor=ew-resize、松手复位；列宽拖拽回归通过。
+- **验证**：console **2593/0**、tsc 0、lint 0；门禁 keyboard 24/24、clicks 124/124、
+  jitter 全过。
+
 
 
 
