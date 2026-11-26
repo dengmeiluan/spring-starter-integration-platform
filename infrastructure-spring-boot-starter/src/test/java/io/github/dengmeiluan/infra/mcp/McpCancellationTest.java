@@ -376,6 +376,9 @@ class McpCancellationTest {
         }
         assertEquals("CANCELLED", status, "硬顶到点必须把任务落成 CANCELLED：" + detail);
         assertTrue(detail.contains("ms 硬上限"), "取消原因必须写明硬顶：实际=" + detail);
+        // 2.0.234：终态先落库、中断后达是合法时序——断言改为有界等待（2s），
+        // 否则高负载下「状态已 CANCELLED 但工作线程尚未观察到中断」会随机假红。
+        awaitInterrupted(interrupted, 2000L);
         assertTrue(interrupted.get(), "硬顶必须真中断工作线程——否则仍在占用生产连接");
     }
 
@@ -459,8 +462,22 @@ class McpCancellationTest {
                 "取消后 tasks/get 必须是 result.status=CANCELLED（不是 error），实际：" + rawStatus);
         assertTrue(rawStatus.indexOf("REQUEST_CANCELLED") < 0,
                 "tasks/get 不得把终态折成错误回执：" + rawStatus);
+        // 同上：终态与中断之间有调度窗口，用有界等待代替瞬时判定（契约仍是必须中断）。
+        awaitInterrupted(interrupted, 2000L);
         assertTrue(interrupted.get(),
                 "取消必须真正中断工作线程——否则异步化等于绕过取消，继续压生产中间件");
+    }
+
+    /**
+     * 2.0.234：终态落库与工作线程中断之间存在调度窗口——有界等待，
+     * 避免高负载下「状态已 CANCELLED、线程尚未醒」的随机假红。
+     */
+    private static void awaitInterrupted(java.util.concurrent.atomic.AtomicBoolean flag,
+                                         long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (!flag.get() && System.nanoTime() < deadline) {
+            Thread.sleep(10L);
+        }
     }
 
     private static McpToolDispatcher slowDispatcher(long delayMs) {

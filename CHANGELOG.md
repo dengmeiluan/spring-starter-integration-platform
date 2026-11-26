@@ -21,6 +21,10 @@
 - 契约测试补断言：每条连接必须下发 `environment` 且与标注一致；导出族测试
   `InfrastructureDbxConfigExporterTest 10/0`、`ProductionExport{Endpoint,Guard,MultiInstance,PartnerKey}`
   `6/8/4/3` 全绿。
+- **守卫稳定性**：`McpCancellationTest` 的两条「取消/硬顶必须真中断」断言此前是
+  **瞬时判定**——终态先落库、工作线程稍后才观察到中断，高负载下会随机假红
+  （两次全量各红不同一条）。改为有界等待（≤2s），连续 3 轮 **11/0** 稳定；
+  契约语义不变（仍必须中断，只是允许调度窗口）。
 ### 体验（2.0.233 空态统一 EmptyState · 2026-11-26）
 
 - 空态是「教下一步」的叙事位，全站已有 `EmptyState` 三件套（柔光圆底 + 主文案 + hint）；
