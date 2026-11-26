@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（读路径锁等待上限 + 投影表膨大处置 · 2026-11-26 2.0.190/2.0.191）
+
+- **MCP list 与 HTTP 列表差 100 倍的真凶不是 SQL**：同一服务调用 HTTP 25ms、
+  MCP `infra_connections.list` 稳定 2.1s 转异步；jstack 实证 MCP 工作线程阻塞在
+  `InfrastructureConnectionServiceImpl.acquire()` 的 coordinated 锁上（刷新/发布
+  持锁 ~2.5s），任务随后 2.6s SUCCEEDED。新增 `coordinatedRead`：最多等 800ms，
+  超时按「最近快照进程内分页」应答并带降级声明；无可用快照或筛选无法忠实兜底
+  （credentialStatuses）才退回阻塞等待。
+- **`infra_connection_search_doc` 表级读取停摆**：329 行却 82MB（反复 delete+insert
+  留下的死页），单行按 id 读也 8s 超时；同库 190k 行/49k 行表 15–40ms 正常。
+  `VACUUM FULL`（22s）后 `count(1)` 1ms、整库各表恢复毫秒级。该表是纯派生投影，
+  VACUUM FULL 不丢数据；宿主应在每次大版本重建投影后对投影表做一次 VACUUM FULL。
+- 现场还观察到启动预热与交互读抢同一存储窗口（并行会话 2.0.192 已加 10s/15s
+  错峰延迟，本条目只登记事实）。
 ### 修复（数据面停摆兜底：连接列表按最后成功快照内存分页 · 2026-11-26）
 
 - 生产实测：QA PolarDB 存储层 IO 停摆（外部会话 37 分钟卡 `PolarVfsFileOpen`、另有

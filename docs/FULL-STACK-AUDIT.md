@@ -689,3 +689,17 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   应用侧不以伪造空列表兜底。库恢复或任一成功发布之后，兜底即接管。
 - 同批验证：`resources.search` 在库可用瞬间 290–626ms 返回（total 896 / 48,251 两档），
   说明应用侧路径本身没有 2s 级开销，慢在共享存储。
+
+### 6.7 2026-11-26 11:15–11:35：2.1s 的两个真正来源（已修一个、处置一个）
+
+- **投影表死页**：`infra.infra_connection_search_doc` 只有 329 行却 82MB，`count(1)`
+  与按 id 单行读都 8s 超时；同集群 `infra_facet_value`(190k 行) 15ms、
+  `infra_resource_search_doc`(49k 行) 35ms 全正常。`VACUUM FULL`（22s）后
+  `count(1)` **1ms**。教训：派生投影表在「delete+insert 反复重写」模式下会积累
+  大量可回收死页，autovacuum 不计入 dead tuple 却让随机读走满页扫描。
+- **coordinated 锁排队**：修复投影后 HTTP 列表 20–40ms，但 MCP 仍稳定 2.1s。
+  jstack 显示 MCP 工作线程卡在 `acquire()`（ReentrantLock），持锁方是刷新/发布
+  （约 2.5s）。已加 `coordinatedRead`（800ms 上限 + 快照兜底），见 CHANGELOG 2.0.190。
+- 结论：至此「同一服务 HTTP 快、MCP 慢」的谜团归结为**锁排队**而非工具层开销；
+  「全表读都慢」归结为**投影表死页**而非引擎停摆（引擎停摆是 10:20–11:15 之间的
+  另一个独立事件，外部会话卡 `PolarVfsFileOpen` 37 分钟）。
