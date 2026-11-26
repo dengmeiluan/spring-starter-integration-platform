@@ -605,9 +605,10 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   （allow-write=false）**——生产可写面零触达。发现并修复两个真缺陷：
   ①**统一检索带授权必炸**：`source_keys && ARRAY[?]` 参数被 pgjdbc 推为 varchar[]，
   与 text[] 列无 `&&` 运算符 → `-32603 DATA_STORE`（无资源权的 key 走 null 判据分支
-  绕开了它）；2.0.223 显式 `::text[]` + 契约断言；
+  绕开了它）；修复显式 `::text[]` + 契约断言，随 **2.0.224** 发布；
   ②首次交互读池冷启动（20:56 read pool 才 `Starting...`）会先吃一次 DATA_STORE，
-  待后续预热读池收口。
+  2.0.224 新增 `InfrastructureReadPoolWarmup`（+2s 借连接 select 1、3 次重试、
+  失败只 WARN），成功记 `[infra-warmup] 交互读池已预热`。
 
 
 ### 6.19 2026-11-26 19:5x：源扫描健康盘点（308 源）与 diff 脱敏复核
