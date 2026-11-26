@@ -237,7 +237,7 @@
                 or (object_type = 'RESOURCE'
                     and source_keys is not null
                     and source_keys &amp;&amp; ARRAY
-                    <foreach collection="authzSourceKeys" item="authzSourceKey" open="[" separator="," close="]">
+                    <foreach collection="authzSourceKeys" item="authzSourceKey" open="[" separator="," close="]::text[]">
                         #{authzSourceKey}
                     </foreach>)
                 or (object_type = 'SOURCE'

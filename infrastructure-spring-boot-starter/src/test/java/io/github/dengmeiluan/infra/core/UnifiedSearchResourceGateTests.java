@@ -457,6 +457,12 @@ public final class UnifiedSearchResourceGateTests {
                 "不带判据时 RESOURCE/SOURCE 行必须整段丢弃（fail-closed，不是全开）");
         assertTrue(xml.contains("source_keys && array"),
                 "RESOURCE 行级判据=source_keys 与授权集数组求交（TrustedLocationExists 等价）");
+        // 2.0.222：参数经 pgjdbc setString 推送为 varchar，ARRAY[...] 因此被推断为
+        // varchar[]，而列是 text[]——`text[] && varchar[]` 没有运算符，带判据时整条
+        // 检索必报 "operator does not exist"（克隆库 20:55 实测；仅无资源权的 key
+        // 走过 null 判据分支才看起来正常）。数组字面量必须显式 ::text[]。
+        assertTrue(xml.contains("]::text[]"),
+                "授权集数组缺 ::text[] 强转——varchar[] 与 text[] 求交在 PG 上无运算符，带判据检索必炸");
         assertTrue(xml.contains("object_key in"), "SOURCE 行 object_key=source_key 直接 IN 授权集");
         // 物化链：重算与 upsert 都必须写 source_keys（漏一侧=分区新旧行口径分叉）
         assertTrue(xml.replaceAll("\\s+", " ").contains(

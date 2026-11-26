@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.223 统一检索授权数组类型强转 · 2026-11-26）
+
+- **生产 MCP 实测炸点**（带资源查看权的只读 key）：
+  `infra_unified_search.search` 恒回 `-32603 DATA_STORE_UNAVAILABLE`，服务端栈为
+  `ERROR: operator does not exist: text[] && character varying[]`——
+  `source_keys && ARRAY[?…]` 的参数经 pgjdbc `setString` 推送为 varchar[]，
+  与 text[] 列没有 `&&` 运算符；此前能力链用**无资源权**的 key 验证，走 null 判据
+  分支（RESOURCE/SOURCE 整段移除）从未执行到该谓词，缺陷被绕开。
+- 修：授权集数组字面量显式 `::text[]`；契约断言 `]::text[]`（改形态即红）。
+- 全量 **4719/0**（+1 契约断言）。
 ### 修复（2.0.222 退避时刻口径诚实化 · 2026-11-26）
 
 - 来源清单的 `nextAttemptAt` 此前只写「退避中，预计 N 分钟后 / 下次预计 HH:mm」——
