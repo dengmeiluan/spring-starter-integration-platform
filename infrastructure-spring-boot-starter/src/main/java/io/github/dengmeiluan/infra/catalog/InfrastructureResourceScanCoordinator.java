@@ -621,8 +621,11 @@ public class InfrastructureResourceScanCoordinator {
             future = executor.submit(() -> {
                 try {
                     if (!operation.begin()) {
+                        // 2026-11-26 §6.20：begin=false 只表示「该操作已被取消（未真正执行）
+                        // 或状态已流转」——记 SOURCE_TIMEOUT 会把「未尝试」伪装成中间件超时
+                        // （生产实测 4,130 次伪超时且 duration=0）。如实记 SOURCE_BUSY。
                         return InfrastructureScanBatch.failed(
-                                InfrastructureCatalogErrorCode.SOURCE_TIMEOUT, attemptedAt);
+                                InfrastructureCatalogErrorCode.SOURCE_BUSY, attemptedAt);
                     }
                     InfrastructureResourceScanner scanner =
                             scannerRegistry.require(source.getProductType());
@@ -716,8 +719,9 @@ public class InfrastructureResourceScanCoordinator {
         try {
             future = executor.submit(() -> {
                 if (!operation.begin()) {
+                    // 同扫描路径判例：未执行不得记超时（§6.20）。
                     return verificationFailure(source, target,
-                            InfrastructureCatalogErrorCode.SOURCE_TIMEOUT, attemptedAt);
+                            InfrastructureCatalogErrorCode.SOURCE_BUSY, attemptedAt);
                 }
                 try {
                     InfrastructureResourceScanner scanner =

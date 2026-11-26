@@ -3,6 +3,13 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.226 扫描「取消未执行」不再伪装成源超时 · 2026-11-26）
+
+- §6.20 取证：prod ROCKETMQ 源 TCP 全通却记 `SOURCE_TIMEOUT`（duration=0、
+  consecutiveFailures 4k+）——协调器把 `operation.begin()==false`（操作在排队期被取消/
+  状态已流转，**从未真正执行**）一律记成源超时，掩盖真实原因并叠加 1h 退避。
+- 扫描与验证两条路径同改：未执行记 **SOURCE_BUSY**（与既有「排队超时→BUSY」判例一致），
+  真实 deadline 超时仍记 SOURCE_TIMEOUT。协调器测试 41/0。
 ### 修复（2.0.225 读池预热按名取 bean · 2026-11-26）
 
 - 2.0.224 的 `InfrastructureReadPoolWarmup` 用 `ObjectProvider<DataSource>` +
