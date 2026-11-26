@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.184 MCP 异步终态与错误可枚举 · 2026-11-26）
+
+- 用户实测缺陷：任务撞上共享 RDS 的 statement timeout 后，`tasks/get` 回 JSON-RPC error
+  且文案是驱动原文（`### Error querying database…`），AI 客户端把「轮询回错」当噪音
+  一直转到 180s，无法判断该等还是该改参数。
+- `tasks/get` 的 FAILED/CANCELLED 一律以 `result.status` 回；FAILED 带 `errorCode` /
+  `error` / `reasonCode`（如 `DATA_STORE_UNAVAILABLE`）/ `retryAfterMs=5000`。
+- 异步与同步两条路都把 DataAccess*/SQLException 映射为 `DATA_STORE_UNAVAILABLE`，
+  文案不含 SQL/驱动原文；域异常（DATA_STORE_x、SOURCE_TIMEOUT）缺机读节奏时自动补齐。
+- 新契约测试 `McpTaskTerminalStateTest`（3 例，含 SQL 泄露负控）；MCP 面板同步去掉
+  01–05 编号元标识（用户口味：文案与元标识要省）。
+
 ### 性能（2.0.183 检索短缓存 · 2026-11-26）
 
 - 扫描写窗口内 `infra_resources.search` 偶发被拖到语句超时（闭包门禁 2027ms 转异步仍失败）。
