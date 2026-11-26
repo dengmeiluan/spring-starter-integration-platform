@@ -1098,6 +1098,20 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   实例分页在 mock（<页长）不渲染，采用契约级验证。
 - **验证**：console **2597/0**、tsc 0、lint 0。
 
+**组件大一统续轮 IX（2.0.248 · 2026-11-27 06:2x）**
+
+- **进度条口径统一**：5 处 antd Progress 全基于同一原语，但刷新扫描条用默认 8px
+  （其余 small）、3 处缺 aria-label。统一 small + 补「验证/任务/扫描进度 N%」；
+  守卫「所有 <Progress> 必须 small + aria-label」。
+- **链接三族悬停同规则**：Typography.Link（a.ant-typography）并入按钮链接同一块
+  （→正文深色、透明底）；悬停契约改三族同块断言。
+- **链接态重试清零**：GroupDiffDrawer 两处 Typography.Link「重试」→ 小按钮；
+  重试守卫修 `onClick={() => ...}` 的 `>` 截断盲区（此前漏判一处）。
+- **验证**：console **2599（2598 pass / 1 skip）**、tsc 0、lint 0；门禁
+  theme-contrast 66/66、reduce-motion 9/9、clicks 124/124、load-budget 33/33、
+  pages 36/36、all-elements 40/40、reflow 12/12、narrow 8/8。（版本号与并行会话
+  竞态：2.0.247 被并行占用，本批顺延为 2.0.248。）
+
 
 
 
