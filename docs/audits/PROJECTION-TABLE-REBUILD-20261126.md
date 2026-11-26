@@ -173,3 +173,17 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
   仍收敛为一条）；连接侧不动。
 - 载荷合规复核（2.0.202/203 生产）：`password` 字段要么不存在、要么空串，
   `save_password=false`；`scope=all` + `omittedProduction=0` 的语义是「没有生产行被省略」。
+
+## 13. 2.0.203/204：skipped 环境列上线 + 「半包 jar」构建事故
+
+- **2.0.204 生产实测**（`serverInfo=2.0.204.RELEASE`）：dbx-config `connections=30`、
+  `skipped=62`，**unique(name,environment)=62、missingEnv=0、环境集合=[qa,uat]**——
+  证明 62 条是 qa/uat 同名成对，不是重复；载荷 `save_password` 不出现、`password` 恒空/无字段。
+- **构建事故**：2.0.203 的 `mvn clean deploy` 与并行会话的构建共用 `target/`，编译日志
+  报「Compiling 520 source files」但产物只有 **112 个文件、0 个 McpToolInvoker.class**、
+  jar 855kB（正常 3.1MB/1021 文件）。该产物已上传 nexus 但**未发布到宿主**。
+- 处置：把模块源码复制到隔离目录 `_scratch/build204`，`mvn -o package
+  -Dconsole.build.skip=true`（静态资源已在源码树），核 `1021 files / McpToolInvoker.class
+  / 0 BOOT-INF` 后从隔离目录 deploy，2.0.204 正常 3.1MB 并发布（20261126134915）。
+- 纪律：**发布前核 jar 文件数与关键类**；与并行会话共用工作树时，构建/发布尽量在隔离
+  目录进行（或确认对方无在跑构建）。
