@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.215 positions 子查询缺 logical_identity 投影 · 2026-11-26）
+
+- **克隆库切换后的生产首跑炸点**：`infra_resources.search` 回
+  `DATA_STORE_UNAVAILABLE`，栈为 `column "logical_identity" does not exist`。
+  根因不是 schema——`selectActivePositionsByIdentities` 外层
+  `distinct on (logical_identity, …)` 引用了**子查询未投影**的列（BaseColumns 不含它）；
+  该 SQL 自 2.0.196 重写后一直被旧库的冻结窗口挡住，从未真正执行到。
+- 修复：子查询显式投影 `logical_identity`（BaseColumns 不动，避免影响其它语句的
+  resultMap 映射面）；新增契约断言 `activePositionsQueryProjectsDistinctOnColumns`，
+  钉住「distinct on 键必须在子查询投影里」。
+- 克隆库（24 日 20:00）已接上：Flyway 迁移完成、pg_search 探针通过、启动 16.5s；
+  连接面 refresh 后快照 `snapshot-20261126-093411-1`（214 条，list 118ms）。
 ### 韧性（保留清理 2.0.208–2.0.213：超时/部署洪峰/断连三类失败逐一收口 · 2026-11-26）
 
 - **2.0.208**：结构快照保留选择是全表窗口排序，连接级 5s `statement_timeout` 下每轮必失败

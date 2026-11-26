@@ -297,6 +297,19 @@ class InfrastructureResourceMapperContractTest {
     }
 
     @Test
+    void activePositionsQueryProjectsDistinctOnColumns() throws Exception {
+        // 2026-11-26 克隆库切换后生产首跑炸点：外层 distinct on 引用 logical_identity，
+        // 而 BaseColumns 不含该列——子查询必须显式投影，否则 "column does not exist"。
+        String xml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
+        String select = between(xml,
+                "<select id=\"selectActivePositionsByIdentities\"", "</select>");
+        assertTrue(select.contains("distinct on (logical_identity"),
+                "判据漂移：外层 dedupe 键已不再以 logical_identity 打头");
+        assertTrue(select.contains("<include refid=\"BaseColumns\"/>, logical_identity"),
+                "子查询未投影 logical_identity——外层 distinct on 会在运行期报列不存在");
+    }
+
+    @Test
     void upsertDoesNotMutateStableCatalogIdentity() throws Exception {
         String catalogXml = readResource("mapper/infrastructure/InfrastructureResourceCatalogMapper.xml");
         String upsert = between(catalogXml, "<insert id=\"upsertBatch\"", "</insert>");

@@ -310,7 +310,11 @@
             structure_fingerprint)
         <include refid="BaseColumns"/>
         from (
-            select <include refid="BaseColumns"/>
+            <!-- 2026-11-26 生产首跑修复（克隆库切换后首次真实执行）：外层 distinct on
+                 引用了 logical_identity，但 BaseColumns 不含它——子查询必须显式投影，
+                 否则 PostgreSQL 报 column "logical_identity" does not exist
+                 （旧库期该 SQL 一直被冻结窗口挡住，从未真正跑到）。 -->
+            select <include refid="BaseColumns"/>, logical_identity
             from infra_resource_catalog
             where catalog_origin = #{origin}
               and active = true
