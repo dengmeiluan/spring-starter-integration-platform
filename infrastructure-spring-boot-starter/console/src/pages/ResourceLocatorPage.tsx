@@ -3685,7 +3685,7 @@ export default function ResourceLocatorPage() {
                 description="完整定义请通过控制台导出；此处仅展示前 512KB。"
               />
             ) : null}
-            <pre className="infra-ddl-text">
+            <pre className="console-code-block infra-ddl-text">
               {sqlHighlightTokens(tableMetadata.ddl).map((token, index) => (
                 <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
               ))}
@@ -3702,7 +3702,7 @@ export default function ResourceLocatorPage() {
                       {tableMetadata.ddlSections.map((section) => (
                         <div key={section.name} className="infra-ddl-section">
                           <Typography.Text strong>{section.name}</Typography.Text>
-                          <pre className="infra-ddl-text">
+                          <pre className="console-code-block infra-ddl-text">
                             {sqlHighlightTokens(section.text).map((token, index) => (
                               <span key={index} className={`infra-ddl-token-${token.kind}`}>{token.text}</span>
                             ))}
@@ -3772,7 +3772,7 @@ export default function ResourceLocatorPage() {
                     : '在定义 / 映射里搜字段或值'
                 }
               />
-              <pre className="infra-ddl-text">
+              <pre className="console-code-block infra-ddl-text">
                 {/* 2026-09-01 语法高亮补齐：Mapping/Topic 定义文本与 DDL 同享着色 */}
                 {definitionView.nodes}
               </pre>
