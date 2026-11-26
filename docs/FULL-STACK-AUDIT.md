@@ -524,6 +524,51 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   sources 556ms、config-center 610ms、mcp 525ms。DBX 导出 30 行 / 220ms / 0 密码。
   即：恢复库上「六页 ≤2s」口径达成（冷启动首访亦然，预热 12s 后）。
 
+### 6.19 2026-11-26 18:2x–19:5x：克隆库清理链路收口（ANALYZE/覆盖索引/事务同源/统一检索增量镜像）
+
+- **启动现场（2.0.217，18:22）**：连接快照预热 299ms、检索 195ms；locator 聚合预热
+  5596ms，其中 `catalog-stats` 的「多源组全量计数」「扫描计数对账」两子查询撞语句
+  超时降级 null。`pg_stat_user_tables` 六张投影表全 0、无 `last_analyze`——克隆库
+  上这些表从未被统计，坏计划是首因。18:27 对 12 张表执行 ANALYZE
+  （catalog 59.6s / structure 48.3s；catalog 172 万活 / 8.9 万死，search_doc 4.8 万活 / 2 万死）。
+- **catalog-stats 多源组计数**：`group by logical_identity having count(distinct
+  source_key)>1` 在 1.3M 活跃行上，ANALYZE 后热缓存 1.97s、冷 4.3s（逐行回表取
+  source_key）。补覆盖索引 `(catalog_origin, active, logical_identity, source_key)`
+  （CONCURRENTLY，113MB，valid）→ 实测 ~0.98s；V26 迁移内联（新库同形）。
+- **事务管理器与 SqlSessionFactory 不同源（真缺陷）**：管理器绑
+  `infrastructureDataSource`、MyBatis 走 `infrastructureRoutingDataSource`——
+  Spring 按 DataSource **实例身份**绑定连接，二者不是同一对象，事务内 mapper 语句
+  各自取新连接 autocommit：
+  ①`SET LOCAL statement_timeout=120000` 落在另一条连接且非事务块内无效——结构保留
+  选择每轮仍被 5s 掐断（18:14/18:24 连续两轮 selection failed）；
+  ②快照发布/投影双写的「原子事务」名存实亡——统一检索 RESOURCE 分区在 18:14/18:24
+  出现 `unified=0` 或整段残留（49,246 vs 48,343），启动对账反复 rebuilding。
+  2.0.218 修：事务管理器优先绑路由数据源（无路由双池时回退维护池）。
+- **统一检索 RESOURCE 增量镜像（2.0.218）**：资源对账每批 identity 在主事务**提交后**
+  upsert/delete 对应统一文档行（失败只降级不抛）。此前分区只在启动对账全量重灌，
+  持续扫描期统一检索落后资源投影（实测 unified 48,343 vs docs 48,348 且随扫描拉大）。
+  发布后 18:52 对账 `[UNIFIED-DOC] resource partition consistent rows=48343`。
+- **结构保留清理（2.0.220）**：结构快照 1.09M 行 / 5.7GB，**全部 schema_version=1
+  （零过期版本）**；窗口 `row_number()` 在 V25 点读索引上逐行回表 + work_mem=8MB
+  外排，实测 >120s；2.0.218 让维护事务生效后，连接被中间层 60s 上限断开
+  （SQLSTATE 08006，18:53/18:54/19:06 三轮）。补覆盖索引
+  `(catalog_origin, resource_key, schema_version DESC) INCLUDE (id)`（CONCURRENTLY，
+  117MB，valid）→ 窗口走 index-only，实测 **1.4s**（原 >120s）。2.0.219 曾加
+  `max(schema_version)` 闸门 + `(schema_version)` 索引，但该索引 CONCURRENTLY
+  两次异常中止、DROP 等待老事务 279s——撤回闸门，2.0.220 只保留窗口索引；
+  2.0.219 标记为不可用于宿主。失败日志补最深 cause 摘要（顶层 MyBatis 消息含 SQL）。
+- **生产复测（2.0.217，新库）**：六页就绪 connections 785 / resource-locator 1385 /
+  config-center 685 / mcp 469 / platform-links 140 / sources 560ms（一轮 3 次中位，
+  最高 1696ms 仍 <2s）；API 热态：connections.list 37ms、search 31ms、
+  resource.search 113ms（48,343 total）、suggest 36ms、sources 61ms、
+  catalog-stats 16ms、detail-panels 218ms、config namespaces/groups 16/17ms、
+  related-resources 28ms、related-configs 27ms、mcp overview 19ms；
+  健康巡检 13/13（18:24）。另：19:05 轮清理后启动复跑日志在 2.0.220 起带原因链，
+  供下一轮（19:35/20:05）定位 60s 断连是否仍出现。
+- **发布**：nexus 2.0.218 4717/0、2.0.220 4718/0；quotehub
+  `20261126.184926-fa28359`（218，V26 18:50 应用）、
+  `20261126.192513-ee99bdd`（220）。
+
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
 | 级别 | 限制 | 说明 |
