@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Pagination, Select, Tag, Tooltip, Typography } from 'antd';
+import {Alert, Button, Select, Tag, Tooltip, Typography} from 'antd';
 import { CopyOutlined, DownOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router';
 import SearchBox from '../../components/SearchBox';
@@ -15,6 +15,7 @@ import { notify } from '../../components/NoticeHost';
 import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
 import { buildConfigCenterUrl, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 import { CONNECTION_TO_CONFIG_FROM } from './connectionColumnRenderers';
+import { ConsolePager } from '../../components/console/tableKit';
 
 /**
  * 连接中心「实例视图」（2026-11-25）：按 (productType, instanceId) 去重后的实例列表，
@@ -251,15 +252,14 @@ export function ConnectionInstancesPanel({ options, onOpenConnection }: Connecti
       </ul>
 
       {total > pageSize ? (
-        <Pagination
+        <ConsolePager
           className="connection-instances-pager"
           size="small"
-          current={pageNum}
+          summary={`共 ${total.toLocaleString()} 个实例`}
+          page={pageNum}
           pageSize={pageSize}
           total={total}
-          showSizeChanger
           pageSizeOptions={PAGE_SIZE_OPTIONS}
-          showTotal={(count) => `共 ${count} 个实例`}
           onChange={(page, size) => {
             setPageNum(size === pageSize ? page : 1);
             setPageSize(size);

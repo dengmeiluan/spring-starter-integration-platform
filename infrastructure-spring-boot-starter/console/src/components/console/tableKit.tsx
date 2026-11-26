@@ -21,12 +21,14 @@ export interface ConsolePagerProps {
   /** 1-based 页码。 */
   page: number;
   pageSize: number;
-  pageSizeOptions?: number[];
+  pageSizeOptions?: Array<number | string>;
   summary?: ReactNode;
   className?: string;
   showSizeChanger?: boolean;
   showQuickJumper?: boolean;
   showTotal?: (total: number, range: [number, number]) => ReactNode;
+  /** 密度档：抽屉子表等紧凑面用 small（结构/行为仍是同一分页语言）。 */
+  size?: 'small' | 'middle' | 'large';
   onChange: (page: number, pageSize: number) => void;
 }
 
@@ -47,6 +49,7 @@ export function ConsolePager({
   showSizeChanger = true,
   showQuickJumper = true,
   showTotal,
+  size,
   onChange,
 }: ConsolePagerProps) {
   return (
@@ -59,6 +62,7 @@ export function ConsolePager({
         pageSizeOptions={pageSizeOptions}
         showSizeChanger={showSizeChanger}
         showLessItems
+        size={size}
         showQuickJumper={showQuickJumper}
         showTotal={showTotal}
         onChange={onChange}

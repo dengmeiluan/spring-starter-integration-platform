@@ -3,6 +3,13 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.246 分节标题/输入命名/分页原语 · 2026-11-27）
+
+- 分节标题行两类类名合并（`connection-preflight-section-heading` → `infra-detail-section-heading`）。
+- 三处只有 placeholder 的输入补 aria-label；a11y 探针 10/10。
+- 连接实例子表分页并入 ConsolePager（新增密度档 `size`，结构/行为同一分页语言）；
+  新增守卫「除 ConsolePager 外不得直连 antd Pagination」。
+- console 2597/0、tsc 0、lint 0。
 ### 体验（2.0.245 分节标题统一 + 输入无障碍命名 · 2026-11-27）
 
 - 「分节标题行」两类类名（infra-detail-section-heading ×10 / connection-preflight-
