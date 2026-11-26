@@ -1155,6 +1155,12 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - **运维脚注（实测踩坑）**：应用重启后 7788 只监听 tcp6（`:::7788`），SSH 隧道
   `direct-tcpip` 目标必须用 `::1` 而非 `127.0.0.1`（后者 `Connection refused`，
   表现为 `Secsh channel open FAILED` + 客户端 `RemoteDisconnected`）。
+- **2.0.251 上线终验（线上 `20261127.064451-6d376b3`，starter 2.0.251）**：`tools/list`
+  描述已改「近实时…15 秒内复用上次真实读取」（不再有「每产品实时」的假承诺）；
+  同一 topic `detail-panels` **1838ms → 40ms / 40ms（46×）**；闭环 **19/19（SKIP 1）**
+  （endpoint 档 key：DBX 30 行 / 62 跳过 / 生产省略 115 / 92ms；最慢同步 104ms）。
+  本轮全部 6 把临时只读 key（meta ×2 / 全环境 ×2 / prod 探针 / endpoint ×2 中的每把）
+  均已撤销（enabled=False + revokedAt），生产无残留。
 - **临时凭据生命周期（红线）**：本轮共签发 3 把只读 key（meta/全环境/endpoint 三档，
   用于区分「作用域导致 DBX 0 行」与真实缺陷——结论：`credentialScope=meta` 不含端点坐标，
   DBX 导出如实跳过 196 行是**设计使然**；`endpoint` 档 30 行 / 62 跳过 / 生产省略 115）。
