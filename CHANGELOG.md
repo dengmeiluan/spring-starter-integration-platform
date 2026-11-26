@@ -3,16 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
-### 修复（2.0.223 统一检索授权数组类型强转 · 2026-11-26）
+### 修复（2.0.224 统一检索授权强转 + 交互读池启动预热 · 2026-11-26）
 
-- **生产 MCP 实测炸点**（带资源查看权的只读 key）：
-  `infra_unified_search.search` 恒回 `-32603 DATA_STORE_UNAVAILABLE`，服务端栈为
-  `ERROR: operator does not exist: text[] && character varying[]`——
-  `source_keys && ARRAY[?…]` 的参数经 pgjdbc `setString` 推送为 varchar[]，
-  与 text[] 列没有 `&&` 运算符；此前能力链用**无资源权**的 key 验证，走 null 判据
-  分支（RESOURCE/SOURCE 整段移除）从未执行到该谓词，缺陷被绕开。
-- 修：授权集数组字面量显式 `::text[]`；契约断言 `]::text[]`（改形态即红）。
-- 全量 **4719/0**（+1 契约断言）。
+- **统一检索带授权必炸（2.0.223 产物，随 2.0.224 发布）**：生产 MCP 实测
+  （带资源查看权的只读 key）`infra_unified_search.search` 恒回 `-32603
+  DATA_STORE_UNAVAILABLE`，服务端栈为 `ERROR: operator does not exist:
+  text[] && character varying[]`——`source_keys && ARRAY[?…]` 的参数经 pgjdbc
+  `setString` 推送为 varchar[]，与 text[] 列没有 `&&` 运算符；此前能力链用
+  **无资源权**的 key 验证，走 null 判据分支（RESOURCE/SOURCE 整段移除）从未
+  执行到该谓词，缺陷被绕开。修：数组字面量显式 `::text[]` + 契约断言。
+- **交互读池启动预热**：读池懒初始化——重启后第一个交互请求（实测 20:55 的
+  MCP 统一检索）承担 Hikari 冷启动，建连打嗝即回 DATA_STORE。新增
+  `InfrastructureReadPoolWarmup`：ApplicationReady +2s 借一条读池连接执行
+  `select 1`（3 次重试、失败只 WARN、绝不拦启动）；成功记
+  `[infra-warmup] 交互读池已预热`。
+- 单测：契约断言 1 例 + 读池预热 4 例；全量 **4722/0**。
 ### 修复（2.0.222 退避时刻口径诚实化 · 2026-11-26）
 
 - 来源清单的 `nextAttemptAt` 此前只写「退避中，预计 N 分钟后 / 下次预计 HH:mm」——
