@@ -41,6 +41,10 @@ public class InfrastructureLogicalGroupBootstrapChecker implements SmartInitiali
     @org.springframework.beans.factory.annotation.Value(
             "${infrastructure.catalog.bootstrap-check-delay-millis:120000}")
     private long bootstrapCheckDelayMillis = 120_000L;
+    /** 2.0.193：单次失败（共享库停摆期常见 5s 超时）不应把对账拖到下一次重启。 */
+    @org.springframework.beans.factory.annotation.Value(
+            "${infrastructure.catalog.bootstrap-check-retry-millis:600000}")
+    private long bootstrapCheckRetryMillis = 600_000L;
 
     public InfrastructureLogicalGroupBootstrapChecker(
             InfrastructureModuleProperties properties,
@@ -73,26 +77,47 @@ public class InfrastructureLogicalGroupBootstrapChecker implements SmartInitiali
     @Override
     public void afterSingletonsInstantiated() {
         Thread checker = new Thread(() -> {
-            if (bootstrapCheckDelayMillis > 0L) {
-                try {
-                    Thread.sleep(bootstrapCheckDelayMillis);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
+            if (!sleepQuietly(bootstrapCheckDelayMillis)) {
+                return;
+            }
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                if (tryCheckAndRebuild()) {
+                    return;
+                }
+                if (attempt < 3 && !sleepQuietly(bootstrapCheckRetryMillis)) {
                     return;
                 }
             }
-            checkAndRebuild();
+            log.warn("[LOGICAL-GROUP] bootstrap check gave up after 3 attempts");
         }, "infrastructure-logical-group-check");
         checker.setDaemon(true);
         checker.start();
     }
 
+    private static boolean sleepQuietly(long millis) {
+        if (millis <= 0L) {
+            return true;
+        }
+        try {
+            Thread.sleep(millis);
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     /** 同步执行体（测试直调；运行时在 daemon 线程内）。启用/origin 守卫收在本方法内——直接调用同样安全。 */
     void checkAndRebuild() {
+        tryCheckAndRebuild();
+    }
+
+    /** @return 是否完整成功（任一步骤抛异常即 false，供启动重试循环判据）。 */
+    boolean tryCheckAndRebuild() {
         if (runtime.origin() != InfrastructureCatalogOrigin.REAL
                 || properties.getResourceCatalog() == null
                 || !properties.getResourceCatalog().isEnabled()) {
-            return;
+            return true;
         }
         try {
             long groupRows = groupMapper.countByOrigin(runtime.origin());
@@ -109,9 +134,11 @@ public class InfrastructureLogicalGroupBootstrapChecker implements SmartInitiali
             // 置于资源投影对账之后：统一文档的 RESOURCE 分区是从投影推导的，
             // 先让投影自身对完账，这里读到的一定是新鲜投影。
             checkUnifiedSearchDocProjection();
+            return true;
         } catch (RuntimeException exception) {
             // 校验/重建失败绝不阻断启动；检索侧快照未就绪会自动降级 SQL 直查
             log.error("[LOGICAL-GROUP] bootstrap check failed: {}", exception.getClass().getSimpleName());
+            return false;
         }
     }
 

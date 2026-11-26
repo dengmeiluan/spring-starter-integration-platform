@@ -131,6 +131,18 @@ public final class LogicalGroupTests {
             verify(maintenance, never()).rebuildAll(InfrastructureCatalogOrigin.REAL);
         }
 
+        /** 2.0.193：启动对账重试判据——成功 true、停摆期异常 false（供 10 分钟重试循环）。 */
+        @Test
+        void tryCheckReportsSuccessAndFailureForRetryLoop() {
+            stubConsistentGroups();
+            org.junit.jupiter.api.Assertions.assertTrue(checker().tryCheckAndRebuild());
+
+            when(groupMapper.countByOrigin(InfrastructureCatalogOrigin.REAL))
+                    .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("statement timeout"));
+            org.junit.jupiter.api.Assertions.assertFalse(checker().tryCheckAndRebuild(),
+                    "停摆期失败必须回报 false，启动线程据此重试而不是等下一次重启");
+        }
+
         @Test
         void docCountsDivergeTriggersProjectionRebuildFromGroups() {
             // 组侧一致（2=2），投影侧漂移（doc 1 ≠ 组 2）→ set-based 单事务重灌（不再拉全量组行）
