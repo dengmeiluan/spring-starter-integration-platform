@@ -610,6 +610,11 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
     只读校验未通过，按红线的既定形态）、`SOURCE_DISABLED` 6（生产 RabbitMQ 等策略禁用）、
     `READONLY_CREDENTIAL_REQUIRED` 1（生产 POLARDB_MYSQL 缺只读凭据）——这些是**如实状态**，
     页面的来源清单可直接据此补凭据/开白名单。
+- **来源清单页实测**：`#/sources` 渲染 108 行，页面直接呈现「失败/部分」状态
+  （1440 截图留档 `_sources-scan-1440.png`）；console 契约 **2557/0**。
+  **口径诚实性待办**：`nextAttemptAt` 只是退避输入，不代表「一小时后一定重试」
+  ——生产源的实际扫描节奏受 daily 全量窗口与 production-observation 白名单约束，
+  页面/文档应避免把它读成承诺。
 - **diff 脱敏复核**：受限凭据档 key（credentialScope=endpoint）调用 `config.diff`，
   `*_passwd` 行值实测为 `******`（六星形状核验，未回显原文）——`maskedDiff` 在测试域
   同样生效，上一轮「diff 会漏密码」的担忧撤销，不另改代码。
