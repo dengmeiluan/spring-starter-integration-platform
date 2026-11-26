@@ -3,6 +3,18 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.254 结构区「来源环境」切换 · 2026-11-27）
+
+- **前端闭环 2.0.253 的跨环境能力**：资源详情「表结构」页签新增「结构来源环境」下拉
+  （自动 / prd / qa / uat…），只在资源族跨多环境时出现——单环境资源不多一个控件。
+  选环境即按该环境重拉同一变体的结构（`table-metadata?structureVariantId=..&environment=..`）。
+- 后端 REST 两个端点（`table-metadata` / `detail-panels`）补可选 `environment` 并登记
+  request-field 白名单。
+- 真实交互验收：抽屉 → 表结构 → 下拉有「自动（首个可达）/prd/qa/uat」→ 选 prd
+  请求真带 `environment=prd`、触发器回显「prd」。
+- console **2602/0**（契约改钉两分支：有/无环境都必须在源码里）、tsc 0、lint 0；
+  后端全量 **4738/0/0/0**。
+
 ### 能力（2.0.253 资源元数据跨环境定位 · 2026-11-27）
 
 - **table-metadata / detail-panels 新增可选 `environment` 参数**：此前两者在

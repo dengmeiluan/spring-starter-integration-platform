@@ -1584,13 +1584,21 @@ export function getInfrastructureResourceDetail(resourceKey: string) {
   );
 }
 
+/** 2026-11-27：可选 environment——族内多环境时按环境取（跨环境对比用）；
+ *  空 = 服务端自动 fail-over（原行为）。 */
 export function getInfrastructureTableMetadata(
   resourceKey: string,
   structureVariantId: string,
+  environment?: string,
 ) {
   return request.get<unknown, InfrastructureTableMetadataVO>(
     `/infrastructure/resource-locator/${encodeURIComponent(resourceKey)}/table-metadata`,
-    { params: { structureVariantId }, suppressGlobalError: true },
+    {
+      params: environment
+        ? { structureVariantId, environment }
+        : { structureVariantId },
+      suppressGlobalError: true,
+    },
   );
 }
 

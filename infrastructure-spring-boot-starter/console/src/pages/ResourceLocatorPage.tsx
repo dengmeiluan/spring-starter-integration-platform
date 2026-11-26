@@ -996,12 +996,12 @@ export default function ResourceLocatorPage() {
     });
   }, [parentDbResolving, openDetail, query.pageSize]);
 
-  const loadTableMetadata = useCallback(async (resourceKey: string, variantId: string) => {
+  const loadTableMetadata = useCallback(async (resourceKey: string, variantId: string, environment?: string) => {
     const requestId = ++tableMetadataRequestRef.current;
     setTableMetadataLoading(true);
     setTableMetadataErrorCode(undefined);
     try {
-      const result = await getInfrastructureTableMetadata(resourceKey, variantId);
+      const result = await getInfrastructureTableMetadata(resourceKey, variantId, environment);
       if (requestId === tableMetadataRequestRef.current) {
         setTableMetadata(result);
       }
@@ -1017,10 +1017,13 @@ export default function ResourceLocatorPage() {
     }
   }, []);
 
+  /* 2026-11-27：结构区环境维（跨环境对比）——资源族跨多环境时给切换，
+     空 = 服务端自动 fail-over（原行为）。切环境重拉同一变体的结构。 */
+  const [structureEnvironment, setStructureEnvironment] = useState<string | undefined>();
   const selectVariant = useCallback((resourceKey: string, variantId: string) => {
     setSelectedVariantId(variantId);
-    void loadTableMetadata(resourceKey, variantId);
-  }, [loadTableMetadata]);
+    void loadTableMetadata(resourceKey, variantId, structureEnvironment);
+  }, [loadTableMetadata, structureEnvironment]);
 
   /* ══ 波14 W-A7 任务3：结构预览展开出口 ══
    * 几十上百列字段挤在 300px 小窗内滚（.infra-structure-preview max-height），
@@ -3110,6 +3113,10 @@ export default function ResourceLocatorPage() {
     />;
     const isTable = detail.resource.resourceType === 'TABLE';
     const variants = detail.structureVariants || [];
+    /* 2026-11-27：族内跨多环境才给「结构环境」切换——单环境资源不必多一个控件。 */
+    const structureEnvironments = [...new Set(
+      (detail.locations || []).map((location) => location.environment).filter((value) => Boolean(value)),
+    )].sort();
     const effectiveVariantId = selectedVariantId
       || (variants.length ? variants[0].structureVariantId : undefined);
     const columns = tableMetadata?.columns || [];
@@ -3136,6 +3143,28 @@ export default function ResourceLocatorPage() {
             {structureVariantCountLabel(detail.resource)} 个变体 · {structureVariantSummary(detail.structureVariants.map((variant) => variant.structureVariantId))}
           </Typography.Text>
         </div>
+        {structureEnvironments.length > 1 ? (
+          <Space size={8} wrap>
+            <Typography.Text type="secondary">结构来源环境</Typography.Text>
+            <Select
+              size="small"
+              style={{ minWidth: 140 }}
+              value={structureEnvironment ?? ''}
+              onChange={(value) => {
+                const next = value === '' ? undefined : value;
+                setStructureEnvironment(next);
+                if (effectiveVariantId) {
+                  void loadTableMetadata(detail.resource.resourceKey, effectiveVariantId, next);
+                }
+              }}
+              options={[
+                { value: '', label: '自动（首个可达）' },
+                ...structureEnvironments.map((env) => ({ value: env, label: env })),
+              ]}
+              title="同一结构的来源环境：该资源在多个环境都有位置时，可按环境取真实结构（跨环境对比）"
+            />
+          </Space>
+        ) : null}
         {variants.length ? (
           shouldShowVariantSelector(variants) ? (
             // 多变体（结构漂移）才给切换：选项语义化（成员数·环境），哈希降 tooltip；
@@ -3833,7 +3862,8 @@ export default function ResourceLocatorPage() {
     locationsExpanded, navigate, navigatePanelTarget, openConsole, openDetail,
     refreshAffordance.disabled, refreshAffordance.hint, refreshSingleLoading, refreshStarting,
     cancelVerify, runRefresh, runRefreshSingle, runVerify, selectVariant, selectedResourceKey, selectedVariantId,
-    sessionExpired, showAllTablesOfDatabase, startResourceRefresh, structureDiffOpen, structureExpanded, structureView, tableMetadata,
+    sessionExpired, showAllTablesOfDatabase, startResourceRefresh, structureDiffOpen, structureEnvironment,
+    structureExpanded, structureView, tableMetadata,
     toggleStructureExpanded,
     tableMetadataErrorCode, tableMetadataLoading,
   ]);

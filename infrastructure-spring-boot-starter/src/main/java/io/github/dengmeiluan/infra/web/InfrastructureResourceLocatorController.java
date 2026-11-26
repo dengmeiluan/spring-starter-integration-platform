@@ -290,12 +290,13 @@ public class InfrastructureResourceLocatorController {
     public ResponseEntity<Result<InfrastructureTableMetadataVO>> tableMetadata(
             @PathVariable String resourceKey,
             @RequestParam String structureVariantId,
+            @RequestParam(required = false) String environment,
             HttpServletRequest request) {
-        InfrastructureRequestFieldGuard.requireOnly(request, "structureVariantId");
+        InfrastructureRequestFieldGuard.requireOnly(request, "structureVariantId", "environment");
         String digest = auditDigestService.digestKeyword(resourceKey);
         auditEnrichment.setResource("action=TABLE_METADATA;" + digest + ";status=STARTED");
         InfrastructureTableMetadataVO result = service.tableMetadata(
-                resourceKey, structureVariantId, accessScope());
+                resourceKey, structureVariantId, environment, accessScope());
         auditEnrichment.setResource("action=TABLE_METADATA;" + digest + ";status=SUCCESS");
         return noStore(Result.ok(result));
     }
@@ -349,12 +350,13 @@ public class InfrastructureResourceLocatorController {
     @PreAuthorize("hasAuthority('infra:resource-locator:view')")
     public ResponseEntity<Result<io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO>> detailPanels(
             @PathVariable String resourceKey,
+            @RequestParam(required = false) String environment,
             HttpServletRequest request) {
-        InfrastructureRequestFieldGuard.requireOnly(request);
+        InfrastructureRequestFieldGuard.requireOnly(request, "environment");
         String digest = auditDigestService.digestKeyword(resourceKey);
         auditEnrichment.setResource("action=DETAIL_PANELS;" + digest + ";status=STARTED");
         io.github.dengmeiluan.infra.vo.InfrastructureResourcePanelVO result =
-                service.detailPanels(resourceKey, accessScope());
+                service.detailPanels(resourceKey, environment, accessScope());
         int sectionCount = result == null || result.getSections() == null
                 ? 0 : result.getSections().size();
         auditEnrichment.setOutcomeCounts(sectionCount, sectionCount, 0, 0);

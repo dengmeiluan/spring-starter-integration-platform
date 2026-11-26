@@ -453,7 +453,14 @@ test('table metadata contract exposes ordered safe structure fields only', () =>
   assert.match(source, /function getInfrastructureTableMetadata/);
   assert.match(source, /table-metadata/);
   assert.match(source, /encodeURIComponent\(resourceKey\)/);
-  assert.match(source, /params:\s*\{\s*structureVariantId\s*\}/);
+  // 2026-11-27 跨环境定位：可选 environment 必须透传（两种分支都要在源码里，
+  // 否则「前端设了环境却发不出去」）。用函数体切片断言，不钉整段排版。
+  const tableMetaStart = source.indexOf('export function getInfrastructureTableMetadata');
+  assert.ok(tableMetaStart >= 0);
+  const tableMetaBody = source.slice(tableMetaStart, tableMetaStart + 700);
+  assert.match(tableMetaBody, /environment\s*\n?\s*\?\s*\{[^}]*structureVariantId[^}]*environment/);
+  assert.match(tableMetaBody, /\{[^}]*structureVariantId\s*\}/);
+  assert.match(tableMetaBody, /suppressGlobalError:\s*true/);
 
   const start = source.indexOf('export interface InfrastructureTableColumnVO');
   const end = source.indexOf('export interface InfrastructureResourceVerifyRequest');
