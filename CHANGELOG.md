@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.240 六页会话门禁 + 链接悬停统一 + Modal 皮肤 · 2026-11-27）
+
+- **会话门禁补齐六页同形**：连接/资源/服务配置此前无 `!token` 门禁（直接打开显示
+  接口错误态）。三页在全部 hooks 之后、最终 return 之前早返回统一 `ConsoleSessionGate`。
+  真浏览器探针 18/18：无 token 六页同一门禁（文案+重新加载），有 token 六页均无门禁。
+- **主色链接悬停统一**：antd `type="link"` hover 对齐 `.mcp-link-button`（→正文深色、
+  透明底；实测主色 #0B7A3B → #191919）；text 按钮保留「次级灰 + 浅填充」档。
+- **Modal 皮肤文档级修复**：portal 从未命中 + antd v6 容器类名是 `.ant-modal-container`
+  （`.ant-modal-content` 已不存在）+ 遮罩被 `.ant-modal-root .ant-modal-mask`(0,2,0) 压过。
+  iframe 嵌入下放文档级；声明式（批量导入）与静态 `Modal.confirm`（删常用视图）
+  实测同皮肤：padding 24px / radius 8px / mask 0.35 / title 16px·600。
+- 验证：console **2587（2586 pass / 1 skip）**、tsc 0、lint 0；门禁 theme-contrast
+  66/66、all-elements 40/40、breakpoints 192/192、reflow-zoom 12/12、pages-render
+  36/36、keyboard 24/24、narrow-table 8/8、clicks 124/124、load-budget 33/33、jitter 全过。
 ### 修复（2.0.239 InlineLoading 弹出层内字号失效 · 2026-11-27）
 
 - 2.0.238 的 InlineLoading 样式的双根只覆盖壳与抽屉；常用视图下拉是 `.ant-dropdown`
