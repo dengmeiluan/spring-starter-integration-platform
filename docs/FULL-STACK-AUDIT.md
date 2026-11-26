@@ -606,9 +606,20 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   ①**统一检索带授权必炸**：`source_keys && ARRAY[?]` 参数被 pgjdbc 推为 varchar[]，
   与 text[] 列无 `&&` 运算符 → `-32603 DATA_STORE`（无资源权的 key 走 null 判据分支
   绕开了它）；修复显式 `::text[]` + 契约断言，随 **2.0.224** 发布；
-  ②首次交互读池冷启动（20:56 read pool 才 `Starting...`）会先吃一次 DATA_STORE，
-  2.0.224 新增 `InfrastructureReadPoolWarmup`（+2s 借连接 select 1、3 次重试、
-  失败只 WARN），成功记 `[infra-warmup] 交互读池已预热`。
+  ②首次交互读池冷启动（20:56/21:10 read pool 由首个 HTTP 请求才 `Starting...`）会先吃
+  一次 DATA_STORE，2.0.224 引入 `InfrastructureReadPoolWarmup` 但用
+  `ObjectProvider + @Qualifier` 注入**静默跳过**（数据源 bean 被 candidateGuard 标
+  `setAutowireCandidate(false)`，候选标记连 @Qualifier 一并屏蔽）；2.0.225 改
+  `BeanFactory.containsBean/getBean("infrastructureReadDataSource")` 按名直取——
+  21:16:25 实测由 `[infra-read-pool-warmup]` 线程完成 `infrastructure-pg-read - Starting...`
+  并记 `[infra-warmup] 交互读池已预热 2000ms 尝试 1`。
+- **2.0.225 终验（`20261126.211525-af73f3a`）**：MCP 能力面全绿——unified 669ms
+  （CONFIG kafka_datapush_conn 等真实分组）、SEARCH_TOPIC 82ms → topic-config 673ms
+  （cleanup.policy/retention.ms 真值）、SEARCH_CG 81ms（1,437 组）→ consumer-group-detail
+  296ms（Stable / memberCount=1 / lag 0）、TABLE 面板 187ms、redis-key-probe 79ms
+  （NOT_FOUND）、config diff 41ms（qa↔uat paired）；巡检 13/13；临时只读 key 已移除，
+  `tools/list` 与 `tools/call` 无 key 均 **-32001 UNAUTHORIZED**（initialize 服务卡
+  按设计匿名）。UI 抽查无回归（资源页 323px / 连接 273 / 配置 274 / 来源 226）。
 
 
 ### 6.19 2026-11-26 19:5x：源扫描健康盘点（308 源）与 diff 脱敏复核
