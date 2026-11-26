@@ -265,3 +265,19 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
   同样打不中。属外部容量/故障，非代码可解。
 - **保留清理修复链现状**：2.0.208 结构阶段事务+120s；2.0.210 补跑 2min + 双 cron；
   2.0.211 阶段级短重试——机制均已上线，**待一次「可建连且语句不超时」的窗口**验证三阶段全绿。
+
+## 18. 2026-11-26 17:0x 事件：qa PolarDB 不可恢复 → 11-24 20:00 备份克隆；读路径挂死修复
+
+- **运维公告**：qa polar pg 长时间无法恢复，已从 **24 号 20:00 备份克隆新集群**；**Nacos 地址已更新**。
+  解释 16:16 起持续 `EOFException`（旧域名仍 TCP 可连但 PG 握手即 EOF，LB 黑洞）。
+- **数据含义**：新集群数据=11-24 20:00。今日的六表重建/保留清理/索引都不会在克隆里；
+  Flyway 会在切换后补跑迁移。切换后需重新核对体量与统计（可能重现旧膨胀/无 ANALYZE 状态）。
+- **代码缺陷（与故障无关，已修）**：断连期 `connections.list` 挂死 >40s；jstack 实证多个
+  `http-nio-exec-*` 停在 `InfrastructureConnectionServiceImpl.coordinatedRead` 的
+  **无界 `lock()`**（持锁线程卡在悬挂 GET）。2.0.214：degraded 兜不住时二次 `tryLock`
+  上限 **1.2s**，超时抛 `DATA_STORE_UNAVAILABLE` 快速失败；单测「持锁线程卡死→2s 内失败」；
+  clean 全量 **4710/0**。产物已上 nexus，**未发宿主**（等新数据源/Nacos 坐标）。
+- **切换清单（待坐标）**：更新 `/opt/app/quotehub/.env` 的 `infrastructure.datasource.url`
+  （及用户名/口令）与 `QUOTEHUB_NACOS_{ALIYUN,TENCENT}_{QA,UAT}_SERVER_ADDRESS` →
+  pin 2.0.214 发版重启 → 看 Flyway/启动 → `serverInfo` + 健康探针 → 三关键词/清册闭环 →
+  视体量决定是否再做投影重建与 ANALYZE。
