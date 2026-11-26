@@ -1716,6 +1716,23 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - **凭据生命周期**：本轮三把临时 key（prod+qa 超管档 / 无权限负控 / endpoint-account）
   全部撤销（enabled=False + revokedAt），生产无残留。
 
+**资源元数据跨环境定位（2.0.253 线上 `20261127.0716xx-*` · 2026-11-27 07:1x）**
+
+- **缺口**：`table-metadata` / `detail-panels` 此前在 logical family 内按 environment asc
+  自动 fail-over——「同一张表/topic 在 qa 与 prod 各是什么样」拿不到确定答案（传 prod 行
+  也可能先打 qa）。
+- **改动**：新增可选 `environment`（接口 default 重载，指定环境时默认抛
+  UnsupportedOperationException，绝不静默忽略）；实现按 environment 过滤候选位置
+  （大小写不敏感、未标环境的位置不冒充任何环境、无匹配 → SOURCE_DISABLED）；
+  `detail-panels` 的 15s 缓存键补环境维。null/空 = 原行为零变化。
+- **生产实测（同一 topic `dm-quant-user-credit-stat_audit-topic`，envs=prod/qa/uat）**：
+  `detail-panels environment=prod` **850ms → 3 个分区**；`qa` **1216ms → 1 个**；
+  `uat` **1156ms → 1 个**——**真值差异**，此前自动 fail-over 只会给其中环境之一。
+  同环境重复调用 **90ms**（缓存命中）。负控：`environment=no-such-env` →
+  `-32603 SOURCE_DISABLED`（无该环境位置，fail-closed 而非编造）。
+- **测试**：`EnvironmentLocationFilterTest` 4/4 + `differentEnvironmentsDoNotShareCache`；
+  **负控**（禁掉过滤 → 3/4 变红）；后端全量 **4738/0/0/0**。临时 key 已撤销。
+
 ## 7. 目标-证据矩阵（2026-11-27 终审，2.0.234 线上 `20261127.000254-8287b7e`）
 
 | 用户要求 | 状态 | 证据（本轮复核） |
@@ -1725,7 +1742,7 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 | 布局紧凑（上半部高度） | ✅ | 1440×900：页头 52px、资源页首条 **283px**（2.0.221 为 323px）、连接页 337px（§6.25） |
 | 交互 bug/可设置可折叠可伸缩 | ✅ | `verify:clicks 124/124`、`verify:prefs 22/22`（密度/列显隐/列宽/折叠持久化与可逆）、`verify:keyboard 24/24` |
 | 表：在哪个实例/链接/行数/结构/索引 | ✅ | `search(TABLE) 76ms → get 112ms（locations 带实例）→ table-metadata 193ms（15 列/3 索引/估 1556 行）`（§6.24） |
-| Topic 分区数 | ✅ | KAFKA `topic-config 870ms`；ROCKETMQ `detail-panels 520ms`（队列数 1024）（§6.25） |
+| Topic 分区数（**可按环境**） | ✅ | KAFKA `topic-config 870ms`；ROCKETMQ `detail-panels 520ms`（队列数 1024）（§6.25）；**2.0.253 跨环境定位实测：同一 topic `prod=3 分区 / qa=1 / uat=1`（850/1216/1156ms，§6.29）** |
 | 消费组数量/在线/滞后 | ✅ | CG 检索 61–70ms 首行即 CONSUMER_GROUP（2102 组）→ `consumer-group-detail 176–214ms`（Stable/memberCount/lag 0）（§6.24） |
 | Redis key 是否存在（生产） | ✅ | qa 探针 `EXISTS/TYPE/TTL` 67–70ms NOT_FOUND；**生产探针可用**（prod 作用域只读 key 实测 **224ms** NOT_FOUND，回执「生产只读探测：仅 EXISTS/TYPE/TTL，不读取键值内容」）——只读 O(1) 命令不触碰「生产可写永不允许」；`-32003` 只发生在 key 的 environments 不含 prod 时 |
 | Nacos 生产 vs 测试 diff / 键值对齐 | ✅ | qa↔uat `diff 42ms paired=true` 逐行 SAME/CHANGED（§6.24）；**生产读取有授权路径且已实测**（§6.28）：key 显式圈 prod + 持 `infra:connection:export-production` → `intl-prd` 列表 141ms / 原文 98ms（密码 `******`）/ **prod↔qa diff 127ms（4 CHANGED + 4 ADDED，值按档脱敏）**；无该权限 → -32003 且报文给出授权路径 |
