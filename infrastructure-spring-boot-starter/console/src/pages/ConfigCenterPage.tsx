@@ -37,6 +37,7 @@ import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
 import { ShowMoreRow } from '../components/console/ShowMoreRow';
+import { copyWithManualFallback, UNVERIFIED_COPY_HINT } from '../utils/manualCopy';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
 import { readConfigCenterUrlState, writeConfigCenterUrlSearch } from '../features/config-center/configCenterUrlState';
@@ -1444,13 +1445,17 @@ export default function ConfigCenterPage() {
     window.setTimeout(() => setCtxStatus(null), 1800);
   }, []);
   const copyToClipboard = useCallback((text: string, okMessage: string) => {
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text)
-        .then(() => showCtxStatus(okMessage))
-        .catch(() => showCtxStatus('复制失败，请手动选中文本复制'));
-    } else {
-      showCtxStatus('复制失败，请手动选中文本复制');
-    }
+    // 2026-11-27 同形能力同一实现：走全站复制兜底链（HTTP iframe 非安全上下文
+    // 没有 navigator.clipboard，裸 writeText 只会弹假失败；兜底链用 execCommand
+    // 选区验证，彻底失败落手动复制抽屉）。右键菜单用 ctxStatus 就地反馈。
+    void (async () => {
+      const outcome = await copyWithManualFallback(text, '配置中心');
+      if (outcome === 'manual') {
+        showCtxStatus('已打开手动复制窗');
+        return;
+      }
+      showCtxStatus(outcome === 'copied-unverified' ? `${okMessage}——${UNVERIFIED_COPY_HINT}` : okMessage);
+    })();
   }, [showCtxStatus]);
   /** 某个分组的可分享链接（复用 cc-* 深链参数）。 */
   const groupShareLink = useCallback((group: string) => {

@@ -37,6 +37,7 @@ import {
   type ConfigNamespace,
 } from '../../api/configCenter';
 import { notify } from '../../components/NoticeHost';
+import { copiedToastText, copyWithManualFallback } from '../../utils/manualCopy';
 import { isPublicNamespaceShape } from './configPublishFlow';
 import { runConcurrencyPool, GROUP_EXPORT_POOL_CONCURRENCY } from './groupExport';
 import {
@@ -545,13 +546,17 @@ export default function ConfigImportModal({
                   size="small"
                   disabled={running}
                   onClick={() => {
-                    if (navigator.clipboard?.writeText) {
-                      navigator.clipboard.writeText(failureClipboardText)
-                        .then(() => notify('失败清单已复制'))
-                        .catch(() => notify('复制失败，请手动选中文本复制', { tone: 'warning' }));
-                    } else {
-                      notify('复制失败，请手动选中文本复制', { tone: 'warning' });
-                    }
+                    // 2026-11-27 同形能力同一实现：走全站复制兜底链（非安全上下文下
+                    // 裸 clipboard API 不存在，此前只弹「复制失败」；兜底链会先用
+                    // execCommand 选区验证，彻底失败落手动复制抽屉）。
+                    void (async () => {
+                      const outcome = await copyWithManualFallback(failureClipboardText, '失败清单');
+                      if (outcome !== 'manual') {
+                        notify(copiedToastText('失败清单', failureClipboardText, outcome), {
+                          tone: outcome === 'copied-unverified' ? 'warning' : 'success',
+                        });
+                      }
+                    })();
                   }}
                 >
                   复制失败清单

@@ -120,17 +120,19 @@ test('无障碍与 Esc 不抢：aria-live=polite / role=status，且无键盘拦
   assert.doesNotMatch(host, /preventDefault/, 'NoticeHost 不得 preventDefault');
 });
 
-test('CopyViewLinkButton 已迁 notify：成功走 success，失败如实 warning，旧状态链路清干净', () => {
+test('CopyViewLinkButton 已迁 notify：成功走 success，降级如实 warning，旧状态链路清干净', () => {
+  // 2026-11-27：反馈文案改走 copiedToastText 单源（含内容摘要与 unverified 自救指引），
+  // 复制通道收敛到 copyWithManualFallback（HTTP iframe 下 navigator.clipboard 不存在，
+  // execCommand 兜底 + 彻底失败落手动复制抽屉——此前直连 clipboard API 只弹假失败）。
+  assert.match(copyBtn, /from '\.\.\/utils\/manualCopy'/, '必须接入全站复制兜底链（manualCopy）');
+  assert.match(copyBtn, /copyWithManualFallback\(target, '视图链接'\)/, '复制动作必须走 copyWithManualFallback');
   assert.match(
     copyBtn,
-    /notify\('视图链接已复制', \{ tone: 'success' \}\)/,
-    '复制成功反馈必须走 notify（R18 首迁消费方）',
+    /notify\(copiedToastText\('视图链接', target, outcome\)/,
+    '成功反馈必须走 notify + copiedToastText 单源（带内容摘要）',
   );
-  assert.match(
-    copyBtn,
-    /notify\('复制失败，请从地址栏复制', \{ tone: 'warning' \}\)/,
-    '复制失败必须如实提示（不假装成功），且同样走 notify',
-  );
+  assert.match(copyBtn, /tone: outcome === 'copied-unverified' \? 'warning' : 'success'/, '降级档必须如实 warning');
+  assert.doesNotMatch(copyBtn, /navigator\.clipboard/, '不得再直连 clipboard API（非安全上下文静默/假失败是既知坑）');
   // 旧链路清除：按钮文案 1.6s 切换的 useState/setTimeout 不得残留
   assert.doesNotMatch(copyBtn, /useState/, '旧的文案切换状态链路应已清除');
   assert.doesNotMatch(copyBtn, /window\.setTimeout/, '旧的 1.6s 复位定时器应已清除');

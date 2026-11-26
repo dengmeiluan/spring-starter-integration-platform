@@ -215,7 +215,9 @@ test('进度与失败清单：N/M+成功+跳过+失败，失败清单可复制�
   assert.match(modal, /进度：\{progress\.done\}\/\{rows\.length\}，成功 \{progress\.ok\}，跳过 \{progress\.skipped\}/, '进度必须 N/M+成功+跳过（跳过是合法终态不是失败）');
   assert.match(modal, /（进行中，失败不中断）/, '进度文案必须说明失败不中断语义');
   assert.match(modal, /复制失败清单/, '失败清单必须有复制出口');
-  assert.match(modal, /navigator\.clipboard\.writeText\(failureClipboardText\)/, '复制必须落剪切板（清单 dataId+文件名+原因）');
+  // 2026-11-27：复制通道收敛到全站兜底链（HTTP iframe 下 navigator.clipboard 不存在，
+  // 裸 clipboard API 只会弹假失败；兜底链 execCommand 选区验证 + 失败落手动复制抽屉）。
+  assert.match(modal, /copyWithManualFallback\(failureClipboardText, '失败清单'\)/, '复制必须走全站兜底链（清单 dataId+文件名+原因）');
   assert.match(modal, /closable=\{!running\}/, '导入进行中不许关弹窗（请求在飞）');
   assert.match(modal, /批量导入完成：成功 \$\{ok\}，跳过 \$\{skipped\}，失败 \$\{failures\.length\} 份（见弹窗清单）/, '结束汇总必须是 成功 N/跳过 M/失败 K 三分');
 });

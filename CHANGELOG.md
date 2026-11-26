@@ -22,6 +22,11 @@
   rootClassName 数量」，漏挂即红。
 - 顺手清三处统一空态遗留的未用 `Empty` 导入、`RESOURCE_SORT_KIND` 提为模块常量
   （useCallback 依赖告警），lint 0 / 类型 0。
+- **复制动作同形同实现**：`CopyViewLinkButton`、配置中心右键复制、批量导入「复制失败清单」
+  此前直连 `navigator.clipboard`——生产是 HTTP 嵌 iframe（非安全上下文），API 不存在，
+  只弹「复制失败，请手动选中」；而其余复制入口都走 `copyWithManualFallback`
+  （execCommand 选区验证兜底 + 失败落手动复制抽屉）。现四处统一到同一条链，
+  成功/降级提示走 `copiedToastText` 单源（失败清单契约同步改钉兜底链）。
 - 验证：console **2569 契约（2568 pass / 1 skip）**；`tsc --noEmit` 0；真实交互探针
   **14/14**（抽屉内 block 页脚 1px 发丝线/8px 内距/12px/整行 956px、hover .75→1、
   真点击 20→32 条后页脚消失并显示「没有更多了」；inline 无分隔线/76px 自适应宽/12px）；
