@@ -903,6 +903,13 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - 样例：`{"name":"[QA] es_excel_conn / …","environment":["QA"],"host":"10.68.24.4…"}`
   ——环境标识从「只能解析文案」变为「可直接按字段消费」。
 
+**能力边界澄清（ROCKETMQ）**
+- 问「这个 topic 的分区/队列/消费者」：`resources.search(ROCKETMQ,TOPIC) 163ms` →
+  `detail-panels 520ms`，`panelKind=ROCKETMQ_TOPIC` 直接给 **队列数 1024** 等元信息。
+- `topic-config`（配置文本）对 ROCKETMQ 回 `SOURCE_PARTIAL` 是**源侧**限制（需要 broker
+  级接口），不是 MCP 通道问题；按 2s 软预算转异步、终态如实回错误码。KAFKA 的
+  `topic-config` 870ms 正常（cleanup.policy/retention 真值）。
+
 
 
 
