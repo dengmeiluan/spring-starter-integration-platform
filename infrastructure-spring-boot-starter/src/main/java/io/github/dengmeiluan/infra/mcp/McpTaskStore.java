@@ -58,6 +58,13 @@ final class McpTaskStore {
         /** 失败/取消的可行动文案（不外泄 JDBC 报文）。 */
         volatile String errorMessage;
         volatile int errorCode;
+        /**
+         * 稳定域码（如 {@code DATA_STORE_UNAVAILABLE}）+ 建议重试间隔。
+         * 2026-11-26：轮询方要能按枚举分支（重试 / 改参数 / 停手），
+         * 只给自然语言会让 AI 客户端把「存储打嗝」当失败无限重投。
+         */
+        volatile String reasonCode;
+        volatile long retryAfterMs;
 
         private Task(String taskId, String label) {
             this.taskId = taskId;
@@ -76,6 +83,10 @@ final class McpTaskStore {
             if (errorMessage != null) {
                 row.put("error", errorMessage);
                 row.put("errorCode", Integer.valueOf(errorCode));
+            }
+            if (reasonCode != null) {
+                row.put("reasonCode", reasonCode);
+                row.put("retryAfterMs", Long.valueOf(retryAfterMs));
             }
             return row;
         }
@@ -206,11 +217,22 @@ final class McpTaskStore {
     }
 
     void fail(Task task, int code, String message) {
+        fail(task, code, message, null, 0L);
+    }
+
+    /**
+     * 失败终态（带稳定域码）。2026-11-26：生产 AI 客户端轮询 tasks/get 时，
+     * 只拿到一句英文 JDBC 报文，无法判断「稍后重试」还是「改参数」——
+     * 域码 + retryAfterMs 让轮询方按枚举分支，且文案里不再出现 SQL。
+     */
+    void fail(Task task, int code, String message, String reasonCode, long retryAfterMs) {
         if (task == null || task.status != Status.RUNNING) {
             return;
         }
         task.errorCode = code;
         task.errorMessage = message;
+        task.reasonCode = reasonCode;
+        task.retryAfterMs = retryAfterMs;
         task.finishedAt = Instant.now();
         task.status = Status.FAILED;
         publish(task);

@@ -326,9 +326,15 @@ public class McpJsonRpcHandler {
                      */
                     response = success(id, task.snapshot());
                 } else {
-                    // FAILED：用可行动错误码回，客户端能区分「重试」与「别再试」
-                    throw new McpException(task.errorCode == 0 ? -32603 : task.errorCode,
-                            task.errorMessage == null ? "任务失败" : task.errorMessage);
+                    /*
+                     * 2026-11-26 修正（用户实测）：FAILED 也必须以 **result** 形式回
+                     * status=FAILED（带 error/errorCode/reasonCode/retryAfterMs）。
+                     * 此前这里 throw 成 JSON-RPC error——AI 客户端把「轮询回错」当临时噪音
+                     * 继续轮询到 180s；且 async 任务存的是驱动报文（### Error querying
+                     * database…），错误响应把 SQL 原文透给了调用方。两件事一起改：
+                     * 终态一律可枚举，文案一律不含 SQL。
+                     */
+                    response = success(id, task.snapshot());
                 }
             } else if ("prompts/list".equals(method)) {
                 principal = accessService.authenticate(authorizationHeader);
@@ -383,7 +389,8 @@ public class McpJsonRpcHandler {
             LOG.error("[mcp-data-store-unavailable] requestId={} method={} tool={}",
                     requestId, method, tool, ex);
             response = failure(id, -32603, "INTERNAL_ERROR: DATA_STORE_UNAVAILABLE 数据存储不可用"
-                    + "（细节见服务端日志，凭 requestId 对账）：requestId=" + requestId);
+                    + "（reasonCode=DATA_STORE_UNAVAILABLE retryAfterMs=" + DATA_STORE_RETRY_AFTER_MS
+                    + "；稍后重试同一请求，细节见服务端日志，凭 requestId 对账）：requestId=" + requestId);
             audit(method, tool, false, false, startedAt, context, principal);
             if (auditRecorder != null) {
                 auditRecorder.logDenied(500, -32603, null, view(context), method, context.getHttp());
@@ -446,7 +453,54 @@ public class McpJsonRpcHandler {
         }
         // 用字符常量折叠换行，避免源码里出现真实换行（会截断字符串字面量）
         String flat = message.replace((char) 10, (char) 32).replace((char) 13, (char) 32).trim();
+        // 2026-11-26：驱动/ORM 报文（含 SQL 与连接坐标）绝不外传；兜底网，
+        // 主路径已在 withBudget 里按 isDataStoreFailure 分流。
+        if (isDataStoreFailureText(flat)) {
+            return "DATA_STORE_UNAVAILABLE 数据存储暂时不可用（稍后重试）";
+        }
         return flat.length() <= 40 ? flat : flat.substring(0, 40) + "…";
+    }
+
+    /** 数据面失败的建议重试间隔（与 REST 面 DATA_STORE_UNAVAILABLE 同口径）。 */
+    static final long DATA_STORE_RETRY_AFTER_MS = 5_000L;
+
+    private static boolean isDataStoreFailureText(String text) {
+        return text.contains("Error querying database")
+                || text.contains("statement timeout")
+                || text.contains("canceling statement");
+    }
+
+    /**
+     * 共享 RDS 打嗝的判定（按类名/报文，不引编译期依赖）：
+     * Spring DataAccess 家族、JDBC/PG 驱动、以及超时/取消语句的既定文案。
+     */
+    private static boolean isDataStoreFailure(Throwable failure) {
+        Throwable cursor = failure;
+        for (int depth = 0; cursor != null && depth < 12; depth++) {
+            String className = cursor.getClass().getName();
+            if (className.startsWith("org.springframework.dao.")
+                    || className.equals("java.sql.SQLException")
+                    || className.startsWith("org.postgresql.")) {
+                return true;
+            }
+            String message = cursor.getMessage();
+            if (message != null && isDataStoreFailureText(message)) {
+                return true;
+            }
+            Throwable cause = cursor.getCause();
+            if (cause == cursor) {
+                break;
+            }
+            cursor = cause;
+        }
+        return false;
+    }
+
+    /** 异步任务失败文案：可枚举域码 + 明确「不是参数错误」，不含任何 SQL/栈。 */
+    private static String dataStoreTaskMessage(String label) {
+        return "DATA_STORE_UNAVAILABLE：数据存储暂时不可用（共享实例查询超时/连接中断），"
+                + label + " 未执行完。这是宿主数据面容量问题，不是本次调用参数错误；"
+                + "请 " + (DATA_STORE_RETRY_AFTER_MS / 1000L) + " 秒后重试同一请求。";
     }
 
     // ───────────────────────── 2025-03-26：JSON-RPC 批量 ─────────────────────────
@@ -779,7 +833,19 @@ public class McpJsonRpcHandler {
                     tasks.succeed(asyncTask, value);
                     return value;
                 } catch (RuntimeException failure) {
-                    tasks.fail(asyncTask, -32603, safeBizLabel(failure.getMessage()));
+                    /*
+                     * 2026-11-26（用户实测）：此前一律 `safeBizLabel(message)` 存失败原因。
+                     * 共享 RDS 打嗝时驱动报文是「### Error querying database… statement
+                     * timeout」——tasks/get 把这段 SQL/连接坐标透给了 AI 客户端，且没有
+                     * 可枚举域码，轮询方无法判断该等还是该改。数据面失败统一落
+                     * DATA_STORE_UNAVAILABLE + retryAfterMs，文案里不出现驱动原文。
+                     */
+                    if (isDataStoreFailure(failure)) {
+                        tasks.fail(asyncTask, -32603, dataStoreTaskMessage(label),
+                                "DATA_STORE_UNAVAILABLE", DATA_STORE_RETRY_AFTER_MS);
+                    } else {
+                        tasks.fail(asyncTask, -32603, safeBizLabel(failure.getMessage()));
+                    }
                     throw failure;
                 }
             } finally {
