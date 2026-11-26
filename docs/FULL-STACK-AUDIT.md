@@ -637,6 +637,16 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   `verify:theme-contrast` **66/66**（亮/暗 × 各抽屉/弹层表面，offenders 全空）、
   `verify:reduce-motion` **9/9**（reduce 档弹层仍在视口、Esc 可关；含负控：旧规则下
   弹层确实越界 rect=-7640 → 撤除后恢复 104,266）。
+- **2.0.231（`20261126.232858-83ca9c1`）只读代码块统一 CodeBlock**：盘点出 MCP
+  `mcp-code-block`（10×12、无边框、tag 11px）与来源 `sources-contract-code`（12×12、
+  有边框、group 12px）是同一形态两套容器；资源 DDL 三处 pre 亦各写字号。新增
+  `CodeBlock`（`console-code-block` 基座 + `is-wrap` 折行 + `lang: json|properties|plain`，
+  词法统一 `infra-ddl-token-*`）后，MCP 7 处 + 来源 2 处 + 资源 DDL 3 处全部迁移；
+  `ContractCodeLines`/`renderJsonTokens` 退役。证据：console **2564/0**、clicks
+  **124/124**、pages **36/36**、2s **33/33**；生产实测来源块 token 键/值各 6、
+  背景 `rgb(247,247,247)`、边框 1px、等宽；预览（有 key 态）MCP JSON 块 1 个共享容器 +
+  3 个 JSON token、无旧类；后端 **4726/0**（干净 worktree 构建），线上
+  `20261126.232858-83ca9c1` 启动 11.9s、health 200。
 - **2.0.230（`20261126.230029-6961845`）同类数据同一组件（用户实报「表格 N 份形式、操作方向与数据方向相反」）**：
   盘点出 3 种分页（antd+摘要 / antd+聚合 / 上一页下一页按钮）、2 种排序符号
   （文本 ↕↑↓ vs antd 双三角）、3 种行悬停（自定义行有 / antd 亮色 transparent /
