@@ -3,6 +3,29 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.235 显示更多/加载更多页脚统一 ShowMoreRow · 2026-11-27）
+
+- 同一件事（列表尾部展开更多）**9 处出口、3 套实现**：配置中心三面板各抄一份
+  手写内联样式 `<button>`（History/Listeners 一份 8px 8px、Stream 同款多写 fontSize 12
+  → 同款控件字阶不一致，且三份都没有 hover 态）；配置中心页内三处手写按钮共用一个
+  **从未定义过 CSS 的死类名** `config-center-xns-more`；来源页/平台链接页/跨源抽屉用
+  antd `Button type="text"`（间距、字阶、加载语义全不同）。
+- 统一：`components/console/ShowMoreRow` 一份组件——block（列表页脚整行：顶部分隔线、
+  左对齐、12px、次级色 .75，hover/focus 提亮）与 inline（随文出口：无分隔线、自适应宽）
+  两变体；`busy` 禁用 + `aria-busy` + 文案替换「加载中…」；悬停/焦点/禁用走
+  `.console-show-more` 类（深色主题随令牌）。文案与剩余计数留在各宿主。
+- **实测修复 portal 作用域**：antd Drawer 内容挂 body（`.ant-drawer` 无
+  `.infra-console-shell` 祖先），壳前缀选择器够不到抽屉里的页脚——落进抽屉即退回
+  UA 默认（实测 14px 字阶 / 2px 边框 / 无 hover）。承托页脚的三个抽屉挂
+  `rootClassName="infra-console-layer"`，CSS 改双根
+  `:is(.infra-console-shell, .infra-console-layer)`；新增契约钉「Drawer 数量 ==
+  rootClassName 数量」，漏挂即红。
+- 顺手清三处统一空态遗留的未用 `Empty` 导入、`RESOURCE_SORT_KIND` 提为模块常量
+  （useCallback 依赖告警），lint 0 / 类型 0。
+- 验证：console **2569 契约（2568 pass / 1 skip）**；`tsc --noEmit` 0；真实交互探针
+  **14/14**（抽屉内 block 页脚 1px 发丝线/8px 内距/12px/整行 956px、hover .75→1、
+  真点击 20→32 条后页脚消失并显示「没有更多了」；inline 无分隔线/76px 自适应宽/12px）；
+  门禁 keyboard-targets 24/24、pages-render 36/36、clicks 124/124、jitter 全过。
 ### 体验（2.0.234 时间格式统一 utils/datetime · 2026-11-26）
 
 - 同类数据（时间）三套实现：`utils/datetime`（Intl 版，连接/资源/审计用）、
