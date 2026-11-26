@@ -70,6 +70,10 @@
         limit #{batchSize}
     </select>
 
+    <select id="selectMaxSchemaVersion" resultType="java.lang.Integer">
+        select max(schema_version) from infra_resource_structure_snapshot
+    </select>
+
     <delete id="deleteStructureByIds">
         delete from infra_resource_structure_snapshot where id in
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>

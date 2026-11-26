@@ -35,6 +35,15 @@ public interface InfrastructureResourceStructureSnapshotMapper {
                                           @Param("batchSize") int batchSize);
 
     /**
+     * 结构快照表当前最大 schema_version（2.0.219 保留清理闸门）。
+     * 走 (schema_version) B-tree 的右端极值，O(1)；max ≤ keepVersions 时任何 key
+     * 都不可能有超出保留窗口的旧版本，清理可整轮跳过——克隆库实测 1.09M 行全部
+     * version=1、零过期，但窗口查询每轮仍要全表扫 5.7GB（超过 120s 被掐）。
+     * 无行时返回 null（空表直接跳过）。
+     */
+    Integer selectMaxSchemaVersion();
+
+    /**
      * 按 id 批量删除结构快照。
      */
     int deleteStructureByIds(@Param("ids") List<Long> ids);

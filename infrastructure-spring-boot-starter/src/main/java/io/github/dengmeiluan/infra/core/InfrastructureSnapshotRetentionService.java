@@ -200,6 +200,19 @@ public class InfrastructureSnapshotRetentionService {
     }
 
     private boolean doCleanupStructureSnapshots() {
+        Integer maxVersion;
+        try {
+            maxVersion = structureSnapshotMapper.selectMaxSchemaVersion();
+        } catch (RuntimeException ignored) {
+            log.warn("Infrastructure structure snapshot retention version probe failed");
+            return false;
+        }
+        // 2.0.219 闸门：所有 key 的 schema_version 都没超过保留窗口时，窗口查询必返回空。
+        // 克隆库实测 1.09M 行全部 version=1（零过期），旧实现每小时仍全表窗口扫 5.7GB——
+        // work_mem=8MB 外排 + 共享存储随机 IO，实测 >120s 被语句超时掐断且烧满连接。
+        if (maxVersion == null || maxVersion.intValue() <= snapshotProperties.getKeepStructureVersions()) {
+            return true;
+        }
         int deletedStructures = 0;
         while (true) {
             List<Long> ids;

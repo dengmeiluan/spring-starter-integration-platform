@@ -3,6 +3,21 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.219 结构保留清理版本闸门 + V27 覆盖/版本索引 · 2026-11-26）
+
+- **克隆库实测**：`infra_resource_structure_snapshot` 1.09M 行 / 5.7GB，**全部
+  schema_version=1、零过期版本**（写入是 `ON CONFLICT (key,version)` 幂等 upsert）。
+  旧清理每轮仍跑全表 `row_number()` 窗口；work_mem=8MB 外排 + 共享存储随机 IO，
+  实测 >120s 被语句超时掐断，中间层 60s 上限还会直接断连（08006）——
+  2.0.218 让维护事务真正生效后，这条重型空跑第一次暴露出来。
+- 修复：保留清理先查 `max(schema_version)`（V27 的 B-tree 右端极值 O(1)）——
+  max ≤ keep 时任何 key 都不可能有超窗旧版本，整轮跳过窗口查询。
+- V27：`idx_infra_structure_window (catalog_origin, resource_key, schema_version
+  DESC) INCLUDE (id)`（窗口查询 index-only：免排序、免回表）与
+  `idx_infra_structure_schema_version (schema_version)`（闸门 O(1)）。
+  线上已 CONCURRENTLY 建同名索引，迁移保证新库同形（V25/V26 同判例）。
+- 单测：闸门「版本未超窗跳过」「空表跳过」2 例，既有窗口用例以阈值 99 显式放行；
+  全量 **4719/0**。
 ### 修复（2.0.218 事务管理器与 SqlSessionFactory 同源 + 统一检索增量镜像 · 2026-11-26）
 
 - **克隆库实测暴露的链路缺陷**：维护事务管理器绑 `infrastructureDataSource`，而

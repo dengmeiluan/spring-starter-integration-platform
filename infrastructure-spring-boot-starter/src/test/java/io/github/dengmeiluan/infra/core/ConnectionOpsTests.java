@@ -88,6 +88,7 @@ import org.springframework.mock.env.MockEnvironment;
 import java.util.HashSet;
 import java.util.Set;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSnapshotMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceStructureSnapshotMapper;
@@ -1689,6 +1690,37 @@ public final class ConnectionOpsTests {
             infrastructureProperties = new InfrastructureModuleProperties();
             service = new InfrastructureSnapshotRetentionService(
                     connectionSnapshotMapper, structureSnapshotMapper, infrastructureProperties);
+            // 2.0.219 版本闸门：默认「确有超保留窗口的版本」，让既有用例继续走窗口路径；
+            // 闸门自身用例再按需覆盖为 ≤ keep / null。
+            when(structureSnapshotMapper.selectMaxSchemaVersion()).thenReturn(99);
+        }
+
+        /** 2.0.219：所有 key 的版本都没超保留窗口时，整轮跳过全表窗口查询。 */
+        @Test
+        void structureRetentionSkipsWindowWhenNoVersionExceedsKeepWindow() {
+            when(connectionSnapshotMapper.selectExpiredSnapshotIds(50))
+                    .thenReturn(Collections.emptyList());
+            when(connectionSnapshotMapper.selectExpiredSnapshotVersions(50))
+                    .thenReturn(Collections.emptyList());
+            when(structureSnapshotMapper.selectMaxSchemaVersion()).thenReturn(2);
+
+            service.cleanup(NOW);
+
+            verify(structureSnapshotMapper, never()).selectObsoleteStructureIds(anyInt(), anyInt());
+        }
+
+        /** 空表（max 为 null）同样跳过窗口，不发全表查询。 */
+        @Test
+        void structureRetentionSkipsWindowOnEmptyTable() {
+            when(connectionSnapshotMapper.selectExpiredSnapshotIds(50))
+                    .thenReturn(Collections.emptyList());
+            when(connectionSnapshotMapper.selectExpiredSnapshotVersions(50))
+                    .thenReturn(Collections.emptyList());
+            when(structureSnapshotMapper.selectMaxSchemaVersion()).thenReturn(null);
+
+            service.cleanup(NOW);
+
+            verify(structureSnapshotMapper, never()).selectObsoleteStructureIds(anyInt(), anyInt());
         }
 
         @Test
