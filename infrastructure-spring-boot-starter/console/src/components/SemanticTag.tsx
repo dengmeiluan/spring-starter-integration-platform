@@ -43,14 +43,21 @@ export type SemanticTagTone =
 export default function SemanticTag({
   tone,
   title,
+  className,
   children,
 }: {
   tone: SemanticTagTone;
   title?: string;
+  /** 布局类透传（语义色仍由 tone 决定，防宿主持有调色板类）。 */
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
-    <Tag bordered={false} title={title} className={`infra-semantic-tag infra-semantic-tag--${tone}`}>
+    <Tag
+      bordered={false}
+      title={title}
+      className={`infra-semantic-tag infra-semantic-tag--${tone}${className ? ` ${className}` : ''}`}
+    >
       {children}
     </Tag>
   );

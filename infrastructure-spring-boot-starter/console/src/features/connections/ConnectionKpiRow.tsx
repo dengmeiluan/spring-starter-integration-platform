@@ -1,7 +1,8 @@
-import { Tag, Tooltip } from 'antd';
+import {Tooltip} from 'antd';
 import { isProductionEnvironment } from './connectionCapabilities';
 import { useAuthStore } from '../../store/auth';
 import { kpiSharePct } from './connectionsView.ts';
+import SemanticTag from '../../components/SemanticTag';
 
 /**
  * Plan2-E1 壳瘦身：KPI 卡片行（2.0.22 引入、2.0.28 口径如实化、2.0.38 瘦身），
@@ -116,12 +117,13 @@ export function ConnectionKpiRow(props: ConnectionKpiRowProps) {
           ))}
           <div className="connection-kpi-scope">
             <Tooltip title={overviewScope.hint} placement="bottom">
-              <Tag
+              <SemanticTag
                 className={`connection-overview-scope${overviewScope.scoped ? ' is-scoped' : ''}`}
-                color={overviewScope.scoped ? 'processing' : undefined}
+                tone={overviewScope.scoped ? 'info' : 'neutral'}
+                title={overviewScope.hint}
               >
                 {overviewScope.label}
-              </Tag>
+              </SemanticTag>
             </Tooltip>
           </div>
         </div>

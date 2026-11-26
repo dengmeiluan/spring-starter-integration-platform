@@ -1,4 +1,4 @@
-import { Alert, Button, Drawer, Progress, Spin, Tag, Tooltip, Typography } from 'antd';
+import {Alert, Button, Drawer, Progress, Spin, Tooltip, Typography} from 'antd';
 import SemanticTag from '../../components/SemanticTag';
 import { DrawerFooter } from '../../components/DrawerFooter';
 import { ReloadOutlined, StopOutlined } from '@ant-design/icons';
@@ -116,14 +116,14 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
               </Typography.Text>
               <div className="infra-refresh-stages">
                 {RESOURCE_SCAN_STAGES.map((stage: any) => (
-                  <Tag
+                  <SemanticTag
                     key={stage.key}
-                    color={progress.currentStage === stage.key ? 'processing' : undefined}
+                    tone={progress.currentStage === stage.key ? 'info' : 'neutral'}
                   >
                     {/* 2.0.53：只出中文 label（旧版直出机器 key，与全站「枚举不出裸码」
                         纪律相悖）；恒真 active 变量一并删除，激活态单条件判定 */}
                     {stage.label}
-                  </Tag>
+                  </SemanticTag>
                 ))}
               </div>
               {progress.currentSourceDisplayName ? (
@@ -142,13 +142,13 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
               {refreshOutcome ? (
                 <>
                   <div>
-                    <Tag
-                      color={refreshOutcome.tone === 'success'
+                    <SemanticTag
+                      tone={refreshOutcome.tone === 'success'
                         ? 'success'
                         : refreshOutcome.tone === 'error' ? 'error' : 'warning'}
                     >
                       {refreshOutcome.title}
-                    </Tag>
+                    </SemanticTag>
                     {progress.reasonCode
                       && scanFailurePresentation(progress.reasonCode)?.label ? (
                       <SemanticTag tone="warning">{scanFailurePresentation(progress.reasonCode)?.label}</SemanticTag>
