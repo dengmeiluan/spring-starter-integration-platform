@@ -3,6 +3,12 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.242 列宽手柄统一 ColumnResizeHandle · 2026-11-27）
+
+- 四处表头列宽手柄（配置中心 / MCP 审计表 ×2 / 密钥台账 / 来源目录）是 10 属性同构
+  的 `<span>`：role/aria 值域/tabIndex/双击复位一致，仅几何类与 title 措辞各写各的。
+  统一 `components/ColumnResizeHandle`（语义与两档文案单源，几何类宿主传入）。
+  真交互：拖拽 160→198px、双击复位 160、ArrowRight +8；console 2591/0。
 ### 体验（2.0.241 重试形态 + MCP 复制链收敛 · 2026-11-27）
 
 - **「重试」形态统一**：全仓 22 处重试动作 21 处是 Alert action 内小按钮，仅配置对比
