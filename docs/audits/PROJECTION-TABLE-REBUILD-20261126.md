@@ -149,3 +149,17 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
   非本查询（计划 0.18ms 已证）。停摆解除后需补一次端到端三关键词复测。
 - 现场自省：本轮多起「1 行查询 26s」也来自**自己**遗留的长查询会话（客户端超时断开、
   服务端继续跑）——探针超时后必须按 pid 取消，已取消 1 条 28 分钟的孤儿 count。
+
+## 11. 同步/异步错误机读口径与终态实测（2.0.197，2026-11-26 12:4x）
+
+- 澄清：`-32603` 是数据面错误的**既有稳定码**（JSON-RPC 无 503 家族），并非「被误当内部错误」；
+  真正的缺口是**同步错误只有 message 文本、没有机读字段**。2.0.197 在 -32603 分支补
+  `error.data={reasonCode:DATA_STORE_UNAVAILABLE, retryAfterMs:5000}`（码与文案不变）。
+- **生产终态实测（2.0.197）**：冻结窗口内 `infra_resources.search`：
+  - 触发：`-32004` + `data={asyncAccepted,taskId,resumeMethod:tasks/get,hardCeilingMs:180000}`；
+  - `tasks/get` → **FAILED**，`reasonCode=DATA_STORE_UNAVAILABLE`、`retryAfterMs=5000`，
+    返回体**不含任何 SQL/表名**（已断言）。
+- 同步路径的 `error.data` 由单测钉住（`McpRpcErrorChannelTest` 7/7）；全量（clean）**4,688/0**。
+- 发版链路小坑：nexus 2.0.197 已上传但本地 m2 的 jar **zip corrupted**（宿主编译报
+  「无法读取 class」）——`mvn -o install` 用本机构建覆盖本地仓后，宿主发版成功
+  （20261126124541）。
