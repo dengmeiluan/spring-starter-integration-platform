@@ -123,6 +123,7 @@ export default function PageQuickPalette({
       <Input
         autoFocus
         allowClear
+        aria-label="动作名（回车执行第一个结果）"
         placeholder="输入动作名，回车执行第一个结果"
         value={query}
         onChange={(event) => setQuery(event.target.value)}

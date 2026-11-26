@@ -923,13 +923,6 @@
   min-width: 0;
 }
 
-.connection-preflight-section-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .connection-preflight-items .ant-table-wrapper {
   min-width: 0;
 }

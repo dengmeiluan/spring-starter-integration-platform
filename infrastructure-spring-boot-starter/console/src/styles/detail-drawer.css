@@ -533,7 +533,7 @@
   .connection-preflight-template,
   .connection-local-debug-heading,
   .connection-provider-breakdown,
-  .connection-preflight-section-heading {
+  .connection-preflight-items .infra-detail-section-heading {
     align-items: flex-start;
     flex-direction: column;
   }

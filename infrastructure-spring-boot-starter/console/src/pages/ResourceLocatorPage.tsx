@@ -3392,6 +3392,7 @@ export default function ResourceLocatorPage() {
             <Input.Search
               allowClear
               size="small"
+              aria-label="搜索字段名/类型/备注"
               placeholder="搜索字段名/类型/备注"
               value={columnKeyword}
               onChange={(event) => setColumnKeyword(event.target.value)}
@@ -4166,6 +4167,7 @@ const readoutHints = {
                 <Input
                   allowClear
                   size="small"
+                  aria-label="按来源名 / 环境 / 区域搜索"
                   placeholder="按来源名 / 环境 / 区域搜索"
                   value={sourceFilter}
                   onChange={(event) => { setSourceFilter(event.target.value); setSourceReveal(SOURCE_REVEAL_STEP); }}

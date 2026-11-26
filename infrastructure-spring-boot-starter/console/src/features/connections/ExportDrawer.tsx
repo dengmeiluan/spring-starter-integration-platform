@@ -292,7 +292,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
           ))}
         </div>
         <section className="connection-preflight-items" aria-label="唯一连接明细">
-          <div className="connection-preflight-section-heading">
+          <div className="infra-detail-section-heading">
             <Typography.Text strong>唯一连接明细</Typography.Text>
             <Typography.Text type="secondary">
               每行只代表一个最终连接；来源引用显示它被多少个 Nacos 配置复用
