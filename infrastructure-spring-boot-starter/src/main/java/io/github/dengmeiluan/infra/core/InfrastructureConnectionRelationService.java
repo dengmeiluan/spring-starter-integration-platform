@@ -72,11 +72,40 @@ public class InfrastructureConnectionRelationService {
     private final InfrastructureConnectionSnapshotMapper snapshotMapper;
     private final InfrastructureSecurityContext securityContext;
     private final InfrastructureCatalogRuntime runtime;
+    /**
+     * 存在性闸门的第二来源（2026-11-26，§6.9 双接口口径不一致）：
+     * get/list 从 L1 快照服务，反查只查 PUBLISHED 记录行；重启后两者短暂不齐时，
+     * 同一个 id 会出现「看得到、反查说没有」。这个谓词回答「本进程正在服务的那份
+     * 快照里有没有它」——null = 未装配（单测/旧宿主），行为回退到只看记录行。
+     */
+    private final java.util.function.Predicate<String> knownConnection;
 
     public InfrastructureConnectionRelationService(
             InfrastructureConnectionSnapshotMapper snapshotMapper,
             InfrastructureSecurityContext securityContext,
             InfrastructureCatalogRuntime runtime) {
+        this(snapshotMapper, securityContext, runtime, (java.util.function.Predicate<String>) null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public InfrastructureConnectionRelationService(
+            InfrastructureConnectionSnapshotMapper snapshotMapper,
+            InfrastructureSecurityContext securityContext,
+            InfrastructureCatalogRuntime runtime,
+            org.springframework.beans.factory.ObjectProvider<InfrastructureConnectionSnapshotCache>
+                    snapshotCache) {
+        this(snapshotMapper, securityContext, runtime,
+                snapshotCache == null ? null
+                        : (java.util.function.Predicate<String>)
+                                snapshotCache.getIfAvailable()::containsConnection);
+    }
+
+    /** 测试注入口（包内）：不依赖 Spring 也能演练「L1 里有、记录行里没有」。 */
+    InfrastructureConnectionRelationService(
+            InfrastructureConnectionSnapshotMapper snapshotMapper,
+            InfrastructureSecurityContext securityContext,
+            InfrastructureCatalogRuntime runtime,
+            java.util.function.Predicate<String> knownConnection) {
         if (snapshotMapper == null) {
             throw new IllegalArgumentException("Connection snapshot mapper is required");
         }
@@ -89,6 +118,7 @@ public class InfrastructureConnectionRelationService {
         this.snapshotMapper = snapshotMapper;
         this.securityContext = securityContext;
         this.runtime = runtime;
+        this.knownConnection = knownConnection;
     }
 
     /**
@@ -180,6 +210,9 @@ public class InfrastructureConnectionRelationService {
                     connectionId, ex.getClass().getName(),
                     InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
             throw new BizException(SNAPSHOT_READ_DEGRADED, ex);
+        }
+        if (!exists && knownConnection != null) {
+            exists = knownConnection.test(connectionId);
         }
         if (!exists) {
             throw new BizException(CONNECTION_EXPIRED);

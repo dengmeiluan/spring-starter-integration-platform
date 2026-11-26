@@ -124,6 +124,40 @@ public class InfrastructureConnectionSnapshotCache {
         return Optional.empty();
     }
 
+    /**
+     * 「这一代快照里有没有这条连接」——供反查存在性闸门与 get/list 同口径（2026-11-26）。
+     * 不看 TTL：调用方是「刚由 list 拿到的 id」，它来自本进程正在服务的那份快照；
+     * 用 TTL 再裁一次只会把「看得到」变成「反查说没有」。
+     */
+    boolean containsConnection(String connectionId) {
+        if (connectionId == null || connectionId.trim().isEmpty()) {
+            return false;
+        }
+        for (CachedSnapshot snapshot : snapshots.values()) {
+            InfrastructureConnectionListVO list = snapshot.getList();
+            if (list == null || list.getRecords() == null) {
+                continue;
+            }
+            for (InfrastructureConnectionVO record : list.getRecords()) {
+                if (record != null && connectionId.equals(record.getConnectionId())) {
+                    return true;
+                }
+            }
+        }
+        for (CachedSnapshot snapshot : staleBackups.values()) {
+            InfrastructureConnectionListVO list = snapshot.getList();
+            if (list == null || list.getRecords() == null) {
+                continue;
+            }
+            for (InfrastructureConnectionVO record : list.getRecords()) {
+                if (record != null && connectionId.equals(record.getConnectionId())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     Optional<SourceLocator> findLocator(String connectionId, Instant now) {
         for (Map.Entry<DiscoveryKey, CachedSnapshot> entry : snapshots.entrySet()) {
             CachedSnapshot snapshot = entry.getValue();

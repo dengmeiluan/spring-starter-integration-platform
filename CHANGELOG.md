@@ -26,6 +26,16 @@
   `DATA_STORE_UNAVAILABLE`（带 reasonCode/retryAfterMs），只有真不存在才是
   INVALID_PARAMS。契约测试同步翻转旧断言（旧断言钉的正是这条不诚实口径）。
   同批把 `isStoreFailure` 提升为公开分类器供 mcp 层复用；全量 4687/0。
+### 修复（反查存在性闸门与 get/list 同口径 · 2026-11-26，随下一版发布）
+
+- 生产实测（§6.9）：同一 `connectionId`，`infra_connections.get` 121ms 成功，
+  而 `infra_connections.related` 219ms 报「不存在或已过期」。根因：get/list 从 L1
+  快照服务，反查的 `requirePublishedConnection` 只查 `infra_connection_snapshot_record`；
+  重启后两边短暂不齐 → 「看得到、反查说没有」。
+- 闸门新增第二来源（`InfrastructureConnectionSnapshotCache.containsConnection`，不看 TTL）：
+  记录行查无 ≠ 不存在，只要本进程正在服务的快照里有这条连接就放行；两侧都没有才是
+  CONNECTION_EXPIRED。ObjectProvider 注入保持单测/旧宿主可回退。
+- 契约测试 +1（记录行缺失但快照有 → 放行且 0 资源；两侧都没有 → 仍报不存在）。
 ### 修复（读路径锁等待上限 + 投影表膨大处置 · 2026-11-26 2.0.190/2.0.191）
 
 - **MCP list 与 HTTP 列表差 100 倍的真凶不是 SQL**：同一服务调用 HTTP 25ms、

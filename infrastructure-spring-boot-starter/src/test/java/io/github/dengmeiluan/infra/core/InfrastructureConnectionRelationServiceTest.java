@@ -41,13 +41,14 @@ class InfrastructureConnectionRelationServiceTest {
 
     private InfrastructureConnectionSnapshotMapper snapshotMapper;
     private InfrastructureSecurityContext securityContext;
+    private InfrastructureCatalogRuntime runtime;
     private InfrastructureConnectionRelationService service;
 
     @BeforeEach
     void setUp() {
         snapshotMapper = mock(InfrastructureConnectionSnapshotMapper.class);
         securityContext = mock(InfrastructureSecurityContext.class);
-        InfrastructureCatalogRuntime runtime = mock(InfrastructureCatalogRuntime.class);
+        runtime = mock(InfrastructureCatalogRuntime.class);
         when(runtime.origin()).thenReturn(InfrastructureCatalogOrigin.REAL);
         service = new InfrastructureConnectionRelationService(
                 snapshotMapper, securityContext, runtime);
@@ -235,6 +236,44 @@ class InfrastructureConnectionRelationServiceTest {
                 () -> service.relatedResources("conn-1"));
         assertTrue(ex.getMessage().contains("快照暂不可读"), ex.getMessage());
         assertNotNull(ex.getCause(), "数据面故障必须保留 cause 供上层分类");
+    }
+
+    @Test
+    void publishedRecordMissFallsBackToLiveSnapshotMembership() {
+        // §6.9：get/list 从 L1 快照服务，反查只看 PUBLISHED 记录行——重启后两边短暂不齐时，
+        // 同一个 id 会「看得到、反查说没有」。存在性闸门现在接受第二来源。
+        when(snapshotMapper.selectPublishedRecordByConnectionId(anyString())).thenReturn(null);
+        when(snapshotMapper.selectResourceLocationsByConnectionId(anyString(), anyString()))
+                .thenReturn(Collections.<InfrastructureConnectionResourceLocationProjection>emptyList());
+        loginWithResourcePermission(true);
+
+        InfrastructureConnectionRelationService lenient =
+                new InfrastructureConnectionRelationService(
+                        snapshotMapper, securityContext, runtime,
+                        new java.util.function.Predicate<String>() {
+                            @Override
+                            public boolean test(String id) {
+                                return "conn-live".equals(id);
+                            }
+                        });
+        List<InfrastructureConnectionRelatedResourceVO> rows =
+                lenient.relatedResources("conn-live", true);
+        assertNotNull(rows, "L1 里有该连接时不得再报「不存在」");
+        assertEquals(0, rows.size());
+
+        InfrastructureConnectionRelationService strict =
+                new InfrastructureConnectionRelationService(
+                        snapshotMapper, securityContext, runtime,
+                        new java.util.function.Predicate<String>() {
+                            @Override
+                            public boolean test(String id) {
+                                return false;
+                            }
+                        });
+        BizException expired = assertThrows(BizException.class,
+                () -> strict.relatedResources("conn-live", true));
+        assertEquals(InfrastructureConnectionRelationService.CONNECTION_EXPIRED,
+                expired.getMessage(), "两侧都没有才是真不存在");
     }
 
     @Test
