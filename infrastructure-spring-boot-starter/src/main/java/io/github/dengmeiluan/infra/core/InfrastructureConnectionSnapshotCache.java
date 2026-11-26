@@ -29,6 +29,15 @@ public class InfrastructureConnectionSnapshotCache {
 
     private final ConcurrentHashMap<DiscoveryKey, CachedSnapshot> snapshots = new ConcurrentHashMap<>();
 
+    /**
+     * 2026-11-26 数据面停摆兜底：L1 {@link #snapshots} 过期即删，库不可读时列表就只剩
+     * 「等库回来」这一条路（实测 PolarDB 存储层 IO 停摆时 count(1) 在 329 行上都 8s 超时，
+     * list 连续 DATA_STORE_UNAVAILABLE）。这里按代际再留一份**最后一次成功发布**的快照，
+     * 不看 TTL——只在装配层判定为「存储故障」且读不到新数据时被读取，用来在进程内
+     * 筛选/分页出**同一份旧快照**并显式声明降级。健康路径永远不读它。
+     */
+    private final ConcurrentHashMap<DiscoveryKey, CachedSnapshot> staleBackups = new ConcurrentHashMap<>();
+
     private final InfrastructureConnectionSnapshotStore snapshotStore;
 
     public InfrastructureConnectionSnapshotCache() {
@@ -63,6 +72,22 @@ public class InfrastructureConnectionSnapshotCache {
         snapshots.entrySet().removeIf(entry -> !Objects.equals(
                 generation, entry.getValue().getList().getSnapshotVersion()));
         snapshots.put(key, copy);
+        // 同代际纪律：旧代际残留的 stale 副本也不再服务（跨代际兜底=跨代际不一致）
+        staleBackups.entrySet().removeIf(entry -> !Objects.equals(
+                generation, entry.getValue().getList().getSnapshotVersion()));
+        staleBackups.put(key, copy);
+    }
+
+    /**
+     * 存储故障时的兜底读：无视 TTL 返回该 key 最后一次成功发布的快照。
+     * <b>只在装配层已判定「数据面故障」时调用</b>——健康路径读过期快照会静默吞掉
+     * 应有的刷新语义。返回的视图由调用方显式声明降级（warnings + fromCache）。
+     */
+    Optional<CachedSnapshot> getStale(DiscoveryKey key) {
+        if (key == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(staleBackups.get(key));
     }
 
     /**

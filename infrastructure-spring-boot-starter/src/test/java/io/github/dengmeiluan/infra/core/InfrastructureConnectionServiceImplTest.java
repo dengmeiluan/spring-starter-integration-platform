@@ -2483,6 +2483,18 @@ class InfrastructureConnectionServiceImplTest {
         private final Clock clock;
         /** selectPage 收到的 offset 序列（算术路径断言：(pageNum-1)*pageSize）。 */
         private final List<Integer> observedOffsets = new ArrayList<>();
+        /**
+         * 故障注入（2026-11-26）：置 true 后所有投影读抛数据访问故障——
+         * 复现「库在、投影表停摆」时的读路径（count/select 全 statement timeout）。
+         */
+        volatile boolean failProjectionRead;
+
+        private void maybeFailProjection() {
+            if (failProjectionRead) {
+                throw new org.springframework.dao.DataAccessResourceFailureException(
+                        "### Error querying database. Cause: statement timeout (injected)");
+            }
+        }
 
         MirroringDocMapper(InfrastructureConnectionSnapshotCache cache,
                            InfrastructureConnectionSnapshotCodec codec,
@@ -2516,6 +2528,7 @@ class InfrastructureConnectionServiceImplTest {
 
         @Override
         public long count(String origin, String snapshotVersion, String whereSql) {
+            maybeFailProjection();
             return filtered(snapshotVersion, whereSql).size();
         }
 
@@ -2523,6 +2536,7 @@ class InfrastructureConnectionServiceImplTest {
         public List<InfrastructureConnectionSearchDoc> selectPage(
                 String origin, String snapshotVersion, String whereSql,
                 String orderBySql, int offset, int pageSize) {
+            maybeFailProjection();
             observedOffsets.add(offset);
             List<InfrastructureConnectionSearchDoc> docs = filtered(snapshotVersion, whereSql);
             int from = Math.min(Math.max(offset, 0), docs.size());
@@ -3081,6 +3095,118 @@ class InfrastructureConnectionServiceImplTest {
             refreshEntered.countDown();
             return Collections.singletonList(unknownSource("fresh-id", "custom_conn.yaml"));
         }
+    }
+
+    // ---------------------------------------------------------------
+    // 2026-11-26 数据面停摆兜底：投影表读全部超时时，列表按内存快照
+    // 筛选分页并显式声明降级；不可忠实过滤的维度宁可失败也不伪装。
+    // ---------------------------------------------------------------
+
+    @Test
+    void listFallsBackToInMemorySnapshotWhenProjectionStoreFails() {
+        Fixture fixture = fixture(false);
+        InfrastructureConnectionListVO warm =
+                fixture.service.list(new InfrastructureConnectionQuery());
+        assertEquals(1, warm.getRecords().size());
+        assertFalse(warm.getWarnings().stream()
+                .anyMatch(w -> w.contains("检索投影暂不可用")));
+
+        fixture.docMapper.failProjectionRead = true;
+        InfrastructureConnectionListVO degraded =
+                fixture.service.list(new InfrastructureConnectionQuery());
+
+        assertEquals(1, degraded.getRecords().size());
+        assertEquals(1L, degraded.getTotal());
+        assertTrue(degraded.isFromCache());
+        assertTrue(degraded.getWarnings().stream().anyMatch(
+                w -> w.contains("检索投影暂不可用")),
+                "降级必须显式声明：" + degraded.getWarnings());
+
+        // 内存兜底仍按同口径筛选：命中环境 1 行，不命中 0 行（0 行带同一降级声明，不伪装成空目录）
+        InfrastructureConnectionQuery hit = new InfrastructureConnectionQuery();
+        hit.setEnvironments(Collections.singletonList("uat"));
+        assertEquals(1, fixture.service.list(hit).getRecords().size());
+
+        InfrastructureConnectionQuery miss = new InfrastructureConnectionQuery();
+        miss.setEnvironments(Collections.singletonList("prod"));
+        InfrastructureConnectionListVO empty = fixture.service.list(miss);
+        assertEquals(0, empty.getRecords().size());
+        assertEquals(0L, empty.getTotal());
+        assertTrue(empty.getWarnings().stream().anyMatch(
+                w -> w.contains("检索投影暂不可用")));
+    }
+
+    @Test
+    void listStillFailsWhenFilterCannotBeAppliedInMemory() {
+        Fixture fixture = fixture(false);
+        fixture.service.list(new InfrastructureConnectionQuery());
+        fixture.docMapper.failProjectionRead = true;
+
+        InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+        query.setCredentialStatuses(Collections.singletonList("READABLE"));
+
+        RuntimeException failure = assertThrows(RuntimeException.class,
+                () -> fixture.service.list(query));
+        assertFalse(failure.getMessage() != null
+                        && failure.getMessage().contains("检索投影暂不可用"),
+                "credentialStatuses 无法在内存忠实过滤时必须原样上抛，不得降级伪装");
+    }
+
+    @Test
+    void storeFailureClassifierDistinguishesDataAccessFromRealFaults() {
+        assertTrue(InfrastructureConnectionServiceImpl.isStoreFailure(
+                new org.springframework.dao.DataAccessResourceFailureException(
+                        "### Error querying database. Cause: canceling statement due to statement timeout")));
+        assertTrue(InfrastructureConnectionServiceImpl.isStoreFailure(
+                new RuntimeException("pool exhausted: Connection is not available, request timed out")));
+        assertFalse(InfrastructureConnectionServiceImpl.isStoreFailure(
+                new IllegalStateException("缺少 SPI 实现 Bean")));
+        assertFalse(InfrastructureConnectionServiceImpl.isStoreFailure(
+                new RuntimeException("基础设施有效期配置无效")));
+    }
+
+    @Test
+    void cacheKeepsLastGoodSnapshotBeyondTtlForOutageFallback() {
+        InfrastructureConnectionSnapshotCache cache = new InfrastructureConnectionSnapshotCache();
+        InfrastructureConnectionQuery query = new InfrastructureConnectionQuery();
+        InfrastructureConnectionSnapshotCache.DiscoveryKey key =
+                new InfrastructureConnectionSnapshotCache.DiscoveryKey(
+                        query.getRegions(), query.getInstances(), query.getNamespaces(),
+                        query.getGroups(), query.getCategories(), query.getProductTypes(),
+                        query.getEnvironments(), query.getProviderTypes(),
+                        query.getArchitectureTypes(), query.getAccessModes(),
+                        query.getParseStatuses(), query.getConnectivityStatuses(),
+                        query.getExportFormats(), query.getKeyword());
+        InfrastructureConnectionListVO view = new InfrastructureConnectionListVO(
+                Collections.<InfrastructureConnectionVO>emptyList(),
+                new InfrastructureConnectionOptionsVO(Collections.emptyList(),
+                        Collections.emptyList(), Collections.emptyList(),
+                        Collections.emptyList(), Collections.emptyList(),
+                        Collections.emptyList(), Collections.emptyList(),
+                        Collections.emptyList(), Collections.emptyList(),
+                        Collections.emptyList(), Collections.emptyList(),
+                        Collections.emptyList(), Collections.emptyList()),
+                Collections.emptyList(), NOW.plusSeconds(60), false,
+                "snapshot-stale-backbone", NOW, NOW, Collections.emptyList());
+        cache.put(key, new InfrastructureConnectionSnapshotCache.CachedSnapshot(
+                view, Collections.emptyMap(), NOW.plusSeconds(60)));
+
+        Instant expired = NOW.plusSeconds(600);
+        assertFalse(cache.get(key, expired).isPresent(), "L1 过 TTL 必须失效");
+        assertTrue(cache.getStale(key).isPresent(), "兜底副本必须跨 TTL 保留");
+
+        InfrastructureConnectionQuery never = new InfrastructureConnectionQuery();
+        never.setEnvironments(Collections.singletonList("never-cached"));
+        InfrastructureConnectionSnapshotCache.DiscoveryKey neverKey =
+                new InfrastructureConnectionSnapshotCache.DiscoveryKey(
+                        never.getRegions(), never.getInstances(), never.getNamespaces(),
+                        never.getGroups(), never.getCategories(), never.getProductTypes(),
+                        never.getEnvironments(), never.getProviderTypes(),
+                        never.getArchitectureTypes(), never.getAccessModes(),
+                        never.getParseStatuses(), never.getConnectivityStatuses(),
+                        never.getExportFormats(), never.getKeyword());
+        assertFalse(cache.getStale(neverKey).isPresent(),
+                "未写入过的 key 不得凭空有兜底");
     }
 
     private static final class Fixture {

@@ -259,12 +259,179 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         // 与旧 project 一致（返回装载代际视图）。锁内投影点查开销（<10ms 量级）由
         // Task 16 P95 探针取证。
         return coordinated(key, () -> {
-            InfrastructureConnectionListVO fullSnapshot = cache.get(key, clock.instant())
-                    .map(snapshot -> cachedView(snapshot.getList()))
-                    .orElseGet(() -> snapshotFromFactsOrDiscovery(
-                            snapshotQuery, key, cacheSeconds));
-            return pageFromProjection(fullSnapshot, effectiveQuery, key);
+            InfrastructureConnectionListVO fullSnapshot =
+                    loadSnapshot(snapshotQuery, key, cacheSeconds);
+            try {
+                return pageFromProjection(fullSnapshot, effectiveQuery, key);
+            } catch (RuntimeException projectionFailure) {
+                InfrastructureConnectionListVO fallback =
+                        memoryFallback(fullSnapshot, effectiveQuery, projectionFailure);
+                if (fallback == null) {
+                    throw projectionFailure;
+                }
+                return fallback;
+            }
         });
+    }
+
+    /**
+     * 快照装载 + 数据面停摆兜底（2026-11-26）。
+     *
+     * <p>实测背景：宿主 PolarDB 存储层 IO 停摆时，{@code count(1)} 在 329 行的投影表上
+     * 连续 8s 超时（wait_event=PolarVfsFileOpen/SLRURead），连接列表与资源检索一起
+     * 退化成 DATA_STORE_UNAVAILABLE——而进程里明明有一份几分钟前的完整快照。
+     * 这里只在<b>异常链确实是数据访问故障</b>时改读最后一次成功发布的快照，
+     * 并追加降级警告；其他异常（配置错误、SPI 缺失）照常上抛，不掩盖真故障。
+     */
+    private InfrastructureConnectionListVO loadSnapshot(
+            InfrastructureConnectionQuery snapshotQuery, DiscoveryKey key, long cacheSeconds) {
+        java.util.Optional<CachedSnapshot> fresh = cache.get(key, clock.instant());
+        if (fresh.isPresent()) {
+            return cachedView(fresh.get().getList());
+        }
+        try {
+            return snapshotFromFactsOrDiscovery(snapshotQuery, key, cacheSeconds);
+        } catch (RuntimeException storeFailure) {
+            InfrastructureConnectionListVO stale = staleViewOrNull(key);
+            if (stale != null && isStoreFailure(storeFailure)) {
+                log.warn("CONN_SNAPSHOT_STALE_FALLBACK version={}", stale.getSnapshotVersion());
+                return stale;
+            }
+            throw storeFailure;
+        }
+    }
+
+    /** 降级声明：让页面/agent 一眼看出「这不是刚从库里查的新鲜数据」。 */
+    static final String PROJECTION_FALLBACK_WARNING =
+            "检索投影暂不可用（数据库超时/中断）：本次结果由内存快照在进程内筛选分页，"
+                    + "可能与最新发布略有差异；数据存储恢复后自动回到投影查询";
+
+    private InfrastructureConnectionListVO staleViewOrNull(DiscoveryKey key) {
+        return cache.getStale(key).map(snapshot -> {
+            InfrastructureConnectionListVO view = cachedView(snapshot.getList());
+            List<String> warnings = new ArrayList<>(view.getWarnings());
+            warnings.add(PROJECTION_FALLBACK_WARNING);
+            return new InfrastructureConnectionListVO(
+                    view.getRecords(), view.getOptions(), warnings,
+                    view.getCacheExpiresAt(), true, view.getSnapshotVersion(),
+                    view.getLastAttemptAt(), view.getLastSuccessfulRefreshAt(),
+                    view.getSourceStatuses(), view.getTotal(),
+                    view.getFacets(), view.getScopeSummary());
+        }).orElse(null);
+    }
+
+    /**
+     * 投影/快照装载遇到数据访问故障时的内存兜底：用与批量选择同源的
+     * {@link #matches(InfrastructureConnectionQuery, InfrastructureConnectionVO)}
+     * 全维度筛选（外加投影独有的 healthStates），按与 SQL 同口径排序后切片。
+     *
+     * <p><b>宁可失败也不伪装</b>：`credentialStatuses` 在连接 VO 上没有对应字段、
+     * 内存无法忠实过滤——该维度非空时直接放弃兜底（返回 null，调用方原样上抛），
+     * 不返回一份「看起来筛过了」的错误结果；非数据访问异常同样不兜。</p>
+     */
+    private InfrastructureConnectionListVO memoryFallback(
+            InfrastructureConnectionListVO fullSnapshot,
+            InfrastructureConnectionQuery query,
+            RuntimeException failure) {
+        if (fullSnapshot == null || !isStoreFailure(failure)
+                || (query.getCredentialStatuses() != null
+                    && !query.getCredentialStatuses().isEmpty())) {
+            return null;
+        }
+        List<InfrastructureConnectionVO> all = fullSnapshot.getRecords() == null
+                ? Collections.<InfrastructureConnectionVO>emptyList()
+                : fullSnapshot.getRecords();
+        List<InfrastructureConnectionVO> filtered = new ArrayList<>();
+        for (InfrastructureConnectionVO row : all) {
+            if (row == null || !matches(query, row)) {
+                continue;
+            }
+            if (query.getHealthStates() != null && !query.getHealthStates().isEmpty()
+                    && !matches(query.getHealthStates(), row.getHealthState())) {
+                continue;
+            }
+            filtered.add(row);
+        }
+        sortMemoryRows(filtered, query.getSortBy(), query.getSortOrder());
+        int pageSize = Math.max(1, query.getPageSize());
+        int pageNum = Math.max(1, query.getPageNum());
+        int from = Math.min(filtered.size(), (pageNum - 1) * pageSize);
+        int to = Math.min(filtered.size(), from + pageSize);
+        List<String> warnings = new ArrayList<>(fullSnapshot.getWarnings());
+        warnings.add(PROJECTION_FALLBACK_WARNING);
+        log.warn("CONN_PROJECTION_FALLBACK total={} page={} size={}",
+                filtered.size(), pageNum, pageSize);
+        return new InfrastructureConnectionListVO(
+                new ArrayList<>(filtered.subList(from, to)),
+                fullSnapshot.getOptions(), warnings,
+                fullSnapshot.getCacheExpiresAt(), true,
+                fullSnapshot.getSnapshotVersion(), fullSnapshot.getLastAttemptAt(),
+                fullSnapshot.getLastSuccessfulRefreshAt(), fullSnapshot.getSourceStatuses(),
+                filtered.size(), null, null);
+    }
+
+    /** 与 {@link #orderByOf} 同口径：name→displayName；verifiedAt/latency null 排尾；id 决胜。 */
+    private static void sortMemoryRows(List<InfrastructureConnectionVO> rows,
+                                       String sortBy, String sortOrder) {
+        boolean desc = "desc".equalsIgnoreCase(sortOrder);
+        java.util.Comparator<InfrastructureConnectionVO> byName =
+                java.util.Comparator.comparing(
+                        row -> row.getDisplayName() == null ? "" : row.getDisplayName(),
+                        String.CASE_INSENSITIVE_ORDER);
+        java.util.Comparator<InfrastructureConnectionVO> comparator;
+        if ("verifiedAt".equals(sortBy)) {
+            comparator = java.util.Comparator.comparing(
+                    InfrastructureConnectionVO::getLastVerifiedAt,
+                    java.util.Comparator.nullsLast(java.util.Comparator.<Instant>naturalOrder()));
+        } else if ("latency".equals(sortBy)) {
+            comparator = java.util.Comparator.comparing(
+                    InfrastructureConnectionVO::getLatencyMs,
+                    java.util.Comparator.nullsLast(java.util.Comparator.<Long>naturalOrder()));
+        } else {
+            comparator = byName;
+        }
+        if (desc) {
+            comparator = comparator.reversed();
+        }
+        comparator = comparator.thenComparing(
+                row -> row.getConnectionId() == null ? "" : row.getConnectionId(),
+                String.CASE_INSENSITIVE_ORDER);
+        rows.sort(comparator);
+    }
+
+    /**
+     * 数据存储故障识别（异常链逐层看类名与报文）：Spring 数据访问异常家族、
+     * JDBC 超时/断连、连接池取不到连接。只认这些——配置错误、SPI 缺失等
+     * 仍按原异常上抛，兜底不能把真故障藏起来。
+     */
+    static boolean isStoreFailure(Throwable failure) {
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth < 8) {
+            for (Class<?> type = current.getClass(); type != null; type = type.getSuperclass()) {
+                if ("org.springframework.dao.DataAccessException".equals(type.getName())
+                        || "java.sql.SQLException".equals(type.getName())) {
+                    return true;
+                }
+            }
+            String message = current.getMessage();
+            if (message != null) {
+                String lower = message.toLowerCase(Locale.ROOT);
+                if (lower.contains("statement timeout")
+                        || lower.contains("canceling statement")
+                        || lower.contains("connection is not available")
+                        || lower.contains("connection attempt failed")
+                        || lower.contains("connection refused")
+                        || lower.contains("i/o error")
+                        || lower.contains("sockettimeout")
+                        || lower.contains("broken pipe")) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+            depth++;
+        }
+        return false;
     }
 
     /**
@@ -282,10 +449,8 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         DiscoveryKey key = key(snapshotQuery);
         long cacheSeconds = cacheSeconds();
         return coordinated(key, () -> {
-            InfrastructureConnectionListVO fullSnapshot = cache.get(key, clock.instant())
-                    .map(snapshot -> cachedView(snapshot.getList()))
-                    .orElseGet(() -> snapshotFromFactsOrDiscovery(
-                            snapshotQuery, key, cacheSeconds));
+            InfrastructureConnectionListVO fullSnapshot =
+                    loadSnapshot(snapshotQuery, key, cacheSeconds);
             return InfrastructureConnectionInstanceGrouper.group(
                     fullSnapshot, effective);
         });
@@ -302,10 +467,8 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
         DiscoveryKey key = key(snapshotQuery);
         long cacheSeconds = cacheSeconds();
         return coordinated(key, () -> {
-            InfrastructureConnectionListVO fullSnapshot = cache.get(key, clock.instant())
-                    .map(snapshot -> cachedView(snapshot.getList()))
-                    .orElseGet(() -> snapshotFromFactsOrDiscovery(
-                            snapshotQuery, key, cacheSeconds));
+            InfrastructureConnectionListVO fullSnapshot =
+                    loadSnapshot(snapshotQuery, key, cacheSeconds);
             InfrastructureConnectionListVO scoped = scopeForInstances(
                     fullSnapshot, scopeNamespaces, scopeEnvironments);
             return InfrastructureConnectionInstanceGrouper.group(scoped, effective);
