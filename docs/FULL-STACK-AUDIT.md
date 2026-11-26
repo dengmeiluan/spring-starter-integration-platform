@@ -464,6 +464,31 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 - **DB 状态（16:2x）**：仍在 crash recovery（I/O error ↔ `not accepting connections`），
   恢复监控在跑；期间门户保持降级可用，读走 stale/异步契约，不再整站不可用。
 
+
+### 6.17 2026-11-26 17:2x–17:5x：库不可恢复 → 切换到 11-24 20:00 克隆；三处首跑缺陷修复
+
+- **切换**：Nacos `public.polarpg_general_conn.*` 给出新端点（`pc-uf6zr0smac1851a7a`，
+  原 `pc-uf609b37bu9kc2hx8` 已注释）；更新 `.env` 后重启：Flyway 迁移完成、
+  pg_search 探针通过、**16.5s 启动**、门户 401。连接面 refresh 后快照
+  `snapshot-20261126-093411-1`（214 条，list 118ms）。
+- **缺陷1（2.0.215）**：`resources.search` 首跑 `column "logical_identity" does not exist`
+  ——`selectActivePositionsByIdentities` 外层 `distinct on` 引用了子查询未投影的列
+  （BaseColumns 不含它）；该 SQL 自 2.0.196 重写后一直被旧库冻结窗口挡住，从未真跑到。
+  子查询显式投影 + 契约断言；修后 search **421ms / total 48025**。
+- **缺陷2（2.0.216/V25）**：`infra_resource_structure_snapshot` 1.08M 行 / **9.5GB**，
+  只有 pkey 与 version 唯一键——按 key 读实测 1.2s（0 命中）、全表 count **14s**，
+  `resources.get` 撞 5s 语句超时被翻 `DATA_STORE_UNAVAILABLE`；保留清理的
+  `row_number()` 窗口同样全表扫（日志里的 UPDATE statement timeout）。补
+  `(catalog_origin, resource_key, schema_version DESC)` 索引（线上 CONCURRENTLY，迁移 V25）。
+- **口径修正**：`connections.related` 的载荷键是 `resources/configs`（不是 records/items），
+  此前探针按错键计数得出「全 0」是假象；DB 侧验证发布记录
+  `connection_source_key` 与目录 `source_key` 命中 1/13804/1059… 真实存在。
+- **克隆库上的六页实测**（热态）：connections 983ms、resource-locator 1.29s、
+  platform-links 437ms、sources 542ms、config-center 704ms、mcp 502ms；
+  首访冷缓存 locator 4.2s（options/catalog-stats 各 ~2.6s）——重启后首访仍超 2s，
+  待办：locator 聚合加启动预热。
+- **redis-key-probe**：qa Redis 只读探针 **NOT_FOUND / 181ms**（EXISTS/TYPE/TTL）。
+
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
 | 级别 | 限制 | 说明 |
