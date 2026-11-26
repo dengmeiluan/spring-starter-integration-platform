@@ -939,6 +939,32 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   ——新增 `environment` 是安全附加字段；导入去重按 `(name, host, port)` 身份，
   `[QA]/[UAT]` 前缀保证测试域连接不被合并。
 
+**组件大一统续轮（2.0.235 线上 `20261127.004259-90509e2`）**
+
+- **「显示更多 / 加载更多」页脚 9 处出口收敛**：此前 3 套实现——配置中心三面板各一份
+  手写内联样式 `<button>`（History/Listeners 8px 8px，Stream 同款多写 `fontSize: 12`
+  → 同款控件字阶不一致，三份都无 hover 态）；配置中心页内三处共用一个**从未定义过
+  CSS 的死类名** `config-center-xns-more`；来源页/平台链接页/跨源抽屉用 antd text 按钮。
+  现统一 `components/console/ShowMoreRow`（block/inline 两变体 + busy 禁用 + `aria-busy`），
+  类样式 `.console-show-more`。
+- **portal 作用域实证修复**：antd Drawer 内容挂 body，`.ant-drawer` 无
+  `.infra-console-shell` 祖先 → 壳前缀选择器**够不到抽屉内元素**（实测抽屉里的页脚退回
+  UA 默认 14px/2px 边框/无 hover）。承托页脚的三个抽屉挂 `rootClassName="infra-console-layer"`，
+  CSS 改 `:is(.infra-console-shell, .infra-console-layer)`；契约钉「Drawer 数 == rootClassName 数」。
+- **复制动作 4 处收敛**：`CopyViewLinkButton` / 配置中心右键复制 / 批量导入「复制失败清单」
+  此前直连 `navigator.clipboard`——生产是 HTTP 嵌 iframe（非安全上下文），API 不存在，
+  只弹「复制失败，请手动选中」；其余入口早走 `copyWithManualFallback`（execCommand 选区
+  验证 + 失败落手动复制抽屉）。四处统一同一条链，提示走 `copiedToastText` 单源。
+- **验证**：console 契约 **2570（2569 pass / 1 skip）**；`tsc --noEmit` 0；lint 0；
+  真实交互探针 14/14（抽屉内 block 页脚：1px 发丝线 / 8px 内距 / 12px / 整行 956px /
+  hover 0.75→1 / 真点击 20→32 条后页脚消失并出「没有更多了」；inline：无分隔线 / 76px
+  自适应宽 / 12px）；门禁 keyboard-targets **24/24**、pages-render **36/36**、
+  clicks **124/124**、jitter 全过。
+- **生产字节证据**（宿主 `20261127.004259-90509e2`，嵌套 starter jar `2.0.235.RELEASE`）：
+  `static/infrastructure-console/assets/ShowMoreRow-BUBnKlw0.js` 存在、CSS
+  `index-Cvv7Iscn.css` 含 `console-show-more`、`infra-console-layer` 已进页面 chunk、
+  旧死类名 `config-center-xns-more` 计数 **0**。
+
 
 
 
