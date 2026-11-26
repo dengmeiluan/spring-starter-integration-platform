@@ -520,7 +520,7 @@ public class InfrastructureConnectionServiceImpl implements InfrastructureConnec
      * JDBC 超时/断连、连接池取不到连接。只认这些——配置错误、SPI 缺失等
      * 仍按原异常上抛，兜底不能把真故障藏起来。
      */
-    static boolean isStoreFailure(Throwable failure) {
+    public static boolean isStoreFailure(Throwable failure) {
         Throwable current = failure;
         int depth = 0;
         while (current != null && depth < 8) {

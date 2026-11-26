@@ -162,6 +162,9 @@ public class InfrastructureConnectionRelationService {
      * （findPublishedLocatorSafely 同款：读不到 = 不可判存在 = 按不存在处理，
      * 不区分「库读失败」与「真不存在」——与既有连接端点口径一致）。
      */
+    /** 存在性检查读到数据面故障时的专用文案：与「连接不存在」严格区分（2026-11-26）。 */
+    static final String SNAPSHOT_READ_DEGRADED = "连接快照暂不可读（数据存储故障，稍后重试）";
+
     private void requirePublishedConnection(String connectionId) {
         if (connectionId == null || connectionId.trim().isEmpty()) {
             throw new BizException(CONNECTION_EXPIRED);
@@ -170,9 +173,13 @@ public class InfrastructureConnectionRelationService {
         try {
             exists = snapshotMapper.selectPublishedRecordByConnectionId(connectionId) != null;
         } catch (RuntimeException ex) {
-            log.warn("[Infrastructure] 连接存在性检查读取失败，按不存在处理 connectionId={} ex={}",
-                    connectionId, ex.getClass().getName());
-            exists = false;
+            // 2026-11-26 诚实性收口：读库失败 ≠ 连接不存在。此前一律按「不存在」上报，
+            // MCP 层再翻成 INVALID_PARAMS——库打嗝被伪装成参数错误，AI 客户端会去改参数。
+            // 保留 cause，让上层按数据面故障分类（DATA_STORE_UNAVAILABLE + retryAfterMs）。
+            log.warn("[Infrastructure] 连接存在性检查读取失败 connectionId={} ex={}: {}",
+                    connectionId, ex.getClass().getName(),
+                    InfrastructureSafeText.maskCredentialShaped(ex.getMessage()));
+            throw new BizException(SNAPSHOT_READ_DEGRADED, ex);
         }
         if (!exists) {
             throw new BizException(CONNECTION_EXPIRED);

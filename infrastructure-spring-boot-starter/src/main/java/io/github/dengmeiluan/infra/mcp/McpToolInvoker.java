@@ -560,6 +560,14 @@ public class McpToolInvoker implements McpToolDispatcher {
                         relatedConfigs = relationService.relatedConfigs(connectionId);
                         payload.put("relationAvailable", Boolean.TRUE);
                     } catch (io.github.dengmeiluan.infra.common.BizException biz) {
+                        // 数据面故障 ≠ 连接不存在（2026-11-26，生产实测）：存在性检查读库超时
+                        // 曾被翻成 INVALID_PARAMS，AI 客户端据此改参数而非等待重试。
+                        if (io.github.dengmeiluan.infra.core.InfrastructureConnectionServiceImpl
+                                .isStoreFailure(biz)) {
+                            throw McpException.internal("DATA_STORE_UNAVAILABLE "
+                                    + "连接反查依赖的快照存储暂不可用（超时/中断），"
+                                    + "本次未执行；请按 data.reasonCode 的节奏重试同一请求");
+                        }
                         // 连接不存在（requirePublishedConnection）：按参数问题报，与 get 同判例。
                         throw McpException.invalidParams("connectionId 不存在或已过期：" + connectionId);
                     }

@@ -53,6 +53,18 @@ class InfrastructureConnectionRelationServiceTest {
                 snapshotMapper, securityContext, runtime);
     }
 
+    @Test
+    void publishedExistenceCheckReadFailureIsNotReportedAsMissing() {
+        org.mockito.Mockito.when(snapshotMapper.selectPublishedRecordByConnectionId(anyString()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException(
+                        "### Error querying database. Cause: canceling statement due to statement timeout"));
+        BizException error = assertThrows(BizException.class,
+                () -> service.relatedResources("connection-1", true));
+        assertTrue(error.getMessage().contains("快照暂不可读"),
+                "读库失败必须与「连接不存在」区分：" + error.getMessage());
+        assertNotNull(error.getCause(), "数据面故障必须保留 cause 供上层分类");
+    }
+
     private void loginWithResourcePermission(boolean allowed) {
         when(securityContext.currentUser()).thenReturn(new InfraUser(1L, "alice",
                 allowed ? new HashSet<>(Collections.singletonList(
@@ -214,12 +226,15 @@ class InfrastructureConnectionRelationServiceTest {
     }
 
     @Test
-    void existenceLookupFailureIsTreatedAsUnknownConnection() {
+    void existenceLookupFailureIsReportedAsSnapshotReadDegradedNotMissing() {
+        // 2026-11-26 语义翻转（有意的契约变更）：读库失败不再伪装成「连接不存在」。
+        // 旧契约把库打嗝翻成 400 参数错误，MCP 客户端会去改参数而不是等重试。
         when(snapshotMapper.selectPublishedRecordByConnectionId(anyString()))
                 .thenThrow(new RuntimeException("db down"));
         BizException ex = assertThrows(BizException.class,
                 () -> service.relatedResources("conn-1"));
-        assertEquals("连接不存在或已过期", ex.getMessage());
+        assertTrue(ex.getMessage().contains("快照暂不可读"), ex.getMessage());
+        assertNotNull(ex.getCause(), "数据面故障必须保留 cause 供上层分类");
     }
 
     @Test
