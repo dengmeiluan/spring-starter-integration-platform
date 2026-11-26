@@ -637,6 +637,15 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   `verify:theme-contrast` **66/66**（亮/暗 × 各抽屉/弹层表面，offenders 全空）、
   `verify:reduce-motion` **9/9**（reduce 档弹层仍在视口、Esc 可关；含负控：旧规则下
   弹层确实越界 rect=-7640 → 撤除后恢复 104,266）。
+- **2.0.233（`20261126.234212-4033102`）空态统一 EmptyState**：空态叙事位已有
+  `EmptyState` 三件套（柔光圆底 + 主文案 + hint），但连接表 2 处、资源表 2 处、
+  平台链接 1 处仍直引 antd `Empty`（PRESENTED_IMAGE_SIMPLE），观感两套。五处全部
+  迁移（连接表两段 Typography 拆 description/hint；资源库内暂无表走 compact；
+  平台链接首建补「下一步」hint）。新增 `emptyStateSingleton` 契约扫描 src 全部 .tsx
+  禁 `<Empty` 直引（原有 emptyStateContract 4 条保留不覆盖）。证据：console
+  **2565/0**、后端 **4727/0**；生产实测连接页空态 `infra-empty-state`+图标、
+  平台链接空态带「「zzz…」的平台链接」+「清掉关键词即可回到全部分组」hint，
+  两页 `antdEmpty=false`。
 - **2.0.231（`20261126.232858-83ca9c1`）只读代码块统一 CodeBlock**：盘点出 MCP
   `mcp-code-block`（10×12、无边框、tag 11px）与来源 `sources-contract-code`（12×12、
   有边框、group 12px）是同一形态两套容器；资源 DDL 三处 pre 亦各写字号。新增
