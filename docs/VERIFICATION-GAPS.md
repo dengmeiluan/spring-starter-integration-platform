@@ -108,3 +108,10 @@
 - **表结构/索引/分区/消费者/Redis-key/Nacos 对比等按题面抽样**：受同一窗口阻塞，仅
   `census`/`verification-history`/`dbx-config` 跑通；`resources.get/related/search` 全部
   转异步后无结果可读。恢复后按「每类中间件一条测试连接」补验（用户口径：只用测试域连接）。
+
+2026-11-26 追加：
+- 已关闭：`infra_config_center` 的 `list-namespaces / list-configs / get-config / diff` 生产实测
+  （132–150ms），prod 命名空间读被 `-32003` 拒绝且报错给出授权路径（见 FULL-STACK-AUDIT §6.1）。
+- 仍缺：**表行数预估 / Kafka 分区数与消费者在线 / Redis key EXISTS** 的载荷级样本——
+  `get(TABLE)`、`table-metadata`、`index-mapping`、`topic-config`、`consumer-group-detail`
+  在事故窗口内全部转异步未完成；`redis-key-probe` 因连接清单本身被挤成异步而未能定位连接 id。

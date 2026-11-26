@@ -574,3 +574,20 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 - 处置边界：楔死发生在**他人 schema**，杀会话/重启实例属跨团队破坏性动作，本仓不执行；
   应用侧缓解由并行会话 2.0.172–182 承担（写脉冲治理、摘要持久化、扫描窗口陈旧先回、
   MCP 搜索缓存）。**2s 门禁在此窗口内不成立，恢复后必须复跑。**
+
+### 6.1 配置中心链路（2.0.169 生产，qa/uat 命名空间，验后撤销）
+
+| 调用 | 实测 | 结论 |
+|---|---|---|
+| `tools/list`（key 允许 `infra_config_center`） | 1 个工具；仅带连接两工具的 key 看不到它（allowedTools 过滤） | 能力可见性由 key 授权决定，不是「没有」 |
+| `list-namespaces` | 134–137ms，`items[]` 含 qa/uat/intl-prd/spider/prd（含 `environment` 与 `scope=REGISTERED`） | 命名空间目录可读 |
+| `list-configs`（qa） | 150ms，`total=491` | 清单可读 |
+| `get-config`（qa） | 138ms，回 `dataId/group/md5/content(1214 chars)` | 正文可取（本记录不回显） |
+| `diff`（qa↔uat，同 dataId/group） | 132ms，`paired=true, pairingRule=MANUAL, changedLines=1`，逐行 `SAME/CHANGED` 带左右原文 | 「生产/测试配置对齐」按测试双环境闭环 |
+| diff 文本保真 | 与 `get-config` 原文逐字节相等（`\=` 不是二次转义，是配置本身的写法） | 排除「差异回显被转义污染」的怀疑 |
+| **负控：prod 命名空间** | `get-config intl-prd` → **`-32003`**：「key 的环境域不含命名空间 "intl-prd"…圈 prod 需要显式授权 `infra:connection:export-production`」 | 生产配置默认读不到，授权路径写在报错里 |
+
+本轮中间件抽样受阻（同 §6 事故窗口）：`search` 按类型已恢复（TOPIC/REDIS_KEY/CONFIG 133–141ms），
+但 `get`（TABLE）/`table-metadata`/`index-mapping`/`topic-config`/`consumer-group-detail`
+均在 2s 软预算内未完成 → 转 `ASYNC_ACCEPTED`（设计如此）。**「表行数预估/分区数/消费者在线」
+这三项本轮没有拿到载荷**，登记在 VERIFICATION-GAPS，恢复后按「每类一条测试域连接」补。
