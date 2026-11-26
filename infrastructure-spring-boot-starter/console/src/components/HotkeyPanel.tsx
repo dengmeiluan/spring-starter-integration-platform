@@ -1,6 +1,7 @@
 import { Drawer, Tag, Typography } from 'antd';
 import { HOTKEYS, HOTKEY_DOMAINS } from '../features/hotkeys';
 import { useResizableDrawer } from '../hooks/useResizableDrawer';
+import { DrawerResizeHandle } from './DrawerResizeHandle';
 
 /* 二百四十四批（质感工作流 #1）：键盘速查面板——? 键或头部 ? 钮唤起。
    只渲染 hotkeys.ts 登记表（单一事实源）；无弹窗纪律下用 Drawer
@@ -24,15 +25,7 @@ export function HotkeyPanel({ open, onClose }: { open: boolean; onClose: () => v
     >
       {/* 左缘拖拽手柄：与 ExportDrawer/PlatformLinkEditModal 同款（样式由 detail-drawer.css
           的 .infra-drawer-resize-handle 提供，ConsoleApp 全局引入），双击恢复默认宽度。 */}
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整抽屉宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {HOTKEY_DOMAINS.map((domain) => (
         <section key={domain} style={{ marginBottom: 16 }}>
           <Typography.Text type="secondary" style={{ fontSize: 11 }}>

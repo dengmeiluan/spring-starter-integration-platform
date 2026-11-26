@@ -4,6 +4,7 @@ import DrawerFooter from './DrawerFooter';
 import CopyDiagnosticsModal from './CopyDiagnosticsModal';
 import { useResizableDrawer } from '../hooks/useResizableDrawer';
 import { copyWithManualFallback, useManualCopyStore } from '../utils/manualCopy';
+import { DrawerResizeHandle } from './DrawerResizeHandle';
 
 /**
  * 手动复制兜底抽屉（全站唯一实例挂在 ConsoleApp）：自动复制被浏览器拒绝时，
@@ -83,15 +84,7 @@ export default function ManualCopyDrawer() {
       >
         {/* 左缘拖拽手柄：与 ExportDrawer/PlatformLinkEditModal 同款（样式由 detail-drawer.css
             的 .infra-drawer-resize-handle 提供，ConsoleApp 全局引入），双击恢复默认宽度。 */}
-        <div
-          className="infra-drawer-resize-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整抽屉宽度，双击恢复默认"
-          title="拖拽调整抽屉宽度；双击恢复默认宽度"
-          onMouseDown={startDrawerResize}
-          onDoubleClick={resetDrawerWidth}
-        />
+        <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
         <Alert
           type="info"
         showIcon

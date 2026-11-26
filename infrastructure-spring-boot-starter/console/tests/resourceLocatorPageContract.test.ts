@@ -1256,8 +1256,8 @@ test('第三十四轮：资源页恢复默认列宽入口（连接中心同款�
 });
 
 test('第三十八轮：资源页抽屉宽度恢复默认——双击手柄（连接中心同款）', () => {
-  assert.match(source, /onDoubleClick=\{resetDrawerWidth\}/);
-  assert.match(source, /aria-label="拖拽调整抽屉宽度，双击恢复默认"/);
+  // 2026-11-27 统一 <DrawerResizeHandle />：两处理器接线在此，aria 文案在组件内单源
+  assert.match(source, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 test('多源弹层展示 SPI 来源约定并可复制契约骨架', () => {

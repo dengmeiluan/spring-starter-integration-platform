@@ -112,6 +112,7 @@ import { panelCellStyle, panelCellTone } from '../features/resource-locator/pane
 // 两条反馈链路并存本身就是漂移源；文案逐字不变，error 档 notify 无对应落最近
 // 警示档 warning（R23a 同口径）。
 import { notify } from '../components/NoticeHost';
+import { DrawerResizeHandle } from '../components/DrawerResizeHandle';
 
 const CONFIG_PERMISSION = 'infra:resource-locator:config';
 /**
@@ -5560,15 +5561,7 @@ const readoutHints = {
         destroyOnHidden
         onClose={closeDetail}
       >
-        <div
-          className="infra-drawer-resize-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整抽屉宽度，双击恢复默认"
-          title="拖拽调整抽屉宽度；双击恢复默认宽度"
-          onMouseDown={startDrawerResize}
-          onDoubleClick={resetDrawerWidth}
-        />
+        <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
 
         {detailError ? (
           <Alert

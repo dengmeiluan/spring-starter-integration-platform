@@ -1085,8 +1085,8 @@ test('uses the Ant Design 6 Drawer width prop for the resource detail drawer', (
   // 第三十六轮：宽度可拖拽记忆（useResizableDrawer）——undefined 回退默认字符串；
   // 第四十三轮：默认 720→1080（弹窗内表格空间，用户反馈「弹窗要做大一点」）
   assert.match(drawerTag, /width=\{drawerWidth \?\? 'min\(1080px, 100vw\)'\}/);
-  // 手柄 div 在 Drawer children 里（非开标签属性）——全文检索
-  assert.match(resourceLocatorPage, /className="infra-drawer-resize-handle"/);
+  // 手柄在 Drawer children 里（非开标签属性）——2026-11-27 统一为 <DrawerResizeHandle />
+  assert.match(resourceLocatorPage, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 test('drawer title truncates the logical name and carries type/env/shard badges', () => {

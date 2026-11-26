@@ -24,6 +24,7 @@ import {
   type MatrixCell,
   type MatrixRowVerdict,
 } from './groupExport';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /*
  * 组×环境矩阵抽屉（2026-11-21 波9 W-F2a）：一份文件 × N 环境的「有无 / md5 一致性」
@@ -337,15 +338,7 @@ export default function GroupEnvMatrixDrawer({
         </Space>
       ) : null}
     >
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
         基准环境 <Typography.Text strong>{baseNamespaceName || baseNamespaceId || '—'}</Typography.Text>（◆ 列，
         md5 比对锚）· 每格 = 该环境 getConfig 的 ETag 指纹（不拉原文渲染）；偏离格可点击发起与基准的对比。

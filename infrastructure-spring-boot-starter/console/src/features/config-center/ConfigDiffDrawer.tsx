@@ -7,6 +7,7 @@ import type { ConfigDiff } from '../../api/configCenter';
 import { diffLinesForView } from './diffView';
 import { classifyConfigLine, configValueKind } from './configLineTokenize';
 import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /**
  * 跨环境配置对比抽屉。
@@ -258,15 +259,7 @@ export default function ConfigDiffDrawer({
         </Space>
       ) : null}
     >
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整抽屉宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {/*
         目标环境选择：此前只能对比「第一个其它命名空间」，qa→prd 这种最常见的对比路径反而做不到。
         选中后由页面重新发起对比（右侧 Data ID 交给后端按同名/去环境前后缀配对）。

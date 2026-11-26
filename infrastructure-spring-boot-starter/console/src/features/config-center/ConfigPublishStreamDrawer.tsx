@@ -12,6 +12,7 @@ import { softBreakPoints } from './softBreak';
 import { formatHistoryTimestamp, shortMd5 } from './history';
 import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import { isBetaAuditReason } from './configPublishFlow';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /*
  * 页面级「发布流水」抽屉（2026-11-21 波9 W-F2a）：跨配置、全库按时间倒序的
@@ -204,15 +205,7 @@ export default function ConfigPublishStreamDrawer({
         </Space>
       )}
     >
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       <Space size={8} style={{ marginBottom: 8 }} wrap data-testid="cc-publish-stream-filters">
         <Select
           size="small"

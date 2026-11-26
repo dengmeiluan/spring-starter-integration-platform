@@ -5,6 +5,7 @@ import { ApiError } from '../../api/apiError';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import EnvTag from '../../components/EnvTag';
 import { shortMd5 } from './history';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /*
  * 单条配置的多环境总览（2026-11-21 写侧闭环）：行右键「全环境查此 Data ID」的落点。
@@ -143,15 +144,7 @@ export default function ConfigEnvOverviewDrawer({
         <Button size="small" type="text" onClick={onClose} aria-label="关闭全环境总览">关闭</Button>
       )}
     >
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {rows.length === 0 ? (
         <Alert type="info" showIcon message="没有可查询的命名空间" description="命名空间列表尚未加载完成，稍后重试。" />
       ) : (

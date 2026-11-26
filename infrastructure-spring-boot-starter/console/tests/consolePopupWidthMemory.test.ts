@@ -54,7 +54,7 @@ test('四个弹层：useResizableDrawer 三件套接线（键字面量/左缘手
       `${popup.file} 缺默认宽回退 ${popup.fallback}`,
     );
     assert.ok(
-      source.includes('className="infra-drawer-resize-handle"'),
+      source.includes('<DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />'),
       `${popup.file} 缺左缘拖拽手柄`,
     );
     assert.ok(

@@ -156,15 +156,14 @@ test('面板分节折叠：details/summary 头 + 记忆到 infra.locator.section
 test('ExportDrawer 接 useResizableDrawer（预登记键 + 默认宽回退 + 左缘手柄）', () => {
   assert.match(exportDrawer, /useResizableDrawer\('infra\.connections\.exportDrawer\.width\.v1'\)/);
   assert.match(exportDrawer, /width=\{drawerWidth \?\? 'min\(1040px, 100vw\)'\}/);
-  assert.match(exportDrawer, /infra-drawer-resize-handle[\s\S]{0,400}?onMouseDown=\{startDrawerResize\}/);
-  assert.match(exportDrawer, /onDoubleClick=\{resetDrawerWidth\}/);
+  // 2026-11-27：手柄统一 <DrawerResizeHandle />（两处理器一次接齐）
+  assert.match(exportDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 test('RefreshSourceDrawer 接 useResizableDrawer + 来源结果列表内滚', () => {
   assert.match(refreshDrawer, /useResizableDrawer\('infra\.locator\.refreshDrawer\.width\.v1'\)/);
   assert.match(refreshDrawer, /width=\{drawerWidth \?\? 'min\(720px, 100vw\)'\}/);
-  assert.match(refreshDrawer, /infra-drawer-resize-handle[\s\S]{0,400}?onMouseDown=\{startDrawerResize\}/);
-  assert.match(refreshDrawer, /onDoubleClick=\{resetDrawerWidth\}/);
+  assert.match(refreshDrawer, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
   assert.match(locatorCss, /\.infra-refresh-outcomes \{[^}]*max-height: 240px;[^}]*overflow-y: auto;/);
 });
 

@@ -4,6 +4,7 @@ import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import SemanticTag from '../../components/SemanticTag';
 import { panelCellStyle, panelCellTone } from '../resource-locator/panelCellTone';
 import { formatDuration } from '../../utils/datetime';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Plan2-E1 壳瘦身：Redis Key 探活抽屉（仅测试环境开放），自 ConnectionsPage 拆出。
 // 2.0.53：socketConnected 死 prop 删除——探活走 HTTP（probeRedisKey），断连不影响本抽屉。
@@ -60,15 +61,7 @@ export function RedisProbeDrawer(props: RedisProbeDrawerProps) {
         >
           {/* 左缘拖拽手柄：与 ExportDrawer/PlatformLinkEditModal 同款（样式由 detail-drawer.css
               的 .infra-drawer-resize-handle 提供，ConsoleApp 全局引入），双击恢复默认宽度。 */}
-          <div
-            className="infra-drawer-resize-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="拖拽调整抽屉宽度，双击恢复默认"
-            title="拖拽调整抽屉宽度；双击恢复默认宽度"
-            onMouseDown={startDrawerResize}
-            onDoubleClick={resetDrawerWidth}
-          />
+          <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
           <Space orientation="vertical" size={12} style={{ width: '100%' }}>
             <Alert
               type="info"

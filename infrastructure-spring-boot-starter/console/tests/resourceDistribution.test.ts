@@ -374,8 +374,8 @@ test('契约④：矩阵点格回写主表资源类型筛选（updateFilter 单�
 test('契约⑤：抽屉形态——useResizableDrawer 既有形态 + truncated 诚实标注 + 缺席空态', () => {
   assert.match(drawersTsx, /useResizableDrawer\('infra\.locator\.matrixDrawer\.width\.v1'\)/);
   assert.match(drawersTsx, /useResizableDrawer\('infra\.locator\.auditDrawer\.width\.v1'\)/);
-  assert.match(drawersTsx, /infra-drawer-resize-handle/);
-  assert.match(drawersTsx, /aria-label="拖拽调整抽屉宽度，双击恢复默认"/);
+  // 2026-11-27：手柄收进 <DrawerResizeHandle />（两个抽屉各一处）
+  assert.equal((drawersTsx.match(/<DrawerResizeHandle /g) ?? []).length, 2, '两个抽屉都要挂统一手柄');
   // truncated 不得装全量（2026-11-22 翻页补缺随迁：静态标注只在旧后端无 nextOffset 时出）
   assert.match(drawersTsx, /accumulated\.truncatedWithoutPaging \? \(/);
   assert.match(drawersTsx, /结果已截断/);

@@ -17,6 +17,7 @@ import {
   type GroupDiffOutcome,
   type GroupDiffRowState,
 } from './groupDiff';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /**
  * 整组对比抽屉（2026-11-19）：选左右命名空间 → 逐文件调既有 diff API → 汇总表。
@@ -452,15 +453,7 @@ export default function GroupDiffDrawer({
         </Space>
       ) : null}
     >
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       <Space size={8} style={{ marginBottom: 12 }} wrap data-testid="cc-groupdiff-config">
         <Typography.Text type="secondary">左侧（当前）</Typography.Text>
         <SemanticTag tone="neutral">{leftNamespaceId ?? '—'}</SemanticTag>

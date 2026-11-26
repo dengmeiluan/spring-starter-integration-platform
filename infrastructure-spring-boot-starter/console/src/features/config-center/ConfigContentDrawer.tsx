@@ -48,6 +48,7 @@ import {
   type JsonTreeNode,
 } from './jsonTreeView';
 import { collectConfigSections } from './sectionNav';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /*
  * 2026-11-22 固定 maxHeight 补「展开」出口：校验问题面板 maxHeight 220（≈7 行）此前
@@ -986,15 +987,7 @@ export default function ConfigContentDrawer({
         `.infra-drawer-resize-handle`（absolute; left:0; height:100%; cursor:ew-resize）提供，
         由 ConsoleApp 全局引入，无需在本组件重复声明。双击恢复默认宽度。
       */}
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整抽屉宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {displayedLoading ? <Skeleton active title={false} paragraph={{ rows: 12 }} /> : null}
       {!displayedLoading && displayedFailed ? (
         activeHistory ? (

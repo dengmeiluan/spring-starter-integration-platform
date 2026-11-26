@@ -33,6 +33,7 @@ import { EDITOR_LINE_HEIGHT, EDITOR_OVERLAY_MAX_LINES, editorSharedGeometry } fr
 import { clampDiffSplit, persistDiffSplit, readDiffSplitPref, DIFF_SPLIT_DEFAULT, DIFF_SPLIT_MAX, DIFF_SPLIT_MIN } from './diffSplit';
 import { InlineSearch } from '../../components/InlineSearch';
 import { notify } from '../../components/NoticeHost';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /**
  * 配置编辑抽屉（2026-11-21 K2F，写路径四步走：草稿 → diff 预览 → 校验门 → 受控发布）。
@@ -709,15 +710,7 @@ export default function ConfigEditDrawer({
         </Space>
       )}
     >
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
 
       {remoteLoading ? <Skeleton active title={false} paragraph={{ rows: 10 }} /> : null}
 

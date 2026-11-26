@@ -43,6 +43,7 @@ import {
   type AdoptionAuditVO,
   type InstanceTypeMatrixVO,
 } from '../../api/infrastructure';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 const navigateInConsole = navigateConsoleRoute();
 
@@ -167,15 +168,7 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
       onClose={onClose}
       destroyOnHidden
     >
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整抽屉宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {loading ? <PanelSkeleton rows={4} ariaLabel="正在加载实例类型矩阵" /> : null}
       {!loading && !view.rows.length ? (
         /* 旧后端无该端点 / 聚合为空：诚实空态，不拿当前页冒充（契约⑧口径） */
@@ -350,15 +343,7 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
       onClose={onClose}
       destroyOnHidden
     >
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整抽屉宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       {loading ? <PanelSkeleton rows={4} ariaLabel="正在加载跨源审计" /> : null}
       {!loading && !audit ? (
         <EmptyState

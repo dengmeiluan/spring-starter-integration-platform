@@ -22,6 +22,7 @@ import { localDebugProviderStrategyDescription } from './connectionLocalDebugPla
 import SemanticTag from '../../components/SemanticTag';
 // 2026-11-22 波14 W-A5：DDL 预览 420px 固定高的「展开」偏好 hook
 import { useExpandedPreference } from './expandedPreference.ts';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /**
  * Plan2-E1：导出预检抽屉（自 1040px 巨弹窗降级而来的右侧抽屉），自 ConnectionsPage
@@ -195,15 +196,7 @@ export function ExportDrawer(props: ExportDrawerProps) {
       }
     }}
   >
-    <div
-      className="infra-drawer-resize-handle"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="拖拽调整抽屉宽度，双击恢复默认"
-      title="拖拽调整抽屉宽度；双击恢复默认宽度"
-      onMouseDown={startDrawerResize}
-      onDoubleClick={resetDrawerWidth}
-    />
+    <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
     {preflight ? (
       <div className="connection-preflight">
         <Alert

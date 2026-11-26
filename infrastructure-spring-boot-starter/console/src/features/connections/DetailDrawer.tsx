@@ -30,6 +30,7 @@ import { exportStepsProgress, nowPossibleActions } from './connectionDrawerView'
 
 const navigateInConsole = navigateConsoleRoute();
 import SemanticTag from '../../components/SemanticTag'; import { accessTone, connectivityTone, productFamilyTone } from './connectionPagePresentation';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /**
  * Plan2-E1 壳瘦身：连接详情抽屉（两态呈现 + 四折叠区），自 ConnectionsPage 拆出。
@@ -250,15 +251,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
             </DrawerFooter>
           ) : null}
         >
-        <div
-          className="infra-drawer-resize-handle"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖拽调整抽屉宽度，双击恢复默认"
-          title="拖拽调整抽屉宽度；双击恢复默认宽度"
-          onMouseDown={startDrawerResize}
-          onDoubleClick={resetDrawerWidth}
-        />
+        <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
 
           {/* 2.0.53：抽屉 body small 域——footer prop 在 children 之外，不受联动。 */}
           <ConfigProvider componentSize="small">

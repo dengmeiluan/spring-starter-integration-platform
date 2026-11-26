@@ -23,6 +23,7 @@ import {
   platformLinkErrorText,
 } from './platformLinksView';
 import type { PlatformLinkFormValues } from './platformLinksView';
+import { DrawerResizeHandle } from '../components/DrawerResizeHandle';
 
 export interface PlatformLinkEditModalProps {
   open: boolean;
@@ -175,15 +176,7 @@ export default function PlatformLinkEditModal({
       {/* 左缘拖拽手柄：与连接中心/资源中心/配置中心同款。样式由 detail-drawer.css 的
           `.infra-drawer-resize-handle`（absolute; left:0; height:100%; cursor:ew-resize）
           提供，ConsoleApp 全局引入，无需在本组件重复声明。双击恢复默认宽度。 */}
-      <div
-        className="infra-drawer-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整抽屉宽度，双击恢复默认"
-        title="拖拽调整抽屉宽度；双击恢复默认宽度"
-        onMouseDown={startDrawerResize}
-        onDoubleClick={resetDrawerWidth}
-      />
+      <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
       <Form
         form={form}
         layout="vertical"

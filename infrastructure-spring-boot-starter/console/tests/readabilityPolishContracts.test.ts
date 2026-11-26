@@ -75,9 +75,7 @@ test('编辑抽屉接 useResizableDrawer：独立键记忆、默认回退 min(64
   assert.match(modal, /useResizableDrawer\('infra\.platform-links\.editDrawer\.width\.v1'\)/);
   assert.match(modal, /width=\{drawerWidth \?\? 'min\(640px, 100vw\)'\}/, '无记忆宽度时必须回退默认串');
   // 手柄三件套：与连接/资源/配置中心同款（样式由 detail-drawer.css 全局提供）
-  assert.match(modal, /className="infra-drawer-resize-handle"/);
-  assert.match(modal, /onMouseDown=\{startDrawerResize\}/);
-  assert.match(modal, /onDoubleClick=\{resetDrawerWidth\}/);
+  assert.match(modal, /<DrawerResizeHandle onMouseDown=\{startDrawerResize\} onDoubleClick=\{resetDrawerWidth\} \/>/);
 });
 
 // ── 4. 掩码占位 mono ─────────────────────────────────────

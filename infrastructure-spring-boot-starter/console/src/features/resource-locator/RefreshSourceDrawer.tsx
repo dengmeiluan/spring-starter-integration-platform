@@ -6,6 +6,7 @@ import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import { INFRA_TERMS } from '../../pages/infraTerms.ts';
 import { RESOURCE_SCAN_STAGES, resourceScanStageLabel, scanFailurePresentation, sourceOutcomeStatusText } from './resourceLocatorView.ts';
 import { useListExpandedPreference } from './ResourceDistributionDrawers.tsx';
+import { DrawerResizeHandle } from '../../components/DrawerResizeHandle';
 
 /**
  * Plan2-壳瘦身：刷新来源进度抽屉（2.0.36 起自弹窗降级），自 ResourceLocatorPage
@@ -91,15 +92,7 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
           )}
           destroyOnHidden
         >
-          <div
-            className="infra-drawer-resize-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="拖拽调整抽屉宽度，双击恢复默认"
-            title="拖拽调整抽屉宽度；双击恢复默认宽度"
-            onMouseDown={startDrawerResize}
-            onDoubleClick={resetDrawerWidth}
-          />
+          <DrawerResizeHandle onMouseDown={startDrawerResize} onDoubleClick={resetDrawerWidth} />
           {!socketConnected && ['RUNNING', 'STARTING', 'QUEUED'].includes(progress.status) ? (
             <Alert
               type="warning"
