@@ -109,7 +109,9 @@ export function RefreshSourceDrawer(props: RefreshSourceDrawerProps) {
                 percent={progress.totalResources
                   ? Math.round(((progress.processedResources || 0) / progress.totalResources) * 100)
                   : 0}
+                size="small"
                 status="active"
+                aria-label={`扫描进度 ${progress.totalResources ? Math.round(((progress.processedResources || 0) / progress.totalResources) * 100) : 0}%`}
               />
               <Typography.Text type="secondary">
                 {resourceScanStageLabel(progress.currentStage)} · 已处理 {progress.processedResources || 0}

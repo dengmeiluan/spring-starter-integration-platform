@@ -30,7 +30,8 @@ test('不得出现 Typography.Link 版「重试」', () => {
   const offenders: string[] = [];
   for (const file of walk(consoleRoot)) {
     const source = stripComments(readFileSync(file, 'utf8')).replace(/\r\n/g, '\n');
-    if (/Typography\.Link[^>]{0,120}>\s*重试\s*</.test(source)) {
+    // 2026-11-27 修盲区：`onClick={() => ...}` 含 `>`，旧 [^>] 正则在此提前截断漏判。
+    if (/Typography\.Link[\s\S]{0,200}?>\s*重试\s*</.test(source)) {
       offenders.push(file.replace(/\\/g, '/').split('/src/')[1]);
     }
   }

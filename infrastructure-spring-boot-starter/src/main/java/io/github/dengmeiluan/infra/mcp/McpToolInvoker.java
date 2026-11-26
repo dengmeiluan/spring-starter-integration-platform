@@ -15,6 +15,7 @@ import io.github.dengmeiluan.infra.catalog.InfrastructureCatalogRuntime;
 import io.github.dengmeiluan.infra.catalog.InfrastructureStructureStatus;
 import io.github.dengmeiluan.infra.catalog.InfrastructureVerifyScope;
 import io.github.dengmeiluan.infra.common.PageResult;
+import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearchResult;
 import io.github.dengmeiluan.infra.configcenter.ConfigContentSearcher;
 import io.github.dengmeiluan.infra.configcenter.ConfigSecretMasker;
@@ -240,6 +241,18 @@ public class McpToolInvoker implements McpToolDispatcher {
     public void setRedisKeyProbeService(
             InfrastructureRedisKeyProbeService redisKeyProbeService) {
         this.redisKeyProbeService = redisKeyProbeService;
+    }
+
+    /**
+     * detail-panels 复用窗口的属性接线（软注入，判例同上方 setter）：宿主未提供属性对象时
+     * 保留静态默认 15s。值 &lt;=0 = 关闭缓存（每次实时读中间件）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setModuleProperties(InfrastructureModuleProperties properties) {
+        if (properties != null && properties.getResourceCatalog() != null) {
+            detailPanelCacheTtlMs =
+                    Math.max(0, properties.getResourceCatalog().getDetailPanelCacheSeconds()) * 1000L;
+        }
     }
 
     /** 发布审计查询面软注入（理由见字段注释——判例同 {@link #setRedisKeyProbeService}）。 */
@@ -966,8 +979,7 @@ public class McpToolInvoker implements McpToolDispatcher {
                 return translateCatalogException(resourceKey, new java.util.function.Supplier<Object>() {
                     @Override
                     public Object get() {
-                        return resourceLocatorService.detailPanels(
-                                resourceKey, resourceScope(principal));
+                        return detailPanelsCached(principal, resourceKey);
                     }
                 });
             }
@@ -2209,6 +2221,8 @@ public class McpToolInvoker implements McpToolDispatcher {
      * 把「任何时刻 ≤2s」建立在「最多 5 分钟旧」的显式代价上。
      */
     static volatile long censusCacheStaleMs = 300_000L;
+    /** detail-panels 复用窗口（生产 15s；0 = 关闭缓存，每次实时读中间件）。可被单测调小。 */
+    static volatile long detailPanelCacheTtlMs = 15_000L;
     private static final int CENSUS_CACHE_MAX = 128;
     private final java.util.concurrent.ConcurrentHashMap<String, CachedCensus> censusCache =
             new java.util.concurrent.ConcurrentHashMap<String, CachedCensus>();
@@ -2235,6 +2249,20 @@ public class McpToolInvoker implements McpToolDispatcher {
     private final java.util.Set<String> searchRefreshing =
             java.util.Collections.newSetFromMap(
                     new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    /**
+     * detail-panels 短 TTL 缓存（2026-11-27）：该动作为**实时读中间件**（Kafka describe /
+     * Redis INFO / ES mapping），生产实测 1.2–1.3s。多个 agent 轮询同一资源时会把这份
+     * 代价乘以请求数——既压中间件，也让 MCP 感知延迟贴着 2s 预算。
+     *
+     * <p>键含 {@link #scopeFingerprint}（权限 + environments + namespaces）：不同 key 的
+     * 可见位置不同，绝不串用。TTL 由属性 {@code detail-panel-cache-seconds}（默认 15s）
+     * 决定，必须小于 provider 下发的 60s 刷新周期。只缓存成功结果——异常照常上抛，
+     * 下一次立刻重试（失败不能被缓存「雪藏」）。</p>
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedPanel> detailPanelCache =
+            new java.util.concurrent.ConcurrentHashMap<String, CachedPanel>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Object> detailPanelLocks =
+            new java.util.concurrent.ConcurrentHashMap<String, Object>();
 
     @javax.annotation.PreDestroy
     void shutdownCensusRefresher() {
@@ -2253,10 +2281,24 @@ public class McpToolInvoker implements McpToolDispatcher {
         }
     }
 
-    /** 任何真实刷新之后立刻失效 census / search 缓存——15s 窗口不该把「刚刷完」挡在门外。 */
+    /** detail-panels 缓存条目：载荷是 {@code InfrastructureResourcePanelVO}（非 Map），单列一类。 */
+    private static final class CachedPanel {
+        final Object payload;
+        final long createdAt;
+        final long expiresAt;
+
+        CachedPanel(Object payload, long createdAt, long expiresAt) {
+            this.payload = payload;
+            this.createdAt = createdAt;
+            this.expiresAt = expiresAt;
+        }
+    }
+
+    /** 任何真实刷新之后立刻失效 census / search / detail-panels 缓存——15s 窗口不该把「刚刷完」挡在门外。 */
     private void invalidateCensusCache() {
         censusCache.clear();
         searchCache.clear();
+        detailPanelCache.clear();
     }
 
     private Object connectionCensusCached(McpPrincipal principal, Map<String, Object> args) {
@@ -2299,6 +2341,51 @@ public class McpToolInvoker implements McpToolDispatcher {
             }
         } finally {
             censusLocks.remove(key, lock);
+        }
+    }
+
+    /**
+     * detail-panels 的短 TTL 复用（2026-11-27）。见 {@link #detailPanelCache} 字段注释：
+     * 只缓存**成功**结果、键含作用域指纹、过期即真重读（不做 stale 回放——面板是
+     * 「此刻中间件什么样」，旧值比慢更糟）。
+     *
+     * <p>单飞：同一键并发请求只让一个线程进中间件，其余等效串行复用结果——这也是
+     * 对中间件压力的直接削减（agent 并发轮询同一 topic 时不再各打一遍 describe）。</p>
+     */
+    private Object detailPanelsCached(McpPrincipal principal, String resourceKey) {
+        long ttlMs = detailPanelCacheTtlMs;
+        if (ttlMs <= 0L) {
+            return resourceLocatorService.detailPanels(resourceKey, resourceScope(principal));
+        }
+        final String key = scopeFingerprint(principal) + "|rk=" + resourceKey;
+        long now = System.currentTimeMillis();
+        CachedPanel cached = detailPanelCache.get(key);
+        if (cached != null && cached.expiresAt > now) {
+            return cached.payload;
+        }
+        Object lock = detailPanelLocks.computeIfAbsent(key, ignored -> new Object());
+        try {
+            synchronized (lock) {
+                now = System.currentTimeMillis();
+                cached = detailPanelCache.get(key);
+                if (cached != null && cached.expiresAt > now) {
+                    return cached.payload;
+                }
+                Object payload = resourceLocatorService.detailPanels(
+                        resourceKey, resourceScope(principal));
+                long created = System.currentTimeMillis();
+                if (detailPanelCache.size() >= CENSUS_CACHE_MAX) {
+                    for (Map.Entry<String, CachedPanel> entry : detailPanelCache.entrySet()) {
+                        if (entry.getValue().expiresAt <= created) {
+                            detailPanelCache.remove(entry.getKey(), entry.getValue());
+                        }
+                    }
+                }
+                detailPanelCache.put(key, new CachedPanel(payload, created, created + ttlMs));
+                return payload;
+            }
+        } finally {
+            detailPanelLocks.remove(key, lock);
         }
     }
 

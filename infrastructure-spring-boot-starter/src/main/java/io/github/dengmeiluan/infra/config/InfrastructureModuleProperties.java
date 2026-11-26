@@ -331,6 +331,20 @@ public class InfrastructureModuleProperties {
         private boolean sourceRetireEnabled = true;
         /** 孤儿登记行年龄阈值秒数（默认 6 小时 ≈ 72 个调度轮次；范围 600–604800）。 */
         private int sourceRetireAfterSeconds = 21_600;
+        /**
+         * 2026-11-27（detail-panels 实时面板的共享短 TTL 缓存，0 = 关闭）。
+         *
+         * <p>背景：detail-panels 每次请求都真实连中间件（Kafka describe / Redis INFO /
+         * ES mapping），生产实测单次 1.2–1.3s。多个 agent 轮询同一资源时会把这个代价
+         * 乘以请求数——对中间件是不必要的压力，也让 MCP 面的感知延迟贴着 2s 预算。
+         *
+         * <p>取值必须**小于** provider 下发的 {@code ttlSeconds}（60s）：那份 TTL 是
+         * 「前端多久该刷新」，本缓存是「服务端多久内可直接复用同一次真实读取」。
+         * 默认 15s ≈ 1/4 个刷新周期——实时性不变，重复轮询不再重复读中间件。
+         * 缓存键含 resourceKey + 认证作用域指纹（不同 key 的可见范围绝不串），
+         * 条目只缓存成功结果（异常不缓存，下一次立刻重试）。</p>
+         */
+        private int detailPanelCacheSeconds = 15;
 
         public void setProductionProducts(List<String> productionProducts) {
             this.productionProducts = immutableList(productionProducts);

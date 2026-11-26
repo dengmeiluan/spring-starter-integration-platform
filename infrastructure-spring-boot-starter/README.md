@@ -290,6 +290,7 @@ HTTP 请求拦截器（`console/src/api/request.ts`，加 `Authorization: Bearer
 | `infrastructure.resource-catalog.scan-source-budget-seconds` | `600` | 单来源扫描时长预算：超出中断记 PARTIAL（已收资源保留入库） |
 | `infrastructure.resource-catalog.source-retire-enabled` | `true` | 登记对账总开关：每轮发现成功后退役「本轮未发现」的孤儿登记/状态行（源键随 Nacos 变更后不再永久展示为 FAILED）；发现失败/部分/空集时一律不动 |
 | `infrastructure.resource-catalog.source-retire-after-seconds` | `21600` | 孤儿登记行年龄阈值（秒，范围 600–604800）；`update_time` 未过龄的行不会被退役，防止瞬时发现抖动误删 |
+| `infrastructure.resource-catalog.detail-panel-cache-seconds` | `15` | MCP `detail-panels` 的服务端复用窗口（秒，0 = 关闭、每次实时读中间件）。该动作为实时读 Kafka/Redis/ES，生产实测 1.2–1.3s；此窗口让并发轮询同一资源的多个 agent 只付一次中间件代价。必须小于 provider 下发的 `ttlSeconds`（60s）；缓存键含权限作用域指纹，不跨 key 共享；失败不缓存 |
 | `infrastructure.platform-link.secret-key` | 空 | 平台链接凭据 AES-GCM 密钥材料；未配置时涉密写/reveal 诚实报 `PLATFORM_LINK_SECRET_NOT_CONFIGURED`（`@ToString.Exclude` 不回显） |
 | `infrastructure.platform-link.reveal-seconds` | `30` | 平台链接密码 reveal 有效秒数 |
 

@@ -641,7 +641,8 @@ body .infra-console-shell .ant-btn-link {
 }
 /* 2026-11-27 链接悬停统一：主色链接 hover → 正文深色、无底色（对位 mcp-link-button）；
    text 按钮保持次级灰 + 浅填充档（另一语义）。 */
-body .infra-console-shell .ant-btn-link:not(:disabled):hover {
+body .infra-console-shell .ant-btn-link:not(:disabled):hover,
+body .infra-console-shell a.ant-typography:hover {
   color: var(--qh-text);
   background: transparent;
 }

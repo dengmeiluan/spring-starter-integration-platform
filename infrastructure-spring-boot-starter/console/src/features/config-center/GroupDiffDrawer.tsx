@@ -513,7 +513,7 @@ export default function GroupDiffDrawer({
           style={{ marginBottom: 8 }}
           message="分组文件清单读取失败"
           description="两侧清单没拿到就没法开始对比（这不代表该分组没有文件）。可重试。"
-          action={<Typography.Link onClick={() => void start()}>重试</Typography.Link>}
+          action={<Button size="small" onClick={() => void start()}>重试</Button>}
         />
       ) : null}
 
@@ -611,9 +611,9 @@ function VerdictCell({ row, onRetry }: { row: GroupRow; onRetry: (dataId: string
         </Typography.Text>
       ) : null}
       {row.state === 'error' ? (
-        <Typography.Link style={{ fontSize: 12, marginLeft: 6 }} onClick={() => onRetry(row.dataId)}>
+        <Button size="small" type="link" style={{ marginLeft: 6 }} onClick={() => onRetry(row.dataId)}>
           重试
-        </Typography.Link>
+        </Button>
       ) : null}
     </span>
   );

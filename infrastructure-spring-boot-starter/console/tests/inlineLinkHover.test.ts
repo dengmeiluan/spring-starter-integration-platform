@@ -14,15 +14,22 @@ const css = readFileSync(new URL('../src/styles/wechat-flat.css', import.meta.ur
 const mcp = readFileSync(new URL('../src/styles/mcp-tools.css', import.meta.url), 'utf8');
 
 test('antd link 与 mcp-link-button 悬停同为「→正文深色、无底色」', () => {
+  // 2026-11-27 三族共用一条悬停规则（btn-link / a.ant-typography）
   assert.match(
     css,
-    /\.ant-btn-link:not\(:disabled\):hover\s*\{[^}]*color:\s*var\(--qh-text\);[^}]*background:\s*transparent;/,
-    'antd link hover 未统一到「正文深色 + 透明底」',
+    /\.ant-btn-link:not\(:disabled\):hover,\s+body \.infra-console-shell a\.ant-typography:hover \{[^}]*color:\s*var\(--qh-text\);[^}]*background:\s*transparent;/,
+    'antd link hover 未统一到「正文深色 + 透明底」（与 Typography.Link 同块）',
   );
   assert.match(
     mcp,
     /\.mcp-link-button:hover\s*\{[^}]*color:\s*var\(--qh-text\)/,
     'mcp-link-button hover 目标色变了（两族会再次分叉）',
+  );
+  // 2026-11-27 三族对齐：Typography.Link（a.ant-typography）同走「→正文深色」
+  assert.match(
+    css,
+    /a\.ant-typography:hover\s*\{[^}]*color:\s*var\(--qh-text\)/,
+    'Typography.Link hover 未并入同一悬停语义',
   );
 });
 

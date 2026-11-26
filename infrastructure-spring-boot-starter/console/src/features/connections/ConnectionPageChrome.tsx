@@ -306,7 +306,7 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
           面板走正常文档流，出现时把表格自然下推。 */}
       {pendingExpanded ? (
         <div className="infra-connection-verify-panel">
-          <Progress percent={verifyPercent} size="small" />
+          <Progress percent={verifyPercent} size="small" aria-label={`验证进度 ${verifyPercent}%`} />
           <Typography.Text type="secondary">
             可达 {verificationTally.reachable.toLocaleString()}
             {' · '}失败 {verificationTally.failed.toLocaleString()}
@@ -392,6 +392,7 @@ export function ConnectionPageChrome(props: ConnectionPageChromeProps): ReactNod
           <Progress
             percent={progress.percent}
             size="small"
+            aria-label={`任务进度 ${progress.percent}%`}
             status={progress.status === 'FAILED'
               ? 'exception'
               : (progress.status === 'COMPLETED' ? 'success' : 'active')}
