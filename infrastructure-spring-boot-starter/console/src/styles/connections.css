@@ -165,26 +165,11 @@
 
 /* 独立分页器：表区 flex 末尾自然占位（表体 flex:1 吃掉剩余高度），任何视口/
    iframe 高度下都可见——Task 10「Table 内嵌分页器被挤出视口」根因的架构级规避。 */
+/* 布局由共享 ConsolePager 承包；这里只保留页面位置性差异（flex 末位 + 分隔线）。 */
 .connection-table-pager {
   flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
   padding: 6px 12px 4px;
   border-top: 1px solid var(--qh-border-secondary);
-}
-.connection-pager-summary {
-  font-size: var(--infra-font-size-group);
-  color: var(--qh-text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.connection-table-pager .ant-pagination {
-  flex-wrap: wrap;
-  row-gap: 4px;
-  margin: 10px 0 4px;
 }
 
 /* 首载骨架：emptyText 槽位渲染 Skeleton 行×8（可感知加载态，不遮分页器/工具栏）；

@@ -569,13 +569,9 @@
    64px 预留（分页器 48px + 间距 16px）覆盖。
    二百五十四批（紧凑化）：聚合统计并入本行左位（用户实报底部统计占行），
    表底 tfoot 删除——预留实测无 .ant-table-summary 时自动回落 64。 */
+/* 布局由共享 ConsolePager 承包；这里只保留页面位置性差异（flex 末位 + 分隔线）。 */
 .infra-resource-table-pager {
   flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
   padding: 6px 12px 4px;
   border-top: 1px solid var(--qh-border-secondary);
 }
@@ -586,13 +582,6 @@
   font-size: var(--infra-font-size-tag);
   font-variant-numeric: tabular-nums;
   color: var(--infra-text-tertiary);
-}
-
-
-.infra-resource-table-pager .ant-pagination {
-  flex-wrap: wrap;
-  row-gap: 4px;
-  margin: 10px 0 4px;
 }
 
 .infra-resource-table .ant-table-body {

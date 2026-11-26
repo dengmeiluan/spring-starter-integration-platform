@@ -1675,3 +1675,12 @@ body .infra-console-shell .infra-spine-collapse.ant-btn {
 
 /* 全元素收口（2026-11-25）：控件边界统一 ≥3:1，压过上面各页的高特异性扁平规则 */
 body .infra-console-shell :is(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-picker, .ant-select-selector, .ant-checkbox-inner, .ant-radio-inner, .ant-pagination-item) { border-color: var(--qh-control-border); }
+
+/* 2026-11-26 表格共享原语（tableKit）：分页条与排序符号的共享视觉；页面类名继续
+   承载位置性差异（粘底/预留高度）。结构与行为在 components/console/tableKit.tsx。 */
+body .infra-console-shell .console-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+body .infra-console-shell .console-pager-summary { color: var(--qh-text-secondary); font-size: var(--infra-font-size-tag); font-variant-numeric: tabular-nums; }
+body .infra-console-shell .console-pager .ant-pagination { flex-wrap: wrap; row-gap: 4px; margin: 10px 0 4px; }
+body .infra-console-shell .console-sort-caret { display: inline-flex; flex-direction: column; line-height: 0; margin-left: 4px; transform: translateY(1px) scale(0.8); }
+body .infra-console-shell .console-sort-caret .anticon { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); opacity: 0.45; }
+body .infra-console-shell .console-sort-caret .anticon.is-active { color: var(--qh-primary); opacity: 1; }

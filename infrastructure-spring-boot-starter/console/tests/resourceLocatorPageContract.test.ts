@@ -800,12 +800,12 @@ test('standalone pagination below the table syncs the page param via pageToParam
   // Task 10 根因的架构级规避（连接中心先例）：分页器不再作为 Table 内嵌属性，
   // 翻页/换页长只改 page 参数不动筛选；页码写回 URL 统一走 pageToParams（对偶契约）。
   assert.match(source, /pagination=\{false\}/);
-  assert.match(source, /<Pagination/);
+  // 2026-11-26：分页控件收敛到共享 ConsolePager（快速跳页/页长档位能力由
+  // tests/tableKitContract.test.ts 统一钉住，不再逐页断言实现细节）。
+  assert.match(source, /<ConsolePager/);
   assert.match(source, /className="infra-resource-table-pager"/);
-  assert.match(source, /showSizeChanger/);
   // 2.0.18 产品化：档位 100/200/500/1000（默认 DEFAULT_PAGE_SIZE=100）
   assert.match(source, /pageSizeOptions=\{\[100, 200, 500, 1000\]\}/);
-  assert.match(source, /showLessItems/);
   // 换页长回第 1 页（页长变大后原页码大概率越界）
   assert.match(source, /nextPageSize !== current\.pageSize \? 1 : page/);
   // URL 同步唯一入口：pageToParams 写回（>1 落参 / <=1 删参），replaceState 不产生历史条目
@@ -1358,7 +1358,11 @@ test('R7+R9：列头键盘——列宽柄 ←/→(Shift ±96) 与排序列 Enter
   assert.match(source, /const applyResourceSort = useCallback/);
   assert.match(source, /applyResourceSort\(key, curOrder === 'descend' \? 'ascend' : curOrder === 'ascend' \? undefined : 'descend'\)/);
   assert.match(source, /applyResourceSort\(String\(info\?\.field \?\? ''\), info\?\.order \?\? undefined\)/);
-  assert.match(source, /sortBy: key,\s*\n\s*sortOrder: order === 'descend' \? 'desc' : 'asc',\s*\n\s*pageNum: 1,/);
+  // 2026-11-26：首点方向按列 kind（tableKit）——时间/数值降序、文本升序；
+  // sortOrder 由 direction 变量承载，三态与方向语义收在共享组件。
+  assert.match(source, /const direction: SortDirection = firstOnColumn/);
+  assert.match(source, /firstSortDirection\(RESOURCE_SORT_KIND\[key\] \?\? 'text'\)/);
+  assert.match(source, /sortBy: key, sortOrder: direction, pageNum: 1/);
 });
 
 test('R13 stale 判定三态：无结果 / 无成功快照 / 输入未变都不算，变了才算（2026-11-19）', () => {

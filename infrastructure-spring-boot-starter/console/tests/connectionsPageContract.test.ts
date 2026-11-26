@@ -477,8 +477,9 @@ test('connection table paginates on the server with a standalone pager', () => {
   assert.match(combinedSource, /useServerPagination/);
   assert.match(combinedSource, /fetchConnectionsPage/);
   assert.match(combinedSource, /pagination=\{false\}/);
-  assert.match(combinedSource, /<Pagination/);
-  assert.match(combinedSource, /showSizeChanger/);
+  // 2026-11-26：分页控件收敛到共享 ConsolePager（结构/视觉与资源、MCP 审计同一组件）；
+  // 快速跳页、页长档位等能力由 tableKit 契约单独钉（tests/tableKitContract.test.ts）。
+  assert.match(combinedSource, /<ConsolePager/);
   // 2.0.18 产品化：默认 100，档位 100/200/500/1000
   // 2026-11-14 修正：原来断言的是 `pageSizeOptions={[...table.pageSizeOptions]}` ——
   // 那个**展开字面量每次渲染都新建数组**，会让 antd Pagination 内部的 Select 持续 setState，
@@ -490,10 +491,9 @@ test('connection table paginates on the server with a standalone pager', () => {
     /pageSizeOptions=\{\[\.\.\.table\.pageSizeOptions\]\}/,
     'pageSizeOptions 不得用展开字面量（每帧新数组 → antd 内部无限 setState → 整页白屏）',
   );
-  assert.match(combinedSource, /showLessItems/);
   // 质感轮：总数/页长收进结果栏左侧（与分页控制分离）；total=0 仍如实「共 0 条」。
   // 旧实现把总数塞在 Pagination.showTotal（右侧、随控件换行），已由独立 summary 取代。
-  assert.match(combinedSource, /className="connection-pager-summary"/);
+  assert.match(combinedSource, /summary=\{/);
   // 2026-11-13：分页器随表格区域下沉，props 收进 table. 命名空间
   assert.match(combinedSource, /共 \{table\.total\.toLocaleString\(\)\} 条/);
   assert.doesNotMatch(combinedSource, /showTotal=/);
@@ -1879,17 +1879,19 @@ test('行底单一来源：斑马/悬停/异常/勾选都写 --row-bg，格子�
 // （常用视图）、hooks/useConnectionLongJob（长任务启动编排）、features/connections/connectionColumnRenderers
 // （列渲染器 407 行）——每搬一段都要过「构建 → 真渲染 → 契约」三道闸。
 //
+// 2026-11-26 上调 3620 → 3640（+20）：统一排序语义（tableKit 的列 kind 与首点方向）
+// 属于本轮组件统一评审的一部分，未引入自由逻辑；
 // 2026-11-14 上调 3580 → 3620（+40），理由与本纪律要求的一致：
 //   修「整页白屏（React #185 无限 setState）」时，把四条**不稳定引用**改为 ref 读取并就地
 //   写清原因（antd `useMessage()` 的 messageApi、react-router 的 navigate 每帧换引用；
 //   `longJobGuards`/`longJobContext` 需要 useMemo 固定）。净增 26 行，全部是注释与
 //   useMemo 包装。这些注释不是装饰——**没有它们，下一个人会再次把 messageApi 放进依赖数组**，
 //   然后又是一次白屏。预算数字上调 40 给这类「防复发注释」留余量。
-test('页面行数预算：连接页不得静默膨胀（当前 3606，上限 3620）', () => {
+test('页面行数预算：连接页不得静默膨胀（当前 3636，上限 3640）', () => {
   const lines = source.replace(/\r\n/g, '\n').trimEnd().split('\n').length;
   assert.ok(
-    lines <= 3620,
-    `ConnectionsPage ${lines} 行超过预算 3620——净增请先判断能否下沉到 hooks/features；`
+    lines <= 3640,
+    `ConnectionsPage ${lines} 行超过预算 3640——净增请先判断能否下沉到 hooks/features；`
       + '确需新增请随任务评审上调这个数（与 CSS 预算同一纪律）',
   );
 });

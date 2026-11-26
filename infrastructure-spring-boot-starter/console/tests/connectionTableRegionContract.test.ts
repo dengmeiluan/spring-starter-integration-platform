@@ -58,7 +58,9 @@ test('换页长：显式传参重载 + 写 localStorage + 清 URL page 参数', 
 });
 
 test('换页长与换页是两个分支，不互相吞并', () => {
-  const handler = /onChange=\{\(page, nextPageSize\) => \{([\s\S]*?)\n          \}\}/.exec(source);
+  // 2026-11-26：分页控件收敛到共享 ConsolePager；onChange 的缩进随组件属性变化，
+  // 判据按「分支内容」而不按固定列数匹配。
+  const handler = /onChange=\{\(page, nextPageSize\) => \{([\s\S]*?)\n\s{8}\}\}/.exec(source);
   assert.ok(handler, '找不到分页 onChange 处理器');
   assert.match(handler[1], /if \(nextPageSize !== table\.pageSize\)/);
   assert.match(handler[1], /table\.onPageChange\(page\)/);

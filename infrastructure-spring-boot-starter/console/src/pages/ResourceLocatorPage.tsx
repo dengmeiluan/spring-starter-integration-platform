@@ -1,5 +1,5 @@
 import { ApiOutlined, AppstoreOutlined, AuditOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined, StopOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Pagination, Popconfirm, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
+import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Popconfirm, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
 
@@ -31,6 +31,12 @@ import { INFRA_TERMS } from './infraTerms';
 import { fetchResourceSuggestions, getAdoptionAudit, getCatalogStats, getInstanceTypeMatrix, getLocatorSources, getInfrastructureConsoleLink, getInfrastructureConsumerGroupDetail, getInfrastructureIndexMapping, getInfrastructureResourceDetail, getInfrastructureResourceOptions, getInfrastructureTableMetadata, getInfrastructureTopicConfig, searchInfrastructureResources, verifyInfrastructureResource } from '../api/infrastructure';
 import type { AdoptionAuditVO, CatalogStats, InfrastructureMatchMode, InfrastructureProductType, InfrastructureProviderType, InfrastructureResourceDetailVO, InfrastructureResourceGroupVO, InfrastructureResourceOptionsVO, InfrastructureResourceQuery, InfrastructureResourceType, InfrastructureStructureStatus, InfrastructureTableMetadataVO, InstanceTypeMatrixVO, ResourceSourceDescriptor } from '../api/infrastructure';
 import { BackToTop } from '../components/BackToTop';
+import {
+  ConsolePager,
+  firstSortDirection,
+  type SortDirection,
+  type SortKind,
+} from '../components/console/tableKit';
 import PermissionButton from '../components/PermissionButton';
 import { SearchBox } from '../components/SearchBox';
 import LoadingTopline from '../components/LoadingTopline';
@@ -1719,6 +1725,15 @@ export default function ResourceLocatorPage() {
      资源表排序是服务端语义（sortBy/sortOrder 写回 query，跨页排序），此前只活在
      Table onChange 的内联体里——列头键盘（Enter/Space）与点击必须走同一条路径，
      抽成单口后键盘接线不再复制排序规则（两处口径必漂移）。 */
+  /* 2026-11-26 统一排序语义（与连接/MCP 审计同一份 tableKit）：首点方向按列类型——
+     文本升序；数量/时间降序（先看最多/最新）。antd 首点恒发 ascend，这里在
+     「换列/从未排序进入」时改写成首点方向，受控 sortOrder 随即显示反向三角。 */
+  const RESOURCE_SORT_KIND: Record<string, SortKind> = {
+    displayName: 'text',
+    instanceCount: 'number',
+    memberCount: 'number',
+    lastSeenAt: 'time',
+  };
   const applyResourceSort = useCallback((field: string, order: 'ascend' | 'descend' | undefined) => {
     // 服务端白名单第二道防线：instanceCount / lastSeenAt / displayName（URL 往返键）。
     // 波8 B3：成员数列 dataIndex=physicalResourceCount 映射服务端排序键 memberCount
@@ -1730,12 +1745,13 @@ export default function ResourceLocatorPage() {
       setQuery((current) => ({ ...current, sortBy: undefined, sortOrder: undefined, pageNum: 1 }));
       return;
     }
-    setQuery((current) => ({
-      ...current,
-      sortBy: key,
-      sortOrder: order === 'descend' ? 'desc' : 'asc',
-      pageNum: 1,
-    }));
+    setQuery((current) => {
+      const firstOnColumn = current.sortBy !== key;
+      const direction: SortDirection = firstOnColumn
+        ? firstSortDirection(RESOURCE_SORT_KIND[key] ?? 'text')
+        : (order === 'descend' ? 'desc' : 'asc');
+      return { ...current, sortBy: key, sortOrder: direction, pageNum: 1 };
+    });
   }, []);
 
   const startColumnResize = useCallback((
@@ -5373,32 +5389,28 @@ const readoutHints = {
         {/* Task 14：独立分页器（Task 10 根因的架构级规避，连接中心先例）——不再作为
             Table 内嵌属性，翻页/换页长只改 page 参数不动筛选；页码写回 URL 由
             pageToParams effect 唯一承担（replaceState 不产生历史条目）。 */}
-        <div className="infra-resource-table-pager">
-          {aggPagerText ? (
+        {/* 2026-11-26：分页条改用共享 ConsolePager（与连接/MCP 审计同一组件）。 */}
+        <ConsolePager
+          className="infra-resource-table-pager"
+          total={total}
+          page={query.pageNum || 1}
+          pageSize={query.pageSize || DEFAULT_PAGE_SIZE}
+          pageSizeOptions={[100, 200, 500, 1000]}
+          summary={aggPagerText ? (
             <span className="infra-pager-agg" aria-label="列表聚合统计">{aggPagerText}</span>
           ) : null}
-          <Pagination
-            current={query.pageNum || 1}
-            total={total}
-            pageSize={query.pageSize || DEFAULT_PAGE_SIZE}
-            showSizeChanger
-            pageSizeOptions={[100, 200, 500, 1000]}
-            showTotal={(total, range) => `${range[0]}-${range[1]} / ${total.toLocaleString()} 条${totalReliable ? '' : '（估算，可能还有更多）'}`}
-            showLessItems
-            // 审计#2：万级目录下跳页靠连点不可接受（同连接页）
-            showQuickJumper
-            onChange={(page, nextPageSize) => {
-              // 记忆性审计#5：页长改判立即落 localStorage（URL 只承载当前态）
-              persistLocatorPageSize(nextPageSize);
-              setQuery((current) => ({
-                ...current,
-                // 换页长回第 1 页（页长变大后原页码大概率越界，回首页是最不意外的选择）
-                pageNum: nextPageSize !== current.pageSize ? 1 : page,
-                pageSize: nextPageSize,
-              }));
-            }}
-          />
-        </div>
+          showTotal={(total, range) => `${range[0]}-${range[1]} / ${total.toLocaleString()} 条${totalReliable ? '' : '（估算，可能还有更多）'}`}
+          onChange={(page, nextPageSize) => {
+            // 记忆性审计#5：页长改判立即落 localStorage（URL 只承载当前态）
+            persistLocatorPageSize(nextPageSize);
+            setQuery((current) => ({
+              ...current,
+              // 换页长回第 1 页（页长变大后原页码大概率越界，回首页是最不意外的选择）
+              pageNum: nextPageSize !== current.pageSize ? 1 : page,
+              pageSize: nextPageSize,
+            }));
+          }}
+        />
         </>
       )}
 

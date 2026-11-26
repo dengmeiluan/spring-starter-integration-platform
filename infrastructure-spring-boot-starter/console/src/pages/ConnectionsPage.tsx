@@ -1,5 +1,6 @@
 import { CopyOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Modal, Popconfirm, Segmented, Space, Spin, Tooltip, Typography } from 'antd';
+import { firstSortDirection, type SortKind } from '../components/console/tableKit';
 import type { TableProps } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 // react-router 经 vite alias 指向 shell/reactRouterShim：BrowserRouter 语义的
@@ -189,6 +190,11 @@ const TABLE_SORT_FIELD_LABELS: Record<TableSortState['field'], string> = {
 // 列 key → sortBy 白名单字段（'verified' 列对应投影列 verified_at）。
 // latency 为后端-only 排序能力（UI 无入口，12 列定义中无「最近延迟」列）；
 // 如需入口在隐藏列加「最近延迟」列并挂 sorter。
+const TABLE_SORT_KIND: Record<TableSortState['field'], SortKind> = {
+  name: 'text',
+  verifiedAt: 'time',
+  latency: 'number',
+};
 const SORT_FIELD_BY_COLUMN_KEY: Record<string, TableSortState['field']> = {
   name: 'name',
   verified: 'verifiedAt',
@@ -1324,8 +1330,15 @@ export default function ConnectionsPage() {
     order: 'ascend' | 'descend' | undefined,
   ) => {
     const field = columnKey ? SORT_FIELD_BY_COLUMN_KEY[columnKey] : undefined;
-    tableSortRef.current = field && order
-      ? { field, order: order === 'ascend' ? 'ascend' : 'descend' }
+    // 2026-11-26 统一排序语义（tableKit）：首点方向按列类型——文本升序；
+    // 时间/数值降序（先看最近验证/最慢），与资源/MCP 审计同一份判据。
+    let resolved = order;
+    if (field && order && tableSortRef.current?.field !== field) {
+      const first = firstSortDirection(TABLE_SORT_KIND[field]);
+      resolved = first === 'desc' ? 'descend' : 'ascend';
+    }
+    tableSortRef.current = field && resolved
+      ? { field, order: resolved === 'ascend' ? 'ascend' : 'descend' }
       : null;
     setTableSort(tableSortRef.current);
     // 排序落 URL：与筛选/页码同一持久化纪律（刷新/切页签回来顺序不跳变）

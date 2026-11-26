@@ -395,8 +395,14 @@ test('翻页后视图要退回表格顶部（分页条在表格下方）', () =>
   assert.match(page, /const scrollAuditTableToTop = useCallback/, '缺翻页回顶实现');
   assert.match(page, /querySelector\('\.mcp-table-audit'\)/, '回顶没有以表格为锚点');
   assert.match(page, /querySelector\('\.mcp-stage-head'\)/, '回顶没有避开粘性表头');
-  const pagerCalls = (page.match(/scrollAuditTableToTop\(\);/g) || []).length;
-  assert.ok(pagerCalls >= 2, `上一页/下一页都要回顶，实际只有 ${pagerCalls} 处调用`);
+  // 2026-11-26：分页条统一为共享 ConsolePager（单口 onChange）——回顶从「两个按钮
+  // 各调一次」收敛为「翻页/换页长都经过 onChange 调一次」。判据同步改钉共享组件接线，
+  // 不再数按钮调用次数（数次数是旧实现的形态，不是「翻页必回顶」的本质）。
+  assert.match(
+    page,
+    /<ConsolePager[\s\S]{0,1200}?scrollAuditTableToTop\(\);/,
+    '共享分页条 onChange 未接回顶——翻页后视图会停在页底',
+  );
 });
 
 test('分页条要粘底常驻（长表下不能靠滚到底才够得到）', () => {
@@ -2252,24 +2258,35 @@ test('审计表列头排序：五列可排、三态循环、aria-sort 与按钮�
   }
   // 三态循环：换列 asc 起步，同列 asc→desc→null（null = 默认序，数据面返回序）。
   // 停在降序会让「找回去」变成再点两下——R60 的判词，同一个循环语言只写一遍。
+  // 2026-11-26：三态与首点方向收敛到共享 tableKit（全表同一语义）——
+  // 首点按列类型：时间/数值降序（先看最新/最慢）、状态升序（失败在前）、文本升序。
   assert.match(
     page,
-    /current\?\.by !== by[\s\S]{0,80}?return \{ by, dir: 'asc' \};[\s\S]{0,140}?current\.dir === 'asc' \? \{ by, dir: 'desc' \} : null;/,
-    '三态循环不是 升→降→默认序（对齐 R60 nextListSort 语言）',
+    /nextSortDirection\(currentDir, AUDIT_SORT_KIND\[by\]\)/,
+    '三态循环没有走共享 nextSortDirection（会与其它表方向语言分叉）',
+  );
+  assert.match(
+    page,
+    /const AUDIT_SORT_KIND: Record<AuditSortBy, SortKind> = \{\s*at: 'time',\s*key: 'text',\s*tool: 'text',\s*ok: 'status',\s*ms: 'number',/,
+    '首点方向语义未声明（时间/数值=降序、状态/文本=升序）',
   );
   // 默认序必须原样返回：没开排序时表格就是数据面顺序，不该有隐藏重排
   assert.match(page, /if \(!callSort\) \{[\s\S]{0,220}?return filteredCalls;/, '默认序没有原样返回（数据面返回序被静默重排）');
   // 稳定次序回落：同键行按时间倒序兜底，不该每次重排跳来跳去
   assert.match(page, /delta === 0 \? \(\(right\.at \?\? 0\) - \(left\.at \?\? 0\)\) : delta \* factor/, '同值行没有时间倒序兜底（稳定次序回落丢了）');
-  // 列头符号对齐 R60：当前列 ↑/↓，其余可排序列常显 ↕（「这列能点」的常显暗示）
+  // 2026-11-26：列头符号与 antd 表格统一为双三角（共享 SortCaret），不再用文本 ↕/↑/↓。
   assert.match(
     page,
-    /const sortMark = \(by: AuditSortBy\) => \(callSort\?\.by === by \? \(callSort\.dir === 'asc' \? ' ↑' : ' ↓'\) : ' ↕'\)/,
-    '列头符号没对齐 R60 的 ↕↑↓ 语言',
+    /<SortCaret direction=\{callSort\?\.by === 'at' \? callSort\.dir : null\} \/>/,
+    '列头没有使用共享排序符号（与 antd 表格的三角形态分叉）',
   );
   // 排序按钮与调宽柄并存、键盘两路不串：按钮先（列头先读、独立 focusable），柄后
   // （role=separator，值域播报在柄上）——顺序翻过来读屏就会先念「拖拽调整」再念列名。
-  assert.match(page, /时间\{sortMark\('at'\)\}[\s\S]{0,60}?auditColHandle\(0, '时间'\)/, '排序按钮与调宽柄没有同列头共存（或顺序反了）');
+  assert.match(
+    page,
+    /时间<SortCaret direction=\{callSort\?\.by === 'at' \? callSort\.dir : null\} \/>[\s\S]{0,80}?auditColHandle\(0, '时间'\)/,
+    '排序按钮与调宽柄没有同列头共存（或顺序反了）',
+  );
 });
 
 test('审计排序态并入 mcp.calls.filters 草稿（不新开键），坏值回落默认序', () => {

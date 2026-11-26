@@ -1,11 +1,12 @@
 import type { ReactNode, RefObject } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
-import { ConfigProvider, Pagination } from 'antd';
+import { ConfigProvider } from 'antd';
 import type { TableProps } from 'antd';
 import { useNavigate } from 'react-router';
 import type { InfrastructureConnectionVO } from '../../api/infrastructure';
 import { ConnectionsTable } from './ConnectionsTable';
 import { BackToTop } from '../../components/BackToTop';
+import { ConsolePager } from '../../components/console/tableKit';
 import LoadingTopline from '../../components/LoadingTopline';
 import { TableContextMenu } from '../../components/TableContextMenu';
 import { TableSearchBar } from '../../components/TableSearchBar';
@@ -369,41 +370,38 @@ export function ConnectionTableRegion(props: ConnectionTableRegionProps): ReactN
 
       {/* W3（Task 10 根因的架构级规避）：独立分页器——不再作为 Table 内嵌属性，
           翻页/换页长只改 page 参数不动筛选；页码写回 URL 由 goPage 承担。 */}
-      <div className="connection-table-pager">
-        <span className="connection-pager-summary">
-          共 {table.total.toLocaleString()} 条{table.total > 0 ? ` · 每页 ${table.pageSize.toLocaleString()} 条` : ''}
-        </span>
-        <Pagination
-          current={table.pageNum}
-          total={table.total}
-          pageSize={table.pageSize}
-          showSizeChanger
-          // `pageSizeOptions` 传**模块级常量数组的原始引用**（不每次新建）：
-          // `[...table.pageSizeOptions]` 会让 antd 内部的 Select 每帧看到新 options。
-          pageSizeOptions={table.pageSizeOptions as unknown as number[]}
-          showLessItems
-          // 审计#2：万级总数下 showLessItems 压缩页码组，跳第 30 页要连点 29 次
-          showQuickJumper
-          onChange={(page, nextPageSize) => {
-            if (nextPageSize !== table.pageSize) {
-              // 换页长：changePageSize 已回第 1 页，显式传参重载（setState 排队后 ref 未同步）。
-              table.onPageSizeChange(nextPageSize);
-              window.localStorage.setItem(table.pageSizeStorageKey, String(nextPageSize));
-              // URL 同步：回第 1 页清 page 参数，size 非默认才写（保持 URL 干净）
-              const params = new URLSearchParams(window.location.search);
-              pageToParams(params, 1);
-              const search = withPageSizeParam(params.toString(), nextPageSize);
-              window.history.replaceState(
-                null,
-                '',
-                search ? `${window.location.pathname}?${search}` : window.location.pathname,
-              );
-              return;
-            }
-            table.onPageChange(page);
-          }}
-        />
-      </div>
+      {/* 2026-11-26：分页条改用共享 ConsolePager（与资源/审计同一组件）——
+          行为（页长记忆、URL 同步、快速跳页）原样保留，只是结构与视觉归一。 */}
+      <ConsolePager
+        className="connection-table-pager"
+        total={table.total}
+        page={table.pageNum}
+        pageSize={table.pageSize}
+        pageSizeOptions={table.pageSizeOptions as unknown as number[]}
+        summary={
+          <>
+            共 {table.total.toLocaleString()} 条{table.total > 0 ? ` · 每页 ${table.pageSize.toLocaleString()} 条` : ''}
+          </>
+        }
+        onChange={(page, nextPageSize) => {
+          if (nextPageSize !== table.pageSize) {
+            // 换页长：changePageSize 已回第 1 页，显式传参重载（setState 排队后 ref 未同步）。
+            table.onPageSizeChange(nextPageSize);
+            window.localStorage.setItem(table.pageSizeStorageKey, String(nextPageSize));
+            // URL 同步：回第 1 页清 page 参数，size 非默认才写（保持 URL 干净）
+            const params = new URLSearchParams(window.location.search);
+            pageToParams(params, 1);
+            const search = withPageSizeParam(params.toString(), nextPageSize);
+            window.history.replaceState(
+              null,
+              '',
+              search ? `${window.location.pathname}?${search}` : window.location.pathname,
+            );
+            return;
+          }
+          table.onPageChange(page);
+        }}
+      />
     </div>
   );
 }

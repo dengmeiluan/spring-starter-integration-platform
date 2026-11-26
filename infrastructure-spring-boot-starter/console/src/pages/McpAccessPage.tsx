@@ -21,6 +21,13 @@ import type { InputRef } from 'antd';
 // useNavigate + crossModuleNav 的 CONNECTIONS 白名单通道（Sources/平台链接同款双轨）。
 import { useNavigate } from 'react-router';
 import {
+  ConsolePager,
+  nextSortDirection,
+  SortCaret,
+  type SortDirection,
+  type SortKind,
+} from '../components/console/tableKit';
+import {
   buildConfigCenterUrl,
   buildConnectionUrlQuery,
   CONNECTIONS_PATH,
@@ -771,6 +778,15 @@ const callSource = (call: McpCallRow): string => {
  * 来源/IP/UA/requestId 四列是自由文本长串，排了序也没人读得出次序含义，不设排序。
  */
 type AuditSortBy = 'at' | 'key' | 'tool' | 'ok' | 'ms';
+/* 2026-11-26 统一排序语义（tableKit）：时间/数值首点降序（先看最新/最慢）；
+   状态升序（失败在前，排障优先）；文本升序。与连接/资源同一份判据。 */
+const AUDIT_SORT_KIND: Record<AuditSortBy, SortKind> = {
+  at: 'time',
+  key: 'text',
+  tool: 'text',
+  ok: 'status',
+  ms: 'number',
+};
 const AUDIT_SORT_KEYS: readonly AuditSortBy[] = ['at', 'key', 'tool', 'ok', 'ms'];
 
 /**
@@ -3481,6 +3497,8 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
    */
   const CALL_PAGE_SIZE = 50;
   const [callPage, setCallPage] = useState(0);
+  /* 2026-11-26：页长与其余列表同一能力面（20/50/100，默认 50）；换页长回第一页。 */
+  const [callPageSize, setCallPageSize] = useState(CALL_PAGE_SIZE);
   /**
    * 排序的应用面（状态声明与三态语义见上方 selectedKeyId 段的 callSort）。
    *
@@ -6498,28 +6516,25 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
   // ─────────────────────────── 渲染：05 调用审计 ────────────────────────────
 
-  const callPageCount = Math.max(1, Math.ceil(sortedCalls.length / CALL_PAGE_SIZE));
+  const callPageCount = Math.max(1, Math.ceil(sortedCalls.length / callPageSize));
   const safeCallPage = Math.min(callPage, callPageCount - 1);
   const pageCalls = sortedCalls.slice(
-    safeCallPage * CALL_PAGE_SIZE,
-    safeCallPage * CALL_PAGE_SIZE + CALL_PAGE_SIZE,
+    safeCallPage * callPageSize,
+    safeCallPage * callPageSize + callPageSize,
   );
 
   /** 点击列头：同列 升→降→默认序 三态循环，换列从升序开始（对齐 R60 配置中心 nextListSort 语言）。 */
   const toggleCallSort = (by: AuditSortBy) => {
     setCallSort((current) => {
-      if (current?.by !== by) {
-        return { by, dir: 'asc' };
-      }
-      return current.dir === 'asc' ? { by, dir: 'desc' } : null;
+      const currentDir: SortDirection | null = current?.by === by ? current.dir : null;
+      const next = nextSortDirection(currentDir, AUDIT_SORT_KIND[by]);
+      return next ? { by, dir: next } : null;
     });
     setCallPage(0);
   };
   const sortAria = (by: AuditSortBy) => (callSort?.by === by
     ? (callSort.dir === 'asc' ? 'ascending' as const : 'descending' as const)
     : 'none' as const);
-  /* 列头符号对齐 R60 配置中心：当前列 ↑/↓，其余可排序列 ↕（「这列能点」的常显暗示）。 */
-  const sortMark = (by: AuditSortBy) => (callSort?.by === by ? (callSort.dir === 'asc' ? ' ↑' : ' ↓') : ' ↕');
   /**
    * 排序按钮的可读名称。
    *
@@ -6971,25 +6986,25 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
                   柄绝对定位在列边界上，不进 Tab 序列之前的内容流（列头先读、柄后读）。 */}
               <span role="columnheader" aria-sort={sortAria('at')}>
                 <button type="button" className="mcp-sort-button" aria-label={sortLabel('at', '时间')} onClick={() => toggleCallSort('at')}>
-                  时间{sortMark('at')}
+                  时间<SortCaret direction={callSort?.by === 'at' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(0, '时间')}
               </span>
               <span role="columnheader" aria-sort={sortAria('key')}>
                 <button type="button" className="mcp-sort-button" aria-label={sortLabel('key', 'KEY')} onClick={() => toggleCallSort('key')}>
-                  KEY{sortMark('key')}
+                  KEY<SortCaret direction={callSort?.by === 'key' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(1, 'KEY')}
               </span>
               <span role="columnheader" aria-sort={sortAria('tool')}>
                 <button type="button" className="mcp-sort-button" aria-label={sortLabel('tool', '方法·工具')} onClick={() => toggleCallSort('tool')}>
-                  方法·工具{sortMark('tool')}
+                  方法·工具<SortCaret direction={callSort?.by === 'tool' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(2, '方法·工具')}
               </span>
               <span role="columnheader" aria-sort={sortAria('ok')}>
                 <button type="button" className="mcp-sort-button" aria-label={sortLabel('ok', '状态')} onClick={() => toggleCallSort('ok')}>
-                  状态{sortMark('ok')}
+                  状态<SortCaret direction={callSort?.by === 'ok' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(3, '状态')}
               </span>
@@ -7009,7 +7024,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               </span>
               <span role="columnheader" aria-sort={sortAria('ms')}>
                 <button type="button" className="mcp-sort-button" aria-label={sortLabel('ms', '耗时')} onClick={() => toggleCallSort('ms')}>
-                  耗时{sortMark('ms')}
+                  耗时<SortCaret direction={callSort?.by === 'ms' ? callSort.dir : null} />
                 </button>
                 {auditColHandle(7, '耗时')}
               </span>
@@ -7236,26 +7251,30 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
 
         {/* 分页条：只在超过一页时出现。说清「共多少、第几页、每页多少」——
             2000 条时不给分页，用户要滚 8 万像素。 */}
-        {filteredCalls.length > CALL_PAGE_SIZE ? (
-          <div className="mcp-actions-row mcp-pager">
-            <Button
-              size="small"
-              disabled={safeCallPage === 0}
-              onClick={() => { setCallPage(Math.max(0, safeCallPage - 1)); scrollAuditTableToTop(); }}
-            >
-              上一页
-            </Button>
-            <span className="mcp-muted">
-              共 {filteredCalls.length} 条 · 第 {safeCallPage + 1}/{callPageCount} 页 · 每页 {CALL_PAGE_SIZE} 条
-            </span>
-            <Button
-              size="small"
-              disabled={safeCallPage >= callPageCount - 1}
-              onClick={() => { setCallPage(Math.min(callPageCount - 1, safeCallPage + 1)); scrollAuditTableToTop(); }}
-            >
-              下一页
-            </Button>
-          </div>
+        {filteredCalls.length > callPageSize ? (
+          /* 2026-11-26：分页条改用共享 ConsolePager（与连接/资源同一组件）；
+             .mcp-pager 粘底样式与回顶行为原样保留。 */
+          <ConsolePager
+            className="mcp-actions-row mcp-pager"
+            total={filteredCalls.length}
+            page={safeCallPage + 1}
+            pageSize={callPageSize}
+            pageSizeOptions={[20, 50, 100]}
+            summary={
+              <>
+                共 {filteredCalls.length} 条 · 第 {safeCallPage + 1}/{callPageCount} 页 · 每页 {callPageSize} 条
+              </>
+            }
+            onChange={(page, nextPageSize) => {
+              if (nextPageSize !== callPageSize) {
+                setCallPageSize(nextPageSize);
+                setCallPage(0);
+              } else {
+                setCallPage(Math.max(0, page - 1));
+              }
+              scrollAuditTableToTop();
+            }}
+          />
         ) : null}
 
         <p className="mcp-note">
