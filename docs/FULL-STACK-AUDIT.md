@@ -637,6 +637,12 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   `verify:theme-contrast` **66/66**（亮/暗 × 各抽屉/弹层表面，offenders 全空）、
   `verify:reduce-motion` **9/9**（reduce 档弹层仍在视口、Esc 可关；含负控：旧规则下
   弹层确实越界 rect=-7640 → 撤除后恢复 104,266）。
+- **2.0.227（`20261126.221510-b5a4494`）**：2.0.221 的手写展开按钮实测高约 15px，
+  低于 WCAG 2.5.8 命中盒；改 antd link-button（height/minWidth 24）后生产实测
+  **107×24**、`aria-expanded=false`，展开 48→119px、收起回 48（可逆）。
+  发布踩坑：Python 文本模式写 `ResourceLocatorPage.tsx` 把整份 **LF 翻成 CRLF**，
+  源码锚点契约（按 `\n` 匹配依赖块）随即假红——按字节归一 LF 后 2556/0 恢复，
+  仍以 `* text=auto eol=lf` 入库。
 
 
 ### 6.19 2026-11-26 19:5x：源扫描健康盘点（308 源）与 diff 脱敏复核
