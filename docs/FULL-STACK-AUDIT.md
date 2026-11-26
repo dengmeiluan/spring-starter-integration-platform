@@ -596,6 +596,24 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   （启动 12.7s、health 200、发布脚本需 `PYTHONIOENCODING=utf-8` 规避 GBK `✓` 崩溃）。
   复核六页均正常渲染（mcp 2280 字符、config-center 4688 字符、platform-links 5 条）。
 
+
+### 6.19 2026-11-26 19:5x：源扫描健康盘点（308 源）与 diff 脱敏复核
+
+- **扫描分布（`infra_resources.sources`，451ms）**：SUCCESS 264 / PARTIAL 39 / FAILED 5。
+  - FAILED 5 条**全部 `SOURCE_TIMEOUT`**：3×ELASTICSEARCH prod、1×ELASTICSEARCH qa、
+    1×ROCKETMQ prod；`lastSuccessAt` 分别为 **2026-09-28**（prod 三条）与 2026-11-12（qa），
+    `consecutiveFailures` 3,266–4,130，`durationMillis=0`（失败即时判定，非真实耗时）；
+    `nextAttemptAt` 均为 lastAttempt+1h，**但已逾期数小时未再尝试**——疑似调度侧退避
+    未再调度（`backoffBlocked` 机制），列为下一批排查项（不贸然对生产 ES/RocketMQ 强扫）。
+  - PARTIAL 39 条按 code：`SOURCE_PARTIAL` 22（如 uat POLARDB_MYSQL 已入目录 239 行、
+    部分库失败）、`SOURCE_UNREACHABLE` 5、`READONLY_VERIFICATION_FAILED` 5（生产 PG：
+    只读校验未通过，按红线的既定形态）、`SOURCE_DISABLED` 6（生产 RabbitMQ 等策略禁用）、
+    `READONLY_CREDENTIAL_REQUIRED` 1（生产 POLARDB_MYSQL 缺只读凭据）——这些是**如实状态**，
+    页面的来源清单可直接据此补凭据/开白名单。
+- **diff 脱敏复核**：受限凭据档 key（credentialScope=endpoint）调用 `config.diff`，
+  `*_passwd` 行值实测为 `******`（六星形状核验，未回显原文）——`maskedDiff` 在测试域
+  同样生效，上一轮「diff 会漏密码」的担忧撤销，不另改代码。
+
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
 | 级别 | 限制 | 说明 |
