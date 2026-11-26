@@ -591,3 +591,15 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
 但 `get`（TABLE）/`table-metadata`/`index-mapping`/`topic-config`/`consumer-group-detail`
 均在 2s 软预算内未完成 → 转 `ASYNC_ACCEPTED`（设计如此）。**「表行数预估/分区数/消费者在线」
 这三项本轮没有拿到载荷**，登记在 VERIFICATION-GAPS，恢复后按「每类一条测试域连接」补。
+
+### 6.2 压力归因：我们的连接面不是放大器
+
+- `InfrastructureDataSourceConfig` 池上限 **8**（minimumIdle=1，maxLifetime 10min，`options=-c statement_timeout=5000`，socketTimeout 60s）。
+- 实例侧按 `client_addr/application_name` 分组实测：来自本机 IP 的 `PostgreSQL JDBC Driver` 连接 91 条、
+  无 app 名 74 条、`polar_csi ro worker` 1 条——**91 条远超本池的 8**，说明同机还有别的 Java 服务在连同库，
+  不能记在 starter 账上；本 starter 的读路径没有连接泄漏面（全仓仅扫描器对**目标库**用 `DriverManager`）。
+- 采到的慢语句 `select catalog_origin, count(*) from infra_resource_search_doc group by 1` 不是本仓 mapper
+  的 SQL（本仓 `countByOrigin` 是 `count(1) where catalog_origin=?`），且它运行 70s **未被 5s 超时打断**——
+  只可能来自未带该连接参数的客户端（同机其它服务/工具）。
+- 结论：检索慢=**共享实例被他人工作负载楔住**；我们的可做项是「廉价读 + 少往返 + 失败快」，已由 2.0.177–182
+  与 MCP 搜索缓存推进；实例级楔死需库 owner 处置（杀 `merging`/autovacuum 或重启），不在本仓权限内。
