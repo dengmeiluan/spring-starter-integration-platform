@@ -965,6 +965,40 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   `index-Cvv7Iscn.css` 含 `console-show-more`、`infra-console-layer` 已进页面 chunk、
   旧死类名 `config-center-xns-more` 计数 **0**。
 
+**组件大一统续轮 II（2.0.236 · 2026-11-27 01:0x）**
+
+- **面板/抽屉首载占位统一 `PanelSkeleton`**：同一「面板未就绪」此前三种占位——居中转圈
+  `.page-loading`+`<Spin />`（资源详情 Tabs 四面板 / 分布抽屉 ×2 / 资源详情面板 / 库表，8 处）、
+  资源目录自造包装 `.infra-resource-skeleton`、相邻面板裸 Skeleton。统一为
+  `components/console/PanelSkeleton`（antd Skeleton 尊重 prefers-reduced-motion；
+  `role=status` + aria；双根包装类 `.console-panel-skeleton`），9 处全迁移，旧包装规则删除。
+- **抽屉皮肤从未生效的根因修复（本轮最重要）**：antd Drawer 内容走 portal 挂 body，
+  `.ant-drawer` 的祖先链里**没有** `.infra-console-shell`——wechat-flat.css 的 7 条抽屉
+  皮肤规则（左圆角/发丝线头脚/遮罩 0.35/标题字阶）**从未命中过任何抽屉**；统一类
+  （ShowMoreRow/PanelSkeleton）落进抽屉也退回 UA 默认。全部 **19 个**控制台抽屉挂
+  `rootClassName="infra-console-layer"`，7 条皮肤规则改双根
+  `:is(.infra-console-shell, .infra-console-layer)`；新增契约 `drawerLayerScope.test.ts`
+  钉「抽屉数 == 根类数」与「皮肤规则双根」，漏挂即红。
+- **「未建立控制台会话」门禁收敛**：来源/平台链接/MCP 三页逐字相同的 Result 块
+  （标题/副标题/重新加载）→ `components/ConsoleSessionGate` 一份。**已知缺口（登记）**：
+  连接中心/资源中心/服务配置三页仍无该门禁（无 token 走接口错误态），补门禁属行为变更，
+  与 sessionExpired 语义一起评审后再动。
+- **Modal 皮肤暂不动的裁决**：`.ant-modal` 两条皮肤规则同样从未生效（portal），但 11 处
+  `Modal.confirm` 静态调用无法挂根类，只改 10 个声明式 Modal 会造成「两种弹窗皮肤」，
+  故整体保持 antd 原样，待统一覆盖方案（`Modal.useModal` + App 上下文）再动。
+- **验证**：console 契约 **2577（2576 pass / 1 skip）**、tsc 0、lint 0；真实探针 **8/8**
+  （详情/审计抽屉：骨架出现→消失、`role=status`、aria=「正在加载资源详情/跨源审计」、
+  16px 包装命中）；门禁 narrow-table **8/8**、cancel **14/14**、theme-contrast **66/66**、
+  reduce-motion **9/9**（首跑共享 CDP 假红，复跑绿）、jitter 全过。
+- **抽屉拖拽手柄 18 份 → 1 份**：18 个抽屉各写一份相同 div，且分叉出两种 tooltip
+  （「拖拽调整抽屉宽度…」13 处 vs「拖拽调整宽度…」5 处）。统一
+  `components/DrawerResizeHandle`（role/aria/文案单源），宿主只传
+  `onMouseDown/onDoubleClick`；9 条既有契约锚点改钉组件接线，新增单例契约锁文案。
+  真交互验收：**真鼠标拖拽 1004→1121px、真双击复位 1004px**（5/5）。
+- **生产字节证据**（宿主 `20261127.010546-b3b6134`，starter `2.0.236.RELEASE`）：
+  CSS `index-BWKwnuEK.css` 含 `console-panel-skeleton`、资源页/平台链接页/配置中心页
+  chunk 含 `infra-console-layer`（抽屉根类已随产物下发）。
+
 
 
 
