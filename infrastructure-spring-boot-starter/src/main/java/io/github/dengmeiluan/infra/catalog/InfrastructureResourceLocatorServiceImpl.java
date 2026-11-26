@@ -2349,6 +2349,11 @@ public class InfrastructureResourceLocatorServiceImpl
         requireStructureVariantId(structureVariantId);
         InfrastructureResourceCatalog persisted = requirePersisted(resourceKey);
         if (persisted.getResourceType() != InfrastructureResourceType.TABLE) {
+            // 缓存里类型不符（目录在 TTL 内被重建/换键）→ 回源一次再判，避免拿旧行拒绝新对象
+            persistedRows.remove(runtime.origin().name() + ':' + resourceKey);
+            persisted = requirePersisted(resourceKey);
+        }
+        if (persisted.getResourceType() != InfrastructureResourceType.TABLE) {
             throw invalidRequest();
         }
         List<InfrastructureAllowedLocation> allowed = safeAllowedScope(
@@ -4616,14 +4621,52 @@ public class InfrastructureResourceLocatorServiceImpl
                 && !row.getResourceName().trim().isEmpty();
     }
 
+    /** 目录行点读缓存（2026-11-27）：存储停摆时 get/table-metadata 的 catalog 点读撞 5s 超时；
+     *  原始行与调用者无关（鉴权在随之的 allowedCatalogScope/位置过滤里做），可跨用户共享。
+     *  30s 新鲜；读库故障时用 10 分钟内的旧行兜底（WARN 留痕），恢复后自然回源。 */
+    private static final long PERSISTED_CACHE_TTL_MILLIS = 30_000L;
+    private static final long PERSISTED_STALE_TTL_MILLIS = 10 * 60 * 1000L;
+    private final ConcurrentHashMap<String, PersistedRow> persistedRows =
+            new ConcurrentHashMap<>();
+
+    private static final class PersistedRow {
+        private final long at;
+        private final InfrastructureResourceCatalog row;
+
+        private PersistedRow(long at, InfrastructureResourceCatalog row) {
+            this.at = at;
+            this.row = row;
+        }
+    }
+
     private InfrastructureResourceCatalog requirePersisted(String resourceKey) {
-        InfrastructureResourceCatalog row = catalogMapper.selectByResourceKey(
-                runtime.origin(), resourceKey);
+        String cacheKey = runtime.origin().name() + ':' + resourceKey;
+        PersistedRow cached = persistedRows.get(cacheKey);
+        long now = System.currentTimeMillis();
+        if (cached != null && now - cached.at < PERSISTED_CACHE_TTL_MILLIS) {
+            return cached.row;
+        }
+        InfrastructureResourceCatalog row;
+        try {
+            row = catalogMapper.selectByResourceKey(runtime.origin(), resourceKey);
+        } catch (RuntimeException failure) {
+            if (cached != null && now - cached.at < PERSISTED_STALE_TTL_MILLIS) {
+                log.warn("[Infrastructure] 目录行点读停摆，使用 {}ms 前缓存 resourceKey={}",
+                        Long.valueOf(now - cached.at), resourceKey);
+                return cached.row;
+            }
+            throw failure;
+        }
         if (row == null || !resourceKey.equals(row.getResourceKey())
                 || !Boolean.TRUE.equals(row.getActive())
                 || !validGroupIdentity(row)) {
+            persistedRows.remove(cacheKey);
             throw resourceNotFound();
         }
+        if (persistedRows.size() > 4096) {
+            persistedRows.clear();
+        }
+        persistedRows.put(cacheKey, new PersistedRow(now, row));
         return row;
     }
 
