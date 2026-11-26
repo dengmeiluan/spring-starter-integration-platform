@@ -23,8 +23,8 @@ public class InfrastructureSnapshotRetentionScheduler
      * 进程 13:05:5x 才就绪，cron 直接跳过）。启动后延迟补跑一次，与 hourly cron 幂等叠加。
      */
     @org.springframework.beans.factory.annotation.Value(
-            "${infrastructure.snapshots.startup-cleanup-delay-millis:600000}")
-    private long startupCleanupDelayMillis = 600_000L;
+            "${infrastructure.snapshots.startup-cleanup-delay-millis:120000}")
+    private long startupCleanupDelayMillis = 120_000L;
 
     public InfrastructureSnapshotRetentionScheduler(
             InfrastructureSnapshotRetentionService retentionService,
@@ -59,7 +59,9 @@ public class InfrastructureSnapshotRetentionScheduler
         startupCleanup.start();
     }
 
-    @Scheduled(cron = "0 5 * * * ?", zone = "Asia/Shanghai")
+    // 2.0.209：部署密集期（重启 <10 分钟一次）10 分钟补跑会被下一次重启杀掉；
+    // 降到 2 分钟，并让 cron 每小时跑两次（:05/:35），单轮失败仍有下一次机会。
+    @Scheduled(cron = "0 5,35 * * * ?", zone = "Asia/Shanghai")
     public void cleanupSnapshots() {
         try {
             retentionService.cleanup(clock.instant());
