@@ -112,6 +112,11 @@ class McpRpcErrorChannelTest {
                         + message);
         assertFalse(message.contains("secret-host"), "JDBC 连接坐标不得上 wire（实际=" + message + "）");
         assertFalse(message.contains("Hunter2"), "绑定参数不得上 wire（实际=" + message + "）");
+        // 2.0.197：同步错误也带机读重试节奏（此前只在 message 文本里）
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) error.get("data");
+        assertEquals("DATA_STORE_UNAVAILABLE", data.get("reasonCode"));
+        assertEquals(Long.valueOf(5000L), ((Number) data.get("retryAfterMs")).longValue());
     }
 
     /** auth 链同样落稳定码分支：存储不可用不是认证失败，不得吞成 401 语义。 */

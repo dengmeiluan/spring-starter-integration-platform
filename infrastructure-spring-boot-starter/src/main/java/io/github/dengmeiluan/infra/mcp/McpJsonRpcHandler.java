@@ -398,9 +398,13 @@ public class McpJsonRpcHandler {
             // 含连接坐标/绑定参数，判例同 R182 收口），完整栈在服务端日志。
             LOG.error("[mcp-data-store-unavailable] requestId={} method={} tool={}",
                     requestId, method, tool, ex);
+            java.util.Map<String, Object> dataStoreData = new LinkedHashMap<String, Object>();
+            dataStoreData.put("reasonCode", "DATA_STORE_UNAVAILABLE");
+            dataStoreData.put("retryAfterMs", Long.valueOf(DATA_STORE_RETRY_AFTER_MS));
             response = failure(id, -32603, "INTERNAL_ERROR: DATA_STORE_UNAVAILABLE 数据存储不可用"
                     + "（reasonCode=DATA_STORE_UNAVAILABLE retryAfterMs=" + DATA_STORE_RETRY_AFTER_MS
-                    + "；稍后重试同一请求，细节见服务端日志，凭 requestId 对账）：requestId=" + requestId);
+                    + "；稍后重试同一请求，细节见服务端日志，凭 requestId 对账）：requestId=" + requestId,
+                    dataStoreData);
             audit(method, tool, false, false, startedAt, context, principal);
             if (auditRecorder != null) {
                 auditRecorder.logDenied(500, -32603, null, view(context), method, context.getHttp());
@@ -1467,9 +1471,18 @@ public class McpJsonRpcHandler {
     }
 
     private Map<String, Object> failure(Object id, int code, String message) {
+        return failure(id, code, message, null);
+    }
+
+    /** 2.0.197：同步错误也带机读 data（reasonCode/retryAfterMs），与异步终态契约同口径。 */
+    private Map<String, Object> failure(Object id, int code, String message,
+                                        Map<String, Object> data) {
         Map<String, Object> error = new LinkedHashMap<String, Object>();
         error.put("code", code);
         error.put("message", message);
+        if (data != null && !data.isEmpty()) {
+            error.put("data", new LinkedHashMap<String, Object>(data));
+        }
         Map<String, Object> response = new LinkedHashMap<String, Object>();
         response.put("jsonrpc", "2.0");
         response.put("id", id);
