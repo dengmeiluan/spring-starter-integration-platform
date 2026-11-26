@@ -742,8 +742,10 @@ test('rail 窄档用正式短名，不靠省略号（「01 接…」不是信息
   assert.match(page, /railLabel: '客户端'/, '缺 03 的短名');
   assert.match(page, /railLabel: '审计'/, '缺 05 的短名');
   assert.match(page, /className="mcp-rail-label-short">\{item\.railLabel\}/, 'rail 没有渲染短名');
-  // 读屏仍用全名：短名只解决排版，不该改变用户听到的名字
-  assert.match(page, /aria-label=\{`\$\{item\.no\} \$\{item\.label\}`\}/, 'rail 的可访问名没有用全名');
+  // 读屏仍用全名：短名只解决排版，不该改变用户听到的名字。
+  // 2026-11-26：可见的 01–05 编号按用户口味移除（「文案和元标识占用过多」），
+  // 可访问名同步只读全名——编号对读屏是噪声，不是信息。
+  assert.match(page, /aria-label=\{item\.label\}/, 'rail 的可访问名没有用全名');
   assert.match(css, /@media \(max-width: 900px\) \{\s*\n\s*\.mcp-rail-label \{ display: none; \}/, '没有按宽度切换全名/短名');
 });
 

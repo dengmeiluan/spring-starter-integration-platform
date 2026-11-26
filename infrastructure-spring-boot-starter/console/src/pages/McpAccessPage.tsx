@@ -3860,7 +3860,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
             <ol className="mcp-steps">
               {healthSteps.map((step) => (
                 <li key={step.no} className={`mcp-step${step.done ? ' is-done' : ''}`}>
-                  <span className="mcp-step-no">{step.no}</span>
                   <span className="mcp-step-main">
                     <span className="mcp-step-label">{step.label}</span>
                     <span className="mcp-step-hint">{step.hint}</span>
@@ -4666,7 +4665,6 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           },
         ].map((step) => (
           <li key={step.no} className={`mcp-step${step.done ? ' is-done' : ''}`}>
-            <span className="mcp-step-no">{step.no}</span>
             <span className="mcp-step-main">
               <span className="mcp-step-label">{step.label}</span>
               <span className="mcp-step-hint">{step.hint}</span>
@@ -7436,14 +7434,13 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
               tabIndex={activeTab === item.key ? 0 : -1}
               className={`mcp-rail-item${activeTab === item.key ? ' is-active' : ''}`}
               // 读屏用全名：短名只解决窄档排版，不该改变用户听到的名字
-              aria-label={`${item.no} ${item.label}`}
+              aria-label={item.label}
               // 2026-11-22 W-A1：label/short 都是 ellipsis（mcp-rail-label 截断、≤900 换
               // 短名再截），截断时悬停要能看到全名——title 挂在按钮上（口径同 mcp-client-chip
               // 的 title=item.name，读屏已有 aria-label 不受影响）。
               title={item.label}
               onClick={() => setActiveTab(item.key)}
             >
-              <span className="mcp-rail-no">{item.no}</span>
               {/* 宽档显示全名，窄档换成正式短名——不是靠 text-overflow 省略成「01 接…」 */}
               <span className="mcp-rail-label">{item.label}</span>
               <span className="mcp-rail-label-short">{item.railLabel}</span>
@@ -7513,7 +7510,7 @@ const openEditForm = useCallback((key: McpKeyRecord) => {
           ref={stageRef}
         >
           <div className="mcp-stage-head">
-            <span className="mcp-eyebrow">{current.no} / {current.eyebrow}</span>
+            <span className="mcp-eyebrow">{current.eyebrow}</span>
             <Typography.Title level={2} className="mcp-stage-title">{current.title}</Typography.Title>
             <span className="mcp-stage-desc">{current.desc}</span>
           </div>

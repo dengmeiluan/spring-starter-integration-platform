@@ -91,11 +91,10 @@
 /* 手柄可聚焦后必须有可见焦点环（键盘调宽路径），写法照抄本文件 .mcp-perm-code:focus-visible 先例。 */ .mcp-rail-handle:focus-visible { outline: 2px solid var(--qh-primary); outline-offset: 2px; }
 /* 导航项：透明底 + 2×16px 品牌短竖条（F6 通道二）。用 border-left 上色会随 lg 圆角
    弯成一段弧、并随内容高度拉成通栏色带；短竖条是独立几何件，高度不随条目内容变化。 */
-.mcp-rail-item { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 8px 10px; border: 0; background: transparent; border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text-secondary); font: inherit; }
+.mcp-rail-item { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 8px 10px; border: 0; background: transparent; border-radius: var(--infra-radius-lg); text-align: left; cursor: pointer; color: var(--qh-text-secondary); font: inherit; }
 .mcp-rail-item:hover { background: var(--qh-row-hover-bg); color: var(--qh-text); transition: background var(--infra-duration-feedback) var(--infra-ease-feedback); }
 .mcp-rail-item.is-active { background: var(--qh-primary-bg); color: var(--qh-primary); }
 .mcp-rail-item.is-active::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 16px; border-radius: var(--infra-radius-sm); background: var(--qh-primary); }
-.mcp-rail-no { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-secondary); }
 .mcp-rail-label { font-size: var(--infra-font-size-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 2026-11-20 W11 编号-名称-计数三位一体：badge=右对齐灰色小字计数（grid 第三列 auto），
    tabular-nums 让数字刷新时不跳宽；01 的「在线」是状态不是计数，JSX 挂 is-on 走
@@ -332,8 +331,6 @@
 .mcp-steps-horizontal { flex-direction: row; flex-wrap: wrap; gap: 8px; }
 .mcp-steps-horizontal > .mcp-step { flex: 1 1 180px; background: var(--qh-muted-bg); border-radius: var(--infra-radius-lg); padding: 8px 10px; }
 .mcp-step { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; min-width: 0; }
-.mcp-step-no { font-family: var(--qh-mono); font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); }
-.mcp-step.is-done .mcp-step-no { color: var(--qh-success); }
 .mcp-step-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
 .mcp-step-label { font-size: var(--infra-font-size-tag); color: var(--qh-text); }
 .mcp-step-hint { font-size: var(--infra-font-size-tag); color: var(--qh-text-tertiary); overflow-wrap: anywhere; }
