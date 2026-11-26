@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.244 键盘调宽统一 handleResizeKeydown · 2026-11-27）
+
+- 11 处各写「Home 复位 / ←→ ±step / Shift 加速 / 双向钳制」（配置中心列宽与分组栏、
+  MCP rail/inspector/tools/三 split/审计列/密钥列/三列小表、来源目录列与契约栏）——
+  结构同构、步长 8/24 与 16/48 两档、方向左右两向。收进 utils/resizeKeydown
+  （方向/步长/边界经 options），语义与防漂移单源。
+- 真键盘验收：轨道 240→248(→)→272(Shift→)→240(Home)；列宽 ArrowRight +8。
+- console 2595/0、tsc 0、lint 0；门禁 keyboard 24/24、clicks 124/124。
 ### 体验（2.0.243 列宽手柄 + 拖拽机制双统一 · 2026-11-27）
 
 - **列宽手柄 ColumnResizeHandle**：四处 10 属性同构 span（配置中心 / MCP 审计 ×2 /
