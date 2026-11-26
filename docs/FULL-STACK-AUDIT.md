@@ -509,8 +509,12 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   - 反查：`connections.related` 271ms，`resourcesTotal=571`（载荷键是
     **resources/configs**，此前探针按 records 计数得出「全 0」是误读）。
   - redis：qa 只读探针 `EXISTS/TYPE/TTL` → **NOT_FOUND / 181ms**。
-  - 配置：`list-namespaces` 94–159ms、`list-configs(qa)` 122–225ms、`diff` 204ms
-    （uat 命名空间在 Nacos 更新后 **0 个配置**，qa↔uat 配对如实 `CONFIG_NOT_FOUND`）。
+  - 配置：`list-namespaces` 94–159ms；`list-configs` **qa(public) 151 条 / uat(public) 121 条**、
+    全分组 qa 491 / uat 409（MCP 141–225ms，REST 同值）；`diff` 107–202ms，
+    实测样例：`polar_datapush_conn.properties` 7 行变更、`mysql_innodealing_conn.properties`
+    7 行变更、`onshore-user-service.properties` +1/−3/2 变更、`onshore_aigc_…` 完全一致。
+    **口径纠正（2026-11-26 晚）**：此前记「uat 0 个配置」是探针读错回包键（MCP
+    `list-configs` 返回 `records`，探针按 `items` 取值），已在同一轮以 REST+MCP 双通道复核纠正。
 - **聚合面 SWR（2.0.217）**：`catalog-stats` 单次重算 2.6s，60s TTL 一过同步重算把
   locator 推到 3.0–4.2s；改为软过期先返旧值（VO 自带 generatedAt）+ 后台单飞刷新
   （信号量 2，失败留旧值，硬上限 30min）；新增启动 12s 预热（全权作用域 options+stats）。
