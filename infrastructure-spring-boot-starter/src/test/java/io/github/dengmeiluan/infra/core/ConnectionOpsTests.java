@@ -1761,6 +1761,42 @@ public final class ConnectionOpsTests {
         }
 
         /**
+         * 2.0.210：结构快照保留阶段在维护事务内执行并先 SET LOCAL 120s——
+         * 连接级 5s 超时下该全表窗口排序每轮必失败（facet/record 同轮成功可证非冻结）。
+         */
+        @Test
+        void structureRetentionRunsInsideMaintenanceTransaction() throws Exception {
+            io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper facetMapper =
+                    mock(io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper.class);
+            org.springframework.transaction.support.TransactionTemplate template =
+                    mock(org.springframework.transaction.support.TransactionTemplate.class);
+            when(template.execute(org.mockito.ArgumentMatchers
+                            .<org.springframework.transaction.support.TransactionCallback<Object>>any()))
+                    .thenAnswer(invocation -> ((org.springframework.transaction.support.TransactionCallback<?>)
+                            invocation.getArgument(0)).doInTransaction(
+                            mock(org.springframework.transaction.TransactionStatus.class)));
+            InfrastructureSnapshotRetentionService withTx =
+                    new InfrastructureSnapshotRetentionService(connectionSnapshotMapper,
+                            structureSnapshotMapper, facetMapper, infrastructureProperties);
+            java.lang.reflect.Field field = InfrastructureSnapshotRetentionService.class
+                    .getDeclaredField("maintenanceTransactionTemplate");
+            field.setAccessible(true);
+            field.set(withTx, template);
+
+            when(connectionSnapshotMapper.selectExpiredSnapshotIds(50))
+                    .thenReturn(Collections.emptyList());
+            when(structureSnapshotMapper.selectObsoleteStructureIds(2, 500))
+                    .thenReturn(Collections.singletonList(9L));
+            when(structureSnapshotMapper.deleteStructureByIds(any()))
+                    .thenReturn(1);
+
+            withTx.cleanup(NOW);
+
+            verify(structureSnapshotMapper).setMaintenanceStatementTimeout();
+            verify(structureSnapshotMapper).deleteStructureByIds(Collections.singletonList(9L));
+        }
+
+        /**
          * 2.0.190：facet 值域随快照版本累积——保留窗口外的旧版本必须一并清理；
          * 单批失败只告警不阻断（下一小时周期重试）。
          */

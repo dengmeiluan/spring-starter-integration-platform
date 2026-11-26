@@ -1,12 +1,16 @@
 package io.github.dengmeiluan.infra.core;
 
+import io.github.dengmeiluan.infra.config.InfrastructureDataSourceConfig;
 import io.github.dengmeiluan.infra.config.InfrastructureModuleProperties;
 import io.github.dengmeiluan.infra.mapper.InfrastructureConnectionSnapshotMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper;
 import io.github.dengmeiluan.infra.mapper.InfrastructureResourceStructureSnapshotMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,6 +36,14 @@ public class InfrastructureSnapshotRetentionService {
     private final InfrastructureModuleProperties.Snapshots snapshotProperties;
     /** 可选（2.0.190）：facet 值域随快照版本累积，保留窗口外的旧版本一并清理。 */
     private final InfrastructureFacetValueMapper facetValueMapper;
+    /**
+     * 2.0.210：结构快照保留选择是全表窗口排序，连接级 5s 超时下必失败。把该阶段放进
+     * 维护事务并 SET LOCAL 120s（仅事务内生效，与 catalog 维护路径同判例）。
+     * 可缺省（单测/精简宿主）——缺省时退回原直连路径。
+     */
+    @Autowired(required = false)
+    @Qualifier(InfrastructureDataSourceConfig.TRANSACTION_TEMPLATE_BEAN)
+    private TransactionTemplate maintenanceTransactionTemplate;
 
     public InfrastructureSnapshotRetentionService(
             InfrastructureConnectionSnapshotMapper connectionSnapshotMapper,
@@ -138,6 +150,23 @@ public class InfrastructureSnapshotRetentionService {
     }
 
     private void cleanupStructureSnapshots() {
+        if (maintenanceTransactionTemplate == null) {
+            doCleanupStructureSnapshots();
+            return;
+        }
+        try {
+            maintenanceTransactionTemplate.execute(status -> {
+                structureSnapshotMapper.setMaintenanceStatementTimeout();
+                doCleanupStructureSnapshots();
+                return null;
+            });
+        } catch (RuntimeException failure) {
+            log.warn("Infrastructure structure snapshot retention transaction failed: {}",
+                    failure.getClass().getSimpleName());
+        }
+    }
+
+    private void doCleanupStructureSnapshots() {
         int deletedStructures = 0;
         while (true) {
             List<Long> ids;

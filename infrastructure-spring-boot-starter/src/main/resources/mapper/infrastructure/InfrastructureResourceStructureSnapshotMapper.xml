@@ -55,6 +55,10 @@
         order by schema_version desc
     </select>
 
+    <update id="setMaintenanceStatementTimeout">
+        SET LOCAL statement_timeout = 120000
+    </update>
+
     <select id="selectObsoleteStructureIds" resultType="long">
         select id from (
             select id,
