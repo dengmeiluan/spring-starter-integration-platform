@@ -83,28 +83,36 @@ public class InfrastructureSnapshotRetentionService {
         /* 2.0.194：先便宜后昂贵——12:05 生产首跑实测，record 大删除（54,943 行）
            把同一轮后续的 facet/结构清理全部挤进 5s 超时。重排为 facet → structure →
            record：廉价阶段先落地，最重的 record 删除放最后（失败也幂等，下一小时再来）。
-           2.0.211：每个阶段失败（多为 5s 选择超时）在 15s 后重试一次。 */
-        runPhase("facet", this::cleanupFacetValues);
+           2.0.211：每个阶段失败（多为 5s 选择超时）在 15s 后重试一次。
+           2.0.212：facet（最廉价阶段）两试仍败＝数据面整体不可用（连接被拒/全超时），
+           本轮短路其余阶段——避免对着同一堵墙再跑 8 次建连与超时。 */
+        if (!runPhase("facet", this::cleanupFacetValues)) {
+            log.info("Infrastructure snapshot retention skipped remaining phases "
+                    + "(data store unavailable)");
+            return;
+        }
         runPhase("structure", this::cleanupStructureSnapshots);
         runPhase("record", this::cleanupConnectionSnapshotRecords);
     }
 
-    private void runPhase(String phase, java.util.function.BooleanSupplier action) {
+    /** @return 阶段是否成功（两试皆败返回 false，供调用方决定短路）。 */
+    private boolean runPhase(String phase, java.util.function.BooleanSupplier action) {
         for (int attempt = 1; attempt <= PHASE_ATTEMPTS; attempt++) {
             if (action.getAsBoolean()) {
-                return;
+                return true;
             }
             if (attempt < PHASE_ATTEMPTS) {
                 try {
                     Thread.sleep(phaseRetryDelayMillis);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
-                    return;
+                    return false;
                 }
             }
         }
         log.warn("Infrastructure snapshot retention phase failed after {} attempts: {}",
                 PHASE_ATTEMPTS, phase);
+        return false;
     }
 
     private boolean cleanupConnectionSnapshotRecords() {

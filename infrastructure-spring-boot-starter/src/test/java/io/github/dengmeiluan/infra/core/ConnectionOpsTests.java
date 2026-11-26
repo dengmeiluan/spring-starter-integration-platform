@@ -1760,6 +1760,29 @@ public final class ConnectionOpsTests {
             verify(connectionSnapshotMapper, times(3)).deleteRecordsBySnapshotIds(any());
         }
 
+        /** 2.0.212：facet 阶段两试皆败（数据面不可用）→ 本轮短路，不再跑结构/记录阶段。 */
+        @Test
+        void facetOutageShortCircuitsRemainingPhases() throws Exception {
+            io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper facetMapper =
+                    mock(io.github.dengmeiluan.infra.mapper.InfrastructureFacetValueMapper.class);
+            InfrastructureSnapshotRetentionService withFacets =
+                    new InfrastructureSnapshotRetentionService(connectionSnapshotMapper,
+                            structureSnapshotMapper, facetMapper, infrastructureProperties);
+            java.lang.reflect.Field delay = InfrastructureSnapshotRetentionService.class
+                    .getDeclaredField("phaseRetryDelayMillis");
+            delay.setAccessible(true);
+            delay.setLong(withFacets, 0L);
+            when(connectionSnapshotMapper.selectExpiredSnapshotVersions(50))
+                    .thenThrow(new RuntimeException("connection refused"));
+
+            withFacets.cleanup(NOW);
+
+            verify(connectionSnapshotMapper, times(2)).selectExpiredSnapshotVersions(50);
+            verify(structureSnapshotMapper, never()).selectObsoleteStructureIds(org.mockito.ArgumentMatchers.anyInt(),
+                    org.mockito.ArgumentMatchers.anyInt());
+            verify(connectionSnapshotMapper, never()).selectExpiredSnapshotIds(org.mockito.ArgumentMatchers.anyInt());
+        }
+
         /** 2.0.211：阶段失败（多为 5s 选择超时）在短延迟后重试一次。 */
         @Test
         void transientSelectionFailureIsRetriedOnce() throws Exception {
