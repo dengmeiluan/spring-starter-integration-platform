@@ -3,6 +3,20 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 体验（2.0.237 手柄统一 + 会话门禁收敛 + 200% 缩放裁字修复 · 2026-11-27）
+
+- **抽屉拖拽手柄 18 份 → 1 份**：18 个抽屉各写一份相同 div，分叉出两种 tooltip
+  （「拖拽调整抽屉宽度…」13 处 vs「拖拽调整宽度…」5 处）。统一
+  `components/DrawerResizeHandle`（role/aria/文案单源）；9 条既有契约改钉组件接线。
+  真交互：真鼠标拖拽 1004→1121px、真双击复位 1004px（5/5）。
+- **「未建立控制台会话」门禁收敛**：来源/平台链接/MCP 三页逐字相同的 Result 块 →
+  `components/ConsoleSessionGate` 一份。
+- **200% 缩放真实裁字修复（WCAG 1.4.4）**：配置行格式簇三轨 96+64+1fr 在 720 CSS px
+  下第三轨恒 0，「532 字符」被 ellipsis 裁成空（cw=0/sw=47）。≤1024 改两轨 + 字符数
+  独占第二行；新增源码守卫；K12 媒体块提取改花括号配平（非贪婪正则会提前截断）。
+- 验证：console **2580（2579 pass / 1 skip）**、tsc 0、lint 0；门禁 reflow-zoom
+  **12/12**、breakpoints **192/192**（首跑传错端口名假红）、clicks **124/124**、
+  all-elements **40/40**、load-budget **33/33 ≤2000ms**。
 ### 体验（2.0.236 首载占位统一 PanelSkeleton + 抽屉皮肤 portal 双根治本 · 2026-11-27）
 
 - **面板/抽屉首载占位**同一语义三种实现：居中转圈 `.page-loading`+`<Spin />`（资源详情
