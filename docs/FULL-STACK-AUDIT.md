@@ -925,12 +925,19 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
 | verify:theme-contrast | **66/66** |
 | verify:keyboard-targets | **24/24** |
 | verify:prefs | **22/22** |
+| verify:cancel | **14/14**（内容扫描取消 9 + 换页中断 5） |
+| verify:dbx | **8/8**（入口/真下载 Blob/生产行 read_only+无密码/提示含条数） |
 
 - **假红与修法**：`verify-connections-instances.mjs` 硬编码自起预览端口 8896，本次无人
   监听 → 页面未挂载、1/13 全崩（连视图切换条都没有）。补起 8896 后 **13/13**；
   脚本已改为 `PREVIEW_PORT` 可覆盖（与 pages-render 同口径），防下次再假红。
 - **上半部密度（1440×900，部署构建实测）**：页头 **52px**；首条数据距顶
   **资源页 283px**（2.0.221 为 323px，继续收紧）、**连接页 337px**。
+- **DBX 上游兼容性（源码级）**：`t8y2/dbx` 的 `parseConnectionConfigObject`（
+  `apps/desktop/src/lib/connection/connectionConfigTransfer.ts`）对
+  `format=dbx-config` 直接 `connections as ConnectionConfig[]`，**不校验/不拒绝未知键**
+  ——新增 `environment` 是安全附加字段；导入去重按 `(name, host, port)` 身份，
+  `[QA]/[UAT]` 前缀保证测试域连接不被合并。
 
 
 
