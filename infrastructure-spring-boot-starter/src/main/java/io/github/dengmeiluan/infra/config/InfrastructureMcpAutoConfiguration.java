@@ -30,7 +30,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.AutoConfigureAfter;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -49,14 +51,15 @@ import javax.sql.DataSource;
  */
 @Configuration
 /*
- * 2026-11-26 生产事故修正：此前只认 infrastructure.mcp.enabled，不认总开关——宿主置
- * infrastructure.enabled=false 时核心 Bean（InfrastructureConnectionService 等）不装配，
- * 而 MCP 装配仍要它们，于是「文档承诺的整站停用」变成启动失败
- * （Parameter 1 of method mcpToolDispatcher required a bean of type
- * InfrastructureConnectionService）。改为两个开关都放行才装配；属性缺省值与
- * 总开关缺省一致（enabled=true / mcp.enabled=false）。
+ * 2026-11-26 生产事故修正（方向修正）：MCP 允许「独立于核心开门」
+ * （infrastructure.enabled=false + mcp.enabled=true，见 McpProductionWriteE2ETest），
+ * 因此不能把整张装配表绑在总开关上。真正要修的是 dispatcher：它硬依赖
+ * InfrastructureConnectionService/ResourceLocatorService，核心关掉时缺 Bean → 启动失败。
+ * 改为 dispatcher 按 Bean 存在装配（@ConditionalOnBean + @AutoConfigureAfter），
+ * handler 容忍 dispatcher 缺席（tools/call 回可行动错误），与其余「软注入」判例一致。
  */
-@ConditionalOnExpression("${infrastructure.enabled:true} and ${infrastructure.mcp.enabled:false}")
+@ConditionalOnProperty(prefix = "infrastructure.mcp", name = "enabled", havingValue = "true")
+@AutoConfigureAfter(InfrastructureAutoConfiguration.class)
 @EnableConfigurationProperties(McpProperties.class)
 public class InfrastructureMcpAutoConfiguration {
 
@@ -212,6 +215,7 @@ public class InfrastructureMcpAutoConfiguration {
 
     @Bean("infrastructureMcpToolDispatcher")
     @ConditionalOnMissingBean
+    @ConditionalOnBean({InfrastructureConnectionService.class, InfrastructureResourceLocatorService.class})
     public McpToolDispatcher mcpToolDispatcher(ObjectProvider<InfrastructurePlatformLinkService> platformLinkProvider,
                                                InfrastructureConnectionService connectionService,
                                                InfrastructureResourceLocatorService resourceLocatorService,
@@ -237,14 +241,18 @@ public class InfrastructureMcpAutoConfiguration {
     @ConditionalOnMissingBean
     public McpJsonRpcHandler mcpJsonRpcHandler(McpToolRegistry registry,
                                                McpAccessService accessService,
-                                               McpToolDispatcher dispatcher,
+                                               ObjectProvider<McpToolDispatcher> dispatcherProvider,
                                                ObjectMapper objectMapper,
                                                McpProperties properties,
                                                ObjectProvider<McpCallAuditRecorder> auditRecorderProvider,
                                                ObjectProvider<McpResourceReader> resourceReaderProvider,
                                                ObjectProvider<io.github.dengmeiluan.infra.spi.InfrastructureCache> cacheProvider) {
         // 2026-11-23 v3.5：传共享缓存 → 异步续传任务可跨实例取回（多实例部署的关键）。
-        return new McpJsonRpcHandler(registry, accessService, dispatcher, objectMapper,
+        // 2026-11-26：核心未装配（enabled=false）时 dispatcher 缺席——handler 容忍并 fail-closed，
+        // 而不是让「整站停用」变成启动失败。
+        return new McpJsonRpcHandler(registry, accessService,
+                dispatcherProvider == null ? null : dispatcherProvider.getIfAvailable(),
+                objectMapper,
                 auditRecorderProvider.getIfAvailable(), resourceReaderProvider.getIfAvailable(),
                 properties, properties.getPath(), cacheProvider.getIfAvailable());
     }

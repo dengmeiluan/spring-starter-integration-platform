@@ -690,6 +690,16 @@ public class McpJsonRpcHandler {
              * 协议发取消永远 miss（实测 hit=false, inFlight=1），异步任务照跑——等于
              * 「转异步」绕过了取消。id 缺席（理论上的通知式调用）才回落 context id。
              */
+            /*
+             * 2026-11-26：核心数据面关闭（infrastructure.enabled=false）时 dispatcher 缺席——
+             * 这是合法的「MCP 独立开门」形态（密钥面/端点仍可用）。此处 fail-closed 成
+             * 可行动错误，而不是 NPE 或启动失败。
+             */
+            if (dispatcher == null) {
+                throw McpException.internal("MCP_TOOL_DISPATCHER_ABSENT: 核心数据面未装配"
+                        + "（infrastructure.enabled=false）：tools/call 暂不可用。"
+                        + "开启 infrastructure.enabled 并重启后可用；tools/list 与密钥面不受影响。");
+            }
             String cancelRequestId = id == null ? requestId : String.valueOf(id);
             data = withBudget(tool + ":" + action,
                     () -> dispatcher.invoke(principal, tool, action, arguments), cancelRequestId);

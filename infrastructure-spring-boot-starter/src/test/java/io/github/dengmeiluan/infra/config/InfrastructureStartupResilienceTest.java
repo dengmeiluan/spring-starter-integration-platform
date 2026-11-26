@@ -135,17 +135,23 @@ class InfrastructureStartupResilienceTest {
                 "扩展缺失的文案必须点名扩展：" + failure.getMessage());
     }
 
-    // ── 总开关联动：infrastructure.enabled=false 时 MCP 装配必须一起退场 ──
+    // ── 总开关关闭：MCP 端点独立可用，调度器缺席但不拖垮启动 ──
 
     @Test
-    void mcpAutoConfigurationRespectsGlobalKillSwitch() {
+    void mcpContextSurvivesWithCoreDataPlaneDisabled() {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(InfrastructureMcpAutoConfiguration.class))
                 .withPropertyValues("infrastructure.enabled=false", "infrastructure.mcp.enabled=true")
-                .run(context -> assertFalse(context.containsBean("infrastructureMcpToolRegistry"),
-                        "总开关关闭时 MCP 面不得装配（否则缺核心 Bean 启动失败）"));
-        // 正控（两开关都开 → 装配正常）需要整套核心 Bean，属于集成语境，交由宿主冒烟覆盖；
-        // 这里只钉事故根因：总开关关闭时 MCP 面**不得**装配（否则缺核心 Bean 启动失败）。
+                .withBean(io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger.class,
+                        () -> (io.github.dengmeiluan.infra.spi.InfrastructureAuditLogger) event -> { })
+                .withBean(com.fasterxml.jackson.databind.ObjectMapper.class,
+                        com.fasterxml.jackson.databind.ObjectMapper::new)
+                .run(context -> {
+                    assertFalse(context.containsBean("infrastructureMcpToolDispatcher"),
+                            "核心数据面关闭时调度器不得装配（缺核心 Bean 会导致启动失败）");
+                    assertTrue(context.containsBean("infrastructureMcpJsonRpcHandler"),
+                            "端点处理器必须在（MCP 独立开门是既定合法形态）");
+                });
     }
 
     // ── 数据源替身（Proxy，免 Mockito） ─────────────────────────────────
