@@ -187,3 +187,12 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
   / 0 BOOT-INF` 后从隔离目录 deploy，2.0.204 正常 3.1MB 并发布（20261126134915）。
 - 纪律：**发布前核 jar 文件数与关键类**；与并行会话共用工作树时，构建/发布尽量在隔离
   目录进行（或确认对方无在跑构建）。
+
+### 13.1 2.0.203 在 nexus 上是「半包」，禁止 pin
+
+- 修复尝试：隔离目录重建同版本（1021 files / McpToolInvoker.class 均在），
+  `mvn deploy` 被 nexus 以 **400（release-only 仓库拒绝覆盖）** 拒收。
+- 结论：**nexus 的 `2.0.203.RELEASE` 不可用**（0 个业务 class）；所有消费方 pin
+  `>= 2.0.204`。本地 m2 中的 2.0.203 已被修复构建的 install 覆盖（仅本机有效）。
+- 宿主当前生产 = 2.0.204（20261126134915），实测 `serverInfo=2.0.204.RELEASE`、
+  dbx skipped 62/62 带环境。
