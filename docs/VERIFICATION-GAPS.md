@@ -127,3 +127,20 @@
   - prod ROCKETMQ 的 namesrv 协议层排查（TCP 全通，扫描侧仍超时）；
   - 真实浏览器门禁（clicks/2s/jitter/CLS/breakpoints）在 2.0.229 未复跑——本次仅后端清理
     链路变更、console 产物未变，最近一次全绿为 2.0.227（124/33/38/…），下轮前端变更时复跑。
+
+2026-11-27 终审追加（2.0.234 线上 `20261127.000254-8287b7e`）：
+- 已关闭：DBX 导出的**结构化环境标识**（`environment` 数组；生产实测 QA 21/UAT 20/QA,UAT 1、
+  0 行缺字段、0 密码）→ FULL-STACK-AUDIT §6.25；DBX 上游 `parseConnectionConfigObject`
+  对未知键不拒绝（源码级核对）。
+- 已关闭：取消/硬顶守卫的**时序假红**（瞬时断言->≤2s 有界等待，连跑 11/0 稳定）。
+- 仍缺（均为外部/红线内，非产品缺陷）：
+  - 4 条死链 ES 需在各自 `*_conn.properties` 下架/改登记（生产配置写，用户侧执行）；
+    `sources` 页会把它们如实显示为 FAILED。
+  - ROCKETMQ 的 `topic-config`（broker 级配置文本）回 `SOURCE_PARTIAL`；队列数/消费者
+    走 `detail-panels`（520ms，队列数 1024）。
+  - 生产命名空间配置读取与生产 Redis key 探针**按红线 fail-closed**（-32003，报错给
+    授权路径）；生产只由只读元数据观测覆盖。
+  - 微信 WebView 真机（X5/iOS）未实测；设计语言以 Chromium 390/768/1024/1440/1920/2560
+    六档门禁（breakpoints 192/192）覆盖。
+  - 宿主导入 iframe 的真实会话交互：本轮在**同构建**（`index-CJp_dBgm.js`）上跑 13 项
+    门禁（clicks 124/124 等）；宿主内嵌的父窗 CSP/跨域差异仍需在宿主会话复验。
