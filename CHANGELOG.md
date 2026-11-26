@@ -3,6 +3,13 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.248 进度条口径 + 链接三族悬停 + 链接态重试 · 2026-11-27）
+
+- 5 处 antd Progress：刷新扫描条 8px → small；3 处补 aria-label；守卫「所有 Progress
+  必须 small + aria-label」。
+- Typography.Link 并入按钮链接同一悬停规则（→正文深色、无底色）；悬停契约三族同块。
+- GroupDiffDrawer 两处链接态「重试」→ 小按钮；重试守卫修 `=>` 截断盲区。
+- console 2599（2598 pass / 1 skip）、tsc 0、lint 0。
 ### 性能（2.0.247 detail-panels 服务端短 TTL 复用 · 2026-11-27）
 
 - **MCP `detail-panels` 此前每次实时读中间件**（Kafka describe / Redis INFO / ES mapping），
