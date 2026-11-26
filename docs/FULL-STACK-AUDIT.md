@@ -654,6 +654,16 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
     但该源仍 `SOURCE_TIMEOUT` 且 `durationMillis=0`——网络非瓶颈，问题在扫描侧的
     namesrv 协议调用/超时判定，列为下一批定向排查（先加调用耗时日志，再决定是否调超时）。
   - qa ES 与 prod ES 同族（私网端点），判定一致。
+- **ES 连接全量清点（17 条，TCP 只读建连）**：**13 活 / 4 死**。死链（用户确认：老集群已
+  下线，现仅 ES 控制台的 Aliyun 域名可用）：
+  - prod `es_innodealing_conn` → `172.16.1.1:9200`
+  - prod `es_intl_conn` → `172.16.1.1:9300`
+  - prod `es_onshore_conn` → `172.16.50.57:9200`
+  - qa `es_innodealing_conn` → `10.68.8.8:9200`
+  活链：prod 四条 Aliyun 域名（es7_intl/es_excel/es_general/es_price）、qa 四条
+  `10.68.24.5:9200`、uat 五条 `10.69.8.156:9200`。
+  **建议（不改生产 Nacos，只出清单）**：在各自 `*_conn.properties` 里下掉上述 4 个死条目
+  （或改登记为可达端点），扫描健康即只剩真实故障；删除属生产配置写，按红线须由你侧执行。
 
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
