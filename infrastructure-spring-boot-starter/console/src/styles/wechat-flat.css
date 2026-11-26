@@ -1690,3 +1690,6 @@ body .infra-console-shell .console-sort-caret .anticon.is-active { color: var(--
 html:not([data-theme='dark']) body .infra-console-shell [class*='css-var-'] { --ant-table-row-hover-bg: var(--qh-row-hover-bg); --ant-table-row-selected-bg: var(--qh-primary-bg); --ant-table-row-selected-hover-bg: var(--qh-primary-bg); }
 body .infra-console-shell .mcp-table-row:not(.is-head):not(.is-picked) { transition: background-color 0.15s ease; }
 body .infra-console-shell .mcp-table-row:not(.is-head):not(.is-picked):hover { background: var(--qh-row-hover-bg); }
+/* 表头高度对齐：审计网格表头此前 27px，antd 表头 40px——同类数据两种头高。
+   统一到 40px（含排序按钮/调宽柄的垂直居中），不改行高（行高由数据密度决定）。 */
+body .infra-console-shell .mcp-table-row.is-head { min-height: 40px; align-items: center; }
