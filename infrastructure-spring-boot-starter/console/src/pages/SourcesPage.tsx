@@ -207,7 +207,20 @@ function SourceScanCell({ item }: { item: ResourceSourceDescriptor }) {
     segments.push({ key: 'duration', node: formatDuration(item.durationMillis) });
   }
   if (retryText) {
-    segments.push({ key: 'retry', node: <span className="sources-scan-retry">{retryText}</span> });
+    // 口径诚实性（2026-11-26 §6.19）：nextAttemptAt 只是退避输入，不等于「到点必重试」——
+    // 测试域随周期陈旧刷新（约 5min 一拍）重扫，生产域受每日全量窗口与
+    // production-observation 白名单约束。hover 说明真实节奏，避免被读成承诺。
+    segments.push({
+      key: 'retry',
+      node: (
+        <span
+          className="sources-scan-retry"
+          title="退避时刻仅供参考：到达后由扫描调度择机重试（测试域按周期陈旧刷新；生产域随每日全量窗口与观察白名单）"
+        >
+          {retryText}
+        </span>
+      ),
+    });
   }
   return (
     <span className="sources-row-scan">

@@ -417,4 +417,6 @@ test('W-F11 样式侧：扫描概况列轨道 + 格样式存在（grid 轨道加
   assert.match(page, /className="sources-row-scan"/, '格子类未消费');
   assert.match(page, /className="sources-scan-sep"/, '分隔点类未消费');
   assert.match(page, /className="sources-scan-retry"/, '重试段类未消费');
+  // 2026-11-26 §6.19：退避时刻只是调度输入，不是「到点必重试」的承诺——hover 必须说明。
+  assert.match(page, /title="退避时刻仅供参考/, '退避时刻缺「仅供参考」口径说明');
 });
