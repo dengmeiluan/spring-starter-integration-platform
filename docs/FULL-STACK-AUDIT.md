@@ -726,3 +726,18 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   `idx_infra_catalog_authz_cover (catalog_origin, active, logical_identity, source_key)`
   （2.3s 建完）；同形状聚合查询从 5s 超时降到 **10ms**。分页查询仍要回堆取展示列，
   在存储冷读未恢复前仍会超时——这不是索引能解决的层次。
+
+### 6.9 2026-11-26 12:11：2.0.193 发布 + 新发现的一致性缺陷（get 通、related 报不存在）
+
+- 2.0.193 已发版（批次 **20261126121129**），`serverInfo=2.0.193.RELEASE`。
+  热身后 `infra_connections.list` **69–121ms**（冷启动首调 5.4s：预热/发布在停摆库上跑）。
+- **新缺陷（已复现，未修）**：同一个 connectionId
+  `infra-00c65e7b…`，`infra_connections.get` **121ms 成功返回**，
+  而 `infra_connections.related` **219ms** 回
+  `INVALID_PARAMS connectionId 不存在或已过期`。根因指向两处存在性来源不一致：
+  `get` 走列表/快照视图，`related` 的 `requirePublishedConnection` 只查
+  `infra_connection_snapshot_record`。重启后发布记录与 L1 定位器不齐时，
+  同一 id 会出现「看得到、反查说没有」。下一步：把存在性闸门改为
+  「record 行 ∪ L1 locator ∪ 已发布快照头」同口径，并补一条同 id 双接口一致性契约测试。
+- 同批已上线（本人）：存在性检查**读库失败**不再伪装成「不存在」（2.0.193 诚实性修复，
+  读失败 → `DATA_STORE_UNAVAILABLE` + reasonCode；只有真不存在才 INVALID_PARAMS）。
