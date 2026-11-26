@@ -1,0 +1,94 @@
+# 投影/派生表重建记录（2026-11-26 生产维护）
+
+> 本文只记录**数据面维护动作**与**对应代码变更**的实测证据。事故归因与外部存储层
+> 停摆见 `docs/FULL-STACK-AUDIT.md` §6.3–6.5（并行会话在写），此处不重复。
+
+## 1. 为什么重建
+
+生产共享 qa PolarDB 上，`infra.*` 的投影/派生表长期被「整表删除+重灌 / 全列 ON CONFLICT
+upsert」刷新。集群的 6 个复制槽把最老 xmin 钉在 `291947406`（catalog 表 age≈27 万事务），
+**任何早于该快照的死元组都无法回收**——`VACUUM FULL` 实测跑完 55s 堆大小不变
+（1,195MB → 1,199MB），`CREATE INDEX CONCURRENTLY` 两次被卡在 Lock 数小时。
+
+后果（修复前实测）：
+
+| 表 | 活跃行 | 物理大小 | 倍率 |
+|---|---|---|---|
+| infra_resource_search_doc | 49,179 | 1,570 MB | ~60x |
+| infra_resource_catalog | 1,408,485 | 18–19 GB | ~10x |
+| infra_resource_logical_group | 49,183 | 1,092 MB | ~40x |
+| infra_connection_search_doc | 329 | 84 MB | ~400x |
+| infra_unified_search_doc | 48,409 | 130 MB | — |
+| infra_facet_value | 189,957 | 95 MB | — |
+
+典型症状：同一 SQL 直连 JDBC 4–10ms，应用侧恒 2.1s；703 行的源注册表 `count(*)`
+实测 40s；`CREATE INDEX CONCURRENTLY` 排队互相锁死 7.8h。
+
+## 2. 做了什么（2026-11-26 02:0x–10:5x，生产）
+
+全部只动 **infra schema 的派生投影**，行内容逐字拷贝（`INSERT ... SELECT`），
+换名走单事务 `ALTER TABLE ... RENAME`（短暂 AccessExclusive），旧表随后 DROP。
+
+| 表 | 方法 | 结果 |
+|---|---|---|
+| `infra_resource_search_doc` | 新表 + 拷贝 49,179 行 + 重建 5 索引 + 新增 `pg_trgm` GIN（`public.gin_trgm_ops`，含 pg_search BM25 索引的逐字重建） | 1,570MB → **48MB**；ILIKE 走 bitmap 索引（18 命中 0.1–0.3ms） |
+| `infra_resource_catalog` | 新表 + 拷贝（排除生成列 `logical_identity`）+ 重建 10 索引 | 19GB → **1,351MB** |
+| `infra_resource_logical_group` | 同款 + 4 索引 | 1,092MB → **24MB** |
+| `infra_connection_search_doc` | 同款 + 7 索引 | 84MB → **4MB** |
+| `infra_unified_search_doc` | 同款 + 索引 | 130MB → **60MB** |
+| `infra_facet_value` | 同款 + 6 索引 | 95MB → **87MB** |
+
+配套处置：
+- 取消两条卡在 Lock 7.8 小时的 `CREATE INDEX CONCURRENTLY`（catalog 分片索引；取消后
+  换名的 AccessExclusive 立刻通过）。取消我早前探针遗留的 4 条 catalog 全表 `count(*)`
+  孤儿查询。
+- 重建后索引与序列名全部改回规范名（`idx_*`、`uk_*`、`infra_resource_catalog_id_seq`）。
+- 每次重建后重启应用一次（清掉服务端 prepared 计划对旧 relfilenode 的绑定）。
+
+## 3. 对应代码变更（2.0.185–2.0.188，均已发版并生产验证）
+
+| 版本 | 变更 | 现场依据 |
+|---|---|---|
+| 2.0.185 | 交互读/维护**双池隔离**：HTTP 过滤器标 `INTERACTIVE` → 独立 read 池（连接等待 1.5s 快速失败）；异步投影查询把提交时标记带进池线程 | 单池 8 连接被扫描/预热 5s 超时语句占满后，交互一律 2.1s |
+| 2.0.186 | 随版发布（并行会话的在飞上限 8/SERVER_BUSY） | — |
+| 2.0.187 | stats/facets **独立 4 线程执行器** | mapper DEBUG 实证：检索 SQL 6–10ms，但 stats 4–6 条 ×0.8–1.6s 占满同一 8 线程执行器，检索排队 |
+| 2.0.188 | **瞬时空清册不入缓存**（totalConnections=0 且未截断 → 跳过 15s/5min 缓存） | 快照发布窗口内 list 瞬时 0 行，census 缓存后 5 分钟一直回 0 行（实际发布后 329 行） |
+
+测试：全量 **4,682 / 0**（含 `InfrastructureReadRouteTest` 4 例、
+`McpResourceSearchCacheTest` 3 例、`emptyCensusIsNotCached` 1 例）。
+发版：starter `mvn deploy` → quotehub pin → `release.py`；生产 `serverInfo=2.0.188.RELEASE`。
+
+## 4. 实测效果
+
+健康窗口（邻居无长查询、缓存热）3 分钟内 24 次采样：
+
+- `infra_resources.search` ×3 关键词 ×每 10s：**24/24 全部 ≤220ms**（p95 152ms、min 93ms），
+  `total` 为真实计数（users=18、order=1163、quickfix…bak=0）。
+- `infra_connections.census`：**101–142ms**（命中缓存/旧值窗口）。
+- 冷查询（首算、未命中缓存）：`users` 1.7s、`order` ~1s——仍在 2s 内。
+
+冻结窗口（外部 `WITH param` 2,720s / `yield_spread` IPC 1,023s 等）：`select 1` 毫秒，
+但 329 行表 `count(*)` 8–84s；此时所有工具按 2s 软预算转 `ASYNC_ACCEPTED`+`tasks/get`，
+**不是请求挂死**。这是共享实例的存储层停摆，非本仓 SQL（见 FULL-STACK-AUDIT §6.5）。
+
+## 5. 后续建议（未做，需决策）
+
+1. 把 infra 存储从共享 qa 库迁到**独立实例**，或要求库 owner 处置 6 个复制槽
+   （`retained≈342GB` 与最老 xmin 钉住会让任何表都永久膨胀）。
+2. `infra_unified_search_doc`（60MB/48k 行）与 `infra_facet_value`（87MB/19 万行）
+   仍是中等体量，若继续膨胀可同法再重建。
+3. 任何「清库/重建」操作必须单条串行执行 `CREATE INDEX CONCURRENTLY`（两条并发会
+   互相等待锁）；本仓 2.0.173 的异步索引初始化器已在生产留下过 7.8h 的锁等待。
+4. 重建期间避免同一表上并发 DDL；本次因两条僵尸 CIC 占 SUE，换名曾被阻塞，
+   取消后才通过。
+
+## 6. 复现/复核命令
+
+```bash
+# 大小与行数（只读）
+cd /d/idea_project/_scratch && python -X utf8 prod_sql_runner.py '["select relname, reltuples::bigint, pg_size_pretty(pg_total_relation_size(oid)) from pg_class where relname like '"'"'infra_%'"'"' and relkind='"'"'r'"'"' order by 3 desc limit 12"]'
+# 延迟探针（临时只读 key，验后撤销）
+python -X utf8 prod_latency_183.py
+# 后端全量
+cd infrastructure-spring-boot-starter && mvn -o clean test
+```
