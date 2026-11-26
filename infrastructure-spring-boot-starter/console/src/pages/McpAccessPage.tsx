@@ -88,7 +88,7 @@ import { useScopedDraft } from '../hooks/useScopedDraft';
 // 2026-11-19 表单弹窗 Enter=提交：IME 组合/校验闸/确认层让路由 hook 把守（CMP R10，ES 法则 20）。
 import { useModalEnter } from '../hooks/useModalEnter';
 import { writeClipboardText } from '../utils/clipboard';
-import { copyWithManualFallback } from '../utils/manualCopy';
+import { copiedToastText, copyWithManualFallback } from '../utils/manualCopy';
 import { formatDuration } from '../utils/datetime';
 import { downloadText } from '../features/table-align/tableExport';
 // 2026-11-20：JSON 代码块着色分词（纯函数，带独立单测 configLineTokenize.test.ts）。
@@ -2099,18 +2099,18 @@ export default function McpAccessPage() {
 
   // ─────────────────────────── 复制 / 下载 ─────────────────────────────────
 
+  // 2026-11-27 同形能力同一实现：此前自写一套（无内容摘要、unverified 文案与全站不同、
+  // 失败会二次重试再落抽屉）——统一走 copyWithManualFallback + copiedToastText 单源，
+  // 含 216 批「unverified 再点一次直接开手动复制窗」逃生链。
   const copyText = useCallback(async (value: string, label: string): Promise<boolean> => {
-    try {
-      const confidence = await writeClipboardText(value);
-      notify(confidence === 'verified'
-        ? `${label}已复制`
-        : `${label}已复制（若非安全上下文，粘贴为空时请再点一次）`, { tone: 'success' });
-      return true;
-    } catch {
-      // 自动复制被拒：落全站手动复制抽屉（已全选 + Ctrl+C 指引），不再弹一条转瞬即逝的失败
-      await copyWithManualFallback(value, label);
+    const outcome = await copyWithManualFallback(value, label);
+    if (outcome === 'manual') {
       return false;
     }
+    notify(copiedToastText(label, value, outcome), {
+      tone: outcome === 'copied-unverified' ? 'warning' : 'success',
+    });
+    return true;
   }, []);
 
   /** 明文全选：复制失败时的确定性逃生——用户直接 Ctrl+C。 */

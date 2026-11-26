@@ -787,7 +787,10 @@ test('「已复制」要说清复制的是哪个客户端的', () => {
   // （§11 第 10 条：读数与反馈必须落到具体对象）
   assert.doesNotMatch(page, /已复制，/, '出现不带对象名的「已复制，」回执');
   assert.doesNotMatch(page, /messageApi\.success\('已复制/, '复制回执是字面量，没有说明复制了什么');
-  assert.match(page, /`\$\{label\}已复制`/, 'copyText 的回执没有插值 label');
+  // 2026-11-27 收敛到全站复制链：回执走 copiedToastText 单源（含内容摘要与 unverified 指引），
+  // 不再自写 `${label}已复制`；失败落手动复制抽屉（含 216 批「再点一次」逃生链）。
+  assert.match(page, /copiedToastText\(label, value, outcome\)/, 'copyText 回执没走 copiedToastText 单源');
+  assert.doesNotMatch(page, /`\$\{label\}已复制`/, '回执又退回自写文案（与全站分叉）');
 });
 
 test('范围页签：两排 chip 必须各自带标题与口径（否则只是一堆裸名字）', () => {
