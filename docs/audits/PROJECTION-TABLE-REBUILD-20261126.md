@@ -252,3 +252,16 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
 - 删除：按导出标记 `note=基础设施控制台导出` 精确删 **30 条连接**（80→50）、
   清理 `history` 2 条（本次探针）、`sidebar_layout` 30 处 id 引用（递归 scrub），
   `connection_secrets` 未动（50→50）。回读复核 0 残留，重启 DBX UI 仅见原有 50 条。
+
+## 17. 2026-11-26 下午两件事：门禁端口口径 & 连接被拒型停摆（2.0.210/211）
+
+- **前端门禁全绿（当前构建）**：clicks 124/124、2s 33/33、jitter 全过、breakpoints 192/192、
+  **prefs 全过**——prefs 此前的 SETUP 假红根因是**默认 APP_URL=8899** 撞上另一份预览服务；
+  用 `APP_URL=http://127.0.0.1:8898/index.html` 即全过。口径：五个门禁里 clicks/load-budget
+  用 `FLAT_PREVIEW_PORT`，jitter/prefs 用 `APP_URL`(默认 8899)，跑前先确认端口一致。
+- **连接被拒型停摆**：16:16 的启动补跑日志出现 `infrastructure-pg - Starting...` +
+  `Exception during pool initialization` 连续失败（不是 5s 语句超时）——实例在拒绝新连接
+  （EOF/网关丢连），此时任何阶段都无法执行；2.0.211 的阶段重试（15s×1）在分钟级停摆下
+  同样打不中。属外部容量/故障，非代码可解。
+- **保留清理修复链现状**：2.0.208 结构阶段事务+120s；2.0.210 补跑 2min + 双 cron；
+  2.0.211 阶段级短重试——机制均已上线，**待一次「可建连且语句不超时」的窗口**验证三阶段全绿。
