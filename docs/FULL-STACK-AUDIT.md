@@ -489,6 +489,36 @@ sha256(body)` 签名；时间戳容差 + nonce 去重（共享 cache + 进程内
   待办：locator 聚合加启动预热。
 - **redis-key-probe**：qa Redis 只读探针 **NOT_FOUND / 181ms**（EXISTS/TYPE/TTL）。
 
+
+### 6.18 2026-11-26 18:0x：克隆库接通后的能力链闭环（表/topic/消费者/反查/redis）与三处收口
+
+- **切换与迁移**：`.env` 指向克隆端点后 Flyway 迁移完成、pg_search 探针通过、16.5s 启动；
+  连接面 refresh 得到 `snapshot-20261126-093411-1`（214 条）。**补 ANALYZE**（克隆库
+  统计被重置，pg_stat live=0）：catalog 59.7s、structure_snapshot 59.5s——此前
+  `logical_identity IN (24+)` 与 `catalog-stats` 因无统计被规划成全表扫（5s 超时）。
+- **V25 索引**：`idx_infra_structure_origin_resource (catalog_origin, resource_key,
+  schema_version DESC)` 线上 CONCURRENTLY **333s** 建成；迁移 V25 随 2.0.216 上线
+  （新库同形）。
+- **能力链实测（2.0.216/2.0.217，qa/uat 只读 key）**：
+  - 表：`resources.search(trade)` 239ms（total 48025）→ `get` 234ms → `table-metadata`
+    **258ms，columns=15 / indexes=3 / estimatedRows=1556**；`get.locations` 给出实例
+    （tencent-qa/qa/PHYSICAL_ONLY）与 `relatedConnections`（polar_data_ods_conn 等）。
+  - topic：`topic-config` **190ms**（cleanup.policy/retention 等原文）；`detail-panels`
+    **1.28s**（KAFKA_TOPIC：副本 1、**分区 3**、消费者组 0、保留 3 天）；
+    `consumer-group-detail` **218ms**（state=Stable、memberCount=8、members 明细）。
+  - 反查：`connections.related` 271ms，`resourcesTotal=571`（载荷键是
+    **resources/configs**，此前探针按 records 计数得出「全 0」是误读）。
+  - redis：qa 只读探针 `EXISTS/TYPE/TTL` → **NOT_FOUND / 181ms**。
+  - 配置：`list-namespaces` 94–159ms、`list-configs(qa)` 122–225ms、`diff` 204ms
+    （uat 命名空间在 Nacos 更新后 **0 个配置**，qa↔uat 配对如实 `CONFIG_NOT_FOUND`）。
+- **聚合面 SWR（2.0.217）**：`catalog-stats` 单次重算 2.6s，60s TTL 一过同步重算把
+  locator 推到 3.0–4.2s；改为软过期先返旧值（VO 自带 generatedAt）+ 后台单飞刷新
+  （信号量 2，失败留旧值，硬上限 30min）；新增启动 12s 预热（全权作用域 options+stats）。
+  locator 单测 190/0；全量 4711/0。
+- **六页实测（2.0.216，SWR 前）**：connections 959ms、platform-links 465ms、
+  sources 504ms、config-center 666ms、mcp 446ms；resource-locator 2984ms
+  （catalog-stats 2605ms）——2.0.217 SWR 上线后复测（见下一条补录）。
+
 ## 2.1 已知限制（本轮复核确认，未在代码层解决）
 
 | 级别 | 限制 | 说明 |
