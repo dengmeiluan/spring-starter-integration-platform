@@ -170,7 +170,7 @@ class InfrastructureDbxConfigExporterTest {
         assertTrue(result.getSkipped().stream().anyMatch(item -> item.getReason().contains("未支持")));
     }
 
-    /** 2.0.202：分页降级可能回同页——输入重复行不得让 skipped 出现重复条目。 */
+    /** 2.0.203：完全相同的行只产生一条 skipped（真重复被去重键收敛）。 */
     @Test
     void duplicateInputRowsProduceSingleSkippedEntry() {
         InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
@@ -179,7 +179,26 @@ class InfrastructureDbxConfigExporterTest {
                         conn("x1", "未知类型", "ORACLE", "TEST", endpoint("10.0.0.7", "1521", "orcl", "u"))),
                 FIXED);
 
-        assertEquals(1, result.getSkipped().size(), "重复输入只应产生一条 skipped");
+        assertEquals(1, result.getSkipped().size(), "完全相同输入只应产生一条 skipped");
+    }
+
+    /**
+     * 2.0.203：同名连接在 qa/uat 各一条是两条独立记录（生产 skipped 62 条/32 唯一
+     * 的真因）——必须给出环境让两份可区分，而不是被误当重复吞掉。
+     */
+    @Test
+    void sameNameInTwoEnvironmentsKeepsBothSkippedEntriesWithEnvironment() {
+        InfrastructureDbxConfigExporter.ExportResult result = InfrastructureDbxConfigExporter.export(
+                Arrays.asList(
+                        conn("k1", "kafka_ai_biz_conn", "ORACLE", "QA", endpoint("10.0.0.7", "1521", "orcl", "u")),
+                        conn("k2", "kafka_ai_biz_conn", "ORACLE", "UAT", endpoint("10.0.0.7", "1521", "orcl", "u"))),
+                FIXED);
+
+        assertEquals(2, result.getSkipped().size(), "qa/uat 各一条都应保留");
+        assertEquals(Arrays.asList("QA", "UAT"),
+                Arrays.asList(result.getSkipped().get(0).getEnvironment(),
+                        result.getSkipped().get(1).getEnvironment()));
+        assertEquals("k1", result.getSkipped().get(0).getConnectionId());
     }
 
     @Test

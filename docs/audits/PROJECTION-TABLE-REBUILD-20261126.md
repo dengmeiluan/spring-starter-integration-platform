@@ -163,3 +163,13 @@ cd infrastructure-spring-boot-starter && mvn -o clean test
 - 发版链路小坑：nexus 2.0.197 已上传但本地 m2 的 jar **zip corrupted**（宿主编译报
   「无法读取 class」）——`mvn -o install` 用本机构建覆盖本地仓后，宿主发版成功
   （20261126124541）。
+
+## 12. 更正：dbx-config skipped「重复」= 缺环境字段（2.0.203，2026-11-26 13:4x）
+
+- 此前判断「skipped 62 条仅 32 个唯一 = 分页降级重复」**不成立**：若真回同页，
+  skipped 应为 124；实际恒 62，说明是同名连接在 **qa/uat 各一条独立记录**。
+- 真正问题是载荷不带环境，两份看起来像重复。2.0.203：`skipped` 每条带
+  `name/environment/connectionId/reason`，按 (name,env,id,reason) 去重（完全相同的行
+  仍收敛为一条）；连接侧不动。
+- 载荷合规复核（2.0.202/203 生产）：`password` 字段要么不存在、要么空串，
+  `save_password=false`；`scope=all` + `omittedProduction=0` 的语义是「没有生产行被省略」。

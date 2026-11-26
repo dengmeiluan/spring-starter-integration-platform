@@ -50,22 +50,25 @@ public final class InfrastructureDbxConfigExporter {
         Map<String, Merged> merged = new LinkedHashMap<>();
         List<Skipped> skipped = new ArrayList<>();
         /*
-         * 2.0.202：按 connectionId 先做输入去重——检索分页在降级兜底路径下可能回同页，
-         * 生产实测 dbx-config 的 skipped 出现每条 ×2（62 条仅 32 个唯一）。连接侧靠
-         * 四元组去重看不出问题，skipped 却会重复；出口统一去重，与分页实现解耦。
+         * 2.0.203：skipped 带 environment/connectionId 并按 (name,env,id,reason) 去重。
+         * 生产实测 skipped 62 条仅 32 个唯一——并非分页重复，而是同一连接名在 qa/uat
+         * 各有一条独立记录（此前载荷不带环境，看起来像重复）。环境一列让两份可区分；
+         * 真正的重复行仍会被同一个去重键收敛。
          */
-        java.util.Set<String> seenConnectionIds = new java.util.HashSet<>();
+        java.util.Set<String> skippedSeen = new java.util.HashSet<>();
         for (InfrastructureConnectionVO record : records) {
             if (record == null) {
                 continue;
             }
-            if (record.getConnectionId() != null
-                    && !seenConnectionIds.add(record.getConnectionId())) {
-                continue;
-            }
             Mapped mapped = map(record);
             if (mapped.skipReason != null) {
-                skipped.add(new Skipped(displayName(record), mapped.skipReason));
+                String name = displayName(record);
+                String skipKey = name + '|' + record.getEnvironment() + '|'
+                        + record.getConnectionId() + '|' + mapped.skipReason;
+                if (skippedSeen.add(skipKey)) {
+                    skipped.add(new Skipped(name, record.getEnvironment(),
+                            record.getConnectionId(), mapped.skipReason));
+                }
                 continue;
             }
             String key = mapped.dbType + '|' + mapped.host.toLowerCase(Locale.ROOT) + '|'
@@ -559,16 +562,30 @@ public final class InfrastructureDbxConfigExporter {
 
     public static final class Skipped {
         private final String name;
+        private final String environment;
+        private final String connectionId;
         private final String reason;
 
-        Skipped(String name, String reason) {
+        Skipped(String name, String environment, String connectionId, String reason) {
             this.name = name;
+            this.environment = environment;
+            this.connectionId = connectionId;
             this.reason = reason;
         }
 
         @JsonProperty("name")
         public String getName() {
             return name;
+        }
+
+        @JsonProperty("environment")
+        public String getEnvironment() {
+            return environment;
+        }
+
+        @JsonProperty("connectionId")
+        public String getConnectionId() {
+            return connectionId;
         }
 
         @JsonProperty("reason")
