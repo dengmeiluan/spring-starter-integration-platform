@@ -3,6 +3,12 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.239 InlineLoading 弹出层内字号失效 · 2026-11-27）
+
+- 2.0.238 的 InlineLoading 样式的双根只覆盖壳与抽屉；常用视图下拉是 `.ant-dropdown`
+  portal，行内加载行实际落回 UA 默认 14px。控制台专属类名的根扩到
+  dropdown/select-dropdown/popover/modal；真探针 4/4（出现→12px/small spinner→
+  响应后消失）。
 ### 体验（2.0.238 预设色 Tag 补漏 + 行内加载行统一 · 2026-11-27）
 
 - **三处漏网的 antd 预设色 Tag 迁移 SemanticTag**：2026-11-14 那轮单行 grep 漏掉多行
