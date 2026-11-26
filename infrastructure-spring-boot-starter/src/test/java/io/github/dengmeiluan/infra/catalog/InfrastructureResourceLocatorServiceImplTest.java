@@ -1131,9 +1131,17 @@ class InfrastructureResourceLocatorServiceImplTest {
 
         service.catalogStats(BOTH);
         expireAggregateCache("catalogStatsCache");
-        service.catalogStats(BOTH);
-
-        // TTL 过期 = miss：主聚合重新查询
+        // 2026-11-26 stale-while-revalidate：软过期先返旧值，后台刷新主聚合
+        assertEquals(42L, service.catalogStats(BOTH).getLogicalCount());
+        long deadline = System.currentTimeMillis() + 2000L;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                verify(docMapper, times(2)).statsAggregate(any(), anyList());
+                return;
+            } catch (AssertionError notYet) {
+                Thread.sleep(20L);
+            }
+        }
         verify(docMapper, times(2)).statsAggregate(any(), anyList());
     }
 

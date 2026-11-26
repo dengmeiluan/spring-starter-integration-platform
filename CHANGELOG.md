@@ -3,6 +3,16 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 性能（2.0.217 聚合面 stale-while-revalidate + 资源目录预热 · 2026-11-26）
+
+- 克隆库实测：`resource-locator.catalog-stats` 单次重算 **2.6s**（1.4M 行列的
+  GROUPING SETS），60s TTL 一过就同步重算，页面 ready 被推到 3.0–4.2s。
+- 修法：聚合缓存改 **stale-while-revalidate**——软过期（>60s）先返旧值（VO 自带
+  generatedAtEpochMs，页面如实显示数据时刻），后台单飞刷新（信号量 2，刷新失败保留
+  旧值）；超过硬上限 30min 或从未有值才同步算。
+- 新增 `InfrastructureResourceLocatorWarmup`：启动后 12s 以「全权作用域」预热
+  options + catalog-stats（与连接快照预热同纪律：失败只记 debug，不影响启动）。
+- locator 测试类 190/0（原「过期即同步重查」用例改钉 SWR：先返旧值、后台轮询重查）。
 ### 修复（2.0.216 结构快照点读索引 V25 · 2026-11-26）
 
 - 克隆库（11-24 20:00）实测：`infra_resource_structure_snapshot` 1.08M 行 / **9.5GB**，

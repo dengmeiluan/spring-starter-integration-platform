@@ -1286,6 +1286,23 @@ public class InfrastructureResourceLocatorServiceImpl
        入缓存：窒息期反复重查只会加剧竞争（单飞只防并发不防串行），60s 窗口后
        自动重试；loader 抛异常（防御路径）才不落缓存。 ══ */
     private static final long AGGREGATE_CACHE_TTL_MILLIS = 60_000L;
+
+    /**
+     * 2026-11-26 克隆库实测（catalog 1.4M 行）：catalog-stats 单次重算 ~2.6s，60s TTL
+     * 一过就同步重算，页面（resource-locator）被推到 3.0–4.2s。改为
+     * <b>stale-while-revalidate</b>：过期条目立即返回旧值（VO 自带 generatedAtEpochMs，
+     * 页面如实显示数据时刻），后台单飞刷新；超过硬上限（30min）或从未有过值才同步计算。
+     * 刷新预算信号量 2，避免过期潮把共享库再压一遍。
+     */
+    private static final long AGGREGATE_HARD_TTL_MILLIS = 30 * 60_000L;
+    private static final java.util.concurrent.ExecutorService AGGREGATE_REFRESHER =
+            java.util.concurrent.Executors.newFixedThreadPool(2, runnable -> {
+                Thread thread = new Thread(runnable, "infra-aggregate-refresh");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final java.util.concurrent.Semaphore aggregateRefreshLimiter =
+            new java.util.concurrent.Semaphore(2);
     private final ConcurrentHashMap<String, AggregateEntry<InfrastructureCatalogStatsVO>> catalogStatsCache =
             new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AggregateEntry<InfrastructureInstanceTypeMatrixVO>> instanceTypeMatrixCache =
@@ -1353,6 +1370,12 @@ public class InfrastructureResourceLocatorServiceImpl
             return hit.value;
         }
         Object guard = aggregateLockGuards.computeIfAbsent(cacheKey, key -> new Object());
+        if (hit != null
+                && System.currentTimeMillis() - hit.cachedAt < AGGREGATE_HARD_TTL_MILLIS) {
+            // 软过期：先给旧值（页面按 generatedAtEpochMs 如实标注），后台单飞刷新
+            refreshAggregateAsync(cache, cacheKey, guard, loader);
+            return hit.value;
+        }
         synchronized (guard) {
             hit = cache.get(cacheKey);
             if (aggregateEntryFresh(hit)) {
@@ -1361,6 +1384,38 @@ public class InfrastructureResourceLocatorServiceImpl
             T computed = loader.get();
             cache.put(cacheKey, new AggregateEntry<>(System.currentTimeMillis(), computed));
             return computed;
+        }
+    }
+
+    /** 后台刷新（单飞 + 信号量上限）：失败保留旧值，过期读取下一跳再试。 */
+    private <T> void refreshAggregateAsync(
+            ConcurrentHashMap<String, AggregateEntry<T>> cache,
+            String cacheKey,
+            Object guard,
+            java.util.function.Supplier<T> loader) {
+        if (!aggregateRefreshLimiter.tryAcquire()) {
+            return;
+        }
+        try {
+            AGGREGATE_REFRESHER.submit(() -> {
+                try {
+                    synchronized (guard) {
+                        AggregateEntry<T> current = cache.get(cacheKey);
+                        if (aggregateEntryFresh(current)) {
+                            return;
+                        }
+                        T computed = loader.get();
+                        cache.put(cacheKey,
+                                new AggregateEntry<>(System.currentTimeMillis(), computed));
+                    }
+                } catch (RuntimeException ignored) {
+                    // 刷新失败保留旧值（与「失败不落缓存」同判例：不在异常路径覆盖缓存）
+                } finally {
+                    aggregateRefreshLimiter.release();
+                }
+            });
+        } catch (RuntimeException rejected) {
+            aggregateRefreshLimiter.release();
         }
     }
 
