@@ -36,16 +36,18 @@ const STREAM = 'ConfigPublishStreamDrawer.tsx';
 
 /**
  * 行内距族：文件 → [8px 8px 处数, 头部口径句 4px 8px 处数]。
- * 8px 8px 都是谁：History=条目行主体 button + 哨兵行 +「显示更多」；Listeners=行 +「显示
- * 更多」；EnvOverview=环境行；Referencing=行；Stream=流水行 +「加载更多」；Audit=行。
+ * 8px 8px 都是谁：History=条目行主体 button + 哨兵行；Listeners=行；
+ * EnvOverview=环境行；Referencing=行；Stream=流水行；Audit=行。
+ * 2026-11-27「显示更多/加载更多」页脚收进共享 ShowMoreRow（内距随组件走 CSS），
+ * 三处原手写按钮的字面量不再是本族成员——表中的数已相应减 1。
  * 处数对不上先回这张表核对是谁多了/少了，再改表。
  */
 const ROW_FAMILY = [
-  [HISTORY, 3, 1],
-  ['ConfigListenersPanel.tsx', 2, 1],
+  [HISTORY, 2, 1],
+  ['ConfigListenersPanel.tsx', 1, 1],
   ['ConfigEnvOverviewDrawer.tsx', 1, 0],
   ['ConfigReferencingResourcesPanel.tsx', 1, 1],
-  [STREAM, 2, 0],
+  [STREAM, 1, 0],
   ['ConfigPublishAuditPanel.tsx', 1, 1],
 ] as const;
 

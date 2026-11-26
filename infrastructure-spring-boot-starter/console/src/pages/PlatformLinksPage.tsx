@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Card,
-  Empty,
   Result,
   Skeleton,
   Space,
@@ -10,6 +9,7 @@ import {
   Typography,
 } from 'antd';
 import EmptyState from '../components/EmptyState';
+import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import SessionExpiredNotice from '../components/SessionExpiredNotice';
 // 2026-11-19 R23b：本页 message.useMessage() 迁 notify 单源（ConsoleApp 全局挂载的
 // NoticeHost 承载）——useMessage 虽有 contextHolder 不踩静默坑，但两条反馈链路并存
@@ -679,14 +679,12 @@ export default function PlatformLinksPage() {
                   />
                 ))}
                 {hiddenCount > 0 ? (
-                  <Button
-                    size="small"
-                    type="text"
+                  <ShowMoreRow
+                    inline
                     style={{ alignSelf: 'flex-start', margin: '4px 0 0' }}
                     onClick={() => showMoreInGroup(group.group)}
-                  >
-                    显示更多（还有 {hiddenCount.toLocaleString()} 条）
-                  </Button>
+                    label={`显示更多（还有 ${hiddenCount.toLocaleString()} 条）`}
+                  />
                 ) : null}
               </div>
             ) : null}

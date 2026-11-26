@@ -1694,6 +1694,19 @@ body .infra-console-shell .mcp-table-row:not(.is-head):not(.is-picked):hover { b
    统一到 40px（含排序按钮/调宽柄的垂直居中），不改行高（行高由数据密度决定）。 */
 body .infra-console-shell .mcp-table-row.is-head { min-height: 40px; align-items: center; }
 
+/* 2026-11-27「显示更多 / 加载更多」页脚统一（ShowMoreRow）：配置中心三面板各抄一份
+   手写内联样式 button（其中一份多写 fontSize 12 → 同款控件字阶不一致、且无 hover 态），
+   来源页/平台链接页/跨源抽屉用 antd text 按钮——间距/字阶/加载语义全不同。基座收一份：
+   block=列表页脚整行（顶部发丝线/左对齐/12px/次级色 .75），inline=随文出口（无分隔线）。
+   作用域双根：antd Drawer 内容走 portal 挂 body（实测 .ant-drawer 无 .infra-console-shell
+   祖先，壳前缀选择器够不到抽屉里的页脚），宿主抽屉须挂 rootClassName="infra-console-layer"。
+   2026-11-27 修：字阶用 group 档 12px（tag 11px 只给徽标/摘要；动作文案随行文本）。 */
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more { display: block; width: 100%; padding: 8px 8px; background: transparent; border: 0; border-top: 1px solid var(--qh-border-secondary); cursor: pointer; text-align: left; font-size: var(--infra-font-size-group); line-height: 1.6; color: var(--qh-text-secondary); opacity: 0.75; transition: opacity var(--infra-duration-feedback) var(--infra-ease-feedback), color var(--infra-duration-feedback) var(--infra-ease-feedback); }
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more:hover:not(:disabled) { opacity: 1; color: var(--qh-text); }
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more:focus-visible { opacity: 1; color: var(--qh-text); outline: 2px solid var(--qh-primary); outline-offset: -2px; }
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more:disabled { cursor: default; opacity: 0.5; }
+body :is(.infra-console-shell, .infra-console-layer) .console-show-more.is-inline { width: auto; padding: 2px 0; border-top: 0; opacity: 0.85; }
+
 /* 2026-11-26 只读代码块统一（CodeBlock）：MCP JSON / 来源 properties 契约此前各有一套
    容器（10×12 无边框 tag 字阶 vs 12×12 有边框 group 字阶）。基座收成一份；页面只留
    max-height/展开态等布局修饰。词法着色共用 infra-ddl-token-*（属性键/分隔符/值三档）。 */

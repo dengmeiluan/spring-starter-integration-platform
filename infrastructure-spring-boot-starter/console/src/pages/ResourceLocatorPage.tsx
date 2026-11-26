@@ -1,5 +1,5 @@
 import { ApiOutlined, AppstoreOutlined, AuditOutlined, DownloadOutlined, CopyOutlined, DatabaseOutlined, FilterOutlined, InfoCircleOutlined, LinkOutlined, ReloadOutlined, SafetyCertificateOutlined, ClockCircleOutlined, SyncOutlined, WarningOutlined, StopOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Empty, Input, Modal, Popconfirm, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
+import { Alert, Button, Checkbox, Collapse, Descriptions, Drawer, Dropdown, Input, Modal, Popconfirm, Popover, Select, Skeleton, Space, Spin, Table, Tabs, Tag, Tooltip, Typography, Segmented } from 'antd';
 import type { CSSProperties, ReactNode } from 'react';
 import { calculateRenderWindow, calculateWindowSpacers, renderWindowCovers, type WindowedRenderView } from '../features/windowedTable';
 
@@ -134,6 +134,14 @@ const EMPTY_OPTIONS: InfrastructureResourceOptionsVO = {
   refreshSources: [],
   catalogUpdatedAt: null,
   catalogOrigin: 'REAL',
+};
+
+/** 首点排序方向按列类型（2026-11-26 统一排序语义；模块级常量，排序回调无需列依赖）。 */
+const RESOURCE_SORT_KIND: Record<string, SortKind> = {
+  displayName: 'text',
+  instanceCount: 'number',
+  memberCount: 'number',
+  lastSeenAt: 'time',
 };
 
 const valueOptions = <T extends string>(values: T[]) => values.map((value) => ({
@@ -1727,13 +1735,8 @@ export default function ResourceLocatorPage() {
      抽成单口后键盘接线不再复制排序规则（两处口径必漂移）。 */
   /* 2026-11-26 统一排序语义（与连接/MCP 审计同一份 tableKit）：首点方向按列类型——
      文本升序；数量/时间降序（先看最多/最新）。antd 首点恒发 ascend，这里在
-     「换列/从未排序进入」时改写成首点方向，受控 sortOrder 随即显示反向三角。 */
-  const RESOURCE_SORT_KIND: Record<string, SortKind> = {
-    displayName: 'text',
-    instanceCount: 'number',
-    memberCount: 'number',
-    lastSeenAt: 'time',
-  };
+     「换列/从未排序进入」时改写成首点方向，受控 sortOrder 随即显示反向三角。
+     列类型表是模块级常量（RESOURCE_SORT_KIND），useCallback 无需把它列进依赖。 */
   const applyResourceSort = useCallback((field: string, order: 'ascend' | 'descend' | undefined) => {
     // 服务端白名单第二道防线：instanceCount / lastSeenAt / displayName（URL 往返键）。
     // 波8 B3：成员数列 dataIndex=physicalResourceCount 映射服务端排序键 memberCount

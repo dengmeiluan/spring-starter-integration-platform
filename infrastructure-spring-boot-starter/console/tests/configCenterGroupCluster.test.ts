@@ -331,7 +331,7 @@ test('reveal 接线：步长 50 + 显示更多按钮（剩余计数=hiddenCount�
   assert.match(page, /LIST_REVEAL_STEP = 50;/, '主列表 reveal 步长不是 50（对齐任务裁决）');
   assert.match(
     page,
-    /显示更多（还有 \{revealPlan\.hiddenCount\} 条）/,
+    /显示更多（还有 \$\{revealPlan\.hiddenCount\} 条）/,
     '缺「显示更多」按钮，或剩余计数不是 hiddenCount（折叠行混入会骗人）',
   );
   assert.match(

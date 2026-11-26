@@ -287,7 +287,7 @@ test('翻页契约：api 带 offset 入参与 nextOffset 类型；抽屉「加�
   // 抽屉：nextOffset 存在才出按钮；取数把 nextOffset 原样回传（keyset nextCursor 同构）
   assert.match(drawersTsx, /getAdoptionAudit\(nextOffset\)/);
   assert.match(drawersTsx, /typeof nextOffset === 'number'/);
-  assert.match(drawersTsx, /aria-label="加载更多跨源同源组"/);
+  assert.match(drawersTsx, /ariaLabel="加载更多跨源同源组"/);
   // 失败诚实：不吞错（可重试提示在场）
   assert.match(drawersTsx, /加载下一页失败，可重试/);
   // 首页重拉（props.audit 引用变化）清空追加页——不把上一轮会话的组错当本轮

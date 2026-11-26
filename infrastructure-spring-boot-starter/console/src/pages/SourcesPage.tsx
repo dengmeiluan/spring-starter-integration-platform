@@ -16,6 +16,7 @@ import PageQuickPalette, { type QuickAction } from '../components/PageQuickPalet
 import { useScopedDraft } from '../hooks/useScopedDraft';
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import DraftBadge from '../components/DraftBadge';
+import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { copyWithManualFallback } from '../utils/manualCopy';
 // 2026-11-22 波14 W-F11 任务1：来源行消费扫描三字段。相对时间走全站 RelativeTime
 // （相对主文案 + title 绝对）；耗时 formatDuration（ms→人话，与扫描态势区同源）；
@@ -1089,14 +1090,12 @@ export default function SourcesPage() {
                 goConnectionsFromSources（规则项与来源行两个次级入口）；
                 「显示更多」本身仍只展开批次，不承担导航。 */}
             {ordered.length > directoryLimit ? (
-              <Button
-                size="small"
-                type="text"
+              <ShowMoreRow
+                inline
                 style={{ margin: '6px 0 0 10px' }}
                 onClick={() => setDirectoryLimit((limit) => limit + DIRECTORY_BATCH_SIZE)}
-              >
-                显示更多（还有 {(ordered.length - directoryLimit).toLocaleString()} 个）
-              </Button>
+                label={`显示更多（还有 ${(ordered.length - directoryLimit).toLocaleString()} 个）`}
+              />
             ) : null}
             <p className="sources-directory-note">
               跨源按优先级合并：数字小的先命中，重复资源只保留高优先级来源。

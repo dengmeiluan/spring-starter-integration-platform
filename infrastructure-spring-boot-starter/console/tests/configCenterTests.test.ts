@@ -589,7 +589,7 @@ test('A2：左栏分组分批渲染——首批 30（复用 XNS_REVEAL_STEP）+ 
   assert.match(pageCfgFe, /railGroups\.slice\(0, railReveal\)\.map/, '左栏分组仍在全量平铺（生产 239 组铺满左栏）');
   // 步长复用 XNS_REVEAL_STEP（同值同语义，两处各写 30 会漂移）
   assert.match(pageCfgFe, /setRailReveal\(\(current\) => current \+ XNS_REVEAL_STEP\)/, '「显示更多」没有复用 XNS_REVEAL_STEP 步长');
-  assert.match(pageCfgFe, /显示更多分组（还有 \{railGroups\.length - railReveal\} 个）/, '缺「显示更多分组」出口（余量必须如实计数）');
+  assert.match(pageCfgFe, /显示更多分组（还有 \$\{railGroups\.length - railReveal\} 个）/, '缺「显示更多分组」出口（余量必须如实计数）');
   // 视图定义参数任一变化回初始量（换一屏数据还停在旧展开量=「筛了没反应」观感）
   assert.match(
     pageCfgFe,

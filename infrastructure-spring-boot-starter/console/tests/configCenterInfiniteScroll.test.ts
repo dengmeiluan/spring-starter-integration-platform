@@ -44,7 +44,7 @@ test('哨兵：列表尾零高度 div，ref 接观察器，aria-hidden 不进无
 test('哨兵与「显示更多」按钮共存：自动 reveal 不吞手动出口（键盘/触摸/无 IO 环境）', () => {
   assert.match(
     page,
-    /显示更多（还有 \{revealPlan\.hiddenCount\} 条）/,
+    /显示更多（还有 \$\{revealPlan\.hiddenCount\} 条）/,
     '「显示更多」按钮被哨兵方案吞掉——按钮是键盘/触摸/无 IntersectionObserver 环境的唯一出口',
   );
 });

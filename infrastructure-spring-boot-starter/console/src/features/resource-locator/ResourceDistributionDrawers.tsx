@@ -19,6 +19,7 @@ import React from 'react';
 import { Button, Drawer, Spin, Tag, Tooltip, Typography } from 'antd';
 import { useResizableDrawer } from '../../hooks/useResizableDrawer';
 import EmptyState from '../../components/EmptyState';
+import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import EnvTag from '../../components/EnvTag';
 import SemanticTag from '../../components/SemanticTag';
 import { scanBadgeDotClass } from './ScanStatusBadge';
@@ -158,6 +159,7 @@ export function InstanceTypeMatrixDrawer({ open, onClose, matrix, loading, onPic
   );
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       width={drawerWidth ?? 'min(760px, 100vw)'}
       title="实例 × 资源类型分布"
       open={open}
@@ -340,6 +342,7 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
   const orphans = audit?.orphanSuspects ?? [];
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       width={drawerWidth ?? 'min(760px, 100vw)'}
       title="跨源与孤儿"
       open={open}
@@ -512,17 +515,15 @@ export function AdoptionAuditDrawer({ open, onClose, audit, loading, onPickGroup
           ) : null}
           {typeof nextOffset === 'number' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Button
-                size="small"
-                type="text"
+              <ShowMoreRow
+                inline
                 style={{ alignSelf: 'flex-start' }}
-                loading={loadingMore}
-                aria-label="加载更多跨源同源组"
+                busy={loadingMore}
+                ariaLabel="加载更多跨源同源组"
                 title={`已加载 ${groups.length.toLocaleString()} 组，去服务端取第 ${(nextOffset + 1).toLocaleString()} 组起的下一页`}
                 onClick={loadMore}
-              >
-                加载更多（已加载 {groups.length.toLocaleString()} 组，去服务端翻页）
-              </Button>
+                label={`加载更多（已加载 ${groups.length.toLocaleString()} 组，去服务端翻页）`}
+              />
               {loadMoreError ? (
                 <Typography.Text type="danger" style={{ fontSize: 12 }}>
                   加载下一页失败，可重试

@@ -691,6 +691,7 @@ export default function ConfigContentDrawer({
   const { drawerWidth, startDrawerResize, resetDrawerWidth } = useResizableDrawer('infra.config.drawerWidth.v1');
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       className="config-content-drawer"
       open={open}
       onClose={onClose}

@@ -10,6 +10,7 @@ import { useNavigate } from '../../shell/reactRouterShim';
 import { buildConfigCenterUrl, CONFIG_CENTER_PATH, postCrossModuleNavToHost } from '../../pages/crossModuleNav';
 import { softBreakPoints } from './softBreak';
 import { formatHistoryTimestamp, shortMd5 } from './history';
+import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import { isBetaAuditReason } from './configPublishFlow';
 
 /*
@@ -186,6 +187,7 @@ export default function ConfigPublishStreamDrawer({
 
   return (
     <Drawer
+      rootClassName="infra-console-layer"
       open={open}
       onClose={onClose}
       width={drawerWidth ?? 'min(1004px, 100vw)'}
@@ -459,29 +461,14 @@ export default function ConfigPublishStreamDrawer({
             </Typography.Text>
           ) : null}
           {hasMore ? (
-            <button
-              type="button"
-              disabled={loadingMore}
+            <ShowMoreRow
+              ariaLabel="加载更多发布流水"
+              busy={loadingMore}
               onClick={() => void load(pageNum + 1, true)}
-              aria-label="加载更多发布流水"
-              style={{
-                display: 'block',
-                width: '100%',
-                /* 波15 W-B5：'6px 6px' → '8px 8px'（与行内距同族，历史面板「显示更多」同值） */
-                padding: '8px 8px',
-                background: 'transparent',
-                border: 0,
-                borderTop: '1px solid var(--qh-border-secondary)',
-                cursor: 'pointer',
-                textAlign: 'left',
-                opacity: 0.75,
-                fontSize: 12,
-              }}
-            >
-              {loadingMore ? '加载中…' : appendFailed
+              label={appendFailed
                 ? '本页加载失败，点击重试（已加载内容不受影响）'
                 : `加载更多（已加载 ${records.length} 条，每页 ${STREAM_PAGE_SIZE} 条）`}
-            </button>
+            />
           ) : (
             <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '8px 0' }}>
               没有更多了（末页不足 {STREAM_PAGE_SIZE} 条）。

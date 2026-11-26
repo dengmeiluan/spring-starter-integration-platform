@@ -6,6 +6,7 @@ import {
   type ConfigHistoryEntry,
 } from '../../api/configCenter';
 import { formatHistoryTimestamp, historyActorText, shortMd5 } from './history';
+import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 
 /*
  * 抽屉内嵌的配置历史面板（2026-11-20 W19）。
@@ -374,26 +375,12 @@ export default function ConfigHistoryPanel({
         );
       })}
       {hasMore ? (
-        <button
-          type="button"
-          disabled={loadingMore}
+        <ShowMoreRow
+          ariaLabel="加载更多历史版本"
+          busy={loadingMore}
           onClick={() => void load(page + 1, true)}
-          aria-label="加载更多历史版本"
-          style={{
-            display: 'block',
-            width: '100%',
-            /* 波15 W-B5：'6px 6px' → '8px 8px'（与行内距同族，ConfigCenterPage 同值协同） */
-            padding: '8px 8px',
-            background: 'transparent',
-            border: 0,
-            borderTop: '1px solid var(--qh-border-secondary)',
-            cursor: 'pointer',
-            textAlign: 'left',
-            opacity: 0.75,
-          }}
-        >
-          {loadingMore ? '加载中…' : `显示更多（第 ${page + 1}/${totalPages} 页）`}
-        </button>
+          label={`显示更多（第 ${page + 1}/${totalPages} 页）`}
+        />
       ) : null}
     </div>
   );

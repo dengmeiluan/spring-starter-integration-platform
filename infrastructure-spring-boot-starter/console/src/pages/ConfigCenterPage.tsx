@@ -36,6 +36,7 @@ import { isProductionEnvironment } from '../features/connections/connectionCapab
 import { useChromeCollapse } from '../hooks/useChromeCollapse';
 import { usePageUrlParamSync } from '../hooks/usePageUrlParamSync';
 import { nextTreeIndex } from '../features/config-center/treeKeyboard';
+import { ShowMoreRow } from '../components/console/ShowMoreRow';
 import { groupRowsByNamespace } from '../features/config-center/xnsGrouping';
 import { clusterByPrefix, groupPrefix, railGroupsFor } from '../features/config-center/groupPrefix';
 import { readConfigCenterUrlState, writeConfigCenterUrlSearch } from '../features/config-center/configCenterUrlState';
@@ -2813,15 +2814,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                 </Dropdown>
               ))}
               {railGroups.length > railReveal ? (
-                /* 样式沿用 xns 面板「显示更多」同款按钮（config-center-xns-more，内联成形） */
-                <button
-                  type="button"
-                  className="config-center-xns-more"
+                <ShowMoreRow
                   onClick={() => setRailReveal((current) => current + XNS_REVEAL_STEP)}
-                  style={{ display: 'block', width: '100%', padding: '8px 8px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
-                >
-                  显示更多分组（还有 {railGroups.length - railReveal} 个）
-                </button>
+                  label={`显示更多分组（还有 ${railGroups.length - railReveal} 个）`}
+                />
               ) : null}
               {groups.length > 0 && railGroups.length === 0 ? (
                 <Typography.Text type="secondary" className="config-center-tree-meta">
@@ -3077,14 +3073,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
                       return null;
                     }
                     return (
-                      <button
-                        type="button"
-                        className="config-center-xns-more"
+                      <ShowMoreRow
                         onClick={() => revealMore(nsGroup.namespaceId, revealed)}
-                        style={{ display: 'block', width: '100%', padding: '8px 8px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
-                      >
-                        显示更多（还有 {rest} 个）
-                      </button>
+                        label={`显示更多（还有 ${rest} 个）`}
+                      />
                     );
                   })()}
                 </div>
@@ -3773,14 +3765,10 @@ const openConfig = useCallback((entry: ConfigEntry, namespaceId?: string) => {
             混了数字会骗人）。样式沿用 xns 同款按钮（config-center-xns-more，内联成形）。
           */}
           {revealPlan.hiddenCount > 0 ? (
-            <button
-              type="button"
-              className="config-center-xns-more"
+            <ShowMoreRow
               onClick={() => setListReveal((current) => current + LIST_REVEAL_STEP)}
-              style={{ display: 'block', width: '100%', padding: '8px 8px', background: 'transparent', border: 0, cursor: 'pointer', textAlign: 'left', opacity: 0.75 }}
-            >
-              显示更多（还有 {revealPlan.hiddenCount} 条）
-            </button>
+              label={`显示更多（还有 ${revealPlan.hiddenCount} 条）`}
+            />
           ) : null}
           {/*
             无限滚动哨兵（观察逻辑见上方 effect）：挂列表尾=滚动容器（.config-center-list）

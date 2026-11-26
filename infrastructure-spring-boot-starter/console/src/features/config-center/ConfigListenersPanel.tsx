@@ -8,6 +8,7 @@ import {
   type ConfigListenersResult,
 } from '../../api/configCenter';
 import { shortMd5 } from './history';
+import { ShowMoreRow } from '../../components/console/ShowMoreRow';
 import SemanticTag from '../../components/SemanticTag';
 // 2026-11-21 W-F1：md5 自动比对（见 listenerMd5.ts——纯函数独立文件供 node:test 直测）。
 import { staleListenerIndexes } from './listenerMd5';
@@ -297,25 +298,11 @@ export default function ConfigListenersPanel({
         不落盘（会话态，零新 localStorage 键）；计数「已显/总数」让人知道还剩多少。
       */}
       {revealed < listeners.length ? (
-        <button
-          type="button"
+        <ShowMoreRow
+          ariaLabel="显示更多监听者"
           onClick={() => setRevealed((current) => current + LISTENERS_REVEAL_STEP)}
-          aria-label="显示更多监听者"
-          style={{
-            display: 'block',
-            width: '100%',
-            /* 波15 W-B5：'6px 6px' → '8px 8px'（与行内距同族，历史面板「显示更多」同值） */
-            padding: '8px 8px',
-            background: 'transparent',
-            border: 0,
-            borderTop: '1px solid var(--qh-border-secondary)',
-            cursor: 'pointer',
-            textAlign: 'left',
-            opacity: 0.75,
-          }}
-        >
-          显示更多（{revealed}/{listeners.length}）
-        </button>
+          label={`显示更多（${revealed}/${listeners.length}）`}
+        />
       ) : null}
     </div>
   );
