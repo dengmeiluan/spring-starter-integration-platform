@@ -667,7 +667,7 @@ app 进程在重启事故后恢复，`infra-mcp` 匿名 initialize 200 / serverI
   卡 `IPC/BufferIO` 516s、`IO/SLRURead` 305s——分布在三张不同表上，
   是**集群级存储读停摆**，不是本仓 SQL。PolarDB 侧共有 6 个复制槽
   `retained≈342GB`，属于库 owner 的处置面（建议核查槽滞后与存储层限流）。
-- 我方应对（2.0.188 未发布内容，见 CHANGELOG[Unreleased]）：连接列表在数据访问
+- 我方应对（2.0.189，见 CHANGELOG[Unreleased]）：连接列表在数据访问
   故障时改读「最后一次成功发布」的快照并在进程内按同口径筛选分页，`warnings`
   显式声明降级；不可忠实过滤的维度（credentialStatuses）宁可失败也不伪装。
   预期效果：同样停摆条件下 list 从「2.1s 转异步后 FAILED」变为「毫秒级返回
