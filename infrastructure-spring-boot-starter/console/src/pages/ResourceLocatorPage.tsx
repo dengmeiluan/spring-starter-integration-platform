@@ -289,6 +289,10 @@ export default function ResourceLocatorPage() {
   // 都有「收起概览」，资源中心漏了。这里补上并单独记偏好键（各页互不影响）。
   const { collapsed: readoutCollapsed, toggle: toggleReadout } =
     useChromeCollapse('infra.locator.overviewCollapsed.v1');
+  /* 2026-11-26：对账明细默认只露 6 个条（144px → ~48px，给表格让高），
+     其余折叠成一颗「展开其余 N 个」——摘要读数仍在目录观测带里（36 个不一致）。 */
+  const [reconcileExpanded, setReconcileExpanded] = useState(false);
+  const RECONCILE_COLLAPSED_ROWS = 6;
   // Task 14：搜索框组件化（共享 SearchBox）——关键词草稿/300ms 防抖/建议防抖与取消/斜杠聚焦/
   // Escape 守卫全部内建；页面只保留两个接线：onDebouncedChange=applyKeyword（关键词变化
   // 必重置页码）与 fetchSuggestions（资源侧 /suggest 端点已上线，接真建议非降级空）。
@@ -4452,7 +4456,11 @@ const readoutHints = {
           aria-label="扫描与目录计数不一致的来源"
           style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 8px', padding: '2px 0 4px', fontSize: 12 }}
         >
-          {sourceReconcileRows.filter((row) => row.inconsistent).map((row) => (
+          {(reconcileExpanded
+            ? sourceReconcileRows.filter((row) => row.inconsistent)
+            : sourceReconcileRows.filter((row) => row.inconsistent)
+              .slice(0, RECONCILE_COLLAPSED_ROWS)
+          ).map((row) => (
             <Tooltip
               key={row.sourceKey}
               trigger={['hover', 'focus']}
@@ -4475,6 +4483,21 @@ const readoutHints = {
               </span>
             </Tooltip>
           ))}
+          {sourceReconcileRows.filter((row) => row.inconsistent).length > RECONCILE_COLLAPSED_ROWS ? (
+            <button
+              type="button"
+              aria-expanded={reconcileExpanded}
+              onClick={() => setReconcileExpanded((current) => !current)}
+              style={{
+                border: 'none', background: 'transparent', padding: '0 4px', fontSize: 12,
+                color: 'var(--qh-primary)', cursor: 'pointer', textDecoration: 'underline',
+              }}
+            >
+              {reconcileExpanded
+                ? '收起明细'
+                : `展开其余 ${sourceReconcileRows.filter((row) => row.inconsistent).length - RECONCILE_COLLAPSED_ROWS} 个`}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {/* ══ 波8 B3（任务5）：审计观测——未确认候选 + 分片模式分布条（打开过审计
