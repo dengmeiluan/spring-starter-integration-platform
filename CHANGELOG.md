@@ -3,6 +3,14 @@
 本仓遵循 Keep a Changelog 风格；版本形态 `x.y.z.RELEASE`。
 
 ## [Unreleased]
+### 修复（2.0.228 轮次预算耗尽不再伪装源超时 · 2026-11-26）
+
+- 强制全量观测复跑（22:15）：5 条存量 FAILED 全部脱离（ES 三条由死链扫描给出真实可达性、
+  qa ES 恢复、prod ROCKETMQ 82 项 SUCCESS/272ms）；但另有一条 prod ROCKETMQ 仍
+  `SOURCE_TIMEOUT/dur=0`——来自 `awaitLiveScan` 的「remaining≤0 且未开始」分支：
+  轮次/总预算在该源开始前已耗尽，它从未执行，却记成源超时并叠 1h 退避。
+- 改记 **SOURCE_BUSY**；真正执行后超时（get 超时）仍为 SOURCE_TIMEOUT。
+  与 2.0.226 的 begin-false 修复同一判例，扫描器全路径不再把「未执行」说成「超时」。
 ### 修复（2.0.227 对账展开按钮 24px 命中盒 · 2026-11-26）
 
 - 2.0.221 的「展开其余 N 个」用了手写 `<button>`（fontSize 12 + padding 0）：

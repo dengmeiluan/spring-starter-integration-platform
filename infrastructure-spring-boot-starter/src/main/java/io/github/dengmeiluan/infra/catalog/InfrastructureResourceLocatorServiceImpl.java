@@ -3456,9 +3456,12 @@ public class InfrastructureResourceLocatorServiceImpl
                 remainingNanos(liveFuture.sourceDeadlineNanos),
                 remainingNanos(totalDeadlineNanos));
         if (remainingNanos <= 0L && !future.isDone()) {
+            // 2026-11-26 §6.20 补刀：轮次/总预算在该源开始前已耗尽——它**从未执行**，
+            // 记 SOURCE_TIMEOUT（dur=0）会把「预算不够」伪装成中间件超时并经退避放大。
+            // 如实记 SOURCE_BUSY；真正执行后超时（get 超时）仍记 SOURCE_TIMEOUT。
             future.cancel(true);
             return InfrastructureScanBatch.failed(
-                    InfrastructureCatalogErrorCode.SOURCE_TIMEOUT, attemptedAt);
+                    InfrastructureCatalogErrorCode.SOURCE_BUSY, attemptedAt);
         }
         try {
             InfrastructureScanBatch batch = remainingNanos <= 0L
